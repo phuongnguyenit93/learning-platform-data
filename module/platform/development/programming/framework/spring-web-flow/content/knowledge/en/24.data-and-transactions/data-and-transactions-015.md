@@ -1,62 +1,62 @@
-# Chống xử lý trùng tại service khi xác nhận bị gửi lại
+# Preventing Duplicate Service Processing When Confirmation Is Resubmitted
 
-Trong chương **Dữ liệu và giao dịch**, bài này hướng dẫn bảo vệ thao tác xác nhận khi cùng một yêu cầu có thể đến service nhiều lần. Với một hành trình Spring Web Flow, người dùng có thể nhấn nút hai lần, trình duyệt gửi lại POST, mạng bị timeout sau khi server đã commit hoặc client tự retry. Nếu mỗi request đều tạo một đơn, đặt chỗ hay giao dịch mới, dữ liệu nghiệp vụ sẽ bị nhân đôi.
+In the **Data and Transactions** chapter, this lesson explains how to protect a confirmation operation when the same request can reach the service multiple times. In a Spring Web Flow journey, a user may click the button twice, the browser may resubmit a POST, the network may time out after the server already committed, or the client may retry automatically. If every request creates a new order, booking, or transaction, business data gets duplicated.
 
-Module **SPRING_WEB_FLOW** dùng state, event, transition và subflow để mô hình hóa quy trình nhiều bước; form binding và validation giúp thu thập dữ liệu qua nhiều request. Tuy nhiên, event `confirm` có thể được gửi lại ở tầng HTTP hoặc service được gọi từ nhiều luồng khác nhau. Vì vậy, khả năng chống trùng phải được thực hiện tại ranh giới service/domain và được bảo đảm bằng transaction cùng ràng buộc dữ liệu.
+The **SPRING_WEB_FLOW** module uses states, events, transitions, and subflows to model multi-step workflows; form binding and validation collect data across requests. However, a `confirm` event can be resent at the HTTP layer, or the service may be called from multiple entry points. Therefore, duplicate protection must be enforced at the service/domain boundary and backed by transactions and data constraints.
 
-## 1. Vì sao một event xác nhận có thể đến nhiều lần?
+## 1. Why can a confirmation event arrive multiple times?
 
-Giả sử người dùng xem lại đơn hàng rồi nhấn **Xác nhận**. Trình duyệt gửi POST chứa event `_eventId_confirm`. Server xử lý thành công, tạo đơn và commit transaction, nhưng response bị mất trên đường truyền. Người dùng không biết thao tác đã hoàn tất nên nhấn lại. Request thứ hai đến server trong khi đơn đầu tiên đã được tạo.
+Suppose a user reviews an order and clicks **Confirm**. The browser sends a POST containing `_eventId_confirm`. The server processes it successfully, creates the order, and commits the transaction, yet the response is lost in transit. Unaware that the operation succeeded, the user clicks again. The second request hits the server while the first order already exists.
 
-Các tình huống tương tự gồm:
+Similar scenarios include:
 
-- Người dùng double-click nút xác nhận hoặc nhấn Enter nhiều lần.
-- Trình duyệt, proxy hoặc ứng dụng di động retry khi kết nối chập chờn.
-- Người dùng refresh hoặc gửi lại form sau khi trình duyệt cảnh báo resubmit.
-- Hai tab cùng gửi event cho một đơn hoặc một bản nháp.
-- Một flow execution được tiếp tục lại sau timeout, trong khi request trước đã commit.
-- Một message hoặc job nền được giao lại sau khi worker không nhận được acknowledgement.
+- The user double-clicks the confirm button or presses Enter multiple times.
+- A browser, proxy, or mobile app retries over an unstable connection.
+- The user refreshes or resubmits the form past the browser's resubmit warning.
+- Two tabs submit events for the same order or draft.
+- A flow execution resumes after a timeout while the earlier request already committed.
+- A message or background job is redelivered after a worker fails to acknowledge it.
 
-Đây là hành vi bình thường của hệ thống phân tán: ứng dụng không thể luôn biết chắc client đã nhận response hay chưa. Vì thế, không nên dựa vào giả định một request chỉ được gửi một lần.
+This is normal behavior in distributed systems: the application cannot always be sure whether the client received the response. Never rely on assuming a request is delivered only once.
 
-## 2. Idempotency là gì?
+## 2. What is idempotency?
 
-Một thao tác **idempotent** có cùng kết quả nghiệp vụ khi cùng một ý định được gửi một lần hoặc nhiều lần. Nếu cùng yêu cầu xác nhận được gửi lại, hệ thống trả về kết quả đã tạo thay vì tạo thêm đơn hoặc thực hiện side effect lần nữa.
+An **idempotent** operation produces the same business outcome whether the same intent is sent once or multiple times. If the same confirmation request is resent, the system returns the previously created result instead of creating another order or repeating side effects.
 
-Ví dụ:
+Examples:
 
-| Số lần request cùng một ý định | Kết quả mong đợi |
+| Request attempts for one intent | Expected outcome |
 |---|---|
-| Gửi lần đầu | Tạo một xác nhận và lưu kết quả. |
-| Gửi lại sau khi response bị mất | Trả lại xác nhận đã lưu. |
-| Double-click gần như đồng thời | Chỉ một lần thay đổi trạng thái nghiệp vụ được commit. |
-| Retry sau lỗi trước khi transaction commit | Request sau có thể thực hiện thao tác nếu lần trước đã rollback hoàn toàn. |
-| Dùng lại cùng key nhưng gửi nội dung khác | Từ chối vì một key không được đại diện cho hai ý định khác nhau. |
+| First submission | Creates one confirmation and records the result. |
+| Resent after response was lost | Returns the previously saved confirmation. |
+| Near-simultaneous double-click | Only one business state transition commits. |
+| Retry after error prior to commit | Later request can execute the operation if the prior attempt rolled back completely. |
+| Reusing same key with different payload | Rejected, because one key cannot represent two different intents. |
 
-Idempotency không có nghĩa mọi request luôn trả cùng HTTP status hoặc cùng response bytes. Điều cần giữ ổn định là kết quả nghiệp vụ và các side effect được kiểm soát. Request đầu có thể trả kết quả vừa tạo; request lặp có thể trả cùng resource ID hoặc receipt đã lưu.
+Idempotency does not mean every request always returns identical HTTP status codes or identical response bytes. What must stay consistent is the business outcome and controlled side effects. The first request may return a newly created result; repeated requests may return the same resource ID or stored receipt.
 
-## 3. Vì sao phải đặt bảo vệ ở service/domain?
+## 3. Why must protection live in the service/domain layer?
 
-Có thể disable nút trong giao diện sau lần nhấn đầu, nhưng đó chỉ là cải thiện trải nghiệm. Người dùng vẫn có thể gửi request trực tiếp, mở nhiều tab hoặc retry từ một client khác. Kiểm tra event trong flow cũng chưa đủ vì cùng nghiệp vụ có thể được gọi từ controller, API, job nền hoặc một flow khác.
+You can disable the UI button after the first click, but that is merely a UX improvement. Users can still send requests directly, open multiple tabs, or retry from another client. Checking the event inside the flow is also insufficient, because the same business logic may be invoked by controllers, APIs, background jobs, or another flow.
 
-Service/domain là nơi biết ý nghĩa của thao tác: đơn nào được xác nhận, trạng thái nào được phép chuyển, tài nguyên nào bị tiêu thụ và kết quả nào đã được tạo. Do đó, service phải tự bảo vệ thao tác trước khi ghi dữ liệu.
+The service/domain knows the semantics of the operation: which order is confirmed, which state transitions are allowed, which resources are consumed, and which result was already produced. Thus, the service must guard the operation itself before writing data.
 
-Flow vẫn có nhiệm vụ điều phối event và state. Khi nhận `confirm`, flow gọi command service; service kiểm tra quyền, tính hợp lệ, idempotency và transaction. Kết quả service được flow dùng để đi đến màn hình xác nhận hoặc màn hình lỗi phù hợp.
+The flow still orchestrates events and states. Upon receiving `confirm`, the flow calls the command service; the service verifies permissions, validity, idempotency, and transactions. The flow uses the service result to route to the confirmation or error screen.
 
-## 4. Dùng idempotency key cho một ý định xác nhận
+## 4. Using an idempotency key for a confirmation intent
 
-Mỗi ý định xác nhận cần một khóa duy nhất, thường gọi là `idempotencyKey` hoặc `confirmationKey`. Khóa này do server tạo và gắn với một lần xác nhận nghiệp vụ. Tất cả retry của cùng ý định phải dùng lại đúng khóa đó.
+Each confirmation intent needs a unique key, commonly called `idempotencyKey` or `confirmationKey`. This key is generated on the server and bound to a single business confirmation attempt. Every retry of that same intent must reuse that exact key.
 
-Các nguyên tắc quan trọng:
+Key rules:
 
-- Tạo key một lần khi bắt đầu ý định xác nhận; không tạo key mới mỗi lần người dùng nhấn nút hoặc mỗi lần request retry.
-- Giữ key trong flow scope trong suốt execution để các request tiếp theo dùng cùng giá trị.
-- Nếu flow execution có thể mất nhưng người dùng được tiếp tục bản nháp, lưu key hoặc command intent ở phía server để flow mới có thể dùng lại.
-- Phạm vi key nên gắn với actor và loại thao tác; có thể gắn thêm resource ID để giới hạn rõ hơn.
-- Không dùng session ID, flow execution key hoặc một giá trị do client tự chọn làm bằng chứng duy nhất cho idempotency.
-- Không đưa key bí mật hoặc thông tin nhạy cảm vào URL; truyền trong request body và giữ ở server-side state khi có thể.
+- Generate the key once when the confirmation intent begins; never generate a new key on every button click or request retry.
+- Keep the key in flow scope throughout the execution so subsequent requests use the same value.
+- If the flow execution can expire while the user can resume a draft, store the key or command intent server-side so a new flow can reuse it.
+- Scope the key to the actor and operation type; optionally include the resource ID for tighter isolation.
+- Never use session ID, flow execution key, or a client-chosen value as the sole proof of idempotency.
+- Never put secret keys or sensitive info into URLs; pass them in the request body and keep them in server-side state whenever possible.
 
-Ví dụ tạo key khi flow bắt đầu:
+Example generating the key at flow start:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -82,11 +82,11 @@ Ví dụ tạo key khi flow bắt đầu:
 </flow>
 ```
 
-`confirmationKeyFactory` và `currentActor` là các bean minh họa. Actor phải lấy từ principal đã xác thực, không nhận từ hidden field. Khi người dùng gửi lại event trong cùng flow, `flowScope.confirmationKey` giữ nguyên. Nếu cần mở flow execution mới để tiếp tục cùng ý định sau khi execution cũ mất, service phải khôi phục key từ bản ghi command/draft phía server thay vì tạo key mới một cách mù quáng.
+`confirmationKeyFactory` and `currentActor` are illustrative beans. The actor must come from the authenticated principal, not from a hidden field. When the user resends the event in the same flow, `flowScope.confirmationKey` stays unchanged. If a new flow execution must resume the same intent after the old execution expired, the service must restore the key from the server-side command/draft record rather than blindly generating a new key.
 
-## 5. Lưu receipt và ràng buộc unique ở database
+## 5. Storing receipts and unique constraints in the database
 
-Service cần một bản ghi receipt hoặc command record để biết một key đã được xử lý hay chưa. Có thể dùng bảng riêng cho các command cần idempotency:
+The service needs a receipt or command record to know whether a key has already been processed. You can dedicate a table to idempotent commands:
 
 ```sql
 CREATE TABLE command_receipt (
@@ -103,27 +103,27 @@ CREATE TABLE command_receipt (
 );
 ```
 
-`operation` phân biệt các loại command, ví dụ `ORDER_CONFIRM` hoặc `BOOKING_CONFIRM`. `request_hash` là hash của dữ liệu có ý nghĩa với command sau khi chuẩn hóa; nó giúp phát hiện trường hợp cùng key bị dùng lại với payload khác. `result_id` trỏ đến kết quả nghiệp vụ đã tạo. Kiểu dữ liệu, độ dài hash và cú pháp SQL cần điều chỉnh theo database thực tế.
+`operation` distinguishes command types, e.g., `ORDER_CONFIRM` or `BOOKING_CONFIRM`. `request_hash` hashes normalized command-significant data; it detects cases where the same key is reused with a different payload. `result_id` points to the created business result. Data types, hash length, and SQL syntax should match your actual database.
 
-Ràng buộc unique là hàng rào bắt buộc. Một đoạn code chỉ làm `findByKey()` rồi `insert()` không đủ an toàn: hai transaction có thể cùng truy vấn trước khi một transaction nào kịp ghi, rồi cả hai đều nghĩ key chưa tồn tại. Unique constraint khiến database chỉ chấp nhận một bản ghi cho cùng phạm vi key.
+The unique constraint is a mandatory guardrail. Code that simply runs `findByKey()` then `insert()` is unsafe: two transactions can both query before either writes, both concluding the key does not exist yet. A unique constraint forces the database to accept at most one record for the key's scope.
 
-## 6. Quy trình xử lý trong service
+## 6. Processing workflow in the service
 
-Một command xác nhận có thể đi qua các bước sau:
+A confirmation command can follow these steps:
 
-1. Lấy actor từ ngữ cảnh xác thực và kiểm tra actor có quyền thực hiện thao tác trên resource.
-2. Chuẩn hóa dữ liệu command và tính `request_hash` từ các trường nghiệp vụ liên quan.
-3. Thử đăng ký key một cách nguyên tử bằng insert/claim có ràng buộc unique.
-4. Nếu key đã có, so sánh hash. Hash khác nhau thì từ chối; hash giống và đã hoàn tất thì trả lại kết quả cũ.
-5. Nếu đây là lần đầu, kiểm tra trạng thái domain và thực hiện thay đổi trong transaction.
-6. Lưu kết quả nghiệp vụ, đánh dấu receipt hoàn tất và ghi outbox event trong cùng transaction.
-7. Commit. Nếu response bị mất, request lặp sẽ tra receipt và trả kết quả đã lưu.
+1. Obtain the actor from the security context and verify permission to act on the resource.
+2. Normalize command inputs and compute `request_hash` from relevant business fields.
+3. Atomically register the key via a unique-constrained insert/claim.
+4. If the key exists, compare hashes. Reject if hashes differ; return the stored result if hashes match and processing finished.
+5. If this is the first run, check domain state and apply changes inside the transaction.
+6. Persist the business result, mark the receipt complete, and write any outbox event inside the same transaction.
+7. Commit. If the response is lost, retried requests look up the receipt and return the saved result.
 
-Việc kiểm tra quyền vẫn cần diễn ra trước khi trả dữ liệu receipt đã lưu. Nếu chỉ biết key là có thể đọc kết quả, một actor khác có thể đoán hoặc lấy được receipt không thuộc quyền của mình.
+Authorization checks still must run before returning a stored receipt. If merely knowing a key granted access to the result, another actor might guess or retrieve a receipt they do not own.
 
-## 7. Ví dụ service với repository claim nguyên tử
+## 7. Example service with an atomic repository claim
 
-Ví dụ sau thể hiện hợp đồng mà repository cần cung cấp. `claimOrLoad` không phải API có sẵn của Spring Data; ứng dụng phải triển khai nó bằng câu lệnh database phù hợp, bảo đảm unique constraint và xử lý tranh chấp trong transaction.
+The example below defines the contract the repository must provide. `claimOrLoad` is not a built-in Spring Data API; your application must implement it using an appropriate database statement that enforces the unique constraint and handles contention inside the transaction.
 
 ```java
 import java.util.UUID;
@@ -188,135 +188,135 @@ public class OrderConfirmationService {
 }
 ```
 
-Các lớp repository, policy, hasher và domain method là thành phần minh họa. `findByIdForUpdate` dùng khóa bản ghi trong transaction; có thể thay bằng optimistic locking hoặc cập nhật có điều kiện nếu phù hợp. `claimOrLoad` phải được triển khai dựa trên khả năng nguyên tử của database, không được giả lập bằng hai lệnh đọc rồi ghi không có unique constraint.
+The repository, policy, hasher, and domain methods are illustrative components. `findByIdForUpdate` locks the record within the transaction; it can be replaced by optimistic locking or conditional updates when appropriate. `claimOrLoad` must rely on database atomicity—never simulate it with a separate read followed by a write without a unique constraint.
 
-Trong ví dụ đồng bộ, việc claim, thay đổi order, lưu confirmation, ghi outbox và đánh dấu receipt hoàn tất cùng nằm trong một transaction. Nếu transaction rollback, claim và thay đổi domain cũng rollback. Nếu transaction commit nhưng response mất, request sau sẽ thấy receipt hoàn tất và trả lại kết quả.
+In this synchronous example, claiming, mutating the order, saving the confirmation, writing the outbox, and completing the receipt all share one transaction. If the transaction rolls back, both the claim and domain edits roll back. If the transaction commits and the response drops, the subsequent request sees the completed receipt and returns the result.
 
-## 8. Xử lý cạnh tranh khi hai request đến đồng thời
+## 8. Handling contention when two requests arrive concurrently
 
-Idempotency không chỉ xử lý request đến sau. Hai request có thể đến gần như cùng lúc và cùng dùng một key. Cả hai phải tranh quyền claim key ở database.
+Idempotency is not just for delayed retries. Two requests can arrive almost simultaneously carrying the same key. Both must compete at the database to claim the key.
 
-Có hai cách triển khai thường gặp:
+Two common implementation approaches:
 
-- **Insert có unique constraint:** transaction đầu tiên insert receipt; transaction thứ hai chờ hoặc gặp xung đột unique tùy database. Sau khi transaction thắng commit, request thua đọc receipt đã hoàn tất và trả kết quả đó.
-- **Upsert/claim nguyên tử hoặc khóa bản ghi:** dùng cú pháp database cụ thể để tạo hoặc khóa receipt theo key, sau đó đọc trạng thái trong cùng transaction.
+- **Unique-constrained insert:** the first transaction inserts the receipt; the second waits or hits a unique conflict depending on the database. Once the winning transaction commits, the losing request reads the completed receipt and returns that result.
+- **Atomic upsert/claim or row lock:** use database-specific syntax to create or lock the receipt by key, then read status within the same transaction.
 
-Không chỉ dùng `synchronized` hoặc một biến map trong JVM. Cách đó không bảo vệ khi ứng dụng chạy nhiều instance, khởi động lại hoặc có nhiều node xử lý cùng command.
+Do not rely solely on `synchronized` or an in-memory JVM map. That provides no protection across multiple app instances, restarts, or multi-node command processing.
 
-Với JPA, nếu `save()` receipt gây `DataIntegrityViolationException`, transaction hiện tại có thể đã bị đánh dấu rollback-only. Không nên bắt exception đó bên trong cùng transaction rồi tiếp tục ghi order như thể chưa có gì. Hãy để transaction thua rollback, sau đó đọc receipt đã commit trong một transaction mới và trả kết quả tương ứng. Chi tiết phụ thuộc database và cách transaction manager xử lý lỗi.
+With JPA, if `save()` on a receipt triggers `DataIntegrityViolationException`, the current transaction may already be marked rollback-only. Never catch that exception inside the same transaction and keep writing the order as if nothing happened. Let the losing transaction roll back, then read the committed receipt in a fresh transaction and return the corresponding result. Exact details depend on the database and how the transaction manager handles failures.
 
-Với command chạy lâu hoặc bất đồng bộ, có thể lưu trạng thái `PROCESSING` cùng lease/heartbeat. Cần quy định thời điểm lease hết hạn, cách worker khác tiếp quản và cách xác định tác vụ trước đã hoàn tất hay chưa. Không để bản ghi `PROCESSING` treo vô hạn mà không có cơ chế phục hồi.
+For long-running or asynchronous commands, you can store a `PROCESSING` status with a lease/heartbeat. Specify lease expiration, how another worker takes over, and how to verify whether the prior run finished. Never leave a `PROCESSING` record hanging forever with no recovery mechanism.
 
-## 9. Phân biệt request lặp với key bị tái sử dụng sai
+## 9. Distinguishing legitimate retries from improper key reuse
 
-Key nhận diện một ý định xác nhận cụ thể. Nếu cùng key được dùng với dữ liệu khác, service phải từ chối thay vì trả receipt cũ hoặc âm thầm xử lý nội dung mới.
+A key identifies one specific confirmation intent. If the same key is submitted with different data, the service must reject it instead of returning the old receipt or silently executing the new payload.
 
-Ví dụ, lần đầu người dùng xác nhận đơn với phương thức giao hàng `STANDARD`; request retry sau đó gửi cùng key nhưng đổi thành `EXPRESS`. Đây không còn là retry cùng một command. `request_hash` khác nhau phải dẫn đến lỗi xung đột hoặc yêu cầu tạo một ý định xác nhận mới sau khi người dùng xem lại.
+For example, the first attempt confirms an order with `STANDARD` shipping; a retry later sends the same key switched to `EXPRESS`. That is no longer a retry of the same command. Mismatched `request_hash` values must trigger a conflict error or require creating a fresh confirmation intent after user review.
 
-Hash cần được tính từ dữ liệu có ý nghĩa nghiệp vụ sau khi chuẩn hóa: resource ID, lựa chọn, phiên bản báo giá hoặc các trường command được phép thay đổi. Không hash toàn bộ JSON thô nếu thứ tự field, whitespace hoặc trường không liên quan có thể thay đổi. Không lưu raw payload nhạy cảm chỉ để so sánh request.
+Compute the hash from normalized, business-meaningful fields: resource ID, user choices, quote version, or mutable command fields. Avoid hashing raw JSON if field ordering, whitespace, or irrelevant fields can vary. Never store raw sensitive payloads solely to compare requests.
 
-## 10. Phối hợp transaction và side effect bên ngoài
+## 10. Coordinating transactions and external side effects
 
-Transaction database có thể bảo vệ các thay đổi trong cùng database. Nó không thể tự rollback email đã gửi, khoản thanh toán đã được nhà cung cấp xử lý hoặc message đã publish sang hệ thống khác.
+A database transaction protects changes within that same database. It cannot automatically roll back sent emails, payments captured by a provider, or messages published to another system.
 
-Đối với side effect bên ngoài, dùng transactional outbox:
+For external side effects, use a transactional outbox:
 
-1. Trong transaction xác nhận, lưu order/confirmation, receipt và một outbox event có event ID ổn định.
-2. Commit tất cả cùng nhau.
-3. Worker đọc outbox và gửi message hoặc gọi hệ thống ngoài.
-4. Worker đánh dấu đã gửi; nếu retry, dùng event ID hoặc idempotency key tương ứng ở hệ thống nhận.
-5. Consumer cũng phải chống xử lý trùng vì message broker có thể giao lại message.
+1. Inside the confirmation transaction, save the order/confirmation, the receipt, and an outbox event with a stable event ID.
+2. Commit everything together.
+3. A worker reads the outbox and dispatches messages or calls external systems.
+4. The worker marks it sent; on retry, pass the event ID or corresponding idempotency key to the receiving system.
+5. Consumers must also deduplicate, because message brokers can redeliver messages.
 
-Không gửi email hoặc gọi cổng thanh toán trước khi database commit rồi hy vọng transaction rollback sẽ hoàn tác. Nếu thanh toán là một quy trình nhiều bước, quản lý trạng thái `PENDING`, `SUCCEEDED`, `FAILED` và thao tác bù trừ theo thiết kế nghiệp vụ. Dùng idempotency key do nhà cung cấp thanh toán hỗ trợ nếu có.
+Never send emails or call a payment gateway before the database commits hoping a transaction rollback will undo them. When payment is multi-step, track `PENDING`, `SUCCEEDED`, `FAILED` states and compensating actions per business design. Use provider-supported idempotency keys whenever available.
 
-## 11. Chọn phạm vi và thời hạn lưu key
+## 11. Choosing key scope and retention window
 
-Receipt phải tồn tại ít nhất trong khoảng thời gian hệ thống cho phép retry hoặc người dùng có thể gửi lại yêu cầu. Nếu xóa receipt quá sớm, một request cũ có thể được hiểu là command mới và tạo tác động trùng.
+Receipts must remain stored at least as long as the system permits retries or users can resend requests. Deleting receipts too early allows an old retry to be mistaken for a brand-new command and produce duplicate effects.
 
-Khi thiết kế retention, cân nhắc:
+When designing retention, consider:
 
-- Thời hạn của flow, draft và session.
-- Thời gian retry của trình duyệt, mobile client, gateway hoặc job queue.
-- Quy định lưu trữ giao dịch và khả năng tra soát.
-- Dữ liệu nào cần giữ để trả lại kết quả và dữ liệu nào có thể xóa/ẩn danh.
-- Cách xử lý key hết hạn khi domain resource đã ở trạng thái hoàn tất.
+- Lifetimes of flows, drafts, and sessions.
+- Retry windows of browsers, mobile clients, gateways, or job queues.
+- Transaction audit and retention compliance rules.
+- Which data must be kept to return results and which can be purged/anonymized.
+- How expired keys behave once the domain resource is already completed.
 
-Với thao tác quan trọng như xác nhận đơn hoặc thanh toán, trạng thái domain cuối cùng và unique constraint theo business ID vẫn nên ngăn tạo kết quả thứ hai, kể cả khi receipt idempotency đã hết hạn. Idempotency key là một lớp bảo vệ request; invariant của domain là lớp bảo vệ nghiệp vụ.
+For critical operations like order confirmation or payment, final domain state and unique constraints on business IDs should still block a second execution even after the idempotency receipt expires. The idempotency key guards requests; domain invariants guard business rules.
 
-## 12. Tích hợp với Spring Web Flow
+## 12. Integrating with Spring Web Flow
 
-Trong flow, event xác nhận nên gọi command service một lần theo transition/action-state. Nếu flow vẫn render lại màn hình hoặc nhận request lặp, key phải giữ ổn định. Service không được phụ thuộc vào việc SWF chỉ gọi transition đúng một lần.
+In the flow, the confirmation event should invoke the command service once along the transition/action-state. If the flow re-renders the screen or receives duplicate requests, the key must stay stable. The service must never assume SWF will fire the transition strictly once.
 
-Có thể xử lý kết quả như sau:
+Outcomes can be handled as follows:
 
-| Kết quả service | Hành vi flow |
+| Service outcome | Flow behavior |
 |---|---|
-| `CONFIRMED` | Chuyển đến end-state hiển thị receipt. |
-| `ALREADY_CONFIRMED` | Hiển thị chính receipt đã tạo trước đó. |
-| `IN_PROGRESS` | Hiển thị trạng thái đang xử lý và cho phép kiểm tra lại. |
-| Key dùng với payload khác | Hiển thị lỗi xung đột và yêu cầu tạo ý định mới. |
-| Lỗi nghiệp vụ có thể sửa | Quay lại state phù hợp để người dùng cập nhật dữ liệu. |
-| Lỗi hệ thống tạm thời | Giữ khả năng retry với cùng key sau khi xác định kết quả commit. |
+| `CONFIRMED` | Transition to end-state displaying the receipt. |
+| `ALREADY_CONFIRMED` | Display the exact receipt created earlier. |
+| `IN_PROGRESS` | Display in-progress status and allow polling/rechecking. |
+| Key reused with different payload | Display conflict error and require a fresh intent. |
+| Fixable business error | Return to an appropriate state for user correction. |
+| Transient system failure | Keep retry capability with the same key after checking commit status. |
 
-Không tạo key mới mỗi lần transition được chạy lại. Nếu service trả timeout và flow không biết transaction đã commit hay chưa, hãy retry với cùng key hoặc tra receipt trước khi tạo command mới. Không dùng flow execution key làm key nghiệp vụ vì một command có thể được gửi từ nhiều execution khác nhau.
+Never generate a fresh key each time a transition re-runs. If the service times out and the flow does not know whether the transaction committed, retry with the same key or query the receipt before creating a new command. Never use the flow execution key as a business key, since one command can be submitted from different executions.
 
-## 13. Kiểm thử idempotency
+## 13. Testing idempotency
 
-Kiểm thử cần chứng minh cả request tuần tự và request đồng thời:
+Tests must prove both sequential and concurrent request behavior:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Gửi cùng key một lần | Tạo một confirmation và một outbox event. |
-| Gửi lại cùng key, cùng payload sau khi thành công | Trả cùng confirmation ID; không tạo bản ghi mới. |
-| Gửi cùng key nhưng payload khác | Từ chối với lỗi key reuse/conflict. |
-| Hai request cùng key chạy đồng thời | Chỉ một transaction tạo tác động; request còn lại nhận kết quả hoặc trạng thái đang xử lý. |
-| Hai key khác nhau cùng xác nhận một order | Domain invariant ngăn xác nhận order lần thứ hai. |
-| Transaction rollback trước commit | Không có receipt hoàn tất hoặc thay đổi nghiệp vụ dở dang; retry có thể thực hiện. |
-| Commit thành công nhưng response bị mất | Retry đọc receipt và trả kết quả đã lưu. |
-| Worker gửi outbox rồi mất acknowledgement | Retry không tạo side effect trùng ở consumer/nhà cung cấp. |
-| Actor khác dùng key đã biết | Không được đọc receipt hoặc dữ liệu của actor khác. |
-| Receipt hết retention nhưng order đã hoàn tất | Domain state vẫn ngăn tạo confirmation thứ hai. |
+| Send key once | Creates one confirmation and one outbox event. |
+| Resend same key and payload after success | Returns same confirmation ID; creates no new records. |
+| Send same key with different payload | Rejects with key reuse/conflict error. |
+| Two concurrent requests with same key | Only one transaction applies changes; the other gets stored result or in-progress status. |
+| Two different keys confirming one order | Domain invariant blocks confirming the order a second time. |
+| Transaction rolls back before commit | No completed receipt or partial domain edits; retry can succeed. |
+| Commit succeeds but response is dropped | Retry reads receipt and returns stored result. |
+| Worker sends outbox then loses acknowledgement | Retry causes no duplicate side effects at consumer/provider. |
+| Different actor uses a known key | Forbidden from reading another actor's receipt or data. |
+| Receipt past retention while order is complete | Domain state still blocks creating a second confirmation. |
 
-Các loại test nên có:
+Recommended test types:
 
-1. Unit test cho command normalization, request hash và quy tắc domain.
-2. Integration test với database thật hoặc cùng loại database để kiểm tra unique constraint và transaction.
-3. Test đồng thời bằng hai transaction/thread cùng claim một key.
-4. Test service retry sau commit nhưng giả lập mất response.
-5. Test flow execution để xác nhận event `confirm` dùng lại cùng key.
-6. Test outbox/consumer để xác nhận message retry không nhân đôi side effect.
+1. Unit tests for command normalization, request hashing, and domain rules.
+2. Integration tests against a real or equivalent database verifying unique constraints and transactions.
+3. Concurrency tests with two transactions/threads racing to claim one key.
+4. Service retry tests simulating dropped responses after commit.
+5. Flow execution tests confirming repeated `confirm` events reuse the same key.
+6. Outbox/consumer tests verifying redelivered messages do not duplicate side effects.
 
-Không chỉ mock `CommandReceiptRepository` rồi khẳng định phương thức service được gọi một lần. Cần test database chứng minh ràng buộc unique hoạt động dưới cạnh tranh thực tế.
+Do not merely mock `CommandReceiptRepository` and assert the service method was called once. Database tests are required to prove the unique constraint holds under real contention.
 
-## 14. Các lỗi triển khai thường gặp
+## 14. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ disable nút xác nhận | Request trực tiếp hoặc retry vẫn có thể tạo trùng. | Bảo vệ ở service và database. |
-| Tạo key mới cho mỗi lần retry | Mỗi request bị xem là ý định mới. | Giữ một key ổn định cho cùng command. |
-| Dùng flow execution key làm idempotency key | Cùng nghiệp vụ từ execution khác không được nhận diện là trùng. | Dùng key ở cấp domain command. |
-| Chỉ `findByKey()` rồi `insert()` | Race condition khi hai request cùng kiểm tra. | Unique constraint và claim nguyên tử. |
-| Cùng key nhưng không kiểm tra request hash | Payload khác có thể nhận nhầm kết quả cũ. | So sánh hash và từ chối key reuse sai. |
-| Catch lỗi unique rồi tiếp tục trong transaction hỏng | Có thể commit trạng thái không nhất quán hoặc gặp rollback-only. | Rollback request thua rồi đọc receipt trong transaction mới. |
-| Gửi email/thanh toán trong transaction trước commit | Side effect ngoài không rollback theo database. | Transactional outbox và idempotency ở consumer. |
-| Xóa receipt quá sớm | Retry cũ có thể tạo tác động mới. | Chọn retention theo retry window và giữ domain invariant. |
+| Disabling only the confirm button | Direct requests or retries still create duplicates. | Enforce protection in the service and database. |
+| Generating a new key on every retry | Each request looks like a brand-new intent. | Keep one stable key per command. |
+| Using flow execution key as idempotency key | Same operation from another execution is not recognized as duplicate. | Use a domain-command-level key. |
+| Calling `findByKey()` then `insert()` only | Race condition when two requests check concurrently. | Unique constraint and atomic claim. |
+| Same key without checking request hash | Changed payload mistakenly receives old outcome. | Compare hashes and reject mismatched key reuse. |
+| Catching unique error and continuing in broken transaction | May commit inconsistent state or hit rollback-only. | Roll back losing request and read receipt in a fresh transaction. |
+| Sending emails/payments inside transaction before commit | External side effects do not roll back with the DB. | Transactional outbox and consumer idempotency. |
+| Deleting receipts too early | Late retries can trigger duplicate work. | Align retention with retry window and keep domain invariants. |
 
-## 15. Checklist trước khi đưa command vào production
+## 15. Pre-production checklist for commands
 
-- [ ] Xác định rõ một ý định nghiệp vụ và những request nào phải dùng chung key.
-- [ ] Key được tạo phía server và ổn định qua retry, refresh hoặc tiếp tục flow.
-- [ ] Key được giới hạn theo actor/operation/resource phù hợp.
-- [ ] Service tự xác thực quyền trước khi trả kết quả receipt.
-- [ ] Request hash được tính từ payload chuẩn hóa và được so sánh khi key đã tồn tại.
-- [ ] Database có unique constraint; thao tác claim là nguyên tử.
-- [ ] Thay đổi domain, receipt và outbox được commit nhất quán.
-- [ ] Xử lý riêng request đồng thời và lỗi unique constraint.
-- [ ] Retry sau timeout dùng lại key và tra được kết quả đã commit.
-- [ ] Consumer hoặc hệ thống ngoài có cơ chế chống side effect trùng.
-- [ ] Retention của receipt phù hợp retry window và quy định lưu trữ.
-- [ ] Domain invariant vẫn ngăn thao tác nghiệp vụ lần hai khi key hết hạn.
-- [ ] Có integration test với database và test cạnh tranh thực tế.
+- [ ] Clearly define one business intent and which requests share its key.
+- [ ] Keys are server-generated and remain stable across retries, refreshes, and flow resumes.
+- [ ] Keys are scoped appropriately by actor/operation/resource.
+- [ ] Service checks authorization before returning a stored receipt.
+- [ ] Request hash is computed from a normalized payload and compared when a key already exists.
+- [ ] Database enforces a unique constraint; claim operations are atomic.
+- [ ] Domain updates, receipts, and outbox commit atomically.
+- [ ] Concurrent requests and unique-constraint errors are handled cleanly.
+- [ ] Post-timeout retries reuse the key and retrieve committed outcomes.
+- [ ] Consumers or external systems enforce duplicate-side-effect protection.
+- [ ] Receipt retention matches retry windows and audit policies.
+- [ ] Domain invariants still prevent duplicate business actions after keys expire.
+- [ ] Database integration tests and real concurrency tests are in place.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Khi event xác nhận có thể được gửi lại, flow không thể bảo đảm thao tác chỉ chạy một lần. Hãy tạo một idempotency key ổn định cho từng ý định nghiệp vụ, chuyển key qua flow đến command service, ghi receipt với unique constraint và thực hiện thay đổi domain trong transaction. Khi request lặp đến, service xác minh actor và payload rồi trả kết quả đã lưu. Với request đồng thời hoặc side effect ngoài database, cần cơ chế claim nguyên tử, outbox và idempotency ở consumer. Cách thiết kế này giúp cùng một xác nhận có thể được retry an toàn mà không tạo đơn, giao dịch hoặc thông báo trùng.
+When confirmation events can be resent, the flow alone cannot guarantee single execution. Generate a stable idempotency key per business intent, pass that key through the flow to the command service, persist a unique-constrained receipt, and apply domain changes inside a transaction. When duplicate requests arrive, the service verifies actor and payload and returns the stored outcome. For concurrent requests or non-database side effects, combine atomic claims, an outbox, and consumer-side idempotency. This design lets confirmations be retried safely without creating duplicate orders, transactions, or notifications.

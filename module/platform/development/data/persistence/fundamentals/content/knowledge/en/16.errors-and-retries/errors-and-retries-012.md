@@ -1,75 +1,75 @@
-# Báo lỗi phù hợp cho tầng nghiệp vụ mà không lộ chi tiết nhạy cảm
+# Reporting Errors Appropriately to the Business Layer Without Leaking Sensitive Details
 
-Trong chương **Lỗi và thử lại** thuộc **DATA_PERSISTENCE_FUNDAMENTALS**, một nguyên tắc thiết kế quan trọng là: **lỗi xảy ra ở tầng lưu trữ dữ liệu cần được chuyển thành thông tin mà tầng nghiệp vụ có thể xử lý, nhưng không được vô tình tiết lộ cấu trúc cơ sở dữ liệu hoặc dữ liệu nhạy cảm ra bên ngoài**.
+In the **Errors and Retries** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, a core design principle is: **errors occurring in the data storage layer must be translated into information the business layer can act upon, without accidentally exposing database structure or sensitive data externally**.
 
-Ứng dụng Java có thể nhận `SQLException` khi vi phạm ràng buộc, tranh chấp giao dịch, hết kết nối, timeout hoặc gặp sự cố khi `COMMIT`. Nếu service chỉ chuyển nguyên `exception.getMessage()` lên HTTP response, client có thể nhìn thấy SQL, tên bảng/cột, constraint, giá trị tham số hoặc chi tiết về hạ tầng. Nếu ngược lại, service bắt mọi ngoại lệ rồi trả về `"Thao tác thất bại"`, nó có thể đánh mất sự khác biệt giữa **người dùng nhập sai**, **dữ liệu đã thay đổi**, **hệ thống đang tạm gián đoạn** và **kết quả commit chưa rõ**.
+Java applications can receive `SQLException` on constraint violations, transaction conflicts, pool exhaustion, timeouts, or `COMMIT` failures. If a service passes raw `exception.getMessage()` straight into an HTTP response, clients may see SQL queries, table/column/constraint names, parameter values, or infrastructure details. Conversely, if a service catches every exception and returns `"Operation failed"`, it erases the difference between **bad user input**, **changed data**, **temporary system unavailability**, and **unknown commit outcomes**.
 
-Bài học này xây dựng một hợp đồng lỗi phù hợp với ranh giới persistence Java: phân loại lỗi có ngữ cảnh, chuyển sang mã lỗi ổn định cho nghiệp vụ/API, giữ nguyên nhân để điều tra nội bộ, quyết định retry an toàn và kiểm chứng rằng đường trả lỗi không làm lộ dữ liệu.
+This lesson builds an error contract suited to Java persistence boundaries: contextual error classification, mapping to stable business/API error codes, preserving causes for internal investigation, making safe retry decisions, and verifying error paths do not leak data.
 
-## 1. Lỗi có nhiều đối tượng nhận, không chỉ một thông báo
+## 1. Errors Have Multiple Audiences, Not Just One Message
 
-Một lỗi DB có ít nhất ba cách diễn đạt khác nhau:
+A DB error has at least three distinct representations:
 
-| Người nhận | Cần biết | Không nên nhận |
+| Audience | Needs to Know | Must Not Receive |
 | --- | --- | --- |
-| **Service / tầng nghiệp vụ** | Loại lỗi, thao tác nào thất bại, có thể xử lý hoặc thử lại không, trạng thái commit có rõ không | Chi tiết phụ thuộc driver khi không cần thiết |
-| **API client / người dùng** | Mã lỗi công khai ổn định, thông báo ngắn dễ hiểu, hướng xử lý được phép, mã tham chiếu để hỗ trợ | SQL, stack trace, hostname DB, username kết nối, thông tin của người khác |
-| **Vận hành / điều tra nội bộ** | Correlation ID, tên thao tác đã chuẩn hóa, loại lỗi, SQLSTATE, thời lượng, điểm lỗi, dấu hiệu retry | Password, access token, dữ liệu cá nhân nguyên văn, toàn bộ tham số SQL nhạy cảm |
+| **Service / business layer** | Error category, which operation failed, whether handling or retrying is safe, whether commit state is clear | Unnecessary driver-specific details |
+| **API client / end user** | Stable public error code, concise understandable message, permitted next step, support reference ID | SQL, stack traces, DB hostnames, connection usernames, other users' data |
+| **Operations / internal investigation** | Correlation ID, standardized operation name, error kind, SQLSTATE, duration, failure point, retry signals | Passwords, access tokens, raw personal data, full sensitive SQL parameters |
 
-Mỗi tầng có một trách nhiệm riêng:
+Each layer has a clear responsibility:
 
 ```mermaid
 flowchart TD
-    A["PostgreSQL / JDBC: SQLException, SQLSTATE"] --> B["Persistence adapter: phân loại lỗi có ngữ cảnh"]
-    B --> C["Service: quyết định hành vi nghiệp vụ và retry"]
-    C --> D["API boundary: mã lỗi công khai + HTTP status"]
-    D --> E["Client: thông báo an toàn, hướng xử lý"]
-    B --> F["Telemetry nội bộ: dữ liệu đã lọc + correlation ID"]
+    A["PostgreSQL / JDBC: SQLException, SQLSTATE"] --> B["Persistence adapter: contextual error classification"]
+    B --> C["Service: business behavior and retry decisions"]
+    C --> D["API boundary: public error code + HTTP status"]
+    D --> E["Client: safe message, actionable guidance"]
+    B --> F["Internal telemetry: sanitized data + correlation ID"]
     C --> F
 ```
 
-**Thông báo công khai và thông tin điều tra nội bộ không phải cùng một chuỗi.** Cách thiết kế an toàn là tạo mã lỗi có cấu trúc và thông điệp công khai do ứng dụng sở hữu, thay vì tái sử dụng văn bản lỗi do database/driver sinh ra.
+**Public messages and internal diagnostic details are not the same string.** A safe design creates structured error codes and public messages owned by the application rather than reusing text generated by the database or driver.
 
-### 1.1. Tình huống điển hình
+### 1.1. Typical Scenario
 
-Giả sử hệ thống đăng ký tài khoản gọi:
+Suppose account registration executes:
 
 ```sql
 INSERT INTO users(email, password_hash)
 VALUES (?, ?);
 ```
 
-Database trả lỗi trùng unique key trên `users.email`. Một thông điệp JDBC có thể chứa tên constraint, dữ liệu xung đột hoặc chi tiết phụ thuộc phiên bản/driver. Những chi tiết này hữu ích để phân tích nhưng **không được mặc nhiên dùng làm HTTP response**:
+The database returns a unique key error on `users.email`. A JDBC message may include the constraint name, conflicting value, or driver/version specifics. Those details help analysis, yet **must never default to being the HTTP response**:
 
 ```text
-Không nên trả cho client:
+Do not return to client:
   "duplicate key value violates unique constraint users_email_key ..."
 
-Có thể trả khi sản phẩm cho phép xác nhận tình trạng email:
+Acceptable when product rules allow confirming email existence:
   code: "EMAIL_ALREADY_REGISTERED"
-  message: "Email này đã được sử dụng."
+  message: "This email is already in use."
 
-Nếu nguy cơ dò tài khoản cao (ví dụ endpoint khôi phục mật khẩu):
-  message: "Nếu thông tin phù hợp, hướng dẫn sẽ được gửi tới bạn."
+When account enumeration risk is high (e.g., password reset endpoint):
+  message: "If the details match, instructions will be sent to you."
 ```
 
-Thông báo công khai phụ thuộc **quy tắc sản phẩm và chính sách bảo mật**, không chỉ SQLSTATE. Một lỗi unique trong quy trình đăng ký và trong quy trình lưu khóa idempotency có thể cần hai cách xử lý hoàn toàn khác nhau.
+Public messages depend on **product rules and security policies**, not solely on SQLSTATE. A unique error during registration versus during idempotency-key insertion can require two completely different responses.
 
-## 2. Phân loại lỗi trước khi chuyển thành lỗi nghiệp vụ
+## 2. Classify Errors Before Translating Into Business Errors
 
-Không phải ngoại lệ persistence nào cũng có nghĩa là một “business error”. Nên phân biệt **lỗi nghiệp vụ đã dự kiến**, **xung đột do đồng thời**, **sự cố hạ tầng** và **lỗi lập trình/mô hình dữ liệu**.
+Not every persistence exception means a "business error." Distinguish **expected business errors**, **concurrency conflicts**, **infrastructure outages**, and **programming/data-model bugs**.
 
-| Nhóm | Ví dụ | Điều service cần quyết định |
+| Category | Example | What Service Must Decide |
 | --- | --- | --- |
-| **Kiểm tra đầu vào** | Số lượng đặt hàng nhỏ hơn hoặc bằng 0 | Từ chối sớm ở application layer, không cần gửi SQL |
-| **Kết quả nghiệp vụ không thỏa điều kiện** | `UPDATE ... WHERE available >= ?` ảnh hưởng 0 hàng | Trả `OUT_OF_STOCK` hoặc xử lý tình huống không tồn tại theo chính sách |
-| **Vi phạm toàn vẹn dữ liệu** | Unique, foreign key, NOT NULL, CHECK | Có phải xung đột nghiệp vụ đã biết, dữ liệu sai do lập trình, hay trạng thái thay đổi? |
-| **Xung đột đồng thời** | Serialization failure, deadlock, optimistic lock conflict | Có thể retry toàn bộ transaction không; sau bao nhiêu lần thì báo thất bại? |
-| **Tạm mất khả dụng** | Không lấy được connection, timeout kết nối, DB unavailable | Có được retry không, khi nào giảm tải hoặc trả thông báo tạm gián đoạn? |
-| **Không chắc kết quả** | Mất mạng trong lúc `commit()` | Phải tra cứu kết quả bền vững trước khi lặp lại thao tác |
-| **Lỗi không dự kiến** | SQL sai, thiếu cột sau migration, permission DB bị cấu hình sai | Báo lỗi hệ thống chung, cảnh báo vận hành; không biến thành lỗi nhập liệu |
+| **Input validation** | Order quantity less than or equal to 0 | Reject early in the application layer without sending SQL |
+| **Unmet business condition** | `UPDATE ... WHERE available >= ?` affects 0 rows | Return `OUT_OF_STOCK` or handle non-existence per policy |
+| **Data integrity violation** | Unique, foreign key, NOT NULL, CHECK | Is this a known business conflict, invalid data from a bug, or changed state? |
+| **Concurrency conflict** | Serialization failure, deadlock, optimistic lock conflict | Can the entire transaction be retried; after how many tries should it fail? |
+| **Temporary unavailability** | Cannot acquire connection, connect timeout, DB unavailable | Can it retry, when to shed load, or return a temporary outage message? |
+| **Uncertain outcome** | Network drop during `commit()` | Must query durable state before repeating the operation |
+| **Unexpected error** | Bad SQL, missing column after migration, misconfigured DB permissions | Return generic system error, alert ops; never turn into input error |
 
-Ví dụ `UPDATE` có điều kiện:
+Example conditional `UPDATE`:
 
 ```sql
 UPDATE products
@@ -77,147 +77,147 @@ SET available = available - ?
 WHERE id = ? AND available >= ?;
 ```
 
-Nếu số hàng cập nhật là `0`, đây có thể là **kết quả có điều kiện đã được thiết kế** chứ không phải `SQLException`. Service cần biết có đủ hàng hay sản phẩm có tồn tại không (nếu được phép tiết lộ), từ đó tạo lỗi nghiệp vụ. Ngược lại, mọi lỗi constraint đều chuyển thành `OUT_OF_STOCK` là sai; ràng buộc không liên quan có thể phản ánh lỗi dữ liệu hoặc bug.
+If the updated row count is `0`, that can be an **intentionally designed conditional outcome** rather than a `SQLException`. The service needs to know whether stock was insufficient or the product missing (if permitted to disclose), producing the right business error. Conversely, turning every constraint error into `OUT_OF_STOCK` is wrong; an unrelated constraint may indicate bad data or a bug.
 
-### 2.1. Error code phải độc lập với lời văn
+### 2.1. Error Codes Must Be Independent of Prose
 
-Mã lỗi như `OUT_OF_STOCK`, `ORDER_STATE_CONFLICT`, `DATA_ACCESS_UNAVAILABLE` là phần của hợp đồng giữa service và client; thông điệp hiển thị có thể được bản địa hóa hoặc điều chỉnh mà không đổi mã.
+Error codes like `OUT_OF_STOCK`, `ORDER_STATE_CONFLICT`, and `DATA_ACCESS_UNAVAILABLE` form part of the contract between service and client; display messages can be localized or tweaked without breaking error codes.
 
-Không đặt thông điệp của driver như `"ERROR: relation ... does not exist"` làm mã lỗi công khai. Văn bản này có thể thay đổi khi nâng cấp DB, khác giữa môi trường và vô tình chứa chi tiết hạ tầng. **Mã lỗi công khai nên là tập hữu hạn, được định nghĩa, kiểm thử và tài liệu hóa**.
+Never use driver text like `"ERROR: relation ... does not exist"` as a public error code. That wording can change across DB upgrades, differ between environments, and accidentally expose infrastructure details. **Public error codes should be a finite, well-defined, tested, and documented set**.
 
-## 3. SQLSTATE hữu ích, nhưng chỉ là điểm bắt đầu
+## 3. SQLSTATE Is Helpful, Yet Only a Starting Point
 
-Trong JDBC, `SQLException.getSQLState()` cung cấp mã trạng thái SQL khi driver hỗ trợ. SQLSTATE thường ổn định hơn việc tìm chuỗi trong `getMessage()`, nhưng **cùng một mã có thể cần những quyết định nghiệp vụ khác nhau** tùy thao tác đang chạy.
+In JDBC, `SQLException.getSQLState()` gives the SQL status code when supported by the driver. SQLSTATE is generally far more stable than searching `getMessage()`, yet **the same code may require different business decisions** depending on the operation running.
 
-Ví dụ thường gặp với **PostgreSQL**:
+Common **PostgreSQL** examples:
 
-| SQLSTATE | Ý nghĩa PostgreSQL | Xử lý gợi ý |
+| SQLSTATE | PostgreSQL Meaning | Suggested Handling |
 | --- | --- | --- |
-| `23505` | `unique_violation` | Phân tích constraint **đã biết** và ngữ cảnh thao tác; có thể trả xung đột, hoặc xử lý idempotency |
-| `23503` | `foreign_key_violation` | Xác định quan hệ dữ liệu; tránh lộ ID/tên bảng hoặc sự tồn tại tài nguyên không được phép |
-| `23502` | `not_null_violation` | Có thể là lỗi validate bị bỏ qua hoặc bug ở mapper; không mặc nhiên đổ lỗi người dùng |
-| `23514` | `check_violation` | Xác định bất biến nào bị vi phạm và liệu có thuộc hợp đồng nghiệp vụ công khai |
-| `40001` | `serialization_failure` | Transaction thất bại vì xung đột; cân nhắc retry **toàn bộ** đơn vị công việc |
-| `40P01` | `deadlock_detected` | Rollback và cân nhắc retry toàn bộ transaction có giới hạn |
-| `55P03` | `lock_not_available` | Có thể do `NOWAIT`/`lock_timeout`; quyết định chờ lại hay từ chối dựa trên operation/deadline |
-| `57014` | `query_canceled` | Có thể do timeout hoặc hủy thủ công; phải biết ai hủy và deadline còn hay không |
-| `08006` | `connection_failure` | Kiểm tra giai đoạn lỗi; nếu ở gần commit, kết quả có thể **không rõ** |
+| `23505` | `unique_violation` | Inspect **known** constraint and operation context; return conflict or handle idempotency |
+| `23503` | `foreign_key_violation` | Identify data relationship; avoid leaking IDs, table names, or unauthorized resource existence |
+| `23502` | `not_null_violation` | Likely skipped validation or mapper bug; do not blindly blame user |
+| `23514` | `check_violation` | Identify which invariant failed and whether it belongs to the public business contract |
+| `40001` | `serialization_failure` | Transaction failed due to contention; consider retrying the **entire** unit of work |
+| `40P01` | `deadlock_detected` | Roll back and consider bounded retry of entire transaction |
+| `55P03` | `lock_not_available` | Possibly `NOWAIT`/`lock_timeout`; decide wait vs. reject per operation/deadline |
+| `57014` | `query_canceled` | Possibly timeout or manual cancel; know who canceled and whether deadline remains |
+| `08006` | `connection_failure` | Check failure phase; if near commit, outcome may be **unknown** |
 
-Các mã thuộc **lớp `23`** thường chỉ integrity constraint violation; **lớp `40`** liên quan transaction rollback; **lớp `08`** liên quan connection exception. Nhưng không được suy ra rằng mọi SQLSTATE lớp `40` đều retry an toàn, hoặc mọi lớp `08` đều chỉ cần thực thi lại lệnh SQL cuối cùng.
+Codes in **class `23`** generally indicate integrity constraint violations; **class `40`** relates to transaction rollback; **class `08`** relates to connection exceptions. Never conclude that all class `40` SQLSTATEs are safe to retry, or that all class `08` errors simply need re-running the last SQL command.
 
-Ngoài SQLSTATE, `SQLException` còn có `getErrorCode()`, `getNextException()` và chuỗi nguyên nhân. Driver có thể cung cấp metadata có cấu trúc về tên constraint. **Chỉ nên dùng chi tiết phụ thuộc driver bên trong adapter**, với kiểm tra tương thích phiên bản. Không phân tích `getMessage()` bằng `contains("duplicate")`, `contains("email")` hoặc regex phụ thuộc ngôn ngữ hệ thống.
+Beyond SQLSTATE, `SQLException` exposes `getErrorCode()`, `getNextException()`, and the cause chain. Drivers may provide structured metadata about constraint names. **Use driver-specific details only inside adapters**, with version-compatibility checks. Never parse `getMessage()` with `contains("duplicate")`, `contains("email")`, or locale-dependent regexes.
 
-### 3.1. Mã lỗi không đủ để hiểu tính xác định của kết quả
+### 3.1. Error Codes Alone Cannot Tell Outcome Certainty
 
-Hai lần `connection_failure` có thể khác hoàn toàn:
+Two `connection_failure` occurrences can differ completely:
 
-1. **Không tạo được kết nối trước khi gửi SQL:** chưa có transaction nào được thực thi qua kết nối đó. Retry kết nối có thể phù hợp nếu deadline và tải cho phép.
-2. **Đứt mạng sau khi gửi `COMMIT`:** client không biết database đã commit hay chưa. Gửi lại lệnh chuyển tiền hoặc tạo đơn có thể tạo side effect hai lần.
+1. **Failed to connect before sending SQL:** no transaction executed over that connection. Retrying the connection may fit if deadlines and load permit.
+2. **Network dropped after sending `COMMIT`:** the client does not know whether the database committed. Resending a transfer or order creation can duplicate side effects.
 
-Vì thế, ngữ cảnh quan trọng gồm **giai đoạn** (`CONNECT`, `EXECUTE`, `COMMIT`), **loại thao tác** (chỉ đọc, ghi có idempotency, ghi không idempotent) và **trạng thái xác nhận bền vững**. Không đưa ra quyết định retry chỉ từ một dòng `SQLSTATE`.
+Thus, essential context includes **phase** (`CONNECT`, `EXECUTE`, `COMMIT`), **operation kind** (read-only, idempotent write, non-idempotent write), and **durable confirmation state**. Never decide retries from a single `SQLSTATE` line alone.
 
-## 4. Thiết kế hợp đồng lỗi qua các ranh giới
+## 4. Designing Error Contracts Across Boundaries
 
-Thay vì chuyển `SQLException` xuyên suốt controller, nên phân tách ba loại thông tin:
+Instead of letting `SQLException` leak all the way through controllers, separate three kinds of information:
 
-1. **Lỗi persistence nội bộ:** thể hiện việc DB không thực hiện đúng yêu cầu kỹ thuật; chứa loại lỗi, operation, nguyên nhân gốc và ngữ cảnh cần thiết để điều tra.
-2. **Kết quả/lỗi nghiệp vụ:** service quyết định yêu cầu có thể được chấp nhận không, có nên đổi trạng thái, yêu cầu người dùng làm lại hay kích hoạt quy trình xác minh.
-3. **Lỗi API công khai:** chỉ chứa thông tin đã được phép lộ cho client; không phụ thuộc vào tên bảng, vendor error code hoặc SQL.
+1. **Internal persistence error:** represents the DB failing to fulfill a technical request; holds error kind, operation, root cause, and diagnostic context.
+2. **Business outcome/error:** service decides whether the request can succeed, change state, ask the user to retry, or trigger verification.
+3. **Public API error:** holds only details cleared for client exposure; independent of table names, vendor error codes, or SQL.
 
-Một hợp đồng API tối giản:
+Minimal public API contract:
 
 ```json
 {
   "code": "ORDER_STATE_CONFLICT",
-  "message": "Đơn hàng đã thay đổi trạng thái. Vui lòng tải lại.",
+  "message": "The order status has changed. Please reload.",
   "requestId": "req-8f3a..."
 }
 ```
 
-Đây là một **ví dụ payload minh họa**, không phải log gốc từ DB. `requestId` chỉ là mã tham chiếu không mang thông tin cá nhân; trong hệ thống thực nên tạo hoặc xác minh nó tại ranh giới request, giới hạn độ dài và ký tự hợp lệ. Nếu dùng chuẩn Problem Details cho HTTP APIs, có thể đặt mã ứng dụng trong trường mở rộng và tuân thủ hợp đồng công khai tương ứng; nguyên tắc không lộ nguyên nhân nội bộ vẫn giữ nguyên.
+This is an **illustrative payload example**, not a raw DB log. `requestId` is a non-PII reference identifier; in production, generate or validate it at the request boundary, bounding length and allowed characters. If using Problem Details for HTTP APIs, place application codes in extension fields while respecting the public contract; the rule against leaking internal causes stays the same.
 
-### 4.1. Phân tầng mã lỗi
+### 4.1. Layering Error Codes
 
-| Tầng | Kiểu thông tin gợi ý | Ví dụ |
+| Layer | Suggested Information Kind | Example |
 | --- | --- | --- |
-| Repository/adapter | `INTEGRITY_CONFLICT`, `TRANSACTION_ABORTED`, `CONNECTION_FAILURE`, `UNKNOWN_PERSISTENCE_FAILURE` | `23505` được nhận diện là vi phạm unique |
-| Use case/service | `OUT_OF_STOCK`, `ORDER_STATE_CONFLICT`, `REQUEST_ALREADY_PROCESSED`, `TEMPORARILY_UNAVAILABLE` | Dữ liệu vừa thay đổi, yêu cầu đặt hàng không còn hợp lệ |
-| HTTP/API | Mã công khai, thông báo đã lọc, trạng thái HTTP, request ID | `409` và `"ORDER_STATE_CONFLICT"` |
+| Repository/adapter | `INTEGRITY_CONFLICT`, `TRANSACTION_ABORTED`, `CONNECTION_FAILURE`, `UNKNOWN_PERSISTENCE_FAILURE` | `23505` classified as unique violation |
+| Use case/service | `OUT_OF_STOCK`, `ORDER_STATE_CONFLICT`, `REQUEST_ALREADY_PROCESSED`, `TEMPORARILY_UNAVAILABLE` | Data changed concurrently, order request no longer valid |
+| HTTP/API | Public code, sanitized message, HTTP status, request ID | `409` and `"ORDER_STATE_CONFLICT"` |
 
-Không nhất thiết mỗi tầng phải định nghĩa hàng chục lớp exception. Một `enum` nội bộ và một exception có cấu trúc có thể đủ cho nhiều dịch vụ nhỏ. Nhưng **ý nghĩa phải rõ ràng**, và exception của driver không được trở thành một phần của hợp đồng JSON.
+Each layer does not need dozens of exception classes. One internal `enum` and one structured exception suffice for many small services. Yet **meanings must be clear**, and driver exceptions must never become part of the JSON contract.
 
-### 4.2. Tại sao không ánh xạ 1–1 từ SQLSTATE sang HTTP status?
+### 4.2. Why Not Map 1–1 From SQLSTATE to HTTP Status?
 
-Cùng `23505` có thể xuất hiện khi:
+The same `23505` can arise when:
 
-- Người dùng đăng ký bằng email đã có: có thể là `409 Conflict`, hoặc thông báo chung để tránh dò tài khoản.
-- Hệ thống ghi `request_id` đã xử lý: nếu nội dung yêu cầu trùng khớp, nên **trả lại kết quả cũ**, không nhất thiết coi là lỗi.
-- Dịch vụ tạo khóa định danh bị lỗi: có thể là bug ở ứng dụng, cần `500` với thông báo công khai chung.
-- Một worker xử lý cùng sự kiện hai lần: có thể là trùng lặp dự kiến, không nên phát cảnh báo nghiêm trọng mỗi lần.
+- A user registers with an existing email: possibly `409 Conflict`, or a generic message to avoid account enumeration.
+- The system inserts an already-processed `request_id`: if payloads match, **return the old outcome** rather than treating it as an error.
+- An ID-generator service bugs out: an application bug requiring `500` with a generic public message.
+- A worker processes the same event twice: expected duplication that should not page ops every time.
 
-Do đó, adapter có thể phân loại `23505` là **vi phạm unique**; service cần biết *ràng buộc nào, thao tác nào, quyền người dùng và chính sách nghiệp vụ nào* trước khi quyết định cách phản hồi. Nếu cần phân biệt constraint, dùng metadata có cấu trúc do driver hỗ trợ và **danh sách tên constraint nội bộ được cho phép**. Đừng trích tên constraint ra HTTP response.
+Hence, the adapter classifies `23505` as a **unique violation**; the service must know *which constraint, which operation, which user permissions, and which business policy* apply before deciding the response. When distinguishing constraints, use driver-supported structured metadata and an **internal allowlist of known constraint names**. Never extract constraint names into HTTP responses.
 
-## 5. Ranh giới bảo mật: không làm lộ thông tin nhạy cảm
+## 5. Security Boundary: Never Leak Sensitive Details
 
-Thông điệp DB đôi khi chứa giá trị đầu vào, danh tính bản ghi trùng, tên cơ sở dữ liệu, bảng, cột, index, đường dẫn tệp hoặc chi tiết kết nối. Stack trace có thể bộc lộ phiên bản thư viện và luồng thực thi nội bộ. Một số rủi ro phổ biến:
+DB messages sometimes contain input values, conflicting record identities, database/table/column/index names, file paths, or connection details. Stack traces can expose library versions and internal execution paths. Common risks:
 
-| Thông tin bị lộ | Ví dụ | Nguy cơ |
+| Leaked Information | Example | Risk |
 | --- | --- | --- |
-| Câu SQL hoặc tham số SQL | Giá trị email, token hoặc điều kiện truy vấn | Lộ dữ liệu cá nhân, cấu trúc truy vấn, bí mật |
-| Tên bảng, cột, constraint | `users_email_key`, `private_customer_records` | Tiết lộ cấu trúc hệ thống; hỗ trợ suy đoán dữ liệu |
-| Hostname, URL kết nối, username DB | `db-internal:5432`, tên tài khoản dịch vụ | Lộ thông tin hạ tầng, tăng diện tấn công |
-| Stack trace, tên package, đường dẫn | `com.company.storage.internal...` | Tiết lộ chi tiết implementation, công nghệ |
-| Sự tồn tại của bản ghi không được phép truy cập | “Tài khoản 12345 tồn tại nhưng bạn bị cấm xem” | Enumeration và rò rỉ dữ liệu giữa các tenant |
-| Nội dung exception từ dịch vụ ngoài | URL, nội dung request, credential vô tình được ghép vào thông báo | Vượt ranh giới bí mật của các hệ thống tích hợp |
+| SQL text or parameters | Email values, tokens, or query predicates | Exposes personal data, query structure, secrets |
+| Table, column, constraint names | `users_email_key`, `private_customer_records` | Reveals system schema; aids data inference |
+| Hostnames, connection URLs, DB usernames | `db-internal:5432`, service account names | Leaks infrastructure topology, widens attack surface |
+| Stack traces, package names, paths | `com.company.storage.internal...` | Exposes implementation details and tech stack |
+| Existence of unauthorized records | "Account 12345 exists, but you are forbidden" | Enumeration and cross-tenant data leakage |
+| External service exception text | URLs, request bodies, credentials concatenated into messages | Crosses secret boundaries across integrated systems |
 
-**Không chỉ lọc ở controller.** Lỗi có thể đi qua REST API, GraphQL, gRPC, message handler, log, email hỗ trợ hoặc trang lỗi HTML. Cần quy định chính sách hiển thị cho từng kênh và dùng một lớp chuyển đổi ở ranh giới thích hợp.
+**Do not sanitize only in controllers.** Errors can exit via REST APIs, GraphQL, gRPC, message handlers, logs, support emails, or HTML error pages. Define display policies per channel and apply translation at the right boundary.
 
-### 5.1. Hai phản hồi khác nhau cho cùng trạng thái DB
+### 5.1. Two Different Responses for the Same DB State
 
-Khi người dùng đã được xác thực và có quyền biết trạng thái của **đơn hàng do mình sở hữu**, thông báo cụ thể có thể hữu ích:
+When an authenticated user has permission to know the state of **their own order**, a specific message helps:
 
 ```json
 {
   "code": "ORDER_STATE_CONFLICT",
-  "message": "Đơn hàng đã được xử lý ở nơi khác. Hãy tải lại.",
+  "message": "The order was already processed elsewhere. Please reload.",
   "requestId": "req-47d1..."
 }
 ```
 
-Nếu người gọi đang dò một tài nguyên không được phép truy cập, phản hồi có thể chủ ý **không phân biệt không tồn tại và không có quyền**:
+When a caller probes an unauthorized resource, the response can intentionally **not distinguish non-existence from lack of permission**:
 
 ```json
 {
   "code": "RESOURCE_NOT_FOUND",
-  "message": "Không tìm thấy tài nguyên được yêu cầu.",
+  "message": "The requested resource was not found.",
   "requestId": "req-47d1..."
 }
 ```
 
-Việc chọn trả `404` hay `403`, hoặc công khai thông tin trùng email hay không, là **quyết định bảo mật/sản phẩm**. Không được suy từ `foreign_key_violation` hoặc `unique_violation` rằng người dùng có quyền biết thực thể nào đang tồn tại.
+Choosing `404` vs. `403`, or whether to disclose duplicate emails, is a **security/product decision**. Never assume from `foreign_key_violation` or `unique_violation` that the user is allowed to know which entity exists.
 
-### 5.2. Không phơi bày `cause` do driver tạo
+### 5.2. Never Expose Driver-Generated `cause`
 
-Giữ `SQLException` như **nguyên nhân nội bộ** có thể giúp điều tra, nhưng framework/API serializer không được tự động tuần tự hóa trường `cause`, `stackTrace`, `suppressed`, `nextException` hoặc toàn bộ đối tượng exception thành response.
+Keeping `SQLException` as an **internal cause** aids investigation, yet framework/API serializers must never automatically serialize `cause`, `stackTrace`, `suppressed`, `nextException`, or the whole exception object into responses.
 
-Tránh trả:
+Avoid returning:
 
 ```java
 return ResponseEntity.status(500).body(exception.getMessage());
 ```
 
-Và tránh dạng:
+And avoid patterns like:
 
 ```java
 return Map.of("error", exception.toString(),
               "stackTrace", exception.getStackTrace());
 ```
 
-Thay vào đó, API layer chủ động dựng **DTO công khai** từ mã lỗi đã được cho phép. Bất kỳ endpoint debug/health nào cũng phải có kiểm soát truy cập phù hợp, không bật chế độ trả chi tiết lỗi nội bộ cho người dùng production.
+Instead, the API layer explicitly builds a **public DTO** from allowlisted error codes. Any debug/health endpoint must also have strict access control; never enable returning internal error details to production users.
 
-## 6. Mẫu Java: phân loại lỗi JDBC mà không phụ thuộc văn bản exception
+## 6. Java Pattern: Classifying JDBC Errors Without Relying on Exception Text
 
-Ví dụ sau minh họa một **adapter nội bộ** chuyển một số SQLSTATE của PostgreSQL thành nhóm lỗi chung. Mã không quyết định HTTP status hay thông điệp cuối cùng:
+The example below shows an **internal adapter** translating several PostgreSQL SQLSTATEs into general failure groups. The code does not decide HTTP statuses or final messages:
 
 ```java
 import java.sql.SQLException;
@@ -269,9 +269,9 @@ final class SqlFailureClassifier {
 }
 ```
 
-Mã trên **cố ý bảo thủ**: trạng thái unknown được chuyển thành `OTHER`, không tự đoán đó là lỗi người dùng. Trong triển khai thật cần xử lý chuỗi `getNextException()` và exception wrapper của driver/framework khi cần, đồng thời kiểm tra cách driver cung cấp SQLSTATE. Không được gán `OTHER` thành lỗi nhập liệu hoặc tự retry vô hạn.
+This code is **deliberately conservative**: unknown states map to `OTHER` rather than guessing user error. Production code should walk `getNextException()` and driver/framework exception wrappers when needed, and verify how the driver populates SQLSTATE. Never map `OTHER` to bad user input or infinite retries.
 
-Một repository có thể dùng adapter như sau:
+A repository can use the adapter like this:
 
 ```java
 public int decreaseStock(Connection c, long productId, int qty) {
@@ -295,35 +295,35 @@ public int decreaseStock(Connection c, long productId, int qty) {
 }
 ```
 
-`Connection` do caller sở hữu, nên repository **không đóng** nó. `PreparedStatement` do repository tạo nên được đóng bằng `try-with-resources`. Ví dụ chỉ thể hiện ánh xạ lỗi của **một** phương thức; ứng dụng thực tế cần quản lý transaction bao trọn việc trừ kho và tạo đơn. Nếu phương thức ảnh hưởng `0` hàng, service xử lý như kết quả nghiệp vụ **không đủ hàng hoặc không tồn tại**, không ném `StorageException` chỉ vì `0` hàng.
+The `Connection` is owned by the caller, so the repository **does not close** it. `PreparedStatement` is created by the repository and closed via `try-with-resources`. The example only illustrates error mapping for **one** method; real apps manage transactions spanning stock deduction and order creation. When the method affects `0` rows, the service handles it as a business outcome (**insufficient stock or missing item**), rather than throwing `StorageException` solely for `0` rows.
 
-### 6.1. Service chuyển lỗi kỹ thuật thành quyết định nghiệp vụ
+### 6.1. Service Translates Technical Errors Into Business Decisions
 
-Giả sử `reserve(...)` sử dụng một transaction được service hoặc transaction manager quản lý, với repository `decreaseStock(...)` và `createOrder(...)`. Luồng quyết định:
+Suppose `reserve(...)` runs inside a service- or transaction-manager-managed transaction using repositories `decreaseStock(...)` and `createOrder(...)`. Decision flow:
 
 ```text
 input quantity <= 0
-    → INVALID_QUANTITY (không gửi SQL)
+    → INVALID_QUANTITY (no SQL sent)
 
-UPDATE products ... WHERE available >= quantity → 0 hàng
-    → OUT_OF_STOCK (hoặc NOT_FOUND theo ngữ cảnh được phép)
+UPDATE products ... WHERE available >= quantity → 0 rows
+    → OUT_OF_STOCK (or NOT_FOUND per permitted context)
 
-UPDATE thành công, INSERT orders thất bại
-    → rollback toàn bộ transaction
-    → phân loại StorageException theo nguyên nhân và ngữ cảnh
+UPDATE succeeds, INSERT orders fails
+    → roll back entire transaction
+    → classify StorageException by cause and context
 
-COMMIT hoàn tất và đã được xác nhận
-    → trả kết quả thành công theo hợp đồng nghiệp vụ
+COMMIT completes and is confirmed
+    → return success result per business contract
 
-mất kết nối lúc COMMIT
-    → kết quả chưa rõ; tra cứu request_id bền vững trước khi thử lại
+connection lost during COMMIT
+    → outcome unknown; query durable request_id before retrying
 ```
 
-Service không nên chuyển `INTEGRITY_VIOLATION` chung thành `"Bạn nhập sai"`: có thể ứng dụng đang quên điền một cột NOT NULL, sai schema sau migration, hoặc hai giao dịch đang cạnh tranh. Chỉ ánh xạ thành một lỗi nghiệp vụ cụ thể khi có **bằng chứng rõ từ operation và constraint đã biết**, ví dụ một constraint unique dành cho mã đơn hàng do sản phẩm công khai quy định.
+The service should not turn a generic `INTEGRITY_VIOLATION` into `"Invalid input"`: the application may have forgotten a NOT NULL column, hit schema drift after migration, or experienced concurrency contention. Map to a specific business error only with **clear evidence from the operation and a known constraint**, such as a unique constraint for a publicly documented order code.
 
-### 6.2. Không vô tình lộ nguyên nhân qua `StorageException`
+### 6.2. Avoid Accidentally Leaking Causes Through `StorageException`
 
-Đoạn mẫu giữ `SQLException` làm `cause` để tầng nội bộ có thể xác minh SQLSTATE, thời điểm lỗi và các liên kết trong chuỗi exception. Nhưng chỉ serialize **DTO lỗi công khai**, ví dụ:
+The sample retains `SQLException` as `cause` so internal layers can inspect SQLSTATE, failure timing, and exception chain links. Yet serialize only a **public error DTO**, for example:
 
 ```java
 public record ApiError(
@@ -336,80 +336,80 @@ public final class SafeErrorResponses {
     public static ApiError unavailable(String requestId) {
         return new ApiError(
             "DATA_ACCESS_UNAVAILABLE",
-            "Hệ thống tạm thời chưa thể xử lý yêu cầu.",
+            "The system is temporarily unable to process the request.",
             requestId
         );
     }
 }
 ```
 
-Phần API có thể dùng mã/ thông điệp khác tùy lỗi nghiệp vụ đã được xác nhận. `ApiError` không có trường `Throwable`, `SQLException`, `query` hay `stackTrace`. **Không để serializer tự quét toàn bộ exception nội bộ** hoặc xuất nguyên `getCause()` ra JSON.
+The API may use other codes/messages depending on confirmed business errors. `ApiError` contains no `Throwable`, `SQLException`, `query`, or `stackTrace` fields. **Never let serializers automatically traverse entire internal exceptions** or emit `getCause()` into JSON.
 
-## 7. Retry đúng chỗ: loại lỗi, phạm vi và tính an toàn
+## 7. Retrying at the Right Place: Error Type, Scope, and Safety
 
-Một lỗi “có khả năng tạm thời” chưa đủ để quyết định thử lại. Cần trả lời ba câu:
+An error being "potentially transient" is not enough to retry. Answer three questions:
 
-1. **Đơn vị cần retry là gì?** Một lần lấy kết nối, một lệnh SELECT, hay **toàn bộ transaction**?
-2. **Có thể chạy lại mà không tạo side effect trùng?** Có `request_id`/idempotency hay không?
-3. **Kết quả lần trước đã rõ chưa?** Nếu mất mạng ở `COMMIT`, một lỗi kỹ thuật không chứng minh database chưa commit.
+1. **What is the retry unit?** Acquiring a connection, one `SELECT`, or the **entire transaction**?
+2. **Can it re-run without duplicate side effects?** Is there a `request_id`/idempotency mechanism?
+3. **Is the previous outcome known?** If network dropped at `COMMIT`, a technical error does not prove the database did not commit.
 
-| Tình huống | Có thể xử lý thế nào? | Điều tuyệt đối cần tránh |
+| Situation | How to Handle | What Must Be Avoided |
 | --- | --- | --- |
-| Serialization failure `40001` | Rollback transaction, thử lại **toàn bộ nghiệp vụ** với dữ liệu đọc mới, có giới hạn | Chỉ chạy lại câu `UPDATE` cuối trong transaction đã bị hủy |
-| Deadlock `40P01` | Rollback, retry toàn bộ transaction khi nghiệp vụ hỗ trợ | Retry liên tục không giới hạn, tạo thêm tranh chấp |
-| Pool không cấp connection trước khi gửi SQL | Có thể đợi ngắn, trả 503 hoặc giảm tải theo deadline và chính sách | Coi mọi connection timeout là lỗi nhập liệu |
-| Unique conflict đã biết | Trả xung đột hoặc xử lý duplicate/idempotency theo hợp đồng | Retry cùng `INSERT` mãi mà không thay điều kiện |
-| Query bị cancel / statement timeout | Kiểm tra deadline, loại truy vấn và trạng thái transaction | Retry ngay cả khi client đã hủy hoặc thời hạn đã hết |
-| Kết nối đứt khi `COMMIT` | Tra cứu kết quả bằng mã nghiệp vụ duy nhất, xác minh trước khi retry | Giả định lần trước rollback rồi trừ tiền/tạo đơn lần nữa |
-| SQL sai, cột thiếu, permission DB sai | Cảnh báo vận hành, sửa cấu hình/schema | Retry vô hạn một lỗi không thể tự hết |
+| Serialization failure `40001` | Roll back transaction, bounded retry of **entire business flow** with fresh reads | Re-running only the final `UPDATE` inside an aborted transaction |
+| Deadlock `40P01` | Roll back, retry entire transaction when business supports it | Unbounded immediate retries creating more contention |
+| Pool failed to grant connection before SQL | Brief wait, return 503, or shed load per deadline and policy | Treating every connection timeout as user input error |
+| Known unique conflict | Return conflict or handle duplicate/idempotency per contract | Repeating the exact same `INSERT` forever without changing conditions |
+| Canceled query / statement timeout | Check deadlines, query type, and transaction state | Retrying even after client canceled or deadline passed |
+| Connection dropped during `COMMIT` | Look up outcome by unique business ID, verify before retrying | Assuming prior attempt rolled back and debiting/creating orders again |
+| Bad SQL, missing column, wrong DB permissions | Alert ops, fix configuration/schema | Infinite retries on an error that cannot resolve itself |
 
-### 7.1. Backoff, jitter và ngân sách retry
+### 7.1. Backoff, Jitter, and Retry Budgets
 
-Khi có quyền retry, nên áp dụng **giới hạn số lần**, **backoff** và **jitter** (thêm dao động ngẫu nhiên vào thời gian đợi) để giảm nguy cơ nhiều client cùng đổ dồn truy vấn vào DB vừa hồi phục.
+When retries are permitted, apply **attempt limits**, **backoff**, and **jitter** (randomized variance in wait durations) to lower the risk of clients swarming a recovering DB simultaneously.
 
-Ví dụ một chính sách minh họa:
+Illustrative policy example:
 
 ```text
-Lần đầu: gọi transaction một lần
-Nếu gặp xung đột được phép retry:
-  lần 1 → đợi khoảng 50–100 ms
-  lần 2 → đợi khoảng 100–200 ms
-  lần 3 → đợi khoảng 200–400 ms
-Sau đó → trả lỗi tạm thời hoặc đưa vào cơ chế xử lý được thiết kế
+First try: invoke transaction once
+If eligible conflict occurs:
+  try 1 → wait ~50–100 ms
+  try 2 → wait ~100–200 ms
+  try 3 → wait ~200–400 ms
+Afterward → return transient error or route to designed fallback
 ```
 
-Đây **không phải cấu hình mặc định tối ưu**. Số lần, khoảng chờ và deadline phải phù hợp độ trễ cho phép, tải DB, thời gian chờ khóa và tính chất nghiệp vụ. Không được để nhiều tầng (HTTP client, gateway, service, driver, queue consumer) đều retry độc lập khiến một yêu cầu bị nhân lên quá nhiều lần.
+This is **not an optimal default config**. Counts, delays, and deadlines must fit latency budgets, DB load, lock waits, and business needs. Never let multiple layers (HTTP client, gateway, service, driver, queue consumer) retry independently and multiply one request too many times.
 
-Mỗi lần retry transaction nên dùng **transaction mới với trạng thái đọc mới**, không tái sử dụng kết nối đang lỗi hoặc object JPA đang mang trạng thái thất bại. Nếu thao tác có gửi email hoặc gọi API ngoài, phải tách phần side effect và áp dụng idempotency/outbox phù hợp: rollback DB không hoàn tác email đã gửi.
+Each transaction retry should use a **new transaction with fresh reads**, never reusing a broken connection or a JPA entity holding failed state. If the flow sends emails or calls external APIs, separate side effects via idempotency/outbox: DB rollback does not unsend emails.
 
-### 7.2. Commit chưa rõ không phải “lỗi chắc chắn thất bại”
+### 7.2. Unknown Commit Is Not "Guaranteed Failed"
 
-Xét nghiệp vụ chuyển tiền:
+Consider a transfer:
 
 ```text
-Client → Service → DB: trừ tài khoản A, cộng tài khoản B
+Client → Service → DB: debit account A, credit account B
 Service → DB: COMMIT
-DB: commit thành công, gửi ACK
-Mạng đứt trước khi Service nhận ACK
-Service: ném SQLException/timeout
+DB: commit succeeds, sends ACK
+Network drops before Service receives ACK
+Service: throws SQLException/timeout
 ```
 
-Từ phía service, tồn tại **hai khả năng**: DB đã commit hoặc chưa commit. Nếu service retry ngay với một request mới, tiền có thể chuyển hai lần. Một cơ chế tốt hơn:
+From the service's side, **two possibilities** exist: the DB committed or did not commit. If the service immediately retries with a new request, money can transfer twice. Better approach:
 
-1. Gắn `request_id` duy nhất cho yêu cầu và ràng buộc `UNIQUE` hoặc primary key ở DB.
-2. Ghi trạng thái yêu cầu cùng transaction với thay đổi tiền, đối chiếu các tham số có ảnh hưởng nghiệp vụ.
-3. Khi mất kết nối ở commit, **không suy diễn kết quả**; tra cứu trạng thái đã ghi bền vững qua một kết nối khỏe mạnh, ưu tiên nguồn đọc đủ mới.
-4. Nếu tìm thấy yêu cầu đã hoàn tất và nội dung trùng, trả kết quả đã lưu; nếu còn không chắc, phản hồi trạng thái chưa xác định và cung cấp cơ chế tra cứu lại thay vì làm lại mù quáng.
+1. Attach a unique `request_id` to the request and enforce `UNIQUE` or primary key in the DB.
+2. Save request state in the same transaction as money changes, matching business-significant parameters.
+3. On commit-time disconnect, **do not guess the outcome**; query durably saved state over a healthy connection, preferring a sufficiently fresh read source.
+4. If the completed request is found with matching content, return the saved result; if still uncertain, return an indeterminate status and offer status lookup instead of blindly redoing it.
 
-Một API có thể trả `202 Accepted` cho yêu cầu đang được xác minh nếu hệ thống thực sự cung cấp quy trình theo dõi trạng thái; nếu chỉ bị gián đoạn DB và không tiếp nhận được công việc, trả `503` có thông báo phù hợp. **Không dùng `202` để che việc hệ thống không biết hoặc không có cơ chế hoàn tất/tra cứu**.
+An API can return `202 Accepted` for requests undergoing verification if the system genuinely provides status tracking; if the DB is simply interrupted and work was not accepted, return `503` with an appropriate message. **Never use `202` to hide the fact that the system does not know or lacks completion/lookup mechanisms**.
 
-## 8. Spring transaction và cách chuyển lỗi qua service
+## 8. Spring Transactions and Propagating Errors Through Services
 
-Với Spring JDBC, Spring Data JPA hoặc Hibernate, exception thô có thể được chuyển sang các kiểu thuộc `DataAccessException`, chẳng hạn xung đột dữ liệu, kết nối hoặc khóa lạc quan. Ánh xạ cụ thể còn phụ thuộc driver, dialect, framework, phiên bản và thao tác. **Không được dựa vào tên một subclass để kết luận mọi loại lỗi trong mọi database có cùng ý nghĩa nghiệp vụ.**
+With Spring JDBC, Spring Data JPA, or Hibernate, raw exceptions may translate into `DataAccessException` types such as data conflicts, connection failures, or optimistic locking errors. Specific mappings depend on driver, dialect, framework, version, and operation. **Never rely solely on a subclass name to assume every error across every database shares the same business meaning.**
 
-Trong ứng dụng imperative với `@Transactional`, quy tắc rollback mặc định của Spring thường áp dụng cho `RuntimeException` và `Error`, nhưng không mặc định cho mọi checked exception. Nếu service bắt ngoại lệ kỹ thuật rồi trả một giá trị bình thường, Spring có thể xem phương thức hoàn tất và **thử commit** giao dịch, trừ khi transaction đã ở trạng thái rollback-only hoặc quy tắc khác có hiệu lực.
+In imperative apps with `@Transactional`, Spring's default rollback rules apply to `RuntimeException` and `Error`, not by default to all checked exceptions. If a service catches a technical exception and returns normally, Spring may consider the method finished and **attempt to commit** the transaction, unless already marked rollback-only or another rule applies.
 
-Ví dụ rủi ro:
+Risky example:
 
 ```java
 @Transactional
@@ -418,15 +418,15 @@ public OrderResult placeOrder(OrderCommand cmd) {
     try {
         orders.insert(cmd);
     } catch (DataAccessException ex) {
-        // Sai: nuốt lỗi; transaction có thể vẫn được commit
-        // hoặc ném lỗi khác vì đã rollback-only.
+        // Wrong: swallows error; transaction might still commit
+        // or throw another error if already rollback-only.
         return OrderResult.failed("INSERT_FAILED");
     }
     return OrderResult.success();
 }
 ```
 
-Chỉ đổi ngoại lệ thành chuỗi `"INSERT_FAILED"` **chưa đủ**. Nếu hai thao tác phải nguyên tử, cần cho lỗi làm transaction rollback hoặc điều phối rollback rõ ràng theo cách framework hỗ trợ. Một phương án đơn giản là chuyển lỗi kỹ thuật thành exception runtime có nghĩa đã kiểm soát và xử lý nó **ở bên ngoài** ranh giới transaction:
+Merely turning the exception into `"INSERT_FAILED"` is **insufficient**. If both operations must be atomic, let the failure roll back the transaction or coordinate rollback explicitly per framework support. A straightforward approach is translating technical errors into controlled meaningful runtime exceptions and handling them **outside** the transaction boundary:
 
 ```java
 @Transactional
@@ -438,73 +438,73 @@ public OrderReceipt placeOrder(OrderCommand cmd) {
         throw new OutOfStockException();
     }
 
-    return orders.insert(cmd); // Lỗi DB tiếp tục lan ra để rollback.
+    return orders.insert(cmd); // DB error propagates to trigger rollback.
 }
 ```
 
-Đoạn mã là ví dụ định hướng: `OrderCommand`, `OrderReceipt`, `OutOfStockException` và các repository được định nghĩa bởi ứng dụng. Lỗi runtime lan qua `@Transactional` giúp transaction manager áp dụng rollback mặc định; nếu muốn bắt lỗi bên trong transaction, cần hiểu trạng thái rollback-only và chính sách `rollbackFor` tương ứng.
+This snippet is illustrative: `OrderCommand`, `OrderReceipt`, `OutOfStockException`, and repositories are application-defined. Letting runtime errors propagate past `@Transactional` enables default transaction-manager rollback; if catching inside a transaction, understand `rollback-only` status and `rollbackFor` rules.
 
-### 8.1. Đặt lỗi công khai ở API boundary
+### 8.1. Placing Public Error Mapping at the API Boundary
 
-Trong Spring MVC, `@RestControllerAdvice`/`@ExceptionHandler` có thể chuyển một `OutOfStockException` thành response đã chuẩn hóa. Tương tự, một lỗi lưu trữ chưa được service xử lý phải được chuyển thành lỗi công khai **không có thông điệp của driver**.
+In Spring MVC, `@RestControllerAdvice`/`@ExceptionHandler` can translate `OutOfStockException` into a standardized response. Likewise, unhandled storage errors must become public errors **free of driver messages**.
 
-Pseudo-code thể hiện ranh giới:
+Pseudocode illustrating boundaries:
 
 ```text
-Controller gọi PlaceOrderService
-  → Service ném OutOfStockException
-  → API exception mapper trả 409 + OUT_OF_STOCK + thông điệp an toàn
+Controller calls PlaceOrderService
+  → Service throws OutOfStockException
+  → API exception mapper returns 409 + OUT_OF_STOCK + safe message
 
-Controller gọi PlaceOrderService
-  → Adapter ném StorageException(CONNECTION_FAILURE)
-  → Transaction rollback hoặc xử lý lỗi theo transaction manager
-  → API exception mapper trả 503 + DATA_ACCESS_UNAVAILABLE
+Controller calls PlaceOrderService
+  → Adapter throws StorageException(CONNECTION_FAILURE)
+  → Transaction rolls back or handled by transaction manager
+  → API exception mapper returns 503 + DATA_ACCESS_UNAVAILABLE
 
-Controller gọi PlaceOrderService
-  → Driver ném SQLException không nhận diện
-  → Ghi nhận lỗi nội bộ đã lọc và cảnh báo vận hành
-  → API exception mapper trả 500 + INTERNAL_ERROR
+Controller calls PlaceOrderService
+  → Driver throws unrecognized SQLException
+  → Log sanitized internal error and alert ops
+  → API exception mapper returns 500 + INTERNAL_ERROR
 ```
 
-Nếu client có cơ chế retry tự động, cần mô tả rõ loại lỗi nào cho phép retry và **chỉ khi thao tác idempotent hoặc đã kiểm tra kết quả**. Trả `503` không phải lời bảo đảm rằng mọi HTTP client có thể gửi lại một yêu cầu ghi không idempotent một cách an toàn.
+If clients retry automatically, document clearly which error codes allow retries and **only when operations are idempotent or outcomes verified**. Returning `503` is not a promise that every HTTP client can safely resend a non-idempotent write.
 
-### 8.2. Không phụ thuộc vào văn bản `DataAccessException`
+### 8.2. Do Not Rely on `DataAccessException` Text
 
-Trong Spring, `DataAccessException` là abstraction hữu ích để giảm phụ thuộc vendor, nhưng `ex.getMessage()` có thể vẫn chứa thông điệp SQL, tên constraint hoặc chi tiết driver. Việc đã chuyển `SQLException` thành `DataAccessException` **không tự động làm an toàn dữ liệu công khai**.
+In Spring, `DataAccessException` is a useful abstraction reducing vendor coupling, yet `ex.getMessage()` may still contain SQL, constraint names, or driver details. Translating `SQLException` to `DataAccessException` **does not automatically make text safe for public disclosure**.
 
-Các adapter nên dùng phân loại có cấu trúc, ghi nhận nguyên nhân nội bộ khi cần và trả mã nghiệp vụ do ứng dụng định nghĩa. Việc ánh xạ một integrity exception thành lỗi công khai phải có **ngữ cảnh thao tác rõ ràng**, không dùng một handler toàn cục biến mọi `DataIntegrityViolationException` thành `400 Bad Request`.
+Adapters should use structured classification, log internal causes when needed, and return application-defined business codes. Mapping integrity exceptions to public errors requires **clear operation context**, never a global handler turning every `DataIntegrityViolationException` into `400 Bad Request`.
 
-## 9. Chọn HTTP status và thông điệp công khai
+## 9. Choosing HTTP Statuses and Public Messages
 
-HTTP status thể hiện loại kết quả ở giao thức; mã lỗi ứng dụng biểu đạt tình huống nghiệp vụ. Một bảng quyết định tham khảo:
+HTTP status expresses protocol-level outcome; application error codes express business situations. Reference decision table:
 
-| Tình huống | HTTP status thường cân nhắc | Mã lỗi công khai ví dụ | Nội dung có thể hiển thị |
+| Situation | HTTP Status to Consider | Example Public Code | Potential Display Text |
 | --- | --- | --- | --- |
-| Dữ liệu request không hợp lệ trước khi ghi DB | `400` hoặc `422` theo quy ước API | `INVALID_QUANTITY` | “Số lượng phải lớn hơn 0.” |
-| Đơn hàng đổi trạng thái trước khi cập nhật | `409 Conflict` | `ORDER_STATE_CONFLICT` | “Dữ liệu đã thay đổi. Vui lòng tải lại.” |
-| Hàng không đủ khi nhận đơn | `409 Conflict` hoặc mã phù hợp hợp đồng API | `OUT_OF_STOCK` | “Số lượng sản phẩm hiện không đủ.” |
-| Tài nguyên không tồn tại hoặc không được phép tiết lộ | `404 Not Found` | `RESOURCE_NOT_FOUND` | “Không tìm thấy tài nguyên được yêu cầu.” |
-| Người dùng đã xác thực nhưng không đủ quyền, có thể tiết lộ điều đó | `403 Forbidden` | `ACCESS_DENIED` | “Bạn không có quyền thực hiện thao tác.” |
-| Connection pool/DB tạm không sẵn sàng | `503 Service Unavailable` | `DATA_ACCESS_UNAVAILABLE` | “Hệ thống tạm thời chưa thể xử lý.” |
-| Quá tải theo chính sách rate limit | `429 Too Many Requests` | `RATE_LIMITED` | “Đã vượt giới hạn yêu cầu. Vui lòng thử lại sau.” |
-| Lỗi nội bộ không dự kiến | `500 Internal Server Error` | `INTERNAL_ERROR` | “Đã xảy ra lỗi. Vui lòng thử lại sau.” |
-| Tác vụ có cơ chế nhận và theo dõi trạng thái bất đồng bộ | `202 Accepted` | Không nhất thiết là lỗi | Trả liên kết/mã tra cứu trạng thái nếu đã thực sự tiếp nhận |
+| Invalid request data before DB write | `400` or `422` per API convention | `INVALID_QUANTITY` | "Quantity must be greater than 0." |
+| Order status changed before update | `409 Conflict` | `ORDER_STATE_CONFLICT` | "Data has changed. Please reload." |
+| Insufficient stock on order placement | `409 Conflict` or API-contract status | `OUT_OF_STOCK` | "Insufficient product stock available." |
+| Resource missing or unauthorized to disclose | `404 Not Found` | `RESOURCE_NOT_FOUND` | "Requested resource not found." |
+| Authenticated user lacks permission, allowed to disclose | `403 Forbidden` | `ACCESS_DENIED` | "You do not have permission to perform this operation." |
+| Connection pool/DB temporarily unavailable | `503 Service Unavailable` | `DATA_ACCESS_UNAVAILABLE` | "System is temporarily unable to process requests." |
+| Overloaded per rate-limit policy | `429 Too Many Requests` | `RATE_LIMITED` | "Request limit exceeded. Please try again later." |
+| Unexpected internal error | `500 Internal Server Error` | `INTERNAL_ERROR` | "An error occurred. Please try again later." |
+| Task accepted with async status tracking | `202 Accepted` | Not necessarily an error | Return status lookup link/ID if genuinely accepted |
 
-Đây là **gợi ý thiết kế**, không phải quy tắc ánh xạ bắt buộc cho mọi API. Ví dụ, một lỗi do serialization có thể được server tự retry và cuối cùng trả `200/201`; client không cần biết SQLSTATE `40001`. Sau khi hết ngân sách retry, API có thể trả lỗi tạm thời theo hợp đồng, nhưng không nhất thiết phải để lộ cơ chế database.
+These are **design suggestions**, not mandatory mappings for every API. For instance, a serialization error might be retried internally and return `200/201`; the client never needs to know about SQLSTATE `40001`. Once retry budgets exhaust, the API can return a contract-appropriate transient error without exposing database mechanics.
 
-Nếu thông báo công khai có trường `retryAfter` hoặc HTTP header `Retry-After`, chỉ dùng khi hệ thống có một chính sách phù hợp và client **có thể retry an toàn**. Một mã lỗi `RETRY_LATER` không tự bảo đảm tác vụ ghi trước đó đã rollback.
+If public payloads include `retryAfter` or an HTTP `Retry-After` header, emit them only when a policy backs it and clients **can retry safely**. A `RETRY_LATER` code does not guarantee a prior write rolled back.
 
-### 9.1. Tránh để lỗi API thay đổi theo môi trường
+### 9.1. Keep API Errors Consistent Across Environments
 
-Một lỗi nội bộ có thể chứa chi tiết khác giữa môi trường development, staging và production. Nhưng API client không nên dựa vào những chi tiết đó để xử lý. Tập mã như `OUT_OF_STOCK`, `ORDER_STATE_CONFLICT`, `DATA_ACCESS_UNAVAILABLE` nên có **ngữ nghĩa ổn định và test contract**.
+Internal errors may carry different details across development, staging, and production. API clients should never depend on those details. Codes like `OUT_OF_STOCK`, `ORDER_STATE_CONFLICT`, and `DATA_ACCESS_UNAVAILABLE` should have **stable semantics and contract tests**.
 
-Trong development, lập trình viên có thể xem log/trace bảo vệ quyền truy cập để điều tra; không có lý do biến production response thành stack trace chỉ vì bật một tùy chọn debug. Các thông báo lỗi public cần hỗ trợ localization và hiển thị phù hợp nhưng không được tự động đưa nguyên `getMessage()` của exception vào chuỗi dịch.
+In development, engineers can inspect access-controlled logs/traces to debug; there is no reason to dump stack traces into production responses just because a debug flag was toggled. Public error messages should support localization and clean presentation without interpolating raw `exception.getMessage()` into translated strings.
 
-## 10. Logging và quan sát: đủ để điều tra nhưng tối thiểu dữ liệu nhạy cảm
+## 10. Logging and Observability: Enough to Investigate While Minimizing Sensitive Data
 
-“Không lộ chi tiết” **không đồng nghĩa không ghi gì vào log**. Khi DB báo lỗi, vận hành cần phân biệt lỗi do truy vấn chậm, connection pool, deadlock, schema migration hay lỗi nghiệp vụ. Tuy nhiên, logging không nên trở thành kho chứa SQL cùng toàn bộ dữ liệu đầu vào.
+"Do not leak details" **does not mean logging nothing**. When the DB errors, operations needs to separate slow queries, connection pools, deadlocks, schema migrations, and business bugs. Yet logging should not become a dump of raw SQL and full user inputs.
 
-Một event log có cấu trúc gợi ý:
+Suggested structured log event:
 
 ```json
 {
@@ -518,37 +518,37 @@ Một event log có cấu trúc gợi ý:
 }
 ```
 
-Tất cả những trường trên là ví dụ; mã `operation` nên đến từ một tập tên cố định do ứng dụng định nghĩa, **không ghép trực tiếp SQL/URL/giá trị người dùng vào log**. `requestId` nên được tạo/xác thực theo quy ước tin cậy, không cho phép chuỗi không giới hạn do client gửi gây log injection hoặc rác log.
+All fields above are examples; `operation` should come from a fixed application-defined set, **never concatenating raw SQL/URLs/user inputs into logs**. `requestId` should be generated/validated under trusted conventions rather than letting unbounded client strings cause log injection or bloat.
 
-Thông tin có ích khi điều tra:
+Useful diagnostic fields:
 
-- **Mã thao tác cố định:** `create_order`, `reserve_inventory`, `load_customer`; tránh nguyên câu SQL có bind parameter.
-- **Loại lỗi và SQLSTATE:** phục vụ phân tích lỗi theo nhóm; không dùng làm nhãn metric chứa dữ liệu người dùng.
-- **Thời điểm/giai đoạn:** lấy connection, chạy statement, flush, commit, rollback hoặc xác minh kết quả.
-- **Độ trễ, số lần retry và trạng thái circuit breaker:** giúp phân biệt lỗi tức thời với quá tải kéo dài.
-- **Trace ID / request ID:** liên kết bản ghi giữa các tầng mà không đưa thông tin cá nhân vào thông báo công khai.
-- **Hệ thống phụ thuộc:** tên dịch vụ logic được chuẩn hóa, không bắt buộc log hostname/IP nội bộ ở mọi event.
+- **Fixed operation codes:** `create_order`, `reserve_inventory`, `load_customer`; avoid raw SQL with bound parameters.
+- **Error category and SQLSTATE:** supports grouped error analysis; do not put user data into metric labels.
+- **Timing/stage:** connection acquisition, statement execution, flush, commit, rollback, or reconciliation.
+- **Latency, retry count, and circuit-breaker state:** separates transient blips from sustained overload.
+- **Trace ID / request ID:** correlates logs across layers without putting personal data in public messages.
+- **Dependency:** standardized logical service name; avoid logging internal hostnames/IPs on every event.
 
-### 10.1. Những thứ không nên đưa vào log thường xuyên
+### 10.1. What Not to Log Routinely
 
-- Password, API key, session token, cookie, chuỗi kết nối chứa credential.
-- Toàn bộ SQL đã bind giá trị hoặc `toString()` của request/entity có trường nhạy cảm.
-- Email, số điện thoại, địa chỉ, số thẻ, số tài khoản nếu chưa có mục đích và chính sách bảo vệ/ẩn danh hợp lệ.
-- Toàn bộ exception chain/stack trace cho mọi lần validation thất bại; chúng có thể chứa dữ liệu nhạy cảm và gây nhiễu.
-- Mã định danh người dùng/tenant làm label metric có độ phân biệt rất cao, gây rò rỉ hoặc tăng cardinality quá mức.
+- Passwords, API keys, session tokens, cookies, connection strings containing credentials.
+- Full SQL with bound values or `toString()` of requests/entities holding sensitive fields.
+- Emails, phone numbers, addresses, card numbers, account numbers without a valid purpose and protection/anonymization policy.
+- Full exception chains/stack traces on every validation failure; they can hold sensitive data and add noise.
+- User/tenant IDs as high-cardinality metric labels, risking leaks or metric explosion.
 
-Nếu cần giữ stack trace cho lỗi khó điều tra, hãy **giới hạn quyền đọc log, thời gian lưu, chính sách redaction và mục đích sử dụng**. Không chỉ dựa vào việc log “nội bộ” mà bỏ qua kiểm soát an toàn; console, hệ thống giám sát và pipeline thu thập log cũng là các điểm cần bảo vệ.
+When keeping stack traces for hard-to-debug bugs, **restrict log read permissions, retention windows, redaction policies, and usage scope**. Never rely on "logs are internal" to skip safety controls; consoles, monitoring tools, and log pipelines all require protection.
 
-### 10.2. Không dùng thông điệp log làm hợp đồng nghiệp vụ
+### 10.2. Do Not Use Log Messages as Business Contracts
 
-Thay vì:
+Instead of:
 
 ```java
 log.error("Database insert failed: " + ex.getMessage());
 throw new RuntimeException(ex.getMessage());
 ```
 
-Hướng tốt hơn là tạo event đã lọc và giữ lỗi gốc cho đường điều tra được kiểm soát:
+Prefer emitting a sanitized event while preserving the original error for controlled investigation:
 
 ```java
 log.warn(
@@ -558,137 +558,133 @@ log.warn(
     safeRequestId
 );
 
-throw failure; // Tầng API sau đó chỉ tạo DTO lỗi công khai.
+throw failure; // API layer afterward builds only the public error DTO.
 ```
 
-Ở đây `failure` là `StorageException` nội bộ đã được định nghĩa trước đó. Đoạn log **không** in nguyên `cause`. Nếu vận hành cần stack trace, hãy dùng đường ghi log có kiểm soát và redaction, thay vì tự động nối tất cả `SQLException.getMessage()` vào chuỗi log. Cần phân cấp mức độ log: xung đột retry bình thường có thể là metric hoặc log mức thấp, còn lỗi schema không khớp triển khai cần cảnh báo mạnh hơn.
+Here `failure` is the internal `StorageException` defined earlier. The log **does not** print the raw `cause`. When operations needs stack traces, use controlled, redacted logging paths rather than concatenating every `SQLException.getMessage()` into log strings. Differentiate log levels: normal retried conflicts may be metrics or low-level logs, whereas post-deploy schema mismatches merit higher-severity alerts.
 
-## 11. Kiểm thử ánh xạ lỗi và phòng rò rỉ thông tin
+## 11. Testing Error Mapping and Preventing Information Leaks
 
-Unit test của `SqlFailureClassifier` giúp kiểm tra nhánh SQLSTATE, nhưng **không đủ** để xác nhận database và driver thực tế trả đúng metadata, transaction có rollback và API không lộ dữ liệu nhạy cảm. Nên kết hợp unit test, integration test với DB phù hợp và contract/security test ở ranh giới API.
+Unit tests for `SqlFailureClassifier` validate SQLSTATE branches, yet are **insufficient** to confirm real databases and drivers emit expected metadata, transactions roll back, and APIs leak no sensitive data. Combine unit tests, integration tests against a matching DB, and API-boundary contract/security tests.
 
-### 11.1. Ma trận tình huống
+### 11.1. Scenario Matrix
 
-| Tình huống thử nghiệm | Kết quả mong đợi ở service/API | Điều phải kiểm tra thêm |
+| Test Scenario | Expected Service/API Outcome | Extra Assertions |
 | --- | --- | --- |
-| `23505` trên constraint công khai đã biết | Lỗi xung đột hoặc kết quả idempotent theo ngữ cảnh | Không lộ tên constraint, bảng hay giá trị nhạy cảm |
-| `23505` trên constraint không nhận diện | Không đoán đó là lỗi nhập liệu; xử lý lỗi nội bộ an toàn | Có tín hiệu điều tra/cảnh báo phù hợp |
-| `23503` vì tham chiếu tới bản ghi không được phép biết | Phản hồi tuân thủ quy tắc authorization | Không làm lộ bản ghi có tồn tại hay không |
-| `23502` do bug mapping sau migration | `500`/mã lỗi hệ thống chung | Không trả tên cột, stack trace hoặc SQL |
-| `40001` serialization failure | Rollback, thử lại toàn bộ transaction trong ngân sách | Không gửi side effect ngoài DB hai lần |
-| `40P01` deadlock | Retry có giới hạn nếu thao tác được phép | Không tạo retry storm hoặc kẹt transaction lỗi |
-| Connection timeout trước khi gửi thao tác | Thông báo không khả dụng hoặc retry theo deadline | Không trả địa chỉ DB/chi tiết mạng cho client |
-| Mất kết nối đúng lúc `COMMIT` | Không khẳng định thành công/thất bại khi chưa biết | Có quy trình đối chiếu `request_id`, không lặp nghiệp vụ mù quáng |
-| Statement bị hủy do deadline của client | Dừng xử lý theo chính sách | Không tự tiếp tục retry khi client không còn chờ |
-| Exception không thuộc nhóm đã nhận diện | Thông báo chung, status phù hợp | Có request ID cho hỗ trợ và không lộ thông tin nội bộ |
+| `23505` on known public constraint | Conflict or idempotent result per context | No constraint name, table name, or sensitive value leaked |
+| `23505` on unrecognized constraint | Do not guess input error; safe internal error handling | Appropriate investigation signal/alert emitted |
+| `23503` referencing an unauthorized record | Response honors authorization rules | Does not reveal whether the record exists |
+| `23502` from post-migration mapper bug | `500`/generic system error code | No column names, stack traces, or SQL returned |
+| `40001` serialization failure | Roll back, retry entire transaction within budget | No external DB side effect executed twice |
+| `40P01` deadlock | Bounded retry if operation permits | No retry storm or stuck broken transaction |
+| Connection timeout before sending operation | Unavailable message or retry per deadline | No DB address/network internals returned to client |
+| Connection lost right at `COMMIT` | Do not claim definite success/failure when unknown | `request_id` reconciliation workflow exists; no blind business duplicate |
+| Statement canceled by client deadline | Stop processing per policy | Does not keep retrying after client gave up |
+| Unrecognized exception | Generic message, appropriate status | Request ID included for support without internal leaks |
 
-Ngoài response, kiểm tra **trạng thái database** sau mỗi trường hợp: dữ liệu có được rollback khi cần không, có bản ghi bị trùng không, giao dịch đã commit có được trả lại kết quả cũ khi retry không, và pool có thu hồi connection đúng cách không.
+Besides responses, inspect **database state** after each case: did data roll back when required, are there duplicate rows, did retries of committed transactions return the prior outcome, and did the pool reclaim connections cleanly?
 
-### 11.2. Kiểm thử bảo mật cho nội dung phản hồi
+### 11.2. Security Testing for Response Contents
 
-Trong môi trường test, có thể đưa một giá trị *canary* giả lập mang tính nhạy cảm vào dữ liệu đầu vào, rồi cố ý gây lỗi constraint. Kiểm tra cả **body**, **header**, **trang lỗi**, **log được phép thu thập** và **trace metadata** theo chính sách:
+In test environments, pass a synthetic sensitive *canary* value in input data and deliberately trigger a constraint error. Inspect **body**, **headers**, **error pages**, **collected logs**, and **trace metadata** per policy:
 
 ```text
-Input thử nghiệm (dữ liệu giả, không phải secret thật):
+Test input (synthetic data, not a real secret):
   email = private-test-user@example.invalid
 
-API response cần xác nhận:
-  - Có error code đã công bố và requestId hợp lệ
-  - Không chứa "private-test-user@example.invalid"
-  - Không chứa câu INSERT, tên constraint, host DB
-  - Không chứa stack trace hoặc tên lớp driver
+API response must verify:
+  - Contains published error code and valid requestId
+  - Does not contain "private-test-user@example.invalid"
+  - Does not contain INSERT statement, constraint name, or DB host
+  - Does not contain stack trace or driver class names
 ```
 
-Không dùng password/token thật làm dữ liệu canary. Việc kiểm tra bằng chuỗi cấm chỉ là **lớp bảo vệ bổ sung**; cách tiếp cận nền tảng vẫn là **allowlist các trường được phép trả**. Một thông điệp driver mới hoặc khác phiên bản có thể chứa thông tin nhạy cảm mà danh sách chuỗi cấm chưa từng gặp.
+Never use real passwords/tokens as canary data. Blocklist string assertions are only a **supplementary check**; the foundational defense remains **allowlisting allowed output fields**. A newer or different driver version may include sensitive details your blocklist never anticipated.
 
-### 11.3. Kiểm thử đồng thời và retry
+### 11.3. Concurrency and Retry Testing
 
-Đối với nghiệp vụ như đặt hàng hoặc chuyển tiền, hãy tạo ít nhất hai giao dịch cạnh tranh và buộc một nhánh gặp serialization/deadlock hoặc xung đột điều kiện. Xác minh:
+For workflows like ordering or funds transfers, launch at least two competing transactions and force one branch into serialization/deadlock or a conditional conflict. Verify:
 
-1. Một transaction thất bại thì **toàn bộ** các thay đổi liên quan được rollback, không chỉ câu SQL cuối.
-2. Lần retry dùng transaction mới và đọc lại trạng thái cần thiết.
-3. Không có email/sự kiện/charge bị phát hai lần chỉ vì retry.
-4. Khi hết số lần thử, API trả một lỗi công khai rõ nghĩa nhưng không lộ SQLSTATE không cần thiết.
-5. Khi connection bị ngắt lúc commit, client tra cứu trạng thái bằng mã yêu cầu thay vì luôn gửi một thao tác mới.
+1. When a transaction fails, **all** related mutations roll back, not just the last SQL statement.
+2. Retries open a fresh transaction and re-read required state.
+3. No email/event/charge fires twice simply due to a retry.
+4. Once attempts exhaust, the API returns a clear public error without leaking unnecessary SQLSTATEs.
+5. When connections drop at commit, the client reconciles status by request ID rather than blindly submitting a new operation.
 
-Các integration test với `CountDownLatch` hoặc nhiều kết nối có thể hỗ trợ tạo lịch chạy cạnh tranh, nhưng cần **kiểm tra trên DB/driver gần với production**. Database giả lập in-memory hoặc mock không nhất thiết tái hiện cùng isolation, SQLSTATE, deadlock hoặc lỗi connection.
+Integration tests using `CountDownLatch` or multiple connections help construct overlapping schedules, yet **test against a DB/driver close to production**. In-memory or mocked databases do not necessarily reproduce the same isolation, SQLSTATEs, deadlocks, or connection errors.
 
-## 12. Quy trình thiết kế một luồng báo lỗi an toàn
+## 12. Process for Designing a Safe Error-Reporting Flow
 
-Khi bổ sung một use case Java có truy cập DB, có thể review theo trình tự:
+When adding a Java use case that accesses a DB, review in this order:
 
-1. **Định nghĩa thành công và bất biến nghiệp vụ.** Chẳng hạn “mỗi `request_id` được xử lý đúng một lần” hoặc “không đặt quá tồn kho”.
-2. **Liệt kê những lỗi kỹ thuật có thể xảy ra.** Gồm constraint, timeout, deadlock, mất kết nối, thiếu schema hoặc không đủ quyền DB.
-3. **Phân biệt điều kiện nghiệp vụ với exception.** Nếu `UPDATE` ảnh hưởng `0` hàng là kết quả dự kiến, xử lý nó như nhánh nghiệp vụ rõ ràng.
-4. **Tạo bộ phân loại ở tầng adapter.** Ưu tiên SQLSTATE và metadata có cấu trúc; tránh so khớp văn bản exception.
-5. **Quyết định ánh xạ ở tầng service.** Dựa trên thao tác, ràng buộc đã biết và quyền người dùng; không áp quy tắc cứng “một SQLSTATE = một lỗi công khai”.
-6. **Thiết kế retry và trạng thái chưa rõ.** Retry có giới hạn; chỉ retry toàn bộ transaction khi phù hợp, dùng idempotency để xử lý commit-unknown.
-7. **Định nghĩa DTO lỗi công khai.** Mã ổn định, thông điệp an toàn, request ID; tuyệt đối không tự serialize exception nội bộ.
-8. **Bảo vệ log và trace.** Dùng operation/loại lỗi đã chuẩn hóa; hạn chế PII, SQL bind parameters và stack trace.
-9. **Kiểm tra transaction rollback thực tế.** Đặc biệt khi service bắt exception trong phương thức `@Transactional`.
-10. **Kiểm thử ở nhiều ranh giới.** SQLSTATE, transaction, API contract, concurrency, bảo mật và tương thích phiên bản driver/framework.
+1. **Define success and business invariants.** For instance, "each `request_id` executes once" or "never oversell inventory."
+2. **Enumerate technical failures.** Include constraints, timeouts, deadlocks, disconnects, missing schema, or insufficient DB privileges.
+3. **Separate business conditions from exceptions.** If `UPDATE` affecting `0` rows is an expected outcome, handle it as an explicit business branch.
+4. **Build an adapter-layer classifier.** Prefer SQLSTATE and structured metadata; avoid exception text matching.
+5. **Decide service-layer mappings.** Base them on operation, known constraints, and user permissions; avoid rigid "one SQLSTATE = one public error" rules.
+6. **Design retries and unknown states.** Bounded retries; retry entire transactions only when appropriate, and use idempotency for commit-unknown cases.
+7. **Define public error DTOs.** Stable codes, safe messages, request IDs; never auto-serialize internal exceptions.
+8. **Protect logs and traces.** Use standardized operations/categories; restrict PII, bound SQL parameters, and stack traces.
+9. **Verify actual transaction rollback.** Especially when services catch exceptions inside `@Transactional` methods.
+10. **Test across boundaries.** SQLSTATEs, transactions, API contracts, concurrency, security, and driver/framework version compatibility.
 
-### 12.1. Ví dụ tình huống tổng hợp
+### 12.1. Synthesis Scenario Example
 
-Một người dùng bấm **“Thanh toán đơn hàng”** hai lần do mạng chậm. Hệ thống đã thực hiện transaction nhưng mất phản hồi khi commit.
+A user clicks **"Pay for Order"** twice due to a slow network. The system executed the transaction yet lost the commit response.
 
-Một thiết kế thiếu an toàn:
+An unsafe design:
 
 ```text
-1. Service gửi lệnh thanh toán.
-2. Commit timeout.
-3. Catch(SQLException ex) → trả ex.getMessage() cho HTTP client.
-4. HTTP client đọc thông báo lỗi rồi gửi lại yêu cầu mới.
-5. Hệ thống xử lý thanh toán lần thứ hai.
+1. Service sends payment command.
+2. Commit times out.
+3. Catch(SQLException ex) → return ex.getMessage() to HTTP client.
+4. HTTP client reads error message and sends a new request.
+5. System processes payment a second time.
 ```
 
-Thiết kế có kiểm soát:
+A controlled design:
 
 ```text
-1. Client giữ nguyên request_id cho cùng một ý định thanh toán.
-2. Service ghi trạng thái yêu cầu bằng transaction có ràng buộc duy nhất.
-3. Khi kết quả commit chưa rõ, service không đoán transaction đã rollback.
-4. Service tra cứu kết quả bền vững và so khớp nội dung của request_id.
-5. Nếu đã hoàn tất, trả kết quả đã ghi; nếu chưa chắc, dùng trạng thái
-   chờ xác minh có thể tra cứu thay vì phát lệnh mới một cách mù quáng.
-6. API chỉ trả mã và thông báo được phép hiển thị; log nội bộ dùng
-   correlation ID và category đã lọc để điều tra sự cố.
+1. Client preserves the same request_id for the single payment intent.
+2. Service tracks request state in a transaction with a unique constraint.
+3. When commit outcome is unknown, service does not guess rollback happened.
+4. Service looks up durable outcome and matches request_id parameters.
+5. If completed, return recorded result; if still uncertain, return a
+   queryable verifying state instead of blindly issuing a new command.
+6. API returns only approved codes and messages; internal logs use
+   correlation ID and sanitized categories for investigation.
 ```
 
-Để đạt “xử lý đúng một lần” cho hệ thống thanh toán bên ngoài, một khóa duy nhất tại DB **chưa tự bảo đảm** bên ngoài không nhận lệnh trùng. Còn cần cơ chế idempotency/phối hợp với nhà cung cấp thanh toán và trạng thái xử lý bền vững; không tạo cảm giác an toàn giả chỉ vì giao dịch DB có ACID.
+To achieve "process once" with an external payment system, a DB unique key alone **does not guarantee** external systems never receive duplicates. You also need provider idempotency/coordination and durable processing states; never gain a false sense of security solely from DB ACID guarantees.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** PostgreSQL báo `23505` khi tạo user. Có thể gửi nguyên `SQLException.getMessage()` cho client vì đó là lỗi người dùng không?
+**Question 1.** PostgreSQL reports `23505` when creating a user. Can raw `SQLException.getMessage()` be sent to the client since it is a user error?
 
-**Gợi ý:** Không. Thông điệp có thể chứa tên constraint và giá trị nhạy cảm. Adapter xác định unique violation, service xét ngữ cảnh/quyền và API tạo message công khai đã được kiểm soát.
+**Hint:** No. The message may contain constraint names and sensitive values. The adapter identifies a unique violation, the service checks context/permissions, and the API constructs a controlled public message.
 
-**Câu 2.** Vì sao không thể ánh xạ toàn bộ SQLSTATE lớp `23` thành `400 Bad Request`?
+**Question 2.** Why can't all class `23` SQLSTATEs be mapped to `400 Bad Request`?
 
-**Gợi ý:** Một lỗi integrity có thể do bug, schema migration, xung đột đồng thời hoặc một điều kiện nghiệp vụ. Không phải mọi lỗi đều là nhập liệu sai, và người dùng có thể không được phép biết chi tiết dữ liệu liên quan.
+**Hint:** An integrity error can stem from a bug, schema migration, concurrency conflict, or business condition. Not every error is invalid user input, and users may not be allowed to learn related data details.
 
-**Câu 3.** Service gặp `40001` trong PostgreSQL và đã thay đổi hai bảng trong một transaction. Nên retry câu SQL cuối hay toàn bộ transaction?
+**Question 3.** A service hits `40001` in PostgreSQL after updating two tables in one transaction. Should it retry the last SQL statement or the entire transaction?
 
-**Gợi ý:** Nếu được phép retry, rollback và thử lại **toàn bộ** transaction với trạng thái mới, giới hạn số lần; không chỉ chạy lại lệnh cuối trong transaction đã thất bại.
+**Hint:** If retries are permitted, roll back and retry the **entire** transaction with fresh state, bounded by attempt limits; never rerun only the last statement in a failed transaction.
 
-**Câu 4.** Client bị timeout khi chờ `COMMIT` chuyển tiền. Có thể báo “DB chắc chắn chưa ghi” rồi tự chuyển lại không?
+**Question 4.** A client times out waiting for a transfer `COMMIT`. Can it report "DB definitely did not write" and automatically transfer again?
 
-**Gợi ý:** Không. Kết quả có thể chưa xác định ở phía client. Cần mã yêu cầu duy nhất và kiểm tra trạng thái đã ghi bền vững trước khi thử lại.
+**Hint:** No. The outcome may be unknown from the client's view. Use a unique request ID and verify durable persisted state before retrying.
 
-**Câu 5.** Spring đã chuyển `SQLException` thành `DataIntegrityViolationException`. `getMessage()` của exception mới đã an toàn để trả qua REST chưa?
+**Question 5.** Spring translated `SQLException` into `DataIntegrityViolationException`. Is `getMessage()` on the new exception safe to return via REST?
 
-**Gợi ý:** Chưa. Chuỗi thông báo có thể vẫn chứa SQL và chi tiết driver; phải dựng DTO lỗi công khai bằng allowlist.
+**Hint:** Not yet. The message string can still contain SQL and driver details; build public error DTOs via allowlisting.
 
-**Câu 6.** Vì sao chỉ cần giấu thông điệp trong HTTP response là chưa đủ?
+**Question 6.** Why is hiding messages only in HTTP responses insufficient?
 
-**Gợi ý:** Thông tin nhạy cảm vẫn có thể lộ qua log, trace, GraphQL error, job message, trang debug hoặc endpoint khác. Chính sách lọc thông tin phải áp dụng tại mọi đường xuất.
+**Hint:** Sensitive data can still leak through logs, traces, GraphQL errors, job messages, debug pages, or other endpoints. Sanitization policies must cover every output path.
 
-**Câu 7.** Một phương thức `@Transactional` bắt lỗi `DataAccessException`, trả `false` bình thường và không đặt rollback-only. Có chắc DB tự rollback không?
+**Question 7.** A `@Transactional` method catches `DataAccessException`, returns `false` normally, and does not set rollback-only. Is the DB guaranteed to roll back automatically?
 
-**Gợi ý:** Không. Transaction manager có thể thử commit hoặc báo lỗi khác nếu transaction đã ở trạng thái thất bại. Cần thiết kế đường lan truyền exception và rollback rõ ràng.
+**Hint:** No. The transaction manager may try to commit or throw another error if the transaction is already in a failed state. Design exception propagation and rollback paths explicitly.
 
-**Điểm cần ghi nhớ:** **Tầng persistence nhận lỗi kỹ thuật; tầng nghiệp vụ quyết định ý nghĩa và khả năng xử lý; tầng API chỉ phát thông tin an toàn mà client được quyền biết.** Hãy phân loại bằng tín hiệu có cấu trúc, giữ nguyên nhân để điều tra có kiểm soát, không lộ SQL/PII, và luôn phân biệt lỗi có thể retry với trường hợp kết quả commit chưa xác định.
-
-
-
-
+**Key takeaway:** **The persistence layer receives technical errors; the business layer decides meaning and handling; the API layer emits only safe information the client is authorized to know.** Classify via structured signals, keep root causes for controlled investigation, avoid leaking SQL/PII, and always distinguish retryable errors from unknown commit outcomes.

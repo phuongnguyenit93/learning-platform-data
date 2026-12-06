@@ -1,38 +1,38 @@
-# Kiểm tra quyền, ghi nhận hoạt động quản trị và ứng phó lộ thông tin
+# Permission Audits, Admin Activity Logging, and Leak Response
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này tập trung vào vòng đời quyền truy cập: kiểm tra ACL đang có hiệu lực, rà soát quyền thừa, ghi lại thay đổi quản trị và xử lý khi password, token, certificate hoặc credential bị lộ.
+In the **KAFKA** module, learners build an event streaming system with Apache Kafka, understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows, handle retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, optimize, and recover clusters. This lesson focuses on the access permission lifecycle: inspecting active ACLs, reviewing excessive privileges, logging administrative changes, and responding when passwords, tokens, certificates, or credentials are exposed.
 
-Một Kafka cluster có thể đã bật TLS và SASL nhưng vẫn không an toàn nếu service account dùng chung, ACL cấp quá rộng, quyền quản trị không được audit hoặc credential bị lộ mà không được thu hồi. Bảo mật vận hành cần trả lời được ba câu hỏi: ai đang có quyền gì, ai đã thay đổi điều gì và cần làm gì khi danh tính bị xâm phạm.
+A Kafka cluster may already have TLS and SASL enabled yet remain insecure if service accounts are shared, ACLs are overly broad, administrative actions go unaudited, or leaked credentials are never revoked. Operational security must answer three questions: who currently has what permissions, who changed what, and what must happen when an identity is compromised.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mối quan hệ giữa authentication, authorization và audit.
-- Đọc cấu trúc ACL gồm principal, resource, operation, permission type, host và pattern type.
-- Kiểm tra ACL bằng kafka-acls CLI và Kafka AdminClient.
-- Đánh giá quyền hiệu lực từ literal, prefixed và wildcard resource pattern.
-- Nhận diện quyền rộng, principal không còn owner và super user ngoài kiểm soát.
-- Xây dựng ma trận service account, topic, consumer group và quyền cần thiết.
-- Kiểm thử cả truy cập được phép và bị từ chối bằng đúng credential của workload.
-- Ghi audit cho thay đổi ACL, topic, config, connector và schema.
-- Phân biệt broker security log với audit trail đầy đủ của hoạt động dữ liệu.
-- Quản lý vòng đời password, token, certificate và secret.
-- Ứng phó khi lộ credential của producer, consumer, admin hoặc Connect worker.
-- Thu thập bằng chứng, khoanh vùng ảnh hưởng, thu hồi quyền và xác minh phục hồi.
-- Thiết kế access review định kỳ và quy trình break-glass có kiểm soát.
+- Explain the relationship between authentication, authorization, and auditing.
+- Read ACL structures consisting of principal, resource, operation, permission type, host, and pattern type.
+- Inspect ACLs using the `kafka-acls` CLI and Kafka `AdminClient`.
+- Evaluate effective permissions across `LITERAL`, `PREFIXED`, and wildcard resource patterns.
+- Identify overly broad permissions, ownerless principals, and uncontrolled super users.
+- Build a matrix of service accounts, topics, consumer groups, and required permissions.
+- Test both permitted and denied access using real workload credentials.
+- Audit changes to ACLs, topics, configs, connectors, and schemas.
+- Distinguish broker security logs from complete data-activity audit trails.
+- Manage the lifecycle of passwords, tokens, certificates, and secrets.
+- Respond to leaked credentials for producers, consumers, admins, or Connect workers.
+- Preserve evidence, scope impact, revoke permissions, and verify recovery.
+- Design periodic access reviews and controlled break-glass procedures.
 
-## 2. Authentication, authorization và audit
+## 2. Authentication, Authorization, and Auditing
 
-Ba cơ chế giải quyết ba câu hỏi khác nhau:
+These three mechanisms answer three different questions:
 
-| Cơ chế | Câu hỏi | Ví dụ |
+| Mechanism | Question | Example |
 |---|---|---|
-| Authentication | Ai đang kết nối? | User orders-api xác thực bằng SCRAM hoặc client certificate |
-| Authorization | Danh tính đó được làm gì? | orders-api được Write vào topic orders |
-| Audit | Ai đã làm gì, lúc nào và kết quả ra sao? | Admin A thêm ACL Write cho principal orders-api lúc 09:15 |
+| Authentication | Who is connecting? | User `orders-api` authenticates via SCRAM or client certificate |
+| Authorization | What may that identity do? | `orders-api` is permitted `Write` on topic `orders` |
+| Audit | Who did what, when, and with what outcome? | Admin A added `Write` ACL for principal `orders-api` at 09:15 |
 
-Authentication thành công không có nghĩa client được phép đọc hoặc ghi mọi topic. ACL đúng cũng không giúp điều tra nếu không ghi nhận ai đã cấp quyền. Audit tốt không thay thế authorization: phát hiện hành động trái phép sau khi xảy ra vẫn có thể quá muộn.
+Successful authentication does not mean a client may read or write every topic. Accurate ACLs do not aid investigations unless you record who granted them. Good auditing does not replace authorization: detecting an unauthorized action after it occurred may already be too late.
 
 ~~~mermaid
 flowchart TD
@@ -50,138 +50,138 @@ flowchart TD
     J --> K
 ~~~
 
-Audit event cần cho biết request đến từ đâu, dùng principal nào, thao tác trên resource nào và kết quả gì. Với thao tác quản trị, nên lưu cả thay đổi trước/sau hoặc hash của snapshot đã được loại bỏ secret.
+Audit events should indicate where the request originated, which principal was used, which resource was targeted, and the result. For administrative operations, store before/after snapshots or hashes with secrets redacted.
 
-## 3. Đọc cấu trúc Kafka ACL
+## 3. Reading Kafka ACL Structures
 
-ACL (Access Control List) mô tả principal nào được thực hiện operation trên resource nào, từ host nào và theo loại permission nào.
+An ACL (Access Control List) describes which principal may perform an operation on a resource from which host and under which permission type.
 
-Một ACL gồm các thành phần:
+An ACL consists of:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Examples |
 |---|---|---|
-| Principal | Danh tính Kafka đã xác thực | User:orders-api |
-| Host | Địa chỉ nguồn được áp dụng | * hoặc địa chỉ IP |
-| Operation | Hành động được kiểm soát | Read, Write, Describe, Create, Delete |
-| Permission type | Allow hoặc Deny | ALLOW |
-| Resource type | Loại resource | TOPIC, GROUP, CLUSTER, TRANSACTIONAL_ID |
-| Resource name | Tên resource | orders |
-| Pattern type | Cách khớp tên resource | LITERAL, PREFIXED |
+| Principal | Authenticated Kafka identity | `User:orders-api` |
+| Host | Source address applied | `*` or IP address |
+| Operation | Controlled action | `Read`, `Write`, `Describe`, `Create`, `Delete` |
+| Permission type | Allow or Deny | `ALLOW` |
+| Resource type | Resource category | `TOPIC`, `GROUP`, `CLUSTER`, `TRANSACTIONAL_ID` |
+| Resource name | Resource name | `orders` |
+| Pattern type | How resource names match | `LITERAL`, `PREFIXED` |
 
-Principal string phụ thuộc authentication mechanism và principal mapping. Với SASL/SCRAM, principal thường có dạng User:username; với mTLS, principal có thể được tạo từ certificate identity theo cấu hình broker.
+The principal string depends on the authentication mechanism and principal mapping. With SASL/SCRAM, principals typically take the form `User:username`; with mTLS, principals can be derived from certificate identities per broker config.
 
-### 3.1. Các operation thường gặp
+### 3.1. Common Operations
 
-| Operation | Dùng cho |
+| Operation | Used for |
 |---|---|
-| Read | Đọc topic hoặc sử dụng consumer group tùy resource |
-| Write | Ghi record vào topic hoặc thao tác transactional ID tùy resource |
-| Create | Tạo resource theo phạm vi được phép |
-| Delete | Xóa resource |
-| Alter | Thay đổi resource hoặc ACL theo loại resource |
-| Describe | Xem metadata resource |
-| DescribeConfigs | Đọc cấu hình |
-| AlterConfigs | Thay cấu hình |
-| ClusterAction | Một số hoạt động nội bộ giữa broker |
-| IdempotentWrite | Quyền liên quan đến idempotent producer trong các trường hợp cần thiết |
+| `Read` | Reading topics or using consumer groups depending on resource |
+| `Write` | Writing records to topics or transactional ID operations depending on resource |
+| `Create` | Creating resources within permitted scope |
+| `Delete` | Deleting resources |
+| `Alter` | Modifying resources or ACLs depending on resource type |
+| `Describe` | Viewing resource metadata |
+| `DescribeConfigs` | Reading configurations |
+| `AlterConfigs` | Modifying configurations |
+| `ClusterAction` | Certain internal operations between brokers |
+| `IdempotentWrite` | Permission related to idempotent producers where required |
 
-Operation hợp lệ phụ thuộc resource type và phiên bản Kafka. Không suy luận một quyền trên TOPIC tự động cho phép cùng operation trên GROUP hoặc CLUSTER.
+Valid operations depend on resource type and Kafka version. Do not assume a permission on `TOPIC` automatically grants the same operation on `GROUP` or `CLUSTER`.
 
-### 3.2. Resource pattern
+### 3.2. Resource Patterns
 
-Kafka hỗ trợ các kiểu pattern chính:
+Kafka supports these primary pattern types:
 
-- **LITERAL:** khớp đúng tên resource.
-- **PREFIXED:** khớp các resource có tên bắt đầu bằng prefix.
-- **MATCH:** thường dùng trong filter/query để tìm các pattern phù hợp; không phải kiểu cấp ACL thông thường trong mọi thao tác.
+- **`LITERAL`:** matches the exact resource name.
+- **`PREFIXED`:** matches resources whose names begin with the prefix.
+- **`MATCH`:** typically used in filters/queries to locate matching patterns; not a standard ACL creation pattern type across operations.
 
-Ví dụ:
+Examples:
 
 ~~~text
 LITERAL topic orders
-  -> chỉ áp dụng cho topic orders
+  -> applies only to topic orders
 
 PREFIXED topic orders-
-  -> áp dụng cho topic orders-created, orders-paid, orders-dlq...
+  -> applies to topics orders-created, orders-paid, orders-dlq...
 ~~~
 
-PREFIXED thuận tiện cho service sở hữu một nhóm topic, nhưng có thể mở rộng quyền đến topic mới được tạo sau này. Chỉ dùng prefix khi naming convention và ownership rõ ràng.
+`PREFIXED` is convenient for services owning a group of topics, though it extends permissions to future topics created with that prefix. Use prefixes only when naming conventions and ownership are clear.
 
-### 3.3. Allow, deny và quyền mặc định
+### 3.3. Allow, Deny, and Default Permissions
 
-Khi một ACL phù hợp với request:
+When an ACL matches a request:
 
-- ACL ALLOW cho phép operation.
-- ACL DENY từ chối operation.
-- Quy tắc DENY phù hợp có độ ưu tiên cao hơn ALLOW phù hợp.
-- Nếu không có ACL phù hợp, kết quả phụ thuộc allow.everyone.if.no.acl.found.
-- Super user được cấu hình trong super.users có quyền vượt qua ACL thông thường.
+- An `ALLOW` ACL permits the operation.
+- A `DENY` ACL rejects the operation.
+- A matching `DENY` rule takes precedence over any matching `ALLOW` rule.
+- If no ACL matches, the outcome depends on `allow.everyone.if.no.acl.found`.
+- Super users configured in `super.users` bypass ordinary ACL checks.
 
-Trong production, thường đặt allow.everyone.if.no.acl.found=false để mặc định từ chối khi không có ACL phù hợp. Kiểm tra cấu hình authorizer thực tế thay vì giả định mọi cluster dùng cùng default.
+In production, typically set `allow.everyone.if.no.acl.found=false` to deny by default when no ACL matches. Verify actual authorizer configuration rather than assuming all clusters share the same default.
 
-Một ACL ALLOW trên topic không có nghĩa principal được phép đọc mọi topic. Nhưng ACL PREFIXED, wildcard principal/host hoặc super user có thể tạo phạm vi lớn hơn tên resource được nhìn thấy trong một dòng ACL. Cần đánh giá quyền hiệu lực, không chỉ đếm số ACL.
+An `ALLOW` ACL on a topic does not mean the principal can read every topic. However, `PREFIXED` ACLs, wildcard principals/hosts, or super users can create a broader scope than a single ACL line suggests. Always evaluate effective permissions rather than merely counting ACL entries.
 
-## 4. Xây dựng ma trận quyền theo service
+## 4. Building a Per-Service Permission Matrix
 
-Trước khi rà soát ACL, lập danh sách principal và owner. Một principal không có owner hoặc không còn workload sử dụng là ứng viên cần điều tra.
+Before reviewing ACLs, compile a list of principals and owners. A principal with no owner or no remaining active workload is a candidate for investigation.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Principal | Resource | Quyền cần thiết | Owner | Ghi chú |
+| Principal | Resource | Required permissions | Owner | Notes |
 |---|---|---|---|---|
-| User:orders-producer | TOPIC orders | Write, Describe nếu cần | Orders API team | Chỉ phát event đơn hàng |
-| User:orders-consumer | TOPIC orders | Read, Describe | Order worker team | Đọc event đơn hàng |
-| User:orders-consumer | GROUP orders-service | Read | Order worker team | Join group và commit offset |
-| User:payments-streams | TOPIC payments | Read | Payments team | Input topology |
-| User:payments-streams | TOPIC prefix payments-enriched- (PREFIXED) | Write | Payments team | Output/repartition theo policy |
-| User:connect-worker | Internal Connect topics | Quyền cần cho worker | Data integration team | Không dùng chung với app nghiệp vụ |
-| User:kafka-admin-automation | CLUSTER và resource quản trị | Chỉ quyền quản trị được phê duyệt | Platform team | Credential tách riêng |
+| `User:orders-producer` | `TOPIC orders` | `Write`, `Describe` if needed | Orders API team | Emits order events only |
+| `User:orders-consumer` | `TOPIC orders` | `Read`, `Describe` | Order worker team | Reads order events |
+| `User:orders-consumer` | `GROUP orders-service` | `Read` | Order worker team | Joins group and commits offsets |
+| `User:payments-streams` | `TOPIC payments` | `Read` | Payments team | Topology input |
+| `User:payments-streams` | `TOPIC` prefix `payments-enriched-` (`PREFIXED`) | `Write` | Payments team | Output/repartition per policy |
+| `User:connect-worker` | Internal Connect topics | Worker-required permissions | Data integration team | Not shared with business apps |
+| `User:kafka-admin-automation` | `CLUSTER` and admin resources | Approved admin permissions only | Platform team | Dedicated credentials |
 
-Đây là ví dụ định hướng. Kafka Streams và Kafka Connect có thể cần quyền bổ sung cho consumer group, transactional ID, internal topic hoặc topic được tạo tự động. Hãy lấy topology/config thực tế và kiểm thử bằng đúng principal trước khi thu hồi ACL.
+This is a directional example. Kafka Streams and Kafka Connect may need extra permissions for consumer groups, transactional IDs, internal topics, or auto-created topics. Inspect real topologies/configs and test with the exact principal before revoking ACLs.
 
-### 4.1. Tách identity theo workload
+### 4.1. Separating Identities by Workload
 
-Không dùng một user chung cho producer, consumer, Connect và admin. Khi identity bị lộ, phạm vi quyền của nó quyết định phạm vi sự cố.
+Never share one user across producers, consumers, Connect, and admins. When an identity leaks, its permission scope dictates the incident's blast radius.
 
-Mỗi service account nên có:
+Each service account should have:
 
-- Tên gắn với service và môi trường.
-- Owner chịu trách nhiệm.
-- Mục đích sử dụng.
-- Resource được phép truy cập.
-- Credential và cơ chế rotation.
-- Ngày tạo, ngày rà soát và ngày hết hạn nếu có.
-- Quy trình thu hồi khi service ngừng hoạt động.
+- A name tied to the service and environment.
+- An accountable owner.
+- Documented purpose.
+- Permitted resources.
+- Credentials and rotation mechanism.
+- Creation date, review date, and expiration date if applicable.
+- A revocation procedure when the service is decommissioned.
 
-Không tái sử dụng credential production trong local development, CI test hoặc staging.
+Never reuse production credentials in local development, CI tests, or staging.
 
-## 5. Kiểm tra ACL bằng kafka-acls CLI
+## 5. Inspecting ACLs with the `kafka-acls` CLI
 
-Dùng kafka-acls.sh để liệt kê ACL. Lệnh cần kết nối bằng principal có quyền Describe ACL trên cluster.
+Use `kafka-acls.sh` to list ACLs. The command must connect using a principal permitted `Describe` ACLs on the cluster.
 
-Liệt kê toàn bộ ACL:
+List all ACLs:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker-1.internal:9093 --command-config admin-client.properties --list
 ~~~
 
-Lọc ACL liên quan đến topic orders:
+Filter ACLs related to topic `orders`:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker-1.internal:9093 --command-config admin-client.properties --list --topic orders
 ~~~
 
-Lọc theo consumer group:
+Filter by consumer group:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker-1.internal:9093 --command-config admin-client.properties --list --group orders-service
 ~~~
 
-Cấu hình admin-client.properties phải dùng TLS/SASL và credential quản trị được bảo vệ. Không đặt password thật trực tiếp trong command line hoặc shell history.
+`admin-client.properties` must use TLS/SASL and protected admin credentials. Never place real passwords directly on the command line or in shell history.
 
-### 5.1. Đọc output ACL
+### 5.1. Reading ACL Output
 
-Ví dụ output minh họa:
+Illustrative output example:
 
 ~~~text
 Current ACLs for resource ResourcePattern(resourceType=TOPIC, name=orders, patternType=LITERAL):
@@ -190,35 +190,35 @@ Current ACLs for resource ResourcePattern(resourceType=TOPIC, name=orders, patte
   (principal=User:orders-consumer, host=*, operation=READ, permissionType=ALLOW)
 ~~~
 
-Cần xác định:
+Check:
 
-- Principal có đúng workload không?
-- Host là * hay bị giới hạn?
-- Operation có đúng nhiệm vụ không?
-- Resource pattern là LITERAL hay PREFIXED?
-- Có ACL DENY nào ảnh hưởng không?
-- Có super user hoặc wildcard principal không?
-- ACL có owner và change ticket không?
+- Does the principal belong to the right workload?
+- Is `host` `*` or restricted?
+- Do operations match the workload's role?
+- Is the resource pattern `LITERAL` or `PREFIXED`?
+- Do any `DENY` ACLs apply?
+- Are there super users or wildcard principals?
+- Does the ACL have an owner and change ticket?
 
-Không kết luận quyền hiệu lực chỉ từ một dòng ACL. Một principal có thể nhận quyền qua nhiều pattern hoặc có đặc quyền super user.
+Never conclude effective permissions from a single ACL line. A principal may inherit permissions via multiple patterns or `super.users` privileges.
 
-### 5.2. Kiểm tra credential metadata
+### 5.2. Checking Credential Metadata
 
-Với SCRAM, có thể mô tả user configuration bằng kafka-configs.sh:
+With SCRAM, you can describe user configurations via `kafka-configs.sh`:
 
 ~~~bash
 kafka-configs.sh --bootstrap-server broker-1.internal:9093 --command-config admin-client.properties --describe --entity-type users --entity-name orders-producer
 ~~~
 
-Lệnh này không hiển thị password gốc. Nó giúp xác nhận credential mechanism đã được cấu hình; việc xác minh credential còn hoạt động phải thực hiện bằng một client test có kiểm soát.
+This command does not display the original password. It confirms which credential mechanisms are configured; verifying whether a credential still works must be done with a controlled test client.
 
-Không gửi password thật qua lệnh chia sẻ, ảnh chụp màn hình hoặc log. Nếu credential đã bị lộ, không dùng lệnh describe để kết luận nó còn an toàn.
+Never send real passwords in shared commands, screenshots, or logs. If a credential has been exposed, never use `--describe` to conclude it is still safe.
 
-## 6. Kiểm tra ACL bằng Kafka AdminClient
+## 6. Inspecting ACLs with Kafka `AdminClient`
 
-Kafka AdminClient cung cấp API để liệt kê và thay đổi ACL. Công cụ nội bộ có thể dùng API này để tạo báo cáo access review hoặc so sánh ACL thực tế với desired policy.
+Kafka `AdminClient` provides APIs to list and modify ACLs. Internal tooling can use these APIs to generate access review reports or compare live ACLs against desired policy.
 
-Ví dụ liệt kê ACL:
+Example listing ACLs:
 
 ~~~java
 import org.apache.kafka.clients.admin.AclBinding;
@@ -236,8 +236,8 @@ public class AclInventory {
             "bootstrap.servers",
             "broker-1.internal:9093"
         );
-        // Bổ sung security.protocol, SASL/TLS và secret
-        // từ cấu hình runtime an toàn.
+        // Add security.protocol, SASL/TLS, and secrets
+        // from secure runtime configuration.
 
         try (AdminClient admin = AdminClient.create(properties)) {
             Collection<AclBinding> bindings =
@@ -260,11 +260,11 @@ public class AclInventory {
 }
 ~~~
 
-describeAcls cần quyền Describe trên CLUSTER. Việc trả về ACL phụ thuộc authorizer và phạm vi request. Nếu API bị từ chối, hãy kiểm tra principal quản trị và ACL cluster-level.
+`describeAcls` requires `Describe` on `CLUSTER`. Returned ACLs depend on the authorizer and request scope. If the API is denied, check the admin principal and cluster-level ACLs.
 
-### 6.1. Tạo một ACL bằng AdminClient
+### 6.1. Creating an ACL with `AdminClient`
 
-Ví dụ tạo quyền Write cho principal orders-producer trên topic literal orders:
+Example granting `Write` to principal `orders-producer` on literal topic `orders`:
 
 ~~~java
 import org.apache.kafka.clients.admin.AclBinding;
@@ -293,560 +293,559 @@ AccessControlEntry entry = new AccessControlEntry(
 
 AclBinding binding = new AclBinding(resource, entry);
 
-// admin là AdminClient đã được khởi tạo với cấu hình bảo mật phù hợp.
+// admin is an AdminClient initialized with appropriate security configuration.
 admin.createAcls(List.of(binding)).all().get();
 ~~~
 
-Tạo ACL yêu cầu quyền Alter trên CLUSTER. Trong ứng dụng thật, cần xử lý ACL đã tồn tại, lỗi authorization và timeout; sau timeout, đọc lại ACL trước khi retry để xác định request trước đã được áp dụng hay chưa.
+Creating ACLs requires `Alter` on `CLUSTER`. Real applications must handle existing ACLs, authorization errors, and timeouts; after a timeout, re-read ACLs before retrying to see if the earlier request applied.
 
-### 6.2. Thu hồi ACL
+### 6.2. Revoking an ACL
 
-Có thể dùng CLI để xóa ACL cụ thể:
+Use the CLI to remove a specific ACL:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker-1.internal:9093 --command-config admin-client.properties --remove --allow-principal User:orders-producer --operation Write --topic orders
 ~~~
 
-Trước khi xóa, xác nhận chính xác principal, resource pattern, operation và host. Nếu principal có nhiều ACL, xóa một ACL không đồng nghĩa thu hồi toàn bộ quyền. Sau thao tác, liệt kê lại ACL và kiểm thử cả truy cập được phép lẫn bị từ chối.
+Before removing, verify the exact principal, resource pattern, operation, and host. If a principal has multiple ACLs, removing one ACL does not revoke all permissions. Afterward, list ACLs again and test both allowed and denied access.
 
-## 7. Đánh giá quyền hiệu lực và phát hiện quyền thừa
+## 7. Evaluating Effective Permissions and Detecting Over-Privilege
 
-Access review không chỉ tìm ACL sai. Nó phải xác định quyền mà principal thực sự có thể sử dụng.
+Access reviews do not just look for broken ACLs. They must identify what permissions a principal can actually exercise.
 
-Các dấu hiệu cần xem xét:
+Signals to examine:
 
-- Principal có ACL trên mọi topic hoặc prefix quá rộng.
-- Host là * trong khi workload chỉ chạy từ một network zone.
-- ACL DENY và ALLOW chồng lấn gây khó hiểu.
-- Principal được cấp Create hoặc Delete nhưng không phải workload quản trị.
-- Consumer được Read trên nhiều topic không liên quan.
-- Producer có quyền Read hoặc Alter không cần thiết.
-- Service account được cấp All trên CLUSTER.
-- Principal nằm trong super.users dù chỉ là service nghiệp vụ.
-- ACL không có owner, mục đích hoặc ngày rà soát.
-- User credential còn tồn tại sau khi service đã decommission.
-- ACL prefixed cho phép truy cập các topic mới ngoài dự kiến.
-- Connector hoặc Streams application dùng identity chia sẻ.
+- Principal holds ACLs on all topics or overly broad prefixes.
+- Host is `*` when the workload runs only from one network zone.
+- Overlapping `DENY` and `ALLOW` ACLs causing confusion.
+- Principal granted `Create` or `Delete` despite not being an admin workload.
+- Consumer holds `Read` on many unrelated topics.
+- Producer holds unnecessary `Read` or `Alter` permissions.
+- Service account granted `All` on `CLUSTER`.
+- Principal listed in `super.users` despite being a business service.
+- ACLs lacking an owner, purpose, or review date.
+- User credentials still present after a service was decommissioned.
+- Prefixed ACLs granting access to unintended newly created topics.
+- Connectors or Streams applications sharing identities.
 
-### 7.1. Rà soát theo nguyên tắc least privilege
+### 7.1. Reviewing Under Least Privilege
 
-Với từng principal:
+For each principal:
 
-1. Xác định owner và workload đang dùng.
-2. Liệt kê topic, group, transactional ID và cluster resource được truy cập.
-3. So sánh operation với nhiệm vụ thực tế.
-4. Kiểm tra literal/prefixed pattern và host restriction.
-5. Kiểm tra quyền quản trị và super user.
-6. Xác định credential còn hoạt động và lần sử dụng gần nhất nếu telemetry có.
-7. Ghi đề xuất giữ, thu hẹp, chuyển owner hoặc thu hồi.
-8. Thử policy mới trên staging hoặc principal thử nghiệm.
-9. Thực hiện thay đổi có audit và kế hoạch rollback.
-10. Kiểm thử lại workload hợp lệ sau thay đổi.
+1. Identify the owner and active workload.
+2. List accessible topics, groups, transactional IDs, and cluster resources.
+3. Compare operations against actual responsibilities.
+4. Check literal/prefixed patterns and host restrictions.
+5. Check administrative and super user privileges.
+6. Confirm active credentials and last-used timestamps if telemetry exists.
+7. Document recommendations to keep, narrow, transfer ownership, or revoke.
+8. Test the new policy on staging or a test principal.
+9. Apply changes with auditing and a rollback plan.
+10. Retest legitimate workloads after changes.
 
-Không xóa ACL chỉ vì tên principal lạ. Trước tiên xác minh owner, dependency, connector và application.id; thu hồi nhầm quyền có thể làm gián đoạn pipeline production.
+Do not delete an ACL solely because a principal name looks unfamiliar. First verify owner, dependencies, connectors, and `application.id`; revoking needed permissions can break production pipelines.
 
-### 7.2. Access review theo chu kỳ
+### 7.2. Periodic Access Reviews
 
-Tổ chức có thể chọn chu kỳ hàng tháng, hàng quý hoặc theo mức độ nhạy cảm. Review bổ sung sau các sự kiện:
+Organizations may run reviews monthly, quarterly, or by data sensitivity. Run additional reviews after events such as:
 
-- Nhân sự hoặc nhóm vận hành thay đổi.
-- Service được decommission.
-- Connector/plugin được cài mới.
-- Topic hoặc data classification thay đổi.
-- Credential bị lộ.
-- Thay đổi listener, authorizer hoặc identity provider.
-- Kết quả pentest hoặc audit phát hiện quyền quá rộng.
+- Personnel or operations team changes.
+- Service decommissioning.
+- New connector/plugin installations.
+- Topic or data classification changes.
+- Credential compromise.
+- Listener, authorizer, or identity provider changes.
+- Penetration test or audit findings identifying excessive permissions.
 
-Kết quả review cần lưu người thực hiện, người phê duyệt, ACL giữ lại, ACL thu hồi và thời hạn xử lý ngoại lệ.
+Review records should save the reviewer, approver, retained ACLs, revoked ACLs, and exception expiration dates.
 
-## 8. Ghi nhận hoạt động quản trị
+## 8. Logging Administrative Activity
 
-Audit trail là bằng chứng có thể truy vết về hành động quản trị và thay đổi quyền. Một dòng log thông báo authorization denied chưa phải audit trail đầy đủ.
+An audit trail provides traceable evidence of administrative actions and permission changes. A single log line reporting `authorization denied` is not a complete audit trail.
 
-Kafka có broker/controller logs và log liên quan đến authentication/authorization. Tuy nhiên, không nên mặc định Kafka tự cung cấp một audit record hoàn chỉnh cho mọi lần đọc từng record, mọi thay đổi ở ứng dụng ngoài hoặc mọi thao tác trên Connect REST/Schema Registry. Phạm vi log và nội dung chi tiết phụ thuộc phiên bản, cấu hình logger, authorizer và dịch vụ tích hợp.
+Kafka has broker/controller logs and authentication/authorization logs. However, do not assume Kafka automatically provides complete audit records for every individual record read, every external application change, or every operation on Connect REST/Schema Registry. Log coverage and detail depend on version, logger config, authorizer, and integrated services.
 
-### 8.1. Những hoạt động cần audit
+### 8.1. Activities to Audit
 
-| Nhóm | Hoạt động cần ghi |
+| Category | Activities to record |
 |---|---|
-| Identity | Tạo, disable, rotate hoặc xóa principal/credential |
-| ACL | Add, remove, alter và list ACL khi dùng để review |
-| Topic | Create, delete, alter config, tăng partition |
-| Consumer group | Thay đổi hoặc reset offset bởi admin |
-| Transaction | Thay đổi quyền transactional ID hoặc cấu hình liên quan |
-| KRaft/cluster | Thay đổi security config, listener và super user |
-| Kafka Connect | Create, update, pause, resume, restart, delete connector |
-| Schema Registry | Register, update compatibility, delete schema |
-| Secret provider | Đọc, rotate hoặc revoke secret/certificate |
-| Admin access | Đăng nhập, truy cập UI, dùng break-glass và phê duyệt |
+| Identity | Create, disable, rotate, or delete principals/credentials |
+| ACL | Add, remove, alter, and list ACLs when used for reviews |
+| Topic | Create, delete, alter config, increase partitions |
+| Consumer group | Admin offset modifications or resets |
+| Transaction | Changes to transactional ID permissions or related configs |
+| KRaft/cluster | Changes to security configs, listeners, and super users |
+| Kafka Connect | Create, update, pause, resume, restart, delete connectors |
+| Schema Registry | Register, update compatibility, delete schemas |
+| Secret provider | Read, rotate, or revoke secrets/certificates |
+| Admin access | Logins, UI access, break-glass usage, and approvals |
 
-### 8.2. Trường thông tin của audit event
+### 8.2. Audit Event Fields
 
-Một audit event quản trị nên có:
+An administrative audit event should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| event_time | Thời điểm xảy ra theo UTC |
-| actor | Người hoặc automation khởi tạo |
-| principal | Kafka principal hoặc identity của REST API |
-| source_ip / source_host | Nguồn request |
-| action | CREATE_ACL, DELETE_TOPIC, UPDATE_CONNECTOR... |
-| resource_type | TOPIC, GROUP, CLUSTER, CONNECTOR... |
-| resource_name | Tên resource bị tác động |
-| before / after | Snapshot hoặc diff đã redact |
-| result | SUCCESS, DENIED, FAILED |
-| reason | Lý do hoặc change ticket |
-| request_id | Correlation ID để nối log |
-| approver | Người phê duyệt nếu thao tác cần approval |
+| `event_time` | UTC timestamp |
+| `actor` | Initiating person or automation |
+| `principal` | Kafka principal or REST API identity |
+| `source_ip` / `source_host` | Request origin |
+| `action` | `CREATE_ACL`, `DELETE_TOPIC`, `UPDATE_CONNECTOR`... |
+| `resource_type` | `TOPIC`, `GROUP`, `CLUSTER`, `CONNECTOR`... |
+| `resource_name` | Affected resource name |
+| `before` / `after` | Redacted snapshot or diff |
+| `result` | `SUCCESS`, `DENIED`, `FAILED` |
+| `reason` | Justification or change ticket |
+| `request_id` | Correlation ID linking logs |
+| `approver` | Approver if the operation required approval |
 
-Không ghi password, SASL JAAS config, bearer token, private key hoặc payload nhạy cảm vào audit log. Với cấu hình có secret, chỉ ghi tên secret reference, version hoặc hash phù hợp.
+Never write passwords, SASL JAAS configs, bearer tokens, private keys, or sensitive payloads into audit logs. For configurations containing secrets, log only the secret reference name, version, or a suitable hash.
 
-### 8.3. Audit thao tác quản trị qua automation
+### 8.3. Auditing Admin Operations Through Automation
 
-Cách đáng tin cậy để ghi nhận thay đổi ACL/topic là đưa thao tác qua một lớp automation có kiểm soát:
+A reliable way to log ACL/topic changes is routing operations through a controlled automation layer:
 
-1. Xác thực người yêu cầu.
-2. Kiểm tra quyền và change ticket.
-3. Đọc trạng thái hiện tại.
-4. Tính diff so với desired state.
-5. Ghi audit event trước khi thay đổi.
-6. Gọi AdminClient hoặc CLI wrapper.
-7. Đọc lại trạng thái sau thay đổi.
-8. Ghi kết quả, diff và request ID.
-9. Gửi log tới hệ thống tập trung.
+1. Authenticate the requester.
+2. Verify permissions and change ticket.
+3. Read current state.
+4. Compute diff against desired state.
+5. Record an audit event prior to applying changes.
+6. Invoke `AdminClient` or a CLI wrapper.
+7. Re-read post-change state.
+8. Record outcome, diff, and request ID.
+9. Ship logs to a centralized system.
 
-Nếu quản trị viên chạy lệnh trực tiếp trên broker host, cần có shell audit hoặc session recording phù hợp để vẫn ghi nhận được thao tác. Không nên phụ thuộc vào lời khai thủ công sau sự cố.
+If administrators run commands directly on broker hosts, use shell auditing or session recording so actions remain logged. Never rely on manual recollections after an incident.
 
-### 8.4. Audit đọc và ghi dữ liệu
+### 8.4. Auditing Data Reads and Writes
 
-Kafka authorization thường kiểm soát quyền ở cấp resource và operation, không phải ghi audit business event cho từng record đã được consumer đọc hoặc producer ghi.
+Kafka authorization generally controls access at the resource and operation level rather than emitting business-event audit logs for every record read by a consumer or written by a producer.
 
-Nếu cần chứng minh dữ liệu nào được truy cập ở cấp nghiệp vụ:
+When business-level proof of data access is required:
 
-- Ghi audit tại application/service boundary.
-- Ghi principal, topic, business request ID và mục đích truy cập.
-- Không log toàn bộ payload nếu không cần.
-- Dùng trace/correlation ID để nối service log với Kafka client log.
-- Kết hợp broker metrics, network telemetry và log của consumer/producer.
-- Đặt retention và quyền truy cập cho audit data riêng.
+- Log audits at application/service boundaries.
+- Record principal, topic, business request ID, and access purpose.
+- Avoid logging full payloads unless necessary.
+- Use trace/correlation IDs to link service logs with Kafka client logs.
+- Combine broker metrics, network telemetry, and consumer/producer logs.
+- Apply dedicated retention and access controls to audit data.
 
-Một consumer có ACL Read không chứng minh nó đã đọc từng record; ngược lại, absence của một log record cũng không chứng minh dữ liệu chưa bị truy cập nếu audit chưa được bật đầy đủ.
+A consumer holding a `Read` ACL does not prove it read every record; conversely, the absence of a log entry does not prove data was never accessed if auditing was incomplete.
 
-## 9. Bảo vệ audit log và bằng chứng
+## 9. Protecting Audit Logs and Evidence
 
-Audit chỉ hữu ích khi log không thể bị người bị điều tra sửa hoặc xóa dễ dàng.
+Audits are useful only when logs cannot be easily altered or deleted by the subjects under investigation.
 
-Các nguyên tắc:
+Principles:
 
-- Gửi log đến hệ thống tập trung độc lập với Kafka cluster đang được bảo vệ.
-- Giới hạn người có quyền đọc, xóa hoặc thay đổi retention.
-- Dùng immutable storage hoặc retention lock khi yêu cầu tuân thủ cần.
-- Đồng bộ thời gian giữa broker, controller, worker và hệ thống audit.
-- Theo dõi log pipeline bị gián đoạn hoặc mất event.
-- Tách quyền vận hành Kafka khỏi quyền xóa audit.
-- Mã hóa log và backup; tránh lưu secret trong log.
-- Kiểm tra khả năng truy vấn lại log trong thời gian retention.
-- Lưu request ID và change ticket để đối chiếu nhiều hệ thống.
+- Ship logs to a centralized system independent of the protected Kafka cluster.
+- Restrict who can read, delete, or change log retention.
+- Use immutable storage or retention locks when compliance requires it.
+- Synchronize clocks across brokers, controllers, workers, and audit systems.
+- Alert on log pipeline disruptions or dropped events.
+- Separate Kafka administration privileges from audit deletion privileges.
+- Encrypt logs and backups; avoid storing secrets inside logs.
+- Verify logs remain queryable across the retention period.
+- Store request IDs and change tickets to correlate across systems.
 
-Nếu audit pipeline bị ngừng, cần cảnh báo riêng. Không được coi việc không có cảnh báo là bằng chứng không có hoạt động đáng ngờ khi nguồn log đang mất dữ liệu.
+If the audit pipeline stops, raise a separate alert. Never treat the absence of alerts as proof of benign activity while log ingestion is dropping data.
 
-## 10. Quản lý vòng đời credential
+## 10. Managing Credential Lifecycles
 
-Credential có thể là SCRAM password, OAuth token, client certificate, private key, cloud IAM role, REST API credential hoặc secret cho connector.
+Credentials can include SCRAM passwords, OAuth tokens, client certificates, private keys, cloud IAM roles, REST API credentials, or connector secrets.
 
-| Loại credential | Nơi xác thực | Hành động khi bị lộ |
+| Credential type | Where verified | Action when compromised |
 |---|---|---|
-| SCRAM password | Kafka broker | Đổi credential hoặc vô hiệu hóa user/mechanism, cập nhật client |
-| OAuth access token | Identity provider / SASL/OAUTHBEARER | Revoke token/session hoặc client, phát hành token mới |
-| mTLS certificate | PKI/TLS listener | Revoke qua CRL/OCSP nếu đã cấu hình hoặc thay đổi trust/identity policy |
-| Cloud IAM credential | Cloud IAM | Disable key/role session, rotate và review cloud audit |
-| Connect REST credential | REST proxy/extension/identity provider | Disable identity, chặn endpoint và thay credential |
-| Secret của connector | Secret provider và hệ thống ngoài | Rotate secret nguồn/đích, cập nhật connector và kiểm tra egress |
-| Admin credential | Kafka admin identity | Dùng break-glass identity khác để thu hồi quyền và rotate |
+| SCRAM password | Kafka broker | Change credential or disable user/mechanism, update clients |
+| OAuth access token | Identity provider / `SASL/OAUTHBEARER` | Revoke token/session or client, issue new token |
+| mTLS certificate | PKI/TLS listener | Revoke via CRL/OCSP if configured or change trust/identity policy |
+| Cloud IAM credential | Cloud IAM | Disable key/role session, rotate and review cloud audit |
+| Connect REST credential | REST proxy/extension/identity provider | Disable identity, block endpoint, and replace credential |
+| Connector secret | Secret provider and external systems | Rotate source/target secrets, update connector, and check egress |
+| Admin credential | Kafka admin identity | Use another break-glass identity to revoke privileges and rotate |
 
-### 10.1. Không chỉ đổi password trong source code
+### 10.1. Never Just Change the Password in Source Code
 
-Nếu secret từng xuất hiện trong Git, image, CI log, terminal history hoặc ticket, hãy coi nó đã bị lộ. Xóa dòng secret khỏi nhánh hiện tại không làm credential cũ mất hiệu lực. Cần rotate/revoke trước, sau đó xử lý lịch sử repository và các bản sao theo chính sách tổ chức.
+If a secret ever appeared in Git, images, CI logs, terminal history, or tickets, treat it as compromised. Removing the secret line from the current branch does not invalidate the old credential. Rotate/revoke first, then clean repository history and copies per organizational policy.
 
-### 10.2. Rotation có kế hoạch
+### 10.2. Planned Rotation
 
-Một quy trình rotation thông thường:
+A typical rotation workflow:
 
-1. Tạo credential/certificate mới.
-2. Cập nhật secret provider hoặc identity provider.
-3. Chuyển client sang credential mới.
-4. Xác minh authentication và authorization bằng workload thực.
-5. Theo dõi lỗi kết nối, retry và throughput.
-6. Thu hồi credential cũ sau khi xác nhận chuyển đổi.
-7. Ghi audit và cập nhật inventory.
+1. Create a new credential/certificate.
+2. Update the secret provider or identity provider.
+3. Migrate clients to the new credential.
+4. Verify authentication and authorization with real workloads.
+5. Monitor connection errors, retries, and throughput.
+6. Revoke the old credential once migration is verified.
+7. Record an audit entry and update inventory.
 
-Với certificate CA, có thể cần giai đoạn trust cả CA cũ và mới. Với token ngắn hạn, cần xác minh refresh và cache behavior. Không thu hồi credential cũ trước khi có đường khôi phục nếu việc chuyển đổi có thể làm mất toàn bộ admin access.
+For CA certificates, an overlap period trusting both old and new CAs may be needed. For short-lived tokens, verify refresh and caching behavior. Never revoke old admin credentials before confirming a recovery path if doing so could lock out all admin access.
 
-## 11. Phản ứng khi phát hiện lộ thông tin
+## 11. Responding to Information Leaks
 
-Ứng phó credential leak cần vừa containment nhanh vừa bảo toàn bằng chứng. Thứ tự cụ thể phụ thuộc mức độ tấn công đang diễn ra; nếu dữ liệu tiếp tục bị exfiltrate, ưu tiên chặn đường truy cập ngay sau khi thu thập bằng chứng tối thiểu cần thiết.
+Credential leak response requires both rapid containment and evidence preservation. Exact ordering depends on whether an active attack is ongoing; if data exfiltration is actively occurring, prioritize cutting off the access path immediately after capturing minimal essential evidence.
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện secret hoặc credential bị lộ] --> B[Xác định loại identity và phạm vi]
-    B --> C[Thu thập log và snapshot cần thiết]
-    C --> D[Contain: disable, revoke, rotate hoặc chặn network]
-    D --> E[Kiểm tra ACL, topic, group, connector và audit]
-    E --> F{Có dấu hiệu truy cập trái phép?}
-    F -->|Có| G[Đánh giá dữ liệu và downstream impact]
-    F -->|Chưa thấy| H[Xác minh credential cũ đã mất hiệu lực]
-    G --> I[Khôi phục policy và xử lý dữ liệu bị ảnh hưởng]
-    H --> J[Cấp credential mới và kiểm thử]
+    A[Detect exposed secret or credential] --> B[Identify identity type and scope]
+    B --> C[Collect required logs and snapshots]
+    C --> D[Contain: disable, revoke, rotate, or block network]
+    D --> E[Inspect ACLs, topics, groups, connectors, and audits]
+    E --> F{Signs of unauthorized access?}
+    F -->|Yes| G[Assess data and downstream impact]
+    F -->|None seen yet| H[Verify old credential is invalidated]
+    G --> I[Restore policies and handle affected data]
+    H --> J[Issue new credentials and test]
     I --> J
-    J --> K[Theo dõi, thông báo và đóng incident]
+    J --> K[Monitor, notify, and close incident]
 ~~~
 
-### 11.1. Các bước ban đầu
+### 11.1. Initial Steps
 
-1. Mở incident và chỉ định người điều phối.
-2. Ghi thời điểm phát hiện, nguồn cảnh báo và người báo cáo.
-3. Xác định loại secret, owner, môi trường và thời gian có thể bị lộ.
-4. Xác định principal, host, listener, topic, group và dịch vụ liên quan.
-5. Bảo toàn log, ACL snapshot, connector config và request metadata.
-6. Nếu có truy cập trái phép đang diễn ra, disable/revoke identity hoặc chặn network path.
-7. Rotate credential và thu hẹp ACL cần thiết.
-8. Xác minh credential cũ không còn được chấp nhận.
-9. Điều tra thao tác và dữ liệu trong khoảng thời gian bị ảnh hưởng.
-10. Ghi lại quyết định, bằng chứng và người phê duyệt.
+1. Open an incident and assign an incident coordinator.
+2. Record detection timestamp, alert source, and reporter.
+3. Identify secret type, owner, environment, and likely exposure window.
+4. Identify affected principal, hosts, listeners, topics, groups, and services.
+5. Preserve logs, ACL snapshots, connector configs, and request metadata.
+6. If unauthorized access is ongoing, disable/revoke the identity or block the network path.
+7. Rotate credentials and narrow ACLs as required.
+8. Verify the old credential is no longer accepted.
+9. Investigate actions and data touched during the exposure window.
+10. Document decisions, evidence, and approvers.
 
-Không gửi secret thật vào ticket hoặc chat incident. Dùng secret reference, fingerprint hoặc ID từ secret manager.
+Never paste real secrets into incident tickets or chat rooms. Use secret references, fingerprints, or secret manager IDs.
 
-## 12. Playbook: lộ credential của producer
+## 12. Playbook: Leaked Producer Credential
 
-Producer credential bị lộ có thể cho phép giả mạo event, spam topic hoặc phát dữ liệu sai.
+A compromised producer credential can allow event spoofing, topic flooding, or injecting invalid data.
 
-### 12.1. Khoanh vùng
+### 12.1. Scoping
 
-- Xác định principal và toàn bộ ACL Write/Create/Alter liên quan.
-- Liệt kê topic literal/prefixed mà principal có thể ghi.
-- Kiểm tra host restriction và service account có bị dùng chung không.
-- Xác định transactional ID nếu producer dùng transaction.
-- Kiểm tra thời gian bắt đầu lộ và lần sử dụng credential gần nhất.
+- Identify the principal and all associated `Write`/`Create`/`Alter` ACLs.
+- List literal/prefixed topics the principal can write to.
+- Check host restrictions and whether the service account was shared.
+- Identify transactional IDs if the producer uses transactions.
+- Determine when exposure began and the credential's last known use.
 
 ### 12.2. Containment
 
-- Disable hoặc rotate credential.
-- Thu hồi ACL Write không cần thiết.
-- Chặn host hoặc network path bị xâm nhập nếu cần.
-- Cấp credential mới riêng cho workload hợp lệ.
-- Không xóa topic hoặc record trước khi bảo toàn bằng chứng.
+- Disable or rotate the credential.
+- Revoke unnecessary `Write` ACLs.
+- Block compromised hosts or network paths if needed.
+- Issue dedicated new credentials to legitimate workloads.
+- Do not delete topics or records before preserving evidence.
 
-### 12.3. Điều tra tác động
+### 12.3. Impact Investigation
 
-Kiểm tra producer/client logs, broker logs, audit automation, event metadata, source IP và downstream processing. Tìm record bất thường theo key, event ID, schema version, timestamp và pattern volume.
+Inspect producer/client logs, broker logs, automation audits, event metadata, source IPs, and downstream processing. Search for anomalous records by key, event ID, schema version, timestamp, and volume patterns.
 
-Kafka không tự chứng minh nguồn nghiệp vụ của một record chỉ từ key/value. Nếu event không có producer identity trong payload hoặc audit correlation, có thể khó phân biệt record hợp lệ và record giả. Vì vậy, nên đưa event ID, source service và trace ID vào metadata nghiệp vụ phù hợp, có chữ ký hoặc cơ chế xác minh bổ sung khi mức rủi ro yêu cầu.
+Kafka does not inherently prove the business origin of a record solely from its key/value. If events lack producer identity in payloads or audit correlation, distinguishing legitimate records from forged ones can be difficult. Therefore, include event IDs, source services, and trace IDs in appropriate business metadata, with signatures or additional verification when risk warrants.
 
-## 13. Playbook: lộ credential của consumer
+## 13. Playbook: Leaked Consumer Credential
 
-Consumer credential bị lộ có thể cho phép đọc dữ liệu trái phép hoặc dò topic/group.
+A compromised consumer credential can allow unauthorized data reading or topic/group probing.
 
-### 13.1. Khoanh vùng
+### 13.1. Scoping
 
-- Xác định topic có ACL Read phù hợp.
-- Kiểm tra group ACL và wildcard/prefixed pattern.
-- Xác định principal có được dùng bởi nhiều ứng dụng không.
-- Kiểm tra client host, network zone và consumer group bất thường.
-- Xác định data classification của topic bị truy cập.
+- Identify topics with matching `Read` ACLs.
+- Check group ACLs and wildcard/prefixed patterns.
+- Check whether the principal was shared across multiple applications.
+- Check client hosts, network zones, and unusual consumer groups.
+- Check the data classification of accessible topics.
 
-### 13.2. Containment và điều tra
+### 13.2. Containment and Investigation
 
-- Revoke/rotate credential và ACL Read liên quan.
-- Chặn host hoặc workload bị xâm nhập.
-- Kiểm tra broker/security logs, network flow và consumer application logs.
-- Kiểm tra consumer group mới, offset thay đổi hoặc hoạt động replay bất thường.
-- Đánh giá dữ liệu đã bị đọc hoặc chuyển ra ngoài.
-- Nếu principal dùng chung, tách identity cho từng workload và rotate toàn bộ client phụ thuộc.
+- Revoke/rotate the credential and related `Read` ACLs.
+- Block compromised hosts or workloads.
+- Inspect broker/security logs, network flows, and consumer application logs.
+- Check for new consumer groups, offset changes, or unusual replay activity.
+- Assess what data was read or exfiltrated.
+- If the principal was shared, split identities per workload and rotate all dependent clients.
 
-Kafka không mặc định tạo audit record đầy đủ cho từng record consumer fetch. Nếu cần xác định dữ liệu đã bị truy cập, phải kết hợp application audit, network telemetry, client logs và các nguồn quan sát khác. Thiếu log không đồng nghĩa không có exfiltration.
+Kafka does not automatically generate complete audit records for every record a consumer fetches. Determining which data was accessed requires combining application audits, network telemetry, client logs, and other observability sources. Lack of logs does not imply no exfiltration occurred.
 
-## 14. Playbook: lộ credential quản trị hoặc Connect REST
+## 14. Playbook: Leaked Admin or Connect REST Credential
 
-Credential quản trị có phạm vi tác động lớn vì có thể thay đổi ACL, topic, config hoặc connector.
+Administrative credentials carry high blast radius because they can modify ACLs, topics, configs, or connectors.
 
-### 14.1. Admin credential bị lộ
+### 14.1. Leaked Admin Credential
 
-Kiểm tra:
+Inspect:
 
-- ACL mới hoặc ACL bị xóa.
-- Principal được thêm vào super.users hoặc security configuration.
-- Topic bị tạo/xóa hoặc retention bị thay đổi.
-- Consumer group offset bị reset.
-- Connector/schema/config thay đổi.
-- Admin UI, bastion và CI/CD activity.
-- Broker/controller log trong khoảng thời gian nghi vấn.
+- Newly added or deleted ACLs.
+- Principals added to `super.users` or security configurations.
+- Topics created/deleted or retention altered.
+- Consumer group offsets reset.
+- Connector/schema/config changes.
+- Admin UI, bastion, and CI/CD activity.
+- Broker/controller logs during the suspected window.
 
-Dùng một break-glass identity khác đã được kiểm thử để thu hồi credential bị lộ. Nếu chỉ có một admin identity và identity đó bị xâm phạm, containment có thể cần thao tác từ control plane hoặc quy trình vận hành khẩn cấp được tổ chức chuẩn bị trước.
+Use a separate tested break-glass identity to revoke the compromised credential. If only one admin identity existed and was compromised, containment may require control-plane actions or pre-planned emergency operational procedures.
 
-### 14.2. Connect REST credential bị lộ
+### 14.2. Leaked Connect REST Credential
 
-Người có quyền quản trị connector có thể thay đổi nguồn hoặc đích dữ liệu. Hãy:
+Anyone with connector management permissions can alter data sources or destinations. You should:
 
-1. Chặn REST endpoint khỏi nguồn không tin cậy.
-2. Disable/revoke identity dùng cho REST.
-3. Liệt kê connector mới và connector có config thay đổi.
-4. So sánh connector config với snapshot/desired state.
-5. Kiểm tra plugin path và worker image integrity.
-6. Kiểm tra egress từ worker đến database, API và object storage.
-7. Rotate secret của hệ thống nguồn/đích mà worker có thể truy cập.
-8. Khôi phục connector config đã xác minh.
-9. Kiểm tra dữ liệu đã bị đọc hoặc chuyển tới destination lạ.
-10. Ghi audit và theo dõi sau phục hồi.
+1. Block the REST endpoint from untrusted sources.
+2. Disable/revoke the identity used for REST.
+3. List newly created connectors and connectors with modified configs.
+4. Compare connector configs against snapshots/desired state.
+5. Check plugin paths and worker image integrity.
+6. Inspect egress from workers to databases, APIs, and object storage.
+7. Rotate secrets of source/target systems accessible to workers.
+8. Restore verified connector configs.
+9. Check whether data was read or shipped to unfamiliar destinations.
+10. Record audits and monitor post-recovery.
 
-Broker ACL và Connect REST authorization là hai lớp riêng. Thu hồi ACL broker không tự động vô hiệu hóa REST credential; khóa REST API cũng không tự thu hồi credential database mà connector đã lưu.
+Broker ACLs and Connect REST authorization are separate layers. Revoking broker ACLs does not invalidate REST credentials; locking down the REST API does not revoke database credentials stored inside connectors.
 
-## 15. Thu hồi theo từng loại credential
+## 15. Revocation by Credential Type
 
 ### 15.1. SCRAM
 
-Với SCRAM, cần đổi password hoặc loại bỏ credential mechanism của user bị lộ, sau đó cập nhật client và xác minh password cũ bị từ chối.
+For SCRAM, change the password or remove the compromised user's credential mechanism, update clients, and verify the old password is rejected.
 
-Có thể quản lý SCRAM credential bằng kafka-configs.sh hoặc cơ chế identity provisioning của tổ chức. Cú pháp cụ thể phụ thuộc phiên bản và mechanism. Không truyền password thật trực tiếp trong command line vì có thể lộ qua shell history, process list hoặc log. Dùng secret injection an toàn và kiểm tra lại user config sau thao tác.
+SCRAM credentials can be managed via `kafka-configs.sh` or your organization's identity provisioning system. Exact syntax depends on version and mechanism. Never pass real passwords directly on the command line where shell history, process lists, or logs can capture them. Use secure secret injection and inspect user config afterward.
 
-Nếu một username được chia sẻ cho nhiều workload, rotation sẽ ảnh hưởng tất cả workload đó. Đây là lý do mỗi service cần principal riêng.
+If a username was shared across multiple workloads, rotation impacts all of them. This is why every service needs its own principal.
 
-### 15.2. OAuth token
+### 15.2. OAuth Tokens
 
-- Revoke token hoặc session qua identity provider nếu hỗ trợ.
-- Disable client/service identity nếu private credential của client bị lộ.
-- Rotate client secret hoặc signing credential.
-- Xem thời gian token hết hạn và cache/refresh behavior.
-- Xác minh token cũ không còn được broker chấp nhận.
+- Revoke tokens or sessions through the identity provider if supported.
+- Disable the client/service identity if private client credentials leaked.
+- Rotate client secrets or signing credentials.
+- Check token lifetimes and cache/refresh behavior.
+- Confirm old tokens are no longer accepted by brokers.
 
-Nếu token đã được phát hành và không có cơ chế revoke tức thời, cần kết hợp disable client, giảm thời gian hiệu lực và chặn principal/ACL trong thời gian chờ token hết hạn.
+If an issued token lacks instant revocation, combine disabling the client, shortening lifetimes, and blocking the principal/ACLs until existing tokens expire.
 
-### 15.3. mTLS certificate
+### 15.3. mTLS Certificates
 
-Certificate bị lộ cần được revoke theo PKI. Kafka/JVM chỉ thực thi CRL hoặc OCSP khi cấu hình và trust validation hỗ trợ tương ứng. Nếu deployment không có revocation checking, chỉ xóa một file certificate khỏi client không làm certificate cũ mất hiệu lực tại broker.
+Compromised certificates must be revoked through PKI. Kafka/JVM enforces CRL or OCSP only when configured and supported by trust validation. Without revocation checking, merely deleting a certificate file from a client does not invalidate the leaked certificate at the broker.
 
-Biện pháp containment có thể gồm thu hồi ACL của principal đã map từ certificate, chặn host/network, thay trust/identity policy hoặc triển khai CA/intermediate riêng cho workload bị ảnh hưởng. Sau đó cấp certificate mới và kiểm thử xác thực.
+Containment measures may include revoking ACLs of the mapped certificate principal, blocking hosts/networks, changing trust/identity policies, or deploying a dedicated CA/intermediate for affected workloads. Afterward, issue new certificates and test authentication.
 
-### 15.4. Secret của connector
+### 15.4. Connector Secrets
 
-Secret có thể được lưu trực tiếp trong connector config hoặc được resolve từ ConfigProvider. Khi bị lộ:
+Secrets may live directly in connector configs or resolve via `ConfigProvider`. When exposed:
 
-- Rotate credential ở database/API đích trước hoặc theo thứ tự rollout phù hợp.
-- Cập nhật secret reference.
-- Restart/reconfigure connector theo quy trình.
-- Kiểm tra connector log và destination.
-- Xác nhận secret cũ không còn được chấp nhận ở hệ thống ngoài.
+- Rotate credentials on target databases/APIs first or in a safe rollout sequence.
+- Update secret references.
+- Restart/reconfigure connectors per procedure.
+- Inspect connector logs and destinations.
+- Confirm old secrets are rejected by external systems.
 
-Không giả định xóa connector sẽ thu hồi password database hoặc token ở hệ thống nguồn.
+Never assume deleting a connector revokes database passwords or tokens on source systems.
 
-## 16. Kiểm chứng sau containment và recovery
+## 16. Verification After Containment and Recovery
 
-Containment chưa hoàn tất cho đến khi chứng minh credential cũ bị vô hiệu hóa và workload hợp lệ hoạt động bằng identity mới.
+Containment is incomplete until the old credential is proven invalid and legitimate workloads operate with new identities.
 
-Checklist xác minh:
+Verification checklist:
 
-1. Credential cũ bị từ chối khi thử bằng môi trường kiểm thử an toàn.
-2. Credential mới xác thực thành công.
-3. Principal mới chỉ có ACL cần thiết.
-4. Principal bị xâm phạm không còn quyền không cần thiết.
-5. Không có ACL wildcard hoặc super user mới ngoài dự kiến.
-6. Connector, topic config và consumer group trở về desired state.
-7. Producer/consumer hợp lệ hoạt động bình thường.
-8. Không còn egress đến destination đáng ngờ.
-9. Audit pipeline đang nhận log trở lại.
-10. Alert và metric phản ánh đúng trạng thái sau sự cố.
-11. Downstream đã xử lý hoặc cô lập event giả/record bị ảnh hưởng.
-12. Owner, approver và incident timeline đã được ghi nhận.
+1. Old credential is rejected when tested in a safe test setup.
+2. New credential authenticates successfully.
+3. New principal holds only required ACLs.
+4. Compromised principal retains no unnecessary permissions.
+5. No unexpected wildcard ACLs or new super users exist.
+6. Connectors, topic configs, and consumer groups match desired state.
+7. Legitimate producers/consumers operate normally.
+8. No egress goes to suspicious destinations.
+9. Audit pipeline is receiving logs again.
+10. Alerts and metrics accurately reflect post-incident state.
+11. Downstream systems have handled or quarantined forged events/affected records.
+12. Owner, approver, and incident timeline are documented.
 
-Nếu dữ liệu đã bị đọc trái phép, không thể “thu hồi” bản sao đã exfiltrate bằng cách đổi ACL. Cần đánh giá nghĩa vụ thông báo, phạm vi dữ liệu, người bị ảnh hưởng và yêu cầu pháp lý theo quy trình tổ chức.
+If data was read without authorization, changing ACLs cannot "recall" exfiltrated copies. Evaluate notification duties, data scope, affected individuals, and legal obligations per organizational procedures.
 
-## 17. Thiết kế quy trình access review và audit
+## 17. Designing Access Review and Audit Processes
 
-Một quy trình định kỳ có thể triển khai như sau:
+A periodic workflow can operate as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Thu thập principal và ACL] --> B[Ghép owner và workload]
-    B --> C[Tính quyền hiệu lực]
-    C --> D[So sánh desired policy]
-    D --> E{Có quyền thừa hoặc không owner?}
-    E -->|Không| F[Ghi nhận kết quả review]
-    E -->|Có| G[Đánh giá dependency và impact]
-    G --> H[Owner/approver xác nhận]
-    H --> I[Thu hẹp hoặc thu hồi quyền]
-    I --> J[Test allow và deny]
-    J --> K[Ghi audit và đóng review]
+    A[Collect principals and ACLs] --> B[Map owners and workloads]
+    B --> C[Compute effective permissions]
+    C --> D[Compare against desired policy]
+    D --> E{Excess permissions or ownerless?}
+    E -->|No| F[Record review outcome]
+    E -->|Yes| G[Assess dependencies and impact]
+    G --> H[Owner/approver confirms]
+    H --> I[Narrow or revoke permissions]
+    I --> J[Test allow and deny]
+    J --> K[Record audit and close review]
     F --> K
 ~~~
 
-Các đầu ra cần lưu:
+Outputs to retain:
 
-- Danh sách principal và owner.
-- ACL inventory có resource pattern.
-- Quyền hiệu lực và ngoại lệ.
-- Các ACL được giữ, sửa hoặc thu hồi.
-- Người thực hiện và người phê duyệt.
-- Change ticket và thời gian áp dụng.
-- Kết quả kiểm thử sau thay đổi.
-- Ngày review tiếp theo.
+- List of principals and owners.
+- ACL inventory with resource patterns.
+- Effective permissions and exceptions.
+- ACLs retained, modified, or revoked.
+- Executor and approver.
+- Change ticket and effective timestamp.
+- Post-change test results.
+- Next review date.
 
-Nên quản lý ACL dưới dạng policy/configuration as code khi có thể. Pipeline có thể so sánh desired ACL với cluster state, hiển thị diff và yêu cầu approval trước khi apply. Tránh tự động xóa mọi ACL không nằm trong file nếu chưa có quy trình xử lý ngoại lệ và resource do hệ thống khác quản lý.
+Manage ACLs as policy/configuration-as-code whenever possible. Pipelines can diff desired ACLs against cluster state, preview diffs, and require approval before applying. Avoid blindly auto-deleting every ACL absent from a file unless exception handling and externally managed resources are accounted for.
 
 ## 18. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| kafka-acls --list bị AuthorizationException | Admin principal thiếu Describe trên CLUSTER | Kiểm tra identity và quyền quản trị ACL |
-| createAcls bị từ chối | Thiếu Alter trên CLUSTER | Dùng admin identity được cấp quyền phù hợp |
-| Principal vẫn đọc được topic sau khi xóa một ACL | Còn ACL khác, prefixed pattern hoặc super user | Tính lại toàn bộ quyền hiệu lực |
-| ACL mới không có tác dụng như mong muốn | Sai principal mapping, resource pattern, host hoặc operation | Kiểm tra identity thực tế và ACL match |
-| Producer bị từ chối Write | Thiếu Write, topic sai hoặc ACL chưa được áp dụng | Kiểm tra broker response và ACL inventory |
-| Consumer join group thất bại | Thiếu Read trên GROUP hoặc topic | Kiểm tra cả topic ACL và group ACL |
-| AdminClient timeout khi thay ACL | Request có thể đã được xử lý nhưng response mất | List ACL lại trước khi retry |
-| Audit thiếu sự kiện quản trị | Thao tác chạy ngoài automation hoặc log pipeline mất dữ liệu | Kiểm tra shell audit, broker/controller logs và log forwarding |
-| Không xác định được ai đã đọc record | Chưa có application-level data access audit | Bổ sung audit tại consumer/service boundary |
-| SCRAM password mới không hoạt động | Client chưa reload secret hoặc mechanism không khớp | Kiểm tra user config, client config và restart policy |
-| Certificate cũ vẫn kết nối được | Chưa có CRL/OCSP hoặc identity/ACL chưa bị thu hồi | Chặn principal/network và cập nhật PKI policy |
-| Connect tiếp tục truy cập database sau khi xóa connector | Credential database vẫn còn hiệu lực hoặc task chưa dừng | Rotate credential hệ thống ngoài và xác minh worker/task |
-| ACL review gây gián đoạn service | Thu hồi quyền trước khi kiểm tra dependency | Rollback có kiểm soát và chạy access test trên staging |
+| `kafka-acls --list` throws `AuthorizationException` | Admin principal lacks `Describe` on `CLUSTER` | Verify identity and ACL admin permissions |
+| `createAcls` is denied | Lacks `Alter` on `CLUSTER` | Use an appropriately authorized admin identity |
+| Principal still reads topic after deleting one ACL | Another ACL, prefixed pattern, or super user remains | Recompute all effective permissions |
+| New ACL does not behave as expected | Wrong principal mapping, resource pattern, host, or operation | Check effective identity and ACL matching |
+| Producer gets `Write` denied | Missing `Write`, wrong topic, or ACL not applied | Check broker response and ACL inventory |
+| Consumer fails to join group | Missing `Read` on `GROUP` or topic | Check both topic ACLs and group ACLs |
+| `AdminClient` times out modifying ACLs | Request may have succeeded while response was lost | List ACLs before retrying |
+| Audits miss administrative events | Commands run outside automation or log pipeline dropped data | Check shell audits, broker/controller logs, and log forwarding |
+| Cannot determine who read a record | Lacking application-level data access auditing | Add auditing at consumer/service boundaries |
+| New SCRAM password fails | Client has not reloaded secret or mechanism mismatch | Check user config, client config, and restart policy |
+| Old certificate still connects | Missing CRL/OCSP or identity/ACL not revoked | Block principal/network and update PKI policy |
+| Connect keeps accessing database after connector deletion | Database credential still valid or task not stopped | Rotate external system credential and verify worker/tasks |
+| ACL review disrupts services | Revoked permissions before checking dependencies | Perform controlled rollback and run access tests in staging |
 
-## 19. Checklist production
+## 19. Production Checklist
 
-Trước và sau mỗi access review hoặc incident, hãy xác nhận:
+Before and after every access review or incident, confirm:
 
-1. Mọi principal đều có owner và mục đích sử dụng.
-2. Service account được tách theo workload và môi trường.
-3. ACL literal/prefixed/wildcard đã được đánh giá.
-4. DENY, ALLOW và super.users được kiểm tra cùng nhau.
-5. Producer/consumer chỉ có quyền cần thiết trên topic và group.
-6. AdminClient dùng credential quản trị riêng.
-7. Quyền DescribeAcls và AlterAcls được giới hạn.
-8. ACL thay đổi có approval và audit event.
-9. Audit log có actor, principal, action, resource, source, result và request ID.
-10. Secret không xuất hiện trong audit, log, Git hoặc CI artifact.
-11. Audit được gửi đến hệ thống độc lập và có retention phù hợp.
-12. Có kiểm thử truy cập được phép và bị từ chối.
-13. Có quy trình rotation/revocation cho SCRAM, OAuth, mTLS và connector secret.
-14. Có break-glass admin identity được bảo vệ và kiểm thử.
-15. Khi credential bị lộ, có thể xác định topic/group/connector bị ảnh hưởng.
-16. Có thể chứng minh credential cũ đã mất hiệu lực.
-17. Có kiểm tra downstream event và dữ liệu đã bị truy cập.
-18. Có người phê duyệt và timeline incident.
-19. Có lịch access review và theo dõi ngoại lệ.
-20. Có diễn tập thu hồi credential và phục hồi workload.
+1. Every principal has an owner and documented purpose.
+2. Service accounts are separated by workload and environment.
+3. Literal/prefixed/wildcard ACLs are evaluated.
+4. `DENY`, `ALLOW`, and `super.users` are checked together.
+5. Producers/consumers have only required permissions on topics and groups.
+6. `AdminClient` uses dedicated administrative credentials.
+7. `DescribeAcls` and `AlterAcls` permissions are restricted.
+8. ACL changes require approval and emit audit events.
+9. Audit logs include actor, principal, action, resource, source, result, and request ID.
+10. Secrets never appear in audits, logs, Git, or CI artifacts.
+11. Audits ship to an independent system with suitable retention.
+12. Permitted and denied access tests are run.
+13. Rotation/revocation procedures exist for SCRAM, OAuth, mTLS, and connector secrets.
+14. Protected and tested break-glass admin identities exist.
+15. When credentials leak, affected topics/groups/connectors can be identified.
+16. Old credentials can be proven invalidated.
+17. Downstream events and accessed data are inspected.
+18. Approvers and incident timelines are documented.
+19. Access review schedules and exception tracking exist.
+20. Credential revocation and workload recovery drills are practiced.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-### Bài 1: Kiểm tra ACL hiện tại
+### Exercise 1: Inspect Current ACLs
 
-1. Tạo hai principal lab: orders-producer và orders-consumer.
-2. Cấp Write cho producer và Read cho consumer trên topic orders-lab.
-3. Cấp Read trên group orders-lab-group cho consumer.
-4. Chạy kafka-acls.sh --list.
-5. Ghi lại principal, host, operation và resource pattern.
-6. Thử truy cập trái quyền bằng từng principal.
-7. Giải thích vì sao authentication thành công nhưng request vẫn bị từ chối.
+1. Create two lab principals: `orders-producer` and `orders-consumer`.
+2. Grant `Write` to the producer and `Read` to the consumer on topic `orders-lab`.
+3. Grant `Read` on group `orders-lab-group` to the consumer.
+4. Run `kafka-acls.sh --list`.
+5. Record principal, host, operation, and resource pattern.
+6. Attempt unauthorized access with each principal.
+7. Explain why authentication succeeds yet the request is denied.
 
-### Bài 2: Rà soát quyền thừa
+### Exercise 2: Review Excessive Permissions
 
-1. Tạo một ACL PREFIXED cho topic orders-.
-2. Tạo thêm một ACL literal cho topic payments-lab.
-3. Liệt kê ACL và tính quyền hiệu lực của principal.
-4. Kiểm tra có super user hoặc wildcard nào ảnh hưởng không.
-5. Đề xuất policy tối thiểu cho từng service.
-6. Thử policy trên môi trường lab trước khi thu hồi ACL cũ.
+1. Create a `PREFIXED` ACL for topic `orders-`.
+2. Create a literal ACL for topic `payments-lab`.
+3. List ACLs and compute effective permissions per principal.
+4. Check whether any super user or wildcard applies.
+5. Propose a least-privilege policy for each service.
+6. Test the policy in the lab before revoking old ACLs.
 
-### Bài 3: Dùng AdminClient inventory ACL
+### Exercise 3: Inventory ACLs Using `AdminClient`
 
-1. Tạo chương trình Java dùng AdminClient.
-2. Gọi describeAcls(AclBindingFilter.ANY).
-3. In resource pattern, principal, host, operation và permission type.
-4. Xuất báo cáo không chứa secret.
-5. So sánh kết quả với desired ACL list.
-6. Xử lý AuthorizationException và timeout.
+1. Write a Java program using `AdminClient`.
+2. Call `describeAcls(AclBindingFilter.ANY)`.
+3. Print resource pattern, principal, host, operation, and permission type.
+4. Export a secret-free report.
+5. Compare output against the desired ACL list.
+6. Handle `AuthorizationException` and timeouts.
 
-### Bài 4: Audit thay đổi quản trị
+### Exercise 4: Audit Administrative Changes
 
-1. Tạo một ACL qua automation wrapper.
-2. Ghi audit event trước và sau thay đổi.
-3. Lưu actor, principal, resource, operation, result và request ID.
-4. Thử một thao tác bị từ chối.
-5. Xác nhận audit có cả success và denial.
-6. Kiểm tra log không chứa password hoặc token.
+1. Create an ACL through an automation wrapper.
+2. Emit audit events before and after the change.
+3. Save actor, principal, resource, operation, result, and request ID.
+4. Attempt a denied operation.
+5. Confirm audits capture both successes and denials.
+6. Verify logs contain no passwords or tokens.
 
-### Bài 5: Diễn tập lộ SCRAM credential
+### Exercise 5: SCRAM Credential Leak Drill
 
-1. Tạo principal producer lab riêng.
-2. Giả lập credential bị lộ trong môi trường test.
-3. Thu thập ACL snapshot và log cần thiết.
-4. Rotate hoặc disable credential.
-5. Thử xác thực bằng credential cũ và xác nhận bị từ chối.
-6. Cập nhật producer bằng credential mới.
-7. Xác nhận producer vẫn chỉ có quyền Write trên topic lab.
+1. Create a dedicated lab producer principal.
+2. Simulate a leaked credential in a test environment.
+3. Capture the ACL snapshot and necessary logs.
+4. Rotate or disable the credential.
+5. Test authenticating with the old credential and confirm denial.
+6. Update the producer with the new credential.
+7. Confirm the producer still has only `Write` permission on the lab topic.
 
-### Bài 6: Diễn tập lộ Connect REST credential
+### Exercise 6: Connect REST Credential Leak Drill
 
-1. Tạo connector lab có secret giả lập.
-2. Ghi snapshot connector config đã redact.
-3. Giả lập REST identity bị lộ.
-4. Chặn endpoint và disable identity.
-5. Kiểm tra connector mới/config thay đổi và worker egress.
-6. Rotate secret hệ thống đích.
-7. Khôi phục connector bằng identity mới.
-8. Xác minh task và data flow hoạt động đúng.
+1. Create a lab connector with a mock secret.
+2. Save a redacted snapshot of the connector config.
+3. Simulate a leaked REST identity.
+4. Block the endpoint and disable the identity.
+5. Check new/modified connector configs and worker egress.
+6. Rotate target system secrets.
+7. Restore the connector using a new identity.
+8. Verify tasks and data flows operate properly.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Authentication, authorization và audit khác nhau thế nào?
-2. Một ACL Kafka gồm những thành phần nào?
-3. LITERAL và PREFIXED resource pattern khác nhau ra sao?
-4. DENY và ALLOW được đánh giá như thế nào?
-5. super.users ảnh hưởng access review ra sao?
-6. Vì sao không nên dùng một principal cho producer, consumer và admin?
-7. Producer cần operation nào trên topic?
-8. Consumer cần kiểm tra quyền trên topic và group ra sao?
-9. kafka-acls.sh --list dùng để làm gì?
-10. AdminClient describeAcls cần quyền nào trên cluster?
-11. createAcls cần quyền quản trị nào?
-12. Vì sao phải tính quyền hiệu lực thay vì chỉ đọc một ACL?
-13. Audit trail quản trị cần lưu các trường nào?
-14. Kafka có mặc định ghi audit đầy đủ từng record consumer đọc không?
-15. Vì sao cần application-level audit cho dữ liệu nhạy cảm?
-16. Tại sao audit log nên được gửi đến hệ thống độc lập?
-17. Khi SCRAM password bị lộ, cần làm gì để credential cũ mất hiệu lực?
-18. Vì sao xóa file certificate ở client không thu hồi certificate đã lộ?
-19. Khi Connect REST credential bị lộ, tại sao phải kiểm tra cả egress và secret hệ thống đích?
-20. Sau containment, cần chứng minh những gì trước khi đóng incident?
+1. How do authentication, authorization, and auditing differ?
+2. What components make up a Kafka ACL?
+3. How do `LITERAL` and `PREFIXED` resource patterns differ?
+4. How are `DENY` and `ALLOW` evaluated?
+5. How does `super.users` affect access reviews?
+6. Why should producers, consumers, and admins not share one principal?
+7. Which operation does a producer need on a topic?
+8. What permissions must be checked for a consumer on topics and groups?
+9. What is `kafka-acls.sh --list` used for?
+10. Which cluster permission does `AdminClient.describeAcls` require?
+11. Which administrative permission does `createAcls` require?
+12. Why must effective permissions be calculated rather than reading just one ACL?
+13. Which fields should an administrative audit trail capture?
+14. Does Kafka automatically emit full audits for every record a consumer reads?
+15. Why is application-level auditing needed for sensitive data?
+16. Why should audit logs be sent to an independent system?
+17. When a SCRAM password leaks, what is needed to invalidate the old credential?
+18. Why does deleting a certificate file on a client not revoke a leaked certificate?
+19. When a Connect REST credential leaks, why must both egress and target system secrets be checked?
+20. After containment, what must be proven before closing an incident?
 
-## Kết luận
+## Conclusion
 
-Kiểm tra quyền là quá trình xác định principal nào có thể thực hiện operation trên topic, group, cluster và resource khác. Cần đánh giá ACL literal, prefixed, host, ALLOW/DENY, super user và quyền được kế thừa từ nhiều pattern. kafka-acls CLI và AdminClient hỗ trợ inventory, nhưng access review vẫn cần owner, desired policy và kiểm thử bằng credential thực tế.
+Auditing permissions is the process of determining which principals can perform operations on topics, groups, clusters, and other resources. Evaluate `LITERAL` and `PREFIXED` ACLs, hosts, `ALLOW`/`DENY`, super users, and permissions inherited across multiple patterns. The `kafka-acls` CLI and `AdminClient` support inventorying, yet access reviews still require owners, desired policies, and testing with real credentials.
 
-Audit cần ghi nhận đầy đủ thay đổi quản trị, identity, resource, nguồn request và kết quả. Kafka broker logs hỗ trợ điều tra authentication/authorization, nhưng không nên coi đó là audit trail đầy đủ cho mọi lần đọc/ghi record hoặc mọi dịch vụ ngoài broker. Hãy bổ sung audit tại automation, Connect REST, Schema Registry và application boundary; gửi log tập trung, bảo vệ khỏi sửa/xóa và không ghi secret.
+Auditing must capture administrative changes, identities, resources, request sources, and outcomes. Kafka broker logs assist authentication/authorization investigations, but should not be treated as a complete audit trail for all record reads/writes or non-broker services. Add auditing at automation layers, Connect REST, Schema Registry, and application boundaries; centralize logs, protect them from tampering/deletion, and never log secrets.
 
-Khi credential bị lộ, cần xác định phạm vi, bảo toàn bằng chứng, disable/revoke hoặc rotate identity, thu hẹp ACL, kiểm tra topic/group/connector và đánh giá downstream impact. Sau đó chứng minh credential cũ đã mất hiệu lực, workload hợp lệ hoạt động bằng credential mới và audit pipeline đã phục hồi. Access review định kỳ, identity riêng cho từng workload và least privilege giúp giảm phạm vi thiệt hại khi một thành phần bị xâm phạm.
+When credentials leak, determine scope, preserve evidence, disable/revoke or rotate identities, narrow ACLs, inspect topics/groups/connectors, and evaluate downstream impact. Afterward, prove old credentials are invalidated, verify legitimate workloads run with new credentials, and confirm audit pipelines have recovered. Periodic access reviews, per-workload identities, and least privilege limit the damage when any component is compromised.
 
-## Thuật ngữ cần nhớ
+## Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| ACL | Danh sách quy tắc cho phép hoặc từ chối principal thực hiện operation trên resource. |
-| Principal | Danh tính Kafka được tạo sau authentication và principal mapping. |
-| Resource pattern | Cách ACL khớp resource, ví dụ LITERAL hoặc PREFIXED. |
-| LITERAL | Pattern chỉ khớp chính xác tên resource. |
-| PREFIXED | Pattern khớp resource có tên bắt đầu bằng prefix. |
-| ALLOW | Quyền cho phép operation khi ACL phù hợp. |
-| DENY | Quyền từ chối operation khi ACL phù hợp. |
-| super.users | Danh sách principal có đặc quyền vượt ACL thông thường. |
-| Access review | Quy trình rà soát quyền theo owner, workload và nhu cầu thực tế. |
-| Effective access | Tập quyền thực tế sau khi xét mọi ACL, pattern và đặc quyền. |
-| AdminClient | Java client quản trị Kafka, bao gồm API đọc và thay đổi ACL. |
-| Audit trail | Dấu vết actor, action, resource, thời gian, nguồn và kết quả. |
-| Change ticket | Mã yêu cầu/phê duyệt thay đổi có thể truy vết. |
-| Credential rotation | Thay password, token hoặc key bằng credential mới. |
-| Revocation | Vô hiệu hóa credential, certificate, token hoặc quyền đã cấp. |
-| Break-glass identity | Danh tính quản trị khẩn cấp được bảo vệ và chỉ dùng khi cần. |
-| Containment | Hành động giới hạn khả năng tiếp tục xâm nhập hoặc truy cập trái phép. |
-| Evidence preservation | Bảo toàn log, snapshot và metadata phục vụ điều tra. |
-| Secret manager | Dịch vụ lưu trữ, phân phối và quản lý vòng đời secret. |
-| Data access audit | Ghi nhận truy cập dữ liệu ở tầng ứng dụng/nghiệp vụ khi cần chi tiết từng lần đọc. |
-
+| ACL | List of rules allowing or denying a principal from performing an operation on a resource. |
+| Principal | Kafka identity produced after authentication and principal mapping. |
+| Resource pattern | How an ACL matches resources, e.g., `LITERAL` or `PREFIXED`. |
+| `LITERAL` | Pattern matching only the exact resource name. |
+| `PREFIXED` | Pattern matching resources whose names begin with a prefix. |
+| `ALLOW` | Permission allowing an operation when the ACL matches. |
+| `DENY` | Permission rejecting an operation when the ACL matches. |
+| `super.users` | List of principals privileged to bypass normal ACL checks. |
+| Access review | Process of reviewing permissions by owner, workload, and actual need. |
+| Effective access | Actual set of permissions after evaluating all ACLs, patterns, and special privileges. |
+| `AdminClient` | Kafka Java administration client, including APIs to read and modify ACLs. |
+| Audit trail | Record of actor, action, resource, timestamp, origin, and outcome. |
+| Change ticket | Traceable request/approval identifier for a change. |
+| Credential rotation | Replacing passwords, tokens, or keys with new credentials. |
+| Revocation | Invalidating a compromised or decommissioned credential, certificate, token, or permission. |
+| Break-glass identity | Protected emergency administrative identity used only when necessary. |
+| Containment | Actions taken to limit continued intrusion or unauthorized access. |
+| Evidence preservation | Preserving logs, snapshots, and metadata for investigation. |
+| Secret manager | Service for storing, distributing, and managing secret lifecycles. |
+| Data access audit | Recording data accesses at the application/business layer when per-read detail is needed. |

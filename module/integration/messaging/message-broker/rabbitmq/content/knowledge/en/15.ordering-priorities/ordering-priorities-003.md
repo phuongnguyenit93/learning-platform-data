@@ -1,116 +1,116 @@
-# Nhiều producer, nhiều channel và việc xen kẽ thông điệp
+# Multiple Producers, Multiple Channels, and Message Interleaving
 
-**Chương:** Thứ tự và ưu tiên  
-**Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — hệ thống nhắn tin bất đồng bộ với RabbitMQ, exchange, queue, binding, routing, Java/Spring AMQP; liên hệ đến publisher confirms, consumer acknowledgement, retry, dead-letter, quorum queue, điều tiết tải, bảo mật và vận hành cụm.
+**Chapter:** Ordering and Priorities  
+**Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — asynchronous messaging systems with RabbitMQ, exchanges, queues, bindings, routing, Java/Spring AMQP; relating to publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load control, security, and cluster operations.
 
-Giả sử hệ thống thương mại điện tử có hai producer gửi sự kiện đến cùng queue `orders.events`:
+Suppose an e-commerce system has two producers sending events to the same `orders.events` queue:
 
-- **Producer A** gửi lần lượt `A1, A2, A3`.
-- **Producer B** gửi lần lượt `B1, B2, B3`.
+- **Producer A** sends `A1, A2, A3` sequentially.
+- **Producer B** sends `B1, B2, B3` sequentially.
 
-Khi hai producer dùng **hai AMQP channel riêng**, RabbitMQ có thể ghi nhận chuỗi như:
+When the two producers use **two separate AMQP channels**, RabbitMQ may record a sequence like:
 
 ```text
 A1, B1, B2, A2, A3, B3
 ```
 
-Hoặc:
+Or:
 
 ```text
 B1, A1, B2, A2, B3, A3
 ```
 
-Hai kết quả trên đều hợp lý nếu **thứ tự riêng của A** vẫn là `A1 < A2 < A3` và **thứ tự riêng của B** vẫn là `B1 < B2 < B3`. Broker không có nghĩa vụ xếp toàn bộ message theo thời điểm hai application thread gọi `basicPublish` trên các channel khác nhau.
+Both outcomes are valid as long as **A's own order** remains `A1 < A2 < A3` and **B's own order** remains `B1 < B2 < B3`. The broker has no obligation to order all messages globally according to when two application threads called `basicPublish` on different channels.
 
-Đây là nguyên nhân khiến những lập luận như “A publish trước B 2 ms nên A chắc chắn nằm trước B trong queue” hoặc “RabbitMQ queue FIFO nên mọi producer đều được sắp theo timestamp” thường dẫn đến lỗi thiết kế.
+This is why assumptions such as "A published 2 ms before B so A is definitely ahead of B in the queue" or "RabbitMQ queues are FIFO so all producers are sorted by timestamp" often lead to design defects.
 
-> **Quy tắc chính:** Trong điều kiện queue thông thường, message gửi **tuần tự trên cùng một channel** được enqueue theo thứ tự publish ở mỗi queue đích. Các chuỗi gửi từ **nhiều connection/channel** có thể được broker route **đồng thời và xen kẽ**. FIFO của queue là FIFO theo **thứ tự enqueue**, không phải thứ tự toàn cục do đồng hồ của các producer tự tạo.
+> **Core rule:** Under normal queue conditions, messages sent **sequentially on the same channel** are enqueued in publish order on each destination queue. Sequences sent from **multiple connections/channels** may be routed **concurrently and interleaved** by the broker. Queue FIFO is FIFO by **enqueue order**, not a global order fabricated from producer clocks.
 
-Bài học này tập trung vào **xen kẽ giữa producer/channel**, đồng thời phân biệt thứ tự enqueue, delivery, xử lý nghiệp vụ, consumer ACK và publisher confirms. Sau đó ta xây dựng cách kiểm chứng và giải pháp khi yêu cầu nghiệp vụ thực sự cần thứ tự.
+This lesson focuses on **interleaving across producers/channels**, while distinguishing enqueue, delivery, business processing, consumer ACK, and publisher confirm orders. We then build verification methods and solutions when business requirements truly demand ordering.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích bảo đảm thứ tự khi publish tuần tự trên **một AMQP channel**.
-2. Phân biệt producer process, Java thread, TCP connection, AMQP channel và logical event stream.
-3. Dự đoán các kiểu **interleaving hợp lệ** khi hai producer/channel cùng gửi tới một queue.
-4. Giải thích vì sao không thể dựa vào timestamp, thứ tự log, `basicPublish` return hoặc publisher confirm để tạo global order.
-5. Phân biệt thứ tự **publish, enqueue, delivery, business commit, ACK và confirm**.
-6. Tránh dùng chung Java client `Channel` cho nhiều thread publish đồng thời gây **frame interleaving** ở mức giao thức.
-7. Viết bài lab Java dùng **hai publisher channels** và một reader để kiểm chứng thứ tự theo từng producer.
-8. Hiểu tác động của `RabbitTemplate` channel caching và nhiều thread trong Spring AMQP.
-9. Thiết kế thứ tự **theo aggregate key** bằng business sequence/version, outbox, routing partition và một luồng xử lý mỗi shard.
-10. Phân biệt xen kẽ multi-producer với reorder do **priority, nhiều consumer, requeue/redelivery hoặc retry publish**.
-11. Viết test oracle chấp nhận interleaving ngẫu nhiên nhưng bắt được vi phạm thứ tự trong một chuỗi.
-12. Lựa chọn giữa queue với Single Active Consumer, sharding và stream khi cần thứ tự hoặc khả năng phát lại.
+1. Explain the ordering guarantee when publishing sequentially on **one AMQP channel**.
+2. Distinguish producer processes, Java threads, TCP connections, AMQP channels, and logical event streams.
+3. Predict **valid interleavings** when two producers/channels publish to the same queue.
+4. Explain why timestamps, log order, `basicPublish` return, or publisher confirms cannot be relied upon to establish global order.
+5. Distinguish **publish, enqueue, delivery, business commit, ACK, and confirm** orders.
+6. Avoid sharing a Java client `Channel` across multiple threads publishing concurrently, which causes protocol-level **frame interleaving**.
+7. Write a Java lab using **two publisher channels** and one reader to verify per-producer order.
+8. Understand the impact of `RabbitTemplate` channel caching and multiple threads in Spring AMQP.
+9. Design **per-aggregate-key** ordering using business sequence/version, outbox, partition routing, and a single processing lane per shard.
+10. Distinguish multi-producer interleaving from reordering caused by **priority, multiple consumers, requeue/redelivery, or publish retries**.
+11. Write a test oracle that accepts arbitrary interleavings while catching order violations within a stream.
+12. Choose among SAC queues, sharding, and streams when ordering or replayability is needed.
 
-## 2. Mô hình nền: có nhiều khái niệm “thứ tự”
+## 2. Background Model: Multiple Concepts of "Order"
 
-Một thông điệp có thể xuất hiện qua những mốc khác nhau:
+A message passes through different milestones:
 
 ```mermaid
 flowchart LR
-    APP["Business event<br/>version/sequence"] --> CALL["Producer gọi<br/>basicPublish"]
-    CALL --> WIRE["Frames trên<br/>một AMQP channel"]
+    APP["Business event<br/>version/sequence"] --> CALL["Producer calls<br/>basicPublish"]
+    CALL --> WIRE["Frames on<br/>one AMQP channel"]
     WIRE --> EX{"Exchange routing"}
     EX --> Q[("Queue enqueue order")]
     Q --> DEL["Consumer delivery"]
     DEL --> BIZ["Business commit"]
     BIZ --> ACK["Consumer ACK"]
-    EX -.->|"Publisher confirms<br/>đường phản hồi khác"| CONF["Publisher ACK/NACK"]
+    EX -.->|"Publisher confirms<br/>separate return path"| CONF["Publisher ACK/NACK"]
 ```
 
-Các thứ tự có ý nghĩa khác nhau:
+Different types of order have distinct meanings:
 
-| Loại thứ tự | Định nghĩa | Có nên dùng làm business order? |
+| Order Type | Definition | Should It Be Used as Business Order? |
 |---|---|---|
-| **Business sequence** | Version tăng dần của cùng order/account/aggregate | **Có**, nếu được cấp phát nguyên tử và kiểm chứng |
-| **Thread invocation** | Thời điểm một Java thread gọi `basicPublish` | Không đủ cho nhiều threads |
-| **Channel publish order** | Thứ tự publish mà broker nhận trong cùng channel | Có bảo đảm theo channel, không thành global order |
-| **Queue enqueue order** | Thứ tự message được ghi vào queue cụ thể | Queue thông thường phục vụ FIFO theo thứ tự này |
-| **Delivery order** | Thứ tự broker phát delivery đến consumer(s) | Có thể bị ảnh hưởng bởi priority, redelivery, nhiều consumer |
-| **Processing/commit order** | Thứ tự nghiệp vụ cập nhật DB/API hoàn tất | Phụ thuộc concurrency và retry |
-| **Consumer ACK order** | Thứ tự ACK đến broker | Không nhất thiết là commit order khi nhiều threads |
-| **Publisher confirm order** | Thứ tự broker ACK/NACK publish | **Có thể khác** thứ tự publish; không dùng để suy global order |
+| **Business sequence** | Monotonically increasing version for the same order/account/aggregate | **Yes**, if atomically allocated and verified |
+| **Thread invocation** | When a Java thread calls `basicPublish` | Insufficient across multiple threads |
+| **Channel publish order** | Order of publishes received by the broker on the same channel | Guaranteed per channel, does not form a global order |
+| **Queue enqueue order** | Order in which messages are written into a specific queue | Normal queues serve FIFO by this order |
+| **Delivery order** | Order in which the broker dispatches deliveries to consumer(s) | Can be affected by priority, redelivery, multiple consumers |
+| **Processing/commit order** | Order in which business updates to DB/API complete | Depends on concurrency and retries |
+| **Consumer ACK order** | Order in which ACKs reach the broker | Not necessarily commit order across multiple threads |
+| **Publisher confirm order** | Order in which the broker ACKs/NACKs publishes | **May differ** from publish order; do not infer global order |
 
-Một hệ thống “đúng thứ tự” phải trả lời **đúng loại thứ tự nào** và **trong phạm vi nào**: từng channel, từng queue, từng orderId hay toàn bộ hệ thống.
+An "in-order" system must specify **which kind of order** and **within what scope**: per channel, per queue, per `orderId`, or system-wide.
 
-### 2.1. Đặt bài toán bằng một quan hệ thứ tự
+### 2.1. Formulating the Problem as an Order Relation
 
-Giả sử producer A phát:
+Suppose producer A emits:
 
 ```text
 A1 ≺ A2 ≺ A3
 ```
 
-Producer B phát:
+Producer B emits:
 
 ```text
 B1 ≺ B2 ≺ B3
 ```
 
-Nếu hai producer độc lập trên hai channel, broker phải giữ thứ tự **trong từng chuỗi** ở phạm vi bảo đảm enqueue, nhưng không có ràng buộc tự nhiên giữa `Ai` với `Bj`. Một chuỗi hợp lệ là:
+If the two producers are independent on two channels, the broker must preserve order **within each sequence** within the enqueue guarantee scope, with no natural constraint between `Ai` and `Bj`. A valid combined sequence is:
 
 ```text
 A1, B1, A2, B2, B3, A3
 ```
 
-Một chuỗi **không phù hợp** với giả định “A gửi A1,A2,A3 tuần tự trên cùng channel và không có retry/priority” là:
+A sequence **inconsistent** with the assumption "A sent A1,A2,A3 sequentially on the same channel with no retry/priority" is:
 
 ```text
 A2, A1, B1, A3, B2, B3
 ```
 
-Đây không phải quy tắc “A luôn phải trước B”; chỉ là bảo vệ **thứ tự tương đối trong từng luồng**.
+This is not a rule that "A must always precede B"; it solely protects **relative order within each stream**.
 
-## 3. RabbitMQ bảo đảm gì với một channel?
+## 3. What Does RabbitMQ Guarantee for One Channel?
 
-Theo [RabbitMQ — Queues, Message Ordering](https://www.rabbitmq.com/docs/queues):
+According to [RabbitMQ — Queues, Message Ordering](https://www.rabbitmq.com/docs/queues):
 
-> Các message được publish trên **một channel** được enqueue theo **thứ tự publish** trong mọi queue mà chúng được định tuyến tới.
+> Messages published on **one channel** are enqueued in **publish order** in every queue to which they are routed.
 
-Diễn giải:
+Interpretation:
 
 ```mermaid
 flowchart LR
@@ -120,19 +120,19 @@ flowchart LR
     X --> Q2[("Queue Q2<br/>A1,A2,A3")]
 ```
 
-Nếu A publish tuần tự `A1, A2, A3` trên C1 và cả ba cùng route đến Q1, RabbitMQ bảo đảm thứ tự enqueue tương ứng tại Q1. Nếu chúng cũng route đến Q2, thứ tự tương đối của các publish trên C1 được giữ tại Q2.
+If A publishes `A1, A2, A3` sequentially on C1 and all three route to Q1, RabbitMQ guarantees the corresponding enqueue order at Q1. If they also route to Q2, the relative order of C1's publishes is preserved at Q2.
 
-**Nhưng không đồng nghĩa:**
+**However, this does not mean:**
 
-- `A1` luôn **được xử lý xong** trước `A2` nếu có nhiều consumers/threads.
-- Cùng thứ tự toàn cục ở **nhiều queues** khi có thêm các channel khác cùng publish.
-- Message bị requeue sẽ được **quan sát bởi mọi consumer** đúng thứ tự ban đầu.
-- Publisher confirms phải xuất hiện theo cùng thứ tự publish.
-- Một business transaction ở DB và lần publish trên channel nằm chung một giao dịch nguyên tử.
+- `A1` always **finishes processing** before `A2` when there are multiple consumers/threads.
+- Identical global order across **multiple queues** when other channels also publish concurrently.
+- Requeued messages will be **observed by all consumers** in their original order.
+- Publisher confirms must arrive in the exact publish order.
+- A DB business transaction and a channel publish execute as a single atomic transaction.
 
-### 3.1. “Một channel” không phải “một producer process”
+### 3.1. "One Channel" Is Not "One Producer Process"
 
-Một JVM có thể dùng:
+A single JVM can use:
 
 ```text
 Connection X
@@ -141,28 +141,28 @@ Connection X
  └─ Channel C3 → Publisher Thread C
 ```
 
-Cả ba channel cùng dùng **một TCP connection** nhưng vẫn là **ba luồng AMQP logic độc lập**, nên message có thể xen kẽ khi được broker route vào cùng queue.
+All three channels share **one TCP connection** yet remain **three independent logical AMQP streams**, so messages can interleave when routed by the broker to the same queue.
 
-Ngược lại, một publisher process có thể tạo nhiều connections hoặc Spring `RabbitTemplate` mượn các channels khác nhau từ cache. Nhãn “cùng một ứng dụng” **không** tạo bảo đảm publish order.
+Conversely, one publisher process can open multiple connections, or Spring's `RabbitTemplate` may borrow different channels from a cache. Being in "the same application" **does not** create a publish order guarantee.
 
-### 3.2. Khi nào thứ tự riêng từng producer cũng không tồn tại?
+### 3.2. When Does Per-Producer Ordering Also Disappear?
 
-Nếu producer A **gửi song song** A1 và A2 trên hai channel, quy tắc “một channel tuần tự” không còn áp dụng cho A1/A2:
+If producer A **sends concurrently** A1 and A2 on two channels, the "sequential single channel" rule no longer holds for A1/A2:
 
 ```text
 Producer A
   Thread 1 → Channel C1 → A1
   Thread 2 → Channel C2 → A2
 
-Có thể queue nhận A2 trước A1,
-dù application coi A1 là event sớm hơn.
+The queue may receive A2 before A1,
+even if the application considers A1 an earlier event.
 ```
 
-Muốn suy được thứ tự riêng của A, phải chứng minh A thực sự có **một chuỗi publish tuần tự trên cùng channel** hoặc có cơ chế sequence/reorder ở tầng nghiệp vụ.
+To deduce A's own order, you must prove A truly has a **sequential publish stream on the same channel** or has sequence/reordering logic at the business layer.
 
-## 4. Xen kẽ giữa nhiều channel và nhiều connection
+## 4. Interleaving Across Multiple Channels and Connections
 
-### 4.1. Hai channel trên cùng một connection
+### 4.1. Two Channels on the Same Connection
 
 ```mermaid
 flowchart LR
@@ -170,51 +170,51 @@ flowchart LR
     B["Producer B"] --> C2["Channel 2<br/>B1,B2,B3"]
     C1 --> X{"orders.events"}
     C2 --> X
-    X --> Q[("orders.work<br/>A1,B1,B2,A2,A3,B3<br/>(một khả năng)")]
+    X --> Q[("orders.work<br/>A1,B1,B2,A2,A3,B3<br/>(one possibility)")]
 ```
 
-RabbitMQ xử lý các chuỗi trên những channel khác nhau **đồng thời**. Queue có một thứ tự enqueue thực tế, nhưng ứng dụng **không thể dự đoán duy nhất** cách hai chuỗi xen kẽ dựa vào thứ tự gọi hàm ở các threads.
+RabbitMQ processes sequences on different channels **concurrently**. The queue ends up with an actual enqueue order, yet the application **cannot uniquely predict** how two sequences interleave based on function call order across threads.
 
-### 4.2. Hai connections hoặc hai pods
+### 4.2. Two Connections or Two Pods
 
 ```text
 Pod A, connection 1, channel 1: A1 → A2 → A3
 Pod B, connection 2, channel 1: B1 → B2 → B3
 
-Queue có thể chứa:
+The queue may contain:
   B1, A1, A2, B2, B3, A3
 ```
 
-Các yếu tố ảnh hưởng thời điểm nhận/route: độ trễ mạng, scheduler, TCP buffers, phân phối kết nối qua node/proxy, tốc độ serialization, flow control, broker CPU và hoạt động disk/quorum.
+Factors influencing arrival/routing timing include: network latency, OS scheduler, TCP buffers, connection distribution across nodes/proxies, serialization speed, flow control, broker CPU, and disk/quorum activity.
 
-**Không có đồng hồ chung** của producer nào được RabbitMQ dùng mặc định để sắp xếp lại thông điệp của nhiều channel theo thời gian nghiệp vụ.
+**No shared producer clock** is used by RabbitMQ by default to sort messages across multiple channels by business time.
 
-### 4.3. Fanout vào nhiều queues
+### 4.3. Fanout to Multiple Queues
 
-Nếu một channel phát A1 rồi A2 và cả hai cùng vào Q1/Q2, thứ tự **A1 trước A2** được giữ trên mỗi queue theo điều kiện queue thông thường.
+If one channel emits A1 then A2 and both enter Q1/Q2, the order **A1 before A2** is preserved on each queue under normal queue conditions.
 
-Khi thêm channel B cùng phát B1/B2:
+When channel B also emits B1/B2 concurrently:
 
 ```text
 Q1: A1, B1, A2, B2
 Q2: B1, A1, B2, A2
 ```
 
-Đây là **minh họa không nên loại trừ về mặt hợp đồng ứng dụng**: không nên yêu cầu hai queue có đúng một “global interleaving” chung giữa các channel nếu giao thức không cấp thứ tự toàn cục đó. Điều có thể kiểm là thứ tự tương đối của **A1 trước A2** và **B1 trước B2** trong mỗi queue khi không có policy reorder.
+This is an **illustration that should not be ruled out in application contracts**: never require two queues to exhibit the exact same "global interleaving" across channels when the protocol does not issue such a global order. What can be verified is the relative order of **A1 before A2** and **B1 before B2** inside each queue absent reordering policies.
 
-Ngay cả khi topology thật thường cho kết quả cùng thứ tự ở các queue, không coi đó là hợp đồng đúng cho mọi race, node và phiên bản.
+Even if a real topology frequently yields identical interleavings across queues, never treat that as a valid contract across races, nodes, and versions.
 
-### 4.4. Nhiều bindings không tự nhân số message cùng queue
+### 4.4. Multiple Bindings Do Not Duplicate Messages in the Same Queue
 
-Nếu một publish khớp nhiều bindings dẫn đến cùng một queue, RabbitMQ không tạo nhiều bản sao trong **cùng queue** chỉ vì nhiều đường routing. Mỗi queue đích nhận một queued copy cho mỗi publish thích hợp.
+If a publish matches multiple bindings leading to the same queue, RabbitMQ does not place multiple copies in **that same queue** merely due to multiple routing paths. Each destination queue receives one queued copy per matching publish.
 
-Nếu quan sát hai message có cùng `eventId` ở cùng queue, hãy kiểm tra **hai lần publish, retry hoặc replay** trước khi kết luận do các bindings “đã nhân đôi”.
+If two messages with the same `eventId` appear in the same queue, check for **two publishes, retries, or replays** before concluding that bindings "duplicated" them.
 
-## 5. Vì sao timestamp, log order và sequence của broker không đủ?
+## 5. Why Timestamps, Log Order, and Broker Sequences Are Insufficient
 
-### 5.1. Timestamp của producer không phải broker enqueue order
+### 5.1. Producer Timestamps Are Not Broker Enqueue Order
 
-Hai pods có thể có clock skew hoặc độ trễ khác nhau:
+Two pods can experience clock skew or different delays:
 
 ```text
 Producer A logs:
@@ -223,28 +223,28 @@ Producer A logs:
 Producer B logs:
   10:00:00.003 publish B1
 
-Broker enqueue order có thể:
-  B1 trước A1
+Broker enqueue order may be:
+  B1 before A1
 ```
 
-Timestamps không điều khiển thứ tự broker route; nhất là khi network jitter, GC pause hoặc retry xảy ra.
+Timestamps do not govern broker routing order, especially when network jitter, GC pauses, or retries occur.
 
-Ngay cả khi đồng hồ NTP đồng bộ tương đối tốt, điều đó không tạo ra **linearizable global publish ordering** giữa nhiều channels.
+Even if NTP clocks are reasonably synchronized, that does not establish **linearizable global publish ordering** across multiple channels.
 
-### 5.2. basicPublish trả về không là đồng hồ broker
+### 5.2. `basicPublish` Returning Is Not a Broker Clock
 
-`channel.basicPublish(...)` là API gửi theo giao thức. Nó không chờ broker route/persist thành công theo mặc định.
+`channel.basicPublish(...)` is a protocol send API. It does not wait for the broker to route/persist successfully by default.
 
 ```java
 channelA.basicPublish(..., bodyA);
 channelB.basicPublish(..., bodyB);
 ```
 
-Hai lời gọi trên khác channels; việc một lời gọi **return trước** lời gọi kia không chứng minh broker đã enqueue message tương ứng theo thứ tự return.
+These two calls are on different channels; one call **returning before** the other does not prove the broker enqueued the corresponding messages in return order.
 
-### 5.3. Publisher confirms có sequence number theo channel
+### 5.3. Publisher Confirms Have Per-Channel Sequence Numbers
 
-`confirmSelect()` bật publisher confirms trên **channel riêng**. `getNextPublishSeqNo()` cho số sequence tiếp theo trên channel đó.
+`confirmSelect()` enables publisher confirms on an **individual channel**. `getNextPublishSeqNo()` yields the next sequence number on that channel.
 
 ```java
 channelA.confirmSelect();
@@ -253,23 +253,23 @@ long seqA = channelA.getNextPublishSeqNo();
 channelB.confirmSelect();
 long seqB = channelB.getNextPublishSeqNo();
 
-// seqA=1 và seqB=1 hoàn toàn có thể cùng tồn tại;
-// không phải cùng một global message.
+// seqA=1 and seqB=1 can completely coexist;
+// they are not the same global message.
 ```
 
-**Hai channel có thể cùng xuất hiện sequence=1.** Publish sequence không xác định thứ tự xuyên channel.
+**Two channels can both emit `sequence=1`.** Publish sequence numbers do not establish cross-channel ordering.
 
-Hơn nữa, RabbitMQ có thể gửi confirms bất đồng bộ, gộp ACK với `multiple=true`, hoặc gửi theo thứ tự khác thứ tự publish vì các message có điều kiện ghi bền/route khác nhau. Đừng coi callback confirm xuất hiện trước là “message được enqueue trước”.
+Moreover, RabbitMQ can emit confirms asynchronously, batch ACKs with `multiple=true`, or emit them out of publish order because messages differ in persistence/routing paths. Never treat an earlier confirm callback as meaning "message was enqueued first."
 
-### 5.4. Consumer delivery tag cũng theo channel
+### 5.4. Consumer Delivery Tags Are Also Per-Channel
 
-Consumer nhận delivery tag 7 trên channel C có thể khác hoàn toàn tag 7 trên channel D. Delivery tag định danh **lần giao** để ACK/NACK, không phải global ordering key hay business sequence.
+A consumer receiving delivery tag 7 on channel C is completely unrelated to tag 7 on channel D. Delivery tags identify **a delivery** for ACK/NACK, not a global ordering key or business sequence.
 
-**Tổng kết:** muốn biểu diễn thứ tự nghiệp vụ, cần **business version/sequence** do nguồn tin cậy cấp phát, không dùng RabbitMQ publish sequence, delivery tag hoặc local timestamp thay thế.
+**Summary:** to represent business order, you need a **business version/sequence** allocated by an authoritative source, not RabbitMQ publish sequences, delivery tags, or local timestamps.
 
-## 6. Một bài toán kinh điển: tạo và hủy đơn hàng
+## 6. A Classic Problem: Creating and Canceling an Order
 
-Giả sử database cập nhật một orderId theo đúng thứ tự:
+Suppose a database updates an `orderId` in strict order:
 
 ```text
 Version 1: OrderCreated
@@ -277,7 +277,7 @@ Version 2: OrderPaid
 Version 3: OrderCancelled
 ```
 
-Nhưng các ứng dụng publish trên ba channels:
+Yet applications publish on three separate channels:
 
 ```mermaid
 flowchart LR
@@ -289,51 +289,51 @@ flowchart LR
     C3 --> Q
 ```
 
-Một enqueue order có thể là:
+A resulting enqueue order could be:
 
 ```text
 OrderCancelled(v3), OrderCreated(v1), OrderPaid(v2)
 ```
 
-Không nhất thiết RabbitMQ “sắp xếp sai”; **thứ tự nghiệp vụ** đã được phát ra qua các channel độc lập nên không có quan hệ thứ tự ở tầng transport.
+RabbitMQ did not "sort incorrectly"; **business order** was emitted across independent channels with no transport-level ordering relationship.
 
-Nếu consumer áp `OrderCancelled` trước khi thấy `OrderCreated`, kết quả có thể sai nếu handler không kiểm tra phiên bản/state.
+If the consumer applies `OrderCancelled` before seeing `OrderCreated`, the outcome can be wrong unless the handler checks version/state.
 
-### 6.1. Việc cần làm ở nguồn
+### 6.1. What Must Happen at the Source
 
-Đừng coi “tạo version” là gắn một con số từ đồng hồ hoặc biến đếm local mỗi pod. Cần cấp phát version theo một nguồn kiểm soát tranh chấp:
+Do not treat "assigning a version" as attaching a number from a clock or a per-pod local counter. Allocate versions from a contention-controlled source:
 
-- Update aggregate trong **DB transaction** có locking/optimistic concurrency.
-- Tăng `aggregateVersion` nguyên tử trong transaction đó.
-- Ghi event vào **transactional outbox** cùng order state trong DB transaction.
-- Có unique constraint theo `(aggregateId, aggregateVersion)` hoặc contract tương đương.
-- Relay đảm bảo không vi phạm thứ tự theo khóa khi phát event, hoặc consumer tự buffer/kiểm tra version.
+- Update the aggregate in a **DB transaction** with locking/optimistic concurrency.
+- Increment `aggregateVersion` atomically in that transaction.
+- Write the event to a **transactional outbox** alongside order state in the DB transaction.
+- Enforce a unique constraint on `(aggregateId, aggregateVersion)` or an equivalent contract.
+- Ensure the relay respects per-key order when emitting events, or let the consumer buffer/check versions.
 
-Nếu hai producer cùng chỉnh một aggregate mà không có coordination, không thể “sửa” race chỉ bằng việc dùng một queue FIFO.
+If two producers modify the same aggregate without coordination, no FIFO queue can "fix" the race.
 
-### 6.2. “Dùng một channel” cũng cần một người sở hữu thứ tự
+### 6.2. "Using One Channel" Still Needs an Order Owner
 
-Nếu hai thread cùng cố mượn một channel có lock:
+If two threads try to borrow a locked channel:
 
 ```text
-Thread A có event v1
-Thread B có event v2
+Thread A has event v1
+Thread B has event v2
 
-B lấy lock trước → publish v2
-A lấy lock sau   → publish v1
+B acquires lock first → publishes v2
+A acquires lock next  → publishes v1
 ```
 
-Lock **ngăn hai lời gọi publish chạy đồng thời trên channel**, nhưng **không** tự đảm bảo v1 được gọi trước v2. Thứ tự **đưa vào bộ điều phối** phải khớp business version trước khi serialize.
+A lock **prevents two publish calls from running concurrently on the channel**, but **does not** automatically ensure v1 is called before v2. The order of **entering the coordinator** must match business version before serialization.
 
-## 7. Java client: không chia sẻ Channel để publish đồng thời
+## 7. Java Client: Do Not Share a Channel for Concurrent Publishing
 
-Tài liệu [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) khuyến nghị không chia sẻ `Channel` giữa nhiều threads publish. AMQP `basic.publish` có thể gồm method frame, content header và body frames; nếu nhiều threads chèn frames của nhiều message vào chung channel không an toàn, broker có thể phát hiện sai khung giao thức và đóng **connection**.
+The [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) advises against sharing a `Channel` among multiple publishing threads. An AMQP `basic.publish` can comprise a method frame, content header, and body frames; if multiple threads unsafely interleave frames of multiple messages onto a shared channel, the broker may detect invalid protocol framing and close the **connection**.
 
-### 7.1. Anti-pattern nguy hiểm
+### 7.1. Dangerous Anti-Pattern
 
 ```java
-// KHÔNG ĐÚNG: channel dùng chung cho hai threads publish.
-// Ví dụ chỉ minh họa lỗi thiết kế.
+// INCORRECT: shared channel across two publishing threads.
+// Illustrates a design bug only.
 Channel shared = connection.createChannel();
 
 executor.submit(() -> shared.basicPublish(
@@ -342,47 +342,47 @@ executor.submit(() -> shared.basicPublish(
         "", "orders.work", null, bytesB));
 ```
 
-Không chỉ thứ tự không chắc chắn; **frame interleaving trên wire** còn có thể gây protocol exception.
+Not only is order indeterminate; **wire-level frame interleaving** can trigger protocol exceptions.
 
-### 7.2. Cách 1: mỗi publisher thread có channel riêng
+### 7.2. Approach 1: Dedicated Channel per Publisher Thread
 
 ```java
 Channel channelA = connection.createChannel();
 Channel channelB = connection.createChannel();
 
-// Thread A sở hữu channelA, Thread B sở hữu channelB.
-// Cả hai channel có confirm tracking riêng.
+// Thread A owns channelA, Thread B owns channelB.
+// Both channels have separate confirm tracking.
 ```
 
-Cách này an toàn hơn về concurrency của Java client nhưng **không tạo global ordering** giữa A/B. Nó đúng khi messages giữa producer độc lập hoặc consumer có logic xử lý version.
+This is safer regarding Java client concurrency, yet **does not establish global ordering** between A and B. It works when messages across producers are independent or consumers enforce version checks.
 
-### 7.3. Cách 2: một publisher dispatcher có channel riêng
+### 7.3. Approach 2: One Publisher Dispatcher Owning a Channel
 
 ```mermaid
 flowchart LR
     A["Producer A"] --> IN["Bounded ordered event queue"]
     B["Producer B"] --> IN
-    IN --> OWNER["Một publisher dispatcher<br/>quản lý domain sequence"]
-    OWNER --> CH["Một AMQP channel"]
+    IN --> OWNER["Single publisher dispatcher<br/>managing domain sequence"]
+    OWNER --> CH["Single AMQP channel"]
     CH --> EX{"Exchange"}
     EX --> Q[("Queue")]
 ```
 
-Cách này giúp có một **thứ tự publish được xác định tại dispatcher**. Để nó bằng business order, dispatcher phải nhận event theo domain version đã xác thực; `BlockingQueue` FIFO chỉ theo thứ tự **các thread enqueue vào queue nội bộ**, chưa chắc là business order.
+This establishes a **publish order determined at the dispatcher**. For it to match business order, the dispatcher must receive events in validated domain version order; a `BlockingQueue` is FIFO only by **when threads enqueue into the internal queue**, not necessarily business order.
 
-### 7.4. Cách 3: channel pool
+### 7.4. Approach 3: Channel Pool
 
-Channel pool (ví dụ qua Spring `CachingConnectionFactory`) cho phép tái sử dụng channel với **exclusive checkout** mỗi lần. Điều này giải quyết chi phí mở channel và tránh cùng một channel được dùng đồng thời **nếu cấu hình đúng**.
+A channel pool (e.g., via Spring `CachingConnectionFactory`) reuses channels with **exclusive checkout** per operation. This avoids channel creation overhead and prevents simultaneous use of the same channel **when configured properly**.
 
-Nhưng nếu hai threads mượn hai channels khác nhau, messages vẫn có thể xen kẽ. Cache một channel và serialize checkout có thể tạo thứ tự theo **lượt mượn channel**, vẫn không tự định nghĩa thứ tự nghiệp vụ khi các threads chạy không xác định.
+However, if two threads borrow two different channels, messages can still interleave. Caching a single channel and serializing checkouts orders publishes by **channel checkout order**, still not defining business order when threads run nondeterministically.
 
-## 8. Bài lab Java: hai producer, hai channel, một queue
+## 8. Java Lab: Two Producers, Two Channels, One Queue
 
-Bài lab sẽ **không assert một interleaving cố định**. Thay vào đó nó xác minh **hai chuỗi producer riêng vẫn tăng dần** khi queue nhận message theo thứ tự đã enqueue.
+The lab will **not assert a fixed interleaving**. Instead, it verifies that **each producer's own sequence remains strictly ascending** when the queue receives messages in enqueue order.
 
-### 8.1. Môi trường
+### 8.1. Environment
 
-Cần RabbitMQ AMQP 0.9.1 trên `localhost:5672`, JDK 17+ và Java client. Có thể dùng broker lab riêng:
+Requires RabbitMQ AMQP 0-9-1 on `localhost:5672`, JDK 17+, and Java client. You can run a dedicated lab broker:
 
 ```bash
 docker run -d --name rabbitmq-ordering-lab \
@@ -393,9 +393,9 @@ docker run -d --name rabbitmq-ordering-lab \
   rabbitmq:4.4.1-management
 ```
 
-**Chỉ tạo nếu cổng trống và là môi trường lab cô lập**. Nếu đã có broker cho bài học khác, đổi host ports, dùng queue riêng và không purge/delete dữ liệu của người khác. Username/password trong ví dụ chỉ dành cho local lab.
+**Create only if ports are free and in an isolated lab environment.** If another broker is already running for other lessons, change host ports, use separate queues, and do not purge/delete others' data. The example username/password are for local lab use only.
 
-Dependency Maven:
+Maven dependency:
 
 ```xml
 <dependency>
@@ -405,21 +405,21 @@ Dependency Maven:
 </dependency>
 ```
 
-Dòng dependency là ví dụ tương thích với Java client 5.x; tại dự án thật phải kiểm tra phiên bản broker/client và chính sách quản lý dependency.
+The dependency version is an example compatible with Java client 5.x; in real projects, verify broker/client versions and dependency policies.
 
-### 8.2. Ý tưởng kiểm thử
+### 8.2. Test Design
 
-- Tạo **một queue durable mới**, không priority/TTL/overflow/consumer khác.
-- Mỗi producer được cấp **một channel riêng** trên cùng một connection.
-- Gọi `confirmSelect` trên cả hai channels trước publish.
-- Hai Java tasks được khởi động gần đồng thời bằng `CountDownLatch`.
-- A publish `A|1 … A|20` **tuần tự** trên channel A.
-- B publish `B|1 … B|20` **tuần tự** trên channel B.
-- Đợi confirmations của cả hai chuỗi.
-- **Chỉ sau khi publishers hoàn tất**, reader channel khác lấy lần lượt 40 messages bằng `basicGet(autoAck=false)`, ghi lại thứ tự và ACK từng delivery.
-- Với mỗi producer, assert `seq` trong chuỗi quan sát **tăng dần**; không assert A phải nhận trước B hoặc số lần chuyển A↔B.
+- Declare **one fresh durable queue**, with no priority, TTL, overflow, or other consumers.
+- Give each producer **its own channel** on the same connection.
+- Call `confirmSelect` on both channels before publishing.
+- Start two Java tasks nearly simultaneously via `CountDownLatch`.
+- A publishes `A|1 … A|20` **sequentially** on channel A.
+- B publishes `B|1 … B|20` **sequentially** on channel B.
+- Wait for confirmations on both sequences.
+- **Only after both publishers finish**, a separate reader channel fetches all 40 messages via `basicGet(autoAck=false)`, records their order, and ACKs each delivery.
+- For each producer, assert `seq` in its observed subsequence is **strictly ascending**; do not assert A arrives before B or a specific number of A↔B transitions.
 
-### 8.3. Chương trình Java độc lập
+### 8.3. Standalone Java Program
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -463,13 +463,13 @@ public final class MultiplePublishersInterleavingLab {
              Channel producerB = connection.createChannel();
              Channel reader = connection.createChannel()) {
 
-            // Khai báo rõ classic queue, không bật x-max-priority;
-            // tránh phụ thuộc default queue type của broker lab.
+            // Explicitly declare a classic queue without x-max-priority;
+            // avoid depending on the lab broker's default queue type.
             Map<String, Object> queueArgs =
                     Map.of("x-queue-type", "classic");
             admin.queueDeclare(queue, true, false, false, queueArgs);
 
-            // Confirm mode RIÊNG trên mỗi channel.
+            // SEPARATE confirm mode on each channel.
             producerA.confirmSelect();
             producerB.confirmSelect();
 
@@ -504,12 +504,12 @@ public final class MultiplePublishersInterleavingLab {
                 }
                 start.countDown();
 
-                // Chờ cả hai publishers hoàn tất VÀ đã được confirm.
+                // Wait for both publishers to finish AND be confirmed.
                 a.get(30, TimeUnit.SECONDS);
                 b.get(30, TimeUnit.SECONDS);
 
             } finally {
-                start.countDown(); // Không để task treo khi setup lỗi.
+                start.countDown(); // Prevent tasks from hanging on setup failure.
                 pool.shutdownNow();
             }
 
@@ -580,7 +580,7 @@ public final class MultiplePublishersInterleavingLab {
                 perProducerCount.merge(producer, 1, Integer::sum);
                 observedOrder.add(body);
 
-                // Single reader channel, manual ACK từng message.
+                // Single reader channel, manual ACK each message.
                 reader.basicAck(
                         response.getEnvelope().getDeliveryTag(), false);
             }
@@ -592,7 +592,7 @@ public final class MultiplePublishersInterleavingLab {
                         "Missing messages for A or B");
             }
 
-            // RPC phía reader đảm bảo broker đã nhận ACK frames trước.
+            // Reader-side RPC ensures broker already received ACK frames first.
             int finalReady = reader.queueDeclarePassive(queue)
                     .getMessageCount();
             if (finalReady != 0) {
@@ -607,8 +607,8 @@ public final class MultiplePublishersInterleavingLab {
             System.out.println(
                     "No assertion about a global A/B interleaving.");
 
-            // Queue durable tồn tại sau chương trình.
-            // Chỉ xóa queue có đúng tên vừa in ra sau khi ghi kết quả.
+            // Durable queue remains after program exits.
+            // Only delete the exact printed queue name after recording results.
         }
     }
 
@@ -640,22 +640,22 @@ public final class MultiplePublishersInterleavingLab {
                     "", queue, properties,
                     id.getBytes(StandardCharsets.UTF_8));
 
-            // Tạo khoảng dừng nhỏ để tăng cơ hội interleaving
-            // trên lab. KHÔNG bảo đảm có interleaving.
+            // Small pause to increase interleaving chance
+            // in the lab. Does NOT guarantee interleaving.
             if (seq % 4 == 0) {
                 Thread.sleep(1);
             }
         }
 
         channel.waitForConfirmsOrDie(CONFIRM_TIMEOUT_MS);
-        // Không có consumer trước khi cả hai publishers xong.
+        // No consumer runs before both publishers finish.
     }
 }
 ```
 
-### 8.4. Vì sao code không dùng một channel chung?
+### 8.4. Why Does the Code Not Share One Channel?
 
-Mỗi task publisher sở hữu một `Channel`:
+Each publisher task owns a `Channel`:
 
 ```text
 Thread A → channel producerA
@@ -663,9 +663,9 @@ Thread B → channel producerB
 Main     → admin channel, reader channel
 ```
 
-Không có hai publisher threads cùng gọi `basicPublish` trên một channel. Nhờ vậy lab kiểm chứng **cross-channel interleaving đúng nghĩa**, không tạo một race nguy hiểm trong AMQP frame encoding.
+No two publisher threads call `basicPublish` on the same channel. Thus the lab verifies **true cross-channel interleaving**, rather than inducing a dangerous race in AMQP frame encoding.
 
-### 8.5. Kết quả minh họa
+### 8.5. Illustrative Output
 
 ```text
 Observed order: [
@@ -677,39 +677,39 @@ PASS: A1..A20 and B1..B20 each stay ordered.
 No assertion about a global A/B interleaving.
 ```
 
-Đây là **một chuỗi minh họa**, không phải output đã chạy hay chuỗi bắt buộc. Kết quả thật có thể là toàn bộ A trước B, toàn bộ B trước A hoặc xen kẽ nhiều lần.
+This is an **illustrative sequence**, not actually executed output or a mandatory sequence. Real output could be all A before all B, all B before all A, or heavily interleaved.
 
-**Điều cần quan sát:** lọc output cho các giá trị bắt đầu bằng `A|` → luôn `1..20`; lọc cho `B|` → luôn `1..20` trong điều kiện của bài lab.
+**What to observe:** filter the output for values starting with `A|` → always `1..20`; filter for `B|` → always `1..20` under lab conditions.
 
-### 8.6. Đọc đúng phạm vi của test
+### 8.6. Reading the Test Scope Accurately
 
-Lab **chỉ** kiểm chứng:
+The lab **only** verifies:
 
-- Queue mới, không có priority, TTL, requeue hoặc consumer cạnh tranh.
-- Mỗi publisher gửi tuần tự trên channel riêng.
-- Mọi publish được broker ACK trước khi reader bắt đầu.
-- Reader gọi `basicGet` tuần tự từ một channel để lấy **snapshot thứ tự enqueue**.
+- A fresh queue with no priority, TTL, requeue, or competing consumers.
+- Each publisher sends sequentially on its own channel.
+- All publishes are ACKed by the broker before the reader begins.
+- The reader calls `basicGet` sequentially from one channel to capture an **enqueue order snapshot**.
 
-Lab **không** chứng minh thứ tự hoàn tất khi có nhiều consumers, không chứng minh failover cluster, cũng không bảo đảm chính xác một loại interleaving.
+The lab does **not** prove completion order with multiple consumers, does not prove cluster failover, and does not guarantee any specific interleaving pattern.
 
-RabbitMQ docs về strict ordering khuyên ưu tiên **push consumer** thay vì dựa vào `basic.get` trong kiến trúc ordering production. Ở đây `basicGet` chỉ là **dụng cụ quan sát một queue đứng yên** sau khi publishers kết thúc, không phải mô hình consumer production.
+RabbitMQ docs on strict ordering advise preferring **push consumers** over `basic.get` in production ordering architectures. Here `basicGet` is merely an **inspection tool on a quiescent queue** after publishers finish, not a production consumer pattern.
 
-### 8.7. Các điều cần kiểm tra nếu bài lab FAIL
+### 8.7. What to Check If the Lab FAILS
 
-- Có consumer khác đọc queue trong lúc test không?
-- Có policy message priority, TTL, overflow hoặc dead-letter/requeue tác động không?
-- Queue có đúng kiểu không, queue name có mới hoàn toàn không?
-- Một producer có vô ý gửi `A|3` trước `A|2` trên **chính channel đó** không?
-- Code có retry một seq bằng một publish mới khiến duplicate xuất hiện không?
-- Có người mở Management UI **Get messages** với ACK/requeue và làm thay đổi queue không?
-- Một publisher bị lỗi mà vẫn đi tiếp tới bước đọc không?
-- Có đếm đúng **messageId** và body cùng một schema không?
+- Was another consumer reading from the queue during the test?
+- Were message priority, TTL, overflow, or dead-letter/requeue policies active?
+- Was the queue the right type, and was the queue name completely fresh?
+- Did a producer inadvertently send `A|3` before `A|2` on **its own channel**?
+- Did code retry a sequence number with a new publish, creating a duplicate?
+- Did someone open Management UI **Get messages** with ACK/requeue and alter the queue?
+- Did one publisher fail while execution proceeded to the read step?
+- Were **messageId** and body parsed consistently with the same schema?
 
-Không vội kết luận “RabbitMQ làm sai FIFO” khi chưa loại trừ cách test thay đổi hàng đợi.
+Never rush to conclude "RabbitMQ broke FIFO" before ruling out test interference with the queue.
 
-## 9. Thí nghiệm mở rộng: ba producer và nhiều queue
+## 9. Extended Experiment: Three Producers and Multiple Queues
 
-Thay `PER_PRODUCER` thành 10, thêm producer C trên channel thứ ba và dùng cùng một fanout exchange vào Q1, Q2 (đặt queue riêng cho mỗi run).
+Change `PER_PRODUCER` to 10, add producer C on a third channel, and route via one fanout exchange into Q1 and Q2 (using fresh queues per run).
 
 Oracle:
 
@@ -719,26 +719,26 @@ Per queue:
   count(B)=10, observed B-sequence=[1..10]
   count(C)=10, observed C-sequence=[1..10]
 
-Không assert:
+Do NOT assert:
   Q1 interleaving == Q2 interleaving
-  A1 phải trước B1
-  timestamp(A2) < timestamp(C1) => A2 enqueue trước C1
+  A1 must precede B1
+  timestamp(A2) < timestamp(C1) => A2 enqueued before C1
 ```
 
-Ở đây cần tách hai khái niệm:
+Separate two concepts here:
 
-1. **Fanout** tạo một queued copy của một publish cho mỗi queue đích.
-2. **Nhiều producers** tạo nhiều publish attempts độc lập có thể xen kẽ.
+1. **Fanout** creates one queued copy of a single publish per destination queue.
+2. **Multiple producers** issue multiple independent publish attempts that can interleave.
 
-Không nhầm nhiều bản copy theo subscription với duplicate logical event do publisher retry.
+Do not confuse multiple subscription copies with duplicate logical events caused by publisher retries.
 
-## 10. Spring AMQP: vì sao RabbitTemplate không tự giữ global order?
+## 10. Spring AMQP: Why `RabbitTemplate` Does Not Preserve Global Order Automatically
 
-`RabbitTemplate` có thể dùng chung trong ứng dụng đa luồng, nhưng nó thường lấy AMQP channels từ `CachingConnectionFactory`. Những thread gọi `convertAndSend` gần nhau có thể được cấp **những channels khác nhau**.
+`RabbitTemplate` can be shared across a multithreaded application, yet it typically acquires AMQP channels from `CachingConnectionFactory`. Threads calling `convertAndSend` close together may be leased **different channels**.
 
-Tài liệu [Spring AMQP — AmqpTemplate, Strict Message Ordering in a Multi-Threaded Environment](https://docs.spring.io/spring-amqp/reference/amqp/template.html) chỉ rõ: khi thread 1 và thread 2 cùng publish, không thể giả định cùng channel được dùng, vì thế không được coi thứ tự messages đến queue luôn khớp một thứ tự nghiệp vụ mong muốn.
+The [Spring AMQP — AmqpTemplate, Strict Message Ordering in a Multi-Threaded Environment](https://docs.spring.io/spring-amqp/reference/amqp/template.html) documentation explicitly notes that when thread 1 and thread 2 publish concurrently, you cannot assume the same channel is used, so message arrival order at the queue cannot be assumed to match a desired business order.
 
-### 10.1. Một template, nhiều threads
+### 10.1. One Template, Multiple Threads
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -766,17 +766,17 @@ public class TwoThreadPublisherExample {
             pool.shutdown();
         }
 
-        // Ví dụ giải thích cơ chế; không chờ futures và không
-        // chứng minh thứ tự/success trong method này.
+        // Example explaining the mechanism; does not await futures and
+        // does not prove ordering/success in this method.
     }
 }
 ```
 
-Không vì `A1` nằm trước `B1` trong source code mà kết luận broker enqueue A1 trước B1; hai tasks được executor schedule độc lập.
+Just because `A1` precedes `B1` in source code, do not conclude the broker enqueues A1 before B1; the two tasks are scheduled independently by the executor.
 
-### 10.2. Scoped operations không tự serialize nhiều callers
+### 10.2. Scoped Operations Do Not Serialize Multiple Callers
 
-`RabbitTemplate.invoke(...)` tạo scope sử dụng cùng dedicated channel cho các thao tác bên trong **một thread gọi**:
+`RabbitTemplate.invoke(...)` creates a scope using the same dedicated channel for operations within **a single calling thread**:
 
 ```java
 template.invoke(ops -> {
@@ -786,21 +786,21 @@ template.invoke(ops -> {
 });
 ```
 
-Hai publish trong **một scope/thread** có thứ tự theo channel. Nhưng nếu hai threads **mỗi thread có một `invoke` riêng**, không suy chúng dùng cùng channel hoặc có global order.
+Two publishes inside **one scope/thread** are channel-ordered. However, if two threads **each have their own `invoke`**, do not assume they share the same channel or obtain global ordering.
 
-### 10.3. Bounded channel cache size 1 và checkout timeout
+### 10.3. Bounded Channel Cache Size 1 and Checkout Timeout
 
-Spring docs đề cập cấu hình một **bounded channel cache có kích thước 1**, kèm `channelCheckoutTimeout`, để serialize các publish qua một publishing channel khi cần. Tuy nhiên:
+Spring docs mention configuring a **bounded channel cache of size 1** with `channelCheckoutTimeout` to serialize publishes through a single publishing channel when needed. However:
 
-- Điều này điều phối **checkout/channel usage**, không tự cấp domain version.
-- Hai callers vẫn có thể lấy channel theo thứ tự schedule khác thứ tự nghiệp vụ.
-- Nếu còn consumers hoặc workflow khác dùng cùng connection factory, nên dùng **publisher connection factory riêng** để tránh tranh chấp.
-- Một channel đơn có thể làm giảm throughput hoặc tạo bottleneck; phải đo thực tế.
-- Không thiết kế hệ thống strict aggregate order chỉ bằng một cache setting mà bỏ qua source-of-truth order.
+- This coordinates **checkout/channel usage**, without assigning domain versions.
+- Two callers can still acquire the channel in a scheduling order that differs from business order.
+- If consumers or other workflows share the same connection factory, use a **separate publisher connection factory** to avoid contention.
+- A single channel can reduce throughput or become a bottleneck; measure under realistic load.
+- Never design strict aggregate ordering purely via a cache setting while ignoring source-of-truth order.
 
-### 10.4. Tách outbox relay và channel ownership
+### 10.4. Separating Outbox Relay and Channel Ownership
 
-Một pattern phù hợp hơn khi thật sự cần thứ tự theo orderId:
+A better pattern when per-`orderId` order is genuinely needed:
 
 ```mermaid
 flowchart LR
@@ -816,15 +816,15 @@ flowchart LR
     Q2 --> W2["Single Active Consumer"]
 ```
 
-Nếu cùng `orderId` luôn vào một shard và relay phát version **theo thứ tự** của aggregate, mỗi shard có thể xử lý tuần tự còn các shard khác xử lý song song.
+If the same `orderId` always maps to one shard and the relay emits versions **in order** per aggregate, each shard can process sequentially while shards run concurrently.
 
-**Cần lưu ý:** một outbox table có nhiều relay instances và `SELECT ... FOR UPDATE SKIP LOCKED` nếu không kiểm soát theo aggregate có thể lấy **v2 trước v1** (ví dụ v1 đang bị lock bởi worker khác). “Outbox đảm bảo không mất” **không tự đảm bảo thứ tự**. Phải thiết kế cách claim/partition theo khóa, gap handling và retry.
+**Note:** an outbox table with multiple relay instances using `SELECT ... FOR UPDATE SKIP LOCKED` without per-aggregate control can pick **v2 before v1** (e.g., while v1 is locked by another worker). "Outbox prevents data loss" **does not automatically guarantee ordering**. Claiming/partitioning by key, gap handling, and retries must be explicitly designed.
 
-## 11. Cách tạo thứ tự nghiệp vụ đáng tin
+## 11. How to Build Reliable Business Ordering
 
-Thứ tự nghiệp vụ nên được định nghĩa bằng **aggregateId + aggregateVersion**.
+Business order should be defined via **`aggregateId` + `aggregateVersion`**.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -839,11 +839,11 @@ Ví dụ payload:
 }
 ```
 
-`occurredAt` hữu ích cho audit/tracing, nhưng **không** thay thế `aggregateVersion` để quyết định thứ tự. `eventId` dùng idempotency; `aggregateVersion` dùng logic ordering.
+`occurredAt` is useful for auditing/tracing, yet **does not** replace `aggregateVersion` for ordering logic. `eventId` is for idempotency; `aggregateVersion` is for logical ordering.
 
-### 11.1. Cấp phát version trong DB transaction
+### 11.1. Allocating Versions in a DB Transaction
 
-Khái niệm:
+Concept:
 
 ```sql
 BEGIN;
@@ -854,9 +854,9 @@ SET version = version + 1,
 WHERE order_id = 'O-1001'
   AND version = 1;
 
--- Kiểm tra số hàng update = 1.
--- Phiên bản mới của aggregate là 2.
--- Ghi outbox event cùng transaction.
+-- Verify updated row count = 1.
+-- New aggregate version is 2.
+-- Insert outbox event in the same transaction.
 
 INSERT INTO outbox_events (
     event_id, aggregate_id, aggregate_version,
@@ -869,49 +869,49 @@ INSERT INTO outbox_events (
 COMMIT;
 ```
 
-Trong production cần đảm bảo unique constraint `(aggregate_id, aggregate_version)` và kiểm tra update row count. Nếu không update được do version mismatch, xử lý optimistic concurrency; **không tự publish event v2** khi DB update thực tế không commit.
+In production, enforce a unique constraint on `(aggregate_id, aggregate_version)` and check the updated row count. If update fails due to version mismatch, handle optimistic concurrency; **never publish event v2** if the DB update did not actually commit.
 
-### 11.2. Consumer kiểm tra version
+### 11.2. Consumers Verify Versions
 
-Consumer có thể áp state machine:
+Consumers can apply a state machine:
 
 ```text
 Current committed version of Order O-1001 = 1
 
 Incoming v2:
-  v2 == current + 1 → xử lý, commit version=2, ACK
+  v2 == current + 1 → process, commit version=2, ACK
 
 Incoming v1:
-  v1 <= current → duplicate/stale, ACK sau kiểm tra
+  v1 <= current → duplicate/stale, ACK after verification
 
 Incoming v4:
   v4 > current + 1 → GAP
-  KHÔNG áp ngay v4; cần chờ/retry/quarantine/resync có giới hạn
+  DO NOT apply v4 immediately; bounded wait/retry/quarantine/resync
 ```
 
-GAP không tự hết nếu v2/v3 **chưa từng được publish** hoặc nằm ở một shard khác. Cần gap timeout, alert, bounded retention và quy trình điều tra/replay; không để một poison event chặn mọi event trong queue mãi mãi.
+A GAP will not heal itself if v2/v3 were **never published** or landed in another shard. Gap timeouts, alerts, bounded retention, and investigation/replay procedures are needed; never let a poison event block every event in a queue indefinitely.
 
-### 11.3. Idempotency vẫn cần song song với version
+### 11.3. Idempotency Is Still Needed Alongside Versioning
 
-Một event đã xử lý có thể được giao lại khi ACK mất. Version check giúp bỏ qua event cũ nhưng không phải luôn đủ cho **các side effect bên ngoài** (email, payment API).
+An already-processed event can be redelivered if an ACK is lost. Version checks skip older events, yet are not always sufficient for **external side effects** (emails, payment APIs).
 
-Dùng khóa `(consumerName,eventId)` và transaction DB theo phạm vi subscription; với API bên ngoài, truyền idempotency key hoặc dùng outbox cho lệnh tiếp theo.
+Use a `(consumerName, eventId)` key and DB transaction scoped to the subscription; for external APIs, pass an idempotency key or use an outbox for outgoing commands.
 
-### 11.4. Không áp global ordering khi chỉ cần ordering theo key
+### 11.4. Do Not Enforce Global Ordering When Per-Key Ordering Suffices
 
-Giữ một global sequence cho toàn hệ thống thường tạo bottleneck và coupling lớn. Nhiều nghiệp vụ chỉ cần:
+Maintaining a global sequence for the entire system creates major bottlenecks and coupling. Most domains only require:
 
-- Tất cả event của cùng `orderId` theo version.
-- Tất cả transaction của cùng `accountId` theo sequence.
-- Event của các orders khác nhau có thể xen kẽ và xử lý song song.
+- All events for the same `orderId` in version order.
+- All transactions for the same `accountId` in sequence order.
+- Events across different orders may interleave and process concurrently.
 
-Thiết kế **partition-by-key** cho phép vừa giữ thứ tự cục bộ vừa tăng throughput.
+A **partition-by-key** design preserves local ordering while scaling throughput.
 
-## 12. Partition-by-key: bảo toàn thứ tự mà vẫn mở rộng
+## 12. Partition-by-Key: Preserving Order While Scaling
 
-### 12.1. Routing ổn định theo khóa
+### 12.1. Stable Routing by Key
 
-Có thể chọn:
+You can choose:
 
 ```text
 shardIndex = stableHash(aggregateId) mod N
@@ -921,7 +921,7 @@ orderId=O-1002 → shard.0
 orderId=O-1003 → shard.2
 ```
 
-Sau đó bind direct exchange:
+Then bind a direct exchange:
 
 ```text
 orders.sharded exchange (direct)
@@ -930,25 +930,25 @@ orders.sharded exchange (direct)
   routingKey=shard.2 → orders.shard.2
 ```
 
-Publisher chọn đúng routing key theo cùng một thuật toán ổn định. Bên trong mỗi shard, sử dụng một publisher/ordered relay và consumer processing tuần tự hoặc SAC theo requirement.
+Publishers choose the routing key via the same stable algorithm. Within each shard, use one publisher/ordered relay and sequential consumer processing or SAC per requirements.
 
-Trong RabbitMQ 4.4, **`x-modulus-hash` là exchange type tích hợp sẵn**: broker hash routing key và chọn một trong các queue đã bind, với mapping ổn định khi topology bindings không thay đổi. Nó **khác** với *Consistent Hash Exchange* cần bật plugin riêng. `x-modulus-hash` sẽ phân bố lại nhiều khóa khi số shard thay đổi; vì vậy migration vẫn cần kiểm soát. Nếu tự hash ở application, phải dùng thuật toán/mapping ổn định và kiểm thử cùng-key routing. Xem [RabbitMQ — Modulus Hash Exchange](https://www.rabbitmq.com/docs/modulus-hash-exchange).
+In RabbitMQ 4.4, **`x-modulus-hash` is a built-in exchange type**: the broker hashes the routing key and selects one bound queue, maintaining stable mapping while topology bindings stay unchanged. It **differs** from the *Consistent Hash Exchange* which requires enabling a separate plugin. `x-modulus-hash` remaps many keys when shard count changes; thus migration still requires control. If hashing in application code, use a stable algorithm/mapping and test same-key routing. See [RabbitMQ — Modulus Hash Exchange](https://www.rabbitmq.com/docs/modulus-hash-exchange).
 
-### 12.2. Đổi số shards là một migration
+### 12.2. Changing Shard Count Is a Migration
 
-Nếu đổi `N=3` sang `N=5`, cùng aggregateId có thể được hash sang shard khác. Message cũ còn ở shard 2 có thể được xử lý **sau** message mới ở shard 4, làm phá thứ tự cục bộ.
+If changing `N=3` to `N=5`, the same `aggregateId` may hash to a different shard. Old messages remaining in shard 2 could be processed **after** newer messages in shard 4, breaking local order.
 
-Cần kế hoạch:
+You need a plan:
 
-- Freeze/drain hoặc đánh dấu phiên bản routing theo aggregate.
-- Không publish message mới tới shard mới trước khi bảo đảm old shard hoàn tất phần trước.
-- Duy trì version checks tại consumer.
-- Quan sát pending/gap theo aggregate.
-- Rollback có kiểm soát, tránh một aggregate được xử lý ở hai nơi đồng thời.
+- Freeze/drain or mark routing versions per aggregate.
+- Do not publish new messages to the new shard until prior shards have completed earlier work.
+- Maintain version checks at consumers.
+- Monitor pending/gaps per aggregate.
+- Controlled rollback preventing one aggregate from being processed in two places concurrently.
 
-### 12.3. Single Active Consumer giúp gì?
+### 12.3. How Does Single Active Consumer Help?
 
-Queue có argument `x-single-active-consumer=true` cho phép nhiều consumer đăng ký nhưng chỉ một consumer active tại một thời điểm. Khi active consumer mất, broker chọn standby phù hợp để tiếp tục.
+A queue with argument `x-single-active-consumer=true` lets multiple consumers register while keeping only one active at a time. When the active consumer disappears, the broker selects a suitable standby to continue.
 
 ```java
 Map<String, Object> args = new HashMap<>();
@@ -958,22 +958,22 @@ channel.queueDeclare(
         "orders.shard.0", true, false, false, args);
 ```
 
-**SAC chỉ điều khiển active consumer, không sắp lại publish của nhiều channel**. Nếu broker enqueue v3 trước v2 thì SAC vẫn không thể biết v2 là event nghiệp vụ cần đi trước nếu không có version logic.
+**SAC only controls the active consumer; it does not reorder publishes from multiple channels.** If the broker enqueued v3 before v2, SAC cannot know v2 belongs earlier without version logic.
 
-Để giảm các nguồn reorder khác:
+To reduce other sources of reordering:
 
-- Handler của active consumer xử lý tuần tự; không fan-out tasks bất đồng bộ tùy tiện.
-- Cân nhắc `prefetch=1` khi cần đơn giản hóa thứ tự hoàn tất.
-- Kiểm soát requeue, dead-letter, retry và gap.
-- Khi failover, delivery Unacked có thể được giao lại; idempotency vẫn bắt buộc.
+- Active consumer handler processes sequentially; avoid arbitrary async task fan-out.
+- Consider `prefetch=1` when simplifying completion order.
+- Control requeues, dead-lettering, retries, and gaps.
+- On failover, Unacked deliveries can be redelivered; idempotency remains mandatory.
 
-## 13. Thứ tự enqueue, delivery và commit là ba lớp riêng
+## 13. Enqueue, Delivery, and Commit Order Are Three Separate Layers
 
-### 13.1. Enqueue FIFO không có nghĩa hai consumer hoàn tất FIFO
+### 13.1. Enqueue FIFO Does Not Mean Two Consumers Commit FIFO
 
 ```mermaid
 sequenceDiagram
-    participant Q as Queue FIFO
+    participant Q as FIFO Queue
     participant A as Consumer A
     participant B as Consumer B
     participant DB as DB
@@ -988,13 +988,13 @@ sequenceDiagram
     A-->>Q: ACK M1
 ```
 
-Broker có thể dequeue M1 trước M2, nhưng DB commit M2 trước M1. Nếu cần global sequential business effect, nhiều competing consumers trên cùng queue thường **không** phù hợp.
+The broker can dequeue M1 before M2, yet the DB commits M2 before M1. If global sequential business effects are required, multiple competing consumers on one queue are usually **unsuitable**.
 
-### 13.2. Prefetch và internal buffering
+### 13.2. Prefetch and Internal Buffering
 
-`prefetch=10` nghĩa là broker có thể giao trước mười delivery chưa ACK cho consumer. Nó **không** tạo mười business worker threads; cũng không đảm bảo M1 commit trước M2 nếu handler đẩy chúng sang executor song song.
+`prefetch=10` means the broker can pre-deliver ten unacked deliveries to a consumer. It does **not** spawn ten business worker threads; nor does it ensure M1 commits before M2 if the handler offloads them to a parallel executor.
 
-Đừng nhầm:
+Do not confuse:
 
 ```text
 Queue Ready order   = M1, M2, M3...
@@ -1002,37 +1002,37 @@ Consumer Unacked    = [M1,M2,M3]
 Executor completion = M3, M1, M2
 ```
 
-### 13.3. Requeue/redelivery có thể làm đổi thứ tự quan sát
+### 13.3. Requeue/Redelivery Can Change Observed Order
 
-Khi consumer `basicNack(..., requeue=true)`, `basicReject(..., requeue=true)` hoặc channel đóng với các deliveries Unacked, RabbitMQ có thể redeliver. Thứ tự mà **một consumer cụ thể quan sát** có thể khác thứ tự publish ban đầu.
+When a consumer calls `basicNack(..., requeue=true)`, `basicReject(..., requeue=true)`, or closes a channel with Unacked deliveries, RabbitMQ can redeliver. The order observed by **a specific consumer** may differ from the original publish order.
 
-RabbitMQ cố duy trì thứ tự trong queue ở phạm vi semantics của mình, nhưng với nhiều consumer, timing ACK/requeue và các lần giao lại làm thứ tự xử lý quan sát được không còn là strict FIFO.
+RabbitMQ tries to maintain queue order within its semantics, but with multiple consumers, ACK/requeue timing and redeliveries mean observed processing order is no longer strict FIFO.
 
-**Không cố giải thích reorder bằng cách cho rằng requeue luôn đưa message về cuối queue hoặc đầu queue**. Vị trí có thể phụ thuộc queue type, version, tình huống và các delivery xen kẽ; tham khảo đúng [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues).
+**Do not try to explain reordering by claiming requeue always puts messages at the tail or always at the head of the queue.** Position can depend on queue type, version, situation, and interleaved deliveries; consult [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues).
 
-### 13.4. Retry publish tạo lần gửi mới
+### 13.4. Publish Retries Create New Publications
 
-Nếu publish v1 không nhận confirm, producer retry v1 sau khi đã publish v2 trên một channel khác:
+If publishing v1 receives no confirm and the producer retries v1 after publishing v2 on another channel:
 
 ```text
-Attempt 1: publish v1 → broker lưu nhưng ACK mất
-Attempt 2: publish v2 → broker ACK
-Attempt 3: retry v1 → broker ACK
+Attempt 1: publish v1 → broker stores it, ACK lost
+Attempt 2: publish v2 → broker ACKs
+Attempt 3: retry v1 → broker ACKs
 
-Queue có thể chứa v1, v2, v1 (duplicate logical event)
+Queue may contain v1, v2, v1 (duplicate logical event)
 ```
 
-Một RabbitMQ queue FIFO không tự deduplicate theo `eventId`. Consumer phải xử lý idempotency/version.
+A RabbitMQ FIFO queue does not deduplicate by `eventId`. Consumers must handle idempotency/versioning.
 
-## 14. Priority là một nguyên nhân reorder khác
+## 14. Priority Is Another Source of Reordering
 
-Chương có tên **Thứ tự và ưu tiên**, nên cần tách “interleaving do multi-channel” khỏi “reordering có chủ ý do ưu tiên”.
+Because the chapter is titled **Ordering and Priorities**, separate "multi-channel interleaving" from "intentional priority reordering."
 
-### 14.1. Message priority queue
+### 14.1. Message Priority Queue
 
-Classic queue có thể được khai báo với `x-max-priority`, và message có property `priority`. Khi có message chờ trong priority queue, message priority cao có thể được delivery trước message priority thấp, phá FIFO tuyệt đối.
+A classic queue can be declared with `x-max-priority`, and messages carry a `priority` property. When messages wait in a priority queue, higher-priority messages can be delivered ahead of lower-priority ones, breaking strict FIFO.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Publish order:
@@ -1040,37 +1040,37 @@ Publish order:
   Low(A2, priority=1)
   High(B1, priority=9)
 
-Nếu chúng đang chờ trong queue priority:
-  Delivery có thể ưu tiên High(B1) trước Low(A1), Low(A2).
+If waiting in a priority queue:
+  Delivery may prioritize High(B1) before Low(A1), Low(A2).
 ```
 
-**Không dùng priority queue để yêu cầu strict publish-order processing.** Ngoài ra priority queue có overhead và support theo queue type/version; kiểm tra chính xác RabbitMQ version và loại queue trước khi cấu hình.
+**Do not use a priority queue if strict publish-order processing is required.** Also, priority queues incur overhead and vary in support by queue type/version; check exact RabbitMQ version and queue type before configuring.
 
-### 14.2. Consumer priority
+### 14.2. Consumer Priority
 
-Consumer priority qua argument `x-priority` ảnh hưởng **consumer nào được broker ưu tiên giao** khi có credit, chứ không sắp toàn bộ message theo timestamp. Nó cũng có thể khiến các consumers nhìn thấy tỷ lệ delivery khác nhau, và các handlers kết thúc khác thứ tự.
+Consumer priority via argument `x-priority` affects **which consumer the broker prefers to deliver to** when credit exists, rather than sorting messages by timestamp. It can also cause consumers to observe different delivery ratios and handlers to finish in different orders.
 
-### 14.3. Quorum queues và priority
+### 14.3. Quorum Queues and Priority
 
-**Từ RabbitMQ 4.3**, quorum queues hỗ trợ **32 mức message priority (0–31)** theo cơ chế strict priority, không cần khai báo `x-max-priority` (tham số đó dành cho classic queues và bị bỏ qua ở quorum queue). Message không có thuộc tính priority được tính là mức **4** trên quorum queue, khác mặc định **0** của classic queue; các phiên bản quorum cũ hơn có mô hình phân phối mức ưu tiên khác. Khi bài học tập trung cross-channel interleaving, hãy dùng **classic queue không khai báo `x-max-priority`** và không đặt priority cho messages để tránh trộn các nguồn reorder. Xem [RabbitMQ — Priority Support in Queues](https://www.rabbitmq.com/docs/priority).
+**Since RabbitMQ 4.3**, quorum queues support **32 message priority levels (0–31)** with strict priority, without declaring `x-max-priority` (that argument is for classic queues and ignored on quorum queues). Messages without a priority property are treated as level **4** on quorum queues, differing from the classic queue default of **0**; older quorum versions used a different priority distribution model. When a lesson focuses on cross-channel interleaving, use a **classic queue without `x-max-priority`** and omit message priorities to avoid mixing reordering causes. See [RabbitMQ — Priority Support in Queues](https://www.rabbitmq.com/docs/priority).
 
-### 14.4. Bảng nguồn thay đổi thứ tự
+### 14.4. Table of Ordering Change Sources
 
-| Nguồn thay đổi | Tầng tác động | Có phải broker “sai FIFO” không? |
+| Source of Change | Layer Affected | Did the Broker "Violate FIFO"? |
 |---|---|---|
-| Nhiều producer channels | Enqueue interleaving | **Không**, chỉ có bảo đảm per-channel |
-| Producer thread scheduling | Thứ tự gửi thực tế | Không, ứng dụng chưa định nghĩa global order |
-| Message priority | Thứ tự delivery có ưu tiên | Không, là chính sách có chủ đích |
-| Nhiều competing consumers | Thứ tự xử lý hoàn tất | Không, consumers chạy song song |
-| Requeue/redelivery | Thứ tự quan sát delivery | Không, có attempt mới/timing khác |
-| Publisher retry | Thêm queued copy của logical event | Không, producer gửi thêm lần |
-| Async handler executor | Business commit order | Không, ứng dụng xử lý song song |
-| Shard mapping thay đổi | Thứ tự theo aggregate | **Lỗi thiết kế migration** nếu không kiểm soát |
-| Outbox relay nhiều workers | Order publish giữa versions | **Lỗi phối hợp** nếu claim ngược sequence |
+| Multiple producer channels | Enqueue interleaving | **No**, guarantee is per-channel only |
+| Producer thread scheduling | Actual send order | No, application did not define a global order |
+| Message priority | Prioritized delivery order | No, intentional policy |
+| Multiple competing consumers | Processing completion order | No, consumers run concurrently |
+| Requeue/redelivery | Observed delivery order | No, new attempt/different timing |
+| Publisher retry | Adds another queued copy of logical event | No, producer sent again |
+| Async handler executor | Business commit order | No, application processes concurrently |
+| Shard mapping changed | Per-aggregate order | **Migration design bug** if uncontrolled |
+| Multi-worker outbox relay | Publish order across versions | **Coordination bug** if claimed out of sequence |
 
-## 15. Publisher confirms: tin cậy gửi không đồng nghĩa giữ thứ tự nghiệp vụ
+## 15. Publisher Confirms: Delivery Reliability Does Not Mean Preserving Business Order
 
-Publisher confirms giải quyết câu hỏi: **broker đã nhận trách nhiệm xử lý lần publish chưa?**
+Publisher confirms answer the question: **has the broker accepted responsibility for handling the publish?**
 
 ```java
 channel.confirmSelect();
@@ -1082,47 +1082,47 @@ long seq2 = channel.getNextPublishSeqNo();
 channel.basicPublish(exchange, key, properties2, body2);
 ```
 
-Trên channel đó, `seq1 < seq2` nếu hai publish được thực hiện tuần tự. Nhưng:
+On that channel, `seq1 < seq2` if the two publishes run sequentially. However:
 
-- Confirm callbacks có thể được gửi bất đồng bộ và **không nên dựa vào thứ tự arrival**.
-- Broker có thể ACK nhiều sequence cùng lúc bằng `multiple=true`.
-- Sequence chỉ có phạm vi channel; số từ channel khác không dùng để so sánh.
-- Confirm ACK không chứng minh consumer đã xử lý.
-- Với `mandatory=true`, một message unroutable có thể được `basic.return` rồi vẫn nhận confirm ACK.
-- Một confirm timeout có outcome UNKNOWN; retry có thể tạo duplicate và thay đổi chuỗi quan sát.
+- Confirm callbacks may arrive asynchronously and **must not be relied upon for arrival order**.
+- The broker can ACK multiple sequences at once with `multiple=true`.
+- Sequences are channel-scoped; numbers from different channels cannot be compared.
+- Confirm ACK does not prove consumer processing.
+- With `mandatory=true`, an unroutable message may trigger `basic.return` and still receive a confirm ACK.
+- A confirm timeout has outcome UNKNOWN; retries can create duplicates and alter the observed stream.
 
-### 15.1. Muốn recover mà giữ business ordering?
+### 15.1. Want to Recover While Preserving Business Ordering?
 
-Nếu relay phát `v1` rồi mất confirm, **không vội gửi v2** cho cùng aggregate khi chính sách yêu cầu giữ thứ tự publish nghiêm ngặt. Có thể:
+If a relay sends `v1` and loses its confirm, **do not rush to send v2** for the same aggregate when policy requires strict publish order. You can:
 
-1. Giữ `v1` ở trạng thái PENDING/UNKNOWN.
-2. Retry có kiểm soát với **cùng eventId**.
-3. Đánh dấu v1 theo kết quả confirm và routing policy phù hợp.
-4. Sau đó phát v2.
-5. Consumer vẫn kiểm tra version/idempotency vì v1 có thể đã được broker ghi trước lần retry.
+1. Keep `v1` in PENDING/UNKNOWN state.
+2. Retry in a controlled manner with the **same `eventId`**.
+3. Mark v1 according to confirm and routing outcomes.
+4. Then emit v2.
+5. Consumers still validate version/idempotency because v1 might have been recorded by the broker before the retry.
 
-**Trade-off:** một event v1 chậm/hỏng có thể chặn các version sau của cùng aggregate. Vì vậy cần backoff, timeout, triage và khả năng phục hồi theo key; không để một key lỗi chặn **toàn bộ hệ thống** nếu có thể partition.
+**Trade-off:** a slow/broken event v1 can block subsequent versions of the same aggregate. Therefore use backoff, timeouts, triage, and per-key recovery; avoid letting one failing key block the **entire system** when partitioning is possible.
 
-## 16. Test oracle: điều gì phải assert và điều gì không?
+## 16. Test Oracle: What Must Be Asserted and What Must Not?
 
-### 16.1. Ma trận kiểm chứng thứ tự
+### 16.1. Ordering Verification Matrix
 
-| ID | Tình huống | Assert phù hợp | Không assert |
+| ID | Scenario | Appropriate Assertion | Do Not Assert |
 |---|---|---|---|
-| **O-01** | Một producer, một channel, không retry/priority | Observed A sequence tăng dần | Timestamp broker bằng timestamp client |
-| **O-02** | Hai producer, mỗi producer một channel | A tăng dần và B tăng dần | Global A/B interleaving cố định |
-| **O-03** | Một producer dùng hai channels | EventId có đủ, route đúng; consumer kiểm version | A1 phải trước A2 nếu không coordination |
-| **O-04** | Hai connections/pods | Per-channel subsequence giữ thứ tự | Pod gửi trước theo log thì enqueue trước |
-| **O-05** | Fanout nhiều queues | Mỗi queue giữ thứ tự trong từng channel | Các queue có cùng global interleaving |
-| **O-06** | Hai competing consumers | EventId không mất; side effect idempotent | Business commit FIFO toàn cục |
-| **O-07** | NACK/requeue/redelivery | Số attempts, eventual processing, idempotency | Delivery order không đổi |
-| **O-08** | Message priority | Priority policy hoạt động | FIFO tuyệt đối không phụ thuộc priority |
-| **O-09** | Confirm ACK/NACK callbacks | Match publish sequence theo channel và `multiple` | Confirm callbacks luôn đến đúng publish order |
-| **O-10** | Cùng aggregateId, version v1..vn | Business effect theo version và không skip/gap | Producer clock là thứ tự |
-| **O-11** | Shard remapping/migration | Một aggregate không bị xử lý đồng thời ngược version | Hash mới mặc định tương thích hash cũ |
-| **O-12** | Publisher reconnect + retry | EventId ổn định và idempotency | Không có duplicate queued copies |
+| **O-01** | One producer, one channel, no retry/priority | Observed A sequence strictly ascending | Broker timestamp equals client timestamp |
+| **O-02** | Two producers, one channel each | A strictly ascending and B strictly ascending | Fixed global A/B interleaving |
+| **O-03** | One producer using two channels | All eventIds present, routed right; consumer checks version | A1 precedes A2 without coordination |
+| **O-04** | Two connections/pods | Per-channel subsequences stay ordered | Pod logging earlier always enqueues earlier |
+| **O-05** | Fanout to multiple queues | Each queue preserves per-channel order | Queues share identical global interleaving |
+| **O-06** | Two competing consumers | No eventIds lost; side effects idempotent | Global business commit FIFO |
+| **O-07** | NACK/requeue/redelivery | Attempt count, eventual processing, idempotency | Unchanged delivery order |
+| **O-08** | Message priority | Priority policy takes effect | Strict FIFO ignoring priority |
+| **O-09** | Confirm ACK/NACK callbacks | Match publish sequence per channel and `multiple` | Confirm callbacks always arrive in publish order |
+| **O-10** | Same `aggregateId`, versions v1..vn | Business effect follows versions with no skips/gaps | Producer clock defines order |
+| **O-11** | Shard remapping/migration | An aggregate is not concurrently processed out of version order | New hash compatible with old hash by default |
+| **O-12** | Publisher reconnect + retry | Stable `eventId` and idempotency | Zero duplicate queued copies |
 
-### 16.2. Oracle tự động cho lab Java
+### 16.2. Automated Oracle for the Java Lab
 
 ```text
 Input:
@@ -1141,9 +1141,9 @@ Do NOT assert:
   A/B switching count is a fixed number
 ```
 
-Số lần xen kẽ là đặc tính **không quyết định** của lịch thực thi và broker. Một lần chạy không có xen kẽ cũng **không chứng minh** RabbitMQ không hỗ trợ concurrent routing.
+The number of interleavings is a **nondeterministic** property of execution scheduling and the broker. A single run without interleaving also **does not prove** RabbitMQ lacks concurrent routing.
 
-### 16.3. Để test thứ tự business, dùng snapshot DB
+### 16.3. To Test Business Order, Use DB Snapshots
 
 ```text
 eventId        aggregateId  version  finalAction
@@ -1161,68 +1161,68 @@ Duplicate version/eventId:
   no second business effect
 ```
 
-Test này phải kiểm tra **state transition records**, không chỉ “message queue nhận theo thứ tự”. Nếu handler dùng batch/async, business commit order mới là điều quan trọng.
+This test must verify **state transition records**, not just "queue received messages in order." When handlers use batching/async, business commit order is what matters.
 
-## 17. Observability khi message đến sai thứ tự mong đợi
+## 17. Observability When Messages Arrive Out of Expected Order
 
-Một dashboard đáng tin nên phân tách:
+A reliable dashboard should separate:
 
-| Thông tin | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
-| `eventId` | E-102 | Logical event, chống trùng |
-| `aggregateId` | O-1001 | Domain key để giữ ordering |
-| `aggregateVersion` | 2 | Thứ tự nghiệp vụ |
-| `producerId` | payment-service-2 | Nguồn publish |
-| `producerLocalSeq` | 1024 | Thứ tự trong một producer instance, không global |
-| `channelIdentity/generation` | app-A/ch-3/g5 | Phạm vi publisher confirms/trace |
-| `publishAttemptId` | P-998 | Phân biệt retry |
-| `publishConfirmOutcome` | ACK/NACK/UNKNOWN | Sự kiện đã được broker xác nhận? |
-| `routingKey` | shard.2 | Kiểm chứng partition mapping |
-| `queueName` | orders.shard.2 | Destination thực |
-| `deliveryRedelivered` | true/false | Đây có phải delivery lại? |
-| `consumerName` | order-projector | Subscription xử lý |
-| `appliedVersion` | 2 | DB đã commit phiên bản nào |
-| `sequenceGapCount` | 1 | Đang thiếu phiên bản trước? |
+| `eventId` | E-102 | Logical event, deduplication |
+| `aggregateId` | O-1001 | Domain key for ordering |
+| `aggregateVersion` | 2 | Business order |
+| `producerId` | payment-service-2 | Publish source |
+| `producerLocalSeq` | 1024 | Order within one producer instance, not global |
+| `channelIdentity/generation` | app-A/ch-3/g5 | Scope of publisher confirms/tracing |
+| `publishAttemptId` | P-998 | Distinguishes retries |
+| `publishConfirmOutcome` | ACK/NACK/UNKNOWN | Was the event confirmed by the broker? |
+| `routingKey` | shard.2 | Verifies partition mapping |
+| `queueName` | orders.shard.2 | Actual destination |
+| `deliveryRedelivered` | true/false | Is this a redelivery? |
+| `consumerName` | order-projector | Processing subscription |
+| `appliedVersion` | 2 | Which version the DB committed |
+| `sequenceGapCount` | 1 | Is a prior version missing? |
 
-### 17.1. Metrics đề xuất
+### 17.1. Suggested Metrics
 
-- `messages_published_total` theo producer (không theo eventId).
+- `messages_published_total` by producer (not by eventId).
 - `publisher_confirms_ack_total`, `publisher_confirms_nack_total`.
 - `publisher_confirm_latency_seconds`.
-- `publisher_returns_total` cho no-route.
+- `publisher_returns_total` for no-route.
 - `consumer_redeliveries_total`.
 - `business_sequence_gap_total`.
 - `business_stale_event_ignored_total`.
 - `idempotency_duplicate_suppressed_total`.
-- `outbox_oldest_pending_age_seconds` theo shard/consumer.
-- `queue_messages_ready` và `queue_messages_unacknowledged`.
+- `outbox_oldest_pending_age_seconds` by shard/consumer.
+- `queue_messages_ready` and `queue_messages_unacknowledged`.
 - `consumer_processing_latency_seconds`.
-- `shard_rebalance_events_total` khi có migration.
+- `shard_rebalance_events_total` during migrations.
 
-Đây là **tên metric gợi ý** để tự instrument; không khẳng định RabbitMQ exporter có sẵn đúng các tên đó.
+These are **suggested metric names** to instrument; do not claim the RabbitMQ exporter exposes these exact names out of the box.
 
-**Không dùng eventId/orderId làm Prometheus labels** vì cardinality cao. Dùng logs/traces có correlation IDs, sampling và phân quyền phù hợp, tránh ghi payload nhạy cảm.
+**Do not use `eventId`/`orderId` as Prometheus labels** due to high cardinality. Use logs/traces with correlation IDs, sampling, and appropriate access control, avoiding logging sensitive payloads.
 
-### 17.2. Khi nghi ngờ reorder, kiểm tra theo thứ tự
+### 17.2. When Suspect Reordering Occurs, Check in Order
 
-1. Event đã có business version rõ ràng chưa?
-2. Có hai producers/channels gửi cùng aggregate không?
-3. Có retry publish/confirm timeout tạo duplicate không?
-4. Có message priority hoặc consumer priority không?
-5. Có nhiều competing consumers hoặc async executor commit khác thứ tự không?
-6. Có NACK/requeue, crash hay auto recovery không?
-7. Có nhiều shards và vừa đổi hash mapping không?
-8. Outbox relay có xử lý version thấp trước version cao không?
-9. Có đọc đúng queue/vhost và consumer subscription không?
-10. Oracle đang so sánh **enqueue order** hay **DB commit order**?
+1. Does the event already have a clear business version?
+2. Are two producers/channels emitting for the same aggregate?
+3. Did publish retries / confirm timeouts create duplicates?
+4. Are message priorities or consumer priorities configured?
+5. Are multiple competing consumers or an async executor committing out of order?
+6. Did NACK/requeue, crash, or auto-recovery occur?
+7. Are there multiple shards whose hash mapping recently changed?
+8. Is the outbox relay processing lower versions before higher versions?
+9. Are you inspecting the right queue/vhost and consumer subscription?
+10. Is the oracle comparing **enqueue order** or **DB commit order**?
 
-Việc “RabbitMQ reorder” chỉ nên được kết luận sau khi đã xác định **phạm vi bảo đảm thực sự** bị vi phạm.
+"RabbitMQ reordered messages" should be concluded only after confirming the **actual guaranteed scope** was violated.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài A — Liệt kê interleaving hợp lệ
+### Exercise A — List Valid Interleavings
 
-Producer A gửi A1,A2 và B gửi B1,B2 trên hai channel riêng. Trong các chuỗi sau, chuỗi nào phù hợp?
+Producer A sends A1,A2 and B sends B1,B2 on two separate channels. Among the following sequences, which are valid?
 
 1. `A1,B1,A2,B2`.
 2. `B1,B2,A1,A2`.
@@ -1230,176 +1230,176 @@ Producer A gửi A1,A2 và B gửi B1,B2 trên hai channel riêng. Trong các ch
 4. `B1,A1,B2,A2`.
 5. `B2,B1,A1,A2`.
 
-**Đáp án:** (1), (2), (4) phù hợp với bảo đảm per-channel trong điều kiện lab. (3) đảo A2/A1 và (5) đảo B2/B1 nên không phù hợp nếu A/B publish tuần tự trên từng channel và không có retry/priority.
+**Answer:** (1), (2), and (4) conform to per-channel guarantees under lab conditions. (3) inverts A2/A1 and (5) inverts B2/B1, so they are invalid if A/B published sequentially on each channel with no retry/priority.
 
-### Bài B — Cùng connection có chắc có một thứ tự?
+### Exercise B — Does One Connection Guarantee One Order?
 
-Một JVM có một RabbitMQ connection nhưng ba producer threads sử dụng ba channels. Tại sao không được khẳng định chúng có một global publishing order theo thread start time?
+A JVM has one RabbitMQ connection, yet three producer threads use three channels. Why can you not claim they have a global publishing order by thread start time?
 
-**Gợi ý:** AMQP multiplex channels qua một TCP connection; mỗi channel có sequence riêng và các streams được interleave. Thứ tự gọi giữa threads không tạo một single-channel publishing order.
+**Hint:** AMQP multiplexes channels over one TCP connection; each channel has its own sequence and streams interleave. Call order across threads does not create a single-channel publishing order.
 
-### Bài C — Tạo oracle cho Java lab
+### Exercise C — Building an Oracle for the Java Lab
 
-Chạy lab ở Mục 8 ba lần. Với mỗi lần:
+Run the lab in Section 8 three times. For each run:
 
-1. Ghi 40 message IDs theo thứ tự reader quan sát.
-2. Lọc A và B, xác minh từng subsequence là 1..20.
-3. Đếm số lần chuyển A→B hoặc B→A.
-4. Ghi thời gian chạy và machine/broker version.
-5. Giải thích vì sao dù số lần xen kẽ thay đổi, tất cả các lần vẫn có thể PASS.
+1. Record the 40 message IDs in the order observed by the reader.
+2. Filter A and B, verifying each subsequence is 1..20.
+3. Count the number of A→B or B→A switches.
+4. Record execution time and machine/broker version.
+5. Explain why, even though switch counts vary, all runs can PASS.
 
-### Bài D — Test lỗi dùng chung channel
+### Exercise D — Testing Shared-Channel Bugs
 
-Một ứng dụng đưa một `Channel` cho 20 producer threads và publish đồng thời. Kể hai nhóm rủi ro:
+An application hands one `Channel` to 20 producer threads and publishes concurrently. Name two risk categories:
 
 1. RabbitMQ Java client framing/protocol.
-2. Thứ tự message và publisher confirms correlation.
+2. Message ordering and publisher confirm correlation.
 
-Đề xuất hai cách sửa: một channel mỗi thread hoặc một dispatcher sở hữu channel; giải thích vì sao cả hai cách chưa tự bảo đảm **business order** nếu không cấp domain version.
+Propose two fixes: one channel per thread, or one dispatcher owning the channel; explain why neither guarantees **business order** without assigning domain versions.
 
-### Bài E — Publish confirm không phải timestamp
+### Exercise E — Publish Confirm Is Not a Timestamp
 
-Hai channels có publish sequence 1 và cùng nhận publisher confirm ACK. Có thể kết luận message nào vào queue trước không? Vì sao callback confirm ACK ở channel B đến trước A không chứng minh B enqueue trước A?
+Two channels both have publish sequence 1 and both receive publisher confirm ACKs. Can you tell which message entered the queue first? Why does confirm ACK callback on channel B arriving before A not prove B enqueued before A?
 
-### Bài F — Outbox sai thứ tự
+### Exercise F — Out-of-Order Outbox
 
-Đơn hàng `O-42` có v1 và v2 ở outbox. Worker R1 claim v1 nhưng xử lý chậm, worker R2 claim v2 và publish sớm.
+Order `O-42` has v1 and v2 in the outbox. Worker R1 claims v1 but processes slowly; worker R2 claims v2 and publishes early.
 
-1. RabbitMQ có thể enqueue v2 trước v1 không?
-2. Dùng một RabbitMQ queue FIFO có sửa lỗi này không?
-3. Cần thiết kế claim/order theo aggregate thế nào?
-4. Consumer xử lý gap v2 khi currentVersion=0 ra sao?
-5. Nếu v1 không thể publish, hệ thống cần alert/triage gì?
+1. Can RabbitMQ enqueue v2 before v1?
+2. Does using a single RabbitMQ FIFO queue fix this?
+3. How should per-aggregate claiming/ordering be designed?
+4. How does the consumer handle gap v2 when `currentVersion=0`?
+5. If v1 fails to publish, what alerts/triage are needed?
 
-### Bài G — Sharding và migration
+### Exercise G — Sharding and Migration
 
-Ban đầu hash route `orderId` vào ba queues, mỗi queue có một active consumer. Hệ thống tăng lên năm queues. Nêu failure mode khi v1 còn ở old shard mà v2 đã vào new shard. Đề xuất kế hoạch migration và version check.
+Initially a hash routes `orderId` across three queues, each with one active consumer. The system scales to five queues. Describe the failure mode when v1 remains in the old shard while v2 enters the new shard. Propose a migration plan and version checks.
 
-### Bài H — Nhiều consumers và prefetch
+### Exercise H — Multiple Consumers and Prefetch
 
-Queue enqueue M1,M2,M3. Hai consumers A/B cùng queue, mỗi consumer prefetch=1; A xử lý M1 mất 3 giây, B xử lý M2 mất 50 ms.
+A queue enqueues M1,M2,M3. Two consumers A/B share the queue, each with `prefetch=1`; A takes 3 seconds for M1, B takes 50 ms for M2.
 
-1. Enqueue order có bị thay đổi không?
-2. Commit order có thể là M2 trước M1 không?
-3. Prefetch=1 có tạo global commit FIFO khi có hai consumers không?
-4. Nếu yêu cầu strict sequential, có thể dùng SAC với handler tuần tự và những điều kiện bổ sung nào?
+1. Is enqueue order changed?
+2. Can commit order be M2 before M1?
+3. Does `prefetch=1` guarantee global commit FIFO with two consumers?
+4. If strict sequential processing is required, can SAC with a sequential handler be used, and what additional conditions are needed?
 
-### Bài I — Message priority
+### Exercise I — Message Priority
 
-Một queue có priority support nhận L1,L2,H1. Nếu H1 có priority cao hơn, delivery order có thể khác publish order ra sao? Điều này thuộc cơ chế **chủ đích** nào, khác gì với xen kẽ giữa nhiều producer channels?
+A priority-enabled queue receives L1,L2,H1. If H1 has higher priority, how can delivery order differ from publish order? Which **intentional** mechanism does this belong to, and how does it differ from interleaving across multiple producer channels?
 
-### Bài J — Chọn kiến trúc
+### Exercise J — Choosing an Architecture
 
-| Yêu cầu | Lựa chọn và điều kiện |
+| Requirement | Choice and Conditions |
 |---|---|
-| Log/telemetry độc lập, không quan trọng thứ tự | Nhiều producer/channels, consumer idempotent nếu có retry |
-| Cập nhật trạng thái cùng `orderId` phải tuần tự | Business version + outbox ordering + shard/SAC hoặc consumer version gate |
-| Một topic cần nhiều services cùng nhận mọi event | Nhiều queues/bindings; mỗi subscription có ordering scope riêng |
-| Cần replay và offset bất biến | Xem RabbitMQ Streams với offsets/partition strategy |
-| Muốn ưu tiên message khẩn | Queue/consumer priority với hiểu biết về reorder |
-| Muốn throughput lớn nhưng thứ tự cục bộ | Partition-by-key, ordered relay mỗi shard và consumers tuần tự theo shard |
+| Independent logs/telemetry, order unimportant | Multiple producers/channels, idempotent consumers on retry |
+| State updates for the same `orderId` must be sequential | Business versions + outbox ordering + sharding/SAC or consumer version gate |
+| One topic needing multiple services to receive all events | Multiple queues/bindings; each subscription has its own ordering scope |
+| Replay and immutable offsets required | Consider RabbitMQ Streams with offsets/partitioning strategy |
+| Need to prioritize urgent messages | Queue/consumer priority with awareness of reordering |
+| High throughput with local ordering | Partition-by-key, per-shard ordered relay, and per-shard sequential consumers |
 
-## 19. Các câu hỏi thường gặp
+## 19. Frequently Asked Questions
 
-### 19.1. Queue FIFO có nghĩa mọi producer vào đúng thứ tự thời gian không?
+### 19.1. Does a FIFO queue mean all producers arrive in chronological order?
 
-Không. FIFO là theo thứ tự queue đã enqueue message. Nhiều producer/channels có thể xen kẽ theo lúc broker route và enqueue.
+No. FIFO follows the order in which the queue enqueued messages. Multiple producers/channels can interleave based on when the broker routes and enqueues them.
 
-### 19.2. Nếu hai producers cùng dùng một connection thì sao?
+### 19.2. What if two producers share one connection?
 
-Chúng có thể dùng hai channels; khi đó không có global order. Connection chung không biến hai channels thành một chuỗi publish duy nhất.
+They may use two channels; in that case there is no global order. Sharing a connection does not merge two channels into a single publish stream.
 
-### 19.3. Nếu cả hai threads dùng một channel có lock thì sao?
+### 19.3. What if both threads share one channel with a lock?
 
-Lock tránh concurrent publish trên một channel nhưng thứ tự **giành lock** có thể không trùng business sequence. Cần một bộ điều phối bảo đảm order theo nguồn sự kiện.
+A lock avoids concurrent publishing on a channel, yet the order of **acquiring the lock** may not match business sequence. A coordinator guaranteeing order per event source is still needed.
 
-### 19.4. Publisher confirm ACK đến trước nghĩa message enqueue trước?
+### 19.4. Does an earlier publisher confirm ACK mean the message was enqueued first?
 
-Không nên suy như vậy. ACK/NACK được emit bất đồng bộ, có thể gộp hoặc đến khác thứ tự publish. Publish sequence còn **theo channel**.
+Do not assume that. ACK/NACKs are emitted asynchronously, may be batched, or may arrive out of publish order. Publish sequences are also **per-channel**.
 
-### 19.5. Một consumer duy nhất có giải quyết multi-producer ordering không?
+### 19.5. Does a single consumer solve multi-producer ordering?
 
-Nó giúp giảm reorder **sau khi dequeue**, nhưng **không sắp lại** các message đã được enqueue ngược business version từ nhiều channels.
+It reduces reordering **after dequeue**, yet **cannot reorder** messages already enqueued out of business version order from multiple channels.
 
-### 19.6. SAC có đồng nghĩa exactly-once không?
+### 19.6. Does SAC equal exactly-once?
 
-Không. Khi active consumer chết, delivery Unacked có thể redeliver. SAC không bỏ yêu cầu idempotency, retry policy và version checks.
+No. When the active consumer dies, Unacked deliveries can redeliver. SAC does not remove the need for idempotency, retry policies, and version checks.
 
-### 19.7. Đặt prefetch=1 có bảo đảm thứ tự toàn cục không?
+### 19.7. Does setting `prefetch=1` guarantee global order?
 
-Không nếu có nhiều consumers/channels hoặc nhiều producers. Nó chỉ giới hạn một delivery Unacked trên **mỗi consumer**, trong phạm vi cài đặt thích hợp.
+Not when there are multiple consumers/channels or multiple producers. It only caps Unacked deliveries **per consumer** within applicable settings.
 
-### 19.8. Nếu dùng priority queue thì FIFO còn không?
+### 19.8. If using a priority queue, is FIFO still preserved?
 
-Message priority có thể thay đổi thứ tự delivery. Không áp strict FIFO cho priority queue mà không xét chính sách ưu tiên.
+Message priority can alter delivery order. Do not assume strict FIFO on a priority queue without accounting for priority policies.
 
-### 19.9. Làm sao biết message bị reorder thật hay publisher retry?
+### 19.9. How can you tell real message reordering from a publisher retry?
 
-Ghi riêng `eventId` (logical event), `publishAttemptId`, `aggregateVersion`, channel identity/generation, redelivered flag và DB applied version. Retry có thể tạo **thêm queued copy**, không chỉ đổi chỗ một message sẵn có.
+Log `eventId` (logical event), `publishAttemptId`, `aggregateVersion`, channel identity/generation, redelivered flag, and DB applied version separately. Retries can create **an extra queued copy**, not merely swap positions of an existing message.
 
-### 19.10. Có nên chỉ dựa vào occurredAt để sắp xếp?
+### 19.10. Should you sort solely by `occurredAt`?
 
-Không cho correctness cần exact order. Timestamps có skew, granularity và asynchronous delay; dùng version/sequence được cấp phát có kiểm soát.
+Not for correctness requiring exact order. Timestamps suffer skew, granularity limits, and async delays; use controlled source-allocated versions/sequences.
 
-### 19.11. Có nên tạo channel mới cho mỗi message để “tăng bảo đảm”?
+### 19.11. Should you create a new channel per message to "increase guarantees"?
 
-Không. Mở channel tốn round trip và tài nguyên; mỗi channel mới lại có publish-sequence scope riêng. Giữ channel tương đối lâu dài, một owner/thread hoặc pool có serialization đúng.
+No. Opening channels costs round trips and resources; each new channel also gets its own publish-sequence scope. Keep channels relatively long-lived, with one owner/thread or a properly serialized pool.
 
-### 19.12. Khi cần đọc lại theo offset thì RabbitMQ queue có phù hợp không?
+### 19.12. When re-reading by offset is needed, is a RabbitMQ queue suitable?
 
-Queue truyền thống tối ưu giao nhận công việc và ACK; RabbitMQ Streams là dạng append-only log có offsets phù hợp với replay và thứ tự log. Vẫn phải thiết kế partition/producer ordering nếu nhiều nguồn phát trên cùng business key; stream offset là **thứ tự append**, không tự bảo đảm business causal order.
+Classic/quorum queues are optimized for work delivery and ACKs; RabbitMQ Streams are append-only logs with offsets suited for replay and log order. You still must design partition/producer ordering if multiple sources emit for the same business key; stream offset is **append order**, not automatic business causal order.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- [ ] Đã xác định cần thứ tự **enqueued, delivered hay business committed**.
-- [ ] Có phạm vi ordering rõ: per channel, per queue, per aggregate hay toàn cục.
-- [ ] Không suy global order khi có nhiều producer channels/connections.
-- [ ] Không dùng timestamp/log order/basicPublish return làm ordering oracle.
-- [ ] Một Java publisher channel có owner rõ, không chia sẻ publish đồng thời không kiểm soát.
-- [ ] Nếu dùng shared channel với lock, vẫn có domain sequence coordinator.
-- [ ] Publisher confirms được xử lý per-channel sequence và `multiple` đúng, không coi confirm order là publish order.
-- [ ] `mandatory=true`/returns và topology được kiểm soát cho đúng queue đích.
-- [ ] Message có `eventId` ổn định qua retry, `aggregateId` và `aggregateVersion` phù hợp.
-- [ ] Version được cấp phát atomically với business transaction, không tự tạo local timestamp sequence.
-- [ ] Outbox relay phát version đúng theo aggregate hoặc consumer có gap/version gate.
-- [ ] Khi sharding, cùng aggregate luôn map vào shard ổn định trong một routing version.
-- [ ] Thay số shards có migration, không làm old/new shards cùng xử lý một aggregate ngược version.
-- [ ] Khi cần strict queue processing order, đã đánh giá SAC/one consumer với handler tuần tự.
-- [ ] Không giả định SAC có thể sửa thứ tự business publish từ nhiều channels.
-- [ ] Prefetch, concurrency, async processing và requeue được tính vào ordering guarantees.
-- [ ] Message priority/consumer priority được kiểm tra riêng khi phân tích reorder.
-- [ ] Consumer idempotent, xử lý stale/gap events và không ACK business commit chưa thành công.
-- [ ] Có bounded retry, DLQ/triage; không hot requeue poison event mãi mãi.
-- [ ] Metrics phân biệt publisher attempts, queue copies, deliveries và DB state transitions.
-- [ ] Test interleaving chỉ assert **per-producer subsequences**, không cố định một global shuffle.
-- [ ] Java lab có queue riêng, không consumer khác, không TTL/priority/overflow.
-- [ ] Không làm thay đổi queue/volume production để thử thứ tự.
-- [ ] Đã ghi rõ các failure models chưa được kiểm chứng: cluster failover, retry, sharding migration, external side effects.
+- [ ] Clarified whether ordering is needed for **enqueued, delivered, or business committed**.
+- [ ] Defined clear ordering scope: per channel, per queue, per aggregate, or global.
+- [ ] Not assuming global order with multiple producer channels/connections.
+- [ ] Not using timestamps/log order/`basicPublish` return as an ordering oracle.
+- [ ] Each Java publisher channel has a clear owner, never shared for unsynchronized concurrent publishing.
+- [ ] If sharing a channel with a lock, a domain sequence coordinator still exists.
+- [ ] Publisher confirms handled per-channel sequence and `multiple` accurately, not treating confirm order as publish order.
+- [ ] `mandatory=true`/returns and topology verified for target queues.
+- [ ] Messages include retry-stable `eventId`, `aggregateId`, and appropriate `aggregateVersion`.
+- [ ] Version allocated atomically with business transaction, not from local timestamps.
+- [ ] Outbox relay emits versions in order per aggregate, or consumers enforce a gap/version gate.
+- [ ] When sharding, same aggregate maps to a stable shard within a routing version.
+- [ ] Changing shard count includes migration, preventing old/new shards from processing one aggregate out of order.
+- [ ] When strict queue processing order is required, evaluated SAC/single consumer with sequential handler.
+- [ ] Not assuming SAC fixes out-of-order business publishes from multiple channels.
+- [ ] Prefetch, concurrency, async processing, and requeues accounted for in ordering guarantees.
+- [ ] Message priority/consumer priority checked separately when analyzing reordering.
+- [ ] Consumers are idempotent, handle stale/gap events, and never ACK failed business commits.
+- [ ] Bounded retries, DLQ/triage in place; no infinite hot requeues of poison events.
+- [ ] Metrics distinguish publisher attempts, queue copies, deliveries, and DB state transitions.
+- [ ] Interleaving tests assert only **per-producer subsequences**, not a fixed global shuffle.
+- [ ] Java lab uses an isolated queue, no other consumers, no TTL/priority/overflow.
+- [ ] Never altering production queues/traffic to test ordering.
+- [ ] Documented untested failure models: cluster failover, retries, sharding migration, external side effects.
 
-## 21. Tổng kết và tài liệu tham khảo
+## 21. Summary and References
 
-**Sáu kết luận trọng tâm:**
+**Six key conclusions:**
 
-1. **RabbitMQ bảo toàn thứ tự publish theo từng AMQP channel** khi enqueue vào queue đích trong điều kiện phù hợp. **Nhiều channel/connection có thể xen kẽ**; không có một thứ tự publish toàn cục tự động.
-2. **Connection, channel, Java thread và logical producer không phải cùng một khái niệm.** Một JVM có thể có nhiều channels; một channel dùng chung để publish đồng thời là anti-pattern vì nguy cơ frame interleaving và publisher confirm hazards.
-3. **Thứ tự enqueue khác delivery, business commit và publisher confirm order.** Multiple consumers, prefetch, priority, requeue/redelivery và retry publish có thể khiến kết quả quan sát khác thứ tự ban đầu.
-4. **Business ordering cần được mô hình hóa rõ** bằng `aggregateId + aggregateVersion` hoặc tương đương, cấp phát trong transaction, relay theo key và version checks tại consumer.
-5. **Sharding/SAC có thể giúp mở rộng mà giữ thứ tự cục bộ**, nhưng chúng không chữa được business events đã publish ngược thứ tự. Cần cân nhắc routing migration và idempotency.
-6. **Test đúng phải chấp nhận nhiều interleavings hợp lệ**, nhưng kiểm tra chặt thứ tự riêng của từng luồng và business invariant. Không assert một shuffle cố định rồi coi RabbitMQ lỗi khi scheduling khác.
+1. **RabbitMQ preserves publish order per AMQP channel** when enqueuing into destination queues under normal conditions. **Multiple channels/connections can interleave**; there is no automatic global publish order.
+2. **Connection, channel, Java thread, and logical producer are not the same concept.** One JVM can open many channels; sharing one channel for concurrent publishing is an anti-pattern due to frame interleaving and publisher confirm hazards.
+3. **Enqueue order differs from delivery, business commit, and publisher confirm order.** Multiple consumers, prefetch, priority, requeue/redelivery, and publish retries can make observed outcomes differ from initial order.
+4. **Business ordering must be modeled explicitly** via `aggregateId + aggregateVersion` or equivalent, allocated in transactions, relayed per key, and version-checked at consumers.
+5. **Sharding/SAC help scale while preserving local order**, yet they cannot repair business events already published out of order. Account for routing migrations and idempotency.
+6. **Proper tests accept multiple valid interleavings**, while strictly validating each stream's order and business invariants. Never assert a fixed shuffle and blame RabbitMQ when scheduling varies.
 
-Tài liệu chính thức để tra cứu theo phiên bản:
+Official version-specific references:
 
-1. [RabbitMQ — Queues, Message Ordering](https://www.rabbitmq.com/docs/queues): bảo đảm per-channel enqueue ordering, interleaving multi-channel, priority/requeue và cách bảo toàn order.
-2. [RabbitMQ — Broker Semantics](https://www.rabbitmq.com/docs/semantics): AMQP 0.9.1 message ordering guarantees và những trường hợp redelivery.
-3. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): channel thread safety, concurrent publish frame interleaving, consumer dispatch order và confirm correlation.
-4. [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): đồng thời nhiều publisher contexts, flow control và returns.
-5. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm sequence/multiple, confirm ordering và consumer ACK.
-6. [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): competing consumers, prefetch, redelivery và Single Active Consumer.
-7. [RabbitMQ — Priority Queues](https://www.rabbitmq.com/docs/priority): message priority và tác động đến FIFO.
-8. [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): append-only log, offset, replay và trade-offs.
-9. [RabbitMQ — Modulus Hash Exchange](https://www.rabbitmq.com/docs/modulus-hash-exchange): exchange type `x-modulus-hash` tích hợp sẵn, stable routing theo key và thay đổi mapping khi số shards đổi; khác với Consistent Hash Exchange plugin.
-10. [RabbitMQ Tutorial #7 — Publisher Confirms (Java)](https://www.rabbitmq.com/tutorials/tutorial-seven-java): xác nhận publish theo message/batch/async.
-11. [Spring AMQP — AmqpTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): channel caching, `RabbitTemplate.invoke` và Strict Message Ordering in a Multi-Threaded Environment.
-12. [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): channel cache, publisher connection factory và resource management.
+1. [RabbitMQ — Queues, Message Ordering](https://www.rabbitmq.com/docs/queues): per-channel enqueue ordering guarantee, multi-channel interleaving, priority/requeue, and preserving order.
+2. [RabbitMQ — Broker Semantics](https://www.rabbitmq.com/docs/semantics): AMQP 0-9-1 message ordering guarantees and redelivery cases.
+3. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): channel thread safety, concurrent publish frame interleaving, consumer dispatch order, and confirm correlation.
+4. [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): concurrent publisher contexts, flow control, and returns.
+5. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm sequences/`multiple`, confirm ordering, and consumer ACKs.
+6. [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): competing consumers, prefetch, redelivery, and Single Active Consumer.
+7. [RabbitMQ — Priority Queues](https://www.rabbitmq.com/docs/priority): message priority and impact on FIFO.
+8. [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): append-only log, offsets, replay, and trade-offs.
+9. [RabbitMQ — Modulus Hash Exchange](https://www.rabbitmq.com/docs/modulus-hash-exchange): built-in `x-modulus-hash` exchange type, stable key-based routing, and mapping changes when shard count changes; distinct from the Consistent Hash Exchange plugin.
+10. [RabbitMQ Tutorial #7 — Publisher Confirms (Java)](https://www.rabbitmq.com/tutorials/tutorial-seven-java): per-message/batch/async publish confirmation.
+11. [Spring AMQP — AmqpTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): channel caching, `RabbitTemplate.invoke`, and Strict Message Ordering in a Multi-Threaded Environment.
+12. [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): channel cache, publisher connection factory, and resource management.
 
-Khi phân biệt **thứ tự trong từng channel** với **xen kẽ giữa nhiều producers**, bạn có thể tận dụng RabbitMQ để mở rộng throughput mà không gán cho broker một bảo đảm toàn cục chưa từng tồn tại. Với các luồng có ràng buộc nghiệp vụ, hãy định nghĩa version ở nguồn, giữ thứ tự theo aggregate và để consumer kiểm chứng state — thay vì dựa vào timestamp, thứ tự callback hoặc niềm tin rằng một queue FIFO sẽ sắp xếp mọi producer giúp bạn.
+By distinguishing **per-channel ordering** from **interleaving across multiple producers**, you can leverage RabbitMQ to scale throughput without attributing a nonexistent global guarantee to the broker. For flows with business constraints, define versions at the source, maintain order per aggregate, and let consumers verify state—rather than relying on timestamps, callback order, or faith that a FIFO queue will sort all producers for you.

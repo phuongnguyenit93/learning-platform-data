@@ -1,66 +1,66 @@
-# Taints và tolerations trong giữ riêng hoặc tránh một nhóm node
+# Taints and Tolerations for Reserving or Avoiding Node Pools
 
-## 1. Bài toán: không phải Pod nào cũng nên chạy trên mọi node
+## 1. The Problem: Not Every Pod Should Run on Every Node
 
-Giả sử một cluster có nhóm node thông thường cho web API và một nhóm node dành cho dịch vụ thanh toán. Đội vận hành muốn **ngăn Pod thông thường được lập lịch lên nhóm thanh toán**, nhưng vẫn cho phép những Pod đã được phê duyệt sử dụng nhóm node đó. Một trường hợp khác là các node GPU rất đắt tiền: scheduler không nên đặt workload không cần GPU vào đó khi có lựa chọn khác.
+Suppose a cluster has general-purpose nodes for web APIs and a dedicated node pool for payment services. The operations team wants to **prevent regular Pods from being scheduled onto the payments pool**, while still allowing approved Pods to use those nodes. Another example is expensive GPU nodes: the scheduler should not place non-GPU workloads there when alternatives exist.
 
-Kubernetes dùng hai cơ chế phối hợp:
+Kubernetes uses two complementary mechanisms:
 
-- **Taint** là một dấu hiệu đặt trên **Node**, có tác dụng **đẩy lùi** các Pod không đáp ứng điều kiện.
-- **Toleration** là khai báo trong **Pod spec**, cho biết Pod **chịu được** một taint phù hợp; nó **không tự kéo Pod đến node** đó.
+- A **Taint** is a marker placed on a **Node** that **repels** Pods not meeting the condition.
+- A **Toleration** is a declaration in the **Pod spec** indicating the Pod **tolerates** a matching taint; it **does not pull the Pod onto that node**.
 
-Muốn một Pod được **hướng đến đúng nhóm node**, thường cần thêm `nodeSelector` hoặc `nodeAffinity`. Bộ ba **taint + toleration + node affinity** là cơ sở để dành node theo mục đích sử dụng, nhưng không phải cơ chế cách ly bảo mật tuyệt đối.
+To **steer** a Pod onto a dedicated node group, you typically add `nodeSelector` or `nodeAffinity`. The trio of **taint + toleration + node affinity** forms the basis for dedicating nodes by purpose, though it is not an absolute security isolation mechanism.
 
-Bài thuộc chương **Lập lịch Pod** trong mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nó kết nối scheduling với Pod, Deployment, node capacity, RBAC, autoscaling, networking và vận hành an toàn theo nguyên tắc trạng thái mong muốn.
+This lesson belongs to the **Pod Scheduling** chapter of **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. It connects scheduling with Pods, Deployments, node capacity, RBAC, autoscaling, networking, and safe operations under desired-state principles.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác nhau giữa taint, toleration và node affinity.
-2. Phân biệt chính xác tác động của `NoSchedule`, `PreferNoSchedule` và `NoExecute`, kể cả trường hợp Pod đã chạy.
-3. Viết YAML và các lệnh `kubectl taint` đúng cú pháp, hiểu `operator: Equal/Exists` và `tolerationSeconds`.
-4. Thiết kế nhóm node riêng cho workload mà không vô tình mở rộng quyền scheduling hoặc ảnh hưởng node hệ thống.
-5. Quan sát `Pending`/`FailedScheduling` và xử lý sự cố bằng Pod Events, taint, selector và tài nguyên node.
-6. Thực hành với **một worker node dành riêng trong cluster lab**, một Pod bị chặn và một Pod được phép chạy, sau đó hoàn nguyên nhãn và taint.
+1. Explain the differences between taints, tolerations, and node affinity.
+2. Distinguish accurately between the effects of `NoSchedule`, `PreferNoSchedule`, and `NoExecute`, including for already-running Pods.
+3. Write valid YAML and `kubectl taint` commands, understanding `operator: Equal/Exists` and `tolerationSeconds`.
+4. Design dedicated node groups for workloads without inadvertently widening scheduling permissions or affecting system nodes.
+5. Observe `Pending`/`FailedScheduling` and troubleshoot using Pod Events, taints, selectors, and node resources.
+6. Practice with **one dedicated worker node in a lab cluster**, one blocked Pod, and one permitted Pod, then revert labels and taints cleanly.
 
-## 2. Cơ chế scheduler: taint đẩy lùi, toleration cho phép, affinity hướng đến
+## 2. How the Scheduler Works: Taints Repel, Tolerations Permit, Affinity Attracts
 
-Hãy hình dung hai node:
+Imagine two nodes:
 
 ```text
 worker-general
   labels:   pool=general
-  taints:   không có taint riêng
+  taints:   no custom taints
 
 worker-payments
   labels:   pool=payments
   taints:   dedicated=payments:NoSchedule
 ```
 
-Và ba Pod:
+And three Pods:
 
-| Pod | Toleration dành cho `dedicated=payments` | Chọn node `pool=payments`? | Kết quả mong đợi |
+| Pod | Toleration for `dedicated=payments` | Selects `pool=payments`? | Expected Outcome |
 | --- | --- | --- | --- |
-| `web-normal` | Không | Không | Bị chặn khỏi node payments khi taint là `NoSchedule`; có thể chạy trên general |
-| `payments-tolerated` | Có | Không | **Có quyền xét** node payments, nhưng **vẫn có thể chạy trên node general** |
-| `payments-pinned` | Có | Có, bằng node affinity/selector | Có thể được đặt trên node payments **nếu** đủ điều kiện khác |
+| `web-normal` | No | No | Blocked from payments node due to `NoSchedule`; can run on general |
+| `payments-tolerated` | Yes | No | **Permitted to consider** payments node, yet **can still run on general** |
+| `payments-pinned` | Yes | Yes, via node affinity/selector | Can be placed on payments node **if** other conditions pass |
 
-Toleration **không phải** quyền truy cập tuyệt đối: scheduler còn xem requests CPU/memory, taint khác, node readiness, affinity/anti-affinity, storage topology, port, admission và nhiều điều kiện khác.
+A toleration is **not** an unconditional pass: the scheduler still checks CPU/memory requests, other taints, node readiness, affinity/anti-affinity, storage topology, ports, admission, and other constraints.
 
 ```mermaid
 flowchart TD
-    A["Pod chưa được gán node"] --> B["Scheduler xét node ứng viên"]
-    B --> C{"Tất cả taint có hiệu lực mạnh đều được toleration?"}
-    C -->|Không, có NoSchedule / NoExecute chưa chịu được| D["Loại node khỏi tập khả thi"]
-    C -->|Có| E{"Selector/required affinity và điều kiện khác khớp?"}
-    E -->|Không| D
-    E -->|Có| F["Node khả thi"]
-    F --> G["Ưu tiên theo score; PreferNoSchedule có thể làm giảm điểm"]
-    G --> H["Gán Pod vào node được chọn"]
+    A["Pod not yet bound to node"] --> B["Scheduler evaluates candidate nodes"]
+    B --> C{"All strong-effect taints tolerated?"}
+    C -->|No, untolerated NoSchedule / NoExecute| D["Eliminate node from feasible set"]
+    C -->|Yes| E{"Selector/required affinity and other conditions match?"}
+    E -->|No| D
+    E -->|Yes| F["Feasible node"]
+    F --> G["Rank by score; PreferNoSchedule may reduce score"]
+    G --> H["Bind Pod to selected node"]
 ```
 
-### Taints được đặt ở đâu?
+### Where Are Taints Configured?
 
-Taint nằm trong trường `spec.taints` của **Node**:
+Taints reside in **`spec.taints`** of a **Node**:
 
 ```yaml
 spec:
@@ -70,17 +70,17 @@ spec:
       effect: NoSchedule
 ```
 
-Đoạn YAML này chỉ minh họa một phần Node spec, **không phải manifest Node hoàn chỉnh**. Taint có dạng lệnh `key=value:effect`, ví dụ:
+This YAML snippet illustrates part of a Node spec, **not a complete Node manifest**. In CLI commands, a taint is written `key=value:effect`, for example:
 
 ```bash
 kubectl --context LAB_CONTEXT taint nodes LAB_NODE dedicated=payments:NoSchedule
 ```
 
-`LAB_CONTEXT` và `LAB_NODE` chỉ là placeholder. Không áp dụng ngay lên node thật; lab ở mục 8 có bước xác minh node và chọn **khóa taint riêng** để tránh tác động workload khác.
+`LAB_CONTEXT` and `LAB_NODE` are placeholders. Do not run this immediately on a real node; Section 8 includes node verification steps and uses a **dedicated taint key** to avoid affecting other workloads.
 
-### Tolerations được đặt ở đâu?
+### Where Are Tolerations Configured?
 
-Toleration nằm trong `spec.tolerations` của **Pod** hoặc `spec.template.spec.tolerations` của Deployment/StatefulSet/DaemonSet:
+Tolerations reside in `spec.tolerations` of a **Pod** or `spec.template.spec.tolerations` of a Deployment/StatefulSet/DaemonSet:
 
 ```yaml
 spec:
@@ -91,45 +91,45 @@ spec:
       effect: NoSchedule
 ```
 
-Một taint và một toleration **khớp** khi key, value, effect và operator đáp ứng quy tắc Kubernetes. **Có toleration chưa có nghĩa chắc chắn được schedule**: nó chỉ loại bỏ rào cản do taint tương ứng.
+A taint and toleration **match** when key, value, effect, and operator satisfy Kubernetes rules. **Having a toleration does not guarantee scheduling**: it only removes the barrier imposed by that specific taint.
 
-## 3. Ba effect: `NoSchedule`, `PreferNoSchedule` và `NoExecute`
+## 3. Three Effects: `NoSchedule`, `PreferNoSchedule`, and `NoExecute`
 
-Effect quyết định scheduler/kubelet cần làm gì khi Pod **không toleration** một taint.
+The effect tells the scheduler/kubelet what to do when a Pod **does not tolerate** a taint.
 
-| Effect | Với Pod **chưa được gán node** | Với Pod **đang chạy trên node** | Mục đích thường gặp |
+| Effect | For **Unbound** Pods | For **Already-Running** Pods on the Node | Common Purpose |
 | --- | --- | --- | --- |
-| `NoSchedule` | Không đặt Pod mới lên node | **Không tự đuổi** Pod đang chạy chỉ vì taint mới được thêm | Dành node cho workload có toleration |
-| `PreferNoSchedule` | Scheduler **cố gắng tránh** node nhưng có thể vẫn chọn | Không tự đuổi Pod | Tránh một nhóm node theo ưu tiên mềm |
-| `NoExecute` | Không cho đặt Pod mới nếu không toleration | Pod không toleration có thể bị **evict**; Pod có thời hạn toleration có thể bị evict khi hết thời hạn | Di chuyển Pod khỏi node không còn phù hợp |
+| `NoSchedule` | New Pods without toleration are not placed on the node | **Does not evict** running Pods merely because the taint was added | Dedicate nodes to tolerating workloads |
+| `PreferNoSchedule` | Scheduler **tries to avoid** the node yet can still choose it | Does not evict Pods | Softly avoid a node group |
+| `NoExecute` | Blocks new Pods lacking toleration | Non-tolerating Pods can be **evicted**; Pods with timed tolerations can be evicted after expiration | Drain Pods off unsuitable nodes |
 
-### 3.1. `NoSchedule`: dành node cho Pod được cho phép
+### 3.1. `NoSchedule`: Reserving Nodes for Permitted Pods
 
-Ví dụ node có:
+Suppose a node carries:
 
 ```text
 dedicated=payments:NoSchedule
 ```
 
-Một Pod không có toleration tương ứng sẽ bị loại khỏi tập node khả thi. Nếu đã được scheduler gán và đang chạy **trước khi taint được thêm**, `NoSchedule` không tự động khiến Pod đó rời node. Muốn dọn các Pod cũ, cần kế hoạch di chuyển/drain hoặc cơ chế khác có xét PodDisruptionBudget, controller và khả năng phục vụ; không dùng `NoExecute` tùy tiện để “đuổi nhanh”.
+A Pod lacking a matching toleration is excluded from the feasible node set. If a Pod was already scheduled and running **before the taint was added**, `NoSchedule` does not automatically remove that Pod. Clearing old Pods requires a planned migration/drain respecting PodDisruptionBudgets, controllers, and availability; do not casually apply `NoExecute` for a "quick eviction."
 
-### 3.2. `PreferNoSchedule`: tránh node nhưng không cam kết tuyệt đối
+### 3.2. `PreferNoSchedule`: Avoid the Node Without an Absolute Guarantee
 
-Taint:
+A taint:
 
 ```text
 expensive=true:PreferNoSchedule
 ```
 
-giúp scheduler ưu tiên các node khác cho Pod không có toleration tương ứng. Nhưng nếu thiếu lựa chọn tốt, Pod vẫn **có thể** được đặt vào node đắt tiền. Vì vậy `PreferNoSchedule` phù hợp với **ưu tiên chi phí/hiệu năng mềm**, không phù hợp khi yêu cầu “không Pod nào ngoài nhóm X được dùng node này”.
+helps the scheduler favor other nodes for Pods lacking the toleration. However, if better options are unavailable, the Pod **can** still land on the expensive node. Thus `PreferNoSchedule` suits **soft cost/performance preferences**, not strict rules like "no Pods outside group X may ever enter this node."
 
-Một Pod có toleration tương ứng không chịu tác động tránh node do taint đó, nhưng vẫn không tự được ưu tiên chạy tại node này.
+A Pod carrying a matching toleration ignores the avoidance penalty from this taint, yet it still receives no boost forcing it onto that node.
 
-### 3.3. `NoExecute`: tác động cả Pod đã chạy
+### 3.3. `NoExecute`: Affects Already-Running Pods Too
 
-`NoExecute` nghiêm ngặt hơn hai effect còn lại. Khi taint được thêm, các Pod không chịu được nó có thể bị evict. Với Pod có toleration phù hợp và `tolerationSeconds`, Kubernetes cho phép Pod tiếp tục ở lại **trong một thời hạn** kể từ lúc taint áp dụng; nếu taint còn tồn tại sau thời hạn, Pod có thể bị evict.
+`NoExecute` is stricter than the other two effects. When added, Pods that do not tolerate it can be evicted. For Pods with a matching toleration specifying `tolerationSeconds`, Kubernetes lets the Pod stay **for that duration** after the taint is applied; if the taint remains once the period expires, the Pod can be evicted.
 
-Ví dụ Pod chịu được một taint bảo trì trong tối đa 120 giây:
+Example allowing a Pod to tolerate a maintenance taint for at most 120 seconds:
 
 ```yaml
 tolerations:
@@ -140,32 +140,32 @@ tolerations:
     tolerationSeconds: 120
 ```
 
-**Quan trọng:**
+**Important:**
 
-- `tolerationSeconds` chỉ có ý nghĩa với effect `NoExecute`.
-- Không đặt `tolerationSeconds` trong toleration `NoExecute` nghĩa là Pod có thể chịu được taint đó **không giới hạn thời gian** cho đến khi có lý do khác khiến nó rời node.
-- Gỡ taint trước khi hết thời hạn có thể giúp Pod tiếp tục chạy; lịch xử lý thực tế còn phụ thuộc controller và trạng thái node.
-- Không thí nghiệm `NoExecute` trên node chia sẻ: nó có thể làm gián đoạn Pod đang phục vụ người dùng.
+- `tolerationSeconds` is meaningful only with the `NoExecute` effect.
+- Omitting `tolerationSeconds` on a `NoExecute` toleration lets the Pod tolerate that taint **indefinitely** until another reason removes it.
+- Removing the taint before the timer expires allows the Pod to keep running; actual behavior also depends on controllers and node state.
+- Never experiment with `NoExecute` on shared nodes: it can disrupt user-facing Pods.
 
 ```mermaid
 sequenceDiagram
-    participant Op as Người vận hành
+    participant Op as Operator
     participant Node as Node
-    participant Ctrl as Controller xử lý taint eviction
-    participant P1 as Pod không toleration
-    participant P2 as Pod toleration 120s
-    Op->>Node: Thêm maintenance=planned:NoExecute
-    Node-->>Ctrl: Taint xuất hiện
-    Ctrl->>P1: Yêu cầu evict theo cơ chế hiện hành
-    Note over P2: Có thể ở lại trong thời hạn toleration
-    Ctrl->>P2: Nếu taint còn sau 120s, có thể evict
+    participant Ctrl as Taint Eviction Controller
+    participant P1 as Non-tolerating Pod
+    participant P2 as Pod with 120s toleration
+    Op->>Node: Add maintenance=planned:NoExecute
+    Node-->>Ctrl: Taint appears
+    Ctrl->>P1: Trigger eviction per active policy
+    Note over P2: Allowed to stay during toleration window
+    Ctrl->>P2: If taint persists after 120s, evict
 ```
 
-Sơ đồ minh họa ngữ nghĩa, **không cam kết thời điểm eviction tuyệt đối** hay rằng PodDisruptionBudget ngăn được mọi tác động từ taint. Việc node đang mất liên lạc, controller không sẵn sàng hoặc cơ chế eviction ở phiên bản Kubernetes khác nhau có thể làm quá trình quan sát khác ví dụ.
+This sequence illustrates the semantics; it **does not guarantee exact eviction timing** or that PodDisruptionBudgets prevent all taint-driven evictions. Disconnected nodes, controller unavailability, or eviction behavior across Kubernetes versions can affect actual timing.
 
-## 4. Toleration đúng cú pháp: `Equal`, `Exists` và nhiều taint
+## 4. Valid Toleration Syntax: `Equal`, `Exists`, and Multiple Taints
 
-### 4.1. `operator: Equal` để khớp giá trị cụ thể
+### 4.1. `operator: Equal` for an Exact Value
 
 ```yaml
 tolerations:
@@ -175,9 +175,9 @@ tolerations:
     effect: NoSchedule
 ```
 
-Đây là cách phù hợp khi bạn muốn Pod chịu **chính xác một giá trị** đã được quy định cho nhóm node. `Equal` là operator mặc định khi không khai báo, nhưng ghi tường minh giúp review dễ hơn.
+Use this when a Pod should tolerate **one specific value** designated for a node group. `Equal` is the default operator when omitted, though writing it explicitly makes reviews clearer.
 
-### 4.2. `operator: Exists` để chấp nhận mọi value của một key
+### 4.2. `operator: Exists` to Match Any Value of a Key
 
 ```yaml
 tolerations:
@@ -186,64 +186,64 @@ tolerations:
     effect: NoSchedule
 ```
 
-Ví dụ này chịu được **mọi value của key `dedicated`** với effect `NoSchedule`. Không cần khai báo `value` khi dùng Exists. Dùng khi tổ chức thực sự muốn cho phép tất cả value của key này; nếu chỉ được phép dùng `payments`, `Equal` hẹp hơn và nên được ưu tiên.
+This tolerates **every value of key `dedicated`** with effect `NoSchedule`. Omit `value` when using `Exists`. Use this only when the workload is truly authorized for all values of that key; if only `payments` is permitted, `Equal` is narrower and preferred.
 
-Các biến thể quá rộng rất dễ gây hiểu lầm:
+Overly broad variants are a common pitfall:
 
 ```yaml
 tolerations:
   - operator: Exists
 ```
 
-Khi không chỉ định key và effect như trên, toleration có thể khớp với **mọi taint**. Điều đó làm mất nhiều rào cản scheduling có chủ đích (kể cả nhóm node nhạy cảm hoặc node đang có vấn đề). **Không dùng wildcard toleration như một cách sửa lỗi Pending chung chung.**
+With both `key` and `effect` omitted, this toleration matches **all taints**. That bypasses intentional scheduling boundaries (including sensitive pools or unhealthy nodes). **Never use a wildcard toleration as a blanket fix for Pending Pods.**
 
-### 4.3. Effect và các taint cùng tồn tại
+### 4.3. Effects and Co-Existing Taints
 
-Nếu toleration không nêu `effect`, nó có thể khớp với các effect khác nhau của cùng key/value/operator. Đặt `effect` khi có mục đích cụ thể sẽ giảm phạm vi ngoài ý muốn.
+If a toleration omits `effect`, it matches all effects for that key/value/operator. Specifying `effect` intentionally narrows unexpected scope.
 
-Ví dụ node có **hai taint**:
+Suppose a node has **two taints**:
 
 ```text
 dedicated=payments:NoSchedule
 security-zone=restricted:NoSchedule
 ```
 
-Một Pod chỉ chịu `dedicated=payments:NoSchedule` vẫn **không được đặt** lên node nếu thiếu toleration cho `security-zone=restricted:NoSchedule`. Scheduler xem **tất cả taint chưa được toleration**, không dừng ở taint đầu tiên đã khớp.
+A Pod tolerating only `dedicated=payments:NoSchedule` still **cannot be placed** on that node without tolerating `security-zone=restricted:NoSchedule`. The scheduler checks **every untolerated taint**, not just the first matching one.
 
-Tương tự, Pod toleration `NoSchedule` không tự nhiên chịu `NoExecute` có cùng key/value. Nếu tổ chức yêu cầu cả hai, phải khai báo đúng effect hoặc chủ động để trống effect sau khi cân nhắc hậu quả.
+Likewise, tolerating `NoSchedule` does not automatically tolerate `NoExecute` on the same key/value. If both are needed, declare each effect explicitly or omit `effect` only after assessing consequences.
 
-### 4.4. Dùng tên key có phạm vi rõ ràng
+### 4.4. Use Scoped Key Names
 
-Taint key có thể được định danh theo quy tắc qualified name, ví dụ `scheduling.example.com/dedicated`. Trong tổ chức thực tế, nên đặt key dựa trên **phạm vi quản lý được thống nhất** để tránh xung đột với nhãn/taint của thành phần khác. Không tự ý chỉnh các taint `node.kubernetes.io/*` được Kubernetes quản lý.
+Taint keys can follow qualified naming rules, such as `scheduling.example.com/dedicated`. In production, pick keys under an **agreed governance prefix** to avoid colliding with other components' taints/labels. Never tamper with Kubernetes-managed `node.kubernetes.io/*` taints.
 
-## 5. Thiết kế giữ riêng một nhóm node đúng cách
+## 5. Properly Designing a Dedicated Node Pool
 
-Chỉ đặt taint có thể **ngăn Pod thông thường**, nhưng chưa bảo đảm Pod được phê duyệt sẽ chạy **trên đúng nhóm dành riêng**. Một cấu hình chặt chẽ hơn kết hợp:
+Setting a taint alone **blocks regular Pods**, yet does not ensure approved Pods land **exclusively on the dedicated pool**. A complete setup combines:
 
-1. **Nhãn node**: xác định nhóm node mục tiêu, ví dụ `scheduling.example.com/pool: payments`.
-2. **Taint `NoSchedule`**: ngăn Pod không được cấp toleration.
-3. **Toleration trên workload**: cho phép Pod thanh toán vượt qua taint.
-4. **`nodeSelector` hoặc required `nodeAffinity`**: hướng Pod thanh toán đến nhóm node đã dán nhãn.
-5. **Quyền quản trị/admission**: kiểm soát ai có thể gắn nhãn/taint cho node và ai được thêm toleration vào Pod.
+1. **Node label:** identifies the target pool, e.g., `scheduling.example.com/pool: payments`.
+2. **`NoSchedule` taint:** excludes Pods without a matching toleration.
+3. **Workload toleration:** allows payment Pods past the taint.
+4. **`nodeSelector` or required `nodeAffinity`:** steers payment Pods onto the labeled pool.
+5. **RBAC/admission controls:** restricts who can modify node labels/taints and who can add tolerations to Pods.
 
 ```mermaid
 flowchart LR
-    subgraph General["Node phổ thông"]
+    subgraph General["General-purpose nodes"]
       G["worker-general"]
     end
-    subgraph Dedicated["Nhóm node payments"]
+    subgraph Dedicated["Payments node pool"]
       D["worker-payments
       label pool=payments
       taint dedicated=payments:NoSchedule"]
     end
-    P1["Pod web thường
-    không toleration"] --> G
-    P2["Pod payments
+    P1["Regular web Pod
+    no toleration"] --> G
+    P2["Payments Pod
     toleration + nodeSelector"] --> D
-    P1 -. "NoSchedule chặn" .-> D
+    P1 -. "Blocked by NoSchedule" .-> D
 ```
 
-Một đoạn Pod spec cho nhóm payments:
+Pod spec snippet for the payments pool:
 
 ```yaml
 spec:
@@ -256,22 +256,22 @@ spec:
       effect: NoSchedule
 ```
 
-**Toleration mở cửa, nodeSelector chỉ đường.** Nếu node payments thiếu CPU/memory, đang `NotReady` hoặc còn taint khác chưa chịu được, Pod vẫn có thể `Pending`. Không nên gỡ mọi taint chỉ để Pod được Running.
+**Toleration opens the door; `nodeSelector` points the way.** If the payments node lacks CPU/memory, is `NotReady`, or carries another untolerated taint, the Pod still stays `Pending`. Do not strip taints just to get Pods Running.
 
-### 5.1. “Giữ riêng” khác “tránh”
+### 5.1. "Dedicating" vs. "Avoiding"
 
-| Mục tiêu | Thiết kế đề xuất | Độ mạnh |
+| Goal | Recommended Design | Strength |
 | --- | --- | --- |
-| Ngăn Pod thường lên nhóm node | Taint `NoSchedule` và **không** cấp toleration cho Pod thường | Ràng buộc cứng ở scheduling |
-| Cho Pod chuyên dụng vào nhóm node | Toleration khớp taint | Chỉ **cho phép**, không bắt buộc chọn nhóm |
-| Buộc Pod chuyên dụng vào nhóm node | Toleration + `nodeSelector` hoặc required affinity | Ràng buộc cứng để hướng node |
-| Cố gắng tránh node đắt tiền | `PreferNoSchedule` không có toleration ở Pod thường | Ưu tiên mềm, không cam kết |
-| Cố gắng ưu tiên nhóm node nhưng có thể fallback | Preferred node affinity cộng với policy taint phù hợp | Phụ thuộc các node nào thật sự khả thi |
-| Loại bỏ Pod đã chạy khỏi node | `NoExecute` hoặc quy trình drain có kiểm soát | Có thể gián đoạn workload; phải lập kế hoạch |
+| Keep regular Pods off a pool | `NoSchedule` taint and **no** toleration on regular Pods | Hard scheduling constraint |
+| Allow specialized Pods onto a pool | Toleration matching the taint | **Permits** only; does not force selection |
+| Force specialized Pods onto a pool | Toleration + `nodeSelector` or required affinity | Hard steering constraint |
+| Try to avoid expensive nodes | `PreferNoSchedule` without toleration on regular Pods | Soft preference, no guarantee |
+| Prefer a pool while allowing fallback | Preferred node affinity plus matching taint policy | Depends on which nodes are actually feasible |
+| Remove running Pods from a node | `NoExecute` or controlled drain procedure | Disruptive; must be planned |
 
-### 5.2. `nodeAffinity` linh hoạt hơn `nodeSelector`
+### 5.2. `nodeAffinity` Is More Flexible Than `nodeSelector`
 
-Khi có nhiều nhóm node và điều kiện, dùng required node affinity:
+When managing multiple pools and conditions, use required node affinity:
 
 ```yaml
 affinity:
@@ -285,43 +285,43 @@ affinity:
                 - payments
 ```
 
-`requiredDuringSchedulingIgnoredDuringExecution` là ràng buộc cứng **lúc lập lịch**, nhưng không tự evict Pod đang chạy chỉ vì nhãn node thay đổi sau đó. Điều này khác `NoExecute`. Khi dùng preferred affinity, scheduler chỉ ưu tiên node khớp chứ không buộc phải chọn.
+`requiredDuringSchedulingIgnoredDuringExecution` is a hard constraint **at scheduling time**, yet does not evict running Pods if node labels change later—unlike `NoExecute`. With preferred affinity, the scheduler favors matching nodes without making them mandatory.
 
-### 5.3. Không dùng taint như hàng rào bảo mật tuyệt đối
+### 5.3. Never Rely on Taints as an Absolute Security Barrier
 
-Một người có quyền tạo/sửa Pod có thể tự thêm toleration nếu admission không hạn chế; một người có quyền sửa Node có thể đổi nhãn/taint. Vì thế taint **là cơ chế scheduling**, không phải cơ chế bảo vệ dữ liệu hoặc chặn truy cập mạng.
+Anyone permitted to create/edit Pods can add a toleration unless admission blocks it; anyone permitted to edit Nodes can alter labels/taints. Hence taints **are a scheduling mechanism**, not data protection or network access control.
 
-Với môi trường đa nhóm hoặc nhạy cảm, cần thêm:
+For multi-team or sensitive environments, also enforce:
 
-- RBAC/Admission để hạn chế quyền chỉnh Node, taint, label, Pod template và namespace.
-- Các nhãn node đáng tin cậy, được quản trị thay vì do workload tự đặt.
-- Pod Security Admission/RuntimeClass/securityContext để hạn chế host access và đặc quyền.
-- NetworkPolicy, danh tính workload và cơ chế bảo vệ Secret/storage theo năng lực CNI/cluster.
-- ResourceQuota, LimitRange và chính sách priority để tránh một nhóm tiêu thụ hết tài nguyên.
+- RBAC/Admission restricting who can edit Nodes, taints, labels, Pod templates, and namespaces.
+- Trusted node labels managed centrally rather than self-applied by workloads.
+- Pod Security Admission, RuntimeClass, and `securityContext` limiting host access and privileges.
+- NetworkPolicy, workload identity, and Secret/storage protections supported by your CNI/cluster.
+- ResourceQuota, LimitRange, and priority policies preventing resource exhaustion.
 
-Không tuyên bố “node thanh toán đã được cách ly an toàn” chỉ vì có một taint và vài toleration.
+Never claim "the payments node is securely isolated" purely because it has a taint and a few tolerations.
 
-## 6. Taints do Kubernetes tự quản lý và vòng đời node
+## 6. Kubernetes-Managed Taints and Node Lifecycle
 
-Ngoài taint do người vận hành thêm, Kubernetes có thể quản lý taint biểu thị tình trạng node. Một số key thường gặp:
+Beyond operator-defined taints, Kubernetes manages taints reflecting node health. Common keys include:
 
-| Taint / tình trạng | Mục đích khái quát | Lưu ý |
+| Taint / Condition | General Meaning | Note |
 | --- | --- | --- |
-| `node.kubernetes.io/not-ready` | Node không ở trạng thái Ready | Pod có thể chịu `NoExecute` trong một thời gian mặc định tùy chính sách cluster |
-| `node.kubernetes.io/unreachable` | Control plane mất liên lạc với node | Đừng nhầm với một lỗi liveness của ứng dụng |
-| `node.kubernetes.io/memory-pressure` | Node chịu áp lực bộ nhớ | Xem requests, memory usage, eviction và node conditions |
-| `node.kubernetes.io/disk-pressure` | Node thiếu không gian đĩa | Kiểm tra image, log, ephemeral storage, filesystem |
-| `node.kubernetes.io/pid-pressure` | Node chịu áp lực PID | Kiểm tra process usage, giới hạn PID và tác vụ tạo tiến trình |
-| `node.kubernetes.io/network-unavailable` | Network trên node chưa sẵn sàng | CNI/host networking có thể liên quan |
-| `node.kubernetes.io/unschedulable` | Node được đánh dấu không nhận scheduling bình thường | Có tương tác với cordon/DaemonSet và các quy tắc hệ thống |
+| `node.kubernetes.io/not-ready` | Node is not in `Ready` state | Pods may carry default `NoExecute` tolerations per cluster policy |
+| `node.kubernetes.io/unreachable` | Control plane lost contact with node | Do not mistake this for an app liveness failure |
+| `node.kubernetes.io/memory-pressure` | Node is under memory pressure | Inspect requests, memory usage, eviction, and node conditions |
+| `node.kubernetes.io/disk-pressure` | Node is low on disk space | Check images, logs, ephemeral storage, filesystems |
+| `node.kubernetes.io/pid-pressure` | Node is under PID pressure | Check process counts, PID limits, and fork-heavy tasks |
+| `node.kubernetes.io/network-unavailable` | Node networking is not ready | CNI or host networking may be involved |
+| `node.kubernetes.io/unschedulable` | Node marked unschedulable for normal scheduling | Interacts with cordon, DaemonSets, and system rules |
 
-Không phải mọi node đều có đầy đủ các taint trên, và **effect thực tế phải đọc từ `spec.taints`**. Các hệ thống có thể dùng taint chuyên biệt để bảo vệ control-plane hoặc node pool. Đừng tự xóa taint hệ thống vì một Pod `Pending`; tìm nguyên nhân node bị pressure/NotReady trước.
+Not every node carries all of these at once, and **actual effects must be read from `spec.taints`**. Clusters may also use dedicated taints protecting control-plane or specialized pools. Never delete system taints just to unblock a `Pending` Pod; diagnose why the node is under pressure or `NotReady` first.
 
-### 6.1. Toleration mặc định đối với NotReady và Unreachable
+### 6.1. Default Tolerations for NotReady and Unreachable
 
-Trong nhiều cấu hình Kubernetes tiêu chuẩn, Pod thông thường được admission bổ sung toleration `NoExecute` khoảng **300 giây** cho `node.kubernetes.io/not-ready` và `node.kubernetes.io/unreachable` nếu chưa khai báo riêng. Điều này cho phép Pod chịu được một lần gián đoạn node ngắn, nhưng có thể bị eviction khi tình trạng kéo dài.
+In many standard Kubernetes configurations, admission automatically adds ~**300-second** `NoExecute` tolerations for `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` to normal Pods if not explicitly set. This lets Pods survive brief node hiccups before eviction kicks in on prolonged outages.
 
-DaemonSet có các toleration hệ thống tự động trong một số tình huống để agent cấp node duy trì hoạt động; không dùng DaemonSet làm bằng chứng rằng Pod ứng dụng bình thường cũng có thể được scheduling qua mọi taint.
+DaemonSets receive automatic system tolerations in several cases so node-level agents keep operating; never treat DaemonSet behavior as proof that normal application Pods can tolerate all taints.
 
 ```yaml
 tolerations:
@@ -331,73 +331,73 @@ tolerations:
     tolerationSeconds: 300
 ```
 
-Đây là ví dụ minh họa, **không phải khuyến nghị sao chép vào mọi Pod**. Trong production, thời gian chịu đựng node mất liên lạc phải gắn với đặc tính dữ liệu và hành vi chuyển đổi dự phòng; Pod lưu trạng thái có thể cần bảo vệ tránh hai writer khi node cũ chưa chắc đã dừng.
+This snippet is illustrative, **not a recommendation to copy into every Pod**. In production, unreachable toleration duration must align with data safety and failover behavior; stateful Pods may require protections against dual-writer scenarios when an unreachable node might still be running.
 
-### 6.2. Cordon, drain và NoExecute có giống nhau không?
+### 6.2. Are Cordon, Drain, and NoExecute the Same?
 
-Không:
+No:
 
-- `kubectl cordon NODE` đánh dấu node **không nhận scheduling bình thường**; nó không tự di chuyển tất cả Pod đang chạy.
-- `kubectl drain NODE` thực hiện quy trình loại Pod được quản lý khỏi node, có xem xét các ràng buộc như PodDisruptionBudget và các loại Pod đặc biệt.
-- Taint `NoSchedule` chặn việc schedule Pod mới **không toleration**, không tự loại Pod cũ.
-- Taint `NoExecute` có thể ảnh hưởng **cả Pod đã chạy**, và eviction do taint không nên được xem là tương đương quy trình bảo trì có kiểm soát bằng drain.
+- `kubectl cordon NODE` marks a node **unschedulable for normal Pods**; it does not evict already-running Pods.
+- `kubectl drain NODE` systematically evicts managed Pods from a node while respecting constraints such as PodDisruptionBudgets and special Pod types.
+- A `NoSchedule` taint blocks scheduling of new Pods **without a toleration**, without evicting existing Pods.
+- A `NoExecute` taint can affect **already-running Pods too**, and taint-based eviction should not be treated as equivalent to a controlled maintenance drain.
 
-Nếu đang bảo trì node production, dùng quy trình do tổ chức phê duyệt, kiểm tra PodDisruptionBudget, storage và kết nối đang mở; không “thay drain bằng NoExecute” để bỏ qua các bước kiểm soát.
+For production node maintenance, follow your organization's approved procedure checking PodDisruptionBudgets, storage, and active connections; never "replace drain with `NoExecute`" to skip safeguards.
 
-## 7. Tương tác với Deployment, DaemonSet, resources và autoscaling
+## 7. Interactions With Deployments, DaemonSets, Resources, and Autoscaling
 
-### 7.1. Deployment không tự bỏ qua taint khi rollout
+### 7.1. Deployments Do Not Bypass Taints During Rollouts
 
-Một Deployment với `replicas: 3` có Pod template chứa nodeSelector tới nhóm node tainted nhưng thiếu toleration phù hợp sẽ tạo Pod `Pending`. ReplicaSet vẫn cố duy trì số replica mong muốn, còn Deployment có thể báo thiếu Available hoặc `ProgressDeadlineExceeded`. Tình trạng này **không tự sửa** chỉ bằng việc tăng replica.
+A Deployment with `replicas: 3` whose Pod template selects a tainted node pool without a matching toleration produces `Pending` Pods. The ReplicaSet keeps trying to maintain desired replicas, while the Deployment reports insufficient Available replicas or `ProgressDeadlineExceeded`. Increasing replicas **will not resolve this**.
 
-Nếu sửa Pod template để thêm toleration đúng, Deployment tạo revision mới và Pod mới được scheduler đánh giá lại. Hãy theo dõi:
+Updating the Pod template to add the right toleration creates a new revision and lets the scheduler evaluate new Pods. Monitor with:
 
 ```bash
 kubectl --context LAB_CONTEXT -n scheduling-taints-lab get deployments,replicasets,pods -o wide
-kubectl --context LAB_CONTEXT -n scheduling-taints-lab describe pod TEN_POD
+kubectl --context LAB_CONTEXT -n scheduling-taints-lab describe pod POD_NAME
 kubectl --context LAB_CONTEXT -n scheduling-taints-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-`TEN_POD` chỉ là placeholder. Không chạy các lệnh này trên tài nguyên khác nếu chưa xác minh context/namespace.
+`POD_NAME` is a placeholder. Do not run these commands against unrelated resources without verifying context and namespace.
 
-### 7.2. DaemonSet không giống Deployment
+### 7.2. DaemonSets Differ From Deployments
 
-DaemonSet cần Pod trên các node đủ điều kiện và được Kubernetes thêm một số toleration đặc thù, chẳng hạn đối với `not-ready`, `unreachable` hoặc pressure theo quy tắc hệ thống. Tuy nhiên, **taint tùy chỉnh dành cho nhóm node** vẫn cần được đánh giá riêng; không giả định DaemonSet tự toleration mọi taint.
+DaemonSets place Pods on eligible nodes and automatically receive certain system tolerations—for instance for `not-ready`, `unreachable`, or pressure conditions per system rules. However, **custom taints on dedicated pools** must still be evaluated explicitly; do not assume DaemonSets tolerate every taint automatically.
 
-Một DaemonSet monitoring cố chạy cả trên node control-plane có thể làm tăng rủi ro ảnh hưởng cluster nếu nó tiêu thụ nhiều CPU/memory hoặc truy cập host. Chỉ bổ sung toleration control-plane sau khi có yêu cầu thực tế, review quyền và ngân sách tài nguyên.
+A monitoring DaemonSet configured to tolerate control-plane taints can increase cluster risk if it consumes heavy CPU/memory or accesses host resources. Add control-plane tolerations only after confirming necessity, reviewing permissions, and budgeting resources.
 
-### 7.3. Requests/limits và các ràng buộc khác vẫn còn
+### 7.3. Requests/Limits and Other Constraints Still Apply
 
-Giả sử một Pod có toleration đúng nhưng request **2 CPU**, còn node dedicated chỉ còn **500m CPU allocatable chưa được request**. Scheduler vẫn có thể từ chối với `Insufficient cpu`. Trong một node pool dành riêng, cần kiểm tra:
+Suppose a Pod carries the right toleration yet requests **2 CPU**, while the dedicated node has only **500m allocatable CPU left unrequested**. The scheduler still rejects it with `Insufficient cpu`. In a dedicated pool, also check:
 
-- `Allocatable` và requests đang được các Pod khác giữ.
-- `nodeSelector`/affinity, Pod affinity/anti-affinity và topology spread constraints.
-- Volume topology, PVC/StorageClass và các ràng buộc scheduling liên quan.
-- Port binding, OS/architecture, runtime và admission policy.
-- Các taint còn lại chưa được toleration.
+- `Allocatable` capacity and requests held by existing Pods.
+- `nodeSelector`/affinity, Pod affinity/anti-affinity, and topology spread constraints.
+- Volume topology, PVC/StorageClass, and related scheduling constraints.
+- Port bindings, OS/architecture, runtime, and admission policies.
+- Any other untolerated taints.
 
-**Toleration không ghi đè tài nguyên hoặc các ràng buộc scheduling khác.**
+**A toleration does not override resource limits or other scheduling constraints.**
 
-### 7.4. HPA và Cluster Autoscaler
+### 7.4. HPA and Cluster Autoscaler
 
-HPA tăng `replicas` của Deployment dựa trên metric và policy, **không tự thêm toleration**. Nếu nhóm node dành riêng không đủ capacity, thêm replica sẽ tạo thêm Pod `Pending`.
+HPA scales a Deployment's `replicas` based on metrics and policy; it **never adds tolerations**. If a dedicated pool lacks capacity, adding replicas simply yields more `Pending` Pods.
 
-Cluster Autoscaler hoặc hệ thống autoscaling node có thể cấp thêm node theo template của node pool; để giữ phân vùng, các node mới cần **cùng bộ nhãn và taint đã được cấu hình ở nguồn quản lý node pool**. Nếu autoscaler không biết pool có khả năng đáp ứng Pod đang Pending, việc scale có thể không như kỳ vọng. Không tự gắn nhãn/taint thủ công lên node tự cấp rồi coi đó là trạng thái bền vững; chúng có thể bị thay khi node được tái tạo.
+Cluster Autoscaler or a node autoscaler can provision nodes from a node pool template; to maintain partitioning, new nodes must carry **the same labels and taints defined in the node pool's source configuration**. If the autoscaler doesn't recognize a pool as able to satisfy a Pending Pod, scale-up won't occur as expected. Never rely on manually tainting/labeling autoscaled nodes as persistent state; changes can vanish when nodes recycle.
 
-Taints trên node vừa scale giúp ngăn Pod thường, nhưng autoscaling không bảo đảm số node luôn đủ cho mọi burst; thiết kế requests, quota, giới hạn số node và chi phí cùng với policy scheduling.
+Taints on newly scaled nodes keep regular Pods out, yet autoscaling does not guarantee infinite capacity for every burst; design requests, quotas, node limits, and budgets alongside scheduling policy.
 
-## 8. Lab: dành một worker node cho Pod có toleration phù hợp
+## 8. Lab: Reserving One Worker Node for Tolerating Pods
 
-Lab tạo hai Pod trong namespace riêng:
+This lab creates two Pods in an isolated namespace:
 
-- `blocked-on-reserved`: **chọn đúng worker node dành riêng qua nhãn**, nhưng **không có toleration**; sẽ ở `Pending` vì taint `NoSchedule`.
-- `allowed-on-reserved`: chọn cùng nhóm node và có toleration đúng; có thể được schedule và chạy nếu node đủ tài nguyên.
+- `blocked-on-reserved`: **targets the reserved worker node via label**, yet **lacks the toleration**; it stays `Pending` due to the `NoSchedule` taint.
+- `allowed-on-reserved`: targets the same node and carries the matching toleration; it schedules and runs if resources suffice.
 
-Lab chỉ thực hiện **`NoSchedule`**, không dùng `NoExecute` để tránh eviction các Pod hiện có. **Node taint là thay đổi cấp cluster**, nên chỉ dùng **cluster kind nhiều node hoặc cụm thử nghiệm cô lập**, chọn worker node dành riêng cho bài, không có workload quan trọng. Không thực hiện trên production, node control-plane, node đang dùng chung hay node không thuộc quyền quản trị của bạn.
+The lab uses **`NoSchedule` only**, avoiding `NoExecute` so existing Pods are not evicted. **Node taints are cluster-scoped changes**, so use only a **multi-node kind cluster or isolated test cluster**, choosing a dedicated worker node with no critical workloads. Never run this on production, control-plane nodes, shared nodes, or nodes you are not authorized to administer.
 
-### 8.1. Kiểm tra trước khi đụng vào node
+### 8.1. Checks Before Touching Any Node
 
-Thay `LAB_CONTEXT` bằng tên context đã xác minh, `LAB_NODE` bằng **tên một worker node thử nghiệm**. Đề xuất cluster kind có control-plane và ít nhất hai worker để thấy khác biệt giữa nhóm dành riêng và nhóm thông thường.
+Replace `LAB_CONTEXT` with a verified context and `LAB_NODE` with **the name of a single test worker node**. A kind cluster with a control-plane and at least two workers is recommended so you can contrast reserved vs. general nodes.
 
 ```bash
 kubectl config get-contexts
@@ -408,16 +408,16 @@ kubectl --context LAB_CONTEXT describe node LAB_NODE
 kubectl --context LAB_CONTEXT get pods --all-namespaces -o wide
 ```
 
-Trước khi tiếp tục:
+Before proceeding:
 
-1. Xác nhận `LAB_NODE` là **worker được phép dùng riêng cho lab** và đã `Ready`; không có workload quan trọng ở đó.
-2. Kiểm tra node **chưa có** label `scheduling.example.com/lab-pool` và taint `lab-reserved` của bài này. Nếu đã có, **không ghi đè**; dùng node/khóa khác đã được phê duyệt và cập nhật nhất quán.
-3. Ghi lại nhãn, taint và danh sách Pod hiện tại để hoàn nguyên chính xác; nếu có taint khác chặn Pod, điều tra trước.
-4. Đảm bảo có quyền quản lý Node, Namespace và Pod; không xin `cluster-admin` chỉ để làm lab nếu tổ chức có cơ chế cấp quyền phù hợp.
+1. Confirm `LAB_NODE` is a **dedicated lab worker** in `Ready` state with no critical workloads.
+2. Confirm the node **does not already carry** this lesson's label `scheduling.example.com/lab-pool` or taint `lab-reserved`. If present, **do not overwrite**; pick another approved node/key and update consistently.
+3. Record current labels, taints, and running Pods for accurate rollback; if other taints block Pods, investigate first.
+4. Confirm permissions for Nodes, Namespaces, and Pods; do not ask for `cluster-admin` purely for a lab if scoped permissions exist.
 
-### 8.2. Gán nhãn và thêm taint `NoSchedule`
+### 8.2. Add the Label and `NoSchedule` Taint
 
-Chỉ trên `LAB_NODE` đã kiểm tra:
+Only on the verified `LAB_NODE`:
 
 ```bash
 kubectl --context LAB_CONTEXT label node LAB_NODE scheduling.example.com/lab-pool=payments
@@ -425,11 +425,11 @@ kubectl --context LAB_CONTEXT taint nodes LAB_NODE lab-reserved=payments:NoSched
 kubectl --context LAB_CONTEXT describe node LAB_NODE
 ```
 
-Nhãn giúp Pod xác định **node đích**; taint ngăn Pod không có toleration. Vì effect là `NoSchedule`, Pod đã chạy **không bị evict tự động** chỉ vì taint này. Tuy nhiên, lịch tạo Pod mới của workload khác có thể chịu tác động; đây là lý do lab chỉ phù hợp với node riêng.
+The label lets Pods identify the **target node**; the taint blocks non-tolerating Pods. Since the effect is `NoSchedule`, already-running Pods are **not automatically evicted** by this taint. Still, new Pods from other workloads can be affected, which is why a dedicated node is required.
 
-### 8.3. Tạo hai Pod có và không có toleration
+### 8.3. Create Two Pods With and Without the Toleration
 
-Lưu thành `taints-tolerations-demo.yaml` trên máy lab:
+Save as `taints-tolerations-demo.yaml` on your lab machine:
 
 ```yaml
 apiVersion: v1
@@ -516,9 +516,9 @@ spec:
           drop: ["ALL"]
 ```
 
-Hai Pod có cùng `nodeSelector` và tài nguyên. Khác biệt quan trọng là Pod thứ hai có `tolerations` khớp taint `lab-reserved=payments:NoSchedule` trên `LAB_NODE`. Cấu hình securityContext non-root, seccomp, drop capabilities, filesystem chỉ đọc và tắt token API giúp tránh cấp quyền không cần thiết; đây là Pod kiểm thử scheduling, không phải workload nghiệp vụ.
+Both Pods share the same `nodeSelector` and resources. The critical difference is that the second Pod carries `tolerations` matching `lab-reserved=payments:NoSchedule` on `LAB_NODE`. The non-root securityContext, seccomp, dropped capabilities, read-only root filesystem, and disabled API token avoid unnecessary privileges; these are scheduling test Pods, not business workloads.
 
-Áp dụng:
+Apply:
 
 ```bash
 kubectl --context LAB_CONTEXT apply -f taints-tolerations-demo.yaml
@@ -528,7 +528,7 @@ kubectl --context LAB_CONTEXT -n scheduling-taints-lab describe pod allowed-on-r
 kubectl --context LAB_CONTEXT -n scheduling-taints-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-**Kỳ vọng:** `blocked-on-reserved` ở `Pending`, `NODE` chưa được gán; `allowed-on-reserved` chạy trên `LAB_NODE`. Pod thứ hai có thể cần chờ image pull/kubelet, nên hãy xác nhận kết quả bằng:
+**Expected:** `blocked-on-reserved` stays `Pending` with no `NODE` assigned; `allowed-on-reserved` runs on `LAB_NODE`. The second Pod may take a moment for image pull/kubelet startup, so verify with:
 
 ```bash
 kubectl --context LAB_CONTEXT -n scheduling-taints-lab wait --for=condition=Ready pod/allowed-on-reserved --timeout=120s
@@ -536,11 +536,11 @@ kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pods -o wide
 kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pod allowed-on-reserved -o jsonpath='{.spec.nodeName}{"\n"}'
 ```
 
-Nếu Pod được toleration vẫn `Pending`, kiểm tra các taint khác, node conditions, scheduler Events và tài nguyên. **Đừng coi toleration là cam kết Pod chắc chắn được đặt**.
+If the tolerating Pod stays `Pending`, check other taints, node conditions, scheduler Events, and resources. **Never treat a toleration as an absolute placement guarantee.**
 
-### 8.4. Đọc thông điệp `FailedScheduling`
+### 8.4. Read the `FailedScheduling` Message
 
-Trong `describe pod blocked-on-reserved`, bạn có thể thấy Event tương tự:
+In `describe pod blocked-on-reserved`, you should see an Event resembling:
 
 ```text
 Warning  FailedScheduling  ...  0/N nodes are available:
@@ -548,20 +548,20 @@ Warning  FailedScheduling  ...  0/N nodes are available:
   ... node(s) didn't match Pod's node affinity/selector.
 ```
 
-Đây là **ví dụ**, không phải output cố định: số node, plugin và văn bản Event phụ thuộc cluster. Ý nghĩa là các node không mang label payments bị loại bởi nodeSelector, còn node payments bị loại do taint không được toleration.
+This is an **example**, not fixed output: node counts, plugins, and Event phrasing depend on the cluster. It means nodes lacking the `payments` label were eliminated by `nodeSelector`, while the `payments` node was eliminated by the untolerated taint.
 
-Khi kiểm tra Pod được phép, đối chiếu:
+For the permitted Pod, verify:
 
 ```bash
 kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pod allowed-on-reserved -o yaml
 kubectl --context LAB_CONTEXT describe node LAB_NODE
 ```
 
-Trường `spec.tolerations` và `spec.nodeSelector` trên Pod phải thể hiện cấu hình đã khai báo; field `spec.nodeName` là node scheduler đã chọn. Trong production, rà soát YAML trước khi chia sẻ vì Pod template khác có thể chứa dữ liệu nhạy cảm.
+`spec.tolerations` and `spec.nodeSelector` on the Pod should reflect your declaration, and `spec.nodeName` should point to the node chosen by the scheduler. In production, review YAML before sharing externally in case Pod templates hold sensitive data.
 
-### 8.5. Nếu bỏ taint thì chuyện gì xảy ra? (tùy chọn)
+### 8.5. What Happens If You Remove the Taint? (Optional)
 
-Chỉ thực hiện trên **node lab riêng**. Khi bỏ `lab-reserved=payments:NoSchedule`, `blocked-on-reserved` có thể được scheduler gán vì nhãn node vẫn khớp:
+Run only on the **dedicated lab node**. Removing `lab-reserved=payments:NoSchedule` allows `blocked-on-reserved` to schedule because the node label still matches:
 
 ```bash
 kubectl --context LAB_CONTEXT taint nodes LAB_NODE lab-reserved=payments:NoSchedule-
@@ -569,15 +569,15 @@ kubectl --context LAB_CONTEXT -n scheduling-taints-lab wait --for=condition=Read
 kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pods -o wide
 ```
 
-Lệnh bỏ taint ở đây chỉ là cách **xác nhận trực tiếp** rằng taint đóng vai trò lọc node. Nếu node còn ràng buộc khác hoặc không đủ tài nguyên, Pod vẫn có thể không được schedule; phải đọc Events trước khi sửa tiếp. **Đừng thêm lại taint chỉ để xem Pod đã chạy bị đuổi**: `NoSchedule` sẽ không tự evict Pod hiện có.
+Removing the taint here simply **confirms directly** that the taint filtered out the node. If the node has other constraints or lacks capacity, the Pod can still fail to schedule; always inspect Events first. **Do not re-add the taint expecting the running Pod to be evicted**: `NoSchedule` does not evict existing Pods.
 
-Nếu bỏ qua mục này, taint sẽ được gỡ ở bước cleanup. Nếu đã làm, không chạy thêm lệnh gỡ taint lần hai khi key đã không tồn tại.
+If you skip this step, the taint is removed during cleanup. If you ran it, do not run the taint-removal command a second time once the key is already gone.
 
-### 8.6. Cleanup cả Pod, nhãn và taint cấp Node
+### 8.6. Clean Up Pods, Labels, and Node Taints
 
-Đây là bước **quan trọng**: xóa namespace **không tự gỡ taint hoặc nhãn trên Node**, vì Node là tài nguyên cấp cluster. Chỉ hoàn nguyên những thay đổi **do bài lab tạo**.
+This step is **critical**: deleting the namespace **does not automatically remove taints or labels from Nodes**, because Nodes are cluster-scoped. Revert only changes **created by this lab**.
 
-Nếu chưa gỡ taint ở mục 8.5:
+If you have not removed the taint in Section 8.5:
 
 ```bash
 kubectl --context LAB_CONTEXT delete namespace scheduling-taints-lab --wait=true
@@ -586,7 +586,7 @@ kubectl --context LAB_CONTEXT label node LAB_NODE scheduling.example.com/lab-poo
 kubectl --context LAB_CONTEXT describe node LAB_NODE
 ```
 
-Nếu đã gỡ taint ở mục 8.5:
+If you already removed the taint in Section 8.5:
 
 ```bash
 kubectl --context LAB_CONTEXT delete namespace scheduling-taints-lab --wait=true
@@ -594,135 +594,135 @@ kubectl --context LAB_CONTEXT label node LAB_NODE scheduling.example.com/lab-poo
 kubectl --context LAB_CONTEXT describe node LAB_NODE
 ```
 
-Nếu namespace được chia sẻ, **không xóa cả namespace**; chỉ xóa các Pod của lab theo tên và xác minh ownership. Nếu node đã có nhãn/taint cùng tên trước khi bắt đầu, không sử dụng lệnh xóa ở trên; phải khôi phục **trạng thái gốc đã ghi nhận**, hoặc nhờ nhóm quản trị node xử lý.
+If the namespace was shared, **do not delete the entire namespace**; delete only the lab Pods by name after confirming ownership. If the node already had a label/taint with the same name beforehand, do not run the delete commands above; restore the **recorded original state** or ask node administrators to handle it.
 
-Quan sát sau cleanup: `LAB_NODE` không còn taint `lab-reserved` và không còn nhãn `scheduling.example.com/lab-pool` do lab tạo. Nếu lệnh xóa namespace bị kẹt, vẫn cần có kế hoạch khôi phục cấu hình Node sau khi xác minh môi trường; không để taint thử nghiệm tồn tại ngoài ý muốn.
+Verify after cleanup: `LAB_NODE` has neither the `lab-reserved` taint nor the `scheduling.example.com/lab-pool` label created by the lab. Even if namespace deletion stalls, make sure Node configuration is restored cleanly so no stray test taint lingers.
 
-## 9. Runbook chẩn đoán Pod Pending vì taint/toleration
+## 9. Runbook: Diagnosing a Pod Pending Due to Taints/Tolerations
 
-Đừng đoán nguyên nhân chỉ từ cột `STATUS=Pending`. Pod có thể chờ image pull, PVC, quota, CPU, affinity hoặc taint. Với scheduling, **Events và điều kiện node** là bằng chứng ưu tiên.
+Never guess the root cause from `STATUS=Pending` alone. A Pod can be waiting on image pulls, PVCs, quotas, CPU, affinity, or taints. For scheduling, **Events and node conditions** are primary evidence.
 
-### 9.1. Bước thu thập bằng chứng
+### 9.1. Evidence-Gathering Commands
 
 ```bash
-kubectl config get-contexts
+kubectl config current-context
 kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pods -o wide
-kubectl --context LAB_CONTEXT -n scheduling-taints-lab describe pod TEN_POD
-kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pod TEN_POD -o yaml
+kubectl --context LAB_CONTEXT -n scheduling-taints-lab describe pod POD_NAME
+kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pod POD_NAME -o yaml
 kubectl --context LAB_CONTEXT -n scheduling-taints-lab get events --sort-by=.metadata.creationTimestamp
 kubectl --context LAB_CONTEXT get nodes -o wide --show-labels
 kubectl --context LAB_CONTEXT describe node LAB_NODE
 ```
 
-`TEN_POD` là placeholder. Với cluster lớn, tránh in toàn bộ cấu hình Node/Pod trong log chia sẻ nếu chưa kiểm tra mức nhạy cảm. Lệnh `describe pod` chỉ đọc nhưng vẫn có thể bộc lộ chi tiết thiết kế nội bộ.
+`POD_NAME` is a placeholder. On large clusters, avoid dumping full Node/Pod configs into shared logs without checking sensitivity. Even read-only `describe pod` output can expose internal design details.
 
-### 9.2. Phân biệt các nhóm lỗi
+### 9.2. Distinguishing Error Categories
 
-| Biểu hiện | Nguyên nhân đáng xem | Cách xử lý phù hợp |
+| Symptom | Likely Cause to Inspect | Appropriate Action |
 | --- | --- | --- |
-| `had untolerated taint {dedicated: payments}` | Pod thiếu toleration hoặc value/effect không khớp | Xác định Pod có **được phép** dùng node không; chỉ thêm toleration nếu đã phê duyệt |
-| `didn't match Pod's node affinity/selector` | Nhãn node và selector/affinity không khớp | Kiểm tra nhãn gốc và điều kiện required, không sửa Node tùy tiện |
-| `Insufficient cpu/memory` | Node đúng pool nhưng requests vượt khả năng | Xem node allocatable, Pod requests, quota; scale capacity hoặc sizing đúng |
-| `node(s) were unschedulable` | Node đã cordon hoặc tình trạng scheduling khác | Xác minh có đang bảo trì không; không `uncordon` khi chưa được phép |
-| Pod có toleration vẫn Pending | Còn taint khác, affinity, volume, hostPort hoặc quota | Đọc toàn bộ Events; toleration không bỏ qua điều kiện khác |
-| Pod được toleration nhưng lên node khác | Thiếu nodeSelector/affinity, hoặc dùng ưu tiên mềm | Thêm required affinity/selector khi cần gắn cứng vào pool |
-| Pod đã chạy không bị đuổi sau khi thêm `NoSchedule` | Đúng ngữ nghĩa `NoSchedule` | Nếu cần di chuyển, thực hiện drain/rollout theo quy trình; không dùng NoExecute bừa bãi |
-| Pod đột ngột Terminating/Evicted sau taint `NoExecute` | Taint có tác động lên Pod đã chạy, hết tolerationSeconds hoặc không toleration | Kiểm tra lịch taint/Events, restore node an toàn, đánh giá dữ liệu |
-| Pod trên node NotReady vẫn xuất hiện lâu | Default NoExecute toleration, node không liên lạc hoặc logic eviction | Xem taints/conditions, thời hạn toleration và controller; không force delete bừa bãi |
-| Deployment thiếu Available sau rollout | Pod template không toleration taint/không khớp pool | `describe deployment`, ReplicaSet và Events của Pod mới |
-| HPA tăng replica nhưng nhiều Pod Pending | Node pool dành riêng không đủ capacity hoặc autoscaler thiếu template phù hợp | Xem requests, node labels/taints, cấu hình autoscaling và quota |
-| DaemonSet không chạy trên một nhóm node | Taint tùy chỉnh, chọn node không khớp hoặc taint hệ thống | Kiểm tra `desiredNumberScheduled`, spec và tolerations tự động/thủ công |
+| `had untolerated taint {dedicated: payments}` | Pod lacks toleration or value/effect mismatches | Check whether Pod is **authorized** on that node; add toleration only if approved |
+| `didn't match Pod's node affinity/selector` | Node labels and selector/affinity mismatch | Check original labels and required rules; do not alter Nodes casually |
+| `Insufficient cpu/memory` | Node is in the right pool yet requests exceed capacity | Inspect node allocatable, Pod requests, quotas; scale capacity or rightsize |
+| `node(s) were unschedulable` | Node is cordoned or in another unschedulable state | Check if maintenance is underway; never `uncordon` without authorization |
+| Pod has toleration yet stays Pending | Another taint, affinity, volume, `hostPort`, or quota blocks it | Read all Events; toleration does not skip other constraints |
+| Pod has toleration yet lands on another node | Missing `nodeSelector`/affinity, or using soft preference | Add required affinity/selector if pinning to the pool is mandatory |
+| Running Pod not evicted after adding `NoSchedule` | Expected `NoSchedule` semantics | To relocate, drain/roll out properly; never abuse `NoExecute` |
+| Pod suddenly Terminating/Evicted after `NoExecute` taint | Taint impacts running Pods; `tolerationSeconds` expired or missing toleration | Inspect taint history/Events, restore node safely, assess data impact |
+| Pod on `NotReady` node lingers for minutes | Default `NoExecute` toleration, unreachable node, or eviction controller | Inspect taints/conditions, toleration timeout, controller; avoid careless force-delete |
+| Deployment lacks Available replicas after rollout | Pod template missing toleration or mismatched pool | `describe deployment`, ReplicaSet, and new Pod Events |
+| HPA scales replicas up yet new Pods go Pending | Dedicated pool lacks capacity or autoscaler lacks matching template | Check requests, node labels/taints, autoscaler config, quotas |
+| DaemonSet missing on a group of nodes | Custom taint, node selector mismatch, or system taint | Check `desiredNumberScheduled`, spec, and automatic/manual tolerations |
 
-### 9.3. Kiểm tra đúng field, tránh thay đổi sai
+### 9.3. Inspect Exact Fields, Avoid Wrong Edits
 
 ```bash
-kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pod TEN_POD -o jsonpath='{.spec.nodeSelector}{"\n"}'
-kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pod TEN_POD -o jsonpath='{.spec.tolerations}{"\n"}'
+kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pod POD_NAME -o jsonpath='{.spec.nodeSelector}{"\n"}'
+kubectl --context LAB_CONTEXT -n scheduling-taints-lab get pod POD_NAME -o jsonpath='{.spec.tolerations}{"\n"}'
 kubectl --context LAB_CONTEXT get node LAB_NODE -o jsonpath='{.spec.taints}{"\n"}'
 kubectl --context LAB_CONTEXT get node LAB_NODE -o jsonpath='{.status.conditions}{"\n"}'
 ```
 
-Các lệnh JSONPath trên chỉ hiển thị cấu trúc ngắn gọn. Khi cần hiểu quy tắc match/affinity phức tạp, quay lại Pod/Node YAML và Events.
+These JSONPath queries show compact fields only. When investigating complex affinity/matching rules, go back to full Pod/Node YAML and Events.
 
-**Quy trình sửa an toàn:**
+**Safe remediation workflow:**
 
-1. Xác nhận user, context, namespace, workload owner và nhóm node mục tiêu.
-2. Đọc taint thực tế trên Node và toleration thực tế trên Pod (kể cả admission tự thêm).
-3. Xác minh sự hiện diện của nhãn node và required affinity; kiểm tra tất cả taint chứ không chỉ taint báo lỗi đầu tiên.
-4. Xem requests, node capacity, health và storage nếu toleration đã đúng.
-5. Chỉnh **nguồn trạng thái mong muốn** của Pod template/Node pool (GitOps/Helm/operator theo quy trình), thay vì patch thủ công dễ bị reconciliation ghi đè.
-6. Theo dõi Pod mới, Events, node placement, readiness, Service endpoint và tác động đến workload khác.
+1. Confirm user, context, namespace, workload owner, and target node pool.
+2. Read actual taints on the Node and actual tolerations on the Pod (including admission-injected ones).
+3. Verify node labels and required affinity; inspect **all** taints, not only the first one mentioned.
+4. Check requests, node capacity, node health, and storage if tolerations are already correct.
+5. Update the **desired-state source** for the Pod template or Node pool (GitOps/Helm/operator via process), rather than manual patches reconciliation will overwrite.
+6. Monitor new Pods, Events, node placement, readiness, Service endpoints, and impact on other workloads.
 
-## 10. Những tình huống ứng dụng và sai lầm thường gặp
+## 10. Real-World Scenarios and Common Mistakes
 
-### A. Nhóm node thanh toán cần tránh workload phổ thông
+### A. Keeping General Workloads Off the Payments Pool
 
-**Thiết kế:** taint `dedicated=payments:NoSchedule` trên node thanh toán, label `pool=payments`, Pod thanh toán có `Equal` toleration và required node affinity. Không cấp toleration này cho namespace chung. Nếu môi trường đa tenant, dùng admission/RBAC để ngăn workload khác tự thêm toleration.
+**Design:** taint `dedicated=payments:NoSchedule` on payments nodes, label `pool=payments`, give payments Pods an `Equal` toleration plus required node affinity. Do not grant this toleration to general namespaces. In multi-tenant clusters, use admission/RBAC to stop other workloads from adding the toleration.
 
-**Sai lầm:** chỉ thêm toleration cho Pod thanh toán rồi giả định nó sẽ luôn chạy trên node thanh toán. Toleration không buộc scheduler chọn node đó.
+**Mistake:** adding only the toleration to payments Pods and assuming they will always land on payments nodes. A toleration does not force the scheduler onto that node.
 
-### B. Node GPU đắt tiền nên ít bị dùng nhầm
+### B. Reducing Accidental Use of Expensive GPU Nodes
 
-Nếu chỉ cần *ưu tiên tránh* node GPU cho workload không liên quan, taint `PreferNoSchedule` có thể giúp scheduler chọn node khác khi có. Nếu yêu cầu **không được** đặt Pod thường trên GPU node, dùng `NoSchedule` và kiểm soát toleration. Với workload GPU, còn cần requests cho resource GPU do device plugin cung cấp và affinity/selector phù hợp; toleration một mình không cấp GPU.
+If you only want to *softly avoid* GPU nodes for unrelated workloads, `PreferNoSchedule` guides the scheduler toward other nodes when available. If regular Pods **must never** run on GPU nodes, use `NoSchedule` and restrict tolerations. GPU workloads still need device-plugin GPU resource requests and matching affinity/selectors; a toleration alone does not allocate GPUs.
 
-### C. Node chuẩn bị bảo trì nhưng đang phục vụ database
+### C. Node Entering Maintenance While Serving a Database
 
-Thêm `NoExecute` có thể evict Pod hiện có và làm gián đoạn writer/replica; có nguy cơ ảnh hưởng dữ liệu khi node mất liên lạc. Cần dùng runbook bảo trì có xét quorum, fencing, volume detach, PDB và graceful shutdown; không chọn `NoExecute` chỉ vì nó “mạnh hơn”.
+Adding `NoExecute` can evict existing Pods and disrupt a writer/replica, risking data corruption if the node loses contact. Follow a maintenance runbook accounting for quorum, fencing, volume detach, PDBs, and graceful shutdown; never pick `NoExecute` just because it is "stronger."
 
-### D. Deployment mới `Pending` dù node pool chưa đầy
+### D. New Deployment `Pending` Despite Idle Dedicated Pool
 
-Có thể Pod template dùng label `payments` nhưng quên toleration, hoặc taint value thay đổi giữa môi trường. Đọc `FailedScheduling` để biết bị chặn bởi taint, selector hay requests. Nếu node thiếu tài nguyên, thêm toleration không giải quyết vấn đề.
+The Pod template might select `pool=payments` while forgetting the toleration, or the taint value differs across environments. Read `FailedScheduling` to see if taints, selectors, or requests blocked it. If the node lacks resources, adding a toleration will not help.
 
-### E. Pod thường đã chạy trên node trước khi taint được thêm
+### E. Regular Pod Already Running Before Taint Was Added
 
-Nếu taint có effect `NoSchedule`, Pod hiện có **không tự di chuyển**. Muốn làm trống node, không thể chỉ chờ scheduler; cần cơ chế phù hợp với workload đang chạy và kế hoạch bảo trì.
+If the taint uses `NoSchedule`, existing Pods **do not relocate on their own**. To empty the node, you cannot rely on the scheduler alone; use an appropriate workload eviction/drain workflow for running Pods.
 
-### F. Dùng `operator: Exists` không có key để sửa Pending
+### F. Using Keyless `operator: Exists` to Fix Pending
 
-Toleration wildcard có thể vô tình cho Pod vượt taint bảo vệ control-plane, node có vấn đề hoặc pool nhạy cảm. Cần tìm nguyên nhân, rồi dùng `Equal` với key/value/effect cụ thể; nơi không được phép thì giữ Pod Pending và sửa kiến trúc thay vì bỏ rào cản.
+A wildcard toleration can accidentally let Pods past taints protecting control-plane nodes, unhealthy nodes, or sensitive pools. Find the root cause, then use `Equal` with exact key/value/effect; if a workload isn't authorized for a pool, leave it Pending and fix the architecture instead of tearing down guardrails.
 
-### G. Autoscaler tạo node mới không có taint giống node cũ
+### G. Autoscaler Provisions New Nodes Without Old Nodes' Taints
 
-Node mới thuộc cùng pool nhưng thiếu taint có thể nhận Pod thông thường. Muốn bảo đảm policy bền vững, cấu hình nhãn/taint ở **template provisioning/node pool** và kiểm tra reconciliation, không chỉ chạy `kubectl taint` thủ công từng node.
+New nodes joining the pool without the taint can attract general Pods. To keep policies durable, configure labels and taints in the **provisioning/node pool template** and check reconciliation rather than running `kubectl taint` manually per node.
 
-## 11. Câu hỏi tự kiểm tra và checklist vận hành
+## 11. Self-Check Questions and Operational Checklist
 
-1. **Taint nằm ở Node hay Pod?** Taint ở Node; toleration ở Pod.
-2. **Pod có toleration `dedicated=payments:NoSchedule` có chắc chạy trên node payments không?** Không. Cần nodeSelector/required affinity nếu muốn bắt buộc chọn pool.
-3. **Pod không toleration taint `PreferNoSchedule` có bị cấm chạy trên node đó không?** Không; đây là ưu tiên mềm.
-4. **Thêm `NoSchedule` vào node có đuổi các Pod đang chạy không?** Không tự động.
-5. **Khi nào `NoExecute` có thể khiến Pod đang chạy rời node?** Khi Pod không toleration hoặc hết `tolerationSeconds` trong lúc taint vẫn còn.
-6. **`tolerationSeconds` có ý nghĩa với `NoSchedule` không?** Không; dành cho `NoExecute`.
-7. **Toleration có `operator: Exists`, bỏ trống key/effect có nguy hiểm gì?** Có thể dung thứ quá nhiều taint, phá các ranh giới scheduling có chủ đích.
-8. **Node có hai taint NoSchedule, Pod chỉ toleration một taint có được chọn không?** Không nếu taint còn lại chưa được toleration.
-9. **Pod có nodeSelector payments nhưng `FailedScheduling: untolerated taint`. Có nên xóa taint không?** Chưa chắc. Cần xác định Pod có được phép vào pool, rồi sửa toleration của Pod nếu phù hợp.
-10. **Node đã NotReady, Pod chưa bị evict ngay có thể vì sao?** Có default NoExecute toleration với thời hạn hoặc quá trình phát hiện/eviction chưa hoàn tất.
-11. **DaemonSet có tự được phép lên mọi node tainted không?** Không; chỉ có một số toleration hệ thống tự động, taint tùy chỉnh vẫn cần xem xét.
-12. **Cần ràng buộc gì ngoài taint để phân vùng an toàn cho nhiều nhóm?** Nhãn node đáng tin cậy, affinity/selector, admission/RBAC, Pod Security, NetworkPolicy, resource quota và quan sát.
+1. **Are taints placed on Nodes or Pods?** Taints go on Nodes; tolerations go on Pods.
+2. **Is a Pod with toleration `dedicated=payments:NoSchedule` guaranteed to run on payments nodes?** No. You need `nodeSelector` or required affinity to require that pool.
+3. **Is a Pod lacking a toleration for `PreferNoSchedule` forbidden from running on that node?** No; it is a soft preference.
+4. **Does adding `NoSchedule` to a node evict already-running Pods?** Not automatically.
+5. **When can `NoExecute` cause an already-running Pod to leave a node?** When the Pod lacks a matching toleration or its `tolerationSeconds` expires while the taint remains.
+6. **Does `tolerationSeconds` have any effect with `NoSchedule`?** No; it applies only to `NoExecute`.
+7. **What is dangerous about a toleration with `operator: Exists` and empty key/effect?** It can tolerate too many taints, breaking intentional scheduling boundaries.
+8. **A node has two `NoSchedule` taints, and a Pod tolerates only one. Can it be scheduled there?** No, if the remaining taint is untolerated.
+9. **A Pod has `nodeSelector: payments` yet fails with `FailedScheduling: untolerated taint`. Should you delete the taint?** Not necessarily. Determine whether the Pod is authorized for that pool, then add the toleration to the Pod if approved.
+10. **A node turns `NotReady`, yet Pods aren't evicted immediately—why?** Default `NoExecute` toleration timeouts or ongoing detection/eviction processing.
+11. **Are DaemonSets automatically allowed on every tainted node?** No; they receive only certain automatic system tolerations, while custom taints still require evaluation.
+12. **What controls besides taints are needed for safe multi-team isolation?** Trusted node labels, affinity/selectors, admission/RBAC, Pod Security, NetworkPolicy, resource quotas, and monitoring.
 
-### Checklist trước khi gán taint cho một nhóm node
+### Checklist Before Tainting a Node Pool
 
-| Câu hỏi | Tiêu chí an toàn |
+| Question | Safety Criterion |
 | --- | --- |
-| Đây là node nào, có vai trò gì? | Đã xác minh context, tên, Node Ready, workload và owner |
-| Mục tiêu là tránh mềm, chặn scheduling hay evict? | Chọn đúng `PreferNoSchedule`, `NoSchedule` hoặc `NoExecute` |
-| Pod nào cần được phép? | Toleration cụ thể, không wildcard không cần thiết |
-| Pod được phép có cần bắt buộc ở node pool đó? | Có nodeSelector/required nodeAffinity nếu cần |
-| Còn những taint nào trên node? | Kiểm tra toàn bộ key/value/effect trước khi sửa |
-| Node có đủ tài nguyên? | Requests, allocatable, quota và volume topology phù hợp |
-| Ai có thể chỉnh node/Pod? | RBAC và admission hạn chế bỏ qua policy |
-| Autoscaler có giữ nhãn/taint trên node mới? | Có cấu hình ở node pool/template và đã kiểm chứng |
-| Nếu xảy ra Pending hoặc gián đoạn, rollback thế nào? | Có bản ghi cấu hình gốc, lệnh hoàn nguyên và người chịu trách nhiệm |
-| Làm sao xác nhận thành công? | Pod Events, `spec.nodeName`, readiness, Service endpoint và ảnh hưởng thực |
+| Which node is this, and what is its role? | Verified context, name, Node `Ready`, workloads, and owner |
+| Is the goal soft avoidance, blocking new scheduling, or eviction? | Picked the right effect: `PreferNoSchedule`, `NoSchedule`, or `NoExecute` |
+| Which Pods should be allowed? | Specific tolerations, avoiding unnecessary wildcards |
+| Must permitted Pods be forced onto this pool? | Added `nodeSelector` / required `nodeAffinity` if required |
+| What other taints exist on the node? | Audited all keys/values/effects before editing |
+| Does the node have enough resources? | Checked requests, allocatable, quotas, and volume topology |
+| Who can modify nodes/Pods? | RBAC and admission prevent bypassing policy |
+| Does the autoscaler apply labels/taints to new nodes? | Configured in node pool/template and verified |
+| If Pending or disruption occurs, how do we roll back? | Recorded original config, rollback commands, and owner |
+| How do we confirm success? | Pod Events, `spec.nodeName`, readiness, Service endpoints, and real impact |
 
-### Ghi nhớ
+### Takeaways
 
-- **Taint đẩy lùi; toleration cho phép; affinity/selector hướng Pod đến node.** Đừng nhầm “chịu được” với “chắc chắn chạy ở đây”.
-- **`NoSchedule` chặn Pod mới, `PreferNoSchedule` là ưu tiên mềm, `NoExecute` ảnh hưởng cả Pod đã chạy.**
-- **`tolerationSeconds` chỉ áp dụng cho `NoExecute`**, và thêm toleration không bỏ qua mọi ràng buộc scheduling khác.
-- **Node pool dành riêng** thường cần taint + toleration + label/required affinity + kiểm soát RBAC/admission.
-- **Taint không phải hàng rào bảo mật**, không thay thế NetworkPolicy, Pod Security, quyền API hoặc bảo vệ Secret.
-- **Đừng xóa taint hệ thống hoặc dùng wildcard toleration để chữa Pending**; hãy đọc Events, node conditions và khả năng cấp tài nguyên.
-- **Chỉ thử thay đổi taint trên worker node lab riêng**, và phải hoàn nguyên **cả nhãn lẫn taint** sau bài.
+- **Taints repel; tolerations permit; affinity/selectors attract Pods to nodes.** Never confuse "can tolerate" with "will definitely run here."
+- **`NoSchedule` blocks new Pods, `PreferNoSchedule` is a soft preference, and `NoExecute` affects running Pods as well.**
+- **`tolerationSeconds` applies only to `NoExecute`**, and adding a toleration never bypasses other scheduling constraints.
+- **Dedicated node pools** typically combine taints + tolerations + labels/required affinity + RBAC/admission controls.
+- **Taints are not a security fence**; they do not replace NetworkPolicy, Pod Security, API permissions, or Secret protections.
+- **Never delete system taints or use wildcard tolerations to fix Pending**; read Events, node conditions, and capacity instead.
+- **Test taint changes only on a dedicated lab worker node**, and revert **both labels and taints** afterward.
 
-Khi vận hành Kubernetes, taint và toleration là công cụ để **định hướng việc Pod được phép chạy ở đâu**, chứ không phải công cụ tự động sửa node lỗi hay tạo thêm tài nguyên. Thiết kế chúng theo đúng mức bắt buộc, kết hợp affinity và quyền quản trị phù hợp, sẽ giúp giữ riêng hoặc tránh một nhóm node mà vẫn duy trì khả năng phục vụ và độ an toàn của toàn cluster.
+In Kubernetes operations, taints and tolerations are tools for **governing where Pods are allowed to run**, not tools for healing unhealthy nodes or creating extra capacity. Designing them with the right strictness—paired with affinity and proper governance—keeps specialized pools clean while preserving cluster availability and safety.

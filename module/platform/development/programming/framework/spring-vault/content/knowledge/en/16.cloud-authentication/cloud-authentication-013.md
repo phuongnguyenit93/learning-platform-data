@@ -1,80 +1,80 @@
-# Kiểm tra quyền của môi trường cloud và policy Vault riêng biệt
+# Checking Cloud Environment Permissions and Vault Policies Separately
 
-Trong **SPRING_VAULT**, ứng dụng Java có thể xác thực với HashiCorp Vault bằng danh tính của workload trên AWS, Azure hoặc Google Cloud, rồi dùng `VaultTemplate` để đọc KV secrets, gọi Transit encryption hay yêu cầu chứng chỉ từ PKI. Khi một yêu cầu thất bại với `403`, điều cần kiểm tra đầu tiên là **lớp nào đã từ chối thao tác**: môi trường cloud, Vault authentication backend hay chính sách truy cập tài nguyên Vault.
+In **SPRING_VAULT**, a Java application can authenticate to HashiCorp Vault using a workload identity on AWS, Azure, or Google Cloud, and then use `VaultTemplate` to read KV secrets, call Transit encryption, or request certificates from PKI. When a request fails with `403`, the first thing to verify is **which layer denied the operation**: the cloud environment, the Vault authentication backend, or Vault's resource access policy.
 
-Bài này thuộc chương **Xác thực cloud**. Mục tiêu là xây dựng quy trình kiểm tra **quyền cloud IAM/identity và Vault ACL policy một cách độc lập**, đọc đúng tín hiệu lỗi, cấu hình ít đặc quyền và xác minh quyền thật bằng các thao tác có kiểm soát. Cần phân biệt thêm ba yếu tố: danh tính cloud mà workload đang sử dụng, ràng buộc danh tính trong **Vault auth role**, và **Vault policy** được gắn cho token sau login.
+This lesson belongs to the **Cloud Authentication** chapter. Its goal is to establish a workflow for checking **cloud IAM/identity permissions and Vault ACL policies independently**, reading error signals accurately, configuring least privilege, and verifying real permissions through controlled operations. Distinguish three elements carefully: the cloud identity the workload uses, the identity bindings inside the **Vault auth role**, and the **Vault policy** attached to the post-login token.
 
-## 1. Ba cổng kiểm tra và hai hệ thống phân quyền
+## 1. Three Checkpoints and Two Authorization Systems
 
-Một request Spring Vault qua xác thực cloud thường đi qua chuỗi:
+A Spring Vault request using cloud authentication typically passes through this sequence:
 
 ```mermaid
 flowchart TD
-    W[Java workload / Spring Vault] --> C[Lấy danh tính và bằng chứng từ cloud runtime]
-    C -->|Credentials / JWT / signed request hợp lệ| A[Vault auth mount: aws / azure / gcp]
-    C -->|Thiếu quyền ký, identity hoặc metadata| E1[Cloud credential / IAM failure]
-    A -->|Auth role không chấp nhận principal| E2[Vault login bị từ chối]
-    A -->|Chấp nhận| T[Vault token với token policies]
-    T --> R[VaultTemplate gọi KV / Transit / PKI]
-    R --> P{Vault policy cho phép path + capability?}
-    P -->|Có| OK[Vault xử lý thao tác]
-    P -->|Không| E3[Vault ACL: 403 permission denied]
+    W[Java workload / Spring Vault] --> C[Obtain identity and proof from cloud runtime]
+    C -->|Valid credentials / JWT / signed request| A[Vault auth mount: aws / azure / gcp]
+    C -->|Missing signing permission, identity, or metadata| E1[Cloud credential / IAM failure]
+    A -->|Auth role rejects principal| E2[Vault login rejected]
+    A -->|Accepted| T[Vault token with token policies]
+    T --> R[VaultTemplate calls KV / Transit / PKI]
+    R --> P{Vault policy allows path + capability?}
+    P -->|Yes| OK[Vault executes operation]
+    P -->|No| E3[Vault ACL: 403 permission denied]
 ```
 
-**Cloud IAM** quyết định workload là ai và có thể làm gì với tài nguyên/API **của cloud**. Một số cơ chế xác thực Vault còn yêu cầu quyền cloud cụ thể để tạo bằng chứng danh tính, chẳng hạn ký JWT bằng Google IAM. **Vault auth role** ánh xạ bằng chứng cloud hợp lệ đến vai trò được cấu hình trên Vault, có thể kiểm tra principal, dự án, tài khoản, subscription hay ràng buộc môi trường. **Vault ACL policy** quyết định token Vault được thao tác gì với những đường dẫn của secret engines.
+**Cloud IAM** determines who the workload is and what it can do with **cloud** resources/APIs. Some Vault auth mechanisms also require specific cloud permissions to produce identity proof, such as signing a JWT via Google IAM. A **Vault auth role** maps valid cloud proof to a Vault-configured role, checking principals, projects, accounts, subscriptions, or environment bindings. A **Vault ACL policy** decides what operations a Vault token can execute on secrets engine paths.
 
-| Lớp | Nơi quản lý | Câu hỏi cần trả lời | Ví dụ được phép | Ví dụ bị từ chối |
+| Layer | Where Managed | Question to Answer | Allowed Example | Denied Example |
 | --- | --- | --- | --- | --- |
-| **Cloud identity / IAM** | AWS IAM/STS, Azure identity/RBAC, Google Cloud IAM | Workload là principal nào? Có lấy hoặc ký bằng chứng danh tính được không? | Workload sử dụng role/managed identity được cấp đúng | Không có identity, không được `iam.serviceAccounts.signJwt`, metadata service lỗi |
-| **Vault authentication role** | Vault auth method tại `auth/<mount>/` | Principal này có được login bằng role Vault đã định nghĩa không? | AWS role ARN khớp bound principal | Role Vault sai tên, principal không thuộc binding, audience không khớp |
-| **Vault token policy** | Vault ACL/policy engine | Token sau login có `read`, `list`, `update`… trên **đúng API path** không? | `read` tại `secret/data/apps/orders` | Token chỉ đọc KV nhưng gọi `transit/encrypt/orders` |
-| **Secret engine / resource state** | KV, Transit, PKI, backend dịch vụ | Đường dẫn có tồn tại, engine có bật, lease/khóa/chứng chỉ có hợp lệ không? | KV v2 được mount và secret tồn tại | KV mount sai, key Transit không tồn tại, chứng chỉ đã hết hạn |
+| **Cloud identity / IAM** | AWS IAM/STS, Azure identity/RBAC, Google Cloud IAM | Which principal is the workload? Can it fetch or sign identity proof? | Workload uses properly assigned role/managed identity | No identity, lacks `iam.serviceAccounts.signJwt`, metadata service failure |
+| **Vault authentication role** | Vault auth method at `auth/<mount>/` | Is this principal allowed to log in under the defined Vault role? | AWS role ARN matches bound principal | Wrong Vault role name, principal outside binding, audience mismatch |
+| **Vault token policy** | Vault ACL/policy engine | Does the post-login token hold `read`, `list`, `update`, etc. on the **exact API path**? | `read` on `secret/data/apps/orders` | Token only reads KV yet calls `transit/encrypt/orders` |
+| **Secret engine / resource state** | KV, Transit, PKI, service backends | Does the path exist, is the engine enabled, and is the lease/key/cert valid? | KV v2 mounted and secret exists | Wrong KV mount, missing Transit key, expired certificate |
 
-Các lớp trên hỗ trợ nhau nhưng **không thay thế nhau**. IAM role có quyền đọc S3 **không mặc nhiên** cấp quyền đọc KV trên Vault. Ngược lại, Vault policy `read` cho KV **không cấp** quyền đọc S3. Xác thực cloud thành công cũng **không chứng minh** mọi thao tác Vault đều được phép.
+These layers complement each other yet **never replace one another**. An IAM role with S3 read permission **does not automatically** grant KV read permission in Vault. Conversely, a Vault `read` policy for KV **grants no** S3 read permission. Successful cloud authentication also **does not prove** every Vault operation is allowed.
 
-## 2. Ranh giới trust: cloud principal, Vault role và Vault token
+## 2. Trust Boundaries: Cloud Principal, Vault Role, and Vault Token
 
-Giả sử service `orders-service` chạy bằng AWS IAM role `arn:aws:iam::111122223333:role/orders-vault-login`. Client sử dụng credential cloud để chứng minh danh tính với Vault; auth backend `aws` kiểm tra yêu cầu và so sánh với ràng buộc trong role Vault có tên `orders-service`. Nếu login được phép, Vault phát token chứa policy `orders-kv-reader`. Chính policy này mới cho phép đọc `secret/data/apps/orders`.
+Suppose `orders-service` runs with AWS IAM role `arn:aws:iam::111122223333:role/orders-vault-login`. The client uses cloud credentials to prove identity to Vault; the `aws` auth backend verifies the request and compares it against bindings on a Vault role named `orders-service`. If login is allowed, Vault issues a token carrying policy `orders-kv-reader`. That policy—and only that policy—permits reading `secret/data/apps/orders`.
 
-Ba chữ “role” dễ gây nhầm:
+Three uses of the word "role" are easily confused:
 
-1. **AWS IAM role** định danh workload trong AWS và giới hạn thao tác cloud của workload.
-2. **Vault auth role** (ví dụ `auth/aws/role/orders-service`) quy định principal cloud nào được login và những policy/token settings được phát.
-3. **Vault ACL policy** (ví dụ `orders-kv-reader`) định nghĩa capabilities theo Vault API path.
+1. **AWS IAM role** identifies the workload inside AWS and constrains its cloud operations.
+2. **Vault auth role** (e.g., `auth/aws/role/orders-service`) specifies which cloud principals may log in and which policies/token settings are issued.
+3. **Vault ACL policy** (e.g., `orders-kv-reader`) defines capabilities per Vault API path.
 
-Đặt cùng tên cho ba đối tượng có thể giúp theo dõi, nhưng tên giống nhau **không tạo ra quan hệ quyền**; phải kiểm tra các binding, token policies và path thực tế.
+Giving all three objects the same name can help human tracking, yet matching names **create no permission link**; always verify actual bindings, token policies, and paths.
 
-### Phân biệt quyền của workload và quyền của Vault server
+### Distinguishing Workload Permissions from Vault Server Permissions
 
-Ở một số cơ chế, Vault server còn cần identity/quyền cloud **riêng để xác minh bằng chứng** hoặc tra cứu metadata. Chẳng hạn backend AWS EC2 có thể cần truy vấn API để xác minh thông tin instance; backend Azure/GCP có thể cần cloud API theo cách triển khai. Quyền này thuộc **Vault server hoặc plugin verifier**, không phải quyền đọc KV của ứng dụng Java.
+In some mechanisms, the Vault server also needs its **own cloud identity/permissions to verify proof** or look up metadata. For example, the AWS EC2 backend may need to query APIs to verify instance details; Azure/GCP backends may need cloud API access depending on configuration. Those permissions belong to the **Vault server or verifier plugin**, not to the Java application's KV read permissions.
 
-Vì vậy khi cloud auth lỗi, phải xác định **principal nào đã gọi API cloud bị từ chối**: workload đang lấy/ký assertion hay Vault server đang kiểm tra danh tính. Cấp thêm IAM policy cho workload sẽ không giải quyết lỗi quyền của verifier phía Vault; cấp quyền admin cho Vault server cũng không bù được identity workload cấu hình sai.
+Therefore, when cloud auth fails, identify **which principal called the denied cloud API**: the workload fetching/signing an assertion, or the Vault server verifying identity. Adding IAM policies to the workload will not fix a Vault verifier permission failure; granting admin permissions to the Vault server will not compensate for a misconfigured workload identity either.
 
-## 3. Trường hợp AWS: IAM auth và EC2 auth
+## 3. AWS Case: IAM Auth and EC2 Auth
 
-Spring Vault hoặc Spring Cloud Vault có thể dùng các cơ chế AWS khác nhau. Hai kiểu phổ biến của Vault AWS auth backend là **IAM** và **EC2**:
+Spring Vault or Spring Cloud Vault can use different AWS mechanisms. Two common types of Vault's AWS auth backend are **IAM** and **EC2**:
 
-| Điểm kiểm tra | AWS IAM auth | AWS EC2 auth |
+| Checkpoint | AWS IAM Auth | AWS EC2 Auth |
 | --- | --- | --- |
-| Bằng chứng đăng nhập | Yêu cầu AWS STS `GetCallerIdentity` được ký bằng credential AWS của workload | Instance identity document cùng bằng chứng chữ ký của EC2 |
-| Danh tính cần đối chiếu | IAM principal/role và những ràng buộc trong Vault auth role | EC2 instance và những ràng buộc theo instance/AMI/VPC/subnet/role |
-| Nguồn credential của ứng dụng | Credential chain phù hợp như IAM role của runtime (EC2/ECS/EKS), hoặc cách cấp tạm thời khác | Thông tin định danh instance qua môi trường EC2 |
-| Kiểm tra cloud permissions | Quyền để lấy/assume credential hợp lệ nếu quy trình workload yêu cầu | Kiểm tra instance metadata và khả năng phía Vault tra cứu/kiểm chứng EC2 |
-| Phân quyền KV/Transit/PKI | Vẫn do Vault token policies quyết định | Vẫn do Vault token policies quyết định |
+| Login proof | AWS STS `GetCallerIdentity` request signed with the workload's AWS credentials | EC2 instance identity document with EC2 signature proof |
+| Identity verified | IAM principal/role and constraints in the Vault auth role | EC2 instance and instance/AMI/VPC/subnet/role constraints |
+| Application credential source | Matching credential chain such as runtime IAM role (EC2/ECS/EKS) or other temporary issuance | Instance identity data via the EC2 environment |
+| Cloud permission check | Permission to obtain/assume valid credentials if required by workload setup | Instance metadata access and Vault-side EC2 lookup/verification ability |
+| KV/Transit/PKI authorization | Still governed by Vault token policies | Still governed by Vault token policies |
 
-**Chi tiết AWS dễ sai:** `sts:GetCallerIdentity` dùng để xác định principal và AWS không yêu cầu một IAM policy `Allow` tường minh cho API này; kể cả có explicit deny, API có thể vẫn trả thông tin nhận dạng. Vì vậy không kết luận “AWS IAM auth thất bại vì thiếu `Allow sts:GetCallerIdentity`” chỉ dựa trên việc không thấy quyền này trong IAM policy. Cần xem credential có hợp lệ, signature, endpoint/region, cấu hình auth role, network và quyền phía backend.
+**An easily misunderstood AWS detail:** `sts:GetCallerIdentity` identifies the caller, and AWS does not require an explicit IAM `Allow` policy for this API; even with an explicit deny, the API can still return identity info. Therefore, never conclude "AWS IAM auth failed because `Allow sts:GetCallerIdentity` is missing" simply from not seeing it in an IAM policy. Check credential validity, signature, endpoint/region, auth role config, networking, and backend permissions.
 
-Với workload chạy trên EKS dùng IRSA hoặc cơ chế identity mới của nền tảng, hãy kiểm tra trust relationship, ràng buộc ServiceAccount, credential provider chain và kết quả principal thực tế. Một Pod bị gán sai role có thể lấy được AWS credential **hoàn toàn hợp lệ** nhưng Vault vẫn từ chối vì role ARN không nằm trong bound principals.
+For workloads running on EKS with IRSA or newer platform identity mechanisms, check trust relationships, ServiceAccount bindings, the credential provider chain, and the actual resolved principal. A Pod assigned the wrong role can obtain **completely valid** AWS credentials yet still be rejected by Vault because its role ARN is not in the bound principals.
 
-### Thực hành 1: kiểm tra AWS principal tại đúng runtime
+### Practice 1: Inspect the AWS Principal at the Actual Runtime
 
-Chạy bên trong container/Pod/VM đang chạy ứng dụng (trong môi trường test hoặc bằng cơ chế debug đã phê duyệt):
+Run inside the container/Pod/VM running the application (in a test environment or via an approved diagnostic mechanism):
 
 ```bash
 aws sts get-caller-identity --query '{Account:Account,Arn:Arn,UserId:UserId}'
 ```
 
-Kết quả giả định:
+Hypothetical output:
 
 ```json
 {
@@ -84,11 +84,11 @@ Kết quả giả định:
 }
 ```
 
-Đây là bằng chứng workload đang dùng principal nào; **chưa chứng minh** Vault login đã thành công. ARN của session dạng `assumed-role` có thể khác IAM role ARN dạng `arn:aws:iam::...:role/...` dùng để bind trong Vault. Cần hiểu cơ chế chuẩn hóa/đối chiếu principal của AWS auth backend thay vì so sánh chuỗi ARN tùy tiện. Nếu kết quả cho thấy role ngoài dự kiến, sửa cloud workload identity/binding trước khi kiểm tra Vault policy.
+This proves which principal the workload is using; it **does not prove** Vault login succeeds. An `assumed-role` session ARN can differ from the IAM role ARN `arn:aws:iam::...:role/...` bound in Vault. Understand the AWS auth backend's principal normalization/matching behavior rather than doing arbitrary string comparisons. If the output shows an unexpected role, fix cloud workload identity/bindings before inspecting Vault policies.
 
-### Thực hành 2: cấu hình Vault policy cho đúng KV v2 API path
+### Practice 2: Configure Vault Policy for the Exact KV v2 API Path
 
-Giả sử Vault đã mount **KV v2** tại `secret/` và ứng dụng chỉ cần đọc `apps/orders`. Một Vault policy HCL có thể là:
+Suppose Vault mounts **KV v2** at `secret/` and the application only needs to read `apps/orders`. A Vault HCL policy could be:
 
 ```hcl
 # orders-kv-reader.hcl
@@ -97,20 +97,20 @@ path "secret/data/apps/orders" {
 }
 ```
 
-Người vận hành Vault với quyền quản trị policy phù hợp áp dụng policy và tạo Vault AWS IAM auth role (ví dụ trong môi trường lab, với AWS account giả định):
+A Vault operator with policy admin privileges applies the policy and creates the Vault AWS IAM auth role (for example, in a lab environment with a fictional AWS account):
 
 ```bash
 vault policy write orders-kv-reader orders-kv-reader.hcl
 vault write auth/aws/role/orders-service auth_type=iam bound_iam_principal_arn=arn:aws:iam::111122223333:role/orders-vault-login token_policies=orders-kv-reader token_ttl=15m
 ```
 
-Điều kiện trước: backend `aws` đã được bật/cấu hình tại `auth/aws/` và người thực hiện có quyền quản trị backend/policy. Lệnh trên dùng role ARN minh họa, không dùng để cấp quyền trực tiếp trong AWS. Các ràng buộc IAM ARN, tùy chọn xác minh unique ID và quyền tra cứu metadata phải được đánh giá theo cấu hình/version Vault cụ thể.
+Prerequisites: the `aws` backend is enabled/configured at `auth/aws/` and the operator holds backend/policy admin permissions. The command uses an illustrative role ARN and does not directly grant permissions in AWS. IAM ARN bindings, unique-ID verification options, and metadata lookup permissions must be evaluated for your exact Vault version/configuration.
 
-**Tại sao path là `secret/data/apps/orders`?** KV v2 sử dụng endpoint API `data` cho đọc/ghi nội dung; còn code Java có thể gọi tên mount `secret` và logical path `apps/orders`. Cấp quyền tại `secret/apps/orders` theo thói quen KV v1 thường không cho phép KV v2 hoạt động. Nếu cần liệt kê secret, phải cấp capability `list` trên endpoint `secret/metadata/...` tương ứng; không thêm `list`/`create`/`update` khi ứng dụng chỉ cần đọc đúng một secret.
+**Why is the path `secret/data/apps/orders`?** KV v2 uses the `data` API endpoint to read/write secret contents, whereas Java code passes mount `secret` and logical path `apps/orders`. Granting permissions at `secret/apps/orders` out of KV v1 habit normally fails for KV v2. If listing keys is needed, grant `list` on the corresponding `secret/metadata/...` endpoint; never add `list`/`create`/`update` when the app only needs to read a single secret.
 
-### Thực hành 3: client Java đọc secret bằng Spring Vault
+### Practice 3: Java Client Reading Secrets with Spring Vault
 
-Ví dụ dưới đây giả định Spring Vault client đã xác thực bằng cloud auth và dependency `VaultOperations` đã được cấu hình sẵn:
+The example below assumes the Spring Vault client authenticates via cloud auth and `VaultOperations` is configured:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -144,9 +144,9 @@ public class OrdersConfigReader {
 }
 ```
 
-Service phụ thuộc `VaultOperations`, không nhúng cloud access key hay Vault token vào mã Java. Vai trò của Spring Vault ở đây là gửi thao tác đến đúng KV v2 endpoint và cung cấp token theo session manager; Vault mới là nơi quyết định capability `read`. Không log giá trị secret để chứng minh policy đúng.
+The service depends on `VaultOperations` without embedding cloud access keys or Vault tokens in Java code. Spring Vault's job here is targeting the right KV v2 endpoint and supplying the session manager's token; Vault enforces the `read` capability. Never log secret values just to prove the policy works.
 
-Khi dùng **Spring Cloud Vault** với cơ chế AWS IAM được hỗ trợ bởi phiên bản đang sử dụng, cấu hình có thể có dạng:
+When using **Spring Cloud Vault** with an AWS IAM mechanism supported by your version, configuration may look like:
 
 ```yaml
 spring:
@@ -158,66 +158,66 @@ spring:
         role: orders-service
 ```
 
-Ví dụ giả định ứng dụng đã có starter và truststore/TLS hợp lệ. Spring Cloud Vault sẽ tìm AWS credentials bằng cơ chế client được tích hợp; **không** cấp quyền cloud thông qua YAML này và **không** tự tạo Vault auth role. Cấu hình mount, region, endpoint STS và các thuộc tính khác phụ thuộc phiên bản thư viện, môi trường triển khai và backend Vault; cần xác minh tài liệu đúng version.
+The example assumes the starter and valid truststore/TLS are configured. Spring Cloud Vault locates AWS credentials using the integrated client mechanism; it **does not** grant cloud permissions through this YAML and **does not** auto-create Vault auth roles. Mount, region, STS endpoint, and other settings depend on library version, deployment environment, and Vault backend; verify version-specific documentation.
 
-## 4. Trường hợp Azure: Managed Identity, Azure RBAC và Vault policy
+## 4. Azure Case: Managed Identity, Azure RBAC, and Vault Policy
 
-Azure Managed Identity cung cấp danh tính cho workload mà không cần nhúng client secret tĩnh. Trong mô hình Vault Azure auth, workload lấy token/bằng chứng danh tính từ Azure identity endpoint theo yêu cầu của phương thức xác thực; Vault đối chiếu với các ràng buộc trong Azure auth role, ví dụ subscription, resource group hoặc identity cụ thể.
+Azure Managed Identity provides a workload identity without embedding static client secrets. In Vault's Azure auth model, the workload obtains a token/identity proof from Azure's identity endpoint as required by the auth method; Vault checks it against bindings on the Azure auth role, such as subscription, resource group, or specific identity.
 
-Cần phân biệt các phép kiểm tra:
+Separate these checks:
 
-1. **Managed Identity đã được gán cho workload chưa?** Với user-assigned identity, client có chọn đúng identity/ID không? Identity endpoint có trả token hợp lệ không?
-2. **Azure RBAC của identity** có cần cho một thao tác Azure riêng hay không? Quyền đọc Azure Key Vault, Storage, VM… chỉ áp dụng cho những tài nguyên Azure tương ứng.
-3. **Vault Azure auth role** có cho danh tính/subscription/resource group này login hay không? Vault server có đủ quyền/điều kiện để xác minh identity theo backend đang triển khai hay không?
-4. **Vault token policy** có capability trên `secret/data/...`, `transit/...` hoặc `pki/...` hay không?
+1. **Is a Managed Identity assigned to the workload?** For user-assigned identities, did the client select the right identity/ID? Does the identity endpoint return a valid token?
+2. **Is Azure RBAC on the identity** needed for a separate Azure operation? Permissions to read Azure Key Vault, Storage, VMs, etc. apply only to those Azure resources.
+3. **Does the Vault Azure auth role** admit this identity/subscription/resource group? Does the Vault server have sufficient permissions/conditions to verify the identity per deployed backend?
+4. **Does the Vault token policy** hold capabilities on `secret/data/...`, `transit/...`, or `pki/...`?
 
-Ví dụ: một managed identity có `Reader` trên Azure resource group vẫn có thể bị Vault từ chối login vì không khớp ràng buộc role; một identity login thành công vẫn có thể nhận Vault `403` khi đọc KV nếu token không có `read`. Đừng cố sửa Vault `403` bằng cách cấp `Owner`/`Contributor` trên Azure subscription, vì hai hệ thống phân quyền độc lập.
+For example, a managed identity with `Reader` on an Azure resource group can still be rejected by Vault at login if role bindings do not match; an identity that logs in successfully can still receive Vault `403` when reading KV if the token lacks `read`. Never try fixing a Vault `403` by granting `Owner`/`Contributor` on the Azure subscription, because the two authorization systems are independent.
 
-Khi kiểm tra, cần phân biệt token Azure dùng để **xác thực với Vault** và token **Vault** cấp sau login. Chúng có issuer, audience, TTL và hệ thống quyền khác nhau. Không coi Microsoft Entra ID access token như một Vault token để gọi thẳng Vault KV endpoint.
+When checking, distinguish the Azure token used to **authenticate to Vault** from the token **Vault** issues after login. They have different issuers, audiences, TTLs, and permission models. Never treat a Microsoft Entra ID access token as a Vault token to call Vault KV endpoints directly.
 
-## 5. Trường hợp Google Cloud: GCP IAM và GCE auth
+## 5. Google Cloud Case: GCP IAM and GCE Auth
 
-Hai cách xác thực GCP phổ biến là **GCP IAM auth** và **GCE auth**:
+Two common GCP authentication methods are **GCP IAM auth** and **GCE auth**:
 
-| Cơ chế | Bằng chứng cloud | Kiểm tra cloud IAM/identity | Kiểm tra phía Vault |
+| Mechanism | Cloud Proof | Cloud IAM/Identity Check | Vault-Side Check |
 | --- | --- | --- | --- |
-| **GCP IAM auth** | JWT được ký thay mặt service account, theo cơ chế auth backend hỗ trợ | Principal tạo chữ ký phải có quyền `iam.serviceAccounts.signJwt` trên service account đích nếu dùng IAM Credentials API; có credential/workload identity hợp lệ | Vault role IAM có chấp nhận service account/claim của JWT và cấp policy đúng không? |
-| **GCE auth** | Instance identity token/metadata từ Compute Engine | VM/service account được gán đúng, metadata identity có sẵn, môi trường đáp ứng điều kiện lấy token | Vault role GCE có khớp project, service account, zone/instance group và những ràng buộc đã khai báo không? |
+| **GCP IAM auth** | JWT signed on behalf of a service account via a backend-supported mechanism | Signing principal must hold `iam.serviceAccounts.signJwt` on the target service account if using the IAM Credentials API; valid credential/workload identity | Does the Vault IAM role accept the JWT's service account/claims and attach the right policies? |
+| **GCE auth** | Instance identity token/metadata from Compute Engine | VM/service account properly attached, metadata identity available, runtime meets token retrieval conditions | Does the Vault GCE role match project, service account, zone/instance group, and declared bindings? |
 
-Với GCP IAM auth, đừng cấp vai trò `Owner` chỉ để có thể ký JWT. Nếu cần cơ chế IAM Credentials API, cấp đúng quyền `iam.serviceAccounts.signJwt` trên **service account phù hợp**, thường qua role có sẵn chứa quyền đó hoặc custom role tối thiểu. Phạm vi người được quyền ký danh tính rất nhạy cảm: ký thay service account khác có thể mở rộng khả năng giả mạo workload.
+With GCP IAM auth, never grant `Owner` just to sign JWTs. When using the IAM Credentials API, grant exact `iam.serviceAccounts.signJwt` on the **matching service account**, typically via a built-in role containing it or a minimal custom role. Who can sign on behalf of an identity is sensitive: signing for another service account expands impersonation risk.
 
-Với GCE auth, việc VM truy cập được metadata endpoint cũng chưa đồng nghĩa Vault role cho phép VM đó login. Ngoài ra, Vault token được cấp sau login không khiến service account tự có thêm quyền GCS, BigQuery hay Cloud KMS. Ngược lại, GCP IAM permission với những dịch vụ này không mở Vault KV policy.
+With GCE auth, a VM reaching the metadata endpoint does not imply the Vault role allows that VM to log in. Furthermore, the Vault token issued after login does not give the service account extra permissions on GCS, BigQuery, or Cloud KMS. Conversely, GCP IAM permissions on those services do not open Vault KV policies.
 
-Nếu dùng Workload Identity Federation, phải phân biệt nguồn federated credential, service account identity được ánh xạ và token/JWT cuối cùng được Vault backend chấp nhận. Kiểm tra **identity thực tế tại runtime**, không suy từ tên dự án hay Kubernetes namespace.
+If using Workload Identity Federation, distinguish the federated credential source, mapped service account identity, and final token/JWT accepted by the Vault backend. Verify the **actual identity at runtime** rather than inferring from project names or Kubernetes namespaces.
 
-## 6. Kiểm tra từng lớp theo thứ tự có thể tái hiện
+## 6. Checking Layer by Layer in a Repeatable Order
 
-Mỗi bước nên có chủ sở hữu rõ ràng: **cloud/deployment operator** kiểm tra identity workload; **Vault auth administrator** kiểm tra auth mount và role binding; **Vault policy administrator** kiểm tra ACL; **application developer** kiểm tra path và operation thực tế của Spring Vault.
+Each step should have clear ownership: the **cloud/deployment operator** checks workload identity; the **Vault auth administrator** checks auth mounts and role bindings; the **Vault policy administrator** checks ACLs; the **application developer** checks actual Spring Vault paths and operations.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu Spring Vault bị lỗi] --> B{Đã có credential/bằng chứng cloud?}
-    B -->|Không| C[Kiểm tra workload identity, mount, metadata, cloud IAM]
-    B -->|Có| D{Vault login thành công?}
-    D -->|Không| E[Kiểm tra auth path, role binding, claim, verifier và TLS]
-    D -->|Có| F{Token có policy/path capability?}
-    F -->|Không| G[Kiểm tra token_policies và Vault ACL]
-    F -->|Có| H{Secret engine/path/operation hợp lệ?}
-    H -->|Không| I[Kiểm tra mount, version KV, key Transit, PKI]
-    H -->|Có| J[Kiểm tra app mapping, network, trạng thái tài nguyên]
+    A[Spring Vault request fails] --> B{Has cloud credentials/proof?}
+    B -->|No| C[Check workload identity, mounts, metadata, cloud IAM]
+    B -->|Yes| D{Vault login succeeds?}
+    D -->|No| E[Check auth path, role binding, claims, verifier, and TLS]
+    D -->|Yes| F{Token has policy/path capability?}
+    F -->|No| G[Check token_policies and Vault ACL]
+    F -->|Yes| H{Secret engine/path/operation valid?}
+    H -->|No| I[Check mount, KV version, Transit key, PKI]
+    H -->|Yes| J[Check app mapping, network, resource state]
 ```
 
-### Bước 1 — Xác minh danh tính cloud của **đúng process**
+### Step 1 — Verify the Cloud Identity of the **Exact Process**
 
-Đừng kiểm tra từ máy laptop rồi suy ra Pod hoặc VM dùng cùng identity. Với AWS có thể dùng `aws sts get-caller-identity` bên trong runtime test. Với Azure/GCP, dùng API identity/metadata hoặc SDK phù hợp để **xác minh subject, client ID/service account, project/subscription**; không in access token/JWT lên console. Nếu runtime không lấy được identity, sửa cloud cấp phát hoặc cloud IAM trước.
+Never check from a laptop and assume a Pod or VM uses the same identity. On AWS, run `aws sts get-caller-identity` inside the test runtime. On Azure/GCP, use the appropriate identity/metadata API or SDK to **verify subject, client ID/service account, and project/subscription**, without printing access tokens/JWTs to the console. If the runtime cannot obtain an identity, fix cloud provisioning or cloud IAM first.
 
-### Bước 2 — Xác minh login vào **đúng Vault auth mount**
+### Step 2 — Verify Login to the **Exact Vault Auth Mount**
 
-Tên role Vault, mount auth và identity binding phải khớp; ví dụ `auth/aws/` khác `auth/aws-prod/`. Kiểm tra endpoint Vault, TLS trust chain, namespace (nếu dùng Vault Enterprise), IAM principal/claim/audience và role constraints. Kết quả login cần được xem ở mức **thành công/thất bại, loại policy, TTL**, không ghi raw Vault token. Nếu backend bị lỗi khi truy vấn API cloud, phải điều tra identity/quyền của verifier tương ứng.
+Vault role name, auth mount, and identity bindings must match; for example, `auth/aws/` differs from `auth/aws-prod/`. Check Vault endpoint, TLS trust chain, namespace (if using Vault Enterprise), IAM principal/claims/audience, and role constraints. Inspect login outcomes at the level of **success/failure, policy names, and TTL**, without logging raw Vault tokens. If the backend fails querying cloud APIs, investigate the verifier's own identity/permissions.
 
-### Bước 3 — Xem token và capability sau login
+### Step 3 — Inspect the Token and Capabilities After Login
 
-Từ một **Vault token thử nghiệm đã được cấp hợp lệ**, có thể kiểm tra policy gắn với token và capability trên API path cụ thể:
+From a **validly issued test Vault token**, inspect attached policies and capabilities on specific API paths:
 
 ```bash
 vault token lookup
@@ -226,43 +226,43 @@ vault token capabilities transit/encrypt/orders
 vault token capabilities pki/issue/orders
 ```
 
-Chạy trong môi trường lab, với token test có phạm vi tối thiểu; lệnh lookup có thể hiển thị **metadata token**, vì vậy tránh chụp/đưa nguyên output vào log công khai. Các lệnh `capabilities` kiểm tra chính token đang dùng bởi CLI; nếu app sử dụng token khác, kết luận không áp dụng cho app. Kiểm tra các policy tên được gắn vào token; thay role binding không mặc nhiên thu hồi các token đã được cấp trước đó. Vault policy document được cập nhật có thể tác động đến các token đang tham chiếu policy đó.
+Run in a lab environment with a minimally scoped test token; `lookup` can show **token metadata**, so avoid pasting full output into public logs. `capabilities` checks the exact token used by the CLI; if the app uses a different token, those results do not apply to the app. Check the policy names attached to the token; changing a role binding does not automatically revoke previously issued tokens. Updating a Vault policy document can affect active tokens referencing that policy.
 
-### Bước 4 — Đối chiếu operation với **path thật** của secret engine
+### Step 4 — Match Operations Against **Real** Secret Engine Paths
 
-| Spring Vault / mục đích | Ví dụ Vault API path | Capability thường cần |
+| Spring Vault / Purpose | Sample Vault API Path | Typically Required Capability |
 | --- | --- | --- |
-| KV v2 đọc `apps/orders` từ mount `secret` | `secret/data/apps/orders` | `read` |
-| KV v2 liệt kê keys trong `apps/` | `secret/metadata/apps` | `list` |
-| Transit mã hóa bằng key `orders` | `transit/encrypt/orders` | `update` |
-| Transit giải mã bằng key `orders` | `transit/decrypt/orders` | `update` |
-| PKI cấp chứng chỉ với role `orders` | `pki/issue/orders` | `update` |
+| KV v2 read `apps/orders` from mount `secret` | `secret/data/apps/orders` | `read` |
+| KV v2 list keys under `apps/` | `secret/metadata/apps` | `list` |
+| Transit encrypt using key `orders` | `transit/encrypt/orders` | `update` |
+| Transit decrypt using key `orders` | `transit/decrypt/orders` | `update` |
+| PKI issue certificate with role `orders` | `pki/issue/orders` | `update` |
 
-Đây là các **path mẫu** cho mount/role giả định. Policy thực tế phụ thuộc engine, API endpoint và method được gọi. Với Transit, người chỉ cần encrypt thường **không cần** quyền decrypt. Với PKI, quyền `issue` cấp chứng chỉ là quyền mạnh; giới hạn role PKI, domain, TTL và điều kiện phát hành phía Vault. Không dùng `path "*" { capabilities = ["sudo", ...] }` để “sửa nhanh” lỗi từ ứng dụng.
+These are **sample paths** for fictional mounts/roles. Actual policies depend on the engine, API endpoint, and method called. With Transit, callers that only encrypt normally **do not need** decrypt permission. With PKI, `issue` is powerful; restrict PKI roles, domains, TTLs, and issuance rules in Vault. Never use `path "*" { capabilities = ["sudo", ...] }` to "quick-fix" app errors.
 
-## 7. Bốn kịch bản 403 không giống nhau
+## 7. Four Different 403 Scenarios
 
-| Triệu chứng | Trạng thái các lớp | Kết luận | Hành động |
+| Symptom | Layer States | Conclusion | Action |
 | --- | --- | --- | --- |
-| Workload không có identity cloud, không ký được assertion | **Cloud credential/IAM FAIL**; Vault chưa xử lý login | Lỗi trước authentication | Sửa gán identity, quyền ký hoặc credential provider |
-| Cloud identity có thật nhưng login Vault bị từ chối | Cloud có thể PASS, **Vault auth role FAIL** | Principal/claim không khớp, auth mount/role cấu hình sai hoặc verifier lỗi | Kiểm tra binding, role, audience, auth path, quyền verifier |
-| Login Vault thành công, đọc KV v2 nhận `403` | Cloud PASS, Vault auth PASS, **Vault ACL FAIL** | Token thiếu `read` trên `secret/data/...` | Kiểm tra token policies, capabilities và KV v2 API path |
-| Token có `read`, gọi `transit/decrypt/orders` bị từ chối | Cloud PASS, Vault auth PASS, quyền KV PASS, **quyền Transit FAIL** | Quyền theo engine và operation độc lập | Nếu thực sự cần decrypt, cấp `update` trên path decrypt cụ thể theo least privilege |
+| Workload lacks cloud identity or cannot sign assertion | **Cloud credential/IAM FAIL**; Vault has not processed login | Pre-authentication failure | Fix identity assignment, signing permissions, or credential provider |
+| Cloud identity exists, yet Vault login rejected | Cloud may PASS, **Vault auth role FAIL** | Principal/claim mismatch, misconfigured auth mount/role, or verifier error | Check bindings, role, audience, auth path, verifier permissions |
+| Vault login succeeds, KV v2 read returns `403` | Cloud PASS, Vault auth PASS, **Vault ACL FAIL** | Token lacks `read` on `secret/data/...` | Check token policies, capabilities, and KV v2 API path |
+| Token has `read`, calling `transit/decrypt/orders` denied | Cloud PASS, Vault auth PASS, KV permission PASS, **Transit permission FAIL** | Permissions per engine and operation are independent | If decrypt is truly needed, grant `update` on the specific decrypt path per least privilege |
 
-Lỗi `403` có thể xuất hiện từ Azure/GCP API, Vault auth endpoint hoặc Vault secret engine. **Mã HTTP giống nhau không chứng minh cùng nguyên nhân**; trước hết xác định request URL/phase và principal được sử dụng. `404` do sai mount/path và lỗi TTL cũng phải được xem xét, không mặc định mọi thứ là policy.
+`403` errors can originate from Azure/GCP APIs, Vault auth endpoints, or Vault secret engines. **The same HTTP status code does not prove the same root cause**; first identify the request URL/phase and principal used. `404` from wrong mounts/paths and TTL errors must also be distinguished—never assume everything is a policy error.
 
-## 8. Least privilege ở cả cloud lẫn Vault
+## 8. Least Privilege in Both Cloud and Vault
 
-Khi thiết kế quyền, giữ hai chính sách độc lập:
+When designing permissions, keep the two policies independent:
 
-- **Phía cloud:** workload chỉ cần quyền lấy/tạo bằng chứng danh tính theo auth method và quyền gọi những dịch vụ cloud mà nó thực sự sử dụng. Quyền thao tác cloud tài nguyên khác được đánh giá riêng. Với IAM signJwt, thu hẹp quyền ký đúng service account; với AWS IAM auth, xác minh credential chain và principal, không mặc định thêm `Allow sts:GetCallerIdentity` là lời giải.
-- **Phía Vault:** auth role bind đúng tập principal/identity dự kiến; token nhận những policy cụ thể, TTL phù hợp. Cấp `read` KV tại đúng path, chỉ cấp `update` Transit encrypt/decrypt hoặc PKI issue theo yêu cầu. Tách policy theo chức năng, tránh wildcard toàn mount hoặc `sudo`.
-- **Phía vận hành:** quản lý identity và policy bằng IaC được review; audit thay đổi cloud role và Vault policy bằng hai đường kiểm tra riêng. Tài khoản kiểm tra production nên có quyền quan sát phù hợp, không cần root.
-- **Phía ứng dụng:** dùng Spring Vault `ClientAuthentication`/`SessionManager` được cấu hình, quản lý token/lease đúng vòng đời, giới hạn retry, timeout và không log credential hay secret.
+- **Cloud side:** the workload needs only permissions to fetch/mint identity proof per auth method plus permissions for cloud services it actually uses. Access to other cloud resources is evaluated separately. For IAM `signJwt`, narrow signing permission to the exact service account; for AWS IAM auth, verify credential chains and principals rather than assuming `Allow sts:GetCallerIdentity` is the fix.
+- **Vault side:** the auth role binds the expected principals/identities; tokens receive explicit policies and suitable TTLs. Grant KV `read` on exact paths, and grant `update` on Transit encrypt/decrypt or PKI issue only as required. Split policies by function, avoiding mount-wide wildcards or `sudo`.
+- **Operations side:** manage identities and policies with reviewed IaC; audit cloud role and Vault policy changes via separate review paths. Production inspection accounts should have read-only observability permissions without needing root.
+- **Application side:** use configured Spring Vault `ClientAuthentication`/`SessionManager`, manage token/lease lifecycles properly, bound retries and timeouts, and never log credentials or secrets.
 
-Một thiết kế tốt cho `orders-service` có thể cho phép **đọc KV** và **Transit encrypt**, nhưng **không** cho phép Transit decrypt, xóa KV, cấp PKI tùy ý hoặc truy cập cloud bucket không liên quan. Đó là hai (hoặc nhiều) lớp quyền nhỏ kết hợp, không phải một role admin đa năng.
+A clean design for `orders-service` might allow **KV read** and **Transit encrypt**, while **disallowing** Transit decrypt, KV delete, arbitrary PKI issuance, or access to unrelated cloud buckets. That is two (or more) small permission layers combined, not one all-purpose admin role.
 
-### Policy mẫu khi ứng dụng chỉ cần KV read và Transit encrypt
+### Sample Policy When the App Only Needs KV Read and Transit Encrypt
 
 ```hcl
 # orders-app.hcl
@@ -275,13 +275,13 @@ path "transit/encrypt/orders" {
 }
 ```
 
-Nếu dùng policy này thay `orders-kv-reader` trong lab, operator cần cập nhật cấu hình role Vault để token mới nhận `orders-app`. Không cần cấp `transit/decrypt/orders` nếu service chỉ mã hóa; việc thay policy gắn token cần xét thời điểm phát lại token và thu hồi token cũ nếu phạm vi thay đổi mang tính an ninh.
+If substituting this policy for `orders-kv-reader` in a lab, the operator must update the Vault role so new tokens receive `orders-app`. Do not add `transit/decrypt/orders` if the service only encrypts; when changing token policies, account for token re-issuance timing and revoke older tokens if the change reduces security scope.
 
-## 9. Quan sát lỗi, token/lease và kiểm thử tích hợp
+## 9. Error Observability, Tokens/Leases, and Integration Testing
 
-### Logging an toàn
+### Safe Logging
 
-Nên log các thuộc tính phân loại như:
+Log structured classification fields such as:
 
 ```text
 component=spring-vault
@@ -293,54 +293,53 @@ outcome=permission_denied
 request_id=<correlation-id>
 ```
 
-Đây là cấu trúc minh họa, không phải log format mặc định của thư viện. Không in Vault token, AWS signing headers, Azure/GCP access token, ServiceAccount JWT, secret ID, private key, KV response, ciphertext nhạy cảm hay toàn bộ exception chứa payload. Chỉ log path ở mức đã kiểm soát nếu path có thể chứa tenant/user ID. Có thể thu thập Vault audit logs theo chính sách bảo vệ log, nhưng không đưa audit payload trực tiếp vào dashboard công khai.
+This is an illustrative structure, not a built-in library log format. Never print Vault tokens, AWS signing headers, Azure/GCP access tokens, ServiceAccount JWTs, secret IDs, private keys, KV responses, sensitive ciphertexts, or full exceptions containing payloads. Log paths only in a controlled form if paths could carry tenant/user IDs. Vault audit logs may be collected per log-protection policy, but never expose raw audit payloads on public dashboards.
 
-### Vòng đời token và lease
+### Token and Lease Lifecycles
 
-Cloud credential có thể được rotate, Vault token có TTL riêng, còn database credential/PKI certificate được Vault phát có lease hoặc thời hạn độc lập. Khi token hết hạn, `SessionManager` có thể renew hoặc re-login theo cơ chế được cấu hình; nếu identity cloud hết hiệu lực thì re-login cũng có thể thất bại. Sự thay đổi cloud IAM/Vault auth role thường ảnh hưởng các login mới; không giả định nó tự thu hồi token đã phát. Đảm bảo có quy trình revoke/rotation khi policy hoặc identity bị thu hẹp vì sự cố bảo mật.
+Cloud credentials may rotate, Vault tokens have their own TTLs, and Vault-issued database credentials/PKI certificates have independent leases or validity periods. When a token expires, `SessionManager` can renew or re-login per configuration; if the cloud identity expires or is revoked, re-login will fail too. Changes to cloud IAM or Vault auth roles typically affect new logins; never assume they automatically revoke already-issued tokens. Maintain a revocation/rotation procedure when narrowing policies or identities during security incidents.
 
-`SecretLeaseContainer` hoặc cơ chế quản lý lease phù hợp có thể theo dõi secret động, nhưng nó không thay Vault ACL policy. Khi credential backend hết TTL, client có thể gặp lỗi dù cả cloud identity và Vault token đang hợp lệ. Cần phân biệt TTL token, TTL lease, thời hạn chứng chỉ PKI và rotation cloud credential trong metrics.
+`SecretLeaseContainer` or an appropriate lease manager tracks dynamic secrets, yet it does not replace Vault ACL policies. When a backend credential's TTL expires, the client can fail even while both cloud identity and Vault token remain valid. Distinguish token TTL, lease TTL, PKI certificate validity, and cloud credential rotation in metrics.
 
-### Ma trận kiểm thử theo ranh giới quyền
+### Permission-Boundary Test Matrix
 
-| Test | Thiết lập tối thiểu | Kỳ vọng |
+| Test | Minimal Setup | Expectation |
 | --- | --- | --- |
-| Cloud principal sai | Đổi role/service account trong test runtime | Danh tính thực tế được phát hiện; Vault login fail do binding |
-| Thiếu quyền ký GCP IAM | Bỏ `iam.serviceAccounts.signJwt` trong môi trường cô lập | Không tạo được proof; Vault ACL không bị đổ lỗi |
-| Vault auth role không bind principal | Giữ cloud credential hợp lệ, đổi binding trong Vault lab | Login bị từ chối ngay từ auth endpoint |
-| Vault role bind đúng nhưng token policy thiếu | Login thành công với token giới hạn | KV read trả `403` và `capabilities` không có `read` |
-| Nhầm KV v1 với KV v2 | Chỉ cấp `secret/apps/orders` rồi gọi KV v2 | Thao tác không được phép; sửa đúng `secret/data/apps/orders` |
-| Transit chỉ encrypt | Cấp `update` cho `transit/encrypt/orders`, không cho decrypt | Encrypt PASS, decrypt bị từ chối |
-| Token hết TTL, cloud identity còn hợp lệ | Token ngắn hạn và thử lại theo session management | Re-login/renew theo cấu hình hoặc trạng thái thất bại có kiểm soát |
-| Vault server thiếu quyền xác minh metadata | Gỡ quyền backend verifier trong lab thích hợp | Auth fail tại verifier, không nhầm thành policy của KV |
-| Rolling shutdown | Dừng context khi đang renew/retry | Dừng scheduler/resources theo ownership, không tiếp tục ghi secret |
+| Wrong cloud principal | Swap role/service account in test runtime | Actual identity detected; Vault login fails on binding |
+| Missing GCP IAM signing permission | Remove `iam.serviceAccounts.signJwt` in isolated env | Proof cannot be created; Vault ACL is not blamed |
+| Vault auth role omits principal binding | Keep valid cloud credentials, alter binding in lab Vault | Login rejected directly at auth endpoint |
+| Valid Vault role binding, missing token policy | Login succeeds with scoped token | KV read returns `403` and `capabilities` lacks `read` |
+| Confusing KV v1 with KV v2 | Grant only `secret/apps/orders`, then call KV v2 | Operation denied; fix to `secret/data/apps/orders` |
+| Transit encrypt-only | Grant `update` on `transit/encrypt/orders`, omit decrypt | Encrypt PASSES, decrypt denied |
+| Token TTL expired, cloud identity still valid | Short-lived token and retry via session management | Re-login/renew per config or controlled failure state |
+| Vault server lacks metadata verification permission | Remove backend verifier permission in suitable lab | Auth fails at verifier, not misdiagnosed as KV policy |
+| Rolling shutdown | Stop context during renew/retry | Schedulers/resources stop cleanly per ownership without leaking secrets |
 
-Tách quyền setup lab của Vault operator khỏi token thử nghiệm được cấp cho ứng dụng. Có thể sử dụng Vault dev/Testcontainers trong test, song chỉ dùng root token để dựng fixture và **không** chạy service nghiệp vụ bằng root token. Với AWS/Azure/GCP, dùng account/project/subscription test, không in nội dung assertion vào báo cáo.
+Separate the Vault operator's lab-setup privileges from test tokens issued to the application. You can use Vault dev/Testcontainers in tests, using a root token only to seed fixtures and **never** running business services under a root token. For AWS/Azure/GCP, use test accounts/projects/subscriptions and keep assertion contents out of reports.
 
-## 10. Quy trình xử lý sự cố 403 trong Spring Vault
+## 10. Troubleshooting 403s in Spring Vault
 
-Khi một request từ Java thất bại, hãy đi theo thứ tự sau:
+When a request from Java fails, follow this order:
 
-1. **Xác định pha lỗi.** Exception xuất phát khi client lấy cloud identity, gọi `auth/.../login` hay gọi `secret/...`/`transit/...`/`pki/...`? Giữ correlation ID để liên kết với log Vault.
-2. **Kiểm tra identity runtime.** Principal AWS/Azure/GCP thực tế có đúng workload mong đợi không? Credential ban đầu có hợp lệ và đủ quyền **tạo proof** theo auth method không?
-3. **Kiểm tra Vault auth role.** Mount path, role, audience/claim, principal/instance/project/subscription bindings và quyền verifier phù hợp chưa?
-4. **Kiểm tra token được cấp.** Token có policy dự kiến không, TTL còn hiệu lực không và client Java có thực sự dùng token vừa xác minh hay không?
-5. **Kiểm tra path và capabilities.** So sánh operation Spring Vault với API path thật; KV v2 cần `data` hoặc `metadata` tương ứng. Với Transit/PKI, đối chiếu method và role/key cụ thể.
-6. **Sửa tại lớp gây lỗi và kiểm tra lại.** IAM role thay đổi phải xác minh principal mới; Vault role/policy thay đổi phải thử login/token và thao tác tối thiểu. Không thử cấp admin rộng rồi giữ nguyên.
+1. **Identify the failing phase.** Did the exception occur while fetching cloud identity, calling `auth/.../login`, or calling `secret/...`/`transit/...`/`pki/...`? Preserve correlation IDs to match Vault logs.
+2. **Check runtime identity.** Is the actual AWS/Azure/GCP principal the intended workload? Are initial credentials valid and authorized to **create proof** for the auth method?
+3. **Check the Vault auth role.** Do mount path, role, audience/claims, principal/instance/project/subscription bindings, and verifier permissions align?
+4. **Check the issued token.** Does the token hold the expected policies, is its TTL valid, and is the Java client actually using that verified token?
+5. **Check paths and capabilities.** Match the Spring Vault operation to the real API path; KV v2 needs `data` or `metadata` as appropriate. For Transit/PKI, verify method and specific role/key.
+6. **Fix at the failing layer and re-verify.** IAM role changes require verifying the new principal; Vault role/policy changes require testing login/token and minimal operations. Never grant broad admin rights and leave them in place.
 
-Ví dụ kết quả điều tra hợp lệ:
+Example of a valid investigation conclusion:
 
-> `orders-service` trên AWS hiện dùng đúng role `orders-vault-login`, STS trả principal mong đợi và Vault login thành công. Token có policy `orders-kv-reader` nhưng thao tác thực tế là `POST /v1/transit/encrypt/orders`. Vault từ chối vì policy không có capability `update` tại `transit/encrypt/orders`. Nếu thiết kế yêu cầu encrypt, cấp quyền **tại Vault policy** cho path này, sau đó kiểm tra lại bằng token ứng dụng.
+> `orders-service` on AWS is currently using the right `orders-vault-login` role, STS returns the expected principal, and Vault login succeeds. The token carries policy `orders-kv-reader`, yet the actual call was `POST /v1/transit/encrypt/orders`. Vault denied it because the policy lacks the `update` capability on `transit/encrypt/orders`. If the design requires encryption, add permission **in the Vault policy** for that path, then re-test with the application token.
 
-## 11. Tự đánh giá
+## 11. Self-Assessment
 
-**Tình huống A.** Service account GCP có quyền đọc Cloud Storage và có thể lấy identity, nhưng gọi Vault `transit/encrypt/orders` bị `403` sau login. Có phải cấp thêm `storage.objects.get`? **Không.** Nếu login thành công, cần kiểm tra Vault token policy, path `transit/encrypt/orders` và capability `update`.
+**Scenario A.** A GCP service account has Cloud Storage read permissions and obtains an identity, yet calling Vault `transit/encrypt/orders` returns `403` after login. Should you add `storage.objects.get`? **No.** Since login succeeded, inspect the Vault token policy, path `transit/encrypt/orders`, and capability `update`.
 
-**Tình huống B.** AWS role ARN chạy thực tế khác role ARN bị giới hạn trong Vault IAM auth role. Có nên thêm `read` cho `secret/data/apps/orders`? **Chưa.** Vấn đề là Vault login bị chặn bởi identity binding; phải xác minh IAM principal và cấu hình Vault auth role trước.
+**Scenario B.** The actual runtime AWS role ARN differs from the role ARN constrained in the Vault IAM auth role. Should you add `read` for `secret/data/apps/orders`? **Not yet.** The problem is Vault login being blocked by identity binding; verify the IAM principal and Vault auth role configuration first.
 
-**Tình huống C.** Azure managed identity có `Contributor` trên subscription nhưng ứng dụng không đọc được KV v2 từ Vault. Azure `Contributor` có giúp không? **Không trực tiếp.** Cần chứng minh Managed Identity login Vault được rồi kiểm tra Vault policies và mount/path của KV.
+**Scenario C.** An Azure managed identity has `Contributor` on a subscription, yet the app cannot read KV v2 from Vault. Does Azure `Contributor` help? **Not directly.** Prove the Managed Identity can log in to Vault, then inspect Vault policies and the KV mount/path.
 
-**Tình huống D.** Vault token có `read` với `secret/data/apps/orders` nhưng Java gọi `opsForKeyValue("secret", KV_2).get("apps/orders")` trả `null`. Có chắc là thiếu Vault ACL? **Không.** Cần kiểm tra mount KV v2, path logic, dữ liệu tồn tại và tình trạng version; `null` có thể biểu thị secret không có tại path đó.
+**Scenario D.** The Vault token has `read` on `secret/data/apps/orders`, yet Java calling `opsForKeyValue("secret", KV_2).get("apps/orders")` returns `null`. Is it definitely missing a Vault ACL? **No.** Check the KV v2 mount, logical path, whether data exists, and version state; `null` can indicate no secret exists at that path.
 
-Khi luôn kiểm tra riêng **cloud identity/quyền tạo bằng chứng**, **Vault auth role** và **Vault token ACL**, nhóm phát triển Spring Vault có thể chẩn đoán chính xác lỗi, giới hạn đặc quyền và chứng minh được quyền truy cập thực tế tới KV, Transit, PKI mà không mở rộng IAM hoặc Vault policy không cần thiết.
-
+By consistently checking **cloud identity/proof-creation permissions**, **Vault auth roles**, and **Vault token ACLs** separately, Spring Vault teams can diagnose errors accurately, enforce least privilege, and prove actual access to KV, Transit, and PKI without unnecessarily widening IAM or Vault policies.

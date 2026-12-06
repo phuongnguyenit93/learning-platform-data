@@ -1,32 +1,32 @@
-# NOT_FOUND, exchange sai tên và channel bị đóng trong RabbitMQ
+# NOT_FOUND, Wrong Exchange Name, and Closed Channel in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một publisher Java hoặc Spring AMQP gọi `basicPublish("orders.eventz", "orders.created", ...)` và không thấy exception ngay. Chỉ một lát sau, ứng dụng ghi log `404 NOT_FOUND - no exchange 'orders.eventz' in vhost 'orders-prod'`, rồi những lần publish tiếp theo trên cùng channel thất bại với thông báo channel đã đóng. Tình huống này dễ bị chẩn đoán nhầm thành lỗi mạng, mất queue, lỗi consumer hoặc một vấn đề do RabbitMQ không thể tự reconnect.
+A Java or Spring AMQP publisher calls `basicPublish("orders.eventz", "orders.created", ...)` and sees no exception immediately. Moments later, the application logs `404 NOT_FOUND - no exchange 'orders.eventz' in vhost 'orders-prod'`, and subsequent publishes on that same channel fail stating the channel is closed. This scenario is easily misdiagnosed as a network failure, lost queue, consumer bug, or RabbitMQ failing to reconnect.
 
-Thực tế, trong **AMQP 0-9-1**, RabbitMQ yêu cầu publisher gửi message tới **một exchange có thật trong vhost của connection**. Publish tới exchange không tồn tại là lỗi giao thức: broker trả `channel.close` với reply code **`404 NOT_FOUND`**, và **channel đó không thể dùng tiếp**. Kết nối TCP/AMQP cha có thể vẫn sống và có thể mở channel mới sau khi sửa đúng nguyên nhân. Vì server thông báo lỗi bất đồng bộ, lệnh publish ban đầu đôi khi đã trả về mà ứng dụng vẫn chưa nhận được thông báo đóng channel.
+In reality, under **AMQP 0-9-1**, RabbitMQ requires publishers to send messages to **an exchange that actually exists in the connection's vhost**. Publishing to a non-existent exchange is a protocol error: the broker returns `channel.close` with reply code **`404 NOT_FOUND`**, and **that channel can no longer be used**. The parent TCP/AMQP connection may stay alive and open new channels once the root cause is fixed. Because the server notifies the error asynchronously, the initial publish call often returns before the app receives the channel-close notification.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module RabbitMQ. Phạm vi là hệ thống nhắn tin bất đồng bộ dùng exchange, queue, binding, routing key, Java Client/Spring AMQP, publisher confirms, consumer acknowledgements, retry/DLX, quorum queues và cluster.
+This lesson belongs to the **Troubleshooting** chapter of the RabbitMQ module. Scope covers asynchronous messaging systems using exchanges, queues, bindings, routing keys, Java Client/Spring AMQP, publisher confirms, consumer acknowledgements, retry/DLX, quorum queues, and clusters.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Đọc đúng `404 NOT_FOUND` trong log AMQP, hiểu vì sao chỉ **channel** bị đóng và khi nào nó ảnh hưởng tới **connection**.
-2. Phân biệt **exchange không tồn tại** với **exchange tồn tại nhưng routing key không khớp binding**, lỗi thiếu queue, thiếu quyền và declare sai thuộc tính.
-3. Kiểm tra đúng **vhost, exchange name, type, bindings, permissions và lifecycle triển khai** trước khi sửa ứng dụng.
-4. Bắt nguyên nhân đóng channel trong RabbitMQ Java Client và theo dõi confirm/return ở Spring AMQP.
-5. Sửa lỗi mà không tự tạo exchange sai tên, không retry vô hạn, không xóa queue hoặc đánh mất pending events.
-6. Xây dựng quy trình giám sát và bài kiểm thử staging có thể tái lập.
+1. Read `404 NOT_FOUND` accurately in AMQP logs, understanding why only the **channel** closes and when it impacts the **connection**.
+2. Distinguish a **non-existent exchange** from an **existing exchange whose routing key matches no binding**, missing queues, missing permissions, and property declaration mismatches.
+3. Inspect the **vhost, exchange name, type, bindings, permissions, and deployment lifecycle** before changing application code.
+4. Capture channel close reasons in RabbitMQ Java Client and track confirms/returns in Spring AMQP.
+5. Fix the error without blindly creating a misspelled exchange, retrying infinitely, deleting queues, or losing pending events.
+6. Build monitoring and reproducible staging tests.
 
-> **Phạm vi phiên bản:** Nội dung dựa trên RabbitMQ 4.x, RabbitMQ Java Client 5.x và Spring AMQP hiện hành. Các method/signature trong ví dụ cần đối chiếu dependency version thực tế. Các lệnh và đoạn mã gây lỗi chỉ dùng trên **staging/lab**, không phát message thử vào production khi chưa có kế hoạch và quyền phù hợp.
+> **Version scope:** Content is based on RabbitMQ 4.x, RabbitMQ Java Client 5.x, and current Spring AMQP. Check method/signature details against your actual dependency versions. Fault-inducing commands and snippets must run only in **staging/lab**, never publishing test messages into production without proper planning and authorization.
 
-## 1. Nhận diện triệu chứng: publish bị 404 rồi channel đóng
+## 1. Recognizing the Symptom: Publish Gets 404, Then Channel Closes
 
-### 1.1. Một chuỗi sự kiện điển hình
+### 1.1. A Typical Sequence of Events
 
 ```text
 Java Publisher                         RabbitMQ node
       |                                     |
-      | AMQP connection mở, vhost orders-prod|
+      | AMQP connection open, vhost orders-prod
       |---- channel.open ------------------>|
       |<--- channel.open-ok ----------------|
       |                                     |
@@ -34,20 +34,20 @@ Java Publisher                         RabbitMQ node
       |     exchange=orders.eventz          |
       |     routing_key=orders.created      |
       |                                     |
-      |                           Tìm exchange trong vhost
-      |                           -> KHÔNG TỒN TẠI
+      |                           Look up exchange in vhost
+      |                           -> DOES NOT EXIST
       |                                     |
       |<--- channel.close ------------------|
       |     404 NOT_FOUND                   |
       |     no exchange orders.eventz       |
       |---- channel.close-ok -------------->|
       |                                     |
-      | channel CLOSED; connection có thể vẫn OPEN
+      | channel CLOSED; connection may stay OPEN
       |                                     |
-      | new Channel trên connection hợp lệ vẫn có thể mở
+      | a new Channel on the valid connection can still open
 ```
 
-Ví dụ log **minh họa**, không phải output cố định từ một phiên bản RabbitMQ:
+**Illustrative** log example, not fixed output from one RabbitMQ version:
 
 ```text
 Channel shutdown: reply-code=404
@@ -56,257 +56,257 @@ class-id=60, method-id=40
 Channel is already closed due to channel-level exception
 ```
 
-Với `class-id=60` và `method-id=40` trong AMQP 0-9-1, method gây lỗi là `basic.publish`. Broker có thể biểu diễn tên class/method hoặc thông báo bằng cách khác tùy client/logging. **Đọc reply code, reply text, exchange và vhost**, đừng chỉ tìm cụm "connection lost".
+With `class-id=60` and `method-id=40` in AMQP 0-9-1, the failing method is `basic.publish`. The broker/client may format class/method names or messages differently by library/logging config. **Read the reply code, reply text, exchange, and vhost** rather than only searching for "connection lost."
 
-### 1.2. Vì sao lần publish đầu tiên chưa chắc ném exception ngay?
+### 1.2. Why Doesn't the First Publish Always Throw Immediately?
 
-`basic.publish` là thao tác gửi bất đồng bộ: client gửi frames, không chờ một response `basic.publish-ok`. Broker xử lý sau đó và nếu exchange không tồn tại thì gửi `channel.close`.
+`basic.publish` is an asynchronous send: the client writes frames without waiting for a `basic.publish-ok` response. The broker processes them afterward and sends `channel.close` if the exchange is missing.
 
-Do đó:
+Consequently:
 
-- `channel.basicPublish(...)` có thể trả về bình thường trước khi client nhận `404`.
-- `addShutdownListener` hoặc logging của Java Client có thể ghi lỗi **sau** lời gọi publish.
-- Lần gửi tiếp theo, `waitForConfirmsOrDie` hoặc một RPC method trên channel đã đóng có thể ném exception.
-- Không được kết luận "message đã vào queue" chỉ vì hàm `basicPublish` không ném lỗi.
-- Nếu có nhiều message in-flight trên cùng channel, cần đối chiếu publisher confirms để xác định message nào chưa có kết quả.
+- `channel.basicPublish(...)` may return normally before the client receives `404`.
+- `addShutdownListener` or Java Client logging may log the error **after** the publish call returns.
+- The next publish, `waitForConfirmsOrDie`, or an RPC method on the closed channel throws an exception.
+- Never conclude "the message reached the queue" just because `basicPublish` did not throw.
+- If multiple messages were in-flight on that channel, reconcile publisher confirms to identify which messages lack an outcome.
 
-**Lỗi không phải thông báo business consumer xử lý thất bại.** Exchange lookup diễn ra ở bước publish, trước khi consumer có cơ hội nhận message.
+**This error does not mean a business consumer failed processing.** The exchange lookup fails at publish time before any consumer can receive the message.
 
-### 1.3. "Channel closed" khác "connection closed"
+### 1.3. "Channel Closed" vs "Connection Closed"
 
-| Thứ bị đóng | Phạm vi | Khả năng phục hồi |
+| What Closed | Scope | Recovery |
 | --- | --- | --- |
-| **AMQP Channel** | Một logical channel thuộc connection | Không dùng lại object channel đã đóng; sửa nguyên nhân và mở channel mới/để framework quản lý |
-| **AMQP Connection** | TCP/TLS connection cùng mọi channels trên nó | Cần reconnect hoặc để client/framework recovery sau lỗi kết nối |
-| **Consumer subscription** | Đăng ký nhận message trên một channel | Khi channel chết, consumer đăng ký trên channel đó ngừng; message chưa ACK có thể được requeue |
-| **Queue/exchange** | Broker topology, thuộc vhost | Không được tạo hoặc xóa tùy tiện chỉ để xóa lỗi channel |
+| **AMQP Channel** | One logical channel inside a connection | Do not reuse the closed channel object; fix the cause and open a new channel / let the framework manage it |
+| **AMQP Connection** | TCP/TLS connection and all channels on it | Must reconnect or rely on client/framework recovery after connectivity issues |
+| **Consumer subscription** | Subscription consuming messages on a channel | When its channel dies, that subscription stops; unacked messages may be requeued |
+| **Queue/exchange** | Broker topology within a vhost | Never create or delete arbitrarily just to clear a channel error |
 
-Một connection có thể có 20 channels; một channel bị broker đóng vì `404` không nhất thiết làm 19 channels khác chết. Nhưng nếu ứng dụng dùng **một channel duy nhất** cho cả publisher và consumer, lỗi publish có thể làm mất luôn consumer subscription trên channel đó.
+One connection can carry 20 channels; one channel closed by `404` does not kill the other 19 channels. However, if an app shares a **single channel** for both publishing and consuming, a publish error can also terminate the consumer subscription on that channel.
 
-## 2. Exchange, queue, binding, routing key: xác định chính xác lỗi ở đâu
+## 2. Exchange, Queue, Binding, Routing Key: Pinpointing the Exact Failure
 
-### 2.1. Luồng AMQP cơ bản
+### 2.1. Basic AMQP Flow
 
 ```mermaid
 flowchart LR
     P["Java / Spring publisher"] -->|"basic.publish(exchange, routingKey)"| E["Exchange orders.events"]
     E -->|"binding key orders.created"| Q["Queue orders.created.q"]
     Q --> C["Consumer: process + basic.ack"]
-    E -.->|"không match binding, mandatory=true"| R["basic.return NO_ROUTE"]
-    P -.->|"exchange không tồn tại"| F["channel.close 404 NOT_FOUND"]
+    E -.->|"no matching binding, mandatory=true"| R["basic.return NO_ROUTE"]
+    P -.->|"exchange does not exist"| F["channel.close 404 NOT_FOUND"]
 ```
 
-Ba tham số thường bị nhầm:
+Three parameters that are frequently confused:
 
-| Tham số | Ví dụ | Vai trò |
+| Parameter | Example | Role |
 | --- | --- | --- |
-| **Exchange name** | `orders.events` | Tên resource nhận publication; phải tồn tại trong vhost |
-| **Routing key** | `orders.created` | Chuỗi exchange dùng để quyết định routing theo type/bindings |
-| **Queue name** | `orders.created.q` | Destination thực sự lưu message nếu routing thành công |
+| **Exchange name** | `orders.events` | Resource receiving the publication; must exist in the vhost |
+| **Routing key** | `orders.created` | String used by the exchange to decide routing based on type/bindings |
+| **Queue name** | `orders.created.q` | Actual destination storing the message if routing succeeds |
 
-Ví dụ đúng khi exchange `orders.events` đã tồn tại, queue đã bind:
+Correct example when exchange `orders.events` exists and the queue is bound:
 
 ```java
 channel.basicPublish(
-    "orders.events",     // EXCHANGE tồn tại
-    "orders.created",    // ROUTING KEY match binding
+    "orders.events",     // Existing EXCHANGE
+    "orders.created",    // ROUTING KEY matching binding
     null,
     payload);
 ```
 
-Ví dụ thường sai:
+Common mistake:
 
 ```java
-// Sai nếu "orders.created.q" chỉ là QUEUE NAME,
-// không có exchange nào có đúng tên đó:
+// Wrong if "orders.created.q" is only a QUEUE NAME,
+// and no exchange has that exact name:
 channel.basicPublish("orders.created.q", "orders.created", null, payload);
 ```
 
-Đổi tên queue sang vị trí exchange làm RabbitMQ tìm một exchange `orders.created.q`, không tìm queue theo tên đó. Nếu exchange ấy không tồn tại, lỗi có thể là `404 NOT_FOUND`.
+Passing a queue name in the exchange argument makes RabbitMQ look for an exchange named `orders.created.q`, not a queue by that name. If no such exchange exists, the error is `404 NOT_FOUND`.
 
-### 2.2. Default exchange là trường hợp đặc biệt
+### 2.2. Default Exchange Is a Special Case
 
-Default exchange luôn tồn tại và có tên **chuỗi rỗng `""`** trong AMQP 0-9-1. Khi queue được tạo, RabbitMQ tự gắn một implicit binding vào default exchange bằng routing key bằng **tên queue**.
+The default exchange always exists and has the **empty string `""`** name in AMQP 0-9-1. When a queue is created, RabbitMQ implicitly binds it to the default exchange using a routing key equal to the **queue name**.
 
 ```java
-// Gửi trực tiếp tới queue đã tồn tại qua DEFAULT EXCHANGE:
+// Send directly to an existing queue via the DEFAULT EXCHANGE:
 channel.basicPublish(
-    "",                 // tên exchange mặc định
-    "orders.created.q", // routing key = tên QUEUE
+    "",                 // default exchange name
+    "orders.created.q", // routing key = QUEUE name
     null,
     payload);
 ```
 
-Điều này **không** có nghĩa `queueDeclare` tự tạo exchange có cùng tên queue. Cũng không phải đổi exchange thành `"amq.default"`: tên mặc định dùng trong `basic.publish` là **`""`**, không phải chuỗi `"amq.default"`.
+This **does not** mean `queueDeclare` creates an exchange with the queue's name. Nor should you pass `"amq.default"` as the exchange name: the name used in `basic.publish` is **`""`**, not `"amq.default"`.
 
-Nếu queue `orders.created.q` chưa tồn tại, publish qua default exchange **không gây "no exchange" 404** vì default exchange vẫn tồn tại; message có thể trở thành **unroutable** và cần `mandatory/basic.return` để phát hiện.
+If queue `orders.created.q` does not exist yet, publishing via the default exchange **does not trigger "no exchange" 404** because the default exchange always exists; instead the message becomes **unroutable** and requires `mandatory/basic.return` to detect.
 
-### 2.3. Exchange có tính phân biệt hoa/thường và thuộc vhost
+### 2.3. Exchanges Are Case-Sensitive and Vhost-Scoped
 
-- `orders.events` và `Orders.Events` là **hai tên khác nhau**.
-- `orders.events` trong vhost `/` và trong `orders-prod` là **hai resources khác nhau**.
-- Khoảng trắng cuối chuỗi, lỗi copy config, prefix/suffix `.v1`/`.v2` có thể tạo tên không khớp.
-- Exchange type `direct`, `topic`, `fanout`, `headers` chi phối routing; **sai routing key** thường không dẫn đến "no exchange".
-- Các exchange hệ thống như `amq.direct`, `amq.topic` được broker tạo sẵn khi vhost được tạo; custom exchange phải do ứng dụng/IaC owner khai báo.
+- `orders.events` and `Orders.Events` are **two different names**.
+- `orders.events` in vhost `/` and in `orders-prod` are **two different resources**.
+- Trailing whitespace, copy-paste errors, or `.v1`/`.v2` prefixes/suffixes cause mismatches.
+- Exchange types `direct`, `topic`, `fanout`, `headers` govern routing; a **wrong routing key** does not cause "no exchange."
+- System exchanges like `amq.direct` and `amq.topic` are pre-created when a vhost is created; custom exchanges must be declared by the app/IaC owner.
 
-Một exchange có cùng tên tồn tại ở **node khác cùng cluster/vhost** không phải cách giải thích thường gặp: exchange definitions thuộc namespace vhost của cluster. Nếu một node không thấy resource còn node khác thấy, phải kiểm tra cluster membership, partition, stale endpoints hoặc thực sự đang kết nối tới **hai cluster khác nhau**.
+An exchange existing on **another node in the same cluster/vhost** is not a normal explanation: exchange definitions belong to the cluster's vhost namespace. If one node sees a resource and another does not, inspect cluster membership, partitions, stale endpoints, or whether you are actually hitting **two separate clusters**.
 
-## 3. Phân biệt các loại lỗi trước khi sửa
+## 3. Distinguishing Error Types Before Fixing
 
-| Tình huống | Phản ứng thường gặp | Channel có bị đóng? | Hướng xử lý |
+| Scenario | Typical Reaction | Channel Closed? | Remediation |
 | --- | --- | --- | --- |
-| Publish tới **exchange không tồn tại** | **`404 NOT_FOUND`**, `channel.close` | **Có** | Sửa exchange/vhost hoặc khai báo đúng resource qua owner |
-| `exchangeDeclarePassive` cho exchange vắng mặt | **`404 NOT_FOUND`** | **Có** | Kiểm tra bằng CLI/API hoặc probe channel dùng một lần |
-| Consume từ queue không tồn tại | **`404 NOT_FOUND`** | **Có** | Sửa queue name, vhost, startup order |
-| Bind vào exchange/queue không tồn tại | **`404 NOT_FOUND`** | **Có** | Kiểm tra cả source/destination trong binding |
-| Exchange tồn tại, không có matching queue, `mandatory=false` | Message có thể bị drop hoặc alternate-exchange xử lý | **Không do lỗi này** | Bật returns, kiểm tra binding/routing |
-| Exchange tồn tại, không route, `mandatory=true` | `basic.return`, thường **`312 NO_ROUTE`** | **Không do lỗi này** | Return callback, routing matrix, binding |
-| Thiếu quyền `write`/`configure`/`read` | **`403 ACCESS_REFUSED`** | Thường **có** với lỗi protocol liên quan | Sửa permission bằng đúng owner, không tạo resource tùy tiện |
-| Redeclare queue/exchange với thuộc tính không tương đương | **`406 PRECONDITION_FAILED`** | **Có** | So sánh type/durable/arguments, versioned topology |
-| Dùng exclusive queue của connection khác | **`405 RESOURCE_LOCKED`** | **Có** | Xem queue ownership và lifecycle |
-| Node memory/disk alarm | Publishing connections bị back-pressure/blocked | **Không phải 404** | Xem `rabbitmq-diagnostics alarms` và resource metrics |
-| TCP/TLS/DNS bị lỗi | Connection timeout, reset, handshake error | Có thể mất **connection** | Kiểm tra network/TLS/heartbeat, không gán nhầm 404 |
-| Consumer handler ném exception | NACK/requeue/DLQ tùy framework | Không mặc nhiên 404 | Xử lý consumer retry/poison message |
+| Publish to **missing exchange** | **`404 NOT_FOUND`**, `channel.close` | **Yes** | Fix exchange/vhost or provision via owner |
+| `exchangeDeclarePassive` for missing exchange | **`404 NOT_FOUND`** | **Yes** | Inspect via CLI/API or disposable probe channel |
+| Consume from missing queue | **`404 NOT_FOUND`** | **Yes** | Fix queue name, vhost, startup order |
+| Bind to missing exchange/queue | **`404 NOT_FOUND`** | **Yes** | Check both source and destination in binding |
+| Exchange exists, no matching queue, `mandatory=false` | Message dropped or routed via alternate exchange | **Not from this** | Enable returns, check binding/routing |
+| Exchange exists, unroutable, `mandatory=true` | `basic.return`, usually **`312 NO_ROUTE`** | **Not from this** | Return callback, routing matrix, binding |
+| Missing `write`/`configure`/`read` permission | **`403 ACCESS_REFUSED`** | Usually **yes** on protocol errors | Fix permissions via owner; do not create random resources |
+| Redeclare queue/exchange with inequivalent properties | **`406 PRECONDITION_FAILED`** | **Yes** | Compare type/durable/arguments, versioned topology |
+| Access exclusive queue of another connection | **`405 RESOURCE_LOCKED`** | **Yes** | Inspect queue ownership and lifecycle |
+| Node memory/disk alarm | Publishing connections throttled/blocked | **Not 404** | Check `rabbitmq-diagnostics alarms` and resource metrics |
+| TCP/TLS/DNS failure | Connection timeout, reset, handshake error | May drop **connection** | Check network/TLS/heartbeat; do not mislabel as 404 |
+| Consumer handler throws exception | NACK/requeue/DLQ per framework | Not inherently 404 | Handle consumer retry/poison message |
 
-**Quy tắc chẩn đoán nhanh:** Có `404` + `no exchange '...'` → truy tìm đúng **exchange**. Có `312 NO_ROUTE` → exchange thường đã tồn tại; kiểm tra **binding/routing key**. Có `406` → kiểm tra **declaration equivalence**, không tự xóa queue để sửa.
+**Quick diagnostic rule:** `404` + `no exchange '...'` → track down the exact **exchange**. `312 NO_ROUTE` → exchange usually exists; inspect **binding/routing key**. `406` → inspect **declaration equivalence**, never delete queues to work around it.
 
-### 3.1. Hai trường hợp "message không vào queue" nhưng khác nguyên nhân
+### 3.1. Two "Message Never Reached Queue" Cases with Different Causes
 
-**A — Exchange không tồn tại:**
+**A — Exchange does not exist:**
 
 ```text
 basic.publish(exchange="orders.eventz", routingKey="orders.created")
-      -> exchange lookup thất bại
+      -> exchange lookup fails
       -> channel.close(404 NOT_FOUND)
-      -> Không có basic.return cho lỗi missing exchange
-      -> Channel không thể publish tiếp
+      -> No basic.return for missing exchange errors
+      -> Channel can no longer publish
 ```
 
-**B — Exchange có, không có matching binding:**
+**B — Exchange exists, no matching binding:**
 
 ```text
 basic.publish(exchange="orders.events", routingKey="orders.create")
-      -> exchange tồn tại
-      -> không match queue nào
+      -> exchange exists
+      -> matches no queue
       -> mandatory=true: basic.return(312 NO_ROUTE)
-      -> publisher confirm có thể vẫn ACK publication unroutable
-      -> Channel vẫn hoạt động
+      -> publisher confirm may still ACK the unroutable publish
+      -> Channel stays open
 ```
 
-Khi có **alternate exchange**, RabbitMQ có thể route message qua alternate exchange; hành vi returns phải được kiểm tra theo topology thực tế. Không mặc định message bị drop nếu đã cấu hình alternate exchange.
+With an **alternate exchange**, RabbitMQ can route the message via the alternate exchange; return behavior must be verified against the actual topology. Never assume a message is dropped if an alternate exchange is configured.
 
-### 3.2. Publisher confirm ACK không đồng nghĩa consumer nhận message
+### 3.2. Publisher Confirm ACK Does Not Mean a Consumer Received the Message
 
-Với exchange tồn tại nhưng message **unroutable**, broker có thể gửi publisher confirm ACK sau khi đã xác nhận không route được tới queue nào. Nếu `mandatory=true`, `basic.return` được gửi **trước confirm** cho publication đó. Vì vậy cần **cả confirms và returns** để phân biệt message đã được broker xử lý với message thực sự route tới ít nhất một queue.
+When an exchange exists but a message is **unroutable**, the broker can still send a publisher confirm ACK after confirming no queue matched. With `mandatory=true`, `basic.return` is delivered **before the confirm** for that publication. Therefore you need **both confirms and returns** to distinguish broker-processed publications from messages actually routed to at least one queue.
 
-Với exchange **không tồn tại**, không có tuyến để thực hiện; broker đóng channel thay vì gửi `basic.return`. Spring AMQP có thể báo confirm negative với closure reason nếu bật correlated confirms, nhưng ứng dụng không được phụ thuộc vào một callback cụ thể luôn đến sau mọi kiểu lỗi.
+When the exchange **does not exist**, routing never runs; the broker closes the channel instead of sending `basic.return`. Spring AMQP may pass the closure reason to a negative confirm if correlated confirms are enabled, yet applications must not depend on a specific callback always firing after every failure mode.
 
-## 4. Các nguyên nhân phổ biến của `404 no exchange`
+## 4. Common Causes of `404 no exchange`
 
-| Nguyên nhân | Ví dụ | Bằng chứng cần thu thập |
+| Cause | Example | Evidence to Collect |
 | --- | --- | --- |
-| **Sai chính tả** | `orders.eventz` thay vì `orders.events` | Tên trong log vs config/CLI/API |
-| **Đảo tên exchange với queue** | Exchange arg = `orders.created.q` | Đối chiếu Java `basicPublish` hoặc `RabbitTemplate.convertAndSend` overload |
-| **Sai vhost** | Client dùng `/`, exchange tạo ở `orders-prod` | Effective connection vhost, `list_exchanges -p` |
-| **Deploy publisher trước topology** | Service start trước RabbitAdmin/IaC bootstrap | Deployment events, RabbitAdmin logs, startup timestamps |
-| **Resource bị xóa/retire** | Admin xóa `orders.events` hoặc old version v1 | Audit, definitions/IaC diff, recent change tickets |
-| **Sai version sau cutover** | Publisher gửi `orders.events.v2` nhưng resource mới chưa tạo | Release config, feature flags, versioned routing |
-| **Auto-delete exchange** | Exchange có `auto_delete=true` và binding cuối bị xóa | Exchange properties, consumer/binding lifecycle |
-| **Kết nối nhầm cluster** | `rmq-staging` vs `rmq-prod` qua DNS/Service/LB | Server node/cluster name, endpoint, certificates |
-| **Provisioning thất bại** | App thiếu `configure`, `RabbitAdmin` declaration failed | Broker logs, Spring startup logs, permission errors |
-| **Topology recovery không thành công** | Exchange/binding không được redeclare sau reconnect | Recovery logs, app ownership, queues/exchanges hiện tại |
-| **Publisher dùng tên từ dữ liệu không tin cậy** | Exchange name thay theo request/customer input | Code path, config validation, allowlist |
+| **Typo** | `orders.eventz` instead of `orders.events` | Log name vs config/CLI/API |
+| **Swapped exchange and queue names** | Exchange arg = `orders.created.q` | Compare Java `basicPublish` or `RabbitTemplate.convertAndSend` overload |
+| **Wrong vhost** | Client uses `/`, exchange created in `orders-prod` | Effective connection vhost, `list_exchanges -p` |
+| **Publisher deployed before topology** | Service starts before `RabbitAdmin`/IaC bootstrap | Deployment events, `RabbitAdmin` logs, startup timestamps |
+| **Resource deleted/retired** | Admin deleted `orders.events` or old v1 | Audit logs, definitions/IaC diff, recent change tickets |
+| **Version mismatch after cutover** | Publisher sends to `orders.events.v2` before creation | Release config, feature flags, versioned routing |
+| **Auto-delete exchange** | Exchange has `auto_delete=true` and last binding was removed | Exchange properties, consumer/binding lifecycle |
+| **Connected to wrong cluster** | `rmq-staging` vs `rmq-prod` via DNS/Service/LB | Server node/cluster name, endpoint, certificates |
+| **Provisioning failed** | App lacked `configure`; `RabbitAdmin` declaration failed | Broker logs, Spring startup logs, permission errors |
+| **Topology recovery failed** | Exchange/binding not redeclared after reconnect | Recovery logs, app ownership, current queues/exchanges |
+| **Publisher derives name from untrusted input** | Exchange name varies by request/customer input | Code path, config validation, allowlist |
 
-Đôi khi **exchange thực sự tồn tại** nhưng publisher vẫn ghi `404`: hãy đối chiếu chính **vhost và cluster mà connection có lỗi đang sử dụng**, không chỉ mở Management UI ở một endpoint khác rồi cho rằng đã chứng minh resource tồn tại.
+Sometimes the **exchange really exists** while the publisher still logs `404`: always verify the exact **vhost and cluster used by the failing connection**, rather than opening Management UI on another endpoint and assuming the resource exists.
 
-### 4.1. Không tự tạo exchange dựa trên lỗi nếu chưa biết owner
+### 4.1. Never Auto-Create Exchanges on Error Without Knowing the Owner
 
-Một phương án chữa cháy nguy hiểm:
+A dangerous hotfix:
 
 ```java
-// KHÔNG NÊN LÀM mỗi khi gặp NOT_FOUND:
+// DO NOT DO THIS whenever hitting NOT_FOUND:
 // channel.exchangeDeclare("orders.eventz", "topic", true);
-// Bây giờ đã tạo một exchange SAI TÊN, vẫn có thể không có bindings.
+// You just created a MISSPELLED exchange, likely with zero bindings.
 ```
 
-Cách này có thể làm biến mất `404` nhưng khiến message bị **unroutable** và thất lạc nếu không bật returns; ngoài ra còn tạo configuration drift và bypass topology ownership.
+That silences the `404` while turning messages **unroutable** and silently losing them if returns are disabled; it also introduces configuration drift and bypasses topology ownership.
 
-Đúng hơn: kiểm tra danh sách exchange **mong đợi** trong IaC/Spring beans, xác minh tên chính tả/vhost và deploy topology đúng một lần theo owner. Nếu exchange đã bị xóa nhầm, phục hồi **đúng type, durable, bindings, permissions và DLX liên quan** trước khi mở publisher.
+Better approach: check the **expected** exchange list in IaC/Spring beans, verify spelling/vhost, and deploy the topology properly through its owner. If an exchange was accidentally deleted, restore its **exact type, flags, bindings, permissions, and related DLXs** before reopening the publisher.
 
-## 5. Runbook 5 phút đầu: khoanh vùng thay vì retry liên tục
+## 5. First 5-Minute Runbook: Isolate Instead of Retrying Continuously
 
-**Giả định:** Một publisher Java log `NOT_FOUND - no exchange 'orders.eventz' in vhost 'orders-prod'`, message rate giảm, có publisher confirms chưa rõ kết quả.
+**Scenario:** A Java publisher logs `NOT_FOUND - no exchange 'orders.eventz' in vhost 'orders-prod'`, message rate drops, and some publisher confirms are unsettled.
 
-### Bước 1 — Giữ bằng chứng và giảm tác động
+### Step 1 — Preserve Evidence and Limit Impact
 
-1. Ghi timestamp, service/instance, connection name, broker endpoint, vhost, exchange/routing key, `reply-code=404` và channel ID.
-2. Đánh dấu các event **chưa nhận publisher confirm** là `PENDING/UNKNOWN` trong outbox; **không** đánh dấu thành công chỉ vì `basicPublish` trả về.
-3. Dùng circuit breaker/rate limit để **ngừng retry vô hạn** vào exchange sai; bảo toàn event ở outbox hoặc upstream durable storage.
-4. Kiểm tra khách hàng bị ảnh hưởng, số event tạo mới, event pending và backpressure để xác định mức độ incident.
+1. Record timestamp, service/instance, connection name, broker endpoint, vhost, exchange/routing key, `reply-code=404`, and channel ID.
+2. Mark events **without publisher confirms** as `PENDING/UNKNOWN` in the outbox; **never** mark them successful just because `basicPublish` returned.
+3. Use a circuit breaker/rate limit to **stop infinite retries** to the bad exchange while preserving events in the outbox or durable upstream storage.
+4. Assess affected customers, newly created events, pending events, and backpressure to gauge incident severity.
 
-Không restart toàn cluster, không purge queue và không tự đổi permissions trước khi xác định nguyên nhân.
+Do not restart the entire cluster, purge queues, or change permissions before identifying the root cause.
 
-### Bước 2 — Đọc log đúng chỗ
+### Step 2 — Read Logs in the Right Places
 
-- **Application log:** `ShutdownSignalException`/`AlreadyClosedException`/Spring AMQP callback, bao gồm nguyên nhân gốc.
-- **RabbitMQ server log:** channel exception `not_found`, exchange name và vhost; xem node mà connection thực sự đi tới.
-- **Spring RabbitAdmin log:** việc tự khai báo exchange/queue/binding đã chạy chưa, có lỗi 403/406 ở startup không?
-- **Deployment events:** vừa thay release/feature flag/vhost/topology hay có người xóa resource không?
+- **Application logs:** `ShutdownSignalException`/`AlreadyClosedException`/Spring AMQP callbacks, including root causes.
+- **RabbitMQ server logs:** channel exception `not_found`, exchange name, and vhost on the node the connection actually hit.
+- **Spring `RabbitAdmin` logs:** did auto-declaration run, or did startup hit 403/406?
+- **Deployment events:** did a recent release, feature flag, vhost change, or manual deletion occur?
 
-Một exception thứ hai như `AlreadyClosedException` thường là **hậu quả** của 404 đầu tiên, không phải nguyên nhân gốc. Tìm **lỗi xuất hiện đầu tiên** theo timeline.
+Secondary exceptions like `AlreadyClosedException` are usually **consequences** of the initial 404, not the root cause. Find the **earliest error** on the timeline.
 
-### Bước 3 — Kiểm tra đúng vhost/cluster
+### Step 3 — Check the Exact Vhost/Cluster
 
 ```bash
-# Chỉ đọc: thông tin cluster/node, alarms và vhost
+# Read-only: cluster/node status, alarms, and vhosts
 rabbitmqctl cluster_status
 rabbitmq-diagnostics status
 rabbitmq-diagnostics alarms
 rabbitmqctl list_vhosts
 
-# Tìm exchange trong vhost từ log (KHÔNG mặc định /)
+# Find exchanges in the vhost from the log (DO NOT default to /)
 rabbitmqctl -p orders-prod list_exchanges \
   name type durable auto_delete internal
 
-# Tìm routing/binding sau khi xác minh exchange tồn tại
+# Check routing/bindings once the exchange is verified
 rabbitmqctl -p orders-prod list_bindings
 
-# Tìm queue đích và backlog
+# Check target queues and backlog
 rabbitmqctl -p orders-prod list_queues \
   name type state messages_ready messages_unacknowledged consumers
 
-# Kiểm tra quyền của user publisher trong vhost
+# Check publisher user permissions in the vhost
 rabbitmqctl -p orders-prod list_permissions
 ```
 
-Nếu broker không chạy ngay trên máy shell, thêm `-n rabbit@<node>` theo node đã xác minh. Không dùng `-p /` hoặc một cluster khác vì dễ tạo **kết quả "có exchange" nhưng không liên quan tới sự cố**.
+If the broker is not local to the shell, add `-n rabbit@<node>` targeting the verified node. Never use `-p /` or another cluster, which easily yields a **false "exchange exists" result unrelated to the incident**.
 
-### Bước 4 — Chốt root cause trước khi thay đổi
+### Step 4 — Confirm Root Cause Before Changing Anything
 
-| Kết quả | Chẩn đoán ưu tiên |
+| Finding | Priority Diagnosis |
 | --- | --- |
-| Chỉ có `orders.events`, không có `orders.eventz` | Typo/app config |
-| Exchange có trong `/`, không có trong `orders-prod` | Client vhost sai hoặc topology provision sai vhost |
-| Exchange v2 không có, v1 còn | Thiếu bước provision trước khi bật feature flag |
-| Exchange không có ở cluster đúng, change ticket vừa delete | Topology bị xóa, cần restore resource **đúng** |
-| Exchange có, nhưng `basic.return NO_ROUTE` | Không phải 404 missing exchange; sai binding/routing |
-| Exchange có, lỗi là `403` | Permission vấn đề; không phải lookup missing exchange |
-| Exchange có, lỗi `406` khi app khởi động | Declaration mismatch; migration/versioning |
+| Only `orders.events` exists, not `orders.eventz` | Typo / app config |
+| Exchange exists in `/`, missing in `orders-prod` | Wrong client vhost or topology provisioned in wrong vhost |
+| Exchange v2 missing, v1 still present | Provisioning step missed before enabling feature flag |
+| Exchange missing in right cluster; recent delete ticket | Topology deleted; restore the **exact** resource |
+| Exchange exists, yet `basic.return NO_ROUTE` occurs | Not 404 missing exchange; wrong binding/routing |
+| Exchange exists, error is `403` | Permission issue; not a missing-exchange lookup |
+| Exchange exists, error `406` at app startup | Declaration mismatch; migration/versioning |
 
-### Bước 5 — Phục hồi có kiểm chứng
+### Step 5 — Verified Recovery
 
-1. Áp dụng bản sửa **ở đúng nơi sở hữu**: app config, Spring bean, IaC/Operator definitions hoặc provisioning pipeline.
-2. Xác minh exchange đã có **đúng type/flags và bindings**, queue đích healthy và permissions chính xác.
-3. Tạo **channel mới** hoặc để Spring/Java Client quản lý recovery; object channel đã đóng không dùng lại được.
-4. Kiểm thử **một** publication với event ID thử nghiệm trên staging/đường an toàn, bật `mandatory` + confirms + returns; xác nhận queue nhận đúng.
-5. Mở publisher có rate limit; replay các events `PENDING/UNKNOWN` theo event ID ổn định với idempotent consumers.
-6. Kiểm tra published/confirmed/returned rates, queue backlog, consumer ACK/DLQ và độ trễ nghiệp vụ.
+1. Apply the fix **in the owning source**: app config, Spring bean, IaC/Operator definitions, or provisioning pipeline.
+2. Verify the exchange exists with **right type/flags and bindings**, target queues are healthy, and permissions match.
+3. Open a **new channel** or let Spring/Java Client manage recovery; closed channel objects cannot be reused.
+4. Test **one** publication with a test event ID in staging/safe path with `mandatory` + confirms + returns enabled; verify the queue receives it.
+5. Re-enable the publisher with rate limiting; replay `PENDING/UNKNOWN` events using stable event IDs to idempotent consumers.
+6. Monitor published/confirmed/returned rates, queue backlog, consumer ACKs/DLQ, and business lag.
 
-## 6. Kiểm tra qua Management HTTP API mà không gây thay đổi
+## 6. Read-Only Verification via Management HTTP API
 
-Plugin `rabbitmq_management` có endpoint kiểm tra exchange/queue/binding; đây là cách tốt để lấy bằng chứng nếu bạn không có shell CLI trên node.
+The `rabbitmq_management` plugin exposes endpoints to inspect exchanges/queues/bindings—ideal for gathering evidence when you lack shell CLI access on nodes.
 
-### 6.1. Endpoints read-only
+### 6.1. Read-Only Endpoints
 
 ```http
 GET /api/exchanges/orders-prod
@@ -316,19 +316,19 @@ GET /api/queues/orders-prod/orders.created.q
 GET /api/overview
 ```
 
-HTTP API cần xác thực và thường nằm ở port 15672 (HTTP) hoặc cổng TLS do hệ thống cấu hình, không liên quan trực tiếp tới AMQP port 5672/5671. Với default vhost `/` phải encode thành `%2F` trong URL:
+The HTTP API requires authentication and usually runs on port 15672 (HTTP) or your configured TLS port, independent of AMQP ports 5672/5671. The default vhost `/` must be percent-encoded as `%2F` in URLs:
 
 ```http
 GET /api/exchanges/%2F
 GET /api/exchanges/%2F/orders.events
 ```
 
-Trong URL thực còn phải percent-encode tên exchange có ký tự đặc biệt. **HTTP status 404** từ API chứng minh endpoint/resource không tìm thấy theo path/ngữ cảnh của request; nó **không phải cùng một thông báo protocol** với `channel.close 404`, dù hai dấu hiệu có thể củng cố nhau khi kiểm tra đúng cluster/vhost.
+Exchange names with special characters must also be percent-encoded. An **HTTP 404** from the API proves the endpoint/resource was not found for that request path/context; it is **not the same protocol message** as `channel.close 404`, though both corroborate one another when checking the right cluster/vhost.
 
-### 6.2. Ví dụ curl an toàn bằng file credentials
+### 6.2. Safe `curl` Example Using a Credentials File
 
 ```bash
-# Đọc trong môi trường được phép; không đưa password vào URL/terminal history.
+# Run in an authorized environment; never expose passwords in URLs/terminal history.
 API="https://rmq-mgmt.internal:15671"
 NETRC="/secure/path/rabbitmq-monitor.netrc"
 
@@ -345,15 +345,15 @@ curl --fail --silent --show-error \
   "$API/api/queues/orders-prod/orders.created.q"
 ```
 
-Đây là các request **GET**, không tạo hoặc sửa resource. Đảm bảo tài khoản chỉ có quyền cần thiết, certificate của HTTPS hợp lệ và không log thông tin nhạy cảm.
+These are **GET** requests that neither create nor modify resources. Ensure the account holds minimal required rights, HTTPS certificates are valid, and sensitive details are never logged.
 
-**Lưu ý:** Management plugin có thể đang unreachable trong lúc network incident; "không gọi được API" không đồng nghĩa exchange bị xóa. Đối chiếu CLI trên node và connection error để phân biệt.
+**Note:** The Management plugin may be unreachable during a network incident; "cannot reach API" does not mean the exchange was deleted. Cross-check with node CLI and connection errors.
 
-## 7. Java Client: tái hiện lỗi 404 và quan sát channel shutdown
+## 7. Java Client: Reproducing 404 and Observing Channel Shutdown
 
-### 7.1. Demo staging: publish vào exchange không tồn tại
+### 7.1. Staging Demo: Publishing to a Non-Existent Exchange
 
-Ví dụ Java Client 5.x dưới đây chỉ nên chạy trong **vhost lab** có quyền hợp lệ và cố ý **không tạo** exchange `orders.events.missing`. Nó cho thấy `basicPublish` có thể trả về rồi channel mới bị đóng **bất đồng bộ**.
+This Java Client 5.x example should run only in a **lab vhost** with proper permissions where exchange `orders.events.missing` is intentionally **absent**. It shows how `basicPublish` can return before the channel closes **asynchronously**.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -384,7 +384,7 @@ public final class MissingExchangeDemo {
         });
 
         try {
-            // Exchange này được chủ ý để KHÔNG tồn tại trên vhost lab.
+            // Intentionally ensure this exchange does NOT exist in vhost lab.
             channel.basicPublish(
                 "orders.events.missing",
                 "orders.created",
@@ -394,14 +394,14 @@ public final class MissingExchangeDemo {
 
             if (!channelClosed.await(5, TimeUnit.SECONDS)) {
                 throw new IllegalStateException(
-                    "Chưa nhận channel.close, xem lại broker connection/logs");
+                    "Did not receive channel.close; inspect broker connection/logs");
             }
 
             System.out.println("channel open = " + channel.isOpen());
             System.out.println("connection open = " + connection.isOpen());
 
-            // Connection có thể vẫn mở; dùng channel KHÁC kiểm tra
-            // một exchange hệ thống tồn tại trong vhost.
+            // Connection may remain open; use ANOTHER channel to check
+            // a system exchange existing in the vhost.
             try (Channel healthy = connection.createChannel()) {
                 healthy.exchangeDeclarePassive("amq.topic");
                 System.out.println("new channel works");
@@ -418,17 +418,17 @@ public final class MissingExchangeDemo {
 }
 ```
 
-**Điều mong đợi:** callback thông báo `404 NOT_FOUND`, `channel.isOpen()` trở thành `false`, còn `connection.isOpen()` có thể là `true`; tạo channel mới trên connection vẫn được nếu không có lỗi khác. Không dùng kết quả demo làm cam kết về thời gian 5 giây trong mọi tải mạng/cluster — đó là timeout lab.
+**Expected behavior:** the callback reports `404 NOT_FOUND`, `channel.isOpen()` becomes `false`, while `connection.isOpen()` can remain `true`; opening a new channel on the connection still works barring other errors. Do not treat the 5-second lab timeout as a guarantee under all network/cluster loads.
 
-**Nếu demo nhận `403` thay vì `404`:** kiểm tra user/permissions của vhost lab; thứ tự kiểm tra quyền và exchange có thể khiến lỗi hiển thị khác. Tài khoản cần quyền phù hợp để thử trường hợp exchange lookup.
+**If the demo gets `403` instead of `404`:** check user/permissions on the lab vhost; permission evaluation order vs exchange lookup may surface differently. The account needs appropriate permissions to test the exchange lookup case.
 
-### 7.2. Chỉ bắt `AlreadyClosedException` là chưa đủ
+### 7.2. Simply Catching `AlreadyClosedException` Is Not Enough
 
-Ví dụ chống mẫu:
+Anti-pattern example:
 
 ```java
-// Anti-pattern: bắt lỗi "channel closed", mở channel mới,
-// nhưng vẫn publish vào cùng exchange sai => lặp 404 liên tục.
+// Anti-pattern: catch "channel closed", open a new channel,
+// yet keep publishing to the same bad exchange => continuous 404 loop.
 while (true) {
     try {
         channel.basicPublish("orders.events.missing", "orders.created",
@@ -439,53 +439,53 @@ while (true) {
 }
 ```
 
-Vòng lặp trên còn có thể gây channel churn, log storm, tăng CPU và làm mất quan sát về event chưa được confirm. Một số lần gọi `basicPublish` đầu có thể **không** throw ngay nên việc catch ở đó không đủ để xác nhận thành công.
+This loop causes channel churn, log storms, elevated CPU, and lost visibility into unconfirmed events. Initial `basicPublish` calls may **not** throw immediately, so catching there cannot verify success.
 
-**Đúng:** gặp lỗi channel shutdown → phân loại `replyCode + replyText` → **dừng retry cấu hình sai** → sửa/restore exchange và topology → tạo channel mới **sau khi đã xác minh** → tiếp tục với pending events có idempotency.
+**Correct approach:** on channel shutdown → classify `replyCode + replyText` → **stop retrying bad config** → fix/restore exchange and topology → open a new channel **only after verification** → resume pending events idempotently.
 
-### 7.3. Shutdown listener và broker close reason
+### 7.3. Shutdown Listener and Broker Close Reason
 
-Java Client có:
+Java Client provides:
 
 ```java
 channel.addShutdownListener(cause -> {
     String reason = String.valueOf(cause.getReason());
     boolean connectionLevel = cause.isHardError();
 
-    // Ghi vào metrics/log: app, eventId đang pending, exchange,
-    // routingKey, vhost, channel number, reply code nếu có.
-    // Không ghi body, password hoặc token vào log.
+    // Record to metrics/logs: app, pending eventId, exchange,
+    // routingKey, vhost, channel number, reply code if present.
+    // Never log body, password, or token.
     System.err.println("reason=" + reason
         + ", hardError=" + connectionLevel);
 });
 ```
 
-`cause.isHardError()` giúp phân biệt **hard error cấp connection** với **soft error cấp channel** theo semantics AMQP; đây là gợi ý, không thay thế đọc `replyText` và nguyên nhân đầy đủ. Java Client có `getCloseReason()`/`ShutdownSignalException#getReason()` để xem protocol method.
+`cause.isHardError()` helps distinguish a **connection-level hard error** from a **channel-level soft error** per AMQP semantics; treat it as a hint, not a substitute for reading `replyText` and the full cause. Java Client exposes `getCloseReason()`/`ShutdownSignalException#getReason()` to inspect the protocol method.
 
-Không gọi các AMQP RPC blocking ngay trong callback trên network I/O thread mà không có cơ chế executor an toàn. Nên chuyển sự kiện sang thread/queue giám sát hoặc log một cách nhẹ.
+Never invoke blocking AMQP RPCs directly inside a callback running on the network I/O thread without a safe executor. Hand events off to a monitoring thread/queue or log lightly.
 
-### 7.4. Passive declare chỉ dùng trên channel dò riêng
+### 7.4. Use Passive Declare Only on a Dedicated Probe Channel
 
-Khi cần bảo đảm exchange có mặt lúc startup, có thể dùng:
+To assert an exchange exists at startup:
 
 ```java
 try (Channel probe = connection.createChannel()) {
     probe.exchangeDeclarePassive("orders.events");
-    // Nếu return thành công, exchange tồn tại trong vhost của connection.
+    // If this returns cleanly, the exchange exists in the connection's vhost.
 }
 ```
 
-Nếu exchange không có, `exchangeDeclarePassive` cũng trả **`404 NOT_FOUND` và đóng chính probe channel**. Đừng dùng **publisher channel đang có pending confirms** cho passive check, bởi lookup thất bại có thể làm mất kết quả các publish khác.
+If the exchange is absent, `exchangeDeclarePassive` returns **`404 NOT_FOUND` and closes that probe channel**. Never run passive checks on a **publisher channel carrying pending confirms**, because a failed lookup can obscure outcomes of other in-flight publishes.
 
-Nếu đã có CLI/Management API read-only, dùng chúng trước để xác định exchange/type/vhost; passive declaration là lựa chọn trong startup readiness, không phải công cụ "thử từng tên" trong production.
+When read-only CLI/Management API is available, use that first to inspect exchange/type/vhost; passive declaration fits startup readiness, not brute-forcing exchange names in production.
 
-## 8. Demo đối chứng: exchange tồn tại nhưng routing key không khớp
+## 8. Control Demo: Exchange Exists, Routing Key Does Not Match
 
-Để không nhầm `404` với `NO_ROUTE`, hãy thử trên lab có exchange `lab.events` type direct đã tồn tại, nhưng không có queue binding cho routing key `does.not.match`.
+To avoid confusing `404` with `NO_ROUTE`, test in a lab where direct exchange `lab.events` exists without a queue binding for routing key `does.not.match`.
 
 ```java
-// Fragment Java Client; channel là channel lab đang mở.
-// Đăng ký callback trước khi publish.
+// Java Client fragment; channel is an open lab channel.
+// Register callback before publishing.
 channel.addReturnListener((replyCode, replyText, exchange, routingKey,
                            properties, body) -> {
     System.out.println("RETURN " + replyCode + " " + replyText
@@ -497,37 +497,37 @@ channel.confirmSelect();
 channel.basicPublish(
     "lab.events",
     "does.not.match",
-    true, // mandatory: yêu cầu trả message nếu unroutable
+    true, // mandatory: request return if unroutable
     MessageProperties.PERSISTENT_BASIC,
     "routing-test".getBytes(StandardCharsets.UTF_8));
 
 channel.waitForConfirmsOrDie(5000);
 
-// Nếu "lab.events" tồn tại, việc không route không đóng channel;
-// phải kiểm tra callback basic.return để biết publication bị trả.
+// If "lab.events" exists, failing to route does not close the channel;
+// inspect the basic.return callback to detect returned publications.
 ```
 
-Có thể nhận `basic.return` với code **`312 NO_ROUTE`**, rồi publisher confirm **ACK** vì broker đã xử lý publication dù không đưa vào queue nào. Thứ tự protocol đảm bảo return được gửi trước ACK confirm tương ứng, nhưng xử lý callback ở framework phải tuân theo API/version đang chạy.
+You should receive `basic.return` with code **`312 NO_ROUTE`**, followed by a publisher confirm **ACK** because the broker processed the publish even though it went to no queue. Protocol ordering guarantees the return arrives before the matching confirm ACK, though callback execution in frameworks follows your running API/version.
 
-**Đừng bỏ `mandatory` hoặc return listener** rồi kết luận publish thành công chỉ dựa trên publisher confirm ACK. Nếu exchange không tồn tại, test ở trên sẽ chuyển thành `404`, callback return **không thay thế** shutdown handling.
+**Never omit `mandatory` or the return listener** and assume publish succeeded purely from a publisher confirm ACK. If the exchange does not exist, this test switches to `404`, and the return callback **does not replace** shutdown handling.
 
-### 8.1. Tại sao publisher confirms và returns cần đi cùng nhau?
+### 8.1. Why Publisher Confirms and Returns Belong Together
 
-| Tín hiệu | Ý nghĩa | Điều không chứng minh |
+| Signal | Meaning | What It Does Not Prove |
 | --- | --- | --- |
-| `basic.publish` trả về Java bình thường | Client đã thực hiện thao tác gửi/đẩy frames | Broker/queue đã nhận message |
-| `basic.return(312 NO_ROUTE)` | Publication được broker trả vì không route và mandatory | Exchange đã bị đóng / connection hỏng |
-| `publisher confirm ACK` | Broker xử lý publication theo confirm semantics | Consumer đã ACK hoặc có matching queue nếu publication unroutable |
-| `publisher confirm NACK` | Broker không nhận trách nhiệm publication | Luôn biết chắc vì sao nếu không có logs |
-| `channel.close(404)` | Protocol error ở channel, ví dụ exchange vắng mặt | Mọi connections trong cluster đều down |
-| Không nhận confirm trước timeout | Kết quả **UNKNOWN** cho publisher | Message chắc chắn chưa vào queue |
-| Consumer `basic.ack` | Broker nhận xác nhận delivery từ consumer | Thay thế được DB commit ở nghiệp vụ |
+| `basic.publish` returns normally in Java | Client executed the send/pushed frames | Broker/queue received the message |
+| `basic.return(312 NO_ROUTE)` | Broker returned publication because unroutable + mandatory | Exchange closed / connection broken |
+| `publisher confirm ACK` | Broker processed publication per confirm semantics | Consumer ACKed or a matching queue existed if unroutable |
+| `publisher confirm NACK` | Broker refused responsibility for publication | Exact cause without logs |
+| `channel.close(404)` | Channel protocol error, e.g., missing exchange | All cluster connections are down |
+| No confirm before timeout | **UNKNOWN** outcome for publisher | Message definitely never entered queue |
+| Consumer `basic.ack` | Broker received delivery acknowledgement from consumer | Replaces business DB commit |
 
-## 9. Spring AMQP: nhận diện lỗi qua `RabbitTemplate` và callback
+## 9. Spring AMQP: Detecting Errors via `RabbitTemplate` and Callbacks
 
-Spring Boot thường cấu hình `CachingConnectionFactory` và `RabbitTemplate`. Khi app dùng exchange chưa có, RabbitMQ đóng **channel vật lý**; Spring có thể ghi log một exception bất đồng bộ và tạo channel khác cho thao tác sau. Nếu exchange vẫn sai, lỗi sẽ tái diễn.
+Spring Boot typically configures `CachingConnectionFactory` and `RabbitTemplate`. When an app publishes to a missing exchange, RabbitMQ closes the **physical channel**; Spring may log an asynchronous exception and open another channel for later calls. If the exchange name remains wrong, the error repeats.
 
-### 9.1. Cấu hình xác nhận publisher và unroutable returns
+### 9.1. Configuring Publisher Confirms and Unroutable Returns
 
 ```yaml
 spring:
@@ -549,14 +549,14 @@ messaging:
     routing-key: orders.created
 ```
 
-`messaging.orders.*` là **application properties tự định nghĩa**, không phải khóa RabbitMQ server. Ví dụ dùng AMQP 5672 trong mạng riêng; production nên dùng AMQPS/TLS và xác minh CA/hostname, không hardcode secrets.
+`messaging.orders.*` are **custom application properties**, not RabbitMQ server keys. The example uses AMQP 5672 on a private network; production should use AMQPS/TLS with CA/hostname verification and never hardcode secrets.
 
-- `publisher-confirm-type: correlated` bật correlated publisher confirms.
-- `publisher-returns: true` và `template.mandatory: true` cho phép nhận `basic.return` khi exchange **có** nhưng message **không route**.
-- Các tùy chọn trên **không làm exchange sai tên tự được tạo** và không bảo đảm confirm/return callbacks luôn phản ánh một publish đã thành công nếu connection/channel bị đóng.
-- Quản lý pending `CorrelationData`/outbox, giám sát cả negative confirms và channel shutdown logs.
+- `publisher-confirm-type: correlated` enables correlated publisher confirms.
+- `publisher-returns: true` and `template.mandatory: true` surface `basic.return` when the exchange **exists** but messages **do not route**.
+- These options **do not auto-create misspelled exchanges** and cannot guarantee confirm/return callbacks always reflect success if the connection/channel closes.
+- Manage pending `CorrelationData`/outbox and monitor both negative confirms and channel shutdown logs.
 
-### 9.2. Gắn callback trên một `RabbitTemplate` do Spring quản lý
+### 9.2. Registering Callbacks on a Spring-Managed `RabbitTemplate`
 
 ```java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -572,8 +572,8 @@ class PublisherCallbacksConfig {
         template.setMandatory(true);
 
         template.setReturnsCallback(returned -> {
-            // Exchange tồn tại nhưng message KHÔNG route.
-            // NOT_FOUND missing exchange thường KHÔNG vào callback này.
+            // Exchange exists, yet message DID NOT route.
+            // NOT_FOUND missing exchange normally does NOT hit this callback.
             System.err.printf("RETURN code=%d, reason=%s, exchange=%s, key=%s%n",
                 returned.getReplyCode(),
                 returned.getReplyText(),
@@ -584,7 +584,7 @@ class PublisherCallbacksConfig {
         template.setConfirmCallback((correlation, ack, cause) -> {
             String id = correlation == null ? "unknown" : correlation.getId();
             if (!ack) {
-                // Với missing exchange, cause có thể chứa 404 channel closure.
+                // For missing exchange, cause may describe 404 channel closure.
                 System.err.printf("PUBLISH NOT CONFIRMED id=%s cause=%s%n",
                     id, cause);
             }
@@ -595,11 +595,11 @@ class PublisherCallbacksConfig {
 }
 ```
 
-**Giả định:** connection factory được cấu hình `publisherConfirmType=CORRELATED` và `publisherReturns=true` qua Spring Boot properties. Ví dụ minh họa callbacks, **không phải triển khai xử lý outbox hoàn chỉnh**. `RabbitTemplate` hỗ trợ **một** confirm callback và **một** returns callback trên mỗi instance, vì vậy phải tập trung đăng ký thay vì nhiều component ghi đè callbacks của nhau.
+**Assumption:** the connection factory is configured with `publisherConfirmType=CORRELATED` and `publisherReturns=true` via Spring Boot properties. This example illustrates callbacks, **not a complete outbox implementation**. `RabbitTemplate` supports **one** confirm callback and **one** returns callback per instance, so centralize registration rather than letting multiple components overwrite each other.
 
-Một lý do `cause` không rỗng trong negative confirm có thể là **channel bị đóng khi publish vào exchange không tồn tại**; cần log nguyên nhân chi tiết. Callback có thể bất đồng bộ; nếu không có callback do lỗi mạng/protocol, outbox vẫn phải giữ pending theo timeout phù hợp.
+A non-null `cause` in a negative confirm may come from a **channel closed while publishing to a missing exchange**; log the detailed cause. Callbacks run asynchronously; if no callback arrives due to network/protocol errors, the outbox must still hold pending records by timeout.
 
-### 9.3. Publish với exchange được cấu hình rõ
+### 9.3. Publishing with Explicitly Configured Exchange
 
 ```java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -623,21 +623,21 @@ public class OrderEventPublisher {
     }
 
     public void publish(String eventId, byte[] body) {
-        // eventId phải cố định qua retries, do outbox tạo.
+        // eventId must stay constant across retries, generated by outbox.
         CorrelationData correlation = new CorrelationData(eventId);
         template.convertAndSend(exchange, routingKey, body, correlation);
 
-        // Hàm return bình thường KHÔNG đồng nghĩa đã có confirm.
-        // Outbox chỉ được cập nhật qua callback/future đã xử lý đúng.
+        // Normal method return does NOT mean confirm arrived.
+        // Outbox is updated only via properly handled callback/future.
     }
 }
 ```
 
-**Không sử dụng** `convertAndSend("orders.created.q", event)` rồi tưởng tham số đầu là exchange: overload hai đối số của `RabbitTemplate` coi đối số thứ nhất là **routing key**, dùng **default exchange**. Overload ba đối số mới nhận `exchange, routingKey, message`. Cần review đúng overload đang được gọi khi điều tra lỗi routing.
+**Never call** `convertAndSend("orders.created.q", event)` thinking the first argument is the exchange: the two-argument overload of `RabbitTemplate` treats the first argument as the **routing key** using the **default exchange**. Only the three-argument overload takes `exchange, routingKey, message`. Always check which overload is invoked when investigating routing bugs.
 
-### 9.4. Spring auto-declare và startup race
+### 9.4. Spring Auto-Declare and Startup Races
 
-Spring có thể tự khai báo `Exchange`, `Queue` và `Binding` beans qua `RabbitAdmin`. Nếu publisher và provisioner chạy không đúng thứ tự, vẫn có thể publish trước khi topology sẵn sàng. Ví dụ cấu hình hợp lệ:
+Spring can auto-declare `Exchange`, `Queue`, and `Binding` beans via `RabbitAdmin`. If publishers and provisioners start out of order, publishes can still fire before topology is ready. Valid configuration example:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -672,13 +672,13 @@ class OrdersTopology {
 }
 ```
 
-Nếu topology là trách nhiệm của **IaC/Operator**, không cần mọi publisher tự khai báo. Nhưng khi bật auto-declare, phải xác nhận các bean được quét, `RabbitAdmin` có quyền `configure`, resource name/type không mâu thuẫn, và topology đã sẵn sàng **trước khi phát sự kiện đầu tiên**.
+If topology is owned by **IaC/Operator**, not every publisher needs to self-declare. When auto-declare is enabled, confirm the beans are component-scanned, `RabbitAdmin` holds `configure` permission, names/types do not conflict, and topology is ready **before emitting the first event**.
 
-**Không tự làm "sửa lỗi" bằng cách khai báo exchange trong mỗi lần publish**. Nó làm tăng RPC metadata overhead, có thể 406 với thuộc tính sai và che khuất root cause.
+**Do not "fix" this by declaring the exchange on every publish.** That adds RPC metadata overhead, risks 406 on mismatched properties, and hides the root cause.
 
-## 10. Sửa lỗi thực tế: khôi phục tên, vhost và thứ tự deploy
+## 10. Practical Fixes: Restoring Name, Vhost, and Deployment Order
 
-### 10.1. Case A — Exchange sai một ký tự
+### 10.1. Case A — Exchange Off by One Character
 
 ```text
 APP CONFIG:     orders.eventz
@@ -687,95 +687,95 @@ VHOST:          orders-prod
 REPLY CODE:     404 NOT_FOUND - no exchange orders.eventz
 ```
 
-Cách xử lý:
+Resolution:
 
-1. So sánh chính xác tên exchange config, logging và `list_exchanges`.
-2. Sửa config từ `orders.eventz` thành `orders.events`, không tạo exchange `orders.eventz` chỉ để hết 404.
-3. Triển khai config theo release pipeline; kiểm tra trong JVM effective properties.
-4. Bật publisher trở lại có kiểm soát, quan sát confirm/return và outbox.
-5. Rà soát event nào trước đó chưa được confirm; phát lại với event ID ổn định.
+1. Compare exact exchange names across config, logs, and `list_exchanges`.
+2. Fix config from `orders.eventz` to `orders.events`; do not create `orders.eventz` just to silence 404.
+3. Deploy config via release pipeline; verify in JVM effective properties.
+4. Re-enable the publisher under control while watching confirms/returns and the outbox.
+5. Identify any events never confirmed earlier and replay with stable event IDs.
 
-### 10.2. Case B — Đúng tên, sai vhost
+### 10.2. Case B — Right Name, Wrong Vhost
 
 ```text
 Producer connection virtualHost = "/"
-Exchange orders.events          = tồn tại trong "orders-prod"
+Exchange orders.events          = exists in "orders-prod"
 Broker 404: no exchange orders.events in vhost '/'
 ```
 
-Khắc phục:
+Fix:
 
-- Sửa `spring.rabbitmq.virtual-host` hoặc `ConnectionFactory#setVirtualHost`, **không** chỉ sửa UI connection hoặc Management API host.
-- Đảm bảo user có đúng permissions trong vhost mới.
-- Kiểm tra source node/cluster là production đúng, không phải staging endpoint.
-- Thử passive declare trên **channel mới** thuộc vhost chính xác hoặc dùng HTTP API với path đúng.
+- Fix `spring.rabbitmq.virtual-host` or `ConnectionFactory#setVirtualHost`, **not** just the UI connection or Management API host.
+- Ensure the user has the right permissions in the target vhost.
+- Verify the target node/cluster is production, not a staging endpoint.
+- Test passive declare on a **new channel** in the right vhost or use the HTTP API with the right path.
 
-### 10.3. Case C — Exchange chưa được deploy trước producer
+### 10.3. Case C — Exchange Not Deployed Before Producer
 
-Triệu chứng: startup log `404` trong 10–30 giây đầu sau rolling deploy; sau một lúc resource xuất hiện.
+Symptom: startup logs `404` for the first 10–30 seconds after rolling deploy, then the resource appears.
 
-Thực hành:
+Practice:
 
-1. Chạy provisioning/exchange+queue+binding **trước** bật publishers, và kiểm tra readiness/preflight cho topology.
-2. Đặt trách nhiệm topology rõ ràng: IaC, RabbitAdmin hoặc một bootstrap job có owner.
-3. Bật publisher sau khi check `exchange + bindings + queue/quorum readiness` PASS.
-4. Nếu topology provisioning lỗi 403/406, dừng deploy thay vì âm thầm bắt exception và tiếp tục publish.
-5. Kiểm tra startup race trong nhiều pods: pod A gửi khi pod B chưa kịp auto-declare không được coi là thiết kế HA hợp lệ.
+1. Run exchange+queue+binding provisioning **before** starting publishers, and add topology readiness/preflight checks.
+2. Assign clear topology ownership: IaC, `RabbitAdmin`, or an owned bootstrap job.
+3. Enable publishers only after `exchange + bindings + queue/quorum readiness` checks PASS.
+4. If topology provisioning fails with 403/406, halt deployment instead of silently catching exceptions and continuing to publish.
+5. Check multi-pod startup races: pod A publishing before pod B finishes auto-declare is not a valid HA design.
 
-### 10.4. Case D — Exchange bị xóa hoặc đổi version v1/v2
+### 10.4. Case D — Exchange Deleted or Switched Between v1/v2
 
-Trong blue-green/cutover có thể:
+During blue-green/cutover:
 
 ```text
-Publisher version cũ vẫn gửi exchange orders.events.v1
-Operator/IaC đã retire exchange orders.events.v1
+Old publisher version still sends to exchange orders.events.v1
+Operator/IaC already retired exchange orders.events.v1
 => channel.close 404
 ```
 
-Khắc phục:
+Fix:
 
-- So sánh active publisher versions/feature flags/outbox `target_exchange` với topology còn tồn tại.
-- Không xóa v1 exchange khi còn outstanding events/old client connections.
-- Hoàn thành migration bằng **versioned resources**, có cửa sổ quan sát và rollback.
-- Nếu đã xóa nhầm, provision lại đúng exchange type/flags/bindings với owner approval, không chỉ tạo exchange rỗng.
-- Sau khi khôi phục, đối chiếu event IDs và retry idempotent từ outbox; đừng chỉ nhìn queue depth.
+- Compare active publisher versions/feature flags/outbox `target_exchange` against existing topology.
+- Never retire v1 exchanges while outstanding events or old client connections remain.
+- Complete migrations using **versioned resources**, an observation window, and rollback capability.
+- If deleted accidentally, re-provision the exact exchange type/flags/bindings with owner approval rather than creating an empty exchange.
+- After recovery, reconcile event IDs and replay idempotently from the outbox; never judge solely by queue depth.
 
-### 10.5. Case E — Broker đã có exchange nhưng message không tới queue
+### 10.5. Case E — Broker Has the Exchange, Yet Messages Never Reach the Queue
 
-Nếu không có `404` mà chỉ có return `312 NO_ROUTE`:
+If there is no `404` and instead you see return `312 NO_ROUTE`:
 
-1. Kiểm tra exchange type và routing key.
-2. Với **direct**, binding key phải match chính xác; với **topic**, `*` match một word và `#` match 0+ words.
-3. Kiểm tra queue và binding trong **cùng vhost**.
-4. Kiểm tra alternate exchange hoặc internal exchange (không dùng trực tiếp từ publisher).
-5. Bật `mandatory + returns` và gắn event ID để log những publication bị trả lại.
-6. Không sửa bằng cách tạo thêm queue/binding rộng `#` vào production nếu routing sẽ làm lộ dữ liệu hoặc tạo duplicate consumers.
+1. Check exchange type and routing key.
+2. For **direct**, the binding key must match exactly; for **topic**, `*` matches one word and `#` matches 0+ words.
+3. Check that queue and binding exist in the **same vhost**.
+4. Check for an alternate exchange or internal exchange (cannot be published to directly by external publishers).
+5. Enable `mandatory + returns` and include event IDs to log returned publications.
+6. Never fix this by adding a broad `#` binding in production if routing would expose sensitive data or duplicate consumers.
 
-## 11. Khôi phục channel đúng cách và bảo vệ pending messages
+## 11. Recovering Channels Properly and Protecting Pending Messages
 
-### 11.1. Mở channel mới không thay thế việc sửa nguyên nhân
+### 11.1. Opening a New Channel Does Not Replace Fixing the Root Cause
 
-Sau `404`:
+After `404`:
 
-- **Channel cũ đã đóng vĩnh viễn**; không có method `reopen()` trên cùng object.
-- **Connection cha có thể vẫn mở** và cho phép `createChannel()` mới.
-- Nếu exchange sai, channel mới publish cùng tên sai **sẽ lại bị đóng**.
-- Automatic recovery của Java Client giúp phục hồi connection/channels sau **network interruption**, không tự sửa tên exchange sai và không làm application logic trở nên đúng.
-- Spring CachingConnectionFactory có thể trả physical channel đã hỏng và tạo channel mới cho lượt sau; nhưng việc tự thay channel **không sửa missing topology**.
+- **The old channel is permanently closed**; there is no `reopen()` method on the same object.
+- **The parent connection may remain open** and allow `createChannel()`.
+- If the exchange name is still wrong, a new channel publishing the same bad name **will close again**.
+- Java Client automatic recovery restores connections/channels after **network interruptions**, not wrong exchange names or buggy application logic.
+- Spring `CachingConnectionFactory` may evict a broken physical channel and create a new one next time, yet swapping channels **does not fix missing topology**.
 
-Mở lại channel chỉ nên làm khi đã biết topology chính xác và có chiến lược recover publisher confirms/returns. Nếu connection cũng chết vì network/TLS, cần quy trình reconnect khác và kiểm tra health.
+Reopen channels only after topology is verified and a strategy exists to recover publisher confirms/returns. If the connection also died due to network/TLS, follow a separate reconnect and health verification flow.
 
-### 11.2. Ba nhóm event sau sự cố
+### 11.2. Three Event Groups After an Incident
 
-| Nhóm | Trạng thái | Hành động |
+| Group | State | Action |
 | --- | --- | --- |
-| **CONFIRMED và đã route đúng** | Broker nhận trách nhiệm publication | Không republish chỉ vì một channel khác bị 404 |
-| **RETURNED (NO_ROUTE)** | Exchange có nhưng không có queue route; message được trả lại | Sửa routing và gửi lại từ nguồn dữ liệu bền |
-| **PENDING/UNKNOWN** | Chưa có confirm đáng tin; channel/connection bị đóng hoặc timeout | Giữ outbox, xác minh nguyên nhân, retry **có idempotency** |
+| **CONFIRMED and properly routed** | Broker accepted responsibility for publication | Do not republish solely because another channel hit 404 |
+| **RETURNED (`NO_ROUTE`)** | Exchange exists, no queue routed; message returned | Fix routing and resend from durable storage |
+| **PENDING/UNKNOWN** | No reliable confirm; channel/connection closed or timed out | Keep in outbox, verify root cause, retry **with idempotency** |
 
-Đối với publication **được biết chắc đã nhắm tới exchange không tồn tại**, broker **không route/persist** message đó. Tuy nhiên, khi có nhiều publications in-flight, ứng dụng vẫn cần phân loại theo **event ID và confirm sequence**; đừng gộp cả batch thành "chắc chắn chưa gửi" chỉ vì channel sau đó 404.
+For publications **known for certain to target a non-existent exchange**, the broker **neither routed nor persisted** them. Still, when multiple publications are in-flight, classify individually by **event ID and confirm sequence** rather than marking a whole batch "definitely unsent" just because the channel closed with 404 afterward.
 
-### 11.3. Mẫu outbox chống mất dữ liệu
+### 11.3. Outbox Pattern Against Data Loss
 
 ```text
 DB transaction:
@@ -801,49 +801,49 @@ Consumer:
   basic.ack only after successful commit
 ```
 
-Không coi đây là một distributed transaction tự động giữa DB và RabbitMQ. Outbox có thể replay event đã được broker nhận nếu confirm thất lạc; consumer cần idempotency.
+Do not treat this as an automatic distributed transaction between DB and RabbitMQ. The outbox may replay an event the broker already accepted if the confirm was lost; consumers must be idempotent.
 
-### 11.4. Giới hạn retry với lỗi cấu hình
+### 11.4. Bounding Retries on Configuration Errors
 
-`404 no exchange` là một lỗi **cấu hình/topology**, không phải lỗi transient như packet loss. Cách retry:
+`404 no exchange` is a **configuration/topology error**, not a transient packet-loss blip. Retry strategy:
 
-1. Ngắt publish vào exchange chưa được xác minh (circuit breaker hoặc route validation).
-2. Gửi alert cho owner topology/deployment.
-3. Giữ events ở outbox/buffer bền; không tăng memory queue vô hạn tại publisher.
-4. Chỉ mở lại khi exchange/binding/quorum được xác minh và test publish đạt yêu cầu.
-5. Replay theo rate limit để tránh bão tải, bảo đảm eventId không đổi.
+1. Halt publishing to the unverified exchange (circuit breaker or route validation).
+2. Alert the topology/deployment owner.
+3. Keep events in the durable outbox/buffer; never grow an unbounded in-memory queue in the publisher.
+4. Resume only after exchange/binding/quorum are verified and a test publish passes.
+5. Replay with rate limiting and preserve `eventId`.
 
-**Không bật retry "forever with no delay"** trên 404; nó có thể tạo hàng nghìn channel shutdowns/giây, làm nhiễu logs và gây áp lực CPU/FD.
+**Never enable "retry forever with no delay"** on 404; it causes thousands of channel shutdowns/second, noisy logs, and CPU/FD pressure.
 
-## 12. Broker và client monitoring: tìm lỗi trước khi khách hàng báo
+## 12. Broker and Client Monitoring: Catching Errors Before Customers Report Them
 
-### 12.1. Các nguồn quan sát
+### 12.1. Observation Sources
 
-| Nguồn | Dữ liệu tìm | Tác dụng |
+| Source | Data to Look For | Purpose |
 | --- | --- | --- |
-| **Application logs** | Event ID, exchange, routing key, vhost, channel shutdown reason | Gắn business event với lỗi |
-| **RabbitMQ server logs** | `channel exception not_found`, node, peer connection, class/method | Xác minh broker đóng channel do protocol |
-| **Management API** | Exchange/binding/queue tồn tại, channel count, connection state | So sánh topology mong đợi/thực tế |
-| **Prometheus** | Publisher confirms/returns, unroutable, connection/channel churn, queue publish/ack | Đo tốc độ/tác động và thời điểm lỗi |
-| **Outbox DB** | Pending/unknown/failed events, oldest pending age | Đo event nghiệp vụ chưa đưa tới broker thành công |
-| **Spring AMQP callbacks** | Confirm `ack=false + cause`, `ReturnsCallback`, channel-related logs | Phân biệt publish exception với unroutable |
-| **Deployment/IaC** | Exchange/version flags, provisioning, changes | Tìm race hoặc config drift |
+| **Application logs** | Event ID, exchange, routing key, vhost, channel shutdown reason | Link business events to failures |
+| **RabbitMQ server logs** | `channel exception not_found`, node, peer connection, class/method | Confirm broker closed channel on protocol error |
+| **Management API** | Exchange/binding/queue existence, channel count, connection state | Compare expected vs actual topology |
+| **Prometheus** | Publisher confirms/returns, unroutable, connection/channel churn, queue publish/ack | Measure rate/impact and onset time |
+| **Outbox DB** | Pending/unknown/failed events, oldest pending age | Measure business events not yet delivered to broker |
+| **Spring AMQP callbacks** | Confirm `ack=false + cause`, `ReturnsCallback`, channel logs | Distinguish publish exceptions from unroutable messages |
+| **Deployment/IaC** | Exchange/version flags, provisioning, changes | Spot races or config drift |
 
-Không dựa vào số **connections open** để xác định broker khỏe: một connection có thể vẫn sống sau khi nhiều channels bị đóng vì protocol errors.
+Never rely on open **connection count** alone to declare the broker healthy: a connection stays open even as channels keep closing from protocol errors.
 
-### 12.2. Metric/alert gợi ý
+### 12.2. Suggested Metrics/Alerts
 
-- Số lần `channel.close` với reply code `404` theo app/vhost/exchange (từ logs/traces).
-- Publisher confirm negative/timeout rate và pending outbox age.
-- Returned/unroutable message rate; nhiều return `312` là lỗi routing **khác** với `404`.
-- Channel opened/closed rate tăng mạnh cùng deploy mới; nếu cứ mở channel mới để publish vào exchange sai, **channel churn** tăng dù active channels thấp.
-- Số queue/exchange/binding thiếu so với topology source of truth (kiểm tra ít thường xuyên, không quét toàn bộ mỗi vài giây).
-- Broker resource alarms, cluster unavailable, queue leader quorum status để không bỏ sót sự cố đồng thời.
-- "First failure" của mỗi event để tránh ghi hàng nghìn lỗi `AlreadyClosedException` làm che nguyên nhân gốc.
+- Count of `channel.close` with reply code `404` per app/vhost/exchange (from logs/traces).
+- Publisher confirm negative/timeout rate and pending outbox age.
+- Returned/unroutable message rate; high `312` returns indicate routing errors, **distinct** from `404`.
+- Spike in channel opened/closed rate coinciding with a deploy; reopening channels to publish to a bad exchange raises **channel churn** even when active channel count stays low.
+- Missing queues/exchanges/bindings compared to the topology source of truth (check infrequently, not full scans every few seconds).
+- Broker resource alarms, cluster unavailability, queue leader quorum status so concurrent incidents are not missed.
+- "First failure" per event to avoid logging thousands of `AlreadyClosedException` errors that bury the root cause.
 
-**Không suy tên metric Prometheus theo reply code một cách tùy ý.** Cần xác minh metric thật ở exporter/version; một số dữ liệu như `404 no exchange` có thể phải được đếm từ **structured logs** thay vì Prometheus metric RabbitMQ sẵn có.
+**Never invent Prometheus metric names by reply code.** Verify real metrics in your exporter/version; metrics like `404 no exchange` often must be counted from **structured logs** rather than built-in RabbitMQ Prometheus metrics.
 
-### 12.3. Log có cấu trúc nên ghi gì?
+### 12.3. What Should Structured Logs Capture?
 
 ```json
 {
@@ -860,146 +860,146 @@ Không dựa vào số **connections open** để xác định broker khỏe: m�
 }
 ```
 
-Ví dụ trên đã **rút gọn replyText** và dùng eventId giả; không log credentials, message body, thẻ thanh toán, PII hoặc dữ liệu tenant nhạy cảm. Cũng tránh đưa tên connection do client đặt chứa thông tin nhạy cảm vào ticket công khai.
+The example above uses an **abbreviated `replyText`** and synthetic `eventId`; never log credentials, message bodies, payment cards, PII, or sensitive tenant data. Also avoid putting sensitive info inside client-provided connection names pasted into public tickets.
 
-## 13. Kiểm thử tái lập trong staging
+## 13. Reproducible Tests in Staging
 
-Các bài test nên thực hiện trên **vhost/cluster staging riêng**, dùng publisher có confirms, returns và consumer idempotent.
+Run tests on an **isolated staging vhost/cluster**, using a publisher with confirms and returns and an idempotent consumer.
 
-### 13.1. Kịch bản A — Missing exchange
+### 13.1. Scenario A — Missing Exchange
 
-**Chuẩn bị:** chưa tạo `lab.events.missing`.
+**Setup:** do not create `lab.events.missing`.
 
-1. Mở connection tới đúng vhost lab.
-2. Đăng ký shutdown listener cho channel.
-3. `basicPublish("lab.events.missing", ...)`.
-4. Chờ channel shutdown; kiểm tra log `404 NOT_FOUND` và `no exchange`.
-5. Kiểm tra connection vẫn còn open (nếu không có sự cố khác).
-6. Dùng **channel mới** kiểm tra một exchange có thật.
+1. Open a connection to the right lab vhost.
+2. Register a shutdown listener on the channel.
+3. Call `basicPublish("lab.events.missing", ...)`.
+4. Wait for channel shutdown; check logs for `404 NOT_FOUND` and `no exchange`.
+5. Confirm the connection remains open (barring other faults).
+6. Use a **new channel** to verify an existing exchange.
 
-**Kỳ vọng:** chỉ channel gây lỗi bị đóng, không có `basic.return NO_ROUTE` cho missing exchange; publishing vào exchange sai không được broker route.
+**Expected:** only the offending channel closes; no `basic.return NO_ROUTE` occurs for a missing exchange; publishes to a missing exchange are never routed by the broker.
 
-### 13.2. Kịch bản B — Exchange có nhưng routing key không match
+### 13.2. Scenario B — Exchange Exists, Routing Key Does Not Match
 
-1. Tạo `lab.events` đúng type và một queue lab nhưng **không bind** key `does.not.match`.
-2. Đăng ký return listener; bật confirms; publish `mandatory=true`.
-3. Quan sát `basic.return(312 NO_ROUTE)`.
-4. Quan sát channel còn sống; confirm ACK có thể xuất hiện dù message không vào queue.
-5. Thêm binding đúng bằng provisioning, publish lại và kiểm tra queue nhận message.
+1. Provision `lab.events` of the right type and a lab queue, **without binding** key `does.not.match`.
+2. Register a return listener, enable confirms, and publish with `mandatory=true`.
+3. Observe `basic.return(312 NO_ROUTE)`.
+4. Observe the channel remains open; confirm ACK may arrive even though the message entered no queue.
+5. Add the right binding via provisioning, republish, and verify the queue receives the message.
 
-**Kỳ vọng:** phân biệt chính xác channel close 404 với return 312.
+**Expected:** cleanly distinguishes channel close 404 from return 312.
 
-### 13.3. Kịch bản C — Sai vhost
+### 13.3. Scenario C — Wrong Vhost
 
-1. Tạo exchange `lab.events` trong `lab-a`.
-2. Kết nối publisher vào `lab-b` (vhost có sẵn, user có quyền phù hợp), không tạo exchange tương ứng.
-3. Publish cùng tên exchange.
-4. Quan sát `404 no exchange ... vhost lab-b`.
-5. Sửa virtual host, mở channel/connection phù hợp, test lại.
+1. Create exchange `lab.events` in `lab-a`.
+2. Connect the publisher to `lab-b` (an existing vhost where the user has permission) without creating the exchange there.
+3. Publish to the same exchange name.
+4. Observe `404 no exchange ... vhost lab-b`.
+5. Fix the virtual host, open the appropriate channel/connection, and retest.
 
-**Kỳ vọng:** exchange name trùng không giúp resource xuất hiện ở vhost khác.
+**Expected:** identical exchange names do not carry across different vhosts.
 
-### 13.4. Kịch bản D — Passive check và declaration mismatch
+### 13.4. Scenario D — Passive Check and Declaration Mismatch
 
-1. `exchangeDeclarePassive("lab.events.missing")` trên **probe channel** → 404 và probe channel đóng.
-2. Tạo exchange `lab.events` type direct qua provisioning.
-3. Cố redeclare **cùng tên** với type topic trong một channel lab riêng → `406 PRECONDITION_FAILED`.
-4. Không xóa exchange để "làm sạch"; khôi phục/staging rollback theo owner.
+1. Call `exchangeDeclarePassive("lab.events.missing")` on a **probe channel** → 404 and probe channel closes.
+2. Create direct exchange `lab.events` via provisioning.
+3. Attempt to redeclare the **same name** as type `topic` on a separate lab channel → `406 PRECONDITION_FAILED`.
+4. Never delete the exchange just to "clean up"; restore/roll back staging via the owner.
 
-**Kỳ vọng:** thấy ba tình trạng khác nhau: exchange missing, existing with wrong type, và routing không match.
+**Expected:** observes three distinct conditions: missing exchange, existing exchange with wrong type, and unmatched routing.
 
-### 13.5. Kịch bản E — Spring callback sau deploy sai exchange
+### 13.5. Scenario E — Spring Callbacks After Deploying Wrong Exchange
 
-1. Deploy Spring app với `messaging.orders.exchange=lab.events.missing` và publisher confirms correlated.
-2. Gửi message có eventId.
-3. Quan sát Spring logs/callback có channel shutdown; returns callback **không** thay thế việc bắt 404.
-4. Kiểm tra outbox record chưa được đánh dấu confirmed.
-5. Sửa exchange config, đảm bảo topology provision xong, replay có giới hạn.
-6. Dùng cùng eventId để xác minh consumer idempotency nếu xảy ra duplicate.
+1. Deploy the Spring app with `messaging.orders.exchange=lab.events.missing` and correlated publisher confirms.
+2. Send a message with an `eventId`.
+3. Observe Spring logs/callbacks show channel shutdown; returns callback **does not** replace catching 404.
+4. Verify the outbox record was not marked confirmed.
+5. Fix the exchange config, verify topology is provisioned, and replay with rate limits.
+6. Use the same `eventId` to confirm consumer idempotency if duplicates occur.
 
-### 13.6. Bảng tiêu chí nghiệm thu
+### 13.6. Acceptance Criteria Table
 
-| Case | Kết quả kỹ thuật | Kết quả nghiệp vụ |
+| Case | Technical Outcome | Business Outcome |
 | --- | --- | --- |
-| Missing exchange | `404 + channel closed` được ghi đúng | Event pending được giữ; không mất im lặng |
-| Unroutable | `312 NO_ROUTE` được nhận qua return | Không đánh dấu thành công chỉ vì confirm ACK |
-| Wrong vhost | Log/error và CLI chỉ đúng vhost | Không provision resource trùng ở nhầm vhost |
-| Wrong declaration | `406` được phân biệt với `404` | Không xóa queue có backlog để né lỗi |
-| Recovery | Channel mới hoạt động sau sửa root cause | Replay outbox với idempotency, không side effect trùng |
-| Observability | Có alert cho 404/churn/return | Pending age và business lag phục hồi |
+| Missing exchange | `404 + channel closed` logged properly | Pending event preserved; no silent loss |
+| Unroutable | `312 NO_ROUTE` captured via return | Not marked successful merely on confirm ACK |
+| Wrong vhost | Logs/errors and CLI show the exact vhost | No duplicate resources provisioned in wrong vhost |
+| Wrong declaration | `406` distinguished from `404` | No backlogged queue deleted to bypass error |
+| Recovery | New channel works after fixing root cause | Outbox replayed idempotently with zero duplicate side effects |
+| Observability | Alerts fire on 404/churn/returns | Pending age and business lag recover |
 
-## 14. Các sai lầm thường gặp và cách tránh
+## 14. Common Mistakes and How to Avoid Them
 
-| Phản xạ sai | Vì sao nguy hiểm | Cách đúng |
+| Wrong Reflex | Why It Is Dangerous | Right Practice |
 | --- | --- | --- |
-| "Tăng thời gian retry là được" | Sai exchange không tự xuất hiện, tăng channel churn | Kiểm tra topology, circuit break và sửa config |
-| "Không có exception ngay tức là publish OK" | `basic.publish` bất đồng bộ | Confirms + returns + shutdown listener |
-| "Channel bị đóng nên RabbitMQ cluster down" | Lỗi protocol có thể chỉ đóng một channel | Kiểm tra `connection.isOpen()` và broker logs |
-| "Có queue tên đó nghĩa là exchange cũng có" | Queue ≠ exchange | Dùng `exchange=""` cho default exchange hoặc tạo custom exchange đúng |
-| "Exchange ở vhost khác cũng dùng được" | Namespace vhost tách biệt | Sửa effective vhost/permissions |
-| "Bật mandatory sẽ biến 404 thành basic.return" | Missing exchange gây `channel.close 404` | Phân biệt 404 với unroutable 312 |
-| "Publisher confirm ACK bảo đảm consumer đã xử lý" | Confirm chỉ giữa publisher/broker | Consumer manual ACK sau DB commit |
-| "Tạo exchange sai tên để khỏi NOT_FOUND" | Có thể tạo exchange không binding và gây mất route | Sửa đúng source of truth và provisioning |
-| "Đóng channel không ảnh hưởng pending messages" | Confirm có thể chưa rõ, consumer unacked có thể requeue | Track pending + idempotency |
-| "Java automatic recovery sửa mọi lỗi" | Không sửa semantic/config errors | Fix root cause rồi reconnect/channel recovery |
-| "RabbitTemplate retry vô hạn là an toàn" | Có thể lặp 404/channel recreation storm | Backoff, circuit breaker, giữ outbox |
-| "Dùng passiveDeclare trên channel publisher để kiểm tra" | Passive check thất bại cũng đóng channel | Dùng channel thăm dò riêng hoặc Management API |
-| "Thấy 404 thì sửa quyền trước" | Thiếu quyền thường là 403 | Đọc replyText/user/vhost, xác minh đúng nguyên nhân |
-| "Spring có Queue bean nghĩa là exchange chắc chắn tồn tại" | Missing Exchange bean/IaC hoặc RabbitAdmin không chạy | Provision + verify exchange/binding trước publish |
+| "Just increase retry duration" | Missing exchange will not appear on its own; increases channel churn | Check topology, circuit-break, fix config |
+| "No immediate exception means publish OK" | `basic.publish` is asynchronous | Confirms + returns + shutdown listener |
+| "Channel closed so RabbitMQ cluster is down" | Protocol error may close only one channel | Check `connection.isOpen()` and broker logs |
+| "Queue of that name exists so exchange does too" | Queue ≠ exchange | Use `exchange=""` for default exchange or create custom exchange |
+| "Exchange in another vhost still works" | Vhost namespaces are isolated | Fix effective vhost/permissions |
+| "Enabling mandatory turns 404 into basic.return" | Missing exchange triggers `channel.close 404` | Distinguish 404 from unroutable 312 |
+| "Publisher confirm ACK guarantees consumer processed it" | Confirm is only producer↔broker | Consumer manual ACK after DB commit |
+| "Create the misspelled exchange to stop NOT_FOUND" | Creates an unbound exchange and causes routing loss | Fix source of truth and provisioning |
+| "Closing channel doesn't affect pending messages" | Confirms may be unknown; unacked consumer deliveries requeue | Track pending + idempotency |
+| "Java automatic recovery fixes every error" | Never fixes semantic/config errors | Fix root cause, then reconnect/recover channels |
+| "`RabbitTemplate` infinite retry is safe" | Loops 404/channel recreation storms | Backoff, circuit breaker, retain outbox |
+| "Run `passiveDeclare` on publisher channel to check" | Failed passive check also closes the channel | Use a dedicated probe channel or Management API |
+| "Saw 404, fix permissions first" | Permission denial is usually 403 | Read `replyText`/user/vhost to verify cause |
+| "Spring has a `Queue` bean so exchange must exist" | Missing `Exchange` bean/IaC or `RabbitAdmin` skipped | Provision + verify exchange/binding before publish |
 
-## 15. Câu hỏi tự kiểm tra và đáp án
+## 15. Self-Check Questions and Answers
 
-**Câu 1.** Publisher gửi vào `orders.eventz`, broker có `orders.events`. Phản ứng AMQP 0-9-1 dự kiến là gì?
+**Q1.** Publisher sends to `orders.eventz`; broker has `orders.events`. What AMQP 0-9-1 response is expected?
 
-> `404 NOT_FOUND` kèm `channel.close` vì tên exchange không tồn tại trong vhost. Channel đã đóng không dùng lại được.
+> `404 NOT_FOUND` with `channel.close` because the exchange name does not exist in that vhost. The closed channel cannot be reused.
 
-**Câu 2.** Vì sao `basicPublish(...)` có thể return bình thường dù exchange sai?
+**Q2.** Why can `basicPublish(...)` return normally even when the exchange is wrong?
 
-> `basic.publish` gửi bất đồng bộ; broker gửi lỗi `channel.close` sau đó. Phải theo dõi shutdown listener/confirms chứ không suy thành công từ return của method.
+> `basic.publish` sends asynchronously; the broker sends `channel.close` afterward. Monitor shutdown listeners/confirms rather than inferring success from method return.
 
-**Câu 3.** Lỗi 404 missing exchange có đóng cả TCP connection không?
+**Q3.** Does a 404 missing exchange close the whole TCP connection?
 
-> **Không mặc nhiên.** Đây thường là **soft protocol error cấp channel**; connection vẫn có thể sống và mở channel mới.
+> **Not automatically.** It is typically a **channel-level soft protocol error**; the connection can stay open and spawn new channels.
 
-**Câu 4.** `basic.return(312 NO_ROUTE)` khác `404 NOT_FOUND` thế nào?
+**Q4.** How does `basic.return(312 NO_ROUTE)` differ from `404 NOT_FOUND`?
 
-> `312` xảy ra khi exchange tồn tại nhưng publication không route được và `mandatory=true`; channel thường vẫn open. `404` missing exchange đóng channel và không gửi basic.return cho publication lỗi đó.
+> `312` occurs when the exchange exists, no route matches, and `mandatory=true`; the channel stays open. `404` missing exchange closes the channel and sends no `basic.return` for that failed publication.
 
-**Câu 5.** `basicPublish("orders.created.q", "orders.created", ...)` có đúng nếu chỉ có queue tên `orders.created.q` không?
+**Q5.** Is `basicPublish("orders.created.q", "orders.created", ...)` valid if only a queue named `orders.created.q` exists?
 
-> **Không.** Tham số đầu là tên exchange. Muốn gửi trực tiếp tới queue, dùng default exchange `""` và routing key bằng tên queue; hoặc publish vào một custom exchange đã tồn tại và có binding.
+> **No.** The first argument is the exchange name. To send directly to a queue, use the default exchange `""` with the routing key equal to the queue name, or publish to an existing custom exchange with a binding.
 
-**Câu 6.** Exchange có trong Management UI nhưng app vẫn nhận 404, kiểm tra đầu tiên?
+**Q6.** The exchange appears in Management UI yet the app still gets 404—what should you check first?
 
-> So sánh **cluster endpoint, vhost và tên exchange của connection đang lỗi**. Một exchange cùng tên ở vhost/cluster khác không giúp được.
+> Compare the **cluster endpoint, vhost, and exchange name of the failing connection**. A same-named exchange in another vhost or cluster will not help.
 
-**Câu 7.** `exchangeDeclarePassive` để check exchange thiếu có an toàn trên publisher channel không?
+**Q7.** Is calling `exchangeDeclarePassive` to check for a missing exchange safe on the publisher channel?
 
-> **Không nên**: nếu exchange vắng mặt, broker gửi 404 và đóng channel, có thể làm các confirms đang chờ trên channel đó không rõ kết quả. Dùng CLI/HTTP API hoặc probe channel riêng.
+> **No**: if absent, the broker sends 404 and closes the channel, leaving any pending confirms on that channel in doubt. Use CLI/HTTP API or a dedicated probe channel.
 
-**Câu 8.** Publisher confirm ACK của message unroutable có đủ nói message vào queue không?
+**Q8.** Is a publisher confirm ACK for an unroutable message enough to say it reached a queue?
 
-> **Không.** Nếu `mandatory=true`, phải xét thêm `basic.return`; broker có thể confirm ACK sau khi xác định publication không route được.
+> **No.** With `mandatory=true`, check `basic.return` as well; the broker can send a confirm ACK even after determining the publication matched no queue.
 
-**Câu 9.** Spring `RabbitTemplate` có tự tạo exchange tùy ý khi gọi `convertAndSend` không?
+**Q9.** Does Spring `RabbitTemplate` automatically create an arbitrary exchange when calling `convertAndSend`?
 
-> **Không.** Topology phải được provision/IaC hoặc `RabbitAdmin` khai báo hợp lệ. `convertAndSend` không biến một exchange sai tên thành resource có thật.
+> **No.** Topology must be provisioned via IaC or valid `RabbitAdmin` declarations. `convertAndSend` does not turn a misspelled exchange into a real resource.
 
-**Câu 10.** Gặp `404` liên tục sau mỗi lần app tự mở channel mới, xử lý như thế nào?
+**Q10.** When `404` repeats every time the app opens a new channel, how should you handle it?
 
-> Dừng retry storm, giữ pending events bền, xác minh exchange/vhost/binding/permissions, sửa source of truth rồi mới replay có rate limit.
+> Halt the retry storm, preserve pending events durably, verify exchange/vhost/binding/permissions, fix the source of truth, and then replay with rate limiting.
 
-**Câu 11.** Đã sửa exchange nhưng events phát trước đó chưa có confirm; có cần replay không?
+**Q11.** After fixing the exchange, some earlier events lack confirms; should you replay them?
 
-> Phải phân loại confirmed, returned và unknown từ outbox. Với unknown, replay theo eventId ổn định **có thể tạo duplicate**, nên consumer phải idempotent.
+> Classify outbox records into confirmed, returned, and unknown. Replaying unknown events with the same `eventId` **can produce duplicates**, so consumers must be idempotent.
 
-**Câu 12.** Channel consumer bị đóng trong lúc còn 100 unacked deliveries; điều gì có thể xảy ra?
+**Q12.** A consumer channel closes while holding 100 unacked deliveries; what happens?
 
-> Những message chưa ACK có thể được requeue và giao lại. Xử lý nghiệp vụ phải đảm bảo commit idempotent; không ack bằng delivery tag cũ trên channel mới.
+> Unacked messages can be requeued and redelivered. Business handlers must commit idempotently, and never ACK an old delivery tag on a new channel.
 
-### Bài tập thực hành nhỏ
+### Short Practice Exercise
 
-Bạn có hai configuration:
+You have two configurations:
 
 ```yaml
 # app A
@@ -1019,23 +1019,23 @@ messaging:
     exchange: orders.events
 ```
 
-Exchange `orders.events` **chỉ** được khai báo trong vhost `orders-prod`. Ứng dụng nào có thể publish mà không gặp lỗi missing exchange?
+Exchange `orders.events` is declared **only** in vhost `orders-prod`. Which application can publish without hitting missing-exchange errors?
 
-> **Đáp án:** App A (nếu user có `write` permission và exchange có thật). App B có thể nhận `404 NOT_FOUND` trong vhost `/` dù tên exchange giống hệt. Cần sửa đúng effective vhost hoặc provision resource có chủ đích, không được suy từ app A rằng app B sẽ chạy.
+> **Answer:** App A (assuming the user holds `write` permission and the exchange exists). App B will receive `404 NOT_FOUND` in vhost `/` despite the identical exchange name. Fix the effective vhost or deliberately provision the resource rather than assuming App B works because App A does.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): `404 NOT_FOUND`, `403 ACCESS_REFUSED`, `406 PRECONDITION_FAILED`, xử lý channel-level exceptions và đóng channel bất đồng bộ.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publish vào exchange vắng mặt, unroutable messages, `mandatory`, returns và confirms.
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): exchange names, vhost, default exchange và binding semantics.
-- [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts): exchange, queues, bindings, routing keys, `""` default exchange.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicPublish`, `ShutdownListener`, `getCloseReason()`, automatic recovery và channel ownership.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm ACK/NACK, returns before confirm, consumer manual ACK và duplicate risk.
-- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): endpoints đọc exchanges, bindings, queues và vhost URL encoding.
-- [RabbitMQ — rabbitmqctl](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_exchanges`, `list_bindings`, `list_queues`, `list_permissions` và cluster status.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated confirms, `ReturnsCallback`, missing exchange vs unroutable và publisher callbacks.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `Exchange`/`Queue`/`Binding` beans và `RabbitAdmin` declarations.
-- [Spring AMQP — Connection Recovery](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): recovery và automatic declarations sau sự cố.
-- [RabbitMQ — Resource Alarms](https://www.rabbitmq.com/docs/alarms): memory/disk alarms gây publisher blocking, phân biệt với channel 404.
+- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): `404 NOT_FOUND`, `403 ACCESS_REFUSED`, `406 PRECONDITION_FAILED`, handling channel-level exceptions, and asynchronous channel closure.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publishing to missing exchanges, unroutable messages, `mandatory`, returns, and confirms.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): exchange names, vhosts, default exchange, and binding semantics.
+- [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts): exchanges, queues, bindings, routing keys, `""` default exchange.
+- [RabbitMQ — Java Client API Guide](https://rabbitmq.github.io/rabbitmq-java-client/api/current/): `basicPublish`, `ShutdownListener`, `getCloseReason()`, automatic recovery, and channel ownership.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm ACK/NACK, returns before confirms, consumer manual ACK, and duplicate risks.
+- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): read endpoints for exchanges, bindings, queues, and vhost URL encoding.
+- [RabbitMQ — rabbitmqctl](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_exchanges`, `list_bindings`, `list_queues`, `list_permissions`, and cluster status.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated confirms, `ReturnsCallback`, missing exchange vs unroutable, and publisher callbacks.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `Exchange`/`Queue`/`Binding` beans and `RabbitAdmin` declarations.
+- [Spring AMQP — Connection Recovery](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): recovery and automatic declarations after failures.
+- [RabbitMQ — Resource Alarms](https://www.rabbitmq.com/docs/alarms): memory/disk alarms causing publisher blocking, distinct from channel 404.
 
-**Ghi nhớ:** **`404 NOT_FOUND - no exchange`** là lỗi **exchange lookup trong đúng vhost**, không phải lỗi routing key không match. Broker đóng **channel** gây lỗi, connection có thể vẫn hoạt động. Khắc phục đúng là đối chiếu **tên exchange, effective vhost, topology owner và thứ tự deploy**, rồi tạo channel mới **sau khi** topology đúng; kết hợp **publisher confirms + mandatory returns + shutdown logging + outbox/idempotency** để không đánh mất event khi lỗi bất đồng bộ xảy ra.
+**Key takeaway:** **`404 NOT_FOUND - no exchange`** is an **exchange lookup failure in the target vhost**, not an unmatched routing key. The broker closes the offending **channel** while the connection may remain alive. The proper fix is verifying **exchange name, effective vhost, topology owner, and deploy order**, opening a new channel **only after** topology is valid, and combining **publisher confirms + mandatory returns + shutdown logging + outbox/idempotency** so asynchronous failures never lose events.

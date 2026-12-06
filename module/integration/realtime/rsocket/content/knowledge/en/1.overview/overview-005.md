@@ -1,99 +1,99 @@
-# Phân biệt bên mở kết nối với bên gửi yêu cầu và bên xử lý yêu cầu
+# Distinguishing Connection Initiator from Requester and Responder
 
-Trong RSocket, một kết nối có thể được dùng cho nhiều tương tác đồng thời và dữ liệu có thể đi theo cả hai chiều. Vì vậy, cần phân biệt ba vai trò thường bị gọi lẫn là “client” và “server”:
+In RSocket, a single connection can be used for multiple concurrent interactions, and data can flow in both directions. Therefore, it is necessary to distinguish three roles that are often conflated as "client" and "server":
 
-- **Bên mở kết nối** (*connection initiator*) thiết lập kết nối ở tầng truyền tải, chẳng hạn TCP hoặc WebSocket.
-- **Bên gửi yêu cầu** (*requester*) khởi tạo một tương tác RSocket cụ thể.
-- **Bên xử lý yêu cầu** (*responder*) nhận tương tác đó và tạo phản hồi tương ứng.
+- **Connection initiator** establishes the connection at the transport layer, such as TCP or WebSocket.
+- **Requester** initiates a specific RSocket interaction.
+- **Responder** receives that interaction and produces the corresponding response.
 
-Ba vai trò này mô tả những việc khác nhau. Bên mở kết nối thường chỉ được xác định khi thiết lập transport; requester và responder được xác định riêng cho từng stream. Sau khi kết nối RSocket sẵn sàng, cả hai đầu đều có thể khởi tạo yêu cầu. Một đầu có thể vừa là responder cho stream này, vừa là requester cho stream khác.
+These three roles describe different responsibilities. The connection initiator is usually determined only when setting up the transport; requester and responder are determined separately for each stream. Once the RSocket connection is ready, either end can initiate requests. One endpoint can simultaneously act as responder for one stream and requester for another stream.
 
-## 1. Bên mở kết nối: vai trò ở tầng truyền tải
+## 1. Connection Initiator: Role at the Transport Layer
 
-Bên mở kết nối là endpoint chủ động tạo kết nối mạng ban đầu.
+The connection initiator is the endpoint that actively creates the initial network connection.
 
-- Với **TCP**, ứng dụng phía client thường gọi kết nối tới địa chỉ và cổng mà server đang lắng nghe. Phía server chấp nhận socket đến.
-- Với **WebSocket**, phía client thường bắt đầu HTTP handshake và yêu cầu nâng cấp kết nối lên WebSocket. Phía server chấp nhận handshake.
-- Khi transport đã được thiết lập, RSocket thực hiện bước khởi tạo giao thức. Trong kết nối RSocket mới, bên khởi tạo gửi frame `SETUP` để thương lượng các tham số như phiên bản giao thức, thời gian keepalive, MIME type của metadata và dữ liệu.
+- With **TCP**, the client-side application usually initiates a connection to the address and port where the server is listening. The server side accepts incoming sockets.
+- With **WebSocket**, the client side usually starts the HTTP handshake and requests upgrading the connection to WebSocket. The server side accepts the handshake.
+- Once the transport is established, RSocket performs protocol initialization. In a new RSocket connection, the initiating side sends a `SETUP` frame to negotiate parameters such as protocol version, keepalive intervals, and metadata/data MIME types.
 
-Ở giai đoạn này, “initiator” và “acceptor” nói về quá trình tạo kết nối. Chúng không quyết định endpoint nào sẽ gửi mọi yêu cầu ứng dụng trong tương lai. Khi `SETUP` được chấp nhận và kết nối sẵn sàng, hai đầu có thể trao đổi các stream RSocket theo cả hai hướng.
+At this stage, "initiator" and "acceptor" refer to the connection-creation process. They do not dictate which endpoint will send all future application requests. Once `SETUP` is accepted and the connection is ready, both ends can exchange RSocket streams in either direction.
 
-## 2. Bên gửi yêu cầu: vai trò của một tương tác
+## 2. Requester: Role of an Interaction
 
-**Requester** là endpoint khởi tạo một tương tác RSocket bằng cách gửi yêu cầu trên một stream. Yêu cầu có thể là lấy một kết quả, gửi một sự kiện, nhận một luồng dữ liệu hoặc mở một kênh trao đổi hai chiều.
+**Requester** is the endpoint that initiates an RSocket interaction by sending a request on a stream. The request may be to fetch a single result, send an event, receive a data stream, or open a bidirectional exchange channel.
 
-Requester thường chịu trách nhiệm:
+The requester is typically responsible for:
 
-1. Chọn kiểu tương tác phù hợp với nhu cầu.
-2. Gửi payload ban đầu và metadata cần thiết, chẳng hạn route hoặc thông tin ngữ cảnh.
-3. Nhận kết quả, các phần tử của luồng phản hồi hoặc lỗi từ responder.
-4. Quản lý việc tiêu thụ dữ liệu theo nhu cầu (*demand*) khi tương tác có dạng stream.
+1. Choosing the interaction model suited to the need.
+2. Sending the initial payload and required metadata, such as route or context information.
+3. Receiving the result, elements of the response stream, or errors from the responder.
+4. Managing demand-driven data consumption (*demand*) when the interaction is stream-based.
 
-Requester không đồng nghĩa với client TCP hay bên mở WebSocket. Nếu server muốn yêu cầu client cung cấp trạng thái hoặc gửi một thông báo có phản hồi, server có thể trở thành requester trên chính kết nối đã được thiết lập.
+Requester is not synonymous with TCP client or WebSocket initiator. If the server needs to ask the client for status or send a notification expecting a response, the server can become the requester over the already established connection.
 
-## 3. Bên xử lý yêu cầu: vai trò đối ứng
+## 3. Responder: The Counterpart Role
 
-**Responder** là endpoint nhận yêu cầu đầu tiên của một stream và xử lý tương tác đó. Tùy kiểu yêu cầu, responder có thể trả về một payload, không trả payload phản hồi, phát ra nhiều payload hoặc tham gia trao đổi dữ liệu hai chiều.
+**Responder** is the endpoint that receives the initial request of a stream and handles that interaction. Depending on the request type, the responder can return a single payload, return no response payload, emit multiple payloads, or participate in bidirectional data exchange.
 
-Responder thường thực hiện các công việc sau:
+The responder typically performs the following tasks:
 
-- Định tuyến yêu cầu tới handler phù hợp, ví dụ handler được ánh xạ bằng route trong Spring Boot.
-- Kiểm tra metadata, dữ liệu đầu vào và quyền thực hiện thao tác.
-- Tạo kết quả hoặc luồng dữ liệu phản hồi.
-- Kết thúc stream hoặc phát tín hiệu lỗi khi không thể xử lý yêu cầu.
+- Routing the request to the appropriate handler, such as a handler mapped by route in Spring Boot.
+- Validating metadata, input data, and permission to perform the operation.
+- Producing the response result or response data stream.
+- Completing the stream or signaling an error when the request cannot be handled.
 
-Responder không nhất thiết là server của kết nối TCP. Client có thể là responder khi nhận một yêu cầu do server khởi tạo trên cùng kết nối. Với `request-channel`, responder còn có thể phát dữ liệu liên tục về requester trong khi nhận dữ liệu từ requester.
+The responder does not have to be the TCP connection server. A client can act as the responder when receiving a request initiated by the server on the same connection. With `request-channel`, the responder can also continuously emit data back to the requester while receiving data from the requester.
 
-## 4. So sánh ba vai trò
+## 4. Comparing the Three Roles
 
-| Khía cạnh | Bên mở kết nối | Requester | Responder |
+| Aspect | Connection Initiator | Requester | Responder |
 |---|---|---|---|
-| Phạm vi | Một kết nối transport/RSocket | Một tương tác hoặc stream | Một tương tác hoặc stream |
-| Thời điểm xác định | Khi thiết lập kết nối | Khi một endpoint khởi tạo yêu cầu | Khi endpoint kia nhận và xử lý yêu cầu |
-| Việc chính | Mở TCP/WebSocket và khởi tạo RSocket | Gửi yêu cầu, tiêu thụ kết quả | Xử lý yêu cầu, phát kết quả |
-| Có thể đổi vai trò? | Không đổi trong cùng lần thiết lập kết nối | Có thể là requester ở stream khác | Có thể là responder ở stream khác |
-| Có nhất thiết là client/server? | Thường trùng với client ở tầng transport | Không | Không |
+| Scope | One transport/RSocket connection | One interaction or stream | One interaction or stream |
+| When determined | During connection establishment | When an endpoint initiates a request | When the other endpoint receives and processes the request |
+| Primary responsibility | Open TCP/WebSocket and initialize RSocket | Send requests, consume results | Handle requests, emit results |
+| Can roles swap? | Does not change within the same connection establishment | Can be responder on another stream | Can be requester on another stream |
+| Must it be client/server? | Usually aligns with client at the transport layer | No | No |
 
-Một cách ghi nhớ hữu ích là: **initiator mở đường truyền; requester mở một tương tác; responder xử lý tương tác đó**. Từ “initiator” trong hai ngữ cảnh không nên được hiểu là cùng một vai trò.
+A helpful way to remember this is: **the initiator opens the transport channel; the requester opens an interaction; the responder handles that interaction**. The word "initiator" in these two contexts should not be understood as the same role.
 
-## 5. Ví dụ: một kết nối, hai chiều yêu cầu
+## 5. Example: One Connection, Two Request Directions
 
-Giả sử endpoint A mở kết nối TCP tới endpoint B. A gửi `SETUP`, B chấp nhận và kết nối RSocket trở nên sẵn sàng. Sau đó:
+Suppose endpoint A opens a TCP connection to endpoint B. A sends `SETUP`, B accepts, and the RSocket connection becomes ready. Then:
 
-1. A gửi yêu cầu `REQUEST_RESPONSE` tới B. Trong stream này, A là requester và B là responder.
-2. B chủ động gửi một yêu cầu `REQUEST_STREAM` tới A trên cùng kết nối. Trong stream mới, B là requester và A là responder.
+1. A sends a `REQUEST_RESPONSE` request to B. On this stream, A is the requester and B is the responder.
+2. B proactively sends a `REQUEST_STREAM` request to A over the same connection. On this new stream, B is the requester and A is the responder.
 
-Vai trò mở kết nối vẫn thuộc về A, nhưng vai trò requester/responder đã đảo chiều ở tương tác thứ hai.
+The connection-initiator role still belongs to A, but the requester/responder roles reversed on the second interaction.
 
 ```mermaid
 sequenceDiagram
     participant A as Endpoint A
     participant B as Endpoint B
-    A->>B: Mở kết nối TCP hoặc WebSocket
+    A->>B: Open TCP or WebSocket connection
     A->>B: RSocket SETUP
-    Note over A,B: Kết nối RSocket sẵn sàng, hai chiều
+    Note over A,B: RSocket connection ready, bidirectional
     A->>B: REQUEST_RESPONSE (stream 1)
-    B-->>A: PAYLOAD hoặc ERROR
+    B-->>A: PAYLOAD or ERROR
     B->>A: REQUEST_STREAM (stream 2)
-    A-->>B: PAYLOAD ... (0 đến nhiều phần tử)
+    A-->>B: PAYLOAD ... (0 to many elements)
 ```
 
-Sơ đồ cho thấy kết nối transport không bị tạo lại khi B khởi tạo stream thứ hai. RSocket có thể ghép kênh nhiều stream trên một kết nối, vì vậy hai đầu có thể xử lý nhiều tương tác độc lập và đồng thời.
+The diagram shows that the transport connection is not re-created when B initiates the second stream. RSocket can multiplex multiple streams on one connection, so both ends can handle multiple independent interactions concurrently.
 
-## 6. Nhìn requester và responder qua bốn kiểu tương tác
+## 6. Viewing Requester and Responder Through the Four Interaction Models
 
-| Kiểu tương tác | Requester gửi | Responder thực hiện | Kết quả ở phía requester |
+| Interaction Model | Requester Sends | Responder Performs | Outcome on Requester Side |
 |---|---|---|---|
-| `request-response` | Một yêu cầu | Xử lý và trả tối đa một payload phản hồi | Một kết quả hoặc lỗi |
-| `fire-and-forget` | Một payload yêu cầu | Nhận và xử lý theo khả năng của handler | Không có payload phản hồi thông thường |
-| `request-stream` | Một yêu cầu ban đầu | Phát một luồng gồm không, một hoặc nhiều payload | Tiêu thụ các phần tử của luồng |
-| `request-channel` | Một luồng payload | Nhận luồng đầu vào và có thể phát luồng đầu ra đồng thời | Gửi dữ liệu và nhận dữ liệu trên cùng tương tác |
+| `request-response` | One request | Processes and returns at most one response payload | One result or error |
+| `fire-and-forget` | One request payload | Receives and processes on a best-effort handler basis | No standard response payload |
+| `request-stream` | One initial request | Emits a stream of zero, one, or many payloads | Consumes elements of the stream |
+| `request-channel` | A stream of payloads | Receives input stream and can emit output stream concurrently | Sends data and receives data within the same interaction |
 
-Trong `request-channel`, tên requester và responder vẫn được xác định theo bên khởi tạo tương tác và bên nhận yêu cầu ban đầu. Việc cả hai bên đều gửi payload trong quá trình chạy không làm mất đi cách gọi đó. Đây là điểm quan trọng khi thiết kế chat, cập nhật trạng thái hoặc luồng sự kiện hai chiều.
+In `request-channel`, the names requester and responder are still determined by which side initiated the interaction and which side received the initial request. The fact that both sides send payloads while running does not change that naming. This is an important point when designing chat, status updates, or bidirectional event streams.
 
-## 7. Ví dụ với Spring Boot
+## 7. Example with Spring Boot
 
-Giả sử ứng dụng B chạy RSocket server qua TCP. Cấu hình server có thể khai báo cổng như sau:
+Suppose application B runs an RSocket server over TCP. The server configuration can declare the port as follows:
 
 ```yaml
 spring:
@@ -103,7 +103,7 @@ spring:
       transport: tcp
 ```
 
-Handler phía B nhận route `greeting`:
+The handler on B receives the `greeting` route:
 
 ```java
 @Controller
@@ -112,7 +112,7 @@ public class GreetingController {
     @MessageMapping("greeting")
     public Mono<GreetingReply> greet(GreetingRequest request) {
         return Mono.just(
-            new GreetingReply("Xin chào " + request.name())
+            new GreetingReply("Hello " + request.name())
         );
     }
 }
@@ -122,7 +122,7 @@ public record GreetingRequest(String name) {}
 public record GreetingReply(String message) {}
 ```
 
-Phía A tạo kết nối và gửi yêu cầu:
+Side A creates the connection and sends the request:
 
 ```java
 Mono<GreetingReply> reply = RSocketRequester.builder()
@@ -133,15 +133,15 @@ Mono<GreetingReply> reply = RSocketRequester.builder()
         .retrieveMono(GreetingReply.class));
 ```
 
-Trong ví dụ này:
+In this example:
 
-- A là **bên mở kết nối** vì A gọi `connectTcp` tới B.
-- A là **requester** của tương tác `greeting` vì A gửi yêu cầu tới route đó.
-- B là **bên chấp nhận kết nối** ở tầng transport và là **responder** của tương tác `greeting` vì handler trên B xử lý yêu cầu.
+- A is the **connection initiator** because A calls `connectTcp` to B.
+- A is the **requester** of the `greeting` interaction because A sends the request to that route.
+- B is the **connection acceptor** at the transport layer and the **responder** of the `greeting` interaction because the handler on B processes the request.
 
-Nếu B cần gọi một route trên A sau khi kết nối đã được thiết lập, B có thể dùng `RSocketRequester` gắn với peer A (chẳng hạn requester được cung cấp trong luồng xử lý `@ConnectMapping`) để khởi tạo tương tác mới. Khi đó B là requester và A cần có handler tương ứng để làm responder. Việc này sử dụng kết nối RSocket hiện có; không cần hiểu rằng B phải mở một kết nối TCP mới tới A.
+If B needs to call a route on A after the connection is established, B can use an `RSocketRequester` bound to peer A (for example, the requester provided in a `@ConnectMapping` handler flow) to initiate a new interaction. In that case, B is the requester and A needs a corresponding handler to act as responder. This reuses the existing RSocket connection; it should not be understood as B having to open a new TCP connection to A.
 
-Với `request-channel`, handler phía responder có thể nhận một `Flux` đầu vào và trả về một `Flux` phản hồi:
+With `request-channel`, the responder-side handler can accept an incoming `Flux` and return a response `Flux`:
 
 ```java
 @MessageMapping("chat")
@@ -150,28 +150,28 @@ public Flux<ChatEvent> chat(Flux<ChatEvent> incoming) {
 }
 ```
 
-Requester gửi các sự kiện qua stream đầu vào và đồng thời tiêu thụ stream phản hồi. Dù dữ liệu đi theo cả hai chiều, endpoint khởi tạo `chat` vẫn là requester của tương tác đó.
+The requester sends events via the input stream while simultaneously consuming the response stream. Even though data flows in both directions, the endpoint that initiated `chat` remains the requester of that interaction.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-**“Client luôn là requester, server luôn là responder.”** Không đúng. Cách gọi client/server thường mô tả cấu hình transport hoặc vai trò triển khai ứng dụng. Sau khi kết nối RSocket được thiết lập, mỗi peer đều có thể khởi tạo yêu cầu.
+**"The client is always the requester, and the server is always the responder."** Incorrect. The terms client/server usually describe transport configuration or application deployment roles. Once an RSocket connection is established, either peer can initiate requests.
 
-**“Bên mở kết nối sẽ gửi mọi yêu cầu.”** Không đúng. Bên mở kết nối chỉ khởi tạo transport và phiên RSocket ban đầu. Endpoint còn lại có thể chủ động tạo stream mới trên kết nối đó.
+**"The connection initiator sends all requests."** Incorrect. The connection initiator only initiates the transport and the initial RSocket session. The other endpoint can proactively create new streams over that connection.
 
-**“Một kết nối tương ứng với một yêu cầu.”** Không đúng. Một kết nối RSocket có thể mang nhiều stream độc lập, có thể chạy đồng thời và có thể được khởi tạo từ cả hai đầu.
+**"One connection corresponds to one request."** Incorrect. One RSocket connection can carry many independent streams, which can run concurrently and be initiated from either end.
 
-**“Responder chỉ gửi phản hồi một lần.”** Chỉ đúng với `request-response`. Với `request-stream`, responder phát nhiều phần tử; với `request-channel`, hai đầu có thể gửi payload trong suốt thời gian stream hoạt động.
+**"The responder only sends a response once."** Only true for `request-response`. With `request-stream`, the responder emits multiple elements; with `request-channel`, both ends can send payloads throughout the lifetime of the stream.
 
-**“Đã có kết nối thì mọi peer đều được phép gọi mọi route.”** Không đúng. Khả năng giao tiếp hai chiều của giao thức không thay thế xác thực và phân quyền. Ứng dụng vẫn phải kiểm tra danh tính, metadata và quyền truy cập cho từng thao tác phù hợp.
+**"Once connected, any peer is allowed to call any route."** Incorrect. The protocol's bidirectional capability does not replace authentication and authorization. Applications must still verify identity, metadata, and access permissions for each appropriate operation.
 
-## 9. Cách xác định vai trò khi thiết kế và debug
+## 9. How to Identify Roles When Designing and Debugging
 
-Khi đọc log hoặc thiết kế một luồng RSocket, hãy trả lời lần lượt ba câu hỏi:
+When reading logs or designing an RSocket flow, answer three questions in order:
 
-1. **Ai mở transport?** Kiểm tra phía gọi TCP/WebSocket connect và phía đang lắng nghe/accept. Đây là thông tin của kết nối.
-2. **Ai gửi yêu cầu đầu tiên của stream đang xét?** Endpoint gửi frame yêu cầu là requester của stream đó.
-3. **Handler nào nhận yêu cầu và phát kết quả?** Endpoint xử lý stream là responder của tương tác đó.
+1. **Who opened the transport?** Check which side called TCP/WebSocket connect and which side was listening/accepting. This is connection-level information.
+2. **Who sent the first request of the stream in question?** The endpoint that sent the request frame is the requester of that stream.
+3. **Which handler received the request and emitted the result?** The endpoint processing the stream is the responder of that interaction.
 
-Khi ghi log, nên gắn định danh kết nối, stream hoặc route, cùng endpoint gửi và endpoint nhận. Cách ghi này giúp phân biệt lỗi thiết lập kết nối với lỗi xử lý một yêu cầu cụ thể. Khi một endpoint gửi yêu cầu ngược lại, hãy ghi nhận đó là một tương tác mới với vai trò mới, không diễn giải nó thành một kết nối mới.
+When logging, include the connection identifier, stream or route, along with the sending endpoint and receiving endpoint. This logging approach helps separate connection-setup errors from errors handling a specific request. When an endpoint sends a request in the reverse direction, record it as a new interaction with new roles—do not interpret it as a new connection.
 
-Cuối cùng, cần tách vai trò giao tiếp khỏi quyền bảo mật: requester là bên yêu cầu một thao tác, nhưng danh tính và quyền của bên đó phải được xác minh độc lập. Tư duy này giúp thiết kế RSocket đúng bản chất hai chiều, đồng thời làm cho log, xử lý lỗi và kiểm soát truy cập dễ hiểu hơn.
+Finally, separate communication roles from security permissions: the requester is the side requesting an operation, but that side's identity and permissions must be verified independently. This mindset helps design RSocket true to its bidirectional nature while making logs, error handling, and access control easier to understand.

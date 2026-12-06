@@ -1,27 +1,27 @@
-# Cập nhật selector không hợp lệ và nguy cơ selector chồng lấn
+# Invalid Selector Updates and the Risk of Overlapping Selectors
 
-Trong Kubernetes, **Deployment** và **ReplicaSet** dùng **label selector** để xác định những đối tượng nằm trong phạm vi quản lý. Selector là một phần quan trọng của *desired state*: nó quyết định controller nên duy trì tập Pod nào. Chọn nhầm selector có thể dẫn tới hai dạng lỗi khác nhau:
+In Kubernetes, **Deployments** and **ReplicaSets** use **label selectors** to determine which objects fall under their management scope. The selector is a critical part of *desired state*: it decides which set of Pods the controller should maintain. Choosing the wrong selector leads to two distinct failure modes:
 
-1. **Yêu cầu bị API server từ chối** khi tạo Deployment với selector không khớp Pod template, hoặc cố sửa **spec.selector** của một Deployment đã tồn tại.
-2. **Yêu cầu vẫn hợp lệ nhưng nguy hiểm về vận hành** khi selector của các controller độc lập chồng lấn. Kubernetes thường không tự ngăn tất cả kiểu chồng lấn xuyên đối tượng; chúng có thể gây tranh chấp khi nhận quản lý đối tượng chưa có owner, tạo replica ngoài dự kiến hoặc khiến Service, PDB và các công cụ khác chọn nhầm Pod.
+1. **Requests rejected by the API server** when creating a Deployment whose selector does not match its Pod template, or when attempting to modify **`spec.selector`** on an existing Deployment.
+2. **API-valid yet operationally dangerous configurations** when selectors of independent controllers overlap. Kubernetes generally does not prevent all cross-object overlaps; overlapping selectors can cause adoption conflicts over unowned objects, unexpected replica counts, or cause Services, PDBs, and other tools to pick the wrong Pods.
 
-Bài học thuộc chương **ReplicaSet và Deployment** trong module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Chủ đề gắn với cơ chế điều phối Kubernetes từ Pod, Deployment và Service tới networking, scheduling, lưu trữ, RBAC và autoscaling. Mục tiêu không chỉ là sửa YAML hợp lệ, mà còn đảm bảo rollout, giám sát và thay đổi workload an toàn theo nguyên tắc **trạng thái mong muốn**.
+This lesson belongs to the **ReplicaSets and Deployments** chapter in **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. It ties Kubernetes orchestration across Pods, Deployments, and Services to networking, scheduling, storage, RBAC, and autoscaling. The goal is not merely fixing YAML syntax, but ensuring safe rollouts, monitoring, and workload changes under the **desired state** model.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ **Deployment → ReplicaSet → Pod**, selector, Pod template và **ownerReferences**.
-- Viết và đọc **matchLabels**, **matchExpressions**, đồng thời xác định selector có thể khớp những Pod nào.
-- Hiểu vì sao **Deployment.spec.selector** của API **apps/v1** là **immutable** sau khi tạo và vì sao Pod template phải khớp selector đó.
-- Phân biệt **selector không hợp lệ** với **selector hợp lệ nhưng chồng lấn**; biết giới hạn phát hiện của validation API.
-- Nhận diện tác động của selectors đối với ReplicaSet adoption, Service routing, EndpointSlice, HPA, PDB và rolling update.
-- Chuyển sang bộ selector mới bằng **Deployment mới + kiểm tra readiness + chuyển Service có kiểm soát**, thay vì cố sửa selector của Deployment cũ.
-- Thực hành dùng **kubectl diff**, **--dry-run=server**, labels, ownerReferences và EndpointSlice để kiểm tra trước/sau thay đổi.
+- Explain the **Deployment → ReplicaSet → Pod** relationship, selectors, Pod templates, and **`ownerReferences`**.
+- Write and read **`matchLabels`** and **`matchExpressions`**, and determine which Pods a selector can match.
+- Explain why **`Deployment.spec.selector`** in the **`apps/v1`** API is **immutable** after creation and why the Pod template must match that selector.
+- Distinguish **invalid selectors** from **valid but overlapping selectors**, and understand the limits of API validation.
+- Identify how selectors impact ReplicaSet adoption, Service routing, EndpointSlices, HPA, PDBs, and rolling updates.
+- Migrate to a new selector via **new Deployment + readiness verification + controlled Service cutover**, rather than trying to mutate the old Deployment's selector.
+- Practice using **`kubectl diff`**, **`--dry-run=server`**, labels, `ownerReferences`, and EndpointSlices to verify before and after changes.
 
-## 2. Cơ chế Deployment, ReplicaSet và Pod
+## 2. Deployment, ReplicaSet, and Pod Mechanics
 
-Một Deployment mô tả desired state của một workload theo nhóm replica. Deployment controller tạo và quản lý **ReplicaSet**; ReplicaSet controller tạo và duy trì **Pod**. Khi thay **Pod template**, Deployment có thể tạo ReplicaSet mới để thực hiện rollout.
+A Deployment declares the desired state of a replicated workload. The Deployment controller creates and manages **ReplicaSets**; each ReplicaSet controller creates and maintains **Pods**. Changing the **Pod template** causes the Deployment to create a new ReplicaSet for a rollout.
 
 ~~~mermaid
 flowchart TD
@@ -31,36 +31,36 @@ flowchart TD
     R1 -->|ownerReferences| P2["Pod v1 - B"]
     R2 -->|ownerReferences| P3["Pod v2 - C"]
     R2 -->|ownerReferences| P4["Pod v2 - D"]
-    S["Service: web"] -->|selector theo nhãn Pod| P1
-    S -->|selector theo nhãn Pod| P2
-    S -->|selector theo nhãn Pod| P3
-    S -->|selector theo nhãn Pod| P4
+    S["Service: web"] -->|selects by Pod labels| P1
+    S -->|selects by Pod labels| P2
+    S -->|selects by Pod labels| P3
+    S -->|selects by Pod labels| P4
 ~~~
 
-Sơ đồ là mô hình khái niệm trong lúc rolling update. ReplicaSet cũ và mới có thể cùng tồn tại tạm thời, tùy chiến lược rollout, readiness và lịch sử revision.
+This conceptual diagram illustrates a rolling update in progress. Old and new ReplicaSets can coexist temporarily depending on rollout strategy, readiness, and revision history.
 
-Ba khái niệm rất dễ bị nhầm:
+Three easily confused concepts:
 
-| Thành phần | Vai trò | Có phải bằng chứng sở hữu không? |
+| Component | Role | Proof of ownership? |
 | --- | --- | --- |
-| **metadata.labels** của Pod | Phân loại Pod để chọn theo điều kiện | **Không**; nhiều Pod khác owner có thể dùng chung nhãn |
-| **spec.selector** của Deployment/ReplicaSet | Xác định phạm vi đối tượng mà controller quan tâm | **Là điều kiện lựa chọn, không phải quan hệ owner duy nhất** |
-| **metadata.ownerReferences** | Liên kết Pod với ReplicaSet và ReplicaSet với Deployment, bao gồm UID của owner | **Có**, đây là quan hệ sở hữu mà controller và garbage collector dùng |
+| Pod **`metadata.labels`** | Categorizes Pods for conditional selection | **No**; Pods with different owners can share labels |
+| Deployment/ReplicaSet **`spec.selector`** | Defines the scope of objects the controller cares about | **A selection filter, not sole ownership** |
+| **`metadata.ownerReferences`** | Links Pod to ReplicaSet and ReplicaSet to Deployment, including owner UID | **Yes**, this is the ownership link used by controllers and the garbage collector |
 
-Một Pod có label **app=web** không tự trở thành con của Deployment **web**. Controller phải xét cả selector và quan hệ ownership. Điều này giải thích tại sao selector chồng lấn có thể tiềm ẩn rủi ro dù hai ReplicaSet vẫn đang sở hữu những Pod riêng.
+A Pod carrying label **app=web** does not automatically become a child of Deployment **web**. Controllers check both the selector and ownership links. This explains why overlapping selectors carry latent risk even when two ReplicaSets currently own separate Pods.
 
-### 2.1. Selector của Deployment và ReplicaSet không giống selector của Service
+### 2.1. Deployment/ReplicaSet Selectors Differ from Service Selectors
 
-- **Deployment.spec.selector** dùng cấu trúc **LabelSelector**, có **matchLabels** và **matchExpressions**.
-- **ReplicaSet.spec.selector** cũng là LabelSelector; ReplicaSet controller quản lý Pod phù hợp theo quy tắc ownership.
-- **Service.spec.selector** là map khóa/giá trị kiểu **equality**, không hỗ trợ matchExpressions.
-- **Service** tìm Pod backend bằng nhãn trong namespace của Service; không yêu cầu Pod phải thuộc một Deployment cụ thể.
+- **`Deployment.spec.selector`** uses a **`LabelSelector`** supporting both **`matchLabels`** and **`matchExpressions`**.
+- **`ReplicaSet.spec.selector`** is also a `LabelSelector`; the ReplicaSet controller manages matching Pods per ownership rules.
+- **`Service.spec.selector`** is an **equality** key/value map and does not support `matchExpressions`.
+- A **Service** finds backend Pods by labels within its namespace; Pods do not need to belong to a specific Deployment.
 
-Vì vậy, hai Deployment quản lý Pod độc lập nhưng dùng chung **app=web** có thể vẫn vận hành ở cấp controller; tuy nhiên một Service chỉ chọn **app=web** có thể đưa traffic vào **cả hai nhóm Pod**, ngay cả khi nhóm thứ hai là worker hoặc phiên bản thử nghiệm.
+Thus, two independent Deployments sharing **app=web** might run fine at the controller level, yet a Service selecting **app=web** would send traffic to **both Pod groups**, even if the second group is a worker or test build.
 
-## 3. Cú pháp selector và những điều kiện phải thỏa
+## 3. Selector Syntax and Required Conditions
 
-Ví dụ Deployment đúng:
+Valid Deployment example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -90,11 +90,11 @@ spec:
             - containerPort: 80
 ~~~
 
-Ở đây, **spec.template.metadata.labels** có đầy đủ ba nhãn mà **spec.selector.matchLabels** yêu cầu. Nhãn bổ sung **app.kubernetes.io/version** không gây lỗi vì selector không đòi Pod phải chỉ có đúng ba nhãn.
+Here, **`spec.template.metadata.labels`** includes all three labels required by **`spec.selector.matchLabels`**. The extra **`app.kubernetes.io/version`** label causes no error because the selector does not require Pods to have *only* those three labels.
 
-### 3.1. matchLabels và matchExpressions
+### 3.1. matchLabels and matchExpressions
 
-**matchLabels** biểu diễn các phép bằng nhau, kết hợp bằng **AND**.
+**`matchLabels`** expresses equality checks combined with **AND**.
 
 ~~~yaml
 selector:
@@ -103,7 +103,7 @@ selector:
     app.kubernetes.io/component: api
 ~~~
 
-**matchExpressions** cho phép In, NotIn, Exists và DoesNotExist:
+**`matchExpressions`** supports `In`, `NotIn`, `Exists`, and `DoesNotExist`:
 
 ~~~yaml
 selector:
@@ -118,18 +118,18 @@ selector:
       values: ["production"]
 ~~~
 
-Các biểu thức được kết hợp theo **AND**; trong điều kiện In, các giá trị trong danh sách được hiểu là **OR** của cùng một khóa. Chú ý:
+Expressions combine via **AND**; within an `In` condition, values in the list act as **OR** for that key. Note:
 
-- **NotIn** khớp cả đối tượng **không có khóa** tương ứng.
-- **DoesNotExist** chọn các đối tượng thiếu khóa; một nhãn bị thêm về sau có thể làm Pod rời tập lựa chọn.
-- Selector của Deployment **apps/v1** phải hợp lệ và **không rỗng**.
-- Không thể tạo một Pod template thỏa một selector tự mâu thuẫn, ví dụ cùng khóa vừa bằng **api** vừa bắt buộc bằng **worker**.
+- **`NotIn`** also matches objects **lacking that key**.
+- **`DoesNotExist`** matches objects missing that key; adding the label later can eject a Pod from the selection set.
+- An **`apps/v1`** Deployment selector must be valid and **non-empty**.
+- You cannot satisfy a self-contradictory selector in a Pod template, such as requiring the same key to equal both **api** and **worker**.
 
-Một thiết kế an toàn thường dùng các khóa ổn định: **app.kubernetes.io/name**, **app.kubernetes.io/instance**, **app.kubernetes.io/component**. Không nhất thiết dùng mọi khóa cho mọi trường hợp; điều quan trọng là selector đủ hẹp để tách workload độc lập và đủ ổn định qua rollout.
+A safe design relies on stable keys such as **`app.kubernetes.io/name`**, **`app.kubernetes.io/instance`**, and **`app.kubernetes.io/component`**. Not every key is needed everywhere; the point is keeping selectors narrow enough to isolate independent workloads and stable across rollouts.
 
-### 3.2. Selector và Pod template phải khớp
+### 3.2. Selector and Pod Template Must Match
 
-Ví dụ **không hợp lệ** ngay lúc tạo Deployment:
+Example **invalid** at Deployment creation time:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -154,15 +154,15 @@ spec:
           image: nginx:1.27.5
 ~~~
 
-Selector yêu cầu **component=api** nhưng Pod template lại khai báo **component=worker**. API server sẽ từ chối vì selector không khớp nhãn của template; không có chuyện Deployment được tạo rồi tự đổi label của Pod cho phù hợp.
+The selector requires **component=api**, whereas the Pod template declares **component=worker**. The API server rejects it because the selector fails to match the template labels; a Deployment will not be created and auto-rewrite Pod labels to fit.
 
-**Lưu ý:** Label trên **metadata.labels của chính Deployment** không thay thế nhãn **spec.template.metadata.labels**. Điều kiện khớp được xác minh với Pod template, không phải tên hoặc labels của Deployment object.
+**Note:** Labels in the **Deployment's own `metadata.labels`** do not substitute for **`spec.template.metadata.labels`**. Matching is validated against the Pod template, not the Deployment object's name or labels.
 
-## 4. Vì sao spec.selector của Deployment là immutable?
+## 4. Why Is Deployment `spec.selector` Immutable?
 
-Trong API **apps/v1**, **Deployment.spec.selector** là trường **bất biến sau khi object được tạo**. Tính bất biến bảo vệ ranh giới quản lý: nếu một controller đang chịu trách nhiệm duy trì số lượng Pod trên tập **A**, cho phép nó bất ngờ chuyển sang tập **B** có thể khiến Pod cũ bị bỏ rơi hoặc nhóm controller khác bị ảnh hưởng.
+In the **`apps/v1`** API, **`Deployment.spec.selector`** is **immutable after object creation**. Immutability protects management boundaries: if a controller is responsible for maintaining Pods matching set **A**, allowing it to suddenly switch to set **B** could orphan old Pods or interfere with another controller's group.
 
-Ví dụ ban đầu:
+Initial example:
 
 ~~~yaml
 spec:
@@ -177,7 +177,7 @@ spec:
         track: blue
 ~~~
 
-Sau khi Deployment tồn tại, thử sửa cả selector và Pod template thành:
+Once the Deployment exists, attempting to update both selector and Pod template to:
 
 ~~~yaml
 spec:
@@ -192,48 +192,48 @@ spec:
         track: green
 ~~~
 
-Dù **selector mới khớp Pod template mới**, request cập nhật **Deployment.spec.selector** vẫn bị từ chối vì trường này immutable. Lỗi thường ở dạng:
+Even though the **new selector matches the new Pod template**, updating **`Deployment.spec.selector`** is rejected because the field is immutable. Typical error:
 
 ~~~text
 Deployment.apps "storefront" is invalid:
   spec.selector: Invalid value: ... field is immutable
 ~~~
 
-Thông điệp thực tế, tên field và mã lỗi phụ thuộc API server/kubectl. Một request không hợp lệ về schema hoặc tính bất biến thường được trả **422 Unprocessable Entity**, nhưng hãy đọc lỗi chi tiết thay vì suy từ mã chung.
+Exact wording, field paths, and error codes depend on the API server and `kubectl`. Schema or immutability violations normally return **422 Unprocessable Entity**, though you should read the full error message rather than guessing from a status code.
 
-### 4.1. Những gì còn cập nhật được?
+### 4.1. What Can Still Be Updated?
 
-Trong Deployment hiện hữu, bạn thường có thể sửa:
+On an existing Deployment, you can generally edit:
 
-- **spec.replicas** để scale số bản sao.
-- **spec.template.spec.containers[*].image**, env, resources, command hoặc nhiều field Pod template khác; sửa template thường kích hoạt rollout.
-- **spec.template.metadata.labels/annotations**, với điều kiện **selector cũ vẫn khớp** các nhãn bắt buộc.
-- **spec.strategy** và những trường Deployment khác nếu API cho phép.
-- **metadata.labels/annotations** trên chính Deployment, theo ràng buộc API/policy.
+- **`spec.replicas`** to scale replica counts.
+- **`spec.template.spec.containers[*].image`**, env, resources, commands, or other Pod template fields; template edits trigger rollouts.
+- **`spec.template.metadata.labels/annotations`**, provided the **existing selector still matches** required labels.
+- **`spec.strategy`** and other mutable Deployment fields permitted by the API.
+- **`metadata.labels/annotations`** on the Deployment itself, per API/policy constraints.
 
-Bạn **không** được biến một selector hiện hữu thành selector khác bằng cách đồng thời sửa template. Nếu muốn thay nhãn bổ sung không nằm trong selector, có thể chỉnh Pod template rồi rollout, nhưng phải xét ảnh hưởng lên Service, NetworkPolicy và công cụ quan sát.
+You **cannot** transform an existing selector into a different selector by editing it alongside the template. To change extra non-selector labels, edit the Pod template and roll out—while checking impacts on Services, NetworkPolicies, and monitoring.
 
-### 4.2. Vì sao không dùng --force để sửa cho xong?
+### 4.2. Why Not Use `--force` to Push Through?
 
-Một số cú pháp như **kubectl replace --force** thực chất thực hiện **xóa và tạo lại** đối tượng, không biến trường immutable thành mutable. Hệ quả có thể gồm:
+Commands like **`kubectl replace --force`** actually **delete and recreate** the object rather than making an immutable field mutable. Consequences include:
 
-- Đối tượng Deployment có **UID mới**, quan hệ owner và history thay đổi.
-- Tài nguyên con/Pod có thể bị xóa hoặc tạo lại theo chính sách propagation.
-- Gián đoạn traffic, thay đổi số replicas hoặc ảnh hưởng tới HPA/PDB.
-- Rủi ro đặc biệt nếu có PVC, ứng dụng stateful, finalizer hoặc automation khác.
+- The Deployment receives a **new UID**, altering ownership links and revision history.
+- Child resources/Pods may be deleted or recreated per propagation policy.
+- Traffic disruption, replica drops, or impacts on HPA/PDB.
+- Special risks with PVCs, stateful apps, finalizers, or external automation.
 
-Đừng dùng delete/recreate vô kiểm soát trên production để “vượt” lỗi immutable. Khi cần đổi phạm vi selector, hãy lập kế hoạch **di trú workload**.
+Never use uncontrolled delete/recreate in production to "bypass" immutability errors. Plan a proper **workload migration** when selector boundaries must change.
 
-## 5. Selector chồng lấn: hợp lệ về API chưa chắc an toàn
+## 5. Overlapping Selectors: API-Valid Does Not Mean Safe
 
-Xét hai Deployment trong cùng namespace:
+Consider two Deployments in the same namespace:
 
 ~~~text
 Deployment A: selector app=storefront
 Deployment B: selector app=storefront,component=worker
 ~~~
 
-Một Pod với:
+A Pod with:
 
 ~~~yaml
 metadata:
@@ -242,35 +242,35 @@ metadata:
     component: worker
 ~~~
 
-sẽ **khớp cả A lẫn B về mặt biểu thức label selector**. API server có thể chấp nhận từng Deployment vì selector của chúng tự hợp lệ và khớp Pod template riêng. Kubernetes **không cung cấp bảo đảm validation tổng quát rằng mọi Deployment trong namespace phải có selector tách biệt**.
+**matches both A and B as label selector expressions**. The API server accepts each Deployment individually because each selector is valid and matches its own Pod template. Kubernetes **does not enforce a general validation rule requiring every Deployment in a namespace to have disjoint selectors**.
 
-Cần phân biệt hai lớp hậu quả:
+Distinguish two classes of consequences:
 
-1. **Ownership/controller:** một Pod đã có **controller ownerReference** hợp lệ không thường bị controller khác tự ý chiếm. Nhưng Pod hoặc ReplicaSet **chưa có owner** có thể được controller phù hợp nhận quản lý (*adopt*), dẫn đến kết quả khó đoán khi các selector chồng lấn.
-2. **Chọn Pod bằng nhãn ở tài nguyên khác:** Service, PDB, NetworkPolicy và các truy vấn **kubectl -l** có thể chọn **cả Pod của A và B**, bất kể ownerReferences. Đây là lỗi phổ biến và dễ quan sát nhất.
+1. **Ownership / controllers:** a Pod that already has a valid **controller `ownerReference`** is generally not stolen by another controller. However, **unowned (orphan)** Pods or ReplicaSets can be adopted by a matching controller, yielding unpredictable counts when selectors overlap.
+2. **Label selection by other resources:** Services, PDBs, NetworkPolicies, and **`kubectl -l`** queries can select **Pods from both A and B**, ignoring `ownerReferences`. This is the most common and visible failure mode.
 
-Vì vậy, **selector chồng lấn không đồng nghĩa hai Deployment luôn giành giật chính những Pod đã có owner**. Nguy cơ phụ thuộc hoàn cảnh: có đối tượng orphan hay không, ownerReferences hiện hữu, bản chất selector và các tài nguyên đang dùng chúng.
+Thus, **overlapping selectors do not mean two Deployments constantly steal already-owned Pods from each other**. Risk depends on context: whether orphan objects exist, existing `ownerReferences`, selector specifics, and consumer resources.
 
 ~~~mermaid
 flowchart TD
-    A["Deployment A: app=storefront"] -->|Khớp về nhãn| PA["Pod API"]
-    A -. "Cũng khớp" .-> PW["Pod worker"]
-    B["Deployment B: app=storefront, component=worker"] -->|Khớp về nhãn| PW
-    SA["Service API: app=storefront"] -->|Có thể chọn sai| PW
-    SA -->|Chọn| PA
-    O["ownerReferences"] -->|Xác định chủ sở hữu controller thực tế| PA
-    O -->|Xác định chủ sở hữu controller thực tế| PW
+    A["Deployment A: app=storefront"] -->|Matches labels| PA["Pod API"]
+    A -. "Also matches" .-> PW["Pod worker"]
+    B["Deployment B: app=storefront, component=worker"] -->|Matches labels| PW
+    SA["Service API: app=storefront"] -->|May wrongly select| PW
+    SA -->|Selects| PA
+    O["ownerReferences"] -->|Determines actual controller owner| PA
+    O -->|Determines actual controller owner| PW
 ~~~
 
-### 5.1. Tình huống 1 — Hai ReplicaSet có selector chồng lấn
+### 5.1. Scenario 1 — Two ReplicaSets with Overlapping Selectors
 
-ReplicaSet có thể quan sát Pod khớp selector nhưng chỉ nhận quản lý các Pod phù hợp theo quy tắc ownership. Nếu Pod orphan cùng khớp nhiều ReplicaSet, có thể xảy ra tranh chấp adoption. Khi đó số lượng Pod controller tính vào desired replicas, việc tạo mới/xóa bớt và quan hệ owner có thể khác mong đợi.
+A ReplicaSet observes selector-matching Pods and adopts eligible Pods per ownership rules. If an orphan Pod matches multiple ReplicaSets, adoption races can occur. Replica counts counted toward desired replicas, creation/deletion decisions, and ownership links can behave unexpectedly.
 
-**Thực hành:** không thiết kế hai ReplicaSet độc lập cùng nhắm vào một tập Pod có khả năng chứa orphan. Để controller do Deployment tạo quản lý các ReplicaSet của nó; đừng sửa ownerReferences thủ công để “chuyển” một Pod.
+**Practice:** never design two independent ReplicaSets targeting a Pod set that could contain orphans. Let Deployment manage its own ReplicaSets, and never edit `ownerReferences` manually to "transfer" a Pod.
 
-### 5.2. Tình huống 2 — Hai Deployment có selector hợp lệ nhưng giống nhau
+### 5.2. Scenario 2 — Two Deployments with Valid Identical Selectors
 
-Ví dụ:
+Example:
 
 ~~~yaml
 # Deployment alpha
@@ -284,7 +284,7 @@ spec:
         app: shared
 ~~~
 
-Và:
+And:
 
 ~~~yaml
 # Deployment beta
@@ -298,13 +298,13 @@ spec:
         app: shared
 ~~~
 
-Hai đoạn trên chỉ minh họa phần selector/template; mỗi Deployment thực tế cần các field bắt buộc khác. Chúng có thể cùng hợp lệ riêng lẻ nhưng là **thiết kế không an toàn** cho hai controller độc lập trong cùng namespace.
+These two snippets only show the selector/template sections; real Deployments need full required fields. Each is individually valid yet represents an **unsafe design** for two independent controllers in the same namespace.
 
-Kubernetes có cơ chế ownerReferences nhằm hạn chế chiếm Pod đã có owner; điều đó **không phải lý do chấp nhận selector chồng lấn**. Rủi ro gồm cạnh tranh nhận tài nguyên orphan, việc các automation hoặc người vận hành chọn nhầm tập Pod, và khó phân định trách nhiệm khi khắc phục sự cố.
+Kubernetes uses `ownerReferences` to limit stealing owned Pods; that is **not an excuse to accept overlapping selectors**. Risks include adoption contention on orphans, automation or operators querying the wrong Pods, and confusion during incident response.
 
-### 5.3. Tình huống 3 — Service chọn nhầm hai release
+### 5.3. Scenario 3 — Service Accidentally Selecting Two Releases
 
-Một Service chọn:
+A Service selects:
 
 ~~~yaml
 spec:
@@ -312,16 +312,16 @@ spec:
     app.kubernetes.io/name: storefront
 ~~~
 
-Trong namespace có hai Deployment:
+The namespace has two Deployments:
 
 ~~~text
 storefront-blue:  name=storefront, track=blue
 storefront-green: name=storefront, track=green
 ~~~
 
-Service sẽ chọn **cả blue và green** nếu các Pod đáp ứng selector và điều kiện endpoint. Đây có thể là chủ đích khi canary, nhưng nguy hiểm nếu green đang thử nghiệm, chưa tương thích schema hoặc cần cô lập hoàn toàn.
+The Service selects **both blue and green** if Pods match the selector and endpoint conditions. That may be intentional during a basic canary, yet dangerous if green is experimental, schema-incompatible, or meant to be isolated.
 
-Để chỉ chọn blue:
+To select only blue:
 
 ~~~yaml
 spec:
@@ -330,45 +330,45 @@ spec:
     training.example.com/track: blue
 ~~~
 
-**Service.spec.selector là mutable** đối với trường hợp cập nhật selector thông thường, khác với **Deployment.spec.selector**. Có thể chuyển Service từ blue sang green sau khi Pod green Ready và đáp ứng điều kiện phát hành, thay vì cố sửa Deployment selector.
+**`Service.spec.selector` is mutable** for routine selector updates, unlike **`Deployment.spec.selector`**. You can switch the Service from blue to green once green Pods are Ready and approved, rather than trying to mutate Deployment selectors.
 
-### 5.4. Tình huống 4 — PDB và NetworkPolicy cũng bị ảnh hưởng
+### 5.4. Scenario 4 — PDBs and NetworkPolicies Are Also Affected
 
-Một **PodDisruptionBudget** với selector quá rộng có thể tính cả Pod worker hoặc release khác vào ngân sách gián đoạn tự nguyện. Một **NetworkPolicy** dùng podSelector quá rộng có thể bảo vệ sai tập Pod hoặc cho phép/giới hạn sai nhóm lưu lượng.
+A **PodDisruptionBudget** with an overly broad selector can fold worker Pods or another release into the voluntary disruption budget. A **NetworkPolicy** with an overly broad `podSelector` can protect the wrong Pods or allow/block the wrong traffic.
 
-Đặc biệt:
+Specifically:
 
-- **NetworkPolicy.spec.podSelector: {}** chọn mọi Pod trong namespace.
-- **Service.spec.selector: {}** hoặc không có selector không tự động chọn tất cả Pod.
-- Với **policy/v1 PodDisruptionBudget**, selector rỗng có thể chọn mọi Pod trong namespace, khác hành vi của một số API version cũ.
+- **`NetworkPolicy.spec.podSelector: {}`** selects every Pod in the namespace.
+- **`Service.spec.selector: {}`** or omitting a selector does not automatically select all Pods.
+- In **`policy/v1` PodDisruptionBudget**, an empty selector can select all Pods in the namespace, differing from certain older API versions.
 
-Ngữ nghĩa selector rỗng và phạm vi lựa chọn phải được kiểm tra theo **kind/API version**, không suy ra từ một manifest khác.
+Empty-selector semantics and scope must be verified per **kind and API version**, never assumed from another manifest.
 
-## 6. pod-template-hash và lý do không tự sửa nhãn do Deployment quản lý
+## 6. `pod-template-hash` and Why Not to Manually Edit Controller-Managed Labels
 
-Khi tạo ReplicaSet cho một Pod template, Deployment controller thường bổ sung nhãn **pod-template-hash** để phân biệt các revision. Những ReplicaSet thuộc một Deployment có thể dùng chung selector cơ sở của Deployment nhưng có selector cụ thể hơn nhờ hash.
+When creating a ReplicaSet for a Pod template, the Deployment controller adds the **`pod-template-hash`** label to differentiate revisions. ReplicaSets under the same Deployment share its base selector plus a hash-specific constraint.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Deployment web selector: app=web
 
-ReplicaSet revision cũ selector:
+Old revision ReplicaSet selector:
   app=web, pod-template-hash=aaa
 
-ReplicaSet revision mới selector:
+New revision ReplicaSet selector:
   app=web, pod-template-hash=bbb
 ~~~
 
-Điều này giúp các ReplicaSet của **cùng một Deployment** quản lý các Pod riêng qua các revision. Nhưng không vì thế mà hai Deployment độc lập dùng selector chồng lấn trở thành thiết kế an toàn.
+This allows ReplicaSets of the **same Deployment** to manage distinct Pods across revisions. Still, it does not make overlapping selectors across two independent Deployments safe.
 
-**Không tự chọn cố định pod-template-hash trong selector Service**, trừ khi bạn đang thiết kế routing theo revision với đầy đủ kiểm soát. Hash thay đổi khi Pod template đổi; Service chọn hash cũ có thể bỏ lỡ Pod mới trong rolling update.
+**Do not hardcode `pod-template-hash` in a Service selector**, unless implementing tightly controlled revision routing. The hash changes whenever the Pod template changes; a Service pinned to an old hash will miss new Pods on the next rolling update.
 
-Không chỉnh thủ công nhãn hash trên Pod do Deployment quản lý. Hãy thay đổi **spec.template** đúng quy trình và quan sát các ReplicaSet mới/cũ.
+Never manually edit hash labels on Deployment-managed Pods. Update **`spec.template`** via standard workflows and observe old/new ReplicaSets.
 
-## 7. Thiết kế label để tránh chồng lấn
+## 7. Designing Labels to Prevent Overlap
 
-Một bộ nhãn thường hữu ích:
+A practical label set:
 
 ~~~yaml
 metadata:
@@ -380,37 +380,37 @@ metadata:
     environment: staging
 ~~~
 
-| Nhãn | Vai trò | Khi nào nên đưa vào selector? |
+| Label | Role | Include in selector? |
 | --- | --- | --- |
-| **app.kubernetes.io/name** | Tên ứng dụng | Hầu như luôn dùng, nhưng một mình có thể quá rộng |
-| **app.kubernetes.io/instance** | Lần triển khai/release | Khi nhiều release cùng namespace |
-| **app.kubernetes.io/component** | Vai trò API, worker, cache... | Khi một ứng dụng có nhiều loại Pod |
-| **training.example.com/track** | Phân biệt blue/green trong lab | Khi cần hai nhóm Pod không chồng lấn |
-| **environment** | Nhóm môi trường | Khi không thể dựa hoàn toàn vào namespace |
-| **app.kubernetes.io/version** | Phiên bản binary ứng dụng | Thận trọng: giá trị thay đổi qua rollout |
+| **`app.kubernetes.io/name`** | Application name | Almost always, though alone it may be too broad |
+| **`app.kubernetes.io/instance`** | Release/deployment instance | When multiple releases share a namespace |
+| **`app.kubernetes.io/component`** | Role: api, worker, cache, etc. | When an app has multiple Pod types |
+| **`training.example.com/track`** | Distinguishes blue/green in lab | When two non-overlapping Pod groups are needed |
+| **`environment`** | Environment grouping | When not relying solely on namespaces |
+| **`app.kubernetes.io/version`** | Application binary version | Caution: value changes across rollouts |
 
-Đừng đặt nhãn **version** hoặc nhãn hash làm điều kiện bắt buộc của selector Deployment nếu định cập nhật giá trị đó trong Pod template về sau: selector Deployment immutable và Pod template mới vẫn phải khớp selector cũ. Muốn quản lý nhiều phiên bản, dùng nhãn **ổn định** cho phạm vi controller và nhãn version có thể thay đổi bên ngoài selector.
+Never put **`version`** or hash labels into a Deployment's required selector if you plan to update that label in future Pod templates: Deployment selectors are immutable and new Pod templates must still satisfy the old selector. Use **stable** labels for controller scope and keep mutable version labels outside the selector.
 
-### 7.1. Selector càng hẹp càng tốt?
+### 7.1. Is a Narrower Selector Always Better?
 
-Không hoàn toàn. Selector cần **đủ hẹp để loại workload khác**, nhưng **không quá hẹp đến mức phá rollout hợp lệ**.
+Not completely. A selector must be **narrow enough to exclude unrelated workloads**, yet **not so narrow that it breaks valid rollouts**.
 
-Ví dụ:
+Examples:
 
-- **app=storefront**: có thể quá rộng nếu chứa cả api và worker.
-- **app=storefront,component=api,instance=checkout-staging**: thường phù hợp để nhận diện API release cụ thể.
-- Thêm **version=1.4.0** vào selector Deployment: dễ gây vấn đề khi muốn nâng version lên 1.5.0.
-- Thêm **pod-template-hash=aaa** vào Service selector: dễ mất Pod mới ở lần rollout sau.
+- **`app=storefront`**: likely too broad if both api and worker share it.
+- **`app=storefront,component=api,instance=checkout-staging`**: usually right for identifying a specific API release.
+- Adding **`version=1.4.0`** to Deployment selector: causes problems when upgrading to `1.5.0`.
+- Adding **`pod-template-hash=aaa`** to Service selector: loses new Pods after the next rollout.
 
-Thực hành tốt là xác định rõ **những thuộc tính không đổi trong suốt vòng đời của một Deployment**. Các thuộc tính thay đổi theo release nên được đặt ở mức phân loại hoặc quản lý rollout phù hợp, không tùy tiện biến thành selector bất biến.
+Best practice is identifying **attributes invariant over a Deployment's lifetime**. Per-release attributes belong on templates or release tracking, not baked into immutable selectors.
 
-## 8. Chuyển selector không hợp lệ: chọn đúng chiến lược
+## 8. Fixing an Invalid/Overly Broad Selector: Choosing the Right Strategy
 
-Khi phát hiện selector Deployment hiện tại quá rộng hoặc không còn phù hợp, có ba lựa chọn cần phân biệt.
+When you discover an existing Deployment's selector is too broad or unsuitable, distinguish three options.
 
-### 8.1. Chỉ thay nhãn ngoài selector: có thể cập nhật Pod template
+### 8.1. Adding labels outside the selector: can update Pod template
 
-Nếu Deployment hiện tại có:
+If an existing Deployment has:
 
 ~~~yaml
 selector:
@@ -419,20 +419,20 @@ selector:
     component: api
 ~~~
 
-Bạn có thể bổ sung nhãn **training.example.com/track: blue** vào **spec.template.metadata.labels** trong khi giữ nguyên các nhãn bắt buộc **app=storefront** và **component=api**. Điều này thay Pod template, kích hoạt rollout mới và giữ Deployment selector cũ.
+You can add **`training.example.com/track: blue`** to **`spec.template.metadata.labels`** while preserving the required **`app=storefront`** and **`component=api`**. This modifies the Pod template, triggers a rollout, and keeps the old Deployment selector.
 
-Nhưng đây **không phải** cách sửa selector quá rộng. Deployment vẫn chọn theo **app=storefront,component=api**; việc thêm nhãn mới vào Pod không làm Deployment selector trở nên hẹp hơn.
+However, this **does not fix an overly broad Deployment selector**. The Deployment still selects **`app=storefront,component=api`**; adding a label to Pods does not narrow the Deployment's selector.
 
-### 8.2. Muốn đổi đúng spec.selector: tạo Deployment mới
+### 8.2. To change `spec.selector` itself: create a new Deployment
 
-Khi điều kiện lựa chọn phải đổi, ví dụ từ:
+When selection criteria must change—for instance from:
 
 ~~~yaml
 matchLabels:
   app: storefront
 ~~~
 
-sang:
+to:
 
 ~~~yaml
 matchLabels:
@@ -441,40 +441,40 @@ matchLabels:
   training.example.com/track: green
 ~~~
 
-hãy tạo **Deployment mới** với **tên riêng**, selector hợp lệ và Pod template khớp. Sau khi Pod mới Ready và được kiểm thử, chuyển Service hoặc routing có kiểm soát, rồi giảm/xóa workload cũ theo chính sách.
+create a **new Deployment** with a **distinct name**, valid selector, and matching Pod template. After new Pods are Ready and verified, cut over the Service or routing cleanly, then scale down or delete the old workload per policy.
 
-Việc tạo Deployment mới tránh yêu cầu cập nhật immutable field trên Deployment cũ. Nó cũng cho phép rollback bằng cách giữ deployment cũ tạm thời, nếu capacity và yêu cầu dữ liệu cho phép.
+Creating a new Deployment avoids attempting immutable updates on the old Deployment. It also enables rollback by temporarily keeping the old Deployment running, capacity and data compatibility permitting.
 
-### 8.3. Xóa rồi tạo lại cùng tên: chỉ dùng khi thực sự có kế hoạch
+### 8.3. Delete and recreate with the same name: only when explicitly planned
 
-Về mặt API, xóa hoàn toàn Deployment cũ rồi CREATE object có selector mới và cùng tên là tạo **một object mới có UID mới**. Đây không phải update in-place.
+At the API level, deleting the old Deployment and creating one with a new selector under the same name creates **a brand-new object with a new UID**. It is not an in-place update.
 
-Rủi ro cần xét:
+Risks to weigh:
 
-- Không còn ReplicaSet/Pod cũ hoặc có giai đoạn không đủ backend.
-- Controller khác, HPA hoặc automation tham chiếu tới tên có thể gặp gián đoạn.
-- OwnerReferences và revision history thay đổi.
-- Các phụ thuộc lưu trữ, network, quota, node capacity và readiness gây rollout dài hoặc lỗi.
+- Loss of old ReplicaSets/Pods or a window with insufficient backends.
+- Disruptions to other controllers, HPAs, or automation referencing that name.
+- Changed `ownerReferences` and loss of revision history.
+- Storage, networking, quota, capacity, and readiness delays lengthening downtime.
 
-Thông thường **Deployment mới + chuyển traffic** minh bạch và an toàn hơn việc force replace. Đừng chỉnh ownerReferences của Pod/ReplicaSet để “chuyển giao” sang Deployment mới nếu không có kế hoạch kỹ thuật rất cụ thể.
+Typically, **new Deployment + traffic cutover** is far clearer and safer than force replacement. Never edit Pod/ReplicaSet `ownerReferences` to "reparent" them to a new Deployment without a very specific technical plan.
 
-## 9. Quy trình di trú an toàn theo blue/green
+## 9. Safe Blue/Green Migration Workflow
 
-Giả sử muốn phân biệt API theo nhãn **track**, tránh việc Deployment cũ chọn nhầm Pod của đợt phát hành mới.
+Suppose you want to isolate API versions by **`track`** so the old Deployment cannot match Pods from the new release.
 
 ~~~mermaid
 flowchart LR
     A["Deployment blue: track=blue"] --> P1["Pods blue"]
     B["Deployment green: track=green"] --> P2["Pods green"]
     S["Service: selector track=blue"] --> P1
-    G["Kiểm thử green độc lập"] --> P2
-    P2 --> C{"Ready, tương thích và được phê duyệt?"}
-    C -->|Có| X["Cập nhật Service selector sang green"]
-    C -->|Không| Y["Giữ Service trên blue; khắc phục green"]
+    G["Test green independently"] --> P2
+    P2 --> C{"Ready, compatible, and approved?"}
+    C -->|Yes| X["Update Service selector to green"]
+    C -->|No| Y["Keep Service on blue; fix green"]
     X --> P2
 ~~~
 
-### Bước 1 — Xác nhận hiện trạng
+### Step 1 — Confirm current state
 
 ~~~bash
 kubectl config current-context
@@ -484,22 +484,22 @@ kubectl -n staging get endpointslices \
   -l 'kubernetes.io/service-name=storefront-api' -o yaml
 ~~~
 
-Ghi nhận selector hiện tại, Pod ownerReferences, image version, requests/limits, số replicas, availability và các bên quản lý manifest (GitOps, Helm, operator).
+Record current selectors, Pod `ownerReferences`, image versions, requests/limits, replicas, availability, and manifest owners (GitOps, Helm, operator).
 
-### Bước 2 — Tạo Deployment mới với selector tách biệt
+### Step 2 — Create the new Deployment with a disjoint selector
 
-Deployment mới phải có selector mà Pod template của nó đáp ứng. Đảm bảo không chồng lấn với selector của Deployment cũ nếu mục tiêu là phân lập hoàn toàn. **Chỉ thêm nhãn track vào green không đủ**, nếu selector của blue vẫn quá rộng và có thể khớp Pod green; cần chủ động đánh giá giao của hai selector.
+The new Deployment's selector must match its own Pod template and must not overlap the old Deployment's selector if complete isolation is desired. **Simply adding `track` to green is insufficient** if blue's selector remains broad enough to match green Pods; evaluate the intersection of both selectors.
 
-Nếu blue selector là **app=storefront**, mọi Pod green có **app=storefront** vẫn khớp selector blue, dù Pod green có nhãn track riêng. Để có hai nhóm selector thực sự rời nhau, có thể:
+If blue selects **`app=storefront`**, any green Pod carrying **`app=storefront`** still matches blue's selector even with its own `track` label. To achieve truly disjoint selectors, you can:
 
-- Tạo các Deployment mới cho cả **blue-v2** và **green-v2** với selector track cụ thể, rồi di trú dần theo kế hoạch.
-- Tách namespace nếu kiến trúc triển khai và routing cho phép.
-- Tạm dùng nhãn app phân biệt hoàn toàn trong giai đoạn chuyển đổi, sau đó thống nhất label conventions.
-- Bảo đảm các Pod đã thuộc owner đúng và kiểm tra mọi Service/PDB/NetworkPolicy có selector rộng.
+- Create new Deployments for both **`blue-v2`** and **`green-v2`** with explicit `track` selectors and migrate gradually per plan.
+- Separate namespaces if deployment architecture and routing allow.
+- Temporarily use a completely distinct `app` label during migration, then standardize label conventions.
+- Verify Pods belong to the right owners and audit any broad Service/PDB/NetworkPolicy selectors.
 
-Không tuyên bố một hệ thống đã hết overlap chỉ vì đã bổ sung label vào Deployment mới.
+Never claim overlap is eliminated merely because you added a label to the new Deployment.
 
-### Bước 3 — Kiểm chứng nhóm Pod mới độc lập
+### Step 3 — Verify the new Pod group independently
 
 ~~~bash
 kubectl -n staging get pods \
@@ -509,31 +509,31 @@ kubectl -n staging describe deployment storefront-green
 kubectl -n staging get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Kiểm tra Pod Ready, log, metrics và truy cập thử thông qua Service thử nghiệm hoặc cơ chế kiểm tra có kiểm soát.
+Check Pod readiness, logs, metrics, and test via a preview Service or controlled test route.
 
-### Bước 4 — Chuyển Service sau khi đã sẵn sàng
+### Step 4 — Switch the Service once ready
 
-Service selector thường có thể cập nhật để chuyển backend. Cần đảm bảo:
+The Service selector can generally be updated to shift backends. Verify:
 
-- Green Pod đã Ready và port khớp.
-- Không có request dài hoặc kết nối chưa xử lý theo chính sách shutdown.
-- Các tác vụ nền, schema, cache và tài nguyên bên ngoài tương thích.
-- Có phương án trở về blue, và blue còn đủ replicas khi cần rollback.
-- Phần DNS/Ingress/NetworkPolicy phù hợp với đường traffic mới.
+- Green Pods are Ready and ports match.
+- Long-lived requests or open connections conform to shutdown policies.
+- Background jobs, schemas, caches, and external resources are compatible.
+- A rollback path back to blue exists, with blue retaining enough replicas if needed.
+- DNS/Ingress/NetworkPolicies align with the new traffic path.
 
-Cập nhật Service selector không đảm bảo mọi kết nối lâu dài ngay lập tức chuyển đích; cần xem dataplane, connection tracking và quá trình drain.
+Updating a Service selector does not guarantee long-lived connections switch destinations instantaneously; account for dataplane, connection tracking, and draining.
 
-### Bước 5 — Dọn dẹp theo kiểm soát
+### Step 5 — Controlled cleanup
 
-Chỉ scale down hoặc xóa Deployment cũ khi traffic và metrics đã ổn định, đã xét rollback window, PDB, quota, PVC và các controller còn tham chiếu tới nó.
+Scale down or delete the old Deployment only once traffic and metrics stabilize and you have accounted for rollback windows, PDBs, quotas, PVCs, and referencing controllers.
 
-## 10. Lab an toàn: selector bất biến, blue/green không chồng lấn và chuyển Service
+## 10. Safe Lab: Immutable Selectors, Disjoint Blue/Green, and Service Cutover
 
-Lab này **không tạo ra hai Deployment có selector chồng lấn** để tránh tranh chấp thật. Thay vào đó, ta tạo blue và green với selector tách biệt, rồi thử sửa selector của blue **bằng server dry-run** để thấy validation từ chối. Sau đó chuyển Service từ blue sang green qua manifest có kiểm soát.
+This lab **avoids creating two Deployments with overlapping selectors** to prevent real contention. Instead, we create disjoint blue and green Deployments, test editing blue's selector **via server dry-run** to observe validation rejection, and then switch the Service from blue to green via controlled manifests.
 
-**Điều kiện:** Cluster thử nghiệm, kubectl đã đăng nhập context đúng, quyền tạo namespace/Deployment/Service hoặc namespace lab được cấp. Image minh họa là **nginx:1.27.5**; cần khả năng pull image và node phù hợp.
+**Prerequisites:** test cluster, `kubectl` pointed to the right context, permissions to create namespaces/Deployments/Services or an assigned lab namespace. The example image is **`nginx:1.27.5`**; nodes must pull it and run it cleanly.
 
-### Bước 1 — Xác nhận context, tạo namespace
+### Step 1 — Verify context, create namespace
 
 ~~~bash
 kubectl config current-context
@@ -543,11 +543,11 @@ kubectl auth can-i create deployments -n selector-overlap-lab
 kubectl auth can-i create services -n selector-overlap-lab
 ~~~
 
-Nếu namespace đã tồn tại, xác nhận nó thuộc phạm vi lab của bạn. Nếu thiếu quyền tạo namespace, dùng namespace thử nghiệm được cấp, đổi tất cả **metadata.namespace** và lệnh **-n** tương ứng. Không ghi đè workload có cùng tên của người khác.
+If the namespace already exists, verify it belongs to your lab. If lacking namespace-creation permissions, use your assigned test namespace and update all **`metadata.namespace`** and **`-n`** flags accordingly. Never overwrite someone else's workload.
 
-### Bước 2 — Khai báo blue và Service ban đầu
+### Step 2 — Declare initial blue Deployment and Service
 
-Lưu file **blue-and-service.yaml**:
+Save **`blue-and-service.yaml`**:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -600,7 +600,7 @@ spec:
       protocol: TCP
 ~~~
 
-Tạo qua API server:
+Create via API server:
 
 ~~~bash
 kubectl apply --dry-run=server -f blue-and-service.yaml
@@ -609,11 +609,11 @@ kubectl -n selector-overlap-lab rollout status deployment/demo-blue --timeout=12
 kubectl -n selector-overlap-lab get pods --show-labels
 ~~~
 
-**--dry-run=server** kiểm tra admission/validation mà không lưu object, nhưng không khởi chạy container hoặc chứng minh image sẽ pull thành công.
+**`--dry-run=server`** checks admission/validation without persisting objects, yet does not start containers or prove images will pull.
 
-### Bước 3 — Thử sửa selector Deployment đã tồn tại (chỉ dry-run)
+### Step 3 — Attempt to edit the existing Deployment's selector (dry-run only)
 
-Lưu **blue-invalid-update.yaml**:
+Save **`blue-invalid-update.yaml`**:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -641,24 +641,24 @@ spec:
               containerPort: 80
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 kubectl apply --dry-run=server -f blue-invalid-update.yaml
 ~~~
 
-**Kỳ vọng:** API server từ chối do **spec.selector** immutable. Mặc dù template trong file này khớp selector mới, Deployment cũ đã được tạo với **training.example.com/track=blue**. Nếu Cluster báo lỗi khác trước, ví dụ thiếu quyền, phải xử lý điều kiện đó để xác minh được trường bất biến; không cố áp dụng thật để “thử”.
+**Expected:** API server rejects the change because **`spec.selector`** is immutable. Even though the template in this file matches the new selector, the existing Deployment was created with **`training.example.com/track=blue`**. If the cluster reports a different error first (such as missing permissions), resolve that prerequisite to verify immutability; do not force-apply it live to "test."
 
-Xác nhận Deployment live vẫn dùng blue:
+Confirm the live Deployment still uses blue:
 
 ~~~bash
 kubectl -n selector-overlap-lab get deployment demo-blue \
   -o jsonpath='{.spec.selector.matchLabels}{"\n"}'
 ~~~
 
-### Bước 4 — Tạo Deployment green với selector riêng
+### Step 4 — Create green Deployment with its own selector
 
-Lưu **green.yaml**:
+Save **`green.yaml`**:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -702,9 +702,9 @@ kubectl -n selector-overlap-lab rollout status deployment/demo-green --timeout=1
 kubectl -n selector-overlap-lab get deployments,replicasets,pods --show-labels
 ~~~
 
-Hai Deployment trong lab có selector **không chồng lấn** vì một Pod không thể đồng thời mang **training.example.com/track=blue** và **training.example.com/track=green**.
+Both lab Deployments have **disjoint** selectors because no single Pod can simultaneously carry **`training.example.com/track=blue`** and **`training.example.com/track=green`**.
 
-### Bước 5 — Kiểm tra tập Pod mà mỗi selector chọn
+### Step 5 — Check which Pod set each selector matches
 
 ~~~bash
 kubectl -n selector-overlap-lab get pods \
@@ -719,18 +719,18 @@ kubectl -n selector-overlap-lab get pods \
   -o wide
 ~~~
 
-Lệnh đầu trả **cả blue và green**; đó là mô phỏng nguy cơ của selector Service quá rộng. Hai lệnh sau trả hai tập riêng. Nếu không khớp kết quả dự kiến, kiểm tra Pod labels và rollout trước khi thay đổi Service.
+The first command returns **both blue and green**, simulating the risk of an overly broad Service selector. The next two return separate sets. If output disagrees with expectations, check Pod labels and rollout status before modifying the Service.
 
-Xem ownerReferences của Pod nếu cần:
+Inspect Pod `ownerReferences` if needed:
 
 ~~~bash
 kubectl -n selector-overlap-lab get pods \
   -l 'app.kubernetes.io/name=selector-demo' -o yaml
 ~~~
 
-Các Pod của hai ReplicaSet khác nhau có controller ownerReference khác nhau. Tên hoặc nhãn **app** chung không làm chúng có cùng owner.
+Pods from the two ReplicaSets carry distinct controller `ownerReference` entries. Sharing a common name or **`app`** label does not give them the same owner.
 
-### Bước 6 — Xem EndpointSlice trước khi chuyển traffic
+### Step 6 — Inspect EndpointSlice before cutting over traffic
 
 ~~~bash
 kubectl -n selector-overlap-lab get service demo-web -o yaml
@@ -738,11 +738,11 @@ kubectl -n selector-overlap-lab get endpointslices \
   -l 'kubernetes.io/service-name=demo-web' -o yaml
 ~~~
 
-Dự kiến Service đang chọn **blue**. Kiểm tra **endpoints[*].targetRef.name** và **conditions.ready**. Các endpoint chưa Ready không phải tín hiệu đủ để chuyển traffic; cần chờ green đạt điều kiện availability.
+The Service should currently select **blue**. Check **`endpoints[*].targetRef.name`** and **`conditions.ready`**. Unready endpoints are not sufficient to switch traffic; wait until green meets availability criteria.
 
-### Bước 7 — Chuyển Service sang green bằng manifest
+### Step 7 — Switch Service to green via manifest
 
-Lưu **service-green.yaml**:
+Save **`service-green.yaml`**:
 
 ~~~yaml
 apiVersion: v1
@@ -762,7 +762,7 @@ spec:
       protocol: TCP
 ~~~
 
-Thử thay đổi và áp dụng:
+Preview and apply:
 
 ~~~bash
 kubectl diff -f service-green.yaml
@@ -770,9 +770,9 @@ kubectl apply --dry-run=server -f service-green.yaml
 kubectl apply -f service-green.yaml
 ~~~
 
-**kubectl diff** có thể trả mã thoát **1** khi có khác biệt, không đồng nghĩa lỗi áp dụng. Việc đổi **Service.spec.selector** hợp lệ theo những giới hạn API/policy thông thường; khác với đổi **Deployment.spec.selector**.
+**`kubectl diff`** may exit with **`1`** when differences exist—not an apply error. Updating **`Service.spec.selector`** is valid under standard API/policy rules, unlike modifying **`Deployment.spec.selector`**.
 
-Xác minh:
+Verify:
 
 ~~~bash
 kubectl -n selector-overlap-lab get service demo-web -o yaml
@@ -782,13 +782,13 @@ kubectl -n selector-overlap-lab get pods \
   -l 'training.example.com/track=green' -o wide
 ~~~
 
-Kỳ vọng EndpointSlice sẽ phản ánh Pod green, sau khi controller quan sát thay đổi. Một số kết nối đã thiết lập trước đó có thể chưa cắt chuyển tức thì; bài lab chỉ kiểm tra selection/routing mong muốn, không chứng minh mọi kết nối mạng được tái định tuyến đồng bộ.
+Expected: EndpointSlice updates to reflect green Pods once the controller observes the change. Previously established connections may not switch instantly; this lab checks intended selection/routing rather than proving synchronous rerouting of active sockets.
 
-### Bước 8 — Rollback Service nếu cần
+### Step 8 — Roll back the Service if needed
 
-Nếu green gặp sự cố, có thể áp dụng lại **Service từ file blue-and-service.yaml**, nhưng file này còn chứa Deployment blue. Để tránh vô tình sửa Deployment, nên dùng **một manifest riêng chỉ cho Service blue** với selector track=blue trước khi thao tác trên production.
+If green fails, you could reapply the **Service from `blue-and-service.yaml`**, except that file also includes Deployment blue. To avoid touching the Deployment inadvertently, maintain **a separate manifest strictly for the blue Service** with `track=blue` before operating in production.
 
-Trong lab, nếu manifest Deployment blue không đổi và được xác nhận rõ, có thể dùng:
+In the lab, if the blue Deployment manifest is unchanged and verified, you can run:
 
 ~~~bash
 kubectl apply --dry-run=server -f blue-and-service.yaml
@@ -796,11 +796,11 @@ kubectl apply -f blue-and-service.yaml
 kubectl -n selector-overlap-lab get service demo-web -o yaml
 ~~~
 
-Đối với production, rollback cần căn cứ kết quả kiểm thử, tình trạng blue Pods Ready, tính tương thích dữ liệu và quyết định thay đổi có phê duyệt.
+In production, rollback depends on test results, Ready blue Pods, data compatibility, and approved change control.
 
-### Bước 9 — Dọn tài nguyên
+### Step 9 — Clean up resources
 
-Chỉ xóa những tài nguyên lab do bạn tạo:
+Delete only the lab resources you created:
 
 ~~~bash
 kubectl -n selector-overlap-lab delete service demo-web --ignore-not-found
@@ -808,13 +808,13 @@ kubectl -n selector-overlap-lab delete deployment demo-blue --ignore-not-found
 kubectl -n selector-overlap-lab delete deployment demo-green --ignore-not-found
 ~~~
 
-Chỉ xóa namespace nếu bạn đã tạo riêng và xác nhận không có tài nguyên của người khác. Không thử áp dụng **blue-invalid-update.yaml** không có dry-run lên production.
+Only delete the namespace if you created it exclusively and confirmed no one else's resources reside inside. Never run **`blue-invalid-update.yaml`** without dry-run in production.
 
-## 11. Xác minh selector và ownership bằng kubectl
+## 11. Verifying Selectors and Ownership with kubectl
 
-Một workflow ngắn trước khi sửa manifest:
+A short pre-edit workflow before modifying manifests:
 
-### 11.1. Xác định context, resource, namespace
+### 11.1. Confirm context, resource, namespace
 
 ~~~bash
 kubectl config current-context
@@ -823,9 +823,9 @@ kubectl -n staging get replicasets,pods --show-labels
 kubectl -n staging get services -o wide
 ~~~
 
-Cùng một tên Pod hoặc Deployment ở hai namespace là hai tài nguyên riêng. Không dùng lệnh mặc định namespace để cập nhật tài nguyên production khi chưa xác minh context.
+Identically named Pods or Deployments in two namespaces are separate resources. Never rely on a default context namespace when updating production without verifying context.
 
-### 11.2. Đọc selector và Pod template
+### 11.2. Read selector and Pod template
 
 ~~~bash
 kubectl -n staging get deployment storefront-api -o yaml
@@ -833,9 +833,9 @@ kubectl -n staging get deployment storefront-api \
   -o jsonpath='{.spec.selector}{"\n"}'
 ~~~
 
-Đối chiếu selector với **spec.template.metadata.labels** và với các Deployment khác cùng namespace. Không dùng **kubectl get deployments -l app=...** để suy luận Pod selector: lệnh đó lọc **metadata.labels của Deployment object**, không phải **spec.selector**.
+Compare the selector against **`spec.template.metadata.labels`** and other Deployments in the same namespace. Never use **`kubectl get deployments -l app=...`** to infer Pod selectors: that filters **Deployment object `metadata.labels`**, not **`spec.selector`**.
 
-### 11.3. Truy vấn tập Pod thực tế
+### 11.3. Query the actual Pod set
 
 ~~~bash
 kubectl -n staging get pods -l 'app.kubernetes.io/name=storefront' \
@@ -845,25 +845,25 @@ kubectl -n staging get pods \
   -o wide
 ~~~
 
-So kết quả với thiết kế mong muốn. Một tập có đúng số replicas nhưng trộn Pod không đúng vai trò vẫn là lỗi.
+Compare against expected design. Having the right replica count while mixing Pods with wrong roles is still a defect.
 
-### 11.4. Đọc ownerReferences và UID
+### 11.4. Read ownerReferences and UIDs
 
 ~~~bash
 kubectl -n staging get pod <pod-name> -o yaml
 kubectl -n staging get replicaset <replicaset-name> -o yaml
 ~~~
 
-Tìm:
+Look for:
 
-- **metadata.uid** của Pod/ReplicaSet.
-- **metadata.ownerReferences** và cờ **controller: true** nếu có.
-- **metadata.labels**, đặc biệt app, instance, component, track và pod-template-hash.
-- **metadata.deletionTimestamp** nếu một đối tượng đang xóa.
+- **`metadata.uid`** of the Pod/ReplicaSet.
+- **`metadata.ownerReferences`** and **`controller: true`** flag if present.
+- **`metadata.labels`**, especially `app`, `instance`, `component`, `track`, and `pod-template-hash`.
+- **`metadata.deletionTimestamp`** if an object is terminating.
 
-Không tự sửa **ownerReferences** chỉ để giải quyết xung đột selector khi chưa xác định rõ hệ quả đối với garbage collection.
+Never manually edit **`ownerReferences`** just to resolve selector conflicts without understanding garbage-collection consequences.
 
-### 11.5. Xem điều kiện rollout và EndpointSlice
+### 11.5. Check rollout conditions and EndpointSlices
 
 ~~~bash
 kubectl -n staging rollout status deployment/storefront-api --timeout=180s
@@ -873,13 +873,13 @@ kubectl -n staging get endpointslices \
 kubectl -n staging get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Một Deployment có **Available=True** không chứng minh Service đang trỏ đến đúng nhóm Pod. Phải kiểm tra cả selector của Service, EndpointSlice và readiness.
+A Deployment reporting **`Available=True`** does not prove the Service points to the right Pod group. Verify Service selector, EndpointSlices, and readiness together.
 
-## 12. Lưu ý RBAC, GitOps và Server-Side Apply
+## 12. Notes on RBAC, GitOps, and Server-Side Apply
 
-**Selector immutable không phải vấn đề thiếu quyền.** Nếu API server trả lỗi trường bất biến, cấp thêm RBAC hoặc đổi **--field-manager** không biến selector thành trường cập nhật được. Với **403 Forbidden**, đó lại là vấn đề phân quyền/policy cần xử lý riêng.
+**Immutable selectors are not a permissions problem.** When the API server rejects an immutable field edit, adding RBAC permissions or changing **`--field-manager`** will not make the selector mutable. By contrast, **`403 Forbidden`** is an authorization/policy issue requiring separate resolution.
 
-Cơ chế **Server-Side Apply (SSA)** theo dõi field ownership trong **metadata.managedFields**. Nó giúp phân biệt bên nào đang quản lý selector, template hoặc metadata, nhưng không vượt qua validation immutable.
+**Server-Side Apply (SSA)** tracks field ownership in **`metadata.managedFields`**. It reveals which actor manages selector, template, or metadata, without bypassing immutable validation.
 
 ~~~bash
 kubectl -n staging get deployment storefront-api -o yaml --show-managed-fields
@@ -889,115 +889,115 @@ kubectl apply --server-side --dry-run=server \
   --field-manager=gitops -f deployment.yaml
 ~~~
 
-Nếu selector hiện tại immutable, **--force-conflicts** của SSA có thể chuyển field ownership khi phù hợp nhưng **không cho phép thay đổi một trường bị API validation cấm**. Không dùng **--force-conflicts** hoặc **--force** để lách quy tắc.
+When a selector is immutable, SSA's **`--force-conflicts`** can transfer field ownership where valid, yet **cannot permit editing a field forbidden by API validation**. Never use **`--force-conflicts`** or **`--force`** to circumvent rules.
 
-Khi một Deployment do GitOps, Helm hoặc operator quản lý, việc chỉnh trực tiếp ngoài nguồn chính có thể bị đồng bộ trở lại. Hãy sửa manifest nguồn, phối hợp thay đổi nhiều Deployment/Service trong một kế hoạch di trú và theo dõi tác động thực tế.
+When a Deployment is managed by GitOps, Helm, or an operator, out-of-band edits get reverted on sync. Edit source manifests, coordinate multi-Deployment/Service migrations cleanly, and observe real impacts.
 
-## 13. HPA, scheduling, PDB và storage khi tách Deployment
+## 13. HPA, Scheduling, PDBs, and Storage When Splitting Deployments
 
 ### 13.1. Autoscaling
 
-**HPA.spec.scaleTargetRef** trỏ tới workload cụ thể, không tự chuyển sang Deployment mới chỉ vì Pod có cùng labels. Khi di trú blue/green, cần xác định HPA nào điều chỉnh blue và HPA nào sẽ điều chỉnh green.
+**`HPA.spec.scaleTargetRef`** targets a specific workload by name and does not automatically switch to a new Deployment just because Pods share labels. During blue/green migration, ensure HPAs exist for blue and green appropriately.
 
-Nếu cả hai Deployment giữ nhiều replicas để rollback, cần tính tổng capacity trong giai đoạn trùng lặp. HPA không tự tạo node đúng architecture hoặc volume phù hợp. Trong một số hệ thống, cần cấu hình HPA mới trước khi chuyển traffic; ở hệ thống khác, có thể sử dụng số replicas tĩnh trong giai đoạn thử nghiệm.
+If both Deployments retain high replica counts for fast rollback, account for combined capacity during overlap. HPA does not provision nodes of the right architecture or attachable volumes. Depending on setup, either configure the new HPA prior to cutover or hold static replicas during testing.
 
-### 13.2. Scheduling và tài nguyên node
+### 13.2. Scheduling and node resources
 
-Deployment green tạo Pod mới, phải được scheduler gán node theo **nodeSelector/affinity, taints/tolerations, requests/limits** và capacity thực tế. Một selector được thiết kế đúng vẫn có thể dẫn tới rollout Pending vì thiếu tài nguyên.
+A green Deployment creates new Pods that must be placed by the scheduler per **`nodeSelector`/affinity, `taints`/tolerations, requests/limits**, and real capacity. Even a well-designed selector can leave rollouts Pending if capacity runs out.
 
-Đặc biệt khi chuyển sang Linux ARM64, Windows hoặc node có GPU, cần xác minh **image platform, runtime, CNI/CSI, PV topology** và tài nguyên node; selector Deployment không giúp giải quyết điều kiện platform.
+Especially when targeting Linux ARM64, Windows, or GPU nodes, verify **image platform, runtime, CNI/CSI, PV topology**, and node capacity; Deployment selectors alone do not satisfy platform constraints.
 
-### 13.3. PodDisruptionBudget và rollout strategy
+### 13.3. PodDisruptionBudget and rollout strategy
 
-PDB chọn Pod bằng label selector và quản lý một số tình huống **voluntary disruption** qua eviction. Nếu PDB chọn nhầm cả blue/green, ngân sách có thể không phản ánh availability của từng nhóm. Khi triển khai, cũng cần xem **Deployment.maxSurge, maxUnavailable**, readiness và tốc độ Pod mới Ready; không coi PDB là cơ chế bảo đảm cho mọi thao tác Deployment rolling update.
+A PDB selects Pods by label selector and governs certain **voluntary disruptions** via eviction. If a PDB accidentally selects both blue and green, disruption budgets misrepresent each group's availability. Also evaluate **Deployment `maxSurge`, `maxUnavailable`**, readiness, and Pod startup speed; never treat PDB as protecting every Deployment rolling update operation.
 
-### 13.4. Storage và dữ liệu
+### 13.4. Storage and data
 
-Nếu ứng dụng gắn PersistentVolumeClaim hoặc có dữ liệu stateful, tạo hai Deployment cùng lúc có thể vi phạm giới hạn mount/access mode hoặc gây xung đột writer. **Không dùng blue/green song song cho stateful workload chỉ dựa trên ví dụ nginx này.**
+If an app attaches PersistentVolumeClaims or holds stateful data, running two Deployments concurrently can violate mount/access mode limits or cause multi-writer corruption. **Never run parallel blue/green on stateful workloads based solely on this nginx example.**
 
-Phải xem storage class, PVC access mode, schema migration, dữ liệu trong bộ nhớ, session, producer/consumer semantics và khả năng chạy đồng thời trước khi chuyển traffic hoặc scale down.
+Review storage classes, PVC access modes, schema migrations, in-memory state, sessions, producer/consumer semantics, and concurrency safety before switching traffic or scaling down.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Diagnosing Common Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xác minh |
+| Sign | Possible cause | Verification steps |
 | --- | --- | --- |
-| **spec.selector: field is immutable** | Đang sửa selector Deployment đã tồn tại | Xem spec.selector live và manifest; tạo Deployment mới nếu cần đổi |
-| **selector does not match template labels** | Pod template thiếu/sai nhãn bắt buộc | So spec.selector với spec.template.metadata.labels |
-| **AlreadyExists** khi tạo Deployment mới | Tên đã dùng trong namespace | Kiểm tra kind/namespace/name và UID, chọn tên riêng |
-| Hai Deployment hợp lệ nhưng Pod/traffic không đúng | Selectors chồng lấn hoặc Service selector quá rộng | Liệt kê Pod theo label, xem ownerReferences và Service selector |
-| HPA scale nhầm hoặc không scale Deployment mới | scaleTargetRef còn trỏ workload cũ | Kiểm tra HPA và workload đích |
-| Service chọn cả blue và green | Chỉ chọn app label chung | Thêm track/instance vào Service selector theo chính sách |
-| Service không còn endpoint sau chuyển | Green Pod chưa Ready, nhãn sai, port mismatch | Pod readiness, EndpointSlice, Service selector/targetPort |
-| Deployment rollout không hoàn tất | Pod Pending, ImagePullBackOff, CrashLoopBackOff, readiness lỗi | rollout status, describe Deployment/Pod, events |
-| ReplicaSet/Pod orphan hoặc số lượng bất thường | Lịch sử ownerReferences, xóa với orphan propagation, overlap | Đọc ownerReferences, controller events, desired replicas |
-| PATCH trả **403 Forbidden** | RBAC hoặc admission policy | Xem context, identity, verb/resource/namespace |
-| PATCH trả **409 Conflict** | Đồng thời cập nhật hoặc SSA ownership | Đọc resourceVersion, managedFields và lỗi chi tiết |
-| Sửa manifest xong bị đổi lại | GitOps/Helm/operator là nguồn desired state chính | Kiểm tra reconciliation và cập nhật đúng nguồn cấu hình |
-| Blue/green cùng kéo PVC gây lỗi | Mount/access mode hoặc giới hạn storage | Xem PVC/PV, CSI events, topology và thiết kế writer |
+| **`spec.selector: field is immutable`** | Trying to edit selector on an existing Deployment | Compare live `spec.selector` and manifest; create a new Deployment to change it |
+| **`selector does not match template labels`** | Pod template missing or wrong required labels | Compare `spec.selector` with `spec.template.metadata.labels` |
+| **`AlreadyExists`** when creating new Deployment | Name already taken in namespace | Check kind/namespace/name and UID; choose a distinct name |
+| Two valid Deployments yet Pods/traffic look mixed | Overlapping selectors or overly broad Service selector | List Pods by label, inspect `ownerReferences` and Service selector |
+| HPA scales wrong workload or misses new Deployment | `scaleTargetRef` still points to old workload | Check HPA and target workload |
+| Service selects both blue and green | Selecting only shared `app` label | Add `track`/`instance` to Service selector per policy |
+| Service loses all endpoints after cutover | Green Pods not Ready, wrong labels, port mismatch | Pod readiness, EndpointSlices, Service selector/`targetPort` |
+| Deployment rollout fails to complete | Pod `Pending`, `ImagePullBackOff`, `CrashLoopBackOff`, failing readiness | `rollout status`, `describe` Deployment/Pod, events |
+| Orphan ReplicaSets/Pods or strange counts | `ownerReferences` history, orphan cascade deletion, overlap | Inspect `ownerReferences`, controller events, desired replicas |
+| PATCH returns **`403 Forbidden`** | RBAC or admission policy | Check context, identity, verb/resource/namespace |
+| PATCH returns **`409 Conflict`** | Concurrent update or SSA ownership conflict | Check `resourceVersion`, `managedFields`, and full error |
+| Manifest edits get reverted | GitOps/Helm/operator is primary desired-state source | Inspect reconciliation and update the proper source config |
+| Blue/green both claiming a PVC fails | Mount/access mode or storage limits | Inspect PVC/PV, CSI events, topology, and writer design |
 
-### 14.1. Phân biệt ba lỗi dễ lẫn
+### 14.1. Distinguishing Three Easily Confused Failures
 
-**Lỗi A — API từ chối selector không hợp lệ**
+**Failure A — API rejects invalid selector**
 
-Manifest yêu cầu selector đã đổi ở Deployment hiện hữu. Giải pháp là giữ selector hoặc tạo Deployment mới. Không cố PATCH nhiều lần với các cách viết YAML khác nhau mà cùng một ý định bị cấm.
+The manifest proposes modifying the selector of an existing Deployment. Keep the existing selector or create a new Deployment. Do not repeatedly retry PATCH with differently formatted YAML expressing the same disallowed mutation.
 
-**Lỗi B — API chấp nhận nhưng quản lý không như mong đợi**
+**Failure B — API accepts yet controller behavior surprises**
 
-Hai Deployment có selector đều hợp lệ nhưng khớp chung Pod. Kiểm tra **ownerReferences**, labels, ReplicaSet và Service; cần thiết kế lại ranh giới của controller. Không kết luận mọi Pod sẽ bị controller khác chiếm vì Kubernetes có quy tắc controller owner.
+Two Deployments each have valid selectors matching overlapping Pods. Inspect **`ownerReferences`**, labels, ReplicaSets, and Services; redesign controller boundaries. Never assume every Pod gets stolen across controllers, as Kubernetes enforces controller owner rules.
 
-**Lỗi C — Controller chạy đúng nhưng Service nhận sai backend**
+**Failure C — Controllers run cleanly yet Service receives wrong backends**
 
-Deployment/ReplicaSet có thể quản lý đúng Pod của mình, trong khi Service quá rộng chọn cả hai nhóm. Giải pháp nằm ở **Service.spec.selector**, readiness, EndpointSlice và quy trình traffic migration chứ không nhất thiết ở Deployment.spec.selector.
+Deployments/ReplicaSets manage their own Pods cleanly while an overly broad Service selects both groups. The fix belongs in **`Service.spec.selector`**, readiness, EndpointSlices, and traffic migration—not necessarily `Deployment.spec.selector`.
 
-## 15. Checklist trước khi tạo hoặc đổi phạm vi controller
+## 15. Checklist Before Creating or Changing Controller Scope
 
-Trước khi áp dụng một selector mới, cần trả lời:
+Before applying a new selector, verify:
 
-1. **Selector có khớp Pod template không?** So từng matchLabels/matchExpressions, không chỉ nhìn tên Deployment.
-2. **Đây là CREATE hay UPDATE?** Nếu UPDATE một Deployment đã tồn tại, không định thay spec.selector.
-3. **Selector có chồng lấn với Deployment/ReplicaSet khác cùng namespace không?** Kiểm tra các Pod labels dự kiến và hiện có.
-4. **Có Pod/ReplicaSet orphan có thể bị controller nhận quản lý không?** Xem ownerReferences trước khi làm sạch tài nguyên.
-5. **Service, PDB, NetworkPolicy nào đang dùng các nhãn đó?** Không chỉ xem một tài nguyên.
-6. **Có chọn cố định version hoặc pod-template-hash không?** Đánh giá nguy cơ rollout sau này.
-7. **ReplicaSet cũ và mới có thể cùng tồn tại an toàn không?** Xem database, sessions, PVC, side effects và capacity.
-8. **Đã kiểm tra --dry-run=server và diff chưa?** Xử lý validation/admission trước khi tạo thay đổi.
-9. **Có đủ capacity, image, quota, network và storage để tạo Pod mới không?**
-10. **Đã kiểm tra readiness, EndpointSlice, SLO và kế hoạch rollback chưa?**
-11. **Nguồn desired state thuộc ai?** GitOps, Helm, operator hay người vận hành; tránh thay đổi bị ghi đè.
-12. **Khi dọn Deployment cũ, có kiểm soát owner, finalizer và garbage collection không?**
+1. **Does the selector match the Pod template?** Check every `matchLabels`/`matchExpressions` entry, not just Deployment name.
+2. **Is this CREATE or UPDATE?** On UPDATE of an existing Deployment, do not attempt to modify `spec.selector`.
+3. **Does the selector overlap any other Deployment/ReplicaSet in the namespace?** Check existing and planned Pod labels.
+4. **Could orphan Pods/ReplicaSets be adopted?** Check `ownerReferences` before cleaning up resources.
+5. **Which Services, PDBs, and NetworkPolicies use these labels?** Check every consumer, not just one resource.
+6. **Is `version` or `pod-template-hash` hardcoded?** Assess impact on future rollouts.
+7. **Can old and new ReplicaSets safely coexist?** Check databases, sessions, PVCs, side effects, and capacity.
+8. **Have `--dry-run=server` and `diff` been checked?** Resolve validation/admission errors before mutating live state.
+9. **Are capacity, images, quotas, networking, and storage sufficient for new Pods?**
+10. **Have readiness, EndpointSlices, SLOs, and rollback plans been verified?**
+11. **Who owns desired state?** GitOps, Helm, operator, or human operator—prevent edits from being overwritten.
+12. **When deleting old Deployments, have owners, finalizers, and garbage collection been checked?**
 
-**Quy tắc thực hành:** giữ selector của một Deployment ổn định trong vòng đời object; bảo đảm các controller độc lập có phạm vi selector đủ phân biệt; khi cần thay đổi ranh giới lựa chọn, hãy dùng object mới và chuyển lưu lượng có kiểm soát.
+**Rule of thumb:** keep a Deployment's selector stable for the life of the object; ensure independent controllers have distinct selector boundaries; when selection scope must change, create a new object and migrate traffic safely rather than trying to mutate an immutable selector.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Đổi selector cùng Pod template sẽ được chấp nhận” | Deployment.spec.selector của apps/v1 immutable kể cả khi template mới khớp |
-| “Nếu API nhận hai Deployment thì selectors chắc chắn không chồng lấn” | API không đảm bảo kiểm tra hết chồng lấn giữa những controller độc lập |
-| “Hai controller selector chồng lấn sẽ luôn chiếm Pod của nhau” | OwnerReferences hạn chế chiếm Pod đã có owner, nhưng orphan/adoption và các tài nguyên khác vẫn là rủi ro |
-| “Selector có nhãn app giống nhau nghĩa là cùng owner” | Cần kiểm tra metadata.ownerReferences và UID |
-| “Thêm track=green vào Pod là đủ sửa selector quá rộng của Deployment blue” | Selector blue vẫn giữ nguyên và có thể khớp Pod green |
-| “Selector của Service và Deployment là cùng một field có quy tắc cập nhật giống nhau” | Service.spec.selector thường mutable; Deployment.spec.selector immutable |
-| “Service phải chọn đúng y hệt selector Deployment” | Service chọn Pod backend theo nhu cầu routing; nên nhất quán nhưng không bắt buộc giống hệt |
-| “Một Service chỉ chọn Pod của Deployment cùng tên” | Service chọn theo nhãn, không theo Deployment owner |
-| “pod-template-hash là label ổn định cho mọi rollout” | Hash thay đổi theo template; không nên phụ thuộc lâu dài khi routing thông thường |
-| “--force-conflicts vượt được immutable validation” | SSA force xử lý ownership conflict, không vượt schema/immutable |
-| “kubectl replace --force chỉ là update mạnh hơn” | Có thể xóa và tạo lại object, đổi UID và ảnh hưởng workload |
-| “Rollout thành công nghĩa traffic đã về đúng Pod” | Cần kiểm tra Service selector, EndpointSlice, readiness và kết quả người dùng |
+| "Changing selector together with Pod template is accepted." | `apps/v1` `Deployment.spec.selector` is immutable even if the new template matches. |
+| "If the API accepts two Deployments, their selectors cannot overlap." | The API does not prevent all overlaps across independent controllers. |
+| "Two controllers with overlapping selectors always steal each other's Pods." | `ownerReferences` protects owned Pods, though orphan adoption and shared consumers remain risks. |
+| "Matching `app` labels mean the same owner." | Always check `metadata.ownerReferences` and UIDs. |
+| "Adding `track=green` to new Pods fixes blue's overly broad selector." | Blue's selector stays unchanged and still matches green Pods. |
+| "Service and Deployment selectors share the same update rules." | `Service.spec.selector` is generally mutable; `Deployment.spec.selector` is immutable. |
+| "A Service selector must exactly equal the Deployment selector." | Services select backend Pods for routing needs; they should align cleanly without needing strict equality. |
+| "A Service automatically selects Pods from the Deployment of the same name." | Services select by Pod labels, not Deployment ownership. |
+| "`pod-template-hash` is a stable label across all rollouts." | The hash changes per template; avoid pinning normal routing to it long-term. |
+| "`--force-conflicts` bypasses immutable validation." | SSA force resolves ownership conflicts, not schema/immutability rules. |
+| "`kubectl replace --force` is just a stronger update." | It deletes and recreates objects, changing UIDs and disrupting workloads. |
+| "Rollout success means traffic reaches the right Pods." | Verify Service selector, EndpointSlices, readiness, and real user traffic. |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao một Deployment **apps/v1** không cho sửa **spec.selector** sau khi tạo, kể cả khi Pod template mới khớp selector mới?
-2. Selector **app=storefront** và **app=storefront,component=worker** có chồng lấn không? Pod nào có thể khớp cả hai?
-3. Kubernetes có tự động từ chối mọi cặp Deployment có selector chồng lấn không? Vì sao không nên dựa vào validation để chứng minh thiết kế an toàn?
-4. **ownerReferences** khác **metadata.labels** và **spec.selector** ở điểm nào?
-5. Một Pod đã thuộc ReplicaSet A có bị ReplicaSet B chiếm ngay chỉ vì selector B cũng khớp nhãn không? Điều gì có thể xảy ra với Pod orphan?
-6. Tại sao thêm **track=green** vào Pod template mới chưa đủ để làm selector **app=storefront** của Deployment cũ trở nên tách biệt?
-7. Khi sửa **Pod template** nhưng không sửa **Deployment selector**, nhãn nào phải được giữ nguyên để API chấp nhận?
-8. Khi di trú sang một Deployment green, cần kiểm chứng những điều gì trước khi đổi Service selector?
-9. Vì sao không nên dùng **pod-template-hash** làm selector Service cho một workload rolling update thông thường?
-10. HPA và PDB có thể chịu tác động như thế nào khi triển khai hai Deployment blue/green cùng namespace?
-11. Khi lỗi **field is immutable** xuất hiện, vì sao **--force-conflicts** hoặc tăng quyền RBAC không phải giải pháp?
-12. Một Deployment rollout xong nhưng Service vẫn có endpoint sai. Bạn sẽ kiểm tra tài nguyên và trường nào đầu tiên?
+1. Why does an **`apps/v1`** Deployment forbid changing **`spec.selector`** after creation even if the new Pod template matches the new selector?
+2. Do **`app=storefront`** and **`app=storefront,component=worker`** overlap? Which Pods match both?
+3. Does Kubernetes automatically reject every pair of Deployments with overlapping selectors? Why shouldn't you rely on API validation to prove design safety?
+4. How does **`ownerReferences`** differ from **`metadata.labels`** and **`spec.selector`**?
+5. If a Pod already belongs to ReplicaSet A, will ReplicaSet B immediately steal it just because B's selector matches its labels? What happens with an orphan Pod?
+6. Why is adding **`track=green`** to a new Pod template insufficient to isolate it from an existing Deployment selecting **`app=storefront`**?
+7. When modifying a **Pod template** without changing the **Deployment selector**, which labels must stay intact for API acceptance?
+8. When migrating to a green Deployment, what must be verified before updating the Service selector?
+9. Why avoid using **`pod-template-hash`** in a Service selector for standard rolling-update workloads?
+10. How can HPA and PDB be affected when running blue and green Deployments in the same namespace?
+11. When **`field is immutable`** occurs, why are **`--force-conflicts`** or broader RBAC permissions ineffective?
+12. A Deployment finishes rolling out yet the Service still has wrong endpoints. Which resources and fields do you inspect first?
 
-**Ghi nhớ:** **Deployment.spec.selector là ranh giới quản lý bất biến của Deployment**; Pod template phải khớp ranh giới này, và selector của các controller độc lập không nên chồng lấn ngoài chủ đích. Hợp lệ tại API chưa đủ để bảo đảm đúng tập Pod. Hãy kiểm chứng **selectors + labels + ownerReferences**, rồi quan sát **ReplicaSet, rollout, Service, EndpointSlice và readiness**. Khi cần đổi phạm vi chọn Pod, ưu tiên tạo Deployment mới, kiểm thử trước và chuyển lưu lượng an toàn thay vì cố sửa selector bất biến.
+**Takeaway:** **`Deployment.spec.selector` is the Deployment's immutable management boundary**; the Pod template must satisfy this boundary, and independent controllers should never overlap unintentionally. API validity alone does not prove Pod isolation. Verify **selectors + labels + `ownerReferences`**, then inspect **ReplicaSets, rollouts, Services, EndpointSlices, and readiness**. When selection scope must change, create a new Deployment, verify it first, and migrate traffic safely rather than fighting an immutable selector.

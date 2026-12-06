@@ -1,52 +1,52 @@
-# Thu hồi chứng thư theo số sê-ri
+# Revoking Certificates by Serial Number
 
-## 1. Vì sao cần thu hồi chứng thư trước hạn?
+## 1. Why revoke a certificate before expiration?
 
-Chứng thư số X.509 có khoảng thời gian hiệu lực từ `notBefore` đến `notAfter`. Trong khoảng thời gian này, hệ thống xác thực có thể chấp nhận chứng thư nếu chuỗi tin cậy, mục đích sử dụng, tên định danh và các điều kiện kiểm tra khác đều hợp lệ. Nhưng có những trường hợp phải **ngừng tin cậy chứng thư trước khi hết hạn**:
+An X.509 digital certificate has a validity interval from `notBefore` to `notAfter`. During this window, verifiers can accept the certificate provided the trust chain, key usage, subject identity, and other checks pass. Yet there are situations where a certificate must **stop being trusted before it expires**:
 
-- Khóa riêng của máy chủ hoặc client bị lộ hay nghi bị xâm phạm.
-- Một máy chủ, workload, tài khoản dịch vụ hoặc nhân sự không còn được phép sử dụng chứng thư.
-- Chứng thư được cấp sai tên miền, sai định danh hoặc theo sai policy.
-- Khóa/cấu hình của một thành phần cần thay thế khẩn cấp sau sự cố.
+- A server or client private key is compromised or suspected of exposure.
+- A host, workload, service account, or employee is no longer authorized to use the certificate.
+- A certificate was issued with the wrong domain name, wrong identity, or wrong policy.
+- A component's keys/configuration need emergency replacement after an incident.
 
-**Thu hồi chứng thư** (*certificate revocation*) là thao tác CA ghi nhận một chứng thư đã cấp không còn được tin cậy kể từ thời điểm thu hồi. Với **HashiCorp Vault PKI secrets engine**, một phương thức phổ biến là gửi **số sê-ri** (*serial number*) của chứng thư tới endpoint `pki/revoke`.
+**Certificate revocation** is the operation by which a CA records that an issued certificate is no longer trusted from the time of revocation onward. With the **HashiCorp Vault PKI secrets engine**, a common method is sending the certificate's **serial number** to the `pki/revoke` endpoint.
 
-Trong module **Spring Vault**, ứng dụng Java có thể gọi endpoint này qua `VaultTemplate`/`VaultOperations`. Tuy nhiên, thành công của API chỉ là một phần quy trình: để chứng thư bị từ chối thực sự, bên kiểm tra chứng thư cũng cần dùng thông tin thu hồi, chẳng hạn CRL hoặc OCSP, theo cấu hình kiểm tra tin cậy của mình.
+In the **Spring Vault** module, Java applications can call this endpoint via `VaultTemplate`/`VaultOperations`. However, API success is only part of the workflow: for the certificate to actually be rejected, verifiers must also consume revocation information—such as CRL or OCSP—according to their trust verification configuration.
 
-**Mục tiêu bài học:** sau khi đọc, bạn có thể xác định serial cần thu hồi, cấp quyền Vault đúng phạm vi, gọi thao tác revoke bằng CLI/HTTP/Java, xác minh hiệu lực thu hồi và xây dựng quy trình ứng cứu có thể kiểm toán.
+**Lesson objectives:** after reading, you will be able to identify the serial to revoke, grant scoped Vault permissions, invoke revocation via CLI/HTTP/Java, verify revocation enforcement, and design an auditable incident-response workflow.
 
-## 2. Nền tảng: serial, issuer, CA và trạng thái thu hồi
+## 2. Foundations: serial, issuer, CA, and revocation status
 
-### 2.1. Số sê-ri định danh chứng thư như thế nào?
+### 2.1. How does a serial number identify a certificate?
 
-Theo mô hình X.509, số sê-ri do CA cấp và phải được xét **trong phạm vi CA phát hành (issuer)**. Hai chứng thư có cùng common name (`CN`) vẫn có thể khác serial; một dịch vụ được cấp lại chứng thư cũng nhận một chứng thư mới với serial mới.
+In the X.509 model, a serial number is assigned by the CA and must be interpreted **within the scope of the issuing CA (issuer)**. Two certificates sharing the same common name (`CN`) can have different serials; a service reissuing a certificate also receives a new certificate with a new serial.
 
-Ví dụ thông tin nghiệp vụ cần lưu khi cấp chứng thư:
+Example business metadata to persist upon certificate issuance:
 
-| Thuộc tính | Ví dụ minh họa | Ý nghĩa |
+| Attribute | Illustrative example | Meaning |
 | --- | --- | --- |
-| PKI mount | `pki-app` | Định vị secrets engine đang quản lý chứng thư |
-| Issuer | `app-intermediate-ca` | CA phát hành, cần phân biệt khi có nhiều CA |
-| Serial number | `4a:6f:12:9b:...` | Định danh chứng thư cần thu hồi trong phạm vi CA |
-| Subject/SAN | `orders.internal.example` | Danh tính ghi trên chứng thư; không thay serial |
-| `notAfter` | `2027-02-01T00:00:00Z` | Thời điểm hết hạn bình thường |
-| Trạng thái nội bộ | `ACTIVE`, `REVOKE_REQUESTED`, `REVOKED` | Trạng thái theo dõi của ứng dụng, không tự thay thế bằng chứng PKI |
+| PKI mount | `pki-app` | Identifies the secrets engine managing the certificate |
+| Issuer | `app-intermediate-ca` | Issuing CA; needed to distinguish when multiple CAs exist |
+| Serial number | `4a:6f:12:9b:...` | Identifies the certificate to revoke within the CA scope |
+| Subject/SAN | `orders.internal.example` | Identity recorded on the certificate; does not replace serial |
+| `notAfter` | `2027-02-01T00:00:00Z` | Normal expiration timestamp |
+| Internal status | `ACTIVE`, `REVOKE_REQUESTED`, `REVOKED` | Application tracking state; does not replace PKI proof on its own |
 
-Trong ứng dụng có nhiều PKI mount hoặc CA, hãy lưu ít nhất **mount/issuer tương ứng cùng serial**. Đừng chỉ lưu `CN` hay tên host rồi đoán chứng thư nào cần thu hồi. Một yêu cầu thu hồi sai serial có thể ảnh hưởng chứng thư khác hoặc không tìm thấy chứng thư cần xử lý.
+In applications spanning multiple PKI mounts or CAs, store at least **the corresponding mount/issuer alongside the serial**. Never store only `CN` or hostname and guess which certificate to revoke. Revoking the wrong serial can affect another certificate or fail to locate the intended certificate.
 
-Serial thường được biểu diễn dưới dạng số hexadecimal, có thể có ký tự phân cách. **Ưu tiên giữ nguyên giá trị `serial_number` mà Vault trả về lúc cấp chứng thư.** Không chuyển sang số nguyên Java `int`/`long`: serial có thể dài hơn nhiều so với các kiểu đó. Nếu cần chuẩn hóa hoặc chuyển định dạng, phải xác minh định dạng đầu vào được phiên bản Vault đang dùng hỗ trợ.
+Serials are commonly represented as hexadecimal strings, possibly with delimiters. **Prefer preserving the exact `serial_number` value returned by Vault at issuance.** Do not convert it into Java `int`/`long` integers: serials can be much wider than those types. If normalization or format conversion is required, verify the input format supported by your Vault version.
 
-### 2.2. Thu hồi, hết hạn và xóa khóa là những việc khác nhau
+### 2.2. Revocation, expiration, and key deletion are distinct actions
 
-- **Hết hạn**: đồng hồ đi qua `notAfter`; bộ kiểm tra chứng thư từ chối chứng thư hết hạn mà không cần thao tác revoke.
-- **Thu hồi**: CA đánh dấu một chứng thư cụ thể không còn hợp lệ trước hoặc trong thời hạn của nó; không làm thay đổi trực tiếp `notAfter` trong tệp PEM đã cấp.
-- **Cấp lại/luân chuyển chứng thư**: tạo một chứng thư mới, thường nên dùng cặp khóa mới; chứng thư cũ chỉ thực sự bị thu hồi nếu có thao tác revoke tương ứng.
-- **Xóa hoặc thay khóa trong hệ thống ứng dụng**: không tự tạo thông tin thu hồi X.509 tại CA.
-- **Token/lease của Vault**: việc hết hạn hoặc thu hồi Vault token dùng gọi API không mặc nhiên thu hồi chứng thư X.509 đã được cấp trước đó.
+- **Expiration:** the clock passes `notAfter`; verifiers reject expired certificates without any revoke operation.
+- **Revocation:** the CA marks a specific certificate as invalid prior to or during its validity window; this does not directly modify `notAfter` inside already-issued PEM files.
+- **Certificate reissuance/rotation:** creates a new certificate, typically with a new keypair; the old certificate is actually revoked only if an explicit revoke operation occurs.
+- **Deleting or replacing keys in the application:** does not automatically generate X.509 revocation records at the CA.
+- **Vault tokens/leases:** expiring or revoking the Vault token used to call APIs does not implicitly revoke previously issued X.509 certificates.
 
-Hành động thu hồi thường không có thao tác “undo” an toàn để chứng thư trở lại như cũ. Khi thu hồi nhầm hoặc thu hồi vì sự cố, hướng khắc phục đúng là **cấp chứng thư mới** rồi triển khai lại danh tính mới.
+Revocation generally has no safe "undo" operation to restore a certificate. When a certificate is revoked by mistake or during an incident, the right remediation is to **issue a new certificate** and redeploy the new identity.
 
-## 3. Luồng thu hồi chứng thư với Vault PKI
+## 3. Certificate revocation flow with Vault PKI
 
 ~~~mermaid
 sequenceDiagram
@@ -57,38 +57,38 @@ sequenceDiagram
     participant Store as Inventory/Audit DB
     participant Peer as TLS verifier
 
-    Operator->>Service: Yêu cầu thu hồi certificateId + lý do
-    Service->>Store: Tìm mount, issuer, serial; xác minh quyền
-    Store-->>Service: pki-app + serial tương ứng
+    Operator->>Service: Request revocation of certificateId + reason
+    Service->>Store: Look up mount, issuer, serial; verify authorization
+    Store-->>Service: pki-app + matching serial
     Service->>Vault: POST /v1/pki-app/revoke {serial_number}
-    Note over Service,Vault: HTTPS + Vault token của workload
-    Vault-->>Service: Trả kết quả ghi nhận thu hồi
-    Service->>Store: Ghi trạng thái + thời điểm + audit metadata
-    Service-->>Operator: Kết quả và mã đối chiếu
-    Vault-->>Peer: Thông tin revocation qua CRL/OCSP
-    Peer->>Peer: Kiểm tra chứng thư và trạng thái thu hồi
+    Note over Service,Vault: HTTPS + workload Vault token
+    Vault-->>Service: Return revocation record response
+    Service->>Store: Record status + timestamp + audit metadata
+    Service-->>Operator: Result and correlation reference
+    Vault-->>Peer: Revocation info via CRL/OCSP
+    Peer->>Peer: Check certificate and revocation status
 ~~~
 
-Sơ đồ có hai giai đoạn khác nhau:
+The diagram has two distinct phases:
 
-1. **Vault ghi nhận thao tác revoke:** yêu cầu được xác thực, phân quyền và xử lý ở PKI engine đang quản lý chứng thư.
-2. **Hệ thống tiêu thụ tin về revoke:** các client, reverse proxy, gateway hoặc TLS peer cần truy xuất và thực sự kiểm tra thông tin thu hồi trước khi quyết định tin chứng thư.
+1. **Vault records the revocation:** the request is authenticated, authorized, and processed by the PKI engine managing the certificate.
+2. **Consuming systems learn of the revocation:** clients, reverse proxies, gateways, or TLS peers must fetch and actively check revocation data before trusting the certificate.
 
-Không được suy ra rằng mọi kết nối TLS đang tồn tại sẽ bị cắt ngay khi Vault API trả thành công. Việc sử dụng CRL/OCSP, thời gian cache và chính sách kiểm tra trạng thái của từng bên xác thực quyết định thời điểm tác động.
+Never assume every active TLS connection drops immediately when the Vault API returns success. CRL/OCSP usage, cache lifetimes, and each verifier's revocation-checking policy dictate when the effect takes hold.
 
-## 4. Điều kiện tiên quyết và quyền truy cập
+## 4. Prerequisites and access permissions
 
-Giả sử môi trường đã có:
+Assume the environment already provides:
 
-- Vault đã được khởi tạo và mở khóa, có kết nối HTTPS từ ứng dụng.
-- PKI secrets engine gắn tại đường dẫn `pki-app`, có CA/issuer và role cấp chứng thư được quản trị trước đó.
-- Chứng thư đích là chứng thư do CA tương ứng quản lý; serial được lưu trong inventory khi cấp.
-- Danh tính workload thực hiện thu hồi có Vault policy tối thiểu và cơ chế đăng nhập phù hợp (Kubernetes auth, AppRole, JWT/OIDC...).
-- Các bên xác thực chứng thư đã có chiến lược kiểm tra thu hồi qua CRL/OCSP theo yêu cầu an toàn của hệ thống.
+- Vault initialized and unsealed, reachable over HTTPS from the application.
+- PKI secrets engine mounted at `pki-app`, with CA/issuer and issuance roles previously provisioned by admins.
+- Target certificate managed by that CA; its serial stored in inventory upon issuance.
+- A revocation workload identity with a least-privilege Vault policy and suitable login mechanism (Kubernetes auth, AppRole, JWT/OIDC, etc.).
+- Verifiers configured with a CRL/OCSP checking strategy per system security requirements.
 
-### 4.1. Policy chỉ cho phép thao tác thu hồi
+### 4.1. Policy permitting only revocation
 
-Ví dụ policy HCL cho service chuyên thu hồi tại một mount:
+Example HCL policy for a dedicated revocation service on a single mount:
 
 ~~~hcl
 # pki-revoker.hcl
@@ -97,24 +97,24 @@ path "pki-app/revoke" {
 }
 ~~~
 
-Quản trị viên cấp policy:
+Administrator writes the policy:
 
 ~~~bash
 vault policy write pki-revoker pki-revoker.hcl
 ~~~
 
-Đối với endpoint `POST /v1/pki-app/revoke`, capability `update` là quyền cần thiết. Không cần cấp `create`/`update` trên `pki-app/roles/*`, `pki-app/root/*`, `pki-app/issuers/*` hoặc toàn bộ `pki-app/*` chỉ để thu hồi theo serial.
+For `POST /v1/pki-app/revoke`, the `update` capability is required. Do not grant `create`/`update` on `pki-app/roles/*`, `pki-app/root/*`, `pki-app/issuers/*`, or all of `pki-app/*` just to revoke by serial.
 
-Điều quan trọng là **phân quyền ở hai tầng**: Vault policy giới hạn **workload nào** được gọi revoke; tầng nghiệp vụ Java vẫn phải xác minh **người dùng hoặc tác vụ nào** được quyền yêu cầu thu hồi **chứng thư nào**. Một HTTP endpoint cho phép nhập serial bất kỳ, chuyển thẳng vào token revoker có thể bị lạm dụng để thu hồi hàng loạt chứng thư.
+Crucially, enforce **two-tier authorization**: Vault policy restricts **which workload** can call revoke; the Java business layer must still verify **which user or job** is authorized to request revocation of **which certificate**. An HTTP endpoint accepting arbitrary serials and forwarding them directly under a revoker token can be abused for mass certificate revocation.
 
-Nếu có nhiều đơn vị hoặc môi trường, nên dùng PKI mount riêng và token riêng để tách quyền. Trên cùng một mount, quyền `pki-app/revoke` về cơ bản bao phủ mọi serial mà endpoint đó có thể xử lý; ứng dụng phải thực thi thêm quyền theo danh sách chứng thư được giao quản lý.
+Across multiple teams or environments, use separate PKI mounts and separate tokens to isolate blast radius. Within one mount, permission on `pki-app/revoke` essentially covers every serial that endpoint handles; the application must enforce ownership rules over its managed certificates.
 
-### 4.2. Gắn token với workload
+### 4.2. Binding the token to a workload
 
-Ví dụ đối với một job chạy trên Kubernetes, Vault auth role có thể ánh xạ ServiceAccount `pki-revoker` ở namespace `security-ops` sang policy `pki-revoker`:
+For example, for a job running on Kubernetes, a Vault auth role can map ServiceAccount `pki-revoker` in namespace `security-ops` to policy `pki-revoker`:
 
 ~~~bash
-# Chỉ chạy bởi người quản trị sau khi auth/kubernetes đã cấu hình.
+# Run only by an administrator after auth/kubernetes is configured.
 vault write auth/kubernetes/role/pki-revoker \
   bound_service_account_names=pki-revoker \
   bound_service_account_namespaces=security-ops \
@@ -122,13 +122,13 @@ vault write auth/kubernetes/role/pki-revoker \
   token_ttl=30m
 ~~~
 
-Spring Vault dùng cơ chế `ClientAuthentication` tương ứng với hạ tầng và thiết lập session/token theo vòng đời phù hợp. Tránh token root, token dài hạn nằm trong source code hoặc ghi token vào log. Cần kiểm soát riêng ai được quyền sửa Kubernetes ServiceAccount, Vault role và Vault policy.
+Spring Vault uses the matching `ClientAuthentication` mechanism for the infrastructure and manages session/token lifecycles appropriately. Avoid root tokens, long-lived tokens embedded in source code, or logging tokens. Separately control who can modify Kubernetes ServiceAccounts, Vault roles, and Vault policies.
 
-## 5. Xác định chính xác số sê-ri cần thu hồi
+## 5. Identifying the exact serial number to revoke
 
-### 5.1. Lấy serial từ kết quả cấp chứng thư
+### 5.1. Capturing the serial from issuance results
 
-Khi ứng dụng hoặc công cụ phát hành chứng thư qua Vault PKI `pki-app/issue/<role>`, phản hồi thường có `data.serial_number`, `data.certificate`, `data.issuing_ca` và thông tin khóa tùy cách cấp. Ví dụ logic Java:
+When an application or tool issues a certificate via Vault PKI `pki-app/issue/<role>`, the response typically includes `data.serial_number`, `data.certificate`, `data.issuing_ca`, and key material depending on issuance mode. Example Java logic:
 
 ~~~java
 VaultResponse issued = vaultOperations.write(
@@ -144,46 +144,46 @@ if (serial == null || serial.isBlank()) {
     throw new IllegalStateException("PKI response does not contain serial");
 }
 
-// Ghi serial + mount/issuer + certificateId vào inventory kiểm soát quyền.
-// Tuyệt đối không log toàn bộ issued.getData(): có thể chứa private_key.
+// Save serial + mount/issuer + certificateId to an access-controlled inventory.
+// Never log all of issued.getData(): it may contain private_key.
 ~~~
 
-Đoạn mã chỉ minh họa **cách lấy serial**; hoạt động cấp chứng thư là quyền và quy trình riêng. Khi Vault trả cả private key trong phản hồi, phải bảo vệ nghiêm ngặt bộ nhớ, kênh truyền, nơi lưu và log. Không dùng policy thu hồi để cấp chứng thư.
+This snippet illustrates only **how to extract the serial**; issuance itself belongs to its own permission and workflow. When Vault returns a private key in the response, strictly protect memory, transport, storage, and logs. Never use a revocation policy to issue certificates.
 
-### 5.2. Đối chiếu từ một tệp PEM có sẵn
+### 5.2. Cross-checking from an existing PEM file
 
-Nếu đã có tệp chứng thư của chính workload hoặc máy chủ cần thu hồi:
+If you already hold the certificate file of the workload or host to revoke:
 
 ~~~bash
 openssl x509 -in service-cert.pem -noout -serial -issuer -subject -dates
 ~~~
 
-Lệnh trên giúp xem serial và issuer từ chứng thư. OpenSSL có thể hiển thị serial dưới dạng chuỗi hex liên tục, trong khi Vault thường biểu diễn serial với dấu phân cách. Khi chuyển định dạng, phải đối chiếu giá trị với inventory hoặc phản hồi cấp chứng thư; **không gửi nhầm serial của intermediate CA, leaf khác hoặc mount khác**.
+This command inspects serial and issuer from the certificate. OpenSSL may display serials as a continuous hex string, whereas Vault typically formats serials with separators. When converting formats, cross-check against inventory or issuance responses; **do not accidentally submit the serial of an intermediate CA, another leaf, or another mount**.
 
-Đối với chứng thư chuỗi, cần kiểm tra bạn đang đọc **leaf certificate** cần revoke chứ không phải file `ca.pem`. Thu hồi CA/intermediate là sự kiện ảnh hưởng diện rộng, cần quy trình ứng cứu riêng và đánh giá toàn bộ chứng thư con.
+For certificate chains, verify you are reading the **leaf certificate** to revoke, not `ca.pem`. Revoking a CA/intermediate is a wide-impact event requiring dedicated incident response and assessment of all child certificates.
 
-## 6. Thu hồi theo serial qua Vault CLI và HTTP API
+## 6. Revoking by serial via Vault CLI and HTTP API
 
-Giả sử serial mẫu được cấp tại mount `pki-app`:
+Suppose a sample serial issued under mount `pki-app` is:
 
 ~~~text
 4a:6f:12:9b:23:cd
 ~~~
 
-Đây là giá trị minh họa; trong thực tế hãy dùng serial chính xác từ dữ liệu của chứng thư cần thu hồi.
+This is an illustrative value; in practice, use the exact serial from the target certificate's data.
 
-### 6.1. Dùng Vault CLI
+### 6.1. Using the Vault CLI
 
 ~~~bash
-# Dùng phiên đăng nhập Vault với policy pki-revoker.
+# Use a Vault login session holding the pki-revoker policy.
 vault write pki-app/revoke serial_number="4a:6f:12:9b:23:cd"
 ~~~
 
-Vault sẽ trả dữ liệu kết quả về thao tác, trong đó có thể có thời điểm thu hồi như `revocation_time`. Thời điểm được dùng trong audit nội bộ cần lấy từ phản hồi thực tế; không tự suy đoán rằng thời gian trên máy client chính là thời gian CA ghi nhận.
+Vault returns operation result fields, which can include revocation timestamp `revocation_time`. Timestamps recorded for internal audit must come from the actual response; do not assume the client machine's clock equals the time recorded by the CA.
 
-Đây là một thao tác thay đổi trạng thái có hậu quả bảo mật, nên trước khi chạy trong production phải kiểm tra yêu cầu, danh tính chứng thư, lý do và quyền của người vận hành.
+This is a state-changing operation with security impact, so before running in production verify the request, certificate identity, reason, and operator authorization.
 
-### 6.2. Gọi HTTP API
+### 6.2. Calling the HTTP API
 
 ~~~http
 POST /v1/pki-app/revoke HTTP/1.1
@@ -196,7 +196,7 @@ Content-Type: application/json
 }
 ~~~
 
-Phản hồi thành công thường chứa các trường thông tin thu hồi trong `data`. Ví dụ dạng rút gọn:
+A successful response typically returns revocation details inside `data`. Abbreviated example:
 
 ~~~json
 {
@@ -206,15 +206,15 @@ Phản hồi thành công thường chứa các trường thông tin thu hồi t
 }
 ~~~
 
-Giá trị `revocation_time` trong ví dụ chỉ để minh họa định dạng thời gian Unix, **không phải kết quả đã thực thi**. Tùy phiên bản Vault và cấu hình PKI, phản hồi có thể có thêm trường khác.
+The `revocation_time` value in the example only illustrates Unix timestamp format, **not an executed result**. Depending on Vault version and PKI configuration, additional fields may be returned.
 
-Với cả CLI và HTTP, phải xác định chính xác mount. `pki-app/revoke` và `pki/revoke` là hai đường dẫn khác nhau nếu môi trường có hai PKI mount; không thay thế tùy tiện.
+In both CLI and HTTP calls, identify the exact mount. `pki-app/revoke` and `pki/revoke` are distinct paths when an environment hosts two PKI mounts; do not substitute arbitrarily.
 
-## 7. Triển khai bằng Spring Vault
+## 7. Implementing with Spring Vault
 
-Spring Vault cung cấp `VaultOperations` để gọi các endpoint Vault và `VaultTemplate` là một triển khai thông dụng. Đoạn mã sau giữ nguyên endpoint Transit/PKI dạng đường dẫn logic **không có prefix `/v1/`**, vì Spring Vault xử lý phần URL API này.
+Spring Vault provides `VaultOperations` to call Vault endpoints, with `VaultTemplate` as a standard implementation. The snippet below keeps the PKI endpoint as a logical path **without the `/v1/` prefix**, since Spring Vault handles that API URL prefix.
 
-### 7.1. Service thu hồi theo serial
+### 7.1. Service to revoke by serial
 
 ~~~java
 package com.example.security.pki;
@@ -233,8 +233,8 @@ public class PkiCertificateRevocationService {
 
     private static final String REVOKE_PATH = "pki-app/revoke";
 
-    // Chấp nhận hex và dấu phân cách; giới hạn chiều dài request.
-    // Không đổi giá trị serial sau khi đã xác minh nguồn cấp.
+    // Accepts hex and separators; caps request length.
+    // Do not alter the serial value once verified from the issuance source.
     private static final Pattern SERIAL_PATTERN =
             Pattern.compile("[0-9a-fA-F:-]{1,256}");
 
@@ -275,24 +275,24 @@ public class PkiCertificateRevocationService {
 }
 ~~~
 
-Đoạn mã dùng cú pháp `record` và pattern matching phù hợp với Java 17 trở lên. Với phiên bản Java cũ, dùng POJO và kiểm tra kiểu truyền thống.
+This snippet uses `record` syntax and pattern matching suitable for Java 17+. On older Java versions, use POJOs and traditional type checks.
 
-**Điểm cần chú ý:**
+**Key points:**
 
-- `REVOKE_PATH` cần lấy từ cấu hình triển khai được kiểm soát nếu ứng dụng hỗ trợ nhiều PKI mount. Không xây dựng path tùy ý từ tham số HTTP của client.
-- `serial_number` nằm trong **JSON body**, không được nối vào URL. Dữ liệu cần xuất phát từ inventory/issuance và được đối chiếu với issuer trước khi gọi.
-- `revocation_time` phải lấy từ phản hồi Vault khi có. Phần phản hồi không đúng hợp đồng cần được báo lỗi; audit phải phân biệt “Vault có thể đã ghi nhận” với “ứng dụng đọc được receipt”.
-- Mọi lỗi HTTP/permission/connection của Spring Vault phải được xử lý ở tầng gọi phù hợp. Không đánh dấu thành công chỉ vì request đã được gửi.
-- Chỉ service đã xác minh quyền nghiệp vụ mới được gọi `revokeBySerial`. Không mở một endpoint công khai nhận serial bất kỳ.
+- `REVOKE_PATH` should come from controlled deployment config if the app supports multiple PKI mounts. Never build paths dynamically from client HTTP parameters.
+- `serial_number` belongs in the **JSON body**, never appended to the URL. It should originate from inventory/issuance records and be verified against the issuer before calling.
+- `revocation_time` should be read from the Vault response when present. Contract violations must raise errors; audits should distinguish "Vault may have recorded it" from "the app read the receipt."
+- Handle all Spring Vault HTTP/permission/connection errors at the caller layer. Never mark success merely because the request was sent.
+- Only services that have verified business authorization should invoke `revokeBySerial`. Never expose an open endpoint accepting arbitrary serials.
 
-**Về kiểm tra đầu vào:** regex minh họa chỉ là bước lọc đơn giản. Nó không chứng minh serial tồn tại, thuộc đúng CA hoặc hợp lệ với từng phiên bản Vault. Việc xác định **certificateId → mount + issuer + serial** trong kho dữ liệu đáng tin cậy mới là kiểm tra quan trọng.
+**About input validation:** the illustrative regex is only a basic filter. It does not prove the serial exists, belongs to the right CA, or fits every Vault version's rules. Resolving **certificateId → mount + issuer + serial** in a trusted datastore is the essential check.
 
-### 7.2. Gắn với quy trình nghiệp vụ
+### 7.2. Integrating into a business workflow
 
-Giả sử có bảng `issued_certificates` lưu các trường `id`, `mount`, `issuer`, `serial`, `owner`, `status`. Tầng ứng dụng nên điều phối theo hướng:
+Suppose a table `issued_certificates` stores `id`, `mount`, `issuer`, `serial`, `owner`, and `status`. The application layer should coordinate as follows:
 
 ~~~java
-// Pseudocode: những interface dưới đây thuộc ứng dụng, không phải Spring Vault.
+// Pseudocode: the interfaces below belong to the application, not Spring Vault.
 void revokeCertificate(UUID certificateId, Operator operator, String reason) {
     IssuedCertificate cert = certificateStore.findById(certificateId)
             .orElseThrow();
@@ -303,8 +303,8 @@ void revokeCertificate(UUID certificateId, Operator operator, String reason) {
 
     audit.recordRevocationRequested(operator, cert.id(), reason);
 
-    // Phải có cơ chế xử lý trạng thái trung gian khi Vault đã xử lý
-    // nhưng việc ghi database hoặc nhận response thất bại.
+    // Must handle intermediate states when Vault processed the request
+    // but persisting to the DB or receiving the response failed.
     var receipt = revocationService.revokeBySerial(cert.serial());
 
     certificateStore.markRevoked(cert.id(), receipt.revokedAt());
@@ -312,43 +312,43 @@ void revokeCertificate(UUID certificateId, Operator operator, String reason) {
 }
 ~~~
 
-Vì đây là lời gọi qua mạng tới hệ thống ngoài, việc cập nhật DB và revoke trong Vault **không tạo thành một transaction phân tán nguyên tử**. Trong production cần lưu yêu cầu và trạng thái trung gian, có cơ chế đối soát, chống xử lý trùng từ phía ứng dụng, và kế hoạch khôi phục khi DB ghi lỗi hoặc kết nối bị ngắt sau khi Vault đã xử lý.
+Because this is a network call to an external system, updating the DB and revoking in Vault **do not form an atomic distributed transaction**. In production, persist the intent and intermediate states, implement reconciliation, guard against duplicate processing on the app side, and plan recovery if DB writes fail or connections drop after Vault processed the revocation.
 
-Nếu thời gian chờ của API bị vượt quá sau khi gửi request, không thể tự kết luận request chưa đến Vault. Trước khi retry tự động, hãy kiểm tra trạng thái đã được ghi nhận và tính an toàn của thao tác lặp theo phiên bản Vault; không giả định mọi lần revoke lặp luôn trả cùng kết quả.
+If an API timeout occurs after sending the request, you cannot assume the request never reached Vault. Before retrying automatically, inspect recorded state and idempotency behavior for your Vault version; do not assume repeated revoke calls always return identical outputs.
 
-### 7.3. Cấu hình client Spring Vault và vòng đời token
+### 7.3. Spring Vault client configuration and token lifecycle
 
-Ứng dụng có thể nhận `VaultOperations` qua một bean `VaultTemplate` được Spring Vault/Spring Cloud Vault cấu hình với:
+The application can obtain `VaultOperations` via a `VaultTemplate` bean configured by Spring Vault/Spring Cloud Vault with:
 
-- HTTPS endpoint và truststore phù hợp.
-- `ClientAuthentication` theo danh tính workload; các service phải có danh tính riêng.
-- Cơ chế đăng nhập lại hoặc quản lý session/token theo auth method; TTL token cần được theo dõi.
-- Timeout, retry giới hạn cho sự cố tạm thời và giới hạn số yêu cầu revoke song song.
+- Appropriate HTTPS endpoint and truststore.
+- Workload-specific `ClientAuthentication`; each service must have its own identity.
+- Re-authentication or session/token management per auth method; token TTLs must be monitored.
+- Timeouts, bounded retries for transient errors, and concurrency limits on revoke calls.
 
-Token có thể hết hạn hay bị revoke trong khi chứng thư đã thu hồi vẫn giữ trạng thái thu hồi. Ngược lại, **thu hồi token Vault không tự thu hồi chứng thư X.509**. Hai loại vòng đời này phải được theo dõi độc lập, đặc biệt trong quy trình rời tổ chức hoặc xử lý khóa bị lộ.
+A token may expire or be revoked while an already-revoked certificate remains revoked. Conversely, **revoking a Vault token does not revoke X.509 certificates**. Track these two lifecycles independently, especially during offboarding or key-compromise response.
 
-## 8. Kiểm tra thu hồi qua CRL và OCSP
+## 8. Checking revocation via CRL and OCSP
 
-### 8.1. CRL là gì?
+### 8.1. What is a CRL?
 
-**Certificate Revocation List (CRL)** là danh sách do CA phát hành, chứa các serial đã bị thu hồi và thông tin liên quan. Client kiểm tra CRL do đúng CA phát hành, xác minh chữ ký và thời hạn của CRL, rồi đối chiếu serial của chứng thư.
+A **Certificate Revocation List (CRL)** is a CA-published list containing revoked serial numbers and related metadata. Clients fetch the CRL issued by the matching CA, verify the CRL's signature and validity window, and check the certificate's serial.
 
-Một số chứng thư chứa **CRL Distribution Points (CDP)**, chỉ ra vị trí lấy CRL. Vault PKI có cấu hình URL cho phép đưa các địa chỉ phân phối tương ứng vào chứng thư được cấp. Ví dụ:
+Some certificates contain **CRL Distribution Points (CDP)** indicating where to retrieve the CRL. Vault PKI has URL configuration to embed corresponding distribution locations into issued certificates. Example:
 
 ~~~bash
-# Chỉ chạy bởi quản trị viên PKI trong môi trường đã thiết kế URL phù hợp.
+# Run only by PKI admins in an environment with properly designed URLs.
 vault write pki-app/config/urls \
   issuing_certificates="https://pki.example.internal/v1/pki-app/ca" \
   crl_distribution_points="https://pki.example.internal/v1/pki-app/crl" \
   ocsp_servers="https://pki.example.internal/v1/pki-app/ocsp"
 ~~~
 
-Các URL trên chỉ là ví dụ. Tùy cấu hình Vault, issuer, HA/replication và phiên bản API, đường dẫn phân phối có thể khác. Chúng phải truy cập được từ **các bên kiểm tra chứng thư**; một URL chỉ truy cập được nội bộ Vault nhưng không truy cập được từ client thì không giúp client lấy CRL.
+The URLs above are examples only. Depending on Vault configuration, issuers, HA/replication, and API version, distribution paths may differ. They must be reachable by **certificate verifiers**; a URL reachable only internally inside Vault does not help external clients fetch the CRL.
 
-Có thể kiểm tra một CRL được xuất bản ở dạng PEM bằng:
+You can inspect a published PEM CRL using:
 
 ~~~bash
-# URL minh họa: cần TLS hợp lệ và endpoint PKI được cấu hình tương ứng.
+# Illustrative URL: requires valid TLS and matching PKI endpoint config.
 curl --fail --silent --show-error \
   "https://pki.example.internal/v1/pki-app/crl/pem" \
   -o current-crl.pem
@@ -356,81 +356,81 @@ curl --fail --silent --show-error \
 openssl crl -in current-crl.pem -noout -text
 ~~~
 
-Kiểm tra serial mục tiêu trong danh sách, đồng thời xác minh CRL được ký bởi CA phù hợp, còn hiệu lực và đã được cập nhật. Lệnh `openssl crl -text` hiển thị dữ liệu để chẩn đoán; một hệ thống xác thực phải thực hiện kiểm tra chữ ký/issuer/thời hạn đúng chuẩn thay vì chỉ tìm chuỗi serial trong một file không được xác thực.
+Look for the target serial in the list while verifying the CRL is signed by the right CA, currently valid, and up to date. `openssl crl -text` prints diagnostic data; a verifier must perform proper signature/issuer/validity checks rather than grepping a serial string in an unverified file.
 
-### 8.2. OCSP là gì?
+### 8.2. What is OCSP?
 
-**Online Certificate Status Protocol (OCSP)** cho phép bên kiểm tra chứng thư hỏi trạng thái của một chứng thư từ responder phù hợp, thay vì phải tải toàn bộ CRL. Vault PKI có thể cung cấp endpoint OCSP theo cấu hình phiên bản triển khai; chứng thư thường khai báo địa chỉ qua **Authority Information Access (AIA)**.
+**Online Certificate Status Protocol (OCSP)** lets verifiers query the status of an individual certificate from an appropriate responder rather than downloading the entire CRL. Vault PKI can serve an OCSP endpoint depending on deployment version/config; certificates commonly advertise it via **Authority Information Access (AIA)**.
 
-OCSP, CRL và thời gian cache có đặc điểm riêng. Không nên khẳng định “gọi revoke xong thì mọi TLS client lập tức từ chối”: một client có thể không bật kiểm tra revocation, dùng CRL/OCSP cache, hoặc có hành vi *soft-fail* khi không truy cập được nguồn trạng thái.
+OCSP, CRLs, and caching have distinct characteristics. Never claim "once revoke returns, every TLS client immediately rejects the cert": a client may have revocation checking disabled, hold stale CRL/OCSP caches, or exhibit *soft-fail* behavior when the status endpoint is unreachable.
 
-### 8.3. Hệ quả thực tế khi thu hồi
+### 8.3. Practical consequences of revocation
 
-| Tình huống | Ý nghĩa vận hành |
+| Situation | Operational meaning |
 | --- | --- |
-| Vault trả revoke thành công | CA đã ghi nhận yêu cầu; cần xác minh kênh phân phối trạng thái thu hồi |
-| CRL đã có serial bị thu hồi | Client kiểm tra đúng CRL mới có thể phát hiện chứng thư đã bị thu hồi |
-| OCSP trả trạng thái revoked | Client dùng OCSP phù hợp có thể từ chối chứng thư đó |
-| Client không kiểm tra CRL/OCSP | Chứng thư có thể vẫn được chấp nhận nếu các điều kiện khác hợp lệ |
-| Kết nối TLS đang hoạt động | Không nhất thiết bị ngắt ngay; cần biện pháp cắt kết nối hoặc rút quyền riêng |
-| Client dùng CRL/OCSP cũ trong cache | Có độ trễ cho đến khi cập nhật theo chính sách kiểm tra |
+| Vault returns revoke success | CA recorded the request; verify the revocation status distribution channel |
+| CRL contains the revoked serial | Clients checking the right CRL can now detect the revoked certificate |
+| OCSP returns revoked status | Clients configured for OCSP can reject that certificate |
+| Client does not check CRL/OCSP | Certificate may still be accepted if other checks pass |
+| Active TLS connections | Not necessarily terminated immediately; separate connection termination or access revocation may be needed |
+| Client uses cached CRL/OCSP | Propagation lag persists until the verifier refreshes per its policy |
 
-Với hệ thống nhạy cảm, phải kiểm thử rõ **revocation checking** trên đúng client library, JVM/TLS stack, ingress, service mesh, load balancer hoặc thiết bị mạng đang vận hành. Đừng chỉ kiểm tra Vault API rồi mặc định chính sách TLS đã được thực thi.
+For sensitive systems, explicitly test **revocation checking** on the actual client libraries, JVM/TLS stacks, ingress controllers, service meshes, load balancers, or network appliances in production. Never test only the Vault API and assume TLS policy enforcement follows automatically.
 
-## 9. Xử lý sự cố, lỗi API và giám sát
+## 9. Incident handling, API errors, and monitoring
 
-### 9.1. Phân loại lỗi trước khi hành động
+### 9.1. Classify errors before acting
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| HTTP `403` | Token thiếu quyền `update` trên `pki-app/revoke` hoặc bị ràng buộc sai policy | Kiểm tra auth role, token policy và mount; không cấp token root để xử lý tạm |
-| HTTP `400` | Serial không hợp lệ, không được nhận diện hoặc trạng thái đầu vào không được chấp nhận | Kiểm tra serial từ issuance, CA/issuer và yêu cầu thực tế |
-| HTTP `404` | Sai PKI mount, thiếu endpoint hoặc tài nguyên tương ứng | Xác minh mount và cấu hình PKI đang triển khai |
-| HTTP `429`/`5xx` | Giới hạn tải hoặc lỗi Vault/hạ tầng | Giới hạn retry theo backoff và giám sát khả dụng |
-| Timeout/đứt kết nối | Trạng thái xử lý request không chắc chắn | Đối soát trước khi lặp; không đánh dấu thất bại cuối cùng ngay |
-| Vault báo thành công, client vẫn chấp nhận cert | CRL/OCSP chậm, cache, client không bật kiểm tra revocation | Kiểm tra URL phân phối, CRL/OCSP và cấu hình trust thực tế |
+| HTTP `403` | Token lacks `update` on `pki-app/revoke` or bound to wrong policy | Check auth role, token policy, and mount; never grant a root token as a workaround |
+| HTTP `400` | Invalid serial, unrecognized serial, or rejected input state | Check serial from issuance, CA/issuer, and actual request |
+| HTTP `404` | Wrong PKI mount, missing endpoint, or missing resource | Verify mount and active PKI configuration |
+| HTTP `429`/`5xx` | Rate limiting or Vault/infrastructure failure | Use bounded backoff retries and monitor availability |
+| Timeout/connection reset | Request processing state uncertain | Reconcile before retrying; do not immediately mark final failure |
+| Vault succeeds, client still accepts cert | CRL/OCSP delay, cache, or client has revocation checks disabled | Check distribution URLs, CRL/OCSP, and actual trust configuration |
 
-Không xử lý mọi exception bằng cách trả `REVOKED`. Đặc biệt, timeout không cho biết chắc chắn Vault đã ghi nhận hay chưa; ghi trạng thái trung gian `UNKNOWN`/`RECONCILIATION_REQUIRED` sẽ hỗ trợ điều tra và đối soát.
+Do not handle every exception by returning `REVOKED`. In particular, a timeout does not reveal whether Vault recorded the revocation; recording an intermediate state like `UNKNOWN`/`RECONCILIATION_REQUIRED` supports investigation and reconciliation.
 
-### 9.2. Audit và metrics
+### 9.2. Audit and metrics
 
-Với mỗi yêu cầu thu hồi, hệ thống nên lưu có kiểm soát:
+For each revocation request, the system should securely record:
 
-- `certificateId`, PKI mount/issuer, serial và định danh chủ sở hữu.
-- Ai yêu cầu, ai phê duyệt (nếu cần), lý do và thời điểm yêu cầu.
-- Mã đối chiếu/idempotency key của nghiệp vụ, kết quả trả về từ Vault và thời điểm ghi nhận.
-- Trạng thái đối soát, thời điểm CRL/OCSP đã phản ánh revocation theo phép kiểm tra của hệ thống.
+- `certificateId`, PKI mount/issuer, serial, and owner identity.
+- Who requested, who approved (if required), reason, and request timestamp.
+- Business correlation/idempotency key, Vault response outcome, and recorded timestamp.
+- Reconciliation status and when CRL/OCSP reflected the revocation per system checks.
 
-Theo dõi số lượng revoke theo kết quả, tỷ lệ `403`/`4xx`/`5xx`, độ trễ p95/p99, token authentication failures, độ mới của CRL và khả năng truy cập responder. Tránh log private key, token Vault, toàn bộ payload phát hành chứng thư hoặc thông tin không cần thiết. Audit của Vault và audit nghiệp vụ phục vụ các mục đích bổ sung nhau.
+Track revocation counts by outcome, `403`/`4xx`/`5xx` rates, p95/p99 latency, token authentication failures, CRL freshness, and responder reachability. Avoid logging private keys, Vault tokens, full certificate issuance payloads, or unnecessary data. Vault audit logs and business audit logs serve complementary purposes.
 
-### 9.3. Khi khóa riêng thực sự bị lộ
+### 9.3. When a private key is actually compromised
 
-Nếu nguy cơ đang diễn ra, nên xem đây là một quy trình ứng cứu:
+If an active compromise is underway, treat it as an incident response workflow:
 
-1. Xác định chính xác chứng thư, CA và nơi sử dụng; khoanh vùng phiên bản khóa và các workload liên quan.
-2. Thu hồi chứng thư và xác minh phản hồi Vault.
-3. Phân phối/cập nhật trạng thái revocation; kiểm tra đường đi CRL/OCSP từ các TLS peer.
-4. Ngừng sử dụng cặp khóa cũ, khóa hoặc cô lập workload bị ảnh hưởng; cắt các kết nối không còn tin cậy khi cần.
-5. Tạo cặp khóa mới, phát hành chứng thư mới theo quyền thích hợp, triển khai có kiểm soát.
-6. Lưu bằng chứng sự cố và kiểm thử rằng chứng thư cũ bị từ chối ở các điểm xác thực quan trọng.
+1. Identify the exact certificate, CA, and where it is deployed; isolate affected key versions and workloads.
+2. Revoke the certificate and confirm Vault's response.
+3. Publish/refresh revocation status; verify CRL/OCSP reachability from TLS peers.
+4. Stop using the old keypair, lock or isolate affected workloads, and sever untrusted connections if needed.
+5. Generate a new keypair, issue a new certificate under proper permissions, and deploy in a controlled rollout.
+6. Preserve incident evidence and verify the old certificate is rejected at critical verification points.
 
-Không giữ private key cũ chỉ vì chứng thư mới có tên miền giống chứng thư trước.
+Do not retain the old private key just because the new certificate carries the same domain name as the previous one.
 
-## 10. Kiểm thử tích hợp với Vault PKI
+## 10. Integration testing with Vault PKI
 
-Để kiểm thử đúng hành vi, nên dùng Vault test cô lập với PKI mount/CA/role dành riêng cho test. Không tạo rồi thu hồi chứng thư production chỉ để kiểm tra mã thử.
+To test real behavior, use an isolated test Vault with dedicated test PKI mounts/CAs/roles. Never issue and revoke production certificates just to test code.
 
-Các trường hợp cần kiểm chứng:
+Cases to verify:
 
-1. **Happy path**: phát hành một leaf certificate test, lưu serial, gọi `revoke` qua Spring Vault bằng token chỉ có quyền thu hồi, xác nhận phản hồi và trạng thái đã ghi nhận.
-2. **CRL xuất bản**: tải CRL của đúng CA sau revoke, xác minh chữ ký/hiệu lực và serial được ghi nhận; thời gian CRL phản ánh thu hồi có thể phụ thuộc cấu hình engine.
-3. **Phân quyền**: token chỉ có quyền issue hoặc chỉ đọc không thể gọi `pki-app/revoke`.
-4. **Sai đối tượng**: serial không tồn tại, serial của mount khác hoặc issuer không phù hợp phải được phát hiện và xử lý mà không đánh dấu chứng thư mục tiêu đã thu hồi thành công.
-5. **Lỗi mạng**: giả lập timeout sau khi request đã được gửi; bảo đảm trạng thái nội bộ có thể đối soát thay vì báo sai.
-6. **Đầu cuối TLS**: thiết lập client kiểm tra CRL/OCSP thật, xác nhận chứng thư cũ bị từ chối sau khi revocation đã được phân phối.
-7. **Token và lease**: hết hạn Vault token không đồng nghĩa chứng thư X.509 hết hạn hoặc bị thu hồi; kiểm thử hai vòng đời riêng biệt.
+1. **Happy path:** issue a test leaf certificate, record its serial, call `revoke` via Spring Vault with a revoke-only token, and verify the response and recorded state.
+2. **CRL publication:** download the matching CA's CRL after revocation, verify its signature/validity, and confirm the serial appears; CRL rebuild delay may depend on engine configuration.
+3. **Authorization:** tokens with issue-only or read-only permissions cannot call `pki-app/revoke`.
+4. **Wrong target:** non-existent serials, serials from another mount, or mismatched issuers are detected and handled without marking the target certificate revoked.
+5. **Network errors:** simulate a timeout after sending the request; verify internal state supports reconciliation rather than misreporting.
+6. **TLS endpoint:** configure a client with real CRL/OCSP checking and confirm the old certificate is rejected after revocation propagates.
+7. **Token and lease:** expiring the Vault token does not expire or revoke the X.509 certificate; test the two lifecycles separately.
 
-Ví dụ phác thảo test JUnit/AssertJ (giả sử fixture đã cấu hình Vault test và tạo chứng thư):
+Sketch of a JUnit/AssertJ test (assuming a fixture configured the test Vault and created a certificate):
 
 ~~~java
 @Test
@@ -442,39 +442,39 @@ void revokesCertificateBySerial() {
     assertThat(receipt.serialNumber()).isEqualTo(serial);
     assertThat(receipt.revokedAt()).isNotNull();
 
-    // Fixture chờ/đối soát CRL phù hợp, sau đó xác minh trạng thái
-    // qua kiểm tra CRL hoặc OCSP đã được cấu hình cho CA test.
+    // Fixture waits/reconciles the matching CRL, then verifies status
+    // via CRL or OCSP checks configured for the test CA.
     assertThat(testPkiVerifier.isRevoked(serial)).isTrue();
 }
 ~~~
 
-Đây là ví dụ cấu trúc test, không phải test chạy độc lập: `testCertificate` và `testPkiVerifier` là fixture phải tự triển khai. Tránh dùng `Thread.sleep` cố định để chờ CRL; nên dùng polling có timeout hữu hạn dựa trên trạng thái quan sát được, và lưu bằng chứng lỗi nếu hết thời gian.
+This is a test structure example, not a standalone runnable test: `testCertificate` and `testPkiVerifier` are fixtures you must implement. Avoid fixed `Thread.sleep` waits for CRL updates; use bounded polling on observable state, and capture failure diagnostics on timeout.
 
-## 11. Bài thực hành: thu hồi client certificate của một workload
+## 11. Hands-on exercise: revoking a workload's client certificate
 
-**Bối cảnh:** service `orders-worker` dùng mTLS để gọi một API nội bộ. Workload bị ngừng hoạt động; bạn cần thu hồi chứng thư đang được sử dụng dù chưa tới hạn `notAfter`.
+**Context:** the `orders-worker` service uses mTLS to call an internal API. The workload is decommissioned; you need to revoke its active certificate even though it has not yet reached `notAfter`.
 
-Thực hiện lần lượt trong môi trường test:
+Perform step by step in a test environment:
 
-1. Phát hành chứng thư client từ PKI mount `pki-app` bằng role test; ghi lại serial, issuer, chủ sở hữu và hạn dùng.
-2. Tạo policy `pki-revoker` chỉ có `update` ở `pki-app/revoke` và đăng nhập bằng danh tính workload test.
-3. Từ Spring Vault, gọi `PkiCertificateRevocationService.revokeBySerial(serial)`; lưu thời điểm thu hồi và kết quả audit.
-4. Kiểm tra CRL/OCSP tương ứng, xác nhận serial được coi là đã thu hồi bởi bên xác thực đã bật kiểm tra revocation.
-5. Thử một kết nối mTLS mới bằng chứng thư đã thu hồi để quan sát hành vi từ chối; đồng thời xác minh một chứng thư test khác chưa bị thu hồi vẫn hợp lệ.
-6. Thử gọi revoke bằng token không có quyền và với serial sai; xác nhận không báo thành công.
-7. Cấp chứng thư mới cho workload thay thế, sử dụng cặp khóa mới và cập nhật inventory.
+1. Issue a client certificate from PKI mount `pki-app` using a test role; record serial, issuer, owner, and expiration.
+2. Create policy `pki-revoker` with only `update` on `pki-app/revoke` and authenticate with a test workload identity.
+3. From Spring Vault, call `PkiCertificateRevocationService.revokeBySerial(serial)`; store the revocation timestamp and audit record.
+4. Check the corresponding CRL/OCSP and confirm the serial is treated as revoked by a verifier with revocation checking enabled.
+5. Attempt a new mTLS connection with the revoked certificate to observe rejection; also verify another unrevoked test certificate remains valid.
+6. Attempt calling revoke with an unauthorized token and with a wrong serial; confirm neither reports success.
+7. Issue a new certificate for the replacement workload using a fresh keypair and update inventory.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao `CN` và serial không thể dùng thay thế nhau khi yêu cầu thu hồi?
-2. Vì sao cần lưu đồng thời PKI mount/issuer và serial trong hệ thống có nhiều CA?
-3. `vault write pki-app/revoke serial_number=...` khác gì với thu hồi Vault token?
-4. Sau khi Vault trả thành công, vì sao một số client TLS vẫn có thể chấp nhận chứng thư?
-5. Nếu hệ thống mất kết nối đúng lúc gọi revoke, làm sao tránh báo nhầm trạng thái thành công/thất bại?
-6. Vì sao token chỉ có quyền thu hồi vẫn cần tầng authorization nghiệp vụ ở Spring Boot?
+1. Why cannot `CN` and serial be used interchangeably when requesting revocation?
+2. Why store both PKI mount/issuer and serial in a multi-CA system?
+3. How does `vault write pki-app/revoke serial_number=...` differ from revoking a Vault token?
+4. After Vault returns success, why might some TLS clients still accept the certificate?
+5. If connectivity drops right during a revoke call, how do you avoid misreporting success/failure?
+6. Why does a revoke-only token still need a business-layer authorization check in Spring Boot?
 
-## 12. Kết luận
+## 12. Conclusion
 
-Thu hồi chứng thư theo số sê-ri là một thao tác quản trị bảo mật quan trọng của **Vault PKI**. Để thao tác đúng, ứng dụng Java cần nhận diện chính xác **mount + issuer + serial**, sử dụng **VaultTemplate/VaultOperations** với quyền `update` tối thiểu trên endpoint `pki/revoke` tương ứng, ghi nhận kết quả có thể kiểm toán và xử lý trạng thái bất định khi lỗi mạng.
+Revoking certificates by serial number is a critical security administration operation in **Vault PKI**. To perform it reliably, Java applications must accurately identify **mount + issuer + serial**, use **VaultTemplate/VaultOperations** with least-privilege `update` permission on the corresponding `pki/revoke` endpoint, persist auditable outcomes, and handle uncertain states during network failures.
 
-Quan trọng không kém là **hiệu lực ở phía kiểm tra chứng thư**: CRL/OCSP phải được cấu hình, phân phối và thực sự được TLS peers kiểm tra. Với Spring Vault, bảo vệ chứng thư cần kết hợp xác thực theo workload, phân quyền, theo dõi vòng đời token, vận hành PKI, xử lý lỗi, giám sát và kiểm thử tích hợp từ khâu phát hành đến khi chứng thư cũ bị từ chối.
+Equally important is **enforcement at the certificate verifier**: CRL/OCSP must be configured, distributed, and actively checked by TLS peers. With Spring Vault, certificate protection combines workload authentication, authorization, token lifecycle tracking, PKI operations, error handling, monitoring, and end-to-end integration testing from issuance until old certificates are rejected.

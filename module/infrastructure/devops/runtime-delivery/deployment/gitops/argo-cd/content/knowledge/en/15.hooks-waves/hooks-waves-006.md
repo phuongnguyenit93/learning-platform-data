@@ -1,116 +1,116 @@
-# Thiết kế Job kiểm tra trước hoặc sau triển khai
+# Designing Pre- and Post-Deployment Check Jobs
 
-## 1. Một Job kiểm tra phải trả lời một câu hỏi cụ thể
+## 1. A Check Job Must Answer a Specific Question
 
-Một Job chỉ chạy `echo passed` rồi thoát thành công có thể minh họa hook phase, nhưng không chứng minh bản phát hành hoạt động. Một bài kiểm tra triển khai cần xác định rõ nó quan sát hệ thống nào, từ vị trí nào và kết quả nào được chấp nhận.
+A Job that only runs `echo passed` and exits successfully can illustrate a hook phase, but it does not prove a release works. A deployment check must clearly define what system it observes, from where, and what result is acceptable.
 
-Ví dụ, sau rollout, Job gọi Service nội bộ, yêu cầu HTTP 200 và kiểm tra release marker đúng với bản vừa triển khai. Bài kiểm tra này mạnh hơn việc chỉ thấy Pod Ready, nhưng vẫn chưa kiểm chứng được đường truy cập qua Ingress hoặc mọi nghiệp vụ của người dùng.
+For example, after rollout, a Job calls an internal Service, requires HTTP 200, and checks that a release marker matches the newly deployed version. This check is stronger than merely seeing a Pod Ready, yet it still does not verify external access through an Ingress or all user business flows.
 
-Trước triển khai, một Job có thể xác minh dependency đã tồn tại hoặc một điều kiện tương thích. Nó không thể mặc định kiểm tra một Service chỉ được tạo ở giai đoạn sau của chính lần cài đầu.
+Before deployment, a Job can verify an existing dependency or a compatibility condition. It cannot by default check a Service that is only created at a later stage of the very first install.
 
-Bài học hướng dẫn thiết kế contract, giới hạn thời gian, quyền và bằng chứng của Job. Lab xây một HTTP Service nội bộ, chạy PostSync smoke test, rồi bổ sung một PreSync check cho lượt nâng cấp.
+This lesson guides designing Job contracts, time limits, permissions, and evidence. The lab builds an internal HTTP Service, runs a PostSync smoke test, and then adds a PreSync check for an upgrade run.
 
-## 2. Viết contract trước khi viết manifest
+## 2. Write the Contract Before Writing the Manifest
 
-| Câu hỏi thiết kế | Ví dụ contract cho lab |
+| Design question | Example contract for the lab |
 |---|---|
-| Kiểm tra cái gì? | HTTP Service nội bộ của ứng dụng lab |
-| Gọi từ đâu? | Pod Job trong cùng namespace |
-| Phương thức nào? | GET không tạo dữ liệu |
-| Thành công khi nào? | HTTP 200 và body chứa chính xác marker mong muốn theo quy tắc đã chọn |
-| Thử bao nhiêu lần? | Tối đa 6 request ở tầng script |
-| Mỗi request chờ bao lâu? | Giới hạn kết nối 2 giây, tổng transfer 5 giây |
-| Khi thất bại? | Ghi mã lỗi/nhóm lỗi rồi thoát khác 0 |
-| Có thay đổi dữ liệu không? | Không |
-| Bằng chứng lưu ở đâu? | Job/Pod status, log và operation details |
+| What is checked? | Internal HTTP Service of the lab application |
+| Called from where? | Job Pod in the same namespace |
+| Which method? | Non-mutating GET |
+| When does it succeed? | HTTP 200 and body contains the exact expected marker per chosen rule |
+| How many attempts? | At most 6 requests at the script layer |
+| How long does each request wait? | 2-second connect timeout, 5-second total transfer limit |
+| On failure? | Log error code/category then exit non-zero |
+| Does it mutate data? | No |
+| Where is evidence stored? | Job/Pod status, logs, and operation details |
 
-Với hệ thống thật, bổ sung dữ liệu thử, tenant/tài khoản, phiên bản API, idempotency và quy trình dọn nếu có tác động ghi. Không dùng tài khoản người dùng thật để thực hiện một giao dịch không thể phân biệt với nghiệp vụ thật.
+For real systems, add test data, tenant/account details, API version, idempotency, and cleanup procedures if there are write effects. Do not use real user accounts to perform transactions indistinguishable from real business activity.
 
-Tránh contract mơ hồ như “endpoint trả lời được”. Một redirect tới trang đăng nhập có thể chứng minh mạng hoạt động nhưng không chứng minh API nghiệp vụ đã đúng. Một HTTP 200 từ bản release cũ cũng chưa chứng minh release mới được phục vụ.
+Avoid vague contracts like "endpoint responds." A redirect to a login page may prove networking works without proving the business API works. An HTTP 200 from an old release does not prove the new release is being served either.
 
-Tiêu chí phải đủ rõ để người vận hành giải thích vì sao Job thành công hoặc thất bại mà không cần đoán từ nội dung script.
+Criteria must be clear enough for an operator to explain why the Job succeeded or failed without guessing from script internals.
 
-## 3. Chọn PreSync hoặc PostSync theo dependency thật
+## 3. Choose PreSync or PostSync Based on Real Dependencies
 
-| Nhu cầu | Cách cân nhắc phase |
+| Need | Phase consideration |
 |---|---|
-| Kiểm tra dependency đã tồn tại trước rollout | PreSync có thể phù hợp |
-| Kiểm tra Service mới chỉ được tạo trong lần cài đầu | Không mặc định gọi nó từ PreSync |
-| Kiểm tra release vừa rollout qua Service | PostSync có thể phù hợp |
-| Cần gate bên trong quá trình triển khai | Cân nhắc Sync hook và waves theo thứ tự cần thiết |
-| Thu thập thông tin khi operation lỗi | Là vai trò riêng của SyncFail hoặc hệ thống quan sát |
+| Verify an existing dependency before rollout | PreSync may fit |
+| Check a new Service created only on initial install | Do not call it from PreSync by default |
+| Verify the newly rolled-out release via Service | PostSync may fit |
+| Need a gate inside the deployment stage | Consider Sync hooks and waves in required order |
+| Collect info when an operation fails | Dedicated role of SyncFail or observability systems |
 
-PostSync được xử lý sau khi phần Sync thành công và điều kiện health tương ứng đạt. PreSync lỗi có thể chặn việc tiếp tục áp dụng manifest chính. Cơ chế phase và hook được mô tả trong [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+PostSync is processed after Sync succeeds and corresponding health conditions are met. A PreSync failure can block applying the main manifests. Hook phases and mechanics are described in [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Cả hai loại Job vẫn có dependency của chính chúng: namespace, image, DNS, network policy, ServiceAccount, Secret hoặc CA nếu sử dụng. Những thứ cần cho PreSync phải sẵn sàng trước nó theo thiết kế bootstrap.
+Both Job types still have their own dependencies: namespace, image, DNS, network policies, ServiceAccount, Secrets, or CAs if used. Things needed by PreSync must be ready beforehand per bootstrap design.
 
-Một precheck có thể hợp lệ ở lần nâng cấp nhưng không hợp lệ ở lần cài mới. Hãy thể hiện hai luồng rõ ràng, thay vì trả thành công giả khi Service chưa tồn tại chỉ để lần cài đầu đi qua.
+A precheck may be valid on an upgrade yet invalid on a fresh install. Express those two flows explicitly instead of returning a fake success when the Service does not exist yet just to get the first install through.
 
-## 4. Readiness và smoke test bao phủ hai lớp khác nhau
+## 4. Readiness and Smoke Tests Cover Different Layers
 
-Readiness probe giúp Kubernetes xác định Pod có đủ điều kiện nhận traffic theo bài kiểm tra đã cấu hình. Job kiểm tra sau triển khai có thể quan sát thêm đường đi qua DNS, Service, routing hoặc một chức năng ứng dụng.
+A readiness probe helps Kubernetes determine whether a Pod is ready to receive traffic per the configured check. A post-deployment check Job can additionally observe the path through DNS, Service, routing, or an application function.
 
-Ví dụ, readiness trả 200 ở localhost cho biết process phục vụ endpoint đó trong Pod. Job gọi tên Service còn đi qua cơ chế định tuyến nội bộ. Nhưng nó vẫn không thay thế bài kiểm tra từ ngoài cluster qua load balancer, TLS và các lớp xác thực của người dùng.
+For example, readiness returning 200 on localhost shows the process serves that endpoint inside the Pod. A Job calling the Service name also exercises internal routing. Still, it does not replace external checks from outside the cluster through load balancers, TLS, and user authentication layers.
 
-| Nguồn kiểm tra | Điều có thể chứng minh theo thiết kế |
+| Check source | What it can prove by design |
 |---|---|
-| Deployment/Pod status | Tiến trình rollout và trạng thái controller |
-| Readiness probe | Điều kiện nhận traffic của từng Pod |
-| Job gọi Service | Một đường truy cập nội bộ từ vị trí Job |
-| Kiểm tra từ ngoài cluster | Đường truy cập người dùng tương ứng |
-| Kiểm tra dữ liệu/nghiệp vụ | Tính đúng đắn của tác vụ và trạng thái dữ liệu được chọn |
+| Deployment/Pod status | Rollout progress and controller state |
+| Readiness probe | Traffic-receiving readiness of each Pod |
+| Job calling Service | An internal access path from the Job's location |
+| External check outside cluster | Corresponding user access path |
+| Data/business check | Correctness of chosen tasks and data states |
 
-Không làm readiness quá nặng bằng cách chạy toàn bộ bộ test tích hợp ở mỗi probe. Ngược lại, một smoke test sau rollout không nên chỉ lặp lại nguyên điều mà probe đã kiểm tra nếu mục tiêu là thêm bằng chứng khác.
+Do not overload readiness probes by running a full integration test suite on every probe. Conversely, a post-rollout smoke test should not merely repeat the exact same check the probe already runs if the goal is additional evidence.
 
-Đọc cách readiness ảnh hưởng Service theo [tài liệu probes của Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/). Với custom health của Argo CD, xác định contract mà health script thực sự phản ánh.
+Read how readiness affects Services in [Kubernetes probes documentation](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/). For custom Argo CD health checks, identify the contract the health script actually reflects.
 
-## 5. Thiết kế timeout và retry theo nhiều lớp
+## 5. Design Timeouts and Retries Across Multiple Layers
 
-Một request bị treo có thể giữ Job lâu hơn nhiều so với dự kiến nếu chỉ đặt số lần lặp mà không giới hạn từng request. Ngược lại, một deadline Job quá ngắn có thể hết trước khi image được kéo và Pod có cơ hội chạy.
+A hanging request can keep a Job running far longer than expected if you only set a retry count without bounding each request. Conversely, a Job deadline that is too short may expire before the image is pulled and the Pod gets a chance to run.
 
-| Lớp giới hạn | Ví dụ trong bài |
+| Limit layer | Example in this lesson |
 |---|---|
-| Request HTTP | Connect timeout 2s, max time 5s |
-| Vòng lặp script | Tối đa 6 lần, chờ 3s giữa các lần |
-| Job | activeDeadlineSeconds 120, backoffLimit 0 |
-| Argo CD operation | Không tự retry trong lượt lab |
-| Máy khách | Thời gian CLI chờ, cần xem riêng |
+| HTTP request | Connect timeout 2s, max time 5s |
+| Script loop | Up to 6 attempts, 3s wait between attempts |
+| Job | `activeDeadlineSeconds` 120, `backoffLimit` 0 |
+| Argo CD operation | No automatic retry in the lab run |
+| Client | CLI wait timeout, tracked separately |
 
-Với các giới hạn của script lab, phần request và sleep có ngân sách tính toán riêng; deadline Job còn tính tới những điều kiện vận hành khác theo cơ chế Kubernetes. Không dùng một phép cộng đơn giản làm cam kết thời điểm operation kết thúc.
+With the lab script limits, the request and sleep portions have their own calculation budget; the Job deadline also accounts for other operational factors under Kubernetes mechanics. Do not use a simple addition as a guarantee of when the operation finishes.
 
-`activeDeadlineSeconds` nằm ở `spec` của Job và giới hạn hoạt động của Job. `backoffLimit` điều khiển retry Pod theo Job controller, khác retry của Argo CD. Xem [Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
+`activeDeadlineSeconds` sits in the Job `spec` and bounds Job activity. `backoffLimit` controls Pod retries by the Job controller, separate from Argo CD's retry. See [Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
 
-Nếu script, curl, Job và Argo CD đều tự retry nhiều lần, số request có thể lớn hơn dự kiến. Chọn rõ lớp retry cần dùng và ghi nhận những lớp khác. Retry chỉ phù hợp khi tác vụ có thể lặp theo contract; nó không sửa một expected value sai.
+If the script, curl, Job, and Argo CD all retry multiple times, the total number of requests can exceed expectations. Choose the retry layer intentionally and document the others. Retries only fit tasks that are repeatable by contract; they do not fix a wrong expected value.
 
-## 6. Quyền của Job theo công việc cần làm
+## 6. Job Permissions Matching the Work Needed
 
-Một Job chỉ gọi HTTP Service không cần Kubernetes API token để làm việc đó. Có thể đặt `automountServiceAccountToken: false` trên Pod template. Nếu Job thực sự cần API, dùng ServiceAccount riêng và quyền phù hợp với verb/resource/namespace cần thiết.
+A Job that only calls an HTTP Service does not need a Kubernetes API token to do so. You can set `automountServiceAccountToken: false` on the Pod template. If the Job genuinely needs the API, use a dedicated ServiceAccount with permissions scoped to the required verbs, resources, and namespace.
 
-Không cấp cluster-admin cho smoke test vì script có dùng kubectl hoặc vì nó chạy dưới Argo CD. Quyền Argo CD dùng để tạo Job và quyền chương trình bên trong Job là hai lớp khác nhau. Kubernetes mô tả cách không tự gắn credential API tại [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+Do not grant `cluster-admin` to a smoke test just because the script uses `kubectl` or runs under Argo CD. Permissions Argo CD uses to create the Job and permissions the program inside the Job uses are two separate layers. Kubernetes describes how to disable automatic API credential mounting at [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-Với endpoint có xác thực, dùng Secret hoặc cơ chế credential của môi trường, giới hạn quyền và thời hạn. Không ghi token vào URL, Git hoặc log. Một script bật trace shell có thể vô tình in các giá trị nhạy cảm.
+For authenticated endpoints, use Secrets or the environment's credential mechanism, scoping permissions and lifetimes. Do not place tokens in URLs, Git, or logs. A script with shell tracing enabled can accidentally print sensitive values.
 
-Network policy cũng cần được xem theo luồng cần thiết: DNS và đích kiểm tra. Một Job không có API token vẫn có thể truy cập mạng theo chính sách của namespace. Không suy ra một field bảo mật đã giới hạn mọi loại truy cập.
+Network policies must also be reviewed for required flows: DNS and the check target. A Job without an API token can still make network requests per namespace policies. Do not infer a single security field restricts all forms of access.
 
-Lab dùng non-root, filesystem chỉ đọc và volume tạm cho response. Đây là các lựa chọn phù hợp với script mẫu, vẫn cần kiểm tra tương thích image và policy của cluster.
+The lab uses non-root execution, a read-only root filesystem, and an emptyDir volume for responses. These fit the sample script, though compatibility with cluster images and policies still needs checking.
 
-## 7. Chọn endpoint và bằng chứng không nhạy cảm
+## 7. Choose Non-Sensitive Endpoints and Evidence
 
-Đối với Service namespaced, tên DNS và search path của Pod phụ thuộc namespace và cấu hình DNS cluster. Lab dùng `check-demo.check-lab.svc` từ Pod trong cluster; không coi chuỗi `cluster.local` là domain cố định của mọi môi trường. Xem [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+For a namespaced Service, Pod DNS names and search paths depend on the namespace and cluster DNS configuration. The lab uses `check-demo.check-lab.svc` from a Pod inside the cluster; do not treat `cluster.local` as a hard-coded domain across all environments. See [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-Nếu dùng HTTP redirect, proxy hoặc cache, hãy quyết định rõ chúng có thuộc đường kiểm tra không. Script lab không đi theo redirect và yêu cầu HTTP 200. Nó bỏ qua proxy môi trường cho request nội bộ để tránh thử nhầm một đường đi khác.
+If HTTP redirects, proxies, or caches are present, decide explicitly whether they belong in the check path. The lab script does not follow redirects and requires HTTP 200. It bypasses environment proxies for internal requests to avoid testing the wrong path accidentally.
 
-Log nên có số lần thử, nhóm lỗi, HTTP code và kết luận contract. Không cần in toàn bộ response hoặc header để chứng minh mismatch, nhất là khi dữ liệu thật có thể nhạy cảm.
+Logs should include attempt number, error category, HTTP status code, and contract conclusion. There is no need to print the entire response body or headers to prove a mismatch, especially when real data may be sensitive.
 
-Một Job dùng GET cũng cần biết endpoint đó có thực sự không tạo tác động ở ứng dụng hay không. Không dựa riêng vào tên phương thức nếu API được thiết kế khác thường.
+A Job using GET must also confirm that the target endpoint truly has no side effects in the application. Do not rely solely on HTTP method names if an API is unusually designed.
 
-Release marker là một bằng chứng hữu ích cho bài thử, không phải chữ ký artifact hoặc một định danh toàn bộ dependency. Với ứng dụng thật, chọn tín hiệu phiên bản có hợp đồng rõ và tránh để nó lộ thông tin không cần thiết.
+A release marker is useful evidence for a test exercise, not an artifact signature or an identifier of all dependencies. For real applications, choose a version signal with a clear contract and avoid exposing unnecessary details.
 
-## 8. Môi trường lab và chính sách operation
+## 8. Lab Environment and Operation Policy
 
-Dùng Application `check-lab` đã tồn tại, trỏ tới thư mục Git `labs/deployment-check`, destination namespace `check-lab` đã tạo. Application dùng đồng bộ thủ công, không có hook khác và không có automation bên ngoài sửa cùng resource.
+Use an existing `check-lab` Application pointing to the Git directory `labs/deployment-check`, with destination namespace `check-lab` already created. The Application uses manual sync, has no other hooks, and has no external automation modifying the same resources.
 
-Trong lượt học, không tự retry operation:
+During this learning run, disable automatic operation retries:
 
 ```yaml
 spec:
@@ -119,17 +119,17 @@ spec:
       limit: 0
 ```
 
-Đây là phần cấu hình, giữ source/destination và những field đang có. Nếu Application được quản lý từ Git/ApplicationSet, cập nhật đúng nơi rồi kiểm tra live spec.
+This is a config snippet; keep existing source/destination and other fields. If the Application is managed via Git/ApplicationSet, update the authoritative source and verify the live spec.
 
-Context `lab-argocd` và `lab-cluster` là tên minh họa cần thay bằng giá trị thật. Các lệnh Sync trong bài sẽ tạo Deployment, Service và Job ở cluster lab khi bạn chạy.
+The contexts `lab-argocd` and `lab-cluster` are illustrative names to replace with real values. Sync commands in this lesson create a Deployment, Service, and Jobs in your lab cluster when executed.
 
-Ví dụ dùng `hashicorp/http-echo:1.0.0` làm server đơn giản và `curlimages/curl:8.12.1` làm công cụ kiểm tra. Đây là đầu vào minh họa có phiên bản, không phải khẳng định chúng là lựa chọn mới nhất cho môi trường của bạn. Chuẩn bị mirror/digest hoặc image được môi trường cho phép trước khi thử; image kiểm tra cần có `/bin/sh`, curl, cat và sleep.
+The example uses `hashicorp/http-echo:1.0.0` as a simple server and `curlimages/curl:8.12.1` as the check tool. These are versioned illustrative inputs, not a claim that they are the newest choices for your environment. Prepare mirrors/digests or cluster-approved images before testing; the check image needs `/bin/sh`, `curl`, `cat`, and `sleep`.
 
-Tham khảo cách server nhận `-listen` và `-text` trong [http-echo của HashiCorp](https://github.com/hashicorp/http-echo), cùng nguồn container tại [curl-container](https://github.com/curl/curl-container). Không cài thêm package từ Internet mỗi khi hook chạy để bù cho image không có công cụ cần thiết.
+Refer to how the server accepts `-listen` and `-text` in [HashiCorp's http-echo](https://github.com/hashicorp/http-echo), and the container source at [curl-container](https://github.com/curl/curl-container). Do not install packages from the Internet every time a hook runs to compensate for an image missing required tools.
 
-## 9. Tạo Deployment và Service lab
+## 9. Create the Lab Deployment and Service
 
-Tạo file `workload.yaml`:
+Create `workload.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -197,15 +197,15 @@ spec:
       targetPort: http
 ```
 
-Server chỉ phản hồi chuỗi marker qua HTTP. Thay `-text` trong Pod template ở lượt sau tạo thay đổi workload rõ ràng, thay vì mong một ConfigMap đã đổi sẽ tự làm process nạp lại giá trị.
+The server simply replies with the marker string over HTTP. Changing `-text` in the Pod template in a later run creates a clear workload change, rather than expecting a modified ConfigMap to reload the process automatically.
 
-Service chỉ phục vụ nội bộ; lab không tạo Ingress hoặc LoadBalancer. Readiness dùng cùng endpoint server để quyết định Pod có sẵn sàng nhận traffic theo probe, còn Job sẽ kiểm tra thêm đúng marker từ Service.
+The Service is internal only; the lab creates no Ingress or LoadBalancer. Readiness uses the same server endpoint to decide whether the Pod is ready for traffic per probe, while the Job additionally verifies the exact marker through the Service.
 
-Đảm bảo selector/label cùng khớp. Nếu server chưa ready, PostSync chưa chạy có thể là kết quả đúng; điều tra workload trước khi sửa hook.
+Ensure selectors/labels match. If the server is not ready yet, PostSync not running yet can be the right behavior; investigate the workload before editing the hook.
 
-## 10. PostSync Job có contract và giới hạn rõ
+## 10. PostSync Job with Clear Contract and Bounds
 
-Tạo file `post-check.yaml`:
+Create `post-check.yaml`:
 
 ```yaml
 apiVersion: batch/v1
@@ -313,17 +313,17 @@ spec:
             sizeLimit: 1Mi
 ```
 
-Script kiểm tra cả HTTP code và nội dung theo mode. Trong `release`, body sau quy tắc command substitution của shell phải bằng marker; các ký tự xuống dòng cuối bị loại theo cơ chế shell. Đây là quy tắc đủ cho server echo lab, không phải parser tổng quát cho JSON hoặc dữ liệu nhị phân.
+The script checks both the HTTP status code and the content per mode. In `release` mode, the body after shell command substitution must equal the marker; trailing newlines are stripped by shell rules. This rule suffices for the lab echo server, not as a general parser for JSON or binary data.
 
-`--fail` giúp lỗi HTTP từ 400 trở lên tạo mã thoát lỗi, nhưng script vẫn kiểm tra 200 để không nhận nhầm redirect. Curl không tự retry trong mẫu; vòng lặp script là nơi kiểm soát sáu request. `--connect-timeout` và `--max-time` có vai trò khác nhau, theo [curl man page](https://curl.se/docs/manpage.html).
+`--fail` makes HTTP errors of 400 and above exit non-zero, yet the script still checks for `200` so redirects are not mistakenly accepted. Curl does not retry on its own here; the script loop controls the six requests. `--connect-timeout` and `--max-time` have distinct roles per [curl man page](https://curl.se/docs/manpage.html).
 
-File response được lưu ở volume tạm rồi đọc khi request thành công; script không in body vào log. Filesystem chỉ đọc vẫn hoạt động vì phần cần ghi đã có volume `/work`. Không dùng `|| true` ở cuối để che kết quả lỗi.
+The response file is saved to the temporary volume and read upon a successful request; the script does not print the body to logs. The read-only root filesystem still works because writable space is provided at `/work`. Do not append `|| true` at the end to hide failure results.
 
-Hook có tên cố định và `BeforeHookCreation` để chạy lại qua lifecycle Argo CD. Không thêm TTL ở lượt đầu vì cần giữ Job/Pod/log cho quan sát trước lần tạo tiếp theo.
+The hook uses a fixed name and `BeforeHookCreation` so it re-runs via Argo CD lifecycle. Do not add TTL on the first run because you need to keep the Job/Pod/logs for observation before the next creation.
 
-## 11. Lượt A: rollout và kiểm tra đúng marker
+## 11. Run A: Rollout and Verify the Right Marker
 
-Commit/push hai file workload và PostSync Job, ghi lại revision A. Trước sync, xem target manifests, destination và policy operation:
+Commit/push both `workload.yaml` and the PostSync Job, and record revision A. Before syncing, review target manifests, destination, and operation policy:
 
 ```sh
 argocd app get check-lab --argocd-context lab-argocd --refresh
@@ -333,7 +333,7 @@ argocd app sync check-lab --argocd-context lab-argocd
 argocd app get check-lab --argocd-context lab-argocd --show-operation
 ```
 
-Sau khi operation xử lý, kiểm tra workload và hook:
+After the operation runs, inspect the workload and hook:
 
 ```sh
 kubectl --context lab-cluster -n check-lab get deployments,services,jobs,pods
@@ -341,17 +341,17 @@ kubectl --context lab-cluster -n check-lab get job release-postcheck -o yaml
 kubectl --context lab-cluster -n check-lab logs job/release-postcheck
 ```
 
-Kỳ vọng Deployment rollout phù hợp, Service có backend ready, PostSync Job Complete và log xác nhận marker. Nếu Job chưa được tạo, đọc health/operation để biết giai đoạn trước còn chờ gì.
+Expect the Deployment to roll out properly, the Service to have ready backends, the PostSync Job to be Complete, and logs to confirm the marker. If the Job has not been created yet, inspect health/operation to see what the earlier stage is waiting on.
 
-Nếu Job Pending hoặc container không khởi động, chưa có bằng chứng script HTTP đã chạy. Nếu log báo request-error, phân biệt DNS, kết nối, timeout hoặc HTTP error từ thông báo curl và hạ tầng liên quan.
+If the Job is Pending or the container fails to start, there is no evidence the HTTP script ran yet. If logs report `request-error`, distinguish DNS, connectivity, timeout, or HTTP errors using curl messages and underlying infrastructure state.
 
-Thành công của lượt này chỉ chứng minh một đường nội bộ trả marker A trong điều kiện thử. Lab chưa có đường người dùng bên ngoài, xác thực hoặc database.
+Success on this run only proves an internal path returns marker A under test conditions. The lab does not cover external user paths, authentication, or databases.
 
-## 12. Lượt B: kiểm tra phát hiện được sai marker
+## 12. Run B: Verify That Wrong Markers Are Detected
 
-Giữ server ở `release-a`, chỉ đổi `EXPECTED_MARKER` của PostSync Job thành `release-does-not-exist`. Commit/push B và kiểm tra đầu ra đúng phần thay đổi rồi sync toàn Application.
+Keep the server at `release-a`, and change only `EXPECTED_MARKER` on the PostSync Job to `release-does-not-exist`. Commit/push B, verify the rendered output reflects only that change, then sync the full Application.
 
-Dự kiến script có HTTP 200 nhưng không đạt contract nội dung, thử hữu hạn rồi kết thúc khác 0. Đọc operation và log Job mới:
+Expect the script to get HTTP 200, fail the content contract, try a bounded number of times, and exit non-zero. Inspect the operation and new Job logs:
 
 ```sh
 argocd app get check-lab --argocd-context lab-argocd --show-operation
@@ -360,30 +360,30 @@ kubectl --context lab-cluster -n check-lab logs job/release-postcheck
 kubectl --context lab-cluster -n check-lab get deployment check-demo -o yaml
 ```
 
-Kết quả cần phân biệt workload khỏe với smoke test thất bại. Operation có thể thất bại ở PostSync mà Deployment vẫn phục vụ A; không có cơ chế tự đổi workload về revision khác chỉ vì expected marker sai.
+Results must distinguish a healthy workload from a failed smoke test. The operation can fail in PostSync while the Deployment continues serving A; there is no mechanism that automatically changes the workload to a different revision simply because the expected marker was wrong.
 
-Một lượt âm tính có chủ đích giúp xác nhận check thực sự phát hiện lỗi contract. Nếu nó vẫn báo thành công, kiểm tra revision, Job UID, script đã render và expected value thay vì tin rằng bài kiểm tra đủ mạnh.
+An intentional negative test confirms the check actually catches contract errors. If it still reports success, check the revision, Job UID, rendered script, and expected value instead of assuming the test is strong enough.
 
-Lưu log trước lần sync tiếp theo vì hook cũ có thể bị xóa theo lifecycle. Sau đó sửa expected về `release-a`, commit/push C và sync lại để xác nhận đường thành công trước khi thêm một precheck.
+Save logs before the next sync because the old hook may be deleted by lifecycle. Then change expected back to `release-a`, commit/push C, and sync again to re-verify the success path before adding a precheck.
 
-## 13. Bổ sung PreSync cho một lượt nâng cấp
+## 13. Adding a PreSync Check for an Upgrade Run
 
-Chỉ thêm PreSync sau khi Service nền đã tồn tại và lượt C ổn định. Mục tiêu ở đây là xác nhận Service hiện hành còn truy cập được từ Job trước khi rollout bản mới, không kiểm tra release mới vốn chưa được triển khai.
+Add PreSync only after the baseline Service exists and run C is stable. The goal here is to confirm the existing Service is reachable from a Job before rolling out the new version, not to check the new release that has not been deployed yet.
 
-Sao chép toàn bộ manifest Job `post-check.yaml` thành `pre-check.yaml` trong nguồn. Giữ script, giới hạn và security context, rồi đổi chính xác các field sau:
+Copy the entire `post-check.yaml` Job manifest to `pre-check.yaml` in the source. Keep the script, limits, and security context, and change only these exact fields:
 
-| Field | Giá trị của Job mới |
+| Field | Value for new Job |
 |---|---|
 | `metadata.name` | `release-precheck` |
 | `metadata.annotations.argocd.argoproj.io/hook` | `PreSync` |
 | Env `CHECK_MODE` | `availability` |
-| Env `CHECK_URL` | Cùng Service nội bộ đã tồn tại |
+| Env `CHECK_URL` | Same existing internal Service |
 
-Trong mode availability, script yêu cầu HTTP 200 và body không rỗng, không yêu cầu marker của release sắp tới. Field EXPECTED_MARKER có thể giữ trong bản sao nhưng không được dùng ở mode này; khi tổ chức manifest thật, có thể loại field không cần để contract dễ đọc.
+In `availability` mode, the script requires HTTP 200 and a non-empty body, without requiring the upcoming release's marker. `EXPECTED_MARKER` can remain in the copy but is unused in this mode; when organizing real manifests, omit unneeded fields to keep the contract readable.
 
-Đổi server args trong Deployment sang `-text=release-b`. Đồng thời đổi expected của **PostSync** Job thành `release-b`; giữ mode PostSync là `release`. Commit/push D, xem manifest để xác nhận có hai Job khác tên và khác phase.
+Change the server args in the Deployment to `-text=release-b`. At the same time, change the **PostSync** Job's expected value to `release-b`; keep PostSync mode as `release`. Commit/push D, and inspect manifests to confirm two Jobs with different names and phases exist.
 
-Sync toàn Application. Kỳ vọng PreSync gọi Service đang tồn tại, sau đó Deployment rollout marker B, rồi PostSync xác nhận B. Đọc operation, Job UID/status và log riêng của từng Job.
+Sync the full Application. Expect PreSync to call the existing Service, then the Deployment to roll out marker B, and then PostSync to verify B. Inspect operation, Job UIDs/status, and individual logs of each Job.
 
 ```sh
 argocd app get check-lab --argocd-context lab-argocd --show-operation
@@ -391,59 +391,59 @@ kubectl --context lab-cluster -n check-lab logs job/release-precheck
 kubectl --context lab-cluster -n check-lab logs job/release-postcheck
 ```
 
-Không dùng expected A cứng cho precheck ở mọi lần chạy sau: khi hệ thống đã B, một operation lặp lại có thể bị chặn vì contract cũ không còn đúng. Chọn tiêu chí phù hợp với ý định nâng cấp và tính lặp, không buộc người vận hành tắt check để đi tiếp.
+Do not hardcode expected marker A in the precheck for all future runs: once the system is at B, a repeated operation would be blocked because the old contract no longer holds. Choose criteria suited to upgrade intent and safe re-execution rather than forcing operators to disable checks to proceed.
 
-Nếu dùng bộ manifest có PreSync này để cài mới trên namespace chưa có Service, precheck sẽ không đạt theo thiết kế. Cần quy trình bootstrap khác hoặc chỉ bật check đó trong luồng nâng cấp đã có dependency nền; không trả exit 0 giả khi thiếu Service.
+If you use this manifest set including PreSync for a fresh install into a namespace without the Service yet, the precheck will fail by design. You need a separate bootstrap flow or should enable that check only in upgrade flows where the foundational dependency exists; do not return a fake exit 0 when the Service is missing.
 
-## 14. Giữ khả năng quan sát và xử lý thất bại
+## 14. Maintaining Observability and Handling Failures
 
-| Dấu hiệu | Nhóm nguyên nhân cần kiểm tra |
+| Symptom | Root-cause category to check |
 |---|---|
-| Job chưa tạo | Phase trước chưa xong, operation không chạy hooks hoặc target thiếu Job |
-| Pod Pending | Resource quota, scheduling, admission hoặc volume |
-| ImagePullBackOff | Image/mirror/credential/kiến trúc CPU |
-| Request lỗi DNS | Tên Service, namespace, DNS và NetworkPolicy |
-| Kết nối/timeout | Backend, port, Service selector, policy hoặc dependency |
-| HTTP không đúng | Route, authentication, redirect hoặc lỗi ứng dụng |
-| HTTP 200 nhưng marker sai | Release cũ, expected sai, cache hoặc rollout/routing khác dự kiến |
-| Script thành công nhưng nghiệp vụ lỗi | Contract kiểm tra chưa bao phủ vấn đề đó |
+| Job not created yet | Previous phase not finished, operation not running hooks, or target missing Job |
+| Pod Pending | Resource quota, scheduling, admission, or volumes |
+| ImagePullBackOff | Image/mirror/credentials/CPU architecture |
+| DNS error on request | Service name, namespace, DNS, and NetworkPolicy |
+| Connection/timeout | Backend, port, Service selector, policy, or dependency |
+| Wrong HTTP code | Routing, authentication, redirect, or application error |
+| HTTP 200 but wrong marker | Old release, wrong expected value, cache, or unexpected rollout/routing |
+| Script passes yet business logic fails | Check contract does not cover that issue |
 
-Khi cần chi tiết, đọc Pod events/describe cùng log của container. Không nhầm lỗi ở máy kiểm tra với lỗi ứng dụng: một binary không chạy được hoặc filesystem không ghi được là lỗi Job cần sửa trước khi đánh giá endpoint.
+When details are needed, inspect Pod events/describe along with container logs. Do not confuse check-runner failures with application failures: an unexecutable binary or unwritable filesystem is a Job error to fix before evaluating the endpoint.
 
-Selective sync không chạy hooks theo cơ chế Argo CD. Nếu người vận hành chỉ chọn một Deployment, kết quả không được xem như đã đi qua precheck/postcheck của quy trình. Xem [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
+Selective sync does not run hooks per Argo CD mechanics. If an operator selects only a Deployment, the result must not be treated as having passed the workflow's precheck/postcheck. See [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
 
-Không giữ operation chờ vô hạn bằng một vòng lặp không deadline. Khi check thất bại, thu thập bằng chứng, xác định nguồn lỗi và chọn sửa tiến hoặc quy trình khôi phục. Một PostSync lỗi không tự hoàn tác rollout hoặc dữ liệu.
+Do not keep an operation waiting forever with an unbounded loop. When a check fails, collect evidence, identify the source of failure, and choose either fix-forward or recovery procedures. A failed PostSync does not automatically undo a rollout or data.
 
-Nếu quyết định sửa Job rồi chạy lại, kiểm tra revision thực tế và các tác động có thể lặp. Không thay nội dung Job live rồi ghi nhận Git đã mô tả tiêu chí mới.
+If you decide to fix the Job and re-run, verify the actual revision and repeatable side effects. Do not patch the live Job directly and record that Git already reflects the new criteria.
 
-## 15. Kiểm tra đủ trước khi dùng cho môi trường thật
+## 15. Readiness Checklist Before Production Use
 
-Một Job kiểm tra có thể được xem xét cho sử dụng thật khi đội vận hành hiểu được:
+A check Job can be considered for real use when operations understands:
 
-1. Câu hỏi và tiêu chí thành công/thất bại mà script thực sự kiểm tra.
-2. Phase phù hợp cả lần cài đầu lẫn nâng cấp.
-3. Endpoint, DNS, network path, TLS và credential đúng môi trường.
-4. Timeout, retry ở từng lớp và tác động nếu tác vụ bị chạy lại.
-5. Quyền Pod/ServiceAccount cùng dữ liệu có thể xuất hiện trong log.
-6. Lifecycle hook, retention log và cách nhận diện đúng lần chạy.
-7. Phương án xử lý khi workload đã rollout nhưng check sau triển khai thất bại.
+1. The exact question and pass/fail criteria the script actually verifies.
+2. Appropriate phase behavior for both initial install and upgrades.
+3. Environment-accurate endpoints, DNS, network paths, TLS, and credentials.
+4. Timeouts, retries at each layer, and impact if the task is re-run.
+5. Pod/ServiceAccount permissions and what data may appear in logs.
+6. Hook lifecycle, log retention, and how to identify the specific run.
+7. Remediation procedures if the workload rolls out but post-deployment checks fail.
 
-Không cần một smoke test thay thế toàn bộ bộ test tích hợp. Cần một contract đủ giá trị, chạy trong ngân sách phát hành và tạo bằng chứng mà người trực ca có thể sử dụng.
+A smoke test does not need to replace the entire integration test suite. It needs a valuable contract, execution within the release budget, and evidence an on-call engineer can act upon.
 
-Biên bản ngắn nên ghi revision, phase, Job/Pod UID, endpoint hoặc tên contract, kết quả HTTP/nhóm lỗi, thời điểm và giới hạn đã dùng. Với dữ liệu thật, lưu thông tin chẩn đoán theo phạm vi truy cập phù hợp thay vì in toàn bộ response ra log chung.
+A brief record should note revision, phase, Job/Pod UID, endpoint or contract name, HTTP/error category outcome, timestamp, and configured bounds. With real data, store diagnostic info within appropriate access controls instead of dumping full responses into shared logs.
 
-Bài lab không yêu cầu xóa namespace hoặc Application. Dọn các object theo vòng đời đã quản lý và giữ lại bằng chứng cần thiết trước khi xóa hook của lượt cũ.
+The lab does not require deleting the namespace or Application. Clean up objects via the managed lifecycle and keep needed evidence before deleting hooks from older runs.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. HTTP 200 chưa đủ để chứng minh release nào đang được phục vụ vì sao?
-2. PreSync gọi Service chỉ được tạo trong phase Sync của lần cài đầu gặp vấn đề dependency nào?
-3. Readiness probe và Job gọi Service bổ sung những bằng chứng khác nhau nào?
-4. Connect timeout, max-time, backoffLimit và retry operation điều khiển các lớp nào?
-5. Vì sao HTTP smoke test không mặc định cần Kubernetes API token?
-6. Tại sao log không cần in toàn bộ response để chứng minh mismatch?
-7. Trong lượt B, operation PostSync lỗi có tự đưa Deployment về revision cũ không?
-8. Vì sao precheck yêu cầu marker A cứng có thể không phù hợp khi lặp operation sau khi đã tới B?
-9. Những điều gì lab chưa kiểm chứng về đường người dùng và nghiệp vụ thật?
+1. Why is HTTP 200 insufficient to prove which release is currently being served?
+2. What dependency problem does a PreSync calling a Service created only in the Sync phase hit on initial install?
+3. What distinct evidence do a readiness probe and a Job calling a Service provide?
+4. Which layers do connect timeout, max-time, `backoffLimit`, and operation retry control?
+5. Why does an HTTP smoke test not need a Kubernetes API token by default?
+6. Why do logs not need to print the entire response to prove a mismatch?
+7. In run B, does a failed PostSync operation automatically revert the Deployment to the previous revision?
+8. Why can a precheck hardcoding marker A fail when repeating an operation after reaching B?
+9. What aspects of user paths and real business logic does the lab not verify?
 
-Một Job kiểm tra tốt cần có contract hẹp nhưng có giá trị, deadline rõ và kết quả có thể truy vết. Chọn đúng phase và kiểm chứng cả đường thành công lẫn đường thất bại giúp nó trở thành một phần đáng tin cậy của quy trình triển khai.
+A good check Job has a narrow yet valuable contract, clear deadlines, and traceable outcomes. Choosing the right phase and verifying both success and failure paths makes it a reliable part of the deployment process.

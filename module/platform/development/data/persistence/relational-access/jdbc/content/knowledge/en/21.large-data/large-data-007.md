@@ -1,69 +1,69 @@
-# Sử dụng `free()` để giải phóng tài nguyên LOB khi phù hợp trong JDBC
+# Using `free()` to Release LOB Resources Appropriately in JDBC
 
-## 1. LOB là gì và vì sao cần giải phóng tài nguyên?
+## 1. What Are LOBs and Why Do Resources Need to Be Released?
 
-Trong **JDBC**, một ứng dụng Java có thể lưu và đọc dữ liệu lớn từ cơ sở dữ liệu quan hệ: ảnh, tệp đính kèm, bản PDF, văn bản dài hoặc tài liệu XML. Những dữ liệu như vậy thường được gọi là **LOB** (*Large Object*). JDBC cung cấp các interface `Blob` (*Binary Large Object*), `Clob` (*Character Large Object*) và `NClob` (*National Character Large Object*) để làm việc với nội dung tương ứng; `SQLXML` là API liên quan cho tài liệu XML.
+In **JDBC**, a Java application can store and read large data in a relational database: images, attachments, PDF documents, long text, or XML documents. Such data is commonly called a **LOB** (*Large Object*). JDBC provides the `Blob` (*Binary Large Object*), `Clob` (*Character Large Object*), and `NClob` (*National Character Large Object*) interfaces to work with the respective contents; `SQLXML` is a related API for XML documents.
 
-Khi lấy một đối tượng `Blob` hoặc `Clob` từ `ResultSet`, không nên mặc định rằng Java đã sao chép toàn bộ dữ liệu về RAM. Tùy driver và DBMS, đối tượng có thể giữ dữ liệu trong bộ nhớ, bộ đệm, một **locator** trỏ tới LOB phía máy chủ hoặc những tài nguyên tạm khác. Những tài nguyên đó có thể còn tồn tại trong khi đối tượng JDBC vẫn đang được sử dụng.
+When obtaining a `Blob` or `Clob` object from a `ResultSet`, never assume Java has copied all the data into RAM. Depending on the driver and DBMS, the object may retain data in memory, buffers, a **locator** pointing to a server-side LOB, or other temporary resources. Those resources can remain alive while the JDBC object is still in use.
 
-Vì vậy, câu hỏi không chỉ là "đã đóng `ResultSet` và `Connection` chưa?" mà còn là: **LOB đã được dùng xong chưa, và liệu việc gọi `free()` có giúp giải phóng tài nguyên sớm, đúng phạm vi hay không?**
+Therefore, the question is not just "have `ResultSet` and `Connection` been closed?" but also: **are we done using the LOB, and does calling `free()` release resources earlier and within the right scope?**
 
-| Kiểu JDBC | Dữ liệu thường gặp | Cách đọc theo luồng | Giải phóng tài nguyên |
+| JDBC type | Common data | Streaming read | Release resources |
 | --- | --- | --- | --- |
-| `java.sql.Blob` | Ảnh, dữ liệu nhị phân, tệp đính kèm | `getBinaryStream()` | `blob.free()` |
-| `java.sql.Clob` | Văn bản dài, nội dung tài liệu | `getCharacterStream()` | `clob.free()` |
-| `java.sql.NClob` | Văn bản Unicode theo kiểu quốc gia của DBMS | `getCharacterStream()` | `nclob.free()` (kế thừa `Clob`) |
-| `java.sql.SQLXML` | Tài liệu XML theo kiểu SQL XML | `getBinaryStream()`, `getCharacterStream()` hoặc `getSource()` tùy khả năng | `sqlxml.free()` |
+| `java.sql.Blob` | Images, binary data, attachments | `getBinaryStream()` | `blob.free()` |
+| `java.sql.Clob` | Long text, document content | `getCharacterStream()` | `clob.free()` |
+| `java.sql.NClob` | Unicode text in the DBMS's national type | `getCharacterStream()` | `nclob.free()` (inherits `Clob`) |
+| `java.sql.SQLXML` | XML documents in SQL XML type | `getBinaryStream()`, `getCharacterStream()`, or `getSource()` per support | `sqlxml.free()` |
 
-`free()` có ý nghĩa **giải phóng tài nguyên gắn với đối tượng JDBC**, không phải xóa dữ liệu trong bảng. Nó cũng không tương đương `Connection.rollback()` hay `Connection.commit()`.
+`free()` means **releasing resources associated with the JDBC object**, not deleting data from the table. Nor is it equivalent to `Connection.rollback()` or `Connection.commit()`.
 
-## 2. Phân biệt ba cấp vòng đời: stream, LOB và kết nối
+## 2. Distinguishing Three Lifecycle Levels: Stream, LOB, and Connection
 
-Một đoạn mã đọc LOB có thể đồng thời quản lý ba loại tài nguyên:
+Code reading a LOB can simultaneously manage three types of resources:
 
-1. **Stream/reader** để đọc nội dung (`InputStream` hoặc `Reader`). Đóng bằng `close()` hoặc `try-with-resources`.
-2. **Đối tượng LOB** (`Blob`, `Clob`, `NClob`). Giải phóng khi hết cần dùng bằng `free()`.
-3. **Tài nguyên JDBC bao quanh** (`ResultSet`, `PreparedStatement`, `Connection`). Đóng bằng `try-with-resources`; với pool, `Connection.close()` thường là trả kết nối về pool.
+1. **Stream/reader** to read content (`InputStream` or `Reader`). Closed via `close()` or `try-with-resources`.
+2. **LOB object** (`Blob`, `Clob`, `NClob`). Released when no longer needed via `free()`.
+3. **Surrounding JDBC resources** (`ResultSet`, `PreparedStatement`, `Connection`). Closed via `try-with-resources`; with pools, `Connection.close()` normally returns the connection to the pool.
 
 ```mermaid
 flowchart TD
-    A[DataSource lấy Connection] --> B[PreparedStatement executeQuery]
+    A[DataSource provides Connection] --> B[PreparedStatement executeQuery]
     B --> C[ResultSet.getBlob / getClob]
     C --> D[LOB.getBinaryStream / getCharacterStream]
-    D --> E[Đọc hết dữ liệu vào đích theo từng phần]
-    E --> F[Đóng stream hoặc Reader]
-    F --> G[Gọi LOB.free]
-    G --> H[Đóng ResultSet và Statement]
-    H --> I[Đóng hoặc trả Connection]
+    D --> E[Read all data to destination in chunks]
+    E --> F[Close stream or Reader]
+    F --> G[Call LOB.free]
+    G --> H[Close ResultSet and Statement]
+    H --> I[Close or return Connection]
 ```
 
-Thứ tự thông thường là **đọc hết và đóng stream trước, gọi `free()` sau, rồi mới đóng `ResultSet` và `Connection`**. Không gọi `free()` khi vẫn cần đọc tiếp stream hoặc sử dụng nội dung LOB. Sau khi gọi `free()`, đối tượng LOB **không còn hợp lệ để truy cập nội dung**; theo hợp đồng JDBC, các phương thức truy cập sau đó có thể ném `SQLException`.
+The typical order is **finish reading and close the stream first, call `free()` next, and only then close `ResultSet` and `Connection`**. Never call `free()` while you still need to read from the stream or use the LOB content. After calling `free()`, the LOB object **is no longer valid for accessing content**; per the JDBC contract, subsequent access methods may throw `SQLException`.
 
-`try-with-resources` áp dụng trực tiếp cho `InputStream`, `Reader`, `ResultSet`, `Statement` và `Connection` vì những loại này triển khai `AutoCloseable`. **`Blob` và `Clob` không triển khai `AutoCloseable` trong API JDBC chuẩn**, nên không thể viết `try (Blob b = rs.getBlob(1))` như với một stream. Thông thường ta dùng `try/finally` để bảo đảm `free()` được gọi ngay cả khi sao chép dữ liệu gặp lỗi.
+`try-with-resources` applies directly to `InputStream`, `Reader`, `ResultSet`, `Statement`, and `Connection` because those types implement `AutoCloseable`. **`Blob` and `Clob` do not implement `AutoCloseable` in the standard JDBC API**, so you cannot write `try (Blob b = rs.getBlob(1))` as with a stream. Typically you use `try/finally` to guarantee `free()` is called even if copying data throws an error.
 
-## 3. `free()` thực hiện những gì và không bảo đảm điều gì?
+## 3. What Does `free()` Do and What Does It Not Guarantee?
 
-Các phương thức `Blob.free()`, `Clob.free()` và `SQLXML.free()` yêu cầu driver giải phóng tài nguyên mà nó đang giữ cho đối tượng tương ứng. `NClob` thừa hưởng `free()` từ `Clob`. Trong quá trình thực hiện, `free()` có thể ném `SQLException` khi việc giải phóng gặp lỗi.
+`Blob.free()`, `Clob.free()`, and `SQLXML.free()` instruct the driver to release resources it holds for the corresponding object. `NClob` inherits `free()` from `Clob`. During execution, `free()` can throw `SQLException` if releasing fails.
 
-**Những điều được phép kỳ vọng:**
+**What you may expect:**
 
-- Sau khi đọc/ghi LOB xong, ứng dụng có thể yêu cầu driver giải phóng tài nguyên **sớm hơn** thay vì chờ đối tượng không còn được tham chiếu hoặc chờ đóng kết nối.
-- Nếu driver dùng locator, temporary LOB hoặc bộ đệm, việc giải phóng đúng lúc có thể giảm áp lực lên tài nguyên liên quan; hiệu quả cụ thể phụ thuộc DBMS/driver.
-- Trong vòng lặp xử lý rất nhiều LOB, mỗi đối tượng nên được hoàn tất và giải phóng trước khi chuyển sang đối tượng tiếp theo nếu không cần giữ lại.
+- After finishing reading/writing a LOB, the application can instruct the driver to release resources **earlier** rather than waiting until the object becomes unreachable or the connection closes.
+- If the driver uses locators, temporary LOBs, or buffers, timely freeing can reduce pressure on associated resources; exact effectiveness depends on the DBMS/driver.
+- In a loop processing many LOBs, each object should be finished and freed before moving to the next object if there is no need to retain it.
 
-**Những điều không được suy diễn:**
+**What you must not infer:**
 
-- Gọi `blob.free()` **không chạy `DELETE` hoặc `UPDATE`** để xóa cột BLOB khỏi một hàng đã lưu.
-- `free()` **không tự commit hoặc rollback transaction**.
-- `free()` **không nhất thiết làm giảm heap Java ngay lập tức**; quá trình thu hồi bộ nhớ còn liên quan đến garbage collector và cách driver cấp phát.
-- Mọi DBMS **không bắt buộc** dùng cùng cơ chế LOB. Với dữ liệu nhị phân được lưu dưới dạng cột thông thường, API đọc trực tiếp bằng stream có thể phù hợp hơn việc tạo `Blob`.
-- Không thể thay `InputStream.close()` bằng `Blob.free()` và mặc nhiên cho rằng stream đang mở đã được xử lý đúng. Cần quản lý cả hai loại tài nguyên.
+- Calling `blob.free()` **does not execute `DELETE` or `UPDATE`** to erase the BLOB column from a persisted row.
+- `free()` **does not commit or rollback a transaction**.
+- `free()` **does not necessarily shrink the Java heap immediately**; memory reclamation still involves the garbage collector and how the driver allocates buffers.
+- Not all DBMSs **must** use the same LOB mechanism. For binary data stored as regular columns, direct stream-reading APIs may fit better than creating a `Blob`.
+- You cannot replace `InputStream.close()` with `Blob.free()` and assume an open stream was handled properly. Both resource types must be managed.
 
-## 4. Ví dụ đầy đủ: đọc BLOB và CLOB theo luồng rồi `free()`
+## 4. Complete Example: Streaming BLOB and CLOB, Then Calling `free()`
 
-Giả sử có bảng logic `documents` gồm các cột `document_id`, `binary_payload` và `text_body`. Kiểu cột phù hợp có thể là `BLOB`/`CLOB` hoặc kiểu tương đương tùy DBMS. Trong PostgreSQL chẳng hạn, `bytea` và cơ chế *large object* dùng `oid` có hợp đồng driver khác nhau; không nên giả định `getBlob()` hoạt động giống nhau cho mọi kiểu cột. Ví dụ Java dưới đây **đòi hỏi driver hỗ trợ `getBlob()`/`getClob()` trên các cột được chọn**.
+Assume a logical table `documents` with columns `document_id`, `binary_payload`, and `text_body`. Suitable column types might be `BLOB`/`CLOB` or DBMS equivalents. In PostgreSQL, for instance, `bytea` and the *large object* mechanism using `oid` have different driver contracts; never assume `getBlob()` behaves identically across all column types. The Java example below **requires the driver to support `getBlob()`/`getClob()` on the selected columns**.
 
-Service đọc **một** hàng, chuyển dữ liệu sang hai đích do caller cung cấp mà không nạp toàn bộ LOB vào một `byte[]` hoặc `String` lớn. Luồng đọc và tài nguyên LOB được quản lý rõ ràng:
+The service reads **one** row, transferring data to two caller-supplied destinations without loading the entire LOB into a large `byte[]` or `String`. Read streams and LOB resources are managed explicitly:
 
 ```java
 import javax.sql.DataSource;
@@ -104,10 +104,10 @@ public final class DocumentExportService {
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
                     throw new SQLException(
-                        "Không tìm thấy tài liệu id=" + documentId);
+                        "Document not found id=" + documentId);
                 }
 
-                // Lấy và giải phóng từng LOB ngay sau khi dùng xong.
+                // Retrieve and free each LOB immediately after finishing with it.
                 Blob blob = rows.getBlob("binary_payload");
                 if (blob != null) {
                     copyBlobAndFree(blob, binaryTarget);
@@ -120,8 +120,8 @@ public final class DocumentExportService {
             }
         }
 
-        // binaryTarget và textTarget thuộc sở hữu caller,
-        // nên service KHÔNG đóng chúng.
+        // binaryTarget and textTarget are owned by the caller,
+        // so the service DOES NOT close them.
     }
 
     private static void copyBlobAndFree(Blob blob, OutputStream target)
@@ -129,7 +129,7 @@ public final class DocumentExportService {
         Throwable primary = null;
 
         try (InputStream source = blob.getBinaryStream()) {
-            source.transferTo(target); // Java 9+, sao chép theo luồng.
+            source.transferTo(target); // Java 9+, copy via stream.
         } catch (SQLException | IOException | RuntimeException | Error failure) {
             primary = failure;
             throw failure;
@@ -151,7 +151,7 @@ public final class DocumentExportService {
         Throwable primary = null;
 
         try (Reader source = clob.getCharacterStream()) {
-            source.transferTo(target); // Java 10+, sao chép ký tự theo luồng.
+            source.transferTo(target); // Java 10+, copy characters via stream.
         } catch (SQLException | IOException | RuntimeException | Error failure) {
             primary = failure;
             throw failure;
@@ -170,7 +170,7 @@ public final class DocumentExportService {
 }
 ```
 
-Ví dụ sử dụng với hai luồng tệp đã do caller quản lý:
+Usage example with two caller-managed file streams:
 
 ```java
 DocumentExportService service = new DocumentExportService(dataSource);
@@ -182,46 +182,46 @@ try (OutputStream binaryFile = java.nio.file.Files.newOutputStream(binaryPath);
 }
 ```
 
-`binaryPath` và `textPath` trong ví dụ là các đối tượng `java.nio.file.Path` được caller lựa chọn. Khi dùng đường dẫn do người dùng nhập, cần kiểm tra quyền và vị trí ghi tệp để tránh ghi ngoài thư mục được phép. `exportDocument()` không đóng đích đầu ra vì caller có thể cần tiếp tục ghi hoặc kiểm tra lỗi khi đóng.
+`binaryPath` and `textPath` in the example are `java.nio.file.Path` objects chosen by the caller. When using user-supplied paths, verify permissions and output directory boundaries to avoid writing outside permitted directories. `exportDocument()` does not close the output destinations because the caller may need to keep writing or check errors upon closing.
 
-### Vì sao mã gọi `free()` trong `finally`?
+### Why does the code call `free()` inside `finally`?
 
-Lỗi có thể phát sinh ở nhiều nơi: `getBinaryStream()`, `Reader.read()`, `transferTo()`, `InputStream.close()` hoặc `Writer` đích. Nếu chỉ gọi `free()` sau một phép sao chép thành công, đối tượng LOB có thể bị bỏ lại khi một bước trước đó ném `IOException` hoặc `SQLException`.
+Errors can occur in many places: `getBinaryStream()`, `Reader.read()`, `transferTo()`, `InputStream.close()`, or the destination `Writer`. If `free()` is called only after a successful copy, the LOB object can be left behind when an earlier step throws `IOException` or `SQLException`.
 
-Trong ví dụ, nếu sao chép thất bại, biến `primary` giữ **ngoại lệ gốc**. Nếu `free()` cũng thất bại, mã đính kèm lỗi dọn dẹp bằng `primary.addSuppressed(freeFailure)` và ném lại lỗi ban đầu. Nếu sao chép thành công mà `free()` thất bại, `SQLException` của `free()` được truyền ra caller; đó là sự cố giải phóng tài nguyên cần được ghi nhận.
+In the example, if copying fails, `primary` holds the **original exception**. If `free()` also fails, the code attaches the cleanup error via `primary.addSuppressed(freeFailure)` and rethrows the original failure. If copying succeeds but `free()` fails, the `SQLException` from `free()` propagates to the caller; that is a resource-release failure that needs to be reported.
 
-Đoạn mã giải phóng `Blob` trước khi gọi `rows.getClob(...)`, nên không giữ đồng thời cả hai locator khi không cần thiết. Nếu cần lấy nhiều LOB cùng lúc, hãy thiết kế `finally` riêng cho **mỗi** đối tượng để lỗi ở đối tượng này không làm bỏ sót việc giải phóng đối tượng kia.
+The code frees `Blob` before calling `rows.getClob(...)`, avoiding holding both locators concurrently when unnecessary. If multiple LOBs must be acquired together, wrap **each** object in its own `finally` so a failure in one does not skip freeing the others.
 
-## 5. Cách xử lý `NULL` và LOB rỗng
+## 5. Handling `NULL` and Empty LOBs
 
-Giữa **SQL `NULL`** và **LOB có độ dài 0** có khác biệt nghiệp vụ. Với cột cho phép null, `rows.getBlob(...)` hoặc `rows.getClob(...)` có thể trả về `null`. Khi đó **không có đối tượng để gọi `free()`**:
+There is a business distinction between **SQL `NULL`** and a **0-length LOB**. For nullable columns, `rows.getBlob(...)` or `rows.getClob(...)` can return `null`. In that case **there is no object on which to call `free()`**:
 
 ```java
 Blob avatar = rows.getBlob("avatar_data");
 if (avatar == null) {
-    // Cột là SQL NULL; không có Blob object để giải phóng.
+    // Column is SQL NULL; no Blob object to release.
 } else {
     try {
-        long length = avatar.length(); // Có thể là 0 nếu LOB rỗng.
-        System.out.println("Kích thước BLOB: " + length);
+        long length = avatar.length(); // May be 0 if the LOB is empty.
+        System.out.println("BLOB size: " + length);
     } finally {
         avatar.free();
     }
 }
 ```
 
-`length()` trả về `long`: đừng ép ngay thành `int` rồi cấp một mảng bằng kích thước LOB khi tệp có thể rất lớn. `Blob.getBytes(1, (int) blob.length())` có thể tạo mảng lớn và thậm chí sai khi dữ liệu vượt giới hạn số nguyên. Nếu chỉ cần truyền dữ liệu ra tệp hoặc qua mạng, dùng **`getBinaryStream()`**; với CLOB dùng **`getCharacterStream()`**.
+`length()` returns `long`: do not immediately cast to `int` and allocate an array equal to the LOB size when the file can be huge. `Blob.getBytes(1, (int) blob.length())` can allocate a huge array and even break when data exceeds integer limits. If you simply need to stream data to a file or network, use **`getBinaryStream()`**; for CLOBs, use **`getCharacterStream()`**.
 
-Các getter từ `ResultSet` có quy tắc `wasNull()` riêng. Với getter trả về **đối tượng**, việc kiểm tra `getBlob(...) == null` hoặc `getClob(...) == null` thường đủ để phân nhánh; nếu phải áp dụng một giao thức ánh xạ chung, có thể dùng `rows.wasNull()` ngay sau getter tương ứng.
+Getters on `ResultSet` have their own `wasNull()` rules. For getters returning **objects**, checking `getBlob(...) == null` or `getClob(...) == null` is usually enough to branch; if implementing a generic mapping protocol, you can check `rows.wasNull()` immediately after the corresponding getter.
 
-## 6. Khi nào gọi `free()` cho LOB do ứng dụng tạo?
+## 6. When Should You Call `free()` on Application-Created LOBs?
 
-Ngoài LOB đọc qua `ResultSet`, JDBC cho phép tạo LOB tạm thời qua `Connection.createBlob()` hoặc `Connection.createClob()` nếu driver hỗ trợ. Chúng có thể giữ bộ nhớ hoặc tài nguyên phía database ngay cả trước khi lưu vào bảng.
+Besides LOBs read through `ResultSet`, JDBC lets you create temporary LOBs via `Connection.createBlob()` or `Connection.createClob()` when supported by the driver. These may hold memory or database-side resources even before being saved into a table.
 
-Ví dụ logic ghi BLOB được tạo ở phía ứng dụng:
+Example logic for writing an application-created BLOB:
 
 ```java
-// connection và input đã được tạo trước đoạn mã này.
+// connection and input were created prior to this snippet.
 Blob temporaryBlob = connection.createBlob();
 Throwable primary = null;
 
@@ -252,50 +252,50 @@ try {
 }
 ```
 
-Đoạn mã là **một phần** của nghiệp vụ có `Connection connection`, `InputStream input` và `long documentId` được cấp trước đó; cần thêm các import JDBC/IO phù hợp. Trách nhiệm `commit()`/`rollback()` ở tầng sở hữu transaction. Quan trọng nhất là: chỉ `free()` **sau khi statement đã sử dụng xong đối tượng `temporaryBlob`**, không gọi trước `executeUpdate()`. `free()` không tự quyết định transaction thành công.
+This snippet is **part** of a business flow where `Connection connection`, `InputStream input`, and `long documentId` were supplied beforehand; add appropriate JDBC/IO imports. `commit()`/`rollback()` responsibility belongs to the transaction-owning layer. Most importantly: call `free()` **only after the statement finishes using `temporaryBlob`**, never before `executeUpdate()`. `free()` does not determine transaction success.
 
-`Connection.createBlob()`, `Blob.setBinaryStream()` và việc dùng đối tượng Blob làm tham số có thể chịu giới hạn từ driver. Với nhiều tình huống ghi tệp lớn, có thể **không cần tạo `Blob`** mà truyền trực tiếp stream cho statement:
+`Connection.createBlob()`, `Blob.setBinaryStream()`, and passing a Blob object as a parameter may be subject to driver limitations. For many large-file upload cases, you **do not need to create a `Blob`** and can pass the stream directly to the statement:
 
 ```java
-// Cách khác: truyền luồng trực tiếp; không có Blob object để gọi free().
+// Alternative: pass the stream directly; no Blob object to call free() on.
 try (InputStream input = java.nio.file.Files.newInputStream(sourcePath);
      PreparedStatement statement = connection.prepareStatement(
          "UPDATE documents SET binary_payload = ? WHERE document_id = ?")) {
-    statement.setBinaryStream(1, input); // Phụ thuộc hỗ trợ của driver.
+    statement.setBinaryStream(1, input); // Depends on driver support.
     statement.setLong(2, documentId);
-    statement.executeUpdate();          // Giữ input mở tới khi lệnh hoàn tất.
+    statement.executeUpdate();          // Keep input open until statement finishes.
 }
 ```
 
-Với cách truyền stream trực tiếp, **đóng stream** mới là trách nhiệm chính; **không có đối tượng `Blob` nào được tạo** để gọi `free()`. Không nên thêm `createBlob()` chỉ với mục đích được gọi `free()` sau đó.
+With direct stream passing, **closing the stream** is the main duty; **no `Blob` object is created** to call `free()` on. Never add `createBlob()` merely for the sake of calling `free()` afterward.
 
-## 7. Những trường hợp gọi `free()` quá sớm gây lỗi
+## 7. Cases Where Calling `free()` Too Early Causes Errors
 
-### 7.1. Giải phóng trước khi đọc hết stream
+### 7.1. Freeing before finishing reading the stream
 
 ```java
 Blob blob = rows.getBlob("binary_payload");
 InputStream stream = blob.getBinaryStream();
-blob.free(); // SAI: nội dung và stream có thể không còn sử dụng được.
+blob.free(); // WRONG: content and stream may no longer be usable.
 stream.transferTo(target);
 stream.close();
 ```
 
-Đây là ví dụ **sai có chủ đích**. Driver có thể hủy locator/bộ đệm khi `free()`, khiến `transferTo()` lỗi hoặc dữ liệu đọc không đầy đủ. Giải pháp là đóng stream **sau khi đọc xong**, rồi gọi `free()`.
+This is an **intentionally wrong** example. The driver may destroy the locator/buffer upon `free()`, causing `transferTo()` to fail or read incomplete data. The fix is closing the stream **after reading completes**, and then calling `free()`.
 
-### 7.2. Giải phóng trước khi statement dùng xong LOB
+### 7.2. Freeing before the statement finishes using the LOB
 
 ```java
 Blob blob = connection.createBlob();
-// ... ghi nội dung vào blob ...
+// ... write content into blob ...
 statement.setBlob(1, blob);
-blob.free();            // SAI: statement chưa execute.
+blob.free();            // WRONG: statement has not executed yet.
 statement.executeUpdate();
 ```
 
-Việc binding `Blob` lên `PreparedStatement` không đảm bảo driver đã đọc và truyền toàn bộ nội dung vào database. Đừng giải phóng đối tượng khi statement vẫn có thể cần nó. Sau `executeUpdate()` và khi đã hoàn tất sử dụng statement, mới giải phóng LOB tạm.
+Binding a `Blob` onto `PreparedStatement` does not guarantee the driver has already read and sent all content to the database. Never free the object while the statement may still need it. Free the temporary LOB only after `executeUpdate()` and once you are done using the statement.
 
-### 7.3. Trả đối tượng LOB ra ngoài phạm vi sở hữu kết nối
+### 7.3. Returning a LOB object outside the connection-ownership scope
 
 ```java
 Blob loadBlob(DataSource source) throws SQLException {
@@ -306,33 +306,33 @@ Blob loadBlob(DataSource source) throws SQLException {
         if (!rs.next()) {
             return null;
         }
-        return rs.getBlob(1); // Nguy hiểm: connection/ResultSet sắp đóng.
+        return rs.getBlob(1); // Dangerous: connection/ResultSet are about to close.
     }
 }
 ```
 
-Đây cũng là ví dụ **không nên áp dụng**: Blob có thể là locator phụ thuộc vào connection hoặc transaction, nên việc dùng nó bên ngoài `try-with-resources` có thể thất bại. Giải pháp là **đọc/chuyển nội dung trong phạm vi kết nối còn mở**, hoặc định nghĩa API streaming nhận callback để xử lý ngay trong phạm vi đó.
+This is also a **pattern to avoid**: `Blob` may be a locator tied to the connection or transaction, so using it outside `try-with-resources` can fail. The solution is **reading/transferring content while the connection remains open**, or defining a streaming API accepting a callback to process immediately within that scope.
 
-## 8. LOB, transaction và connection pool
+## 8. LOBs, Transactions, and Connection Pools
 
-Một số DBMS gắn hiệu lực của locator LOB với transaction hoặc connection đã cấp phát nó. Vì vậy, thời điểm gọi `commit()`, `rollback()` và `Connection.close()` có thể ảnh hưởng khả năng đọc một `Blob`/`Clob` dù Java vẫn còn tham chiếu đến đối tượng.
+Some DBMSs tie a LOB locator's validity to the transaction or connection that allocated it. Therefore, when `commit()`, `rollback()`, and `Connection.close()` are called can affect whether a `Blob`/`Clob` remains readable even though Java still holds a reference to the object.
 
-| Thời điểm | Cách xử lý khuyến nghị |
+| Timing | Recommended handling |
 | --- | --- |
-| Vừa nhận LOB từ `ResultSet` | Đọc dữ liệu trong phạm vi `ResultSet` và `Connection` còn hợp lệ. |
-| Đang đọc stream | Giữ LOB sống; không `free()` trước khi đọc xong. |
-| Đã đọc và đóng stream | Gọi `free()` nếu có đối tượng LOB và không còn dùng nữa. |
-| Trước khi commit/rollback | Nếu không còn cần LOB, hoàn tất và giải phóng nó; tránh để locator đang được sử dụng. |
-| Sau khi connection được trả về pool | Không giữ và sử dụng lại locator của request trước. |
-| Khi gặp lỗi đọc/ghi LOB | Giữ lỗi gốc, dọn stream và `free()` trong đường `finally`; rollback nếu nghiệp vụ transaction yêu cầu. |
+| Right after receiving LOB from `ResultSet` | Read data while `ResultSet` and `Connection` remain valid. |
+| While reading the stream | Keep LOB alive; do not call `free()` before reading completes. |
+| After reading and closing the stream | Call `free()` if a LOB object exists and is no longer needed. |
+| Before `commit`/`rollback` | If the LOB is no longer needed, finish and free it; avoid leaving active locators around. |
+| After connection is returned to pool | Do not retain and reuse a locator from a prior request. |
+| On LOB read/write error | Preserve the primary error, clean up stream and `free()` in `finally`; roll back if business transaction requires. |
 
-**Phân biệt rõ hai loại thao tác:** `free()` là giải phóng tài nguyên của **đối tượng LOB**; `rollback()` là hoàn tác thay đổi trong **transaction**. Có lỗi đọc BLOB không tự động làm DBMS rollback toàn transaction, và gọi `free()` không sửa được transaction đã thất bại. Nếu nghiệp vụ sử dụng transaction thủ công (`connection.setAutoCommit(false)`), ranh giới transaction vẫn cần `commit()`/`rollback()` tường minh.
+**Clearly distinguish two operations:** `free()` releases resources of the **LOB object**; `rollback()` undoes changes in the **transaction**. A BLOB read error does not automatically make the DBMS roll back the whole transaction, and calling `free()` cannot repair a failed transaction. If business logic uses manual transactions (`connection.setAutoCommit(false)`), transaction boundaries still require explicit `commit()`/`rollback()`.
 
-Với kết nối mượn từ pool, việc `connection.close()` thường chỉ trả kết nối về pool. Vì vậy, khi xử lý hàng nghìn đối tượng LOB trong một request, giải phóng mỗi LOB ngay sau khi dùng có thể giúp giảm thời gian chiếm tài nguyên so với giữ mọi đối tượng đến cuối request. Tuy nhiên, hiệu quả đo được phụ thuộc driver: một số triển khai không tạo locator/tài nguyên độc lập và `free()` có thể ít khác biệt về bộ nhớ.
+With pooled connections, `connection.close()` usually only returns the connection to the pool. Thus, when processing thousands of LOB objects in one request, freeing each LOB right after use can reduce resource retention time compared to holding all objects until the end of the request. Still, measurable impact depends on the driver: some implementations do not allocate independent locators/resources and `free()` may make little memory difference.
 
-## 9. `NClob` và `SQLXML`: áp dụng cùng tư duy vòng đời
+## 9. `NClob` and `SQLXML`: Applying the Same Lifecycle Thinking
 
-`NClob` mở rộng `Clob`, nên vẫn có `free()`. Nếu driver/DBMS hỗ trợ cột tương ứng, ứng dụng có thể dùng `ResultSet.getNClob()` và `NClob.getCharacterStream()`:
+`NClob` extends `Clob`, so it also has `free()`. If supported by the driver/DBMS for the target column, applications can use `ResultSet.getNClob()` and `NClob.getCharacterStream()`:
 
 ```java
 NClob localizedText = rows.getNClob("localized_text");
@@ -345,7 +345,7 @@ if (localizedText != null) {
 }
 ```
 
-`SQLXML` là interface riêng, **không phải phân lớp của `Blob` hoặc `Clob`**, nhưng cũng định nghĩa `free()`. Khi đọc XML, cần bảo đảm nguồn `Stream`/`Source` đã được tiêu thụ xong trước khi giải phóng đối tượng `SQLXML`. Trong ứng dụng có xử lý XML bằng parser, còn phải cấu hình parser an toàn, ví dụ hạn chế external entities để tránh XXE; `SQLXML.free()` không giải quyết các vấn đề bảo mật khi phân tích XML.
+`SQLXML` is a separate interface, **not a subtype of `Blob` or `Clob`**, yet it also defines `free()`. When reading XML, ensure the `Stream`/`Source` has been completely consumed before freeing the `SQLXML` object. In applications parsing XML, also configure the parser securely—for example, restricting external entities to prevent XXE; `SQLXML.free()` does not solve XML parsing security issues.
 
 ```java
 SQLXML sqlxml = rows.getSQLXML("xml_body");
@@ -358,43 +358,43 @@ if (sqlxml != null) {
 }
 ```
 
-Hai đoạn trên minh họa vòng đời bình thường. Khi yêu cầu bảo toàn nguyên nhân lỗi nếu đồng thời **đọc thất bại và `free()` thất bại**, nên dùng mẫu `primary` + `addSuppressed()` từ mục 4 thay vì `finally` đơn giản làm ngoại lệ dọn dẹp che mất lỗi gốc. `SQLXML`, `NClob` và các overload getter/setter có thể không được hỗ trợ ở mọi driver; cần kiểm tra khả năng thực tế và xử lý `SQLException` phù hợp.
+Both snippets above illustrate the normal lifecycle. When preserving the original cause if **reading fails and `free()` fails** simultaneously is required, use the `primary` + `addSuppressed()` pattern from Section 4 instead of a plain `finally` where a cleanup exception masks the original error. `SQLXML`, `NClob`, and getter/setter overloads may not be supported on every driver; verify actual capabilities and handle `SQLException` appropriately.
 
-## 10. Các lỗi thường gặp và cách khắc phục
+## 10. Common Pitfalls and How to Fix Them
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không gọi `free()` khi đã sử dụng xong một LOB lớn | Locator/bộ đệm có thể bị giữ lâu tùy driver. | Gọi `free()` trong `finally` sau khi đóng stream. |
-| Gọi `free()` trước khi đọc hoặc trước khi `executeUpdate()` hoàn tất | Stream/LOB có thể mất hiệu lực hoặc statement không đọc được dữ liệu. | Chỉ giải phóng sau lần sử dụng cuối. |
-| Chỉ gọi `free()`, không đóng `InputStream` hoặc `Reader` | Stream còn tài nguyên và có thể chưa hoàn tất việc đọc. | Dùng `try-with-resources` cho stream trước `free()`. |
-| Cố viết `try (Blob blob = ...)` | Không biên dịch vì `Blob` không phải `AutoCloseable`. | Dùng `try/finally`, hoặc adapter `AutoCloseable` do ứng dụng tự thiết kế. |
-| Bỏ qua SQL `NULL` và luôn gọi `free()` | Gặp `NullPointerException` khi cột không có LOB. | Kiểm tra getter trả `null` trước khi dùng. |
-| Gọi `getBytes()` với kích thước toàn bộ BLOB lớn | Tăng áp lực heap; có thể tràn giới hạn `int`. | Đọc từng phần bằng `getBinaryStream()`. |
-| `free()` ném lỗi làm mất ngoại lệ đọc chính | Khó chẩn đoán nguyên nhân thực sự. | Giữ lỗi chính và dùng `addSuppressed()` cho lỗi cleanup. |
-| Trả `Blob` ra ngoài sau khi đóng connection | Locator có thể không còn hợp lệ. | Xử lý/stream trong phạm vi kết nối còn sống. |
-| Hiểu `free()` là `DELETE` hoặc rollback | Dữ liệu có thể vẫn tồn tại trong database. | Dùng SQL DML/transaction riêng theo yêu cầu nghiệp vụ. |
-| Giả định BLOB/CLOB giống nhau trên mọi DBMS | Lỗi getter hoặc ngữ nghĩa tài nguyên không như kỳ vọng. | Kiểm thử driver, kiểu cột và transaction thực tế. |
+| Failing to call `free()` after finishing with a large LOB | Locators/buffers may stay retained depending on driver. | Call `free()` in `finally` after closing the stream. |
+| Calling `free()` before reading or before `executeUpdate()` finishes | Stream/LOB may become invalid or statement fails to read data. | Release only after the last use. |
+| Calling only `free()` without closing `InputStream` or `Reader` | Stream holds resources and may not finish reading cleanly. | Use `try-with-resources` for the stream before `free()`. |
+| Trying to write `try (Blob blob = ...)` | Does not compile because `Blob` is not `AutoCloseable`. | Use `try/finally`, or an application-designed `AutoCloseable` adapter. |
+| Ignoring SQL `NULL` and always calling `free()` | Throws `NullPointerException` when the column has no LOB. | Check whether the getter returned `null` before use. |
+| Calling `getBytes()` with the full size of a large BLOB | Heap pressure; may overflow `int` bounds. | Read incrementally via `getBinaryStream()`. |
+| `free()` throws and masks the main read exception | Hard to diagnose the real cause. | Keep the primary error and attach cleanup failures via `addSuppressed()`. |
+| Returning `Blob` after closing connection | Locator may no longer be valid. | Process/stream within the scope of an open connection. |
+| Thinking `free()` means `DELETE` or rollback | Data can still exist in the database. | Use dedicated SQL DML/transactions per business requirements. |
+| Assuming BLOB/CLOB work identically on every DBMS | Getter errors or unexpected resource semantics. | Test the actual driver, column types, and transactions. |
 
-## 11. Kiểm thử và đo lường hiệu quả giải phóng LOB
+## 11. Testing and Measuring the Effect of Freeing LOBs
 
-Muốn đánh giá `free()` có phù hợp, cần kiểm thử **đúng driver/DBMS và kích thước dữ liệu dự kiến**. Bộ kịch bản mẫu:
+To evaluate whether `free()` helps, test with the **exact driver/DBMS and expected data sizes**. Sample test matrix:
 
-| Kịch bản | Kết quả cần kiểm tra |
+| Scenario | Expected verification |
 | --- | --- |
-| `Blob` và `Clob` có nội dung | Sao chép đủ số byte/ký tự; đóng stream rồi gọi `free()`. |
-| Cột LOB là SQL `NULL` | Không tạo stream hoặc gọi `free()` trên `null`. |
-| LOB rỗng | Có thể nhận `length() == 0`, không tự coi là SQL `NULL`. |
-| Stream ném `IOException` giữa chừng | Đã cố giải phóng LOB; caller nhận lỗi gốc. |
-| `Blob.free()` ném `SQLException` trong khi đọc cũng lỗi | Lỗi đọc là nguyên nhân chính, lỗi cleanup nằm trong `getSuppressed()`. |
-| `Blob.free()` ném lỗi sau khi đọc thành công | Caller biết việc giải phóng thất bại qua `SQLException`. |
-| Đọc nhiều LOB liên tiếp | Không giữ tham chiếu LOB/stream cũ; theo dõi heap và tài nguyên server nếu DBMS có công cụ. |
-| Chuyển đổi từ đọc LOB sang stream trực tiếp từ `ResultSet` | So sánh tính đúng đắn và mức sử dụng tài nguyên trên driver mục tiêu. |
-| `commit()` hoặc đóng ResultSet trong khi locator còn được dùng | Thử trong môi trường test để hiểu giới hạn vòng đời do DBMS quy định. |
+| Non-empty `Blob` and `Clob` | Copy exact bytes/characters; close stream then call `free()`. |
+| LOB column is SQL `NULL` | Do not open a stream or call `free()` on `null`. |
+| Empty LOB | May observe `length() == 0`; do not automatically treat as SQL `NULL`. |
+| Stream throws `IOException` midway | Attempted to free LOB; caller receives original exception. |
+| `Blob.free()` throws `SQLException` while read also failed | Read failure is primary, cleanup failure is in `getSuppressed()`. |
+| `Blob.free()` throws after successful read | Caller sees release failure via `SQLException`. |
+| Reading many LOBs sequentially | No retained references to old LOBs/streams; monitor heap and server resources if DBMS provides tools. |
+| Switching from LOB objects to direct streams from `ResultSet` | Compare correctness and resource usage on target driver. |
+| `commit()` or closing `ResultSet` while locator is in use | Test in a staging/test environment to understand DBMS-enforced lifecycle limits. |
 
-Đo **mức sử dụng bộ nhớ**, độ trễ, số kết nối đang dùng, số locator/temp LOB hoặc tài nguyên server (nếu DBMS cung cấp) trước và sau nhiều lần đọc. Đừng chỉ dựa vào một lần đo heap để kết luận `free()` có tác dụng hoặc vô dụng: GC, driver buffering và pool đều ảnh hưởng số liệu. Kiểm thử tính đúng đắn trước, sau đó đánh giá hiệu năng.
+Measure **memory usage**, latency, active connections, locator/temp-LOB counts, or server-side resources (if exposed by the DBMS) before and after repeated reads. Do not rely on a single heap snapshot to conclude `free()` helps or does nothing: GC, driver buffering, and pools all affect measurements. Verify correctness first, then evaluate performance.
 
-Với dữ liệu rất lớn, cần đặc biệt chú ý **backpressure** khi truyền sang mạng, giới hạn kích thước được phép, timeout, và việc hủy thao tác nếu client ngắt kết nối. Một `IOException` khi ghi đích không có nghĩa DBMS đã xóa LOB; việc dọn stream/LOB vẫn cần thực hiện, còn transaction được quyết định ở tầng quản lý nghiệp vụ.
+For very large data, pay special attention to **backpressure** when streaming over the network, allowed size limits, timeouts, and aborting work if the client disconnects. An `IOException` writing to a destination does not mean the DBMS deleted the LOB; stream/LOB cleanup must still run, while transaction handling belongs to the business-management layer.
 
-## 12. Quy tắc thực hành cần nhớ
+## 12. Practical Rules to Remember
 
-Trong JDBC, `Blob`, `Clob` và `NClob` có thể đại diện cho tài nguyên lớn nằm trong Java hoặc ở DBMS. **Gọi `free()` khi không còn cần đối tượng LOB** là cách yêu cầu driver giải phóng tài nguyên một cách tường minh; điều này đặc biệt hữu ích khi xử lý nhiều LOB hoặc kết nối còn được giữ mở. Luôn đọc/ghi xong, **đóng stream trước**, sau đó `free()` và cuối cùng đóng các tài nguyên JDBC bao quanh. Nếu gặp lỗi, bảo toàn nguyên nhân gốc và gắn lỗi giải phóng vào `getSuppressed()`. Không nhầm `free()` với xóa dữ liệu hay rollback, và không gọi `free()` cho những luồng trực tiếp mà không hề có đối tượng LOB. Hiệu quả thực tế cần được kiểm chứng trên driver, DBMS, kiểu cột và phạm vi transaction của ứng dụng.
+In JDBC, `Blob`, `Clob`, and `NClob` can represent large resources residing in Java or on the DBMS. **Calling `free()` when a LOB object is no longer needed** explicitly asks the driver to release resources; this is especially helpful when processing many LOBs or while a connection stays open. Always finish reading/writing, **close the stream first**, then call `free()`, and finally close surrounding JDBC resources. On failure, preserve the primary cause and attach release errors to `getSuppressed()`. Never confuse `free()` with deleting data or rolling back, and never call `free()` for direct streams where no LOB object exists. Actual effectiveness must be verified against your application's driver, DBMS, column types, and transaction scope.

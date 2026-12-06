@@ -1,56 +1,56 @@
-# Định danh trong mô hình nhiều tổ chức và phạm vi duy nhất với JPA/Hibernate
+# Multi-Tenant Identifiers and Uniqueness Scope in JPA/Hibernate
 
-Trong một hệ thống phục vụ **nhiều tổ chức** (*multi-tenant application*), một bản ghi không chỉ thuộc về một thực thể nghiệp vụ như `Order` hay `Invoice` mà còn thuộc về một **tenant**: công ty, đơn vị kinh doanh, workspace hoặc tổ chức sử dụng phần mềm. Vì vậy, câu hỏi “ID này có duy nhất không?” chưa đủ rõ. Cần xác định **ID duy nhất trong toàn hệ thống hay chỉ duy nhất trong một tenant**.
+In a **multi-tenant application**, a record does not merely belong to a business entity like `Order` or `Invoice`, but also belongs to a **tenant**: a company, business unit, workspace, or organization using the software. Thus, asking "Is this ID unique?" is not clear enough. You must specify **whether the ID is unique system-wide or only unique within a single tenant**.
 
-Ví dụ, hai tổ chức `ACME` và `BETA` đều có đơn hàng mang số `SO-001`. Điều này hoàn toàn hợp lệ nếu mã đơn hàng chỉ cần duy nhất **trong từng tổ chức**. Ngược lại, nếu hai tenant cùng chia sẻ bảng với khóa chính đơn cột `id`, giá trị của primary key đó thường phải duy nhất **trên toàn bảng**.
+For instance, both `ACME` and `BETA` might have an order numbered `SO-001`. That is completely valid if order numbers only need to be unique **within each organization**. Conversely, if both tenants share a table with a single-column primary key `id`, that primary key value must normally be unique **across the entire table**.
 
-Trong kiến trúc Hibernate, phạm vi duy nhất ảnh hưởng trực tiếp đến thiết kế `@Id`, `@EmbeddedId`, `@GeneratedValue`, unique constraint, foreign key, Hibernate Session, truy vấn JPQL, sinh khóa và chiến lược phân vùng dữ liệu. Bài học này hướng dẫn cách xác định những phạm vi đó và bảo vệ tính nhất quán dữ liệu khi nhiều tổ chức cùng sử dụng một ứng dụng.
+In Hibernate architectures, uniqueness scope directly affects `@Id`, `@EmbeddedId`, `@GeneratedValue`, unique constraints, foreign keys, Hibernate Sessions, JPQL queries, key generation, and data partitioning strategies. This lesson guides you through defining those scopes and safeguarding data consistency when multiple organizations share an application.
 
-## 1. Khái niệm tenant, identifier và phạm vi duy nhất
+## 1. Tenant, Identifier, and Uniqueness Scope
 
-Một **tenant** là đơn vị dữ liệu hoặc đơn vị khách hàng mà ứng dụng phải phân biệt khi lưu trữ và truy cập dữ liệu. Tenant có thể là một công ty, tổ chức, workspace hoặc môi trường khách hàng, tùy thiết kế hệ thống.
+A **tenant** is a data or customer boundary that the application must distinguish when storing and accessing data. Depending on system design, a tenant may be a company, organization, workspace, or customer environment.
 
-Một **identifier (ID)** là giá trị nhận diện một entity trong mô hình persistence. Trong bảng quan hệ, `@Id` thường ánh xạ tới primary key hoặc một phần khóa chính.
+An **identifier (ID)** is the value recognizing an entity in the persistence model. In relational tables, `@Id` usually maps to the primary key or part of it.
 
-**Phạm vi duy nhất (*uniqueness scope*)** là miền dữ liệu mà trong đó một giá trị không được trùng.
+**Uniqueness scope** is the data domain within which a value must not repeat.
 
-Xét dữ liệu:
+Consider this data:
 
 | tenant_id | order_number | customer |
 | --- | --- | --- |
-| `ACME` | `SO-001` | Công ty A |
-| `ACME` | `SO-002` | Công ty B |
-| `BETA` | `SO-001` | Công ty C |
+| `ACME` | `SO-001` | Company A |
+| `ACME` | `SO-002` | Company B |
+| `BETA` | `SO-001` | Company C |
 
-Giá trị `SO-001` lặp lại là hợp lệ vì hai dòng thuộc tenant khác nhau. Nhưng cặp `(tenant_id, order_number)` phải khác nhau giữa các đơn hàng.
+Repeating `SO-001` is valid because the two rows belong to different tenants. However, the `(tenant_id, order_number)` pair must be distinct across orders.
 
-Chúng ta có ít nhất ba khái niệm:
+We have at least three concepts:
 
-- **ID duy nhất toàn cục (*globally unique ID*):** một giá trị ID chỉ đại diện cho một bản ghi trong toàn bộ miền hệ thống được thiết kế.
-- **ID duy nhất theo tenant (*tenant-scoped ID*):** ID có thể trùng giữa các tenant; cặp `(tenantId, id)` mới nhận diện duy nhất một bản ghi.
-- **Mã nghiệp vụ duy nhất theo tenant (*tenant-scoped business key*):** primary key có thể duy nhất toàn cục nhưng mã hóa đơn, username, mã sản phẩm hoặc số đơn hàng chỉ phải duy nhất theo tenant.
+- **Globally unique ID:** an ID value representing only one record across the entire designed system domain.
+- **Tenant-scoped ID:** IDs can repeat across tenants; the `(tenantId, id)` pair uniquely identifies a record.
+- **Tenant-scoped business key:** the primary key may be globally unique, while invoice numbers, usernames, product codes, or order numbers only need uniqueness per tenant.
 
-Ví dụ:
+Example:
 
 ```text
 Tenant ACME: orderNumber = SO-001
 Tenant BETA: orderNumber = SO-001
 
-Hai orderNumber giống nhau -> hợp lệ.
-Hai cặp (tenantId, orderNumber) khác nhau -> duy nhất.
+Same orderNumber -> valid.
+Different (tenantId, orderNumber) pairs -> unique.
 ```
 
-Cần phân biệt **primary key** và **business key**: một bảng có thể dùng primary key `id` duy nhất toàn cục, đồng thời đặt `UNIQUE (tenant_id, order_number)` để thực thi quy tắc nghiệp vụ.
+Distinguish **primary key** from **business key**: a table can use a globally unique `id` primary key while placing `UNIQUE (tenant_id, order_number)` to enforce the business rule.
 
-### “Duy nhất toàn cục” cũng phải xác định miền
+### "Globally Unique" Must Still Define Its Domain
 
-Một ID tăng từ một sequence của database có thể duy nhất trong **một database** hoặc **một cụm sinh ID**; điều đó chưa tự bảo đảm duy nhất khi gộp dữ liệu từ nhiều database độc lập. UUID được sinh phân tán có thể cho xác suất đụng nhau rất thấp, nhưng hệ thống vẫn phải dựa vào ràng buộc database và chính sách xử lý lỗi.
+An ID incrementing from a single database sequence is unique within **one database** or **one ID-issuing cluster**; that alone does not guarantee uniqueness when merging data from multiple independent databases. Distributed UUIDs offer very low collision probability, yet the system must still rely on database constraints and error-handling policies.
 
-Vì vậy, hãy xác định rõ phạm vi “toàn cục” là toàn bảng, toàn database, toàn cụm dịch vụ hay toàn bộ sản phẩm, trước khi chọn generator.
+Therefore, define explicitly whether "global" means table-wide, database-wide, cluster-wide, or product-wide before picking a generator.
 
-## 2. Vì sao mô hình nhiều tổ chức khiến thiết kế ID khác đi?
+## 2. Why Does Multi-Tenancy Change ID Design?
 
-Trong hệ thống một tổ chức, câu lệnh:
+In a single-tenant system, the statement:
 
 ```sql
 SELECT *
@@ -58,29 +58,29 @@ FROM orders
 WHERE id = 42;
 ```
 
-thường có thể đủ để tìm một dòng.
+is usually enough to find one row.
 
-Trong hệ thống nhiều tổ chức dùng chung bảng, nếu `id` chỉ duy nhất theo tenant, câu trên có thể trả về nhiều dòng. Kể cả khi `id` là khóa chính duy nhất toàn cục, câu truy vấn thiếu tenant vẫn có thể đọc dữ liệu mà người dùng hiện tại không được phép truy cập.
+In a multi-tenant system sharing tables, if `id` is only tenant-unique, the query above can return multiple rows. Even when `id` is a globally unique primary key, a query omitting tenant checks can still read data the current user is unauthorized to access.
 
-Tình huống cần xét đồng thời:
+Factors to consider together:
 
-1. **Định danh:** phải phân biệt hai bản ghi cùng mã của hai tenant.
-2. **Ràng buộc duy nhất:** duplicate có bị cấm trong cùng tenant hay trên toàn hệ thống?
-3. **Quan hệ:** đơn hàng của tenant A không được vô tình tham chiếu khách hàng của tenant B.
-4. **Truy vấn:** mọi lượt đọc/ghi phải tìm đúng vùng dữ liệu.
-5. **Persistence Context:** entity đang được quản lý phải thuộc đúng ngữ cảnh tenant.
-6. **Sinh ID:** các tenant có dùng chung bộ phát khóa hay có bộ phát khóa riêng?
-7. **Nhập/xuất và di chuyển dữ liệu:** nếu gộp hoặc tách tenant, ID có còn không trùng không?
+1. **Identification:** distinguish two records with the same code across two tenants.
+2. **Uniqueness constraints:** are duplicates forbidden per tenant or system-wide?
+3. **Associations:** an order from tenant A must never accidentally reference a customer from tenant B.
+4. **Queries:** every read/write must target the right data boundary.
+5. **Persistence Context:** managed entities must belong to the proper tenant context.
+6. **ID generation:** do tenants share key issuers or have separate ones?
+7. **Import/export and data movement:** if merging or splitting tenants, do IDs stay collision-free?
 
-Những vấn đề này liên quan nhưng **không đồng nghĩa**. Một primary key được tạo đúng vẫn không tự ngăn lộ dữ liệu nếu truy vấn không giới hạn tenant.
+These issues are related yet **not synonymous**. A properly generated primary key still cannot prevent data leaks if queries fail to restrict by tenant.
 
-## 3. Ba mô hình lưu trữ multi-tenancy phổ biến
+## 3. Three Common Multi-Tenancy Storage Models
 
-Thiết kế định danh chịu ảnh hưởng lớn bởi cách phân chia dữ liệu vật lý.
+Identifier design is heavily shaped by physical data separation.
 
-### 3.1. Shared database, shared schema — cùng bảng, có cột tenant
+### 3.1. Shared Database, Shared Schema — Shared Tables with a Tenant Column
 
-Nhiều tenant dùng chung bảng:
+Multiple tenants share the same tables:
 
 ```sql
 CREATE TABLE orders (
@@ -92,7 +92,7 @@ CREATE TABLE orders (
 );
 ```
 
-Dữ liệu:
+Data:
 
 | id | tenant_id | order_number |
 | ---: | --- | --- |
@@ -100,20 +100,20 @@ Dữ liệu:
 | 102 | `BETA` | `SO-001` |
 | 103 | `ACME` | `SO-002` |
 
-Ở đây:
+Here:
 
-- `id` là primary key toàn bảng.
-- `tenant_id` chỉ tổ chức sở hữu dòng.
-- `order_number` không cần duy nhất toàn bảng.
-- `(tenant_id, order_number)` phải duy nhất.
+- `id` is the table-wide primary key.
+- `tenant_id` identifies the tenant owning the row.
+- `order_number` does not need to be globally unique across the table.
+- `(tenant_id, order_number)` must be unique.
 
-**Ưu điểm:** vận hành một bộ bảng, dễ mở thêm tenant với quy mô vừa và nhỏ; tận dụng chung connection pool, schema và migration.
+**Advantages:** operates a single set of tables, easy to onboard tenants at small/medium scale; shares connection pools, schemas, and migrations.
 
-**Đánh đổi:** ứng dụng, Hibernate mapping và database constraints phải bảo đảm cách ly tenant một cách nhất quán. Các truy vấn thiếu điều kiện tenant có thể đi qua dữ liệu của nhiều tổ chức nếu không có cơ chế cô lập bổ sung.
+**Trade-offs:** the application, Hibernate mappings, and database constraints must consistently enforce tenant isolation. Queries missing tenant predicates can cross organizational boundaries unless additional isolation mechanisms exist.
 
-### 3.2. Shared database, separate schema — mỗi tenant một schema
+### 3.2. Shared Database, Separate Schema — One Schema per Tenant
 
-Ví dụ:
+Example:
 
 ```text
 Database app_db
@@ -123,57 +123,57 @@ Database app_db
     └── id = 42
 ```
 
-Hai bảng `acme.orders` và `beta.orders` có thể cùng chứa ID 42. Vì mỗi schema có bảng và primary key riêng, tính duy nhất thường được cưỡng chế trong từng bảng, không tự mở rộng sang schema khác.
+Tables `acme.orders` and `beta.orders` can both hold ID 42. Because each schema has its own tables and primary keys, uniqueness is enforced per table and does not automatically extend across schemas.
 
-**Ưu điểm:** có ranh giới cấu trúc rõ; phù hợp khi tenant cần quản lý schema hoặc migration theo phạm vi riêng.
+**Advantages:** clear structural boundaries; fits when tenants require per-schema management or scoped migrations.
 
-**Đánh đổi:** routing schema và migration cho nhiều tenant phức tạp hơn. Hibernate cần liên kết Session với tenant/schema đúng; tên bảng giống nhau không đủ để xác định nguồn dữ liệu.
+**Trade-offs:** schema routing and multi-tenant migrations are more complex. Hibernate must bind each Session to the right tenant/schema; identical table names alone do not select the data source.
 
-### 3.3. Separate database — mỗi tenant một database
+### 3.3. Separate Database — One Database per Tenant
 
-Ví dụ:
+Example:
 
 ```text
 Database acme_db -> orders(id = 42)
 Database beta_db -> orders(id = 42)
 ```
 
-Vì primary key tồn tại trong hai database độc lập, ID 42 hoàn toàn có thể được cấp cho hai đơn hàng khác nhau. Nếu cần một định danh công khai cho phép gom báo cáo nhiều database, phải dùng cặp `(tenantId, id)` hoặc thêm một khóa toàn cục.
+Because primary keys live in two independent databases, ID 42 can easily be issued to two different orders. If a public identifier is needed for cross-database reporting, use `(tenantId, id)` or add a global key.
 
-**Ưu điểm:** phạm vi tài nguyên, backup, quota và cô lập vận hành có thể tách theo tenant.
+**Advantages:** resources, backups, quotas, and operational isolation can be separated per tenant.
 
-**Đánh đổi:** nhiều connection pools, routing, migration và tổng hợp dữ liệu phức tạp hơn. Hệ thống cần bảo đảm chọn đúng database theo tenant của request.
+**Trade-offs:** multiple connection pools, routing, migrations, and cross-tenant aggregations are more complex. The system must route every request to the exact database for that tenant.
 
 ```mermaid
 flowchart TD
-    APP["Ứng dụng đa tổ chức"] --> SPLIT{"Mô hình lưu trữ"}
+    APP["Multi-tenant application"] --> SPLIT{"Storage model"}
     SPLIT --> A["Shared schema"]
     SPLIT --> B["Schema-per-tenant"]
     SPLIT --> C["Database-per-tenant"]
-    A --> A1["Một bảng orders, có tenant_id"]
+    A --> A1["Single orders table with tenant_id"]
     B --> B1["acme.orders / beta.orders"]
     C --> C1["acme_db.orders / beta_db.orders"]
-    A1 --> IDA["Ràng buộc theo tenant_id và ID"]
-    B1 --> IDB["PK trong từng schema"]
-    C1 --> IDC["PK trong từng database"]
+    A1 --> IDA["Constraints on tenant_id and ID"]
+    B1 --> IDB["PK within each schema"]
+    C1 --> IDC["PK within each database"]
 ```
 
-| Kiến trúc | ID số 42 có thể tồn tại ở hai tenant? | Khóa dùng để nhận diện liên tenant |
+| Architecture | Can Numeric ID 42 Exist in Two Tenants? | Key Used to Identify Across Tenants |
 | --- | --- | --- |
-| Shared schema, `id` là PK đơn cột | Không trong cùng bảng | `id` đủ để phân biệt dòng, nhưng vẫn phải kiểm tra tenant |
-| Shared schema, PK `(tenant_id, id)` | Có | `(tenant_id, id)` |
-| Schema riêng từng tenant | Có | `(tenantId, id)` khi đi qua ranh giới schema |
-| Database riêng từng tenant | Có | `(tenantId, id)` khi đi qua ranh giới database |
+| Shared schema, single-column `id` PK | Not in the same table | `id` distinguishes rows, though tenant checks remain mandatory |
+| Shared schema, `(tenant_id, id)` PK | Yes | `(tenant_id, id)` |
+| Separate schema per tenant | Yes | `(tenantId, id)` across schema boundaries |
+| Separate database per tenant | Yes | `(tenantId, id)` across database boundaries |
 
-Dù cấu trúc nào được chọn, **phân quyền theo tenant vẫn cần được thực thi** ở điểm truy cập dữ liệu.
+Whichever layout is chosen, **tenant-based authorization must still be enforced** at data access boundaries.
 
-## 4. Phương án A: ID toàn cục và business key duy nhất theo tenant
+## 4. Option A: Global ID and Tenant-Scoped Unique Business Key
 
-Đây là một thiết kế thường dễ triển khai với shared schema: bảng có `id` sinh tự động làm primary key, còn mọi mã nghiệp vụ có phạm vi tenant được bảo vệ bằng unique constraint kết hợp `tenant_id`.
+This design is generally easy to implement with a shared schema: the table has an auto-generated `id` primary key, while all tenant-scoped business codes are protected by unique constraints including `tenant_id`.
 
 ### Schema
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE tenant_orders (
@@ -186,26 +186,26 @@ CREATE TABLE tenant_orders (
 );
 ```
 
-Hai câu lệnh này hợp lệ:
+Both statements are valid:
 
 ```sql
 INSERT INTO tenant_orders (tenant_id, order_number, description)
-VALUES ('ACME', 'SO-001', 'Đơn hàng của ACME');
+VALUES ('ACME', 'SO-001', 'Order from ACME');
 
 INSERT INTO tenant_orders (tenant_id, order_number, description)
-VALUES ('BETA', 'SO-001', 'Đơn hàng của BETA');
+VALUES ('BETA', 'SO-001', 'Order from BETA');
 ```
 
-Nhưng nếu tiếp tục:
+Yet continuing with:
 
 ```sql
 INSERT INTO tenant_orders (tenant_id, order_number, description)
-VALUES ('ACME', 'SO-001', 'Đơn hàng trùng trong ACME');
+VALUES ('ACME', 'SO-001', 'Duplicate order in ACME');
 ```
 
-database sẽ từ chối vì vi phạm `UNIQUE (tenant_id, order_number)`.
+is rejected by the database for violating `UNIQUE (tenant_id, order_number)`.
 
-### Entity JPA
+### JPA Entity
 
 ```java
 import jakarta.persistence.Column;
@@ -264,16 +264,16 @@ public class TenantOrder {
 }
 ```
 
-Ở đây:
+Here:
 
-- `id` do database sinh và duy nhất trên bảng.
-- `tenantId` là thuộc tính xác định tenant; code tạo mới phải lấy nó từ **ngữ cảnh tenant đã được xác thực**.
-- `orderNumber` có thể trùng giữa các tenant khác nhau.
-- `@UniqueConstraint` mô tả ràng buộc tương ứng khi JPA tạo schema; trong sản phẩm vận hành bằng migration, phải đảm bảo DDL thật có constraint.
+- `id` is database-generated and unique across the table.
+- `tenantId` identifies the tenant; creation code must obtain it from the **authenticated tenant context**.
+- `orderNumber` can repeat across different tenants.
+- `@UniqueConstraint` describes the constraint when JPA generates schemas; in migration-driven production systems, verify the actual DDL includes it.
 
-**Lưu ý:** mapping này chỉ dùng `@Column` cho tenant. Nó **chưa tự động thêm điều kiện tenant** cho mọi truy vấn. Phải thực thi lọc bằng application/service hoặc dùng cơ chế multi-tenancy chuyên biệt, được cấu hình và kiểm soát đúng.
+**Note:** this mapping only uses `@Column` for the tenant. It **does not automatically add a tenant predicate** to every query. Enforce filtering in application/service code or configure a dedicated, properly controlled multi-tenancy mechanism.
 
-### Truy vấn phải ràng buộc tenant
+### Queries Must Constrain by Tenant
 
 ```java
 public TenantOrder findByIdForTenant(
@@ -292,15 +292,15 @@ public TenantOrder findByIdForTenant(
 }
 ```
 
-Điều kiện `o.tenantId = :tenantId` không chỉ để tránh trùng ID; nó thực thi ranh giới truy cập theo tenant. Nếu có `find(TenantOrder.class, orderId)` không kèm cơ chế lọc tenant tự động, ứng dụng có thể tải một đơn hàng thuộc tenant khác nếu biết hoặc đoán được ID của nó.
+The `o.tenantId = :tenantId` predicate does more than avoid ID collisions; it enforces tenant access boundaries. Calling `find(TenantOrder.class, orderId)` without automatic tenant filtering could load another tenant's order if a caller knows or guesses its ID.
 
-### Tại sao ID toàn cục vẫn cần tenant?
+### Why Do Global IDs Still Need Tenant Checks?
 
-Vì **ID không phải cơ chế phân quyền**. Một khóa chính `id = 101` xác định duy nhất một dòng nhưng không trả lời liệu người đang gọi API có thuộc tenant sở hữu dòng đó hay không. Kiểm tra tenant và quyền trên tài nguyên vẫn cần có ở tầng phù hợp.
+Because **IDs are not an authorization mechanism**. A primary key `id = 101` uniquely locates a row, yet does not answer whether the API caller belongs to the tenant owning that row. Tenant verification and resource authorization remain mandatory at the appropriate layers.
 
-## 5. Phương án B: khóa chính tổng hợp theo tenant
+## 5. Option B: Tenant-Scoped Composite Primary Key
 
-Nếu mã đơn hàng hoặc một số thứ tự chỉ duy nhất trong tenant, có thể thiết kế primary key trực tiếp bằng cặp `(tenant_id, order_number)`.
+If order numbers or sequence numbers are only unique per tenant, you can model the primary key directly as `(tenant_id, order_number)`.
 
 ### Schema
 
@@ -313,18 +313,18 @@ CREATE TABLE tenant_invoices (
 );
 ```
 
-Dữ liệu hợp lệ:
+Valid data:
 
 | tenant_id | invoice_number | total_amount |
 | --- | --- | ---: |
 | `ACME` | `INV-2026-001` | 1200 |
 | `BETA` | `INV-2026-001` | 900 |
 
-Cặp `(tenant_id, invoice_number)` là khóa chính, nên không thể có hai dòng trùng cả hai thành phần.
+The `(tenant_id, invoice_number)` pair is the primary key, so two rows cannot duplicate both components.
 
-### Dùng `@EmbeddedId`
+### Using `@EmbeddedId`
 
-JPA có `@EmbeddedId` để mô hình hóa khóa tổng hợp qua một kiểu giá trị `@Embeddable`.
+JPA offers `@EmbeddedId` to model composite keys via an `@Embeddable` value type.
 
 ```java
 import java.io.Serializable;
@@ -406,7 +406,7 @@ public class TenantInvoice {
 }
 ```
 
-Tạo và tìm theo khóa:
+Creating and looking up by key:
 
 ```java
 TenantInvoiceId key =
@@ -421,7 +421,7 @@ TenantInvoice loaded =
     entityManager.find(TenantInvoice.class, key);
 ```
 
-JPQL để truy cập các thành phần của `@EmbeddedId`:
+JPQL accessing `@EmbeddedId` components:
 
 ```java
 List<TenantInvoice> results = entityManager.createQuery(
@@ -434,47 +434,47 @@ List<TenantInvoice> results = entityManager.createQuery(
     .getResultList();
 ```
 
-Ở mô hình này, **ID của Hibernate chính là object `TenantInvoiceId`**, không phải riêng chuỗi `INV-2026-001`. Cùng số hóa đơn ở tenant khác là một identifier khác.
+In this model, **Hibernate's ID is the `TenantInvoiceId` object**, not the bare string `INV-2026-001`. The same invoice number in another tenant is a distinct identifier.
 
-### Những điều cần cân nhắc với composite ID
+### Considerations with Composite IDs
 
-- ID phải có đầy đủ thành phần cần thiết trước khi persist, nếu sử dụng khóa do ứng dụng cấp.
-- Lớp khóa cần xử lý `equals()` và `hashCode()` nhất quán; những thành phần khóa không nên thay đổi trong vòng đời entity.
-- Khóa ngoại tới entity này thường phải chứa cả `tenant_id` và `invoice_number`.
-- Đường dẫn JPQL, khóa trong repository và DTO có thể phức tạp hơn khóa `Long` đơn cột.
-- Phần ID phát sinh tự động trong composite key có giới hạn portability với JPA và có thể đòi tính năng Hibernate riêng.
+- All required ID components must be populated before persist when using application-assigned keys.
+- The key class must implement `equals()` and `hashCode()` consistently; key components must not mutate over the entity's lifecycle.
+- Foreign keys pointing to this entity typically must carry both `tenant_id` and `invoice_number`.
+- JPQL paths, repository key types, and DTOs are more complex than single `Long` keys.
+- Auto-generating part of a composite key has JPA portability limits and may require Hibernate-specific features.
 
-Đừng tự động chọn composite ID cho mọi hệ thống nhiều tenant. Nếu doanh nghiệp cần ID nội bộ đơn giản nhưng mã nghiệp vụ riêng tenant, **surrogate ID toàn cục + unique constraint theo tenant** thường dễ sử dụng hơn.
+Do not automatically pick composite IDs for every multi-tenant system. If the business wants simple internal IDs while keeping business codes tenant-scoped, **a global surrogate ID + tenant-scoped unique constraint** is usually easier to work with.
 
-## 6. Phân biệt global ID với tenant-scoped business key
+## 6. Comparing Global ID vs. Tenant-Scoped Business Key
 
-Hai mô hình này có thể cho cùng trải nghiệm nghiệp vụ nhưng khác thiết kế persistence.
+Both models can deliver the same business experience while differing in persistence design.
 
-| Vấn đề | Global surrogate ID + mã theo tenant | Composite primary key theo tenant |
+| Aspect | Global Surrogate ID + Tenant Code | Tenant-Scoped Composite Primary Key |
 | --- | --- | --- |
-| Khóa chính | `id` | `(tenant_id, local_id)` |
-| Mã nghiệp vụ | `UNIQUE (tenant_id, code)` | Có thể là một phần khóa chính |
+| Primary key | `id` | `(tenant_id, local_id)` |
+| Business code | `UNIQUE (tenant_id, code)` | Can be part of the primary key |
 | JPA `find` | `find(Entity.class, id)` | `find(Entity.class, new CompositeId(...))` |
-| Quan hệ khóa ngoại | Thường đơn giản hơn nhưng cần kiểm soát tenant | FK thường chứa nhiều cột |
-| Di chuyển dữ liệu sang database khác | Cần quản lý xung đột global ID | Cặp khóa vẫn mang tenant, nhưng mã tenant cũng phải ổn định |
-| Thay đổi mã nghiệp vụ | Không ảnh hưởng primary key nếu code không nằm trong PK | Đổi thành phần khóa chính khó hơn |
-| Chia sẻ dữ liệu giữa hệ thống | Global ID tiện nếu thật sự duy nhất toàn miền | Cần truyền cặp tenant + local ID |
+| Foreign key relations | Often simpler, though still needs tenant enforcement | FKs typically contain multiple columns |
+| Moving data to another database | Must handle global ID collisions | Pair already carries tenant, though tenant IDs must also stay stable |
+| Changing business code | Does not affect primary key if code is outside PK | Mutating a PK component is hard |
+| Sharing data across systems | Global ID is convenient if truly domain-wide unique | Must pass `(tenant, local ID)` pair |
 
-**Ví dụ dễ nhớ:** một đơn hàng có `id = 12000081` và `orderNumber = SO-001`. `id` là khóa nội bộ của hệ thống, còn `orderNumber` là mã hiển thị duy nhất trong `ACME`. Khách hàng ở `BETA` vẫn có thể dùng `SO-001`, nhưng không được trùng `id` nếu cùng bảng shared schema có primary key đơn cột.
+**Easy example to remember:** an order has `id = 12000081` and `orderNumber = SO-001`. `id` is the system's internal key, while `orderNumber` is the display code unique inside `ACME`. Customers in `BETA` can still use `SO-001`, yet cannot share `id` in a shared-schema table with a single-column primary key.
 
-## 7. Unique constraint phải phản ánh chính xác phạm vi nghiệp vụ
+## 7. Unique Constraints Must Accurately Reflect Business Scope
 
-Một lỗi phổ biến là đặt unique trên cột đơn trong khi quy tắc nghiệp vụ chỉ yêu cầu duy nhất theo tenant:
+A common bug is placing a single-column unique constraint when business rules only require uniqueness per tenant:
 
 ```java
-// Sai về yêu cầu nếu orderNumber có thể trùng giữa các tenant.
+// Incorrect for requirements if orderNumber can repeat across tenants.
 @Column(name = "order_number", unique = true)
 private String orderNumber;
 ```
 
-Ràng buộc `UNIQUE (order_number)` ngăn tenant B dùng số đơn hàng đã có ở tenant A.
+`UNIQUE (order_number)` blocks tenant B from using an order number already used by tenant A.
 
-Đúng hơn:
+Better:
 
 ```java
 @Entity
@@ -492,7 +492,7 @@ public class Order {
 }
 ```
 
-với DDL tương ứng:
+with matching DDL:
 
 ```sql
 ALTER TABLE orders
@@ -500,47 +500,47 @@ ADD CONSTRAINT uk_orders_tenant_number
 UNIQUE (tenant_id, order_number);
 ```
 
-Cần kiểm tra **ràng buộc thực trong database**; annotation tự nó không đảm bảo database production đã cập nhật schema.
+Verify the **actual constraint in the database**; annotations alone do not guarantee production schemas have been updated.
 
-### NULL và unique constraint
+### NULLs and Unique Constraints
 
-Nếu `tenant_id` hoặc mã nghiệp vụ cho phép `NULL`, quy tắc unique đối với `NULL` có thể khác nhau theo DBMS. Khi cặp giá trị là định danh bắt buộc, nên dùng `NOT NULL` và ràng buộc unique hoặc primary key thích hợp, thay vì dựa vào ý nghĩa NULL mặc định.
+If `tenant_id` or a business code allows `NULL`, unique behavior for `NULL` varies across DBMSs. When a pair forms a mandatory identifier, enforce `NOT NULL` and an appropriate unique or primary key constraint instead of relying on default NULL semantics.
 
-### Chữ hoa, khoảng trắng và chuẩn hóa mã
+### Casing, Whitespace, and Code Normalization
 
-Giả sử tenant tạo mã `so-001` và `SO-001`. Chúng có được xem là trùng không? Điều này phụ thuộc quy tắc nghiệp vụ, collation và cách chuẩn hóa dữ liệu.
+Suppose a tenant creates `so-001` and `SO-001`. Should they count as duplicates? That depends on business rules, collation, and normalization.
 
-Nếu cần mã không phân biệt hoa/thường, phải thống nhất cách chuẩn hóa (ví dụ lưu normalized code) hoặc sử dụng index/collation phù hợp database. Unique constraint trên giá trị nguyên gốc chỉ thực thi đúng nghĩa của database đối với việc so sánh các giá trị ấy.
+If case-insensitive uniqueness is required, standardize normalization (such as storing a normalized code) or use database-appropriate indexes/collations. A unique constraint on raw values only enforces the database's exact comparison semantics for those values.
 
-### Soft delete và tái sử dụng mã
+### Soft Delete and Code Reuse
 
-Khi bản ghi có `deleted_at` hoặc `is_deleted`, doanh nghiệp có thể muốn cho phép tái sử dụng mã sau khi xóa mềm. Unique constraint `(tenant_id, code)` lúc này vẫn ngăn trùng với dòng đã soft delete.
+When rows have `deleted_at` or `is_deleted`, the business may want to allow reusing codes after soft deletion. A plain `(tenant_id, code)` unique constraint will still reject collisions with soft-deleted rows.
 
-Một số DBMS hỗ trợ partial/filtered unique index để áp dụng uniqueness chỉ cho dòng đang hoạt động; cách triển khai phụ thuộc database và chính sách lưu lịch sử. Không nên tùy tiện bỏ unique constraint chỉ vì thêm soft delete.
+Some DBMSs support partial/filtered unique indexes restricting uniqueness to active rows; implementation depends on database capabilities and history retention policies. Never blindly drop unique constraints simply because soft deletes were added.
 
-## 8. Quan hệ giữa entity phải bảo vệ ranh giới tenant
+## 8. Entity Associations Must Protect Tenant Boundaries
 
-Giả sử bảng `orders` và `order_items` dùng chung cho nhiều tenant.
+Suppose `orders` and `order_items` are shared across tenants.
 
-Nếu chỉ có khóa ngoại:
+With only:
 
 ```sql
 FOREIGN KEY (order_id) REFERENCES orders(id)
 ```
 
-và `id` là PK toàn cục, ràng buộc này bảo đảm order tồn tại, **nhưng không tự bảo đảm rằng `order_items.tenant_id` bằng `orders.tenant_id`**.
+and a global PK `id`, the constraint confirms the order exists, **yet does not ensure `order_items.tenant_id` equals `orders.tenant_id`**.
 
-Ví dụ sai cần ngăn:
+Invalid case to prevent:
 
 | item_id | item.tenant_id | order_id | order.tenant_id |
 | ---: | --- | ---: | --- |
 | 501 | `BETA` | 101 | `ACME` |
 
-Đây là quan hệ chéo tenant: item thuộc BETA nhưng liên kết đến order của ACME.
+This is a cross-tenant association: a BETA item linked to an ACME order.
 
-### Dùng foreign key kết hợp tenant
+### Using Composite Foreign Keys Including Tenant
 
-Với một bảng order có global ID:
+For an orders table with global IDs:
 
 ```sql
 CREATE TABLE orders (
@@ -564,15 +564,15 @@ CREATE TABLE order_items (
 );
 ```
 
-Tại đây `orders.id` vẫn là primary key toàn cục. Ràng buộc phụ `UNIQUE (tenant_id, id)` giúp cặp cột làm đích của composite foreign key theo các quy tắc khóa được database hỗ trợ.
+Here `orders.id` remains the global primary key. The secondary `UNIQUE (tenant_id, id)` constraint allows the column pair to serve as a composite foreign key target under database key rules.
 
-Một item của tenant BETA không thể tham chiếu order của ACME, vì cặp `(BETA, 101)` không tồn tại trong bảng `orders` nếu order 101 thuộc ACME.
+An item belonging to BETA cannot reference an order belonging to ACME, because `(BETA, 101)` does not exist in `orders` if order 101 belongs to ACME.
 
-Đây là một **ràng buộc toàn vẹn tham chiếu tại database**, độc lập với việc service có lọc tenant hay không.
+This provides **referential integrity enforcement inside the database**, independent of whether service queries filter by tenant.
 
-### Nếu dùng composite primary key
+### When Using a Composite Primary Key
 
-Với `orders` có `PRIMARY KEY (tenant_id, local_order_id)`, bảng con nên tham chiếu đủ cả hai trường:
+With `orders` having `PRIMARY KEY (tenant_id, local_order_id)`, child tables should reference both fields:
 
 ```sql
 CREATE TABLE orders (
@@ -593,61 +593,61 @@ CREATE TABLE order_items (
 );
 ```
 
-Trong mô hình này, một order của ACME có `local_order_id = 42` và một order của BETA có `local_order_id = 42` là hợp lệ. Cặp tenant + local ID được mang xuyên qua cả bảng cha và bảng con.
+In this model, ACME having `local_order_id = 42` and BETA having `local_order_id = 42` are both valid. The `(tenant, local ID)` pair flows consistently through parent and child tables.
 
-### Mapping quan hệ trong JPA
+### Mapping Associations in JPA
 
-Khi một foreign key chứa cả cột tenant và ID của entity liên quan, mapping JPA có thể dùng `@JoinColumns`; với `@EmbeddedId`, một số thiết kế còn dùng `@MapsId` để đồng bộ thành phần ID với quan hệ.
+When a foreign key spans both the tenant column and the related entity's ID, JPA mappings can use `@JoinColumns`; with `@EmbeddedId`, some designs also use `@MapsId` to keep ID components synchronized with the association.
 
-Cần bảo đảm không vô tình ánh xạ cùng cột hai lần với quyền ghi trái nhau. Cách tổ chức `insertable/updatable`, `@MapsId` và việc gán khóa phải phản ánh rõ ai quản lý giá trị tenant. Dù mapping ORM đúng, hãy giữ ràng buộc foreign key tương ứng trong DDL để database cũng ngăn tham chiếu chéo tenant.
+Ensure you do not inadvertently map the same column twice with conflicting writability. `insertable/updatable`, `@MapsId`, and key assignment must clearly express who owns the tenant value. Even with clean ORM mappings, keep matching foreign key constraints in DDL so the database also blocks cross-tenant links.
 
-## 9. Hibernate Persistence Context và danh tính trong multi-tenancy
+## 9. Hibernate Persistence Context and Identity in Multi-Tenancy
 
-Trong một `Session` stateful, Hibernate duy trì **Persistence Context** nhằm bảo đảm mỗi định danh entity chỉ có một managed instance trong context. Với multi-tenancy, cần hiểu **phiên nào thuộc tenant nào**.
+Within a stateful `Session`, Hibernate maintains a **Persistence Context** ensuring each entity identifier has at most one managed instance per context. In multi-tenancy, you must track **which session belongs to which tenant**.
 
-Một Session được cấu hình tenant ACME không nên tự thay đổi tenant giữa chừng để tiếp tục xử lý dữ liệu của BETA. Hibernate multi-tenancy được thiết kế dựa trên tenant context của session và cơ chế routing/filtering tương ứng.
+A Session opened for tenant ACME must not switch tenants mid-way to process BETA data. Hibernate multi-tenancy relies on the session's tenant context and matching routing/filtering mechanisms.
 
 ```text
 Session A (tenant = ACME)
-    -> Order có ID 42 thuộc ACME
+    -> Order with ID 42 belonging to ACME
 
 Session B (tenant = BETA)
-    -> Order có ID 42 thuộc BETA
+    -> Order with ID 42 belonging to BETA
 
-Dù dùng cùng SessionFactory:
-    Hai Session có Persistence Context riêng.
-    Hai bản ghi có thể cùng local ID nhưng khác tenant.
+Even sharing the same SessionFactory:
+    Both Sessions have separate Persistence Contexts.
+    Two records can share local IDs while belonging to different tenants.
 ```
 
-**L1 cache (first-level cache)** thuộc Persistence Context của session; việc chia sẻ một `SessionFactory` giữa hai tenant không biến chúng thành một bộ entity managed chung.
+The **L1 cache (first-level cache)** belongs to each session's Persistence Context; sharing one `SessionFactory` between two tenants does not merge their managed entity sets.
 
-### Có thể dùng `find(Entity.class, id)` không?
+### Can `find(Entity.class, id)` Be Used?
 
-Câu trả lời phụ thuộc mapping ID và cơ chế multi-tenancy:
+The answer depends on ID mapping and the multi-tenancy mechanism:
 
-- Với **composite ID** `(tenantId, localId)`, `find` phải nhận đúng đối tượng khóa tổng hợp.
-- Với **global ID và lọc tenant thủ công**, `find` theo global ID tự nó không buộc thêm tenant; phải xác minh quyền sở hữu bằng truy vấn theo tenant hoặc cơ chế thực thi tenant ở tầng persistence.
-- Với **Hibernate multi-tenancy tích hợp**, session đã có tenant identifier và provider có thể áp dụng routing/lọc theo loại chiến lược đang dùng. Vẫn cần đảm bảo tenant context được lấy từ nguồn đáng tin cậy.
+- With a **composite ID** `(tenantId, localId)`, `find` must receive the full composite key object.
+- With a **global ID and manual tenant filtering**, `find` by global ID alone does not filter by tenant; ownership must be checked via tenant-scoped queries or persistence-layer tenant enforcement.
+- With **built-in Hibernate multi-tenancy**, the session carries a tenant identifier and the provider applies routing/filtering per the configured strategy. Still verify the tenant context comes from a trusted source.
 
-Với một ứng dụng chỉ dùng `@Column(name = "tenant_id")` và không có cơ chế tự động nào khác, đừng giả định Hibernate sẽ tự thêm `WHERE tenant_id = ...`.
+If an app only adds `@Column(name = "tenant_id")` without any automatic filtering mechanism, never assume Hibernate automatically appends `WHERE tenant_id = ...`.
 
-### L2 cache và phạm vi tenant
+### L2 Cache and Tenant Scope
 
-Cache cấp hai, nếu được bật, có phạm vi dùng chung giữa nhiều session trong một `SessionFactory`. Cơ chế multi-tenancy của Hibernate phải bảo đảm cache key và cách phân biệt dữ liệu được thiết kế phù hợp để tránh trộn tenant.
+The second-level cache, if enabled, is shared across sessions within one `SessionFactory`. Hibernate's multi-tenancy mechanism must isolate cache keys and data appropriately to prevent cross-tenant mixing.
 
-Không nên tự tạo một cache key ứng dụng chỉ gồm `orderId` khi `orderId` chỉ duy nhất theo tenant. Khóa cache phải phản ánh đầy đủ identity của bản ghi:
+Never build an application cache key containing only `orderId` when `orderId` is only tenant-unique. Cache keys must include the full record identity:
 
 ```text
 cacheKey = (entityType, tenantId, localId)
 ```
 
-Với ID thật sự duy nhất toàn cục, cache key có thể chỉ cần global ID cho mục tiêu xác định bản ghi, nhưng **quyền truy cập theo tenant vẫn phải được thực thi** ở lớp truy cập dữ liệu.
+With truly globally unique IDs, a cache key might identify the record by global ID alone, yet **tenant-scoped access control must still be enforced** at the data access layer.
 
-## 10. Hibernate multi-tenancy: tenant identifier được gắn vào Session
+## 10. Hibernate Multi-Tenancy: Binding a Tenant Identifier to a Session
 
-Hibernate cung cấp những cơ chế multi-tenancy tùy phiên bản, ví dụ tenant-aware session, routing kết nối theo tenant và phân tách dữ liệu bằng cột tenant.
+Hibernate provides multi-tenancy features depending on version, such as tenant-aware sessions, connection routing by tenant, and column-based data partitioning.
 
-Một Session có thể được mở với tenant identifier đã xác định:
+A Session can be opened with an explicit tenant identifier:
 
 ```java
 try (Session session = sessionFactory
@@ -655,30 +655,30 @@ try (Session session = sessionFactory
         .tenantIdentifier("ACME")
         .openSession()) {
 
-    // Mọi thao tác được thực hiện trong tenant context đã chọn
-    // theo cấu hình multi-tenancy của SessionFactory.
+    // All operations run inside the selected tenant context
+    // per the SessionFactory's multi-tenancy configuration.
 }
 ```
 
-Chỉ truyền chuỗi `"ACME"` vào Session **không tự biến mapping chung thành an toàn** nếu ứng dụng chưa cấu hình chiến lược multi-tenancy tương ứng. Tenant identifier cần được tiêu thụ bởi cơ chế mapping/routing/filtering thích hợp.
+Merely passing `"ACME"` to the Session **does not magically make shared mappings safe** unless the application has configured a matching multi-tenancy strategy. The tenant identifier must be consumed by an active mapping, routing, or filtering mechanism.
 
-### 10.1. Separate schema/database: routing kết nối
+### 10.1. Separate Schema/Database: Connection Routing
 
-Trong cấu hình Hibernate multi-tenancy dành cho schema hoặc database riêng, các khái niệm như `MultiTenantConnectionProvider` và `CurrentTenantIdentifierResolver` có thể tham gia:
+In Hibernate multi-tenancy configurations for separate schemas or databases, components like `MultiTenantConnectionProvider` and `CurrentTenantIdentifierResolver` participate:
 
-- `CurrentTenantIdentifierResolver` giải quyết tenant hiện hành dựa trên context của request/transaction.
-- `MultiTenantConnectionProvider` cấp kết nối đúng database hoặc schema cho tenant.
-- `Session` được gắn tenant identifier khi làm việc với persistence unit.
+- `CurrentTenantIdentifierResolver` resolves the active tenant from the request/transaction context.
+- `MultiTenantConnectionProvider` supplies a connection targeting the tenant's database or schema.
+- `Session` is bound to the tenant identifier when interacting with the persistence unit.
 
-Cách chọn schema hoặc database tùy chiến lược và provider, có thể thông qua connection pool riêng, thiết lập schema trên connection, hoặc data source routing.
+Schema or database selection depends on strategy and provider—for instance, separate connection pools, setting schema on connections, or data source routing.
 
-Điểm cần đảm bảo: **connection đã dùng cho tenant A không được trả lại pool với trạng thái schema A rồi cấp cho tenant B mà không được reset/định tuyến đúng cách**. Đây là vấn đề cấu hình quản lý kết nối, không phải chỉ vấn đề annotation `@Id`.
+Critical invariant: **a connection used for tenant A must never be returned to the pool still pointing to schema A and handed to tenant B without proper reset or routing**. This is a connection management concern, not merely an `@Id` annotation issue.
 
-### 10.2. Shared schema: `@TenantId` trong Hibernate
+### 10.2. Shared Schema: `@TenantId` in Hibernate
 
-Ở các phiên bản Hibernate hỗ trợ (đặc biệt Hibernate 6 trở lên), `org.hibernate.annotations.TenantId` cho phép đánh dấu thuộc tính lưu tenant identifier trong mô hình phân tách theo cột.
+In supporting Hibernate versions (notably Hibernate 6+), `org.hibernate.annotations.TenantId` marks the property holding the tenant identifier in column-discriminator models.
 
-Ví dụ dành riêng cho mô hình dùng Hibernate có hỗ trợ `@TenantId`:
+Example specific to Hibernate versions supporting `@TenantId`:
 
 ```java
 import jakarta.persistence.Column;
@@ -720,69 +720,69 @@ public class TenantTask {
 }
 ```
 
-Khi mở Session gắn tenant ACME, Hibernate có thể quản lý việc đặt và ràng buộc tenant identifier cho entity theo cơ chế `@TenantId`. Đây là **tính năng riêng của Hibernate**, không phải annotation chuẩn Jakarta Persistence; cú pháp và điều kiện áp dụng phải phù hợp phiên bản thư viện.
+When opening a Session bound to tenant ACME, Hibernate can manage setting and constraining the tenant identifier on entities via `@TenantId`. This is a **Hibernate-specific feature**, not a standard Jakarta Persistence annotation; syntax and requirements must match your library version.
 
-**Không trộn hai chiến lược một cách ngẫu nhiên:** nếu đã dùng `@TenantId` để Hibernate quản lý tenant field, code nghiệp vụ không nên tùy tiện gán hoặc sửa `tenantId` như một thuộc tính bình thường. Nếu dự án dùng cơ chế lọc thủ công, `@Filter`, row-level security hoặc routing theo schema/database, cách cấu hình sẽ khác.
+**Do not mix strategies haphazardly:** if using `@TenantId` so Hibernate manages the tenant field, business code should not manually assign or mutate `tenantId` like an ordinary attribute. If the project uses manual filtering, `@Filter`, row-level security, or schema/database routing, configuration differs.
 
-### Giới hạn của cơ chế ORM tenant filtering
+### Limitations of ORM Tenant Filtering
 
-Cơ chế lọc ở mức ORM không thể được hiểu như một bảo đảm chung cho mọi đường truy cập:
+ORM-level filtering should not be assumed to cover every data access path:
 
-- Native SQL, JDBC thuần hoặc các batch SQL tự viết có thể không tự được thêm điều kiện tenant như truy vấn entity qua Hibernate.
-- Công việc chạy ngoài request như job nền cần tenant context riêng.
-- Đường truy cập dữ liệu qua service khác hoặc thao tác quản trị cần chính sách rõ.
-- Cache ứng dụng và báo cáo SQL tổng hợp cũng phải có khóa/phạm vi phù hợp.
+- Native SQL, raw JDBC, or hand-written SQL batches may not automatically receive tenant predicates the way Hibernate entity queries do.
+- Out-of-request work such as background jobs needs explicit tenant context setup.
+- Data paths through other services or administrative tools require clear policies.
+- Application caches and SQL aggregate reports must also enforce matching keys and scopes.
 
-Đối với shared schema, database row-level security (nếu hệ quản trị hỗ trợ và được cấu hình đúng) có thể bổ sung một lớp thực thi. Nó không thay thế việc xác định tenant đáng tin cậy và mapping/routing chính xác trong ứng dụng.
+For shared schemas, database row-level security (when supported by the DBMS and properly configured) can provide an extra enforcement layer. It does not replace trustworthy tenant resolution and accurate mapping/routing in the application.
 
-## 11. Tenant identifier phải lấy từ đâu?
+## 11. Where Must the Tenant Identifier Come From?
 
-Không nên lấy tenant identifier từ một tham số do client gửi rồi coi ngay đó là tenant có quyền truy cập.
+Never accept a client-sent parameter as the tenant identifier and immediately trust that the caller has access to that tenant.
 
-Ví dụ:
+Example:
 
 ```text
 GET /orders/42?tenantId=ACME
 ```
 
-Nếu người dùng đang thuộc BETA chỉ cần thay `tenantId=ACME` để đọc đơn hàng của ACME, việc lọc theo tenant vẫn không mang lại cách ly thực sự.
+If a user belonging to BETA can simply change `tenantId=ACME` to read ACME's order, tenant filtering fails to provide real isolation.
 
-Một quy trình thường có:
+A sound flow typically includes:
 
-1. **Xác thực** người dùng/service.
-2. **Xác định tổ chức hiện hành** từ membership, token đã được xác thực hoặc lựa chọn tenant đã được kiểm tra quyền.
-3. **Gắn tenant context** vào đơn vị công việc.
-4. **Mở/lấy Session phù hợp** và thực thi truy vấn.
-5. **Dọn context** khi xử lý kết thúc, tránh vô tình mang tenant cũ sang request tiếp theo.
+1. **Authenticate** the user or service.
+2. **Determine the active organization** from verified memberships, validated tokens, or an authorized tenant selection.
+3. **Bind tenant context** to the unit of work.
+4. **Open/acquire the matching Session** and run queries.
+5. **Clear context** when processing finishes to prevent leaking an old tenant onto subsequent requests.
 
 ```mermaid
 flowchart LR
-    REQ["HTTP request"] --> AUTH["Xác thực và kiểm tra membership"]
-    AUTH --> TENANT["Tenant context đã kiểm tra"]
+    REQ["HTTP request"] --> AUTH["Authenticate and verify membership"]
+    AUTH --> TENANT["Verified tenant context"]
     TENANT --> SESSION["Session / Transaction"]
-    SESSION --> QUERY["Query ràng buộc tenant"]
-    QUERY --> DB[("Dữ liệu tenant tương ứng")]
+    SESSION --> QUERY["Tenant-scoped query"]
+    QUERY --> DB[("Corresponding tenant data")]
 ```
 
-### Thread-local và xử lý bất đồng bộ
+### Thread-Local and Asynchronous Execution
 
-Một số hệ thống truyền tenant context bằng thread-local trong luồng xử lý request. Nếu chuyển công việc sang thread khác (`@Async`, executor, message consumer, job scheduler), thread-local không tự bảo đảm tenant context được truyền đúng.
+Some systems pass tenant context via thread-locals during request handling. When offloading work to another thread (`@Async`, executors, message consumers, job schedulers), thread-locals do not automatically propagate tenant context.
 
-Khi thực hiện async, cần thiết kế cơ chế truyền tenant identifier, kiểm tra quyền/ngữ cảnh và dọn context ở thread nhận việc. Không giữ một stateful `Session` dùng chung giữa hai thread để “mang theo tenant”; `Session` không được thiết kế cho truy cập đồng thời.
+For async work, explicitly pass the tenant identifier, re-verify permissions/context, and clean up context on the worker thread. Never share a stateful `Session` across two threads to "carry the tenant"; `Session` is not designed for concurrent access.
 
-### Tenant context và transaction
+### Tenant Context and Transactions
 
-Tenant thường nên được xác định trước khi transaction/persistence context bắt đầu. Đổi tenant giữa cùng một Session hoặc giữa chừng một transaction có thể khiến các entity đang managed và kết nối database không còn phù hợp với mục tiêu công việc.
+The tenant should normally be resolved before the transaction or persistence context begins. Switching tenants within the same Session or mid-transaction can leave managed entities and database connections mismatched with the intended work.
 
-Nếu một tác vụ quản trị phải xử lý nhiều tenant, tách thành các đơn vị công việc với tenant context riêng, trừ khi kiến trúc có cơ chế cross-tenant rõ ràng, được kiểm soát và kiểm chứng.
+If an admin task must process multiple tenants, split it into separate units of work with individual tenant contexts, unless the architecture has an explicit, controlled, and verified cross-tenant mechanism.
 
-## 12. Sinh định danh trong môi trường multi-tenant
+## 12. Generating Identifiers in a Multi-Tenant Environment
 
-Phạm vi của bộ phát ID không nhất thiết giống phạm vi khóa nghiệp vụ.
+The scope of an ID generator does not have to match the scope of a business key.
 
-### 12.1. Một global sequence cho shared schema
+### 12.1. A Global Sequence for a Shared Schema
 
-Giả sử `tenant_orders.id` do một sequence hoặc identity trên bảng chung sinh ra. Khi tenant ACME tạo bản ghi, ID nhận 101; BETA tạo tiếp nhận 102. Các ID không cần liên tiếp **trong từng tenant**.
+Suppose `tenant_orders.id` is issued by a shared sequence or table identity. When ACME creates a record, it receives 101; BETA next receives 102. IDs need not be consecutive **within each tenant**.
 
 ```text
 ACME -> id 101
@@ -791,39 +791,39 @@ ACME -> id 103
 BETA -> id 104
 ```
 
-Nếu `id` là primary key toàn bảng, đây là hành vi phù hợp. Mỗi tenant có thể có mã đơn hàng hiển thị `SO-001` riêng, do hệ thống cấp theo nghiệp vụ.
+When `id` is the table-wide primary key, this behavior is expected. Each tenant can still have its own display order number `SO-001` issued per business logic.
 
-**Không suy ra thứ tự hoặc số lượng đơn hàng của một tenant từ ID toàn hệ thống.** Bên cạnh đó, gap do rollback/sequence allocation khiến ID thường không liên tiếp ngay cả trong mô hình một tenant.
+**Do not infer a tenant's order count or order sequence from system-wide IDs.** Moreover, gaps from rollbacks or sequence allocations mean IDs are rarely gapless even in single-tenant setups.
 
-### 12.2. Local ID trong từng schema hoặc database
+### 12.2. Local IDs per Schema or Database
 
-Khi mỗi tenant dùng database hoặc schema riêng, các sequence/identity riêng có thể cùng sinh ID 1, 2, 3... Mỗi bản ghi có thể được nhận diện bằng:
+When each tenant uses its own database or schema, separate sequences/identities can each generate IDs 1, 2, 3... Each record can be identified globally by:
 
 ```text
 (tenantId = ACME, id = 42)
 (tenantId = BETA, id = 42)
 ```
 
-Nếu sau này gom dữ liệu vào một bảng chung với primary key `id` đơn cột, hai dòng `id = 42` sẽ xung đột. Cần chuẩn bị ánh xạ ID mới, composite key hoặc global UUID trong quy trình di chuyển.
+If data is later consolidated into one shared table with a single-column `id` primary key, both `id = 42` rows will collide. Plan ID remapping, composite keys, or global UUIDs as part of the merge procedure.
 
-### 12.3. Local ID theo tenant trong cùng một bảng
+### 12.3. Per-Tenant Local IDs in a Shared Table
 
-Nếu bảng chung dùng khóa `PRIMARY KEY (tenant_id, local_id)`, ứng dụng phải có cơ chế cấp `local_id` riêng theo tenant, nếu business yêu cầu mỗi tenant có dãy độc lập.
+If a shared table uses `PRIMARY KEY (tenant_id, local_id)`, the application needs a mechanism issuing `local_id` per tenant if the business requires independent per-tenant sequences.
 
-**Không dùng `SELECT MAX(local_id) + 1 WHERE tenant_id = ?` trong nhiều writer mà không có cơ chế đồng bộ**. Hai transaction cùng tenant có thể đọc cùng MAX và cố chèn cùng giá trị.
+**Never use `SELECT MAX(local_id) + 1 WHERE tenant_id = ?` across concurrent writers without proper synchronization.** Two transactions in the same tenant can read the same MAX and try to insert identical values.
 
-Có thể thiết kế:
+Valid approaches include:
 
-- Bảng cấp số theo tenant, với mỗi tenant một dòng được cập nhật trong transaction có khóa phù hợp.
-- Generator tùy chỉnh được kiểm soát concurrency.
-- Sequence riêng theo schema/tenant nếu kiến trúc cho phép.
-- Mã được cấp bên ngoài và kiểm tra unique.
+- A per-tenant counter table, updating each tenant's row inside a properly locked transaction.
+- A custom concurrency-controlled generator.
+- Separate sequences per schema/tenant if architecture permits.
+- Externally issued codes backed by unique constraints.
 
-Không nên kỳ vọng `@GeneratedValue(strategy = IDENTITY)` tiêu chuẩn sẽ tự sinh một dãy tăng độc lập cho **mỗi tenant trong cùng một cột của bảng shared schema**. `IDENTITY` thường thuộc về cột hoặc bảng tại database, còn yêu cầu local counter theo tenant là một bài toán khác.
+Do not expect standard `@GeneratedValue(strategy = IDENTITY)` to maintain independent ascending sequences **per tenant inside one column of a shared-schema table**. `IDENTITY` belongs to the database column/table, whereas per-tenant local counters are a different problem.
 
-### 12.4. UUID toàn hệ thống
+### 12.4. System-Wide UUIDs
 
-UUID có thể tạo ID trước khi lưu, hữu ích khi nhiều dịch vụ độc lập hoặc nhiều database phải trao đổi sự kiện.
+UUIDs can be generated before saving, useful when independent services or databases exchange events.
 
 ```java
 import java.util.UUID;
@@ -831,26 +831,26 @@ import java.util.UUID;
 UUID globalId = UUID.randomUUID();
 ```
 
-Nếu ứng dụng gán giá trị này vào `@Id`, đó là **assigned identifier**. Nếu sử dụng `@GeneratedValue(strategy = GenerationType.UUID)` với phiên bản Jakarta Persistence hỗ trợ, provider sinh giá trị UUID. UUID hạn chế nguy cơ collision khi dữ liệu được tạo phân tán, nhưng ràng buộc primary key ở database vẫn cần tồn tại.
+If the application sets this value onto `@Id`, it is an **assigned identifier**. If using `@GeneratedValue(strategy = GenerationType.UUID)` on a supporting Jakarta Persistence version, the provider generates the UUID. UUIDs reduce collision risk across distributed creation, yet database primary key constraints remain necessary.
 
-Ngay cả với global UUID, endpoint truy cập dữ liệu vẫn cần xác minh tenant sở hữu entity; UUID khó đoán không phải một phương thức phân quyền.
+Even with global UUIDs, data-access endpoints must still verify the tenant owning the entity; an unguessable UUID is not an authorization check.
 
-### Bảng lựa chọn
+### Selection Table
 
-| Kiến trúc và mục tiêu | Cách cấp ID thường hợp lý |
+| Architecture and Goal | Typically Suitable ID Approach |
 | --- | --- |
-| Shared schema, PK toàn bảng, cần CRUD đơn giản | `IDENTITY` hoặc `SEQUENCE` chung |
-| Shared schema, cần insert batching cao | `SEQUENCE`/generator cấp trước INSERT khi DB hỗ trợ |
-| Shared schema, ID cục bộ từng tenant | Composite PK + cơ chế cấp local ID an toàn |
-| Schema/database riêng, không yêu cầu ID dùng chung | Sequence/identity cục bộ từng tenant |
-| Dữ liệu sẽ được gộp từ nhiều database | Global UUID hoặc thiết kế mapping ID lại khi hợp nhất |
-| Mã hóa đơn cần tăng tuần tự theo tenant | Bộ cấp số nghiệp vụ riêng, không suy ra từ primary key toàn cục |
+| Shared schema, table-wide PK, simple CRUD | Shared `IDENTITY` or `SEQUENCE` |
+| Shared schema, high insert batching needed | `SEQUENCE`/pre-insert generator when supported by DB |
+| Shared schema, tenant-local IDs | Composite PK + concurrency-safe local ID issuer |
+| Separate schema/database, no shared ID required | Per-tenant local sequence/identity |
+| Data will later merge across multiple databases | Global UUIDs or planned ID remapping upon merge |
+| Invoice numbers must increment per tenant | Dedicated business numbering service, never derived from global PK |
 
-## 13. Định danh nghiệp vụ và số chứng từ theo tenant
+## 13. Business Identifiers and Document Numbers per Tenant
 
-Một **invoice number** khác với primary key nội bộ.
+An **invoice number** differs from an internal primary key.
 
-Ví dụ:
+Example:
 
 ```text
 Tenant ACME:
@@ -862,27 +862,27 @@ Tenant BETA:
     Invoice number: INV-2026-0001
 ```
 
-Hai invoice number trùng nhau giữa tenants là hợp lệ. Unique constraint cần là:
+Duplicate invoice numbers across tenants are valid. The unique constraint should be:
 
 ```sql
 UNIQUE (tenant_id, invoice_number)
 ```
 
-Nếu muốn số chứng từ tăng theo tenant và năm, phải xác định cả ba phần của phạm vi:
+If document numbers must increment per tenant and fiscal year, define all three scope parts:
 
 ```text
 (tenant_id, fiscal_year, sequence_number)
 ```
 
-Hệ thống có thể đặt unique trên các cột riêng hoặc trên mã đã chuẩn hóa theo quy tắc nghiệp vụ. Nhưng **primary key** không cần trực tiếp là số chứng từ. Khi số chứng từ bị hủy, được lưu nháp hoặc chỉ cấp lúc phát hành, quy trình nghiệp vụ thường khác thời điểm tạo entity.
+The system can place unique constraints on the separate columns or on a normalized formatted code per business rules. The **primary key** does not have to be the document number itself. When documents are voided, saved as drafts, or only numbered upon issuance, business lifecycles differ from entity creation timing.
 
-Trong một số ngành có quy định đánh số hóa đơn không có lỗ hổng, sequence database thông thường có thể không đáp ứng. Rollback, caching và allocation có thể làm ID bị nhảy số. Đây là lý do nên tách **định danh kỹ thuật** khỏi **số thứ tự nghiệp vụ** nếu yêu cầu pháp lý/vận hành khác nhau.
+In regulated industries requiring gapless invoice numbering, regular database sequences often cannot satisfy that rule. Rollbacks, caching, and preallocation cause gaps. This is why **technical identifiers** should be separated from **business sequence numbers** whenever legal or operational requirements diverge.
 
-## 14. Truy vấn, repository và thao tác cập nhật đúng tenant
+## 14. Queries, Repositories, and Tenant-Safe Updates
 
-Với shared schema và lọc tenant thủ công, repository nên diễn đạt phạm vi trong câu truy vấn.
+With shared schemas and manual tenant filtering, repositories should express scope directly in queries.
 
-### Truy vấn entity
+### Entity Queries
 
 ```java
 public interface TenantOrderRepository
@@ -900,11 +900,11 @@ public interface TenantOrderRepository
 }
 ```
 
-Ở đây `findByIdAndTenantId` thể hiện ý định lấy order thuộc một tenant cụ thể. Cơ chế Spring Data tạo query theo tên property của entity.
+Here `findByIdAndTenantId` expresses the intent to retrieve an order belonging to a specific tenant. Spring Data derives the query from entity property names.
 
-Nếu dùng `findById(id)` của repository trong mô hình không có tenant filtering tích hợp, phải nhận thức rằng nó chỉ tìm theo ID. Nếu global ID đủ xác định record, truy vấn có thể trả về order của bất kỳ tenant nào khi caller biết ID.
+If calling the repository's `findById(id)` in a model without built-in tenant filtering, recognize that it searches purely by ID. When global IDs uniquely locate rows, that query can return an order from any tenant if the caller knows the ID.
 
-### Cập nhật theo tenant
+### Tenant-Scoped Updates
 
 ```java
 @Transactional
@@ -922,41 +922,41 @@ public void renameOrder(
         .getResultStream()
         .findFirst()
         .orElseThrow(() ->
-            new IllegalArgumentException("Order không tồn tại"));
+            new IllegalArgumentException("Order does not exist"));
 
     order.changeOrderNumber(newNumber);
 }
 ```
 
-Ví dụ giả định `TenantOrder` có phương thức domain `changeOrderNumber(String)` được cài đặt để thay đổi `orderNumber` và kiểm tra định dạng. Vì entity đang managed, Hibernate dirty checking có thể ghi thay đổi khi flush; unique constraint của database vẫn kiểm soát trường hợp số đơn hàng mới bị trùng trong tenant.
+This assumes `TenantOrder` defines a domain method `changeOrderNumber(String)` to update `orderNumber` and validate format. Because the entity is managed, Hibernate dirty checking writes the update at flush; the database unique constraint still guards against duplicate order numbers within the tenant.
 
-### Bulk update và delete
+### Bulk Updates and Deletes
 
-Với JPQL bulk operation hoặc native SQL, câu lệnh phải ràng buộc tenant nếu cơ chế ORM hiện tại không tự áp dụng phạm vi:
+For JPQL bulk operations or native SQL, statements must explicitly constrain the tenant if the active ORM mechanism does not automatically inject the scope:
 
 ```java
 int affected = entityManager.createQuery(
         "update TenantOrder o " +
         "set o.description = :description " +
         "where o.tenantId = :tenantId and o.id = :id")
-    .setParameter("description", "Đã xác nhận")
+    .setParameter("description", "Confirmed")
     .setParameter("tenantId", trustedTenantId)
     .setParameter("id", orderId)
     .executeUpdate();
 ```
 
-Bulk update/delete có thể bỏ qua trạng thái entity managed và dirty checking từng object. Sau bulk operation, managed entities đã tải có thể giữ giá trị cũ; cần chọn cách refresh/clear phù hợp và kiểm soát transaction.
+Bulk updates/deletes bypass managed entity state and per-object dirty checking. Afterward, previously loaded managed entities may hold stale values; handle refreshing/clearing and transaction boundaries accordingly.
 
-### Native SQL và báo cáo tổng hợp
+### Native SQL and Aggregate Reports
 
-Các báo cáo kiểu:
+Queries like:
 
 ```sql
 SELECT COUNT(*)
 FROM orders;
 ```
 
-có ý nghĩa toàn hệ thống. Nếu người dùng chỉ được xem dữ liệu tenant ACME, truy vấn phải có phạm vi phù hợp:
+operate system-wide. If a user may only view ACME data, the query must be scoped properly:
 
 ```sql
 SELECT COUNT(*)
@@ -964,61 +964,61 @@ FROM orders
 WHERE tenant_id = :tenant_id;
 ```
 
-Khi dùng native SQL, JDBC thuần hoặc công cụ BI, điều kiện tenant phải được bảo đảm bằng truy vấn, row-level security hoặc kiến trúc cách ly tương ứng. Không mặc định Hibernate entity filtering sẽ áp dụng cho mọi SQL.
+When using native SQL, plain JDBC, or BI tools, tenant predicates must be enforced in the query, via row-level security, or by isolation architecture. Never assume Hibernate entity filtering applies to arbitrary SQL.
 
-## 15. Unique constraint và vấn đề đồng thời
+## 15. Unique Constraints and Concurrency
 
-Kiểm tra “chưa có mã” trong service có thể cho phản hồi thân thiện, nhưng **không thay thế unique constraint**.
+Checking "code does not exist" in a service provides friendly feedback, yet **does not replace a unique constraint**.
 
-Giả sử tenant ACME chưa có order `SO-010`:
+Suppose ACME does not yet have order `SO-010`:
 
 ```text
 Transaction A: exists(ACME, SO-010) -> false
 Transaction B: exists(ACME, SO-010) -> false
-Transaction A: INSERT ACME / SO-010 -> thành công
-Transaction B: INSERT ACME / SO-010 -> bị DB từ chối
+Transaction A: INSERT ACME / SO-010 -> succeeds
+Transaction B: INSERT ACME / SO-010 -> rejected by DB
 ```
 
-Cả hai lượt kiểm tra trước đó đều đúng tại thời điểm đọc, nhưng không thể ngăn race condition. Database phải giữ:
+Both checks were accurate at read time, yet cannot stop the race condition. The database must enforce:
 
 ```sql
 UNIQUE (tenant_id, order_number)
 ```
 
-Sau đó ứng dụng xử lý lỗi constraint theo ngữ cảnh:
+The application then handles constraint errors in context:
 
-- Nếu người dùng tạo trùng mã, trả về lỗi nghiệp vụ phù hợp.
-- Nếu tác vụ có thể sinh mã khác, phát mã mới và thử lại trong transaction/đơn vị công việc hợp lệ.
-- Nếu sự kiện được gửi lặp, thiết kế idempotency key hoặc deduplication có phạm vi tenant phù hợp.
+- If a user supplied a duplicate code, return an appropriate business error.
+- If a background task can generate another code, draw a new code and retry in a valid transaction/unit of work.
+- If duplicate events arrive, design tenant-scoped idempotency keys or deduplication.
 
-Đừng dựa vào `synchronized` của một JVM để giữ unique cho hệ thống có nhiều instance.
+Never rely on `synchronized` within a single JVM to enforce uniqueness in a multi-instance deployment.
 
-### Optimistic locking và uniqueness là hai bài toán khác
+### Optimistic Locking and Uniqueness Solve Different Problems
 
-`@Version` giúp phát hiện cập nhật đồng thời trên **cùng một entity**, còn unique constraint ngăn **hai entity khác nhau** trùng business key trong tenant.
+`@Version` detects concurrent updates to **the same entity**, whereas unique constraints prevent **two different entities** from sharing a business key inside a tenant.
 
 ```java
 @Version
 private Long version;
 ```
 
-Một entity có thể vừa dùng version để chống lost update, vừa dùng `UNIQUE (tenant_id, order_number)` để chống duplicate. Hai cơ chế bổ sung cho nhau.
+An entity can use both version fields to prevent lost updates and `UNIQUE (tenant_id, order_number)` to prevent duplicates. The two mechanisms complement each other.
 
-## 16. Ranh giới tenant trong khóa ngoại, index và phân vùng
+## 16. Tenant Boundaries in Foreign Keys, Indexes, and Partitioning
 
-Các ràng buộc không nên chỉ được thiết kế ở bảng chính mà bỏ qua đường dẫn truy cập quan hệ.
+Constraints should not be designed only on main tables while neglecting relational paths.
 
-### Khóa ngoại
+### Foreign Keys
 
-Với shared schema:
+With a shared schema:
 
-- Nếu khóa đích theo tenant, FK phải mang tenant cùng local ID.
-- Nếu khóa đích global, FK đơn cột có thể đủ để xác nhận tồn tại nhưng không ngăn bảng con ghi tenant khác. Có thể thêm composite FK để bảo vệ ranh giới như phần trước.
-- Nếu một quan hệ được phép cross-tenant (ví dụ danh mục chung), phải biểu diễn rõ loại quan hệ này và quyền truy cập thay vì vô tình dùng điều kiện tenant cho mọi bảng.
+- If the target key is tenant-scoped, FKs must carry tenant alongside local ID.
+- If the target key is global, a single-column FK confirms existence yet does not block child rows from recording a different tenant. Add composite FKs to enforce boundaries as shown earlier.
+- If cross-tenant associations are intentionally allowed (e.g., shared reference catalogs), model those associations and access rules explicitly rather than blindly applying tenant predicates to every table.
 
-### Chỉ mục
+### Indexes
 
-Các truy vấn phổ biến:
+Common queries:
 
 ```sql
 SELECT *
@@ -1027,79 +1027,79 @@ WHERE tenant_id = ?
   AND order_number = ?;
 ```
 
-thường được hưởng lợi từ index bắt đầu bằng `tenant_id` hoặc unique index theo cặp `(tenant_id, order_number)`. Tuy nhiên thứ tự cột trong composite index cần xét selectivity, mẫu truy vấn và đặc điểm database; không có một thứ tự tốt nhất cho mọi workload.
+often benefit from indexes leading with `tenant_id` or a unique index on `(tenant_id, order_number)`. However, composite index column order should account for selectivity, query patterns, and database behavior; no single column order fits every workload.
 
-### Partitioning và sharding
+### Partitioning and Sharding
 
-Khi bảng rất lớn, ứng dụng có thể partition/shard dữ liệu theo tenant hoặc nhóm tenant. Lúc đó:
+When tables grow very large, applications may partition or shard data by tenant or tenant group. In that case:
 
-- Global ID phải được tạo sao cho không đụng giữa shard, nếu các shard sau này có thể hợp nhất.
-- Local ID phải luôn đi kèm tenant/shard key khi được truyền qua API hoặc message.
-- Foreign key liên shard có thể không được database bảo vệ như cùng một database; ứng dụng cần quy tắc toàn vẹn dữ liệu và xử lý lỗi.
-- Unique constraint trong database phân vùng có thể có yêu cầu riêng về partition key, tùy DBMS.
+- Global IDs must be generated without cross-shard collisions if shards may ever merge later.
+- Local IDs must always travel alongside the tenant/shard key across APIs and messages.
+- Cross-shard foreign keys may not be enforced by the database as within a single database; the application needs integrity rules and error handling.
+- Unique constraints on partitioned tables may require including the partition key, depending on the DBMS.
 
-Các quyết định sharding nên đến từ nhu cầu mở rộng thực tế, không chỉ do muốn sử dụng một kiểu `@Id` cụ thể.
+Sharding decisions should stem from real scaling needs, not merely to accommodate a specific `@Id` type.
 
-## 17. Di chuyển tenant: đổi mô hình lưu trữ và định danh
+## 17. Migrating Tenants: Changing Storage Models and Identifiers
 
-Giả sử ban đầu mỗi tenant có database riêng:
+Suppose each tenant initially had its own database:
 
 ```text
 ACME.orders(id=1)
 BETA.orders(id=1)
 ```
 
-Sau này muốn gộp vào một bảng `orders` có `id BIGINT PRIMARY KEY`. Nếu import cả hai dòng với `id=1`, sẽ vi phạm khóa chính.
+Later you want to consolidate into one `orders` table with `id BIGINT PRIMARY KEY`. Importing both rows with `id=1` causes a primary key violation.
 
-### Ba cách xử lý thường gặp
+### Three Common Approaches
 
-**Cách A: chuyển sang composite key**
+**Approach A: Switch to a composite key**
 
-Tạo khóa `(tenant_id, local_id)`. Khi gộp:
+Use `(tenant_id, local_id)`. Upon merging:
 
 ```text
 (ACME, 1)
 (BETA, 1)
 ```
 
-là hai khóa khác nhau. Nhưng phải sửa mapping Hibernate, khóa ngoại, repository API và các hệ thống tham chiếu ID.
+are distinct keys. However, Hibernate mappings, foreign keys, repository APIs, and external ID references must be updated.
 
-**Cách B: cấp global surrogate ID mới**
+**Approach B: Issue new global surrogate IDs**
 
-Khi nhập, tạo global ID mới:
+During import, assign fresh global IDs:
 
 ```text
 ACME/local 1 -> global 10001
 BETA/local 1 -> global 20001
 ```
 
-Lưu bảng ánh xạ từ `(tenantId, oldId)` đến `globalId` để cập nhật foreign keys và tham chiếu từ hệ thống khác.
+Maintain a mapping table from `(tenantId, oldId)` to `globalId` to rewrite foreign keys and references from external systems.
 
-**Cách C: sử dụng UUID toàn hệ thống từ đầu**
+**Approach C: Use system-wide UUIDs from the beginning**
 
-Nếu UUID được sinh theo chính sách toàn cục ngay từ trước, việc hợp nhất có thể giảm nguy cơ xung đột ID. Dù vậy vẫn phải xử lý schema, quan hệ và kiểm tra tính toàn vẹn.
+If UUIDs were generated under a global policy from the start, merging avoids most ID collisions. Even so, schemas, associations, and integrity checks still need careful handling.
 
-### Điều cần tính trước khi migrate
+### Pre-Migration Checklist
 
-1. Các tenant có được phép trùng mã nghiệp vụ không?
-2. Những cột nào là primary key; cột nào chỉ là business key?
-3. Foreign key hiện tại có bao gồm tenant không?
-4. Có ID nào đang được đưa ra ngoài qua URL, message queue hoặc file export?
-5. Dữ liệu lịch sử có lưu tenant identifier ổn định không?
-6. Đích mới có bảo vệ được các unique constraints tương ứng không?
-7. Sau import, sequence/identity generator có được đưa vượt qua ID lớn nhất hoặc tái cấu hình đúng chưa?
+1. Are tenants allowed to share duplicate business codes?
+2. Which columns are primary keys, and which are purely business keys?
+3. Do existing foreign keys include the tenant column?
+4. Are any IDs exposed externally in URLs, message queues, or exported files?
+5. Does historical data store a stable tenant identifier?
+6. Will the new target enforce all corresponding unique constraints?
+7. After import, have sequences/identity generators been advanced past the maximum ID or reconfigured properly?
 
-Đổi `@Id` trong Java mà không di chuyển dữ liệu và khóa ngoại không giải quyết được việc gộp tenant.
+Changing `@Id` in Java without migrating data and foreign keys will not solve tenant consolidation.
 
-## 18. Ví dụ tổng hợp: hệ thống bán hàng cho nhiều tổ chức
+## 18. Comprehensive Example: Multi-Tenant Sales System
 
-Giả sử một SaaS có ba yêu cầu:
+Suppose a SaaS application has three requirements:
 
-- Mỗi đơn hàng có global ID nội bộ để các service trao đổi.
-- Mỗi tổ chức được dùng số đơn hàng riêng, ví dụ cả ACME và BETA đều có `SO-0001`.
-- Một order item không được trỏ sang order thuộc tenant khác.
+- Every order has an internal global ID for inter-service exchange.
+- Each organization uses its own order numbers—e.g., both ACME and BETA can have `SO-0001`.
+- An order item must never point to an order owned by another tenant.
 
-Thiết kế shared schema:
+Shared-schema design:
 
 ```sql
 CREATE TABLE sales_orders (
@@ -1126,7 +1126,7 @@ CREATE TABLE sales_order_items (
 );
 ```
 
-Entity đơn hàng:
+Order entity:
 
 ```java
 import jakarta.persistence.Column;
@@ -1192,153 +1192,153 @@ public class SalesOrder {
 }
 ```
 
-Với schema và mapping này:
+With this schema and mapping:
 
-- Global ID giúp mỗi order có PK duy nhất trong bảng chung.
-- `UNIQUE (tenant_id, order_number)` thể hiện phạm vi mã nghiệp vụ.
-- `UNIQUE (tenant_id, id)` làm khóa đích cho FK kết hợp tenant.
-- `sales_order_items` không thể liên kết sang order khác tenant nếu database bảo đảm constraint.
-- `@Version` hỗ trợ phát hiện sửa đồng thời trong các transaction.
-- Truy vấn service vẫn phải lọc hoặc ràng buộc tenant vì `@Column` không tự bảo đảm isolation.
+- The global ID gives each order a unique PK in the shared table.
+- `UNIQUE (tenant_id, order_number)` enforces business-code scope.
+- `UNIQUE (tenant_id, id)` serves as the target key for the tenant-scoped composite FK.
+- `sales_order_items` cannot link to an order from another tenant as long as the database enforces constraints.
+- `@Version` detects concurrent edits across transactions.
+- Service queries must still filter or enforce tenant scope because `@Column` does not provide automatic isolation.
 
-### Luồng tạo đơn hàng
-
-```text
-1. Người dùng được xác thực, có quyền làm việc ở ACME.
-2. Ứng dụng chọn trustedTenantId = ACME.
-3. Tạo SalesOrder(ACME, SO-0001).
-4. persist; Hibernate/database cấp global ID.
-5. INSERT có tenant_id = ACME.
-6. DB kiểm tra UNIQUE (tenant_id, order_number).
-7. Transaction commit.
-```
-
-### Luồng truy cập đơn hàng
+### Order Creation Flow
 
 ```text
-1. Request yêu cầu order ID 101.
-2. Hệ thống lấy trustedTenantId từ context đã xác thực.
-3. Query theo (id=101, tenant_id=ACME).
-4. Nếu không có dòng phù hợp, trả về kết quả không tìm thấy/không được phép
-   theo chính sách API.
-5. Nếu có, xử lý entity trong transaction và persistence context phù hợp.
+1. User is authenticated and authorized to act in ACME.
+2. Application resolves trustedTenantId = ACME.
+3. Instantiate SalesOrder(ACME, SO-0001).
+4. persist; Hibernate/database issues global ID.
+5. INSERT includes tenant_id = ACME.
+6. DB checks UNIQUE (tenant_id, order_number).
+7. Transaction commits.
 ```
 
-### Luồng tạo order item
+### Order Access Flow
 
 ```text
-1. Xác định order thuộc tenant ACME.
-2. INSERT item với tenant_id=ACME và order_id=101.
-3. Composite foreign key bảo đảm (ACME, 101) tồn tại trong sales_orders.
-4. Nếu cố gán item tenant BETA tới order 101 của ACME,
-   database từ chối vì không có khóa đích (BETA, 101).
+1. Request asks for order ID 101.
+2. System obtains trustedTenantId from authenticated context.
+3. Query by (id=101, tenant_id=ACME).
+4. If no matching row exists, return not-found / forbidden
+   per API policy.
+5. If found, process entity inside appropriate transaction and persistence context.
 ```
 
-Cách phối hợp này sử dụng ràng buộc ở **nhiều lớp**: request tenant context, câu truy vấn ORM, unique constraint, foreign key và transaction. Mỗi lớp giải quyết một phần vấn đề khác nhau.
+### Order Item Creation Flow
 
-## 19. Những lỗi thường gặp khi định danh đa tổ chức
+```text
+1. Verify order belongs to tenant ACME.
+2. INSERT item with tenant_id=ACME and order_id=101.
+3. Composite foreign key verifies (ACME, 101) exists in sales_orders.
+4. Attempting to link a BETA item to ACME's order 101
+   is rejected by the database because target key (BETA, 101) does not exist.
+```
 
-### Lỗi 1: đánh đồng global ID với quyền truy cập toàn cục
+This coordination enforces constraints across **multiple layers**: request tenant context, ORM queries, unique constraints, foreign keys, and transactions. Each layer addresses a distinct part of the problem.
 
-Có global ID `id=101` không có nghĩa tenant nào cũng có quyền đọc record 101. Cần lọc tenant và kiểm tra quyền, ngay cả khi identifier không trùng.
+## 19. Common Mistakes with Multi-Tenant Identifiers
 
-### Lỗi 2: dùng unique đơn cột cho mã chỉ duy nhất theo tenant
+### Mistake 1: Equating Global IDs with Global Access Rights
 
-`UNIQUE (order_number)` vô tình chặn hai tenant dùng cùng `SO-0001`. Sửa phạm vi bằng `UNIQUE (tenant_id, order_number)` và migration tương ứng.
+Having global ID `id=101` does not mean any tenant may read record 101. Filter by tenant and verify authorization, even when identifiers never collide.
 
-### Lỗi 3: khóa ngoại chỉ kiểm tra order tồn tại
+### Mistake 2: Using a Single-Column Unique Constraint for Tenant-Scoped Codes
 
-`FOREIGN KEY (order_id) REFERENCES orders(id)` không tự ngăn item của tenant B liên kết order của tenant A nếu hai bảng có tenant column riêng. Cân nhắc FK kết hợp tenant.
+`UNIQUE (order_number)` accidentally prevents two tenants from sharing `SO-0001`. Fix the scope with `UNIQUE (tenant_id, order_number)` and a matching migration.
 
-### Lỗi 4: chỉ thêm field `tenantId` vào entity rồi cho rằng Hibernate tự lọc
+### Mistake 3: Foreign Keys Checking Only Order Existence
 
-`@Column(name = "tenant_id")` là mapping cột, không phải cơ chế multitenancy tự động. Truy vấn và thao tác cập nhật phải ràng buộc tenant, hoặc cấu hình Hibernate tenant filtering/routing phù hợp.
+`FOREIGN KEY (order_id) REFERENCES orders(id)` does not prevent a tenant B item from linking to a tenant A order when both tables carry separate tenant columns. Consider tenant-scoped composite FKs.
 
-### Lỗi 5: giữ Session và đổi tenant identifier giữa chừng
+### Mistake 4: Adding a `tenantId` Field and Assuming Hibernate Auto-Filters
 
-Entity và cache cấp một đã gắn với context hiện tại. Không tái sử dụng stateful Session của ACME như Session của BETA. Tạo/lấy session đúng tenant cho đơn vị công việc mới.
+`@Column(name = "tenant_id")` is a column mapping, not automatic multi-tenancy. Queries and updates must constrain tenant explicitly, or Hibernate tenant filtering/routing must be properly configured.
 
-### Lỗi 6: tạo local ID bằng `MAX(id) + 1`
+### Mistake 5: Keeping a Session and Switching Tenant Identifiers Mid-Flight
 
-Hai giao dịch song song trong cùng tenant có thể tạo cùng ID. Dùng bộ cấp số concurrency-safe và primary key/unique constraint.
+Entities and first-level cache belong to the active context. Never reuse ACME's stateful Session as BETA's Session. Open/acquire a properly scoped session for each unit of work.
 
-### Lỗi 7: chuyển data sang shared schema mà không ánh xạ lại ID
+### Mistake 6: Generating Local IDs with `MAX(id) + 1`
 
-Hai database tenant đều có ID 42; gộp vào một bảng với `PRIMARY KEY (id)` sẽ va chạm. Cần một kế hoạch composite key, remap hoặc global ID.
+Two concurrent transactions in the same tenant can compute identical IDs. Use concurrency-safe issuers and primary key/unique constraints.
 
-### Lỗi 8: cache ứng dụng chỉ dùng local ID
+### Mistake 7: Moving Data to a Shared Schema Without Remapping IDs
 
-Nếu cache `Order#42` bằng key `"42"` mà bỏ tenant, BETA có thể nhận dữ liệu được cache từ ACME. Dùng key đủ tenant và entity identity; kiểm soát cả các cache ngoài Hibernate.
+Two tenant databases both have ID 42; merging into a table with `PRIMARY KEY (id)` collides. Plan composite keys, ID remapping, or global IDs.
 
-### Lỗi 9: bulk SQL hoặc báo cáo không ràng buộc tenant
+### Mistake 8: Application Caches Keyed Only by Local ID
 
-Cơ chế Hibernate có thể bảo vệ một số thao tác entity, nhưng JDBC thuần/native SQL hoặc công cụ báo cáo chưa chắc theo cùng luật. Kiểm tra đầy đủ các đường đọc/ghi, nhất là công việc nền và admin tools.
+Caching `Order#42` under key `"42"` without tenant lets BETA read ACME's cached data. Include full tenant and entity identity in cache keys, including caches outside Hibernate.
 
-### Lỗi 10: tenant ID được client tự quyết
+### Mistake 9: Bulk SQL or Reports Omitting Tenant Predicates
 
-Nếu API tin giá trị `tenantId` từ query/header mà không xác minh membership, người dùng có thể chuyển tổ chức chỉ bằng thay chuỗi. Tenant hiện hành phải được xác định từ ngữ cảnh đã xác thực và kiểm tra quyền.
+Hibernate mechanisms may protect some entity operations, yet raw JDBC, native SQL, or reporting tools may bypass them. Audit all read/write paths, especially background jobs and admin tools.
 
-### Lỗi 11: bỏ qua unique constraint khi có `exists...`
+### Mistake 10: Letting Clients Dictate the Tenant ID
 
-Hai request có thể cùng kiểm tra chưa tồn tại rồi cùng insert. Ràng buộc database vẫn cần có để bảo vệ dưới concurrency; ứng dụng xử lý lỗi thích hợp.
+If an API trusts a `tenantId` from a query parameter or header without verifying membership, users can switch organizations just by editing a string. Always derive the active tenant from authenticated, authorized context.
 
-### Lỗi 12: cho phép đổi `tenantId` của entity đã persist
+### Mistake 11: Omitting Unique Constraints Because `exists...` Exists
 
-Chuyển một entity giữa tenant không phải cập nhật trường thông thường. Nó có thể ảnh hưởng ID composite, FK, membership và dữ liệu con. Nên xem việc chuyển sở hữu tenant là một quy trình nghiệp vụ riêng, có kiểm soát và có migration/transaction tương ứng.
+Two requests can both check non-existence and then both insert. Database constraints remain essential under concurrency, with proper exception handling in the application.
 
-## 20. Câu hỏi tình huống
+### Mistake 12: Allowing `tenantId` Mutation on Persisted Entities
 
-**Câu 1.** Bảng dùng `id BIGINT PRIMARY KEY` và `tenant_id`. Tenant ACME có đơn `id=100`. Tenant BETA có được tạo đơn khác cũng mang `id=100` trong cùng bảng không?
+Moving an entity between tenants is not an ordinary field update. It impacts composite IDs, FKs, memberships, and child records. Treat tenant ownership transfer as an explicit, controlled business workflow with matching migrations/transactions.
 
-**Trả lời:** Không, vì primary key `id` duy nhất trên toàn bảng. Nếu cần ID cục bộ theo tenant, phải thay mô hình khóa hoặc dùng bảng/schema/database tách biệt.
+## 20. Scenario Questions
 
-**Câu 2.** Hai tenant cùng có `invoice_number=INV-001` có phải lỗi không?
+**Question 1.** A table uses `id BIGINT PRIMARY KEY` and `tenant_id`. Tenant ACME has order `id=100`. Can tenant BETA create another order with `id=100` in the same table?
 
-**Trả lời:** Chỉ lỗi nếu quy tắc nghiệp vụ yêu cầu mã hóa đơn duy nhất toàn hệ thống. Nếu mỗi tenant có sổ hóa đơn riêng, unique theo `(tenant_id, invoice_number)` là hợp lý.
+**Answer:** No, because primary key `id` is unique across the entire table. If tenant-local IDs are needed, change the key model or use separate tables/schemas/databases.
 
-**Câu 3.** Có `@Id Long id` sinh từ sequence chung thì có thể bỏ điều kiện tenant khi `find` không?
+**Question 2.** Is it an error if two tenants both have `invoice_number=INV-001`?
 
-**Trả lời:** Không thể suy ra như vậy. Global ID giải quyết tính duy nhất của dòng, không xác định quyền truy cập của người dùng. Truy vấn hoặc cơ chế persistence phải bảo đảm tenant isolation.
+**Answer:** Only if business rules require invoice numbers to be globally unique across the entire system. If each tenant maintains its own invoice sequence, `UNIQUE (tenant_id, invoice_number)` is appropriate.
 
-**Câu 4.** `@EmbeddedId` gồm `tenantId` và `localOrderId` khác gì `@Id Long id`?
+**Question 3.** With `@Id Long id` generated from a shared sequence, can we drop the tenant condition in `find`?
 
-**Trả lời:** Composite ID lấy toàn bộ cặp làm định danh Hibernate/JPA. Hai bản ghi khác tenant được phép có cùng `localOrderId`. Với `@Id Long id` trên bảng chung, khóa chính đơn cột phải duy nhất toàn bảng.
+**Answer:** No. Global IDs ensure row uniqueness, not user access rights. Queries or persistence mechanisms must still enforce tenant isolation.
 
-**Câu 5.** Nếu foreign key chỉ trỏ `order_id` tới global `orders.id`, dữ liệu có tự an toàn giữa các tenant không?
+**Question 4.** How does `@EmbeddedId` containing `tenantId` and `localOrderId` differ from `@Id Long id`?
 
-**Trả lời:** FK đó chỉ xác nhận order tồn tại, không đảm bảo hai dòng cùng tenant. Có thể bổ sung composite FK `(tenant_id, order_id)` tới khóa đích `(tenant_id, id)`.
+**Answer:** A composite ID makes the full pair Hibernate/JPA's identifier. Two records in different tenants may share `localOrderId`. With `@Id Long id` on a shared table, the single-column primary key must be globally unique across the table.
 
-**Câu 6.** Với schema-per-tenant, `Order#42` ở ACME và `Order#42` ở BETA có thể cùng tồn tại không?
+**Question 5.** If a foreign key only points `order_id` to global `orders.id`, is cross-tenant data automatically safe?
 
-**Trả lời:** Có. Chúng nằm ở hai bảng thuộc hai schema khác nhau. Định danh xuyên tenant cần thêm ngữ cảnh tenant.
+**Answer:** That FK only verifies the order exists, not that both rows share the same tenant. You can add a composite FK `(tenant_id, order_id)` referencing `(tenant_id, id)`.
 
-**Câu 7.** Có thể tự tăng local ID bằng `MAX(local_id)+1` theo tenant không?
+**Question 6.** With schema-per-tenant, can `Order#42` in ACME and `Order#42` in BETA coexist?
 
-**Trả lời:** Không nên trong hệ thống nhiều transaction đồng thời nếu không có cơ chế khóa và cấp số đúng. Hai transaction có thể phát cùng một số. Bộ cấp ID riêng có đồng bộ và unique constraint là cần thiết.
+**Answer:** Yes. They reside in two tables across two separate schemas. Cross-tenant identification requires carrying the tenant context.
 
-**Câu 8.** Đã bật Hibernate L2 cache, liệu hai tenant có thể dùng chung dữ liệu entity cùng local ID không?
+**Question 7.** Can local IDs per tenant be incremented via `MAX(local_id)+1`?
 
-**Trả lời:** Cache phải phân biệt tenant theo cấu hình multi-tenancy đúng. Cache ứng dụng tự xây cũng phải mang đủ identity, tránh key chỉ gồm local ID; quyền truy cập tenant vẫn cần được bảo vệ.
+**Answer:** Avoid this in concurrent multi-transaction systems without proper locking and number allocation. Two transactions can issue the same number. Dedicated synchronized issuers and unique constraints are required.
 
-**Câu 9.** Một API cho phép client gửi `tenantId` tùy ý rồi lấy entity bằng `find` có đủ an toàn không?
+**Question 8.** With Hibernate L2 cache enabled, could two tenants accidentally share entity data with the same local ID?
 
-**Trả lời:** Không. Tenant ID phải được xác minh dựa trên người dùng, membership hoặc cơ chế phân quyền đáng tin cậy trước khi gắn vào Persistence Context hoặc truy vấn.
+**Answer:** The cache must segregate tenants via proper multi-tenancy configuration. Custom application caches must likewise use complete identity keys rather than bare local IDs; tenant access checks remain mandatory.
 
-**Câu 10.** Khi tách một tenant khỏi shared schema sang database riêng, cần kiểm tra những gì?
+**Question 9.** Is an API secure if it accepts any client-supplied `tenantId` and loads entities via `find`?
 
-**Trả lời:** Dữ liệu tenant và quan hệ của nó, primary/unique keys, foreign keys, sequence/identity, các external references, routing, cache, migration và tính nhất quán sau khi chuyển.
+**Answer:** No. Tenant IDs must be verified against user identity, memberships, or trusted authorization before binding to a Persistence Context or query.
 
-## 21. Nguyên tắc thiết kế bền vững
+**Question 10.** When extracting a tenant out of a shared schema into its own database, what should be checked?
 
-1. **Ghi rõ phạm vi duy nhất** cho mọi identifier và business key: toàn bảng, toàn tenant, toàn schema, toàn database hoặc toàn hệ thống.
-2. **Chọn primary key theo mô hình lưu trữ.** Global surrogate ID dễ dùng với bảng chung; composite key phù hợp khi tenant là một phần định danh.
-3. **Đặt unique constraint đúng phạm vi.** Mã đơn hàng duy nhất theo tenant cần `UNIQUE (tenant_id, order_number)`.
-4. **Kiểm soát quan hệ xuyên tenant.** Khóa ngoại kết hợp tenant có thể bảo vệ database khỏi liên kết sai tổ chức.
-5. **Không đánh đồng ID với quyền truy cập.** Tất cả truy vấn/tác vụ cần tenant context đã được xác thực và cơ chế cách ly phù hợp.
-6. **Hiểu phạm vi Session và cache.** Session/Context phải gắn tenant đúng; L2 hoặc cache ứng dụng cần khóa đủ identity.
-7. **Cấp ID theo concurrency thực tế.** Không dùng `MAX+1` tùy tiện; phân biệt global sequence, local sequence, UUID và bộ số nghiệp vụ.
-8. **Giữ thiết kế ORM khớp database.** Annotation và migration phải nhất quán, nhất là các ràng buộc PK, UNIQUE, FK và cách routing.
-9. **Tính đến gộp/tách tenant từ sớm.** Khi ID chỉ duy nhất cục bộ, phải mang `tenantId` theo mọi reference vượt qua ranh giới ấy.
-10. **Đưa phạm vi tenant vào bài toán thiết kế dữ liệu**, không chỉ thêm một câu điều kiện `WHERE` vào cuối cùng.
+**Answer:** Tenant data and its associations, primary/unique keys, foreign keys, sequences/identities, external references, routing, caches, migrations, and post-cutover consistency.
 
-Trong mô hình multi-tenant với Hibernate, một định danh đầy đủ là **giá trị nhận diện entity trong đúng miền dữ liệu mà ứng dụng đã xác định**. Có hệ thống chỉ cần global ID để phân biệt bản ghi; có hệ thống cần cặp `(tenantId, localId)`. Dù dùng cách nào, uniqueness, foreign keys, tenant-aware queries và transaction boundaries phải cùng diễn đạt một quy tắc nhất quán: **dữ liệu của mỗi tổ chức được nhận diện đúng và không bị lẫn với tổ chức khác**.
+## 21. Durable Design Principles
+
+1. **Explicitly document uniqueness scope** for every identifier and business key: table-wide, tenant-wide, schema-wide, database-wide, or system-wide.
+2. **Align primary keys with the storage model.** Global surrogate IDs work smoothly on shared tables; composite keys fit when tenant is part of the identity.
+3. **Define unique constraints at the right scope.** Order numbers unique per tenant require `UNIQUE (tenant_id, order_number)`.
+4. **Guard cross-tenant associations.** Tenant-scoped composite foreign keys let the database block cross-organization links.
+5. **Never equate IDs with access permissions.** All queries and operations need an authenticated tenant context and proper isolation.
+6. **Understand Session and cache scopes.** Sessions/contexts must match the active tenant; L2 and application caches must key by full identity.
+7. **Issue IDs for real concurrency.** Avoid ad-hoc `MAX+1`; distinguish global sequences, local sequences, UUIDs, and business numbering services.
+8. **Keep ORM mappings aligned with the database.** Annotations and migrations must agree, especially PK, UNIQUE, FK constraints, and routing.
+9. **Plan early for tenant merges/splits.** Whenever IDs are only locally unique, carry `tenantId` with every reference crossing that boundary.
+10. **Treat tenant scoping as core data design**, not a `WHERE` clause tacked on at the end.
+
+In multi-tenant Hibernate systems, a complete identifier is **a value identifying an entity within the exact data domain defined by the application**. Some systems only need global IDs to distinguish rows; others require `(tenantId, localId)` pairs. Whichever you choose, uniqueness, foreign keys, tenant-aware queries, and transaction boundaries must all express one consistent rule: **each organization's data is accurately identified and never mixed with another organization's data**.

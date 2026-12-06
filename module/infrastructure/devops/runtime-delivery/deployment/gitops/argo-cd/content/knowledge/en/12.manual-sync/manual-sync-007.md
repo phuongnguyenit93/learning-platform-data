@@ -1,136 +1,136 @@
-# Dừng thao tác đang chạy và kiểm tra trạng thái thực còn lại
+# Terminating a running operation and checking remaining live state
 
-Khi một lần sync triển khai nhầm revision, chờ hook quá lâu hoặc cần nhường quyền xử lý cho người vận hành, có thể cần chấm dứt operation đang chạy. Trong Argo CD, thao tác này được thực hiện qua `argocd app terminate-op` hoặc hành động tương ứng trong giao diện.
+When a sync deploys the wrong revision, waits too long on a hook, or needs to yield control back to an operator, you may need to terminate the running operation. In Argo CD, this action is performed via `argocd app terminate-op` or the corresponding UI action.
 
-Dừng operation không đưa cluster trở về trạng thái trước khi triển khai. Một số manifest có thể đã được áp dụng, một số resource có thể đã bị prune, và controller Kubernetes có thể tiếp tục xử lý cấu hình đã nhận. Vì vậy, kết quả cần đạt gồm hai phần: operation đích không còn chạy và trạng thái thực sau khi dừng đã được kiểm kê đủ để chọn bước tiếp theo.
+Stopping an operation does not restore the cluster to its pre-deployment state. Some manifests may already have been applied, some resources may already have been pruned, and Kubernetes controllers may continue processing configurations they already received. Therefore, the required outcome has two parts: the target operation is no longer running, and the actual state remaining after termination has been inventoried well enough to choose the next step.
 
-## 1. Phân biệt các lớp có thể dừng
+## 1. Distinguishing the layers that can be stopped
 
-Một lần triển khai có nhiều tiến trình khác nhau. Mỗi thao tác chỉ tác động một phạm vi:
+A deployment involves several distinct processes. Each action affects only one scope:
 
-| Thao tác | Phạm vi chính | Điều còn phải kiểm tra |
+| Action | Primary scope | What still must be checked |
 | --- | --- | --- |
-| Nhấn Ctrl+C ở terminal | Tiến trình CLI đang chạy hoặc đang chờ | Operation phía server có tiếp tục không |
-| Wait hết timeout | Bước chờ của người gọi | Sync, hook và workload còn làm việc gì |
-| Terminate operation | Operation của Application trong Argo CD | Thay đổi đã áp dụng và công việc trong cluster |
-| Tạm dừng auto-sync | Khả năng khởi động sync tự động theo chính sách | Operation đã chạy và controller workload |
-| Pause Deployment | Hành vi rollout của Deployment tương ứng | Argo CD, Job, operator và tài nguyên khác |
-| Hủy tác vụ ở hệ thống ngoài | Tác vụ của dịch vụ đó | Trạng thái Kubernetes và kết quả đã phát sinh |
+| Pressing Ctrl+C in terminal | The running or waiting CLI process | Whether the server-side operation continues |
+| Wait timing out | The caller's wait step | What sync, hooks, and workloads are still doing |
+| Terminate operation | The Application's operation in Argo CD | Applied changes and ongoing cluster work |
+| Pausing auto-sync | Ability to trigger automatic syncs per policy | Already-running operations and workload controllers |
+| Pausing a Deployment | Rollout behavior of that Deployment | Argo CD, Jobs, operators, and other resources |
+| Canceling a task in an external system | That service's task | Kubernetes state and side effects already produced |
 
-Ví dụ, CLI đang `app wait` bị đóng không tự gửi yêu cầu terminate. Ngược lại, terminate operation có thể khiến Argo CD xử lý việc dừng hook, nhưng không đồng nghĩa một giao dịch database mà hook đã gửi sẽ được hoàn tác.
+For example, closing a CLI running `app wait` does not automatically send a terminate request. Conversely, terminating an operation may cause Argo CD to handle stopping hooks, but it does not mean a database transaction sent by a hook will be rolled back.
 
-Trước khi hành động, mô tả đúng mục tiêu: “chấm dứt operation của Application X” khác với “dừng mọi tiến trình đang sử dụng dữ liệu Y”.
+Before acting, state the target accurately: “terminate the operation of Application X” is different from “stop every process using data Y”.
 
-## 2. Hiểu cơ chế terminate-op
+## 2. Understanding how terminate-op works
 
-Cú pháp:
+Syntax:
 
 ~~~shell
 argocd app terminate-op APPNAME --app-namespace APPLICATION_NAMESPACE
 ~~~
 
-Với Application minh họa:
+With the illustrative Application:
 
 ~~~shell
 argocd app terminate-op catalog-dev --app-namespace argocd
 ~~~
 
-`argocd` ở đây là namespace chứa Application, không phải namespace của toàn bộ workload. CLI gửi yêu cầu tới Argo CD; quyền cần thiết và kết quả phụ thuộc bản cài đặt. [Tham chiếu terminate-op](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/)
+`argocd` here is the namespace containing the Application, not the namespace of all workloads. The CLI sends the request to Argo CD; required permissions and behavior depend on your installation. [terminate-op reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/)
 
-Ở cách triển khai hiện tại, API đánh dấu operation là `Terminating`, rồi application-controller xử lý phần kết thúc. API có kiểm tra quyền sync đối với Application. Nếu không còn operation phù hợp, API có thể trả thông báo rằng không có operation đang chạy. [Xử lý TerminateOperation tại API server](https://github.com/argoproj/argo-cd/blob/master/server/application/application.go)
+In the current implementation, the API marks the operation as `Terminating`, and then `application-controller` handles ending it. The API checks sync permission on the Application. If no eligible operation remains, the API may return a message stating no operation is in progress. [TerminateOperation handling in the API server](https://github.com/argoproj/argo-cd/blob/master/server/application/application.go)
 
-Đây là quá trình bất đồng bộ. Lệnh trả thành công xác nhận yêu cầu đã được xử lý ở bước API; không đủ để kết luận mọi resource liên quan đã ngừng hoạt động. Cần đọc lại operation và cluster.
+This is an asynchronous process. The command returning success confirms the request was handled at the API step; it is not enough to conclude all related resources stopped running. Re-read the operation and the cluster.
 
-Tên phase cuối có thể khiến người mới nhầm: operation do người vận hành terminate thường kết thúc bằng `Failed` kèm thông báo xác nhận đã terminate, hoặc `Error` nếu phần kết thúc gặp lỗi. Không yêu cầu phase phải là `Succeeded` để công nhận yêu cầu dừng đã có hiệu lực.
+The final phase name can surprise newcomers: an operation terminated by an operator usually ends in `Failed` with a message confirming termination, or `Error` if ending it encountered an error. Do not expect the phase to be `Succeeded` to recognize that the stop request took effect.
 
-## 3. Những gì đã xảy ra không được tự hoàn tác
+## 3. What already happened is not automatically rolled back
 
-Một operation có thể thực hiện nhiều thao tác trước khi nhận terminate:
+An operation can perform many actions before receiving terminate:
 
 ~~~text
-ConfigMap mới đã áp dụng
+New ConfigMap applied
         |
         v
-Deployment đã đổi Pod template
+Deployment Pod template changed
         |
         v
-Job đang chạy
+Job running
         |
         v
-Một wave tiếp theo chưa được thực hiện
+A subsequent wave not yet executed
         |
         v
-Yêu cầu terminate được gửi
+Terminate request sent
 ~~~
 
-Trạng thái còn lại có thể là tổ hợp của bản cũ và bản mới. Đây là điều phải kiểm tra, không phải một trạng thái lỗi duy nhất được suy ra từ phase operation.
+The remaining state can be a mix of old and new versions. This must be inspected directly, not assumed to be a single uniform failure state inferred from the operation phase.
 
-Các ví dụ:
+Examples:
 
-- ConfigMap đã cập nhật vẫn giữ giá trị mới.
-- Deployment đã nhận template mới có thể tiếp tục rollout theo controller Kubernetes.
-- Job thông thường đã được tạo có thể tiếp tục chạy theo Job controller.
-- Hook đang chạy có thể được Argo CD xử lý xóa khi terminate.
-- Resource đã nhận yêu cầu xóa có thể còn Terminating do finalizer.
-- Một yêu cầu cấp database hoặc chạy workflow bên ngoài có thể đã được tiếp nhận.
-- Volume hoặc dữ liệu ngoài đã thay đổi không trở về bản cũ nhờ terminate.
+- An updated ConfigMap keeps its new values.
+- A Deployment that received a new template may continue rolling out under the Kubernetes controller.
+- A regular Job already created may continue running under the Job controller.
+- A running hook may be deleted by Argo CD during termination handling.
+- A resource that received a delete request may remain Terminating due to finalizers.
+- A request to provision a database or run an external workflow may already have been accepted.
+- Modified volumes or external data do not revert to the old version via terminate.
 
-Terminate cũng không phải một lệnh xóa toàn bộ resource của Application. Nếu cần xóa hoặc khôi phục tài nguyên cụ thể, đó là quyết định tiếp theo dựa trên kiểm kê thực tế.
+Terminate is also not a command to delete all resources of an Application. If specific resources need deletion or restoration, that is a subsequent decision based on an actual inventory.
 
-## 4. Kiểm tra operation trước khi yêu cầu dừng
+## 4. Inspecting the operation before requesting termination
 
-Đầu tiên xác minh đúng context và Application:
+First verify the right context and Application:
 
 ~~~shell
 argocd context
 argocd app get catalog-dev --app-namespace argocd --show-operation -o yaml
 ~~~
 
-Trong output, đọc:
+In the output, read:
 
-| Trường hoặc nhóm thông tin | Điều cần ghi nhận |
+| Field or information group | What to record |
 | --- | --- |
-| Tên và namespace Application | Đúng đối tượng cần dừng |
-| Project và destination | Đúng cluster, namespace và phạm vi quản lý |
-| `operation` | Có yêu cầu đang được xử lý không |
-| `status.operationState.phase` | Running, Terminating hay đã kết thúc |
-| `startedAt`, `finishedAt` | Mốc thời gian để phân biệt đợt triển khai |
-| `syncResult.revision` hoặc `revisions` | Nguồn cụ thể operation đang thực hiện |
-| `syncResult.resources` | Resource đã xử lý, hook, phase và thông báo |
-| `operationState.operation` | Dry-run, prune, lựa chọn sync và retry của operation |
+| Application name and namespace | Correct target to stop |
+| Project and destination | Correct cluster, namespace, and management scope |
+| `operation` | Whether a request is currently being processed |
+| `status.operationState.phase` | Running, Terminating, or already finished |
+| `startedAt`, `finishedAt` | Timestamps to distinguish deployment runs |
+| `syncResult.revision` or `revisions` | Exact source the operation is executing |
+| `syncResult.resources` | Processed resources, hooks, phases, and messages |
+| `operationState.operation` | Dry-run, prune, sync options, and retries of the operation |
 
-Không dựa vào thông báo cũ trên terminal nếu Application có thể đã được người khác thao tác. Một lần sync mới có thể đã thay operation mà bạn đang nghĩ tới.
+Do not rely on old terminal output if someone else could have acted on the Application. A newer sync may have replaced the operation you had in mind.
 
-Với Application nhiều nguồn, ghi cả bộ revision và ánh xạ nguồn tương ứng của operation. Không lấy `spec.sources` vừa thay đổi để gắn máy móc với danh sách revisions của một operation cũ.
+For multi-source Applications, record the full revision set and corresponding source mapping of that operation. Do not mechanically pair a newly modified `spec.sources` with the `revisions` list from an older operation.
 
-Mốc bắt đầu, revision và resource đang chờ giúp người vận hành giải thích vì sao cần dừng và kiểm chứng sau đó đã dừng đúng lần chạy.
+Start time, revision, and waiting resources help the operator explain why termination was needed and verify afterward that the exact intended run stopped.
 
-## 5. Lưu bằng chứng cần thiết trong thời gian cho phép
+## 5. Preserving needed evidence while time permits
 
-Nếu cần dừng khẩn cấp để hạn chế tác động tiếp theo, ưu tiên yêu cầu dừng phù hợp rồi lấy chẩn đoán ngay sau đó. Trong tình huống có thời gian quan sát, lưu trạng thái trước terminate để không mất thông tin hook khi cleanup diễn ra.
+If an emergency stop is needed to limit further impact, prioritize submitting the stop request appropriately and capture diagnostics immediately after. When time allows observation, capture state before terminating so hook details are not lost when cleanup runs.
 
-Những bằng chứng có ích gồm:
+Useful evidence includes:
 
-- Application YAML hoặc JSON.
-- Danh sách resource cùng thông báo operation.
-- Manifest nguồn ở revision operation đang dùng.
-- Log của hook hoặc workload đang chặn.
-- Status của custom resource, Job hoặc Deployment liên quan.
-- Mốc thời gian gửi terminate và người thực hiện.
+- Application YAML or JSON.
+- Resource list with operation messages.
+- Source manifests at the revision the operation is using.
+- Logs of the blocking hook or workload.
+- Status of related custom resources, Jobs, or Deployments.
+- Timestamp when terminate was sent and who performed it.
 
-Có thể đọc resource bằng:
+You can list resources with:
 
 ~~~shell
 argocd app resources catalog-dev --app-namespace argocd
 ~~~
 
-Nếu dùng kubectl để lấy log hoặc status, kiểm tra kube-context độc lập với context Argo CD. Kubernetes client trỏ nhầm cluster sẽ cho dữ liệu không liên quan, dù tên namespace và Deployment giống nhau.
+When using kubectl to fetch logs or statuses, verify kube-context independently from the Argo CD context. A Kubernetes client pointing to the wrong cluster returns unrelated data even if namespace and Deployment names match.
 
-Giữ bằng chứng tại nơi có quyền truy cập phù hợp. Log và manifest có thể chứa thông tin kết nối hoặc dữ liệu nhạy cảm; chỉ đưa phần cần thiết vào bản ghi sự cố.
+Store evidence where access controls are appropriate. Logs and manifests can contain connection info or sensitive data; include only what is needed in incident records.
 
-## 6. Gửi terminate và kiểm tra kết quả CLI
+## 6. Submitting terminate and checking the CLI outcome
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 $application = 'catalog-dev'
@@ -141,91 +141,91 @@ $terminateExitCode = $LASTEXITCODE
 
 if ($terminateExitCode -ne 0) {
     argocd app get $application --app-namespace $applicationNamespace --show-operation -o yaml
-    throw "Yeu cau terminate khong thanh cong. Ma goc: $terminateExitCode"
+    throw "Terminate request failed. Original code: $terminateExitCode"
 }
 ~~~
 
-Kiểm tra `$LASTEXITCODE` ngay sau lệnh terminate. Lưu nó trước khi chạy lệnh đọc vì lệnh đọc có thể thay mã thoát đang giữ.
+Check `$LASTEXITCODE` immediately after the terminate command. Save it before running read commands because those overwrite the held exit code.
 
-Nếu nhận “không có operation đang chạy”, đọc lại trạng thái thay vì lặp terminate liên tục. Có thể operation vừa kết thúc, chưa được controller khởi tạo đầy đủ tại thời điểm gửi hoặc bạn đang trỏ sai Application. Kết luận dựa trên trạng thái mới cùng kết quả workload, không chỉ chuỗi thông báo.
+If you receive “no operation in progress”, re-read status rather than repeating terminate in a loop. The operation may have just finished, may not have been fully initialized by the controller when sent, or you may be pointing at the wrong Application. Base conclusions on updated status and workload state, not just the message string.
 
-Nếu bị từ chối quyền, xác định account, project và Application đang thao tác. Có quyền đọc không tự đồng nghĩa có quyền terminate. Không chuyển sang sửa trực tiếp status chỉ để tránh cơ chế quyền của API.
+If permission is denied, verify the account, project, and Application being targeted. Read permission does not imply terminate permission. Do not switch to editing status directly just to bypass API authorization.
 
-Trong giao diện, mở đúng Application, kiểm tra operation đang hiển thị rồi chọn hành động terminate tương ứng. Cách bố trí nút có thể khác theo phiên bản, nhưng việc đọc lại trạng thái sau thao tác vẫn cần thực hiện.
+In the UI, open the right Application, check the displayed operation, and select the corresponding terminate action. Button placement may differ by version, but re-reading state afterward remains necessary.
 
-## 7. Chờ operation kết thúc theo đúng nghĩa
+## 7. Waiting for the operation to finish properly
 
-Sau khi gửi yêu cầu, có thể chờ operation không còn đang xử lý:
+After sending the request, you can wait until the operation is no longer processing:
 
 ~~~shell
 argocd app wait catalog-dev --app-namespace argocd --operation --timeout 120
 ~~~
 
-Chọn riêng `--operation` có chủ đích. Một lệnh wait mặc định còn có thể chờ Synced và Healthy; sau terminate, các điều kiện đó có thể không đạt vì Application còn triển khai dở. Việc chờ toàn bộ điều kiện sẽ làm người vận hành nhầm rằng yêu cầu dừng chưa được xử lý.
+Choosing `--operation` alone is deliberate. A default wait may also wait for Synced and Healthy; after termination, those conditions may not be met because the Application was left partially deployed. Waiting for all conditions would mislead an operator into thinking the stop request was not processed.
 
-Sau đó đọc lại:
+Read back afterward:
 
 ~~~shell
 argocd app get catalog-dev --app-namespace argocd --refresh --show-operation -o yaml
 ~~~
 
-Cần xác nhận:
+Confirm:
 
-- Operation đích đã có phase kết thúc phù hợp.
-- Thông báo cho biết terminate hay lỗi kết thúc nào khác.
-- Có thời điểm kết thúc và không còn yêu cầu operation đích đang hoạt động.
-- Không có một operation mới vừa bắt đầu thay thế nó.
-- Những resource bị cleanup đã được kiểm tra riêng.
+- The target operation has an appropriate terminal phase.
+- The message indicates termination or another ending error.
+- A finish time is present and the target operation request is no longer active.
+- No new operation just started and replaced it.
+- Any cleaned-up resources have been checked separately.
 
-`wait --operation` không yêu cầu operation Succeeded và không xác nhận toàn bộ tiến trình bên ngoài đã dừng. Nó chỉ là một bước quan sát trạng thái operation. [Tham chiếu app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/)
+`wait --operation` does not require the operation to be Succeeded and does not confirm all external processes stopped. It is solely a step to observe operation status. [app wait reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/)
 
-Timeout của bước wait chỉ giới hạn việc chờ ở CLI. Nếu hết thời gian, lấy trạng thái mới và chẩn đoán nguyên nhân; không kết luận rằng toàn bộ hệ thống đã tự dừng do timeout.
+The wait timeout only limits how long the CLI waits. If it expires, fetch fresh status and diagnose the cause; do not conclude the whole system stopped simply because the wait timed out.
 
-## 8. Hiểu cách Argo CD xử lý hook
+## 8. Understanding how Argo CD handles hooks
 
-Không nên nói “terminate chỉ dừng chờ, hook chắc chắn vẫn chạy”. Cách triển khai trong sync engine hiện tại có xử lý kết thúc hook đang chạy, gồm thao tác cleanup liên quan và yêu cầu xóa khi cần. Quá trình này bất đồng bộ và có thể gặp lỗi. [Cơ chế Terminate của sync engine](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
+Do not say “terminate only stops waiting; hooks definitely keep running”. The current sync engine implementation handles stopping running hooks, including associated cleanup and deletion requests when needed. This process is asynchronous and can encounter errors. [Sync engine Terminate mechanism](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
 
-Cũng không nên nói “terminate sẽ bảo đảm mọi việc hook làm đều dừng”. Phải phân biệt:
+Nor should you say “terminate guarantees everything the hook did stops”. Distinguish:
 
-| Đối tượng | Điều có thể quan sát sau terminate |
+| Object | What may be observed after terminate |
 | --- | --- |
-| Hook Job trong Kubernetes | Được yêu cầu xóa, đang xóa, đã xóa hoặc cleanup lỗi |
-| Pod của hook | Có thể còn trong thời gian kết thúc hoặc chưa được dọn |
-| Job không phải hook | Không thuộc cùng quy tắc cleanup hook |
-| Tác vụ bên ngoài do hook tạo | Cần kiểm tra tại hệ thống đã tiếp nhận tác vụ |
-| Thay đổi dữ liệu đã commit | Cần quy trình dữ liệu riêng nếu phải sửa hoặc hoàn tác |
+| Hook Job in Kubernetes | Requested for deletion, deleting, deleted, or cleanup failed |
+| Hook Pod | May still be terminating or not yet cleaned up |
+| Non-hook Job | Not governed by the same hook cleanup rules |
+| External task created by a hook | Must be checked in the system that accepted the task |
+| Committed data changes | Require a dedicated data procedure if correction or reversal is needed |
 
-Nếu hook đã gửi một yêu cầu chạy migration từ xa, xóa Pod chỉ chấm dứt tiến trình ở phía Pod theo quá trình Kubernetes thực hiện. Database hoặc dịch vụ từ xa có thể tiếp tục, đã hoàn tất một phần hoặc đã commit kết quả.
+If a hook already sent a remote migration request, deleting the Pod only stops the process on the Pod side as Kubernetes executes termination. The database or remote service may continue, have partially completed, or have committed results.
 
-Tài liệu về hook lưu ý công việc ngoài cluster và tác vụ dài cần có khả năng báo tiến độ cùng cách xử lý lặp lại. Việc kết thúc operation không tự dừng mọi tác động mà hook đã khởi tạo. [Các lưu ý về hook trong Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
+Hook documentation notes that out-of-cluster work and long-running tasks need progress reporting and idempotent/repeatable handling. Ending the operation does not automatically stop side effects the hook already initiated. [Hook notes in Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
 
-## 9. Kiểm kê trạng thái Kubernetes còn lại
+## 9. Inventorying remaining Kubernetes state
 
-Sau khi operation kết thúc, lấy trạng thái sống thay vì suy ra từ manifest nguồn:
+After the operation ends, read live state rather than inferring from source manifests:
 
 ~~~shell
 kubectl -n catalog-dev get deployments,replicasets,pods,jobs,services
 kubectl -n catalog-dev get configmaps
 ~~~
 
-Danh sách loại resource ở trên chỉ là ví dụ. Bổ sung PVC, custom resource, Ingress hoặc tài nguyên cấp cluster nếu Application có quản lý chúng. `kubectl get all` cũng không phải cách liệt kê đầy đủ mọi loại đối tượng liên quan.
+The resource types listed above are examples only. Add PVCs, custom resources, Ingresses, or cluster-scoped resources if the Application manages them. `kubectl get all` also does not list every relevant object kind.
 
-Với mỗi resource chịu tác động, ghi một hàng:
+For each affected resource, record a row:
 
-| Danh tính | Đã thay đổi gì | Trạng thái hiện tại | Công việc còn chạy | Bước cần quyết định |
+| Identity | What changed | Current state | Remaining active work | Decision needed |
 | --- | --- | --- | --- | --- |
-| Deployment API | Template đã đổi | Pod mới Progressing | Deployment controller còn rollout | Giữ bản mới hay khôi phục |
-| ConfigMap | Dữ liệu mới đã áp dụng | Tồn tại | Ứng dụng có thể đã đọc giá trị mới | Xác minh tính tương thích |
-| Hook Job | Đã tạo | Đang xóa hoặc đã xóa | Kiểm tra Pod và tác vụ ngoài | Xác nhận cleanup |
-| Resource prune | Đã yêu cầu xóa | Vắng mặt hoặc Terminating | Finalizer/controller còn xử lý | Đánh giá khả năng phục hồi |
+| API Deployment | Template changed | New Pods Progressing | Deployment controller still rolling out | Keep new version or recover |
+| ConfigMap | New data applied | Present | Application may already read new values | Verify compatibility |
+| Hook Job | Created | Deleting or deleted | Check Pods and external tasks | Confirm cleanup |
+| Pruned resource | Deletion requested | Absent or Terminating | Finalizer/controller still processing | Assess recoverability |
 
-Một output operation có dòng Synced cho Deployment chỉ cho biết thao tác áp dụng đã được ghi nhận; nó không mô tả hết tiến độ Pod. Đọc Deployment và ReplicaSet để biết template mới đã được xử lý tới đâu.
+An operation output line showing Synced for a Deployment only reports that the apply action was recorded; it does not describe full Pod progress. Read the Deployment and ReplicaSet to see how far the new template has progressed.
 
-Với custom resource, kiểm tra generation, observedGeneration và conditions theo hợp đồng operator. Terminate Argo CD không tắt operator đó; controller có thể tiếp tục tạo, thay đổi hoặc xóa tài nguyên con theo spec đã nhận.
+For custom resources, inspect `generation`, `observedGeneration`, and conditions per the operator's contract. Terminating Argo CD's operation does not turn off that operator; the controller may continue creating, updating, or deleting child resources according to the spec it received.
 
-## 10. Kiểm tra riêng Job, Pod và đối tượng đang xóa
+## 10. Inspecting Jobs, Pods, and deleting objects individually
 
-Với một Job cụ thể:
+For a specific Job:
 
 ~~~shell
 kubectl -n catalog-dev get job catalog-check -o yaml
@@ -233,69 +233,69 @@ kubectl -n catalog-dev get pods -l batch.kubernetes.io/job-name=catalog-check
 kubectl -n catalog-dev describe job catalog-check
 ~~~
 
-Tên và label cần lấy từ Job/Pod thực tế; ví dụ không chứng minh mọi cluster đều có Job tên đó. Nếu cần log, đọc trước khi Pod bị cleanup khi điều kiện cho phép.
+Names and labels must come from actual Jobs/Pods; examples do not prove every cluster has a Job with that name. If logs are needed, read them before Pods are cleaned up when conditions permit.
 
-Kubernetes Job có controller quản lý Pod và việc hoàn tất công việc. Một Job thông thường có thể tiếp tục theo chính sách của nó dù operation Argo CD đã chấm dứt. [Jobs của Kubernetes](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
+Kubernetes Jobs have a controller managing Pods and task completion. A regular Job can continue under its own policy even after the Argo CD operation ends. [Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
 
-Đối tượng có `metadata.deletionTimestamp` vẫn có thể còn tồn tại. Đọc `metadata.finalizers`, ownerReferences, events và controller chịu trách nhiệm. Kubernetes dùng finalizer để hoàn tất công việc cần thiết trước khi xóa hẳn đối tượng. [Finalizers của Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/)
+An object with `metadata.deletionTimestamp` can still exist. Read `metadata.finalizers`, ownerReferences, events, and the responsible controller. Kubernetes uses finalizers to finish required cleanup before removing the object completely. [Kubernetes Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/)
 
-Không xóa sạch finalizer như bước mặc định để “cho terminate xong”. Làm vậy có thể bỏ qua cleanup hoặc bảo vệ tài nguyên. Trước hết xác định finalizer thuộc thành phần nào và vì sao chưa hoàn tất.
+Do not strip finalizers as a default step to “make termination finish”. Doing so can skip cleanup or resource protection. First identify which component owns the finalizer and why it has not completed.
 
-Cũng không xóa hàng loạt mọi Job/Pod có nhãn Application để dừng một hook. Nhãn có thể dùng chung; danh tính resource và quan hệ sở hữu phải được kiểm chứng trước hành động riêng.
+Also do not bulk-delete every Job/Pod carrying the Application label to stop a hook. Labels can be shared; resource identity and ownership must be verified before targeted action.
 
-## 11. Kiểm tra tự động hóa có thể tạo operation tiếp theo
+## 11. Checking automation that might trigger a follow-up operation
 
-Terminate chỉ nhắm operation đang chạy. Nó không sửa nguồn Git hoặc vô hiệu hóa mọi con đường tạo sync mới.
+Terminate targets only the running operation. It does not edit Git sources or disable every path that can start a new sync.
 
-Đọc các nguồn điều khiển:
+Inspect control sources:
 
-| Nguồn | Điều cần kiểm tra |
+| Source | What to check |
 | --- | --- |
-| Auto-sync | Có đang bật và có revision/parameters mới không |
-| Self-heal | Live state khác desired có thể dẫn tới đối soát nào |
-| Retry | Operation đích đang retry hay đã kết thúc hẳn |
-| CI/CD | Job nào có thể gửi yêu cầu sync khác |
-| ApplicationSet | Template/controller nào quản lý spec Application |
-| Application cha | Định nghĩa Application có bị đưa về cấu hình cũ không |
-| Người vận hành khác | Có thao tác đồng thời vào cùng Application không |
+| Auto-sync | Whether it is enabled and whether new revision/parameters exist |
+| Self-heal | Whether live differing from desired could trigger reconciliation |
+| Retry | Whether the target operation is retrying or has stopped completely |
+| CI/CD | Which jobs could submit another sync request |
+| ApplicationSet | Which template/controller manages the Application spec |
+| Parent Application | Whether the Application definition could be reverted to an old config |
+| Other operators | Whether concurrent actions are hitting the same Application |
 
-Không khẳng định auto-sync chắc chắn lập tức chạy lại cùng commit sau terminate. Argo CD có quy tắc về revision, parameters, kết quả trước và chính sách tự động. Ngược lại, cũng không coi terminate là bảo đảm sẽ không có sync khác. Revision mới, thay đổi nguồn khác hoặc một yêu cầu từ CI vẫn cần được kiểm soát. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+Do not claim auto-sync will definitely re-run the same commit immediately after terminate. Argo CD has rules covering revision, parameters, previous results, and automated policies. Conversely, do not treat terminate as a guarantee no other sync will happen. New revisions, other source changes, or CI requests still must be controlled. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 
-Phân biệt retry của operation hiện tại với operation mới. Mã controller hiện tại không đưa operation đi qua nhánh retry thông thường khi đang xử lý terminate, nhưng đây không phải công tắc tắt toàn bộ tự động hóa bên ngoài. [Xử lý operation và retry tại controller](https://github.com/argoproj/argo-cd/blob/master/controller/appcontroller.go)
+Distinguish retries of the current operation from a new operation. Current controller code does not send an operation through the normal retry branch while handling termination, yet that is not a kill switch for all external automation. [Operation and retry handling in the controller](https://github.com/argoproj/argo-cd/blob/master/controller/appcontroller.go)
 
-Nếu mục tiêu sự cố là ngăn triển khai tiếp trong một khoảng điều tra, áp dụng cơ chế tạm dừng phù hợp tại nguồn quản lý thật và kiểm chứng cấu hình có hiệu lực. Với Application do ApplicationSet quản lý, sửa trực tiếp Application con có thể bị ghi đè. Ghi nhận cách bật lại sau khi xử lý.
+If an incident requires preventing further deployments during an investigation window, apply the appropriate pause mechanism at the true management source and verify the active configuration. For Applications managed by an ApplicationSet, editing the child Application directly may be overwritten. Document how to re-enable afterward.
 
-## 12. Vì sao terminate không thay thế pause hoặc rollback
+## 12. Why terminate does not replace pause or rollback
 
-Nếu Deployment đã nhận Pod template mới, Deployment controller có trách nhiệm xử lý rollout. Terminate sync không tự đặt `spec.paused` trên Deployment. Khi cần pause rollout, đó là một hành động riêng với semantics Kubernetes và cần được phối hợp với GitOps để không bị đối soát trở lại. [Paused Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#paused)
+If a Deployment already received a new Pod template, the Deployment controller is responsible for executing the rollout. Terminating a sync does not set `spec.paused` on the Deployment. When a rollout pause is needed, that is a separate action with Kubernetes semantics and must be coordinated with GitOps so it is not reconciled back. [Paused Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#paused)
 
-Tương tự, terminate không chọn một revision cũ rồi áp dụng lại. Khôi phục thường cần lựa chọn rõ:
+Similarly, terminate does not pick an old revision and re-apply it. Recovery usually requires an explicit choice:
 
-| Hướng xử lý | Khi phù hợp |
+| Recovery direction | When appropriate |
 | --- | --- |
-| Sửa lỗi và tiếp tục tới trạng thái mong muốn | Bản mới vẫn là đích đúng, lỗi có thể khắc phục |
-| Revert thay đổi tại nguồn Git | Cần đưa desired state về cấu hình đã biết |
-| Chọn lại bộ revision nguồn | Cần tái lập một cấu hình cụ thể, có thể gồm nhiều nguồn |
-| Khôi phục dữ liệu | Dữ liệu đã bị thay đổi hoặc xóa, manifest cũ không đủ |
-| Cleanup resource còn lại | Có đối tượng tạm hoặc tác vụ dư đã được xác định |
+| Fix the issue and proceed to desired state | The new version is still the right target and the error is fixable |
+| Revert the change in Git source | Need to bring desired state back to a known configuration |
+| Re-select the source revision set | Need to re-establish a specific config, possibly across multiple sources |
+| Restore data | Data was altered or deleted and old manifests are not enough |
+| Clean up remaining resources | Specific temporary objects or leftover tasks have been identified |
 
-Nếu định nghĩa mong muốn vẫn yêu cầu bản lỗi, một sửa tay trên cluster có thể chỉ tồn tại tạm thời. Nếu rollback manifest nhưng schema dữ liệu không tương thích, ứng dụng vẫn có thể lỗi. Vì vậy, chọn bước khôi phục sau khi biết resource và dữ liệu đang ở trạng thái nào.
+If the desired definition still requests the broken version, a manual cluster fix may only last temporarily. If rolling back manifests leaves an incompatible data schema, the application may still fail. Therefore, choose the recovery step after knowing what state resources and data are in.
 
-Không yêu cầu trạng thái Application chuyển xanh ngay sau terminate để coi xử lý dừng là hoàn tất. OutOfSync hoặc Degraded có thể là mô tả đúng của tình trạng triển khai dở cần xử lý tiếp.
+Do not require the Application status to turn green right after terminate to consider stopping complete. OutOfSync or Degraded may accurately describe a partially deployed state that needs follow-up action.
 
-## 13. Bài thực hành tạo trạng thái dở có kiểm soát
+## 13. Practice lab: creating a controlled partial state
 
-Bài thực hành dùng một Application riêng tên `terminate-lab`, namespace workload `terminate-lab` và repository do bạn quản lý. Không dùng dữ liệu nghiệp vụ hoặc hook gọi dịch vụ ngoài.
+This lab uses a dedicated Application named `terminate-lab`, workload namespace `terminate-lab`, and a repository you manage. Do not use business data or hooks calling external services.
 
-Mục tiêu là quan sát ba điều:
+The goal is to observe three things:
 
-1. Một ConfigMap ở wave trước đã thay đổi.
-2. Một hook Job ở wave giữa đang chạy khi terminate.
-3. Deployment ở wave sau vẫn giữ cấu hình cũ nếu chưa được xử lý.
+1. A ConfigMap in an earlier wave already changed.
+2. A hook Job in a middle wave is running when terminated.
+3. A Deployment in a later wave still keeps the old configuration if not yet processed.
 
-Chuẩn bị một branch thử nghiệm, chẳng hạn `lab-terminate`, và thư mục `terminate-lab` chứa manifest. Tạo Application trỏ vào thư mục đó với sync thủ công; xác nhận không có ApplicationSet, Application cha hoặc CI khác tự sửa nó. Namespace cần tồn tại hoặc bản cài đặt có cơ chế tạo namespace đã được nhóm chấp thuận cho bài lab.
+Prepare a test branch, such as `lab-terminate`, and a `terminate-lab` directory holding manifests. Create an Application pointing to that directory with manual sync; verify no ApplicationSet, parent Application, or CI modifies it automatically. The namespace should already exist or the installation should have a lab-approved namespace creation option.
 
-Một định nghĩa Application minh họa, thay repository và destination bằng giá trị thật:
+An illustrative Application definition, replacing repository and destination with real values:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -317,13 +317,13 @@ spec:
       - CreateNamespace=true
 ~~~
 
-Repository trên là địa chỉ minh họa, không phải nguồn tải sẵn. Project phải cho phép nguồn, cluster, namespace và resource cần dùng. Bài chỉ sử dụng ConfigMap, Deployment và Job trong namespace lab.
+The repository above is an illustrative address, not a pre-hosted source. The project must permit the source, cluster, namespace, and resources used. The lab only uses ConfigMap, Deployment, and Job in the lab namespace.
 
-Trước khi bắt đầu, kiểm tra lại Application hiệu lực: không auto-sync, không retry tùy chỉnh, không force/replace và không có hook ngoài phạm vi bài.
+Before starting, re-check the effective Application: no auto-sync, no custom retry, no force/replace, and no hooks outside the lab scope.
 
-## 14. Tạo trạng thái ban đầu A
+## 14. Creating initial state A
 
-Trong thư mục nguồn, tạo ConfigMap và Deployment:
+In the source directory, create a ConfigMap and Deployment:
 
 ~~~yaml
 apiVersion: v1
@@ -364,34 +364,34 @@ spec:
             - sleep 3600
 ~~~
 
-Image là ví dụ cho môi trường lab; xác nhận registry có thể truy cập và image đáp ứng chính sách cluster trước khi thực hành. Workload chỉ ngủ để minh họa trạng thái Kubernetes, không đại diện một dịch vụ đã được kiểm thử phục vụ người dùng. ConfigMap là dấu mốc quan sát, không được mount vào Deployment.
+The image is an example for a lab environment; confirm the registry is reachable and the image meets cluster policies before practicing. The workload simply sleeps to illustrate Kubernetes state, not a tested user-serving service. The ConfigMap is an observation marker and is not mounted into the Deployment.
 
-Commit và push trạng thái A, ghi lại commit đầy đủ. Xem manifest/diff và sync trong Application lab đã kiểm tra:
+Commit and push state A, recording the full commit. Inspect manifests/diff and sync in the verified lab Application:
 
 ~~~shell
 argocd app sync terminate-lab --app-namespace argocd --prune=false --dry-run=false
 argocd app wait terminate-lab --app-namespace argocd --sync --health --operation --timeout 300
 ~~~
 
-Chỉ tiếp tục khi đọc được ConfigMap A và annotation A trên Pod template của Deployment:
+Proceed only after reading ConfigMap A and annotation A on the Deployment's Pod template:
 
 ~~~shell
 kubectl -n terminate-lab get configmap termination-marker -o yaml
 kubectl -n terminate-lab get deployment termination-demo -o yaml
 ~~~
 
-Nếu baseline chưa đạt, xử lý image, quyền hoặc manifest trước khi tạo tình huống terminate.
+If the baseline is not reached, resolve image, permission, or manifest issues before creating the terminate scenario.
 
-## 15. Tạo trạng thái B cùng hook chờ
+## 15. Creating state B with a waiting hook
 
-Sửa hai giá trị trong nguồn Git:
+Edit two values in the Git source:
 
 ~~~text
-ConfigMap termination-marker: data.stage từ A thành B
-Deployment termination-demo: Pod template annotation lab.example.com/stage từ A thành B
+ConfigMap termination-marker: data.stage from A to B
+Deployment termination-demo: Pod template annotation lab.example.com/stage from A to B
 ~~~
 
-Thêm một Job hook ở wave 0:
+Add a Job hook in wave 0:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -420,35 +420,35 @@ spec:
             - echo lab-hook-started; sleep 600; echo lab-hook-finished
 ~~~
 
-Dòng lệnh trong Job chỉ ghi log và ngủ, không gọi hệ thống ngoài. Thời gian 600 giây tạo khoảng quan sát; đây không phải hook cần dùng cho một quy trình production.
+The Job command only logs and sleeps without calling external systems. The 600-second duration creates an observation window; this is not a hook pattern to use in production workflows.
 
-Commit và push B, ghi lại commit đầy đủ. Kiểm tra branch đang trỏ B và không có thay đổi khác xen vào. Xem diff, rồi gửi sync bất đồng bộ tới commit B thật:
+Commit and push B, recording the full commit. Verify the branch points to B with no intervening changes. Check the diff, then submit an asynchronous sync to real commit B:
 
 ~~~powershell
 $revisionB = 'YOUR_FULL_COMMIT_B'
 
 if ($revisionB -eq 'YOUR_FULL_COMMIT_B') {
-    throw 'Hay thay bang commit B day du trong repository lab'
+    throw 'Please replace with full commit B from the lab repository'
 }
 
 argocd app sync terminate-lab --app-namespace argocd --revision $revisionB --async --prune=false --dry-run=false
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong khoi dong duoc operation lab'
+    throw 'Could not start lab operation'
 }
 ~~~
 
-Quan sát đến khi ConfigMap là B, Job đang hoạt động và Pod template Deployment vẫn là A. Nếu hook đã hoàn tất hoặc Deployment đã chuyển B, không dùng kết quả ấy để kết luận terminate thất bại; tình huống dừng giữa các wave chưa được tạo đúng thời điểm.
+Monitor until ConfigMap is B, the Job is active, and the Deployment Pod template is still A. If the hook has already finished or the Deployment moved to B, do not use that run to conclude terminate failed; the mid-wave pause scenario was not caught at the right moment.
 
-## 16. Terminate và đối chiếu trạng thái lab
+## 16. Terminating and cross-checking lab state
 
-Lưu trạng thái operation và log hook nếu còn đọc được:
+Save the operation state and hook logs if still readable:
 
 ~~~shell
 argocd app get terminate-lab --app-namespace argocd --show-operation -o yaml
 kubectl -n terminate-lab logs job/termination-hold
 ~~~
 
-Gửi terminate rồi chờ operation:
+Submit terminate and wait for the operation:
 
 ~~~shell
 argocd app terminate-op terminate-lab --app-namespace argocd
@@ -456,9 +456,9 @@ argocd app wait terminate-lab --app-namespace argocd --operation --timeout 120
 argocd app get terminate-lab --app-namespace argocd --refresh --show-operation -o yaml
 ~~~
 
-Trong script, kiểm tra mã thoát từng lệnh, không chỉ dòng cuối. Đối chiếu revision B và thời điểm bắt đầu của operation vừa terminate.
+In scripts, check the exit code of each command, not just the last line. Cross-check revision B and the start timestamp of the terminated operation.
 
-Đọc trạng thái thực:
+Read actual state:
 
 ~~~shell
 kubectl -n terminate-lab get configmap termination-marker -o yaml
@@ -467,64 +467,64 @@ kubectl -n terminate-lab get job termination-hold -o yaml
 kubectl -n terminate-lab get pods
 ~~~
 
-Với thời điểm dừng đúng, các quan sát dự kiến là:
+With proper timing, expected observations are:
 
-| Đối tượng | Quan sát cần kiểm chứng |
+| Object | Observation to verify |
 | --- | --- |
-| Operation B | Đã kết thúc với thông báo terminate hoặc ghi nhận lỗi cleanup |
-| ConfigMap | Vẫn có stage B; không tự trở lại A |
-| Deployment | Pod template còn stage A nếu wave 1 chưa thực hiện |
-| Hook Job | Có thể đã vắng mặt hoặc đang bị xóa theo cleanup của bản đang chạy |
-| Pod hook | Kiểm tra riêng có còn chạy hoặc đang kết thúc không |
-| Application | Có thể OutOfSync vì desired B còn khác Deployment A |
+| Operation B | Ended with termination message or recorded cleanup error |
+| ConfigMap | Still has stage B; did not automatically revert to A |
+| Deployment | Pod template still has stage A if wave 1 did not execute |
+| Hook Job | May be absent or deleting per the running version's cleanup behavior |
+| Hook Pod | Check separately whether still running or terminating |
+| Application | May be OutOfSync since desired B still differs from Deployment A |
 
-Thông báo NotFound cho Job là dữ liệu quan sát rằng đối tượng đã không còn, không phải lỗi phải sửa bằng cách tạo lại Job ngay. Nếu Job còn tồn tại, đọc deletionTimestamp, finalizer, status và thông báo cleanup trước khi quyết định hành động.
+A NotFound response for the Job is observation data showing the object is gone, not an error to fix by immediately recreating the Job. If the Job still exists, inspect `deletionTimestamp`, finalizers, status, and cleanup messages before deciding action.
 
-Bài thực hành đạt mục tiêu khi chứng minh được sự khác nhau giữa operation đã dừng và trạng thái cluster đã nhận một phần B.
+The lab achieves its goal when it demonstrates the difference between a stopped operation and a cluster state that already received part of B.
 
-## 17. Chọn bước tiếp theo từ trạng thái còn lại
+## 17. Choosing the next step from remaining state
 
-Sau bài lab, có hai hướng rõ ràng để tiếp tục học:
+After the lab, there are two clear paths to continue learning:
 
-**Giữ trạng thái B.** Sửa hoặc loại bỏ hook chờ trong Git, xem diff và tạo một revision mới có chủ đích. Sau đó sync toàn bộ theo kế hoạch để Deployment đạt trạng thái B. Việc chạy lại phải tính đến hook có thể chạy lại; không giả định operation cũ tiếp tục nguyên từ từng dòng đã dừng.
+**Keep state B.** Edit or remove the waiting hook in Git, review the diff, and create an intentional new revision. Then run a full planned sync so the Deployment reaches state B. Re-running must account for hooks potentially running again; do not assume the old operation resumes line-by-line from where it stopped.
 
-**Trở về ý định A.** Revert các thay đổi lab tại nguồn Git để ConfigMap và Deployment cùng được yêu cầu là A, đồng thời loại bỏ hook chờ khỏi nguồn theo kế hoạch. Xem diff và đồng bộ revision khôi phục. Không coi terminate tự thực hiện nhánh này.
+**Return to intent A.** Revert the lab changes in Git so both ConfigMap and Deployment request A again, while removing the waiting hook from the source per plan. Review the diff and sync the recovery revision. Do not expect terminate to perform this branch automatically.
 
-Trong hệ thống thật, quyết định còn phụ thuộc dữ liệu, tương thích phiên bản và tài nguyên bị prune. Trước lần sync kế tiếp, xem lại scope, revision và tùy chọn; không tự thêm prune hoặc force chỉ để loại bỏ mọi dấu vết của operation trước.
+In real systems, the decision also depends on data, version compatibility, and pruned resources. Before the next sync, re-check scope, revision, and options; do not blindly add prune or force just to erase all traces of the previous operation.
 
-Với hook tạm còn lại, xác định đúng tên và quan hệ sở hữu rồi xử lý theo kế hoạch cleanup đã kiểm chứng. Không dùng lệnh xóa namespace để hoàn thành bước quan sát: thao tác đó có phạm vi lớn hơn dừng operation và làm mất bằng chứng cần phân tích.
+For leftover temporary hooks, confirm the exact name and ownership, then handle per a verified cleanup plan. Do not use a namespace deletion command to finish the observation step: that action has a far wider scope than stopping an operation and destroys evidence needed for analysis.
 
-## 18. Chẩn đoán khi operation vẫn Terminating
+## 18. Diagnosing when an operation stays Terminating
 
-Nếu trạng thái Terminating kéo dài, phân loại nơi đang bị chặn:
+If `Terminating` persists, classify where it is blocked:
 
-| Nhóm nguyên nhân | Bằng chứng nên đọc |
+| Cause group | Evidence to inspect |
 | --- | --- |
-| Application-controller không xử lý được | Pod, log, leader/shard và hàng đợi liên quan theo bản cài đặt |
-| Không dựng được trạng thái sync | Lỗi source, repo-server, manifest hoặc project trong thông báo |
-| Không truy cập cluster đích | Cluster connection, API server và lỗi chứng thực |
-| Cleanup hook bị từ chối | Quyền get/update/delete trên resource hook cụ thể |
-| Finalizer hoặc xóa chưa hoàn tất | deletionTimestamp, finalizers, events, controller sở hữu |
-| Đã có operation khác | startedAt, revision và initiatedBy mới |
-| UI hoặc dữ liệu đang cũ | Đọc lại Application qua CLI và đối chiếu timestamp |
+| Application-controller unable to process | Pods, logs, leader/shard, and related queues per installation |
+| Cannot build sync state | Source, repo-server, manifest, or project errors in messages |
+| Cannot reach destination cluster | Cluster connection, API server, and auth errors |
+| Hook cleanup denied | Get/update/delete permissions on the specific hook resource |
+| Finalizer or deletion incomplete | deletionTimestamp, finalizers, events, owning controller |
+| Another operation arrived | New startedAt, revision, and initiatedBy |
+| UI or data is stale | Re-read Application via CLI and compare timestamps |
 
-Restart controller không phải một lệnh rollback hay terminate thay thế. Sau khi hoạt động lại, controller có thể tiếp tục đối soát trạng thái đã lưu. Nếu cần khởi động lại thành phần để sửa lỗi hạ tầng, ghi rõ mục đích và tiếp tục kiểm chứng operation sau đó.
+Restarting the controller is not a substitute for rollback or terminate. Once back up, the controller may resume reconciling stored state. If a component restart is needed to fix an infrastructure issue, state the purpose clearly and continue verifying the operation afterward.
 
-Không xóa `status.operationState` hoặc `operation` trực tiếp như bước xử lý đầu tiên. Làm biến mất dấu vết operation không chứng minh cleanup đã chạy, hook đã dừng hay trạng thái dữ liệu nhất quán. Những biện pháp sửa trạng thái thủ công chỉ nên được cân nhắc theo bằng chứng và hướng dẫn vận hành đúng phiên bản sau khi hiểu nguyên nhân.
+Do not delete `status.operationState` or `operation` directly as a first troubleshooting step. Erasing operation traces does not prove cleanup ran, hooks stopped, or data state is consistent. Manual state-repair steps should only be considered with evidence and version-specific operational guidance after understanding the root cause.
 
-## 19. Tiêu chí hoàn thành và bàn giao trạng thái
+## 19. Completion criteria and state handover
 
-Một bản ghi kết quả hữu ích cần trả lời được:
+A useful outcome record should answer:
 
-- Application, cluster và operation nào đã được yêu cầu terminate?
-- Operation dùng revision hoặc bộ revision nào?
-- Yêu cầu API thành công chưa, phase và message cuối là gì?
-- Resource nào đã thay đổi, bị xóa hoặc chưa xử lý?
-- Hook, Pod, Job và tác vụ ngoài nào còn hoạt động?
-- Auto-sync, CI hoặc controller nào còn khả năng tạo thay đổi tiếp?
-- Trạng thái mong muốn sau xử lý là giữ bản mới hay trở về cấu hình nào?
-- Bước khôi phục đã được thực hiện hay vẫn còn cần làm gì?
+- Which Application, cluster, and operation were requested to terminate?
+- Which revision or revision set did the operation use?
+- Did the API request succeed, and what are the final phase and message?
+- Which resources changed, were deleted, or remain unprocessed?
+- Which hooks, Pods, Jobs, and external tasks are still active?
+- Which auto-sync, CI, or controllers can still trigger further changes?
+- Is the post-handling desired state keeping the new version or returning to a specific config?
+- Were recovery steps completed or what still needs to be done?
 
-Hoàn thành bài khi có bằng chứng operation đích đã kết thúc, đã kiểm tra trạng thái thực và có một quyết định tiếp theo dựa trên kiểm kê đó. Không dùng riêng chữ Failed của operation để suy ra toàn hệ thống hỏng, cũng không dùng riêng chữ Healthy để bỏ qua một cấu hình mới chỉ được áp dụng một phần.
+The exercise is complete when there is evidence the target operation ended, actual state was inspected, and a next decision was made based on that inventory. Do not use the word Failed on the operation alone to conclude the entire system is broken, nor use Healthy alone to ignore a new configuration applied only halfway.
 
-Kỹ năng quan trọng là đọc đúng ranh giới giữa yêu cầu dừng, xử lý của Argo CD và công việc còn lại trong Kubernetes hoặc hệ thống ngoài. Ranh giới ấy giúp người vận hành dừng đúng đối tượng và khôi phục từ trạng thái đang tồn tại.
+The key skill is reading the boundary accurately between a stop request, Argo CD's handling, and remaining work inside Kubernetes or external systems. That boundary enables operators to stop the right target and recover from actual existing state.

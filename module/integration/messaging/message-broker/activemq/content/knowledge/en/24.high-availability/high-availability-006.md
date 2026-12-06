@@ -1,70 +1,70 @@
-# Split-brain, network partition và cơ chế phối hợp khi kích hoạt dự phòng
+# Split-Brain, Network Partitions, and Coordination Mechanisms During Failover Activation
 
-> **Chương:** Sẵn sàng cao  
-> **Mô-đun:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — ActiveMQ Classic và Artemis cho giao tiếp bất đồng bộ với queue/topic, routing, Java/JMS, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker tin cậy.  
-> **Trọng tâm:** Vì sao mất liên lạc không đồng nghĩa broker đã chết; cách ngăn primary và backup đồng thời active bằng **quorum, distributed lock hoặc exclusive storage lock**; cách xử lý restart/failback, lựa chọn cấu hình chính xác và chứng minh an toàn bằng fault injection trên môi trường thử nghiệm.
+> **Chapter:** High Availability  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — ActiveMQ Classic and Artemis for asynchronous communication with queues/topics, routing, Java/JMS, acknowledgment, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Focus:** Why loss of connectivity does not mean a broker is dead; how to prevent primary and backup from being active simultaneously using **quorum, distributed locks, or exclusive storage locks**; how to handle restart/failback, choose the right configuration, and prove safety with fault injection in a test environment.
 
-## 1. Định nghĩa split-brain trong một nhóm HA
+## 1. Defining Split-Brain in an HA Group
 
-Trong một **HA pair** thông thường, hai broker có vai trò **primary** và **backup** khi cấu hình. Khi chạy bình thường, primary ở trạng thái **active** chấp nhận client và backup ở trạng thái **passive**, chuẩn bị tiếp quản. Trong Artemis, primary/backup là vai trò **cấu hình**; active/passive là **trạng thái runtime**: sau failover, broker được cấu hình backup có thể chính là broker active.
+In a typical **HA pair**, two brokers have configured roles of **primary** and **backup**. During normal operation, the primary is in the **active** state accepting clients, and the backup is in the **passive** state preparing to take over. In Artemis, primary/backup are **configured** roles; active/passive are **runtime states**: after failover, the broker configured as backup may itself be the active broker.
 
-**Split-brain** là trạng thái hai broker tưởng mình có quyền sở hữu **cùng một tập dữ liệu/message identity** và đều phục vụ client. Nó không đơn thuần là việc có hai broker process đang chạy; nhiều broker active sở hữu các shard/queue khác nhau là một kiến trúc khác.
+**Split-brain** is the state where two brokers both believe they own the **same dataset/message identity** and both serve clients. It is not merely having two broker processes running; multiple active brokers owning separate shards/queues is a different architecture.
 
 ```mermaid
 flowchart TB
-    subgraph normal["Bình thường: một owner"]
+    subgraph normal["Normal: single owner"]
         PA["P: primary ACTIVE"] -->|"Replicate journal / heartbeat"| BP["B: backup PASSIVE"]
         CL["All clients"] --> PA
     end
-    subgraph broken["Mất link và kích hoạt sai"]
-        P2["P vẫn ACTIVE\nphục vụ vùng A"]
-        B2["B cũng ACTIVE\nphục vụ vùng B"]
-        CA["Clients vùng A"] --> P2
-        CB["Clients vùng B"] --> B2
+    subgraph broken["Link loss and improper activation"]
+        P2["P still ACTIVE\nserves zone A"]
+        B2["B also ACTIVE\nserves zone B"]
+        CA["Zone A clients"] --> P2
+        CB["Zone B clients"] --> B2
         P2 <-.->|"NETWORK PARTITION"| B2
     end
     normal --> broken
 ```
 
-Hậu quả trực tiếp:
+Direct consequences:
 
-- **Queue:** P và B cùng có bản sao message M1 trước partition. Hai consumer ở hai vùng có thể cùng lấy M1 → tạo hóa đơn/trừ tiền **hai lần**.
-- **Topic:** Producer ở vùng A phát một sự kiện chỉ vào P, subscriber ở vùng B đang nối B → **thiếu sự kiện** ở vùng B.
-- **Journal phân kỳ:** Sau thời điểm chia cắt, P có message/ACK mới, B có message/ACK khác. Khi mạng hồi phục không thể tự ghép hai journal bằng cách chép đè thư mục.
-- **Phục hồi sai:** Primary cũ restart với journal cũ sau khi backup đã active và commit thêm message, rồi primary cũ lại chấp nhận client → split-brain lần hai.
+- **Queue:** P and B both hold a copy of message M1 from before the partition. Two consumers in the two regions can both consume M1 → invoicing/charging **twice**.
+- **Topic:** A producer in zone A publishes an event only to P while a subscriber in zone B is connected to B → **missing event** in zone B.
+- **Divergent journals:** After the split, P has new messages/ACKs while B has different messages/ACKs. When the network recovers, you cannot merge the two journals by overwriting directories.
+- **Faulty recovery:** The old primary restarts with a stale journal after the backup already activated and committed new messages, and the old primary accepts clients again → a second split-brain.
 
-Một tiêu chí thiết kế có thể kiểm chứng là:
+A verifiable design invariant is:
 
 ```text
-Với cùng HA identity và cùng logical journal:
-    activeOwnerCount(t) <= 1 tại mọi thời điểm t
+For the same HA identity and the same logical journal:
+    activeOwnerCount(t) <= 1 at all times t
 ```
 
-Đó là **safety invariant**. Nó mạnh hơn kiểm tra “ít nhất một broker đang online”.
+That is the **safety invariant**. It is stronger than checking "at least one broker is online".
 
-## 2. Crash thật, mất heartbeat và network partition khác nhau
+## 2. Real Crash, Missed Heartbeat, and Network Partition Are Different
 
-Backup B ngừng nhận replication packet từ primary P. Từ B, các trường hợp sau có dấu hiệu giống hệt nhau:
+Backup B stops receiving replication packets from primary P. From B's perspective, all of the following look identical:
 
-| Hiện tượng thực | P còn xử lý message? | B có biết chắc chỉ nhờ timeout? | B tự active ngay có an toàn? |
+| Actual Reality | Is P Still Processing Messages? | Can B Know for Sure from Timeout Alone? | Is It Safe for B to Self-Activate Immediately? |
 | --- | --- | --- | --- |
-| P dừng vì mất điện | Không | Không | Chỉ khi có điều kiện phối hợp hợp lệ |
-| Link P ↔ B đứt nhưng P ↔ client A còn tốt | **Có** | Không | **Không**: split-brain |
-| P dừng lâu vì GC hoặc I/O nhưng chưa chết | Có thể | Không | Có nguy cơ false failover |
-| B bị cô lập khỏi P và phần còn lại của cluster | P có thể còn tốt | Không | **Không**, nếu thiếu quorum/lock |
-| Storage lock bị lỗi nhưng cả hai host còn chạy | Có thể | Không | **Không**, phải điều tra fencing |
+| P stopped due to power loss | No | No | Only with valid coordination conditions |
+| P ↔ B link broke, but P ↔ clients A works fine | **Yes** | No | **No**: split-brain |
+| P paused long due to GC or I/O yet is not dead | Possibly | No | Risk of false failover |
+| B is isolated from P and the rest of the cluster | P may still be healthy | No | **No**, if lacking quorum/lock |
+| Storage lock failed while both hosts still run | Possibly | No | **No**, must investigate fencing |
 
-**Timeout không phải phép chứng minh thất bại.** Giảm `connection-ttl` xuống rất thấp chỉ khiến nghi ngờ nhanh hơn và có thể tăng false positive khi GC pause, jitter hoặc packet loss.
+**A timeout is not proof of failure.** Lowering `connection-ttl` very aggressively only triggers suspicion faster and can increase false positives during GC pauses, jitter, or packet loss.
 
-### 2.1. Safety so với availability
+### 2.1. Safety vs. Availability
 
-- **Safety:** Chỉ một owner hợp lệ được ghi/serve cùng dữ liệu, tránh duplicate/loss do hai broker active.
-- **Availability/liveness:** Dịch vụ cuối cùng vẫn tiến lên khi một node thực sự hỏng.
-- **Trong partition:** Đôi khi phải chọn **không activate backup** nếu không thể xác minh primary cũ đã mất quyền. Việc dừng tạm thời có thể tốt hơn làm sai dữ liệu tài chính.
+- **Safety:** Only one valid owner writes/serves the same data, preventing duplicates/loss from two active brokers.
+- **Availability/liveness:** Service eventually makes progress when a node genuinely fails.
+- **During a partition:** Sometimes you must choose **not to activate the backup** if you cannot prove the old primary lost authority. A temporary pause can be better than corrupting financial data.
 
-Một distributed lock hoặc quorum không “xóa downtime”; chúng **đặt điều kiện** cho quyền phục vụ. Đây là lý do failover an toàn có thể chậm hơn failover “hễ không thấy heartbeat là lên ngay”.
+A distributed lock or quorum does not "eliminate downtime"; they **gate** serving authority. This is why safe failover can be slower than naive failover that "promotes immediately upon missing a heartbeat".
 
-### 2.2. Timeline kinh điển
+### 2.2. Canonical Timeline
 
 ```mermaid
 sequenceDiagram
@@ -74,37 +74,37 @@ sequenceDiagram
     participant C as JMS Client
     C->>P: SEND eventId=evt-17
     P->>B: Replicate journal
-    B-->>P: Đồng bộ (theo HA policy)
+    B-->>P: Synced (per HA policy)
     P-->>C: Commit response
-    Note over P,B: Đến đây replication link còn bình thường
-    P-xB: Link replication bị đứt
-    B->>Q: Tôi có quyền kích hoạt không?
-    alt Có quyền và P không còn quyền ghi
-        Q-->>B: Grant / lock hợp lệ
-        B->>B: ACTIVE, acceptor phục vụ client
-        C->>B: Reconnect bằng HA topology
-    else Không có quorum/lock
-        Q-->>B: Không cấp quyền
-        B->>B: Tiếp tục passive / retry
+    Note over P,B: Until here replication link is healthy
+    P-xB: Replication link severed
+    B->>Q: Am I permitted to activate?
+    alt Permitted and P no longer holds write authority
+        Q-->>B: Valid grant / lock
+        B->>B: ACTIVE, acceptor serves clients
+        C->>B: Reconnect via HA topology
+    else Lacks quorum/lock
+        Q-->>B: Permission denied
+        B->>B: Remain passive / retry
     end
 ```
 
-Sơ đồ thể hiện **điều kiện an toàn cần đạt**, không khẳng định mọi HA policy đều có một RPC vote giống nhau. Trên shared-store, quyền được quyết định bởi **file lock**; trong replication quorum, được đánh giá qua **cluster voters**; với pluggable lock manager, được quyết định bởi **external coordinator**.
+This diagram illustrates the **safety condition to satisfy**, not an assertion that every HA policy uses the exact same voting RPC. On shared-store, authority is decided by a **file lock**; in replication quorum, by **cluster voters**; with a pluggable lock manager, by an **external coordinator**.
 
-## 3. Ba hướng phối hợp trên ActiveMQ Artemis
+## 3. Three Coordination Approaches in ActiveMQ Artemis
 
-| Hướng | “Trọng tài” | Quy mô điển hình | Hạn chế quan trọng |
+| Approach | "Arbiter" | Typical Scale | Key Limitation |
 | --- | --- | --- | --- |
-| **Shared-store HA** | Exclusive file lock của cùng shared filesystem | Một cặp primary/backup và SAN/NAS có lock tin cậy | Một mount sai/lock lỗi có thể dẫn tới hai writer |
-| **Replication + quorum voting** | Đa số phiếu từ **các active brokers khác** | Artemis cluster có **ít nhất ba HA pairs** | Một hoặc hai HA pairs không đủ quorum theo cơ chế này |
-| **Replication + pluggable lock manager** | Distributed lock/lease trong hệ ngoài (ví dụ ZooKeeper) | Một cặp HA cũng dùng được | Hạ tầng lock phải có majority, cơ chế fencing và lifecycle đúng |
+| **Shared-store HA** | Exclusive file lock on the same shared filesystem | One primary/backup pair plus SAN/NAS with reliable locking | A bad mount/broken lock can allow two writers |
+| **Replication + quorum voting** | Majority votes from **other active brokers** | Artemis cluster with **at least three HA pairs** | One or two HA pairs lack quorum under this mechanism |
+| **Replication + pluggable lock manager** | Distributed lock/lease in an external system (e.g., ZooKeeper) | Works even for a single HA pair | Lock infrastructure must maintain majority, fencing, and proper lifecycle |
 
-Một **cặp broker replication đơn lẻ** không tự trở thành quorum chỉ bằng `P + B = 2 process`. Trong Artemis, quorum voting cần các **active brokers** khác của cluster và tài liệu chính thức nêu rõ tối thiểu **ba HA pairs** để thiết lập quorum phù hợp.
+A **single replication broker pair** does not form a quorum merely with `P + B = 2 processes`. In Artemis, quorum voting relies on other **active brokers** in the cluster, and official docs explicitly specify at least **three HA pairs** to establish a valid quorum.
 
-### 3.1. Shared-store: storage lock là trọng tài
+### 3.1. Shared-Store: The Storage Lock Is the Arbiter
 
 ```text
-               Storage dùng chung
+               Shared storage
      +----------------------------------+
      | journal / bindings / paging      |
      | large-messages / exclusive lock  |
@@ -115,9 +115,9 @@ Một **cặp broker replication đơn lẻ** không tự trở thành quorum ch
        ACTIVE/lock owner        PASSIVE/wait
 ```
 
-P và B không giữ hai kho đồng bộ qua TCP trong chế độ này. Chúng cùng trỏ đến một bộ dữ liệu lưu trữ và chỉ broker giữ **exclusive lock đúng nghĩa** mới được active.
+P and B do not maintain two stores synced over TCP in this mode. Both point to a single storage set, and only the broker holding a **genuinely exclusive lock** may become active.
 
-**Ví dụ policy trên primary P, đặt trong `<core>` của `broker.xml`:**
+**Example policy on primary P, placed inside `<core>` of `broker.xml`:**
 
 ```xml
 <ha-policy>
@@ -127,7 +127,7 @@ P và B không giữ hai kho đồng bộ qua TCP trong chế độ này. Chúng
 </ha-policy>
 ```
 
-**Policy tương ứng trên backup B:**
+**Corresponding policy on backup B:**
 
 ```xml
 <ha-policy>
@@ -137,27 +137,27 @@ P và B không giữ hai kho đồng bộ qua TCP trong chế độ này. Chúng
 </ha-policy>
 ```
 
-**Cả hai instance phải trỏ tới đúng cùng shared directories:**
+**Both instances must point to the exact same shared directories:**
 
 ```xml
-<!-- Ví dụ: cùng storage được mount tại cùng path trên hai host -->
+<!-- Example: same storage mounted at the same path on both hosts -->
 <journal-directory>/mnt/ha-shared/journal</journal-directory>
 <bindings-directory>/mnt/ha-shared/bindings</bindings-directory>
 <paging-directory>/mnt/ha-shared/paging</paging-directory>
 <large-messages-directory>/mnt/ha-shared/large-messages</large-messages-directory>
 ```
 
-Đây là những **trích đoạn**, không phải `broker.xml` hoàn chỉnh: acceptors, connectors, cluster configuration, security và persistence của instance còn phải cấu hình riêng. Hai thư mục có cùng tên nhưng **trên hai local disk khác nhau** không hề tạo shared-store HA.
+These are **excerpts**, not a complete `broker.xml`: instance acceptors, connectors, cluster configuration, security, and persistence still require full setup. Two directories with identical names on **two separate local disks** do not create shared-store HA.
 
-**Đừng đánh giá lock bằng việc mount thành công.** Hãy thử: một host chết, lock được release/lease hết hạn, backup có thể giành lock; đồng thời không có giai đoạn cả hai host đều ghi. NFS/các filesystem phân tán có cấu hình lock sai hoặc stale locks có thể phá safety hoặc làm RTO quá dài.
+**Do not judge locking merely by a successful mount.** Test it: one host dies, the lock releases/lease expires, the backup acquires the lock; at no point do both hosts write. Misconfigured NFS/distributed filesystems or stale locks can break safety or inflate RTO excessively.
 
-### 3.2. Replication + quorum voting: ai có đa số thì mới được tiếp quản
+### 3.2. Replication + Quorum Voting: Whoever Wins Majority Takes Over
 
-Replication dùng journal riêng ở P và B; backup cần **initial sync hoàn tất** trước khi đủ điều kiện failover. Khi mất replication link, B có thể thực hiện vote để quyết định có active không; P cũng có thể vote để quyết định tiếp tục active khi bật tùy chọn phù hợp.
+Replication uses separate journals on P and B; the backup needs **initial sync complete** before it is eligible for failover. When the replication link drops, B can run a vote to decide whether to activate; P can also vote on whether to stay active when the corresponding option is enabled.
 
-**Cụm ví dụ có ba cặp HA:** `(P1,B1)`, `(P2,B2)`, `(P3,B3)`. Ba primary active của các cặp tham gia topology voting. Đa số của ba vote là **hai**. Không dùng ba backup passive làm “ba voter active” thay cho yêu cầu này.
+**Example cluster with three HA pairs:** `(P1,B1)`, `(P2,B2)`, `(P3,B3)`. The three active primaries participate in topology voting. Majority of three votes is **two**. Never treat three passive backups as "three active voters" to satisfy this requirement.
 
-**HA policy cho P1:**
+**HA policy for P1:**
 
 ```xml
 <ha-policy>
@@ -172,7 +172,7 @@ Replication dùng journal riêng ở P và B; backup cần **initial sync hoàn 
 </ha-policy>
 ```
 
-**HA policy cho B1:**
+**HA policy for B1:**
 
 ```xml
 <ha-policy>
@@ -188,22 +188,22 @@ Replication dùng journal riêng ở P và B; backup cần **initial sync hoàn 
 </ha-policy>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `group-name` ghép đúng cặp P1/B1. Các cặp khác nên có tên riêng `orders-pair-2` và `orders-pair-3` nhưng ở **cùng cluster** phù hợp.
-- `vote-on-replication-failure=true` cho P1 tham gia quyết định có giữ active khi mất replication; mặc định `false` khiến primary có thể tiếp tục chạy khi replication mất.
-- `check-for-active-server=true` là biện pháp quan trọng **khi primary cũ restart** sau khi B1 đã takeover; tránh primary tự phục vụ với journal cũ trong chế độ quorum voting.
-- `quorum-size=-1` dùng kích thước cluster hiện tại theo cơ chế Artemis; `-1` **không có nghĩa vô hiệu hóa quorum**.
-- `vote-retry-wait` là mili-giây, `quorum-vote-wait` là giây: không hoán đổi đơn vị.
-- Những HA snippets này **không tự tạo cluster**; vẫn phải cấu hình connector, cluster-connection, trust/auth và mạng cho đủ active voters.
+- `group-name` pairs P1/B1 together. Other pairs should use distinct names like `orders-pair-2` and `orders-pair-3` within the **same appropriate cluster**.
+- `vote-on-replication-failure=true` lets P1 participate in deciding whether to stay active upon replication loss; the default `false` allows the primary to keep running when replication drops.
+- `check-for-active-server=true` is a critical safeguard **when the old primary restarts** after B1 took over; prevents the primary from serving with a stale journal in quorum-voting mode.
+- `quorum-size=-1` uses the current cluster size per Artemis mechanics; `-1` **does not disable quorum**.
+- `vote-retry-wait` is in milliseconds, `quorum-vote-wait` is in seconds: never swap units.
+- These HA snippets **do not create a cluster by themselves**; you still need connectors, `cluster-connection`, trust/auth, and networking for enough active voters.
 
-**Giới hạn:** Nếu B1 không lấy được quorum, nó phải đợi/khôi phục vai trò passive chứ không được tự nhận P1 đã chết. Điều đó có thể làm dịch vụ gián đoạn khi các voter không reachable nhưng là một đánh đổi an toàn có chủ đích.
+**Limitation:** if B1 cannot obtain quorum, it must wait/retain its passive role rather than assuming P1 died. That can interrupt service when voters are unreachable, which is an intentional safety trade-off.
 
-### 3.3. Replication + pluggable lock manager: một cặp HA vẫn có thể an toàn
+### 3.3. Replication + Pluggable Lock Manager: Even a Single HA Pair Can Be Safe
 
-Artemis cung cấp interface `DistributedLockManager`, với implementation tham chiếu dựa trên **Apache ZooKeeper/Curator**. Việc bầu owner được giao cho một cơ chế **distributed lock bên ngoài**, không dựa hoàn toàn vào việc P và B quan sát heartbeat của nhau.
+Artemis provides the `DistributedLockManager` interface, with a reference implementation built on **Apache ZooKeeper/Curator**. Owner election is delegated to an **external distributed lock** rather than relying solely on P and B observing each other's heartbeats.
 
-Ví dụ dùng **ZooKeeper ensemble ba voting nodes** (tên máy minh họa, không phải endpoint thật). Ensemble phải có quorum, cấu hình bảo mật và storage bền.
+Example using a **three-voting-node ZooKeeper ensemble** (illustrative hostnames, not live endpoints). The ensemble must maintain quorum, security configuration, and durable storage.
 
 **Primary P — policy excerpt:**
 
@@ -245,118 +245,118 @@ Ví dụ dùng **ZooKeeper ensemble ba voting nodes** (tên máy minh họa, kh�
 </ha-policy>
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- Đây là cấu hình **HA policy**, không thay thế connectors/cluster-discovery, ports, ACL/TLS, data directories hoặc plugin dependencies. Cần triển khai ZooKeeper plugin đúng classpath của Artemis version đang chạy.
-- `session-ms` là thời gian session với ZooKeeper; nếu quá ngắn có thể bị expire vì jitter/GC pause, nếu quá dài có thể tăng RTO. Không dùng nó thay thế timeout xử lý JMS message.
-- Cả hai broker phải dùng **cùng ensemble** và thông tin phối hợp phù hợp. Nếu mỗi broker dùng ZooKeeper riêng, hai lock không có ý nghĩa loại trừ lẫn nhau.
-- `coordination-id` là cấu hình **riêng cho chế độ competing primary brokers** với lock manager; không mặc nhiên bắt buộc trong cặp P/B thông thường.
-- Khi ZooKeeper mất majority, không được ép một backup mới lên active nếu không có lock/quyền phù hợp. Tạm ngừng failover có thể chính là hành vi an toàn.
+- This is the **HA policy** configuration; it does not replace connectors/cluster-discovery, ports, ACLs/TLS, data directories, or plugin dependencies. Deploy the ZooKeeper plugin on the classpath matching your running Artemis version.
+- `session-ms` is the ZooKeeper session timeout; too short risks expiration from jitter/GC pauses, too long increases RTO. Never use it as a JMS message processing timeout.
+- Both brokers must use the **same ensemble** and matching coordination settings. If each broker talks to a separate ZooKeeper, their locks are not mutually exclusive.
+- `coordination-id` is a setting **specifically for competing primary brokers** with a lock manager; not automatically required in a normal P/B pair.
+- When ZooKeeper loses majority, never force a new backup active without a valid lock/authority. Pausing failover can be the exact safe behavior.
 
-### 3.4. Fencing: bầu B chưa đủ nếu P vẫn đang ghi
+### 3.4. Fencing: Electing B Is Not Enough If P Keeps Writing
 
 ```text
-t0: P đang giữ quyền active.
-t1: P mất liên hệ coordinator, nhưng vẫn thấy client vùng A.
-t2: B lấy quyền owner mới sau khi lock/lease của P mất hiệu lực.
-t3: P BẮT BUỘC không tiếp tục nhận ghi với quyền cũ.
-t4: Chỉ B được phép phục vụ logical journal/message identity đó.
+t0: P holds active authority.
+t1: P loses coordinator contact, yet still reaches zone A clients.
+t2: B acquires new owner authority after P's lock/lease expires.
+t3: P MUST NOT continue accepting writes under old authority.
+t4: Only B is permitted to serve that logical journal/message identity.
 ```
 
-**Fencing** nghĩa là broker từng giữ quyền **không thể tiếp tục gây side effect** sau khi quyền bị thu hồi. Một giải pháp chỉ “bầu leader mới” mà không quản lý **owner cũ** có thể vẫn split-brain.
+**Fencing** means a broker that previously held authority **cannot continue causing side effects** after its authority is revoked. A design that only "elects a new leader" without controlling the **old owner** can still split-brain.
 
-Bốn câu hỏi khi review HA:
+Four questions when reviewing HA:
 
-1. Ai cấp và thu hồi quyền active?
-2. Khi P mất kết nối coordinator, P tự stop, mất lock hoặc bị fence bằng gì?
-3. Backup kiểm tra mình có dữ liệu mới nhất/đã đồng bộ bằng gì trước activation?
-4. Khi P trở lại, điều gì ngăn nó bật với **journal cũ** trước khi đồng bộ?
+1. Who grants and revokes active authority?
+2. When P loses coordinator connectivity, does P self-stop, lose its lock, or get fenced by what mechanism?
+3. How does the backup verify it holds the newest/synced data before activation?
+4. When P returns, what prevents it from starting with a **stale journal** before syncing?
 
-Khái niệm **epoch/fencing token** hữu ích trong thiết kế hệ phân tán, nhưng không phải một JMS header mà Artemis mặc nhiên cung cấp cho mọi kiểu HA. Đừng đặt một số epoch tự nghĩ ra trên message rồi coi đó là đủ bảo vệ journal.
+The concept of **epoch/fencing tokens** is useful in distributed system design, though it is not a JMS header that Artemis automatically supplies across all HA modes. Do not invent an epoch number on messages and treat it as sufficient journal protection.
 
-## 4. Network health check không thay quorum/lock
+## 4. Network Health Checks Do Not Replace Quorum/Locks
 
-Artemis có thể ping các địa chỉ để đánh giá broker còn tiếp cận hạ tầng mạng hay không.
+Artemis can ping target addresses to assess whether a broker still reaches network infrastructure.
 
 ```xml
-<!-- Đặt dưới core của Artemis broker.xml đang có -->
+<!-- Placed under <core> of an existing Artemis broker.xml -->
 <network-check-period>10000</network-check-period>
 <network-check-timeout>1000</network-check-timeout>
 <network-check-list>10.10.0.1,10.10.0.2</network-check-list>
 ```
 
-Khi health check thất bại, broker có thể dừng service và khởi lại khi điều kiện mạng phục hồi. Theo tài liệu, trong danh sách IP **chỉ cần một IP reachable** là network check có thể được coi thành công.
+When the health check fails, the broker can stop its service and restart when network conditions recover. Per docs, **only one reachable IP** in the list is needed for the network check to succeed.
 
-**Bốn giới hạn cần thử thực tế:**
+**Four limitations to test in practice:**
 
-- P ping được gateway bên mình nhưng **không nhìn thấy B/quorum**. Health check có thể vẫn PASS.
-- P và B mỗi bên ping được một địa chỉ khác nhau. **Cả hai** có thể tin mạng khỏe dù replication đứt.
-- Ping một endpoint ngoài Internet không ổn định có thể làm broker tự dừng sai khi cụm nội bộ vẫn khỏe.
-- Ping không cho biết **journal nào mới nhất** hoặc **ai có quyền owner**; nó không phải consensus protocol.
+- P can ping its own gateway while **unable to see B/quorum**. The health check can still PASS.
+- P and B each ping a different address. **Both** can believe the network is healthy even though replication is severed.
+- Pinging an unstable external Internet endpoint can cause the broker to stop erroneously while the internal cluster is healthy.
+- Ping does not tell you **which journal is newest** or **who holds ownership**; it is not a consensus protocol.
 
-Dùng network checks như **tín hiệu bổ sung**, không thay **shared lock, quorum vote hoặc external lock manager**.
+Use network checks as a **supplementary signal**, never as a replacement for **shared locks, quorum voting, or an external lock manager**.
 
-## 5. Failback và primary restart: thời điểm rất dễ tái tạo split-brain
+## 5. Failback and Primary Restart: A High-Risk Moment for Re-Creating Split-Brain
 
-Một failure sequence phổ biến:
+A common failure sequence:
 
 ```text
-1. P active, B passive và đã đồng bộ.
-2. P bị mất điện.
-3. B lên active, xử lý 100 message mới và ACK 90.
-4. P khởi động lại với journal cũ chỉ có dữ liệu trước bước 2.
-5. Nếu P tự active mà không kiểm tra B, cả P và B đều phục vụ cùng identity.
+1. P active, B passive and synchronized.
+2. P loses power.
+3. B becomes active, processes 100 new messages and ACKs 90.
+4. P restarts with its old journal containing only pre-step-2 data.
+5. If P activates without checking B, both P and B serve the same identity.
 ```
 
-Với replication quorum voting, `check-for-active-server=true` trên **primary** giúp nó kiểm tra active server có cùng node ID khi khởi động và thực hiện quy trình failback phù hợp. Tài liệu Artemis cảnh báo primary restart sau failover mà không bật cơ chế này có thể phục vụ message cũ gây duplicate.
+With replication quorum voting, `check-for-active-server=true` on the **primary** causes it to check for an active server with the same node ID at startup and execute the appropriate failback workflow. Artemis docs warn that a primary restarting after failover without this safeguard can serve stale messages causing duplicates.
 
-Với replication + lock manager, **coordinator** quyết định broker nào có quyền active; primary không thể tự active chỉ vì không thấy peer. Với shared-store, broker trở lại phải **giành được exclusive lock** trước khi sử dụng journal.
+With replication + lock manager, the **coordinator** decides which broker holds active authority; the primary cannot self-activate merely because it cannot reach a peer. With shared-store, the returning broker must **acquire the exclusive lock** before using the journal.
 
-**Không làm theo cách:** restart cả hai, thấy broker nào lên trước thì chọn nó. Cần so trạng thái active, journal freshness, replication sync, lock/quorum, dữ liệu đã commit và các giao dịch chưa chắc chắn.
+**Never do this:** restart both nodes and pick whichever comes up first. Compare active state, journal freshness, replication sync, locks/quorum, committed data, and uncertain transactions.
 
-## 6. Client failover phục hồi kết nối, không bầu broker active
+## 6. Client Failover Recovers Connections, Not Active Broker Election
 
 ### 6.1. Artemis Core/Jakarta JMS
 
-Một client Artemis có thể dùng topology HA, ví dụ:
+An Artemis client can use HA topology, for example:
 
 ```text
 (tcp://broker-a.internal.example:61616?name=orders-primary,tcp://broker-b.internal.example:61616?name=orders-backup)?ha=true&reconnectAttempts=20&retryInterval=1000&initialConnectAttempts=20
 ```
 
-Tên connector `orders-primary`/`orders-backup` phải tương thích với **connector names broker công bố** trong topology. Nếu broker công bố IP nội bộ không thể truy cập từ client (ví dụ NAT/Kubernetes), reconnect có thể thất bại dù B đã active.
+Connector names `orders-primary`/`orders-backup` must match the **connector names advertised by the brokers** in topology. If brokers advertise unroutable internal IPs (e.g., NAT/Kubernetes), reconnect may fail even after B becomes active.
 
-| Client parameter | Ý nghĩa | Không được suy ra |
-| --- | --- | --- |
-| `ha=true` | Tự thử reconnect tới backup trong topology | Không tự tạo quorum và không ngăn split-brain |
-| `reconnectAttempts=20` | Số lần cố gắng reconnect; `-1` là vô hạn | Không bảo đảm broker sẽ active |
-| `retryInterval=1000` | Nhịp retry tính bằng ms | Không phải quorum timeout |
-| `initialConnectAttempts=20` | Số lần thử ở giai đoạn chưa connect lần đầu | Client đã biết đầy đủ topology khi chưa connect |
-| `confirmationWindowSize` | Buffer phục vụ reattach Core session khi khả thi | Không bảo đảm business side effect exactly-once |
+| Client Parameter | Meaning | Must Not Be Inferred |
+|---|---|---|
+| `ha=true` | Automatically attempts reconnect to backup in topology | Does not create quorum or prevent split-brain |
+| `reconnectAttempts=20` | Number of reconnect retries; `-1` is infinite | Does not guarantee broker will become active |
+| `retryInterval=1000` | Retry interval in ms | Not a quorum timeout |
+| `initialConnectAttempts=20` | Attempts before first successful connection | Client does not yet know full topology before connecting |
+| `confirmationWindowSize` | Buffer for Core session reattach when possible | Does not guarantee exactly-once business side effects |
 
-Sau failover, client có thể được dựng lại Session và MessageConsumer, nhưng không tái tạo **toàn bộ transaction state** trên broker mới. Khi một lời gọi đang chờ response bị mất kết nối, nó có thể bị unblocked bằng exception. Với transacted JMS, Artemis có thể đánh dấu transaction rollback-only và ném `TransactionRolledBackException`/`TransactionRolledBackRuntimeException` tương ứng.
+After failover, the client can rebuild `Session` and `MessageConsumer`, yet cannot recreate **all in-progress transaction state** on the new broker. When a call awaiting response loses connectivity, it may be unblocked by an exception. For transacted JMS, Artemis can mark the transaction rollback-only and throw `TransactionRolledBackException`/`TransactionRolledBackRuntimeException` respectively.
 
-**Không suy luận “commit timeout ⇒ broker chắc chắn không commit”.** Cần xử lý kết quả không rõ bằng eventId nghiệp vụ ổn định, retry có kiểm soát và consumer idempotency.
+**Never infer "commit timeout ⇒ broker definitely did not commit".** Handle uncertain outcomes via a stable business `eventId`, controlled retries, and consumer idempotency.
 
-### 6.2. ActiveMQ Classic failover transport
+### 6.2. ActiveMQ Classic Failover Transport
 
-Ví dụ URL OpenWire Classic:
+Classic OpenWire URL example:
 
 ```text
 failover:(tcp://classic-a.internal.example:61616,tcp://classic-b.internal.example:61616)?randomize=false&maxReconnectAttempts=20
 ```
 
-Nó chỉ quyết định **client thử endpoint nào khi mất kết nối**. Classic network of brokers có các message stores riêng và chức năng store-and-forward; không đồng nghĩa hai active brokers có **một journal HA**.
+It only decides **which endpoint the client tries on disconnect**. A Classic network of brokers has separate message stores and store-and-forward; it does not give two active brokers **a single HA journal**.
 
-**Không đánh giá safety bằng “client tự reconnect thành công”.** Nếu cả P và B cùng active, client reconnect vẫn có thể thành công **vào broker sai**.
+**Never measure safety by "client reconnected successfully".** If both P and B are active, client reconnect can still succeed **against the wrong broker**.
 
-## 7. Java/JMS: probe failover có eventId và transaction
+## 7. Java/JMS: Failover Probe with `eventId` and Transactions
 
-Mục tiêu là ghi nhận message trước/sau failover, quan sát `JMSMessageID`, `JMSRedelivered` và lỗi commit. Đây là **lab probe**, không phải một giải pháp exactly-once có thể deploy production.
+The goal is recording messages before/after failover and observing `JMSMessageID`, `JMSRedelivered`, and commit errors. This is a **lab probe**, not a production-deployable exactly-once solution.
 
-### 7.1. Queue thử nghiệm
+### 7.1. Test Queue
 
-Trong phần `<addresses>` **đã có** của cả instance Artemis, thêm address riêng (không tạo hai phần `<addresses>` trùng nhau):
+Inside the **existing** `<addresses>` block of both Artemis instances, add a dedicated address (never create two competing `<addresses>` blocks):
 
 ```xml
 <addresses>
@@ -370,7 +370,7 @@ Trong phần `<addresses>` **đã có** của cả instance Artemis, thêm addre
 </addresses>
 ```
 
-Queue thực tế phải hiện diện trên active broker và được bảo vệ bằng SEND/CONSUME permissions của lab user. Broker phải có persistence/HA pairing đã được kiểm chứng; tạo queue mới trên một broker ngẫu nhiên không chứng minh dữ liệu được replicated.
+The actual queue must exist on the active broker and be protected with SEND/CONSUME permissions for the lab user. Brokers must have verified persistence/HA pairing; creating a queue on an arbitrary broker does not prove data is replicated.
 
 ### 7.2. Maven Java 17/Jakarta JMS
 
@@ -409,7 +409,7 @@ Queue thực tế phải hiện diện trên active broker và được bảo v�
 </project>
 ```
 
-`2.38.0` được pin để mô tả một tổ hợp ví dụ; không khẳng định là bản mới nhất. Client dùng `jakarta.jms`, khác `javax.jms` của Classic 5.x.
+`2.38.0` is pinned as an illustrative combination, not asserted to be the latest release. The client uses `jakarta.jms`, distinct from Classic 5.x's `javax.jms`.
 
 ### 7.3. `src/main/java/example/messaging/HaProbe.java`
 
@@ -506,7 +506,7 @@ public final class HaProbe {
             } catch (JMSRuntimeException uncertain) {
                 System.err.println(
                     "UNKNOWN_COMMIT_RESULT eventId=" + eventId
-                    + "; khi retry phải giữ nguyên ID");
+                    + "; keep the same ID when retrying");
                 throw uncertain;
             }
         }
@@ -532,13 +532,13 @@ public final class HaProbe {
                             ? m.getIntProperty("JMSXDeliveryCount")
                             : -1;
 
-                    // Chỉ log trong demo: chưa thực hiện business effect.
+                    // Demo logs only: no business side effect performed.
                     System.out.printf(
                         "RECEIVED id=%s jmsId=%s redelivered=%s count=%d%n",
                         eventId, m.getJMSMessageID(),
                         m.getJMSRedelivered(), deliveryCount);
 
-                    // Production: commit DB inbox+business rồi mới JMS.
+                    // Production: commit DB inbox+business before JMS.
                     context.commit();
                 } catch (Exception failure) {
                     try {
@@ -554,52 +554,52 @@ public final class HaProbe {
 }
 ```
 
-**Ranh giới của phép thử:**
+**Boundaries of the probe:**
 
-- `JMSContext.SESSION_TRANSACTED` chỉ bao phủ thao tác JMS; không tự giao dịch đồng bộ với DB/API ngoài.
-- `COMMIT_RETURNED` nghĩa client đã nhận kết quả commit thành công trong lần gọi đó; không bảo đảm business effect ở DB sẽ đúng một lần.
-- `UNKNOWN_COMMIT_RESULT` không chứng minh message bị mất. Khi retry **cùng sự kiện**, giữ nguyên `eventId`.
-- `JMSMessageID` là ID của message vật lý; gửi lại có thể tạo một ID vật lý khác dù eventId giống.
-- Consumer demo chỉ in log, **không deduplicate**. Khi test cần so log với eventId và bảng dữ liệu nghiệp vụ của ứng dụng nếu có.
-- Muốn kiểm tra failover khi client đang nhận cần tạo tải **đủ dài**; một consumer chạy vài giây khi queue rỗng không chứng minh an toàn.
+- `JMSContext.SESSION_TRANSACTED` covers only JMS operations; it does not automatically synchronize with external DBs/APIs.
+- `COMMIT_RETURNED` means the client received a successful commit result on that call; it does not guarantee the DB business effect occurs once.
+- `UNKNOWN_COMMIT_RESULT` does not prove the message was lost. When retrying **the same event**, keep `eventId` unchanged.
+- `JMSMessageID` is the physical message ID; resending can assign a new physical ID even with the same `eventId`.
+- The demo consumer only prints logs and **does not deduplicate**. When testing, compare logs with `eventId` and application business tables if any.
+- To test failover while a client is actively receiving, generate load **long enough**; a consumer running for a couple seconds on an empty queue does not prove safety.
 
-### 7.4. Các lệnh chạy
+### 7.4. Run Commands
 
-Mỗi terminal cần `BROKER_URL`, `BROKER_USER`, `BROKER_PASSWORD`. URL tham khảo:
+Each terminal needs `BROKER_URL`, `BROKER_USER`, `BROKER_PASSWORD`. Reference URL:
 
 ```text
 (tcp://broker-a.internal.example:61616?name=orders-primary,tcp://broker-b.internal.example:61616?name=orders-backup)?ha=true&reconnectAttempts=20&retryInterval=1000&initialConnectAttempts=20
 ```
 
-Gửi message với hai business IDs:
+Send messages with two business IDs:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.HaProbe -Dexec.args="send evt-001"
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.HaProbe -Dexec.args="send evt-002"
 ```
 
-Nhận từ một terminal khác:
+Receive from another terminal:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.HaProbe -Dexec.args="receive 10"
 ```
 
-Để mô phỏng kết quả commit không rõ, ngắt kết nối **trong lab** đúng thời điểm gửi rồi **retry với cùng eventId**. Không tạo ID mới để “đỡ trùng”; đây chính là điều khiến consumer không nhận ra hai message đại diện cùng một sự kiện.
+To simulate an uncertain commit result, sever the connection **in the lab** right during send and then **retry with the same `eventId`**. Never generate a new ID to "avoid duplicates"; doing so prevents consumers from recognizing two messages representing the same event.
 
-## 8. Duplicate nghiệp vụ sau failover dù không có split-brain
+## 8. Business Duplicates After Failover Even Without Split-Brain
 
-Một HA setup chống split-brain vẫn có thể **redeliver** message sau crash/commit không chắc chắn:
+An HA setup that prevents split-brain can still **redeliver** messages after a crash or uncertain commit:
 
 ```text
-Worker 1 nhận eventId=evt-55
-    -> INSERT invoice thành công, DB COMMIT
-    -> mất mạng trước JMS COMMIT/ACK
-Backup hợp lệ tiếp quản
-    -> redeliver evt-55 cho Worker 2
-    -> nếu không chống trùng: tạo invoice lần thứ hai
+Worker 1 receives eventId=evt-55
+    -> INSERT invoice succeeds, DB COMMIT
+    -> network drops before JMS COMMIT/ACK
+Valid backup takes over
+    -> redelivers evt-55 to Worker 2
+    -> without dedup protection: creates invoice a second time
 ```
 
-Giải pháp: durable inbox + transaction DB và ACK JMS **sau** khi DB transaction thành công.
+Solution: durable inbox + DB transaction, and JMS ACK **after** the DB transaction commits.
 
 ```sql
 CREATE TABLE processed_events (
@@ -609,182 +609,182 @@ CREATE TABLE processed_events (
     PRIMARY KEY (consumer_name, event_id)
 );
 
--- Logic nằm cùng DB transaction với thay đổi nghiệp vụ:
+-- Logic inside the same DB transaction as the business update:
 BEGIN;
 
 INSERT INTO processed_events (consumer_name, event_id)
 VALUES ('invoice-worker', :event_id)
 ON CONFLICT (consumer_name, event_id) DO NOTHING;
 
--- Chỉ nếu INSERT ảnh hưởng 1 dòng:
---   ghi invoice/payment vào cùng transaction.
--- Nếu duplicate: kiểm tra signature/payload, không ghi effect thêm.
+-- Only if INSERT affected 1 row:
+--   write invoice/payment in the same transaction.
+-- If duplicate: verify signature/payload, write no extra effect.
 
 COMMIT;
 
--- Chỉ sau đó JMS Session COMMIT/ACK.
+-- Only after that, JMS Session COMMIT/ACK.
 ```
 
-Nếu external side effect là HTTP payment gateway hoặc email, DB inbox **không** khiến HTTP call nằm trong transaction DB. Cần idempotency key tại hệ đích, outbox hoặc quy trình saga/đối soát. Broker HA bảo vệ quyền active và durable message, không tự giải quyết toàn bộ **exactly-once business processing**.
+If the external side effect is an HTTP payment gateway or email, a DB inbox does **not** bring the HTTP call inside the DB transaction. You need an idempotency key at the target system, an outbox, or a saga/reconciliation workflow. Broker HA protects active ownership and durable messages; it does not solve all of **exactly-once business processing**.
 
-## 9. Runbook khi nghi ngờ đã split-brain
+## 9. Runbook When Split-Brain Is Suspected
 
-**Không để hai broker tiếp tục phục vụ client khi vẫn chưa biết ai có quyền owner.**
+**Never allow two brokers to keep serving clients while ownership is unknown.**
 
-1. **Cô lập traffic:** Theo change/incident runbook, tạm dừng producer và consumer đến HA identity bị nghi split-brain; tắt auto-reconnect nếu nó liên tục ghi tới hai vùng.
-2. **Lưu bằng chứng:** Thu logs, node ID, active/passive state, cluster membership, quorum result, distributed lock owner, connection IDs, thời điểm mất link và eventIds.
-3. **Fencing:** Stop/cách ly **broker không được phép active** bằng biện pháp vận hành đã phê duyệt. Đổi DNS riêng lẻ không đủ nếu client cũ vẫn kết nối.
-4. **Đóng băng journal:** Sao lưu **riêng từng** data directory theo quy trình offline; không trộn/tự chép đè journal từ P sang B khi đã phân kỳ.
-5. **Đối soát:** So message enqueue/ACK, producer outbox, consumer DB inbox, business ledger, DLQ và external side effects. Không chỉ so kích thước journal.
-6. **Quyết định nguồn hợp lệ:** Chọn nguồn theo tính nhất quán, freshness và nghiệp vụ. Nếu hai bên đã có giao dịch hợp lệ khác nhau, cần reconciliation/compensation có kiểm toán.
-7. **Tái đồng bộ:** Dựng backup từ nguồn được xác nhận, kiểm tra quorum/lock và chờ initial sync; chỉ khi đạt safety invariant mới mở lại client traffic.
-8. **Rà soát gốc lỗi:** Heartbeat/TTL, lock semantics, quorum đủ hay không, network routes, failback config, false GC timeout, journal/disk và quy trình thay đổi.
+1. **Isolate traffic:** Per change/incident runbook, pause producers and consumers targeting the suspected split-brain HA identity; disable auto-reconnect if it keeps writing to both sides.
+2. **Preserve evidence:** Collect logs, node IDs, active/passive states, cluster membership, quorum results, distributed lock owner, connection IDs, link-loss timestamp, and `eventId`s.
+3. **Fencing:** Stop/isolate the **unauthorized active broker** via approved operational procedures. Changing DNS alone is insufficient if existing clients remain connected.
+4. **Freeze journals:** Back up **each** data directory separately via offline procedures; never merge or overwrite P's journal onto B once diverged.
+5. **Reconcile:** Compare enqueued/ACKed messages, producer outboxes, consumer DB inboxes, business ledgers, DLQs, and external side effects. Never compare only journal file sizes.
+6. **Choose authoritative source:** Pick based on consistency, freshness, and business state. If both sides processed valid divergent transactions, audited reconciliation/compensation is required.
+7. **Resynchronize:** Rebuild the backup from the confirmed source, verify quorum/locks, and wait for initial sync; re-open client traffic only once the safety invariant holds.
+8. **Root-cause review:** Heartbeat/TTL, lock semantics, quorum sizing, network routes, failback config, false GC timeouts, journal/disk health, and change processes.
 
-**Không có bước “restart cả hai để broker tự merge dữ liệu”.** Nếu cả hai đã nhận ghi sau partition, việc khôi phục có thể cần thao tác nghiệp vụ riêng và điều tra chuyên môn.
+**There is no "restart both so the brokers merge data automatically" step.** If both accepted writes during a partition, recovery requires dedicated business reconciliation and expert investigation.
 
-## 10. Thử lỗi có kiểm soát trên môi trường lab
+## 10. Controlled Fault Testing in a Lab Environment
 
-Các kịch bản partition chỉ nên được thực hiện trên **VM/container mạng cô lập**, có kênh điều khiển ngoài băng và dữ liệu **không phải production**. Đừng chèn lệnh firewall/iptables vào broker thật chỉ để “xem failover”.
+Partition scenarios should only be run on **network-isolated VMs/containers** with out-of-band control channels and **non-production data**. Never inject firewall/`iptables` rules onto real brokers just to "watch failover".
 
-### 10.1. Chuẩn bị
+### 10.1. Preparation
 
-- Broker P active, B passive; HA policy thực sự đã hiệu lực; replication **initial sync xong** hoặc shared-store lock hợp lệ.
-- Có đủ voter nếu test quorum, hoặc ZooKeeper ensemble có majority nếu dùng pluggable lock manager.
-- Queue `ha.probe.jobs` có persistent messages với business IDs cố định; đã lưu các thông số queue count/ACK count/DB effect trước khi thử.
-- Client topology advertised connectors có địa chỉ reachable, TLS và ACL đúng; không dựa vào danh sách hai URL mà chưa kiểm tra server HA.
-- Có phương án stop/fence từng broker, khôi phục mạng, sao lưu hai data stores riêng và rollback cấu hình.
+- Broker P active, B passive; HA policy genuinely effective; replication **initial sync finished** or shared-store lock valid.
+- Sufficient voters if testing quorum, or ZooKeeper ensemble with majority if using a pluggable lock manager.
+- Queue `ha.probe.jobs` holds persistent messages with fixed business IDs; queue count/ACK count/DB effects recorded pre-test.
+- Client topology advertised connectors have reachable addresses, valid TLS and ACLs; do not rely on a two-URL list without checking server HA.
+- Plan exists to stop/fence each broker, restore networking, back up both data stores separately, and roll back config.
 
-### 10.2. Ma trận sự cố
+### 10.2. Fault Matrix
 
-| Test | Lỗi cố ý | Điều cần chứng minh |
+| Test | Intentional Fault | What Must Be Proven |
 | --- | --- | --- |
-| T1 | Primary P crash thật | B chỉ active sau cơ chế policy hợp lệ; client reconnect; persistent backlog phục hồi |
-| T2 | Chỉ mất replication link, P vẫn có clients | B **không** active cùng P nếu thiếu quorum/lock |
-| T3 | P mất external lock/quorum nhưng vẫn thấy client vùng A | P phải dừng hoặc bị fence khỏi write path |
-| T4 | B bị cô lập, P khỏe | B không tự suy luận P đã chết rồi activate |
-| T5 | Failover xong, restart P cũ | P không active bằng journal cũ trước khi sync/failback |
-| T6 | Mất kết nối client trong `commit()` | Xử lý unknown outcome, retry cùng eventId và idempotency |
-| T7 | Một trong ba ZooKeeper voters bị dừng | Majority còn đủ, vẫn chỉ **một** owner |
-| T8 | ZooKeeper mất majority | Không cấp lock mới thiếu quorum; đánh đổi availability theo lease/session |
-| T9 | Shared filesystem stale-lock/mất mount | Không có hai writer; nếu không chứng minh được thì thiết kế FAIL |
-| T10 | Tạo GC pause/network jitter dài | Không kích hoạt giả vượt giới hạn được chấp nhận |
+| T1 | Genuine primary P crash | B activates only per valid policy; clients reconnect; persistent backlog recovers |
+| T2 | Replication link lost only, P still has clients | B does **not** activate alongside P without quorum/lock |
+| T3 | P loses external lock/quorum while still seeing zone A clients | P must stop or be fenced from the write path |
+| T4 | B isolated, P healthy | B does not assume P died and activate |
+| T5 | Post-failover, old P restarts | P does not activate with stale journal before sync/failback |
+| T6 | Client disconnect mid-`commit()` | Handles unknown outcome, retries with same `eventId`, idempotent |
+| T7 | One of three ZooKeeper voters stopped | Majority intact, still only **one** owner |
+| T8 | ZooKeeper loses majority | No new lock granted without quorum; trades availability per lease/session |
+| T9 | Shared filesystem stale lock / mount lost | Never two writers; if unprovable, design FAILS |
+| T10 | Induce long GC pause / network jitter | No false activations beyond accepted bounds |
 
-**Điều kiện PASS quan trọng nhất:** tại mọi thời điểm kiểm tra, **active owner count ≤ 1** cho cùng HA identity, kể cả khi chỉ partition một chiều. “Client đã reconnect thành công” hoặc “queue count vẫn đọc được” **không đủ** để đánh giá safety.
+**The most important PASS criterion:** at every inspection point, **active owner count ≤ 1** for the same HA identity, even under asymmetric partitions. "Client reconnected successfully" or "queue count readable" is **insufficient** to evaluate safety.
 
-### 10.3. Metrics cần ghi trước/trong/sau
+### 10.3. Metrics to Capture Before/During/After
 
-| Quan sát | Vì sao cần |
+| Observation | Why Needed |
 | --- | --- |
-| Primary/backup active state + node ID + uptime | Phát hiện active đồng thời và restart sai |
-| Quorum votes, lock owner, lease expiry, ZooKeeper ensemble health | Chứng minh cơ chế coordination hoạt động |
-| Replication sync state/lag, journal/disk health | Backup có dữ liệu hợp lệ để thay thế chưa |
-| Enqueue/ACK, queue count, redelivery, DLQ | Đối chiếu những message bị giao lại/mất/đưa DLQ |
-| Client reconnect attempts, commit exception, timeout | Xác định cửa sổ unknown outcome |
-| Số eventId unique trong DB và số business effects | Phát hiện tác động lặp vượt JMS |
-| RTO, RPO đo thực tế | So với SLO thay vì suy ra từ một tham số timeout |
+| Primary/backup active state + node ID + uptime | Detect simultaneous actives and improper restarts |
+| Quorum votes, lock owner, lease expiry, ZooKeeper ensemble health | Prove coordination mechanism functions |
+| Replication sync state/lag, journal/disk health | Whether backup holds valid data to take over |
+| Enqueue/ACK, queue count, redelivery, DLQ | Reconcile redelivered/lost/DLQ messages |
+| Client reconnect attempts, commit exceptions, timeouts | Bound unknown outcome window |
+| Unique `eventId`s in DB and business effect count | Detect duplicate effects beyond JMS |
+| Measured actual RTO, RPO | Compare against SLO rather than inferring from one timeout parameter |
 
-**Ước lượng RTO** = thời gian phát hiện lỗi + thời gian quorum/lock xác nhận + thời gian activate/recover journal + thời gian client reconnect/khởi động processing. Đó không phải một công thức SLA cố định.
+**RTO estimate** = detection time + quorum/lock confirmation time + activation/journal recovery time + client reconnect/processing resume time. It is not a fixed SLA formula.
 
-**RPO = 0** cũng không được tuyên bố chỉ vì bật replication. Cần xác minh persistent delivery, broker/storage sync, trạng thái đồng bộ trước failover và kết quả transaction tại thời điểm hỏng.
+**RPO = 0** also cannot be claimed merely because replication is enabled. Verify persistent delivery, broker/storage sync, pre-failover sync state, and transaction outcomes at the failure instant.
 
-## 11. ActiveMQ Classic: KahaDB file lock và giới hạn
+## 11. ActiveMQ Classic: KahaDB File Locks and Limitations
 
-Classic có cơ chế **shared filesystem master/slave**. Một broker giữ **exclusive lock** trên message store, các instance còn lại chờ giành lock; failover client dùng OpenWire `failover:` transport.
+Classic provides a **shared filesystem master/slave** mechanism. One broker holds an **exclusive lock** on the message store while remaining instances wait for the lock; failover clients use OpenWire `failover:` transport.
 
 ```xml
-<!-- Classic: đặt trong broker đã có, hai node cùng shared storage -->
+<!-- Classic: placed inside existing <broker>, two nodes sharing storage -->
 <persistenceAdapter>
     <kahaDB directory="/mnt/classic-shared/kahadb"
             lockKeepAlivePeriod="10000"/>
 </persistenceAdapter>
 ```
 
-Những lỗi cần đặc biệt cảnh giác:
+Mistakes to guard against specifically:
 
-- **Lock phải thực sự là cluster-wide exclusive lock**. Một số filesystem/NFS versions hoặc cấu hình không đáp ứng được; nếu hai node tưởng cùng giữ lock, journal có thể bị **corrupt**.
-- KahaDB `shared-file-locker` hỗ trợ `lockKeepAlivePeriod`. Tài liệu Classic cảnh báo với `lockKeepAlivePeriod=0`, thay đổi/mất lock file ngoài ý muốn có thể không bị master phát hiện kịp, dẫn đến **hai master**.
-- NFS stale lock có thể ngăn backup giành quyền một thời gian dài dù master đã chết; đánh giá timeout và thực nghiệm trên đúng storage/OS triển khai.
-- **Networks of brokers** dùng store-and-forward giữa broker có data stores riêng; không tự cung cấp exclusive ownership cho một journal.
-- Classic `authorizationPlugin`, KahaDB lock và client `failover:` là ba tầng khác nhau: security, ownership và reconnect.
+- **The lock must genuinely be a cluster-wide exclusive lock.** Some filesystem/NFS versions or settings fail this; if two nodes believe they both hold the lock, the journal can **corrupt**.
+- KahaDB `shared-file-locker` supports `lockKeepAlivePeriod`. Classic docs warn that with `lockKeepAlivePeriod=0`, accidental modification/deletion of the lock file may go undetected by the master, resulting in **two masters**.
+- NFS stale locks can block the backup from taking over long after the master dies; evaluate timeouts and test on the exact deployment storage/OS.
+- **Networks of brokers** use store-and-forward across brokers with separate data stores; they do not provide exclusive ownership of one journal.
+- Classic `authorizationPlugin`, KahaDB locking, and client `failover:` are three separate layers: security, ownership, and reconnection.
 
-**Không lấy `<ha-policy>`/`<replication>` của Artemis đặt vào `activemq.xml` Classic.** Hai broker dùng schema/config và cơ chế HA khác nhau.
+**Do not copy Artemis `<ha-policy>`/`<replication>` into Classic `activemq.xml`.** The two brokers use different schemas/configs and HA mechanisms.
 
-## 12. Bài tập và câu hỏi kiểm chứng
+## 12. Exercises and Verification Questions
 
-### Bài tập A — Nhận diện split-brain
+### Exercise A — Identifying Split-Brain
 
-P và B đều ghi log ACTIVE sau khi mất replication link. P vẫn phục vụ clients ở vùng A, B nhận clients ở vùng B.
+P and B both log ACTIVE after losing their replication link. P keeps serving zone A clients while B accepts zone B clients.
 
-**Hỏi:** Vì sao đây là split-brain? Hai hậu quả đối với queue/topic? Có tự sửa được chỉ bằng reconnect client không?
+**Question:** Why is this split-brain? Name two consequences for queues/topics. Can it be fixed solely by client reconnect?
 
-*Định hướng:* Cùng logical message identity có hai owner; queue có duplicate delivery, topic có missed event, journal phân kỳ. Client reconnect không bầu owner/fence broker.
+*Guidance:* Two owners exist for the same logical message identity; queues suffer duplicate delivery, topics miss events, and journals diverge. Client reconnect neither elects an owner nor fences a broker.
 
-### Bài tập B — Một cặp Artemis có quorum chưa?
+### Exercise B — Does One Artemis Pair Have Quorum?
 
-Một cặp P/B replica, bật `vote-on-replication-failure` rồi cho rằng đã có quorum.
+One replicated P/B pair turns on `vote-on-replication-failure` and assumes it has quorum.
 
-**Hỏi:** Thiếu điều kiện nào? Nên chọn gì nếu chỉ có hai broker?
+**Question:** What condition is missing? What should be chosen if there are only two brokers?
 
-*Định hướng:* Artemis quorum voting cần **ít nhất ba HA pairs** active để bỏ phiếu. Với một cặp có thể chọn shared-store lock hoặc replication pluggable lock manager với coordinator majority.
+*Guidance:* Artemis quorum voting requires **at least three active HA pairs** to vote. With a single pair, choose shared-store locking or a replication pluggable lock manager with an external coordinator majority.
 
-### Bài tập C — Primary cũ restart sau failover
+### Exercise C — Old Primary Restarts After Failover
 
-B đã active và commit thêm nhiều message. P cũ restart với journal trước failover; `check-for-active-server=false` trong chế độ quorum voting.
+B became active and committed many new messages. Old P restarts with its pre-failover journal; `check-for-active-server=false` in quorum-voting mode.
 
-**Hỏi:** Tình huống nào có thể xảy ra và sửa thế nào?
+**Question:** What can happen and how do you fix it?
 
-*Định hướng:* P có thể tự active với journal cũ dẫn tới duplicate/split-brain. Bật check khi phù hợp, kiểm tra node ID, sync/failback, tuyệt đối không chọn journal cũ bằng restart ngẫu nhiên.
+*Guidance:* P can self-activate with stale journal data causing duplicates/split-brain. Enable `check-for-active-server` where applicable, verify node ID and sync/failback, and never pick the stale journal by arbitrary restarts.
 
-### Bài tập D — Fencing với ZooKeeper
+### Exercise D — Fencing with ZooKeeper
 
-P mất ZooKeeper quorum nhưng client vẫn gửi được tới P; B có thể lấy được quyền owner khi P mất lease.
+P loses ZooKeeper quorum yet clients can still send to P; B can acquire ownership once P's lease expires.
 
-**Hỏi:** Vì sao chỉ việc B lấy lock chưa đủ? P phải được kiểm soát thế nào?
+**Question:** Why is B acquiring the lock alone insufficient? How must P be controlled?
 
-*Định hướng:* P không được tiếp tục write sau khi mất quyền; cần tự stop hoặc fencing đáng tin cậy, chỉ cấp quyền mới khi điều kiện loại trừ được bảo đảm.
+*Guidance:* P must not continue writing after losing authority; it must self-stop or be reliably fenced, granting new ownership only when mutual exclusion is guaranteed.
 
-### Bài tập E — Ping không phải consensus
+### Exercise E — Ping Is Not Consensus
 
-`network-check-list` có hai IP; P ping được IP1, B ping được IP2 nhưng P/B không giao tiếp với nhau.
+`network-check-list` has two IPs; P can ping IP1, B can ping IP2, yet P/B cannot reach each other.
 
-**Hỏi:** Kết quả health check có thể ra sao? Có ngăn split-brain không?
+**Question:** What can the health check report? Does it prevent split-brain?
 
-*Định hướng:* Mỗi broker có thể health PASS với ít nhất một IP reachable; không cho biết ai có journal owner, không thay quorum/lock.
+*Guidance:* Each broker can report health PASS with at least one reachable IP; it neither identifies the journal owner nor replaces quorum/locks.
 
-### Bài tập F — Unknown commit và nghiệp vụ
+### Exercise F — Unknown Commit and Business Logic
 
-Consumer ghi invoice DB rồi JMS commit timeout. Backup hợp lệ activate, message bị redeliver.
+Consumer writes an invoice to the DB, then JMS commit times out. Valid backup activates and redelivers the message.
 
-**Hỏi:** Vì sao vẫn có duplicate business effect dù không split-brain? Thiết kế giao dịch gì?
+**Question:** Why did a duplicate business effect still occur without split-brain? What transaction design fixes it?
 
-*Định hướng:* JMS local transaction và DB transaction tách rời. Dùng stable eventId, DB inbox unique + business update cùng DB transaction, DB commit rồi JMS ACK/commit; external API cần idempotency key riêng.
+*Guidance:* Local JMS transactions and DB transactions are separate. Use a stable `eventId`, a unique DB inbox + business update in the same DB transaction, commit DB before JMS ACK/commit; external APIs need separate idempotency keys.
 
-### Bài tập G — Classic shared-file lock
+### Exercise G — Classic Shared-File Lock
 
-Hai Classic brokers trỏ cùng KahaDB trên filesystem chưa xác minh lock; `lockKeepAlivePeriod=0`.
+Two Classic brokers point to the same KahaDB on a filesystem with unverified locking; `lockKeepAlivePeriod=0`.
 
-**Hỏi:** Điều gì xảy ra nếu lock file bị thao tác hoặc mount phân vùng?
+**Question:** What happens if the lock file is tampered with or the mount partitions?
 
-*Định hướng:* Hai master có thể cùng ghi, corrupt journal. Dùng cluster-wide locking được kiểm chứng, keepalive dương và test stale lock/failover thật.
+*Guidance:* Two masters can write concurrently and corrupt the journal. Use verified cluster-wide locking, positive keepalive, and real stale-lock/failover tests.
 
-### Bài tập H — Thiết kế ma trận fault injection
+### Exercise H — Designing a Fault-Injection Matrix
 
-Thiết kế bài test cho một cặp Artemis replication + ZooKeeper lock manager: P crash, B bị cô lập, P mất ZooKeeper, ZooKeeper mất majority, P restart và client commit timeout.
+Design tests for an Artemis replication + ZooKeeper lock manager pair: P crashes, B isolated, P loses ZooKeeper, ZooKeeper loses majority, P restarts, and client commit timeout.
 
-**Yêu cầu:** Với mỗi case, ghi expected active owner count, lock owner, redelivery, RTO, và số business effect theo eventId.
+**Requirement:** For each case, record expected active owner count, lock owner, redelivery, RTO, and business effect count per `eventId`.
 
-*Định hướng:* Active owner count không vượt 1; chỉ broker có lock/quyền mới phục vụ, tạm ngừng khi thiếu coordination; duplicate delivery có thể có nhưng unique business effect được bảo vệ.
+*Guidance:* Active owner count never exceeds 1; only the broker holding the lock/authority serves, pausing when coordination is lost; duplicate deliveries may occur, yet unique business effects remain protected.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-1. Apache ActiveMQ Artemis — [Network Isolation (Split Brain)](https://artemis.apache.org/components/artemis/documentation/latest/network-isolation.html): vấn đề phân vùng, shared lock, quorum voting, pluggable lock manager và network checks.
+1. Apache ActiveMQ Artemis — [Network Isolation (Split Brain)](https://artemis.apache.org/components/artemis/documentation/latest/network-isolation.html): partition issues, shared locks, quorum voting, pluggable lock managers, and network checks.
 2. Apache ActiveMQ Artemis — [High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): `shared-store`/`replication`, voting, ZooKeeper, failback, `check-for-active-server`, client transactions.
-3. Apache ActiveMQ Artemis — [Core Client Failover](https://artemis.apache.org/components/artemis/documentation/latest/client-failover.html): `ha`, `reconnectAttempts`, `initialConnectAttempts`, reattach/reconnect và exceptions.
-4. Apache ActiveMQ Artemis — [Detecting Dead Connections](https://artemis.apache.org/components/artemis/documentation/latest/connection-ttl.html): `connection-ttl` và heartbeat.
-5. Apache ActiveMQ Artemis — [Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal và dữ liệu bền trong HA.
-6. Apache ActiveMQ Classic — [Shared File System Master/Slave](https://activemq.apache.org/components/classic/documentation/shared-file-system-master-slave): exclusive lock, failover và filesystem caveats.
-7. Apache ActiveMQ Classic — [Pluggable Storage Lockers](https://activemq.apache.org/components/classic/documentation/pluggable-storage-lockers): `lockKeepAlivePeriod` và shared-file-locker.
-8. Apache ActiveMQ Classic — [Networks of Brokers](https://activemq.apache.org/components/classic/documentation/clustering): store-and-forward không thay HA owner.
-9. Jakarta Messaging — [Jakarta Messaging 3.1](https://jakarta.ee/specifications/messaging/3.1/): Session transaction, persistent send, acknowledgment và redelivery.
+3. Apache ActiveMQ Artemis — [Core Client Failover](https://artemis.apache.org/components/artemis/documentation/latest/client-failover.html): `ha`, `reconnectAttempts`, `initialConnectAttempts`, reattach/reconnect, and exceptions.
+4. Apache ActiveMQ Artemis — [Detecting Dead Connections](https://artemis.apache.org/components/artemis/documentation/latest/connection-ttl.html): `connection-ttl` and heartbeats.
+5. Apache ActiveMQ Artemis — [Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journals and durable data in HA.
+6. Apache ActiveMQ Classic — [Shared File System Master/Slave](https://activemq.apache.org/components/classic/documentation/shared-file-system-master-slave): exclusive locking, failover, and filesystem caveats.
+7. Apache ActiveMQ Classic — [Pluggable Storage Lockers](https://activemq.apache.org/components/classic/documentation/pluggable-storage-lockers): `lockKeepAlivePeriod` and `shared-file-locker`.
+8. Apache ActiveMQ Classic — [Networks of Brokers](https://activemq.apache.org/components/classic/documentation/clustering): store-and-forward does not replace HA ownership.
+9. Jakarta Messaging — [Jakarta Messaging 3.1](https://jakarta.ee/specifications/messaging/3.1/): Session transactions, persistent sends, acknowledgments, and redelivery.
 
-> **Kết luận:** Mất replication link **không** chứng minh primary đã chết. Chống split-brain cần **một cơ chế phối hợp đáng tin cậy** (shared-store file lock, quorum với đủ HA pairs, hoặc external distributed lock) **và loại trừ quyền ghi của owner cũ**. Client failover chỉ khôi phục đường kết nối; ứng dụng vẫn phải chịu được commit không rõ kết quả và redelivery bằng eventId ổn định, idempotency và đối soát dữ liệu.
+> **Conclusion:** Losing a replication link does **not** prove the primary is dead. Preventing split-brain requires **a reliable coordination mechanism** (shared-store file locks, quorum with enough HA pairs, or an external distributed lock) **plus revoking write authority from the old owner**. Client failover only restores connectivity; applications must still tolerate uncertain commit outcomes and redelivery via stable `eventId`s, idempotency, and data reconciliation.

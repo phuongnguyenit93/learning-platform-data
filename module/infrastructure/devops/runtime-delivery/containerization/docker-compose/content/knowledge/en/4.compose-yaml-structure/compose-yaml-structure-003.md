@@ -1,12 +1,12 @@
-# Phân biệt tên service với thuộc tính cấu hình bên trong service
+# Distinguishing Service Names from Service Configuration Properties
 
-Trong Docker Compose, một dấu cách thụt dòng sai có thể khiến một khóa vốn là **thuộc tính** bị hiểu thành **tên service**, hoặc khiến tên service nằm sai vị trí và bị coi là thuộc tính không hợp lệ. Vì Compose dùng YAML theo cấu trúc lồng nhau, cần hiểu **khóa nào do người viết đặt tên** và **khóa nào thuộc cú pháp đã được Compose định nghĩa**.
+In Docker Compose, a single misplaced indentation space can cause a key intended as a **property** to be interpreted as a **service name**, or put a service name in the wrong position so it gets flagged as an invalid property. Because Compose uses nested YAML structures, you need to understand **which keys are named by the author** and **which keys belong to syntax defined by Compose**.
 
-Bài học này thuộc chương **Cấu trúc Compose YAML** của module **DEVOPS_DOCKER_COMPOSE**. Ta sẽ đọc và tự viết các khai báo nhiều service, nhận diện các thuộc tính như `image`, `ports`, `environment`, `networks`, `volumes`, `depends_on` và `healthcheck`, rồi kiểm tra bằng lệnh của Compose. Đây là nền tảng để dựng stack phát triển/kiểm thử có thể tái tạo, xử lý phụ thuộc, cấu hình môi trường, dữ liệu bền vững và lỗi khởi động.
+This lesson belongs to the **Compose YAML Structure** chapter of the **DEVOPS_DOCKER_COMPOSE** module. We will read and write multi-service declarations, identify properties such as `image`, `ports`, `environment`, `networks`, `volumes`, `depends_on`, and `healthcheck`, and verify them using Compose commands. This forms the foundation for building reproducible development/testing stacks and handling dependencies, environment configuration, persistent data, and startup errors.
 
-## 1. Hai loại khóa khác nhau trong cấu trúc `services`
+## 1. Two Different Kinds of Keys Inside `services`
 
-Xét tệp `compose.yaml` nhỏ nhất sau:
+Consider the following minimal `compose.yaml` file:
 
 ```yaml
 name: my-demo
@@ -18,43 +18,43 @@ services:
       - "127.0.0.1:8080:80"
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `name` và `services` là **khóa cấp cao nhất** theo Compose Specification. `my-demo` là giá trị của `name`.
-- `web` là **tên service do người viết chọn**. Compose không yêu cầu mọi ứng dụng đều có service tên `web`; có thể dùng `frontend`, `api`, `db` hoặc tên hợp lệ khác.
-- `image` và `ports` là **thuộc tính được Compose định nghĩa bên trong service**. Ta không tùy tiện đổi `image` thành `dockerImage` hay `ports` thành `publicPort`.
-- `nginx:stable-alpine` là **giá trị của thuộc tính `image`**, không phải tên service.
-- Chuỗi `127.0.0.1:8080:80` là **phần tử của danh sách `ports`**, không phải một tên service hay một khóa YAML mới.
+- `name` and `services` are **top-level keys** per the Compose Specification. `my-demo` is the value of `name`.
+- `web` is a **service name chosen by the author**. Compose does not require every application to have a service named `web`; you can use `frontend`, `api`, `db`, or any other valid name.
+- `image` and `ports` are **Compose-defined properties inside the service**. You cannot arbitrarily rename `image` to `dockerImage` or `ports` to `publicPort`.
+- `nginx:stable-alpine` is the **value of the `image` property**, not a service name.
+- The string `127.0.0.1:8080:80` is an **element of the `ports` list**, not a service name or a new YAML key.
 
-Cấu trúc dạng cây:
+Tree structure:
 
 ```text
 compose.yaml
-├── name: my-demo                 ← khóa cấp cao nhất của Compose
-└── services:                     ← khóa cấp cao nhất của Compose
-    └── web:                      ← TÊN service tự chọn
-        ├── image: ...            ← thuộc tính chuẩn của service
-        └── ports:                ← thuộc tính chuẩn của service
-            └── - "..."           ← phần tử danh sách
+├── name: my-demo                 ← Compose top-level key
+└── services:                     ← Compose top-level key
+    └── web:                      ← user-chosen SERVICE name
+        ├── image: ...            ← standard service property
+        └── ports:                ← standard service property
+            └── - "..."           ← list item
 ```
 
-**Quy tắc đọc:** Ngay bên dưới `services:`, mỗi khóa là **một tên service**. Ngay bên dưới **từng tên service**, các khóa là **thuộc tính cấu hình** mà Compose biết cách xử lý. Một service có thể có nhiều thuộc tính, nhưng chỉ có một tên ở vị trí khóa con của `services`.
+**Reading rule:** Directly beneath `services:`, every key is a **service name**. Directly beneath **each service name**, the keys are **configuration properties** that Compose knows how to process. A service can have many properties, but it has only one name as a child key under `services`.
 
-Có thể ghi nhớ bằng đường dẫn khái niệm:
+You can remember this using conceptual paths:
 
-| Đường dẫn | Vai trò |
+| Path | Role |
 | --- | --- |
-| `services` | Bảng chứa khai báo các service |
-| `services.web` | Một service tên `web` |
-| `services.web.image` | Thuộc tính `image` của service `web` |
-| `services.web.ports` | Thuộc tính `ports` của service `web` |
-| `services.web.ports[0]` | Ánh xạ cổng đầu tiên trong danh sách |
+| `services` | Map containing service declarations |
+| `services.web` | A service named `web` |
+| `services.web.image` | The `image` property of service `web` |
+| `services.web.ports` | The `ports` property of service `web` |
+| `services.web.ports[0]` | The first port mapping in the list |
 
-Đường dẫn trong bảng chỉ là cách gọi để hình dung cấu trúc; không phải lệnh hoặc biểu thức phải chép vào `compose.yaml`.
+The paths in the table are just a notation for visualizing the structure; they are not commands or expressions to copy into `compose.yaml`.
 
-## 2. Tên service do người dùng đặt
+## 2. User-Defined Service Names
 
-Ví dụ ứng dụng có hai service:
+Example of an application with two services:
 
 ```yaml
 services:
@@ -67,61 +67,61 @@ services:
       POSTGRES_PASSWORD: example-local-only
 ```
 
-Ở cùng mức thụt dòng ngay dưới `services`, `frontend` và `database` là **hai tên service**. Cả hai đều có thuộc tính `image` riêng. Compose sẽ hiểu đây là hai bản khai báo thành phần độc lập.
+At the same indentation level directly under `services`, `frontend` and `database` are **two service names**. Both have their own `image` property. Compose interprets them as two independent component declarations.
 
-### Tên service có ý nghĩa gì khi vận hành?
+### What Do Service Names Mean in Operations?
 
-Tên service được sử dụng để:
+Service names are used to:
 
-1. **Chỉ định service trong câu lệnh**, chẳng hạn `docker compose logs frontend` hoặc `docker compose exec database ...`.
-2. **Tham chiếu phụ thuộc**, chẳng hạn `depends_on: [database]` từ service khác.
-3. **Phân giải tên trên network chung**: container cùng network Compose thường truy cập dịch vụ bằng hostname là tên service, ví dụ `database:5432`.
-4. **Liên hệ container với service**: một service có thể chạy một hoặc nhiều container; Compose gắn nhãn và quản lý container theo service tương ứng.
+1. **Target a service in commands**, such as `docker compose logs frontend` or `docker compose exec database ...`.
+2. **Reference dependencies**, such as `depends_on: [database]` from another service.
+3. **Resolve names on shared networks**: containers on the same Compose network typically reach a service using the service name as the hostname, e.g., `database:5432`.
+4. **Associate containers with a service**: a service can run one or more containers; Compose labels and manages containers by their corresponding service.
 
-Tên service **không đồng nhất** với những tên khác:
+A service name is **not identical** to other names:
 
-| Thành phần | Ví dụ | Ai quyết định? |
+| Element | Example | Who decides it? |
 | --- | --- | --- |
-| Tên Compose project | `my-demo` | `name:`, tùy chọn `-p` hoặc cơ chế chọn tên project |
-| Tên service | `database` | Khóa trực tiếp dưới `services:` |
-| Tên image | `postgres:16-alpine` | Giá trị thuộc tính `image:` |
-| Tên container | Thường dạng `my-demo-database-1` | Compose tự sinh, hoặc cấu hình `container_name:` |
-| Hostname dùng giữa service | `database` | Tên service được phân giải trên network chung |
+| Compose project name | `my-demo` | `name:`, the `-p` flag, or project naming rules |
+| Service name | `database` | Key directly under `services:` |
+| Image name | `postgres:16-alpine` | Value of the `image:` property |
+| Container name | Typically `my-demo-database-1` | Auto-generated by Compose, or configured via `container_name:` |
+| Hostname used between services | `database` | Service name resolved on the shared network |
 
-**Đừng dựa vào tên container tự sinh để kết nối các service.** Tên container có thể đổi khi tái tạo hoặc đặt project khác. Tên service là điểm truy cập thích hợp hơn trên network chung; khi một service có nhiều replica, cơ chế phân giải tên và cách cân bằng tải cần được hiểu theo từng môi trường.
+**Do not rely on auto-generated container names to connect services.** Container names can change upon recreation or when using a different project name. The service name is the preferred endpoint on a shared network; when a service has multiple replicas, name resolution and load-balancing behavior should be understood per environment.
 
-`container_name` là **thuộc tính** của service, không phải chỗ để khai báo thêm một service. Việc cố định `container_name` cũng giới hạn khả năng scale service thành nhiều container; bài thực hành này không cần thuộc tính đó.
+`container_name` is a **property** of a service, not a place to declare an additional service. Fixing `container_name` also limits the ability to scale a service to multiple containers; this lab does not need that property.
 
-### Chọn tên sao cho dễ hiểu
+### Choosing Readable Names
 
-Tên như `api`, `web`, `db`, `worker` truyền đạt **vai trò** của thành phần. Nên chọn tên ngắn, rõ, nhất quán và hợp lệ theo quy tắc Compose. Tránh nhầm tên vai trò với giá trị image: service `db` có thể dùng image `postgres:16-alpine`, còn service `web` có thể được xây từ Dockerfile của ứng dụng, không nhất thiết dùng image tên `web`.
+Names like `api`, `web`, `db`, and `worker` convey the **role** of each component. Choose short, clear, consistent names that are valid under Compose rules. Avoid confusing role names with image values: service `db` can use image `postgres:16-alpine`, and service `web` can be built from the application's Dockerfile rather than necessarily using an image named `web`.
 
-Một từ như `image` có ý nghĩa khác nhau theo **vị trí** trong YAML: bên trong một service, `image:` là thuộc tính chuẩn; ngay dưới `services:`, một khóa được diễn giải là tên service. Vì vậy hãy ưu tiên tên service mô tả vai trò thay vì những tên dễ gây hiểu nhầm với thuộc tính cấu hình.
+A word like `image` has different meanings depending on its **position** in YAML: inside a service, `image:` is a standard property; directly under `services:`, a key is interpreted as a service name. Therefore, prefer service names that describe roles rather than names easily confused with configuration properties.
 
-## 3. Thuộc tính cấu hình: từ khóa Compose nhận diện
+## 3. Configuration Properties: Keywords Recognized by Compose
 
-Sau khi khai báo tên service, mỗi khóa con của service phải phù hợp với cú pháp Compose. Dưới đây là các thuộc tính thường gặp:
+Once a service name is declared, every child key of the service must conform to Compose syntax. Below are commonly encountered properties:
 
-| Thuộc tính | Giá trị thường dùng | Tác dụng |
+| Property | Typical value | Effect |
 | --- | --- | --- |
-| `image` | Chuỗi tên image/tag/digest | Chọn image để tạo container |
-| `build` | Đường dẫn hoặc mapping build context | Build image từ mã nguồn/Dockerfile |
-| `command` | Chuỗi hoặc danh sách đối số | Ghi đè lệnh mặc định của image |
-| `entrypoint` | Chuỗi hoặc danh sách đối số | Ghi đè entrypoint của image |
-| `ports` | Danh sách ánh xạ cổng | Công bố cổng container ra host |
-| `environment` | Mapping hoặc danh sách `KEY=VALUE` | Truyền biến môi trường vào container |
-| `env_file` | Đường dẫn/danh sách file | Nạp biến môi trường vào container |
-| `networks` | Danh sách hoặc mapping mạng tham gia | Kết nối container với network |
-| `volumes` | Danh sách mount | Gắn named volume hoặc bind mount |
-| `depends_on` | Danh sách hoặc mapping phụ thuộc | Mô tả thứ tự/điều kiện khởi động phụ thuộc |
-| `healthcheck` | Mapping có `test`, `interval`, ... | Định nghĩa phép kiểm tra sức khỏe |
-| `restart` | Giá trị chính sách restart | Chọn hành vi restart container khi tiến trình kết thúc |
-| `secrets` | Danh sách hoặc mapping tham chiếu secret | Cấp secret đã khai báo cho service |
-| `profiles` | Danh sách tên profile | Chỉ kích hoạt service ở các profile phù hợp |
+| `image` | String image name/tag/digest | Selects the image used to create the container |
+| `build` | Path or build context mapping | Builds an image from source code/Dockerfile |
+| `command` | String or list of arguments | Overrides the image's default command |
+| `entrypoint` | String or list of arguments | Overrides the image's entrypoint |
+| `ports` | List of port mappings | Exposes container ports to the host |
+| `environment` | Mapping or list of `KEY=VALUE` | Passes environment variables into the container |
+| `env_file` | File path or list of files | Loads environment variables into the container |
+| `networks` | List or mapping of joined networks | Connects the container to networks |
+| `volumes` | List of mounts | Attaches named volumes or bind mounts |
+| `depends_on` | List or mapping of dependencies | Describes startup order/dependency conditions |
+| `healthcheck` | Mapping with `test`, `interval`, ... | Defines the health check probe |
+| `restart` | Restart policy value | Selects container restart behavior when the process exits |
+| `secrets` | List or mapping of secret references | Grants declared secrets to the service |
+| `profiles` | List of profile names | Enables the service only under matching profiles |
 
-Đây là **thuộc tính**, vì vậy chúng luôn nằm dưới một tên service trong phần `services`. Không phải mọi thuộc tính đều bắt buộc; ví dụ Nginx đơn giản chỉ cần `image` và có thể thêm `ports` khi muốn truy cập từ host.
+These are **properties**, so they always sit under a service name inside the `services` section. Not every property is required; for instance, simple Nginx only needs `image`, plus `ports` when you want host access.
 
-**Đừng nhầm thuộc tính với giá trị của thuộc tính.** Trong ví dụ:
+**Do not confuse a property with the value of a property.** In this example:
 
 ```yaml
 services:
@@ -134,18 +134,18 @@ services:
       - "127.0.0.1:8080:8080"
 ```
 
-- `api`: tên service.
-- `image`, `environment`, `ports`: thuộc tính được Compose hiểu.
-- `APP_ENV`, `LOG_LEVEL`: **tên biến môi trường của ứng dụng**, không phải tên service và cũng không phải thuộc tính cùng cấp với `image`.
-- `development`, `info`: giá trị biến; `mycompany/api:1.0`: giá trị image.
+- `api`: service name.
+- `image`, `environment`, `ports`: properties understood by Compose.
+- `APP_ENV`, `LOG_LEVEL`: **application environment variable names**, neither service names nor properties at the same level as `image`.
+- `development`, `info`: variable values; `mycompany/api:1.0`: image value.
 
-**Phân biệt nội suy và truyền biến:** Một tệp `.env` thường là nguồn giá trị để Compose nội suy biểu thức `${VAR}` khi xử lý khai báo. Nó không tự động chuyển mọi biến vào container. Muốn tiến trình nhận biến, dùng `environment` hoặc `env_file` thích hợp. Với dữ liệu nhạy cảm, tránh hard-code mật khẩu/token trong `compose.yaml` hoặc commit `.env` chứa secrets thật; nên thiết kế cấp secrets riêng cho môi trường triển khai.
+**Distinguishing interpolation from variable passing:** An `.env` file typically supplies values for Compose to interpolate `${VAR}` expressions when processing declarations. It does not automatically inject every variable into containers. To pass variables to the process, use `environment` or `env_file` as appropriate. For sensitive data, avoid hardcoding passwords/tokens in `compose.yaml` or committing `.env` files containing real secrets; design a separate secrets delivery mechanism for deployment environments.
 
-## 4. Nhìn vào vị trí thụt dòng để phân biệt
+## 4. Looking at Indentation to Tell Them Apart
 
-YAML dùng khoảng trắng để biểu diễn cấp lồng nhau. Hai dấu cách mỗi cấp là **quy ước dễ đọc**, không phải yêu cầu bắt buộc phải đúng hai; điều quan trọng là thụt dòng nhất quán và đúng cấp.
+YAML uses whitespace to represent nesting levels. Two spaces per level is a **readability convention**, not a strict requirement for exactly two; what matters is consistent, accurate indentation.
 
-### Đúng: hai service nằm cùng cấp
+### Correct: Two Services at the Same Level
 
 ```yaml
 services:
@@ -160,12 +160,12 @@ services:
       POSTGRES_PASSWORD: example-local-only
 ```
 
-`web` và `db` đều nằm trực tiếp dưới `services`, mỗi service sở hữu thuộc tính `image` và các thuộc tính riêng.
+Both `web` and `db` sit directly under `services`, and each service owns its own `image` and other properties.
 
-### Sai 1: đưa tên service xuống bên trong service khác
+### Mistake 1: Putting a Service Name Inside Another Service
 
 ```yaml
-# SAI: db đang nằm trong cấu hình của web
+# WRONG: db is nested inside web's configuration
 services:
   web:
     image: nginx:stable-alpine
@@ -173,27 +173,27 @@ services:
       image: postgres:16-alpine
 ```
 
-`services.web.db` bị hiểu là **một thuộc tính tên `db` của `web`**, không phải service thứ hai. Compose không định nghĩa thuộc tính service `db` như vậy và có thể báo lỗi thuộc tính bổ sung không hợp lệ.
+`services.web.db` is interpreted as **a property named `db` on `web`**, not a second service. Compose defines no such service property `db` and will report an invalid additional property error.
 
-**Sửa:** đưa `db:` ra cùng cấp thụt dòng với `web:`.
+**Fix:** move `db:` out to the same indentation level as `web:`.
 
-### Sai 2: đưa thuộc tính lên ngang hàng với tên service
+### Mistake 2: Raising a Property to the Same Level as a Service Name
 
 ```yaml
-# SAI: image không còn là thuộc tính bên trong web
+# WRONG: image is no longer a property inside web
 services:
   web:
   image: nginx:stable-alpine
 ```
 
-Ở đây, `image` nằm ngay dưới `services`. Compose có thể đọc nó như **một tên service**, trong khi giá trị là chuỗi thay vì mapping cấu hình service; đồng thời `web` không chứa thuộc tính hợp lệ để chạy Nginx.
+Here, `image` sits directly under `services`. Compose may read it as **a service name** whose value is a string instead of a service configuration mapping; meanwhile, `web` contains no valid properties to run Nginx.
 
-**Sửa:** thụt `image:` vào sâu hơn `web:`.
+**Fix:** indent `image:` deeper than `web:`.
 
-### Sai 3: tưởng cấu hình service là danh sách
+### Mistake 3: Treating `services` Configuration as a List
 
 ```yaml
-# SAI: mỗi phần tử là một mapping trong danh sách
+# WRONG: each item is a mapping inside a list
 services:
   - web:
       image: nginx:stable-alpine
@@ -201,14 +201,14 @@ services:
       image: postgres:16-alpine
 ```
 
-`services` cần là **mapping tên service → cấu hình service**, không phải danh sách các phần tử có dấu `-`.
+`services` must be a **mapping of service name → service configuration**, not a list of items prefixed with `-`.
 
-**Sửa:** xóa dấu `-` trước `web:` và `db:`, đặt hai khóa cùng cấp dưới `services:`.
+**Fix:** remove the `-` before `web:` and `db:`, placing both keys at the same level under `services:`.
 
-### Sai 4: đặt thuộc tính `ports` ở cấp cao nhất
+### Mistake 4: Placing the `ports` Property at the Top Level
 
 ```yaml
-# SAI: ports nằm ngoài service
+# WRONG: ports is outside the service
 services:
   web:
     image: nginx:stable-alpine
@@ -217,15 +217,15 @@ ports:
   - "127.0.0.1:8080:80"
 ```
 
-Compose không dùng khóa `ports` cấp cao nhất để công bố cổng cho tất cả service. `ports` là thuộc tính **của một service cụ thể**.
+Compose does not use a top-level `ports` key to publish ports for all services. `ports` is a property **of a specific service**.
 
-**Sửa:** chuyển `ports:` vào trong `services.web`.
+**Fix:** move `ports:` inside `services.web`.
 
-Một cách kiểm tra bằng mắt: xác định vị trí `services:`, tìm các tên service ngay bên dưới, rồi kiểm tra rằng `image`/`ports`/`environment`/`healthcheck` đều là **con trực tiếp** của tên service tương ứng.
+A quick visual check: locate `services:`, find the service names directly beneath it, and verify that `image`/`ports`/`environment`/`healthcheck` are all **direct children** of their respective service names.
 
-## 5. Cùng một từ có thể xuất hiện ở nhiều cấp
+## 5. The Same Word Can Appear at Multiple Levels
 
-Hai từ `networks` và `volumes` dễ gây nhầm vì chúng có thể xuất hiện cả bên trong service lẫn ở cấp cao nhất. Tuy cùng cách viết, **vai trò khác nhau tùy vị trí**.
+The two words `networks` and `volumes` are easy to confuse because they can appear both inside a service and at the top level. Though spelled identically, **their roles differ by position**.
 
 ```yaml
 services:
@@ -243,33 +243,33 @@ volumes:
   dbdata:
 ```
 
-Đọc cấu trúc:
+Reading the structure:
 
-- `services.db.volumes`: danh sách **mount** của service `db`; dòng `dbdata:/var/lib/postgresql/data` nói container dùng volume nào, tại đâu.
-- `volumes.dbdata`: **khai báo named volume** có tên logic `dbdata` ở cấp project.
-- `services.db.networks`: danh sách **network mà container `db` tham gia**.
-- `networks.backend`: **khai báo network** `backend` ở cấp project.
+- `services.db.volumes`: list of **mounts** for service `db`; the line `dbdata:/var/lib/postgresql/data` states which volume the container uses and where.
+- `volumes.dbdata`: **named volume declaration** with logical name `dbdata` at the project level.
+- `services.db.networks`: list of **networks that container `db` joins**.
+- `networks.backend`: **network declaration** `backend` at the project level.
 
-Sơ đồ giúp nhìn cấp:
+Diagram to visualize levels:
 
 ```mermaid
 flowchart TB
     C["compose.yaml"] --> S["services"]
-    C --> NN["networks (cấp cao nhất)"]
-    C --> VV["volumes (cấp cao nhất)"]
-    S --> DB["db (tên service)"]
-    DB --> IM["image (thuộc tính)"]
-    DB --> SN["networks (service tham gia)"]
-    DB --> SV["volumes (mount vào container)"]
+    C --> NN["networks (top-level)"]
+    C --> VV["volumes (top-level)"]
+    S --> DB["db (service name)"]
+    DB --> IM["image (property)"]
+    DB --> SN["networks (service joins)"]
+    DB --> SV["volumes (mounted into container)"]
     SN --> BN["backend"]
-    NN --> ND["backend: khai báo network"]
+    NN --> ND["backend: network declaration"]
     SV --> DN["dbdata:/var/lib/postgresql/data"]
-    VV --> VD["dbdata: khai báo volume"]
+    VV --> VD["dbdata: volume declaration"]
 ```
 
-Các tên `backend` và `dbdata` là **tên tài nguyên do người viết chọn**, không phải tên service. Dùng cùng tên ở vị trí tham chiếu và khai báo để Compose nối đúng tài nguyên.
+The names `backend` and `dbdata` are **author-chosen resource names**, not service names. Use the same name at both the reference site and the declaration site so Compose links the right resource.
 
-Tương tự, với thuộc tính `depends_on`:
+Similarly, with the `depends_on` property:
 
 ```yaml
 services:
@@ -280,13 +280,13 @@ services:
         condition: service_healthy
 ```
 
-`db` ở `services.api.depends_on.db` là **tên service được tham chiếu trong bản đồ phụ thuộc**, không phải lời khai báo service mới. Muốn khai báo `db` thực sự, phải có một khóa `db:` ngay dưới `services:`. Ví dụ này chỉ minh họa cấu trúc; một tệp thực tế phải bổ sung khai báo service `db` và healthcheck phù hợp.
+`db` at `services.api.depends_on.db` is a **service name referenced in the dependency map**, not a declaration of a new service. To actually declare `db`, there must be a `db:` key directly under `services:`. This example only illustrates the structure; a real file must add the `db` service declaration and an appropriate healthcheck.
 
-## 6. Ví dụ hoàn chỉnh: hai service với các thuộc tính khác nhau
+## 6. Complete Example: Two Services with Different Properties
 
-Ví dụ dưới đây cho thấy rõ **tên service** (`db`, `adminer`), **thuộc tính** (`image`, `ports`, `environment`, `healthcheck`, `depends_on`, `volumes`, `networks`) và **khóa lồng bên trong thuộc tính**. Hai service thực sự liên hệ với nhau: Adminer là giao diện web để kết nối PostgreSQL.
+The example below clearly shows **service names** (`db`, `adminer`), **properties** (`image`, `ports`, `environment`, `healthcheck`, `depends_on`, `volumes`, `networks`), and **keys nested inside properties**. The two services actually interact: Adminer is a web UI that connects to PostgreSQL.
 
-Tạo thư mục trống, trong đó có hai tệp:
+Create an empty directory containing two files:
 
 **`compose.yaml`**
 
@@ -329,35 +329,35 @@ volumes:
   dbdata:
 ```
 
-**`.env`** (chỉ dùng cho môi trường học tập cục bộ):
+**`.env`** (for local learning environment only):
 
 ```dotenv
 DB_PASSWORD=demo-change-me
 ```
 
-### Phân tích theo các cấp, không theo tên gọi bề ngoài
+### Analyzing by Level Rather Than Surface Name
 
-| Vị trí | Loại | Ý nghĩa |
+| Position | Kind | Meaning |
 | --- | --- | --- |
-| `services.db` | Tên service | Khai báo thành phần PostgreSQL |
-| `services.adminer` | Tên service | Khai báo thành phần giao diện Adminer |
-| `services.db.image` | Thuộc tính service | Chọn image PostgreSQL |
-| `services.db.environment.POSTGRES_DB` | Tên biến môi trường | Đặt tên database ban đầu khi tạo kho dữ liệu rỗng |
-| `services.db.healthcheck.test` | Thuộc tính con của `healthcheck` | Lệnh kiểm tra khả năng kết nối của PostgreSQL |
-| `services.adminer.depends_on.db` | Tham chiếu tên service | Adminer phụ thuộc vào service `db` |
-| `services.adminer.depends_on.db.condition` | Thuộc tính con của phụ thuộc | Chờ `db` healthy trước khi khởi chạy Adminer |
-| `services.adminer.environment.ADMINER_DEFAULT_SERVER` | Biến môi trường | Cấu hình mặc định tên máy chủ database cho Adminer |
-| `services.db.volumes[0]` | Mount của service | Gắn `dbdata` vào thư mục dữ liệu PostgreSQL |
-| `volumes.dbdata` | Khai báo tài nguyên | Định nghĩa named volume ở cấp project |
-| `networks.backend` | Khai báo tài nguyên | Định nghĩa network `backend` ở cấp project |
+| `services.db` | Service name | Declares the PostgreSQL component |
+| `services.adminer` | Service name | Declares the Adminer UI component |
+| `services.db.image` | Service property | Selects the PostgreSQL image |
+| `services.db.environment.POSTGRES_DB` | Environment variable name | Sets the initial database name when creating an empty data store |
+| `services.db.healthcheck.test` | Child property of `healthcheck` | Command testing PostgreSQL connectivity |
+| `services.adminer.depends_on.db` | Service name reference | Adminer depends on service `db` |
+| `services.adminer.depends_on.db.condition` | Child property of dependency | Waits for `db` to be healthy before starting Adminer |
+| `services.adminer.environment.ADMINER_DEFAULT_SERVER` | Environment variable | Configures the default database server name for Adminer |
+| `services.db.volumes[0]` | Service mount | Attaches `dbdata` to the PostgreSQL data directory |
+| `volumes.dbdata` | Resource declaration | Defines the named volume at the project level |
+| `networks.backend` | Resource declaration | Defines the `backend` network at the project level |
 
-Lệnh healthcheck dùng `$$POSTGRES_USER` và `$$POSTGRES_DB` để **tránh Compose nội suy biến ở máy host**; dấu `$` được giữ lại để shell trong container đọc biến môi trường. Với `${DB_PASSWORD:?...}`, Compose yêu cầu người chạy cung cấp giá trị qua môi trường hoặc tệp `.env` trước khi triển khai.
+The healthcheck command uses `$$POSTGRES_USER` and `$$POSTGRES_DB` to **prevent Compose from interpolating variables on the host**; the single `$` is preserved so the shell inside the container reads the environment variables. With `${DB_PASSWORD:?...}`, Compose requires the operator to supply a value via the environment or `.env` file before deployment.
 
-**Lưu ý vận hành:** `depends_on: condition: service_healthy` hỗ trợ chờ điều kiện healthcheck khi khởi động, không bảo đảm database đã có schema nghiệp vụ và không thay thế retry nếu dịch vụ mất kết nối sau đó. Named volume `dbdata` giúp dữ liệu tồn tại khi container `db` bị thay thế; `docker compose down -v` có thể xóa dữ liệu nếu volume này không thuộc loại external. Không sử dụng mật khẩu thật trong ví dụ hoặc commit `.env` chứa secret; `docker compose config` có thể in các giá trị đã nội suy.
+**Operational notes:** `depends_on: condition: service_healthy` helps wait on the healthcheck condition at startup; it does not guarantee the database already has an application schema and does not replace retries if the service later loses connectivity. The named volume `dbdata` keeps data intact when the `db` container is replaced; `docker compose down -v` can delete data if this volume is not external. Do not use real passwords in examples or commit `.env` files containing secrets; `docker compose config` can print interpolated values.
 
-### Thực hành nhận diện service bằng CLI
+### Practice Identifying Services with the CLI
 
-Từ thư mục chứa `compose.yaml` và `.env`:
+From the directory containing `compose.yaml` and `.env`:
 
 ```bash
 docker compose config --quiet
@@ -365,16 +365,16 @@ docker compose config --services
 docker compose config
 ```
 
-Kết quả mong đợi của `docker compose config --services` gồm **hai tên service**:
+Expected output of `docker compose config --services` consists of **two service names**:
 
 ```text
 adminer
 db
 ```
 
-Thứ tự in ra có thể phụ thuộc phiên bản hoặc cách chuẩn hóa; điều cốt yếu là **không xuất hiện** `image`, `environment`, `healthcheck`, `networks` hoặc `volumes` trong danh sách service. Những từ đó là **thuộc tính hoặc khóa cấp tài nguyên**, không phải service.
+The output order may depend on version or normalization; the essential point is that `image`, `environment`, `healthcheck`, `networks`, and `volumes` **do not appear** in the service list. Those words are **properties or resource-level keys**, not services.
 
-Nếu máy có Docker Engine đang chạy và cổng `8080` còn trống, có thể triển khai:
+If your machine has Docker Engine running and port `8080` is free, you can deploy:
 
 ```bash
 docker compose up -d
@@ -382,36 +382,36 @@ docker compose ps
 docker compose logs --tail=30 db
 ```
 
-Truy cập `http://localhost:8080` trên máy chạy Docker, chọn PostgreSQL và đăng nhập với server `db`, user `demo`, password `demo-change-me`, database `demo`. Adminer tìm `db` bằng tên service trên network `backend`; không cần biết tên container tự sinh hay công bố cổng database ra host.
+Visit `http://localhost:8080` on the Docker host, choose PostgreSQL, and log in with server `db`, user `demo`, password `demo-change-me`, database `demo`. Adminer reaches `db` by service name on the `backend` network; there is no need to know auto-generated container names or expose the database port to the host.
 
-Thử xác định service qua `exec`:
+Try targeting the service via `exec`:
 
 ```bash
 docker compose exec db psql -U demo -d demo -c "SELECT current_database();"
 ```
 
-Lệnh nhận đối số `db` là **tên service**, không phải tên image `postgres:16-alpine` và không phải một trong các thuộc tính như `environment`.
+The command takes `db` as the **service name**, not the image name `postgres:16-alpine` and not a property like `environment`.
 
-Dọn các container/network:
+Clean up containers and networks:
 
 ```bash
 docker compose down
 ```
 
-Lệnh trên mặc định giữ named volume `dbdata` để dùng lại khi `up` lần sau. Với image PostgreSQL, khi volume đã được khởi tạo, đổi `POSTGRES_DB` hoặc `POSTGRES_USER` không tự thay đổi database/user cũ; chúng phục vụ bước khởi tạo vùng dữ liệu rỗng.
+This command preserves the named volume `dbdata` by default for reuse on the next `up`. With the PostgreSQL image, once the volume has been initialized, changing `POSTGRES_DB` or `POSTGRES_USER` does not automatically alter the existing database/user; those apply when initializing an empty data directory.
 
-## 7. Cách phát hiện sai tên service và thuộc tính khi sửa YAML
+## 7. How to Spot Wrong Service Names and Properties When Editing YAML
 
-Khi Compose báo lỗi hoặc không chạy như mong muốn, hãy kiểm tra lần lượt:
+When Compose reports an error or fails to run as expected, check in order:
 
-1. **Có khóa `services:` đúng cấp cao nhất không?** Các tên service nằm ngay bên dưới hay bị đặt thành danh sách?
-2. **Mỗi tên service có mapping cấu hình bên dưới không?** Không viết `services: web: nginx:stable-alpine` dưới dạng chuỗi thay cho mapping có khóa `image:`.
-3. **Các khóa `image`, `ports`, `environment`, `depends_on` đã thụt vào đúng service chưa?** Nhầm cấp khiến chúng bị hiểu thành tên service hoặc thành thuộc tính của service khác.
-4. **Tên xuất hiện trong `depends_on` có được khai báo dưới `services` chưa?** Nếu không có, Compose không tìm được phụ thuộc tương ứng.
-5. **Tên network/volume được tham chiếu trong service có khai báo tương ứng ở cấp cao nhất khi cần không?** Không nhầm `services.db.volumes` với `volumes.dbdata`.
-6. **Các giá trị biến đã được nội suy chưa?** Kiểm tra `docker compose config`; lưu ý lệnh này có thể hiện cả dữ liệu cấu hình nhạy cảm.
+1. **Is the `services:` key at the proper top level?** Are service names directly underneath it, or mistakenly written as a list?
+2. **Does each service name have a configuration mapping beneath it?** Do not write `services: web: nginx:stable-alpine` as a string instead of a mapping containing an `image:` key.
+3. **Are keys like `image`, `ports`, `environment`, `depends_on` indented inside the right service?** Misplacing the level causes them to be treated as service names or properties of another service.
+4. **Is every name appearing in `depends_on` declared under `services`?** If missing, Compose cannot find the corresponding dependency.
+5. **Are network/volume names referenced in a service declared at the top level when required?** Do not confuse `services.db.volumes` with `volumes.dbdata`.
+6. **Have variable values been interpolated?** Check `docker compose config`; note that this command may display sensitive configuration data.
 
-Các lệnh có ích:
+Useful commands:
 
 ```bash
 docker compose config --quiet
@@ -421,13 +421,13 @@ docker compose ps
 docker compose logs --tail=50 db
 ```
 
-**Ví dụ đọc thông báo lỗi:** Nếu Compose nói service `web` có thuộc tính `db` không hợp lệ, hãy kiểm tra xem bạn có vô tình đặt `db:` sâu dưới `web:` hay không. Nếu thông báo lỗi đề cập đến `services.image` hoặc cấu hình của service `image`, nhiều khả năng thuộc tính `image:` đã bị đưa lên cùng cấp với tên service; khi đó cần sửa thụt dòng trước khi chạy lại lệnh liệt kê service.
+**Example of reading an error message:** If Compose says service `web` has an invalid property `db`, check whether you accidentally nested `db:` under `web:`. If the error message mentions `services.image` or the configuration of a service named `image`, the `image:` property was likely raised to the same level as service names; fix the indentation before re-running the service listing command.
 
-Lỗi có thể được phát hiện ngay khi phân tích YAML, khi kiểm tra schema Compose, hoặc khi Docker Engine tạo container. Việc `docker compose config --quiet` chạy thành công xác minh được **cấu trúc khai báo**, nhưng không chứng minh image tải được, cổng host còn trống hay chương trình bên trong container đã khỏe mạnh.
+Errors may be caught during YAML parsing, Compose schema validation, or when Docker Engine creates containers. Running `docker compose config --quiet` successfully verifies the **declaration structure**, but does not prove images can be pulled, host ports are free, or the process inside the container is healthy.
 
-## 8. Bài tập nhận diện nhanh
+## 8. Quick Identification Exercises
 
-**Bài 1.** Đoạn YAML sau khai báo bao nhiêu service? Khóa nào là thuộc tính?
+**Exercise 1.** How many services does the following YAML snippet declare? Which keys are properties?
 
 ```yaml
 services:
@@ -441,9 +441,9 @@ services:
     command: ["run-worker"]
 ```
 
-**Đáp án:** Hai service là `api` và `worker`. Các thuộc tính gồm `image`, `ports`, `command`. Hai service có thể cùng một image, nhưng vẫn là hai khai báo service khác nhau; đoạn này minh họa cú pháp và chưa khẳng định các image giả định có tồn tại.
+**Answer:** Two services: `api` and `worker`. Properties include `image`, `ports`, and `command`. Two services can share the same image while remaining two distinct service declarations; this snippet illustrates syntax and does not assert that the hypothetical images exist.
 
-**Bài 2.** Vì sao đoạn sau không khai báo hai service đúng cách?
+**Exercise 2.** Why does the following snippet fail to declare two services properly?
 
 ```yaml
 services:
@@ -453,9 +453,9 @@ services:
       image: sample/worker:v1
 ```
 
-**Đáp án:** `worker` nằm trong `services.api` và bị coi là thuộc tính không hợp lệ của `api`. Phải đưa `worker:` ra cùng cấp với `api:`.
+**Answer:** `worker` sits inside `services.api` and is treated as an invalid property of `api`. `worker:` must be moved out to the same level as `api:`.
 
-**Bài 3.** Trong đoạn dưới, hai khóa `db` có cùng vai trò không?
+**Exercise 3.** In the snippet below, do the two `db` keys play the same role?
 
 ```yaml
 services:
@@ -467,9 +467,9 @@ services:
     image: postgres:16-alpine
 ```
 
-**Đáp án:** `db:` trực tiếp dưới `services:` là **khai báo service**. Phần tử `- db` dưới `depends_on` là **tham chiếu đến service đó**. Cùng tên nhưng khác vị trí và vai trò. Không nên dùng ví dụ này để chạy PostgreSQL thật nếu chưa cung cấp biến khởi tạo cần thiết cho image và cách ứng dụng sử dụng database.
+**Answer:** `db:` directly under `services:` is a **service declaration**. The `- db` element under `depends_on` is a **reference to that service**. Same name, different positions and roles. Do not use this example to run a real PostgreSQL instance without supplying the initialization variables required by the image and application.
 
-**Bài 4.** Hãy chỉ ra vị trí khai báo named volume trong cấu hình:
+**Exercise 4.** Point out where the named volume is declared in this configuration:
 
 ```yaml
 services:
@@ -481,18 +481,18 @@ volumes:
   data:
 ```
 
-**Đáp án:** `services.db.volumes` là nơi **mount** volume vào container; `volumes.data` ở cấp cao nhất là nơi **khai báo** named volume. Tên `data` không phải tên service.
+**Answer:** `services.db.volumes` is where the volume is **mounted** into the container; `volumes.data` at the top level is where the named volume is **declared**. The name `data` is not a service name.
 
-**Bài 5.** Sau khi đổi tên service từ `db` sang `postgres`, cần kiểm tra những tham chiếu nào?
+**Exercise 5.** After renaming a service from `db` to `postgres`, which references should be checked?
 
-**Đáp án:** Kiểm tra `depends_on`, các hostname kết nối nội bộ như `db:5432`, cấu hình ứng dụng như `ADMINER_DEFAULT_SERVER`, lệnh vận hành như `docker compose logs db` và những tham chiếu service khác. Đổi tên service có thể dẫn đến thay tên container và ảnh hưởng cách Compose nhận diện tài nguyên đã triển khai.
+**Answer:** Check `depends_on`, internal connection hostnames such as `db:5432`, application configs such as `ADMINER_DEFAULT_SERVER`, operational commands such as `docker compose logs db`, and other service references. Renaming a service can also change container names and affect how Compose identifies deployed resources.
 
-## 9. Tổng kết
+## 9. Summary
 
-- **Tên service** là khóa do bạn đặt **trực tiếp bên dưới `services:`**, ví dụ `web`, `api` và `db`.
-- **Thuộc tính service** là các khóa Compose định nghĩa **bên trong từng service**, ví dụ `image`, `ports`, `environment`, `healthcheck`, `volumes`.
-- **Cấp thụt dòng quyết định ý nghĩa**: cùng chữ `db` có thể là tên service hoặc tham chiếu phụ thuộc; cùng chữ `volumes` có thể là danh sách mount của service hoặc nơi khai báo volume cấp project.
-- **Không đồng nhất** tên service với tên image, tên project, tên container hay giá trị biến môi trường.
-- **`docker compose config --services`** là cách nhanh để thấy Compose đã nhận diện bao nhiêu service và tên chúng là gì; `docker compose config` giúp kiểm tra cấu trúc và giá trị cấu hình thực tế trước khi chạy.
+- **Service names** are keys you place **directly beneath `services:`**, such as `web`, `api`, and `db`.
+- **Service properties** are Compose-defined keys **inside each service**, such as `image`, `ports`, `environment`, `healthcheck`, and `volumes`.
+- **Indentation level determines meaning**: the same word `db` can be a service name or a dependency reference; the same word `volumes` can be a service mount list or a project-level volume declaration.
+- **Do not conflate** a service name with an image name, project name, container name, or environment variable value.
+- **`docker compose config --services`** is a quick way to see how many services Compose recognizes and what their names are; `docker compose config` helps inspect structure and effective configuration values before running.
 
-Phân biệt đúng tên và thuộc tính giúp bạn bổ sung service, network, volume, biến môi trường, healthcheck hay phụ thuộc mà không làm hỏng cấu trúc `compose.yaml`. Đây cũng là bước đầu để đọc lỗi Compose theo đúng tầng cấu hình thay vì chỉ thử sửa từng dòng một cách ngẫu nhiên.
+Distinguishing names from properties accurately lets you add services, networks, volumes, environment variables, healthchecks, or dependencies without breaking `compose.yaml` structure. It is also the first step toward reading Compose errors at the right configuration layer instead of randomly tweaking lines one by one.

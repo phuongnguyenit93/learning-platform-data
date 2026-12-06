@@ -1,25 +1,25 @@
-# Chuẩn hóa phản hồi lỗi ánh xạ mà không lộ cấu trúc nội bộ
+# Standardizing Mapping Error Responses Without Exposing Internal Structure
 
-Trong ứng dụng Spring, JSON request thường được đọc bởi Jackson trước khi controller method được gọi. Nếu body sai cú pháp, không ánh xạ được vào DTO hoặc chứa giá trị không chuyển đổi được, Spring MVC thường bọc lỗi Jackson trong `HttpMessageNotReadableException`. Nếu ứng dụng trả nguyên exception message, stack trace, tên class hoặc đường dẫn property nội bộ cho client, phản hồi có thể tiết lộ cấu trúc implementation và thông tin không cần thiết.
+In a Spring application, JSON requests are typically read by Jackson before the controller method is called. If the body has invalid syntax, cannot map to the DTO, or contains unconvertible values, Spring MVC usually wraps the Jackson failure in `HttpMessageNotReadableException`. If the application returns the raw exception message, stack trace, class names, or internal property paths to clients, the response can expose implementation structure and unnecessary details.
 
-Một API tốt cần có **hợp đồng lỗi ổn định**: status HTTP phù hợp, error code có thể được client xử lý, thông điệp công khai ngắn gọn, field path chỉ khi an toàn và request/correlation ID để tra cứu log nội bộ. Phần chi tiết kỹ thuật phải ở phía server, nơi có quyền truy cập và chính sách bảo vệ dữ liệu phù hợp.
+A well-designed API needs a **stable error contract**: an appropriate HTTP status, a machine-handleable error code, a concise public message, a field path only when safe, and a request/correlation ID for looking up internal logs. Technical details belong on the server side, where access controls and data protection policies apply.
 
-Trong Spring MVC, có thể tập trung xử lý bằng `@RestControllerAdvice` và trả về `ProblemDetail` hoặc một error DTO thống nhất. Điều quan trọng là phân loại lỗi theo nguồn phát sinh, chỉ công khai thông tin đã được cho phép và không biến mọi exception thành lỗi 400.
+In Spring MVC, error handling can be centralized with `@RestControllerAdvice` returning `ProblemDetail` or a uniform error DTO. The key is classifying errors by origin, exposing only explicitly allowed details, and avoiding turning every exception into a 400 error.
 
-## 1. Vì sao không nên trả exception Jackson trực tiếp?
+## 1. Why Should You Never Return Jackson Exceptions Directly?
 
-Một lỗi ánh xạ có thể chứa nhiều chi tiết nội bộ:
+A mapping error can contain many internal details:
 
-- Tên class Java và package.
-- Tên property hoặc field của DTO.
-- Tên constructor, creator parameter hoặc setter.
-- Kiểu Java đích như BigDecimal, LocalDate hoặc enum implementation.
-- Giá trị input không hợp lệ.
-- Đường dẫn file, line number hoặc thông tin thư viện.
-- Stack trace và cấu trúc call stack.
-- Chi tiết custom deserializer hoặc module.
+- Java class and package names.
+- DTO property or field names.
+- Constructor, creator parameter, or setter names.
+- Target Java types such as `BigDecimal`, `LocalDate`, or enum implementations.
+- Invalid input values.
+- File paths, line numbers, or library details.
+- Stack traces and call stack structure.
+- Custom deserializer or module details.
 
-Ví dụ không nên trả cho client:
+Example of what NOT to return to clients:
 
 ~~~json
 {
@@ -29,9 +29,9 @@ Ví dụ không nên trả cho client:
 }
 ~~~
 
-Phản hồi này tiết lộ package nội bộ, kiểu Java, tên field và giá trị input. Nó còn buộc client phụ thuộc vào message của Jackson, vốn có thể thay đổi giữa các phiên bản.
+This response leaks internal packages, Java types, field names, and input values. It also forces clients to depend on Jackson's messages, which can change across versions.
 
-Một phản hồi công khai tốt hơn:
+A better public response:
 
 ~~~json
 {
@@ -44,30 +44,30 @@ Một phản hồi công khai tốt hơn:
 }
 ~~~
 
-Client chỉ cần biết request không hợp lệ và có mã để hiển thị hoặc xử lý. Nhóm vận hành dùng requestId để tìm exception chi tiết trong log nội bộ.
+Clients only need to know the request is invalid and receive a code to display or handle. Operations teams use `requestId` to locate the detailed exception in internal logs.
 
-## 2. Tách lỗi cú pháp, lỗi ánh xạ và lỗi nghiệp vụ
+## 2. Separating Syntax Errors, Mapping Errors, and Business Errors
 
-Không phải mọi lỗi liên quan JSON đều giống nhau.
+Not all JSON-related errors are the same.
 
-| Nhóm lỗi | Ví dụ | Thường xử lý |
+| Error Category | Example | Typical Handling |
 |---|---|---|
-| JSON syntax | Thiếu dấu ngoặc, dấu phẩy sai, string không đóng | 400 Bad Request |
-| Databinding/type mismatch | Chuỗi không chuyển được thành ngày hoặc số | 400 Bad Request |
-| Unknown property | JSON có field không được DTO hỗ trợ trong strict mode | 400 hoặc policy tương thích riêng |
-| Validation | Field thiếu, độ dài vượt giới hạn, quantity âm | 400 hoặc 422 theo API contract |
-| Unsupported media type | Content-Type không được endpoint nhận | 415 Unsupported Media Type |
-| Payload too large | Body vượt giới hạn transport | 413 Payload Too Large |
-| Server mapping/configuration | Serializer, DTO definition hoặc module cấu hình sai | 500 Internal Server Error |
-| Business conflict | Tài nguyên đã tồn tại hoặc trạng thái không cho phép | 409 Conflict hoặc status theo contract |
+| JSON syntax | Missing brace, stray comma, unclosed string | `400 Bad Request` |
+| Databinding/type mismatch | String cannot convert to date or number | `400 Bad Request` |
+| Unknown property | JSON has field unsupported by DTO in strict mode | `400` or custom compatibility policy |
+| Validation | Missing field, length exceeded, negative quantity | `400` or `422` per API contract |
+| Unsupported media type | `Content-Type` not accepted by endpoint | `415 Unsupported Media Type` |
+| Payload too large | Body exceeds transport limit | `413 Payload Too Large` |
+| Server mapping/configuration | Misconfigured serializer, DTO definition, or module | `500 Internal Server Error` |
+| Business conflict | Resource already exists or state transition disallowed | `409 Conflict` or contract status |
 
-Spring MVC thường đọc body qua HttpMessageConverter. Với JSON, converter dùng Jackson. Nếu Jackson không thể đọc body, lỗi xảy ra trước khi controller nhận DTO và được Spring biểu diễn bằng HttpMessageNotReadableException.
+Spring MVC typically reads bodies via `HttpMessageConverter`. For JSON, the converter uses Jackson. If Jackson cannot read the body, the failure happens before the controller receives the DTO and is represented by Spring as `HttpMessageNotReadableException`.
 
-Ngược lại, một lỗi xảy ra trong business service sau khi controller đã nhận DTO không nên bị phân loại thành lỗi JSON. Cần tách các tầng để không trả status sai hoặc che giấu bug phía server.
+Conversely, an error occurring in a business service after the controller has received the DTO should not be classified as a JSON error. Separate these layers to avoid returning wrong statuses or masking server-side bugs.
 
-## 3. Dùng @RestControllerAdvice làm điểm xử lý tập trung
+## 3. Using @RestControllerAdvice as a Centralized Handler
 
-`@RestControllerAdvice` áp dụng cho controller và ghi response body tự động. Nó là vị trí phù hợp để chuẩn hóa lỗi HTTP:
+`@RestControllerAdvice` applies across controllers and writes response bodies automatically. It is the right place to standardize HTTP errors:
 
 ~~~java
 @RestControllerAdvice
@@ -94,24 +94,24 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-Đây là ví dụ cơ bản cho Spring Framework 6 trở lên, nơi có API `ProblemDetail`. Spring Boot 3 sử dụng Spring Framework 6. Với ứng dụng Spring cũ hơn, có thể dùng một DTO lỗi riêng và trả về qua ResponseEntity.
+This is a basic example for Spring Framework 6 and later, where the `ProblemDetail` API exists. Spring Boot 3 uses Spring Framework 6. For older Spring applications, use a custom error DTO returned via `ResponseEntity`.
 
-Không cần tạo ObjectMapper mới trong exception handler. Handler chỉ tạo response đã chuẩn hóa; mapper được Spring cấu hình để đọc request vẫn được quản lý ở tầng MVC.
+Do not create a new `ObjectMapper` inside the exception handler. The handler merely constructs a standardized response; the mapper configured by Spring for reading requests remains managed at the MVC layer.
 
-## 4. ProblemDetail và RFC 7807
+## 4. ProblemDetail and RFC 7807
 
-`ProblemDetail` của Spring biểu diễn problem response theo RFC 7807. Các trường chuẩn gồm:
+Spring's `ProblemDetail` represents problem responses per RFC 7807. Standard fields include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| type | URI định danh loại problem |
-| title | Tiêu đề ngắn, ổn định |
-| status | HTTP status |
-| detail | Giải thích công khai cho lần xảy ra cụ thể |
-| instance | URI tham chiếu đến occurrence |
-| properties mở rộng | Mã lỗi, request ID hoặc metadata công khai |
+| `type` | URI identifying the problem type |
+| `title` | Short, stable summary |
+| `status` | HTTP status |
+| `detail` | Public explanation for this specific occurrence |
+| `instance` | URI referencing the occurrence |
+| Extension properties | Error code, request ID, or public metadata |
 
-Ví dụ:
+Example:
 
 ~~~java
 ProblemDetail problem =
@@ -126,46 +126,46 @@ problem.setProperty("code", "INVALID_REQUEST");
 problem.setProperty("requestId", requestId);
 ~~~
 
-Spring có thể serialize ProblemDetail thành JSON với content type phù hợp như `application/problem+json` tùy cấu hình message converter và framework version.
+Spring can serialize `ProblemDetail` to JSON with an appropriate content type such as `application/problem+json` depending on message converter configuration and framework version.
 
-Các field mở rộng nên có tên và ý nghĩa ổn định. Đừng đưa tên exception class, stack trace, Java package hoặc raw Jackson message vào properties.
+Extension fields should have stable names and meanings. Never put exception class names, stack traces, Java packages, or raw Jackson messages into properties.
 
-`type` nên là URI ổn định có tài liệu mô tả loại lỗi. Không cần tạo URI riêng cho từng request. `instance` nếu được dùng nên tham chiếu occurrence theo cách không chứa query string, token hoặc dữ liệu nhạy cảm.
+`type` should be a stable URI pointing to documentation describing the error type; there is no need to generate a unique URI per request. If `instance` is used, reference the occurrence without embedding query strings, tokens, or sensitive data.
 
-## 5. Thiết kế error code ổn định
+## 5. Designing Stable Error Codes
 
-HTTP status cho biết nhóm kết quả ở mức giao thức; error code giúp client phân biệt các lỗi cụ thể.
+HTTP statuses indicate the outcome category at the protocol level; error codes let clients distinguish specific failures.
 
-Ví dụ:
+Example:
 
-| Code | HTTP status | Ý nghĩa công khai |
+| Code | HTTP Status | Public Meaning |
 |---|---:|---|
-| INVALID_JSON | 400 | Body không phải JSON hợp lệ |
-| INVALID_REQUEST | 400 | Body không phù hợp hợp đồng endpoint |
-| INVALID_FIELD_VALUE | 400 | Một giá trị không đúng định dạng |
-| VALIDATION_FAILED | 400 hoặc 422 | Dữ liệu không thỏa ràng buộc |
-| UNSUPPORTED_MEDIA_TYPE | 415 | Content-Type không được hỗ trợ |
-| PAYLOAD_TOO_LARGE | 413 | Request vượt giới hạn kích thước |
-| INTERNAL_ERROR | 500 | Lỗi xử lý phía server |
+| `INVALID_JSON` | 400 | Body is not valid JSON |
+| `INVALID_REQUEST` | 400 | Body does not match endpoint contract |
+| `INVALID_FIELD_VALUE` | 400 | A value has an unsupported format |
+| `VALIDATION_FAILED` | 400 or 422 | Data fails constraints |
+| `UNSUPPORTED_MEDIA_TYPE` | 415 | `Content-Type` is not supported |
+| `PAYLOAD_TOO_LARGE` | 413 | Request exceeds size limit |
+| `INTERNAL_ERROR` | 500 | Server-side processing error |
 
-Chọn một quy ước và dùng nhất quán. Nếu API đã dùng 400 cho mọi lỗi validation, không tự đổi một phần endpoint sang 422. Có thể dùng 422 Unprocessable Content nếu hợp đồng API xác định rõ request cú pháp đúng nhưng nội dung không thể xử lý, song client phải được thông báo và tài liệu phải thống nhất.
+Pick one convention and apply it consistently. If the API uses 400 for all validation errors, do not switch a subset of endpoints to 422 arbitrarily. You may use `422 Unprocessable Content` if the API contract explicitly defines syntactically valid requests whose contents cannot be processed, provided clients are informed and documentation is consistent.
 
-Không dùng message làm mã lỗi. Message có thể thay đổi theo ngôn ngữ hoặc wording; code nên là hằng số ổn định để client có thể xử lý.
+Never use human-readable messages as error codes. Messages change by locale or wording; codes should be stable constants clients can switch on.
 
-## 6. HttpMessageNotReadableException là điểm vào thường gặp
+## 6. HttpMessageNotReadableException Is the Common Entry Point
 
-Khi Jackson không đọc được request body, Spring MVC thường ném `HttpMessageNotReadableException`. Cause bên trong có thể là:
+When Jackson cannot read a request body, Spring MVC typically throws `HttpMessageNotReadableException`. The underlying cause can be:
 
-- `JsonParseException`: lỗi cú pháp JSON.
-- `JsonMappingException`: lỗi ánh xạ vào kiểu Java.
-- `InvalidFormatException`: giá trị không chuyển được sang kiểu đích.
-- `UnrecognizedPropertyException`: property không được nhận diện.
-- `StreamConstraintsException`: vượt giới hạn parser.
-- Một IOException từ nguồn input hoặc custom deserializer.
+- `JsonParseException`: JSON syntax error.
+- `JsonMappingException`: failure mapping into Java types.
+- `InvalidFormatException`: value cannot convert to the target type.
+- `UnrecognizedPropertyException`: unrecognized property.
+- `StreamConstraintsException`: parser limit exceeded.
+- An `IOException` from the input source or a custom deserializer.
 
-Không nên dựa vào message của HttpMessageNotReadableException để xác định lỗi. Message thường chứa nội dung từ exception lồng bên trong và có thể thay đổi theo Jackson version.
+Do not inspect `HttpMessageNotReadableException`'s message to classify the error. Its message usually embeds text from nested exceptions and can change across Jackson versions.
 
-Có thể duyệt cause chain để phân loại theo kiểu exception:
+You can traverse the cause chain to classify by exception type:
 
 ~~~java
 static <T extends Throwable> T findCause(
@@ -188,13 +188,13 @@ static <T extends Throwable> T findCause(
 }
 ~~~
 
-Dùng identity set giúp tránh vòng lặp nếu custom exception có cause chain bất thường. Trong handler, có thể kiểm tra một số loại exception đã biết rồi ánh xạ sang public error code.
+Using an identity set prevents infinite loops if a custom exception has an unusual cause cycle. Inside the handler, you can inspect a few known exception types and map them to public error codes.
 
-Không cần phân loại mọi subclass Jackson. Nếu không tìm thấy loại cụ thể, trả một thông báo invalid request tổng quát và giữ chi tiết trong log.
+You do not need to classify every Jackson subclass. If no specific type matches, return a general invalid-request response and keep details in logs.
 
-## 7. Phân biệt JSON syntax error với mapping error
+## 7. Distinguishing JSON Syntax Errors from Mapping Errors
 
-Có thể phân loại ở mức vừa đủ:
+You can classify at a practical level of granularity:
 
 ~~~java
 @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -231,7 +231,7 @@ public ResponseEntity<ProblemDetail> handleUnreadableBody(
 }
 ~~~
 
-Helper `problem` có thể tạo ProblemDetail với type, title và code chung:
+A `problem` helper can build `ProblemDetail` with shared `type`, `title`, and `code`:
 
 ~~~java
 private ResponseEntity<ProblemDetail> problem(
@@ -249,15 +249,15 @@ private ResponseEntity<ProblemDetail> problem(
 }
 ~~~
 
-Trong code thực tế, nên bổ sung request ID bằng một provider riêng. Ví dụ này không trả exception message hoặc raw value cho client.
+In real code, add the request ID from a dedicated provider. This example never returns exception messages or raw values to clients.
 
-Không phải mọi JsonParseException đều cần message khác nhau. Việc phân loại nên giúp client có hành động hữu ích, không tạo ra hàng chục error code phụ thuộc implementation.
+Not every `JsonParseException` needs a distinct message. Classification should help clients take useful action rather than creating dozens of implementation-coupled error codes.
 
-## 8. StreamConstraintsException cần thông báo công khai có giới hạn
+## 8. StreamConstraintsException Needs Bounded Public Messages
 
-Khi cấu hình Jackson Core với `StreamReadConstraints`, parser có thể từ chối string, number hoặc cấu trúc lồng vượt giới hạn.
+When Jackson Core is configured with `StreamReadConstraints`, the parser can reject strings, numbers, or nested structures exceeding limits.
 
-Ví dụ:
+Example:
 
 ~~~java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -273,7 +273,7 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = JsonMapper.builder(factory).build();
 ~~~
 
-Nếu client gửi payload vượt giới hạn, không nên trả nguyên message kiểu "String value length exceeds the maximum allowed" nếu không muốn công khai chính sách nội bộ. Có thể trả:
+If a client sends a payload exceeding a limit, avoid returning raw messages like `"String value length exceeds the maximum allowed"` if you do not wish to disclose internal policy thresholds. Instead return:
 
 ~~~json
 {
@@ -284,17 +284,17 @@ Nếu client gửi payload vượt giới hạn, không nên trả nguyên messa
 }
 ~~~
 
-Nếu giới hạn là body byte ở gateway/server, status 413 thường phù hợp hơn. Nếu giới hạn là nesting hoặc token parser, có thể giữ 400 theo hợp đồng API. Hãy thống nhất cách phân loại với gateway và client.
+If the limit is total body bytes enforced at the gateway/server, `413` is usually more appropriate. If the limit is parser nesting or token bounds, `400` can be retained per API contract. Align classification across gateway and clients.
 
-Không tự động đổi mọi StreamConstraintsException thành 413 nếu giới hạn đó không phải body size.
+Do not automatically turn every `StreamConstraintsException` into `413` when the limit is not total body size.
 
-## 9. Unknown property và field name không đáng tin cậy
+## 9. Unknown Properties and Untrusted Field Names
 
-Khi bật `FAIL_ON_UNKNOWN_PROPERTIES`, Jackson có thể ném `UnrecognizedPropertyException`. Exception này có thể chứa tên property mà client gửi.
+When `FAIL_ON_UNKNOWN_PROPERTIES` is enabled, Jackson can throw `UnrecognizedPropertyException`. This exception may contain the property name sent by the client.
 
-Tên đó là dữ liệu không đáng tin cậy. Nó có thể rất dài, chứa ký tự điều khiển, có nội dung nhạy cảm do client vô tình gửi hoặc trùng với tên field nội bộ.
+That name is untrusted data. It can be arbitrarily long, contain control characters, hold sensitive data accidentally sent by the client, or match internal field names.
 
-Không nên echo tên property tùy ý vào response hoặc log mà không giới hạn. Cách an toàn mặc định là trả lỗi tổng quát:
+Do not echo arbitrary property names into responses or unbounded logs. The safe default is a generic error:
 
 ~~~json
 {
@@ -303,7 +303,7 @@ Không nên echo tên property tùy ý vào response hoặc log mà không giớ
 }
 ~~~
 
-Nếu API cần chỉ ra field, hãy dùng allowlist tên public field. Ví dụ ánh xạ internal property sang tên wire đã công bố:
+If the API needs to identify fields, use a public field allowlist. For example, mapping internal properties to published wire names:
 
 ~~~java
 private static final Map<String, String> PUBLIC_FIELD_NAMES =
@@ -317,13 +317,13 @@ static Optional<String> publicFieldName(String internalName) {
 }
 ~~~
 
-Nếu không có mapping, không trả tên field. Đừng giả định tên property trong exception luôn là tên public JSON; mix-in, naming strategy và alias có thể làm tên wire khác tên Java.
+If no mapping exists, omit the field name. Never assume the property name inside the exception matches the public JSON name; mix-ins, naming strategies, and aliases can make wire names differ from Java names.
 
-## 10. InvalidFormatException và giá trị input
+## 10. InvalidFormatException and Input Values
 
-`InvalidFormatException` có thể chứa giá trị không chuyển đổi được và target type.
+`InvalidFormatException` can contain the unconvertible value and target type.
 
-Ví dụ client gửi:
+Suppose a client sends:
 
 ~~~json
 {
@@ -331,9 +331,9 @@ Ví dụ client gửi:
 }
 ~~~
 
-Jackson có thể báo không thể chuyển string thành LocalDate. Không trả `getValue()` hoặc `getTargetType().getName()` cho client. Giá trị có thể chứa token, PII hoặc dữ liệu lớn; kiểu đích có thể tiết lộ model nội bộ.
+Jackson may report it cannot convert the string to `LocalDate`. Never return `getValue()` or `getTargetType().getName()` to clients. The value could contain tokens, PII, or large data; the target type exposes internal model classes.
 
-Có thể trả public field path đã được kiểm soát và một thông báo chung:
+You can return a controlled public field path and a generic message:
 
 ~~~json
 {
@@ -343,25 +343,25 @@ Có thể trả public field path đã được kiểm soát và một thông b�
 }
 ~~~
 
-Nếu field không nằm trong public allowlist, bỏ field property khỏi response và chỉ trả INVALID_REQUEST.
+If the field is not in the public allowlist, omit the `field` property from the response and return `INVALID_REQUEST`.
 
-Nếu API cần thông báo kiểu dữ liệu, dùng từ ngữ theo hợp đồng như "must be a date in YYYY-MM-DD format", không trả tên class Java.
+If the API needs to state the expected format, use contract phrasing such as `"must be a date in YYYY-MM-DD format"`, never Java class names.
 
-## 11. Không trả JsonMappingException.getPath() trực tiếp
+## 11. Do Not Return JsonMappingException.getPath() Directly
 
-`JsonMappingException` có thể cung cấp path gồm field name và index. Path rất hữu ích cho debug nội bộ, nhưng không phải lúc nào cũng an toàn để công khai.
+`JsonMappingException` can provide a path containing field names and indices. Paths are useful for internal debugging, yet they are not always safe to expose publicly.
 
-Ví dụ path nội bộ có thể chứa tên property Java không phải tên wire, nested class hoặc property không được public API công bố, key động do client gửi, index cực lớn hoặc chuỗi field rất dài.
+For example, an internal path might contain Java property names instead of wire names, nested classes or properties unpublished by the public API, client-supplied dynamic map keys, huge indices, or very long field chains.
 
-Có thể dùng path để tra cứu log, nhưng public field path nên được tạo qua allowlist. Nếu cần trả nested path, map từng segment qua schema public và giới hạn độ dài/tổng số segment.
+Use the path for internal log investigation, while public field paths should be built via an allowlist. If nested paths must be returned, map every segment against the public schema and cap segment count and length.
 
-Không nên gọi `exception.getPathReference()` rồi đưa nguyên chuỗi vào response. Chuỗi đó được tạo từ dữ liệu mapping và có thể chứa tên property hoặc key do client kiểm soát.
+Do not call `exception.getPathReference()` and embed the raw string into responses. That string is generated from mapping metadata and may include client-controlled property names or keys.
 
-## 12. Chuẩn hóa lỗi Bean Validation
+## 12. Standardizing Bean Validation Errors
 
-Lỗi validation thường xảy ra sau khi Jackson đã tạo DTO. Trong Spring MVC, `@Valid` hoặc `@Validated` trên request body có thể dẫn đến `MethodArgumentNotValidException`.
+Validation errors typically occur after Jackson constructs the DTO. In Spring MVC, `@Valid` or `@Validated` on a request body can produce `MethodArgumentNotValidException`.
 
-Ví dụ controller:
+Controller example:
 
 ~~~java
 @PostMapping("/orders")
@@ -380,7 +380,7 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-Handler có thể chuyển FieldError thành danh sách lỗi công khai:
+The handler can convert `FieldError` entries into a public error list:
 
 ~~~java
 @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -408,13 +408,13 @@ public ResponseEntity<ProblemDetail> handleValidation(
 }
 ~~~
 
-Giới hạn số lỗi trả về để một request có rất nhiều vi phạm không tạo response quá lớn. Không trả toàn bộ BindingResult hoặc exception object.
+Cap the number of returned errors so a request with thousands of violations does not produce a massive response. Never return the full `BindingResult` or exception object.
 
-## 13. Tạo public validation message thay vì dùng default message
+## 13. Producing Public Validation Messages Instead of Default Messages
 
-`FieldError.getDefaultMessage()` có thể chứa message nội bộ, tên constraint, placeholder hoặc nội dung được tạo từ dữ liệu đầu vào. Không nên mặc định đưa message này ra public API.
+`FieldError.getDefaultMessage()` can contain internal messages, constraint names, placeholders, or content interpolated from input data. Avoid exposing default messages directly in public APIs by default.
 
-Tạo mapping từ validation code sang thông báo công khai:
+Map validation codes to public messages:
 
 ~~~java
 private Map<String, String> toPublicFieldError(FieldError error) {
@@ -443,37 +443,37 @@ private Map<String, String> toPublicFieldError(FieldError error) {
 }
 ~~~
 
-Helper `safeValidationCode` nên trả một code thuộc allowlist, không trả tên class hoặc message tùy ý. Có thể dùng các code như REQUIRED, INVALID_LENGTH, OUT_OF_RANGE và INVALID_FORMAT.
+The `safeValidationCode` helper should return an allowlisted code, not arbitrary class names or messages—for example `REQUIRED`, `INVALID_LENGTH`, `OUT_OF_RANGE`, and `INVALID_FORMAT`.
 
-Không đưa rejected value vào response. Một lỗi email không cần echo email; lỗi password không bao giờ nên trả lại password; lỗi số tài khoản không cần hiển thị giá trị đã gửi.
+Never include rejected values in responses. An email error does not need to echo the email; a password error must never return the password; an account number error must never display the submitted value.
 
-## 14. Phân biệt lỗi deserialize với lỗi validation
+## 14. Distinguishing Deserialization Errors from Validation Errors
 
-Jackson có thể từ chối trước khi DTO được tạo, ví dụ `quantity` nhận string không chuyển được thành int. Bean Validation chạy sau khi binding và có thể kiểm tra quantity nằm trong khoảng 1 đến 100.
+Jackson may reject input before the DTO is constructed—for example `quantity` receiving a string that cannot parse as `int`. Bean Validation runs after binding and checks whether `quantity` is between 1 and 100.
 
-Hai trường hợp khác nhau:
+Two distinct cases:
 
 ~~~json
 {"quantity":"many"}
 ~~~
 
-Đây là lỗi type conversion trong quá trình binding.
+This is a type conversion error during binding.
 
 ~~~json
 {"quantity":1000}
 ~~~
 
-Nếu kiểu int đọc được nhưng vượt @Max(100), đây là lỗi validation.
+The `int` reads cleanly yet exceeds `@Max(100)`, so this is a validation error.
 
-Nên dùng error code riêng nếu client cần xử lý khác nhau, ví dụ INVALID_FIELD_VALUE và VALIDATION_FAILED. Cả hai vẫn có thể trả 400 nếu API contract quy định validation error là 400.
+Use distinct error codes if clients handle them differently, such as `INVALID_FIELD_VALUE` and `VALIDATION_FAILED`. Both can still return `400` if the API contract defines validation errors as `400`.
 
-Không bắt mọi lỗi rồi trả "Validation failed". Làm vậy khiến client và nhóm vận hành khó phân biệt JSON sai cú pháp, kiểu dữ liệu sai và vi phạm quy tắc nghiệp vụ.
+Do not catch every error and return `"Validation failed"`. Doing so prevents clients and operators from distinguishing malformed JSON, wrong data types, and business rule violations.
 
-## 15. Method validation và ConstraintViolationException
+## 15. Method Validation and ConstraintViolationException
 
-Ngoài validation trên request body, Spring còn có method validation cho tham số controller hoặc service. Tùy Spring Framework version và cách kích hoạt, lỗi có thể là `HandlerMethodValidationException` hoặc `ConstraintViolationException`.
+Beyond request body validation, Spring supports method validation for controller or service parameters. Depending on the Spring Framework version and activation style, errors can be `HandlerMethodValidationException` or `ConstraintViolationException`.
 
-Không nên giả định tất cả lỗi validation đều là MethodArgumentNotValidException. Hãy xử lý những loại mà ứng dụng thực sự sử dụng:
+Do not assume all validation errors are `MethodArgumentNotValidException`. Handle the types your application actually triggers:
 
 ~~~java
 @ExceptionHandler(ConstraintViolationException.class)
@@ -491,55 +491,55 @@ public ResponseEntity<ProblemDetail> handleConstraintViolation(
 }
 ~~~
 
-`ConstraintViolation.getPropertyPath()` có thể chứa tên class, method và tham số nội bộ. Không trả nguyên path đó. Nếu cần chỉ ra query parameter hoặc path variable, dùng metadata public của endpoint hoặc mapping allowlist.
+`ConstraintViolation.getPropertyPath()` can include internal class, method, and parameter names. Never return that raw path. If you need to identify a query parameter or path variable, use the endpoint's public metadata or an allowlist mapping.
 
-Với `HandlerMethodValidationException` trong Spring Framework 6.1+, có thể viết handler riêng và trích xuất lỗi theo API tương ứng. Nếu ứng dụng dùng version cũ hơn, không tham chiếu type chưa có trong classpath.
+With `HandlerMethodValidationException` in Spring Framework 6.1+, add a dedicated handler and extract errors using its API. If the application uses an older version, do not reference types absent from the classpath.
 
-## 16. Các lỗi HTTP khác cần xử lý nhất quán
+## 16. Other HTTP Errors Requiring Consistent Handling
 
-Chuẩn hóa lỗi ánh xạ không có nghĩa chỉ xử lý Jackson. Một API thường cần quy ước cho:
+Standardizing mapping errors does not stop at Jackson. An API typically needs conventions for:
 
-| Exception / tình huống | Status thường dùng |
+| Exception / Scenario | Common Status |
 |---|---:|
-| HttpMessageNotReadableException | 400 |
-| MethodArgumentNotValidException | 400 hoặc 422 |
-| HttpMediaTypeNotSupportedException | 415 |
-| HttpMediaTypeNotAcceptableException | 406 |
-| MissingServletRequestParameterException | 400 |
-| MethodArgumentTypeMismatchException | 400 |
-| MaxUploadSizeExceededException | 413 |
-| NoHandlerFoundException / route không tồn tại | 404 |
-| AccessDeniedException | 403 |
-| AuthenticationException | 401 |
-| DataIntegrityViolationException | 409 hoặc lỗi domain tương ứng |
-| Unexpected Exception | 500 |
+| `HttpMessageNotReadableException` | 400 |
+| `MethodArgumentNotValidException` | 400 or 422 |
+| `HttpMediaTypeNotSupportedException` | 415 |
+| `HttpMediaTypeNotAcceptableException` | 406 |
+| `MissingServletRequestParameterException` | 400 |
+| `MethodArgumentTypeMismatchException` | 400 |
+| `MaxUploadSizeExceededException` | 413 |
+| `NoHandlerFoundException` / missing route | 404 |
+| `AccessDeniedException` | 403 |
+| `AuthenticationException` | 401 |
+| `DataIntegrityViolationException` | 409 or matching domain error |
+| Unexpected `Exception` | 500 |
 
-Status cụ thể còn phụ thuộc cấu hình Spring, container, security filter và API contract. Một số lỗi upload/body size có thể bị chặn ở proxy hoặc servlet container trước khi đi đến controller advice.
+Exact statuses depend on Spring configuration, container, security filter chain, and API contract. Some upload/body-size limits may be rejected at a proxy or servlet container before reaching controller advice.
 
-Không nên ánh xạ tất cả exception sang 400. Lỗi cấu hình mapper hoặc lỗi database là vấn đề server; trả 400 sẽ khiến client nghĩ họ cần sửa request và làm sai số liệu vận hành.
+Never map all exceptions to `400`. Mapper misconfigurations or database failures are server issues; returning `400` misleads clients into fixing requests and skews operational metrics.
 
-## 17. Lỗi body quá lớn có thể xảy ra ngoài controller advice
+## 17. Oversized Body Errors May Occur Outside Controller Advice
 
-Giới hạn request body có thể được thực thi ở:
-- API gateway hoặc reverse proxy.
+Request body size limits can be enforced at:
+- API gateway or reverse proxy.
 - Servlet container.
 - Multipart resolver.
-- Filter đọc body.
-- Bounded InputStream.
-- Jackson StreamReadConstraints.
+- Body-reading filters.
+- Bounded `InputStream`.
+- Jackson `StreamReadConstraints`.
 
-Nếu gateway trả 413 trước khi request tới ứng dụng, `@RestControllerAdvice` không thể thay đổi response đó. Muốn response nhất quán, cần cấu hình error response ở gateway/server hoặc dùng một contract chấp nhận khác biệt có tài liệu.
+If a gateway returns `413` before the request reaches the application, `@RestControllerAdvice` cannot rewrite that response. For consistent responses, configure error responses at the gateway/server or document the difference in the contract.
 
-Phân biệt body byte limit với parser constraint:
-- Body byte limit thường có thể trả 413 Payload Too Large.
-- Nesting/string/number constraint là giới hạn cấu trúc/token, thường được phân loại là invalid request theo contract.
-- Giới hạn collection nghiệp vụ thường là validation hoặc request error.
+Distinguish body byte limits from parser constraints:
+- Body byte limits typically map to `413 Payload Too Large`.
+- Nesting/string/number constraints are structural/token bounds, usually classified as invalid requests per contract.
+- Business collection bounds are usually validation or request errors.
 
-Không báo 413 cho mọi lỗi parser chỉ vì chúng đều liên quan đến "quá lớn".
+Do not report `413` for every parser error merely because they involve something "too large".
 
-## 18. Fallback cho lỗi không mong đợi
+## 18. Fallback for Unexpected Errors
 
-Nên có một handler cuối cùng cho exception không được xử lý cụ thể:
+Provide a final fallback handler for unhandled exceptions:
 
 ~~~java
 @ExceptionHandler(Exception.class)
@@ -568,25 +568,25 @@ public ResponseEntity<ProblemDetail> handleUnexpected(
 }
 ~~~
 
-Stack trace chỉ xuất hiện trong log nội bộ. Response không chứa exception message, class name hoặc cause.
+Stack traces appear only in internal logs. Responses contain no exception message, class name, or cause.
 
-Không nên bắt Throwable để biến mọi lỗi thành JSON response. Những lỗi nghiêm trọng như OutOfMemoryError hoặc lỗi JVM không nên bị xử lý như một request validation thông thường. Fallback nên bắt Exception hoặc các nhóm exception phù hợp với kiến trúc.
+Never catch `Throwable` to turn every failure into a JSON response. Severe failures like `OutOfMemoryError` or JVM errors must not be treated like ordinary request validation. Fallbacks should catch `Exception` or appropriate exception hierarchies.
 
-Đảm bảo handler cụ thể hơn được khai báo và được Spring chọn đúng. Một fallback quá rộng có thể che các handler chuyên biệt nếu cấu hình advice hoặc thứ tự advice không đúng.
+Ensure more specific handlers are declared and selected properly by Spring. An overly broad fallback can shadow specialized handlers if advice setup or ordering is misconfigured.
 
-## 19. Request ID và correlation ID
+## 19. Request ID and Correlation ID
 
-Client cần một mã để liên hệ với support hoặc tra cứu trạng thái request. Có thể dùng trace ID từ Micrometer Tracing/OpenTelemetry hoặc tạo request ID tại filter.
+Clients need an identifier to contact support or trace request status. You can use trace IDs from Micrometer Tracing/OpenTelemetry or generate a request ID in a filter.
 
-Quy tắc:
-- Mỗi request có một correlation ID ổn định trong suốt pipeline.
-- Đưa ID vào MDC để log tự động gắn kèm.
-- Trả ID trong ProblemDetail.
-- Nếu chấp nhận header từ client, validate độ dài và ký tự.
-- Không dùng request ID làm metric label.
-- Không đưa token hoặc thông tin xác thực vào ID.
+Rules:
+- Each request gets a stable correlation ID throughout the pipeline.
+- Put the ID into MDC so logs attach it automatically.
+- Return the ID in `ProblemDetail`.
+- If accepting a header from clients, validate length and allowed characters.
+- Do not use request IDs as metric labels.
+- Never embed tokens or credentials inside IDs.
 
-Ví dụ tạo ID đơn giản trong servlet filter:
+Simple servlet filter example generating an ID:
 
 ~~~java
 public class RequestIdFilter extends OncePerRequestFilter {
@@ -614,29 +614,29 @@ public class RequestIdFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Ví dụ này luôn sinh ID ở server. Nếu cần chấp nhận ID do gateway gửi, hãy kiểm tra allowlist ký tự và độ dài, rồi quyết định có giữ hay thay thế. Không phản chiếu header tùy ý vào response.
+This example always generates IDs on the server. If you need to accept an ID sent by a gateway, check a character allowlist and length limit before deciding whether to keep or replace it. Never reflect arbitrary headers back into responses.
 
-Nếu ứng dụng đã có tracing infrastructure, ưu tiên tái sử dụng trace context thay vì tạo nhiều ID cạnh tranh. Request ID và trace ID có thể khác mục đích; tài liệu API nên xác định trường nào client cần gửi cho support.
+If the application already has tracing infrastructure, prefer reusing the trace context instead of creating competing IDs. Request IDs and trace IDs can serve different roles; API documentation should clarify which field clients report to support.
 
-## 20. Logging an toàn cho lỗi mapping
+## 20. Safe Logging for Mapping Errors
 
-Log nội bộ cần đủ thông tin để điều tra nhưng không ghi dữ liệu nhạy cảm.
+Internal logs need enough context for investigation without recording sensitive data.
 
-Với lỗi request dự kiến:
-- Log ở mức INFO/WARN hoặc mức đã thống nhất.
-- Ghi endpoint group, error code, exception class và request ID.
-- Có thể ghi JsonLocation hoặc public field path đã làm sạch.
-- Không ghi raw request body.
-- Không ghi rejected value.
-- Không ghi toàn bộ exception message nếu message chứa input.
+For expected request errors:
+- Log at `INFO`/`WARN` or an agreed level.
+- Record endpoint group, error code, exception class, and request ID.
+- Optionally record `JsonLocation` or a sanitized public field path.
+- Never log raw request bodies.
+- Never log rejected values.
+- Never log full exception messages if they embed input.
 
-Với lỗi server bất ngờ:
-- Log stack trace một lần ở boundary phù hợp.
-- Gắn request ID và trace ID.
-- Không log lại cùng exception ở mọi layer.
-- Giữ cause để điều tra.
+For unexpected server errors:
+- Log the stack trace once at the proper boundary.
+- Attach request ID and trace ID.
+- Avoid re-logging the same exception at every layer.
+- Preserve the cause for investigation.
 
-Một log event tốt:
+A clean log event:
 
 ~~~text
 event=request_mapping_failed
@@ -648,49 +648,49 @@ locationLine=1
 locationColumn=42
 ~~~
 
-Đây là ví dụ cấu trúc. Nếu tên field/path có thể chứa dữ liệu client, chỉ ghi sau khi giới hạn và làm sạch. Không dùng exception message làm metric tag vì message có thể chứa giá trị động và tạo high cardinality.
+This is a structural example. If field/path names could hold client data, log them only after bounding and sanitizing. Never use exception messages as metric tags because dynamic values create high cardinality.
 
-## 21. Sanitization và giới hạn kích thước metadata lỗi
+## 21. Sanitizing and Bounding Error Metadata Size
 
-Ngay cả metadata tưởng như vô hại cũng có thể do client kiểm soát. Tên property, map key, path segment và query parameter có thể rất dài hoặc chứa ký tự điều khiển.
+Even seemingly harmless metadata can be client-controlled. Property names, map keys, path segments, and query parameters can be huge or contain control characters.
 
-Khi đưa field path vào response:
-- Chỉ dùng tên field đã công bố trong API schema.
-- Giới hạn số segment.
-- Giới hạn tổng chiều dài.
-- Loại bỏ ký tự điều khiển.
-- Không đưa map key động vào path công khai nếu không cần.
-- Nếu không xác định được public path, bỏ field và trả lỗi tổng quát.
+When placing a field path in a response:
+- Use only field names published in the API schema.
+- Bound the number of segments.
+- Bound total length.
+- Strip control characters.
+- Omit dynamic map keys from public paths unless necessary.
+- If no public path can be resolved, omit the field and return a general error.
 
-Khi trả danh sách validation errors:
-- Giới hạn số lỗi.
-- Giới hạn chiều dài mỗi message.
-- Sắp xếp ổn định nếu client cần output deterministic.
-- Không trả rejected value.
-- Không để duplicate violation tạo response quá lớn.
+When returning a validation error list:
+- Cap the error count.
+- Cap each message's length.
+- Sort deterministically if clients rely on stable output.
+- Never return rejected values.
+- Prevent duplicate violations from inflating response size.
 
-Nếu API dùng nested field như `items[2].quantity`, có thể cho phép path theo schema và index trong phạm vi hợp lệ. Không nối trực tiếp mọi segment từ exception vào một chuỗi mà không kiểm soát.
+If the API uses nested paths such as `items[2].quantity`, allow schema-verified paths with bounded indices. Never concatenate raw segments from an exception into a string unchecked.
 
-## 22. Không để lỗi handler tự tạo lỗi thứ hai
+## 22. Never Let the Error Handler Trigger a Second Failure
 
-Exception handler cũng là code ứng dụng và có thể thất bại. Ví dụ:
-- Lấy request ID từ bean chưa khởi tạo.
-- Serialize một object error không được Jackson hỗ trợ.
-- Dùng message source với code không tồn tại.
-- Đọc body lần thứ hai sau khi stream đã bị tiêu thụ.
-- Tạo ProblemDetail extension chứa object phức tạp hoặc cyclic.
+Exception handlers are application code too and can fail. Examples:
+- Reading a request ID from an uninitialized bean.
+- Serializing an error object unsupported by Jackson.
+- Looking up a nonexistent code in a message source.
+- Reading the body a second time after the stream was already consumed.
+- Putting complex or cyclic objects into `ProblemDetail` extensions.
 
-Giữ error response đơn giản: string, number, boolean và list/map nhỏ có cấu trúc rõ. Đừng đưa exception object hoặc DTO request vào ProblemDetail.
+Keep error responses simple: strings, numbers, booleans, and small well-structured lists/maps. Never place exception objects or request DTOs into `ProblemDetail`.
 
-Nếu handler cần localize message, hãy dùng message catalog với fallback an toàn. Nếu lookup thất bại, vẫn trả được một detail tổng quát. Không để việc dịch thông báo làm mất response lỗi chính.
+If the handler localizes messages, use a message catalog with a safe fallback. Even if lookup fails, a general `detail` should still be returned. Never let message translation break the primary error response.
 
-Cũng cần đảm bảo logging trong handler không ném thêm exception. Nếu log appender đang lỗi, response công khai vẫn nên được tạo khi có thể.
+Also ensure logging inside the handler cannot throw another exception. If a log appender fails, the public response should still be produced when possible.
 
-## 23. Cấu hình ObjectMapper trong Spring Boot
+## 23. Configuring ObjectMapper in Spring Boot
 
-Spring Boot thường auto-configure ObjectMapper và các HttpMessageConverter dựa trên classpath, properties và bean tùy chỉnh. Nếu ứng dụng cần cấu hình Jackson, hãy dùng cơ chế builder/customizer hoặc bean theo version Boot đang sử dụng.
+Spring Boot normally auto-configures `ObjectMapper` and `HttpMessageConverter`s based on classpath, properties, and custom beans. If the application needs custom Jackson settings, use the builder/customizer or bean mechanism matching your Boot version.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Configuration
@@ -708,30 +708,30 @@ public class JacksonConfiguration {
 }
 ~~~
 
-API customizer có thể khác theo Spring Boot version. Dùng cùng mapper configuration cho request handling và integration tests.
+Customizer APIs may differ by Spring Boot version. Use the same mapper configuration for request handling and integration tests.
 
-Không tạo một ObjectMapper riêng trong controller hoặc advice để parse lại body. Làm vậy có thể bỏ qua JavaTimeModule, naming strategy, mix-in, constraints và custom modules đã cấu hình cho MVC.
+Never instantiate a separate `ObjectMapper` inside controllers or advice to re-parse bodies. Doing so bypasses `JavaTimeModule`, naming strategies, mix-ins, constraints, and custom modules configured for MVC.
 
-Nếu cần factory riêng cho endpoint đặc biệt, hãy gắn rõ vào HttpMessageConverter phù hợp và kiểm thử đường request thật. Chỉ khai báo một bean JsonFactory không bảo đảm converter đang dùng nó nếu cấu hình MVC đã được tùy biến.
+If a specialized endpoint needs its own factory, wire it explicitly into the appropriate `HttpMessageConverter` and test the real request path. Simply declaring a `JsonFactory` bean does not guarantee converters use it if MVC configuration has been customized.
 
-## 24. Quan hệ giữa @ControllerAdvice và Spring Security
+## 24. Relationship Between @ControllerAdvice and Spring Security
 
-Một số lỗi xảy ra trước khi request vào controller, chẳng hạn authentication hoặc authorization ở security filter chain. Các lỗi này thường không đi qua cùng đường xử lý với HttpMessageNotReadableException.
+Some errors occur before requests reach a controller, such as authentication or authorization failures in the security filter chain. These errors usually do not follow the same path as `HttpMessageNotReadableException`.
 
-Để response thống nhất:
-- Cấu hình AuthenticationEntryPoint cho 401.
-- Cấu hình AccessDeniedHandler cho 403.
-- Dùng ControllerAdvice cho lỗi MVC sau khi request được dispatch.
-- Cấu hình gateway/proxy cho lỗi 413/502/504 nếu cần.
-- Dùng cùng error code/schema ở các lớp nếu hợp đồng yêu cầu.
+For uniform responses:
+- Configure `AuthenticationEntryPoint` for 401.
+- Configure `AccessDeniedHandler` for 403.
+- Use `ControllerAdvice` for MVC errors after request dispatch.
+- Configure gateway/proxy error responses for 413/502/504 where needed.
+- Share the same error codes/schemas across layers if required by the contract.
 
-Không đưa chi tiết principal, role nội bộ, token validation hoặc policy security vào response. Một lỗi 401 nên nói rằng cần xác thực; một lỗi 403 nên nói rằng thao tác không được phép. Không xác nhận tài nguyên có tồn tại nếu điều đó có thể tiết lộ thông tin cho người chưa được phép.
+Never leak principal details, internal roles, token validation internals, or security policies in responses. A 401 should indicate authentication is required; a 403 should indicate the action is not permitted. Never confirm whether a resource exists if doing so discloses information to unauthorized callers.
 
-## 25. Kiểm thử response bằng MockMvc
+## 25. Testing Responses with MockMvc
 
-Kiểm thử handler nên xác nhận status, content type, error code và việc không lộ thông tin nội bộ.
+Handler tests should verify status, content type, error codes, and absence of internal leaks.
 
-Ví dụ kiểm tra JSON sai cú pháp:
+Malformed JSON test example:
 
 ~~~java
 @WebMvcTest(OrderController.class)
@@ -758,20 +758,20 @@ class OrderControllerErrorTest {
 }
 ~~~
 
-Ví dụ giả định handler phân loại JsonParseException thành INVALID_JSON và Spring version serialize ProblemDetail với media type application/problem+json. Tùy test setup và version, có thể cần cấu hình converter hoặc kiểm tra content type theo contract đang dùng.
+This example assumes the handler classifies `JsonParseException` as `INVALID_JSON` and the Spring version serializes `ProblemDetail` with `application/problem+json`. Depending on test setup and version, you may need converter configuration or contract-specific media type assertions.
 
-Đừng chỉ assert status 400. Một handler có thể trả đúng status nhưng vô tình chứa stack trace hoặc raw input trong body.
+Do not assert only status 400. A handler can return the right status while accidentally embedding a stack trace or raw input in the body.
 
-## 26. Kiểm thử validation và field allowlist
+## 26. Testing Validation and the Field Allowlist
 
-Một test validation nên kiểm tra:
-- Status và error code.
-- Chỉ public field path được xuất hiện.
-- Message thuộc danh sách công khai.
-- Rejected value không xuất hiện.
-- Số lỗi trả về không vượt giới hạn.
+Validation tests should verify:
+- Status and error code.
+- Only public field paths appear.
+- Messages come from the public list.
+- Rejected values do not appear.
+- Returned error count does not exceed the cap.
 
-Ví dụ:
+Example:
 
 ~~~java
 mockMvc.perform(post("/orders")
@@ -788,13 +788,13 @@ mockMvc.perform(post("/orders")
     .andExpect(jsonPath("$.errors[0].message").exists());
 ~~~
 
-Không phụ thuộc thứ tự FieldError nếu Spring/validator không đảm bảo thứ tự. Nếu API yêu cầu output ổn định, sort errors theo public field và code trước khi serialize.
+Do not depend on `FieldError` ordering unless Spring/validator ordering is guaranteed. If the API requires deterministic output, sort errors by public field and code before serializing.
 
-Thêm test với unknown field có tên dài hoặc chứa ký tự bất thường để bảo đảm handler không echo tên đó. Thêm test với password/token sai format để chắc chắn rejected value không xuất hiện trong response hoặc log được thu thập ở test.
+Add tests with long or unusual unknown field names to confirm the handler never echoes them. Add tests with malformed passwords/tokens to verify rejected values never appear in responses or captured test logs.
 
-## 27. Kiểm tra lỗi server không bị giả thành lỗi client
+## 27. Verifying Server Errors Are Not Masqueraded as Client Errors
 
-Một handler fallback phải trả 500 với thông điệp tổng quát:
+A fallback handler must return 500 with a generic message:
 
 ~~~java
 mockMvc.perform(get("/test/unexpected-error"))
@@ -806,44 +806,44 @@ mockMvc.perform(get("/test/unexpected-error"))
     .andExpect(jsonPath("$.stackTrace").doesNotExist());
 ~~~
 
-Test cần xác nhận exception nội bộ vẫn được log với request ID trong môi trường test phù hợp, nhưng không xuất hiện trong response.
+Tests should also verify that internal exceptions are logged with request IDs in an appropriate test setup without appearing in the response.
 
-Đừng kiểm tra message nguyên văn của Jackson trong test API. Hãy kiểm tra public code/status/shape để có thể nâng Jackson mà không phá contract client.
+Never assert Jackson's verbatim messages in API tests. Assert public codes, statuses, and shapes so Jackson upgrades do not break client contracts.
 
-## 28. Kiểm thử cấu hình thực tế và các đường đi khác nhau
+## 28. Testing Real Configuration and Different Execution Paths
 
-@WebMvcTest hữu ích cho slice MVC nhưng không luôn tải đầy đủ:
-- Security filter chain.
-- Gateway/container body limit.
-- Custom HttpMessageConverter.
-- ObjectMapper production bean.
-- MessageSource hoặc tracing integration.
+`@WebMvcTest` is great for MVC slices, yet it does not always load:
+- Security filter chains.
+- Gateway/container body limits.
+- Custom `HttpMessageConverter`s.
+- Production `ObjectMapper` beans.
+- `MessageSource` or tracing integrations.
 
-Bổ sung integration test khi các lớp này ảnh hưởng error response. Cần test cả:
-- JSON malformed.
-- JSON hợp lệ nhưng sai kiểu.
-- Unknown property.
-- Validation failure.
+Add integration tests whenever these layers affect error responses. Test:
+- Malformed JSON.
+- Valid JSON with wrong types.
+- Unknown properties.
+- Validation failures.
 - Missing body.
-- Unsupported Content-Type.
-- Body quá lớn ở tầng server/gateway nếu test environment hỗ trợ.
-- Lỗi service bất ngờ.
-- Lỗi authentication/authorization.
+- Unsupported `Content-Type`.
+- Oversized bodies at server/gateway layers where the test environment supports it.
+- Unexpected service errors.
+- Authentication/authorization errors.
 
-Mỗi lỗi có thể phát sinh ở tầng khác nhau. Một bộ test chỉ gọi controller method trực tiếp sẽ bỏ qua Jackson HttpMessageConverter và không xác nhận hành vi mapping thật.
+Each error can originate at a different layer. A test suite that invokes controller methods directly skips the Jackson `HttpMessageConverter` and fails to verify real mapping behavior.
 
-## 29. Tài liệu hóa error contract cho client
+## 29. Documenting the Error Contract for Clients
 
-OpenAPI hoặc API reference nên mô tả:
-- Status HTTP có thể trả.
+OpenAPI or API references should describe:
+- Possible HTTP statuses.
 - Problem response schema.
-- Danh sách error code ổn định.
-- Trường nào luôn có và trường nào optional.
-- Field path có thể vắng mặt khi không an toàn hoặc không xác định.
-- Request ID dùng để liên hệ support.
-- Quy tắc retry cho lỗi tạm thời và lỗi request.
+- Stable list of error codes.
+- Which fields are always present vs. optional.
+- That field paths may be omitted when unsafe or indeterminate.
+- Request ID for contacting support.
+- Retry rules for transient vs. client request errors.
 
-Ví dụ contract:
+Contract example:
 
 ~~~yaml
 Problem:
@@ -871,47 +871,46 @@ Problem:
       type: string
 ~~~
 
-Schema này chỉ là ví dụ. Nếu dùng RFC 7807, hãy giữ các field chuẩn tương ứng và định nghĩa properties mở rộng rõ ràng. Client nên dựa vào status và code, không parse message tự do hoặc phụ thuộc vào tên exception.
+This schema is an example. If using RFC 7807, keep standard fields and clearly define extension properties. Clients should switch on `status` and `code`, rather than parsing free-form messages or depending on exception names.
 
-Khi thêm error code mới, hãy cân nhắc backward compatibility. Không đổi code hiện tại chỉ vì Jackson đổi subclass exception hoặc message.
+When adding new error codes, consider backward compatibility. Never change existing codes simply because Jackson changed an exception subclass or message.
 
-## 30. Những anti-pattern cần tránh
+## 30. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Cách làm phù hợp |
+| Anti-Pattern | Consequence | Proper Practice |
 |---|---|---|
-| Trả exception.getMessage() | Lộ kiểu Java, field và input | Message công khai cố định |
-| Trả stack trace | Lộ package, class và cấu trúc hệ thống | Chỉ log nội bộ |
-| Trả rejected value | Có thể lộ password, token hoặc PII | Không echo giá trị |
-| Trả nguyên JsonMappingException path | Lộ property/key nội bộ | Public field allowlist |
-| Bắt mọi exception rồi trả 400 | Che lỗi server | Phân loại 4xx và 5xx |
-| Dùng message làm error code | Client phụ thuộc wording/version | Code ổn định |
-| Log raw body cho mọi lỗi | Rủi ro dữ liệu và log volume | Log metadata đã làm sạch |
-| Dùng một handler riêng cho từng DTO | Logic lỗi bị phân tán | Advice tập trung và mapping theo contract |
-| Tạo ObjectMapper trong advice | Khác cấu hình MVC production | Dùng mapper được Spring quản lý |
-| Trả hàng nghìn validation errors | Response lớn và tốn tài nguyên | Giới hạn số lỗi |
+| Returning `exception.getMessage()` | Leaks Java types, fields, and inputs | Fixed public messages |
+| Returning stack traces | Leaks packages, classes, and system structure | Log internally only |
+| Returning rejected values | Can leak passwords, tokens, or PII | Never echo values |
+| Returning raw `JsonMappingException` path | Leaks internal properties/keys | Public field allowlist |
+| Catching every exception and returning 400 | Masks server bugs | Separate 4xx and 5xx |
+| Using messages as error codes | Clients couple to wording/version | Stable error codes |
+| Logging raw bodies on every error | Data exposure and log volume risk | Log sanitized metadata |
+| Writing a separate handler per DTO | Scattered error logic | Centralized advice and contract mapping |
+| Creating `ObjectMapper` inside advice | Differs from production MVC config | Use Spring-managed mapper |
+| Returning thousands of validation errors | Huge responses and resource waste | Cap returned error count |
 
-## 31. Quy trình triển khai
+## 31. Implementation Workflow
 
-Khi chuẩn hóa lỗi Jackson trong Spring:
+When standardizing Jackson errors in Spring:
 
-1. Xác định các tầng có thể từ chối request: gateway, servlet container, message converter, Databind, validation và business layer.
-2. Chọn error schema thống nhất, ưu tiên ProblemDetail nếu Spring version hỗ trợ.
-3. Định nghĩa HTTP status và error code ổn định.
-4. Tạo @RestControllerAdvice để xử lý lỗi MVC.
-5. Phân loại HttpMessageNotReadableException theo cause type, không theo message.
-6. Map parser constraint, syntax và type mismatch thành public response tổng quát.
-7. Chỉ công khai field path qua allowlist.
-8. Chuẩn hóa MethodArgumentNotValidException và method validation.
-9. Giữ lỗi server ở 500 và log stack trace nội bộ một lần.
-10. Gắn request/correlation ID xuyên suốt request.
-11. Không log raw body, rejected value hoặc metadata không giới hạn.
-12. Cấu hình Security/gateway error handlers cho các lỗi phát sinh ngoài MVC.
-13. Kiểm thử bằng MockMvc và integration tests qua HttpMessageConverter thật.
-14. Tài liệu hóa error code và schema cho client.
+1. Identify all layers that can reject requests: gateway, servlet container, message converter, Databind, validation, and business layer.
+2. Pick a uniform error schema, preferring `ProblemDetail` when supported by your Spring version.
+3. Define stable HTTP statuses and error codes.
+4. Create `@RestControllerAdvice` to handle MVC errors.
+5. Classify `HttpMessageNotReadableException` by cause type, not by message text.
+6. Map parser constraints, syntax failures, and type mismatches to generic public responses.
+7. Expose field paths only via an allowlist.
+8. Standardize `MethodArgumentNotValidException` and method validation.
+9. Keep server failures at 500 and log stack traces internally once.
+10. Propagate request/correlation IDs across the entire request.
+11. Never log raw bodies, rejected values, or unbounded metadata.
+12. Configure security/gateway error handlers for failures occurring outside MVC.
+13. Test with `MockMvc` and integration tests through real `HttpMessageConverter`s.
+14. Document error codes and schemas for clients.
 
-## Kết luận
+## Conclusion
 
-Chuẩn hóa phản hồi lỗi ánh xạ trong Spring giúp client nhận được một hợp đồng ổn định mà không phụ thuộc vào Jackson internals. `@RestControllerAdvice` là điểm tập trung phù hợp cho lỗi MVC; `ProblemDetail` giúp biểu diễn status, title, detail và error code theo cấu trúc chuẩn. `HttpMessageNotReadableException` cần được phân loại qua cause chain, còn validation errors cần được chuyển thành public field path và message đã kiểm soát.
+Standardizing mapping error responses in Spring gives clients a stable contract without coupling them to Jackson internals. `@RestControllerAdvice` serves as the central handler for MVC errors; `ProblemDetail` expresses `status`, `title`, `detail`, and error codes cleanly. `HttpMessageNotReadableException` should be classified via its cause chain, while validation errors should be mapped to public field paths and controlled messages.
 
-Không trả exception message, stack trace, Java type, raw input hoặc mapping path nội bộ cho client. Dùng error code ổn định, request ID để tra cứu log, giới hạn metadata lỗi và tách rõ lỗi client với lỗi server. Kiểm thử cả malformed JSON, mapping, validation, body limit, security và fallback để bảo đảm response công khai an toàn, nhất quán và hữu ích.
-
+Never return exception messages, stack traces, Java types, raw inputs, or internal mapping paths to clients. Use stable error codes, request IDs for log lookup, bounded error metadata, and a clear separation between client and server errors. Test malformed JSON, mapping, validation, body limits, security, and fallbacks so public responses remain safe, consistent, and useful.

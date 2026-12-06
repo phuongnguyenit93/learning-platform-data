@@ -1,51 +1,51 @@
-# Di chuyển đối tượng con từ cha này sang cha khác trong quan hệ một-nhiều JPA
+# Moving a Child Entity from One Parent to Another in JPA One-to-Many Relationships
 
-Trong một quan hệ **một-nhiều** (*one-to-many*), một entity cha có thể liên kết với nhiều entity con. Ví dụ, một phòng ban quản lý nhiều nhân viên; một đơn hàng có nhiều dòng sản phẩm; một dự án chứa nhiều nhiệm vụ. Khi nghiệp vụ yêu cầu **chuyển một đối tượng con từ cha A sang cha B**, ứng dụng phải cập nhật cả **quan hệ Java** và **khóa ngoại trong cơ sở dữ liệu** một cách nhất quán.
+In a **one-to-many** relationship, one parent entity can link to many child entities. For example, a department manages many employees; an order has many line items; a project contains many tasks. When business logic requires **moving a child object from parent A to parent B**, the application must update both the **Java relationship** and the **database foreign key** consistently.
 
-Thao tác này trông đơn giản:
+This operation looks deceptively simple:
 
 ```java
 departmentB.getEmployees().add(employee);
 ```
 
-Nhưng chỉ thêm một object vào collection của cha mới **chưa chắc** làm JPA đổi khóa ngoại. Với quan hệ hai chiều phổ biến có `@OneToMany(mappedBy = "...")` và `@ManyToOne`, **phía con thường là phía sở hữu quan hệ** (*owning side*): JPA dựa vào tham chiếu `employee.department` để ghi cột `department_id`. Nếu không cập nhật phía sở hữu hoặc cấu hình `orphanRemoval` không phù hợp, việc “di chuyển” có thể không được lưu, gây xóa nhầm entity, hoặc vi phạm ràng buộc database.
+However, simply adding an object to the new parent's collection **does not guarantee** JPA will change the foreign key. In the common bidirectional relationship with `@OneToMany(mappedBy = "...")` and `@ManyToOne`, **the child side is usually the owning side**: JPA relies on the `employee.department` reference to write the `department_id` column. If you fail to update the owning side or configure `orphanRemoval` improperly, the "move" may fail to persist, accidentally delete the entity, or violate database constraints.
 
-Bài học tập trung vào bốn ý:
+This lesson focuses on four points:
 
-1. **Bên nào sở hữu khóa ngoại và quyết định SQL `UPDATE`?**
-2. **Cập nhật hai phía của quan hệ hai chiều thế nào để object graph nhất quán?**
-3. **Di chuyển trong transaction ra sao khi khóa ngoại không cho phép `NULL`?**
-4. **`orphanRemoval`, cascade, khóa chính phụ thuộc cha và truy cập đồng thời ảnh hưởng gì đến việc đổi cha?**
+1. **Which side owns the foreign key and determines the SQL `UPDATE`?**
+2. **How to update both sides of a bidirectional relationship to keep the object graph consistent?**
+3. **How to perform the move within a transaction when the foreign key disallows `NULL`?**
+4. **How do `orphanRemoval`, cascade, parent-dependent primary keys, and concurrent access affect changing parents?**
 
-Các ví dụ dùng **Jakarta Persistence** với import `jakarta.persistence.*`. Dự án JPA cũ có thể sử dụng `javax.persistence.*`; nguyên tắc ánh xạ quan hệ là tương tự nhưng API và cấu hình tùy phiên bản.
+The examples use **Jakarta Persistence** with `jakarta.persistence.*` imports. Legacy JPA projects may use `javax.persistence.*`; relationship mapping principles are similar, though APIs and configurations vary by version.
 
-## 1. Ví dụ nghiệp vụ: chuyển nhân viên giữa hai phòng ban
+## 1. Business Example: Transferring an Employee Between Two Departments
 
-Giả sử hệ thống có phòng ban **Kinh doanh** và **Hỗ trợ**. Nhân viên `Employee#101` ban đầu thuộc Kinh doanh, sau đó được điều chuyển sang Hỗ trợ.
+Suppose a system has **Sales** and **Support** departments. `Employee#101` initially belongs to Sales and is later transferred to Support.
 
-Ở mức đối tượng Java:
+At the Java object level:
 
 ```text
-Trước khi chuyển:
+Before transfer:
 
-Department#10 ("Kinh doanh")
+Department#10 ("Sales")
     +-- Employee#101 ("Lan")
     +-- Employee#102 ("Minh")
 
-Department#20 ("Hỗ trợ")
+Department#20 ("Support")
     +-- Employee#103 ("An")
 
-Sau khi chuyển Employee#101:
+After transferring Employee#101:
 
-Department#10 ("Kinh doanh")
+Department#10 ("Sales")
     +-- Employee#102 ("Minh")
 
-Department#20 ("Hỗ trợ")
+Department#20 ("Support")
     +-- Employee#103 ("An")
     +-- Employee#101 ("Lan")
 ```
 
-Ở mức database, quan hệ thường được biểu diễn bởi một **khóa ngoại** nằm trong bảng con:
+At the database level, the relationship is typically represented by a **foreign key** in the child table:
 
 ```sql
 CREATE TABLE departments (
@@ -64,7 +64,7 @@ CREATE TABLE employees (
 );
 ```
 
-Trạng thái trước khi chuyển:
+State before transfer:
 
 | employees.id | full_name | department_id | version |
 | ---: | --- | ---: | ---: |
@@ -72,7 +72,7 @@ Trạng thái trước khi chuyển:
 | 102 | Minh | 10 | 0 |
 | 103 | An | 20 | 0 |
 
-Sau khi chuyển `Employee#101`:
+After transferring `Employee#101`:
 
 | employees.id | full_name | department_id | version |
 | ---: | --- | ---: | ---: |
@@ -80,33 +80,33 @@ Sau khi chuyển `Employee#101`:
 | 102 | Minh | 10 | 0 |
 | 103 | An | 20 | 0 |
 
-Giá trị `version` minh họa cơ chế optimistic locking khi entity có `@Version`; kiểu SQL và giá trị version thực tế do provider quyết định.
+The `version` values illustrate optimistic locking when the entity uses `@Version`; actual SQL style and version values are determined by the provider.
 
-**Điểm quan trọng:** Thao tác điều chuyển nhân viên **không cần xóa hàng `employees.id = 101` rồi chèn hàng mới**. Nhân viên vẫn là cùng một entity có khóa chính ổn định; chỉ **khóa ngoại `department_id` thay đổi** từ 10 thành 20.
+**Key point:** Transferring an employee **does not require deleting the `employees.id = 101` row and inserting a new row**. The employee remains the same entity with a stable primary key; only **the `department_id` foreign key changes** from 10 to 20.
 
-Vì quan hệ này cho phép nhân viên chuyển phòng ban, thiết kế phù hợp thường **không bật `orphanRemoval = true`** ở collection `Department.employees`.
+Because this relationship permits employees to change departments, an appropriate design typically **does not enable `orphanRemoval = true`** on the `Department.employees` collection.
 
-## 2. Hiểu owning side và inverse side
+## 2. Understanding Owning Side vs. Inverse Side
 
-Một quan hệ một-nhiều hai chiều có hai hướng tham chiếu:
+A bidirectional one-to-many relationship has two reference directions:
 
-- Từ **cha đến các con**: `Department.employees`, thường dùng `@OneToMany`.
-- Từ **con về cha**: `Employee.department`, thường dùng `@ManyToOne`.
+- From **parent to children**: `Department.employees`, usually using `@OneToMany`.
+- From **child to parent**: `Employee.department`, usually using `@ManyToOne`.
 
-Trong cách ánh xạ phổ biến có `mappedBy`:
+In the common mapping with `mappedBy`:
 
 ```java
-// Ở Department:
+// In Department:
 @OneToMany(mappedBy = "department")
 private List<Employee> employees = new ArrayList<>();
 
-// Ở Employee:
+// In Employee:
 @ManyToOne
 @JoinColumn(name = "department_id")
 private Department department;
 ```
 
-`mappedBy = "department"` có nghĩa: association `Department.employees` được ánh xạ bằng thuộc tính `department` ở entity `Employee`. Phía collection là **inverse side**; phía `Employee.department` là **owning side** và điều khiển giá trị khóa ngoại `employees.department_id`.
+`mappedBy = "department"` means: the `Department.employees` association is mapped by the `department` attribute on the `Employee` entity. The collection side is the **inverse side**; `Employee.department` is the **owning side** and controls the `employees.department_id` foreign key value.
 
 ```text
 Java object graph
@@ -124,21 +124,21 @@ Employee (owning side)
 SQL: employees.department_id
 ```
 
-Do đó, trong mapping này, việc gọi:
+Therefore, in this mapping, calling:
 
 ```java
 employee.setDepartment(newDepartment);
 ```
 
-mới là thay đổi **tham chiếu sở hữu quan hệ** mà JPA dùng để quyết định khóa ngoại. Nhưng nếu ứng dụng chỉ sửa tham chiếu con và không sửa collections, hai phía của object graph sẽ **không đồng bộ trong bộ nhớ**. Vì thế phương thức nghiệp vụ nên cập nhật **cả hai phía**, dù về mặt ghi SQL, phía sở hữu mới là yếu tố quyết định.
+is what alters the **relationship-owning reference** that JPA uses to determine the foreign key. However, if the application updates only the child reference without updating collections, both sides of the object graph become **unsynchronized in memory**. Thus, business methods should update **both sides**, even though for SQL writes, the owning side is the deciding factor.
 
-**Lưu ý phạm vi:** Quy tắc trên áp dụng cho quan hệ hai chiều `@OneToMany(mappedBy = "...")` / `@ManyToOne` minh họa trong bài. Với quan hệ một chiều `@OneToMany` dùng join table hoặc `@JoinColumn` ở phía cha, quyền sở hữu và SQL có thể khác. Không áp dụng máy móc “con luôn sở hữu” cho mọi kiểu ánh xạ.
+**Scope note:** The rule above applies to bidirectional `@OneToMany(mappedBy = "...")` / `@ManyToOne` mappings illustrated in this article. For unidirectional `@OneToMany` mappings using a join table or `@JoinColumn` on the parent side, ownership and SQL differ. Do not mechanically apply "child always owns" to every mapping style.
 
-## 3. Entity mẫu cho phép chuyển con giữa hai cha
+## 3. Sample Entities Allowing Child Transfer Between Two Parents
 
-Để điều chuyển nhân viên, ta xây dựng mapping **không có `orphanRemoval`**, không tự động xóa nhân viên khi phòng ban bị xóa và có phương thức quản lý quan hệ rõ ràng.
+To transfer employees, we build a mapping **without `orphanRemoval`**, without automatically deleting employees when a department is deleted, and with explicit relationship management methods.
 
-### 3.1. Entity Department
+### 3.1. `Department` Entity
 
 ```java
 package com.example.organization;
@@ -169,7 +169,7 @@ public class Department {
     private List<Employee> employees = new ArrayList<>();
 
     protected Department() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Department(String name) {
@@ -194,7 +194,7 @@ public class Department {
         Department previous = employee.getDepartment();
 
         if (previous == this) {
-            return; // Đã thuộc phòng ban này.
+            return; // Already belongs to this department.
         }
 
         if (previous != null) {
@@ -207,17 +207,17 @@ public class Department {
 }
 ```
 
-Ở đây:
+Here:
 
-- Collection `employees` được khởi tạo để entity mới có thể dùng trước khi persist.
-- `getEmployees()` trả về một danh sách không cho chỉnh sửa trực tiếp qua tham chiếu trả về; nghiệp vụ thay đổi quan hệ nên đi qua `receiveEmployee()`.
-- `receiveEmployee()` gỡ nhân viên khỏi collection của cha cũ, cập nhật `Employee.department` rồi thêm vào collection của cha mới.
-- Nếu nhân viên đã thuộc cha đích, phương thức kết thúc để tránh thêm trùng.
-- Mã giả định trong một persistence context đang hoạt động, các tham chiếu entity phản ánh cùng những entity managed tương ứng và nhân viên thuộc nhiều nhất một phòng ban tại một thời điểm.
+- The `employees` collection is initialized so a new entity can be used before persisting.
+- `getEmployees()` returns an unmodifiable list via the returned reference; business relationship changes should go through `receiveEmployee()`.
+- `receiveEmployee()` removes the employee from the old parent's collection, updates `Employee.department`, and adds the employee to the new parent's collection.
+- If the employee already belongs to the target parent, the method returns early to avoid duplicate insertion.
+- The code assumes that within an active persistence context, entity references reflect the same corresponding managed entities and an employee belongs to at most one department at a time.
 
-Không nên coi `List.remove(employee)` là thao tác xóa database. Trong ví dụ, nó chỉ cập nhật collection Java. Việc đổi khóa ngoại được JPA nhận biết chủ yếu qua `employee.assignDepartment(this)`.
+Do not treat `List.remove(employee)` as a database delete operation. In this example, it only updates a Java collection. JPA recognizes the foreign key change primarily via `employee.assignDepartment(this)`.
 
-### 3.2. Entity Employee
+### 3.2. `Employee` Entity
 
 ```java
 package com.example.organization;
@@ -276,19 +276,19 @@ public class Employee {
 }
 ```
 
-Trong mapping này, `@ManyToOne(optional = false)` và `@JoinColumn(nullable = false)` thể hiện ý định mỗi nhân viên phải thuộc một phòng ban. Schema `department_id NOT NULL` bảo vệ quy tắc ở database.
+In this mapping, `@ManyToOne(optional = false)` and `@JoinColumn(nullable = false)` express the intent that every employee must belong to a department. The `department_id NOT NULL` schema constraint enforces the rule at the database level.
 
-`@Version` hỗ trợ **optimistic locking** cho những lần cập nhật cạnh tranh trên cùng entity `Employee`. Nó có thể giúp phát hiện hai giao dịch cùng điều chuyển một nhân viên dựa trên dữ liệu cũ.
+`@Version` supports **optimistic locking** for concurrent updates on the same `Employee` entity. It can help detect two transactions simultaneously transferring an employee based on stale data.
 
-Phương thức `assignDepartment()` có phạm vi package-private để phần code cùng package quản lý quan hệ gọi được, không mở setter công khai cho mọi tầng ứng dụng. Các entity ở ví dụ này nằm cùng package `com.example.organization`.
+The `assignDepartment()` method has package-private visibility so relationship-managing code in the same package can call it without exposing a public setter to all application layers. The entities in this example reside in the same `com.example.organization` package.
 
-Vì Department không có cascade `PERSIST` trong ví dụ, nếu tạo một Department và Employee đều mới, ứng dụng phải persist các entity theo thứ tự/quy trình phù hợp. Chủ đề chính ở đây là **chuyển một Employee đã được lưu từ Department đã tồn tại sang Department đã tồn tại**.
+Because Department does not have `PERSIST` cascade in the example, if creating both a new Department and a new Employee, the application must persist the entities in an appropriate order/workflow. The main focus here is **moving an already persisted Employee from an existing Department to another existing Department**.
 
-## 4. Thao tác di chuyển trong cùng một transaction
+## 4. Performing the Move Within a Single Transaction
 
-Điều chuyển là một hành động nghiệp vụ duy nhất: sau khi transaction thành công, nhân viên thuộc cha mới; nếu thất bại, không nên để database chỉ hoàn thành một nửa thao tác.
+A transfer is a single business action: after the transaction succeeds, the employee belongs to the new parent; if it fails, the database should not retain half of the operation.
 
-Giả sử cả nhân viên và phòng ban đích đã tồn tại. Với `EntityManager` đang có transaction:
+Suppose both the employee and target department already exist. With an `EntityManager` inside an active transaction:
 
 ```java
 Employee employee = entityManager.find(Employee.class, 101L);
@@ -301,9 +301,9 @@ if (employee == null || target == null) {
 target.receiveEmployee(employee);
 ```
 
-Khi các entity đang **managed**, thay đổi `employee.department` được provider theo dõi bằng dirty checking. Không cần gọi `persist(employee)` vì đây không phải nhân viên mới; cũng không cần `merge(employee)` chỉ để cập nhật một entity đã managed.
+When entities are **managed**, changes to `employee.department` are tracked by the provider via dirty checking. There is no need to call `persist(employee)` because this is not a new employee; nor is `merge(employee)` needed merely to update an already managed entity.
 
-Khi transaction được flush hoặc commit, provider có thể phát SQL tương đương:
+When the transaction flushes or commits, the provider can emit SQL equivalent to:
 
 ```sql
 UPDATE employees
@@ -313,9 +313,9 @@ WHERE id = 101
   AND version = 0;
 ```
 
-SQL chỉ minh họa optimistic locking; cú pháp bind parameter, thứ tự cột và cách tăng version phụ thuộc provider. Nếu không dùng `@Version`, câu update thường không có điều kiện kiểm tra phiên bản.
+The SQL only illustrates optimistic locking; parameter binding syntax, column ordering, and version increments depend on the provider. Without `@Version`, the update statement typically lacks a version condition.
 
-### 4.1. Ví dụ Java SE dùng RESOURCE_LOCAL
+### 4.1. Java SE Example Using `RESOURCE_LOCAL`
 
 ```java
 package com.example.organization;
@@ -357,7 +357,7 @@ public final class EmployeeTransferService {
                     );
                 }
 
-                // Thêm kiểm tra quyền, quy tắc nghiệp vụ nếu cần.
+                // Add authorization or business rule checks if needed.
                 target.receiveEmployee(employee);
 
                 transaction.commit();
@@ -374,9 +374,9 @@ public final class EmployeeTransferService {
 }
 ```
 
-Ví dụ dùng persistence unit `RESOURCE_LOCAL` và giả định `EntityManagerFactory` được tạo/quản lý từ nơi khác. Transaction JTA hay Spring sẽ có cơ chế quản lý khác, nhưng nguyên tắc **load entity managed → sửa owning side + đồng bộ hai phía → commit** vẫn như nhau.
+The example uses a `RESOURCE_LOCAL` persistence unit and assumes `EntityManagerFactory` is created/managed elsewhere. JTA or Spring transactions have different management mechanisms, yet the principle **load managed entities → update owning side + sync both sides → commit** remains the same.
 
-Một đường đi điển hình:
+A typical execution path:
 
 ```text
 BEGIN TRANSACTION
@@ -389,107 +389,107 @@ BEGIN TRANSACTION
         |
         +-- Department#20.receiveEmployee(Employee#101)
         |       |
-        |       +-- xóa tham chiếu khỏi Department#10.employees
+        |       +-- remove reference from Department#10.employees
         |       +-- Employee#101.department = Department#20
-        |       +-- thêm vào Department#20.employees
+        |       +-- add to Department#20.employees
         |
-        +-- FLUSH (provider ghi thay đổi FK)
+        +-- FLUSH (provider writes FK change)
         |
        COMMIT
 ```
 
-Cần phân biệt **trạng thái bộ nhớ Java** ngay sau khi gọi method và **trạng thái database** sau commit. Trước commit, SQL có thể chưa được thực thi, và nếu transaction rollback thì thay đổi chưa trở thành dữ liệu bền vững.
+Distinguish **Java memory state** right after calling the method from **database state** after commit. Before commit, SQL might not yet have executed, and if the transaction rolls back, changes do not become durable data.
 
-## 5. Vì sao phải đồng bộ cả hai phía quan hệ?
+## 5. Why Must Both Sides of the Relationship Be Synchronized?
 
-Với mapping hai chiều:
+With a bidirectional mapping:
 
 ```text
-Department#10.employees chứa Employee#101
-Employee#101.department trỏ Department#10
+Department#10.employees contains Employee#101
+Employee#101.department points to Department#10
 ```
 
-Hai biểu diễn này phải cùng kể một câu chuyện.
+These two representations must tell the same story.
 
-### 5.1. Chỉ sửa collection của cha mới: lỗi phổ biến
+### 5.1. Modifying Only the New Parent's Collection: A Common Bug
 
 ```java
 Department target = entityManager.find(Department.class, 20L);
 Employee employee = entityManager.find(Employee.class, 101L);
 
-// Sai với mapping @OneToMany(mappedBy = "department"):
+// Wrong with @OneToMany(mappedBy = "department"):
 target.getEmployees().add(employee);
 ```
 
-Trong entity mẫu, `getEmployees()` không cho phép thay đổi trực tiếp, nên ví dụ trên sẽ bị từ chối. Trong entity có getter trả mutable collection, lệnh `add()` có thể chạy về mặt Java, nhưng **`employee.department` vẫn trỏ đến cha cũ**.
+In our sample entity, `getEmployees()` disallows direct modification, so the snippet above is rejected. In entities whose getter returns a mutable collection, `add()` may run in Java, yet **`employee.department` still points to the old parent**.
 
-JPA xem `Employee.department` là phía sở hữu khóa ngoại. Vì thế, chỉ thêm vào inverse collection không đủ để bảo đảm `employees.department_id` được đổi. Khi tải lại từ database, nhân viên có thể vẫn thuộc phòng ban cũ.
+JPA considers `Employee.department` to be the side owning the foreign key. Therefore, adding only to the inverse collection is insufficient to ensure `employees.department_id` is changed. Upon reloading from the database, the employee may still belong to the old department.
 
-### 5.2. Chỉ sửa Employee.department: database có thể đúng nhưng graph sai
+### 5.2. Modifying Only `Employee.department`: Database May Be Right While Graph Is Wrong
 
 ```java
-// Ví dụ có setter trực tiếp, không phải API của entity mẫu.
+// Example with a direct setter, not our sample entity's API.
 employee.setDepartment(target);
 ```
 
-Vì owning side đã đổi, database thường có thể ghi khóa ngoại mới khi flush. Nhưng `oldDepartment.getEmployees()` vẫn có thể chứa nhân viên, còn `target.getEmployees()` vẫn có thể chưa chứa nhân viên nếu các collection đã được tải trong cùng context.
+Because the owning side changed, the database can usually write the new foreign key upon flush. However, `oldDepartment.getEmployees()` may still contain the employee, and `target.getEmployees()` may still lack the employee if those collections were loaded within the same context.
 
-Hậu quả trong chính request:
+Consequences within the same request:
 
-- Màn hình hoặc logic nghiệp vụ đọc collection cũ có thể thấy nhân viên đã chuyển.
-- Logic đếm người trong phòng ban có thể cho kết quả sai.
-- Một thao tác tiếp theo dựa trên collection có thể làm phát sinh side effect bất ngờ.
-- Nếu cấu hình cascade/orphan removal phức tạp, tình trạng hai phía không đồng bộ càng nguy hiểm.
+- Screens or business logic reading the old collection may still see the transferred employee.
+- Logic counting headcount in departments may yield wrong results.
+- Subsequent operations relying on the collection may trigger unexpected side effects.
+- With complex cascade/orphan removal settings, desynchronized sides are even more dangerous.
 
-Phương thức như `receiveEmployee()` tránh lỗi này bằng cách sửa **cả hai biểu diễn** trong một thao tác.
+A method like `receiveEmployee()` avoids this bug by updating **both representations** in one operation.
 
-### 5.3. Có phải luôn tải toàn bộ collection để di chuyển?
+### 5.3. Must You Always Load Entire Collections to Move an Item?
 
-Không nhất thiết về mặt dữ liệu. **Thay đổi owning side** là yếu tố cốt lõi để sửa khóa ngoại trong mapping này. Đồng bộ inverse collections giúp object graph đang dùng nhất quán, nhưng thao tác remove/add có thể khiến các collection LAZY được khởi tạo và tải nhiều dòng.
+Not necessarily at the data level. **Updating the owning side** is the core requirement for changing the foreign key in this mapping. Synchronizing inverse collections keeps the active object graph consistent, yet remove/add operations can initialize LAZY collections and load many rows.
 
-Nếu một phòng ban có hàng trăm nghìn nhân viên, mã business cần cân nhắc thiết kế để **không vô tình tải toàn bộ collection chỉ để chuyển một nhân viên**. Các hướng thường gặp:
+If a department has hundreds of thousands of employees, business code must be designed to **avoid accidentally loading entire collections just to move one employee**. Common approaches:
 
-- Chỉ lưu tham chiếu `Employee.department` trong domain operation và tránh sử dụng collection đã tải theo cách gây trạng thái không nhất quán; sau đó làm mới/tách context nếu thiết kế yêu cầu.
-- Thiết kế API nghiệp vụ làm việc theo ID và truy vấn chuyên biệt, thay vì thao tác trên một aggregate collection khổng lồ.
-- Với các collection đã được tải và dùng tiếp trong cùng context, đồng bộ chúng rõ ràng hoặc tải lại ở ranh giới thích hợp.
+- Update only the `Employee.department` reference in the domain operation and avoid using loaded collections in ways that expose stale state; then clear/separate the context if the design demands it.
+- Design business APIs operating by ID and specialized queries instead of manipulating huge aggregate collections.
+- For collections already loaded and reused in the same context, synchronize them explicitly or reload at an appropriate boundary.
 
-Đây là lựa chọn về **mô hình và hiệu năng**. Không nên đánh đổi tính đúng đắn của object graph mà không biết các thành phần khác trong cùng transaction sẽ quan sát gì.
+This is a **modeling and performance** choice. Never compromise object graph correctness without knowing what other components in the same transaction will observe.
 
-## 6. Không đặt department_id về NULL ở giữa quá trình chuyển
+## 6. Do Not Set `department_id` to NULL Midway Through the Move
 
-Schema đang có:
+The schema currently has:
 
 ```sql
 department_id BIGINT NOT NULL
 ```
 
-Do đó, thao tác “rời phòng ban cũ trước, vào phòng ban mới sau” có thể nguy hiểm nếu lập trình viên thiết kế thành **hai bước ghi database**:
+Therefore, "leave the old department first, join the new department later" can be hazardous if implemented as **two separate database writes**:
 
 ```java
 employee.assignDepartment(null);
-entityManager.flush(); // Có thể vi phạm NOT NULL.
+entityManager.flush(); // May violate NOT NULL.
 
 employee.assignDepartment(target);
 ```
 
-Ở lần `flush()` đầu, provider cố ghi `department_id = NULL`, trái với constraint. Giao dịch có thể bị đánh dấu rollback hoặc ném lỗi.
+At the first `flush()`, the provider tries to write `department_id = NULL`, violating the constraint. The transaction may be marked rollback-only or throw an exception.
 
-Thay vì để entity ở trạng thái không có cha rồi flush, hãy trực tiếp đổi tham chiếu sở hữu sang cha đích:
+Instead of putting the entity into a parentless state and flushing, directly change the owning reference to the target parent:
 
 ```java
 employee.assignDepartment(target);
-// flush/commit khi trạng thái cuối đã hợp lệ.
+// flush/commit when the final state is valid.
 ```
 
-Trong helper `receiveEmployee()`, việc xóa khỏi inverse collection trước rồi đặt owning reference mới **không đồng nghĩa đã ghi SQL `NULL`**. Điều quan trọng là không chủ động gọi `flush()` ở một trạng thái trung gian không hợp lệ, không thực hiện hai transaction tách biệt, và không để một cơ chế khác kích hoạt đồng bộ trước khi invariant được thiết lập.
+Inside `receiveEmployee()`, removing from the inverse collection first and then setting the new owning reference **does not emit SQL `NULL`**. What matters is not explicitly calling `flush()` in an invalid intermediate state, not splitting into two separate transactions, and not letting another mechanism trigger synchronization before invariants are restored.
 
-Một transaction duy nhất giúp database nhìn thấy thay đổi mang tính nguyên tử. Nếu có ràng buộc khác như số lượng nhân viên tối đa hoặc cặp mã nhân viên theo phòng ban, cần kiểm tra và xử lý thêm.
+A single transaction lets the database observe the change atomically. If other constraints exist, such as maximum department headcount or per-department employee codes, check and handle those as well.
 
-## 7. orphanRemoval = true: khi nào việc di chuyển trở thành xóa?
+## 7. `orphanRemoval = true`: When Does Moving Become Deleting?
 
-Đây là điểm đặc biệt quan trọng.
+This point is especially important.
 
-Với quan hệ parent-child có **vòng đời sở hữu hoàn toàn**, JPA cho phép:
+For parent-child relationships with **full lifecycle ownership**, JPA allows:
 
 ```java
 @OneToMany(
@@ -500,73 +500,73 @@ Với quan hệ parent-child có **vòng đời sở hữu hoàn toàn**, JPA ch
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-`orphanRemoval = true` thể hiện rằng **khi một entity con bị loại khỏi quan hệ sở hữu**, nó trở thành *orphan* và JPA phải áp dụng thao tác xóa phù hợp tại thời điểm đồng bộ. Cấu hình này thường dùng cho dòng đơn hàng, địa chỉ con hoặc chi tiết chỉ có ý nghĩa khi thuộc một cha nhất định.
+`orphanRemoval = true` indicates that **when a child entity is removed from the owning relationship**, it becomes an *orphan* and JPA must apply the appropriate delete operation at synchronization time. This setting is common for order lines, child addresses, or details meaningful only under a specific parent.
 
-### 7.1. Tách khỏi cha cũ có thể đánh dấu child để xóa
+### 7.1. Detaching from the Old Parent Can Mark the Child for Deletion
 
-Giả sử:
+Suppose:
 
 ```java
 OrderLine line = oldOrder.getLines().get(0);
 
-// oldOrder.lines có orphanRemoval = true.
+// oldOrder.lines has orphanRemoval = true.
 oldOrder.getLines().remove(line);
 ```
 
-Đối với quan hệ mà orphan removal áp dụng, hành động loại `line` khỏi collection có thể khiến provider lên lịch **DELETE** cho entity con lúc flush.
+For a relationship governed by orphan removal, removing `line` from the collection can cause the provider to schedule a **DELETE** for the child entity at flush.
 
-Sau đó thực hiện:
+Subsequently executing:
 
 ```java
 newOrder.getLines().add(line);
 line.setOrder(newOrder);
 ```
 
-**không phải một cách portable để “cứu” orphan khỏi bị xóa**. Hợp đồng JPA về orphan removal không yêu cầu provider hỗ trợ thao tác orphan một entity rồi gán lại entity đó vào một quan hệ khác trong cùng flush. Các provider có thể xử lý khác nhau, hoặc xóa entity, phát sinh ngoại lệ/lỗi constraint.
+**is not a portable way to "rescue" an orphan from deletion**. The JPA contract for orphan removal does not require providers to support orphaning an entity and then reassigning it to another relationship within the same flush. Providers may handle this differently, delete the entity, or throw exceptions/constraint errors.
 
-Do đó:
+Therefore:
 
-> **Nếu nghiệp vụ cho phép di chuyển cùng một entity con giữa các cha mà vẫn giữ danh tính, đừng cấu hình `orphanRemoval = true` cho quan hệ đó theo thói quen.**
+> **If business rules permit moving the same child entity between parents while keeping its identity, do not habitually configure `orphanRemoval = true` on that relationship.**
 
-Đây là lý do `Department.employees` trong ví dụ chính **không có `orphanRemoval`**: nhân viên vẫn tồn tại sau khi đổi phòng ban, và danh tính nhân viên phải được giữ nguyên.
+This is why `Department.employees` in the main example **lacks `orphanRemoval`**: employees continue to exist after changing departments, and employee identities must be preserved.
 
-### 7.2. Khi nào nên xóa con cũ rồi tạo con mới?
+### 7.2. When Should You Delete the Old Child and Create a New One?
 
-Với một kiểu con thực sự thuộc vòng đời cha, chẳng hạn `OrderLine` chứa giá và thuế đã chốt theo đơn hàng, “chuyển dòng” sang một đơn khác có thể không đúng về mặt domain. Nếu nghiệp vụ muốn sao chép mặt hàng sang đơn mới, một cách rõ hơn là:
+For a child truly bound to its parent's lifecycle—such as an `OrderLine` holding price and tax locked to a specific order—"moving the line" to another order may be invalid domain-wise. If business logic wants to copy an item to a new order, a cleaner approach is:
 
-1. Tạo một `OrderLine` **mới** thuộc đơn đích, sao chép những thuộc tính nghiệp vụ phù hợp.
-2. Xóa/loại dòng cũ khỏi đơn nguồn theo quy tắc orphan removal hoặc nghiệp vụ xóa.
-3. Giữ transaction nhất quán, tính lại tổng tiền, chiết khấu và các ràng buộc có liên quan.
+1. Create a **new** `OrderLine` belonging to the target order, copying relevant business attributes.
+2. Delete/remove the old line from the source order according to orphan removal or deletion rules.
+3. Keep the transaction consistent, recalculating totals, discounts, and related constraints.
 
 ```text
 Order A                        Order B
   |                              |
-  +-- OrderLine#501              +-- OrderLine#909 (mới)
+  +-- OrderLine#501              +-- OrderLine#909 (new)
 
-Xóa OrderLine#501 nếu nghiệp vụ cho phép;
-tạo OrderLine#909 như một entity mới, ID mới.
+Delete OrderLine#501 if business rules permit;
+create OrderLine#909 as a new entity with a new ID.
 ```
 
-Đây là thao tác **xóa/tạo lại**, không phải **di chuyển giữ nguyên ID**. Cần chọn đúng theo domain, không chỉ theo sự tiện lợi của collection.
+This is a **delete/recreate** operation, not a **move preserving ID**. Choose based on the domain, not merely collection convenience.
 
-### 7.3. Cascade REMOVE khác orphanRemoval
+### 7.3. `CascadeType.REMOVE` Differs from `orphanRemoval`
 
-| Cơ chế | Khi nào phát huy tác dụng? | Ý nghĩa khi chuyển con |
+| Mechanism | When Does It Take Effect? | Meaning When Moving a Child |
 | --- | --- | --- |
-| `CascadeType.REMOVE` | Khi gọi remove trên entity nguồn và thao tác được lan truyền qua association. | Không có nghĩa cứ xóa phần tử khỏi collection là entity con lập tức bị remove. |
-| `orphanRemoval = true` | Khi entity con bị tách khỏi quan hệ sở hữu phù hợp theo quy tắc orphan removal. | Có thể xóa child; **không dùng để chuyển giữ nguyên entity sang parent khác**. |
-| `fetch = LAZY` | Quy định chiến lược tải association. | Không thay đổi quyền xóa hay cách cascade. |
-| `@ManyToOne` owning side | Quy định phía cập nhật khóa ngoại. | Là phía quyết định chuyển sang parent mới trong mapping hai chiều phổ biến. |
+| `CascadeType.REMOVE` | When calling remove on source entity and operation propagates across association. | Does not mean simply removing an element from collection immediately deletes the child entity. |
+| `orphanRemoval = true` | When child entity is detached from owning relationship per orphan removal rules. | Can delete child; **do not use to move the same entity to another parent**. |
+| `fetch = LAZY` | Specifies association loading strategy. | Does not alter deletion rights or cascade behavior. |
+| `@ManyToOne` owning side | Specifies side updating the foreign key. | The side determining transition to the new parent in common bidirectional mappings. |
 
-Không nên suy luận rằng tắt `orphanRemoval` thì con chắc chắn không bao giờ bị xóa: vẫn có thể có `CascadeType.REMOVE` từ cha, `entityManager.remove(child)` được gọi trực tiếp hoặc `ON DELETE CASCADE` ở database.
+Do not infer that turning off `orphanRemoval` guarantees a child can never be deleted: there may still be `CascadeType.REMOVE` from the parent, direct `entityManager.remove(child)` calls, or `ON DELETE CASCADE` in the database.
 
-## 8. Cascade ảnh hưởng gì khi di chuyển?
+## 8. How Does Cascade Affect Moving?
 
-**Cascade** quyết định những thao tác vòng đời JPA được lan truyền từ một entity sang các entity liên quan. Nó **không tự quyết định chuyển khóa ngoại**.
+**Cascade** determines which JPA lifecycle operations propagate from one entity to related entities. It **does not automatically perform foreign key transfers**.
 
-### 8.1. Không cần CascadeType.PERSIST để chuyển một child đã tồn tại
+### 8.1. `CascadeType.PERSIST` Is Not Needed to Move an Existing Child
 
-Trong ví dụ chính:
+In the main example:
 
 ```java
 Employee employee = entityManager.find(Employee.class, 101L);
@@ -575,17 +575,17 @@ Department target = entityManager.find(Department.class, 20L);
 target.receiveEmployee(employee);
 ```
 
-Cả hai entity đều đang managed. JPA có thể phát hiện thay đổi của `Employee.department` nhờ dirty checking. Không cần:
+Both entities are managed. JPA detects the change to `Employee.department` via dirty checking. You do not need:
 
 ```java
-entityManager.persist(employee); // Sai mục đích: employee đã tồn tại.
+entityManager.persist(employee); // Wrong purpose: employee already exists.
 ```
 
-`persist` dành cho entity mới. Nếu dùng trên detached entity không phù hợp, JPA có thể báo lỗi như `EntityExistsException` hoặc lỗi tại flush theo hợp đồng provider.
+`persist` is for new entities. Used improperly on detached entities, JPA may throw `EntityExistsException` or flush-time errors per provider contract.
 
-### 8.2. CascadeType.ALL trên collection cha cần được cân nhắc
+### 8.2. `CascadeType.ALL` on the Parent Collection Needs Careful Thought
 
-`CascadeType.ALL` bao gồm `PERSIST`, `MERGE`, `REMOVE`, `REFRESH` và `DETACH`. Nếu phòng ban có:
+`CascadeType.ALL` includes `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, and `DETACH`. If Department has:
 
 ```java
 @OneToMany(
@@ -595,58 +595,58 @@ entityManager.persist(employee); // Sai mục đích: employee đã tồn tại.
 private List<Employee> employees;
 ```
 
-thì xóa một phòng ban có thể lan truyền thao tác xóa đến các nhân viên đang thuộc collection đó. Đây thường là hành vi **sai nghiệp vụ**, vì nhân viên có thể cần chuyển phòng ban khác trước khi xóa phòng cũ.
+then deleting a department can propagate deletion to employees currently in that collection. This is usually **wrong business behavior**, as employees may need to transfer to other departments before deleting the old one.
 
-Với các entity con có vòng đời độc lập như `Employee`, thường nên **không cascade REMOVE** từ `Department`. Nếu cần tạo nhân viên đồng thời với phòng ban mới, có thể cân nhắc cascade PERSIST có chủ đích, nhưng không vì vậy mà mặc định cascade ALL.
+For child entities with independent lifecycles like `Employee`, generally **do not cascade `REMOVE`** from `Department`. If you need to create employees alongside a new department, you may deliberately consider `PERSIST` cascade, without defaulting to `ALL`.
 
-### 8.3. Đừng cascade REMOVE từ child sang parent
+### 8.3. Do Not Cascade `REMOVE` from Child to Parent
 
-Đặc biệt tránh:
+Specifically avoid:
 
 ```java
 @ManyToOne(cascade = CascadeType.REMOVE)
 private Department department;
 ```
 
-Với mapping này, xóa một nhân viên có thể lan truyền xóa đến cả phòng ban đang được nhiều nhân viên khác tham chiếu. Đó là rủi ro rất lớn.
+With this mapping, deleting a single employee can propagate deletion to a department referenced by many other employees. That is a major risk.
 
-### 8.4. Cascade MERGE và detached graph
+### 8.4. `MERGE` Cascade and Detached Graphs
 
-Một request từ web có thể mang một `Employee` detached cùng một `Department` detached. Nếu gọi:
+A web request may carry a detached `Employee` together with a detached `Department`. If you call:
 
 ```java
 Employee managed = entityManager.merge(detachedEmployee);
 ```
 
-thì `merge` trả về một instance **managed**; đối tượng `detachedEmployee` ban đầu không mặc nhiên trở thành managed. Tùy cascade và mapping, provider có thể phải giải quyết tham chiếu liên quan.
+`merge` returns a **managed** instance; the original `detachedEmployee` object does not become managed. Depending on cascade and mapping, the provider may have to resolve related references.
 
-Tuy nhiên, **không nên dùng merge một graph detached lớn như một API điều chuyển mặc định**. Dữ liệu từ client có thể cũ hoặc chứa associations không dự kiến. Cách dễ kiểm soát là nhận `employeeId` và `targetDepartmentId`, tải entity managed trong transaction rồi thực hiện một thao tác chuyển có kiểm tra quyền và invariant.
+However, **do not use merging a large detached graph as a default transfer API**. Client-supplied data can be stale or carry unintended associations. A more controllable approach is accepting `employeeId` and `targetDepartmentId`, loading managed entities inside a transaction, and performing a transfer operation with authorization and invariant checks.
 
-## 9. Khi nào một đối tượng con không thể đổi cha mà vẫn giữ nguyên ID?
+## 9. When Can a Child Object Not Change Parents While Keeping Its ID?
 
-Không phải mọi quan hệ một-nhiều đều có entity con với một khóa chính độc lập.
+Not every one-to-many relationship has child entities with an independent primary key.
 
-### 9.1. Child có surrogate primary key độc lập
+### 9.1. Child Has an Independent Surrogate Primary Key
 
-Ví dụ `Employee` trong bài:
+Like `Employee` in this lesson:
 
 ```text
 employees.id = 101           (PRIMARY KEY)
 employees.department_id = 10 (FOREIGN KEY)
 ```
 
-Sau điều chuyển:
+After transfer:
 
 ```text
-employees.id = 101           (không thay đổi)
-employees.department_id = 20 (thay đổi)
+employees.id = 101           (unchanged)
+employees.department_id = 20 (changed)
 ```
 
-Đây là trường hợp **thay đổi association bình thường** khi domain cho phép.
+This is a **normal association change** when permitted by the domain.
 
-### 9.2. Child có khóa chính chứa ID của cha
+### 9.2. Child Has a Primary Key Containing the Parent's ID
 
-Một dòng đơn hàng có thể dùng khóa chính ghép:
+An order line might use a composite primary key:
 
 ```sql
 CREATE TABLE order_lines (
@@ -657,26 +657,26 @@ CREATE TABLE order_lines (
 );
 ```
 
-Danh tính của một dòng là `(order_id, line_number)`. Chuyển dòng từ `order_id = 100` sang `order_id = 200` sẽ **đổi một thành phần của khóa chính**:
+A line's identity is `(order_id, line_number)`. Moving the line from `order_id = 100` to `order_id = 200` would **change a component of the primary key**:
 
 ```text
-Trước: OrderLineId(100, 1)
-Sau:   OrderLineId(200, 1)
+Before: OrderLineId(100, 1)
+After:  OrderLineId(200, 1)
 ```
 
-JPA không bảo đảm hỗ trợ việc thay đổi khóa chính của **một entity đã được quản lý hoặc đã persist**. Nếu `@EmbeddedId` kết hợp `@MapsId`, thay quan hệ cha có thể đồng nghĩa thay đổi ID nhúng. Không nên dùng một setter đổi parent rồi kỳ vọng provider tự cập nhật primary key một cách portable.
+JPA does not guarantee support for modifying the primary key of **a managed or already persisted entity**. If `@EmbeddedId` is paired with `@MapsId`, changing the parent relationship can mean changing the embedded ID. Do not use a parent-changing setter expecting the provider to portably update the primary key.
 
-Lựa chọn thiết kế:
+Design choices:
 
-- Nếu “dòng” thực sự gắn với đơn hàng và không được giữ danh tính khi đổi đơn: **xóa dòng cũ, tạo dòng mới** với khóa ghép mới.
-- Nếu nghiệp vụ cần chuyển dòng mà vẫn giữ một danh tính ổn định: cân nhắc **khóa thay thế độc lập** (`line_id`) và đặt `UNIQUE(order_id, line_number)` cho quy tắc nghiệp vụ.
-- Nếu đây là chuyển dữ liệu lịch sử có nhiều khóa ngoại phụ thuộc: thiết kế một quy trình migration/transaction riêng, không xem như cập nhật association thông thường.
+- If the "line" is truly tied to an order and must not retain identity across orders: **delete the old line, create a new line** with the new composite key.
+- If business rules require moving lines while keeping a stable identity: consider an **independent surrogate key** (`line_id`) and enforce `UNIQUE(order_id, line_number)` for the business rule.
+- If this is a historical data migration involving many dependent foreign keys: design a dedicated migration/transaction process rather than treating it as a standard association update.
 
-**Quyết định có cho đổi cha hay không phải xét cả domain và thiết kế primary key**, không chỉ annotation `@OneToMany`.
+**Deciding whether parent reassignment is allowed must consider both the domain and primary key design**, not just the `@OneToMany` annotation.
 
-## 10. Thao tác chuyển trong Spring Data JPA
+## 10. Transfer Operations in Spring Data JPA
 
-Trong ứng dụng Spring Boot, service thường dùng `@Transactional` để xác định ranh giới một lần điều chuyển:
+In Spring Boot applications, services typically use `@Transactional` to define the boundary of a transfer:
 
 ```java
 package com.example.organization;
@@ -710,20 +710,20 @@ public class TransferApplicationService {
         }
 
         target.receiveEmployee(employee);
-        // Dirty checking: không cần save/merge cho entity managed.
+        // Dirty checking: no save/merge needed for managed entities.
     }
 }
 ```
 
-Ở cấu hình Spring thông thường:
+In a standard Spring configuration:
 
-- `@PersistenceContext` inject tham chiếu EntityManager do Spring quản lý.
-- `@Transactional` bắt đầu/tham gia transaction khi lời gọi đi qua cơ chế transaction interceptor.
-- Sau khi entity managed đổi owning association, Spring/JPA provider xử lý flush/commit theo transaction.
-- Không gọi `entityManager.close()` trên EntityManager được Spring inject.
-- Nếu có lỗi khiến transaction rollback theo quy tắc đã cấu hình, thay đổi khóa ngoại không được commit.
+- `@PersistenceContext` injects a Spring-managed EntityManager reference.
+- `@Transactional` starts/joins a transaction when the call passes through the transaction interceptor.
+- After the managed entity updates its owning association, Spring/JPA provider handles flush/commit per transaction boundaries.
+- Do not call `entityManager.close()` on a Spring-injected EntityManager.
+- If an error causes transaction rollback per configured rules, the foreign key change is not committed.
 
-Dự án dùng `JpaRepository` có thể thực hiện tương tự:
+Projects using `JpaRepository` can do similarly:
 
 ```java
 Employee employee = employees.findById(employeeId)
@@ -735,33 +735,33 @@ Department target = departments.findById(targetId)
 target.receiveEmployee(employee);
 ```
 
-Ví dụ giả định các repository được inject vào service đang chạy trong transaction. **Không bắt buộc gọi `save(employee)`** khi `employee` đã managed trong persistence context. Gọi `save` không thay thế việc sửa đúng owning side hoặc quản lý ranh giới transaction.
+The snippet assumes repositories are injected into a service running inside a transaction. **Calling `save(employee)` is not mandatory** when `employee` is already managed in the persistence context. Calling `save` does not substitute for updating the owning side properly or managing transaction boundaries.
 
-Một lưu ý: Trong Spring proxy mode phổ biến, phương thức có `@Transactional` được gọi **nội bộ từ một phương thức khác trong cùng object** có thể không đi qua interceptor. Cần đảm bảo thao tác điều chuyển được gọi qua service bean theo kiến trúc transaction phù hợp.
+One note: In common Spring proxy mode, a `@Transactional` method called **internally from another method on the same object** may bypass the interceptor. Ensure the transfer operation is invoked through the service bean under proper transaction architecture.
 
-## 11. Xử lý nhiều giao dịch cùng chuyển một child
+## 11. Handling Concurrent Transactions Moving the Same Child
 
-Giả sử hai người quản lý cùng lúc điều chuyển `Employee#101`:
+Suppose two managers transfer `Employee#101` at the same time:
 
 ```text
 Transaction A                      Transaction B
     |                                  |
-Đọc Employee#101                  Đọc Employee#101
+Read Employee#101                 Read Employee#101
 department_id = 10                department_id = 10
 version = 0                       version = 0
     |                                  |
-Chuyển sang Department#20         Chuyển sang Department#30
+Move to Department#20             Move to Department#30
     |                                  |
-COMMIT (version = 1)              COMMIT với version cũ
+COMMIT (version = 1)              COMMIT with stale version
     |                                  |
-Thành công                        Xung đột optimistic locking
+Success                           Optimistic locking conflict
 ```
 
-Nếu không có cơ chế kiểm soát, cập nhật sau có thể ghi đè cập nhật trước (*lost update*). Tách EntityManager cho mỗi request không tự ngăn xung đột ở database.
+Without concurrency control, the later update can overwrite the earlier one (*lost update*). Giving each request its own EntityManager does not by itself prevent database-level conflicts.
 
-### 11.1. @Version trên entity con
+### 11.1. `@Version` on the Child Entity
 
-Trong entity `Employee` của bài:
+In this lesson's `Employee` entity:
 
 ```java
 @Version
@@ -769,63 +769,63 @@ Trong entity `Employee` của bài:
 private Long version;
 ```
 
-Provider sử dụng version trong quy tắc optimistic locking. Khi hai giao dịch cùng sửa một entity từ một phiên bản cũ, một transaction có thể thất bại với `OptimisticLockException` hoặc ngoại lệ transaction được framework bọc lại.
+The provider uses `version` in optimistic locking rules. When two transactions modify the same entity from the same stale version, one transaction can fail with `OptimisticLockException` or a framework-wrapped transaction exception.
 
-Ứng dụng nên giải quyết xung đột theo nghiệp vụ:
+The application should resolve conflicts according to business rules:
 
-- Thông báo cho người dùng rằng nhân viên đã được chuyển bởi thao tác khác.
-- Tải lại dữ liệu mới và yêu cầu người dùng xác nhận quyết định.
-- Retry toàn bộ đơn vị công việc **chỉ khi thao tác có thể thử lại an toàn** và chính sách cho phép.
+- Inform the user that the employee was already moved by another operation.
+- Reload fresh data and ask the user to confirm their decision.
+- Retry the whole unit of work **only when the operation is safely retryable** and policy permits.
 
-**Không nên retry vô hạn** hoặc mặc định luôn cho kết quả “transaction cuối thắng” nếu nghiệp vụ yêu cầu phát hiện điều chuyển cạnh tranh.
+**Do not retry indefinitely** or default to "last transaction wins" if business rules require detecting concurrent transfers.
 
-### 11.2. Version của cha có đủ không?
+### 11.2. Is the Parent's Version Enough?
 
-Không nên giả định `@Version` trên `Department` sẽ luôn tăng khi một nhân viên đổi phòng ban.
+Do not assume `@Version` on `Department` will always increment when an employee switches departments.
 
-Trong mapping `@OneToMany(mappedBy = "department")`, association **thuộc phía Employee**. Tùy provider, thay đổi inverse collection có thể không khiến version của `Department` thay đổi. Nếu cần phát hiện cạnh tranh trên một tập hợp thuộc tính của phòng ban, có thể cần locking/timestamp/cơ chế khác theo thiết kế.
+In `@OneToMany(mappedBy = "department")`, the association **belongs to the Employee side**. Depending on the provider, changing the inverse collection might not cause `Department`'s version to change. If you need to detect contention on a set of department properties, locking/timestamps/other design mechanisms may be needed.
 
-`@Version` trên chính `Employee` phù hợp để phát hiện cập nhật cạnh tranh **trên quan hệ sở hữu của nhân viên**, nhưng không tự bảo vệ những quy tắc liên quan đến cả hai phòng ban như số lượng nhân viên tối đa.
+`@Version` on `Employee` itself suits detecting concurrent updates **on the employee's owning relationship**, but does not automatically protect rules spanning two departments such as maximum headcount.
 
-### 11.3. Quy tắc giới hạn số nhân viên
+### 11.3. Headcount Limit Rule
 
-Giả sử mỗi phòng ban tối đa 20 người. Hai transaction khác nhau có thể đều thấy phòng ban đích còn 19 người rồi cùng chuyển một nhân viên vào:
+Suppose each department has a maximum of 20 people. Two different transactions might both see the target department at 19 people and each transfer an employee in:
 
 ```text
-A đọc số lượng = 19
-B đọc số lượng = 19
-A thêm 1 -> 20
-B thêm 1 -> 21
+A reads count = 19
+B reads count = 19
+A adds 1 -> 20
+B adds 1 -> 21
 ```
 
-`@Version` trên hai nhân viên **khác nhau** không nhất thiết phát hiện xung đột này. Cần thêm chiến lược kiểm soát ở mức aggregate hoặc database, ví dụ locking phòng ban, thiết kế bộ đếm có version, mức cô lập thích hợp, hoặc một cơ chế cấp slot/constraint phù hợp nghiệp vụ.
+`@Version` on two **different** employees does not necessarily detect this conflict. Additional strategy at the aggregate or database level is needed, such as locking the department, designing a versioned counter, appropriate isolation levels, or a business-specific slot allocation/constraint mechanism.
 
-Đó là bài toán concurrency xuyên nhiều hàng, khác với việc chuyển đúng owning side.
+That is a cross-row concurrency problem, distinct from updating the owning side properly.
 
-## 12. Lazy loading, collection lớn và hiệu năng
+## 12. Lazy Loading, Large Collections, and Performance
 
-`@OneToMany` mặc định `LAZY` theo JPA. Khi gọi helper:
+`@OneToMany` defaults to `LAZY` in JPA. When calling the helper:
 
 ```java
 previous.employees.remove(employee);
 employees.add(employee);
 ```
 
-provider có thể cần khởi tạo một hoặc hai collection để sửa nội dung. Nếu phòng ban có số lượng nhân viên lớn, thao tác có thể phát sinh nhiều SQL và tốn bộ nhớ hơn nhiều so với bản thân một câu `UPDATE employees SET department_id = ?`.
+the provider may have to initialize one or both collections to mutate their contents. If a department has a large number of employees, this can emit multiple SQL statements and consume much more memory than a single `UPDATE employees SET department_id = ?` statement.
 
-Vì vậy, với hệ thống dữ liệu lớn, nên phân biệt:
+Therefore, in high-volume systems, distinguish:
 
-- **Thay đổi quan hệ ở database**: cốt lõi là thay đổi FK của `Employee`.
-- **Duy trì collections đã được tải trong cùng persistence context**: cần đảm bảo code không quan sát graph mâu thuẫn.
-- **Chiến lược truy vấn để hiển thị danh sách**: không nhất thiết phải đưa toàn bộ nhân viên vào một collection được load đồng thời trong mọi thao tác điều chuyển.
+- **Changing the database relationship**: fundamentally changing `Employee`'s FK.
+- **Maintaining already loaded collections in the same persistence context**: ensuring code does not observe a contradictory graph.
+- **Query strategies for displaying lists**: not every transfer operation needs to load all employees into memory simultaneously.
 
-Một thiết kế có thể cho phép API nghiệp vụ chỉ cập nhật owning side và không đụng đến inverse collection nếu đã xác định rõ rằng collections đó không được sử dụng trong phần còn lại của context, sau đó sử dụng context mới để đọc lại dữ liệu. Nhưng nếu inverse collections đã được tải và vẫn được dùng trong cùng request, cần cập nhật/refresh phù hợp để tránh trạng thái cũ.
+A design may allow a business API to update only the owning side without touching inverse collections if it is clearly established that those collections will not be used in the remainder of the context, and subsequent reads use a fresh context. However, if inverse collections are already loaded and used within the same request, update/refresh them explicitly to avoid stale state.
 
-Không nên tự bật `FetchType.EAGER` để “giúp chuyển phòng ban dễ hơn”. Nó có thể làm mọi lần tải `Department` kéo theo toàn bộ nhân viên và gây vấn đề N+1 hoặc dữ liệu quá lớn.
+Do not blindly enable `FetchType.EAGER` to "make transfers easier." It can cause every `Department` load to pull all employees and trigger N+1 or excessive memory issues.
 
-### 12.1. Có nên dùng JPQL bulk update?
+### 12.1. Should You Use a JPQL Bulk Update?
 
-JPA hỗ trợ bulk update:
+JPA supports bulk updates:
 
 ```java
 int affected = entityManager.createQuery(
@@ -838,21 +838,21 @@ int affected = entityManager.createQuery(
     .executeUpdate();
 ```
 
-Một câu JPQL bulk update như vậy có thể cập nhật khóa ngoại cho hàng được chọn mà không cần load mọi Employee. Tuy nhiên, nó có những giới hạn quan trọng:
+Such a JPQL bulk update can update the foreign key for the selected row without loading all Employees. However, it has important limitations:
 
-- **Bulk update bỏ qua trạng thái managed trong persistence context**: một `Employee` đang được tải trước đó có thể vẫn giữ tham chiếu phòng ban cũ.
-- Bulk update **không áp dụng dirty checking và lifecycle callbacks như thao tác entity thông thường**.
-- **Version không mặc nhiên được tăng/kiểm tra như khi cập nhật managed entity**; muốn optimistic locking phải thiết kế điều kiện/tăng version có chủ đích.
-- Các invariant domain nằm trong `receiveEmployee()` hoặc entity method **không tự được thực thi**.
-- Cần transaction hợp lệ và nên kiểm tra `affected` để biết số hàng thực sự bị cập nhật.
+- **Bulk update bypasses managed state in the persistence context**: a previously loaded `Employee` may still hold the old department reference.
+- Bulk update **does not apply dirty checking and lifecycle callbacks like normal entity operations**.
+- **Versions are not automatically incremented/checked as when updating managed entities**; optimistic locking requires explicit version conditions/increments.
+- Domain invariants inside `receiveEmployee()` or entity methods **are not automatically executed**.
+- A valid transaction is required and `affected` should be checked to verify how many rows were actually updated.
 
-Vì vậy, **bulk update không nên là giải pháp mặc định** cho một thao tác điều chuyển có kiểm tra quyền, sự kiện nghiệp vụ, validation hoặc optimistic locking. Nếu phải dùng để cập nhật hàng loạt, hãy thiết kế ranh giới persistence context, xử lý cache/refresh và các quy tắc concurrency rõ ràng. `clear()` có thể tránh managed state cũ nhưng cũng tách mọi entity hiện đang managed; cần cân nhắc những thay đổi chưa flush trước khi gọi nó.
+Thus, **bulk update should not be the default solution** for a transfer operation involving authorization checks, business events, validation, or optimistic locking. If used for mass updates, design persistence context boundaries, cache/refresh handling, and concurrency rules explicitly. `clear()` can avoid stale managed state, yet it detaches all currently managed entities; consider uncommitted changes before calling it.
 
-## 13. Thứ tự phần tử và @OrderColumn khi chuyển child
+## 13. Element Ordering and `@OrderColumn` When Moving Children
 
-Một collection `List<Employee>` không có `@OrderColumn` thường **không bảo đảm thứ tự lưu bền vững** giữa những lần tải, trừ khi truy vấn hoặc mapping có cấu hình sắp xếp rõ ràng.
+A `List<Employee>` collection without `@OrderColumn` usually **does not guarantee persistent storage order** across loads, unless the query or mapping has explicit ordering configured.
 
-Nếu quan hệ dùng `@OrderColumn`:
+If the relationship uses `@OrderColumn`:
 
 ```java
 @OneToMany(mappedBy = "department")
@@ -860,24 +860,24 @@ Nếu quan hệ dùng `@OrderColumn`:
 private List<Employee> employees = new ArrayList<>();
 ```
 
-thì thứ tự các phần tử có thể được lưu bằng một cột thứ tự. Chuyển nhân viên từ cha A sang cha B không chỉ đổi `department_id` mà có thể cần điều chỉnh **vị trí trong cả hai collection**, và provider có thể phát thêm nhiều câu `UPDATE`.
+then element order can be persisted in an ordering column. Moving an employee from parent A to parent B not only changes `department_id`, but may require adjusting **positions in both collections**, and the provider may emit multiple additional `UPDATE`s.
 
-Đây là **một ví dụ mapping thay thế** cần thiết kế phù hợp với quyền sở hữu quan hệ và hỗ trợ của provider; không tự động thêm annotation này vào entity mẫu chỉ để có `List`.
+This is **an alternative mapping example** that must be designed around relationship ownership and provider support; do not automatically add this annotation to sample entities merely because you have a `List`.
 
-Nếu ứng dụng chỉ cần sắp xếp theo tên, chức vụ hoặc ngày vào phòng ban, có thể dùng `ORDER BY` trong JPQL hoặc `@OrderBy` theo nhu cầu đọc, thay vì lưu một chỉ số vị trí phải cập nhật mỗi khi chuyển người.
+If the application only needs sorting by name, title, or hire date, use `ORDER BY` in JPQL or `@OrderBy` for read requirements, rather than persisting a positional index that must be updated on every transfer.
 
-Khi thứ tự là quy tắc nghiệp vụ bắt buộc, cần kiểm tra cả:
+When ordering is a strict business rule, also check:
 
-- Số thứ tự có duy nhất trong một cha không?
-- Có được phép có khoảng trống không?
-- Chèn/xóa/di chuyển có yêu cầu đánh số lại các phần tử không?
-- Các thao tác đồng thời có thể tạo trùng vị trí không?
+- Is the sequence number unique within a parent?
+- Are gaps permitted?
+- Do inserts/deletes/moves require renumbering elements?
+- Can concurrent operations create duplicate positions?
 
-Các vấn đề này độc lập với việc chỉ chuyển một khóa ngoại, nhưng có thể xuất hiện khi collection là danh sách có thứ tự được lưu.
+These issues are independent of simply switching a foreign key, yet they arise when the collection is a persisted ordered list.
 
-## 14. Quan hệ một chiều có cách di chuyển khác gì?
+## 14. How Do Unidirectional Relationships Move Children Differently?
 
-Bài viết chủ yếu mô tả mapping hai chiều với `Employee.department` là owning side. Nhưng JPA còn hỗ trợ quan hệ **một chiều** từ cha đến con:
+This article primarily describes bidirectional mapping with `Employee.department` as the owning side. However, JPA also supports **unidirectional** parent-to-child relationships:
 
 ```java
 @OneToMany
@@ -889,64 +889,64 @@ Bài viết chủ yếu mô tả mapping hai chiều với `Employee.department`
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Trong mô hình này, `Employee` không nhất thiết có field `department`. Association được lưu trong **join table**, nên “chuyển” có thể tương ứng việc xóa liên kết từ cha A rồi thêm liên kết tới cha B, thay vì cập nhật trực tiếp `employees.department_id`.
+In this model, `Employee` does not necessarily have a `department` field. The association is stored in a **join table**, so "moving" may correspond to deleting the link from parent A and adding a link to parent B, rather than updating `employees.department_id` directly.
 
-Một mapping một chiều khác có thể dùng `@OneToMany @JoinColumn`; khi đó khóa ngoại vẫn nằm trong bảng con nhưng quyền sở hữu mapping ở phía cha. SQL và quy trình update khác với ví dụ dùng `mappedBy`.
+Another unidirectional mapping may use `@OneToMany @JoinColumn`; there, the foreign key still resides in the child table, while mapping ownership sits on the parent side. The SQL and update workflow differ from the `mappedBy` example.
 
-Vì vậy, trước khi viết code chuyển child, cần xác định:
+Therefore, before writing child-transfer code, determine:
 
-1. Quan hệ **một chiều hay hai chiều**?
-2. Được ánh xạ bằng **foreign key** hay **join table**?
-3. Thuộc tính nào là **owning side** theo mapping cụ thể?
-4. `orphanRemoval` có bật không?
-5. Khóa chính child có chứa định danh parent không?
-6. Domain có thật sự cho phép child chuyển cha mà giữ nguyên ID không?
+1. Is the relationship **unidirectional or bidirectional**?
+2. Is it mapped via **foreign key** or **join table**?
+3. Which attribute is the **owning side** under that specific mapping?
+4. Is `orphanRemoval` enabled?
+5. Does the child's primary key contain the parent's identifier?
+6. Does the domain genuinely allow a child to change parents while keeping its ID?
 
-Khi trả lời rõ sáu câu hỏi này, phương thức di chuyển sẽ được thiết kế đúng với mô hình hiện có.
+Once these six questions are answered clearly, the transfer method will fit the existing model.
 
-## 15. Trình tự triển khai an toàn cho một thao tác điều chuyển
+## 15. Safe Implementation Sequence for a Transfer Operation
 
-Với mô hình Department–Employee trong bài, một quy trình nghiệp vụ có thể tiến hành như sau:
+With this lesson's Department–Employee model, a business workflow can proceed as follows:
 
 ```text
 Request: transfer(employeeId, targetDepartmentId)
                         |
                         v
-                 Bắt đầu transaction
+                 Begin transaction
                         |
                         v
-              Tải Employee hiện tại
+               Load current Employee
                         |
                         v
-              Tải Department đích
+               Load target Department
                         |
                         v
-              Kiểm tra quyền và tồn tại
+            Verify permissions and existence
                         |
                         v
-             Xác nhận domain cho phép
-             chuyển cùng Employee ID
+           Confirm domain allows moving
+               same Employee ID
                         |
                         v
-              Nếu đã cùng cha -> no-op
+             If already same parent -> no-op
                         |
                         v
-             Đồng bộ hai phía quan hệ
-             và thay owning reference
+           Synchronize both relationship sides
+             and update owning reference
                         |
                         v
-            Flush + kiểm tra constraints
+            Flush + check constraints
                         |
                         v
                      Commit
                         |
                         v
-                Trả kết quả cho caller
+               Return result to caller
 ```
 
-**Những việc nên được đặt trong transaction** gồm kiểm tra các điều kiện cần nhất quán với thay đổi và thực hiện cập nhật. Với điều kiện xuyên nhiều entity như giới hạn số người của phòng ban, phải cân nhắc khóa/isolation phù hợp để tránh race condition.
+**Tasks that belong inside the transaction** include checking conditions that must stay consistent with the change and performing the update. For cross-entity conditions like department headcount limits, consider suitable locking/isolation to prevent race conditions.
 
-### 15.1. Trường hợp chuyển đến cùng cha
+### 15.1. Case of Moving to the Same Parent
 
 ```java
 if (employee.getDepartment() == target) {
@@ -954,11 +954,11 @@ if (employee.getDepartment() == target) {
 }
 ```
 
-Nếu cả hai đối tượng được tải trong **cùng một persistence context**, một entity có cùng khóa chính được biểu diễn nhất quán theo identity map; trong trường hợp đó, so sánh tham chiếu thường phù hợp. Với proxy, detached entity hoặc objects từ nhiều context, không nên tùy tiện dựa vào `==`; có thể so sánh định danh theo chính sách domain hoặc dùng entity managed thống nhất trong một transaction.
+If both objects are loaded in **the same persistence context**, an entity with the same primary key is represented consistently by the identity map; in that case, reference comparison is typically appropriate. For proxies, detached entities, or objects from multiple contexts, do not blindly rely on `==`; compare identifiers per domain policy or use unified managed entities within one transaction.
 
-### 15.2. Trường hợp cha đích không tồn tại
+### 15.2. Case Where Target Parent Does Not Exist
 
-Không dùng giá trị ID từ request để tự xây một `new Department` rồi gán vào Employee, vì object mới có thể transient và không tương ứng với hàng đã tồn tại:
+Do not take an ID value from a request to construct a `new Department` and assign it to Employee, because the new object may be transient and not correspond to an existing row:
 
 ```java
 Department target =
@@ -969,18 +969,18 @@ if (target == null) {
 }
 ```
 
-Có thể dùng `getReference()` trong tình huống thích hợp để tránh SELECT ban đầu, nhưng cần hiểu rằng tham chiếu có thể chỉ báo không tồn tại khi bị truy cập hoặc khi SQL vi phạm khóa ngoại. Với nghiệp vụ cần xác thực quyền/trạng thái của phòng ban, thường phải tải entity và kiểm tra rõ.
+You may use `getReference()` in appropriate situations to avoid the initial SELECT, but understand that the reference may only fail for non-existence when accessed or when SQL violates a foreign key. For business logic needing to verify department permissions/status, you usually must load the entity and check explicitly.
 
-### 15.3. Trường hợp employee detached
+### 15.3. Case Where Employee Is Detached
 
-Nếu `employee` đến từ một request cũ hoặc đã rời persistence context, việc thay `employee.department` sẽ không được tự flush:
+If `employee` comes from an earlier request or has left the persistence context, changing `employee.department` will not automatically flush:
 
 ```java
-Employee detachedEmployee = /* từ ngoài persistence context */;
-// Đổi tham chiếu của detachedEmployee không tự tạo UPDATE.
+Employee detachedEmployee = /* from outside persistence context */;
+// Changing reference of detachedEmployee does not emit UPDATE.
 ```
 
-Nên nhận `employeeId`, tải bản managed mới:
+Accept `employeeId` and load a fresh managed instance:
 
 ```java
 Employee managed =
@@ -992,82 +992,82 @@ Department target =
 target.receiveEmployee(managed);
 ```
 
-Cách này tập trung điều chỉnh một association, thay vì merge mọi field trên object detached có thể đã cũ.
+This focuses on adjusting one association rather than merging every field of a potentially stale detached object.
 
-### 15.4. Trường hợp cần xóa phòng ban nguồn
+### 15.4. Case Where the Source Department Must Be Deleted
 
-Sau khi chuyển hết nhân viên ra khỏi phòng ban A, có thể xóa phòng ban A nếu domain cho phép. Cần chú ý:
+After moving all employees out of department A, you may delete department A if the domain allows it. Take care:
 
-- Không cấu hình cascade REMOVE từ Department sang Employee nếu không muốn xóa nhân viên.
-- Đảm bảo mọi khóa ngoại đang trỏ Department A được cập nhật hoặc xử lý theo chính sách.
-- Thực hiện điều chuyển và xóa trong một transaction phù hợp nếu yêu cầu nguyên tử.
-- Nếu database còn constraint khác trỏ phòng ban A, việc xóa có thể tiếp tục bị từ chối.
+- Do not configure `REMOVE` cascade from Department to Employee if you do not want to delete employees.
+- Ensure all foreign keys pointing to Department A are updated or handled per policy.
+- Perform the transfers and deletion in an appropriate transaction if atomicity is required.
+- If the database has other constraints pointing to department A, deletion may still be rejected.
 
-**`orphanRemoval = false` không có nghĩa có thể xóa một cha khi database vẫn còn các child tham chiếu nó.** Constraint `FOREIGN KEY` của database vẫn hoạt động.
+**`orphanRemoval = false` does not mean a parent can be deleted while the database still has child rows referencing it.** The database `FOREIGN KEY` constraint still applies.
 
-## 16. Các lỗi thường gặp và nguyên nhân
+## 16. Common Errors and Causes
 
-| Tình huống | Vì sao có vấn đề? | Hướng xử lý |
+| Situation | Why It Is a Problem | How to Handle |
 | --- | --- | --- |
-| Chỉ gọi `newParent.getChildren().add(child)` với `mappedBy`. | Sửa inverse side, không đổi FK ở owning side. | Đổi `child.parent` và đồng bộ cả hai collections. |
-| Chỉ đổi `child.parent` nhưng vẫn dùng collection cũ đã tải. | Object graph trong cùng context có thể mâu thuẫn. | Dùng helper cập nhật hai phía hoặc quản lý reload rõ ràng. |
-| Gọi `child.setParent(null); flush();` trong khi FK `NOT NULL`. | Ghi trạng thái trung gian vi phạm constraint. | Chuyển trực tiếp sang parent mới trong cùng transaction. |
-| Bật `orphanRemoval = true` rồi remove khỏi parent A và add vào B. | Child có thể bị xem là orphan để xóa; reparent orphan không portable. | Nếu cần giữ child, không dùng orphanRemoval; nếu child thực sự sở hữu riêng, xóa/tạo mới theo domain. |
-| Đặt `CascadeType.ALL` từ Department sang Employee. | Xóa Department có thể xóa cả nhân viên. | Chỉ khai báo cascade thật sự thuộc vòng đời nghiệp vụ. |
-| Gọi `persist(child)` cho entity đang tồn tại. | `persist` dành cho new entity, không phải cập nhật FK. | Tải managed child rồi sửa association. |
-| Dùng detached child nhưng không có transaction/context mới. | Thay đổi trong bộ nhớ không được JPA tự ghi. | Tải lại managed entity trong transaction. |
-| Child có `@EmbeddedId` chứa parent ID nhưng cố đổi parent. | Di chuyển làm thay đổi primary key. | Xóa/tạo entity mới hoặc thiết kế khóa thay thế. |
-| Hai request cùng chuyển một nhân viên. | Lost update nếu không kiểm soát concurrency. | `@Version`/locking và xử lý xung đột nghiệp vụ. |
-| Chỉ khóa Employee khi giới hạn số nhân viên của Department. | Nhiều Employee khác nhau có thể cùng chuyển vào và vượt giới hạn. | Kiểm soát concurrency trên aggregate/ràng buộc liên quan. |
-| Collection LAZY rất lớn bị load để chỉ đổi cha. | Chi phí SELECT và bộ nhớ lớn. | Chọn thao tác owning side và truy vấn phù hợp, quản lý nhất quán context. |
-| Dùng JPQL bulk update rồi đọc lại entity managed cũ. | Bulk DML bỏ qua trạng thái trong persistence context. | Quản lý flush/clear/refresh và transaction có chủ đích. |
+| Calling only `newParent.getChildren().add(child)` with `mappedBy`. | Modifies inverse side without changing FK on owning side. | Change `child.parent` and synchronize both collections. |
+| Changing only `child.parent` while continuing to use old loaded collections. | Object graph in the same context can contradict itself. | Use helpers updating both sides or manage explicit reloads. |
+| Calling `child.setParent(null); flush();` while FK is `NOT NULL`. | Writes an intermediate state violating constraint. | Transfer directly to new parent within the same transaction. |
+| Enabling `orphanRemoval = true`, removing from parent A, and adding to B. | Child may be treated as an orphan to delete; reparenting an orphan is non-portable. | If child must be kept, do not use `orphanRemoval`; if child is truly owned, delete/recreate per domain. |
+| Placing `CascadeType.ALL` from Department to Employee. | Deleting Department can delete employees too. | Declare only cascades that truly belong to the business lifecycle. |
+| Calling `persist(child)` for an existing entity. | `persist` is for new entities, not updating FKs. | Load managed child and update association. |
+| Using a detached child without a new transaction/context. | In-memory changes are not automatically written by JPA. | Reload managed entity within transaction. |
+| Child has `@EmbeddedId` containing parent ID and tries to change parent. | Moving modifies the primary key. | Delete/recreate entity or design a surrogate key. |
+| Two requests transfer the same employee concurrently. | Lost update without concurrency control. | `@Version`/locking and business conflict handling. |
+| Locking only Employee when enforcing Department headcount limits. | Different Employees can transfer in concurrently and exceed the cap. | Enforce concurrency control on the aggregate/related constraint. |
+| Very large LAZY collection gets loaded just to change parent. | Heavy SELECT and memory cost. | Choose owning-side updates and targeted queries, managing context consistency. |
+| Using JPQL bulk update then reading stale managed entities. | Bulk DML bypasses persistence context state. | Manage flush/clear/refresh and transactions deliberately. |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. Trong `@OneToMany(mappedBy = "department")` và `@ManyToOne @JoinColumn(name = "department_id")`, bên nào sở hữu khóa ngoại?**
+**1. In `@OneToMany(mappedBy = "department")` and `@ManyToOne @JoinColumn(name = "department_id")`, which side owns the foreign key?**
 
-`Employee.department` ở phía `@ManyToOne` là owning side. `Department.employees` là inverse side.
+`Employee.department` on the `@ManyToOne` side is the owning side. `Department.employees` is the inverse side.
 
-**2. Nếu chỉ `departmentB.getEmployees().add(employee)`, JPA có chắc cập nhật `department_id` không?**
+**2. If you only run `departmentB.getEmployees().add(employee)`, is JPA guaranteed to update `department_id`?**
 
-Không. Với mapping hai chiều có `mappedBy`, cần cập nhật owning reference `employee.department`. Đồng thời nên giữ collections của cha cũ và cha mới nhất quán.
+No. In a bidirectional mapping with `mappedBy`, you must update the owning reference `employee.department`. You should also keep the old and new parents' collections consistent.
 
-**3. Di chuyển một Employee đã managed có cần `persist(employee)` hoặc `merge(employee)` không?**
+**3. Does moving a managed Employee require `persist(employee)` or `merge(employee)`?**
 
-Không. Thay đổi owning association của managed entity trong transaction sẽ được dirty checking theo dõi.
+No. Modifying the owning association of a managed entity within a transaction is tracked by dirty checking.
 
-**4. Tại sao không nên tách Employee khỏi cha bằng `department = null` rồi flush trước khi gán cha mới?**
+**4. Why shouldn't you detach an Employee from its parent via `department = null` and flush before assigning the new parent?**
 
-Vì schema có thể định nghĩa khóa ngoại `department_id NOT NULL`. Một flush ở trạng thái trung gian có thể vi phạm constraint.
+Because the schema may define the `department_id` foreign key as `NOT NULL`. Flushing an intermediate state can violate the constraint.
 
-**5. Nếu collection có `orphanRemoval = true`, có an toàn khi gỡ child khỏi cha A rồi thêm ngay sang cha B để giữ nguyên ID không?**
+**5. If a collection has `orphanRemoval = true`, is it safe to remove a child from parent A and immediately add it to parent B while keeping its ID?**
 
-Không thể dựa vào hành vi đó như một cách portable. JPA có thể coi child là orphan để xóa. Nếu nghiệp vụ cần chuyển giữ nguyên entity, nên thiết kế quan hệ không orphanRemoval; hoặc thay đổi mô hình vòng đời.
+You cannot rely on that behavior as a portable pattern. JPA may treat the child as an orphan to be deleted. If business logic needs entity-preserving transfers, design the relationship without `orphanRemoval` or revise the lifecycle model.
 
-**6. Vì sao `CascadeType.REMOVE` không tương đương `orphanRemoval`?**
+**6. Why is `CascadeType.REMOVE` not equivalent to `orphanRemoval`?**
 
-Cascade REMOVE lan truyền khi entity nguồn nhận thao tác remove; orphanRemoval xử lý entity con bị bỏ khỏi quan hệ sở hữu theo quy tắc của JPA.
+Cascade `REMOVE` propagates when the source entity receives a remove operation; `orphanRemoval` handles a child entity removed from an owning relationship per JPA rules.
 
-**7. Nếu khóa chính của child là `(parent_id, line_number)` thì điều gì xảy ra khi chuyển child sang parent khác?**
+**7. If a child's primary key is `(parent_id, line_number)`, what happens when moving the child to another parent?**
 
-`parent_id` là thành phần khóa chính. Việc chuyển cha đồng nghĩa đổi ID; JPA không bảo đảm sửa khóa chính của entity đã persist. Cần thiết kế xóa/tạo mới hoặc khóa thay thế phù hợp.
+`parent_id` is part of the primary key. Changing parents means changing the ID; JPA does not guarantee mutating primary keys of already persisted entities. A delete/recreate design or suitable surrogate key is required.
 
-**8. `@Version` trên Employee có bảo vệ được giới hạn 20 nhân viên của phòng ban khi hai nhân viên khác nhau cùng chuyển vào không?**
+**8. Does `@Version` on Employee protect a 20-employee limit per department when two different employees transfer in simultaneously?**
 
-Không chắc. Version của từng Employee có thể ngăn cập nhật cạnh tranh trên **cùng Employee**, nhưng invariant liên quan tổng số người của Department cần cơ chế concurrency riêng.
+Not reliably. Versioning on each Employee can prevent concurrent updates to **the same Employee**, but an invariant involving the Department's total headcount needs a separate concurrency mechanism.
 
-**9. Một câu JPQL bulk update để đổi phòng ban có tác động ngay vào Employee đang managed trong persistence context không?**
+**9. Does a JPQL bulk update changing department immediately affect an Employee currently managed in the persistence context?**
 
-Không. Bulk update bỏ qua việc đồng bộ managed instances; cần giải quyết trạng thái cũ và các vấn đề version/callback theo thiết kế.
+No. Bulk updates bypass synchronizing managed instances; stale state, versioning, and callback concerns must be addressed by design.
 
-**10. Có nên luôn bật FetchType.EAGER để thực hiện điều chuyển dễ hơn?**
+**10. Should you always enable `FetchType.EAGER` to make transfers easier?**
 
-Không. Fetching quyết định tải dữ liệu, không phải quyền sở hữu FK. Với collection lớn, EAGER còn có thể tạo chi phí truy vấn đáng kể.
+No. Fetching determines data loading, not FK ownership. With large collections, EAGER can also introduce significant query overhead.
 
-## 18. Ghi nhớ cốt lõi
+## 18. Core Takeaways
 
-**Di chuyển một đối tượng con giữa hai cha trong JPA là thao tác cập nhật quan hệ và định danh, không đơn thuần là di chuyển một phần tử giữa hai Java collection.** Trong mapping hai chiều `@OneToMany(mappedBy = "...")` / `@ManyToOne`, **owning side ở entity con** quyết định thay đổi khóa ngoại; nên đồng bộ collection của hai cha để object graph nhất quán.
+**Moving a child object between two parents in JPA is an operation that updates relationships and identity, not merely shifting an element between two Java collections.** In a bidirectional `@OneToMany(mappedBy = "...")` / `@ManyToOne` mapping, **the owning side on the child entity** determines the foreign key change; both parents' collections should be synchronized to keep the object graph consistent.
 
-Thao tác nên được thực hiện **trong một transaction**, trên các entity **managed**, không để trạng thái trung gian vi phạm `NOT NULL`, và không gọi `persist` chỉ để cập nhật một entity đã có. Nếu quan hệ bật **`orphanRemoval = true`**, gỡ child khỏi cha có thể dẫn đến xóa chứ không phải điều chuyển; không nên cố tái gán một orphan như một thao tác portable. Nếu ID của child phụ thuộc ID của cha, đổi cha còn là **đổi khóa chính**, cần thiết kế domain khác.
+The operation should happen **within a single transaction**, on **managed** entities, without leaving an intermediate state that violates `NOT NULL`, and without calling `persist` merely to update an existing entity. If the relationship enables **`orphanRemoval = true`**, removing a child from its parent can trigger deletion rather than transfer; do not attempt to reassign an orphan as a portable operation. If the child's ID depends on the parent's ID, changing parents also means **changing the primary key**, requiring a different domain design.
 
-Cuối cùng, hãy phân biệt rõ **quan hệ được phép đổi cha** (ví dụ nhân viên chuyển phòng ban) với **quan hệ sở hữu vòng đời** (ví dụ dòng đơn hàng). Chọn owning-side update, cascade, orphan removal, transaction và concurrency control dựa trên quy tắc nghiệp vụ ấy để thao tác điều chuyển vừa đúng ở mức Java, vừa an toàn trong database.
+Finally, clearly separate **relationships allowed to change parents** (such as employees transferring departments) from **lifecycle-owning relationships** (such as order lines). Choose owning-side updates, cascade, orphan removal, transactions, and concurrency controls based on that business rule so transfers are both Java-correct and database-safe.

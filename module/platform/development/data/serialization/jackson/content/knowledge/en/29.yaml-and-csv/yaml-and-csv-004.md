@@ -1,24 +1,24 @@
-# Giới hạn tài nguyên khi đọc dữ liệu YAML không tin cậy
+# Resource Limits When Reading Untrusted YAML Data
 
-YAML thường được chọn cho file cấu hình, manifest, dữ liệu import và trao đổi giữa các hệ thống vì dễ đọc hơn JSON. Tuy nhiên, một file YAML do người dùng hoặc hệ thống bên ngoài cung cấp vẫn là đầu vào không tin cậy. Một tài liệu có thể đúng cú pháp nhưng chứa chuỗi cực dài, cấu trúc lồng quá sâu, số lượng phần tử rất lớn, nhiều anchor/alias hoặc nhiều document nối tiếp nhau. Nếu ứng dụng đọc toàn bộ dữ liệu vào bộ nhớ mà không có giới hạn, một payload nhỏ hoặc vừa phải cũng có thể tiêu tốn CPU, heap và thời gian xử lý bất thường.
+YAML is often chosen for configuration files, manifests, import data, and inter-system exchange because it is easier to read than JSON. However, a YAML file supplied by a user or external system is still untrusted input. A document can be syntactically valid yet contain extremely long strings, overly deep nesting, massive element counts, numerous anchors/aliases, or multiple consecutive documents. If an application reads all data into memory without limits, even a small or moderate payload can consume abnormal CPU, heap, and processing time.
 
-Jackson XML module không liên quan tới YAML; để đọc YAML bằng Jackson cần `jackson-dataformat-yaml` và `YAMLMapper`/`YAMLFactory` (hoặc `ObjectMapper` được tạo từ `YAMLFactory`). Module này dùng parser dựa trên SnakeYAML để chuyển YAML thành token mà Jackson Databind có thể ánh xạ sang Java type. Vì vậy, cần hiểu cả giới hạn ở parser YAML/SnakeYAML, giới hạn token của Jackson Core và giới hạn ở tầng ứng dụng.
+The Jackson XML module is unrelated to YAML; to read YAML with Jackson, you need `jackson-dataformat-yaml` and `YAMLMapper`/`YAMLFactory` (or an `ObjectMapper` built from `YAMLFactory`). This module uses a SnakeYAML-based parser to translate YAML into tokens that Jackson Databind can map to Java types. Therefore, it is necessary to understand limits at the YAML/SnakeYAML parser level, Jackson Core token limits, and application-layer limits.
 
-Bài học tập trung vào kiểm soát tài nguyên khi đọc YAML không tin cậy. Các ví dụ dùng Jackson 2.x và SnakeYAML 2.x; API builder và các giới hạn có thể khác theo version. Hãy đồng bộ version Jackson bằng BOM và kiểm tra version SnakeYAML thực tế trong dependency tree trước khi áp dụng cấu hình.
+This lesson focuses on controlling resources when reading untrusted YAML. Examples use Jackson 2.x and SnakeYAML 2.x; builder APIs and limits may vary by version. Align Jackson versions via a BOM and check the actual SnakeYAML version in the dependency tree before applying configurations.
 
-## 1. Những nguồn tiêu tốn tài nguyên trong YAML
+## 1. Sources of resource consumption in YAML
 
-YAML có một số tính năng làm việc đọc dữ liệu phức tạp hơn một JSON document đơn giản:
+YAML has several features that make reading data more complex than a simple JSON document:
 
-- **Scalar lớn:** một string, block scalar hoặc number có thể rất dài.
-- **Nesting sâu:** mapping và sequence có thể lồng nhiều cấp.
-- **Collection lớn:** một sequence có thể chứa hàng triệu item; một mapping có thể có rất nhiều key.
-- **Anchor và alias:** một node có thể được đặt anchor rồi được tham chiếu lại nhiều lần.
-- **Recursive reference:** alias có thể tạo cấu trúc tham chiếu vòng trong một số dạng YAML.
-- **Nhiều document:** một stream có thể chứa nhiều YAML document, phân tách bằng `---`.
-- **Kiểu dữ liệu và tag:** YAML có scalar resolution và tag metadata; ứng dụng có thể áp dụng custom binding hoặc polymorphic typing sau khi parser tạo token.
+- **Large scalars:** a string, block scalar, or number can be very long.
+- **Deep nesting:** mappings and sequences can be nested many levels deep.
+- **Large collections:** a sequence can contain millions of items; a mapping can have very many keys.
+- **Anchors and aliases:** a node can be anchored and then referenced multiple times.
+- **Recursive references:** aliases can create cyclic reference structures in certain YAML forms.
+- **Multiple documents:** a stream can contain multiple YAML documents separated by `---`.
+- **Data types and tags:** YAML has scalar resolution and tag metadata; applications may apply custom binding or polymorphic typing after the parser emits tokens.
 
-Ví dụ một YAML document có cú pháp hợp lệ nhưng chứa sequence lớn:
+Example of a syntactically valid YAML document containing a large sequence:
 
 ```yaml
 items:
@@ -26,10 +26,10 @@ items:
     name: first
   - id: 2
     name: second
-  # Có thể tiếp tục với rất nhiều item.
+  # Could continue with very many items.
 ```
 
-Hoặc nesting sâu:
+Or deep nesting:
 
 ```yaml
 root:
@@ -40,7 +40,7 @@ root:
           value: deep
 ```
 
-Hoặc anchor/alias:
+Or anchors/aliases:
 
 ```yaml
 defaults: &defaults
@@ -54,26 +54,26 @@ serviceB:
   <<: *defaults
 ```
 
-Anchor/alias là tính năng hợp lệ của YAML và hữu ích để tránh lặp cấu hình. Tuy nhiên, nếu không giới hạn số alias và kích thước dữ liệu, parser có thể phải xử lý một đồ thị node phức tạp hơn nhiều so với hình thức văn bản ban đầu.
+Anchors/aliases are a valid YAML feature and useful for avoiding repeated configuration. However, without limiting the number of aliases and data size, the parser may have to process a node graph far more complex than its raw textual appearance.
 
-## 2. Phân chia các lớp giới hạn
+## 2. Dividing the limit layers
 
-Không có một tùy chọn Jackson duy nhất giới hạn toàn bộ chi phí đọc YAML. Cần kết hợp nhiều lớp:
+No single Jackson option limits the entire cost of reading YAML. Multiple layers must be combined:
 
-| Lớp | Giới hạn cần đặt | Ví dụ cơ chế |
+| Layer | Limits to set | Example mechanism |
 |---|---|---|
-| HTTP/API ingress | Tổng số byte body, timeout, tốc độ gửi | Gateway, HTTP server, framework request limit |
-| YAML parser | Tổng code point, alias collection, nesting depth, duplicate key | SnakeYAML `LoaderOptions` |
-| Jackson Core | Độ sâu token, độ dài string/number | `StreamReadConstraints` nếu module/version hỗ trợ |
-| Jackson Databind | Kiểu đích, subtype, trailing token, unknown property | DTO cụ thể và `DeserializationFeature` |
-| Application | Số record, số key, batch size, thời gian xử lý | Streaming, counter, backpressure và validation |
-| Hạ tầng chạy | Heap, CPU, concurrency, quota | Container limits, thread pool, rate limit |
+| HTTP/API ingress | Total body bytes, timeout, send rate | Gateway, HTTP server, framework request limit |
+| YAML parser | Total code points, collection aliases, nesting depth, duplicate keys | SnakeYAML `LoaderOptions` |
+| Jackson Core | Token depth, string/number length | `StreamReadConstraints` if module/version supports |
+| Jackson Databind | Target type, subtypes, trailing tokens, unknown properties | Concrete DTOs and `DeserializationFeature` |
+| Application | Record count, key count, batch size, processing time | Streaming, counters, backpressure, and validation |
+| Runtime infrastructure | Heap, CPU, concurrency, quota | Container limits, thread pool, rate limit |
 
-Các lớp bổ trợ nhau. Ví dụ, `@Size(max = 500)` có thể kiểm tra list sau khi Jackson tạo list; nó không ngăn parser tạo một list gồm hàng triệu phần tử trước khi validation chạy. Muốn giới hạn trước khi materialize, phải giới hạn body hoặc đọc streaming và dừng khi vượt số record.
+These layers complement one another. For instance, `@Size(max = 500)` validates a list after Jackson creates it; it does not prevent the parser from building a list of millions of elements before validation runs. To limit before materializing, you must bound the body or read via streaming and stop when the record count is exceeded.
 
-## 3. Cấu hình `LoaderOptions` của SnakeYAML
+## 3. Configuring SnakeYAML's `LoaderOptions`
 
-Jackson YAML sử dụng SnakeYAML để phân tích cú pháp YAML. `LoaderOptions` cung cấp các giới hạn quan trọng cho parser.
+Jackson YAML uses SnakeYAML to parse YAML syntax. `LoaderOptions` provides critical parser limits.
 
 ```java
 import org.yaml.snakeyaml.LoaderOptions;
@@ -86,31 +86,31 @@ loaderOptions.setAllowDuplicateKeys(false);
 loaderOptions.setAllowRecursiveKeys(false);
 ```
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-- `setCodePointLimit(...)`: giới hạn số Unicode code point được parser xử lý trong stream. Đây không phải giới hạn byte của HTTP body.
-- `setMaxAliasesForCollections(...)`: giới hạn số alias tham chiếu tới collection được parser chấp nhận. Giá trị nhỏ hơn giúp giảm bề mặt tấn công qua anchor/alias; chọn theo file hợp lệ của ứng dụng.
-- `setNestingDepthLimit(...)`: giới hạn độ sâu nesting của YAML trong các version SnakeYAML có API này.
-- `setAllowDuplicateKeys(false)`: từ chối mapping có key trùng lặp.
-- `setAllowRecursiveKeys(false)`: không cho phép recursive key trong YAML mapping.
+- `setCodePointLimit(...)`: limits the number of Unicode code points processed by the parser in the stream. This is not an HTTP body byte limit.
+- `setMaxAliasesForCollections(...)`: limits the number of aliases referencing collections accepted by the parser. Smaller values reduce the attack surface via anchors/aliases; choose based on the application's valid files.
+- `setNestingDepthLimit(...)`: limits YAML nesting depth in SnakeYAML versions that provide this API.
+- `setAllowDuplicateKeys(false)`: rejects mappings with duplicate keys.
+- `setAllowRecursiveKeys(false)`: disallows recursive keys in YAML mappings.
 
-Các setter như `setNestingDepthLimit` phụ thuộc version SnakeYAML. Nếu dự án dùng version cũ chưa có API tương ứng, hãy nâng version được Jackson YAML hỗ trợ hoặc áp dụng giới hạn thay thế ở parser/application layer; không bỏ qua lỗi compile bằng cách xóa toàn bộ giới hạn.
+Setters like `setNestingDepthLimit` depend on the SnakeYAML version. If a project uses an older version lacking the corresponding API, upgrade to a version supported by Jackson YAML or apply alternative limits at the parser/application layer; do not silence compile errors by removing all limits.
 
-### 3.1. Vì sao code point limit không thay thế body byte limit?
+### 3.1. Why a code point limit does not replace a body byte limit
 
-`codePointLimit` đếm nội dung văn bản theo Unicode code point ở parser layer. HTTP body được truyền bằng byte và có thể dùng UTF-8 hoặc encoding khác. Một triệu code point không đồng nghĩa một triệu byte; ký tự Unicode có thể chiếm nhiều byte trong UTF-8.
+`codePointLimit` counts text content by Unicode code points at the parser layer. HTTP bodies are transmitted in bytes and may use UTF-8 or other encodings. One million code points is not synonymous with one million bytes; a Unicode character can occupy multiple bytes in UTF-8.
 
-Hơn nữa, nếu server đã buffer body thành `byte[]` hoặc `String` trước khi Jackson đọc, parser limit không ngăn được chi phí buffer ban đầu. Vì vậy, luôn đặt giới hạn byte ở ingress/server, sau đó mới dùng `codePointLimit` để bảo vệ parser.
+Furthermore, if the server has already buffered the body into a `byte[]` or `String` before Jackson reads it, parser limits do not prevent the initial buffering cost. Therefore, always enforce byte limits at ingress/server first, and then use `codePointLimit` to protect the parser.
 
-### 3.2. Chọn alias limit theo nhu cầu thực tế
+### 3.2. Choosing an alias limit based on real needs
 
-Alias là tính năng bình thường của YAML. Không nhất thiết phải cấm hoàn toàn nếu file cấu hình hợp lệ đang dùng anchor/alias. Tuy nhiên, hãy đặt một ngưỡng thấp đủ dùng.
+Aliases are a normal YAML feature. It is not strictly necessary to ban them entirely if valid configuration files use anchors/aliases. However, set a threshold low enough to cover actual needs.
 
-Ví dụ file cấu hình nội bộ chỉ có vài anchor có thể dùng ngưỡng nhỏ. Một file import do đối tác gửi có thể không cần alias; khi đó, có thể đặt ngưỡng rất thấp hoặc bằng 0 theo semantics của SnakeYAML version đang dùng. Hãy xác nhận hành vi của giá trị 0 trong version cụ thể bằng test, vì không nên suy đoán rằng 0 luôn có nghĩa “không alias” trong mọi API.
+For example, an internal config file with only a few anchors can use a small threshold. An import file sent by a partner might not need aliases; in that case, set a very low threshold or zero according to the semantics of the SnakeYAML version in use. Verify the behavior of zero in your specific version with a test, as you should not assume 0 always means "no aliases" in every API.
 
-## 4. Gắn `LoaderOptions` vào `YAMLFactory`
+## 4. Attaching `LoaderOptions` to `YAMLFactory`
 
-Jackson YAML cho phép cung cấp `LoaderOptions` khi xây dựng `YAMLFactory`:
+Jackson YAML lets you provide `LoaderOptions` when building `YAMLFactory`:
 
 ```java
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -130,27 +130,27 @@ YAMLFactory yamlFactory = YAMLFactory.builder()
 ObjectMapper yamlMapper = new ObjectMapper(yamlFactory);
 ```
 
-Từ đây, `yamlMapper` đọc YAML thông qua factory đã cấu hình:
+From here, `yamlMapper` reads YAML through the configured factory:
 
 ```java
 ImportManifest manifest = yamlMapper.readValue(yamlText, ImportManifest.class);
 ```
 
-Điểm quan trọng là `LoaderOptions` phải được gắn vào đúng `YAMLFactory` mà mapper thực sự sử dụng. Tạo một `LoaderOptions` riêng nhưng không truyền nó vào factory sẽ không thay đổi parser.
+The important point is that `LoaderOptions` must be attached to the exact `YAMLFactory` that the mapper actually uses. Creating a separate `LoaderOptions` without passing it to the factory will not change parser behavior.
 
-### 4.1. Dùng `YAMLMapper.builder()` nếu version cung cấp
+### 4.1. Using `YAMLMapper.builder()` if provided by the version
 
-Một số version Jackson YAML có builder riêng cho `YAMLMapper`. Có thể cấu hình tương đương qua factory hoặc mapper builder theo API version. Nếu không chắc builder của version dự án có hỗ trợ `loaderOptions`, cách rõ ràng là tạo `YAMLFactory` với options rồi truyền vào `ObjectMapper` như ví dụ trên.
+Some Jackson YAML versions have a dedicated builder for `YAMLMapper`. Equivalent configuration can be done via the factory or mapper builder depending on API version. If unsure whether the project's version builder supports `loaderOptions`, the clear approach is creating a `YAMLFactory` with options and passing it to `ObjectMapper` as shown above.
 
-### 4.2. Hoàn tất cấu hình trước khi chia sẻ mapper
+### 4.2. Finish configuration before sharing the mapper
 
-`ObjectMapper` được thiết kế để tái sử dụng sau khi cấu hình hoàn tất. Hãy tạo factory, gắn `LoaderOptions`, cấu hình module và feature ở giai đoạn startup. Không thay đổi parser options theo từng request trên một mapper đang được chia sẻ.
+`ObjectMapper` is designed to be reused after configuration is complete. Create the factory, attach `LoaderOptions`, and configure modules and features at startup. Do not change parser options per request on a shared mapper.
 
-Nếu hai integration có giới hạn khác nhau, hãy tạo mapper/factory riêng cho từng ranh giới hoặc dùng reader riêng cho những feature Databind có thể cấu hình theo lần đọc. Không dùng cùng một mapper rồi thay factory/options liên tục.
+If two integrations have different limits, create separate mappers/factories for each boundary or use separate readers for Databind features configurable per read. Do not reuse the same mapper while continually swapping factories/options.
 
-## 5. Kết hợp `StreamReadConstraints` của Jackson Core
+## 5. Combining Jackson Core's `StreamReadConstraints`
 
-SnakeYAML `LoaderOptions` kiểm soát những đặc tính YAML-specific. Jackson Core có `StreamReadConstraints` để giới hạn độ sâu token và độ dài string/number ở parser layer trong các version hỗ trợ.
+SnakeYAML `LoaderOptions` controls YAML-specific characteristics. Jackson Core has `StreamReadConstraints` to limit token depth and string/number lengths at the parser layer in supporting versions.
 
 ```java
 import com.fasterxml.jackson.core.StreamReadConstraints;
@@ -168,42 +168,42 @@ YAMLFactory yamlFactory = YAMLFactory.builder()
         .build();
 ```
 
-Các giới hạn có ý nghĩa:
+Meaning of the limits:
 
-- `maxNestingDepth`: giới hạn nesting ở Jackson token parser.
-- `maxStringLength`: giới hạn chiều dài string token.
-- `maxNumberLength`: giới hạn chiều dài number token.
+- `maxNestingDepth`: limits nesting in the Jackson token parser.
+- `maxStringLength`: limits string token length.
+- `maxNumberLength`: limits number token length.
 
-Nên dùng cả giới hạn SnakeYAML và Jackson khi version/module hỗ trợ. Hai lớp nằm ở hai tầng khác nhau; một số đặc tính YAML có thể bị giới hạn bởi SnakeYAML trước khi trở thành token Jackson. Hãy kiểm thử trên đúng `YAMLFactory` và version đang dùng để xác nhận giới hạn được thực thi như mong đợi.
+Both SnakeYAML and Jackson limits should be used when supported by the version/module. The two sit at different layers; some YAML constructs may be stopped by SnakeYAML before becoming Jackson tokens. Test on the exact `YAMLFactory` and version in use to confirm limits are enforced as expected.
 
-Không nhầm `maxStringLength` với tổng kích thước tài liệu. Một YAML document có thể chứa hàng nghìn string, mỗi string đều nhỏ hơn giới hạn, nhưng tổng số byte vẫn rất lớn.
+Do not confuse `maxStringLength` with total document size. A YAML document can contain thousands of strings, each smaller than the limit, while total bytes remain very large.
 
-## 6. Giới hạn body bytes ở ingress
+## 6. Limiting body bytes at ingress
 
-Parser chỉ bắt đầu bảo vệ dữ liệu sau khi ứng dụng chuyển stream cho Jackson. Để ngăn payload quá lớn chiếm bộ nhớ trước khi parse, hãy giới hạn ở:
+The parser only starts protecting data after the application hands the stream to Jackson. To prevent oversized payloads from consuming memory before parsing, enforce limits at:
 
-- Reverse proxy hoặc API gateway.
-- HTTP server và framework nhận request.
-- Multipart/file upload handler nếu YAML đến từ file.
-- Consumer nhận message nếu YAML được gửi qua broker.
-- Bounded stream khi ứng dụng đọc file hoặc stream trực tiếp.
+- Reverse proxy or API gateway.
+- HTTP server and request-handling framework.
+- Multipart/file upload handler if YAML comes from a file.
+- Message consumer if YAML arrives via a broker.
+- Bounded stream when the application reads files or streams directly.
 
-Không chỉ dựa vào `Content-Length`: request có thể được truyền theo chunked encoding hoặc qua một lớp trung gian không cung cấp length đáng tin. Server phải thực thi giới hạn số byte thực sự được nhận/đọc.
+Do not rely solely on `Content-Length`: requests can be sent using chunked encoding or through an intermediary that does not provide a reliable length. The server must enforce a limit on the actual bytes received/read.
 
-Ví dụ chính sách ở ingress có thể là:
+Example ingress policies might be:
 
-| Loại dữ liệu | Ví dụ giới hạn cần quyết định |
+| Data type | Example limit to decide |
 |---|---|
-| API config nhỏ | Vài trăm KB hoặc ngưỡng theo schema |
-| File import | Giới hạn MB rõ ràng theo nghiệp vụ |
-| Event message | Giới hạn kích thước từng message ở producer/broker/consumer |
-| Batch lớn | Chia thành nhiều batch hoặc dùng streaming protocol |
+| Small API config | A few hundred KB or threshold per schema |
+| Import file | Explicit MB limit per business requirement |
+| Event message | Per-message size limit at producer/broker/consumer |
+| Large batch | Split into smaller batches or use a streaming protocol |
 
-Các con số phải xuất phát từ payload hợp lệ lớn nhất, số lượng request đồng thời và ngân sách bộ nhớ của ứng dụng. Không có một ngưỡng byte chung phù hợp cho mọi hệ thống.
+Numbers must derive from the largest valid payload, concurrent request volume, and the application's memory budget. No single byte threshold fits every system.
 
-## 7. Anchor và alias: giới hạn trước khi xử lý graph
+## 7. Anchors and aliases: limiting before graph processing
 
-YAML cho phép đặt anchor bằng `&name` và tham chiếu bằng `*name`:
+YAML allows defining anchors with `&name` and referencing them with `*name`:
 
 ```yaml
 defaults: &defaults
@@ -217,40 +217,40 @@ workerB:
   config: *defaults
 ```
 
-Đây là cách hợp lệ để tái sử dụng node. Nhưng payload không tin cậy có thể khai thác alias để làm parser xử lý nhiều tham chiếu và cấu trúc lặp phức tạp.
+This is a valid way to reuse nodes. However, an untrusted payload can exploit aliases to force the parser to process numerous references and complex repeated structures.
 
-SnakeYAML cung cấp `maxAliasesForCollections` trong `LoaderOptions` để giới hạn alias tham chiếu collection. Cấu hình:
+SnakeYAML provides `maxAliasesForCollections` in `LoaderOptions` to limit aliases referencing collections. Configuration:
 
 ```java
 LoaderOptions options = new LoaderOptions();
 options.setMaxAliasesForCollections(10);
 ```
 
-Ngưỡng này nên được chọn theo nhu cầu thực tế. Nếu file YAML hợp lệ không dùng alias, cân nhắc cấm alias theo semantics được tài liệu hóa của version SnakeYAML đang dùng. Nếu file cấu hình nội bộ cần anchor, cho phép số lượng nhỏ và kiểm tra test.
+This threshold should be chosen according to real needs. If valid YAML files do not use aliases, consider forbidding aliases per the documented semantics of the SnakeYAML version in use. If internal configuration files need anchors, allow a small number and cover them with tests.
 
-### 7.1. Alias không phải là giới hạn tổng node
+### 7.1. Alias limit is not a total node limit
 
-Alias limit chỉ kiểm soát một khía cạnh của YAML. Nó không giới hạn tổng số mapping entry, tổng số scalar hoặc tổng số item trong sequence. Một file không dùng alias vẫn có thể chứa collection rất lớn.
+The alias limit controls only one aspect of YAML. It does not limit total mapping entries, total scalars, or total items in a sequence. A file using no aliases can still contain a massive collection.
 
-Do đó, cần kết hợp body byte limit, code point limit, nesting depth và giới hạn record ở application layer.
+Therefore, combine body byte limits, code point limits, nesting depth, and application-layer record limits.
 
-### 7.2. Recursive alias và graph vòng
+### 7.2. Recursive aliases and cyclic graphs
 
-YAML có thể mô tả tham chiếu vòng thông qua anchor/alias trong những cấu trúc được parser cho phép. Không nên giả định mọi object graph vòng đều phù hợp với DTO hoặc domain model.
+YAML can describe circular references through anchors/aliases in structures allowed by the parser. Do not assume every cyclic object graph fits DTOs or domain models.
 
-Nếu ứng dụng không cần recursive structure, từ chối cấu trúc không phù hợp hoặc chuyển sang schema không cho phép vòng. Nếu cần hỗ trợ, hãy xác định rõ giới hạn node, depth và cách Jackson binding biểu diễn tham chiếu; không để graph tùy ý đi sâu vào logic nghiệp vụ.
+If the application does not need recursive structures, reject inappropriate structures or switch to a schema that disallows cycles. If support is needed, explicitly define node limits, depth limits, and how Jackson binding represents references; do not allow arbitrary graphs to penetrate deep into business logic.
 
-## 8. Giới hạn nesting depth
+## 8. Limiting nesting depth
 
-Nesting sâu có thể làm tăng chi phí parser, binder và validator. Một YAML payload có thể lồng mapping/sequence rất nhiều tầng dù tổng byte không quá lớn.
+Deep nesting can increase parser, binder, and validator overhead. A YAML payload can nest mappings/sequences many levels deep even when total bytes are not large.
 
-Đặt giới hạn trong SnakeYAML:
+Set the limit in SnakeYAML:
 
 ```java
 options.setNestingDepthLimit(50);
 ```
 
-Và, khi parser version hỗ trợ, đặt giới hạn Jackson Core:
+And, when supported by the parser version, set the Jackson Core limit:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -258,23 +258,23 @@ StreamReadConstraints constraints = StreamReadConstraints.builder()
         .build();
 ```
 
-Hai giới hạn không nên bị xem là cùng một phép đo nội bộ. SnakeYAML kiểm soát nesting trong quá trình phân tích YAML; Jackson Core kiểm soát nesting token trong quá trình đọc. Cấu trúc YAML như anchor/alias, document boundary và cách parser phát token có thể khiến hai phép đo không hoàn toàn tương đương.
+The two limits should not be treated as the exact same internal measurement. SnakeYAML controls nesting during YAML syntax analysis; Jackson Core controls token nesting during reading. YAML constructs such as anchors/aliases, document boundaries, and how the parser emits tokens can make the two measurements not strictly equivalent.
 
-Chọn ngưỡng đủ cho schema hợp lệ và kiểm thử một payload vừa dưới ngưỡng lẫn một payload vượt ngưỡng. Nếu một cấu trúc nghiệp vụ chỉ cần 4-5 tầng, không có lý do cho phép hàng nghìn tầng.
+Choose a threshold sufficient for valid schemas and test both a payload just below the threshold and one exceeding it. If a business structure only needs 4–5 levels, there is no reason to allow thousands of levels.
 
-## 9. Giới hạn string và number
+## 9. Limiting strings and numbers
 
-Scalar YAML có thể là plain scalar, quoted scalar hoặc block scalar. Một trường text có thể chứa nhiều dòng:
+YAML scalars can be plain scalars, quoted scalars, or block scalars. A text field can span many lines:
 
 ```yaml
 description: |
-  Đây là nội dung nhiều dòng.
-  Có thể tiếp tục rất dài.
+  This is multiline content.
+  It could continue for a very long time.
 ```
 
-`maxStringLength` của Jackson và `codePointLimit` của SnakeYAML giúp hạn chế một số trường hợp scalar lớn. `maxNumberLength` giúp ngăn số có hàng trăm nghìn chữ số làm parser/binder tốn tài nguyên.
+Jackson's `maxStringLength` and SnakeYAML's `codePointLimit` help curb some large scalar cases. `maxNumberLength` helps prevent numbers with hundreds of thousands of digits from exhausting parser/binder resources.
 
-Ví dụ:
+Example:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -283,7 +283,7 @@ StreamReadConstraints constraints = StreamReadConstraints.builder()
         .build();
 ```
 
-Ngoài giới hạn parser, DTO nên có constraint theo nghiệp vụ:
+Beyond parser limits, DTOs should carry business constraints:
 
 ```java
 public record ImportRow(
@@ -293,28 +293,28 @@ public record ImportRow(
 }
 ```
 
-Giới hạn parser bảo vệ quá trình đọc tổng quát; Bean Validation bảo đảm field có kích thước hợp lệ cho use case. Hai lớp có mục tiêu khác nhau.
+Parser limits protect general reading; Bean Validation ensures fields have valid sizes for the use case. The two layers serve different goals.
 
-## 10. Từ chối duplicate mapping key
+## 10. Rejecting duplicate mapping keys
 
-YAML mapping có thể chứa key trùng:
+YAML mappings can contain duplicate keys:
 
 ```yaml
 role: user
 role: admin
 ```
 
-Nếu parser cho phép duplicate key, giá trị được giữ lại có thể phụ thuộc implementation hoặc cấu hình. Một gateway, validator và service có thể hiểu khác nhau nếu mỗi thành phần xử lý duplicate key khác nhau.
+If the parser allows duplicate keys, which value is kept can depend on implementation or configuration. A gateway, validator, and service might interpret the payload differently if each component handles duplicate keys differently.
 
-Đặt:
+Set:
 
 ```java
 options.setAllowDuplicateKeys(false);
 ```
 
-Khi đó, parser từ chối mapping có key trùng theo hành vi SnakeYAML version đang dùng. Đây là lựa chọn phù hợp cho nhiều cấu hình và payload nghiệp vụ vì mỗi key có một ý nghĩa duy nhất.
+With that, the parser rejects mappings with duplicate keys per the behavior of the SnakeYAML version in use. This is suitable for many configurations and business payloads where each key has a unique meaning.
 
-Không dựa vào thứ tự “giá trị đầu” hoặc “giá trị cuối” để quyết định dữ liệu. Nếu một schema thật sự cần biểu diễn nhiều giá trị cùng tên, hãy dùng sequence:
+Do not rely on "first value" or "last value" ordering to decide data. If a schema genuinely needs to represent multiple values under one name, use a sequence:
 
 ```yaml
 roles:
@@ -322,9 +322,9 @@ roles:
   - admin
 ```
 
-## 11. YAML có nhiều document: giới hạn số document
+## 11. Multi-document YAML: limiting document count
 
-YAML stream có thể chứa nhiều document, phân tách bằng `---`:
+A YAML stream can contain multiple documents separated by `---`:
 
 ```yaml
 ---
@@ -333,11 +333,11 @@ name: first
 name: second
 ```
 
-Một endpoint có thể chỉ chấp nhận đúng một document; một file import có thể chủ đích chứa nhiều record document. Cần định nghĩa contract rõ ràng.
+An endpoint might accept strictly one document; an import file might intentionally contain multiple record documents. An explicit contract must be defined.
 
-Nếu chỉ nhận một document, dùng reader/feature kiểm tra trailing content phù hợp với Jackson YAML version và kiểm thử với nhiều document. `FAIL_ON_TRAILING_TOKENS` có thể giúp phát hiện token thừa sau value được đọc trong các trường hợp parser biểu diễn chúng như trailing token; hãy xác nhận hành vi với YAML multi-document của version cụ thể.
+If only one document is accepted, use a reader/feature that checks trailing content appropriate for your Jackson YAML version and test with multiple documents. `FAIL_ON_TRAILING_TOKENS` can help detect extra tokens after the read value when the parser exposes them as trailing tokens; verify behavior with multi-document YAML on the specific version.
 
-Nếu chấp nhận nhiều document, hãy đọc tuần tự và đặt giới hạn số document:
+If multiple documents are accepted, read them sequentially and set a limit on the number of documents:
 
 ```java
 ObjectReader documentReader = mapper.readerFor(ImportDocument.class);
@@ -356,11 +356,11 @@ try (MappingIterator<ImportDocument> documents =
 }
 ```
 
-Khả năng `readValues()` phân tách YAML document theo mong muốn phụ thuộc parser/module version; cần integration test với separator `---`, document rỗng và end marker `...`. Nếu protocol cần framing nghiêm ngặt, có thể dùng YAML parser/StAX-like event boundary rõ ràng thay vì dựa vào giả định về sequence.
+Whether `readValues()` splits YAML documents as intended depends on the parser/module version; write integration tests with `---` separators, empty documents, and `...` end markers. If a protocol requires strict framing, use explicit YAML parser/StAX-like event boundaries rather than relying on assumptions about sequences.
 
-## 12. Giới hạn tổng số phần tử trong sequence
+## 12. Limiting total elements in a sequence
 
-Một YAML sequence có thể rất lớn:
+A YAML sequence can be very large:
 
 ```yaml
 items:
@@ -369,9 +369,9 @@ items:
   - code: C
 ```
 
-`@Size(max = 500)` trên `List<Item>` chỉ được kiểm tra sau khi Jackson đã tạo list. Với file lớn, nên đọc streaming từng item hoặc chia batch.
+`@Size(max = 500)` on `List<Item>` is only checked after Jackson has constructed the list. For large files, stream item by item or process in batches.
 
-Ví dụ YAML top-level sequence:
+Example of a top-level YAML sequence:
 
 ```yaml
 - code: A
@@ -380,7 +380,7 @@ Ví dụ YAML top-level sequence:
   quantity: 2
 ```
 
-Có thể đọc từng item qua `JsonParser`:
+Items can be read individually via `JsonParser`:
 
 ```java
 try (JsonParser parser = yamlFactory.createParser(inputStream)) {
@@ -401,17 +401,17 @@ try (JsonParser parser = yamlFactory.createParser(inputStream)) {
 }
 ```
 
-Khi parser đang ở token bắt đầu item, `readValue(parser, ImportItem.class)` đọc item hiện tại. Vòng lặp tiếp tục với token tiếp theo. Ví dụ minh họa top-level sequence; nếu YAML có root mapping với property `items`, cần xử lý field name và START_ARRAY tương ứng.
+When the parser is positioned at the start token of an item, `readValue(parser, ImportItem.class)` reads the current item. The loop continues with the next token. The example illustrates a top-level sequence; if YAML has a root mapping with an `items` property, handle the field name and START_ARRAY accordingly.
 
-Streaming giúp không cần giữ toàn bộ list trong heap. Tuy nhiên, `process()` cũng phải có backpressure hoặc batch limit. Nếu mỗi item được đưa vào một list tích lũy không giới hạn, ứng dụng vẫn có thể hết bộ nhớ.
+Streaming avoids holding the entire list in the heap. However, `process()` must also have backpressure or batch limits. If every item is appended to an unbounded accumulator list, the application can still run out of memory.
 
-## 13. Giới hạn số key trong mapping
+## 13. Limiting the number of keys in a mapping
 
-Một mapping có thể có rất nhiều key dù mỗi key/value nhỏ. `LoaderOptions` code point limit giới hạn tổng văn bản, nhưng không thay thế giới hạn số entry theo nghiệp vụ.
+A mapping can have very many keys even when each key/value is small. SnakeYAML's `LoaderOptions` code point limit bounds total text, but does not replace a business limit on entry counts.
 
-Với DTO cố định, Jackson chỉ bind property được mô tả; strict unknown-property policy có thể từ chối key không biết. Nhưng nếu model dùng `Map<String, Object>` hoặc `Map<String, JsonNode>`, mọi key có thể được giữ lại.
+With a fixed DTO, Jackson only binds declared properties; a strict unknown-property policy can reject unknown keys. However, if a model uses `Map<String, Object>` or `Map<String, JsonNode>`, every key may be retained.
 
-Với extension map, sau binding cần kiểm tra:
+For extension maps, check after binding:
 
 ```java
 if (metadata.size() > MAX_METADATA_KEYS) {
@@ -419,13 +419,13 @@ if (metadata.size() > MAX_METADATA_KEYS) {
 }
 ```
 
-Nếu map có thể rất lớn, kiểm tra sau binding vẫn quá muộn. Hãy streaming mapping entries hoặc dùng custom deserializer có counter dừng ngay khi vượt giới hạn. Đừng chấp nhận map động không giới hạn chỉ vì parser có code point limit.
+If a map can be huge, checking after binding is still too late. Stream mapping entries or use a custom deserializer with a counter that stops immediately upon exceeding the limit. Do not accept unbounded dynamic maps merely because the parser has a code point limit.
 
-## 14. Dùng DTO cụ thể và tránh kiểu đích quá rộng
+## 14. Using concrete DTOs and avoiding overly broad target types
 
-Đọc YAML vào `Object`, `Map<String, Object>` hoặc một model có nhiều property không cần thiết làm giảm khả năng kiểm soát schema và lượng object được tạo.
+Reading YAML into `Object`, `Map<String, Object>`, or a model with unnecessary properties reduces schema control and increases object allocation.
 
-Ưu tiên DTO thể hiện hợp đồng:
+Prefer DTOs that express the contract:
 
 ```java
 public record ServiceConfig(
@@ -441,15 +441,15 @@ Deserialize:
 ServiceConfig config = mapper.readValue(yamlInput, ServiceConfig.class);
 ```
 
-DTO cụ thể giúp Jackson biết kiểu đích và giúp ứng dụng kiểm soát property được nhận. Sau binding, chạy Bean Validation và kiểm tra business rule.
+A concrete DTO tells Jackson the target types and lets the application control accepted properties. After binding, run Bean Validation and business rule checks.
 
-Nếu cần YAML linh hoạt, dùng `JsonNode` hoặc `Map<String, JsonNode>` trong một vùng extension được giới hạn. Tránh cho payload quyết định class Java cần khởi tạo.
+If flexible YAML is required, use `JsonNode` or `Map<String, JsonNode>` within a bounded extension region. Avoid letting the payload decide which Java class to instantiate.
 
-## 15. Kiểm soát polymorphic typing khi đọc YAML
+## 15. Controlling polymorphic typing when reading YAML
 
-YAML có tag syntax như `!custom` hoặc các tag theo URI. Jackson YAML chuyển dữ liệu parser thành token Databind; không nên nhầm tag YAML với một cơ chế an toàn để chọn Java class.
+YAML has tag syntax such as `!custom` or URI-based tags. Jackson YAML translates parser data into Databind tokens; do not mistake YAML tags for a safe mechanism for selecting Java classes.
 
-Nếu model dùng polymorphic deserialization, hãy dùng logical type ID với subtype allowlist:
+If a model uses polymorphic deserialization, use logical type IDs with a subtype allowlist:
 
 ```java
 @JsonTypeInfo(
@@ -472,15 +472,15 @@ kind: http
 url: https://example.test/data
 ```
 
-Không bật default typing rộng hoặc cho phép class name tùy ý từ YAML không tin cậy. Giữ `FAIL_ON_INVALID_SUBTYPE` để type ID không được hỗ trợ bị từ chối.
+Do not enable broad default typing or allow arbitrary class names from untrusted YAML. Keep `FAIL_ON_INVALID_SUBTYPE` enabled so unsupported type IDs are rejected.
 
-Nếu ứng dụng dùng SnakeYAML trực tiếp để tạo object thay vì chỉ dùng Jackson YAML parser, hãy chọn constructor an toàn như `SafeConstructor` cho dữ liệu không tin cậy và không dùng constructor cho phép arbitrary Java class tags. Cách dùng SnakeYAML trực tiếp khác với Jackson Databind; hãy đánh giá đúng đường code đang chạy.
+If the application uses SnakeYAML directly to construct objects rather than just via Jackson's YAML parser, choose a safe constructor like `SafeConstructor` for untrusted data and do not use constructors that allow arbitrary Java class tags. Using SnakeYAML directly differs from Jackson Databind; evaluate the exact code path running.
 
-## 16. Phân biệt YAML parser với SnakeYAML object construction
+## 16. Distinguishing the YAML parser from SnakeYAML object construction
 
-`jackson-dataformat-yaml` dùng SnakeYAML ở tầng parser để đọc cấu trúc YAML, sau đó Jackson Databind ánh xạ token sang target Java type. Đây không giống việc gọi trực tiếp `new Yaml().load(...)` để SnakeYAML tự tạo object theo constructor của nó.
+`jackson-dataformat-yaml` uses SnakeYAML at the parser layer to read YAML structure, and then Jackson Databind maps tokens to target Java types. This is not the same as calling `new Yaml().load(...)` directly so SnakeYAML builds objects via its own constructors.
 
-Nếu codebase có cả hai cách đọc, cần đánh giá riêng:
+If the codebase uses both approaches, evaluate them separately:
 
 **Jackson YAML:**
 
@@ -492,7 +492,7 @@ ObjectMapper mapper = new ObjectMapper(factory);
 Config config = mapper.readValue(input, Config.class);
 ```
 
-**SnakeYAML trực tiếp:**
+**Direct SnakeYAML:**
 
 ```java
 LoaderOptions options = new LoaderOptions();
@@ -503,13 +503,13 @@ Yaml yaml = new Yaml(new SafeConstructor(options));
 Object data = yaml.load(input);
 ```
 
-Với SnakeYAML trực tiếp, `SafeConstructor` giới hạn các loại object được xây dựng theo tập an toàn của thư viện. Sau khi nhận `Object`/map/list, ứng dụng vẫn cần kiểm tra kiểu và schema. Không thay `SafeConstructor` bằng constructor tổng quát cho dữ liệu bên ngoài chỉ để tạo class tùy ý.
+With direct SnakeYAML, `SafeConstructor` restricts built objects to the library's safe set. After receiving an `Object`/map/list, the application must still check types and schema. Do not replace `SafeConstructor` with a general constructor for external data just to instantiate arbitrary classes.
 
-Không trộn hai API trong cùng ví dụ hoặc giả định cấu hình `LoaderOptions` của một `Yaml` instance tự động ảnh hưởng tới `YAMLFactory` khác. Mỗi parser instance cần nhận đúng options.
+Do not mix the two APIs in the same example or assume configuring `LoaderOptions` on a `Yaml` instance automatically affects another `YAMLFactory`. Each parser instance must receive its own options.
 
-## 17. Kiểm soát duplicate key và merge key
+## 17. Controlling duplicate keys and merge keys
 
-YAML có thể dùng merge key `<<` để kế thừa mapping từ anchor:
+YAML can use the merge key `<<` to inherit mappings from an anchor:
 
 ```yaml
 defaults: &defaults
@@ -521,17 +521,17 @@ service:
   timeout: 20
 ```
 
-Merge key có thể tạo ra kết quả mapping cuối cùng khác với việc chỉ đọc từng dòng văn bản. Khi dùng merge key, cần hiểu parser version xử lý precedence và duplicate key như thế nào.
+Merge keys can produce a final mapping result that differs from simply reading lines of text. When using merge keys, understand how your parser version handles precedence and duplicate keys.
 
-`setAllowDuplicateKeys(false)` giúp từ chối duplicate mapping key theo parser. Tuy nhiên, semantics merge key có thể có quy tắc riêng trong SnakeYAML; hãy kiểm thử trường hợp key được kế thừa rồi ghi đè.
+`setAllowDuplicateKeys(false)` helps reject duplicate mapping keys per the parser. However, merge key semantics may have specific rules in SnakeYAML; test cases where a key is inherited and then overridden.
 
-Nếu ứng dụng không cần merge key hoặc anchor, cân nhắc từ chối các cấu trúc đó theo policy của parser hoặc schema. Một YAML subset đơn giản thường dễ validate và vận hành an toàn hơn một dialect đầy đủ không cần thiết.
+If the application does not need merge keys or anchors, consider rejecting those structures via parser policy or schema. A simple YAML subset is usually easier to validate and operate safely than an unnecessary full dialect.
 
-## 18. Kiểm soát YAML scalar resolution
+## 18. Controlling YAML scalar resolution
 
-YAML có thể diễn giải plain scalar theo quy tắc resolver của parser. Các chuỗi như `true`, `false`, một số dạng số, ngày hoặc giá trị kiểu YAML 1.1 có thể được nhận diện khác với kỳ vọng nếu không được quote.
+YAML can interpret plain scalars according to the parser's resolver rules. Strings like `true`, `false`, certain number forms, dates, or YAML 1.1-style values may be recognized differently than expected if unquoted.
 
-Ví dụ:
+Example:
 
 ```yaml
 enabled: yes
@@ -539,7 +539,7 @@ code: 0012
 date: 2026-11-12
 ```
 
-Tùy YAML version/resolver và SnakeYAML version, các giá trị plain scalar có thể được token hóa thành boolean, number hoặc kiểu scalar khác thay vì string thuần. Nếu một field là mã định danh, hãy quote để thể hiện rõ là string:
+Depending on the YAML version/resolver and SnakeYAML version, plain scalars may be tokenized as booleans, numbers, or other scalar types instead of plain strings. If a field is an identifier, quote it to explicitly indicate a string:
 
 ```yaml
 enabled: true
@@ -547,29 +547,29 @@ code: "0012"
 date: "2026-11-12"
 ```
 
-Không dựa vào resolver mặc định để bảo vệ kiểu dữ liệu. DTO, coercion policy và test phải xác nhận token được ánh xạ đúng. Đặc biệt, mã có leading zero thường nên là string, không phải integer.
+Do not rely on the default resolver to safeguard data types. DTOs, coercion policies, and tests must verify that tokens map properly. In particular, codes with leading zeros should usually be strings, not integers.
 
-## 19. Giới hạn thời gian và concurrency
+## 19. Limiting time and concurrency
 
-Giới hạn parser không ngăn được mọi kiểu tiêu tốn CPU. Một số payload có nhiều node nhỏ, nhiều mapping hoặc custom validation đắt đỏ vẫn có thể xử lý lâu.
+Parser limits do not prevent every form of CPU consumption. Some payloads with many small nodes, many mappings, or expensive custom validation can still take a long time to process.
 
-Kết hợp:
+Combine:
 
-- HTTP/read timeout và request deadline.
-- Rate limit theo client/tenant.
-- Giới hạn số YAML parse đồng thời.
-- Thread pool có queue bounded.
-- Giới hạn record/batch size.
-- Giới hạn số query hoặc external call sau khi parse.
-- Circuit breaker và quota ở downstream nếu cần.
+- HTTP/read timeouts and request deadlines.
+- Rate limits per client/tenant.
+- Limits on concurrent YAML parses.
+- Thread pools with bounded queues.
+- Record/batch size limits.
+- Limits on database queries or external calls after parsing.
+- Circuit breakers and downstream quotas if needed.
 
-Không chạy parse file không giới hạn trên thread request quan trọng nếu dữ liệu có thể lớn. Với import job, dùng worker pool có concurrency và queue size rõ ràng; từ chối hoặc đưa file vượt giới hạn vào quarantine.
+Do not run unbounded file parsing on critical request threads if data can be large. For import jobs, use worker pools with explicit concurrency and queue sizes; reject or quarantine files that exceed limits.
 
-## 20. Tránh materialize toàn bộ file nếu không cần
+## 20. Avoid materializing the entire file unnecessarily
 
-Đối với file nhỏ, `readValue()` vào DTO có thể đơn giản và phù hợp. Đối với file lớn, hãy đọc stream theo record/document và xử lý từng phần.
+For small files, `readValue()` into a DTO can be simple and appropriate. For large files, read via streaming by record/document and process in chunks.
 
-So sánh:
+Compare:
 
 ```java
 List<ImportRow> rows = mapper.readValue(
@@ -579,30 +579,30 @@ List<ImportRow> rows = mapper.readValue(
 processAll(rows);
 ```
 
-Với cách này, toàn bộ list và object graph được giữ trong heap.
+With this approach, the entire list and object graph are held in the heap.
 
 Streaming:
 
 ```java
 try (JsonParser parser = yamlFactory.createParser(input)) {
-    // Đọc token và deserialize từng item, sau đó xử lý/ghi theo batch.
+    // Read tokens and deserialize item by item, then process/write in batches.
 }
 ```
 
-Streaming giảm lượng dữ liệu cần giữ cùng lúc, nhưng cần thiết kế xử lý lỗi theo record, transaction/batch và backpressure. Nếu ứng dụng giữ tất cả kết quả hoặc tất cả lỗi trong một list không giới hạn, heap vẫn có thể tăng không kiểm soát.
+Streaming reduces the amount of data kept simultaneously, but requires designing per-record error handling, transactions/batches, and backpressure. If the application stores all results or all errors in an unbounded list, heap usage can still grow uncontrollably.
 
-## 21. Giới hạn số lỗi validation được tích lũy
+## 21. Limiting accumulated validation errors
 
-Một file import lớn có thể chứa rất nhiều record không hợp lệ. Nếu ứng dụng lưu mọi `ConstraintViolation` và mọi raw value vào một collection, báo cáo lỗi cũng có thể trở thành nguồn tiêu tốn bộ nhớ.
+A large import file can contain very many invalid records. If the application stores every `ConstraintViolation` and every raw value in a collection, the error report itself can become a source of memory exhaustion.
 
-Đặt giới hạn:
+Set limits on:
 
-- Số lỗi tối đa lưu trong response hoặc report.
-- Số record tối đa xử lý trong một batch.
-- Kích thước message lỗi.
-- Số ký tự input được giữ lại để chẩn đoán.
+- Maximum errors stored in a response or report.
+- Maximum records processed in a batch.
+- Error message size.
+- Number of input characters retained for diagnostics.
 
-Ví dụ, ứng dụng có thể đếm tổng lỗi nhưng chỉ lưu 100 lỗi đầu tiên:
+For example, the application can count total errors while retaining only the first 100 errors:
 
 ```java
 long totalErrors = 0;
@@ -621,11 +621,11 @@ for (ImportRow row : rows) {
 }
 ```
 
-Trong streaming pipeline, cập nhật counter và report theo batch thay vì giữ toàn bộ record/error. Không ghi nguyên nội dung secret vào error report.
+In a streaming pipeline, update counters and reports per batch instead of keeping all records/errors. Never write raw secret content into error reports.
 
-## 22. Không để validation sau binding trở thành giới hạn duy nhất
+## 22. Do not let post-binding validation be the sole limit
 
-Bean Validation rất hữu ích cho constraint trên DTO:
+Bean Validation is useful for constraints on DTOs:
 
 ```java
 public record ImportConfig(
@@ -634,18 +634,18 @@ public record ImportConfig(
 }
 ```
 
-Nhưng các constraint này chạy sau khi Jackson tạo object. Vì vậy:
+However, these constraints run after Jackson creates objects. Therefore:
 
-- `@Size(max = 100)` không ngăn parser đọc sequence có một triệu item trước khi validate.
-- `@Size(max = 80)` không thay parser string limit nếu scalar có thể rất lớn.
-- `@Max` không giới hạn số chữ số trước khi number được parse nếu parser chưa có `maxNumberLength`.
-- Nested validation không thay nesting depth limit.
+- `@Size(max = 100)` does not stop the parser from reading a sequence of one million items before validation.
+- `@Size(max = 80)` does not replace parser string limits if a scalar can be huge.
+- `@Max` does not limit digit counts before a number is parsed if the parser lacks `maxNumberLength`.
+- Nested validation does not replace a nesting depth limit.
 
-Hãy đặt giới hạn càng sớm càng tốt ở tầng nhận byte và parser; dùng Bean Validation để kiểm tra quy tắc dữ liệu sau binding.
+Enforce limits as early as possible at the byte-ingestion and parser layers; use Bean Validation to check data rules after binding.
 
-## 23. Cấu hình mapper YAML strict cho dữ liệu bên ngoài
+## 23. Strict YAML mapper configuration for external data
 
-Một cấu hình minh họa kết hợp các lớp parser và Databind:
+An illustrative configuration combining parser and Databind layers:
 
 ```java
 LoaderOptions loaderOptions = new LoaderOptions();
@@ -673,47 +673,47 @@ ObjectMapper yamlMapper = new ObjectMapper(factory)
         .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
 ```
 
-Đây là điểm khởi đầu, không phải một cấu hình mặc định phù hợp cho mọi file. Các giá trị `1_000_000`, `20`, `50`, `100_000` và `500` chỉ là ví dụ; điều chỉnh theo schema, file hợp lệ lớn nhất và ngân sách tài nguyên.
+This is a starting point, not a one-size-fits-all default configuration. Values like `1_000_000`, `20`, `50`, `100_000`, and `500` are examples; tune them based on schema, largest valid file, and resource budget.
 
-`FAIL_ON_TRAILING_TOKENS` phù hợp khi contract yêu cầu một root value. Với YAML multi-document, cần kiểm tra cách parser biểu diễn document boundary và dùng reader sequence phù hợp. Không bật một document policy rồi lại dùng nó cho giao thức nhiều document mà không test.
+`FAIL_ON_TRAILING_TOKENS` is appropriate when the contract requires a single root value. With multi-document YAML, verify how the parser represents document boundaries and use an appropriate sequence reader. Do not enable a single-document policy and reuse it for a multi-document protocol without testing.
 
-## 24. Quản lý version Jackson và SnakeYAML
+## 24. Managing Jackson and SnakeYAML versions
 
-Jackson YAML phụ thuộc SnakeYAML. Khi cập nhật version, kiểm tra:
+Jackson YAML depends on SnakeYAML. When updating versions, check:
 
-- Version `jackson-dataformat-yaml` có tương thích với `jackson-core`, `jackson-databind` và `jackson-annotations` không.
-- Version SnakeYAML thực tế có phải version được module yêu cầu không.
-- `LoaderOptions` API có đủ các setter đang dùng không.
-- Hành vi alias, duplicate key, merge key và multi-document có thay đổi không.
-- `StreamReadConstraints` có được thực thi bởi YAML parser của version đó không.
-- Các test malformed/large YAML có tiếp tục bị từ chối ở đúng giới hạn không.
+- Whether the `jackson-dataformat-yaml` version is compatible with `jackson-core`, `jackson-databind`, and `jackson-annotations`.
+- Whether the actual SnakeYAML version matches what the module expects.
+- Whether the `LoaderOptions` API provides all setters in use.
+- Whether alias, duplicate key, merge key, and multi-document behaviors have changed.
+- Whether `StreamReadConstraints` is enforced by the YAML parser of that version.
+- Whether malformed/large YAML tests continue to be rejected at the exact limits.
 
-Dùng Jackson BOM hoặc dependency management của framework để tránh lệch module. Kiểm tra dependency tree để phát hiện SnakeYAML version bắc cầu bị override ngoài dự kiến.
+Use the Jackson BOM or framework dependency management to avoid module drift. Inspect the dependency tree to catch unexpectedly overridden transitive SnakeYAML versions.
 
-Không coi việc nâng dependency là đủ nếu mapper đang bật cấu hình nguy hiểm hoặc không giới hạn payload. Dependency patch và cấu hình runtime là hai lớp bảo vệ bổ trợ nhau.
+Do not treat upgrading dependencies as sufficient if the mapper enables dangerous features or lacks payload limits. Dependency patches and runtime configuration are complementary protective layers.
 
-## 25. Xử lý lỗi khi vượt giới hạn
+## 25. Handling errors when limits are exceeded
 
-Khi payload vượt giới hạn, parser có thể ném exception từ SnakeYAML hoặc Jackson. Không nên trả nguyên stack trace hay nội dung exception nội bộ ra client.
+When a payload exceeds limits, the parser may throw an exception from SnakeYAML or Jackson. Never return raw stack traces or internal exception messages to clients.
 
-Có thể phân loại lỗi theo nhóm:
+Errors can be grouped as follows:
 
-| Nhóm lỗi | Ví dụ | Xử lý ở API/import |
+| Error group | Example | Handling in API/import |
 |---|---|---|
-| Syntax | YAML indentation sai, dấu quote chưa đóng | Báo malformed YAML |
-| Parser limit | Code point, nesting hoặc alias vượt ngưỡng | Báo payload vượt giới hạn |
-| Mapping | Scalar không thể bind vào kiểu Java | Báo field/type không hợp lệ |
-| Schema/validation | Thiếu field, list quá dài, format sai | Báo lỗi validation có field path |
-| Business | Mã tham chiếu không tồn tại, trạng thái không cho phép | Báo lỗi nghiệp vụ cụ thể |
-| Infrastructure | Timeout, stream bị ngắt, storage lỗi | Log correlation ID và xử lý retry theo policy |
+| Syntax | Invalid YAML indentation, unclosed quotes | Report malformed YAML |
+| Parser limit | Code points, nesting, or aliases exceeded | Report payload limit exceeded |
+| Mapping | Scalar cannot bind to Java type | Report invalid field/type |
+| Schema/validation | Missing field, list too long, wrong format | Report validation error with field path |
+| Business | Reference ID does not exist, disallowed state | Report specific business error |
+| Infrastructure | Timeout, interrupted stream, storage failure | Log correlation ID and retry per policy |
 
-Không tiết lộ ngưỡng bảo mật chi tiết nếu điều đó không cần thiết cho client. Có thể trả mã `PAYLOAD_LIMIT_EXCEEDED` cùng thông điệp chung và correlation ID.
+Do not expose detailed security thresholds if unnecessary for the client. Return a code such as `PAYLOAD_LIMIT_EXCEEDED` with a generic message and correlation ID.
 
-## 26. Kiểm thử các giới hạn parser
+## 26. Testing parser limits
 
-Kiểm thử không chỉ payload hợp lệ. Cần tạo input vừa trong giới hạn và input vượt giới hạn cho từng cấu hình quan trọng.
+Do not test only valid payloads. Create inputs just under the limit and inputs exceeding the limit for every critical setting.
 
-### 26.1. Test code point limit
+### 26.1. Testing the code point limit
 
 ```java
 @Test
@@ -725,17 +725,17 @@ void rejectsYamlBeyondCodePointLimit() {
 }
 ```
 
-Mapper test cần cấu hình `setCodePointLimit()` thấp hơn chiều dài input được tạo. Trong test thật, bắt exception parser cụ thể của version đang dùng nếu muốn xác nhận đúng nguyên nhân thay vì chỉ bắt `Exception`.
+The test mapper must configure `setCodePointLimit()` lower than the generated input length. In real tests, catch the specific parser exception of the version in use to verify the exact cause rather than only catching `Exception`.
 
-### 26.2. Test nesting depth
+### 26.2. Testing nesting depth
 
-Tạo YAML lồng sâu hơn ngưỡng `setNestingDepthLimit()` và xác nhận parser từ chối trước khi service xử lý. Nên có một payload ở ngay dưới ngưỡng để tránh cấu hình quá thấp làm hỏng dữ liệu hợp lệ.
+Create YAML nested deeper than `setNestingDepthLimit()` and confirm the parser rejects it before service processing. Include a payload just below the threshold to prevent overly strict limits from breaking valid data.
 
-### 26.3. Test alias limit
+### 26.3. Testing the alias limit
 
-Tạo document dùng anchor/alias collection vượt `maxAliasesForCollections` và xác nhận parser từ chối. Đồng thời test một file hợp lệ dùng số alias trong giới hạn.
+Create a document using collection anchors/aliases exceeding `maxAliasesForCollections` and confirm the parser rejects it. Also test a valid file using an alias count within the limit.
 
-### 26.4. Test duplicate keys
+### 26.4. Testing duplicate keys
 
 ```java
 @Test
@@ -750,67 +750,67 @@ void rejectsDuplicateMappingKeys() {
 }
 ```
 
-Mapper cần `allowDuplicateKeys(false)`. Bắt exception cụ thể theo SnakeYAML/Jackson version nếu cần kiểm tra chính xác loại lỗi.
+The mapper needs `allowDuplicateKeys(false)`. Catch the specific exception for your SnakeYAML/Jackson version if checking the exact error type.
 
-### 26.5. Test số item tối đa
+### 26.5. Testing maximum item count
 
-Với streaming reader, test sequence có đúng `MAX_ITEMS` phải được xử lý; sequence có `MAX_ITEMS + 1` phải dừng và không gọi `process()` cho phần vượt giới hạn. Có thể dùng spy/fake để xác nhận số record đã xử lý.
+With a streaming reader, test that a sequence of exactly `MAX_ITEMS` is processed; a sequence of `MAX_ITEMS + 1` stops and does not call `process()` for the excess portion. Spies/fakes can confirm the processed record count.
 
-## 27. Kiểm thử streaming và backpressure
+## 27. Testing streaming and backpressure
 
-Test streaming cần xác nhận:
+Streaming tests should verify:
 
-- Parser không materialize toàn bộ list vào một collection lớn.
-- Mỗi item được deserialize và xử lý theo thứ tự contract.
-- Counter dừng ngay khi vượt giới hạn.
-- Exception ở một item được xử lý theo policy: dừng file, bỏ record hoặc đưa vào error report có giới hạn.
-- Batch size và queue size không vượt ngưỡng.
-- Input stream/parser được đóng đúng ownership.
+- The parser does not materialize the entire list into a large collection.
+- Each item is deserialized and processed in contract order.
+- Counters stop immediately upon exceeding the limit.
+- Exceptions on one item are handled per policy: abort file, skip record, or add to a bounded error report.
+- Batch size and queue size do not exceed thresholds.
+- Input streams/parsers are closed under proper ownership.
 
-Với file import, có thể dùng một consumer nhận từng record và ghi theo batch. Nếu xử lý bất đồng bộ, queue phải bounded; nếu queue không giới hạn, producer streaming vẫn có thể đẩy dữ liệu nhanh hơn consumer và làm heap tăng liên tục.
+For file imports, a consumer can receive individual records and write in batches. If processing is asynchronous, queues must be bounded; if a queue is unbounded, a streaming producer can still push data faster than the consumer and cause heap usage to grow continuously.
 
-## 28. Không log toàn bộ YAML khi parser thất bại
+## 28. Do not log the entire YAML when the parser fails
 
-YAML config có thể chứa password, token, private key, endpoint nội bộ hoặc dữ liệu cá nhân. Khi parser báo lỗi ở một vị trí, tránh log toàn bộ document.
+YAML configs can contain passwords, tokens, private keys, internal endpoints, or personal data. When the parser reports an error at a position, avoid logging the entire document.
 
-Ưu tiên ghi:
+Prefer logging:
 
 - Correlation ID/import ID.
-- Nguồn file hoặc tenant đã được phép log.
-- Kích thước byte và số document/record đã đọc.
-- Loại exception và line/column nếu không làm lộ secret.
-- Mã lỗi và giới hạn đã bị vượt.
+- File source or tenant permitted to be logged.
+- Byte size and number of documents/records read.
+- Exception type and line/column if it does not leak secrets.
+- Error code and the exceeded limit.
 
-Nếu cần giữ file để điều tra, lưu vào quarantine có quyền truy cập hạn chế, retention rõ ràng và mã hóa phù hợp. Không đưa raw YAML vào log line vì nó có thể chứa secret, ký tự điều khiển hoặc nội dung rất lớn.
+If retaining the file for investigation is required, store it in a restricted-access quarantine with explicit retention and suitable encryption. Do not put raw YAML in log lines because it can contain secrets, control characters, or very large content.
 
-## 29. Các lỗi thiết kế thường gặp
+## 29. Common design mistakes
 
-| Cách làm | Rủi ro | Hướng xử lý |
+| Practice | Risk | Remedy |
 |---|---|---|
-| Chỉ giới hạn `Content-Length` | Chunked body hoặc lớp buffer có thể không được giới hạn đúng | Enforce byte count thực tế ở server/stream |
-| Chỉ dùng `@Size` | Collection đã được tạo trước khi validation | Streaming và counter trước khi materialize |
-| Không giới hạn alias | Parser phải xử lý graph tham chiếu phức tạp | `maxAliasesForCollections` phù hợp |
-| Không giới hạn nesting | Payload lồng sâu làm tăng CPU/stack pressure | SnakeYAML nesting limit và Jackson constraints |
-| Chỉ đặt `maxStringLength` | Tổng document hoặc số phần tử vẫn có thể rất lớn | Code point/body byte/record limits |
-| Cho phép duplicate key | Các thành phần có thể hiểu payload khác nhau | `allowDuplicateKeys(false)` |
-| Deserialize toàn bộ file lớn thành List | Heap tăng theo tổng record | Streaming và batch processing |
-| Chỉ dùng mapper mặc định | Parser options không phản ánh policy của ứng dụng | Cấu hình `YAMLFactory` tường minh |
-| Trộn SnakeYAML trực tiếp với Jackson YAML | Options ở parser này không áp dụng parser kia | Cấu hình đúng từng instance |
-| Bật polymorphic typing rộng | YAML có thể ảnh hưởng class runtime được tạo | DTO cụ thể và subtype allowlist |
-| Lưu mọi lỗi import | Error collection có thể lớn không giới hạn | Giới hạn số lỗi lưu và kích thước message |
-| Log raw YAML | Lộ secret và tạo log injection/volume lớn | Redact, sanitize và log metadata |
+| Limiting only `Content-Length` | Chunked bodies or buffers may not be properly bounded | Enforce actual byte count at server/stream |
+| Relying only on `@Size` | Collection is already allocated before validation | Stream and count before materializing |
+| Not limiting aliases | Parser must process complex reference graphs | Set appropriate `maxAliasesForCollections` |
+| Not limiting nesting | Deeply nested payloads spike CPU/stack pressure | SnakeYAML nesting limit and Jackson constraints |
+| Setting only `maxStringLength` | Total document or element count can still be huge | Code point/body byte/record limits |
+| Allowing duplicate keys | Components may interpret the payload differently | `allowDuplicateKeys(false)` |
+| Deserializing large files into a List | Heap grows with total records | Streaming and batch processing |
+| Using only the default mapper | Parser options do not reflect application policy | Configure `YAMLFactory` explicitly |
+| Mixing direct SnakeYAML with Jackson YAML | Options on one parser do not apply to the other | Configure each instance properly |
+| Enabling broad polymorphic typing | YAML can influence runtime classes instantiated | Concrete DTOs and subtype allowlist |
+| Storing all import errors | Error collection can grow unbounded | Cap stored error count and message size |
+| Logging raw YAML | Exposes secrets and causes log injection/high volume | Redact, sanitize, and log metadata |
 
-## 30. Quy trình đọc YAML không tin cậy
+## 30. Pipeline for reading untrusted YAML
 
-Một pipeline có thể được tổ chức như sau:
+A pipeline can be organized as follows:
 
 ```text
-YAML từ client / file / message
+YAML from client / file / message
              |
              v
 Ingress
-- xác thực nguồn
-- giới hạn body bytes
+- authenticate source
+- limit body bytes
 - timeout / rate limit
              |
              v
@@ -827,48 +827,48 @@ Jackson Core constraints
              |
              v
 Jackson Databind
-- DTO cụ thể
+- concrete DTO
 - subtype allowlist
 - unknown/trailing token policy
              |
              v
 Application
-- giới hạn item/key/document
+- item/key/document limits
 - Bean Validation
 - business rules
 - batch/backpressure
              |
              v
-Lưu trữ / xử lý downstream
-- log metadata đã redact
-- error report có giới hạn
+Storage / downstream processing
+- log redacted metadata
+- bounded error report
 ```
 
-Mỗi bước cần một giới hạn đo được và một cách xử lý lỗi. Nếu payload vượt body limit, dừng trước khi parse. Nếu vượt parser limit, không tiếp tục binding. Nếu vượt record limit, dừng stream. Nếu DTO hợp lệ nhưng vi phạm nghiệp vụ, trả lỗi domain tương ứng.
+Each step needs a measurable limit and error handling. If a payload exceeds the body limit, stop before parsing. If it exceeds parser limits, do not proceed to binding. If it exceeds record limits, stop the stream. If the DTO is valid but violates business rules, return the corresponding domain error.
 
-## 31. Checklist cấu hình
+## 31. Configuration checklist
 
-- [ ] Giới hạn byte body ở gateway/HTTP server/file upload.
-- [ ] Không dựa riêng vào `Content-Length`.
-- [ ] Đặt SnakeYAML `codePointLimit` theo payload hợp lệ lớn nhất.
-- [ ] Đặt `maxAliasesForCollections` theo nhu cầu anchor/alias.
-- [ ] Đặt `nestingDepthLimit` ở version SnakeYAML hỗ trợ.
-- [ ] Từ chối duplicate mapping key nếu contract không cần duplicate.
-- [ ] Tắt recursive key nếu không có use case rõ ràng.
-- [ ] Đặt Jackson `StreamReadConstraints` cho depth/string/number khi YAML parser version hỗ trợ.
-- [ ] Quy định một document hay nhiều document; giới hạn document count.
-- [ ] Giới hạn số item/key và dùng streaming cho file lớn.
-- [ ] Dùng DTO cụ thể, không nhận class name tùy ý.
-- [ ] Giữ polymorphic subtype allowlist và fail khi type ID lạ.
-- [ ] Không dùng custom deserializer để gọi database/network hoặc thực hiện side effect.
-- [ ] Chạy Bean Validation và business validation sau binding.
-- [ ] Giới hạn số lỗi được tích lũy trong import report.
-- [ ] Giới hạn timeout, concurrency, queue và batch size.
-- [ ] Không log raw YAML hoặc secret.
-- [ ] Kiểm thử payload vượt từng ngưỡng trên version thư viện thực tế.
+- [ ] Limit body bytes at gateway/HTTP server/file upload.
+- [ ] Do not rely solely on `Content-Length`.
+- [ ] Set SnakeYAML `codePointLimit` based on the largest valid payload.
+- [ ] Set `maxAliasesForCollections` according to anchor/alias needs.
+- [ ] Set `nestingDepthLimit` on supporting SnakeYAML versions.
+- [ ] Reject duplicate mapping keys if the contract does not need duplicates.
+- [ ] Disable recursive keys unless there is a clear use case.
+- [ ] Set Jackson `StreamReadConstraints` for depth/string/number when supported by the YAML parser version.
+- [ ] Specify single document vs. multiple documents; limit document count.
+- [ ] Limit item/key counts and use streaming for large files.
+- [ ] Use concrete DTOs; do not accept arbitrary class names.
+- [ ] Maintain a polymorphic subtype allowlist and fail on unknown type IDs.
+- [ ] Do not use custom deserializers to call databases/networks or perform side effects.
+- [ ] Run Bean Validation and business validation after binding.
+- [ ] Cap the number of errors accumulated in import reports.
+- [ ] Limit timeouts, concurrency, queues, and batch sizes.
+- [ ] Never log raw YAML or secrets.
+- [ ] Test payloads exceeding every threshold on the actual library versions.
 
-## 32. Ghi nhớ
+## 32. Takeaways
 
-Đọc YAML không tin cậy cần giới hạn tài nguyên ở nhiều tầng. SnakeYAML `LoaderOptions` kiểm soát code point, alias, nesting và duplicate key; Jackson Core `StreamReadConstraints` có thể giới hạn token depth, string và number; ingress phải giới hạn byte; application phải giới hạn số document, key, item, batch và lỗi được tích lũy.
+Reading untrusted YAML requires resource limits across multiple layers. SnakeYAML `LoaderOptions` controls code points, aliases, nesting, and duplicate keys; Jackson Core `StreamReadConstraints` can limit token depth, strings, and numbers; ingress must limit bytes; the application must limit documents, keys, items, batches, and accumulated errors.
 
-Không dựa vào Bean Validation để ngăn parser tạo collection quá lớn, không deserialize file lớn thành một list nếu có thể streaming, và không cho payload quyết định class Java tùy ý. Hãy cấu hình `YAMLFactory` với options tường minh, dùng DTO và subtype allowlist, kiểm thử các payload vượt giới hạn và log metadata đã được làm sạch. Khi mỗi lớp có ngưỡng rõ ràng, ứng dụng có thể đọc YAML linh hoạt mà vẫn kiểm soát được bộ nhớ, CPU và thời gian xử lý.
+Do not rely on Bean Validation to stop the parser from building oversized collections, do not deserialize large files into a single list when streaming is possible, and do not let payloads choose arbitrary Java classes. Configure `YAMLFactory` with explicit options, use DTOs and subtype allowlists, test payloads exceeding limits, and log sanitized metadata. When every layer has clear thresholds, the application can read YAML flexibly while keeping memory, CPU, and processing time under control.

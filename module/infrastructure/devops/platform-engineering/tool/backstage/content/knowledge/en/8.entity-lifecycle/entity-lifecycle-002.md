@@ -1,20 +1,20 @@
-# Cập nhật descriptor và xác minh thời điểm dữ liệu có hiệu lực
+# Updating Descriptors and Verifying When Data Takes Effect
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Vòng đời entity**, bạn có thể:
+After this lesson in the **Entity Lifecycle** chapter, you will be able to:
 
-1. Cập nhật `catalog-info.yaml` qua đúng nguồn có thẩm quyền và quy trình review.
-2. Mô tả các mốc từ lúc thay đổi được merge đến khi final entity xuất hiện trong Catalog API.
-3. Phân biệt lịch đồng bộ của entity provider với chu kỳ processing và stitching của Catalog.
-4. Dùng Catalog API để yêu cầu refresh và đọc lại entity nhằm xác nhận dữ liệu đã có hiệu lực.
-5. Điều tra dữ liệu cũ, relation chưa cập nhật, processing error và thay đổi định danh entity.
+1. Update `catalog-info.yaml` through the proper authoritative source and review workflow.
+2. Describe the milestones from when a change is merged until the final entity appears in the Catalog API.
+3. Distinguish an entity provider's sync schedule from the Catalog's processing and stitching cycles.
+4. Use the Catalog API to request a refresh and re-read the entity to confirm the data has taken effect.
+5. Investigate stale data, un-updated relations, processing errors, and entity identity changes.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, Software Catalog là lớp tổng hợp metadata để lập trình viên tìm service, API, owner, System, tài liệu và quan hệ phụ thuộc. Nguồn metadata thường nằm cạnh mã nguồn trong Git, chẳng hạn file `catalog-info.yaml`. Khi file thay đổi, thông tin không nhất thiết xuất hiện ngay lập tức trên portal: Backstage phải phát hiện thay đổi, ingest entity, chạy processing và stitching trước khi final entity được phục vụ. Bài học này hướng dẫn cách cập nhật đúng nguồn và xác minh chính xác thời điểm dữ liệu có hiệu lực.
+In the **DEVOPS_BACKSTAGE** module, the Software Catalog is the metadata aggregation layer enabling developers to find services, APIs, owners, Systems, documentation, and dependencies. The metadata source typically lives alongside source code in Git, such as a `catalog-info.yaml` file. When the file changes, the information does not necessarily appear immediately on the portal: Backstage must detect the change, ingest the entity, and run processing and stitching before the final entity is served. This lesson guides you on updating the right source and verifying the exact point when the data takes effect.
 
-## 1. Descriptor là nguồn khai báo, Catalog là nơi đọc dữ liệu đã xử lý
+## 1. The Descriptor Is the Declarative Source; the Catalog Serves Processed Data
 
-Một Component có thể được khai báo bằng descriptor như sau:
+A Component can be declared with a descriptor like this:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -22,7 +22,7 @@ kind: Component
 metadata:
   name: invoice-api
   title: Invoice API
-  description: API phát hành và tra cứu hóa đơn
+  description: API for issuing and querying invoices
   annotations:
     backstage.io/techdocs-ref: dir:.
     github.com/project-slug: example-org/invoice-api
@@ -35,38 +35,38 @@ spec:
     - resource:default/invoice-db
 ```
 
-File này là hợp đồng khai báo được nhóm sở hữu duy trì. Catalog đọc file từ location hoặc provider đã cấu hình, sau đó xử lý và tạo final entity. Final entity có thể chứa các trường không được viết trực tiếp trong descriptor, chẳng hạn `relations`, UID, ETag, annotation quản lý location và trạng thái xử lý.
+This file is a declarative contract maintained by the owning team. The Catalog reads the file from a configured location or provider, then processes it to produce the final entity. The final entity may contain fields not written directly in the descriptor, such as `relations`, UID, ETag, location management annotations, and processing status.
 
-Vì vậy, khi cần đổi owner, mô tả, lifecycle hoặc dependency, hãy cập nhật descriptor tại nguồn có thẩm quyền. Không chỉnh trực tiếp final entity trong cơ sở dữ liệu Catalog để thay đổi một giá trị do Git quản lý: lần ingest tiếp theo có thể ghi lại kết quả từ nguồn, đồng thời bỏ qua quy trình review và audit.
+Therefore, when you need to change an owner, description, lifecycle, or dependency, update the descriptor at the authoritative source. Do not edit the final entity directly in the Catalog database to change a Git-managed value: the next ingestion run may overwrite it from the source, while also bypassing review and audit workflows.
 
-## 2. Quy trình cập nhật descriptor
+## 2. Descriptor Update Workflow
 
-Với descriptor được quản lý trong Git, một quy trình phổ biến là:
+For descriptors managed in Git, a standard workflow is:
 
-1. Mở đúng repository, branch và đường dẫn `catalog-info.yaml` đang được Catalog sử dụng.
-2. Xác nhận entity ref hiện tại (`kind:namespace/name`) và các entity được tham chiếu.
-3. Sửa các trường cần thay đổi, giữ nguyên những metadata không thuộc phạm vi công việc.
-4. Kiểm tra cú pháp YAML, schema descriptor và các giá trị tham chiếu.
-5. Tạo pull request, review thay đổi theo quy trình của nhóm và merge vào branch mà location/provider theo dõi.
-6. Chờ nguồn Catalog phát hiện thay đổi, sau đó kiểm tra processing và final entity.
+1. Open the exact repository, branch, and `catalog-info.yaml` path used by the Catalog.
+2. Confirm the current entity ref (`kind:namespace/name`) and referenced entities.
+3. Edit the fields that need changing, leaving out-of-scope metadata untouched.
+4. Validate YAML syntax, descriptor schema, and reference values.
+5. Create a pull request, review the change per the team's workflow, and merge into the branch tracked by the location/provider.
+6. Wait for the Catalog source to detect the change, then verify processing and the final entity.
 
-Một số ứng dụng Backstage có thể hiển thị nút **Edit** trên trang entity. Khi tích hợp Git và quyền chỉnh sửa được cấu hình, nút này có thể đưa người dùng tới luồng sửa file nguồn hoặc tạo thay đổi trên Git. Dù thao tác bắt đầu từ portal, thay đổi vẫn cần được lưu vào nguồn có thẩm quyền và tuân theo quy trình review của tổ chức.
+Some Backstage applications may display an **Edit** button on the entity page. When Git integration and edit permissions are configured, this button can direct users to edit the source file or create a change in Git. Even when initiated from the portal, the change must still be saved to the authoritative source and follow the organization's review process.
 
-### Xác nhận đúng file và đúng branch
+### Confirming the Right File and Branch
 
-Một repository có thể có nhiều descriptor hoặc nhiều branch. Trước khi sửa, hãy kiểm tra:
+A repository can have multiple descriptors or multiple branches. Before editing, check:
 
-- Entity đang mở có `metadata.name`, `metadata.namespace` và `kind` nào?
-- Annotation hoặc location metadata cho biết descriptor đến từ URL/path nào?
-- Catalog location trỏ đến branch, thư mục hoặc file nào?
-- Provider có theo dõi đúng repository và branch vừa cập nhật không?
-- Có descriptor trùng `kind`, namespace và name từ nguồn khác không?
+- What `metadata.name`, `metadata.namespace`, and `kind` does the open entity have?
+- Which URL/path do the annotations or location metadata indicate the descriptor comes from?
+- Which branch, directory, or file does the Catalog location point to?
+- Does the provider monitor the exact repository and branch you just updated?
+- Is there a duplicate descriptor with the same `kind`, namespace, and name from another source?
 
-Nếu sửa file không được Catalog ingest, portal sẽ không thay đổi. Nếu có nhiều descriptor cùng định danh, Catalog có thể chỉ xử lý một nguồn và ghi nhận các nguồn còn lại là trùng lặp; cần loại bỏ sự nhập nhằng ở nguồn thay vì liên tục sửa các bản sao.
+If you edit a file that is not ingested by the Catalog, the portal will not change. If multiple descriptors share the same identity, the Catalog may process only one source and record the others as duplicates; eliminate ambiguity at the source rather than repeatedly editing copies.
 
-## 3. Các mốc từ commit đến dữ liệu có hiệu lực
+## 3. Milestones from Commit to Effective Data
 
-Backstage xử lý entity qua ba giai đoạn chính: **ingestion → processing → stitching**. Đây là lý do thời điểm merge thay đổi và thời điểm final entity được cập nhật có thể khác nhau.
+Backstage processes entities through three main stages: **ingestion → processing → stitching**. This is why the merge timestamp and the time the final entity updates can differ.
 
 ```mermaid
 sequenceDiagram
@@ -78,62 +78,62 @@ sequenceDiagram
   participant API as Catalog API
   participant UI as Portal UI
 
-  Dev->>Git: Commit và merge catalog-info.yaml
-  Git-->>Provider: Thay đổi được phát hiện theo cơ chế provider
-  Provider->>Catalog: Cập nhật raw entity
-  Catalog->>Catalog: Validate và chạy processors
-  Catalog->>Stitch: Gửi entity, relations và errors
-  Stitch->>API: Lưu final entity
-  API-->>UI: Trả entity đã xử lý
-  UI-->>Dev: Hiển thị dữ liệu mới
+  Dev->>Git: Commit and merge catalog-info.yaml
+  Git-->>Provider: Change detected per provider mechanism
+  Provider->>Catalog: Update raw entity
+  Catalog->>Catalog: Validate and run processors
+  Catalog->>Stitch: Send entity, relations, and errors
+  Stitch->>API: Persist final entity
+  API-->>UI: Return processed entity
+  UI-->>Dev: Display new data
 ```
 
-### T0 – Thay đổi đã được lưu ở nguồn
+### T0 – Change Saved at the Source
 
-T0 là lúc commit hoặc thay đổi được merge vào branch mà Catalog dự kiến theo dõi. Ở mốc này, Git đã có dữ liệu mới, nhưng chưa thể kết luận Catalog đã đọc được nó.
+T0 is when the commit or change is merged into the branch the Catalog is expected to monitor. At this milestone, Git has the new data, but you cannot yet conclude that the Catalog has read it.
 
-Nếu thay đổi còn nằm trong branch cá nhân hoặc pull request chưa merge, nguồn mà provider đang theo dõi có thể vẫn trả về descriptor cũ. Hãy ghi lại commit SHA, branch và thời điểm merge để có mốc đối chiếu.
+If the change is still on a personal branch or an unmerged pull request, the source monitored by the provider may still return the old descriptor. Record the commit SHA, branch, and merge time as a reference baseline.
 
-### T1 – Provider hoặc location phát hiện thay đổi
+### T1 – Provider or Location Detects the Change
 
-Entity provider là thành phần quyết định lấy dữ liệu từ nguồn bên ngoài bằng cách nào và khi nào. Provider có thể chạy theo lịch, phản ứng với sự kiện, webhook hoặc cơ chế đồng bộ của hệ thống tích hợp. Một số location provider theo dõi thay đổi của location database; các provider khác chủ động quét nguồn theo lịch riêng.
+The entity provider decides how and when to fetch data from external sources. Providers may run on a schedule, react to events, webhooks, or use an integrated system's sync mechanism. Some location providers monitor location database changes; others actively scan sources on their own schedule.
 
-Không có một lịch quét chung áp dụng cho tất cả provider. Cần xem cấu hình và cách triển khai của provider đang dùng. Một lần Git merge thành công không đồng nghĩa provider đã phát sự kiện cập nhật.
+There is no universal scan schedule across all providers. Check the configuration and implementation of the provider in use. A successful Git merge does not automatically mean the provider has emitted an update event.
 
-### T2 – Processing hoàn tất
+### T2 – Processing Completes
 
-Raw entity được đưa qua các policy và processor. Các bước này có thể kiểm tra schema, chuẩn hóa dữ liệu, làm giàu annotation, phát sinh entity con, tạo relation hoặc ghi processing error.
+The raw entity is passed through policies and processors. These steps may validate the schema, normalize data, enrich annotations, emit child entities, create relations, or record processing errors.
 
-Một descriptor có cú pháp YAML hợp lệ vẫn có thể không tạo ra kết quả mong đợi nếu entity ref sai, kind không được phép, trường `spec` không hợp lệ hoặc processor gặp lỗi.
+A syntactically valid YAML descriptor can still fail to produce expected results if an entity ref is wrong, the kind is disallowed, a `spec` field is invalid, or a processor encounters an error.
 
-### T3 – Stitching tạo final entity
+### T3 – Stitching Produces the Final Entity
 
-Stitching kết hợp entity đã xử lý, relation, metadata quản lý và thông tin lỗi thành final entity. Catalog API phục vụ final entity sau khi quá trình này hoàn tất. Đây là mốc phù hợp để xác nhận một thay đổi đã có hiệu lực trong Catalog.
+Stitching combines the processed entity, relations, managed metadata, and error information into the final entity. The Catalog API serves the final entity once this process completes. This is the appropriate milestone for confirming that a change has taken effect in the Catalog.
 
-### T4 – Giao diện hiển thị
+### T4 – UI Renders the Update
 
-Sau khi Catalog API trả dữ liệu mới, giao diện có thể cần tải lại trang hoặc làm mới truy vấn. Cache ở frontend, plugin hoặc proxy cũng có thể khiến người dùng thấy dữ liệu cũ trong thời gian ngắn. Vì vậy khi cần xác minh chính xác, hãy đọc Catalog API trước, rồi mới kiểm tra cách UI trình bày.
+After the Catalog API returns new data, the UI may need a page reload or query refresh. Caches in the frontend, plugins, or proxies may also cause users to see stale data briefly. Therefore, for accurate verification, read from the Catalog API first before checking how the UI displays it.
 
-## 4. Không nhầm lịch provider, processing và stitching
+## 4. Do Not Confuse Provider Schedule, Processing, and Stitching
 
-Các cơ chế này có trách nhiệm khác nhau:
+These mechanisms have distinct responsibilities:
 
-| Cơ chế | Nhiệm vụ | Điều nó không đảm bảo |
+| Mechanism | Responsibility | What It Does Not Guarantee |
 | --- | --- | --- |
-| **Entity provider / location** | Đưa entity mới, cập nhật hoặc xóa từ nguồn có thẩm quyền vào Catalog | Không đảm bảo entity đã processing và stitching xong |
-| **Processing loop** | Chạy policy và processor trên raw entity đã ingest | Không tự quyết định thời điểm mọi nguồn ngoài được quét |
-| **Stitching worker** | Tổng hợp processed entity, relation và errors thành final entity | Không thay thế việc lấy dữ liệu mới từ nguồn |
-| **Frontend/plugin refresh** | Đọc lại dữ liệu để cập nhật giao diện | Không làm cho nguồn Git thay đổi hoặc sửa lỗi processing |
+| **Entity provider / location** | Feeds new, updated, or deleted entities from authoritative sources into the Catalog | Does not guarantee the entity has finished processing and stitching |
+| **Processing loop** | Runs policies and processors on ingested raw entities | Does not determine when all external sources are scanned |
+| **Stitching worker** | Aggregates processed entity, relations, and errors into the final entity | Does not replace fetching new data from the source |
+| **Frontend/plugin refresh** | Re-reads data to update the UI | Does not change the Git source or fix processing errors |
 
-Ví dụ, `catalog.processingInterval` điều khiển chu kỳ processing của Catalog. Nó không phải lịch đồng bộ chung cho tất cả Git, LDAP, CMDB hoặc provider tùy chỉnh. Provider tự quyết định cách và thời điểm phát thay đổi. Giảm processing interval không nhất thiết làm Git được quét nhanh hơn, nhưng có thể tăng tải xử lý và số lần gọi hệ thống ngoài của processor.
+For example, `catalog.processingInterval` controls the Catalog's processing loop interval. It is not a universal sync schedule for all Git, LDAP, CMDB, or custom providers. Each provider decides how and when to emit changes. Lowering the processing interval does not necessarily make Git get scanned faster, but it can increase processing load and external system calls made by processors.
 
-Khi đặt kỳ vọng thời gian cập nhật, hãy xem cả lịch provider, tải processing, thời gian stitching và cache phía giao diện. Không cam kết một con số cố định nếu chưa đo trên môi trường thật.
+When setting expectations for update latency, consider provider schedules, processing load, stitching time, and frontend caching. Do not promise a fixed number without measuring in a real environment.
 
-## 5. Yêu cầu refresh một entity
+## 5. Requesting an Entity Refresh
 
-Catalog API cung cấp endpoint `POST /refresh` để yêu cầu refresh entity theo `entityRef`. Endpoint nằm dưới base path của Catalog API, thường là `/api/catalog`.
+The Catalog API provides the `POST /refresh` endpoint to request an entity refresh by `entityRef`. The endpoint lives under the Catalog API base path, typically `/api/catalog`.
 
-Ví dụ body:
+Example request body:
 
 ```json
 {
@@ -141,7 +141,7 @@ Ví dụ body:
 }
 ```
 
-Ví dụ gọi API:
+Example API call:
 
 ```bash
 curl -X POST "https://portal.example.com/api/catalog/refresh" \
@@ -150,178 +150,178 @@ curl -X POST "https://portal.example.com/api/catalog/refresh" \
   -d '{"entityRef":"component:default/invoice-api"}'
 ```
 
-Token phải được cấp theo cơ chế identity và permission của Backstage; ví dụ trên dùng biến môi trường để tránh ghi token thật vào lệnh. Base URL và yêu cầu xác thực tùy môi trường.
+The token must be issued according to Backstage's identity and permission mechanisms; the example uses an environment variable to avoid writing real tokens into commands. Base URL and authentication requirements depend on the environment.
 
-**Refresh chỉ là yêu cầu Catalog làm mới entity liên quan.** Response thành công không chứng minh final entity đã cập nhật xong tại thời điểm response được trả về. Vẫn cần đọc lại entity qua Catalog API và kiểm tra trường mong đợi.
+**A refresh is only a request for the Catalog to refresh the relevant entity.** A successful response does not prove the final entity has finished updating at the moment the response is returned. You still need to re-read the entity via the Catalog API and verify the expected fields.
 
-Refresh cũng không sửa descriptor, không merge pull request và không buộc một provider tùy chỉnh phải lấy dữ liệu từ hệ thống ngoài nếu provider đó không hỗ trợ cơ chế tương ứng. Nếu nguồn chưa có thay đổi hoặc provider chưa phát raw entity mới, final entity có thể vẫn giữ dữ liệu trước đó.
+Refresh also does not fix descriptors, merge pull requests, or force a custom provider to fetch data from an external system if that provider does not support such a mechanism. If the source has not changed or the provider has not emitted a new raw entity, the final entity may still retain its previous data.
 
-## 6. Xác minh final entity qua Catalog API
+## 6. Verifying the Final Entity via the Catalog API
 
-Catalog API trả về **final entities**, tức kết quả sau processing và stitching chứ không phải raw entity ban đầu. Endpoint đọc entity theo định danh có dạng:
+The Catalog API returns **final entities**—the result after processing and stitching rather than the initial raw entity. The endpoint to read an entity by identifier takes the form:
 
 ```text
 GET /api/catalog/entities/by-name/{kind}/{namespace}/{name}
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl "https://portal.example.com/api/catalog/entities/by-name/component/default/invoice-api" \
   -H "Authorization: Bearer $BACKSTAGE_TOKEN"
 ```
 
-Khi kiểm tra, đối chiếu các phần sau:
+When verifying, cross-check the following sections:
 
-| Trường | Cần xác minh |
+| Field | What to Verify |
 | --- | --- |
-| `kind`, `metadata.namespace`, `metadata.name` | Đúng entity và đúng định danh mong đợi |
-| `metadata.title`, `metadata.description`, `metadata.tags` | Các metadata vừa sửa đã xuất hiện |
-| `metadata.annotations` | Annotation nguồn có giá trị mới; annotation quản lý location phản ánh nguồn thực tế |
-| `spec.owner`, `spec.lifecycle`, `spec.system` | Các trường khai báo đã được cập nhật |
-| `relations` | Quan hệ `ownedBy`, `partOf`, `dependsOn`, `providesApi` hoặc `consumesApi` phản ánh descriptor mới |
-| `status` | Có processing error hoặc thông tin cảnh báo cần xử lý không |
+| `kind`, `metadata.namespace`, `metadata.name` | Correct entity and expected identity |
+| `metadata.title`, `metadata.description`, `metadata.tags` | Edited metadata appears |
+| `metadata.annotations` | Source annotations have new values; location-management annotations reflect the actual source |
+| `spec.owner`, `spec.lifecycle`, `spec.system` | Declared fields are updated |
+| `relations` | `ownedBy`, `partOf`, `dependsOn`, `providesApi`, or `consumesApi` relations reflect the new descriptor |
+| `status` | Whether there are processing errors or warnings to resolve |
 
-Nếu chỉ cần xác minh một số trường, Catalog API có hỗ trợ truy vấn và chọn field trong các endpoint phù hợp. Khi kiểm tra toàn diện, lấy entity đầy đủ để không bỏ sót quan hệ hoặc thông tin lỗi.
+If you only need to verify specific fields, the Catalog API supports filtering and field selection on appropriate endpoints. For thorough checks, fetch the full entity so you do not miss relations or error details.
 
-### Ví dụ thay đổi owner
+### Example Owner Change
 
-Trước khi cập nhật:
+Before update:
 
 ```yaml
 spec:
   owner: group:default/team-billing
 ```
 
-Sau khi merge thay đổi:
+After merging the change:
 
 ```yaml
 spec:
   owner: group:default/team-finance
 ```
 
-Khi thay đổi đã có hiệu lực, final entity cần có `spec.owner` trỏ tới `group:default/team-finance` và relation `ownedBy` có `targetRef` tương ứng. Entity Group `team-finance` cũng cần tồn tại để trang owner có thể điều hướng đúng.
+Once the change takes effect, the final entity should have `spec.owner` pointing to `group:default/team-finance` and an `ownedBy` relation with the matching `targetRef`. The `team-finance` Group entity must also exist so the owner page navigates properly.
 
-Nếu `spec.owner` đã mới nhưng relation chưa như mong đợi, hãy xem processing error, entity đích và custom processor. Không sửa tay `relations` trong response hay cơ sở dữ liệu.
+If `spec.owner` is updated but the relation is not as expected, check processing errors, the target entity, and custom processors. Do not manually alter `relations` in the response or the database.
 
-## 7. Kiểm tra tính hợp lệ trước khi chờ Catalog
+## 7. Validating Before Waiting for the Catalog
 
-Trước khi merge, nên kiểm tra:
+Before merging, check:
 
-1. YAML parse được và không có lỗi thụt lề hoặc kiểu dữ liệu.
-2. `apiVersion` và `kind` đúng với entity.
-3. `metadata.name` và `metadata.namespace` tuân theo quy ước định danh.
-4. Các trường `spec` đúng descriptor format của kind.
-5. Các entity ref như owner, System, API và Resource đúng `kind:namespace/name`.
-6. Entity đích tồn tại hoặc được đăng ký trong cùng luồng đồng bộ.
-7. Annotation trỏ tới repository, tài liệu hoặc tài nguyên đúng.
-8. Thay đổi không đưa secret vào descriptor hoặc metadata công khai.
+1. YAML parses cleanly with no indentation or data-type errors.
+2. `apiVersion` and `kind` are correct for the entity.
+3. `metadata.name` and `metadata.namespace` follow naming conventions.
+4. `spec` fields match the kind's descriptor format.
+5. Entity refs such as owner, System, API, and Resource follow `kind:namespace/name`.
+6. Target entities exist or are registered in the same sync flow.
+7. Annotations point to the right repository, documentation, or resources.
+8. The change does not introduce secrets into the descriptor or public metadata.
 
-Catalog API có endpoint `POST /validate-entity` để kiểm tra một entity đầu vào theo schema. Đây là một lớp kiểm tra hữu ích trong công cụ phát triển hoặc CI, nhưng không thay thế việc kiểm tra provider có nạp đúng nguồn hay relation đích có thực sự tồn tại sau processing.
+The Catalog API provides the `POST /validate-entity` endpoint to validate an input entity against the schema. This is a useful validation layer in developer tooling or CI, though it does not replace verifying whether a provider ingests the right source or whether target relations actually exist after processing.
 
-## 8. Thay đổi định danh entity cần được xử lý riêng
+## 8. Entity Identity Changes Require Special Handling
 
-Entity ref được tạo từ `kind`, `metadata.namespace` và `metadata.name`. Ví dụ:
+An entity ref is formed from `kind`, `metadata.namespace`, and `metadata.name`. Example:
 
 ```text
 component:default/invoice-api
 ```
 
-Nếu đổi `metadata.title` hoặc `description`, entity ref vẫn giữ nguyên. Nếu đổi `metadata.name`, `metadata.namespace` hoặc `kind`, entity ref thay đổi. Đây là thay đổi danh tính của entity trong Catalog, không đơn thuần là sửa nhãn hiển thị.
+Changing `metadata.title` or `description` keeps the entity ref unchanged. Changing `metadata.name`, `metadata.namespace`, or `kind` changes the entity ref. This is an identity change in the Catalog, not merely editing a display label.
 
-Khi đổi định danh, cần:
+When changing identity, you need to:
 
-- Xác định entity ref mới và cập nhật mọi descriptor đang tham chiếu tới ref cũ.
-- Cập nhật liên kết trong tài liệu, plugin mapping, template output và hệ thống ngoài nếu có.
-- Kiểm tra các nguồn khác có còn phát entity ref cũ không.
-- Theo dõi entity cũ và entity mới trong Catalog, xử lý việc loại bỏ nguồn cũ theo quy trình location/provider.
-- Thông báo cho consumer sử dụng API hoặc liên kết Catalog nếu ref cũ đã được chia sẻ.
+- Determine the new entity ref and update every descriptor referencing the old ref.
+- Update links in documentation, plugin mappings, template outputs, and external systems if any.
+- Check whether other sources are still emitting the old entity ref.
+- Track both the old and new entities in the Catalog, and handle removing the old source via location/provider workflows.
+- Notify consumers using the Catalog API or links if the old ref was shared.
 
-Không dùng API xóa entity trực tiếp để thay thế việc sửa nguồn đang quản lý entity. Entity vẫn được một location/provider phát ra có thể xuất hiện trở lại ở lần đồng bộ tiếp theo. Chỉ xóa entity orphan hoặc tháo nguồn theo quy trình phù hợp.
+Do not use direct entity deletion APIs as a substitute for fixing the source managing the entity. An entity still emitted by an active location/provider may reappear on the next sync. Only delete orphaned entities or remove sources using the proper workflow.
 
-## 9. Điều tra khi dữ liệu chưa có hiệu lực
+## 9. Investigating When Data Has Not Taken Effect
 
-| Triệu chứng | Kiểm tra ở đâu | Hướng xử lý |
+| Symptom | Where to Check | Remediation |
 | --- | --- | --- |
-| Git đã merge nhưng Catalog vẫn cũ | Branch, URL location, provider schedule/event | Xác nhận đúng branch/file và provider đã phát hiện thay đổi |
-| Refresh trả thành công nhưng API vẫn cũ | Processing và stitching | Đọc lại sau đó, xem processing error và trạng thái công việc |
-| Entity mới không xuất hiện | Location/provider, validation, allowed kinds | Xác nhận nguồn đã đăng ký, kind được phép và ref hợp lệ |
-| `spec.owner` mới nhưng relation cũ | Processing, entity Group đích, custom processor | Kiểm tra target ref, processing error và final entity |
-| Entity hiển thị nhưng có processing error | Backend processing status/log | Sửa lỗi YAML, policy, processor hoặc nguồn ngoài |
-| UI cũ nhưng Catalog API đã mới | Browser cache, frontend query, plugin cache | Tải lại giao diện hoặc làm mới cache theo cấu hình |
-| Entity cũ vẫn tồn tại sau khi đổi name | Nguồn location/provider cũ và entity ref cũ | Cập nhật mọi reference và loại bỏ nguồn cũ đúng quy trình |
-| Thay đổi chỉ có ở pull request | Branch mà Catalog theo dõi | Merge vào branch được cấu hình hoặc điều chỉnh đúng location |
+| Merged in Git, but Catalog is still stale | Branch, location URL, provider schedule/events | Confirm the right branch/file and that the provider detected the change |
+| Refresh returned success, but API is still stale | Processing and stitching | Re-read later; check processing errors and job status |
+| New entity does not appear | Location/provider, validation, allowed kinds | Confirm source registration, allowed kind, and valid refs |
+| `spec.owner` updated, but relation is old | Processing, target Group entity, custom processors | Check target ref, processing errors, and final entity |
+| Entity appears, but has processing errors | Backend processing status/logs | Fix YAML, policy, processor, or external source errors |
+| UI is stale, but Catalog API is updated | Browser cache, frontend queries, plugin cache | Reload the UI or refresh cache per configuration |
+| Old entity still exists after renaming | Old location/provider source and old entity ref | Update all references and remove the old source properly |
+| Change is only in a pull request | Branch tracked by the Catalog | Merge into the configured branch or adjust the location |
 
-### Trình tự điều tra khuyến nghị
+### Recommended Investigation Flow
 
 ```mermaid
 flowchart TD
-  A["Descriptor đã thay đổi"] --> B{"Đã merge vào đúng branch?"}
-  B -- "Chưa" --> C["Hoàn tất review/merge"]
-  B -- "Rồi" --> D{"Provider/location đã nhận thay đổi?"}
-  D -- "Chưa" --> E["Kiểm tra location, lịch provider, webhook và log"]
-  D -- "Rồi" --> F{"Processing có lỗi?"}
-  F -- "Có" --> G["Sửa schema, ref, policy hoặc processor"]
-  F -- "Không" --> H{"Final entity API đã mới?"}
-  H -- "Chưa" --> I["Kiểm tra stitching và trạng thái Catalog"]
-  H -- "Rồi" --> J{"UI đã mới?"}
-  J -- "Chưa" --> K["Kiểm tra cache và truy vấn frontend/plugin"]
-  J -- "Rồi" --> L["Xác nhận thay đổi có hiệu lực"]
+  A["Descriptor changed"] --> B{"Merged to the right branch?"}
+  B -- "No" --> C["Complete review/merge"]
+  B -- "Yes" --> D{"Provider/location received change?"}
+  D -- "No" --> E["Check location, provider schedule, webhooks, and logs"]
+  D -- "Yes" --> F{"Any processing errors?"}
+  F -- "Yes" --> G["Fix schema, refs, policies, or processors"]
+  F -- "No" --> H{"Final entity API updated?"}
+  H -- "No" --> I["Check stitching and Catalog status"]
+  H -- "Yes" --> J{"UI updated?"}
+  J -- "No" --> K["Check caching and frontend/plugin queries"]
+  J -- "Yes" --> L["Confirm change is effective"]
 ```
 
-Đường điều tra này giúp tách biệt lỗi ở nguồn, lỗi đồng bộ, lỗi processing và lỗi hiển thị. Chỉ nên kết luận thay đổi có hiệu lực khi final entity trong Catalog API phản ánh dữ liệu mong đợi.
+This investigation path separates source errors, sync errors, processing errors, and rendering errors. Conclude that a change has taken effect only when the final entity in the Catalog API reflects the expected data.
 
-## 10. Theo dõi thời gian cập nhật và độ tin cậy
+## 10. Monitoring Update Latency and Reliability
 
-Với portal được dùng rộng rãi, nhóm Platform Engineering nên đo thời gian từ lúc thay đổi được merge đến lúc final entity phản ánh thay đổi.
+For widely used portals, the Platform Engineering team should measure the time from when a change is merged until the final entity reflects it.
 
-Một cách đo:
+One way to measure:
 
-1. Ghi commit SHA và thời điểm merge (T0).
-2. Ghi thời điểm provider/location phát hiện hoặc phát raw entity (T1), nếu integration có cung cấp event/log.
-3. Ghi thời điểm processing/stitching hoàn tất hoặc thời điểm API lần đầu trả dữ liệu mới (T2/T3).
-4. Tính độ trễ tổng `T3 - T0`; phân tích riêng độ trễ provider và độ trễ processing khi có dữ liệu.
-5. Theo dõi phân vị p50/p95, tỷ lệ cập nhật thành công, processing error và số entity stale quá ngưỡng nội bộ.
+1. Record the commit SHA and merge timestamp (T0).
+2. Record when the provider/location detects or emits the raw entity (T1), if the integration provides events/logs.
+3. Record when processing/stitching finishes or when the API first returns the new data (T2/T3).
+4. Compute total latency `T3 - T0`; break down provider latency and processing latency separately when data is available.
+5. Track p50/p95 percentiles, update success rates, processing errors, and entities stale beyond internal thresholds.
 
-Không phải mọi provider đều cung cấp timestamp chi tiết cho từng mốc. Nếu chưa có, có thể bắt đầu bằng cách so sánh thời điểm merge với lần đầu Catalog API trả giá trị mới, sau đó bổ sung observability cho provider và backend.
+Not every provider supplies detailed timestamps for every milestone. If unavailable, start by comparing the merge time against when the Catalog API first returns the new value, then add observability to providers and the backend.
 
-Không đặt một SLA chung trước khi đo tải và cấu hình. `processingInterval`, `stitchingStrategy.pollingInterval`, lịch provider, rate limit của Git và kích thước Catalog đều ảnh hưởng tới thời gian thực tế. Giảm interval quá thấp có thể làm tăng tải hoặc chạm rate limit mà không giải quyết được nút thắt ở provider.
+Do not set a universal SLA before measuring load and configuration. `processingInterval`, `stitchingStrategy.pollingInterval`, provider schedules, Git rate limits, and Catalog size all affect actual latency. Setting intervals too low can increase load or hit rate limits without resolving bottlenecks at the provider.
 
-## 11. Bài thực hành
+## 11. Hands-on Exercise
 
-**Bối cảnh:** Component `invoice-api` đang có owner là `team-billing`, lifecycle `production` và phụ thuộc `invoice-db`. Nhóm quyết định chuyển owner sang `team-finance`, đổi mô tả và bổ sung quan hệ tới API `customer-api`.
+**Context:** Component `invoice-api` currently has owner `team-billing`, lifecycle `production`, and depends on `invoice-db`. The team decides to transfer ownership to `team-finance`, update the description, and add a relation to the `customer-api` API.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết phần `spec` trước và sau khi cập nhật trong `catalog-info.yaml`.
-2. Liệt kê các kiểm tra cần thực hiện trước khi tạo pull request.
-3. Vẽ hoặc mô tả mốc T0, T1, T2, T3 từ merge đến final entity.
-4. Viết request `POST /api/catalog/refresh` với entity ref chính xác.
-5. Viết request `GET /api/catalog/entities/by-name/component/default/invoice-api` và chỉ ra các trường cần so sánh.
-6. Mô tả cách xử lý nếu owner mới đã xuất hiện trong `spec` nhưng relation chưa cập nhật.
-7. Đề xuất metric để đo p95 thời gian từ merge tới khi Catalog API trả dữ liệu mới.
+1. Write the `spec` section before and after the update in `catalog-info.yaml`.
+2. List the checks to perform before creating the pull request.
+3. Draw or describe milestones T0, T1, T2, and T3 from merge to final entity.
+4. Write the `POST /api/catalog/refresh` request with the exact entity ref.
+5. Write the `GET /api/catalog/entities/by-name/component/default/invoice-api` request and identify the fields to compare.
+6. Describe how to troubleshoot if the new owner appears in `spec` while the relation has not updated.
+7. Propose a metric to measure p95 latency from merge until the Catalog API returns the new data.
 
-**Tiêu chí hoàn thành:** người học xác định đúng nguồn có thẩm quyền, không sửa final entity trực tiếp, phân biệt refresh request với refresh completion, và có bằng chứng từ Catalog API trước khi thông báo thay đổi đã có hiệu lực.
+**Completion criteria:** Learners identify the right authoritative source, do not edit the final entity directly, distinguish a refresh request from refresh completion, and gather evidence from the Catalog API before announcing that the change has taken effect.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao merge pull request chưa đủ để kết luận entity đã cập nhật trong Catalog?
-2. Entity provider khác processing loop ở trách nhiệm nào?
-3. `catalog.processingInterval` có điều khiển lịch quét của mọi provider không?
-4. `POST /refresh` có đảm bảo final entity đã mới ngay khi trả response không?
-5. Vì sao cần đọc final entity từ Catalog API sau khi yêu cầu refresh?
-6. Thay đổi `metadata.name` khác gì thay đổi `metadata.title`?
-7. Vì sao không nên xóa entity đang được location/provider duy trì bằng thao tác xóa trực tiếp?
+1. Why is merging a pull request not enough to conclude an entity has updated in the Catalog?
+2. How does an entity provider differ in responsibility from the processing loop?
+3. Does `catalog.processingInterval` control the scan schedule of every provider?
+4. Does `POST /refresh` guarantee the final entity is already updated when the response returns?
+5. Why should you read the final entity from the Catalog API after requesting a refresh?
+6. How does changing `metadata.name` differ from changing `metadata.title`?
+7. Why should you not delete an entity maintained by a location/provider via direct deletion?
 
-**Gợi ý:** provider quyết định khi nào lấy và phát dữ liệu; processing xử lý raw entity; stitching tạo final entity; processing interval không thay lịch provider; refresh là yêu cầu xử lý; Catalog API trả final entity; name thuộc entity ref còn title là nhãn hiển thị; entity được nguồn sống phát ra có thể xuất hiện lại nếu xóa không đúng nguồn.
+**Hints:** providers decide when to fetch and emit data; processing handles raw entities; stitching builds final entities; processing interval does not replace provider schedules; refresh is a processing request; Catalog API returns final entities; name belongs to the entity ref whereas title is a display label; entities emitted by an active source can reappear if deleted without addressing the source.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — ingestion, processing, stitching và thời điểm final entity xuất hiện.
-- [Backstage – Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/) — đọc final entity, truy vấn theo entity ref, refresh và validate.
-- [Backstage – Refresh Entity API](https://backstage.io/docs/features/software-catalog/api/refresh-entity/) — yêu cầu refresh một entity bằng `entityRef`.
-- [Backstage – Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/) — location, provider, processing interval và stitching strategy.
-- [Backstage – External Integrations](https://backstage.io/docs/features/software-catalog/external-integrations/) — lựa chọn entity provider, processor và incremental provider.
-- [Backstage – Update a Component](https://backstage.io/docs/next/getting-started/update-a-component/) — sửa `catalog-info.yaml` và cập nhật component qua Git.
+- [Backstage – The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — ingestion, processing, stitching, and when final entities appear.
+- [Backstage – Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/) — reading final entities, querying by entity ref, refreshing, and validating.
+- [Backstage – Refresh Entity API](https://backstage.io/docs/features/software-catalog/api/refresh-entity/) — requesting a refresh for an entity via `entityRef`.
+- [Backstage – Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/) — locations, providers, processing interval, and stitching strategy.
+- [Backstage – External Integrations](https://backstage.io/docs/features/software-catalog/external-integrations/) — choosing entity providers, processors, and incremental providers.
+- [Backstage – Update a Component](https://backstage.io/docs/next/getting-started/update-a-component/) — editing `catalog-info.yaml` and updating a component via Git.
 
-Ví dụ trong bài là luồng tham khảo. Cơ chế phát hiện thay đổi, lịch provider, quyền API và thời gian đồng bộ cần được xác minh theo provider, phiên bản Backstage và cấu hình thực tế của tổ chức.
+The examples in this lesson are reference flows. Change detection mechanisms, provider schedules, API permissions, and sync latency should be verified against your provider, Backstage version, and organization's actual configuration.

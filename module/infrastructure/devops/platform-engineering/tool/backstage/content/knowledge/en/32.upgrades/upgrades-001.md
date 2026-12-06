@@ -1,111 +1,111 @@
-# Quản lý phiên bản Backstage cùng tập package tương thích
+# Managing Backstage Versions with a Compatible Package Set
 
-**Chương: Nâng cấp**
+**Chapter: Upgrades**
 
-Backstage là một nền tảng mở rộng bằng nhiều package: core, frontend, backend, plugin chính thức và plugin nội bộ. Một portal có thể chạy ổn định trong thời gian dài nhưng dần phát sinh rủi ro khi package bị lệch phiên bản, plugin không còn tương thích, runtime Node.js thay đổi hoặc một lần nâng cấp kéo theo migration và thay đổi cấu hình.
+Backstage is an extensible platform composed of many packages: core, frontend, backend, official plugins, and internal plugins. A portal can run reliably for a long time, yet gradually accumulate risk as package versions drift, plugins lose compatibility, the Node.js runtime changes, or an upgrade introduces migrations and configuration changes.
 
-Quản lý phiên bản Backstage vì vậy không đơn giản là đổi số version trong một package.json. Đội platform cần quản lý **một tập package tương thích**, cùng toolchain, plugin, cấu hình, database và quy trình triển khai. Một release train có thể chứa nhiều package với số phiên bản riêng; không nên ép mọi package `@backstage/*` có cùng một số version. Cần dùng cơ chế versioning của Backstage để chọn các package tương thích, sau đó xác minh bằng lockfile, build và kiểm thử của portal.
+Managing Backstage versions is therefore not as simple as changing a version number in a `package.json`. The platform team must manage **a compatible package set**, along with the toolchain, plugins, configuration, database, and deployment process. A release train may contain multiple packages with their own individual version numbers; you should not force all `@backstage/*` packages to have the exact same version number. Use Backstage's versioning mechanism to select compatible packages, then verify them via the lockfile, build, and portal tests.
 
-Bài học thuộc dịch vụ DEVOPS_BACKSTAGE. Mục tiêu là xây dựng quy trình inventory, chọn phiên bản, nâng cấp có kiểm soát, kiểm tra plugin và migration, triển khai theo môi trường, quan sát sau nâng cấp và phục hồi khi có lỗi.
+This lesson belongs to the `DEVOPS_BACKSTAGE` service. The objective is to establish a workflow for inventorying, selecting versions, performing controlled upgrades, testing plugins and migrations, deploying across environments, observing post-upgrade behavior, and recovering when errors occur.
 
-## 1. Vì sao phải quản lý một tập package tương thích?
+## 1. Why Must You Manage a Compatible Package Set?
 
-Một Backstage application thường có nhiều nhóm package:
+A Backstage application typically consists of several package groups:
 
-| Nhóm | Ví dụ | Vai trò |
+| Group | Examples | Role |
 |---|---|---|
-| CLI và tooling | `@backstage/cli` | Build, test, package, version management |
-| Core frontend | `@backstage/core-app-api`, `@backstage/core-components` | Runtime và component dùng chung |
-| Core backend | `@backstage/backend-app-api`, `@backstage/backend-plugin-api` | Backend runtime và extension point |
-| Plugin | Catalog, Scaffolder, TechDocs, Kubernetes | Capability của portal |
-| Plugin frontend | Plugin UI và API client | Hiển thị và gọi backend |
-| Plugin backend | Router, processor, scheduler, integration | Xử lý server-side |
-| Internal packages | Shared UI, policy, custom plugin | Quy tắc riêng của tổ chức |
-| Toolchain | Node.js, Yarn, TypeScript | Build và runtime |
+| CLI and tooling | `@backstage/cli` | Build, test, package, version management |
+| Core frontend | `@backstage/core-app-api`, `@backstage/core-components` | Shared runtime and components |
+| Core backend | `@backstage/backend-app-api`, `@backstage/backend-plugin-api` | Backend runtime and extension points |
+| Plugins | Catalog, Scaffolder, TechDocs, Kubernetes | Portal capabilities |
+| Plugin frontend | Plugin UI and API client | Rendering and calling backend APIs |
+| Plugin backend | Router, processor, scheduler, integration | Server-side processing |
+| Internal packages | Shared UI, policy, custom plugins | Organization-specific rules |
+| Toolchain | Node.js, Yarn, TypeScript | Build and runtime |
 
-Một plugin có thể phụ thuộc vào API của core package, một plugin khác hoặc thư viện bên ngoài. Nâng một package có thể làm thay đổi peer dependency hoặc interface mà package khác đang dùng.
+A plugin may depend on APIs from core packages, another plugin, or external libraries. Upgrading one package can change peer dependencies or interfaces that another package relies on.
 
-Ví dụ: nâng Catalog backend nhưng giữ plugin nội bộ dùng API cũ có thể khiến TypeScript compile fail hoặc plugin khởi động lỗi. Ngược lại, cài được dependency không chứng minh tổ hợp đó tương thích lúc runtime.
+For example, upgrading the Catalog backend while keeping an internal plugin on an older API can cause TypeScript compilation failures or plugin startup errors. Conversely, successfully installing dependencies does not prove that the combination is compatible at runtime.
 
-## 2. Hiểu release line và nguyên tắc version compatibility
+## 2. Understanding Release Lines and Version Compatibility Principles
 
-Backstage phát hành nhiều package theo một nhịp phát hành có phối hợp, nhưng mỗi package vẫn có version riêng. Một tập package tương thích có thể gồm các số version khác nhau. Khi nâng cấp, CLI bump các package `@backstage/*` cùng nhau để giữ dependency relationship giữa chúng; điều này không có nghĩa mọi package phải mang cùng một số version.
+Backstage releases many packages on a coordinated release cadence, yet each package retains its own version number. A compatible package set can consist of different version numbers. During an upgrade, the CLI bumps `@backstage/*` packages together to preserve dependency relationships between them; this does not mean every package must carry the same version number.
 
-Quy tắc:
+Rules:
 
-- Không đặt tất cả package `@backstage/*` về cùng một số version theo cảm tính.
-- Dùng Backstage CLI/versioning workflow để cập nhật các package thuộc release line tương thích.
-- Giữ package nội bộ tương thích với API/peer dependency mà chúng khai báo.
-- Không trộn package từ release line stable với `next`, `alpha` hoặc prerelease nếu chưa có kế hoạch thử nghiệm.
-- Đọc changelog và breaking changes của package có thay đổi.
-- Lưu package manifest và lockfile trong cùng pull request.
+- Do not arbitrarily set all `@backstage/*` packages to the same version number.
+- Use the Backstage CLI/versioning workflow to update packages belonging to a compatible release line.
+- Keep internal packages compatible with the APIs and peer dependencies they declare.
+- Do not mix packages from the `stable` release line with `next`, `alpha`, or prerelease packages without an experimental plan.
+- Read the changelog and breaking changes for packages that have changed.
+- Commit both package manifests and the lockfile in the same pull request.
 
-Version compatibility không chỉ là semver range. Cần kiểm tra peer dependencies, backend API, frontend API, Node.js, package manager, database migration và cấu hình.
+Version compatibility is not just about semver ranges. You must verify peer dependencies, backend APIs, frontend APIs, Node.js, package manager, database migrations, and configuration.
 
-## 3. Phân biệt version khai báo, version được resolve và runtime version
+## 3. Distinguishing Declared, Resolved, and Runtime Versions
 
-Có ba lớp version cần kiểm soát:
+There are three version layers to control:
 
-1. **Declared version:** range được ghi trong package.json, ví dụ exact version hoặc semver range.
-2. **Resolved version:** version thực tế được khóa trong yarn.lock hoặc lockfile tương ứng.
-3. **Runtime artifact:** dependency đã được đóng gói trong image/build đang chạy.
+1. **Declared version:** the range written in `package.json`, such as an exact version or a semver range.
+2. **Resolved version:** the actual version locked in `yarn.lock` or the corresponding lockfile.
+3. **Runtime artifact:** the dependencies actually packaged in the running image/build.
 
-Nếu package.json ghi một range rộng, hai lần cài dependency có thể resolve khác nhau nếu lockfile không được giữ hoặc pipeline cài không theo lockfile. Nếu lockfile đã đổi nhưng image production vẫn là artifact cũ, runtime chưa phản ánh thay đổi.
+If `package.json` specifies a broad range, two dependency installs can resolve differently if the lockfile is not preserved or if the pipeline does not install from the lockfile. If the lockfile has changed while the production image remains an older artifact, the runtime does not yet reflect the change.
 
-Mỗi release nên lưu:
+Each release should record:
 
 - Git commit SHA.
-- package.json và lockfile revision.
-- Node.js và package manager version.
+- `package.json` and lockfile revision.
+- Node.js and package manager version.
 - Backstage CLI version.
 - Container image digest.
-- Build ID và environment.
+- Build ID and environment.
 - Migration/config revision.
 
-Khi có sự cố, các thông tin này giúp xác định chính xác artifact nào đang chạy.
+When an incident occurs, this information helps pinpoint the exact artifact currently running.
 
-## 4. Inventory package trước khi nâng cấp
+## 4. Inventorying Packages Before Upgrading
 
-Trước khi bump version, lập inventory:
+Before bumping versions, compile an inventory:
 
-| Hạng mục | Cần ghi nhận |
+| Item | What to Record |
 |---|---|
 | Backstage app | Repository, app version/release line, commit |
 | CLI | `@backstage/cli` version |
-| Core packages | Tên và version đã resolve |
+| Core packages | Names and resolved versions |
 | Official plugins | Plugin, frontend/backend, version |
-| Internal plugins | Owner, API, peer dependencies, test |
-| Third-party dependencies | Version, advisory, compatibility |
-| Runtime | Node.js version và base image |
-| Package manager | Yarn/npm/pnpm version và lockfile |
+| Internal plugins | Owner, APIs, peer dependencies, tests |
+| Third-party dependencies | Version, advisories, compatibility |
+| Runtime | Node.js version and base image |
+| Package manager | Yarn/npm/pnpm version and lockfile |
 | Database | Engine, schema, migration state |
-| Config | app-config files, secret references, schema |
+| Config | `app-config` files, secret references, schema |
 | Deployment | Helm/Kubernetes manifests, replicas, rollback target |
 
-Có thể dùng package manager để xem dependency tree và package versions. Ví dụ với Yarn:
+You can use the package manager to inspect the dependency tree and package versions. For example, with Yarn:
 
 ~~~bash
 yarn list --pattern '@backstage/'
 yarn backstage-cli --help
 ~~~
 
-Lệnh và output có thể khác theo Yarn và Backstage CLI version. Nếu command không tồn tại trong CLI đang cài, kiểm tra trợ giúp của chính phiên bản đó thay vì cài một CLI mới chỉ để chạy inventory.
+Commands and output may vary depending on your Yarn and Backstage CLI versions. If a command does not exist in the currently installed CLI, check the help output for that exact version rather than installing a newer CLI solely to run an inventory.
 
-## 5. Kiểm tra toolchain trước khi đổi package
+## 5. Checking the Toolchain Before Changing Packages
 
-Backstage build và runtime phụ thuộc vào Node.js, package manager và các native dependency. Một lần nâng package có thể yêu cầu runtime mới hơn.
+Backstage builds and runtimes depend on Node.js, the package manager, and native dependencies. A package upgrade may require a newer runtime.
 
-Kiểm tra:
+Verify:
 
-- Node.js version được dự án và package hỗ trợ.
-- Yarn major/version được repository sử dụng.
-- TypeScript version và compiler options.
-- Python/Docker nếu TechDocs builder hoặc tool khác cần.
-- OS/base image và native library.
-- CI runner image.
-- Local development image và production image có nhất quán không.
+- The Node.js version supported by the project and packages.
+- The Yarn major/minor version used by the repository.
+- The TypeScript version and compiler options.
+- Python/Docker if required by the TechDocs builder or other tools.
+- The OS/base image and native libraries.
+- The CI runner image.
+- Whether the local development image and production image are consistent.
 
-Ví dụ ghi version toolchain:
+Example of recording toolchain versions:
 
 ~~~bash
 node --version
@@ -113,13 +113,13 @@ yarn --version
 yarn backstage-cli --version
 ~~~
 
-Không tự nâng Node.js hoặc Yarn cùng lúc với một đợt package upgrade lớn nếu chưa cần thiết. Tách thay đổi runtime khỏi thay đổi Backstage giúp khoanh vùng nguyên nhân dễ hơn.
+Do not upgrade Node.js or Yarn simultaneously with a major package upgrade unless necessary. Separating runtime changes from Backstage changes makes root-cause isolation much easier.
 
-## 6. Đọc package.json và lockfile đúng cách
+## 6. Reading `package.json` and the Lockfile Properly
 
-Backstage app thường có package.json ở root và package.json riêng trong workspace packages. Xác định package manager và workspace configuration trước khi sửa.
+A Backstage app typically has a root `package.json` and individual `package.json` files inside workspace packages. Identify the package manager and workspace configuration before making edits.
 
-Ví dụ cấu trúc đơn giản:
+Example simplified structure:
 
 ~~~text
 backstage-portal/
@@ -136,191 +136,191 @@ backstage-portal/
         └── package.json
 ~~~
 
-Cấu trúc thực tế có thể khác. Không giả định mọi repository đều dùng đúng layout trên.
+Actual repository structures may differ. Do not assume every repository uses this exact layout.
 
-Kiểm tra:
+Check:
 
-- Dependency được khai báo ở root hay workspace package.
-- Có duplicate dependency không.
-- Package nào là direct dependency và package nào là transitive.
-- Peer dependency warning nào đang tồn tại.
-- Có override/resolution ép version không.
-- Lockfile có được commit và CI có dùng frozen/immutable install không.
-- Script build/test có gọi đúng CLI workspace không.
+- Whether dependencies are declared at the root or in workspace packages.
+- Whether there are duplicate dependencies.
+- Which packages are direct dependencies and which are transitive.
+- Which peer dependency warnings currently exist.
+- Whether there are overrides/resolutions forcing specific versions.
+- Whether the lockfile is committed and CI uses frozen/immutable installs.
+- Whether build/test scripts invoke the correct workspace CLI.
 
-Không xóa lockfile để “giải quyết” lỗi dependency một cách mù quáng. Việc đó có thể cập nhật hàng trăm package ngoài phạm vi cần thiết.
+Never delete the lockfile blindly to "solve" dependency errors. Doing so can update hundreds of packages outside the intended scope.
 
-## 7. Sử dụng Backstage CLI để bump phiên bản
+## 7. Using the Backstage CLI to Bump Versions
 
-Backstage CLI cung cấp workflow quản lý phiên bản cho package Backstage. Trong repository dùng Yarn, lệnh thường dùng là:
+The Backstage CLI provides a version management workflow for Backstage packages. In repositories using Yarn, the typical command is:
 
 ~~~bash
 yarn backstage-cli versions:bump
 ~~~
 
-Mặc định, command cập nhật các package `@backstage/*` theo release line `main`. Có thể chọn `next` để thử release line sớm hơn hoặc chỉ định một version cụ thể đã được phê duyệt. Ví dụ:
+By default, the command updates `@backstage/*` packages according to the `main` release line. You can select `next` to test an earlier release line or specify a specific approved version. For example:
 
 ~~~bash
 yarn backstage-cli versions:bump --release next
 yarn backstage-cli versions:bump --pattern '@{backstage,roadiehq}/*'
 ~~~
 
-Chỉ chạy một lựa chọn phù hợp với mục tiêu của branch; các dòng lệnh trên minh họa những option khác nhau, không phải chuỗi lệnh phải chạy liên tiếp. Có thể dùng `--release <version>` để chọn một release cụ thể đã được phê duyệt. Theo hướng dẫn Backstage hiện tại, `main` là release line chính được cập nhật theo nhịp phát hành hàng tháng, còn `next` là release line sớm hơn với nhịp hàng tuần. Kiểm tra lại lịch và policy trong tài liệu release trước mỗi đợt nâng cấp vì quy trình có thể thay đổi. Downgrade qua nhiều release có thể tạo package mismatch, vì vậy không xem `versions:bump --release` là cơ chế rollback tổng quát.
+Run only the single option appropriate for the branch's goal; the lines above illustrate different options, not commands to be run sequentially. You can use `--release <version>` to select a specific approved release. Per current Backstage guidance, `main` is the primary release line updated on a monthly cadence, while `next` is an earlier release line on a weekly cadence. Re-verify the schedule and policy in the release documentation before each upgrade, as processes may change. Downgrading across multiple releases can cause package mismatches, so do not treat `versions:bump --release` as a general-purpose rollback mechanism.
 
-Nếu repository dùng Backstage Yarn plugin, có thể cài plugin theo hướng dẫn chính thức:
+If the repository uses the Backstage Yarn plugin, you can install it following the official guide:
 
 ~~~bash
 yarn plugin import https://versions.backstage.io/v1/tags/main/yarn-plugin
 ~~~
 
-Plugin này cho phép dùng descriptor `backstage:^` trong package.json và lấy release version tổng thể từ `backstage.json`. Khi áp dụng, commit cả cấu hình plugin và `backstage.json`; bảo đảm file này được đưa vào CI và container build. Xác minh tính tương thích của Yarn version và plugin trước khi chuyển một monorepo hiện hữu.
+This plugin enables using the `backstage:^` descriptor in `package.json` and resolves the overall release version from `backstage.json`. When adopting it, commit both the plugin configuration and `backstage.json`; ensure this file is included in CI and container builds. Verify compatibility between your Yarn version and the plugin before converting an existing monorepo.
 
-Sau khi bump:
+After bumping:
 
-1. Đọc diff package.json ở root và các workspace.
-2. Kiểm tra các package được thêm, bỏ hoặc đổi version.
-3. Xem peer dependency và dependency conflict.
-4. Cài dependency theo lockfile/workspace.
-5. Xem diff yarn.lock.
-6. Xác nhận không có package prerelease ngoài dự kiến.
-7. Kiểm tra dependency deduplication bằng lệnh phù hợp với Yarn đang dùng; CLI mới không còn cung cấp `versions:check`.
+1. Review the `package.json` diffs at the root and across workspaces.
+2. Check which packages were added, removed, or changed in version.
+3. Inspect peer dependencies and dependency conflicts.
+4. Install dependencies according to the lockfile/workspace.
+5. Review the `yarn.lock` diff.
+6. Confirm there are no unexpected prerelease packages.
+7. Check dependency deduplication using the appropriate command for your Yarn version; newer CLIs no longer provide `versions:check`.
 
-Không dùng lệnh bump như một thao tác tự động không cần review. CLI giúp chọn version set; đội platform vẫn phải xác minh compatibility của plugin nội bộ và môi trường runtime.
+Do not treat the bump command as an automated operation requiring no review. The CLI helps select a version set; the platform team must still verify compatibility for internal plugins and runtime environments.
 
-## 8. Chọn chiến lược nâng cấp: patch, minor hay major
+## 8. Choosing an Upgrade Strategy: Patch, Minor, or Major
 
-| Loại thay đổi | Đặc điểm | Cách tiếp cận |
+| Change Type | Characteristics | Approach |
 |---|---|---|
-| Patch | Sửa lỗi/vulnerability, thường ít thay đổi API | Gom theo batch nhỏ, chạy regression |
-| Minor | Có thể thêm capability hoặc thay đổi tương thích theo semver | Đọc changelog, kiểm tra peer deps và config |
-| Major | Có khả năng breaking API hoặc migration lớn | Lập migration plan riêng, chia bước |
-| Prerelease | API hoặc behavior có thể thay đổi | Chỉ thử ở sandbox/branch riêng |
-| Runtime upgrade | Node.js/package manager/base image đổi | Tách hoặc phối hợp theo ma trận compatibility |
+| Patch | Bug/vulnerability fixes, usually minimal API changes | Group into small batches, run regression tests |
+| Minor | May add capabilities or semver-compatible changes | Read changelog, verify peer deps and config |
+| Major | Likely breaking APIs or large migrations | Create a dedicated migration plan, break into phases |
+| Prerelease | APIs or behavior may still change | Test only in a sandbox or separate branch |
+| Runtime upgrade | Node.js/package manager/base image changes | Separate or coordinate via a compatibility matrix |
 
-Không đánh giá rủi ro chỉ theo chữ patch/minor/major. Một plugin nội bộ có thể thay đổi behavior đáng kể trong minor release; một patch của dependency quan trọng có thể yêu cầu build image mới và rollout khẩn cấp.
+Do not assess risk solely by the words patch, minor, or major. An internal plugin can undergo significant behavior changes in a minor release; a patch in a critical dependency might require building a new image and an emergency rollout.
 
-Ưu tiên security advisory và supported runtime, nhưng phải có test và recovery path tương ứng.
+Prioritize security advisories and supported runtimes, but ensure corresponding tests and recovery paths are in place.
 
-## 9. Quản lý plugin chính thức và plugin nội bộ
+## 9. Managing Official and Internal Plugins
 
-Với từng plugin, kiểm tra:
+For each plugin, verify:
 
-- Plugin frontend/backend có cùng release line tương thích không.
-- Peer dependency với core packages.
-- API đã deprecated hoặc bị xóa.
-- Backend extension point và service dependency.
-- Config schema mới.
+- Whether frontend and backend plugins belong to the same compatible release line.
+- Peer dependencies with core packages.
+- Deprecated or removed APIs.
+- Backend extension points and service dependencies.
+- New config schemas.
 - Permission requirements.
-- External provider SDK version.
-- Database migration hoặc background task thay đổi.
-- Test coverage và owner.
+- External provider SDK versions.
+- Changes to database migrations or background tasks.
+- Test coverage and ownership.
 
-Plugin nội bộ nên khai báo peer dependency rõ ràng thay vì dựa vào dependency tình cờ ở root. Nếu plugin dùng API nội bộ không được hỗ trợ, nâng Backstage có thể làm hỏng plugin dù TypeScript build chưa phát hiện hết behavior runtime.
+Internal plugins should declare peer dependencies explicitly rather than relying on incidental root dependencies. If a plugin uses unsupported internal APIs, upgrading Backstage can break the plugin even if the TypeScript build does not catch all runtime behavior changes.
 
-Một plugin không còn maintainer hoặc không có test nên được đánh dấu là upgrade risk và xử lý trước khi nâng core package.
+A plugin with no active maintainer or no tests should be flagged as an upgrade risk and addressed before upgrading core packages.
 
-## 10. Xử lý peer dependency và dependency conflict
+## 10. Handling Peer Dependencies and Dependency Conflicts
 
-Peer dependency mô tả package mà plugin mong đợi host application cung cấp. Khi version không nằm trong range hỗ trợ, package manager có thể cảnh báo hoặc từ chối cài đặt tùy cấu hình.
+Peer dependencies describe the packages a plugin expects the host application to provide. When a version falls outside the supported range, the package manager may warn or fail installation depending on its configuration.
 
-Quy trình:
+Process:
 
-1. Đọc thông báo conflict đầy đủ.
-2. Xác định package khai báo peer dependency.
-3. Kiểm tra version host package đã resolve.
-4. Kiểm tra plugin release nào hỗ trợ host version.
-5. Nâng plugin hoặc điều chỉnh host package theo release set tương thích.
-6. Chỉ dùng override/resolution khi có lý do kỹ thuật, test và owner.
-7. Ghi lại thời hạn loại bỏ override nếu đó là giải pháp tạm.
+1. Read the full conflict message.
+2. Identify the package declaring the peer dependency.
+3. Check the resolved version of the host package.
+4. Check which plugin release supports the host version.
+5. Upgrade the plugin or adjust the host package to a compatible release set.
+6. Use overrides/resolutions only when backed by technical justification, tests, and an owner.
+7. Document an expiration timeline to remove any override if it is a temporary workaround.
 
-Không dùng `--force` hoặc `--legacy-peer-deps` để che xung đột trong production pipeline. Cài đặt thành công bằng cách bỏ qua peer dependency không chứng minh runtime an toàn.
+Do not use `--force` or `--legacy-peer-deps` to mask conflicts in production pipelines. A successful install achieved by ignoring peer dependencies does not prove runtime safety.
 
-## 11. Nâng cấp Backend System và migration plugin
+## 11. Upgrading the Backend System and Migrating Plugins
 
-Backstage có thể dùng backend system cũ hoặc backend system mới tùy lịch sử ứng dụng. Không nên gộp một migration kiến trúc lớn vào lần bump package thông thường nếu chưa có kế hoạch riêng.
+Backstage may use the legacy backend system or the new backend system depending on the application's history. Avoid bundling a major architectural migration into a routine package bump without a dedicated plan.
 
-Khi plugin chuyển sang backend system mới, kiểm tra:
+When migrating a plugin to the new backend system, check:
 
-- Cách đăng ký plugin và extension.
-- Backend services được inject.
-- Router và HTTP auth.
-- Database service và migration.
-- Scheduler, lifecycle và shutdown.
+- How plugins and extensions are registered.
+- Injected backend services.
+- Routers and HTTP authentication.
+- Database services and migrations.
+- Scheduler, lifecycle, and shutdown behavior.
 - Permission integration.
 - Plugin-to-plugin service credentials.
-- Test harness và startup wiring.
+- Test harnesses and startup wiring.
 
-Một số plugin có migration database hoặc thay đổi schema. Xác định migration chạy tự động khi startup hay cần bước vận hành riêng theo tài liệu của plugin/version. Không giả định mọi migration đều có thể rollback bằng cách hạ package version.
+Some plugins include database migrations or schema changes. Determine whether migrations run automatically at startup or require a separate operational step per the plugin/version documentation. Do not assume every migration can be rolled back simply by downgrading package versions.
 
-Nên chia thành các đợt: nâng package tương thích trước, migrate backend system sau hoặc ngược lại theo dependency đã kiểm chứng. Mỗi đợt phải có test và rollback/roll-forward plan riêng.
+Split the work into waves: upgrade compatible packages first and migrate the backend system afterward, or vice versa, based on verified dependencies. Each wave must have its own tests and rollback/roll-forward plan.
 
-## 12. Cấu hình và app-config compatibility
+## 12. Configuration and `app-config` Compatibility
 
-Nâng package có thể thêm, đổi hoặc loại bỏ config key. Backstage plugin thường cung cấp config schema; dùng schema validation trong build/startup để phát hiện key sai hoặc thiếu.
+Package upgrades can add, rename, or remove config keys. Backstage plugins typically provide config schemas; use schema validation during build/startup to detect invalid or missing keys.
 
-Kiểm tra:
+Check:
 
-- app-config.yaml và các file environment-specific.
-- Config schema của plugin mới.
-- Environment variable substitution.
-- Secret reference và secret manager.
-- URL, base path, ingress và proxy.
-- Auth provider/sign-in resolver.
-- TechDocs builder/publisher.
-- Catalog locations/processors.
+- `app-config.yaml` and environment-specific files.
+- Config schemas of new plugin versions.
+- Environment variable substitutions.
+- Secret references and secret managers.
+- URLs, base paths, ingress, and proxies.
+- Auth providers and sign-in resolvers.
+- TechDocs builder/publisher settings.
+- Catalog locations and processors.
 - Scaffolder actions.
 - Kubernetes/cloud integrations.
 
-Không commit secret thật vào app-config. Nếu config key bị đổi, triển khai tương thích theo giai đoạn khi cần, tránh để một số replica dùng cấu hình cũ và số khác dùng cấu hình mới.
+Do not commit real secrets into `app-config`. If a config key changes, phase in backward-compatible configuration as needed so some replicas do not run with old config while others run with new config.
 
-## 13. Database và data migration
+## 13. Databases and Data Migrations
 
-Database migration là phần có thể làm rollback ứng dụng trở nên không an toàn.
+Database migrations are the part most likely to make an application rollback unsafe.
 
-Trước khi upgrade:
+Before upgrading:
 
-- Xác định plugin nào có migration.
-- Đọc migration order và yêu cầu backup.
-- Kiểm tra database engine/version được hỗ trợ.
-- Đánh giá lock, table rewrite, index build và thời gian chạy.
-- Ước lượng dung lượng và connection impact.
-- Kiểm tra migration có idempotent không.
-- Xác định backward compatibility giữa code cũ và schema mới.
-- Thực hiện restore test ở môi trường staging.
+- Identify which plugins have migrations.
+- Review migration ordering and backup requirements.
+- Verify supported database engines/versions.
+- Evaluate locks, table rewrites, index builds, and execution duration.
+- Estimate storage and connection impact.
+- Check whether migrations are idempotent.
+- Determine backward compatibility between old code and the new schema.
+- Perform a restore test in a staging environment.
 
-Nếu migration dùng expand-contract, thứ tự có thể là:
+If a migration uses expand-contract, the sequence may look like:
 
-1. Expand schema để code cũ và mới cùng hoạt động.
-2. Deploy code có khả năng đọc/ghi schema tương thích.
-3. Backfill và validate dữ liệu.
-4. Chuyển logic sang cấu trúc mới.
-5. Chờ hết rollback window.
-6. Contract schema trong một change riêng.
+1. Expand the schema so both old and new code can operate.
+2. Deploy code capable of reading/writing the compatible schema.
+3. Backfill and validate data.
+4. Switch logic to the new structure.
+5. Wait until the rollback window closes.
+6. Contract the schema in a separate change.
 
-Không chạy destructive migration cùng lúc với cutover nếu vẫn cần khả năng rollback code cũ. Khi schema đã thay đổi không tương thích, chọn roll-forward hoặc restore/compensation theo data recovery plan.
+Do not execute destructive migrations at the same time as cutover if you still require the ability to roll back to old code. Once a schema has changed incompatibly, choose roll-forward or restore/compensation according to your data recovery plan.
 
-## 14. Xây dựng ma trận compatibility
+## 14. Building a Compatibility Matrix
 
-Trước khi merge, ghi rõ tổ hợp đã được kiểm chứng.
+Before merging, explicitly document the verified combination.
 
-| Thành phần | Current | Candidate | Kiểm tra |
+| Component | Current | Candidate | Verification |
 |---|---|---|---|
-| Backstage CLI | Version đang chạy | Version dự kiến | Build/version commands |
-| Core frontend/backend | Resolved set hiện tại | Release set mới | Compile, startup, API contract |
-| Official plugins | Version hiện tại | Compatible versions | Peer deps và plugin tests |
-| Internal plugins | API hiện tại | API tương thích | Unit/integration tests |
-| Node.js | Runtime hiện tại | Runtime được hỗ trợ | CI và container smoke test |
-| Yarn | Package manager hiện tại | Version dự kiến | Immutable install |
-| Database | Schema hiện tại | Schema sau migration | Migration/restore/compatibility |
-| Config | Keys hiện tại | Keys sau upgrade | Config schema validation |
+| Backstage CLI | Running version | Target version | Build/version commands |
+| Core frontend/backend | Current resolved set | New release set | Compile, startup, API contracts |
+| Official plugins | Current versions | Compatible versions | Peer deps and plugin tests |
+| Internal plugins | Current APIs | Compatible APIs | Unit/integration tests |
+| Node.js | Current runtime | Supported runtime | CI and container smoke tests |
+| Yarn | Current package manager | Target version | Immutable install |
+| Database | Current schema | Post-migration schema | Migration/restore/compatibility |
+| Config | Current keys | Post-upgrade keys | Config schema validation |
 
-Đánh dấu từng hàng PASS/FAIL/UNKNOWN. Không phát hành nếu một dependency bắt buộc đang UNKNOWN mà không có quyết định chấp nhận rủi ro rõ ràng.
+Mark each row `PASS`/`FAIL`/`UNKNOWN`. Do not release if a required dependency is `UNKNOWN` without an explicit risk-acceptance decision.
 
-Ma trận này nên được lưu cùng pull request hoặc release record để lần nâng cấp sau có thể tái sử dụng.
+This matrix should be stored alongside the pull request or release record so future upgrades can reuse it.
 
-## 15. Quy trình nâng cấp trên branch riêng
+## 15. Performing the Upgrade on a Separate Branch
 
-Ví dụ workflow với Git:
+Example Git workflow:
 
 ~~~bash
 git checkout -b chore/backstage-upgrade
@@ -330,255 +330,255 @@ yarn dedupe
 git diff -- package.json yarn.lock
 ~~~
 
-Tên command và cách install phụ thuộc CLI/package manager đang dùng. `versions:check` đã bị loại khỏi Backstage CLI từ các release mới; dùng `yarn dedupe` trên Yarn hỗ trợ lệnh này hoặc công cụ `yarn-deduplicate` phù hợp với Yarn Classic. Xác minh option của package manager hiện tại trước khi đưa dedupe vào CI.
+Command names and install steps depend on your CLI and package manager. `versions:check` was removed from the Backstage CLI in newer releases; use `yarn dedupe` on Yarn versions that support it, or `yarn-deduplicate` for Yarn Classic. Verify the options for your current package manager before adding deduplication to CI.
 
-Sau khi cập nhật dependency:
+After updating dependencies:
 
-- Review mọi package.json thay đổi.
-- Review lockfile diff.
-- Không bỏ qua warning peer dependency.
-- Chạy formatter/linter và typecheck.
-- Chạy unit/integration tests.
-- Build frontend và backend.
-- Khởi động backend với cấu hình staging.
-- Kiểm tra plugin routes và catalog ingestion.
-- Thử các journey quan trọng.
+- Review every modified `package.json`.
+- Review the lockfile diff.
+- Do not ignore peer dependency warnings.
+- Run formatters/linters and typechecking.
+- Run unit and integration tests.
+- Build both frontend and backend.
+- Boot the backend with staging configuration.
+- Verify plugin routes and catalog ingestion.
+- Test critical user journeys.
 
-Không sửa trực tiếp lockfile bằng tay để ép dependency. Hãy sửa manifest/constraint đúng nguồn rồi chạy package manager để tái tạo lockfile.
+Do not manually edit the lockfile to force dependency resolution. Fix the manifest/constraints at the source and let the package manager regenerate the lockfile.
 
-Khi cần đối chiếu thay đổi giữa hai release, dùng Backstage Upgrade Helper và đọc changelog của `@backstage/create-app`. Template create-app không tự động cập nhật theo repository đã được tạo trước đó; các thay đổi scaffold và migration có thể cần được áp dụng có chủ đích. Với release có codemod chính thức, chạy recipe đúng version trên branch riêng, review diff và test lại thay vì áp dụng hàng loạt không kiểm soát.
+When comparing changes between two releases, use the Backstage Upgrade Helper and read the changelog of `@backstage/create-app`. The `create-app` template does not automatically update previously scaffolded repositories; scaffolding changes and migrations may need to be applied deliberately. For releases with official codemods, run the version-appropriate recipe on a dedicated branch, review the diff, and re-test rather than applying bulk changes blindly.
 
-## 16. CI quality gates cho upgrade pull request
+## 16. CI Quality Gates for Upgrade Pull Requests
 
-Pipeline upgrade nên có các gate:
+An upgrade pipeline should include the following gates:
 
-| Gate | Mục đích | Điều kiện đạt |
+| Gate | Purpose | Pass Criteria |
 |---|---|---|
-| Dependency install | Xác minh lockfile tái lập | Frozen/immutable install thành công |
-| Version policy | Kiểm tra release set | Không có prerelease/override ngoài policy |
-| Peer dependencies | Phát hiện host/plugin mismatch | Không có conflict chưa xử lý |
-| Typecheck | Phát hiện API break | TypeScript compile thành công |
-| Lint/format | Duy trì chuẩn code | Không có lỗi |
-| Unit tests | Kiểm tra behavior | Test pass |
-| Integration tests | Kiểm tra plugin interaction | Contract và auth flow pass |
-| Build | Kiểm tra bundle/image | Artifact build thành công |
-| Config validation | Kiểm tra app-config | Schema validation pass |
-| Migration test | Kiểm tra database change | Staging migration/restore test pass |
-| Security scan | Kiểm tra dependency advisory | Finding theo policy đã xử lý |
+| Dependency install | Verify reproducible lockfile | Frozen/immutable install succeeds |
+| Version policy | Validate release set | No unapproved prereleases or overrides |
+| Peer dependencies | Detect host/plugin mismatches | No unresolved conflicts |
+| Typecheck | Catch API breaks | TypeScript compilation succeeds |
+| Lint/format | Maintain code standards | Zero errors |
+| Unit tests | Verify behavior | Tests pass |
+| Integration tests | Verify plugin interactions | Contracts and auth flows pass |
+| Build | Verify bundle/image | Artifact builds succeed |
+| Config validation | Verify `app-config` | Schema validation passes |
+| Migration test | Verify database changes | Staging migration/restore test passes |
+| Security scan | Check dependency advisories | Findings handled per policy |
 
-Một pipeline xanh không thay thế staging smoke test. Những lỗi như provider permission, database migration lock hoặc plugin startup ordering có thể chỉ xuất hiện khi ứng dụng chạy thật.
+A green CI pipeline does not replace a staging smoke test. Issues such as provider permissions, database migration locks, or plugin startup ordering may only surface when the application actually runs.
 
-## 17. Triển khai nâng cấp theo môi trường
+## 17. Deploying Upgrades Across Environments
 
-Không nâng tất cả portal production replicas cùng lúc khi chưa xác minh artifact.
+Do not upgrade all production portal replicas simultaneously before verifying the artifact.
 
-Một trình tự gợi ý:
+A suggested sequence:
 
-1. Local/CI: install, typecheck, test và build.
-2. Development: kiểm tra plugin và cấu hình tích hợp.
-3. Staging: migration, auth, Catalog, TechDocs, Scaffolder và external providers.
-4. Pilot/internal users: quan sát journey thực tế.
-5. Production: rollout theo chiến lược phù hợp và có rollback reserve.
+1. Local/CI: install, typecheck, test, and build.
+2. Development: verify plugins and integration configuration.
+3. Staging: test migrations, auth, Catalog, TechDocs, Scaffolder, and external providers.
+4. Pilot/internal users: observe real user journeys.
+5. Production: roll out using an appropriate strategy with a rollback reserve.
 
-Với Kubernetes, có thể dùng Rolling Update hoặc Blue-Green cho Backstage application. Nhưng cần đánh giá database migration và plugin compatibility trước khi chạy nhiều version backend đồng thời.
+With Kubernetes, you can use Rolling Update or Blue-Green for the Backstage application. However, evaluate database migrations and plugin compatibility before running multiple backend versions concurrently.
 
-Nếu old/new backend cùng truy cập database, phải xác minh cả hai tương thích schema. Nếu không, dùng maintenance window hoặc chiến lược migration nhiều bước.
+If old and new backends access the database simultaneously, verify that both are schema-compatible. Otherwise, use a maintenance window or a multi-step migration strategy.
 
-## 18. Kiểm tra sau upgrade
+## 18. Post-Upgrade Verification
 
-Sau khi deploy Candidate, kiểm tra theo journey:
+After deploying the Candidate, verify by user journey:
 
-- Người dùng đăng nhập và identity mapping đúng.
-- Catalog entity được load, refresh và search.
-- Ownership và relation không bị mất.
-- Software Template tạo task và repository thành công.
-- Scaffolder actions gọi provider đúng quyền.
-- TechDocs build/read/publisher hoạt động.
-- Kubernetes plugin truy vấn đúng cluster và namespace.
-- Permission policy trả quyết định đúng.
-- Backend scheduler và background task hoạt động.
-- Logs, traces, metrics và alerts có dữ liệu.
-- Database migration và plugin startup không còn lỗi.
+- Users can sign in and identity mapping is accurate.
+- Catalog entities load, refresh, and are searchable.
+- Ownership and relations are intact.
+- Software Templates create tasks and repositories successfully.
+- Scaffolder actions call providers with the right permissions.
+- TechDocs build/read/publisher flows work.
+- The Kubernetes plugin queries the expected clusters and namespaces.
+- Permission policies return the expected decisions.
+- Backend schedulers and background tasks are running.
+- Logs, traces, metrics, and alerts are receiving data.
+- Database migrations and plugin startup are error-free.
 
-Đừng chỉ kiểm tra trang chủ tải được. Portal có thể phục vụ frontend nhưng backend plugin quan trọng đã lỗi hoặc task mới không chạy.
+Do not check only whether the home page loads. The portal may serve the frontend while critical backend plugins have failed or new tasks are not executing.
 
-## 19. Rollback và roll-forward
+## 19. Rollback and Roll-Forward
 
-Rollback cần được chia theo lớp:
+Rollback should be segmented by layer:
 
-| Lớp | Cách phục hồi | Câu hỏi cần xác minh |
+| Layer | Recovery Method | Questions to Verify |
 |---|---|---|
-| Application image | Redeploy image digest cũ | Artifact cũ còn tồn tại và tương thích runtime? |
-| Package set | Build lại từ commit/lockfile tốt | Lockfile và toolchain cũ có tái tạo được? |
-| Config | Khôi phục config revision | Secret reference và schema có tương thích? |
-| Database | Restore hoặc migration recovery | Migration có destructive không? Có backup/PITR? |
-| Plugin integration | Disable/degrade hoặc phục hồi credential/config | Có ảnh hưởng Catalog/TechDocs/Scaffolder khác? |
-| Frontend assets | Deploy lại bundle tương thích backend | API giữa frontend/backend có khớp? |
+| Application image | Redeploy previous image digest | Does the old artifact still exist and match the runtime? |
+| Package set | Rebuild from known-good commit/lockfile | Are the old lockfile and toolchain reproducible? |
+| Config | Restore config revision | Are secret references and schemas compatible? |
+| Database | Restore or migration recovery | Was the migration destructive? Is backup/PITR available? |
+| Plugin integration | Disable/degrade or restore credentials/config | Does it affect other Catalog/TechDocs/Scaffolder flows? |
+| Frontend assets | Redeploy backend-compatible bundle | Do frontend and backend APIs match? |
 
-Không chỉ đổi image tag về bản cũ rồi kết luận rollback hoàn tất. Nếu migration đã thay đổi schema, code cũ có thể không chạy. Nếu frontend mới gọi API mà backend cũ không hỗ trợ, cần deploy đồng bộ hoặc có compatibility layer.
+Do not simply revert an image tag and declare rollback complete. If a migration altered the schema, old code may fail to run. If a new frontend calls APIs unsupported by an old backend, coordinate synchronized deployment or maintain a compatibility layer.
 
-Khi rollback không an toàn, chọn roll-forward fix, disable plugin lỗi, compensation hoặc restore theo runbook đã kiểm thử.
+When rollback is unsafe, choose a roll-forward fix, disable the failing plugin, apply compensation, or restore according to a tested runbook.
 
-## 20. Quản lý security advisory và dependency drift
+## 20. Managing Security Advisories and Dependency Drift
 
-Không nên chờ đến kỳ nâng cấp lớn mới xử lý vulnerability. Duy trì inventory và theo dõi advisory định kỳ.
+Do not wait for a major upgrade cycle to remediate vulnerabilities. Maintain an inventory and monitor advisories periodically.
 
-Quy trình:
+Process:
 
-- Quét direct/transitive dependencies.
-- Phân loại severity, exploitability và exposure.
-- Xác định package bị ảnh hưởng và dependency path.
-- Chọn version fix nằm trong compatibility set.
-- Chạy test tập trung vào package thay đổi.
-- Ghi exception có owner và expiry nếu chưa thể nâng.
-- Kiểm tra base image và runtime dependency.
-- Tái quét sau build để xác nhận artifact đã cập nhật.
+- Scan direct and transitive dependencies.
+- Triage by severity, exploitability, and exposure.
+- Identify affected packages and dependency paths.
+- Select a fixed version within the compatibility set.
+- Run focused tests on the modified packages.
+- Record an exception with an owner and expiry if upgrading is blocked.
+- Check base images and runtime dependencies.
+- Re-scan after building to confirm the artifact is updated.
 
-Dependency drift xảy ra khi local, CI và production dùng package/runtime khác nhau. Dùng lockfile, immutable install, pinned toolchain và image digest để giảm drift.
+Dependency drift occurs when local, CI, and production environments use different packages or runtimes. Use lockfiles, immutable installs, pinned toolchains, and image digests to minimize drift.
 
-## 21. Runbook nâng cấp Backstage
+## 21. Backstage Upgrade Runbook
 
-**Bước 1 – Chuẩn bị**
+**Step 1 – Preparation**
 
-- Chỉ định upgrade owner và change window.
-- Ghi current release, package set, runtime và image digest.
-- Inventory official/internal plugins và database migration.
-- Xác định SLO, rollback target và communication plan.
+- Assign an upgrade owner and change window.
+- Record the current release, package set, runtime, and image digest.
+- Inventory official/internal plugins and database migrations.
+- Define SLOs, rollback targets, and a communication plan.
 
-**Bước 2 – Chọn compatible set**
+**Step 2 – Selecting a compatible set**
 
-- Đọc release notes/changelog.
-- Chạy Backstage CLI version workflow.
-- Review package.json và lockfile.
-- Kiểm tra peer dependency và prerelease.
-- Xác minh Node.js/Yarn compatibility.
+- Read release notes and changelogs.
+- Run the Backstage CLI version workflow.
+- Review `package.json` and the lockfile.
+- Check peer dependencies and prereleases.
+- Verify Node.js/Yarn compatibility.
 
-**Bước 3 – Nâng cấp trên branch**
+**Step 3 – Upgrading on a branch**
 
 - Bump package versions.
-- Cài dependency theo lockfile.
-- Xử lý API/config migration.
-- Chạy typecheck, lint, unit/integration tests.
-- Build frontend/backend.
+- Install dependencies from the lockfile.
+- Address API/config migrations.
+- Run typecheck, lint, and unit/integration tests.
+- Build frontend and backend.
 
-**Bước 4 – Kiểm tra staging**
+**Step 4 – Staging verification**
 
-- Backup và thử database migration.
-- Deploy Candidate.
-- Kiểm tra auth, Catalog, TechDocs, Scaffolder và integrations.
-- Kiểm tra logs/metrics/alerts.
-- Chạy developer journeys.
+- Back up and test database migrations.
+- Deploy the Candidate.
+- Verify auth, Catalog, TechDocs, Scaffolder, and integrations.
+- Inspect logs, metrics, and alerts.
+- Run developer journeys.
 
-**Bước 5 – Phát hành production**
+**Step 5 – Production release**
 
-- Xác nhận capacity và migration gate.
-- Deploy theo wave hoặc maintenance window.
-- Theo dõi error, latency, task completion và plugin health.
-- Dừng rollout khi gate fail hoặc telemetry stale.
+- Confirm capacity and migration gates.
+- Deploy in waves or within a maintenance window.
+- Monitor errors, latency, task completion, and plugin health.
+- Halt rollout if any gate fails or telemetry goes stale.
 
-**Bước 6 – Phục hồi nếu cần**
+**Step 6 – Recovery if needed**
 
 - Freeze rollout.
-- Xác định lỗi thuộc image, package, config, migration hay provider.
-- Chọn rollback, roll-forward, degrade hoặc restore.
-- Xác minh frontend/backend compatibility và data integrity.
+- Identify whether the failure stems from the image, packages, config, migration, or providers.
+- Choose rollback, roll-forward, degradation, or restore.
+- Verify frontend/backend compatibility and data integrity.
 
-**Bước 7 – Đóng change**
+**Step 7 – Closing the change**
 
-- Ghi version set, image digest và migration state.
-- Cập nhật changelog/runbook.
-- Theo dõi sau release.
-- Tạo action cho dependency/technical debt còn lại.
+- Record the version set, image digest, and migration state.
+- Update changelogs and runbooks.
+- Monitor post-release health.
+- Create follow-up actions for remaining dependencies or technical debt.
 
-## 22. Bài thực hành: nâng cấp một Backstage portal staging
+## 22. Hands-On Lab: Upgrading a Staging Backstage Portal
 
-Thực hiện trên branch và môi trường staging riêng. Không thay đổi production trong bài lab.
+Perform this on a separate branch and staging environment. Do not modify production during this lab.
 
-### Phần A – Inventory
+### Part A – Inventory
 
-1. Ghi Node.js, Yarn và Backstage CLI version.
-2. Liệt kê core, official plugin và internal plugin packages.
-3. Ghi lockfile và image digest hiện tại.
-4. Xác định backend system và database migration của plugin.
-5. Lập compatibility matrix.
+1. Record Node.js, Yarn, and Backstage CLI versions.
+2. List core, official plugin, and internal plugin packages.
+3. Record the current lockfile and image digest.
+4. Identify the backend system and plugin database migrations.
+5. Build a compatibility matrix.
 
-### Phần B – Chọn version set
+### Part B – Selecting the Version Set
 
-1. Đọc release notes/changelog của release mục tiêu.
-2. Chạy command bump bằng CLI hiện có.
-3. Review package.json và lockfile.
-4. Kiểm tra peer dependencies.
-5. Xác nhận không có prerelease ngoài kế hoạch.
-6. Ghi các API/config migration cần làm.
+1. Read release notes and changelogs for the target release.
+2. Run the bump command with the existing CLI.
+3. Review `package.json` and the lockfile.
+4. Check peer dependencies.
+5. Confirm there are no unplanned prereleases.
+6. Document required API/config migrations.
 
-### Phần C – Build và test
+### Part C – Build and Test
 
-1. Install theo lockfile.
-2. Chạy typecheck, lint và unit tests.
-3. Chạy integration tests cho Catalog, TechDocs, Scaffolder và auth.
-4. Build frontend/backend.
-5. Validate app-config.
-6. Lưu artifact và image digest.
+1. Install from the lockfile.
+2. Run typecheck, lint, and unit tests.
+3. Run integration tests for Catalog, TechDocs, Scaffolder, and auth.
+4. Build frontend and backend.
+5. Validate `app-config`.
+6. Record the artifact and image digest.
 
-### Phần D – Staging migration
+### Part D – Staging Migration
 
-1. Backup database staging.
-2. Chạy migration theo hướng dẫn plugin/version.
-3. Kiểm tra startup và scheduler.
-4. Kiểm tra entity ingestion, TechDocs publisher và provider credentials.
-5. Thử template tạo service.
-6. Chạy smoke test và business journey.
+1. Back up the staging database.
+2. Run migrations per plugin/version instructions.
+3. Verify startup and schedulers.
+4. Verify entity ingestion, TechDocs publisher, and provider credentials.
+5. Test a service creation template.
+6. Run smoke tests and business journeys.
 
-### Phần E – Diễn tập recovery
+### Part E – Recovery Drill
 
-1. Ghi current và candidate image/package set.
-2. Mô phỏng một plugin lỗi sau upgrade.
-3. Freeze rollout và xác định phạm vi ảnh hưởng.
-4. Chọn rollback image, disable plugin hoặc roll-forward.
-5. Xác minh database/schema có tương thích với target recovery.
-6. Chạy lại journey và kiểm tra dữ liệu.
-7. Ghi thời gian phục hồi và bài học.
+1. Record the current and candidate image/package sets.
+2. Simulate a plugin failure after the upgrade.
+3. Freeze the rollout and determine the blast radius.
+4. Choose between image rollback, disabling the plugin, or roll-forward.
+5. Verify database/schema compatibility with the recovery target.
+6. Re-run user journeys and verify data integrity.
+7. Record recovery time and lessons learned.
 
-### Phiếu ghi nhận
+### Record Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Required Findings |
 |---|---|
 | Current release | Package set, runtime, image digest |
-| Target release | Compatible package set và release notes |
+| Target release | Compatible package set and release notes |
 | Toolchain | Node.js, Yarn, CLI |
 | Plugins | Official/internal, owner, peer deps |
 | Lockfile | Diff, immutable install |
 | Tests | Typecheck, lint, unit, integration, build |
-| Config | Schema validation và secret references |
+| Config | Schema validation and secret references |
 | Database | Backup, migration, compatibility |
 | Staging | Auth, Catalog, TechDocs, Scaffolder, integrations |
 | Recovery | Rollback/roll-forward/disable/restore |
-| Result | PASS / FAIL / INCONCLUSIVE và action item |
+| Result | PASS / FAIL / INCONCLUSIVE and action items |
 
-## 23. Tiêu chí hoàn thành
+## 23. Completion Criteria
 
-Người học hoàn thành bài khi chứng minh được:
+Learners complete this lesson when they demonstrate the ability to:
 
-- Phân biệt declared, resolved và runtime version.
-- Giải thích vì sao Backstage cần quản lý một tập package tương thích thay vì ép mọi package cùng version.
-- Inventory được core, CLI, official/internal plugin và toolchain.
-- Sử dụng version workflow của Backstage CLI có review.
-- Kiểm tra peer dependency và xử lý conflict có chủ đích.
-- Kiểm tra Node.js, Yarn và package manager compatibility.
-- Đánh giá backend system, plugin API và config migration.
-- Xác định database migration, backup và backward compatibility.
-- Tạo compatibility matrix có trạng thái PASS/FAIL/UNKNOWN.
-- Thiết lập CI gates cho install, typecheck, test, build, config và security.
-- Triển khai staging trước production và kiểm tra developer journeys.
-- Phân biệt application rollback với database recovery.
-- Có runbook, owner, release evidence và recovery target.
-- Theo dõi dependency advisory và dependency drift.
+- Distinguish declared, resolved, and runtime versions.
+- Explain why Backstage requires managing a compatible package set rather than forcing all packages to the same version.
+- Inventory core, CLI, official/internal plugins, and the toolchain.
+- Use the Backstage CLI version workflow with thorough review.
+- Inspect peer dependencies and resolve conflicts deliberately.
+- Verify Node.js, Yarn, and package manager compatibility.
+- Evaluate backend system, plugin API, and config migrations.
+- Identify database migrations, backups, and backward compatibility requirements.
+- Create a compatibility matrix with `PASS`/`FAIL`/`UNKNOWN` statuses.
+- Establish CI gates for install, typecheck, test, build, config, and security.
+- Deploy to staging before production and verify developer journeys.
+- Distinguish application rollback from database recovery.
+- Maintain a runbook, owner, release evidence, and recovery target.
+- Monitor dependency advisories and dependency drift.
 
-Quản lý phiên bản Backstage là quản lý tính tương thích của toàn bộ portal, không phải chỉ cập nhật một package. Khi release line, lockfile, toolchain, plugin, config và database được kiểm tra cùng nhau, đội platform có thể nâng cấp có kiểm soát và truy vết chính xác artifact đang chạy. Một quy trình tốt luôn kết hợp version workflow, CI quality gates, staging validation, rollout có quan sát và recovery plan đã thử nghiệm.
+Managing Backstage versions means managing the compatibility of the entire portal, not merely updating a single package. When release lines, lockfiles, toolchains, plugins, configs, and databases are verified together, the platform team can upgrade with control and trace the exact running artifact. A sound process always combines a version workflow, CI quality gates, staging validation, observed rollouts, and a tested recovery plan.
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-- [Keeping Backstage Updated](https://backstage.io/docs/getting-started/keeping-backstage-updated/) — release line, `versions:bump`, Yarn plugin và hướng dẫn Upgrade Helper.
-- [Backstage Upgrade Helper](https://backstage.github.io/upgrade-helper/) — đối chiếu các thay đổi cần áp dụng giữa hai release.
-- [Backstage CLI Commands](https://backstage.io/docs/tooling/cli/commands/) — danh sách command của CLI theo tài liệu hiện hành.
-- [Backstage v1.32.0 changelog](https://backstage.io/docs/releases/v1.32.0-changelog/) — ghi nhận việc loại bỏ command `versions:check` và hướng thay thế bằng công cụ deduplication của package manager.
+- [Keeping Backstage Updated](https://backstage.io/docs/getting-started/keeping-backstage-updated/) — release lines, `versions:bump`, Yarn plugin, and Upgrade Helper guidance.
+- [Backstage Upgrade Helper](https://backstage.github.io/upgrade-helper/) — compare changes required between two releases.
+- [Backstage CLI Commands](https://backstage.io/docs/tooling/cli/commands/) — list of CLI commands per current documentation.
+- [Backstage v1.32.0 changelog](https://backstage.io/docs/releases/v1.32.0-changelog/) — notes the removal of `versions:check` and replacement with package manager deduplication tooling.

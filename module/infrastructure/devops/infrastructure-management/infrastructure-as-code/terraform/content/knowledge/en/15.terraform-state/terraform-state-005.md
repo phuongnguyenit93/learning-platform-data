@@ -1,23 +1,23 @@
-# Hiểu lineage, serial và vai trò nhận diện phiên bản state
+# Understanding lineage, serial, and their role in state version identification
 
-## 1. Vì sao Terraform cần nhận diện state?
+## 1. Why does Terraform need to identify state?
 
-Terraform state lưu ánh xạ giữa địa chỉ resource trong cấu hình và đối tượng thực tế mà provider quản lý. Ngoài thông tin tài nguyên, state còn chứa metadata giúp Terraform nhận biết snapshot state thuộc về dòng state nào và snapshot đó mới đến mức nào.
+Terraform state stores the mapping between resource addresses in configuration and real-world objects managed by providers. In addition to resource information, state contains metadata that helps Terraform identify which state lineage a snapshot belongs to and how recent that snapshot is.
 
-Hai trường quan trọng là `lineage` và `serial`:
+Two important fields are `lineage` and `serial`:
 
-- `lineage` nhận diện danh tính của một dòng state. Nó giúp Terraform phân biệt state thuộc cùng một lịch sử quản lý với một state hoàn toàn khác.
-- `serial` biểu thị số thứ tự của snapshot trong cùng dòng state. Nó giúp Terraform nhận biết một bản state có thể đã cũ so với bản đang lưu ở backend.
+- `lineage` identifies the identity of a state line. It helps Terraform distinguish a state belonging to the same management history from a completely different state.
+- `serial` indicates the sequence number of a snapshot within the same state line. It helps Terraform detect when a state copy may be older than the one stored in the backend.
 
-Hai trường này hỗ trợ bảo vệ state khi Terraform đọc, ghi hoặc khi người vận hành thực hiện thao tác quản trị state. Chúng đặc biệt quan trọng khi khôi phục backup, di chuyển backend, làm việc với bản state tải xuống hoặc xử lý sự cố ghi state.
+These two fields help protect state when Terraform reads, writes, or when operators perform state administration operations. They are especially important when restoring backups, migrating backends, working with downloaded state copies, or troubleshooting state write failures.
 
-`lineage` và `serial` không phải tên workspace, không phải mã định danh của từng resource và cũng không thay thế cơ chế khóa state. Muốn thao tác an toàn, cần hiểu đúng vai trò của từng trường và kết hợp chúng với state locking, backup, quyền truy cập backend và quy trình review.
+`lineage` and `serial` are not workspace names, are not individual resource identifiers, and do not replace state locking mechanisms. To operate safely, you must understand each field's role and combine them with state locking, backups, backend access control, and review procedures.
 
-## 2. Cấu trúc metadata trong state snapshot
+## 2. Metadata structure in a state snapshot
 
-State được lưu dưới dạng JSON. Một snapshot có thể chứa các trường cấp cao như `version`, `terraform_version`, `serial`, `lineage`, `outputs` và `resources`.
+State is stored in JSON format. A snapshot can contain top-level fields such as `version`, `terraform_version`, `serial`, `lineage`, `outputs`, and `resources`.
 
-Ví dụ rút gọn mang tính minh họa:
+Illustrative abridged example:
 
 ```json
 {
@@ -30,117 +30,117 @@ Ví dụ rút gọn mang tính minh họa:
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `version` là phiên bản định dạng state mà Terraform sử dụng để đọc cấu trúc tệp.
-- `terraform_version` ghi nhận phiên bản Terraform đã ghi snapshot.
-- `serial` là số thứ tự của snapshot trong dòng state.
-- `lineage` là mã nhận diện dòng state.
-- `outputs` và `resources` lưu các giá trị output và thông tin resource instance.
+- `version` is the state format version Terraform uses to parse the file structure.
+- `terraform_version` records the Terraform version that wrote the snapshot.
+- `serial` is the sequence number of the snapshot within the state line.
+- `lineage` is the identifier of the state line.
+- `outputs` and `resources` store output values and resource instance information.
 
-Đây là ví dụ tối giản để giải thích metadata, không phải một state file hoàn chỉnh dùng cho triển khai. State thật có thể chứa nhiều trường, thông tin provider, resource instance, dependencies, outputs và dữ liệu nhạy cảm.
+This is a minimal example to explain metadata, not a complete state file used for deployment. Real state files can contain many fields, provider details, resource instances, dependencies, outputs, and sensitive data.
 
-Không nhầm `version` với `serial`: `version` mô tả định dạng dữ liệu state, còn `serial` theo dõi thứ tự các snapshot trong cùng lineage. Tương tự, `terraform_version` cho biết phiên bản CLI ghi state, không phải số thứ tự snapshot.
+Do not confuse `version` with `serial`: `version` describes the state data format, whereas `serial` tracks the order of snapshots within the same lineage. Similarly, `terraform_version` indicates the CLI version that wrote the state, not the snapshot sequence number.
 
-## 3. Lineage: danh tính của một dòng state
+## 3. Lineage: the identity of a state line
 
-`lineage` là một định danh duy nhất được tạo khi một state mới được khởi tạo. Khi state tiếp tục được cập nhật, lineage thường được giữ nguyên để Terraform nhận biết các snapshot mới vẫn thuộc cùng một lịch sử quản lý.
+`lineage` is a unique identifier generated when a new state is initialized. As state continues to be updated, lineage is normally preserved so Terraform knows subsequent snapshots still belong to the same management history.
 
-Có thể hình dung lineage như mã định danh của sổ theo dõi hạ tầng. Các snapshot nối tiếp nhau trong cùng một lịch sử giữ cùng lineage, dù nội dung tài nguyên và serial thay đổi.
+You can think of lineage as the identifier of an infrastructure tracking ledger. Successive snapshots in the same history retain the same lineage, even as resource contents and serial change.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Snapshot | Lineage | Serial | Ý nghĩa |
+| Snapshot | Lineage | Serial | Meaning |
 | --- | --- | ---: | --- |
-| State ban đầu | `a1b2...` | 1 | Dòng state được tạo |
-| Sau lần apply tiếp theo | `a1b2...` | 2 | Cùng dòng state, snapshot mới hơn |
-| Sau một lần cập nhật khác | `a1b2...` | 3 | Cùng dòng state, tiếp tục được cập nhật |
-| Một state độc lập mới | `f9e8...` | 1 | Dòng state khác, không phải lịch sử của state trên |
+| Initial state | `a1b2...` | 1 | State line created |
+| After next apply | `a1b2...` | 2 | Same state line, newer snapshot |
+| After another update | `a1b2...` | 3 | Same state line, continued updates |
+| A new independent state | `f9e8...` | 1 | Different state line, not history of the state above |
 
-Các giá trị rút gọn trong bảng chỉ để minh họa. Lineage không mang ý nghĩa môi trường như `dev` hay `prod`; tên workspace và cấu hình backend được quản lý ở các lớp khác.
+The shortened values in the table are for illustration only. Lineage does not carry environment meaning like `dev` or `prod`; workspace names and backend configurations are managed at other layers.
 
-### 3.1. Vì sao lineage quan trọng khi push state?
+### 3.1. Why is lineage important when pushing state?
 
-Giả sử một kỹ sư tải state của môi trường kiểm thử về máy, sau đó vô tình chuẩn bị đẩy nó lên backend của môi trường sản xuất. Hai state có thể có cấu trúc tương tự và cùng chứa resource type, nhưng nếu chúng được khởi tạo độc lập thì lineage sẽ khác nhau.
+Suppose an engineer downloads the state of a test environment to a local machine and accidentally prepares to push it to the production backend. Both states may have similar structures and contain the same resource types, but if they were initialized independently, their lineages will differ.
 
-Khi dùng `terraform state push`, Terraform kiểm tra lineage để tránh ghi một state thuộc dòng lịch sử khác vào đích. Nếu lineage không khớp, Terraform thường từ chối thao tác để bảo vệ state đang có.
+When using `terraform state push`, Terraform checks lineage to avoid writing a state from a different history line into the destination. If lineages do not match, Terraform typically rejects the operation to protect the existing state.
 
-Kiểm tra lineage vì vậy giúp phát hiện nhầm lẫn giữa các state độc lập, chẳng hạn nhầm backend, workspace hoặc tệp state. Không nên bỏ qua cảnh báo lineage chỉ vì tên resource trong hai state có vẻ giống nhau.
+Checking lineage therefore helps catch mix-ups between independent states, such as picking the wrong backend, workspace, or state file. Do not bypass a lineage warning just because resource names in two states look similar.
 
-### 3.2. Lineage được giữ khi nào?
+### 3.2. When is lineage preserved?
 
-Trong quá trình cập nhật thông thường, Terraform tiếp tục sử dụng lineage của state hiện tại. Khi di chuyển state sang backend khác theo quy trình migration, mục tiêu là chuyển tiếp cùng state và lịch sử quản lý của nó, không tạo một lịch sử tài nguyên độc lập mới.
+During normal updates, Terraform continues using the current state's lineage. When migrating state to another backend through a migration procedure, the goal is to carry forward the same state and its management history rather than creating a new independent resource history.
 
-Ngược lại, khi tạo một state mới độc lập, Terraform sinh lineage mới. Sao chép thủ công một tệp state không tự tạo lineage mới; bản sao vẫn mang metadata của state nguồn. Vì vậy, không nên coi việc copy file là cách tạo state độc lập an toàn.
+Conversely, when creating a new independent state, Terraform generates a new lineage. Manually copying a state file does not automatically generate a new lineage; the copy still retains the metadata of the source state. Therefore, copying a file should not be treated as a safe way to create an independent state.
 
-## 4. Serial: số thứ tự của snapshot state
+## 4. Serial: the sequence number of a state snapshot
 
-`serial` là số nguyên tăng dần trong một lineage khi Terraform ghi các snapshot state mới. Nó cho biết snapshot nào mới hơn trong cùng dòng state.
+`serial` is an integer that increments within a lineage when Terraform writes new state snapshots. It indicates which snapshot is newer within the same state line.
 
-Ví dụ:
+For example:
 
 ```text
 lineage = a1b2c3d4-...
 serial  = 21
 ```
 
-Sau một thao tác làm state được cập nhật thành công, snapshot tiếp theo có thể có:
+After an operation that successfully updates state, the next snapshot may have:
 
 ```text
 lineage = a1b2c3d4-...
 serial  = 22
 ```
 
-Lineage không đổi vì đây vẫn là cùng dòng state; serial tăng vì đã có snapshot mới. Terraform dùng thông tin này để phát hiện một bản state cũ có nguy cơ ghi đè snapshot mới hơn.
+Lineage does not change because this is still the same state line; serial increments because a new snapshot exists. Terraform uses this information to detect when an older state copy risks overwriting a newer snapshot.
 
-### 4.1. Serial không phải số lần chạy plan
+### 4.1. Serial is not the number of plan runs
 
-Chạy `terraform plan` không có nghĩa state luôn được ghi một snapshot mới. Plan chủ yếu tính toán thay đổi dự kiến; serial phản ánh phiên bản snapshot state được ghi, không phải bộ đếm số lần chạy lệnh CLI.
+Running `terraform plan` does not mean a new snapshot is always written to state. Plan primarily computes proposed changes; serial reflects the state snapshot version written, not a counter of CLI command invocations.
 
-Do đó, không thể suy ra số lần plan, số lần apply hoặc số lần người dùng đăng nhập chỉ từ serial. Nó cũng không phải một bộ đếm toàn cục giữa các workspace hay giữa các lineage khác nhau.
+Therefore, you cannot infer the number of plan runs, apply runs, or user logins from serial alone. Nor is it a global counter across different workspaces or different lineages.
 
-### 4.2. Chỉ so sánh serial trong cùng lineage
+### 4.2. Only compare serials within the same lineage
 
-Serial có ý nghĩa khi so sánh các snapshot thuộc cùng một lineage. Ví dụ, serial 25 của lineage A không tự động mới hơn serial 10 của lineage B. Hai state độc lập có lịch sử riêng nên số thứ tự không thể dùng để xếp hạng chéo.
+Serial is meaningful when comparing snapshots belonging to the same lineage. For example, serial 25 of lineage A is not automatically newer than serial 10 of lineage B. Two independent states have separate histories, so sequence numbers cannot be used for cross-ranking.
 
-Khi đánh giá một tệp state, hãy xem lineage trước rồi mới xem serial. Nếu lineage khác nhau, cần xác định đúng state đích trước khi cân nhắc số thứ tự.
+When evaluating a state file, inspect lineage first and then inspect serial. If lineages differ, verify the exact target state before considering sequence numbers.
 
-## 5. Lineage và serial phối hợp bảo vệ state
+## 5. How lineage and serial work together to protect state
 
-Hai trường giải quyết hai loại rủi ro khác nhau:
+The two fields address two different types of risk:
 
-| Trường | Câu hỏi | Rủi ro giúp phát hiện |
+| Field | Question | Risk it helps detect |
 | --- | --- | --- |
-| `lineage` | Bản state này thuộc dòng lịch sử nào? | Đẩy nhầm state của một môi trường hoặc state độc lập khác vào backend đích |
-| `serial` | Snapshot này mới đến mức nào trong dòng state đó? | Ghi đè state hiện tại bằng một bản snapshot cũ hơn |
+| `lineage` | Which history line does this state belong to? | Accidentally pushing state from another environment or independent state into the target backend |
+| `serial` | How recent is this snapshot within that state line? | Overwriting current state with an older snapshot |
 
-Khi Terraform nhận một state cần ghi, metadata giúp xác định state đó có cùng lineage với state đích hay không và snapshot có bị cũ so với state đang lưu hay không. Các kiểm tra này đặc biệt quan trọng trong thao tác thủ công như `terraform state push`.
+When Terraform receives a state to write, metadata helps determine whether that state shares the same lineage as the destination state and whether the snapshot is stale compared to the stored state. These checks are especially critical in manual operations such as `terraform state push`.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| State đích | State chuẩn bị push | Đánh giá |
+| Target state | State prepared to push | Assessment |
 | --- | --- | --- |
-| Lineage A, serial 15 | Lineage A, serial 14 | Cùng lineage nhưng bản chuẩn bị push cũ hơn; có nguy cơ ghi đè snapshot mới |
-| Lineage A, serial 15 | Lineage B, serial 3 | Khác lineage; có khả năng chọn nhầm state đích |
-| Lineage A, serial 15 | Lineage A, serial 16 | Cùng lineage, snapshot có serial cao hơn; vẫn cần xác minh nguồn gốc và trạng thái trước khi ghi |
+| Lineage A, serial 15 | Lineage A, serial 14 | Same lineage, but copy prepared to push is older; risks overwriting newer snapshot |
+| Lineage A, serial 15 | Lineage B, serial 3 | Different lineage; likely selected the wrong target state |
+| Lineage A, serial 15 | Lineage A, serial 16 | Same lineage, snapshot has higher serial; still must verify origin and status before writing |
 
-Serial cao hơn không tự chứng minh nội dung đúng hoặc an toàn. Một bản state có thể bị tạo sai, chỉnh sửa thủ công hoặc xuất phát từ quy trình không hợp lệ. Lineage và serial là metadata bảo vệ tính liên tục và thứ tự, không phải chữ ký mật mã xác nhận tính toàn vẹn nội dung.
+A higher serial does not by itself prove the contents are correct or safe. A state copy could have been generated erroneously, manually edited, or produced by an invalid process. Lineage and serial are metadata protecting continuity and ordering, not cryptographic signatures verifying content integrity.
 
-## 6. Quan sát lineage và serial qua state pull
+## 6. Inspecting lineage and serial via state pull
 
-`terraform state pull` đọc state hiện tại từ backend hoặc state đang được Terraform sử dụng và in nội dung ra stdout. Có thể chuyển đầu ra vào một tệp riêng để kiểm tra hoặc lưu bản sao theo quy trình bảo mật:
+`terraform state pull` reads the current state from the backend or state used by Terraform and prints its contents to stdout. You can redirect the output into a separate file to inspect or save a copy according to security procedures:
 
 ```bash
 terraform state pull > state-backup.json
 ```
 
-Sau đó có thể xem riêng metadata bằng `jq`:
+You can then inspect the metadata specifically using `jq`:
 
 ```bash
 jq '{lineage: .lineage, serial: .serial, format_version: .version, terraform_version: .terraform_version}' state-backup.json
 ```
 
-Kết quả có dạng:
+The output looks like:
 
 ```json
 {
@@ -151,183 +151,183 @@ Kết quả có dạng:
 }
 ```
 
-Lệnh `state pull` là thao tác đọc; nó không tự ghi state trở lại backend. Tuy nhiên, tệp được lưu có thể chứa giá trị nhạy cảm như mật khẩu, token, địa chỉ nội bộ hoặc dữ liệu output. Cần giới hạn quyền đọc, không commit vào repository và lưu trữ theo chính sách bảo vệ state.
+The `state pull` command is a read operation; it does not write state back to the backend. However, the saved file may contain sensitive values such as passwords, tokens, internal addresses, or output data. Restrict read permissions, do not commit it to the repository, and store it according to state protection policies.
 
-Trước khi pull, xác nhận đúng thư mục root module, backend và workspace. Nếu chọn nhầm workspace, bạn có thể đang đọc một state hoàn toàn khác dù lệnh chạy thành công.
+Before pulling, confirm the right root module directory, backend, and workspace. If the wrong workspace is selected, you may be reading a completely different state even though the command succeeds.
 
-## 7. Vai trò của state push và kiểm tra an toàn
+## 7. Role of state push and safety checks
 
-`terraform state push` là lệnh quản trị có thể ghi một state file cục bộ vào backend đích. Đây là thao tác nhạy cảm vì có thể thay đổi cách Terraform nhận diện tài nguyên đang quản lý.
+`terraform state push` is an administrative command that can write a local state file to the target backend. This is a sensitive operation because it can change how Terraform recognizes managed resources.
 
-Ví dụ cú pháp:
+Syntax example:
 
 ```bash
 terraform state push state-backup.json
 ```
 
-Trước khi sử dụng, cần hiểu các kiểm tra bảo vệ của Terraform:
+Before using it, understand Terraform's safety checks:
 
-- Terraform kiểm tra lineage để tránh ghi state từ một dòng lịch sử khác.
-- Terraform kiểm tra serial để ngăn bản state cũ ghi đè snapshot mới hơn trong cùng lineage.
-- Nếu phát hiện không an toàn, Terraform từ chối thao tác và yêu cầu người vận hành xử lý nguyên nhân.
-- Tùy chọn `-force` có thể bỏ qua một số kiểm tra bảo vệ quan trọng; chỉ sử dụng trong quy trình khôi phục có kiểm soát khi đã xác minh chính xác state nguồn và đích.
+- Terraform checks lineage to avoid writing state from a different history line.
+- Terraform checks serial to prevent an older state from overwriting a newer snapshot in the same lineage.
+- If an unsafe condition is detected, Terraform rejects the operation and asks the operator to address the cause.
+- The `-force` option can bypass certain critical safety checks; use it only in a controlled recovery procedure after verifying the exact source and target states.
 
-Không dùng `-force` để làm biến mất lỗi lineage hoặc serial. Cảnh báo thường cho biết cần dừng lại và xác minh backend, workspace, backup, lineage, serial và lịch sử thao tác.
+Do not use `-force` to make lineage or serial errors disappear. Warnings usually mean you should stop and verify the backend, workspace, backups, lineage, serial, and operational history.
 
-Nếu thực sự phải khôi phục một snapshot cũ, cần xác định các thay đổi đã xảy ra sau snapshot đó và đánh giá nguy cơ Terraform tạo lại, quên quản lý hoặc hủy nhầm tài nguyên. Việc đẩy một state cũ không tự đảo ngược thay đổi ngoài cloud; nó chỉ thay đổi dữ liệu Terraform dùng để quản lý tài nguyên.
+If you truly must restore an older snapshot, identify the changes that occurred after that snapshot and evaluate the risk of Terraform recreating, forgetting to manage, or mistakenly destroying resources. Pushing an old state does not automatically revert changes in the cloud; it only changes the data Terraform uses to manage resources.
 
-## 8. Phân biệt lineage/serial với state locking
+## 8. Distinguishing lineage/serial from state locking
 
-Lineage và serial không thay thế state locking. Hai cơ chế bảo vệ các vấn đề khác nhau:
+Lineage and serial do not replace state locking. The mechanisms protect against different issues:
 
-| Cơ chế | Bảo vệ điều gì? | Khi nào phát huy tác dụng? |
+| Mechanism | What does it protect? | When does it take effect? |
 | --- | --- | --- |
-| Lineage | Nhận diện dòng state đúng | Khi so sánh state nguồn với state đích |
-| Serial | Nhận diện snapshot cũ/mới trong cùng lineage | Khi ghi state và phát hiện bản cũ có thể ghi đè bản mới |
-| State locking | Ngăn nhiều thao tác ghi đồng thời lên cùng state | Trong các thao tác Terraform cần khóa backend |
-| Backend versioning/backup | Giữ lại các phiên bản hoặc bản sao để phục hồi | Khi cần khôi phục sau lỗi hoặc thao tác ngoài ý muốn |
+| Lineage | Identifies the right state line | When comparing source state with target state |
+| Serial | Identifies older/newer snapshots within the same lineage | When writing state and detecting stale copies that could overwrite newer ones |
+| State locking | Prevents multiple concurrent write operations on the same state | During Terraform operations requiring a backend lock |
+| Backend versioning/backup | Retains versions or copies for recovery | When needing to recover after errors or unintended operations |
 
-State locking thường được backend hỗ trợ để bảo đảm chỉ một tiến trình ghi state tại một thời điểm. Khi một thao tác Terraform giữ khóa, tiến trình khác cần chờ hoặc bị từ chối tùy backend và cấu hình.
+State locking is typically supported by the backend to ensure only one process writes state at a time. When a Terraform operation holds a lock, another process must wait or is rejected depending on the backend and configuration.
 
-Serial và lineage hỗ trợ phát hiện state không phù hợp, nhưng không ngăn mọi cuộc đua nếu backend không có locking hoặc người vận hành thao tác trực tiếp ngoài cơ chế khóa. Cần dùng backend có hỗ trợ locking phù hợp, không tắt khóa chỉ để vượt qua lỗi chờ.
+Serial and lineage help detect unsuitable states, but they do not prevent all race conditions if the backend lacks locking or if operators act outside the locking mechanism. Use a backend that supports locking properly, and do not disable locking just to bypass a wait error.
 
-## 9. Phân biệt serial với versioning của backend
+## 9. Distinguishing serial from backend versioning
 
-Một số backend lưu lịch sử phiên bản của đối tượng state ở tầng lưu trữ. Ví dụ, object storage có thể cấp version ID cho mỗi lần ghi object. Đây là cơ chế versioning của hệ thống lưu trữ, khác với trường `serial` bên trong state.
+Some backends retain version history of the state object at the storage layer. For example, object storage may assign a version ID for each object write. This is a storage-system versioning mechanism, distinct from the `serial` field inside state.
 
-| Khái niệm | Phạm vi | Ý nghĩa |
+| Concept | Scope | Meaning |
 | --- | --- | --- |
-| `serial` trong state | Metadata Terraform | Số thứ tự snapshot trong cùng lineage |
-| `lineage` trong state | Metadata Terraform | Danh tính dòng state |
-| Object version ID | Hệ thống lưu trữ backend | Định danh phiên bản đối tượng được lưu bởi dịch vụ storage |
-| Backup snapshot | Quy trình vận hành | Bản sao được lưu để khôi phục theo chính sách |
+| `serial` in state | Terraform metadata | Snapshot sequence number within the same lineage |
+| `lineage` in state | Terraform metadata | State line identity |
+| Object version ID | Backend storage system | Identifier of an object version stored by the storage service |
+| Backup snapshot | Operational procedure | Copy stored for recovery according to policy |
 
-Một object version mới ở storage không nhất thiết tương ứng với serial tăng đúng một đơn vị trong mọi tình huống vận hành. Không dùng object version ID thay cho lineage/serial và không dùng serial để truy vấn trực tiếp lịch sử versioning của backend.
+A new object version in storage does not necessarily correspond to a serial increment of exactly one in every operational scenario. Do not use object version IDs in place of lineage/serial, and do not use serial to directly query backend versioning history.
 
-Versioning ở backend là một lớp bảo vệ hữu ích, nhưng vẫn cần quản lý quyền truy cập, retention và quy trình khôi phục. Bản backup cũng phải được bảo vệ vì state có thể chứa bí mật.
+Backend versioning is a useful protection layer, but access permissions, retention, and recovery procedures still need management. Backup copies must also be protected because state can contain secrets.
 
-## 10. Xử lý khi lineage hoặc serial không khớp
+## 10. Handling lineage or serial mismatches
 
-Khi `terraform state push` từ chối thao tác vì lineage hoặc serial, hãy coi đó là tín hiệu cần điều tra. Quy trình an toàn có thể gồm:
+When `terraform state push` rejects an operation due to lineage or serial, treat it as a signal to investigate. A safe workflow may include:
 
-1. Dừng thao tác ghi state và không thêm `-force` để thử lại ngay.
-2. Xác nhận root module, backend, workspace và tài khoản đang được chọn.
-3. Đọc metadata của state đích bằng quy trình được phép; ghi lại lineage và serial.
-4. Kiểm tra metadata của tệp state nguồn hoặc backup.
-5. Nếu lineage khác nhau, xác minh có đang nhầm state hoặc nhầm môi trường hay không.
-6. Nếu serial nguồn thấp hơn serial đích, xác định những thao tác đã cập nhật state sau thời điểm backup.
-7. Đối chiếu tài nguyên trong state với hạ tầng thực tế và lịch sử apply.
-8. Tạo bản sao an toàn của state hiện tại trước mọi thao tác phục hồi.
-9. Chọn phương án phục hồi hoặc migration có kiểm soát, sau đó chạy plan để xem tác động.
+1. Stop state write operations and do not immediately add `-force` to retry.
+2. Confirm the selected root module, backend, workspace, and account.
+3. Read metadata of the target state via an authorized procedure; record lineage and serial.
+4. Check metadata of the source state file or backup.
+5. If lineages differ, verify whether you have the wrong state or wrong environment.
+6. If the source serial is lower than the target serial, identify the operations that updated state after the backup timestamp.
+7. Cross-check resources in state with actual infrastructure and apply history.
+8. Create a secure copy of the current state before any recovery operation.
+9. Choose a controlled recovery or migration approach, then run plan to inspect the impact.
 
-Không nên chỉnh sửa trực tiếp lineage hoặc serial trong JSON chỉ để vượt qua kiểm tra. Việc thay metadata không sửa được nội dung tài nguyên, quan hệ phụ thuộc hoặc sai lệch giữa state với hạ tầng.
+Do not directly edit lineage or serial in JSON just to bypass checks. Altering metadata does not fix resource contents, dependency relationships, or discrepancies between state and infrastructure.
 
-## 11. Khôi phục state cũ: rủi ro và nguyên tắc
+## 11. Restoring an old state: risks and principles
 
-Khôi phục state cũ có thể cần thiết khi snapshot hiện tại bị hỏng hoặc một thao tác state đã gây sai lệch. Tuy nhiên, state cũ không chứa các thay đổi được ghi sau thời điểm backup.
+Restoring an old state may be necessary when the current snapshot is corrupted or a state operation caused discrepancies. However, an old state does not contain changes recorded after the backup timestamp.
 
-Ví dụ:
+For example:
 
-- Snapshot serial 10 được lưu làm backup.
-- Terraform apply thành công và state hiện tại tiến đến serial 11.
-- Một thao tác khác tiếp tục cập nhật state lên serial 12.
-- Người vận hành lấy backup serial 10 và cố push lên backend.
+- Snapshot serial 10 is saved as a backup.
+- Terraform apply succeeds and current state advances to serial 11.
+- Another operation updates state to serial 12.
+- An operator takes the serial 10 backup and tries to push it to the backend.
 
-Terraform có thể từ chối vì serial của bản backup thấp hơn state đích. Cảnh báo này giúp tránh mất thông tin của các thay đổi đã được ghi ở serial 11 và 12.
+Terraform may reject it because the backup's serial is lower than the target state's. This warning helps avoid losing information about changes recorded in serials 11 and 12.
 
-Nếu buộc phải khôi phục, trước tiên cần xác định các resource đã được tạo, thay đổi hoặc xóa sau serial 10. State cũ có thể không còn biết đến các resource mới; ngược lại, nó có thể vẫn ghi nhận resource đã bị xóa. Kết quả plan sau khi phục hồi có thể đề xuất tạo lại hoặc xóa tài nguyên ngoài dự kiến.
+If restoration is unavoidable, first identify resources that were created, modified, or deleted after serial 10. The old state may no longer know about new resources; conversely, it may still list deleted resources. Plan results after restoration may propose recreating or deleting resources unexpectedly.
 
-Khôi phục state không phải rollback hạ tầng. Nó chỉ khôi phục dữ liệu quản lý của Terraform. Nếu cần rollback cấu hình hoặc tài nguyên cloud, phải lập kế hoạch riêng và đánh giá tác động của các thao tác thực tế.
+Restoring state is not an infrastructure rollback. It only restores Terraform's management data. If configuration or cloud resources need to be rolled back, plan separately and evaluate the impact of actual operations.
 
-## 12. Di chuyển backend và giữ tính liên tục của state
+## 12. Migrating backends and preserving state continuity
 
-Khi chuyển state từ backend này sang backend khác, mục tiêu là giữ nguyên dòng state đang quản lý để Terraform tiếp tục nhận diện các resource instance. Quy trình migration cần xác nhận đúng nguồn, đúng đích và giữ lại bản backup trước khi chuyển.
+When moving state from one backend to another, the goal is to preserve the managed state line so Terraform continues recognizing resource instances. A migration procedure must confirm the exact source, exact destination, and retain a backup before moving.
 
-Ví dụ khởi tạo lại backend với yêu cầu di chuyển state:
+Example of re-initializing the backend with a state migration request:
 
 ```bash
 terraform init -migrate-state
 ```
 
-Terraform sẽ thực hiện quy trình migration theo backend configuration hiện tại và có thể yêu cầu xác nhận. Không coi việc thay đổi cấu hình backend là thao tác thuần cấu hình; nó liên quan trực tiếp đến vị trí lưu state và quyền truy cập hạ tầng.
+Terraform executes the migration workflow according to the current backend configuration and may prompt for confirmation. Do not treat changing backend configuration as a purely configuration-only change; it directly involves state storage location and infrastructure access control.
 
-Sau migration, cần xác minh:
+After migration, verify:
 
-- Terraform đang dùng backend đích dự kiến.
-- Workspace đúng với môi trường cần quản lý.
-- State đích có lineage phù hợp với state nguồn đã di chuyển.
-- Serial và nội dung resource phản ánh snapshot đã chuyển.
-- `terraform plan` không đề xuất tạo lại hoặc xóa tài nguyên ngoài dự kiến.
-- Backend mới có locking, encryption, versioning và quyền truy cập phù hợp.
+- Terraform is using the intended destination backend.
+- The workspace matches the environment to be managed.
+- The destination state has a lineage matching the migrated source state.
+- The serial and resource contents reflect the migrated snapshot.
+- `terraform plan` does not propose recreating or deleting resources unexpectedly.
+- The new backend has appropriate locking, encryption, versioning, and access permissions.
 
-Không tự tạo một state mới ở backend đích rồi chép đè state nguồn nếu chưa hiểu lineage và serial. Hãy dùng quy trình migration chính thức và giữ bản sao lưu để có thể phục hồi.
+Do not create a new state at the destination backend and overwrite it with the source state without understanding lineage and serial. Use the official migration procedure and keep backups to enable recovery.
 
-## 13. Lineage và serial không chứng minh state hoàn toàn chính xác
+## 13. Lineage and serial do not prove state is completely accurate
 
-Một state có lineage đúng và serial cao vẫn có thể chứa dữ liệu không phù hợp với hạ tầng thực tế. Ví dụ, người vận hành có thể sửa tài nguyên trực tiếp trên cloud, provider có thể thay đổi cách đọc thuộc tính hoặc một quy trình ngoài Terraform có thể làm phát sinh drift.
+A state with the right lineage and a high serial can still contain data that does not match real-world infrastructure. For example, an operator may modify resources directly in the cloud, a provider may change how it reads attributes, or a process outside Terraform may introduce drift.
 
-Lineage trả lời câu hỏi state thuộc dòng lịch sử nào; serial cho biết snapshot ở vị trí nào trong dòng đó. Chúng không xác nhận:
+Lineage answers which history line the state belongs to; serial indicates where the snapshot sits in that line. They do not confirm that:
 
-- Tất cả resource trong state vẫn tồn tại trên cloud.
-- Không có tài nguyên nào bị thay đổi ngoài Terraform.
-- Mọi output hoặc thuộc tính đều mới nhất.
-- Tệp state không bị chỉnh sửa trái phép.
-- Người thao tác có thẩm quyền hợp lệ.
+- All resources in state still exist in the cloud.
+- No resources have been modified outside Terraform.
+- All outputs or attributes are up to date.
+- The state file has not been modified without authorization.
+- The operator had valid authority.
 
-Để đánh giá tính phù hợp của state, cần kết hợp refresh/plan, kiểm tra quyền truy cập, backend locking, audit log và các biện pháp bảo vệ artifact. State integrity là kết quả của nhiều lớp kiểm soát.
+To assess state suitability, combine refresh/plan, access control checks, backend locking, audit logs, and artifact protection measures. State integrity is the result of multiple layers of control.
 
-## 14. Quy trình kiểm tra metadata state an toàn
+## 14. Safe workflow for inspecting state metadata
 
-Trong một workspace thử nghiệm hoặc môi trường được cấp quyền, có thể quan sát metadata theo các bước:
+In a test workspace or authorized environment, metadata can be observed with these steps:
 
 ```bash
-# Xác nhận workspace hiện tại
+# Confirm current workspace
 terraform workspace show
 
-# Đọc state hiện tại ra stdout và lưu bản sao được bảo vệ
+# Read current state to stdout and save a protected copy
 terraform state pull > state-backup.json
 
-# Xem lineage, serial và phiên bản định dạng
+# View lineage, serial, and format version
 jq '{lineage: .lineage, serial: .serial, format_version: .version, terraform_version: .terraform_version}' state-backup.json
 
-# Xem các địa chỉ resource được ghi trong state
+# View resource addresses recorded in state
 terraform state list
 
-# Lập kế hoạch để kiểm tra state so với cấu hình và hạ tầng
+# Generate a plan to check state against configuration and infrastructure
 terraform plan
 ```
 
-Các lệnh trên minh họa thao tác đọc và kiểm tra. Không thực hiện `state push` trong bài thực hành chỉ để quan sát mã serial. Nếu cần thử nghiệm push, hãy dùng backend/state riêng biệt, có backup và được phép thao tác.
+The commands above illustrate read and inspection operations. Do not perform `state push` in a hands-on exercise solely to observe serial numbers. If you need to test pushing, use a separate backend/state with backups and authorization.
 
-Sau khi kiểm tra, xóa bản sao cục bộ theo chính sách lưu trữ an toàn. Không tải state lên nơi chia sẻ công khai hoặc đưa vào repository. Nếu cần lưu backup dài hạn, dùng kho lưu trữ được mã hóa, giới hạn quyền và có lịch sử truy cập.
+After inspection, delete the local copy per secure storage policies. Do not upload state to public shares or put it in repositories. If long-term backups must be retained, use encrypted storage with restricted permissions and access history.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi hoặc hiểu nhầm | Vì sao nguy hiểm | Cách xử lý |
+| Mistake or misconception | Why it is dangerous | Remediation |
 | --- | --- | --- |
-| Xem serial là ID của state | Serial có thể trùng giữa các lineage | Kiểm tra lineage trước khi so sánh serial |
-| Xem lineage là tên workspace | Lineage là định danh dòng state, không phải tên môi trường | Xác nhận backend và workspace riêng biệt |
-| So sánh serial giữa hai lineage khác nhau | Hai số thuộc hai lịch sử độc lập | Không xếp hạng serial chéo lineage |
-| Dùng state cũ để ghi đè state mới | Có thể làm mất thông tin resource được cập nhật sau backup | Điều tra thay đổi sau snapshot và lập kế hoạch phục hồi |
-| Thêm `-force` khi push bị từ chối | Bỏ qua hàng rào bảo vệ lineage/serial | Dừng lại, xác minh nguồn/đích và backup trước |
-| Cho rằng lineage/serial thay thế locking | Không ngăn mọi ghi đồng thời hoặc thao tác ngoài backend | Bật locking và dùng backend phù hợp |
-| Cho rằng state có metadata mới nhất đồng nghĩa hạ tầng đúng | State vẫn có thể drift hoặc bị sửa ngoài Terraform | Đọc plan và đối chiếu hạ tầng thực tế |
-| Chỉnh trực tiếp metadata JSON | Có thể làm sai lịch sử nhận diện state mà không sửa nội dung tài nguyên | Dùng lệnh và quy trình migration/recovery được hỗ trợ |
+| Treating serial as the state's ID | Serial numbers can overlap across lineages | Check lineage before comparing serials |
+| Treating lineage as the workspace name | Lineage is a state line identifier, not an environment name | Verify backend and workspace separately |
+| Comparing serials across two different lineages | Two numbers belong to two independent histories | Do not rank serials across lineages |
+| Using old state to overwrite new state | May lose information on resources updated after backup | Investigate post-snapshot changes and plan recovery |
+| Adding `-force` when push is rejected | Bypasses lineage/serial guardrails | Stop, verify source/destination and back up first |
+| Assuming lineage/serial replace locking | Does not prevent all concurrent writes or out-of-backend actions | Enable locking and use a suitable backend |
+| Assuming state with latest metadata means infrastructure is right | State can still drift or be modified outside Terraform | Read plan and compare with actual infrastructure |
+| Directly editing JSON metadata | Can corrupt state identification history without fixing resource content | Use supported migration/recovery commands and procedures |
 
-## 16. Nguyên tắc vận hành
+## 16. Operational principles
 
-- Luôn xác nhận đúng backend và workspace trước khi đọc hoặc ghi state.
-- Xem `lineage` để xác nhận đúng dòng state, sau đó mới so sánh `serial`.
-- Không xem serial là bộ đếm toàn cục hoặc số lần chạy plan.
-- Dùng state locking để tránh các thao tác ghi đồng thời.
-- Bật backup/versioning ở backend nếu nền tảng hỗ trợ và kiểm tra khả năng phục hồi.
-- Không dùng `terraform state push -force` như cách xử lý lỗi thông thường.
-- Không chỉnh tay lineage hoặc serial trong state JSON.
-- Bảo vệ state pull và backup như dữ liệu nhạy cảm.
-- Sau migration hoặc recovery, chạy plan và review toàn bộ thao tác dự kiến trước khi apply.
+- Always confirm the right backend and workspace before reading or writing state.
+- Check `lineage` to confirm the right state line before comparing `serial`.
+- Do not treat serial as a global counter or plan run count.
+- Use state locking to avoid concurrent write operations.
+- Enable backend backups/versioning if supported by the platform and test recoverability.
+- Do not use `terraform state push -force` as a routine error-handling method.
+- Do not manually edit lineage or serial in state JSON.
+- Protect `state pull` outputs and backups as sensitive data.
+- After migration or recovery, run plan and review all proposed operations before apply.
 
-## 17. Kết luận
+## 17. Conclusion
 
-`lineage` và `serial` là hai metadata quan trọng giúp Terraform nhận diện state. Lineage xác định dòng lịch sử của state; serial xác định thứ tự snapshot trong chính dòng lịch sử đó. Terraform dùng chúng để phát hiện state khác nguồn hoặc bản snapshot cũ có nguy cơ ghi đè bản mới khi thực hiện thao tác ghi state.
+`lineage` and `serial` are two key metadata fields that help Terraform identify state. Lineage identifies the history line of the state; serial identifies the snapshot order within that exact history line. Terraform uses them to detect states from different origins or stale snapshots that risk overwriting newer ones during state-write operations.
 
-Hai trường này khác với phiên bản định dạng state, phiên bản Terraform CLI, tên workspace và version ID của backend storage. Chúng cũng không thay thế state locking, backup hoặc kiểm tra drift. Khi đọc, push, migration hay khôi phục state, hãy xác minh đúng backend/workspace, so sánh lineage trước serial, giữ bản sao lưu và kiểm tra plan sau thao tác. Cách làm này giúp duy trì tính liên tục của state và giảm nguy cơ làm mất thông tin quản lý hạ tầng.
+These two fields differ from the state format version, Terraform CLI version, workspace name, and backend storage version ID. They also do not replace state locking, backups, or drift checks. When reading, pushing, migrating, or recovering state, verify the right backend/workspace, compare lineage before serial, keep backups, and inspect plans after the operation. This approach helps maintain state continuity and reduces the risk of losing infrastructure management information.

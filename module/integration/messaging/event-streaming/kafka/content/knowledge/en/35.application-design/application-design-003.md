@@ -1,62 +1,62 @@
-# Tránh topic dùng chung trở thành hợp đồng phụ thuộc chặt
+# Avoiding Shared Topics Turning into Tightly Coupled Contracts
 
-Trong Kafka, một topic có thể được nhiều producer ghi và nhiều consumer đọc. Khả năng chia sẻ này rất hữu ích để phân phối sự kiện giữa các dịch vụ. Tuy nhiên, nếu nhiều nhóm ứng dụng cùng ghi các loại dữ liệu không liên quan vào một topic tổng quát như **events** hoặc **system-events**, topic dễ trở thành một hợp đồng ngầm mà mọi bên phải hiểu giống nhau.
+In Kafka, a topic can be written to by multiple producers and read by multiple consumers. This sharing capability is valuable for distributing events across services. However, when multiple application teams write unrelated types of data into a generic topic such as **events** or **system-events**, the topic easily becomes an implicit contract that every party must interpret the same way.
 
-Khi hợp đồng đó thay đổi, một producer có thể vô tình làm hỏng nhiều consumer. Các nhóm cũng bị ràng buộc bởi cùng quy tắc phân vùng, retention, compaction, quyền truy cập và nhịp phát hành schema. Đây là dạng phụ thuộc chặt ở cấp dữ liệu và vận hành.
+When that contract changes, one producer can accidentally break multiple consumers. Teams also become locked into shared partitioning rules, retention, compaction, access permissions, and schema release cycles. This creates tight coupling at both the data and operational levels.
 
-Mục tiêu thiết kế không phải là tạo một topic cho mọi record. Mục tiêu là chọn ranh giới topic theo quyền sở hữu nghiệp vụ và đặc tính vận hành, công bố schema có quản lý, đồng thời để mỗi consumer có thể tiến hóa độc lập trong giới hạn hợp đồng đã thống nhất.
+The design goal is not to create a separate topic for every single record. Rather, it is to draw topic boundaries around business ownership and operational characteristics, publish governed schemas, and let each consumer evolve independently within agreed contract limits.
 
-## 1. Topic dùng chung trở thành vấn đề khi nào?
+## 1. When Does a Shared Topic Become a Problem?
 
-Một topic được nhiều consumer đọc không tự động là thiết kế xấu. Đây là cách Kafka hỗ trợ fan-out: nhiều consumer group có thể đọc cùng một luồng với tiến độ độc lập. Vấn đề thường xuất hiện khi topic trở thành nơi tập hợp tùy tiện dữ liệu từ nhiều miền nghiệp vụ hoặc nhiều hệ thống không có cùng nhu cầu.
+A topic read by multiple consumers is not automatically a bad design. That is how Kafka supports fan-out: multiple consumer groups can read the same stream at independent paces. Problems arise when a topic becomes an arbitrary dumping ground for data from different business domains or systems with conflicting needs.
 
-Ví dụ, một topic tên **events** nhận tất cả loại record sau:
+For example, suppose a topic named **events** receives all of the following record types:
 
-- **OrderPlaced** từ Order Service.
-- **PaymentCaptured** từ Payment Service.
-- **CustomerAddressChanged** từ Customer Service.
-- **InventoryAdjusted** từ Inventory Service.
-- **EmailDeliveryFailed** từ Notification Service.
+- **OrderPlaced** from Order Service.
+- **PaymentCaptured** from Payment Service.
+- **CustomerAddressChanged** from Customer Service.
+- **InventoryAdjusted** from Inventory Service.
+- **EmailDeliveryFailed** from Notification Service.
 
-Mỗi record có thể mang schema, key, độ nhạy dữ liệu và chu kỳ lưu trữ khác nhau. Consumer phải đọc topic rồi tự phân loại theo trường **eventType**. Khi thêm loại event mới, các consumer có thể cần cập nhật parser, bộ lọc và logic xử lý. Khi một producer đổi schema hoặc cách phân vùng, tác động có thể lan đến những ứng dụng không liên quan.
+Each record may have a different schema, key, data sensitivity, and retention lifecycle. Consumers must read the topic and inspect an **eventType** field to classify records. Adding a new event type can require consumers to update parsers, filters, and routing logic. When one producer changes a schema or partitioning rule, the impact can ripple into unrelated applications.
 
-Topic tổng quát thường gây ra các dạng phụ thuộc sau:
+A catch-all topic commonly introduces these forms of coupling:
 
-1. **Phụ thuộc schema:** consumer phải biết tất cả biến thể payload hoặc tự xử lý các trường hợp không nhận diện.
-2. **Phụ thuộc tên và ngữ nghĩa:** đổi eventType, tên trường hoặc ý nghĩa trường có thể làm consumer hiện có hiểu sai dữ liệu.
-3. **Phụ thuộc phân vùng:** các event không liên quan bị ép dùng chung key strategy và số partition dù có yêu cầu ordering hoặc throughput khác nhau.
-4. **Phụ thuộc retention:** các event có thời gian lưu khác nhau phải dùng chung chính sách retention của topic.
-5. **Phụ thuộc bảo mật:** quyền đọc ở cấp topic có thể cho phép một consumer nhìn thấy các loại record khác mà nó không cần.
-6. **Phụ thuộc vận hành:** một loại event có lưu lượng tăng đột biến có thể ảnh hưởng tài nguyên và độ trễ của các consumer cùng đọc topic.
+1. **Schema coupling:** consumers must recognize all payload variants or explicitly handle unrecognized types.
+2. **Naming and semantic coupling:** changing `eventType`, field names, or field meanings can cause existing consumers to misinterpret data.
+3. **Partitioning coupling:** unrelated events are forced into a single key strategy and partition count despite differing ordering or throughput needs.
+4. **Retention coupling:** events requiring different retention lifetimes are forced to share one topic retention policy.
+5. **Security coupling:** topic-level read permissions may expose unrelated record types to a consumer that should not see them.
+6. **Operational coupling:** a traffic spike in one event type affects resource usage and latency for all consumers reading that topic.
 
-Một topic chung chỉ nên được chọn khi các record thực sự thuộc cùng một luồng dữ liệu có ý nghĩa, có quy tắc phân vùng và chính sách lưu trữ tương thích, cùng một ranh giới quản trị phù hợp.
+A shared topic should only be chosen when records genuinely belong to one cohesive data stream with compatible partitioning, retention policies, and governance boundaries.
 
-## 2. Phân biệt chia sẻ luồng với trộn nhiều hợp đồng
+## 2. Distinguish Sharing a Stream from Mixing Contracts
 
-Kafka cho phép nhiều consumer group độc lập đọc một topic. Ví dụ, cùng topic **orders.events** có thể được đọc bởi:
+Kafka allows multiple independent consumer groups to read a single topic. For instance, the **orders.events** topic can be consumed by:
 
-- Group **fulfillment** để chuẩn bị giao hàng.
-- Group **notification** để gửi thông báo.
-- Group **analytics** để tổng hợp số liệu.
+- Group **fulfillment** to prepare shipments.
+- Group **notification** to send alerts.
+- Group **analytics** to aggregate metrics.
 
-Mỗi group quản lý offset riêng. Việc group **fulfillment** đã đọc record không làm record biến mất hoặc khiến group **analytics** mất cơ hội đọc. Đây là chia sẻ luồng đúng mục đích: một hợp đồng event có chủ sở hữu rõ ràng được nhiều consumer sử dụng.
+Each group tracks its own offsets. When group **fulfillment** reads a record, that record does not disappear or deprive group **analytics** of reading it. This is purposeful stream sharing: one clearly owned event contract consumed by multiple parties.
 
-Ngược lại, nếu một topic **events** trộn dữ liệu đơn hàng, thanh toán, khách hàng và thông báo, mỗi consumer phải hiểu một tập hợp hợp đồng khác nhau. Consumer group giúp tách tiến độ đọc, nhưng không tách schema, quyền truy cập, retention hoặc quy tắc phân vùng của topic.
+By contrast, if an **events** topic mixes orders, payments, customers, and notifications, every consumer must understand a bundle of unrelated contracts. Consumer groups isolate reading progress, not schemas, access permissions, retention, or topic partitioning rules.
 
-| Thiết kế | Đặc điểm | Rủi ro phụ thuộc |
+| Design | Characteristics | Coupling Risk |
 |---|---|---|
-| Một topic theo miền hoặc họ event có liên quan | Nhiều consumer dùng chung một hợp đồng có chủ sở hữu | Thường kiểm soát được nếu schema và chính sách rõ |
-| Một topic tổng hợp mọi event của hệ thống | Nhiều hợp đồng không liên quan cùng tồn tại | Cao: schema, key, retention, bảo mật và lưu lượng bị trộn |
-| Một topic riêng cho từng consumer | Mỗi ứng dụng có bản sao dữ liệu riêng | Có thể giảm phụ thuộc đọc nhưng tăng số luồng sao chép và công việc đồng bộ |
-| Topic nguồn và topic dẫn xuất | Event nguồn có chủ sở hữu; luồng dẫn xuất phục vụ nhu cầu riêng | Ranh giới rõ, cần quản lý pipeline và schema của output |
+| One topic per domain or related event family | Multiple consumers share one clearly owned contract | Usually manageable with clear schemas and policies |
+| One catch-all topic for all system events | Unrelated contracts coexist in one log | High: schema, key, retention, security, and traffic are mixed |
+| A dedicated topic per consumer | Each application gets its own data copy | May reduce read coupling, but multiplies replication and sync jobs |
+| Source topic and derived topics | Source events have an owner; derived streams serve specific needs | Clear boundaries; requires managing pipeline and output schema |
 
-Không nên tạo topic riêng cho từng consumer một cách máy móc. Nếu nhiều consumer cần cùng một sự kiện nghiệp vụ, hãy để chúng đọc cùng topic nguồn bằng các group riêng. Chỉ tạo topic dẫn xuất khi có nhu cầu biến đổi, lọc, tổng hợp, che dữ liệu hoặc áp dụng chính sách lưu trữ khác.
+Do not create a dedicated topic for every consumer mechanically. When multiple consumers need the same business events, let them read the same source topic using separate consumer groups. Create derived topics only when there is a real need to transform, filter, aggregate, mask data, or enforce different storage policies.
 
-## 3. Chọn ranh giới topic theo miền nghiệp vụ
+## 3. Choose Topic Boundaries by Business Domain
 
-Một cách bắt đầu thực tế là xác định **dịch vụ hoặc miền nghiệp vụ sở hữu sự kiện**. Topic nên thể hiện nguồn dữ liệu và chủ đề đủ rõ để producer, consumer và người vận hành hiểu được mục đích.
+A practical starting point is identifying **the service or business domain that owns the event**. Topic names should clearly indicate the data source and subject to producers, consumers, and operators.
 
-Ví dụ:
+Examples:
 
 ~~~text
 orders.events
@@ -66,46 +66,46 @@ inventory.events
 notifications.delivery-events
 ~~~
 
-Các tên này không phải quy tắc bắt buộc của Kafka. Chúng là quy ước đặt tên minh họa, giúp thể hiện chủ sở hữu và miền dữ liệu.
+These names are not strict Kafka rules; they are illustrative naming conventions that communicate ownership and data domain.
 
-Trong một miền, có thể nhóm nhiều event có cùng đặc tính vào một topic nếu chúng chia sẻ được:
+Within a domain, multiple events with matching traits can share a topic if they share:
 
-- Cùng chủ sở hữu và quy tắc công bố.
-- Cùng nhu cầu ordering, thường theo cùng loại entity key.
-- Cùng yêu cầu retention hoặc compaction.
-- Cùng ranh giới bảo mật và nhóm consumer được phép đọc.
-- Cùng mức lưu lượng và yêu cầu vận hành có thể dự đoán.
+- The same owner and publishing rules.
+- The same ordering needs, typically keyed by the same entity type.
+- The same retention or compaction requirements.
+- The same security boundaries and authorized consumer audience.
+- Compatible traffic patterns and operational SLAs.
 
-Ví dụ, **orders.events** có thể chứa **OrderPlaced**, **OrderCancelled** và **OrderShipped** nếu các sự kiện đều thuộc vòng đời đơn hàng, được key theo orderId, có cùng chính sách lưu trữ và được quản lý bởi Order domain.
+For example, **orders.events** can carry **OrderPlaced**, **OrderCancelled**, and **OrderShipped** if they all belong to the order lifecycle, are keyed by `orderId`, share retention policies, and are governed by the Order domain.
 
-Tuy nhiên, nếu **orders.events** phải giữ lịch sử đầy đủ còn **orders.current-state** chỉ cần trạng thái mới nhất theo key và bật compaction, hai luồng nên có topic riêng. Chính sách lưu trữ khác nhau là lý do rõ ràng để tách.
+However, if **orders.events** must retain full history while **orders.current-state** needs only the latest state per key with compaction enabled, those two streams belong in separate topics. Conflicting storage policies are a clear reason to split.
 
-### Khi nào nên tách topic?
+### When Should Topics Be Split?
 
-| Dấu hiệu | Quyết định nên cân nhắc |
+| Signal | Decision to Consider |
 |---|---|
-| Event thuộc miền nghiệp vụ khác và có chủ sở hữu khác | Tách topic theo miền |
-| Cần key hoặc ordering khác nhau | Tách topic để chọn partition strategy phù hợp |
-| Retention hoặc cleanup policy khác nhau | Tách topic |
-| Có mức độ nhạy cảm hoặc quyền đọc khác nhau | Tách topic theo ranh giới bảo mật |
-| Lưu lượng một loại event vượt trội và ảnh hưởng các loại khác | Tách topic hoặc thiết kế phân vùng riêng |
-| Các event có schema và vòng đời tương thích, cùng chủ sở hữu | Có thể giữ chung topic với envelope và schema rõ ràng |
+| Events belong to different business domains with different owners | Split topics by domain |
+| Different keys or ordering scopes are needed | Split topics to apply appropriate partition strategies |
+| Different retention or cleanup policies apply | Split topics |
+| Different sensitivity levels or read permissions exist | Split topics along security boundaries |
+| One event type has dominant volume impacting others | Split topics or design dedicated partitioning |
+| Events share owner, compatible schemas, and lifecycle | Keep together with a clear envelope and schemas |
 
-Số lượng topic không phải mục tiêu tối ưu độc lập. Mỗi topic và partition đều có chi phí metadata, file, tài nguyên broker và vận hành. Hãy tách khi ranh giới hợp đồng hoặc chính sách cần tách thực sự khác nhau.
+Minimizing topic count is not an optimization goal by itself. Every topic and partition incurs metadata, file, broker, and operational overhead—so split when contract or policy boundaries genuinely diverge.
 
-## 4. Xây dựng hợp đồng event rõ ràng
+## 4. Establish Clear Event Contracts
 
-Một topic trở nên dễ sử dụng khi producer công bố hợp đồng có thể kiểm tra và consumer biết cách diễn giải record. Hợp đồng nên xác định tối thiểu:
+A topic becomes easy to consume when producers publish verifiable contracts and consumers know how to interpret records. A contract should specify at least:
 
-- **Tên event:** mô tả sự thật đã xảy ra, ví dụ **OrderPlaced**.
-- **Chủ sở hữu:** nhóm hoặc dịch vụ chịu trách nhiệm về ý nghĩa và chất lượng dữ liệu.
-- **Schema:** kiểu dữ liệu, trường bắt buộc, trường tùy chọn và quy tắc tương thích.
-- **Key:** entity hoặc aggregate dùng để phân vùng và duy trì thứ tự cần thiết.
-- **Timestamp:** phân biệt thời điểm nghiệp vụ xảy ra với timestamp Kafka gán cho record.
-- **Event ID:** định danh ổn định để consumer nhận biết cùng một event khi retry hoặc phát lại.
-- **Quy tắc tiến hóa:** cách bổ sung, ngừng dùng hoặc thay đổi trường mà không phá consumer hiện tại.
+- **Event name:** describes the fact that happened, such as **OrderPlaced**.
+- **Owner:** team or service accountable for data meaning and quality.
+- **Schema:** field types, required vs. optional fields, and compatibility rules.
+- **Key:** entity or aggregate used for partitioning and ordering.
+- **Timestamp:** distinction between business occurrence time and Kafka record timestamp.
+- **Event ID:** stable identifier allowing consumers to recognize the same event across retries or replays.
+- **Evolution rules:** how fields are added, deprecated, or modified without breaking existing consumers.
 
-Ví dụ một envelope event đơn hàng:
+Example order event envelope:
 
 ~~~json
 {
@@ -123,27 +123,27 @@ Ví dụ một envelope event đơn hàng:
 }
 ~~~
 
-Producer có thể dùng **order-1042** làm Kafka key. Consumer dựa vào eventType và schema đã công bố để diễn giải value. Các trường eventId, schemaVersion và occurredAt phục vụ các mục đích khác nhau: định danh, tương thích schema và thời gian nghiệp vụ.
+The producer can use **order-1042** as the Kafka key. Consumers rely on `eventType` and published schemas to decode the value. `eventId`, `schemaVersion`, and `occurredAt` serve distinct roles: identity, schema compatibility, and business event time.
 
-Không nên coi envelope là lý do để đưa mọi event của mọi miền vào một topic. Envelope chuẩn hóa cách mô tả record, nhưng không giải quyết khác biệt về retention, bảo mật, ordering và chủ sở hữu giữa các miền.
+Never treat an envelope as an excuse to funnel every event from every domain into a single topic. An envelope standardizes record metadata, but cannot reconcile differing retention, security, ordering, and ownership boundaries across domains.
 
-### Tiến hóa schema có kiểm soát
+### Controlled Schema Evolution
 
-Producer và consumer thường được triển khai ở các thời điểm khác nhau. Vì vậy, schema phải có quy tắc tương thích rõ ràng. Một số nguyên tắc phổ biến:
+Producers and consumers are often deployed independently. Schemas therefore need explicit compatibility rules. Common guidelines include:
 
-- Ưu tiên thêm trường tùy chọn có giá trị mặc định phù hợp thay vì đổi ý nghĩa trường đang dùng.
-- Không đổi kiểu dữ liệu của trường hiện có nếu consumer cũ chưa thể xử lý.
-- Không tái sử dụng tên trường cũ cho một ý nghĩa mới.
-- Kiểm tra compatibility bằng Schema Registry hoặc quy trình kiểm tra schema tương đương trước khi phát hành.
-- Ghi rõ trường nào đã deprecated, khoảng thời gian hỗ trợ và thời điểm có thể xóa.
+- Prefer adding optional fields with sensible defaults over changing the meaning of existing fields.
+- Do not change the data type of an existing field while older consumers cannot handle it.
+- Never reuse an old field name for a new concept.
+- Validate compatibility with Schema Registry or equivalent checks before release.
+- Document deprecated fields, support windows, and removal timelines.
 
-Nếu thay đổi không tương thích, có thể cần một phiên bản hợp đồng mới hoặc một topic mới, cùng kế hoạch chuyển consumer. Không nên thêm hậu tố version vào topic cho mọi lần bổ sung trường nhỏ; version topic chỉ hữu ích khi ranh giới tương thích hoặc khả năng triển khai thực sự yêu cầu tách.
+Incompatible changes may call for a new contract version or a new topic alongside a consumer migration plan. Avoid appending a version suffix to a topic name for minor field additions; topic versioning is useful only when compatibility boundaries or deployment constraints genuinely require separation.
 
-## 5. Key và partition là một phần của hợp đồng
+## 5. Keys and Partitions Are Part of the Contract
 
-Topic không chỉ xác định nơi lưu record. Số partition và cách chọn key ảnh hưởng đến thứ tự, khả năng song song và tải broker.
+A topic defines more than storage location. Partition count and key selection affect ordering, parallelism, and broker load.
 
-Ví dụ, nếu các sự kiện vòng đời của cùng một đơn hàng cần được xử lý theo thứ tự, producer nên dùng orderId làm key:
+For example, if lifecycle events of an order must be processed in sequence, producers should use `orderId` as the key:
 
 ~~~text
 key = order-1042
@@ -153,35 +153,35 @@ PaymentAuthorized
 OrderShipped
 ~~~
 
-Với partitioner mặc định, cùng key thường được định tuyến đến cùng partition trong cùng điều kiện phân vùng. Kafka bảo đảm thứ tự trong một partition, không bảo đảm thứ tự toàn cục giữa mọi partition.
+With the default partitioner, identical keys route to the same partition under stable partitioning conditions. Kafka guarantees ordering within a partition, not globally across partitions.
 
-Nếu một topic trộn event đơn hàng, thanh toán và telemetry nhưng lại dùng chung một quy tắc key, một số partition có thể nóng hoặc consumer phải xử lý nhiều loại record không liên quan. Khi mỗi miền cần ordering, partition count hoặc phân phối tải khác nhau, tách topic thường đơn giản hơn.
+If a topic mixes order, payment, and telemetry events while forcing one key convention, some partitions may run hot or consumers must process unrelated records together. When domains need different ordering, partition counts, or load distribution, separating topics is usually simpler.
 
-Cũng cần chú ý rằng tăng số partition có thể làm thay đổi kết quả ánh xạ key của partitioner mặc định cho các record mới. Nếu ứng dụng dựa vào thứ tự lâu dài theo entity, phải đánh giá tác động của thay đổi partition count và quy trình chuyển đổi trước khi thực hiện.
+Note also that increasing partition counts can alter key-to-partition mappings for new records under the default partitioner. If applications depend on long-lived per-entity ordering, evaluate partition count changes and migration plans beforehand.
 
-## 6. Topic dùng chung còn chia sẻ retention và bảo mật
+## 6. Shared Topics Also Share Retention and Security
 
-Retention và cleanup policy được cấu hình ở cấp topic. Nếu topic chứa event có yêu cầu lưu 7 ngày và event khác cần lưu 1 năm, một chính sách duy nhất khó đáp ứng cả hai mục tiêu.
+Retention and cleanup policies apply at the topic level. If a topic holds events needing 7-day retention alongside events needing 1-year retention, one policy cannot satisfy both well.
 
-Tương tự, một topic compacted giữ trạng thái mới nhất theo key. Nếu nhiều loại event cùng dùng một key trong topic compacted, record mới nhất của key có thể khiến các record cũ hơn bị loại trong quá trình compaction, kể cả khi chúng là loại event khác. Chỉ nên dùng compaction khi mô hình key-value thực sự biểu diễn trạng thái mong muốn; nếu cần lịch sử event, chọn cleanup policy phù hợp.
+Similarly, a compacted topic retains the latest state per key. If multiple event types share a key in a compacted topic, a newer record for one type can cause older records of other types with the same key to be removed during compaction. Use compaction only when the key-value model truly represents the desired state; if event history is required, configure an appropriate cleanup policy.
 
-Bảo mật cũng là ranh giới quan trọng. Kafka ACL thường được áp dụng theo resource như topic và consumer group. Khi một ứng dụng có quyền đọc topic chung, nó có thể đọc mọi record trong topic; lọc theo eventType ở phía consumer không phải cơ chế kiểm soát truy cập dữ liệu. Nếu các miền có quyền đọc khác nhau, hãy tách topic và cấp ACL theo nhu cầu tối thiểu.
+Security is another critical boundary. Kafka ACLs typically govern resources such as topics and consumer groups. Once an application has read access to a shared topic, it can read every record in that topic; filtering by `eventType` on the consumer side is not access control. When domains have differing read permissions, separate topics and assign least-privilege ACLs.
 
-Vì vậy, trước khi gộp hai họ event vào cùng topic, hãy hỏi:
+Before merging two event families into one topic, ask:
 
-- Có cùng thời gian retention và cleanup policy không?
-- Có thể dùng cùng key strategy và ordering không?
-- Cùng nhóm ứng dụng có quyền đọc toàn bộ dữ liệu không?
-- Lưu lượng có thể chia sẻ mà không gây ảnh hưởng lẫn nhau không?
-- Có một chủ sở hữu chịu trách nhiệm cho hợp đồng và thay đổi schema không?
+- Do they share retention duration and cleanup policy?
+- Can they use the same key strategy and ordering guarantees?
+- Should the same set of applications have read access to all records?
+- Can their traffic share partitions without noisy-neighbor impact?
+- Is there a single owner accountable for contracts and schema changes?
 
-Nếu câu trả lời khác nhau đáng kể, hãy tách topic hoặc tạo luồng dẫn xuất có chính sách riêng.
+If the answers diverge meaningfully, split the topics or create derived streams with dedicated policies.
 
-## 7. Ví dụ triển khai với Spring Kafka
+## 7. Implementation Example with Spring Kafka
 
-Giả sử Order Service là chủ sở hữu của **orders.events**. Nó phát event sau khi ghi nhận đơn hàng thành công. Fulfillment Service và Analytics Service đọc cùng topic bằng hai consumer group riêng:
+Assume Order Service owns **orders.events**. It publishes events after persisting orders. Fulfillment Service and Analytics Service read the same topic using two separate consumer groups:
 
-Kiểu dữ liệu minh họa cho event có thể là một Java record:
+An illustrative event payload modeled as a Java record:
 
 ~~~java
 public record OrderEvent(
@@ -214,7 +214,7 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Consumer phục vụ giao hàng:
+Fulfillment consumer:
 
 ~~~java
 import org.springframework.kafka.annotation.KafkaListener;
@@ -227,12 +227,12 @@ public class FulfillmentConsumer {
         groupId = "fulfillment"
     )
     public void onOrderEvent(OrderEvent event) {
-        // Cập nhật quy trình chuẩn bị đơn hàng.
+        // Update order fulfillment preparation workflow.
     }
 }
 ~~~
 
-Consumer phân tích:
+Analytics consumer:
 
 ~~~java
 import org.springframework.kafka.annotation.KafkaListener;
@@ -245,65 +245,64 @@ public class OrderAnalyticsConsumer {
         groupId = "order-analytics"
     )
     public void onOrderEvent(OrderEvent event) {
-        // Cập nhật số liệu phân tích đơn hàng.
+        // Update order analytics metrics.
     }
 }
 ~~~
 
-Hai group đọc độc lập cùng một topic. Nếu hai consumer thuộc cùng một group, Kafka phân phối partition giữa chúng để chia tải; chúng không nhận hai bản sao độc lập của mọi record.
+The two groups read the same topic independently. If two consumers belong to the same group, Kafka distributes partitions among them to share load; they do not each receive an independent copy of every record.
 
-Ví dụ trên giả định OrderEvent là hợp đồng đã được thống nhất. Trong ứng dụng thực tế, nên cấu hình serializer/deserializer tương ứng, quản lý schema, xử lý lỗi và cân nhắc transactional outbox để tránh tình huống cơ sở dữ liệu đã commit đơn hàng nhưng việc publish event thất bại.
+This example assumes `OrderEvent` is an agreed contract. Production applications should configure proper serializers/deserializers, manage schemas, handle errors, and consider transactional outbox so database commits and event publication do not diverge.
 
-Nếu Analytics cần dữ liệu đã làm giàu hoặc tổng hợp với retention riêng, có thể tạo topic dẫn xuất như **orders.analytics-view**. Pipeline tạo topic đó trở thành thành phần sở hữu schema output; Analytics không cần yêu cầu Order Service thay đổi event nguồn chỉ để phục vụ một truy vấn riêng.
+If Analytics needs enriched or aggregated data with separate retention, you can create a derived topic such as **orders.analytics-view**. The pipeline producing that topic owns its output schema; Analytics does not have to ask Order Service to alter source events just to serve one query requirement.
 
-## 8. Quy trình thiết kế topic trước khi triển khai
+## 8. Pre-Implementation Topic Design Process
 
-Có thể dùng quy trình sau trong một nhóm phát triển:
+A development team can follow this process:
 
-1. **Xác định producer sở hữu event.** Ghi rõ dịch vụ nào được quyền định nghĩa ý nghĩa và phát hành schema.
-2. **Nhóm event theo vòng đời và chính sách chung.** Chỉ đặt chung topic khi key, ordering, retention, bảo mật và tải tương thích.
-3. **Định nghĩa key và partition.** Xác định entity cần giữ thứ tự, mức song song và nguy cơ hot partition.
-4. **Công bố schema và quy tắc tương thích.** Consumer phải biết cách xử lý trường mới, event chưa biết và schema version.
-5. **Chọn retention và cleanup policy.** Phân biệt topic lưu lịch sử event với topic lưu trạng thái compacted.
-6. **Cấp quyền theo topic.** Producer chỉ có quyền ghi vào topic thuộc phạm vi của nó; consumer chỉ đọc topic cần thiết.
-7. **Kiểm thử consumer độc lập.** Thử thêm event mới, thêm consumer group, thay đổi schema tương thích và mô phỏng consumer chậm.
-8. **Quản lý thay đổi có lộ trình.** Thông báo deprecation, theo dõi consumer còn dùng hợp đồng cũ và chỉ xóa phiên bản sau khi các bên đã chuyển đổi.
+1. **Identify the event-owning producer.** Record which service owns the meaning and schema releases.
+2. **Group events by shared lifecycle and policies.** Share a topic only when key, ordering, retention, security, and traffic are compatible.
+3. **Define keys and partitions.** Determine the entity needing ordering, target concurrency, and hot-partition risks.
+4. **Publish schemas and compatibility rules.** Consumers must know how to handle new fields, unknown events, and schema versions.
+5. **Select retention and cleanup policies.** Distinguish event history topics from compacted state topics.
+6. **Grant topic-scoped permissions.** Producers receive write access only to their owned topics; consumers read only required topics.
+7. **Test consumers independently.** Verify adding new events, adding consumer groups, compatible schema updates, and slow-consumer behavior.
+8. **Manage changes systematically.** Announce deprecations, track consumers still on old contracts, and retire versions only after migrations complete.
 
-Một bảng hợp đồng đơn giản có thể được lưu cùng tài liệu kỹ thuật của hệ thống:
+A simple contract table can live alongside the system's technical documentation:
 
-| Topic | Chủ sở hữu producer | Key | Nhóm event | Chính sách |
+| Topic | Producer Owner | Key | Event Group | Policy |
 |---|---|---|---|---|
-| orders.events | Order Service | orderId | Vòng đời đơn hàng | Lưu lịch sử, nhiều consumer group |
-| payments.events | Payment Service | paymentId | Vòng đời thanh toán | ACL và retention theo dữ liệu thanh toán |
-| customers.state | Customer Service | customerId | Trạng thái mới nhất | Compaction |
-| orders.analytics-view | Pipeline phân tích | orderId | Dữ liệu đã biến đổi | Retention phù hợp truy vấn phân tích |
+| orders.events | Order Service | orderId | Order lifecycle | Full history, multiple consumer groups |
+| payments.events | Payment Service | paymentId | Payment lifecycle | ACLs and retention aligned with payment data |
+| customers.state | Customer Service | customerId | Latest state | Compaction |
+| orders.analytics-view | Analytics pipeline | orderId | Transformed data | Retention tailored for analytical queries |
 
-Các tên và chính sách trong bảng là ví dụ minh họa; cần điều chỉnh theo yêu cầu lưu trữ, bảo mật và pháp lý của hệ thống thật.
+Names and policies in the table are illustrative; adjust them to your real system's storage, security, and compliance requirements.
 
-## 9. Những ngộ nhận thường gặp
+## 9. Common Misconceptions
 
-**“Càng ít topic càng dễ vận hành.”** Không nhất thiết. Một topic tổng hợp có thể giảm số lượng topic ban đầu nhưng tăng độ phức tạp của schema, quyền truy cập, partitioning và consumer.
+**"Fewer topics are always easier to operate."** Not necessarily. One catch-all topic reduces initial topic count at the expense of higher schema, access-control, partitioning, and consumer complexity.
 
-**“Mỗi consumer phải có một topic riêng.”** Không đúng. Nhiều consumer group có thể đọc cùng một topic với offset riêng. Topic dẫn xuất chỉ cần khi có biến đổi hoặc chính sách khác biệt.
+**"Every consumer needs its own topic."** Incorrect. Multiple consumer groups can read the same topic with independent offsets. Derived topics are only needed for transformations or differing policies.
 
-**“Consumer group tách biệt hoàn toàn các hợp đồng.”** Không đúng. Group tách tiến độ và phân phối partition, nhưng không tách schema, retention, ACL hoặc key strategy của topic.
+**"Consumer groups completely isolate contracts."** Incorrect. Groups isolate consumption progress and partition assignment, not topic schemas, retention, ACLs, or key strategies.
 
-**“Chỉ cần thêm eventType là có thể gộp mọi event.”** Không đủ. Trường eventType giúp phân loại payload, nhưng không giải quyết chính sách partition, retention, compaction, bảo mật và quyền sở hữu.
+**"Adding an eventType field makes merging any events safe."** Insufficient. An `eventType` field classifies payloads, but does not resolve partitioning, retention, compaction, security, or ownership conflicts.
 
-**“Schema Registry làm topic chung an toàn.”** Không tự động. Registry giúp quản lý schema và compatibility; nó không quyết định topic có ranh giới nghiệp vụ hợp lý hay consumer nào được đọc loại dữ liệu nào.
+**"Schema Registry makes a shared catch-all topic safe automatically."** Not automatically. A registry governs schemas and compatibility; it cannot determine whether a topic has sound domain boundaries or which consumers should access which data.
 
-**“Đổi tên field nhỏ là không ảnh hưởng consumer.”** Không đúng. Consumer có thể phụ thuộc tên và ý nghĩa field. Thay đổi phải tuân thủ quy tắc tương thích đã thống nhất.
+**"A small field rename won't affect consumers."** Incorrect. Consumers can depend on field names and meanings. Changes must follow agreed compatibility rules.
 
-## 10. Tự kiểm tra cách hiểu
+## 10. Quick Self-Check
 
-1. Nhiều consumer group đọc cùng orders.events có phải là coupling xấu không? — Không. Đây là fan-out bình thường khi topic có một hợp đồng rõ ràng.
-2. Tại sao một topic events chứa mọi loại dữ liệu dễ gây phụ thuộc chặt? — Vì các producer và consumer phải chia sẻ schema, key strategy, retention, bảo mật và quy tắc vận hành.
-3. Consumer group có tách ACL và retention của từng event type không? — Không. Các chính sách này gắn với topic hoặc resource tương ứng.
-4. Khi nào nên tách topic? — Khi chủ sở hữu, ordering, key, retention, cleanup policy, bảo mật hoặc tải khác nhau đáng kể.
-5. Có cần topic riêng cho từng consumer không? — Không. Hãy dùng consumer group riêng nếu chỉ cần tiến độ đọc độc lập.
-6. Vì sao topic compacted cần key được thiết kế cẩn thận? — Compaction giữ trạng thái mới nhất theo key và có thể loại các record cũ hơn của cùng key.
-7. Schema Registry giải quyết vấn đề nào? — Quản lý schema và kiểm tra compatibility; nó không thay thế quyết định ranh giới topic.
-8. Ai chịu trách nhiệm hợp đồng event? — Producer hoặc miền nghiệp vụ sở hữu event phải công bố và quản lý ý nghĩa, schema cùng lộ trình thay đổi.
+1. Is multiple consumer groups reading `orders.events` bad coupling? — No. That is normal fan-out when a topic has one clear contract.
+2. Why does a single `events` topic holding all data types create tight coupling? — Because producers and consumers share schemas, key strategies, retention, security, and operational rules.
+3. Do consumer groups isolate ACLs and retention per event type? — No. Those policies belong to the topic or corresponding resources.
+4. When should a topic be split? — When ownership, ordering, keys, retention, cleanup policy, security, or traffic differ meaningfully.
+5. Does each consumer need a separate topic? — No. Use separate consumer groups if only independent reading progress is needed.
+6. Why do compacted topics require carefully designed keys? — Compaction preserves only the latest state per key and can discard older records sharing that key.
+7. What problem does Schema Registry solve? — Schema management and compatibility verification; it does not replace topic boundary decisions.
+8. Who owns the event contract? — The producer or business domain owning the event must publish and govern its meaning, schema, and evolution roadmap.
 
-Một thiết kế Kafka bền vững cho phép nhiều consumer chia sẻ event mà không buộc các miền nghiệp vụ không liên quan cùng tiến hóa. Hãy bắt đầu từ chủ sở hữu và ý nghĩa của event, sau đó chọn ranh giới topic theo key, ordering, retention, bảo mật và lưu lượng. Topic là một phần của hợp đồng dữ liệu; giữ hợp đồng rõ ràng giúp producer và consumer thay đổi độc lập trong giới hạn đã thống nhất.
-
+A resilient Kafka design allows multiple consumers to share events without forcing unrelated business domains to evolve in lockstep. Start from event ownership and business meaning, then define topic boundaries around keys, ordering, retention, security, and traffic. A topic is part of your data contract; keeping contracts clear enables producers and consumers to evolve independently within agreed bounds.

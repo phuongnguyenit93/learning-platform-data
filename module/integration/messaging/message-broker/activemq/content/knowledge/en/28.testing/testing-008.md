@@ -1,17 +1,17 @@
-# Kiểm thử crash sau cập nhật dữ liệu nhưng trước xác nhận
+# Testing Crashes After Data Updates Before Acknowledgment
 
-> **Chương:** Kiểm thử  
-> **Phạm vi:** Kiểm chứng failure window khi consumer đã commit cập nhật database nhưng broker chưa nhận JMS acknowledgement/transaction commit. Trọng tâm là redelivery, duplicate delivery, idempotent consumer, inbox/outbox, XA và fault injection trên **ActiveMQ Classic** và **ActiveMQ Artemis**. Lab dùng Classic 5.x, Java 17, `javax.jms` và PostgreSQL; nguyên tắc kiểm thử áp dụng cho Artemis với client `jakarta.jms` tương thích.
+> **Chapter:** Testing  
+> **Scope:** Verifying the failure window where a consumer has committed a database update yet the broker has not received the JMS acknowledgment/transaction commit. Focuses on redelivery, duplicate delivery, idempotent consumers, inbox/outbox, XA, and fault injection on **ActiveMQ Classic** and **ActiveMQ Artemis**. The lab uses Classic 5.x, Java 17, `javax.jms`, and PostgreSQL; testing principles apply equally to Artemis with a compatible `jakarta.jms` client.
 
-## 1. Failure window: dữ liệu đã đổi nhưng broker chưa nhận ACK
+## 1. Failure Window: Data Changed Yet the Broker Never Received ACK
 
-Một consumer thường thực hiện hai giao dịch ở hai hệ thống:
+A consumer typically executes two transactions across two systems:
 
-1. Nhận message từ broker.
-2. Cập nhật database nghiệp vụ và commit DB.
-3. Gửi xác nhận cho broker bằng `Session.commit()` (với transacted JMS session) hoặc `Message.acknowledge()` theo acknowledgement mode.
+1. Receive a message from the broker.
+2. Update the business database and commit the DB.
+3. Acknowledge the broker via `Session.commit()` (for transacted JMS sessions) or `Message.acknowledge()` depending on acknowledgment mode.
 
-Nếu process chết **sau bước 2 nhưng trước bước 3**, database đã ghi nhận tác động, còn broker chưa nhận ACK. Khi connection/session biến mất, broker có thể giao lại message. Nếu consumer xử lý lại một cách mù quáng, tác động nghiệp vụ bị lặp.
+If the process dies **after step 2 but before step 3**, the database has persisted the effect while the broker has received no ACK. Once the connection/session disappears, the broker can redeliver the message. If the consumer processes blindly again, the business effect is duplicated.
 
 ```mermaid
 sequenceDiagram
@@ -30,69 +30,69 @@ sequenceDiagram
     C->>B: JMS Session.commit() / ACK
 ```
 
-Đây là **khoảng hở giữa hai transaction độc lập**. DB commit không tự commit JMS session; JMS acknowledgement cũng không tự rollback một DB transaction đã commit.
+This is the **gap between two independent transactions**. A DB commit does not automatically commit a JMS session; a JMS acknowledgment also cannot roll back an already-committed DB transaction.
 
-### 1.1 Các thời điểm crash có kết quả khác nhau
+### 1.1 Crash Points Produce Different Outcomes
 
-| Điểm crash | DB state | JMS state | Điều cần kiểm tra |
+| Crash point | DB state | JMS state | What to test |
 |---|---|---|---|
-| Trước khi nhận message | Chưa thay đổi | Broker còn message | Message được giao sau khi consumer reconnect |
-| Sau receive, trước DB begin | Chưa thay đổi | Chưa ACK | Redelivery |
-| Trong DB transaction, trước DB commit | DB transaction rollback khi connection đóng | Chưa ACK | Redelivery và không có business effect |
-| **Sau DB commit, trước JMS commit/ACK** | **Business effect đã tồn tại** | **Delivery chưa được xác nhận** | **Duplicate delivery; idempotency phải ngăn duplicate effect** |
-| Sau JMS commit thành công | DB đã commit | Broker đã ACK theo session transaction | Không nên redeliver cùng delivery đã commit |
-| JMS commit gửi đi nhưng client mất phản hồi | DB đã commit | Client không biết ACK đã được broker ghi nhận hay chưa | Unknown outcome; retry/reconnect phải an toàn |
-| Sau JMS commit, trước application response | DB và JMS đã commit | Broker đã ACK | Caller có thể retry; API cần idempotency key |
+| Before receiving message | Unchanged | Message still on broker | Message is delivered after consumer reconnects |
+| After receive, before DB begin | Unchanged | Unacked | Redelivery |
+| Inside DB transaction, before DB commit | DB transaction rolls back on connection close | Unacked | Redelivery with no business effect |
+| **After DB commit, before JMS commit/ACK** | **Business effect already exists** | **Delivery unacknowledged** | **Duplicate delivery; idempotency must prevent duplicate effect** |
+| After successful JMS commit | DB committed | Broker ACKed per session transaction | Should not redeliver already-committed delivery |
+| JMS commit sent but client lost response | DB committed | Client does not know whether broker recorded ACK | Unknown outcome; retry/reconnect must be safe |
+| After JMS commit, before application response | DB and JMS committed | Broker ACKed | Caller may retry; API needs an idempotency key |
 
-**Không thể kết luận “message chưa được ACK” chỉ từ việc client không nhận được phản hồi.** Trong trường hợp timeout ngay lúc commit, broker có thể đã xử lý ACK nhưng phản hồi bị mất. Kiểm thử phải quan sát broker delivery/redelivery và DB state, không suy đoán từ một exception ở client.
+**You cannot conclude "the message was not ACKed" solely because the client never got a response.** In a timeout right during commit, the broker may have processed the ACK while the response was lost. Tests must inspect broker delivery/redelivery and DB state rather than guessing from a client exception.
 
-### 1.2 “Xác nhận” có nhiều nghĩa
+### 1.2 "Acknowledgment" Has Multiple Meanings
 
-Trong bài này cần phân biệt:
+In this article, distinguish:
 
-- **JMS acknowledgement:** broker nhận xác nhận delivery. Với transacted session, `Session.commit()` chốt các message được nhận trong transaction.
-- **Database commit:** thay đổi nghiệp vụ và inbox record đã được DB commit bền vững theo cấu hình DB.
-- **Producer send commit:** với transacted producer session, message chỉ được chốt khi `Session.commit()` thành công.
-- **Application confirmation:** HTTP response, callback, reply message hoặc event xác nhận cho hệ thống gọi.
+- **JMS acknowledgment:** broker receives delivery confirmation. With transacted sessions, `Session.commit()` finalizes receives in the transaction.
+- **Database commit:** business mutation and inbox record have been durably committed per DB configuration.
+- **Producer send commit:** with transacted producer sessions, messages are finalized only when `Session.commit()` succeeds.
+- **Application confirmation:** HTTP response, callback, reply message, or confirmation event sent to the caller.
 
-Thứ tự thường dùng cho consumer độc lập DB/JMS là **DB transaction commit → JMS transaction commit → application confirmation**. Nếu gửi application confirmation trước khi DB commit, caller có thể tin một tác động chưa tồn tại. Nếu JMS ACK trước DB commit, crash có thể làm mất message trong khi dữ liệu chưa được ghi.
+The standard ordering for independent DB/JMS consumers is **DB transaction commit -> JMS transaction commit -> application confirmation**. Sending application confirmation before DB commit lets callers trust an unpersisted effect. ACKing JMS before DB commit risks losing messages during a crash before data is saved.
 
-## 2. Redelivery là hành vi đúng; duplicate business effect mới là lỗi
+## 2. Redelivery Is Correct Behavior; Duplicate Business Effects Are the Bug
 
-Broker không biết một DB transaction bên ngoài đã commit hay chưa. Khi delivery không được ACK, broker cần giữ khả năng giao lại message để tránh mất công việc. Vì vậy:
+The broker does not know whether an external DB transaction has committed. When a delivery goes unacknowledged, the broker must preserve redelivery eligibility to prevent losing work. Therefore:
 
-- `JMSRedelivered` có thể được đặt `true` ở lần giao lại.
-- `JMSXDeliveryCount` có thể giúp quan sát số lần giao theo provider/version.
-- Consumer có thể nhận cùng một business event nhiều lần, kể cả khi broker persistent store hoạt động đúng.
-- Idempotency phải dựa vào **business event ID ổn định**, không dựa vào connection ID, thread ID hoặc thời điểm nhận.
+- `JMSRedelivered` may be set to `true` on redelivery.
+- `JMSXDeliveryCount` can help observe attempt counts depending on provider/version.
+- A consumer can receive the same business event multiple times, even when the broker's persistent store works properly.
+- Idempotency must rely on a **stable business event ID**, never connection ID, thread ID, or receive timestamp.
 
-### 2.1 Phân biệt message ID và business event ID
+### 2.1 Distinguishing Message ID from Business Event ID
 
-`JMSMessageID` do provider/broker gán cho một message gửi cụ thể. `eventId` là định danh nghiệp vụ do producer tạo và giữ nguyên qua retry. Nếu producer gửi lại cùng một sự kiện nhưng tạo một JMS message mới, `JMSMessageID` có thể khác trong khi `eventId` vẫn phải giống nhau.
+`JMSMessageID` is assigned by the provider/broker to a specific sent message. `eventId` is a business identifier generated by the producer and kept constant across retries. If a producer resends the same event by constructing a new JMS message, `JMSMessageID` may differ while `eventId` must remain identical.
 
-| Thuộc tính | Lần gửi đầu | Retry sau timeout |
+| Attribute | Initial send | Retry after timeout |
 |---|---|---|
-| `JMSMessageID` | Provider gán ID A | Có thể là ID B |
+| `JMSMessageID` | Provider assigns ID A | May be ID B |
 | `eventId` | `payment-2026-00042` | `payment-2026-00042` |
-| Business effect | Trừ tiền một lần | Không trừ lần thứ hai |
+| Business effect | Debit once | Do not debit a second time |
 
-**Không dùng `JMSMessageID` thay cho idempotency key** nếu producer có thể tạo message mới cho cùng business event.
+**Never use `JMSMessageID` as an idempotency key** if producers can create fresh messages for the same business event.
 
-### 2.2 Redelivery policy và DLQ
+### 2.2 Redelivery Policy and DLQ
 
-Redelivery policy quyết định delay và số lần broker/client thử giao lại trước khi message bị đưa vào dead-letter destination hoặc xử lý theo policy tương ứng. Cần tách:
+Redelivery policy governs delays and retry counts before a message moves to a dead-letter destination or follows the corresponding policy. Distinguish:
 
-- **Redelivery:** cùng message được giao lại do rollback, session/connection chết hoặc ACK chưa được xác nhận.
-- **Application retry:** ứng dụng tạo một message retry mới hoặc gửi lại event từ nguồn.
-- **DLQ:** nơi giữ message đã vượt ngưỡng delivery/retry theo policy.
+- **Redelivery:** the same message delivered again due to rollback, dead session/connection, or unconfirmed ACK.
+- **Application retry:** the application creates a new retry message or re-emits the event from source.
+- **DLQ:** destination holding messages that exceeded delivery/retry thresholds per policy.
 
-Không nên tăng vô hạn redelivery attempts để che lỗi dữ liệu. Một message gây lỗi deterministic có thể tạo vòng lặp nóng, chiếm consumer và làm backlog message hợp lệ tăng theo.
+Do not raise redelivery attempts infinitely to mask data errors. A deterministic-error message can create a hot loop, starve consumers, and grow backlogs of healthy messages.
 
-## 3. Thiết kế chống duplicate: inbox và transaction DB nguyên tử
+## 3. Anti-Duplicate Design: Atomic DB Inbox and Business Transaction
 
-### 3.1 Inbox record và business update phải cùng một DB transaction
+### 3.1 Inbox Record and Business Update Must Share One DB Transaction
 
-Consumer idempotent ghi nhận event ID trong bảng inbox/processed events. **Insert inbox row và cập nhật dữ liệu nghiệp vụ phải nằm trong cùng một DB transaction**:
+Idempotent consumers record event IDs in an inbox/processed-events table. **Inserting the inbox row and updating business data must sit inside the same DB transaction**:
 
 ```sql
 CREATE TABLE accounts (
@@ -111,20 +111,20 @@ INSERT INTO accounts(account_id, balance)
 VALUES ('acct-001', 100000);
 ```
 
-Khi nhận event:
+When receiving an event:
 
-1. Bắt đầu DB transaction.
-2. Insert `event_id` vào `processed_events` bằng unique primary key.
-3. Nếu insert thành công, cập nhật business row.
-4. Nếu `event_id` đã tồn tại, xác minh payload identity không mâu thuẫn và bỏ qua business update.
-5. Commit DB transaction.
-6. Chỉ sau đó commit JMS session để ACK.
+1. Begin DB transaction.
+2. Insert `event_id` into `processed_events` protected by a unique primary key.
+3. If the insert succeeds, update the business row.
+4. If `event_id` already exists, verify payload identity does not conflict and skip the business update.
+5. Commit the DB transaction.
+6. Only then commit the JMS session to ACK.
 
-Nếu process chết sau bước 5, broker giao lại event; unique key khiến lần xử lý thứ hai nhận ra event đã áp dụng. Nếu process chết trước DB commit, cả inbox row và business update rollback cùng nhau, message được giao lại và xử lý bình thường.
+If the process dies after step 5, the broker redelivers the event; the unique key lets the second attempt recognize the event was already applied. If the process dies before DB commit, both inbox row and business update roll back together, and the message is redelivered and processed normally.
 
-### 3.2 Vì sao hai câu SQL phải nguyên tử?
+### 3.2 Why Must the Two SQL Statements Be Atomic?
 
-Thiết kế sai:
+Broken design:
 
 ```text
 INSERT processed_events(event_id)
@@ -132,9 +132,9 @@ COMMIT
 -- process crashes before UPDATE accounts
 ```
 
-Khi redelivery, inbox row đã tồn tại nên consumer bỏ qua event; business update **không bao giờ xảy ra**. Thiết kế sai ngược lại — update account rồi commit trước khi insert inbox — có thể khiến lần giao lại update lần thứ hai.
+On redelivery, the inbox row already exists, so the consumer skips the event; the business update **never happens**. The opposite mistake—updating accounts and committing before inserting the inbox—allows a redelivery to apply the update a second time.
 
-Thiết kế đúng:
+Correct design:
 
 ```sql
 BEGIN;
@@ -142,37 +142,37 @@ INSERT INTO processed_events(event_id, account_id, amount)
 VALUES (:event_id, :account_id, :amount)
 ON CONFLICT (event_id) DO NOTHING;
 
--- Chỉ khi INSERT thực sự thêm một row:
+-- Only if INSERT actually added a row:
 UPDATE accounts
 SET balance = balance + :amount
 WHERE account_id = :account_id;
 COMMIT;
 ```
 
-Ví dụ SQL dùng cú pháp `ON CONFLICT` của PostgreSQL. Với DB khác, thay bằng cú pháp upsert/insert-ignore phù hợp, nhưng vẫn phải bảo đảm unique constraint và cùng transaction. Nếu event ID đã tồn tại, kiểm tra `account_id` và `amount` cũ có khớp payload retry; cùng ID nhưng nội dung khác phải là lỗi dữ liệu, không được âm thầm bỏ qua.
+This SQL uses PostgreSQL's `ON CONFLICT` syntax. For other databases, substitute an equivalent upsert/insert-ignore syntax while preserving the unique constraint and shared transaction. If the event ID already exists, check that the stored `account_id` and `amount` match the retry payload; the same ID with differing content is a data error, never silently ignored.
 
-### 3.3 Inbox không thay thế validation và business constraint
+### 3.3 An Inbox Does Not Replace Validation and Business Constraints
 
-Idempotency key chỉ ngăn một event được áp dụng nhiều lần. Consumer vẫn phải:
+An idempotency key only prevents an event from being applied more than once. Consumers still must:
 
-- Validate schema, version và chữ ký/nguồn gửi nếu có.
-- Kiểm tra account/order/customer có tồn tại và đúng trạng thái.
-- Áp dụng constraint nghiệp vụ trong cùng DB transaction.
-- Xử lý event ID trùng nhưng payload khác như conflict cần điều tra.
-- Lưu trạng thái xử lý và correlation/trace ID đủ để audit mà không log dữ liệu nhạy cảm.
+- Validate schema, version, and signature/source if applicable.
+- Verify the account/order/customer exists and is in a valid state.
+- Enforce business constraints within the same DB transaction.
+- Treat duplicate event IDs with differing payloads as conflicts requiring investigation.
+- Persist processing status and correlation/trace IDs sufficient for auditing without logging sensitive data.
 
-Nếu business effect kéo dài qua nhiều hệ thống bên ngoài DB transaction (gửi email, gọi payment gateway, ghi file), inbox đơn thuần không làm side effect đó exactly-once. Cần idempotency key ở downstream hoặc workflow/outbox/saga phù hợp.
+If a business effect spans systems outside the DB transaction (sending email, calling a payment gateway, writing files), an inbox alone does not make those external side effects exactly-once. Downstream idempotency keys or suitable workflow/outbox/saga patterns are required.
 
-## 4. Outbox ở producer và inbox ở consumer giải quyết hai phía khác nhau
+## 4. Producer Outbox and Consumer Inbox Solve Two Opposite Sides
 
-**Transactional outbox** giải quyết khoảng hở giữa cập nhật DB của producer và publish message:
+A **transactional outbox** closes the gap between the producer's DB update and publishing a message:
 
-1. Trong một DB transaction, producer ghi business data và outbox event.
-2. Relay đọc outbox, publish message persistent tới broker với `eventId` ổn định.
-3. Sau khi publish được xác nhận, relay đánh dấu outbox row đã gửi theo semantics phù hợp.
-4. Nếu relay crash sau publish nhưng trước khi đánh dấu, event có thể được publish lại; consumer inbox xử lý idempotent.
+1. In one DB transaction, the producer writes business data and an outbox event.
+2. A relay reads the outbox and publishes a persistent message to the broker with a stable `eventId`.
+3. Once publication is confirmed, the relay marks the outbox row sent per appropriate semantics.
+4. If the relay crashes after publishing but before marking, the event may be published again; the consumer inbox handles it idempotently.
 
-**Inbox** giải quyết duplicate effect ở consumer. Hai pattern bổ sung cho nhau:
+An **inbox** solves duplicate effects on the consumer. Both patterns complement each other:
 
 ```mermaid
 flowchart LR
@@ -188,25 +188,25 @@ flowchart LR
     C --> I
 ```
 
-Outbox relay vẫn có thể publish trùng nếu mất phản hồi hoặc crash giữa publish và mark-sent. Vì vậy consumer inbox vẫn cần thiết. Không tuyên bố “outbox bảo đảm exactly-once end-to-end”; nó làm cho việc phát event không bị mất giữa DB commit và broker publish, đồng thời chấp nhận retry có kiểm soát.
+The outbox relay can still publish duplicates if responses are lost or it crashes between publishing and marking sent. Therefore, a consumer inbox remains necessary. Never claim "outbox guarantees end-to-end exactly-once"; it prevents events from being lost between DB commit and broker publish while accepting controlled retries.
 
-## 5. XA/JTA: khi cần transaction xuyên DB và JMS
+## 5. XA/JTA: When Transactions Must Span DB and JMS
 
-XA có thể enlist DB và JMS resource trong một global transaction do transaction manager điều phối. Two-phase commit gồm prepare và commit; nó giảm khoảng hở commit giữa hai resource khi cả hai resource, driver, broker và transaction manager hỗ trợ XA đúng cách.
+XA can enlist both DB and JMS resources in a global transaction coordinated by a transaction manager. Two-phase commit runs prepare and commit; it narrows the commit gap between two resources when both resources, drivers, broker, and transaction manager properly support XA.
 
-| Phương án | Đảm bảo chính | Chi phí/giới hạn |
+| Option | Main guarantee | Cost/limitations |
 |---|---|---|
-| DB transaction + JMS ACK riêng | At-least-once delivery; inbox/idempotency bảo vệ business effect | Phải thiết kế dedupe và xử lý unknown outcome |
-| XA/JTA transaction | DB và JMS cùng tham gia global transaction | Cần XA datasource/connection factory, transaction manager, recovery log và vận hành in-doubt |
-| Outbox + inbox | DB-local atomicity ở mỗi phía, retry event an toàn | Có thể publish/deliver trùng; cần relay và dedupe |
+| DB transaction + separate JMS ACK | At-least-once delivery; inbox/idempotency protects business effects | Must design dedupe and handle unknown outcomes |
+| XA/JTA transaction | DB and JMS participate in a global transaction | Needs XA datasource/connection factory, transaction manager, recovery log, and in-doubt operational handling |
+| Outbox + inbox | DB-local atomicity on each side, safe event retries | Can publish/deliver duplicates; needs relay and dedupe |
 
-XA không tự làm các side effect ngoài resource XA trở nên atomic. Nếu transaction coordinator chết sau prepare, có thể tồn tại in-doubt transaction cần recovery. Chỉ dùng XA khi có yêu cầu nhất quán rõ ràng và đội vận hành quản lý được transaction manager/recovery; không bật XA chỉ để tránh viết inbox.
+XA does not automatically make side effects outside XA resources atomic. If the transaction coordinator dies after prepare, in-doubt transactions can linger until recovered. Use XA only when strict consistency requires it and operations can manage the transaction manager/recovery; never turn on XA just to avoid writing an inbox.
 
-## 6. Hành vi cần kiểm chứng trên Classic và Artemis
+## 6. Behaviors to Verify on Classic and Artemis
 
 ### 6.1 ActiveMQ Classic
 
-Với Classic, consumer dùng transacted JMS session:
+With Classic, the consumer uses a transacted JMS session:
 
 ```java
 Session session = connection.createSession(
@@ -214,16 +214,16 @@ Session session = connection.createSession(
 MessageConsumer consumer = session.createConsumer(queue);
 Message message = consumer.receive(5000);
 
-// Cập nhật DB transaction và commit DB trước.
+// Update DB transaction and commit DB first.
 applyDatabaseTransaction(message);
 
-// Đây là điểm commit/ACK phía JMS.
+// This is the JMS commit/ACK point.
 session.commit();
 ```
 
-Nếu process chết sau `applyDatabaseTransaction` nhưng trước `session.commit()`, broker có thể redeliver message sau khi nhận ra consumer connection đã mất. Classic client có `RedeliveryPolicy` để cấu hình delay/max redeliveries; broker-side dead-letter strategy quyết định destination DLQ. Phải test cùng phiên bản broker/client, persistence adapter và transport đang triển khai.
+If the process dies after `applyDatabaseTransaction` but before `session.commit()`, the broker can redeliver the message once it detects the consumer connection dropped. Classic clients use `RedeliveryPolicy` to configure delays/max redeliveries; the broker-side dead-letter strategy determines the DLQ destination. Test against the exact deployed broker/client versions, persistence adapter, and transport.
 
-Ví dụ policy phía Classic client:
+Classic client policy example:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -239,11 +239,11 @@ policy.setMaximumRedeliveries(5);
 factory.setRedeliveryPolicy(policy);
 ```
 
-Đây là **client-side redelivery policy** của Classic OpenWire client; không thay thế broker DLQ configuration. Nếu consumer có nhiều client khác nhau, phải quản lý policy nhất quán hoặc kiểm thử sự khác biệt. Không đặt maximum redeliveries quá thấp khiến một lỗi tạm thời đưa message hợp lệ vào DLQ ngay; cũng không để vô hạn khi poison message có thể lặp mãi.
+This is a **client-side redelivery policy** of the Classic OpenWire client; it does not replace broker DLQ configuration. If consumers run multiple different clients, keep policies consistent or test differences. Do not set `maximumRedeliveries` so low that transient faults push valid messages straight into the DLQ, nor infinite where poison messages loop forever.
 
 ### 6.2 ActiveMQ Artemis
 
-Artemis quản lý redelivery theo address settings. Ví dụ cấu hình trong `<address-settings>` của `broker.xml`:
+Artemis manages redelivery via address settings. Example configuration in `<address-settings>` of `broker.xml`:
 
 ```xml
 <address-settings>
@@ -264,17 +264,17 @@ Artemis quản lý redelivery theo address settings. Ví dụ cấu hình trong 
 </addresses>
 ```
 
-Ghép các phần vào cấu trúc `<core>` hiện có và xác minh address thật mà JMS queue ánh xạ tới. Các setting áp theo address match; kiểm tra pattern cụ thể hơn/default policy và schema của Artemis version đang chạy. `max-delivery-attempts`/`redelivery-delay` điều khiển cách broker xử lý delivery lỗi; không thay thế consumer idempotency.
+Merge fragments into your existing `<core>` structure and verify the real address to which the JMS queue maps. Settings apply by address match; check more-specific/default policies and the schema of your running Artemis version. `max-delivery-attempts`/`redelivery-delay` control how the broker handles failed deliveries; they do not replace consumer idempotency.
 
-Trong cả hai broker, persistent delivery và persistent store giúp message tồn tại qua restart theo cấu hình durability. Tuy nhiên, **message tồn tại và business effect không bị lặp là hai điều kiện khác nhau**. Kiểm thử cần xác minh cả redelivery lẫn inbox state.
+On both brokers, persistent delivery and persistent stores help messages survive restarts per durability configuration. However, **message survival and non-repeating business effects are two separate conditions**. Testing must verify both redelivery and inbox state.
 
-## 7. Lab fault injection: crash sau DB commit, trước JMS commit
+## 7. Fault Injection Lab: Crash After DB Commit, Before JMS Commit
 
-Lab dùng ActiveMQ Classic 5.x, Java 17, PostgreSQL và Gradle. Nó tạo một event tăng balance của account. Consumer commit DB trước, sau đó có một công tắc làm JVM dừng đột ngột ngay trước `Session.commit()`. Khi chạy lại consumer, broker giao lại message và inbox table ngăn tăng balance lần hai.
+This lab uses ActiveMQ Classic 5.x, Java 17, PostgreSQL, and Gradle. It creates an event incrementing an account balance. The consumer commits the DB first, then uses a switch that halts the JVM abruptly right before `Session.commit()`. When the consumer restarts, the broker redelivers the message and the inbox table prevents incrementing the balance a second time.
 
-### 7.1 Môi trường và schema
+### 7.1 Environment and Schema
 
-Tạo database lab và chạy SQL:
+Create the lab database and run SQL:
 
 ```sql
 CREATE TABLE accounts (
@@ -294,9 +294,9 @@ VALUES ('acct-001', 100000)
 ON CONFLICT (account_id) DO NOTHING;
 ```
 
-Queue lab là `lab.crash.after-db-commit`. Broker phải bật persistence phù hợp và destination phải được provision/cấp quyền. Với Classic có thể dùng KahaDB mặc định của broker lab; không thay đổi persistence của môi trường production để chạy fault injection.
+The lab queue is `lab.crash.after-db-commit`. The broker must enable proper persistence and the destination must be provisioned/authorized. With Classic you can use the lab broker's default KahaDB; never alter production persistence to run fault injection.
 
-### 7.2 Gradle dependencies
+### 7.2 Gradle Dependencies
 
 `settings.gradle`:
 
@@ -333,11 +333,11 @@ application {
 }
 ```
 
-Đây là dependency mốc để minh họa Classic `javax.jms`; không phải xác nhận version mới nhất hoặc khuyến nghị production. Với Artemis + Jakarta JMS, dùng client artifact/version tương thích và đổi import/API theo client đó.
+These are baseline dependencies illustrating Classic `javax.jms`, not latest-version endorsements or production recommendations. For Artemis + Jakarta JMS, use a compatible client artifact/version and update imports/APIs accordingly.
 
-### 7.3 Mã Java producer và consumer
+### 7.3 Java Producer and Consumer Code
 
-Tạo `src/main/java/lab/CrashWindowProbe.java`:
+Create `src/main/java/lab/CrashWindowProbe.java`:
 
 ```java
 package lab;
@@ -472,7 +472,7 @@ public final class CrashWindowProbe {
                         applyDatabaseTransaction(
                                 eventId, accountId, amount);
 
-                        // Fault injection: DB đã commit, JMS session chưa commit.
+                        // Fault injection: DB committed, JMS session not committed.
                         if (Boolean.parseBoolean(
                                 env("CRASH_AFTER_DB_COMMIT", "false"))) {
                             System.err.println(
@@ -587,45 +587,45 @@ public final class CrashWindowProbe {
 }
 ```
 
-Trong code, `processed_events` và `accounts` được cập nhật trong **cùng DB transaction**. `Runtime.halt(73)` cố ý dừng JVM không chạy shutdown hook để tạo crash window; chỉ dùng trong broker/database lab cô lập. Consumer commit JMS sau khi DB commit. Khi chạy lại, event trùng được nhận diện, payload được đối chiếu và business update không chạy lần hai.
+In this code, `processed_events` and `accounts` update in the **same DB transaction**. `Runtime.halt(73)` intentionally terminates the JVM without running shutdown hooks to create the crash window; use this only in an isolated lab broker/database. The consumer commits JMS after the DB commit. Upon restart, the duplicate event is recognized, the payload is verified, and the business update does not run a second time.
 
-## 8. Trình tự chạy lab và kết quả mong đợi
+## 8. Lab Execution Sequence and Expected Results
 
-### 8.1 Baseline: không inject crash
+### 8.1 Baseline: Without Crash Injection
 
-Đảm bảo account `acct-001` có balance `100000`, bảng `processed_events` chưa có `evt-001`, queue lab rỗng. Chạy:
+Ensure account `acct-001` has balance `100000`, `processed_events` has no `evt-001`, and the lab queue is empty. Run:
 
 ```bash
-# Terminal producer
+# Producer terminal
 gradle run --args="send evt-001 acct-001 250"
 
-# Terminal consumer
+# Consumer terminal
 gradle run --args="consume 1"
 ```
 
-Kết quả:
+Results:
 
-- `accounts.balance` tăng từ `100000` lên `100250`.
-- `processed_events` có đúng một row `evt-001`.
-- Consumer in `DB_EFFECT_APPLIED`, `DB_COMMITTED`, sau đó `JMS_ACK_COMMITTED`.
-- Queue không còn message pending.
+- `accounts.balance` increases from `100000` to `100250`.
+- `processed_events` contains exactly one row `evt-001`.
+- Consumer prints `DB_EFFECT_APPLIED`, `DB_COMMITTED`, then `JMS_ACK_COMMITTED`.
+- Queue has zero pending messages.
 
-### 8.2 Crash sau DB commit, trước JMS commit
+### 8.2 Crash After DB Commit, Before JMS Commit
 
-Dùng event ID mới `evt-002`. Gửi message rồi bật fault flag **chỉ ở process consumer**:
+Use a new event ID `evt-002`. Send the message, then enable the fault flag **on the consumer process only**:
 
 ```powershell
-# Gửi event mới
+# Send new event
 gradle run --args="send evt-002 acct-001 300"
 
-# Terminal consumer: JVM sẽ halt ngay sau DB commit
+# Consumer terminal: JVM will halt right after DB commit
 $env:CRASH_AFTER_DB_COMMIT = "true"
 gradle run --args="consume 1"
 ```
 
-Process kết thúc với exit code `73` sau log `DB_COMMITTED eventId=evt-002` và `CRASH_WINDOW`. **Không có** log `JMS_ACK_COMMITTED` cho event đó.
+The process exits with code `73` after logging `DB_COMMITTED eventId=evt-002` and `CRASH_WINDOW`. **No** `JMS_ACK_COMMITTED` log appears for that event.
 
-Kiểm tra DB:
+Check the DB:
 
 ```sql
 SELECT account_id, balance
@@ -637,30 +637,30 @@ FROM processed_events
 WHERE event_id = 'evt-002';
 ```
 
-Kỳ vọng balance đã tăng đúng 300 và inbox có một row `evt-002`, dù JMS chưa commit. Broker cần phát hiện connection chết; thời điểm phát hiện phụ thuộc transport failure detection/connection timeout.
+Expect the balance to have increased by 300 and the inbox to contain one row `evt-002`, even though JMS never committed. The broker needs to detect the dead connection; detection timing depends on transport failure detection/connection timeouts.
 
-### 8.3 Restart consumer và xác nhận redelivery không lặp business effect
+### 8.3 Restart Consumer and Verify Redelivery Does Not Repeat Business Effect
 
-Tắt biến fault injection, khởi động lại:
+Turn off the fault-injection variable and restart:
 
 ```powershell
 $env:CRASH_AFTER_DB_COMMIT = "false"
 gradle run --args="consume 1"
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- Consumer nhận lại `evt-002`; `JMSRedelivered` thường là `true`, delivery count có thể lớn hơn 1 theo provider/version.
-- `INSERT ... ON CONFLICT DO NOTHING` không thêm row mới.
-- `verifyDuplicatePayload` xác nhận account/amount khớp.
-- Consumer in `DB_DUPLICATE_SKIPPED`, commit JMS session và ACK message.
-- Balance vẫn là `100550`, inbox vẫn chỉ có một row `evt-002`, queue pending giảm về 0.
+- Consumer receives `evt-002` again; `JMSRedelivered` is typically `true`, and delivery count may exceed 1 depending on provider/version.
+- `INSERT ... ON CONFLICT DO NOTHING` inserts no new row.
+- `verifyDuplicatePayload` confirms account/amount match.
+- Consumer prints `DB_DUPLICATE_SKIPPED`, commits the JMS session, and ACKs the message.
+- Balance remains `100550`, inbox still has only one row `evt-002`, and queue pending drops to 0.
 
-**Không assert một con số delivery count cố định** trên mọi phiên bản hoặc sau mọi kiểu restart; dùng log/broker metric để xác nhận redelivery. Tiêu chí chính là business effect chỉ áp dụng một lần và delivery cuối cùng được ACK.
+**Do not assert a fixed delivery count number** across all versions or restart styles; use logs/broker metrics to verify redelivery. The primary criteria are that the business effect applied once and the final delivery was ACKed.
 
-### 8.4 Đối chứng với consumer không idempotent
+### 8.4 Control Comparison with a Non-Idempotent Consumer
 
-Trong một lab riêng, bỏ inbox unique check và chỉ chạy:
+In a separate lab, remove the inbox unique check and run only:
 
 ```sql
 BEGIN;
@@ -670,114 +670,114 @@ WHERE account_id = 'acct-001';
 COMMIT;
 ```
 
-Sau crash trước JMS commit, message redeliver và câu UPDATE chạy lần nữa. Balance sẽ tăng thêm 300 lần thứ hai. Đối chứng này cho thấy broker redelivery là đúng semantics; lỗi nằm ở consumer không chống duplicate.
+After crashing before JMS commit, the message redelivers and the UPDATE executes again. The balance increases by 300 a second time. This comparison shows broker redelivery is correct semantics; the bug lies in a consumer lacking duplicate protection.
 
-Không chạy đối chứng trên dữ liệu dùng chung. Reset account/queue trong lab bằng script setup có kiểm soát, không purge destination production.
+Never run this control test against shared data. Reset accounts/queues in the lab via a controlled setup script rather than purging production destinations.
 
-## 9. Ma trận fault injection và bằng chứng cần thu
+## 9. Fault Injection Matrix and Evidence to Collect
 
-| Mã | Điểm gây lỗi | DB kỳ vọng | Broker/JMS kỳ vọng | Điều kiện PASS |
+| ID | Fault point | Expected DB | Expected broker/JMS | Pass criteria |
 |---|---|---|---|---|
-| F1 | Trước DB transaction | Không có inbox/business effect | Message còn hoặc redeliver | Event được xử lý sau reconnect |
-| F2 | Giữa DB transaction, trước commit | Rollback cả inbox và business update | Redelivery | Chỉ một business effect sau retry |
-| F3 | **Sau DB commit, trước JMS commit** | Inbox + business effect đã commit | Redelivery có thể xảy ra | Duplicate bị inbox chặn |
-| F4 | JMS commit đã thành công | DB effect đã commit | Message được ACK | Không tạo duplicate delivery bình thường |
-| F5 | JMS commit gửi đi, response bị mất | DB effect đã commit | Outcome phía client không rõ | Retry an toàn, đối soát được |
-| F6 | Sau JMS commit, trước HTTP/reply confirmation | DB/JMS đã commit | Message đã ACK | Caller retry không tạo event mới |
-| F7 | DB unavailable trước update | Không có DB commit | JMS rollback/connection retry | Message không bị ACK sớm |
-| F8 | Cùng eventId được gửi hai lần | Một inbox row, một business effect | Hai deliveries/messages có thể xuất hiện | Duplicate được bỏ qua |
-| F9 | Cùng eventId nhưng amount/account khác | Không ghi đè dữ liệu cũ | Có thể rollback/DLQ theo policy | Conflict được phát hiện và alert |
-| F10 | Consumer chết nhiều lần | Không có duplicate effect | Delivery count tăng; có thể tới DLQ | Poison message không lặp vô hạn |
-| F11 | Broker restart khi message persistent chưa ACK | DB state tùy điểm crash | Message được phục hồi theo persistence/HA policy | Không mất message đã commit trong giả định lưu trữ |
-| F12 | Hai consumer cùng nhận event retry cạnh tranh | Unique constraint serialize hiệu quả | Một hoặc nhiều delivery attempt | Chỉ một transaction áp business effect |
+| F1 | Before DB transaction | No inbox/business effect | Message remains or redelivers | Event processed after reconnect |
+| F2 | Mid-DB transaction, before commit | Rolls back both inbox and business update | Redelivery | Only one business effect after retry |
+| F3 | **After DB commit, before JMS commit** | Inbox + business effect committed | Redelivery may occur | Duplicate blocked by inbox |
+| F4 | After successful JMS commit | DB effect committed | Message ACKed | No duplicate delivery normally |
+| F5 | JMS commit sent, response lost | DB effect committed | Outcome unknown on client | Safe retry, reconcilable |
+| F6 | After JMS commit, before HTTP/reply confirmation | DB/JMS committed | Message ACKed | Caller retry creates no new event |
+| F7 | DB unavailable before update | No DB commit | JMS rollback/connection retry | Message not ACKed prematurely |
+| F8 | Same eventId sent twice | One inbox row, one business effect | Two deliveries/messages may occur | Duplicate skipped |
+| F9 | Same eventId, different amount/account | Old data not overwritten | May roll back/DLQ per policy | Conflict detected and alerted |
+| F10 | Consumer crashes repeatedly | No duplicate effect | Delivery count grows; may reach DLQ | Poison message does not loop infinitely |
+| F11 | Broker restarts with persistent unacked message | DB state depends on crash point | Message recovers per persistence/HA policy | No committed messages lost within storage assumptions |
+| F12 | Two consumers receive retried event concurrently | Unique constraint serializes effectively | One or more delivery attempts | Only one transaction applies business effect |
 
-### 9.1 Log và metric cần thu
+### 9.1 Logs and Metrics to Collect
 
-Ghi các mốc có cùng `eventId` và trace ID:
+Record milestones sharing the same `eventId` and trace ID:
 
-- `RECEIVED`: consumer nhận message, kèm `JMSRedelivered` và delivery count nếu có.
-- `DB_EFFECT_APPLIED`: inbox insert mới và business update đã thực hiện trong transaction.
-- `DB_DUPLICATE_SKIPPED`: event đã tồn tại và payload trùng khớp.
-- `DB_COMMITTED`: database commit trả thành công.
-- `CRASH_WINDOW`: fault injection dừng process trước JMS commit.
-- `JMS_ACK_COMMITTED`: JMS session commit trả thành công.
-- `JMS_ACK_OUTCOME_UNKNOWN`: client mất kết quả commit; cần đối soát.
+- `RECEIVED`: consumer receives message, with `JMSRedelivered` and delivery count if available.
+- `DB_EFFECT_APPLIED`: new inbox insert and business update executed in transaction.
+- `DB_DUPLICATE_SKIPPED`: event already existed and payload matched.
+- `DB_COMMITTED`: database commit returned success.
+- `CRASH_WINDOW`: fault injection halted process before JMS commit.
+- `JMS_ACK_COMMITTED`: JMS session commit returned success.
+- `JMS_ACK_OUTCOME_UNKNOWN`: client lost commit result; reconciliation needed.
 
-Broker-side cần xem queue pending, in-flight, enqueue/dequeue, redelivery, DLQ và connection close/reconnect. DB-side cần xem inbox row, business row, transaction commit/rollback và unique conflict. Không log password, token hoặc payload nhạy cảm.
+Broker-side, monitor queue pending, in-flight, enqueue/dequeue, redelivery, DLQ, and connection close/reconnect. DB-side, check inbox rows, business rows, transaction commit/rollback, and unique conflicts. Never log passwords, tokens, or sensitive payloads.
 
-### 9.2 Điều kiện PASS của ca crash window
+### 9.2 Pass Criteria for the Crash-Window Case
 
-Một ca F3 chỉ PASS khi đồng thời:
+An F3 test passes only when all hold simultaneously:
 
-1. DB đã commit business effect và đúng một inbox row trước khi consumer chết.
-2. JMS transaction chưa commit ở consumer cũ.
-3. Broker giao lại message hoặc cung cấp bằng chứng delivery chưa được ACK.
-4. Consumer chạy lại nhận cùng `eventId`.
-5. Inbox unique key ngăn business update chạy lần thứ hai.
-6. Payload trùng khớp; nếu khác payload thì test phải fail/alert, không silently skip.
-7. Consumer commit JMS session sau khi DB đã được xác minh.
-8. Cuối cùng queue pending/in-flight trở về trạng thái mong đợi và business balance chỉ tăng một lần.
+1. The DB committed the business effect and exactly one inbox row before the consumer died.
+2. The JMS transaction did not commit on the old consumer.
+3. The broker redelivered the message or gave evidence of an unacknowledged delivery.
+4. The restarted consumer received the same `eventId`.
+5. The inbox unique key prevented the business update from running a second time.
+6. Payloads matched; if payloads differed, the test must fail/alert rather than silently skip.
+7. The consumer committed the JMS session after the DB was verified.
+8. Finally, queue pending/in-flight returned to expected state and business balance incremented only once.
 
-Nếu process chỉ in log “crash” nhưng DB commit chưa thực sự xảy ra, đó không phải F3. Nếu broker không redeliver vì ACK đã commit trước khi crash, đó là một điểm crash khác và phải phân loại F4/F5.
+If the process merely logs "crash" without the DB commit having occurred, that is not F3. If the broker does not redeliver because ACK committed before the crash, that is a different crash point and must be classified as F4/F5.
 
-## 10. Khác biệt khi chạy cùng kịch bản trên Artemis
+## 10. Differences When Running the Same Scenario on Artemis
 
-Kịch bản failure window không đổi: DB commit đã thành công, JMS transaction chưa commit; sau khi consumer connection/session mất, message chưa ACK có thể được giao lại. Khác biệt nằm ở client namespace, broker configuration và cách quan sát management:
+The failure-window scenario does not change: DB commit succeeded, JMS transaction did not commit; once the consumer connection/session drops, unacknowledged messages can redeliver. Differences lie in client namespace, broker configuration, and management observability:
 
-| Nội dung | Classic 5.x | Artemis |
+| Item | Classic 5.x | Artemis |
 |---|---|---|
-| JMS API client | `javax.jms` | `jakarta.jms` với client tương thích |
+| JMS API client | `javax.jms` | `jakarta.jms` with compatible client |
 | Consumer transaction | Transacted JMS `Session` | Transacted JMS `Session` |
-| Redelivery configuration | Classic client `RedeliveryPolicy` và broker DLQ strategy | Address settings: redelivery delay/max attempts/DLQ |
+| Redelivery configuration | Classic client `RedeliveryPolicy` and broker DLQ strategy | Address settings: redelivery delay/max attempts/DLQ |
 | Destination model | Queue/topic destination | Address + queue, routing type |
-| Quan sát | Classic JMX BrokerView/QueueView | Artemis management/JMX/metrics |
+| Observability | Classic JMX BrokerView/QueueView | Artemis management/JMX/metrics |
 | Idempotency | DB inbox unique event ID | DB inbox unique event ID |
 
-Khi chạy trên Artemis, bảo đảm JMS queue `lab.crash.after-db-commit` ánh xạ đúng address/queue, consumer có quyền consume và redelivery policy cho phép ít nhất một lần giao lại trong lab. Nếu max delivery attempts quá thấp, message có thể đi DLQ trước khi consumer recovery; đó là kết quả policy cần ghi nhận, không phải bằng chứng DB inbox không hoạt động.
+When running on Artemis, ensure JMS queue `lab.crash.after-db-commit` maps to the right address/queue, the consumer has consume permissions, and the redelivery policy permits at least one redelivery in the lab. If `max-delivery-attempts` is too low, messages can enter the DLQ before consumer recovery; that is a policy outcome to record, not evidence that the DB inbox failed.
 
-## 11. Lỗi triển khai thường gặp
+## 11. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Commit DB rồi ACK JMS bằng auto-ack trước khi xử lý | Crash có thể làm mất message khi DB chưa cập nhật | Dùng transaction/ack mode có thứ tự rõ |
-| Update DB rồi insert inbox ở transaction khác | Crash giữa hai commit tạo duplicate hoặc mất effect | Inbox + business update cùng DB transaction |
-| Tạo event ID mới mỗi lần retry | Inbox không nhận diện cùng business event | Giữ event ID từ nguồn qua mọi retry |
-| Chỉ kiểm `JMSRedelivered` để dedupe | Cờ delivery không thay thế business identity | Unique inbox key |
-| ACK message trước khi DB commit | Message bị xóa khỏi queue dù business update rollback | DB commit trước JMS commit |
-| Retry message vô hạn | Poison message chiếm consumer và tạo backlog | Redelivery limit, DLQ và operator workflow |
-| Gửi email/gọi API ngoài DB rồi mới ACK | Side effect ngoài DB có thể lặp | Idempotency key downstream hoặc outbox/workflow |
-| Xem client timeout là commit chắc chắn thất bại | Gửi lại event mới và duplicate effect | Xử lý unknown outcome, retry cùng event ID |
-| Xóa DLQ để làm sạch test | Mất bằng chứng message bị poison | Lưu test evidence, chỉ reset lab có kiểm soát |
-| Không kiểm payload khi eventId trùng | Hai event khác nội dung bị coi là một | So sánh immutable payload identity/hash |
+| Commit DB then ACK JMS via auto-ack before processing | Crash can lose messages before DB updates | Use transaction/ack modes with clear ordering |
+| Update DB then insert inbox in another transaction | Crash between commits causes duplicate or lost effect | Inbox + business update in the same DB transaction |
+| Generate a new event ID on each retry | Inbox cannot recognize the same business event | Preserve origin event ID across all retries |
+| Check only `JMSRedelivered` to dedupe | Delivery flag does not replace business identity | Unique inbox key |
+| ACK message before DB commit | Message deleted from queue even if business update rolls back | DB commit before JMS commit |
+| Retry messages infinitely | Poison messages occupy consumers and build backlogs | Redelivery limit, DLQ, and operator workflow |
+| Send email/call external API outside DB before ACK | External side effects can repeat | Downstream idempotency keys or outbox/workflow |
+| Treat client timeout as guaranteed commit failure | Resends new event and duplicates effect | Handle unknown outcome, retry same event ID |
+| Delete DLQ to clean tests | Loses poison-message evidence | Save test evidence, reset labs cleanly |
+| Skip payload verification when eventId matches | Two events with different content treated as one | Compare immutable payload identity/hash |
 
-## 12. Checklist và câu hỏi tự kiểm tra
+## 12. Acceptance Checklist and Self-Test Questions
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Producer gửi message persistent trong transacted session và commit trước khi test consumer.
-- [ ] Consumer dùng transacted JMS session hoặc acknowledgement mode được mô tả rõ.
-- [ ] DB inbox row và business update nằm trong cùng một DB transaction.
-- [ ] Fault injection đặt chính xác sau DB commit và trước JMS commit.
-- [ ] Consumer process dừng đột ngột, không chạy graceful rollback/shutdown hook.
-- [ ] Broker redeliver message chưa ACK; thu log/metric để chứng minh.
-- [ ] Retry cùng `eventId`, không tạo event ID mới.
-- [ ] Duplicate không áp dụng business effect lần hai.
-- [ ] Event ID trùng nhưng payload khác được phát hiện.
-- [ ] Test riêng unknown JMS commit outcome và caller retry sau application response timeout.
-- [ ] Redelivery limit, delay và DLQ được quan sát; poison message không lặp vô hạn.
-- [ ] DB/broker evidence được đối chiếu bằng event ID; không chứa secret/PII.
+- [ ] Producer sends persistent messages in a transacted session and commits before consumer testing.
+- [ ] Consumer uses a transacted JMS session or explicitly documented acknowledgment mode.
+- [ ] DB inbox row and business update live inside the same DB transaction.
+- [ ] Fault injection sits accurately after DB commit and before JMS commit.
+- [ ] Consumer process terminates abruptly without running graceful rollback/shutdown hooks.
+- [ ] Broker redelivers unacknowledged message; logs/metrics collected as proof.
+- [ ] Retries preserve the same `eventId` without generating new IDs.
+- [ ] Duplicates never apply the business effect a second time.
+- [ ] Duplicate event IDs with differing payloads are caught.
+- [ ] Unknown JMS commit outcomes and caller retries after application response timeouts are tested separately.
+- [ ] Redelivery limits, delays, and DLQ are observed; poison messages do not loop forever.
+- [ ] DB/broker evidence is correlated by event ID without exposing secrets/PII.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao DB commit thành công nhưng broker vẫn có quyền redeliver message?
-2. Tại sao `JMSMessageID` không đủ làm idempotency key khi producer gửi lại cùng business event?
-3. Nếu inbox row commit trước business update, crash có thể làm mất tác động như thế nào?
-4. Nếu business update commit trước inbox row, crash có thể tạo duplicate ra sao?
-5. Vì sao inbox insert và business update phải nằm trong cùng DB transaction?
-6. Khi `Session.commit()` ném exception do mất kết nối, làm sao phân biệt ACK chưa được broker xử lý với response bị mất?
-7. Outbox giải quyết failure window nào ở producer? Vì sao consumer vẫn cần inbox?
-8. XA/JTA giải quyết điều gì và tạo thêm yêu cầu vận hành nào?
-9. Khi nào một message redeliver nhiều lần cần vào DLQ thay vì tiếp tục retry?
-10. Vì sao F3 phải kiểm tra cả DB state, broker delivery state và business effect?
+1. Why can the broker legitimately redeliver a message even when the DB commit succeeded?
+2. Why is `JMSMessageID` insufficient as an idempotency key when a producer resends the same business event?
+3. If the inbox row commits before the business update, how can a crash lose the business effect?
+4. If the business update commits before the inbox row, how can a crash create duplicates?
+5. Why must the inbox insert and business update share the same DB transaction?
+6. When `Session.commit()` throws a connection-loss exception, how do you distinguish an unprocessed ACK from a lost response?
+7. Which producer failure window does the outbox solve? Why does the consumer still need an inbox?
+8. What does XA/JTA solve, and what operational requirements does it add?
+9. When should a repeatedly redelivered message go to the DLQ instead of continuing retries?
+10. Why must F3 verify DB state, broker delivery state, and business effects together?
 
-**Kết luận:** Crash sau khi DB commit nhưng trước JMS acknowledgement là một failure window bình thường trong hệ thống dùng hai transaction resource độc lập. Broker redelivery bảo vệ message chưa được xác nhận; consumer phải dùng **inbox/event ID duy nhất và business update nguyên tử trong DB** để ngăn duplicate effect. Fault test đúng phải chứng minh DB đã commit, JMS chưa commit, message được giao lại và lần xử lý lại chỉ ACK mà không cập nhật nghiệp vụ lần hai. Outbox bảo vệ phía publish; XA/JTA là lựa chọn phối hợp transaction với chi phí recovery cao hơn. Dù dùng Classic hay Artemis, mục tiêu là **at-least-once delivery với business effect idempotent**, không tuyên bố exactly-once chỉ vì một lần chạy không gặp lỗi.
+**Conclusion:** Crashing after DB commit but before JMS acknowledgment is a normal failure window in systems using two independent transactional resources. Broker redelivery protects unacknowledged messages; consumers must use **unique inbox/event IDs and atomic DB business updates** to prevent duplicate effects. A valid fault test must prove the DB committed, JMS did not commit, the message was redelivered, and reprocessing only ACKed without repeating the business update. Outbox protects the publish side; XA/JTA is an option for coordinating transactions at a higher recovery cost. Whether using Classic or Artemis, the goal is **at-least-once delivery with idempotent business effects**, never claiming exactly-once merely because a single clean run saw no errors.

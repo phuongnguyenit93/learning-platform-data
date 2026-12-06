@@ -1,23 +1,23 @@
-# Phân biệt module cơ sở, module tổng hợp và root module theo môi trường
+# Distinguishing Base Modules, Composition Modules, and Environment Root Modules
 
-Khi hạ tầng Terraform phát triển, nhóm cần chia cấu hình thành các module có trách nhiệm rõ ràng. Cách chia hợp lý giúp tái sử dụng thành phần hạ tầng, phối hợp nhiều nhóm và triển khai từng môi trường có kiểm soát. Cách chia thiếu ranh giới lại tạo module quá lớn, giao diện khó hiểu, phụ thuộc vòng hoặc khiến người vận hành không biết state thuộc phạm vi nào.
+As Terraform infrastructure grows, teams need to divide configurations into modules with clear responsibilities. A well-structured split enables infrastructure component reuse, multi-team coordination, and controlled per-environment deployments. Conversely, a split lacking clear boundaries produces oversized modules, confusing interfaces, dependency cycles, or leaves operators uncertain about which scope owns the state.
 
-Có thể tổ chức module theo ba vai trò thiết kế:
+Modules can be organized into three design roles:
 
-- **Module cơ sở (base module):** đóng gói một năng lực hạ tầng có phạm vi tương đối hẹp, chẳng hạn network, IAM, database hoặc logging.
-- **Module tổng hợp (composition module):** kết hợp nhiều module cơ sở để tạo một nền tảng hoặc năng lực lớn hơn, chẳng hạn application stack gồm network, compute và monitoring.
-- **Root module theo môi trường (environment root module):** là điểm triển khai của một môi trường cụ thể, cung cấp cấu hình provider, backend, input và gọi các module cần thiết.
+- **Base module:** encapsulates a relatively narrow infrastructure capability, such as networking, IAM, databases, or logging.
+- **Composition module:** combines multiple base modules to build a larger platform or capability, such as an application stack comprising networking, compute, and monitoring.
+- **Environment root module:** serves as the deployment entry point for a specific environment, providing provider configuration, backend settings, inputs, and calling the required modules.
 
-Đây là các mẫu tổ chức kiến trúc, không phải ba loại cú pháp riêng của Terraform. Cả ba đều là Terraform module; khác biệt nằm ở phạm vi trách nhiệm, cách được gọi và vai trò trong quy trình triển khai. Bài học này giải thích cách phân biệt, thiết kế giao diện, quản lý phụ thuộc và tổ chức state khi sử dụng các mẫu đó.
+These are architectural organization patterns, not three separate Terraform syntax types. All three are Terraform modules; the difference lies in their scope of responsibility, how they are called, and their role in the deployment workflow. This lesson explains how to distinguish them, design their interfaces, manage dependencies, and organize state when applying these patterns.
 
-## 1. Module trong Terraform là gì?
+## 1. What is a module in Terraform?
 
-Module là tập hợp các tệp Terraform trong cùng một thư mục. Các tệp .tf trong thư mục được Terraform xử lý như một đơn vị cấu hình. Mọi cấu hình Terraform đều thuộc một module:
+A module is a collection of Terraform files within a single directory. The `.tf` files in that directory are processed by Terraform as a single configuration unit. Every Terraform configuration belongs to a module:
 
-- **Root module:** module ở thư mục mà người dùng chọn khi chạy các lệnh Terraform.
-- **Child module:** module được gọi từ một module khác bằng block module.
+- **Root module:** the module in the directory the user selects when running Terraform commands.
+- **Child module:** a module called from another module using a `module` block.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 terraform-project/
@@ -41,15 +41,15 @@ terraform-project/
         └── outputs.tf
 ~~~
 
-Nếu chạy Terraform trong thư mục environments/dev, thư mục đó là root module. Khi root gọi ../../modules/network, thư mục modules/network trở thành child module trong lần cấu hình đó.
+If Terraform is run inside `environments/dev`, that directory is the root module. When the root calls `../../modules/network`, the `modules/network` directory becomes a child module for that configuration run.
 
-Tên tệp như main.tf, variables.tf hay outputs.tf là quy ước giúp tổ chức mã. Terraform kết hợp các tệp .tf trong cùng thư mục; việc tách tệp không tạo ra ranh giới module.
+Filenames such as `main.tf`, `variables.tf`, or `outputs.tf` are conventions for organizing code. Terraform combines all `.tf` files within the same directory; splitting files does not create a module boundary.
 
-### 1.1. Module là ranh giới cấu hình, không phải ranh giới state
+### 1.1. A module is a configuration boundary, not a state boundary
 
-Gọi child module không tạo state riêng cho module đó. Root module và các child module được quản lý trong cùng state của root module.
+Calling a child module does not create a separate state for that module. The root module and its child modules are managed in the same state belonging to the root module.
 
-Ví dụ địa chỉ resource:
+Example resource addresses:
 
 ~~~text
 aws_vpc.main
@@ -57,65 +57,65 @@ module.network.aws_subnet.private["app-a"]
 module.application.aws_instance.web
 ~~~
 
-Tiền tố module.network và module.application cho biết resource nằm trong module nào. Tuy nhiên, tất cả địa chỉ trên vẫn thuộc state của root module hiện tại.
+The prefixes `module.network` and `module.application` indicate which module contains the resource. However, all of these addresses still belong to the current root module's state.
 
-Nếu muốn tách vòng đời triển khai hoặc quyền truy cập state, cần thiết kế root module/backend/state location riêng. Chỉ tách mã thành child module không tạo ra sự cô lập đó.
+If you want to isolate deployment lifecycles or state access permissions, you must design separate root modules, backends, or state locations. Simply splitting code into child modules does not create that isolation.
 
-## 2. Ba vai trò module trong kiến trúc
+## 2. Three module roles in architecture
 
-Có thể hình dung luồng tổ chức từ thành phần nhỏ tới môi trường triển khai:
+The organizational flow from small components to deployment environments can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    BASE["Module cơ sở<br/>network, IAM, database"] --> COMPOSE["Module tổng hợp<br/>application platform"]
+    BASE["Base module<br/>network, IAM, database"] --> COMPOSE["Composition module<br/>application platform"]
     COMPOSE --> DEV["Root module: dev"]
     COMPOSE --> STAGE["Root module: staging"]
     COMPOSE --> PROD["Root module: production"]
 ~~~
 
-Sơ đồ mô tả một mẫu tổ chức phổ biến: module cơ sở được tái sử dụng trong module tổng hợp; root module theo môi trường quyết định phiên bản, input và cấu hình triển khai. Không bắt buộc mọi dự án phải có đủ ba tầng. Với hệ thống nhỏ, root module có thể gọi trực tiếp các module cơ sở.
+The diagram illustrates a common organizational pattern: base modules are reused inside a composition module; environment root modules decide versions, inputs, and deployment configuration. Not every project must have all three layers. For smaller systems, the root module can call base modules directly.
 
-### 2.1. Module cơ sở
+### 2.1. Base module
 
-Module cơ sở đóng gói một miền trách nhiệm cụ thể. Ví dụ:
+A base module encapsulates a specific domain of responsibility. For example:
 
-- **network:** VPC, subnet, route table và các thành phần mạng.
-- **iam:** role, policy và quan hệ quyền.
-- **database:** database instance, subnet group và tham số.
-- **observability:** log group, metric hoặc alert rule.
+- **network:** VPC, subnets, route tables, and networking components.
+- **iam:** roles, policies, and permission relationships.
+- **database:** database instances, subnet groups, and parameters.
+- **observability:** log groups, metrics, or alert rules.
 
-Module cơ sở thường có giao diện tương đối nhỏ: input mô tả nhu cầu và output công bố những giá trị module gọi cần dùng. Nó nên tránh phụ thuộc vào tên môi trường cụ thể hoặc giả định về toàn bộ hệ thống.
+A base module typically has a relatively small interface: inputs describing requirements and outputs exposing values needed by callers. It should avoid depending on specific environment names or making assumptions about the entire system.
 
-### 2.2. Module tổng hợp
+### 2.2. Composition module
 
-Module tổng hợp gọi nhiều module cơ sở và kết nối chúng bằng input/output. Nó mô tả một năng lực hoàn chỉnh hơn, ví dụ:
+A composition module calls multiple base modules and connects them via inputs and outputs. It describes a more complete capability, for example:
 
-- Application platform gồm network, compute và monitoring.
-- Data platform gồm storage, database và quyền truy cập.
-- Secure workload gồm IAM, network policy và compute.
+- An application platform combining network, compute, and monitoring.
+- A data platform combining storage, database, and access permissions.
+- A secure workload combining IAM, network policy, and compute.
 
-Module tổng hợp giúp root module không phải biết mọi chi tiết triển khai nội bộ. Tuy nhiên, nó cần giữ giao diện gọn và chỉ công bố những input/output có ý nghĩa với người gọi.
+A composition module shields the root module from internal implementation details. However, it must keep its interface clean and only expose inputs and outputs that are meaningful to callers.
 
-### 2.3. Root module theo môi trường
+### 2.3. Environment root module
 
-Root module là điểm chạy lệnh Terraform và sở hữu state của lần triển khai. Một root module theo môi trường thường xác định:
+The root module is where Terraform commands are executed and owns the state of the deployment. An environment root module typically defines:
 
-- Backend và state location.
-- Provider configuration, tài khoản và region.
-- Input values riêng cho môi trường.
-- Module version hoặc source được sử dụng.
-- Output phục vụ vận hành hoặc hệ thống tích hợp.
-- Quy trình plan, review, approval và apply.
+- Backend and state location.
+- Provider configuration, account, and region.
+- Environment-specific input values.
+- Module versions or sources to use.
+- Outputs for operations or integrating systems.
+- Plan, review, approval, and apply workflows.
 
-Ví dụ, environments/dev và environments/production có thể gọi cùng module tổng hợp nhưng truyền giá trị khác nhau và sử dụng state/backend riêng.
+For example, `environments/dev` and `environments/production` can call the same composition module while passing different values and using separate states/backends.
 
-## 3. Thiết kế module cơ sở
+## 3. Designing a base module
 
-Một module cơ sở tốt nên đóng gói một năng lực có thể mô tả rõ bằng input/output. Nó không nên cố giải quyết mọi vấn đề của toàn bộ hệ thống.
+A good base module should encapsulate a capability that can be clearly described via inputs and outputs. It should not try to solve every problem for the entire system.
 
-### 3.1. Ví dụ module network
+### 3.1. Example: network module
 
-Cấu trúc:
+Structure:
 
 ~~~text
 modules/
@@ -126,7 +126,7 @@ modules/
     └── versions.tf
 ~~~
 
-Tệp versions.tf khai báo yêu cầu provider:
+The `versions.tf` file declares provider requirements:
 
 ~~~hcl
 terraform {
@@ -141,28 +141,28 @@ terraform {
 }
 ~~~
 
-Module con khai báo provider mà nó cần, nhưng module tái sử dụng thường không tự định nghĩa credential hoặc provider configuration riêng. Provider configuration được cung cấp từ root module.
+A child module declares the providers it requires, but reusable modules generally should not define their own credentials or provider configurations. Provider configurations are supplied by the root module.
 
-Tệp variables.tf:
+`variables.tf`:
 
 ~~~hcl
 variable "name" {
-  description = "Tên logic của network"
+  description = "Logical name of the network"
   type        = string
 
   validation {
     condition     = length(trimspace(var.name)) > 0
-    error_message = "name không được để trống."
+    error_message = "name must not be empty."
   }
 }
 
 variable "vpc_cidr" {
-  description = "CIDR block của VPC"
+  description = "CIDR block of the VPC"
   type        = string
 }
 
 variable "private_subnets" {
-  description = "Các private subnet cần tạo"
+  description = "Private subnets to create"
   type = map(object({
     cidr_block        = string
     availability_zone = string
@@ -170,12 +170,12 @@ variable "private_subnets" {
 
   validation {
     condition     = length(var.private_subnets) > 0
-    error_message = "Cần khai báo ít nhất một private subnet."
+    error_message = "At least one private subnet must be declared."
   }
 }
 ~~~
 
-Tệp main.tf:
+`main.tf`:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -202,16 +202,16 @@ resource "aws_subnet" "private" {
 }
 ~~~
 
-Tệp outputs.tf:
+`outputs.tf`:
 
 ~~~hcl
 output "vpc_id" {
-  description = "ID của VPC"
+  description = "ID of the VPC"
   value       = aws_vpc.main.id
 }
 
 output "private_subnet_ids" {
-  description = "Map subnet key sang subnet ID"
+  description = "Map of subnet key to subnet ID"
   value = {
     for key, subnet in aws_subnet.private :
     key => subnet.id
@@ -219,19 +219,19 @@ output "private_subnet_ids" {
 }
 ~~~
 
-Ví dụ tập trung vào cách module đóng gói VPC và subnet, không phải một module mạng production hoàn chỉnh. Trong triển khai thật, cần xác định route table, NAT, IPv6, flow logs và các chính sách mạng theo yêu cầu.
+This example focuses on how a module encapsulates a VPC and subnets, rather than being a full production networking module. In a real deployment, you must define route tables, NAT, IPv6, flow logs, and network policies according to requirements.
 
-### 3.2. Input nên biểu diễn nhu cầu, không phơi bày mọi chi tiết
+### 3.2. Inputs should express requirements, not expose every detail
 
-Input của module nên phản ánh quyết định mà người gọi cần đưa ra. Ví dụ, vpc_cidr và private_subnets là các giá trị có ý nghĩa ở cấp network.
+Module inputs should reflect decisions the caller needs to make. For example, `vpc_cidr` and `private_subnets` are meaningful values at the network level.
 
-Tránh tạo quá nhiều biến chỉ để chuyển tiếp từng argument ít khi cần. Một module có hàng chục input không có cấu trúc rõ ràng sẽ khó sử dụng và khó giữ tương thích.
+Avoid creating too many variables just to pass through every rarely needed argument. A module with dozens of unstructured inputs is difficult to use and hard to keep compatible.
 
-Có thể nhóm dữ liệu liên quan bằng object:
+Related data can be grouped using an object:
 
 ~~~hcl
 variable "network_config" {
-  description = "Cấu hình mạng"
+  description = "Network configuration"
   type = object({
     vpc_cidr             = string
     private_subnet_cidrs = list(string)
@@ -240,13 +240,13 @@ variable "network_config" {
 }
 ~~~
 
-Object phù hợp khi các trường tạo thành một đơn vị cấu hình. Tuy nhiên, không nên lồng object quá sâu nếu người dùng module khó xác định nơi đặt giá trị.
+Objects are suitable when fields form a single configuration unit. However, avoid nesting objects too deeply if it makes it hard for module users to tell where values belong.
 
-### 3.3. Output là hợp đồng giữa module
+### 3.3. Outputs are contracts between modules
 
-Module nên công bố những giá trị module gọi cần, thay vì yêu cầu module gọi tham chiếu trực tiếp resource nội bộ.
+A module should expose the values callers need, rather than requiring callers to reference internal resources directly.
 
-Ví dụ, root module nên dùng:
+For example, the root module should use:
 
 ~~~hcl
 output "network_vpc_id" {
@@ -258,17 +258,17 @@ output "private_subnet_ids" {
 }
 ~~~
 
-Không nên dựa vào địa chỉ nội bộ như module.network.aws_vpc.main.id. Tham chiếu nội bộ phá vỡ ranh giới module và khiến việc refactor resource bên trong trở nên khó khăn.
+Do not rely on internal addresses such as `module.network.aws_vpc.main.id`. Internal references break module boundaries and make refactoring internal resources difficult.
 
-Output cần có tên ổn định, mô tả rõ và kiểu dữ liệu dự đoán được. Khi đổi tên hoặc xóa output, hãy đánh giá các module gọi vì đó là thay đổi giao diện.
+Outputs need stable names, clear descriptions, and predictable data types. When renaming or removing an output, evaluate all callers because that is an interface change.
 
-## 4. Thiết kế module tổng hợp
+## 4. Designing a composition module
 
-Module tổng hợp kết nối nhiều module cơ sở thành một cấu hình có ý nghĩa ở cấp hệ thống. Nó thường không cần biết cách mỗi module tạo resource, mà chỉ truyền input và nhận output qua giao diện công khai.
+A composition module connects multiple base modules into a system-level configuration. It generally does not need to know how each module creates resources, instead passing inputs and receiving outputs through public interfaces.
 
-### 4.1. Ví dụ application platform
+### 4.1. Example: application platform
 
-Cấu trúc:
+Structure:
 
 ~~~text
 modules/
@@ -282,7 +282,7 @@ modules/
     └── versions.tf
 ~~~
 
-Tệp variables.tf của module tổng hợp khai báo giao diện mà root module sử dụng:
+The composition module's `variables.tf` declares the interface used by the root module:
 
 ~~~hcl
 variable "name" {
@@ -305,7 +305,7 @@ variable "instance_type" {
 }
 ~~~
 
-Module application-platform có thể gọi các module con:
+The `application-platform` module can call child modules:
 
 ~~~hcl
 module "network" {
@@ -332,9 +332,9 @@ module "observability" {
 }
 ~~~
 
-Các output từ module network được truyền vào compute; output compute được truyền vào observability. Terraform suy ra dependency từ các tham chiếu này.
+Outputs from the `network` module are passed to `compute`; `compute` outputs are passed to `observability`. Terraform infers dependencies from these references.
 
-Đồ thị ở mức module:
+Module-level graph:
 
 ~~~mermaid
 flowchart TD
@@ -342,31 +342,31 @@ flowchart TD
     COMPUTE --> OBS["module.observability"]
 ~~~
 
-Ví dụ giả định module compute có output instance_arns và các module có input tương ứng. Tên và kiểu input/output phải thống nhất trong các module thực tế.
+The example assumes the `compute` module has an `instance_arns` output and the modules have corresponding inputs. Input/output names and types must be consistent across actual modules.
 
-### 4.2. Module tổng hợp nên điều phối, không nhân bản logic
+### 4.2. Composition modules should orchestrate, not duplicate logic
 
-Nếu module tổng hợp tự tạo lại resource mà module cơ sở đã quản lý, nhóm sẽ có hai cách triển khai cho cùng một năng lực. Điều đó làm tăng chi phí bảo trì và khó xác định nơi sửa khi có lỗi.
+If a composition module recreates resources already managed by a base module, the team ends up with two ways of implementing the same capability. That increases maintenance cost and makes it hard to determine where to fix bugs.
 
-Module tổng hợp nên tập trung vào:
+A composition module should focus on:
 
-- Chọn các module cơ sở cần kết hợp.
-- Truyền dữ liệu giữa các module.
-- Đặt cấu hình mặc định hợp lý ở cấp hệ thống.
-- Công bố output ở cấp năng lực.
-- Thể hiện dependency giữa các thành phần.
+- Selecting which base modules to combine.
+- Passing data between modules.
+- Setting sensible system-level defaults.
+- Exposing capability-level outputs.
+- Expressing dependencies between components.
 
-Nếu một hành vi chỉ thuộc về network, hãy để module network chịu trách nhiệm. Module tổng hợp chỉ nên bổ sung logic thực sự liên quan tới sự kết hợp giữa network và các năng lực khác.
+If a behavior belongs solely to networking, leave that responsibility to the `network` module. The composition module should only add logic genuinely tied to combining networking with other capabilities.
 
-### 4.3. Không tạo module tổng hợp chỉ để bọc một module
+### 4.3. Do not create a composition module just to wrap one module
 
-Một module chỉ gọi đúng một module con và chuyển tiếp toàn bộ input/output có thể không tạo thêm giá trị. Lớp bọc chỉ hữu ích khi nó tạo giao diện ổn định, áp dụng chính sách chung, kết hợp nhiều năng lực hoặc che giấu sự phức tạp có chủ đích.
+A module that only calls a single child module and forwards all inputs and outputs may add no value. A wrapper layer is only useful when it provides a stable interface, enforces common policies, combines multiple capabilities, or intentionally hides complexity.
 
-Trước khi thêm một tầng module, hãy hỏi nó có tạo ra ranh giới trách nhiệm hoặc hợp đồng hữu ích không. Mỗi tầng mới làm tăng đường dẫn địa chỉ resource và chi phí điều tra.
+Before adding another module layer, ask whether it establishes a useful responsibility boundary or contract. Each new layer lengthens resource address paths and increases investigation overhead.
 
-## 5. Root module theo môi trường
+## 5. Environment root modules
 
-Root module là điểm triển khai cụ thể. Với một hệ thống cần nhiều môi trường, có thể tạo thư mục riêng cho từng môi trường:
+A root module is a specific deployment entry point. For a system requiring multiple environments, separate directories can be created for each environment:
 
 ~~~text
 environments/
@@ -390,11 +390,11 @@ environments/
     └── terraform.tfvars
 ~~~
 
-Mỗi thư mục là một root module độc lập khi chạy Terraform trong thư mục đó. Các root module có thể gọi cùng module tổng hợp nhưng có state location và input riêng.
+Each directory acts as an independent root module when Terraform is run inside it. Root modules can call the same composition module while maintaining separate state locations and inputs.
 
-### 5.1. Root module dev
+### 5.1. Dev root module
 
-Tệp environments/dev/main.tf:
+`environments/dev/main.tf`:
 
 ~~~hcl
 module "platform" {
@@ -407,7 +407,7 @@ module "platform" {
 }
 ~~~
 
-Tệp providers.tf:
+`providers.tf`:
 
 ~~~hcl
 terraform {
@@ -433,7 +433,7 @@ provider "aws" {
 }
 ~~~
 
-Tệp variables.tf:
+`variables.tf`:
 
 ~~~hcl
 variable "aws_region" {
@@ -452,7 +452,7 @@ variable "private_subnets" {
 }
 ~~~
 
-Tệp terraform.tfvars:
+`terraform.tfvars`:
 
 ~~~hcl
 aws_region = "ap-southeast-1"
@@ -470,9 +470,9 @@ private_subnets = {
 }
 ~~~
 
-### 5.2. Root module production
+### 5.2. Production root module
 
-Production có thể gọi cùng module nhưng truyền thông số khác:
+Production can call the same module while passing different parameters:
 
 ~~~hcl
 module "platform" {
@@ -485,11 +485,11 @@ module "platform" {
 }
 ~~~
 
-Production nên dùng backend/state location riêng và danh tính cloud được giới hạn theo chính sách. Cấu hình provider và input phải được review theo yêu cầu production, bao gồm availability, backup, encryption, network access và quyền IAM.
+Production should use a separate backend/state location and cloud identities restricted by policy. Provider configurations and inputs must be reviewed against production requirements, including availability, backup, encryption, network access, and IAM permissions.
 
-### 5.3. Backend/state location riêng
+### 5.3. Separate backend/state location
 
-Có thể cấu hình backend cho mỗi root module bằng partial configuration. Ví dụ backend.tf:
+The backend for each root module can be configured using partial configuration. Example `backend.tf`:
 
 ~~~hcl
 terraform {
@@ -497,7 +497,7 @@ terraform {
 }
 ~~~
 
-Tệp backend.hcl trong môi trường dev:
+`backend.hcl` in the dev environment:
 
 ~~~hcl
 bucket       = "company-terraform-state"
@@ -507,9 +507,9 @@ encrypt      = true
 use_lockfile = true
 ~~~
 
-Tùy chọn use_lockfile của S3 backend yêu cầu Terraform 1.10.0 trở lên. Vì vậy, root module trong ví dụ này đặt required_version tương ứng; nếu dùng phiên bản cũ hơn, cần chọn cơ chế locking được phiên bản đó hỗ trợ và cập nhật cấu hình phù hợp.
+The S3 backend `use_lockfile` option requires Terraform 1.10.0 or later. Therefore, the root module in this example sets `required_version` accordingly; if using an older version, choose a locking mechanism supported by that version and update the configuration appropriately.
 
-Trong production, key có thể là:
+In production, the key might be:
 
 ~~~hcl
 bucket       = "company-terraform-state"
@@ -519,39 +519,39 @@ encrypt      = true
 use_lockfile = true
 ~~~
 
-Các giá trị backend được truyền qua lệnh terraform init -backend-config=backend.hcl. Backend configuration không thể tham chiếu input variable hoặc local value vì backend được khởi tạo trước khi Terraform đánh giá các biểu thức đó.
+Backend values are passed via `terraform init -backend-config=backend.hcl`. Backend configurations cannot reference input variables or local values because the backend is initialized before Terraform evaluates those expressions.
 
-Không đưa credential vào tệp backend. Dùng role, workload identity hoặc credential chain phù hợp với môi trường chạy.
+Do not put credentials in backend files. Use roles, workload identity, or a credential chain suited to the execution environment.
 
-### 5.4. Vì sao không chỉ dùng workspace cho mọi môi trường?
+### 5.4. Why not just use workspaces for every environment?
 
-Terraform workspace tạo nhiều state cho cùng một cấu hình root module. Đây là lựa chọn phù hợp khi các môi trường có cấu trúc gần như giống nhau và có thể dùng chung quyền, provider configuration cùng quy trình.
+Terraform workspaces create multiple states for the same root module configuration. This is a good fit when environments share nearly identical structures and can use the same permissions, provider configuration, and workflow.
 
-Tuy nhiên, workspace không tự tạo ranh giới bảo mật. Nếu dev và production cần backend, quyền cloud, approval hoặc vòng đời khác nhau, root module riêng thường giúp tách trách nhiệm và giảm rủi ro chọn nhầm môi trường.
+However, workspaces do not create security boundaries on their own. If dev and production require different backends, cloud permissions, approvals, or lifecycles, separate root modules usually provide better separation of responsibilities and reduce the risk of targeting the wrong environment.
 
-Có thể dùng workspace bên trong một root module khi phù hợp, nhưng cần ghi rõ quy ước và xác minh workspace trước mọi thao tác. Không dùng tên workspace làm cơ chế duy nhất bảo vệ production.
+Workspaces can still be used within a root module where appropriate, but conventions must be documented and the active workspace verified before every operation. Never rely on workspace names as the sole safeguard for production.
 
-## 6. Phân chia trách nhiệm giữa ba vai trò
+## 6. Division of responsibilities across the three roles
 
-| Tiêu chí | Module cơ sở | Module tổng hợp | Root module theo môi trường |
+| Criterion | Base module | Composition module | Environment root module |
 |---|---|---|---|
-| Mục đích | Đóng gói một năng lực hạ tầng | Kết hợp nhiều năng lực | Triển khai một môi trường cụ thể |
-| Nội dung chính | Resource, data source, input/output | Module calls, kết nối input/output | Backend, provider, module calls, biến môi trường |
-| Người tiêu thụ | Module tổng hợp hoặc root module | Root module | Người vận hành và pipeline |
-| State riêng | Không | Không | Có state của lần triển khai root |
-| Provider config | Thường nhận từ caller | Thường nhận từ caller và truyền xuống | Khai báo provider configuration |
-| Thay đổi thường gặp | Resource/schema, input/output | Thành phần kết hợp và luồng dữ liệu | Input môi trường, backend, version và provider |
-| Review chính | Module owner và chuyên gia domain | Platform/architecture owner | Environment owner và operations |
+| Purpose | Encapsulate a single infrastructure capability | Combine multiple capabilities | Deploy a specific environment |
+| Main contents | Resources, data sources, inputs/outputs | Module calls, input/output wiring | Backend, providers, module calls, environment variables |
+| Consumers | Composition module or root module | Root module | Operators and pipelines |
+| Own state | No | No | Owns the state of the root deployment |
+| Provider config | Usually received from caller | Usually received from caller and passed down | Declares provider configuration |
+| Frequent changes | Resources/schema, inputs/outputs | Combined components and data flow | Environment inputs, backend, versions, and providers |
+| Primary review | Module owner and domain specialist | Platform/architecture owner | Environment owner and operations |
 
-Bảng trên mô tả cách tổ chức thường gặp. Một module cơ sở cũng có thể được gọi trực tiếp từ root module; module tổng hợp không bắt buộc xuất hiện trong mọi dự án.
+The table above describes a common organization model. A base module can also be called directly from a root module; a composition module is not mandatory in every project.
 
-## 7. Truyền provider qua các tầng module
+## 7. Passing providers through module layers
 
-Reusable module nên khai báo provider source và version requirement, nhưng để root module cung cấp cấu hình provider. Điều này giúp root module kiểm soát region, account, role và credential.
+Reusable modules should declare provider sources and version requirements, leaving the root module to supply provider configurations. This lets the root module control regions, accounts, roles, and credentials.
 
-### 7.1. Provider mặc định được kế thừa
+### 7.1. Inherited default provider
 
-Nếu child module dùng cùng provider configuration mặc định, Terraform có thể kế thừa cấu hình từ module gọi. Module con vẫn nên khai báo required_providers để xác định provider source và ràng buộc tương thích.
+If a child module uses the same default provider configuration, Terraform can inherit the configuration from the calling module. The child module should still declare `required_providers` to specify the provider source and compatibility constraints.
 
 ~~~hcl
 terraform {
@@ -564,11 +564,11 @@ terraform {
 }
 ~~~
 
-Không đặt access key hoặc credential trong reusable module. Cấu hình xác thực thuộc môi trường triển khai và nên được cấp qua root provider configuration hoặc credential chain.
+Do not place access keys or credentials inside reusable modules. Authentication configuration belongs to the deployment environment and should be supplied via root provider configurations or the credential chain.
 
-### 7.2. Truyền provider alias
+### 7.2. Passing provider aliases
 
-Khi root module cần nhiều provider configuration, ví dụ hai region, có thể khai báo alias:
+When a root module needs multiple provider configurations, such as two regions, aliases can be declared:
 
 ~~~hcl
 provider "aws" {
@@ -581,7 +581,7 @@ provider "aws" {
 }
 ~~~
 
-Truyền provider alias vào module:
+Passing a provider alias into a module:
 
 ~~~hcl
 module "disaster_recovery" {
@@ -593,78 +593,78 @@ module "disaster_recovery" {
 }
 ~~~
 
-Child module nhận provider configuration được ánh xạ. Khi module tổng hợp gọi module con và cần truyền provider alias, nó phải chuyển tiếp mapping phù hợp. Đừng giả định alias tự động được kế thừa như provider mặc định.
+The child module receives the mapped provider configuration. When a composition module calls a child module and needs to pass a provider alias, it must forward the appropriate mapping. Do not assume aliases are automatically inherited like the default provider.
 
-### 7.3. Không cấu hình provider riêng trong reusable child module
+### 7.3. Do not configure dedicated providers inside reusable child modules
 
-Reusable child module thường không nên có block provider "aws" riêng vì nó làm module khó tái sử dụng và có thể cản trở một số thao tác module như for_each, count hoặc depends_on ở module call.
+Reusable child modules generally should not contain their own `provider "aws"` blocks because doing so reduces reusability and can prevent certain module operations such as `for_each`, `count`, or `depends_on` on the module call.
 
-Hãy để root module quản lý provider configuration và truyền xuống. Child module chỉ khai báo provider requirement và sử dụng resource/data source cần thiết.
+Let the root module manage provider configurations and pass them down. Child modules should only declare provider requirements and use the necessary resources and data sources.
 
-## 8. Thiết kế hợp đồng input/output ổn định
+## 8. Designing stable input/output contracts
 
-Giao diện module là phần người gọi phụ thuộc vào. Một hợp đồng tốt cần có kiểu dữ liệu rõ, tên có ý nghĩa và tài liệu về hành vi.
+A module's interface is what callers depend on. A good contract needs clear data types, meaningful names, and documented behavior.
 
-### 8.1. Quy tắc thiết kế input
+### 8.1. Input design rules
 
-- Dùng kiểu cụ thể như string, number, bool, list(object(...)), map(object(...)).
-- Đặt description cho biến được người dùng module cấu hình.
-- Dùng default khi giá trị mặc định thực sự an toàn và có ý nghĩa.
-- Dùng validation để kiểm tra điều kiện có thể xác định từ input.
-- Không tạo default cho giá trị mà môi trường phải chủ động quyết định.
-- Tránh một biến object quá lớn chứa nhiều nhóm trách nhiệm không liên quan.
+- Use specific types such as `string`, `number`, `bool`, `list(object(...))`, `map(object(...))`.
+- Provide a `description` for variables configured by module users.
+- Use `default` only when the default value is genuinely safe and meaningful.
+- Use `validation` to check conditions determinable from the input.
+- Do not provide defaults for values the environment must actively decide.
+- Avoid a single massive object variable containing multiple unrelated areas of responsibility.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "instance_type" {
-  description = "Loại EC2 instance cho workload"
+  description = "EC2 instance type for the workload"
   type        = string
   default     = "t3.small"
 }
 
 variable "enable_monitoring" {
-  description = "Bật cấu hình monitoring cho workload"
+  description = "Enable monitoring configuration for the workload"
   type        = bool
   default     = true
 }
 ~~~
 
-### 8.2. Quy tắc thiết kế output
+### 8.2. Output design rules
 
-Output nên công bố giá trị ổn định mà module gọi cần:
+Outputs should expose stable values needed by the calling module:
 
-Trong module có khai báo module compute và nhận output service_endpoint từ module đó, root module có thể công bố giá trị qua output riêng:
+In a module that declares a `compute` module and receives a `service_endpoint` output from it, the root module can expose that value via its own output:
 
 ~~~hcl
 output "service_endpoint" {
-  description = "Endpoint của dịch vụ được triển khai"
+  description = "Endpoint of the deployed service"
   value       = module.compute.service_endpoint
 }
 ~~~
 
-Không xuất mọi thuộc tính resource chỉ vì có thể xuất. Mỗi output là một phần giao diện cần duy trì. Output nhạy cảm cần đánh dấu sensitive = true, nhưng state và plan vẫn cần được bảo vệ.
+Do not export every resource attribute just because you can. Every output is part of the interface that must be maintained. Sensitive outputs must be marked with `sensitive = true`, though state and plans still need to be protected.
 
-### 8.3. Thay đổi interface có thể là breaking change
+### 8.3. Interface changes can be breaking changes
 
-Các thay đổi sau có thể phá vỡ module caller:
+The following changes can break module callers:
 
-- Xóa hoặc đổi tên input bắt buộc.
-- Đổi kiểu input.
-- Xóa hoặc đổi tên output đang được sử dụng.
-- Thay đổi ý nghĩa của default.
-- Thay đổi cấu trúc object input.
-- Thay đổi provider requirement hoặc alias mapping.
+- Removing or renaming a required input.
+- Changing an input's type.
+- Removing or renaming an output that is in use.
+- Changing the meaning of a default value.
+- Changing an input object's structure.
+- Changing provider requirements or alias mappings.
 
-Khi thay đổi interface, nên cung cấp migration guide, ghi changelog và phát hành phiên bản mới theo chính sách. Không đổi giao diện module dùng chung mà không đánh giá người tiêu thụ.
+When changing an interface, provide a migration guide, update the changelog, and release a new version according to policy. Do not alter shared module interfaces without evaluating consumers.
 
-## 9. Quản lý source và version của module
+## 9. Managing module sources and versions
 
-Module source có thể là đường dẫn cục bộ, registry hoặc nguồn Git. Cách chọn source ảnh hưởng khả năng tái sử dụng và kiểm soát phiên bản.
+Module sources can be local paths, registries, or Git sources. Source selection affects reusability and version control.
 
 ### 9.1. Local module source
 
-Dùng đường dẫn tương đối khi module nằm trong cùng repository:
+Use relative paths when modules live in the same repository:
 
 ~~~hcl
 module "network" {
@@ -672,11 +672,11 @@ module "network" {
 }
 ~~~
 
-Local source tiện cho phát triển cùng repository. Thay đổi trong module có hiệu lực trực tiếp khi root module sử dụng source đó; không cần publish phiên bản riêng.
+Local sources are convenient for co-located repository development. Changes inside the module take effect directly for any root module using that source; no separate version publishing is required.
 
 ### 9.2. Registry module
 
-Với module từ registry:
+For modules from a registry:
 
 ~~~hcl
 module "vpc" {
@@ -688,11 +688,11 @@ module "vpc" {
 }
 ~~~
 
-Pin version giúp root module dùng phiên bản xác định. Khi nâng cấp, review changelog và thay đổi plan. Cú pháp input phải theo giao diện của đúng module version đang chọn.
+Pinning versions ensures the root module uses a deterministic release. When upgrading, review the changelog and plan diffs. Input syntax must match the interface of the chosen module version.
 
 ### 9.3. Git module source
 
-Có thể dùng source từ Git repository và ref:
+Sources can point to a Git repository and ref:
 
 ~~~hcl
 module "network" {
@@ -700,26 +700,26 @@ module "network" {
 }
 ~~~
 
-Trong triển khai thật, thay URL bằng repository được tổ chức cho phép truy cập. Nên dùng tag hoặc commit ref bất biến theo chính sách release, tránh theo dõi nhánh thay đổi liên tục cho production.
+In actual deployments, replace the URL with a repository authorized by your organization. Use tags or immutable commit refs per release policy, avoiding tracking continuously changing branches in production.
 
-### 9.4. Nâng cấp module có kiểm soát
+### 9.4. Controlled module upgrades
 
-Quy trình nâng cấp:
+Upgrade procedure:
 
-1. Xác định module caller và version hiện tại.
-2. Đọc changelog và breaking changes.
-3. Cập nhật source/version trong một thay đổi có review.
-4. Chạy init để tải module mới.
-5. Chạy validate và tạo plan.
-6. Review resource diff, replacement và output.
-7. Kiểm tra môi trường thử nghiệm trước production.
-8. Cập nhật tài liệu và ghi nhận phiên bản mới.
+1. Identify module callers and the current version.
+2. Read the changelog and breaking changes.
+3. Update the source/version in a reviewed change.
+4. Run `init` to fetch the new module.
+5. Run `validate` and generate a plan.
+6. Review resource diffs, replacements, and outputs.
+7. Verify in non-production environments before production.
+8. Update documentation and record the new version.
 
-Terraform không có provider-style lock file chung để khóa mọi module source theo cùng cơ chế provider lock. Vì vậy, pin version hoặc ref bất biến trong module source là quan trọng để kiểm soát đầu vào.
+Terraform does not have a universal provider-style lock file that locks every module source via the same provider lock mechanism. Therefore, pinning versions or immutable refs in the module source is essential for controlling inputs.
 
-## 10. Dependency và ranh giới module
+## 10. Dependencies and module boundaries
 
-Module tổng hợp kết nối các module cơ sở bằng output/input. Tham chiếu output tạo dependency graph rõ ràng.
+Composition modules connect base modules via outputs and inputs. Output references create a clear dependency graph.
 
 ~~~hcl
 module "network" {
@@ -736,11 +736,11 @@ module "database" {
 }
 ~~~
 
-Module database phụ thuộc output subnet của network. Terraform biết network phải tạo đủ dữ liệu cần thiết trước khi xử lý các thao tác phụ thuộc.
+The `database` module depends on the subnet output of `network`. Terraform knows `network` must produce the required data before processing dependent operations.
 
-### 10.1. Ưu tiên dependency qua dữ liệu
+### 10.1. Prefer data-driven dependencies
 
-Nếu module B cần VPC ID từ module A, truyền output đó vào input. Không dùng depends_on rộng nếu tham chiếu dữ liệu đã thể hiện quan hệ.
+If module B needs a VPC ID from module A, pass that output as an input. Avoid broad `depends_on` declarations when data references already express the relationship.
 
 ~~~hcl
 module "application" {
@@ -749,64 +749,64 @@ module "application" {
 }
 ~~~
 
-### 10.2. Dùng depends_on ở cấp module khi cần quan hệ thứ tự không biểu diễn bằng dữ liệu
+### 10.2. Use module-level depends_on only for ordering relationships not expressible via data
 
-Module block hỗ trợ depends_on, nhưng nó tạo dependency rộng cho module. Chỉ dùng khi có quan hệ vận hành cần chờ mà không thể thể hiện bằng output/input.
+The `module` block supports `depends_on`, but it creates a broad dependency for the module. Use it only when an operational wait relationship exists that cannot be expressed via inputs/outputs.
 
-Không dùng depends_on chỉ để ép thứ tự các block giống thứ tự dòng trong tệp. Phụ thuộc dư thừa có thể khiến data source bị trì hoãn và làm plan kém cụ thể.
+Do not use `depends_on` merely to force block execution order to match line order in a file. Unnecessary dependencies can delay data sources and make plans less specific.
 
-### 10.3. Tránh dependency cycle
+### 10.3. Avoid dependency cycles
 
-Không thiết kế module A cần output của B trong khi B lại cần output của A. Vòng phụ thuộc khiến Terraform không thể sắp xếp thứ tự thao tác.
+Do not design module A to require an output from B while B also requires an output from A. Dependency cycles prevent Terraform from ordering operations.
 
-Nếu hai năng lực cần trao đổi thông tin hai chiều, xem xét:
+If two capabilities need two-way information exchange, consider:
 
-- Tách phần dữ liệu dùng chung thành module hoặc resource độc lập.
-- Chuyển một giá trị thành input do root module cung cấp.
-- Tách triển khai thành các giai đoạn có ranh giới rõ.
-- Thiết kế output chỉ theo một chiều dependency có thể xác định.
+- Extracting shared data into an independent module or resource.
+- Turning one value into an input supplied by the root module.
+- Splitting the deployment into stages with clear boundaries.
+- Designing outputs along a single deterministic dependency direction.
 
-Đừng thêm depends_on để che một vòng phụ thuộc dữ liệu. Cần giải quyết nguyên nhân ở thiết kế.
+Never add `depends_on` to mask a data dependency cycle. Address the root cause in the design.
 
-## 11. Tách state và vòng đời theo root module
+## 11. Separating state and lifecycle by root module
 
-Module cơ sở và module tổng hợp không có state độc lập khi được gọi từ cùng root module. State thuộc root module, do backend và workspace của root module xác định.
+Base modules and composition modules do not have independent state when called from the same root module. State belongs to the root module, determined by the root module's backend and workspace.
 
-### 11.1. Khi nào nên tách root module?
+### 11.1. When should you split root modules?
 
-Cân nhắc tách root module khi:
+Consider splitting root modules when:
 
-- Các thành phần có vòng đời triển khai độc lập.
-- Nhóm sở hữu hoặc quyền apply khác nhau.
-- State có quy mô hoặc tần suất thay đổi khác nhau.
-- Cần tách blast radius.
-- Backend hoặc credential cần phân quyền khác nhau.
-- Các môi trường có yêu cầu phê duyệt hoặc lịch triển khai riêng.
+- Components have independent deployment lifecycles.
+- Owning teams or apply permissions differ.
+- States vary in scale or rate of change.
+- Blast radius isolation is required.
+- Backends or credentials require different access controls.
+- Environments have separate approval requirements or deployment schedules.
 
-Ví dụ có thể tách network foundation và application workload thành hai root module. Khi đó, cần xác định cách truyền thông tin giữa chúng, chẳng hạn qua output có kiểm soát, remote state hoặc hệ thống registry/configuration phù hợp.
+For example, network foundation and application workloads can be split into two root modules. When doing so, define how information is exchanged between them—such as through controlled outputs, remote state, or an appropriate registry/configuration system.
 
-### 11.2. Không tách root module chỉ vì muốn nhiều thư mục
+### 11.2. Do not split root modules just to have more directories
 
-Mỗi root module tạo thêm state, backend configuration, pipeline và quy trình vận hành cần duy trì. Nếu các thành phần luôn thay đổi cùng nhau và cùng một nhóm sở hữu, tách quá nhỏ có thể làm triển khai phức tạp.
+Every root module adds another state, backend configuration, pipeline, and operational workflow to maintain. If components always change together and are owned by the same team, splitting too granularly can complicate deployments.
 
-Chọn ranh giới theo vòng đời, ownership, blast radius và quyền truy cập; không chọn chỉ theo số lượng tệp.
+Choose boundaries based on lifecycle, ownership, blast radius, and access permissions—not merely file count.
 
-### 11.3. Truyền dữ liệu giữa các root module
+### 11.3. Passing data between root modules
 
-Root module độc lập không thể tham chiếu trực tiếp module.network.vpc_id của một root module khác. Có thể dùng một cơ chế trao đổi dữ liệu được thiết kế rõ, chẳng hạn:
+An independent root module cannot directly reference `module.network.vpc_id` from another root module. Instead, use a well-designed data exchange mechanism, such as:
 
-- terraform_remote_state để đọc output từ state khác.
-- Parameter store hoặc service registry.
-- Input được pipeline truyền từ một bước đã xác minh.
-- Hệ thống inventory/configuration dùng chung.
+- `terraform_remote_state` to read outputs from another state.
+- A parameter store or service registry.
+- Inputs passed by a pipeline from a verified step.
+- A shared inventory/configuration system.
 
-Nếu dùng terraform_remote_state, người đọc cần được cấp quyền phù hợp tới state nguồn. State có thể chứa nhiều dữ liệu hơn output được công bố, nên cân nhắc mô hình quyền và bảo mật.
+If using `terraform_remote_state`, readers must be granted appropriate permissions to the source state. State may contain more data than the published outputs, so carefully evaluate permissions and security models.
 
-## 12. Kiểm thử và kiểm soát chất lượng module
+## 12. Testing and quality control for modules
 
-Module cơ sở và module tổng hợp nên có cách kiểm tra phù hợp với vai trò.
+Base modules and composition modules should have testing suited to their roles.
 
-### 12.1. Kiểm tra cấu hình
+### 12.1. Configuration checks
 
 ~~~bash
 terraform fmt -recursive
@@ -814,130 +814,130 @@ terraform init -backend=false
 terraform validate
 ~~~
 
-fmt chuẩn hóa định dạng HCL. init -backend=false khởi tạo module mà không kết nối backend, hữu ích cho một số bước kiểm tra cấu hình. validate kiểm tra tính hợp lệ của cấu hình và module đã được tải.
+`fmt` standardizes HCL formatting. `init -backend=false` initializes modules without connecting to a backend, useful for certain configuration checks. `validate` verifies the validity of the configuration and loaded modules.
 
-Các lệnh này không chứng minh hạ tầng thực tế có thể triển khai thành công. Cần kiểm tra thêm provider, credential, API và plan trong môi trường phù hợp.
+These commands do not prove real infrastructure can be deployed successfully. You must also verify providers, credentials, APIs, and plans in an appropriate environment.
 
-### 12.2. Kiểm thử module cơ sở
+### 12.2. Testing base modules
 
-Kiểm tra module cơ sở tập trung vào:
+Base module testing focuses on:
 
 - Input validation.
-- Resource schema và provider compatibility.
-- Output contract.
-- Các trường hợp input tối thiểu và tùy chọn.
-- Naming/tagging và policy.
-- Thay đổi resource có thể gây replacement.
+- Resource schema and provider compatibility.
+- Output contracts.
+- Minimal and optional input cases.
+- Naming/tagging and policies.
+- Resource changes that could trigger replacement.
 
-Có thể dùng Terraform test với test file phù hợp phiên bản Terraform và provider, hoặc công cụ kiểm thử module của tổ chức.
+You can use Terraform test with test files matching your Terraform and provider versions, or your organization's module testing tools.
 
-### 12.3. Kiểm thử module tổng hợp
+### 12.3. Testing composition modules
 
-Module tổng hợp cần kiểm tra luồng dữ liệu giữa các module:
+Composition modules must verify data flow between modules:
 
-- Output module cơ sở được truyền đúng input module tiếp theo.
-- Dependency graph không có cycle.
-- Các module con tương thích về provider và version.
-- Output cấp tổng hợp phản ánh đúng giá trị cần công bố.
-- Input tùy chọn không tạo cấu hình thiếu hoặc xung đột.
+- Base module outputs pass cleanly into subsequent module inputs.
+- Dependency graph has no cycles.
+- Child modules are compatible in terms of providers and versions.
+- Composition-level outputs reflect the intended published values.
+- Optional inputs do not produce missing or conflicting configurations.
 
-### 12.4. Kiểm thử root module theo môi trường
+### 12.4. Testing environment root modules
 
-Root module cần kiểm tra bối cảnh triển khai:
+Root modules must verify deployment context:
 
-- Backend và state location.
-- Workspace hoặc root directory tương ứng.
-- Provider account, region và role.
-- Input theo môi trường.
-- Plan có thay đổi ngoài dự kiến không.
-- Approval và artifact đúng commit.
+- Backend and state location.
+- Corresponding workspace or root directory.
+- Provider account, region, and role.
+- Environment-specific inputs.
+- Whether the plan contains unexpected changes.
+- Approval and artifacts matching the target commit.
 
-Không chạy apply production chỉ để kiểm tra module. Dùng validation, plan, test và môi trường thử nghiệm trước khi thay đổi hạ tầng quan trọng.
+Never run production `apply` just to test a module. Use validation, plans, tests, and non-production environments before modifying critical infrastructure.
 
-## 13. Versioning và chính sách tương thích
+## 13. Versioning and compatibility policies
 
-Module dùng chung cần có quy tắc versioning để người tiêu thụ biết thay đổi nào tương thích.
+Shared modules need versioning rules so consumers know which changes are compatible.
 
-Một quy ước thường dùng:
+A common convention:
 
-- **Patch:** sửa lỗi hoặc tài liệu mà không thay đổi interface theo cách phá vỡ caller.
-- **Minor:** thêm tính năng tương thích ngược, chẳng hạn input tùy chọn mới.
-- **Major:** thay đổi có thể yêu cầu caller sửa cấu hình.
+- **Patch:** bug fixes or documentation updates without breaking caller interfaces.
+- **Minor:** backward-compatible feature additions, such as new optional inputs.
+- **Major:** changes that may require callers to modify their configurations.
 
-Đây là quy ước SemVer thường dùng cho module, không phải yêu cầu cú pháp của Terraform. Nhóm cần công bố rõ chính sách versioning và cách xử lý deprecation.
+This is a common SemVer convention for modules, not a Terraform syntax requirement. Teams must clearly publish their versioning policy and deprecation handling.
 
-### 13.1. Deprecation có lộ trình
+### 13.1. Phased deprecation
 
-Khi muốn bỏ một input hoặc output:
+When removing an input or output:
 
-1. Đánh dấu hoặc thông báo trường sắp ngừng hỗ trợ.
-2. Cung cấp trường thay thế và ví dụ migration.
-3. Cho caller thời gian chuyển đổi.
-4. Theo dõi những root module còn sử dụng trường cũ.
-5. Chỉ xóa trong phiên bản breaking change đã công bố.
+1. Mark or announce the field slated for deprecation.
+2. Provide a replacement field and migration examples.
+3. Give callers time to transition.
+4. Track root modules still using the old field.
+5. Remove it only in a declared breaking-change release.
 
-Không xóa input/output chỉ vì module owner không còn sử dụng. Các module caller có thể vẫn phụ thuộc vào hợp đồng cũ.
+Do not delete an input or output simply because the module owner no longer uses it. Callers may still depend on the old contract.
 
-### 13.2. Hạn chế ràng buộc provider quá chặt trong module con
+### 13.2. Avoid overly tight provider constraints in child modules
 
-Module con nên khai báo version constraint đủ để mô tả phiên bản tối thiểu và dải tương thích đã kiểm thử. Root module có trách nhiệm chọn phiên bản cụ thể qua lock file.
+Child modules should declare version constraints broad enough to express the minimum version and tested compatibility range. The root module is responsible for selecting specific versions via the lock file.
 
-Nếu module con yêu cầu một phiên bản quá hẹp không cần thiết, các module khác có thể không kết hợp được trong cùng root module. Nếu yêu cầu quá rộng, module có thể gặp phiên bản chưa được kiểm thử. Cần chọn constraint dựa trên compatibility thực tế.
+If a child module requires an unnecessarily narrow version, other modules may fail to combine in the same root module. If constraints are too loose, the module might encounter untested versions. Choose constraints based on actual compatibility.
 
-## 14. Các anti-pattern khi thiết kế module
+## 14. Module design anti-patterns
 
-### Module quá lớn
+### Overly large modules
 
-Một module quản lý network, database, IAM, compute và monitoring khiến interface phức tạp và nhiều nhóm cùng sửa một phạm vi. Tách theo năng lực có trách nhiệm riêng khi có lợi ích rõ ràng.
+A single module managing networking, databases, IAM, compute, and monitoring leads to complex interfaces and multiple teams editing the same scope. Split by distinct capability responsibilities when there is a clear benefit.
 
-### Module quá nhỏ
+### Overly small modules
 
-Một module chỉ bọc một resource mà không tạo giao diện hoặc tái sử dụng hữu ích làm tăng tầng trừu tượng và đường dẫn địa chỉ. Giữ resource trực tiếp trong module tổng hợp hoặc root module nếu không cần tách.
+A module wrapping a single resource without offering a useful interface or reuse adds abstraction layers and lengthens address paths. Keep resources directly in the composition or root module if splitting is unnecessary.
 
-### Module tổng hợp chứa logic domain trùng lặp
+### Composition modules duplicating domain logic
 
-Nếu module tổng hợp tự triển khai lại resource mà module cơ sở đã có, hai nơi có thể lệch hành vi. Đưa logic domain về module chịu trách nhiệm.
+If a composition module re-implements resources already handled by a base module, behavior can diverge across the two places. Keep domain logic in the responsible module.
 
-### Child module tự quản lý credential
+### Child modules managing their own credentials
 
-Hardcode credential hoặc cấu hình provider riêng trong reusable module làm giảm khả năng tái sử dụng và tăng rủi ro bảo mật. Để root module cấp provider configuration qua cơ chế xác thực phù hợp.
+Hardcoding credentials or defining dedicated provider configurations inside reusable modules reduces reusability and increases security risks. Let the root module supply provider configurations via proper authentication mechanisms.
 
-### Dùng workspace thay thế ranh giới bảo mật
+### Using workspaces as security boundaries
 
-Workspace chỉ tách state theo backend. Nó không tự tách quyền cloud, approval hay quyền truy cập repository. Dùng root module/backend/identity riêng khi cần ranh giới mạnh hơn.
+Workspaces only separate state within a backend. They do not isolate cloud permissions, approvals, or repository access. Use separate root modules, backends, and identities when stronger boundaries are needed.
 
-### Module caller truy cập resource nội bộ
+### Module callers accessing internal resources
 
-Tham chiếu trực tiếp resource address bên trong module con phá vỡ interface. Công bố output cần thiết và để caller sử dụng output đó.
+Directly referencing resource addresses inside a child module breaks its interface. Expose required outputs and have callers consume those outputs.
 
-### Một state được chia sẻ giữa nhiều root module độc lập
+### Multiple independent root modules sharing one state
 
-Nhiều root module cùng ghi một state location có thể gây xung đột và quản lý nhầm tài nguyên. Mỗi root module cần state location được thiết kế riêng.
+Multiple root modules writing to the same state location can cause conflicts and mismanage resources. Each root module needs a dedicated state location.
 
-### Nâng cấp module không kiểm tra người tiêu thụ
+### Upgrading modules without checking consumers
 
-Thay đổi module dùng chung có thể ảnh hưởng nhiều môi trường. Kiểm tra caller, plan và migration guide trước khi phát hành phiên bản mới.
+Changes to shared modules can impact many environments. Verify callers, plans, and migration guides before releasing a new version.
 
-## 15. Quy trình thiết kế module theo từng bước
+## 15. Step-by-step module design process
 
-Khi bắt đầu thiết kế một hệ thống Terraform có nhiều tầng module, thực hiện theo trình tự:
+When designing a multi-layer Terraform system, follow this sequence:
 
-1. **Xác định năng lực:** liệt kê các miền như network, IAM, database, compute và observability.
-2. **Xác định owner:** ai chịu trách nhiệm cho từng miền và ai review thay đổi.
-3. **Thiết kế module cơ sở:** chọn resource, input/output và provider requirement.
-4. **Kiểm tra giao diện:** bảo đảm input có kiểu rõ, output đủ dùng và không phơi bày chi tiết nội bộ.
-5. **Thiết kế module tổng hợp:** kết hợp các module cơ sở qua output/input.
-6. **Xác định root module:** chọn môi trường, backend, provider và state boundary.
-7. **Tổ chức version:** pin source và quy định nâng cấp module.
-8. **Kiểm tra dependency:** tránh cycle và depends_on không cần thiết.
-9. **Kiểm thử:** fmt, validate, test và plan theo môi trường.
-10. **Review blast radius:** đánh giá resource replacement, state ownership và quyền apply.
-11. **Triển khai thử:** áp dụng trong môi trường thấp hơn theo quy trình.
-12. **Cập nhật tài liệu:** README, input/output contract, runbook và changelog.
+1. **Identify capabilities:** list domains such as networking, IAM, databases, compute, and observability.
+2. **Assign owners:** define who is responsible for each domain and who reviews changes.
+3. **Design base modules:** choose resources, inputs/outputs, and provider requirements.
+4. **Verify interfaces:** ensure inputs are clearly typed, outputs are sufficient, and internal details are hidden.
+5. **Design composition modules:** combine base modules via outputs and inputs.
+6. **Define root modules:** select environments, backends, providers, and state boundaries.
+7. **Organize versions:** pin sources and establish module upgrade rules.
+8. **Check dependencies:** avoid cycles and unnecessary `depends_on` declarations.
+9. **Test:** run `fmt`, `validate`, tests, and environment plans.
+10. **Review blast radius:** evaluate resource replacements, state ownership, and apply permissions.
+11. **Deploy progressively:** apply in lower environments following standard workflows.
+12. **Update documentation:** maintain READMEs, input/output contracts, runbooks, and changelogs.
 
-## 16. Ví dụ tổng thể về cách phân tầng
+## 16. End-to-end layering example
 
-Một kiến trúc mẫu:
+A sample architecture:
 
 ~~~text
 terraform/
@@ -956,26 +956,26 @@ terraform/
     └── production/
 ~~~
 
-Luồng triển khai:
+Deployment flow:
 
-1. Module cơ sở network, compute, database và observability đóng gói các năng lực riêng.
-2. Module tổng hợp application-platform kết nối các năng lực theo cấu trúc ứng dụng.
-3. Root module dev, staging và production gọi module tổng hợp với input riêng.
-4. Mỗi root module dùng backend/state location phù hợp với vòng đời và quyền truy cập.
-5. Pipeline tạo plan, review và apply cho từng root module theo approval tương ứng.
+1. Base modules `network`, `compute`, `database`, and `observability` encapsulate individual capabilities.
+2. The `application-platform` composition module wires capabilities according to the application architecture.
+3. Root modules `dev`, `staging`, and `production` call the composition module with environment-specific inputs.
+4. Each root module uses a backend/state location matching its lifecycle and access permissions.
+5. Pipelines generate plans, run reviews, and apply per root module under appropriate approvals.
 
 ~~~mermaid
 flowchart TB
-    subgraph BASE["Module cơ sở"]
+    subgraph BASE["Base modules"]
       N["network"]
       C["compute"]
       DB["database"]
       O["observability"]
     end
-    subgraph COMPOSE["Module tổng hợp"]
+    subgraph COMPOSE["Composition module"]
       AP["application-platform"]
     end
-    subgraph ROOT["Root module theo môi trường"]
+    subgraph ROOT["Environment root modules"]
       DEV["dev state"]
       STG["staging state"]
       PROD["production state"]
@@ -989,12 +989,12 @@ flowchart TB
     AP --> PROD
 ~~~
 
-Sơ đồ thể hiện quan hệ tái sử dụng mã. Mỗi root module có state riêng nếu được cấu hình backend/state location riêng; module cơ sở và module tổng hợp không tự có state độc lập.
+The diagram illustrates code reuse relationships. Each root module has its own state when configured with a dedicated backend/state location; base modules and composition modules do not independently own state.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-Module cơ sở đóng gói một năng lực hạ tầng có phạm vi rõ và giao diện input/output ổn định. Module tổng hợp kết nối nhiều module cơ sở để tạo một năng lực lớn hơn. Root module là điểm chạy Terraform, cấu hình backend/provider, cung cấp input theo môi trường và sở hữu state của lần triển khai.
+Base modules encapsulate a clearly scoped infrastructure capability with a stable input/output interface. Composition modules connect multiple base modules to deliver a larger capability. Root modules are where Terraform executes, configuring backends and providers, supplying environment-specific inputs, and owning deployment state.
 
-Cả ba vai trò đều là Terraform module; khác biệt nằm ở trách nhiệm kiến trúc. Child module không có state riêng khi được gọi từ root module. Nếu cần tách vòng đời, quyền truy cập hoặc blast radius, hãy tạo root module và state location riêng.
+All three roles are Terraform modules; the distinction lies in architectural responsibility. Child modules have no separate state when called from a root module. When you need to separate lifecycles, access permissions, or blast radius, create separate root modules and state locations.
 
-Thiết kế tốt bắt đầu từ ranh giới trách nhiệm, giao diện rõ ràng và dependency một chiều. Giữ provider configuration ở root module, truyền dữ liệu qua output/input, pin version module và kiểm tra mọi thay đổi có thể ảnh hưởng caller. Khi phân tầng đúng mức, nhóm có thể tái sử dụng cấu hình mà vẫn giữ quyền kiểm soát từng môi trường và state.
+Good design starts with clear responsibility boundaries, clean interfaces, and unidirectional dependencies. Keep provider configurations in root modules, pass data via outputs/inputs, pin module versions, and verify every change that could impact callers. When layered properly, teams can reuse configurations while maintaining control over every environment and state.

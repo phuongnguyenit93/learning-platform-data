@@ -1,13 +1,13 @@
-# JDBC persistence và phụ thuộc vào cơ sở dữ liệu trong ActiveMQ Classic
+# JDBC Persistence and Database Dependencies in ActiveMQ Classic
 
-> **Chương:** Lưu trữ Classic  
-> **Phạm vi:** Apache ActiveMQ **Classic 5.x**, JMS Java và một RDBMS dùng làm kho lưu trữ broker. Ví dụ sử dụng PostgreSQL, Spring XML trong `activemq.xml` và OpenWire client. Không áp dụng các thẻ cấu hình này cho ActiveMQ Artemis.
+> **Chapter:** Classic Storage  
+> **Scope:** Apache ActiveMQ **Classic 5.x**, Java JMS, and an RDBMS used as the broker store. Examples use PostgreSQL, Spring XML in `activemq.xml`, and an OpenWire client. These configuration tags do not apply to ActiveMQ Artemis.
 
-## 1. Khi nào dùng JDBC Persistence Adapter?
+## 1. When to use the JDBC Persistence Adapter?
 
-Đội vận hành muốn các message **persistent** của queue `billing.requests` tồn tại sau khi broker restart, đồng thời muốn sử dụng một cơ sở dữ liệu SQL được quản lý tập trung thay vì kho file cục bộ. ActiveMQ Classic hỗ trợ **JDBC Persistence Adapter** để lưu trạng thái bền vững vào database thông qua JDBC.
+An operations team wants **persistent** messages on queue `billing.requests` to survive broker restarts, while using a centrally managed SQL database instead of local file storage. ActiveMQ Classic supports the **JDBC Persistence Adapter** to persist state into a database via JDBC.
 
-Sơ đồ luồng chính:
+Main flow diagram:
 
 ```mermaid
 flowchart LR
@@ -17,43 +17,43 @@ flowchart LR
     C -->|"ACK / session.commit"| B
 ```
 
-**Điểm đánh đổi quan trọng:** Khi chọn JDBC, database trở thành một thành phần **trên đường xử lý message của broker**. Broker không chỉ cần DB lúc khởi động mà còn phụ thuộc vào kết nối, transaction, disk, lock và khả năng phục hồi của DB trong suốt quá trình lưu/gỡ message.
+**Critical trade-off:** Choosing JDBC places the database **directly on the broker's message processing path**. The broker does not merely need the DB at startup; it depends on DB connections, transactions, disk, locks, and recovery throughout message storage and removal.
 
-JDBC store hữu ích khi tổ chức có hạ tầng SQL phù hợp, muốn kiểm soát vận hành tập trung hoặc cần mô hình **shared-database active/standby** của Classic. Tuy nhiên, **không mặc định JDBC tốt hơn KahaDB**: đường đi qua SQL thường tăng round trip, contention và yêu cầu quản trị database. Đánh giá dựa trên throughput, latency, dung lượng, yêu cầu HA và kịch bản phục hồi thực tế.
+A JDBC store is useful when an organization has suitable SQL infrastructure, wants centralized operational control, or needs Classic's **shared-database active/standby** model. However, **do not assume JDBC is better than KahaDB**: going through SQL typically adds round trips, contention, and database administration requirements. Evaluate based on actual throughput, latency, capacity, HA requirements, and recovery scenarios.
 
-### Kết quả cần nắm
+### Expected takeaways
 
-- Message nào được ghi bền vững qua JDBC và message nào không.
-- Những gì broker lưu trong các bảng SQL và vai trò của transaction/locking.
-- Cách cấu hình `jdbcPersistenceAdapter` với `DataSource` PostgreSQL.
-- Cách xác minh message sống qua restart bằng Java JMS.
-- Những failure mode do DB outage, connection pool, lock contention và HA.
-- Giới hạn về bảo đảm dữ liệu: **JDBC broker store không tự biến transaction của consumer database thành một transaction với JMS**.
+- Which messages are persisted via JDBC and which are not.
+- What the broker stores in SQL tables and the role of transactions/locking.
+- How to configure `jdbcPersistenceAdapter` with a PostgreSQL `DataSource`.
+- How to verify message survival across restarts using Java JMS.
+- Failure modes caused by DB outages, connection pools, lock contention, and HA.
+- Data guarantee boundaries: **a JDBC broker store does not automatically merge a consumer's database transaction with a JMS transaction**.
 
-## 2. Cơ chế lưu: từ JMS PERSISTENT tới JDBC transaction
+## 2. Storage mechanism: from JMS PERSISTENT to JDBC transaction
 
-### 2.1. Điều kiện để một message có đường lưu bền vững
+### 2.1. Conditions for a message to follow a durable path
 
-Một producer gửi message:
+A producer sends a message:
 
 ```java
 producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 producer.send(session.createTextMessage("InvoiceRequested: INV-100"));
 ```
 
-Để message được lưu theo đúng kỳ vọng, cần đồng thời:
+For the message to be stored as expected, all of the following must hold simultaneously:
 
-1. Broker được cấu hình `persistent="true"`.
-2. Persistence adapter được chọn thực sự là **JDBC**, trỏ tới database đúng.
-3. Message được gửi với `DeliveryMode.PERSISTENT`, và giao dịch gửi (nếu dùng JMS transacted session) được **commit thành công**.
-4. RDBMS có storage/transaction log đủ bền vững và không gặp sự cố làm mất dữ liệu đã commit theo mức bảo đảm của nó.
-5. Queue hoặc durable topic subscription có tồn tại và đủ điều kiện giữ message; một non-durable topic subscriber đã ngắt kết nối không được bảo đảm giữ lại backlog chỉ vì message là persistent.
+1. The broker is configured with `persistent="true"`.
+2. The active persistence adapter is genuinely **JDBC**, pointing to the correct database.
+3. The message is sent with `DeliveryMode.PERSISTENT`, and the send transaction (if using a JMS transacted session) is **successfully committed**.
+4. The RDBMS has sufficiently durable storage/transaction logs and does not suffer a failure that loses committed data per its guarantees.
+5. The queue or durable topic subscription exists and is eligible to retain the message; a disconnected non-durable topic subscriber is not guaranteed to retain a backlog just because the message is persistent.
 
-**Không có bảo đảm tuyệt đối “không bao giờ mất tin” chỉ nhờ một dòng `jdbcPersistenceAdapter`.** Độ bền end-to-end còn phụ thuộc producer confirmation, transaction, durability configuration của RDBMS, lưu trữ vật lý, backup/replication và quy trình recovery.
+**There is no absolute "zero message loss" guarantee from a single `jdbcPersistenceAdapter` line.** End-to-end durability also depends on producer confirmation, transactions, RDBMS durability configuration, physical storage, backup/replication, and recovery procedures.
 
-Ngược lại, `DeliveryMode.NON_PERSISTENT` **không cam kết** sống qua broker restart. Không được kỳ vọng broker tự nâng mọi message thành persistent chỉ vì JDBC store đã bật.
+Conversely, `DeliveryMode.NON_PERSISTENT` **does not promise** survival across a broker restart. Do not expect the broker to automatically upgrade every message to persistent just because the JDBC store is enabled.
 
-### 2.2. Đường ghi và xác nhận khi producer gửi
+### 2.2. Write and confirmation path on producer send
 
 ```mermaid
 sequenceDiagram
@@ -61,91 +61,91 @@ sequenceDiagram
     participant B as Classic broker
     participant DB as JDBC database
     P->>B: send persistent M1
-    Note over B: Route tới destination
-    B->>DB: Ghi state/message theo transaction store
+    Note over B: Route to destination
+    B->>DB: Write state/message per store transaction
     DB-->>B: Commit / database outcome
-    B-->>P: Xác nhận thao tác gửi theo JMS/protocol
-    Note over DB: Message còn cho consumer khi cần
+    B-->>P: Confirm send operation per JMS/protocol
+    Note over DB: Message remains available for consumer when needed
 ```
 
-Sơ đồ minh họa **mối phụ thuộc**, không hàm ý mọi frame hay lệnh SQL thực hiện đúng một bước trong mọi phiên bản. Cách broker batch write, phản hồi send và thực thi transaction tùy JMS mode, transport, cấu hình và phiên bản.
+The diagram illustrates **dependencies**, not that every frame or SQL statement executes in a single fixed step across all versions. How the broker batches writes, responds to sends, and executes transactions depends on JMS mode, transport, configuration, and version.
 
-Với **JMS transacted session**, `send()` thành công chưa đủ: producer còn phải gọi `session.commit()`. Nếu `commit()` thất bại hoặc không xác định kết quả do mất mạng, ứng dụng không thể tự khẳng định message chắc chắn đã được nhận hay chưa. Sử dụng `eventId` ổn định khi retry để đối soát duplicate.
+With a **JMS transacted session**, `send()` succeeding is not enough: the producer must also call `session.commit()`. If `commit()` fails or has an uncertain outcome due to network loss, the application cannot automatically assert whether the message was definitely received. Use a stable `eventId` on retries to reconcile duplicates.
 
-### 2.3. Đường nhận và xác nhận
+### 2.3. Receive and acknowledgment path
 
-Khi consumer nhận message đã được lưu:
+When a consumer receives a persisted message:
 
 ```text
-Persistent message trong database
+Persistent message in database
        |
-Broker dispatch -> consumer nhận -> xử lý
+Broker dispatches -> consumer receives -> processes
        |
-       +-- ACK / JMS commit thành công
-       |      -> broker cập nhật trạng thái lưu
-       |      -> không cần giao lại từ queue đó
+       +-- ACK / JMS commit succeeds
+       |      -> broker updates storage state
+       |      -> no need to redeliver from that queue
        |
-       +-- Chưa ACK / rollback / connection mất
-              -> message có thể redeliver theo policy
+       +-- Un-ACKed / rollback / connection lost
+              -> message may be redelivered per policy
 ```
 
-**Đã dispatch không phải đã xóa khỏi kho bền vững.** Khi consumer chưa xác nhận, broker cần giữ đủ trạng thái để quyết định phát lại. Khi ACK/commit hợp lệ, broker cập nhật trạng thái message/subscription theo persistence adapter. Việc các row/byte vật lý biến mất ngay tức thì hay được tái sử dụng theo cơ chế nội bộ không nên suy ra chỉ từ một metric ACK.
+**Dispatched does not mean deleted from durable storage.** While the consumer has not confirmed, the broker must retain enough state to decide on redelivery. Upon a valid ACK/commit, the broker updates message/subscription state via the persistence adapter. Whether physical rows/bytes vanish immediately or are reused internally should not be inferred from a single ACK metric alone.
 
-## 3. Database thực sự lưu gì?
+## 3. What does the database actually store?
 
-Ở ActiveMQ Classic JDBC store, các bảng thường được tạo theo tên:
+In the ActiveMQ Classic JDBC store, tables are typically created with names such as:
 
-| Bảng thường gặp | Vai trò khái niệm | Không nên hiểu nhầm |
+| Common table | Conceptual role | Do not misunderstand |
 |---|---|---|
-| `ACTIVEMQ_MSGS` | Lưu message hoặc dữ liệu/cột tham chiếu cần để phục hồi persistent message | Một row không nhất thiết tương đương một đơn hàng nghiệp vụ duy nhất |
-| `ACTIVEMQ_ACKS` | Trạng thái liên quan acknowledgment, đặc biệt cho durable topic subscriptions | Không phải bảng “mọi consumer đã xử lý nghiệp vụ thành công” |
-| `ACTIVEMQ_LOCK` | Hỗ trợ khóa database khi broker dùng shared JDBC store | Không phải khóa nghiệp vụ của ứng dụng và không nên tự sửa thủ công |
+| `ACTIVEMQ_MSGS` | Stores messages or reference data/columns needed to recover persistent messages | One row does not necessarily equal one unique business order |
+| `ACTIVEMQ_ACKS` | Acknowledgment-related state, especially for durable topic subscriptions | Not a table saying "every consumer has succeeded in business processing" |
+| `ACTIVEMQ_LOCK` | Supports database locking when brokers use a shared JDBC store | Not an application business lock and should not be edited manually |
 
-**Lưu ý:** Tên bảng, schema, cột, index và SQL adapter có thể thay đổi theo version/cấu hình dialect. PostgreSQL thường chuyển tên identifier **không đặt dấu nháy** sang chữ thường trong catalog. Không tự viết DML để sửa `ACTIVEMQ_MSGS`/`ACKS`/`LOCK` hoặc tạo trigger vào các bảng này: broker sở hữu logic schema/store.
+**Note:** Table names, schemas, columns, indexes, and SQL adapters may vary by version/dialect configuration. PostgreSQL typically folds **unquoted** identifiers to lowercase in the catalog. Do not write manual DML to modify `ACTIVEMQ_MSGS`/`ACKS`/`LOCK` or add triggers to these tables: the broker owns the store/schema logic.
 
-Một message gửi tới queue khác với message multicast có nhiều durable topic subscription: trạng thái lưu và acknowledgment phải phản ánh queue/subscription phù hợp. Vì vậy, **đếm row SQL không đồng nghĩa số message ready hoặc in-flight** trên console. Để vận hành, ưu tiên JMX/Web Console cho queue metrics và dùng SQL cho sức khỏe database.
+A message sent to a queue differs from a multicast message with multiple durable topic subscriptions: stored state and acknowledgments must reflect the respective queue/subscription. Therefore, **SQL row counts do not equal the number of ready or in-flight messages** on the console. For operations, prefer JMX/Web Console for queue metrics and use SQL for database health.
 
-### 3.1. Vì sao transaction database quan trọng?
+### 3.1. Why do database transactions matter?
 
-JDBC adapter phải giữ các thay đổi store nhất quán khi send, ACK, transaction hoặc broker crash. RDBMS chịu trách nhiệm về atomicity và durability theo cấu hình của nó.
+The JDBC adapter must keep store changes consistent across sends, ACKs, transactions, or broker crashes. The RDBMS is responsible for atomicity and durability per its configuration.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```text
-T1: Broker gửi persistent M1
-    -> database ghi dữ liệu
-    -> DB COMMIT thành công
-    -> broker restart
-    -> M1 phải còn nếu chưa ACK và store phục hồi đúng
+T1: Broker accepts persistent M1
+    -> database writes data
+    -> DB COMMIT succeeds
+    -> broker restarts
+    -> M1 must remain if un-ACKed and store recovers properly
 
-T2: Broker ghi trạng thái ACK M1
-    -> DB COMMIT thành công
-    -> broker restart
-    -> không được phát lại M1 chỉ vì restart bình thường
+T2: Broker writes ACK state for M1
+    -> DB COMMIT succeeds
+    -> broker restarts
+    -> must not redeliver M1 solely due to normal restart
 ```
 
-Đây là mục tiêu logic của persistence; tình huống “DB commit xong nhưng broker hoặc client chưa thấy kết quả” vẫn cần phân tích **uncertain outcome**. Nếu client gửi lại, có thể sinh **message vật lý mới**, ngay cả khi store không mất dữ liệu.
+This is the logical goal of persistence; the scenario "DB committed, but broker or client has not yet seen the outcome" still requires analyzing **uncertain outcomes**. If the client retries, it may create a **new physical message**, even though the store lost no data.
 
-## 4. Cấu hình JDBC persistence trong `activemq.xml`
+## 4. Configuring JDBC persistence in `activemq.xml`
 
-Ví dụ cụ thể cho **Classic broker** dùng PostgreSQL. Hai phần Spring `DataSource` và broker `persistenceAdapter` cần được đặt đúng vị trí trong `activemq.xml` đang dùng. Không đọc hay sửa cấu hình thực tế của môi trường trong bài học này.
+Concrete example for a **Classic broker** using PostgreSQL. Both the Spring `DataSource` and the broker `persistenceAdapter` must be placed in the right sections of the active `activemq.xml`. Do not read or modify real environment configurations in this lesson.
 
-### 4.1. Chuẩn bị DB và driver
+### 4.1. Preparing the DB and driver
 
-DBA chuẩn bị database riêng, ví dụ `activemq_store`, cùng tài khoản `amq_store_user`. Tài khoản cần quyền tạo bảng/index trong giai đoạn **bootstrap** nếu broker tự tạo schema, sau đó cân nhắc quyền DML/locking cần cho runtime theo chính sách tổ chức.
+The DBA prepares a dedicated database, e.g., `activemq_store`, along with account `amq_store_user`. The account needs privileges to create tables/indexes during **bootstrap** if the broker creates the schema automatically, after which runtime DML/locking privileges should follow organizational policy.
 
-Chuẩn bị cho **process broker**, không chỉ cho máy producer:
+Prepare for the **broker process**, not just the producer machine:
 
-- JDBC driver PostgreSQL tương thích với Java runtime, ví dụ class `org.postgresql.Driver`.
-- Thư viện pool DataSource `org.apache.commons.dbcp2.BasicDataSource` nếu dùng cấu hình dưới.
-- Driver/pool JAR phải nằm trong **classpath của Classic broker** (không phải chỉ trong classpath của Java consumer).
-- Database URL, DNS, firewall, TLS, credentials/secret rotation và giới hạn connection đã được cấu hình.
+- PostgreSQL JDBC driver compatible with the Java runtime, e.g., class `org.postgresql.Driver`.
+- DataSource pooling library `org.apache.commons.dbcp2.BasicDataSource` if using the configuration below.
+- The driver/pool JARs must be on the **Classic broker's classpath** (not just the Java consumer's classpath).
+- Database URL, DNS, firewall, TLS, credentials/secret rotation, and connection limits configured.
 
-Nếu broker khởi động báo `ClassNotFoundException: org.postgresql.Driver` hoặc `CannotLoadJdbcDriverClassException`, trước hết kiểm tra **classpath broker**. Thêm dependency vào Maven của ứng dụng JMS **không** giúp broker nạp JDBC driver.
+If the broker fails on startup with `ClassNotFoundException: org.postgresql.Driver` or `CannotLoadJdbcDriverClassException`, check the **broker classpath** first. Adding the dependency to the JMS application's Maven POM **does not** help the broker load the JDBC driver.
 
-### 4.2. Định nghĩa Spring DataSource
+### 4.2. Defining the Spring DataSource
 
-Trong phần Spring `<beans>` của `activemq.xml`, tạo bean tương tự:
+In the Spring `<beans>` section of `activemq.xml`, define a bean like:
 
 ```xml
 <bean id="pgDataSource"
@@ -166,7 +166,7 @@ Trong phần Spring `<beans>` của `activemq.xml`, tạo bean tương tự:
 </bean>
 ```
 
-Ở đây `${broker.db.user}` và `${broker.db.password}` là **placeholder** cho cấu hình Spring đã được thiết lập của broker. Ví dụ, có thể khai báo nguồn thuộc tính ở cùng cấp Spring beans:
+Here `${broker.db.user}` and `${broker.db.password}` are **placeholders** for the broker's established Spring configuration. For instance, you can declare a property source at the same Spring beans level:
 
 ```xml
 <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">
@@ -175,18 +175,18 @@ Trong phần Spring `<beans>` của `activemq.xml`, tạo bean tương tự:
 </bean>
 ```
 
-File thuộc tính cần được cấp phát ngoài repository hoặc qua cơ chế secret management phù hợp; không đưa credentials thật vào tài liệu/code. Ví dụ nội dung khái niệm:
+The properties file must be provisioned outside the repository or via an appropriate secret management mechanism; do not embed real credentials in documentation/code. Conceptual content example:
 
 ```properties
 broker.db.user=amq_store_user
 broker.db.password=REPLACE_WITH_SECRET
 ```
 
-Không tạo file cấu hình bên ngoài phạm vi bài học. Trong production, dùng kho bí mật/quy trình cấp phát credential được tổ chức hỗ trợ, hạn chế quyền đọc file và cân nhắc JDBC/TLS phù hợp. `maxTotal=20` chỉ là **tham số thí nghiệm**; phải sizing theo số broker/session, hoạt động SQL, monitoring và giới hạn `max_connections` thực tế.
+Do not create configuration files outside the scope of the lesson. In production, use an organization-supported secret store/credential provisioning process, restrict file read permissions, and consider appropriate JDBC/TLS. `maxTotal=20` is only a **lab parameter**; size it according to broker/session counts, SQL activity, monitoring, and actual `max_connections` limits.
 
-### 4.3. Khai báo JDBC Persistence Adapter
+### 4.3. Declaring the JDBC Persistence Adapter
 
-Trong **một** phần tử broker Classic (không khai báo thêm broker trùng) thay phần persistence adapter hiện hành bằng:
+Inside **one** Classic broker element (do not declare duplicate brokers), replace the current persistence adapter with:
 
 ```xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -209,37 +209,37 @@ Trong **một** phần tử broker Classic (không khai báo thêm broker trùng
 </broker>
 ```
 
-**Đây là ví dụ cấu hình một broker Classic độc lập**. Khi áp dụng vào `activemq.xml` hiện có, giữ các thành phần `plugins`, `destinationPolicy`, `systemUsage`, security và transport connectors cần thiết của hệ thống. Không tạo thêm một `<broker>` nếu đã có.
+**This is a standalone Classic broker configuration example.** When applying it to an existing `activemq.xml`, keep the system's required `plugins`, `destinationPolicy`, `systemUsage`, security, and transport connectors. Do not add a second `<broker>` if one already exists.
 
-Diễn giải từng phần:
+Explanation of each part:
 
-- `persistent="true"` bật hoạt động lưu bền vững của broker.
-- `jdbcPersistenceAdapter` chọn JDBC làm persistence store, khác với `kahaDB`.
-- `dataSource="#pgDataSource"` tham chiếu Spring bean đã định nghĩa.
-- `createTablesOnStartup="true"` cho phép adapter kiểm tra/tạo schema cần thiết khi khởi động theo quy tắc phiên bản. Trong môi trường quản trị schema chặt, có thể bootstrap trước và đặt `false` **sau khi xác nhận schema đầy đủ**, tránh cấp quyền DDL rộng ở runtime.
-- `useDatabaseLock="true"` cho phép cơ chế DB lock của JDBC store, quan trọng khi nhiều broker chia sẻ một store theo active/standby.
-- `transportConnector` là cổng client OpenWire, **không phải JDBC connection**. Broker dùng riêng JDBC URL để nói chuyện với PostgreSQL.
+- `persistent="true"` enables broker persistence.
+- `jdbcPersistenceAdapter` selects JDBC as the persistence store, distinct from `kahaDB`.
+- `dataSource="#pgDataSource"` references the defined Spring bean.
+- `createTablesOnStartup="true"` lets the adapter check/create required schema on startup per version rules. In strict schema-governance environments, pre-bootstrap the schema and set `false` **after confirming the schema is complete**, avoiding broad runtime DDL privileges.
+- `useDatabaseLock="true"` enables the JDBC store's DB lock mechanism, critical when multiple brokers share a store in active/standby.
+- `transportConnector` is the OpenWire client port, **not a JDBC connection**. The broker separately uses the JDBC URL to talk to PostgreSQL.
 
-Nếu cùng cổng `61616` đã có listener, không thêm connector thứ hai trên cổng đó. Broker cần kiểm thử startup và version trước khi triển khai.
+If port `61616` already has a listener, do not add a second connector on that port. Test broker startup and version before deployment.
 
-### 4.4. Kiểm tra adapter đã dùng đúng database
+### 4.4. Verifying the adapter uses the intended database
 
-Sau khi cấu hình, xác minh theo thứ tự:
+After configuring, verify in order:
 
-1. Broker startup logs cho thấy đã khởi tạo **JDBC persistence adapter**, không phải KahaDB fallback.
-2. Database thấy kết nối từ đúng tài khoản/host broker.
-3. Schema có các bảng phục vụ store của phiên bản đang chạy.
-4. Message `PERSISTENT` đã commit vẫn tồn tại qua broker restart khi chưa ACK.
-5. ACK/commit consumer làm message không còn được giao lại sau lần restart bình thường.
-6. Thử ngắt DB trong môi trường staging để biết ứng dụng/broker hành xử ra sao; không chờ đến sự cố thật.
+1. Broker startup logs show it initialized the **JDBC persistence adapter**, not a KahaDB fallback.
+2. The database sees connections from the expected broker account/host.
+3. The schema has the store tables for the running version.
+4. Committed `PERSISTENT` messages survive a broker restart while un-ACKed.
+5. Consumer ACK/commit prevents the message from being redelivered after a normal restart.
+6. Test disconnecting the DB in staging to observe how the application/broker behave; do not wait for a real outage.
 
-Không lấy duy nhất việc “broker trả về `Connected`” làm bằng chứng persistence đã đúng.
+Do not take "the broker returned `Connected`" alone as proof that persistence is configured properly.
 
-## 5. Phụ thuộc database: một failure domain mới của broker
+## 5. Database dependency: a new broker failure domain
 
-### 5.1. Nếu PostgreSQL chậm hoặc hết connection
+### 5.1. If PostgreSQL is slow or runs out of connections
 
-JDBC store đưa các chi phí DB vào độ trễ broker:
+A JDBC store brings DB costs directly into broker latency:
 
 ```text
 Producer -> Broker -> connection pool -> SQL transaction -> DB WAL/disk
@@ -250,63 +250,63 @@ Producer -> Broker -> connection pool -> SQL transaction -> DB WAL/disk
                                                 +-- DB network timeout
 ```
 
-Biểu hiện có thể gồm:
+Symptoms may include:
 
-- `send()` hoặc `Session.commit()` mất nhiều thời gian hơn, báo lỗi hay có kết quả không chắc chắn.
-- Consumer acknowledgment/commit có thể bị chặn hoặc lỗi nếu broker không ghi được trạng thái store.
-- Queue backlog tăng vì tốc độ ghi/gỡ chậm; producer chịu backpressure.
-- Broker startup bị chậm, chưa hoạt động hoặc không lấy được DB lock.
-- Mức sử dụng CPU trên broker thấp nhưng throughput vẫn giảm vì chờ DB.
+- `send()` or `Session.commit()` takes longer, fails, or produces uncertain outcomes.
+- Consumer acknowledgment/commit may block or error if the broker cannot write store state.
+- Queue backlog grows due to slow writes/removals; producers experience backpressure.
+- Broker startup slows down, stalls, or fails to acquire the DB lock.
+- Broker CPU usage is low, yet throughput still drops while waiting on the DB.
 
-Vì vậy, **giám sát broker mà không giám sát DB là chưa đủ** khi dùng JDBC store.
+Therefore, **monitoring the broker without monitoring the DB is insufficient** when using a JDBC store.
 
-### 5.2. Nếu database không sẵn sàng
+### 5.2. If the database becomes unavailable
 
-Không giả định rằng broker vẫn có thể tiếp nhận message bền vững an toàn khi database đã mất kết nối. Hành vi cụ thể phụ thuộc lỗi, phiên bản và cấu hình: broker có thể từ chối/block operation, lỗi giao dịch, khởi động thất bại hoặc mất khả năng giữ master lock.
+Do not assume the broker can continue accepting persistent messages safely once the database connection is lost. Exact behavior depends on the error, version, and configuration: the broker may reject/block operations, fail transactions, fail to start, or lose its master lock.
 
-Quan trọng hơn, khi client không biết commit đã thành công:
+More importantly, when the client does not know whether a commit succeeded:
 
 ```text
-Client send M1
-   -> Broker DB commit M1 thành công
-   -> Socket lỗi trước khi client nhận confirmation
-   -> Client retry M1
-   -> Broker có thể lưu M1 lần thứ hai
+Client sends M1
+   -> Broker DB commits M1 successfully
+   -> Socket fails before client receives confirmation
+   -> Client retries M1
+   -> Broker may store M1 a second time
 ```
 
-Đây là **duplicate do kết quả gửi không xác định**, không giải quyết được bằng việc đổi từ KahaDB sang JDBC. Gắn `eventId` nghiệp vụ ổn định, dùng idempotent consumer hoặc cơ chế duplicate detection đã kiểm thử.
+This is a **duplicate from an uncertain send outcome**, which switching from KahaDB to JDBC does not solve. Attach a stable business `eventId`, and use an idempotent consumer or tested duplicate detection mechanism.
 
-### 5.3. DB replication và durability configuration
+### 5.3. DB replication and durability configuration
 
-JDBC store bền vững ở mức nào phụ thuộc cấu hình database:
+How durable the JDBC store actually is depends on the database configuration:
 
-- PostgreSQL transaction log/WAL có được flush theo chính sách durability phù hợp không.
-- Storage có bộ nhớ đệm không an toàn khi mất điện không.
-- Replication là synchronous hay asynchronous; khi failover, standby có thể đã nhận đủ mọi transaction **đã được client xác nhận** chưa.
-- Backup/PITR có bảo vệ được database store và được thử restore không.
-- Có chạy hai broker cùng dùng **hai bản DB đã tách nhánh** (split brain) không.
+- Is the PostgreSQL transaction log/WAL flushed under appropriate durability settings?
+- Does storage have an unsafe volatile cache on power loss?
+- Is replication synchronous or asynchronous; on failover, has the standby definitely received every transaction **already confirmed to clients**?
+- Do backups/PITR protect the database store, and have restores been tested?
+- Could two brokers ever run against **two diverged DB copies** (split brain)?
 
-Không tuyên bố “PostgreSQL có replication nên broker không mất dữ liệu” nếu chưa xác định replication commit acknowledgment và bài kiểm thử failover. Dữ liệu được khôi phục từ backup cũ có thể làm mất message/ACK mới hơn backup; kế hoạch redrive và đối soát nghiệp vụ phải tính tới điều này.
+Do not claim "PostgreSQL has replication so the broker cannot lose data" without verifying replication commit acknowledgment and failover tests. Restoring from an older backup can lose messages/ACKs newer than the backup; redrive and business reconciliation plans must account for this.
 
-### 5.4. Không trộn transaction broker và transaction nghiệp vụ
+### 5.4. Do not mix broker transactions with business transactions
 
-Giả sử ứng dụng Java dùng PostgreSQL cũng là server đang lưu ActiveMQ JDBC store:
+Suppose a Java application uses PostgreSQL, which is also the server hosting the ActiveMQ JDBC store:
 
 ```mermaid
 flowchart LR
-    A["JMS consumer"] --> J["Session.commit() tại broker"]
+    A["JMS consumer"] --> J["Session.commit() on broker"]
     A --> D["businessDb.commit()"]
     J --> BS["Broker JDBC persistence transaction"]
     D --> DS["Business database transaction"]
-    BS -.-> DB[("Cùng một PostgreSQL cluster<br/>vẫn là hai transaction khác nhau")]
+    BS -.-> DB[("Same PostgreSQL cluster<br/>still two separate transactions")]
     DS -.-> DB
 ```
 
-**Dùng cùng một DB server không tự ghép hai transaction thành một.** `Session.commit()` và `Connection.commit()` của JDBC nghiệp vụ vẫn là hai ranh giới. Nếu consumer commit dữ liệu rồi chết trước ACK, broker có thể redeliver. Các thiết kế **inbox/idempotency** hoặc XA được cấu hình đúng mới giải quyết bài toán ở mức cần thiết.
+**Using the same DB server does not automatically merge two transactions into one.** `Session.commit()` and the business JDBC `Connection.commit()` remain two separate transaction boundaries. If the consumer commits business data and then dies before ACKing, the broker can redeliver. **Inbox/idempotency** designs or properly configured XA are what address the problem at the required level.
 
-## 6. Database locking và shared-store active/standby
+## 6. Database locking and shared-store active/standby
 
-JDBC store của Classic có thể được dùng cho **shared-database master/slave** (tùy phiên bản và cấu hình). Hai broker được cấu hình trỏ tới **cùng một database/store**, nhưng chỉ **một broker đang giữ quyền sở hữu/khóa cần thiết** được phép làm active broker. Broker còn lại chờ cơ hội tiếp quản.
+Classic's JDBC store can be used for **shared-database master/slave** (depending on version and configuration). Two brokers are configured to point to **the same database/store**, but only **one broker holding the required ownership/lock** is allowed to act as the active broker. The other broker waits to take over.
 
 ```mermaid
 flowchart TB
@@ -314,41 +314,41 @@ flowchart TB
     A["Classic broker A<br/>active / lock holder"] <-->|"Read/write + lock"| DB
     S["Classic broker B<br/>standby / wait for lock"] -.->|"Wait for lock"| DB
     C["JMS clients<br/>failover transport"] --> A
-    C -.->|"Fail over nếu A mất"| S
+    C -.->|"Fail over if A is lost"| S
 ```
 
-### 6.1. Những bất biến vận hành
+### 6.1. Operational invariants
 
-1. **Chỉ một active writer** sử dụng cùng message store ở một thời điểm. Nếu cả hai cùng ghi độc lập, có nguy cơ hỏng logic lưu trữ và giao nhận.
-2. **DB lock là một thành phần của cơ chế election**. Không tắt `useDatabaseLock` rồi giả định hai broker an toàn khi cùng dùng store.
-3. Standby chỉ có thể tiếp quản khi DB còn hoạt động và cơ chế khóa cho phép.
-4. **Database vẫn là điểm phụ thuộc chung**: hai broker không loại bỏ DB outage; HA broker không phải HA database.
-5. Client phải có cơ chế kết nối tới broker còn active, ví dụ **Failover Transport** của ActiveMQ Classic OpenWire.
+1. **Only one active writer** uses the same message store at a time. If both write independently, storage and delivery logic risk corruption.
+2. **The DB lock is part of the election mechanism.** Do not disable `useDatabaseLock` and assume two brokers are safe sharing a store.
+3. Standby can only take over while the DB is operational and the locking mechanism allows it.
+4. **The database remains a single shared dependency:** two brokers do not eliminate DB outages; broker HA is not database HA.
+5. Clients must have a mechanism to connect to whichever broker is active, such as ActiveMQ Classic OpenWire **Failover Transport**.
 
-Ví dụ URI ở client Classic:
+Example Classic client URI:
 
 ```text
 failover:(tcp://broker-a.example:61616,tcp://broker-b.example:61616)?randomize=false
 ```
 
-Tính đúng đắn còn phụ thuộc thời gian mất lock/khôi phục DB, khả năng phát hiện broker chết, DNS, network partition và phiên bản; không nên công bố RTO/RPO trước khi thử nghiệm.
+Correctness also depends on lock loss/DB recovery times, dead-broker detection, DNS, network partitions, and version; do not publish RTO/RPO figures before testing.
 
-### 6.2. Các ca failure phải thực nghiệm
+### 6.2. Failure cases that must be tested
 
-| Sự cố | Câu hỏi bắt buộc |
+| Failure | Mandatory question |
 |---|---|
-| Broker A chết nhưng DB bình thường | B có lấy được lock và nhận kết nối không? Message còn đúng không? |
-| Broker A mất kết nối DB | A có dừng vai trò active không? Có nguy cơ A tiếp tục nhận writes khi mất lock? |
-| Cả hai broker còn nhưng mất kết nối đến DB | Cả hai có từ chối writes an toàn không, hay client thấy kết quả không xác định? |
-| DB failover sang replica | Lock/transaction state được duy trì ra sao? Hai broker có tránh split-brain không? |
-| Client failover giữa lúc `send()/commit()` | Có gửi lặp message không? Ứng dụng có dùng `eventId` ổn định không? |
-| Khôi phục backup cũ | Message/ACK thiếu so với trước restore được đối soát thế nào? |
+| Broker A dies while DB is healthy | Does B acquire the lock and accept connections? Are messages intact? |
+| Broker A loses DB connectivity | Does A step down from active? Is there a risk A continues accepting writes after losing the lock? |
+| Both brokers live, both lose DB connectivity | Do both safely reject writes, or do clients see uncertain outcomes? |
+| DB fails over to a replica | How are lock/transaction states preserved? Do the two brokers avoid split-brain? |
+| Client fails over mid-`send()/commit()` | Are duplicate messages sent? Does the app use a stable `eventId`? |
+| Restoring an older backup | How are missing messages/ACKs compared to pre-restore reconciled? |
 
-**Đừng trộn JDBC shared-store active/standby với network of brokers hoặc replication nghiệp vụ**. Chúng giải quyết các bài toán khác nhau. Mô hình shared-store không tạo hai bản sao persistence độc lập ở hai broker.
+**Do not confuse JDBC shared-store active/standby with a network of brokers or business-level replication.** They solve different problems. The shared-store model does not create two independent persistence copies across two brokers.
 
-## 7. Thực hành Java: gửi PERSISTENT, restart broker, rồi nhận
+## 7. Java hands-on: send PERSISTENT, restart broker, then receive
 
-Thí nghiệm sử dụng một queue cố định `demo.jdbc.restart` để kiểm tra **message tồn tại qua broker restart**, không chỉ qua connection reconnect.
+The experiment uses a fixed queue `demo.jdbc.restart` to test **message survival across a broker restart**, not merely across a connection reconnect.
 
 ### 7.1. Maven dependency
 
@@ -360,7 +360,7 @@ Thí nghiệm sử dụng một queue cố định `demo.jdbc.restart` để ki�
 </dependency>
 ```
 
-Dùng client `javax.jms` và OpenWire; broker Classic có connector lắng nghe `tcp://localhost:61616`. Phiên bản là ví dụ, cần chọn bản được dự án hỗ trợ.
+Uses the `javax.jms` client and OpenWire; the Classic broker has a connector listening on `tcp://localhost:61616`. The version is an example; pick one supported by your project.
 
 ### 7.2. Java `ClassicJdbcRestartProbe.java`
 
@@ -403,8 +403,8 @@ public final class ClassicJdbcRestartProbe {
                 : factory.createConnection(user, pass);
 
         try {
-            // Hai mode chạy trong hai tiến trình độc lập.
-            // Mỗi mode dùng JMS transacted Session.
+            // Both modes run in two independent processes.
+            // Each mode uses a JMS transacted Session.
             Session session = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
 
@@ -469,7 +469,7 @@ public final class ClassicJdbcRestartProbe {
                     text.getText(),
                     text.getJMSRedelivered());
 
-            // Bài thử ACK/commit; production phải xử lý business trước.
+            // Test ACK/commit; production must execute business work first.
             session.commit();
             System.out.println("RECEIVE COMMITTED");
         } catch (JMSException | RuntimeException e) {
@@ -482,106 +482,106 @@ public final class ClassicJdbcRestartProbe {
 }
 ```
 
-**Phạm vi kiểm chứng của code:** sender commit một persistent message; receiver chỉ được chạy **sau khi broker thực sự stop/start**. `connection.start()` không phải restart broker. Consumer không có nghiệp vụ DB trong demo; khi áp dụng thực tế phải commit side effect và idempotency trước JMS ACK.
+**Verification scope of the code:** the sender commits a persistent message; the receiver must only be run **after the broker actually stops and starts**. `connection.start()` is not a broker restart. The consumer performs no DB business work in the demo; in real systems, commit side effects and idempotency before the JMS ACK.
 
-### 7.3. Kịch bản thực hành
+### 7.3. Hands-on scenario
 
-1. Khởi động PostgreSQL và một Classic broker có JDBC adapter; xác minh broker đang dùng database mong muốn.
-2. Chạy chương trình ở mode **`send`**; ghi lại `eventId` và `JMSMessageID`. Đảm bảo có dòng `SEND COMMITTED`.
-3. **Dừng broker** trong môi trường thử nghiệm. Tốt nhất thực hiện thêm một vòng **kill process/crash** thay vì chỉ graceful shutdown, nhưng không làm trên broker production.
-4. Khởi động lại **cùng broker configuration và cùng JDBC store**; xác minh broker lấy được DB lock và startup thành công.
-5. Chạy chương trình ở mode **`receive`**; kiểm tra `eventId` khớp và có dòng `RECEIVE COMMITTED`.
-6. Chạy lại mode `receive`: với queue sạch và không còn message khác, nên timeout do không có message đã ACK.
-7. Thử biến thể `DeliveryMode.NON_PERSISTENT`: **không kỳ vọng** message sống qua restart. Đây là đối chứng nhằm làm rõ delivery mode, không phải phép chứng minh DB chắc chắn không còn row nào.
+1. Start PostgreSQL and a Classic broker with the JDBC adapter; verify the broker is using the intended database.
+2. Run the program in **`send`** mode; record `eventId` and `JMSMessageID`. Ensure `SEND COMMITTED` is printed.
+3. **Stop the broker** in the test environment. Ideally also run a **process kill/crash** round rather than only a graceful shutdown, but never do this on a production broker.
+4. Restart with the **same broker configuration and same JDBC store**; verify the broker acquires the DB lock and starts up successfully.
+5. Run the program in **`receive`** mode; verify `eventId` matches and `RECEIVE COMMITTED` is printed.
+6. Run `receive` again: on a clean queue with no other messages, it should time out because the ACKed message is gone.
+7. Try the `DeliveryMode.NON_PERSISTENT` variant: **do not expect** the message to survive a restart. This is a control test to clarify delivery modes, not proof that the DB definitely contains no rows.
 
-Ví dụ gọi chương trình (sau khi đã build classpath của ứng dụng):
+Example invocation (after building the application classpath):
 
 ```bash
-# Trước khi stop broker
+# Before stopping the broker
 java -cp "target/classes:target/dependency/*" \
   ClassicJdbcRestartProbe send tcp://localhost:61616
 
-# Stop rồi restart chính broker, sau đó:
+# Stop then restart the same broker, then:
 java -cp "target/classes:target/dependency/*" \
   ClassicJdbcRestartProbe receive tcp://localhost:61616
 ```
 
-Dấu `:` trong classpath ở đây dùng cho Unix; Windows dùng dấu `;` và quy trình chạy Maven phù hợp. Các dependency cần được sao chép vào `target/dependency` nếu dùng cách gọi này. Bài học không tự chạy lệnh hoặc sửa cấu hình ngoài hai file đã được giao.
+The `:` classpath separator here is for Unix; Windows uses `;` and the appropriate Maven execution workflow. Dependencies need to be copied to `target/dependency` if using this invocation style. This lesson does not run commands or alter configurations outside the assigned files.
 
-### 7.4. Kiểm tra đúng nơi, không chỉ nhìn console
+### 7.4. Check in the right places, not just the console
 
-| Điểm đo | Trước restart, sau send | Sau restart, trước receive | Sau receive commit |
+| Checkpoint | Before restart, after send | After restart, before receive | After receive commit |
 |---|---|---|---|
-| `SEND COMMITTED` | Có | — | — |
-| Queue message count | Có outstanding message trong queue thử nghiệm | Vẫn còn outstanding message | Không còn message thử nghiệm nếu đã ACK |
-| Database tables | Có store state liên quan | Store còn và broker phục hồi được | Broker cập nhật state ACK/dequeue |
-| Log consumer | Chưa chạy | Chưa chạy | Nhận đúng `eventId` |
-| Lần `receive` tiếp theo | — | — | Không nhận lại message đã ACK trong điều kiện bình thường |
+| `SEND COMMITTED` | Yes | — | — |
+| Queue message count | Outstanding message in test queue | Still outstanding | No test message left if ACKed |
+| Database tables | Related store state present | Store intact and broker recovers it | Broker updates ACK/dequeue state |
+| Consumer log | Not yet run | Not yet run | Receives matching `eventId` |
+| Next `receive` run | — | — | Does not re-receive ACKed message under normal conditions |
 
-**Không yêu cầu truy vấn SQL phải thấy chính xác một row `ACTIVEMQ_MSGS`:** store có metadata, batch/transaction hoặc schema khác nhau; số liệu queue trên broker là thước đo giao nhận phù hợp hơn.
+**Do not require a SQL query to show exactly one `ACTIVEMQ_MSGS` row:** stores have metadata, batching/transactions, or differing schemas; queue metrics on the broker are a more appropriate delivery measure.
 
-## 8. Tuning và dung lượng: điểm nghẽn nằm ở đâu?
+## 8. Tuning and capacity: where are the bottlenecks?
 
-### 8.1. Độ trễ message phụ thuộc đường đi SQL
+### 8.1. Message latency depends on the SQL path
 
-Với persistent message, latency có thể gồm:
+For persistent messages, latency can include:
 
 ```text
 broker routing
   + connection acquisition
   + SQL write/read/update
   + DB transaction commit & WAL/disk
-  + network RTT giữa broker và DB
-  + contention và queueing của DB/pool
+  + network RTT between broker and DB
+  + DB/pool contention and queueing
 ```
 
-Không nên suy đoán “JDBC store tăng throughput” chỉ vì DB mạnh: phép đo cần cố định message size, tỷ lệ persistent, số producer, session transactions, batch size, ACK rate và yêu cầu độ bền.
+Do not guess that "a JDBC store increases throughput" just because the DB is powerful: benchmarks must hold constant message size, persistent ratio, producer count, session transactions, batch size, ACK rate, and durability requirements.
 
-Một số nút thắt thường gặp:
+Common bottlenecks:
 
-- DB ở xa broker làm tăng RTT cho các hoạt động store.
-- Pool quá nhỏ: thread broker chờ connection; pool quá lớn: DB quá tải và contention tăng.
-- WAL/disk IOPS không đủ hoặc checkpoint gây spike latency.
-- Message rất lớn làm tăng network I/O, row size, memory và chi phí backup.
-- Durable topic subscriber offline lâu tích lũy backlog bền vững.
-- Giao dịch gửi/ACK dài làm tăng thời gian giữ lock và thời gian phục hồi.
+- DB located far from the broker increases RTT for store operations.
+- Pool too small: broker threads wait for connections; pool too large: DB overloads and contention rises.
+- Insufficient WAL/disk IOPS or checkpoints causing latency spikes.
+- Very large messages increase network I/O, row sizes, memory, and backup costs.
+- Long-offline durable topic subscribers accumulate durable backlogs.
+- Long send/ACK transactions increase lock hold times and recovery duration.
 
-### 8.2. Ước lượng capacity sơ bộ
+### 8.2. Preliminary capacity estimation
 
-Ví dụ **100 message/giây**, mỗi payload trung bình **20 KiB**, được lưu cho một queue và ACK chậm trong **6 giờ**:
+Example: **100 messages/second**, average payload **20 KiB** each, retained for a queue with delayed ACKs for **6 hours**:
 
 ```text
-100 msg/s × 6 h × 3.600 s/h = 2.160.000 messages
-2.160.000 × 20 KiB ≈ 41,2 GiB payload thô
+100 msg/s × 6 h × 3,600 s/h = 2,160,000 messages
+2,160,000 × 20 KiB ≈ 41.2 GiB raw payload
 ```
 
-Số này **chưa** gồm row/index overhead, metadata, transaction log/WAL, bản sao replication, backup, temporary files, dead tuples, durable subscription references hay dung lượng dự phòng. Đây chỉ là upper-level estimate cho payload của lượng message tồn đọng theo giả định trên, không phải dự báo chính xác kích thước bảng JDBC.
+This figure **excludes** row/index overhead, metadata, transaction log/WAL, replication copies, backups, temporary files, dead tuples, durable subscription references, or headroom. It is only an upper-level estimate for the raw payload of the backlogged messages under those assumptions, not an exact forecast of JDBC table size.
 
-Khi backlog liên tục tăng, phải tính cả **thời gian drain sau khi consumer phục hồi**:
+When backlogs grow continuously, also calculate **drain time after consumers recover**:
 
 ```text
-Backlog = 2.160.000 message
-Producer vẫn gửi = 100 message/s
-Consumer xử lý tối đa = 150 message/s
-Net drain rate = 50 message/s
-Thời gian xả lý tưởng = 43.200 s = 12 giờ
+Backlog = 2,160,000 messages
+Producer still sending = 100 messages/s
+Consumer max processing = 150 messages/s
+Net drain rate = 50 messages/s
+Ideal drain time = 43,200 s = 12 hours
 ```
 
-Thực tế có thể lâu hơn do DB load và retry. Nếu consumer throughput không lớn hơn producer arrival rate, backlog sẽ không được xả hết.
+In practice it may take longer due to DB load and retries. If consumer throughput does not exceed producer arrival rate, the backlog will never drain.
 
-### 8.3. Nên cấu hình và giám sát gì?
+### 8.3. What should be configured and monitored?
 
-| Thành phần | Chỉ số cần nhìn | Mục đích |
+| Component | Metrics to watch | Purpose |
 |---|---|---|
-| Classic broker | Enqueue/dequeue rate, QueueSize, InFlightCount, store usage, producer/consumer count | Biết backlog và luồng giao nhận |
-| JDBC pool | Active/idle connections, wait time, timeout, validation errors | Biết broker có đang chờ DB connection |
-| PostgreSQL | Connection count, commit latency, WAL throughput, disk latency, lock waits, deadlocks | Biết nút thắt DB |
-| DB storage | Kích thước tables/index, free disk, WAL space, backup/PITR health | Tránh đầy đĩa và mất khả năng phục hồi |
-| Broker HA | DB lock ownership, master/standby transition, client reconnect time | Phát hiện nguy cơ split-brain hoặc failover chậm |
+| Classic broker | Enqueue/dequeue rate, `QueueSize`, `InFlightCount`, store usage, producer/consumer count | Understand backlog and delivery flow |
+| JDBC pool | Active/idle connections, wait time, timeouts, validation errors | Know if the broker is waiting for DB connections |
+| PostgreSQL | Connection count, commit latency, WAL throughput, disk latency, lock waits, deadlocks | Identify DB bottlenecks |
+| DB storage | Table/index sizes, free disk, WAL space, backup/PITR health | Prevent disk full and loss of recoverability |
+| Broker HA | DB lock ownership, master/standby transitions, client reconnect time | Detect split-brain risk or slow failover |
 
-Tùy version, Classic có metric `storeUsage` không ánh xạ trực tiếp sang tổng byte chiếm trên PostgreSQL. **Đừng** chỉ dùng tỷ lệ store usage broker để dự đoán free disk của DB.
+Depending on version, Classic's `storeUsage` metric does not map directly to total bytes occupied on PostgreSQL. **Do not** rely solely on the broker's store usage percentage to predict DB free disk.
 
-Có thể kiểm tra **ước lượng** kích thước/tình trạng bảng PostgreSQL bằng truy vấn chỉ đọc:
+You can check **estimated** PostgreSQL table sizes/health with a read-only query:
 
 ```sql
 SELECT schemaname,
@@ -593,55 +593,55 @@ WHERE lower(relname) LIKE 'activemq_%'
 ORDER BY relname;
 ```
 
-`n_live_tup` là **ước lượng thống kê**, không phải số message sẵn sàng tiêu thụ, không thay thế JMX. Với bảng lớn, tránh dùng `SELECT COUNT(*)` liên tục chỉ để làm dashboard.
+`n_live_tup` is a **statistical estimate**, not the count of messages ready to consume, and does not replace JMX. On large tables, avoid running `SELECT COUNT(*)` continuously just for dashboards.
 
-## 9. Những ngộ nhận và lỗi cấu hình cần tránh
+## 9. Misconceptions and configuration mistakes to avoid
 
-| Ngộ nhận / triệu chứng | Thực chất | Hướng xử lý |
+| Misconception / symptom | Reality | Remediation |
 |---|---|---|
-| “Dùng JDBC là tự có HA” | DB vẫn là shared dependency; lock và DB HA là hai bài toán | Kiểm thử active/standby, DB failover, split-brain |
-| Broker vẫn dùng KahaDB | `persistenceAdapter` chưa được áp dụng hoặc trỏ sai config | Kiểm tra startup log/JMX và đường cấu hình thực tế |
-| Broker báo thiếu `org.postgresql.Driver` | JDBC driver không ở classpath **broker** | Cài driver vào đúng broker runtime |
-| Broker không khởi động được schema | Thiếu quyền DDL, sai dialect hoặc bảng chưa tồn tại | Bootstrap/migrate schema theo version và chính sách quyền |
-| JDBC connect timeout | DNS, firewall, pool, DB quá tải hoặc credentials sai | Đo độc lập kết nối DB từ broker host |
-| Có hai broker ghi store cùng lúc | DB locking không đúng/mất lock | Ngừng rollout, xác minh chỉ một active writer |
-| Message đã ACK nhưng tưởng SQL row còn là backlog | Row/metadata và queue metrics có semantics khác | Dùng destination metrics để đối soát |
-| Gửi `NON_PERSISTENT` nhưng kỳ vọng restart còn | Delivery mode không cam kết durability | Sử dụng persistent mode và test restart |
-| DB transaction ứng dụng commit là JMS đã commit | Hai transaction riêng, dù cùng server | ACK sau DB commit, idempotent consumer |
-| Tăng số lượng DB connection vô hạn để tăng throughput | Vượt khả năng xử lý DB, contention nặng thêm | Load test và sizing pool theo toàn hệ thống |
-| Đọc/ghi trực tiếp `ACTIVEMQ_MSGS` để “sửa lỗi” | Vi phạm invariants của persistence adapter | Dùng API/quản trị broker, backup/restore đúng quy trình |
+| "Using JDBC gives automatic HA" | DB remains a shared dependency; locking and DB HA are separate problems | Test active/standby, DB failover, split-brain |
+| Broker still uses KahaDB | `persistenceAdapter` was not applied or points to wrong config | Check startup log/JMX and actual config path |
+| Broker reports missing `org.postgresql.Driver` | JDBC driver is not on the **broker** classpath | Install driver into the broker runtime |
+| Broker cannot initialize schema | Missing DDL privileges, wrong dialect, or missing tables | Bootstrap/migrate schema per version and privilege policy |
+| JDBC connect timeout | DNS, firewall, pool, overloaded DB, or wrong credentials | Test DB connectivity independently from broker host |
+| Two brokers writing to the store at once | Improper DB locking / lost lock | Halt rollout, verify single active writer |
+| Message ACKed but SQL row mistaken for backlog | Row/metadata and queue metrics have different semantics | Reconcile using destination metrics |
+| Sent `NON_PERSISTENT` expecting restart survival | Delivery mode does not guarantee durability | Use persistent mode and test restart |
+| App DB transaction committed means JMS committed | Two separate transactions, even on the same server | ACK after DB commit, use idempotent consumer |
+| Unlimited DB connections to boost throughput | Exceeds DB capacity, worsens contention | Load test and size pool for the whole system |
+| Reading/writing `ACTIVEMQ_MSGS` directly to "fix bugs" | Violates persistence adapter invariants | Use broker APIs/admin tools and proper backup/restore |
 
-### 9.1. Checklist đưa JDBC store lên production
+### 9.1. Checklist for taking a JDBC store to production
 
-- [ ] Thử nghiệm recovery với persistent message chưa ACK sau cả **graceful restart** lẫn **broker crash**.
-- [ ] Thử tình huống DB down, DB chậm, DB failover, pool cạn connection, disk gần đầy.
-- [ ] Broker/DB dùng TLS, quyền tối thiểu, credential không bị lưu ở repo hoặc log.
-- [ ] DDL/bootstrap schema có kế hoạch nâng cấp khi đổi ActiveMQ Classic version.
-- [ ] Backup/PITR và khôi phục thực tế đã được diễn tập; xác định RPO/RTO.
-- [ ] Nếu có hai broker dùng shared JDBC store, cơ chế database lock và failover đã được thử nghiệm.
-- [ ] Alert kết hợp queue backlog/ACK rate với pool wait, lock wait, WAL và disk free.
-- [ ] Không kỳ vọng database store tự đồng bộ transaction với business DB ngoài broker.
-- [ ] Có cơ chế idempotency cho producer retry và consumer redelivery.
-- [ ] Đo throughput/latency với message size, persistent ratio, durable subscribers và tải gần production.
+- [ ] Tested recovery with un-ACKed persistent messages across both **graceful restarts** and **broker crashes**.
+- [ ] Tested DB down, DB slow, DB failover, pool exhaustion, and near-full disk scenarios.
+- [ ] Broker/DB use TLS, least-privilege permissions, and credentials are not stored in repos or logs.
+- [ ] DDL/schema bootstrap has an upgrade plan when changing ActiveMQ Classic versions.
+- [ ] Backup/PITR and real restores have been rehearsed; RPO/RTO defined.
+- [ ] If two brokers share a JDBC store, database locking and failover have been tested.
+- [ ] Alerts combine queue backlog/ACK rate with pool waits, lock waits, WAL, and free disk.
+- [ ] Do not expect the database store to automatically synchronize transactions with an external business DB.
+- [ ] Have idempotency mechanisms for producer retries and consumer redeliveries.
+- [ ] Measured throughput/latency with realistic message sizes, persistent ratios, durable subscribers, and production-like load.
 
-## 10. Câu hỏi vận dụng
+## 10. Applied questions
 
-1. Broker dùng `jdbcPersistenceAdapter` nhưng producer đặt `DeliveryMode.NON_PERSISTENT`. Có nên kỳ vọng message còn sau broker restart không? Vì sao?
-2. Trong Classic, `ACTIVEMQ_MSGS`, `ACTIVEMQ_ACKS` và `ACTIVEMQ_LOCK` có vai trò khác nhau như thế nào?
-3. Producer gọi `send()` rồi connection mất khi đang `Session.commit()`. Vì sao JDBC không tự bảo đảm producer biết message đã có trong store?
-4. Hai broker trỏ tới cùng PostgreSQL và cùng bật JDBC store. Điều gì phải đúng về database lock để tránh ghi đồng thời?
-5. Vì sao broker active/standby không giúp gì khi **database chung** bị mất truy cập?
-6. Business DB và ActiveMQ JDBC store cùng chạy trên một PostgreSQL server. Tại sao `jdbcConnection.commit()` của consumer vẫn không phải `jmsSession.commit()`?
-7. Một queue tồn 2 triệu message và database chỉ còn 10 GiB trống. Bạn sẽ kiểm tra những metric nào trước khi quyết định tăng connection pool?
-8. Thiết kế một test crash sau producer commit nhưng trước consumer ACK; chỉ rõ dữ liệu và metric nào chứng minh message còn an toàn và không bị xử lý trùng.
+1. The broker uses `jdbcPersistenceAdapter`, but the producer sets `DeliveryMode.NON_PERSISTENT`. Should messages be expected to survive a broker restart? Why or why not?
+2. In Classic, how do the roles of `ACTIVEMQ_MSGS`, `ACTIVEMQ_ACKS`, and `ACTIVEMQ_LOCK` differ?
+3. A producer calls `send()` and then the connection drops during `Session.commit()`. Why doesn't JDBC automatically let the producer know whether the message is in the store?
+4. Two brokers point to the same PostgreSQL instance with JDBC store enabled. What must hold true about the database lock to prevent concurrent writes?
+5. Why doesn't active/standby broker HA help when the **shared database** loses accessibility?
+6. The business DB and ActiveMQ JDBC store run on the same PostgreSQL server. Why is the consumer's `jdbcConnection.commit()` still not `jmsSession.commit()`?
+7. A queue has 2 million backlogged messages and the database has only 10 GiB free. Which metrics will you check before deciding to increase the connection pool?
+8. Design a crash test after producer commit but before consumer ACK; specify which data and metrics prove the message stayed safe and was not processed twice.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [ActiveMQ Classic — Persistence](https://activemq.apache.org/components/classic/documentation/persistence): các lựa chọn persistence store của Classic.
-- [ActiveMQ Classic — JDBC Support](https://activemq.apache.org/components/classic/documentation/jdbc-support): JDBC Persistence Adapter và cấu hình DataSource/dialect.
-- [ActiveMQ Classic — JDBC Master Slave](https://activemq.apache.org/components/classic/documentation/jdbc-master-slave): cơ chế dùng chung DB và locking cho active/standby.
-- [ActiveMQ Classic — Failover Transport](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): kết nối client tới broker có thể thay đổi active node.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transaction semantics; tham khảo thêm WAL, durability và monitoring của phiên bản triển khai.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): JMS delivery mode, session transaction và acknowledgment.
+- [ActiveMQ Classic — Persistence](https://activemq.apache.org/components/classic/documentation/persistence): persistence store options in Classic.
+- [ActiveMQ Classic — JDBC Support](https://activemq.apache.org/components/classic/documentation/jdbc-support): JDBC Persistence Adapter and DataSource/dialect configuration.
+- [ActiveMQ Classic — JDBC Master Slave](https://activemq.apache.org/components/classic/documentation/jdbc-master-slave): shared-DB mechanism and locking for active/standby.
+- [ActiveMQ Classic — Failover Transport](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): client connections across changing active broker nodes.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transaction semantics; also consult WAL, durability, and monitoring docs for your deployed version.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): JMS delivery modes, session transactions, and acknowledgments.
 
-**Kết luận:** Với ActiveMQ Classic, JDBC persistence chuyển phần lưu message bền vững sang RDBMS. Điều này giúp tận dụng hạ tầng SQL và một số mô hình shared-store, nhưng **đưa độ trễ, connection pool, lock, storage, durability và khả năng sẵn sàng của database vào đường sống của broker**. Muốn đáng tin cậy, phải kiểm tra cùng lúc **JMS PERSISTENT + broker JDBC configuration + database transaction/durability + recovery/HA**, đồng thời vẫn thiết kế producer/consumer chịu được kết quả commit không xác định và redelivery.
+**Conclusion:** In ActiveMQ Classic, JDBC persistence moves durable message storage to an RDBMS. This leverages SQL infrastructure and enables certain shared-store models, but **puts database latency, connection pools, locks, storage, durability, and availability directly into the broker's critical path**. To be reliable, you must verify **JMS PERSISTENT + broker JDBC configuration + database transactions/durability + recovery/HA** together, while still designing producers and consumers to tolerate uncertain commit outcomes and redelivery.

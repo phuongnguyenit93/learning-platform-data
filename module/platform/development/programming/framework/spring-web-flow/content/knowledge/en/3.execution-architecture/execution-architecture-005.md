@@ -1,31 +1,31 @@
-# State và Transition trong mô hình điều khiển Spring Web Flow
+# States and Transitions in the Spring Web Flow Control Model
 
-> **Chương:** Kiến trúc thực thi  
-> **Mục tiêu:** Đọc và thiết kế mô hình điều khiển của Spring Web Flow (SWF) dưới dạng đồ thị **state** và **transition**; hiểu cách một **FlowExecution** vận hành đồ thị đó qua các HTTP request, phân biệt vai trò của event, action, điều kiện, scope, validation và các điểm kết thúc.
+> **Chapter:** Execution Architecture  
+> **Goal:** Read and design the Spring Web Flow (SWF) control model as a graph of **states** and **transitions**; understand how a **FlowExecution** executes that graph across HTTP requests, and distinguish the roles of events, actions, conditions, scopes, validation, and end points.
 
-## 1. Bài toán: một hành trình không chỉ là chuỗi trang
+## 1. The Problem: A Journey Is More Than a Sequence of Pages
 
-Giả sử một ứng dụng đặt lịch khám cần hỗ trợ:
+Suppose an appointment booking application needs to support:
 
-1. Chọn dịch vụ.
-2. Chọn khung giờ.
-3. Nhập thông tin người đặt.
-4. Xem lại và xác nhận.
+1. Choosing a service.
+2. Choosing a time slot.
+3. Entering the booker's contact information.
+4. Reviewing and confirming.
 
-Người dùng có thể nhấn **Tiếp tục**, **Quay lại**, **Hủy**. Khi xác nhận, hệ thống phải kiểm tra xem khung giờ còn trống không. Nếu khung giờ đã hết, quay về màn hình chọn giờ, giữ các dữ liệu hợp lệ đã nhập. Nếu đặt thành công, kết thúc flow.
+The user can click **Next**, **Back**, or **Cancel**. Upon confirmation, the system must check whether the time slot is still available. If the slot is taken, return to the slot selection screen while preserving valid entered data. If booking succeeds, end the flow.
 
-Một sơ đồ điều hướng dạng tuyến tính:
+A linear navigation diagram:
 
 ~~~text
 service -> slot -> contact -> review -> completed
 ~~~
 
-không diễn tả đủ các nhánh `back`, `cancel`, lỗi validation hoặc kết quả service. Mô hình điều khiển của Spring Web Flow mô tả toàn bộ quy trình bằng một **đồ thị có hướng**:
+does not adequately express `back`, `cancel`, validation error branches, or service outcomes. Spring Web Flow's control model describes the entire process as a **directed graph**:
 
-- **Đỉnh:** các state có ý nghĩa trong vòng đời flow.
-- **Cạnh:** các transition hợp lệ từ state nguồn sang state đích.
-- **Tín hiệu chọn cạnh:** event và/hoặc điều kiện do flow đánh giá.
-- **Dữ liệu đi cùng execution:** bản nháp, thông tin cần hiển thị, kết quả nghiệp vụ.
+- **Vertices:** meaningful states in the flow lifecycle.
+- **Edges:** valid transitions from a source state to a target state.
+- **Edge selection signals:** events and/or conditions evaluated by the flow.
+- **Data traveling with the execution:** draft, display data, business results.
 
 ~~~mermaid
 flowchart TD
@@ -44,20 +44,20 @@ flowchart TD
     R -->|"cancel"| X
 ~~~
 
-**Điểm chính:** Flow không tự động “đi tới trang tiếp theo”. Nó chỉ chuyển state khi có **quy tắc chuyển trạng thái** tương ứng được thực thi.
+**Key point:** A flow does not automatically "move to the next page." It changes state only when a matching **transition rule** is executed.
 
-## 2. Bốn thuật ngữ cần phân biệt trước khi đọc XML
+## 2. Four Terms to Distinguish Before Reading XML
 
-| Khái niệm | Đơn vị mô hình hóa | Câu hỏi trả lời |
+| Concept | Modeling Unit | Question Answered |
 | --- | --- | --- |
-| **FlowDefinition** | Định nghĩa tĩnh, được đăng ký bằng flow ID | Quy trình có những state và transition nào? |
-| **State** | Một vị trí/bước của mô hình điều khiển | Execution đang ở đâu hoặc đang thực hiện gì? |
-| **Event** | Một tín hiệu/kết quả được phát ra trong ngữ cảnh hiện tại | Điều gì vừa xảy ra? |
-| **Transition** | Quy tắc chuyển từ source sang target | Với event/điều kiện này, flow sẽ đi đâu? |
+| **FlowDefinition** | Static definition, registered by flow ID | What states and transitions does the process have? |
+| **State** | A position/step in the control model | Where is the execution, or what is it doing? |
+| **Event** | A signal/outcome emitted in the current context | What just happened? |
+| **Transition** | Rule moving from source to target | Given this event/condition, where does the flow go? |
 
-Khi flow thực sự chạy, framework tạo một **FlowExecution**. Execution sử dụng flow definition nhưng có **trạng thái hiện hành và dữ liệu riêng**, không chia sẻ một biến `currentState` toàn cục cho mọi người dùng.
+When the flow actually runs, the framework creates a **FlowExecution**. The execution uses the flow definition while maintaining its own **current state and data**, rather than sharing a global `currentState` variable across all users.
 
-Ví dụ:
+Example:
 
 ~~~text
 FlowDefinition "appointment"
@@ -68,39 +68,39 @@ Execution B -> current state: review
 Execution C -> current state: contact
 ~~~
 
-Tất cả đều thực thi cùng định nghĩa nhưng đang ở những vị trí khác nhau. Đây là nền tảng giúp Spring Web Flow quản lý hành trình nhiều request mà không trải logic điều hướng khắp các controller.
+All of them execute the same definition yet are at different positions. This is the foundation that lets Spring Web Flow manage multi-request journeys without scattering navigation logic across controllers.
 
-### 2.1. Tên state không phải URL
+### 2.1. State Names Are Not URLs
 
-`review` là **state ID** trong flow definition. Nó không nhất thiết có endpoint `/review` độc lập. Một endpoint Spring MVC/Web Flow có thể khởi tạo và tiếp tục nhiều state của cùng flow thông qua execution key.
+`review` is a **state ID** in the flow definition. It does not necessarily have an independent `/review` endpoint. A single Spring MVC/Web Flow endpoint can launch and resume many states of the same flow via an execution key.
 
-Không nên đồng nhất ba khái niệm:
+Do not conflate these three concepts:
 
 ~~~text
 Flow ID        = appointment
 State ID       = review
-Execution key  = khóa do Web Flow cấp cho một lần tiếp tục execution
+Execution key  = key issued by Web Flow for a specific execution continuation
 ~~~
 
-Việc ghép URL, tạo execution key và sử dụng redirect phụ thuộc cấu hình Web Flow/MVC. Không tự xây execution key từ state ID hoặc tin một URL cũ luôn đại diện cho state mới nhất.
+URL assembly, execution key generation, and redirect usage depend on Web Flow/MVC configuration. Never construct an execution key from a state ID or assume an old URL always represents the latest state.
 
-## 3. State là vị trí điều khiển, không nhất thiết là màn hình
+## 3. A State Is a Control Position, Not Necessarily a Screen
 
-Trong Spring Web Flow, state có các loại với ngữ nghĩa thực thi khác nhau.
+In Spring Web Flow, states have types with different execution semantics.
 
-| Loại state | Mục đích | Có thường chờ người dùng? | Ví dụ |
+| State Type | Purpose | Usually Waits for User? | Example |
 | --- | --- | --- | --- |
-| `view-state` | Hiển thị giao diện, bind/validate form | Có | `chooseSlot` |
-| `action-state` | Gọi một hoặc nhiều action phía server | Không; thường đi tiếp ngay theo outcome | `reserve` |
-| `decision-state` | Rẽ nhánh dựa trên một điều kiện | Không | `checkEligibility` |
-| `subflow-state` | Kích hoạt một flow con và nhận outcome | Phụ thuộc flow con | `verifyContact` |
-| `end-state` | Kết thúc flow session/execution tương ứng | Không có transition nội bộ tiếp theo | `completed` |
+| `view-state` | Display UI, bind/validate form | Yes | `chooseSlot` |
+| `action-state` | Invoke one or more server-side actions | No; usually proceeds immediately by outcome | `reserve` |
+| `decision-state` | Branch based on a condition | No | `checkEligibility` |
+| `subflow-state` | Trigger a child flow and receive outcome | Depends on child flow | `verifyContact` |
+| `end-state` | End the corresponding flow session/execution | No subsequent internal transitions | `completed` |
 
-Một state chính là một nút trong **mô hình điều khiển**. Với `action-state` hoặc `decision-state`, người dùng có thể không nhìn thấy màn hình riêng dù flow đã đi qua các state đó.
+A state is a node in the **control model**. With `action-state` or `decision-state`, the user may never see a dedicated screen even though the flow passed through those states.
 
-### 3.1. View-state: điểm tạm dừng để chờ tương tác
+### 3.1. View-state: Pause Point Waiting for Interaction
 
-Khi execution vào `chooseSlot`, framework có thể render form và tạm dừng để chờ event từ request sau. Form có thể gửi `next`, `back` hoặc `cancel`; các event này chỉ có ý nghĩa vì state hiện tại khai báo transition tương ứng.
+When execution enters `chooseSlot`, the framework can render the form and pause to wait for an event from the next request. The form can submit `next`, `back`, or `cancel`; these events only have meaning because the current state declares matching transitions.
 
 ~~~xml
 <view-state id="chooseSlot"
@@ -112,9 +112,9 @@ Khi execution vào `chooseSlot`, framework có thể render form và tạm dừn
 </view-state>
 ~~~
 
-Lưu ý: đây là đoạn XML tập trung vào điều hướng; việc binding các field có thể được khai báo thêm qua `<binder>`.
+Note: this XML snippet focuses on navigation; field bindings can be further declared via `<binder>`.
 
-### 3.2. Action-state: state chạy logic phía server
+### 3.2. Action-state: State Running Server-Side Logic
 
 ~~~xml
 <action-state id="reserve">
@@ -124,11 +124,11 @@ Lưu ý: đây là đoạn XML tập trung vào điều hướng; việc binding
 </action-state>
 ~~~
 
-`reserve` gọi code Java để xử lý nghiệp vụ và phát event phản ánh outcome. Nếu kết quả là `booked`, execution đi vào `completed`; nếu khung giờ hết, quay về `chooseSlot`.
+`reserve` calls Java code to execute business logic and returns an event reflecting the outcome. If the result is `booked`, execution enters `completed`; if the slot is full, it returns to `chooseSlot`.
 
-**Action-state không tự động là một HTTP request mới.** Nó có thể được thực thi ngay sau transition `confirm` trong request hiện tại rồi tiếp tục tới một view-state hoặc end-state.
+**An `action-state` is not automatically a new HTTP request.** It can execute right after the `confirm` transition inside the current request and then continue to a `view-state` or `end-state`.
 
-### 3.3. Decision-state: state rẽ nhánh theo điều kiện
+### 3.3. Decision-state: Conditional Branching State
 
 ~~~xml
 <decision-state id="checkEligibility">
@@ -138,9 +138,9 @@ Lưu ý: đây là đoạn XML tập trung vào điều hướng; việc binding
 </decision-state>
 ~~~
 
-Đây là nhánh điều khiển dựa trên phép kiểm tra boolean, khác với việc người dùng nhấn nút phát event. Điều kiện nên không có side effect, vì flow có thể đi qua decision-state nhiều lần trong các hành trình sửa/bắt đầu lại.
+This is a control branch based on a boolean check, unlike a user clicking a button to emit an event. The condition should be side-effect-free, because a flow may pass through a decision-state multiple times during edit/restart journeys.
 
-### 3.4. Subflow-state: một state đại diện cho hành trình con
+### 3.4. Subflow-state: A State Representing a Sub-Journey
 
 ~~~xml
 <subflow-state id="verifyContact" subflow="verifyContact">
@@ -150,26 +150,26 @@ Lưu ý: đây là đoạn XML tập trung vào điều hướng; việc binding
 </subflow-state>
 ~~~
 
-`verifyContact` là **một state của flow cha** nhưng khi được kích hoạt, nó mở một flow con có state, event và transition riêng. Outcome của flow con khi kết thúc được dùng để chọn transition trong subflow-state của flow cha.
+`verifyContact` is **a state of the parent flow**, yet when activated it opens a child flow with its own states, events, and transitions. The child flow's outcome upon completion is used to select a transition on the parent flow's `subflow-state`.
 
-### 3.5. End-state: dừng điều khiển flow
+### 3.5. End-state: Stopping Flow Control
 
 ~~~xml
 <end-state id="completed" view="appointment/completed"/>
 <end-state id="cancelled" view="appointment/cancelled"/>
 ~~~
 
-`end-state` biểu thị kết thúc theo định nghĩa. Nó **không đồng nghĩa** rollback database, tự hủy booking đã commit hoặc dọn sạch mọi dữ liệu bền vững ở hệ thống bên ngoài.
+`end-state` marks completion according to the definition. It **does not mean** rolling back the database, automatically cancelling an already committed booking, or wiping all persistent data in external systems.
 
-## 4. Transition là quy tắc của state nguồn
+## 4. A Transition Is a Rule Owned by the Source State
 
-Một transition có thể xem là:
+A transition can be viewed as:
 
 ~~~text
-source state + trigger/condition + action tùy chọn -> target state
+source state + trigger/condition + optional action -> target state
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~xml
 <view-state id="contact" view="appointment/contact" model="draft">
@@ -179,7 +179,7 @@ Ví dụ:
 </view-state>
 ~~~
 
-Ở đây, **source** được hiểu từ state chứa `<transition>`, và thuộc tính `to` xác định **target**.
+Here, the **source** is implied by the state containing `<transition>`, and the `to` attribute specifies the **target**.
 
 | Source | Event | Target |
 | --- | --- | --- |
@@ -187,9 +187,9 @@ Ví dụ:
 | contact | next | review |
 | contact | cancel | cancelled |
 
-Nếu event `next` được gửi ở `chooseSlot`, transition của `contact` **không được áp dụng**. Mỗi state khai báo tập event và đường đi phù hợp riêng.
+If the `next` event is sent while at `chooseSlot`, `contact`'s transition **is not applied**. Each state declares its own valid events and paths.
 
-### 4.1. Cùng event, nhiều target tùy state
+### 4.1. Same Event, Different Targets Depending on State
 
 ~~~xml
 <view-state id="chooseService" view="appointment/service">
@@ -205,11 +205,11 @@ Nếu event `next` được gửi ở `chooseSlot`, transition của `contact` *
 </view-state>
 ~~~
 
-Event `next` không có đích cố định toàn flow. Khi chạy, flow cần biết **state hiện tại** trước khi chọn transition.
+The `next` event has no flow-wide fixed destination. At runtime, the flow needs to know the **current state** before selecting a transition.
 
-### 4.2. Một state có thể có nhiều transition
+### 4.2. A State Can Have Multiple Transitions
 
-`review` có thể hỗ trợ:
+`review` can support:
 
 ~~~xml
 <view-state id="review" view="appointment/review">
@@ -219,17 +219,17 @@ Event `next` không có đích cố định toàn flow. Khi chạy, flow cần b
 </view-state>
 ~~~
 
-Điều này biến `review` thành một **điểm phân nhánh hợp lệ** trong đồ thị. Không có transition `next` ở state này thì gửi `next` không được ngầm diễn giải thành `confirm`.
+This makes `review` a **valid branching point** in the graph. Without a `next` transition on this state, sending `next` will not implicitly be interpreted as `confirm`.
 
-## 5. Event là tín hiệu kích hoạt, không phải lệnh tùy ý
+## 5. An Event Is a Trigger Signal, Not an Arbitrary Command
 
-Trong Spring Web Flow, **Event** có event ID, có thể kèm attributes theo API. Event có thể xuất phát từ:
+In Spring Web Flow, an **Event** has an event ID and may carry attributes per the API. Events can originate from:
 
-1. **HTTP form của người dùng:** `next`, `back`, `cancel`, `confirm`.
-2. **Kết quả action phía server:** `booked`, `slotUnavailable`, `statusUnknown`.
-3. **Outcome của flow con:** `verified` hoặc `cancelled`.
+1. **User's HTTP form:** `next`, `back`, `cancel`, `confirm`.
+2. **Server-side action result:** `booked`, `slotUnavailable`, `statusUnknown`.
+3. **Child flow outcome:** `verified` or `cancelled`.
 
-Ví dụ một request phát event:
+Example of a request emitting an event:
 
 ~~~http
 POST /appointment?execution=e1s2 HTTP/1.1
@@ -238,13 +238,13 @@ Content-Type: application/x-www-form-urlencoded
 _eventId=next&slotId=42
 ~~~
 
-`execution=e1s2` là **giá trị minh họa**; khóa thật do Web Flow cấp, và cách framework dùng khóa phụ thuộc repository. `_eventId=next` báo ý định chuyển bước. `slotId=42` là dữ liệu request để binding/validation.
+`execution=e1s2` is an **illustrative value**; real keys are issued by Web Flow, and how the framework handles keys depends on the repository. `_eventId=next` signals the intent to advance. `slotId=42` is request data for binding/validation.
 
-**Event không được xem là bằng chứng phân quyền.** Client có thể tự sửa `_eventId` hoặc gửi form cũ; framework và service phải bảo vệ việc điều hướng, dữ liệu và quyền độc lập.
+**An event must not be treated as proof of authorization.** Clients can tamper with `_eventId` or resubmit old forms; the framework and services must independently protect navigation, data, and permissions.
 
-### 5.1. Java action trả Event
+### 5.1. Java Action Returning an Event
 
-Một action bean của ứng dụng có thể trả `org.springframework.webflow.execution.Event`:
+An application action bean can return `org.springframework.webflow.execution.Event`:
 
 ~~~java
 import org.springframework.webflow.execution.Event;
@@ -280,41 +280,41 @@ public final class AppointmentAction {
 }
 ~~~
 
-`AppointmentService`, `AppointmentDraft` và `ReservationOutcome` là các kiểu minh họa do ứng dụng định nghĩa. Tên outcome là một phần **hợp đồng Java–flow XML**: action trả `statusUnknown` thì action-state phải có transition hoặc cơ chế xử lý phù hợp cho outcome đó.
+`AppointmentService`, `AppointmentDraft`, and `ReservationOutcome` are illustrative application-defined types. Outcome names are part of the **Java–flow XML contract**: if an action returns `statusUnknown`, the action-state must have a transition or suitable handling mechanism for that outcome.
 
-## 6. Transition selection: engine chọn đường đi thế nào?
+## 6. Transition Selection: How Does the Engine Choose a Path?
 
-Với một view-state chờ tương tác, luồng xử lý logic thường là:
+For a `view-state` awaiting interaction, the logical processing flow is typically:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request với execution key"] --> B["Khôi phục FlowExecution"]
-    B --> C["Xác định state hiện tại"]
-    C --> D["Nhận event và dữ liệu request"]
-    D --> E["Binding / validation nếu có"]
-    E --> F{"Điều kiện hợp lệ?"}
-    F -->|"Không"| G["Giữ view-state, báo lỗi"]
-    F -->|"Có"| H["Tìm transition phù hợp"]
-    H --> I{"Có transition?"}
-    I -->|"Không"| J["Xử lý event chưa được khai báo theo chính sách framework"]
-    I -->|"Có"| K["Thực thi transition/action liên quan"]
-    K --> L["Đi vào target state"]
-    L --> M{"Target có tạm dừng?"}
-    M -->|"Có"| N["Render view, lưu/tạm dừng execution"]
-    M -->|"Không"| O["Tiếp tục action/decision/end-state"]
+    A["Receive request with execution key"] --> B["Restore FlowExecution"]
+    B --> C["Determine current state"]
+    C --> D["Receive event and request data"]
+    D --> E["Binding / validation if applicable"]
+    E --> F{"Valid?"}
+    F -->|"No"| G["Stay on view-state, report errors"]
+    F -->|"Yes"| H["Find matching transition"]
+    H --> I{"Transition exists?"}
+    I -->|"No"| J["Handle undeclared event per framework policy"]
+    I -->|"Yes"| K["Execute related transition/actions"]
+    K --> L["Enter target state"]
+    L --> M{"Does target pause?"}
+    M -->|"Yes"| N["Render view, save/pause execution"]
+    M -->|"No"| O["Continue action/decision/end-state"]
 ~~~
 
-Đây là sơ đồ **khái niệm**, không mô tả chính xác thứ tự mọi callback, transition criteria, binding và validation của tất cả loại state trong mọi phiên bản. Với `action-state`, event có thể được phát từ action thay vì HTTP.
+This is a **conceptual** diagram and does not specify the exact callback, transition criteria, binding, and validation order for every state type across all versions. With an `action-state`, the event can be emitted by an action rather than HTTP.
 
-### 6.1. Event chưa được khai báo không được tự suy diễn
+### 6.1. Undeclared Events Are Not Inferred Automatically
 
-Giả sử `review` có `edit`, `confirm` và `cancel`, nhưng client gửi `next`. Không có đường đi tương ứng thì engine phải xử lý sự kiện chưa được xử lý theo cơ chế Web Flow/cấu hình liên quan, có thể gây lỗi thực thi hoặc phản hồi phù hợp.
+Suppose `review` has `edit`, `confirm`, and `cancel`, but a client sends `next`. With no matching path, the engine handles the unhandled event according to Web Flow's mechanism/configuration, which may cause an execution error or appropriate response.
 
-Không nên “tự động” đưa event lạ đến end-state success. Cần test các request bất thường, đặc biệt với thao tác ghi.
+Never "automatically" route an unknown event to a success `end-state`. Test abnormal requests, especially around write operations.
 
-### 6.2. Guard và điều kiện không giống validation
+### 6.2. Guards and Conditions Are Not the Same as Validation
 
-Một transition/decision có thể phụ thuộc điều kiện:
+A transition/decision can depend on a condition:
 
 ~~~xml
 <decision-state id="checkEligibility">
@@ -324,27 +324,27 @@ Một transition/decision có thể phụ thuộc điều kiện:
 </decision-state>
 ~~~
 
-Policy `canContinue(...)` kiểm tra điều kiện điều hướng, còn **validation** xử lý dữ liệu form đã bind. Ví dụ:
+The `canContinue(...)` policy checks a navigation condition, whereas **validation** checks bound form data. For example:
 
-- `slotId` không phải số hợp lệ: lỗi conversion.
-- `slotId` rỗng: lỗi required/validation.
-- `slotId` hợp dạng nhưng đã được đặt: kết quả nghiệp vụ từ service.
-- Người dùng thiếu quyền: từ chối theo bảo mật/service.
+- `slotId` is not a valid number: conversion error.
+- `slotId` is empty: required/validation error.
+- `slotId` is well-formed but already taken: business outcome from the service.
+- User lacks permission: rejected by security/service.
 
-Đừng gom mọi tình huống thành một transition `on="error"` không rõ nguồn gốc.
+Do not lump every situation into a vague `on="error"` transition.
 
-## 7. Một HTTP request có thể đi qua nhiều state
+## 7. One HTTP Request Can Traverse Multiple States
 
-Một hiểu lầm thường gặp là “mỗi state tương ứng một HTTP request”. Với Spring Web Flow, các state như `action-state` và `decision-state` có thể thực thi liên tiếp trên server trước khi framework trả response.
+A common misconception is "one state corresponds to one HTTP request." In Spring Web Flow, states like `action-state` and `decision-state` can execute sequentially on the server before the framework returns a response.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant F as FlowExecutor
     participant A as AppointmentAction
     participant S as AppointmentService
-    U->>B: Nhấn Confirm tại review
+    U->>B: Click Confirm at review
     B->>F: POST event=confirm, execution key
     F->>F: review --confirm--> reserve
     F->>A: reserve(requestContext)
@@ -352,58 +352,58 @@ sequenceDiagram
     S-->>A: ReservationOutcome BOOKED
     A-->>F: Event booked
     F->>F: reserve --booked--> completed
-    F-->>B: HTTP response/redirect theo cấu hình
-    B-->>U: Hiển thị kết quả
+    F-->>B: HTTP response/redirect per configuration
+    B-->>U: Display result
 ~~~
 
-Trong một request, execution có thể chuyển qua nhiều đỉnh của đồ thị cho tới khi gặp view-state cần tạm dừng hoặc end-state.
+Within a single request, execution can traverse multiple vertices of the graph until it reaches a pausing `view-state` or an `end-state`.
 
-**View-state** thường là điểm chia ranh giới giữa các request, vì người dùng cần thời gian nhập form. Không giữ thread HTTP hoặc transaction database mở trong suốt khoảng chờ đó.
+**`view-state`** is usually the boundary between requests, because the user needs time to fill out a form. Never hold an HTTP thread or database transaction open across that wait time.
 
-### 7.1. FlowExecution là máy trạng thái đang chạy
+### 7.1. FlowExecution Is a Running State Machine
 
-Nếu FlowDefinition là một **sơ đồ giao thông**, FlowExecution là một **chuyến đi cụ thể** đang ở một vị trí, có hành lý (scope data) và lịch sử tiếp tục riêng.
+If `FlowDefinition` is a **transit map**, `FlowExecution` is a **specific trip** currently at one location, carrying its own luggage (scope data) and continuation history.
 
-| Thành phần | Tính chất |
+| Component | Nature |
 | --- | --- |
-| FlowDefinition | Thường tái sử dụng; không lưu current state cho từng user |
-| FlowExecution | Một lần chạy có current state và dữ liệu |
-| FlowSession | Ngữ cảnh thực thi của flow đang hoạt động trong execution, có thể lồng nhau với subflow |
-| FlowExecutionRepository | Lưu/khôi phục execution qua các request theo cấu hình |
-| FlowExecutor | Điều phối start/resume và thực thi state/transition |
+| `FlowDefinition` | Reusable; does not store per-user current state |
+| `FlowExecution` | A single run with its own current state and data |
+| `FlowSession` | Execution context of an active flow inside an execution; can be nested with subflows |
+| `FlowExecutionRepository` | Saves/restores executions across requests per configuration |
+| `FlowExecutor` | Coordinates start/resume and executes states/transitions |
 
-Các thành phần này phối hợp với nhau, nhưng không nên hoán đổi tên. Đặc biệt, **repository không định nghĩa đường đi**; nó lưu execution có thể được khôi phục để engine tiếp tục đi theo đường đã định nghĩa.
+These components work together, but their names are not interchangeable. In particular, **the repository does not define paths**; it stores restorable executions so the engine can continue along the defined paths.
 
-## 8. Bắt đầu, tạm dừng, tiếp tục và kết thúc
+## 8. Start, Pause, Resume, and End
 
-Một execution có vòng đời điển hình:
+An execution has a typical lifecycle:
 
 ~~~text
 START
-  -> chọn start state
-  -> thực thi state/action cần thiết
-  -> đến view-state, render và PAUSE
-  -> nhận request tiếp theo, RESUME bằng execution key
-  -> event + transition -> state khác
-  -> ... lặp lại ...
+  -> pick start state
+  -> execute needed states/actions
+  -> reach view-state, render and PAUSE
+  -> receive next request, RESUME via execution key
+  -> event + transition -> another state
+  -> ... repeat ...
   -> end-state -> END
 ~~~
 
-Điều này giải thích vì sao framework cần lưu trạng thái execution giữa các request, dù HTTP mang tính stateless ở mức giao thức.
+This explains why the framework must persist execution state between requests, even though HTTP is stateless at the protocol level.
 
-### 8.1. State hiện tại không nằm trong một biến controller singleton
+### 8.1. Current State Does Not Live in a Singleton Controller Field
 
-Nếu ứng dụng tự dùng biến `currentStep` trên singleton controller, nhiều người dùng sẽ ghi đè nhau. Web Flow quản lý state riêng theo execution và scope, nhờ đó cùng flow definition có thể phục vụ nhiều request/hành trình độc lập.
+If an application uses a `currentStep` field on a singleton controller, multiple users will overwrite each other. Web Flow isolates state per execution and scope, allowing the same flow definition to serve many independent requests and journeys.
 
-### 8.2. Start-state và end-state có ý nghĩa kiến trúc
+### 8.2. Start-state and End-state Have Architectural Significance
 
-Một flow bắt đầu từ **start-state** đã định nghĩa hoặc được chọn theo quy tắc framework. Các transition từ đó phải dẫn đến một điểm chờ hoặc kết thúc hợp lệ.
+A flow starts at the declared `start-state` or the one selected by framework rules. Transitions from it must lead to a valid pause or end point.
 
-Một flow không nên có vòng lặp vô hạn giữa các action-state không bao giờ đến view/end-state, vì có thể giữ request HTTP chạy mãi. Khi xây đồ thị, cần xem lại các chu trình giữa state đồng bộ.
+A flow must not contain an infinite loop among `action-state`s that never reaches a view or `end-state`, as that can hang an HTTP request indefinitely. When building the graph, inspect cycles among synchronous states.
 
-## 9. XML mẫu: mô hình điều khiển đầy đủ
+## 9. Sample XML: Complete Control Model
 
-Ví dụ sau tập trung mô tả các loại state và transition của flow `appointment`. Các lớp model, bean Java, validator, view và Spring MVC integration cần được ứng dụng cung cấp.
+The following example focuses on describing the state and transition types of the `appointment` flow. Model classes, Java beans, validators, views, and Spring MVC integration must be provided by the application.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -491,25 +491,25 @@ Ví dụ sau tập trung mô tả các loại state và transition của flow `a
 </flow>
 ~~~
 
-### 9.1. Cách đọc XML như một đồ thị
+### 9.1. How to Read the XML as a Graph
 
-1. `<flow>` mô tả quy trình và điểm bắt đầu.
-2. `<view-state>` biểu thị điểm dừng/chờ người dùng.
-3. `<action-state>` biểu thị bước thực thi phía server.
-4. `<decision-state>` chọn một nhánh dựa trên điều kiện.
-5. `<transition on="..." to="...">` mô tả cạnh từ state chứa nó tới target.
-6. `<end-state>` là các nút kết thúc.
-7. `<var>`, `model`, `<binder>` và `<evaluate>` phối hợp dữ liệu với điều khiển.
+1. `<flow>` describes the process and starting point.
+2. `<view-state>` represents a pause/wait point for the user.
+3. `<action-state>` represents a server-side execution step.
+4. `<decision-state>` picks a branch based on a condition.
+5. `<transition on="..." to="...">` describes an edge from its enclosing state to a target.
+6. `<end-state>` defines terminal nodes.
+7. `<var>`, `model`, `<binder>`, and `<evaluate>` coordinate data with control flow.
 
-Lưu ý: ở action-state `checkReservation`, method `checkStatus` cần được triển khai **chỉ tra cứu/đối soát**, không tạo booking mới. `statusUnknown` biểu thị thao tác ghi trước đó có thể đã commit nhưng kết quả chưa xác định; không nên tự động retry bằng request mới.
+Note: in the `checkReservation` `action-state`, the `checkStatus` method should be implemented to **only look up/reconcile**, never to create a new booking. `statusUnknown` indicates that a prior write may have committed with an uncertain result; never automatically retry with a new request.
 
-### 9.2. Vì sao không dùng controller if/else cho mọi bước?
+### 9.2. Why Not Use Controller `if`/`else` for Every Step?
 
-Một controller có thể tự điều hướng bằng `if (step == 2) ...` nhưng khi có nhiều nhánh back/cancel/retry, logic khó thấy và khó kiểm thử. Với Web Flow, mỗi transition được biểu diễn cạnh ngay trong định nghĩa; người đọc có thể lập bảng đường đi và xác nhận trạng thái đích.
+A controller can manually branch with `if (step == 2) ...`, but once there are many back/cancel/retry branches, the logic becomes hard to read and test. With Web Flow, every transition is represented as an explicit edge right in the definition; readers can tabulate paths and verify target states.
 
-## 10. Transition action và callback lifecycle của state
+## 10. Transition Actions and State Lifecycle Callbacks
 
-Transition không nhất thiết chỉ là một cạnh trống. Nó có thể chứa action được thực thi lúc chuyển:
+A transition does not have to be an empty edge. It can contain actions executed during the transition:
 
 ~~~xml
 <transition on="next" to="review">
@@ -517,9 +517,9 @@ Transition không nhất thiết chỉ là một cạnh trống. Nó có thể c
 </transition>
 ~~~
 
-Khi state nguồn xử lý event `next` và transition đó được chọn, action `prepare` chạy trong đường chuyển. Tuy nhiên, những tác vụ ghi nghiệp vụ quan trọng có nhiều outcome thường phù hợp với `action-state` riêng để diễn đạt nhánh phục hồi rõ ràng.
+When the source state processes `next` and that transition is selected, the `prepare` action runs during the transition. However, important business write operations with multiple outcomes are usually better placed in a dedicated `action-state` to express recovery branches clearly.
 
-State cũng có thể có action gắn với vòng đời:
+States can also have lifecycle-bound actions:
 
 ~~~xml
 <view-state id="chooseSlot" view="appointment/slot">
@@ -533,17 +533,17 @@ State cũng có thể có action gắn với vòng đời:
 </view-state>
 ~~~
 
-Đoạn này minh họa ý tưởng **entry/exit action**; các method là do ứng dụng cung cấp. Khi triển khai, cần đối chiếu vị trí phần tử với XSD phiên bản Web Flow cụ thể. Không đặt logic trả tiền/tạo booking trong action chỉ để chuẩn bị hiển thị, bởi state có thể được vào lại khi người dùng quay về.
+This snippet illustrates the **entry/exit action** concept; the methods are application-provided. When implementing, check element placement against the XSD for your specific Web Flow version. Never place payment/booking-creation logic inside an action meant only to prepare display data, because a state may be re-entered when the user goes back.
 
-### 10.1. Action trong definition khác callback của FlowExecutionListener
+### 10.1. Actions in Definitions vs. FlowExecutionListener Callbacks
 
-`on-entry` và `on-exit` là hành vi **được định nghĩa trong flow**. `FlowExecutionListener` là điểm quan sát/mở rộng của executor, có các callback vòng đời riêng.
+`on-entry` and `on-exit` are behaviors **defined inside the flow**. `FlowExecutionListener` is an executor observation/extension point with its own lifecycle callbacks.
 
-Nếu một action cần tạo event điều khiển transition, hãy dùng cơ chế action/event. Listener quan sát không nên tự ý sửa graph hoặc tạo booking khi một state được vào.
+If an action needs to emit an event controlling transitions, use the action/event mechanism. Observation listeners should not arbitrarily alter the graph or create bookings when a state is entered.
 
-## 11. Binding và validation ảnh hưởng transition thế nào?
+## 11. How Do Binding and Validation Affect Transitions?
 
-View-state có thể bind các field từ request trước khi cho event `next` đi qua transition. Mẫu:
+A `view-state` can bind request fields before letting the `next` event take a transition. Pattern:
 
 ~~~xml
 <view-state id="contact"
@@ -558,68 +558,68 @@ View-state có thể bind các field từ request trước khi cho event `next` 
 </view-state>
 ~~~
 
-Nếu email rỗng hoặc sai định dạng theo validator đã đăng ký, người dùng thường **ở lại `contact`** để sửa. Có transition `next` trong XML không có nghĩa mọi request chứa `_eventId=next` đều có quyền đi tiếp bất chấp lỗi binding/validation.
+If `email` is blank or malformed according to the registered validator, the user normally **stays at `contact`** to fix it. Having a `next` transition in XML does not mean every request with `_eventId=next` is allowed to proceed regardless of binding/validation errors.
 
-### 11.1. Lỗi form không phải event nghiệp vụ
+### 11.1. Form Errors Are Not Business Events
 
-| Input/tình huống | Tầng phát hiện | Phản hồi hợp lý |
+| Input/Scenario | Detection Layer | Sensible Response |
 | --- | --- | --- |
-| `email` thiếu | Binder/validator | Giữ contact, báo lỗi field |
-| `slotId` không đúng kiểu | Converter/binding | Giữ chooseSlot, báo lỗi field |
-| `slotId` hợp dạng nhưng đã hết chỗ | Service ở bước xác nhận | Event `slotUnavailable`, quay lại chooseSlot |
-| Quyền tạo lịch bị thu hồi | Security/service | Từ chối thao tác, không giả mạo outcome thành công |
-| Timeout ghi chưa xác định kết quả | Service/action | Event `statusUnknown`, cho đối soát |
+| Missing `email` | Binder/validator | Stay at `contact`, report field error |
+| `slotId` wrong type | Converter/binding | Stay at `chooseSlot`, report field error |
+| `slotId` valid format but full | Service at confirm step | `slotUnavailable` event, return to `chooseSlot` |
+| Booking permission revoked | Security/service | Deny operation, do not fake a success outcome |
+| Write timeout with uncertain result | Service/action | `statusUnknown` event, allow reconciliation |
 
-Điểm phân biệt là **event điều khiển** phản ánh một kết quả đã biết hoặc ý định từ form; **validation** bảo vệ việc chấp nhận dữ liệu trước khi transition thành công.
+The distinction is that **control events** reflect a known outcome or form intent; **validation** guards data acceptance before a transition succeeds.
 
-### 11.2. Back với `bind="false"`
+### 11.2. Back with `bind="false"`
 
-Nút Back/Cancel có thể cần hoạt động dù form đang không hợp lệ. `bind="false"` cho phép bỏ qua binding đối với transition phù hợp.
+Back/Cancel buttons often need to work even when the form is currently invalid. `bind="false"` skips binding on the matching transition.
 
-Tác dụng phụ cần lưu ý: những thay đổi người dùng vừa gõ nhưng chưa được bind **có thể bị bỏ** khi quay lại. Nếu sản phẩm cần giữ dữ liệu đó, thiết kế binding/validation trên Back phải được xác định riêng.
+Side effect to note: changes the user just typed that have not been bound **may be discarded** when going back. If the product requires preserving that data, binding/validation behavior on Back must be designed explicitly.
 
-## 12. Scope là dữ liệu; state là điều khiển
+## 12. Scopes Are Data; States Are Control
 
-Mô hình state/transition không tự giải quyết câu hỏi **dữ liệu nằm ở đâu**. Thông thường:
+The state/transition model does not by itself answer **where data lives**. Typically:
 
-| Scope | Ví dụ | Vòng đời khái quát |
+| Scope | Example | High-Level Lifecycle |
 | --- | --- | --- |
-| `requestScope` | Kết quả tra cứu tạm của một request | Ngắn trong lần xử lý |
-| `flashScope` | Thông báo ngắn hạn qua một chu kỳ điều hướng | Tùy vòng đời flash/render |
-| `viewScope` | Danh sách slot hiển thị ở chooseSlot | Gắn với view-state |
-| `flowScope` | AppointmentDraft, requestId nghiệp vụ | Qua nhiều state của execution |
-| `conversationScope` | Dữ liệu cần chia sẻ qua các flow session liên quan | Qua conversation theo cấu hình |
+| `requestScope` | Temporary lookup result for one request | Brief within a single processing pass |
+| `flashScope` | Short-lived notice across one navigation cycle | Follows flash/render lifecycle |
+| `viewScope` | Slot list shown at `chooseSlot` | Tied to the `view-state` |
+| `flowScope` | `AppointmentDraft`, business `requestId` | Across multiple states of the execution |
+| `conversationScope` | Data shared across related flow sessions | Across the conversation per configuration |
 
-`State` mô tả **đang ở bước nào**, còn scope dữ liệu trả lời **đã nhập gì, phải giữ bao lâu**.
+`State` describes **which step we are on**, whereas data scopes answer **what was entered and how long it must be kept**.
 
-Nếu ở `contact` nhấn Back về `chooseSlot`, transition cập nhật control state; bản nháp ở `flowScope` có thể giữ email đã nhập, nhưng phần dữ liệu chưa bind không tự được lưu.
+If at `contact` the user clicks Back to `chooseSlot`, the transition updates control state; the draft in `flowScope` may retain previously bound fields like email, while unbound edits are not automatically saved.
 
-### 12.1. Một flow có thể có nhiều execution đồng thời
+### 12.1. A Flow Can Have Multiple Concurrent Executions
 
-Hai tab khác nhau có thể tạo hai execution độc lập, hoặc cùng mang một execution key nếu người dùng nhân bản tab. Không lưu bản nháp vào một field static hoặc HTTP session chung chỉ mang tên `draft`, vì có thể gây lẫn dữ liệu giữa hành trình.
+Two different tabs can create two independent executions, or share an execution key if the user duplicates a tab. Never store a draft in a static field or a generic HTTP session attribute named `draft`, as that can mix data between journeys.
 
-### 12.2. Không cất entity đang attached trong flowScope
+### 12.2. Do Not Store Attached Entities in `flowScope`
 
-Flow execution có thể được snapshot/serialize theo repository. Nên giữ DTO nhỏ gọn, ID và dữ liệu cần thiết cho tương tác. Entity JPA đang attached, connection, stream hoặc kết quả query lớn không phù hợp làm state dài hạn của flow.
+Flow executions may be snapshotted/serialized depending on the repository. Keep compact DTOs, IDs, and data needed for interaction. Attached JPA entities, connections, streams, or large query results are unsuitable for long-lived flow state.
 
-## 13. Transition của subflow: kết quả từ một đồ thị khác
+## 13. Subflow Transitions: Outcomes from Another Graph
 
-Một flow cha có thể cần xác minh số điện thoại trước khi review:
+A parent flow may need to verify a phone number before `review`:
 
 ~~~mermaid
 flowchart TD
-    A["Flow cha: contact"] --> B["Flow cha: subflow-state verifyPhone"]
-    B --> C["Flow con: sendCode"]
-    C --> D["Flow con: enterCode"]
-    D -->|"đúng mã"| E(("Flow con: verified"))
-    D -->|"hủy"| F(("Flow con: cancelled"))
-    E -->|"outcome verified"| G["Flow cha: review"]
+    A["Parent flow: contact"] --> B["Parent flow: subflow-state verifyPhone"]
+    B --> C["Child flow: sendCode"]
+    C --> D["Child flow: enterCode"]
+    D -->|"valid code"| E(("Child flow: verified"))
+    D -->|"cancel"| F(("Child flow: cancelled"))
+    E -->|"outcome verified"| G["Parent flow: review"]
     F -->|"outcome cancelled"| A
 ~~~
 
-Flow con có đồ thị state/transition độc lập. Khi nó kết thúc, **outcome end-state** được dùng như event kết quả tại `subflow-state` của flow cha.
+The child flow has an independent state/transition graph. When it finishes, its **`end-state` outcome** is used as the result event at the parent flow's `subflow-state`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <subflow-state id="verifyPhone" subflow="verifyPhone">
@@ -629,115 +629,115 @@ Ví dụ:
 </subflow-state>
 ~~~
 
-Nếu flow con cần trả thêm dữ liệu, khai báo output/input mapping theo hợp đồng rõ ràng. Không giả định `flowScope` của flow con là cùng scope với flow cha hoặc dùng singleton bean để giữ dữ liệu người dùng.
+If the child flow needs to return additional data, declare output/input mappings with a clear contract. Do not assume the child flow's `flowScope` is the same scope as the parent's, and do not use singleton beans to hold user data.
 
-**Một end-state của flow con không tự kết thúc flow cha**; flow cha tiếp tục theo transition được khai báo tại subflow-state.
+**A child flow's `end-state` does not automatically end the parent flow**; the parent continues along the transition declared on `subflow-state`.
 
-## 14. Browser Back và snapshot: đừng nhầm với transition Back
+## 14. Browser Back and Snapshots: Do Not Confuse with the Back Transition
 
-Nút **Back của trình duyệt** điều khiển lịch sử điều hướng HTTP. Nút **Back của flow** gửi event `back` để lựa chọn transition:
+The **browser Back button** controls HTTP navigation history. The **flow Back button** sends a `back` event to select a transition:
 
 ~~~xml
 <transition on="back" to="chooseSlot" bind="false"/>
 ~~~
 
-Hai hành vi không đồng nghĩa:
+The two behaviors are not synonymous:
 
-- Browser Back có thể hiện trang cũ từ cache mà chưa gửi request lên server.
-- Trang cũ có thể mang execution key/snapshot cũ.
-- Repository có thể còn snapshot đó hoặc đã loại bỏ.
-- Nếu snapshot được khôi phục, execution có thể tiếp tục từ state cũ tùy cấu hình.
-- Nếu snapshot không còn, request không thể tiếp tục như dự kiến và cần đường phục hồi.
+- Browser Back may display an old page from cache without sending a request to the server.
+- An old page may carry an old execution key/snapshot.
+- The repository may still hold that snapshot or may have evicted it.
+- If the snapshot is restored, execution may resume from an older state depending on configuration.
+- If the snapshot is gone, the request cannot continue as expected and needs a recovery path.
 
-**Snapshot của flow không phải transaction rollback.** Một booking đã commit không bị hủy vì người dùng quay lại một trang HTML cũ.
+**A flow snapshot is not a transaction rollback.** A committed booking is not undone because the user navigated back to an older HTML page.
 
-### 14.1. Cần bảo vệ transition sau khi hoàn tất
+### 14.1. Protect Transitions After Completion
 
-Nếu người dùng gửi lại `confirm` từ một snapshot cũ, không được chỉ dựa vào việc flow đã tới `completed` để bảo đảm không tạo booking thứ hai. Service cần **idempotency** theo request ID nghiệp vụ, unique constraint và kiểm tra transaction phù hợp.
+If a user resubmits `confirm` from an old snapshot, never rely solely on the flow having reached `completed` to guarantee a second booking is not created. The service needs **idempotency** keyed by business request ID, unique constraints, and proper transaction checks.
 
-## 15. Thiết kế đồ thị dễ đọc và không tạo vòng lặp vô hạn
+## 15. Designing Readable Graphs Without Infinite Loops
 
-Một flow có thể chứa vòng lặp hợp lệ:
+A flow can contain valid cycles:
 
 ~~~text
 chooseSlot --next--> review --edit--> chooseSlot
 ~~~
 
-Người dùng chủ động sửa, nên vòng lặp qua view-state là hợp lý. Nhưng chuỗi action-state/decision-state như sau có thể nguy hiểm:
+The user is actively editing, so looping through a `view-state` makes sense. However, a chain of `action-state`/`decision-state` like this can be dangerous:
 
 ~~~text
 actionA --success--> actionB --success--> actionA
 ~~~
 
-Nếu không có điểm tạm dừng hay điều kiện thoát, engine có thể tiếp tục trong cùng một request cho tới khi gặp vấn đề thời gian/tài nguyên.
+Without a pause point or exit condition, the engine can keep running within the same request until hitting time/resource limits.
 
-### 15.1. Quy tắc thiết kế đồ thị
+### 15.1. Graph Design Rules
 
-1. Mỗi state có **tên diễn đạt mục đích**: `review`, `reserve`, `checkEligibility`.
-2. Mỗi event có **ý nghĩa nhất quán trong ngữ cảnh state**: `confirm`, `cancel`, `slotUnavailable`.
-3. Các action ghi được đặt ở state có outcome và đường phục hồi rõ ràng.
-4. Mọi state quan trọng đều có đường xử lý lỗi, Back hoặc Cancel khi nghiệp vụ cho phép.
-5. Các nhánh điều kiện phải có fallback phù hợp khi không thỏa.
-6. Các chu trình đồng bộ không được vô hạn.
-7. Không che logic quan trọng trong controller/listener ngoài đồ thị.
-8. Sau end-state, mọi tác vụ bền vững đã thành công phải được xác nhận bằng service/database, không phải chỉ bằng màn hình.
+1. Every state has a **purpose-revealing name**: `review`, `reserve`, `checkEligibility`.
+2. Every event has **consistent meaning within its state context**: `confirm`, `cancel`, `slotUnavailable`.
+3. Write actions live in states with clear outcomes and recovery paths.
+4. Every important state has error, Back, or Cancel paths where business rules allow.
+5. Conditional branches must have suitable fallbacks when false.
+6. Synchronous cycles must never be infinite.
+7. Do not hide critical logic in controllers/listeners outside the graph.
+8. After an `end-state`, any durable task that succeeded must be confirmed by the service/database, not merely by the screen.
 
-### 15.2. Một event có thể được đặt tên sai về mặt nghiệp vụ
+### 15.2. An Event Can Be Misnamed From a Business Perspective
 
-Ví dụ `on="success"` từ `reserve` dễ hiểu nhưng thiếu ngữ nghĩa nếu service có nhiều kết quả. Event `booked` nói rõ thao tác đã đạt điều gì; `slotUnavailable` nói rõ vì sao quay lại.
+For instance, `on="success"` from `reserve` is understandable yet lacks semantic clarity if the service has multiple results. `booked` clearly states what succeeded; `slotUnavailable` explains why it went back.
 
-Tuy nhiên, tên event chỉ hữu ích khi implementation thực sự **bảo đảm outcome** tương ứng. Không phát `booked` trước khi giao dịch được xác nhận bền vững.
+Still, an event name is only helpful when the implementation truly **guarantees the corresponding outcome**. Never emit `booked` before the transaction is durably confirmed.
 
-## 16. Bảo mật và transaction nằm ngoài đồ thị điều khiển
+## 16. Security and Transactions Live Outside the Control Graph
 
-Flow state graph tổ chức hành trình nhưng không tự bảo đảm an toàn. Một client có thể:
+A flow state graph organizes the journey, not security guarantees by itself. A client can:
 
-- Gửi event khác với nút hiển thị.
-- Sửa field ẩn của form.
-- Gửi lại POST từ snapshot cũ.
-- Cố gọi một execution đã hết hạn hoặc không thuộc mình.
+- Send an event other than the rendered button.
+- Tamper with hidden form fields.
+- Resubmit a POST from an old snapshot.
+- Try to invoke an expired execution or one belonging to another user.
 
-Do đó, ngoài transition, ứng dụng cần:
+Therefore, beyond transitions, the application needs:
 
-- Spring Security bảo vệ HTTP request, session và CSRF.
-- Kiểm tra quyền tại flow/state nếu dùng cơ chế Web Flow security phù hợp.
-- Service kiểm tra ownership, trạng thái tài nguyên và quyền của principal.
-- Transaction và idempotency để tránh tạo bản ghi trùng.
-- Phản hồi an toàn khi exception, timeout hoặc kết quả commit chưa chắc chắn.
+- Spring Security protecting HTTP requests, sessions, and CSRF.
+- Flow/state authorization checks if using Web Flow's security integration.
+- Service checks for ownership, resource status, and principal permissions.
+- Transactions and idempotency to avoid creating duplicate records.
+- Safe responses on exceptions, timeouts, or uncertain commit outcomes.
 
-**Đường đi hợp lệ trong đồ thị không phải bằng chứng người dùng được phép thực hiện nghiệp vụ.**
+**A valid path in the graph is not proof that the user is authorized to perform the business action.**
 
-### 16.1. Không coi `cancelled` là rollback
+### 16.1. Do Not Treat `cancelled` as a Rollback
 
-Khi user chọn Cancel, flow có thể đến `end-state cancelled`, nhưng không có bảo đảm các side effect đã xảy ra bị hoàn tác. Nếu đã tạo booking trước đó, cần một thao tác hủy riêng với quyền và policy rõ ràng.
+When the user chooses Cancel, the flow can reach `end-state cancelled`, with no guarantee that prior side effects are undone. If a booking was created earlier, an explicit cancellation operation with clear permissions and policies is required.
 
-## 17. Từ sơ đồ trạng thái đến bảng kiểm thử
+## 17. From State Diagram to Test Matrix
 
-Việc kiểm thử flow nên xuất phát từ **bảng chuyển trạng thái**. Với flow `appointment`:
+Flow testing should start from a **state transition table**. For the `appointment` flow:
 
-| State trước | Event/kết quả | State sau hoặc phản hồi mong đợi |
+| Previous State | Event/Result | Next State or Expected Response |
 | --- | --- | --- |
-| Chưa chạy | Start | chooseService |
-| chooseService | next hợp lệ | chooseSlot |
-| chooseService | cancel | cancelled |
-| chooseSlot | back | chooseService |
-| chooseSlot | next, slotId hợp lệ | contact |
-| chooseSlot | next, slotId sai định dạng | Giữ chooseSlot và báo lỗi |
-| contact | next, email sai | Giữ contact và báo lỗi field |
-| contact | next, dữ liệu hợp lệ, policy true | checkEligibility → review |
-| contact | next, policy false | checkEligibility → contact |
-| review | edit | chooseSlot |
-| review | confirm | reserve |
-| reserve | booked | completed |
-| reserve | slotUnavailable | chooseSlot |
-| reserve | statusUnknown | pending |
-| pending | check | checkReservation |
-| checkReservation | booked | completed |
-| checkReservation | pending | pending |
+| Not started | Start | `chooseService` |
+| `chooseService` | valid `next` | `chooseSlot` |
+| `chooseService` | `cancel` | `cancelled` |
+| `chooseSlot` | `back` | `chooseService` |
+| `chooseSlot` | `next`, valid `slotId` | `contact` |
+| `chooseSlot` | `next`, invalid `slotId` format | Stay on `chooseSlot` and report error |
+| `contact` | `next`, invalid `email` | Stay on `contact` and report field error |
+| `contact` | `next`, valid data, policy `true` | `checkEligibility` → `review` |
+| `contact` | `next`, policy `false` | `checkEligibility` → `contact` |
+| `review` | `edit` | `chooseSlot` |
+| `review` | `confirm` | `reserve` |
+| `reserve` | `booked` | `completed` |
+| `reserve` | `slotUnavailable` | `chooseSlot` |
+| `reserve` | `statusUnknown` | `pending` |
+| `pending` | `check` | `checkReservation` |
+| `checkReservation` | `booked` | `completed` |
+| `checkReservation` | `pending` | `pending` |
 
-Một test chỉ kiểm tra rằng giao diện review hiển thị **không chứng minh** action save chỉ chạy một lần, hoặc chỉ người có quyền được tạo booking.
+A test that only checks whether the review screen renders **does not prove** that the save action runs only once, or that only authorized users can create bookings.
 
-### 17.1. Flow-level test (pseudocode)
+### 17.1. Flow-Level Test (Pseudocode)
 
 ~~~text
 execution = startFlow("appointment")
@@ -760,57 +760,57 @@ execution = sendEvent(execution, "next", {
 assertCurrentState(execution, "review")
 ~~~
 
-Đây là **mã giả**, không phải API Java chạy nguyên văn. Khi triển khai phải sử dụng công cụ kiểm thử phù hợp với phiên bản SWF, khai báo mock/stub cho các bean service và bảo đảm validation thực sự được đăng ký.
+This is **pseudocode**, not runnable Java API code verbatim. When implementing, use the test utilities appropriate for your SWF version, configure mocks/stubs for service beans, and ensure validation is actually registered.
 
-### 17.2. Kiểm thử từng loại state
+### 17.2. Testing Each State Type
 
-| Loại | Nội dung cần kiểm thử |
+| Type | What to Test |
 | --- | --- |
-| View-state | Nhận đúng event, binder cho đúng field, validation giữ state khi lỗi |
-| Action-state | Kết quả service được chuyển thành Event đúng, không che exception |
-| Decision-state | Nhánh true/false dẫn đến đúng state, policy không có side effect |
-| Subflow-state | Input/output và outcome của flow con được map đúng |
-| End-state | Flow kết thúc với kết quả đã định nghĩa; không tự suy luận rollback |
+| `view-state` | Accepts right events, binder targets right fields, validation keeps state on error |
+| `action-state` | Service results map to the right `Event`, exceptions are not swallowed |
+| `decision-state` | `true`/`false` branches lead to right states, policy has no side effects |
+| `subflow-state` | Subflow inputs/outputs and outcomes map correctly |
+| `end-state` | Flow ends with defined outcome; do not infer automatic rollback |
 
-### 17.3. Integration test cho những điều đồ thị không tự bảo đảm
+### 17.3. Integration Tests for Things the Graph Alone Does Not Guarantee
 
-Kiểm tra riêng:
+Test separately:
 
-- Hai POST `confirm` với cùng request ID không tạo booking trùng.
-- Người dùng thiếu quyền không thể tạo booking dù gửi event hợp lệ.
-- Browser Back/Forward với execution key cũ được xử lý đúng theo repository.
-- Session hết hạn cho phản hồi phục hồi phù hợp.
-- Service trả kết quả chưa xác định dẫn tới bước tra cứu, không tự ghi lại.
-- Các flow khác nhau có bản nháp không lẫn dữ liệu.
+- Two `confirm` POSTs with the same request ID do not create duplicate bookings.
+- An unauthorized user cannot create a booking even by sending a valid event.
+- Browser Back/Forward with old execution keys behaves properly per the repository.
+- Session expiration returns an appropriate recovery response.
+- Service returning an uncertain outcome leads to the lookup step rather than auto-retrying writes.
+- Different flows maintain drafts without mixing data.
 
-## 18. Chẩn đoán khi flow đến sai state
+## 18. Diagnosing When a Flow Lands on the Wrong State
 
-Khi người dùng báo “nhấn Next nhưng không tới màn hình mong đợi”, hãy kiểm tra theo thứ tự:
+When users report "clicking Next doesn't go to the expected screen," check in order:
 
-1. **Định nghĩa flow nào đang chạy?** Flow ID có đúng không?
-2. **Execution nào được tiếp tục?** Execution key có hợp lệ và được repository khôi phục không?
-3. **State hiện tại là gì?** Có đúng với view mà browser đang hiển thị không?
-4. **Event nào thật sự được gửi?** `_eventId` hay nút `_eventId_next` có đúng tên?
-5. **Binding có thành công?** Field được phép bind có đúng kiểu và converter hợp lệ không?
-6. **Validation có chặn transition?** Có message nào gắn source field không?
-7. **State đó có transition cho event không?** Target ID có tồn tại không?
-8. **Có action/decision trước target không?** Chúng trả outcome hoặc nhánh gì?
-9. **Có exception chưa xử lý không?** Lỗi kỹ thuật khác với outcome nghiệp vụ.
-10. **Sau transition, có subflow hoặc redirect không?** Đừng đoán current state chỉ từ URL.
+1. **Which flow definition is running?** Is the flow ID right?
+2. **Which execution is being resumed?** Is the execution key valid and restored by the repository?
+3. **What is the current state?** Does it match the view the browser is showing?
+4. **Which event was actually sent?** Are `_eventId` or `_eventId_next` button names spelled correctly?
+5. **Did binding succeed?** Do allowed fields have valid types and converters?
+6. **Did validation block the transition?** Are there messages attached to source fields?
+7. **Does that state have a transition for the event?** Does the target ID exist?
+8. **Is there an action/decision before the target?** What outcome or branch did it return?
+9. **Was there an unhandled exception?** Technical errors differ from business outcomes.
+10. **After the transition, is there a subflow or redirect?** Do not guess the current state from the URL alone.
 
-Với dữ liệu nhạy cảm, log chỉ nên chứa **flow ID, state ID, event ID, outcome đã phân loại và correlation ID an toàn**, không log toàn bộ form/session hoặc token.
+For sensitive data, logs should include only **flow ID, state ID, event ID, categorized outcome, and a safe correlation ID**—never log entire forms/sessions or tokens.
 
-### 18.1. Test cả event không hợp lệ
+### 18.1. Test Invalid Events Too
 
-Nếu client ở `chooseSlot` cố gửi `confirm`, không được bỏ qua review và thực hiện `reserve`. Bản đồ chuyển trạng thái phải định nghĩa rõ những event được hỗ trợ ở từng state, và test phải xác minh thao tác ghi không chạy từ request sai.
+If a client at `chooseSlot` tries sending `confirm`, it must not skip `review` and execute `reserve`. The state transition map must explicitly define supported events per state, and tests must confirm write operations do not run from invalid requests.
 
-### 18.2. Khi action trả event không có transition
+### 18.2. When an Action Returns an Event With No Transition
 
-Giả sử Java đã thêm `statusUnknown` nhưng XML `reserve` vẫn chỉ khai báo `booked` và `slotUnavailable`. Flow không có đường đi tương ứng cho outcome mới. Đó là lỗi hợp đồng giữa code và definition; cần bổ sung transition và test.
+Suppose Java adds `statusUnknown`, yet the `reserve` XML still declares only `booked` and `slotUnavailable`. The flow has no path for the new outcome. That is a contract bug between code and definition; add the transition and a test.
 
-## 19. Bài thực hành: vẽ máy trạng thái cho checkout
+## 19. Practice Exercise: Drawing a State Machine for Checkout
 
-Thiết kế flow `checkout` gồm:
+Design a `checkout` flow consisting of:
 
 ~~~text
 cart → shipping → paymentReview → submitOrder → completed
@@ -818,20 +818,20 @@ cart → shipping → paymentReview → submitOrder → completed
   +----------- outOfStock ----------+
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định flow ID, start-state, các view-state, một action-state và hai end-state (`completed`, `cancelled`).
-2. Thêm event `next`, `back`, `cancel` và `confirm` tại đúng state.
-3. Thêm một decision-state kiểm tra địa chỉ giao hàng có hợp lệ trước `paymentReview`.
-4. Viết `<binder>` cho field địa chỉ và phương thức giao hàng; dữ liệu không hợp lệ phải giữ người dùng ở form.
-5. Dùng action-state `submitOrder` với outcome `placed`, `outOfStock`, `statusUnknown` và transition phù hợp.
-6. Tách subflow `verifyPhone` có outcome `verified` và `cancelled`; nêu rõ nhánh flow cha.
-7. Chỉ rõ dữ liệu nào giữ ở `flowScope`, dữ liệu nào dùng riêng `viewScope`.
-8. Phân tích browser Back sau khi đơn hàng đã được ghi: vì sao cần idempotency ở service?
-9. Lập bảng state–event–target cho ít nhất 12 trường hợp, gồm nhánh hợp lệ và lỗi.
-10. Viết pseudocode test với event `confirm` gửi sai state, validation thất bại và submit trùng.
+1. Define the flow ID, start-state, view-states, an action-state, and two end-states (`completed`, `cancelled`).
+2. Add `next`, `back`, `cancel`, and `confirm` events in the proper states.
+3. Add a decision-state checking whether the shipping address is valid before `paymentReview`.
+4. Write a `<binder>` for address and delivery method fields; invalid data must keep the user on the form.
+5. Use `action-state` `submitOrder` with outcomes `placed`, `outOfStock`, `statusUnknown` and matching transitions.
+6. Extract a `verifyPhone` subflow with outcomes `verified` and `cancelled`; specify the parent flow branches.
+7. Specify which data lives in `flowScope` and which belongs in `viewScope`.
+8. Analyze browser Back after an order has been saved: why is service-level idempotency needed?
+9. Build a state–event–target table for at least 12 cases, including valid and error branches.
+10. Write test pseudocode for `confirm` sent from the wrong state, validation failure, and duplicate submission.
 
-**Gợi ý đồ thị:**
+**Graph Hint:**
 
 ~~~mermaid
 flowchart TD
@@ -848,21 +848,21 @@ flowchart TD
     Q -->|"pending"| P
 ~~~
 
-**Tiêu chí đạt:** sơ đồ mô tả rõ trách nhiệm của state và transition; action ghi chỉ chạy sau event đúng; điều kiện và validation không bị nhầm với exception; mọi outcome đều có đường phục hồi; service vẫn bảo vệ transaction và quyền truy cập độc lập với flow.
+**Acceptance Criteria:** the diagram clearly describes state and transition responsibilities; the write action only runs after the right event; conditions and validation are not confused with exceptions; every outcome has a recovery path; services still enforce transactions and authorization independently of the flow.
 
-## 20. Tổng kết và câu hỏi ôn tập
+## 20. Summary and Review Questions
 
-Trong kiến trúc Spring Web Flow, **state** biểu diễn những vị trí/bước của một hành trình, còn **transition** là quy tắc chuyển từ state nguồn tới state đích khi event hoặc điều kiện tương ứng được xử lý. **FlowDefinition** là sơ đồ điều khiển dùng chung, **FlowExecution** là một lần chạy với current state và dữ liệu riêng. **FlowExecutor** thực thi sơ đồ đó, còn **repository** hỗ trợ lưu/khôi phục execution qua nhiều HTTP request.
+In Spring Web Flow's architecture, **states** represent positions/steps of a journey, and **transitions** are rules moving from a source state to a target state when a corresponding event or condition is processed. **`FlowDefinition`** is the shared control graph, **`FlowExecution`** is a single run with its own current state and data. **`FlowExecutor`** drives that graph, while the **repository** saves/restores executions across multiple HTTP requests.
 
-Các loại state có vai trò khác nhau: `view-state` chờ người dùng, `action-state` gọi logic phía server, `decision-state` rẽ nhánh, `subflow-state` gọi flow con và `end-state` kết thúc. Binding/validation, scope, security và transaction phối hợp với đồ thị nhưng không đồng nghĩa với điều hướng.
+Each state type plays a distinct role: `view-state` waits for the user, `action-state` invokes server-side logic, `decision-state` branches conditionally, `subflow-state` invokes a child flow, and `end-state` completes. Binding/validation, scopes, security, and transactions work alongside the graph, though they are not synonymous with navigation.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-1. Vì sao gọi `view-state` là “một trang” chưa đủ chính xác để mô tả toàn bộ state trong Web Flow?
-2. Cùng event `next` ở `chooseService` và `chooseSlot` có thể đi tới hai target khác nhau vì sao?
-3. Một HTTP request có thể đi qua `review → reserve → completed` mà không cần ba request không?
-4. `FlowDefinition` và `FlowExecution` khác nhau như thế nào khi có hai người dùng?
-5. Vì sao dữ liệu form sai định dạng không nên được xem như event `slotUnavailable`?
-6. Outcome của subflow được flow cha xử lý tại loại state nào?
-7. Vì sao Browser Back không mặc định tương đương transition `on="back"`?
-8. Nếu đồ thị đi đúng đường nhưng service tạo hai booking khi retry, vấn đề nằm ở trách nhiệm nào?
+1. Why is calling a `view-state` "a page" insufficient to describe all states in Web Flow?
+2. Why can the same `next` event at `chooseService` and `chooseSlot` go to two different targets?
+3. Can one HTTP request pass through `review → reserve → completed` without needing three requests?
+4. How do `FlowDefinition` and `FlowExecution` differ when there are two users?
+5. Why should malformed form data not be treated as a `slotUnavailable` event?
+6. At which state type does a parent flow handle a subflow's outcome?
+7. Why is Browser Back not equivalent to a `on="back"` transition by default?
+8. If the graph takes the right path yet the service creates two bookings on retry, whose responsibility is the bug?

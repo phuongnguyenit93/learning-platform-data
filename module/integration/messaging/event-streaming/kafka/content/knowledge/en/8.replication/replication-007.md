@@ -1,16 +1,16 @@
-# Unclean leader election và đánh đổi mất dữ liệu
+# Unclean leader election and data loss trade-offs
 
-Kafka dùng replication để giữ nhiều bản sao của partition trên các broker. Khi leader của partition gặp sự cố, controller cần chọn một replica khác làm leader để producer và consumer tiếp tục hoạt động. Lựa chọn an toàn nhất là một replica đang thuộc ISR (In-Sync Replicas), vì replica này được xem là đã theo kịp leader theo tiêu chí đồng bộ của Kafka.
+Kafka uses replication to keep multiple copies of a partition across brokers. When a partition's leader fails, the controller must elect another replica as leader so producers and consumers can continue operating. The safest choice is a replica currently in the ISR (In-Sync Replicas), because that replica is considered to have kept up with the leader under Kafka's synchronization criteria.
 
-Nếu không còn replica thuộc ISR nào có thể trở thành leader, Kafka phải đối mặt với một quyết định: giữ partition offline để chờ replica đồng bộ quay lại, hay cho phép một replica đã tụt hậu trở thành leader để khôi phục khả năng phục vụ. Cơ chế thứ hai được gọi là **unclean leader election**. Nó có thể giúp hệ thống hoạt động trở lại nhanh hơn, nhưng có nguy cơ làm mất những record đã tồn tại trên leader cũ mà replica được chọn không có.
+If no ISR replica is available to become leader, Kafka faces a decision: keep the partition offline waiting for an in-sync replica to return, or allow a lagging replica to become leader to restore service. The latter mechanism is called **unclean leader election**. It can restore system availability faster, but it risks losing records that existed on the old leader and are missing from the elected replica.
 
-Đây là đánh đổi giữa availability và durability. Cấu hình phù hợp phụ thuộc mức độ quan trọng của dữ liệu, khả năng chấp nhận mất sự kiện và yêu cầu thời gian khôi phục của từng topic.
+This is a trade-off between availability and durability. The right configuration depends on data criticality, tolerance for losing events, and recovery time requirements for each topic.
 
-## 1. Leader, follower và ISR
+## 1. Leader, followers, and ISR
 
-Mỗi partition có một replica leader và có thể có nhiều follower replica. Producer gửi record đến leader. Follower sao chép dữ liệu từ leader để duy trì bản sao.
+Each partition has one leader replica and can have multiple follower replicas. Producers send records to the leader. Followers copy data from the leader to maintain replicas.
 
-Ví dụ topic payments có replication factor bằng 3:
+For example, topic `payments` has a replication factor of 3:
 
 ~~~text
 Partition payments-0
@@ -20,13 +20,13 @@ Broker 2: Follower
 Broker 3: Follower
 ~~~
 
-Replication factor 3 nghĩa là partition có ba replica được gán trên các broker. Nó không có nghĩa cả ba replica luôn có cùng dữ liệu tại mọi thời điểm.
+Replication factor 3 means the partition has three replicas assigned across brokers. It does not mean all three replicas hold identical data at every instant.
 
-### 1.1. ISR là gì?
+### 1.1. What is ISR?
 
-ISR là tập hợp các replica đang theo kịp leader theo tiêu chí đồng bộ của Kafka. ISR có thể thay đổi khi broker mất kết nối, follower sao chép chậm hoặc follower bắt kịp trở lại.
+ISR is the set of replicas currently keeping up with the leader under Kafka's synchronization criteria. The ISR can change when brokers lose connectivity, followers copy slowly, or followers catch back up.
 
-Ví dụ:
+Example:
 
 ~~~text
 Replica assignment: [Broker 1, Broker 2, Broker 3]
@@ -34,137 +34,137 @@ Current ISR:        [Broker 1, Broker 2]
 Out of ISR:         [Broker 3]
 ~~~
 
-Broker 3 vẫn là replica được gán cho partition, nhưng hiện không thuộc ISR. Nó có thể đang chậm hoặc đã mất kết nối đủ lâu để bị loại khỏi ISR.
+Broker 3 is still assigned to the partition, but is currently not in the ISR. It may be lagging or disconnected long enough to have been removed from the ISR.
 
-ISR không phải danh sách tất cả broker đang chạy. Nó là danh sách replica đủ điều kiện được xem là đồng bộ với leader tại thời điểm đó.
+ISR is not a list of all running brokers. It is the list of replicas eligible to be considered synchronized with the leader at that time.
 
-### 1.2. Log End Offset và High Watermark
+### 1.2. Log End Offset and High Watermark
 
-Hai khái niệm giúp hiểu vì sao một replica có thể bị tụt hậu:
+Two concepts explain why a replica can lag behind:
 
-- **Log End Offset (LEO):** vị trí offset tiếp theo mà replica có thể append. LEO cho biết log của replica đã ghi đến đâu.
-- **High Watermark (HW):** mốc offset mà Kafka xem là đã được replicate đầy đủ theo trạng thái ISR; record nằm dưới HW được xem là committed trong log.
+- **Log End Offset (LEO):** the next offset position a replica can append to. LEO indicates how far the replica's log has written.
+- **High Watermark (HW):** the offset boundary Kafka considers fully replicated per ISR state; records below HW are considered committed in the log.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Replica | LEO | Diễn giải |
+| Replica | LEO | Interpretation |
 |---|---:|---|
-| Leader Broker 1 | 106 | Leader đã append đến offset 105 |
-| Follower Broker 2 | 106 | Follower đã theo kịp leader |
-| Follower Broker 3 | 102 | Follower mới append đến offset 101 |
+| Leader Broker 1 | 106 | Leader has appended up to offset 105 |
+| Follower Broker 2 | 106 | Follower has kept up with the leader |
+| Follower Broker 3 | 102 | Follower has only appended up to offset 101 |
 
-Nếu Broker 1 và Broker 2 thuộc ISR, còn Broker 3 ở ngoài ISR, HW được xác định dựa trên tiến độ của các replica trong ISR. Những record leader đã append nhưng chưa được replicate đến các replica cần thiết có thể chưa được xem là committed.
+If Broker 1 and Broker 2 belong to the ISR while Broker 3 is out of ISR, HW is determined based on the progress of replicas in the ISR. Records the leader has appended that have not yet replicated to required replicas may not yet be considered committed.
 
-Các giá trị trên chỉ để minh họa mối quan hệ giữa LEO và HW; cách tính và các mốc offset nội bộ cần được hiểu theo protocol của phiên bản Kafka đang dùng.
+These values illustrate only the relationship between LEO and HW; exact calculations and internal offset markers must be understood per the protocol of the Kafka version in use.
 
-## 2. Clean leader election và unclean leader election
+## 2. Clean leader election and unclean leader election
 
-Khi leader dừng hoạt động, controller điều phối việc chọn leader mới.
+When the leader stops operating, the controller coordinates choosing a new leader.
 
 ### 2.1. Clean leader election
 
-Clean leader election chọn một replica thuộc ISR làm leader mới. Replica này được xem là đã theo kịp log theo tiêu chí ISR, do đó giảm nguy cơ mất các record đã được xác nhận là committed.
+Clean leader election picks a replica belonging to the ISR as the new leader. That replica is considered caught up with the log per ISR criteria, reducing the risk of losing records previously confirmed committed.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước sự cố:
+Before failure:
   Broker 1: Leader,   LEO 106
-  Broker 2: Follower, LEO 106, thuộc ISR
-  Broker 3: Follower, LEO 102, ngoài ISR
+  Broker 2: Follower, LEO 106, in ISR
+  Broker 3: Follower, LEO 102, out of ISR
 
-Broker 1 dừng:
-  Broker 2 còn hoạt động và thuộc ISR
-  -> Broker 2 có thể được bầu làm leader mới
+Broker 1 stops:
+  Broker 2 is active and in ISR
+  -> Broker 2 can be elected as the new leader
 ~~~
 
-Broker 2 có dữ liệu cần thiết để tiếp tục phục vụ partition theo log đã được đồng bộ. Broker 3 có thể tiếp tục làm follower và bắt kịp leader mới sau khi kết nối trở lại.
+Broker 2 has the data required to continue serving the partition from the synchronized log. Broker 3 can remain a follower and catch up with the new leader once reconnected.
 
-Clean election ưu tiên tính nhất quán và durability. Nếu không có replica ISR nào khả dụng, partition có thể phải ở trạng thái offline để chờ phục hồi.
+Clean election prioritizes consistency and durability. If no ISR replica is available, the partition may have to stay offline awaiting recovery.
 
 ### 2.2. Unclean leader election
 
-Unclean leader election cho phép chọn một replica ngoài ISR làm leader khi không có replica ISR nào khả dụng.
+Unclean leader election permits selecting an out-of-ISR replica as leader when no ISR replica is available.
 
-Replica ngoài ISR có thể thiếu các record mà leader cũ đã ghi. Khi nó trở thành leader, log của partition tiếp tục từ trạng thái dữ liệu mà replica đó đang có. Những record chỉ tồn tại trên các replica cũ có thể bị mất khỏi lịch sử đang hoạt động.
+An out-of-ISR replica may be missing records written by the old leader. When it becomes leader, the partition's log continues from whatever data that replica holds. Records that existed only on old replicas can be lost from the active history.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước sự cố:
+Before failure:
   Broker 1: Leader,   LEO 106
-  Broker 2: Follower, LEO 106, thuộc ISR
-  Broker 3: Follower, LEO 102, ngoài ISR
+  Broker 2: Follower, LEO 106, in ISR
+  Broker 3: Follower, LEO 102, out of ISR
 
-Sự cố:
-  Broker 1 và Broker 2 không thể truy cập
-  Broker 3 là replica duy nhất còn hoạt động
+Failure:
+  Broker 1 and Broker 2 are unreachable
+  Broker 3 is the only remaining active replica
 
-Nếu unclean leader election được bật:
-  Broker 3 có thể được bầu làm leader mới
-  Các record từ offset 102 trở đi không có trên Broker 3
-  -> Các record đó có nguy cơ bị mất khỏi log hiện hành
+If unclean leader election is enabled:
+  Broker 3 can be elected as the new leader
+  Records from offset 102 onward are missing on Broker 3
+  -> Those records risk being lost from the active log
 ~~~
 
-Nếu Broker 1 hoặc Broker 2 sau đó quay lại, chúng phải đồng bộ theo leader mới. Phần log không khớp có thể bị truncate trong quá trình follower bắt kịp. Vì thế, không thể mặc định rằng record cũ sẽ tự xuất hiện trở lại chỉ vì broker cũ đã khởi động.
+If Broker 1 or Broker 2 later returns, they must synchronize with the new leader. Conflicting log portions may be truncated while followers catch up. Consequently, never assume old records will automatically reappear just because the old broker started back up.
 
-### 2.3. So sánh hai cơ chế
+### 2.3. Comparing the two mechanisms
 
-| Tiêu chí | Clean leader election | Unclean leader election |
+| Criterion | Clean leader election | Unclean leader election |
 |---|---|---|
-| Replica được chọn | Replica thuộc ISR | Có thể chọn replica ngoài ISR |
-| Điều kiện | Có replica ISR đủ điều kiện và khả dụng | Không có replica ISR khả dụng |
-| Khả năng phục vụ | Có thể phải chờ replica ISR quay lại | Có thể khôi phục partition sớm hơn |
-| Nguy cơ mất record đã ghi | Thấp hơn, theo bảo đảm replication và ISR | Có thể cao nếu replica mới thiếu record |
-| Ưu tiên | Durability và tính nhất quán | Availability |
-| Trạng thái khi không có ISR khả dụng | Partition có thể offline | Có thể dùng replica tụt hậu |
+| Elected replica | Replica belonging to ISR | Can select a replica outside ISR |
+| Condition | An eligible ISR replica is available | No ISR replica is available |
+| Availability | May have to wait for an ISR replica to return | Can bring partition back sooner |
+| Risk of losing written records | Lower, aligned with replication and ISR guarantees | Can be high if the new replica lacks records |
+| Priority | Durability and consistency | Availability |
+| State when no ISR is available | Partition may remain offline | Can use lagging replica |
 
-Clean election không có nghĩa mọi record mà ứng dụng từng gửi đều chắc chắn tồn tại. Nó bảo vệ dữ liệu theo trạng thái replication và xác nhận của Kafka. Producer config, ISR, min.insync.replicas và thời điểm sự cố vẫn ảnh hưởng đến mức bảo đảm.
+Clean election does not mean every record an application ever sent is guaranteed to exist. It protects data according to Kafka's replication and confirmation state. Producer settings, ISR, `min.insync.replicas`, and failure timing still shape actual guarantees.
 
-## 3. Cấu hình unclean.leader.election.enable
+## 3. Configuring `unclean.leader.election.enable`
 
-Cấu hình broker **unclean.leader.election.enable** quyết định Kafka có cho phép bầu leader từ replica ngoài ISR trong trường hợp không có replica ISR khả dụng hay không.
+The broker configuration **unclean.leader.election.enable** determines whether Kafka allows electing a leader from out-of-ISR replicas when no ISR replica is available.
 
 ~~~properties
-# Ưu tiên durability: không bầu leader ngoài ISR
+# Prioritize durability: do not elect an out-of-ISR leader
 unclean.leader.election.enable=false
 ~~~
 
-Khi đặt false:
+When set to `false`:
 
-- Kafka chỉ sử dụng replica thuộc ISR cho leader election thông thường.
-- Nếu không có replica ISR nào khả dụng, partition có thể ở trạng thái offline.
-- Partition sẽ chờ replica đồng bộ quay lại hoặc được phục hồi theo quy trình vận hành.
-- Hệ thống tránh việc chủ động chọn một bản sao đã tụt hậu chỉ để khôi phục phục vụ.
+- Kafka uses only replicas in the ISR for normal leader election.
+- If no ISR replica is available, the partition may enter an offline state.
+- The partition waits for a synchronized replica to return or be recovered through operational procedures.
+- The system avoids actively selecting a lagging copy solely to restore service.
 
-Khi đặt true:
+When set to `true`:
 
-- Kafka có thể chọn replica ngoài ISR nếu không có replica ISR nào khả dụng.
-- Partition có thể phục vụ trở lại sớm hơn.
-- Dữ liệu đã có trên leader cũ nhưng không có trên replica được chọn có thể bị mất.
-- Consumer có thể quan sát lịch sử bị rút ngắn hoặc khác với log trước sự cố.
+- Kafka can choose an out-of-ISR replica if no ISR replica is available.
+- The partition may resume serving earlier.
+- Data present on the old leader but absent on the elected replica can be lost.
+- Consumers may observe a shortened history or a different log than before the outage.
 
-Trong các phiên bản Kafka hiện đại, false thường là giá trị mặc định, nhưng phải kiểm tra cấu hình hiệu lực của broker và phiên bản đang vận hành. Đây là cấu hình ở cấp broker/cluster, không phải một thuộc tính message hoặc một lựa chọn riêng trong từng lần gửi record.
+In modern Kafka versions, `false` is typically the default, though you must check the effective broker configuration and running version. This is a broker/cluster-level (and topic-overridable) configuration, not a message attribute or a per-send producer option.
 
-Không nên bật unclean election chỉ để loại bỏ cảnh báo partition offline. Trước khi thay đổi, cần xác định rõ dữ liệu nào có thể mất và ai chấp nhận rủi ro nghiệp vụ đó.
+Do not enable unclean election simply to silence offline partition alerts. Before changing it, clearly identify which data could be lost and who accepts that business risk.
 
-## 4. Mối quan hệ giữa acks, min.insync.replicas và unclean election
+## 4. Relationship between `acks`, `min.insync.replicas`, and unclean election
 
-Ba cấu hình này thường được nhắc cùng nhau, nhưng chúng giải quyết các vấn đề khác nhau:
+These three configurations are often discussed together, yet they solve different problems:
 
-- **acks:** producer yêu cầu mức xác nhận nào khi ghi record.
-- **min.insync.replicas:** broker yêu cầu tối thiểu bao nhiêu replica trong ISR cho một lần ghi với acks=all.
-- **unclean.leader.election.enable:** quyết định có được bầu leader từ replica ngoài ISR khi không còn replica ISR khả dụng hay không.
+- **acks:** what confirmation level the producer requires when writing records.
+- **min.insync.replicas:** the minimum number of replicas the broker requires in the ISR for a write with `acks=all`.
+- **unclean.leader.election.enable:** whether a leader may be elected from an out-of-ISR replica when no ISR replica remains available.
 
-### 4.1. acks=all không có nghĩa mọi replica được gán đều phải xác nhận
+### 4.1. `acks=all` does not mean every assigned replica must confirm
 
-Với acks=all, producer chờ các replica trong ISR đáp ứng điều kiện xác nhận của Kafka. Nó không chờ mọi replica từng được gán cho partition, kể cả replica đã nằm ngoài ISR.
+With `acks=all`, the producer waits for replicas in the ISR to satisfy Kafka confirmation conditions. It does not wait for every replica ever assigned to the partition, including replicas already outside the ISR.
 
-Ví dụ replication factor là 3 nhưng ISR chỉ còn Broker 1 và Broker 2. Với acks=all, việc xác nhận ghi dựa trên tập ISR hiện tại, không phải bắt buộc Broker 3 ngoài ISR phải xác nhận.
+For example, replication factor is 3, yet ISR contains only Broker 1 and Broker 2. With `acks=all`, write confirmation relies on the current ISR set, without requiring out-of-ISR Broker 3 to confirm.
 
-### 4.2. min.insync.replicas đặt ngưỡng an toàn cho ghi
+### 4.2. `min.insync.replicas` sets a safety threshold for writes
 
-Giả sử:
+Suppose:
 
 ~~~text
 replication.factor = 3
@@ -172,110 +172,110 @@ min.insync.replicas = 2
 producer acks = all
 ~~~
 
-Khi ISR còn hai replica, broker có thể chấp nhận ghi với acks=all. Nếu ISR giảm còn một replica, broker từ chối ghi vì không đạt min.insync.replicas.
+When two replicas remain in the ISR, the broker can accept writes with `acks=all`. If the ISR shrinks to one replica, the broker rejects writes because `min.insync.replicas` is not met.
 
-Điều này giúp tránh tiếp tục xác nhận các lần ghi mới khi số bản sao đồng bộ đã xuống dưới ngưỡng được chọn.
+This avoids continuing to acknowledge new writes once synchronized copies drop below the chosen threshold.
 
-Tuy nhiên, min.insync.replicas không phải cơ chế ngăn unclean leader election. Nó kiểm soát điều kiện ghi, còn unclean election kiểm soát lựa chọn leader khi không còn replica ISR khả dụng.
+However, `min.insync.replicas` is not a mechanism that prevents unclean leader election. It controls write admission, whereas unclean election controls leader selection when no ISR replica remains available.
 
-### 4.3. Các cấu hình phối hợp với nhau
+### 4.3. How the configurations work together
 
-| Producer acks | min.insync.replicas | Unclean election | Ý nghĩa vận hành |
+| Producer acks | min.insync.replicas | Unclean election | Operational meaning |
 |---|---:|---|---|
-| all | 2 | false | Ưu tiên durability; từ chối ghi khi ISR dưới 2 và giữ partition offline nếu không còn ISR khả dụng |
-| all | 2 | true | Ghi vẫn yêu cầu ít nhất 2 ISR, nhưng khi mọi ISR không khả dụng, replica ngoài ISR có thể được bầu và dữ liệu có thể mất |
-| 1 | 1 | false | Producer chỉ chờ leader; vẫn tránh bầu replica ngoài ISR nhưng record có thể chưa được follower replicate khi leader lỗi |
-| 1 | 1 | true | Ưu tiên availability cao hơn; cả xác nhận ghi và leader election đều có thể chấp nhận mức bảo vệ dữ liệu thấp hơn |
+| all | 2 | false | Prioritizes durability; rejects writes when ISR is below 2 and keeps partition offline if no ISR is available |
+| all | 2 | true | Writes still require at least 2 ISR, but when all ISR become unavailable, an out-of-ISR replica can be elected and data may be lost |
+| 1 | 1 | false | Producer waits only for leader; still avoids electing out-of-ISR replicas, though un-replicated records can be lost on leader failure |
+| 1 | 1 | true | Prioritizes higher availability; both write confirmation and leader election accept lower data protection |
 
-Với topic quan trọng, một cấu hình thường được cân nhắc là replication factor 3, acks=all, min.insync.replicas=2 và unclean leader election tắt. Đây là một cấu hình nền tảng, không thay thế việc phân bố replica trên các broker và failure domain độc lập.
+For critical topics, a commonly considered baseline is replication factor 3, `acks=all`, `min.insync.replicas=2`, and unclean leader election disabled. This is a foundational setup and does not replace placing replicas across independent brokers and failure domains.
 
-Ngay cả khi dùng acks=all và min.insync.replicas=2, nếu mọi replica từng xác nhận record đều bị mất hoặc không thể khôi phục, dữ liệu vẫn có thể mất. Không có cấu hình replication nào thay thế được backup, kế hoạch phục hồi và quy trình bảo vệ dữ liệu.
+Even with `acks=all` and `min.insync.replicas=2`, if all replicas that ever acknowledged a record are lost or unrecoverable, data can still be lost. No replication setting replaces backups, recovery plans, and data protection processes.
 
-## 5. Kịch bản mất dữ liệu chi tiết
+## 5. Detailed data loss scenario
 
-Xét partition orders-0 có ba replica:
+Consider partition `orders-0` with three replicas:
 
-| Broker | Vai trò trước sự cố | Trạng thái log |
+| Broker | Pre-failure role | Log state |
 |---|---|---|
-| Broker 1 | Leader | Có các record đến offset 105 |
-| Broker 2 | Follower, thuộc ISR | Đã replicate đến offset 105 |
-| Broker 3 | Follower, ngoài ISR | Chỉ có record đến offset 101 |
+| Broker 1 | Leader | Has records up to offset 105 |
+| Broker 2 | Follower, in ISR | Replicated up to offset 105 |
+| Broker 3 | Follower, out of ISR | Only has records up to offset 101 |
 
-Giả sử producer gửi record đến offset 105 với acks=all khi Broker 1 và Broker 2 đang thuộc ISR. Record được xác nhận sau khi các replica trong ISR đáp ứng điều kiện ghi.
+Suppose a producer sends records up to offset 105 with `acks=all` while Broker 1 and Broker 2 are in the ISR. The records are acknowledged once the replicas in the ISR satisfy write conditions.
 
-Sau đó:
+Afterward:
 
-1. Broker 1 gặp sự cố phần cứng.
-2. Broker 2 cũng mất kết nối hoặc không thể phục hồi.
-3. Broker 3 là replica duy nhất còn hoạt động nhưng đang ngoài ISR.
-4. Nếu unclean election tắt, partition ở trạng thái offline và chờ replica ISR phục hồi.
-5. Nếu unclean election bật, Broker 3 có thể được bầu làm leader.
-6. Log mới của partition chỉ có dữ liệu đến offset 101; các record 102-105 không có trên leader mới.
+1. Broker 1 suffers a hardware failure.
+2. Broker 2 also loses connectivity or becomes unrecoverable.
+3. Broker 3 is the only active replica remaining, yet it is out of ISR.
+4. If unclean election is disabled, the partition stays offline waiting for an ISR replica to recover.
+5. If unclean election is enabled, Broker 3 can be elected leader.
+6. The partition's new log contains data only up to offset 101; records 102–105 are absent on the new leader.
 
 ~~~mermaid
 flowchart TD
-    A["Trước sự cố<br/>B1 và B2 thuộc ISR<br/>B3 bị tụt hậu"] --> B["B1 và B2 mất khả năng phục vụ"]
+    A["Before failure<br/>B1 and B2 in ISR<br/>B3 lagging behind"] --> B["B1 and B2 become unavailable"]
     B --> C{"Unclean leader election?"}
-    C -->|false| D["Không bầu B3<br/>Partition offline<br/>Chờ ISR phục hồi"]
-    C -->|true| E["Bầu B3 ngoài ISR"]
-    E --> F["Partition hoạt động trở lại"]
-    F --> G["Các record B3 chưa có<br/>có thể mất khỏi log hiện hành"]
+    C -->|false| D["Do not elect B3<br/>Partition offline<br/>Wait for ISR recovery"]
+    C -->|true| E["Elect out-of-ISR B3"]
+    E --> F["Partition resumes operating"]
+    F --> G["Records missing on B3<br/>may be lost from active log"]
 ~~~
 
-Đây là ví dụ minh họa cho một lần mất đồng thời các replica đã đồng bộ. Trong vận hành thực tế, cần kiểm tra log end offset, high watermark, replica state và lịch sử acknowledgement để xác định chính xác phạm vi dữ liệu bị ảnh hưởng.
+This illustrates a simultaneous loss of all synchronized replicas. In real operations, inspect log end offsets, high watermarks, replica states, and acknowledgement history to determine the exact scope of affected data.
 
-### 5.1. Record đã được producer xác nhận có thể vẫn mất không?
+### 5.1. Can a record already acknowledged to the producer still be lost?
 
-Có. acks=all chỉ chờ các replica thuộc ISR tại thời điểm ghi. Nếu toàn bộ các replica đã xác nhận record sau đó đều không khả dụng, và một replica ngoài ISR được chọn làm leader, record có thể không còn trong log hiện hành.
+Yes. `acks=all` only waits for replicas in the ISR at write time. If every replica that acknowledged the record subsequently becomes unavailable and an out-of-ISR replica is elected leader, the record may no longer exist in the active log.
 
-Đó là lý do cần phân biệt:
+That is why you must distinguish:
 
-- **Producer acknowledgement:** producer nhận xác nhận rằng điều kiện ghi đã được đáp ứng.
-- **Replication factor:** số replica được gán cho partition.
-- **ISR:** các replica hiện được xem là đồng bộ.
-- **Unclean election:** cho phép chọn một replica ngoài ISR khi không còn lựa chọn ISR khả dụng.
+- **Producer acknowledgement:** the producer received confirmation that write conditions were met.
+- **Replication factor:** number of replicas assigned to the partition.
+- **ISR:** replicas currently considered synchronized.
+- **Unclean election:** allowing selection of an out-of-ISR replica when no ISR choice remains available.
 
-Không nên diễn giải acks=all là bảo đảm tuyệt đối chống mất dữ liệu trong mọi tổ hợp sự cố.
+Do not interpret `acks=all` as an absolute guarantee against data loss across every combination of failures.
 
-### 5.2. Consumer có thể nhìn thấy điều gì?
+### 5.2. What might consumers observe?
 
-Sau unclean election, consumer có thể gặp một số tình huống:
+After an unclean election, consumers can encounter several situations:
 
-- Những record từng có trong log leader cũ không còn được đọc từ leader mới.
-- Log end offset mới có thể thấp hơn log end offset của leader cũ.
-- Committed offset của consumer group có thể vượt quá log end offset mới và dẫn đến OffsetOutOfRangeException.
-- Nếu offset vẫn nằm trong phạm vi log mới, consumer có thể tiếp tục mà không tự biết rằng một số record ở giữa lịch sử đã mất.
-- Ứng dụng downstream có thể giữ trạng thái được tạo từ record cũ trong khi lần replay sau không còn những record đó.
+- Records that existed in the old leader's log can no longer be read from the new leader.
+- The new log end offset may be lower than the old leader's log end offset.
+- A consumer group's committed offset may exceed the new log end offset, causing `OffsetOutOfRangeException`.
+- If the offset still falls within the new log's range, consumers may continue without automatically realizing intermediate historical records vanished.
+- Downstream applications may retain state derived from old records while future replays no longer contain those records.
 
-Cần đối chiếu event ID, sequence number, database state và log ứng dụng để xác định tác động nghiệp vụ. Không nên tự động reset offset về earliest hoặc latest trước khi hiểu dữ liệu bị ảnh hưởng.
+Reconcile event IDs, sequence numbers, database state, and application logs to assess business impact. Do not automatically reset offsets to `earliest` or `latest` before understanding which data was affected.
 
-## 6. Khi nào nên bật hoặc tắt unclean election?
+## 6. When should unclean election be enabled or disabled?
 
-Quyết định phụ thuộc mục tiêu của topic và khả năng chấp nhận mất dữ liệu.
+The decision depends on the topic's goals and data loss tolerance.
 
-| Loại dữ liệu | Ưu tiên thường gặp | Chính sách thường phù hợp |
+| Data type | Common priority | Usually appropriate policy |
 |---|---|---|
-| Thanh toán, sổ cái, đơn hàng đã xác nhận | Durability và tính nhất quán | Tắt unclean election |
-| Trạng thái tài khoản, tồn kho | Durability, tránh trạng thái lùi | Tắt unclean election |
-| Audit log hoặc sự kiện pháp lý | Giữ lịch sử | Tắt unclean election |
-| Telemetry có thể tái tạo từ nguồn khác | Availability có thể quan trọng hơn | Có thể cân nhắc bật nếu business chấp nhận mất một phần dữ liệu |
-| Metrics tần suất cao, dữ liệu không quan trọng | Phục vụ liên tục và chi phí khôi phục thấp | Đánh giá theo RPO/RTO thực tế |
-| Event stream có thể replay từ hệ thống nguồn | Có thể phục hồi từ upstream | Chỉ cân nhắc bật khi đã kiểm chứng quy trình replay |
+| Payments, ledgers, confirmed orders | Durability and consistency | Disable unclean election |
+| Account state, inventory | Durability, avoiding state rollback | Disable unclean election |
+| Audit logs or compliance events | Preserving history | Disable unclean election |
+| Telemetry regenerable from other sources | Availability may matter more | Can consider enabling if business accepts partial loss |
+| High-frequency metrics, non-critical data | Continuous service and low recovery cost | Evaluate against actual RPO/RTO |
+| Event streams replayable from source systems | Recoverable from upstream | Consider enabling only after verifying replay workflow |
 
-Không có một lựa chọn phù hợp cho mọi hệ thống. Hãy định nghĩa rõ:
+No single choice fits every system. Define clearly:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất.
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận hệ thống không phục vụ.
-- **Durability:** mức độ dữ liệu đã xác nhận được bảo vệ trước sự cố.
-- **Availability:** khả năng tiếp tục phục vụ khi thành phần gặp lỗi.
+- **RPO (Recovery Point Objective):** maximum amount of data loss acceptable.
+- **RTO (Recovery Time Objective):** maximum duration of service unavailability acceptable.
+- **Durability:** degree to which confirmed data is protected against failures.
+- **Availability:** ability to continue serving when components fail.
 
-Tắt unclean election thường làm RTO dài hơn khi không còn ISR khả dụng, nhưng giữ được nguyên tắc không tự chọn bản sao tụt hậu. Bật unclean election có thể giảm thời gian partition offline, nhưng RPO có thể lớn hơn 0.
+Disabling unclean election generally results in a longer RTO when no ISR remains available, while upholding the rule against picking lagging copies. Enabling unclean election can shorten partition offline duration, though RPO may become greater than 0.
 
-## 7. Kiểm tra cấu hình và trạng thái replica
+## 7. Checking configuration and replica state
 
-### 7.1. Xem leader, replicas và ISR
+### 7.1. Viewing leader, replicas, and ISR
 
-Dùng kafka-topics để kiểm tra partition:
+Use `kafka-topics` to inspect partitions:
 
 ~~~bash
 kafka-topics.sh \
@@ -284,30 +284,30 @@ kafka-topics.sh \
   --topic orders
 ~~~
 
-Quan sát các trường:
+Observe these fields:
 
-- Leader: broker đang phục vụ partition.
-- Replicas: danh sách replica được gán.
-- Isr: danh sách replica đang đồng bộ.
-- Partition nào không có leader hoặc ISR bị thu hẹp.
+- `Leader`: broker currently serving the partition.
+- `Replicas`: list of assigned replicas.
+- `Isr`: list of synchronized replicas.
+- Which partitions have no leader or a shrunken ISR.
 
-Nếu ISR liên tục co lại, cần tìm nguyên nhân follower không bắt kịp như disk chậm, network nghẽn hoặc broker quá tải.
+If the ISR repeatedly shrinks, find why followers fail to keep up—such as slow disks, network congestion, or broker overload.
 
-### 7.2. Kiểm tra cấu hình broker
+### 7.2. Checking broker configuration
 
-Cấu hình unclean election là cấu hình broker/cluster. Có thể kiểm tra file cấu hình broker hoặc cấu hình hiệu lực qua công cụ quản trị tương ứng với phiên bản Kafka.
+Unclean election is a broker/cluster configuration (which can also be overridden per topic). Check broker config files or effective configuration through admin tools matching your Kafka version.
 
-Ví dụ trong server.properties:
+Example in `server.properties`:
 
 ~~~properties
 unclean.leader.election.enable=false
 ~~~
 
-Nếu môi trường hỗ trợ dynamic broker configuration, cách xem hoặc cập nhật cấu hình có thể dùng kafka-configs.sh và phụ thuộc phiên bản, phạm vi cấu hình. Cần xác nhận cấu hình hiệu lực trên toàn bộ broker liên quan; không giả định sửa một file cấu hình đã có hiệu lực ngay khi broker đang chạy.
+If your environment supports dynamic broker configuration, viewing or updating settings may use `kafka-configs.sh` depending on version and config scope. Verify effective configuration across all relevant brokers; do not assume editing a file on disk takes effect immediately on running brokers.
 
-### 7.3. Kiểm tra min.insync.replicas
+### 7.3. Checking `min.insync.replicas`
 
-Có thể xem cấu hình topic:
+You can inspect topic configurations:
 
 ~~~bash
 kafka-configs.sh \
@@ -317,98 +317,98 @@ kafka-configs.sh \
   --describe
 ~~~
 
-Kiểm tra min.insync.replicas, cleanup policy và các cấu hình liên quan. Đồng thời kiểm tra producer có thực sự dùng acks=all hay không; cấu hình topic không thể thay thế producer config.
+Check `min.insync.replicas`, cleanup policy, and related properties. Also verify whether producers actually use `acks=all`; topic configuration cannot substitute for producer configuration.
 
-### 7.4. Theo dõi các metric replication
+### 7.4. Monitoring replication metrics
 
-Các chỉ số nên giám sát:
+Key indicators to monitor:
 
-| Metric hoặc dấu hiệu | Ý nghĩa |
+| Metric or signal | Meaning |
 |---|---|
-| UnderReplicatedPartitions | Partition có replica chưa theo kịp |
-| OfflinePartitionsCount | Partition không có leader khả dụng |
-| IsrShrinksPerSec | Tốc độ replica bị loại khỏi ISR |
-| IsrExpandsPerSec | Tốc độ replica gia nhập lại ISR |
-| LeaderElectionRateAndTimeMs | Hoạt động và thời gian leader election |
-| Replica fetch lag | Khoảng cách tiến độ giữa follower và leader |
-| Produce request latency | Độ trễ request ghi, có thể tăng khi replication chậm |
+| UnderReplicatedPartitions | Partitions with replicas not keeping up |
+| OfflinePartitionsCount | Partitions with no available leader |
+| IsrShrinksPerSec | Rate at which replicas leave the ISR |
+| IsrExpandsPerSec | Rate at which replicas rejoin the ISR |
+| LeaderElectionRateAndTimeMs | Leader election activity and duration |
+| Replica fetch lag | Progress gap between follower and leader |
+| Produce request latency | Write request latency, which can rise when replication slows |
 
-Cần đặt cảnh báo cho offline partition và ISR shrink bất thường. Theo dõi xu hướng theo broker và topic để nhận biết một broker thường xuyên làm replica tụt hậu.
+Set alerts for offline partitions and abnormal ISR shrinks. Track trends by broker and topic to detect when a specific broker consistently causes replicas to fall behind.
 
-## 8. Quy trình xử lý khi partition không có ISR khả dụng
+## 8. Procedure when a partition has no available ISR
 
-Khi partition offline do không có replica ISR nào có thể làm leader, hãy xử lý theo thứ tự.
+When a partition is offline because no ISR replica can serve as leader, proceed in order.
 
-### Bước 1: Xác định partition và replica
+### Step 1: Identify affected partitions and replicas
 
-- Dùng kafka-topics --describe để kiểm tra leader, replicas và ISR.
-- Xác định broker nào đang dừng, mất kết nối hoặc có log directory lỗi.
-- Xem log broker và controller quanh thời điểm partition mất leader.
-- Ghi lại log end offset, high watermark và trạng thái replica nếu công cụ giám sát cung cấp.
+- Run `kafka-topics --describe` to inspect leader, replicas, and ISR.
+- Identify which brokers are stopped, disconnected, or have failed log directories.
+- Review broker and controller logs around the time the partition lost its leader.
+- Record log end offsets, high watermarks, and replica states if exposed by monitoring tools.
 
-### Bước 2: Tìm cách phục hồi replica ISR
+### Step 2: Attempt to recover an ISR replica
 
-Ưu tiên khôi phục broker hoặc storage từng thuộc ISR:
+Prioritize restoring a broker or storage volume that previously belonged to the ISR:
 
-- Khôi phục mạng giữa broker và cluster.
-- Khắc phục disk đầy, filesystem lỗi hoặc log directory không khả dụng.
-- Khởi động lại broker theo quy trình vận hành.
-- Cho follower có thời gian fetch và bắt kịp leader/replica phù hợp.
-- Xác nhận replica trở lại ISR trước khi tiếp tục.
+- Restore networking between the broker and cluster.
+- Resolve full disks, filesystem errors, or unavailable log directories.
+- Restart the broker following operational procedures.
+- Allow the follower time to fetch and catch up with the appropriate leader/replica.
+- Confirm the replica returns to the ISR before proceeding.
 
-Nếu replica ISR có thể phục hồi, clean election giúp tiếp tục với bản sao đã đồng bộ.
+If an ISR replica recovers, clean election lets the partition resume with a synchronized copy.
 
-### Bước 3: Đánh giá dữ liệu và quyết định RPO
+### Step 3: Evaluate data and decide RPO
 
-Nếu không thể phục hồi bất kỳ replica ISR nào, cần đánh giá:
+If no ISR replica can be recovered, evaluate:
 
-- Dữ liệu này có thể tái tạo từ database, outbox hoặc upstream không?
-- Có bản sao lưu hoặc snapshot đáng tin cậy không?
-- Sự kiện nào đã được producer xác nhận?
-- Mức mất dữ liệu tối đa mà chủ sở hữu nghiệp vụ chấp nhận?
-- Có cần giữ partition offline để bảo toàn cơ hội phục hồi dữ liệu không?
+- Can this data be regenerated from databases, outbox tables, or upstream systems?
+- Do reliable backups or snapshots exist?
+- Which events were already acknowledged to producers?
+- What is the maximum data loss the business owner accepts?
+- Should the partition remain offline to preserve data recovery options?
 
-Đây là quyết định nghiệp vụ và vận hành. Không nên tự động bật unclean election khi chưa xác định phạm vi mất dữ liệu.
+This is a business and operational decision. Never automatically enable unclean election before determining the scope of potential data loss.
 
-### Bước 4: Nếu chấp nhận unclean election
+### Step 4: If unclean election is approved
 
-Chỉ thực hiện theo quy trình thay đổi đã được phê duyệt:
+Execute only under an approved change process:
 
-1. Ghi nhận trạng thái replica và metadata trước khi thay đổi.
-2. Bảo toàn log hoặc snapshot của các broker cũ nếu còn khả năng truy cập và cần điều tra.
-3. Xác nhận replica nào sẽ được dùng làm leader mới và mức dữ liệu nó đang có.
-4. Thay đổi cấu hình theo cách phù hợp với phiên bản Kafka và chính sách cluster.
-5. Theo dõi leader election, log end offset và trạng thái partition.
-6. Kiểm tra consumer offset, event ID và trạng thái nghiệp vụ sau khi partition hoạt động.
-7. Ghi nhận rõ khoảng dữ liệu có thể mất và lập kế hoạch tái tạo từ nguồn khác nếu có.
+1. Record replica states and metadata before making changes.
+2. Preserve logs or snapshots from old brokers if still accessible and needed for investigation.
+3. Confirm which replica will become the new leader and what data level it holds.
+4. Apply the configuration change in the way appropriate for your Kafka version and cluster policy.
+5. Monitor leader election, log end offset, and partition status.
+6. Check consumer offsets, event IDs, and business state once the partition resumes operating.
+7. Document the potential data loss window and plan regeneration from other sources if available.
 
-Sau khi khôi phục, đánh giá lại cấu hình. Không nên để một thay đổi tạm thời làm chính sách mặc định lâu dài mà không có quyết định rõ ràng về RPO.
+After recovery, review the configuration. Never leave a temporary emergency change as a permanent default policy without an explicit RPO decision.
 
-### Bước 5: Đồng bộ và xác minh replica quay lại
+### Step 5: Synchronize and verify returning replicas
 
-Khi broker cũ trở lại:
+When an old broker returns:
 
-- Kiểm tra broker có gia nhập đúng cluster và nhận đúng metadata không.
-- Theo dõi follower fetch và ISR expansion.
-- Xác nhận replica bắt kịp leader mới.
-- Kiểm tra consumer lag, offset và trạng thái dữ liệu downstream.
-- Không xóa hoặc format lại log directory để ép replica tham gia nếu chưa hiểu trạng thái dữ liệu.
+- Verify the broker joins the right cluster and receives current metadata.
+- Monitor follower fetches and ISR expansion.
+- Confirm the replica catches up with the new leader.
+- Check consumer lag, offsets, and downstream data state.
+- Do not delete or reformat log directories to force a replica to rejoin without understanding its data state.
 
-Replica cũ có thể cần truncate phần log không khớp với leader mới trước khi đồng bộ tiếp. Đây là một phần của quá trình phục hồi sau leader change.
+An old replica may need to truncate log segments that conflict with the new leader before continuing synchronization. That is part of recovery after a leader change.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-- **Bật unclean election để mọi partition luôn online.** Partition có thể phục vụ trở lại nhưng dữ liệu đã ghi trên replica cũ có thể mất.
-- **Cho rằng acks=all đồng nghĩa mọi replica được gán đều đã xác nhận.** acks=all dựa trên ISR hiện tại.
-- **Cho rằng min.insync.replicas ngăn mọi trường hợp mất dữ liệu.** Nó đặt ngưỡng cho ghi mới, không thay thế bảo vệ trước việc toàn bộ bản sao đã xác nhận bị mất.
-- **Nhầm unclean election với preferred leader election.** Preferred leader election cố gắng đưa leadership về replica ưu tiên, thường thuộc ISR; unclean election có thể chọn replica ngoài ISR.
-- **Cho rằng controller quorum là bản sao dữ liệu partition.** KRaft quorum lưu metadata và điều phối cụm; dữ liệu record được replication giữa các broker.
-- **Reset consumer offset ngay khi gặp OffsetOutOfRange.** Cần xác định log start/end offset và tác động của việc mất dữ liệu trước khi chọn earliest hoặc latest.
-- **Khôi phục broker bằng cách xóa log directory.** Hành động này có thể loại bỏ bản sao cuối cùng còn giữ dữ liệu cần phục hồi.
-- **Không kiểm tra phân bố failure domain.** Replication factor 3 trên ba broker cùng một máy hoặc cùng một miền lỗi không đem lại khả năng chịu lỗi tương ứng.
+- **Enabling unclean election so every partition stays online.** Partitions may resume serving, yet data written on old replicas can be lost.
+- **Assuming `acks=all` means every assigned replica confirmed.** `acks=all` is based on the current ISR.
+- **Assuming `min.insync.replicas` prevents all data loss.** It sets a threshold for new writes; it does not prevent loss if all confirmed copies fail.
+- **Confusing unclean election with preferred leader election.** Preferred leader election tries to return leadership to the preferred replica, normally within the ISR; unclean election can select an out-of-ISR replica.
+- **Assuming the controller quorum replicates partition data.** KRaft quorum stores metadata and coordinates the cluster; partition record data is replicated between brokers.
+- **Resetting consumer offsets immediately upon seeing `OffsetOutOfRange`.** Determine log start/end offsets and data loss impact before picking `earliest` or `latest`.
+- **Recovering a broker by deleting log directories.** Doing so can destroy the last copy holding recoverable data.
+- **Failing to verify failure-domain distribution.** Replication factor 3 across three brokers on the same machine or failure domain does not provide matching fault tolerance.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Unclean leader election là cơ chế cho phép Kafka chọn replica ngoài ISR làm leader khi không còn replica ISR nào khả dụng. Cơ chế này có thể khôi phục khả năng phục vụ partition nhanh hơn, nhưng replica được chọn có thể thiếu record đã được leader cũ xác nhận. Khi đó, log hiện hành có thể bị rút ngắn và consumer hoặc hệ thống downstream có thể chịu ảnh hưởng.
+Unclean leader election allows Kafka to select an out-of-ISR replica as leader when no ISR replica remains available. It can restore partition availability faster, but the elected replica may lack records already confirmed by the previous leader. When that happens, the active log can be shortened and consumers or downstream systems can be impacted.
 
-Với dữ liệu quan trọng, thường nên tắt unclean leader election, kết hợp replication factor phù hợp, acks=all và min.insync.replicas được lựa chọn theo yêu cầu durability. Khi không còn ISR khả dụng, ưu tiên phục hồi replica đồng bộ và đánh giá dữ liệu trước khi chấp nhận unclean election. Nếu phải đánh đổi availability để tránh partition offline, hãy xác định rõ RPO, bảo toàn bản sao có thể phục hồi và kiểm tra lại trạng thái nghiệp vụ sau khi leader mới hoạt động.
+For critical data, generally disable unclean leader election, paired with an appropriate replication factor, `acks=all`, and `min.insync.replicas` aligned with durability requirements. When no ISR remains available, prioritize recovering synchronized replicas and assessing data before accepting unclean election. If you must trade durability for availability to avoid an offline partition, explicitly define RPO, preserve recoverable copies, and verify business state once the new leader is active.

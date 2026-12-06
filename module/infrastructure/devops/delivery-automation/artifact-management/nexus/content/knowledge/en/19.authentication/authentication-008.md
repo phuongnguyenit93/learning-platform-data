@@ -1,365 +1,365 @@
-# Xác định phạm vi và rủi ro của truy cập ẩn danh
+# Defining the Scope and Risks of Anonymous Access
 
-> **Chương:** Xác thực. **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành, gồm hosted/proxy/group repository, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Authentication. **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage, distribute, and control artifacts across build/release pipelines, including hosted/proxy/group repositories, Maven, npm, Docker registry, retention policies, access control, CI/CD, backups, and troubleshooting.
 
-## 1. Bài toán: mở tải công khai mà không mở toàn bộ kho
+## 1. Problem Statement: Opening Public Downloads Without Exposing the Entire Registry
 
-Một tổ chức dùng Nexus Repository để phân phối một số package và binary cho đối tác, máy build bên ngoài và người dùng không có tài khoản. Nhóm vận hành bật **Allow anonymous access** để người dùng tải được một file. Sau đó họ phát hiện anonymous principal có thể duyệt và tải nội dung từ nhiều repository khác, gồm cả artifact nội bộ.
+An organization uses Nexus Repository to distribute certain packages and binaries to partners, external build machines, and users without accounts. The operations team enables **Allow anonymous access** so users can download a file. Later, they discover that the anonymous principal can browse and download content from many other repositories, including internal artifacts.
 
-Truy cập ẩn danh hữu ích khi cần phân phối công khai, nhưng lựa chọn bật ở cấp server có thể tạo bề mặt truy cập rộng hơn dự kiến. Anonymous user không phải tài khoản riêng cho từng người truy cập: mọi request không được xác thực được xử lý dưới cùng danh tính anonymous. Điều đó ảnh hưởng cả phân quyền lẫn khả năng quy trách nhiệm.
+Anonymous access is useful when public distribution is required, but enabling a server-wide setting can create a broader access surface than expected. The anonymous user is not an individual account per visitor: every unauthenticated request is processed under the same anonymous identity. That affects both authorization and accountability.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích anonymous access và phân biệt nó với user đã đăng nhập.
-2. Phân biệt global anonymous access với privilege của anonymous role và cài đặt riêng của repository.
-3. Thiết kế quyền anonymous chỉ đọc một repository hoặc phạm vi nội dung cần công khai.
-4. Nhận diện rủi ro lộ metadata, tải hàng loạt, proxy abuse, ghi/xóa nhầm và khó truy vết.
-5. Kiểm chứng hành vi bằng request không có credential, kiểm tra UI, API và client format-specific.
-6. Chọn cách tắt, giới hạn hoặc công bố repository phù hợp với yêu cầu phân phối.
+1. Explain anonymous access and distinguish it from logged-in users.
+2. Distinguish global anonymous access from anonymous role privileges and repository-specific settings.
+3. Design anonymous permissions that read only a single repository or intended public content scope.
+4. Identify risks of metadata exposure, bulk downloads, proxy abuse, accidental writes/deletes, and lack of traceability.
+5. Verify behavior using unauthenticated requests, checking UI, API, and format-specific clients.
+6. Choose how to disable, restrict, or publish repositories appropriately for distribution requirements.
 
-Tên repository/user/URL trong bài là ví dụ. Tên menu có thể khác giữa Nexus One UI và Classic UI; hãy đối chiếu với phiên bản self-hosted đang vận hành.
+Repository/user/URL names in this lesson are examples. Menu labels may vary between Nexus One UI and Classic UI; cross-check against your running self-hosted version.
 
-## 2. Anonymous access thực chất là gì?
+## 2. What Is Anonymous Access Really?
 
-Khi request truy cập Nexus UI hoặc tải component mà không gửi credential hợp lệ, Nexus có thể xử lý request dưới anonymous user nếu global anonymous access đang bật. Anonymous user là principal hệ thống để áp role/privilege; nó không phải danh tính cá nhân có mật khẩu để người dùng đăng nhập.
+When a request accesses the Nexus UI or downloads a component without sending valid credentials, Nexus can process the request under the anonymous user if global anonymous access is enabled. The anonymous user is a system principal used to apply roles/privileges; it is not a personal identity with a password for humans to log in.
 
 ```mermaid
 flowchart TD
-    R["HTTP request"] --> A{"Có credential hợp lệ?"}
-    A -- "Có" --> U["User / identity đã xác thực"]
-    A -- "Không" --> G{"Global anonymous access bật?"}
-    G -- "Không" --> D["Từ chối request cần xác thực"]
-    G -- "Có" --> N["Anonymous principal"]
+    R["HTTP request"] --> A{"Valid credentials?"}
+    A -- "Yes" --> U["Authenticated user / identity"]
+    A -- "No" --> G{"Global anonymous access enabled?"}
+    G -- "No" --> D["Reject request requiring authentication"]
+    G -- "Yes" --> N["Anonymous principal"]
     U --> RBAC["Roles → privileges"]
     N --> RBAC
-    RBAC --> C{"Privilege cho thao tác/path?"}
-    C -- "Có" --> ALLOW["Cho phép thao tác"]
-    C -- "Không" --> DENY["403 / access denied"]
+    RBAC --> C{"Privilege permits operation/path?"}
+    C -- "Yes" --> ALLOW["Allow operation"]
+    C -- "No" --> DENY["403 / access denied"]
 ```
 
-**Bật anonymous access không tự động cấp quyền ghi nếu role chỉ có read/browse.** Quyền cuối cùng do RBAC, privilege và content selector áp dụng. Tuy nhiên nếu anonymous role chứa privilege rộng, request không xác thực có thể đọc nhiều repository hoặc thực hiện thao tác ngoài dự kiến.
+**Enabling anonymous access does not automatically grant write permissions if the role only has read/browse.** Final permissions are enforced by RBAC, privileges, and content selectors. However, if the anonymous role holds broad privileges, unauthenticated requests can read multiple repositories or perform unintended operations.
 
-Theo tài liệu Sonatype hiện hành, khi bật anonymous access, request từ người chưa xác thực được áp dụng permission của anonymous user. Mặc định anonymous user được gán role nx-anonymous, có quyền health check read, search read và repository read/browse cho mọi format. Role mặc định là read-only, nhưng vẫn có thể làm lộ toàn bộ artifact trong phạm vi repository. Xem [Anonymous Access](https://help.sonatype.com/en/anonymous-access.html) và [Users](https://help.sonatype.com/en/users.html).
+Per current Sonatype documentation, when anonymous access is enabled, unauthenticated requests receive the permissions of the anonymous user. By default, the anonymous user is assigned the nx-anonymous role, which grants health check read, search read, and repository read/browse across all formats. The default role is read-only, yet it can still expose all artifacts across repositories. See [Anonymous Access](https://help.sonatype.com/en/anonymous-access.html) and [Users](https://help.sonatype.com/en/users.html).
 
-## 3. Ba lớp cần kiểm tra trước khi mở truy cập
+## 3. Three Layers to Check Before Opening Access
 
-Không nên chỉ nhìn một checkbox. Hãy kiểm tra ba lớp độc lập:
+Do not look at a single checkbox. Check three independent layers:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Global anonymous access** | Request không credential có được xử lý dưới anonymous principal không? | Settings → Security → Anonymous Access |
-| **Anonymous role/privileges** | Principal anonymous được phép làm gì? | Read/browse cho repository cụ thể |
-| **Repository/format-specific setting** | Format đó có thêm điều kiện riêng không? | Docker anonymous pull cần setting ở repository |
+| **Global anonymous access** | Are unauthenticated requests processed under the anonymous principal? | Settings → Security → Anonymous Access |
+| **Anonymous role/privileges** | What is the anonymous principal allowed to do? | Read/browse for a specific repository |
+| **Repository/format-specific setting** | Does that format impose additional conditions? | Docker anonymous pull requires a repository setting |
 
-### 3.1. Global switch
+### 3.1. Global Switch
 
-Trong Nexus One UI thường vào **Settings → Security → Anonymous Access**. Trong Classic UI, menu có thể là **Settings → Security → Anonymous Access** hoặc **Settings → Anonymous Access**, tùy phiên bản. Cần quyền cấu hình tương ứng để xem/thay đổi setting.
+In Nexus One UI, this is typically under **Settings → Security → Anonymous Access**. In Classic UI, the menu may be **Settings → Security → Anonymous Access** or **Settings → Anonymous Access**, depending on version. Appropriate configuration privileges are needed to view/modify the setting.
 
-Tại đây, quản trị viên có thể:
+Here, administrators can:
 
-- Bật/tắt **Allow anonymous users to access the server**.
-- Đặt username profile cho anonymous user nếu cần.
-- Chọn security realm dùng để xác định/ủy quyền anonymous user.
+- Toggle **Allow anonymous users to access the server**.
+- Set the username profile for the anonymous user if needed.
+- Select the security realm used to identify/authorize the anonymous user.
 
-Realm quyết định nơi user được định nghĩa. Không chọn realm đặc thù theo format repository làm realm cho anonymous user. Bật realm và cấp repository privilege là hai việc có vai trò khác nhau.
+The realm determines where the user is defined. Do not pick a repository-format-specific realm as the realm for the anonymous user. Enabling realms and granting repository privileges serve different roles.
 
-Khi global switch tắt, request không credential không nhận quyền anonymous. User đã xác thực vẫn được xử lý theo role/privilege riêng. Tắt anonymous là lựa chọn phù hợp khi mọi nội dung cần bảo vệ hoặc khi tổ chức yêu cầu xác định người tải.
+When the global switch is off, unauthenticated requests receive no anonymous permissions. Authenticated users are still processed according to their own roles/privileges. Disabling anonymous access is appropriate when all content must be protected or when the organization requires identifying downloaders.
 
-### 3.2. Role và privilege
+### 3.2. Roles and Privileges
 
-Nexus dùng RBAC: privilege được gán cho role; role được gán cho user hoặc group. Với anonymous, role được gán cho anonymous user quyết định thao tác mà mọi request không xác thực được phép làm.
+Nexus uses RBAC: privileges are assigned to roles; roles are assigned to users or groups. For anonymous access, the role assigned to the anonymous user determines what every unauthenticated request is allowed to do.
 
-Privilege repository thường có dạng:
+Repository privileges typically follow the form:
 
 ```text
 nx-repository-view-<format>-<repository>-<action>
 ```
 
-Ví dụ với Maven2 repository tên public-maven:
+Example for a Maven2 repository named public-maven:
 
 ```text
 nx-repository-view-maven2-public-maven-read
 nx-repository-view-maven2-public-maven-browse
 ```
 
-Với Raw repository tên public-downloads:
+For a Raw repository named public-downloads:
 
 ```text
 nx-repository-view-raw-public-downloads-read
 nx-repository-view-raw-public-downloads-browse
 ```
 
-Ý nghĩa chính:
+Key meanings:
 
-- **read:** cho phép đọc/tải component hoặc asset trong repository tương ứng.
-- **browse:** cho phép duyệt nội dung trong UI/đường dẫn mà privilege bao phủ.
-- **search-read:** cho phép dùng chức năng search; chỉ thêm nếu thực sự cần.
-- **add/edit/delete:** quyền ghi/sửa/xóa. Không cấp cho anonymous chỉ vì người dùng cần tải file.
+- **read:** allows reading/downloading components or assets in the corresponding repository.
+- **browse:** allows browsing content in the UI/paths covered by the privilege.
+- **search-read:** allows using search functionality; add only if actually needed.
+- **add/edit/delete:** write/modify/delete permissions. Never grant to anonymous just because users need to download files.
 
-Tên privilege phải khớp format và repository ID thật. Kiểm tra danh sách privilege trong UI/API; ví dụ trên không tự tạo repository hoặc cấp quyền.
+Privilege names must match the real format and repository ID. Check the privilege list in UI/API; the examples above do not create repositories or grant permissions on their own.
 
-### 3.3. Repository-specific setting
+### 3.3. Repository-Specific Setting
 
-Một số format có cơ chế bổ sung. Docker là trường hợp điển hình: anonymous pull còn cần Docker Bearer Token Realm và tùy chọn **Allow anonymous Docker pulls for this repository**. Các điều kiện format-specific không thay thế global anonymous setting hoặc RBAC.
+Some formats have additional mechanisms. Docker is a classic case: anonymous pull also requires the Docker Bearer Token Realm and the **Allow anonymous Docker pulls for this repository** option. Format-specific conditions do not replace the global anonymous setting or RBAC.
 
-Vì vậy, xác minh cả ba lớp khi kiểm tra Docker hoặc format có connector riêng. Các client có thể xử lý anonymous khác nhau; không suy luận từ một lần thử Docker CLI rằng mọi client đều bị chặn. Xem [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html).
+Therefore, verify all three layers when checking Docker or formats with dedicated connectors. Clients may handle anonymous access differently; do not conclude from a single Docker CLI test that all clients are blocked. See [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html).
 
-## 4. Vì sao role mặc định có thể quá rộng?
+## 4. Why Can the Default Role Be Too Broad?
 
-Role mặc định nx-anonymous được Sonatype mô tả với quyền read/browse cho repository của mọi format và quyền search-read. Điều này thuận tiện cho Nexus được thiết kế công khai, nhưng nguy hiểm nếu cùng instance chứa cả artifact nội bộ và public.
+The default nx-anonymous role is described by Sonatype as having read/browse permissions for repositories of all formats plus search-read. This is convenient for a Nexus instance designed to be public, but dangerous when the same instance hosts both internal and public artifacts.
 
-Ví dụ instance có:
+Example instance with:
 
-| Repository | Nội dung | Mức công khai dự kiến |
+| Repository | Content | Expected Publicity |
 | --- | --- | --- |
-| public-maven | Thư viện OSS do công ty phát hành | Public read |
-| public-downloads | Installer và tài liệu phát hành | Public read |
-| internal-maven | Package dùng trong hệ thống nội bộ | Authenticated only |
-| private-npm | Package độc quyền | Authenticated only |
-| docker-release | Image triển khai nội bộ | Authenticated only |
-| raw-staging | Artifact chưa phê duyệt | CI/release team only |
+| public-maven | OSS libraries released by the company | Public read |
+| public-downloads | Installers and release documentation | Public read |
+| internal-maven | Packages used in internal systems | Authenticated only |
+| private-npm | Proprietary packages | Authenticated only |
+| docker-release | Internal deployment images | Authenticated only |
+| raw-staging | Unapproved artifacts | CI/release team only |
 
-Nếu anonymous role có read/browse trên mọi repository, người ngoài có thể tải package nội bộ hoặc enumerate nội dung chỉ dành cho nhân viên. Quyền chỉ đọc vẫn có thể làm lộ source package, thư viện proprietary, tên dự án, version chưa phát hành, metadata build, cấu trúc nội bộ hoặc file cấu hình bị upload nhầm.
+If the anonymous role has read/browse on every repository, outsiders can download internal packages or enumerate employee-only content. Read-only permissions can still expose source packages, proprietary libraries, project names, unreleased versions, build metadata, internal structure, or accidentally uploaded configuration files.
 
-**Quy tắc thiết kế:** bắt đầu từ danh sách nội dung cần công khai, rồi cấp quyền đúng repository/path đó. Không dùng quyền read-all chỉ vì có một repository cần public.
+**Design rule:** start from the list of content that must be public, then grant permissions strictly to those repositories/paths. Do not use read-all just because one repository needs to be public.
 
-Sonatype khuyến nghị tránh dùng anonymous role mặc định trong production; nếu bắt buộc anonymous, tạo custom role hạn chế repository được phép truy cập. Xem [Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html) và [Access Control](https://help.sonatype.com/en/access-control.html).
+Sonatype recommends avoiding the default anonymous role in production; if anonymous access is required, create a custom role restricting accessible repositories. See [Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html) and [Access Control](https://help.sonatype.com/en/access-control.html).
 
-## 5. Cấp anonymous access cho đúng một repository
+## 5. Granting Anonymous Access to Exactly One Repository
 
-Giả sử chỉ public-maven cần công khai tải package. Các repository còn lại phải yêu cầu xác thực.
+Suppose only public-maven should allow public package downloads. All remaining repositories must require authentication.
 
-### 5.1. Tạo custom role
+### 5.1. Create a Custom Role
 
-Quản trị viên tạo role, ví dụ anonymous-public-maven-reader, chứa tối thiểu:
+An administrator creates a role, e.g., anonymous-public-maven-reader, containing minimally:
 
 ```text
 nx-repository-view-maven2-public-maven-read
 nx-repository-view-maven2-public-maven-browse
 ```
 
-Chỉ thêm nx-search-read nếu người tải cần tìm kiếm bằng Nexus UI/API. Nếu consumer biết chính xác package URL/version và không cần search UI, không cấp search theo thói quen.
+Add nx-search-read only if downloaders need to search using the Nexus UI/API. If consumers know exact package URLs/versions and do not need Search UI, do not grant search out of habit.
 
-Đối với Raw, dùng privilege tương ứng format raw và repository ID. Không copy nguyên privilege Maven2 sang Raw/NuGet/npm/Docker vì format và repository name là thành phần của privilege.
+For Raw, use privileges matching the raw format and repository ID. Do not copy Maven2 privileges verbatim to Raw/NuGet/npm/Docker because format and repository name are parts of the privilege.
 
-### 5.2. Gán role cho anonymous user
+### 5.2. Assign the Role to the Anonymous User
 
-Quy trình tổng quát theo hướng dẫn Sonatype:
+General procedure per Sonatype guidance:
 
-1. Tạo custom role với read/browse trên repository công khai.
-2. Mở **Settings → Security → Users**.
-3. Chọn anonymous user trong local realm.
-4. Thay role mặc định rộng bằng custom role theo cấu hình/version UI hiện hành.
-5. Xác nhận anonymous access được bật và realm của anonymous user phù hợp local authorizing realm/cấu hình instance.
-6. Lưu thay đổi và kiểm tra lại role thực tế của anonymous user.
+1. Create a custom role with read/browse on the public repository.
+2. Open **Settings → Security → Users**.
+3. Select the anonymous user in the local realm.
+4. Replace the broad default role with the custom role per current UI version/config.
+5. Confirm anonymous access is enabled and the anonymous user's realm matches the local authorizing realm/instance configuration.
+6. Save changes and re-verify the effective roles on the anonymous user.
 
-Không cố sửa system role mặc định nếu UI không cho phép; tạo role riêng rồi gán role đó cho anonymous principal. Tài liệu hỗ trợ Sonatype mô tả cách giới hạn anonymous vào một repository bằng custom role chứa privilege read/browse của repository đó và thay role trên anonymous user. Xem [How to grant anonymous access to a specific repository](https://support.sonatype.com/hc/en-us/articles/360050779593-How-to-grant-anonymous-access-to-a-specific-repository).
+Do not try to edit the default system role if the UI forbids it; create a separate role and assign it to the anonymous principal. Sonatype Support documentation describes restricting anonymous access to a single repository using a custom role containing that repository's read/browse privileges and replacing the role on the anonymous user. See [How to grant anonymous access to a specific repository](https://support.sonatype.com/hc/en-us/articles/360050779593-How-to-grant-anonymous-access-to-a-specific-repository).
 
-### 5.3. Không cấp quyền ghi cho anonymous
+### 5.3. Never Grant Write Permissions to Anonymous
 
-Anonymous role không nên có:
+The anonymous role should never have:
 
-- add, edit, delete trên repository.
-- Quyền quản lý repository, security realm, role/user hoặc task.
-- Quyền upload/publish package.
-- Quyền script/admin hoặc API quản trị.
+- add, edit, delete on repositories.
+- Permissions to manage repositories, security realms, roles/users, or tasks.
+- Permissions to upload/publish packages.
+- Script/admin permissions or administrative API access.
 
-Nếu đối tác cần upload, tạo danh tính riêng, role riêng, credential có thể thu hồi và giới hạn namespace. Không dùng anonymous write để đơn giản hóa onboarding.
+If a partner needs to upload, create a dedicated identity, dedicated role, revocable credentials, and namespace restrictions. Never use anonymous write to simplify onboarding.
 
-## 6. Rủi ro vận hành và chuỗi cung ứng
+## 6. Operational and Supply Chain Risks
 
-### 6.1. Rò rỉ artifact và metadata
+### 6.1. Artifact and Metadata Leakage
 
-Read/browse có thể để lộ package proprietary, binary chưa công bố, tài liệu khách hàng, tên module/team/sản phẩm, version, metadata build, dependency, source revision hoặc file cấu hình chứa endpoint/certificate/dữ liệu nhạy cảm do người dùng upload nhầm.
+Read/browse can expose proprietary packages, unreleased binaries, customer documents, module/team/product names, versions, build metadata, dependencies, source revisions, or accidentally uploaded configuration files containing sensitive endpoints/certificates/data.
 
-Tách repository public và private theo mục đích giúp giảm sai cấu hình. Nếu cùng repository có public/private path, dùng content selector/privilege có phạm vi rõ và kiểm thử kỹ; không để privilege wildcard khác vô tình mở rộng quyền.
+Separating public and private repositories by purpose reduces misconfiguration. If a single repository holds public/private paths, use clearly scoped content selectors/privileges and test thoroughly; ensure no other wildcard privilege accidentally widens access.
 
-### 6.2. Tải hàng loạt và tiêu thụ tài nguyên
+### 6.2. Bulk Downloads and Resource Consumption
 
-Người ngoài có thể tải tự động package, file lớn hoặc quét nhiều path. Hệ quả gồm băng thông tăng, disk/network I/O, request queue dài, tải Search/metadata và chi phí egress.
+External actors can automatically download packages, large files, or scan numerous paths. Consequences include increased bandwidth, disk/network I/O, long request queues, Search/metadata load, and egress costs.
 
-Nếu anonymous được phép dùng proxy repository, request công khai có thể kích hoạt Nexus lấy nội dung từ upstream và cache theo hành vi proxy. Điều này tiêu thụ upstream bandwidth/storage và tăng tải Nexus.
+If anonymous users can use proxy repositories, public requests can trigger Nexus to fetch content from upstream and cache it per proxy behavior. This consumes upstream bandwidth/storage and increases Nexus load.
 
-Biện pháp:
+Mitigations:
 
-- Chỉ mở endpoint cần thiết; đặt reverse proxy/WAF/CDN/rate limit phù hợp trước Nexus khi kiến trúc hỗ trợ.
-- Giới hạn kích thước/loại artifact được publish công khai và retention hợp lý.
-- Theo dõi request rate, response bytes, status code, repository, remote IP và principal.
-- Cảnh báo download spike, path enumeration, request lặp hoặc traffic bất thường.
-- Không bật anonymous Search toàn instance nếu chỉ cần tải theo URL cố định.
+- Expose only necessary endpoints; place reverse proxy/WAF/CDN/rate limiting in front of Nexus where architecture supports.
+- Restrict sizes/types of publicly published artifacts and enforce reasonable retention.
+- Monitor request rates, response bytes, status codes, repositories, remote IPs, and principals.
+- Alert on download spikes, path enumeration, repeated requests, or abnormal traffic.
+- Do not enable instance-wide anonymous Search if downloads only use fixed URLs.
 
-### 6.3. Khó quy trách nhiệm
+### 6.3. Difficult Attribution
 
-Nhiều người dùng khác nhau được ghi nhận dưới cùng principal anonymous. Log server có thể ghi anonymous user và thông tin request/network, nhưng không có danh tính cá nhân đã xác thực để quy hành động cho từng người.
+Different individuals are recorded under the same anonymous principal. Server logs can record the anonymous user and request/network details, but there is no authenticated personal identity to attribute actions to specific individuals.
 
-Nếu cần xác định ai tải gì, thu hồi một người cụ thể, áp quota/role riêng cho đối tác hoặc chứng minh lịch sử theo user, hãy yêu cầu đăng nhập/token cá nhân hoặc identity federation. Anonymous access không đáp ứng audit theo từng người.
+If you need to know who downloaded what, revoke a specific person, apply per-partner quotas/roles, or prove per-user history, require personal logins/tokens or identity federation. Anonymous access cannot satisfy per-person auditing.
 
-### 6.4. Anonymous write là rủi ro đặc biệt cao
+### 6.4. Anonymous Write Is an Especially High Risk
 
-Nếu cấp add/edit/delete cho anonymous, bất kỳ client nào truy cập endpoint đều có thể thay đổi nội dung trong phạm vi được cấp. Hậu quả có thể là thay binary/package, đưa artifact giả mạo vào nguồn phân phối, xóa release, ghi đè version hoặc dùng dung lượng repository để gây từ chối dịch vụ.
+If add/edit/delete is granted to anonymous, any client reaching the endpoint can alter content within the granted scope. Consequences include replacing binaries/packages, injecting forged artifacts into distribution sources, deleting releases, overwriting versions, or exhausting repository storage to cause denial of service.
 
-Không có use case phân phối công khai hợp lý nào cần anonymous write vào hosted repository. Upload phải dùng publisher identity có thể kiểm toán và thu hồi.
+No legitimate public distribution use case requires anonymous write to a hosted repository. Uploads must use auditable, revocable publisher identities.
 
-## 7. Docker có hai lớp anonymous riêng
+## 7. Docker Has Two Separate Anonymous Layers
 
-Để cho phép anonymous pull qua Docker:
+To allow anonymous pulls via Docker:
 
-1. Bật **Docker Bearer Token Realm** trong Settings → Realms.
-2. Bật global **Allow anonymous users to access the server**.
-3. Mở Docker repository cần public.
-4. Bật **Allow anonymous Docker pulls for this repository** trong Repository Connectors.
-5. Đảm bảo anonymous principal có privilege read phù hợp, chẳng hạn nx-view/repository view theo cấu hình.
-6. Kiểm tra group và member connector nếu người dùng pull qua group.
+1. Enable **Docker Bearer Token Realm** under Settings → Realms.
+2. Enable global **Allow anonymous users to access the server**.
+3. Open the Docker repository to make public.
+4. Enable **Allow anonymous Docker pulls for this repository** under Repository Connectors.
+5. Ensure the anonymous principal has appropriate read privileges, such as nx-view/repository view per config.
+6. Check group and member connectors if users pull via a group.
 
-Với group repository, setting anonymous pull của group connector điều khiển pull qua group connector; nếu truy cập thẳng member repository connector, setting riêng của member áp dụng.
+For group repositories, the group connector's anonymous pull setting governs pulls through the group connector; if accessing a member repository connector directly, the member's own setting applies.
 
-**Cảnh báo:** Sonatype lưu ý bỏ chọn anonymous Docker pulls ở repository ảnh hưởng Docker CLI cụ thể; các Docker-compatible client khác như Podman vẫn có thể tuân theo global anonymous access. Muốn chặn mọi client không xác thực, cần tắt global anonymous access. Xem [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html).
+**Warning:** Sonatype notes that unchecking anonymous Docker pulls on a repository affects the specific Docker CLI; other Docker-compatible clients such as Podman may still follow global anonymous access. To block all unauthenticated clients, disable global anonymous access. See [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html).
 
-Không mở Docker repository bằng anonymous chỉ vì một job cần pull. CI có thể dùng service account/token read-only để tạo audit trail, giới hạn quyền và thu hồi credential.
+Do not open a Docker repository anonymously just because a job needs to pull. CI can use a read-only service account/token to create an audit trail, limit permissions, and allow credential revocation.
 
-## 8. Kiểm thử anonymous access
+## 8. Testing Anonymous Access
 
-Không kiểm tra bằng browser đang đăng nhập hoặc terminal còn credential cache. Dùng phiên sạch, không cookie/token.
+Do not test using an already logged-in browser or a terminal with cached credentials. Use a clean session without cookies/tokens.
 
-### 8.1. Test HTTP không credential
+### 8.1. Unauthenticated HTTP Tests
 
-Ví dụ kiểm tra file Raw public:
+Example testing a public Raw file:
 
 ```bash
 curl --include --fail \
   "https://nexus.example.internal/repository/public-downloads/acme/agent/2.4.1/agent.tar.gz"
 ```
 
-Thử file trong repository private:
+Test a file in a private repository:
 
 ```bash
 curl --include \
   "https://nexus.example.internal/repository/internal-downloads/acme/agent/2.4.1/agent.tar.gz"
 ```
 
-Kết quả kỳ vọng khi chỉ public một repository:
+Expected results when only one repository is public:
 
-| Request không credential | Kết quả mong đợi |
+| Unauthenticated Request | Expected Result |
 | --- | --- |
-| File tồn tại trong public-downloads | 200 và nội dung đúng |
-| File tồn tại trong internal-downloads | 401/403 hoặc response không tiết lộ nội dung |
-| Search/browse private repository | Bị từ chối nếu không được cấp |
-| PUT vào public hosted | 401/403 |
+| Existing file in public-downloads | 200 and accurate content |
+| Existing file in internal-downloads | 401/403 or response disclosing no content |
+| Search/browse private repository | Denied if not granted |
+| PUT to public hosted | 401/403 |
 | DELETE artifact | 401/403 |
 
-Không chỉ kiểm tra status code. Với 401/403, bảo đảm response không chứa nội dung artifact hoặc metadata nhạy cảm ngoài dự kiến.
+Do not check status codes alone. For 401/403, ensure responses contain no artifact content or unintended sensitive metadata.
 
-### 8.2. Test package client
+### 8.2. Package Client Tests
 
-Với Maven/NuGet/npm, chạy consumer không credential và chỉ trỏ public endpoint. Kiểm tra package public tải được, package private không tải được. Dùng cache sạch để tránh false positive do package đã có sẵn.
+For Maven/NuGet/npm, run a consumer without credentials pointing only to the public endpoint. Verify public packages download while private packages fail. Use a clean cache to avoid false positives from already cached packages.
 
-Với Docker:
+For Docker:
 
 ```bash
 docker logout nexus.example.internal
 docker pull nexus.example.internal/docker-public/team/app:2.4.1
 ```
 
-Lệnh phải chạy ở Docker config/user sạch hoặc credential store không còn entry của Nexus. Đừng giả định docker logout xóa được mọi credential nếu Docker CLI đang dùng helper có behavior riêng chưa kiểm tra.
+Run commands in a clean Docker config/user or credential store containing no Nexus entries. Do not assume docker logout clears every credential if Docker CLI uses a helper with unchecked behavior.
 
-### 8.3. Ma trận quyền
+### 8.3. Permission Matrix
 
-| Principal | Public repo | Private repo | Publish hosted | Search |
+| Principal | Public Repo | Private Repo | Publish Hosted | Search |
 | --- | --- | --- | --- | --- |
-| Anonymous | Read đúng phạm vi | Deny | Deny | Chỉ nếu đã cấp |
-| Developer authenticated | Theo role | Theo role | Thường deny | Theo role |
-| CI reader | Read endpoint cần cho build | Theo role | Deny | Không cần nếu không dùng |
-| CI publisher | Read/publish theo repo được giao | Theo role | Add/edit đúng hosted | Chỉ khi cần |
-| Administrator | Theo nhiệm vụ quản trị | Theo nhiệm vụ quản trị | Theo policy quản trị | Có |
+| Anonymous | Scoped read | Deny | Deny | Only if granted |
+| Authenticated developer | Per role | Per role | Usually deny | Per role |
+| CI reader | Read endpoints needed for build | Per role | Deny | Unneeded if unused |
+| CI publisher | Read/publish per assigned repo | Per role | Add/edit on target hosted | Only when needed |
+| Administrator | Per admin duties | Per admin duties | Per admin policy | Yes |
 
-Mỗi ô phải được thử bằng request thực tế; không suy ra chỉ từ tên role.
+Every cell must be tested with live requests; do not infer solely from role names.
 
-## 9. Giám sát và phản ứng khi lạm dụng
+## 9. Monitoring and Responding to Abuse
 
-Theo dõi access/request log và metrics theo principal, repository/format, path, HTTP method, status, duration, bytes trả về, remote IP/proxy identity, request rate và proxy cache hit/miss.
+Monitor access/request logs and metrics by principal, repository/format, path, HTTP method, status, duration, bytes returned, remote IP/proxy identity, request rate, and proxy cache hit/miss.
 
-| Tín hiệu | Ý nghĩa có thể | Hành động |
+| Signal | Possible Meaning | Action |
 | --- | --- | --- |
-| Download bytes tăng đột biến | Scraping, mirror mới hoặc release được dùng rộng | Xác minh nguồn traffic và giới hạn phù hợp |
-| Nhiều 404 trên private paths | Path enumeration hoặc client cấu hình sai | Kiểm tra IP/user-agent/request pattern |
-| Anonymous truy cập repository nội bộ | Role/privilege quá rộng | Tắt hoặc thu hẹp role; rà log |
-| PUT/DELETE từ anonymous | Cấp sai privilege hoặc auth bypass | Chặn thao tác, kiểm tra RBAC và incident |
-| Search request tăng mạnh | Public search bị quét | Bỏ search-read nếu không cần; cân nhắc rate limit |
-| Proxy cache/upstream tăng mạnh | Anonymous request kích hoạt tải upstream | Giới hạn endpoint, kiểm tra cache và nguồn request |
+| Sudden spike in download bytes | Scraping, new mirror, or widely used release | Verify traffic source and apply appropriate limits |
+| Many 404s on private paths | Path enumeration or misconfigured client | Check IP/user-agent/request pattern |
+| Anonymous accessing internal repo | Overly broad role/privilege | Disable or narrow role; inspect logs |
+| PUT/DELETE from anonymous | Misgranted privilege or auth bypass | Block operation, check RBAC and incident |
+| Surge in search requests | Public search being scraped | Remove search-read if unneeded; consider rate limiting |
+| Surge in proxy cache/upstream | Anonymous requests triggering upstream fetches | Restrict endpoint, check cache and request sources |
 
-Khi phát hiện mở nhầm repository:
+When an accidental repository exposure is discovered:
 
-1. Tắt global anonymous access nếu public không thiết yếu hoặc phạm vi mất kiểm soát.
-2. Nếu vẫn cần public, thay role anonymous bằng custom role giới hạn.
-3. Rà anonymous principal và privilege wildcard/content selector.
-4. Xác minh không có anonymous add/edit/delete.
-5. Rà access log, xác định repository/path và thời gian bị truy cập.
-6. Đánh giá artifact nhạy cảm đã tải; rotate credential/secret nếu file cấu hình hoặc token bị lộ.
-7. Kiểm tra consumer public còn tải đúng endpoint sau khi khôi phục policy.
-8. Ghi incident, owner, root cause và bằng chứng kiểm thử.
+1. Disable global anonymous access if public distribution is non-essential or scope is out of control.
+2. If public access is still required, replace the anonymous role with a restricted custom role.
+3. Audit the anonymous principal and wildcard/content selector privileges.
+4. Confirm anonymous has no add/edit/delete permissions.
+5. Inspect access logs to identify accessed repositories/paths and timestamps.
+6. Assess downloaded sensitive artifacts; rotate credentials/secrets if config files or tokens were exposed.
+7. Verify public consumers still download from the right endpoint after restoring policy.
+8. Document the incident, owner, root cause, and test evidence.
 
-## 10. Khi nào nên bật, giới hạn hoặc tắt?
+## 10. When Should You Enable, Restrict, or Disable?
 
-| Nhu cầu | Hướng phù hợp |
+| Need | Appropriate Direction |
 | --- | --- |
-| Tất cả repository đều private | Tắt global anonymous access |
-| Chỉ một số binary/package công khai | Bật global nhưng gán custom anonymous role chỉ read/browse repository cần thiết |
-| Public UI/search không cần thiết, chỉ tải qua URL | Không cấp search-read; chỉ cấp read/browse cần thiết |
-| Đối tác cần tải và có audit theo từng đối tác | Tạo identity/token riêng thay vì anonymous |
-| CI cần tải package | Dùng CI reader/service account read-only |
-| CI cần publish | Dùng publisher identity với add/edit trên hosted cụ thể |
-| Docker public pull | Đánh giá global, Bearer Token Realm và repository-level anonymous pull |
-| Public static downloads quy mô lớn | Cân nhắc CDN/reverse proxy trước Nexus, giữ quyền publish ở Nexus |
+| All repositories are private | Disable global anonymous access |
+| Only certain binaries/packages are public | Enable global, but assign custom anonymous role with read/browse only on required repos |
+| Public UI/search unneeded, URL downloads only | Do not grant search-read; grant only needed read/browse |
+| Partners need downloads with per-partner audit | Create dedicated identities/tokens instead of anonymous |
+| CI needs to download packages | Use read-only CI reader/service account |
+| CI needs to publish | Use publisher identity with add/edit on specific hosted repo |
+| Docker public pull | Evaluate global, Bearer Token Realm, and repository-level anonymous pull |
+| Large-scale public static downloads | Consider CDN/reverse proxy in front of Nexus, keeping publish rights in Nexus |
 
-Nếu nội dung cần phân phối rộng nhưng không cần Search/UI, thiết kế public download endpoint riêng có thể giảm bề mặt lộ metadata. Reverse proxy/CDN không tự sửa sai RBAC ở Nexus; backend vẫn cần policy đúng.
+If content needs broad distribution without Search/UI, designing a dedicated public download endpoint reduces metadata exposure. Reverse proxies/CDNs do not fix broken RBAC in Nexus; the backend still needs proper policy.
 
-Nexus Repository Cloud có mô hình authenticated access bắt buộc và không cung cấp anonymous access như self-hosted. Không áp dụng hướng dẫn bật global anonymous của self-hosted cho tenant Cloud. Xem [Nexus Repository Cloud](https://help.sonatype.com/en/nexus-repository-cloud.html).
+Nexus Repository Cloud enforces an authenticated-access model and does not provide anonymous access like self-hosted. Do not apply self-hosted global anonymous enablement guides to Cloud tenants. See [Nexus Repository Cloud](https://help.sonatype.com/en/nexus-repository-cloud.html).
 
-## 11. Bài thực hành: chỉ công khai một repository
+## 11. Practice Lab: Making Only One Repository Public
 
-**Bối cảnh lab:** Nexus self-hosted có Raw hosted public-downloads, Maven hosted internal-maven, Raw hosted private-downloads và một Docker repository private. Anonymous access hiện bật với cấu hình mặc định. Có một file test vô hại trong từng repository.
+**Lab context:** Self-hosted Nexus has Raw hosted public-downloads, Maven hosted internal-maven, Raw hosted private-downloads, and a private Docker repository. Anonymous access is currently enabled with default settings. A harmless test file exists in each repository.
 
-### Thực hiện
+### Execution
 
-1. Ghi baseline: global anonymous setting, role của anonymous user, privilege và Docker repository-level setting.
-2. Dùng HTTP session không credential thử GET file ở cả public và private repository; ghi status và bytes nhận được.
-3. Tạo role anonymous-public-downloads-reader chỉ có Raw read/browse trên public-downloads; thêm search-read chỉ nếu lab cần Search.
-4. Thay role rộng trên anonymous user bằng custom role; giữ nguyên role authenticated của user khác.
-5. Test lại Raw: public file tải được; private Raw và private Maven bị từ chối.
-6. Thử PUT/DELETE không credential vào public hosted và xác nhận bị từ chối.
-7. Thử Browse/Search private; bảo đảm không lộ tên artifact/version ngoài phạm vi.
-8. Test Docker: kiểm tra Bearer Token Realm, global setting và repository-level setting; dùng Docker client sạch.
-9. Nếu tổ chức dùng Podman/client OCI khác, kiểm thử riêng vì behavior có thể khác Docker CLI.
-10. Xem request log, nhận diện anonymous principal, repository/path/status/bytes và lưu bằng chứng.
-11. Thực hiện rollback trong lab: tắt global anonymous hoặc khôi phục custom role; xác minh authenticated consumer vẫn hoạt động.
-12. Ghi runbook: owner public repository, quyền anonymous, lý do công khai, cách tắt khẩn cấp và lịch review.
+1. Record the baseline: global anonymous setting, anonymous user's roles, privileges, and Docker repository-level setting.
+2. Use an unauthenticated HTTP session to GET files in both public and private repositories; record statuses and bytes received.
+3. Create role anonymous-public-downloads-reader with only Raw read/browse on public-downloads; add search-read only if the lab requires Search.
+4. Replace the broad role on the anonymous user with the custom role; keep authenticated users' roles untouched.
+5. Re-test Raw: public file downloads; private Raw and private Maven are denied.
+6. Attempt unauthenticated PUT/DELETE to public hosted and confirm denial.
+7. Attempt private Browse/Search; ensure no out-of-scope artifact names/versions leak.
+8. Test Docker: check Bearer Token Realm, global setting, and repository-level setting; use a clean Docker client.
+9. If the organization uses Podman/other OCI clients, test separately because behavior may differ from Docker CLI.
+10. Inspect request logs, identify the anonymous principal, repository/path/status/bytes, and save evidence.
+11. Perform rollback in the lab: disable global anonymous or restore the custom role; verify authenticated consumers still work.
+12. Write a runbook: public repository owner, anonymous permissions, reason for public access, emergency disable steps, and review schedule.
 
-### Phiếu nghiệm thu
+### Acceptance Sheet
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| Code | PASS Condition | Evidence |
 | --- | --- | --- |
-| AUTH-ANON-01 | Xác định global anonymous setting | Screenshot/config export |
-| AUTH-ANON-02 | Inventory privilege của anonymous principal | Role/privilege list |
-| AUTH-ANON-03 | Custom role chỉ đọc repository công khai | Role definition và privilege IDs |
-| AUTH-ANON-04 | Public artifact tải được không credential | HTTP 200 và hash đúng |
-| AUTH-ANON-05 | Private repository không truy cập được | HTTP 401/403, không có bytes nhạy cảm |
-| AUTH-ANON-06 | Anonymous không PUT/DELETE được | Request denied |
-| AUTH-ANON-07 | Search/browse chỉ trong phạm vi được cấp | UI/API test |
-| AUTH-ANON-08 | Docker anonymous được kiểm tra theo ba lớp | Realm/global/repository-level test |
-| AUTH-ANON-09 | Access logs đủ để điều tra abuse | Principal, path, method, status, bytes/time |
-| AUTH-ANON-10 | Có cách tắt khẩn cấp và owner review | Runbook đã duyệt |
+| AUTH-ANON-01 | Identified global anonymous setting | Screenshot/config export |
+| AUTH-ANON-02 | Inventoried anonymous principal privileges | Role/privilege list |
+| AUTH-ANON-03 | Custom role reads only public repository | Role definition and privilege IDs |
+| AUTH-ANON-04 | Public artifact downloads without credentials | HTTP 200 and matching hash |
+| AUTH-ANON-05 | Private repositories inaccessible | HTTP 401/403, no sensitive bytes |
+| AUTH-ANON-06 | Anonymous cannot PUT/DELETE | Request denied |
+| AUTH-ANON-07 | Search/browse limited to granted scope | UI/API test |
+| AUTH-ANON-08 | Docker anonymous verified across three layers | Realm/global/repository-level test |
+| AUTH-ANON-09 | Access logs sufficient to investigate abuse | Principal, path, method, status, bytes/time |
+| AUTH-ANON-10 | Emergency disable method and owner review exist | Approved runbook |
 
-**Câu hỏi tự kiểm tra:** Anonymous user có phải tài khoản riêng cho từng người truy cập không? Vì sao role mặc định có thể làm lộ nhiều repository dù chỉ có read? Global anonymous switch và repository privilege khác nhau thế nào? Làm sao chỉ công khai một Raw/Maven repository? Vì sao search-read không phải lúc nào cũng cần? Docker anonymous pull cần thêm điều kiện nào? Vì sao tắt repository-level Docker pull có thể chưa chặn Podman? Khi nào nên dùng CI reader thay cho anonymous?
+**Self-check questions:** Is the anonymous user an individual account per visitor? Why can the default role expose multiple repositories despite being read-only? How do the global anonymous switch and repository privileges differ? How do you make only one Raw/Maven repository public? Why is search-read not always needed? What extra conditions does Docker anonymous pull require? Why might disabling repository-level Docker pull not block Podman? When should you use a CI reader instead of anonymous?
 
-Người học đạt yêu cầu khi giới hạn anonymous access vào đúng repository công khai, chứng minh private repository và thao tác ghi bị từ chối, đồng thời có bằng chứng log và quy trình tắt khẩn cấp.
+Learners pass when they restrict anonymous access strictly to the public repository, prove private repositories and write operations are denied, and provide log evidence alongside an emergency disable procedure.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Sonatype — Anonymous Access](https://help.sonatype.com/en/anonymous-access.html): global switch, anonymous user profile/realm và privilege mặc định.
-- [Sonatype — Users](https://help.sonatype.com/en/users.html): anonymous user và khuyến nghị giới hạn role.
-- [Sonatype — Access Control](https://help.sonatype.com/en/access-control.html): RBAC, role, privileges và anonymous role.
-- [Sonatype — Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html): tránh default anonymous role trong production; tạo custom role theo repository.
-- [Sonatype Support — Grant anonymous access to a specific repository](https://support.sonatype.com/hc/en-us/articles/360050779593-How-to-grant-anonymous-access-to-a-specific-repository): custom role và privilege read/browse theo repository.
-- [Sonatype — Docker Authentication](https://help.sonatype.com/en/docker-authentication.html): Docker Bearer Token Realm và điều kiện anonymous pull ở global/repository level.
-- [Sonatype — Content Selectors](https://help.sonatype.com/en/content-selectors.html): giới hạn quyền theo path/namespace.
-- [Sonatype — Nexus Repository Cloud](https://help.sonatype.com/en/nexus-repository-cloud.html): authenticated access bắt buộc trên Cloud.
+- [Sonatype — Anonymous Access](https://help.sonatype.com/en/anonymous-access.html): global switch, anonymous user profile/realm, and default privileges.
+- [Sonatype — Users](https://help.sonatype.com/en/users.html): anonymous user and role-restriction recommendations.
+- [Sonatype — Access Control](https://help.sonatype.com/en/access-control.html): RBAC, roles, privileges, and anonymous role.
+- [Sonatype — Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html): avoid default anonymous role in production; create per-repository custom roles.
+- [Sonatype Support — Grant anonymous access to a specific repository](https://support.sonatype.com/hc/en-us/articles/360050779593-How-to-grant-anonymous-access-to-a-specific-repository): custom role and per-repository read/browse privileges.
+- [Sonatype — Docker Authentication](https://help.sonatype.com/en/docker-authentication.html): Docker Bearer Token Realm and global/repository-level anonymous pull conditions.
+- [Sonatype — Content Selectors](https://help.sonatype.com/en/content-selectors.html): restricting permissions by path/namespace.
+- [Sonatype — Nexus Repository Cloud](https://help.sonatype.com/en/nexus-repository-cloud.html): mandatory authenticated access on Cloud.

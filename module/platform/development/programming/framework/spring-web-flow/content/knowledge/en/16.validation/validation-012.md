@@ -1,36 +1,36 @@
-# Chặn chuyển bước khi model chưa hợp lệ
+# Blocking Transitions When the Model Is Invalid
 
-Trong chương **Kiểm tra dữ liệu**, validation của view state bảo đảm flow chỉ chuyển sang bước tiếp theo khi model đáp ứng các quy tắc cần thiết. Khi người dùng gửi event như `continue` hoặc `submit`, Spring Web Flow có thể bind dữ liệu form vào model, chạy validation rồi mới thực hiện transition. Nếu validation phát hiện lỗi, flow ở lại view state hiện tại và đưa thông báo lỗi về view để người dùng sửa.
+In the **Data Validation** chapter, `view-state` validation ensures the flow advances to the next step only when the model satisfies the required rules. When a user sends an event such as `continue` or `submit`, Spring Web Flow can bind form data into the model, run validation, and only then execute the transition. If validation detects errors, the flow stays on the current `view-state` and passes error messages back to the view so the user can fix them.
 
-Module `SPRING_WEB_FLOW` dùng state, event, transition và subflow để mô hình hóa hành trình web nhiều bước; đồng thời thực hành form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi luồng. Chặn chuyển bước ở đúng ranh giới giúp dữ liệu chưa hoàn chỉnh không đi vào bước review hoặc xác nhận. Tuy nhiên, validation của view state chỉ là một lớp bảo vệ trải nghiệm và luồng giao diện; các quy tắc nghiệp vụ quan trọng vẫn phải được kiểm tra ở service/domain layer trước khi ghi dữ liệu.
+The `SPRING_WEB_FLOW` module uses states, events, transitions, and subflows to model multi-step web journeys, while covering form binding, validation, scope and session management, Spring MVC integration, testing, and flow recovery. Blocking transitions at the right boundary prevents incomplete data from reaching review or confirmation steps. Still, `view-state` validation is only a UI-flow and UX safeguard; critical business rules must still be enforced in the service/domain layer before persisting data.
 
-## 1. Validation nằm giữa binding và transition
+## 1. Validation sits between binding and transition
 
-Một view state thường gắn với một model, chẳng hạn `booking` cho form đặt chỗ. Khi người dùng gửi event của một transition, quá trình xử lý khái quát diễn ra như sau:
+A `view-state` is typically bound to a model, such as `booking` for a reservation form. When a user sends a transition event, processing proceeds roughly as follows:
 
-1. Flow nhận event được gửi từ view.
-2. Nếu binding được bật, dữ liệu request được bind vào model theo cấu hình binder.
-3. Nếu validation được bật, Spring Web Flow kiểm tra model bằng cơ chế validator đã cấu hình hoặc validation method tương ứng.
-4. Nếu có lỗi, flow không thực hiện transition; view state hiện tại được hiển thị lại cùng các thông báo lỗi.
-5. Nếu không có lỗi, transition được thực hiện và flow đi tới state đích.
+1. The flow receives the event submitted from the view.
+2. If binding is enabled, request data is bound into the model per binder configuration.
+3. If validation is enabled, Spring Web Flow checks the model via the configured validator mechanism or matching validation method.
+4. If errors exist, the flow does not execute the transition; the current `view-state` re-renders with error messages.
+5. If no errors exist, the transition runs and the flow moves to the target state.
 
 ```mermaid
 flowchart TD
-    A[Người dùng gửi event continue] --> B[Bind dữ liệu form vào model]
-    B --> C[Chạy validation]
-    C --> D{Có lỗi?}
-    D -->|Có| E[Giữ nguyên view state]
-    E --> F[Hiển thị message lỗi]
+    A[User sends event continue] --> B[Bind form data into model]
+    B --> C[Run validation]
+    C --> D{Errors?}
+    D -->|Yes| E[Stay in view state]
+    E --> F[Display error messages]
     F --> A
-    D -->|Không| G[Thực hiện transition]
-    G --> H[Đi tới state tiếp theo]
+    D -->|No| G[Execute transition]
+    G --> H[Move to next state]
 ```
 
-Đây là lý do validation phải được thực hiện trước transition. Nếu chỉ kiểm tra sau khi đã chuyển sang state review, flow có thể phải quay lui và xử lý lại dữ liệu đã được coi là hợp lệ ở bước trước.
+This is why validation must run before the transition. If checks ran only after entering the review state, the flow would have to backtrack and reprocess data already treated as valid at the prior step.
 
-## 2. Bật validation trên transition
+## 2. Enabling validation on a transition
 
-Thuộc tính `validate` của transition từ view state điều khiển việc validation có được thực hiện trước khi chuyển state hay không. Với transition cần dữ liệu hợp lệ, có thể khai báo `validate="true"` tường minh:
+The `validate` attribute on a transition from a `view-state` controls whether validation runs before switching states. For transitions requiring valid data, you can declare `validate="true"` explicitly:
 
 ```xml
 <var name="booking" class="com.example.web.BookingForm" />
@@ -50,13 +50,13 @@ Thuộc tính `validate` của transition từ view state điều khiển việc
 </view-state>
 ```
 
-Khi người dùng gửi event `continue`, flow bind form vào `booking`, chạy validation và chỉ tới `review` khi không có lỗi. Nếu validation thất bại, transition không được thực hiện và view `booking/details` được render lại để người dùng sửa dữ liệu.
+When the user sends `continue`, the flow binds the form into `booking`, runs validation, and reaches `review` only when no errors occur. If validation fails, the transition does not execute and `booking/details` re-renders so the user can correct the inputs.
 
-Đối với transition từ view state, validation thường được bật theo mặc định. Việc ghi `validate="true"` làm ý định rõ ràng trong flow definition và giúp người đọc nhận ra đây là ranh giới cần kiểm tra dữ liệu. Hãy xác nhận default và cấu hình cụ thể với phiên bản Spring Web Flow mà ứng dụng sử dụng.
+For transitions from a `view-state`, validation is normally enabled by default. Writing `validate="true"` explicitly clarifies intent in the flow definition and signals to readers that this boundary enforces data validation. Confirm defaults and exact configuration against the Spring Web Flow version your application uses.
 
-## 3. Viết validation method theo state
+## 3. Writing a state-based validation method
 
-Một cách tích hợp validation của Spring Web Flow là đặt phương thức validation theo quy ước trên model object. Tên phương thức gồm `validate` và tên state với chữ cái đầu viết hoa. Ví dụ state có ID `enterDetails` thì phương thức là `validateEnterDetails`, nhận tham số `ValidationContext`.
+One way to integrate validation in Spring Web Flow is placing a convention-named validation method on the model object. The method name consists of `validate` plus the capitalized state name. For example, for a state with ID `enterDetails`, the method is `validateEnterDetails`, taking a `ValidationContext` parameter.
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -76,7 +76,7 @@ public class BookingForm {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("guestName")
-                    .defaultText("Vui lòng nhập tên người đặt.")
+                    .defaultText("Please enter guest name.")
                     .build());
         }
 
@@ -84,7 +84,7 @@ public class BookingForm {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("checkIn")
-                    .defaultText("Ngày nhận phòng phải ở tương lai.")
+                    .defaultText("Check-in date must be in the future.")
                     .build());
         }
 
@@ -92,7 +92,7 @@ public class BookingForm {
             messages.addMessage(new MessageBuilder()
                     .error()
                     .source("guestCount")
-                    .defaultText("Số khách phải từ 1 đến 8.")
+                    .defaultText("Guest count must be between 1 and 8.")
                     .build());
         }
     }
@@ -101,17 +101,17 @@ public class BookingForm {
 }
 ```
 
-Validation method thêm lỗi vào `MessageContext`. `source` nên trùng với tên thuộc tính của form để view có thể gắn lỗi vào đúng trường. Khi message context có lỗi, Spring Web Flow coi validation không thành công và giữ flow ở view state hiện tại.
+The validation method adds errors to `MessageContext`. `source` should match the form property name so the view attaches the error to the right field. When the message context contains errors, Spring Web Flow treats validation as failed and keeps the flow on the current `view-state`.
 
-Tên method phải khớp chính xác với state ID theo quy ước. Nếu đổi `enterDetails` thành `editBookingDetails`, hãy cập nhật method tương ứng. Với dự án có nhiều state dùng chung một model, mỗi state có thể cần quy tắc kiểm tra riêng; không nên gom mọi điều kiện vào một phương thức tổng quát nếu mỗi bước có yêu cầu khác nhau.
+The method name must match the state ID exactly by convention. If `enterDetails` is renamed to `editBookingDetails`, update the method accordingly. When multiple states share one model, each state may need its own rules; avoid stuffing every condition into one generic method if each step has distinct requirements.
 
-Ví dụ trên minh họa validation ở mức form. Trong ứng dụng thực tế, cần xử lý múi giờ và ngày nghiệp vụ theo quy định của hệ thống, không mặc định đồng hồ máy chủ luôn là nguồn thời gian nghiệp vụ duy nhất.
+The example above illustrates form-level validation. In real applications, handle time zones and business dates per system policy instead of assuming the server clock is always the sole business time source.
 
-## 4. Dùng Spring Validator hoặc Bean Validation
+## 4. Using Spring Validator or Bean Validation
 
-Validation method phù hợp với quy tắc gắn với một state cụ thể. Ứng dụng cũng có thể dùng các validator của Spring hoặc Bean Validation (Jakarta Validation/Jakarta Bean Validation tùy phiên bản thư viện).
+Convention validation methods suit rules tied to a specific state. Applications can also use Spring validators or Bean Validation (`javax.validation` / Jakarta Bean Validation depending on library version).
 
-Một Spring `Validator` thường kiểm tra object và thêm lỗi vào `Errors`:
+A Spring `Validator` typically inspects the object and adds errors to `Errors`:
 
 ```java
 public class BookingFormValidator implements Validator {
@@ -137,69 +137,69 @@ public class BookingFormValidator implements Validator {
 }
 ```
 
-Validator cần được đăng ký trong cấu hình validation mà Spring Web Flow sử dụng, thường thông qua cấu hình flow builder services. Cách đăng ký cụ thể phụ thuộc cách ứng dụng cấu hình Java/XML và phiên bản Spring Web Flow. Nếu dùng Bean Validation, cần có provider tương ứng và validator được tích hợp vào cấu hình của ứng dụng; chỉ thêm annotation vào class không đảm bảo chúng tự chạy nếu provider chưa được cấu hình.
+The validator must be registered in the validation configuration used by Spring Web Flow, typically through flow builder services. Exact registration depends on your Java/XML configuration and Spring Web Flow version. When using Bean Validation, a matching provider and validator must be integrated into the application configuration; simply putting annotations on a class does not make them run if no provider is configured.
 
-Ví dụ DTO dùng annotation:
+Example DTO using annotations:
 
 ```java
 public class BookingForm {
 
-    @NotBlank(message = "Vui lòng nhập tên người đặt.")
+    @NotBlank(message = "Please enter guest name.")
     private String guestName;
 
-    @NotNull(message = "Vui lòng chọn ngày nhận phòng.")
-    @Future(message = "Ngày nhận phòng phải ở tương lai.")
+    @NotNull(message = "Please select a check-in date.")
+    @Future(message = "Check-in date must be in the future.")
     private LocalDate checkIn;
 
-    @Min(value = 1, message = "Cần ít nhất một khách.")
-    @Max(value = 8, message = "Không thể đặt cho hơn tám khách.")
+    @Min(value = 1, message = "At least one guest is required.")
+    @Max(value = 8, message = "Cannot book for more than eight guests.")
     private int guestCount;
 
     // getters and setters
 }
 ```
 
-Các annotation này diễn tả ràng buộc trên dữ liệu. Nếu có quy tắc phụ thuộc nhiều trường, chẳng hạn ngày trả phòng phải sau ngày nhận phòng, có thể dùng class-level constraint hoặc validator tùy chỉnh. Chọn một cơ chế nhất quán và bảo đảm cấu hình Spring Web Flow thực sự gọi validator đó.
+These annotations express constraints on fields. For rules spanning multiple fields, such as check-out date after check-in date, use a class-level constraint or custom validator. Pick one consistent mechanism and ensure Spring Web Flow is configured to actually invoke that validator.
 
-## 5. Lỗi validation và message context
+## 5. Validation errors and message context
 
-`MessageContext` là nơi lưu thông báo gắn với lần xử lý flow hiện tại. Validation method hoặc validator có thể thêm lỗi theo field hoặc lỗi chung. View sau đó đọc message context để hiển thị lỗi.
+`MessageContext` holds messages tied to the current flow execution pass. Validation methods or validators can add field-level or general errors. The view then reads the message context to display errors.
 
-Ví dụ một lỗi gắn với trường:
+Example of a field-attached error:
 
 ```java
 messages.addMessage(new MessageBuilder()
         .error()
         .source("checkIn")
-        .defaultText("Ngày nhận phòng không hợp lệ.")
+        .defaultText("Invalid check-in date.")
         .build());
 ```
 
-Lỗi có `source` là `checkIn` có thể được hiển thị cạnh trường ngày nhận phòng. Một lỗi chung không gắn trường cụ thể có thể được thêm bằng message builder mà không đặt `source`, phù hợp với lỗi liên quan tới nhiều trường hoặc toàn bộ form.
+An error with `source` set to `checkIn` renders next to the check-in date field. A general error not tied to a single field can be added with `MessageBuilder` without calling `source`, suitable for errors involving multiple fields or the whole form.
 
-Với view JSP/Spring MVC, ứng dụng có thể dùng các tag hiển thị lỗi và message theo cấu hình view. Với Thymeleaf hoặc view technology khác, cần ánh xạ message context và model vào view theo tích hợp tương ứng. Nội dung lỗi nên hướng dẫn người dùng sửa dữ liệu, tránh tiết lộ chi tiết nội bộ như câu SQL, stack trace hoặc tên class.
+With JSP/Spring MVC views, the application uses tags for rendering errors and messages per view setup. With Thymeleaf or other view technologies, map the message context and model into the view per that integration. Error text should guide the user on fixing inputs and avoid leaking internal details like SQL statements, stack traces, or class names.
 
-Nên dùng message code và message source để hỗ trợ đa ngôn ngữ. Ví dụ `booking.checkIn.future` có thể ánh xạ sang thông báo tiếng Việt hoặc ngôn ngữ khác. Không đưa dữ liệu người dùng nhạy cảm vào thông báo hoặc log lỗi.
+Use message codes and a `MessageSource` to support multiple languages. For example, `booking.checkIn.future` can resolve to Vietnamese or other localized text. Never include sensitive user data in error messages or logs.
 
-## 6. Phân biệt binding error, validation error và lỗi nghiệp vụ
+## 6. Distinguishing binding errors, validation errors, and business errors
 
-Các loại lỗi này xuất hiện ở những giai đoạn khác nhau và cần được xử lý đúng chỗ.
+These error types arise at different stages and must be handled in the proper layer.
 
-| Loại lỗi | Ví dụ | Cách xử lý |
+| Error type | Example | How to handle |
 |---|---|---|
-| Binding/conversion error | Chuỗi `abc` không thể chuyển thành `LocalDate` | Hiển thị lỗi nhập liệu; không chuyển bước |
-| Validation error | Ngày hợp lệ về kiểu nhưng nằm trong quá khứ | Thêm field/global message; giữ view state |
-| Business rule error | Phòng vừa hết chỗ hoặc booking đã bị hủy | Kiểm tra trong service/domain; trả kết quả nghiệp vụ và chọn nhánh phù hợp |
-| Authorization error | Người dùng không sở hữu booking đang sửa | Từ chối thao tác ở ranh giới bảo mật/service; không dựa vào view validation |
-| Infrastructure error | Database hoặc dịch vụ ngoài không phản hồi | Xử lý timeout/exception và chính sách retry, phục hồi |
+| Binding/conversion error | String `abc` cannot convert to `LocalDate` | Display input error; do not advance |
+| Validation error | Valid date type but in the past | Add field/global message; stay on `view-state` |
+| Business rule error | Room just sold out or booking was cancelled | Check in service/domain; return business outcome and branch accordingly |
+| Authorization error | User does not own the booking being edited | Reject at security/service boundary; never rely on view validation |
+| Infrastructure error | Database or external service unresponsive | Handle timeout/exception and retry/recovery policies |
 
-Binding error có thể xảy ra trước khi validator nhận được model đúng kiểu. Vì vậy, không nên giả định validation method sẽ luôn nhận dữ liệu đã chuyển đổi hoàn chỉnh. Kiểm tra null và trạng thái thiếu dữ liệu trong validation method, đồng thời cấu hình converter/formatter phù hợp.
+Binding errors can occur before the validator receives a properly typed model. Therefore, do not assume the validation method always receives fully converted data. Handle `null` and missing state safely in validation methods, and configure proper converters/formatters.
 
-Validation ở view state không thay thế việc kiểm tra lại ở service. Dữ liệu có thể thay đổi giữa lúc người dùng mở form và lúc họ gửi form. Ví dụ, phòng còn trống khi trang được hiển thị nhưng đã được đặt bởi người khác trước khi người dùng bấm xác nhận. Service phải kiểm tra tồn chỗ trong transaction tại thời điểm ghi.
+`view-state` validation does not replace rechecking in the service. Data can change between opening the form and submitting it. For instance, a room might be open when the page loads yet booked by someone else before the user clicks confirm. The service must recheck availability inside a transaction at write time.
 
-## 7. Chọn transition nào cần validation?
+## 7. Choosing which transitions need validation
 
-Không phải mọi event trên cùng một view đều cần validation. Event `continue` hoặc `confirm` thường cần dữ liệu hợp lệ. Event `cancel` có thể không cần dữ liệu form; event `back` có thể cần giữ dữ liệu nhưng cho phép form chưa hoàn chỉnh.
+Not every event on the same view requires validation. `continue` or `confirm` events normally need valid data. `cancel` may not need form data; `back` may want to retain inputs while permitting an incomplete form.
 
 ```xml
 <view-state id="enterDetails"
@@ -223,119 +223,119 @@ Không phải mọi event trên cùng một view đều cần validation. Event 
 </view-state>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `continue` bind và validate để chỉ đi tới review khi form hợp lệ.
-- `back` vẫn bind để giữ dữ liệu đã nhập nhưng bỏ qua validation, cho phép quay lại khi form chưa hoàn chỉnh.
-- `cancel` bỏ binding và validation vì thao tác hủy không phụ thuộc dữ liệu form hiện tại.
+- `continue` binds and validates so it reaches review only when the form is valid.
+- `back` still binds to keep entered values while skipping validation, allowing back navigation on an incomplete form.
+- `cancel` skips both binding and validation because cancelling does not depend on current form input.
 
-`validate="false"` chỉ bỏ validation tự động ở transition đó. Nó không bỏ qua kiểm tra quyền hoặc quy tắc nghiệp vụ trong action/service tiếp theo. Nếu transition gọi một service có tác dụng phụ, service vẫn phải xác thực trạng thái và quyền của tài nguyên.
+`validate="false"` disables only automatic validation on that transition. It does not skip authorization or business rules inside subsequent actions/services. If a transition invokes a service with side effects, the service must still validate resource state and permissions.
 
-## 8. Kiểm tra nhiều bước trong cùng một hành trình
+## 8. Multi-step validation within one journey
 
-Với form nhiều bước, mỗi view state nên kiểm tra dữ liệu cần thiết để bước tiếp theo có thể thực hiện đúng. Không nhất thiết kiểm tra toàn bộ hồ sơ ngay ở bước đầu nếu một số trường chỉ xuất hiện ở bước sau.
+In multi-step forms, each `view-state` should validate the data needed for the next step to proceed properly. You do not need to validate the entire profile on step one when some fields appear only in later steps.
 
-Ví dụ hành trình:
+Example journey:
 
-1. `enterCustomer`: kiểm tra tên và thông tin liên hệ.
-2. `choosePlan`: kiểm tra gói dịch vụ và điều kiện áp dụng.
-3. `reviewApplication`: xác nhận toàn bộ dữ liệu và kiểm tra lại các quy tắc liên quan.
-4. `submitApplication`: service kiểm tra quyền, tính hợp lệ tại thời điểm ghi và lưu hồ sơ trong transaction.
+1. `enterCustomer`: validate name and contact info.
+2. `choosePlan`: validate service plan and eligibility conditions.
+3. `reviewApplication`: confirm full data and recheck related rules.
+4. `submitApplication`: service verifies permissions, write-time validity, and saves the application in a transaction.
 
-Validation theo state có thể dùng các phương thức `validateEnterCustomer`, `validateChoosePlan` hoặc validator riêng cho từng model. Hãy để mỗi bước kiểm tra đúng tập dữ liệu mà nó sở hữu. Trước thao tác cuối cùng, service/domain vẫn phải xác minh toàn bộ invariant nghiệp vụ vì dữ liệu có thể thay đổi hoặc có đường gọi khác không đi qua flow.
+State-based validation can use `validateEnterCustomer`, `validateChoosePlan`, or dedicated per-model validators. Let each step validate the subset of data it owns. Before the final operation, the service/domain must still verify all business invariants because state may have changed or another entry point may bypass the flow.
 
-Đối với quy tắc liên trường, có thể kiểm tra ở bước review khi tất cả giá trị đã có. Ví dụ, ngày bắt đầu phải trước ngày kết thúc hoặc gói dịch vụ phải tương thích với khu vực khách hàng. Nếu phát hiện lỗi, gắn message vào trường hoặc thông báo chung và giữ người dùng ở bước phù hợp để sửa.
+Cross-field rules can be checked at the review step once all values are present. For example, start date must precede end date, or the plan must be compatible with the customer's region. If errors are found, attach messages to fields or a global alert and keep the user at an appropriate step to correct them.
 
-## 9. Khi nào validation thất bại và flow không chuyển bước?
+## 9. When validation fails and the flow blocks advancement
 
-Flow giữ nguyên view state khi validator ghi nhận lỗi validation. Người dùng được render lại cùng view và có thể gửi lại event sau khi sửa. Cần bảo đảm view vẫn có đủ dữ liệu để hiển thị form và lỗi, đồng thời không xóa dữ liệu hợp lệ đã nhập.
+The flow stays in the `view-state` whenever the validator records validation errors. The user is re-rendered the same view and can resubmit the event after fixing errors. Ensure the view still has everything needed to render the form and errors without wiping already-entered valid values.
 
-Một số điểm cần lưu ý:
+Points to check:
 
-- Event gửi lên phải khớp với transition được khai báo trong view state.
-- Validation phải được bật trên transition cần kiểm tra.
-- Model được chỉ định đúng trong `model` của view state.
-- Binding và converter phải ánh xạ đúng tên field và kiểu dữ liệu.
-- Validator phải được đăng ký hoặc validation method phải đúng quy ước tên state.
-- Message source của lỗi phải khớp tên thuộc tính nếu muốn hiển thị lỗi cạnh field.
-- Không thực hiện side effect không thể đảo ngược trước khi validation hoàn tất.
+- The submitted event matches a transition declared in the `view-state`.
+- Validation is enabled on the transition being checked.
+- The model is specified accurately in `view-state`'s `model` attribute.
+- Binding and converters map field names and data types properly.
+- The validator is registered or the validation method matches the state-ID naming convention.
+- Error message `source` matches property names if rendering errors next to fields.
+- No irreversible side effects run before validation finishes.
 
-Nếu validation method không được gọi, hãy kiểm tra state ID và tên method, model được gắn với view state, cấu hình validator, event/transition thực tế và phiên bản thư viện. Không khắc phục bằng cách chuyển validation xuống sau transition, vì như vậy sẽ mất ranh giới chặn chuyển bước.
+If a validation method is never called, inspect the state ID and method name, the model attached to `view-state`, validator registration, actual events/transitions, and library version. Never work around it by moving validation after the transition, as that breaks the step-blocking boundary.
 
-## 10. Kiểm thử việc chặn transition
+## 10. Testing transition blocking
 
-Một test tốt cần xác minh cả kết quả hiển thị và việc transition có thực sự bị chặn. Chỉ kiểm tra message đã được thêm vào context chưa là chưa đủ nếu flow vẫn có thể đi tới state đích do cấu hình sai.
+Good tests verify both rendered feedback and that the transition is genuinely blocked. Checking only that a message was added to the context is not enough if a misconfiguration still lets the flow advance to the target state.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Gửi dữ liệu hợp lệ | Validator chạy, không có lỗi và flow tới state đích |
-| Gửi dữ liệu thiếu hoặc sai | Flow ở lại view state; lỗi được đưa vào message context |
-| Lỗi gắn với một field | View hiển thị lỗi đúng trường |
-| Lỗi liên trường | Thông báo chung hoặc lỗi ở trường phù hợp được hiển thị |
-| Binding/conversion thất bại | Không chuyển bước; lỗi nhập liệu được hiển thị |
-| Transition `validate=false` | Validator tự động không chặn event đó; các kiểm tra nghiệp vụ riêng vẫn hoạt động |
-| Event Cancel hoặc Back | Hành vi bind/validate đúng như thiết kế |
-| Dữ liệu thay đổi trước khi ghi | Service kiểm tra lại và xử lý xung đột trong nghiệp vụ |
-| Validator ném exception | Exception được xử lý theo chính sách; không giả thành validation thành công |
+| Submit valid data | Validator runs, no errors, and flow reaches target state |
+| Submit missing or invalid data | Flow stays on `view-state`; error recorded in message context |
+| Field-attached error | View displays error on the right field |
+| Cross-field error | Global message or error on the appropriate field displays |
+| Binding/conversion failure | Does not advance; input error displays |
+| `validate=false` transition | Automatic validator does not block that event; separate business checks still run |
+| Cancel or Back event | `bind`/`validate` behavior matches design |
+| Data changes before write | Service rechecks and handles conflict in business logic |
+| Validator throws exception | Exception handled per policy; never mistaken for validation success |
 
-Spring Web Flow cung cấp test support để khởi chạy flow, gửi event và kiểm tra state hiện tại. API cụ thể phụ thuộc phiên bản. Có thể dùng unit test cho validation method/validator và integration test cho flow definition để xác nhận transition bị chặn khi có lỗi.
+Spring Web Flow provides test support to launch flows, send events, and inspect the current state. Exact APIs depend on version. Combine unit tests for validation methods/validators with integration tests for flow definitions to prove transitions are blocked on errors.
 
-Ví dụ các khẳng định cần có trong test (mã giả):
+Example assertions needed in tests (pseudocode):
 
 ```java
-// Dữ liệu không hợp lệ: vẫn ở enterDetails.
+// Invalid data: remain on enterDetails.
 assertThat(flow.currentState()).isEqualTo("enterDetails");
 assertThat(flow.messageContext().hasErrorMessages()).isTrue();
 
-// Dữ liệu hợp lệ: transition được thực hiện.
+// Valid data: transition executes.
 assertThat(validFlow.currentState()).isEqualTo("review");
 assertThat(validFlow.messageContext().hasErrorMessages()).isFalse();
 ```
 
-Đây là mã giả mô tả điều cần xác minh; cách tạo execution, gửi event và truy cập message context phải dùng test API của phiên bản dự án. Nên kiểm thử cả validation method và flow XML để phát hiện trường hợp validator hoạt động độc lập nhưng không được gọi trong cấu hình flow thực tế.
+This is pseudocode showing what to assert; creating executions, sending events, and accessing message context must use your project version's test API. Test both validation methods and flow XML to catch cases where a validator works standalone yet is never invoked in the actual flow setup.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-### Chỉ validate ở trình duyệt
+### Validating only in the browser
 
-HTML required hoặc JavaScript có thể cải thiện trải nghiệm, nhưng client có thể bỏ qua hoặc gửi request trực tiếp. Validation phía máy chủ vẫn bắt buộc.
+HTML `required` or JavaScript improves UX, yet clients can bypass them or send direct requests. Server-side validation remains mandatory.
 
-### Tắt validation cho transition cần dữ liệu hợp lệ
+### Disabling validation on transitions requiring valid data
 
-Nếu `continue` hoặc `confirm` đặt `validate="false"`, flow có thể đi tiếp với model không đáp ứng điều kiện của bước. Chỉ tắt validation cho event thực sự không cần dữ liệu form và đã có kiểm tra thích hợp ở nơi khác.
+If `continue` or `confirm` sets `validate="false"`, the flow can advance with a model violating step conditions. Disable validation only on events that genuinely need no form data and are safeguarded elsewhere.
 
-### Dùng validation để kiểm tra quyền
+### Using validation for authorization
 
-Validation phản hồi dữ liệu không hợp lệ; authorization quyết định người dùng có quyền thực hiện thao tác hay không. Kiểm tra quyền phải được thực hiện ở security/service boundary, kể cả khi form đã qua validation.
+Validation handles invalid input; authorization decides whether the user may perform an action. Permission checks must execute at the security/service boundary, even when the form passed validation.
 
-### Đặt side effect trước validation
+### Running side effects before validation
 
-Không tạo đơn, trừ tiền hoặc gửi thông báo không thể thu hồi trong lúc model vẫn có thể bị validation từ chối. Thực hiện side effect sau khi kiểm tra thành công và trong ranh giới transaction/idempotency phù hợp.
+Never create orders, charge money, or send irreversible notifications while the model can still fail validation. Perform side effects only after checks pass and within proper transaction/idempotency boundaries.
 
-### Không xử lý lỗi binding
+### Ignoring binding errors
 
-Validator có thể không nhận được giá trị đã chuyển đổi như mong đợi. Cần cấu hình converter và thông báo binding error, đồng thời xử lý null/giá trị thiếu an toàn.
+The validator may not receive converted values as expected. Configure converters and binding-error messages, and handle `null`/missing values safely.
 
-### Gộp mọi quy tắc vào một validator lớn
+### Merging all rules into one huge validator
 
-Validator quá lớn khó hiểu và có thể kiểm tra cả những trường chưa được nhập ở bước hiện tại. Chia validation theo state và đặt invariant cuối cùng ở domain/service layer.
+Oversized validators are hard to understand and may check fields not yet entered on the current step. Split validation by state and keep final invariants in the domain/service layer.
 
-## 12. Checklist trước khi cho phép chuyển bước
+## 12. Checklist before allowing transitions
 
-Trước khi hoàn thiện một view state, hãy xác nhận:
+Before finalizing a `view-state`, verify:
 
-1. Model được gắn đúng với view state và chỉ chứa dữ liệu cần thiết cho form.
-2. Transition nào cần bind và validation đã được khai báo rõ.
-3. Validation method có tên khớp state ID hoặc validator đã được đăng ký đúng cấu hình.
-4. Binding error, validation error và lỗi nghiệp vụ được phân biệt.
-5. Message có source đúng field và nội dung đủ hướng dẫn người dùng sửa.
-6. Event Back/Cancel có chính sách bind/validate phù hợp với hành vi mong đợi.
-7. Service/domain kiểm tra lại quyền và invariant tại thời điểm ghi.
-8. Không có side effect quan trọng chạy trước khi validation hoàn tất.
-9. Test xác minh cả trường hợp bị chặn và trường hợp chuyển bước thành công.
+1. The model is properly attached to the `view-state` and holds only fields needed for the form.
+2. Transitions needing binding and validation are clearly declared.
+3. Validation method names match state IDs or validators are properly registered.
+4. Binding errors, validation errors, and business errors are separated.
+5. Messages have accurate field `source`s and clear guidance for users to fix inputs.
+6. Back/Cancel events have `bind`/`validate` policies matching intended behavior.
+7. Services/domain re-verify permissions and invariants at write time.
+8. No major side effects execute before validation completes.
+9. Tests verify both blocked transitions and successful transitions.
 
-## Kết luận
+## Conclusion
 
-Validation trên transition của view state là ranh giới giúp Spring Web Flow chặn chuyển bước khi model chưa hợp lệ. Dữ liệu form được bind, validator được gọi và nếu có lỗi thì flow ở lại view hiện tại để hiển thị message; chỉ khi validation thành công transition mới được thực hiện.
+Validation on a `view-state` transition acts as the boundary letting Spring Web Flow block advancement when the model is invalid. Form data is bound, the validator runs, and if errors occur the flow remains on the current view to render messages; only when validation passes does the transition proceed.
 
-Hãy chọn validation method theo state, Spring Validator hoặc Bean Validation theo cấu hình ứng dụng; gắn lỗi vào message context và kiểm thử state sau mỗi event. Validation của form giúp hành trình nhiều bước có trải nghiệm rõ ràng, còn service/domain layer vẫn phải kiểm tra quyền và quy tắc nghiệp vụ trước khi lưu để bảo đảm dữ liệu đúng trong mọi đường gọi.
+Choose state-named validation methods, Spring Validators, or Bean Validation according to your application's architecture; attach errors to the message context and test the state after every event. Form validation provides a clear multi-step UX, while the service/domain layer still enforces permissions and business rules before saving so data stays accurate across every call path.

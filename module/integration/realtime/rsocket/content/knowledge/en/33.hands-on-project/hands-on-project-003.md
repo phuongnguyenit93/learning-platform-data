@@ -1,41 +1,41 @@
-# Xây dựng kênh hai chiều cho điều khiển thiết bị và phản hồi trạng thái
+# Building a Bidirectional Channel for Device Control and Status Feedback
 
-Trong bài thực hành này, bạn xây dựng một phiên điều khiển thiết bị bằng RSocket Request-Channel. Client gửi nhiều lệnh điều khiển trên cùng một interaction; server xử lý lệnh theo thứ tự và đồng thời phát acknowledgement cùng các cập nhật trạng thái thiết bị về client. Client có thể tiếp tục gửi lệnh trong khi nhận trạng thái, sau đó hủy channel khi người dùng đóng màn hình điều khiển.
+In this hands-on lab, you build a device control session using RSocket Request-Channel. The client sends multiple control commands over a single interaction; the server processes commands in order and simultaneously emits acknowledgements and device status updates back to the client. The client can continue sending commands while receiving status updates, then cancel the channel when the user closes the control screen.
 
-Project sử dụng Java, Spring Boot, Spring RSocket và Project Reactor. Ban đầu trạng thái thiết bị được mô phỏng trong bộ nhớ để tập trung vào protocol và reactive flow. Sau khi hoàn thành, có thể thay state store bằng adapter phần cứng, database hoặc event broker mà vẫn giữ contract RSocket.
+The project uses Java, Spring Boot, Spring RSocket, and Project Reactor. Initially, device state is simulated in memory to focus on the protocol and reactive flow. Afterward, the state store can be replaced with a hardware adapter, database, or event broker while keeping the RSocket contract intact.
 
-## 1. Mục tiêu thực hành
+## 1. Lab Objectives
 
-Sau bài lab, bạn có thể:
+After this lab, you will be able to:
 
-- Thiết kế request-channel contract cho command từ client lên server và event từ server xuống client.
-- Viết Spring handler nhận `Flux<DeviceCommand>` và trả `Flux<ControlEvent>`.
-- Tạo client session bằng `RSocketRequester` và gửi command liên tục.
-- Nhận acknowledgement và status update trên cùng channel.
-- Giữ thứ tự xử lý command bằng `concatMap`.
-- Giới hạn hàng đợi lệnh phía client và xử lý overflow.
-- Hủy channel đúng cách khi client rời phiên điều khiển.
-- Kiểm tra publisher bằng `StepVerifier` và kiểm thử qua transport RSocket.
-- Nhận biết các yêu cầu production như authorization, idempotency, reconnect và checkpoint.
+- Design a request-channel contract for commands from client to server and events from server to client.
+- Write a Spring handler that takes `Flux<DeviceCommand>` and returns `Flux<ControlEvent>`.
+- Create a client session with `RSocketRequester` and send commands continuously.
+- Receive acknowledgements and status updates on the same channel.
+- Preserve command processing order using `concatMap`.
+- Bound the client-side command queue and handle overflow.
+- Properly cancel the channel when the client leaves the control session.
+- Verify publishers with `StepVerifier` and test over an RSocket transport.
+- Recognize production requirements such as authorization, idempotency, reconnects, and checkpoints.
 
-## 2. Kịch bản và yêu cầu nghiệp vụ
+## 2. Scenario and Business Requirements
 
-Một người vận hành mở màn hình điều khiển thiết bị `pump-17`. Trong khi phiên hoạt động, người dùng có thể gửi các lệnh:
+An operator opens the control screen for device `pump-17`. While the session is active, the user can send the following commands:
 
-| Lệnh | Ý nghĩa | Trạng thái dự kiến |
+| Command | Meaning | Expected State |
 |---|---|---|
-| `START` | Khởi động thiết bị | `RUNNING` |
-| `STOP` | Dừng thiết bị | `STOPPED` |
-| `SET_TARGET` | Đổi giá trị mục tiêu | Giữ mode hiện tại, cập nhật target |
+| `START` | Start the device | `RUNNING` |
+| `STOP` | Stop the device | `STOPPED` |
+| `SET_TARGET` | Change the target value | Keep current mode, update target |
 
-Server trả hai loại event trên channel:
+The server returns two event types on the channel:
 
-- `ACK`: xác nhận command đã được service tiếp nhận/xử lý trong ví dụ mô phỏng, kèm `commandId` và revision.
-- `STATUS`: snapshot trạng thái mới nhất của thiết bị, kèm revision tăng dần.
+- `ACK`: confirms the command was accepted/processed by the service in the simulated example, along with `commandId` and revision.
+- `STATUS`: latest status snapshot of the device, accompanied by a monotonically increasing revision.
 
-Một channel là một phiên tương tác hai chiều: client gửi `Flux<DeviceCommand>`, server phát `Flux<ControlEvent>`. Server có thể phát status update ngay cả khi client chưa gửi command tiếp theo. Client dùng `commandId` để ghép acknowledgement với lệnh đã gửi và `revision` để nhận biết trạng thái mới hơn.
+A channel is a bidirectional interaction session: the client sends `Flux<DeviceCommand>`, and the server emits `Flux<ControlEvent>`. The server can emit status updates even when the client has not sent another command. The client uses `commandId` to correlate acknowledgements with sent commands and `revision` to identify newer statuses.
 
-## 3. Kiến trúc tổng thể
+## 3. Overall Architecture
 
 ```mermaid
 flowchart LR
@@ -57,13 +57,13 @@ flowchart LR
     CH --> R
 ```
 
-Handler kết hợp hai nguồn output: acknowledgement từ command pipeline và status feed của thiết bị. `Flux.merge` cho phép hai nguồn phát xen kẽ. Vì thứ tự giữa hai nguồn không được bảo đảm, client không nên giả định `ACK` luôn đến trước `STATUS`; hãy dùng `commandId` và `revision` để tương quan dữ liệu.
+The handler merges two output sources: acknowledgements from the command pipeline and the device's status feed. `Flux.merge` allows both sources to emit interleaved events. Because ordering between the two sources is not guaranteed, the client must not assume `ACK` always arrives before `STATUS`; use `commandId` and `revision` to correlate data.
 
-## 4. Contract của request-channel
+## 4. Request-Channel Contract
 
-Route của project là `devices.control-session`. Payload đầu tiên phải chứa `deviceId`; các payload command tiếp theo trong cùng channel phải tiếp tục dùng cùng thiết bị. Quy tắc này cho phép server mở đúng status feed cho phiên.
+The project route is `devices.control-session`. The first payload must contain `deviceId`; subsequent command payloads on the same channel must continue targeting the same device. This rule allows the server to open the right status feed for the session.
 
-**Command từ client lên server:**
+**Command from client to server:**
 
 ```java
 public enum CommandAction {
@@ -82,7 +82,7 @@ public record DeviceCommand(
 ) {}
 ```
 
-**Snapshot trạng thái thiết bị:**
+**Device status snapshot:**
 
 ```java
 import java.time.Instant;
@@ -96,7 +96,7 @@ public record DeviceStatus(
 ) {}
 ```
 
-**Event từ server xuống client:**
+**Event from server to client:**
 
 ```java
 public record ControlEvent(
@@ -129,9 +129,9 @@ public record ControlEvent(
 }
 ```
 
-`commandId` là định danh ổn định do client tạo cho mỗi lệnh. `revision` tăng sau mỗi lần trạng thái thay đổi. Trong hệ thống thật, không dùng `message` để trả stack trace hoặc thông tin nội bộ; chỉ gửi mã lỗi và thông điệp an toàn cho caller.
+`commandId` is a stable identifier generated by the client for each command. `revision` increments whenever state changes. In a real system, do not use `message` to return stack traces or internal details; send only error codes and safe messages for the caller.
 
-## 5. Cấu trúc project
+## 5. Project Structure
 
 ```text
 device-control-rsocket/
@@ -156,9 +156,9 @@ device-control-rsocket/
         └── DeviceControlChannelIntegrationTest.java
 ```
 
-## 6. Khởi tạo Spring Boot project
+## 6. Initializing the Spring Boot Project
 
-Dùng Spring Boot với Java 21 hoặc Java version mà dòng Spring Boot của project hỗ trợ. Dependency tối thiểu:
+Use Spring Boot with Java 21 or the Java version supported by your project's Spring Boot line. Minimal dependencies:
 
 ```groovy
 plugins {
@@ -188,7 +188,7 @@ tasks.named('test') {
 }
 ```
 
-Version plugin chỉ là ví dụ. Với project đã có Spring Boot plugin hoặc version catalog, dùng version do project quản lý và giữ Spring Framework, Reactor và `reactor-test` tương thích.
+Plugin versions are illustrative. If your project already uses a Spring Boot plugin or version catalog, use the project-managed versions and keep Spring Framework, Reactor, and `reactor-test` compatible.
 
 Application entry point:
 
@@ -201,9 +201,9 @@ public class DeviceControlApplication {
 }
 ```
 
-## 7. Cấu hình RSocket server
+## 7. Configuring the RSocket Server
 
-Để tập trung vào request-channel, project chạy TCP trên port `7000`:
+To focus on request-channel, the project runs TCP on port `7000`:
 
 ```yaml
 spring:
@@ -220,11 +220,11 @@ logging:
     org.springframework.messaging.rsocket: INFO
 ```
 
-Client và server cần thống nhất data MIME type. Ví dụ này dùng JSON DTO; Spring Boot cấu hình codec JSON mặc định khi Jackson có trên classpath. Khi thay codec hoặc MIME type, hãy cấu hình hai phía nhất quán.
+Client and server must agree on the data MIME type. This example uses JSON DTOs; Spring Boot configures the JSON codec by default when Jackson is on the classpath. When changing codecs or MIME types, configure both sides consistently.
 
-## 8. Tạo state store và status feed
+## 8. Creating the State Store and Status Feed
 
-State store giữ trạng thái mới nhất và phát cập nhật tới các channel đang theo dõi thiết bị. Dùng `Sinks.many().replay().latest()` vì đây là status snapshot: subscriber mới cần nhận trạng thái mới nhất, còn các trạng thái trung gian có thể được coalesce.
+The state store holds the latest state and broadcasts updates to channels watching the device. Use `Sinks.many().replay().latest()` because this is a status snapshot: new subscribers need the latest status, while intermediate states can be coalesced.
 
 ```java
 @Component
@@ -291,13 +291,13 @@ public class DeviceStateStore {
 }
 ```
 
-`apply` được đồng bộ hóa để ví dụ đơn giản giữ revision tăng tuần tự. Không dùng một `synchronized` toàn cục như vậy cho hệ thống có tải lớn: hãy serialize theo từng device hoặc dùng transaction/optimistic locking trong repository. Map và sink trong ví dụ cũng không có eviction; ứng dụng thực tế cần quản lý vòng đời thiết bị và giải phóng feed khi thiết bị không còn được theo dõi.
+`apply` is synchronized so the simple example keeps revisions monotonically increasing. Do not use a global `synchronized` block like this under high load: serialize per device or use database transactions/optimistic locking instead. The maps and sinks here also lack eviction; a real application must manage device lifecycles and release feeds when devices are no longer watched.
 
-`replay().latest()` phù hợp với snapshot trạng thái, nơi giá trị mới nhất quan trọng hơn mọi chuyển tiếp trung gian. Nếu mỗi transition là sự kiện kiểm toán hoặc lệnh an toàn phải được giao đủ, dùng durable event log/broker và checkpoint; không dựa vào một sink chỉ giữ giá trị mới nhất.
+`replay().latest()` suits status snapshots where the latest value matters more than every intermediate transition. If every transition is an audit event or safety command that must be delivered reliably, use a durable event log/broker and checkpoints; do not rely on a sink that retains only the latest value.
 
-## 9. Xử lý command và tạo acknowledgement
+## 9. Processing Commands and Generating Acknowledgements
 
-Service kiểm tra command, áp dụng thay đổi trạng thái rồi trả ACK với revision đã cập nhật:
+The service validates commands, applies state changes, and returns an `ACK` with the updated revision:
 
 ```java
 @Service
@@ -332,14 +332,14 @@ public class DeviceControlService {
 }
 ```
 
-Trong lab, state update chạy nhanh trong memory nên `fromSupplier` đủ để minh họa lazy execution. Nếu thao tác thật gọi JDBC, file I/O hoặc SDK thiết bị blocking, chuyển nó sang scheduler phù hợp hoặc dùng reactive driver; không block Netty event loop. Với lỗi không mong muốn, để publisher phát error và ghi log/trace ở boundary phù hợp thay vì biến mọi lỗi thành `REJECTED`.
+In the lab, state updates run quickly in memory, so `fromSupplier` suffices to demonstrate lazy execution. If real operations call JDBC, file I/O, or a blocking device SDK, offload them to an appropriate scheduler or use a reactive driver; never block the Netty event loop. For unexpected errors, let the publisher emit an error signal and log/trace at the appropriate boundary rather than turning every failure into `REJECTED`.
 
-## 10. Viết Request-Channel handler
+## 10. Writing the Request-Channel Handler
 
-Điểm quan trọng của handler là xác định `deviceId` từ command đầu tiên, rồi kết hợp:
+The key part of the handler is extracting `deviceId` from the first command, then combining:
 
-- `acknowledgements`: xử lý command tuần tự bằng `concatMap`.
-- `statusEvents`: phát trạng thái hiện tại và cập nhật mới của cùng thiết bị.
+- `acknowledgements`: processing commands sequentially with `concatMap`.
+- `statusEvents`: emitting the current status and new updates for that same device.
 
 ```java
 @Controller
@@ -390,15 +390,15 @@ public class DeviceControlHandler {
 }
 ```
 
-`switchOnFirst` cho phép lấy thiết bị từ payload đầu tiên trong khi vẫn chuyển tiếp toàn bộ command stream cho pipeline xử lý. Nếu channel không có payload đầu tiên, handler complete rỗng vì không có thiết bị để theo dõi. Nếu client gửi command của thiết bị khác vào cùng channel, handler kết thúc bằng lỗi contract.
+`switchOnFirst` lets you inspect the device from the first payload while still forwarding the full command stream to the processing pipeline. If the channel receives no initial payload, the handler completes empty because there is no device to watch. If the client sends a command for a different device on the same channel, the handler terminates with a contract error.
 
-`concatMap` giữ thứ tự command và tránh hai lệnh cập nhật cùng device chạy đồng thời trong ví dụ. `Flux.merge` cho phép ACK và STATUS xen kẽ; client phải xử lý chúng theo `type`, `commandId` và `revision`, không phụ thuộc thứ tự tuyệt đối giữa hai nguồn.
+`concatMap` preserves command order and prevents two updates to the same device from running concurrently in the example. `Flux.merge` allows `ACK` and `STATUS` events to interleave; clients must process them by `type`, `commandId`, and `revision`, without depending on strict ordering between the two sources.
 
-Status feed không tự complete khi command input complete. Đây là chủ đích: channel còn sống để gửi trạng thái mới. Client phải cancel subscription khi kết thúc phiên; nếu muốn server tự kết thúc sau một khoảng idle, hãy bổ sung timeout/session policy rõ ràng.
+The status feed does not automatically complete when the command input completes. This is intentional: the channel stays alive to deliver new status updates. The client must cancel the subscription when ending the session; if the server should auto-close after an idle period, add an explicit timeout/session policy.
 
-## 11. Mở channel từ client
+## 11. Opening the Channel from the Client
 
-Client cần một publisher có thể nhận command từ UI trong khi vẫn nhận event từ server. `Sinks.Many` là cầu nối đơn giản giữa imperative event source và reactive pipeline. Dùng unicast sink với queue giới hạn để không tích lũy command vô hạn.
+The client needs a publisher that can accept commands from the UI while simultaneously receiving events from the server. `Sinks.Many` bridges imperative event sources and reactive pipelines cleanly. Use a unicast sink with a bounded queue to prevent unbounded command accumulation.
 
 ```java
 Sinks.Many<DeviceCommand> commands = Sinks.many()
@@ -420,9 +420,9 @@ Disposable session = events.subscribe(
     this::handleSessionComplete);
 ```
 
-`requesterMono` mở connection; khi publisher được subscribe, client gửi request-channel với `commands.asFlux()` làm luồng payload đầu vào và nhận `ControlEvent` ở đầu ra. Subscribe một lần cho mỗi phiên điều khiển; unicast sink chỉ hỗ trợ một subscriber.
+`requesterMono` opens the connection; when the publisher is subscribed to, the client opens a request-channel with `commands.asFlux()` as the input stream and receives `ControlEvent` items on the output. Subscribe once per control session; a unicast sink supports only a single subscriber.
 
-Gửi command:
+Sending a command:
 
 ```java
 Sinks.EmitResult result = commands.tryEmitNext(
@@ -433,16 +433,16 @@ Sinks.EmitResult result = commands.tryEmitNext(
         null));
 
 if (result.isFailure()) {
-    // Queue đầy, sink đã đóng hoặc concurrent emission không hợp lệ.
+    // Queue is full, sink is closed, or invalid concurrent emission.
     handleCommandNotAccepted(result);
 }
 ```
 
-`FAIL_OVERFLOW` có nghĩa queue đã đầy; UI nên báo bận hoặc áp dụng chính sách retry có giới hạn. Không âm thầm bỏ command điều khiển. `FAIL_NON_SERIALIZED` có thể xuất hiện nếu nhiều thread gọi sink đồng thời; serialize producer hoặc dùng API emission có chiến lược retry phù hợp. Không gọi `emitNext` với busy-loop vô hạn trên event loop.
+`FAIL_OVERFLOW` means the queue is full; the UI should signal busy or apply a bounded retry policy. Never silently drop control commands. `FAIL_NON_SERIALIZED` can occur if multiple threads emit to the sink concurrently; serialize producers or use an emission API with an appropriate retry strategy. Do not spin with `emitNext` in an infinite busy-loop on the event loop.
 
-## 12. Xử lý event ở client
+## 12. Handling Events on the Client
 
-Client phân nhánh theo loại event:
+The client branches on the event type:
 
 ```java
 void handleControlEvent(ControlEvent event) {
@@ -456,13 +456,13 @@ void handleControlEvent(ControlEvent event) {
 }
 ```
 
-Trong UI, giữ map `commandId -> pending command` để cập nhật đúng trạng thái từng nút/lệnh khi ACK hoặc REJECTED đến. Chỉ áp dụng status nếu revision mới hơn revision hiện tại; event cũ hoặc trùng có thể đến do replay/reconnect.
+In the UI, maintain a `commandId -> pending command` map to update each button/command state accurately when `ACK` or `REJECTED` arrives. Apply status updates only if the revision is newer than the current revision; stale or duplicate events can arrive during replays or reconnects.
 
-ACK trong lab nghĩa là state store mô phỏng đã áp dụng lệnh. Trong hệ thống phần cứng, cần phân biệt `ACCEPTED` (server nhận command), `DISPATCHED` (đã gửi tới adapter), `APPLIED` (thiết bị xác nhận đã thực thi) và `FAILED`. Không đặt tên ACK là “đã thực thi” nếu service chỉ mới đưa lệnh vào queue.
+`ACK` in this lab means the simulated state store has applied the command. In real hardware systems, distinguish between `ACCEPTED` (server received command), `DISPATCHED` (sent to adapter), `APPLIED` (device confirmed execution), and `FAILED`. Never label `ACK` as "executed" if the service has only enqueued the command.
 
-## 13. Đóng phiên và cancellation
+## 13. Closing the Session and Cancellation
 
-Khi người dùng rời màn hình, client phải hủy subscription nhận event và đóng command publisher:
+When the user leaves the screen, the client must cancel the event subscription and complete the command publisher:
 
 ```java
 void closeControlSession(
@@ -474,73 +474,73 @@ void closeControlSession(
 }
 ```
 
-`session.dispose()` hủy request-channel từ phía client; cancellation được truyền tới responder để pipeline phía server có thể dừng và giải phóng subscription status feed. `tryEmitComplete()` kết thúc input sink nếu nó còn mở. Cần gọi cleanup đúng một lần khi UI đóng, user logout hoặc connection mất.
+`session.dispose()` cancels the request-channel from the client side; cancellation propagates to the responder so the server pipeline can stop and release the status feed subscription. `tryEmitComplete()` closes the input sink if it is still open. Ensure cleanup runs once when the UI closes, the user logs out, or the connection drops.
 
-Không chờ `statusEvents` complete tự nhiên nếu nó là feed realtime vô hạn. Nếu client chỉ complete command sink nhưng không cancel response subscription, status stream vẫn có thể giữ channel sống.
+Do not wait for `statusEvents` to complete naturally if it is an infinite real-time feed. If the client only completes the command sink without canceling the response subscription, the status stream can keep the channel open.
 
-## 14. Flow control và giới hạn tài nguyên
+## 14. Flow Control and Resource Limits
 
-Request-channel là hai luồng có demand: client gửi command lên server và server phát event về client. Cần giới hạn cả hai phía.
+Request-channel comprises two demand-driven streams: the client sends commands to the server and the server emits events to the client. Both sides must be bounded.
 
-| Vị trí | Cơ chế trong project | Mục đích |
+| Location | Mechanism in Project | Purpose |
 |---|---|---|
-| Client command producer | Unicast sink với queue 128 phần tử | Giới hạn command đang chờ gửi |
-| Server command handler | `concatMap` | Xử lý tuần tự, giữ thứ tự command |
-| Server status feed | Replay latest | Chỉ cần snapshot mới nhất, tránh backlog status cũ |
-| RSocket channel | Reactive Streams demand | Điều tiết payload theo subscriber demand |
-| UI consumer | Xử lý event nhanh và cập nhật state theo revision | Tránh nghẽn event loop/UI thread |
+| Client command producer | Unicast sink with 128-item queue | Caps queued outgoing commands |
+| Server command handler | `concatMap` | Processes sequentially, preserves command order |
+| Server status feed | Replay latest | Retains only the latest snapshot, avoiding stale status backlog |
+| RSocket channel | Reactive Streams demand | Throttles payloads according to subscriber demand |
+| UI consumer | Processes events fast and updates state by revision | Prevents blocking event loop/UI thread |
 
-Không dùng `onBackpressureBuffer()` không giới hạn cho command stream trong production. Khi queue đầy, phải có admission policy: từ chối command mới, giảm tốc độ UI, hoặc ghi command vào durable outbox. Với trạng thái snapshot, coalesce về giá trị mới nhất có thể hợp lý; với event kiểm toán hoặc lệnh điều khiển, không được tự ý drop.
+Never use an unbounded `onBackpressureBuffer()` for a command stream in production. When a queue fills, apply an admission policy: reject new commands, slow down the UI, or write commands to a durable outbox. Coalescing to the latest value can make sense for status snapshots; never drop audit events or control commands silently.
 
-Backpressure không thay thế quota nghiệp vụ. Cần giới hạn số channel trên mỗi user/device, số command mỗi giây, payload size và thời gian phiên. Một caller có thể mở nhiều channel hợp lệ nhưng vẫn làm server cạn tài nguyên nếu không có quota.
+Backpressure does not replace business quotas. Enforce limits on channels per user/device, commands per second, payload sizes, and session durations. A legitimate caller can still exhaust server resources by opening many valid channels if quotas are absent.
 
-## 15. Bảo mật phiên điều khiển
+## 15. Securing the Control Session
 
-Điều khiển thiết bị là thao tác có tác dụng vật lý, nên phải kiểm tra quyền ở server. Không tin `deviceId`, `tenantId` hoặc `operatorId` chỉ vì client gửi trong payload.
+Controlling a device has physical side effects, so authorization must be enforced on the server. Do not trust `deviceId`, `tenantId`, or `operatorId` simply because the client included them in the payload.
 
-Các kiểm soát cần có:
+Required controls:
 
-- Xác thực caller khi thiết lập RSocket connection hoặc theo request policy.
-- Kiểm tra principal hiện tại có quyền điều khiển đúng device/tenant.
-- Kiểm tra quyền cho từng loại action: `START`, `STOP`, `SET_TARGET`.
-- Kiểm tra giới hạn target, trạng thái thiết bị và interlock an toàn trước khi áp dụng.
-- Giới hạn số phiên đồng thời trên mỗi device/operator.
-- Bảo vệ transport bằng TLS và quản lý credential ngoài source code.
-- Không log token hoặc payload chứa dữ liệu nhạy cảm.
+- Authenticate the caller when establishing the RSocket connection or per request policy.
+- Verify the current principal has permission to control the specific device/tenant.
+- Enforce action-level authorization for `START`, `STOP`, and `SET_TARGET`.
+- Validate target bounds, device state, and safety interlocks before applying changes.
+- Limit concurrent sessions per device/operator.
+- Protect the transport with TLS and manage credentials outside source code.
+- Never log tokens or payloads containing sensitive data.
 
-Trong project đơn giản, có thể đặt authorization check trong `DeviceControlService` trước khi gọi state store. Khi tích hợp Spring Security RSocket, cấu hình route authorization ở tầng messaging security và vẫn giữ kiểm tra domain ownership tại service sở hữu thiết bị. Route authorization không thay thế kiểm tra một principal có quyền với một `deviceId` cụ thể hay không.
+In a simple project, authorization checks can be placed in `DeviceControlService` before calling the state store. When integrating Spring Security RSocket, configure route authorization at the messaging security layer while keeping domain ownership checks in the service that owns the device. Route authorization does not replace checking whether a principal is authorized for a specific `deviceId`.
 
-## 16. Idempotency và command trùng lặp
+## 16. Idempotency and Duplicate Commands
 
-Client có thể không biết command đã được xử lý hay chưa nếu connection mất sau khi server commit nhưng trước khi ACK tới client. Khi reconnect, gửi lại command với cùng `commandId` để server nhận diện retry.
+A client may not know whether a command was processed if the connection drops after the server commits but before the `ACK` arrives. Upon reconnecting, resend the command with the same `commandId` so the server detects the retry.
 
-Thiết kế production nên:
+A production design should:
 
-1. Tạo `commandId` duy nhất cho một ý định nghiệp vụ.
-2. Lưu command ID, device ID, kết quả và trạng thái xử lý trong inbox/dedup store.
-3. Đặt unique constraint phù hợp, ví dụ `(tenant_id, device_id, command_id)`.
-4. Nếu command đã xử lý, trả lại kết quả cũ thay vì thực thi lần nữa.
-5. Lưu trạng thái command và revision trong transaction khi có thể.
-6. Với thiết bị ngoài database, dùng idempotency key ở adapter và cơ chế reconciliation cho kết quả không xác định.
+1. Generate a unique `commandId` per business intent.
+2. Store the command ID, device ID, result, and processing state in an inbox/dedup store.
+3. Define an appropriate unique constraint, such as `(tenant_id, device_id, command_id)`.
+4. If the command was already processed, return the stored result instead of executing it again.
+5. Persist command state and revision within the same transaction where possible.
+6. For external hardware beyond the database, use an adapter-level idempotency key and reconciliation for indeterminate outcomes.
 
-State store trong lab là in-memory nên chưa cung cấp dedup bền vững. Khi process restart, map mất dữ liệu; không dùng mẫu này cho điều khiển thiết bị thật nếu chưa bổ sung persistence, authorization và safety interlock.
+The lab's state store is in-memory and does not provide durable deduplication. On process restart, maps lose state; do not use this pattern for real device control without adding persistence, authorization, and safety interlocks.
 
-## 17. Reconnect và phục hồi phiên
+## 17. Reconnect and Session Recovery
 
-Khi connection đóng, request-channel cũ không thể được xem là tiếp tục tự động nếu protocol session không còn resume được. Client cần:
+When a connection closes, the old request-channel cannot be assumed to resume automatically if the protocol session is no longer resumable. The client must:
 
-- Đánh dấu phiên hiện tại disconnected và ngừng nhận command mới hoặc giữ command ở outbox có giới hạn.
-- Kết nối lại với backoff và jitter.
-- Mở channel mới và gửi command chưa được xác nhận bằng cùng `commandId`.
-- Lấy snapshot trạng thái mới nhất trước khi cho phép thao tác tiếp.
-- Dùng revision để bỏ qua status cũ và phát hiện khoảng trống nếu nguồn có sequence.
-- Tra cứu trạng thái command khi kết quả trước đó không xác định.
+- Mark the current session disconnected and stop accepting new commands or buffer them in a bounded outbox.
+- Reconnect using backoff and jitter.
+- Open a new channel and resend unacknowledged commands with the same `commandId`.
+- Fetch the latest status snapshot before allowing further actions.
+- Use `revision` to discard stale status updates and detect gaps if the source provides sequences.
+- Query command status when the prior outcome is unknown.
 
-Nếu status là snapshot coalesced, client có thể tiếp tục từ trạng thái mới nhất. Nếu cần phát lại mọi event, server phải cung cấp durable event log và business cursor/checkpoint; một `Sinks.Many` trong memory không đủ.
+If status is a coalesced snapshot, the client can continue from the latest state. If every event must be replayed, the server must provide a durable event log and business cursor/checkpoint; an in-memory `Sinks.Many` is insufficient.
 
-## 18. Kiểm thử service bằng StepVerifier
+## 18. Testing the Service with StepVerifier
 
-Kiểm tra command cập nhật trạng thái và trả ACK:
+Verify that a command updates state and returns an ACK:
 
 ```java
 @Test
@@ -562,7 +562,7 @@ void startCommandUpdatesDeviceAndReturnsAck() {
 }
 ```
 
-Kiểm tra target không hợp lệ bị từ chối:
+Verify that an invalid target is rejected:
 
 ```java
 @Test
@@ -579,9 +579,9 @@ void rejectsNegativeTarget() {
 }
 ```
 
-## 19. Kiểm thử handler giữ thứ tự và phát status
+## 19. Testing Handler Ordering and Status Emission
 
-Có thể test handler trực tiếp trước khi chạy integration test transport:
+You can test the handler directly before running transport integration tests:
 
 ```java
 @Test
@@ -604,13 +604,13 @@ void channelReturnsAckForCommand() {
 }
 ```
 
-Filter ACK trước khi `take(1)` để test không phụ thuộc việc status snapshot hay ACK đến trước. Khi client cancel sau event cần thiết, cả hai nguồn trong merge được hủy.
+Filter for `ACK` before `take(1)` so the test does not depend on whether the status snapshot or `ACK` arrives first. When the client cancels after receiving the expected event, both merged sources are canceled.
 
-## 20. Integration test qua RSocketRequester
+## 20. Integration Testing with RSocketRequester
 
-Unit test gọi trực tiếp handler không kiểm tra routing, serialization hoặc transport. Integration test nên khởi chạy server trên port ngẫu nhiên theo cách cấu hình của project, kết nối requester thật và gửi channel.
+Unit tests calling the handler directly do not verify routing, serialization, or transport. Integration tests should launch the server on a random port according to project configuration, connect a real requester, and run the channel.
 
-Ví dụ phần client của test sau khi đã có requester kết nối:
+Example client test portion once a requester is connected:
 
 ```java
 Sinks.Many<DeviceCommand> commands = Sinks.many()
@@ -638,68 +638,68 @@ StepVerifier.create(acknowledgements)
     .verifyComplete();
 ```
 
-Trong test hoàn chỉnh, bảo đảm command sink được complete/dispose và requester/server được đóng trong teardown. Thêm test cho sai route, payload sai MIME type, command của device khác trong cùng channel, client cancellation và connection close.
+In a complete test, ensure the command sink is completed/disposed and the requester/server are closed in teardown. Add tests for invalid routes, mismatched payload MIME types, commands for a different device on the same channel, client cancellation, and connection closure.
 
-## 21. Chạy project và thử luồng điều khiển
+## 21. Running the Project and Exercising the Control Flow
 
-Build và chạy server:
+Build and run the server:
 
 ```bash
 ./gradlew test
 ./gradlew bootRun
 ```
 
-Khi server đã listen TCP `7000`, chạy client demo hoặc integration test. Luồng thử nghiệm:
+Once the server is listening on TCP `7000`, run the demo client or integration test. Exercise flow:
 
-1. Client mở route `devices.control-session` và gửi command đầu tiên cho `pump-17`.
-2. Server phát status snapshot hiện tại.
-3. Client gửi `START` với command ID mới.
-4. Server cập nhật state, phát ACK và status revision mới.
-5. Client gửi `SET_TARGET` trong cùng channel.
-6. Client nhận ACK/status mới mà không mở request riêng.
-7. Client đóng màn hình và dispose subscription.
-8. Server nhận cancellation và giải phóng status subscription.
+1. The client opens route `devices.control-session` and sends the first command for `pump-17`.
+2. The server emits the current status snapshot.
+3. The client sends `START` with a new command ID.
+4. The server updates state, emitting `ACK` and a new status revision.
+5. The client sends `SET_TARGET` on the same channel.
+6. The client receives the new `ACK`/status without opening a separate request.
+7. The client closes the screen and disposes the subscription.
+8. The server receives cancellation and releases the status subscription.
 
-## 22. Tiêu chí hoàn thành
+## 22. Completion Criteria
 
-- [ ] Server khởi động và mở RSocket TCP listener.
-- [ ] Client kết nối được tới route `devices.control-session`.
-- [ ] Một channel nhận được nhiều command liên tiếp.
-- [ ] Server xử lý command theo thứ tự và revision tăng đơn điệu.
-- [ ] Client nhận được ACK với đúng `commandId`.
-- [ ] Client nhận được status snapshot và các cập nhật mới.
-- [ ] Command không hợp lệ được trả REJECTED theo contract.
-- [ ] Queue phía client có giới hạn và xử lý overflow rõ ràng.
-- [ ] Client cancel channel khi kết thúc phiên.
-- [ ] Unit test và integration test xác minh cả logic lẫn route/transport.
+- [ ] The server starts and opens an RSocket TCP listener.
+- [ ] The client connects to route `devices.control-session`.
+- [ ] A single channel handles multiple consecutive commands.
+- [ ] The server processes commands in order and revisions increase monotonically.
+- [ ] The client receives `ACK` with the matching `commandId`.
+- [ ] The client receives the status snapshot and subsequent updates.
+- [ ] Invalid commands return `REJECTED` per the contract.
+- [ ] The client-side queue is bounded with explicit overflow handling.
+- [ ] The client cancels the channel when ending the session.
+- [ ] Unit and integration tests verify both business logic and route/transport behavior.
 
-## 23. Mở rộng thành hệ thống production
+## 23. Extending to a Production System
 
-Sau khi hoàn thành lab, có thể mở rộng theo các hướng:
+After completing the lab, you can extend it in the following directions:
 
-- **Thiết bị thật:** thay `DeviceStateStore` bằng adapter giao tiếp MQTT, serial, Modbus hoặc SDK thiết bị; không block event loop.
-- **Persistence:** lưu trạng thái, command inbox và revision trong database.
-- **Event broker:** phát device event bền vững để nhiều service cùng tiêu thụ.
-- **Authorization:** kiểm tra principal, tenant, device ownership và quyền từng action.
-- **Idempotency:** deduplicate command theo ID và trả lại kết quả đã lưu khi retry.
-- **Business resume:** lưu checkpoint/status revision để reconnect sau khi protocol resume không khả dụng.
-- **Observability:** đo active channel, command rate, ACK latency, status lag, rejected command và disconnect reason.
-- **Capacity:** giới hạn session/device, queue, payload, stream và số command mỗi giây.
-- **Safety:** thêm interlock, range check, command expiry và trạng thái xác nhận từ firmware.
+- **Real hardware:** replace `DeviceStateStore` with an adapter speaking MQTT, serial, Modbus, or a device SDK; never block the event loop.
+- **Persistence:** store device state, command inbox, and revisions in a database.
+- **Event broker:** publish durable device events for multiple services to consume.
+- **Authorization:** check principal, tenant, device ownership, and per-action permissions.
+- **Idempotency:** deduplicate commands by ID and return stored results on retry.
+- **Business resume:** store checkpoints/status revisions to reconnect when protocol resumption is unavailable.
+- **Observability:** measure active channels, command rate, ACK latency, status lag, rejected commands, and disconnect reasons.
+- **Capacity:** limit sessions/device, queues, payloads, streams, and commands per second.
+- **Safety:** add interlocks, range checks, command expiry, and firmware execution confirmations.
 
-## 24. Quy tắc thiết kế
+## 24. Design Rules
 
-1. Dùng request-channel khi client và server đều cần trao đổi nhiều payload trong cùng phiên.
-2. Dùng command đầu tiên để xác định device/session scope và kiểm tra mọi command sau thuộc cùng scope.
-3. Dùng `Flux<Command>` đầu vào và `Flux<Event>` đầu ra; khai báo DTO/generic rõ ràng.
-4. Dùng `concatMap` khi command phải được xử lý tuần tự.
-5. Dùng `merge` cho ACK và status feed khi client chấp nhận hai nguồn phát xen kẽ.
-6. Tương quan command bằng `commandId` và loại status theo `revision`, không dựa vào thứ tự tuyệt đối.
-7. Giới hạn queue phía client và áp dụng admission control cho session/command.
-8. Chỉ coalesce status snapshot khi nghiệp vụ cho phép; không drop command hoặc audit event.
-9. Hủy subscription khi đóng phiên để giải phóng tài nguyên server.
-10. Xác thực và phân quyền device/action ở server; không tin identity trong payload.
-11. Dùng idempotency key, durable inbox/outbox và checkpoint cho retry/reconnect.
-12. Kiểm thử cả StepVerifier ở mức publisher và integration test qua RSocket transport.
+1. Use request-channel when both client and server need to exchange multiple payloads within one session.
+2. Use the first command to establish device/session scope and verify all subsequent commands belong to that scope.
+3. Use `Flux<Command>` as input and `Flux<Event>` as output; declare DTOs and generics explicitly.
+4. Use `concatMap` when commands must be processed sequentially.
+5. Use `merge` for ACK and status feeds when the client tolerates interleaved emissions from both sources.
+6. Correlate commands by `commandId` and discard stale statuses by `revision`, rather than relying on absolute ordering.
+7. Bound the client-side queue and enforce admission control on sessions/commands.
+8. Coalesce status snapshots only when business rules allow; never drop commands or audit events.
+9. Cancel subscriptions when closing a session to release server resources.
+10. Authenticate and authorize device/action access on the server; do not trust identity fields in payloads.
+11. Use idempotency keys, durable inbox/outbox tables, and checkpoints for retries/reconnects.
+12. Test with both `StepVerifier` at the publisher level and integration tests over RSocket transport.
 
-Kênh hai chiều gom command và phản hồi trạng thái vào một interaction, giúp client giữ phiên điều khiển realtime mà không phải mở request riêng cho từng cập nhật. Thiết kế an toàn cần contract rõ ràng, command có định danh, xử lý tuần tự, status revision, backpressure và cancellation. Khi chuyển từ mô phỏng sang thiết bị thật, hãy bổ sung authorization, idempotency bền vững, safety interlock và business recovery trước khi dùng channel để điều khiển phần cứng.
+A bidirectional channel consolidates commands and status feedback into one interaction, allowing clients to maintain a real-time control session without opening separate requests for every update. A safe design requires a clear contract, uniquely identified commands, sequential processing, status revisions, backpressure, and cancellation. When moving from simulation to real hardware, add authorization, durable idempotency, safety interlocks, and business recovery before using the channel to control physical equipment.

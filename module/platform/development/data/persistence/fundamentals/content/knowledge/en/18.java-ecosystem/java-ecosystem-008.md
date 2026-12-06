@@ -1,29 +1,29 @@
-# Vai trò Spring JDBC và Spring Data trong truy cập dữ liệu
+# The Role of Spring JDBC and Spring Data in Data Access
 
-> **Chương:** Hệ sinh thái Java  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — hiểu mô hình dữ liệu, lược đồ, truy vấn, chỉ mục, giao dịch và kiểm soát đồng thời; thiết kế ranh giới persistence cho Java, xử lý lỗi kết nối, thay đổi schema, bảo mật, sao lưu và hiệu năng.
+> **Chapter:** Java Ecosystem  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — understanding data models, schemas, queries, indexes, transactions, and concurrency control; designing Java persistence boundaries, handling connection errors, schema changes, security, backups, and performance.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **JDBC chuẩn của Java**, **Spring JDBC**, **Spring Data JDBC** và **Spring Data JPA** theo nhiệm vụ, mức trừu tượng và cách thực thi SQL.
-2. Sử dụng `JdbcTemplate` hoặc `NamedParameterJdbcTemplate` để viết truy vấn tham số hóa, đọc `ResultSet`, kiểm tra số hàng cập nhật và xử lý exception.
-3. Hiểu vai trò của `Repository` trong Spring Data, cơ chế JPA persistence context/dirty checking và cách Spring Data JDBC lưu aggregate mà không dùng JPA.
-4. Đặt ranh giới transaction ở tầng nghiệp vụ bằng `@Transactional`, bảo vệ dữ liệu khi có nhiều yêu cầu đồng thời và phân loại lỗi để retry an toàn.
-5. Chọn công cụ truy cập dữ liệu phù hợp với truy vấn, mô hình miền, ràng buộc schema, yêu cầu hiệu năng và khả năng bảo trì.
+1. Distinguish **standard Java JDBC**, **Spring JDBC**, **Spring Data JDBC**, and **Spring Data JPA** by responsibility, abstraction level, and SQL execution model.
+2. Use `JdbcTemplate` or `NamedParameterJdbcTemplate` to write parameterized queries, read `ResultSet`, check updated row counts, and handle exceptions.
+3. Understand the role of `Repository` in Spring Data, JPA persistence contexts/dirty checking, and how Spring Data JDBC persists aggregates without JPA.
+4. Place transaction boundaries at the business layer with `@Transactional`, protect data under concurrent requests, and classify errors for safe retries.
+5. Select the right data access tool for queries, domain models, schema constraints, performance requirements, and maintainability.
 
-## 1. Spring JDBC và Spring Data giải quyết vấn đề gì?
+## 1. What Problems Do Spring JDBC and Spring Data Solve?
 
-Ứng dụng Java thường cần thực hiện một chuỗi công việc: lấy kết nối, chuẩn bị SQL, truyền tham số, thực thi, chuyển kết quả thành object, quản lý transaction, đóng tài nguyên và xử lý lỗi. Làm toàn bộ bằng JDBC thuần mang lại quyền kiểm soát nhưng tạo mã lặp; dùng một tầng trừu tượng có thể giảm mã lặp và giúp thống nhất ranh giới persistence.
+Java applications routinely execute a sequence of steps: acquire a connection, prepare SQL, bind parameters, execute, map results into objects, manage transactions, close resources, and handle errors. Doing all of this in plain JDBC provides full control yet breeds boilerplate; introducing an abstraction layer cuts repetition and standardizes persistence boundaries.
 
-**Spring JDBC** tập trung vào **thực thi SQL do lập trình viên chỉ định**: Spring quản lý phần lớn thao tác JDBC cơ bản, còn ứng dụng vẫn sở hữu câu SQL và ánh xạ dữ liệu. **Spring Data** là một **họ dự án** cung cấp mô hình repository và các thành phần truy cập dữ liệu cho nhiều công nghệ. Với cơ sở dữ liệu quan hệ, hai lựa chọn quan trọng là **Spring Data JDBC** và **Spring Data JPA**; chúng có cách quản lý object rất khác nhau.
+**Spring JDBC** focuses on **executing developer-authored SQL**: Spring handles most low-level JDBC plumbing while the application retains ownership of SQL statements and result mapping. **Spring Data** is a **family of projects** providing a repository model and data-access components across many storage engines. For relational databases, the two key choices are **Spring Data JDBC** and **Spring Data JPA**; they manage objects very differently.
 
 ```mermaid
 flowchart TD
     API["Controller / API / Job"] --> UC["Application Service / Use case"]
-    UC --> R["Ranh giới repository / persistence"]
-    R --> JDBC["Spring JDBC<br/>JdbcTemplate / SQL rõ ràng"]
+    UC --> R["Repository / persistence boundary"]
+    R --> JDBC["Spring JDBC<br/>JdbcTemplate / Explicit SQL"]
     R --> SDJ["Spring Data JDBC<br/>Aggregate Repository"]
     R --> JPA["Spring Data JPA<br/>Repository + JPA Provider"]
     JDBC --> DRIVER["JDBC Driver / Connection"]
@@ -33,22 +33,22 @@ flowchart TD
     DRIVER --> DB[("Database")]
 ```
 
-Sơ đồ minh họa các **lựa chọn đường truy cập**, không nói rằng một ứng dụng bắt buộc phải sử dụng cả ba cùng lúc. Một hệ thống có thể dùng JPA cho luồng cập nhật domain và Spring JDBC cho báo cáo SQL phức tạp, miễn là ranh giới giao dịch và quản lý kết nối được thiết kế đúng.
+The diagram depicts **access-path options**, not a mandate to use all three simultaneously. A system may use JPA for domain updates and Spring JDBC for complex SQL reporting, provided transaction boundaries and connection management are wired cleanly.
 
-| Công nghệ | Đơn vị trừu tượng chính | Ai viết SQL? | Trạng thái object sau khi đọc |
+| Technology | Primary Abstraction | Who Writes SQL? | Object State After Reading |
 | --- | --- | --- | --- |
-| **JDBC chuẩn** | `Connection`, `PreparedStatement`, `ResultSet` | Ứng dụng | Object tự ánh xạ, không được theo dõi tự động. |
-| **Spring JDBC** | `JdbcTemplate`, `NamedParameterJdbcTemplate`, mapper | Ứng dụng | Object Java thông thường; không có JPA persistence context. |
-| **Spring Data JDBC** | Aggregate root, `CrudRepository`, relational mapping | Framework sinh SQL CRUD theo mapping; ứng dụng có thể viết truy vấn tùy chỉnh | Aggregate được tải/lưu như trạng thái dữ liệu; **không có JPA dirty checking**. |
-| **Spring Data JPA** | Entity, `JpaRepository`, `EntityManager`, JPA provider | Provider sinh nhiều SQL; ứng dụng viết JPQL/native SQL khi cần | Entity có thể **managed** trong persistence context; dirty checking khi flush. |
+| **Standard JDBC** | `Connection`, `PreparedStatement`, `ResultSet` | Application | Manually mapped objects, no automatic tracking. |
+| **Spring JDBC** | `JdbcTemplate`, `NamedParameterJdbcTemplate`, mappers | Application | Plain Java objects; no JPA persistence context. |
+| **Spring Data JDBC** | Aggregate root, `CrudRepository`, relational mapping | Framework generates CRUD SQL from mappings; app can write custom queries | Aggregates loaded/saved as data state; **no JPA dirty checking**. |
+| **Spring Data JPA** | Entities, `JpaRepository`, `EntityManager`, JPA provider | Provider generates much SQL; app writes JPQL/native SQL as needed | Entities can be **managed** in persistence context; dirty checking on flush. |
 
-Không nên dùng câu “Spring Data chính là Hibernate”. Hibernate là một **JPA provider/ORM** phổ biến, trong khi Spring Data JPA xây tầng repository trên JPA; Spring Data JDBC là một nhánh khác và không cần JPA/Hibernate để ánh xạ aggregate.
+Never say "Spring Data is Hibernate." Hibernate is a popular **JPA provider/ORM**, whereas Spring Data JPA builds a repository layer atop JPA; Spring Data JDBC is a separate branch needing neither JPA nor Hibernate to map aggregates.
 
-## 2. Ba tầng khái niệm: JDBC, Spring JDBC và Spring Data
+## 2. Three Conceptual Layers: JDBC, Spring JDBC, and Spring Data
 
-### 2.1. JDBC thuần
+### 2.1. Plain JDBC
 
-JDBC là API tiêu chuẩn trong Java để giao tiếp với hệ quản trị dữ liệu thông qua driver. Một đoạn đọc thông thường:
+JDBC is Java's standard API for talking to databases through a driver. Typical read snippet:
 
 ```java
 String sql = "SELECT product_id, available FROM stock_item WHERE product_id = ?";
@@ -60,46 +60,46 @@ try (Connection connection = dataSource.getConnection();
         if (rs.next()) {
             long id = rs.getLong("product_id");
             int available = rs.getInt("available");
-            // Tạo và trả đối tượng của ứng dụng từ dữ liệu đã đọc.
+            // Construct and return application object from read data.
         }
     }
 }
 ```
 
-JDBC cho phép kiểm soát SQL, transaction, cursor và batch rất rõ. Nhưng nếu mỗi repository đều tự lặp việc mở/đóng statement, ánh xạ kết quả và dịch `SQLException`, khả năng bảo trì giảm. Ngoài ra, mở `Connection` tùy ý trong từng repository có thể khiến nhiều thao tác tưởng cùng một nghiệp vụ lại chạy trên các transaction khác nhau.
+JDBC offers clear control over SQL, transactions, cursors, and batching. However, repeating statement opening/closing, result mapping, and `SQLException` handling across every repository hurts maintainability. Opening `Connection`s ad hoc inside repositories can also cause operations intended for one workflow to run on separate transactions.
 
 ### 2.2. Spring JDBC
 
-`JdbcTemplate` thực thi SQL, thiết lập tham số, giải phóng JDBC resource và dịch nhiều `SQLException` sang hệ ngoại lệ truy cập dữ liệu của Spring. `NamedParameterJdbcTemplate` dùng tham số có tên, thuận tiện cho câu SQL có nhiều điều kiện.
+`JdbcTemplate` executes SQL, binds parameters, releases JDBC resources, and translates many `SQLException`s into Spring's data-access exception hierarchy. `NamedParameterJdbcTemplate` supports named parameters, making long multi-predicate SQL easier to read.
 
-Các thành phần hay dùng:
+Common components:
 
-| Thành phần | Chức năng |
+| Component | Purpose |
 | --- | --- |
-| `JdbcTemplate` | `query`, `queryForObject`, `update`, `batchUpdate` và các phép thực thi JDBC phổ biến. |
-| `NamedParameterJdbcTemplate` | Truyền tham số như `:productId`, giúp SQL dài dễ đọc hơn. |
-| `RowMapper<T>` | Ánh xạ **một hàng** của `ResultSet` thành một object. |
-| `ResultSetExtractor<T>` | Xử lý **toàn bộ ResultSet**, hữu ích khi tổng hợp nhiều hàng thành cấu trúc phức tạp. |
-| `DataSource` | Cung cấp kết nối, thường nằm sau một connection pool. |
-| `DataAccessException` | Hệ exception của Spring cho lỗi truy cập dữ liệu; các subtype phản ánh nhóm lỗi khác nhau. |
+| `JdbcTemplate` | `query`, `queryForObject`, `update`, `batchUpdate`, and common JDBC execution helpers. |
+| `NamedParameterJdbcTemplate` | Binds named parameters like `:productId`, improving readability on complex SQL. |
+| `RowMapper<T>` | Maps **one row** of a `ResultSet` into an object. |
+| `ResultSetExtractor<T>` | Processes the **entire ResultSet**, useful when aggregating multiple rows into nested structures. |
+| `DataSource` | Supplies connections, typically backed by a connection pool. |
+| `DataAccessException` | Spring's unchecked data-access exception hierarchy; subtypes categorize distinct error classes. |
 
-Spring JDBC **không** tự cung cấp entity manager, cascade mapping kiểu JPA hoặc dirty checking. Khi sửa một Java record/POJO đã đọc bằng `JdbcTemplate`, ứng dụng phải gọi `UPDATE` rõ ràng.
+Spring JDBC **does not** provide an entity manager, JPA-style association cascades, or dirty checking. Modifying a Java record/POJO read by `JdbcTemplate` requires calling an explicit `UPDATE`.
 
 ### 2.3. Spring Data
 
-Spring Data cung cấp các khái niệm chung như repository, truy vấn theo tên phương thức (trong những module hỗ trợ), phân trang và phân loại kết quả. Nhưng **mỗi module được điều chỉnh theo công nghệ lưu trữ**:
+Spring Data establishes shared concepts such as repositories, derived query methods (in supporting modules), pagination, and sorting. Yet **each module adapts to its underlying storage technology**:
 
-- **Spring Data JPA**: xây repository trên JPA/`EntityManager`, thường kết hợp Hibernate; thích hợp khi muốn sử dụng mapping quan hệ, association, persistence context và optimistic locking của JPA.
-- **Spring Data JDBC**: mô hình hóa aggregate cho dữ liệu quan hệ theo hướng đơn giản hơn; thường lưu cả aggregate theo quy tắc mapping, không có lazy loading và dirty checking kiểu JPA.
-- Các module Spring Data khác có thể dành cho MongoDB, Redis, Cassandra...; không nên suy ra cơ chế transaction hay query của chúng giống JPA.
+- **Spring Data JPA**: builds repositories atop JPA/`EntityManager`, commonly with Hibernate; suitable when you want JPA relationship mappings, associations, persistence contexts, and optimistic locking.
+- **Spring Data JDBC**: models aggregates over relational tables more simply; saves whole aggregates by mapping rules without JPA-style lazy loading or dirty checking.
+- Other Spring Data modules target MongoDB, Redis, Cassandra, etc.; never assume their transaction or query semantics mirror JPA.
 
-Vì vậy, khi nói “dùng Spring Data”, phải nêu **đúng module** và quy tắc mapping/transaction của module đó.
+When saying "we use Spring Data," always specify the **exact module** and its mapping/transaction rules.
 
-## 3. Ví dụ xuyên suốt: giữ hàng tồn kho khi tạo một đặt chỗ
+## 3. Running Example: Reserving Stock While Creating a Reservation
 
-Giả sử một cửa hàng có sản phẩm `product_id = 88`, tồn kho còn `available = 5`. Người dùng muốn giữ `3` sản phẩm trong một lệnh tạo reservation. Hai yêu cầu chạy đồng thời không được làm `available` âm.
+Suppose a store has `product_id = 88` with `available = 5`. A user reserves `3` units via a reservation request. Two concurrent requests must never drive `available` negative.
 
-Lược đồ PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE stock_item (
@@ -119,15 +119,15 @@ INSERT INTO stock_item(product_id, available, version)
 VALUES (88, 5, 0);
 ```
 
-**Bất biến dữ liệu:** số lượng hàng tồn không âm; một mã yêu cầu không được tạo hai reservation khác nhau. Bất biến số lượng có thể bảo vệ bằng một `UPDATE` có điều kiện, hoặc kiểm tra phiên bản khi sử dụng JPA. Toàn bộ lần trừ kho và lần ghi reservation phải thuộc **một transaction**.
+**Data invariants:** stock available must never be negative; one request ID must never create two separate reservations. Stock count can be guarded via a conditional `UPDATE` or version checks in JPA. Both deducting stock and inserting the reservation must belong to **one transaction**.
 
-Khóa `request_id` là điều kiện cần cho idempotency nhưng **chưa đủ để API tự động trả lại kết quả lần gọi trước**: đường xử lý retry phải tra cứu khóa đã có, so sánh payload và trả kết quả đã lưu thay vì tạo tác động lần nữa.
+Key `request_id` is necessary for idempotency yet **not sufficient on its own for APIs to return prior results automatically**: retry handling must look up the existing key, compare payloads, and return the stored outcome rather than repeating the side effect.
 
-## 4. Spring JDBC: SQL rõ ràng và cập nhật có điều kiện
+## 4. Spring JDBC: Explicit SQL and Conditional Updates
 
-### 4.1. Đọc và ánh xạ một hàng
+### 4.1. Reading and Mapping One Row
 
-Ví dụ repository Spring JDBC sử dụng `NamedParameterJdbcTemplate`:
+Spring JDBC repository example using `NamedParameterJdbcTemplate`:
 
 ```java
 import java.util.List;
@@ -180,13 +180,13 @@ public class StockJdbcRepository {
 }
 ```
 
-Lệnh `UPDATE` có điều kiện trực tiếp trên một hàng giúp tránh lỗi kiểu “đọc 5, hai request đều tính 5 - 3 rồi ghi 2”. Trong PostgreSQL `READ COMMITTED`, hai `UPDATE` cùng đụng một hàng sẽ được phối hợp bằng khóa hàng; điều kiện `available >= :quantity` được kiểm tra trên phiên bản phù hợp sau khi chờ xung đột. Chỉ một yêu cầu có thể giữ được 3 trên tồn kho ban đầu 5.
+Putting the condition directly in the single-row `UPDATE` avoids the classic bug "read 5, both requests compute 5 - 3 and write 2". Under PostgreSQL `READ COMMITTED`, two `UPDATE`s hitting the same row serialize via row locks; `available >= :quantity` is evaluated against the latest committed row version once the lock clears. Only one request succeeds in reserving 3 out of 5.
 
-Trong ví dụ, `find` trả `Optional` thay vì dùng `queryForObject` vì không có hàng là trường hợp hợp lệ. `queryForObject` thường ném `EmptyResultDataAccessException` khi kết quả không có hàng, và có thể báo lỗi số hàng không kỳ vọng. Nên chọn API theo ngữ nghĩa mong muốn.
+Here `find` returns `Optional` instead of calling `queryForObject` because absence is a normal case. `queryForObject` throws `EmptyResultDataAccessException` on zero rows and fails on unexpected row counts. Choose the API matching desired semantics.
 
-### 4.2. Đặt transaction ở tầng nghiệp vụ
+### 4.2. Placing Transactions at the Business Layer
 
-Ví dụ tiếp tục với một lớp service dùng `JdbcTemplate`:
+Continuing with a service using `JdbcTemplate`:
 
 ```java
 import java.util.UUID;
@@ -226,28 +226,28 @@ public class ReservationJdbcService {
 }
 ```
 
-**Cần có Spring transaction manager tương ứng với `DataSource`** và hai repository phải dùng cùng tài nguyên được quản lý. Nếu `INSERT` bị lỗi (chẳng hạn `request_id` trùng), exception runtime được Spring đẩy ra sẽ khiến cả lượt trừ kho trước đó rollback theo cấu hình thông thường.
+**A matching Spring transaction manager for the `DataSource` is required**, and both repositories must use the same managed resource. If `INSERT` fails (e.g., duplicate `request_id`), the unchecked exception propagating out triggers Spring to roll back the earlier stock deduction under default rules.
 
-Đoạn service này cố tình tập trung vào **atomicity và conditional update**, chưa triển khai phản hồi idempotent cho yêu cầu trùng. Trong API thực, khi request cũ có thể đã commit nhưng client mất phản hồi, phải tra cứu `request_id` trên kết nối/transaction mới hoặc xử lý **retry cùng khóa** theo giao thức có đối chiếu payload. Không tự tạo `UUID` mới rồi chạy lại thao tác.
+This service intentionally focuses on **atomicity and conditional updates** and omits idempotent replay responses. In a real API, when an earlier request may have committed while the client lost its reply, look up `request_id` on a fresh connection/transaction or handle **same-key retries** with payload verification. Never mint a new `UUID` and rerun the operation.
 
-### 4.3. Khi nào Spring JDBC đặc biệt phù hợp?
+### 4.3. When Is Spring JDBC Especially Suitable?
 
-Spring JDBC thuận tiện khi:
+Spring JDBC works well when:
 
-- Câu SQL đã được thiết kế và tối ưu rõ ràng, có CTE, window function, `RETURNING`, bulk operation hoặc cấu trúc đặc thù PostgreSQL.
-- Cần chính xác **bao nhiêu hàng bị cập nhật** và dùng kết quả đó để quyết định nghiệp vụ.
-- Chức năng chủ yếu đọc ra DTO, báo cáo, tổng hợp hoặc chạy truy vấn chuyên biệt.
-- Muốn chủ động kiểm soát việc đọc, khóa, batch và các điều kiện cập nhật; số lượng object domain/association không quá khó quản lý bằng mapper.
+- SQL is carefully designed and tuned, using CTEs, window functions, `RETURNING`, bulk operations, or PostgreSQL-specific syntax.
+- You need the exact **number of updated rows** to drive business decisions.
+- Functionality primarily reads DTOs, reports, aggregations, or specialized queries.
+- You want explicit control over reads, locks, batching, and update predicates, and domain objects/associations are straightforward to map manually.
 
-Đánh đổi là ứng dụng tự duy trì SQL, mapping, thay đổi column/schema và các truy vấn tùy chỉnh. Spring JDBC không “tự sinh repository” từ domain model và không thay thế migration hoặc thiết kế chỉ mục.
+The trade-off is maintaining SQL, mappings, column/schema changes, and custom queries yourself. Spring JDBC does not "auto-generate repositories" from domain models and does not replace migrations or index design.
 
-## 5. Spring Data JPA: repository kết hợp EntityManager
+## 5. Spring Data JPA: Repositories Combined with EntityManager
 
-Với Spring Data JPA, repository như `JpaRepository<StockItem, Long>` cung cấp các thao tác truy cập entity; JPA provider tạo SQL tương ứng. Entity được đọc trong một persistence context có thể là **managed**, nên khi thay đổi state, JPA đồng bộ chúng lúc `flush`/`commit`.
+With Spring Data JPA, repositories like `JpaRepository<StockItem, Long>` expose entity operations while the JPA provider generates SQL. Entities read within a persistence context become **managed**, so state mutations are synced on `flush`/`commit`.
 
-### 5.1. Entity và optimistic locking
+### 5.1. Entity and Optimistic Locking
 
-Mô hình entity ánh xạ vào bảng `stock_item` ở phần 3:
+Entity model mapping the `stock_item` table from section 3:
 
 ```java
 import jakarta.persistence.Column;
@@ -271,7 +271,7 @@ public class StockItem {
     private long version;
 
     protected StockItem() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public void reserve(int quantity) {
@@ -286,18 +286,18 @@ public class StockItem {
 }
 ```
 
-`@Version` hỗ trợ **optimistic locking**. Khi hai transaction cùng đọc `stock_item.version = 0` rồi cùng sửa, JPA provider có thể tạo câu cập nhật với điều kiện version cũ, ví dụ:
+`@Version` enables **optimistic locking**. When two transactions read `stock_item.version = 0` and both mutate it, the JPA provider can emit a version-checked update such as:
 
 ```sql
--- SQL minh họa cơ chế; provider thực tế quyết định câu lệnh cuối.
+-- Illustrative SQL; the actual provider determines the final statement.
 UPDATE stock_item
 SET available = 2, version = 1
 WHERE product_id = 88 AND version = 0;
 ```
 
-Nếu một giao dịch đã commit và tăng version, giao dịch còn lại cố cập nhật trên version cũ có thể nhận lỗi optimistic locking khi flush/commit; nó phải rollback và cân nhắc retry từ transaction mới. Đây là cách khác với `UPDATE ... WHERE available >= ?` của Spring JDBC. Cả hai đều cần kiểm tra bất biến nghiệp vụ và xử lý lỗi cạnh tranh.
+Once one transaction commits and increments `version`, the second attempting to update against the stale version receives an optimistic locking failure at flush/commit; it must roll back and consider retrying in a fresh transaction. This differs from Spring JDBC's `UPDATE ... WHERE available >= ?`. Both still require checking business invariants and handling contention errors.
 
-### 5.2. Repository và service
+### 5.2. Repository and Service
 
 ```java
 import java.util.UUID;
@@ -325,36 +325,36 @@ public class JpaStockService {
         StockItem stock = stockItems.findById(productId)
             .orElseThrow(() -> new IllegalArgumentException("Unknown product"));
 
-        stock.reserve(quantity); // Entity managed trong transaction.
+        stock.reserve(quantity); // Managed entity inside transaction.
         reservations.save(new Reservation(requestId, productId, quantity));
-        // Dirty checking và flush ở ranh giới transaction.
+        // Dirty checking and flush occur at the transaction boundary.
     }
 }
 ```
 
-`ReservationJpaRepository` và entity `Reservation` ở đoạn trên là các thành phần JPA ánh xạ vào bảng `stock_reservation`, có `request_id` làm khóa chính; cần khai báo trong dự án thực tế. Ý chính: **service điều phối một thao tác nghiệp vụ**, repository quản lý việc nạp/lưu entity và `@Transactional` gom cả việc giảm kho và ghi reservation.
+`ReservationJpaRepository` and the `Reservation` entity above represent JPA components mapped to `stock_reservation` with `request_id` as primary key; they would be defined in a full project. Key point: **the service coordinates the business workflow**, repositories handle loading/saving entities, and `@Transactional` binds stock deduction and reservation persistence together.
 
-Không suy ra rằng `save()` luôn lập tức tạo SQL hay commit: SQL có thể được trì hoãn đến flush và transaction manager mới quyết định commit. Ngoài ra, một entity managed đã đổi thuộc tính thường **không cần gọi `save()` chỉ để JPA nhận biết thay đổi**.
+Never assume `save()` always issues SQL or commits immediately: SQL can wait until flush and the transaction manager decides commit. Furthermore, modifying a managed entity normally **does not even require calling `save()`** for JPA to persist the change.
 
-### 5.3. Giá trị và chi phí của JPA
+### 5.3. Value and Cost of JPA
 
-Spring Data JPA phù hợp khi domain có nhiều aggregate/entity với quan hệ, cần điều hướng association, entity lifecycle, dirty checking và optimistic locking. Repository giúp giảm mã CRUD lặp, có thể hỗ trợ query method theo tên và `@Query` dùng JPQL hoặc SQL native.
+Spring Data JPA shines when a domain has rich aggregates/entities with associations needing navigation, entity lifecycles, dirty checking, and optimistic locking. Repositories eliminate CRUD boilerplate, supporting derived query methods and `@Query` with JPQL or native SQL.
 
-Tuy nhiên, JPA không loại bỏ nhu cầu hiểu SQL:
+Still, JPA does not remove the need to understand SQL:
 
-- **N+1 query** có thể xảy ra khi nạp danh sách entity rồi truy cập association lazy từng hàng.
-- `JOIN FETCH` hoặc `EntityGraph` cần được chọn có chủ đích; fetch quá nhiều làm tăng dữ liệu đọc và có thể ảnh hưởng phân trang.
-- Bulk JPQL `UPDATE`/`DELETE` đi thẳng tới database, có thể khiến entity đang managed trong context **bị cũ**; không kỳ vọng các thao tác đó đi qua dirty checking như cập nhật entity thông thường.
-- Truy vấn sinh tự động có thể chưa tối ưu với index hay điều kiện cụ thể; phải đo SQL thực tế, số round-trip và execution plan.
-- `@Version` không tự bảo vệ các đường ghi JDBC/native SQL bỏ qua điều kiện version.
+- **N+1 queries** arise when loading a list of entities and traversing lazy associations per row.
+- `JOIN FETCH` or `EntityGraph` must be chosen carefully; over-fetching bloats read payloads and complicates pagination.
+- Bulk JPQL `UPDATE`/`DELETE` statements go straight to the DB, leaving managed entities in the context **stale**; never expect them to follow normal dirty checking.
+- Auto-generated queries may not align well with indexes or predicates; inspect actual SQL, round trips, and execution plans.
+- `@Version` does not protect external JDBC/native SQL writes that skip version predicates.
 
-Nếu API chỉ cần ba cột cho một bảng kết quả lớn, dùng projection/DTO hoặc Spring JDBC có thể đơn giản và tiết kiệm hơn việc tạo toàn bộ entity graph.
+If an API only needs three columns from a large result set, DTO projections or Spring JDBC can be simpler and leaner than hydrating full entity graphs.
 
-## 6. Spring Data JDBC: repository cho aggregate quan hệ
+## 6. Spring Data JDBC: Repositories for Relational Aggregates
 
-**Spring Data JDBC khác Spring Data JPA.** Nó ánh xạ object với bảng quan hệ theo mô hình aggregate, có repository tương tự về hình thức nhưng **không có JPA persistence context, dirty checking, lazy loading hoặc `EntityManager`**.
+**Spring Data JDBC is different from Spring Data JPA.** It maps objects to relational tables along aggregate boundaries with similar-looking repository interfaces, yet **has no JPA persistence context, dirty checking, lazy loading, or `EntityManager`**.
 
-Ví dụ aggregate chỉ có một hàng `stock_item`:
+Example single-row aggregate `stock_item`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -386,11 +386,11 @@ interface StockAggregateRepository
         extends CrudRepository<StockAggregate, Long> {}
 ```
 
-Khi tải aggregate bằng `findById`, ứng dụng thay đổi object rồi phải gọi `save` để lưu; sửa object mà **không gọi save** không tự phát sinh `UPDATE` do dirty checking. `@Version` của Spring Data JDBC có thể giúp phát hiện xung đột optimistic locking cho aggregate được lưu theo mapping.
+After loading an aggregate via `findById`, the app modifies it and must explicitly call `save`; mutating the object **without calling `save`** emits no `UPDATE` via dirty checking. Spring Data JDBC's `@Version` detects optimistic locking conflicts on mapped aggregate saves.
 
-Với aggregate có collection con, Spring Data JDBC có những quy tắc lưu **toàn bộ aggregate**, có thể xóa và tạo lại các hàng phụ thuộc khi save tùy mapping và trạng thái. Cần hiểu rõ ownership, vòng đời child, khóa ngoại, triggers và chi phí SQL của cách lưu này trước khi dùng cho một graph lớn. Không nên xem Spring Data JDBC như “JPA nhưng bỏ Hibernate”.
+For aggregates with child collections, Spring Data JDBC follows rules that persist the **entire aggregate**, which may delete and re-insert dependent rows on save depending on mapping and state. Understand ownership, child lifecycles, foreign keys, triggers, and SQL cost before applying it to large graphs. Never view Spring Data JDBC as "JPA without Hibernate."
 
-Ví dụ một service:
+Service example:
 
 ```java
 @Transactional
@@ -399,30 +399,30 @@ public void reserveUsingSpringDataJdbc(long productId, int quantity) {
         .orElseThrow(() -> new IllegalArgumentException("Unknown product"));
 
     stock.reserve(quantity);
-    repository.save(stock); // Lưu aggregate rõ ràng.
+    repository.save(stock); // Explicitly persist the aggregate.
 }
 ```
 
-Ở đây `repository` là `StockAggregateRepository` đã được inject trong một service Spring. Đây là ví dụ lưu **một aggregate tồn kho**, chưa tạo hàng reservation; nếu nghiệp vụ cần cả hai, phải ghi trong cùng transaction và giữ cơ chế idempotency/khóa yêu cầu phù hợp.
+Here `repository` is an injected `StockAggregateRepository` inside a Spring service. This example saves **only the inventory aggregate** without creating the reservation row; if business rules need both, perform both in the same transaction alongside proper idempotency/request-key handling.
 
-Spring Data JDBC thường phù hợp khi muốn mapping quan hệ và repository nhưng mô hình aggregate rõ, quan hệ không cần lazy-loading phức tạp và muốn tránh các hiệu ứng của persistence context. Đánh đổi là phải thiết kế aggregate boundary kỹ: tham chiếu giữa aggregate thường nên là ID hoặc mô hình riêng, thay vì cố mô phỏng entity graph JPA ở mọi quan hệ.
+Spring Data JDBC fits best when you want relational mapping and repositories for clean aggregates without complex lazy loading, avoiding persistence context side effects. The trade-off is careful aggregate design: cross-aggregate references should typically be plain IDs rather than mimicking JPA entity graphs everywhere.
 
-## 7. Tầng Repository có nhiệm vụ gì?
+## 7. What Is the Responsibility of the Repository Layer?
 
-Repository là **cửa truy cập dữ liệu theo nhu cầu của domain/use case**, nhưng không phải nơi điều phối mọi giao dịch nghiệp vụ.
+A repository is a **data-access gateway shaped for domain/use-case needs**, not the coordinator of multi-step business transactions.
 
-Một cách chia trách nhiệm:
+One clean separation of concerns:
 
-| Tầng | Trách nhiệm chính | Ví dụ |
+| Layer | Primary Responsibility | Example |
 | --- | --- | --- |
-| Controller / API | Nhận request, kiểm tra định dạng cơ bản, xác thực, ánh xạ HTTP | `POST /reservations` và `request_id` |
-| Application service | Kiểm tra quyền, điều phối bất biến, đặt transaction, xử lý trường hợp nghiệp vụ | Giữ hàng và tạo reservation nguyên tử |
-| Repository / adapter | Thực thi truy vấn, ánh xạ dữ liệu, khóa/cập nhật, báo kết quả truy cập | `reserveIfAvailable`, `findById` |
-| Database | Lưu dữ liệu bền vững, thực thi khóa, ràng buộc và transaction | `CHECK`, `UNIQUE`, `FK`, WAL |
+| Controller / API | Parse requests, basic format validation, auth, HTTP mapping | `POST /reservations` with `request_id` |
+| Application service | Check authorization, coordinate invariants, set transactions, handle business cases | Deduct stock and insert reservation atomically |
+| Repository / adapter | Run queries, map data, lock/update, return access outcomes | `reserveIfAvailable`, `findById` |
+| Database | Persist data durably, enforce locks, constraints, and transactions | `CHECK`, `UNIQUE`, `FK`, WAL |
 
-**Spring Data repository** có thể là interface được framework cung cấp implementation; **Spring JDBC repository** thường là class ứng dụng tự viết. Cả hai đều có thể thỏa một interface domain nếu ứng dụng cần tách logic nghiệp vụ khỏi lựa chọn thư viện.
+A **Spring Data repository** may be a framework-implemented interface; a **Spring JDBC repository** is normally a hand-written class. Both can satisfy a domain port interface when isolating business rules from persistence library choices.
 
-Ví dụ hợp đồng phía application:
+Application-side port contract example:
 
 ```java
 public interface StockPort {
@@ -430,30 +430,30 @@ public interface StockPort {
 }
 ```
 
-Một adapter dùng Spring JDBC có thể hiện thực hợp đồng trên bằng `UPDATE ... WHERE available >= ?`. Adapter khác có thể dùng JPA/optimistic locking, nhưng phải giữ cùng ý nghĩa về thành công/thất bại và không che giấu lỗi transaction. Không tạo abstraction phức tạp chỉ để giấu một câu SQL; interface có giá trị khi giúp kiểm thử nghiệp vụ hoặc thay đổi lựa chọn persistence mà không làm đổi quy tắc.
+A Spring JDBC adapter can implement this via `UPDATE ... WHERE available >= ?`. Another adapter might use JPA/optimistic locking, provided it preserves the same success/failure semantics without swallowing transaction errors. Never invent elaborate abstractions merely to disguise one SQL statement; interfaces pay off when aiding business testing or swapping implementations without changing rules.
 
-## 8. Ranh giới transaction là trách nhiệm chung
+## 8. Transaction Boundaries Are a Shared Responsibility
 
-**`@Transactional` không thuộc riêng JPA.** Spring có thể quản lý transaction cho nhiều lựa chọn truy cập dữ liệu thông qua transaction manager phù hợp:
+**`@Transactional` is not exclusive to JPA.** Spring manages transactions across multiple data access tools via the appropriate transaction manager:
 
-- Với Spring JDBC thuần thường dùng `JdbcTransactionManager`/`DataSourceTransactionManager` cho `DataSource`.
-- Với JPA thường dùng `JpaTransactionManager` để điều phối JPA `EntityManager`; khi phối hợp JDBC trên cùng nguồn dữ liệu cần cấu hình tương thích, không mặc định mọi JDBC connection ngoài pool đều tham gia.
-- Spring Data JDBC dựa trên cơ chế transaction của Spring và tài nguyên JDBC tương ứng; các repository có transaction semantics cụ thể tùy cấu hình/module.
+- Plain Spring JDBC normally uses `JdbcTransactionManager`/`DataSourceTransactionManager` for a `DataSource`.
+- JPA normally uses `JpaTransactionManager` to coordinate the JPA `EntityManager`; mixing JDBC on the same datasource requires proper integration config rather than assuming unpooled/external JDBC connections join automatically.
+- Spring Data JDBC builds on Spring's transaction infrastructure and JDBC resources; repositories follow module/config transaction semantics.
 
-Ranh giới thường nên ở **application service/use case**: một transaction xử lý trừ kho + ghi reservation, không tách thành hai transaction được commit độc lập.
+Boundaries belong at the **application service/use case**: one transaction wraps stock deduction + reservation insert rather than committing each independently.
 
-### 8.1. Những điểm dễ sai
+### 8.1. Common Pitfalls
 
-1. Trong chế độ Spring proxy phổ biến, gọi `this.reserve()` từ chính class có thể **không đi qua interceptor `@Transactional`**. Cần thiết kế lời gọi qua bean và kiểm tra cấu hình AOP.
-2. Nếu một thao tác sử dụng hai `DataSource`/hai database độc lập, một `@Transactional` đơn giản **không tự tạo transaction phân tán** cho cả hai. Cần giải pháp phối hợp/outbox hoặc workflow bù trừ.
-3. `readOnly = true` là khai báo ý định và có thể hỗ trợ tối ưu, nhưng không thay thế phân quyền database hoặc bảo đảm tuyệt đối mọi câu SQL đều bị cấm ghi trong mọi cấu hình.
-4. Spring mặc định rollback khi ném `RuntimeException`/`Error`; checked exception có thể cần `rollbackFor` hoặc cấu hình tương đương. Bắt lỗi rồi trả kết quả bình thường có thể khiến transaction commit.
-5. Trong JPA, `flush` có thể gửi SQL nhưng **chưa commit**; một rollback sau flush vẫn hoàn tác thay đổi thuộc transaction.
-6. Không giữ transaction mở khi gọi HTTP, gửi email hoặc chờ người dùng. Giao dịch DB không tự rollback được tác động đã hoàn thành ở dịch vụ bên ngoài.
+1. Under typical Spring proxy setups, calling `this.reserve()` inside the same class **bypasses the `@Transactional` interceptor**. Route calls through bean proxies and verify AOP configuration.
+2. When an operation touches two independent `DataSource`s/databases, a single `@Transactional` **does not create a distributed transaction** across both. Use coordination, outbox, or compensating workflows.
+3. `readOnly = true` is an optimization hint, not a substitute for DB authorization or an absolute guarantee against writes in every setup.
+4. Spring rolls back on `RuntimeException`/`Error` by default; checked exceptions may require `rollbackFor` or explicit configuration. Catching exceptions and returning normally can allow commit.
+5. In JPA, `flush` sends SQL yet **does not commit**; a subsequent rollback still undoes transaction work.
+6. Never hold transactions open across HTTP calls, email sending, or user waits. DB transactions cannot roll back side effects completed in external services.
 
-### 8.2. Đọc rồi ghi trong tranh chấp đồng thời
+### 8.2. Read-Then-Write Under Concurrency
 
-Đọc `available = 5` rồi trong Java tính `5 - 3` và chạy một `UPDATE stock_item SET available = 2` có thể gây mất cập nhật khi hai transaction cùng đọc. Với một hàng tồn kho, có thể dùng:
+Reading `available = 5`, computing `5 - 3` in Java, and running `UPDATE stock_item SET available = 2` risks lost updates when two transactions read concurrently. For single-row stock, prefer:
 
 ```sql
 UPDATE stock_item
@@ -462,20 +462,20 @@ WHERE product_id = :productId
   AND available >= :quantity;
 ```
 
-Hoặc dùng JPA `@Version` để phát hiện transaction khác đã sửa và rollback/retry có điều kiện. Nếu bất biến liên quan **nhiều hàng**, cả hai phương pháp trên cần được mở rộng bằng khóa guard row, ràng buộc thích hợp hoặc `SERIALIZABLE` và retry theo thiết kế. Lựa chọn thư viện truy cập dữ liệu **không tự thay thế kiểm soát đồng thời**.
+Or use JPA `@Version` to detect concurrent edits and roll back/retry conditionally. When invariants span **multiple rows**, extend either approach with guard-row locks, suitable constraints, or `SERIALIZABLE` plus designed retries. Choosing a data-access library **never replaces concurrency control**.
 
-## 9. Truy vấn, phân trang và hiệu năng
+## 9. Queries, Pagination, and Performance
 
-### 9.1. Quyết định đo bằng SQL thực tế
+### 9.1. Measure with Real SQL
 
-Để tối ưu truy cập dữ liệu, cần xem:
+To tune data access, inspect:
 
-- **Số round-trip** từ Java đến DB, kích thước dữ liệu và số hàng nạp.
-- **Truy vấn và execution plan**: chỉ mục phù hợp điều kiện `WHERE`, `JOIN`, `ORDER BY`, selectivity và kích thước bảng.
-- **Chi phí ghi**: số index cần cập nhật, row locks, thời gian transaction, contention và retry.
-- **Chi phí mapping/ORM**: entity graph và dirty checking, số collection liên quan, batch size.
+- **Round trips** from Java to DB, payload size, and loaded row counts.
+- **Queries and execution plans**: index coverage for `WHERE`, `JOIN`, `ORDER BY`, selectivity, and table size.
+- **Write overhead**: number of indexes updated, row locks, transaction duration, contention, and retries.
+- **Mapping/ORM overhead**: entity graph size, dirty checking, traversed collections, and batch sizes.
 
-Với PostgreSQL, có thể phân tích trên môi trường thích hợp:
+With PostgreSQL, inspect in an appropriate environment:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -484,53 +484,53 @@ FROM stock_item
 WHERE product_id = 88;
 ```
 
-`ANALYZE` trong `EXPLAIN` **thực thi truy vấn**, nên cần thận trọng với câu lệnh làm thay đổi dữ liệu. Một benchmark nhỏ không chứng minh lựa chọn nào luôn nhanh hơn: Spring JDBC có thể ít overhead mapping hơn cho truy vấn DTO đơn giản, nhưng JPA với batch/fetch đúng có thể phù hợp với domain phức tạp và giảm mã trùng lặp. Phải đo trên workload dự kiến.
+`ANALYZE` inside `EXPLAIN` **actually executes the statement**, so use caution with data-modifying queries. Microbenchmarks do not prove one tool is universally faster: Spring JDBC has less mapping overhead for simple DTO queries, while well-tuned JPA with batching/fetching suits complex domains and cuts boilerplate. Measure against expected workloads.
 
-### 9.2. Phân trang và N+1
+### 9.2. Pagination and N+1
 
-Spring Data JPA hỗ trợ `Pageable`, `Page<T>` hoặc `Slice<T>` (tùy API), nhưng `Page` thường cần truy vấn đếm tổng; với tập rất lớn, việc đếm và dùng offset cao có thể tốn chi phí. Các endpoint “xem tiếp” có thể cân nhắc keyset/seek pagination với khóa sắp xếp ổn định nếu yêu cầu phù hợp.
+Spring Data JPA supports `Pageable`, `Page<T>`, and `Slice<T>` (per API), though `Page` runs an extra total count query; on huge datasets, counting and high offsets become expensive. "Load more" endpoints can consider keyset/seek pagination with deterministic sort keys when requirements allow.
 
-Khi JPA nạp 100 đơn hàng và vòng lặp truy cập `order.getCustomer()`, provider có thể phát thêm nhiều câu `SELECT` nếu association được tải lazy và chưa được fetch phù hợp. Có thể tránh bằng DTO projection, fetch join/`EntityGraph` có chọn lọc hoặc query gom dữ liệu. Spring JDBC cũng có thể tạo N+1 nếu repository tự chạy một query trong vòng lặp; vấn đề này thuộc **cách tổ chức truy vấn**, không phải chỉ riêng JPA.
+When JPA loads 100 orders and a loop calls `order.getCustomer()`, lazy associations can emit extra `SELECT`s unless fetched properly. Prevent this with DTO projections, selective fetch joins/`EntityGraph`, or batched lookups. Spring JDBC can equally suffer N+1 if repositories query inside loops — N+1 is a **query-organization problem**, not exclusive to JPA.
 
-### 9.3. Batch và tài nguyên
+### 9.3. Batching and Resources
 
-`JdbcTemplate.batchUpdate` giúp gom nhiều parameter set theo giao thức JDBC. Batching có ích khi cần thêm/cập nhật nhiều hàng, nhưng phải đo với driver, DB, kích thước batch và transaction thực tế.
+`JdbcTemplate.batchUpdate` groups parameter sets over the JDBC protocol. Batching helps bulk inserts/updates, though it must be measured against your actual driver, DB, batch size, and transaction.
 
-JPA có thể hỗ trợ JDBC batching qua cấu hình provider; cần hiểu lúc nào `flush` xảy ra và việc dùng identity generator có thể ảnh hưởng khả năng batch. Spring Data JDBC lưu aggregate có collection lớn cũng cần đo số SQL sinh ra.
+JPA supports JDBC batching via provider config; understand when `flush` fires and how identity generators affect batching eligibility. When Spring Data JDBC saves aggregates with large collections, measure generated SQL counts too.
 
-Đối với query trả dữ liệu lớn, không giữ `ResultSet`/stream hoặc persistence context lâu hơn cần thiết; dùng phân lô, fetch size/cursor và transaction phù hợp với driver/DB, bảo đảm tài nguyên được đóng. Connection pool giúp tái sử dụng kết nối, nhưng **pool không làm biến mất giới hạn connection của DB**. Transaction dài có thể chiếm connection và khóa, làm nghẽn mọi cách truy cập.
+For large query results, never hold `ResultSet`/streams or persistence contexts open longer than needed; use chunking, driver/DB-appropriate fetch sizes/cursors, and ensure resources close. Connection pools reuse sockets, yet **pooling never removes DB connection limits**. Long transactions monopolize connections and locks, stalling all access paths.
 
-## 10. Xử lý lỗi, retry và khả năng khôi phục
+## 10. Error Handling, Retries, and Recoverability
 
-Spring JDBC và Spring Data thường biểu diễn lỗi truy cập dữ liệu bằng các `DataAccessException` hoặc exception tương thích. Tuy nhiên, ứng dụng vẫn cần phân loại theo **ngữ nghĩa lỗi**, không chỉ theo tên class:
+Spring JDBC and Spring Data wrap failures into `DataAccessException` or compatible types. Still, applications must classify by **error semantics**, not merely class name:
 
-| Nhóm lỗi | Ví dụ | Chiến lược |
+| Error Category | Examples | Strategy |
 | --- | --- | --- |
-| Vi phạm toàn vẹn dữ liệu | Unique key, FK, `CHECK` | Rollback; ánh xạ đúng bất biến, thường trả lỗi nghiệp vụ; không retry mù quáng. |
-| Không tìm thấy dữ liệu | `findById` rỗng, query không có hàng | Trả kết quả not found hoặc nhánh nghiệp vụ phù hợp; không biến thành lỗi hạ tầng. |
-| Optimistic locking | `@Version`/version check thất bại | Transaction phải rollback; đọc lại và quyết định retry hay báo xung đột. |
-| Deadlock / serialization failure | PostgreSQL SQLSTATE `40P01`, `40001` | Có thể retry **toàn bộ transaction** trên transaction mới, với giới hạn và backoff. |
-| Timeout hoặc mất kết nối trước khi biết kết quả commit | JDBC/driver báo mất kết nối quanh `COMMIT` | **Kết quả có thể chưa xác định**; đối soát theo khóa bền vững, không sinh yêu cầu mới. |
-| Không sẵn sàng kết nối | DB/pool cạn, mạng lỗi | Ghi nhận sự cố; retry giới hạn nếu phù hợp và không lặp tác động chưa rõ. |
+| Data integrity violation | Unique key, FK, `CHECK` | Roll back; map to domain invariant error; never retry blindly. |
+| Record not found | Empty `findById`, zero-row query | Return not-found or domain branch; do not turn into an infrastructure fault. |
+| Optimistic locking | `@Version`/version check failure | Must roll back; reload and decide whether to retry or report conflict. |
+| Deadlock / serialization failure | PostgreSQL SQLSTATE `40P01`, `40001` | Retry **entire transaction** in a fresh transaction, bounded with backoff. |
+| Timeout or connection lost before commit outcome known | JDBC/driver drop around `COMMIT` | **Outcome may be indeterminate**; reconcile by durable key, never generate new request key. |
+| Connection unavailable | DB/pool exhausted, network fault | Record incident; bounded retry if safe and non-duplicating. |
 
-Đối với **mất kết nối đúng lúc commit**, Java có thể nhận exception dù DB đã commit thành công. Không được mặc định mọi `SQLException` hoặc `DataAccessException` đồng nghĩa transaction rollback. Một API tạo reservation hoặc thanh toán cần `request_id` duy nhất, kết quả bền vững và giao thức retry với cùng khóa.
+When **connection drops right at commit**, Java receives an exception even though the DB may have committed cleanly. Never assume every `SQLException` or `DataAccessException` means rollback. Reservation or payment APIs need a unique `request_id`, durable outcome records, and same-key retry protocols.
 
-**Spring Data JPA `save` và Spring JDBC `update` đều không giải quyết giúp bài toán idempotency ở mức nghiệp vụ**. Đó là trách nhiệm thiết kế schema và use case.
+**Neither Spring Data JPA `save` nor Spring JDBC `update` solves business-level idempotency.** That belongs to schema and use-case design.
 
-Khi triển khai thực tế, log mã lỗi, SQLSTATE, tên constraint hoặc operation ID để hỗ trợ điều tra, nhưng không ghi mật khẩu DB, token, số tài khoản hay dữ liệu cá nhân không cần thiết. Việc dịch exception của Spring không nên trở thành lý do bỏ qua chẩn đoán DBMS.
+In production, log error codes, SQLSTATE, constraint names, or operation IDs for investigation without printing DB passwords, tokens, account numbers, or unnecessary PII. Spring's exception translation should never excuse skipping DBMS diagnostics.
 
-## 11. Bảo mật, tiến hóa schema và vận hành
+## 11. Security, Schema Evolution, and Operations
 
-### 11.1. Truy vấn tham số hóa
+### 11.1. Parameterized Queries
 
-`JdbcTemplate`, `NamedParameterJdbcTemplate` và `@Query` với tham số giúp phân biệt dữ liệu đầu vào với câu SQL. **Không nối chuỗi** để nhét input vào câu truy vấn:
+`JdbcTemplate`, `NamedParameterJdbcTemplate`, and parameterized `@Query` separate input values from SQL syntax. **Never concatenate** client input into SQL strings:
 
 ```java
-// Sai: dữ liệu từ client được ghép thẳng vào SQL.
+// Wrong: client data concatenated straight into SQL.
 String unsafeSql =
     "SELECT * FROM stock_item WHERE product_id = " + userInput;
 
-// Đúng: tham số JDBC cho giá trị.
+// Right: JDBC parameter binding for values.
 jdbc.query(
     "SELECT product_id, available FROM stock_item WHERE product_id = ?",
     (rs, n) -> new StockView(
@@ -540,82 +540,82 @@ jdbc.query(
 );
 ```
 
-Các phần **định danh SQL** như tên bảng/cột hoặc hướng `ORDER BY` thường không thể bind như giá trị bằng `?`. Khi phải hỗ trợ sort động, sử dụng **danh sách cho phép (allowlist)** và ánh xạ các lựa chọn hợp lệ sang biểu thức SQL cố định, không ghép trực tiếp tham số client.
+**SQL identifiers** like table/column names or `ORDER BY` directions generally cannot be bound as `?` values. To support dynamic sorting, enforce an **allowlist** mapping valid tokens to fixed SQL expressions rather than interpolating client strings.
 
-### 11.2. Tenant và phân quyền
+### 11.2. Tenant Isolation and Authorization
 
-Repository có thể truy vấn đúng SQL nhưng vẫn làm lộ dữ liệu nếu quên `tenant_id` hoặc điều kiện chủ sở hữu. Cần xác minh quyền và tenant ở application service, đưa phạm vi dữ liệu vào query/constraint và cân nhắc cơ chế Row-Level Security của database khi phù hợp. Không dùng ID do client gửi để mặc nhiên đọc được mọi hàng.
+A repository can run valid SQL and still leak data if it omits `tenant_id` or ownership predicates. Verify permissions and tenant identity in the application service, scope queries/constraints accordingly, and consider DB Row-Level Security when suitable. Never trust client-supplied IDs to read arbitrary rows.
 
-### 11.3. Thay đổi schema
+### 11.3. Schema Evolution
 
-Các công cụ như Flyway/Liquibase thường được dùng quản lý migration schema, nhưng không có framework truy cập dữ liệu nào làm cho migration tự động an toàn. Khi thêm cột, đổi kiểu, tạo unique index hoặc tách bảng, phải phối hợp:
+Tools like Flyway/Liquibase manage schema migrations, yet no data-access framework makes migrations automatically safe. When adding columns, altering types, adding unique indexes, or splitting tables, coordinate:
 
-1. Phiên bản Java đang chạy và mapping/SQL của từng repository.
-2. Các bước bổ sung cột/tables tương thích trước, backfill dữ liệu và áp constraint khi dữ liệu đã hợp lệ.
-3. Thời gian có nhiều phiên bản ứng dụng cùng chạy trong rollout.
-4. Thời điểm tạo chỉ mục, khóa DDL, tác động lên ghi/đọc, phương án rollback.
+1. Running Java versions alongside each repository's mappings/SQL.
+2. Backward-compatible schema expansion, data backfills, and constraint enforcement once data is clean.
+3. Periods when old and new application versions run concurrently during rollout.
+4. Index build timing, DDL locks, read/write impact, and rollback plans.
 
-Đối với JPA, không nên xem tính năng tự động tạo schema khi khởi động là chiến lược thay thế migration có kiểm soát trên production. Đối với Spring JDBC, SQL viết tay phải thay đổi đồng bộ với lược đồ; đối với Spring Data JDBC/JPA, annotation mapping cũng phải nhất quán với DDL.
+For JPA, never treat startup schema auto-generation as a production migration strategy. For Spring JDBC, hand-written SQL must evolve with DDL; for Spring Data JDBC/JPA, mapping annotations must stay consistent with DDL too.
 
-### 11.4. Độ bền và backup
+### 11.4. Durability and Backups
 
-Spring JDBC hay Spring Data không tự thay thế WAL, backup/restore, quyền database hoặc kiểm tra toàn vẹn sau khôi phục. Giao dịch đã commit cần được bảo vệ bởi cơ chế độ bền của DB theo cấu hình vận hành; ứng dụng vẫn phải chuẩn bị cho mất kết nối, failover, replay và **mốc dữ liệu thực tế** khi restore. Bản ghi idempotency, outbox và lịch sử nghiệp vụ cần nằm trong chính sách backup/retention để lần retry sau sự cố có thể đối soát.
+Neither Spring JDBC nor Spring Data replaces WAL, backup/restore, DB privileges, or post-recovery integrity checks. Committed transactions rely on DB durability per operational settings; applications must still handle connection drops, failovers, replays, and **actual restore recovery points**. Idempotency records, outboxes, and business history must be included in backup/retention policies so retries after outages can reconcile safely.
 
-## 12. Chọn công nghệ cho từng loại công việc
+## 12. Choosing Technology by Task
 
-| Tình huống | Lựa chọn khởi đầu | Lý do |
+| Scenario | Starting Candidate | Rationale |
 | --- | --- | --- |
-| Báo cáo SQL nhiều join/CTE/window function, trả DTO | **Spring JDBC** | SQL và mapping kết quả rõ ràng, dễ đo execution plan. |
-| Cập nhật tồn kho bằng `UPDATE ... WHERE available >= ?` | **Spring JDBC** hoặc truy vấn update tùy chỉnh | Dễ kiểm tra số hàng ảnh hưởng và thực thi điều kiện nguyên tử. |
-| CRUD và điều hướng quan hệ domain phong phú, lifecycle/dirty checking | **Spring Data JPA** | Repository + JPA entity mapping, persistence context và optimistic locking. |
-| Aggregate quan hệ tương đối đơn giản, muốn repository và mapping minh bạch | **Spring Data JDBC** | Trạng thái aggregate được lưu rõ, không cần JPA context. |
-| Đọc danh sách lớn, ít cột | **JDBC/DTO projection** hoặc query projection của JPA | Tránh tải object graph không cần thiết. |
-| Hệ thống hiện dùng JPA, một truy vấn đặc thù cần tối ưu | **Giữ JPA cho luồng domain, thêm JDBC có kiểm soát** | Không phải thay toàn bộ tầng persistence vì một câu SQL. |
+| SQL reports with joins/CTEs/window functions returning DTOs | **Spring JDBC** | Transparent SQL and result mapping; straightforward plan tuning. |
+| Conditional inventory deduction via `UPDATE ... WHERE available >= ?` | **Spring JDBC** or custom update query | Easy to check affected row counts and enforce atomic predicates. |
+| CRUD and navigating rich domain relations with lifecycle/dirty checking | **Spring Data JPA** | Repositories + JPA entity mapping, persistence context, optimistic locking. |
+| Relatively simple relational aggregates wanting clear mapping/repositories | **Spring Data JDBC** | Explicit aggregate persistence without JPA context side effects. |
+| Reading large lists with few columns | **JDBC/DTO projection** or JPA query projection | Avoids loading unnecessary object graphs. |
+| Existing JPA system with one query needing special tuning | **Keep JPA for domain flows, add controlled JDBC** | No need to rewrite the entire persistence layer for one SQL query. |
 
-Đây là **gợi ý thiết kế**, không phải bảng xếp hạng tốc độ. Tiêu chí cuối cùng là bất biến nghiệp vụ, khả năng quan sát SQL, tải thật, độ phức tạp domain, kỹ năng nhóm và chi phí duy trì. Cần giải thích lựa chọn ở mức use case thay vì mặc định “ít code hơn là tốt hơn”.
+These are **design heuristics**, not speed rankings. Final decisions rest on business invariants, SQL observability, real load, domain complexity, team skills, and maintenance cost. Justify choices per use case rather than assuming "less code is better."
 
-## 13. Bài thực hành: so sánh ba cách giữ tồn kho
+## 13. Hands-On Lab: Comparing Three Ways to Reserve Stock
 
-**Bài toán:** cơ sở dữ liệu có `stock_item(product_id=88, available=5)`. Hai request muốn giữ mỗi request `3` sản phẩm. Mỗi request có `request_id` ổn định; sau hai request đồng thời, chỉ được có tối đa một reservation thành công, và số hàng còn lại không âm.
+**Problem:** database has `stock_item(product_id=88, available=5)`. Two requests each try to reserve `3` units. Each request carries a stable `request_id`; after both concurrent requests finish, at most one reservation succeeds, and remaining stock is non-negative.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Tạo lược đồ `stock_item` và `stock_reservation` như phần 3, thêm các constraint đã nêu.
-2. **Với Spring JDBC:** dùng `UPDATE ... WHERE available >= ?`, kiểm tra số hàng cập nhật, ghi reservation trong cùng `@Transactional`.
-3. **Với Spring Data JPA:** ánh xạ entity có `@Version`; hai transaction đọc cùng version, thử giữ hàng, quan sát optimistic locking và rollback của request thua.
-4. **Với Spring Data JDBC:** tạo aggregate có `@Version`; gọi `save` sau khi sửa và kiểm tra ứng dụng không dựa vào dirty checking.
-5. Tạo lỗi khi ghi `stock_reservation` sau khi trừ kho; xác minh rollback hoàn tác thay đổi tồn kho.
-6. Gửi lại cùng `request_id` sau khi request đầu thành công; bổ sung bước đối chiếu payload/kết quả để không trừ kho lần hai.
-7. So sánh SQL thực tế, số truy vấn, số connection/transaction, lock wait và kết quả khi hai request chạy đồng thời.
-8. Thử timeout khi chờ commit; không tự động coi lỗi kết nối là rollback mà đối soát bằng `request_id`.
+1. Create the `stock_item` and `stock_reservation` schema from section 3 with all stated constraints.
+2. **With Spring JDBC:** use `UPDATE ... WHERE available >= ?`, check updated row count, and insert reservation inside the same `@Transactional`.
+3. **With Spring Data JPA:** map an entity with `@Version`; have two transactions read the same version, attempt reservation, and observe optimistic locking and rollback on the losing request.
+4. **With Spring Data JDBC:** define an aggregate with `@Version`; call `save` after mutating and verify updates do not rely on dirty checking.
+5. Inject an error when inserting `stock_reservation` after stock deduction; verify rollback restores prior inventory.
+6. Resend the same `request_id` after the first request succeeds; add payload/result reconciliation so stock is not deducted twice.
+7. Compare actual SQL statements, query counts, connections/transactions, lock waits, and outcomes under concurrency.
+8. Simulate a commit-wait timeout; avoid treating the connection error as a guaranteed rollback and reconcile via `request_id`.
 
-**Kết quả cần xác minh**
+**Checks to Verify**
 
-| Phép thử | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Hai request khác khóa cùng giữ 3 trên tồn kho 5 | Chỉ một request thành công; `available = 2`. |
-| SQL chèn reservation bị từ chối | Lượt trừ kho trong cùng transaction rollback. |
-| JPA hai transaction sửa cùng version | Có kiểm tra version; không cho cả hai commit trên trạng thái cũ. |
-| Spring Data JDBC sửa object nhưng không `save` | Không tự ghi thay đổi chỉ nhờ setter. |
-| Retry cùng `request_id` với payload khớp | Nhận đúng kết quả đã lưu, không giảm tồn kho thêm. |
-| Retry cùng khóa với payload khác | Trả lỗi xung đột, không áp dụng thao tác mới. |
-| Mất kết nối khi commit | Trạng thái có thể chưa xác định; tiếp tục đối soát bằng khóa yêu cầu. |
+| Two requests with distinct keys both reserve 3 out of 5 | Only one succeeds; `available = 2`. |
+| Reservation insert fails | Stock deduction in the same transaction rolls back. |
+| JPA two transactions edit same version | Version checked; both cannot commit against stale state. |
+| Spring Data JDBC mutates object without `save` | Setter alone writes no changes. |
+| Retry with same `request_id` and matching payload | Returns stored outcome without deducting stock again. |
+| Retry with same key and different payload | Returns conflict error without applying new mutation. |
+| Connection dropped at commit | State treated as indeterminate until reconciled by request key. |
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Spring JDBC giúp giảm những đoạn mã lặp nào của JDBC thuần, và phần việc nào vẫn phải do ứng dụng tự thiết kế?
-2. Vì sao `JdbcTemplate` không tự ghi thay đổi khi ta sửa một Java object vừa đọc?
-3. Spring Data JPA và Spring Data JDBC khác nhau như thế nào về persistence context, dirty checking và việc `save` một aggregate?
-4. Khi `@Transactional` được đặt trên một method nhưng gọi qua `this.method()`, điều gì có thể xảy ra trong chế độ proxy?
-5. Vì sao một câu `UPDATE ... WHERE available >= ?` có thể ngăn hai request cùng trừ quá số hàng còn lại?
-6. `@Version` có tự bảo vệ một cập nhật bằng JDBC trực tiếp không? Cần thêm điều kiện nào?
-7. Trong Spring Data JPA, N+1 hình thành ra sao và những lựa chọn nào có thể giảm nó?
-8. Vì sao `DataAccessException` khi chờ commit không đủ để kết luận giao dịch đã rollback?
-9. Đối với một báo cáo 500.000 hàng chỉ cần ba cột, nên xem xét yếu tố nào trước khi chọn entity JPA hay DTO query?
-10. Nếu thay đổi schema trên production, các repository JDBC và mapping JPA/Data JDBC cần được phối hợp theo những bước nào?
+1. Which boilerplate of plain JDBC does Spring JDBC eliminate, and what must the application still design?
+2. Why doesn't `JdbcTemplate` persist changes automatically when you mutate a fetched Java object?
+3. How do Spring Data JPA and Spring Data JDBC differ regarding persistence context, dirty checking, and calling `save` on an aggregate?
+4. When `@Transactional` sits on a method invoked via `this.method()`, what can happen in proxy mode?
+5. Why can `UPDATE ... WHERE available >= ?` prevent two requests from over-deducting stock?
+6. Does `@Version` automatically protect direct JDBC updates? What predicate must be added?
+7. In Spring Data JPA, how do N+1 queries arise and what options mitigate them?
+8. Why is a `DataAccessException` while awaiting commit insufficient to conclude the transaction rolled back?
+9. For a 500,000-row report needing three columns, what factors should you weigh before picking JPA entities vs. DTO queries?
+10. When evolving production schemas, how must JDBC repositories and JPA/Data JDBC mappings be coordinated?
 
-## Ghi nhớ
+## Remember
 
-**Spring JDBC** giúp viết và chạy SQL rõ ràng với ít mã JDBC lặp, phù hợp truy vấn chuyên biệt và cập nhật điều kiện. **Spring Data** cung cấp mô hình repository; **Spring Data JPA** dùng JPA provider và persistence context để quản lý entity, còn **Spring Data JDBC** lưu aggregate quan hệ theo cơ chế đơn giản hơn, không có dirty checking kiểu JPA.
+**Spring JDBC** makes writing and running explicit SQL cleaner with minimal JDBC boilerplate, fitting specialized queries and conditional updates. **Spring Data** provides a repository model; **Spring Data JPA** leverages a JPA provider and persistence context for entity management, whereas **Spring Data JDBC** persists relational aggregates more simply without JPA dirty checking.
 
-Việc chọn công cụ không thay thế thiết kế persistence: transaction phải bao trùm đúng thao tác nghiệp vụ, constraint và chỉ mục phải phản ánh bất biến, lỗi đồng thời phải được phân loại, SQL phải được đo trên dữ liệu thực, và retry sau mất kết nối cần có khóa yêu cầu bền vững. Một ranh giới service/repository rõ ràng giúp Java giữ được tính đúng đắn khi mô hình dữ liệu và hệ thống phát triển.
+Choosing a tool never replaces persistence design: transactions must wrap the right business operations, constraints and indexes must enforce invariants, concurrency errors must be classified, SQL must be measured against real data, and retries after connection drops require durable request keys. A clean service/repository boundary helps Java preserve correctness as data models and systems evolve.

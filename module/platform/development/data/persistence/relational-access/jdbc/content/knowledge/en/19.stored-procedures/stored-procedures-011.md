@@ -1,14 +1,14 @@
-# Đánh giá tính khả chuyển và chi phí bảo trì khi dùng thủ tục lưu trữ trong JDBC
+# Evaluating Portability and Maintenance Cost When Using Stored Procedures in JDBC
 
-**Thủ tục lưu trữ** (*stored procedure*) cho phép đưa một phần logic thao tác dữ liệu vào cơ sở dữ liệu và gọi từ ứng dụng Java. Trong **JDBC**, ta thường dùng `CallableStatement` để truyền tham số, thực thi thủ tục và nhận kết quả. Cách tổ chức này có thể giảm số lượt trao đổi giữa ứng dụng và database, gom những thao tác dữ liệu gần nhau và hỗ trợ kiểm soát quyền thực thi. Đổi lại, mã nghiệp vụ có thêm phần chạy trong hệ quản trị: ngôn ngữ thủ tục, cách xử lý transaction, định nghĩa kiểu dữ liệu, quy trình triển khai và kiểm thử có thể khác đáng kể giữa các sản phẩm.
+**Stored procedures** allow placing part of data-manipulation logic inside the database and invoking it from a Java application. In **JDBC**, we typically use `CallableStatement` to pass parameters, execute the procedure, and receive results. This organization can reduce round trips between the application and the database, group tightly coupled data operations together, and support execution-permission control. In return, business code gains a component running inside the DBMS: procedural languages, transaction handling, data type definitions, deployment pipelines, and testing can differ substantially across products.
 
-Bài học thuộc chương **Thủ tục lưu trữ**. Trọng tâm là **đánh giá tính khả chuyển và tổng chi phí bảo trì** khi dùng stored procedure trong một hệ thống Java truy cập cơ sở dữ liệu quan hệ qua driver, `DataSource`, `PreparedStatement`, `CallableStatement` và `ResultSet`. Mục tiêu là có tiêu chí quyết định dựa trên yêu cầu nghiệp vụ, thay vì xem stored procedure luôn tốt hoặc luôn xấu.
+This lesson belongs to the **Stored Procedures** chapter. The focus is on **evaluating portability and total maintenance cost** when using stored procedures in a Java system accessing relational databases through drivers, `DataSource`, `PreparedStatement`, `CallableStatement`, and `ResultSet`. The goal is to establish decision criteria grounded in business requirements, rather than treating stored procedures as universally good or universally bad.
 
-## 1. Nhìn stored procedure như một lựa chọn đặt logic ở đâu
+## 1. Viewing Stored Procedures as a Placement Choice for Logic
 
-Giả sử hệ thống quản lý tồn kho cần trừ một số lượng sản phẩm có điều kiện: chỉ được trừ khi còn đủ hàng. Có ít nhất hai phương án.
+Suppose an inventory management system must deduct a product quantity conditionally: deduct only if enough stock remains. There are at least two options.
 
-**Phương án A — SQL tham số hóa trực tiếp trong Java:**
+**Option A — Parameterized SQL directly in Java:**
 
 ```java
 String sql =
@@ -26,9 +26,9 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Câu `UPDATE` này thể hiện thay đổi có điều kiện trực tiếp tại database. Nếu `product_id` là duy nhất, số dòng bị ảnh hưởng cho biết có trừ được hàng hay không. Cần xác thực `quantity > 0` trước khi chạy và xem xét ràng buộc số lượng không âm tại bảng. Khi đơn đặt hàng gồm nhiều thao tác, tầng sở hữu transaction vẫn phải quản lý `commit()`/`rollback()`.
+This `UPDATE` expresses a direct conditional mutation at the database. If `product_id` is unique, the affected row count tells whether stock was deducted. Validate `quantity > 0` before running and consider a non-negative constraint on the table. When an order involves multiple operations, the transaction-owning layer still manages `commit()`/`rollback()`.
 
-**Phương án B — gọi thủ tục đã triển khai tại database:**
+**Option B — Calling a procedure deployed in the database:**
 
 ```text
 Java service
@@ -38,52 +38,52 @@ InventoryRepository
     │ CallableStatement.execute()
     ▼
 Database procedure reserve_stock
-    ├─ Kiểm tra điều kiện
-    ├─ Cập nhật inventory
-    └─ Trả mã kết quả
+    ├─ Check condition
+    ├─ Update inventory
+    └─ Return result code
 ```
 
-Một stored procedure có thể gom các bước kiểm tra và cập nhật vào phía database. Nhưng **đưa logic vào procedure không tự bảo đảm tính nguyên tử, tính nhất quán hay hiệu năng**: còn phải xem câu SQL bên trong, mức cô lập, khóa, transaction và thiết kế ràng buộc.
+A stored procedure can bundle check and update steps on the database side. Yet **moving logic into a procedure does not automatically guarantee atomicity, consistency, or performance**: you still must examine the SQL inside, isolation levels, locks, transactions, and constraint design.
 
-Với nghiệp vụ chỉ cần **một câu `UPDATE` nguyên tử**, phương án A đã có lợi thế về độ đơn giản và không nhất thiết tạo nhiều lượt mạng. Stored procedure thường đáng cân nhắc hơn khi **nhiều bước SQL có liên hệ chặt** hoặc khi cần một API dữ liệu ổn định để nhiều ứng dụng dùng chung.
+When a business action needs only **a single atomic `UPDATE` statement**, Option A already has an advantage in simplicity and does not inherently cause extra network round trips. Stored procedures are usually more worth considering when **multiple SQL steps are tightly coupled** or when multiple applications need to share a stable data API.
 
-## 2. JDBC chuẩn hóa lệnh gọi, không chuẩn hóa toàn bộ thủ tục
+## 2. JDBC Standardizes the Call Interface, Not the Entire Procedure
 
-JDBC cung cấp một lớp giao tiếp tương đối thống nhất:
+JDBC provides a relatively uniform communication layer:
 
-| API JDBC | Vai trò |
+| JDBC API | Role |
 | --- | --- |
-| `Connection.prepareCall(sql)` | Tạo `CallableStatement` để gọi một routine |
-| `CallableStatement.setXxx(index, value)` | Truyền tham số `IN` hoặc phần đầu vào của `INOUT` |
-| `CallableStatement.registerOutParameter(index, sqlType)` | Đăng ký tham số `OUT`/`INOUT` trước khi thực thi |
-| `execute()` | Chạy thủ tục có thể sinh kết quả dạng dòng, số hàng bị tác động hoặc nhiều kết quả |
-| `getXxx(index)` | Nhận tham số đầu ra, theo kiểu tương ứng và hợp đồng của driver |
-| `getResultSet()`, `getUpdateCount()`, `getMoreResults()` | Duyệt các kết quả của câu lệnh có nhiều kết quả |
-| `DatabaseMetaData` | Khảo sát khả năng hỗ trợ procedures, tham số và những tính năng JDBC được công bố |
+| `Connection.prepareCall(sql)` | Creates a `CallableStatement` to call a routine |
+| `CallableStatement.setXxx(index, value)` | Passes `IN` parameters or the input side of `INOUT` |
+| `CallableStatement.registerOutParameter(index, sqlType)` | Registers `OUT`/`INOUT` parameters before execution |
+| `execute()` | Runs a procedure that may yield rows, affected row counts, or multiple results |
+| `getXxx(index)` | Retrieves output parameters according to type and driver contract |
+| `getResultSet()`, `getUpdateCount()`, `getMoreResults()` | Iterates through results of a multi-result statement |
+| `DatabaseMetaData` | Inspects advertised support for procedures, parameters, and JDBC capabilities |
 
-Dạng gọi *JDBC escape syntax* thường thấy:
+Common *JDBC escape syntax* form:
 
 ```java
-// Procedure nhận ba tham số: IN, IN, OUT.
+// Procedure taking three parameters: IN, IN, OUT.
 String call = "{call reserve_stock(?, ?, ?)}";
 ```
 
-Đối với function có giá trị trả về, cú pháp escape thường dùng `{? = call function_name(?)}`. Tuy nhiên, **procedure và function không phải cùng một loại routine trên mọi hệ quản trị**; cú pháp gọi và cách driver chuyển đổi escape syntax có thể phụ thuộc driver, cấu hình và phiên bản.
+For functions with a return value, escape syntax commonly uses `{? = call function_name(?)}`. However, **procedures and functions are not the same kind of routine across all DBMSs**; exact call syntax and how drivers translate escape syntax can depend on driver, configuration, and version.
 
-Điều JDBC **không chuẩn hóa trọn vẹn** là:
+What JDBC **does not fully standardize**:
 
-- Ngôn ngữ viết nội dung procedure: PL/pgSQL, PL/SQL, T-SQL, SQL/PSM hay các biến thể riêng.
-- Cú pháp `CREATE PROCEDURE`, khai báo biến, rẽ nhánh, vòng lặp, bắt lỗi, trả `ResultSet` hoặc cursor.
-- Kiểu SQL do procedure nhận/trả, đặc biệt array, object/record, table-valued parameter, `REF CURSOR` và kiểu do người dùng định nghĩa.
-- Quyền tạo/sửa/chạy routine, mô hình `DEFINER`/`INVOKER`, kế thừa vai trò và cách đặt schema.
-- Quy tắc có được `COMMIT`/`ROLLBACK` bên trong procedure hay không.
-- Số lượng, thứ tự và cách xử lý update count/result set khi một lời gọi tạo nhiều kết quả.
+- The language used to write the procedure body: PL/pgSQL, PL/SQL, T-SQL, SQL/PSM, or proprietary variants.
+- `CREATE PROCEDURE` syntax, variable declarations, branching, loops, exception catching, returning `ResultSet`s, or cursors.
+- SQL types accepted/returned by procedures, especially arrays, objects/records, table-valued parameters, `REF CURSOR`, and user-defined types.
+- Privileges to create/alter/execute routines, `DEFINER`/`INVOKER` models, role inheritance, and schema placement.
+- Rules on whether `COMMIT`/`ROLLBACK` is allowed inside a procedure.
+- Count, ordering, and handling of update counts/result sets when one call produces multiple results.
 
-Vì vậy, **biên dịch được mã Java dùng `CallableStatement` không đồng nghĩa thủ tục có thể chuyển nguyên vẹn từ database A sang database B**.
+Therefore, **having Java code using `CallableStatement` compile does not mean a procedure can be moved intact from database A to database B**.
 
-## 3. Một hợp đồng stored procedure từ phía Java
+## 3. A Stored Procedure Contract from the Java Perspective
 
-Để hình dung chi phí bảo trì ở ranh giới giữa Java và database, giả sử database đã có routine với hợp đồng **minh họa** sau:
+To visualize maintenance costs at the boundary between Java and the database, suppose the database has a routine with the following **illustrative** contract:
 
 ```text
 reserve_stock(
@@ -92,13 +92,13 @@ reserve_stock(
     p_status      OUT INTEGER
 )
 
-p_status = 1: đã giữ hàng
-p_status = 0: không đủ hàng hoặc không tìm thấy sản phẩm
+p_status = 1: stock reserved
+p_status = 0: insufficient stock or product not found
 ```
 
-Đây là **hợp đồng khái niệm**. Trước khi chạy, phải tạo routine bằng cú pháp hợp lệ cho hệ quản trị đích; định nghĩa `OUT` và ánh xạ kiểu của driver cần được kiểm thử riêng.
+This is a **conceptual contract**. Before running, the routine must be created using valid syntax for the target DBMS; `OUT` definitions and driver type mappings must be tested individually.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import javax.sql.DataSource;
@@ -131,8 +131,8 @@ public final class InventoryProcedureGateway {
 
             statement.execute();
 
-            // Hợp đồng minh họa giả định driver đã trả được OUT
-            // ở thời điểm này và procedure không trả result sets.
+            // Illustrative contract assumes the driver has made OUT
+            // available here and the procedure returns no result sets.
             int status = statement.getInt(3);
             if (statement.wasNull()) {
                 throw new SQLException(
@@ -152,52 +152,52 @@ public final class InventoryProcedureGateway {
 }
 ```
 
-Những điều cần xác nhận khi tích hợp:
+Points to verify during integration:
 
-1. **Chỉ số tham số bắt đầu từ 1**, và vị trí `IN`, `OUT` phải khớp định nghĩa thực tế trong database. Với function có return value, vị trí tham số có thể dịch chuyển do vị trí giá trị trả về.
-2. `registerOutParameter(3, Types.INTEGER)` mô tả kiểu JDBC mong đợi; cột/kiểu đầu ra thực tế phải tương thích với driver.
-3. Ví dụ chỉ làm việc với một mã `OUT`, **không có `ResultSet` hoặc update count cần duyệt**. Nếu procedure trả nhiều kết quả, phải xử lý kết quả theo JDBC và yêu cầu của driver trước khi lấy `OUT` khi cần.
-4. `try-with-resources` đóng `CallableStatement` rồi `Connection`. Với pool, đóng connection logic thường trả quyền sử dụng về pool.
-5. Câu hỏi “procedure có commit hay không?” phải có câu trả lời rõ trong hợp đồng. Ví dụ dùng kết nối do phương thức tự lấy và không chủ động mở transaction nhiều bước; nếu gọi trong transaction của service, nên nhận `Connection` từ bên sở hữu thay vì tự mượn kết nối khác.
-6. Hợp đồng trả `0` cho hai tình huống “sản phẩm không tồn tại” và “không đủ hàng” làm mất thông tin phân biệt. Nếu service cần xử lý khác nhau, đây là thay đổi **hợp đồng phiên bản** của procedure, không chỉ là chuyện viết lại SQL bên trong.
+1. **Parameter indices start at 1**, and `IN`/`OUT` positions must match the actual database definition. For functions with a return value, parameter positions shift due to the return slot.
+2. `registerOutParameter(3, Types.INTEGER)` describes the expected JDBC type; the actual output column/type must be compatible with the driver.
+3. The example works with a single `OUT` code, with **no `ResultSet` or update count to iterate**. If a procedure returns multiple results, consume them per JDBC and driver requirements before reading `OUT` when needed.
+4. `try-with-resources` closes `CallableStatement` and then `Connection`. With a pool, closing the logical connection typically returns usage rights to the pool.
+5. The question "does the procedure commit itself?" must have an explicit answer in the contract. The example acquires its own connection and does not open a multi-step transaction; if called inside a service's transaction, accept `Connection` from the owner instead of borrowing another connection.
+6. Returning `0` for both "product does not exist" and "insufficient stock" discards distinguishing information. If the service needs to handle them differently, that becomes a **versioned contract change** for the procedure, not merely an internal SQL rewrite.
 
-Đây là nơi phát sinh chi phí bảo trì: **một thay đổi ở database có thể yêu cầu đổi mã Java, kiểm thử JDBC và điều chỉnh hành vi nghiệp vụ đồng thời**.
+This is where maintenance cost arises: **a database change can simultaneously require updating Java code, JDBC tests, and business behavior**.
 
-## 4. Các tầng của tính khả chuyển
+## 4. Layers of Portability
 
-Nói “JDBC hỗ trợ đa cơ sở dữ liệu” là đúng ở lớp API, nhưng phải tách các tầng phụ thuộc.
+Saying "JDBC supports multiple databases" is true at the API layer, yet dependency layers must be separated.
 
-| Tầng | Khả chuyển tương đối | Những phần dễ phải đổi |
+| Layer | Relative Portability | Parts Likely to Change |
 | --- | --- | --- |
-| Java gọi JDBC | Khá cao với API chuẩn | Cấu hình driver/DataSource, xử lý kiểu riêng, SQLState |
-| SQL quan hệ thông thường | Trung bình | Hàm SQL, kiểu dữ liệu, quoting, phân trang, `RETURNING`, cú pháp upsert |
-| Cú pháp gọi procedure | Trung bình đến thấp | `CALL`/`EXEC`, function vs procedure, OUT/INOUT, cách escape syntax được driver diễn giải |
-| Mã thân procedure | Thường thấp | Ngôn ngữ, exception handler, cursor, dynamic SQL, transaction, quyền |
-| Kiểu dữ liệu đặc biệt và đa kết quả | Thường thấp | `REF CURSOR`, `ARRAY`, kiểu tự định nghĩa, table-valued parameter |
-| Triển khai và vận hành | Phụ thuộc hạ tầng | Quyền chạy migration, công cụ schema versioning, giám sát và rollback DDL |
+| Java calling JDBC | Fairly high with standard APIs | Driver/DataSource config, proprietary types, SQLStates |
+| Standard relational SQL | Medium | SQL functions, data types, quoting, pagination, `RETURNING`, upsert syntax |
+| Procedure call syntax | Medium to low | `CALL`/`EXEC`, function vs. procedure, OUT/INOUT, how driver interprets escape syntax |
+| Procedure body code | Usually low | Language, exception handlers, cursors, dynamic SQL, transactions, privileges |
+| Special data types and multi-results | Usually low | `REF CURSOR`, `ARRAY`, user-defined types, table-valued parameters |
+| Deployment and operations | Infrastructure-dependent | Migration privileges, schema-versioning tools, monitoring, DDL rollback |
 
-**Tính khả chuyển có nhiều cấp độ:**
+**Portability has multiple levels:**
 
-- **Chuyển được giao diện Java:** lớp gọi `DataSource` và `CallableStatement` ít thay đổi.
-- **Chuyển được hợp đồng routine:** tên, kiểu tham số, lỗi và kết quả giữ tương đương khi đổi database.
-- **Chuyển được mã routine:** nội dung stored procedure chạy gần như nguyên vẹn ở sản phẩm mới.
+- **Portable Java interface:** code calling `DataSource` and `CallableStatement` changes little.
+- **Portable routine contract:** names, parameter types, errors, and results remain equivalent when changing databases.
+- **Portable routine implementation:** the stored procedure body runs nearly unchanged on the new product.
 
-Ba cấp độ trên không đồng nghĩa. Một ứng dụng có thể giữ nguyên interface Java nhưng phải viết lại toàn bộ procedure và bộ kiểm thử tích hợp khi chuyển hệ quản trị.
+These three levels are not equivalent. An application may keep the same Java interface while rewriting every procedure and integration test suite when switching DBMSs.
 
-### Ví dụ khác biệt giữa các hệ quản trị
+### Examples of differences across DBMSs
 
-| Hệ quản trị | Nét riêng ảnh hưởng chi phí chuyển đổi |
+| DBMS | Specifics Affecting Migration Cost |
 | --- | --- |
-| **PostgreSQL** | Có `CREATE FUNCTION` và `CREATE PROCEDURE` (procedure/`CALL` từ PostgreSQL 11). PL/pgSQL, kiểu trả về tập hàng, cursor và quy tắc transaction khác sản phẩm khác. Việc driver chuyển escape syntax của procedure/function cần xét cấu hình. |
-| **Oracle Database** | PL/SQL, package, overload, `OUT`/`IN OUT` và `REF CURSOR` thường tạo giao diện nhiều đặc tính riêng. Transaction và lỗi PL/SQL có quy tắc riêng. |
-| **SQL Server** | T-SQL, `EXEC`, `OUTPUT`, return status, result set/update count và table-valued parameter có quy ước riêng; một routine có thể gửi nhiều kết quả. |
-| **MySQL** | `CREATE PROCEDURE`, `IN`/`OUT`/`INOUT` và bộ cú pháp stored program của MySQL; hành vi transaction tùy storage engine. `DELIMITER` nếu gặp trong hướng dẫn là lệnh của client CLI, không phải SQL để gửi qua JDBC. |
+| **PostgreSQL** | Has both `CREATE FUNCTION` and `CREATE PROCEDURE` (procedures/`CALL` since PostgreSQL 11). PL/pgSQL, set-returning types, cursors, and transaction rules differ from other products. How the driver translates procedure/function escape syntax requires checking configuration. |
+| **Oracle Database** | PL/SQL, packages, overloading, `OUT`/`IN OUT`, and `REF CURSOR` often produce feature-rich interfaces. PL/SQL transactions and errors follow distinct rules. |
+| **SQL Server** | T-SQL, `EXEC`, `OUTPUT`, return status, result sets/update counts, and table-valued parameters have specific conventions; one routine can emit multiple results. |
+| **MySQL** | `CREATE PROCEDURE`, `IN`/`OUT`/`INOUT`, and MySQL's stored-program syntax; transaction behavior depends on storage engine. `DELIMITER` seen in guides is a CLI client directive, not SQL to send over JDBC. |
 
-Bảng nhằm chỉ rõ **điểm phải thử nghiệm**. Không nên coi mọi trường hợp ở từng sản phẩm hoặc phiên bản đều được thực hiện giống nhau. Ví dụ, gọi procedure, function và nhận cursor trên một driver có thể cần cú pháp hoặc cấu hình riêng dù mã JDBC cùng dùng `CallableStatement`.
+This table highlights **areas requiring testing**. Do not assume every case across products or versions works identically. For example, calling a procedure, calling a function, and receiving a cursor on one driver may require special syntax or settings even though JDBC code uses `CallableStatement`.
 
-### Có thể tránh phụ thuộc bằng cách nào?
+### How can coupling be contained?
 
-Đặt một interface Java rõ ràng:
+Define a clear Java interface:
 
 ```java
 public interface InventoryGateway {
@@ -205,7 +205,7 @@ public interface InventoryGateway {
 }
 ```
 
-Và hai implementation, một dùng `PreparedStatement`, một dùng `CallableStatement`:
+And two implementations, one using `PreparedStatement` and one using `CallableStatement`:
 
 ```text
        InventoryService
@@ -222,52 +222,52 @@ Và hai implementation, một dùng `PreparedStatement`, một dùng `CallableSt
           Database
 ```
 
-Khi thay hệ quản trị hoặc thay chiến lược, service vẫn nói chuyện qua **hợp đồng nghiệp vụ**. Nhưng lớp adapter này chỉ **khoanh vùng phụ thuộc**; nó không loại bỏ công sức chuyển DDL, dữ liệu, ngữ nghĩa transaction, tính đúng đắn đồng thời và kiểm thử.
+When switching DBMSs or strategies, the service still communicates through the **business contract**. Yet this adapter layer only **isolates the dependency**; it does not eliminate the effort of porting DDL, data, transaction semantics, concurrency correctness, and tests.
 
-## 5. Chi phí bảo trì nằm ở những đâu?
+## 5. Where Do Maintenance Costs Lie?
 
-Chi phí sở hữu (*total cost of ownership*) của một procedure không chỉ gồm số dòng SQL. Nên tính cả công việc của đội phát triển, DBA, vận hành và kiểm thử trong suốt vòng đời tính năng.
+The total cost of ownership of a procedure is not just SQL line count. Factor in the work of developers, DBAs, operations, and QA throughout the feature's lifecycle.
 
-| Hạng mục | Chi phí dễ bị bỏ sót | Câu hỏi khi đánh giá |
+| Category | Easily Overlooked Costs | Questions When Evaluating |
 | --- | --- | --- |
-| Thiết kế hợp đồng | Tên routine, số/thứ tự/kiểu tham số, mã lỗi, shape kết quả | Java có phụ thuộc trực tiếp vào thứ tự tham số hoặc vendor type không? |
-| Phát triển | Viết ngôn ngữ thủ tục riêng và review SQL | Đội có đủ khả năng debug PL/SQL, PL/pgSQL hay T-SQL không? |
-| Thay đổi schema | Thân procedure phụ thuộc bảng, cột, chỉ mục | Rename cột nào sẽ làm hỏng bao nhiêu procedure? |
-| Triển khai | Migration database phải phối hợp release ứng dụng | Có thể triển khai hai phiên bản ứng dụng cùng lúc không? |
-| Kiểm thử | Unit test Java không chạy nội dung routine thật | Có test tích hợp với database đúng phiên bản và lỗi đồng thời không? |
-| Gỡ lỗi | Stack trace Java dừng tại lời gọi routine | Có log, tracing, plan và số liệu phía database không? |
-| Vận hành | Quyền `EXECUTE`, role, lock, timeout, deadlock | Có chính sách phân quyền và quan sát hiệu năng của routine không? |
-| Chuyển hệ quản trị | Viết lại routine và quy tắc xử lý dữ liệu | Có cần duy trì song song hai implementation không? |
-| Khả năng hồi phục | DDL, version procedure, rollback deployment | Có lộ trình quay lại nếu ứng dụng mới lỗi không? |
+| Contract design | Routine name, parameter count/order/types, error codes, result shape | Does Java depend directly on parameter order or vendor types? |
+| Development | Writing proprietary procedural languages and reviewing SQL | Does the team have strong skills to debug PL/SQL, PL/pgSQL, or T-SQL? |
+| Schema changes | Procedure body depends on tables, columns, indexes | Renaming a column breaks how many procedures? |
+| Deployment | Database migrations must coordinate with app releases | Can two versions of the application run simultaneously? |
+| Testing | Java unit tests do not execute real routine bodies | Are there integration tests against the exact DB version and concurrency errors? |
+| Debugging | Java stack traces stop at the routine call | Are there database-side logs, tracing, plans, and metrics? |
+| Operations | `EXECUTE` rights, roles, locks, timeouts, deadlocks | Are there privilege policies and performance observability for routines? |
+| DBMS migration | Rewriting routines and data-processing rules | Must two implementations be maintained in parallel? |
+| Recoverability | DDL, procedure versioning, deployment rollback | Is there a safe rollback path if the new app version fails? |
 
-### Chi phí thay đổi hợp đồng
+### Cost of contract changes
 
-Giả sử `reserve_stock` đang nhận `(product_id, quantity, status OUT)`. Nhu cầu mới yêu cầu trả thêm mã lô hàng và phân biệt ba trạng thái: đã đặt, hết hàng, không có sản phẩm. Một thay đổi nhỏ về nghiệp vụ có thể kéo theo:
+Suppose `reserve_stock` currently takes `(product_id, quantity, status OUT)`. New requirements ask to also return a batch ID and distinguish three states: reserved, out of stock, and product missing. A small business change may entail:
 
-1. Sửa định nghĩa và thân routine trên database.
-2. Cập nhật `CallableStatement`: số placeholder, `registerOutParameter(...)`, `getXxx(...)`, mapping kết quả.
-3. Điều chỉnh interface/repository/service và kiểm thử.
-4. Phối hợp phiên bản database với các instance Java cũ vẫn đang chạy.
-5. Chuẩn bị kế hoạch khôi phục nếu migration hoặc bản ứng dụng mới gặp lỗi.
+1. Modifying the routine definition and body in the database.
+2. Updating `CallableStatement`: placeholder count, `registerOutParameter(...)`, `getXxx(...)`, and result mapping.
+3. Adjusting interfaces/repositories/services and tests.
+4. Coordinating the database version with older Java instances still running.
+5. Preparing a recovery plan if the migration or new app release hits errors.
 
-Nếu đổi chữ ký hiện có khi vẫn có instance cũ gọi, các lời gọi cũ có thể thất bại ngay. Một cách triển khai an toàn là tạo **routine phiên bản mới** hoặc thêm giao diện tương thích theo khả năng hệ quản trị, triển khai ứng dụng mới, chuyển traffic, rồi bỏ phiên bản cũ sau khi đã xác minh không còn người dùng. Không nên giả định mọi sản phẩm có cùng cách overload tên routine hoặc đặt tham số mặc định.
+If you alter an existing signature while older instances are still calling it, old calls may fail immediately. A safer rollout is creating a **new versioned routine** or adding a compatibility wrapper per DBMS capabilities, deploying the new app, shifting traffic, and dropping the old routine once verified unused. Never assume all products handle routine overloading or default parameters the same way.
 
-## 6. Transaction và lỗi: tính khả chuyển còn là tính đúng đắn
+## 6. Transactions and Errors: Portability Is Also Correctness
 
-Đưa nhiều lệnh SQL vào stored procedure không tự quyết định đúng ranh giới transaction. Cần trả lời rõ **ai sở hữu `commit()` và `rollback()`**.
+Putting multiple SQL commands inside a stored procedure does not automatically set the right transaction boundary. You must clearly answer **who owns `commit()` and `rollback()`**.
 
-Có hai mô hình cần phân biệt:
+Two models must be distinguished:
 
-- **Ứng dụng sở hữu transaction:** service mượn một `Connection`, đặt `autoCommit=false`, gọi nhiều DAO hoặc procedure bằng cùng kết nối, rồi `commit()` hoặc `rollback()`. Procedure được thiết kế **không tự kết thúc transaction** của bên gọi.
-- **Procedure sở hữu transaction:** logic transaction nằm tại database và chịu quy tắc của hệ quản trị; việc gọi routine trong transaction bên ngoài có thể không được phép hoặc hoạt động khác dự kiến.
+- **Application owns the transaction:** the service borrows a `Connection`, sets `autoCommit=false`, calls multiple DAOs or procedures on the same connection, and calls `commit()` or `rollback()`. The procedure is designed **not to terminate the caller's transaction itself**.
+- **Procedure owns the transaction:** transaction logic lives in the database subject to DBMS rules; calling the routine inside an outer transaction may be forbidden or behave unexpectedly.
 
-Hai mô hình không thể tự động thay thế nhau. Ví dụ, một số hệ quản trị chỉ cho phép transaction control bên trong procedure ở những hoàn cảnh gọi nhất định, trong khi sản phẩm khác có cách xử lý riêng. Bởi vậy, hợp đồng routine cần nói rõ **có được phép gọi từ transaction của ứng dụng hay không**.
+These two models cannot automatically substitute for each other. For example, some DBMSs only permit transaction control inside a procedure under specific calling contexts, while other products behave differently. Therefore, the routine contract must state clearly **whether it may be called inside an application transaction**.
 
-### Mã Java khi service sở hữu transaction
+### Java code when the service owns the transaction
 
 ```java
-// Minh họa trong một phương thức service đã xác định
-// được quyền sở hữu Connection và transaction.
+// Illustrates a service method that has established
+// ownership of Connection and the transaction.
 try (Connection connection = dataSource.getConnection()) {
     boolean oldAutoCommit = connection.getAutoCommit();
     if (!oldAutoCommit) {
@@ -280,7 +280,7 @@ try (Connection connection = dataSource.getConnection()) {
     Throwable primary = null;
 
     try {
-        // Hàm bên trong dùng chính connection này.
+        // Helpers inside use this exact connection.
         reserveUsingProcedure(connection, productId, quantity);
         insertReservation(connection, orderId, productId, quantity);
 
@@ -311,138 +311,138 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đây là **đoạn minh họa** với `reserveUsingProcedure(...)` và `insertReservation(...)` là helper do ứng dụng triển khai, dùng cùng connection và không tự commit. Giả định procedure **không tự thay đổi transaction**. Nếu rollback thất bại, trạng thái kết nối có thể không chắc chắn; **không bật lại `autoCommit=true`** theo thói quen vì điều đó có thể commit những thay đổi chưa hoàn tác. Khi dùng pool, cần chính sách **loại bỏ kết nối nghi vấn** theo API của pool. Việc `commit()` báo lỗi do mất kết nối cũng có thể khiến kết quả ở server chưa xác định.
+This is an **illustrative snippet** where `reserveUsingProcedure(...)` and `insertReservation(...)` are application-implemented helpers sharing the same connection without committing themselves. It assumes the procedure **does not alter the transaction itself**. If rollback fails, connection state may be uncertain; **do not re-enable `autoCommit=true` out of habit**, because doing so could commit un-reverted changes. With a pool, maintain a policy to **discard suspect connections** per pool API. `commit()` failing due to a dropped connection can also leave the server outcome indeterminate.
 
-### Lỗi nghiệp vụ và lỗi JDBC không phải một
+### Business errors vs. JDBC errors
 
-Routine có thể báo kết quả bằng mã `OUT`, ngoại lệ SQL, return status, hoặc tập kết quả. Các cách này không tương đương giữa hệ quản trị. Hãy thiết kế quy ước rõ:
+Routines can report results via `OUT` codes, SQL exceptions, return statuses, or result sets. These mechanisms are not equivalent across DBMSs. Design clear conventions:
 
-| Sự kiện | Cách diễn đạt nên cân nhắc |
+| Event | Representation to Consider |
 | --- | --- |
-| Không đủ tồn kho | Mã kết quả nghiệp vụ đã định nghĩa hoặc một kết quả có cấu trúc |
-| Không tồn tại sản phẩm | Kết quả riêng nếu service cần phân biệt |
-| Vi phạm unique/foreign key | `SQLException` và bước chuyển thành lỗi truy cập dữ liệu ở DAO |
-| Deadlock hoặc serialization failure | Transaction rollback; ứng dụng có thể retry toàn bộ transaction có giới hạn |
-| Lỗi kết nối khi chạy hoặc commit | Điều tra khả năng thao tác đã hoàn tất; yêu cầu idempotency nếu thử lại |
-| Routine thay đổi chữ ký | Lỗi tích hợp/triển khai; không retry mù quáng |
+| Insufficient stock | Defined business result code or structured result |
+| Product does not exist | Distinct result if the service needs to differentiate |
+| Unique/foreign key violation | `SQLException` translated into a DAO data-access error |
+| Deadlock or serialization failure | Transaction rolled back; application may perform bounded retries of the whole transaction |
+| Connection error during run or commit | Investigate whether the operation already completed; require idempotency if retrying |
+| Routine signature changed | Integration/deployment bug; do not blindly retry |
 
-Không dùng `SQLException.getMessage()` hoặc một số vendor code chưa được kiểm chứng làm hợp đồng nghiệp vụ công khai. Khi dữ liệu quan trọng, hãy giữ `SQLState`, mã lỗi driver, `getNextException()` và nguyên nhân để chẩn đoán nội bộ.
+Never use `SQLException.getMessage()` or unverified vendor codes as a public business contract. For critical data, preserve `SQLState`, driver error code, `getNextException()`, and cause for internal diagnostics.
 
-## 7. Stored procedure có nhanh hơn SQL Java không?
+## 7. Are Stored Procedures Faster Than Java SQL?
 
-**Không có bảo đảm chung.** Phải đo với cùng dữ liệu, chỉ mục, workload và mức cô lập. Một procedure có thể hữu ích khi:
+**There is no universal guarantee.** You must measure with identical data, indexes, workloads, and isolation levels. A procedure can help when:
 
-- Giảm nhiều lần qua lại mạng cho một nghiệp vụ gồm nhiều câu SQL.
-- Đưa phép tính gần dữ liệu lớn, tránh kéo nhiều hàng về Java rồi gửi kết quả ngược lại database.
-- Tái sử dụng cùng logic dữ liệu trong nhiều ứng dụng, giảm nguy cơ mỗi ứng dụng thực thi các bước khác nhau.
-- Cho phép truy cập bảng qua một tập quyền thực thi routine theo thiết kế bảo mật đã được kiểm thử.
+- Reducing multiple network round trips for a workflow composed of several SQL statements.
+- Moving computations close to large datasets, avoiding pulling many rows to Java only to send results back to the database.
+- Reusing identical data logic across multiple applications, reducing the risk of divergent implementations.
+- Granting table access through a scoped set of routine execution permissions per a tested security design.
 
-Nhưng stored procedure cũng có thể có chi phí:
+Yet stored procedures also carry costs:
 
-- Câu SQL bên trong vẫn có thể dùng kế hoạch truy vấn kém, thiếu chỉ mục hoặc giữ khóa lâu.
-- Logic tuần tự nhiều bước ở database có thể kéo dài transaction và gây tranh chấp tài nguyên.
-- Lợi ích giảm lượt mạng không đáng kể nếu nghiệp vụ vốn chỉ dùng một câu `UPDATE` như phần 1.
-- Đặc điểm cached plan, parameter sniffing, recompile và công cụ profiling khác giữa các hệ quản trị.
-- Hành vi trả nhiều `ResultSet` hoặc lượng dữ liệu lớn có thể làm chi phí truyền dữ liệu không giảm như kỳ vọng.
+- SQL inside can still suffer from poor query plans, missing indexes, or long-held locks.
+- Multi-step sequential logic in the database can lengthen transactions and increase resource contention.
+- Round-trip savings are negligible if the business operation is already a single `UPDATE` as in Section 1.
+- Plan caching, parameter sniffing, recompilation, and profiling tools differ across DBMSs.
+- Returning multiple `ResultSet`s or large payloads may not reduce data transfer as expected.
 
-**Cách benchmark đúng:** so sánh phương án procedure với phương án `PreparedStatement` có cùng ngữ nghĩa transaction, cùng dữ liệu đầu vào, chỉ mục, số bản ghi và điều kiện đồng thời. Đo thời gian đầu-cuối (bao gồm network), CPU/database load, số lượt round trip, p95/p99 latency, lock wait và tỉ lệ lỗi. Thực hiện cả bài thử khi có nhiều yêu cầu đồng thời; một lần chạy thử trên máy lập trình không đủ kết luận.
+**How to benchmark properly:** compare the procedure option against a `PreparedStatement` option with identical transaction semantics, inputs, indexes, row counts, and concurrency conditions. Measure end-to-end time (including network), CPU/database load, round-trip count, p95/p99 latency, lock wait, and error rates. Test under concurrent load; a single run on a developer laptop is insufficient to conclude.
 
-Tránh kết luận “logic trong database luôn nhanh hơn logic trong Java”. Nếu database đang là tài nguyên giới hạn nhất, thêm công việc vào database có thể làm tổng throughput giảm.
+Avoid concluding "logic in the database is always faster than logic in Java." If the database is already the most constrained resource, shifting more work onto the database can reduce overall throughput.
 
-## 8. Bảo mật, quyền và khả năng quan sát
+## 8. Security, Privileges, and Observability
 
-Stored procedure có thể cho phép cấp quyền **EXECUTE** trên một routine mà không cấp mọi quyền trực tiếp lên bảng cho người gọi, tùy mô hình quyền của database. Đây có thể là lợi thế khi cần che một số thao tác dữ liệu. Tuy nhiên cần kiểm tra:
+Stored procedures allow granting **EXECUTE** privileges on a routine without granting direct table privileges to callers, depending on the database's permission model. This can be advantageous when encapsulating sensitive data operations. Still, verify:
 
-- Routine chạy dưới quyền của **người gọi** hay **người định nghĩa**, và có tự đổi role/schema hay không?
-- Dynamic SQL trong thân procedure có ghép dữ liệu đầu vào không? Stored procedure **không tự phòng SQL injection** nếu bản thân nó ghép chuỗi SQL nguy hiểm.
-- Quyền `EXECUTE` có dẫn đến truy cập dữ liệu rộng hơn yêu cầu không?
-- Có giám sát được thời gian thực thi routine, số dòng cập nhật, lock wait, timeout và các lỗi bên trong không?
-- Log có chứa dữ liệu nhạy cảm, SQL text hoặc tham số từ người dùng không?
+- Does the routine run with **invoker** or **definer** rights, and can it switch roles/schemas?
+- Does dynamic SQL inside the procedure concatenate input data? Stored procedures **do not automatically prevent SQL injection** if they unsafely build SQL strings internally.
+- Does `EXECUTE` permission expose broader data access than intended?
+- Can you monitor routine execution time, updated row counts, lock waits, timeouts, and internal errors?
+- Do logs contain sensitive data, raw SQL text, or user parameters?
 
-Ví dụ: Java gọi `CallableStatement` với tham số `?` là một phần thực hành tốt. Nhưng nếu procedure dùng nội suy chuỗi không an toàn trong dynamic SQL, rủi ro injection vẫn tồn tại **bên trong database**.
+For example: Java calling `CallableStatement` with `?` placeholders is good practice. Yet if the procedure uses unsafe string interpolation in dynamic SQL, injection risks still exist **inside the database**.
 
-Với tracing, một span `reserve_stock` tại Java chỉ cho biết thời gian của lời gọi. Muốn thấy từng truy vấn con, lock wait hoặc execution plan, cần công cụ giám sát trên database phù hợp. Đây là khoản chi phí vận hành cần tính khi quyết định đặt logic ở stored procedure.
+In tracing, a `reserve_stock` span in Java only shows the duration of the call. To see individual sub-queries, lock waits, or execution plans, database-side monitoring tools are required. This operational overhead must be counted when deciding to place logic in stored procedures.
 
-## 9. Quản lý mã nguồn, schema migration và triển khai an toàn
+## 9. Source Control, Schema Migrations, and Safe Deployment
 
-Mã procedure cần được xem như **mã ứng dụng có phiên bản**, không phải câu lệnh được DBA sửa thủ công ngoài lịch sử thay đổi.
+Procedure code must be treated as **versioned application code**, not ad-hoc statements edited manually by DBAs outside change history.
 
-Quy trình thực tế:
+Practical workflow:
 
-1. **Lưu định nghĩa routine trong version control** cùng các migration có thứ tự rõ ràng.
-2. **Kiểm thử migration từ trạng thái database cũ** và kiểm thử trên database mới, không chỉ thử chạy thủ công ở một môi trường đã được sửa trước đó.
-3. **Xác định quyền deploy** routine, quyền `EXECUTE` cho tài khoản ứng dụng và cách giữ chúng sau khi thay routine.
-4. **Quy định hợp đồng tham số/kết quả** (tên, thứ tự, kiểu, `NULL`, mã trả về, ngoại lệ, transaction ownership).
-5. **Triển khai tương thích nhiều phiên bản** khi có các instance Java cũ/mới cùng hoạt động: bổ sung routine mới trước, chuyển dần ứng dụng, xóa routine cũ sau.
-6. **Giám sát sau phát hành**: lỗi không tìm thấy routine, lỗi sai chữ ký, lock, timeout, sai kết quả và tác động đến các câu SQL liên quan.
-7. **Chuẩn bị rollback** ứng dụng và database trong phạm vi hệ quản trị cho phép; một migration không phải lúc nào cũng có thể hoàn tác bằng DDL ngược an toàn.
+1. **Store routine definitions in version control** alongside ordered migrations.
+2. **Test migrations from older database states** and on fresh databases, not just manually on an already-patched environment.
+3. **Define deployment privileges** for routines, `EXECUTE` rights for the application account, and how they are preserved after replacing a routine.
+4. **Specify the parameter/result contract** (names, order, types, `NULL`, return codes, exceptions, transaction ownership).
+5. **Deploy backward-compatibly** when old and new Java instances coexist: add the new routine first, gradually migrate applications, and remove the old routine later.
+6. **Monitor post-release:** missing-routine errors, signature mismatches, locks, timeouts, wrong outputs, and impacts on related SQL.
+7. **Prepare rollback** for both application and database within DBMS limits; a migration cannot always be undone cleanly via reverse DDL.
 
-Các công cụ migration có thể giúp giữ lịch sử và kiểm soát thứ tự thay đổi, nhưng cần cấu hình đúng cú pháp routine của hệ quản trị (ví dụ dấu phân tách nội dung câu lệnh và escape). Không giả định việc chạy nhiều câu DDL được rollback nguyên tử trên mọi database.
+Migration tools help track history and change ordering, yet require proper configuration for the DBMS's routine syntax (such as statement delimiters and escapes). Never assume running multiple DDL statements rolls back atomically on every database.
 
-### Tương thích ngược trong thực tế
+### Backward compatibility in practice
 
-Giả sử `reserve_stock` bản v1 chỉ có một tham số `OUT` kiểu số; bản v2 cần thêm thông tin kho và ngày giao dự kiến. Có thể triển khai:
+Suppose `reserve_stock` v1 has one numeric `OUT` parameter; v2 needs to add warehouse details and estimated delivery date. You can deploy as follows:
 
 ```text
 DB v1:
     reserve_stock_v1(...)
 
-Deploy DB mở rộng:
+Deploy expanded DB:
     reserve_stock_v1(...)
     reserve_stock_v2(...)
 
-Deploy Java mới:
-    Java cũ → reserve_stock_v1(...)
-    Java mới → reserve_stock_v2(...)
+Deploy new Java:
+    Old Java → reserve_stock_v1(...)
+    New Java → reserve_stock_v2(...)
 
-Sau khi kiểm chứng không còn Java cũ:
-    loại bỏ reserve_stock_v1(...) theo quy trình release
+After verifying no old Java remains:
+    remove reserve_stock_v1(...) per release process
 ```
 
-Mẫu “mở rộng → chuyển đổi → thu hẹp” này giúp tránh việc đổi chữ ký đột ngột làm hỏng ứng dụng cũ. Có thể chọn tên routine có phiên bản, schema version hoặc adapter tương thích; cách áp dụng cụ thể tùy hệ quản trị và chuẩn đặt tên của dự án.
+This "expand → migrate → contract" pattern avoids breaking older running applications with abrupt signature changes. You can choose versioned routine names, schema versions, or compatibility adapters depending on DBMS features and project naming conventions.
 
-## 10. Chiến lược kiểm thử để chi phí bảo trì được đo lường
+## 10. Testing Strategy to Keep Maintenance Costs Measurable
 
-Chỉ mock `CallableStatement` trong unit test không đủ để chứng minh routine thực thi đúng. Ít nhất cần ba lớp kiểm thử:
+Mocking `CallableStatement` in unit tests alone is insufficient to prove a routine works properly. At least three test layers are needed:
 
-| Lớp kiểm thử | Đối tượng cần xác nhận |
+| Test Layer | What Must Be Verified |
 | --- | --- |
-| Unit test Java | Mapping tham số, xử lý mã `OUT`/`NULL`, hợp đồng repository, hành vi khi nhận `SQLException` |
-| Integration test với database thật | Routine tồn tại, đúng chữ ký, kiểu dữ liệu, quyền, transaction, kết quả trên driver và phiên bản cụ thể |
-| Kiểm thử cạnh tranh/hiệu năng | Lock, deadlock, lỗi serialization, số vòng mạng, timeout, throughput và tính đúng khi nhiều yêu cầu đồng thời |
+| Java unit tests | Parameter mapping, `OUT`/`NULL` handling, repository contract, behavior on `SQLException` |
+| Integration tests with a real database | Routine exists, exact signature, data types, privileges, transactions, and results on the specific driver and version |
+| Concurrency/performance tests | Locks, deadlocks, serialization failures, network round trips, timeouts, throughput, and correctness under concurrent requests |
 
-Các ca kiểm thử cốt lõi cho `reserve_stock`:
+Core test cases for `reserve_stock`:
 
-- Sản phẩm có đủ tồn kho → cập nhật đúng số lượng và trả thành công.
-- Không đủ tồn kho → không giảm số lượng; trả kết quả nghiệp vụ đúng.
-- Sản phẩm không tồn tại → trả trạng thái theo hợp đồng, không nhầm với hết hàng nếu service cần phân biệt.
-- Tham số `quantity=0` hoặc âm → validation nhất quán ở Java và database.
-- Hai transaction cùng giữ những đơn vị tồn kho cuối → không bán quá mức, xét ràng buộc và mức cô lập thực tế.
-- Gọi procedure cùng một transaction với thao tác ghi khác → nếu thao tác sau lỗi, rollback được cả hai theo hợp đồng.
-- Routine thay đổi chữ ký hoặc bị thu hồi quyền → DAO phát hiện lỗi tích hợp và báo đúng nhóm.
-- Driver trả `OUT` khác kỳ vọng hoặc `NULL` → Java xử lý theo hợp đồng.
-- Database bị chậm hoặc mất kết nối → ứng dụng không retry một tác vụ có tác dụng phụ khi chưa biết trạng thái commit.
-- Nếu hỗ trợ thêm database thứ hai → **cùng bộ kiểm thử hành vi** phải chạy trên implementation tương ứng ở cả hai.
+- Product has sufficient stock → updates exact quantity and returns success.
+- Insufficient stock → does not decrease stock; returns proper business outcome.
+- Product does not exist → returns status per contract, not confused with out-of-stock if the service distinguishes them.
+- `quantity=0` or negative → consistent validation in both Java and database.
+- Two transactions concurrently reserving the last units → no overselling, given real constraints and isolation levels.
+- Calling the procedure in the same transaction as another write → if the later write fails, both roll back per contract.
+- Routine signature changed or privilege revoked → DAO detects the integration error and alerts the right team.
+- Driver returns unexpected `OUT` or `NULL` → Java handles it according to contract.
+- Database slows down or drops connection → application does not retry a side-effecting call when commit state is unknown.
+- If a second database is supported → **the exact same behavioral test suite** must run against both implementations.
 
-Đối với routine trả `ResultSet`, cursor hoặc nhiều kết quả, cần thêm thử nghiệm đúng thứ tự đọc, đóng tài nguyên, update counts, và thời điểm driver cho phép lấy tham số `OUT`. Với `CALL` chứa nhiều câu lệnh có tác dụng phụ, cần kiểm thử lỗi giữa chừng và hành vi transaction chứ không chỉ “chạy thành công”.
+For routines returning `ResultSet`, cursors, or multiple results, add tests for reading order, resource closing, update counts, and when the driver permits reading `OUT` parameters. For `CALL` statements with multiple side-effecting steps, test mid-execution failures and transaction behavior rather than only the "happy path."
 
-## 11. Ma trận quyết định: khi nào đáng dùng stored procedure?
+## 11. Decision Matrix: When Is a Stored Procedure Worth Using?
 
-Có thể dùng các tiêu chí sau để đánh giá từng trường hợp. Thang 1–5 là **gợi ý thảo luận định tính**, không phải điểm số khách quan hay kết quả benchmark.
+Use the criteria below to evaluate each case. Any 1–5 rating is a **qualitative discussion aid**, not an objective score or benchmark result.
 
-| Tiêu chí | Nghiêng về `PreparedStatement` và SQL trong Java | Nghiêng về stored procedure |
+| Criterion | Favors `PreparedStatement` and SQL in Java | Favors Stored Procedure |
 | --- | --- | --- |
-| Logic dữ liệu | Một vài câu SQL rõ ràng, dễ gom trong transaction Java | Nhiều bước liên quan chặt đến dữ liệu, nhiều ứng dụng cần tái sử dụng |
-| Khả chuyển | Có kế hoạch hỗ trợ nhiều DB hoặc thường xuyên đổi sản phẩm | Chấp nhận ràng buộc với một DB lâu dài |
-| Năng lực đội ngũ | Java/SQL là năng lực chính; ít hỗ trợ review code routine | Có kinh nghiệm tốt về ngôn ngữ thủ tục, DBA và giám sát |
-| Tần suất thay đổi | Quy tắc nghiệp vụ thay đổi liên tục với release Java | Quy tắc dữ liệu tương đối ổn định; quy trình migration đủ mạnh |
-| Hiệu năng | Một câu SQL hoặc batch đã đáp ứng latency | Đo thực tế cho thấy giảm round trip/CPU/data transfer đáng kể |
-| Quyền truy cập | Quyền bảng và API hiện tại đủ kiểm soát | Cần giao diện thực thi phía database theo chính sách quyền |
-| Kiểm thử & vận hành | Chưa có tích hợp kiểm thử DB và quan sát routine | Có CI với database thật, migration có phiên bản, tracing và rollback |
+| Data logic | A few clear SQL statements easily grouped in a Java transaction | Many tightly coupled data steps reused across multiple applications |
+| Portability | Plans to support multiple DBs or frequently switch products | Willing to commit long-term to a single DBMS |
+| Team skills | Java/SQL are primary strengths; limited routine code-review support | Strong procedural SQL, DBA, and monitoring expertise |
+| Rate of change | Business rules evolve frequently with Java releases | Data rules are relatively stable; strong migration pipeline |
+| Performance | A single SQL statement or batch already meets latency goals | Real benchmarks show substantial reductions in round trips/CPU/data transfer |
+| Access control | Existing table privileges and APIs provide sufficient control | Need a database-side execution interface under strict permission policies |
+| Testing & ops | Lacks DB integration testing and routine observability | Has CI with real databases, versioned migrations, tracing, and rollback |
 
-### Ví dụ áp dụng vào hai bài toán
+### Applying to two sample problems
 
-**Tình huống 1: cập nhật trạng thái một đơn hàng.** Một câu:
+**Scenario 1: updating an order's status.** One statement:
 
 ```sql
 UPDATE orders
@@ -450,40 +450,40 @@ SET status = ?
 WHERE id = ? AND status = ?;
 ```
 
-`PreparedStatement` giúp mã ngắn, dùng placeholder và kiểm tra số hàng ảnh hưởng. Nếu đây là toàn bộ nghiệp vụ, stored procedure riêng có thể tăng số nơi phải sửa mà chưa có lợi ích hiệu năng đáng kể.
+`PreparedStatement` keeps code concise, uses placeholders, and checks affected rows. If this is the entire operation, a dedicated stored procedure adds files to maintain without noticeable performance gain.
 
-**Tình huống 2: xử lý đối soát dữ liệu lớn, gồm nhiều phép tổng hợp và cập nhật.** Nếu đưa nhiều dữ liệu về Java rồi đẩy trở lại gây round trip và tiêu thụ mạng lớn, một routine có thể đáng thử nghiệm. Tuy nhiên cần so với cách khác như một câu `INSERT ... SELECT`, `UPDATE` có join, batch hoặc một số truy vấn theo lô. Nếu chọn procedure, yêu cầu kế hoạch migration, integration test, theo dõi lock/timeout và quản lý transaction rõ ràng.
+**Scenario 2: processing large data reconciliation involving multiple aggregations and updates.** If pulling large datasets to Java and pushing updates back creates excessive round trips and network traffic, a routine may be worth testing. Still compare it against alternatives like `INSERT ... SELECT`, joined `UPDATE`, batching, or chunked queries. If choosing a procedure, mandate a migration plan, integration tests, lock/timeout monitoring, and explicit transaction management.
 
-Không nên xây dựng routine chỉ để thay mỗi câu `SELECT` bằng một wrapper; cũng không nên đưa **mọi** logic nghiệp vụ nhiều bước sang Java nếu database có cơ chế thích hợp giúp bảo vệ bất biến dữ liệu. Quyết định nằm ở yêu cầu cụ thể và bằng chứng đo đạc.
+Do not build routines merely to wrap every single `SELECT` query; nor force **all** multi-step data logic into Java when the database offers sound mechanisms to protect data invariants. Base the decision on concrete requirements and measured evidence.
 
-## 12. Bài thực hành: đánh giá chi phí thay vì chỉ viết thủ tục
+## 12. Practice Exercise: Evaluating Cost Instead of Only Writing a Procedure
 
-Một bài tập nhóm phù hợp cho module JDBC:
+A suitable team exercise for the JDBC module:
 
-1. Xây dựng bảng `inventory(product_id BIGINT PRIMARY KEY, available INTEGER NOT NULL)` với ràng buộc không âm nếu database hỗ trợ phù hợp.
-2. Cài đặt `InventoryGateway` bằng `PreparedStatement` với câu `UPDATE` có điều kiện; kiểm tra số hàng ảnh hưởng.
-3. Viết routine `reserve_stock` tương đương trong hệ quản trị đang dùng, gọi bằng `CallableStatement` với hai `IN` và một `OUT` theo cú pháp/driver phù hợp.
-4. Thiết kế hai bài kiểm thử đồng thời giữ những sản phẩm cuối, xác minh không bán quá tồn kho và xác định cách transaction rollback khi thao tác khác lỗi.
-5. So sánh số lần gọi JDBC, số lượt mạng, latency, lock wait, số tệp phải thay đổi khi sửa hợp đồng và công việc migration cho hai phương án.
-6. Giả sử cần chuyển từ DB đang dùng sang hệ quản trị khác. Liệt kê cụ thể những chỗ phải sửa: DDL, thân routine, cách gọi, kiểu `OUT`, lỗi và integration test.
-7. Viết một *architecture decision record* ngắn: quyết định chọn phương án nào, dữ liệu đo hỗ trợ, rủi ro chấp nhận và điều kiện cần xem lại quyết định.
+1. Create table `inventory(product_id BIGINT PRIMARY KEY, available INTEGER NOT NULL)` with a non-negative constraint if appropriately supported by the database.
+2. Implement `InventoryGateway` using `PreparedStatement` with a conditional `UPDATE`; check the affected row count.
+3. Write an equivalent `reserve_stock` routine in your DBMS, calling it with `CallableStatement` using two `IN` and one `OUT` parameter per appropriate syntax/driver.
+4. Design two concurrency tests reserving the last items, verifying no overselling and determining how the transaction rolls back when another operation fails.
+5. Compare JDBC call count, network round trips, latency, lock waits, number of files touched on contract changes, and migration effort for both approaches.
+6. Suppose you must migrate from the current DB to another DBMS. List every concrete item needing changes: DDL, routine body, call syntax, `OUT` types, errors, and integration tests.
+7. Write a short *architecture decision record*: which option you choose, supporting metrics, accepted risks, and conditions for revisiting the decision.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- `CallableStatement` là API chuẩn; vì sao điều đó không bảo đảm thân thủ tục có thể chuyển nguyên giữa SQL Server và PostgreSQL?
-- Khi `execute()` thành công nhưng `getInt(3)` trả `0`, ứng dụng làm sao phân biệt mã kết quả hợp lệ với SQL `NULL`?
-- Nếu procedure bị đổi tên hoặc thứ tự tham số, những tầng nào phải cập nhật và kiểm thử?
-- Khi procedure tự `COMMIT`, điều gì có thể xảy ra với transaction đang bao trùm nhiều DAO của service?
-- Một procedure chạy nhanh hơn trong benchmark đơn luồng có chắc làm hệ thống nhanh hơn dưới tải ghi đồng thời không?
-- Khi app và database được triển khai không đồng thời, cách giữ tương thích phiên bản nào an toàn hơn việc sửa trực tiếp chữ ký procedure đang được sử dụng?
+- `CallableStatement` is a standard API; why does that not guarantee a procedure body ports intact between SQL Server and PostgreSQL?
+- When `execute()` succeeds and `getInt(3)` returns `0`, how does the application distinguish a valid status code from SQL `NULL`?
+- If a procedure is renamed or its parameter order changes, which layers must be updated and tested?
+- When a procedure executes `COMMIT` itself, what can happen to a service transaction spanning multiple DAOs?
+- Does a procedure running faster in a single-threaded benchmark guarantee higher system throughput under concurrent write load?
+- When app and database deployments are not simultaneous, what versioning approach is safer than directly modifying the signature of an actively used procedure?
 
-## 13. Tổng kết các nguyên tắc
+## 13. Summary of Principles
 
-1. **Tính khả chuyển của JDBC khác với tính khả chuyển của thủ tục.** API `CallableStatement` chuẩn hóa cách gọi ở Java, còn thân procedure, kiểu dữ liệu và transaction phụ thuộc nhiều vào sản phẩm.
-2. **Đánh giá cả vòng đời, không chỉ số dòng code.** Tính chi phí migration, schema coupling, kiểm thử, quyền, quan sát lỗi, rollout nhiều phiên bản và rollback.
-3. **Giữ hợp đồng ổn định giữa service và DAO.** Một interface nghiệp vụ giúp khoanh vùng phụ thuộc nhưng vẫn cần kiểm chứng implementation trên DB đích.
-4. **Bảo đảm đúng transaction và xử lý lỗi.** Làm rõ ai commit/rollback, giữ `SQLException` gốc và retry chỉ khi có điều kiện an toàn.
-5. **Đo bằng workload thực tế.** So sánh procedure với SQL tham số hóa, batch và câu SQL tập hợp trước khi chọn vì lý do hiệu năng.
-6. **Đưa mã thủ tục vào quy trình phát triển.** Version control, code review, migration, tích hợp kiểm thử với database thật và triển khai tương thích ngược là những yêu cầu bảo trì thiết yếu.
+1. **JDBC portability differs from procedure portability.** The `CallableStatement` API standardizes Java invocation, while procedure bodies, data types, and transactions remain heavily product-dependent.
+2. **Evaluate the full lifecycle, not just lines of code.** Count migration overhead, schema coupling, testing, privileges, error observability, multi-version rollouts, and rollbacks.
+3. **Keep contracts stable between services and DAOs.** A business interface isolates dependencies yet still requires verifying implementations on the target DB.
+4. **Ensure proper transactions and error handling.** Clarify who commits/rolls back, preserve original `SQLException`s, and retry only under safe conditions.
+5. **Measure with realistic workloads.** Compare procedures against parameterized SQL, batching, and set-based SQL before choosing them for performance.
+6. **Bring routine code into the engineering workflow.** Version control, code review, migrations, integration testing against real databases, and backward-compatible deployments are essential maintenance practices.
 
-**Kết luận:** stored procedure là công cụ hợp lý khi việc gom logic gần dữ liệu, tái sử dụng giữa nhiều ứng dụng, kiểm soát quyền hoặc giảm round trip đem lại lợi ích đã được xác minh. Với **JDBC**, lựa chọn tốt cần cân bằng lợi ích đó với ràng buộc vào hệ quản trị, chi phí thay đổi hợp đồng, kiểm thử và vận hành lâu dài.
+**Conclusion:** stored procedures are a sound tool when keeping logic close to data, sharing across applications, enforcing privilege boundaries, or reducing round trips delivers verified benefits. With **JDBC**, a good choice balances those benefits against DBMS lock-in, contract-change overhead, testing, and long-term operations.

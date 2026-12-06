@@ -1,306 +1,306 @@
-# Phân loại hành động ngăn tái diễn, giảm tác động và tăng khả năng phát hiện
+# Classifying Prevention, Mitigation, and Detection Improvements
 
-Sau một sự cố thanh toán, đội kỹ thuật có thể tạo ra một danh sách dài: tăng timeout, thêm replicas, bổ sung dashboard, viết lại runbook, diễn tập, nâng cấp database và yêu cầu on-call chú ý hơn. Sáu tháng sau, một lỗi dependency tương tự lại xảy ra. Lần này cảnh báo đến sớm hơn, nhưng retry vẫn khuếch đại tải và nhiều giao dịch vẫn ở trạng thái không xác định. Danh sách hành động cũ có thể đã đóng, nhưng **rủi ro mà sự cố phơi bày chưa được xử lý đúng cách**.
+After a payment incident, an engineering team may generate a long list: raise timeouts, add replicas, build dashboards, rewrite runbooks, run drills, upgrade the database, and ask on-call engineers to pay closer attention. Six months later, a similar dependency failure strikes again. This time alerts fire sooner, yet retries still amplify load and many transactions remain in an unknown state. The old action list may be closed, yet **the risk exposed by the incident was never properly addressed**.
 
-Để cải tiến sau sự cố có tác dụng, cần phân loại hành động theo **mục tiêu mà chúng thay đổi**:
+For post-incident improvements to work, actions must be classified by **the objective they change**:
 
-1. **Ngăn tái diễn (prevention):** giảm khả năng điều kiện gây sự cố xuất hiện, hoặc loại bỏ nguyên nhân/hệ thống dễ tổn thương.
-2. **Giảm tác động (mitigation/containment):** giới hạn phạm vi, thời gian, mức độ lan truyền hoặc hậu quả khi sự cố vẫn xảy ra.
-3. **Tăng khả năng phát hiện (detection):** rút ngắn thời gian nhận biết, định vị và xác nhận tín hiệu bất thường trước khi tác động lan rộng.
+1. **Prevention (prevent recurrence):** reduce the likelihood that incident-causing conditions arise, or eliminate the underlying cause or vulnerability.
+2. **Mitigation / containment (reduce impact):** limit the scope, duration, propagation, or consequences when a failure still occurs.
+3. **Detection (improve observability):** shorten the time to notice, localize, and confirm abnormal signals before impact spreads.
 
-Ba mục tiêu bổ trợ nhau nhưng không thay thế nhau. Dashboard tốt không ngăn dependency lỗi; circuit breaker không nhất thiết ngăn lỗi ban đầu; nâng cấp dependency không bảo đảm đội trực phát hiện sớm khi một vùng vẫn gặp lỗi. Một chương trình cải tiến đáng tin cậy cần **phối hợp cả ba lớp, gắn từng hành động với rủi ro cụ thể, owner, tiêu chí nghiệm thu và bằng chứng hiệu quả**.
+These three objectives complement one another rather than replacing one another. A great dashboard does not prevent a dependency from failing; a circuit breaker does not necessarily prevent the initial fault; upgrading a dependency does not guarantee on-call detects quickly when one region still fails. A reliable improvement program must **coordinate all three layers, tying each action to a specific risk, owner, acceptance criteria, and effectiveness evidence**.
 
-Bài học thuộc chương **Cải tiến phòng ngừa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng, Incident Command, điều tra, giảm thiểu và xác nhận khôi phục đến truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Prevention and Improvements** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, Incident Command, investigation, mitigation, and recovery verification through emergency communication, blameless postmortems, runbook improvements, and response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-1. Phân biệt hành động **ngăn nguyên nhân/tái diễn**, **giảm blast radius/hậu quả** và **phát hiện sớm/xác nhận chính xác**.
-2. Chuyển phát hiện postmortem thành các hành động cụ thể, kiểm chứng được, không dừng ở khẩu hiệu hoặc nhắc nhở cá nhân.
-3. Ưu tiên backlog theo rủi ro, mức giảm rủi ro kỳ vọng, phạm vi ảnh hưởng, độ tin cậy bằng chứng, chi phí và thời gian triển khai.
-4. Giao owner, deadline, dependency, acceptance criteria và effectiveness measures cho từng hành động.
-5. Đánh giá hiệu quả cải tiến qua game day, change validation, recurrence signals và operational outcomes.
+1. Distinguish actions that **prevent causes/recurrence**, **reduce blast radius/consequences**, and **detect early/verify accurately**.
+2. Turn postmortem findings into concrete, verifiable actions rather than slogans or individual reminders.
+3. Prioritize a backlog by risk, expected risk reduction, scope of impact, evidence confidence, cost, and time to implement.
+4. Assign an owner, deadline, dependencies, acceptance criteria, and effectiveness measures to each action.
+5. Evaluate improvement effectiveness through game days, change validation, recurrence signals, and operational outcomes.
 
-## 1. Ba mục tiêu cải tiến sau sự cố
+## 1. Three Post-Incident Improvement Objectives
 
-Một sự cố thường có nhiều lớp nguyên nhân và nhiều cơ hội cải thiện. Hãy hỏi ba câu riêng:
+An incident typically involves multiple layers of causes and multiple improvement opportunities. Ask three distinct questions:
 
-- **Làm sao để điều kiện gây sự cố ít có khả năng xuất hiện hơn?**
-- **Nếu vẫn xảy ra, làm sao để ít người dùng/dữ liệu/dịch vụ bị ảnh hưởng hơn?**
-- **Nếu vẫn ảnh hưởng, làm sao để chúng ta biết sớm và hiểu đúng hơn?**
+- **How can we make incident-causing conditions less likely to appear?**
+- **If it still happens, how can fewer users, data, or services be affected?**
+- **If impact still occurs, how can we know sooner and understand it accurately?**
 
-| Mục tiêu | Câu hỏi trung tâm | Kết quả mong muốn | Ví dụ |
+| Objective | Core Question | Desired Outcome | Examples |
 |---|---|---|---|
-| **Prevention** | Có thể loại bỏ hoặc giảm xác suất trigger/vulnerability? | Ít sự cố cùng cơ chế hơn. | Sửa transaction/query regression; validate config trước rollout; loại bỏ retry không giới hạn. |
-| **Mitigation** | Khi lỗi xảy ra, có thể giới hạn blast radius và hậu quả? | Tác động nhỏ hơn, phục hồi dễ hơn. | Bulkhead, tenant isolation, bounded queue, failover, graceful degradation. |
-| **Detection** | Tín hiệu nào cho biết người dùng đang bị ảnh hưởng? | Phát hiện và định vị nhanh, ít false/no-data green. | Journey SLI, overdue-pending alert, synthetic probe theo region. |
+| **Prevention** | Can we eliminate or reduce trigger/vulnerability probability? | Fewer incidents with the same mechanism. | Fix transaction/query regressions; validate configs pre-rollout; eliminate unbounded retries. |
+| **Mitigation** | When faults occur, can we bound blast radius and consequences? | Smaller impact, easier recovery. | Bulkheads, tenant isolation, bounded queues, failover, graceful degradation. |
+| **Detection** | Which signals show users are being affected? | Fast detection and localization, fewer false/no-data greens. | Journey SLIs, overdue-pending alerts, regional synthetic probes. |
 
-### 1.1. Ví dụ một sự cố có ba lớp hành động
+### 1.1. Example of One Incident with Three Action Layers
 
-**Sự cố:** một dependency payment chậm. Client và service retry không có budget, làm số calls tăng, connection pool cạn. Alert chỉ dựa CPU nên phát muộn; người dùng thấy timeout và không biết giao dịch đã capture hay chưa.
+**Incident:** a payment dependency slows down. Clients and services retry without a budget, driving up call volume and exhausting the connection pool. Alerts rely only on CPU and fire late; users hit timeouts and do not know whether their transaction was captured.
 
-| Lớp | Hành động | Điều nó thay đổi |
+| Layer | Action | What It Changes |
 |---|---|---|
-| **Ngăn tái diễn** | Phân loại retryable errors, deadline propagation, retry budget và idempotency key. | Giảm xác suất retry storm và side effects trùng. |
-| **Giảm tác động** | Outbound concurrency cap, bulkhead payment, admission control, degraded checkout state. | Giới hạn số calls và cô lập dependency lỗi. |
-| **Tăng phát hiện** | Alert logical payment outcome, provider latency/429, unknown transactions và pool wait. | Phát hiện sớm cả tác động nghiệp vụ lẫn bottleneck. |
+| **Prevention** | Classify retryable errors, propagate deadlines, enforce retry budgets and idempotency keys. | Reduces likelihood of retry storms and duplicate side effects. |
+| **Mitigation** | Outbound concurrency caps, payment bulkheads, admission control, degraded checkout state. | Bounds call volume and isolates the failing dependency. |
+| **Detection** | Alert on logical payment outcomes, provider latency/429s, unknown transactions, and pool wait. | Detects both business impact and bottlenecks early. |
 
-Không hành động nào trong bảng đảm bảo sự cố không bao giờ xảy ra. Mục tiêu là **giảm xác suất, giới hạn hậu quả và rút ngắn thời gian mù thông tin**.
+No single action in this table guarantees incidents will never happen. The goal is to **lower probability, limit consequences, and shrink blind time**.
 
-### 1.2. Phân loại theo mục tiêu chính và mục tiêu phụ
+### 1.2. Classifying by Primary Objective and Secondary Benefits
 
-Một hành động có thể hỗ trợ nhiều mục tiêu. Ví dụ, một canary rollout có thể giảm blast radius (mitigation) và tạo cơ hội phát hiện regression sớm (detection). Khi đưa vào backlog, ghi:
+One action can support multiple objectives. For example, a canary rollout can limit blast radius (mitigation) while enabling early regression detection (detection). When entering it into the backlog, record:
 
-- **Primary objective:** mục tiêu chính mà hành động phải đạt.
-- **Secondary benefit:** lợi ích phụ nếu có.
-- **Risk mechanism:** rủi ro nào được tác động.
-- **Evidence:** làm sao biết hành động có hiệu quả.
+- **Primary objective:** the main goal the action must achieve.
+- **Secondary benefit:** additional benefits, if any.
+- **Risk mechanism:** which risk is affected.
+- **Evidence:** how we know the action is effective.
 
-Đừng ép mọi việc vào một nhãn duy nhất nếu làm mất ý nghĩa. Nhưng phải có **một mục tiêu chính và một tiêu chí nghiệm thu rõ** để tránh action item “làm đủ thứ”.
+Do not force everything into a single label if it obscures meaning. However, there must be **one primary objective and clear acceptance criteria** to avoid "do-everything" action items.
 
-## 2. Phân biệt trigger, contributing conditions, latent weaknesses và impact
+## 2. Distinguishing Triggers, Contributing Conditions, Latent Weaknesses, and Impact
 
-Postmortem thường nêu một sự kiện gần thời điểm incident, nhưng cải tiến cần nhìn cả hệ thống.
+Postmortems often highlight an event close in time to the incident, yet improvements must look at the whole system.
 
-| Thành phần | Ý nghĩa | Ví dụ trong sự cố quá tải |
+| Element | Meaning | Example in an Overload Incident |
 |---|---|---|
-| **Trigger** | Sự kiện khởi phát cụ thể. | Payment provider tăng latency hoặc một deploy thay đổi timeout. |
-| **Contributing condition** | Điều kiện làm sự cố dễ xảy ra/nặng hơn. | Retry nhiều tầng, connection pool dùng chung, không có deadline. |
-| **Latent weakness** | Điểm yếu tồn tại lâu nhưng chưa gây tác động rõ. | Không có per-dependency concurrency cap; runbook chỉ nhìn CPU. |
-| **Propagation path** | Cách lỗi lan qua các thành phần. | Timeout → retry → outbound calls tăng → pool cạn → checkout timeout. |
-| **Impact** | Hậu quả đối với người dùng/dữ liệu/dịch vụ. | Giao dịch pending, duplicate risk, checkout không hoàn tất. |
-| **Recovery gap** | Điều kiện làm việc phục hồi chậm hoặc khó xác nhận. | Không có payment reconciliation và unknown-outcome dashboard. |
+| **Trigger** | Specific initiating event. | Payment provider latency spikes or a deploy alters a timeout. |
+| **Contributing condition** | Condition making the incident easier to trigger or worse. | Multi-layer retries, shared connection pool, missing deadlines. |
+| **Latent weakness** | Long-standing weakness without prior obvious impact. | No per-dependency concurrency cap; runbook checks only CPU. |
+| **Propagation path** | How faults spread across components. | Timeout → retry → outbound calls surge → pool exhausted → checkout timeout. |
+| **Impact** | Consequences for users, data, or services. | Pending transactions, duplicate risk, incomplete checkouts. |
+| **Recovery gap** | Condition making recovery slow or hard to confirm. | Missing payment reconciliation and unknown-outcome dashboard. |
 
-### 2.1. Vì sao sửa trigger đơn lẻ thường chưa đủ?
+### 2.1. Why Fixing Only the Trigger Is Rarely Enough
 
-Nếu provider chậm do một outage hiếm, đội có thể chỉ yêu cầu provider cải thiện availability. Nhưng hệ thống vẫn có retry không giới hạn và không có bulkhead. Khi một dependency khác chậm, cùng cơ chế khuếch đại sẽ tái diễn.
+If a provider slowed due to a rare outage, the team might simply ask the provider to improve availability. Yet the system still has unbounded retries and no bulkheads. When another dependency slows down, the same amplification mechanism will recur.
 
-Một cải tiến tốt thường hỏi:
+A good improvement asks:
 
-1. Có thể giảm xác suất trigger không?
-2. Có thể loại bỏ contributing condition nào?
-3. Có thể thêm guard cho latent weakness?
-4. Có thể cắt propagation path?
-5. Có thể giảm hậu quả nghiệp vụ?
-6. Có thể phát hiện và phục hồi sớm hơn?
+1. Can we reduce trigger probability?
+2. Which contributing conditions can we eliminate?
+3. Can we add guardrails for latent weaknesses?
+4. Can we cut the propagation path?
+5. Can we limit business consequences?
+6. Can we detect and recover sooner?
 
-### 2.2. Không biến postmortem thành danh sách người cần “cẩn thận hơn”
+### 2.2. Do Not Turn Postmortems into Lists of People Who Must "Be More Careful"
 
-Hành động như “on-call cần chú ý”, “developer phải test kỹ” hoặc “mọi người cần tuân thủ quy trình” thường không có cơ chế thực thi và khó đo. Nếu cần cải thiện kỹ năng, hãy gắn với **training cụ thể, diễn tập, quan sát năng lực và điều kiện hoàn thành**. Đồng thời sửa guard, tooling, review, rollout và quyền quyết định để người vận hành có thể làm đúng trong điều kiện áp lực.
+Actions such as "on-call must pay closer attention," "developers must test more thoroughly," or "everyone must follow the process" usually lack enforcement mechanisms and are hard to measure. When skills need improvement, tie them to **targeted training, drills, observed competence, and completion conditions**. At the same time, fix guardrails, tooling, reviews, rollouts, and decision authority so operators can do the right thing under pressure.
 
-## 3. Taxonomy: ngăn tái diễn (Prevention)
+## 3. Taxonomy: Prevention
 
-Prevention làm giảm xác suất incident bằng cách **loại bỏ nguyên nhân, giảm lỗi được đưa vào hệ thống, hoặc ngăn một điều kiện nguy hiểm trở thành trạng thái production**.
+Prevention lowers incident probability by **eliminating causes, reducing defects introduced into the system, or blocking hazardous conditions from becoming production state**.
 
-| Nhóm prevention | Cơ chế | Ví dụ |
+| Prevention Category | Mechanism | Examples |
 |---|---|---|
-| **Design/architecture** | Loại bỏ single point of failure, giảm coupling, thiết kế idempotency và isolation. | Bulkhead ở thiết kế, bounded concurrency, durable state machine. |
-| **Code/logic correctness** | Sửa logic tạo lỗi hoặc trạng thái không hợp lệ. | Fix transaction boundary, race, retry classification, timeout propagation. |
-| **Configuration guard** | Ngăn cấu hình nguy hiểm được áp dụng. | Validate pool size, timeout, TTL và retry budget trước deploy. |
-| **Change safety** | Giảm xác suất regression do thay đổi. | Canary, progressive delivery, automated rollback, compatibility checks. |
-| **Capacity engineering** | Giảm nguy cơ vượt công suất trong workload dự kiến. | Load test theo mix, headroom policy, quota model, hot partition tests. |
-| **Dependency resilience** | Giảm phụ thuộc hoặc giới hạn lỗi từ bên ngoài. | Contract tests, timeout budget, circuit breaker, fallback đã duyệt. |
-| **Data correctness** | Ngăn duplicate/missing/stale/cross-tenant. | Idempotency, version guard, authorization-aware cache keys. |
-| **Operational design** | Làm thao tác vận hành khó sai hơn. | Safe defaults, guarded runbook commands, change approvals có ngữ cảnh. |
+| **Design/architecture** | Remove single points of failure, reduce coupling, design idempotency and isolation. | Bulkheads by design, bounded concurrency, durable state machines. |
+| **Code/logic correctness** | Fix logic producing faults or invalid states. | Fix transaction boundaries, races, retry classification, timeout propagation. |
+| **Configuration guard** | Prevent unsafe configs from being applied. | Validate pool sizes, timeouts, TTLs, and retry budgets pre-deploy. |
+| **Change safety** | Reduce probability of change-induced regressions. | Canaries, progressive delivery, automated rollback, compatibility checks. |
+| **Capacity engineering** | Reduce overload risk under expected workloads. | Mix-representative load tests, headroom policies, quota models, hot-partition tests. |
+| **Dependency resilience** | Reduce reliance on or bound external faults. | Contract tests, timeout budgets, circuit breakers, approved fallbacks. |
+| **Data correctness** | Prevent duplicates, missing records, stale reads, cross-tenant leaks. | Idempotency, version guards, authorization-aware cache keys. |
+| **Operational design** | Make operational actions harder to get wrong. | Safe defaults, guarded runbook commands, context-rich change approvals. |
 
-### 3.1. Prevention không có nghĩa là “không bao giờ lỗi”
+### 3.1. Prevention Does Not Mean "Never Fails"
 
-Một service không thể loại bỏ mọi lỗi provider, phần cứng, mạng hay con người. Prevention nên tập trung vào **cơ chế có thể kiểm soát**:
+A service cannot eliminate every provider, hardware, network, or human fault. Prevention should focus on **controllable mechanisms**:
 
-- Loại bỏ retry không giới hạn.
-- Ngăn cấu hình vượt quota.
-- Ngăn deploy tương thích một phần làm sai schema.
-- Không cho phép queue tăng vô hạn.
-- Ngăn một tenant chiếm toàn bộ worker capacity.
-- Ngăn một operation tạo side effect trùng.
+- Eliminate unbounded retries.
+- Block configs that exceed quotas.
+- Block partially compatible deploys from corrupting schemas.
+- Prevent queues from growing unboundedly.
+- Prevent one tenant from consuming all worker capacity.
+- Prevent one operation from creating duplicate side effects.
 
-### 3.2. Ví dụ acceptance criteria
+### 3.2. Acceptance Criteria Example
 
-Hành động yếu:
+Weak action:
 
-> “Cải thiện retry logic.”
+> "Improve retry logic."
 
-Hành động có thể nghiệm thu:
+Verifiable action:
 
-> “Mỗi logical payment operation truyền cùng idempotency key qua các attempts; chỉ retry các lỗi được phân loại transient; tổng attempts và elapsed retry time không vượt budget của request deadline. Integration test mô phỏng timeout sau provider capture phải tạo đúng một payment effect và có thể truy vấn final outcome.”
+> "Every logical payment operation carries the same idempotency key across attempts; only errors classified as transient are retried; total attempts and elapsed retry time never exceed the request deadline budget. Integration tests simulating timeouts after provider capture must produce exactly one payment effect and allow querying the final outcome."
 
-Acceptance criteria cụ thể giúp reviewer biết **điều gì thay đổi và bằng chứng nào chứng minh**.
+Specific acceptance criteria tell reviewers **what changes and what evidence proves it**.
 
-## 4. Taxonomy: giảm tác động (Mitigation / Containment)
+## 4. Taxonomy: Mitigation / Containment
 
-Mitigation giả định lỗi vẫn có thể xảy ra. Mục tiêu là **cắt đường lan truyền, giới hạn blast radius, bảo vệ phần quan trọng và làm hậu quả có thể đảo ngược/khôi phục**.
+Mitigation assumes faults can still happen. Its goal is to **cut propagation paths, limit blast radius, protect critical parts, and keep consequences reversible/recoverable**.
 
-| Nhóm mitigation | Cơ chế | Ví dụ |
+| Mitigation Category | Mechanism | Examples |
 |---|---|---|
-| **Bulkhead/isolation** | Chia sẻ tài nguyên có giới hạn theo dependency/tenant/priority. | Pool riêng cho payment và recommendation. |
-| **Admission/rate/concurrency control** | Không nhận nhiều hơn khả năng an toàn. | Max in-flight payment calls; tenant quota. |
-| **Backpressure/bounded queue** | Báo upstream giảm tốc; chặn backlog vô hạn. | Queue max age/size và producer pause. |
-| **Graceful degradation** | Tắt hoặc giảm tính năng phụ, giữ core journey. | Bỏ recommendation khi DB quá tải. |
-| **Circuit breaker/fail fast** | Ngừng gọi dependency đang lỗi trong thời gian có kiểm soát. | Payment provider breaker và recovery probe. |
-| **Fault isolation/segmentation** | Hạn chế lỗi lan qua vùng, shard, tenant hoặc workload. | Region isolation, per-tenant concurrency. |
-| **Failover/traffic shift** | Chuyển traffic khỏi thành phần/vùng lỗi nếu đích có capacity. | Route sang region dự phòng đã warm. |
-| **Data safety/reconciliation** | Giảm side effects và quản lý trạng thái không xác định. | Idempotency, pending state, reconciliation queue. |
-| **Rollback/feature disable** | Đưa hệ thống về cấu hình/phiên bản an toàn. | Rollback query regression, tắt feature flag có scope. |
-| **Recovery reserve** | Giữ năng lực cho control plane và thao tác phục hồi. | Capacity reserve cho health, admin, rollback và telemetry. |
+| **Bulkhead/isolation** | Partition shared resources with bounds by dependency/tenant/priority. | Separate pools for payments and recommendations. |
+| **Admission/rate/concurrency control** | Reject accepting more than safe capacity. | Max in-flight payment calls; tenant quotas. |
+| **Backpressure/bounded queue** | Signal upstream to slow down; cap unbounded backlogs. | Queue max age/size and producer pauses. |
+| **Graceful degradation** | Disable or throttle secondary features, keep core journeys. | Drop recommendations during DB overload. |
+| **Circuit breaker/fail fast** | Stop calling a failing dependency for a controlled period. | Payment provider breaker and recovery probes. |
+| **Fault isolation/segmentation** | Restrict faults from crossing regions, shards, tenants, or workloads. | Region isolation, per-tenant concurrency. |
+| **Failover/traffic shift** | Shift traffic away from failing components/regions if target has capacity. | Route to a warm standby region. |
+| **Data safety/reconciliation** | Minimize side effects and manage unknown states. | Idempotency, pending states, reconciliation queues. |
+| **Rollback/feature disable** | Return system to a safe config/version. | Roll back a query regression, toggle a scoped feature flag. |
+| **Recovery reserve** | Reserve capacity for the control plane and recovery operations. | Reserved capacity for health, admin, rollback, and telemetry. |
 
-### 4.1. Mitigation khác prevention ở đâu?
+### 4.1. How Mitigation Differs from Prevention
 
-Circuit breaker thường không ngăn provider lỗi. Nó **giảm số calls tiếp tục đi vào provider khi lỗi đã xảy ra**. Đây là mitigation. Nếu thêm contract test và timeout policy để tránh cấu hình gọi sai, đó là prevention. Nếu alert phát hiện breaker mở và user journey fail, đó là detection.
+A circuit breaker usually does not stop the provider from failing. It **reduces ongoing calls to the provider once failures begin**. That is mitigation. Adding contract tests and timeout policies to prevent misconfigured calls is prevention. Alerting when the breaker opens and user journeys fail is detection.
 
-### 4.2. Không tạo mitigation làm lỗi khác
+### 4.2. Do Not Create Mitigations That Cause New Failures
 
-- Rate limit có thể giảm tải nhưng gây từ chối nhiều user; cần fairness và thông báo.
-- Stale fallback có thể giữ latency nhưng gây sai dữ liệu; cần freshness contract.
-- Failover có thể chuyển tải tới region dự phòng đang cold; cần capacity/warm-up.
-- Pause batch có thể giữ checkout nhưng tạo backlog quá hạn; cần drain owner.
-- Circuit breaker có thể mở quá lâu; cần half-open policy và probe an toàn.
+- Rate limits cut load yet reject legitimate users; include fairness and user messaging.
+- Stale fallbacks preserve latency yet risk wrong data; enforce freshness contracts.
+- Failovers shift load onto cold standby regions; verify capacity and warm-up.
+- Pausing batches protects checkout yet builds overdue backlogs; assign a drain owner.
+- Circuit breakers can stay open too long; configure half-open policies and safe probes.
 
-Mỗi mitigation cần **guard cho hậu quả phụ**, không chỉ metric của bottleneck ban đầu.
+Every mitigation needs **guardrails for secondary consequences**, not just metrics for the initial bottleneck.
 
-## 5. Taxonomy: tăng khả năng phát hiện (Detection)
+## 5. Taxonomy: Detection
 
-Detection làm giảm **thời gian từ khi tác động bắt đầu đến khi đội ngũ nhận biết, phân loại và định vị được vấn đề**.
+Detection reduces **the time from when impact starts until the team notices, classifies, and localizes the problem**.
 
-| Nhóm detection | Mục tiêu | Ví dụ |
+| Detection Category | Goal | Examples |
 |---|---|---|
-| **User-facing SLI/SLO** | Phát hiện trải nghiệm và kết quả nghiệp vụ không đạt. | Checkout on-time success, login journey latency. |
-| **Golden signals** | Phát hiện latency, traffic, errors, saturation. | Request latency, 5xx, queue age, pool pending. |
-| **Dependency signals** | Phát hiện thành phần dùng chung đang suy giảm. | Provider 429, DB lock wait, cache miss/origin fetch. |
-| **Data integrity signals** | Phát hiện duplicate, missing, mismatch hoặc stale. | Payment reconciliation lag, order-state mismatch. |
-| **Synthetic/RUM** | Kiểm tra journey chủ động và thực tế. | Region probes, client errors, mobile version cohorts. |
-| **Change correlation** | Liên kết tín hiệu với deploy/config/flag/traffic shift. | Release markers, config audit, feature flag changes. |
-| **Coverage/telemetry health** | Phát hiện dashboard đang mù. | Scrape gaps, no-data alerts, collector failures. |
-| **Runbook/triage readiness** | Giúp người trực hiểu tín hiệu và hành động. | Alert annotations, owner, links, first checks. |
+| **User-facing SLI/SLO** | Detect failing user experiences and business outcomes. | Checkout on-time success, login journey latency. |
+| **Golden signals** | Detect latency, traffic, errors, saturation. | Request latency, 5xx, queue age, pool pending. |
+| **Dependency signals** | Detect shared component degradation. | Provider 429s, DB lock waits, cache misses/origin fetches. |
+| **Data integrity signals** | Detect duplicates, missing records, mismatches, or staleness. | Payment reconciliation lag, order-state mismatches. |
+| **Synthetic/RUM** | Check journeys proactively and in real user sessions. | Region probes, client errors, mobile version cohorts. |
+| **Change correlation** | Link signals to deploys, configs, flags, or traffic shifts. | Release markers, config audits, feature flag changes. |
+| **Coverage/telemetry health** | Detect when dashboards are blind. | Scrape gaps, no-data alerts, collector failures. |
+| **Runbook/triage readiness** | Help responders interpret signals and act. | Alert annotations, owners, links, first checks. |
 
-### 5.1. Detection tốt phải hành động được
+### 5.1. Good Detection Must Be Actionable
 
-Một alert “CPU > 80%” có thể hữu ích, nhưng thiếu:
+An alert saying "CPU > 80%" may be useful, yet it omits:
 
-- Service/journey và user impact liên quan.
-- Resource/node/region cụ thể.
-- Tốc độ tăng và thời gian duy trì.
-- Owner/route và runbook.
-- Điều kiện no-data hoặc scrape failure.
-- Hướng dẫn xác minh trước khi scale hoặc shed.
+- Related service/journey and user impact.
+- Specific resource, node, or region.
+- Rate of increase and sustained duration.
+- Owner/routing and runbook.
+- No-data or scrape-failure conditions.
+- Verification steps before scaling or shedding.
 
-Một alert có ích hơn có thể là:
+A more helpful alert might state:
 
-> “Checkout on-time success ở region A dưới SLO trong 5 phút; 320 logical operations đã vượt deadline, payment provider p95 tăng và pool pending đang cao. Kiểm tra dashboard payment dependency và runbook INC-PAYMENT-04.”
+> "Checkout on-time success in region A below SLO for 5 minutes; 320 logical operations exceeded deadline, payment provider p95 is elevated, and pool pending is high. Inspect the payment dependency dashboard and runbook INC-PAYMENT-04."
 
-### 5.2. Detection không chỉ là alert
+### 5.2. Detection Is More Than Alerts
 
-Detection còn bao gồm:
+Detection also encompasses:
 
-- User report/support channel có triage và correlation.
-- Synthetic journey định kỳ.
-- Reconciliation phát hiện unknown outcomes.
-- Change monitoring sau deploy.
-- Game day và chaos experiment phát hiện blind spots.
-- Dashboard coverage giúp biết khi nào không đủ bằng chứng.
+- User reports and support channels with triage and correlation.
+- Periodic synthetic journeys.
+- Reconciliation catching unknown outcomes.
+- Post-deploy change monitoring.
+- Game days and chaos experiments exposing blind spots.
+- Dashboard coverage indicators showing when evidence is missing.
 
-Một alert không có owner, không có hành động hoặc không được kiểm tra trong diễn tập là **một tín hiệu chưa được chuyển thành năng lực phát hiện**.
+An alert with no owner, no action, or no testing in drills is **a signal that has not yet been turned into detection capability**.
 
-## 6. So sánh ba lớp theo vòng đời sự cố
+## 6. Comparing the Three Layers Across the Incident Lifecycle
 
 ~~~mermaid
 flowchart LR
-    A["Trước incident"] --> B["Trigger / failure"]
-    B --> C["Tác động lan truyền"]
+    A["Before incident"] --> B["Trigger / failure"]
+    B --> C["Impact propagation"]
     C --> D["Detection / response"]
     D --> E["Recovery"]
     E --> F["Learning"]
     F --> A
-    A1["PREVENTION: giảm xác suất"] -.-> A
-    B1["MITIGATION: giới hạn blast radius"] -.-> C
-    D1["DETECTION: nhận biết và định vị sớm"] -.-> D
-    F1["Actions có owner + evidence"] -.-> F
+    A1["PREVENTION: reduce probability"] -.-> A
+    B1["MITIGATION: limit blast radius"] -.-> C
+    D1["DETECTION: notice and localize early"] -.-> D
+    F1["Actions with owner + evidence"] -.-> F
 ~~~
 
-| Câu hỏi hậu kiểm | Prevention | Mitigation | Detection |
+| Review Question | Prevention | Mitigation | Detection |
 |---|---|---|---|
-| Vì sao sự cố có thể xảy ra? | Loại bỏ trigger/weakness. | Không nhất thiết thay đổi trigger. | Phát hiện tín hiệu trước tác động lớn. |
-| Vì sao lan rộng? | Giảm xác suất điều kiện khuếch đại. | Cắt propagation path và cô lập. | Phát hiện blast radius và dependency. |
-| Vì sao tác động kéo dài? | Giảm khả năng lỗi tương tự. | Giữ đường phục hồi, failover/fallback. | Giảm MTTD và thời gian định vị. |
-| Vì sao hậu quả khó xác minh? | Thiết kế durable/idempotent state. | Reconciliation/fallback có giới hạn. | Business outcome telemetry và data alerts. |
+| Why could the incident occur? | Eliminate triggers/weaknesses. | Does not necessarily alter triggers. | Catch signals before large impact. |
+| Why did it spread? | Lower likelihood of amplifying conditions. | Cut propagation paths and isolate. | Identify blast radius and dependencies. |
+| Why did impact last? | Reduce likelihood of similar faults. | Preserve recovery paths, failover/fallback. | Reduce MTTD and diagnosis time. |
+| Why were consequences hard to verify? | Design durable/idempotent states. | Bounded reconciliation/fallbacks. | Business-outcome telemetry and data alerts. |
 
-### 6.1. Một postmortem, nhiều hành động thuộc ba lớp
+### 6.1. One Postmortem, Many Actions Across Three Layers
 
-**Finding:** một queue worker xử lý chậm; queue không có giới hạn, autoscaler tăng workers dù DB đã bão hòa; alert chỉ nhìn queue depth, không có oldest age hoặc logical completion.
+**Finding:** a queue worker processes slowly; the queue is unbounded, the autoscaler spins up workers even though the DB is saturated; alerts watch only queue depth, lacking oldest age or logical completion.
 
-- **Prevention:** tối ưu query giữ transaction lâu; kiểm tra load test với dependency saturation; thêm dependency-aware autoscaling guard.
-- **Mitigation:** bounded queue, per-dependency concurrency cap, pause batch và priority classes.
-- **Detection:** alert queue oldest age, DB pool pending, on-time logical completion và rejected/deferred demand.
+- **Prevention:** optimize queries holding long transactions; run load tests under dependency saturation; add dependency-aware autoscaling guards.
+- **Mitigation:** bounded queues, per-dependency concurrency caps, pause batches, and priority classes.
+- **Detection:** alert on queue oldest age, DB pool pending, on-time logical completion, and rejected/deferred demand.
 
-Ba nhóm cần phối hợp. Nếu chỉ thêm alert, queue vẫn tăng; nếu chỉ bounded queue, người dùng có thể bị từ chối mà đội không biết; nếu chỉ tối ưu query, một provider khác vẫn có thể làm worker pool bão hòa.
+All three groups must work together. Adding alerts alone still lets queues grow; bounding queues alone may reject users silently; optimizing one query still allows another provider to saturate the worker pool.
 
-## 7. Phân loại corrective, preventive, detective và recovery actions
+## 7. Classifying Corrective, Preventive, Detective, and Recovery Actions
 
-Một số tổ chức dùng các nhãn corrective/preventive/detective/recovery. Chúng có thể ánh xạ vào ba mục tiêu chính:
+Some organizations label actions corrective, preventive, detective, or recovery. These map cleanly to the three core objectives:
 
-| Nhãn hành động | Ý nghĩa | Lớp gần nhất |
+| Action Label | Meaning | Closest Layer |
 |---|---|---|
-| **Corrective** | Sửa lỗi/điều kiện đã được xác nhận. | Thường là Prevention; đôi khi khôi phục baseline. |
-| **Preventive** | Ngăn điều kiện tương tự xuất hiện. | Prevention. |
-| **Detective** | Phát hiện sự kiện/tác động và cảnh báo. | Detection. |
-| **Mitigative/containment** | Giới hạn tác động khi lỗi xảy ra. | Mitigation. |
-| **Recovery/resilience** | Khôi phục dịch vụ/dữ liệu an toàn. | Mitigation và recovery capability; detection có thể xác nhận. |
+| **Corrective** | Fix a confirmed defect or condition. | Often Prevention; sometimes restores baseline. |
+| **Preventive** | Prevent similar conditions from arising. | Prevention. |
+| **Detective** | Detect events/impacts and alert. | Detection. |
+| **Mitigative/containment** | Limit impact when faults occur. | Mitigation. |
+| **Recovery/resilience** | Safely restore services and data. | Mitigation and recovery capability; detection verifies. |
 
-Không nên nhầm **corrective action** với “fix nhanh trong incident”. Ví dụ rollback là mitigation/recovery cho incident hiện tại; sửa regression và thêm compatibility tests là prevention cho lần sau.
+Do not confuse **corrective actions** with "quick incident fixes." For example, a rollback is mitigation/recovery for the current incident; fixing the regression and adding compatibility tests is prevention for next time.
 
-### 7.1. Ví dụ phân loại
+### 7.1. Classification Examples
 
-| Hành động | Primary class | Secondary benefit |
+| Action | Primary Class | Secondary Benefit |
 |---|---|---|
-| Fix lỗi giữ DB transaction lâu. | Prevention | Giảm latency/capacity pressure. |
-| Thêm DB pool concurrency cap. | Mitigation | Có thể phát hiện saturation qua rejection metrics. |
-| Thêm alert overdue payment operations. | Detection | Rút ngắn triage và reconciliation. |
-| Thêm idempotency cho payment retry. | Prevention | Giảm duplicate impact khi retry xảy ra. |
-| Thêm payment bulkhead. | Mitigation | Cô lập dependency failure. |
-| Thêm canary + automated rollback. | Prevention/change safety | Detection sớm trong rollout, mitigation bằng rollback. |
-| Tạo synthetic checkout theo region. | Detection | Kiểm chứng recovery. |
-| Viết lại runbook có safe commands. | Mitigation readiness | Detection/triage nhanh hơn. |
-| Diễn tập incident command. | Operational resilience | Detection/response/mitigation. |
+| Fix bug holding DB transactions too long. | Prevention | Cuts latency and capacity pressure. |
+| Add DB pool concurrency cap. | Mitigation | Exposes saturation via rejection metrics. |
+| Add alert for overdue payment operations. | Detection | Speeds up triage and reconciliation. |
+| Add idempotency for payment retries. | Prevention | Limits duplicate impact when retries occur. |
+| Add payment bulkhead. | Mitigation | Isolates dependency failures. |
+| Add canary + automated rollback. | Prevention/change safety | Early detection during rollout, mitigation via rollback. |
+| Add regional synthetic checkout. | Detection | Verifies recovery. |
+| Rewrite runbook with safe commands. | Mitigation readiness | Faster detection/triage. |
+| Rehearse incident command. | Operational resilience | Detection/response/mitigation. |
 
-### 7.2. Hành động có nhiều mục tiêu
+### 7.2. Multi-Objective Actions
 
-Nếu action “canary release với automatic rollback” được tạo:
+Suppose an action "canary release with automatic rollback" is created:
 
-- Primary: **prevention/change safety** vì giảm khả năng regression ảnh hưởng toàn bộ.
-- Secondary: **detection** vì cohort canary cho tín hiệu sớm.
-- Secondary: **mitigation** vì rollback tự động giới hạn blast radius.
+- Primary: **prevention/change safety** because it lowers the chance a regression hits all users.
+- Secondary: **detection** because canary cohorts provide early signals.
+- Secondary: **mitigation** because automated rollback bounds blast radius.
 
-Acceptance criteria nên đo cả **canary coverage, detection threshold, rollback trigger, rollback time và user impact**, không chỉ ghi “đã bật canary”.
+Acceptance criteria should verify **canary coverage, detection thresholds, rollback triggers, rollback time, and user impact**, rather than merely saying "canary enabled."
 
-## 8. Phân loại hành động theo tầng kiểm soát
+## 8. Classifying Actions by Control Layer
 
-Ngoài mục tiêu prevention/mitigation/detection, hãy chỉ ra **tầng kiểm soát** mà hành động tác động. Điều này giúp tránh việc mọi action item đều kết thúc bằng “thêm alert” hoặc “viết tài liệu”.
+Beyond prevention/mitigation/detection, identify the **control layer** each action modifies. This avoids having every action item end up as "add an alert" or "update docs."
 
-| Tầng | Câu hỏi | Ví dụ hành động |
+| Layer | Question | Example Actions |
 |---|---|---|
-| **Product/business policy** | Mức rủi ro, freshness, ưu tiên và degraded mode nào được chấp nhận? | Xác định payment pending workflow, thứ tự feature khi overload. |
-| **Architecture** | Failure có bị cô lập hay lan qua hệ thống? | Bulkhead, cell/region isolation, durable queue. |
-| **Application/code** | Logic có tạo retry, race, duplicate hoặc state không hợp lệ? | Idempotency, timeout propagation, transaction fix. |
-| **Configuration/platform** | Cấu hình có thể vượt giới hạn hoặc áp dụng sai? | Config validation, quota guard, safe defaults. |
-| **Deployment/change** | Regression có thể lan rộng trước khi phát hiện? | Canary, progressive rollout, automated rollback. |
-| **Observability** | Người trực có thấy user impact và dependency signals? | SLI, RUM, traces, no-data alerts. |
-| **Operational process** | Đội có biết quyền quyết định và cách thực hiện an toàn? | Incident roles, change approval, runbook. |
-| **People/capability** | Nhóm có kỹ năng thực hành cần thiết? | Game day, incident command drills, pair on-call. |
+| **Product/business policy** | What risk, freshness, priority, and degraded modes are acceptable? | Define payment-pending workflows, feature priority under overload. |
+| **Architecture** | Are failures isolated or free to propagate? | Bulkheads, cell/region isolation, durable queues. |
+| **Application/code** | Does logic create retries, races, duplicates, or invalid state? | Idempotency, timeout propagation, transaction fixes. |
+| **Configuration/platform** | Can configs exceed limits or be misapplied? | Config validation, quota guards, safe defaults. |
+| **Deployment/change** | Can regressions spread before detection? | Canaries, progressive rollouts, automated rollbacks. |
+| **Observability** | Can on-call see user impact and dependency signals? | SLIs, RUM, traces, no-data alerts. |
+| **Operational process** | Does the team know decision rights and safe execution? | Incident roles, change approvals, runbooks. |
+| **People/capability** | Does the team have required hands-on skills? | Game days, incident command drills, pair on-call. |
 
-### 8.1. Đừng để một lớp kiểm soát thay thế tất cả
+### 8.1. Do Not Let One Control Layer Substitute for All Others
 
-Ví dụ, viết runbook là cần thiết nhưng không thay cho **safe automation** nếu lệnh thủ công quá dễ gây lỗi. Thêm monitoring là hữu ích nhưng không thay cho **capacity guard**. Training là cần thiết nhưng không thay cho **thiết kế giảm khả năng thao tác nguy hiểm**.
+Writing a runbook is necessary, yet does not replace **safe automation** if manual commands are error-prone. Adding monitoring helps, yet does not replace **capacity guards**. Training is essential, yet does not replace **designs that make dangerous operations harder**.
 
-Một postmortem trưởng thành thường có sự kết hợp:
+A mature postmortem usually combines:
 
-- **Engineering control:** hệ thống tự ngăn hoặc giới hạn hành vi nguy hiểm.
-- **Operational control:** người vận hành có quy trình, quyền và công cụ phù hợp.
-- **Detection control:** tín hiệu xác minh hiệu quả và phát hiện khi guard thất bại.
-- **Learning control:** game day, review và đo lường để biết cải tiến có còn hiệu lực.
+- **Engineering controls:** systems automatically prevent or bound hazardous behavior.
+- **Operational controls:** operators have suitable procedures, permissions, and tools.
+- **Detection controls:** signals verify effectiveness and catch when guards fail.
+- **Learning controls:** game days, reviews, and metrics confirm controls stay effective.
 
-## 9. Từ finding thành action item có thể thực hiện
+## 9. From Finding to Executable Action Item
 
-Một finding trong postmortem thường là mô tả hoặc giả thuyết. Action item phải chuyển nó thành **thay đổi cụ thể có thể kiểm chứng**.
+A postmortem finding is often a description or hypothesis. An action item must translate it into a **specific, verifiable change**.
 
-### 9.1. Chuỗi chuyển đổi
+### 9.1. Conversion Flow
 
 ~~~mermaid
 flowchart TD
@@ -317,94 +317,94 @@ flowchart TD
     J -->|"Yes"| K["Close with evidence and monitor"]
 ~~~
 
-### 9.2. Viết risk statement
+### 9.2. Writing a Risk Statement
 
-Một risk statement tốt có cấu trúc:
+A strong risk statement follows this structure:
 
-> **Khi** [điều kiện/trigger], **do** [weakness/contributing condition], **có thể xảy ra** [failure/propagation], **dẫn đến** [user/business impact], **trong phạm vi** [service/cohort/dependency].
+> **When** [condition/trigger], **due to** [weakness/contributing condition], **[failure/propagation]** **can occur**, **resulting in** [user/business impact], **within scope** [service/cohort/dependency].
 
-Ví dụ:
+Example:
 
-> Khi payment provider tăng latency, service có thể retry đồng thời ở client, gateway và worker do chưa có retry budget chung; số outbound attempts tăng, chiếm connection pool của checkout và tạo nhiều giao dịch unknown cho khách hàng tại region A.
+> When payment provider latency rises, services may retry simultaneously across client, gateway, and worker due to lacking a shared retry budget; outbound attempts surge, exhausting checkout's connection pool and leaving many unknown transactions for customers in region A.
 
-Risk statement giúp chọn hành động đúng:
+The risk statement guides choosing the right actions:
 
-- Prevention: truyền deadline, phân loại retryable errors và áp retry budget end-to-end.
-- Mitigation: payment bulkhead và outbound concurrency cap.
-- Detection: alert retry amplification, unknown payment outcomes và checkout on-time SLI.
+- Prevention: propagate deadlines, classify retryable errors, and enforce an end-to-end retry budget.
+- Mitigation: payment bulkheads and outbound concurrency caps.
+- Detection: alerts on retry amplification, unknown payment outcomes, and checkout on-time SLI.
 
-### 9.3. Mẫu action item tốt
+### 9.3. Good Action Item Template
 
-Một action item nên có:
+An action item should contain:
 
-1. **Title:** động từ + thay đổi cụ thể.
-2. **Risk/finding link:** incident, finding và evidence.
-3. **Primary objective:** prevention, mitigation hoặc detection.
+1. **Title:** verb + specific change.
+2. **Risk/finding link:** incident, finding, and evidence.
+3. **Primary objective:** prevention, mitigation, or detection.
 4. **Scope:** service, route, dependency, region, cohort.
-5. **Owner:** một người chịu trách nhiệm điều phối đến khi nghiệm thu.
-6. **Contributors/reviewer:** nhóm cần tham gia và người duyệt kỹ thuật/nghiệp vụ.
-7. **Priority/due date:** thứ tự và mốc hoàn thành.
-8. **Dependencies:** công việc, vendor, migration, approval cần trước.
-9. **Acceptance criteria:** điều kiện kiểm tra được.
-10. **Effectiveness measure:** tín hiệu cho biết rủi ro đã giảm sau khi triển khai.
-11. **Rollback/operational impact:** cách xử lý nếu thay đổi làm xấu hệ thống.
-12. **Evidence link:** test, dashboard, PR, game day, change record.
+5. **Owner:** one person coordinating through acceptance.
+6. **Contributors/reviewers:** supporting teams and technical/business approvers.
+7. **Priority/due date:** ordering and completion milestone.
+8. **Dependencies:** prerequisite tasks, vendors, migrations, approvals.
+9. **Acceptance criteria:** testable conditions.
+10. **Effectiveness measure:** signal proving risk dropped post-deployment.
+11. **Rollback/operational impact:** what to do if the change degrades the system.
+12. **Evidence link:** tests, dashboards, PRs, game days, change records.
 
-### 9.4. So sánh câu chữ
+### 9.4. Comparing Wording
 
-| Mơ hồ/khó nghiệm thu | Cụ thể/có thể nghiệm thu |
+| Vague / Hard to Verify | Specific / Verifiable |
 |---|---|
-| “Tối ưu database.” | “Thêm index cho query Q đã xác định; kiểm tra execution plan trên dữ liệu đại diện; p95 query dưới ngưỡng X tại workload mix Y và không tăng write latency vượt guard.” |
-| “Cải thiện alert.” | “Alert logical payment operations overdue theo region/provider; có owner, runbook và test phát cảnh báo trong game day trong vòng N phút kể từ khi deadline bị vượt.” |
-| “Đào tạo on-call.” | “Tổ chức diễn tập 2 tình huống dependency timeout và payment unknown; mọi ca trực thực hiện triage, giữ idempotency và mở đúng escalation theo rubric.” |
-| “Thêm retry.” | “Chỉ retry lỗi transient được duyệt, tối đa N attempts trong deadline budget, exponential backoff với jitter và idempotency; test không tăng attempts vượt budget khi provider 429.” |
-| “Scale hệ thống.” | “Thêm worker capacity ở image processing sau khi chứng minh DB/vendor còn headroom; canary 10% traffic và đo goodput/queue age.” |
-| “Cải thiện monitoring.” | “Dashboard có RUM checkout success, on-time logical outcome, pending age, payment unknown và sample coverage theo region/client.” |
+| "Optimize the database." | "Add index for identified query Q; verify execution plan on representative data; query p95 below threshold X at workload mix Y without exceeding write latency guards." |
+| "Improve alerts." | "Alert on overdue logical payment operations by region/provider; includes owner, runbook, and game-day test firing within N minutes of deadline breach." |
+| "Train on-call." | "Run drills for two dependency-timeout and payment-unknown scenarios; all shifts triage, preserve idempotency, and escalate per rubric." |
+| "Add retries." | "Retry only approved transient errors, max N attempts within deadline budget, exponential backoff with jitter and idempotency; tests prove attempts stay within budget on provider 429s." |
+| "Scale the system." | "Add image-processing worker capacity after proving DB/vendor headroom; canary 10% traffic and measure goodput/queue age." |
+| "Improve monitoring." | "Dashboard shows RUM checkout success, on-time logical outcomes, pending age, payment unknown counts, and sample coverage by region/client." |
 
-## 10. Ưu tiên backlog cải tiến theo rủi ro
+## 10. Prioritizing the Improvement Backlog by Risk
 
-Sau incident có thể có hàng chục findings nhưng nguồn lực hữu hạn. Ưu tiên cần dựa trên **mức rủi ro còn lại và hiệu quả giảm rủi ro**, không chỉ độ dễ làm hoặc người đề xuất.
+Post-incidents may yield dozens of findings, yet capacity is finite. Prioritization must rely on **residual risk and expected risk reduction**, not merely ease or who proposed it.
 
-### 10.1. Các yếu tố đánh giá
+### 10.1. Evaluation Factors
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| **Severity/impact** | Nếu tái diễn, hậu quả đối với user, dữ liệu, an toàn, pháp lý hoặc doanh thu? |
-| **Likelihood/exposure** | Điều kiện có thường xuất hiện? Có nhiều service/tenant phụ thuộc? |
-| **Blast radius** | Bao nhiêu vùng, dịch vụ, tenant hoặc giao dịch có thể bị ảnh hưởng? |
-| **Detectability** | Nếu tái diễn, đội có phát hiện trước khi impact lớn? |
-| **Recurrence evidence** | Cùng cơ chế đã xảy ra bao nhiêu lần, hoặc có near miss? |
-| **Risk reduction** | Hành động giảm xác suất, mức độ hoặc thời gian ảnh hưởng bao nhiêu? |
-| **Confidence** | Có bằng chứng đủ mạnh rằng hành động xử lý đúng cơ chế? |
-| **Time to benefit** | Bao lâu mới có guard chạy production? |
+| **Severity/impact** | If it recurs, what is the consequence to users, data, safety, compliance, or revenue? |
+| **Likelihood/exposure** | How often do the conditions occur? Do many services/tenants depend on it? |
+| **Blast radius** | How many regions, services, tenants, or transactions could be hit? |
+| **Detectability** | If it recurs, will the team catch it before major impact? |
+| **Recurrence evidence** | How often has the same mechanism occurred, or have there been near misses? |
+| **Risk reduction** | How much does the action cut probability, severity, or impact duration? |
+| **Confidence** | How strong is evidence that the action addresses the right mechanism? |
+| **Time to benefit** | How soon is a guard active in production? |
 | **Cost/complexity** | Engineering effort, operational burden, migration risk, vendor dependency. |
-| **Reversibility** | Có thể rollout/rollback an toàn và từng bước? |
+| **Reversibility** | Can it roll out and roll back safely and incrementally? |
 
-### 10.2. Ma trận ưu tiên định tính
+### 10.2. Qualitative Priority Matrix
 
-| | Khả năng xảy ra/tiếp xúc thấp | Khả năng xảy ra/tiếp xúc trung bình | Khả năng xảy ra/tiếp xúc cao |
+| | Low Likelihood/Exposure | Medium Likelihood/Exposure | High Likelihood/Exposure |
 |---|---|---|---|
-| **Impact nghiêm trọng** | Xem xét guard tối thiểu và kiểm thử. | Ưu tiên cao, cần owner và mốc cụ thể. | Ưu tiên khẩn, xem xét containment ngay. |
-| **Impact đáng kể** | Lập kế hoạch theo capacity. | Đưa vào backlog ưu tiên. | Ưu tiên cao, giảm exposure. |
-| **Impact thấp** | Theo dõi hoặc chấp nhận có chủ đích. | Cân đối chi phí/benefit. | Xử lý nếu rẻ, có thể tích lũy thành rủi ro lớn. |
+| **Severe Impact** | Consider minimal guard and testing. | High priority, needs owner and concrete milestone. | Urgent priority, evaluate immediate containment. |
+| **Significant Impact** | Plan according to capacity. | Place in prioritized backlog. | High priority, reduce exposure. |
+| **Low Impact** | Monitor or deliberately accept. | Balance cost vs. benefit. | Address if cheap; watch for cumulative risk. |
 
-Ma trận chỉ hỗ trợ trao đổi; **safety/security/data integrity hoặc nghĩa vụ pháp lý** có thể yêu cầu ưu tiên cao dù likelihood thấp. Không dùng điểm trung bình để hạ thấp rủi ro nghiêm trọng.
+Matrices only aid discussion; **safety, security, data integrity, or legal obligations** may demand high priority even at low likelihood. Never use average scores to downplay severe risks.
 
-### 10.3. Risk score chỉ là công cụ so sánh, không phải sự thật
+### 10.3. Risk Scores Are Comparison Tools, Not Truth
 
-Một mô hình nội bộ có thể dùng:
+An internal model might use:
 
 \[
 R = I \times L \times E
 \]
 
-Trong đó \(I\) là impact, \(L\) là likelihood và \(E\) là exposure/extent theo thang đã thống nhất. Có thể thêm detectability hoặc control effectiveness nếu định nghĩa rõ.
+Where \(I\) is impact, \(L\) is likelihood, and \(E\) is exposure/extent on agreed scales. Detectability or control effectiveness may be added if defined explicitly.
 
-Không cộng/trộn thang ordinal như thể là xác suất chính xác. Một điểm risk score 60 không chứng minh rủi ro gấp đôi điểm 30. Dùng score để **xếp hàng tương đối**, sau đó review bằng evidence, business context và chuyên gia.
+Do not add or mix ordinal scales as if they were exact probabilities. A risk score of 60 does not prove double the risk of 30. Use scores for **relative ranking**, then review with evidence, business context, and domain experts.
 
-### 10.4. Ước lượng risk reduction của hành động
+### 10.4. Estimating Action Risk Reduction
 
-Có thể dùng một phép đánh giá đơn giản:
+A simple conceptual check:
 
 \[
 \text{Expected risk reduction}
@@ -416,126 +416,126 @@ Có thể dùng một phép đánh giá đơn giản:
 \text{Implementation confidence}
 \]
 
-Các hệ số là **ước lượng phục vụ quyết định**, không phải xác suất được đo nếu không có dữ liệu. Hành động có hiệu quả lý thuyết cao nhưng confidence thấp có thể cần spike/prototype hoặc game day trước khi cam kết.
+These factors are **decision-support estimates**, not measured probabilities unless backed by data. Actions with high theoretical benefit yet low confidence may need a spike, prototype, or game day before full commitment.
 
-### 10.5. Ưu tiên theo time-to-risk-reduction
+### 10.5. Prioritizing by Time-to-Risk-Reduction
 
-Một số hành động nhỏ có thể giảm rủi ro ngay:
+Some small actions reduce risk right away:
 
-- Giảm retry budget trong config có guard.
-- Thêm alert cho logical overdue operations.
-- Pause một batch đã xác định là gây tải trong giờ peak.
-- Sửa runbook để kiểm tra user journey và no-data.
+- Lower retry budgets in guarded configuration.
+- Add alerts for overdue logical operations.
+- Pause a known load-driving batch during peak hours.
+- Update runbooks to check user journeys and no-data.
 
-Trong khi đó, tái kiến trúc payment workflow có thể mất nhiều tháng. Có thể lập **lộ trình theo lớp**: containment ngắn hạn, guard trung hạn, architecture prevention dài hạn. Không dùng biện pháp tạm thời như lý do trì hoãn vô hạn giải pháp gốc.
+Meanwhile, re-architecting a payment workflow may take months. Build a **layered roadmap**: short-term containment, medium-term guards, long-term architectural prevention. Never use temporary measures as an excuse to postpone root fixes indefinitely.
 
-## 11. Mức độ khẩn cấp và loại hành động
+## 11. Urgency Levels and Action Types
 
-Không phải action item nào cũng cần hoàn tất trước lần deploy kế tiếp. Chia theo **mức rủi ro còn lại, khả năng tái diễn và thời gian cần để giảm exposure**.
+Not every action must finish before the next deploy. Segment by **residual risk, recurrence likelihood, and time needed to cut exposure**.
 
-| Mức | Khi phù hợp | Kỳ vọng |
+| Level | When Appropriate | Expectation |
 |---|---|---|
-| **Immediate containment** | Rủi ro đang hiện hữu, có thể tái diễn ngay hoặc tiếp tục gây impact. | Thực hiện guard an toàn trong incident/ca trực; có owner và review. |
-| **Urgent corrective** | Finding nghiêm trọng, cơ chế đã được xác minh, tái diễn có hậu quả lớn. | Có kế hoạch ưu tiên, deadline gần và acceptance rõ. |
-| **Planned systemic improvement** | Thay đổi kiến trúc, data model, capacity hoặc automation cần phối hợp. | Roadmap, milestones, risk controls và interim mitigation. |
-| **Operational hardening** | Runbook, alert, ownership, training, game day. | Hoàn thành theo lịch, đo năng lực và cập nhật định kỳ. |
-| **Accepted residual risk** | Chi phí xử lý vượt lợi ích hoặc rủi ro đã nằm trong ngưỡng chấp nhận. | Có người chấp nhận, rationale, expiry/review date và trigger xem xét lại. |
+| **Immediate containment** | Risk is active, may recur immediately, or continues causing impact. | Apply safe guard during incident/shift; assign owner and review. |
+| **Urgent corrective** | Severe finding, verified mechanism, major consequences on recurrence. | Prioritized plan, near-term deadline, clear acceptance. |
+| **Planned systemic improvement** | Architectural, data-model, capacity, or automation change needing coordination. | Roadmap, milestones, risk controls, and interim mitigation. |
+| **Operational hardening** | Runbooks, alerts, ownership, training, game days. | Completed on schedule, competence measured, reviewed periodically. |
+| **Accepted residual risk** | Cost exceeds benefit, or risk sits within accepted tolerance. | Authorized acceptor, rationale, expiry/review date, and reopen triggers. |
 
-### 11.1. Không để “accepted risk” thành nơi chôn action item
+### 11.1. Do Not Let "Accepted Risk" Become a Graveyard for Actions
 
-Risk acceptance cần:
+Risk acceptance requires:
 
-- Người có thẩm quyền chấp nhận theo policy.
-- Mô tả rủi ro và phạm vi còn lại.
-- Lý do chưa xử lý, biện pháp hiện có.
-- Ngày xem xét lại hoặc ngày hết hiệu lực.
-- Trigger tái mở khi recurrence, traffic, business criticality hoặc threat thay đổi.
+- An approver authorized by policy.
+- Description of the risk and remaining scope.
+- Rationale for deferring/not acting and existing controls.
+- Review date or expiry date.
+- Reopen triggers when recurrence, traffic, business criticality, or threats shift.
 
-“Chưa có thời gian” không phải một risk acceptance đầy đủ.
+"No time right now" is not a complete risk acceptance.
 
-## 12. Ownership: một người chịu trách nhiệm đến khi có bằng chứng
+## 12. Ownership: One Person Accountable Through Evidence
 
-Một action item có thể cần nhiều nhóm nhưng phải có **một accountable owner**. Owner không nhất thiết tự viết toàn bộ code; họ chịu trách nhiệm điều phối, tháo gỡ dependency, cập nhật trạng thái và bảo đảm acceptance criteria được xác nhận.
+An action item may involve multiple teams, yet it must have **one accountable owner**. The owner need not write every line of code; they coordinate, unblock dependencies, update status, and ensure acceptance criteria are verified.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Accountable owner** | Chịu trách nhiệm đầu-cuối cho action item, due date và evidence. |
-| **Implementer/contributor** | Thực hiện phần việc kỹ thuật hoặc vận hành. |
-| **Reviewer** | Kiểm tra thiết kế, an toàn, correctness và compatibility. |
-| **Business/data approver** | Duyệt thay đổi ảnh hưởng priority, freshness, transaction, customer contract hoặc data integrity. |
-| **Verifier** | Xác nhận acceptance/effectiveness bằng test, metric hoặc game day. |
-| **Risk owner** | Chấp nhận residual risk nếu hành động bị hoãn/không thực hiện. |
+| **Accountable owner** | End-to-end accountability for the action, due date, and evidence. |
+| **Implementer/contributor** | Executes technical or operational work. |
+| **Reviewer** | Reviews design, safety, correctness, and compatibility. |
+| **Business/data approver** | Approves changes affecting priority, freshness, transactions, customer contracts, or data integrity. |
+| **Verifier** | Confirms acceptance/effectiveness via tests, metrics, or game days. |
+| **Risk owner** | Accepts residual risk if deferred or unaddressed. |
 
-### 12.1. Tránh owner tập thể
+### 12.1. Avoid Collective Owners
 
-“Platform team” hoặc “mọi service owners” không đủ rõ nếu không có một người điều phối. Ghi một accountable owner cụ thể, sau đó liệt kê contributor teams. Khi owner đổi vai trò/nghỉ phép, **chuyển giao ownership có xác nhận** thay vì để ticket vô chủ.
+"Platform team" or "all service owners" is not clear enough without a single coordinator. Record one named accountable owner, then list contributor teams. When an owner changes roles or goes on leave, **formally hand over ownership with confirmation** instead of leaving orphaned tickets.
 
-### 12.2. Owner không đồng nghĩa người gây ra lỗi
+### 12.2. Owner Does Not Mean Person Who Caused the Error
 
-Giao action cho nhóm có khả năng sửa hệ thống hoặc kiểm soát rủi ro, không gán trách nhiệm trừng phạt cho cá nhân liên quan đến thao tác. Blameless không xóa accountability; nó làm rõ **ai chịu trách nhiệm đưa thay đổi đến trạng thái có thể kiểm chứng**, trong bối cảnh tổ chức và công cụ cho phép.
+Assign actions to the group capable of changing the system or controlling the risk—never assign punitive responsibility to an individual involved in the incident. Blamelessness does not erase accountability; it clarifies **who is accountable for moving a change to a verifiable state**, within the organization's and tooling's bounds.
 
-## 13. Acceptance criteria và effectiveness measures
+## 13. Acceptance Criteria and Effectiveness Measures
 
-Hai loại tiêu chí trả lời hai câu hỏi khác nhau:
+These two criterion types answer two different questions:
 
-- **Acceptance criteria:** thay đổi đã được triển khai đúng và đáp ứng yêu cầu kỹ thuật/nghiệp vụ chưa?
-- **Effectiveness measure:** sau khi triển khai, rủi ro thực tế có giảm và guard có hoạt động trong điều kiện đại diện không?
+- **Acceptance criteria:** was the change implemented correctly and did it meet technical/business specs?
+- **Effectiveness measure:** post-deployment, did real risk drop and does the guard work under representative conditions?
 
-| Loại | Ví dụ | Thời điểm |
+| Type | Example | Timing |
 |---|---|---|
-| **Implementation complete** | Code/config/alert/runbook đã được merge/deploy/publish. | Khi thực hiện. |
-| **Functional acceptance** | Test chứng minh retry budget không vượt deadline và idempotency không tạo side effect trùng. | Trước/đến lúc release. |
-| **Operational acceptance** | Alert route tới đúng on-call, runbook có quyền và người trực thực hiện được. | Diễn tập hoặc production validation. |
-| **Effectiveness** | Trong game day, provider latency tăng nhưng outbound calls vẫn trong budget, checkout không vượt SLO. | Sau rollout/diễn tập và theo dõi thực tế. |
-| **Sustained effectiveness** | Guard còn hoạt động sau nhiều release, peak cycles và owner handoff. | Theo chu kỳ review. |
+| **Implementation complete** | Code/config/alert/runbook merged/deployed/published. | During execution. |
+| **Functional acceptance** | Tests prove retry budget stays within deadline and idempotency prevents duplicates. | Prior to/at release. |
+| **Operational acceptance** | Alert routes to the right on-call; runbook has permissions and responders can execute it. | Drill or production validation. |
+| **Effectiveness** | In a game day, provider latency rises while outbound calls stay in budget and checkout meets SLO. | Post-rollout/drill and ongoing observation. |
+| **Sustained effectiveness** | Guard continues working across releases, peak cycles, and owner handoffs. | Periodic review cycles. |
 
-### 13.1. Viết acceptance criteria theo dạng có thể quan sát
+### 13.1. Writing Observable Acceptance Criteria
 
-Mẫu:
+Template:
 
-> Khi **[điều kiện test]**, hệ thống phải **[hành vi mong muốn]** trong **[scope/giới hạn]**, và **[side effect/risk]** không vượt **[guard]**. Bằng chứng là **[test/metric/game day]** được xác nhận bởi **[verifier]**.
+> Under **[test condition]**, the system must **[desired behavior]** within **[scope/bounds]**, while **[side effect/risk]** stays within **[guard]**. Evidence is **[test/metric/game day]** confirmed by **[verifier]**.
 
-Ví dụ:
+Example:
 
-> Khi payment provider trả 429 hoặc timeout, service không gửi quá 3 attempts cho một logical operation trong deadline 8 giây; cùng idempotency key được giữ xuyên attempts; outbound concurrency không vượt budget; logical payment outcome chuyển sang pending/unknown khi chưa xác định. Integration test và game day phải chứng minh không có charge trùng và alert unknown outcome phát trong 2 phút.
+> When the payment provider returns 429 or times out, the service sends at most 3 attempts per logical operation within an 8-second deadline; the same idempotency key persists across attempts; outbound concurrency stays within budget; logical payment outcome moves to pending/unknown when undetermined. Integration tests and a game day must prove zero duplicate charges and unknown-outcome alerts fire within 2 minutes.
 
-### 13.2. Tránh tiêu chí không có ngưỡng hoặc phạm vi
+### 13.2. Avoid Criteria Lacking Thresholds or Scope
 
-Các câu “latency tốt hơn”, “alert nhanh hơn”, “không tái diễn”, “runbook dễ hiểu” chưa đủ. Cần:
+Statements like "better latency," "faster alerts," "no recurrence," or "clearer runbook" are insufficient. Include:
 
-- Ngưỡng/target hoặc cách đánh giá định tính có rubric.
-- Scope service, route, cohort, environment và workload.
-- Mẫu số, sample count và time window.
-- Người xác nhận.
-- Cách xử lý nếu test không đạt.
+- Thresholds/targets or qualitative rubric criteria.
+- Scope across services, routes, cohorts, environments, and workloads.
+- Denominators, sample counts, and time windows.
+- Verifier.
+- Next steps if tests fail.
 
-Không tự đặt một ngưỡng production chỉ để ticket có số. Ngưỡng cần theo SLO, contract, baseline hoặc capacity test được phê duyệt.
+Never invent a production threshold just to put a number in a ticket. Thresholds must come from approved SLOs, contracts, baselines, or capacity tests.
 
-## 14. Đo hiệu quả: leading indicators và lagging indicators
+## 14. Measuring Effectiveness: Leading and Lagging Indicators
 
-Một action item không nên được đánh giá chỉ bằng số sự cố tái diễn, vì sự cố hiếm có thể chưa xuất hiện trong nhiều tháng. Kết hợp **leading indicators** (guard đang hoạt động) và **lagging indicators** (hậu quả thực tế).
+An action should not be judged solely by repeat incident counts, because rare incidents may not recur for months. Combine **leading indicators** (guards working) with **lagging indicators** (real outcomes).
 
-| Lớp | Leading indicators | Lagging indicators |
+| Layer | Leading Indicators | Lagging Indicators |
 |---|---|---|
-| **Prevention** | Tỷ lệ deploy có canary; config validation pass; retry budget coverage; tests cho invariants. | Recurrence rate; change-induced incident rate; duplicate/missing transactions. |
-| **Mitigation** | Bulkhead coverage; bounded queue; failover readiness; feature fallback được thử. | Blast radius; số user/transaction bị ảnh hưởng; duration; data loss/duplicate. |
-| **Detection** | SLI coverage; alert test pass; synthetic coverage; telemetry availability. | MTTD; time-to-triage; time-to-diagnosis; incident duration. |
-| **Recovery** | Reconciliation automation; recovery evidence pack completeness; game day pass. | Time to user recovery; overdue pending; post-incident backlog. |
+| **Prevention** | Canary deploy share; config validation pass rate; retry budget coverage; invariant tests. | Recurrence rate; change-induced incident rate; duplicate/missing transactions. |
+| **Mitigation** | Bulkhead coverage; bounded queues; failover readiness; tested feature fallbacks. | Blast radius; affected users/transactions; duration; data loss/duplicates. |
+| **Detection** | SLI coverage; passing alert tests; synthetic coverage; telemetry availability. | MTTD; time-to-triage; time-to-diagnosis; incident duration. |
+| **Recovery** | Reconciliation automation; recovery evidence pack completeness; passing game days. | Time to user recovery; overdue pending items; post-incident backlog. |
 | **Operational learning** | Action item age/owner coverage; runbook exercise completion. | Repeated findings; stale actions; unresolved residual risk. |
 
-### 14.1. Recurrence rate
+### 14.1. Recurrence Rate
 
-Một metric có thể theo dõi:
+One trackable metric:
 
 \[
 \text{Recurrence rate}=
-\frac{\text{Incidents cùng failure mechanism trong kỳ}}
-{\text{Tổng incidents trong kỳ}}
+\frac{\text{Incidents with same failure mechanism in period}}
+{\text{Total incidents in period}}
 \]
 
-Nhưng cần định nghĩa “cùng failure mechanism” bằng taxonomy/root-cause tags đã được review. Không gộp mọi sự cố có cùng HTTP 500 thành một loại. Với số lượng sự cố ít, báo **count và confidence/context**, không diễn giải tỷ lệ dao động nhỏ như xu hướng chắc chắn.
+However, "same failure mechanism" must be defined via reviewed taxonomy/root-cause tags. Never lump every HTTP 500 incident into one category. When incident counts are small, report **counts and confidence/context** rather than interpreting tiny fluctuations as firm trends.
 
-### 14.2. MTTD và time-to-diagnosis
+### 14.2. MTTD and Time-to-Diagnosis
 
 \[
 \text{MTTD}=\text{Detected time}-\text{Impact start}
@@ -545,32 +545,32 @@ Nhưng cần định nghĩa “cùng failure mechanism” bằng taxonomy/root-c
 \text{Time to diagnosis}=\text{Diagnosis confirmed}-\text{Detected time}
 \]
 
-MTTD chỉ có ý nghĩa nếu impact start được ước lượng nhất quán và nguồn telemetry đủ coverage. Detection tốt có thể giảm MTTD nhưng không nhất thiết giảm time-to-diagnosis nếu alert không định vị được bottleneck. Theo dõi riêng **signal quality, false positives, false negatives và no-data**.
+MTTD is meaningful only if impact start is estimated consistently and telemetry has sufficient coverage. Good detection cuts MTTD yet does not automatically cut time-to-diagnosis if alerts fail to localize the bottleneck. Track **signal quality, false positives, false negatives, and no-data** separately.
 
-### 14.3. Blast radius và impact duration
+### 14.3. Blast Radius and Impact Duration
 
-Đo theo:
+Measure by:
 
-- Số tenants/regions/routes/users bị ảnh hưởng.
-- Logical operations failed/late/unknown.
-- Số dịch vụ phụ thuộc bị lan tác động.
-- Thời gian từ first impact đến impact end.
-- Số operations cần reconciliation.
+- Affected tenants, regions, routes, or users.
+- Failed, late, or unknown logical operations.
+- Downstream/dependent services impacted.
+- Duration from first impact to impact end.
+- Operations requiring reconciliation.
 
-Một hành động mitigation có thể không làm giảm số incidents nhưng giảm **số người dùng và thời gian ảnh hưởng**. Đó vẫn là cải tiến có giá trị.
+A mitigation action may not reduce incident counts yet cut **affected users and duration**. That remains a valuable improvement.
 
-### 14.4. Không tối ưu một metric làm xấu metric khác
+### 14.4. Do Not Optimize One Metric by Breaking Another
 
-Ví dụ:
+Examples:
 
-- Tăng alert threshold có thể giảm false positives nhưng tăng false negatives/MTTD.
-- Rate limit mạnh có thể giảm latency của accepted requests nhưng tăng rejected demand.
-- Stale fallback có thể giảm p95 nhưng làm freshness/correctness xấu.
-- Thêm replicas có thể giảm CPU per pod nhưng tăng DB contention.
+- Raising alert thresholds cuts false positives yet increases false negatives/MTTD.
+- Aggressive rate limiting lowers accepted-request latency yet spikes rejected demand.
+- Stale fallbacks improve p95 yet degrade freshness/correctness.
+- Adding replicas lowers per-pod CPU yet raises DB contention.
 
-Mỗi effectiveness review phải xem **trade-offs và guardrails**, không thưởng một chỉ số đơn lẻ.
+Every effectiveness review must check **trade-offs and guardrails**, rather than rewarding a single isolated metric.
 
-## 15. Workflow quản lý action items từ postmortem tới đóng
+## 15. Workflow for Managing Action Items from Postmortem to Closure
 
 ~~~mermaid
 flowchart TD
@@ -590,137 +590,137 @@ flowchart TD
     M --> N["Review sustained effectiveness"]
 ~~~
 
-### 15.1. Trạng thái action item
+### 15.1. Action Item States
 
-Một workflow có thể gồm:
+A workflow can include:
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển |
+| State | Meaning | Entry Condition |
 |---|---|---|
-| **Proposed** | Finding đã chuyển thành đề xuất. | Có risk statement và evidence ban đầu. |
-| **Triaged** | Đã phân loại objective, scope và priority. | Có risk owner/priority. |
-| **Planned** | Có owner, deadline, dependencies và acceptance. | Được đưa vào capacity plan. |
-| **In progress** | Đang thực hiện. | Có progress và blockers được cập nhật. |
-| **Implemented** | Thay đổi đã được triển khai. | Có implementation evidence. |
-| **Verifying** | Đang test/evaluate effectiveness. | Có test/game day/production observation. |
-| **Done** | Acceptance và required verification đạt. | Verifier xác nhận và evidence được lưu. |
-| **Accepted risk** | Không xử lý hiện tại theo quyết định có thẩm quyền. | Có rationale, approver và review/expiry. |
-| **Cancelled/merged** | Không còn cần riêng hoặc được thay thế. | Link tới action khác và lý do. |
+| **Proposed** | Finding turned into a proposal. | Initial risk statement and evidence. |
+| **Triaged** | Objective, scope, and priority classified. | Risk owner and priority assigned. |
+| **Planned** | Owner, deadline, dependencies, and acceptance defined. | Included in capacity plan. |
+| **In progress** | Active work underway. | Progress and blockers updated. |
+| **Implemented** | Change deployed. | Implementation evidence recorded. |
+| **Verifying** | Testing/evaluating effectiveness. | Tests/game day/production observation active. |
+| **Done** | Acceptance and required verification passed. | Verifier confirmed and evidence stored. |
+| **Accepted risk** | Deferred/unaddressed by authorized decision. | Rationale, approver, and review/expiry recorded. |
+| **Cancelled/merged** | No longer needed separately or replaced. | Link to replacement action and rationale. |
 
-Không chuyển **Implemented → Done** chỉ vì PR đã merge. Nếu action là tăng detection, cần chứng minh alert phát đúng và route tới owner. Nếu action là mitigation, cần diễn tập hoặc controlled test cho thấy blast radius được giới hạn.
+Never move **Implemented → Done** merely because a PR merged. Detection actions require proving alerts fire and route to owners; mitigations require drills or controlled tests showing blast radius is bounded.
 
-### 15.2. Deduplicate nhưng không làm mất nguồn gốc
+### 15.2. Deduplicate Without Losing Provenance
 
-Nhiều postmortems có thể tạo cùng một action: thêm overdue-payment alert. Có thể gộp thành một epic/task chung, nhưng giữ links tới **mọi incident/finding** để biết phạm vi và risk rationale. Nếu task chung bị hoãn, các incident owners vẫn nhìn thấy residual risk.
+Multiple postmortems may generate the same action, such as adding an overdue-payment alert. Consolidate them into one shared epic/task, while preserving links to **every incident and finding** so scope and risk rationale remain visible. If the shared task slips, all incident owners can still see their residual risk.
 
-### 15.3. Dependency và blockers
+### 15.3. Dependencies and Blockers
 
-Ghi rõ khi action phụ thuộc:
+Explicitly record when an action depends on:
 
-- Data migration hoặc schema compatibility.
-- Vendor feature/contract.
-- Security/legal/product approval.
-- Platform capacity hoặc release window.
-- Instrumentation/telemetry rollout.
-- Team khác phải thay đổi API/contract.
+- Data migrations or schema compatibility.
+- Vendor features or contracts.
+- Security, legal, or product approvals.
+- Platform capacity or release windows.
+- Instrumentation/telemetry rollouts.
+- Another team changing an API or contract.
 
-Blocker phải có **owner và next review**, không chỉ một nhãn “blocked”. Nếu delay làm rủi ro tăng, escalates hoặc dùng interim mitigation đã duyệt.
+Every blocker needs an **owner and next review**, not just a "blocked" tag. If delays elevate risk, escalate or deploy an approved interim mitigation.
 
-## 16. Quản lý backlog và tránh action item quá hạn
+## 16. Backlog Management and Preventing Overdue Actions
 
-### 16.1. Review cadence
+### 16.1. Review Cadence
 
-Một nhịp quản lý thực tế:
+A practical management cadence:
 
-- **Ngay sau postmortem:** xác nhận findings, risk statements và immediate containment.
-- **Hàng tuần:** review urgent actions, blockers, overdue items và residual risk.
-- **Hàng tháng:** review systemic improvements, recurrence, effectiveness metrics và capacity.
-- **Theo quý hoặc sau major change:** đánh giá control vẫn hoạt động, owner còn phù hợp, runbook/game day còn hiệu lực.
+- **Immediately post-postmortem:** confirm findings, risk statements, and immediate containment.
+- **Weekly:** review urgent actions, blockers, overdue items, and residual risk.
+- **Monthly:** review systemic improvements, recurrence, effectiveness metrics, and capacity.
+- **Quarterly or post-major-change:** verify controls still work, owners remain valid, and runbooks/game days stay current.
 
-Cadence phải phù hợp tổ chức; quan trọng là action items **không biến mất sau buổi postmortem**.
+Cadence should match the organization; what matters is that action items **do not vanish after the postmortem meeting**.
 
-### 16.2. Không dùng số lượng ticket đóng làm KPI chất lượng
+### 16.2. Do Not Use Ticket Closure Count as a Quality KPI
 
-Nếu chỉ đo “90% action items closed”, đội có thể chọn việc dễ, viết lại tài liệu và bỏ qua rủi ro kiến trúc lớn. Kết hợp:
+Measuring only "90% of action items closed" incentivizes easy tasks and doc rewrites while ignoring major architectural risks. Combine:
 
 - Risk-weighted overdue actions.
-- Tỷ lệ action có owner và acceptance criteria.
-- Số action được verify effectiveness.
-- Recurrence và blast-radius trends.
-- Accepted risks hết hạn chưa review.
-- Action items bị reopen hoặc failed acceptance.
+- Share of actions with owners and acceptance criteria.
+- Count of actions with verified effectiveness.
+- Recurrence and blast-radius trends.
+- Expired accepted risks awaiting review.
+- Actions reopened or failing acceptance.
 
-### 16.3. Chia nhỏ action lớn
+### 16.3. Breaking Down Large Actions
 
-Một action “tái kiến trúc toàn bộ payment system” khó theo dõi. Có thể chia:
+An action like "re-architect the entire payment system" is hard to track. Split it into:
 
-1. **Containment:** retry budget và outbound cap.
-2. **Detection:** unknown outcome SLI/alert.
-3. **Data safety:** reconciliation/idempotency coverage.
-4. **Architecture:** payment state machine và isolation.
-5. **Validation:** game day provider timeout/partial failure.
+1. **Containment:** retry budgets and outbound caps.
+2. **Detection:** unknown-outcome SLIs and alerts.
+3. **Data safety:** reconciliation and idempotency coverage.
+4. **Architecture:** payment state machine and isolation.
+5. **Validation:** game days for provider timeouts and partial failures.
 
-Giữ một parent risk/epic để đảm bảo các phần phối hợp và không coi containment tạm thời là giải pháp gốc.
+Keep one parent risk/epic so parts stay coordinated and temporary containment is never mistaken for the root fix.
 
-## 17. Thiết kế prevention/mitigation/detection theo từng failure mechanism
+## 17. Designing Prevention/Mitigation/Detection by Failure Mechanism
 
-### 17.1. Retry storm / dependency overload
+### 17.1. Retry Storm / Dependency Overload
 
-| Lớp | Hành động gợi ý | Cách kiểm chứng |
+| Layer | Suggested Actions | Verification |
 |---|---|---|
-| **Prevention** | Retry classification, end-to-end deadline, budget, exponential backoff/jitter, idempotency. | Test 429/timeout/partial commit; attempts/logical op không vượt budget. |
-| **Mitigation** | Bulkhead, outbound concurrency cap, circuit breaker, admission và degraded fallback. | Game day provider chậm; core flow giữ SLO, provider calls bị giới hạn. |
-| **Detection** | Attempts/logical operation, provider p95/429, unknown outcomes, pool pending, user journey SLI. | Inject latency; alert đúng owner trước khi blast radius lớn. |
+| **Prevention** | Retry classification, end-to-end deadlines, budgets, exponential backoff/jitter, idempotency. | Test 429/timeout/partial commit; attempts/logical op stay within budget. |
+| **Mitigation** | Bulkheads, outbound concurrency caps, circuit breakers, admission control, degraded fallbacks. | Slow-provider game day; core flow keeps SLO, provider calls capped. |
+| **Detection** | Attempts/logical operation, provider p95/429s, unknown outcomes, pool pending, user journey SLIs. | Inject latency; alert reaches right owner before large blast radius. |
 
-### 17.2. Database saturation / lock contention
+### 17.2. Database Saturation / Lock Contention
 
-| Lớp | Hành động gợi ý | Cách kiểm chứng |
+| Layer | Suggested Actions | Verification |
 |---|---|---|
-| **Prevention** | Query/index/transaction fixes, schema migration checks, load test workload mix. | Benchmark với dữ liệu đại diện, query p95/locks và correctness đạt guard. |
-| **Mitigation** | DB connection budget, per-workload pool, priority, pause batch, shed expensive reads. | Inject lock contention; checkout giữ capacity và backlog phụ được quản lý. |
-| **Detection** | Pool wait, lock wait, oldest transaction, logical completion/deadline, DB saturation. | Game day phát hiện đúng DB bottleneck dù app CPU thấp. |
+| **Prevention** | Query/index/transaction fixes, schema migration checks, workload-mix load tests. | Benchmark on representative data; query p95/locks and correctness meet guards. |
+| **Mitigation** | DB connection budgets, per-workload pools, priorities, pause batches, shed expensive reads. | Inject lock contention; checkout retains capacity and secondary backlogs are managed. |
+| **Detection** | Pool wait, lock wait, oldest transaction, logical completion/deadline, DB saturation. | Game day detects DB bottleneck even when app CPU is low. |
 
-### 17.3. Cache stampede / hot shard
+### 17.3. Cache Stampede / Hot Shard
 
-| Lớp | Hành động gợi ý | Cách kiểm chứng |
+| Layer | Suggested Actions | Verification |
 |---|---|---|
-| **Prevention** | TTL jitter trong freshness contract, key canonicalization, invalidation/version guard. | Test synchronized expiry và invalidate race. |
-| **Mitigation** | Single-flight, origin budget, bounded stale, hot-key isolation, targeted warm-up. | Một hot key burst không tạo duplicate origin calls vượt budget. |
-| **Detection** | Per-layer hit/miss/bypass, origin fetch/miss, per-shard ops, eviction, user latency. | Inject hot shard; alert không bị aggregate che. |
+| **Prevention** | TTL jitter within freshness contracts, key canonicalization, invalidation/version guards. | Test synchronized expiry and invalidation races. |
+| **Mitigation** | Single-flight, origin budgets, bounded stale serving, hot-key isolation, targeted warm-up. | Hot-key burst does not generate duplicate origin calls beyond budget. |
+| **Detection** | Per-layer hit/miss/bypass, origin fetches/misses, per-shard ops, evictions, user latency. | Inject hot shard; alerts are not masked by aggregates. |
 
-### 17.4. Queue backlog / worker starvation
+### 17.4. Queue Backlog / Worker Starvation
 
-| Lớp | Hành động gợi ý | Cách kiểm chứng |
+| Layer | Suggested Actions | Verification |
 |---|---|---|
-| **Prevention** | Idempotent jobs, bounded work, fair scheduling, dependency-aware autoscaling. | Load test producer/worker mismatch và duplicate delivery. |
-| **Mitigation** | Backpressure, queue bound, priority classes, pause low-priority jobs. | Burst vượt capacity; oldest age có guard và core queue vẫn tiến triển. |
-| **Detection** | Queue age, accepted/completed/rejected, DLQ, deadline misses, worker wait states. | Inject stuck worker; alert trước khi deadline critical bị vượt. |
+| **Prevention** | Idempotent jobs, bounded work, fair scheduling, dependency-aware autoscaling. | Load test producer/worker mismatch and duplicate delivery. |
+| **Mitigation** | Backpressure, queue bounds, priority classes, pause low-priority jobs. | Burst past capacity; oldest age stays guarded and core queues progress. |
+| **Detection** | Queue age, accepted/completed/rejected rates, DLQ, deadline misses, worker wait states. | Inject stuck worker; alert fires before critical deadlines breach. |
 
-### 17.5. Deployment/config regression
+### 17.5. Deployment / Config Regression
 
-| Lớp | Hành động gợi ý | Cách kiểm chứng |
+| Layer | Suggested Actions | Verification |
 |---|---|---|
-| **Prevention** | Contract/compatibility tests, config validation, safe defaults, progressive delivery. | Invalid config bị chặn; canary không lan toàn bộ. |
-| **Mitigation** | Automated rollback, feature flags, traffic shift và rollback playbook. | Inject regression ở canary; rollback trong guard. |
-| **Detection** | Change markers, canary cohort SLI, error/latency/business outcomes. | Alert gắn đúng release và route. |
+| **Prevention** | Contract/compatibility tests, config validation, safe defaults, progressive delivery. | Invalid configs blocked; canary prevents full-fleet spread. |
+| **Mitigation** | Automated rollback, feature flags, traffic shifting, rollback playbooks. | Inject regression in canary; rollback completes within guard. |
+| **Detection** | Change markers, canary cohort SLIs, error/latency/business outcomes. | Alerts link accurately to releases and routes. |
 
-### 17.6. Data corruption / duplicate / unknown outcome
+### 17.6. Data Corruption / Duplicates / Unknown Outcomes
 
-| Lớp | Hành động gợi ý | Cách kiểm chứng |
+| Layer | Suggested Actions | Verification |
 |---|---|---|
-| **Prevention** | Idempotency, transaction boundaries, version/CAS, schema validation. | Fault injection giữa commit và response; không tạo duplicate. |
-| **Mitigation** | Quarantine, reconciliation queue, compensating workflow, manual review có kiểm soát. | Unknown outcomes được quản lý, không mất audit. |
-| **Detection** | Ledger mismatch, duplicate side effects, overdue pending, freshness/access violations. | Inject missing callback/duplicate event; alert và reconciliation phát hiện. |
+| **Prevention** | Idempotency, transaction boundaries, version/CAS guards, schema validation. | Fault injection between commit and response; zero duplicates. |
+| **Mitigation** | Quarantine, reconciliation queues, compensating workflows, controlled manual review. | Unknown outcomes are tracked with intact audit trails. |
+| **Detection** | Ledger mismatches, duplicate side effects, overdue pending items, freshness/access violations. | Inject missing callbacks/duplicate events; alerts and reconciliation catch them. |
 
-Các bảng này là điểm bắt đầu. Mỗi service cần mapping tới **failure modes thực tế, data contract và dependency topology**, không copy nguyên một checklist mà không xác minh.
+These tables are starting points. Each service must map to **real failure modes, data contracts, and dependency topologies**, rather than copying checklists blindly without verification.
 
-## 18. PromQL minh họa để theo dõi effectiveness
+## 18. Illustrative PromQL for Tracking Effectiveness
 
-Các metric dưới đây là tên giả định. Cần xác minh instrumentation, labels, counter semantics, sampling và denominator trước khi dùng.
+Metric names below are hypothetical. Verify instrumentation, labels, counter semantics, sampling, and denominators before use.
 
-### 18.1. Recurrence và incident outcomes
+### 18.1. Recurrence and Incident Outcomes
 
 ~~~promql
-# Sự cố theo mechanism và severity:
+# Incidents by mechanism and severity:
 sum by (failure_mechanism, severity) (
   increase(incidents_declared_total[30d])
 )
@@ -730,7 +730,7 @@ sum by (service, journey) (
   increase(logical_operations_user_impact_total[30d])
 )
 
-# Thời gian phát hiện trung bình theo incident (nếu histogram được instrument):
+# Median incident detection delay (if histogram is instrumented):
 histogram_quantile(
   0.50,
   sum by (le, service) (
@@ -739,22 +739,22 @@ histogram_quantile(
 )
 ~~~
 
-Không dùng label tự do như incident title hoặc raw customer name. failure_mechanism phải là taxonomy có quản trị, nếu không dữ liệu recurrence bị phân mảnh thành nhiều tên khác nhau.
+Do not use free-form labels like incident titles or raw customer names. `failure_mechanism` must come from a governed taxonomy, or recurrence data fragments across inconsistent strings.
 
-### 18.2. Action backlog và verification
+### 18.2. Action Backlog and Verification
 
 ~~~promql
-# Action items quá hạn theo objective:
+# Overdue action items by objective:
 sum by (objective, priority, owner_team) (
   action_items_overdue
 )
 
-# Action items đã implemented nhưng chưa verify:
+# Action items implemented yet not verified:
 sum by (objective, service) (
   action_items{state="verifying"}
 )
 
-# Tỷ lệ action items có acceptance evidence:
+# Ratio of action items with acceptance evidence:
 sum by (objective) (
   action_items{acceptance_evidence="present"}
 )
@@ -767,17 +767,17 @@ clamp_min(
 )
 ~~~
 
-Các series này có thể đến từ issue tracker export hoặc reporting pipeline. Không gắn owner cá nhân vào labels có cardinality cao nếu không cần; dashboard tổ chức có thể aggregate theo team và link tới hệ thống quản lý công việc.
+These series can be exported from an issue tracker or reporting pipeline. Avoid high-cardinality individual-owner labels unless needed; organizational dashboards can aggregate by team and link to the task system.
 
-### 18.3. Detection coverage và no-data
+### 18.3. Detection Coverage and No-Data
 
 ~~~promql
-# Synthetic journey probes thành công theo vùng:
+# Successful synthetic journey probes by region:
 sum by (journey, region) (
   rate(synthetic_journey_checks_total{outcome="success"}[5m])
 )
 
-# Tổng số probe outcomes:
+# Total probe outcomes:
 sum by (journey, region) (
   rate(synthetic_journey_checks_total[5m])
 )
@@ -788,12 +788,12 @@ max by (collector, region) (
 )
 ~~~
 
-Một vùng không có probe samples phải là **unknown/no-data**, không tự thành 100% success. Cần alert riêng cho probe schedule/collector failure.
+A region lacking probe samples must show **unknown/no-data**, never defaulting to 100% success. Set dedicated alerts for probe schedule or collector failures.
 
-### 18.4. Mitigation effectiveness
+### 18.4. Mitigation Effectiveness
 
 ~~~promql
-# Logical attempts trung bình trên mỗi operation, nếu counter cùng scope:
+# Average logical attempts per operation, if counters share scope:
 sum by (service, dependency) (
   rate(dependency_attempts_total[5m])
 )
@@ -816,19 +816,19 @@ sum by (service, journey) (
 )
 ~~~
 
-Attempts/operation ratio chỉ có ý nghĩa nếu hai counters cùng dependency, cùng cohort và mỗi logical operation được đếm đúng một lần. Theo dõi cùng **goodput, rejected demand và deadline misses** để không kết luận một mitigation tốt chỉ vì giảm attempts.
+The attempts/operation ratio is meaningful only if both counters cover the same dependency and cohort and each logical operation is counted once. Monitor alongside **goodput, rejected demand, and deadline misses** so you do not call a mitigation effective merely because it cut attempts.
 
-## 19. SQL phân tích backlog cải tiến và recurrence
+## 19. SQL for Analyzing Improvement Backlogs and Recurrence
 
-Các truy vấn dưới đây dùng cú pháp PostgreSQL và **schema giả định**. Chúng minh họa cách phân tích action items và incident findings; cần map sang issue tracker/data warehouse thực tế, phân quyền và taxonomy đã được quản trị.
+Queries below use PostgreSQL syntax and a **hypothetical schema**. They illustrate how to analyze action items and incident findings; map to your actual issue tracker or data warehouse with proper access controls and governed taxonomy.
 
-Giả sử:
+Assume:
 
-- improvement_actions: action_id, incident_id, finding_id, title, objective, control_layer, priority, state, owner_team, created_at, due_at, completed_at, verified_at, accepted_risk_until.
-- incident_findings: finding_id, incident_id, failure_mechanism, impact_class, region, recurrence_group.
-- incidents: incident_id, declared_at, impact_start_at, impact_end_at, service, severity, status.
+- `improvement_actions`: `action_id, incident_id, finding_id, title, objective, control_layer, priority, state, owner_team, created_at, due_at, completed_at, verified_at, accepted_risk_until`.
+- `incident_findings`: `finding_id, incident_id, failure_mechanism, impact_class, region, recurrence_group`.
+- `incidents`: `incident_id, declared_at, impact_start_at, impact_end_at, service, severity, status`.
 
-### 19.1. Action items quá hạn theo objective và priority
+### 19.1. Overdue Action Items by Objective and Priority
 
 ~~~sql
 SELECT
@@ -852,9 +852,9 @@ ORDER BY
     max_days_overdue DESC;
 ~~~
 
-Truy vấn cần quy định timezone, due date semantics và cách xử lý trạng thái blocked. Action blocked không tự biến mất khỏi overdue report; cần hiển thị blocker và owner riêng.
+Queries must standardize timezones, due-date semantics, and `blocked` handling. Blocked actions do not vanish from overdue reports; surface blockers and owners separately.
 
-### 19.2. Tỷ lệ action được verify theo objective
+### 19.2. Verified Action Rate by Objective
 
 ~~~sql
 SELECT
@@ -884,9 +884,9 @@ GROUP BY objective
 ORDER BY objective;
 ~~~
 
-Đây là **tỷ lệ trong tập action đã implemented trở đi**, không phải tỷ lệ mọi action được đề xuất. Một action có verified_at vẫn cần evidence link và acceptance result; timestamp đơn lẻ không chứng minh hiệu quả.
+This represents the **share among actions that reached `implemented` or later**, not all proposed actions. Even with `verified_at` populated, evidence links and acceptance results are still required; a timestamp alone does not prove effectiveness.
 
-### 19.3. Recurrence theo failure mechanism
+### 19.3. Recurrence by Failure Mechanism
 
 ~~~sql
 SELECT
@@ -907,9 +907,9 @@ GROUP BY f.failure_mechanism
 ORDER BY high_severity_incidents DESC, incident_count DESC;
 ~~~
 
-Recurrence chỉ có ý nghĩa khi taxonomy nhất quán và finding được review. Một incident có nhiều findings có thể xuất hiện trong nhiều nhóm; không cộng các dòng mechanism rồi gọi đó là số incident duy nhất toàn module.
+Recurrence is meaningful only when the taxonomy is consistent and findings are reviewed. An incident with multiple findings can appear in multiple groups; never sum across mechanism rows and call it the module's unique incident total.
 
-### 19.4. Accepted risks sắp hết hạn
+### 19.4. Expiring Accepted Risks
 
 ~~~sql
 SELECT
@@ -926,27 +926,27 @@ WHERE state = 'accepted_risk'
 ORDER BY accepted_risk_until;
 ~~~
 
-Accepted risk không có expiry/review date cần được đưa vào review, không để tồn tại vô thời hạn vì không còn ai theo dõi.
+Accepted risks lacking an expiry/review date must be pulled into review rather than lingering indefinitely without oversight.
 
-## 20. Mẫu action register có cấu trúc
+## 20. Structured Action Register Template
 
-Một action register giúp nối **finding → risk → objective → implementation → verification → effectiveness**.
+An action register connects **finding → risk → objective → implementation → verification → effectiveness**.
 
 ~~~yaml
 action_id: ACT-PAY-042
-title: 'Giới hạn retry payment theo deadline và logical operation'
+title: 'Bound payment retries by deadline and logical operation'
 source:
   incident_id: INC-PAY-184
   finding_id: FIND-07
   evidence:
-    - 'Provider timeout làm attempts tăng 4.2 lần trên mỗi logical operation'
-    - 'Unknown payment outcomes tăng ở region-a'
+    - 'Provider timeout increased attempts 4.2x per logical operation'
+    - 'Unknown payment outcomes rose in region-a'
 risk:
   statement: >-
-    Khi provider chậm, nhiều lớp retry có thể khuếch đại calls,
-    chiếm connection pool và tạo giao dịch không xác định.
+    When the provider slows down, multi-layer retries can amplify calls,
+    exhaust connection pools, and create undetermined transactions.
   failure_mechanism: dependency_retry_amplification
-  residual_impact: 'Checkout timeout, pending payment và duplicate risk'
+  residual_impact: 'Checkout timeouts, pending payments, and duplicate risk'
 classification:
   primary_objective: prevention
   secondary_objectives:
@@ -965,22 +965,22 @@ owner:
   verifier: 'Reliability lead'
 approval:
   business: 'Payment product owner'
-  security_data: 'Data owner khi thay đổi state/retention'
+  security_data: 'Data owner when changing state/retention'
 due_at: '2026-12-15'
 dependencies:
   - 'Provider error classification contract'
   - 'Logical operation idempotency support'
 acceptance:
-  - 'Retry chỉ áp dụng lỗi transient đã phân loại'
-  - 'Attempts và elapsed retry time không vượt budget'
-  - 'Idempotency reference ổn định qua attempts'
-  - 'Unknown outcome có state và reconciliation path'
+  - 'Retries apply only to classified transient errors'
+  - 'Attempts and elapsed retry time stay within budget'
+  - 'Idempotency reference stays stable across attempts'
+  - 'Unknown outcome has state and reconciliation path'
 effectiveness:
-  - 'Game day provider timeout/429 không tạo retry amplification ngoài budget'
-  - 'Không phát sinh duplicate payment effect'
-  - 'Unknown outcomes được phát hiện trong ngưỡng đã duyệt'
+  - 'Provider timeout/429 game day produces no retry amplification beyond budget'
+  - 'Zero duplicate payment effects occur'
+  - 'Unknown outcomes are detected within approved thresholds'
 rollback:
-  - 'Feature/config có thể tắt theo scope nếu error classification sai'
+  - 'Feature/config can be disabled by scope if error classification is wrong'
 state: planned
 evidence_links:
   implementation: ''
@@ -990,398 +990,398 @@ evidence_links:
 review_at: '2027-01-15'
 ~~~
 
-Đây là mẫu quản lý công việc, không phải file cấu hình runtime. Không lưu secret, payment token hoặc dữ liệu khách hàng trong action register. Evidence links cần trỏ tới hệ thống có phân quyền; giữ retention phù hợp.
+This is a work-management template, not a runtime config file. Never store secrets, payment tokens, or customer data in an action register. Evidence links must point to access-controlled systems with appropriate retention.
 
-## 21. Case study: phân loại hành động sau sự cố retry storm
+## 21. Case Study: Classifying Actions After a Retry Storm Incident
 
-### 21.1. Bối cảnh và evidence
+### 21.1. Context and Evidence
 
-Một payment provider chậm trong 12 phút. Service và gateway cùng retry; một số lỗi 429 bị coi là transient có thể retry ngay. Payment API latency tăng, outbound connection pool cạn, checkout on-time success giảm. Một phần giao dịch đã capture nhưng response timeout; người dùng không biết trạng thái cuối.
+A payment provider slowed down for 12 minutes. Both the service and gateway retried; some 429 errors were treated as immediately retryable transient errors. Payment API latency climbed, outbound connection pools exhausted, and checkout on-time success fell. Some transactions were captured before responses timed out; users did not know their final status.
 
-**Tác động giả định:**
+**Hypothetical impact:**
 
-| Tín hiệu | Baseline | Trong incident |
+| Signal | Baseline | During Incident |
 |---|---:|---:|
 | Logical payment operations/s | 250 | 270 |
-| Provider attempts/s | 260 | 1.080 |
-| Attempts/logical operation | ~1,04 | ~4,0 |
-| Checkout on-time success | 99,7% | 82% |
+| Provider attempts/s | 260 | 1,080 |
+| Attempts/logical operation | ~1.04 | ~4.0 |
+| Checkout on-time success | 99.7% | 82% |
 | Unknown payment outcomes | 3 | 640 |
 | Outbound pool pending | 2 | 180 |
-| MTTD từ user impact | — | 6 phút |
-| Time to diagnosis từ detection | — | 14 phút |
+| MTTD from user impact | — | 6 minutes |
+| Time to diagnosis from detection | — | 14 minutes |
 
-Số liệu là **minh họa**; các counters phải cùng scope và logical operations được đếm một lần. Attempts tăng 4 lần là bằng chứng retry amplification, không tự chứng minh provider là nguyên nhân gốc duy nhất.
+Numbers are **illustrative**; counters must share scope and count logical operations once. A 4x jump in attempts evidences retry amplification, yet does not prove the provider was the sole root cause.
 
 ### 21.2. Findings
 
-1. Client, gateway và worker có retry policy riêng, không có end-to-end budget.
-2. HTTP 429 được retry ngay, bỏ qua Retry-After.
-3. Payment calls không có bulkhead riêng với recommendation/other dependencies.
-4. Timeout sau capture không có state inquiry tự động theo stable reference.
-5. Dashboard nhìn HTTP error rate và CPU, thiếu attempts/logical operation và unknown payment outcomes.
-6. Synthetic probe chỉ gọi health endpoint, không thử payment journey sandbox.
+1. Client, gateway, and worker had separate retry policies with no end-to-end budget.
+2. HTTP 429 was retried immediately, ignoring `Retry-After`.
+3. Payment calls lacked a dedicated bulkhead separate from recommendations/other dependencies.
+4. Timeout after capture lacked automated status inquiry by stable reference.
+5. Dashboards watched HTTP error rates and CPU, missing attempts/logical operation and unknown payment outcomes.
+6. Synthetic probes only hit health endpoints rather than testing a sandbox payment journey.
 
-### 21.3. Action register phân theo ba mục tiêu
+### 21.3. Action Register Classified by Three Objectives
 
 | Finding | Prevention | Mitigation | Detection |
 |---|---|---|---|
-| Retry nhiều lớp, không budget. | Một retry policy theo logical deadline, transient classification, jitter và idempotency. | Outbound concurrency cap và retry budget guard. | Attempts/logical operation và provider 429 alert. |
-| 429 retry ngay. | Tuân thủ Retry-After, backoff và jitter. | Circuit breaker/rate limiter theo provider quota. | Alert 429 rate, Retry-After compliance và retry burst. |
-| Payment dùng chung pool. | Thiết kế dependency isolation. | Bulkhead riêng và admission control. | Pool pending theo dependency và checkout SLI. |
-| Unknown outcome không được quản lý. | Stable operation/reference và idempotent state machine. | Reconciliation queue, status inquiry, quarantine. | Overdue unknown outcome alert và ledger mismatch. |
-| Dashboard thiếu business impact. | Chuẩn hóa logical operation events. | Recovery evidence pack cho payment journey. | On-time success, pending age, RUM/synthetic payment flow. |
-| Synthetic chỉ health endpoint. | Thiết kế test contract cho payment sandbox. | Canary transaction giới hạn trong sandbox. | Probe failure theo region và journey. |
+| Multi-layer retries without budget. | Unified retry policy by logical deadline, transient classification, jitter, and idempotency. | Outbound concurrency cap and retry budget guard. | Attempts/logical operation and provider 429 alerts. |
+| Immediate 429 retries. | Honor `Retry-After`, backoff, and jitter. | Circuit breaker/rate limiter per provider quota. | Alerts on 429 rate, `Retry-After` compliance, and retry bursts. |
+| Payment shares pool. | Design dependency isolation. | Dedicated bulkhead and admission control. | Per-dependency pool pending and checkout SLI. |
+| Unmanaged unknown outcomes. | Stable operation/reference and idempotent state machine. | Reconciliation queue, status inquiry, quarantine. | Overdue unknown-outcome alert and ledger mismatches. |
+| Dashboard lacks business impact. | Standardize logical operation events. | Recovery evidence pack for payment journey. | On-time success, pending age, RUM/synthetic payment flow. |
+| Synthetics hit health endpoint only. | Design contract tests for payment sandbox. | Scoped canary transactions in sandbox. | Probe failure alerts by region and journey. |
 
-### 21.4. Ưu tiên theo thời gian giảm rủi ro
+### 21.4. Prioritizing by Time-to-Risk-Reduction
 
-| Giai đoạn | Hành động | Lý do |
+| Phase | Action | Rationale |
 |---|---|---|
-| **Ngay lập tức** | Tôn trọng 429/Retry-After, giới hạn outbound attempts và thêm runbook unknown outcome. | Giảm retry amplification và hướng dẫn người trực an toàn. |
-| **Ngắn hạn** | Alert attempts/logical op, pool pending và overdue unknown outcomes. | Rút ngắn detection/triage. |
-| **Ngắn hạn** | Payment bulkhead và concurrency budget. | Cô lập provider failure khỏi checkout workers khác. |
-| **Trung hạn** | Idempotent payment state machine và automated reconciliation. | Ngăn duplicate/missing và quản lý trạng thái sau timeout. |
-| **Trung hạn** | End-to-end retry/deadline contract qua client/gateway/worker. | Loại bỏ policy xung đột. |
-| **Dài hạn** | Capacity/failure testing với provider quota, partial response và regional failover. | Xác minh resilience trong workload thực tế. |
+| **Immediate** | Honor `429`/`Retry-After`, cap outbound attempts, and add an unknown-outcome runbook. | Cuts retry amplification and guides responders safely. |
+| **Short-term** | Alert on attempts/logical op, pool pending, and overdue unknown outcomes. | Shortens detection and triage. |
+| **Short-term** | Payment bulkhead and concurrency budget. | Isolates provider failure from other checkout workers. |
+| **Medium-term** | Idempotent payment state machine and automated reconciliation. | Prevents duplicates/loss and manages post-timeout state. |
+| **Medium-term** | End-to-end retry/deadline contract across client/gateway/worker. | Eliminates conflicting policies. |
+| **Long-term** | Capacity/failure testing covering provider quotas, partial responses, and regional failover. | Verifies resilience under realistic workloads. |
 
-### 21.5. Acceptance và effectiveness
+### 21.5. Acceptance and Effectiveness
 
-- Integration test mô phỏng **429, timeout trước commit, timeout sau capture và duplicate callback**.
-- Mỗi logical operation không vượt retry budget đã duyệt; idempotency reference không đổi.
-- Provider calls bị giới hạn trong concurrency/rate budget.
-- Unknown outcome có state, owner, deadline và reconciliation.
-- Synthetic sandbox journey chạy theo region/route được chọn, không tạo charge thật.
-- Game day chứng minh checkout vẫn có thể xác định trạng thái; dashboard phát hiện attempts amplification và unknown outcomes.
-- Sau rollout, review nhiều peak cycles; không có duplicate effect, unknown overdue hoặc regression SLO ngoài guard.
+- Integration tests simulate **429s, pre-commit timeouts, post-capture timeouts, and duplicate callbacks**.
+- Each logical operation stays within the approved retry budget; idempotency reference remains constant.
+- Provider calls stay bounded within concurrency/rate budgets.
+- Unknown outcomes have states, owners, deadlines, and reconciliation.
+- Sandbox synthetic journeys run across selected regions/routes without creating real charges.
+- Game day proves checkout can still determine status; dashboards detect attempt amplification and unknown outcomes.
+- Post-rollout, review across multiple peak cycles: zero duplicate effects, zero overdue unknowns, and no SLO regressions beyond guardrails.
 
-Không đóng action chỉ vì retry code đã merge. Cần **test partial failures, game day và production evidence** để xác nhận cả prevention, mitigation và detection.
+Do not close actions simply because retry code merged. Require **partial-failure tests, game days, and production evidence** confirming prevention, mitigation, and detection together.
 
-## 22. Xây roadmap cải tiến theo lớp thời gian
+## 22. Building a Time-Layered Improvement Roadmap
 
-Một roadmap có thể chia thành ba chân trời:
+A roadmap can span three horizons:
 
-| Chân trời | Mục tiêu | Loại hành động | Ví dụ |
+| Horizon | Goal | Action Types | Examples |
 |---|---|---|---|
-| **0–7 ngày: Contain** | Giảm exposure hiện tại, tăng khả năng ứng phó. | Mitigation + detection quick wins. | Retry cap, alert unknown outcome, safe runbook, pause batch trong peak theo policy. |
-| **1–6 tuần: Harden** | Sửa weakness đã xác minh và nâng guard. | Prevention + mitigation. | Idempotency, bulkhead, bounded queue, config validation, canary. |
-| **1–3 tháng hoặc hơn: Systemic** | Thay đổi kiến trúc/quy trình bền vững. | Prevention + sustained detection. | State machine, dependency isolation, SLI platform, automated reconciliation, capacity model. |
+| **0–7 days: Contain** | Cut current exposure, improve response readiness. | Mitigation + detection quick wins. | Retry caps, unknown-outcome alerts, safe runbooks, peak batch pauses per policy. |
+| **1–6 weeks: Harden** | Fix verified weaknesses and strengthen guards. | Prevention + mitigation. | Idempotency, bulkheads, bounded queues, config validation, canaries. |
+| **1–3+ months: Systemic** | Durable architectural and process changes. | Prevention + sustained detection. | State machines, dependency isolation, SLI platform, automated reconciliation, capacity modeling. |
 
-Thời gian là **ví dụ lập kế hoạch**, không phải deadline cố định. Một rủi ro safety/security có thể cần immediate action; một migration phức tạp cần milestones và interim controls.
+Timeframes are **planning examples**, not fixed deadlines. Safety/security risks may demand immediate action; complex migrations require milestones and interim controls.
 
-### 22.1. Dependency-aware roadmap
+### 22.1. Dependency-Aware Roadmap
 
-Nếu một action cần nhiều nhóm:
+When an action requires multiple teams:
 
-1. Chốt risk owner và sponsor.
-2. Chia milestone theo dependency có thể hoàn thành độc lập.
-3. Ghi interim mitigation trong thời gian chờ.
-4. Định nghĩa contract/API/schema tương thích.
-5. Đặt review checkpoint và điều kiện escalate.
-6. Xác minh toàn bộ flow sau khi tích hợp.
+1. Lock in the risk owner and sponsor.
+2. Split milestones along independently completable dependencies.
+3. Document interim mitigations while waiting.
+4. Define compatible contracts, APIs, and schemas.
+5. Set review checkpoints and escalation conditions.
+6. Verify the end-to-end flow after integration.
 
-### 22.2. Roadmap không phải danh sách dự án tách rời
+### 22.2. A Roadmap Is Not a Pile of Disconnected Projects
 
-Nối mỗi initiative về **failure mechanism và incident evidence**. Nếu dự án không giảm risk được chỉ ra, cần xem lại scope. Một platform upgrade có thể có giá trị chung, nhưng phải chứng minh nó cải thiện failure mode nào và cách đo ra sao.
+Tie every initiative back to **failure mechanisms and incident evidence**. If a project does not reduce the identified risk, revisit its scope. A platform upgrade may carry general value, yet it must demonstrate which failure mode it improves and how that will be measured.
 
-## 23. Review hiệu lực của controls sau khi đã đóng action
+## 23. Reviewing Control Effectiveness After Closure
 
-Một action item có thể đạt acceptance lúc triển khai nhưng mất hiệu lực về sau:
+An action item can pass acceptance at rollout yet lose effectiveness later:
 
-- Alert bị đổi label hoặc threshold sau refactor.
-- Runbook trỏ tới dashboard đã bị xóa.
-- Feature flag mới thay thế guard cũ.
-- Owner/team thay đổi và không ai review accepted risk.
-- Traffic mix thay đổi khiến capacity assumption không còn đúng.
-- Một dependency mới tạo propagation path khác.
+- Alerts have labels or thresholds altered after a refactor.
+- Runbooks point to deleted dashboards.
+- New feature flags override old guards.
+- Owners/teams rotate and nobody reviews accepted risks.
+- Traffic mix shifts, invalidating capacity assumptions.
+- A new dependency introduces a different propagation path.
 
-Vì vậy cần phân biệt **đóng action** và **duy trì control**.
+Therefore, distinguish **closing an action** from **sustaining a control**.
 
-### 23.1. Control review
+### 23.1. Control Reviews
 
-Theo chu kỳ hoặc sau major change, hỏi:
+Periodically or after major changes, ask:
 
-1. Control có còn tồn tại và đang được bật ở đúng scope?
-2. Có telemetry cho biết control hoạt động không?
-3. Có bypass path hoặc configuration drift?
-4. Có false positive/false negative hoặc tác động phụ mới?
-5. Owner và escalation route còn đúng?
-6. Runbook/test có khớp implementation hiện tại?
-7. Game day gần nhất có kiểm chứng đúng failure mechanism?
-8. Residual risk có thay đổi vì traffic, dependency hoặc business criticality?
+1. Does the control still exist and remain enabled across the right scope?
+2. Is there telemetry proving the control is active?
+3. Are there bypass paths or configuration drift?
+4. Are there new false positives, false negatives, or side effects?
+5. Are owners and escalation routes still accurate?
+6. Do runbooks and tests still match the current implementation?
+7. Did the most recent game day test the right failure mechanism?
+8. Did residual risk shift due to traffic, dependencies, or business criticality?
 
-### 23.2. Control inventory
+### 23.2. Control Inventory
 
-Một service có thể duy trì bảng kiểm soát:
+A service can maintain a control inventory:
 
-| Control | Mục tiêu | Owner | Evidence | Review cadence |
+| Control | Objective | Owner | Evidence | Review Cadence |
 |---|---|---|---|---|
-| Payment retry budget | Prevention | Payment owner | Integration tests, attempts/op metric | Sau mỗi thay đổi retry/client |
-| Payment bulkhead | Mitigation | Platform owner | Concurrency dashboard, fault test | Hàng quý/major config |
-| Unknown payment alert | Detection | On-call/observability | Alert test và reconciliation lag | Hàng tháng |
-| Recovery runbook | Operational readiness | Incident program owner | Game day/incident review | Sau incident và mỗi quý |
-| Payment reconciliation | Data safety/recovery | Data owner | Ledger audit và exception report | Theo settlement cycle |
+| Payment retry budget | Prevention | Payment owner | Integration tests, attempts/op metric | After every retry/client change |
+| Payment bulkhead | Mitigation | Platform owner | Concurrency dashboard, fault tests | Quarterly / major config change |
+| Unknown payment alert | Detection | On-call/observability | Alert tests and reconciliation lag | Monthly |
+| Recovery runbook | Operational readiness | Incident program owner | Game days / incident reviews | Post-incident and quarterly |
+| Payment reconciliation | Data safety/recovery | Data owner | Ledger audits and exception reports | Per settlement cycle |
 
-### 23.3. Drift detection
+### 23.3. Drift Detection
 
-Một control nên có thể kiểm tra tự động khi phù hợp:
+Controls should be automatically checked where appropriate:
 
-- Config retry attempts không vượt policy.
-- Pool/concurrency limits không vượt dependency budget.
-- Required alerts có tồn tại và route tới đúng receiver.
-- Synthetic schedules không bị disable ngoài thời hạn.
-- Feature flags degraded mode có expiry.
-- Accepted risk chưa quá review date.
+- Config retry attempts do not exceed policy.
+- Pool/concurrency limits do not exceed dependency budgets.
+- Required alerts exist and route to valid receivers.
+- Synthetic schedules are not disabled past allowed windows.
+- Degraded-mode feature flags carry expiries.
+- Accepted risks are not past review dates.
 
-Đừng tạo một hệ thống inventory phức tạp hơn controls mà không có owner. Bắt đầu từ controls quan trọng nhất với rủi ro cao.
+Do not build an inventory system more complex than the controls themselves without an owner. Start with the most critical, highest-risk controls.
 
-## 24. Game day: kiểm chứng cả ba lớp cải tiến
+## 24. Game Days: Verifying All Three Improvement Layers
 
-Một game day tốt không chỉ tạo lỗi rồi xem alert có phát. Nó kiểm tra **prevention có chặn điều kiện nguy hiểm, mitigation có giới hạn impact, detection có phát hiện đúng và người vận hành có thực hiện được**.
+A strong game day does more than inject a fault to see if an alert fires. It checks whether **prevention blocks hazardous conditions, mitigation bounds impact, detection catches accurately, and operators can execute**.
 
-### 24.1. Kịch bản theo mục tiêu
+### 24.1. Scenarios by Objective
 
-| Failure mechanism | Prevention test | Mitigation test | Detection test |
+| Failure Mechanism | Prevention Test | Mitigation Test | Detection Test |
 |---|---|---|---|
-| **Retry storm** | Test config/client không vượt retry budget. | Inject provider latency/429, đo outbound cap và bulkhead. | Alert attempts/logical operation, unknown outcomes và user SLI. |
-| **DB saturation** | Kiểm tra query plan, transaction và load profile. | Inject lock/pool pressure, pause batch và giữ core flow. | DB pool/lock alert và on-time logical completion. |
-| **Cache stampede** | Test TTL jitter, key/version validation. | Inject hot-key expiry, đo single-flight/origin budget. | Per-shard ops, origin fetch/miss và user latency. |
-| **Queue backlog** | Kiểm tra bounded queue, idempotent job. | Tăng producer rate, test backpressure/priority. | Oldest age, overdue jobs, DLQ và completion SLI. |
-| **Bad deployment** | Contract/config validation trước rollout. | Inject regression vào canary, rollback có giới hạn. | Canary cohort SLI và change correlation. |
-| **Data inconsistency** | Test transaction/idempotency/version guard. | Quarantine/reconciliation/compensation. | Ledger mismatch và unknown outcome alert. |
+| **Retry storm** | Verify config/client stays within retry budget. | Inject provider latency/429s; measure outbound caps and bulkheads. | Alert on attempts/logical op, unknown outcomes, and user SLI. |
+| **DB saturation** | Check query plans, transactions, and load profile. | Inject lock/pool pressure; pause batches and preserve core flow. | DB pool/lock alerts and on-time logical completion. |
+| **Cache stampede** | Test TTL jitter, key/version validation. | Inject hot-key expiry; measure single-flight/origin budgets. | Per-shard ops, origin fetches/misses, and user latency. |
+| **Queue backlog** | Check bounded queues and idempotent jobs. | Spike producer rate; test backpressure/priorities. | Oldest age, overdue jobs, DLQ, and completion SLI. |
+| **Bad deployment** | Pre-rollout contract/config validation. | Inject regression into canary; bounded rollback. | Canary cohort SLI and change correlation. |
+| **Data inconsistency** | Test transaction/idempotency/version guards. | Quarantine/reconciliation/compensation. | Ledger mismatches and unknown-outcome alerts. |
 
-### 24.2. Quy trình game day
+### 24.2. Game Day Procedure
 
-1. Chọn incident/failure mechanism và xác định scope sandbox/canary.
-2. Ghi baseline user SLI, dependency health, capacity và data invariants.
-3. Xác nhận người tham gia, quyền dừng, rollback và giới hạn blast radius.
-4. Kiểm tra prevention guard trước khi inject fault.
-5. Inject một fault có kiểm soát, ghi event time và expected signal.
-6. Quan sát detection: alert nào phát, bao lâu, có đúng owner và runbook?
-7. Quan sát mitigation: blast radius, rejected/deferred demand, core flow và data correctness.
-8. Thực hiện recovery, kiểm tra reconciliation và restore.
-9. Thu thập evidence, ghi false assumptions và action items mới.
-10. Review lại acceptance/effectiveness; không coi game day pass là bằng chứng mọi production conditions đều an toàn.
+1. Pick an incident/failure mechanism and define sandbox/canary scope.
+2. Record baseline user SLIs, dependency health, capacity, and data invariants.
+3. Confirm participants, stop authority, rollback, and blast-radius limits.
+4. Check prevention guards before injecting faults.
+5. Inject a controlled fault, logging event time and expected signals.
+6. Observe detection: which alerts fire, how fast, and whether owner/runbook are right.
+7. Observe mitigation: blast radius, rejected/deferred demand, core flow, and data correctness.
+8. Run recovery, verify reconciliation, and restore normal state.
+9. Collect evidence, log false assumptions, and open new action items.
+10. Re-evaluate acceptance/effectiveness; never treat a passing game day as proof all production conditions are safe.
 
-### 24.3. Tiêu chí thành công
+### 24.3. Success Criteria
 
-- Failure injection không vượt scope và có thể dừng/rollback.
-- Prevention test chặn được cấu hình hoặc hành vi nguy hiểm đã chọn.
-- Mitigation giới hạn được resource/user/data impact theo guard.
-- Detection phát đúng tín hiệu, đúng owner, đúng thời gian mục tiêu.
-- Runbook có thể thực hiện được trong thời gian diễn tập.
-- Người tham gia phân biệt trigger, contributing conditions và downstream symptoms.
-- Evidence được lưu và action items mới có owner/priority/acceptance.
+- Fault injection stays within scope and can be stopped/rolled back.
+- Prevention tests block targeted unsafe configs or behaviors.
+- Mitigation bounds resource, user, and data impact within guards.
+- Detection fires accurate signals to the right owner within target time.
+- Runbooks are executable within the drill window.
+- Participants distinguish triggers, contributing conditions, and downstream symptoms.
+- Evidence is archived and new action items get owners, priorities, and acceptance criteria.
 
-## 25. Runbook phân loại và quản lý hành động sau incident
+## 25. Runbook for Classifying and Managing Post-Incident Actions
 
 ~~~text
 1. CAPTURE FINDING
-   Ghi evidence, timeline, impact, trigger và contributing conditions.
+   Record evidence, timeline, impact, trigger and contributing conditions.
 
 2. WRITE RISK STATEMENT
-   Điều kiện nào có thể dẫn tới failure/propagation/user impact?
+   What condition can lead to failure/propagation/user impact?
 
 3. CLASSIFY PRIMARY OBJECTIVE
-   PREVENTION: giảm likelihood / loại bỏ weakness.
-   MITIGATION: giới hạn blast radius / hậu quả.
-   DETECTION: rút ngắn nhận biết / định vị.
+   PREVENTION: reduce likelihood / eliminate weakness.
+   MITIGATION: limit blast radius / consequences.
+   DETECTION: shorten recognition / localization.
 
 4. MAP CONTROL LAYER
    Product, architecture, code, config, deployment,
    observability, operations, capability.
 
 5. DESIGN ACTION
-   Viết thay đổi cụ thể, scope, risk link và secondary benefit.
+   Specify concrete change, scope, risk link and secondary benefits.
 
 6. PRIORITIZE
    Impact, likelihood, exposure, recurrence, risk reduction,
-   confidence, cost và time-to-benefit.
+   confidence, cost and time-to-benefit.
 
 7. ASSIGN
    Accountable owner, contributors, reviewer, approver,
-   verifier, due date và dependencies.
+   verifier, due date and dependencies.
 
 8. DEFINE ACCEPTANCE
    Testable behavior, threshold, scope, sample/window,
-   effectiveness measure và rollback.
+   effectiveness measure and rollback.
 
 9. IMPLEMENT
-   Review, test, rollout an toàn, cập nhật runbook/telemetry.
+   Review, test, safe rollout, update runbook/telemetry.
 
 10. VERIFY
-    Test, game day hoặc production evidence; kiểm tra trade-offs.
+    Tests, game day or production evidence; check trade-offs.
 
 11. CLOSE WITH EVIDENCE
-    Link PR/test/dashboard/game day, verifier và residual risk.
+    Link PR/tests/dashboard/game day, verifier and residual risk.
 
 12. REVIEW SUSTAINED CONTROL
-    Owner, drift, recurrence, effectiveness và review date.
+    Owner, drift, recurrence, effectiveness and review date.
 ~~~
 
-### Checklist cho người điều phối postmortem
+### Postmortem Facilitator Checklist
 
-- [ ] Finding có evidence và impact cụ thể?
-- [ ] Trigger, contributing condition, latent weakness và propagation path đã tách?
-- [ ] Action có primary objective: prevention, mitigation hoặc detection?
-- [ ] Đã map tới control layer phù hợp?
-- [ ] Action thay đổi cơ chế hệ thống, không chỉ yêu cầu cá nhân “chú ý hơn”?
-- [ ] Có risk statement, scope và liên kết incident/finding?
-- [ ] Priority dựa trên risk reduction, recurrence, confidence và time-to-benefit?
-- [ ] Có một accountable owner, contributors, reviewer và verifier?
-- [ ] Có due date, dependencies, blockers và next review?
-- [ ] Acceptance criteria quan sát/kiểm thử được?
-- [ ] Effectiveness measure có leading và lagging signals?
-- [ ] Có kiểm tra tác động phụ và rollback?
-- [ ] Game day/controlled test chứng minh control hoạt động?
-- [ ] Evidence được lưu và action không đóng chỉ vì merge/deploy?
-- [ ] Residual risk có approver, rationale và expiry/review date?
+- [ ] Finding has concrete evidence and impact?
+- [ ] Trigger, contributing condition, latent weakness, and propagation path separated?
+- [ ] Action has a primary objective: prevention, mitigation, or detection?
+- [ ] Mapped to the appropriate control layer?
+- [ ] Action changes a system mechanism rather than merely asking individuals to "be more careful"?
+- [ ] Includes risk statement, scope, and incident/finding links?
+- [ ] Priority grounded in risk reduction, recurrence, confidence, and time-to-benefit?
+- [ ] Has one accountable owner, contributors, reviewer, and verifier?
+- [ ] Has due date, dependencies, blockers, and next review?
+- [ ] Acceptance criteria are observable/testable?
+- [ ] Effectiveness measures combine leading and lagging signals?
+- [ ] Side effects and rollback checked?
+- [ ] Game day/controlled test proves the control works?
+- [ ] Evidence archived and action not closed solely on merge/deploy?
+- [ ] Residual risk has approver, rationale, and expiry/review date?
 
-## 26. Sai lầm thường gặp khi cải tiến sau sự cố
+## 26. Common Mistakes in Post-Incident Improvements
 
-| Sai lầm | Vì sao không đủ | Cách làm tốt hơn |
+| Mistake | Why It Falls Short | Better Practice |
 |---|---|---|
-| **Chỉ thêm dashboard.** | Phát hiện tốt hơn nhưng nguyên nhân/impact path còn nguyên. | Phân loại cả prevention và mitigation. |
-| **Chỉ sửa trigger.** | Contributing conditions vẫn có thể khuếch đại lỗi khác. | Sửa propagation path và latent weaknesses. |
-| **Mọi action đều là “thêm alert”.** | Không giảm xác suất hay blast radius. | Đặt câu hỏi cho ba mục tiêu riêng. |
-| **“On-call cần cẩn thận hơn.”** | Không có cơ chế, acceptance hoặc guard. | Cải thiện safe defaults, tooling, quyền và training có kiểm chứng. |
-| **Đóng ticket khi PR merge.** | Chưa chứng minh runtime/operational effectiveness. | Verifying state, game day và production evidence. |
-| **Ưu tiên việc dễ.** | Rủi ro lớn có thể bị trì hoãn. | Risk-weighted prioritization và residual risk review. |
-| **Không có một accountable owner.** | Công việc bị chia nhỏ và không ai chịu trách nhiệm cuối. | Một owner, contributors rõ. |
-| **Due date không có capacity.** | Action tồn đọng hoặc hoàn thành hình thức. | Gắn roadmap, sponsor và escalation. |
-| **Accepted risk không có expiry.** | Rủi ro bị quên, không review khi điều kiện đổi. | Approver, rationale, review/expiry date. |
-| **Chỉ đo recurrence.** | Sự cố hiếm nên chưa xuất hiện không chứng minh guard tốt. | Leading indicators + lagging outcomes + game day. |
-| **Tối ưu MTTD bằng alert quá nhạy.** | False positives và alert fatigue tăng. | Signal quality, precision/coverage và actionability. |
-| **Gộp mọi HTTP 500 thành một root cause.** | Taxonomy mất ý nghĩa, recurrence sai. | Failure mechanism có review và evidence. |
-| **Game day không có rollback.** | Thử nghiệm có thể tạo impact thật và khó dừng. | Scope, abort conditions, owner, safe environment. |
-| **Mitigation tạm thời thành vĩnh viễn.** | Residual risk không còn được nhìn thấy. | Parent risk, expiry và systemic roadmap. |
-| **Chỉ đếm số action items đóng.** | Khuyến khích đóng việc dễ, không đo risk reduction. | Đo verified effectiveness và recurrence/blast radius. |
+| **Adding dashboards only.** | Better detection while cause/impact paths remain intact. | Classify prevention and mitigation too. |
+| **Fixing only the trigger.** | Contributing conditions can still amplify other faults. | Fix propagation paths and latent weaknesses. |
+| **Every action is "add an alert."** | Cuts neither probability nor blast radius. | Ask questions for all three objectives separately. |
+| **"On-call needs to be more careful."** | Lacks mechanism, acceptance, or guards. | Improve safe defaults, tooling, permissions, and verified training. |
+| **Closing tickets when PRs merge.** | Unproven runtime or operational effectiveness. | `Verifying` state, game days, and production evidence. |
+| **Prioritizing easy tasks.** | Major risks get delayed. | Risk-weighted prioritization and residual risk reviews. |
+| **No single accountable owner.** | Work fragments with nobody accountable at the end. | One owner, explicit contributors. |
+| **Due dates without capacity.** | Actions stall or close superficially. | Tie to roadmaps, sponsors, and escalations. |
+| **Accepted risks without expiry.** | Risks get forgotten and unreviewed when conditions shift. | Approver, rationale, review/expiry date. |
+| **Measuring recurrence only.** | Rare incidents not appearing yet do not prove strong guards. | Leading indicators + lagging outcomes + game days. |
+| **Optimizing MTTD with overly sensitive alerts.** | False positives and alert fatigue spike. | Signal quality, precision/coverage, and actionability. |
+| **Lumping all HTTP 500s as one root cause.** | Taxonomy loses meaning; recurrence data skews. | Reviewed failure mechanisms backed by evidence. |
+| **Game days lacking rollback.** | Experiments can cause real impact and be hard to stop. | Scope, abort conditions, owner, safe environment. |
+| **Temporary mitigations become permanent.** | Residual risk becomes invisible. | Parent risk, expiry, and systemic roadmap. |
+| **Counting closed action items.** | Encourages closing easy work without measuring risk reduction. | Measure verified effectiveness and recurrence/blast radius. |
 
-## 27. Bài tập tự kiểm tra và đáp án
+## 27. Self-Check Exercises and Answers
 
-### Bài 1 — Phân loại alert
+### Exercise 1 — Classifying an Alert
 
-Sau incident, đội thêm alert khi payment provider p95 vượt ngưỡng. Đây là prevention, mitigation hay detection?
+After an incident, the team adds an alert when payment provider p95 exceeds threshold. Is this prevention, mitigation, or detection?
 
-**Đáp án:** **Detection** là mục tiêu chính. Alert không tự ngăn provider chậm hoặc giới hạn impact; cần thêm retry budget/bulkhead nếu muốn có prevention/mitigation.
+**Answer:** **Detection** is the primary objective. The alert neither stops provider slowdowns nor bounds impact; add retry budgets/bulkheads for prevention/mitigation.
 
-### Bài 2 — Circuit breaker
+### Exercise 2 — Circuit Breaker
 
-Đội thêm circuit breaker để ngừng gọi dependency đang lỗi. Hành động thuộc lớp nào?
+The team adds a circuit breaker to stop calling a failing dependency. Which layer does this belong to?
 
-**Đáp án:** **Mitigation**, vì nó cắt calls và giới hạn propagation khi dependency lỗi. Contract tests/config validation có thể là prevention bổ sung.
+**Answer:** **Mitigation**, because it cuts calls and limits propagation once the dependency fails. Contract tests/config validation can serve as supplemental prevention.
 
-### Bài 3 — Sửa query regression
+### Exercise 3 — Fixing a Query Regression
 
-Sau incident DB saturation, đội tối ưu query giữ transaction lâu. Phân loại?
+After a DB saturation incident, the team optimizes a query holding long transactions. How is it classified?
 
-**Đáp án:** **Prevention** là chính, vì giảm điều kiện gây saturation; có thể đồng thời tăng capacity headroom.
+**Answer:** Primarily **Prevention**, as it reduces the condition causing saturation; it may simultaneously increase capacity headroom.
 
-### Bài 4 — Synthetic checkout
+### Exercise 4 — Synthetic Checkout
 
-Đội tạo synthetic checkout sandbox theo từng region để kiểm tra user journey. Mục tiêu chính?
+The team builds a sandbox synthetic checkout per region to test the user journey. What is the primary objective?
 
-**Đáp án:** **Detection** và recovery verification. Nó phát hiện hành trình lỗi, nhưng không tự ngăn sự cố.
+**Answer:** **Detection** and recovery verification. It detects broken journeys, yet does not prevent incidents on its own.
 
-### Bài 5 — Một finding, ba hành động
+### Exercise 5 — One Finding, Three Actions
 
-Provider timeout tạo retry storm. Hãy nêu một hành động cho mỗi lớp.
+Provider timeouts trigger a retry storm. Name one action per layer.
 
-**Đáp án mẫu:** Prevention: retry budget/deadline/idempotency; Mitigation: outbound concurrency cap/bulkhead; Detection: attempts per logical operation, provider 429 và unknown-outcome alert.
+**Sample answer:** Prevention: retry budget/deadline/idempotency; Mitigation: outbound concurrency cap/bulkhead; Detection: attempts per logical operation, provider 429, and unknown-outcome alerts.
 
-### Bài 6 — Hành động mơ hồ
+### Exercise 6 — Vague Action
 
-Action “cải thiện monitoring” có đủ để đưa vào backlog không?
+Is "improve monitoring" ready for the backlog?
 
-**Đáp án:** **Chưa.** Cần nêu signal, scope, denominator, threshold, owner, alert route, runbook và acceptance test.
+**Answer:** **No.** Specify signal, scope, denominator, threshold, owner, alert route, runbook, and acceptance test.
 
-### Bài 7 — Risk statement
+### Exercise 7 — Risk Statement
 
-Viết risk statement cho queue không giới hạn khi workers bị DB chậm.
+Write a risk statement for an unbounded queue when workers slow down due to the DB.
 
-**Đáp án mẫu:** Khi DB latency tăng, worker throughput giảm nhưng producer vẫn enqueue không giới hạn; backlog và memory tăng, công việc vượt deadline và dịch vụ có thể mất khả năng xử lý. Scope là queue X và các logical jobs phụ thuộc DB.
+**Sample answer:** When DB latency rises, worker throughput drops while producers keep enqueueing unboundedly; backlogs and memory grow, jobs breach deadlines, and the service may lose processing capacity. Scope is queue X and DB-dependent logical jobs.
 
-### Bài 8 — Owner
+### Exercise 8 — Ownership
 
-Action được giao cho “Platform team” nhưng không có người điều phối. Rủi ro quản lý là gì?
+An action is assigned to "Platform team" without a coordinator. What is the management risk?
 
-**Đáp án:** Không ai chịu trách nhiệm đầu-cuối, dependencies và deadline có thể bị bỏ quên. Gán một accountable owner, liệt kê contributors và verifier.
+**Answer:** Nobody is accountable end-to-end; dependencies and deadlines can be dropped. Assign one accountable owner, list contributors, and name a verifier.
 
-### Bài 9 — Acceptance hay effectiveness?
+### Exercise 9 — Acceptance or Effectiveness?
 
-PR đã merge và unit tests pass. Action có thể đánh dấu Done không?
+A PR merged and unit tests passed. Can the action be marked Done?
 
-**Đáp án:** **Chưa nếu action yêu cầu operational/effectiveness verification.** Cần test tích hợp, rollout, game day hoặc production evidence theo acceptance.
+**Answer:** **Not if the action requires operational/effectiveness verification.** Integration tests, rollout, game days, or production evidence are needed per acceptance criteria.
 
-### Bài 10 — Chọn ưu tiên
+### Exercise 10 — Prioritization
 
-Một lỗi có likelihood thấp nhưng có thể làm mất dữ liệu thanh toán; một lỗi UI nhỏ xảy ra thường xuyên. Có nên ưu tiên lỗi UI vì recurrence cao?
+One bug has low likelihood yet can lose payment data; a minor UI bug recurs often. Should the UI bug take priority due to higher recurrence?
 
-**Đáp án:** Không chỉ dựa recurrence. Impact dữ liệu nghiêm trọng có thể cần priority cao theo risk policy dù likelihood thấp. Đánh giá cả severity, exposure và nghĩa vụ.
+**Answer:** Do not prioritize by recurrence alone. Severe data impact may demand higher priority under risk policy despite low likelihood. Weigh severity, exposure, and obligations.
 
-### Bài 11 — Risk score
+### Exercise 11 — Risk Scores
 
-Một nhóm gán risk score 80 và nhóm khác 40. Có thể kết luận rủi ro đầu gấp đôi?
+One team scores a risk 80 and another scores 40. Can you conclude the first risk is twice as big?
 
-**Đáp án:** **Không.** Score ordinal/ước lượng dùng để xếp tương đối theo thang nội bộ, không phải xác suất/thiệt hại chính xác nếu chưa có model định lượng hợp lệ.
+**Answer:** **No.** Ordinal/estimated scores provide relative ranking on an internal scale, not exact probabilities or losses without a validated quantitative model.
 
-### Bài 12 — Leading vs lagging
+### Exercise 12 — Leading vs. Lagging
 
-Tỷ lệ canary deployment tăng từ 20% lên 95%, nhưng change-induced incidents không giảm. Hai số liệu đại diện gì?
+Canary deployment share rose from 20% to 95%, yet change-induced incidents did not fall. What do those two metrics represent?
 
-**Đáp án:** Canary coverage là **leading indicator**; incidents là **lagging indicator**. Cần kiểm tra canary signal/threshold/traffic representativeness và rollback behavior, không chỉ tỷ lệ bật canary.
+**Answer:** Canary coverage is a **leading indicator**; incidents are a **lagging indicator**. Inspect canary signals, thresholds, traffic representativeness, and rollback behavior—not just whether canary is enabled.
 
-### Bài 13 — MTTD
+### Exercise 13 — MTTD
 
-Alert phát nhanh hơn nhưng false positives tăng gấp 10 lần. Có thể kết luận detection đã tốt hơn không?
+An alert fires faster, yet false positives jumped 10x. Can we conclude detection improved?
 
-**Đáp án:** **Chưa.** Cần đánh giá precision, false negatives, alert fatigue, actionability và user impact; MTTD đơn lẻ không đủ.
+**Answer:** **Not yet.** Evaluate precision, false negatives, alert fatigue, actionability, and user impact; MTTD alone is insufficient.
 
-### Bài 14 — Gộp findings
+### Exercise 14 — Merging Findings
 
-Ba postmortems đều đề xuất overdue-payment alert. Có thể gộp thành một action chung không?
+Three postmortems all propose an overdue-payment alert. Can they merge into one shared action?
 
-**Đáp án:** **Có**, nếu giữ liên kết tới cả ba incident/findings, scope và residual risks. Owner chung phải theo dõi blocker và priority.
+**Answer:** **Yes**, provided links to all three incidents/findings, scopes, and residual risks are kept. The shared owner must track blockers and priority.
 
-### Bài 15 — Accepted risk
+### Exercise 15 — Accepted Risk
 
-Một action bị hoãn vô thời hạn vì thiếu capacity và được ghi “accepted risk”, không có approver hoặc ngày review. Hợp lệ không?
+An action is deferred indefinitely due to lack of capacity and labeled "accepted risk" with no approver or review date. Is this valid?
 
-**Đáp án:** **Không đầy đủ.** Cần người có thẩm quyền, rationale, scope, controls hiện có và expiry/review date.
+**Answer:** **Incomplete.** It requires an authorized approver, rationale, scope, existing controls, and an expiry/review date.
 
-### Bài 16 — Mitigation có tác dụng phụ
+### Exercise 16 — Mitigation Side Effects
 
-Rate limit làm DB khỏe nhưng từ chối 50% checkout requests. Action mitigation có thành công không?
+A rate limit keeps the DB healthy yet rejects 50% of checkout requests. Did the mitigation succeed?
 
-**Đáp án:** Có thể containment đã giảm DB impact, nhưng phải đánh giá rejected demand, fairness và business outcome. Không thể tuyên bố toàn bộ rủi ro đã được giải quyết.
+**Answer:** Containment may have cut DB impact, yet rejected demand, fairness, and business outcomes must be evaluated. You cannot declare the overall risk solved.
 
-### Bài 17 — Game day
+### Exercise 17 — Game Day
 
-Một game day chỉ xác nhận alert phát, không thử mitigation hoặc recovery. Đã kiểm chứng đủ ba lớp chưa?
+A game day only confirmed an alert fired, without testing mitigation or recovery. Were all three layers verified?
 
-**Đáp án:** **Chưa.** Detection được kiểm tra một phần; cần kiểm tra prevention guard và mitigation blast-radius/recovery behavior.
+**Answer:** **No.** Detection was partially tested; prevention guards and mitigation blast-radius/recovery behavior still need testing.
 
-### Bài 18 — Recurrence
+### Exercise 18 — Recurrence
 
-Trong quý không có incident cùng failure mechanism, nhưng chưa từng diễn tập guard mới. Có thể nói prevention hiệu quả tuyệt đối?
+During the quarter, zero incidents of the same failure mechanism occurred, yet nobody tested the new guard in a drill. Can we claim absolute prevention effectiveness?
 
-**Đáp án:** **Không.** Không tái diễn trong kỳ là lagging evidence hạn chế; cần leading indicators, test/game day và xem traffic exposure có đủ không.
+**Answer:** **No.** Zero recurrence in a period is limited lagging evidence; verify leading indicators, tests/game days, and check whether traffic exposure was sufficient.
 
-### Bài 19 — Mục tiêu phụ
+### Exercise 19 — Secondary Objectives
 
-Canary rollout giúp phát hiện regression sớm và rollback trước khi lan rộng. Primary objective nên ghi thế nào?
+A canary rollout catches regressions early and rolls back before spreading. How should the primary objective be recorded?
 
-**Đáp án mẫu:** Primary là prevention/change safety hoặc mitigation tùy risk statement; secondary là detection và blast-radius reduction. Ghi rõ tiêu chí cho từng lợi ích.
+**Sample answer:** Primary is prevention/change safety or mitigation depending on the risk statement; secondary benefits are detection and blast-radius reduction. Define criteria for each benefit.
 
-### Bài 20 — Đóng action
+### Exercise 20 — Closing an Action
 
-Action retry budget đã deploy, integration test pass, nhưng chưa có game day provider timeout và chưa đo attempts/logical operation. Có thể Done không?
+A retry-budget action deployed and integration tests passed, yet no provider-timeout game day ran and attempts/logical operation has not been measured. Can it close Done?
 
-**Đáp án:** Theo acceptance đã đặt, **chưa**. Chuyển Verifying, chạy game day/controlled test và xác nhận metric trong scope. Nếu không thể kiểm chứng, risk owner phải quyết định và ghi residual risk.
+**Answer:** Under the defined acceptance criteria, **no**. Move to `Verifying`, run the game day/controlled test, and verify the metric in scope. If un-verifiable, the risk owner must decide and record residual risk.
 
-## 28. Kết luận
+## 28. Conclusion
 
-**Cải tiến sau sự cố cần được phân loại theo rủi ro mà nó làm thay đổi.** Prevention giảm xác suất trigger hoặc loại bỏ weakness; mitigation giới hạn blast radius và hậu quả; detection rút ngắn thời gian nhận biết, định vị và xác minh. Một postmortem tốt thường tạo ra nhiều hành động ở cả ba lớp, thay vì chỉ thêm alert hoặc viết lại tài liệu.
+**Post-incident improvements must be classified by the risk they change.** Prevention reduces trigger likelihood or eliminates weaknesses; mitigation bounds blast radius and consequences; detection shortens the time to notice, localize, and verify. A strong postmortem usually yields actions across all three layers rather than merely adding alerts or rewriting docs.
 
-Để hành động có giá trị, hãy nối **evidence → finding → risk statement → objective → control layer → owner → acceptance → effectiveness**. Ưu tiên theo impact, likelihood, exposure, recurrence, confidence và time-to-risk-reduction. Giao một accountable owner, ghi dependency và residual risk, không đánh dấu Done chỉ vì code đã merge. Dùng leading indicators, lagging outcomes, game day và review định kỳ để biết controls có còn hiệu lực sau nhiều release.
+For actions to deliver value, connect **evidence → finding → risk statement → objective → control layer → owner → acceptance → effectiveness**. Prioritize by impact, likelihood, exposure, recurrence, confidence, and time-to-risk-reduction. Assign one accountable owner, log dependencies and residual risk, and never mark Done just because code merged. Use leading indicators, lagging outcomes, game days, and periodic reviews to ensure controls stay effective across future releases.
 
-Một chương trình cải tiến trưởng thành không hứa rằng sự cố sẽ không bao giờ xảy ra. Nó chứng minh rằng hệ thống **ít có khả năng lặp lại failure mechanism đã biết, có thể cô lập và giảm hậu quả khi lỗi xảy ra, và phát hiện sớm hơn với bằng chứng đáng tin cậy**. Đây là cách biến postmortem thành năng lực vận hành bền vững thay vì một danh sách ticket ngắn hạn.
+A mature improvement program never promises incidents will never happen. It proves the system is **less likely to repeat known failure mechanisms, able to isolate and shrink impact when faults occur, and faster to detect with trustworthy evidence**. That is how postmortems become durable operational capability rather than a short-lived ticket list.

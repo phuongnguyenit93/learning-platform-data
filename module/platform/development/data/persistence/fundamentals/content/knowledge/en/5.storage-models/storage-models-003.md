@@ -1,12 +1,12 @@
-# Mô hình khóa–giá trị và truy cập theo khóa
+# Key–Value Model and Key-Based Access
 
-Trong nhiều ứng dụng Java, câu hỏi phổ biến nhất khi đọc dữ liệu là: “Với mã định danh này, bản ghi tương ứng đang ở đâu?”. Ví dụ, hệ thống thương mại điện tử cần lấy giỏ hàng theo mã giỏ; dịch vụ đăng nhập cần tìm phiên theo session ID; bộ xử lý sự kiện cần biết một message ID đã được xử lý hay chưa. Khi đường truy cập chính đã xác định rõ **một khóa**, mô hình lưu trữ **khóa–giá trị (key–value)** thường là lựa chọn đơn giản và hiệu quả.
+In many Java applications, the most common read question is: "Given this identifier, where is the corresponding record?" For instance, an e-commerce system needs to fetch a shopping cart by cart ID; an auth service needs to look up a session by session ID; an event processor needs to know whether a message ID has already been processed. When the primary access path is clearly defined by **a single key**, the **key–value** storage model is often a simple and effective choice.
 
-Bài học thuộc chương **Mô hình lưu trữ** của **DATA_PERSISTENCE_FUNDAMENTALS**. Trọng tâm là biểu diễn dữ liệu thành cặp khóa–giá trị, thiết kế đường truy cập theo khóa và triển khai ranh giới persistence trong Java. Các quyết định về giao dịch, tính nhất quán, bảo mật, tiến hóa schema, sao lưu và hiệu năng sẽ được xem xét từ chính mô hình này.
+This lesson belongs to the **Storage Models** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. The focus is on representing data as key–value pairs, designing key-based access paths, and implementing persistence boundaries in Java. Decisions around transactions, consistency, security, schema evolution, backups, and performance will be examined from the perspective of this model.
 
-## 1. Khái niệm và điều kiện áp dụng
+## 1. Concepts and Applicability
 
-Một kho khóa–giá trị duy trì ánh xạ:
+A key–value store maintains a mapping:
 
 ~~~text
 key  ->  value
@@ -14,74 +14,74 @@ key  ->  value
 "session:v1:s80"    ->  {"userId":"u17","expiresAt":"..."}
 ~~~
 
-- **Key** là định danh duy nhất trong phạm vi không gian khóa. Hai lần ghi vào cùng một khóa thường cùng tác động đến một mục dữ liệu, theo chính sách ghi của hệ thống.
-- **Value** là nội dung gắn với khóa. Nó có thể là chuỗi, số, JSON, byte array hoặc một cấu trúc do hệ quản trị hỗ trợ. Với kho khóa–giá trị thuần túy, hệ thống lưu trữ có thể coi value là khối byte không cần hiểu cấu trúc bên trong.
-- **Namespace** là quy ước phân nhóm khóa ở tầng ứng dụng, chẳng hạn tiền tố **cart:** hoặc **session:**. Nó giúp quản lý nhưng không tự tạo ranh giới bảo mật.
-- **Truy cập theo khóa (point lookup)** là cung cấp đầy đủ khóa để lấy một giá trị: tìm **cart:v1:t42:c901** thay vì hỏi “mọi giỏ hàng có tổng tiền lớn hơn một triệu”.
+- **Key** is a unique identifier within the keyspace. Two writes to the same key generally target the same data entry according to the store's write policy.
+- **Value** is the payload associated with the key. It may be a string, number, JSON, byte array, or a structure supported by the store. In a pure key–value store, the storage engine may treat the value as an opaque blob without understanding its internal structure.
+- **Namespace** is an application-level key grouping convention, such as prefixes **cart:** or **session:**. It aids organization but does not automatically create a security boundary.
+- **Key-based access (point lookup)** supplies the full key to retrieve a single value: looking up **cart:v1:t42:c901** rather than asking "all carts with a total over one million".
 
-Đặc tính quan trọng là **ứng dụng biết khóa trước khi đọc**. Nếu yêu cầu nghiệp vụ thường xuyên tìm bằng nhiều thuộc tính, lọc hoặc kết hợp nhiều tập dữ liệu, chỉ có ánh xạ key–value sẽ không đủ tiện lợi; cần thiết kế chỉ mục phụ, mô hình dữ liệu khác hoặc kết hợp nhiều loại kho lưu trữ.
+A critical characteristic is that **the application knows the key before reading**. If business requirements frequently demand searching by multiple attributes, filtering, or joining multiple datasets, a pure key–value mapping is inconvenient; you will need secondary indexes, a different data model, or a combination of stores.
 
-**Key–value là mô hình dữ liệu, không đồng nghĩa với cache.** Một cơ sở dữ liệu key–value có thể lưu bền vững; một cache key–value lại có thể chấp nhận mất dữ liệu. Sự khác nhau nằm ở cấu hình, cơ chế lưu trữ và cam kết của hệ thống cụ thể.
+**Key–value is a data model, not synonymous with cache.** A key–value database can store data durably; a key–value cache may tolerate data loss. The difference lies in configuration, storage engine, and system guarantees.
 
-## 2. Các thao tác cơ bản và đường truy cập
+## 2. Basic Operations and Access Paths
 
-| Thao tác logic | Ý nghĩa | Điểm cần xác định trong thiết kế |
+| Logical Operation | Meaning | Design Decisions Required |
 |---|---|---|
-| **GET(key)** | Đọc value của khóa | Khóa không tồn tại được biểu diễn ra sao; đọc từ bản sao nào |
-| **PUT(key, value)** | Tạo hoặc thay thế value | Ghi đè có điều kiện hay vô điều kiện; ghi đã bền vững chưa |
-| **DELETE(key)** | Xóa khóa | Xóa tức thời hay đánh dấu xóa; tác động lên bản sao |
-| **PUT_IF_ABSENT(key, value)** | Chỉ tạo khi khóa chưa có | Phải được thực hiện nguyên tử nếu dùng để chống trùng |
-| **COMPARE_AND_SET(key, old, new)** | Chỉ thay đổi khi giá trị/phiên bản còn khớp | Có được hệ lưu trữ hỗ trợ nguyên tử hay không |
-| **EXPIRE(key, ttl)** | Đặt thời gian sống nếu hệ thống hỗ trợ | Hết hạn là quy tắc truy cập, không phải bảo đảm thời điểm thu hồi vật lý |
-| **BATCH/MULTI_GET** | Đọc/ghi nhiều khóa | Có giảm lượt mạng không; có bảo đảm nguyên tử cả nhóm không |
+| **GET(key)** | Read the key's value | How a missing key is represented; which replica serves reads |
+| **PUT(key, value)** | Create or replace value | Conditional or unconditional overwrite; whether write is durable |
+| **DELETE(key)** | Delete key | Immediate deletion or tombstone/marker; effect on replicas |
+| **PUT_IF_ABSENT(key, value)** | Create only if key does not exist | Must be atomic if used for deduplication |
+| **COMPARE_AND_SET(key, old, new)** | Update only if current value/version still matches | Whether the store supports it atomically |
+| **EXPIRE(key, ttl)** | Set time-to-live if supported | Expiration is an access rule, not a physical reclamation guarantee |
+| **BATCH/MULTI_GET** | Read/write multiple keys | Reduces network round trips; whether group atomicity is guaranteed |
 
-Một đường đọc điển hình có thể hình dung như sau:
+A typical read path can be visualized as follows:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Java"] --> B["Tạo key chính xác"]
+    A["Java application"] --> B["Construct exact key"]
     B --> C["Client / connection pool"]
-    C --> D["Node hoặc phân vùng giữ key"]
-    D --> E["Tra chỉ mục và đọc value"]
-    E --> F["Giải mã về đối tượng"]
+    C --> D["Node or partition holding key"]
+    D --> E["Look up index and read value"]
+    E --> F["Decode into object"]
 ~~~
 
-Sơ đồ là **luồng khái niệm**, không phải cấu trúc bắt buộc của mọi sản phẩm. Một kho nhúng có thể không có mạng; một hệ phân tán có thể định tuyến khóa tới partition và đọc từ bản sao. Chỉ mục bên dưới có thể dùng bảng băm, B-tree, LSM-tree hoặc cấu trúc khác. Vì vậy, không nên khẳng định mọi lần GET đều có độ phức tạp O(1): độ trễ thực tế còn phụ thuộc I/O, cache, kích thước value, tải hệ thống, phân vùng và mạng.
+This diagram is a **conceptual flow**, not a mandatory architecture for every product. An embedded store may involve no network; a distributed system may route keys to partitions and read from replicas. The underlying index might use a hash table, B-tree, LSM-tree, or another structure. Therefore, do not claim every GET has O(1) complexity: actual latency also depends on I/O, caches, value size, system load, partitioning, and networking.
 
-### Vì sao truy cập bằng khóa thường nhanh?
+### Why Is Key-Based Access Usually Fast?
 
-Khi đã biết khóa, hệ thống không cần xét lần lượt mọi value để kiểm tra điều kiện nghiệp vụ. Nó định vị trực tiếp mục tương ứng qua cấu trúc chỉ mục. Với bảng băm trong bộ nhớ, tra cứu trung bình có thể gần O(1); với chỉ mục trên đĩa, số lượt truy cập và bố cục dữ liệu quyết định chi phí. Trong môi trường dịch vụ, một chuyến đi qua mạng đôi khi tốn nhiều thời gian hơn thao tác tìm khóa, nên cần đo độ trễ đầu cuối thay vì chỉ nói đến độ phức tạp thuật toán.
+When the key is already known, the system does not scan every value to check business predicates. It locates the target entry directly via an index structure. With an in-memory hash table, average lookup can be near O(1); with an on-disk index, the number of disk accesses and data layout determine the cost. In networked services, a single network round trip sometimes costs more than the key lookup itself, so measure end-to-end latency rather than quoting algorithmic complexity alone.
 
-## 3. Thiết kế khóa để sử dụng lâu dài
+## 3. Designing Keys for Long-Term Use
 
-Hãy xét giỏ hàng của tenant **t42**, có cart ID **c901**. Một quy ước có thể là:
+Consider a shopping cart for tenant **t42** with cart ID **c901**. A naming convention could be:
 
 ~~~text
 cart:v1:t42:c901
-│    │  │   └── mã giỏ
-│    │  └────── mã tenant
-│    └───────── phiên bản quy ước đặt key
-└────────────── loại thực thể
+│    │  │   └── cart ID
+│    │  └────── tenant ID
+│    └───────── key convention version
+└────────────── entity type
 ~~~
 
-Khóa tốt thường đáp ứng các tiêu chí:
+Good keys typically satisfy these criteria:
 
-1. **Duy nhất và ổn định:** cùng một thực thể luôn tạo ra cùng một khóa. Không dùng thuộc tính dễ thay đổi, như tên hiển thị, làm định danh chính.
-2. **Có phạm vi rõ ràng:** thêm tenant ID khi hệ thống nhiều tenant; tránh va chạm giữa môi trường, loại dữ liệu và phiên bản.
-3. **Có quy tắc mã hóa:** chỉ cho phép tập ký tự đã quy định hoặc mã hóa các thành phần có dấu phân cách; tránh trường hợp hai bộ thành phần tạo ra cùng một chuỗi khóa.
-4. **Giữ kích thước hợp lý:** khóa dài tiêu tốn bộ nhớ, mạng và dung lượng chỉ mục; value quá lớn cũng tăng thời gian truyền và chi phí cập nhật.
-5. **Không lộ dữ liệu nhạy cảm:** không đưa mật khẩu, token bí mật, số căn cước hoặc thông tin cá nhân trực tiếp vào tên khóa; key có thể xuất hiện trong log và công cụ quản trị.
-6. **Chú ý phân phối tải:** key nóng, mọi yêu cầu đổ vào một khóa hoặc một partition, có thể trở thành nút nghẽn dù tổng dung lượng vẫn nhỏ.
+1. **Unique and stable:** the same entity always yields the same key. Avoid mutable attributes, such as display names, as primary identifiers.
+2. **Clearly scoped:** include tenant ID in multi-tenant systems; prevent collisions across environments, data types, and versions.
+3. **Encoding rules:** restrict to an allowed character set or escape delimiter characters; prevent two different component tuples from producing the same key string.
+4. **Reasonable size:** long keys consume memory, network bandwidth, and index space; oversized values also increase transfer time and update cost.
+5. **No sensitive data exposure:** avoid putting passwords, secret tokens, national IDs, or personal data directly in key names; keys often appear in logs and admin tools.
+6. **Watch load distribution:** a hot key—where all requests hit one key or partition—can become a bottleneck even when total storage is small.
 
-Tiền tố **v1** giúp thay đổi quy ước key về sau, nhưng không thay thế trường **schemaVersion** bên trong value. Hai loại phiên bản giải quyết hai việc khác nhau: tìm đúng địa chỉ và hiểu đúng dữ liệu.
+The **v1** prefix helps evolve the key naming scheme later, but does not replace a **schemaVersion** field inside the value. The two versions solve different problems: finding the right address vs. interpreting the data correctly.
 
-**Ví dụ sai:** dùng email làm khóa hồ sơ người dùng, sau đó đổi email khiến hệ thống không tìm được hồ sơ cũ. **Cách tốt hơn:** lưu hồ sơ bằng user ID bất biến; nếu cần tìm bằng email, xây dựng một đường tra cứu hoặc chỉ mục email → user ID có quy tắc đồng bộ rõ ràng.
+**Anti-pattern:** using an email address as the user profile key, then changing the email breaks lookup of the old profile. **Better approach:** key profiles by an immutable user ID; if lookup by email is needed, maintain an email → user ID lookup or index with explicit synchronization rules.
 
-## 4. Biểu diễn value và tiến hóa schema
+## 4. Value Representation and Schema Evolution
 
-Đối với value phức tạp, ứng dụng cần định nghĩa cách mã hóa và giải mã. JSON dễ kiểm tra thủ công; một định dạng nhị phân như Protocol Buffers có thể giảm kích thước hoặc bổ sung quy tắc tương thích. Không có định dạng nào tự xử lý được mọi vấn đề tiến hóa schema.
+For complex values, the application must define encoding and decoding rules. JSON is easy to inspect manually; binary formats like Protocol Buffers can reduce size or add compatibility rules. No format automatically handles every schema evolution problem.
 
-Ví dụ một value giỏ hàng:
+Example cart value:
 
 ~~~json
 {
@@ -95,18 +95,18 @@ Ví dụ một value giỏ hàng:
 }
 ~~~
 
-Ở đây **schemaVersion** giúp bộ giải mã chọn cách đọc định dạng, còn **version** là phiên bản thay đổi của chính giỏ hàng, có thể dùng trong kiểm soát đồng thời. Khi nâng schema, bộ đọc nên có chiến lược đối với value đời cũ và trường mới: cung cấp giá trị mặc định hợp lệ, chuyển đổi khi đọc hoặc thực hiện migration có kiểm soát. Việc thêm trường bắt buộc mà không xử lý value cũ dễ gây lỗi khi triển khai phiên bản ứng dụng mới.
+Here **schemaVersion** lets the decoder choose how to parse the format, while **version** is the mutation version of the cart itself, usable for concurrency control. When upgrading schemas, readers need a strategy for older values and new fields: supply valid defaults, transform on read, or run controlled migrations. Adding required fields without handling legacy values easily breaks deployments of new application versions.
 
-Nên quyết định rõ:
+Make explicit decisions on:
 
-- **Null và missing:** không tìm thấy key khác với value hợp lệ nhưng rỗng; không tự diễn giải dữ liệu lỗi thành “không tồn tại”.
-- **Tương thích phiên bản:** ứng dụng mới có đọc được value cũ không; ứng dụng cũ có cần đọc value mới trong giai đoạn rolling deployment không.
-- **Xử lý hỏng dữ liệu:** ghi log đủ để chẩn đoán nhưng không in toàn bộ value nhạy cảm; phân biệt lỗi giải mã với lỗi kết nối.
-- **Giới hạn kích thước:** không gom danh sách tăng vô hạn vào một value; một thay đổi nhỏ có thể buộc ghi lại toàn bộ tài liệu.
+- **Null vs. missing:** key not found differs from a valid empty value; do not treat corrupted data as "not found".
+- **Version compatibility:** can new application code read old values; do old instances need to read new values during rolling deployments?
+- **Corruption handling:** log enough to diagnose without dumping entire sensitive values; distinguish decode errors from connection errors.
+- **Size bounds:** do not stuff unbounded growing lists into a single value; a small update can force rewriting the entire payload.
 
-## 5. Xây ranh giới persistence trong Java
+## 5. Building the Persistence Boundary in Java
 
-Không nên để controller hoặc nghiệp vụ tự ghép lệnh của một sản phẩm lưu trữ ở mọi nơi. Một cổng truy cập nhỏ giúp mã nghiệp vụ diễn tả **đọc theo khóa**, **ghi theo khóa** và **quy tắc TTL**. Ví dụ Java 17 dưới đây minh họa giao diện và một repository; lớp hiện thực **KeyValueStore** và bộ mã hóa **Codec** sẽ phụ thuộc công nghệ sử dụng.
+Do not scatter storage-product-specific commands across controllers or business logic. A small access port lets business code express **read by key**, **write by key**, and **TTL rules**. The Java 17 example below illustrates the interfaces and a repository; concrete **KeyValueStore** and **Codec** implementations depend on the chosen technology.
 
 ~~~java
 import java.time.Duration;
@@ -159,13 +159,13 @@ final class CartRepository {
 }
 ~~~
 
-Đoạn mã cho thấy cách tạo key nhất quán, đọc qua **Optional** và giữ logic lưu trữ tại một điểm. Đây là **hợp đồng ứng dụng**, chưa phải chương trình tự chạy: cần adapter cho kho lưu trữ thật và codec tương thích schema. Trong adapter, việc đặt value và TTL nên là một thao tác nguyên tử nếu backend hỗ trợ. Cần quy định thời hạn ghi và cách ánh xạ lỗi kết nối, timeout, thiếu quyền hoặc value không giải mã được sang lỗi thích hợp của tầng ứng dụng.
+This snippet demonstrates consistent key generation, reading via **Optional**, and isolating storage logic in one place. It is an **application contract**, not a standalone runnable program: it requires an adapter for the actual store and a schema-compatible codec. In the adapter, setting the value and TTL should be a single atomic operation if the backend supports it. Define write deadlines and map connection errors, timeouts, permission failures, or undecodable values to appropriate application-layer errors.
 
-**Lưu ý đồng thời:** **save** ở trên là ghi đè vô điều kiện. Nếu hai yêu cầu cập nhật cùng một cart, giá trị ghi sau có thể làm mất thay đổi trước. Repository production có luồng cập nhật cạnh tranh cần bổ sung phiên bản và cơ chế ghi có điều kiện; chỉ có trường **version** trong JSON là chưa đủ.
+**Concurrency note:** **save** above is an unconditional overwrite. If two requests update the same cart, the later write can overwrite the earlier change. A production repository with concurrent updates needs versioning and conditional writes; simply having a **version** field inside the JSON is not enough.
 
-### Minh họa với Redis
+### Illustration with Redis
 
-Redis là một hệ thống hỗ trợ truy cập bằng key và nhiều kiểu dữ liệu. Các lệnh sau mô tả một vòng đời **key → value**; có thể thực hành trong môi trường thử nghiệm:
+Redis supports key-based access and multiple data structures. The following commands illustrate a **key → value** lifecycle for experimentation in a test environment:
 
 ~~~redis
 SET cart:v1:t42:c901 '{"schemaVersion":2,"version":4,"items":[]}' EX 1800
@@ -174,150 +174,150 @@ TTL cart:v1:t42:c901
 DEL cart:v1:t42:c901
 ~~~
 
-- **SET ... EX 1800** ghi chuỗi và TTL 1.800 giây trong cùng lệnh.
-- **GET** trả về chuỗi hoặc giá trị “không có” khi key vắng mặt.
-- **TTL** kiểm tra thời gian sống còn lại theo quy tắc của Redis.
-- **DEL** xóa key; nếu xóa một key không tồn tại, kết quả khác với xóa thành công.
+- **SET ... EX 1800** writes the string and a 1,800-second TTL in one command.
+- **GET** returns the string or a "nil/absent" value when missing.
+- **TTL** checks remaining lifetime according to Redis rules.
+- **DEL** deletes the key; deleting a nonexistent key returns a different result from deleting an existing one.
 
-Có thể đặt dấu giữ chỗ chống hai tiến trình đồng thời “nhận” cùng một yêu cầu bằng thao tác tạo có điều kiện:
+You can place a reservation marker to prevent two concurrent processes from claiming the same request using a conditional create:
 
 ~~~redis
 SET request:v1:t42:r501 processing NX EX 120
 ~~~
 
-**NX** nghĩa là chỉ ghi nếu key chưa tồn tại. Đây là bước claim nguyên tử, **chưa phải toàn bộ giải pháp idempotency**: ứng dụng còn phải lưu trạng thái hoàn tất, kết quả xử lý, quy tắc retry khi tiến trình chết và trường hợp TTL hết trước khi nghiệp vụ kết thúc. Không sử dụng một key có TTL như bằng chứng tuyệt đối rằng giao dịch bên ngoài chỉ thực hiện một lần.
+**NX** means set only if the key does not exist. This is an atomic claim step, **not a complete idempotency solution**: the application must still persist completion status, processing results, crash-recovery retry rules, and handle the case where the TTL expires before business processing finishes. Never use a TTL-bound key as absolute proof that an external side effect executed only once.
 
-Các cú pháp trên là ví dụ của Redis; không phải mọi kho key–value đều có cùng lệnh hoặc cùng cam kết về TTL, replication và durability.
+The syntax above is Redis-specific; not all key–value stores share the same commands or the same TTL, replication, and durability guarantees.
 
-## 6. TTL, cache và lưu trữ bền vững
+## 6. TTL, Caching, and Durable Storage
 
-**TTL (time to live)** quy định thời gian một mục dữ liệu được xem là hợp lệ. Nó phù hợp với session tạm thời, giỏ hàng bỏ quên, cache và tín hiệu chống trùng có giới hạn thời gian. Tuy nhiên, TTL **không tự biến dữ liệu thành an toàn để mất**.
+**TTL (time to live)** defines how long an entry is considered valid. It suits temporary sessions, abandoned carts, caches, and time-bounded deduplication markers. However, TTL **does not make data safe to lose**.
 
-Cần phân biệt ba chính sách:
+Distinguish three policies:
 
-| Chính sách | Ý nghĩa | Câu hỏi cần kiểm chứng |
+| Policy | Meaning | Questions to Verify |
 |---|---|---|
-| **Expiration / TTL** | Giá trị quá hạn không còn được phục vụ theo quy tắc của store | Key hết hạn có thể còn chiếm chỗ đến khi được dọn không? |
-| **Eviction** | Hệ thống chủ động loại dữ liệu khi thiếu tài nguyên, tùy cấu hình | Có chấp nhận mất key trước TTL không? |
-| **Durability** | Giá trị đã ghi có khả năng tồn tại sau lỗi tiến trình hoặc máy | Dữ liệu được đồng bộ xuống lưu trữ bền vững ở bước nào? |
+| **Expiration / TTL** | Expired values are no longer served per store rules | Do expired keys still occupy space until reclaimed? |
+| **Eviction** | System actively drops data under resource pressure per config | Can losing a key before TTL be tolerated? |
+| **Durability** | Written values survive process or machine failures | At what step is data synced to durable storage? |
 
-Một ứng dụng có thể dùng key–value theo hai vai trò:
+An application can use key–value storage in two roles:
 
-- **Cache:** cơ sở dữ liệu chính giữ nguồn dữ liệu đáng tin; cache giữ bản sao có TTL. Khi cache miss, ứng dụng đọc nguồn chính và nạp lại. Cần đề phòng cache stampede khi nhiều yêu cầu cùng miss.
-- **Nguồn dữ liệu chính:** backend key–value chịu trách nhiệm lưu dữ liệu lâu dài. Lúc này phải lựa chọn cam kết ghi, bản sao, sao lưu, phục hồi và thử nghiệm mất máy theo khả năng của sản phẩm.
+- **Cache:** a primary database holds the authoritative source; the cache holds a TTL-bounded copy. On cache miss, the application reads the primary source and repopulates. Guard against cache stampedes when many requests miss simultaneously.
+- **Primary data source:** the key–value backend is responsible for long-term persistence. Here you must choose write acknowledgements, replicas, backups, recovery, and test node-failure scenarios per product capabilities.
 
-Ví dụ, Redis có các cơ chế persistence như snapshot RDB và append-only file (AOF), nhưng mức độ bền vững khi mất điện phụ thuộc cấu hình và thời điểm đồng bộ; replication đơn thuần không có nghĩa một ghi đã an toàn tuyệt đối. Một kho nhúng trên đĩa có thể dùng write-ahead log hoặc cấu trúc LSM-tree. Hãy đọc cam kết **acknowledgement → durability** của backend đang sử dụng, thay vì suy ra chỉ từ tên “database”.
+For example, Redis offers persistence mechanisms like RDB snapshots and append-only files (AOF), yet power-loss durability depends on configuration and sync intervals; replication alone does not mean a write is completely safe. An embedded disk-backed store may use a write-ahead log or LSM-tree. Read the **acknowledgement → durability** contract of your specific backend rather than inferring guarantees from the word "database".
 
-Nếu dữ liệu là đơn hàng đã thanh toán, việc để key hết hạn sau 30 phút hoặc cho phép eviction là lựa chọn không phù hợp. Nếu dữ liệu là phiên xác thực, TTL và việc thu hồi sớm lại là yêu cầu nghiệp vụ cần thiết.
+If the data represents paid orders, letting keys expire after 30 minutes or permitting eviction is inappropriate. If the data represents auth sessions, TTL and early revocation are required business behaviors.
 
-## 7. Tính nhất quán và cập nhật đồng thời
+## 7. Consistency and Concurrent Updates
 
-Xét hai request cùng tăng số lượng sản phẩm từ 1:
+Consider two requests both incrementing a product quantity from 1:
 
 ~~~text
-Thời điểm    Request A                 Request B
+Time         Request A                 Request B
 t1           GET cart -> quantity 1
 t2                                     GET cart -> quantity 1
 t3           PUT cart -> quantity 2
 t4                                     PUT cart -> quantity 2
 
-Mong muốn: quantity 3. Kết quả có thể là 2 (lost update).
+Expected: quantity 3. Actual may be 2 (lost update).
 ~~~
 
-**Atomic GET** và **atomic PUT** riêng lẻ không tự khiến chuỗi **GET → sửa → PUT** trở thành một giao dịch. Khi có cập nhật cạnh tranh, chọn một trong các cơ chế phù hợp:
+Separate **atomic GET** and **atomic PUT** operations do not automatically make **GET → modify → PUT** a transaction. Under concurrent updates, choose an appropriate mechanism:
 
-1. **Thao tác nguyên tử theo key:** dùng tăng số, thao tác trên cấu trúc hoặc script/transaction do backend bảo đảm; phù hợp khi thay đổi có thể diễn đạt thành một phép cập nhật tại server.
-2. **Optimistic concurrency / compare-and-set:** đọc kèm version, ghi chỉ khi version hiện tại vẫn khớp; nếu thất bại thì đọc lại và quyết định retry. Điều kiện kiểm tra và ghi phải nguyên tử tại nơi lưu trữ.
-3. **Transaction hoặc khóa phù hợp:** nếu cần cập nhật đồng thời nhiều key, phải xác minh backend có bảo đảm atomicity trong phạm vi đó hay không; phân vùng khác nhau có thể làm điều kiện thay đổi.
+1. **Atomic per-key operations:** use increments, structure operations, or server-guaranteed scripts/transactions when the change can be expressed as a single server-side update.
+2. **Optimistic concurrency / compare-and-set:** read with a version, write only if the current version still matches; on failure, re-read and decide whether to retry. The check and write must be atomic at the store.
+3. **Transactions or appropriate locking:** if multiple keys must be updated together, verify whether the backend guarantees atomicity across that scope; keys in different partitions may alter guarantees.
 
-Trong hệ phân tán, còn có câu hỏi **đọc từ bản sao nào**. Một backend replication bất đồng bộ có thể trả về dữ liệu cũ từ replica sau khi writer đã nhận xác nhận. Nếu nghiệp vụ cần “ghi xong đọc thấy ngay”, phải chọn đường đọc và mức consistency đáp ứng điều kiện đó.
+In distributed systems, there is also the question of **which replica serves reads**. An asynchronously replicated backend can return stale data from a replica even after a writer received an acknowledgement. If business logic requires "read-your-writes", select read paths and consistency levels that satisfy it.
 
-### Nhiều key và chỉ mục phụ
+### Multiple Keys and Secondary Indexes
 
-Giả sử lưu đơn hàng theo:
+Suppose orders are stored as:
 
 ~~~text
 order:v1:t42:o101   -> {"customerId":"u7","total":...}
 order:v1:t42:o102   -> {"customerId":"u7","total":...}
 ~~~
 
-Đọc theo order ID rất thuận tiện. Nhưng yêu cầu “liệt kê đơn của khách hàng u7 trong tháng này” **không thể được giải quyết hiệu quả chỉ bằng GET(orderId)**, vì ứng dụng chưa biết danh sách order ID cần đọc.
+Reading by order ID is straightforward. But "list all orders for customer u7 this month" **cannot be solved efficiently with GET(orderId) alone**, because the application does not yet know the list of order IDs to fetch.
 
-Có thể duy trì một chỉ mục phụ, ví dụ ánh xạ **orders-by-user:t42:u7 → tập order ID**, rồi GET từng đơn. Cách này đổi chi phí truy vấn lấy chi phí cập nhật: tạo, xóa, hoàn trả và chuyển trạng thái đơn có thể phải cập nhật nhiều key. Nếu một bước thành công và bước còn lại thất bại, chỉ mục sẽ lệch dữ liệu gốc. Cần giao dịch được hỗ trợ, cơ chế xử lý sự kiện có phục hồi, hoặc định kỳ đối soát tùy yêu cầu nhất quán. Trường hợp cần lọc, phân trang, sắp xếp và join phong phú có thể phù hợp hơn với cơ sở dữ liệu quan hệ hay kho tài liệu được lập chỉ mục.
+You can maintain a secondary index, e.g., mapping **orders-by-user:t42:u7 → set of order IDs**, and then GET each order. This trades query cost for update cost: order creation, deletion, refunds, and status changes may have to update multiple keys. If one step succeeds and another fails, the index drifts from the source data. Depending on consistency requirements, you need supported transactions, recoverable event processing, or periodic reconciliation. Scenarios needing rich filtering, pagination, sorting, and joins may fit a relational database or an indexed document store better.
 
-**Phân biệt:** một số engine key–value duy trì khóa theo thứ tự, cho phép range scan hoặc prefix scan; một số khác thiên về hash lookup. Không nên giả định mọi backend đều hỗ trợ hoặc đều không hỗ trợ duyệt theo tiền tố.
+**Distinction:** some key–value engines keep keys ordered, enabling range scans or prefix scans; others focus on hash lookups. Do not assume every backend either supports or lacks prefix iteration.
 
-## 8. Lỗi kết nối, retry và xử lý vận hành
+## 8. Connection Failures, Retries, and Operations
 
-Trong Java, gọi GET/PUT qua mạng không chỉ có hai kết quả “thành công” và “không tìm thấy”. Cần phân biệt:
+In Java, calling GET/PUT over a network has more outcomes than just "success" and "not found". Distinguish:
 
-- **Key vắng mặt:** kết quả nghiệp vụ bình thường của GET, thường được biểu diễn bằng Optional.empty().
-- **Timeout hoặc mất kết nối:** không biết yêu cầu đã tới server hay chưa. Với PUT, có thể giá trị đã được ghi dù client chưa nhận phản hồi.
-- **Conflict:** ghi có điều kiện thất bại vì version thay đổi; đây là trạng thái cạnh tranh, không đồng nghĩa backend hỏng.
-- **Decode error:** key tồn tại nhưng payload sai định dạng; cần phân loại và xử lý thay vì coi như cache miss.
-- **Unavailable / resource limit:** store hết bộ nhớ, quá nhiều kết nối, partition lỗi hoặc tạm thời không phục vụ.
+- **Missing key:** normal business outcome of GET, typically represented as `Optional.empty()`.
+- **Timeout or connection loss:** unknown whether the request reached the server. For PUT, the value may have been written even though the client received no response.
+- **Conflict:** conditional write failed because the version changed; this is contention, not backend failure.
+- **Decode error:** key exists, but payload format is invalid; classify and handle rather than treating as a cache miss.
+- **Unavailable / resource limit:** store out of memory, too many connections, partition failure, or temporary unavailability.
 
-Chỉ retry khi thao tác và chính sách nghiệp vụ cho phép. GET thường dễ retry hơn; PUT cùng value vào cùng key có thể idempotent trong một số điều kiện; thao tác tăng số hoặc tạo đơn hàng có tác dụng bên ngoài thì không tự an toàn khi retry. Dùng backoff có giới hạn, deadline và mã yêu cầu nhất quán. Ứng dụng nên đóng hoặc tái sử dụng kết nối bằng client/pool đúng cách; cấu hình timeout và connection pool theo lưu lượng thực.
+Retry only when the operation and business policy permit it. GET is generally safer to retry; PUT of the same value to the same key can be idempotent under certain conditions; increments or order creation with external side effects are not automatically retry-safe. Use bounded backoff, deadlines, and consistent request IDs. Applications should close or reuse connections properly via clients/pools, sizing timeouts and connection pools to actual traffic.
 
-Với dữ liệu quan trọng, các việc cần thử nghiệm bao gồm: khởi động lại node, lỗi mạng giữa lúc ghi, mất replica, khôi phục từ bản sao lưu và kiểm tra tính toàn vẹn của value sau phục hồi. **Backup** khác với **replica**: lỗi logic hoặc xóa nhầm có thể được sao chép sang các replica, trong khi bản sao lưu theo thời điểm giúp khôi phục về trạng thái trước đó.
+For critical data, test scenarios including: node restarts, mid-write network failures, replica loss, backup restoration, and post-recovery value integrity checks. **Backups** differ from **replicas**: logic bugs or accidental deletions replicate to replicas, whereas point-in-time backups enable restoring prior states.
 
-## 9. Bảo mật và cô lập tenant
+## 9. Security and Tenant Isolation
 
-Key có chứa tenant ID chỉ là **quy ước địa chỉ**. Người dùng thuộc tenant t42 không được tự chọn tenant t43 rồi đọc key tương ứng. Tầng ứng dụng cần lấy tenant identity từ ngữ cảnh xác thực đáng tin cậy, kiểm tra quyền đối với bản ghi và giới hạn chức năng đọc/ghi. Khi backend hỗ trợ, bổ sung quyền truy cập theo phạm vi và tách môi trường sản xuất với thử nghiệm.
+A key containing a tenant ID is only an **addressing convention**. A user in tenant t42 must never be allowed to supply tenant t43 and read its keys. The application layer must derive tenant identity from a trusted auth context, enforce record-level permissions, and restrict read/write operations. When supported by the backend, add scoped access controls and separate production from test environments.
 
-Sử dụng TLS khi có kết nối mạng, xác thực kết nối và quản lý secret ngoài mã nguồn. Mã hóa dữ liệu khi lưu theo yêu cầu tổ chức; tránh ghi toàn bộ key/value nhạy cảm vào log. Đối với dữ liệu có hạn lưu trữ pháp lý, TTL tại một kho chưa chắc giải quyết hết nghĩa vụ xóa tại backup, bản sao hoặc hệ thống downstream.
+Use TLS for network connections, authenticate clients, and manage secrets outside source code. Encrypt data at rest per organizational policy; avoid logging full sensitive keys or values. For data subject to legal retention limits, TTL in a single store may not satisfy deletion obligations across backups, replicas, or downstream systems.
 
-## 10. Hiệu năng, phân vùng và quan sát
+## 10. Performance, Partitioning, and Observability
 
-Các thông số đáng đo bao gồm **p50/p95/p99 latency** cho GET và PUT, lưu lượng request/giây, tỷ lệ hit/miss, số timeout, conflict, kích thước value, memory/disk usage, độ trễ replication và lượng key bị eviction. Chỉ nhìn mức trung bình có thể bỏ sót một nhóm yêu cầu chậm bất thường.
+Metrics worth tracking include **p50/p95/p99 latency** for GET and PUT, requests/second, hit/miss ratios, timeouts, conflicts, value sizes, memory/disk usage, replication lag, and eviction counts. Looking only at averages can hide a tail of abnormally slow requests.
 
-Một số hướng tối ưu phải xuất phát từ đường truy cập thật:
+Optimizations should stem from real access paths:
 
-| Triệu chứng | Nguyên nhân cần điều tra | Hướng cải thiện có điều kiện |
+| Symptom | Causes to Investigate | Conditional Improvements |
 |---|---|---|
-| Nhiều GET nhỏ nhưng chậm | Quá nhiều round trip hoặc pool thiếu kết nối | Multi-get, batching hoặc pipelining nếu backend hỗ trợ; đo lại độ trễ |
-| Một key chịu tải rất cao | Hot key, tranh chấp ghi, một partition quá tải | Phân tán tải đọc, điều chỉnh dữ liệu hoặc cơ chế gom cập nhật |
-| Value ngày càng lớn | Nhồi nhiều thực thể vào một blob | Tách key theo đơn vị truy cập và cập nhật |
-| Cache miss tăng đột ngột | TTL đồng loạt, eviction, lỗi backend | TTL lệch pha, giới hạn tải nạp lại, kiểm tra capacity |
-| Truy vấn theo thuộc tính quá chậm | Phải scan nhiều key/value | Tạo chỉ mục thích hợp hoặc chọn kho dữ liệu hỗ trợ truy vấn đó |
-| Ghi tăng tải không đều | Phân phối khóa lệch hoặc partition nóng | Kiểm tra chiến lược partitioning và khóa sinh tải cao |
+| Many small GETs are slow | Excessive round trips or pool exhaustion | Multi-get, batching, or pipelining if supported; re-measure latency |
+| One key bears extreme load | Hot key, write contention, overloaded partition | Distribute read load, adjust data model, or aggregate updates |
+| Values keep growing | Stuffing many entities into one blob | Split keys by access and update unit |
+| Sudden spike in cache misses | Synchronized TTL expiration, eviction, backend errors | Staggered TTLs, stampede/reload throttling, capacity check |
+| Attribute-based queries too slow | Scanning many key/value entries | Add appropriate index or choose a query-capable store |
+| Uneven write load | Skewed key distribution or hot partition | Inspect partitioning strategy and high-traffic keys |
 
-**Sharding / partitioning** thường dùng hàm ánh xạ từ key đến vùng lưu trữ. Vì thế việc chọn key ảnh hưởng đến cân bằng tải và khả năng truy cập liên quan nhiều key. Phân tán giá trị sang nhiều shard có thể cải thiện throughput, nhưng làm các giao dịch nhiều key phức tạp hơn. Không tự thiết kế lại key chỉ để có chuỗi “ngẫu nhiên” mà chưa kiểm tra chính sách phân vùng của backend.
+**Sharding / partitioning** usually maps keys to storage shards via a function. Key design therefore impacts load balancing and multi-key access. Spreading keys across shards can improve throughput, but makes multi-key operations more complex. Do not redesign keys merely to make them "random" without checking the backend's partitioning policy.
 
-## 11. Khi nào chọn mô hình khóa–giá trị?
+## 11. When to Choose the Key–Value Model?
 
-| Bài toán | Độ phù hợp | Lý do và điều kiện |
+| Problem | Fit | Rationale and Conditions |
 |---|---|---|
-| Session theo session ID | **Cao** | Lookup trực tiếp, TTL rõ ràng; cần chính sách thu hồi và bảo vệ token |
-| Giỏ hàng theo cart ID | **Cao đến trung bình** | Đọc/ghi theo khóa thuận tiện; phải giải quyết lost update và chọn độ bền vững |
-| Trạng thái idempotency theo request ID | **Cao khi thiết kế đúng** | Cần thao tác điều kiện nguyên tử và vòng đời trạng thái hoàn chỉnh |
-| Hồ sơ người dùng chỉ tìm theo user ID | **Cao** | Đường đọc cố định, value thường được lấy nguyên cụm |
-| Danh sách đơn hàng có lọc nhiều điều kiện | **Thấp nếu chỉ có GET(key)** | Cần chỉ mục phụ, sắp xếp, phân trang và nhất quán khi cập nhật |
-| Kế toán, chuyển tiền giữa nhiều tài khoản | **Phụ thuộc backend, thường cần mô hình giao dịch mạnh hơn** | Nhiều bản ghi phải giữ bất biến cùng lúc và có yêu cầu kiểm toán |
+| Session by session ID | **High** | Direct lookup, clear TTL; needs revocation policy and token protection |
+| Cart by cart ID | **High to moderate** | Convenient key read/write; must solve lost updates and choose durability |
+| Idempotency state by request ID | **High when well designed** | Needs atomic conditional operations and complete state lifecycle |
+| User profile looked up only by user ID | **High** | Fixed access path, value typically fetched as a whole |
+| Order list with multi-criteria filtering | **Low with GET(key) only** | Needs secondary indexes, sorting, pagination, and update consistency |
+| Accounting, multi-account transfers | **Backend-dependent; often needs stronger transactions** | Multiple records must preserve invariants together with audit requirements |
 
-Chọn mô hình dựa trên **câu hỏi mà ứng dụng thực sự cần trả lời** và **điều kiện dữ liệu phải giữ đúng**. Một API GET rất nhanh không bù được việc không truy vấn được theo yêu cầu nghiệp vụ hoặc không bảo vệ được cập nhật đồng thời.
+Choose the model based on **the questions the application actually needs to answer** and **the data invariants that must hold**. A blazing-fast GET API cannot compensate for missing query capabilities or unprotected concurrent updates.
 
-## 12. Bài thực hành: thiết kế persistence cho giỏ hàng
+## 12. Practice Exercise: Designing Cart Persistence
 
-Một dịch vụ Java phục vụ nhiều cửa hàng. Mỗi giỏ được xác định bởi **tenantId + cartId**, có danh sách SKU và số lượng, hết hạn sau 30 phút không hoạt động. Hai thiết bị của cùng người dùng có thể cập nhật giỏ đồng thời. Khách hàng không được đọc giỏ của tenant khác.
+A Java service serves multiple stores. Each cart is identified by **tenantId + cartId**, holds a list of SKUs and quantities, and expires after 30 minutes of inactivity. Two devices of the same user may update the cart concurrently. Customers must not read carts of other tenants.
 
-**Yêu cầu thiết kế:**
+**Design tasks:**
 
-1. Đề xuất mẫu key có thể tạo lại chính xác và giải thích cách kiểm tra từng thành phần.
-2. Đề xuất payload có **schemaVersion** và **version**, giải thích khi nào tăng mỗi trường.
-3. Mô tả GET và PUT với TTL; nêu điều gì xảy ra nếu backend không còn key, lỗi kết nối hoặc không giải mã được value.
-4. Chọn cơ chế chống lost update khi hai thiết bị sửa giỏ cùng lúc. Trình bày một tình huống cần retry vì conflict.
-5. Quyết định giỏ là dữ liệu chính hay cache có thể dựng lại; từ đó xác định durability, eviction, backup và cách khôi phục.
-6. Nêu cách đo hiệu năng dưới tải, bao gồm ít nhất p95 cho GET/PUT và các lỗi timeout/conflict.
+1. Propose a key pattern that can be deterministically reconstructed and explain how each component is validated.
+2. Propose a payload containing **schemaVersion** and **version**, explaining when each field increments.
+3. Describe GET and PUT with TTL; state what happens if the backend no longer has the key, hits a connection error, or fails to decode the value.
+4. Select a mechanism to prevent lost updates when two devices edit the cart simultaneously. Walk through a conflict retry scenario.
+5. Decide whether the cart is primary data or rebuildable cache; from that, define durability, eviction, backup, and recovery.
+6. Specify how to measure performance under load, including at least p95 GET/PUT latency and timeout/conflict error metrics.
 
-**Một hướng giải quyết:** dùng key **cart:v1:{tenantId}:{cartId}** với các thành phần đã kiểm tra, value gồm **schemaVersion**, **version** và items, TTL được gia hạn khi lưu thành công. Ghi bằng compare-and-set theo version tại server; nếu thất bại, đọc lại để hợp nhất thay đổi theo luật nghiệp vụ trước khi thử lại có giới hạn. Lấy tenant từ phiên đã xác thực. Nếu giỏ là nguồn dữ liệu chính, chọn backend và cấu hình lưu bền vững tương ứng, không cho eviction tùy ý. Cách giải quyết này vẫn cần kiểm thử race condition, timeout sau ghi, TTL và phục hồi dữ liệu.
+**One solution approach:** use key **cart:v1:{tenantId}:{cartId}** with validated components, a value containing **schemaVersion**, **version**, and items, renewing TTL on successful save. Write using server-side compare-and-set on version; on failure, re-read and merge changes per business rules before bounded retry. Derive tenant from the authenticated session. If the cart is a primary data source, select a backend and durability configuration accordingly and disallow arbitrary eviction. This solution still requires testing race conditions, post-write timeouts, TTL behavior, and data recovery.
 
-### Tự kiểm tra kiến thức
+### Self-Check Questions
 
-- Vì sao biết **customerId** chưa đủ để GET trực tiếp đơn hàng nếu key của đơn được đặt theo **orderId**?
-- Tại sao hai thao tác GET và PUT riêng lẻ thành công vẫn có thể gây mất cập nhật?
-- TTL, eviction và durability khác nhau ở điểm nào?
-- Nếu client timeout khi PUT, vì sao không thể mặc định kết luận rằng server chưa ghi?
-- Khi thêm trường mới vào JSON value, cần làm gì để ứng dụng vẫn đọc được dữ liệu cũ?
+- Why is knowing **customerId** insufficient to directly GET an order if order keys use **orderId**?
+- Why can two individually successful GET and PUT operations still cause a lost update?
+- How do TTL, eviction, and durability differ?
+- If a client times out during PUT, why can you not assume the server did not write the value?
+- When adding a new field to a JSON value, what must be done so the application can still read old data?
 
-Sau bài học, người học cần có khả năng thiết kế key ổn định, mô tả đường truy cập trực tiếp, triển khai cổng persistence trong Java và chỉ ra lúc nào mô hình khóa–giá trị đủ dùng hoặc cần một mô hình/chỉ mục khác.
+After this lesson, learners should be able to design stable keys, describe direct access paths, implement a persistence port in Java, and identify when the key–value model suffices versus when another model or index is required.

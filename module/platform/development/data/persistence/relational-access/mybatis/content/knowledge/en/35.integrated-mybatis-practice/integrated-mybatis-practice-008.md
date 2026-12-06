@@ -1,29 +1,29 @@
-# Thực hiện batch có khóa sinh, lỗi giữa lô và rollback
+# Executing Batches with Generated Keys, Mid-Batch Failures, and Rollback
 
-Bài thực hành này tạo một tác vụ insert bằng `ExecutorType.BATCH`, lấy id do database sinh, chủ động gây lỗi ở giữa một nhóm thực thi và kiểm tra rollback bằng một session độc lập. Mục tiêu không chỉ là bắt được exception mà còn chứng minh dữ liệu nào đã commit, id nào chỉ còn trong bộ nhớ và thời điểm lỗi thực sự xuất hiện.
+This hands-on exercise runs an insert job using `ExecutorType.BATCH`, retrieves database-generated ids, intentionally triggers an error midway through an execution group, and verifies rollback using an independent session. The goal is not merely to catch an exception, but to prove which data committed, which ids only existed in memory, and when the error actually surfaced.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **MYBATIS**. Ví dụ dùng MyBatis thuần, Java và PostgreSQL với JDBC driver hỗ trợ generated key cho cấu hình batch đang thử. Nếu dùng Spring Boot, phải chuyển việc quản lý giao dịch sang MyBatis-Spring một cách nhất quán; không trộn session tự mở trong bài với giao dịch Spring đang quản lý sẵn.
+This exercise belongs to the **Integrated Practice** chapter of the **MYBATIS** module. The example uses plain MyBatis, Java, and PostgreSQL with a JDBC driver supporting generated keys for the tested batch configuration. If using Spring Boot, shift transaction management consistently to MyBatis-Spring; never mix manually opened sessions from this exercise with Spring-managed transactions.
 
-## 1. Hợp đồng cần chứng minh
+## 1. Contract to Prove
 
-Thực hiện ba kịch bản:
+Execute three scenarios:
 
-1. Sáu hàng hợp lệ, flush theo nhóm ba, commit thành công.
-2. Nhóm đầu hợp lệ; nhóm sau có một business key trùng ở giữa; rollback toàn bộ giao dịch.
-3. Các nhóm đã flush thành công nhưng ứng dụng ném lỗi trước commit; rollback vẫn hủy dữ liệu.
+1. Six valid rows, flushed in groups of three, committed successfully.
+2. First group valid; second group has a duplicate business key midway; roll back the entire transaction.
+3. All groups flush successfully, then the application throws an error before commit; rollback still cancels the data.
 
-Các kết luận cần được kiểm tra:
+Conclusions to verify:
 
-- Giá trị trả về của mapper insert trong batch không phải update count cuối cùng để cộng lại.
-- Generated key được kiểm tra sau flush theo khả năng driver, không mặc định có ngay sau enqueue.
-- Flush không phải commit.
-- Rollback dữ liệu không tự đặt các field id Java trở lại null.
-- Sequence/identity không cần trả lại một dãy số liên tục sau rollback.
-- Việc quan sát dữ liệu cuối phải dùng một phạm vi đọc độc lập phù hợp.
+- The mapper insert return value in batch mode is not a final update count to sum up.
+- Generated keys are inspected after flush per driver capability, never assumed available immediately upon enqueue.
+- Flush is not commit.
+- Rolling back data does not reset Java id fields back to null.
+- Sequences/identities are not required to return a contiguous sequence after rollback.
+- Final data observation must use an appropriate independent read scope.
 
-Bài sử dụng một giao dịch cho cả sáu hàng. Thay thành commit từng nhóm là một kịch bản khác, có thể thành công một phần và cần đánh giá riêng.
+This exercise uses one transaction for all six rows. Changing to per-group commits is a different scenario that can partially succeed and must be evaluated separately.
 
-## 2. Schema cho môi trường thử
+## 2. Schema for the Test Environment
 
 ```sql
 CREATE TABLE import_record (
@@ -35,11 +35,11 @@ CREATE TABLE import_record (
 );
 ```
 
-Dùng database/schema thử và dữ liệu tổng hợp. Mỗi lượt tạo một tiền tố business key riêng, chẳng hạn `runA-A`, `runA-B`, để các lượt không vô tình xung đột với nhau.
+Use a test database/schema and synthetic data. Give each run a unique business key prefix, such as `runA-A` and `runA-B`, so runs do not accidentally collide with each other.
 
-Không dựa vào id bắt đầu từ 1 hoặc liên tiếp. Test phải tìm dữ liệu theo business key/run prefix đã biết và đối chiếu id thực sự nhận được.
+Do not rely on ids starting at 1 or being contiguous. Tests must query by known business key/run prefix and match against the actually received ids.
 
-## 3. Đối tượng tham số
+## 3. Parameter Object
 
 ```java
 package com.example.batch;
@@ -72,9 +72,9 @@ public class ImportRow {
 }
 ```
 
-Id ban đầu null. Các object vẫn được caller giữ sau khi tác vụ thất bại để quan sát sự khác nhau giữa trạng thái Java và trạng thái database. Đây là mục đích kiểm thử, không phải khuyến nghị giữ lâu payload của mọi job.
+The id starts as null. Objects are retained by the caller after job failure to observe the divergence between Java state and database state. That is for testing purposes, not a recommendation to retain full payloads in every job.
 
-## 4. Mapper và XML
+## 4. Mapper and XML
 
 Interface:
 
@@ -135,13 +135,13 @@ XML:
 </mapper>
 ```
 
-`keyProperty="item.id"` khớp `@Param("item")`. `keyColumn="id"` chỉ rõ cột generated key cần lấy theo khả năng driver.
+`keyProperty="item.id"` matches `@Param("item")`. `keyColumn="id"` specifies the generated-key column to retrieve per driver capability.
 
-Method đọc chỉ được gọi với danh sách key không rỗng. Test cần loại trùng danh sách key khi so số hàng; dữ liệu lỗi có hai item cùng business key nhưng database không thể có hai hàng cùng khóa unique đó.
+The read method must only be called with a non-empty key list. Tests must deduplicate the key list when comparing row counts; the failure dataset contains two items with the same business key, while the database cannot store two rows with the same unique key.
 
-Không dùng method đọc trong vòng enqueue để kiểm tra tiến độ, vì một query cần thực thi qua database trong executor batch có thể khiến phần ghi đang chờ được flush và làm thay đổi thí nghiệm.
+Do not call the read method inside the enqueue loop to inspect progress, because a query executing against the database inside a batch executor can trigger flushing of pending writes and alter the experiment.
 
-## 5. Hàm chạy một giao dịch batch
+## 5. Function Running One Batch Transaction
 
 ```java
 import java.sql.Statement;
@@ -167,7 +167,7 @@ public List<Integer> insertInOneTransaction(
             int pending = 0;
 
             for (ImportRow row : rows) {
-                // Không cộng giá trị trả về để suy ra số hàng đã ghi.
+                // Do not sum the return value to infer how many rows were written.
                 mapper.insert(row);
                 pending++;
                 if (pending == flushSize) {
@@ -214,19 +214,19 @@ private static void inspectFlush(
 }
 ```
 
-`sqlSessionFactory` là dependency đã được cung cấp. Ví dụ dùng `List.copyOf`, cần phiên bản Java tương ứng.
+`sqlSessionFactory` is an injected/provided dependency. The example uses `List.copyOf`, requiring a corresponding Java version.
 
-Hàm hỗ trợ quan sát kích thước nhóm khi flush trả về bình thường. Nếu driver ném lỗi trong flush, không giả định có đầy đủ `BatchResult` cho nhóm lỗi hoặc mọi phần tử.
+The helper observes group sizes when flush returns normally. If the driver throws during flush, do not assume full `BatchResult` entries exist for the failed group or every element.
 
-`SUCCESS_NO_INFO` là một kết quả hợp lệ về thành công không có số hàng cụ thể. Hàm không cộng các count đó thành một tổng chính xác. Trong bài, số hàng và mapping id được kiểm tra bằng dữ liệu sau commit.
+`SUCCESS_NO_INFO` is a valid result indicating success without a specific row count. The function does not sum those counts into an exact total. In this exercise, row counts and id mapping are verified against post-commit data.
 
-Đoạn catch giữ lỗi rollback dưới dạng suppressed để không làm mất lỗi gốc. Nó không biến mọi sự cố commit/mất mạng thành rollback đã được xác nhận. Các kịch bản chính của bài dùng lỗi dữ liệu hoặc lỗi ứng dụng với kết nối còn hoạt động; tình huống mất phản hồi commit được thảo luận riêng.
+The catch block attaches rollback errors as suppressed exceptions so the original error is not lost. It does not turn every commit failure or network drop into a confirmed rollback. The main scenarios in this exercise use data errors or application errors while the connection remains alive; losing a commit response is discussed separately.
 
-Đóng session sau commit cũng là một giai đoạn riêng: nếu tài nguyên báo lỗi khi đóng sau khi commit đã được xác nhận, lỗi đóng không tự làm giao dịch quay lại trạng thái chưa commit.
+Closing the session after commit is also a separate phase: if a resource fails to close after commit was already confirmed, the close error does not automatically revert the transaction to uncommitted.
 
-## 6. Kịch bản A: thành công và đối chiếu generated key
+## 6. Scenario A: Success and Generated Key Reconciliation
 
-Dữ liệu:
+Data:
 
 ```java
 List<ImportRow> rows = List.of(
@@ -241,14 +241,14 @@ List<ImportRow> rows = List.of(
 List<Integer> groups = insertInOneTransaction(rows, 3, false);
 ```
 
-Sau khi hàm trả về bình thường:
+After the function returns normally:
 
-1. Sáu row có id khác null theo generated key của driver đang thử.
-2. Id được đối chiếu với đúng business key trong database, không chỉ kiểm tra tổng số id.
-3. Session đọc mới thấy đúng sáu hàng và amount mong muốn.
-4. Không yêu cầu id liên tiếp.
+1. All six rows have non-null ids per the tested driver's generated-key support.
+2. Each id matches the right business key in the database, rather than checking only the count of ids.
+3. A fresh read session sees all six rows and the expected amounts.
+4. Contiguous ids are not required.
 
-Đọc xác minh bằng session độc lập:
+Independent-session verification:
 
 ```java
 List<String> keys = rows.stream()
@@ -263,20 +263,20 @@ try (SqlSession verification = sqlSessionFactory.openSession()) {
 }
 ```
 
-Dùng map theo business key để đối chiếu `row.id` với `stored.id`, vì query đọc có thứ tự business key chứ không phải một cam kết theo thứ tự list đầu vào.
+Use a map keyed by business key to compare `row.id` with `stored.id`, since the read query orders by business key rather than promising input list order.
 
-Nếu key không được gán đúng hoặc thiếu, kiểm tra khả năng driver, cấu hình generated key và tổ hợp batch thực tế. Không tiếp tục đánh giá lỗi/rollback dựa trên giả định generated key đã hoạt động.
+If keys are missing or mapped incorrectly, check driver capabilities, generated-key configuration, and the actual batch setup. Do not proceed to evaluate failure/rollback scenarios assuming generated keys already work.
 
-## 7. Kịch bản B: lỗi ở giữa nhóm thứ hai
+## 7. Scenario B: Failure Midway Through the Second Group
 
-Chuẩn bị sáu item:
+Prepare six items:
 
 ```text
-Nhóm 1: runB-A, runB-B, runB-C
-Nhóm 2: runB-D, runB-B, runB-E
+Group 1: runB-A, runB-B, runB-C
+Group 2: runB-D, runB-B, runB-E
 ```
 
-Item thứ hai của nhóm 2 trùng business key với nhóm 1 đã flush trong cùng giao dịch.
+The second item of group 2 duplicates a business key from group 1 already flushed in the same transaction.
 
 ```java
 List<ImportRow> rows = List.of(
@@ -288,129 +288,129 @@ List<ImportRow> rows = List.of(
     new ImportRow("runB-E", new BigDecimal("60.00"))
 );
 
-// Trong test: kỳ vọng lời gọi ném ngoại lệ.
+// In test: expect the call to throw an exception.
 insertInOneTransaction(rows, 3, false);
 ```
 
-Kiểm tra sau khi bắt lỗi ở test:
+Checks after catching the exception in the test:
 
-- Có lỗi trong đường flush/JDBC liên quan unique constraint.
-- Ba item đầu có thể đã được gán generated key từ lần flush đầu thành công; trong cấu hình đã xác nhận ở kịch bản A, hãy kiểm tra điều này.
-- Không đặt yêu cầu cứng về key của các item nhóm 2, vì driver và đường lỗi có thể không trả/ánh xạ key như lần thành công.
-- Session độc lập đọc theo các key `runB-*` không thấy hàng nào của giao dịch sau rollback thành công.
-- Các id còn trong ba object đầu không chứng minh dữ liệu vẫn tồn tại.
+- There is an error on the flush/JDBC path related to the unique constraint.
+- The first three items may already have been assigned generated keys from the first successful flush; in the configuration confirmed in Scenario A, verify this.
+- Do not place rigid assertions on the keys of group 2 items, because the driver and error path may not return or map keys as in a successful flush.
+- An independent session querying `runB-*` keys sees zero rows from the transaction after successful rollback.
+- Remaining ids on the first three Java objects do not prove the data still exists.
 
-Driver có thể báo dừng hoặc thông tin thất bại khác nhau trong batch. Không mặc định `runB-D` đã có tác dụng commit chỉ vì nó đứng trước item trùng trong nhóm.
+Drivers vary in how they abort or report per-element failure in a batch. Do not assume `runB-D` had any committed effect merely because it preceded the duplicate item in the group.
 
-Với PostgreSQL, sau lỗi statement trong giao dịch, nhiều thao tác tiếp theo có thể bị từ chối cho đến khi rollback. Không dùng một SELECT trong chính giao dịch lỗi để suy ra trạng thái dữ liệu cuối.
+With PostgreSQL, after a statement error inside a transaction, subsequent operations are typically rejected until rollback. Never use a SELECT inside the failed transaction itself to infer final data state.
 
-## 8. Kịch bản C: flush thành công rồi lỗi trước commit
+## 8. Scenario C: Successful Flush Followed by Failure Before Commit
 
-Dùng sáu key hợp lệ mới, chẳng hạn `runC-A` đến `runC-F`:
+Use six fresh valid keys, such as `runC-A` through `runC-F`:
 
 ```java
 insertInOneTransaction(rowsForRunC, 3, true);
 ```
 
-Kỳ vọng:
+Expected:
 
-1. Các lần flush hoàn tất, generated key đã có theo cấu hình thành công.
-2. `Synthetic pre-commit failure` được ném.
-3. Catch gọi rollback.
-4. Session xác minh mới không thấy các hàng `runC-*`.
-5. Các object Java vẫn có thể giữ id đã được gán.
+1. Both flushes complete and generated keys are populated per the successful configuration.
+2. `Synthetic pre-commit failure` is thrown.
+3. The catch block calls rollback.
+4. A fresh verification session sees zero `runC-*` rows.
+5. Java objects may still hold their assigned ids.
 
-Kịch bản này tách rõ hai sự kiện: database đã thực thi INSERT trong giao dịch và database đã commit giao dịch. Nó giúp phát hiện code gọi `commit()` bên trong mỗi nhóm hoặc cấu hình autocommit ngoài ý muốn.
+This scenario cleanly separates two events: the database executing INSERT inside a transaction and the database committing the transaction. It catches code that calls `commit()` per group or has unintended autocommit settings.
 
-Nếu một nhóm vẫn tồn tại sau bài thử rollback, kiểm tra ranh giới giao dịch, session/factory đang dùng và dữ liệu có phải được tạo từ lượt khác không. Không chỉ xóa hàng rồi bỏ qua nguyên nhân.
+If a group still persists after the rollback test, inspect transaction boundaries, the active session/factory, and whether the rows came from an earlier run. Do not merely delete the rows and ignore the root cause.
 
-## 9. Quan sát chuỗi lỗi và update counts
+## 9. Observing Exception Chains and Update Counts
 
-Khi lỗi batch, thu thông tin:
+When a batch fails, capture:
 
 ```text
-run/chunk/attempt định danh
-phase: enqueue, flush, commit hay close
+run/chunk/attempt identifier
+phase: enqueue, flush, commit, or close
 mapped statement
-số item đã đưa vào nhóm và các lần flush trước
-loại ngoại lệ
-SQLState, vendor code và constraint khi có
-trạng thái rollback được biết đến
+items enqueued in the group and prior flushes
+exception type
+SQLState, vendor code, and constraint if available
+known rollback status
 ```
 
-Đọc `BatchExecutorException`, cause `BatchUpdateException` và `SQLException.getNextException()` nếu có. Một thông báo ngoài cùng như “Error flushing statements” chưa đủ để biết lỗi unique, kiểu dữ liệu hay kết nối.
+Inspect `BatchExecutorException`, cause `BatchUpdateException`, and `SQLException.getNextException()` if present. A top-level message like "Error flushing statements" is insufficient to distinguish a unique constraint violation from a data-type or connection failure.
 
-Nhớ rằng update counts thuộc một nhóm statement theo thứ tự tham số của nhóm. Khi có nhiều SQL động hoặc mapper xen kẽ, chỉ số trong mảng không tự là chỉ số của toàn list nghiệp vụ.
+Remember that update counts belong to one statement group ordered by that group's parameters. When dynamic SQL or interleaved mappers are involved, an array index does not automatically equal the index in the overall business list.
 
-Không suy tổng số hàng commit từ:
+Never infer committed row count from:
 
-- Giá trị trả ngay của `mapper.insert()`.
-- Số phần tử đã enqueue.
-- Số nhóm flush thành công trước lỗi.
-- Số id đã được gán trong Java.
+- Immediate return values of `mapper.insert()`.
+- Count of enqueued items.
+- Number of successful flush groups before failure.
+- Number of ids populated in Java.
 
-Bằng chứng commit cần đến từ kết quả giao dịch và kiểm chứng phù hợp, không chỉ các trạng thái trung gian.
+Proof of commit must come from the transaction outcome and proper verification, not intermediate state.
 
-## 10. Vì sao id không nên được tái sử dụng mù quáng sau lỗi?
+## 10. Why Ids Should Not Be Blindly Reused After Failure
 
-Generated key được gán vào object là thay đổi bộ nhớ Java. Rollback JDBC không quản lý heap để phục hồi các field đó.
+Assigning a generated key into an object is a Java heap mutation. JDBC rollback does not manage the heap to revert those fields.
 
-Sau một lần thất bại, ứng dụng nên loại bỏ hoặc tái tạo command/object theo hợp đồng retry, đồng thời xác định kết quả database. Trong bài, object được giữ để quan sát; không coi id còn lại là một bản ghi hợp lệ để tạo dữ liệu con.
+After a failure, the application should discard or reconstruct commands/objects per its retry contract while establishing the true database outcome. In this exercise, objects are kept for observation; never treat leftover ids as valid persisted records for creating child data.
 
-Sequence/identity có thể tiêu thụ giá trị dù giao dịch rollback. Khoảng trống trong dãy id không phải bằng chứng mất dữ liệu và không cần được “lấp lại” để bài kiểm thử PASS.
+Sequences/identities can consume values even when transactions roll back. Gaps in id sequences are not proof of lost data and must not be "filled in" just to make a test PASS.
 
-Đừng chuyển sang tự cấp lại id cũ chỉ để có dãy số đẹp. Định danh nghiệp vụ và yêu cầu thứ tự liên tục, nếu có, cần thiết kế riêng với cơ chế phù hợp.
+Do not switch to manually reusing old ids just for pretty numbering. Business identifiers and gapless numbering requirements, if any, must be designed separately with an appropriate mechanism.
 
-## 11. Biến thể Spring Boot: giữ một chủ sở hữu giao dịch
+## 11. Spring Boot Variant: Keeping One Transaction Owner
 
-Nếu triển khai bài qua MyBatis-Spring:
+If implementing this exercise with MyBatis-Spring:
 
-- Gắn mapper vào factory/template dùng BATCH phù hợp.
-- Đặt toàn bộ tác vụ trong phạm vi giao dịch Spring cần thiết.
-- Dùng cơ chế flush qua API được quản lý phù hợp project.
-- Không gọi `commit()`/`rollback()` thủ công trên `SqlSessionTemplate`.
-- Không đổi executor type giữa chừng trong session giao dịch đang được quản lý.
+- Bind the mapper to a suitable BATCH-configured factory/template.
+- Wrap the entire job inside the required Spring transaction scope.
+- Flush via the project-appropriate managed API.
+- Never call `commit()`/`rollback()` manually on `SqlSessionTemplate`.
+- Never switch executor types midway within an actively managed transactional session.
 
-Nếu exception bị bắt rồi nuốt bên trong method giao dịch, transaction manager có thể không nhận đúng tín hiệu rollback theo thiết kế. Cần cho lỗi lan ra hoặc đánh dấu rollback theo quy tắc framework mà ứng dụng lựa chọn.
+If an exception is caught and swallowed inside a transactional method, the transaction manager may not receive the expected rollback signal. Let errors propagate or mark rollback according to your chosen framework rules.
 
-Một test luôn có giao dịch bao ngoài và rollback cuối test có thể che việc service đã/không commit như production. Kịch bản xác minh nên đọc ngoài phạm vi ghi và phản ánh đúng ranh giới thực tế.
+A test wrapped in an outer transaction that rolls back at the end can mask whether the service actually commits or not in production. Verification scenarios should read outside the write boundary and reflect real boundaries.
 
-## 12. Phân biệt lỗi trong bài với kết quả commit chưa xác định
+## 12. Distinguishing Failures in This Exercise from Indeterminate Commit Outcomes
 
-Các kịch bản B/C kiểm tra rollback khi kết nối còn hoạt động. Mất kết nối trong lúc commit là một lớp tình huống khác:
+Scenarios B and C test rollback while the connection remains active. Losing the connection during commit is a different class of failure:
 
 ```text
-client gửi commit
-server có thể đã commit
-client mất kết nối trước khi nhận kết quả
+client sends commit
+server may have committed
+client loses connection before receiving outcome
 ```
 
-Gọi rollback sau đó không tự chứng minh giao dịch chưa commit. Cần phân loại kết quả chưa xác định và dùng khóa nghiệp vụ/idempotency hoặc receipt cùng giao dịch để đối soát trước khi chạy lại.
+Calling rollback afterward does not prove the transaction did not commit. Classify outcomes as indeterminate and use business keys/idempotency or a same-transaction receipt to reconcile before retrying.
 
-Vì `business_key` có unique constraint, retry nguyên dữ liệu có thể gặp trùng nếu lần trước đã commit. Tuy nhiên, gặp lỗi unique không đủ để coi mọi item đã được xử lý đúng; phải so nội dung theo hợp đồng.
+Because `business_key` has a unique constraint, retrying the exact same payload might hit a duplicate error if the prior attempt committed. However, seeing a unique error is not enough to assume every item was processed identically; verify contents against the contract.
 
-Không mở rộng kết luận “rollback test đã PASS” thành cam kết mọi lỗi mạng đều có thể xử lý bằng retry toàn lô.
+Do not extrapolate "rollback tests PASSED" into a guarantee that all network errors can safely be handled by retrying the whole batch.
 
-## 13. Ma trận kết quả cần ghi
+## 13. Result Matrix to Record
 
-| Kịch bản | Flush trước lỗi | Commit xác nhận | Dữ liệu từ session mới | Id Java |
+| Scenario | Flushes before failure | Confirmed commit | Fresh-session query | Java Ids |
 | --- | --- | --- | --- | --- |
-| A: hợp lệ | Thành công | Có | Đủ sáu hàng | Khớp hàng tương ứng |
-| B: unique ở nhóm 2 | Nhóm 1 thành công; nhóm 2 lỗi | Không | Không có hàng sau rollback thành công | Có thể còn key nhóm 1 |
-| C: lỗi ứng dụng sau flush | Các nhóm thành công | Không | Không có hàng sau rollback thành công | Có thể còn đầy đủ key |
+| A: valid | Succeeded | Yes | All six rows | Match corresponding rows |
+| B: unique in group 2 | Group 1 succeeded; group 2 failed | No | Zero rows after successful rollback | Group 1 keys may remain |
+| C: app error after flush | All groups succeeded | No | Zero rows after successful rollback | Full keys may remain |
 
-Ghi thêm phiên bản driver, tùy chọn batch/generated key và cấu hình database thực tế. Một cấu hình driver khác có thể cho thông tin lỗi/update count khác dù tính nguyên tử giao dịch vẫn được giữ.
+Also note driver version, batch/generated-key options, and actual database settings. A different driver configuration may report different error details or update counts even while transaction atomicity holds.
 
-Không điền PASS khi chỉ nhìn thấy exception mong đợi. Mỗi dòng cần bằng chứng từ cả lỗi, object Java và dữ liệu kiểm chứng.
+Do not mark PASS merely upon seeing the expected exception. Every row needs evidence from the error, Java objects, and verification reads.
 
-## 14. Điều kiện hoàn thành
+## 14. Completion Criteria
 
-1. XML dùng `@Param`, generated key và result map nhất quán.
-2. Batch chạy với autocommit tắt và một ranh giới giao dịch cho cả lô.
-3. Kịch bản thành công đối chiếu từng key với đúng business key.
-4. Lỗi giữa nhóm được quan sát tại flush mà không dự đoán sai số hàng commit.
-5. Rollback được kiểm tra bằng session độc lập trên dữ liệu thử.
-6. Test chứng minh key trong Java và dữ liệu database có vòng đời khác nhau.
-7. Luồng xử lý giữ cause và phân biệt commit chưa xác định với rollback đã kiểm chứng.
+1. XML uses `@Param`, generated keys, and resultMap consistently.
+2. Batch executes with autocommit disabled and a single transaction boundary for the whole batch.
+3. The success scenario reconciles each key with the exact business key.
+4. Mid-group failure is observed at flush without mispredicting committed row counts.
+5. Rollback is verified via an independent session on test data.
+6. Tests demonstrate that Java keys and database state have separate lifecycles.
+7. Error handling preserves causes and distinguishes indeterminate commits from confirmed rollbacks.
 
-Batch có khóa sinh hoạt động đúng khi ứng dụng hiểu rõ thời điểm enqueue, flush và commit. Bài thực hành hoàn tất khi những thời điểm đó được chứng minh bằng dữ liệu, thay vì được suy ra từ một giá trị trả về của mapper hoặc một id khác null.
+Key-generating batches work reliably when the application clearly understands enqueue, flush, and commit timing. This exercise is complete when those points in time are proven with data rather than inferred from a mapper return value or a non-null id.

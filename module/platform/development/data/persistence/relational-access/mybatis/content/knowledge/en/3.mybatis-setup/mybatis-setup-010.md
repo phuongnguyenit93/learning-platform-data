@@ -1,48 +1,48 @@
-# Kiểm chứng SQL, tham số và dữ liệu trả về của luồng tối thiểu
+# Verifying SQL, Parameters, and Returned Data of the Minimal Flow
 
-## 1. Luồng tối thiểu cần chứng minh điều gì?
+## 1. What Must the Minimal Flow Prove?
 
-Ứng dụng khởi động thành công chưa chứng minh rằng một lời gọi Mapper đã chạy đúng. Có thể XML đã được nạp nhưng câu SQL truy cập sai bảng, tham số bị đảo vị trí hoặc cột kết quả không được đưa vào thuộc tính Java mong muốn.
+An application starting without errors does not prove a Mapper call works properly. XML might have loaded while the SQL queries the wrong table, parameters sit in swapped positions, or result columns fail to populate the intended Java properties.
 
-Trong chương **Thiết lập** của module **MYBATIS**, kiểm chứng luồng tối thiểu là kiểm tra một đường đi nhỏ nhưng đầy đủ: gọi Mapper, tạo SQL, gán tham số JDBC, thực thi trên dữ liệu biết trước và đối chiếu kết quả Java.
+In the **Setup** chapter of the **MYBATIS** module, verifying the minimal flow means testing a small yet complete path: invoke Mapper, generate SQL, bind JDBC parameters, execute against predetermined data, and compare Java results.
 
-MyBatis giúp ứng dụng chủ động viết SQL và ánh xạ tham số, kết quả nhất quán. Vì ứng dụng sở hữu SQL, việc kiểm chứng phải bao gồm cả câu lệnh lẫn phần ánh xạ, thay vì chỉ xác nhận có một object khác `null` được trả về.
+MyBatis lets the application actively write SQL and map parameters and results consistently. Because the application owns the SQL, verification must cover both the statement and the mapping, rather than merely checking that a non-`null` object came back.
 
-Bài học tập trung vào ba câu hỏi:
+This lesson centers on three questions:
 
-1. **SQL:** statement nào thực sự được gọi và điều kiện truy vấn có đúng không?
-2. **Tham số:** giá trị nào được gán vào từng placeholder, với kiểu dữ liệu nào?
-3. **Kết quả:** hàng nào được chọn và từng cột được chuyển thành thuộc tính Java ra sao?
+1. **SQL:** which statement actually runs and are query predicates correct?
+2. **Parameters:** which values bind to each placeholder, and with what data types?
+3. **Results:** which rows are selected and how does each column populate Java properties?
 
 ```mermaid
 flowchart LR
-    A[Dữ liệu mẫu biết trước] --> B[Cơ sở dữ liệu kiểm tra]
-    C[Lời gọi Mapper với đầu vào cố định] --> D[SQL và parameter mapping]
-    D --> E[JDBC thực thi]
+    A[Predetermined sample data] --> B[Test database]
+    C[Mapper call with fixed input] --> D[SQL and parameter mapping]
+    D --> E[JDBC execution]
     B --> E
     E --> F[ResultSet]
-    F --> G[Đối tượng Java]
-    G --> H[Đối chiếu từng giá trị mong đợi]
+    F --> G[Java object]
+    G --> H[Compare each expected value]
 ```
 
-## 2. Chọn một truy vấn nhỏ nhưng có giá trị kiểm chứng
+## 2. Choosing a Small Query with High Verification Value
 
-Dùng truy vấn tìm khách hàng theo email và trạng thái hoạt động. Ví dụ này đủ nhỏ để quan sát nhưng vẫn kiểm tra được:
+Use a query finding a customer by email and active status. This example is small enough to inspect yet still tests:
 
-- Hai tham số có tên và kiểu khác nhau.
-- Giá trị chuỗi được gán qua `#{...}`.
-- Điều kiện trạng thái thực sự có tác dụng.
-- Tên cột `display_name` được ánh xạ sang `displayName`.
-- Chuỗi tiếng Việt được đọc đúng.
-- Giá trị SQL `NULL` và trường hợp không có hàng được phân biệt.
+- Two parameters with different names and types.
+- String values bound via `#{...}`.
+- Whether the status filter actually takes effect.
+- Mapping column `display_name` to `displayName`.
+- Accurate reading of Vietnamese strings.
+- Distinguishing SQL `NULL` values from missing rows.
 
-Ví dụ dùng MyBatis thuần và H2 trong bộ nhớ để mô tả một đường chạy độc lập. Các phụ thuộc cần có là MyBatis và JDBC driver H2, với phiên bản do dự án quản lý.
+The example uses plain MyBatis and in-memory H2 to illustrate a self-contained execution path. Required dependencies are MyBatis and the H2 JDBC driver, with versions managed by your project.
 
-Khi đích triển khai là PostgreSQL, MySQL hoặc hệ quản trị khác, cần chạy thêm kiểm tra trên hệ quản trị tương ứng. H2 giúp kiểm tra đường đi cơ bản; nó không chứng minh mọi cú pháp và hành vi của cơ sở dữ liệu sản xuất đều tương đương.
+When the deployment target is PostgreSQL, MySQL, or another DBMS, run additional checks on that DBMS. H2 verifies the basic path; it does not prove every syntax detail and behavior of the production database are equivalent.
 
-## 3. Chuẩn bị dữ liệu có kết quả mong đợi rõ ràng
+## 3. Preparing Data with Unambiguous Expected Results
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE customer (
@@ -62,24 +62,24 @@ INSERT INTO customer (id, email, display_name, active)
 VALUES (103, 'an@example.test', NULL, TRUE);
 ```
 
-Bảng kết quả mong đợi:
+Expected results table:
 
-| Email đầu vào | Active đầu vào | Kết quả mong đợi |
+| Input Email | Input Active | Expected Result |
 | --- | --- | --- |
-| `lan@example.test` | `true` | Khách hàng `101`, tên `Lan Nguyễn`, active `true` |
-| `lan@example.test` | `false` | Không có hàng |
-| `minh@example.test` | `false` | Khách hàng `102`, tên `Minh Trần`, active `false` |
-| `an@example.test` | `true` | Khách hàng `103`, `displayName=null` |
-| `missing@example.test` | `true` | Không có hàng |
-| `x' OR '1'='1` | `true` | Không có hàng; đầu vào vẫn là một giá trị chuỗi |
+| `lan@example.test` | `true` | Customer `101`, name `Lan Nguyễn`, active `true` |
+| `lan@example.test` | `false` | No rows |
+| `minh@example.test` | `false` | Customer `102`, name `Minh Trần`, active `false` |
+| `an@example.test` | `true` | Customer `103`, `displayName=null` |
+| `missing@example.test` | `true` | No rows |
+| `x' OR '1'='1` | `true` | No rows; input remains a string value |
 
-Dữ liệu được chọn để phát hiện lỗi, không chỉ tạo một trường hợp thành công. Nếu chỉ có một hàng active, rất khó phát hiện câu SQL đã quên điều kiện `active`.
+Data is chosen to expose defects, not merely produce one passing case. If there were only one active row, noticing that SQL forgot the `active` predicate would be hard.
 
-Ràng buộc `UNIQUE(email)` giúp lời gọi trả về một khách hàng có hợp đồng rõ ràng. Không thêm `LIMIT 1` chỉ để che việc truy vấn vốn có thể trả về nhiều hàng ngoài dự kiến.
+The `UNIQUE(email)` constraint gives a clear contract for returning a single customer. Do not add `LIMIT 1` merely to mask a query that might unexpectedly return multiple rows.
 
-## 4. Khai báo đối tượng kết quả và Mapper
+## 4. Declaring the Result Object and Mapper
 
-### 4.1. Đối tượng Java
+### 4.1. Java Object
 
 ```java
 package com.example.domain;
@@ -124,11 +124,11 @@ public class Customer {
 }
 ```
 
-Lớp không khai báo constructor riêng nên có constructor không tham số mặc định. Các setter cho phép MyBatis gán giá trị trong mô hình JavaBean của ví dụ.
+The class declares no custom constructor, so it has a default no-arg constructor. Setters let MyBatis assign values in the example's JavaBean model.
 
-Dùng `Long` và `Boolean` giúp phép kiểm tra nhìn thấy trạng thái `null` nếu thuộc tính chưa được ánh xạ, thay vì vô tình chấp nhận giá trị mặc định như `0` hoặc `false` của kiểu nguyên thủy.
+Using `Long` and `Boolean` lets checks observe `null` if a property fails to map, rather than accidentally accepting primitive defaults like `0` or `false`.
 
-### 4.2. Mapper interface
+### 4.2. Mapper Interface
 
 ```java
 package com.example.persistence;
@@ -144,11 +144,11 @@ public interface CustomerMapper {
 }
 ```
 
-Hai annotation `@Param` thiết lập tên dùng trong XML. Nhờ đó, `#{email}` và `#{active}` không phụ thuộc vào tên tham số có được lưu trong bytecode theo cấu hình biên dịch hay không.
+Both `@Param` annotations establish the names used in XML. Thus, `#{email}` and `#{active}` do not depend on whether parameter names are retained in bytecode by compiler flags.
 
 ### 4.3. Mapper XML
 
-Đặt tài nguyên ở `mapper/CustomerMapper.xml` từ gốc classpath:
+Place the resource at `mapper/CustomerMapper.xml` from the classpath root:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -174,21 +174,21 @@ Hai annotation `@Param` thiết lập tên dùng trong XML. Nhờ đó, `#{email
 </mapper>
 ```
 
-Ví dụ dùng `resultMap` tường minh và tắt ánh xạ tự động riêng cho map này. Vì thế, nếu thiếu khai báo ánh xạ một thuộc tính, phép kiểm tra giá trị có thể phát hiện trực tiếp mà không được một quy tắc tự động khác bù vào.
+The example uses an explicit `resultMap` and disables auto-mapping specifically for this map. Consequently, if mapping a property is omitted, value checks catch it directly without another automatic rule compensating.
 
-Khai báo `jdbcType` diễn đạt loại JDBC mong muốn trong ví dụ. Nó không thay thế việc chọn kiểu Java phù hợp hoặc một TypeHandler tùy chỉnh khi miền dữ liệu cần quy tắc chuyển đổi riêng.
+Specifying `jdbcType` expresses the intended JDBC type in this example. It does not replace choosing the right Java type or a custom `TypeHandler` when the domain requires special conversion rules.
 
-Statement đầy đủ có định danh:
+The full statement has identifier:
 
 ```text
 com.example.persistence.CustomerMapper.findByEmailAndActive
 ```
 
-Cần kiểm tra đồng thời namespace, tên phương thức và `id` của statement khi lời gọi không tìm thấy SQL tương ứng.
+Check the namespace, method name, and statement `id` together when a call fails to find matching SQL.
 
-## 5. Cấu hình luồng kiểm tra và bật quan sát SQL
+## 5. Configuring the Verification Flow and Enabling SQL Logging
 
-Tài nguyên `mybatis-config.xml`:
+Resource `mybatis-config.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -220,21 +220,21 @@ Tài nguyên `mybatis-config.xml`:
 </configuration>
 ```
 
-`STDOUT_LOGGING` giúp quan sát trong chương trình minh họa mà không phải cấu hình thêm backend log. Với ứng dụng thật, dùng hệ thống log của dự án và chỉ bật mức chi tiết trong phạm vi cần thiết.
+`STDOUT_LOGGING` enables observation in this illustrative program without extra logging backend configuration. In real applications, use your project's logging system and enable verbose levels only where needed.
 
-`localCacheScope=STATEMENT` làm giảm việc tái sử dụng local cache giữa các truy vấn độc lập của ví dụ. Mapper cũng không khai báo cache cấp hai. Mục tiêu là làm đường đi tới JDBC dễ quan sát, không phải đề xuất thay toàn bộ thiết lập cache của ứng dụng đang vận hành.
+`localCacheScope=STATEMENT` limits local cache reuse across independent queries in the example. The Mapper also declares no second-level cache. The aim is keeping the path to JDBC easy to observe, not suggesting you alter cache settings across a production application.
 
-Thông tin H2 và mật khẩu rỗng chỉ phục vụ cơ sở dữ liệu trong bộ nhớ của bài học. Không dùng chúng làm mẫu thông tin xác thực cho một cơ sở dữ liệu được công khai.
+H2 credentials and empty password apply solely to this lesson's in-memory database. Do not treat them as an authentication template for an exposed database.
 
-## 6. Đọc log theo ba lớp bằng chứng
+## 6. Reading Logs Across Three Layers of Evidence
 
-Với lời gọi:
+Given the call:
 
 ```java
 mapper.findByEmailAndActive("lan@example.test", true);
 ```
 
-Log có thể có dạng minh họa sau; định dạng chi tiết phụ thuộc cơ chế log và driver:
+Logs may appear in this illustrative form; exact formatting depends on the logging backend and driver:
 
 ```text
 ==> Preparing: SELECT id, email, display_name, active FROM customer WHERE email = ? AND active = ?
@@ -244,42 +244,42 @@ Log có thể có dạng minh họa sau; định dạng chi tiết phụ thuộc
 <== Total: 1
 ```
 
-### 6.1. Preparing: cấu trúc SQL
+### 6.1. Preparing: SQL Structure
 
-Dòng `Preparing` cho biết SQL được chuẩn bị. Cần kiểm tra:
+The `Preparing` line shows the prepared SQL. Check:
 
-- Bảng được truy cập có đúng không.
-- Các cột được chọn có đủ cho object kết quả không.
-- Điều kiện lọc có đủ `email` và `active` không.
-- Có join, sắp xếp hoặc giới hạn ngoài dự kiến không.
-- Với SQL động, nhánh điều kiện có thực sự xuất hiện theo đầu vào không.
+- Is the right table queried?
+- Are all columns needed for the result object selected?
+- Are both `email` and `active` predicates present?
+- Are there unexpected joins, sorting, or limits?
+- With dynamic SQL, did conditional branches appear as expected for the inputs?
 
-MyBatis không bắt buộc log một chuỗi SQL đã chèn trực tiếp mọi giá trị. Prepared statement sử dụng SQL với placeholder và các thao tác gán tham số riêng biệt.
+MyBatis does not necessarily log a SQL string with every value interpolated inline. Prepared statements use SQL with placeholders and separate parameter-binding steps.
 
-### 6.2. Parameters: giá trị theo vị trí
+### 6.2. Parameters: Positional Values
 
-Với SQL mẫu, thứ tự gán là:
+For the sample SQL, binding order is:
 
-| Vị trí JDBC | Biểu thức trong XML | Giá trị mẫu | Kiểu Java được quan sát |
+| JDBC Position | Expression in XML | Sample Value | Observed Java Type |
 | --- | --- | --- | --- |
 | 1 | `#{email, jdbcType=VARCHAR}` | `lan@example.test` | `String` |
-| 2 | `#{active, jdbcType=BOOLEAN}` | `true` | `Boolean` sau boxing |
+| 2 | `#{active, jdbcType=BOOLEAN}` | `true` | `Boolean` after boxing |
 
-Thứ tự placeholder được quyết định bởi vị trí biểu thức tham số trong SQL được tạo. Không suy ra vị trí gán chỉ từ thứ tự phương thức nhận tham số hoặc thứ tự key trong một `Map` của ứng dụng.
+Placeholder order is determined by the position of parameter expressions in the generated SQL. Do not deduce binding order solely from method parameter order or key iteration order in an application `Map`.
 
-Tên và kiểu in trong log hỗ trợ chẩn đoán, nhưng không thay thế toàn bộ hợp đồng chuyển đổi của driver. Với ngày giờ, múi giờ, số thập phân hoặc kiểu tùy chỉnh, phải kiểm tra cả giá trị thực tế được lưu/đọc và TypeHandler liên quan.
+Logged names and types aid diagnosis, yet do not replace the driver's full conversion contract. For dates/times, time zones, decimals, or custom types, verify both actual stored/read values and relevant `TypeHandler`s.
 
-### 6.3. Columns, Row, Total: dữ liệu đã đọc
+### 6.3. Columns, Row, Total: Data Read
 
-Log kết quả cho biết các cột và hàng xuất hiện khi JDBC đọc dữ liệu. Tuy nhiên, nhìn thấy `DISPLAY_NAME` trong `ResultSet` chưa chứng minh `customer.getDisplayName()` đã nhận đúng giá trị.
+Result logs show the columns and rows observed when JDBC reads data. However, seeing `DISPLAY_NAME` in the `ResultSet` does not prove `customer.getDisplayName()` received the right value.
 
-Phép kiểm tra phải đi tới object Java cuối cùng. Đây là nơi phát hiện lỗi như nhầm `property`, bỏ sót ánh xạ hoặc chuyển đổi kiểu không đúng.
+Verification must reach the final Java object. That is where mistakes like wrong `property` names, omitted mappings, or improper type conversions surface.
 
-`Total: 1` cũng không có nghĩa mọi đối tượng kết quả trong mọi truy vấn đều có đúng một phần tử. Với join và ánh xạ collection, số hàng SQL và số đối tượng gốc có thể khác nhau. Luồng tối thiểu dùng một bảng để tránh trộn vấn đề đó vào bước thiết lập ban đầu.
+`Total: 1` also does not mean every result object in every query holds one element. With joins and collection mappings, SQL row counts and root object counts can differ. The minimal flow uses one table to avoid mixing that concern into initial setup.
 
-## 7. Chạy một chương trình kiểm chứng có kết quả xác định
+## 7. Running a Verification Program with Deterministic Results
 
-### 7.1. Tổ chức tài nguyên của ứng dụng minh họa
+### 7.1. Resource Layout of the Illustrative App
 
 ```text
 src/main/java/
@@ -291,11 +291,11 @@ src/main/resources/
   mapper/CustomerMapper.xml
 ```
 
-Chương trình bên dưới tự tạo fixture trong cùng cơ sở dữ liệu H2 mà factory đang dùng. Điều này tránh lỗi mở một công cụ SQL ở tiến trình khác rồi tưởng rằng cơ sở dữ liệu H2 trong bộ nhớ được chia sẻ giữa hai tiến trình.
+The program below creates its own fixture inside the same H2 database the factory uses. This avoids opening a SQL tool in another process and assuming an in-memory H2 database is shared across processes.
 
-Tên bảng phải chưa tồn tại trong cơ sở dữ liệu kiểm tra. Mẫu cố ý không xóa bảng hoặc dùng `IF NOT EXISTS` để che việc đang chạy nhầm trên một dữ liệu đã có. Khi chạy lại trong cùng tiến trình hoặc cùng cơ sở dữ liệu còn sống, hãy tạo một môi trường kiểm tra mới theo cơ chế của dự án.
+The table name must not already exist in the test database. The template intentionally avoids dropping the table or using `IF NOT EXISTS` to mask running against preexisting data. When re-running in the same process or a live database, create a fresh test environment per your project's mechanism.
 
-### 7.2. Mã kiểm chứng
+### 7.2. Verification Code
 
 ```java
 package com.example;
@@ -323,37 +323,37 @@ public final class MinimalFlowVerification {
             CustomerMapper mapper = session.getMapper(CustomerMapper.class);
 
             Customer lan = mapper.findByEmailAndActive("lan@example.test", true);
-            require(lan != null, "Phải tìm thấy Lan");
-            equal(101L, lan.getId(), "id của Lan");
-            equal("lan@example.test", lan.getEmail(), "email của Lan");
-            equal("Lan Nguyễn", lan.getDisplayName(), "displayName của Lan");
-            equal(Boolean.TRUE, lan.getActive(), "active của Lan");
+            require(lan != null, "Must find Lan");
+            equal(101L, lan.getId(), "Lan id");
+            equal("lan@example.test", lan.getEmail(), "Lan email");
+            equal("Lan Nguyễn", lan.getDisplayName(), "Lan displayName");
+            equal(Boolean.TRUE, lan.getActive(), "Lan active");
 
             Customer wrongStatus =
                 mapper.findByEmailAndActive("lan@example.test", false);
-            equal(null, wrongStatus, "Không được bỏ qua điều kiện active");
+            equal(null, wrongStatus, "Must not ignore active predicate");
 
             Customer minh =
                 mapper.findByEmailAndActive("minh@example.test", false);
-            require(minh != null, "Phải tìm thấy Minh đang không hoạt động");
-            equal(102L, minh.getId(), "id của Minh");
-            equal(Boolean.FALSE, minh.getActive(), "active của Minh");
+            require(minh != null, "Must find inactive Minh");
+            equal(102L, minh.getId(), "Minh id");
+            equal(Boolean.FALSE, minh.getActive(), "Minh active");
 
             Customer an = mapper.findByEmailAndActive("an@example.test", true);
-            require(an != null, "Hàng của An vẫn phải tồn tại");
-            equal(103L, an.getId(), "id của An");
-            equal(null, an.getDisplayName(), "display_name NULL");
+            require(an != null, "An row must exist");
+            equal(103L, an.getId(), "An id");
+            equal(null, an.getDisplayName(), "NULL display_name");
 
             Customer missing =
                 mapper.findByEmailAndActive("missing@example.test", true);
-            equal(null, missing, "Email không tồn tại");
+            equal(null, missing, "Nonexistent email");
 
             Customer literal =
                 mapper.findByEmailAndActive("x' OR '1'='1", true);
-            equal(null, literal, "Đầu vào phải là giá trị chuỗi");
+            equal(null, literal, "Input must remain a string value");
         }
 
-        System.out.println("PASS: SQL, tham số và ánh xạ cơ bản đúng với fixture");
+        System.out.println("PASS: Basic SQL, parameters, and mapping match fixture");
     }
 
     private static SqlSessionFactory createFactory() throws Exception {
@@ -404,61 +404,61 @@ public final class MinimalFlowVerification {
 }
 ```
 
-Các câu SQL dựng fixture là hằng số do người viết ví dụ kiểm soát, không được tạo từ đầu vào người dùng. Truy vấn ứng dụng vẫn đi qua Mapper với placeholder.
+The fixture-setup SQL statements are fixed constants controlled by the example author, not built from user input. Application queries still go through the Mapper with placeholders.
 
-Helper kiểm tra ném ngoại lệ khi có sai khác. Nó không dựa vào từ khóa Java `assert`, vốn có thể bị tắt nếu tiến trình không bật kiểm tra assertion.
+The verification helpers throw exceptions on mismatch. They do not rely on Java's `assert` keyword, which can be disabled when assertions are not enabled on the process.
 
-`Connection` JDBC trong hàm khởi tạo fixture được lấy và đóng riêng cho việc thiết lập dữ liệu. Đây không phải thao tác tự đóng kết nối mà một `SqlSession` đang quản lý. Phần đọc sau đó mở phiên riêng từ factory.
+The JDBC `Connection` in `initializeFixture` is acquired and closed separately for data setup. It is not manually closing a connection managed by a `SqlSession`. The subsequent read opens its own session from the factory.
 
-Cấu hình H2 có `DB_CLOSE_DELAY=-1` để dữ liệu fixture còn tồn tại sau khi kết nối thiết lập đóng. Đó là lựa chọn dành cho ví dụ trong bộ nhớ; cần hiểu vòng đời cơ sở dữ liệu khi chuyển sang môi trường khác.
+H2 is configured with `DB_CLOSE_DELAY=-1` so fixture data persists after the setup connection closes. That choice applies to the in-memory example; understand database lifecycles when moving to other environments.
 
-## 8. Tại sao phải có cả trường hợp không khớp và NULL?
+## 8. Why Include Both Non-Matching and NULL Cases?
 
-### 8.1. Không khớp điều kiện phát hiện WHERE bị thiếu
+### 8.1. Non-Matching Predicates Catch a Missing WHERE Clause
 
-Nếu SQL vô tình bỏ:
+If the SQL accidentally drops:
 
 ```sql
 AND active = ?
 ```
 
-Lời gọi tìm Lan với `false` vẫn trả về khách hàng `101`. Trường hợp kiểm tra không khớp trạng thái sẽ thất bại ngay, trong khi phép kiểm tra duy nhất với `true` có thể vẫn thành công.
+Looking up Lan with `false` still returns customer `101`. The mismatched-status case fails immediately, whereas a single test using `true` would still pass.
 
-### 8.2. Không có hàng khác với thuộc tính NULL
+### 8.2. Missing Row Differs from a NULL Property
 
-Trong luồng mẫu:
+In the sample flow:
 
-- `missing@example.test` trả về `Customer` bằng `null` vì không có hàng.
-- `an@example.test` trả về một `Customer` tồn tại, nhưng `displayName` bằng `null`.
+- `missing@example.test` returns `Customer` as `null` because no row exists.
+- `an@example.test` returns an existing `Customer`, with `displayName` equal to `null`.
 
-Hai tình huống có ý nghĩa nghiệp vụ khác nhau. Nếu chỉ in một dòng tên mà không kiểm tra object, ứng dụng có thể nhầm “không có tên hiển thị” thành “không tìm thấy khách hàng”.
+These two cases carry different business meanings. Printing only a name field without checking the object can confuse "no display name" with "customer not found."
 
-### 8.3. NULL trong điều kiện lọc có ngữ nghĩa SQL riêng
+### 8.3. NULL in Filter Predicates Has Distinct SQL Semantics
 
-Bài mẫu không truyền `null` vào email và dùng kiểu nguyên thủy `boolean` cho trạng thái. Nếu mở rộng API để nhận email `null`, biểu thức `email = ?` với tham số SQL `NULL` không tự trở thành `email IS NULL`.
+The example does not pass `null` for email and uses primitive `boolean` for status. If extending the API to accept `null` emails, `email = ?` with a SQL `NULL` parameter does not become `email IS NULL`.
 
-Cần xác định hợp đồng đầu vào: từ chối `null`, bỏ điều kiện hay tạo `IS NULL` bằng SQL phù hợp. Khai báo `jdbcType` giúp gán tham số null khi cần, nhưng không thay đổi ngữ nghĩa so sánh của SQL.
+Define the input contract: reject `null`, omit the predicate, or emit `IS NULL` via appropriate SQL. Specifying `jdbcType` helps bind null parameters when needed, without altering SQL comparison semantics.
 
-## 9. Kiểm chứng dấu nháy và giới hạn của một phép thử
+## 9. Verifying Quotes and the Limits of a Single Test
 
-Đầu vào `x' OR '1'='1` trong ví dụ được gán như một giá trị chuỗi. Nó không phải một phần bổ sung của cú pháp WHERE khi dùng parameter binding đúng.
+The input `x' OR '1'='1` in the example is bound as a string value. It does not become part of the `WHERE` syntax when parameter binding is used properly.
 
-Trái lại, dùng chèn chuỗi trực tiếp:
+By contrast, direct string interpolation:
 
 ```xml
-<!-- Không dùng mẫu này cho giá trị email từ bên ngoài. -->
+<!-- Do not use this pattern for external email values. -->
 WHERE email = '${email}'
 ```
 
-khiến đầu vào tham gia vào văn bản SQL. Việc thay `#{...}` bằng `${...}` làm thay đổi cơ chế xây câu lệnh, không chỉ thay cách viết cho ngắn.
+makes the input part of the SQL text. Replacing `#{...}` with `${...}` changes the statement-construction mechanism, not merely syntax brevity.
 
-Một phép thử chứa dấu nháy hỗ trợ phát hiện lỗi trong đường gọi cụ thể, nhưng không chứng minh mọi truy vấn trong ứng dụng đều xử lý đầu vào an toàn. Cần xem xét cả cách dựng SQL, những vị trí chèn tên cột/bảng và các nhánh SQL động thực tế.
+A single quote-containing test helps spot bugs on that specific call path, yet does not prove every query in the application handles inputs safely. Inspect SQL construction, any table/column name interpolation sites, and all dynamic SQL branches.
 
-Không tạo một câu “SQL hoàn chỉnh” bằng cách tự thay từng dấu `?` bằng chuỗi để làm bằng chứng chính. Cách này dễ sai với escape, kiểu ngày giờ, dữ liệu nhị phân và chính chuỗi có dấu hỏi; SQL có placeholder và bộ tham số mới phản ánh đúng mô hình prepared statement.
+Do not reconstruct a "complete SQL" string by replacing each `?` with string literals as primary evidence. That easily misrepresents escaping, date/time types, binary data, and strings containing question marks; SQL with placeholders paired with bound parameters accurately reflects prepared statements.
 
-## 10. Khi cần nhìn vào MappedStatement và BoundSql
+## 10. When You Need to Inspect MappedStatement and BoundSql
 
-Nếu log không đủ rõ, có thể quan sát siêu dữ liệu của statement:
+If logs are insufficient, you can inspect statement metadata:
 
 ```java
 import java.util.HashMap;
@@ -487,115 +487,115 @@ for (ParameterMapping mapping : boundSql.getParameterMappings()) {
 }
 ```
 
-Với statement mẫu, danh sách parameter mapping có thứ tự `email`, rồi `active`.
+For the sample statement, the parameter mapping list is ordered `email`, then `active`.
 
-Đây là kiểm tra cấu trúc trước khi JDBC thực thi. Nó không chứng minh kết nối đúng, driver gán giá trị đúng hoặc `ResultMap` đã tạo object đúng. Khi SQL động có tham số bổ sung như biến do `<foreach>` sinh ra, việc chỉ đọc giá trị từ map gốc cũng có thể không phản ánh đủ ngữ cảnh gán tham số.
+This is a structural check prior to JDBC execution. It does not prove connectivity is right, the driver binds values properly, or `ResultMap` constructs the object accurately. When dynamic SQL has generated parameters such as variables produced by `<foreach>`, reading values from the raw map alone may also miss the full binding context.
 
-Không chỉnh sửa `MappedStatement`, `BoundSql` hoặc cấu hình dùng chung trong lúc kiểm tra để làm log “trông đúng”. Quan sát phải phản ánh đường chạy thực tế của ứng dụng.
+Do not mutate `MappedStatement`, `BoundSql`, or shared configuration during inspection to make logs "look right." Observation must reflect the application's actual execution path.
 
-## 11. Chẩn đoán theo nơi bằng chứng bắt đầu sai
+## 11. Diagnosing Based on Where Evidence First Diverges
 
-| Quan sát | Khả năng cần kiểm tra | Bước xác minh tiếp theo |
+| Observation | Possibility to Check | Next Verification Step |
 | --- | --- | --- |
-| Không có lời gọi SQL và báo thiếu statement | Mapper/XML chưa liên kết đúng | Namespace, statement ID, đăng ký Mapper, tài nguyên classpath |
-| SQL có bảng hoặc schema ngoài dự kiến | Nạp nhầm cấu hình hoặc statement | Data source thực tế, factory được dùng, statement ID |
-| SQL thiếu một điều kiện | XML hoặc nhánh SQL động sai | Đối chiếu đầu vào với SQL đã tạo |
-| Báo không tìm thấy tên tham số | Tên trong XML không khớp `@Param` | So sánh `email`, `active` và các tên thực tế |
-| Có đúng hai dấu hỏi nhưng tham số sai | Giá trị đầu vào hoặc đường truyền tham số sai | Log tại ranh giới gọi Mapper và dòng Parameters |
-| SQL đúng, tham số đúng, không có hàng | Fixture hoặc điều kiện dữ liệu không khớp | Cùng cơ sở dữ liệu, schema, dữ liệu đã commit, chữ hoa/thường |
-| ResultSet có dữ liệu nhưng thuộc tính null | Ánh xạ kết quả hoặc kiểu Java sai | `resultMap`, tên property, setter, TypeHandler |
-| Boolean false bị hiểu thành chưa có dữ liệu | Giá trị mặc định hoặc logic kiểm tra sai | Dùng wrapper khi cần và so sánh giá trị cụ thể |
-| Lần gọi lại không có SQL mới | Kết quả được phục vụ từ cache hoặc lời gọi không tới Mapper | Phạm vi phiên, local cache, cache cấp hai |
-| IDE đúng nhưng môi trường triển khai sai | Khác tài nguyên, driver hoặc cơ sở dữ liệu | Artifact, cấu hình hiệu lực và data source thực tế |
+| No SQL logged and missing statement reported | Mapper/XML not bound properly | Namespace, statement ID, Mapper registration, classpath resources |
+| SQL hits unexpected table or schema | Wrong configuration or statement loaded | Actual data source, active factory, statement ID |
+| SQL lacks a predicate | Wrong XML or dynamic SQL branch | Compare inputs against generated SQL |
+| Parameter name not found | XML name mismatches `@Param` | Compare `email`, `active`, and actual names |
+| Two question marks present yet wrong values bound | Wrong input values or parameter passing | Log at Mapper call boundary and `Parameters` line |
+| SQL right, parameters right, no rows returned | Fixture or data condition mismatch | Same database, schema, committed data, casing |
+| `ResultSet` has data yet property is null | Result mapping or Java type mismatch | `resultMap`, property names, setters, `TypeHandler` |
+| `Boolean false` treated as missing data | Wrong default or check logic | Use wrapper when needed and compare explicit values |
+| Repeated call logs no fresh SQL | Served from cache or call bypassed Mapper | Session scope, local cache, second-level cache |
+| Passes in IDE yet fails in deployment | Different resources, driver, or database | Packaged artifact, effective config, actual data source |
 
-Quy trình hữu ích là tìm **điểm đầu tiên** mà dữ liệu lệch mong đợi. Nếu tham số đã sai trước khi JDBC chạy, chỉnh `resultMap` sẽ không giải quyết nguyên nhân.
+A productive workflow is locating the **first point** where data diverges from expectations. If parameters are already wrong before JDBC runs, tweaking `resultMap` will not fix the root cause.
 
-Ngược lại, nếu log hàng dữ liệu đã đúng nhưng object sai, thay WHERE hoặc tạo thêm index không sửa được lỗi ánh xạ.
+Conversely, if row logs are already correct yet the Java object is wrong, changing `WHERE` or adding indexes will not repair mapping errors.
 
-## 12. Tránh kết quả kiểm chứng sai do môi trường
+## 12. Avoiding False Verification Results Caused by the Environment
 
-### 12.1. Dùng đúng cơ sở dữ liệu và schema
+### 12.1. Use the Right Database and Schema
 
-Một URL hợp lệ có thể trỏ tới cơ sở dữ liệu khác với nơi đã tạo fixture. Kiểm tra môi trường hiệu lực thay vì chỉ nhìn file cấu hình nguồn trong IDE.
+A valid URL might point to a different database than where the fixture was created. Check the effective environment rather than only looking at source config files in an IDE.
 
-Với H2 trong bộ nhớ, tên cơ sở dữ liệu và vòng đời tiến trình có ý nghĩa. Với cơ sở dữ liệu máy chủ, cần kiểm tra thêm database, schema và tài khoản sử dụng.
+With in-memory H2, database names and process lifecycles matter. With server databases, also check the database, schema, and account used.
 
-### 12.2. Dữ liệu phải nhìn thấy được từ phiên đọc
+### 12.2. Data Must Be Visible to the Reading Session
 
-Fixture chưa commit trên một kết nối khác có thể chưa nhìn thấy từ phiên MyBatis. Chương trình mẫu dùng auto-commit cho phần thiết lập fixture để tách vấn đề này khỏi việc kiểm tra truy vấn.
+Uncommitted fixtures on another connection may be invisible to the MyBatis session. The sample program uses auto-commit for fixture setup to separate this concern from query verification.
 
-Trong bộ kiểm thử có transaction do framework tạo, phải hiểu giao dịch bao ngoài ảnh hưởng thế nào đến bước chuẩn bị và xác minh dữ liệu.
+In test suites wrapped in framework-managed transactions, understand how the outer transaction affects data preparation and verification.
 
-### 12.3. Không để cache che việc gửi SQL
+### 12.3. Do Not Let Caches Mask SQL Execution
 
-Nếu mục tiêu là chứng minh truy vấn đã tới JDBC, cần quan sát SQL thực sự. Mở phiên mới giúp tách local cache; tuy nhiên, cache cấp hai nếu được cấu hình vẫn có thể phục vụ kết quả qua nhiều phiên.
+When the goal is proving a query reached JDBC, observe the actual SQL. Opening a fresh session isolates local cache; however, a configured second-level cache can still serve results across sessions.
 
-Không kết luận “Mapper không chạy” chỉ vì không thấy một dòng log lặp lại. Kiểm tra cả mức log, cache và đường gọi thực tế.
+Do not conclude "the Mapper did not run" simply because a repeated log line did not appear. Check log levels, caches, and the actual call path.
 
-### 12.4. Chuỗi, số và ngày giờ cần dữ liệu có khả năng phát hiện lỗi
+### 12.4. Strings, Numbers, and Dates Need Error-Exposing Test Data
 
-Chuỗi tiếng Việt giúp phát hiện lỗi encoding. Khi kiểm tra kiểu khác, chọn dữ liệu đủ phân biệt: số thập phân có phần lẻ, thời điểm có ngữ cảnh múi giờ, hoặc mã trạng thái cần TypeHandler.
+Vietnamese strings expose encoding bugs. When checking other types, pick distinguishing data: decimals with fractional digits, instants with time-zone context, or status codes needing a `TypeHandler`.
 
-Không tăng ngay số loại dữ liệu trong luồng khởi đầu đến mức khó biết lỗi xuất phát từ đâu. Hoàn tất luồng nhỏ trước rồi bổ sung từng kiểu theo yêu cầu nghiệp vụ.
+Do not add so many data types immediately to the initial flow that it becomes hard to tell where a failure originates. Finish the small flow first, then add types per business needs.
 
-## 13. Từ kiểm chứng tối thiểu đến kiểm thử của dự án
+## 13. From Minimal Verification to Project Tests
 
-Khi ví dụ nhỏ đã ổn định, chuyển những điều kiện mong đợi sang bộ kiểm thử tích hợp của dự án. Giữ fixture rõ ràng và phép kiểm tra theo giá trị, không chỉ xác minh phương thức Mapper được gọi một lần.
+Once the small example is stable, move expectations into your project's integration test suite. Keep fixtures clear and value-based assertions thorough, rather than only verifying a Mapper method was called once.
 
-Những mở rộng tiếp theo có thể gồm:
+Next extensions can include:
 
-- Thêm một truy vấn có `resultMap` phức tạp để kiểm tra quan hệ hoặc collection.
-- Kiểm tra TypeHandler với giá trị thường và `NULL` nếu kiểu dữ liệu cho phép.
-- Kiểm tra thao tác ghi, số dòng cập nhật, commit và rollback bằng phiên xác minh thích hợp.
-- Kiểm tra SQL động với từng nhánh có ý nghĩa, gồm trường hợp điều kiện vắng mặt.
-- Kiểm tra batch sau khi flush thay vì diễn giải giá trị trả về tức thời như số dòng cuối cùng.
+- Adding a query with a complex `resultMap` to test associations or collections.
+- Testing `TypeHandler`s with normal values and `NULL` where the type permits.
+- Testing write operations, affected row counts, commit, and rollback with an appropriate verification session.
+- Testing dynamic SQL across every meaningful branch, including absent predicates.
+- Testing batching after flush rather than interpreting immediate return values as final row counts.
 
-Hiệu năng là một lớp kiểm tra tiếp theo: kế hoạch thực thi, index, lượng hàng và số truy vấn phát sinh. SQL chạy đúng trên ba hàng fixture chưa chứng minh nó đáp ứng được lượng dữ liệu thật.
+Performance is a subsequent verification layer: execution plans, indexes, row volumes, and query counts generated. SQL working on three fixture rows does not prove it handles production data volumes.
 
-Khi tích hợp Spring Boot, giữ nguyên ba lớp bằng chứng SQL–tham số–kết quả, nhưng dùng factory, Mapper và transaction do dự án cấu hình. Không tự dựng thêm một factory bên cạnh rồi coi kết quả của nó là bằng chứng cho luồng service đang dùng factory khác.
+When integrating Spring Boot, preserve the same three layers of evidence—SQL, parameters, and results—using the project-configured factory, Mappers, and transactions. Do not build an extra factory on the side and treat its results as proof for a service flow using a different factory.
 
-## 14. Giới hạn log khi dùng dữ liệu thật
+## 14. Limiting Logs When Using Real Data
 
-Log chi tiết có thể chứa email, mã định danh và giá trị tham số. Với dữ liệu kiểm tra giả lập, việc quan sát trực tiếp thường thuận tiện. Với môi trường có dữ liệu thật, cần chọn phạm vi logger, thời gian bật log và cách che giá trị phù hợp với quy định của ứng dụng.
+Detailed logs can include emails, identifiers, and parameter values. With synthetic test data, direct observation is convenient. In environments with real data, choose logger scopes, retention windows, and value masking aligned with application policies.
 
-Không bật log toàn bộ hàng kết quả lâu dài chỉ để chứng minh một truy vấn đã hoạt động. Sau khi xác nhận, giữ mức log cần thiết cho vận hành và đưa các kỳ vọng về dữ liệu vào kiểm thử có kiểm soát.
+Do not leave full result-row logging enabled long-term just to prove a query works. Once verified, keep operational log levels appropriate and encode data expectations in controlled tests.
 
-Đồng thời, không coi việc thiếu log giá trị nhạy cảm là lý do phải tự dựng SQL bằng chèn chuỗi. Có thể kiểm tra đúng cấu trúc, kiểu và kết quả trong một môi trường fixture riêng.
+At the same time, never treat avoiding sensitive value logs as a reason to construct SQL via string concatenation. Structure, types, and results can all be verified cleanly in a dedicated fixture environment.
 
-## 15. Bài tập củng cố
+## 15. Reinforcement Exercises
 
-### Bài tập 1: Phát hiện điều kiện bị bỏ
+### Exercise 1: Spot a Dropped Predicate
 
-Nếu xóa điều kiện `active = #{active}` khỏi Mapper, trường hợp nào trong bảng fixture chắc chắn giúp phát hiện lỗi?
+If you remove `active = #{active}` from the Mapper, which case in the fixture table reliably catches the bug?
 
-**Gợi ý:** tìm `lan@example.test` với `false` phải trả về `null`; nếu vẫn nhận khách hàng `101`, điều kiện trạng thái không được áp dụng như hợp đồng.
+**Hint:** querying `lan@example.test` with `false` must return `null`; if customer `101` is still returned, the status predicate is not enforced per contract.
 
-### Bài tập 2: Tách lỗi SQL và lỗi ánh xạ
+### Exercise 2: Separate SQL Errors from Mapping Errors
 
-Log có hàng `101, lan@example.test, Lan Nguyễn, TRUE`, nhưng `getDisplayName()` trả về `null`. Nên kiểm tra WHERE hay resultMap trước?
+Logs show row `101, lan@example.test, Lan Nguyễn, TRUE`, yet `getDisplayName()` returns `null`. Should you check `WHERE` or `resultMap` first?
 
-**Gợi ý:** kiểm tra ánh xạ `display_name → displayName`, tên property, setter và các quy tắc xử lý kết quả. Hàng SQL đã được chọn đúng trong quan sát này.
+**Hint:** check the `display_name → displayName` mapping, property names, setters, and result-handling rules. The SQL row was already selected accurately in this observation.
 
-### Bài tập 3: Phân biệt hai loại null
+### Exercise 3: Distinguish Two Kinds of Null
 
-Khi tìm An và khi tìm email không tồn tại, phần nào của kết quả bằng `null` trong từng trường hợp?
+When looking up An and when looking up a nonexistent email, which part of the result is `null` in each case?
 
-**Gợi ý:** An có object `Customer` với `displayName=null`; email không tồn tại trả về toàn bộ `Customer=null` trong hợp đồng một kết quả của ví dụ.
+**Hint:** An produces a `Customer` object with `displayName=null`; the nonexistent email returns the entire `Customer=null` under the example's single-result contract.
 
-### Bài tập 4: Đọc thứ tự tham số
+### Exercise 4: Read Parameter Order
 
-Đổi thứ tự điều kiện SQL thành `active = #{active} AND email = #{email}` nhưng giữ nguyên thứ tự tham số Java. Dòng Parameters nên được đọc theo thứ tự nào?
+Swap the SQL predicate order to `active = #{active} AND email = #{email}` while keeping the Java parameter order unchanged. In what order should the `Parameters` log line be read?
 
-**Gợi ý:** theo thứ tự placeholder trong SQL được tạo: active trước, email sau. `@Param` liên kết tên; parameter mapping quyết định thứ tự gán JDBC.
+**Hint:** according to placeholder order in the generated SQL: `active` first, `email` second. `@Param` binds by name; parameter mappings determine JDBC binding order.
 
-### Bài tập 5: Đánh giá bằng chứng thành công
+### Exercise 5: Evaluate Success Evidence
 
-Chương trình chỉ kiểm tra factory khác `null` rồi in “kết nối thành công”. Kết luận này đã được chứng minh chưa?
+A program only checks that the factory is not `null` and prints "connection succeeded." Is that conclusion proven?
 
-**Gợi ý:** chưa. Việc dựng factory có thể chưa cần thực hiện truy vấn. Cần mở phiên, gọi Mapper và đối chiếu kết quả thật như luồng minh họa.
+**Hint:** no. Building the factory may not have executed any query yet. Open a session, call a Mapper, and verify actual results as in the illustrative flow.
 
-## 16. Các điểm cần giữ khi hoàn tất thiết lập
+## 16. Points to Retain Upon Completing Setup
 
-Một luồng tối thiểu đáng tin cậy phải có dữ liệu biết trước, đầu vào cố định, SQL quan sát được, tham số đúng tên và kiểu, cùng phép đối chiếu từng thuộc tính quan trọng của object trả về.
+A reliable minimal flow requires known data, fixed inputs, observable SQL, accurately named and typed parameters, and value checks on every key property of the returned object.
 
-Kiểm tra cả trường hợp khớp, không khớp và giá trị `NULL` giúp phát hiện lỗi mà đường thành công duy nhất có thể che khuất. Với MyBatis, sự chính xác nằm ở toàn bộ đường đi từ SQL do ứng dụng viết đến dữ liệu Java mà nghiệp vụ sử dụng.
+Testing matching, non-matching, and `NULL` cases catches bugs that a single happy-path check can hide. With MyBatis, accuracy spans the entire path from application-written SQL to the Java data consumed by business logic.

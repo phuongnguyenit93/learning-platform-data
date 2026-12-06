@@ -1,39 +1,39 @@
-# Tác động của token bị thu hồi đến các lease đã tạo
+# Impact of Token Revocation on Created Leases
 
-## 1. Vấn đề: secret vẫn còn TTL nhưng token tạo ra nó đã bị thu hồi
+## 1. The problem: the secret still has TTL, yet the token that created it was revoked
 
-Trong chương **Phiên và vòng đời token**, bài này giải thích quan hệ giữa **Vault token**, **lease của secret động** và hiệu ứng dây chuyền khi một token bị thu hồi (*revoked*) hoặc hết hạn. Đây là kiến thức cốt lõi khi ứng dụng Java dùng **Spring Vault** và `VaultTemplate` / `VaultOperations` để truy cập **HashiCorp Vault** bằng Kubernetes, cloud IAM, AppRole hoặc các phương thức xác thực workload khác.
+In the **Sessions and Token Lifecycle** chapter, this lesson explains the relationship between a **Vault token**, a **dynamic secret lease**, and the cascading effect when a token is *revoked* or expires. This is core knowledge when Java applications use **Spring Vault** and `VaultTemplate` / `VaultOperations` to access **HashiCorp Vault** via Kubernetes, cloud IAM, AppRole, or other workload authentication methods.
 
-Xét tình huống: ứng dụng `reporting-api` nhận Vault token có TTL 20 phút, sau đó đọc từ Vault Database secrets engine một tài khoản PostgreSQL động có lease TTL 60 phút. Sau 5 phút, đội vận hành thu hồi Vault token vì nghi ngờ rò rỉ.
+Consider this scenario: `reporting-api` receives a Vault token with a 20-minute TTL, then reads a dynamic PostgreSQL account with a 60-minute lease TTL from the Vault Database secrets engine. Five minutes later, the ops team revokes the Vault token due to suspected leakage.
 
-**Điều gì xảy ra với tài khoản PostgreSQL vừa được phát hành?** Với **service token thông thường**, Vault gắn lease của secret động với token tạo ra nó. Khi token bị thu hồi, Vault cũng thực hiện thu hồi các lease liên quan, **kể cả khi TTL hiển thị trên lease vẫn còn**. Secret không được "bảo đảm sống đủ 60 phút" bất chấp trạng thái token. Đây chính là tác dụng bảo mật của quan hệ sở hữu token–lease.
+**What happens to the newly issued PostgreSQL account?** For a **regular service token**, Vault binds dynamic secret leases to the token that created them. When the token is revoked, Vault also revokes the associated leases, **even when the lease's visible TTL still has time left**. The secret is not "guaranteed to live a full 60 minutes" regardless of token state. That is precisely the security benefit of the token–lease ownership relationship.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-1. Đọc đúng quan hệ token, child token, lease ID, TTL và cơ chế cascade revocation.
-2. Phân biệt hậu quả với **dynamic database/AWS credentials**, KV v2, Transit và chứng thư PKI.
-3. Hiểu vì sao **đăng nhập lại Spring Vault chỉ lấy token mới**; credential đã bị revoke không tự trở lại hiệu lực.
-4. Thiết kế gia hạn phiên, quản lý lease, xoay vòng connection pool, giám sát và kiểm thử tích hợp.
-5. Nhận biết ngoại lệ quan trọng của **orphan token**, **batch token** và thao tác revocation không thành công ở hệ thống đích.
+1. Correctly interpret relationships among tokens, child tokens, lease IDs, TTLs, and cascade revocation.
+2. Distinguish consequences for **dynamic database/AWS credentials**, KV v2, Transit, and PKI certificates.
+3. Understand why **re-logging into Spring Vault only obtains a new token**; a revoked credential does not come back to life.
+4. Design session renewal, lease management, connection pool rotation, monitoring, and integration tests.
+5. Recognize important exceptions for **orphan tokens**, **batch tokens**, and failed revocations on target systems.
 
-## 2. Ba vòng đời khác nhau: token, lease và tài nguyên bên ngoài
+## 2. Three distinct lifecycles: token, lease, and external resource
 
 ### 2.1. Vault token
 
-Vault token là thông tin xác thực cho phép client gửi yêu cầu tới Vault theo **policies**, với TTL, giới hạn thời gian sống và khả năng renew tùy loại token/role. Spring Vault nhận token thông qua `ClientAuthentication` và sử dụng nó trong `SessionManager` để gọi API.
+A Vault token is the credential authorizing a client to send requests to Vault according to **policies**, with TTL, lifetime limits, and renewal capability depending on token type/role. Spring Vault obtains tokens through `ClientAuthentication` and uses them inside `SessionManager` to call APIs.
 
-Token có thể mất hiệu lực do:
+A token can lose validity when:
 
-- TTL kết thúc hoặc đạt giới hạn tối đa (*max TTL*), không còn khả năng renew.
-- Người vận hành hoặc client gọi endpoint/CLI thu hồi token.
-- Token cha bị thu hồi, kéo theo các child tokens bình thường.
-- Token bị thu hồi trong phản ứng sự cố hoặc khi hủy một session/workload.
+- Its TTL ends or it reaches its maximum lifetime (*max TTL*) and can no longer renew.
+- An operator or client calls a token revocation endpoint/CLI.
+- A parent token is revoked, taking normal child tokens down with it.
+- The token is revoked during incident response or when terminating a session/workload.
 
-### 2.2. Lease của secret động
+### 2.2. Dynamic secret lease
 
-Khi client dùng token đọc một **secret động** (ví dụ `database/creds/reporting-readonly`), Vault phát hành credential và một **lease ID** có TTL, cờ `renewable` và quan hệ với token đã yêu cầu nó. Lease xác định thời điểm Vault có thể gia hạn hoặc thu hồi credential này; các thao tác quản lý lease đi qua `sys/leases` và những endpoint/CLI tương ứng.
+When a client uses a token to read a **dynamic secret** (such as `database/creds/reporting-readonly`), Vault issues credentials along with a **lease ID** carrying a TTL, a `renewable` flag, and a link to the requesting token. The lease determines when Vault can renew or revoke that credential; lease management runs through `sys/leases` and corresponding endpoints/CLI commands.
 
-Ví dụ hình dạng phản hồi (mọi giá trị là giả):
+Example response shape (all values are dummy):
 
 ```json
 {
@@ -47,38 +47,38 @@ Ví dụ hình dạng phản hồi (mọi giá trị là giả):
 }
 ```
 
-`lease_id` là định danh để quản lý lease, **không phải Vault token**; `lease_duration` được tính bằng giây và `renewable=true` chỉ báo khả năng thử gia hạn theo chính sách backend. Giá trị TTL không đồng nghĩa với cam kết credential sẽ tồn tại bất kể token có bị revoke hay không.
+`lease_id` is an identifier for managing the lease, **not a Vault token**; `lease_duration` is in seconds, and `renewable=true` only indicates eligibility to request renewal under backend policy. A TTL value is never a guarantee that the credential stays alive even if the token is revoked.
 
-### 2.3. Tài nguyên tại hệ thống đích
+### 2.3. Resource on the target system
 
-Vault Database secrets engine có thể tạo một user trong PostgreSQL; AWS secrets engine có thể tạo access key trong AWS. Những tài nguyên này nằm **ngoài Vault**. Khi Vault revoke lease, backend/plugin sẽ cố thực thi thao tác xóa hoặc vô hiệu hóa credential tương ứng tại hệ thống đích.
+Vault's Database secrets engine may create a user in PostgreSQL; the AWS secrets engine may create an access key in AWS. Those resources live **outside Vault**. When Vault revokes a lease, the backend/plugin attempts to delete or disable the corresponding credential on the target system.
 
-Do vậy phải phân biệt:
+Therefore distinguish:
 
-| Thực thể | Nơi quản lý | Điều gì xảy ra khi bị thu hồi? |
+| Entity | Where managed | What happens when revoked? |
 |---|---|---|
-| Vault token | Vault token store / expiration manager | Token không còn dùng được để gọi Vault; thường trả lỗi token không hợp lệ hoặc `permission denied` |
-| Dynamic-secret lease | Vault expiration/lease manager | Không thể tiếp tục renew; Vault gọi quy trình revoke của secrets engine |
-| Credential thật ở PostgreSQL/AWS/... | Hệ thống đích, với Vault backend/plugin làm cầu nối | Có thể bị drop/disable/revoke; tốc độ và mức thành công phụ thuộc backend và hệ thống đích |
-| Bản sao credential trong bộ nhớ Java | JVM/application | **Không tự biến mất**: phải xóa cache/thay cấu hình, chặn kết nối mới và xử lý session đang mở |
+| Vault token | Vault token store / expiration manager | Token can no longer call Vault; typically returns invalid token or `permission denied` |
+| Dynamic-secret lease | Vault expiration/lease manager | Cannot renew further; Vault runs the secrets engine's revocation workflow |
+| Actual credential in PostgreSQL/AWS/... | Target system, bridged by Vault backend/plugin | May be dropped/disabled/revoked; speed and success depend on backend and target system |
+| Copy of credential in Java memory | JVM/application | **Does not vanish on its own**: must clear caches/configs, block new connections, and handle open sessions |
 
-Vault chủ động quản lý quyền sử dụng và vòng đời của secret; nó không thể xóa mọi bản sao đã bị client sao chép sang log, cấu hình hay bộ nhớ, và không thể bảo đảm toàn bộ hệ thống bên ngoài hoàn tất thu hồi tức thì khi backend gặp lỗi.
+Vault actively manages secret usage rights and lifecycles; it cannot wipe copies already copied by a client into logs, configs, or memory, nor guarantee external systems finish revocation instantaneously when a backend fails.
 
-## 3. Quy tắc trung tâm: token bị revoke sẽ kéo theo các lease liên quan
+## 3. Core rule: revoking a token cascades to related leases
 
-### 3.1. Service token và cây token
+### 3.1. Service tokens and the token tree
 
-Với **service token** thông thường, các lease của secret động được theo dõi cùng token đã tạo ra chúng. Thu hồi token sẽ khởi động revocation các lease đó. Nếu token có **child tokens** bình thường, thu hồi token cha còn thu hồi các child tokens và lease của chúng. Đây là cơ chế ngăn một client tạo vô hạn token con để trốn việc bị thu hồi.
+For a regular **service token**, dynamic secret leases are tracked alongside the token that created them. Revoking the token triggers revocation of those leases. If the token has normal **child tokens**, revoking the parent token also revokes those child tokens and their leases. This prevents a client from spawning endless child tokens to evade revocation.
 
 ```mermaid
 flowchart TB
-    P["Service token P<br/>parent, sắp bị revoke"]
+    P["Service token P<br/>parent, about to be revoked"]
     P --> LA["Lease A<br/>database/creds/readonly"]
     P --> LB["Lease B<br/>aws/creds/worker"]
-    P --> C["Service token C<br/>child của P"]
+    P --> C["Service token C<br/>child of P"]
     C --> LC["Lease C1<br/>database/creds/batch"]
-    O["Orphan token O<br/>không có parent=P"]
-    O --> LO["Lease O1<br/>riêng của O"]
+    O["Orphan token O<br/>no parent=P"]
+    O --> LO["Lease O1<br/>owned by O"]
 
     classDef revoke fill:#ffe5e3,stroke:#a83232,color:#551414
     classDef independent fill:#e4f2ec,stroke:#286447,color:#173d2d
@@ -86,43 +86,43 @@ flowchart TB
     class O,LO independent
 ```
 
-Khi revoke token P theo chế độ thông thường, **P, A, B, C và C1** thuộc phạm vi ảnh hưởng. **O/O1 không chịu ảnh hưởng chỉ vì P bị revoke** nếu O thực sự là orphan token độc lập và lease không thuộc cây P. Trong môi trường thực tế còn có các quan hệ token/lease khác; khi điều tra sự cố phải xác minh token nào tạo ra lease nào, tránh suy đoán chỉ từ tên ứng dụng.
+When revoking token P in normal mode, **P, A, B, C, and C1** fall within the blast radius. **O/O1 are not affected solely because P is revoked** if O is genuinely an independent orphan token and its lease does not belong to P's tree. Real environments can have additional token/lease relationships; during incident investigation, verify which token created which lease instead of guessing from application names.
 
-Các thao tác thường gặp:
+Common operations:
 
-| Thao tác | Tác động điển hình |
+| Operation | Typical effect |
 |---|---|
-| `vault token revoke <token>` | Revoke token đó và cây child tokens bình thường; cascade đến các lease liên quan |
-| `vault token revoke -self` | Thu hồi token mà phiên CLI hiện tại đang dùng; gây cascade tương tự |
-| `vault token revoke -accessor <accessor>` | Revoke token theo accessor có quyền tương ứng; không cần biết token value |
-| `vault token revoke -mode=orphan <token>` | Revoke token đích nhưng biến các child tokens trực tiếp thành orphan để chúng tiếp tục tồn tại; lease thuộc chính token đích vẫn bị xử lý |
-| `vault lease revoke <lease_id>` | Revoke **lease được chỉ định**, không mặc nhiên revoke Vault token sở hữu |
-| `vault lease revoke -prefix database/creds/` | Revoke nhiều lease theo prefix, có thể tác động đến nhiều token/workloads; cần quyền vận hành và phạm vi chính xác |
+| `vault token revoke <token>` | Revokes that token and its tree of normal child tokens; cascades to associated leases |
+| `vault token revoke -self` | Revokes the token the current CLI session uses; causes the same cascade |
+| `vault token revoke -accessor <accessor>` | Revokes a token by accessor with matching privileges; no need to know the token value |
+| `vault token revoke -mode=orphan <token>` | Revokes the target token while converting direct child tokens into orphans so they survive; leases belonging directly to the target token are still revoked |
+| `vault lease revoke <lease_id>` | Revokes **the specified lease**, without automatically revoking the owning Vault token |
+| `vault lease revoke -prefix database/creds/` | Revokes multiple leases matching a prefix, potentially affecting multiple tokens/workloads; requires exact admin permissions and scope |
 
-**Lưu ý quan trọng:** `-mode=orphan` là thao tác vận hành đặc biệt, không phải cách mặc định để giữ credential của một app sống sau khi thu hồi token bị lộ. Orphan tokens có cây và vòng đời riêng; tổ chức phải cân nhắc việc mất liên kết revocation với token cha.
+**Important note:** `-mode=orphan` is a specialized operational tool, not a default way to keep an app's credentials alive after revoking a compromised token. Orphan tokens have their own trees and lifecycles; organizations must weigh losing parent-child revocation linkage.
 
-### 3.2. Batch tokens cần được hiểu riêng
+### 3.2. Batch tokens must be understood separately
 
-Vault có **service token** và **batch token**. Batch token nhẹ hơn và có giới hạn tính năng: không tạo child tokens, không tự renew như service token và không có token accessor thông thường. Lease secret động do batch token tạo ra được ràng buộc theo **TTL còn lại của batch token**; khi batch token không phải orphan, lease được theo dõi bởi **parent**. Vì vậy:
+Vault has **service tokens** and **batch tokens**. Batch tokens are lighter and feature-limited: they do not create child tokens, do not renew like service tokens, and have no standard token accessor. Dynamic secret leases created by a batch token are bounded by the **batch token's remaining TTL**; when a batch token is non-orphan, leases are tracked by the **parent**. Therefore:
 
-- Revoke parent của batch token không-orphan sẽ khiến batch token không còn dùng được và ảnh hưởng lease theo cơ chế parent.
-- Không nên áp một cách cơ học mã giả "revoke batch token theo accessor rồi duyệt lease của chính nó": batch token không có cùng khả năng revoke/accessor như service token.
-- Nếu dùng orphan batch token, cần xét TTL và cơ chế theo dõi lease đặc thù, không suy luận quan hệ cha/con giống service token.
+- Revoking the parent of a non-orphan batch token invalidates the batch token and impacts leases via the parent mechanism.
+- Never mechanically write pseudo-code like "revoke batch token by accessor and walk its own leases": batch tokens lack service-token accessor/revocation semantics.
+- If using orphan batch tokens, examine their specific TTL and lease-tracking behavior instead of assuming service-token parent/child trees.
 
-Trong ứng dụng Spring Vault cần quản lý session và dynamic credentials dài hạn, nên xác định **token type thực sự** do auth role cấp, thay vì cho rằng mọi token đều renewable và có quan hệ lease y hệt nhau.
+In Spring Vault apps managing long-lived sessions and dynamic credentials, identify the **actual token type** issued by the auth role rather than assuming every token is renewable with identical lease semantics.
 
-## 4. Mốc thời gian: TTL của lease chưa hết vẫn có thể mất credential
+## 4. Timeline: a lease whose TTL has not expired can still lose its credential
 
-Giả định Vault và backend hoạt động bình thường:
+Assuming Vault and backends operate normally:
 
-| Thời điểm | Sự kiện | Trạng thái |
+| Time | Event | State |
 |---|---|---|
-| 10:00 | `reporting-api` login bằng workload identity, được token T (TTL 20 phút) | T hợp lệ |
-| 10:02 | Dùng T đọc `database/creds/reporting-readonly`, nhận lease L (TTL 60 phút) | T hợp lệ; L hợp lệ; PostgreSQL user được cấp |
-| 10:05 | Token T bị revoke do sự cố | T mất hiệu lực; Vault khởi động revoke lease L |
-| Sau 10:05 | Database plugin thực thi revocation statements | Credential có thể bị vô hiệu hóa **trước 11:02**, dù TTL L lúc cấp là 60 phút |
-| 10:06 | `reporting-api` login lại, nhận token T2 | T2 cho phép đọc secret mới nếu policy còn hợp lệ; **không hồi sinh L** |
-| 10:07 | App xin credential L2 mới, cập nhật connection pool | Chỉ connection/credential mới đã kiểm chứng được dùng cho request mới |
+| 10:00 | `reporting-api` logs in via workload identity, gets token T (20-min TTL) | T valid |
+| 10:02 | Uses T to read `database/creds/reporting-readonly`, gets lease L (60-min TTL) | T valid; L valid; PostgreSQL user provisioned |
+| 10:05 | Token T is revoked due to an incident | T invalidated; Vault initiates revocation of lease L |
+| After 10:05 | Database plugin executes revocation statements | Credential may be disabled **before 11:02**, despite L's 60-min issuance TTL |
+| 10:06 | `reporting-api` re-logs in, gets token T2 | T2 allows reading new secrets if policies remain valid; **does not resurrect L** |
+| 10:07 | App requests new credential L2 and updates connection pool | Only verified new connections/credentials are used for new requests |
 
 ```mermaid
 sequenceDiagram
@@ -133,90 +133,90 @@ sequenceDiagram
 
     App->>Vault: Login → token T
     App->>Vault: Read database/creds/reporting-readonly (T)
-    Vault->>DB: Tạo user động
+    Vault->>DB: Create dynamic user
     DB-->>Vault: User/password
     Vault-->>App: Credential + lease L (TTL 60m)
-    Note over App: Pool giữ credential cũ
-    Ops->>Vault: Revoke token T sau 3 phút
-    Vault->>Vault: T vô hiệu; L bị chọn để revoke
-    Vault->>DB: Revoke/delete user theo plugin
-    Note over DB: Có thể mất thời gian / gặp lỗi
-    App->>Vault: Dùng T cũ → invalid token / 403
-    App->>Vault: Re-login bằng workload identity → T2
-    App->>Vault: Xin dynamic secret mới → L2
-    App->>DB: Chuyển pool sang credential mới
+    Note over App: Pool holds old credential
+    Ops->>Vault: Revoke token T after 3 minutes
+    Vault->>Vault: T invalidated; L queued for revocation
+    Vault->>DB: Revoke/delete user via plugin
+    Note over DB: May take time / encounter error
+    App->>Vault: Use old T → invalid token / 403
+    App->>Vault: Re-login via workload identity → T2
+    App->>Vault: Request new dynamic secret → L2
+    App->>DB: Switch pool to new credential
 ```
 
-Không có bảo đảm rằng sự kiện thu hồi trên Vault và việc tất cả phiên kết nối database hiện hữu bị cắt diễn ra **đồng bộ tại đúng một mili giây**. Plugin thực hiện các statement do backend và cấu hình quyết định; một số DB có thể để session đang mở tiếp tục hoạt động, hoặc một lần revoke có thể thất bại vì mất kết nối. Khi xây dựng quy trình xử lý sự cố, phải kiểm tra trực tiếp trạng thái tài khoản, kết nối và lease thực tế.
+There is no guarantee that Vault's revocation event and termination of all existing database connections happen **synchronously within the same millisecond**. Plugins execute statements determined by the backend and configuration; some databases let open sessions keep running, or a revocation attempt may fail due to connectivity loss. When building incident procedures, directly inspect actual account, connection, and lease states.
 
-## 5. Những lease và secret nào bị ảnh hưởng?
+## 5. Which leases and secrets are affected?
 
-Không phải mọi thứ Vault trả về đều là secret có **dynamic lease** theo cùng nghĩa.
+Not everything Vault returns is a secret with a **dynamic lease** in the same sense.
 
-| Loại dữ liệu / Vault engine | Có lease động gắn với token phát hành? | Khi token đọc/gọi API bị revoke |
+| Data type / Vault engine | Dynamic lease bound to issuing token? | When the calling token is revoked |
 |---|---|---|
-| **Database dynamic credentials** (`database/creds/...`) | **Có**: credential sinh động có lease ID và TTL | Lease bị revoke; Vault cố drop/disable user/password trong DB; connection pool phải thay |
-| **AWS dynamic access keys** (`aws/creds/...`) | **Có** theo secrets engine và loại credential | Vault yêu cầu AWS revoke/delete credential; app phải thay key, đánh giá độ trễ và lỗi API |
-| **KV v1/KV v2** (dữ liệu lưu trữ tĩnh, versioned KV) | **Không** tạo dynamic lease để revoke dữ liệu lưu trữ | Token mất quyền gọi Vault; giá trị KV vẫn tồn tại, bản sao đã đọc vẫn nằm ở client cho tới khi bị thay/xóa |
-| **Transit encrypt/decrypt/sign** | Thao tác mật mã, **không** phát hành dynamic-secret lease cho ciphertext | Token cũ không gọi tiếp được Transit; ciphertext đã tạo không tự bị xóa/giải mã ngược; khóa Transit không tự bị hủy |
-| **PKI certificate issuance** | Chứng thư PKI **thường không gắn lease theo cách này**; cơ chế certificate/TTL riêng | Revoke token **không tự động đồng nghĩa** revoke chứng thư đã phát hành; cần kiểm tra serial, CRL/OCSP hoặc `pki/revoke` tùy thiết kế |
-| **Static database credentials** qua static role | Không đồng nhất với một dynamic DB user có lease phát hành per request | Việc thay/rotate credential phụ thuộc static role và lịch rotation; không suy từ quy tắc dynamic lease |
+| **Database dynamic credentials** (`database/creds/...`) | **Yes**: dynamically created credential with lease ID and TTL | Lease is revoked; Vault attempts to drop/disable the DB user/password; connection pool must swap |
+| **AWS dynamic access keys** (`aws/creds/...`) | **Yes**, depending on secrets engine and credential type | Vault asks AWS to revoke/delete the credential; app must rotate keys and account for propagation delay and API errors |
+| **KV v1/KV v2** (static stored data, versioned KV) | **No** dynamic lease to revoke stored data | Token loses permission to call Vault; KV value remains stored, and already-read copies stay in client until replaced/deleted |
+| **Transit encrypt/decrypt/sign** | Cryptographic operation, **no** dynamic-secret lease for ciphertext | Old token can no longer call Transit; existing ciphertext is not deleted or reversed; Transit key is not destroyed |
+| **PKI certificate issuance** | PKI certificates **usually do not attach a lease this way**; separate cert/TTL lifecycle | Revoking the token **does not automatically** revoke issued certificates; check serial, CRL/OCSP, or `pki/revoke` per design |
+| **Static database credentials** via static role | Distinct from a per-request dynamic DB user with a lease | Credential replacement follows static role and rotation schedule; do not apply dynamic-lease rules |
 
-Với **KV**, có API hoặc response hiển thị trường giống `lease_duration` trong một số tình huống, nhưng Vault KV backend **không cấp dynamic lease** để bạn dùng `vault lease revoke` xóa một phiên bản secret. Không trộn lẫn `KV version`, `delete/destroy` và `lease revocation`.
+With **KV**, some responses or APIs may show a field resembling `lease_duration`, yet the Vault KV backend **does not issue dynamic leases** for `vault lease revoke` to delete a secret version. Never conflate `KV version`, `delete/destroy`, and `lease revocation`.
 
-Với **PKI**, phải phân biệt việc phát hành certificate, thời hạn X.509 `notAfter` và trạng thái CRL/OCSP. Quy trình revoke Vault token ngăn gọi API cấp chứng thư mới bằng token đó, còn certificate đã đưa sang một workload khác có thể tiếp tục được chấp nhận cho tới khi hết hạn hoặc bị revoke theo chính sách PKI. Đây là lý do tài liệu Spring Vault dùng `CertificateContainer` để theo dõi cấp lại/rotation certificate thay vì mặc định coi certificate như lease database.
+With **PKI**, distinguish certificate issuance, X.509 `notAfter` expiration, and CRL/OCSP revocation state. Revoking a Vault token stops that token from requesting new certificates, whereas a certificate already delivered to another workload continues to be trusted until it expires or is revoked per PKI policy. That is why Spring Vault documentation uses `CertificateContainer` for certificate re-issuance/rotation rather than treating certificates like database leases.
 
-**Kết luận thiết kế:** Không dùng một chức năng `invalidateAllSecretsWhenTokenRevoked()` chung cho tất cả engines. Cần biết loại tài nguyên và cơ chế revoke thật của từng engine.
+**Design conclusion:** never build a generic `invalidateAllSecretsWhenTokenRevoked()` across all engines. Know the resource type and the real revocation mechanics of each engine.
 
-## 6. Renew token không phải renew secret lease
+## 6. Renewing a token is not renewing a secret lease
 
-Vault token và dynamic-secret lease có **hai TTL, hai khả năng renew và hai giới hạn tối đa**. Một token còn sống không đủ để khẳng định lease cũng còn sống; ngược lại, lease vừa được renew không thể "cứu" token cha đã bị thu hồi.
+A Vault token and a dynamic-secret lease have **two separate TTLs, two renewabilities, and two max limits**. An active token is not enough to prove the lease is still alive; conversely, a freshly renewed lease cannot "rescue" a revoked parent token.
 
-Ví dụ:
+Example:
 
 ```text
 Token T       : ttl=20m, renewable=true, max_ttl=2h
 Secret lease L: ttl=30m, renewable=true, max_ttl=1h
 
-10:00  token T login
-10:02  lease L được tạo
-10:15  renew token T   -> chỉ kéo dài hiệu lực T nếu được Vault cho phép
-10:20  renew lease L  -> chỉ kéo dài hiệu lực L nếu được backend cho phép
-10:25  revoke token T -> Vault bắt đầu revoke L dù vừa renew tại 10:20
+10:00  token T logs in
+10:02  lease L created
+10:15  renew token T   -> only extends T if permitted by Vault
+10:20  renew lease L   -> only extends L if permitted by backend
+10:25  revoke token T  -> Vault initiates revocation of L despite 10:20 renewal
 ```
 
-Khi gọi API renew lease với `increment`, con số được yêu cầu là **thời gian còn lại kể từ hiện tại**, và Vault/backend có thể áp dụng ngưỡng ngắn hơn; luôn đọc TTL thực tế sau renew. Cơ chế renew token chịu quy tắc tương tự về policy, token type và max TTL nhưng là một thao tác khác.
+When calling the lease renew API with `increment`, the requested number is the **desired remaining duration from now**, and Vault/backend may enforce a shorter cap; always read the actual TTL after renewal. Token renewal follows similar rules around policy, token type, and max TTL, yet is a separate operation.
 
-Những suy luận sai thường gặp:
+Common flawed assumptions:
 
-- "**Lease TTL 60 phút nên chắc chắn tồn tại 60 phút**": sai nếu token bị revoke sớm hoặc backend thực hiện revoke theo chính sách khác.
-- "**Token đã renew nên lease cũng tự renew**": sai; cần chính sách và cơ chế quản lý lease riêng.
-- "**Ứng dụng login lại thì user DB cũ lại dùng được**": sai; cần yêu cầu dynamic credentials mới.
-- "**Đã nhận HTTP 200 từ Vault khi revoke thì mọi DB sessions chắc chắn bị hủy ngay**": không luôn đúng; phải kiểm tra trạng thái revoke ở hệ thống đích.
-- "**Khởi động lại service sẽ tự phục hồi connection pool**": chỉ đúng nếu initialization, credential refresh và pool replacement được triển khai đầy đủ.
+- "**Lease TTL is 60 minutes, so it definitely lasts 60 minutes**": false if the token is revoked early or the backend revokes under another policy.
+- "**The token renewed, so the lease renewed automatically too**": false; dedicated lease management policy and mechanics are required.
+- "**The app re-logged in, so the old DB user works again**": false; fresh dynamic credentials must be requested.
+- "**Got HTTP 200 from Vault on revoke, so all DB sessions are definitely killed immediately**": not always true; inspect revocation state on the target system.
+- "**Restarting the service automatically heals the connection pool**": true only if initialization, credential refresh, and pool replacement are properly implemented.
 
-## 7. Spring Vault: quản lý phiên và quản lý secret lease là hai cơ chế phối hợp
+## 7. Spring Vault: session management and secret lease management coordinate together
 
 ### 7.1. Session/token lifecycle
 
-Trong Spring Vault, `ClientAuthentication` đăng nhập để lấy Vault token. `LifecycleAwareSessionManager` có thể tự **renew token** và, khi không thể renew do terminal TTL, thực hiện **login mới** theo luồng hỗ trợ. Nó sử dụng token hiện hành khi `VaultTemplate` / `VaultOperations` gọi Vault. Điều này giúp giảm việc tự login trên từng request.
+In Spring Vault, `ClientAuthentication` logs in to obtain a Vault token. `LifecycleAwareSessionManager` can **renew tokens** automatically and, when renewal hits a terminal TTL, perform a **fresh login** via supported flows. It uses the active token whenever `VaultTemplate` / `VaultOperations` calls Vault, avoiding per-request logins.
 
-Tuy nhiên, **nhận được token T2 không làm lease L do token T phát hành trở lại hiệu lực**. Nếu trước đó service giữ username/password của dynamic DB credential, ứng dụng phải phối hợp đổi credential cùng tài nguyên đang sử dụng (datasource/pool, HTTP client, AWS client, v.v.).
+However, **receiving token T2 does not revive lease L issued under token T**. If a service previously cached a dynamic DB username/password, the application must coordinate swapping credentials across active resources (datasource/pool, HTTP client, AWS client, etc.).
 
-Ngoài ra, với `LifecycleAwareSessionManager`, hành vi **revoke token khi shutdown** phụ thuộc loại token và cách authentication cung cấp token: các login-based `LoginToken` dạng service có thể được revoke, trong khi một token tĩnh được inject qua `TokenAuthentication` không có cùng ngữ nghĩa tự revoke. Vì vậy không nên khẳng định tất cả token Spring Vault đều bị revoke trong shutdown.
+In addition, with `LifecycleAwareSessionManager`, **token revocation on shutdown** depends on token type and how authentication supplied the token: login-based service `LoginToken`s can be revoked, whereas a static token injected via `TokenAuthentication` does not carry the same auto-revoke semantics. Never claim every Spring Vault token is revoked on shutdown.
 
-### 7.2. `SecretLeaseContainer` và `SessionLeaseContainer`
+### 7.2. `SecretLeaseContainer` and `SessionLeaseContainer`
 
-Spring Vault có `SecretLeaseContainer` để yêu cầu secret, theo dõi lease và lên lịch **renew/rotate**; `RequestedSecret` có hai kiểu chính:
+Spring Vault provides `SecretLeaseContainer` to request secrets, track leases, and schedule **renew/rotate**; `RequestedSecret` has two main modes:
 
-| Kiểu | Hành vi kỳ vọng | Tình huống |
+| Mode | Expected behavior | Use case |
 |---|---|---|
-| `RequestedSecret.renewable(path)` hoặc `requestRenewableSecret(path)` | Renew lease hợp lệ cho tới khi không thể tiếp tục | Secret có thể giữ một credential trong khoảng thời gian cần thiết |
-| `RequestedSecret.rotating(path)` hoặc `requestRotatingSecret(path)` | Renew khi còn có thể, và lấy credential/lease mới sau chu kỳ hết hạn phù hợp | Dynamic DB credentials cần được thay định kỳ |
+| `RequestedSecret.renewable(path)` or `requestRenewableSecret(path)` | Renews a valid lease until it can no longer be extended | Secret can keep one credential for a needed span |
+| `RequestedSecret.rotating(path)` or `requestRotatingSecret(path)` | Renews while possible, and fetches a new credential/lease after an appropriate expiry cycle | Dynamic DB credentials needing periodic rotation |
 
-Các sự kiện có ích bao gồm `SecretLeaseCreatedEvent`, `AfterSecretLeaseRenewedEvent`, `SecretLeaseRotatedEvent`, `SecretLeaseExpiredEvent`, `AfterSecretLeaseRevocationEvent` và `SecretLeaseErrorEvent`. Đăng ký listeners **trước khi container bắt đầu**, nếu không có thể bỏ lỡ sự kiện cấp secret ban đầu.
+Useful events include `SecretLeaseCreatedEvent`, `AfterSecretLeaseRenewedEvent`, `SecretLeaseRotatedEvent`, `SecretLeaseExpiredEvent`, `AfterSecretLeaseRevocationEvent`, and `SecretLeaseErrorEvent`. Register listeners **before starting the container**, or you can miss the initial secret issuance event.
 
-Trong các phiên bản Spring Vault có `SessionLeaseContainer`, cơ chế này có `AuthenticationListener` và `AuthenticationErrorListener` để liên kết các thay đổi phiên với secret lifecycle. Khi re-login thành công, có thể khởi động lại việc lấy dynamic secret của **phiên mới**. Kiểm tra cách nối listener với `SessionManager` trong phiên bản đang sử dụng; việc gắn listener không thay thế bước cập nhật pool/consumer trong ứng dụng.
+In Spring Vault versions featuring `SessionLeaseContainer`, that mechanism provides `AuthenticationListener` and `AuthenticationErrorListener` to link session transitions with the secret lifecycle. After a successful re-login, it can restart fetching dynamic secrets for the **new session**. Verify how listeners attach to `SessionManager` in your version; wiring listeners does not replace updating pools/consumers in application code.
 
 ```mermaid
 flowchart LR
@@ -226,15 +226,15 @@ flowchart LR
     S -. "auth events" .-> SL["SessionLeaseContainer"]
     SL -. "reinitialize leases" .-> L
     L --> E["Lease events"]
-    E --> A["Credential manager<br/>thay pool, ngăn credential cũ"]
+    E --> A["Credential manager<br/>swap pool, block old credential"]
     A --> DB["Datasource / External API client"]
 ```
 
-**Quan trọng về độ trễ phát hiện:** Vault **không push một sự kiện revocation** trực tiếp tới mỗi JVM đang sử dụng lease. `SecretLeaseContainer` phát hiện thay đổi qua lịch TTL, renew, rotate và phản hồi của Vault; sự kiện `SecretLeaseExpiredEvent` có thể tới sau khi credential thực đã không còn dùng được. Khi cần đáp ứng nhanh với thu hồi cưỡng chế, application phải xử lý lỗi từ database/API, cho phép ngăn dùng credential cũ và có cơ chế chủ động làm mới.
+**Important note on detection latency:** Vault **does not push a revocation event** directly to every JVM holding a lease. `SecretLeaseContainer` detects changes via TTL schedules, renewals, rotations, and Vault responses; `SecretLeaseExpiredEvent` may fire after the underlying credential already stopped working. When fast response to forced revocation is required, the application must handle database/API errors, block stale credentials, and trigger proactive refresh.
 
-### 7.3. Ví dụ Java quản lý lease trong một ứng dụng
+### 7.3. Java example managing leases in an application
 
-Đoạn sau minh họa việc đăng ký dynamic secret và nhận sự kiện trong **Spring Vault**. Nó chưa phải implementation đầy đủ của connection-pool rotation; phần đó là trách nhiệm của ứng dụng.
+The snippet below illustrates registering a dynamic secret and receiving events in **Spring Vault**. It is not a complete connection-pool rotation implementation; that part belongs to the application.
 
 ```java
 import org.springframework.scheduling.TaskScheduler;
@@ -264,53 +264,53 @@ public final class DatabaseLeaseCoordinator {
                     return;
                 }
                 if (event instanceof SecretLeaseExpiredEvent) {
-                    // Chặn cấp connection mới từ credential cũ,
-                    // báo unhealthy nếu chưa có credential thay thế.
+                    // Block handing out new connections with the old credential,
+                    // report unhealthy if no replacement credential is ready.
                 } else if (event instanceof SecretLeaseCreatedEvent) {
-                    // Trích xuất credential từ sự kiện theo API của
-                    // phiên bản đang dùng; kiểm tra schema và xoay pool.
+                    // Extract credential from event per your library version API;
+                    // verify schema and rotate the pool.
                 }
             }
         });
 
-        // Với Spring container thực tế, thường để framework
-        // quản lý initialization/start/destroy và listener thứ tự.
+        // In a real Spring container, usually let the framework
+        // manage initialization/start/destroy and listener ordering.
         return container;
     }
 }
 ```
 
-Nếu `SecretLeaseContainer` được khai báo bean do Spring quản lý, hãy xác minh lifecycle thực tế (initialize/start/destroy) và tránh tạo thêm container chạy song song khi auto-configuration đã cung cấp sẵn. `AbstractVaultConfiguration` hoặc **Spring Cloud Vault** có thể tích hợp nhiều phần quản lý này tùy phiên bản và cách cấu hình.
+If `SecretLeaseContainer` is declared as a Spring-managed bean, verify its actual lifecycle (`initialize`/`start`/`destroy`) and avoid spawning a parallel container when auto-configuration already provides one. `AbstractVaultConfiguration` or **Spring Cloud Vault** may integrate much of this management depending on version and configuration.
 
-Khi code nhận một credential mới, việc chỉ gọi `dataSource.setUsername(...)` chưa chắc đã thay được credentials mà **các connections đang hoạt động** sử dụng. Cần quy trình tạo/rotate pool có kiểm soát: chặn checkout credential cũ, thiết lập cấu hình mới, khởi tạo connections mới, chuyển lưu lượng và đóng/drain pool cũ theo đặc tính DB driver. Lưu ý những transaction đang mở và chính sách timeout/retry.
+When code receives a new credential, calling `dataSource.setUsername(...)` alone does not necessarily replace credentials used by **already active connections**. A controlled pool creation/rotation workflow is required: stop checking out old credentials, apply new configuration, open new connections, shift traffic, and close/drain the old pool according to DB driver characteristics. Account for open transactions and timeout/retry policies.
 
-## 8. Tình huống mất kết nối: Vault đã revoke nhưng JVM chưa biết
+## 8. Disconnected state: Vault revoked, yet the JVM does not know yet
 
-Giả sử Vault token T bị operator revoke ở phía Vault, còn ứng dụng `orders-api` vẫn đang giữ credential dynamic DB trong RAM.
+Suppose Vault token T is revoked by an operator on the Vault side while `orders-api` still holds dynamic DB credentials in RAM.
 
-1. **Token T không còn được Vault chấp nhận.** Request mới tới Vault dùng T có thể trả `403` kèm `invalid token` hoặc `permission denied`. Nếu `SessionManager` có cơ chế re-login thì app có thể lấy T2.
-2. **Lease L của DB user thuộc T bị thu hồi.** Vault bắt đầu chạy revocation logic của Database secrets engine; không cần chờ đến hết TTL trước đó.
-3. **JVM chưa tự xóa password cũ.** Cache nội bộ và connection pool có thể tiếp tục dùng credential đã mất hiệu lực.
-4. **New DB connections có thể thất bại.** Nếu database user đã bị drop/disabled, việc bắt đầu kết nối mới có thể lỗi authentication; một số connections đã mở có thể tiếp tục tùy database và revocation statements.
-5. **Cần phối hợp khôi phục.** App phải nhận biết lỗi thuộc credential/lease, lấy credential mới với token T2, cập nhật pool rồi xác minh traffic đã phục hồi.
+1. **Token T is no longer accepted by Vault.** New Vault requests using T may return `403` with `invalid token` or `permission denied`. If `SessionManager` supports re-login, the app can obtain T2.
+2. **DB user lease L owned by T is revoked.** Vault begins running the Database secrets engine's revocation logic without waiting for the prior TTL.
+3. **The JVM does not wipe the old password automatically.** Internal caches and connection pools may keep using the invalidated credential.
+4. **New DB connections may fail.** Once the database user is dropped/disabled, opening fresh connections fails authentication; some open connections may persist depending on the database and revocation statements.
+5. **Coordinated recovery is required.** The app must recognize credential/lease errors, fetch new credentials with token T2, update the pool, and verify traffic recovers.
 
-Lỗi login Vault và lỗi login PostgreSQL là **hai tín hiệu khác nhau**. Đừng chỉ retry Vault token và tuyên bố khắc phục xong khi ứng dụng vẫn đang dùng DB user bị revoke. Ngược lại, không tự động coi mọi lỗi PostgreSQL là token bị revoke vì DB outage, network và lỗi schema cũng có thể tạo triệu chứng tương tự.
+Vault login failures and PostgreSQL login failures are **two distinct signals**. Never just retry the Vault token and declare victory while the app still holds a revoked DB user. Conversely, do not automatically treat every PostgreSQL error as a revoked token since DB outages, network issues, and schema errors produce similar symptoms.
 
-Khi một request nghiệp vụ đang xử lý dở, cần chính sách riêng cho retry để tránh **lặp giao dịch** hoặc mất tính idempotency. Chỉ retry các thao tác có thể lặp an toàn hoặc có idempotency key/transaction boundary đúng.
+When a business request is mid-flight, enforce dedicated retry policies to avoid **duplicate transactions** or breaking idempotency. Retry only safely repeatable operations or ones guarded by proper idempotency keys/transaction boundaries.
 
-## 9. Thực hành an toàn trong môi trường thử nghiệm
+## 9. Safe hands-on practice in a test environment
 
-Mục tiêu lab là quan sát **token revoke → lease mất hiệu lực** mà không làm ảnh hưởng credentials production. Giả định người vận hành đã chuẩn bị Vault thử nghiệm, Database secrets engine ở mount `database`, role `reporting-readonly` và policy `demo-db-read` cho phép đọc riêng `database/creds/reporting-readonly`.
+The lab goal is observing **token revoked → lease invalidated** without touching production credentials. Assume an operator has prepared a test Vault, a Database secrets engine at mount `database`, role `reporting-readonly`, and policy `demo-db-read` allowing reads solely on `database/creds/reporting-readonly`.
 
-**Bước 1 — tạo service token tạm cho lab.** Trong shell có Vault CLI và đăng nhập bằng một token quản trị thử nghiệm:
+**Step 1 — create a temporary service token for the lab.** In a shell with Vault CLI logged in using a test admin token:
 
 ```bash
-# Dùng shell/session thử nghiệm an toàn, không bật shell tracing (set -x).
+# Use a safe test shell/session without shell tracing (set -x).
 APP_TOKEN="$(vault token create \
   -policy=demo-db-read -ttl=10m -field=token)"
 ```
 
-**Bước 2 — lấy một lease bằng token thử nghiệm.** Ví dụ cần `jq`; chỉ in lease ID, tránh in username/password:
+**Step 2 — acquire a lease using the test token.** Example requires `jq`; print only the lease ID and avoid printing username/password:
 
 ```bash
 LEASE_ID="$(VAULT_TOKEN="$APP_TOKEN" \
@@ -318,155 +318,155 @@ LEASE_ID="$(VAULT_TOKEN="$APP_TOKEN" \
   | jq -r '.lease_id')"
 ```
 
-Đây là `lease_id` của **dynamic secret**, không phải token ID. Chỉ thực hiện trong sandbox đã cấp quyền theo policy. Nếu backend hoặc role chưa được chuẩn bị, không tự động bật Database secrets engine trong môi trường thật chỉ để chạy ví dụ.
+This is the `lease_id` of a **dynamic secret**, not a token ID. Execute only in a policy-authorized sandbox. If the backend or role is not prepared, never enable the Database secrets engine in a real environment just to run an example.
 
-**Bước 3 — thu hồi token T.**
+**Step 3 — revoke token T.**
 
 ```bash
 VAULT_TOKEN="$APP_TOKEN" vault token revoke -self
 unset APP_TOKEN
 ```
 
-**Bước 4 — xác minh bằng quyền vận hành của lab.**
+**Step 4 — verify using lab operator permissions.**
 
 ```bash
-# Dùng token của người vận hành thử nghiệm có quyền lookup leases.
+# Use a test operator token permitted to look up leases.
 vault lease lookup "$LEASE_ID"
 ```
 
-Nếu lease đã bị xóa thành công, lookup sẽ báo không tìm thấy lease/không thể lookup; nếu còn trạng thái thất bại, cần kiểm tra Vault expiration/revocation diagnostics và database. Không giả định kết quả duy nhất dựa trên dòng `Success! Revoked token`. Đối chiếu trạng thái user thực tế trong database bằng tài khoản quản trị thử nghiệm; không in credential plaintext.
+If the lease was deleted successfully, lookup reports lease not found / cannot look up; if it shows a failure state, inspect Vault expiration/revocation diagnostics and the database. Never assume a single outcome solely from `Success! Revoked token`. Cross-check actual user status in the database with a test admin account without printing plaintext credentials.
 
-**Bước 5 — so sánh với trường hợp chỉ revoke lease:** Tạo lease L2 bằng token mới, chạy `vault lease revoke "$LEASE_ID_2"` với quyền vận hành. Kiểm tra rằng token tạo L2 vẫn có thể gọi các endpoint được policy cho phép; chỉ lease được chỉ định bị thu hồi. Dọn dẹp token/lease thử nghiệm sau khi hoàn thành.
+**Step 5 — compare with revoking only the lease:** Create lease L2 with a new token and run `vault lease revoke "$LEASE_ID_2"` with operator privileges. Verify that the token that created L2 can still call policy-allowed endpoints; only the targeted lease was revoked. Clean up test tokens/leases once finished.
 
-### Những kết quả cần ghi nhận
+### Expected observations
 
-| Trường hợp | Dự kiến quan sát |
+| Case | Expected observation |
 |---|---|
-| Revoke service token sở hữu lease | Token bị từ chối; lease động liên quan bị Vault xử lý revoke |
-| Revoke riêng lease | Credential bị xử lý revoke; token sở hữu không mặc nhiên bị thu hồi |
-| Re-login sau khi token cũ revoke | Có Vault token mới, nhưng lease/DB user cũ không tự phục hồi |
-| Đọc KV v2 rồi revoke token | KV vẫn ở Vault; ứng dụng chỉ mất quyền đọc mới bằng token cũ |
-| PKI cấp chứng thư rồi revoke token | Chứng thư đã cấp cần kiểm tra theo PKI certificate lifecycle, không suy rằng đã bị revoke |
+| Revoke service token owning a lease | Token is rejected; associated dynamic lease is processed for revocation by Vault |
+| Revoke lease alone | Credential is processed for revocation; owning token is not automatically revoked |
+| Re-login after old token revocation | App gets a new Vault token, yet the old lease/DB user does not recover automatically |
+| Read KV v2 then revoke token | KV remains in Vault; app only loses future read access with the old token |
+| Issue PKI certificate then revoke token | Issued certificate must follow PKI certificate lifecycle; do not assume it was revoked |
 
-## 10. Thiết kế ứng dụng resilient trước cascade revocation
+## 10. Designing applications resilient to cascade revocation
 
-Một hệ thống dùng dynamic credentials cần lập kế hoạch từ lúc **credential cấp mới** đến khi **phiên sở hữu bị thu hồi**, không chỉ xử lý 403 từ Vault.
+A system using dynamic credentials must plan from **fresh credential issuance** through **owning-session revocation**, not just handle `403` from Vault.
 
-### 10.1. Tách các trách nhiệm
+### 10.1. Separating responsibilities
 
 ```mermaid
 flowchart TD
-    W["Workload identity<br/>Kubernetes/Cloud/AppRole"] --> SM["Spring Vault SessionManager<br/>đăng nhập / renew Vault token"]
-    SM --> LC["SecretLeaseContainer<br/>theo dõi lease / rotate"]
-    LC --> CM["Credential coordinator<br/>kiểm tra dữ liệu và phiên bản"]
-    CM --> POOL["Connection pool / SDK client<br/>thay credential an toàn"]
-    POOL --> USE["Nghiệp vụ"]
-    OBS["Metrics / logs / alerts<br/>không chứa secret"] -.-> SM
+    W["Workload identity<br/>Kubernetes/Cloud/AppRole"] --> SM["Spring Vault SessionManager<br/>login / renew Vault token"]
+    SM --> LC["SecretLeaseContainer<br/>track lease / rotate"]
+    LC --> CM["Credential coordinator<br/>validate data and version"]
+    CM --> POOL["Connection pool / SDK client<br/>swap credentials safely"]
+    POOL --> USE["Business logic"]
+    OBS["Metrics / logs / alerts<br/>no secrets"] -.-> SM
     OBS -.-> LC
     OBS -.-> CM
 ```
 
-| Thành phần | Trách nhiệm | Không nên đảm nhận |
+| Component | Responsibility | Should not take on |
 |---|---|---|
-| `ClientAuthentication` | Chứng minh workload identity, lấy Vault token | Cấp database username/password cho mọi use case |
-| `SessionManager` | Theo dõi và sử dụng Vault token hợp lệ, renew/re-login | Tự thay mọi connection đã dùng DB credentials cũ |
-| `SecretLeaseContainer` / lease coordinator | Theo dõi lease và tín hiệu renew/expire/rotate | Bảo đảm 100% các kết nối DB bên ngoài đã bị cắt |
-| Credential/pool manager | Đưa credential mới vào consumer, dừng credential cũ, kiểm tra readiness | Log plaintext hoặc tự mở rộng quyền Vault |
-| Vault policy và backend | Giới hạn quyền, tạo/revoke dynamic credentials | Điều khiển cache cục bộ JVM một cách tự động |
+| `ClientAuthentication` | Proves workload identity, acquires Vault token | Supplying database usernames/passwords for every use case |
+| `SessionManager` | Tracks and supplies a valid Vault token, renews/re-logs in | Swapping every connection holding stale DB credentials itself |
+| `SecretLeaseContainer` / lease coordinator | Tracks leases and renew/expire/rotate signals | Guaranteeing 100% of external DB connections were severed |
+| Credential/pool manager | Feeds new credentials to consumers, retires old ones, checks readiness | Logging plaintext or expanding Vault permissions |
+| Vault policies and backend | Restricts permissions, creates/revokes dynamic credentials | Directly controlling JVM local caches automatically |
 
-### 10.2. Chính sách xử lý sự kiện
+### 10.2. Event-handling policies
 
-- **Authentication failed:** Phân biệt workload identity mất quyền, token đã revoke, lỗi network hoặc chính sách; retry có giới hạn với backoff/jitter. Không dùng fallback root token hoặc credential hardcode.
-- **Token được re-login:** Đánh dấu credential gắn với session trước là **cần xác minh/lấy lại**; đừng trả về cache dynamic-secret cũ nếu không còn chắc chắn hợp lệ.
-- **Lease renew failed / expired:** Chặn cung cấp credential cũ cho kết nối mới, kích hoạt refresh/rotate có kiểm soát, phản ánh readiness của thành phần phụ thuộc.
-- **Credential mới được cấp:** Validate schema, dùng pool/client mới, xác nhận kết nối thành công rồi mới chuyển traffic nếu kiến trúc cho phép.
-- **Backend revocation fail:** Cảnh báo riêng cho đội vận hành, theo dõi irrevocable leases và trạng thái hệ thống đích; không báo "credential đã vô hiệu hóa thành công" chỉ vì token bị revoke.
-- **Ứng dụng shutdown:** Xác định ai sở hữu token và lease, tránh nhiều instance cùng revoke credential dùng chung; với dynamic credentials per instance, shutdown có thể dẫn đến thu hồi token/lease như thiết kế.
+- **Authentication failed:** Distinguish lost workload identity permissions, revoked token, network error, or policy failure; bounded retry with backoff/jitter. Never fall back to a root token or hardcoded credentials.
+- **Token re-logged in:** Mark credentials tied to the prior session as **requiring verification/re-acquisition**; never serve cached old dynamic secrets when validity is uncertain.
+- **Lease renew failed / expired:** Block handing out old credentials for new connections, trigger controlled refresh/rotation, and update component readiness.
+- **New credential issued:** Validate schema, initialize new pool/client, verify connectivity before shifting traffic where architecture allows.
+- **Backend revocation failed:** Alert operations separately, monitor irrevocable leases and target-system state; never report "credential successfully disabled" solely because the token was revoked.
+- **Application shutdown:** Clarify who owns the token and leases so multiple instances do not revoke shared credentials; for per-instance dynamic credentials, shutdown can trigger token/lease revocation by design.
 
-Không bắt mọi lỗi vào `catch (Exception)` rồi liên tục xin secret mới. Một vòng lặp re-login/recreate-credential không giới hạn khi Vault gặp sự cố sẽ làm tăng tải Vault và có thể tạo rất nhiều DB users.
+Never `catch (Exception)` everything and endlessly request fresh secrets. An unbounded re-login/recreate-credential loop during a Vault incident overloads Vault and can spawn huge numbers of DB users.
 
-### 10.3. Token ngắn và lease dài: đánh đổi cần thiết kế
+### 10.3. Short tokens and long leases: trade-offs to design
 
-Không chọn token TTL 5 phút chỉ vì "càng ngắn càng tốt" khi ứng dụng sử dụng dynamic DB lease cần duy trì lâu. Một token quá ngắn, nếu liên tục chạm terminal TTL và phải re-login, có thể làm churn credentials, tái tạo nhiều pool và tăng xác suất gián đoạn.
+Do not pick a 5-minute token TTL simply because "shorter is better" when the app relies on long-lived dynamic DB leases. An overly short token that repeatedly hits terminal TTL and forces re-login can cause credential churn, frequent pool rebuilds, and higher disruption risk.
 
-Điều đó **không có nghĩa** phải cấp token thời hạn dài vô hạn. Thay vào đó:
+That **does not mean** issuing infinitely lived tokens. Instead:
 
-1. Sử dụng workload authentication và Vault role có thể renew theo chính sách bảo mật.
-2. Chọn token period/TTL/max TTL theo mô hình rủi ro và giới hạn hệ thống; hiểu rằng renewability không loại bỏ giới hạn tối đa.
-3. Giữ secret lease TTL phù hợp với thời gian chuyển đổi credential và lịch refresh; phân biệt max lease TTL với token max TTL.
-4. Kiểm thử tình huống **token bị thu hồi giữa chu kỳ**, ngay cả khi TTL còn nhiều.
-5. Đảm bảo re-login và secret rotation không tạo khoảng trống quá dài cho request đang phục vụ.
+1. Use workload authentication and Vault roles that can renew per security policy.
+2. Choose token period/TTL/max TTL according to risk model and system limits; recognize renewability does not eliminate max caps.
+3. Align secret lease TTL with credential transition time and refresh schedules; distinguish max lease TTL from token max TTL.
+4. Test **mid-cycle token revocation**, even when plenty of TTL remains.
+5. Ensure re-login and secret rotation do not leave overly long gaps for live requests.
 
-## 11. Quan sát và xử lý sự cố
+## 11. Observability and troubleshooting
 
-### Những tín hiệu nên theo dõi
+### Signals to monitor
 
-| Tín hiệu | Câu hỏi vận hành |
+| Signal | Operational question |
 |---|---|
-| Vault login success/fail, renew/re-login count | Token có bị revoke, hết hạn hoặc không thể renew? |
-| `invalid token`/`permission denied` theo use case | Lỗi authentication hay policy bị từ chối? |
-| Lease created/renewed/expired/revoked/rotated | Có credential mới được cấp? Chu kỳ renew có bị gián đoạn? |
-| Lease error/irrevocable lease | Vault có thực sự revoke được secret ở backend không? |
-| DB authentication failures / connection pool rebuilds | JVM còn dùng credential đã bị thu hồi không? |
-| Credential age, last successful refresh, pool generation | Ứng dụng đã chuyển hoàn toàn sang credential mới chưa? |
-| Readiness và thời gian khôi phục sau revoke | Việc thu hồi có gây dừng dịch vụ kéo dài không? |
+| Vault login success/fail, renew/re-login counts | Was the token revoked, expired, or unable to renew? |
+| `invalid token` / `permission denied` by use case | Authentication failure or policy denial? |
+| Lease created/renewed/expired/revoked/rotated | Were fresh credentials issued? Was the renewal cycle interrupted? |
+| Lease errors / irrevocable leases | Did Vault actually succeed in revoking the secret on the backend? |
+| DB authentication failures / connection pool rebuilds | Is the JVM still trying to use a revoked credential? |
+| Credential age, last successful refresh, pool generation | Has the application fully transitioned to the new credential? |
+| Readiness and recovery time after revocation | Did revocation cause prolonged service downtime? |
 
-Không ghi **token value**, `SecretID`, password, signed JWT, private key hoặc toàn bộ response của Vault vào logs và trace. Lease ID, token accessor và đường dẫn engine cũng có thể cung cấp thông tin nội bộ; giới hạn quyền xem và cân nhắc che/băm có chủ đích trong telemetry. Chỉ dùng metric labels hữu hạn như `service=reporting-api`, `engine=database`, `result=revoked`; tránh đặt định danh có cardinality cao vào labels.
+Never write **token values**, `SecretID`, passwords, signed JWTs, private keys, or full Vault responses into logs and traces. Lease IDs, token accessors, and engine paths can also reveal internal details; restrict access and consider purposeful masking/hashing in telemetry. Use only bounded metric labels like `service=reporting-api`, `engine=database`, and `result=revoked`; avoid high-cardinality identifiers in labels.
 
-Khi Vault trả **403**, đọc thông điệp và ngữ cảnh an toàn: `invalid token` có thể phản ánh token đã mất hiệu lực; `permission denied` cũng có thể chỉ là policy không đủ quyền. Không coi mọi 403 là token bị revoke rồi thử re-login mãi. Cần đối chiếu token lookup (qua quyền được cấp), audit events, phiên đang dùng và policies có hiệu lực.
+When Vault returns **403**, read the message and sanitized context: `invalid token` may reflect an invalidated token; `permission denied` can just be insufficient policy rights. Do not treat every 403 as a revoked token and loop re-logins forever. Cross-check token lookup (via granted permissions), audit events, active session, and effective policies.
 
-Trong sự cố revoke tại backend, HashiCorp Vault có khái niệm **irrevocable lease** khi không thể hoàn tất revoke; cần kiểm tra logs/metrics/CLI và xử lý ở hệ thống đích theo runbook được ủy quyền. Không dùng `-force` hoặc revoke hàng loạt thiếu cân nhắc chỉ để làm hết cảnh báo, vì có thể che giấu việc tài nguyên thực vẫn còn hiệu lực.
+During backend revocation failures, HashiCorp Vault tracks **irrevocable leases** when revocation cannot complete; inspect logs/metrics/CLI and remediate on the target system per authorized runbooks. Never run `-force` or broad bulk revocations recklessly just to silence alerts, as that hides live credentials remaining on target systems.
 
-## 12. Kiểm thử tích hợp theo kịch bản
+## 12. Scenario-based integration testing
 
-Unit test của Java adapter với mock `VaultOperations` chỉ xác nhận xử lý dữ liệu. Để chứng minh **token revoke làm ảnh hưởng lease**, phải kiểm thử với Vault và một backend có hỗ trợ dynamic credentials trong môi trường độc lập, ví dụ Vault thử nghiệm + PostgreSQL test.
+Unit tests of a Java adapter with a mocked `VaultOperations` only verify data handling. To prove **token revocation affects leases**, test against Vault and a dynamic-credential backend in an isolated environment, such as a test Vault + test PostgreSQL.
 
-### Bộ kịch bản
+### Scenario suite
 
-1. **Happy path:** Login bằng workload identity, lấy lease L, dùng credential DB kiểm tra truy cập được, sau đó renew theo policy nếu được hỗ trợ.
-2. **Revoke token trước lease TTL:** Tạo L với TTL còn dài, revoke token T, xác nhận request Vault bằng T bị từ chối; chờ/kiểm tra kết quả xử lý L và database user. Không chỉ assert HTTP revoke success.
-3. **Re-login:** Login thành T2; xác nhận T2 không làm L cũ sống lại; lấy lease L2 mới rồi thay connection pool thành công.
-4. **Revoke riêng lease:** Revoke L2, xác nhận token T2 vẫn hợp lệ nếu không có nguyên nhân khác; credential L2 mất hiệu lực theo backend.
-5. **Token parent/child:** Tạo child token có lease riêng, revoke parent; xác nhận child/lease bị ảnh hưởng. Với orphan scenario, xác nhận cây token thực sự được tách trước khi suy kết quả.
-6. **Lease revocation thất bại:** Cô lập DB/network theo test design; theo dõi Vault error/irrevocable lease, readiness và quy trình manual cleanup, không làm trên production.
-7. **KV và PKI ngoại lệ:** Đọc một KV value hoặc cấp chứng thư test rồi revoke token; xác minh KV value vẫn tồn tại và chứng thư cần quản lý theo vòng đời PKI.
-8. **Nhiều replicas:** Revoke một token theo instance; xác nhận ứng dụng đó thay credential đúng cách, các instances độc lập không vô tình dùng chung token/lease hoặc bị kéo vào cùng cây token.
+1. **Happy path:** Log in with workload identity, acquire lease L, verify DB access with the credential, then renew per policy if supported.
+2. **Revoke token before lease TTL:** Create L with a long remaining TTL, revoke token T, confirm Vault calls using T are rejected; wait/inspect handling of L and the database user. Do not merely assert HTTP revoke success.
+3. **Re-login:** Log in as T2; verify T2 does not resurrect old L; obtain a new lease L2 and swap the connection pool cleanly.
+4. **Revoke lease alone:** Revoke L2, verify token T2 stays valid absent other factors; L2's credential stops working on the backend.
+5. **Parent/child tokens:** Create a child token holding its own lease, revoke parent; confirm child/lease are impacted. For the orphan scenario, confirm the token tree was genuinely detached before asserting results.
+6. **Lease revocation failure:** Isolate DB/network per test design; observe Vault errors/irrevocable leases, readiness, and manual cleanup procedure—never run on production.
+7. **KV and PKI exceptions:** Read a KV value or issue a test certificate, then revoke the token; verify the KV value persists and the certificate follows PKI lifecycle management.
+8. **Multiple replicas:** Revoke one instance's token; confirm that instance swaps credentials cleanly while independent instances do not accidentally share tokens/leases or sit under the same token tree.
 
-Với Spring Vault, cần kiểm tra listener lifecycle chạy đúng trình tự, nhận token change/re-login và credential rotation. Dùng môi trường test có TTL ngắn để chạy nhanh nhưng vẫn phải mô phỏng **revoke chủ động khi TTL chưa hết**, vì đây mới là điểm chính của bài.
+With Spring Vault, verify lifecycle listeners execute in order and receive token changes/re-login and credential rotation events. Use short TTLs in tests for speed, while still explicitly simulating **active revocation prior to TTL expiry**, since that is the core point of this lesson.
 
-### Tiêu chí PASS rõ ràng
+### Clear PASS criteria
 
-- Token cũ không còn được Vault chấp nhận sau revoke.
-- Lease L tương ứng được xử lý revoke; nếu thất bại có tín hiệu vận hành rõ ràng.
-- Credential đã revoke không được dùng cho **kết nối mới**; connection pool được thay hoặc use case chuyển sang trạng thái lỗi an toàn.
-- Token/session mới nhận secret mới; không tái sử dụng lease cũ.
-- Không có plaintext secret, Vault token hay credential trong output của unit/integration test.
+- Old token is rejected by Vault after revocation.
+- Corresponding lease L is processed for revocation; if it fails, clear operational signals fire.
+- Revoked credentials are never used for **new connections**; the pool rotates or the use case enters a safe error state.
+- New token/session acquires a new secret without reusing the old lease.
+- Zero plaintext secrets, Vault tokens, or credentials appear in unit/integration test output.
 
-## 13. Bài tập vận dụng
+## 13. Practice exercises
 
-**Tình huống A — Token hết hạn giữa phiên xử lý.** Một `invoice-service` tạo PostgreSQL dynamic credential L với TTL 45 phút bằng Vault token T có terminal TTL còn 7 phút. App chỉ renew lease L, không xử lý re-login. Hãy vẽ timeline và giải thích:
+**Scenario A — Token expires mid-session.** `invoice-service` creates a PostgreSQL dynamic credential L with a 45-minute TTL using Vault token T, which has 7 minutes of terminal TTL left. The app only renews lease L and does not handle re-login. Draw a timeline and explain:
 
-1. Điều gì xảy ra khi T chạm terminal TTL?
-2. Vì sao lệnh renew lease L trước đó không bảo đảm L tồn tại thêm 45 phút?
-3. `SessionManager` và `SecretLeaseContainer` cần phối hợp ra sao để tạo credential mới an toàn?
+1. What happens when T hits its terminal TTL?
+2. Why did renewing lease L earlier not guarantee L survives another 45 minutes?
+3. How must `SessionManager` and `SecretLeaseContainer` coordinate to safely obtain new credentials?
 
-**Tình huống B — Thu hồi token vì rò rỉ.** Đội bảo mật revoke token của `payment-api`. Ứng dụng đã lấy một AWS access key động và một key cấu hình KV v2. Hãy chỉ ra tài nguyên nào Vault có thể revoke bằng lease, tài nguyên nào vẫn được lưu, client phải thay credential nào và vì sao không thể chỉ xóa cache Java rồi tuyên bố AWS key đã bị vô hiệu hóa.
+**Scenario B — Token revoked due to leak.** The security team revokes `payment-api`'s token. The app had fetched a dynamic AWS access key and a KV v2 configuration key. Identify which resource Vault can revoke via lease, which remains stored, which credential the client must replace, and why clearing the Java cache alone does not disable the AWS key.
 
-**Tình huống C — Parent token và orphan.** Một dịch vụ điều phối cấp child service tokens cho ba Jobs; mỗi Job tạo một DB lease. Hãy so sánh kết quả khi revoke parent theo chế độ mặc định và theo `-mode=orphan`. Phân tích lợi ích và rủi ro khi tiếp tục để các child tokens hoạt động.
+**Scenario C — Parent token and orphan.** A coordinator service issues child service tokens to three Jobs; each Job creates a DB lease. Compare the outcome of revoking the parent in default mode vs. `-mode=orphan`. Analyze the benefits and risks of letting child tokens keep running.
 
-**Tình huống D — Chứng thư PKI.** Một client lấy chứng thư X.509 từ Vault PKI rồi bị revoke Vault login token. Hãy giải thích tại sao không thể dựa vào token revocation để kết luận chứng thư đã bị peer từ chối; nêu cách kiểm chứng serial/revocation status theo PKI.
+**Scenario D — PKI certificate.** A client obtains an X.509 certificate from Vault PKI and then has its Vault login token revoked. Explain why token revocation cannot be used to conclude peers reject the certificate; describe how to verify serial/revocation status in PKI.
 
-Một phương án đúng phải tách rõ **khả năng gọi Vault bằng token**, **lease cấp dynamic credential**, **trạng thái credential tại hệ thống đích** và **bản sao credential đã nằm trong ứng dụng**.
+A complete answer must cleanly separate **ability to call Vault with a token**, **dynamic-credential leases**, **credential state on the target system**, and **copies already cached in the application**.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official references
 
-- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): token hierarchy, orphan, service/batch token, TTL và việc revoke lease khi token hết hạn.
-- [HashiCorp Vault — Lease, Renew, and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): lease ID, thời gian sống, renew, revoke, KV không cấp dynamic lease.
-- [HashiCorp Vault — token revoke CLI](https://developer.hashicorp.com/vault/docs/commands/token/revoke): revoke token, accessor và `-mode=orphan`.
-- [HashiCorp Vault — lease CLI](https://developer.hashicorp.com/vault/docs/commands/lease): lookup/renew/revoke lease.
-- [HashiCorp Vault — Database dynamic credential leases tutorial](https://developer.hashicorp.com/vault/tutorials/db-credentials/manage-dynamic-leases): tác động revoke tới user ở database.
-- [HashiCorp Vault — Troubleshoot irrevocable leases](https://developer.hashicorp.com/vault/tutorials/monitoring/troubleshoot-irrevocable-leases): trường hợp revoke backend không thành công.
+- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): token hierarchy, orphan, service/batch tokens, TTL, and lease revocation on token expiration.
+- [HashiCorp Vault — Lease, Renew, and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): lease ID, lifetime, renew, revoke, and KV not issuing dynamic leases.
+- [HashiCorp Vault — token revoke CLI](https://developer.hashicorp.com/vault/docs/commands/token/revoke): revoking tokens, accessors, and `-mode=orphan`.
+- [HashiCorp Vault — lease CLI](https://developer.hashicorp.com/vault/docs/commands/lease): lookup/renew/revoke leases.
+- [HashiCorp Vault — Database dynamic credential leases tutorial](https://developer.hashicorp.com/vault/tutorials/db-credentials/manage-dynamic-leases): impact of revocation on database users.
+- [HashiCorp Vault — Troubleshoot irrevocable leases](https://developer.hashicorp.com/vault/tutorials/monitoring/troubleshoot-irrevocable-leases): cases where backend revocation fails.
 - [Spring Vault — Authentication Methods, Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `LifecycleAwareSessionManager`, session renewal/re-login.
 - [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, `SessionLeaseContainer`, listener events, PKI certificate lifecycle.
-- [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): quản lý renewable/rotating lease và lifecycle.
-- [HashiCorp Vault — PKI considerations](https://developer.hashicorp.com/vault/docs/secrets/pki/considerations): chứng thư và hành vi revoke khác lease thông thường.
+- [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): managing renewable/rotating leases and lifecycles.
+- [HashiCorp Vault — PKI considerations](https://developer.hashicorp.com/vault/docs/secrets/pki/considerations): certificates and revocation behavior differing from standard leases.

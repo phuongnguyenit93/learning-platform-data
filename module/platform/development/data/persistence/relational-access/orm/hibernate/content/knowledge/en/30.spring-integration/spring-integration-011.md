@@ -1,25 +1,25 @@
-# Tác vụ nền hoặc bất đồng bộ cần context và giao dịch riêng
+# Background and Asynchronous Tasks Need Their Own Context and Transaction
 
-## 1. Bài toán: request kết thúc nhưng công việc với database vẫn tiếp tục
+## 1. The Problem: Request Finishes While Database Work Continues
 
-Trong ứng dụng Spring dùng Hibernate ORM, không phải mọi nghiệp vụ đều chạy xong trước khi HTTP response được trả về. Các tác vụ phổ biến gồm:
+In a Spring application using Hibernate ORM, not every business operation finishes before the HTTP response is returned. Common tasks include:
 
-- Xử lý file import hàng chục nghìn dòng.
-- Tạo báo cáo hoặc xuất dữ liệu.
-- Gửi thông báo sau khi đơn hàng được xác nhận.
-- Đồng bộ dữ liệu với một hệ thống khác.
-- Xử lý hàng đợi hoặc sự kiện.
-- Chạy tác vụ định kỳ để đóng đơn hết hạn, dọn dữ liệu và tính toán số liệu.
-- Tính toán sau khi một giao dịch chính đã commit.
+- Processing import files with tens of thousands of rows.
+- Generating reports or exporting data.
+- Sending notifications after an order is confirmed.
+- Synchronizing data with another system.
+- Processing queues or events.
+- Running scheduled jobs to close expired orders, clean up data, and compute metrics.
+- Running post-commit computations after a primary transaction finishes.
 
-Một cách làm dễ mắc lỗi là lấy entity hoặc `EntityManager` từ HTTP request rồi chuyển sang luồng nền:
+An error-prone approach is taking an entity or `EntityManager` from an HTTP request and handing it to a background thread:
 
 ```java
 @Transactional
 public void createOrder(CreateOrderRequest request) {
     PurchaseOrder order = orderRepository.save(toEntity(request));
 
-    // Sai ý tưởng nếu task dùng entity hoặc session của request.
+    // Wrong if the task uses the request's entity or session.
     CompletableFuture.runAsync(() -> {
         order.getLines().size();
         order.setStatus(OrderStatus.PROCESSED);
@@ -27,37 +27,37 @@ public void createOrder(CreateOrderRequest request) {
 }
 ```
 
-Đoạn code có ít nhất bốn vấn đề:
+This snippet has at least four problems:
 
-1. `CompletableFuture.runAsync` mặc định có thể chạy trên executor khác, **không mang theo transaction của request**.
-2. `order` có thể chứa lazy associations hoặc Hibernate proxies gắn với Persistence Context của luồng ban đầu.
-3. `order.setStatus(...)` trong luồng nền không được dirty-check bởi transaction request đã kết thúc.
-4. Tác vụ có thể chạy **trước khi transaction tạo Order commit**, nên không tìm thấy hàng hoặc đọc state chưa như kỳ vọng.
+1. `CompletableFuture.runAsync` by default runs on another executor, **without carrying the request's transaction**.
+2. `order` may hold lazy associations or Hibernate proxies bound to the original thread's Persistence Context.
+3. `order.setStatus(...)` in the background thread will not be dirty-checked by the already-ended request transaction.
+4. The task may run **before the Order-creating transaction commits**, failing to find the row or reading unexpected state.
 
-Đây là lỗi **ranh giới context và transaction**, không chỉ là vấn đề đồng bộ Java thread.
+This is a **context and transaction boundary** bug, not merely a Java thread synchronization issue.
 
-Bài học giải thích vì sao mỗi tác vụ nền cần tự xác định Persistence Context, transaction, security/tenant context và lifecycle của chính nó; sau đó đưa ra những mẫu triển khai với `@Async`, `@Scheduled`, Spring events, `TransactionTemplate` và transactional outbox.
+This lesson explains why each background task must define its own Persistence Context, transaction, security/tenant context, and lifecycle, then presents implementation patterns using `@Async`, `@Scheduled`, Spring events, `TransactionTemplate`, and transactional outboxes.
 
-## 2. “Context” trong câu chuyện này gồm những gì?
+## 2. What Does "Context" Include Here?
 
-Từ “context” có nhiều nghĩa. Không nên gộp tất cả thành một đối tượng có thể copy qua thread:
+The word "context" carries multiple meanings. Never lump everything into one object copyable across threads:
 
-| Loại context | Chứa điều gì? | Có tự chạy theo thread `@Async` không? |
+| Context Type | What It Holds | Automatically Travels with `@Async` Thread? |
 |---|---|---|
-| Hibernate Persistence Context | Managed entities, identity map, snapshots, dirty checking | **Không** |
-| Database transaction | Connection/transaction resources, commit/rollback boundary | **Không**, với mô hình transaction thread-bound thông thường |
-| Spring transaction synchronization | Resources và transaction synchronizations gắn thread | **Không** |
-| HTTP request context | Request attributes, request-scoped beans | Không nên giả định |
-| Security context | Principal, authentication, authorities | Không mặc định bảo đảm; có cơ chế propagation riêng |
-| Tenant context | Tenant ID, schema routing, Hibernate filters | Phụ thuộc kiến trúc; phải thiết lập rõ |
-| Logging/tracing context | MDC, trace ID, correlation ID | Cần propagation phù hợp |
-| Application job context | Job ID, retry count, checkpoint, business parameters | Nên truyền tường minh/persist |
+| Hibernate Persistence Context | Managed entities, identity map, snapshots, dirty checking | **No** |
+| Database transaction | Connection/transaction resources, commit/rollback boundary | **No**, in standard thread-bound transaction models |
+| Spring transaction synchronization | Thread-bound resources and transaction synchronizations | **No** |
+| HTTP request context | Request attributes, request-scoped beans | Should not be assumed |
+| Security context | Principal, authentication, authorities | Not guaranteed by default; has separate propagation mechanisms |
+| Tenant context | Tenant ID, schema routing, Hibernate filters | Architecture-dependent; must be set explicitly |
+| Logging/tracing context | MDC, trace ID, correlation ID | Needs explicit propagation |
+| Application job context | Job ID, retry count, checkpoint, business parameters | Should be passed explicitly/persisted |
 
-Một tác vụ nền có thể cần **một số thông tin từ request**, chẳng hạn `orderId`, `tenantId`, `initiatedByUserId`, `traceId`. Nhưng nó không nên kế thừa nguyên transaction, Session, JDBC Connection hay live entity graph của request.
+A background task may need **certain information from the request**, such as `orderId`, `tenantId`, `initiatedByUserId`, and `traceId`. Yet it must never inherit the request's live transaction, `Session`, JDBC `Connection`, or live entity graph.
 
-### Nguyên tắc chính
+### Core Principle
 
-**Truyền dữ liệu/định danh cần thiết; tạo hoặc lấy tài nguyên riêng tại luồng xử lý.**
+**Pass required data/identifiers; create or acquire dedicated resources on the worker thread.**
 
 ```text
 HTTP request thread                          Worker thread
@@ -74,11 +74,11 @@ Commit transaction A
                                             Commit transaction B
 ```
 
-Transaction A và B có thể liên quan về nghiệp vụ nhưng **không phải cùng một transaction**.
+Transactions A and B may be related in business logic, yet they are **not the same transaction**.
 
-## 3. Persistence Context của Hibernate gắn với một unit of work
+## 3. Hibernate's Persistence Context Is Tied to One Unit of Work
 
-Trong một transaction JPA thông thường:
+Inside a normal JPA transaction:
 
 ```java
 @Transactional
@@ -88,31 +88,31 @@ public void updateOrder(long orderId) {
     );
 
     order.setStatus(OrderStatus.PROCESSED);
-    // Hibernate dirty checking tại flush/commit.
+    // Hibernate dirty checking at flush/commit.
 }
 ```
 
-`order` là managed instance trong Persistence Context của transaction/service operation đó. Hibernate có identity map, theo dõi thay đổi và có thể sinh SQL UPDATE khi flush.
+`order` is a managed instance in that transaction/service operation's Persistence Context. Hibernate keeps an identity map, tracks modifications, and emits SQL `UPDATE` on flush.
 
-Sau khi transaction/context kết thúc, instance có thể trở thành detached; một lazy collection chưa được nạp có thể không còn Session phù hợp để initialize.
+After the transaction/context closes, the instance becomes detached; an unloaded lazy collection no longer has a valid `Session` to initialize it.
 
-### Session và EntityManager không phải tài nguyên thread-safe
+### Session and EntityManager Are Not Thread-Safe Resources
 
-Không chia sẻ một instance `org.hibernate.Session` hoặc một **EntityManager thực** giữa các thread cùng lúc. Chúng là tài nguyên có state và không được thiết kế để nhiều thread tùy ý thao tác đồng thời.
+Never share a `org.hibernate.Session` instance or a **concrete EntityManager** across multiple threads concurrently. They are stateful resources not designed for arbitrary concurrent manipulation.
 
 ```java
-// Không làm như sau:
+// Do not do this:
 Session session = sessionFactory.openSession();
 
 executor.submit(() -> session.find(Order.class, 1L));
 executor.submit(() -> session.find(Order.class, 2L));
 ```
 
-Cả hai task đang sử dụng cùng Session; có thể gây lỗi đồng thời, rối transaction/flush hoặc state không nhất quán.
+Both tasks touch the same `Session`, risking concurrency errors, corrupted transaction/flush state, or inconsistent state.
 
-### Vậy @PersistenceContext dùng ở singleton service có sao không?
+### Then Is `@PersistenceContext` in a Singleton Service Safe?
 
-Trong Spring, field được tiêm qua `@PersistenceContext` thường là **shared proxy** phân giải `EntityManager` thích hợp với thread/transaction hiện tại:
+In Spring, a field injected with `@PersistenceContext` is normally a **shared proxy** resolving the `EntityManager` for the current thread/transaction:
 
 ```java
 @Service
@@ -122,70 +122,70 @@ public class OrderService {
 }
 ```
 
-Tiêm proxy này vào Spring bean singleton là pattern bình thường. Điểm không an toàn là **lấy EntityManager thực, Session thực hoặc managed entities của một unit of work rồi chuyển qua thread khác**.
+Injecting this proxy into a singleton Spring bean is standard. What is unsafe is **extracting a concrete EntityManager, concrete Session, or managed entities from one unit of work and passing them to another thread**.
 
-## 4. Transaction trong Spring thường được gắn với thread
+## 4. Transactions in Spring Are Normally Thread-Bound
 
-Với Spring imperative transaction management, `JpaTransactionManager` hoặc transaction manager tương ứng gắn resources và trạng thái transaction với thread thực thi thông qua cơ chế transaction synchronization.
+In Spring imperative transaction management, `JpaTransactionManager` or the matching transaction manager binds resources and transaction state to the executing thread via transaction synchronization.
 
 ```java
 @Transactional
 public void handleRequest() {
-    // Transaction A trên request thread.
+    // Transaction A on the request thread.
 
     executor.execute(() -> {
-        // Thread khác KHÔNG tự nằm trong transaction A.
+        // Another thread is NOT automatically inside transaction A.
     });
 }
 ```
 
-`@Transactional` trên caller **không tự mở rộng transaction sang một luồng khác**.
+`@Transactional` on the caller **does not extend the transaction onto another thread**.
 
-Nếu task muốn dùng JPA, nó cần một transaction/EntityManager riêng khi bắt đầu thao tác database.
+If the task uses JPA, it needs its own transaction/`EntityManager` when starting database work.
 
-### Có ngoại lệ không?
+### Are There Exceptions?
 
-Ứng dụng reactive có một mô hình transaction khác dựa trên Reactor Context, không tương đương Java ThreadLocal. Bài này tập trung **Spring MVC/imperative Spring Data JPA/Hibernate ORM**; không lấy quy tắc thread-bound để giải thích đầy đủ mọi reactive transaction.
+Reactive applications use a different transaction model based on Reactor Context rather than Java `ThreadLocal`. This lesson focuses on **Spring MVC / imperative Spring Data JPA / Hibernate ORM**; do not apply thread-bound rules to explain all reactive transactions.
 
-Trong Spring JPA thông thường, hãy thiết kế theo nguyên tắc:
+In standard Spring JPA, design around this principle:
 
-> Mỗi worker invocation thực hiện DB work trong transaction do chính worker/service của nó mở, không dùng transaction request đã rời khỏi thread.
+> Every worker invocation performs DB work inside a transaction opened by the worker/its service itself, never reusing a request transaction from another thread.
 
-## 5. Ba thời điểm cần hiểu khi tạo asynchronous task
+## 5. Three Timestamps to Understand When Spawning an Asynchronous Task
 
 ```text
-T0 — Request bắt đầu transaction.
-T1 — Request persist Order và submit async task.
-T2 — Worker bắt đầu chạy.
-T3 — Request commit.
+T0 — Request starts transaction.
+T1 — Request persists Order and submits async task.
+T2 — Worker starts executing.
+T3 — Request commits.
 ```
 
-Không có bảo đảm `T3 < T2` nếu task được submit trước commit. Một scheduler nhanh có thể chạy ngay ở T2, trong khi Order mới:
+There is no guarantee `T3 < T2` if the task is submitted before commit. A fast scheduler can run at T2 while the new `Order`:
 
-- Chưa được flush.
-- Đã flush nhưng chưa commit.
-- Chưa visible dưới isolation của transaction khác.
-- Sau đó bị rollback.
+- Has not yet flushed.
+- Has flushed yet has not committed.
+- Is not yet visible under another transaction's isolation.
+- Later rolls back.
 
-Ví dụ dễ gây race:
+Race-prone example:
 
 ```java
 @Transactional
 public void createOrder(CreateOrderRequest request) {
     PurchaseOrder order = repository.save(toEntity(request));
-    asyncProcessor.processAsync(order.getId()); // Có thể chạy trước commit.
+    asyncProcessor.processAsync(order.getId()); // May run before commit.
 }
 ```
 
-Worker dùng transaction B để `findById(orderId)` có thể không thấy hàng hoặc nhìn thấy state khác kỳ vọng.
+The worker using transaction B to call `findById(orderId)` may find no row or read unexpected state.
 
-### Bảo đảm cần định nghĩa
+### Guarantees Must Be Explicit
 
-Nếu task chỉ được chạy khi order **commit thành công**, phải dùng cơ chế after-commit phù hợp hoặc transactional outbox. Không chữa bằng `Thread.sleep(1000)`: thời gian commit và scheduler là không xác định.
+If the task may run only after the order **commits successfully**, use an appropriate after-commit mechanism or transactional outbox. Never patch with `Thread.sleep(1000)`: commit and scheduler timing are nondeterministic.
 
-## 6. @Async là bất đồng bộ, không phải @Transactional
+## 6. @Async Is Asynchronous Execution, Not @Transactional
 
-Spring có `@Async` để chạy method trên một executor:
+Spring provides `@Async` to run a method on an executor:
 
 ```java
 @Service
@@ -193,17 +193,17 @@ public class NotificationDispatch {
 
     @Async("applicationExecutor")
     public CompletableFuture<Void> notifyOrder(long orderId) {
-        // Chạy trong worker thread do executor quản lý.
+        // Runs on a worker thread managed by the executor.
         return CompletableFuture.completedFuture(null);
     }
 }
 ```
 
-`@Async` **không tự tạo transaction database**. Nếu worker cần đọc/ghi JPA, phải chỉ định transaction boundary hoặc gọi một service transactional.
+`@Async` **does not automatically open a database transaction**. If the worker reads/writes via JPA, declare a transaction boundary or call a transactional service.
 
-Khi một phương thức `@Async` được gọi qua Spring proxy, caller thường trở về ngay (hoặc nhận Future), còn work chạy ở thread khác. Nhưng vì proxy/advisor lifecycle, không nên suy luận rằng mọi lời gọi Java đến method có annotation đều bất đồng bộ.
+When an `@Async` method is invoked through a Spring proxy, the caller normally returns immediately (or receives a `Future`) while work runs on another thread. Still, because of proxy/advisor lifecycles, never assume every Java call to an annotated method executes asynchronously.
 
-## 7. @Transactional là giao dịch, không phải background execution
+## 7. @Transactional Is a Transaction, Not Background Execution
 
 `@Transactional`:
 
@@ -216,26 +216,26 @@ public void updateStatus(long orderId) {
 }
 ```
 
-trong mô hình Spring proxy tạo hoặc tham gia transaction trên **thread đang thực thi method**.
+in Spring proxy mode starts or joins a transaction on **the thread executing the method**.
 
-Nó không:
+It does not:
 
-- Tự tạo một thread nền.
-- Tự chuyển transaction qua executor.
-- Bảo đảm method được gọi qua Spring proxy nếu gọi từ `this`.
-- Bảo đảm mọi external side effects rollback cùng DB.
+- Spawn a background thread.
+- Transfer transactions across executors.
+- Guarantee proxy interception if called via `this`.
+- Roll back external side effects alongside the DB.
 
-### REQUIRED và REQUIRES_NEW
+### REQUIRED and REQUIRES_NEW
 
-Mặc định `@Transactional` dùng propagation `REQUIRED`: nếu thread hiện tại đã có transaction thích hợp thì tham gia, nếu chưa có thì mở mới.
+By default, `@Transactional` uses `REQUIRED` propagation: join an existing suitable transaction on the current thread, or open a new one if none exists.
 
-Trong một worker thread thực sự tách khỏi request, thường **không có transaction request**, nên `REQUIRED` đã mở transaction mới.
+On a worker thread genuinely separated from the request, **no request transaction exists**, so `REQUIRED` already opens a new transaction.
 
-`REQUIRES_NEW` hữu ích khi cần **chủ động tách** một transaction ngay cả khi thread hiện tại đang có transaction khác; nó không phải một “nút bật async”. Sử dụng lạm dụng có thể tăng nhu cầu connection, đặc biệt khi outer transaction bị suspend và inner transaction cần connection khác.
+`REQUIRES_NEW` is useful to **explicitly isolate** a transaction even when the current thread already has another transaction; it is not an "async switch." Overusing it increases connection demand when an outer transaction suspends and the inner needs another connection.
 
-## 8. Lỗi self-invocation: annotation không được áp qua this
+## 8. Self-Invocation Bug: Annotations Are Not Applied Through `this`
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -248,16 +248,16 @@ public class OrderService {
     @Async("applicationExecutor")
     @Transactional
     public void processAsync(long id) {
-        // Không chắc chạy qua proxy vì gọi trực tiếp từ this.
+        // Not guaranteed to go through proxy due to direct this call.
     }
 }
 ```
 
-Với Spring AOP **proxy mode mặc định**, lời gọi `this.processAsync(...)` là lời gọi nội bộ trong cùng object, không đi qua proxy. Do đó advice của `@Async` và `@Transactional` có thể không được áp dụng như tác giả mong đợi.
+In Spring AOP **default proxy mode**, `this.processAsync(...)` is an internal call within the same object, bypassing the proxy. Thus `@Async` and `@Transactional` advice may not apply as the author expects.
 
-Không khắc phục bằng cách thay `this` thành một reference trỏ lại bean theo cách tùy tiện. Thiết kế rõ hơn là **tách bean điều phối và bean thực thi**.
+Do not fix this by casually grabbing a reference back to the bean. A clearer design **separates the orchestrating bean from the executing bean**.
 
-### Một cấu trúc an toàn hơn
+### A Safer Structure
 
 ```text
 OrderController
@@ -275,11 +275,11 @@ OrderWorkerService (@Transactional, Spring proxy)
 OrderRepository / EntityManager
 ```
 
-Lời gọi giữa các bean Spring đi qua proxy, giúp tách rõ executor boundary và transaction boundary.
+Calls between Spring beans pass through proxies, cleanly separating executor boundaries and transaction boundaries.
 
-## 9. Mẫu thiết kế: @Async facade + @Transactional worker
+## 9. Design Pattern: @Async Facade + @Transactional Worker
 
-Đầu tiên định nghĩa transactional worker:
+First define the transactional worker:
 
 ```java
 @Service
@@ -299,7 +299,7 @@ public class OrderWorkerService {
             ));
 
         if (order.getStatus() == OrderStatus.PROCESSED) {
-            return; // Idempotent no-op cho trạng thái đã xử lý.
+            return; // Idempotent no-op for already-processed state.
         }
 
         if (order.getStatus() != OrderStatus.ACCEPTED) {
@@ -309,7 +309,7 @@ public class OrderWorkerService {
         }
 
         order.setStatus(OrderStatus.PROCESSED);
-        // Hibernate dirty checking khi transaction flush/commit.
+        // Hibernate dirty checking on transaction flush/commit.
     }
 }
 ```
@@ -334,22 +334,22 @@ public class OrderAsyncFacade {
 }
 ```
 
-Giả định `OrderRepository` là Spring Data JPA repository và `OrderStatus`/`PurchaseOrder` được mapping hợp lệ.
+Assumes `OrderRepository` is a Spring Data JPA repository and `OrderStatus`/`PurchaseOrder` are properly mapped.
 
-### Transaction thật sự ở đâu?
+### Where Does the Real Transaction Live?
 
-- `processAsync` chạy trên executor thread.
-- Nó gọi `worker.processOne(...)` qua bean Spring khác.
-- Transaction advice mở transaction trên **executor thread**.
-- `findById` nạp PurchaseOrder **mới trong Persistence Context của worker**.
-- Khi `processOne` kết thúc thành công, transaction manager flush/commit.
-- Nếu exception phù hợp rollback rules, transaction B rollback.
+- `processAsync` runs on an executor thread.
+- It calls `worker.processOne(...)` on a different Spring bean.
+- Transaction advice opens a transaction on **the executor thread**.
+- `findById` loads `PurchaseOrder` **freshly inside the worker's Persistence Context**.
+- When `processOne` succeeds, the transaction manager flushes/commits.
+- If an exception matches rollback rules, transaction B rolls back.
 
-Điểm dễ hiểu nhất là tách rõ **“chạy ở thread nào”** và **“DB transaction bắt đầu/kết thúc ở method nào”**.
+The cleanest aspect is separating **"which thread runs it"** from **"which method starts/ends the DB transaction."**
 
-## 10. Cấu hình bounded ThreadPoolTaskExecutor
+## 10. Configuring a Bounded ThreadPoolTaskExecutor
 
-Không dùng common pool vô hạn/không kiểm soát cho tác vụ database có thể tiêu tốn connection.
+Never use an unbounded/uncontrolled common pool for database tasks that consume connections.
 
 ```java
 @Configuration
@@ -377,7 +377,7 @@ public class AsyncConfiguration {
 }
 ```
 
-Imports cần có:
+Required imports:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -387,40 +387,40 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 ```
 
-### Vì sao phải giới hạn?
+### Why Must It Be Bounded?
 
-Database có một connection pool hữu hạn. Nếu executor chạy hàng trăm task cùng lúc và mỗi task mở transaction giữ connection, chúng có thể làm pool cạn, latency tăng và request thông thường bị ảnh hưởng.
+Databases have finite connection pools. If an executor launches hundreds of concurrent tasks that each hold a transaction and connection, it can exhaust the pool, spike latency, and starve foreground requests.
 
-Mối quan hệ cần đánh giá:
+Relationship to evaluate:
 
 ```text
 Thread pool concurrency
-  -> số transaction đồng thời
-  -> số DB connections cần
+  -> concurrent transactions
+  -> DB connections needed
   -> locks + DB CPU + I/O
 ```
 
-`maxPoolSize = 8` chỉ là ví dụ, **không phải giá trị phù hợp mọi hệ thống**. Phải xem connection pool, DB capacity, workload duration và requests foreground.
+`maxPoolSize = 8` is only an example, **not a universal number for every system**. Account for connection pool size, DB capacity, workload duration, and foreground traffic.
 
-### Queue không phải nơi lưu công việc bền vững
+### Queues Are Not Durable Job Storage
 
-Queue của executor nằm trong process memory. Khi process crash/restart, task chưa được persist có thể mất. Nếu công việc phải được thực hiện **ít nhất một lần** sau commit, cần durable queue/job table/outbox, không chỉ queue của ThreadPoolTaskExecutor.
+Executor queues live in process memory. When the process crashes/restarts, unpersisted tasks are lost. If work must execute **at least once** after commit, use a durable queue/job table/outbox rather than relying solely on `ThreadPoolTaskExecutor`'s queue.
 
-## 11. Truyền ID hoặc DTO, không truyền managed entity
+## 11. Pass IDs or DTOs, Never Managed Entities
 
-Thay vì:
+Instead of:
 
 ```java
-asyncFacade.processAsync(order); // Dễ mang theo proxy/lazy state.
+asyncFacade.processAsync(order); // Easily carries proxies/lazy state.
 ```
 
-nên:
+do:
 
 ```java
 asyncFacade.processAsync(order.getId());
 ```
 
-Hoặc truyền một immutable command DTO chỉ chứa những thông tin cần thiết:
+Or pass an immutable command DTO holding only needed info:
 
 ```java
 public record ProcessOrderCommand(
@@ -431,29 +431,29 @@ public record ProcessOrderCommand(
 ) {}
 ```
 
-Ưu điểm:
+Advantages:
 
-- Không chia sẻ managed entity/proxy giữa các threads.
-- Không dựa vào Persistence Context của request.
-- Có thể persist/serialize thành job payload nếu cần durable processing.
-- Worker nạp state **hiện tại** từ DB và kiểm tra lại điều kiện nghiệp vụ.
+- No managed entities/proxies shared across threads.
+- No reliance on the request's Persistence Context.
+- Can be persisted/serialized into a job payload for durable processing.
+- The worker loads **current** state from the DB and re-validates business rules.
 
-### ID không tự tạo bảo đảm “cùng dữ liệu”
+### An ID Does Not Guarantee "Same Data"
 
-Giữa lúc submit và xử lý, Order có thể bị xóa, hủy hoặc đổi trạng thái. Worker phải xử lý:
+Between submission and execution, an `Order` may be deleted, cancelled, or modified. Workers must handle:
 
 ```java
 PurchaseOrder order = repository.findById(command.orderId())
     .orElseThrow(...);
 
 if (order.getStatus() != OrderStatus.ACCEPTED) {
-    // Phân biệt already processed, cancelled, missing và conflict.
+    // Distinguish already processed, cancelled, missing, and conflict.
 }
 ```
 
-Không mặc định entity vẫn giống state ở lúc request.
+Never assume the entity still holds the same state as at request time.
 
-## 12. LazyInitializationException khi đi qua thread boundary
+## 12. LazyInitializationException Across Thread Boundaries
 
 Entity:
 
@@ -472,45 +472,45 @@ PurchaseOrder order = repository.findById(id).orElseThrow();
 asyncFacade.handle(order);
 ```
 
-Trong background thread:
+In the background thread:
 
 ```java
 int count = order.getLines().size();
 ```
 
-Nếu `lines` chưa initialized và Session phù hợp đã đóng, Hibernate có thể ném `LazyInitializationException`.
+If `lines` was not initialized and its `Session` closed, Hibernate throws `LazyInitializationException`.
 
-Nếu Session gốc còn mở, cũng **không được** sử dụng cùng entity/proxy giữa threads một cách đồng thời vì tài nguyên persistence không thread-safe.
+Even if the original `Session` were still open, you **must not** touch the same entity/proxy across concurrent threads because persistence resources are not thread-safe.
 
-### Cách sửa
+### Fix
 
 ```java
 @Transactional(readOnly = true)
 public OrderReportData loadForReport(long orderId) {
-    // Query DTO/projection hoặc fetch phù hợp trong transaction của worker.
+    // Query DTO/projection or appropriate fetch inside worker transaction.
 }
 ```
 
-Worker nhận ID, nạp dữ liệu trong context của chính mình, tạo DTO, và hoàn tất toàn bộ việc cần dữ liệu lazy **trước khi transaction kết thúc**.
+The worker receives the ID, loads data inside its own context, constructs the DTO, and completes all lazy data access **before the transaction ends**.
 
-`@Transactional(readOnly = true)` là read-only hint/optimization chứ không phải cơ chế authorization hay khóa vật lý ngăn mọi write trong mọi DB.
+`@Transactional(readOnly = true)` is a read-only hint/optimization, not an authorization mechanism or physical lock blocking all writes across every DB.
 
-## 13. Open EntityManager in View không giải quyết background context
+## 13. Open EntityManager in View Does Not Solve Background Contexts
 
-Trong một số cấu hình Spring MVC, cơ chế Open EntityManager in View (OSIV) cho phép EntityManager tồn tại trong vòng đời HTTP request để hỗ trợ lazy loading khi render.
+In some Spring MVC setups, Open EntityManager in View (OSIV) keeps the `EntityManager` alive across the HTTP request lifecycle to support lazy loading while rendering.
 
 OSIV:
 
-- Liên quan HTTP request thread/lifecycle.
-- Không mặc định truyền Persistence Context qua executor.
-- Không phải cơ chế transaction commit cho background write.
-- Có thể khiến việc truy cập lazy association ngoài service transaction khó quan sát hơn.
+- Relates to the HTTP request thread/lifecycle.
+- Does not propagate the Persistence Context across executors by default.
+- Is not a transaction commit mechanism for background writes.
+- Can make lazy association accesses outside service transactions harder to notice.
 
-**Không bật OSIV để chữa LazyInitializationException trong task nền.** Hãy xác định query/fetch plan rõ trong worker transaction.
+**Never enable OSIV to fix LazyInitializationException in background tasks.** Define explicit query/fetch plans inside worker transactions.
 
-## 14. @Scheduled cũng cần transaction riêng
+## 14. @Scheduled Also Needs Its Own Transaction
 
-Một method được scheduler gọi thường không chạy trong transaction HTTP request nào cả:
+A method invoked by a scheduler does not run inside any HTTP request transaction:
 
 ```java
 @Component
@@ -557,39 +557,39 @@ public class ExpiredOrderService {
 }
 ```
 
-`@EnableScheduling` cần được bật ở cấu hình phù hợp. Ví dụ trên minh họa ranh giới transaction, **không phải một kế hoạch tối ưu cho hàng triệu rows**; trên bảng lớn phải chia chunk, dùng bulk UPDATE hoặc job claiming.
+`@EnableScheduling` must be enabled in an appropriate configuration. This example illustrates the transaction boundary, **not an optimal plan for millions of rows**; on large tables, chunk work, use bulk `UPDATE`s, or claim jobs.
 
-### Vì sao tách scheduler và service?
+### Why Separate Scheduler and Service?
 
-Scheduler điều phối thời điểm chạy. Transactional service sở hữu business operation và Persistence Context. Dễ kiểm thử, cấu hình retry và bảo đảm proxy invocation hơn khi trộn mọi thứ trong một method.
+The scheduler orchestrates timing. The transactional service owns the business operation and Persistence Context. Testing, configuring retries, and guaranteeing proxy invocations are easier than cramming everything into one method.
 
-## 15. Khi nhiều instance cùng chạy @Scheduled
+## 15. When Multiple Instances Run @Scheduled Simultaneously
 
-Giả sử ứng dụng có ba replicas:
+Suppose an application runs three replicas:
 
 ```text
-App A -- @Scheduled mỗi phút
-App B -- @Scheduled mỗi phút
-App C -- @Scheduled mỗi phút
+App A -- @Scheduled every minute
+App B -- @Scheduled every minute
+App C -- @Scheduled every minute
 ```
 
-Mỗi replica có thể chạy cùng task, dẫn đến:
+Every replica runs the same task, leading to:
 
-- Xử lý lại cùng Order.
-- Gửi trùng thông báo.
-- Cạnh tranh lock.
-- Cập nhật dữ liệu theo thứ tự không mong muốn.
+- Re-processing the same `Order`.
+- Sending duplicate notifications.
+- Lock contention.
+- Out-of-order updates.
 
-`@Scheduled` không tự tạo **cluster-wide singleton job**.
+`@Scheduled` does not create a **cluster-wide singleton job**.
 
-Phương án:
+Options:
 
-- Distributed lock/leader election.
-- DB row claiming với status/lease, unique constraints.
-- Queue có consumer coordination.
-- Idempotent worker để xử lý ít nhất một lần.
+- Distributed locks/leader election.
+- DB row claiming with status/leases and unique constraints.
+- Queues with consumer coordination.
+- Idempotent workers for at-least-once processing.
 
-Ví dụ điều kiện cập nhật nguyên tử:
+Example atomic conditional update:
 
 ```sql
 UPDATE jobs
@@ -598,11 +598,11 @@ WHERE id = :id
   AND status = 'READY';
 ```
 
-Worker chỉ được tiếp tục nếu số rows affected bằng 1. Trên workload lớn, có thể dùng query claiming kết hợp locking/`SKIP LOCKED` nếu database/dialect hỗ trợ; cần kiểm thử concurrency và transaction boundary.
+Only the worker observing `rowsAffected == 1` proceeds. On heavy workloads, use claiming queries with locking/`SKIP LOCKED` if supported by the database/dialect; test concurrency and transaction boundaries.
 
-## 16. Transaction của request phải commit trước khi worker tìm dữ liệu
+## 16. Request Transaction Must Commit Before Worker Queries Data
 
-Một lỗi race điển hình:
+A classic race bug:
 
 ```java
 @Transactional
@@ -614,21 +614,21 @@ public long registerOrder(CreateOrderRequest request) {
 }
 ```
 
-Khi `processAsync` bắt đầu sớm, transaction mới chưa chắc nhìn thấy Order vì transaction register còn chưa commit.
+When `processAsync` starts early, the new transaction may not see `Order` because `registerOrder`'s transaction has not committed yet.
 
-Giải pháp tùy mức yêu cầu:
+Solutions depending on requirements:
 
-1. `@TransactionalEventListener(phase = AFTER_COMMIT)`: kích hoạt xử lý sau transaction commit **trong cùng application process**.
-2. Transactional outbox: lưu ý định công việc cùng transaction, dispatcher xử lý sau commit và có thể retry sau restart.
-3. Durable message queue với publish được phối hợp an toàn qua outbox/CDC hoặc cơ chế có bảo đảm tương đương.
+1. `@TransactionalEventListener(phase = AFTER_COMMIT)`: triggers processing after commit **within the same application process**.
+2. Transactional outbox: persists work intent in the same transaction; a dispatcher processes post-commit and survives restarts.
+3. Durable message queue with safe publishing coordinated via outbox/CDC or equivalent guarantees.
 
-Chọn theo mức chấp nhận mất tác vụ, độ trễ và hạ tầng của hệ thống.
+Pick based on acceptable task loss tolerance, latency, and system infrastructure.
 
 ## 17. Spring @TransactionalEventListener AFTER_COMMIT
 
-Khi một thay đổi dữ liệu đã được commit, bạn mới muốn bắt đầu async task.
+Once a data change has committed, start the async task.
 
-Sự kiện ứng dụng:
+Application event:
 
 ```java
 public record OrderAcceptedEvent(
@@ -692,7 +692,7 @@ public class OrderAcceptedListener {
 }
 ```
 
-Với method async tương ứng:
+Corresponding async method:
 
 ```java
 @Async("applicationExecutor")
@@ -705,41 +705,41 @@ public CompletableFuture<Void> processAsync(
 }
 ```
 
-`worker.processOne(...)` cần `@Transactional` trên Spring bean riêng và tự kiểm tra tenant/authorization.
+`worker.processOne(...)` needs `@Transactional` on a separate Spring bean and must validate tenant/authorization itself.
 
-### Ý nghĩa
+### Significance
 
-- Nếu transaction command rollback, listener phase AFTER_COMMIT không được gọi.
-- Khi listener chạy sau commit, worker có thể mở transaction mới và truy cập dữ liệu đã commit.
-- Event payload là ID + tenantId, không chứa managed entity.
+- If the command transaction rolls back, the `AFTER_COMMIT` listener is not invoked.
+- When the listener runs after commit, the worker opens a new transaction and sees committed data.
+- Event payload carries ID + `tenantId`, no managed entity.
 
-### Giới hạn quan trọng
+### Important Limitations
 
-`@TransactionalEventListener` **không phải durable queue**. Nếu process chết sau DB commit nhưng trước khi listener/async work hoàn thành, event có thể mất vì không được lưu bền vững để retry.
+`@TransactionalEventListener` **is not a durable queue**. If the process crashes after DB commit yet before the listener/async work finishes, the event can be lost because it was not durably stored for retry.
 
-Ngoài ra, listener mặc định chỉ được kích hoạt khi có transaction thích hợp; nếu publish event ngoài transaction, `fallbackExecution` mặc định không buộc nó chạy. Phải kiểm thử contract theo version Spring thực tế.
+In addition, the listener only fires by default when an appropriate transaction exists; publishing outside a transaction does not run it with default `fallbackExecution`. Verify exact contracts for your Spring version.
 
-## 18. AFTER_COMMIT có thể còn thấy resources nhưng transaction cũ đã hoàn tất
+## 18. AFTER_COMMIT May Still See Bound Resources While the Old Transaction Has Ended
 
-Một điểm dễ bỏ qua trong Spring:
+An easily missed detail in Spring:
 
-`@TransactionalEventListener(phase = AFTER_COMMIT)` chạy ở giai đoạn **sau khi transaction đã commit**, nhưng một số transaction resources/synchronizations có thể vẫn còn bound trong thời điểm callback.
+`@TransactionalEventListener(phase = AFTER_COMMIT)` runs **after the transaction has committed**, yet some transaction resources/synchronizations may still be bound during the callback.
 
-Không nên làm như sau rồi giả định dữ liệu mới sẽ được commit theo transaction cũ:
+Avoid doing this expecting new data to commit with the old transaction:
 
 ```java
 @TransactionalEventListener(
     phase = TransactionPhase.AFTER_COMMIT
 )
 public void afterCommit(OrderAcceptedEvent event) {
-    // Tránh ghi database ở đây mà dựa vào transaction đã commit.
+    // Avoid writing to the DB here relying on the committed transaction.
     auditRepository.save(new AuditRecord(event.orderId()));
 }
 ```
 
-Trong các callback after-completion/after-commit, các data access có thể tương tác resources còn tồn tại nhưng không có commit tiếp theo cho transaction đã hoàn tất.
+Inside after-completion/after-commit callbacks, data accesses can interact with lingering resources that have no subsequent commit for the already-finished transaction.
 
-Nếu bắt buộc ghi DB đồng bộ tại callback, hãy gọi **service transactional khác với `REQUIRES_NEW`**, qua Spring proxy:
+If synchronous DB writes inside the callback are unavoidable, invoke **another transactional service with `REQUIRES_NEW`** through a Spring proxy:
 
 ```java
 @Service
@@ -747,22 +747,22 @@ public class AuditWriter {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void writeAudit(long orderId) {
-        // Transaction mới, có commit riêng.
+        // New transaction with its own commit.
     }
 }
 ```
 
-Trong mẫu ở phần trước, listener chỉ submit đến `@Async` facade; worker thread không kế thừa transaction cũ và tự mở transaction, nên ranh giới dễ hiểu hơn.
+In the pattern from the previous section, the listener only submits to an `@Async` facade; the worker thread inherits no old transaction and opens its own, keeping boundaries clearer.
 
-**Nếu không được phép mất audit/task**, dùng outbox trong transaction gốc thay vì cố ghi audit sau commit.
+**If losing audits/tasks is unacceptable**, write to an outbox inside the original transaction instead of writing post-commit.
 
-## 19. Durable processing bằng transactional outbox
+## 19. Durable Processing via Transactional Outbox
 
-Giả sử yêu cầu:
+Suppose the requirement is:
 
-> Một Order được ACCEPTED thì cuối cùng phải được xử lý; hệ thống restart không được làm mất ý định xử lý.
+> Once an Order is ACCEPTED, it must eventually be processed; system restarts must never lose the intent to process it.
 
-Chỉ gọi `@Async` hoặc gửi Spring event sau commit không đủ cho độ bền này.
+Calling `@Async` or firing an in-process Spring event after commit lacks that durability.
 
 Transactional outbox:
 
@@ -773,18 +773,18 @@ Transaction A:
   COMMIT
             |
             v
-Dispatcher đọc outbox đã commit
+Dispatcher reads committed outbox
             |
             v
-Queue hoặc worker
+Queue or worker
             |
             v
-Transaction B: load order + process + mark result
+Transaction B: load order + process + record result
 ```
 
-Nếu transaction A rollback, Order và outbox row cùng rollback. Nếu process crash sau commit, outbox row vẫn tồn tại cho dispatcher retry.
+If transaction A rolls back, both `Order` and outbox row roll back. If the process crashes after commit, the outbox row remains for the dispatcher to retry.
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -799,7 +799,7 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Trong một transaction:
+Inside one transaction:
 
 ```java
 @Transactional
@@ -814,15 +814,15 @@ public void acceptOrder(long orderId) {
 }
 ```
 
-Dispatcher và worker có transaction riêng. Để nhiều workers không claim cùng event, cần protocol trạng thái/lock/lease có cơ chế atomic. Sau khi external message được gửi, phải cập nhật trạng thái outbox theo policy có retry.
+Dispatcher and worker have separate transactions. To prevent multiple workers from claiming the same event, use an atomic status/lock/lease protocol. After external delivery, update outbox state per a retry-aware policy.
 
-### At-least-once và idempotency
+### At-Least-Once and Idempotency
 
-Outbox thường giúp đạt **at-least-once processing/delivery**, không mặc định exactly-once side effects. Crash giữa gửi message và đánh dấu DELIVERED có thể dẫn đến gửi lại. Consumer cần deduplicate/idempotency theo `eventId` hoặc business key.
+Outboxes normally provide **at-least-once processing/delivery**, not exactly-once external side effects by default. Crashing between sending a message and marking `DELIVERED` causes redelivery. Consumers must deduplicate/be idempotent on `eventId` or business keys.
 
-## 20. Sau khi submit Future, exception không tự đi về caller
+## 20. After Submitting a Future, Exceptions Do Not Return to the Caller Automatically
 
-Một method:
+A method:
 
 ```java
 @Async("applicationExecutor")
@@ -831,11 +831,11 @@ public void sendNotification(long orderId) {
 }
 ```
 
-có thể ném exception trong background thread. HTTP caller đã nhận response nên không tự catch được lỗi đó.
+may throw an exception on the background thread. The HTTP caller already received its response and cannot catch it.
 
-Nếu `@Async` method trả `void`, cần log và `AsyncUncaughtExceptionHandler` hoặc cơ chế reporting phù hợp để tránh lỗi bị bỏ qua.
+If an `@Async` method returns `void`, configure logging and `AsyncUncaughtExceptionHandler` or appropriate reporting so failures are never silently dropped.
 
-Với `CompletableFuture`:
+With `CompletableFuture`:
 
 ```java
 CompletableFuture<Void> result =
@@ -848,21 +848,21 @@ result.whenComplete((ignored, failure) -> {
 });
 ```
 
-Nhưng callback này chỉ quan sát lỗi **khi process còn chạy**. Nó không thay thế persistent job state, retry policy và durable queue.
+Yet this callback only observes errors **while the process remains alive**. It does not replace persistent job states, retry policies, or durable queues.
 
-### Đừng block request vô tình
+### Do Not Block Requests Accidentally
 
-Nếu gọi:
+If you call:
 
 ```java
 asyncFacade.processAsync(orderId).join();
 ```
 
-request chờ task hoàn thành. Điều này có thể hợp với một fan-out có deadline, nhưng không còn mang lợi ích trả response sớm. Với job dài, trả `202 Accepted` + `jobId` và cung cấp endpoint xem trạng thái thường phù hợp hơn.
+the request waits for the task to finish. That may suit a bounded fan-out with a deadline, yet forfeits early response benefits. For long jobs, returning `202 Accepted` + `jobId` with a status endpoint is usually better.
 
-## 21. @Async trên method trả Future cũng cần proxy
+## 21. @Async on Methods Returning Future Also Requires Proxying
 
-Các lỗi thường gặp:
+Common mistakes:
 
 ```java
 @Service
@@ -879,32 +879,32 @@ public class BrokenService {
 }
 ```
 
-`@Async` không có tác dụng qua self-invocation của proxy mode. Tương tự:
+`@Async` has no effect under proxy-mode self-invocation. Similarly:
 
 ```java
 new OrderAsyncFacade(...).processAsync(id);
 ```
 
-Bean tự `new` không phải Spring-managed proxy.
+Manually `new`-ed objects are not Spring-managed proxies.
 
-Nên:
+Therefore:
 
-- Đặt method `@Async` trên bean riêng.
-- Inject bean đó từ Spring.
-- Bật `@EnableAsync`.
-- Dùng executor tên rõ ràng.
-- Chạy integration test xác nhận tên thread/transaction boundary.
+- Put `@Async` methods on a separate bean.
+- Inject that bean via Spring.
+- Enable `@EnableAsync`.
+- Use an explicitly named executor.
+- Run integration tests confirming thread names and transaction boundaries.
 
-## 22. Spring @Transactional chỉ có tác dụng khi advice được áp
+## 22. Spring @Transactional Only Applies When Advice Runs
 
-Tương tự `@Async`, proxy mode của `@Transactional` có những giới hạn:
+Like `@Async`, `@Transactional` in proxy mode has limits:
 
-- `this.transactionalMethod()` bỏ qua proxy.
-- Gọi từ constructor hoặc method internal có thể không đi qua advice.
-- Class được tạo bằng `new` không phải Spring bean proxy.
-- Kỹ thuật proxying, method visibility/final class và phiên bản Spring có thể ảnh hưởng interception.
+- `this.transactionalMethod()` bypasses the proxy.
+- Calls from constructors or internal methods may bypass advice.
+- Objects instantiated with `new` are not Spring bean proxies.
+- Proxy technique, method visibility/`final` classes, and Spring version affect interception.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -912,18 +912,18 @@ public class ImportService {
 
     public void importAll(List<Long> ids) {
         for (Long id : ids) {
-            this.processOne(id); // Không tạo transaction riêng mỗi id.
+            this.processOne(id); // Does not create a separate TX per id.
         }
     }
 
     @Transactional
     public void processOne(Long id) {
-        // Có thể chạy không theo boundary mà tác giả kỳ vọng.
+        // May run without the boundary the author expects.
     }
 }
 ```
 
-Giải pháp:
+Solution:
 
 ```java
 @Service
@@ -941,17 +941,17 @@ public class ImportCoordinator {
 public class ImportItemService {
     @Transactional
     public void processOne(Long id) {
-        // Một transaction riêng nếu thread hiện tại không có transaction,
-        // hoặc theo propagation được chọn.
+        // Separate transaction if current thread has none,
+        // or per chosen propagation.
     }
 }
 ```
 
-**Không giả định mỗi iteration có một transaction mới nếu coordinator đã có transaction bao ngoài với propagation REQUIRED.** Xác định ranh giới theo yêu cầu và transaction propagation thực tế.
+**Never assume each iteration gets a new transaction if the coordinator already holds an outer transaction with `REQUIRED` propagation.** Define boundaries by requirement and actual transaction propagation.
 
-## 23. TransactionTemplate: mở transaction tường minh trong Runnable
+## 23. TransactionTemplate: Explicitly Opening Transactions in a Runnable
 
-Với worker không muốn dựa vào AOP proxy, có thể sử dụng `TransactionTemplate`:
+For workers where relying on AOP proxies is awkward, use `TransactionTemplate`:
 
 ```java
 @Component
@@ -982,49 +982,49 @@ public class OrderTaskRunner {
 }
 ```
 
-`TransactionTemplate` mở/commit/rollback trên **thread đang thực thi callback**. Nếu `process` được gọi từ worker thread, transaction thuộc worker thread.
+`TransactionTemplate` begins/commits/rolls back on **the thread executing the callback**. When `process` runs on a worker thread, the transaction belongs to that worker thread.
 
-### Khi nào dùng?
+### When to Use?
 
-- Cần transaction boundary rõ ngay trong job/chunk callback.
-- Worker logic được gọi từ nhiều nơi không thuận lợi với proxy.
-- Cần thay đổi propagation/isolation/timeout theo một template được cấu hình riêng.
+- Explicit transaction boundaries needed inside job/chunk callbacks.
+- Worker logic invoked from contexts awkward for proxies.
+- Varying propagation/isolation/timeout per dedicated configured template.
 
-Nhược điểm là code mang transaction concern trực tiếp, trong khi `@Transactional` thường ngắn gọn hơn. Hai cách đều hợp lệ; chọn theo kiến trúc.
+The downside is putting transaction concerns directly in code, whereas `@Transactional` is usually more concise. Both are valid; choose per architecture.
 
-### Không chia sẻ mutable config tùy ý giữa threads
+### Do Not Share Mutable Config Across Threads
 
-Nếu cần các TransactionTemplate khác nhau, cấu hình thành bean riêng cho từng policy. Không mutate thời gian timeout/propagation trên cùng một template instance đang được nhiều worker dùng đồng thời.
+If different policies are needed, configure separate `TransactionTemplate` beans. Never mutate timeout/propagation on a shared template instance used concurrently by multiple workers.
 
-## 24. Spring transaction propagation trong background job
+## 24. Spring Transaction Propagation in Background Jobs
 
-| Propagation | Ý nghĩa trong thread hiện tại | Lưu ý |
+| Propagation | Meaning on Current Thread | Notes |
 |---|---|---|
-| `REQUIRED` | Tham gia transaction hiện có hoặc mở mới | Phổ biến cho worker service |
-| `REQUIRES_NEW` | Suspend transaction hiện có và mở transaction độc lập | Có thể tiêu tốn connection bổ sung |
-| `MANDATORY` | Bắt buộc có transaction hiện tại | Worker thread mới có thể thất bại nếu chưa mở |
-| `SUPPORTS` | Tham gia nếu có; nếu không thì chạy không transaction | Không phù hợp nếu bắt buộc atomic write |
-| `NOT_SUPPORTED` | Chạy không transaction, suspend transaction hiện có | Không dành cho multi-step DB mutation cần nguyên tử |
-| `NEVER` | Báo lỗi nếu có transaction hiện tại | Hữu ích trong trường hợp đặc biệt |
-| `NESTED` | Sử dụng savepoint trong transaction ngoài nếu transaction manager hỗ trợ | Không mặc định được hỗ trợ như nhau với JPA |
+| `REQUIRED` | Joins existing transaction or opens new | Common for worker services |
+| `REQUIRES_NEW` | Suspends existing and opens independent transaction | Can consume extra connections |
+| `MANDATORY` | Requires an existing transaction | New worker threads fail if none opened yet |
+| `SUPPORTS` | Joins if present; otherwise runs non-transactionally | Unsuitable when atomic writes are required |
+| `NOT_SUPPORTED` | Runs non-transactionally, suspending existing | Not for multi-step atomic DB mutations |
+| `NEVER` | Errors if a transaction exists | Useful in special contracts |
+| `NESTED` | Uses savepoint in outer transaction if manager supports | Not uniformly supported by default in JPA |
 
-Trong một `@Async` thread, transaction gốc từ request không hiện diện; vì vậy `REQUIRES_NEW` không cần chỉ để “tách khỏi request”. Dùng `REQUIRED` thường đã đủ.
+On an `@Async` thread, the original request transaction is absent; thus `REQUIRES_NEW` is unnecessary just to "separate from the request." `REQUIRED` usually suffices.
 
-### Điều cần nhớ về REQUIRES_NEW
+### Reminder on REQUIRES_NEW
 
-Nếu cùng một thread đang giữ outer transaction với connection, inner `REQUIRES_NEW` thường cần connection khác hoặc tài nguyên transaction mới. Nhiều threads đồng thời giữ outer rồi chờ inner có thể gây connection pool exhaustion/deadlock. Chọn pool size và transaction design phù hợp.
+If the same thread holds an outer transaction with a connection, inner `REQUIRES_NEW` normally needs a second connection or new transaction resource. Multiple threads concurrently holding outer transactions while waiting for inner ones risk connection pool exhaustion/deadlocks. Size pools and transaction designs accordingly.
 
-## 25. Nên commit mỗi item, mỗi chunk hay cả job?
+## 25. Commit Per Item, Per Chunk, or Whole Job?
 
-Một import có 100.000 rows có thể:
+An import of 100,000 rows can:
 
-- Commit từng item: dễ cô lập lỗi, nhưng overhead transaction lớn.
-- Commit từng chunk 100–1000 items: thường cân bằng throughput/retry.
-- Commit cả job: mạnh về all-or-nothing, nhưng transaction dài, locks/WAL lớn.
+- Commit per item: isolates failures easily, yet high transaction overhead.
+- Commit per chunk of 100–1000 items: typically balances throughput and retries.
+- Commit whole job: strong all-or-nothing, yet long transactions, large locks/WAL.
 
-Không có một kích thước tối ưu cho mọi database.
+There is no single optimal size for every database.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -1042,28 +1042,28 @@ public class ImportChunkService {
 }
 ```
 
-Coordinator không có transaction bao ngoài:
+Coordinator without an enclosing outer transaction:
 
 ```java
 for (List<ImportRow> chunk : chunks) {
-    importChunkService.persistChunk(chunk); // Gọi qua bean khác.
+    importChunkService.persistChunk(chunk); // Calls across another bean.
     checkpointRepository.recordCommittedChunk(...);
 }
 ```
 
-Ví dụ chỉ diễn tả ranh giới; `recordCommittedChunk` nếu ghi ở một transaction khác có crash window sau commit. Với yêu cầu checkpoint bền vững/atomic, lưu checkpoint **trong cùng transaction chunk** hoặc dùng idempotency để bảo vệ retry.
+This illustrates the boundary; writing `recordCommittedChunk` in a separate transaction leaves a post-commit crash window. For durable/atomic checkpoints, store the checkpoint **in the same chunk transaction** or use idempotency to guard retries.
 
-### Stateful batch
+### Stateful Batches
 
-Hibernate stateful Session có Persistence Context; với job lớn cần `flush/clear` định kỳ, cấu hình JDBC batching và tránh giữ tất cả entity trong một graph.
+Hibernate stateful `Session` holds a Persistence Context; large jobs need periodic `flush/clear`, JDBC batching configuration, and avoiding holding all entities in one graph.
 
-`StatelessSession` có thể phù hợp với một số workload nhưng có semantics khác về callback/cascade/cache/batching theo version. Không chuyển sang stateless chỉ vì muốn có transaction nền.
+`StatelessSession` fits certain workloads, yet has different callback/cascade/cache/batching semantics depending on version. Never switch to stateless merely to get background transactions.
 
-## 26. Job status và API cho công việc dài
+## 26. Job Status and APIs for Long-Running Work
 
-Với job mất vài phút, trả kết quả xử lý ngay trong HTTP response thường không hợp lý.
+For jobs taking minutes, returning the final result synchronously in the HTTP response is usually impractical.
 
-Thiết kế:
+Design:
 
 ```text
 POST /imports
@@ -1094,19 +1094,19 @@ public record ImportJobView(
 ) {}
 ```
 
-Transaction boundaries tách biệt:
+Separate transaction boundaries:
 
-1. Tạo job record/intent và commit.
-2. Worker claim job bằng transaction ngắn.
-3. Process từng chunk bằng transaction riêng.
-4. Cập nhật progress/checkpoint.
-5. Đánh dấu SUCCEEDED khi tất cả bước cần thiết đã durable.
+1. Create job record/intent and commit.
+2. Worker claims job in a short transaction.
+3. Process each chunk in its own transaction.
+4. Update progress/checkpoint.
+5. Mark `SUCCEEDED` once all required steps are durable.
 
-Không lấy `CompletableFuture.isDone()` làm trạng thái nghiệp vụ duy nhất: Future mất khi JVM restart và hoàn tất Future không nhất thiết đồng nghĩa external effects đã thành công.
+Never treat `CompletableFuture.isDone()` as the sole business status: Futures vanish on JVM restarts, and a completed Future does not automatically mean external side effects succeeded.
 
-## 27. Trạng thái job và claim phải nguyên tử
+## 27. Job State and Claiming Must Be Atomic
 
-Một bảng job:
+A jobs table:
 
 ```sql
 CREATE TABLE jobs (
@@ -1118,7 +1118,7 @@ CREATE TABLE jobs (
 );
 ```
 
-Hai worker có thể cùng đọc `status='QUEUED'` rồi cùng chạy nếu chỉ làm:
+Two workers can both read `status='QUEUED'` and both execute if you merely write:
 
 ```text
 SELECT job WHERE status='QUEUED'
@@ -1126,9 +1126,9 @@ if found:
   UPDATE job status='RUNNING'
 ```
 
-với hai thao tác không bảo vệ concurrency.
+without concurrency protection.
 
-Một cách claim:
+An atomic claim:
 
 ```sql
 UPDATE jobs
@@ -1138,24 +1138,24 @@ WHERE id = :jobId
   AND status = 'QUEUED';
 ```
 
-Chỉ worker có `rowsAffected = 1` được xử lý. Với distributed queue thực tế cần thêm lease/heartbeat, recovery, lock semantics và thời gian hết hạn nếu worker chết.
+Only the worker observing `rowsAffected = 1` proceeds. Real distributed queues also need leases/heartbeats, recovery, lock semantics, and expiration if a worker dies.
 
-Đây là ví dụ về **business-level concurrency**, không được giải quyết chỉ bằng `@Transactional` hoặc `@Async`.
+This is **business-level concurrency**, not solved by `@Transactional` or `@Async` alone.
 
-## 28. Retry: phải tạo transaction mới cho mỗi lần thử
+## 28. Retries: Each Attempt Must Open a Fresh Transaction
 
-Tác vụ nền có thể gặp:
+Background tasks can hit:
 
-- Deadlock.
-- Lock timeout.
-- Connection timeout.
-- Network failure đến service ngoài.
-- Optimistic locking conflict.
-- Invalid data hoặc unique constraint violation.
+- Deadlocks.
+- Lock timeouts.
+- Connection timeouts.
+- Network failures to external services.
+- Optimistic locking conflicts.
+- Invalid data or unique constraint violations.
 
-Không phải lỗi nào cũng nên retry. Phải phân loại transient vs permanent.
+Not every error should be retried. Classify transient vs. permanent errors.
 
-Mẫu:
+Pattern:
 
 ```text
 attempt 1:
@@ -1173,25 +1173,25 @@ attempt 2:
   commit tx
 ```
 
-**Không retry statement cuối trong một Session/transaction đã lỗi** rồi mong toàn bộ state vẫn an toàn. Sau persistence exception, transaction có thể đã rollback-only hoặc DB transaction bị aborted.
+**Never retry the failing statement inside a broken Session/transaction** hoping state stays safe. After a persistence exception, the transaction may be rollback-only or the DB transaction aborted.
 
-### Idempotency là điều kiện của retry
+### Idempotency Is a Prerequisite for Retries
 
-Nếu attempt 1 đã gọi external API thành công nhưng crash trước khi đánh dấu complete, attempt 2 có thể gọi lại.
+If attempt 1 called an external API successfully yet crashed before marking complete, attempt 2 will call it again.
 
-Giải pháp:
+Solutions:
 
-- Idempotency key gửi tới downstream.
-- Unique constraint cho business operation.
-- Outbox/inbox dedup.
-- Kiểm tra state machine trước khi xử lý.
-- Thiết kế external API có retry semantics rõ.
+- Idempotency keys sent downstream.
+- Unique constraints for business operations.
+- Outbox/inbox deduplication.
+- State machine checks before processing.
+- External APIs designed with clear retry semantics.
 
-Không khẳng định “exactly once” chỉ vì dùng transaction DB hoặc queue.
+Never claim "exactly once" merely because you use DB transactions or queues.
 
-## 29. Transaction database không bao trùm email/HTTP API
+## 29. Database Transactions Do Not Enclose Email/HTTP APIs
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1204,34 +1204,34 @@ public void completeOrder(long orderId) {
 }
 ```
 
-Nếu database transaction rollback sau email, email đã gửi không tự được thu hồi.
+If the database transaction rolls back after sending the email, the sent email cannot be recalled.
 
-Ngược lại, nếu email gửi thất bại sau khi một bước khác đã commit, hệ thống có thể rơi vào trạng thái không đồng bộ.
+Conversely, if sending the email fails after another step committed, the system can fall out of sync.
 
-Các side effects ngoài DB thường cần:
+Off-DB side effects usually require:
 
-- Outbox event trong cùng DB transaction.
-- Retry/dedup.
-- Saga/compensation với nghiệp vụ nhiều bước.
-- Quan sát trạng thái và cơ chế xử lý thủ công khi cần.
+- Outbox events inside the same DB transaction.
+- Retries/deduplication.
+- Sagas/compensation for multi-step workflows.
+- Observability and manual intervention tools when needed.
 
-**Không giữ DB transaction mở khi chờ HTTP call dài** nếu không thật sự cần, vì connection/locks có thể bị giữ trong suốt thời gian network.
+**Never keep a DB transaction open while waiting on slow HTTP calls** unless truly necessary, as connections/locks remain held throughout network latency.
 
-## 30. SecurityContext không mặc định đi qua executor
+## 30. SecurityContext Does Not Cross Executors by Default
 
-Trong web request, Spring Security có thể giữ Authentication trong context gắn thread.
+In web requests, Spring Security stores `Authentication` in a thread-bound context.
 
-Task nền chạy trên thread khác không nên mặc định đọc:
+Background tasks on other threads should not naively read:
 
 ```java
 SecurityContextHolder.getContext().getAuthentication();
 ```
 
-rồi giả định đây là người dùng đã gửi request.
+assuming it represents the originating user.
 
-### Nếu worker cần biết ai khởi tạo
+### When the Worker Needs to Know Who Initiated It
 
-Truyền ID/actor metadata rõ:
+Pass explicit ID/actor metadata:
 
 ```java
 public record ExportCommand(
@@ -1241,31 +1241,31 @@ public record ExportCommand(
 ) {}
 ```
 
-Sau đó:
+Then:
 
-- Xác nhận người khởi tạo có quyền tạo job tại transaction ban đầu.
-- Khi thực thi, áp dụng chính sách authorization của background service.
-- Định nghĩa quyền được kiểm tra theo **thời điểm enqueue** hay **thời điểm execute**; hai cách có thể khác khi người dùng mất quyền giữa chừng.
-- Không lưu password, access token hoặc cả HTTP Session vào payload.
+- Verify the initiator has permission to create the job in the initial transaction.
+- At execution time, apply the background service's authorization policies.
+- Decide whether permissions are evaluated at **enqueue time** or **execution time**; outcomes differ if user rights are revoked in between.
+- Never store passwords, access tokens, or entire HTTP Sessions in payloads.
 
-### Khi bắt buộc propagate SecurityContext
+### When SecurityContext Propagation Is Mandatory
 
-Spring Security có các wrapper executor, ví dụ `DelegatingSecurityContextAsyncTaskExecutor`, để truyền security context có kiểm soát. Đây là lựa chọn có chủ đích, không phải mặc định cho mọi worker.
+Spring Security offers executor wrappers like `DelegatingSecurityContextAsyncTaskExecutor` for controlled security context propagation. This is an intentional choice, not a default for every worker.
 
-Một job chạy lại sau nhiều giờ nên có principal/service identity và authorization policy riêng, thay vì phụ thuộc request-scoped Authentication đã hết hạn.
+Jobs running hours later should use service principals/identities and explicit authorization policies rather than relying on expired request-scoped `Authentication`.
 
-## 31. Tenant context và data isolation
+## 31. Tenant Context and Data Isolation
 
-Trong hệ thống multi-tenant, background job dễ bị lỗi nếu tenant được giữ trong `ThreadLocal` của HTTP request:
+In multi-tenant systems, background jobs break easily when tenant IDs live in HTTP request `ThreadLocal`s:
 
 ```java
 TenantContext.setCurrentTenant("tenant-A");
-// HTTP request kết thúc và context được clear.
+// HTTP request ends and context is cleared.
 ```
 
-Worker thread không tự nhận tenant-A. Tệ hơn, thread pool tái sử dụng thread; nếu tenant context không được clear, request tiếp theo có thể dùng nhầm tenant cũ.
+Worker threads do not automatically receive `tenant-A`. Worse, thread pools reuse threads; if tenant context is not cleared, the next task can accidentally run under a previous tenant.
 
-### Mẫu truyền tenant rõ
+### Pattern for Explicit Tenant Passing
 
 ```java
 public record TenantJobCommand(
@@ -1274,19 +1274,19 @@ public record TenantJobCommand(
 ) {}
 ```
 
-Trong worker:
+Inside the worker:
 
 ```java
 public void execute(TenantJobCommand command) {
     String tenantId = command.tenantId();
 
-    // Xác nhận tenant từ job record đáng tin cậy.
-    // Dùng repository/multitenancy routing phù hợp.
+    // Verify tenant from trusted job record.
+    // Use appropriate repository/multitenancy routing.
     workerService.processJob(command.jobId(), tenantId);
 }
 ```
 
-Với schema/database-per-tenant routing, connection phải được lấy **sau khi tenant context/routing đã được thiết lập**, và context phải được clear trong `finally`:
+With schema/database-per-tenant routing, connections must be acquired **after tenant context/routing is established**, and context must be cleared in `finally`:
 
 ```java
 try {
@@ -1297,19 +1297,19 @@ try {
 }
 ```
 
-Mẫu này chỉ phù hợp nếu resolver/transaction manager của dự án đọc context theo cách tương ứng. Nếu Hibernate multi-tenancy đã dùng `CurrentTenantIdentifierResolver` hoặc tenant-specific session, hãy thiết kế theo API đó; không tự đặt ThreadLocal rồi giả định mọi query/connection sẽ theo tenant.
+This pattern only works if your project's resolver/transaction manager reads that context accordingly. If Hibernate multi-tenancy uses `CurrentTenantIdentifierResolver` or tenant-specific sessions, follow that API rather than setting a `ThreadLocal` and assuming all queries/connections follow it.
 
-### Quan trọng
+### Crucial Point
 
-Đặt tenant context trong transaction đã mở có thể là **quá muộn** nếu connection/schema đã được chọn. Nên tách tenant routing facade và transactional worker, để xác định tenant trước khi proxy transactional tạo/bind connection.
+Setting tenant context inside an already-opened transaction can be **too late** if the connection/schema was already chosen. Separate the tenant-routing facade from the transactional worker so the tenant is set before the transactional proxy acquires/binds a connection.
 
-Native SQL, bulk DML và filters cũng phải được kiểm thử riêng để tránh truy cập chéo tenant.
+Native SQL, bulk DML, and filters must also be tested separately to prevent cross-tenant leaks.
 
-## 32. MDC, trace ID và TaskDecorator
+## 32. MDC, Trace IDs, and TaskDecorator
 
-Logging context như MDC thường cũng gắn ThreadLocal. Khi request gọi task async, log trong worker có thể mất correlation ID.
+Logging contexts such as MDC are also typically ThreadLocal-bound. When requests launch async tasks, worker logs can lose correlation IDs.
 
-Spring `TaskDecorator` cho phép capture và thiết lập một số context nhỏ cho task:
+Spring `TaskDecorator` lets you capture and restore small metadata contexts for tasks:
 
 ```java
 @Bean("applicationExecutor")
@@ -1347,17 +1347,17 @@ public ThreadPoolTaskExecutor applicationExecutor() {
 }
 ```
 
-Đây là minh họa của `org.slf4j.MDC` và TaskDecorator, chưa bao gồm toàn bộ imports/configuration production.
+This illustrates `org.slf4j.MDC` and `TaskDecorator`, omitting full production imports/configuration.
 
-### Không copy mọi ThreadLocal
+### Do Not Copy Every ThreadLocal
 
-TaskDecorator có thể phù hợp cho `traceId` hoặc `correlationId`, nhưng **không được copy Hibernate Session, EntityManager, JDBC Connection hoặc Spring transaction resources** sang worker. Những tài nguyên này không được thiết kế để di chuyển tùy ý giữa threads.
+`TaskDecorator` fits `traceId` or `correlationId`, yet **must never copy Hibernate Session, EntityManager, JDBC Connection, or Spring transaction resources** to a worker. Those resources are not built to migrate arbitrarily across threads.
 
-Với observability hiện đại, nên dùng instrumentation/tracing framework hỗ trợ context propagation để tránh tự viết propagation sai.
+For modern observability, prefer tracing instrumentation frameworks with native context propagation over hand-rolled propagation.
 
-## 33. TaskExecutor và connection pool phải được thiết kế cùng nhau
+## 33. TaskExecutor and Connection Pool Must Be Designed Together
 
-Giả sử:
+Suppose:
 
 ```text
 HTTP request concurrency: 40
@@ -1365,52 +1365,52 @@ Worker concurrency:       20
 Hikari maxPoolSize:       20
 ```
 
-Nếu cả request và worker đều thường giữ connection cùng lúc, worker có thể chiếm toàn bộ pool và khiến HTTP request chờ connection.
+If both requests and workers regularly hold connections at the same time, workers can saturate the entire pool and starve HTTP requests.
 
-Không thể chỉ tăng worker pool size để “xử lý nhanh hơn” mà bỏ qua database capacity.
+You cannot simply raise worker pool sizes to "run faster" while ignoring database capacity.
 
-Một số biện pháp:
+Measures:
 
-- Giới hạn worker concurrency.
-- Tách queue/process/connection pool nếu workload đủ lớn và kiến trúc cho phép.
-- Dùng batch processing và transaction ngắn.
-- Dùng backpressure/rejection rõ.
-- Theo dõi connection acquisition time và active/idle/pending connections.
-- Không giữ transaction mở trong lúc chờ network hoặc sleep.
+- Bound worker concurrency.
+- Separate queues/processes/connection pools if workload size and architecture justify it.
+- Use batched processing and short transactions.
+- Apply clear backpressure/rejection policies.
+- Monitor connection acquisition times and active/idle/pending connections.
+- Avoid holding transactions open during network waits or sleeps.
 
-### Executor rejection cần một đường xử lý
+### Executor Rejections Need a Handling Path
 
-Với bounded queue + `AbortPolicy`, task submission có thể bị từ chối. Nếu caller đã commit dữ liệu mà task bị reject, chỉ log và bỏ qua sẽ làm mất công việc.
+With a bounded queue + `AbortPolicy`, task submission can be rejected. If the caller already committed data and the task gets rejected, logging and ignoring loses the work.
 
-Với durable job table/outbox, rejection chỉ làm chậm dispatch; job vẫn tồn tại để thử lại.
+With durable job tables/outboxes, rejection merely delays dispatch; the job stays persisted for retry.
 
-Nếu không có durable queue, phải định nghĩa hành vi khi executor quá tải: trả lỗi phù hợp trước commit, backpressure hoặc cơ chế bù đắp. Không để rejection bị nuốt mất.
+Without a durable queue, define overload behavior: fail before commit, apply backpressure, or compensate—never silently swallow rejections.
 
-## 34. Timeout và cancellation không tự rollback công việc đã commit
+## 34. Timeouts and Cancellation Do Not Roll Back Already-Committed Work
 
-Một worker có thể có giới hạn thời gian. Nhưng:
+A worker may have a time limit. However:
 
-- `CompletableFuture.cancel(true)` không bảo đảm SQL hoặc remote call đang chạy lập tức dừng.
-- Thread interruption không luôn chặn JDBC driver theo cách mong muốn.
-- Transaction timeout phụ thuộc manager/driver/database và cách query thực thi.
-- Những chunk đã commit không tự rollback khi job bị cancel.
+- `CompletableFuture.cancel(true)` does not guarantee in-flight SQL or remote calls stop instantly.
+- Thread interruption does not always abort JDBC drivers as expected.
+- Transaction timeouts depend on manager/driver/database and query execution.
+- Already-committed chunks never roll back automatically when a job is cancelled.
 
-Với job có thể hủy, thiết kế:
+For cancellable jobs, design:
 
 ```text
 RUNNING
   -> cancel requested
-  -> worker kiểm tra giữa chunks
-  -> dừng nhận chunk mới
-  -> commit/rollback chunk hiện tại theo policy
+  -> worker checks between chunks
+  -> stops claiming new chunks
+  -> commits/rolls back current chunk per policy
   -> CANCELLED
 ```
 
-Các thao tác dừng/rollback phải có trạng thái persistent và được kiểm thử với crash/restart.
+Stopping/rollback logic needs persistent state and crash/restart testing.
 
-## 35. Transaction read-only và query lớn
+## 35. Read-Only Transactions and Large Queries
 
-Tác vụ export:
+An export task:
 
 ```java
 @Transactional(readOnly = true)
@@ -1419,36 +1419,36 @@ public List<OrderReportRow> loadPage(int offset, int size) {
 }
 ```
 
-Nếu export rất lớn, không nên:
+For very large exports, avoid:
 
 ```java
 @Transactional(readOnly = true)
 public void exportEverything() {
     List<PurchaseOrder> all = repository.findAll();
-    // Tạo file rất lâu trong cùng transaction.
+    // Slow file generation inside the same transaction.
 }
 ```
 
-vì:
+because:
 
-- Materialize toàn bộ entity tốn RAM.
-- Transaction/connection kéo dài.
-- Có thể giữ MVCC snapshot/locks lâu.
-- Serialization/ghi file không nhất thiết cần transaction mở.
+- Materializing every entity consumes RAM.
+- Transactions/connections stay open too long.
+- Long MVCC snapshots/locks persist.
+- Serialization/file writing rarely needs an open DB transaction.
 
-Thay vào đó:
+Instead:
 
-1. Query DTO/IDs theo từng trang/chunk.
-2. Mỗi chunk dùng transaction đọc ngắn khi phù hợp.
-3. Chuyển DTO ra file bên ngoài transaction.
-4. Có checkpoint và consistency contract (snapshot hay eventual).
-5. Với dữ liệu thay đổi liên tục, cân nhắc keyset/snapshot/export staging.
+1. Query DTOs/IDs page by page or chunk by chunk.
+2. Give each chunk a short read transaction where appropriate.
+3. Write DTOs to files outside transactions.
+4. Maintain checkpoints and a clear consistency contract (snapshot vs. eventual).
+5. On rapidly mutating datasets, consider keysets/snapshots/export staging.
 
-**@Transactional(readOnly = true) không tự làm mọi query nhanh hay không tiêu thụ connection.**
+**`@Transactional(readOnly = true)` does not make queries automatically fast or connection-free.**
 
-## 36. Lazy loading khi tạo notification/report
+## 36. Lazy Loading When Building Notifications/Reports
 
-Một job muốn gửi email gồm tên khách hàng và các dòng đơn:
+A job needs to send emails containing customer names and order lines:
 
 ```java
 public record OrderEmailData(
@@ -1458,7 +1458,7 @@ public record OrderEmailData(
 ) {}
 ```
 
-Nên:
+Prefer:
 
 ```text
 Transactional loader:
@@ -1468,10 +1468,10 @@ Transactional loader:
               |
               v
 Email renderer/sender:
-  dùng DTO, không dùng managed entities
+  uses DTO, no managed entities
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -1479,42 +1479,42 @@ public class OrderEmailDataLoader {
 
     @Transactional(readOnly = true)
     public OrderEmailData load(long orderId) {
-        // Query DTO với fetch plan rõ, hoặc nạp entity graph
-        // trong transaction này rồi dựng DTO đầy đủ.
+        // Query DTO with explicit fetch plan, or load entity graph
+        // inside this transaction and build complete DTO.
         return ...;
     }
 }
 ```
 
-Chú ý: khi dùng `JOIN FETCH` to-many cùng pagination, Hibernate có thể phải xử lý pagination trong memory; nên tách IDs/DTO queries phù hợp. Trong trường hợp email cho một Order, fetch plan đơn giản hơn.
+Note: combining to-many `JOIN FETCH` with pagination can force Hibernate to paginate in memory; split ID/DTO queries where needed. For a single order's email, the fetch plan is simpler.
 
-## 37. Tính nhất quán: worker nhìn thấy dữ liệu mới nhất hay snapshot tại submit?
+## 37. Consistency: Should Workers See Latest Data or Enqueue-Time Snapshots?
 
-Khi request tạo job lúc T0 và worker chạy lúc T1, Order có thể đã thay đổi:
+When a request creates a job at T0 and the worker runs at T1, the `Order` may have changed:
 
 ```text
-T0: Order ACCEPTED, tạo job.
-T0+3s: Người dùng CANCEL Order.
-T1: Worker bắt đầu.
+T0: Order ACCEPTED, job created.
+T0+3s: User CANCELS Order.
+T1: Worker begins.
 ```
 
-Worker phải quyết định:
+The worker must decide:
 
-- Vẫn xử lý theo snapshot ACCEPTED tại thời điểm enqueue?
-- Không xử lý vì Order hiện tại đã CANCELLED?
-- Xử lý nhưng ghi một kết quả kiểm toán riêng?
+- Process against the `ACCEPTED` snapshot from enqueue time?
+- Abort because the `Order` is now `CANCELLED`?
+- Process yet record a separate audit result?
 
-Không thể để Persistence Context quyết định giúp business semantics.
+Never let the Persistence Context decide business semantics by accident.
 
-### Hai mô hình
+### Two Models
 
-**Load current state:** payload chứa `orderId`; worker nạp state mới và kiểm tra transition hợp lệ.
+**Load current state:** payload carries `orderId`; worker loads fresh state and validates valid transitions.
 
-**Capture snapshot:** payload chứa immutable business facts cần thiết lúc enqueue; worker dùng snapshot đã được persist, kèm version/event ID.
+**Capture snapshot:** payload carries immutable business facts captured at enqueue time; worker operates on the persisted snapshot alongside version/event IDs.
 
-Nếu dữ liệu có liên quan đến tiền hoặc quyền truy cập, xác định chính xác trường nào cần snapshot và trường nào bắt buộc revalidate khi thực thi.
+For money or access control, define explicitly which fields are snapshotted and which must be revalidated at execution.
 
-## 38. Optimistic locking cho tác vụ nền cạnh tranh
+## 38. Optimistic Locking for Competing Background Tasks
 
 Entity:
 
@@ -1531,28 +1531,28 @@ public class PurchaseOrder {
 }
 ```
 
-Hai workers có thể cùng load version 3:
+Two workers both load version 3:
 
 ```text
-Worker A: load version 3 -> set PROCESSED
-Worker B: load version 3 -> set CANCELLED
-Worker A: commit version 4
-Worker B: commit -> optimistic conflict
+Worker A: loads version 3 -> sets PROCESSED
+Worker B: loads version 3 -> sets CANCELLED
+Worker A: commits version 4
+Worker B: commits -> optimistic conflict
 ```
 
-Hibernate có thể phát exception khi version check thất bại. Worker B cần:
+Hibernate throws an exception when the version check fails. Worker B must:
 
-1. Rollback transaction.
-2. Re-read state trong transaction mới.
-3. Quyết định retry, skip hoặc báo conflict theo nghiệp vụ.
+1. Roll back the transaction.
+2. Re-read state inside a new transaction.
+3. Decide whether to retry, skip, or report conflict per business rules.
 
-Không auto-retry mọi optimistic failure nếu transition đã trở nên không hợp lệ.
+Never auto-retry every optimistic failure if the state transition is no longer valid.
 
-### Pessimistic locking
+### Pessimistic Locking
 
-Với workload cần serialize updates, có thể dùng `LockModeType.PESSIMISTIC_WRITE` trong transaction phù hợp. Nhưng lock duration, deadlock và throughput cần đo; không giữ lock qua external HTTP call.
+For workloads requiring serialized updates, `LockModeType.PESSIMISTIC_WRITE` can be used inside an appropriate transaction. Still measure lock durations, deadlocks, and throughput; never hold locks across external HTTP calls.
 
-## 39. Event và transaction: timeline thực tế
+## 39. Events and Transactions: Realistic Timeline
 
 ```mermaid
 sequenceDiagram
@@ -1577,84 +1577,84 @@ sequenceDiagram
     W->>DB: Commit transaction B
 ```
 
-Sơ đồ diễn tả **trật tự quan hệ chính**, không cam kết thứ tự tuyệt đối giữa việc hoàn tất callback và lúc response được ghi ra socket ở mọi cấu hình web framework.
+The diagram shows **the primary ordering relationship**, not an absolute guarantee across all web frameworks about when the callback completes relative to flushing the socket response.
 
-Tính chất:
+Properties:
 
-- Transaction B không nằm trong transaction A.
-- Rollback A không kích hoạt AFTER_COMMIT như bình thường.
-- Nếu JVM chết sau commit A trước khi B bắt đầu, task trong bộ nhớ có thể mất.
-- Nếu bắt buộc delivery bền vững, outbox/job table cần được ghi trong A.
+- Transaction B is not inside transaction A.
+- Rolling back A skips `AFTER_COMMIT` normally.
+- If the JVM crashes after A commits yet before B starts, in-memory tasks are lost.
+- When durable delivery is mandatory, outbox/job table writes belong inside A.
 
-## 40. Lỗi thường gặp và cách sửa
+## 40. Common Mistakes and Fixes
 
-### Lỗi 1: Truyền entity từ request vào @Async
+### Mistake 1: Passing an Entity from Request into `@Async`
 
-**Vấn đề:** detached/lazy proxy và concurrent access. **Sửa:** truyền ID/immutable payload; worker load lại trong transaction của mình.
+**Problem:** detached/lazy proxies and concurrent access. **Fix:** pass ID/immutable payload; worker reloads in its own transaction.
 
-### Lỗi 2: Truyền EntityManager/Session vào Runnable
+### Mistake 2: Passing `EntityManager`/`Session` into a `Runnable`
 
-**Vấn đề:** Persistence Context không thread-safe. **Sửa:** inject Spring-managed proxy/service và tạo unit of work theo thread.
+**Problem:** Persistence Context is not thread-safe. **Fix:** inject Spring-managed proxies/services and create per-thread units of work.
 
-### Lỗi 3: Gọi this.asyncMethod()
+### Mistake 3: Calling `this.asyncMethod()`
 
-**Vấn đề:** self-invocation bỏ qua proxy. **Sửa:** tách bean.
+**Problem:** self-invocation bypasses proxy. **Fix:** extract to a separate bean.
 
-### Lỗi 4: Gọi @Async trước transaction commit
+### Mistake 4: Calling `@Async` Before Transaction Commit
 
-**Vấn đề:** worker chạy trước khi dữ liệu visible. **Sửa:** AFTER_COMMIT hoặc outbox theo durability yêu cầu.
+**Problem:** worker runs before data is visible. **Fix:** `AFTER_COMMIT` or outbox depending on durability needs.
 
-### Lỗi 5: Coi @Transactional trên caller được chuyển sang @Async
+### Mistake 5: Assuming Caller `@Transactional` Flows into `@Async`
 
-**Vấn đề:** transaction thread-bound. **Sửa:** @Transactional/TransactionTemplate trong worker thread.
+**Problem:** thread-bound transactions. **Fix:** `@Transactional`/`TransactionTemplate` inside the worker thread.
 
-### Lỗi 6: Dùng @Async + @Transactional cùng method mà không kiểm chứng proxy/advisor
+### Mistake 6: `@Async` + `@Transactional` on the Same Method Without Verifying Proxy/Advisor
 
-**Vấn đề:** khó nhìn ranh giới thực thi theo cấu hình/version. **Sửa:** async facade và transactional worker ở hai bean, integration test.
+**Problem:** execution boundaries become unclear depending on config/version. **Fix:** separate async facade and transactional worker across two beans, with integration tests.
 
-### Lỗi 7: Dùng @Scheduled trên nhiều replicas mà không coordination
+### Mistake 7: `@Scheduled` Across Multiple Replicas Without Coordination
 
-**Vấn đề:** chạy trùng job. **Sửa:** job claim/distributed lock/idempotency.
+**Problem:** duplicate job runs. **Fix:** job claiming/distributed locks/idempotency.
 
-### Lỗi 8: Dùng Thread.sleep để chờ commit
+### Mistake 8: Using `Thread.sleep` to Wait for Commit
 
-**Vấn đề:** race không biến mất. **Sửa:** liên kết lifecycle công việc với commit đúng cách.
+**Problem:** race conditions remain. **Fix:** tie task lifecycle to commit properly.
 
-### Lỗi 9: Dùng @TransactionalEventListener làm durable queue
+### Mistake 9: Treating `@TransactionalEventListener` as a Durable Queue
 
-**Vấn đề:** event trong memory có thể mất khi crash. **Sửa:** transactional outbox hoặc durable job table.
+**Problem:** in-memory events can be lost on crashes. **Fix:** transactional outbox or durable job table.
 
-### Lỗi 10: Ghi DB trong AFTER_COMMIT bằng transaction cũ
+### Mistake 10: Writing to DB in `AFTER_COMMIT` Using the Old Transaction
 
-**Vấn đề:** transaction đã hoàn tất; resources có thể còn bound nhưng không có commit tiếp. **Sửa:** transaction mới qua service, hoặc ghi cùng transaction gốc bằng outbox.
+**Problem:** transaction already completed; lingering bound resources will not commit again. **Fix:** new transaction via service, or write in original transaction via outbox.
 
-### Lỗi 11: Dùng common pool cho DB operations không giới hạn
+### Mistake 11: Using Unbounded Common Pools for DB Operations
 
-**Vấn đề:** cạn connection/không kiểm soát backpressure. **Sửa:** bounded executor và thiết kế queue/DB pool.
+**Problem:** connection exhaustion/uncontrolled backpressure. **Fix:** bounded executor and coordinated queue/DB pool sizing.
 
-### Lỗi 12: Cho rằng Future là trạng thái job bền vững
+### Mistake 12: Treating `Future` as Durable Job State
 
-**Vấn đề:** Future mất khi restart. **Sửa:** persist job state/checkpoint.
+**Problem:** Futures vanish on restarts. **Fix:** persist job state/checkpoints.
 
-### Lỗi 13: Copy ThreadLocal transaction sang worker
+### Mistake 13: Copying `ThreadLocal` Transactions to Workers
 
-**Vấn đề:** vi phạm ownership thread/transaction resources. **Sửa:** chỉ propagate metadata phù hợp; mỗi worker tự mở transaction.
+**Problem:** violates thread/transaction resource ownership. **Fix:** propagate only appropriate metadata; each worker opens its own transaction.
 
-### Lỗi 14: Quên clear tenant/MDC trên pooled thread
+### Mistake 14: Forgetting to Clear Tenant/MDC on Pooled Threads
 
-**Vấn đề:** context của job trước có thể rò sang job sau. **Sửa:** `try/finally` và context propagation library có cleanup rõ.
+**Problem:** prior job's context leaks into the next job. **Fix:** `try/finally` and context propagation libraries with explicit cleanup.
 
-### Lỗi 15: Tự động retry mọi exception
+### Mistake 15: Automatically Retrying Every Exception
 
-**Vấn đề:** lỗi dữ liệu vĩnh viễn lặp mãi, side effects trùng. **Sửa:** phân loại lỗi, backoff, max attempts, dead-letter và idempotency.
+**Problem:** permanent data errors loop forever, duplicating side effects. **Fix:** classify errors, backoff, max attempts, dead-lettering, and idempotency.
 
-### Lỗi 16: Một transaction giữ connection trong suốt quá trình gửi email
+### Mistake 16: Holding One Transaction Open While Sending Emails
 
-**Vấn đề:** long transaction, lock/connection contention. **Sửa:** commit DB work trước, external side effect có durable workflow riêng.
+**Problem:** long transaction, lock/connection contention. **Fix:** commit DB work first, run external side effects via durable workflows.
 
-## 41. Bài thực hành 1: chứng minh transaction không truyền qua @Async
+## 41. Practice Exercise 1: Proving Transactions Do Not Propagate Across `@Async`
 
-Tạo service:
+Create services:
 
 ```java
 @Service
@@ -1684,33 +1684,33 @@ public class AsyncProbe {
 }
 ```
 
-Yêu cầu:
+**Requirements:**
 
-1. Bật `@EnableAsync` và tạo executor có tên.
-2. So sánh tên thread của caller và worker.
-3. So sánh kết quả `isActualTransactionActive()`.
-4. Tạo transactional service riêng mà worker gọi; kiểm tra ở bên trong service có transaction.
-5. Không dùng `Thread.sleep` để kết luận thứ tự commit.
+1. Enable `@EnableAsync` and create a named executor.
+2. Compare caller and worker thread names.
+3. Compare `isActualTransactionActive()` outputs.
+4. Create a separate transactional service called by the worker; verify a transaction exists inside that service.
+5. Never use `Thread.sleep` to determine commit ordering.
 
-Đây là probe của imperative Spring transaction model; kết quả thực tế còn phụ thuộc AOP, transaction manager và test setup.
+This probes Spring's imperative transaction model; actual results also depend on AOP, transaction manager, and test setup.
 
-## 42. Bài thực hành 2: tái hiện LazyInitializationException
+## 42. Practice Exercise 2: Reproducing LazyInitializationException
 
-Entity Order có collection `lines` lazy.
+Entity `Order` has a lazy `lines` collection.
 
-1. Trong request transaction, load Order nhưng không initialize `lines`.
-2. Truyền entity sang `@Async` method.
-3. Truy cập `order.getLines().size()` sau khi request context đóng.
-4. Quan sát exception hoặc state không mong muốn.
-5. Sửa thành truyền `orderId`.
-6. Worker gọi transactional loader và dựng DTO.
-7. Chỉ truyền DTO đã fully initialized ra external sender.
+1. In the request transaction, load `Order` without initializing `lines`.
+2. Pass the entity to an `@Async` method.
+3. Access `order.getLines().size()` after the request context closes.
+4. Observe the exception or unexpected state.
+5. Refactor to pass `orderId`.
+6. Worker invokes a transactional loader and builds a DTO.
+7. Pass only the fully initialized DTO to the external sender.
 
-Giải thích vì sao bật OSIV không phải lời giải cho background thread.
+Explain why enabling OSIV is not a solution for background threads.
 
-## 43. Bài thực hành 3: race trước commit
+## 43. Practice Exercise 3: Pre-Commit Race
 
-Tạo method:
+Create method:
 
 ```java
 @Transactional
@@ -1718,22 +1718,22 @@ public void createAndSubmit() {
     PurchaseOrder order = repository.save(newOrder());
     asyncFacade.processAsync(order.getId());
 
-    // Trong môi trường test, dùng barrier/latch có kiểm soát
-    // để làm worker bắt đầu trước commit.
+    // In tests, use a controlled barrier/latch
+    // to force the worker to start before commit.
 }
 ```
 
-Yêu cầu:
+**Requirements:**
 
-1. Chứng minh worker có thể không nhìn thấy Order chưa commit.
-2. Thay bằng `ApplicationEventPublisher` + `@TransactionalEventListener(AFTER_COMMIT)`.
-3. Chạy lại với transaction rollback; xác nhận listener không xử lý.
-4. Mô phỏng process crash sau commit trước worker; giải thích lỗ hổng durability.
-5. Thêm outbox row trong transaction gốc.
+1. Prove the worker can fail to see the uncommitted `Order`.
+2. Replace with `ApplicationEventPublisher` + `@TransactionalEventListener(AFTER_COMMIT)`.
+3. Rerun with transaction rollback; verify the listener does not run.
+4. Simulate process crash after commit before worker starts; explain the durability gap.
+5. Add an outbox row inside the original transaction.
 
-Không dùng sleep làm công cụ đồng bộ test; barrier/latch phải đặt đúng thread và có timeout để tránh deadlock.
+Never use `sleep` as a test synchronization tool; barriers/latches must be placed on proper threads with timeouts to avoid deadlocks.
 
-## 44. Bài thực hành 4: hai workers cùng xử lý một job
+## 44. Practice Exercise 4: Two Workers Processing One Job
 
 Seed:
 
@@ -1741,58 +1741,58 @@ Seed:
 jobs[1001] = QUEUED
 ```
 
-Chạy hai worker đồng thời:
+Run two workers concurrently:
 
-1. Cùng đọc status.
-2. Thử xử lý không có atomic claim; quan sát duplicate.
-3. Dùng `UPDATE ... WHERE status='QUEUED'` và kiểm tra affected row count.
-4. Bảo đảm chỉ một worker claim thành công.
-5. Thêm lease/recovery policy nếu worker crash.
-6. Thêm idempotency key cho side effects.
+1. Both read status.
+2. Try processing without atomic claiming; observe duplicates.
+3. Use `UPDATE ... WHERE status='QUEUED'` and inspect affected row count.
+4. Guarantee only one worker claims successfully.
+5. Add a lease/recovery policy if a worker crashes.
+6. Add idempotency keys for side effects.
 
-Yêu cầu test trên DB thực tế để hiểu locking và transaction semantics.
+Must be tested against a real database to understand locking and transaction semantics.
 
-## 45. Bài thực hành 5: tenant/MDC propagation
+## 45. Practice Exercise 5: Tenant/MDC Propagation
 
-Tạo hai jobs:
+Create two jobs:
 
 ```text
 Job A: tenant-A, trace-A
 Job B: tenant-B, trace-B
 ```
 
-Executor có một thread để buộc reuse.
+Use a single-thread executor to force thread reuse.
 
-1. Thiết lập tenant context trước khi mở transaction của worker.
-2. Thêm MDC decorator với cleanup trong `finally`.
-3. Chạy A rồi B.
-4. Kiểm tra logs không chứa sai trace ID.
-5. Kiểm tra queries của B không thể truy cập rows tenant-A.
-6. Thử một task ném exception; xác nhận tenant/MDC vẫn clear.
-7. Chạy native SQL/bulk DML nếu dự án dùng, test isolation riêng.
+1. Set tenant context before opening the worker's transaction.
+2. Add an MDC decorator cleaning up in `finally`.
+3. Run A then B.
+4. Verify logs contain no mismatched trace IDs.
+5. Verify B's queries cannot access `tenant-A` rows.
+6. Have one task throw an exception; verify tenant/MDC still clear.
+7. Run native SQL/bulk DML if your project uses them, testing isolation separately.
 
-Không dùng test “có MDC đúng” như bằng chứng rằng tenant routing an toàn; đây là hai cơ chế độc lập.
+Never use "MDC looks right" as proof that tenant routing is safe; those are two independent mechanisms.
 
-## 46. Bài thực hành 6: retry và chunk transaction
+## 46. Practice Exercise 6: Retries and Chunk Transactions
 
-Import 1.000 rows, chunk size 100. Hàng thứ 251 vi phạm unique constraint.
+Import 1,000 rows with chunk size 100. Row 251 violates a unique constraint.
 
-Yêu cầu:
+**Requirements:**
 
-1. Viết `ImportChunkService.persistChunk` với `@Transactional`.
-2. Coordinator gọi qua Spring bean riêng, không self-invocation.
-3. Khi chunk 201–300 lỗi, rollback chunk đó.
-4. Đưa lỗi vào quarantine với record ID.
-5. Chỉ đánh dấu committed chunks sau commit.
-6. Retry chunk lỗi sau khi sửa input, bằng transaction mới.
-7. Restart job và chứng minh không duplicate rows.
-8. Đo active DB connections khi tăng worker concurrency.
+1. Write `ImportChunkService.persistChunk` with `@Transactional`.
+2. Coordinator calls through a separate Spring bean, no self-invocation.
+3. When chunk 201–300 fails, roll back that chunk.
+4. Quarantine the failure with its record ID.
+5. Mark chunks committed only after commit.
+6. Retry the failed chunk after fixing input in a new transaction.
+7. Restart the job and prove zero duplicate rows.
+8. Measure active DB connections as worker concurrency rises.
 
-Không coi “đã submit task” đồng nghĩa “đã commit chunk”.
+Never equate "task submitted" with "chunk committed."
 
-## 47. Bài thực hành 7: mất event và transactional outbox
+## 47. Practice Exercise 7: Lost Events and Transactional Outbox
 
-Thiết kế:
+Design:
 
 ```text
 Transaction A: Order ACCEPTED + outbox event
@@ -1801,68 +1801,68 @@ Worker: update Order
 Dispatcher: mark event delivered
 ```
 
-Tạo các failure points:
+Introduce failure points:
 
-- Trước commit A.
-- Sau commit A nhưng trước dispatch.
-- Sau dispatch nhưng trước worker commit.
-- Sau worker commit nhưng trước mark delivered.
-- Khi worker bị retry đồng thời.
+- Before commit A.
+- After commit A yet before dispatch.
+- After dispatch yet before worker commit.
+- After worker commit yet before mark delivered.
+- When the worker retries concurrently.
 
-Yêu cầu giải thích:
+Explain:
 
-1. Ở điểm nào event có thể mất nếu chỉ dùng `@Async`?
-2. Outbox giúp giữ lại ý định công việc như thế nào?
-3. Vì sao có thể giao event trùng?
-4. Unique constraint/idempotency key đặt ở đâu?
-5. Khi nào job được đánh dấu SUCCEEDED?
+1. At which points can events be lost if only `@Async` is used?
+2. How does the outbox preserve work intent?
+3. Why can duplicate events be delivered?
+4. Where should unique constraints/idempotency keys live?
+5. When is the job marked `SUCCEEDED`?
 
-## 48. Câu hỏi tự kiểm tra
+## 48. Self-Check Questions
 
-1. Vì sao transaction của HTTP request không tự có trong worker `@Async`?
-2. Persistence Context và EntityManager có thread-safe không?
-3. `@PersistenceContext` trong singleton Spring service có giống việc chia sẻ EntityManager thực giữa threads không?
-4. Vì sao không nên truyền managed entity/lazy proxy sang task nền?
-5. `@Async` có tự mở database transaction không?
-6. `@Transactional` có tự chạy method ở background thread không?
-7. Vì sao `this.processAsync()` có thể bỏ qua `@Async`?
-8. Vì sao `@Transactional` trên `this.processOne()` không bảo đảm transaction mới?
-9. Khi task cần đọc Order mới tạo, có nên submit trước commit không?
-10. `@TransactionalEventListener(AFTER_COMMIT)` có bảo đảm durable delivery không?
-11. Vì sao ghi DB sau commit có thể cần `REQUIRES_NEW`?
-12. Vì sao `REQUIRES_NEW` thường không cần chỉ để tách một worker thread khỏi request thread?
-13. `TransactionTemplate` mở transaction trên thread nào?
-14. Vì sao `@Scheduled` có thể chạy trùng giữa các replicas?
-15. Khi retry, tại sao cần transaction mới và idempotency?
-16. Vì sao DB transaction không rollback một email đã gửi?
-17. Làm sao worker lấy tenant đúng và tránh leak sang task kế tiếp?
-18. TaskDecorator có nên copy EntityManager/transaction resources không?
-19. Vì sao executor queue không thay thế durable job queue?
-20. Khi cancel Future, các DB chunks đã commit có tự rollback không?
+1. Why doesn't an HTTP request's transaction automatically exist inside an `@Async` worker?
+2. Are Persistence Context and `EntityManager` thread-safe?
+3. Is `@PersistenceContext` on a singleton Spring service equivalent to sharing a concrete `EntityManager` across threads?
+4. Why shouldn't managed entities/lazy proxies be passed to background tasks?
+5. Does `@Async` automatically start a database transaction?
+6. Does `@Transactional` automatically run a method on a background thread?
+7. Why can `this.processAsync()` bypass `@Async`?
+8. Why doesn't `@Transactional` on `this.processOne()` guarantee a new transaction?
+9. When a task must read a newly created `Order`, should it be submitted before commit?
+10. Does `@TransactionalEventListener(AFTER_COMMIT)` guarantee durable delivery?
+11. Why might writing to the DB after commit require `REQUIRES_NEW`?
+12. Why is `REQUIRES_NEW` usually unnecessary just to separate a worker thread from a request thread?
+13. On which thread does `TransactionTemplate` open a transaction?
+14. Why can `@Scheduled` execute redundantly across replicas?
+15. When retrying, why are a fresh transaction and idempotency required?
+16. Why doesn't a DB transaction roll back an already-sent email?
+17. How do workers obtain the right tenant and avoid leaking to the next task?
+18. Should `TaskDecorator` copy `EntityManager`/transaction resources?
+19. Why doesn't an executor queue replace a durable job queue?
+20. When cancelling a `Future`, do already-committed DB chunks roll back automatically?
 
-**Gợi ý:** (1) transaction thread-bound; (2) không; (3) không, Spring thường inject proxy; (4) detached/lazy và concurrent use; (5) không; (6) không; (7) self-invocation bỏ qua proxy; (8) tương tự; (9) không nếu cần thấy committed data; (10) không; (11) transaction cũ đã hoàn tất; (12) worker đã tách thread; (13) thread thực thi callback; (14) mỗi replica có scheduler riêng; (15) lỗi/các side effects có thể lặp; (16) external side effect ngoài DB; (17) ID/tenant đáng tin + set/clear; (18) không; (19) RAM không durable; (20) không.
+**Hints:** (1) thread-bound transactions; (2) no; (3) no, Spring normally injects a proxy; (4) detached/lazy and concurrent access; (5) no; (6) no; (7) self-invocation bypasses proxy; (8) same reason; (9) no if committed data must be visible; (10) no; (11) old transaction already finished; (12) worker is already on another thread; (13) the callback's executing thread; (14) each replica runs its own scheduler; (15) failures/side effects may repeat; (16) external side effect outside DB; (17) trusted ID/tenant + set/clear; (18) no; (19) RAM is not durable; (20) no.
 
-## 49. Nguyên tắc cần ghi nhớ
+## 49. Key Principles to Remember
 
-1. **Mỗi tác vụ nền cần xác định Persistence Context và transaction riêng** khi truy cập database; không dùng Session hoặc transaction của request đã rời khỏi thread.
-2. **Spring imperative transaction thường thread-bound.** `@Async` không truyền transaction từ caller sang worker.
-3. **`@Async` và `@Transactional` làm hai nhiệm vụ khác nhau.** Tách async facade và transactional worker ở các Spring beans giúp ranh giới rõ ràng.
-4. **Self-invocation qua `this` thường bỏ qua AOP proxy.** Không giả định annotation được áp trong mọi lời gọi.
-5. **Truyền ID/immutable command DTO thay vì managed entity.** Worker nạp state trong transaction và kiểm tra lại business state.
-6. **Lazy associations phải được xử lý trong context phù hợp.** OSIV không phải giải pháp cho background threads.
-7. **Không submit công việc phụ thuộc dữ liệu chưa commit.** Dùng AFTER_COMMIT để điều phối trong tiến trình, hoặc outbox khi cần durability.
-8. **AFTER_COMMIT không đồng nghĩa đã ghi một job bền vững**; sau commit có thể crash trước khi task chạy.
-9. **Nếu cần ghi DB sau commit, mở transaction mới có chủ đích.** Cẩn thận với resources còn bound trong callback.
-10. **@Scheduled không tự bảo đảm chỉ chạy một lần trên cluster.** Có locking/claim/idempotency.
-11. **Task retries cần rollback boundary, transaction mới, backoff và idempotency.** Không retry trong Session đã lỗi.
-12. **Executor concurrency phải phù hợp connection pool và DB capacity.** Queue bounded nhưng chỉ trong memory.
-13. **Security, tenant và tracing context có quy tắc propagation riêng.** Không mang nguyên ThreadLocal transaction sang worker; luôn cleanup context khi thread được tái sử dụng.
-14. **External side effects không nằm trong DB transaction.** Dùng outbox/saga hoặc protocol phù hợp để tránh thất lạc/nhân đôi.
-15. **Với job lớn, xử lý theo chunk và checkpoint bền vững**; không giữ một transaction và entity graph khổng lồ.
+1. **Every background task needs its own Persistence Context and transaction** when accessing the database; never use a `Session` or transaction from a request on another thread.
+2. **Spring imperative transactions are normally thread-bound.** `@Async` does not carry transactions from caller to worker.
+3. **`@Async` and `@Transactional` perform two separate jobs.** Separating an async facade and a transactional worker across Spring beans keeps boundaries clear.
+4. **Self-invocation via `this` normally bypasses AOP proxies.** Never assume annotations apply on internal calls.
+5. **Pass IDs/immutable command DTOs instead of managed entities.** Workers load state inside transactions and recheck business state.
+6. **Lazy associations must be handled inside valid contexts.** OSIV is not a solution for background threads.
+7. **Never submit tasks depending on uncommitted data.** Use `AFTER_COMMIT` for in-process coordination, or an outbox when durability is required.
+8. **`AFTER_COMMIT` does not mean a durable job was recorded**; crashing after commit loses unpersisted tasks.
+9. **If DB writes after commit are needed, open a fresh transaction intentionally.** Watch out for lingering bound resources in callbacks.
+10. **`@Scheduled` does not guarantee single execution across a cluster.** Use locking/claiming/idempotency.
+11. **Task retries require rollback boundaries, fresh transactions, backoff, and idempotency.** Never retry inside a failed `Session`.
+12. **Executor concurrency must match connection pools and DB capacity.** Bounded queues still live only in memory.
+13. **Security, tenant, and tracing contexts have their own propagation rules.** Never copy `ThreadLocal` transactions to workers; always clean up contexts when threads are reused.
+14. **External side effects sit outside DB transactions.** Use outbox/saga or matching protocols to prevent lost or duplicated work.
+15. **For large jobs, process in chunks with durable checkpoints**; avoid holding massive transactions and entity graphs.
 
-Hãy nhớ một cách phân chia trách nhiệm đơn giản: **request transaction lưu sự thật nghiệp vụ; cơ chế after-commit/outbox xác nhận ý định công việc; worker transaction xử lý state hiện tại; job state/metrics bảo đảm khả năng quan sát và retry**. Khi ranh giới ấy rõ, các lỗi về `LazyInitializationException`, entity detached, transaction mất, task chạy trước commit và dữ liệu tenant lẫn nhau sẽ dễ ngăn ngừa hơn.
+Keep a simple separation of responsibilities in mind: **the request transaction records business truth; after-commit/outbox mechanisms confirm work intent; the worker transaction processes current state; job state/metrics ensure observability and retries**. With those boundaries clear, bugs involving `LazyInitializationException`, detached entities, missing transactions, pre-commit task races, and cross-tenant leaks become far easier to prevent.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html)
 - [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)

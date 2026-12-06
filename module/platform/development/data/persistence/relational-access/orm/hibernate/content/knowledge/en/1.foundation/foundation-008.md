@@ -1,39 +1,39 @@
-# Lộ trình học Hibernate ORM qua ví dụ khách hàng, đơn hàng, dòng hàng và sản phẩm
+# Learning Path for Hibernate ORM Through a Customer, Order, Order Item, and Product Example
 
-## 1. Mục tiêu và cách học
+## 1. Goals and learning approach
 
-Trong bài này, ta xây dựng dần một hệ thống quản lý đơn hàng nhỏ để học **Hibernate ORM** theo đúng trình tự vấn đề phát sinh trong ứng dụng thực tế. Thay vì học từng annotation riêng lẻ, ta theo dõi một nghiệp vụ xuyên suốt: khách hàng chọn sản phẩm, hệ thống lưu đơn hàng cùng các dòng hàng, truy vấn lại chi tiết đơn và xử lý các thay đổi an toàn.
+In this guide, we gradually build a small order management system to learn **Hibernate ORM** in the exact order that issues arise in real-world applications. Rather than studying annotations in isolation, we follow one end-to-end business flow: a customer selects products, the system persists the order along with its line items, queries back the order details, and handles updates safely.
 
-Sau khi hoàn thành lộ trình, bạn có thể:
+Upon completing this learning path, you will be able to:
 
-- Phân biệt mô hình quan hệ trong cơ sở dữ liệu với mô hình đối tượng Java, hiểu Hibernate chuyển đổi giữa hai mô hình như thế nào.
-- Ánh xạ các quan hệ `Customer` → `PurchaseOrder` → `OrderItem` → `Product` bằng Jakarta Persistence (JPA), với Hibernate là nhà cung cấp ORM.
-- Tạo đơn hàng trong một transaction, hiểu persistence context, trạng thái entity, dirty checking và thời điểm SQL thực sự được thực thi.
-- Viết truy vấn JPQL, xử lý lazy loading, tránh lỗi N+1 và phân trang hiệu quả.
-- Xử lý cập nhật đồng thời, giữ lịch sử giá, tổ chức migration và kiểm thử nghiệp vụ có database.
+- Distinguish the relational model in a database from the Java object model, and understand how Hibernate converts between them.
+- Map `Customer` → `PurchaseOrder` → `OrderItem` → `Product` relationships using Jakarta Persistence (JPA) with Hibernate as the ORM provider.
+- Create an order inside a transaction, understanding the persistence context, entity states, dirty checking, and when SQL actually executes.
+- Write JPQL queries, handle lazy loading, avoid N+1 problems, and paginate effectively.
+- Handle concurrent updates, preserve price history, organize migrations, and test business logic with a real database.
 
-**Nền tảng nên có:** Java 17 trở lên, class/record/collection, SQL cơ bản (`SELECT`, `JOIN`, `INSERT`, khóa chính/khóa ngoại), Gradle hoặc Maven. Ví dụ dùng **Spring Boot + Spring Data JPA + Hibernate**, nhưng các khái niệm entity, `EntityManager`, transaction, JPQL và fetch strategy vẫn áp dụng nếu dùng Hibernate trực tiếp. Đoạn mã minh họa dùng `jakarta.persistence.*` (không dùng package `javax.persistence.*` cũ).
+**Recommended background:** Java 17 or higher, classes/records/collections, basic SQL (`SELECT`, `JOIN`, `INSERT`, primary/foreign keys), Gradle or Maven. Examples use **Spring Boot + Spring Data JPA + Hibernate**, though the concepts of entities, `EntityManager`, transactions, JPQL, and fetch strategies still apply when using Hibernate directly. Code snippets use `jakarta.persistence.*` (not the legacy `javax.persistence.*` package).
 
-> Quy ước: `PurchaseOrder` là **đơn hàng**; không đặt entity tên `Order` để tránh dễ nhầm với từ khóa SQL `ORDER`. `OrderItem` là **dòng hàng**, tức một sản phẩm cùng số lượng và đơn giá tại thời điểm đặt hàng.
+> Convention: `PurchaseOrder` represents an **order**; we avoid naming the entity `Order` to prevent confusion with the SQL keyword `ORDER`. `OrderItem` represents a **line item**, meaning one product with its quantity and unit price at the time of ordering.
 
-## 2. Một nghiệp vụ xuyên suốt: đặt hàng
+## 2. One end-to-end business case: placing an order
 
-Giả sử khách hàng **An** (`an@example.com`) chọn hai sản phẩm:
+Suppose customer **An** (`an@example.com`) selects two products:
 
-| Sản phẩm | Mã SKU | Giá hiện tại | Số lượng đặt | Thành tiền |
+| Product | SKU | Current price | Order quantity | Line total |
 |---|---|---:|---:|---:|
-| Bàn phím cơ | `KB-01` | 250.000 đ | 2 | 500.000 đ |
-| Chuột không dây | `MS-02` | 120.000 đ | 1 | 120.000 đ |
-| **Tổng đơn** | | | | **620.000 đ** |
+| Mechanical keyboard | `KB-01` | 250,000 đ | 2 | 500,000 đ |
+| Wireless mouse | `MS-02` | 120,000 đ | 1 | 120,000 đ |
+| **Order total** | | | | **620,000 đ** |
 
-Ta cần lưu bốn loại dữ liệu:
+We need to store four kinds of data:
 
-1. **Customer:** thông tin khách hàng, như họ tên và email.
-2. **Product:** danh mục sản phẩm, SKU, tên, giá bán hiện tại và số lượng tồn kho.
-3. **PurchaseOrder:** một lần đặt hàng của một khách, thời điểm đặt và trạng thái đơn.
-4. **OrderItem:** một dòng thuộc đơn hàng, tham chiếu sản phẩm, số lượng và **đơn giá được chốt khi đặt**.
+1. **Customer:** customer details, such as full name and email.
+2. **Product:** product catalog, SKU, name, current selling price, and stock quantity.
+3. **PurchaseOrder:** an order placed by a customer, placement timestamp, and order status.
+4. **OrderItem:** a line belonging to an order, referencing the product, quantity, and **unit price locked at order time**.
 
-### Quan hệ giữa các bảng
+### Relationships between tables
 
 ```mermaid
 erDiagram
@@ -70,34 +70,34 @@ erDiagram
     }
 ```
 
-Điểm cần hiểu trước khi viết code:
+Key points to understand before writing code:
 
-- Một khách có thể tạo nhiều đơn (`1-N`); mỗi đơn thuộc đúng một khách (`N-1`). Có thể ánh xạ chỉ chiều `PurchaseOrder.customer` nếu không cần `Customer.orders`.
-- Một đơn có nhiều dòng hàng (`1-N`); mỗi dòng tham chiếu đúng một sản phẩm (`N-1`). Một sản phẩm có thể xuất hiện trong nhiều đơn khác nhau.
-- `order_items.unit_price` là **giá lịch sử của dòng hàng**. Không tính tổng đơn bằng `products.unit_price`, vì giá danh mục có thể thay đổi sau khi đặt.
-- `ORDER_ITEMS` không đơn thuần là bảng nối many-to-many: nó là **entity độc lập có thuộc tính nghiệp vụ** (`quantity`, `unit_price`). Vì vậy không dùng `@ManyToMany` trực tiếp giữa đơn và sản phẩm.
-- Xóa một đơn nháp có thể xóa các dòng của nó; **không** được cascade xóa khách hàng hoặc sản phẩm chỉ vì chúng được tham chiếu trong đơn.
+- One customer can place many orders (`1-N`); each order belongs to exactly one customer (`N-1`). You may map only `PurchaseOrder.customer` if `Customer.orders` is not needed.
+- One order has many line items (`1-N`); each item references exactly one product (`N-1`). One product can appear across many different orders.
+- `order_items.unit_price` is the **historical price of the line item**. Do not compute order totals from `products.unit_price`, because catalog prices can change after an order is placed.
+- `ORDER_ITEMS` is not merely a many-to-many join table: it is an **independent entity with business attributes** (`quantity`, `unit_price`). Therefore, do not use `@ManyToMany` directly between order and product.
+- Deleting a draft order may delete its line items; **never** cascade deletes to customers or products simply because an order references them.
 
-Đặt các bất biến nghiệp vụ ban đầu: email và SKU là duy nhất; số lượng dòng hàng lớn hơn 0; giá và tồn kho không âm; một đơn nháp phải có ít nhất một dòng khi lưu; trong ví dụ này, một sản phẩm chỉ xuất hiện **một lần** trong một đơn (muốn mua nhiều thì tăng `quantity`).
+Set initial business invariants: email and SKU are unique; line-item quantity is greater than 0; price and stock are non-negative; a draft order must have at least one line item when saved; in this example, a product appears **at most once** per order (to buy more, increase `quantity`).
 
-## 3. Bản đồ lộ trình
+## 3. Learning roadmap
 
-| Chặng | Kiến thức trọng tâm | Bài thực hành cần đạt |
+| Stage | Core concepts | Target hands-on outcome |
 |---|---|---|
-| 0. Đọc mô hình dữ liệu | PK, FK, `JOIN`, chuẩn hóa, giới hạn dữ liệu | Vẽ ERD và viết SQL lấy chi tiết đơn |
-| 1. Ánh xạ entity | `@Entity`, `@Id`, `@ManyToOne`, `@OneToMany`, owning side | Lưu được khách, sản phẩm, đơn, các dòng hàng |
-| 2. Vòng đời entity | `persist`, `find`, managed/detached, flush, dirty checking | Giải thích vì sao sửa entity trong transaction làm DB đổi |
-| 3. Tầng nghiệp vụ | `@Transactional`, cascade, validation, aggregate | Tạo đơn nhiều dòng theo nguyên tắc tất cả hoặc không gì cả |
-| 4. Đọc dữ liệu hiệu quả | LAZY, JOIN FETCH, N+1, DTO, pagination | Trả chi tiết đơn và danh sách đơn mà không tải thừa |
-| 5. Truy vấn | JPQL, derived query, projection, aggregate | Tìm đơn theo khách, ngày, trạng thái và thống kê doanh thu |
-| 6. Tính đúng đắn đồng thời | `@Version`, locking, isolation, tồn kho | Tránh bán vượt tồn và phát hiện ghi đè song song |
-| 7. Vận hành và kiểm thử | migration, index, constraint, integration test | Chạy test với DB thật và kiểm soát schema khi triển khai |
+| 0. Reading the data model | PK, FK, `JOIN`, normalization, data constraints | Draw ERD and write SQL fetching order details |
+| 1. Entity mapping | `@Entity`, `@Id`, `@ManyToOne`, `@OneToMany`, owning side | Persist customers, products, orders, and line items |
+| 2. Entity lifecycle | `persist`, `find`, managed/detached, flush, dirty checking | Explain why modifying an entity inside a transaction changes the DB |
+| 3. Business layer | `@Transactional`, cascade, validation, aggregate | Create a multi-line order atomically (all or nothing) |
+| 4. Efficient data reading | LAZY, JOIN FETCH, N+1, DTO, pagination | Return order details and order lists without over-fetching |
+| 5. Querying | JPQL, derived queries, projections, aggregates | Filter orders by customer, date, status and aggregate revenue |
+| 6. Concurrency correctness | `@Version`, locking, isolation, inventory | Prevent overselling and detect concurrent overwrites |
+| 7. Operations and testing | migrations, indexes, constraints, integration tests | Run tests with a real DB and control schema on deployment |
 
-Bạn có thể hoàn thành chặng 1–3 trước khi làm REST API. REST chỉ là một cách đưa yêu cầu vào hệ thống; transaction, entity và query mới là phần cốt lõi của bài học Hibernate.
+You can complete stages 1–3 before building any REST API. REST is merely one way to feed requests into the system; transactions, entities, and queries are the core of learning Hibernate.
 
-## 4. Chặng 0 — Hiểu SQL trước khi học ánh xạ
+## 4. Stage 0 — Understand SQL before learning mapping
 
-Một lược đồ quan hệ tối giản (ví dụ PostgreSQL) có thể bắt đầu như sau:
+A minimal relational schema (PostgreSQL example) can start as follows:
 
 ```sql
 CREATE TABLE customers (
@@ -137,9 +137,9 @@ CREATE INDEX idx_orders_customer_date
 CREATE INDEX idx_order_items_order ON order_items(order_id);
 ```
 
-Nếu chọn để Hibernate tự tạo schema trong môi trường luyện tập (phần sau), **không chạy thêm** bộ DDL này trên cùng database; hai cách tạo bảng phục vụ hai giai đoạn khác nhau. Ở giai đoạn triển khai, dùng migration (Flyway/Liquibase) và cấu hình Hibernate kiểm tra schema.
+If you let Hibernate auto-generate the schema in the practice environment (below), **do not also run** this DDL script on the same database; the two table-creation approaches serve different stages. At deployment time, use migrations (Flyway/Liquibase) and configure Hibernate to validate the schema.
 
-Viết tay một truy vấn SQL trước khi viết JPQL:
+Write a SQL query by hand before writing JPQL:
 
 ```sql
 SELECT o.id AS order_id,
@@ -155,13 +155,13 @@ WHERE o.id = :order_id
 ORDER BY i.id;
 ```
 
-Truy vấn trả **nhiều hàng SQL cho một đơn**. Đây là một khác biệt quan trọng: Hibernate phải kết hợp các hàng quan hệ để tái tạo một đối tượng `PurchaseOrder` chứa nhiều `OrderItem`.
+This query returns **multiple SQL rows for one order**. That is an important difference: Hibernate must assemble those relational rows to reconstruct a single `PurchaseOrder` object containing multiple `OrderItem` objects.
 
-## 5. Chặng 1 — Khởi tạo dự án và ánh xạ bốn entity
+## 5. Stage 1 — Project setup and mapping four entities
 
-### 5.1. Môi trường thực hành
+### 5.1. Practice environment
 
-Trong dự án Spring Boot có plugin/dependency management phù hợp, cần các dependency tương đương:
+In a Spring Boot project with suitable plugin/dependency management, include equivalent dependencies:
 
 ```groovy
 dependencies {
@@ -171,7 +171,7 @@ dependencies {
 }
 ```
 
-Để thực hành ban đầu với H2 in-memory, thêm cấu hình `application.yml`:
+For initial practice with in-memory H2, add `application.yml` configuration:
 
 ```yaml
 spring:
@@ -191,9 +191,9 @@ logging:
     org.hibernate.SQL: DEBUG
 ```
 
-`create-drop` chỉ dùng cho dữ liệu thử nghiệm: ứng dụng có thể tạo và xóa bảng theo vòng đời của nó. `open-in-view: false` giúp phát hiện việc đọc quan hệ lazy bên ngoài transaction. Hãy chuyển sang PostgreSQL và migration khi tới chặng 7.
+`create-drop` is strictly for scratch/test data: the application creates and drops tables along its lifecycle. `open-in-view: false` helps catch lazy relationship accesses outside transactions. Switch to PostgreSQL and migrations when reaching stage 7.
 
-### 5.2. `Customer` — khách hàng
+### 5.2. `Customer` — customer
 
 ```java
 import jakarta.persistence.*;
@@ -211,7 +211,7 @@ public class Customer {
     @Column(nullable = false, unique = true, length = 255)
     private String email;
 
-    protected Customer() {} // JPA cần constructor không tham số
+    protected Customer() {} // JPA requires a no-arg constructor
 
     public Customer(String fullName, String email) {
         this.fullName = fullName;
@@ -224,9 +224,9 @@ public class Customer {
 }
 ```
 
-`@Entity` nói với JPA/Hibernate đây là một kiểu đối tượng được quản lý; `@Id` xác định danh tính; `@GeneratedValue(IDENTITY)` dùng khóa sinh bởi database; `@Column` quy định tên và ràng buộc cột. `unique = true` cung cấp metadata để tạo schema; **ràng buộc UNIQUE tại DB** mới là nơi ngăn hai transaction lưu email trùng nhau.
+`@Entity` tells JPA/Hibernate this is a managed object type; `@Id` designates identity; `@GeneratedValue(IDENTITY)` uses database-generated keys; `@Column` specifies column name and constraints. `unique = true` provides schema-generation metadata; **the database's UNIQUE constraint** is what actually prevents two transactions from storing duplicate emails.
 
-### 5.3. `Product` — danh mục sản phẩm
+### 5.3. `Product` — product catalog
 
 ```java
 import jakarta.persistence.*;
@@ -259,7 +259,7 @@ public class Product {
 
     public Product(String sku, String name, BigDecimal unitPrice, int stockQuantity) {
         if (unitPrice == null || unitPrice.signum() < 0 || stockQuantity < 0) {
-            throw new IllegalArgumentException("Giá hoặc tồn kho không hợp lệ");
+            throw new IllegalArgumentException("Invalid price or stock");
         }
         this.sku = Objects.requireNonNull(sku);
         this.name = Objects.requireNonNull(name);
@@ -269,14 +269,14 @@ public class Product {
 
     public void decreaseStock(int quantity) {
         if (quantity <= 0 || stockQuantity < quantity) {
-            throw new IllegalStateException("Không đủ tồn kho hoặc số lượng không hợp lệ");
+            throw new IllegalStateException("Insufficient stock or invalid quantity");
         }
         stockQuantity -= quantity;
     }
 
     public void changePrice(BigDecimal newPrice) {
         if (newPrice == null || newPrice.signum() < 0) {
-            throw new IllegalArgumentException("Giá mới không hợp lệ");
+            throw new IllegalArgumentException("Invalid new price");
         }
         unitPrice = newPrice;
     }
@@ -289,9 +289,9 @@ public class Product {
 }
 ```
 
-Với tiền tệ, dùng `BigDecimal` (ở đây giả định hai chữ số thập phân lưu trữ), không dùng `double` để tránh sai số nhị phân. `@Version` sẽ được dùng cho optimistic locking ở chặng 6.
+For currency, use `BigDecimal` (assuming two stored decimal places here), never `double`, to avoid binary rounding errors. `@Version` will be used for optimistic locking in stage 6.
 
-### 5.4. `PurchaseOrder` — gốc của cụm đơn hàng
+### 5.4. `PurchaseOrder` — root of the order aggregate
 
 ```java
 import jakarta.persistence.*;
@@ -336,10 +336,10 @@ public class PurchaseOrder {
     public void addItem(Product product, int quantity) {
         Objects.requireNonNull(product);
         if (status != OrderStatus.DRAFT || quantity <= 0) {
-            throw new IllegalArgumentException("Không thể thêm dòng hàng");
+            throw new IllegalArgumentException("Cannot add line item");
         }
         if (items.stream().anyMatch(item -> item.getProduct().getId().equals(product.getId()))) {
-            throw new IllegalArgumentException("Sản phẩm đã có trong đơn");
+            throw new IllegalArgumentException("Product already in order");
         }
         items.add(new OrderItem(this, product, quantity, product.getUnitPrice()));
     }
@@ -352,7 +352,7 @@ public class PurchaseOrder {
 
     public void confirm() {
         if (status != OrderStatus.DRAFT || items.isEmpty()) {
-            throw new IllegalStateException("Chỉ xác nhận đơn nháp có dòng hàng");
+            throw new IllegalStateException("Only draft orders with items can be confirmed");
         }
         status = OrderStatus.CONFIRMED;
     }
@@ -371,9 +371,9 @@ public enum OrderStatus {
 }
 ```
 
-Ở đây `PurchaseOrder` là **aggregate root** trong nghĩa thiết kế nghiệp vụ: nơi điều phối các `OrderItem`. `mappedBy = "order"` chỉ ra quan hệ `OneToMany` này là **phía nghịch đảo**; khóa ngoại `order_items.order_id` được quản lý bởi `OrderItem.order`. `cascade = ALL` và `orphanRemoval = true` chỉ phù hợp vì dòng hàng thuộc vòng đời của đơn. Không thêm `CascadeType.REMOVE` vào `@ManyToOne Product` hay `Customer`.
+Here `PurchaseOrder` is the **aggregate root** in the domain-design sense: the entry point coordinating `OrderItem`s. `mappedBy = "order"` indicates this `OneToMany` relationship is the **inverse side**; the foreign key `order_items.order_id` is managed by `OrderItem.order`. `cascade = ALL` and `orphanRemoval = true` are suitable only because line items belong to the order's lifecycle. Do not put `CascadeType.REMOVE` on `@ManyToOne Product` or `Customer`.
 
-### 5.5. `OrderItem` — dòng hàng và giá chốt
+### 5.5. `OrderItem` — line item and locked-in price
 
 ```java
 import jakarta.persistence.*;
@@ -406,7 +406,7 @@ public class OrderItem {
 
     OrderItem(PurchaseOrder order, Product product, int quantity, BigDecimal unitPrice) {
         if (quantity <= 0 || unitPrice == null || unitPrice.signum() < 0) {
-            throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid line item");
         }
         this.order = Objects.requireNonNull(order);
         this.product = Objects.requireNonNull(product);
@@ -423,35 +423,35 @@ public class OrderItem {
 }
 ```
 
-Mỗi lần `order.addItem(product, qty)` ta tạo **một bản ghi giá** từ `product.getUnitPrice()`. Sau này `product.changePrice(...)` không làm thay đổi `OrderItem.unitPrice` đã lưu. Điều này vừa đúng nghiệp vụ vừa tránh truy vấn lại lịch sử bảng giá khi hiển thị hóa đơn.
+Each time `order.addItem(product, qty)` runs, we create **a price snapshot** from `product.getUnitPrice()`. Later calls to `product.changePrice(...)` do not alter the stored `OrderItem.unitPrice`. This is both accurate to business semantics and avoids querying historical price tables when rendering invoices.
 
-**Thử ngay:** lưu một khách và hai sản phẩm, sau đó tạo một đơn có hai dòng. Mở log SQL, xác định những câu `INSERT` dành cho `customer_orders` và `order_items`. Quan sát khóa ngoại nào chứa ID của bản ghi liên quan.
+**Try it now:** save one customer and two products, then create an order with two line items. Open the SQL log, identify the `INSERT` statements for `customer_orders` and `order_items`, and observe which foreign key columns carry the related record IDs.
 
-## 6. Chặng 2 — EntityManager, persistence context và transaction
+## 6. Stage 2 — EntityManager, persistence context, and transactions
 
-Hibernate theo dõi các entity **managed** trong một persistence context, thường tồn tại trong phạm vi transaction. Có thể hình dung:
+Hibernate tracks **managed** entities within a persistence context, typically scoped to a transaction. Visually:
 
 ```text
-new Customer(...)                    -- transient: đối tượng Java mới
-entityManager.persist(customer)      -- managed: Hibernate theo dõi
-transaction commit / flush           -- SQL INSERT/UPDATE đồng bộ xuống DB
-entityManager.clear()                -- detached: không còn được theo dõi
-entityManager.find(Customer.class, id) -- managed trở lại sau khi truy vấn
+new Customer(...)                      -- transient: new Java object
+entityManager.persist(customer)        -- managed: tracked by Hibernate
+transaction commit / flush             -- SQL INSERT/UPDATE synced to DB
+entityManager.clear()                  -- detached: no longer tracked
+entityManager.find(Customer.class, id) -- managed again after query
 ```
 
-Các thao tác cơ bản:
+Core operations:
 
-| Thao tác | Ý nghĩa cần quan sát |
+| Operation | Behavior to observe |
 |---|---|
-| `persist(entity)` | Đưa entity mới vào persistence context; có thể phát sinh `INSERT` ngay nếu cần ID theo chiến lược `IDENTITY`. |
-| `find(Entity.class, id)` | Lấy một entity; có thể dùng bản managed sẵn có thay vì truy vấn database. |
-| Sửa field của entity managed | **Dirty checking** tự phát hiện và đồng bộ thay đổi khi flush, không nhất thiết gọi `save` lần nữa. |
-| `flush()` | Đồng bộ các thay đổi đang chờ thành SQL trong transaction; **chưa đồng nghĩa commit**. |
-| `clear()` / kết thúc context | Entity trở thành detached; sửa đối tượng này không tự ghi database. |
-| `merge(detached)` | Sao chép trạng thái vào một entity managed được trả về; phải dùng đúng giá trị trả về, không coi bản detached là managed. |
-| `remove(managed)` | Đánh dấu xóa; SQL thực thi theo quy tắc flush/transaction. |
+| `persist(entity)` | Puts a new entity into the persistence context; may issue `INSERT` immediately if an ID is needed under the `IDENTITY` strategy. |
+| `find(Entity.class, id)` | Retrieves an entity; may return an existing managed copy instead of querying the database. |
+| Mutate a field on a managed entity | **Dirty checking** automatically detects and syncs changes on flush; calling `save` again is unnecessary. |
+| `flush()` | Synchronizes pending changes into SQL within the transaction; **does not mean commit**. |
+| `clear()` / closing the context | Entities become detached; modifying them no longer writes automatically to the database. |
+| `merge(detached)` | Copies state into a returned managed entity; use the returned value rather than treating the detached instance as managed. |
+| `remove(managed)` | Marks for deletion; SQL executes according to flush/transaction rules. |
 
-Ví dụ dùng `EntityManager` trực tiếp:
+Example using `EntityManager` directly:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -468,28 +468,28 @@ public class CustomerExampleService {
     public Long createCustomer() {
         Customer customer = new Customer("An", "an@example.com");
         em.persist(customer);
-        // Với IDENTITY, Hibernate thường phải INSERT sớm để lấy id.
+        // With IDENTITY, Hibernate usually must INSERT early to get the id.
         return customer.getId();
     }
 
     @Transactional(readOnly = true)
     public String findCustomerName(Long id) {
         Customer customer = em.find(Customer.class, id);
-        if (customer == null) throw new IllegalArgumentException("Không tồn tại khách");
+        if (customer == null) throw new IllegalArgumentException("Customer does not exist");
         return customer.getFullName();
     }
 }
 ```
 
-`@Transactional` bảo đảm các thao tác cùng tham gia một transaction; ngoại lệ runtime thường làm rollback trong Spring. Chi tiết thời điểm SQL có thể thay đổi tùy chiến lược cấp ID, flush mode và cách truy vấn. Không nên học quy tắc “`save` = SQL ngay lập tức” vì nó không đúng tổng quát.
+`@Transactional` ensures operations share a transaction; runtime exceptions typically trigger rollback in Spring. Exact SQL timing can vary depending on ID generation strategy, flush mode, and queries. Avoid learning the rule "`save` = immediate SQL" because it is not generally true.
 
-**Bài thực hành:** lấy cùng một `Customer` hai lần trong một persistence context và so sánh tham chiếu object; đổi một trường thông qua phương thức nghiệp vụ rồi xem SQL ở commit; sau đó tách context và thử sửa bản detached để quan sát khác biệt.
+**Hands-on exercise:** retrieve the same `Customer` twice within one persistence context and compare object references; change a field via a business method and inspect the SQL at commit; then detach/clear the context and try modifying the detached instance to observe the difference.
 
-## 7. Chặng 3 — Repository và tạo đơn hàng nguyên tử
+## 7. Stage 3 — Repositories and atomic order creation
 
-Trong Spring Data JPA, repository giảm mã CRUD lặp lại, nhưng **quy tắc nghiệp vụ và transaction nằm ở service**.
+In Spring Data JPA, repositories reduce repetitive CRUD code, while **business rules and transactions belong in the service**.
 
-### 7.1. Các repository
+### 7.1. Repositories
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -507,7 +507,7 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
 }
 ```
 
-### 7.2. Input và service đặt đơn
+### 7.2. Inputs and order-creation service
 
 ```java
 import java.util.List;
@@ -539,20 +539,20 @@ public class OrderApplicationService {
     @Transactional
     public Long createDraft(CreateOrderInput input) {
         if (input == null || input.lines() == null || input.lines().isEmpty()) {
-            throw new IllegalArgumentException("Đơn phải có ít nhất một dòng hàng");
+            throw new IllegalArgumentException("Order must have at least one line item");
         }
         Customer customer = customers.findById(input.customerId())
-            .orElseThrow(() -> new IllegalArgumentException("Không có khách hàng"));
+            .orElseThrow(() -> new IllegalArgumentException("Customer not found"));
 
         PurchaseOrder order = new PurchaseOrder(customer);
         Set<Long> usedProductIds = new HashSet<>();
         for (OrderLineInput line : input.lines()) {
             if (line == null || line.productId() == null || line.quantity() <= 0 ||
                 !usedProductIds.add(line.productId())) {
-                throw new IllegalArgumentException("Dòng hàng trùng hoặc không hợp lệ");
+                throw new IllegalArgumentException("Duplicate or invalid line item");
             }
             Product product = products.findById(line.productId())
-                .orElseThrow(() -> new IllegalArgumentException("Không có sản phẩm"));
+                .orElseThrow(() -> new IllegalArgumentException("Product not found"));
             order.addItem(product, line.quantity());
         }
         return orders.save(order).getId();
@@ -560,29 +560,29 @@ public class OrderApplicationService {
 }
 ```
 
-Khi `orders.save(order)` lưu `PurchaseOrder`, cơ chế cascade lưu các `OrderItem` mới. Các `Customer`/`Product` đã được truy vấn trong transaction và đang được tham chiếu, **không cần cascade persist** chúng. Nếu một dòng không hợp lệ gây exception runtime, transaction rollback nên không tồn tại đơn chỉ có một phần dòng hàng.
+When `orders.save(order)` persists `PurchaseOrder`, cascading saves the new `OrderItem`s. `Customer` and `Product` were queried inside the transaction and are referenced; **there is no need to cascade persist** them. If an invalid line raises a runtime exception, the transaction rolls back so no partial order with missing line items is left behind.
 
-Trong giai đoạn này, `createDraft` **chưa trừ tồn kho**. Ta tách bước giữ bản nháp khỏi bước xác nhận/trừ kho để tập trung từng vấn đề. Phần đồng thời ở chặng 6 sẽ giải quyết việc hai người cùng mua sản phẩm cuối cùng.
+At this stage, `createDraft` **does not yet decrement inventory**. We separate draft creation from confirmation/stock deduction to focus on one concern at a time. The concurrency section in stage 6 will address two users buying the last remaining item simultaneously.
 
-> Lưu ý thực tế: service có transaction cần được gọi qua Spring proxy, chẳng hạn từ controller hoặc bean khác; gọi một phương thức `@Transactional` qua `this.method()` trong cùng bean thường không kích hoạt advice transaction mới.
+> Practical note: transactional services must be invoked through the Spring proxy, such as from a controller or another bean; calling a `@Transactional` method via `this.method()` inside the same bean generally does not trigger new transaction advice.
 
-### 7.3. Một tình huống kiểm tra tính nguyên tử
+### 7.3. A scenario to verify atomicity
 
-Gửi yêu cầu gồm hai dòng: dòng đầu có `productId` hợp lệ, dòng sau có `productId` không tồn tại. Hệ thống phải báo lỗi, số lượng đơn/dòng hàng trong DB không tăng. Sau đó thay dòng thứ hai bằng ID hợp lệ: hệ thống lưu một đơn cùng hai dòng, tổng tiền 620.000 đ theo dữ liệu mẫu.
+Send a request with two lines: the first has a valid `productId`, and the second has a nonexistent `productId`. The system must report an error, and order/item row counts in the DB must not increase. Then replace the second line with a valid ID: the system persists one order with two lines totaling 620,000 đ per the sample data.
 
-**Điểm học được:** transaction không phải “bọc mọi lệnh bằng `save`”; nó xác định phạm vi nhất quán của một ca sử dụng. Kiểm tra ràng buộc ở Java giúp đưa lỗi dễ hiểu; constraint trong database vẫn là tuyến bảo vệ cuối khi có nhiều transaction đồng thời.
+**Key takeaway:** a transaction is not "wrapping every statement in `save`"; it defines the consistency scope of a use case. Java-side checks give friendly errors; database constraints remain the final line of defense under concurrent transactions.
 
-## 8. Chặng 4 — LAZY, N+1, JOIN FETCH và DTO
+## 8. Stage 4 — LAZY, N+1, JOIN FETCH, and DTOs
 
-### 8.1. Vì sao chọn lazy?
+### 8.1. Why choose lazy?
 
-`@ManyToOne` theo đặc tả JPA có mặc định `EAGER`; ta đã **ghi rõ `fetch = LAZY`** cho các liên kết tới khách hàng, đơn và sản phẩm. `@OneToMany` mặc định là `LAZY`, nhưng vẫn nên hiểu chi phí đọc nó. Với `open-in-view: false`, đụng tới liên kết lazy sau khi transaction/persistence context đã đóng có thể gây `LazyInitializationException`.
+`@ManyToOne` defaults to `EAGER` per the JPA specification; we **explicitly specified `fetch = LAZY`** on associations to customer, order, and product. `@OneToMany` defaults to `LAZY`, though you should still understand its read cost. With `open-in-view: false`, touching a lazy association after the transaction/persistence context closes throws `LazyInitializationException`.
 
-Ví dụ N+1: lấy 100 đơn rồi vòng lặp gọi `order.getCustomer().getFullName()` hoặc `order.getItems().size()`. Tùy truy vấn và context, Hibernate có thể chạy một câu lấy danh sách rồi rất nhiều câu lấy liên kết. Đừng chuyển mọi quan hệ thành `EAGER` để chữa lỗi; điều đó thường tạo các truy vấn nặng và khó dự đoán hơn.
+N+1 example: fetching 100 orders and looping to call `order.getCustomer().getFullName()` or `order.getItems().size()`. Depending on the query and context, Hibernate may run one query for the list followed by many queries for the associations. Never switch all relationships to `EAGER` as a fix; that usually produces heavier, less predictable queries.
 
-### 8.2. Lấy một đơn chi tiết bằng fetch join
+### 8.2. Fetching a single order's details with fetch join
 
-Bổ sung vào `PurchaseOrderRepository`:
+Add to `PurchaseOrderRepository`:
 
 ```java
 import org.springframework.data.jpa.repository.Query;
@@ -598,9 +598,9 @@ import org.springframework.data.repository.query.Param;
 Optional<PurchaseOrder> findDetailedById(@Param("id") Long id);
 ```
 
-Ở đây `JOIN FETCH` chỉ áp dụng cho **một đơn cụ thể**, nên việc nhân hàng theo số dòng hàng là chấp nhận được. Hibernate dựng lại `PurchaseOrder` và quan hệ đã fetch trong persistence context.
+Here `JOIN FETCH` applies to **a single specific order**, so row multiplication across line items is acceptable. Hibernate reconstructs `PurchaseOrder` and its fetched associations inside the persistence context.
 
-Tạo DTO trả về ngoài tầng persistence:
+Create DTOs to return outside the persistence layer:
 
 ```java
 import java.math.BigDecimal;
@@ -619,7 +619,7 @@ public record OrderDetailView(Long orderId, String customerName,
 @Transactional(readOnly = true)
 public OrderDetailView getDetail(Long orderId) {
     PurchaseOrder order = orders.findDetailedById(orderId)
-        .orElseThrow(() -> new IllegalArgumentException("Không có đơn hàng"));
+        .orElseThrow(() -> new IllegalArgumentException("Order not found"));
 
     var items = order.getItems().stream()
         .map(i -> new OrderItemView(
@@ -632,13 +632,13 @@ public OrderDetailView getDetail(Long orderId) {
 }
 ```
 
-Đặt `getDetail` trong chính `OrderApplicationService`, nơi đã khai báo field `orders`; đây là ví dụ **một phương thức bổ sung**, không phải class độc lập. DTO giúp API không trả proxy Hibernate, không vô tình serialize toàn bộ graph, và giữ transaction ở tầng service.
+Place `getDetail` in `OrderApplicationService`, where the `orders` field is already declared; this is an **additional method example**, not a standalone class. DTOs keep APIs from returning Hibernate proxies, prevent accidental full-graph serialization, and keep transactions in the service layer.
 
-### 8.3. Phân trang danh sách đơn
+### 8.3. Paginating an order list
 
-Không dùng `JOIN FETCH` collection (`o.items`) cùng `Pageable` một cách tùy tiện: DB trả nhiều hàng trên một đơn khiến việc áp dụng `LIMIT/OFFSET` không còn tương ứng trực tiếp với số đơn; Hibernate có thể phải phân trang trong bộ nhớ hoặc từ chối tùy cấu hình.
+Do not blindly combine a collection `JOIN FETCH` (`o.items`) with `Pageable`: because the DB returns multiple rows per order, `LIMIT/OFFSET` no longer maps directly to the order count; Hibernate may have to paginate in memory or reject it depending on configuration.
 
-Với màn hình danh sách, chỉ chọn những cột thực sự cần:
+For list screens, select only the columns actually needed:
 
 ```java
 public record OrderListRow(Long id, String customerName,
@@ -656,13 +656,13 @@ Page<OrderListRow> findList(@Param("customerId") Long customerId,
                             Pageable pageable);
 ```
 
-Đổi `com.example.orders.OrderListRow` thành **package thực tế** của DTO; khai báo `Page` và `Pageable` từ `org.springframework.data.domain`. Có thể thêm `Sort` theo `placedAt` rồi `id` để thứ tự ổn định. Nếu màn hình cần cả dòng hàng cho nhiều đơn, cân nhắc quy trình hai bước: lấy một trang ID đơn, sau đó fetch các đơn trong trang theo ID, rồi khôi phục thứ tự của trang.
+Change `com.example.orders.OrderListRow` to the DTO's **actual package**; import `Page` and `Pageable` from `org.springframework.data.domain`. You can add a `Sort` by `placedAt` then `id` for stable ordering. If a list screen needs line items for multiple orders, consider a two-step flow: fetch one page of order IDs, then fetch orders for those IDs and restore page order.
 
-**Bài thực hành:** bật log SQL, so sánh số câu query khi dùng `findById` rồi đọc items bên ngoài transaction, khi dùng `findDetailedById`, và khi truy vấn danh sách DTO. Ghi lại **số câu SQL và số hàng**, không kết luận chỉ từ số lượng object Java trả về.
+**Hands-on exercise:** turn on SQL logging, compare query counts when calling `findById` and reading items outside the transaction, when using `findDetailedById`, and when querying the DTO list. Record **SQL statement counts and row counts**, rather than drawing conclusions solely from the number of Java objects returned.
 
-## 9. Chặng 5 — JPQL và các truy vấn nghiệp vụ
+## 9. Stage 5 — JPQL and business queries
 
-JPQL dùng **tên entity và thuộc tính Java**, khác SQL dùng tên bảng/cột. Ví dụ:
+JPQL uses **Java entity and property names**, unlike SQL which uses table/column names. Example:
 
 ```java
 @Query("""
@@ -678,7 +678,7 @@ List<PurchaseOrder> findOrders(Long customerId, OrderStatus status,
                                java.time.Instant toTime);
 ```
 
-Với báo cáo doanh thu từ các đơn đã xác nhận, ta có thể truy vấn scalar aggregate:
+For a revenue report from confirmed orders, we can run a scalar aggregate query:
 
 ```java
 @Query("""
@@ -693,34 +693,34 @@ BigDecimal sumRevenue(OrderStatus status,
                       java.time.Instant toTime);
 ```
 
-Truy vấn tổng có thể trả `null` khi không có dòng nào khớp; service cần chuyển `null` thành `BigDecimal.ZERO`. Chọn rõ định nghĩa nghiệp vụ: “doanh thu” ở đây là **tổng giá dòng hàng của đơn CONFIRMED** trong khoảng thời gian đặt đơn; chưa tính giảm giá, phí vận chuyển, hoàn trả hay thanh toán thực nhận. Khi hệ thống có những khái niệm đó, truy vấn cần thay đổi theo mô hình nghiệp vụ.
+A sum query can return `null` when no rows match; the service should convert `null` to `BigDecimal.ZERO`. Define the business meaning clearly: "revenue" here is the **sum of line-item totals for CONFIRMED orders** within the order placement window; it does not account for discounts, shipping fees, refunds, or actual settlements. When the system adds those concepts, the query must evolve with the business model.
 
-Các bài toán mở rộng theo thứ tự tăng dần:
+Progressive follow-up exercises:
 
-- Tìm khách theo email, sản phẩm theo SKU: hiểu `findBy...`, unique index và query parameter.
-- Lọc đơn theo khách/trạng thái/khoảng thời gian, luôn dùng khoảng nửa mở `[from, to)` để tránh đếm trùng ở ranh giới.
-- Thống kê sản phẩm bán chạy bằng `group by i.product.id` và `sum(i.quantity)` trên các đơn xác nhận.
-- Tạo DTO chỉ gồm dữ liệu cần xuất báo cáo, thay vì tải toàn bộ entity graph.
-- Giải thích khi nào dùng JPQL, Criteria API/Specification cho điều kiện động và native SQL cho trường hợp DB-specific.
+- Find a customer by email and a product by SKU: understand `findBy...`, unique indexes, and query parameters.
+- Filter orders by customer/status/time range, always using half-open intervals `[from, to)` to avoid boundary double-counting.
+- Rank top-selling products using `group by i.product.id` and `sum(i.quantity)` over confirmed orders.
+- Build a DTO containing only columns needed for export instead of loading the entire entity graph.
+- Explain when to use JPQL, Criteria API/Specification for dynamic predicates, and native SQL for DB-specific cases.
 
-## 10. Chặng 6 — Xử lý tồn kho và cập nhật đồng thời
+## 10. Stage 6 — Inventory handling and concurrent updates
 
-### 10.1. Vì sao transaction đơn thuần chưa đủ?
+### 10.1. Why a transaction alone is not enough
 
-Ví dụ sản phẩm còn **1 chiếc**. Hai request cùng đọc `stockQuantity = 1`, đều thấy có thể mua. Nếu kiểm tra ở Java rồi cùng trừ và commit mà không có chiến lược cạnh tranh dữ liệu, kết quả có thể sai kỳ vọng. Cần kết hợp transaction, constraint và **cơ chế khóa/phát hiện xung đột**.
+Suppose a product has **1 unit** left. Two requests both read `stockQuantity = 1` and both see it can be bought. If they check in Java and both decrement and commit without a concurrency strategy, the outcome can violate expectations. You must combine transactions, constraints, and **locking/conflict detection**.
 
-Hai kỹ thuật phổ biến:
+Two common techniques:
 
-| Kỹ thuật | Cách hoạt động | Phù hợp |
+| Technique | How it works | Best fit |
 |---|---|---|
-| Optimistic locking (`@Version`) | `UPDATE` kiểm tra version đã đọc; một transaction cập nhật trước khiến transaction còn lại nhận lỗi xung đột. | Tỷ lệ tranh chấp thấp, có thể báo người dùng thử lại. |
-| Pessimistic locking (`PESSIMISTIC_WRITE`) | Khóa hàng DB khi đọc để các transaction cùng muốn ghi phải chờ hoặc nhận lỗi theo timeout/DB. | Tài nguyên có tranh chấp mạnh như tồn kho số lượng ít. |
+| Optimistic locking (`@Version`) | `UPDATE` checks the version that was read; the first transaction to update causes the other to receive a conflict error. | Low contention, where users can be asked to retry. |
+| Pessimistic locking (`PESSIMISTIC_WRITE`) | Locks the DB row on read so concurrent writers must wait or fail on timeout/DB rules. | High-contention resources such as scarce inventory. |
 
-Trong `Product` và `PurchaseOrder` đã có `@Version`. Nếu dùng optimistic locking, phải **xử lý trường hợp xung đột** (trả lỗi nghiệp vụ hoặc thử lại cả transaction theo chính sách), không đơn giản bỏ qua exception. `@Version` phát hiện cập nhật cạnh tranh trên **cùng entity được update**; nó không tự khóa mọi hàng liên quan.
+Both `Product` and `PurchaseOrder` already have `@Version`. If using optimistic locking, you must **handle conflicts** (return a business error or retry the entire transaction per policy) rather than silently swallowing exceptions. `@Version` detects concurrent updates on **the same updated entity**; it does not automatically lock every related row.
 
-### 10.2. Một cách xác nhận đơn có khóa tồn kho
+### 10.2. One way to confirm an order with inventory locking
 
-Thêm phương thức vào `ProductRepository`:
+Add a method to `ProductRepository`:
 
 ```java
 import jakarta.persistence.LockModeType;
@@ -731,18 +731,18 @@ import org.springframework.data.jpa.repository.Lock;
 Optional<Product> findByIdForUpdate(@Param("id") Long id);
 ```
 
-Phương thức xác nhận đơn minh họa:
+Illustrative order confirmation method:
 
 ```java
 @Transactional
 public void confirmOrder(Long orderId) {
     PurchaseOrder order = orders.findDetailedById(orderId)
-        .orElseThrow(() -> new IllegalArgumentException("Không có đơn hàng"));
+        .orElseThrow(() -> new IllegalArgumentException("Order not found"));
     if (order.getStatus() != OrderStatus.DRAFT) {
-        throw new IllegalStateException("Đơn đã được xử lý");
+        throw new IllegalStateException("Order already processed");
     }
 
-    // Khóa theo thứ tự ID để giảm nguy cơ deadlock giữa các đơn khác nhau.
+    // Lock in ID order to reduce deadlock risk across different orders.
     var lines = order.getItems().stream()
         .sorted(java.util.Comparator.comparing(i -> i.getProduct().getId()))
         .toList();
@@ -750,32 +750,32 @@ public void confirmOrder(Long orderId) {
     for (OrderItem line : lines) {
         Long productId = line.getProduct().getId();
         Product lockedProduct = products.findByIdForUpdate(productId)
-            .orElseThrow(() -> new IllegalArgumentException("Sản phẩm không tồn tại"));
+            .orElseThrow(() -> new IllegalArgumentException("Product does not exist"));
         lockedProduct.decreaseStock(line.getQuantity());
     }
     order.confirm();
-    // Dirty checking đồng bộ thay đổi tồn kho, trạng thái và version ở flush/commit.
+    // Dirty checking syncs stock, status, and version changes on flush/commit.
 }
 ```
 
-Đặt `confirmOrder` trong `OrderApplicationService`; `ProductRepository` ở trên có sẵn `@Param` từ import ở phần truy vấn. Ví dụ cố ý xác nhận **một đơn nháp đang tồn tại** và chỉ trừ kho khi chuyển `DRAFT → CONFIRMED`. Khi thực hiện lại cùng thao tác sau khi đã xác nhận, hệ thống phải báo lỗi và không trừ kho thêm.
+Place `confirmOrder` inside `OrderApplicationService`; `ProductRepository` above already has `@Param` imported from the query section. The example intentionally confirms **an existing draft order** and deducts stock only on the `DRAFT → CONFIRMED` transition. Calling the same operation again after confirmation must fail without deducting stock a second time.
 
-Với yêu cầu nghiêm ngặt hơn (nhiều request cùng xác nhận *chính một đơn*), cần khóa hoặc xử lý optimistic conflict **trên bản ghi `PurchaseOrder`** nữa. `@Version` đã giúp phát hiện ghi xung đột ở thời điểm flush, nhưng lỗi có thể chỉ xuất hiện khi commit; caller phải xử lý. Nếu xử lý retry, phải retry **toàn bộ transaction** và kiểm tra lại trạng thái đơn, không retry riêng lẻ câu trừ kho. Cần kiểm thử hành vi lock theo DB thực tế (PostgreSQL/MySQL), vì H2 không đại diện đầy đủ cho mọi cơ chế isolation/locking.
+Under stricter requirements (multiple requests concurrently confirming *the exact same order*), you must also lock or handle optimistic conflicts **on the `PurchaseOrder` row itself**. `@Version` helps detect conflicting writes at flush time, though errors may surface only at commit; callers must handle them. If implementing retries, retry the **entire transaction** and recheck order status rather than retrying only the stock decrement statement. Always test lock behavior on the target production DB (PostgreSQL/MySQL), as H2 does not faithfully represent every isolation/locking mechanism.
 
-### 10.3. Những quy tắc tiếp theo
+### 10.3. Follow-up rules
 
-- Với đơn đã xác nhận, hủy đơn có hoàn kho hay không phụ thuộc trạng thái giao hàng và chính sách hoàn trả; đừng đổi `status` rồi tự ý cộng kho thiếu kiểm soát.
-- Khi cập nhật giá của `Product`, đơn cũ vẫn dùng `OrderItem.unitPrice` chốt lúc tạo.
-- Nếu thao tác xác nhận còn gửi email/thanh toán/gọi hệ thống ngoài, transaction DB **không tự rollback hệ thống ngoài**; nghiên cứu idempotency key và transactional outbox.
-- Constraint `stock_quantity >= 0` ở DB là lớp bảo vệ bổ sung; validation/locking ở service cung cấp ngữ nghĩa và thông báo lỗi phù hợp.
+- For confirmed orders, whether cancelling restores stock depends on shipping status and return policy; never flip `status` and add stock back blindly.
+- When updating a `Product` price, existing orders continue using the `OrderItem.unitPrice` locked at creation time.
+- If confirmation also sends emails, charges payments, or calls external systems, the DB transaction **does not automatically roll back external systems**; study idempotency keys and the transactional outbox pattern.
+- The DB constraint `stock_quantity >= 0` acts as an additional safety net; validation/locking in the service provides clean semantics and error messages.
 
-**Bài thực hành đồng thời:** tạo sản phẩm còn 1, tạo hai đơn nháp mỗi đơn mua 1; dùng hai transaction/luồng độc lập xác nhận cùng lúc. Kỳ vọng đúng là tối đa một đơn được xác nhận thành công, tồn kho không âm. Sau đó thử hai luồng cùng xác nhận **cùng một đơn**, kiểm tra không bị trừ kho hai lần.
+**Concurrency exercise:** create a product with stock 1 and two draft orders each buying 1; use two independent transactions/threads to confirm both simultaneously. The right outcome is that at most one order succeeds and stock never goes negative. Then try two threads confirming **the same order** concurrently and verify stock is not deducted twice.
 
-## 11. Chặng 7 — Schema migration, quan sát SQL và kiểm thử
+## 11. Stage 7 — Schema migrations, SQL observation, and testing
 
-### 11.1. Không để Hibernate tự sửa schema trong production
+### 11.1. Never let Hibernate mutate the schema in production
 
-Trong ứng dụng triển khai, dùng Flyway/Liquibase để quản lý SQL migration có phiên bản; để Hibernate **validate** sự phù hợp giữa mapping và schema:
+In deployed applications, use Flyway/Liquibase to manage versioned SQL migrations, and configure Hibernate to **validate** that mappings match the schema:
 
 ```yaml
 spring:
@@ -785,76 +785,76 @@ spring:
       ddl-auto: validate
 ```
 
-Với PostgreSQL, bổ sung driver và datasource phù hợp, chạy migration tạo `customers`, `products`, `customer_orders`, `order_items` cùng unique/check/FK/index đã mô tả. Bảng có dữ liệu thật cần chiến lược migration khi thêm cột NOT NULL, đổi enum, thay khóa ngoại. Không dựa vào `ddl-auto: update` để xử lý thay đổi schema lâu dài.
+With PostgreSQL, add the driver and appropriate datasource, and run migrations creating `customers`, `products`, `customer_orders`, and `order_items` along with the unique/check/FK/index definitions described earlier. Tables holding live data require careful migration strategies when adding NOT NULL columns, changing enums, or altering foreign keys. Never rely on `ddl-auto: update` to manage long-term schema evolution.
 
-### 11.2. Kiểm thử theo hành vi nghiệp vụ
+### 11.2. Testing against business behavior
 
-Một bộ integration test nên chứng minh được:
+An integration test suite should prove:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected outcome |
 |---|---|
-| Tạo đơn với hai sản phẩm | Một đơn + hai dòng; tổng theo giá chốt là 620.000 đ. |
-| Một dòng không tồn tại | Rollback toàn bộ thao tác đặt đơn. |
-| Giá sản phẩm thay đổi sau khi đặt | Đơn cũ giữ `unit_price` cũ; đơn mới dùng giá mới. |
-| Đặt sản phẩm trùng hai lần trong một đơn | Trả lỗi hoặc gộp số lượng theo quy tắc đã công bố; ở ví dụ này trả lỗi. |
-| Đọc chi tiết đơn với `open-in-view: false` | Service trả DTO đầy đủ, không phụ thuộc session ở controller. |
-| Hai đơn tranh một đơn vị tồn kho | Không bán quá tồn; có kết quả rõ ràng cho request thất bại. |
-| Hai request xác nhận cùng đơn | Không trừ kho hai lần, có xử lý xung đột. |
+| Create order with two products | One order + two lines; total based on locked-in prices is 620,000 đ. |
+| One nonexistent line | Entire order creation rolls back. |
+| Product price changes after order placement | Older order keeps old `unit_price`; new order uses new price. |
+| Same product listed twice in one order | Reject with error or merge quantities per published rule; this example rejects. |
+| Read order details with `open-in-view: false` | Service returns full DTO without relying on an open session in the controller. |
+| Two orders competing for the last unit of stock | No overselling; failing request receives a clear outcome. |
+| Two requests confirming the same order | Stock is not deducted twice; conflict is handled. |
 
-Có thể bắt đầu bằng `@SpringBootTest` + test repository/service, sau đó dùng **Testcontainers với PostgreSQL** cho các bài kiểm tra lock và SQL dialect. Với `@Transactional` trên test method, chú ý transaction kiểm thử có thể che khuất lỗi chỉ xảy ra lúc commit; dùng các transaction riêng khi kiểm tra race condition và rollback thực tế.
+You can start with `@SpringBootTest` + repository/service tests, then adopt **Testcontainers with PostgreSQL** for locking and SQL dialect tests. With `@Transactional` on a test method, beware that the test transaction can mask errors that appear only at commit time; use separate transactions when testing race conditions and actual rollbacks.
 
-### 11.3. Đọc execution plan khi truy vấn chậm
+### 11.3. Reading execution plans when queries are slow
 
-Bước tối ưu đúng thứ tự: quan sát SQL được sinh → ghi số lượng câu query và hàng trả về → xác định index phù hợp với `WHERE/JOIN/ORDER BY` → đo execution plan (`EXPLAIN` hoặc `EXPLAIN ANALYZE` ở DB hỗ trợ). `JOIN FETCH`, batch fetching, DTO projection hay cache chỉ nên chọn sau khi hiểu cách dữ liệu được truy cập.
+Follow optimization steps in order: inspect generated SQL → record query counts and returned row counts → identify indexes matching `WHERE/JOIN/ORDER BY` → measure execution plans (`EXPLAIN` or `EXPLAIN ANALYZE` on supported DBs). `JOIN FETCH`, batch fetching, DTO projections, or caching should only be chosen after understanding how data is accessed.
 
-Hibernate có cache cấp 1 gắn với persistence context. Cache cấp 2 là tùy chọn, cần provider/cấu hình và chiến lược invalidation rõ ràng; không nên bật như một “cách chữa N+1” mặc định.
+Hibernate provides a first-level cache tied to the persistence context. The second-level cache is optional and requires a provider/configuration plus an explicit invalidation strategy; do not turn it on as a default "cure for N+1."
 
-## 12. Dòng chảy hoàn chỉnh của một ca sử dụng
+## 12. Complete flow of a use case
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu tạo đơn] --> B[Validate input và tìm Customer]
-    B --> C[Tìm từng Product, chốt unitPrice]
-    C --> D[Tạo PurchaseOrder và các OrderItem]
-    D --> E[Persist aggregate trong transaction]
-    E --> F[DB lưu order và item hoặc rollback]
-    F --> G[Đọc đơn bằng fetch join]
-    G --> H[Ánh xạ thành DTO]
-    H --> I[Trả chi tiết cho người dùng]
-    I --> J[Người dùng xác nhận đơn]
-    J --> K[Khóa các Product cần trừ kho]
-    K --> L{Đủ tồn kho?}
-    L -->|Có| M[Trừ kho và đổi trạng thái]
-    L -->|Không| N[Rollback và báo lỗi]
-    M --> O[Commit và cập nhật version]
+    A[Receive create order request] --> B[Validate input and find Customer]
+    B --> C[Find each Product, lock in unitPrice]
+    C --> D[Create PurchaseOrder and OrderItems]
+    D --> E[Persist aggregate in transaction]
+    E --> F[DB saves order and items or rolls back]
+    F --> G[Read order with fetch join]
+    G --> H[Map to DTO]
+    H --> I[Return details to user]
+    I --> J[User confirms order]
+    J --> K[Lock Products to decrement stock]
+    K --> L{Sufficient stock?}
+    L -->|Yes| M[Decrement stock and update status]
+    L -->|No| N[Rollback and report error]
+    M --> O[Commit and update version]
 ```
 
-Hãy thử tự giải thích **mỗi mũi tên** theo ba góc nhìn: đối tượng Java nào được tạo/đổi, persistence context đang theo dõi gì, và SQL nào có thể được gửi xuống database.
+Try explaining **each arrow** from three angles: which Java objects are created/modified, what the persistence context is tracking, and which SQL statements may be sent to the database.
 
-## 13. Các lỗi phổ biến và cách nhận diện
+## 13. Common errors and how to diagnose them
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng khắc phục |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `LazyInitializationException` | Đọc quan hệ LAZY khi persistence context đã đóng | Fetch những gì use case cần trong service, trả DTO. |
-| Cập nhật `PurchaseOrder.items` nhưng FK sai/null | Chỉ sửa phía `mappedBy`, chưa gán `OrderItem.order` | Đồng bộ cả hai phía quan hệ qua `order.addItem()`. |
-| Xóa đơn làm mất cả sản phẩm | Cascade REMOVE sai hướng | Cascade chỉ từ đơn sang dòng hàng, không sang sản phẩm/khách. |
-| Nhiều SQL bất ngờ | N+1 do đọc quan hệ trong vòng lặp | Dùng fetch join/entity graph/DTO theo từng use case. |
-| Tổng tiền đơn cũ đổi khi tăng giá sản phẩm | Dùng giá hiện tại của `Product` thay vì giá dòng hàng | Lưu `OrderItem.unitPrice` như snapshot. |
-| Xung đột cập nhật bị ghi đè | Thiếu version/locking, xử lý retry sai | `@Version` hoặc row lock, quản lý retry ở transaction. |
-| Phân trang chậm/sai kỳ vọng | Fetch collection cùng `Pageable` | Trang danh sách dùng DTO hoặc truy vấn hai bước. |
-| Test H2 chạy nhưng production lỗi | Khác SQL dialect, constraint, concurrency | Dùng PostgreSQL Testcontainers cho ca tích hợp quan trọng. |
+| `LazyInitializationException` | Reading a LAZY association after the persistence context closed | Fetch what the use case needs in the service and return a DTO. |
+| Updated `PurchaseOrder.items` but FK is wrong/null | Modified only the `mappedBy` side without setting `OrderItem.order` | Synchronize both sides via `order.addItem()`. |
+| Deleting an order deletes products too | Cascade REMOVE in the wrong direction | Cascade only from order to line items, never to products/customers. |
+| Unexpected surge of SQL statements | N+1 from accessing associations in a loop | Use fetch joins/entity graphs/DTOs tailored to each use case. |
+| Old order total changes when product price rises | Using current `Product` price instead of line-item price | Store `OrderItem.unitPrice` as a snapshot. |
+| Concurrent updates overwrite each other | Missing versioning/locking, flawed retry handling | `@Version` or row locks, managing retries at transaction boundaries. |
+| Pagination slow or wrong counts | Fetch-joining a collection alongside `Pageable` | Use DTOs for list pages or two-step querying. |
+| H2 tests pass but production fails | Differences in SQL dialect, constraints, concurrency | Use PostgreSQL Testcontainers for critical integration scenarios. |
 
-## 14. Bài thực hành tổng hợp và tiêu chí hoàn thành
+## 14. Capstone practice exercise and completion criteria
 
-Xây dựng các use case sau trong cùng ứng dụng: tạo khách, tạo sản phẩm, đổi giá sản phẩm, tạo đơn nháp nhiều dòng, xem chi tiết đơn, xem danh sách đơn theo khách với phân trang, xác nhận đơn có trừ tồn và thống kê doanh thu đơn xác nhận theo khoảng ngày.
+Implement the following use cases in a single application: create customer, create product, change product price, create multi-line draft order, view order details, view paginated order list by customer, confirm order with stock deduction, and aggregate revenue of confirmed orders over a date range.
 
-Một kết quả hoàn chỉnh nên chứng minh được **mô hình đúng và truy cập dữ liệu có chủ đích**:
+A complete solution should demonstrate **sound modeling and intentional data access**:
 
-1. Với khách An, bàn phím 250.000 đ × 2 và chuột 120.000 đ × 1, đơn mới có tổng 620.000 đ; các `OrderItem` giữ nguyên đơn giá khi giá `Product` thay đổi.
-2. Một lần đặt đơn gồm nhiều dòng được lưu hoặc rollback trọn vẹn; không có đơn dở dang.
-3. Truy vấn chi tiết đọc đầy đủ khách, sản phẩm và dòng hàng trong phạm vi transaction; DTO có thể được dùng sau khi transaction kết thúc.
-4. Danh sách đơn được phân trang theo **đơn hàng**, không theo số dòng hàng do join làm nhân bản.
-5. Xác nhận đơn trừ tồn chính xác một lần; hai giao dịch tranh chấp sản phẩm cuối cùng không cùng thành công.
-6. Schema có ràng buộc PK/FK/UNIQUE/CHECK và index phù hợp; các phép chuyển schema được quản lý bằng migration.
+1. For customer An, keyboard 250,000 đ × 2 and mouse 120,000 đ × 1, the new order totals 620,000 đ; `OrderItem`s preserve their unit prices when `Product` prices change.
+2. Placing a multi-line order either saves or rolls back completely; no half-saved orders exist.
+3. The detail query reads customer, products, and line items completely inside the transaction; the DTO remains usable after the transaction ends.
+4. The order list paginates by **orders**, not by duplicated rows caused by joining line items.
+5. Order confirmation deducts stock exactly once; two transactions competing for the final unit of stock cannot both succeed.
+6. The schema has proper PK/FK/UNIQUE/CHECK constraints and indexes; schema changes are managed via migrations.
 
-**Thứ tự học cần ghi nhớ:** hiểu bảng và khóa ngoại → ánh xạ entity → hiểu persistence context → đặt ranh giới transaction → truy vấn đúng dữ liệu → tối ưu fetch → giải quyết đồng thời → kiểm thử với DB triển khai. Đi theo một bộ dữ liệu khách hàng–đơn hàng–dòng hàng–sản phẩm từ đầu đến cuối giúp thấy Hibernate là công cụ duy trì quan hệ giữa trạng thái đối tượng và dữ liệu, còn tính đúng đắn nghiệp vụ vẫn do thiết kế mô hình, transaction và ràng buộc dữ liệu quyết định.
+**Learning sequence to keep in mind:** understand tables and foreign keys → map entities → understand the persistence context → define transaction boundaries → query the right data → optimize fetching → solve concurrency → test against the deployment DB. Following one customer–order–line-item–product dataset from start to finish shows that Hibernate is a tool for maintaining alignment between object state and relational data, while business correctness remains governed by model design, transactions, and data constraints.

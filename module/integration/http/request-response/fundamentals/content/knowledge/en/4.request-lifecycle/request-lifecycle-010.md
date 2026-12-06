@@ -1,92 +1,92 @@
-# Phân biệt thời gian kết nối, chờ byte đầu và tải hết nội dung
+# Distinguishing Connection Time, Time to First Byte, and Total Content Download Time
 
-Trong hành trình HTTP request–response, câu nói **“API mất 2 giây”** chưa đủ để xác định nguyên nhân chậm. Hai giây đó có thể được dùng để **phân giải DNS và kết nối**, **gửi request/upload body**, **chờ server xử lý trước byte phản hồi đầu tiên**, hoặc **tải một response body lớn tới khi kết thúc**. Ba chỉ số thường được nhắc tới — **connection time**, **time to first byte (TTFB)** và **total/download time** — đo các đoạn khác nhau của một hành trình và không thể hoán đổi cho nhau.
+In the HTTP request–response lifecycle, the statement **“the API took 2 seconds”** is not enough to identify the cause of slowness. Those two seconds could have been spent **resolving DNS and connecting**, **sending the request/uploading the body**, **waiting for the server to process before the first response byte**, or **downloading a large response body until completion**. Three commonly cited metrics — **connection time**, **time to first byte (TTFB)**, and **total/download time** — measure different segments of the journey and are not interchangeable.
 
-Bài học này thuộc chương **Hành trình yêu cầu** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Chủ đề **“Phân biệt thời gian kết nối, chờ byte đầu và tải hết nội dung”** được đặt trong bối cảnh toàn bộ HTTP: URL xác định origin, method và body ảnh hưởng upload/processing, headers/status ảnh hưởng cách nhận response, HTTP/1.1–HTTP/3 ảnh hưởng kết nối/stream, cache và redirect có thể thay đổi số exchange thực tế. Mục tiêu là biết **đang đo từ đâu đến đâu**, không nhầm phép đo của client với thời gian nghiệp vụ ở server.
+This lesson belongs to the **Request Lifecycle** chapter of module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. The topic **“Distinguishing connection time, waiting for the first byte, and downloading complete content”** is framed within full HTTP context: URLs determine origin, methods and bodies affect upload/processing, headers/statuses affect how responses are received, HTTP/1.1–HTTP/3 affect connections/streams, and caches and redirects can alter actual exchange counts. The goal is knowing **from where to where you are measuring**, without confusing client measurements with server-side business execution time.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Vẽ một **timeline** từ lúc client bắt đầu gọi URL đến lúc đã đọc/giải mã xong response.
-- Phân biệt **DNS lookup**, **TCP/QUIC connect**, **TLS/ALPN**, **gửi request**, **TTFB**, **nhận hết response body**, **parse** và **deadline**.
-- Diễn giải đúng các mốc `curl -w` như `time_namelookup`, `time_connect`, `time_appconnect`, `time_pretransfer`, `time_starttransfer` và `time_total`.
-- Biết vì sao các giá trị trên chủ yếu là **thời điểm tích lũy**, không cộng lại để tính tổng latency.
-- Hiểu tác động của **keep-alive, connection pooling, HTTP/2 multiplexing, HTTP/3 QUIC, proxy, cache, redirect và streaming** tới các số đo.
-- Chẩn đoán **TTFB cao**, **download chậm**, **kết nối chậm** hoặc **response bị cắt**, rồi thực hành bằng `curl` và Java HTTP Client.
+- Sketch a **timeline** from when the client begins calling a URL until the response is read and decoded.
+- Distinguish **DNS lookup**, **TCP/QUIC connect**, **TLS/ALPN**, **sending request**, **TTFB**, **receiving full response body**, **parsing**, and **deadlines**.
+- Interpret `curl -w` milestones accurately, such as `time_namelookup`, `time_connect`, `time_appconnect`, `time_pretransfer`, `time_starttransfer`, and `time_total`.
+- Understand why those values are primarily **cumulative timestamps**, never added together to calculate total latency.
+- Explain how **keep-alive, connection pooling, HTTP/2 multiplexing, HTTP/3 QUIC, proxies, caching, redirects, and streaming** affect measurements.
+- Diagnose **high TTFB**, **slow download**, **slow connect**, or **truncated responses**, and practice using `curl` and Java HTTP Client.
 
-## 1. Mô hình đồng hồ của một HTTP request
+## 1. Clock model of an HTTP request
 
-Giả sử client gọi:
+Suppose a client calls:
 
 ```text
 GET https://api.example.com/v1/reports/monthly?month=11
 Accept: application/json
 ```
 
-Một request **cần tạo kết nối HTTPS/TCP mới** có thể đi qua các mốc sau:
+A request **needing a new HTTPS/TCP connection** can pass through these milestones:
 
 ```mermaid
 flowchart TD
-    A["t0: Bắt đầu lời gọi"] --> B["Tra DNS hoặc tìm kết quả đã cache"]
-    B --> C["TCP handshake / chọn kết nối"]
+    A["t0: Call begins"] --> B["DNS lookup or cached result lookup"]
+    B --> C["TCP handshake / select connection"]
     C --> D["TLS handshake + ALPN"]
-    D --> E["HTTP client chuẩn bị và gửi request"]
-    E --> F["Proxy / server nhận và xử lý"]
-    F --> G["t_first: Byte phản hồi đầu tiên / response headers"]
-    G --> H["Truyền response body qua mạng"]
-    H --> I["t_end: Body kết thúc hợp lệ"]
-    I --> J["Giải nén, decode, parse và trả kết quả ứng dụng"]
+    D --> E["HTTP client prepares and sends request"]
+    E --> F["Proxy / server receives and processes"]
+    F --> G["t_first: First response byte / response headers"]
+    G --> H["Response body transmitted over network"]
+    H --> I["t_end: Body completes validly"]
+    I --> J["Decompress, decode, parse, and return app result"]
 ```
 
-Trong thực tế, **một số pha chồng lấp**: server có thể bắt đầu xử lý khi client còn upload; HTTP/2/HTTP/3 có nhiều streams cùng dùng connection; client có thể tái sử dụng connection nên **không có DNS/TCP/TLS handshake mới** cho request hiện tại.
+In practice, **some phases overlap**: the server may begin processing while the client is still uploading; HTTP/2/HTTP/3 have multiple streams sharing one connection; the client may reuse a connection, incurring **no new DNS/TCP/TLS handshake** for the current request.
 
-Có ít nhất **bốn đồng hồ** khác nhau nên phân biệt:
+At least **four different clocks** should be distinguished:
 
-| Đồng hồ/mốc | Bắt đầu | Kết thúc | Trả lời câu hỏi |
+| Clock/milestone | Starts | Ends | Answers the question |
 | --- | --- | --- | --- |
-| **Connection setup** | Khi cần thiết lập transport tới endpoint | TCP/QUIC connection sẵn sàng ở mức tương ứng | Mở đường truyền ban đầu mất bao lâu? |
-| **Secure connection setup** | Khi bắt đầu kết nối bảo mật | TLS/QUIC handshake và xác thực đạt điều kiện cần thiết | Kết nối bảo mật mất bao lâu? |
-| **TTFB** | Theo điểm bắt đầu mà công cụ quy định, thường lúc bắt đầu transfer | Byte đầu của response theo cách công cụ định nghĩa | Bao lâu mới thấy phản hồi bắt đầu? |
-| **Total transfer time** | Lúc bắt đầu transfer | Khi transfer hoàn tất hoặc thất bại | Từ đầu tới kết thúc tải mất bao lâu? |
-| **Application completion** | Lúc caller bắt đầu thao tác | Parse/validate và xử lý ứng dụng hoàn tất | Người dùng/hàm gọi chờ bao lâu để có kết quả sử dụng được? |
+| **Connection setup** | When transport setup to endpoint is needed | TCP/QUIC connection ready at its layer | How long did opening the initial channel take? |
+| **Secure connection setup** | When secure connection starts | TLS/QUIC handshake and validation satisfy requirements | How long did secure setup take? |
+| **TTFB** | At tool's defined start point, usually transfer start | First response byte per tool's definition | How long until the response began arriving? |
+| **Total transfer time** | At transfer start | When transfer finishes or fails | How long did the whole transfer take from start to finish? |
+| **Application completion** | When caller begins operation | Parsing/validation and app handling finish | How long did the user/caller wait for a usable result? |
 
-**TTFB thường bao gồm cả những pha xảy ra trước khi server xử lý request**, nên không được đồng nhất TTFB với “thời gian backend xử lý”. **Total time thường bao gồm TTFB và truyền body**, nên cũng không thể cộng total time với TTFB.
+**TTFB usually includes phases occurring before the server even processes the request**, so never equate TTFB with “backend processing time”. **Total time usually includes TTFB and body transmission**, so you cannot add total time and TTFB together either.
 
-### 1.1. Một timeline số minh họa
+### 1.1. An illustrative numeric timeline
 
-Giả sử công cụ đo các mốc tính từ lúc bắt đầu transfer:
+Suppose a tool measures milestones from transfer start:
 
 ```text
-t0                0 ms   bắt đầu
-DNS xong         12 ms
+t0                0 ms   start
+DNS complete     12 ms
 TCP connected    45 ms
-TLS xong         81 ms
+TLS complete     81 ms
 pretransfer      85 ms
 first response  290 ms
 body complete   970 ms
 ```
 
-Đây là **dữ liệu giả định**, không phải benchmark của một API thực.
+These are **hypothetical numbers**, not a benchmark of a real API.
 
-| Giá trị tại mốc | Giá trị tích lũy | Khoảng thời gian suy ra trong ví dụ |
+| Value at milestone | Cumulative value | Implied interval in the example |
 | --- | ---: | ---: |
-| DNS hoàn tất | 12 ms | DNS khoảng **12 ms** |
-| TCP connect hoàn tất | 45 ms | Từ DNS xong đến TCP connected: **33 ms** |
-| TLS/secure connection xong | 81 ms | Từ TCP connected đến TLS xong: **36 ms** |
-| Sẵn sàng bắt đầu transfer | 85 ms | Thao tác chuẩn bị bổ sung: **4 ms** |
-| Byte phản hồi đầu | 290 ms | Từ pretransfer đến first byte: **205 ms** |
-| Body tải hoàn tất | 970 ms | Từ first byte đến completion: **680 ms** |
+| DNS complete | 12 ms | DNS roughly **12 ms** |
+| TCP connect complete | 45 ms | From DNS done to TCP connected: **33 ms** |
+| TLS/secure connection complete | 81 ms | From TCP connected to TLS done: **36 ms** |
+| Ready to start transfer | 85 ms | Extra prep work: **4 ms** |
+| First response byte | 290 ms | From pretransfer to first byte: **205 ms** |
+| Body download complete | 970 ms | From first byte to completion: **680 ms** |
 
-**Không làm phép cộng sai:** `12 + 45 + 81 + 85 + 290 + 970` không phải độ trễ. Các mốc đã tính từ t0. Khoảng **205 ms** sau pretransfer **không phải chỉ thời gian server xử lý**: nó có thể chứa request upload, thời gian đi qua proxy, hàng đợi và độ trễ mạng trước response.
+**Avoid wrong addition:** `12 + 45 + 81 + 85 + 290 + 970` is not latency. Every milestone is measured from t0. The **205 ms** after pretransfer **is not purely server processing time**: it can contain request upload, proxy transit, queuing, and network latency before the response.
 
-### 1.2. Kết thúc transfer khác kết thúc nghiệp vụ client
+### 1.2. Transfer completion differs from client business completion
 
-Một thư viện HTTP có thể trả response object **khi headers tới**, hoặc **sau khi toàn bộ body đã được đọc**, tùy BodyHandler. Khi client lấy file 500 MB, việc parser không cần xử lý JSON không có nghĩa transfer đã xong khi `200 OK` xuất hiện. Ngược lại, với một JSON body nhỏ, phần **giải nén, parse và validate** có thể tiếp tục sau lúc byte cuối đến và làm tăng latency ở tầng ứng dụng.
+An HTTP library may return the response object **when headers arrive**, or **after the entire body has been read**, depending on the BodyHandler. When fetching a 500 MB file, not needing a JSON parser does not mean the transfer finished when `200 OK` appeared. Conversely, for a small JSON body, **decompression, parsing, and validation** can continue after the last byte arrives and add application-layer latency.
 
-Do đó khi nói “request hoàn tất”, phải nêu rõ **hoàn tất ở API client, ở HTTP message framing, ở việc tải content, hay ở xử lý nghiệp vụ**.
+Therefore, when saying “request completed”, specify whether you mean **in the client API, at HTTP message framing, at content download, or at business processing**.
 
-## 2. Thời gian kết nối: DNS, TCP/QUIC và TLS là những mốc khác nhau
+## 2. Connection time: DNS, TCP/QUIC, and TLS are distinct milestones
 
-Kết nối thường bắt đầu bằng URL và chọn đích. Ví dụ:
+Connecting typically starts with the URL and target selection. Example:
 
 ```text
 https://api.example.com:443/v1/reports
@@ -96,66 +96,67 @@ port   = 443
 path   = /v1/reports
 ```
 
-Client tìm địa chỉ mạng phù hợp (có thể qua DNS cache/resolver), sau đó mở transport tới origin hoặc **proxy**. Với HTTPS trên TCP, client thường thực hiện TLS handshake trên TCP; với HTTP/3, TLS 1.3 được tích hợp vào **QUIC trên UDP**, không có TCP handshake.
+The client finds a suitable network address (possibly via DNS cache/resolver), then opens transport to the origin or **proxy**. For HTTPS over TCP, the client runs a TLS handshake on TCP; for HTTP/3, TLS 1.3 is integrated into **QUIC over UDP**, with no TCP handshake.
 
-### 2.1. DNS lookup không phải TCP connect
+### 2.1. DNS lookup is not TCP connect
 
-DNS lookup giúp tìm địa chỉ IP hoặc thông tin dịch vụ cần thiết. Nó có thể tốn thời gian vì cache miss, resolver chậm, retry DNS hoặc chọn các địa chỉ IPv4/IPv6. Nhưng một resolver cache hit có thể làm thời gian DNS rất nhỏ mà **chưa có kết nối mạng thực tế** tới server.
+DNS lookup locates IP addresses or service info. It can take time due to cache misses, slow resolvers, DNS retries, or IPv4/IPv6 selection. Yet a resolver cache hit can yield near-zero DNS time while **no real network connection** to the server exists yet.
 
-Một TCP connect thường cần bắt tay **SYN → SYN-ACK → ACK** với endpoint mạng; nó có thể chịu RTT, packet loss, firewall, NAT và lựa chọn địa chỉ. Khi địa chỉ DNS đã biết, TCP connect vẫn có thể chậm.
+A TCP connect normally requires a **SYN → SYN-ACK → ACK** handshake with the network endpoint; it is subject to RTT, packet loss, firewalls, NAT, and address selection. Even when the DNS address is already known, TCP connect can still be slow.
 
-Với proxy, TCP connect tới **proxy** và proxy mở upstream connection riêng; thời gian client thấy không tự đại diện cho TCP connect ở tất cả upstream hops.
+With a proxy, TCP connects to the **proxy** and the proxy opens a separate upstream connection; client-observed time does not represent TCP connect across all upstream hops.
 
-### 2.2. TLS handshake là bước riêng với TCP/TLS
+### 2.2. TLS handshake is a separate step for TCP/TLS
 
 ```mermaid
 sequenceDiagram
     participant C as HTTPS client
-    participant S as HTTPS origin hoặc proxy
+    participant S as HTTPS origin or proxy
     C->>S: TCP SYN
     S-->>C: SYN-ACK
     C->>S: ACK
-    Note over C,S: TCP connection đã sẵn sàng
+    Note over C,S: TCP connection ready
     C->>S: TLS ClientHello + SNI + ALPN
-    S-->>C: TLS handshake data / chứng chỉ
-    C->>S: Hoàn tất TLS theo giao thức
-    Note over C,S: Kênh HTTPS sẵn sàng
+    S-->>C: TLS handshake data / certificate
+    C->>S: Complete TLS per protocol
+    Note over C,S: HTTPS channel ready
     C->>S: HTTP request
     S-->>C: HTTP response
 ```
 
-Trên HTTPS/TCP, **TCP connect xong không đồng nghĩa đã có HTTPS connection đủ điều kiện**. Client còn cần TLS handshake, xác thực hostname/chứng chỉ và thống nhất giao thức ứng dụng như ALPN `http/1.1` hoặc `h2`.
+Over HTTPS/TCP, **finishing TCP connect does not mean a qualified HTTPS connection exists**. The client still needs the TLS handshake, hostname/certificate validation, and application protocol agreement such as ALPN `http/1.1` or `h2`.
 
-TLS 1.3 session resumption có thể giảm chi phí khi tạo **kết nối TLS mới**; nó khác **connection reuse** vì reuse không cần tạo TLS connection mới. TLS 0-RTT và QUIC 0-RTT có các giới hạn và rủi ro replay; không được suy ứng dụng POST tùy ý có thể gửi sớm an toàn.
+TLS 1.3 session resumption can reduce cost when creating a **new TLS connection**; it differs from **connection reuse** because reuse creates no new TLS connection at all. TLS 0-RTT and QUIC 0-RTT carry limits and replay risks; never assume arbitrary POSTs can safely be sent early.
 
-### 2.3. HTTP/3 không có TCP connect tương ứng
+### 2.3. HTTP/3 has no corresponding TCP connect
 
-HTTP/3 chạy trên **QUIC/UDP**. Những công cụ đo `connect`/`appconnect` trên HTTP/3 có semantics riêng do library/curl định nghĩa; không diễn giải máy móc `time_connect` của h3 thành **thời gian TCP three-way handshake**. QUIC handshake, path validation, transport availability và TLS tích hợp vẫn có chi phí.
+HTTP/3 runs on **QUIC/UDP**. Tools reporting `connect`/`appconnect` on HTTP/3 follow library/curl-defined semantics; do not mechanically interpret h3's `time_connect` as **TCP three-way handshake time**. QUIC handshakes, path validation, transport availability, and integrated TLS still incur costs.
 
-Nếu UDP/QUIC bị chặn, client có thể thất bại hoặc fallback tới HTTP/2/TCP khi chính sách/implementation cho phép; việc chuyển transport có thể thay đổi các mốc đo và tổng latency.
+If UDP/QUIC is blocked, the client may fail or fall back to HTTP/2/TCP when policy/implementation allows; changing transports can change measured milestones and total latency.
 
-### 2.4. Connection reuse có thể loại bỏ pha kết nối mới
+### 2.4. Connection reuse can eliminate the new-connection phase
 
-Trong một HTTP client có connection pool:
+In an HTTP client with a connection pool:
 
 ```text
-Lần GET đầu:
-DNS nếu cần → TCP/TLS handshake → HTTP request → response
+First GET:
+DNS if needed → TCP/TLS handshake → HTTP request → response
 
-Lần GET sau trên connection còn sống:
-Lấy connection từ pool → HTTP request → response
+Subsequent GET on live connection:
+Acquire connection from pool → HTTP request → response
 ```
 
-HTTP/1.1 thường dùng persistent connection tuần tự; HTTP/2 dùng nhiều streams trên một TCP/TLS connection; HTTP/3 dùng nhiều QUIC streams trên QUIC connection.
+HTTP/1.1 typically uses sequential persistent connections; HTTP/2 uses multiple streams on one TCP/TLS connection; HTTP/3 uses multiple QUIC streams on a QUIC connection.
 
-Khi reuse, **mốc DNS/connect/TLS trong transfer mới có thể bằng 0 hoặc không phản ánh handshake mới**, tùy công cụ. Không kết luận kết nối đã “nhanh tới 0 ms về vật lý”; đúng hơn là **không cần thực hiện thao tác kết nối mới** cho request đó.
+On reuse, **DNS/connect/TLS milestones in the new transfer may read 0 or not reflect a fresh handshake**, depending on the tool. Never conclude networking became “physically 0 ms”; rather, **no new connection setup was needed** for that request.
 
-Connection pool còn có **thời gian chờ lấy connection hoặc stream slot**; một request có thể chậm trước khi gửi dù DNS/connect metric gần 0. HTTP/2/3 có flow control và giới hạn streams; một connection còn sống không bảo đảm request sẽ được cấp stream ngay.
-## 3. TTFB: “chờ byte đầu” chính xác là đang chờ điều gì?
+Connection pools also involve **wait time to acquire a connection or stream slot**; a request can stall before sending even if DNS/connect metrics are near zero. HTTP/2/3 have flow control and stream limits; an open connection does not guarantee an immediate stream assignment.
 
-**TTFB (Time To First Byte)** thường đo khoảng thời gian từ điểm bắt đầu request/transfer của công cụ đến khi nhận được **byte đầu tiên của HTTP response** theo cách đo của công cụ. Đây **không phải** “thời gian từ lúc server gọi controller tới khi controller trả về”, cũng **không nhất thiết** là byte đầu tiên của response **body**.
+## 3. TTFB: what exactly is “waiting for the first byte” waiting for?
 
-Đối với HTTP/1.1, byte đầu tiên phản hồi có thể là phần đầu của status-line/headers, ví dụ:
+**TTFB (Time To First Byte)** usually measures the interval from the tool's request/transfer start point until receiving the **first byte of the HTTP response** per the tool's definition. It is **not** “time from when the server enters the controller until the controller returns”, nor is it necessarily the first byte of the response **body**.
+
+For HTTP/1.1, the first response byte can be the start of the status-line/headers, e.g.:
 
 ```http
 HTTP/1.1 200 OK
@@ -165,57 +166,57 @@ Content-Length: 25
 {"id":42,"state":"ready"}
 ```
 
-Trong HTTP/2/3, response status/headers được biểu diễn bằng binary frames; công cụ HTTP mức cao có thể công bố TTFB theo **mốc response headers đến**, thay vì hiển thị một byte raw trên wire. Cách tính cụ thể của browser, `curl`, APM và thư viện mạng không hoàn toàn giống nhau.
+In HTTP/2/3, response status/headers travel as binary frames; high-level HTTP tools may report TTFB at the **arrival of response headers** rather than a raw byte on the wire. Exact calculations across browsers, `curl`, APMs, and network libraries are not identical.
 
-### 3.1. TTFB có thể chứa nhiều thành phần
+### 3.1. TTFB can include multiple components
 
 ```mermaid
 flowchart LR
-    A["Bắt đầu transfer"] --> B["DNS / connect / TLS nếu cần"]
-    B --> C["Gửi request headers / body"]
-    C --> D["Proxy: routing, queue, cache hoặc upstream"]
-    D --> E["Server: handler, DB, dependency"]
-    E --> F["Response headers đi qua mạng"]
-    F --> G["Client thấy byte/header đầu tiên"]
+    A["Transfer starts"] --> B["DNS / connect / TLS if needed"]
+    B --> C["Send request headers / body"]
+    C --> D["Proxy: routing, queue, cache, or upstream"]
+    D --> E["Server: handler, DB, dependencies"]
+    E --> F["Response headers travel over network"]
+    F --> G["Client sees first byte/header"]
 ```
 
-Chẳng hạn một POST upload file 100 MB có thể có TTFB lớn dù server xử lý nghiệp vụ nhanh, vì client còn **truyền body** hoặc proxy còn buffer upload trước khi server trả final response. Ngược lại, server có thể trả `401`/`413` sớm khi chưa đọc toàn bộ request body, khiến TTFB nhỏ dù request upload chưa hoàn tất.
+For example, a POST uploading a 100 MB file can have high TTFB even if server business logic is fast, because the client is still **transmitting the body** or a proxy is buffering the upload before the server returns a final response. Conversely, the server can return `401`/`413` early before reading the entire request body, yielding low TTFB despite incomplete upload.
 
-TTFB thường chịu ảnh hưởng của:
+TTFB is commonly affected by:
 
-- **Connection acquisition/setup:** chờ pool, DNS, TCP/QUIC, TLS.
-- **Request upload:** tốc độ gửi body, `Expect: 100-continue`, proxy buffering, flow control.
-- **Network RTT:** request đi tới server và response headers quay về.
-- **Server-side queue:** chờ worker threads, event loop, DB pool hoặc rate limiting.
-- **Nghiệp vụ:** auth, router, DB query, downstream API, template rendering.
-- **Proxy/CDN:** cache HIT, TLS edge, upstream retries và connection pool riêng.
-- **Client scheduling:** hàng đợi browser, service worker hoặc giới hạn concurrency.
+- **Connection acquisition/setup:** pool waits, DNS, TCP/QUIC, TLS.
+- **Request upload:** body send rate, `Expect: 100-continue`, proxy buffering, flow control.
+- **Network RTT:** request traveling to server and response headers returning.
+- **Server-side queuing:** waiting for worker threads, event loops, DB pools, or rate limiting.
+- **Business logic:** auth, routing, DB queries, downstream APIs, template rendering.
+- **Proxy/CDN:** cache HITs, TLS edge, upstream retries, and separate connection pools.
+- **Client scheduling:** browser queues, service workers, or concurrency limits.
 
-Vì vậy phát biểu **“TTFB cao ⇒ database chậm”** là suy luận không đủ bằng chứng. Cần thêm log server, trace spans, upload metrics, proxy latency và connection reuse để xác định pha chậm.
+Hence **“high TTFB ⇒ slow database”** is an unsupported conclusion. You need server logs, trace spans, upload metrics, proxy latencies, and connection reuse data to isolate the slow phase.
 
-### 3.2. TTFB có bắt đầu khi request tới server không?
+### 3.2. Does TTFB start when the request reaches the server?
 
-Không, **trừ khi chính phép đo được định nghĩa ở server**. Ví dụ:
+No, **unless the metric itself is defined on the server**. For instance:
 
-| Phép đo | Điểm bắt đầu | Kết luận hợp lệ |
+| Measurement | Start point | Valid conclusion |
 | --- | --- | --- |
-| Client TTFB | Khi client bắt đầu transfer theo công cụ | Bao gồm cả các pha trước khi server thấy request |
-| Edge upstream header latency | Khi edge bắt đầu forward upstream theo định nghĩa proxy | Nói về một hop upstream, không phải toàn bộ client TTFB |
-| Server handler latency | Khi framework vào handler cho đến lúc hoàn tất hoặc bắt đầu response | Không nhất thiết có DNS/connect/client download |
-| Database query duration | Lúc query bắt đầu đến lúc DB trả kết quả | Chỉ là một đoạn của server-side work |
-| Browser “Waiting (TTFB)” | Theo mô hình Network Timing của browser | Cần kiểm tra xem đã loại connection/request upload khỏi phân đoạn hiển thị chưa |
+| Client TTFB | When client begins transfer per tool | Includes phases before the server ever sees the request |
+| Edge upstream header latency | When edge starts forwarding upstream per proxy definition | Describes one upstream hop, not full client TTFB |
+| Server handler latency | When framework enters handler until completion or starting response | Does not include DNS/connect/client download |
+| Database query duration | Query start until DB returns result | Only one segment of server-side work |
+| Browser “Waiting (TTFB)” | Per browser Network Timing model | Check whether connection/request upload are already separated in display |
 
-Hai phép đo tên gần giống nhau **không được so sánh trực tiếp** nếu mốc bắt đầu/kết thúc khác nhau. Khi báo cáo performance, phải chú thích **điểm quan sát, HTTP version, proxy/cache và cách đo**.
+Two similarly named metrics **cannot be compared directly** if their start/end points differ. When reporting performance, state the **observation point, HTTP version, proxy/cache, and measurement definition**.
 
-### 3.3. Informational response: 1xx đến trước final response
+### 3.3. Informational responses: 1xx arrives before the final response
 
-Một server có thể gửi **1xx informational response** trước status cuối:
+A server can send a **1xx informational response** before the final status:
 
-- `100 Continue`: dùng trong trao đổi `Expect: 100-continue` của request có content.
-- `103 Early Hints`: cung cấp gợi ý sớm về tài nguyên có thể cần tải.
-- `101 Switching Protocols`: chuyển giao thức trong ngữ cảnh HTTP/1.1 thích hợp.
+- `100 Continue`: used in `Expect: 100-continue` exchanges for requests with content.
+- `103 Early Hints`: provides early hints about resources that may need loading.
+- `101 Switching Protocols`: switches protocols in appropriate HTTP/1.1 contexts.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -223,149 +224,150 @@ sequenceDiagram
     participant S as Server
     C->>S: GET /page
     S-->>C: 103 Early Hints
-    Note left of C: Thông tin sớm, chưa có final response
+    Note left of C: Early info, no final response yet
     S-->>C: 200 OK + response headers
     S-->>C: Response body...
     S-->>C: End of response
 ```
 
-Một công cụ đo raw **first response byte** có thể nhìn thấy byte của thông điệp thông tin trước final response; một HTTP client mức cao có thể chỉ công bố mốc **final response headers**. Khi có `1xx`, đọc tài liệu cách công cụ xử lý response chain trước khi coi TTFB là “server đã trả 200”. **`100` hoặc `103` không có nghĩa request thành công và cũng chưa kết thúc exchange.**
+A tool measuring raw **first response byte** may catch the informational message before the final response; a high-level HTTP client may report only **final response headers**. When `1xx` is present, check how your tool handles the response chain before equating TTFB with “server returned 200”. **`100` or `103` does not mean the request succeeded, nor has the exchange ended.**
 
-### 3.4. Đã có TTFB không có nghĩa đã đọc được body
+### 3.4. Having TTFB does not mean the body has been read
 
-Có thể quan sát:
+One might observe:
 
 ```text
-t = 250 ms    Client nhận final response headers 200
-t = 260 ms    Client nhận 1 KB đầu
-t = 5.500 ms  Client nhận phần body cuối
+t = 250 ms    Client receives final 200 response headers
+t = 260 ms    Client receives first 1 KB
+t = 5,500 ms  Client receives last body bytes
 ```
 
-TTFB khoảng 250 ms, nhưng thời gian từ lúc bắt đầu đến body hoàn tất là 5,5 giây. Một UI hiển thị số liệu TTFB tốt nhưng người dùng vẫn chờ file tải lâu là điều bình thường. **Đừng tối ưu TTFB rồi bỏ qua throughput/body completion.**
+TTFB is about 250 ms, yet time from start to body completion is 5.5 seconds. A UI showing great TTFB numbers while users wait long for files to load is common. **Never optimize TTFB while ignoring throughput/body completion.**
 
-## 4. Thời gian tải hết nội dung: response kết thúc khi nào?
+## 4. Total download time: when does the response finish?
 
-**Total transfer time** là thời gian từ mốc bắt đầu tới lúc transfer hoàn thành/thất bại theo công cụ. Với một response có body hữu hạn, đoạn **content transfer sau first byte** là phần có thể bao gồm server streaming, network transmission, flow control và tốc độ client tiêu thụ.
+**Total transfer time** is the time from start until the transfer succeeds/fails per the tool. For a response with a finite body, the **content transfer segment after first byte** can include server streaming, network transmission, flow control, and client consumption speed.
 
-Nên tách ba khái niệm:
+Separate three concepts:
 
-- **Time to first response byte/header:** lúc client lần đầu nhận được tín hiệu phản hồi.
-- **Time to last response byte / end-of-message:** lúc body đã kết thúc đúng theo HTTP framing.
-- **Time to usable application result:** lúc client giải nén, parse, kiểm tra schema/checksum và chuyển dữ liệu cho caller xong.
+- **Time to first response byte/header:** when the client first receives a response signal.
+- **Time to last response byte / end-of-message:** when the body ends validly per HTTP framing.
+- **Time to usable application result:** when the client finishes decompressing, parsing, validating schema/checksums, and delivering data to the caller.
 
-### 4.1. Điểm kết thúc body khác theo HTTP version
+### 4.1. Body termination varies by HTTP version
 
-| Kiểu response | Cách xác định content đã hoàn tất |
+| Response style | How content completion is determined |
 | --- | --- |
-| **HTTP/1.1 `Content-Length: N`** | Đọc đủ N byte content theo message framing |
-| **HTTP/1.1 `Transfer-Encoding: chunked`** | Nhận terminating chunk, trailers nếu có và ranh giới kết thúc hợp lệ |
-| **HTTP/1.1 close-delimited** | Connection close là ranh giới theo quy tắc áp dụng; khó phân biệt đóng hợp lệ với lỗi giữa chừng |
-| **HTTP/2** | Nhận `END_STREAM` trên stream tương ứng, không có protocol error; kiểm tra `Content-Length` nếu khai báo |
-| **HTTP/3** | Nhận FIN phía response của QUIC request stream, không có reset/protocol error |
-| **`HEAD`, `1xx`, `204`, `304`** | Theo ngữ nghĩa HTTP không có message content phải chờ đọc |
+| **HTTP/1.1 `Content-Length: N`** | Read exact N content bytes per message framing |
+| **HTTP/1.1 `Transfer-Encoding: chunked`** | Receive terminating chunk, trailers if any, and valid end boundary |
+| **HTTP/1.1 close-delimited** | Connection closure acts as boundary per rules; hard to tell clean close from mid-stream failure |
+| **HTTP/2** | Receive `END_STREAM` on that stream with no protocol error; check `Content-Length` if declared |
+| **HTTP/3** | Receive response-side FIN of QUIC request stream with no reset/protocol error |
+| **`HEAD`, `1xx`, `204`, `304`** | By HTTP semantics, no message content to wait to read |
 
-Với HTTP/1.1, **một TCP packet không nhất thiết chứa một response**; server có thể chia response thành nhiều TCP segments. Với HTTP/2/3, DATA frames cũng không phải các record nghiệp vụ cố định. Client phải dựa vào **HTTP framing và stream termination**, không dựa vào số lần `read()` hoặc `recv()`.
+In HTTP/1.1, **one TCP packet does not necessarily hold one response**; the server can split a response across many TCP segments. In HTTP/2/3, DATA frames are likewise not fixed business records. Clients must rely on **HTTP framing and stream termination**, not `read()` or `recv()` call counts.
 
-### 4.2. Chậm tải body do những nguyên nhân nào?
+### 4.2. What causes slow body downloads?
 
-| Nguyên nhân | Dấu hiệu | Cách điều tra |
+| Cause | Symptoms | Investigation direction |
 | --- | --- | --- |
-| Body lớn | TTFB vừa phải, total lớn, `size_download` cao | Kích thước content, pagination, streaming, Range |
-| Băng thông thấp/packet loss | Đọc dữ liệu đều nhưng chậm hoặc dao động | Throughput, retransmissions, RTT và đường mạng |
-| Server sinh content dần | TTFB thấp nhưng body ra từng đoạn chậm | Log thời điểm ghi/flush, DB cursor, backend streaming |
-| Client đọc chậm | Server chờ socket/flow control; download kéo dài | Backpressure, file I/O client, consumer speed |
-| Proxy buffering | Headers/body có thể bị giữ lại tại intermediary | Proxy buffering policy, upstream/downstream timings |
-| Nén/giải nén | Byte truyền ít nhưng CPU hoặc parse kéo dài | `Content-Encoding`, CPU và kích thước sau giải nén |
-| Throttling/rate limiting | Tốc độ dữ liệu bị giới hạn có chủ đích | Policy, headers, proxy metrics |
-| HTTP/2 TCP loss | Nhiều streams có thể cùng bị chậm | TCP retransmission/HOL và connection telemetry |
-| HTTP/3 QUIC congestion | QUIC streams chia sẻ băng thông/congestion | QUIC stats, path quality, flow control |
+| Large body | Moderate TTFB, high total, high `size_download` | Content size, pagination, streaming, Range |
+| Low bandwidth/packet loss | Steady but slow or jittery reading | Throughput, retransmissions, RTT, and network path |
+| Server generates content gradually | Low TTFB yet body arrives slowly in pieces | Write/flush timestamps, DB cursors, backend streaming |
+| Slow client reading | Server stalls on socket/flow control; download stretches | Backpressure, client file I/O, consumer speed |
+| Proxy buffering | Headers/body held at intermediary | Proxy buffering policy, upstream/downstream timings |
+| Compression/decompression | Few wire bytes yet long CPU or parse time | `Content-Encoding`, CPU, and decompressed size |
+| Throttling/rate limiting | Data rate intentionally capped | Policies, headers, proxy metrics |
+| HTTP/2 TCP loss | Multiple streams slow together | TCP retransmissions/HOL and connection telemetry |
+| HTTP/3 QUIC congestion | QUIC streams share bandwidth/congestion | QUIC stats, path quality, flow control |
 
-**`Content-Length` là kích thước byte content**, không phải thời gian hoặc tốc độ truyền. Với `Content-Encoding: gzip`, `Content-Length` nếu có thường đếm **byte representation đã nén** được truyền; dữ liệu sau giải nén có thể lớn hơn. Đừng lấy số ký tự JSON của client để so trực tiếp với `Content-Length` trên wire.
+**`Content-Length` is content byte size**, not duration or transfer rate. With `Content-Encoding: gzip`, `Content-Length` (if present) typically counts **transmitted compressed representation bytes**; decompressed data can be much larger. Never compare client JSON character count directly against wire `Content-Length`.
 
-### 4.3. Khi body không hữu hạn: SSE và streaming liên tục
+### 4.3. Unbounded bodies: SSE and continuous streaming
 
-Một `text/event-stream` (Server-Sent Events) có thể được chủ đích giữ mở để gửi events theo thời gian. Với loại kết nối này:
+A `text/event-stream` (Server-Sent Events) may intentionally remain open to push events over time. For this connection type:
 
 ```text
-t0:      response headers tới
+t0:      response headers arrive
 t1:      event #1
 t2:      event #2
 t3:      heartbeat
 t4:      event #3
-...      tiếp tục cho tới khi hủy/đóng
+...      continues until canceled/closed
 ```
 
-**Không có “total time đến hết body” hữu hạn** trong khi stream còn chạy đúng thiết kế. Thay vì đặt mục tiêu tải hết, cần đo **thời gian nhận event đầu, khoảng cách giữa events, độ trễ event, reconnects và số byte/giây**. Khi người gọi hủy SSE, đó có thể là thao tác bình thường, không phải transfer “tải xong file”.
+**There is no finite “total time to end of body”** while the stream runs as designed. Rather than measuring full download, measure **time to first event, inter-event intervals, event latency, reconnects, and bytes/sec**. When the caller cancels SSE, that can be normal operation, not a “file download complete” transfer.
 
-Một API dùng NDJSON cũng có thể phát từng record; ranh giới record được định nghĩa bởi **định dạng ứng dụng**, không phải TCP segment, chunked chunk hoặc HTTP/2 DATA frame.
+An API using NDJSON can also emit record by record; record boundaries are defined by the **application format**, not TCP segments, chunked chunks, or HTTP/2 DATA frames.
 
-### 4.4. Status `200` trước, body hỏng sau
+### 4.4. Status `200` first, broken body later
 
-Giả sử:
+Suppose:
 
 ```text
 HTTP/1.1 200 OK
 Content-Length: 1000000
 
-Client nhận 400000 byte đầu
-→ TCP connection bị reset
+Client receives first 400000 bytes
+→ TCP connection is reset
 ```
 
-TTFB có thể rất tốt vì headers đến nhanh. Tuy nhiên response **chưa hoàn chỉnh**: 400.000 byte trên 1.000.000 byte. Nếu ứng dụng chỉ ghi nhận status `200` thì sẽ báo thành công sai.
+TTFB can look great because headers arrived fast. Yet the response **is incomplete**: 400,000 out of 1,000,000 bytes. If the app checks only status `200`, it reports a false success.
 
-Các lỗi tương tự:
+Similar failures:
 
-- HTTP/1.1 chunked stream mất terminating chunk.
-- HTTP/2 stream bị `RST_STREAM` trước `END_STREAM`.
-- HTTP/3 QUIC stream bị reset trước FIN.
-- Content-Length không khớp tổng byte đã nhận.
-- Response tải đủ nhưng gzip bị lỗi giải nén hoặc JSON không parse được.
+- HTTP/1.1 chunked stream missing the terminating chunk.
+- HTTP/2 stream receives `RST_STREAM` before `END_STREAM`.
+- HTTP/3 QUIC stream is reset before FIN.
+- Content-Length disagrees with total received bytes.
+- Full bytes downloaded, but gzip decompression fails or JSON fails to parse.
 
-**Lỗi giữa chừng có thể xảy ra sau khi server/proxy đã gửi final status**. Khi headers đã truyền, intermediary không phải lúc nào cũng có thể đổi thành `502`/`504`; có thể chỉ đóng/reset stream. Vì vậy phải theo dõi **HTTP status lẫn kết quả đọc body/exit code/exception**.
+**Mid-stream errors can happen after server/proxy already sent final status**. Once headers are transmitted, an intermediary cannot always switch to `502`/`504`; it may only close/reset the stream. Always monitor **both HTTP status and body-read outcome/exit code/exceptions**.
 
-### 4.5. Cách tính thời gian pha tải body
+### 4.5. Calculating the body download phase duration
 
-Nếu công cụ xác định:
+If a tool reports:
 
-- `T_first = 0,290 s`: first response byte,
-- `T_total = 0,970 s`: hoàn tất transfer,
+- `T_first = 0.290 s`: first response byte,
+- `T_total = 0.970 s`: transfer complete,
 
-thì một ước lượng đoạn sau first byte là:
+then an estimate of the post-first-byte segment is:
 
 ```text
 Body/response transfer phase ≈ T_total − T_first
-                             = 0,970 − 0,290
-                             = 0,680 giây
+                             = 0.970 − 0.290
+                             = 0.680 seconds
 ```
 
-Đây **không phải tuyệt đối “thời gian chỉ truyền byte content trên Internet”**: nó có thể bao gồm thời gian server chờ/sinh chunk sau, truyền trailers, xử lý cuối của công cụ và proxy buffering. Với 1xx, redirect hoặc streaming đặc biệt, cần xem cách công cụ xác định first/total.
-## 5. Các timeout không phải cùng một chiếc đồng hồ
+This is **not strictly “pure Internet content transmission time”**: it can include server pauses generating later chunks, sending trailers, final tool processing, and proxy buffering. With 1xx, redirects, or special streaming, verify how the tool defines first/total.
 
-Khi request thất bại vì timeout, thông báo **“request timed out”** chưa cho biết đã hết hạn ở giai đoạn nào. Cần xác định **ai đặt giới hạn và tính từ mốc nào**.
+## 5. Timeouts are not all on the same clock
 
-| Timeout/deadline | Đang chờ điều gì? | Có thể xảy ra trước khi có HTTP status? |
+When a request fails with a timeout, the message **“request timed out”** does not say which stage expired. Identify **who set the limit and from what starting point**.
+
+| Timeout/deadline | What is it waiting for? | Can it fire before any HTTP status? |
 | --- | --- | --- |
-| **DNS resolution timeout** | Resolver trả địa chỉ/thông tin cần thiết | Có |
-| **Pool/connection acquisition timeout** | Lấy connection hoặc stream slot từ client pool | Có |
-| **Connect timeout** | Thiết lập TCP/QUIC transport connection theo định nghĩa thư viện | Có |
-| **TLS/handshake timeout** | Hoàn tất thiết lập bảo mật/protocol negotiation | Có |
-| **Write/upload timeout** | Gửi request headers/content đủ đúng hạn | Có |
-| **Response headers/first-byte timeout** | Nhận phản hồi đầu tiên hoặc final headers theo API | Có |
-| **Read/idle timeout** | Nhận tiếp bytes khi đọc response stream | Có thể xảy ra **sau** khi status `200` đã đến |
-| **Overall/request timeout** | Toàn bộ lời gọi trong ngân sách thời gian | Có thể ở mọi giai đoạn |
-| **Application processing deadline** | Parse/validate/chuyển kết quả cho caller | Có thể sau khi HTTP body đã hoàn tất |
+| **DNS resolution timeout** | Resolver returning required addresses/info | Yes |
+| **Pool/connection acquisition timeout** | Acquiring a connection or stream slot from client pool | Yes |
+| **Connect timeout** | Establishing TCP/QUIC transport connection per library definition | Yes |
+| **TLS/handshake timeout** | Finishing security setup/protocol negotiation | Yes |
+| **Write/upload timeout** | Sending request headers/content in time | Yes |
+| **Response headers/first-byte timeout** | Receiving first response or final headers per API | Yes |
+| **Read/idle timeout** | Receiving more bytes while reading response stream | Can fire **after** status `200` arrived |
+| **Overall/request timeout** | Entire call within time budget | Can fire at any stage |
+| **Application processing deadline** | Parsing/validating/delivering result to caller | Can fire after HTTP body completed |
 
-Tên gọi và cách tính **không thống nhất giữa các HTTP clients**: có thư viện chỉ có connect và request timeout; có hệ thống phân biệt first byte, header read, idle read và total transfer. Cần xem tài liệu chính xác của client đang dùng thay vì tự suy tất cả cùng nghĩa.
+Names and calculation **are inconsistent across HTTP clients**: some libraries offer only connect and request timeouts; others separate first byte, header read, idle read, and total transfer. Read the exact documentation of your client instead of guessing.
 
-### 5.1. Read/idle timeout khác overall deadline
+### 5.1. Read/idle timeout differs from overall deadline
 
-Một **idle read timeout** có thể được đặt lại mỗi lần nhận được thêm dữ liệu. Nếu server cứ gửi mỗi 4 giây một byte và idle limit là 5 giây, stream có thể kéo dài rất lâu mà không vi phạm idle timeout, trong khi người dùng đã chờ quá mức.
+An **idle read timeout** may reset each time new bytes arrive. If the server sends one byte every 4 seconds and the idle limit is 5 seconds, the stream can drag on indefinitely without tripping the idle timeout, even as the user waits excessively.
 
-**Overall deadline** thường giới hạn tổng thời gian từ đầu request đến một sự kiện hoàn tất do client định nghĩa, nhưng với streaming API sự kiện “hoàn tất” có thể là **headers đã tới và InputStream được trả về**, không phải caller đã tiêu thụ hết body. Vì vậy đối với body stream, cần có **deadline và cancellation** bao trùm cả vòng đọc nếu yêu cầu nghiệp vụ cần giới hạn tổng thời gian.
+An **overall deadline** normally bounds total time from request start to a client-defined completion event, yet in streaming APIs “completion” might mean **headers arrived and InputStream was returned**, not that the caller finished consuming the body. For long body streams, add **application-level read deadlines and cancellation** covering the read loop if business requirements bound total time.
 
-### 5.2. Timeout ở proxy khác timeout của client
+### 5.2. Proxy timeouts differ from client timeouts
 
-Ví dụ các mốc giả định:
+Hypothetical limits:
 
 ```text
 Client deadline           10 s
@@ -374,21 +376,21 @@ Gateway → app timeout      5 s
 App → DB timeout           3 s
 ```
 
-Nếu gateway không nhận upstream response kịp và còn khả năng tạo response, nó có thể trả `504 Gateway Timeout` hoặc mã phù hợp với policy. Nhưng nếu **client hết deadline trước khi nhận HTTP response**, client chỉ có lỗi timeout ở phía nó — **không có `HTTP 504` để đọc**.
+If the gateway does not get an upstream response in time and can still build a response, it may return `504 Gateway Timeout` or a policy-configured code. Yet if the **client hits its deadline before receiving an HTTP response**, the client sees only a client-side timeout error — **no `HTTP 504` to read**.
 
-Nếu server đã gửi `200 OK` và một phần body trước khi proxy/upstream lỗi, intermediary **không dễ thay status thành `504`**; phía client có thể chỉ thấy body bị cắt hoặc stream reset. Nên kết hợp status, byte count, completion event và log từng hop.
+If the server already sent `200 OK` and part of the body before the proxy/upstream failed, the intermediary **cannot easily swap the status to `504`**; the client may just see a truncated body or stream reset. Combine status, byte counts, completion events, and per-hop logs.
 
-### 5.3. Timeout không chứng minh server chưa xử lý nghiệp vụ
+### 5.3. A timeout does not prove the server skipped business processing
 
-Client POST tạo đơn, server commit transaction, rồi response mất trên đường về. Client bị read timeout và không biết đơn đã tạo hay chưa.
+Client POSTs to create an order, server commits the transaction, and the response is lost on the return trip. Client hits read timeout and does not know whether the order was created.
 
-**Không tự động retry POST chỉ vì không nhận response.** Cần idempotency key **được server thực thi theo hợp đồng**, request/transaction ID hoặc API tra trạng thái. Nguyên tắc này đúng dù request dùng connection mới hay tái sử dụng và dù HTTP/1.1, HTTP/2 hay HTTP/3.
+**Never auto-retry POST simply because no response arrived.** Require a **server-enforced idempotency key per contract**, a request/transaction ID, or a status-lookup API. This principle holds regardless of new vs. reused connections or HTTP/1.1, HTTP/2, or HTTP/3.
 
-Các GET/HEAD thường thuận tiện hơn cho retry theo ngữ nghĩa idempotent, nhưng vẫn phải tôn trọng rate limits, deadline và backoff. Những request tạo thay đổi trạng thái cần chính sách chặt chẽ hơn.
+GET/HEAD are generally friendlier to retries per idempotent semantics, yet must still respect rate limits, deadlines, and backoff. State-changing requests require stricter policies.
 
-## 6. Cache, redirect và proxy có thể làm số đo lệch trực giác
+## 6. Caching, redirects, and proxies can skew measurements against intuition
 
-### 6.1. Cache HIT: TTFB nhỏ không đồng nghĩa origin rất nhanh
+### 6.1. Cache HIT: low TTFB does not mean the origin is fast
 
 ```mermaid
 sequenceDiagram
@@ -398,10 +400,10 @@ sequenceDiagram
     C->>E: GET /v1/catalog
     E->>E: Cache HIT
     E-->>C: 200 OK + cached representation
-    Note over E,O: Không phát sinh origin request mới
+    Note over E,O: No new origin request generated
 ```
 
-Client có thể thấy TTFB 20–40 ms vì edge gần vị trí mạng của nó, trong khi origin **không thực thi handler** lần này. Nếu cached entry đã stale, edge có thể revalidate:
+A client might see 20–40 ms TTFB because the edge is nearby on the network, while the origin **never ran the handler** this time. If the cached entry is stale, the edge may revalidate:
 
 ```text
 Client → CDN: GET /v1/catalog
@@ -410,11 +412,11 @@ Origin → CDN: 304 Not Modified
 CDN → Client: 200 OK + cached body
 ```
 
-Client thấy `200` và body đầy đủ, origin trả `304`. Đây là một khác biệt hợp lệ giữa các hops. Khi đánh giá TTFB của **backend**, cần phân biệt cache HIT, MISS, REVALIDATED và có hay không một request upstream.
+Client sees `200` and full body; origin returned `304`. That is a valid cross-hop difference. When evaluating **backend** TTFB, distinguish cache HIT, MISS, REVALIDATED, and whether an upstream request occurred.
 
-### 6.2. Redirect: một hành động người dùng có thể tạo nhiều HTTP exchanges
+### 6.2. Redirect: one user action can generate multiple HTTP exchanges
 
-Ví dụ browser/curl được cấu hình theo redirect:
+Example browser/curl configured to follow redirects:
 
 ```text
 GET http://example.com/page
@@ -423,19 +425,19 @@ GET http://example.com/page
 → 200 OK + HTML
 ```
 
-Trong quá trình đó, client có thể cần **một kết nối mới** vì đổi scheme/port, và công cụ báo tổng thời gian **của cả chuỗi redirect** theo cách riêng. `curl -L` có thể đi qua nhiều status và nhiều endpoints, nên không được dùng một giá trị cuối để kết luận một request duy nhất mất bao lâu.
+Along the way, the client may need a **new connection** due to scheme/port change, and tools report total time **across the whole redirect chain** in their own ways. `curl -L` can cross multiple statuses and endpoints, so never use one final number to conclude how long a single request took.
 
-Khi benchmark API, nên so sánh:
+When benchmarking an API, compare:
 
-- **Không follow redirect:** thời gian và status của exchange đầu.
-- **Follow redirect:** thời gian cả hành trình và số hops; xem `url_effective`, `num_redirects`.
-- **URL đích cuối trực tiếp:** thời gian tải response cuối mà không tính điều hướng trước đó.
+- **No redirect following:** timing and status of the first exchange.
+- **Follow redirects:** whole-journey time and hop count; check `url_effective`, `num_redirects`.
+- **Direct final URL:** download time of the final response excluding earlier navigation.
 
-**Không dùng `-L` tùy tiện cho POST/PATCH** khi chưa hiểu phương thức được giữ/chuyển qua `301`/`302`/`303`/`307`/`308` và chính sách truyền credentials.
+**Do not use `-L` casually on state-changing methods like POST/PATCH** before understanding method preservation/conversion on `301`/`302`/`303`/`307`/`308` and credential-forwarding policies.
 
-### 6.3. Forward/reverse proxy: thời gian kết nối chỉ ở góc nhìn client
+### 6.3. Forward/reverse proxies: connection time is from the client's perspective only
 
-Một request có thể đi qua:
+A request may traverse:
 
 ```text
 Client → HTTPS/h3 → CDN
@@ -444,19 +446,19 @@ Client → HTTPS/h3 → CDN
        → DB query
 ```
 
-Client đo DNS/connect tới **CDN** hoặc tới **forward proxy** đã cấu hình, không tự biết edge–gateway và gateway–app mở connection lúc nào. TTFB phía client có thể bao gồm:
+The client measures DNS/connect to the **CDN** or configured **forward proxy**, without automatically knowing when edge–gateway and gateway–app opened connections. Client TTFB can encompass:
 
-- Queue/load balancing tại edge.
-- Chờ connection pool phía edge–gateway.
-- Gateway chọn/retry upstream.
-- Application xử lý và trả response headers.
-- Thời gian headers đi qua các hops về client.
+- Queuing/load balancing at the edge.
+- Connection pool waits between edge–gateway.
+- Gateway upstream selection/retries.
+- Application processing and returning response headers.
+- Header transit time back through the hops to the client.
 
-**Một HTTP response dùng h3 ở client không chứng minh app dùng h3**. Mỗi hop có transport, TLS, framing, connection reuse và timeout riêng.
+**An HTTP response using h3 at the client does not prove the app uses h3**. Each hop has its own transport, TLS, framing, connection reuse, and timeouts.
 
-### 6.4. Content negotiation làm đổi kích thước và thời gian tải
+### 6.4. Content negotiation changes payload size and download time
 
-Request headers như `Accept`, `Accept-Language` và `Accept-Encoding` có thể làm server chọn response representation khác:
+Request headers like `Accept`, `Accept-Language`, and `Accept-Encoding` can cause the server to choose a different response representation:
 
 ```http
 Accept: application/json
@@ -464,51 +466,52 @@ Accept-Language: vi
 Accept-Encoding: gzip, br
 ```
 
-Một response dùng `Content-Encoding: gzip` có thể truyền **ít bytes hơn** bản không nén, làm giảm network download time; đổi lại, server/client tốn CPU nén/giải nén. `Vary` có thể ảnh hưởng cache key và xác suất cache HIT.
+A response with `Content-Encoding: gzip` can transmit **fewer bytes** than an uncompressed one, cutting network download time; in exchange, server/client spend CPU compressing/decompressing. `Vary` can affect cache keys and cache HIT rates.
 
-**HTTP/2 HPACK và HTTP/3 QPACK nén header block**, không giống `Content-Encoding` nén representation. Khi so hai phép đo, giữ tương đương **URL, method, request headers, representation, cache policy và HTTP version** trước khi kết luận transport nhanh/chậm hơn.
+**HTTP/2 HPACK and HTTP/3 QPACK compress header blocks**, distinct from `Content-Encoding` compressing representations. When comparing two measurements, hold **URL, method, request headers, representation, cache state, and HTTP version** equivalent before concluding one transport is faster or slower.
 
-### 6.5. Browser có thể không gửi request mới ra mạng
+### 6.5. Browsers may avoid sending any network request
 
-Một browser có thể phục vụ tài nguyên từ memory/disk cache hoặc service worker. Khi đó các biểu đồ timing có thể chỉ phản ánh xử lý nội bộ, không có DNS/connect hay response từ origin cho lần truy cập đó. Cần kiểm tra cột **Size/Transferred**, **Service Worker**, cache flags và chính sách DevTools, không dùng mỗi TTFB làm bằng chứng origin có phản hồi nhanh.
+A browser can serve a resource from memory/disk cache or a service worker. In that case, timing charts may reflect internal handling only, with no DNS/connect or origin response for that access. Inspect **Size/Transferred**, **Service Worker**, cache flags, and DevTools settings before citing TTFB as proof of fast origin response.
 
-## 7. Cách đọc và dùng các mốc `curl -w`
+## 7. How to read and use `curl -w` milestones
 
-Với một transfer thông thường, `curl --write-out` (viết tắt `-w`) hỗ trợ báo các giá trị thời gian. Các tên dưới đây là các trường thường gặp ở curl, nhưng **phiên bản/build và transport** có thể ảnh hưởng chi tiết đo.
+For a typical transfer, `curl --write-out` (`-w`) supports reporting timing values. The names below are common curl variables, though **version/build and transport** can affect measurement details.
 
-| Biến `curl -w` | Ý nghĩa phổ biến |
+| `curl -w` variable | Common meaning |
 | --- | --- |
-| `%{time_namelookup}` | Tính từ đầu transfer đến lúc phân giải tên được hoàn thành theo curl. |
-| `%{time_connect}` | Tính từ đầu đến lúc kết nối transport được thiết lập tới remote host **hoặc proxy**. |
-| `%{time_appconnect}` | Tính từ đầu đến khi TLS/SSL/SSH/application handshake tương ứng hoàn tất, nếu có; không phải lúc nào cũng khác 0. |
-| `%{time_pretransfer}` | Tính từ đầu đến khi curl ở trạng thái sẵn sàng bắt đầu transfer theo định nghĩa công cụ. |
-| `%{time_starttransfer}` | Tính từ đầu đến khi nhận byte response đầu theo cách curl định nghĩa. Thường được dùng làm TTFB. |
-| `%{time_total}` | Tổng thời gian transfer/operation theo curl đến lúc kết thúc. |
-| `%{size_download}` | Kích thước download theo định nghĩa curl, không tự tương đương dữ liệu đã giải nén/parse. |
-| `%{num_connects}` | Số kết nối mới được tạo trong transfer theo curl. |
-| `%{http_version}` | Phiên bản HTTP được curl báo cho transfer. |
-| `%{http_code}` | HTTP status cuối được công cụ ghi nhận; phải xem thêm exit code để biết transfer hoàn tất hay lỗi. |
+| `%{time_namelookup}` | From transfer start until name resolution completes per curl. |
+| `%{time_connect}` | From start until transport connection is established to the remote host **or proxy**. |
+| `%{time_appconnect}` | From start until TLS/SSL/SSH/application handshake completes, if any; not always non-zero. |
+| `%{time_pretransfer}` | From start until curl is ready to begin transfer per tool definition. |
+| `%{time_starttransfer}` | From start until first response byte arrives per curl's definition. Commonly used as TTFB. |
+| `%{time_total}` | Total transfer/operation time per curl until completion. |
+| `%{size_download}` | Download size per curl's definition; does not automatically equal decompressed/parsed data. |
+| `%{num_connects}` | Number of new connections created in the transfer per curl. |
+| `%{http_version}` | HTTP version reported by curl for the transfer. |
+| `%{http_code}` | Final HTTP status recorded by the tool; also check exit code to confirm success vs. error. |
 
-**Quan trọng nhất:** các mốc thời gian `time_namelookup`, `time_connect`, `time_appconnect`, `time_pretransfer`, `time_starttransfer`, `time_total` chủ yếu là **mốc tích lũy từ đầu**, không phải sáu durations độc lập.
+**Most importantly:** `time_namelookup`, `time_connect`, `time_appconnect`, `time_pretransfer`, `time_starttransfer`, and `time_total` are mostly **cumulative timestamps from start**, not six independent durations.
 
-### 7.1. Bảng phép trừ cần dùng
+### 7.1. Subtraction table to use
 
-Với một exchange đơn giản, cần hiểu đúng mốc bắt đầu/kết thúc trước khi tính:
+For a simple single exchange, check start/end definitions before subtracting:
 
-| Đoạn cần ước lượng | Phép tính minh họa | Giới hạn |
+| Segment to estimate | Illustrative formula | Limitations |
 | --- | --- | --- |
-| Sau DNS đến khi connected | `time_connect − time_namelookup` | Chỉ có ý nghĩa khi mốc cùng transfer và có các pha đó. |
-| Sau connect đến khi handshake bảo mật hoàn tất | `time_appconnect − time_connect` | Chỉ khi có handshake tương ứng; với HTTP/3/proxy cần xem định nghĩa. |
-| Sau pretransfer đến first byte | `time_starttransfer − time_pretransfer` | Chứa upload, network, proxy và server; **không chỉ backend**. |
-| Từ first byte tới total | `time_total − time_starttransfer` | Ước lượng phần response còn lại; có thể gồm các hoạt động khác. |
-| Tổng transfer | `time_total` | Không cộng thêm connect hay TTFB. |
+| After DNS until connected | `time_connect − time_namelookup` | Meaningful only within the same transfer when those phases occurred. |
+| After connect until secure handshake done | `time_appconnect − time_connect` | Only when a corresponding handshake occurred; check definitions for HTTP/3/proxies. |
+| After pretransfer until first byte | `time_starttransfer − time_pretransfer` | Includes upload, network, proxy, and server; **not purely backend**. |
+| From first byte to total | `time_total − time_starttransfer` | Estimates remaining response transfer; may include other activities. |
+| Total transfer | `time_total` | Do not add connect or TTFB to it. |
 
-Các phép trừ **không áp dụng máy móc** khi có redirect nhiều bước, connection reuse làm pha không diễn ra, streaming liên tục hoặc công cụ phân bổ thời gian khác. Khi một giá trị là 0 hoặc vắng, nên đọc verbose log và tài liệu version đang dùng.
-## 8. Thực hành `curl`: đo ba giai đoạn trên một request thật
+Subtractions **do not apply mechanically** when multi-step redirects occur, connection reuse skips phases, streaming runs continuously, or tools allocate timings differently. Whenever a value is 0 or missing, inspect verbose logs and documentation for your exact version.
 
-`example.com` là domain dành cho tài liệu và có thể được dùng để quan sát một GET công khai. Các số đo sẽ khác nhau theo mạng, hệ điều hành, máy chủ, proxy, cache và thời điểm; ví dụ ở đây **không khẳng định con số benchmark cố định**.
+## 8. Hands-on `curl`: measuring all three phases on a live request
 
-### 8.1. Linux/macOS: in các mốc tích lũy
+`example.com` is a domain reserved for documentation and can be used to observe a public GET. Measurements vary by network, OS, server, proxy, caching, and time; examples here **do not claim fixed benchmark numbers**.
+
+### 8.1. Linux/macOS: printing cumulative milestones
 
 ```bash
 curl -sS -o /dev/null \
@@ -516,31 +519,31 @@ curl -sS -o /dev/null \
   https://example.com/
 ```
 
-Để nhìn rõ quá trình chọn proxy, DNS, TCP/TLS, ALPN và request/response headers:
+To see proxy selection, DNS, TCP/TLS, ALPN, and request/response headers clearly:
 
 ```bash
 curl -v -o /dev/null https://example.com/
 ```
 
-Nếu output giống giả định:
+If output resembles this hypothetical line:
 
 ```text
 status=200 http=2 dns=0.012 connect=0.045 tls=0.081 pretransfer=0.085 ttfb=0.290 total=0.970 bytes=200000 new_conn=1
 ```
 
-có thể phân tích theo **giây**:
+you can analyze in **seconds**:
 
-- Khoảng đến connect sau DNS: `0.045 − 0.012 = 0.033 s`.
-- Khoảng connect → hoàn tất TLS: `0.081 − 0.045 = 0.036 s`.
-- Sau pretransfer đến TTFB: `0.290 − 0.085 = 0.205 s`.
-- Sau first byte đến transfer complete: `0.970 − 0.290 = 0.680 s`.
-- Toàn bộ: **`time_total = 0.970 s`**.
+- Connect duration after DNS: `0.045 − 0.012 = 0.033 s`.
+- Connect → TLS completion: `0.081 − 0.045 = 0.036 s`.
+- After pretransfer to TTFB: `0.290 − 0.085 = 0.205 s`.
+- After first byte to transfer complete: `0.970 − 0.290 = 0.680 s`.
+- Overall: **`time_total = 0.970 s`**.
 
-Đây chỉ là cách đọc **một transfer điển hình**. Không suy server đã xử lý đúng `0.205 s` vì trong đoạn đó còn có upload/network/proxy. Nếu server gửi response sớm/streaming, hoặc có nhiều redirect/1xx, cần xem chi tiết phép đo.
+This is only how to read **a typical transfer**. Never claim the server spent exactly `0.205 s` processing, since that window also covers upload/network/proxy. When the server responds early/streams or there are redirects/1xx, examine measurement details.
 
 ### 8.2. Windows PowerShell
 
-Dùng `curl.exe` để tránh nhầm alias `curl` trong một số phiên bản PowerShell:
+Use `curl.exe` to avoid confusion with the `curl` alias in some PowerShell versions:
 
 ```powershell
 curl.exe -sS -o NUL -w 'status=%{http_code} http=%{http_version} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} pretransfer=%{time_pretransfer} ttfb=%{time_starttransfer} total=%{time_total} bytes=%{size_download} new_conn=%{num_connects}\n' https://example.com/
@@ -548,11 +551,11 @@ curl.exe -sS -o NUL -w 'status=%{http_code} http=%{http_version} dns=%{time_name
 curl.exe -v -o NUL https://example.com/
 ```
 
-Nếu `curl.exe` không có sẵn, hoặc bản build quá cũ không hỗ trợ một biến, kiểm tra `curl.exe --version`. Không sửa lệnh để ghi request body hay token ra màn hình khi làm việc với API thật.
+If `curl.exe` is unavailable or an older build lacks a variable, check `curl.exe --version`. Do not alter commands to print request bodies or tokens to the screen when working with real APIs.
 
-### 8.3. Phân biệt connect time và TTFB nhờ connection reuse
+### 8.3. Separating connect time from TTFB via connection reuse
 
-Hai lần gọi `curl` bằng **hai processes riêng biệt** thường có pools khác nhau. Để quan sát khả năng reuse, cho **một process** xử lý nhiều URL:
+Two separate `curl` calls in **two separate processes** have separate pools. To observe reuse, let **one process** fetch multiple URLs:
 
 ```bash
 curl -v --http1.1 -o /dev/null \
@@ -560,9 +563,9 @@ curl -v --http1.1 -o /dev/null \
   https://example.com/
 ```
 
-Một số bản curl ghi các thông điệp kiểu `Re-using existing connection` hoặc `Connection #... left intact`. Nếu server đóng connection, có redirect, proxy policy hoặc không thể tái sử dụng, lần sau vẫn có thể mở connection mới.
+Some curl builds print messages like `Re-using existing connection` or `Connection #... left intact`. If the server closes the connection, redirects, proxy policies interfere, or reuse is ineligible, the next call may still open a new connection.
 
-Với HTTP/2:
+With HTTP/2:
 
 ```bash
 curl -v --http2 -o /dev/null \
@@ -570,44 +573,44 @@ curl -v --http2 -o /dev/null \
   https://example.com/
 ```
 
-`--http2` cần một curl build có hỗ trợ HTTP/2 và server tương thích; HTTPS vẫn có thể chọn HTTP/1.1 nếu không thương lượng được h2. Hai transfers tuần tự trên cùng connection minh họa **reuse**, không tự chứng minh **multiplexing đồng thời**. Muốn quan sát multiplexing cần nhiều request concurrent/streams trên một client hỗ trợ.
+`--http2` requires an HTTP/2-capable curl build and a compatible server; HTTPS may still pick HTTP/1.1 if h2 is not negotiated. Two sequential transfers on one connection demonstrate **reuse**, not **concurrent multiplexing**. Observing multiplexing requires concurrent requests/streams on a supporting client.
 
-Với HTTP/3, curl phải có tính năng HTTP3 và server hỗ trợ; `--http3` cũng có thể fallback tùy bản build/behavior. **Không diễn giải kết quả `time_connect` của QUIC thành TCP handshake.**
+For HTTP/3, curl must include HTTP3 support and the server must support it; `--http3` may fall back depending on build/behavior. **Never interpret QUIC's `time_connect` as a TCP handshake.**
 
-### 8.4. Kiểm tra hiệu ứng redirect
+### 8.4. Checking redirect effects
 
 ```bash
-# Không tự follow redirect
+# Do not auto-follow redirects
 curl -sS -o /dev/null \
   -w 'status=%{http_code} total=%{time_total} redirects=%{num_redirects}\n' \
   http://example.com/
 
-# Cho phép follow redirect, xem URL cuối và số lần chuyển hướng
+# Allow following redirects; inspect final URL and redirect count
 curl -sS -L --max-redirs 5 -o /dev/null \
   -w 'status=%{http_code} final=%{url_effective} redirects=%{num_redirects} total=%{time_total}\n' \
   http://example.com/
 ```
 
-Nếu không có redirect thì kết quả không phản ánh sự khác biệt. Nếu có, second command đo **một operation bao gồm redirect chain**; đừng xem total đó là chỉ thời gian của response cuối. Chỉ dùng `-L` với các method thay đổi trạng thái khi đã hiểu redirect policy và credentials.
+If there is no redirect, the outputs won't differ. If there is, the second command measures **one operation spanning the redirect chain**; do not treat that total as only the final response's duration. Only use `-L` with state-changing methods once you understand redirect policies and credential handling.
 
-### 8.5. Phân biệt HTTP status và transfer success
+### 8.5. Distinguishing HTTP status from transfer success
 
-Một HTTP response `404`/`503` vẫn là response hợp lệ ở tầng HTTP và có thể đến với exit code công cụ không giống một lỗi TCP. Ngược lại, `200` có thể xuất hiện trong headers nhưng body bị cắt; curl có thể báo **transfer error** và exit code khác 0. Do đó cần ghi nhận **status, stderr, exit code và số byte/điểm kết thúc**, không chỉ `http_code`.
+An HTTP `404`/`503` is still a valid HTTP-layer response and may exit with a different tool exit code than a TCP failure. Conversely, `200` may appear in headers while the body gets truncated; curl can report a **transfer error** and non-zero exit code. Always record **status, stderr, exit code, and byte count/end state**, not just `http_code`.
 
-Khi chia sẻ `curl -v`, loại bỏ `Authorization`, `Cookie`, API keys, proxy credentials và query chứa dữ liệu cá nhân.
+Before sharing `curl -v`, strip `Authorization`, `Cookie`, API keys, proxy credentials, and queries with personal data.
 
-## 9. Lab Java: tách “chờ headers” và “chờ hết body” tại localhost
+## 9. Java lab: separating “waiting for headers” and “waiting for full body” on localhost
 
-Để quan sát sự khác nhau mà không phụ thuộc Internet, có thể chạy một **HTTP server demo** trên `127.0.0.1:8080`. Hai endpoints trả **cùng 11 byte** `hello world` nhưng cố tình chậm ở các pha khác nhau:
+To observe the difference without relying on the Internet, run a **demo HTTP server** on `127.0.0.1:8080`. Both endpoints return the **same 11 bytes** `hello world`, yet deliberately delay different phases:
 
-- `/slow-headers`: chờ khoảng 900 ms **trước khi gửi response headers**.
-- `/slow-body`: gửi headers và năm byte đầu sớm, rồi chờ khoảng 900 ms **trước sáu byte còn lại**.
+- `/slow-headers`: sleeps ~900 ms **before sending response headers**.
+- `/slow-body`: sends headers and the first five bytes early, then sleeps ~900 ms **before the remaining six bytes**.
 
-Đây là mô phỏng cho học tập, **không phải một benchmark server production**. Vì cùng kết nối loopback, DNS/TCP/TLS gần như không phải nhân tố chính (demo dùng HTTP, không có TLS).
+This is an educational simulation, **not a production server benchmark**. Over loopback, DNS/TCP/TLS are negligible factors (the demo uses plain HTTP, no TLS).
 
-### 9.1. Server dùng JDK `HttpServer`
+### 9.1. Server using JDK `HttpServer`
 
-Tạo file `TimingLabServer.java` trong thư mục thực hành riêng của người học:
+Create `TimingLabServer.java` in your own practice folder:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -680,24 +683,24 @@ public class TimingLabServer {
 }
 ```
 
-**Điểm cần chú ý:**
+**Points to note:**
 
-- `first.length + last.length = 5 + 6 = 11 byte`; `Content-Length` phải khớp dữ liệu thực được gửi. Dùng độ dài **byte array**, không dùng số code units tùy ý.
-- `sendResponseHeaders` được gọi trễ ở `slow-headers` nên **TTFB tăng**.
-- `slow-body` gọi `sendResponseHeaders` sớm, ghi/flush `hello`, rồi tạm ngừng trước khi ghi ` world` nên **đoạn body transfer kéo dài**.
-- `flush()` yêu cầu đẩy byte qua những buffer liên quan, nhưng thời điểm nhìn thấy chính xác còn phụ thuộc HTTP server implementation, OS và client.
-- `HttpServer` trong demo là server HTTP/1.1 đơn giản trên loopback; chưa có HTTPS, proxy hay HTTP/2/3.
+- `first.length + last.length = 5 + 6 = 11 bytes`; `Content-Length` must match actual bytes sent. Use **byte array** length, not arbitrary code unit counts.
+- `sendResponseHeaders` is delayed on `slow-headers`, so **TTFB increases**.
+- `slow-body` calls `sendResponseHeaders` early, writes/flushes `hello`, then pauses before writing ` world`, stretching the **body transfer phase**.
+- `flush()` requests pushing bytes through relevant buffers, though exact visibility depends on the HTTP server implementation, OS, and client.
+- `HttpServer` in this demo is a simple HTTP/1.1 loopback server; no HTTPS, proxy, or HTTP/2/3.
 
-Chạy với JDK phù hợp:
+Run with an appropriate JDK:
 
 ```bash
 javac TimingLabServer.java
 java TimingLabServer
 ```
 
-Mở một terminal khác để đo.
+Open another terminal to measure.
 
-### 9.2. Đo hai endpoints bằng curl
+### 9.2. Measuring both endpoints with curl
 
 **Linux/macOS:**
 
@@ -719,31 +722,32 @@ curl.exe -sS -o NUL -w 'slow-headers ttfb=%{time_starttransfer} total=%{time_tot
 curl.exe -sS -o NUL -w 'slow-body ttfb=%{time_starttransfer} total=%{time_total}\n' http://127.0.0.1:8080/slow-body
 ```
 
-Kỳ vọng **định tính**, không hứa số mili giây chính xác:
+**Qualitative** expectations (exact millisecond figures not guaranteed):
 
-| Endpoint | TTFB | `total - TTFB` | Giải thích |
+| Endpoint | TTFB | `total - TTFB` | Explanation |
 | --- | --- | --- | --- |
-| `/slow-headers` | Cao, khoảng thời gian chờ 900 ms trước headers | Nhỏ hơn tương đối | Server trì hoãn bắt đầu response |
-| `/slow-body` | Nhỏ hơn tương đối | Cao, do chờ 900 ms giữa hai phần body | Server gửi headers sớm nhưng body kết thúc muộn |
+| `/slow-headers` | High, ~900 ms wait before headers | Relatively smaller | Server delays starting the response |
+| `/slow-body` | Relatively smaller | High, due to ~900 ms wait between body parts | Server sends headers early, yet body ends late |
 
-Nếu không có server local, bạn sẽ gặp **connection refused**, không có HTTP status: đó là một lỗi transport, không phải `404`. Nếu port 8080 bị chiếm, đổi port trong server và lệnh thử tương ứng. Khi đo, chạy nhiều lần và không lấy một lần đo để kết luận hiệu năng mạng hoặc Java.
-## 10. Java HttpClient: thời điểm có headers khác thời điểm đọc hết body
+Without the local server running, you get **connection refused** with no HTTP status: that is a transport error, not `404`. If port 8080 is taken, change the port in the server and test commands. When measuring, run multiple times and never generalize network or Java performance from a single sample.
 
-Từ Java 11, `java.net.http.HttpClient` hỗ trợ HTTP/1.1 và HTTP/2 theo điều kiện server/ALPN. Cách lựa chọn **`BodyHandler`** quyết định khi nào `send()` trả kết quả cho caller.
+## 10. Java HttpClient: when headers arrive vs. when the body is fully read
 
-| Body handler | Thời điểm quan trọng | Phù hợp |
+Since Java 11, `java.net.http.HttpClient` supports HTTP/1.1 and HTTP/2 depending on server/ALPN. Choosing the **`BodyHandler`** determines when `send()` returns to the caller.
+
+| Body handler | Key milestone | Best suited for |
 | --- | --- | --- |
-| `BodyHandlers.ofString()` | `send()` thường chỉ hoàn tất sau khi đã nhận và chuyển body thành String hoặc lỗi. | JSON/text vừa và nhỏ |
-| `BodyHandlers.ofByteArray()` | `send()` nhận toàn bộ body vào byte array trước khi hoàn tất. | Body nhỏ/vừa, dữ liệu nhị phân |
-| `BodyHandlers.ofFile(...)` | Ghi dữ liệu tới file theo lifecycle handler, tránh giữ toàn bộ trong RAM. | Tải file |
-| `BodyHandlers.ofInputStream()` | Có thể trả `HttpResponse<InputStream>` **khi headers đã tới**, còn caller phải đọc body tiếp. | Streaming, phân biệt TTFB và body completion |
-| `BodyHandlers.discarding()` | Tiêu thụ và bỏ body theo API; không phải bỏ quên một InputStream đang mở. | Response không cần lưu body |
+| `BodyHandlers.ofString()` | `send()` usually completes only after the body is received and decoded as a String or an error occurs. | Small/medium JSON/text |
+| `BodyHandlers.ofByteArray()` | `send()` reads the entire body into a byte array before completing. | Small/medium binary payloads |
+| `BodyHandlers.ofFile(...)` | Writes data to a file per handler lifecycle without holding all bytes in RAM. | File downloads |
+| `BodyHandlers.ofInputStream()` | Can return `HttpResponse<InputStream>` **as soon as headers arrive**, leaving caller to read the body. | Streaming, separating TTFB from body completion |
+| `BodyHandlers.discarding()` | Consumes and discards the body per API; unlike abandoning an open InputStream. | Responses whose body isn't needed |
 
-Một sai lầm phổ biến là đo `client.send(...)` với `ofInputStream()` rồi báo “download xong trong 30 ms”. **30 ms có thể mới là thời gian tới response headers**, còn stream body vẫn chưa được đọc.
+A common mistake is timing `client.send(...)` with `ofInputStream()` and reporting “download finished in 30 ms”. **30 ms may only be the time until response headers arrived**, while the body stream has not even been read yet.
 
-### 10.1. Đo thời điểm headers, byte body đầu và EOF
+### 10.1. Measuring header arrival, first body byte, and EOF
 
-Đoạn Java sau có thể gọi endpoint local `/slow-headers` hoặc `/slow-body` trong lab trên. Đặt vào file `TimingLabClient.java`:
+The following Java code calls local `/slow-headers` or `/slow-body` from the lab above. Save as `TimingLabClient.java`:
 
 ```java
 import java.io.InputStream;
@@ -781,7 +785,7 @@ public class TimingLabClient {
         long bytesRead = 0;
 
         try (InputStream input = response.body()) {
-            int first = input.read(); // Có thể chặn tới khi byte body đầu tới
+            int first = input.read(); // May block until first body byte arrives
             firstBodyAt = System.nanoTime();
             if (first != -1) {
                 bytesRead++;
@@ -811,7 +815,7 @@ public class TimingLabClient {
 }
 ```
 
-Chạy từ một terminal khác khi lab server đang hoạt động:
+Run from another terminal while the lab server is running:
 
 ```bash
 javac TimingLabClient.java
@@ -819,20 +823,20 @@ java TimingLabClient http://127.0.0.1:8080/slow-headers
 java TimingLabClient http://127.0.0.1:8080/slow-body
 ```
 
-**Cách giải thích:**
+**Interpretation:**
 
-- `Headers ms` là thời gian ở **tầng Java HTTP client** tới khi `send(..., ofInputStream())` trả về với final response metadata. Nó gần khái niệm “response headers available”, **không phải raw network TTFB chính xác như công cụ packet-level**.
-- `First body ms` cho biết khi nào vòng đọc lấy được byte content đầu, khác với byte response header đầu. Nếu response theo ngữ nghĩa **không có body**, lần `read()` đầu trả `-1`; mốc này khi ấy chỉ là thời điểm phát hiện EOF, không phải thời gian tới một body byte tồn tại.
-- `Read-complete ms` bao gồm cả thời gian **ứng dụng tiêu thụ stream tới EOF**, không chỉ handshake/TTFB.
-- `After-first-body ms` có thể lớn ở `/slow-body` vì server chờ giữa hai phần.
-- `System.nanoTime()` phù hợp đo **elapsed duration** trong một process; đừng dùng `System.currentTimeMillis()` để suy các mốc với clock có thể bị chỉnh.
-- Client gửi GET local, không có auth/TLS/proxy. Với server thật, kết quả còn phụ thuộc network, pool/reuse, HTTP version, streaming và backpressure.
+- `Headers ms` is time at the **Java HTTP client layer** until `send(..., ofInputStream())` returns with final response metadata. It approximates “response headers available”, **not exact raw network TTFB like packet-level tools**.
+- `First body ms` shows when the read loop obtained the first content byte, distinct from the first response header byte. If a response semantically **has no body**, the first `read()` returns `-1`; that timestamp then marks EOF detection rather than an actual body byte.
+- `Read-complete ms` includes the time the **application consumes the stream to EOF**, not just handshake/TTFB.
+- `After-first-body ms` can be large on `/slow-body` because the server pauses between the two chunks.
+- `System.nanoTime()` is suited for measuring **elapsed duration** within one process; do not use `System.currentTimeMillis()` since wall clocks can be adjusted.
+- The client sends a local GET with no auth/TLS/proxy. With real servers, results also depend on network, pool/reuse, HTTP version, streaming, and backpressure.
 
-**Về timeout:** `connectTimeout` chỉ điều khiển một phạm vi của thiết lập kết nối theo API Java; với connection reuse nó có thể không được dùng cho request. `HttpRequest.timeout` không nên bị hiểu như bảo đảm mọi vòng đọc `InputStream` sau khi `HttpResponse` đã được trả đều nằm trong một overall deadline do ứng dụng yêu cầu. Với body stream lớn/lâu, cần thêm giới hạn đọc/cancellation/deadline ở tầng ứng dụng nếu cần.
+**Regarding timeouts:** `connectTimeout` governs only a scope of connection setup per the Java API; on connection reuse it may not apply to the request. `HttpRequest.timeout` should not be assumed to cover every `InputStream` read loop after `HttpResponse` is returned under an application-wide overall deadline. For large/long-running body streams, add application-level read limits/cancellation/deadlines if needed.
 
-### 10.2. Đo sai vì chỉ dùng `ofString()`
+### 10.2. Mis-measuring by using only `ofString()`
 
-Nếu dùng:
+If using:
 
 ```java
 long begin = System.nanoTime();
@@ -841,46 +845,46 @@ HttpResponse<String> response = client.send(
 long elapsedMs = (System.nanoTime() - begin) / 1_000_000;
 ```
 
-`elapsedMs` thường phản ánh toàn bộ quá trình `send()` hoàn tất với **body đã được nhận/giải mã theo handler**; nó **không cho biết riêng TTFB**. Có thể dùng đo độ trễ caller nhìn thấy, nhưng muốn tách response headers/body phải dùng handler, instrumentation hoặc tool phù hợp.
+`elapsedMs` generally reflects the entire `send()` finishing with the **body received/decoded per handler**; it **does not isolate TTFB**. It works for measuring caller-observed latency, while separating response headers/body requires an appropriate handler, instrumentation, or tool.
 
-### 10.3. Streaming response và giải phóng tài nguyên
+### 10.3. Streaming responses and releasing resources
 
-Với `BodyHandlers.ofInputStream()`, luôn tiêu thụ hoặc đóng body stream đúng cách. Nếu bỏ stream sau khi chỉ đọc headers:
+With `BodyHandlers.ofInputStream()`, always consume or close the body stream properly. Dropping the stream after reading only headers:
 
-- HTTP/1.1 connection có thể không đủ điều kiện để reuse vì body response cũ còn lại.
-- HTTP/2 có thể reset riêng stream theo library, nhưng connection/stream resources vẫn cần giải phóng.
-- Pool có thể bị giữ slot, làm các requests tiếp theo chậm dù không có TCP connect mới.
+- May render an HTTP/1.1 connection ineligible for reuse because old response bytes remain.
+- Under HTTP/2 may reset that stream per library behavior, yet connection/stream resources still require cleanup.
+- Can hold pool slots, slowing subsequent requests even with zero new TCP connects.
 
-**Response status `200` không tự động chứng minh `InputStream` đã kết thúc.** Việc cố đọc tới EOF mà gặp lỗi phải được báo là failure của transfer, không ghi nhận thành công chỉ từ status.
+**Response status `200` does not automatically prove `InputStream` reached the end.** Failing while reading to EOF must be reported as a transfer failure, never logged as success solely from the status.
 
-## 11. Browser DevTools và server tracing: hai góc nhìn bổ sung
+## 11. Browser DevTools and server tracing: two complementary perspectives
 
-### 11.1. Đọc waterfall trong browser
+### 11.1. Reading a browser waterfall
 
-Trong trình duyệt, mở tab **Network**, chọn request và xem **Timing**. Các mục thường gặp có thể gồm:
+In a browser, open the **Network** tab, select a request, and inspect **Timing**. Common items include:
 
-- **Queueing/Stalled:** chờ scheduler hoặc socket/stream capacity.
-- **DNS lookup:** phân giải tên khi cần.
-- **Initial connection / Connecting:** thiết lập kết nối transport.
-- **SSL/TLS:** thiết lập bảo mật khi có.
-- **Request sent:** thời gian truyền request ra đường mạng.
-- **Waiting / TTFB:** thời gian chờ response theo định nghĩa browser.
-- **Content Download:** phần tải response sau khi bắt đầu nhận.
+- **Queueing/Stalled:** waiting for scheduler or socket/stream capacity.
+- **DNS lookup:** name resolution when needed.
+- **Initial connection / Connecting:** establishing transport connection.
+- **SSL/TLS:** setting up security when applicable.
+- **Request sent:** time transmitting the request onto the network.
+- **Waiting / TTFB:** waiting for response per browser definition.
+- **Content Download:** downloading the response after initial receipt.
 
-Tên mục, cách nhóm và phạm vi tính **khác giữa các browser/phiên bản**. Ví dụ HTTP/2/3 multiplexing có thể khiến một vài giai đoạn không xuất hiện như TCP mới; cache hit hoặc service worker có thể khiến request không đi ra origin; preload và redirect thêm sự kiện.
+Labels, grouping, and calculation scopes **differ across browsers/versions**. For example, HTTP/2/3 multiplexing may omit separate TCP connect phases; cache hits or service workers can avoid hitting the origin; preloads and redirects add events.
 
-**Điều cần hỏi trước khi kết luận:**
+**Questions to ask before concluding:**
 
-1. Dữ liệu có phải trả từ **memory/disk cache hoặc service worker** không?
-2. Đang nhìn một URL cuối hay **cả redirect chain**?
-3. HTTP version là gì? Connection có được reuse không?
-4. TTFB được browser hiển thị dưới mục nào, từ mốc nào?
-5. Content Download có tương xứng kích thước transfer và tốc độ network không?
-6. Có lỗi stream, HTTP status hoặc chặn bởi browser/security policy không?
+1. Was the data served from **memory/disk cache or a service worker**?
+2. Are you looking at one final URL or the **entire redirect chain**?
+3. Which HTTP version was used? Was the connection reused?
+4. Under which label and from which start mark does the browser compute TTFB?
+5. Is Content Download proportional to transfer size and network speed?
+6. Were there stream errors, HTTP statuses, or blocks from browser/security policies?
 
-### 11.2. Resource Timing của browser và quyền riêng tư
+### 11.2. Browser Resource Timing and privacy
 
-Browser có các APIs như **Performance Resource Timing** để cung cấp mốc mạng của tài nguyên. Có thể gặp những tên như:
+Browsers expose APIs such as **Performance Resource Timing** providing network milestones for resources. Names you may encounter:
 
 ```text
 domainLookupStart / domainLookupEnd
@@ -891,21 +895,21 @@ responseStart
 responseEnd
 ```
 
-Các mốc này có ngữ nghĩa và giới hạn riêng; **nếu resource lấy từ cross-origin** mà không có quyền truy cập timing thích hợp, trình duyệt có thể ẩn/hạn chế một số chi tiết theo chính sách bảo mật. Khi cần công bố timing liên origin hợp lệ, hệ thống có thể dùng response header `Timing-Allow-Origin` theo chính sách, nhưng không được lạm dụng để phơi thông tin nhạy cảm.
+These timestamps have specific semantics and restrictions; **if a resource comes from cross-origin** without proper timing access permission, the browser may hide/restrict details per security policy. To allow valid cross-origin timing exposure, systems can use the `Timing-Allow-Origin` response header per policy, without overexposing sensitive info.
 
-`responseEnd` trong Resource Timing thường là mốc cuối theo định nghĩa browser, **không phải thời điểm JavaScript parse/validate JSON xong**. Nếu đang đo UX sau khi render DOM hoặc load ảnh, cần thêm instrumentation ở tầng ứng dụng.
+`responseEnd` in Resource Timing is usually the browser-defined end mark, **not when JavaScript finished parsing/validating JSON**. If measuring UX after DOM rendering or image decoding, add application-layer instrumentation.
 
-### 11.3. `Server-Timing` và tracing phân tán
+### 11.3. `Server-Timing` and distributed tracing
 
-Một server/gateway có thể công bố header minh họa:
+A server/gateway may expose an illustrative header:
 
 ```http
 Server-Timing: db;dur=42, app;dur=78
 ```
 
-Ý nghĩa có thể là server ghi nhận `db` khoảng 42 ms, `app` khoảng 78 ms theo instrumentation của nó. Đây **không phải số đo tự động bắt buộc** của mọi server, cũng không phải bằng chứng mật mã về thời lượng thật. Các spans `app`/`db` có thể **chồng lấp**, nên không cộng `42 + 78` nếu chưa biết cách đo.
+This may mean the server recorded ~42 ms for `db` and ~78 ms for `app` per its instrumentation. It is **not an automatic mandatory metric** on all servers, nor cryptographic proof of true durations. `app`/`db` spans may **overlap**, so do not add `42 + 78` without knowing how they were measured.
 
-Dùng distributed tracing/log qua các hops giúp tách:
+Distributed tracing/logging across hops separates:
 
 ```text
 Client:   DNS → TCP/TLS → request upload → TTFB → body complete
@@ -914,62 +918,63 @@ Gateway:  request queue → app call → upstream headers/body
 App:      auth → controller → DB → serialize → first response write
 ```
 
-Kết hợp các mốc đúng nguồn sẽ cho biết chậm ở **network/connection**, **proxy/queue**, **server computation**, hay **body transmission**. Request ID/trace ID cần qua trust boundary thích hợp và không nên chứa token hoặc dữ liệu cá nhân.
-## 12. Chẩn đoán theo mẫu chỉ số: chậm ở đâu?
+Combining milestones from proper sources shows whether slowness sits in **network/connection**, **proxy/queuing**, **server computation**, or **body transmission**. Request IDs/trace IDs must respect trust boundaries and never embed tokens or personal data.
 
-Hãy quan sát các phép đo **giả định** sau từ những GET đơn giản, không follow redirect, có body hữu hạn và cùng kiểu công cụ đo. Đơn vị là **giây**, mỗi cột là **mốc tích lũy**.
+## 12. Diagnosing by metric patterns: where is the slowness?
 
-| Tình huống | DNS | Connect | TLS | Pretransfer | TTFB | Total | Đầu mối ưu tiên |
+Inspect the following **hypothetical** measurements from simple GETs without following redirects, with finite bodies and identical tooling. Units are **seconds**, and each column is a **cumulative milestone**.
+
+| Scenario | DNS | Connect | TLS | Pretransfer | TTFB | Total | Primary clue |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| **A. Connect chậm** | 0,150 | 1,200 | 1,260 | 1,280 | 1,400 | 1,550 | Kiểm tra transport/network/đích/proxy. |
-| **B. Chờ byte đầu lâu** | 0,010 | 0,045 | 0,085 | 0,090 | 3,250 | 3,400 | Request upload, proxy queue, server/downstream. |
-| **C. Body tải lâu** | 0,010 | 0,045 | 0,080 | 0,085 | 0,150 | 7,000 | Size, throughput, streaming/backpressure. |
-| **D. Reuse connection** | 0,000 | 0,000 | 0,000 | 0,005 | 0,250 | 0,310 | Không có handshake mới; xem chờ request/processing. |
+| **A. Slow connect** | 0.150 | 1.200 | 1.260 | 1.280 | 1.400 | 1.550 | Check transport/network/target/proxy. |
+| **B. Long wait for first byte** | 0.010 | 0.045 | 0.085 | 0.090 | 3.250 | 3.400 | Request upload, proxy queue, server/downstream. |
+| **C. Slow body download** | 0.010 | 0.045 | 0.080 | 0.085 | 0.150 | 7.000 | Size, throughput, streaming/backpressure. |
+| **D. Connection reuse** | 0.000 | 0.000 | 0.000 | 0.005 | 0.250 | 0.310 | No new handshake; check request wait/processing. |
 
-Giả định phép đo bắt đầu cùng mốc t0 và các giá trị tuân theo thứ tự tích lũy. Các số 0 ở tình huống D chỉ **không có pha mới được ghi nhận theo công cụ**, không phải bằng chứng truyền mạng có thời gian 0.
+Assume measurements start at the same t0 and follow cumulative ordering. Zeros in scenario D merely reflect **no new phase recorded by the tool**, not physical zero-time network transmission.
 
-### 12.1. Tình huống A — Connect chậm
+### 12.1. Scenario A — Slow connect
 
-`time_connect − time_namelookup = 1,200 − 0,150 = 1,050 s`. Một giây chủ yếu nằm **sau DNS và trước khi connection sẵn sàng**. Kiểm tra:
+`time_connect − time_namelookup = 1.200 − 0.150 = 1.050 s`. Over one second lies **after DNS and before the connection is ready**. Check:
 
-- Địa chỉ/route và IPv4/IPv6 fallback.
-- RTT/packet loss, firewall, SYN retransmission hoặc proxy endpoint.
-- Server/listener capacity và NAT/middlebox.
-- Connection pool có thể reuse được không.
+- Addresses/routes and IPv4/IPv6 fallback.
+- RTT/packet loss, firewalls, SYN retransmissions, or proxy endpoint.
+- Server/listener capacity and NAT/middleboxes.
+- Whether a connection pool can reuse connections.
 
-Đừng lập tức tối ưu SQL query chỉ vì tổng latency cao; request còn chưa tới pha backend processing khi connection chưa hoàn tất.
+Do not rush to optimize SQL queries just because total latency is high; the request had not even reached backend processing while the connection was still opening.
 
-### 12.2. Tình huống B — Chờ byte đầu lâu
+### 12.2. Scenario B — Long wait for first byte
 
-`TTFB − Pretransfer = 3,250 − 0,090 = 3,160 s`. Đoạn này có thể chứa upload request và toàn bộ hành trình proxy/server trước response. Kiểm tra:
+`TTFB − Pretransfer = 3.250 − 0.090 = 3.160 s`. This span can contain request upload and the entire proxy/server path before the response. Check:
 
-- Client đang gửi method/body gì? Có upload lớn hoặc `Expect: 100-continue` không?
-- Edge/gateway có buffer body, rate limit, queue hoặc retry upstream không?
-- Handler vào lúc nào, DB query/downstream chậm ra sao?
-- Có 1xx Early Hints khiến phép đo first byte của công cụ khác mốc final response không?
-- Response được tạo từ origin hay cache/middleware?
+- What method/body is the client sending? Is there a large upload or `Expect: 100-continue`?
+- Is the edge/gateway buffering the body, rate limiting, queuing, or retrying upstream?
+- When did the handler start; how slow were DB queries/downstream calls?
+- Did `1xx` Early Hints make the tool's first-byte milestone differ from final response?
+- Did the response come from the origin or a cache/middleware?
 
-**Không đặt tên 3,160 s là “database time”** nếu chưa có trace chứng minh.
+**Never label 3.160 s as “database time”** without traces proving it.
 
-### 12.3. Tình huống C — Download chậm
+### 12.3. Scenario C — Slow download
 
-`Total − TTFB = 7,000 − 0,150 = 6,850 s`. TTFB tốt nhưng body đến chậm. Kiểm tra:
+`Total − TTFB = 7.000 − 0.150 = 6.850 s`. TTFB is fast yet the body arrives slowly. Check:
 
-- `Content-Length`, `Content-Encoding`, `size_download` và kích thước sau giải nén.
-- Throughput, TCP/QUIC packet loss và flow control.
-- Server có stream database/file theo nhiều phần không?
-- Proxy/client có chậm đọc hoặc buffer không?
-- Có response bị cắt, timeout hoặc lỗi parser cuối body không?
+- `Content-Length`, `Content-Encoding`, `size_download`, and decompressed size.
+- Throughput, TCP/QUIC packet loss, and flow control.
+- Is the server streaming a database/file in many chunks?
+- Is the proxy/client reading slowly or buffering?
+- Was there a truncated response, timeout, or parser error at the end of the body?
 
-Với file lớn, cân nhắc pagination, Range/resume, streaming và caching theo hợp đồng API; tối ưu TTFB riêng chưa chắc cải thiện thời gian người dùng có file hoàn chỉnh.
+For large files, consider pagination, Range/resume, streaming, and caching per API contract; optimizing TTFB alone may barely improve when users receive the complete file.
 
-### 12.4. Tình huống D — Không có connect mới nhưng TTFB vẫn cao
+### 12.4. Scenario D — No new connect, yet TTFB remains high
 
-Client dùng một persistent HTTP/2/QUIC connection đã mở. `time_connect` gần 0 **không có nghĩa mọi request tức thời**: nó còn có thể chờ stream slot, upload, proxy, server processing hoặc network response. Cần tách **connection reuse** khỏi **application/service latency**.
+The client uses an already-open persistent HTTP/2/QUIC connection. Near-zero `time_connect` **does not make every request instant**: it can still wait for stream slots, upload, proxies, server processing, or network response. Separate **connection reuse** from **application/service latency**.
 
-### 12.5. Status đến nhanh nhưng transfer lỗi giữa chừng
+### 12.5. Status arrives quickly, yet transfer fails mid-way
 
-Log minh họa:
+Illustrative log:
 
 ```text
 ttfb=0.120 s
@@ -979,87 +984,87 @@ received_bytes=400000
 read_error=connection reset
 ```
 
-**TTFB tốt không làm response hoàn chỉnh.** Trạng thái đo đúng là “đã nhận headers + một phần body”, không phải “GET thành công trong 120 ms”. Nếu dùng `GET Range` để tải tiếp, cần kiểm tra `206 Partial Content`, `Content-Range` và validator `ETag`/`If-Range` khi cần giữ cùng phiên bản representation.
+**Good TTFB does not make a response complete.** The accurate state is “received headers + partial body”, not “GET succeeded in 120 ms”. If using `GET Range` to resume, check `206 Partial Content`, `Content-Range`, and validators like `ETag`/`If-Range` to stay on the same representation version.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-### Câu 1. `time_connect=0,04` và `time_starttransfer=0,40`, vậy server mất đúng 0,36 giây xử lý?
+### Question 1. `time_connect=0.04` and `time_starttransfer=0.40`, so did the server spend exactly 0.36 seconds processing?
 
-**Không.** Hiệu số chứa TLS nếu còn, chuẩn bị/gửi request, network/proxy và server queue/processing. Cần dùng mốc `time_pretransfer`, upload metrics và server tracing để chia nhỏ.
+**No.** That difference also contains TLS if used, request prep/sending, network/proxy transit, and server queuing/processing. Use `time_pretransfer`, upload metrics, and server tracing to break it down.
 
-### Câu 2. Tổng thời gian bằng `time_connect + time_starttransfer + time_total`?
+### Question 2. Does total time equal `time_connect + time_starttransfer + time_total`?
 
-**Không.** Chúng là các **mốc tích lũy** từ đầu transfer theo công cụ. Tổng đã nằm ở `time_total`, không cộng thêm những mốc trước.
+**No.** They are **cumulative milestones** from transfer start per the tool. Total is already `time_total`; do not add earlier milestones on top of it.
 
-### Câu 3. HTTP/2 request sau không có TCP handshake mới, vậy `time_connect` bắt buộc bằng 0 và TTFB cũng bằng 0?
+### Question 3. A subsequent HTTP/2 request has no new TCP handshake, so must `time_connect` be 0 and TTFB also be 0?
 
-**Không.** Không có connection mới thường làm connect phase không được thực hiện, nhưng việc công cụ báo 0 còn tùy cách đo. TTFB vẫn bao gồm những pha request/response còn lại.
+**No.** Having no new connection skips the connect phase, though whether the tool prints 0 depends on how it measures. TTFB still includes the remaining request/response phases.
 
-### Câu 4. `TTFB=100 ms` và `total=5 s` chứng minh backend xử lý lâu?
+### Question 4. Does `TTFB=100 ms` and `total=5 s` prove the backend processed slowly?
 
-**Không.** Backend có thể trả headers nhanh nhưng body lớn hoặc streaming chậm. Cần đo content transfer, size, flow control, client read speed và server write timeline.
+**No.** The backend could have returned headers quickly while the body was large or streamed slowly. Measure content transfer, size, flow control, client read speed, and server write timeline.
 
-### Câu 5. Với `204 No Content`, client nên chờ số byte body như GET có `Content-Type`?
+### Question 5. With `204 No Content`, should the client wait for body bytes like a GET with `Content-Type`?
 
-**Không.** `204` không có HTTP message content. Đọc/parse body như JSON sẽ sai ngữ nghĩa; các status `HEAD`/`304` cũng có quy tắc không gửi response content.
+**No.** `204` has no HTTP message content. Attempting to read/parse a JSON body is semantically wrong; `HEAD`/`304` also have rules against sending response content.
 
-### Câu 6. `curl -L` theo ba redirects, chỉ số `time_total` chắc chắn là thời gian xử lý của origin cuối?
+### Question 6. `curl -L` followed three redirects; is `time_total` definitely only the final origin's processing time?
 
-**Không.** Một operation có redirect chain bao gồm các exchanges trước, và có thể thêm DNS/connect/TLS. Cần xem `num_redirects`, URL cuối và đo riêng từng bước nếu cần.
+**No.** An operation with a redirect chain includes earlier exchanges and possibly extra DNS/connect/TLS. Inspect `num_redirects`, the final URL, and measure individual hops if needed.
 
-### Câu 7. Browser DevTools không hiển thị DNS/connect; có chắc network layer không chạy?
+### Question 7. Browser DevTools shows no DNS/connect; does that prove the network layer didn't run?
 
-**Không.** Request có thể reuse connection, lấy từ cache/service worker, hoặc browser ẩn/gộp một số pha. Đọc cache/transport/connection metadata trước khi kết luận.
+**No.** The request may have reused a connection, hit cache/service worker, or the browser omitted/grouped phases. Inspect cache/transport/connection metadata first.
 
-### Câu 8. `BodyHandlers.ofInputStream()` trả response object, có nghĩa Java client đã đọc hết body?
+### Question 8. `BodyHandlers.ofInputStream()` returned the response object; does that mean the Java client read the full body?
 
-**Không.** Nó có thể trả sau response headers; caller còn phải đọc tới EOF hoặc đóng/cancel stream đúng cách. Đo mỗi `send()` sẽ thiếu thời gian body nếu chưa đọc.
+**No.** It can return once response headers arrive; the caller must still read to EOF or close/cancel the stream properly. Timing only `send()` misses body transfer time if the stream isn't read.
 
-### Câu 9. Server gửi `103 Early Hints` rồi chờ 800 ms mới gửi `200`. TTFB nào là đúng?
+### Question 9. Server sends `103 Early Hints`, then waits 800 ms before sending `200`. Which TTFB is “right”?
 
-**Phụ thuộc định nghĩa phép đo.** Một công cụ nhìn byte response sớm có thể ghi nhận `103`; một HTTP-level metric khác có thể đo tới final response. Khi báo cáo, nói rõ đang đo **first informational response** hay **final headers**.
+**Depends on the measurement definition.** A tool watching early response bytes may record `103`; an HTTP-level metric may measure up to the final response. When reporting, state clearly whether you measured **first informational response** or **final headers**.
 
-### Câu 10. Client POST tạo thanh toán, nhận headers rồi body bị cắt. Có thể retry POST vô điều kiện vì transfer không hoàn tất?
+### Question 10. Client POSTs to create a payment, gets headers, then the body drops. Can it unconditionally retry POST since transfer failed?
 
-**Không.** Server có thể đã xử lý thanh toán. Retry cần idempotency mechanism được server hỗ trợ hoặc cách tra trạng thái, cùng retry budget/deadline phù hợp.
+**No.** The server may already have processed the payment. Retrying requires a server-supported idempotency mechanism or status lookup, along with a retry budget/deadline.
 
-### Câu 11. `Content-Length` bằng 2.000 nhưng JSON sau giải nén dài 8.000 byte. Có chắc response sai?
+### Question 11. `Content-Length` is 2,000 while decompressed JSON is 8,000 bytes. Is the response definitely broken?
 
-**Không.** Nếu `Content-Encoding: gzip`, byte count trên đường truyền có thể là **2.000 byte đã nén**; JSON giải nén có thể là 8.000 byte. Cần so metadata theo đúng tầng dữ liệu.
+**No.** With `Content-Encoding: gzip`, wire byte count can be **2,000 compressed bytes**, while decompressed JSON is 8,000 bytes. Compare metadata at the matching data layer.
 
-### Câu 12. HTTP/3 không có TCP; có nên coi phép đo `time_connect` là lỗi không hợp lệ?
+### Question 12. HTTP/3 has no TCP; should a `time_connect` metric be dismissed as invalid?
 
-**Không.** Các công cụ có thể vẫn công bố mốc connect ở tầng transport của chúng, nhưng với QUIC phải diễn giải theo QUIC/UDP và implementation, không tự gọi đó là TCP SYN handshake.
+**No.** Tools may still report a connect milestone for their transport layer, but for QUIC interpret it per QUIC/UDP and tool implementation rather than calling it a TCP SYN handshake.
 
-## 14. Checklist khi phân tích latency API
+## 14. Checklist when analyzing API latency
 
-Trước khi đặt giả thuyết “server chậm”, hãy ghi nhận các yếu tố sau:
+Before blaming “slow server”, record the following factors:
 
-1. **Điểm bắt đầu/kết thúc:** đang đo request của browser, client library, proxy upstream, server handler hay tổng ứng dụng?
-2. **URL và method:** origin là gì, có proxy, upload request body lớn, redirect hay service worker không?
-3. **HTTP version:** HTTP/1.1, HTTP/2 hay HTTP/3; connection mới hay reuse?
-4. **Phân đoạn kết nối:** DNS, TCP/QUIC, TLS/ALPN, chờ connection pool; có timeout hoặc retry mở connection không?
-5. **TTFB:** định nghĩa first byte hay final headers? Có `100`/`103`? Bao nhiêu thời gian có thể thuộc upload/proxy/server?
-6. **Server timeline:** edge/gateway queue, handler, DB, downstream, lúc flush headers và lúc kết thúc body?
-7. **Response content:** `Content-Type`, `Content-Encoding`, `Content-Length`, `Transfer-Encoding`/stream end, status và body size?
-8. **Tải xong hay mới nhận headers:** client đã đọc hết body, giải nén/parse xong chưa? Có truncated response/reset/exception không?
-9. **Cache/redirect:** cache hit/miss/revalidated và số redirect hops là bao nhiêu? Có request nào không tới origin?
-10. **Timeout policy:** connect, response-header, idle-read, overall deadline có khác nhau không? Timeout xảy ra ở client hay proxy?
-11. **Retry và idempotency:** request thay đổi trạng thái có thể đã được server xử lý dù client timeout không?
-12. **Khả năng so sánh:** hai mẫu có cùng endpoint, body size, Accept/Encoding, cache state, HTTP version, network và concurrency tương đương không?
+1. **Start/end points:** are you measuring browser, client library, proxy upstream, server handler, or total app time?
+2. **URL and method:** what is the origin; are there proxies, large request body uploads, redirects, or service workers?
+3. **HTTP version:** HTTP/1.1, HTTP/2, or HTTP/3; new connection or reused?
+4. **Connection breakdown:** DNS, TCP/QUIC, TLS/ALPN, pool wait; any timeouts or connection retries?
+5. **TTFB:** defined at first byte or final headers? Any `100`/`103`? How much belongs to upload/proxy/server?
+6. **Server timeline:** edge/gateway queue, handler, DB, downstream, header flush time, and body completion time?
+7. **Response content:** `Content-Type`, `Content-Encoding`, `Content-Length`, `Transfer-Encoding`/stream end, status, and body size?
+8. **Download complete vs. headers only:** did client read full body and finish decompressing/parsing; any truncated response/reset/exception?
+9. **Caching/redirects:** cache hit/miss/revalidated and redirect hop count? Did some requests skip the origin?
+10. **Timeout policies:** do connect, response-header, idle-read, and overall deadline differ? Did timeout happen at client or proxy?
+11. **Retries and idempotency:** could a state-changing request have been processed by the server despite a client timeout?
+12. **Comparability:** do two samples match on endpoint, body size, Accept/Encoding, cache state, HTTP version, network, and concurrency?
 
-**Kết luận chẩn đoán cần nói rõ pha:** “Connect chậm khoảng 1 giây khi mở TCP tới proxy” chính xác và có thể hành động hơn “API chậm”; “TTFB thấp nhưng tải body mất 6 giây” khác hoàn toàn “backend mất 6 giây mới trả headers”.
+**Diagnostic conclusions should name the exact phase:** “Connect took ~1 second opening TCP to the proxy” is accurate and actionable compared to “API is slow”; “low TTFB yet body download took 6 seconds” is completely different from “backend took 6 seconds to return headers”.
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-- **Connection time** liên quan thiết lập transport tới endpoint; **TLS handshake** là một mốc riêng với HTTPS/TCP, còn HTTP/3 dùng QUIC/TLS 1.3 tích hợp.
-- **TTFB đo lúc response bắt đầu đến client theo công cụ**, thường gồm connection, gửi request, proxy/network và server processing; **không phải chỉ database hoặc controller latency**.
-- **Time to content completion** là lúc body kết thúc đúng framing; với HTTP/1.1 là byte length/chunked/EOF theo quy tắc, HTTP/2 là `END_STREAM` và HTTP/3 là QUIC FIN.
-- **Total time gồm các mốc trước đó**, nên không cộng `time_connect`, `time_starttransfer` và `time_total` với nhau.
-- **Body handler ảnh hưởng mốc hoàn tất:** `ofInputStream()` có thể trả khi headers tới, trong khi caller vẫn phải đọc stream. Status `200` không bảo đảm file đã tải đủ.
-- **Connection reuse, multiplexing, proxy, cache và redirect** thay đổi cách đo. Cache hit có thể bỏ qua origin; HTTP/2/3 request mới có thể không cần handshake mới.
-- **Content size, gzip/br, streaming và backpressure** quyết định phần lớn thời gian sau first byte. Một SSE stream có thể chủ đích không có thời điểm “hết body” trong khi đang hoạt động.
-- **Lỗi truyền tải và HTTP status khác nhau.** Client có thể không có HTTP status khi timeout, hoặc đã nhận `200` nhưng body bị cắt. Với POST, không retry mù quáng.
-- **Đo đúng mốc, đúng hop và đúng định nghĩa công cụ** trước khi tối ưu; sử dụng `curl`, Java instrumentation, DevTools và distributed traces để tìm pha chậm thực sự.
+- **Connection time** reflects transport setup to the endpoint; the **TLS handshake** is a separate milestone on HTTPS/TCP, while HTTP/3 integrates TLS 1.3 inside QUIC.
+- **TTFB measures when the response begins arriving at the client per the tool**, often including connection, request upload, proxy/network, and server processing; **it is not solely database or controller latency**.
+- **Time to content completion** is when the body ends per framing; in HTTP/1.1 by byte length/chunked/EOF per rules, in HTTP/2 by `END_STREAM`, and in HTTP/3 by QUIC FIN.
+- **Total time encompasses earlier milestones**, so never add `time_connect`, `time_starttransfer`, and `time_total` together.
+- **Body handlers shape completion timing:** `ofInputStream()` can return when headers arrive while the caller still must read the stream. Status `200` does not guarantee a complete file.
+- **Connection reuse, multiplexing, proxies, caching, and redirects** alter measurements. Cache hits can bypass the origin; new HTTP/2/3 requests may need no new handshakes.
+- **Content size, gzip/br, streaming, and backpressure** dominate post-first-byte duration. An SSE stream may intentionally have no “end of body” while active.
+- **Transport errors and HTTP statuses differ.** A client may get no HTTP status on timeout, or receive `200` with a truncated body. For POST, never retry blindly.
+- **Measure the exact milestone, hop, and tool definition** before optimizing; use `curl`, Java instrumentation, DevTools, and distributed traces to locate the true slow phase.
 
-Khi phân biệt được **thời gian mở kết nối**, **thời gian tới phản hồi đầu tiên** và **thời gian nhận hết nội dung**, bạn có thể giải thích một request chậm là do network setup, queue/server processing, truyền body hay chính cách client xử lý response — thay vì gom mọi độ trễ thành một con số “API response time” thiếu ngữ cảnh.
+Once you separate **connection setup time**, **time to first response**, and **time to finish receiving content**, you can explain whether a slow request comes from network setup, queuing/server processing, body transfer, or how the client consumes responses — instead of lumping every delay into a contextless “API response time” number.

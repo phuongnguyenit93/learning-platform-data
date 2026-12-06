@@ -1,44 +1,44 @@
-# LifecycleAwareSessionManager và lịch gia hạn nền
+# LifecycleAwareSessionManager and Background Renewal Scheduling
 
-Trong **SPRING_VAULT**, ứng dụng Java truy cập HashiCorp Vault qua `VaultTemplate`/`VaultOperations` để đọc KV secrets, mã hóa hoặc giải mã bằng Transit và sử dụng PKI. Mỗi request cần một Vault token có hiệu lực và đủ policy. Nhưng token không tồn tại mãi: nó có TTL, có thể được gia hạn, bị revoke hoặc cần cấp lại qua phương thức xác thực theo workload. Một ứng dụng vẫn đang chạy và bean `VaultTemplate` vẫn tồn tại không có nghĩa token còn dùng được.
+In **SPRING_VAULT**, Java applications access HashiCorp Vault via `VaultTemplate`/`VaultOperations` to read KV secrets, encrypt or decrypt using Transit, and use PKI. Every request needs a valid Vault token with sufficient policies. However, tokens do not last forever: they have a TTL, can be renewed, revoked, or reissued through workload authentication. The fact that an application is still running and the `VaultTemplate` bean still exists does not mean the token is still usable.
 
-Bài thuộc chương **Phiên và vòng đời token**, tập trung vào **`LifecycleAwareSessionManager`** của Spring Vault và cách cơ chế này phối hợp với **`TaskScheduler`** để lên lịch xử lý token ở nền. Sau bài học, bạn có thể giải thích vòng đời một phiên Vault, phân biệt renew với login lại, đánh giá giới hạn TTL, cấu hình quyền sở hữu scheduler, xử lý lỗi và thiết kế kiểm thử tích hợp.
+This lesson belongs to the **Sessions and Token Lifecycle** chapter and focuses on Spring Vault's **`LifecycleAwareSessionManager`** and how it coordinates with **`TaskScheduler`** to schedule background token handling. After this lesson, you will be able to explain the lifecycle of a Vault session, distinguish renewal from re-login, evaluate TTL constraints, configure scheduler ownership, handle errors, and design integration tests.
 
-> Các class, khả năng gia hạn và thời điểm callback cụ thể có thể khác giữa các phiên bản Spring Vault. Ví dụ mô tả trách nhiệm và cách tổ chức thực tế; khi viết cấu hình sản xuất, đối chiếu constructor và auto-configuration của đúng phiên bản dependency đang dùng.
+> Specific classes, renewal capabilities, and callback timing can vary across Spring Vault versions. Examples describe practical responsibilities and organization; when writing production configuration, verify the constructors and auto-configuration of your exact dependency version.
 
-## 1. Các thành phần và trách nhiệm
+## 1. Components and responsibilities
 
-| Thành phần | Trách nhiệm | Điều **không** nên mặc định |
+| Component | Responsibility | What you should **not** assume |
 | --- | --- | --- |
-| `ClientAuthentication` | Lấy token từ Vault bằng phương thức xác thực đã chọn, như Kubernetes, AppRole, cloud IAM hoặc token đã cấp sẵn | Không phải mọi phương thức đều tự đổi credential ban đầu khi hết hạn |
-| `SessionManager` | Cung cấp `VaultToken` cho các yêu cầu Vault; giao diện thường dùng là `getSessionToken()` | Không phải mọi implementation đều gia hạn token |
-| `LifecycleAwareSessionManager` | Quản lý phiên có vòng đời, phối hợp login, gia hạn token hoặc xử lý phiên hết hiệu lực khi điều kiện cho phép | Không bảo đảm mọi token được Vault cho renew hay mọi lỗi đều tự phục hồi |
-| `TaskScheduler` | Thực thi tác vụ theo lịch; được session manager dùng để xử lý mốc thời gian token | Scheduler sống không chứng minh tác vụ renew thành công |
-| `VaultTemplate` / `VaultOperations` | Gọi Vault API cho KV/Transit/PKI bằng token được session manager cung cấp | Không là nơi duy nhất quyết định TTL, policy hoặc secret rotation |
-| **Vault auth backend + token store** | Phát token, xác định `renewable`, TTL, max TTL và policy; có thể từ chối renew/revoke | Spring không thể ép Vault gia hạn một token không đủ điều kiện |
-| `SecretLeaseContainer` (khi được cấu hình) | Theo dõi và xử lý lease của secret động riêng biệt | Không thay thế session manager trong việc quản lý Vault token |
+| `ClientAuthentication` | Obtains a token from Vault via the chosen auth method, such as Kubernetes, AppRole, cloud IAM, or a pre-issued token | Not every method automatically refreshes initial credentials on expiration |
+| `SessionManager` | Supplies `VaultToken` for Vault requests; typical interface method is `getSessionToken()` | Not every implementation renews tokens |
+| `LifecycleAwareSessionManager` | Manages a lifecycle-aware session, coordinating login, token renewal, or handling expired sessions when conditions allow | Does not guarantee every token is renewable by Vault or that every error self-recovers |
+| `TaskScheduler` | Executes scheduled tasks; used by the session manager to handle token timing milestones | A live scheduler does not prove renewal tasks succeeded |
+| `VaultTemplate` / `VaultOperations` | Calls Vault APIs for KV/Transit/PKI using the token supplied by the session manager | Not the sole authority deciding TTL, policies, or secret rotation |
+| **Vault auth backend + token store** | Issues tokens, determines `renewable`, TTL, max TTL, and policies; can reject renewals/revocations | Spring cannot force Vault to renew an ineligible token |
+| `SecretLeaseContainer` (when configured) | Tracks and manages leases of dynamic secrets separately | Does not replace the session manager for managing the Vault token |
 
-Đường đi tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart TD
-    A[Service Java] -->|KV / Transit / PKI| B[VaultTemplate]
+    A[Java Service] -->|KV / Transit / PKI| B[VaultTemplate]
     B -->|getSessionToken| C[LifecycleAwareSessionManager]
-    C -->|Login khi cần| D[ClientAuthentication]
+    C -->|Login when needed| D[ClientAuthentication]
     D --> E[Vault auth endpoint]
     E -->|Vault token + TTL| C
-    C -->|Lên lịch| F[TaskScheduler]
-    F -->|Khi đến hạn| C
-    C -->|Renew token nếu được phép| G[Vault token endpoint]
-    C -->|Token hiệu lực| B
+    C -->|Schedules| F[TaskScheduler]
+    F -->|When due| C
+    C -->|Renew token if allowed| G[Vault token endpoint]
+    C -->|Valid token| B
     B --> H[Vault secret engine]
 ```
 
-**Điểm phân biệt:** token là kết quả xác thực và mang quyền truy cập Vault; secret động như database credential hay certificate PKI có **lease hoặc thời hạn riêng**. Gia hạn token không đồng nghĩa gia hạn mọi secret. Một token hợp lệ vẫn có thể bị từ chối đọc KV vì policy thiếu `read`.
+**Key distinction:** the token is the authentication result and carries Vault access permissions; dynamic secrets such as database credentials or PKI certificates have **their own leases or lifetimes**. Renewing a token does not mean renewing every secret. A valid token can still be denied reading KV if its policy lacks `read`.
 
-## 2. Cách một token được cấp, sử dụng và kết thúc
+## 2. How a token is issued, used, and terminated
 
-Một Vault login response có thể chứa thông tin như:
+A Vault login response may contain information like:
 
 ```json
 {
@@ -53,98 +53,98 @@ Một Vault login response có thể chứa thông tin như:
 }
 ```
 
-Ví dụ là **dữ liệu minh họa**, không phải response đầy đủ được bảo đảm cho mọi auth method. `lease_duration: 1800` thường biểu diễn thời hạn **1.800 giây tại thời điểm token được cấp**; thời hạn thực tế tiếp tục giảm theo thời gian. Token có thể có các giới hạn khác như maximum TTL, explicit maximum TTL, period, số lượt dùng hoặc ràng buộc từ auth mount/role.
+This example is **illustrative data**, not a complete response guaranteed for every auth method. `lease_duration: 1800` typically represents a lifetime of **1,800 seconds at the moment the token is issued**; the actual remaining lifetime decreases over time. A token may also have other limits such as maximum TTL, explicit maximum TTL, period, use count, or constraints from the auth mount/role.
 
-Các trạng thái có ý nghĩa khi thiết kế:
+Meaningful states for design:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> CHUA_CO_TOKEN
-    CHUA_CO_TOKEN --> LOGIN: Ứng dụng cần session
-    LOGIN --> HOP_LE: Vault phát token
-    LOGIN --> LOI_LOGIN: Login thất bại
-    HOP_LE --> CHO_GIA_HAN: Có cơ chế nền theo dõi TTL
-    CHO_GIA_HAN --> DANG_GIA_HAN: Đến lịch và token cho phép renew
-    DANG_GIA_HAN --> CHO_GIA_HAN: Renew thành công, cập nhật TTL
-    DANG_GIA_HAN --> CAN_LOGIN_LAI: Token không thể renew / renew thất bại
-    CHO_GIA_HAN --> CAN_LOGIN_LAI: Hết thời hạn hoặc không renewable
-    CAN_LOGIN_LAI --> LOGIN: ClientAuthentication còn dùng được
-    CAN_LOGIN_LAI --> KHONG_SAN_SANG: Không thể xác thực lại
-    LOI_LOGIN --> KHONG_SAN_SANG
-    CHO_GIA_HAN --> DUNG: ApplicationContext shutdown
-    KHONG_SAN_SANG --> LOGIN: Có tín hiệu phục hồi / retry có giới hạn
-    DUNG --> [*]
+    [*] --> NO_TOKEN
+    NO_TOKEN --> LOGIN: Application needs a session
+    LOGIN --> VALID: Vault issues token
+    LOGIN --> LOGIN_ERROR: Login fails
+    VALID --> AWAITING_RENEWAL: Background mechanism tracks TTL
+    AWAITING_RENEWAL --> RENEWING: Scheduled time reached and token allows renew
+    RENEWING --> AWAITING_RENEWAL: Renew succeeds, TTL updated
+    RENEWING --> NEEDS_RELOGIN: Token cannot renew / renew failed
+    AWAITING_RENEWAL --> NEEDS_RELOGIN: Expired or non-renewable
+    NEEDS_RELOGIN --> LOGIN: ClientAuthentication still usable
+    NEEDS_RELOGIN --> NOT_READY: Cannot re-authenticate
+    LOGIN_ERROR --> NOT_READY
+    AWAITING_RENEWAL --> STOPPED: ApplicationContext shutdown
+    NOT_READY --> LOGIN: Recovery signal / bounded retry
+    STOPPED --> [*]
 ```
 
-Sơ đồ trình bày **những chuyển trạng thái cần xử lý** chứ không cam kết đây là trạng thái nội bộ hoặc tên callback của thư viện. Có thể có khoảng thời gian token vẫn hoạt động sau một lần renew thất bại; cũng có thể Vault đã revoke token và mọi request lập tức không còn hợp lệ.
+This diagram illustrates **the state transitions that must be handled**, not a commitment to internal library states or callback names. There may be a window where a token still works after a failed renewal; conversely, Vault may have already revoked the token and all requests immediately become invalid.
 
-### Login, renew và re-login khác nhau ra sao?
+### How do login, renew, and re-login differ?
 
-- **Login**: dùng bằng chứng ban đầu (JWT của Kubernetes, AppRole secret ID, cloud IAM proof…) tại auth endpoint; Vault cấp **token mới**, có thể có policy, TTL và metadata mới.
-- **Renew**: đề nghị Vault kéo dài thời hạn của **token hiện tại**, trong giới hạn và điều kiện Vault cho phép; không tự đổi identity/policy, không vượt giới hạn max TTL.
-- **Re-login**: thực hiện login lại để nhận token **khác** khi token cũ không dùng được hoặc không còn đủ điều kiện gia hạn. Thành công phụ thuộc nguồn credential ban đầu vẫn hợp lệ, role binding đúng và Vault có thể truy cập.
-- **Revoke/expire**: token không còn dùng được; các yêu cầu tiếp theo có thể nhận lỗi xác thực. Revocation còn có thể ảnh hưởng đến secret/lease gắn với token theo cách Vault quản lý token và lease.
+- **Login**: uses initial evidence (Kubernetes JWT, AppRole secret ID, cloud IAM proof, etc.) at the auth endpoint; Vault issues a **new token**, possibly with new policies, TTL, and metadata.
+- **Renew**: asks Vault to extend the lifetime of the **current token**, within the limits and conditions Vault permits; does not change identity/policies and cannot exceed max TTL.
+- **Re-login**: performs a fresh login to receive a **different** token when the old token is unusable or no longer eligible for renewal. Success depends on the initial credential source still being valid, correct role binding, and Vault reachability.
+- **Revoke/expire**: the token is no longer usable; subsequent requests may receive authentication errors. Revocation can also affect secrets/leases bound to the token according to Vault's token and lease hierarchy.
 
-Ví dụ token dạng **batch** không có cùng khả năng lưu trạng thái/gia hạn như service token; không thể xây một hệ thống giả định mọi token đều có thể renew. Tương tự, một token được ứng dụng nhận từ bên ngoài và dùng bằng `TokenAuthentication` có cơ chế sở hữu khác với token do ứng dụng tự login. Cần kiểm tra hợp đồng của `ClientAuthentication` đang sử dụng và đặc tính token do Vault thực tế cấp.
+For example, **batch** tokens do not have the same statefulness or renewal capability as service tokens; you cannot build a system assuming every token can be renewed. Similarly, an externally obtained token used via `TokenAuthentication` has a different ownership model than a token obtained by the application itself via login. Always check the contract of the `ClientAuthentication` in use and the properties of the tokens Vault actually issues.
 
-## 3. LifecycleAwareSessionManager thực sự giải quyết bài toán nào?
+## 3. What problem does LifecycleAwareSessionManager actually solve?
 
-`LifecycleAwareSessionManager` là implementation `SessionManager` có nhận thức về thời gian tồn tại của phiên. Khi client cần Vault token, nó có thể lấy token qua `ClientAuthentication` rồi theo dõi vòng đời của phiên đó. Khi token có khả năng renew và đủ dữ liệu thời hạn, session manager có thể tổ chức **tác vụ gia hạn theo lịch** qua `TaskScheduler`; khi không thể tiếp tục dùng token cũ, logic phiên phải xử lý tình trạng cần xác thực lại theo khả năng hỗ trợ của auth method và cấu hình.
+`LifecycleAwareSessionManager` is a `SessionManager` implementation that is aware of session lifetime. When a client needs a Vault token, it can obtain the token via `ClientAuthentication` and then track that session's lifecycle. When the token is renewable and sufficient lifetime metadata is available, the session manager can organize **scheduled renewal tasks** through `TaskScheduler`; when the old token can no longer be used, session logic must handle the re-authentication state according to what the auth method and configuration support.
 
-Những lợi ích khi một session manager có owner chung được chia sẻ giữa các `VaultTemplate`/service:
+Benefits when a single owned session manager is shared across `VaultTemplate`/services:
 
-1. Không yêu cầu từng service tự gọi `auth/token/renew-self`.
-2. Không cần mỗi request đều login lại, giảm tải auth backend.
-3. Việc cập nhật token gắn với một cơ chế quản lý phiên thay vì nhiều cache `static` rời rạc.
-4. Có thể giữ lịch gia hạn tách khỏi đường request, giảm nguy cơ đợi sát thời điểm hết TTL.
-5. Có điểm tập trung để xử lý startup failure, session expiry, shutdown và tín hiệu giám sát.
+1. Does not require each service to call `auth/token/renew-self` itself.
+2. Does not require logging in again on every request, reducing load on the auth backend.
+3. Ties token updates to a dedicated session management mechanism instead of scattered `static` caches.
+4. Keeps the renewal schedule off the request path, reducing the risk of hitting TTL expiration right during requests.
+5. Provides a central point to handle startup failures, session expiry, shutdown, and monitoring signals.
 
-Tuy nhiên **không có cơ chế nền nào làm một token không-renewable trở thành renewable**, cũng không giải quyết được policy thiếu quyền, Vault seal hoặc Kubernetes JWT đã vô hiệu. Không nên diễn giải tên `LifecycleAware` là lời bảo đảm rằng ứng dụng sẽ tự phục hồi trong mọi loại sự cố.
+However, **no background mechanism makes a non-renewable token renewable**, nor does it resolve insufficient policies, a sealed Vault, or an invalidated Kubernetes JWT. Do not interpret the name `LifecycleAware` as a guarantee that the application will self-heal from every kind of failure.
 
-### Khi nào vòng đời được kích hoạt?
+### When is the lifecycle triggered?
 
-Một lifecycle-aware session có thể **lấy token theo nhu cầu** khi `getSessionToken()` được gọi lần đầu; lập bean trong Spring context chưa nhất thiết tạo request login. Một số auto-configuration (đặc biệt khi Spring Cloud Vault cần nạp property sources) có thể xác thực **ngay giai đoạn bootstrap**, trước khi các bean nghiệp vụ được tạo. Vì vậy hãy kiểm tra luồng thực tế của dependency thay vì dựa vào giả định cố định “Spring khởi động xong rồi mới login”.
+A lifecycle-aware session may **acquire a token on demand** when `getSessionToken()` is first called; declaring the bean in the Spring context does not necessarily trigger a login request immediately. Some auto-configurations (especially when Spring Cloud Vault needs to load property sources) may authenticate **during the bootstrap phase**, before business beans are created. Therefore, inspect the actual flow of your dependencies instead of assuming "Spring finishes starting first and only logs in afterward."
 
-`VaultTemplate` dùng session manager mỗi khi thực hiện thao tác cần token. Nếu ứng dụng có các VaultTemplate sử dụng session manager **khác nhau**, chúng có thể login và renew độc lập, khiến trạng thái khó quan sát hơn. Cần thiết kế bean graph có một owner rõ ràng cho mỗi identity/role; chỉ dùng nhiều session manager khi các workload identity hoặc phạm vi quyền thực sự khác nhau.
+`VaultTemplate` uses the session manager whenever it executes an operation requiring a token. If an application has multiple `VaultTemplate` instances using **different** session managers, they may log in and renew independently, making state harder to observe. Design the bean graph with one clear owner per identity/role; only use multiple session managers when workload identities or permission scopes genuinely differ.
 
-## 4. Lịch gia hạn nền: mốc thời gian, deadline và scheduler
+## 4. Background renewal schedule: milestones, deadlines, and scheduler
 
-Giả sử Vault cấp token với TTL 30 phút và cho renew. Ứng dụng phải renew **trước** khi token hết hiệu lực. Để tránh sát hạn, scheduler cần có khoảng dự phòng cho độ trễ HTTP, GC pause, nghẽn executor và network jitter.
+Suppose Vault issues a token with a 30-minute TTL and allows renewal. The application must renew **before** the token expires. To avoid cutting it too close, the scheduler needs a safety margin for HTTP latency, GC pauses, executor congestion, and network jitter.
 
 ```mermaid
 gantt
-    title Ví dụ minh họa TTL 30 phút (không phải lịch mặc định Spring Vault)
+    title Illustrative 30-minute TTL example (not Spring Vault's default schedule)
     dateFormat  HH:mm
     axisFormat  %H:%M
     section Token
-    Token cấp tại 10:00 :milestone, t0, 10:00, 0m
-    TTL ban đầu      :active, ttl, 10:00, 30m
-    Lịch renew sớm   :milestone, r1, 10:24, 0m
-    Hạn TTL cũ       :milestone, exp, 10:30, 0m
+    Token issued at 10:00 :milestone, t0, 10:00, 0m
+    Initial TTL      :active, ttl, 10:00, 30m
+    Early renew schedule :milestone, r1, 10:24, 0m
+    Old TTL deadline :milestone, exp, 10:30, 0m
 ```
 
-Giả định renew thành công lúc 10:24, Vault trả TTL mới theo luật của token và role. Scheduler phải dùng dữ liệu vòng đời **mới** để đặt lịch tiếp theo. Thời điểm 10:24 ở sơ đồ chỉ minh họa cách chừa safety margin; **không phải công thức nội bộ mặc định** của `LifecycleAwareSessionManager`.
+Assuming renewal succeeds at 10:24, Vault returns a new TTL according to the token and role rules. The scheduler must use the **new** lifecycle metadata to schedule the next renewal. The 10:24 timestamp in the diagram only illustrates leaving a safety margin; it is **not the default internal formula** of `LifecycleAwareSessionManager`.
 
-Các quy tắc thiết kế lịch:
+Schedule design rules:
 
-- **Lập lịch theo TTL thực tế**: token 10 phút và token 24 giờ không thể dùng một chu kỳ cố định 30 phút.
-- **Gia hạn trước deadline**: chừa ngưỡng an toàn đủ lớn so với thời gian request, độ trễ scheduler và dao động hạ tầng.
-- **Không vượt max TTL**: Vault quyết định có thể renew thêm bao nhiêu; token đạt giới hạn phải có phương án re-login hợp lệ.
-- **Retry có giới hạn**: khi network timeout hoặc Vault tạm lỗi, thử lại với backoff/jitter trong thời gian token còn hiệu lực; không tạo bão renew khi nhiều Pod cùng khởi động.
-- **Phân loại lỗi**: sai role, JWT hết hiệu lực, token bị revoke và network outage có cách xử lý khác nhau. `403` tại secret engine có thể là thiếu ACL, không phải lỗi renew.
-- **Không giữ khóa/chặn luồng request lâu**: các tác vụ renew tốn thời gian hoặc bị kẹt cần timeout, không để scheduler chung bị đói luồng.
-- **Đóng scheduler đúng owner**: `ApplicationContext` quản lý executor sẽ đóng khi shutdown; đừng để background task tiếp tục dùng client đã bị hủy.
+- **Schedule from actual TTL**: a 10-minute token and a 24-hour token cannot use a fixed 30-minute interval.
+- **Renew before the deadline**: leave a safety margin large enough relative to request duration, scheduler latency, and infrastructure jitter.
+- **Do not exceed max TTL**: Vault decides how much further a token can be renewed; a token hitting the limit must have a valid re-login plan.
+- **Bounded retries**: on network timeouts or transient Vault errors, retry with backoff/jitter while the token is still valid; avoid creating a renewal storm when many Pods start together.
+- **Classify errors**: wrong role, expired JWT, revoked token, and network outage require different handling. A `403` from a secret engine may be a missing ACL, not a renewal failure.
+- **Do not hold locks/block request threads for long**: slow or stuck renewal tasks need timeouts so a shared scheduler is not starved of threads.
+- **Close the scheduler under the right owner**: the `ApplicationContext` managing the executor shuts it down on shutdown; do not let background tasks keep using a destroyed client.
 
-**Một scheduler chỉ là bộ thực thi thời điểm**, không quyết định token policy. Gia hạn vẫn là lời gọi đến Vault và có thể bị từ chối. Sự hiện diện của thread tên `vault-renew-...` không chứng minh token vừa được gia hạn; cần xem kết quả qua quan sát và kiểm thử.
+**A scheduler is only a timing executor**; it does not decide token policies. Renewal is still a call to Vault and can be rejected. Seeing a thread named `vault-renew-...` does not prove the token was just renewed; verify results through observability and tests.
 
-## 5. Tổ chức các bean Spring: một owner cho session và lịch
+## 5. Organizing Spring beans: one owner for session and schedule
 
-Cấu hình thường có hai hướng:
+Configuration typically follows one of two paths:
 
-- **Spring Vault core**: tự tạo thành phần xác thực và client bằng `AbstractVaultConfiguration` hoặc các bean theo phiên bản Spring Vault đang dùng; nếu cần `LifecycleAwareSessionManager` riêng, cần cấp đúng `ClientAuthentication`, `TaskScheduler` và REST operations mà manager sử dụng.
-- **Spring Cloud Vault**: để auto-configuration tạo `SessionManager` và `VaultTemplate` dựa trên phương thức xác thực, sau đó kiểm tra bean cụ thể và hành vi token lifecycle. Việc tự đăng ký thêm bean `SessionManager` mà không kiểm tra auto-configuration có thể tạo trùng session.
+- **Spring Vault core**: construct authentication and client components via `AbstractVaultConfiguration` or beans matching the Spring Vault version in use; if you need a custom `LifecycleAwareSessionManager`, supply the exact `ClientAuthentication`, `TaskScheduler`, and REST operations the manager uses.
+- **Spring Cloud Vault**: let auto-configuration create `SessionManager` and `VaultTemplate` based on the authentication method, then inspect the resulting beans and token lifecycle behavior. Registering an extra `SessionManager` bean without checking auto-configuration can create duplicate sessions.
 
-Ví dụ tạo **scheduler dành riêng** cho token lifecycle:
+Example creating a **dedicated scheduler** for token lifecycle:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -165,9 +165,9 @@ class VaultTaskSchedulerConfiguration {
 }
 ```
 
-Bean `ThreadPoolTaskScheduler` được Spring quản lý vòng đời. **Tạo bean này chưa tự động làm session manager dùng nó**: trong cấu hình Spring Vault core, phải truyền đúng scheduler khi dựng `LifecycleAwareSessionManager` theo API của phiên bản thư viện; trong auto-configuration, phải kiểm tra cơ chế chọn scheduler mà framework cung cấp. Nếu Spring Cloud Vault đã sở hữu session manager và scheduler, không đăng ký thêm cấu hình cạnh tranh chỉ vì muốn đổi prefix thread.
+The `ThreadPoolTaskScheduler` bean has its lifecycle managed by Spring. **Creating this bean does not automatically make the session manager use it**: in Spring Vault core configuration, you must pass that scheduler explicitly when constructing `LifecycleAwareSessionManager` according to your library version's API; in auto-configuration, verify the scheduler selection mechanism provided by the framework. If Spring Cloud Vault already owns the session manager and scheduler, do not add competing configuration just to rename a thread prefix.
 
-Sơ đồ wiring có chủ đích:
+Intentional wiring diagram:
 
 ```text
 ClientAuthentication ─┐
@@ -176,11 +176,11 @@ TaskScheduler ─────────┤                 │                
 RestOperations ────────┘                 └─ scheduled renewals       └─ business services
 ```
 
-Trong sơ đồ, `RestOperations` còn là phụ thuộc HTTP cho các thao tác cần thiết của phiên. Cấu hình endpoint, TLS và timeout cần nhất quán giữa client xác thực và client thao tác Vault. Nếu mỗi thành phần trỏ sang Vault namespace hoặc endpoint khác nhau, renew và operation có thể thất bại khó hiểu.
+In the diagram, `RestOperations` is also an HTTP dependency for required session operations. Endpoint, TLS, and timeout settings must be consistent between the authentication client and the Vault operations client. If components point to different Vault namespaces or endpoints, renewals and operations can fail mysteriously.
 
-### Startup gate tối giản khi ứng dụng bắt buộc cần Vault
+### Minimal startup gate when the application strictly requires Vault
 
-Để chủ động kiểm tra rằng session manager được cấu hình có thể cung cấp token trước khi Spring Boot báo sẵn sàng (theo chuỗi startup Boot thông thường), có thể dùng `ApplicationRunner`:
+To proactively verify that the configured session manager can supply a token before Spring Boot reports ready (in standard Boot startup order), you can use an `ApplicationRunner`:
 
 ```java
 import org.springframework.boot.ApplicationArguments;
@@ -198,110 +198,110 @@ class VaultSessionStartupCheck implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        // Có thể kích hoạt login nếu chưa có session.
-        // Không in token ra log hoặc trả token về HTTP response.
+        // May trigger login if no session exists yet.
+        // Do not log the token or return it in an HTTP response.
         sessions.getSessionToken();
     }
 }
 ```
 
-Đây là **fail-fast check đơn giản**, không phải logic tự triển khai renewal. Nó chứng minh session manager có thể trả token tại thời điểm chạy; với `TokenAuthentication` chứa token tĩnh, việc trả token **chưa chắc** kiểm chứng token còn hợp lệ hoặc có capability trên KV/Transit/PKI. Muốn đánh giá sẵn sàng nghiệp vụ cần thêm một operation tối thiểu an toàn, chẳng hạn đọc đúng KV bắt buộc và xử lý `403`/`404` riêng biệt.
+This is a **simple fail-fast check**, not custom renewal logic. It proves the session manager can return a token at runtime; with `TokenAuthentication` holding a static token, returning a token **does not necessarily** verify that the token is still valid or has capabilities on KV/Transit/PKI. To evaluate business readiness, perform a safe minimal operation such as reading a required KV path and handling `403`/`404` distinctly.
 
-Nếu Spring Cloud Vault đã cần secret làm configuration property ở giai đoạn bootstrap `Environment`, lỗi xác thực có thể xảy ra **trước** `ApplicationRunner`. Khi đó phải dùng chiến lược fail-fast/retry của cơ chế config import và deployment, không trông đợi runner can thiệp vào context đã khởi tạo thất bại.
+If Spring Cloud Vault already needs secrets as configuration properties during the `Environment` bootstrap phase, authentication failures can occur **before** `ApplicationRunner`. In that case, rely on the fail-fast/retry strategy of config import and deployment, rather than expecting the runner to intervene in a context that already failed to initialize.
 
-## 6. Một vòng đời mẫu với TTL, renew và re-login
+## 6. Sample lifecycle with TTL, renew, and re-login
 
-Giả sử `orders-api` chạy trong Kubernetes:
+Suppose `orders-api` runs in Kubernetes:
 
-- ServiceAccount JWT của Pod được dùng để login với Vault Kubernetes auth role `orders-api`.
-- Vault trả service token ban đầu TTL 20 phút, `renewable=true`, policy chỉ cho đọc `secret/data/orders/config` và gọi `transit/encrypt/orders`.
-- `VaultTemplate` dùng chung `LifecycleAwareSessionManager`.
-- Hệ thống có yêu cầu không phục vụ request phụ thuộc Vault khi token không thể dùng được.
+- The Pod's ServiceAccount JWT is used to log in with the Vault Kubernetes auth role `orders-api`.
+- Vault issues an initial service token with a 20-minute TTL, `renewable=true`, and a policy allowing only reading `secret/data/orders/config` and calling `transit/encrypt/orders`.
+- `VaultTemplate` shares a `LifecycleAwareSessionManager`.
+- The system requires not serving Vault-dependent requests when the token is unusable.
 
-### Timeline minh họa
+### Illustrative timeline
 
-| Thời điểm | Sự kiện | Session manager / ứng dụng cần xử lý |
+| Time | Event | What the session manager / application must handle |
 | --- | --- | --- |
-| 09:00 | Request đầu tiên hoặc startup gate yêu cầu token | `ClientAuthentication` login, nhận token và TTL |
-| 09:01 | Service đọc KV v2 | `VaultTemplate` lấy session token; Vault kiểm tra policy `read` |
-| 09:15 | Tới lịch renew minh họa | Scheduler gọi quy trình renew; Vault cấp TTL mới nếu được phép |
-| 09:35 | Token đạt max TTL và không thể tiếp tục renew | Cần login lại theo khả năng của auth method; không thể tự tăng max TTL |
-| 09:36 | JWT workload đã được rotate | Cơ chế authentication cần dùng credential hiện hành; nếu còn giữ JWT hết hạn, re-login sẽ thất bại |
-| 09:37 | Login lại thành công hoặc thất bại | Token mới được dùng nếu auth thành công; nếu không, chuyển trạng thái theo chính sách NOT_READY/fail-fast |
-| 10:00 | Deployment graceful shutdown | Ngừng nhận request mới, dừng tác vụ scheduler do context sở hữu, đóng tài nguyên |
+| 09:00 | First request or startup gate requires a token | `ClientAuthentication` logs in, receives token and TTL |
+| 09:01 | Service reads KV v2 | `VaultTemplate` obtains session token; Vault checks `read` policy |
+| 09:15 | Illustrative renewal schedule reached | Scheduler triggers renewal; Vault grants new TTL if allowed |
+| 09:35 | Token reaches max TTL and can no longer renew | Must re-login per auth method capability; cannot increase max TTL on its own |
+| 09:36 | Workload JWT has been rotated | Authentication mechanism must use current credential; if it holds an expired JWT, re-login fails |
+| 09:37 | Re-login succeeds or fails | New token is used if auth succeeds; otherwise transition to `NOT_READY`/fail-fast policy |
+| 10:00 | Deployment graceful shutdown | Stop accepting new requests, stop context-owned scheduler tasks, close resources |
 
-Các mốc 09:15 và 09:35 là **ví dụ giả định**, không phải scheduling algorithm cụ thể. TTL gia hạn thực tế phụ thuộc loại token, auth role và server configuration.
+The 09:15 and 09:35 timestamps are **hypothetical examples**, not a specific scheduling algorithm. Actual renewal TTL depends on token type, auth role, and server configuration.
 
-### Điều gì xảy ra nếu JWT ban đầu hết hạn?
+### What happens if the initial JWT expires?
 
-Token Vault có thể còn hiệu lực trong lúc JWT dùng để login đã hết hạn; bởi vậy các request hiện tại vẫn có thể chạy cho đến khi Vault token bị revoke/hết TTL hoặc policy thay đổi. Khi cần login mới, authentication component phải có cách lấy JWT **đang còn hiệu lực**. Với Kubernetes projected ServiceAccount token, runtime có thể thay file token theo cơ chế rotation. Ứng dụng cần cấu hình đọc credential đúng nguồn phù hợp, không chụp một JWT vào chuỗi bất biến lúc startup rồi dùng vô hạn.
+The Vault token may remain valid while the JWT originally used to log in has already expired; thus ongoing requests can continue running until the Vault token is revoked/expires or policies change. When a fresh login is required, the authentication component must have a way to read a **currently valid** JWT. With Kubernetes projected ServiceAccount tokens, the runtime can replace the token file via rotation. The application must be configured to read the credential from the right source, rather than capturing a JWT into an immutable string at startup and reusing it forever.
 
-Không tự động suy từ “`LifecycleAwareSessionManager` đang chạy” rằng Spring sẽ sửa được mọi lỗi credential nguồn. Session manager quản lý phiên Vault; **nguồn bằng chứng workload** thuộc trách nhiệm riêng của authentication implementation và platform.
+Do not automatically infer from "`LifecycleAwareSessionManager` is running" that Spring will fix any source credential issues. The session manager manages the Vault session; the **workload evidence source** is the separate responsibility of the authentication implementation and the platform.
 
-## 7. Khi gia hạn thất bại: phân loại và quyết định
+## 7. When renewal fails: classification and decisions
 
-| Triệu chứng | Khả năng nguyên nhân | Hành vi nên có |
+| Symptom | Likely cause | Desired behavior |
 | --- | --- | --- |
-| `renewable=false` hoặc token batch | Token không hỗ trợ renew theo cách đang dùng | Dùng thời hạn token để lập kế hoạch login lại; không retry renew vô hạn |
-| Renew bị từ chối ở giới hạn max TTL | Token đã đạt giới hạn Vault đặt ra | Chuẩn bị phiên đăng nhập mới nếu credential nguồn còn hợp lệ |
-| `401`/`403` khi gọi token renew endpoint | Token đã mất hiệu lực, policy/hạn chế token hoặc auth path có vấn đề | Phân biệt với `403` trên KV/Transit; xác minh lại session/re-login theo cơ chế chuẩn |
-| Timeout, DNS, Vault `5xx` hoặc `429` | Gián đoạn hạ tầng/tải có thể tạm thời | Retry có giới hạn với backoff/jitter, chừa TTL margin; alert nếu kéo dài |
-| Re-login Kubernetes thất bại | ServiceAccount JWT sai audience, không đọc được token mới, Vault role không khớp | Kiểm tra nguồn identity, audience, role và auth mount |
-| Re-login AppRole thất bại | `secret_id` bị revoke, hết TTL hoặc hết số lần dùng | Khắc phục provisioning; không tự cấp secret ID với quyền admin |
-| Token vẫn hợp lệ nhưng đọc KV nhận `403` | Vault ACL thiếu `read` tại API path cần thiết | Sửa Vault policy/role; renew token không phải giải pháp |
-| Token vẫn hợp lệ, database credential hết hạn | Secret lease độc lập đã hết TTL | Theo dõi/rotate credential và cập nhật connection pool; không chỉ renew token |
+| `renewable=false` or batch token | Token does not support renewal as configured | Use token lifetime to plan re-login; do not retry renew indefinitely |
+| Renewal rejected at max TTL | Token has reached Vault's configured limit | Prepare a new login session if source credentials remain valid |
+| `401`/`403` when calling token renew endpoint | Token lost validity, policy/token restriction, or auth path issue | Distinguish from `403` on KV/Transit; re-verify session/re-login via standard mechanism |
+| Timeout, DNS, Vault `5xx`, or `429` | Possibly transient infrastructure/load disruption | Bounded retry with backoff/jitter within TTL margin; alert if prolonged |
+| Kubernetes re-login fails | Wrong ServiceAccount JWT audience, stale token read, mismatched Vault role | Check identity source, audience, role, and auth mount |
+| AppRole re-login fails | `secret_id` revoked, expired TTL, or exhausted use count | Fix provisioning; never self-issue secret IDs using admin privileges |
+| Token still valid but KV read gets `403` | Vault ACL lacks `read` on the required API path | Fix Vault policy/role; renewing the token is not the solution |
+| Token still valid, database credential expired | Independent secret lease hit TTL | Track/rotate credentials and update the connection pool; do not just renew the token |
 
-Đối với lỗi trong **tác vụ nền**, tuyệt đối không nuốt exception rồi giữ trạng thái `READY` vĩnh viễn. Cần một chính sách rõ: nếu phiên chưa được xác minh sau ngưỡng thời gian phù hợp thì readiness của các endpoint phụ thuộc Vault chuyển `DOWN` hoặc trả lỗi có kiểm soát, đồng thời ghi metric/alert. Phân loại lỗi mạng là tạm thời không có nghĩa tiếp tục dùng token đã hết hạn để phục vụ request.
+For errors in **background tasks**, never swallow exceptions and stay `READY` forever. Define a clear policy: if the session has not been verified within an appropriate threshold, readiness for Vault-dependent endpoints transitions to `DOWN` or returns controlled errors, while recording metrics/alerts. Classifying a network error as transient does not mean continuing to serve requests with an expired token.
 
-### Retry có giới hạn và an toàn
+### Bounded and safe retries
 
-Ví dụ chiến lược cho một **coordinator do ứng dụng sở hữu**: delay 250 ms, 500 ms, 1 s, 2 s… với jitter và cap 5 s; tổng deadline phục hồi 20 s. Đây chỉ là ví dụ điều phối khi không có cơ chế thư viện phù hợp, **không phải tham số mặc định** của `LifecycleAwareSessionManager`.
+Example strategy for an **application-owned coordinator**: delays of 250 ms, 500 ms, 1 s, 2 s... with jitter and a 5 s cap; total recovery deadline 20 s. This is only a coordination example when no built-in library mechanism covers it, **not the default parameters** of `LifecycleAwareSessionManager`.
 
-Nếu thư viện đã lên lịch renew/re-login, tránh viết scheduler thứ hai cùng điều khiển session token. Hai owner cùng gọi renew/revoke hoặc ghi đè token có thể tạo race condition. Hãy cấu hình timeout, authentication và scheduler ở lớp hỗ trợ chính thức; ứng dụng có thể quan sát lỗi và readiness mà không nhân đôi vòng đời session.
+If the library already schedules renewals/re-logins, avoid writing a second scheduler controlling the same session token. Two owners calling renew/revoke or overwriting tokens can cause race conditions. Configure timeouts, authentication, and the scheduler in the official supported layer; the application can observe errors and readiness without duplicating session lifecycle management.
 
-## 8. Token TTL, policy và lease là ba phạm vi khác nhau
+## 8. Token TTL, policy, and lease are three separate scopes
 
-Ba tình huống dưới đây minh họa vì sao gia hạn token không đủ để đảm bảo tác vụ nghiệp vụ tiếp tục hoạt động:
+The three scenarios below illustrate why renewing a token is not enough to keep business operations working:
 
-**KV v2:** ứng dụng đọc `secret/data/orders/config` bằng token có capability `read`. Renew token thành công nhưng quản trị viên sửa Vault policy bỏ `read` thì request sau có thể nhận `403`. Nội dung KV v2 không tự rotate chỉ vì token được renew.
+**KV v2:** the application reads `secret/data/orders/config` with a token holding the `read` capability. Token renewal succeeds, but an administrator removes `read` from the Vault policy, so the next request may get `403`. KV v2 data does not rotate merely because a token was renewed.
 
-**Transit:** ứng dụng gọi `POST /v1/transit/encrypt/orders` cần capability `update` trên `transit/encrypt/orders`. Session manager cấp token hợp lệ, nhưng thiếu capability tương ứng thì mã hóa vẫn bị từ chối. Không được chuyển sang lưu plaintext hoặc một khóa local không được quản lý như fallback.
+**Transit:** the application calls `POST /v1/transit/encrypt/orders`, which requires the `update` capability on `transit/encrypt/orders`. The session manager supplies a valid token, yet without that capability, encryption is still denied. Never fall back to storing plaintext or an unmanaged local key.
 
-**PKI và secret động:** một certificate được phát với TTL hoặc database credential có `lease_id`/TTL riêng. Gia hạn Vault token không tự gia hạn certificate hoặc credential. Nếu dùng `SecretLeaseContainer`, cần đăng ký và xử lý lease/rotation theo đúng API; connection pool và consumer của certificate cần cập nhật khi dữ liệu mới được cấp.
+**PKI and dynamic secrets:** a certificate is issued with a TTL, or a database credential has its own `lease_id`/TTL. Renewing the Vault token does not automatically renew the certificate or credential. If using `SecretLeaseContainer`, register and handle leases/rotation via the proper API; connection pools and certificate consumers must update when new material is issued.
 
-| Đối tượng | TTL/quyền do ai quyết định? | Owner vòng đời chính trong client |
+| Object | Who decides TTL/permissions? | Primary lifecycle owner in client |
 | --- | --- | --- |
-| Vault token | Vault auth method, token store, role, policy và giới hạn TTL | `SessionManager`/`LifecycleAwareSessionManager` khi cấu hình phù hợp |
-| Dynamic secret lease | Vault secret engine, role và lease settings | `SecretLeaseContainer` hoặc quy trình lease/rotation của ứng dụng |
-| KV static secret | KV engine, versioning và cập nhật từ hệ thống quản lý secret | Chính sách refresh/cache dữ liệu của ứng dụng |
-| Transit operation | Vault token policy + Transit key/engine settings | Lời gọi `VaultTemplate`/Transit operations, theo quyền cụ thể |
-| PKI certificate | PKI role/issuer, TTL chứng chỉ và cơ chế phân phối | Quy trình cấp mới/rotate cert, consumer TLS và hạ tầng |
+| Vault token | Vault auth method, token store, role, policies, and TTL limits | `SessionManager`/`LifecycleAwareSessionManager` when configured appropriately |
+| Dynamic secret lease | Vault secret engine, role, and lease settings | `SecretLeaseContainer` or application lease/rotation workflow |
+| KV static secret | KV engine, versioning, and updates from secret management | Application data refresh/cache policy |
+| Transit operation | Vault token policy + Transit key/engine settings | `VaultTemplate`/Transit operation calls, per specific permissions |
+| PKI certificate | PKI role/issuer, certificate TTL, and distribution mechanism | Certificate re-issuance/rotation workflow, TLS consumer, and infrastructure |
 
-## 9. Graceful shutdown và quyền sở hữu token
+## 9. Graceful shutdown and token ownership
 
-Khi Spring đóng `ApplicationContext`, các bean scheduler và session manager được container quản lý phải được đóng theo vòng đời tương ứng. Cần đảm bảo tác vụ đã lên lịch không tiếp tục gọi Vault trên HTTP client hoặc authentication component đã dừng. Với những bean có quan hệ dependency rõ ràng, Spring có thể phối hợp thứ tự stop/destroy; không nên suy đoán thứ tự của các bean độc lập.
+When Spring closes the `ApplicationContext`, container-managed scheduler and session manager beans must close according to their lifecycle. Ensure scheduled tasks do not keep calling Vault through an HTTP client or authentication component that has already stopped. For beans with explicit dependency relationships, Spring coordinates stop/destroy order; do not guess the order of independent beans.
 
-**Revoke token lúc shutdown** cần đặc biệt thận trọng:
+**Revoking tokens on shutdown** requires particular caution:
 
-- Token được cấp **riêng cho workload instance** và chỉ instance đó dùng có thể có chính sách revoke phù hợp khi dừng bình thường, nếu session manager/ứng dụng hỗ trợ và owner rõ ràng.
-- Token **được cấp sẵn và chia sẻ** có thể đang được nhiều process dùng; tự ý revoke khi một instance stop có thể làm hỏng các instance còn lại.
-- Process có thể chết đột ngột (`SIGKILL`, node mất nguồn); `@PreDestroy` hoặc stop callback **không bảo đảm chạy**. Chính sách TTL, max TTL, role và Vault revoke phía server phải giữ an toàn ngay cả khi JVM mất hẳn.
-- Không log Vault token, credential nguồn, token accessor không cần thiết hoặc toàn bộ auth response trong cleanup exception.
+- A token issued **exclusively for a single workload instance** and used only by that instance may have an appropriate revocation policy during normal shutdown, if supported by the session manager/application and ownership is clear.
+- A **pre-issued, shared** token may be in use by multiple processes; revoking it when one instance stops can break the remaining instances.
+- A process can terminate abruptly (`SIGKILL`, node power loss); `@PreDestroy` or stop callbacks are **not guaranteed to run**. Server-side TTL, max TTL, role limits, and Vault revocation policies must preserve safety even when the JVM disappears outright.
+- Never log Vault tokens, source credentials, unnecessary token accessors, or full auth responses inside cleanup exceptions.
 
-Không coi dừng scheduler là revoke token trên server: việc hủy scheduled task chỉ ngăn client tiếp tục quản lý phiên. Hành vi revoke thực tế phải được xác minh theo implementation, loại token và chính sách triển khai.
+Do not equate stopping the scheduler with revoking the token on the server: canceling a scheduled task only stops the client from managing the session further. Actual revocation behavior must be verified against the implementation, token type, and deployment policy.
 
-## 10. Quan sát lịch nền mà không tiết lộ thông tin nhạy cảm
+## 10. Observing background schedules without leaking sensitive data
 
-Các tín hiệu có giá trị vận hành:
+Operationally valuable signals:
 
-1. **Login**: số lần login thành công/thất bại, latency, auth method (`kubernetes`/`approle`/`aws`...), lý do lỗi đã phân loại.
-2. **Renew**: số lần thử/số lần thành công, thời gian xử lý, lỗi do hết hạn hoặc mất kết nối, khoảng TTL còn lại ở mức metric tổng hợp.
-3. **Re-login**: tần suất login mới, số lần nguồn workload identity không thể lấy lại credential.
-4. **Session health**: lần cuối xác minh Vault token, tình trạng readiness, số request nhận `401`/`403` tại từng nhóm endpoint.
-5. **Scheduler**: executor queue hoặc độ trễ so với lịch, task bị bỏ lỡ do pool nghẽn, shutdown có chờ job còn chạy hay không.
-6. **Secret lease riêng**: số lease renew thất bại, thời hạn credential/certificate, độ trễ cập nhật consumer.
+1. **Login**: login success/failure count, latency, auth method (`kubernetes`/`approle`/`aws`...), categorized failure reasons.
+2. **Renew**: attempt/success counts, processing time, errors from expiration or connectivity loss, remaining TTL as aggregate metrics.
+3. **Re-login**: frequency of new logins, count of cases where the workload identity source failed to refresh credentials.
+4. **Session health**: last verified Vault token timestamp, readiness state, count of `401`/`403` responses per endpoint group.
+5. **Scheduler**: executor queue depth or schedule lag, missed tasks due to pool saturation, whether shutdown waits for running jobs.
+6. **Separate secret leases**: failed lease renewals, credential/certificate expiration time, consumer update latency.
 
-Một log an toàn có thể mang dạng:
+A safe log entry might look like:
 
 ```text
 component=spring-vault
@@ -313,49 +313,48 @@ readiness=NOT_READY
 correlation_id=<request-id>
 ```
 
-Đây là cấu trúc ví dụ, không phải output mặc định của Spring Vault. **Không** log `X-Vault-Token`, `client_token`, JWT, AppRole `secret_id`, private key hay giá trị KV. Đặt nhãn metric tránh cardinality cao: không chèn token, full secret path chứa ID khách hàng, JWT subject riêng tư hoặc raw exception message vào label.
+This is an example structure, not Spring Vault's default output. **Never** log `X-Vault-Token`, `client_token`, JWTs, AppRole `secret_id`, private keys, or KV values. Design metric labels to avoid high cardinality: do not put tokens, full secret paths containing customer IDs, private JWT subjects, or raw exception messages into labels.
 
-Một session manager chạy “êm” có thể đang thiếu cơ chế ghi nhận renew failure. Nên kiểm tra các hook/event hoặc logging được phiên bản thư viện hỗ trợ, rồi thử tạo lỗi có chủ đích để xác minh metrics và alert thực sự phản ánh trạng thái.
+A "quietly" running session manager might simply lack logging/instrumentation for renewal failures. Check the hooks/events or logging supported by your library version, then intentionally induce failures to confirm that metrics and alerts genuinely reflect the state.
 
-## 11. Kiểm thử tích hợp vòng đời token
+## 11. Token lifecycle integration testing
 
-Kiểm thử unit riêng cho service bằng mock `VaultOperations` không chứng minh lịch renew hoạt động. Để đánh giá `LifecycleAwareSessionManager` cần Vault cô lập (Vault dev/Testcontainers hoặc môi trường integration test được quản lý), auth role/TTL phù hợp, đồng hồ và deadline kiểm thử ngắn, cùng kịch bản có thể quan sát được.
+Unit testing a service with a mocked `VaultOperations` does not prove renewal scheduling works. Evaluating `LifecycleAwareSessionManager` requires an isolated Vault (Vault dev/Testcontainers or a managed integration test environment), appropriate auth roles/TTLs, short test clocks and deadlines, and observable scenarios.
 
-| Kịch bản | Thiết lập trong môi trường test | Điều cần xác nhận |
+| Scenario | Test environment setup | What to verify |
 | --- | --- | --- |
-| Login lần đầu | Cấp auth role và policy hẹp, chưa dùng session | `getSessionToken()` lấy token; request KV read được nếu capability đúng |
-| Token renewable | Cấp service token test có TTL ngắn và cho renew | Có nỗ lực renew đúng thời hạn; request vẫn hoạt động sau TTL ban đầu nếu Vault thực sự gia hạn |
-| Token non-renewable | Dùng token có `renewable=false` hoặc loại không hỗ trợ renew | Không giả định renew thành công; app xử lý re-login/hết hạn có kiểm soát |
-| Đạt max TTL | Đặt TTL tối đa ngắn trong role test | Không vượt giới hạn Vault; theo dõi lần login mới hoặc lỗi session rõ ràng |
-| Vault gián đoạn gần hạn | Chặn kết nối test trong một khoảng xác định | Retry không tràn, không báo READY khi token đã mất hiệu lực |
-| Credential workload bị rotate | Thay JWT/credential test bằng giá trị hợp lệ mới | Re-login sử dụng nguồn mới nếu authentication implementation hỗ trợ |
-| Cloud/role binding đổi | Sau login, thu hẹp Vault auth role test | Login mới thất bại đúng lớp auth; không tự nới quyền |
-| Thiếu policy KV/Transit | Login thành công với policy không có capability tương ứng | `403` trên secret engine được phân loại là authorization, không phải renew |
-| Lease secret hết TTL | Dùng credential động có lease test ngắn | Có quy trình lease/rotation riêng; token renew không làm credential cũ bất tử |
-| Shutdown khi task đang đợi | Đóng Spring context khi scheduler có task | Không còn renew mới từ bean đã đóng; tài nguyên do app sở hữu dừng |
+| Initial login | Narrow auth role and policy, no active session | `getSessionToken()` acquires a token; KV read succeeds if capabilities match |
+| Renewable token | Issue test service token with short TTL and renewable enabled | Timely renewal attempt occurs; requests still work past initial TTL if Vault actually renews |
+| Non-renewable token | Use token with `renewable=false` or non-renewable type | Do not assume renew succeeds; app handles re-login/expiry cleanly |
+| Max TTL reached | Configure short max TTL on test role | Does not exceed Vault limit; verify fresh login or clear session failure |
+| Vault disruption near deadline | Block test connection for a defined window | Retries do not flood, readiness does not stay READY once token is invalid |
+| Workload credential rotated | Replace test JWT/credential with a new valid value | Re-login uses the new source if the authentication implementation supports it |
+| Cloud/role binding changed | After login, narrow the Vault test auth role | New login fails at auth layer; permissions are not escalated |
+| Missing KV/Transit policy | Login succeeds with policy lacking needed capability | `403` on secret engine is classified as authorization, not renewal |
+| Secret lease expired | Issue dynamic credential with short test lease | Separate lease/rotation workflow handles it; token renewal does not make old credential immortal |
+| Shutdown with pending task | Close Spring context while scheduler has queued task | No new renewals from closed bean; app-owned resources stop cleanly |
 
-Khi kiểm thử, root token của Vault dev chỉ nên dùng để **dựng fixture**; workload test phải chạy bằng token hoặc auth role ít quyền. Dùng dữ liệu giả. Tránh dùng `Thread.sleep` kéo dài để “đợi token tự hết hạn” trong unit test; kiểm thử có thể quan sát sự kiện/HTTP call, dùng TTL ngắn và deadline rõ, còn integration test time-based cần cho phép dao động scheduler hợp lý.
+In tests, the Vault dev root token should only be used to **set up fixtures**; workload tests must run with a least-privilege token or auth role. Use dummy data. Avoid long `Thread.sleep` waits "until a token expires naturally" in unit tests; tests can observe events/HTTP calls, use short TTLs and clear deadlines, and time-based integration tests should allow reasonable scheduler jitter.
 
-### Phân biệt ba trường hợp bằng phép thử
+### Distinguishing three cases with a controlled test
 
-- **Token còn hiệu lực, policy sai**: Vault login thành công, `VaultTemplate` gọi KV v2 `secret/data/orders/config` nhận `403`. Hãy kiểm tra policy và path.
-- **Token hết hiệu lực, re-login thành công**: token cũ hết hạn, credential workload vẫn hợp lệ, session manager lấy token mới; kiểm tra nghiệp vụ khôi phục mà không cần restart.
-- **Token hết hiệu lực, re-login thất bại**: credential workload đã hết hiệu lực hoặc Vault không sẵn sàng; readiness hay API phụ thuộc Vault phải báo lỗi, không tiếp tục giả định cached token dùng được.
+- **Valid token, wrong policy**: Vault login succeeds, `VaultTemplate` calls KV v2 `secret/data/orders/config` and receives `403`. Inspect policies and paths.
+- **Expired token, re-login succeeds**: old token expires, workload credential is still valid, session manager acquires a new token; verify business operations recover without restarting.
+- **Expired token, re-login fails**: workload credential has expired or Vault is unavailable; readiness or Vault-dependent APIs must report failure rather than assuming the cached token still works.
 
-Ba kịch bản có triệu chứng gần nhau với người dùng nhưng phải tạo ra chẩn đoán và hành vi vận hành khác nhau.
+These three scenarios present similar symptoms to end users, yet must produce distinct diagnostics and operational behaviors.
 
-## 12. Checklist khi thiết kế
+## 12. Design checklist
 
-Trước khi đưa Spring Vault vào production, hãy xác minh các câu hỏi:
+Before taking Spring Vault to production, verify these questions:
 
-- Session manager nào thực sự được tạo bởi Spring: `SimpleSessionManager`, `LifecycleAwareSessionManager` hay implementation khác? `VaultTemplate` có dùng đúng bean đó không?
-- Phương thức `ClientAuthentication` có thể **login lại** sau khi JWT/identity/secret ID ban đầu rotate hoặc hết hiệu lực không?
-- Token Vault cấp có `renewable` không, TTL/`max_ttl`/period là bao nhiêu, lịch renew có khoảng dự phòng đủ lớn không?
-- `TaskScheduler` nào chạy renew, ai quản lý lifecycle, pool có đủ tài nguyên, lỗi renew được quan sát ở đâu?
-- Khi token không thể renew, có chính sách re-login và fallback an toàn nào? Khi không thể re-login, readiness và response API thay đổi thế nào?
-- Chính sách Vault đã đủ quyền chính xác cho KV v2/Transit/PKI chưa? Có phân biệt được `403` ACL với lỗi session không?
-- Các secret động có owner theo dõi lease riêng không? Connection pool hoặc TLS consumer cập nhật thế nào khi credential/cert rotate?
-- Shutdown có dừng tác vụ nền và quản lý revoke theo ownership không, trong khi TTL phía Vault vẫn bảo vệ tình huống process chết đột ngột?
+- Which session manager does Spring actually create: `SimpleSessionManager`, `LifecycleAwareSessionManager`, or another implementation? Does `VaultTemplate` use that exact bean?
+- Can the `ClientAuthentication` method **log in again** after the initial JWT/identity/secret ID rotates or expires?
+- Is the Vault-issued token `renewable`, what are its TTL/`max_ttl`/period, and does the renewal schedule leave an adequate safety margin?
+- Which `TaskScheduler` executes renewals, who owns its lifecycle, does the pool have enough capacity, and where are renewal errors observed?
+- When a token cannot be renewed, what is the re-login policy and safe fallback? When re-login fails, how do readiness and API responses change?
+- Do Vault policies grant the exact required permissions for KV v2/Transit/PKI? Are `403` ACL errors distinguished from session errors?
+- Do dynamic secrets have a dedicated lease owner? How do connection pools or TLS consumers update when credentials/certs rotate?
+- Does shutdown stop background tasks and manage revocation according to ownership, while server-side Vault TTLs still protect against abrupt process termination?
 
-**Kết luận kỹ thuật:** `LifecycleAwareSessionManager` giúp Spring Vault phối hợp token và **lịch xử lý vòng đời ở nền**, nhưng Vault vẫn kiểm soát renewable, TTL và quyền truy cập; cloud/Kubernetes/AppRole vẫn kiểm soát danh tính dùng để login. Khi thiết kế đúng ranh giới trách nhiệm giữa **session manager, scheduler, authentication source, Vault policy và lease manager**, ứng dụng Java có thể truy cập KV, Transit, PKI ổn định mà không phụ thuộc vào một token được giả định sống mãi.
-
+**Technical conclusion:** `LifecycleAwareSessionManager` lets Spring Vault coordinate tokens with **background lifecycle scheduling**, yet Vault still controls renewability, TTL, and access rights, and cloud/Kubernetes/AppRole still controls the identity used for login. When responsibilities are cleanly bounded across **session manager, scheduler, authentication source, Vault policies, and lease manager**, a Java application can access KV, Transit, and PKI reliably without assuming a token lives forever.

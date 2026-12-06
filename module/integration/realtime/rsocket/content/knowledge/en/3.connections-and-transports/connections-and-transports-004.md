@@ -1,36 +1,36 @@
-# Trình duyệt kết nối RSocket qua WebSocket
+# Browser Connecting to RSocket over WebSocket
 
-Ứng dụng Java chạy trên máy chủ có thể sử dụng RSocket qua TCP hoặc WebSocket. Trình duyệt không cung cấp API TCP socket tùy ý cho JavaScript phía trang web, nhưng có WebSocket API tiêu chuẩn. Vì vậy, khi giao diện web cần giao tiếp realtime với dịch vụ RSocket, ta thường đặt WebSocket làm lớp truyền tải và giữ nguyên giao thức RSocket ở bên trong.
+Java applications running on a server can use RSocket over TCP or WebSocket. Browsers do not expose an arbitrary TCP socket API to web-page JavaScript, but they do provide a standard WebSocket API. Therefore, when a web interface needs realtime communication with an RSocket service, we typically use WebSocket as the transport layer while keeping the RSocket protocol intact underneath.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, bài học này tập trung vào đường kết nối từ trình duyệt đến RSocket server qua WebSocket: cấu hình endpoint, khởi tạo client JavaScript, hiểu hai bước bắt tay, gửi metadata định tuyến, bảo vệ kết nối và xử lý mất kết nối. WebSocket chỉ giải quyết đường truyền; các mô hình Request-Response, Fire-and-Forget, Request-Stream và Request-Channel vẫn do RSocket đảm nhiệm.
+In the `INTEGRATION_REALTIME_RSOCKET` module, this lesson focuses on the connection path from the browser to the RSocket server over WebSocket: configuring the endpoint, initializing the JavaScript client, understanding the two-step handshake, sending routing metadata, securing the connection, and handling disconnections. WebSocket only solves the transport path; Request-Response, Fire-and-Forget, Request-Stream, and Request-Channel are still handled by RSocket.
 
-## 1. Kiến trúc kết nối từ trình duyệt
+## 1. Connection Architecture from the Browser
 
-WebSocket tạo một kết nối hai chiều trên nền HTTP(S). Sau khi bắt tay HTTP thành công, kết nối được nâng cấp và hai bên trao đổi các WebSocket frame. Khi dùng RSocket over WebSocket, các frame nhị phân của RSocket được truyền bên trong WebSocket frame. Dữ liệu không phải là một giao thức JSON-over-WebSocket tự thiết kế.
+WebSocket creates a bidirectional connection over HTTP(S). After the HTTP handshake succeeds, the connection is upgraded and both sides exchange WebSocket frames. When using RSocket over WebSocket, binary RSocket frames are carried inside WebSocket frames. The data is not a custom JSON-over-WebSocket protocol.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt JavaScript
+    participant B as Browser JavaScript
     participant W as WebSocket endpoint
     participant R as RSocket server
     B->>W: HTTP Upgrade / WebSocket handshake
     W-->>B: 101 Switching Protocols
-    B->>R: RSocket SETUP trong WebSocket frame
-    R-->>B: SETUP response / lỗi thiết lập
+    B->>R: RSocket SETUP inside WebSocket frame
+    R-->>B: SETUP response / setup error
     B->>R: Request payload + route metadata
-    R-->>B: Response hoặc stream payload
+    R-->>B: Response or stream payload
 ```
 
-Có hai giai đoạn cần phân biệt:
+There are two distinct stages:
 
-1. **WebSocket handshake:** trình duyệt mở URL `ws://` hoặc `wss://`; máy chủ chấp nhận nâng cấp kết nối HTTP thành WebSocket. Mã HTTP `101 Switching Protocols` xác nhận giai đoạn này.
-2. **RSocket setup:** sau khi có WebSocket, client gửi frame `SETUP` chứa các thông tin như thời gian keep-alive, lifetime và MIME type cho data/metadata. RSocket server xử lý setup rồi mới có thể nhận các tương tác RSocket.
+1. **WebSocket handshake:** the browser opens a `ws://` or `wss://` URL; the server accepts upgrading the HTTP connection to WebSocket. HTTP status `101 Switching Protocols` confirms this stage.
+2. **RSocket setup:** once WebSocket is established, the client sends a `SETUP` frame containing parameters such as keep-alive interval, lifetime, and MIME types for data/metadata. The RSocket server processes the setup before it can accept RSocket interactions.
 
-Vì vậy, thấy WebSocket có trạng thái `101` trong DevTools chưa đủ để kết luận RSocket đã sẵn sàng. Nếu frame SETUP không hợp lệ hoặc hai bên không thống nhất cấu hình, kết nối RSocket vẫn có thể thất bại sau khi WebSocket đã được mở.
+Therefore, seeing WebSocket status `101` in DevTools is not enough to conclude that RSocket is ready. If the SETUP frame is invalid or the two sides disagree on configuration, the RSocket connection can still fail after WebSocket has opened.
 
-## 2. Cấu hình RSocket server dùng WebSocket
+## 2. Configuring an RSocket Server with WebSocket
 
-Với ứng dụng Spring Boot, có thể cấu hình RSocket server sử dụng WebSocket transport và ánh xạ endpoint vào một đường dẫn HTTP. Ví dụ dưới đây dùng cổng web `8080` và đường dẫn `/rsocket`:
+In a Spring Boot application, you can configure the RSocket server to use the WebSocket transport and map the endpoint to an HTTP path. The example below uses web port `8080` and path `/rsocket`:
 
 ```yaml
 server:
@@ -43,9 +43,9 @@ spring:
       mapping-path: /rsocket
 ```
 
-Ứng dụng cần có phần phụ thuộc RSocket và máy chủ web hỗ trợ WebSocket, chẳng hạn `spring-boot-starter-rsocket` cùng `spring-boot-starter-webflux` trong cấu hình Spring Boot phù hợp. Hãy dùng các phiên bản thuộc cùng dòng tương thích của Spring Boot và Spring Framework.
+The application needs the RSocket dependency and a web server supporting WebSocket, such as `spring-boot-starter-rsocket` together with `spring-boot-starter-webflux` in an appropriate Spring Boot setup. Use versions from the same compatible Spring Boot and Spring Framework release line.
 
-Một handler RSocket có thể tiếp tục dùng `@MessageMapping` như khi triển khai với transport khác:
+An RSocket handler can continue using `@MessageMapping` just as when deployed with other transports:
 
 ```java
 @Controller
@@ -64,19 +64,19 @@ public class OrderRSocketController {
 }
 ```
 
-`mapping-path` xác định URL WebSocket, còn `@MessageMapping("orders.find")` xác định route bên trong giao thức RSocket. Đây là hai lớp định tuyến khác nhau: `/rsocket` đưa trình duyệt đến đúng endpoint; `orders.find` chọn handler nghiệp vụ sau khi RSocket setup hoàn tất.
+`mapping-path` specifies the WebSocket URL path, while `@MessageMapping("orders.find")` specifies the route inside the RSocket protocol. These are two different routing layers: `/rsocket` gets the browser to the right endpoint; `orders.find` selects the business handler after RSocket setup completes.
 
-Khi triển khai sau reverse proxy, cần chuyển tiếp đúng đường dẫn WebSocket đến ứng dụng và cho phép HTTP Upgrade. Cổng HTTP của ứng dụng và cổng public có thể khác nhau nếu proxy thực hiện TLS termination hoặc ánh xạ cổng. Hãy kiểm tra cấu hình thực tế để URL mà trình duyệt gọi khớp với endpoint public.
+When deploying behind a reverse proxy, forward the WebSocket path accurately to the application and allow HTTP Upgrade. The application's HTTP port and the public port may differ if the proxy performs TLS termination or port mapping. Check the actual configuration so the URL called by the browser matches the public endpoint.
 
-## 3. Tạo RSocket client trong trình duyệt
+## 3. Creating an RSocket Client in the Browser
 
-Trong JavaScript, có thể dùng các package RSocket JS. Cài đặt các package client tương ứng trong ứng dụng frontend:
+In JavaScript, RSocket JS packages can be used. Install the corresponding client packages in the frontend application:
 
 ```bash
 npm install rsocket-core rsocket-websocket-client
 ```
 
-Ví dụ dưới đây khởi tạo một client, cấu hình serializer và mở kết nối WebSocket đến endpoint RSocket:
+The following example initializes a client, configures serializers, and opens a WebSocket connection to the RSocket endpoint:
 
 ```javascript
 import {
@@ -120,108 +120,108 @@ function closeRSocket() {
 }
 ```
 
-Các giá trị trong ví dụ có ý nghĩa như sau:
+The values in the example mean the following:
 
-- `WebsocketClientTransport` tạo transport dựa trên WebSocket API của trình duyệt và kết nối đến URL endpoint.
-- `keepAlive` là khoảng thời gian client dự kiến gửi keep-alive; `lifetime` là khoảng thời gian tối đa mà client chấp nhận không nhận keep-alive trước khi xem kết nối là hết hạn. Đơn vị của các giá trị này là mili giây.
-- `dataMimeType` khai báo cách diễn giải payload nghiệp vụ. Ví dụ dùng JSON để hai phía có thể tuần tự hóa object.
-- `metadataMimeType` khai báo định dạng metadata. Ví dụ chọn composite metadata để có thể mang routing metadata cùng các metadata khác.
-- `JsonSerializer` và `IdentitySerializer` phải tương thích với serializer và MIME type mà server sử dụng. Nếu server dùng định dạng khác, hai bên cần thống nhất lại.
+- `WebsocketClientTransport` creates a transport built on the browser's WebSocket API and connects to the endpoint URL.
+- `keepAlive` is the interval at which the client expects to send keep-alives; `lifetime` is the maximum duration the client accepts without receiving a keep-alive before considering the connection expired. These values are in milliseconds.
+- `dataMimeType` declares how business payloads are interpreted. The example uses JSON so both sides can serialize objects.
+- `metadataMimeType` declares the metadata format. The example chooses composite metadata so routing metadata can be carried alongside other metadata.
+- `JsonSerializer` and `IdentitySerializer` must be compatible with the serializers and MIME types used by the server. If the server uses different formats, both sides must align.
 
-`onComplete` ở đây có nghĩa client đã hoàn tất kết nối RSocket và có thể sử dụng socket cho các interaction. Sau bước này, client có thể gọi các API như `requestResponse`, `fireAndForget`, `requestStream` hoặc `requestChannel`. Khi gọi handler Spring qua route, payload cần chứa routing metadata theo định dạng mà server hiểu; chỉ đặt URL `/rsocket` là chưa đủ để chọn `@MessageMapping`.
+`onComplete` here means the client has finished establishing the RSocket connection and can use the socket for interactions. After this step, the client can invoke APIs such as `requestResponse`, `fireAndForget`, `requestStream`, or `requestChannel`. When calling a Spring handler via route, the payload must contain routing metadata in a format the server understands; specifying `/rsocket` in the URL alone is not enough to select `@MessageMapping`.
 
-Ví dụ trên minh họa phần mở kết nối. Trong ứng dụng thực tế, hãy quản lý socket theo vòng đời của ứng dụng hoặc dịch vụ frontend, tránh tạo một kết nối mới cho mỗi lần component render. Khi component hoặc phiên đăng nhập kết thúc, hủy subscription đang hoạt động và đóng socket khi không còn nơi nào sử dụng nó.
+The example above illustrates opening the connection. In a real application, manage the socket according to the lifecycle of the frontend application or service, avoiding creating a new connection on every component render. When a component or login session ends, cancel active subscriptions and close the socket when nothing else uses it.
 
-## 4. WebSocket URL, origin và môi trường triển khai
+## 4. WebSocket URL, Origin, and Deployment Environment
 
-Hai dạng URL phổ biến là:
+Two common URL forms are:
 
-| URL | Mục đích |
+| URL | Purpose |
 |---|---|
-| `ws://localhost:8080/rsocket` | Phát triển local không mã hóa |
-| `wss://api.example.com/rsocket` | Kết nối production qua TLS |
+| `ws://localhost:8080/rsocket` | Unencrypted local development |
+| `wss://api.example.com/rsocket` | Production connection over TLS |
 
-Nếu trang web được tải bằng HTTPS, trình duyệt thường chặn kết nối WebSocket không mã hóa `ws://` như mixed content. Vì vậy, production nên dùng `wss://`; chứng chỉ TLS phải hợp lệ đối với hostname public.
+If a web page is loaded over HTTPS, browsers typically block unencrypted `ws://` WebSocket connections as mixed content. Therefore, production should use `wss://`; the TLS certificate must be valid for the public hostname.
 
-Khi frontend và backend khác origin, máy chủ cần kiểm tra header `Origin` trong WebSocket handshake và chỉ chấp nhận các origin frontend được phép. Cơ chế kiểm tra origin cho WebSocket cần được cấu hình tại endpoint hoặc tầng server/proxy tương ứng. Không nên cho phép mọi origin chỉ để tránh lỗi kết nối. WebSocket handshake không vận hành hoàn toàn giống một request `fetch` thông thường, vì vậy cấu hình CORS HTTP hiện có không tự động thay thế chính sách kiểm tra origin của WebSocket.
+When frontend and backend have different origins, the server must inspect the `Origin` header during the WebSocket handshake and only accept allowed frontend origins. Origin checking for WebSocket must be configured at the corresponding endpoint or server/proxy layer. Do not allow all origins just to avoid connection errors. The WebSocket handshake does not operate identically to a regular `fetch` request, so existing HTTP CORS configuration does not automatically replace a WebSocket origin check policy.
 
-Với reverse proxy hoặc ingress, cần bảo đảm:
+With a reverse proxy or ingress, ensure:
 
-- Đường dẫn public `/rsocket` được chuyển đến đúng WebSocket endpoint của ứng dụng.
-- Proxy hỗ trợ HTTP/1.1 Upgrade và chuyển tiếp các header `Upgrade` cùng `Connection`.
-- Idle timeout không ngắn hơn chính sách keep-alive của ứng dụng; nếu proxy đóng kết nối nhàn rỗi, hãy điều chỉnh timeout và keep-alive cho phù hợp.
-- TLS được kết thúc ở đúng tầng và trình duyệt sử dụng `wss://` trên môi trường production.
-- Giới hạn kích thước frame, tốc độ gửi và số lượng kết nối phù hợp với tải dự kiến.
+- The public path `/rsocket` is forwarded to the application's WebSocket endpoint.
+- The proxy supports HTTP/1.1 Upgrade and forwards both `Upgrade` and `Connection` headers.
+- Idle timeout is not shorter than the application's keep-alive policy; if the proxy closes idle connections, adjust timeout and keep-alive accordingly.
+- TLS terminates at the right layer and the browser uses `wss://` in production.
+- Frame size limits, send rate, and connection counts match the expected load.
 
-## 5. Metadata và định tuyến đến handler
+## 5. Metadata and Routing to Handlers
 
-Trong RSocket, payload có thể gồm data và metadata. Với Spring RSocket, metadata định tuyến được dùng để ánh xạ thông điệp đến phương thức `@MessageMapping`. Ví dụ handler `@MessageMapping("orders.find")` cần nhận route `orders.find` từ client.
+In RSocket, a payload can consist of data and metadata. With Spring RSocket, routing metadata is used to map messages to `@MessageMapping` methods. For example, a handler `@MessageMapping("orders.find")` expects to receive the `orders.find` route from the client.
 
-Với JavaScript client, metadata route phải được mã hóa theo định dạng RSocket routing metadata và tương thích với `metadataMimeType` đã khai báo khi setup. Nếu ứng dụng dùng composite metadata, route là một mục metadata trong composite đó. Không nên gửi chuỗi route tùy ý dưới dạng metadata bytes rồi giả định Spring sẽ tự hiểu; cách mã hóa phải thống nhất giữa thư viện client và server.
+With a JavaScript client, route metadata must be encoded in RSocket routing metadata format and be compatible with the `metadataMimeType` declared during setup. If the application uses composite metadata, the route is a metadata entry inside that composite. Do not send an arbitrary route string as raw metadata bytes and assume Spring will understand it automatically; encoding must be agreed upon between the client library and server.
 
-Data và metadata có mục đích riêng:
+Data and metadata serve distinct purposes:
 
-- **Data** chứa nội dung nghiệp vụ, ví dụ `OrderQuery`.
-- **Metadata** mô tả cách xử lý payload, ví dụ route, authentication hoặc tracing context.
+- **Data** contains business content, such as `OrderQuery`.
+- **Metadata** describes how to process the payload, such as route, authentication, or tracing context.
 
-Không nên nhúng route, token hoặc thông tin điều khiển vào JSON data chỉ vì serializer JSON đã được cấu hình. Việc phân tách data và metadata giúp hai bên giữ đúng hợp đồng giao thức và dễ mở rộng hơn.
+Do not embed routes, tokens, or control information into JSON data simply because a JSON serializer is already configured. Separating data and metadata helps both sides preserve the protocol contract and makes evolution easier.
 
-## 6. Bảo mật khi kết nối từ trình duyệt
+## 6. Security When Connecting from a Browser
 
-WebSocket không tự cung cấp cơ chế xác thực người dùng ở tầng nghiệp vụ. Ứng dụng phải xác định cách xác thực handshake hoặc RSocket interaction, sau đó kiểm tra quyền trên từng route cần bảo vệ.
+WebSocket does not inherently provide business-layer user authentication. The application must define how to authenticate the handshake or RSocket interactions, then enforce permissions on each protected route.
 
-Một số điểm cần chú ý:
+Key points to keep in mind:
 
-- Dùng `wss://` để mã hóa dữ liệu trên đường truyền.
-- Xác thực `Origin` và giới hạn origin được phép kết nối. Kiểm tra origin giúp giảm nguy cơ website không tin cậy mở kết nối thay mặt người dùng đang đăng nhập.
-- Trình duyệt không cho phép truyền tùy ý các HTTP header trong lời gọi `new WebSocket(url)`. Nếu cần access token, hãy dùng cơ chế metadata ở RSocket setup hoặc metadata của request mà cả client và server hỗ trợ, hoặc dùng cookie phiên với chính sách `Secure`, `HttpOnly`, `SameSite` phù hợp.
-- Tránh đưa bearer token hoặc bí mật vào query string của WebSocket URL vì URL có thể xuất hiện trong log, công cụ giám sát và lịch sử chẩn đoán.
-- Xác thực và phân quyền riêng cho từng route. Việc đã mở được WebSocket không có nghĩa người dùng được phép gọi mọi chức năng.
-- Không ghi token, dữ liệu cá nhân hoặc payload nhạy cảm vào log frame ở môi trường production.
+- Use `wss://` to encrypt data in transit.
+- Validate `Origin` and restrict allowed connecting origins. Origin checks reduce the risk of an untrusted website opening a connection on behalf of a logged-in user.
+- Browsers do not allow passing arbitrary HTTP headers in a `new WebSocket(url)` call. If an access token is needed, use metadata mechanisms at RSocket setup or request metadata supported by both client and server, or use a session cookie with appropriate `Secure`, `HttpOnly`, and `SameSite` policies.
+- Avoid putting bearer tokens or secrets in the query string of the WebSocket URL because URLs can appear in logs, monitoring tools, and diagnostic histories.
+- Authenticate and authorize per route. Opening a WebSocket does not mean the user is allowed to invoke every feature.
+- Do not log tokens, personal data, or sensitive payloads in frame logs in production.
 
-Nếu dùng cookie cho phiên đăng nhập, hãy kiểm tra chính sách cookie của trình duyệt khi frontend và backend khác site, bao gồm `SameSite`, `Secure`, domain và chính sách cookie bên thứ ba. Nếu dùng authentication metadata, hai bên phải thống nhất MIME type, cách mã hóa và thời điểm gửi metadata. Đặc biệt, không coi metadata do client gửi là đáng tin cậy trước khi server xác thực.
+If using cookies for login sessions, verify browser cookie policies when frontend and backend are cross-site, including `SameSite`, `Secure`, domain, and third-party cookie policies. If using authentication metadata, both sides must agree on the MIME type, encoding, and when metadata is sent. In particular, never trust client-supplied metadata before the server validates it.
 
-## 7. Mất kết nối, đóng socket và kết nối lại
+## 7. Connection Loss, Socket Closure, and Reconnecting
 
-WebSocket có thể bị đóng khi người dùng chuyển mạng, máy tính ngủ, tab bị tạm dừng, proxy hết timeout hoặc server triển khai phiên bản mới. Ứng dụng frontend nên có trạng thái kết nối rõ ràng, chẳng hạn `connecting`, `connected`, `reconnecting` và `closed`, để giao diện phản ánh đúng tình trạng realtime.
+WebSocket connections can close when users switch networks, a computer sleeps, a tab is suspended, a proxy times out, or a server deploys a new version. Frontend applications should maintain clear connection states, such as `connecting`, `connected`, `reconnecting`, and `closed`, so the UI accurately reflects realtime status.
 
-Khi kết nối bị mất, quy trình phục hồi thường gồm:
+When a connection drops, the recovery flow typically includes:
 
-1. Nhận biết socket hoặc RSocket interaction đã lỗi/kết thúc.
-2. Hủy các subscription cũ và giải phóng tài nguyên liên quan.
-3. Thử kết nối lại theo chiến lược có giới hạn, dùng exponential backoff và jitter để tránh nhiều client cùng reconnect đồng thời.
-4. Sau khi setup thành công, đăng ký lại các stream cần thiết và đồng bộ trạng thái hiện tại với server.
-5. Với thao tác có thể được gửi lặp lại, dùng idempotency key hoặc mã sự kiện để tránh thực hiện nghiệp vụ hai lần.
+1. Detecting that the socket or RSocket interaction has errored/terminated.
+2. Cancelling old subscriptions and releasing related resources.
+3. Attempting to reconnect using a bounded strategy, applying exponential backoff and jitter to prevent many clients from reconnecting simultaneously.
+4. After setup succeeds, re-subscribing to necessary streams and synchronizing current state with the server.
+5. For operations that may be re-sent, using idempotency keys or event IDs to avoid executing business actions twice.
 
-Kết nối lại WebSocket chỉ tạo ra một đường truyền mới. Nó không tự khôi phục mọi RSocket stream trước đó. RSocket có cơ chế Resume, nhưng cơ chế này cần được hỗ trợ và cấu hình ở cả client lẫn server, đồng thời cần lưu giữ trạng thái phiên phù hợp. Nếu không dùng Resume, ứng dụng cần chủ động tạo interaction mới và đồng bộ dữ liệu từ một mốc đã biết, ví dụ sequence number hoặc timestamp.
+Reconnecting WebSocket only creates a new transport path. It does not automatically restore all previous RSocket streams. RSocket has a Resume mechanism, but it must be supported and configured on both client and server, and appropriate session state must be retained. Without Resume, the application must actively start new interactions and synchronize data from a known checkpoint, such as a sequence number or timestamp.
 
-Không nên tự động retry mọi loại interaction theo cùng một cách. Request-Response đọc dữ liệu thường có thể thử lại khi phù hợp; lệnh ghi dữ liệu cần idempotency; Fire-and-Forget không có phản hồi nghiệp vụ nên client không thể suy ra server đã xử lý hay chưa chỉ từ việc kết nối bị ngắt. Hãy xác định rõ hành vi retry cho từng nghiệp vụ.
+Do not automatically retry every interaction type in the same way. Read-only Request-Response calls can often be retried when appropriate; write commands require idempotency; Fire-and-Forget has no business response, so the client cannot infer whether the server processed it solely from a disconnection. Define clear retry behavior per business operation.
 
-## 8. Kiểm tra và gỡ lỗi
+## 8. Testing and Debugging
 
-Khi trình duyệt không kết nối được, hãy kiểm tra lần lượt từ lớp ngoài vào lớp trong:
+When a browser cannot connect, check sequentially from outer layers inward:
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không tạo được WebSocket | URL, DNS, TLS hoặc mạng sai | Kiểm tra URL, chứng chỉ và tab Network |
-| HTTP `404` | Sai `mapping-path` hoặc proxy route | Đối chiếu `/rsocket` ở client, server và proxy |
-| HTTP `401` hoặc `403` | Chính sách xác thực hoặc origin từ chối | Kiểm tra session, token, origin allow list và log server |
-| Không có `101 Switching Protocols` | Server/proxy không chấp nhận Upgrade | Kiểm tra WebSocket support và header Upgrade/Connection |
-| Có `101` nhưng RSocket setup thất bại | SETUP, MIME type hoặc cấu hình protocol không tương thích | Kiểm tra log RSocket client/server và setup parameters |
-| Setup thành công nhưng không tìm thấy handler | Thiếu hoặc mã hóa sai routing metadata | Kiểm tra route và composite metadata |
-| Kết nối đóng sau một khoảng nhàn rỗi | Keep-alive hoặc proxy idle timeout không phù hợp | So sánh `keepAlive`, `lifetime` và timeout proxy |
+| Cannot create WebSocket | Wrong URL, DNS, TLS, or network | Check URL, certificate, and the Network tab |
+| HTTP `404` | Wrong `mapping-path` or proxy route | Compare `/rsocket` across client, server, and proxy |
+| HTTP `401` or `403` | Authentication policy or origin check rejected | Check session, token, origin allow list, and server logs |
+| No `101 Switching Protocols` | Server/proxy does not accept Upgrade | Check WebSocket support and Upgrade/Connection headers |
+| `101` received but RSocket setup fails | Incompatible SETUP, MIME type, or protocol config | Check RSocket client/server logs and setup parameters |
+| Setup succeeds but handler not found | Missing or improperly encoded routing metadata | Check route and composite metadata |
+| Connection closes after idle period | Mismatched keep-alive or proxy idle timeout | Compare `keepAlive`, `lifetime`, and proxy timeout |
 
-Trong Chrome hoặc Edge DevTools, mở **Network**, lọc loại kết nối **WS**, chọn endpoint `/rsocket` để xem handshake và các frame. Trạng thái `101` xác nhận WebSocket upgrade; tiếp tục xem frame và log ứng dụng để xác định RSocket SETUP có thành công hay không. Khi chẩn đoán, tránh chia sẻ ảnh chụp hoặc log có chứa token và dữ liệu người dùng.
+In Chrome or Edge DevTools, open **Network**, filter by **WS**, and select the `/rsocket` endpoint to inspect the handshake and frames. Status `101` confirms WebSocket upgrade; continue inspecting frames and application logs to verify whether RSocket SETUP succeeded. When diagnosing, avoid sharing screenshots or logs containing tokens or user data.
 
-## 9. Khi nào nên dùng WebSocket cho RSocket?
+## 9. When Should You Use WebSocket for RSocket?
 
-WebSocket là lựa chọn tự nhiên khi requester là trình duyệt và cần giao tiếp hai chiều với dịch vụ RSocket. Một kiến trúc phổ biến là cung cấp cùng nghiệp vụ RSocket qua nhiều transport: ứng dụng Java native kết nối TCP, còn trình duyệt kết nối WebSocket. Các handler và mô hình tương tác vẫn có thể dùng chung nếu cấu hình giao thức và bảo mật tương thích.
+WebSocket is the natural choice when the requester is a browser needing bidirectional communication with an RSocket service. A common architecture exposes the same RSocket business logic over multiple transports: native Java applications connect via TCP, while browsers connect via WebSocket. Handlers and interaction models can still be shared if protocol and security configurations are compatible.
 
-| Bối cảnh | Hướng triển khai phù hợp |
+| Context | Appropriate Deployment Approach |
 |---|---|
-| Ứng dụng trình duyệt cần realtime | RSocket qua WebSocket (`wss://` trong production) |
-| Dịch vụ Java giao tiếp nội bộ qua TCP | RSocket TCP nếu hạ tầng cho phép |
-| Giao diện web và API khác origin | WebSocket với origin allow list, TLS và authentication phù hợp |
-| Mạng có reverse proxy/ingress | Cấu hình Upgrade, path và idle timeout rõ ràng |
+| Browser application needing realtime | RSocket over WebSocket (`wss://` in production) |
+| Java services communicating internally over TCP | RSocket TCP if infrastructure allows |
+| Web UI and API on different origins | WebSocket with origin allow list, TLS, and proper authentication |
+| Network with reverse proxy/ingress | Explicitly configure Upgrade, path, and idle timeout |
 
-Khi thiết kế, hãy coi WebSocket là transport để trình duyệt mang các frame RSocket qua mạng. Endpoint path, RSocket setup, MIME type, routing metadata và chính sách bảo mật phải khớp ở cả hai phía. Khi những phần này được cấu hình nhất quán, frontend có thể sử dụng đầy đủ các mô hình tương tác reactive của RSocket mà không cần tự xây dựng giao thức realtime riêng.
+When designing, treat WebSocket as the transport that carries RSocket frames across the network for browsers. Endpoint path, RSocket setup, MIME types, routing metadata, and security policies must match on both sides. When these pieces are configured consistently, the frontend can leverage RSocket's full reactive interaction models without inventing a custom realtime protocol.

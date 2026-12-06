@@ -1,35 +1,35 @@
-# Sử dụng extension point để bổ sung chức năng cho một plugin
+# Using an Extension Point to Add Functionality to a Plugin
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao backend plugin công bố extension point để cho phép module bổ sung hành vi.
-2. Thiết kế interface extension point và tạo reference bằng createExtensionPoint.
-3. Đăng ký implementation của extension point trong register của plugin.
-4. Viết backend module bằng createBackendModule và tiêu thụ extension point qua deps.
-5. Hiểu thứ tự khởi tạo giữa module và plugin, cùng giới hạn thời điểm đăng ký extension.
-6. Tổ chức package để module phụ thuộc node library công bố extension point thay vì import plugin implementation.
-7. Chọn giữa extension point đơn giản và factory-based extension point.
-8. Kiểm thử plugin cùng module và xử lý các lỗi thường gặp.
+1. Explain why a backend plugin exposes an extension point to allow modules to add behavior.
+2. Design an extension point interface and create a reference with createExtensionPoint.
+3. Register an extension point implementation in a plugin's register callback.
+4. Write a backend module with createBackendModule and consume an extension point via deps.
+5. Understand the initialization order between modules and plugins, along with the timing limits for registering extensions.
+6. Organize packages so modules depend on the node library exposing the extension point rather than importing the plugin implementation.
+7. Choose between a direct extension point and a factory-based extension point.
+8. Test a plugin together with modules and handle common errors.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Developer portal kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Backend extension point cho phép nhóm Platform Engineering giữ lõi plugin ổn định, trong khi các nhóm tích hợp có thể bổ sung provider, processor, action hoặc adapter qua backend module. Ví dụ xuyên suốt bài là plugin Release Insights cho phép module đăng ký các nguồn thông tin release của service.
+> **DEVOPS_BACKSTAGE Context:** A developer portal combines the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, while integrating DevOps tools, identity management, and safe deployments. Backend extension points enable the Platform Engineering team to keep the plugin core stable while integration teams add providers, processors, actions, or adapters through backend modules. The running example in this lesson is the Release Insights plugin, which allows modules to register service release information sources.
 
-## 1. Vì sao cần extension point?
+## 1. Why Are Extension Points Needed?
 
-Một backend plugin thường sở hữu một chức năng cốt lõi, nhưng mỗi tổ chức có thể muốn tùy biến cách chức năng đó hoạt động.
+A backend plugin typically owns a core capability, yet each organization may want to customize how that capability works.
 
-Ví dụ, plugin Release Insights cần hiển thị phiên bản mới nhất của một Component. Mỗi tổ chức có thể lấy dữ liệu release từ:
+For example, the Release Insights plugin needs to display the latest version of a Component. Different organizations may fetch release data from:
 
 - GitHub Releases.
 - GitLab Releases.
-- Container registry.
-- Hệ thống artifact nội bộ.
-- Một nền tảng release management riêng.
+- A container registry.
+- An internal artifact system.
+- A custom release management platform.
 
-Nếu plugin import trực tiếp mọi provider, plugin sẽ phải biết về từng hệ thống, từng SDK và từng cấu hình credential. Điều này làm lõi plugin phình to, khó nâng cấp và khó kiểm thử.
+If the plugin directly imported every provider, it would need to know about each system, SDK, and credential configuration. This bloats the plugin core and makes it difficult to upgrade and test.
 
-Backend extension point tạo một hợp đồng để module bổ sung các implementation. Plugin định nghĩa chức năng cần được mở rộng; module cung cấp implementation phù hợp với môi trường triển khai.
+A backend extension point establishes a contract for modules to contribute implementations. The plugin defines the capability to be extended; the module provides an implementation suited to the deployment environment.
 
 ```mermaid
 flowchart TD
@@ -46,31 +46,31 @@ flowchart TD
     REGISTRY --> API[Plugin init and HTTP API]
 ```
 
-Extension point phù hợp khi muốn cho phép module bổ sung hành vi trong cùng backend instance. Nó giúp plugin không phải phụ thuộc trực tiếp vào package của từng nhà cung cấp.
+An extension point is appropriate when you want to allow modules to add behavior within the same backend instance. It prevents the plugin from directly depending on each provider's package.
 
-## 2. Extension point là gì?
+## 2. What Is an Extension Point?
 
-Extension point là một reference có kiểu dữ liệu, đại diện cho một hợp đồng mở rộng do backend plugin công bố.
+An extension point is a typed reference representing an extension contract exposed by a backend plugin.
 
-Nó giống service reference ở chỗ đóng gói một interface và một ID. Tuy nhiên, có khác biệt quan trọng:
+It resembles a service reference in that it encapsulates an interface and an ID. However, there are important differences:
 
-| Đặc điểm | Backend service | Backend extension point |
+| Characteristic | Backend service | Backend extension point |
 | --- | --- | --- |
-| Ai cung cấp | Service factory | Plugin sở hữu extension point |
-| Ai tiêu thụ | Plugin hoặc module có dependency | Module mở rộng plugin sở hữu |
-| Cách resolve | Backend tìm service factory | Plugin đăng ký implementation trong register |
-| Mục đích | Cung cấp năng lực dùng chung | Bổ sung hành vi cho một plugin cụ thể |
-| Phạm vi | Theo service scope | Chỉ module mở rộng plugin sở hữu có thể dùng |
+| Who provides it | Service factory | Plugin owning the extension point |
+| Who consumes it | Plugin or module declaring the dependency | Modules extending the owning plugin |
+| How it resolves | Backend looks up a service factory | Plugin registers the implementation in register |
+| Purpose | Provide a shared capability | Add behavior to a specific plugin |
+| Scope | Follows service scope | Only modules extending the owning plugin can use it |
 
-Extension point không phải frontend extension. Frontend extension thuộc Frontend System và dùng API khác như createExtension từ @backstage/frontend-plugin-api. Bài này tập trung vào backend system mới.
+An extension point is not a frontend extension. Frontend extensions belong to the Frontend System and use a different API such as createExtension from @backstage/frontend-plugin-api. This lesson focuses on the new backend system.
 
-Extension point của plugin chỉ được các module mở rộng đúng plugin đó tiêu thụ. Module không thể tùy ý lấy extension point của một plugin khác rồi gắn vào plugin mà nó không mở rộng.
+A plugin's extension point can only be consumed by modules extending that exact plugin. A module cannot arbitrarily pull an extension point from another plugin and attach it to a plugin it does not extend.
 
-## 3. Thiết kế interface và tạo extension point
+## 3. Designing the Interface and Creating an Extension Point
 
-Trước tiên, xác định interface mà plugin muốn module cung cấp. Interface nên mô tả năng lực cần thiết, không ràng buộc vào SDK của một provider cụ thể.
+First, define the interface that the plugin expects modules to provide. The interface should describe the required capability without coupling to a specific provider's SDK.
 
-Ví dụ Release Insights cần nhận các nguồn release:
+For example, Release Insights needs to receive release sources:
 
 ```ts
 export interface ReleaseInfo {
@@ -92,7 +92,7 @@ export interface ReleaseSourcesExtensionPoint {
 }
 ```
 
-Tạo reference bằng createExtensionPoint từ @backstage/backend-plugin-api:
+Create the reference using createExtensionPoint from @backstage/backend-plugin-api:
 
 ```ts
 import { createExtensionPoint } from '@backstage/backend-plugin-api';
@@ -103,20 +103,20 @@ export const releaseSourcesExtensionPoint =
   });
 ```
 
-Trong ví dụ:
+In this example:
 
-- ReleaseSource là interface mà provider cần triển khai.
-- ReleaseSourcesExtensionPoint là interface mà plugin cung cấp cho module.
-- addSource là thao tác để module đăng ký một provider.
-- release-insights.sources là ID định danh extension point trong backend wiring.
+- ReleaseSource is the interface that a provider must implement.
+- ReleaseSourcesExtensionPoint is the interface that the plugin exposes to modules.
+- addSource is the operation for a module to register a provider.
+- release-insights.sources is the ID identifying the extension point in backend wiring.
 
-Nên đặt ID có namespace theo plugin và mục đích, tránh tên chung như providers hoặc extensions dễ trùng và khó hiểu.
+You should namespace IDs by plugin and purpose, avoiding generic names like providers or extensions that easily collide and are unclear.
 
-### 3.1. Đặt extension point ở package nào?
+### 3.1. Which package should hold the extension point?
 
-Extension point của plugin nên được export từ package node library, ví dụ một package nội bộ có tên @internal/plugin-release-insights-node.
+A plugin's extension point should be exported from a node library package, such as an internal package named @internal/plugin-release-insights-node.
 
-Cấu trúc package gợi ý:
+Suggested package structure:
 
 ```text
 plugins/
@@ -135,9 +135,9 @@ plugins/
         └── index.ts
 ```
 
-Node library package công bố interface và extension point. Backend plugin import reference này để đăng ký implementation; backend module cũng import từ node package để tiêu thụ reference.
+The node library package publishes the interfaces and extension point. The backend plugin imports this reference to register the implementation; the backend module also imports from the node package to consume the reference.
 
-Ví dụ entry point của node package:
+Example entry point of the node package:
 
 ```ts
 export type {
@@ -149,13 +149,13 @@ export type {
 export { releaseSourcesExtensionPoint } from './extensionPoints';
 ```
 
-Cách tổ chức này tránh việc module phụ thuộc trực tiếp vào package backend plugin, giảm nguy cơ kéo theo một bản cài plugin trùng lặp và giúp API mở rộng có vòng đời riêng.
+Organizing packages this way avoids having the module depend directly on the backend plugin package, reduces the risk of pulling in a duplicate plugin installation, and gives the extension API an independent lifecycle.
 
-## 4. Plugin đăng ký implementation bằng registerExtensionPoint
+## 4. Plugin Registering the Implementation with registerExtensionPoint
 
-Plugin cần đăng ký implementation của extension point trong callback register. Một cách phổ biến là lưu các provider vào một registry dùng chung giữa register và init.
+The plugin must register the extension point implementation inside the register callback. A common approach is to store providers in a registry shared between register and init.
 
-Ví dụ:
+Example:
 
 ```ts
 import {
@@ -209,7 +209,7 @@ export const releaseInsightsPlugin = createBackendPlugin({
 });
 ```
 
-Router helper mà plugin dùng ở trên có thể trả danh sách provider đã cài:
+The router helper used by the plugin above can return the list of installed providers:
 
 ```ts
 import { Router } from 'express';
@@ -226,24 +226,24 @@ export function createReleaseRouter(sources: ReleaseSource[]) {
 }
 ```
 
-Plugin thực hiện hai việc:
+The plugin does two things:
 
-1. registerExtensionPoint công bố implementation mà module có thể gọi. Trong ví dụ, implementation nhận provider và lưu vào Map.
-2. registerInit đọc các provider đã được đăng ký và khởi tạo phần còn lại của plugin.
+1. registerExtensionPoint exposes the implementation that modules can call. In the example, the implementation receives a provider and stores it in a Map.
+2. registerInit reads the registered providers and initializes the rest of the plugin.
 
-Map nằm trong closure của callback register, vì vậy implementation extension point và hàm init có thể truy cập cùng registry.
+The Map lives inside the closure of the register callback, so both the extension point implementation and the init function can access the same registry.
 
-### 4.1. Vì sao plugin có thể đọc registry trong init?
+### 4.1. Why can the plugin read the registry inside init?
 
-Backend bảo đảm tất cả module mở rộng một plugin được khởi tạo hoàn tất trước khi init của plugin đó chạy. Do đó, khi init của Release Insights bắt đầu, các module đã gọi addSource và registry đã có đầy đủ provider.
+The backend guarantees that all modules extending a plugin complete their initialization before that plugin's init runs. Therefore, when Release Insights' init starts, modules have already called addSource and the registry contains all providers.
 
-Sau khi init của module hoàn tất, module không thể tiếp tục tương tác với extension point trong giai đoạn runtime. Extension point là cơ chế đăng ký cấu hình mở rộng trong quá trình startup; không phải event bus hoặc API động để thêm provider bất cứ lúc nào.
+Once a module's init completes, the module cannot continue interacting with the extension point during runtime. An extension point is a startup extension configuration mechanism; it is not an event bus or a dynamic API for adding providers at arbitrary times.
 
-## 5. Module tiêu thụ extension point qua deps
+## 5. Module Consuming an Extension Point via deps
 
-Module được tạo bằng createBackendModule. Module khai báo plugin đích qua pluginId, định danh module qua moduleId, sau đó thêm extension point vào deps của registerInit.
+A module is created with createBackendModule. The module declares its target plugin via pluginId, identifies itself via moduleId, and then adds the extension point to registerInit's deps.
 
-Ví dụ module cung cấp nguồn GitHub Releases:
+Example module providing a GitHub Releases source:
 
 ```ts
 import {
@@ -280,17 +280,17 @@ export const releaseInsightsGitHubModule = createBackendModule({
 });
 ```
 
-Trong deps:
+In deps:
 
-- releaseSources là extension point mà module muốn sử dụng.
-- config và logger là core services được inject như dependency thông thường.
-- init nhận cả extension point instance và service instance.
+- releaseSources is the extension point the module wants to use.
+- config and logger are core services injected as regular dependencies.
+- init receives both the extension point instance and the service instances.
 
-Đây là khác biệt quan trọng so với plugin init: module có thể khai báo extension point trong deps cùng với service reference. Plugin init thường nhận các service reference; plugin sở hữu extension point và đọc các đóng góp thông qua registry do chính plugin quản lý.
+This is a key difference from plugin init: a module can declare extension points in deps alongside service references. Plugin init typically receives service references; the plugin owns the extension point and reads contributions through a registry managed by the plugin itself.
 
-### 5.1. Export module và cài vào backend
+### 5.1. Exporting the module and installing it in the backend
 
-Mỗi module package thường export module instance làm default export:
+Each module package usually exports the module instance as its default export:
 
 ```ts
 // src/index.ts
@@ -299,7 +299,7 @@ export {
 } from './module';
 ```
 
-Cài plugin và module trong cùng backend instance:
+Install the plugin and module in the same backend instance:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -316,11 +316,11 @@ backend.add(
 backend.start();
 ```
 
-Module phải được cài cùng backend instance với plugin mà nó mở rộng. Một module chỉ mở rộng một plugin đích, nhưng có thể tiêu thụ nhiều extension point do plugin đó công bố.
+A module must be installed in the same backend instance as the plugin it extends. A module extends only one target plugin, though it can consume multiple extension points exposed by that plugin.
 
-## 6. Thứ tự khởi tạo và lifecycle
+## 6. Initialization Order and Lifecycle
 
-Backend module và plugin đều có init. Backend bảo đảm các module của một plugin hoàn tất init trước khi init của plugin đích chạy.
+Both backend modules and plugins have init callbacks. The backend ensures that a plugin's modules finish init before the target plugin's init executes.
 
 ```mermaid
 sequenceDiagram
@@ -338,41 +338,41 @@ sequenceDiagram
     B->>B: Serve requests
 ```
 
-Thứ tự này cho phép plugin đọc registry đã được các module hoàn thiện.
+This ordering allows the plugin to read the registry populated by the modules.
 
-Các hệ quả cần nhớ:
+Key consequences to remember:
 
-- Module phải hoàn thành mọi đăng ký trong promise init của nó.
-- Plugin chỉ nên dùng registry sau khi bước đăng ký module đã hoàn tất.
-- Không giữ một timer hoặc callback startup để tiếp tục gọi extension point sau init.
-- Nếu module init bị reject, quá trình khởi động module/backend có thể thất bại tùy cách lỗi được xử lý.
-- Một module chưa được cài sẽ không đóng góp provider; plugin cần xử lý trường hợp registry rỗng.
+- A module must complete all registrations within its init promise.
+- The plugin should only read the registry after the module registration step completes.
+- Do not keep a timer or startup callback that continues calling the extension point after init.
+- If a module init rejects, module/backend startup may fail depending on how errors are handled.
+- An uninstalled module contributes no providers; the plugin must handle an empty registry.
 
-### 6.1. Module có thể dùng service của plugin đích
+### 6.1. Modules can use services of the target plugin
 
-Module có thể phụ thuộc vào các service của plugin mà nó mở rộng. Với plugin-scoped service, module nhận đúng instance mà plugin đích sẽ nhận sau đó, được scope theo pluginId của plugin đích (giá trị pluginId mà module khai báo).
+A module can depend on services of the plugin it extends. For plugin-scoped services, the module receives the exact same instance that the target plugin will receive later, scoped to the target plugin's pluginId (the pluginId declared by the module).
 
-Điều này hữu ích khi module cần cùng database, router hoặc service riêng của plugin. Tuy nhiên, module vẫn nên dùng extension point cho hợp đồng mở rộng và chỉ dùng service khi service đó được plugin công bố phù hợp.
+This is useful when a module needs the same database, router, or plugin-specific service. However, the module should still use extension points for the extension contract and only use services when appropriately exposed by the plugin.
 
-## 7. Nhiều module, nhiều extension point và kiểm soát xung đột
+## 7. Multiple Modules, Multiple Extension Points, and Conflict Control
 
-Một plugin có thể công bố nhiều extension point, ví dụ:
+A plugin can expose multiple extension points, for example:
 
-- release-insights.sources để thêm nguồn release.
-- release-insights.enrichers để bổ sung metadata.
-- release-insights.filters để lọc kết quả theo quy tắc tổ chức.
+- release-insights.sources to add release sources.
+- release-insights.enrichers to enrich metadata.
+- release-insights.filters to filter results by organizational rules.
 
-Một module có thể tiêu thụ nhiều extension point của cùng plugin nếu các phần mở rộng có liên quan. Có thể kết hợp các extension point và core service trong cùng deps.
+A single module can consume multiple extension points of the same plugin if the extensions are related. Extension points and core services can be combined in the same deps object.
 
-Khi thiết kế registry, hãy xác định rõ quy tắc xung đột:
+When designing a registry, define clear conflict rules:
 
-- ID của provider phải duy nhất.
-- Hai module đăng ký cùng ID phải tạo lỗi rõ ràng hoặc theo chính sách override đã định.
-- Thứ tự provider không nên quyết định kết quả nếu không có hợp đồng về priority.
-- Plugin cần xử lý trường hợp không có provider nào.
-- Nếu một provider lỗi khi lấy dữ liệu, cần log và trả lỗi phù hợp mà không làm hỏng toàn bộ kết quả không liên quan.
+- Provider IDs must be unique.
+- Two modules registering the same ID must produce a clear error or follow a defined override policy.
+- Provider order should not dictate results unless there is an explicit priority contract.
+- The plugin must handle the case where no providers are registered.
+- If one provider fails while fetching data, log it and return an appropriate error without breaking unrelated results.
 
-Ví dụ kiểm tra ID trùng:
+Example duplicate ID check:
 
 ```ts
 const providers = new Map<string, ReleaseSource>();
@@ -386,17 +386,17 @@ function addSource(source: ReleaseSource): void {
 }
 ```
 
-Không âm thầm ghi đè provider cũ. Nếu cho phép override, hãy quy định rõ module nào có quyền override và cách xác định thứ tự.
+Do not silently overwrite an existing provider. If overrides are allowed, explicitly define which module has override authority and how ordering is determined.
 
-## 8. Factory-based extension point
+## 8. Factory-Based Extension Points
 
-Cách đăng ký đơn giản truyền một implementation dùng chung cho tất cả module. Trong một số trường hợp, plugin muốn tạo implementation riêng cho từng module hoặc cần biết module nào đã đăng ký implementation.
+Simple registration passes a single shared implementation to all modules. In some cases, a plugin wants to create a separate implementation per module or needs to know which module registered an implementation.
 
-Khi đó, dùng overload registerExtensionPoint nhận options gồm extensionPoint và factory.
+In that case, use the registerExtensionPoint overload accepting an options object with extensionPoint and factory.
 
-Factory nhận ExtensionPointFactoryContext. Context này cung cấp reportModuleStartupFailure để báo lỗi khởi động gắn với module đã cung cấp extension.
+The factory receives an ExtensionPointFactoryContext. This context provides reportModuleStartupFailure to report startup errors attributed to the module that supplied the extension.
 
-Ví dụ khái quát:
+Illustrative example:
 
 ```ts
 import type { ExtensionPointFactoryContext } from '@backstage/backend-plugin-api';
@@ -422,7 +422,7 @@ env.registerExtensionPoint({
 });
 ```
 
-Trong ví dụ này, registeredSources là một mảng có kiểu { source: ReleaseSource; context: ExtensionPointFactoryContext } được khai báo trong closure của register. Plugin có thể lưu context cùng provider. Nếu quá trình khởi tạo provider thất bại trong plugin init, plugin có thể báo lỗi cho module đã cung cấp provider:
+In this example, registeredSources is an array typed as { source: ReleaseSource; context: ExtensionPointFactoryContext } declared in the register closure. The plugin can store the context alongside the provider. If provider initialization fails during plugin init, the plugin can attribute the error to the module that provided it:
 
 ```ts
 import { assertError, ForwardedError } from '@backstage/errors';
@@ -443,70 +443,70 @@ for (const entry of registeredSources) {
 }
 ```
 
-Cơ chế này hữu ích khi plugin quản lý nhiều extension độc lập và muốn quy lỗi đúng module. Nếu plugin chỉ cần lưu một danh sách provider đơn giản, overload registerExtensionPoint trực tiếp thường dễ đọc và ít phức tạp hơn.
+This mechanism is useful when a plugin manages multiple independent extensions and wants to attribute failures to the right module. If the plugin only needs to store a simple list of providers, the direct registerExtensionPoint overload is usually easier to read and less complex.
 
-## 9. Thiết kế extension point bền vững
+## 9. Designing Durable Extension Points
 
-Extension point là public API mà plugin phải duy trì. Một interface được công bố sẽ ảnh hưởng đến mọi module đang sử dụng nó.
+An extension point is a public API that a plugin must maintain. A published interface affects every module using it.
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-### 9.1. Interface nhỏ và tập trung
+### 9.1. Small and focused interfaces
 
-Ưu tiên nhiều extension point nhỏ với ít method hơn một extension point lớn có nhiều chức năng không liên quan. Ví dụ, tách source registration khỏi result enrichment nếu hai trách nhiệm có vòng đời khác nhau.
+Prefer multiple small extension points with few methods over one large extension point with unrelated responsibilities. For example, separate source registration from result enrichment if the two responsibilities have different lifecycles.
 
-### 9.2. Ưu tiên khả năng mở rộng dạng add-only
+### 9.2. Prefer add-only extensibility
 
-Module được cài đặt có chủ đích. Khi gỡ module, phần đóng góp của nó không còn được đăng ký. Vì vậy, extension point thường chỉ cần addSource hoặc addProcessor; không nhất thiết phải có removeSource.
+Modules are installed intentionally. When a module is removed, its contributions are no longer registered. Therefore, an extension point usually only needs addSource or addProcessor; removeSource is rarely necessary.
 
-### 9.3. Xác định rõ singleton hay multi-provider
+### 9.3. Clearly distinguish singleton vs. multi-provider
 
-Nếu nhiều module có thể đóng góp, dùng method addX và registry. Nếu chỉ một module được phép thay thế hành vi mặc định, dùng setX và throw error khi có nhiều module cố gắng đăng ký.
+If multiple modules may contribute, use an addX method and a registry. If only one module is allowed to replace default behavior, use setX and throw an error if multiple modules attempt to register.
 
-### 9.4. Có quy tắc lỗi và trùng ID
+### 9.4. Establish error and duplicate ID rules
 
-Định nghĩa cách xử lý duplicate ID, provider lỗi, provider không phản hồi và cấu hình thiếu. Không để module có thể âm thầm làm hỏng dữ liệu hoặc hành vi của module khác.
+Define how to handle duplicate IDs, failing providers, unresponsive providers, and missing configuration. Do not allow one module to silently corrupt data or behavior of another module.
 
-### 9.5. Versioning và breaking change
+### 9.5. Versioning and breaking changes
 
-Nếu cần thay đổi interface theo cách không tương thích, nên deprecate extension point cũ và tạo extension point mới với ID khác, ví dụ release-insights.sources.v2. Không âm thầm thay đổi kiểu method đang được module bên ngoài sử dụng.
+If an incompatible interface change is needed, deprecate the old extension point and create a new extension point with a different ID, such as release-insights.sources.v2. Do not silently change method signatures already used by external modules.
 
-### 9.6. Không phơi bày implementation nội bộ
+### 9.6. Do not expose internal implementations
 
-Export interface và reference cần thiết từ node library package. Không export Map nội bộ, database model hoặc class private của plugin chỉ để module có thể can thiệp trực tiếp.
+Export only the necessary interfaces and references from the node library package. Do not export an internal Map, database model, or private plugin class just so modules can intervene directly.
 
-### 9.7. Xem module là mã backend đáng tin cậy
+### 9.7. Treat modules as trusted backend code
 
-Backend module chạy trong backend instance và có thể dùng các service được inject, bao gồm những service có quyền truy cập dữ liệu hoặc hệ thống bên ngoài. Extension point chỉ là hợp đồng để đăng ký implementation; nó không sandbox module và cũng không tự cấp authorization cho hành động mà provider thực hiện.
+A backend module runs inside the backend instance and can use injected services, including services with access to data or external systems. An extension point is purely a contract to register implementations; it does not sandbox modules and does not automatically authorize actions performed by a provider.
 
-Chỉ cài module có nguồn gốc đã được review. Kiểm tra dependency, credential, network destination và quyền của provider. Plugin vẫn phải kiểm tra permission ở backend trước khi trả dữ liệu hoặc thực hiện side effect; không dựa vào việc module được cài đặt để mặc định mọi thao tác của nó đều được phép.
+Only install modules from reviewed sources. Inspect dependencies, credentials, network destinations, and provider permissions. The plugin must still enforce backend permission checks before returning data or performing side effects; do not rely on a module being installed to assume all its operations are permitted.
 
-## 10. Extension point, configuration và plugin options
+## 10. Extension Points, Configuration, and Plugin Options
 
-Không phải mọi tùy biến đều cần extension point.
+Not every customization requires an extension point.
 
-| Cách mở rộng | Dùng khi | Ví dụ |
+| Extension mechanism | Use when | Example |
 | --- | --- | --- |
-| Static configuration | Tùy chỉnh giá trị hoặc bật/tắt hành vi có sẵn | Khoảng refresh, feature flag |
-| Plugin options | Cấu hình instance plugin khi đăng ký backend | Chọn chế độ hoạt động hoặc default |
-| Backend extension point | Cần module bổ sung implementation hoặc behavior | Thêm GitHub/GitLab release provider |
-| Backend service | Cần năng lực dùng chung do backend cung cấp | Logger, database, HTTP router |
-| Frontend extension | Thêm UI contribution trong Frontend System | Thêm tab hoặc page vào frontend app |
+| Static configuration | Tuning values or toggling built-in behavior | Refresh interval, feature flag |
+| Plugin options | Configuring a plugin instance during backend registration | Selecting operating mode or defaults |
+| Backend extension point | Modules need to contribute implementations or behavior | Adding a GitHub/GitLab release provider |
+| Backend service | Shared capability provided by the backend | Logger, database, HTTP router |
+| Frontend extension | Adding UI contributions in the Frontend System | Adding a tab or page to the frontend app |
 
-Extension point không phải cơ chế thay thế config. Nếu chỉ cần thay đổi URL hoặc khoảng thời gian refresh, cấu hình thường đơn giản hơn. Nếu cần đưa một implementation mới vào plugin mà không sửa plugin lõi, extension point phù hợp hơn.
+An extension point is not a replacement for configuration. If you only need to change a URL or refresh interval, configuration is usually simpler. If you need to inject a new implementation into a plugin without modifying the core plugin, an extension point is a better fit.
 
-Cũng không nhầm backend extension point với extension của frontend system. Hai cơ chế có API, lifecycle và mục đích khác nhau.
+Also, do not confuse backend extension points with frontend system extensions. The two mechanisms have different APIs, lifecycles, and purposes.
 
-## 11. Kiểm thử plugin và module
+## 11. Testing Plugins and Modules
 
-Nên kiểm thử hai lớp:
+Testing should cover two layers:
 
-1. Plugin khi không có module mở rộng.
-2. Plugin khi module đã đăng ký extension implementation.
+1. The plugin without any extension modules.
+2. The plugin with a module that has registered an extension implementation.
 
-Backstage cung cấp startTestBackend và mock services trong @backstage/backend-test-utils. Một test integration có thể cài plugin cùng module như các feature trong backend test harness.
+Backstage provides startTestBackend and mock services in @backstage/backend-test-utils. An integration test can install the plugin together with the module as features in the backend test harness.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```ts
 import { startTestBackend } from '@backstage/backend-test-utils';
@@ -527,57 +527,57 @@ describe('release insights extensions', () => {
 });
 ```
 
-Đoạn test này xác nhận plugin và module có thể cùng khởi động trong backend harness. Để kiểm tra response của route, test cần gửi credentials phù hợp với auth policy của HTTP router trong ứng dụng; không nên mở route production thành unauthenticated chỉ để làm test đơn giản.
+This test verifies that the plugin and module can start together in the backend harness. To test route responses, tests must send credentials matching the application's HTTP router auth policy; do not make production routes unauthenticated just to simplify testing.
 
-Bổ sung các trường hợp kiểm thử:
+Additional test cases:
 
-- Không cài module nào: plugin vẫn khởi động và xử lý registry rỗng.
-- Cài một module: provider xuất hiện đúng một lần.
-- Cài hai module khác nhau: cả hai provider được nhận.
-- Hai module đăng ký cùng ID: backend báo lỗi theo quy tắc đã thiết kế.
-- Module init thất bại: lỗi được log hoặc báo về module phù hợp.
-- Provider gọi API ngoài bị lỗi: plugin trả lỗi có kiểm soát.
-- Module bị gỡ khỏi backend: provider không còn xuất hiện sau khi restart.
+- No modules installed: the plugin still starts and handles an empty registry.
+- One module installed: the provider appears exactly once.
+- Two different modules installed: both providers are received.
+- Two modules register the same ID: the backend reports an error per the designed rule.
+- Module init fails: the error is logged or attributed to the appropriate module.
+- Provider external API call fails: the plugin returns a controlled error.
+- Module removed from backend: the provider no longer appears after restart.
 
-Test nên xác nhận cả contract của extension point và hành vi cuối cùng của plugin. Chỉ kiểm tra rằng module compile thành công chưa chứng minh provider được đăng ký hoặc được sử dụng.
+Tests should verify both the extension point contract and the plugin's final behavior. Checking only that a module compiles does not prove the provider was registered or used.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Module không resolve được extension point | Plugin không đăng ký reference hoặc module trỏ sai ID | Kiểm tra createExtensionPoint và registerExtensionPoint |
-| Module import được plugin nhưng lỗi duplicate package | Module phụ thuộc trực tiếp package backend plugin | Import extension point từ node library package |
-| Plugin init không thấy provider | Module chưa được cài cùng backend hoặc init chưa đăng ký xong | Kiểm tra backend.add và module init promise |
-| TypeScript không nhận extension point trong deps | Sai interface hoặc import reference không đúng | Kiểm tra generic type và package export |
-| Provider bị đăng ký hai lần | Nhiều module dùng cùng ID | Thêm duplicate check và quy ước ID duy nhất |
-| Extension point không hoạt động sau startup | Tiếp tục gọi extension point sau module init | Chỉ dùng extension point trong startup registration |
-| Module mở rộng nhầm plugin | pluginId không khớp plugin sở hữu extension point | Dùng đúng pluginId của plugin đích |
-| Provider lỗi làm plugin startup thất bại | Không phân loại startup error theo module | Cân nhắc factory-based extension point và reportModuleStartupFailure |
-| Thay đổi interface làm module cũ compile lỗi | Breaking change không có versioning | Deprecate extension point cũ và tạo bản v2 |
-| Dùng extension point cho một giá trị cấu hình đơn giản | Chọn sai cơ chế mở rộng | Dùng app-config hoặc plugin options |
+| Module cannot resolve extension point | Plugin did not register the reference or module points to wrong ID | Check createExtensionPoint and registerExtensionPoint |
+| Module imports plugin but hits duplicate package error | Module depends directly on the backend plugin package | Import the extension point from the node library package |
+| Plugin init does not see provider | Module not installed in same backend or init did not finish registration | Check backend.add and the module init promise |
+| TypeScript rejects extension point in deps | Wrong interface or incorrect reference import | Check generic type and package exports |
+| Provider registered twice | Multiple modules use the same ID | Add duplicate check and unique ID convention |
+| Extension point does not work after startup | Calling extension point after module init | Use extension points only during startup registration |
+| Module extends the wrong plugin | pluginId does not match the plugin owning the extension point | Use the exact pluginId of the target plugin |
+| Failing provider breaks plugin startup | Startup errors not attributed by module | Consider factory-based extension point and reportModuleStartupFailure |
+| Interface change breaks older modules | Breaking change without versioning | Deprecate the old extension point and create a v2 |
+| Using an extension point for a simple config value | Wrong extension mechanism chosen | Use app-config or plugin options |
 
-## 13. Bài thực hành: bổ sung GitHub Release provider
+## 13. Hands-on Practice: Adding a GitHub Release Provider
 
-**Bối cảnh:** DEVOPS_BACKSTAGE có plugin Release Insights hiển thị release mới nhất cho mỗi Component. Nhóm Platform Engineering muốn GitHub là provider đầu tiên; sau này các nhóm khác có thể thêm GitLab hoặc registry nội bộ mà không sửa plugin lõi.
+**Context:** DEVOPS_BACKSTAGE has a Release Insights plugin showing the latest release for each Component. The Platform Engineering team wants GitHub as the first provider; later, other teams can add GitLab or an internal registry without modifying the core plugin.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo package node library chứa ReleaseInfo, ReleaseSource và ReleaseSourcesExtensionPoint.
-2. Tạo releaseSourcesExtensionPoint bằng createExtensionPoint với ID release-insights.sources.
-3. Export interface và reference từ node package.
-4. Trong Release Insights plugin, gọi registerExtensionPoint và lưu provider vào Map.
-5. Kiểm tra ID trùng trước khi thêm provider.
-6. Trong plugin init, đọc registry và tạo router/service sử dụng các provider đã đăng ký.
-7. Tạo backend module với pluginId release-insights và moduleId github-release-source.
-8. Khai báo releaseSourcesExtensionPoint cùng rootConfig/logger trong deps của module.
-9. Khởi tạo GitHubReleaseSource và gọi addSource trong module init.
-10. Export module làm default export của package.
-11. Cài plugin và module trong cùng backend instance.
-12. Kiểm thử trường hợp không có module, có một module và có hai module.
-13. Thử duplicate provider ID và xác nhận backend báo lỗi rõ ràng.
-14. Ghi lại cách versioning extension point nếu interface cần thay đổi.
+1. Create a node library package containing ReleaseInfo, ReleaseSource, and ReleaseSourcesExtensionPoint.
+2. Create releaseSourcesExtensionPoint using createExtensionPoint with ID release-insights.sources.
+3. Export the interfaces and reference from the node package.
+4. In the Release Insights plugin, call registerExtensionPoint and store providers in a Map.
+5. Check for duplicate IDs before adding a provider.
+6. In plugin init, read the registry and build a router/service using the registered providers.
+7. Create a backend module with pluginId release-insights and moduleId github-release-source.
+8. Declare releaseSourcesExtensionPoint along with rootConfig/logger in the module's deps.
+9. Instantiate GitHubReleaseSource and call addSource in module init.
+10. Export the module as the package's default export.
+11. Install the plugin and module in the same backend instance.
+12. Test with no module, one module, and two modules.
+13. Test a duplicate provider ID and verify the backend reports a clear error.
+14. Document how to version the extension point if the interface needs to change.
 
-Mẫu ghi chép:
+Documentation template:
 
 ```markdown
 # Backend Extension Point Design
@@ -618,39 +618,39 @@ Compatibility:
 - Internal owner:
 ```
 
-### Tiêu chí tự đánh giá
+### Self-assessment criteria
 
-- Tạo đúng extension point bằng createExtensionPoint.
-- Plugin đăng ký implementation bằng registerExtensionPoint.
-- Module tiêu thụ reference trong deps của registerInit.
-- Module dùng đúng pluginId và moduleId.
-- Extension point được export từ node library package.
-- Plugin init chỉ đọc registry sau khi module init hoàn tất.
-- Xử lý được duplicate ID và trường hợp không có provider.
-- Hiểu factory-based extension point và module startup failure.
-- Phân biệt backend extension point với config, service và frontend extension.
+- Create the extension point properly using createExtensionPoint.
+- Plugin registers the implementation with registerExtensionPoint.
+- Module consumes the reference in registerInit's deps.
+- Module uses the correct pluginId and moduleId.
+- Extension point is exported from the node library package.
+- Plugin init only reads the registry after module init completes.
+- Duplicate IDs and empty provider lists are handled.
+- Understand factory-based extension points and module startup failures.
+- Distinguish backend extension points from config, services, and frontend extensions.
 
-## 14. Kết nối với các năng lực DEVOPS_BACKSTAGE
+## 14. Connecting to DEVOPS_BACKSTAGE Capabilities
 
-Backend extension point giúp developer portal tích hợp nhiều hệ thống mà vẫn giữ được ranh giới trách nhiệm:
+Backend extension points allow the developer portal to integrate many systems while preserving clear boundaries of responsibility:
 
-- **Software Catalog:** bổ sung entity provider, processor hoặc validator thông qua module.
-- **Software Templates:** đăng ký custom action để tạo repository, cấu hình pipeline hoặc cấp tài nguyên.
-- **TechDocs:** bổ sung reader, publisher hoặc nguồn tài liệu phù hợp với nền tảng nội bộ.
-- **API Catalog:** bổ sung provider hoặc enrichment để đồng bộ metadata API.
-- **CI/CD và cloud integration:** đăng ký provider cho GitHub, GitLab, Kubernetes, registry và deployment platform.
-- **Identity và Permission:** mở rộng policy hoặc resource integration theo cơ chế được plugin công bố.
-- **Platform governance:** tách plugin lõi khỏi module tích hợp theo từng nhóm và từng hệ thống.
+- **Software Catalog:** add entity providers, processors, or validators via modules.
+- **Software Templates:** register custom actions to create repositories, configure pipelines, or provision resources.
+- **TechDocs:** add readers, publishers, or documentation sources tailored to internal platforms.
+- **API Catalog:** add providers or enrichers to synchronize API metadata.
+- **CI/CD and cloud integration:** register providers for GitHub, GitLab, Kubernetes, registries, and deployment platforms.
+- **Identity and Permission:** extend policies or resource integrations via mechanisms exposed by plugins.
+- **Platform governance:** separate core plugins from per-team and per-system integration modules.
 
-Plugin công bố một hợp đồng nhỏ, module triển khai phần mở rộng và backend quản lý thứ tự khởi tạo. Mô hình này giúp DEVOPS_BACKSTAGE hỗ trợ nhiều môi trường tích hợp mà vẫn kiểm soát được dependency, versioning và trách nhiệm bảo trì.
+The plugin publishes a small contract, modules implement the extensions, and the backend manages initialization order. This model enables DEVOPS_BACKSTAGE to support many integration environments while keeping dependencies, versioning, and maintenance ownership under control.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu chính thức của Backstage:
+Official Backstage documentation:
 
-- [Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/): định nghĩa, đăng ký, factory-based extension point và nguyên tắc thiết kế.
-- [Plugin Modules](https://backstage.io/docs/backend-system/architecture/modules/): lifecycle của module, quan hệ với plugin và thứ tự init.
-- [Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/): tạo backend plugin/module và ví dụ tích hợp extension point.
-- [Backend Plugin Registration API](https://backstage.io/api/next/interfaces/_backstage_backend-plugin-api.index.BackendPluginRegistrationPoints.html): registerExtensionPoint và registerInit.
-- [createExtensionPoint API](https://backstage.io/api/stable/functions/_backstage_backend-plugin-api.index.createExtensionPoint.html): tạo extension point reference.
-- [Frontend Extensions](https://backstage.io/docs/frontend-system/architecture/extensions/): cơ chế extension riêng của Frontend System để phân biệt với backend extension point.
+- [Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/): definition, registration, factory-based extension points, and design principles.
+- [Plugin Modules](https://backstage.io/docs/backend-system/architecture/modules/): module lifecycle, relationship with plugins, and init ordering.
+- [Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/): creating backend plugins/modules and extension point integration examples.
+- [Backend Plugin Registration API](https://backstage.io/api/next/interfaces/_backstage_backend-plugin-api.index.BackendPluginRegistrationPoints.html): registerExtensionPoint and registerInit.
+- [createExtensionPoint API](https://backstage.io/api/stable/functions/_backstage_backend-plugin-api.index.createExtensionPoint.html): creating an extension point reference.
+- [Frontend Extensions](https://backstage.io/docs/frontend-system/architecture/extensions/): the Frontend System's own extension mechanism to distinguish from backend extension points.

@@ -1,31 +1,31 @@
-# Đặt ràng buộc vị trí chạy và bảo trì node
+# Placement Constraints and Node Maintenance
 
-Một cụm Docker Swarm có ba máy: một manager và hai worker. Nhóm triển khai API với ba replica và cho rằng scheduler sẽ tự đặt mỗi replica trên một máy. Sau một lần bảo trì, cả hai replica API còn hoạt động lại nằm trên cùng một worker; máy còn lại rảnh. Một nhóm khác gắn nhãn `disk=ssd` cho node chứa dữ liệu, thêm constraint cho database, rồi bật `drain` để thay ổ. Service được tạo lại trên node khác nhưng file dữ liệu không theo sang, vì volume đang dùng driver `local`. Trong trường hợp thứ ba, người vận hành tắt manager để bảo trì mà không kiểm tra quorum, khiến cluster mất khả năng điều phối.
+A Docker Swarm cluster has three machines: one manager and two workers. A team deploys an API with three replicas, assuming the scheduler will automatically put one replica on each machine. After maintenance, both remaining API replicas land on the same worker while the other machine sits idle. Another team adds label `disk=ssd` to a node holding data, attaches a constraint to the database, and runs `drain` to swap a drive. The service recreates on another node, yet the data files do not follow because the volume uses the `local` driver. In a third case, an operator shuts down a manager for maintenance without checking quorum, stripping the cluster of orchestration capability.
 
-Cả ba sự cố đều bắt nguồn từ việc nhầm lẫn giữa **vị trí mong muốn của task**, **điều kiện một node có thể nhận task**, **lifecycle của node khi bảo trì** và **vị trí dữ liệu thực tế**. Docker Swarm có scheduler, placement constraints, placement preferences và các trạng thái availability để giải quyết một phần bài toán đó. Nhưng công cụ điều phối **không tự di chuyển mọi loại dữ liệu**, không bảo đảm luôn có capacity thay thế và không tự giải quyết yêu cầu quorum, backup hoặc traffic draining của cả hệ thống.
+All three incidents stem from confusing **desired task placement**, **node eligibility to accept tasks**, **node maintenance lifecycles**, and **actual data location**. Docker Swarm provides a scheduler, placement constraints, placement preferences, and availability states to address part of this problem. However, the orchestrator **does not move all types of data automatically**, does not guarantee replacement capacity exists, and cannot solve quorum, backups, or traffic draining across the rest of your stack.
 
-Bài thuộc chương **Docker Swarm** của module Docker. Mục tiêu là hiểu và vận hành vị trí chạy của Swarm services một cách có bằng chứng: đặt hard constraints và soft preferences đúng ý đồ, chủ động kiểm soát tài nguyên/dữ liệu/điểm lỗi, rồi bảo trì node bằng quy trình có kiểm soát, kiểm chứng task relocation và khôi phục hoạt động mà không làm gián đoạn ngoài dự kiến.
+This lesson belongs to the **Docker Swarm** chapter of the Docker module. Its goal is understanding and operating Swarm service placement with evidence: setting hard constraints and soft preferences intentionally, proactively checking resources/data/failure domains, and maintaining nodes via controlled workflows that verify task relocation and restore operations without surprise outages.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **manager**, **worker**, **node**, **service**, **task**, **replica**, **slot** và **container** trong Swarm.
-2. Đọc trạng thái node bằng `docker node ls`, `docker node inspect`, `docker node ps` và nhận ra sự khác nhau giữa **Status**, **Availability** và **Manager Status**.
-3. Gắn node labels, phân biệt `node.labels` với `engine.labels`, dùng hard **placement constraints** theo role/labels/platform.
-4. Dùng soft **placement preferences** kiểu `spread` và hiểu vì sao chúng không tương đương anti-affinity hoặc cam kết mỗi zone một replica.
-5. Kết hợp replica count, resource reservations và `max_replicas_per_node` để bảo vệ capacity/failure domains.
-6. Phân biệt tác động của `active`, `pause`, `drain`; giải thích sự khác nhau giữa **drain Swarm tasks** và **tắt máy/quản trị traffic từ load balancer**.
-7. Bảo trì worker/manager an toàn khi xét tới **Raft quorum**, ingress, host-published ports và dữ liệu trên local volumes.
-8. Chẩn đoán tasks `Pending`, `Rejected`, `Failed` hoặc bị tạo lại nhiều lần sau khi đổi labels/constraints hoặc drain node.
-9. Thực hành trên **Swarm sandbox**: gắn nhãn hai worker, tạo một replicated service không publish port, drain node đang chạy task và xác minh task chuyển sang node còn đủ điều kiện.
-10. Xây runbook và checklist có thể áp dụng vào bảo trì production mà vẫn giữ đường rollback, trạng thái dữ liệu và giám sát.
+1. Distinguish **manager**, **worker**, **node**, **service**, **task**, **replica**, **slot**, and **container** in Swarm.
+2. Read node state via `docker node ls`, `docker node inspect`, and `docker node ps`, separating **Status**, **Availability**, and **Manager Status**.
+3. Apply node labels, distinguish `node.labels` from `engine.labels`, and use hard **placement constraints** on roles, labels, and platforms.
+4. Use soft **placement preferences** like `spread`, understanding why they are neither strict anti-affinity nor a guarantee of one replica per zone.
+5. Combine replica counts, resource reservations, and `max_replicas_per_node` to protect capacity and failure domains.
+6. Contrast `active`, `pause`, and `drain`, explaining the difference between **draining Swarm tasks** and **halting hosts or draining external load-balancer traffic**.
+7. Maintain workers and managers safely regarding **Raft quorum**, ingress, host-published ports, and local volume data.
+8. Diagnose `Pending`, `Rejected`, `Failed`, or repeatedly replaced tasks after label/constraint changes or node drains.
+9. Practice in a **Swarm sandbox**: label two workers, deploy a port-less replicated service, drain the node running the task, and verify task relocation to the remaining eligible node.
+10. Build runbooks and checklists ready for production maintenance while preserving rollback paths, data integrity, and observability.
 
-## 1. Swarm giải quyết vấn đề nào mà Compose một máy không làm?
+## 1. What does Swarm solve that single-host Compose cannot?
 
-Docker Engine có thể chạy containers trên một daemon. Docker Compose chủ yếu mô tả và quản lý tập services trên **một Engine endpoint**; nhiều replica trong Compose trên cùng host không tự tạo tính sẵn sàng cao trước sự cố host.
+Docker Engine runs containers on one daemon. Docker Compose mainly describes and manages services on **a single Engine endpoint**; scaling replicas under Compose on one host never provides host-failure HA.
 
-Docker Swarm mode bổ sung một cluster gồm nhiều Docker Engines, có **manager nodes** giữ cluster state và thực hiện orchestration, còn **worker nodes** nhận và chạy tasks được phân công.
+Docker Swarm mode adds a cluster of multiple Docker Engines, where **manager nodes** hold cluster state and orchestrate scheduling, while **worker nodes** receive and run assigned tasks.
 
 ```mermaid
 flowchart TB
@@ -34,63 +34,63 @@ flowchart TB
     M --> N2["Worker B: tasks"]
     M --> N3["Worker C: tasks"]
     S["Service spec: replicas + placement + resources"] --> M
-    V["Volumes / external DB / secrets"] -. "Cần contract dữ liệu riêng" .-> N1
-    V -. "Cần contract dữ liệu riêng" .-> N2
-    V -. "Cần contract dữ liệu riêng" .-> N3
+    V["Volumes / external DB / secrets"] -. "Require separate data contracts" .-> N1
+    V -. "Require separate data contracts" .-> N2
+    V -. "Require separate data contracts" .-> N3
 ```
 
-Một **Swarm service** là ý định: chạy bao nhiêu task, image nào, constraints gì, networks/secrets/volumes ra sao. **Task** là đơn vị được scheduler tạo và phân công; mỗi task thường tương ứng một container ở một node. Task đã kết thúc được thay bằng **task mới**, không phải di chuyển nguyên container process tới host khác.
+A **Swarm service** declares intent: how many tasks, which image, constraints, networks, secrets, and volumes. A **task** is the unit created and assigned by the scheduler; each task usually maps to one container on a node. Terminal tasks are replaced by **new tasks**, never live-migrated to another host.
 
-### Từ service đến task thực tế
+### From service to actual task
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Node | Một Docker Engine gia nhập Swarm | `worker-a` |
-| Manager | Node giữ control plane/cluster state, có quyền quản trị Swarm | Manager leader hoặc reachable |
-| Worker | Node nhận tasks nhưng không làm manager quorum | `worker-b` |
-| Service | Khai báo workload mong muốn | `catalog-api`, replicas 3 |
-| Task | Một lần phân công thực thi một slot của service | Task chạy trên worker A |
-| Replica/slot | Một vị trí logic cần được duy trì trong replicated service | `catalog-api.1` |
-| Global service | Mong muốn một task trên **mỗi node đủ điều kiện** | Node monitoring agent |
-| Constraint | Điều kiện **bắt buộc** để node được chọn | `node.labels.pool==app` |
-| Preference | Mong muốn phân bố **cố gắng tối ưu** | `spread=node.labels.zone` |
-| Node availability | Node có nhận/giữ Swarm tasks không | `active`, `pause`, `drain` |
+| Node | A Docker Engine joined to Swarm | `worker-a` |
+| Manager | Node hosting the control plane/cluster state with Swarm admin privileges | Leader or reachable manager |
+| Worker | Node executing tasks without voting in manager quorum | `worker-b` |
+| Service | Desired workload declaration | `catalog-api`, 3 replicas |
+| Task | Single scheduled attempt to run one service slot | Task running on worker A |
+| Replica/slot | Logical position maintained inside a replicated service | `catalog-api.1` |
+| Global service | Desires one task on **every eligible node** | Node monitoring agent |
+| Constraint | **Mandatory** condition a node must satisfy | `node.labels.pool==app` |
+| Preference | **Best-effort** distribution goal | `spread=node.labels.zone` |
+| Node availability | Whether node accepts/retains Swarm tasks | `active`, `pause`, `drain` |
 
-**Quan trọng:** Swarm bảo trì **desired state**, chứ không bảo đảm ứng dụng thật sự healthy ở tầng nghiệp vụ hoặc storage đã đồng bộ. Cần observability, tests, backup và chính sách triển khai phù hợp.
+**Important:** Swarm maintains **desired state**, not business-tier application health or synchronized storage. Observability, tests, backups, and deployment policies remain essential.
 
-## 2. Manager, worker và manager quorum: vị trí task không đồng nghĩa vai trò control plane
+## 2. Managers, workers, and manager quorum: task location is not control-plane role
 
-Manager nodes giữ cluster state và tham gia cơ chế đồng thuận Raft. Một manager cũng **có thể chạy service tasks** khi availability là `active` và service constraints cho phép. Worker không tham gia manager quorum.
+Manager nodes hold cluster state and participate in Raft consensus. A manager **can also run service tasks** when availability is `active` and constraints permit. Workers do not participate in manager quorum.
 
-### Trạng thái manager cần hiểu
+### Manager states to understand
 
-Một cluster có số manager lẻ thường phù hợp để duy trì majority:
+An odd number of managers best preserves majority quorum:
 
-| Số manager | Quorum tối thiểu | Số manager có thể mất kết nối mà vẫn còn quorum |
+| Manager count | Minimum quorum | Managers allowed unreachable while keeping quorum |
 | --- | ---: | ---: |
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-Ví dụ cụm có ba manager: nếu hai manager offline, không còn quorum để cập nhật cluster state/scheduling như bình thường. Containers đang chạy **có thể vẫn tiếp tục hoạt động** trong điều kiện nhất định, nhưng không được xem đó là cluster khỏe.
+In a 3-manager cluster, if two go offline, quorum is lost for normal cluster state updates and scheduling. Existing containers **may continue running** under intact conditions, yet the cluster cannot be considered healthy.
 
-### Vì sao drain manager không đồng nghĩa demote?
+### Why draining a manager is not demoting it
 
-`docker node update --availability drain MANAGER` chỉ thay đổi **khả năng nhận/chạy Swarm service tasks** trên node đó. Nó **không tự biến manager thành worker**, cũng không tự loại manager khỏi Raft quorum. Trái lại, `docker node demote` thay đổi vai trò quản lý và có hệ quả quorum hoàn toàn khác.
+`docker node update --availability drain MANAGER` changes only **whether Swarm service tasks can run on that node**. It **does not turn the manager into a worker**, nor remove it from Raft quorum. By contrast, `docker node demote` alters management membership with direct quorum consequences.
 
-Khi bảo trì:
+During maintenance:
 
-- Drain service tasks trên manager nếu node có chạy workloads và bạn có đủ capacity ở nơi khác.
-- **Không** cho rằng drain là bằng chứng manager có thể bị reboot mà quorum vẫn an toàn.
-- Xem số manager reachable, leader/quorum và topology failure domain trước khi dừng một manager.
-- Không demote, remove hoặc `--force-new-cluster` chỉ để sửa một task `Pending`.
+- Drain service tasks off a manager if it runs workloads and spare capacity exists elsewhere.
+- **Never** assume draining proves the manager can safely reboot while preserving quorum.
+- Check reachable manager count, leader/quorum state, and failure domains before stopping a manager.
+- Never demote, remove, or run `--force-new-cluster` just to clear a `Pending` task.
 
-## 3. Phải biết đang kết nối với manager nào
+## 3. Know which manager you are connected to
 
-Các lệnh thay đổi Swarm cluster như `docker node update`, `docker service create/update` và `docker stack deploy` cần một **manager endpoint** có quyền thực hiện thao tác. Đứng trên CLI laptop không có nghĩa Docker daemon đang điều khiển nằm trên máy đó.
+Cluster-mutating commands like `docker node update`, `docker service create/update`, and `docker stack deploy` require an authorized **manager endpoint**. Running the CLI on your laptop does not mean the target daemon runs locally.
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker context show
@@ -99,20 +99,20 @@ docker info --format 'node={{.Name}} swarm={{.Swarm.LocalNodeState}} control={{.
 docker node ls
 ```
 
-- `Swarm.LocalNodeState=active` chỉ ra daemon đang tham gia Swarm.
-- `Swarm.ControlAvailable=true` cho biết daemon local có khả năng control plane trong trường hợp thông thường; cluster còn cần quorum/kết nối ổn định.
-- `docker node ls` thường yêu cầu manager, không chạy được từ worker endpoint.
-- Context/`DOCKER_HOST` có thể khiến các lệnh trỏ tới cluster khác. Xác định cluster và change window trước mọi update.
+- `Swarm.LocalNodeState=active` shows the daemon belongs to a Swarm.
+- `Swarm.ControlAvailable=true` shows the local daemon has control-plane capability normally; the cluster still needs quorum and stable networking.
+- `docker node ls` normally requires a manager and fails from worker endpoints.
+- Context or `DOCKER_HOST` can aim commands at the wrong cluster. Verify cluster identity and change windows before updating anything.
 
-**Không chạy `docker swarm init` trên host có Swarm thực hoặc production để “bắt đầu lab”.** `swarm init` tạo/chuyển trạng thái cluster và là thay đổi hạ tầng có tác động.
+**Never run `docker swarm init` on a real or production Swarm host to “start a lab.”** `swarm init` creates/alters cluster state with real operational impact.
 
-## 4. Đọc danh sách node: Status, Availability, Manager Status
+## 4. Reading node lists: Status, Availability, Manager Status
 
 ```bash
 docker node ls
 ```
 
-Ví dụ **minh họa**, không phải output của cluster hiện tại:
+**Illustrative** example, not live cluster output:
 
 ```text
 ID      HOSTNAME   STATUS  AVAILABILITY  MANAGER STATUS  ENGINE VERSION
@@ -122,16 +122,16 @@ ID      HOSTNAME   STATUS  AVAILABILITY  MANAGER STATUS  ENGINE VERSION
 ...     worker-c   Ready   Drain                         ...
 ```
 
-### Không trộn ba cột
+### Never conflate these three columns
 
-| Cột | Phản ánh | Ví dụ | Điều **không** suy ra được |
+| Column | Reflects | Examples | What you **cannot** infer |
 | --- | --- | --- | --- |
-| **STATUS** | Node còn kết nối/được cluster thấy ở trạng thái nào | `Ready`, `Down` | `Ready` không có nghĩa có CPU/disk/network capacity cho task |
-| **AVAILABILITY** | Chính sách nhận/giữ Swarm tasks | `Active`, `Pause`, `Drain` | `Drain` không có nghĩa host tắt hay đã ra khỏi load balancer |
-| **MANAGER STATUS** | Vai trò/trạng thái liên quan manager control plane | `Leader`, `Reachable`, đôi khi tình trạng mất kết nối | Không tự phản ánh health của ứng dụng |
-| **ENGINE VERSION** | Engine version trên node theo cluster metadata | Một version nhất định | Không tự chứng minh mọi CVE đã vá |
+| **STATUS** | Node connectivity/health seen by cluster | `Ready`, `Down` | `Ready` does not guarantee CPU/disk/network headroom |
+| **AVAILABILITY** | Policy for accepting/retaining Swarm tasks | `Active`, `Pause`, `Drain` | `Drain` does not mean the host is off or removed from LBs |
+| **MANAGER STATUS** | Control-plane standing | `Leader`, `Reachable`, or unreachable states | Does not reflect application health |
+| **ENGINE VERSION** | Reported Engine version on node | Specific version string | Does not prove all CVEs are patched |
 
-Muốn hiểu một node cụ thể:
+Inspect a specific node:
 
 ```bash
 docker node inspect worker-a --pretty
@@ -143,70 +143,70 @@ docker node inspect worker-a \
   --format 'labels={{json .Spec.Labels}}'
 ```
 
-Không đồng nhất **hostname** với một định danh bất biến vĩnh viễn: node có thể rời/vào lại Swarm, hostname có thể tái sử dụng. Trong vận hành nghiêm túc, lưu **node ID**, host asset ID, cluster identity và change timestamp.
+Never treat **hostname** as an eternal unique key: nodes can leave/rejoin Swarm and hostnames can be reused. Record **node ID**, host asset ID, cluster identity, and change timestamps.
 
-## 5. Node labels: metadata dành cho scheduler
+## 5. Node labels: metadata for the scheduler
 
-Để Swarm placement có ý nghĩa, cần phân loại nodes theo những thuộc tính **đã được vận hành và kiểm chứng**: pool/workload type, zone, architecture, dữ liệu đặc biệt, compliance segment...
+Meaningful Swarm placement requires classifying nodes by **verified operational attributes**: workload pool, zone, architecture, specialized storage, compliance segment, etc.
 
-Ví dụ trong **Swarm sandbox đã được cấp quyền**:
+Example in an **authorized Swarm sandbox**:
 
 ```bash
-# Lệnh thay đổi cluster: chỉ ví dụ, không chạy trên production tùy tiện.
+# Cluster-mutating commands: illustrative only; never run casually on production.
 docker node update --label-add pool=app worker-a
 docker node update --label-add pool=app worker-b
 docker node update --label-add zone=az-a worker-a
 docker node update --label-add zone=az-b worker-b
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker node inspect worker-a --format '{{json .Spec.Labels}}'
 docker node inspect worker-b --format '{{json .Spec.Labels}}'
 ```
 
-Label `zone=az-a` có ý nghĩa quản trị **chỉ khi** worker-a thật sự ở zone/failure domain tương ứng. Docker không tự xác minh rack, disk, compliance hoặc AZ chỉ vì bạn gắn label. Labels có thể bị sai lệch với hạ tầng thực khi VM di chuyển/đổi ổ.
+Label `zone=az-a` carries operational meaning **only if** `worker-a` truly sits in that zone/failure domain. Docker never verifies physical racks, disks, compliance, or AZs behind labels. Labels drift from reality if VMs migrate or hardware changes.
 
-### Quy tắc quản lý labels
+### Label management hygiene
 
-- Đặt key/value nhất quán: `pool=app`, `zone=az-a`, `hardware=ssd`, `compliance=...` theo naming policy.
-- Dùng manager-approved change process; node labels có thể làm tasks `Pending` hoặc đặt sai failure domain.
-- Không lưu secrets, token hoặc thông tin người dùng trong labels.
-- Không gắn `zone=az-b` để “lừa scheduler” khi node thực ở az-a.
-- Khi thay phần cứng hoặc topology, có quy trình cập nhật labels và kiểm thử placement.
-- Không viết đè một label đã thuộc cluster thật chỉ để chạy lab.
+- Keep consistent keys/values: `pool=app`, `zone=az-a`, `hardware=ssd`, `compliance=...` per naming policy.
+- Gate changes through manager approvals; node labels can strand tasks `Pending` or violate failure domains.
+- Never store secrets, tokens, or user data in labels.
+- Never fake `zone=az-b` on a host physically sitting in `az-a` just to trick the scheduler.
+- Update labels and re-verify placement whenever hardware or topology changes.
+- Never overwrite existing production labels just to run a lab.
 
-### Gỡ labels cũng là thay đổi cluster
+### Removing labels also mutates the cluster
 
 ```bash
-# Chỉ khi đã xác minh label này thuộc thao tác thử nghiệm:
+# Run only after confirming this label came from your experiment:
 docker node update --label-rm pool worker-a
 ```
 
-Nếu service đang có constraint `node.labels.pool==app` và bạn xóa label trên node, khả năng đủ điều kiện đặt task thay đổi. Không tự động suy rằng mọi task cũ sẽ chuyển ngay theo cách bạn mong đợi; hãy xem scheduler state/service update behavior và xác minh `docker service ps` sau thay đổi.
+If a service requires `node.labels.pool==app` and you delete that label from a node, node eligibility changes. Never assume running tasks automatically relocate as expected; check scheduler/service update behavior and inspect `docker service ps` afterward.
 
-## 6. `node.labels` khác `engine.labels` ở đâu?
+## 6. How `node.labels` differs from `engine.labels`
 
-Swarm placement có thể dựa trên **node labels** hoặc **engine labels**, nhưng chúng có nguồn và lifecycle khác nhau.
+Swarm placement can filter on **node labels** or **engine labels**, which come from different sources and lifecycles.
 
-| Loại | Cấu hình ở đâu? | Ví dụ truy cập trong constraint | Ai thường quản lý? |
+| Type | Where configured? | Constraint syntax example | Who manages it? |
 | --- | --- | --- | --- |
-| Node label | Metadata node trong Swarm, quản lý từ manager | `node.labels.pool==app` | Cluster operator |
-| Engine label | Label của Docker Engine/daemon trên host, từ cấu hình daemon | `engine.labels.disk==ssd` | Host/daemon operator |
-| Node role | Thuộc tính role trong cluster | `node.role==worker` | Swarm cluster |
-| Node hostname | Hostname được scheduler thấy | `node.hostname==worker-a` | Host/VM provisioning |
-| Node platform | OS và architecture của node | `node.platform.os==linux`, `node.platform.arch==amd64` | Host/Engine/runtime |
+| Node label | Swarm node metadata, managed from managers | `node.labels.pool==app` | Cluster operator |
+| Engine label | Docker Engine/daemon host config | `engine.labels.disk==ssd` | Host/daemon operator |
+| Node role | Cluster role attribute | `node.role==worker` | Swarm cluster |
+| Node hostname | Hostname reported to scheduler | `node.hostname==worker-a` | Host/VM provisioning |
+| Node platform | OS and CPU architecture | `node.platform.os==linux`, `node.platform.arch==amd64` | Host/Engine/runtime |
 
-**Không hoán đổi** `node.labels.pool` và `engine.labels.pool` trong service spec. Nếu bạn dùng node label nhưng kiểm tra `docker info` engine labels để chứng minh nó tồn tại, kết luận có thể sai.
+**Never swap** `node.labels.pool` and `engine.labels.pool` in service specs. Checking `docker info` engine labels to verify a `node.labels` rule leads to false conclusions.
 
-Engine label có thể yêu cầu thay đổi daemon configuration/maintenance để áp dụng theo cơ chế của phiên bản và cách cài. Đừng thay `daemon.json`/restart Engine để làm một lab placement; dùng **node labels** có phạm vi Swarm rõ ràng.
+Engine labels typically require daemon config edits and daemon restarts depending on version/install. Never edit `daemon.json` or restart Engines just for a placement lab; use **Swarm node labels** cleanly.
 
-## 7. Placement constraints: điều kiện bắt buộc
+## 7. Placement constraints: mandatory conditions
 
-Constraint trả lời: **node nào được phép nhận task?** Nếu không có node nào đáp ứng đồng thời mọi constraint, Swarm không tự bỏ qua một điều kiện để chạy tạm.
+Constraints answer: **which nodes may accept this task?** If zero nodes satisfy all constraints simultaneously, Swarm never relaxes one temporarily just to run the task.
 
-Ví dụ:
+Example:
 
 ```bash
 docker service create \
@@ -218,22 +218,22 @@ docker service create \
   registry.example.org/team/catalog-api:1.0
 ```
 
-Đây là **minh họa cú pháp**, không phải lệnh chạy lab: registry/image phải được xác minh, có đủ tài nguyên và change plan trước khi triển khai.
+**Syntax illustration only**, not a lab command: verify registry/image, capacity, and change plans first.
 
-Ở ví dụ trên, một node phải đồng thời là worker, có label `pool=app` và Linux. Một node manager gắn `pool=app` vẫn không đủ điều kiện do `node.role==worker`.
+Here, a node must be a worker, carry `pool=app`, and run Linux simultaneously. Even a manager labeled `pool=app` fails `node.role==worker`.
 
-### Constraint cứng khác preference mềm
+### Hard constraints vs. soft preferences
 
-- **Constraint:** không đáp ứng → **không được đặt** task ở node đó.
-- **Preference:** scheduler **cố gắng** phân bố theo mục tiêu, nhưng không phải giới hạn an toàn cứng.
-- **Node availability:** ngay cả node đáp ứng constraint cũng không nhận task mới khi `pause` hoặc `drain`.
-- **Resources:** node có thể đủ labels nhưng không đủ reservations/capacity, dẫn tới task `Pending`.
+- **Constraint:** unsatisfied → **task cannot place** on that node.
+- **Preference:** scheduler **attempts** distribution, never acting as a hard safety boundary.
+- **Node availability:** even constraint-matching nodes reject new tasks when `pause` or `drain`.
+- **Resources:** matching labels still leave tasks `Pending` if capacity/reservations fall short.
 
-Dùng constraint để thực thi những yêu cầu không thể bỏ qua: data residency, kiến trúc CPU, node pool có chứng nhận, phần cứng/driver bắt buộc. Dùng preference cho mong muốn cân bằng không phải điều kiện compliance.
+Use constraints for non-negotiable rules: data residency, CPU architecture, certified node pools, and required hardware/drivers. Use preferences for soft balancing that isn't a compliance boundary.
 
-### Dùng đúng toán tử và key
+### Use exact operators and keys
 
-Ví dụ:
+Examples:
 
 ```text
 node.role==worker
@@ -244,11 +244,11 @@ node.platform.arch==amd64
 engine.labels.disk==ssd
 ```
 
-Hầu hết constraint phổ biến dùng so sánh bằng/không bằng theo cú pháp Swarm. **Không mặc định** parser này hỗ trợ các toán tử số học/range/regex; xem tài liệu version và kiểm tra deployment cụ thể. Đừng suy rằng bất đẳng thức `!=` tự bảo đảm một label tồn tại và đã được xác minh; nên ưu tiên điều kiện dương rõ ràng cho safety boundaries.
+Common constraints use equality/inequality (`==`, `!=`) per Swarm syntax. **Never assume** arithmetic, range, or regex operators work without checking your Engine version's docs and testing. Never assume `!=` verifies a label exists and was validated; prefer explicit positive constraints for safety boundaries.
 
-## 8. Kết quả tất yếu khi constraint quá chặt: tasks `Pending`
+## 8. Inevitable result of overly tight constraints: `Pending` tasks
 
-Một lỗi phổ biến:
+Common mistake:
 
 ```yaml
 deploy:
@@ -260,9 +260,9 @@ deploy:
       - node.labels.disk == nvme
 ```
 
-Nếu trong cluster không có worker nào **đồng thời** ở `az-c` và được gắn `disk=nvme`, cả ba tasks không thể được đặt.
+If no worker simultaneously sits in `az-c` and carries `disk=nvme`, none of the three tasks can place.
 
-Quan sát từ manager:
+Inspect from manager:
 
 ```bash
 docker service ps --no-trunc catalog-api
@@ -270,23 +270,23 @@ docker service inspect catalog-api --pretty
 docker node ls
 ```
 
-Task thường ở trạng thái `Pending` hoặc có thông báo kiểu “no suitable node”/“scheduling constraints not satisfied” tùy Engine/version. Cần đọc cột **CURRENT STATE** và **ERROR**/chi tiết khi `--no-trunc` được dùng.
+Tasks typically sit `Pending` with messages like `"no suitable node"` or `"scheduling constraints not satisfied"` depending on Engine version. Read **CURRENT STATE** and **ERROR** with `--no-trunc`.
 
-### Trình tự khoanh vùng
+### Isolation sequence
 
-1. Xác định service spec đang áp dụng, không chỉ file YAML vừa sửa.
-2. Đọc constraints trong `docker service inspect`.
-3. Đối chiếu `docker node ls`, labels thực tế, role, platform và availability.
-4. Kiểm tra resource reservations, available capacity và `max_replicas_per_node`.
-5. Kiểm tra node `Ready`/reachable.
-6. Nếu data/mount bind có yêu cầu, xác nhận node đủ điều kiện có storage thật.
-7. **Sửa nguyên nhân bằng change có phê duyệt**, không tùy tiện xóa constraint bảo mật.
+1. Check the live deployed service spec, not merely your local YAML file.
+2. Read constraints via `docker service inspect`.
+3. Cross-check `docker node ls`, real labels, roles, platforms, and availability.
+4. Check resource reservations, free capacity, and `max_replicas_per_node`.
+5. Check node `Ready`/reachability.
+6. If mounts/bind paths are required, verify eligible nodes actually provision that storage.
+7. **Fix the true root cause with approval**—never delete security constraints rashly.
 
-**Không xóa constraint compliance để “cho chạy được ngay”.** Task `Pending` đôi khi là hành vi **đúng** của scheduler nhằm tránh chạy ở node không phù hợp.
+**Never remove a compliance constraint just to “get green quickly.”** Sometimes `Pending` is the **correct, protective** scheduler behavior preventing unsafe placement.
 
-## 9. Placement preferences: `spread` là mục tiêu phân bố mềm
+## 9. Placement preferences: `spread` is a soft distribution goal
 
-Ví dụ mong muốn phân bố API qua các zone:
+Example spreading an API across zones:
 
 ```bash
 docker service create \
@@ -297,26 +297,26 @@ docker service create \
   registry.example.org/team/catalog-api:1.0
 ```
 
-Scheduler cố gắng phân bố tasks đều theo các giá trị label `zone`, **trong tập nodes đã đủ điều kiện**. Preference không biến một node sai constraint thành node hợp lệ.
+The scheduler tries to balance tasks evenly across `zone` label values **among already eligible nodes**. Preferences never override failing constraints.
 
-### Hạn chế quan trọng của spread
+### Key limitations of `spread`
 
-- Nó **không cam kết** mỗi zone có một replica nếu không đủ nodes/resources.
-- Nếu các nodes thiếu label zone, phân bố có thể không khớp topology mong muốn.
-- Một zone có nhiều nodes/khả năng khác zone; không nên hiểu số replicas sẽ luôn giống nhau.
-- Các tasks đã chạy không nhất thiết được rebalance ngay khi bạn thêm node mới hoặc đổi labels.
-- `spread` không là một hệ thống **anti-affinity tuyệt đối** giữa hai services.
-- Với yêu cầu fault tolerance nghiêm ngặt, cần kết hợp **failure-domain capacity**, constraints, limits per node, nhiều zones, app replication và khả năng routing.
+- **Does not guarantee** one replica per zone if nodes or resources are uneven/missing.
+- Missing zone labels skew distribution unexpectedly.
+- Different zones may hold different node counts/capacities, yielding uneven spreads.
+- Running tasks do not automatically rebalance immediately when nodes join or labels change.
+- `spread` is not strict **cross-service anti-affinity**.
+- Strict fault tolerance still demands **failure-domain capacity**, constraints, per-node limits, multiple zones, app replication, and routing.
 
-### Khi nào dùng preference?
+### When to use preferences
 
-Dùng `spread=node.labels.zone` cho các services stateless cần **giảm tập trung rủi ro** trên một zone khi scheduler có nhiều lựa chọn. Không dùng preference thay cho quy định “không bao giờ chạy dữ liệu ở zone X” — trường hợp ấy cần hard constraints và chính sách hạ tầng.
+Use `spread=node.labels.zone` for stateless services seeking **reduced single-zone concentration** across available nodes. Never substitute a preference for a rule like “never store data in zone X”—that requires hard constraints and infrastructure controls.
 
-## 10. `max_replicas_per_node` và yêu cầu không dồn nhiều task trên một node
+## 10. `max_replicas_per_node` and preventing co-location on one node
 
-Một service có nhiều replicas không đảm bảo chúng sẽ được đặt trên nhiều host. Swarm có thể đưa hơn một task của cùng service lên một node nếu constraints, resources và availability cho phép.
+Multiple replicas do not guarantee distribution across multiple hosts. Swarm can co-locate multiple tasks of the same service on one node if constraints, resources, and availability permit.
 
-Trong Compose file dành cho Swarm:
+In Swarm Compose files:
 
 ```yaml
 services:
@@ -334,19 +334,19 @@ services:
         max_replicas_per_node: 1
 ```
 
-`max_replicas_per_node: 1` giới hạn số task của **service này** trên mỗi node theo khả năng Swarm hỗ trợ; nó giúp ngăn scheduler đặt hai replicas của service trên cùng một node.
+`max_replicas_per_node: 1` caps tasks of **this service** per node where supported by Swarm, preventing two replicas from sharing one node.
 
-**Đánh đổi:** nếu cluster chỉ có hai nodes đủ điều kiện và service yêu cầu ba replicas với tối đa một replica mỗi node, replica thứ ba sẽ không được đặt. Đây là lựa chọn **ưu tiên bất biến placement thay vì đáp ứng số lượng replica bằng mọi giá**.
+**Trade-off:** with only two eligible nodes and 3 desired replicas capped at 1 per node, the third replica stays unscheduled (`Pending`). This intentionally **prioritizes placement invariants over forcing replica counts**.
 
-### Khi muốn có ba replicas thực tế
+### How to reliably run three replicas
 
-Cần tối thiểu ba nodes **đủ mọi constraint và có capacity**, lý tưởng thuộc những failure domains phù hợp. Nếu một node drain, cần thêm node dự phòng (ví dụ ít nhất bốn nodes đủ điều kiện cho ba replicas với max per node = 1) để không mất capacity của replica.
+Provision at least three nodes **matching all constraints with sufficient capacity**, ideally across separate failure domains. To survive draining one node for maintenance without losing capacity, maintain spare headroom (for instance, at least four eligible nodes for 3 replicas with max 1 per node).
 
-Số node thực cần có thể nhiều hơn vì các services khác, resources reservations, node health và sự phân bố theo zone. `max_replicas_per_node` không bảo đảm mỗi replica ở một AZ nếu có hai nodes khác nhau nhưng cùng zone.
+Even more nodes may be needed due to other services, reservations, node health, and zone balance. `max_replicas_per_node` also does not guarantee distinct AZs if two separate nodes share one zone.
 
-## 11. Resource reservations: scheduler dựa vào ngân sách khai báo
+## 11. Resource reservations: the scheduler tracks declared budgets
 
-Swarm không chỉ nhìn labels và role. Nó còn xét **resource reservations** khi quyết định placement.
+Swarm checks more than labels and roles—it accounts for **resource reservations** when placing tasks.
 
 ```yaml
 services:
@@ -366,31 +366,31 @@ services:
           - node.labels.pool == app
 ```
 
-- **Reservation**: lượng CPU/memory Swarm dùng để xét khả năng đặt task theo scheduler resource accounting.
-- **Limit**: mức sử dụng runtime cgroup được giới hạn cho container theo backend hỗ trợ.
-- Reservation **không tự bảo đảm** latency p99 tốt hoặc có đủ disk IOPS/network bandwidth.
-- Limit không phải là “tài nguyên đảm bảo”; container có thể chịu CPU throttling/OOM khi vượt giới hạn.
-- Swarm có thể thấy node đủ CPU/memory đã khai báo nhưng thực tế disk/database trên node không phù hợp.
+- **Reservation:** CPU/memory reserved in scheduler accounting for task admission.
+- **Limit:** runtime cgroup cap enforced on containers per backend support.
+- Reservations **do not guarantee** low p99 latency, disk IOPS, or network bandwidth.
+- Limits do not guarantee allocated physical RAM; exceeding limits causes CPU throttling or OOM kills.
+- A node can pass CPU/RAM accounting yet lack required disk or DB access.
 
-Khi một task không được đặt, đọc `docker service ps --no-trunc` và resource/placement settings trước khi tăng replica hoặc xóa labels.
+When tasks stay unscheduled, read `docker service ps --no-trunc` and resource/placement settings before bumping replicas or wiping labels.
 
-## 12. Replicated service và global service phản ứng khác nhau khi drain
+## 12. Replicated vs. global services react differently to `drain`
 
-| Thuộc tính | Replicated service | Global service |
+| Property | Replicated service | Global service |
 | --- | --- | --- |
-| Desired count | `replicas: N` | Một task trên mỗi node đủ điều kiện |
-| Ví dụ | API, worker pool, stateless web | Node metrics/log collection agent |
-| Khi drain node đang chạy task | Swarm tạo task thay thế ở node **khác đủ điều kiện** nếu có capacity | Task trên node drain bị dừng; **không thêm “task bù” vào node khác** vì global vốn một task/node |
-| Khi node `active` lại | Scheduler có thể dùng node cho task mới | Global service có thể tạo lại một task cho node đủ điều kiện |
-| Hard constraints | Áp dụng | Áp dụng |
-| Placement preferences | Có ý nghĩa cho phân bố replicas | Mục tiêu global khác; không biến thành nhiều tasks/node |
-| Data caveat | Stateful replica cần storage strategy | Agent mất local metrics/log collection trong thời gian drain nếu không có hệ thống thu thập khác |
+| Desired count | `replicas: N` | One task per eligible node |
+| Examples | API, worker pool, stateless web | Node metrics/log collection agent |
+| Draining a node running a task | Swarm spawns replacement task on **another eligible node** with capacity | Task on drained node stops; **no “compensating extra task”** spawns elsewhere since global is 1/node |
+| Returning node to `active` | Scheduler may place future tasks there | Global service can spawn a task back onto the eligible node |
+| Hard constraints | Enforced | Enforced |
+| Placement preferences | Shapes replica spread | Different semantics; never turns into multiple tasks/node |
+| Data caveat | Stateful replicas need storage plans | Agent loses local host metrics/logs during drain unless external collection exists |
 
-Với node monitoring agent chạy dạng global service, `drain` làm agent trên node đó dừng trong quá trình bảo trì. Điều này có thể tạo **khoảng trống observability**; phải dùng host-level monitoring hoặc giải pháp bên ngoài để không mất khả năng xem tình trạng node khi đang cập nhật nó.
+For global node monitoring agents, `drain` stops the agent on that node during maintenance, creating an **observability gap** unless host-level or out-of-band monitoring covers it.
 
-## 13. Swarm chỉ chọn vị trí task, không tự di chuyển stateful data
+## 13. Swarm selects task locations; it does not migrate stateful data
 
-Giả sử một database service có:
+Suppose a database service declares:
 
 ```yaml
 services:
@@ -406,106 +406,106 @@ volumes:
   db_data:
 ```
 
-Đây là **minh họa cấu hình chưa đủ để vận hành production**: database chưa có secrets, initialization, backup, replication, migration hay data HA plan. Và quan trọng nhất, tên `db_data` **không có nghĩa dữ liệu tự đồng bộ giữa các nodes**.
+This **illustration is incomplete for production**: it lacks secrets, initialization, backups, replication, migrations, and data HA. Most importantly, `db_data` **never implies automatic cross-node synchronization**.
 
-### Sự thật về local volumes trong Swarm
+### Truth about local volumes in Swarm
 
-- Nếu volume dùng driver `local`, volume thường thuộc **node/daemon** nơi container chạy.
-- Một task khác được scheduler tạo trên worker B có thể được mount tới **volume cùng tên nhưng dữ liệu khác/rỗng** trên worker B.
-- Cùng tên volume trên hai hosts không phải một distributed filesystem.
-- Bind mount cũng gắn path trên **host nhận task**; path ấy có thể không tồn tại hoặc chứa dữ liệu khác.
-- Một số volume plugins/backends hỗ trợ lưu trữ chia sẻ; cách đảm bảo consistency/locking/replication vẫn thuộc backend và ứng dụng.
-- Stateful databases cần chiến lược leader election/replication, backup, data placement, restore và hành vi khi partition, không chỉ constraint.
+- With driver `local`, volumes belong to the **host/daemon** running the container.
+- A replacement task scheduled on worker B mounts a **separate, possibly empty same-named volume** on worker B.
+- Matching volume names across two hosts do not form a distributed filesystem.
+- Bind mounts likewise read the path on **whichever host receives the task**, which may be absent or contain stale files.
+- Shared volume plugins/backends still leave consistency, locking, and replication responsibilities to the backend and app.
+- Stateful databases require leader election/replication, backups, data placement, restores, and partition handling—not merely constraints.
 
-**Không drain database node rồi mặc định Swarm sẽ “mang database” sang node khác.** Phải xác minh architecture storage trước; nếu không có data HA, bảo trì có thể cần maintenance downtime theo runbook.
+**Never drain a database node assuming Swarm will “carry the database” to another node.** Verify storage architecture first; without data HA, maintenance may require planned downtime per runbook.
 
-### Cảnh báo mount khi task được chuyển
+### Mount failures when tasks relocate
 
-Một service stateless vẫn có thể không start trên node mới nếu:
+Even stateless services fail to start on a new node if:
 
-- Bind mount source path không có.
-- Permission UID/GID khác.
-- Secret/config hoặc plugin dependency chưa sẵn.
-- Node architecture không tương thích image manifest.
-- Host published port đã bị chiếm.
-- Driver network/volume chưa được cấu hình.
-- Resource reservation hoặc device access không đủ.
+- Bind mount source paths are missing.
+- UID/GID permissions mismatch.
+- Secrets/configs or plugins aren't ready.
+- Node CPU architecture mismatches the image manifest.
+- Host published ports are already taken.
+- Network/volume drivers aren't configured.
+- Resource reservations or device access fall short.
 
-Vì vậy **Ready node ≠ ready workload**. Bằng chứng cần được thu ở cả scheduler và app health.
+Thus **Ready node ≠ ready workload**. Gather evidence from both scheduler and app health.
 
-## 14. Availability: `active`, `pause` và `drain` có nghĩa chính xác gì?
+## 14. Availability: what do `active`, `pause`, and `drain` mean precisely?
 
-Swarm manager duy trì **độ sẵn sàng nhận task** của một node qua `Spec.Availability`. Đây là metadata điều phối, **không trực tiếp tắt Docker daemon**, không đăng xuất node khỏi cluster và không tự thao tác load balancer bên ngoài.
+Managers track a node's **task scheduling eligibility** via `Spec.Availability`. This is orchestration metadata—it **never stops the Docker daemon**, removes the node from the cluster, or updates external load balancers.
 
-| Availability | Có nhận task **mới**? | Tasks đang chạy trên node | Khi dùng |
+| Availability | Accepts **new** tasks? | Existing running tasks on node | When to use |
 | --- | --- | --- | --- |
-| **Active** | Có, nếu constraints/resources cho phép | Tiếp tục bình thường | Node sẵn sàng phục vụ |
-| **Pause** | Không phân công tasks mới cho node | **Các tasks đang chạy được giữ lại**, trừ nguyên nhân khác | Tạm ngăn workloads mới mà chưa chủ động di dời workloads hiện tại |
-| **Drain** | Không | **Các Swarm service tasks được dừng và replicated tasks được tạo lại ở nodes đủ điều kiện** | Chuẩn bị bảo trì node, dỡ workloads do Swarm quản lý |
+| **Active** | Yes, if constraints/resources fit | Continue normally | Healthy serving state |
+| **Pause** | No new tasks assigned | **Existing running tasks stay**, barring other failures | Temporarily stop new placements without evicting current tasks |
+| **Drain** | No | **Swarm service tasks stop, and replicated tasks reschedule to eligible nodes** | Preparing host maintenance; evacuating Swarm-managed workloads |
 
-Các hành vi này áp dụng cho **Swarm service tasks**. Một container standalone được tạo bằng `docker run` trên node, hoặc một local Compose project không được triển khai như Swarm service, **không được tự động chuyển đi** khi node bị drain.
+These behaviors apply strictly to **Swarm service tasks**. Standalone containers started via `docker run` or local Compose projects not deployed as Swarm services **are not relocated** when a node is drained.
 
-### Ví dụ thay đổi availability
+### Examples of changing availability
 
 ```bash
-# Chỉ trong maintenance window đã được duyệt:
+# Run only during approved maintenance windows:
 docker node update --availability pause worker-a
 
-# Di dời tasks Swarm để chuẩn bị bảo trì:
+# Evacuate Swarm tasks before maintenance:
 docker node update --availability drain worker-a
 
-# Cho phép node nhận tasks mới sau khi kiểm tra:
+# Re-allow new tasks after post-maintenance checks:
 docker node update --availability active worker-a
 ```
 
-**Không chạy các lệnh này trên cluster production chỉ để quan sát.** `drain` là một thay đổi có thể làm dừng ứng dụng; task mới có thể không thể start nếu resources/labels/volumes không phù hợp.
+**Never run these commands on production just to inspect.** `drain` can disrupt services; replacements fail to start if spare capacity, labels, or volumes fall short.
 
-### Những điều `drain` không làm
+### Things `drain` does NOT do
 
-- Không tắt nguồn host, reboot kernel hay cập nhật Docker Engine.
-- Không remove/demote node khỏi Swarm.
-- Không tự bảo đảm manager quorum.
-- Không di chuyển local volumes hoặc dữ liệu nằm trong writable layer của container cũ.
-- Không di dời standalone containers/local Compose deployments.
-- Không bảo đảm mọi user connection đã được drain khỏi external LB.
-- Không bảo đảm running task thay thế đã **healthy và nhận traffic đúng**.
-- Không bảo đảm service đạt replica count nếu không đủ nodes/capacity.
+- Does not power off hosts, reboot kernels, or upgrade Docker Engine.
+- Does not remove or demote the node from Swarm.
+- Does not preserve manager quorum automatically.
+- Does not move local volumes or old container writable layers.
+- Does not evacuate standalone containers or local Compose deployments.
+- Does not drain live user connections from external load balancers.
+- Does not guarantee replacement tasks are **healthy and serving traffic**.
+- Does not guarantee desired replica counts if nodes/capacity are insufficient.
 
-## 15. Đọc sau `drain`: old task và replacement task
+## 15. Reading post-`drain` state: old task vs. replacement task
 
-Với service replicated `web` đang có một task trên worker-a, sau khi drain worker-a:
+For replicated service `web` running on `worker-a`, after draining `worker-a`:
 
 ```text
-Trước drain:
+Before drain:
   web.1  task-old  Running    worker-a
 
-Sau drain:
+After drain:
   web.1  task-old  Shutdown   worker-a
   web.1  task-new  Running    worker-b
 ```
 
-Đây là **ví dụ kỳ vọng khi worker-b đủ điều kiện và có capacity**. Swarm tạo task mới để đáp ứng desired state; **không** “live migrate” process, heap, local disk hoặc network TCP connections từ worker-a sang worker-b.
+This is the **expected outcome when `worker-b` is eligible and has capacity**. Swarm creates a new task for desired state; it **does not** live-migrate processes, heaps, local disks, or open TCP sockets from `worker-a` to `worker-b`.
 
-### Các trường hợp replacement không hoàn tất
+### When replacement stalls
 
 ```text
 web.1  task-old  Shutdown  worker-a
-web.1  task-new  Pending   <chưa được gán node>
+web.1  task-new  Pending   <unassigned>
 ```
 
-Có thể do:
+Possible causes:
 
-- Worker-b `Pause`/`Drain` hoặc `Down`.
-- Constraint chỉ cho phép worker-a chạy service.
-- Worker-b thiếu CPU/memory reservations.
-- Service đặt `max_replicas_per_node: 1` và mọi node còn lại đã có một replica.
-- Không có image hỗ trợ architecture của worker-b.
-- Runtime tạo container thất bại vì mount/network/plugin.
-- Application cần data cũ, nhưng volume trên worker-b không có dữ liệu.
+- `worker-b` is `Pause`/`Drain` or `Down`.
+- Constraints allow only `worker-a`.
+- `worker-b` lacks CPU/memory reservations.
+- `max_replicas_per_node: 1` and all remaining nodes already hold a replica.
+- No image manifest matches `worker-b`'s architecture.
+- Runtime container creation fails on mounts, networks, or plugins.
+- App requires prior state missing on `worker-b`'s volume.
 
-Phân biệt **scheduler chưa chọn node** với **scheduler đã chọn nhưng task bị Rejected/Failed khi runtime start**. Cả hai có thể hiện ra là service không đạt desired count, nhưng hướng giải quyết khác.
+Distinguish **scheduler cannot pick a node (`Pending`)** from **scheduler picked a node, yet runtime failed (`Rejected`/`Failed`)**. Both reduce active replicas yet require different fixes.
 
-### Lệnh quan sát
+### Inspection commands
 
 ```bash
 docker service ls
@@ -516,69 +516,69 @@ docker node ps worker-a
 docker node ps worker-b
 ```
 
-Các lệnh `docker node ps` và quản lý Swarm phải chạy từ manager. Lưu timestamp/container IDs trong log incident, vì một task cũ có thể sớm bị dọn khỏi lịch sử.
+`docker node ps` and Swarm management commands must run from a manager. Save timestamps and container IDs in incident logs because old task entries prune quickly.
 
-## 16. `active` trở lại không có nghĩa các task tự được rebalance về node cũ
+## 16. Returning to `active` does not auto-rebalance tasks back
 
-Sau bảo trì, bạn đổi node từ `Drain` về `Active`. Điều đó **chỉ mở khả năng nhận các task được scheduler phân công tiếp theo**. Nó không cam kết service sẽ lập tức dời các tasks đang chạy ổn định ở node khác về node vừa mở lại.
+After maintenance, switching a node from `Drain` back to `Active` **merely re-enables it for future scheduler assignments**. Swarm does not promise immediately shifting stable running tasks back onto the restored node.
 
-Ví dụ service có hai replica đang trên worker-b và worker-c. Worker-a được active trở lại, nhưng Swarm có thể giữ nguyên hai tasks để tránh churn không cần thiết.
+For example, two replicas happily running on `worker-b` and `worker-c` stay there after `worker-a` returns to `Active` to avoid needless churn.
 
-### Nếu thực sự muốn tái phân bố
+### If rebalancing is genuinely needed
 
-- Trước tiên kiểm tra service còn đạt SLO, capacity và mục tiêu failure domain.
-- Xem `placement preferences`, constraints và `max_replicas_per_node` có thể thực thi ý đồ không.
-- Nếu cần rollout/reconciliation có chủ đích, dùng một **service update** đã được phê duyệt và giới hạn parallelism/health observation.
-- Không mặc định `docker service update --force SERVICE` là “rebalance miễn phí”: nó **buộc update/recreate tasks** theo chính sách cập nhật và có thể gây downtime hoặc mất transient state.
-- Không thay đổi labels/availability liên tục chỉ để ép scheduler “đều hơn”, vì có thể tạo task churn và gây load lên image registry.
+- Verify whether SLOs, capacity, and failure-domain spread are already met first.
+- Check whether `placement preferences`, constraints, and `max_replicas_per_node` match intent.
+- If deliberate redistribution is warranted, run an approved **service update** with bounded parallelism and health checks.
+- Never treat `docker service update --force SERVICE` as “free rebalancing”: it **recreates tasks** per update policy, risking downtime or transient state loss.
+- Avoid toggling labels/availability repeatedly just to force “prettier” balance, which causes task churn and registry load.
 
-**Mục tiêu vận hành là đáp ứng desired state và SLO**, không phải mọi lần bảo trì đều phải trả tasks về đúng node cũ.
+**The operational goal is meeting desired state and SLOs**, not returning every task to its pre-maintenance host.
 
-## 17. Phân biệt drain Swarm tasks với drain traffic của ingress
+## 17. Distinguishing draining Swarm tasks from draining ingress traffic
 
-Swarm có **routing mesh** cho một số cách publish service ports. Khi publish bằng ingress mode, node có thể tiếp nhận request trên một published port và chuyển tới task ở **node khác**, kể cả khi nó không có task ứng dụng cục bộ.
+Swarm uses the **routing mesh** for ingress-published service ports. A node can receive traffic on a published port and forward it to a task on **another node**, even without hosting a local task.
 
-Vì vậy việc drain tasks trên worker-a **không đồng nghĩa** worker-a không còn là một endpoint nhận traffic từ bên ngoài. Nếu host vẫn bật, network/ingress đang hoạt động và external LB còn gửi request tới IP worker-a, traffic có thể vẫn đi vào routing mesh theo cấu hình.
+Therefore, draining tasks off `worker-a` **does not stop `worker-a` from acting as an external traffic entry point**. As long as the host stays up, networking/ingress runs, and an external LB sends packets to `worker-a`'s IP, traffic still enters the routing mesh.
 
-### Hai mô hình publish phổ biến
+### Two common publish modes
 
-| Mode | Hành vi khái quát | Tác động khi bảo trì |
+| Mode | General behavior | Maintenance impact |
 | --- | --- | --- |
-| `mode=ingress` (routing mesh) | Published port có thể nhận ở nhiều Swarm nodes rồi route tới task | Cần xem **external LB traffic drain** và trạng thái node/network, không chỉ task placement |
-| `mode=host` | Published port được bind trực tiếp trên node có task | Khi task rời node, listener/service trên node ấy thay đổi; cần điều chỉnh LB/service discovery |
+| `mode=ingress` (routing mesh) | Published port accepted across Swarm nodes and routed to tasks | Must **drain external LB traffic** and check node/network state, not just task placement |
+| `mode=host` | Published port binds strictly on nodes hosting tasks | When tasks leave the node, the local listener disappears; update LB/discovery pools |
 
-**Không trộn “drain ứng dụng khỏi node” với “không ai còn kết nối tới host đó”.** Cần xác nhận các thành phần upstream: load balancer, proxy, DNS, WAF, kết nối dài, keep-alive, WebSocket và retry behavior.
+**Never conflate “evacuated app containers from node” with “nobody connects to that host anymore.”** Account for upstream LBs, proxies, DNS, WAFs, keep-alive, WebSockets, and client retries.
 
-### Trước khi reboot host
+### Before rebooting a host
 
-1. Xem external LB còn dùng node làm ingress endpoint không.
-2. Nếu có, rút node theo cơ chế health/drain của LB được quản lý.
-3. Đợi hoặc xử lý connections đang hoạt động theo thời gian grace.
-4. Drain Swarm service tasks và kiểm tra replicas ở nodes khác đạt ready.
-5. Sau đó mới bảo trì OS/Engine hoặc reboot host theo change plan.
+1. Check whether external LBs still route to the node as an ingress endpoint.
+2. If so, drain the node out of LB pools per LB health/drain rules.
+3. Wait for active connections to drain within grace timeouts.
+4. Drain Swarm service tasks and verify replacement replicas are ready elsewhere.
+5. Only then perform OS/Engine maintenance or host reboots per change plan.
 
-Thứ tự cụ thể giữa drain LB và Swarm có thể thay đổi theo topology; nhưng **cả hai phạm vi phải được kiểm tra**. Với service chỉ có một task, quãng chuyển task có thể gây gián đoạn nếu không có capacity/redundancy.
+Exact ordering between LB drain and Swarm drain varies by topology, yet **both layers must be addressed**. Single-task services still face gaps during task transition unless redundant capacity exists.
 
-## 18. Bảo trì worker: kế hoạch trước, trong và sau
+## 18. Worker maintenance: before, during, and after
 
-Một kế hoạch bảo trì worker có thể gồm tám giai đoạn:
+An eight-stage worker maintenance plan:
 
 ```mermaid
 flowchart TD
-    A["Inventory node, roles, service tasks, data/ports"] --> B["Đánh giá quorum, capacity và traffic"]
-    B --> C["Backup, rollback, maintenance window"]
-    C --> D["Rút traffic upstream khi cần"]
+    A["Inventory node, roles, service tasks, data/ports"] --> B["Assess quorum, capacity, and traffic"]
+    B --> C["Backups, rollback, maintenance window"]
+    C --> D["Drain upstream LB traffic if needed"]
     D --> E["docker node update --availability drain NODE"]
-    E --> F{"Tasks đã chuyển và app healthy?"}
-    F -->|"Không"| G["Dừng thay đổi, xử lý capacity/placement/storage"]
+    E --> F{"Tasks relocated and app healthy?"}
+    F -->|"No"| G["Halt changes; resolve capacity/placement/storage"]
     G --> F
-    F -->|"Có"| H["OS/Engine maintenance / reboot theo plan"]
-    H --> I["Node Ready + runtime/network/storage kiểm chứng"]
-    I --> J["Set availability active + giám sát"]
-    J --> K["Đưa LB trở lại, xác minh SLO và dữ liệu"]
+    F -->|"Yes"| H["OS/Engine maintenance / reboot per plan"]
+    H --> I["Verify Node Ready + runtime/network/storage"]
+    I --> J["Set availability active + monitor"]
+    J --> K["Restore LB pool; verify SLOs and data"]
 ```
 
-### Trước khi drain
+### Before draining
 
 ```bash
 docker node ls
@@ -587,20 +587,20 @@ docker node ps worker-a
 docker service ls
 ```
 
-Ghi:
+Record:
 
-- Node ID/hostname, role, availability, status, labels/platform/Engine version.
-- Danh sách services/tasks chạy trên node, gồm cả **global services**.
-- CPU/memory reservations và chỗ trống ở nodes dự phòng.
-- Volumes/bind mounts, thiết bị GPU/storage plugin và dependencies cục bộ.
-- Image registry access, secrets/configs, overlay network reachability.
-- Published ports/ingress/LB routing.
-- Các nhiệm vụ chạy ngoài Swarm: standalone Docker, cron/systemd, agent/backup jobs.
-- Application RTO/RPO, readiness và backup/restore.
+- Node ID/hostname, role, availability, status, labels, platform, and Engine version.
+- All services/tasks on the node, including **global services**.
+- CPU/memory reservations and free headroom on target spare nodes.
+- Volumes/bind mounts, GPUs/storage plugins, and local dependencies.
+- Image registry access, secrets/configs, and overlay reachability.
+- Published ports, ingress, and LB routing.
+- Non-Swarm workloads: standalone Docker containers, cron/systemd jobs, agents/backups.
+- Application RTO/RPO, readiness, and backup/restore status.
 
-### Sau khi drain
+### After draining
 
-Kiểm tra **desired vs actual**:
+Compare **desired vs. actual**:
 
 ```bash
 docker node ls
@@ -609,28 +609,28 @@ docker service ls
 docker service ps --no-trunc catalog-api
 ```
 
-Trong `docker service ls`, cột `REPLICAS` dạng `2/3` nghĩa là có hai tasks đang chạy so với ba mong muốn theo cách Engine báo cáo; nó **không** chứng minh hai tasks đã sẵn sàng xử lý nghiệp vụ.
+In `docker service ls`, `REPLICAS 2/3` means two tasks are reported running out of three desired by the Engine; it **does not** prove those two are business-ready.
 
-Chỉ chuyển sang reboot/upgrade khi những service quan trọng đã có capacity/health phù hợp hoặc maintenance đã chấp nhận gián đoạn có kiểm soát.
+Proceed to reboot/upgrade only once critical services have proper capacity/health or planned downtime was approved.
 
-### Sau khi node quay lại
+### After the node returns
 
-1. Kiểm tra host OS/kernel/Engine/containerd/runc và service logs trên **chính node**.
-2. Xác nhận Swarm node `Ready`, networking/storage/volume drivers ổn.
-3. Đối chiếu labels sau bảo trì; VM mới có thể không còn hardware/zone như trước.
-4. Chỉ khi đủ điều kiện mới đưa node về `Active`.
-5. Ghi nhận rằng tasks có thể **không tự rebalance**; không ép update nếu không cần.
-6. Phục hồi external LB/ingress theo health policy và quan sát error/latency.
-7. Đóng change bằng bằng chứng task placement, data correctness và SLO.
+1. Verify host OS/kernel/Engine/containerd/runc and local service logs on **that node**.
+2. Confirm Swarm node `Ready`, and verify networking/storage/volume drivers.
+3. Re-check labels post-maintenance; rebuilt VMs may not match previous hardware/zones.
+4. Return availability to `Active` only once checks pass.
+5. Remember tasks **may not rebalance automatically**; avoid forced updates unless needed.
+6. Re-enable external LB/ingress per health policy and monitor errors/latency.
+7. Close the change record with evidence of task placement, data accuracy, and SLOs.
 
-## 19. Bảo trì manager: quorum phải được ưu tiên trước replica placement
+## 19. Manager maintenance: quorum comes before replica placement
 
-Manager node có thể đồng thời chạy workloads và giữ Raft state. Đối với manager, có **hai cuộc kiểm tra độc lập**:
+Managers can run workloads while holding Raft state. For managers, perform **two independent checks**:
 
-1. **Data plane:** các Swarm service tasks trên node có thể chuyển đi đâu?
-2. **Control plane:** nếu manager tạm mất kết nối, cluster còn **quorum** không?
+1. **Data plane:** where can Swarm service tasks on this node relocate?
+2. **Control plane:** if this manager goes offline, does the cluster keep **quorum**?
 
-### Ví dụ với ba managers
+### Three-manager example
 
 ```text
 mgr-a (leader)     Ready
@@ -638,27 +638,27 @@ mgr-b (reachable)  Ready
 mgr-c (reachable)  Ready
 ```
 
-Nếu `mgr-c` cần reboot và cả ba đều khỏe, còn hai managers có thể duy trì quorum nếu mạng/host ổn định. Nhưng khi `mgr-b` vừa mất kết nối, reboot thêm `mgr-c` có thể làm mất quorum.
+If `mgr-c` needs a reboot while all three are healthy, two remain to preserve quorum over stable networking. If `mgr-b` is already unreachable, rebooting `mgr-c` breaks quorum.
 
-### Checklist riêng cho manager
+### Manager-specific checklist
 
-- Đếm số managers đang healthy/reachable, leader và failure domains.
-- Kiểm tra thay đổi đang diễn ra, network partition hoặc Raft warnings.
-- Không bảo trì **nhiều managers cùng lúc** vượt dung sai quorum.
-- Nếu manager chạy services, drain service tasks theo kế hoạch và đủ capacity.
-- Giữ backup/restore/cluster recovery plan theo tài liệu Swarm và policy tổ chức.
-- Không dùng `docker swarm init --force-new-cluster` như thao tác thường ngày; đây là bước recovery đặc biệt với hệ quả lớn.
-- Không demote/remove manager một cách ngẫu hứng để “giải quyết placement”.
-- Sau bảo trì, xác minh control plane và workloads độc lập.
+- Count healthy/reachable managers, locate leader, and check failure domains.
+- Check for ongoing membership changes, network partitions, or Raft warnings.
+- Never maintain **multiple managers concurrently** beyond quorum fault tolerance.
+- If managers run workloads, drain tasks intentionally where capacity allows.
+- Keep Raft backup/restore and cluster recovery plans ready per Swarm docs and org policy.
+- Never use `docker swarm init --force-new-cluster` routinely; it is a high-impact disaster recovery operation.
+- Never demote or remove managers impulsively to “solve placement.”
+- After maintenance, verify control plane and workloads independently.
 
-**Mất quorum không nhất thiết dừng ngay mọi container đang chạy, nhưng ảnh hưởng khả năng orchestrate/update và xử lý failure.** Đây là rủi ro đặc biệt với maintenance nối tiếp khi chưa xác nhận trạng thái cụm.
+**Losing quorum does not immediately stop running containers, yet blocks orchestration, updates, and failure recovery.** Sequential maintenance without checking cluster health between nodes easily triggers this outage.
 
-## 20. Quản lý service constraints từ CLI
+## 20. Managing service constraints via CLI
 
-Nếu service đã tồn tại, Swarm cho phép sửa placement trong service spec. Đây là **thay đổi triển khai**, không phải lệnh chỉ đọc.
+For existing services, Swarm lets you update placement in the service spec. This is a **live deployment change**, not read-only.
 
 ```bash
-# Cú pháp minh họa; không chạy trên service production khi chưa phê duyệt:
+# Illustrative syntax; never run on production services unapproved:
 docker service update \
   --constraint-add 'node.labels.pool==app' \
   catalog-api
@@ -668,7 +668,7 @@ docker service update \
   catalog-api
 ```
 
-Để xem trạng thái thực:
+Inspect live settings:
 
 ```bash
 docker service inspect catalog-api \
@@ -677,23 +677,23 @@ docker service inspect catalog-api \
 docker service ps --no-trunc catalog-api
 ```
 
-Khi thay service spec, scheduler có thể cần tạo lại tasks theo update policy. Đánh giá rollout impact, số replicas, service update configuration, resources/labels trước khi sửa.
+Changing service specs can recreate tasks per update policy. Evaluate rollout impact, replica counts, update configs, and node resources/labels before modifying.
 
-### Đừng giải quyết `Pending` bằng cách xóa mọi constraint
+### Never “solve” `Pending` by deleting every constraint
 
-Một service có constraint `node.labels.compliance==pci` nhưng không có node eligible sẽ không được đặt. Điều này có thể phản ánh **sai inventory** hoặc **thiếu hạ tầng đạt chuẩn**, không có nghĩa cần bỏ compliance guardrail.
+A service requiring `node.labels.compliance==pci` stays unscheduled when zero nodes match. That signals **missing inventory** or **lacking compliant infrastructure**, not a reason to erase compliance guardrails.
 
-Ưu tiên:
+Prefer:
 
-1. Xác minh labels thực sự phản ánh node/hardware/compliance.
-2. Kiểm tra số node/capacity, cluster health và image platform.
-3. Thêm node phù hợp hoặc chỉnh tài nguyên/replica theo phê duyệt.
-4. Nếu cần degraded mode tạm thời, phải có quyết định risk owner và ghi ngoại lệ.
-5. Quan sát `docker service ps --no-trunc` trước/sau để xác nhận scheduling.
+1. Verify whether labels accurately reflect node hardware/compliance.
+2. Check node counts/capacity, cluster health, and image platforms.
+3. Add matching nodes or adjust resources/replicas with approval.
+4. If degraded mode is temporarily unavoidable, get risk-owner sign-off and record an exception.
+5. Check `docker service ps --no-trunc` before and after to verify scheduling.
 
-## 21. Stack YAML và `docker stack deploy` cho quản trị khai báo
+## 21. Stack YAML and `docker stack deploy` for declarative control
 
-Một service có các yêu cầu placement rõ ràng có thể được khai báo trong một Stack file dành cho Swarm:
+Services with strict placement rules can be declared in a Swarm Stack file:
 
 ```yaml
 services:
@@ -731,41 +731,41 @@ networks:
     driver: overlay
 ```
 
-Đây là **ví dụ kiến trúc**, không phải Stack deploy được ngay: registry, image digest, readiness, secrets, ports, external dependencies và failure domains phải được thiết kế. Placeholder `<DIGEST_DA_KIEM_CHUNG>` không phải digest thật.
+This is an **architectural illustration**, not immediately deployable: registry, image digest, readiness, secrets, ports, external dependencies, and failure domains must all be configured. Placeholder `<DIGEST_DA_KIEM_CHUNG>` is not a real digest.
 
-### Quy trình áp dụng đúng
+### Proper application workflow
 
 ```bash
-# Kiểm tra model được Stack CLI đọc:
+# Inspect the model parsed by Stack CLI:
 docker stack config -c stack.yml
 
-# Thao tác triển khai — chỉ khi đã được phê duyệt:
+# Deployment action — only when approved:
 docker stack deploy -c stack.yml product
 
-# Kiểm tra sau khi triển khai:
+# Post-deploy checks:
 docker stack services product
 docker stack ps --no-trunc product
 docker service inspect product_api --pretty
 ```
 
-Tên service trong Stack thường có dạng `<stack>_<service>`, chẳng hạn `product_api`. Hãy dựa vào danh sách thực thay vì luôn đoán tên.
+Stack service names take the form `<stack>_<service>`, e.g. `product_api`. Always check actual service listings instead of guessing names.
 
-### Compose và Swarm không hoàn toàn giống nhau
+### Compose and Swarm are not identical
 
-- `docker compose up` quản lý project trên **một Engine endpoint**, không đồng nghĩa triển khai Swarm service.
-- `docker stack deploy` triển khai **Swarm stack** từ Compose-format file với tập thuộc tính được hỗ trợ.
-- `build:` không khiến `docker stack deploy` tự build image cho workers; image nên được build/push vào registry mà các nodes truy cập được.
-- Không phải mọi trường trong Compose Specification đều được Swarm stack deploy hỗ trợ giống như local Compose V2; kiểm tra semantics theo phiên bản.
-- `docker compose config` kiểm tra model của Compose CLI, nhưng không thay kiểm chứng scheduler behavior của `docker stack deploy`.
-- Constraints nằm trong `deploy.placement`, không phải `nodeSelector`/`affinity` của Kubernetes.
+- `docker compose up` manages a project on **one Engine endpoint**, not Swarm service orchestration.
+- `docker stack deploy` deploys a **Swarm stack** from Compose-format files within its supported feature subset.
+- `build:` never causes `docker stack deploy` to build images for workers; build/push images to an accessible registry first.
+- Not all Compose Specification fields behave identically between local Compose V2 and Swarm stacks; verify against your version.
+- `docker compose config` validates the Compose CLI model, not Swarm scheduler behavior under `docker stack deploy`.
+- Constraints live under `deploy.placement`, not Kubernetes `nodeSelector`/`affinity`.
 
-**Cần bảo vệ registry credentials và provenance.** Nếu dùng `--with-registry-auth`, phải hiểu cơ chế phân phối thông tin xác thực tới Swarm agents và policy secrets của tổ chức; không dùng bừa để giải quyết lỗi pull image.
+**Protect registry credentials and provenance.** If using `--with-registry-auth`, understand how credentials distribute to Swarm agents and align with secret policies—never use it indiscriminately to mask image pull bugs.
 
-## 22. Rolling updates, rollback và ảnh hưởng placement
+## 22. Rolling updates, rollbacks, and placement interactions
 
-Khi image/constraints/resources thay đổi, Swarm service update có thể tạo tasks mới theo chính sách triển khai.
+Changing images, constraints, or resources triggers Swarm service updates to spawn replacement tasks per deploy policy.
 
-Ví dụ:
+Example:
 
 ```yaml
 deploy:
@@ -780,74 +780,74 @@ deploy:
     order: stop-first
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `parallelism: 1`: mỗi đợt cập nhật một task theo cơ chế service update.
-- `delay: 10s`: độ trễ giữa các đợt.
-- `stop-first`: dừng task cũ trước khi start task thay thế; có thể tạo cửa sổ giảm capacity.
-- `start-first`: khởi task mới trước rồi dừng task cũ; có thể cần **capacity dư** và có hạn chế khi published port host mode, resources, storage locking hoặc max per node.
-- `failure_action: pause`: dừng rollout khi cập nhật thất bại theo policy, **không tự chứng minh rollback đã diễn ra**.
-- `rollback_config`: cấu hình cách rollback khi được kích hoạt hoặc tự động theo policy phù hợp.
+- `parallelism: 1`: updates one task per batch.
+- `delay: 10s`: pauses between batches.
+- `stop-first`: stops old task before starting replacement; briefly dips capacity.
+- `start-first`: starts new task before stopping old one; needs **spare capacity** and hits conflicts on host-mode ports, resources, storage locks, or max-per-node caps.
+- `failure_action: pause`: halts rollout on failure per policy—**never means rollback happened automatically**.
+- `rollback_config`: governs how rollback runs when triggered manually or automatically.
 
-### Placement gây update stall như thế nào?
+### How placement stalls updates
 
-Với ba replicas/max one per node và đúng ba eligible workers, chế độ `start-first` có thể không có node trống để đặt thêm task nếu mỗi node đã đủ một replica. Cần chọn update policy/tăng headroom hoặc thiết kế capacity trước. Không tự đổi sang `stop-first` trên production yêu cầu zero downtime mà không đánh giá số replicas và LB behavior.
+With 3 replicas, `max_replicas_per_node: 1`, and only 3 eligible workers, `start-first` cannot schedule the overlapping new task because all 3 nodes already hold 1 replica. Add spare node headroom, adjust policy, or evaluate `stop-first` capacity impact beforehand rather than breaking zero-downtime promises unannounced.
 
-### Rollback còn phụ thuộc dữ liệu
+### Rollback still depends on data
 
-Rollback image/service spec không tự rollback **database schema, shared volume hoặc external state**. Stateful service cần migration/backup/restore plan riêng.
+Image/service spec rollback does not revert **database schemas, shared volumes, or external state**. Stateful services require dedicated migration/backup/restore plans.
 
-### Một update “thành công” chưa bảo đảm ứng dụng ready
+### A “successful” update does not prove app readiness
 
-Swarm quan sát task lifecycle và health states theo cấu hình; ứng dụng có thể chạy nhưng chưa xử lý request đúng. Cần readiness/smoke tests, logs, ingress health và SLO từ phía người dùng, không chỉ số `3/3`.
+Swarm observes task lifecycles and configured healthchecks; apps can still fail real traffic. Verify readiness/smoke tests, logs, ingress health, and user SLOs beyond `3/3`.
 
-## 23. Khi node từ `Down` trở thành `Ready`: xác minh trước khi cho nhận task
+## 23. When a node goes from `Down` back to `Ready`: verify before accepting tasks
 
-Một node `Down` có thể do mất network, daemon dừng, host reboot hoặc token/certificate/infrastructure issue. Khi node quay trở lại:
+A `Down` node may stem from network drops, stopped daemons, reboots, or token/certificate/hardware faults. When it recovers:
 
-- Kiểm tra host đã boot kernel/Engine version kỳ vọng.
-- Xác minh storage mounts, volume plugins, network overlays, firewall/ports và hostname/node identity.
-- Kiểm tra Docker daemon logs và containerd runtime health trên host.
-- Xác nhận node labels còn đúng thực tế.
-- Xác định node đang `Active`, `Pause` hay `Drain`; `Ready` không đồng nghĩa `Active`.
-- Nếu có ảnh hưởng security/compliance, chưa cho node nhận workload nhạy cảm cho tới khi đã kiểm chứng.
+- Verify the expected kernel and Docker Engine versions booted.
+- Check storage mounts, volume plugins, network overlays, firewalls/ports, and hostname/node identity.
+- Inspect Docker daemon logs and containerd runtime health locally.
+- Confirm node labels still match physical reality.
+- Check whether availability is `Active`, `Pause`, or `Drain`; `Ready` does not equal `Active`.
+- If security/compliance was impacted, keep workloads off until verified.
 
-Một trường hợp hữu ích: để node `Drain` trong lúc OS/Engine chưa đạt smoke tests, rồi đổi `Active` sau khi xác minh. Không ép active một node không khỏe chỉ để số nodes tăng.
+A clean practice is keeping the recovering node in `Drain` while running OS/Engine smoke tests, then switching to `Active` once validated. Never force an unhealthy node active just to boost node count.
 
-## 24. Bảo mật điều phối: node labels không phải hệ thống chứng thực phần cứng
+## 24. Orchestration security: node labels are not hardware attestation
 
-Node labels do operator quản lý. Chúng là thông tin scheduler dùng để ra quyết định nhưng **không tự chứng minh** một node có dữ liệu/TPM/encryption/compliance phù hợp.
+Node labels are operator-managed metadata. The scheduler relies on them, yet labels **never independently prove** a node possesses specific disks, TPMs, encryption, or compliance posture.
 
-### Những biện pháp bổ trợ
+### Complementary controls
 
-- Phân quyền **manager API** và thao tác `docker node update`; đây là quyền có thể điều khiển workload placement.
-- Chỉ managers/CI đáng tin được thay labels và service placement.
-- Thiết lập quy trình kiểm chứng asset/zone/OS/patch/hardware trước khi gắn nhãn compliance.
-- Dùng image digest, registry provenance, vulnerability policy để tránh đặt image không tin cậy trên nodes nhạy cảm.
-- Hạn chế host bind mounts, Docker socket, `--privileged`, host networking và volume/plugin permissions.
-- Dùng encrypted overlay networks hoặc TLS/secrets theo threat model khi cần, không mặc định mọi traffic/data đều được mã hóa end-to-end.
-- Giám sát node label changes và service updates; liên kết thay đổi với change ID/operator.
-- Giữ secrets/configs/PKI và manager state theo backup/rotation policy.
+- Restrict **manager API** access and `docker node update` permissions, which govern workload placement.
+- Allow only trusted admins/CI to modify labels and service placement.
+- Verify asset/zone/OS/patch/hardware evidence before applying compliance labels.
+- Enforce image digests, registry provenance, and vulnerability policies so untrusted images never land on sensitive nodes.
+- Restrict host bind mounts, Docker sockets, `--privileged`, host networking, and volume/plugin permissions.
+- Use encrypted overlay networks or TLS/secrets per threat model—never assume all traffic/data is encrypted by default.
+- Audit node label edits and service updates tied to change IDs and operators.
+- Back up and rotate secrets, configs, PKI, and manager state per policy.
 
-**Constraint không phải network firewall.** `node.labels.pool==payments` chỉ hạn chế nơi task được scheduler đặt; nó không tự ngăn các containers khác truy cập mạng hoặc volume của workload payments. Cần isolation/authorization/encryption ở các lớp thích hợp.
+**Constraints are not network firewalls.** `node.labels.pool==payments` restricts where tasks schedule; it never blocks other containers from touching networks or volumes. Apply isolation, auth, and encryption at proper layers.
 
-## 25. Lab: tạo service thử và drain một worker trên Swarm sandbox
+## 25. Lab: creating a test service and draining a worker in a Swarm sandbox
 
-Bài lab được thiết kế để người học **chứng kiến scheduler thay task cũ bằng task mới trên worker khác** và hiểu vì sao cần capacity dự phòng. Thí nghiệm dùng một Alpine service chạy `sleep`, **không mở cổng**, không mount volumes, không có dữ liệu nghiệp vụ.
+This lab lets you **watch the scheduler replace an old task with a new task on another worker** and understand why spare capacity matters. It runs a sleeping Alpine service with **no published ports**, no mounted volumes, and no business data.
 
-**Phạm vi bắt buộc:** một **Swarm sandbox độc lập, disposable**, có:
+**Mandatory scope:** an **isolated, disposable Swarm sandbox** containing:
 
-- Một manager `mgr-a` đang hoạt động và có quyền chạy Swarm commands.
-- Hai worker `worker-a` và `worker-b`, đều `Ready` và `Active`.
-- Cả hai workers truy cập được registry có image `alpine:3.23`; có quyền pull trước khi thử.
-- Các workers **không chạy services, agents hoặc workloads nào khác cần giữ hoạt động**. `drain` tác động **mọi Swarm service tasks** trên node, không chỉ task có label lab.
-- Không có node label `lab.pool` trên hai workers. Nếu có, **không ghi đè**; chọn key lab khác và sửa toàn bộ bài lab tương ứng.
-- Chưa có Swarm service `placement009-demo` hoặc resources cùng tên ở cluster.
-- Không có yêu cầu người dùng/cluster nào khác đang phụ thuộc các nodes này.
+- One active manager `mgr-a` with Swarm command privileges.
+- Two workers `worker-a` and `worker-b`, both `Ready` and `Active`.
+- Both workers able to pull `alpine:3.23` from an accessible registry beforehand.
+- Neither worker running **any other services, agents, or workloads needing uptime**. `drain` evicts **every Swarm service task** on the node, not just lab-labeled ones.
+- Neither worker already carrying label `lab.pool`. If present, **never overwrite it**; pick a distinct key throughout the lab.
+- No existing service named `placement009-demo` or colliding resources.
+- No other users or workloads depending on these nodes.
 
-**Không chạy phần drain trên production hoặc cluster dùng chung**, kể cả khi tên service lab mới. Nếu không có sandbox đủ hai workers và quyền bảo trì, hãy thực hiện **chỉ các lệnh quan sát** trong phần 25.1 và đọc kết quả ví dụ; không tự tạo Swarm mới trên máy đang chạy Docker workloads.
+**Never run the drain step on production or shared clusters**, even with a new lab service name. Without a dedicated two-worker sandbox and maintenance authority, run **only the read-only commands** in Section 25.1 and review illustrative outputs; never create a new Swarm on machines running live Docker workloads.
 
-### 25.1. Preflight chỉ đọc trên manager
+### 25.1. Read-only preflight on manager
 
 ```bash
 docker context show
@@ -867,11 +867,11 @@ docker node inspect worker-b \
 docker service ls --filter 'name=placement009-demo'
 ```
 
-**Điều kiện go/no-go:** hai workers phải `Ready/Active`; role = `worker`; không có Swarm tasks khác cần bảo vệ; label `lab.pool` chưa tồn tại; service demo chưa tồn tại. Nếu điều kiện nào không đạt, **dừng trước khi ghi labels hoặc drain**.
+**Go/no-go criteria:** both workers are `Ready/Active`; role = `worker`; zero unrelated Swarm tasks need protection; label `lab.pool` is absent; service `placement009-demo` is absent. If any check fails, **stop before writing labels or draining**.
 
-Ghi lại node IDs, state và labels trước lab; nhờ vậy có căn cứ phục hồi đúng trạng thái ban đầu.
+Record pre-lab node IDs, states, and labels so you can restore the initial state accurately.
 
-### 25.2. Gắn labels chỉ trong sandbox
+### 25.2. Add labels in the sandbox only
 
 ```bash
 docker node update --label-add lab.pool=placement009 worker-a
@@ -881,11 +881,11 @@ docker node inspect worker-a --format '{{json .Spec.Labels}}'
 docker node inspect worker-b --format '{{json .Spec.Labels}}'
 ```
 
-Chúng ta chưa gắn label này cho manager, và service phía dưới còn yêu cầu `node.role==worker`. Vì vậy manager không đủ điều kiện nhận task.
+We omitted this label on the manager, and the service below also requires `node.role==worker`, keeping the manager ineligible.
 
-**Đừng dựa vào label như bằng chứng an ninh:** đây chỉ là metadata phục vụ scheduler trong lab.
+**Never treat labels as security proof:** here they are purely scheduler metadata for the lab.
 
-### 25.3. Tạo một replicated service với hard constraints
+### 25.3. Create a replicated service with hard constraints
 
 ```bash
 docker service create \
@@ -898,9 +898,9 @@ docker service create \
   sh -c 'while :; do sleep 60; done'
 ```
 
-Lệnh tạo **một** replicated service mà task chỉ được chạy trên hai workers có label phù hợp. Nó không publish host ports, không mount Docker socket, không ghi database và không cần ingress.
+This creates **one** replicated service eligible strictly on the two labeled workers—publishing no host ports, mounting no Docker socket, writing no database, and needing no ingress.
 
-Đọc task placement:
+Inspect task placement:
 
 ```bash
 docker service ls
@@ -908,14 +908,14 @@ docker service inspect placement009-demo --pretty
 docker service ps --no-trunc placement009-demo
 ```
 
-Đợi task đạt `Running` hoặc xem trạng thái/ERROR nếu không đặt được. **Ghi node thực** từ cột `NODE`. Swarm có thể chọn worker-a **hoặc** worker-b; không đoán.
+Wait until the task is `Running` (or read `ERROR` if unscheduled). **Record the actual `NODE`** from the output—Swarm may pick either `worker-a` **or** `worker-b`; never guess.
 
-### 25.4. Chỉ định node sẽ drain từ kết quả thực
+### 25.4. Target the node to drain from live output
 
-Trong Bash/WSL, thay chuỗi bên dưới bằng **node đang chạy task `placement009-demo.1`**, được xác minh qua `docker service ps`:
+In Bash/WSL, set the variable to **whichever node actually runs `placement009-demo.1`** per `docker service ps`:
 
 ```bash
-# Ví dụ nếu task đang ở worker-a. ĐỔI theo output thật.
+# Example if task landed on worker-a. REPLACE with actual output.
 DRAIN_NODE="worker-a"
 
 docker node inspect "$DRAIN_NODE" \
@@ -923,15 +923,15 @@ docker node inspect "$DRAIN_NODE" \
 docker node ps "$DRAIN_NODE"
 ```
 
-Xác nhận một lần nữa node đang `Active` và không chứa workloads khác. Nếu có task nào không thuộc lab, **không drain**; điều kiện sandbox không còn đáp ứng.
+Re-confirm the node is `Active` and holds no unrelated workloads. If non-lab tasks appear, **do not drain**—sandbox prerequisites no longer hold.
 
-Lệnh sau **làm thay đổi node availability và dừng Swarm tasks trên node đó**, chỉ thực hiện trong sandbox:
+The next command **mutates node availability and stops Swarm tasks on that node**; run strictly inside the sandbox:
 
 ```bash
 docker node update --availability drain "$DRAIN_NODE"
 ```
 
-### 25.5. Quan sát task thay thế
+### 25.5. Observe task replacement
 
 ```bash
 docker node ls
@@ -939,7 +939,7 @@ docker service ps --no-trunc placement009-demo
 docker service ls
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 NAME                   NODE       DESIRED STATE  CURRENT STATE
@@ -947,19 +947,19 @@ placement009-demo.1    worker-b   Running        Running ...
  \_ placement009-demo.1 worker-a   Shutdown       Shutdown ...
 ```
 
-Output thực tùy Docker version và node scheduler đã chọn. Với ví dụ task ban đầu ở worker-a, worker-b là worker đủ điều kiện còn lại; task mới được tạo ở đó sau khi task cũ bị dừng.
+Exact output depends on Docker version and chosen node. If the initial task was on `worker-a`, `worker-b` is the remaining eligible worker; the replacement task starts there after the old task stops.
 
-**Điều phải chứng minh:**
+**What to verify:**
 
-1. Node bị drain có Availability = `Drain`.
-2. Task cũ chuyển sang `Shutdown`/trạng thái lịch sử tương đương.
-3. Service có task **mới**, được phân công sang worker còn `Active`, đạt `Running`.
-4. Service reported desired vs running là `1/1` khi đã hội tụ.
-5. Không có dữ liệu volume nào cần di chuyển trong lab này.
+1. Drained node shows `Availability=Drain`.
+2. Old task transitions to `Shutdown` or equivalent terminal historical state.
+3. A **new** task is assigned to the remaining `Active` worker and reaches `Running`.
+4. `docker service ls` converges to `1/1`.
+5. No volume data needed migration in this lab.
 
-Nếu task `Pending`, đừng bỏ constraint. Xem `docker service ps --no-trunc`, labels của worker còn lại, availability, image pull, resource capacity và runtime error.
+If the task stalls `Pending`, do not drop constraints. Inspect `docker service ps --no-trunc`, labels/availability on the other worker, image pulls, resource capacity, and runtime errors.
 
-### 25.6. Đưa node về `Active` sau lab
+### 25.6. Return the node to `Active` after the lab
 
 ```bash
 docker node update --availability active "$DRAIN_NODE"
@@ -967,41 +967,41 @@ docker node ls
 docker service ps --no-trunc placement009-demo
 ```
 
-Lệnh `active` trả khả năng nhận task mới. Task đã chuyển sang worker còn lại **không nhất thiết tự quay về** node cũ, và đó không phải lỗi.
+Setting `active` restores future scheduling eligibility. The relocated task **does not automatically jump back** to the old node, and that is expected.
 
-Không thử `docker service update --force` chỉ để chứng minh rebalance khi không có yêu cầu. Nó có thể trigger task replacement, gây churn dù không còn tác vụ lab nào khác.
+Do not run `docker service update --force` just to observe rebalancing unless needed—it triggers unnecessary task replacement churn.
 
-## 26. Lab cleanup và kiểm chứng hậu điều kiện
+## 26. Lab cleanup and post-condition verification
 
-**Chỉ xóa đúng service lab sau khi xác minh nhãn của chính service.**
+**Delete only the lab service after verifying its scope label.**
 
 ```bash
 docker service inspect placement009-demo \
   --format '{{index .Spec.Labels "training.scope"}}'
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 placement009
 ```
 
-Nếu giá trị không khớp, **không xóa**. Sau khi xác nhận service là của lab:
+If it does not match, **do not delete**. Once verified as the lab service:
 
 ```bash
 docker service rm placement009-demo
 ```
 
-Kiểm tra service/tasks không còn thuộc demo trước khi dọn labels:
+Confirm service/tasks are gone before removing node labels:
 
 ```bash
 docker service ls --filter 'name=placement009-demo'
 docker node ls
 ```
 
-Lệnh `docker service rm` có thể trả về trước khi tất cả task containers được dọn ở workers; nếu cluster còn báo task demo, theo dõi cho tới khi ổn định thay vì xóa bừa bằng `docker rm` trên node.
+`docker service rm` may return before workers finish removing containers; wait for clean termination rather than running manual `docker rm` on nodes.
 
-Khi bảo đảm service đã được gỡ, node availability đã trở về **Active như lúc preflight**, và label `lab.pool` chỉ do lab tạo:
+Once the service is removed, node availability matches preflight **`Active`**, and only lab-added `lab.pool` labels remain:
 
 ```bash
 docker node update --label-rm lab.pool worker-a
@@ -1014,32 +1014,32 @@ docker node inspect worker-b \
   --format 'availability={{.Spec.Availability}} labels={{json .Spec.Labels}}'
 ```
 
-**Không gọi `docker node rm`, `docker swarm leave`, `docker system prune`, `docker volume prune` hoặc dọn image cache toàn cluster.** Lab không yêu cầu những hành động đó.
+**Never run `docker node rm`, `docker swarm leave`, `docker system prune`, `docker volume prune`, or cluster-wide image cache purges.** None are part of this lab.
 
-### Nếu lab bị gián đoạn giữa chừng
+### If the lab is interrupted midway
 
-- Ghi lại các nodes đã bị đổi availability và nhãn đã tạo.
-- Khôi phục availability chỉ với nodes **ban đầu là Active** theo preflight; không active một node bị drain sẵn vì bảo trì khác.
-- Chỉ remove label khi nó thật sự do lab tạo và không còn service phụ thuộc.
-- Nếu service vẫn tồn tại, xác minh `training.scope=placement009` trước khi gỡ.
-- Nếu cluster có vấn đề ngoài phạm vi lab (quorum/network/daemon), **dừng thay đổi và báo người quản trị**; không tự reset Swarm.
+- Track which nodes had availability or labels modified.
+- Restore `Active` only on nodes **originally `Active` during preflight**; never activate a node pre-drained for other maintenance.
+- Remove only labels created by the lab once zero services depend on them.
+- Verify `training.scope=placement009` before removing the service.
+- If cluster-wide quorum/network/daemon issues occur outside lab scope, **stop mutating and notify the admin**; never reset the Swarm.
 
-### Điều lab này không chứng minh
+### What this lab does NOT prove
 
-Task relocation đơn giản không chứng minh:
+Simple task relocation does not prove:
 
-- Stateful volume migration/replication.
-- Zero downtime cho ứng dụng có request thật.
-- External ingress traffic draining hoặc TLS/client connections.
-- HA trước sự cố mất cả zone.
-- Sẵn sàng qua manager mất quorum.
-- Security patch/OS upgrade hoặc data restore.
+- Stateful volume migration or replication.
+- Zero downtime for live client requests.
+- External ingress traffic draining or TLS/client connections.
+- HA across full zone outages.
+- Availability during manager quorum loss.
+- Security patching, OS upgrades, or data restores.
 
-Đây là một **bài quan sát scheduler**, không phải thử nghiệm failover production hoàn chỉnh.
+This is a **scheduler observation exercise**, not full production failover testing.
 
-## 27. Bài thực hành mở rộng: tạo `Pending` do constraint không có node
+## 27. Extended exercise: inducing `Pending` with an unmatched constraint
 
-Tùy chọn này cũng chỉ dành cho **sandbox disposable** đã xác minh service name trống, không có ứng dụng phụ thuộc và có quyền quản trị.
+This optional exercise is also strictly for a **disposable sandbox** with a free service name, zero dependent apps, and admin rights.
 
 ```bash
 docker service create \
@@ -1053,34 +1053,34 @@ docker service create \
 docker service ps --no-trunc placement009-pending
 ```
 
-Nếu không có node nào mang label `lab.pool=never-selected`, task sẽ không được scheduler gán. Cột ERROR/CURRENT STATE cho biết lý do theo cách Engine báo cáo.
+Because no node carries `lab.pool=never-selected`, the scheduler never assigns the task. `ERROR`/`CURRENT STATE` explains why per Engine reporting.
 
-**Giá trị học tập:** chỉ một constraint sai đã đủ khiến service không đạt desired replicas dù Docker daemons vẫn khỏe. Không sửa bằng cách tùy tiện thay mọi node labels; xác định yêu cầu thực và sửa đúng nguồn.
+**Learning takeaway:** one mismatched constraint stops a service from meeting desired replicas even while all Docker daemons are healthy. Fix by checking real requirements and correcting the right source—never by editing node labels arbitrarily.
 
-Cleanup đúng nhãn:
+Label-verified cleanup:
 
 ```bash
 docker service inspect placement009-pending \
   --format '{{index .Spec.Labels "training.scope"}}'
 
-# Chỉ chạy nếu giá trị là placement009 và service thuộc lab:
+# Run only if output equals placement009 and the service belongs to this lab:
 docker service rm placement009-pending
 ```
 
-Ví dụ này cũng cho thấy `Pending` không phải lúc nào là crash của ứng dụng: container có thể **chưa từng được tạo trên một worker**.
+This also proves `Pending` isn't always an application crash: the container may **never have been created on any worker**.
 
-## 28. Chẩn đoán service không đạt số replica mong muốn
+## 28. Diagnosing a service failing to reach desired replicas
 
-Giả sử `docker service ls` báo:
+Suppose `docker service ls` displays:
 
 ```text
 NAME       MODE        REPLICAS
 api        replicated  2/4
 ```
 
-Điều này phản ánh có hai tasks đang running trong bốn mong muốn theo trạng thái Swarm, nhưng chưa đủ để kết luận nguyên nhân hoặc mức ảnh hưởng người dùng.
+This shows two tasks running out of four desired per Swarm state, without yet explaining cause or user impact.
 
-### Thứ tự kiểm tra
+### Inspection sequence
 
 ```bash
 docker service inspect api --pretty
@@ -1088,293 +1088,293 @@ docker service ps --no-trunc api
 docker node ls
 ```
 
-Nếu tasks `Pending`:
+If tasks are `Pending`:
 
-- Constraints có khớp labels/role/platform của nodes còn `Active` không?
-- Có node nào đang `Pause`/`Drain` hoặc `Down`?
-- Resource reservations và max per node có vượt capacity không?
-- Global service hay replicated service?
-- Có đủ nodes sau maintenance/zone outage không?
+- Do constraints match labels/roles/platforms of currently `Active` nodes?
+- Are nodes `Pause`/`Drain` or `Down`?
+- Do resource reservations or max-per-node exceed capacity?
+- Is the service global or replicated?
+- Are enough nodes left after maintenance or zone outages?
 
-Nếu tasks `Rejected`/`Failed`:
+If tasks are `Rejected`/`Failed`:
 
-- Image pull/auth/manifest/architecture có lỗi không?
-- Mount/volume plugin hoặc bind path có vấn đề không?
-- Container entrypoint/permissions/LSM có chặn runtime không?
-- Host publish port có conflict ở mode `host` không?
-- Service secrets/configs và overlay network đã sẵn sàng chưa?
-- App có crash sau start/OOM hoặc health issues không?
+- Image pull, auth, manifest, or architecture errors?
+- Mount, volume plugin, or bind-path issues?
+- Container entrypoint, permissions, or LSM denials?
+- Host-mode published port conflict?
+- Missing service secrets/configs or broken overlay networks?
+- Post-start app crashes, OOMs, or failing healthchecks?
 
-### Đọc log đúng tầng
+### Read logs at the right layer
 
 ```bash
 docker service ps --no-trunc api
 docker service logs --tail 100 api
 ```
 
-`docker service logs` có phạm vi hỗ trợ theo logging driver và service/platform; nó có thể không truy xuất được đầy đủ log khi tasks chưa start, hoặc khi log driver/backend khác. Với lỗi runtime/daemon, đọc host journald/containerd logs **trên node được phân công**, không chỉ service logs.
+`docker service logs` depends on logging driver support and may omit logs if tasks never started or use unsupported backends. For runtime/daemon failures, read host journald/containerd logs **on the assigned node**, not just service logs.
 
-### Cách triage có bằng chứng
+### Evidence-based triage flow
 
 ```mermaid
 flowchart TD
-    A["Service replicas chưa đủ"] --> B["docker service ps --no-trunc"]
-    B --> C{"Task đã được gán node chưa?"}
-    C -->|"Chưa / Pending"| D["Constraints, node labels/role, availability"]
+    A["Service replicas short"] --> B["docker service ps --no-trunc"]
+    B --> C{"Task assigned to a node?"}
+    C -->|"No / Pending"| D["Constraints, node labels/role, availability"]
     D --> E["Reservations, max per node, node Ready"]
-    C -->|"Đã gán nhưng failed"| F["Image/registry, runtime, mount/network"]
+    C -->|"Assigned yet failed"| F["Image/registry, runtime, mount/network"]
     F --> G["Host daemon logs + service logs"]
-    E --> H["Sửa placement/capacity có kiểm soát"]
+    E --> H["Apply controlled placement/capacity fix"]
     G --> H
-    H --> I["Xác minh desired/actual, health và SLO"]
+    H --> I["Verify desired/actual, health, and SLOs"]
 ```
 
-Một câu như “thêm replica để Swarm tự sửa” có thể làm tình hình tệ hơn khi cluster đã thiếu capacity. Scheduler không thể tự tạo node vật lý mới nếu hạ tầng không có autoscaling riêng.
+Saying “add replicas so Swarm fixes itself” makes capacity shortages worse. The scheduler cannot conjure physical nodes without separate infrastructure autoscaling.
 
-## 29. Các tình huống khó thường gặp khi thay labels và bảo trì
+## 29. Common pitfalls during label changes and maintenance
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh/hành động |
+| Symptom | Likely cause | Verification / action |
 | --- | --- | --- |
-| Tasks `Pending` sau khi thêm constraint | Không node nào có label/role đúng | `service inspect`, `node inspect`, xem thiếu nhãn hay topology |
-| Task nằm ở manager dù tưởng chỉ chạy worker | Không có `node.role==worker` constraint, manager Active | Kiểm tra service placement thực và role |
-| Tasks dồn vào một node | Không có giới hạn per-node; capacity và scheduler quyết định | Xem `max_replicas_per_node`, spread, node resources |
-| Preference spread không cân bằng tuyệt đối | Soft preference, thiếu labels, node capacity khác | So zone/labels và placements thực tế |
-| Sau drain không có replacement | Không đủ node eligible hoặc resource | `service ps --no-trunc`, reservations/availability |
-| Node active lại nhưng service vẫn ở node khác | Swarm không tự rebalance ngay | Giữ nếu SLO đạt; thay đổi có kế hoạch nếu cần |
-| Global service mất agent khi node drain | Một task/node, không có task bù trên node khác | Host monitoring và runbook cho gap |
-| App có task Running nhưng trả 503 | Chưa ready, DB/auth lỗi, ingress | Readiness, external smoke test, app logs |
-| Manager mất kết nối sau reboot | Quorum, Raft network/TLS, Engine startup | `node ls` từ manager reachable; control-plane health |
-| Host reboot dù đã bật drain, client vẫn lỗi | LB vẫn route vào ingress node hoặc thiếu replicas | Kiểm tra external LB/ingress mode/network |
-| Task chuyển node và DB rỗng | Local volume không đồng bộ | Inspect actual mounts, data recovery, storage plan |
-| Bind mount lỗi trên worker mới | Source path/UID/permissions không tồn tại | Host path, mount metadata, node provisioning |
-| Image chỉ có amd64, task fail trên arm64 | Manifest/platform không phù hợp | Node platform, image manifest, pin digest |
-| Service update `start-first` đứng chờ | Không còn node capacity/port/mount compatible | `max_replicas_per_node`, update policy, reservations |
-| Node `Ready` nhưng task không vào | Availability Pause/Drain hoặc constraints khác | `node ls` và `node inspect .Spec.Availability` |
-| Nodes mang label compliance sai | Inventory không được xác minh, host đổi zone/disk | Asset management, label change review |
-| Service deploy bằng Compose không thấy trong `docker service ls` | Dùng `docker compose up` thay vì Swarm service | Phân biệt Compose project và Stack/Service |
-| Gỡ labels xong service scheduling lạ | Constraint phụ thuộc labels vừa xóa | Audit labels/placement, change history |
-| Bảo trì manager làm cluster không cập nhật được | Mất Raft quorum | Quorum check, từng manager một theo plan |
-| Ingress port trên node drain vẫn nhận traffic | Routing mesh vẫn hoạt động | Drain LB và xác minh node/ingress route |
-| Worker không thể pull private image | Registry auth/token/CA chưa hợp lệ | Image digest/registry reachability, policy credentials |
+| Tasks `Pending` after adding constraint | No node carries matching label/role | `service inspect`, `node inspect`, distinguish missing label vs. topology |
+| Task lands on manager despite expecting workers only | Missing `node.role==worker` constraint; manager `Active` | Inspect live placement and roles |
+| Tasks bunch onto one node | No per-node limit; capacity and scheduler chose it | Check `max_replicas_per_node`, spread, node resources |
+| `spread` preference isn't strictly even | Soft preference, missing labels, uneven node capacity | Compare zones/labels and actual placement |
+| No replacement spawns after `drain` | Insufficient eligible nodes or resources | `service ps --no-trunc`, reservations/availability |
+| Node back to `Active`, tasks stay elsewhere | Swarm does not force instant rebalance | Keep if SLOs hold; plan controlled update if needed |
+| Global service loses agent on drained node | One task/node; no spare task added elsewhere | Host monitoring and gap runbooks |
+| App has `Running` tasks yet returns 503 | Unready app, DB/auth failure, ingress fault | Readiness checks, external smoke tests, app logs |
+| Manager disconnects after reboot | Quorum, Raft network/TLS, Engine startup | `node ls` from reachable manager; control-plane health |
+| Host drained/rebooted yet clients still fail | LB still routes to ingress node or replicas short | Check external LB, ingress mode, networking |
+| Task moves node and DB appears empty | Local volume stayed on old node | Inspect live mounts, data recovery, storage design |
+| Bind mount fails on new worker | Source path/UID/permissions missing | Check host path, mount metadata, node provisioning |
+| `amd64`-only image fails on `arm64` node | Platform/manifest mismatch | Check node platform, image manifest, pin digests |
+| `start-first` update hangs waiting | No headroom/port/mount compatibility for overlap | Check `max_replicas_per_node`, update order, reservations |
+| Node `Ready` yet receives zero tasks | Availability `Pause`/`Drain` or unmet constraints | `node ls` and `node inspect .Spec.Availability` |
+| Nodes carry inaccurate compliance labels | Unverified inventory; host changed zone/disk | Asset audits and label change reviews |
+| Compose-deployed service missing from `docker service ls` | Used `docker compose up` instead of Swarm | Separate Compose projects from Stacks/Services |
+| Scheduling breaks after deleting labels | Constraints relied on removed labels | Audit labels/placement and change history |
+| Manager maintenance blocks cluster updates | Lost Raft quorum | Quorum check; maintain one manager at a time |
+| Drained node still receives ingress traffic | Routing mesh remains active on host | Drain LB and check node/ingress paths |
+| Worker cannot pull private image | Registry auth/token/CA invalid | Image digest/registry reachability and credentials policy |
 
-## 30. Kế hoạch capacity trước khi drain: một phép đếm cần thiết
+## 30. Capacity planning before draining: essential math
 
-Giả sử một API có ba replicas, mỗi replica cần 0,5 CPU và 256 MiB memory reservation. Cluster có ba workers đều còn đúng 0,5 CPU và 256 MiB cho API.
+Suppose an API runs three replicas, each reserving 0.5 CPU and 256 MiB RAM. Three workers each have exactly 0.5 CPU and 256 MiB free for the API.
 
 ```text
-Trước drain:
+Before drain:
 worker-a: api.1  (0.5 CPU, 256 MiB)
 worker-b: api.2  (0.5 CPU, 256 MiB)
 worker-c: api.3  (0.5 CPU, 256 MiB)
 
 Drain worker-a:
-worker-b: không còn CPU/memory reservation trống
-worker-c: không còn CPU/memory reservation trống
+worker-b: zero free CPU/memory reservation left
+worker-c: zero free CPU/memory reservation left
 api.1 replacement: Pending
 ```
 
-Ngay cả khi **không** đặt `max_replicas_per_node: 1`, reservation capacity có thể ngăn task thay thế. Khi có giới hạn max 1/node, thêm CPU/memory trên cùng worker-b không đủ để đặt task thứ hai nếu không thay đổi yêu cầu placement.
+Even **without** `max_replicas_per_node: 1`, reservation capacity blocks the replacement task. With `max_replicas_per_node: 1`, adding RAM to `worker-b` still wouldn't permit a second replica without changing placement rules.
 
-### Cách chuẩn bị capacity
+### Preparing capacity properly
 
-- Có ít nhất một **eligible spare node** đúng labels/role/platform, hoặc một kế hoạch scale/temporarily reduce replicas được chấp thuận.
-- Dự tính overhead của OS, daemon, logging, network, page cache và services khác.
-- Đo actual resource pressure, không chỉ reservations khai báo.
-- Kiểm tra disk image/volume availability và image pull time trên node dự phòng.
-- Xem vùng lỗi: một worker dự phòng ở cùng rack/zone với node đang mất có thể chưa đáp ứng HA mục tiêu.
-- Với update `start-first`, có thể cần capacity bổ sung **ngoài** mức steady-state replicas.
+- Keep at least one **eligible spare node** matching labels/role/platform, or an approved plan to scale/reduce replicas temporarily.
+- Reserve overhead for OS, daemon, logging, networking, page cache, and co-located services.
+- Measure real resource pressure, not only declared reservations.
+- Check image/volume disk capacity and pull times on spare nodes.
+- Check fault domains: a spare worker in the same rack/zone may not meet HA targets.
+- For `start-first` updates, size extra capacity **above** steady-state replicas.
 
-Đừng tăng replicas trước bảo trì nếu hạ tầng vốn không đủ capacity; nó có thể chỉ tạo thêm tasks Pending và kéo theo registry/network load.
+Never scale replicas up before maintenance on an already capacity-starved cluster—it spawns more Pending tasks and increases registry/network load.
 
-## 31. Những sai lầm phổ biến
+## 31. Common misconceptions
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or false? | Explanation |
 | --- | --- | --- |
-| “Swarm placement constraint chỉ là gợi ý.” | **Sai** | Constraint là điều kiện bắt buộc |
-| “Spread preference bảo đảm một replica mỗi AZ.” | **Sai** | Soft preference, không thay hard capacity/topology |
-| “`node.labels.zone` và `engine.labels.zone` giống nhau.” | **Sai** | Metadata khác nguồn và lifecycle |
-| “Một service ba replicas luôn nằm trên ba hosts.” | **Sai** | Scheduler có thể đặt nhiều replicas trên một node |
-| “`max_replicas_per_node: 1` tự tạo node dự phòng.” | **Sai** | Nó có thể khiến task Pending khi thiếu nodes |
-| “Node Ready thì chắc chắn nhận task.” | **Sai** | Availability, constraints, resources và runtime vẫn quan trọng |
-| “`pause` dừng ngay mọi task đang chạy.” | **Sai** | Pause ngăn assignment mới, giữ existing tasks |
-| “`drain` chỉ ảnh hưởng một service tôi đang xem.” | **Sai** | Drain áp dụng Swarm service tasks trên node |
-| “`drain` tắt Docker daemon và reboot host.” | **Sai** | Thay availability, không tắt host |
-| “`drain` di chuyển standalone containers/Compose local.” | **Sai** | Chỉ Swarm orchestration tasks |
-| “`drain` live-migrate process/container.” | **Sai** | Task mới được tạo trên node khác |
-| “Drain node nghĩa external LB không còn gửi request tới nó.” | **Sai** | Routing mesh/ingress và LB có vòng đời riêng |
-| “Manager drain không còn tham gia Raft.” | **Sai** | Manager role/quorum độc lập availability |
-| “Quorum mất thì mọi running container chắc chắn dừng ngay.” | **Sai** | Data plane có thể tiếp tục nhưng scheduling/control plane suy giảm |
-| “Bật Active sau maintenance sẽ tự rebalance.” | **Không được bảo đảm** | Tasks ổn định có thể giữ nguyên vị trí |
-| “`docker service update --force` hoàn toàn vô hại.” | **Sai** | Có thể recreate mọi task theo update policy |
-| “Local named volume tự đồng bộ giữa workers.” | **Sai** | Volume local theo node/backend, cần storage strategy |
-| “Bind mount source path giống nhau là dữ liệu giống nhau.” | **Sai** | Mỗi host có filesystem riêng |
-| “Task Running là app healthy và dữ liệu chính xác.” | **Sai** | Cần health/readiness và business checks |
-| “Placement constraint là tường lửa bảo mật mạng.” | **Sai** | Chỉ ràng buộc vị trí schedule task |
-| “`docker compose up` tự deploy multi-node Swarm services.” | **Sai** | Compose local khác `docker stack deploy` |
-| “Một constraint mới áp lên file YAML nghĩa runtime đã đổi.” | **Sai** | Phải deploy/update service spec và kiểm chứng |
-| “Không có node phù hợp thì Swarm sẽ tự bỏ constraint.” | **Sai** | Task có thể Pending để bảo vệ ràng buộc |
-| “Một manager cùng hai workers là HA control plane.” | **Sai** | Chỉ một manager, nếu mất nó thì mất quorum |
-| “Có thêm manager mà không cần tính quorum khi reboot.” | **Sai** | Quorum phải được kiểm chứng trước mỗi thay đổi |
-| “Service có 3/3 replicas là không thể downtime.” | **Sai** | Ingress, app readiness, DB, zone và SLO vẫn có thể lỗi |
+| “Swarm placement constraints are just hints.” | **False** | Constraints are mandatory conditions |
+| “`spread` guarantees one replica per AZ.” | **False** | Soft preference; never replaces capacity/topology |
+| “`node.labels.zone` and `engine.labels.zone` are identical.” | **False** | Distinct sources and lifecycles |
+| “A 3-replica service always spans three hosts.” | **False** | Scheduler can co-locate replicas on one node |
+| “`max_replicas_per_node: 1` creates spare nodes automatically.” | **False** | Leaves tasks `Pending` when nodes are scarce |
+| “A `Ready` node always accepts tasks.” | **False** | Availability, constraints, resources, and runtime still govern |
+| “`pause` stops all running tasks immediately.” | **False** | `pause` blocks new tasks while keeping existing ones |
+| “`drain` affects only the one service I'm inspecting.” | **False** | `drain` evicts all Swarm service tasks on that node |
+| “`drain` shuts down the Docker daemon and reboots the host.” | **False** | Alters availability only; never shuts down hosts |
+| “`drain` migrates standalone containers and local Compose.” | **False** | Applies solely to Swarm-orchestrated tasks |
+| “`drain` live-migrates running processes/containers.” | **False** | Spawns fresh replacement tasks on other nodes |
+| “Draining a node stops external LBs from hitting it.” | **False** | Routing mesh/ingress and LBs act independently |
+| “Draining a manager removes it from Raft.” | **False** | Manager role/quorum is independent of availability |
+| “Losing quorum instantly stops all running containers.” | **False** | Data plane may continue while control/scheduling breaks |
+| “Setting `Active` post-maintenance auto-rebalances tasks.” | **Not guaranteed** | Stable tasks usually stay put |
+| “`docker service update --force` is completely harmless.” | **False** | Recreates tasks per update policy |
+| “Local named volumes sync across workers automatically.” | **False** | Local volumes stay per node; need storage design |
+| “Identical bind-mount paths mean identical data.” | **False** | Each host holds its own filesystem |
+| “`Running` task means healthy app and accurate data.” | **False** | Verify health/readiness and business checks |
+| “Placement constraints act as network firewalls.” | **False** | Constrain task placement only |
+| “`docker compose up` deploys multi-node Swarm services.” | **False** | Local Compose differs from `docker stack deploy` |
+| “Editing a constraint in YAML updates runtime immediately.” | **False** | Must deploy/update the service spec and verify |
+| “If no node matches, Swarm skips the constraint.” | **False** | Tasks remain `Pending` to honor constraints |
+| “One manager plus two workers equals control-plane HA.” | **False** | Single manager breaks quorum if lost |
+| “Extra managers mean zero quorum checks needed before reboot.” | **False** | Verify quorum before every change |
+| “`3/3` replicas means zero-downtime guaranteed.” | **False** | Ingress, readiness, DBs, zones, and SLOs can still fail |
 
-## 32. Runbook mẫu: bảo trì một worker trong Swarm production
+## 32. Sample runbook: maintaining a worker in production Swarm
 
-Runbook phải được điều chỉnh theo topology, hạ tầng, hệ điều hành, dữ liệu, bảo mật và yêu cầu HA của từng tổ chức. Mẫu dưới đây **không phải script để chạy tự động trên cluster chưa được khảo sát**.
+Tailor runbooks to your organization's topology, infrastructure, OS, data, security, and HA needs. **Never run this template blindly as an automated script on unverified clusters.**
 
 ```text
 CHANGE_ID: SWARM_NODE_MAINTENANCE_<ID>
 
-A. XÁC ĐỊNH PHẠM VI
-   - Swarm cluster và manager endpoint: ...
+A. DEFINE SCOPE
+   - Swarm cluster and manager endpoint: ...
    - Node ID/hostname/asset/failure domain: ...
    - Role, Status, Availability, Manager Reachability: ...
-   - Swarm tasks (replicated/global) và standalone workloads: ...
+   - Swarm tasks (replicated/global) and standalone workloads: ...
    - Owner/approver/on-call contacts: ...
 
-B. ĐÁNH GIÁ KHẢ NĂNG CHUYỂN TẢI
-   - Nếu node offline: manager quorum còn đủ?
-   - Nodes nào đủ constraints, labels, platform?
+B. ASSESS WORKLOAD MIGRATION READINESS
+   - If node goes offline: does manager quorum hold?
+   - Which nodes match constraints, labels, platforms?
    - Spare CPU/memory reservations; max replicas per node?
-   - Volume/bind mount/DB state có thể chuyển an toàn?
-   - Image/registry, secrets/configs, storage/network plugin?
+   - Can volumes/bind mounts/DB state move safely?
+   - Images/registry, secrets/configs, storage/network plugins?
    - External LB, ingress/host publish mode, active connections?
-   - SLO/RTO/RPO, backup/restore và rollback?
+   - SLO/RTO/RPO, backups/restores, and rollback?
 
 C. GO / NO-GO
-   - Staging/canary kết quả: ...
-   - Replica count và capacity dự phòng: ...
-   - Maintenance window và truyền thông: ...
-   - Tiêu chí dừng/rollback: ...
-   - Người phê duyệt: ...
+   - Staging/canary results: ...
+   - Replica counts and spare capacity: ...
+   - Maintenance window and comms: ...
+   - Stop/rollback criteria: ...
+   - Approver: ...
 
-D. TRIỂN KHAI
-   - Rút traffic upstream nếu topology yêu cầu.
-   - Đổi node Availability=Drain trên đúng node ID.
-   - Theo dõi service ps/replicas và app readiness.
-   - Nếu replacement Pending/Failed: DỪNG và điều tra.
-   - Chỉ bảo trì OS/Engine/host khi điều kiện đạt.
+D. EXECUTE
+   - Drain upstream LB traffic if topology requires.
+   - Set Availability=Drain on exact node ID.
+   - Watch service ps/replicas and app readiness.
+   - If replacement stalls Pending/Failed: STOP and investigate.
+   - Perform OS/Engine/host maintenance only once conditions clear.
 
-E. PHỤC HỒI
-   - Host/Engine/manager state, storage/network kiểm chứng.
-   - Node Ready, labels/platform/resources đúng.
-   - Availability=Active sau khi có chấp thuận.
-   - Đưa LB trở lại theo health policy.
-   - Không ép rebalance nếu không cần.
+E. RECOVER
+   - Verify host/Engine/manager state, storage, and networking.
+   - Confirm Node Ready, labels, platform, and resources.
+   - Set Availability=Active upon sign-off.
+   - Re-enable LB per health policy.
+   - Avoid forced rebalancing unless genuinely required.
 
-F. ĐÓNG CHANGE
-   - Desired/actual replicas và global agents kiểm tra.
-   - Business health, error rate, p95/p99, SLO đạt.
-   - Volumes/data integrity, logs, secrets và network.
-   - Manager quorum, node health, task history ổn định.
-   - Evidence, incident review, owner và follow-up.
+F. CLOSE CHANGE
+   - Verify desired/actual replicas and global agents.
+   - Verify business health, error rates, p95/p99, SLOs.
+   - Verify volumes/data integrity, logs, secrets, and networks.
+   - Confirm manager quorum, node health, and stable task history.
+   - Archive evidence, incident review, owner, and follow-ups.
 ```
 
-### Các điều kiện phải dừng trước reboot
+### Mandatory stop conditions before rebooting
 
-- Manager quorum suy giảm và node chuẩn bị reboot là manager quan trọng.
-- Service không đạt số replica bắt buộc sau drain, trong khi không chấp nhận downtime.
-- Stateful volume không có backup/replication hoặc đường restore phù hợp.
-- Không đủ nodes eligible hoặc capacity thay thế.
-- External LB vẫn route tới host mà không có phương án chuyển.
-- Image/registry/network/secret/volume plugin của node thay thế chưa hoạt động.
-- Chưa xác nhận đúng node ID/context hoặc chưa biết cách rollback.
+- Manager quorum would break because the target node is a critical manager.
+- Required replica counts fail to recover after drain when downtime isn't approved.
+- Stateful volumes lack backups, replication, or valid restore paths.
+- Insufficient eligible nodes or spare capacity exist.
+- External LBs still route to the host with no traffic-drain path.
+- Replacement nodes lack working images/registry/network/secret/volume plugins.
+- Node ID/context is unverified or rollback steps are missing.
 
-Trong những tình huống ấy, đánh dấu **NO-GO** và chuyển tới người có thẩm quyền. Không tự xóa hard constraints để đạt số replicas bằng mọi giá.
+In any of those cases, call **NO-GO** and escalate to authorized owners. Never delete hard constraints just to force replica counts up.
 
-## 33. Câu hỏi và bài tập tự kiểm tra
+## 33. Self-check questions and exercises
 
-**Bài 1 — Vai trò.** Swarm có một manager và hai workers. Nếu manager mất kết nối hoàn toàn, control plane và các containers đang chạy có thể chịu hậu quả gì? Vì sao hai workers không tự thành managers?
+**Exercise 1 — Roles.** A Swarm has one manager and two workers. If the manager loses connectivity completely, what happens to the control plane vs. running containers? Why don't the two workers promote themselves into managers?
 
-**Bài 2 — Ba trạng thái.** `docker node ls` báo worker-a `Ready / Drain`. Node có thể nhận service task mới không? Những loại container nào vẫn có thể tồn tại trên host ấy?
+**Exercise 2 — Three states.** `docker node ls` reports `worker-a` as `Ready / Drain`. Can it accept new service tasks? Which container types can still exist on that host?
 
-**Bài 3 — Nguồn label.** Service constraint dùng `node.labels.disk==ssd` nhưng operator chỉ cấu hình `engine.labels.disk=ssd`. Vì sao task có thể `Pending`?
+**Exercise 3 — Label sources.** A service constraint checks `node.labels.disk==ssd`, yet the operator configured only `engine.labels.disk=ssd`. Why does the task stay `Pending`?
 
-**Bài 4 — Hard và soft.** Phân biệt `node.labels.zone==az-a` với `spread=node.labels.zone`. Điều nào bảo đảm task chỉ chạy ở az-a?
+**Exercise 4 — Hard vs. soft.** Contrast `node.labels.zone==az-a` with `spread=node.labels.zone`. Which guarantees tasks run solely in `az-a`?
 
-**Bài 5 — Max per node.** Service có ba replicas, `max_replicas_per_node: 1` nhưng chỉ có hai workers đủ điều kiện. Có nên đặt hai replicas trên worker-a để đạt `3/3`?
+**Exercise 5 — Max per node.** A service needs three replicas with `max_replicas_per_node: 1`, yet only two eligible workers exist. Should you place two replicas on `worker-a` to reach `3/3`?
 
-**Bài 6 — Pause và drain.** Worker đang chạy hai tasks. Muốn tạm ngừng giao việc mới nhưng giữ hai tasks hiện tại thì chọn availability nào? Khi nào chọn trạng thái còn lại?
+**Exercise 6 — Pause and drain.** A worker runs two tasks. To halt new assignments while keeping the two running tasks intact, which availability state do you choose? When choose the other?
 
-**Bài 7 — Thay node label.** Một kỹ sư gỡ `pool=app` khỏi worker đang chạy API có constraint `node.labels.pool==app`. Vì sao phải lập kế hoạch và kiểm tra task history?
+**Exercise 7 — Removing node labels.** An engineer removes `pool=app` from a worker running an API constrained by `node.labels.pool==app`. Why plan carefully and inspect task history?
 
-**Bài 8 — Local volume.** Database dùng driver `local`, task bị tạo lại trên worker khác và database trống. Có thể kết luận Docker đã xóa dữ liệu ở worker cũ không?
+**Exercise 8 — Local volumes.** A database uses the `local` driver; its task recreates on another worker with an empty DB. Can you conclude Docker deleted data on the old worker?
 
-**Bài 9 — Manager quorum.** Cụm ba managers hiện đã có một manager `Down`. Reboot thêm một manager có giữ đủ quorum không?
+**Exercise 9 — Manager quorum.** In a 3-manager cluster, one manager is already `Down`. Can you reboot a second manager while keeping quorum?
 
-**Bài 10 — Drain và ingress.** Worker đã `Drain`, không còn task API cục bộ nhưng external LB vẫn gửi request vào IP worker đó. Điều này có thể xảy ra trong mô hình publish nào?
+**Exercise 10 — Drain and ingress.** A worker is `Drain`ed with zero local API tasks left, yet external LBs still send requests to its IP. Under which publish mode does this happen?
 
-**Bài 11 — Host publish.** Service publish port ở `mode=host`. Vì sao khi task chuyển node, nơi lắng nghe published port cũng có thể thay đổi?
+**Exercise 11 — Host publishing.** A service publishes with `mode=host`. Why does moving a task across nodes change where the published port listens?
 
-**Bài 12 — Pending.** `docker service ps --no-trunc` báo no suitable node, nhưng `docker node ls` có hai workers `Ready`. Nêu ít nhất năm lý do scheduling vẫn thất bại.
+**Exercise 12 — Pending.** `docker service ps --no-trunc` reports no suitable node even though `docker node ls` shows two `Ready` workers. List at least five reasons scheduling can still fail.
 
-**Bài 13 — Global service.** Monitoring agent dùng global mode. Drain worker-a có tạo task bù trên worker-b để giữ tổng số tasks bằng trước không?
+**Exercise 13 — Global services.** A monitoring agent runs in `global` mode. Does draining `worker-a` spawn a compensating second agent on `worker-b` to keep total count constant?
 
-**Bài 14 — Active.** Sau bảo trì, operator đổi worker-a về `Active`, nhưng API vẫn chạy trên worker-b/worker-c. Có nhất thiết là lỗi không? Nếu muốn dời task lại, phải đánh giá gì?
+**Exercise 14 — Active.** After maintenance, an operator returns `worker-a` to `Active`, yet the API stays on `worker-b/worker-c`. Is this a bug? If relocation is desired, what must be evaluated?
 
-**Bài 15 — Compose và Stack.** Nhóm dev khai báo `deploy.placement.constraints` rồi chạy `docker compose up` trên laptop. Lệnh nào mới triển khai Swarm service trên nhiều nodes?
+**Exercise 15 — Compose and Stack.** A dev team writes `deploy.placement.constraints` and runs `docker compose up` on a laptop. Which command deploys Swarm services across multiple nodes?
 
-**Bài 16 — Reservations.** Replica `Pending` sau drain dù node labels đều đúng. Phân biệt reservation và limit, và cần đọc thêm metrics/cấu hình nào?
+**Exercise 16 — Reservations.** A replica stays `Pending` after a drain despite matching node labels. Distinguish reservations from limits, and list metrics/configs to check next.
 
-**Bài 17 — Compliance.** Operator đề nghị gắn `compliance=pci` cho mọi node để service chạy được. Tại sao phương án này nguy hiểm?
+**Exercise 17 — Compliance.** An operator suggests adding `compliance=pci` to every node just to make a service start. Why is that dangerous?
 
-**Bài 18 — Update order.** Service có ba replicas, đúng ba eligible nodes và `max_replicas_per_node: 1`. Cập nhật image với `start-first` có thể mắc vấn đề gì?
+**Exercise 18 — Update order.** A service has three replicas across exactly three eligible nodes with `max_replicas_per_node: 1`. What goes wrong when updating the image with `start-first`?
 
-**Bài 19 — Lab.** Service `placement009-demo` có một replica và hai eligible workers. Sau khi drain worker đang giữ task, bằng chứng nào chứng minh task replacement thành công? Những gì vẫn chưa được chứng minh về HA?
+**Exercise 19 — Lab.** `placement009-demo` runs one replica with two eligible workers. After draining the task-hosting worker, what evidence proves task replacement succeeded? What remains unproven about HA?
 
-**Bài 20 — Runbook.** Một worker Swarm chạy API stateless nhưng host cũng có container standalone `docker run` và local bind mount. Drain Swarm bỏ sót những gì?
+**Exercise 20 — Runbook.** A Swarm worker runs a stateless API alongside a standalone `docker run` container and local bind mounts. What does Swarm `drain` leave untouched?
 
-**Bài 21 — Failure domains.** Có bốn workers ở cùng một rack, mỗi worker chỉ chứa một replica. Cấu hình này có bảo đảm chịu được mất cả rack không?
+**Exercise 21 — Failure domains.** Four workers sit in one rack, each running one replica. Does this tolerate losing the rack?
 
-**Bài 22 — Thay đổi có kiểm soát.** Tasks đang tập trung tại node không mong muốn. Một nhóm đề nghị thay labels, constraints, preferences, resource reservations và CPU limits cùng lúc. Vì sao khó kiểm chứng?
+**Exercise 22 — Controlled changes.** Tasks cluster on an unintended node. A team proposes changing labels, constraints, preferences, resource reservations, and CPU limits all at once. Why does that make verification hard?
 
-### Đáp án định hướng
+### Guided answers
 
-1. Một manager là single point of failure cho cluster control plane; khi mất có thể không thực hiện được orchestration, dù running containers có thể vẫn hoạt động trong một số điều kiện. Workers không tự nâng quyền thành manager.
-2. `Ready` là trạng thái kết nối; `Drain` không nhận/giữ Swarm service tasks. Standalone containers hoặc local Compose workloads có thể vẫn ở host.
-3. `node.labels` khác `engine.labels`. Constraint đang kiểm tra một node label chưa được gắn.
-4. `node.labels.zone==az-a` là hard constraint; `spread` chỉ là preference mềm.
-5. Không. Nếu chỉ có hai nodes và giới hạn một task/node, service có thể đạt `2/3`, task còn lại `Pending`.
-6. Chọn `Pause` để giữ tasks nhưng ngăn tasks mới. Chọn `Drain` để chủ động dừng/chuyển Swarm tasks khỏi node.
-7. Label làm thay tập eligible nodes và có thể ảnh hưởng scheduling. Cần change window, ghi trước/sau, đọc `service inspect` và `service ps`; không mặc định instant rebalance.
-8. Không. Local volume trên worker cũ có thể còn nhưng worker mới tạo volume trống cùng tên. Cần inspect mounts/volume backend, data path và backup.
-9. Không. Ba managers cần quorum hai; nếu chỉ còn một reachable sau reboot thì mất quorum.
-10. `mode=ingress` dùng routing mesh có thể nhận ở node không có task local khi host/network còn hoạt động; phải drain external LB riêng.
-11. Host mode bind published port trên node có task; khi task chuyển node, LB/discovery phải cập nhật endpoint theo kiến trúc.
-12. Worker có thể Pause/Drain, không khớp constraints/labels/role/platform, không đủ reservation, đạt max per node, mất image/runtime dependencies hoặc thực tế Down.
-13. Không. Global service mong muốn một task/node đủ điều kiện; nó không thêm một task thứ hai lên node còn lại để bù.
-14. Không. Active chỉ mở khả năng scheduling mới; muốn tái phân bố phải đánh giá update policy, downtime, data và capacity trước khi ép task replacement.
-15. `docker stack deploy -c stack.yml NAME` từ manager với image đã build/push. `docker compose up` chỉ quản lý project trên một Engine endpoint.
-16. Reservation dùng cho scheduling; limit là giới hạn runtime. Xem `service ps` ERROR, resource capacity, per-node cap và actual pressure.
-17. Label compliance phải dựa vào asset evidence và phê duyệt; gắn nhãn sai có thể khiến workload nhạy cảm chạy trên node không đạt chuẩn.
-18. Không có node trống cho task mới trước khi stop task cũ. Cần thêm eligible spare capacity hoặc chọn `stop-first` với đánh giá gián đoạn.
-19. Old task Shutdown, new task Running trên eligible worker khác, service `1/1` và node Drain. Chưa chứng minh external LB failover, data HA, multi-zone hoặc zero downtime.
-20. Swarm drain không tự di dời standalone containers, local data, connections của LB hoặc reboot host; cần runbook riêng cho những thành phần đó.
-21. Không. Sự cố mất rack có thể mất cả bốn workers. Cần failure domains thật, zone labels chính xác, capacity và data/ingress HA.
-22. Đổi nhiều biến gây task churn và làm khó biết biện pháp nào hiệu quả. Thu baseline, xác định nguyên nhân, giới hạn thay đổi, canary và xác minh/rollback theo SLO.
+1. A single manager is a control-plane single point of failure; losing it halts orchestration even though running containers can persist temporarily. Workers never self-promote.
+2. `Ready` reflects connectivity; `Drain` stops accepting/retaining Swarm service tasks. Standalone containers and local Compose workloads can remain on the host.
+3. `node.labels` differs from `engine.labels`. The constraint looks for an unset Swarm node label.
+4. `node.labels.zone==az-a` is a hard constraint; `spread` is a soft preference.
+5. No. With two nodes capped at 1 task/node, the service holds `2/3` with the third `Pending`.
+6. Choose `Pause` to retain tasks while blocking new ones; choose `Drain` to actively stop/relocate Swarm tasks.
+7. Labels alter node eligibility and scheduling. Require a change window, before/after captures, `service inspect`, and `service ps`; never expect instant auto-rebalancing.
+8. No. The old local volume likely remains on the original worker while the new worker spun up a blank volume. Inspect mounts, backends, data paths, and backups.
+9. No. Three managers require quorum of two; rebooting a second leaves one reachable and breaks quorum.
+10. `mode=ingress` uses the routing mesh to accept traffic on taskless nodes while host/network stay up; drain external LBs independently.
+11. Host mode binds published ports only on task-hosting nodes; LBs/discovery must update backend endpoints whenever tasks move.
+12. Workers might be `Pause`/`Drain`, fail constraints/labels/roles/platforms, lack reservation capacity, hit max-per-node caps, miss images/runtime dependencies, or actually be `Down`.
+13. No. Global services place one task per eligible node; they never double up on surviving nodes.
+14. No. `Active` merely allows future scheduling; evaluate update policies, downtime, data, and capacity before forcing task replacements.
+15. `docker stack deploy -c stack.yml NAME` from a manager using built/pushed images. `docker compose up` targets a single Engine endpoint.
+16. Reservations govern scheduler admission; limits cap runtime usage. Check `service ps` ERROR, resource capacity, per-node caps, and live pressure.
+17. Compliance labels require verified asset evidence and approvals; mislabeling runs sensitive workloads on non-compliant hosts.
+18. No spare eligible node exists for the new task before stopping the old one. Add spare nodes or use `stop-first` with planned disruption.
+19. Old task `Shutdown`, new task `Running` on the other eligible worker, service `1/1`, node `Drain`. Does not prove external LB failover, data HA, multi-zone survival, or zero downtime.
+20. Swarm `drain` ignores standalone containers, local data, LB connections, and host reboots—address each explicitly in runbooks.
+21. No. Losing the rack loses all four workers. True HA requires separate failure domains, accurate zone labels, spare capacity, and data/ingress HA.
+22. Changing many variables simultaneously causes task churn and masks which fix worked. Collect baselines, isolate cause, limit changes, canary, and verify/roll back against SLOs.
 
-## Tài liệu tham khảo
+## Official references
 
-- [Docker Docs – Swarm mode overview](https://docs.docker.com/engine/swarm/): kiến trúc manager/worker, service/task và orchestration.
-- [Docker Docs – Manage nodes in a swarm](https://docs.docker.com/engine/swarm/manage-nodes/): inspect nodes, labels và node availability.
-- [Docker Docs – Drain a node on the swarm](https://docs.docker.com/engine/swarm/swarm-tutorial/drain-node/): drain, thay tasks và active lại.
-- [Docker Docs – Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): replicated/global, constraints, preferences, update policies.
-- [Docker Docs – Raft consensus in Swarm](https://docs.docker.com/engine/swarm/raft/): manager quorum và fault tolerance.
-- [Docker Docs – Swarm administration guide](https://docs.docker.com/engine/swarm/admin_guide/): quản trị và khôi phục managers.
-- [Docker CLI – docker node update](https://docs.docker.com/reference/cli/docker/node/update/): `--availability` và quản lý labels.
-- [Docker CLI – docker node inspect](https://docs.docker.com/reference/cli/docker/node/inspect/): metadata, labels và availability.
-- [Docker CLI – docker service create](https://docs.docker.com/reference/cli/docker/service/create/): constraints và preferences.
-- [Docker CLI – docker service update](https://docs.docker.com/reference/cli/docker/service/update/): thay đổi service spec.
-- [Docker CLI – docker service ps](https://docs.docker.com/reference/cli/docker/service/ps/): service task history/placement.
-- [Docker Docs – Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/): stack khác local Compose.
-- [Docker Compose – Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/): placement và update policies.
-- [Docker Docs – Swarm ingress routing mesh](https://docs.docker.com/engine/swarm/ingress/): ingress/host-publish và external load balancing.
-- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): volume lifecycle và storage drivers.
-- [Docker Docs – Overlay networks](https://docs.docker.com/engine/network/drivers/overlay/): liên kết các nodes và services.
+- [Docker Docs – Swarm mode overview](https://docs.docker.com/engine/swarm/): manager/worker architecture, services/tasks, and orchestration.
+- [Docker Docs – Manage nodes in a swarm](https://docs.docker.com/engine/swarm/manage-nodes/): inspecting nodes, labels, and node availability.
+- [Docker Docs – Drain a node on the swarm](https://docs.docker.com/engine/swarm/swarm-tutorial/drain-node/): draining, replacing tasks, and restoring active state.
+- [Docker Docs – Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): replicated/global modes, constraints, preferences, and update policies.
+- [Docker Docs – Raft consensus in Swarm](https://docs.docker.com/engine/swarm/raft/): manager quorum and fault tolerance.
+- [Docker Docs – Swarm administration guide](https://docs.docker.com/engine/swarm/admin_guide/): administering and recovering managers.
+- [Docker CLI – docker node update](https://docs.docker.com/reference/cli/docker/node/update/): `--availability` and label management.
+- [Docker CLI – docker node inspect](https://docs.docker.com/reference/cli/docker/node/inspect/): metadata, labels, and availability.
+- [Docker CLI – docker service create](https://docs.docker.com/reference/cli/docker/service/create/): constraints and preferences.
+- [Docker CLI – docker service update](https://docs.docker.com/reference/cli/docker/service/update/): modifying service specs.
+- [Docker CLI – docker service ps](https://docs.docker.com/reference/cli/docker/service/ps/): service task history and placement.
+- [Docker Docs – Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/): stacks vs. local Compose.
+- [Docker Compose – Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/): placement and update policies.
+- [Docker Docs – Swarm ingress routing mesh](https://docs.docker.com/engine/swarm/ingress/): ingress vs. host publishing and external load balancing.
+- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): volume lifecycles and storage drivers.
+- [Docker Docs – Overlay networks](https://docs.docker.com/engine/network/drivers/overlay/): connecting nodes and services.
 
-## Kết luận
+## Conclusion
 
-**Đặt ràng buộc vị trí chạy trong Docker Swarm là bài toán chính sách và năng lực hạ tầng, không chỉ là chọn node bằng tên.** Placement constraints giới hạn bắt buộc tập nodes hợp lệ; placement preferences chỉ cố gắng phân bố; resource reservations, node availability và `max_replicas_per_node` tiếp tục quyết định liệu replicas có được xếp lịch hay không. Khi cluster thiếu node phù hợp, task `Pending` có thể là kết quả **an toàn hơn** so với tự động bỏ qua constraint.
+**Placement control in Docker Swarm is a matter of policy and infrastructure capacity, not merely picking node names.** Placement constraints restrict eligible nodes strictly; placement preferences guide distribution softly; and resource reservations, node availability, and `max_replicas_per_node` ultimately govern whether replicas schedule. When the cluster lacks eligible nodes, leaving tasks `Pending` is **safer** than silently violating constraints.
 
-Khi bảo trì, cần phân biệt `Active`, `Pause` và `Drain`. `Drain` dừng và thay thế **Swarm service tasks**, nhưng không live-migrate process, không chuyển local volume, không xử lý standalone containers, không rút host khỏi external LB và không thay manager quorum. Node quay lại `Active` cũng không đồng nghĩa service tự rebalance. Với manager, kiểm tra quorum **trước reboot**; với stateful service, kiểm tra backup/replication/storage placement **trước chuyển task**.
+During maintenance, keep `Active`, `Pause`, and `Drain` distinct. `Drain` stops and replaces **Swarm service tasks**, yet never live-migrates processes, transfers local volumes, touches standalone containers, removes hosts from external LBs, or changes manager quorum. Returning a node to `Active` never forces automatic task rebalancing. On managers, verify quorum **before rebooting**; on stateful services, verify backups, replication, and storage placement **before relocating tasks**.
 
-Một runbook tốt luôn bắt đầu bằng inventory và quyết định go/no-go, tính capacity của các **eligible spare nodes**, bảo vệ dữ liệu, giữ đường rollback, drain traffic đúng lớp, quan sát scheduler cùng sức khỏe ứng dụng rồi mới bảo trì host. Đo kết quả bằng task placement, replica count, readiness, error/latency và tính nhất quán dữ liệu giúp vận hành Swarm dự đoán được, hạn chế rủi ro do label sai hoặc drain thiếu kế hoạch và giữ chất lượng dịch vụ qua các lần thay đổi node.
+A solid runbook always opens with inventory and go/no-go checks, sizes **eligible spare node** capacity, protects data, preserves rollback paths, drains traffic at the right layers, monitors both scheduler and app health, and only then maintains the host. Measuring outcomes via task placement, replica counts, readiness, errors/latency, and data consistency makes Swarm operations predictable, prevents mislabeling/unplanned-drain outages, and preserves service quality across node changes.

@@ -1,14 +1,14 @@
-# Tránh xung đột khi nhiều root module cùng tác động một tài nguyên
+# Avoiding Conflicts When Multiple Root Modules Affect the Same Resource
 
-Trong một tổ chức, nhiều nhóm có thể dùng các root module Terraform riêng để triển khai mạng, nền tảng dùng chung, database và ứng dụng. Việc tách root module giúp phân chia trách nhiệm và chu kỳ phát hành, nhưng cũng tạo rủi ro nếu nhiều cấu hình cùng quản lý một tài nguyên thực tế hoặc cùng ghi vào một state. Khi điều đó xảy ra, các lần plan/apply có thể ghi đè thay đổi của nhau, tạo resource trùng lặp hoặc phá hủy tài nguyên mà nhóm khác đang sử dụng.
+In an organization, multiple teams may use separate Terraform root modules to deploy networking, shared platforms, databases, and applications. Splitting root modules separates responsibilities and release cycles, yet it also creates risk if multiple configurations manage the same live resource or write to the same state. When that happens, plan/apply runs can overwrite one another's changes, create duplicate resources, or destroy resources another team depends on.
 
-Nguyên tắc quan trọng là xác định rõ quyền sở hữu: mỗi tài nguyên thực tế chỉ nên có một địa chỉ quản lý chính thức trong một state tại một thời điểm. Các root module khác nên tiêu thụ thông tin qua output, data source hoặc một giao diện được công bố rõ ràng. State locking giúp ngăn ghi đồng thời vào cùng một state; nó không khóa một tài nguyên cloud trên toàn tổ chức khi tài nguyên đó bị quản lý từ nhiều state khác nhau.
+The core rule is explicit ownership: each live resource should have only one authoritative management address in one state at any point in time. Other root modules should consume information through outputs, data sources, or a clearly published interface. State locking prevents concurrent writes to the same state; it does not lock a cloud resource organization-wide when that resource is managed across separate states.
 
-## 1. Root module và phạm vi quản lý
+## 1. Root Modules and Management Scope
 
-Root module là cấu hình Terraform tại thư mục mà người vận hành chạy các lệnh như `terraform init`, `terraform plan` và `terraform apply`. Mỗi root module có thể có backend, workspace, provider configuration, biến đầu vào và state riêng.
+A root module is the Terraform configuration in the directory where operators run commands like `terraform init`, `terraform plan`, and `terraform apply`. Each root module can have its own backend, workspace, provider configuration, input variables, and state.
 
-Ví dụ một tổ chức có thể chia cấu hình thành:
+For example, an organization might organize configurations like this:
 
 ```text
 infrastructure/
@@ -27,82 +27,82 @@ infrastructure/
         └── versions.tf
 ```
 
-Mỗi thư mục có thể là một root module độc lập và có state riêng. Việc tách như vậy tạo ranh giới phát hành, quyền truy cập và trách nhiệm. Tuy nhiên, ranh giới thư mục không tự xác định quyền sở hữu tài nguyên. Nhóm cần quy định root module nào tạo, cập nhật và xóa từng VPC, subnet, database, bucket, security group hoặc dịch vụ dùng chung.
+Each directory can be an independent root module with its own state. Splitting this way establishes release, access, and accountability boundaries. However, directory boundaries do not automatically enforce resource ownership. Teams must specify which root module creates, updates, and deletes each VPC, subnet, database, bucket, security group, or shared service.
 
-## 2. Một tài nguyên bị nhiều state quản lý sẽ gây rủi ro gì?
+## 2. What Risks Arise When Multiple States Manage One Resource?
 
-Giả sử root module `network` khai báo một VPC và lưu địa chỉ đó trong state A. Root module `application` cũng khai báo cùng VPC hoặc import cùng VPC vào state B. Cả hai state đều có thể giữ ID của cùng một đối tượng AWS.
+Suppose the `network` root module declares a VPC and stores that address in state A. The `application` root module also declares the same VPC or imports it into state B. Both states can hold the ID of the exact same AWS object.
 
-Khi đó:
+When that happens:
 
-- Root module A có thể thay đổi CIDR hoặc tags theo cấu hình của nhóm mạng.
-- Root module B có thể áp dụng cấu hình khác và ghi đè một số thuộc tính trên cùng VPC.
-- Plan của A không nhất thiết biết B vừa apply, vì state A không được cập nhật bởi state B.
-- Plan của B cũng không biết state A vừa thay đổi.
-- Một root module có thể đề xuất destroy hoặc replacement trong khi root module còn lại vẫn cần đối tượng.
+- Root module A might alter CIDR or tags per the network team's configuration.
+- Root module B might apply a different configuration and overwrite attributes on that same VPC.
+- A's plan does not necessarily know B just applied, because state A is not updated by state B.
+- B's plan likewise does not know state A just made changes.
+- One root module might propose destroying or replacing the object while the other still relies on it.
 
-Terraform không cung cấp một khóa toàn cục cho tài nguyên cloud dùng chung giữa các state. Provider có thể đọc trạng thái hiện tại, nhưng hai state vẫn có thể cùng tuyên bố sở hữu một đối tượng. Kết quả có thể là drift lặp lại, cấu hình giằng co, thao tác xóa ngoài dự kiến hoặc state không còn phản ánh nhất quán quyền sở hữu.
+Terraform does not provide a global lock for shared cloud resources across states. Providers can read current state, yet two states can still claim ownership of the same object. The outcome can be recurring drift, configuration tug-of-war, unexpected deletions, or states that no longer consistently reflect ownership.
 
-## 3. Phân biệt xung đột cùng state và xung đột khác state
+## 3. Distinguishing Same-State Conflicts from Cross-State Conflicts
 
-Hai tình huống này có cơ chế và cách xử lý khác nhau:
+These two scenarios involve different mechanisms and remedies:
 
-| Tình huống | Điều xảy ra | Locking có giúp không? |
+| Scenario | What happens | Does locking help? |
 |---|---|---|
-| Hai pipeline cùng dùng một backend key/workspace và cùng state | Cùng truy cập một state; một thao tác có thể phải chờ thao tác kia | Có, backend locking có thể tuần tự hóa các thao tác cần khóa |
-| Hai root module dùng hai state khác nhau nhưng cùng quản lý một resource thực tế | Mỗi state có lock riêng và không biết quyền sở hữu của state kia | Không, khóa của state A không khóa state B hoặc resource cloud |
-| Hai root module dùng cùng state nhưng có cấu hình khác nhau | Cùng state bị nhiều root configuration diễn giải; mỗi cấu hình có thể đề xuất xóa những địa chỉ không có trong cấu hình của nó | Lock chỉ ngăn ghi đồng thời; không sửa được thiết kế dùng chung state sai cách |
-| Hai root module quản lý các resource riêng nhưng có tham chiếu phụ thuộc | Các state độc lập trao đổi dữ liệu qua giao diện | Cần điều phối thứ tự pipeline; state lock không tạo transaction liên root |
+| Two pipelines share one backend key/workspace and one state | Both access the same state; one operation may have to wait for the other | Yes, backend locking can serialize operations requiring locks |
+| Two root modules use separate states yet manage the same live resource | Each state has its own lock and is unaware of the other's ownership | No, state A's lock does not lock state B or the cloud resource |
+| Two root modules share one state but have different configurations | One state is interpreted by multiple root configurations; each may propose deleting addresses missing from its own config | Locking only prevents concurrent writes; it does not fix improper state sharing |
+| Two root modules manage separate resources with dependent references | Independent states exchange data through an interface | Requires pipeline ordering; state locks do not create cross-root transactions |
 
-Không dùng chung backend key chỉ để “chia sẻ” state giữa các root module. Một state nên thuộc về một root configuration có trách nhiệm rõ ràng. Nếu hai root module cần phối hợp, hãy truyền dữ liệu cần thiết qua output hoặc giao diện dữ liệu, thay vì để cả hai cùng quản lý cùng đối tượng.
+Do not share a backend key merely to “share” state across root modules. One state should belong to one root configuration with clear responsibility. If two root modules must coordinate, pass required data via outputs or data interfaces instead of co-managing the same object.
 
-## 4. State locking chỉ có phạm vi của một state
+## 4. State Locking Is Scoped to a Single State
 
-Khi backend hỗ trợ locking, Terraform lấy khóa trước các thao tác cần bảo vệ trên state. Ví dụ, hai pipeline cùng chạy apply trên một workspace/state thường được backend tuần tự hóa.
+When a backend supports locking, Terraform acquires a lock before state-protecting operations. For instance, two pipelines running apply against the same workspace/state are typically serialized by the backend.
 
-Nhưng nếu `network` dùng state key `network/production.tfstate` còn `catalog-api` dùng `apps/catalog/production.tfstate`, hai state có hai lock độc lập. Nếu cả hai cùng khai báo một VPC, khóa của network không ngăn pipeline ứng dụng thay đổi VPC đó.
+However, if `network` uses state key `network/production.tfstate` while `catalog-api` uses `apps/catalog/production.tfstate`, the two states have independent locks. If both declare the same VPC, network's lock will not stop the application pipeline from modifying that VPC.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish among:
 
-- **State lock:** bảo vệ thao tác đồng thời trên một state.
-- **Resource ownership:** quy định root module nào là nguồn cấu hình có thẩm quyền cho một tài nguyên thực tế.
-- **Pipeline coordination:** sắp xếp thứ tự và điều kiện chạy giữa các root module độc lập.
-- **Cloud API controls:** IAM, policy và quyền trên nền tảng giới hạn ai có thể thay đổi tài nguyên.
+- **State lock:** protects against concurrent operations on a single state.
+- **Resource ownership:** establishes which root module is the authoritative configuration source for a live resource.
+- **Pipeline coordination:** sequences execution order and preconditions across independent root modules.
+- **Cloud API controls:** IAM, policies, and platform permissions restricting who can modify resources.
 
-Muốn ngăn xung đột giữa các state, phải giải quyết bằng kiến trúc ownership, quyền truy cập và điều phối triển khai. Chỉ tăng `-lock-timeout` hoặc bật locking không giải quyết được việc nhiều state cùng quản lý một đối tượng.
+Preventing cross-state conflicts requires solving ownership architecture, access control, and deployment orchestration. Raising `-lock-timeout` or enabling locking alone will not solve multiple states managing the same object.
 
-## 5. Thiết lập ranh giới ownership theo lớp hạ tầng
+## 5. Establishing Ownership Boundaries by Infrastructure Layer
 
-Một cách phổ biến là giao quyền sở hữu theo domain hoặc lớp hạ tầng:
+A common approach is assigning ownership by domain or infrastructure layer:
 
-| Root module | Tài nguyên sở hữu | Dữ liệu công bố cho nhóm khác |
+| Root module | Owned resources | Data published to other teams |
 |---|---|---|
-| `network` | VPC, subnet, route table, NAT gateway, shared security group | VPC ID, subnet IDs, route/domain metadata |
-| `identity` | IAM role, policy dùng chung, workload identity | Role ARN, policy identifiers, trust contract |
-| `data-platform` | Database, cache, storage dùng chung | Endpoint, port, database name, connection metadata không bí mật |
-| `catalog-api` | Compute, service resources và cấu hình riêng của ứng dụng | Application endpoint hoặc service metadata nếu cần |
+| `network` | VPCs, subnets, route tables, NAT gateways, shared security groups | VPC ID, subnet IDs, route/domain metadata |
+| `identity` | Shared IAM roles, policies, workload identities | Role ARNs, policy identifiers, trust contracts |
+| `data-platform` | Shared databases, caches, storage | Endpoints, ports, database names, non-secret connection metadata |
+| `catalog-api` | Application-specific compute, service resources, and configuration | Application endpoints or service metadata if needed |
 
-Nhóm sở hữu chịu trách nhiệm thay đổi resource, xử lý drift, backup và vòng đời. Nhóm tiêu thụ chỉ nhận các giá trị cần dùng, không khai báo lại resource dùng chung trong state của mình.
+The owning team handles resource changes, drift remediation, backups, and lifecycle. Consuming teams receive only the values they need without redeclaring shared resources in their own states.
 
-Ranh giới cần đủ nhỏ để nhóm có thể phát hành độc lập, nhưng không nên chia một resource duy nhất thành nhiều chủ sở hữu. Nếu một resource có nhiều thuộc tính do các nhóm khác nhau quản lý, hãy cân nhắc đưa resource về một root module sở hữu duy nhất và cung cấp giao diện để các nhóm đề xuất thay đổi. Một số provider có resource con chuyên biệt cho phép tách ownership theo phần cấu hình, nhưng chỉ dùng khi tài liệu provider xác nhận mô hình đó không gây tranh chấp.
+Boundaries should be granular enough for teams to release independently, yet a single resource should not be split across multiple owners. If one resource has attributes managed by different teams, consider placing that resource in a single owning root module and providing an interface for teams to propose changes. Some providers offer specialized sub-resources to split ownership by configuration section, though use them only when provider documentation confirms the pattern does not cause contention.
 
-## 6. Chia sẻ thông tin qua output và `terraform_remote_state`
+## 6. Sharing Information via Outputs and `terraform_remote_state`
 
-Root module sở hữu hạ tầng có thể công bố output để root module khác tiêu thụ. Ví dụ root module `network`:
+An infrastructure-owning root module can publish outputs for other root modules to consume. Example `network` root module:
 
 ```hcl
 output "vpc_id" {
-  description = "VPC ID dùng chung cho các ứng dụng"
+  description = "Shared VPC ID for applications"
   value       = aws_vpc.main.id
 }
 
 output "private_subnet_ids" {
-  description = "Các subnet riêng dành cho workload"
+  description = "Private subnets for workloads"
   value       = [for subnet in aws_subnet.private : subnet.id]
 }
 ```
 
-Root module ứng dụng có thể đọc output từ remote state:
+An application root module can read outputs from remote state:
 
 ```hcl
 data "terraform_remote_state" "network" {
@@ -122,28 +122,28 @@ resource "aws_instance" "app" {
 }
 ```
 
-Root module ứng dụng sử dụng subnet ID đã được network root module tạo. Nó không khai báo lại VPC hoặc subnet và do đó không trở thành chủ sở hữu thứ hai của những resource đó.
+The application root module uses the subnet ID created by the network root module. It does not redeclare the VPC or subnet and thus does not become a second owner of those resources.
 
-`terraform_remote_state` chỉ cung cấp dữ liệu output từ state khác; nó không cho phép root module tiêu thụ sửa resource thuộc state kia. Tuy nhiên, người đọc remote state thường cần quyền truy cập state object, không chỉ riêng output đã công bố. Vì state có thể chứa secret và thuộc tính nhạy cảm, hãy bảo vệ quyền truy cập và chỉ công bố những dữ liệu cần thiết. Với thông tin nhạy cảm hoặc giao diện cần phân quyền hẹp hơn, cân nhắc Parameter Store, secret manager, service discovery hoặc một API cấu hình chuyên dụng.
+`terraform_remote_state` only reads output data from another state; it does not allow the consuming root module to modify resources belonging to that state. However, reading remote state typically requires permission to access the state object itself, not just the published outputs. Because state can contain secrets and sensitive attributes, protect access permissions and publish only necessary data. For sensitive information or interfaces requiring narrower permissions, consider Parameter Store, a secret manager, service discovery, or a dedicated configuration API.
 
-## 7. Remote state không tự tạo thứ tự triển khai giữa hai root module
+## 7. Remote State Does Not Automatically Order Deployments Between Two Root Modules
 
-Tham chiếu `terraform_remote_state` tạo quan hệ dữ liệu trong cấu hình consumer, nhưng không tạo một transaction hoặc dependency graph chung giữa hai lần apply độc lập.
+A `terraform_remote_state` reference creates a data relationship in the consumer's configuration, not a shared transaction or dependency graph across two independent applies.
 
-Ví dụ, `catalog-api` đọc `private_subnet_ids` từ state network. Terraform có thể đọc output hiện có, nhưng không tự khởi chạy pipeline network hoặc đợi network root module hoàn tất một thay đổi mới. Nếu network đang thay subnet, nhóm phải điều phối thứ tự release và đảm bảo consumer dùng output phù hợp.
+For instance, `catalog-api` reads `private_subnet_ids` from the network state. Terraform can read existing outputs, yet it will not automatically trigger the network pipeline or wait for the network root module to complete a pending change. If network is replacing subnets, teams must coordinate release order and ensure consumers pick up the right outputs.
 
-Một quy trình pipeline có thể là:
+A pipeline workflow might look like:
 
-1. Plan và apply root module network khi có thay đổi nền tảng.
-2. Xác minh output và health của hạ tầng mạng.
-3. Chạy plan root module ứng dụng để đọc giá trị đã công bố.
-4. Review và apply ứng dụng khi các dependency đã sẵn sàng.
+1. Plan and apply the network root module when foundational changes occur.
+2. Verify network infrastructure outputs and health.
+3. Run plan on the application root module to read published values.
+4. Review and apply the application once dependencies are ready.
 
-Nếu hai root module thay đổi độc lập và không có phụ thuộc dữ liệu hoặc vận hành, pipeline có thể chạy song song. Nếu có quan hệ phụ thuộc, hãy biểu diễn bằng stage, artifact, approval hoặc orchestration trong CI/CD. Không giả định state lock sẽ điều phối nhiều state thành một thứ tự triển khai.
+If two root modules change independently with no data or operational dependencies, pipelines can run in parallel. Where dependencies exist, express them via stages, artifacts, approvals, or CI/CD orchestration. Never assume state locking coordinates multiple states into a deployment sequence.
 
-## 8. Dùng data source khi cần tra cứu tài nguyên hiện hữu
+## 8. Using Data Sources to Look Up Existing Resources
 
-Trong một số trường hợp, root module consumer có thể tra cứu tài nguyên dùng chung bằng data source thay vì đọc remote state. Ví dụ, ứng dụng tìm VPC theo ID hoặc tag:
+In some cases, a consuming root module can look up shared resources using a data source rather than reading remote state. For example, an application looks up a VPC by ID or tag:
 
 ```hcl
 data "aws_vpc" "shared" {
@@ -156,45 +156,45 @@ resource "aws_security_group" "app" {
 }
 ```
 
-Data source đọc thông tin resource nhưng không sở hữu vòng đời resource đó. Đây là cách phù hợp khi có một định danh ổn định hoặc cơ chế tra cứu rõ ràng. Tuy nhiên, cần tránh truy vấn mơ hồ theo tag nếu nhiều tài nguyên có thể khớp hoặc tag không được kiểm soát.
+A data source reads resource information without owning that resource's lifecycle. This works well when a stable identifier or clear lookup criterion exists. However, avoid ambiguous tag queries if multiple resources might match or tags are uncontrolled.
 
-Remote state output phù hợp khi consumer cần các output do root module owner công bố; data source phù hợp khi provider có API tra cứu tài nguyên theo ID hoặc tiêu chí. Cả hai cách đều chỉ đọc dữ liệu và không thay thế quy trình ownership.
+Remote state outputs fit well when consumers need outputs published by the owning root module; data sources fit well when the provider offers an API to look up resources by ID or criteria. Both approaches are read-only and do not replace ownership workflows.
 
-## 9. Không khai báo lại resource dùng chung trong root module consumer
+## 9. Do Not Redeclare Shared Resources in Consuming Root Modules
 
-Một lỗi thường gặp là sao chép resource block của network vào root module ứng dụng vì ứng dụng cần dùng VPC ID. Điều này tạo hai địa chỉ Terraform ở hai state nhưng cùng trỏ tới một VPC nếu đối tượng được import hoặc cấu hình trùng ID.
+A common mistake is copying a network resource block into an application root module because the application needs a VPC ID. This creates two Terraform addresses across two states pointing to the same VPC if the object is imported or configured with matching IDs.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```hcl
-# Root module network
+# Network root module
 resource "aws_vpc" "main" {
   cidr_block = "10.40.0.0/16"
 }
 ```
 
 ```hcl
-# Root module application - không khai báo lại VPC đã thuộc network state
+# Application root module - do not redeclare a VPC owned by the network state
 resource "aws_vpc" "shared" {
   cidr_block = "10.40.0.0/16"
 }
 ```
 
-Hai block trên khi được apply độc lập có thể tạo hai VPC khác nhau, dù cấu hình trông giống nhau. Nếu resource ở root module ứng dụng được import để trỏ tới cùng VPC, hai state sẽ cùng tuyên bố sở hữu một đối tượng. Cả hai trường hợp đều cần được tránh: tạo trùng hạ tầng hoặc chia sẻ quyền sở hữu không an toàn.
+Applying these two blocks independently can create two separate VPCs even though the configurations look identical. If the resource in the application root module is imported to point to the same VPC, two states end up claiming ownership of one object. Both outcomes must be avoided: duplicate infrastructure or unsafe shared ownership.
 
-Thay vào đó, root module ứng dụng nhận `vpc_id` qua biến hoặc data source, rồi chỉ quản lý resource thuộc ứng dụng như security group riêng, instance, target group hoặc service.
+Instead, the application root module receives `vpc_id` via a variable or data source and manages only application-owned resources such as its own security groups, instances, target groups, or services.
 
-## 10. Dùng chung một module source không có nghĩa là dùng chung ownership
+## 10. Sharing a Module Source Does Not Mean Sharing Ownership
 
-Hai root module có thể gọi cùng một child module source nhưng mỗi lời gọi tạo các resource instance riêng trong state của root module đó. Nếu cả hai root module truyền cùng định danh và cùng trỏ tới một đối tượng thực tế, việc dùng chung module source không ngăn xung đột.
+Two root modules can call the same child module source, yet each call creates distinct resource instances inside that root module's own state. If both root modules pass the same identifier and target the same live object, sharing a module source does not prevent conflicts.
 
-Ví dụ, hai root module đều gọi `./modules/shared-database` với cùng identifier. Mỗi state có thể tạo địa chỉ riêng như `module.database.aws_db_instance.primary`, nhưng các địa chỉ đó không tự đồng nhất với nhau. Cần chọn một root module duy nhất làm owner của database; root module còn lại đọc endpoint hoặc metadata được công bố.
+For example, both root modules call `./modules/shared-database` with the same identifier. Each state may create its own address such as `module.database.aws_db_instance.primary`, yet those addresses are not automatically unified. Designate one single root module as the database owner; the other root module reads published endpoints or metadata.
 
-Child module là cách tái sử dụng cấu hình, không phải cơ chế khóa quyền sở hữu toàn cục. Ownership vẫn được xác định bởi state và quy ước vận hành của nhóm.
+Child modules are a configuration reuse mechanism, not a global ownership lock. Ownership is still determined by state and the team's operational conventions.
 
-## 11. Phân tách backend key, workspace và quyền truy cập
+## 11. Separating Backend Keys, Workspaces, and Access Permissions
 
-Mỗi root module/môi trường cần có định danh state rõ ràng. Với S3 backend, ví dụ:
+Each root module/environment needs a clear state identifier. For example, with an S3 backend:
 
 ```hcl
 terraform {
@@ -208,63 +208,63 @@ terraform {
 }
 ```
 
-Root module ứng dụng nên dùng key riêng, chẳng hạn `applications/catalog-api/production.tfstate`. Không dùng chung một key cho hai root module độc lập. Nếu dùng workspace, hãy xác minh cách backend tạo key cho từng workspace và cách quyền IAM giới hạn quyền đọc/ghi.
+An application root module should use its own key, such as `applications/catalog-api/production.tfstate`. Never share a single key between two independent root modules. If using workspaces, verify how the backend constructs per-workspace keys and how IAM policies restrict read/write permissions.
 
-Quyền backend có thể củng cố ownership:
+Backend permissions can reinforce ownership:
 
-- Nhóm network có quyền apply state network.
-- Nhóm ứng dụng có quyền apply state ứng dụng.
-- Consumer chỉ được cấp quyền đọc output cần thiết nếu cơ chế chia sẻ cho phép.
-- Pipeline production dùng workload identity hoặc role riêng, có audit.
+- The network team has permission to apply the network state.
+- Application teams have permission to apply application states.
+- Consumers receive read permission only for needed outputs if the sharing mechanism supports it.
+- Production pipelines use dedicated workload identities or roles with auditing.
 
-Lưu ý, `terraform_remote_state` thường cần quyền đọc object state hoàn chỉnh. Nếu chính sách yêu cầu consumer chỉ được đọc một vài giá trị, nên xuất dữ liệu sang hệ thống có quyền truy cập hẹp hơn thay vì cấp quyền đọc toàn bộ state.
+Note that `terraform_remote_state` typically requires permission to read the complete state object. If policy dictates consumers may read only a few values, export data to a system with narrower access controls instead of granting full state read access.
 
-## 12. Điều phối CI/CD và ngăn apply đồng thời
+## 12. CI/CD Orchestration and Preventing Concurrent Applies
 
-Trong CI/CD, nên có concurrency control theo state key/workspace để tránh hai pipeline cùng apply vào một state. Backend locking là lớp bảo vệ bổ sung; pipeline có thể giảm hàng đợi và thông báo rõ người đang giữ state.
+In CI/CD, enforce concurrency control per state key/workspace to prevent two pipelines from applying to one state simultaneously. Backend locking provides an additional safety net; pipelines can reduce queueing and clearly surface who holds the state.
 
-Đối với nhiều root module có quan hệ phụ thuộc, pipeline nên:
+For multiple root modules with dependencies, pipelines should:
 
-1. Xác định dependency giữa các root module.
-2. Chạy producer trước khi consumer cần output mới.
-3. Lưu plan artifact gắn với commit, workspace và state tương ứng.
-4. Yêu cầu review cho thay đổi có ảnh hưởng tới root module dùng chung.
-5. Chạy apply với danh tính và quyền đúng phạm vi state.
-6. Kiểm tra output sau apply trước khi mở stage consumer.
+1. Map dependencies among root modules.
+2. Run producers before consumers that need new outputs.
+3. Store plan artifacts bound to the corresponding commit, workspace, and state.
+4. Require reviews for changes affecting shared root modules.
+5. Run apply with identities and permissions scoped to the exact state.
+6. Verify outputs post-apply before opening consumer stages.
 
-Không nên dùng một global mutex duy nhất cho mọi root module nếu chúng quản lý tài nguyên độc lập; điều đó làm giảm khả năng triển khai song song. Hãy khóa theo state khi cần tuần tự hóa state và điều phối theo dependency khi có quan hệ giữa các root module.
+Do not use a single global mutex across all root modules if they manage independent resources; that reduces parallel deployment capability. Lock per state when state serialization is needed, and orchestrate by dependency when relationships exist across root modules.
 
-## 13. Quy trình chuyển giao ownership giữa các root module
+## 13. Procedure for Transferring Ownership Between Root Modules
 
-Đôi khi tổ chức cần chuyển một resource từ root module này sang root module khác. Đây là thao tác nhạy cảm vì hai state có thể tạm thời cùng quản lý hoặc không state nào quản lý đối tượng trong một khoảng thời gian.
+Occasionally an organization needs to move a resource from one root module to another. This is a sensitive operation because two states might temporarily manage the object—or neither state might manage it—during a transition window.
 
-Quy trình cần được lập kế hoạch và review:
+The workflow must be planned and reviewed:
 
-1. Xác định resource address hiện tại, ID thực tế, backend và workspace nguồn.
-2. Chọn root module đích, provider configuration và resource address mới.
-3. Tạm dừng pipeline apply của cả nguồn và đích trong thời gian chuyển giao.
-4. Tạo backup state nguồn và xác minh khả năng khôi phục; kiểm tra state đích trước khi nhập.
-5. Dùng quy trình chuyển state được hỗ trợ cho backend/version đang dùng, hoặc gỡ mapping khỏi state nguồn rồi import vào state đích theo kế hoạch có kiểm soát.
-6. Xác minh chỉ state đích còn quản lý resource và state nguồn không còn địa chỉ đó.
-7. Chạy plan ở cả hai root module; bảo đảm nguồn không đề xuất tạo/xóa lại resource và đích không đề xuất replacement ngoài ý muốn.
-8. Mở lại pipeline sau khi ownership mới được xác nhận.
+1. Identify the current resource address, live ID, source backend, and source workspace.
+2. Choose the target root module, provider configuration, and new resource address.
+3. Pause apply pipelines for both source and target during the transfer.
+4. Back up the source state and verify restore capability; inspect the target state before importing.
+5. Use a state transfer workflow supported by your backend/version, or remove the mapping from the source state and import it into the target state under a controlled plan.
+6. Verify only the target state manages the resource and the source state no longer contains that address.
+7. Run plan in both root modules; ensure the source does not propose recreating/deleting the resource and the target does not propose unintended replacements.
+8. Re-enable pipelines after new ownership is verified.
 
-Không apply root module nguồn sau khi resource đã được chuyển khỏi state của nó nếu HCL nguồn vẫn khai báo resource; Terraform có thể đề xuất tạo lại. Không apply root module đích trước khi resource được nhập và HCL đã mô tả đúng trạng thái thực tế. Với thay đổi địa chỉ trong cùng một state, có thể dùng `moved` block; `moved` không thay thế quy trình chuyển quyền sở hữu giữa hai state độc lập.
+Do not apply the source root module after removing the resource from its state if source HCL still declares the resource; Terraform may propose recreating it. Do not apply the target root module before the resource is imported and HCL accurately describes its live state. For address changes within the same state, `moved` blocks can be used; `moved` does not replace the workflow for transferring ownership between two independent states.
 
-## 14. Phát hiện và xử lý dấu hiệu xung đột
+## 14. Detecting and Addressing Conflict Symptoms
 
-Một số dấu hiệu cho thấy nhiều root module có thể cùng tác động một resource:
+Signs that multiple root modules may be affecting the same resource:
 
-| Dấu hiệu | Cách điều tra |
+| Symptom | How to investigate |
 |---|---|
-| Hai state có cùng resource ID | Kiểm tra `terraform state list` và `terraform state show` ở từng root module/workspace |
-| Plan của một root module liên tục hoàn tác thay đổi do nhóm khác thực hiện | Xác định HCL nào là nguồn mong muốn và ai sở hữu resource |
-| Một resource bị tạo trùng ở nhiều môi trường ngoài dự kiến | Kiểm tra backend key, workspace và cấu hình `for_each`/module |
-| Pipeline độc lập thay đổi cùng endpoint hoặc security rule | Xem dependency, IAM policy và ranh giới resource ownership |
-| State lock không ngăn được thay đổi cạnh tranh | Xác định các pipeline có đang dùng state khác nhau hay không |
-| Apply một root module đề xuất destroy tài nguyên dùng chung | Kiểm tra resource address bị bỏ khỏi cấu hình, state và consumer phụ thuộc |
+| Two states hold the same resource ID | Check `terraform state list` and `terraform state show` in each root module/workspace |
+| One root module's plan repeatedly reverts changes made by another team | Determine which HCL is the intended source of truth and who owns the resource |
+| A resource is unexpectedly duplicated across environments | Check backend keys, workspaces, and `for_each`/module configurations |
+| Independent pipelines alter the same endpoint or security rule | Inspect dependencies, IAM policies, and resource ownership boundaries |
+| State locks fail to prevent competing changes | Verify whether pipelines are targeting different states |
+| Applying one root module proposes destroying a shared resource | Check removed resource addresses in configuration, state, and dependent consumers |
 
-Các lệnh đọc state hữu ích:
+Useful state inspection commands:
 
 ```bash
 terraform state list
@@ -272,16 +272,16 @@ terraform state show 'aws_vpc.main'
 terraform workspace show
 ```
 
-Nếu cần so sánh hạ tầng thực tế với cấu hình, tạo plan trong từng root module và đúng workspace. Không dùng `state rm`, import hoặc force-unlock như cách thử nghiệm để xử lý xung đột; trước tiên cần xác định owner và có kế hoạch state operation rõ ràng.
+To compare live infrastructure with configuration, generate a plan inside each root module and its proper workspace. Never use `state rm`, `import`, or `force-unlock` experimentally to resolve conflicts; first determine the owner and establish a clear state-operation plan.
 
-## 15. Ví dụ tổng hợp: network owner và application consumer
+## 15. End-to-End Example: Network Owner and Application Consumer
 
-Root module `network` sở hữu VPC và subnet:
+The `network` root module owns the VPC and subnets:
 
 ```hcl
 variable "vpc_cidr" {
   type        = string
-  description = "CIDR của VPC dùng chung"
+  description = "CIDR of the shared VPC"
 }
 
 variable "private_subnets" {
@@ -316,17 +316,17 @@ output "private_subnet_ids" {
 }
 ```
 
-Root module `catalog-api` tiêu thụ subnet ID đã công bố:
+The `catalog-api` root module consumes the published subnet IDs:
 
 ```hcl
 variable "ami_id" {
   type        = string
-  description = "AMI ID của ứng dụng"
+  description = "Application AMI ID"
 }
 
 variable "instance_type" {
   type        = string
-  description = "Loại EC2 instance"
+  description = "EC2 instance type"
   default     = "t3.micro"
 }
 
@@ -353,12 +353,12 @@ resource "aws_instance" "catalog" {
 }
 ```
 
-Trong thiết kế này, network root module là owner của VPC/subnet; catalog root module là owner của security group và EC2 instance riêng. Catalog đọc output nhưng không khai báo lại VPC/subnet. Pipeline triển khai network trước khi catalog cần subnet mới. Nếu thay đổi network làm subnet ID đổi, plan catalog sẽ phản ánh giá trị mới và nhóm ứng dụng review tác động trước khi apply.
+In this design, the network root module owns the VPC and subnets; the catalog root module owns its dedicated security group and EC2 instance. Catalog reads outputs without redeclaring the VPC or subnets. Pipelines deploy network before catalog needs new subnets. If a network change alters a subnet ID, catalog's plan reflects the new value and the application team reviews the impact before applying.
 
-## 16. Thực hành tốt khi cộng tác nhiều nhóm
+## 16. Best Practices for Multi-Team Collaboration
 
-Để tránh nhiều root module cùng tác động một tài nguyên, hãy thống nhất một owner cho mỗi resource và ghi rõ backend key/workspace tương ứng. Tách state theo ranh giới trách nhiệm; không dùng chung state giữa các root configuration độc lập. Công bố output có hợp đồng rõ ràng, chỉ truyền dữ liệu consumer cần và bảo vệ quyền đọc state.
+To prevent multiple root modules from affecting the same resource, agree on a single owner for every resource and document the corresponding backend key/workspace. Separate states along responsibility boundaries; never share one state across independent root configurations. Publish outputs with clear contracts, pass only the data consumers need, and protect state read access.
 
-State locking bảo vệ một state, không phải một tài nguyên trên toàn tổ chức. Dùng CI/CD để tuần tự hóa thao tác trên cùng state và điều phối producer/consumer giữa các state. Khi chuyển ownership, dừng pipeline, backup, chuyển mapping có kiểm soát, xác minh state nguồn/đích và chỉ mở lại apply sau khi plan của cả hai phía đều đúng.
+State locking protects a single state, not a resource organization-wide. Use CI/CD to serialize operations on the same state and coordinate producers/consumers across states. When transferring ownership, pause pipelines, back up, move mappings in a controlled manner, verify source/target states, and resume applies only after both sides' plans are clean.
 
-Mô hình cộng tác tốt giúp mỗi nhóm triển khai độc lập trong ranh giới được xác định, đồng thời chia sẻ thông tin hạ tầng qua giao diện rõ ràng. Khi quyền sở hữu, state, backend và thứ tự pipeline được quản lý nhất quán, nhóm giảm được xung đột, tránh ghi đè ngoài ý muốn và giữ dependency giữa các phần hạ tầng dễ hiểu.
+A sound collaboration model enables each team to deploy independently within defined boundaries while sharing infrastructure data through explicit interfaces. When ownership, state, backends, and pipeline ordering are managed consistently, teams reduce conflicts, avoid unintended overwrites, and keep dependencies across infrastructure layers clear.

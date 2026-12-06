@@ -1,56 +1,56 @@
-# Phân quyền theo route, loại trao đổi và quyền của người gọi
+# Authorizing by Route, Interaction Type, and Caller Permissions
 
-Một kết nối RSocket có thể mang nhiều request và nhiều stream đồng thời. Vì vậy, chỉ xác thực kết nối một lần chưa đủ để quyết định mọi thao tác trên connection đều được phép. Một người dùng có thể được đọc trạng thái thiết bị nhưng không được gửi lệnh điều khiển; một service có thể được mở request-stream nhưng không được mở request-channel; một người dùng có thể xem hồ sơ của chính mình nhưng không được đọc hồ sơ của người khác.
+An RSocket connection can carry many requests and concurrent streams. Therefore, authenticating a connection once is not enough to decide that every operation over that connection is allowed. A user may be permitted to read device status without being allowed to send control commands; a service may be allowed to open a request-stream without being allowed to open a request-channel; a user may view their own profile without reading someone else's profile.
 
-Spring Security hỗ trợ phân quyền RSocket theo payload exchange. Ứng dụng có thể kiểm tra quyền lúc `SETUP`, theo route, theo loại interaction như request-response/request-stream/request-channel và theo quyền của principal. Với quyền trên tài nguyên cụ thể, ví dụ quyền sở hữu thiết bị hoặc tenant, cần kiểm tra thêm ở tầng service sau khi đã xác định đối tượng nghiệp vụ.
+Spring Security supports RSocket authorization per payload exchange. Applications can enforce checks at `SETUP`, by route, by interaction type such as request-response/request-stream/request-channel, and by the principal's permissions. For permissions on specific resources, such as device ownership or tenant membership, additional checks are needed at the service layer once the business target is resolved.
 
-## 1. Authentication và authorization giải quyết hai câu hỏi khác nhau
+## 1. Authentication and Authorization Answer Different Questions
 
-- **Authentication (xác thực):** caller là ai? Ví dụ user `alice`, service `telemetry-gateway` hoặc thiết bị `device-42`.
-- **Authorization (phân quyền):** caller đó được phép làm gì? Ví dụ `DEVICE_READ`, `DEVICE_CONTROL`, `TELEMETRY_STREAM` hoặc `CHAT_CHANNEL`.
+- **Authentication:** who is the caller? For example, user `alice`, service `telemetry-gateway`, or device `device-42`.
+- **Authorization:** what is that caller allowed to do? For example, `DEVICE_READ`, `DEVICE_CONTROL`, `TELEMETRY_STREAM`, or `CHAT_CHANNEL`.
 
-Authentication tạo ra `Authentication` chứa principal và authorities. Authorization dùng thông tin này cùng route, loại exchange và dữ liệu nghiệp vụ để quyết định cho phép hay từ chối.
+Authentication produces an `Authentication` containing the principal and authorities. Authorization uses this information alongside the route, exchange type, and business data to decide whether to allow or deny.
 
-| Thông tin | Nguồn điển hình | Dùng để quyết định |
+| Information | Typical Source | Used to Decide |
 |---|---|---|
-| Principal | JWT, credential hoặc identity provider | Người gọi là ai |
-| Authority/scope | Claim đã được xác thực hoặc user details | Có quyền thực hiện thao tác nào |
-| Route | Routing metadata | Đang gọi chức năng nào |
-| Interaction type | `PayloadExchangeType` | Đang mở request-response, stream, channel hay gửi payload tiếp |
-| Resource ownership | Database/domain service | Caller có quyền với đúng tài nguyên này không |
+| Principal | JWT, credentials, or identity provider | Who the caller is |
+| Authority/scope | Verified claims or user details | Which operations they can perform |
+| Route | Routing metadata | Which function is being invoked |
+| Interaction type | `PayloadExchangeType` | Whether opening a request-response, stream, channel, or sending a subsequent payload |
+| Resource ownership | Database/domain service | Whether the caller has access to this exact resource |
 
-Không lấy `userId`, `role` hoặc `tenantId` từ data payload rồi tin ngay. Giá trị do client gửi chỉ là dữ liệu đầu vào. Server phải suy ra identity và quyền từ `Authentication`, sau đó đối chiếu quyền truy cập tài nguyên bằng nguồn dữ liệu có thẩm quyền.
+Never take `userId`, `role`, or `tenantId` from the data payload and trust it directly. Client-sent values are merely input data. The server must derive identity and permissions from `Authentication`, then verify resource access against authoritative data sources.
 
-## 2. Xác thực lúc SETUP hay lúc từng request?
+## 2. Authenticate at SETUP or Per Request?
 
-Spring Security RSocket hỗ trợ xác thực ở thời điểm thiết lập connection, ở từng request hoặc kết hợp cả hai.
+Spring Security RSocket supports authenticating at connection setup, per request, or both.
 
-**Xác thực lúc SETUP** phù hợp khi một connection chỉ đại diện cho một người dùng hoặc một thiết bị. Ví dụ ứng dụng mobile mở connection riêng cho người dùng đã đăng nhập. Server xác thực credential trong setup metadata và gắn principal với phiên đó.
+**Authenticating at SETUP** fits when a connection represents a single user or device. For example, a mobile app opens a dedicated connection for a signed-in user. The server authenticates credentials in setup metadata and binds the principal to that session.
 
-**Xác thực theo request** phù hợp khi connection được chia sẻ bởi nhiều caller. Ví dụ một backend gateway chỉ mở một RSocket connection đến downstream service nhưng chuyển request cho nhiều người dùng web khác nhau. Mỗi request cần mang credential của người dùng tương ứng để downstream authorization không nhầm tất cả request là cùng một service identity.
+**Per-request authentication** fits when a connection is shared among multiple callers. For example, a backend gateway opens one RSocket connection to a downstream service while forwarding requests for many different web users. Each request must carry the corresponding user's credentials so downstream authorization does not mistake all requests for the same service identity.
 
-**Kết hợp hai lớp** hữu ích khi server cần xác nhận cả ứng dụng kết nối lẫn người dùng cuối. Credential ở SETUP chứng minh client service được phép mở connection; credential trên request xác định người dùng cuối và quyền của họ cho thao tác cụ thể.
+**Combining both layers** is useful when the server needs to verify both the connecting application and the end user. Credentials at SETUP prove the client service is allowed to open the connection; credentials on the request identify the end user and their permissions for the specific operation.
 
 ```mermaid
 sequenceDiagram
     participant G as Gateway
     participant S as RSocket Server
     G->>S: SETUP + service credential
-    S->>S: Xác thực service và quyền mở connection
-    Note over G,S: Một connection có thể được chia sẻ
+    S->>S: Authenticate service and connection permission
+    Note over G,S: One connection can be shared
     G->>S: REQUEST_RESPONSE + user Alice credential
-    S->>S: Xác thực Alice và kiểm tra route/resource
-    S-->>G: Response cho Alice
+    S->>S: Authenticate Alice and check route/resource
+    S-->>G: Response for Alice
     G->>S: REQUEST_STREAM + user Bob credential
-    S->>S: Xác thực Bob và kiểm tra quyền stream
-    S-->>G: Các payload của stream Bob
+    S->>S: Authenticate Bob and check stream permission
+    S-->>G: Payloads of Bob's stream
 ```
 
-Không nên mặc định principal ở SETUP luôn đại diện đúng cho từng người dùng nếu connection được chia sẻ. Cần thiết kế rõ identity của connection và identity của request.
+Do not assume the principal at SETUP always represents each individual user if the connection is shared. Clearly design connection identity versus request identity.
 
-## 3. Bật Spring Security cho RSocket
+## 3. Enabling Spring Security for RSocket
 
-Với Spring Boot, thêm dependency Spring Security phù hợp với stack reactive và bật `@EnableRSocketSecurity`. Ví dụ cấu hình JWT:
+In Spring Boot, add the Spring Security dependencies compatible with the reactive stack and enable `@EnableRSocketSecurity`. Example JWT configuration:
 
 ```java
 @Configuration
@@ -80,15 +80,15 @@ public class RSocketSecurityConfiguration {
 }
 ```
 
-`ReactiveJwtDecoder` xác minh JWT theo issuer. Phần `jwt(...)` cấu hình converter xác thực bearer token trong RSocket metadata. Authority `RSC_CONNECT` là ví dụ về quyền mở connection; issuer phải cấp claim/authority tương ứng và ứng dụng phải thống nhất cách ánh xạ claim thành `GrantedAuthority`.
+`ReactiveJwtDecoder` verifies JWTs against the issuer. `.jwt(...)` configures the converter that authenticates bearer tokens in RSocket metadata. Authority `RSC_CONNECT` illustrates a connection-opening permission; the issuer must grant the corresponding claim/authority and the application must map claims to `GrantedAuthority` consistently.
 
-Khi dùng Spring Boot với dependency và auto-configuration tương ứng, Spring Boot đăng ký security interceptor vào RSocket server. Nếu tự tạo RSocket server ngoài auto-configuration, cần gắn `SecuritySocketAcceptorInterceptor` vào server bằng `RSocketServerCustomizer` theo tài liệu của phiên bản đang dùng.
+When using Spring Boot with matching dependencies and auto-configuration, Spring Boot registers the security interceptor on the RSocket server. If building an RSocket server outside auto-configuration, attach `SecuritySocketAcceptorInterceptor` to the server using `RSocketServerCustomizer` per your version's documentation.
 
-Trong môi trường production, không dùng `User.withDefaultPasswordEncoder()` làm kho tài khoản thực. Ví dụ user in-memory chỉ phù hợp minh họa hoặc kiểm thử. Dùng identity provider, reactive user store hoặc `ReactiveAuthenticationManager` phù hợp với hệ thống.
+In production environments, never use `User.withDefaultPasswordEncoder()` as a real account store. In-memory user examples are only suitable for demonstrations or tests. Use an identity provider, reactive user store, or appropriate `ReactiveAuthenticationManager`.
 
-## 4. Gửi credential từ RSocketRequester
+## 4. Sending Credentials from RSocketRequester
 
-Với JWT bearer metadata, client có thể gửi token lúc setup:
+With JWT bearer metadata, the client can send a token at setup:
 
 ```java
 MimeType authMimeType = MimeTypeUtils.parseMimeType(
@@ -101,7 +101,7 @@ Mono<RSocketRequester> requester = RSocketRequester.builder()
     .connectTcp(host, port);
 ```
 
-Hoặc gửi credential theo từng request trên connection dùng chung:
+Or send credentials per request over a shared connection:
 
 ```java
 Mono<DeviceStatus> status = requester
@@ -111,11 +111,11 @@ Mono<DeviceStatus> status = requester
     .retrieveMono(DeviceStatus.class);
 ```
 
-Chọn một cách theo mô hình identity đã thiết kế. Nếu cần cả service identity lẫn user identity, có thể gửi service credential ở setup và user credential ở từng request. Không log token, không đưa token vào data DTO và dùng TLS để bảo vệ credential trên đường truyền.
+Choose the approach matching your designed identity model. If both service identity and user identity are needed, send service credentials at setup and user credentials on each request. Never log tokens, never place tokens in data DTOs, and use TLS to protect credentials in transit.
 
-## 5. Phân quyền theo route
+## 5. Authorization by Route
 
-Route là tên chức năng trong routing metadata, ví dụ `devices.status`, `devices.command` hoặc `telemetry.watch`. Spring Security cho phép áp dụng rule theo route:
+A route is the operation name in routing metadata, such as `devices.status`, `devices.command`, or `telemetry.watch`. Spring Security lets you apply rules per route:
 
 ```java
 rsocket.authorizePayload(authorize -> authorize
@@ -129,29 +129,29 @@ rsocket.authorizePayload(authorize -> authorize
 );
 ```
 
-Ví dụ trên thể hiện quyền khác nhau cho từng nhóm chức năng. `hasRole("ADMIN")` kiểm tra authority có tiền tố `ROLE_`, tức `ROLE_ADMIN`; `hasAuthority("DEVICE_READ")` kiểm tra đúng chuỗi authority được chỉ định.
+The example defines distinct permissions for each functional area. `hasRole("ADMIN")` checks the `ROLE_`-prefixed authority `ROLE_ADMIN`; `hasAuthority("DEVICE_READ")` checks the exact specified authority string.
 
-Các rule được đánh giá theo thứ tự khai báo và chỉ rule đầu tiên khớp được sử dụng. Vì vậy, đặt rule cụ thể trước rule tổng quát. Nếu đặt `.anyRequest().authenticated()` trước các route rule, request sẽ khớp rule tổng quát và không đi đến các rule phía sau.
+Rules are evaluated in declaration order and only the first matching rule applies. Place specific rules before general rules. If `.anyRequest().authenticated()` appears ahead of route rules, requests match the broad rule and never reach subsequent rules.
 
-Không dùng `.anyExchange().permitAll()` như một fallback tùy tiện. `anyExchange` có thể bao gồm exchange không mang routing metadata, payload tiếp diễn của channel và metadata push. Với hệ thống cần bảo vệ, dùng mặc định từ chối rồi mở rõ các trường hợp thật sự công khai.
+Do not use `.anyExchange().permitAll()` as a casual fallback. `anyExchange` can include exchanges lacking routing metadata, continuing channel payloads, and metadata pushes. For protected systems, deny by default and explicitly open truly public exchanges.
 
-## 6. Phân quyền theo loại interaction
+## 6. Authorization by Interaction Type
 
-Một route có thể được gọi bằng nhiều interaction model nếu server cho phép. Nếu chỉ kiểm tra route, server chưa chắc đã phân biệt được caller được phép đọc một response đơn hay được phép mở một stream dài hạn hoặc một channel hai chiều.
+A single route can be invoked with different interaction models if the server allows it. Checking only the route may not distinguish whether a caller is permitted to read a single response or open a long-lived stream or bidirectional channel.
 
-Spring Security cung cấp `PayloadExchange` và `PayloadExchangeType`. `PayloadExchange.getType()` cho biết loại exchange đang được kiểm tra. Các giá trị quan trọng gồm:
+Spring Security provides `PayloadExchange` and `PayloadExchangeType`. `PayloadExchange.getType()` reports the exchange type under evaluation. Important values include:
 
-| `PayloadExchangeType` | Ý nghĩa | Quyền thường cần |
+| `PayloadExchangeType` | Meaning | Typical Required Permission |
 |---|---|---|
-| `SETUP` | Thiết lập connection | `RSC_CONNECT` |
-| `REQUEST_RESPONSE` | Mở request-response | Quyền đọc hoặc thực hiện lệnh tương ứng |
-| `FIRE_AND_FORGET` | Gửi một chiều, không chờ response | Quyền publish/submit |
-| `REQUEST_STREAM` | Mở request-stream | Quyền subscribe/stream |
-| `REQUEST_CHANNEL` | Mở channel hai chiều | Quyền mở channel và gửi dữ liệu hai chiều |
-| `PAYLOAD` | Payload tiếp diễn trong một interaction, ví dụ dữ liệu tiếp theo của channel | Xác thực và chính sách cho message tiếp diễn |
-| `METADATA_PUSH` | Cập nhật metadata cấp connection | Quyền cập nhật session metadata |
+| `SETUP` | Connection establishment | `RSC_CONNECT` |
+| `REQUEST_RESPONSE` | Opening request-response | Read or command execution permission |
+| `FIRE_AND_FORGET` | One-way send without response | Publish/submit permission |
+| `REQUEST_STREAM` | Opening request-stream | Subscribe/stream permission |
+| `REQUEST_CHANNEL` | Opening bidirectional channel | Permission to open channel and send bidirectional data |
+| `PAYLOAD` | Subsequent payload in an interaction, e.g., follow-up channel messages | Authentication and continuation message policy |
+| `METADATA_PUSH` | Connection-level metadata update | Permission to update session metadata |
 
-Có thể dùng custom matcher để kiểm tra loại exchange:
+Custom matchers can inspect exchange types:
 
 ```java
 import org.springframework.security.rsocket.api.PayloadExchangeType;
@@ -168,17 +168,17 @@ rsocket.authorizePayload(authorize -> authorize
 );
 ```
 
-Đây là rule theo loại exchange trên toàn server. Nếu cần kết hợp route và type để yêu cầu cả hai điều kiện, dùng route matcher cùng `.access(...)` và kiểm tra `PayloadExchange.getType()` trong authorization callback. Cách này tránh việc một rule type-wide khớp trước rồi che khuất rule route-specific.
+This applies a server-wide rule by exchange type. If you need to combine route and type so both conditions are enforced, use a route matcher with `.access(...)` and inspect `PayloadExchange.getType()` inside the authorization callback. This prevents a broad type-wide rule from matching early and shadowing route-specific rules.
 
-## 7. Kết hợp route, interaction type và authority trong một rule
+## 7. Combining Route, Interaction Type, and Authority in One Rule
 
-Một policy cho `telemetry.watch` có thể yêu cầu đồng thời:
+A policy for `telemetry.watch` may require all of the following simultaneously:
 
-1. Route đúng là `telemetry.watch`.
-2. Interaction phải là `REQUEST_STREAM`.
-3. Caller phải có authority `TELEMETRY_READ`.
+1. Exact route `telemetry.watch`.
+2. Interaction must be `REQUEST_STREAM`.
+3. Caller must hold authority `TELEMETRY_READ`.
 
-Ví dụ dùng `.route(...).access(...)`:
+Example using `.route(...).access(...)`:
 
 ```java
 private Mono<AuthorizationDecision> authorizeTelemetryStream(
@@ -205,35 +205,35 @@ rsocket.authorizePayload(authorize -> authorize
 );
 ```
 
-Route matcher giới hạn rule vào `telemetry.watch`; callback kiểm tra interaction type và authority. Nếu client gọi cùng route bằng `REQUEST_RESPONSE` hoặc `REQUEST_CHANNEL`, callback từ chối. Đây là ví dụ minh họa custom authorization; import và cách tổ chức bean cần phù hợp với phiên bản Spring Security của dự án.
+The route matcher scopes the rule to `telemetry.watch`; the callback checks interaction type and authority. If a client calls the same route using `REQUEST_RESPONSE` or `REQUEST_CHANNEL`, the callback denies it. This illustrates custom authorization; imports and bean layout should match your project's Spring Security version.
 
-Nếu muốn dùng một route cho nhiều interaction type, callback có thể quyết định authority theo `exchange.getType()`. Tuy nhiên, các route riêng như `telemetry.latest`, `telemetry.watch` và `telemetry.publish` thường làm contract dễ hiểu hơn và giảm nguy cơ vô tình cấp quyền rộng.
+If sharing one route across multiple interaction types, the callback can select authorities based on `exchange.getType()`. However, distinct routes such as `telemetry.latest`, `telemetry.watch`, and `telemetry.publish` usually keep contracts clearer and reduce the risk of accidental over-permissioning.
 
-## 8. Phân quyền riêng cho từng interaction model
+## 8. Dedicated Permissions per Interaction Model
 
-Nên xem mỗi interaction là một năng lực khác nhau:
+Treat each interaction as a distinct capability:
 
-| Nghiệp vụ | Route gợi ý | Interaction | Authority ví dụ |
+| Business Operation | Suggested Route | Interaction | Example Authority |
 |---|---|---|---|
-| Đọc trạng thái hiện tại | `devices.status` | Request-response | `DEVICE_READ` |
-| Điều khiển thiết bị và nhận xác nhận | `devices.command` | Request-response | `DEVICE_CONTROL` |
-| Gửi sự kiện telemetry | `telemetry.publish` | Fire-and-forget | `TELEMETRY_PUBLISH` |
-| Theo dõi dữ liệu liên tục | `telemetry.watch` | Request-stream | `TELEMETRY_STREAM` |
-| Trao đổi lệnh và phản hồi liên tục | `devices.session` | Request-channel | `DEVICE_CHANNEL` |
+| Read current status | `devices.status` | Request-response | `DEVICE_READ` |
+| Control device and receive ack | `devices.command` | Request-response | `DEVICE_CONTROL` |
+| Send telemetry event | `telemetry.publish` | Fire-and-forget | `TELEMETRY_PUBLISH` |
+| Watch continuous data | `telemetry.watch` | Request-stream | `TELEMETRY_STREAM` |
+| Exchange continuous commands and replies | `devices.session` | Request-channel | `DEVICE_CHANNEL` |
 
-**Request-response:** kiểm tra quyền đọc hoặc quyền thực hiện lệnh trước khi service chạy. Nếu response chứa dữ liệu thuộc user/tenant, kiểm tra thêm quyền trên resource.
+**Request-response:** verify read or command permission before the service runs. If the response contains user/tenant-scoped data, also verify permissions on the resource.
 
-**Fire-and-forget:** không có response nghiệp vụ để xác nhận kết quả. Quyền cần thể hiện caller được phép publish hoặc submit loại lệnh đó. Nếu cần xác nhận server đã chấp nhận hoặc xử lý, dùng request-response và trả operation ID/trạng thái.
+**Fire-and-forget:** has no business response to confirm results. Permissions must indicate the caller is allowed to publish or submit that command type. If the caller requires server confirmation of acceptance or execution, use request-response and return an operation ID/status.
 
-**Request-stream:** kiểm tra quyền mở stream trước khi bắt đầu phát dữ liệu. Với stream dài, còn cần giới hạn số stream, thời hạn subscription và quyền khi credential hết hạn hoặc bị thu hồi. Không cho rằng một lần xác thực ban đầu đồng nghĩa stream được phép tồn tại vô thời hạn.
+**Request-stream:** verify stream-opening permission before emitting data. For long-lived streams, also cap stream count, subscription duration, and handle credential expiry or revocation. Never treat initial authentication as permission for a stream to live indefinitely.
 
-**Request-channel:** kiểm tra quyền mở channel và quyền gửi loại message tương ứng. Channel có dữ liệu hai chiều; ngoài frame mở `REQUEST_CHANNEL`, các payload tiếp theo có thể được biểu diễn bằng exchange type `PAYLOAD`. Cần có rule cho payload tiếp diễn và kiểm tra nghiệp vụ từng message nếu nội dung có thể chứa nhiều loại lệnh.
+**Request-channel:** verify channel-opening permission and permission to send the corresponding message types. Channels carry bidirectional data; beyond the opening `REQUEST_CHANNEL` frame, subsequent payloads can be represented as exchange type `PAYLOAD`. Define rules for continuing payloads and run business-level checks on every message if payloads can carry multiple command types.
 
-## 9. Chú ý payload tiếp diễn của request-channel
+## 9. Paying Attention to Continuing Payloads in Request-Channel
 
-Một lỗi thiết kế thường gặp là chỉ bảo vệ frame mở channel rồi mặc định mọi payload tiếp theo đều được bảo vệ bởi route rule ban đầu. Trong Spring Security, `anyRequest()` tập trung vào request mở interaction có metadata; payload tiếp diễn có thể được phân loại là `PAYLOAD`. Do đó cần một rule riêng cho exchange type này.
+A common design mistake is securing only the channel-opening frame and assuming every subsequent payload is covered by the initial route rule. In Spring Security, `anyRequest()` focuses on interaction-opening requests with metadata; continuing payloads may be classified as `PAYLOAD`. Therefore, define an explicit rule for this exchange type.
 
-Ví dụ yêu cầu mọi payload tiếp diễn phải được xác thực:
+Example requiring all continuing payloads to be authenticated:
 
 ```java
 rsocket.authorizePayload(authorize -> authorize
@@ -246,15 +246,15 @@ rsocket.authorizePayload(authorize -> authorize
 );
 ```
 
-Rule trên yêu cầu xác thực cho payload tiếp diễn. Nó chưa tự xác minh từng message có thuộc đúng channel, device hoặc loại lệnh được cấp quyền hay không. Nếu channel có thể mang nhiều lệnh, handler/service cần kiểm tra từng message dựa trên principal và trạng thái channel đã được xác lập. Với yêu cầu phân quyền tinh vi theo từng payload, có thể bổ sung `PayloadInterceptor` hoặc cơ chế kiểm tra domain trong pipeline nhận message.
+This rule requires authentication on continuing payloads. It does not automatically verify whether each individual message belongs to the authorized channel, device, or command type. If a channel can carry multiple command types, the handler/service must inspect each message against the principal and established channel state. For fine-grained per-payload authorization, add a `PayloadInterceptor` or domain checks in the message-receiving pipeline.
 
-Không dùng `anyExchange().permitAll()` chỉ để làm channel chạy được. Cách đó có thể mở các payload hoặc metadata exchange khác mà ứng dụng chưa có ý định công khai.
+Do not use `anyExchange().permitAll()` just to make a channel work. That can expose other payloads or metadata exchanges the application never intended to make public.
 
-## 10. Quyền của caller trên tài nguyên cụ thể
+## 10. Caller Permissions on Specific Resources
 
-Role hoặc authority thường trả lời câu hỏi caller có thể gọi một chức năng hay không. Nó chưa trả lời caller có thể truy cập đúng thiết bị, tài khoản, đơn hàng hoặc tenant được yêu cầu hay không.
+Roles or authorities usually answer whether a caller can invoke an operation. They do not answer whether the caller can access the specific device, account, order, or tenant requested.
 
-Ví dụ user có `DEVICE_READ` nhưng chỉ được đọc thiết bị thuộc tenant của mình. Service cần kiểm tra ownership sau khi tải resource:
+For example, a user holds `DEVICE_READ` but can only read devices belonging to their tenant. The service must verify ownership after loading the resource:
 
 ```java
 public Mono<DeviceStatus> getStatus(String deviceId) {
@@ -272,13 +272,13 @@ public Mono<DeviceStatus> getStatus(String deviceId) {
 }
 ```
 
-Ví dụ này giả định `permissionService.canRead(...)` trả về `Mono<Boolean>` và repository là reactive. Nó minh họa kiểm tra ở tầng domain sau khi xác thực route-level đã thành công. Trong hệ thống multi-tenant, nên dùng tenant/principal từ security context và kiểm tra quyền ngay trong truy vấn hoặc service; không chỉ lọc theo tenant ID do client gửi.
+This example assumes `permissionService.canRead(...)` returns `Mono<Boolean>` and the repository is reactive. It illustrates domain-layer verification after route-level authorization succeeds. In multi-tenant systems, take the tenant/principal from the security context and enforce permissions directly in queries or services; never filter solely by a client-supplied tenant ID.
 
-Với tài nguyên nhạy cảm, cần quyết định có phân biệt `NOT_FOUND` và `FORBIDDEN` hay che giấu sự tồn tại của resource. Dù chọn cách nào, không được trả dữ liệu trước khi kiểm tra quyền.
+For sensitive resources, decide whether to distinguish `NOT_FOUND` vs. `FORBIDDEN` or conceal resource existence. Regardless of the choice, never return data prior to checking permissions.
 
-## 11. Quy tắc route và quyền theo thứ tự
+## 11. Ordered Route and Permission Rules
 
-Spring Security đánh giá authorization rules theo thứ tự khai báo và dùng rule đầu tiên khớp. Một cấu hình production nên đặt các trường hợp cụ thể trước, sau đó mới tới fallback:
+Spring Security evaluates authorization rules in declaration order and applies the first match. A production configuration should list specific rules first, followed by fallbacks:
 
 ```java
 rsocket.authorizePayload(authorize -> authorize
@@ -295,15 +295,15 @@ rsocket.authorizePayload(authorize -> authorize
 );
 ```
 
-Khi kết hợp custom matcher và route matcher, hãy kiểm tra rule nào sẽ khớp trước. Không đặt matcher quá rộng ở đầu danh sách nếu nó sẽ bắt mọi exchange thuộc một type trước khi route-specific rule được xét. Nếu cần đồng thời nhiều điều kiện, gom chúng vào cùng `.access(...)` như ví dụ ở phần trước.
+When mixing custom matchers and route matchers, check which rule matches first. Do not place an overly broad matcher at the top of the list if it will intercept every exchange of a given type before route-specific rules are evaluated. If multiple conditions are required simultaneously, group them into `.access(...)` as shown in the earlier example.
 
-Mặc định từ chối giúp route mới không tự động được mở cho mọi caller khi developer thêm handler nhưng quên thêm policy. Mỗi route công khai cần có quyết định rõ ràng: public, authenticated hoặc yêu cầu authority cụ thể.
+Deny-by-default ensures newly added handler routes do not accidentally open to all callers if a developer forgets to add a policy. Every public route requires a deliberate decision: public, authenticated, or specific authority.
 
-## 12. Kết hợp method security và business authorization
+## 12. Combining Method Security and Business Authorization
 
-Route-level authorization phù hợp để chặn sớm caller không có quyền gọi chức năng. Method security hoặc service-level authorization phù hợp để bảo vệ use case khi được gọi từ nhiều entry point.
+Route-level authorization is suited to blocking unauthorized callers early. Method security or service-level authorization protects use cases invoked from multiple entry points.
 
-Có thể bật reactive method security:
+Reactive method security can be enabled:
 
 ```java
 @Configuration
@@ -311,7 +311,7 @@ Có thể bật reactive method security:
 public class MethodSecurityConfiguration {}
 ```
 
-Sau đó dùng `@PreAuthorize` cho điều kiện dựa trên authority:
+Then apply `@PreAuthorize` for authority-based conditions:
 
 ```java
 @PreAuthorize("hasAuthority('DEVICE_CONTROL')")
@@ -320,86 +320,86 @@ public Mono<CommandResult> execute(DeviceCommand command) {
 }
 ```
 
-Với ownership/tenant phức tạp, một `PermissionService` hoặc policy service thường rõ ràng hơn biểu thức annotation dài. Hãy đảm bảo method được gọi qua Spring proxy để method security được áp dụng; self-invocation trong cùng bean có thể bỏ qua proxy-based advice.
+For complex ownership/tenant logic, a `PermissionService` or policy service is usually clearer than long annotation expressions. Ensure methods are invoked through Spring proxies so method security applies; self-invocation within the same bean bypasses proxy-based advice.
 
-Không chỉ dựa vào route authorization nếu cùng service còn được gọi từ HTTP, scheduler hoặc message consumer. Quy tắc bảo vệ dữ liệu quan trọng nên nằm ở service/domain boundary.
+Do not rely solely on route authorization if the same service is also called from HTTP, schedulers, or message consumers. Critical data protection rules belong at the service/domain boundary.
 
-## 13. Bảo vệ metadata và identity
+## 13. Protecting Metadata and Identity
 
-RSocket authorization thường dựa vào authentication metadata và routing metadata. Những giá trị này cần được xử lý như dữ liệu đến từ mạng:
+RSocket authorization relies heavily on authentication metadata and routing metadata. Treat these values as untrusted network input:
 
-- Xác minh JWT: chữ ký, issuer, audience, thời hạn và claim cần thiết.
-- Dùng TLS cho TCP hoặc WebSocket khi truyền credential và dữ liệu nhạy cảm.
-- Không tin `role`, `scope`, `tenantId` hoặc `userId` tự khai trong metadata tùy chỉnh nếu chưa được xác thực.
-- Không ghi bearer token, password hoặc raw authentication metadata vào log.
-- Giới hạn kích thước metadata và chỉ chấp nhận MIME type được hỗ trợ.
-- Có chính sách hết hạn/thu hồi credential cho connection và stream dài hạn.
-- Tách quyền của service mở connection khỏi quyền của user cuối trên từng request.
+- Verify JWTs: signature, issuer, audience, expiration, and required claims.
+- Use TLS for TCP or WebSocket when transmitting credentials and sensitive data.
+- Never trust self-asserted `role`, `scope`, `tenantId`, or `userId` in custom metadata unless verified.
+- Never write bearer tokens, passwords, or raw authentication metadata to logs.
+- Cap metadata sizes and accept only supported MIME types.
+- Maintain credential expiration/revocation policies for long-lived connections and streams.
+- Separate connecting-service permissions from per-request end-user permissions.
 
-Nếu dùng connection-scoped authentication, hãy xác định điều gì xảy ra khi người dùng logout hoặc quyền bị thu hồi. Connection dài hạn có thể giữ security context cũ nếu ứng dụng không có cơ chế đóng connection, cập nhật credential hoặc xác minh lại theo request.
+If using connection-scoped authentication, define what happens when a user logs out or loses permissions. Long-lived connections can retain stale security contexts unless the application implements connection closure, credential updates, or per-request re-verification.
 
-## 14. Xử lý từ chối và phản hồi an toàn
+## 14. Handling Denials and Safe Responses
 
-Khi caller không đủ quyền, server nên trả lỗi authorization theo cơ chế Spring Security/RSocket. Không nên bắt `AccessDeniedException` rồi chuyển thành response thành công hoặc empty completion, vì client sẽ hiểu nhầm thao tác đã được xử lý.
+When a caller lacks permission, the server should return an authorization error per Spring Security/RSocket conventions. Do not catch `AccessDeniedException` and convert it into a successful response or empty completion, as the client would mistakenly assume the operation succeeded.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Dùng authentication failure cho credential thiếu, sai hoặc hết hạn.
-- Dùng access denied cho caller đã xác thực nhưng thiếu authority.
-- Dùng business rejection cho trạng thái nghiệp vụ không cho phép, ví dụ thiết bị đang bảo trì.
-- Không để lỗi tiết lộ token, claim nhạy cảm, query nội bộ hoặc dữ liệu của tenant khác.
-- Ghi audit event cho lệnh điều khiển hoặc thao tác nhạy cảm, kèm principal, route, resource ID đã chuẩn hóa và kết quả.
+- Use authentication failure for missing, invalid, or expired credentials.
+- Use access denied for authenticated callers lacking required authorities.
+- Use business rejection for disallowed business states, such as a device under maintenance.
+- Never let errors expose tokens, sensitive claims, internal queries, or another tenant's data.
+- Record audit events for control commands or sensitive operations, including principal, route, normalized resource ID, and outcome.
 
-Với fire-and-forget, client không nhận response payload nên cần có metric/audit phía server và thiết kế retry/idempotency nếu caller phải biết lệnh đã được chấp nhận. Không dùng fire-and-forget cho thao tác cần xác nhận quyền và kết quả đồng bộ ở client mà không có cơ chế trạng thái bổ sung.
+With fire-and-forget, clients receive no response payload, so maintain server-side metrics/audits and design retries/idempotency if callers must know whether a command was accepted. Do not use fire-and-forget for operations requiring synchronous permission/result confirmation on the client without a separate status mechanism.
 
-## 15. Kiểm thử authorization
+## 15. Testing Authorization
 
-Kiểm thử cần bao phủ cả route, interaction type và caller/resource:
+Tests must cover routes, interaction types, and caller/resource checks:
 
-1. Không có credential: request tới route bảo vệ bị từ chối.
-2. JWT hợp lệ nhưng thiếu authority: route bị từ chối.
-3. Caller có `DEVICE_READ`: request-response `devices.status` được phép.
-4. Caller chỉ có `DEVICE_READ`: route `devices.command` bị từ chối.
-5. Caller có authority route nhưng dùng sai interaction type: custom access check từ chối.
-6. Request-stream chỉ được mở bởi caller có quyền stream.
-7. Request-channel bị từ chối nếu caller chỉ có quyền đọc đơn lẻ.
-8. Payload tiếp diễn của channel tuân theo rule `PAYLOAD` và policy từng message.
-9. User có quyền chung nhưng truy cập resource của tenant khác bị từ chối.
-10. SETUP thiếu authority kết nối bị từ chối dù request có route hợp lệ.
-11. Metadata push và exchange không có route bị xử lý theo default-deny policy.
-12. Rule cụ thể được đánh giá trước fallback; route mới không tự động public.
+1. No credentials: requests to protected routes are rejected.
+2. Valid JWT lacking authority: route is rejected.
+3. Caller with `DEVICE_READ`: `devices.status` request-response is permitted.
+4. Caller with only `DEVICE_READ`: `devices.command` is rejected.
+5. Caller holds route authority but uses wrong interaction type: custom access check denies.
+6. Request-stream can only be opened by callers with stream permission.
+7. Request-channel is denied if the caller only holds single-read permission.
+8. Channel continuing payloads follow the `PAYLOAD` rule and per-message policy.
+9. User with general permission accessing another tenant's resource is denied.
+10. `SETUP` lacking connection authority is rejected even if requests carry valid routes.
+11. Metadata push and routeless exchanges follow the default-deny policy.
+12. Specific rules evaluate before fallbacks; new routes are not implicitly public.
 
-Nên dùng test client/server RSocket thật để xác minh security interceptor, setup metadata, request metadata, routing và từng interaction model. Unit test riêng cho `PermissionService` không chứng minh interceptor đã được gắn vào server hoặc rule matcher hoạt động đúng trên transport.
+Use real RSocket client/server tests to verify the security interceptor, setup metadata, request metadata, routing, and each interaction model. Unit tests for `PermissionService` alone do not prove the interceptor is attached to the server or that rule matchers work over the transport.
 
-## 16. Quan sát và audit
+## 16. Observability and Auditing
 
-Theo dõi các metric và audit event như:
+Track metrics and audit events such as:
 
-- Số authentication success/failure theo loại credential.
-- Số authorization denied theo route, interaction type và authority yêu cầu.
-- Số request/channel/stream đang hoạt động theo principal hoặc tenant đã chuẩn hóa.
-- Số lỗi token hết hạn, issuer/audience không hợp lệ và metadata sai định dạng.
-- Số lệnh nhạy cảm được cho phép, từ chối hoặc bị business policy chặn.
-- Các lần truy cập resource không thuộc quyền caller.
+- Authentication successes/failures by credential type.
+- Authorization denials by route, interaction type, and required authority.
+- Active requests/channels/streams per normalized principal or tenant.
+- Expired token, invalid issuer/audience, and malformed metadata errors.
+- Sensitive commands allowed, denied, or blocked by business policy.
+- Attempts to access resources outside the caller's ownership.
 
-Không đưa access token, password hoặc dữ liệu cá nhân vào metric label. Dùng correlation ID, principal ID đã được phép log, route và mã policy để truy vết. Audit log phải đủ để điều tra nhưng không được chứa secret.
+Never put access tokens, passwords, or personal data in metric labels. Use correlation IDs, log-safe principal IDs, routes, and policy codes for tracing. Audit logs must be sufficient for investigation without storing secrets.
 
-## 17. Quy tắc thiết kế
+## 17. Design Rules
 
-1. Xác thực caller ở SETUP khi connection thuộc một principal; xác thực theo request khi connection được chia sẻ bởi nhiều caller.
-2. Dùng route rule để giới hạn quyền gọi chức năng.
-3. Dùng `PayloadExchangeType` khi quyền phụ thuộc request-response, fire-and-forget, stream, channel hoặc payload tiếp diễn.
-4. Kết hợp route và interaction type trong cùng custom `.access(...)` nếu cần cả hai điều kiện.
-5. Nhớ rule cho `PAYLOAD` tiếp diễn của request-channel; không chỉ bảo vệ frame mở channel.
-6. Kiểm tra authority từ `Authentication`, không tin role/tenant do client tự khai.
-7. Kiểm tra quyền trên resource ở service/domain boundary.
-8. Đặt rule cụ thể trước rule tổng quát; dùng default deny cho exchange chưa được định nghĩa.
-9. Bảo vệ credential và metadata bằng TLS, validation và logging an toàn.
-10. Kiểm thử cả authentication, route, interaction type, quyền resource và thứ tự matcher.
+1. Authenticate callers at `SETUP` when a connection belongs to one principal; authenticate per request when a connection is shared across callers.
+2. Use route rules to restrict permission to invoke operations.
+3. Use `PayloadExchangeType` when permissions depend on request-response, fire-and-forget, stream, channel, or continuing payloads.
+4. Combine route and interaction type in the same custom `.access(...)` when both conditions are required.
+5. Remember rules for continuing `PAYLOAD` frames in `request-channel`; do not protect only the opening frame.
+6. Check authorities from `Authentication`; never trust client-asserted roles or tenants.
+7. Enforce resource permissions at the service/domain boundary.
+8. Place specific rules before general rules; default-deny undefined exchanges.
+9. Protect credentials and metadata with TLS, validation, and safe logging.
+10. Test authentication, routes, interaction types, resource permissions, and matcher order.
 
-Phân quyền RSocket cần nhìn đồng thời ba lớp: route cho biết caller muốn gọi chức năng nào, interaction type cho biết caller muốn giao tiếp theo cách nào, còn `Authentication` và policy nghiệp vụ cho biết caller có quyền làm việc đó trên tài nguyên cụ thể hay không. Khi các lớp này được kiểm tra rõ ràng và default policy là từ chối, một connection multiplexed có thể phục vụ nhiều request realtime mà không vô tình mở rộng quyền của người gọi.
+RSocket authorization requires viewing three layers together: the route identifies which operation the caller wants, the interaction type identifies how they want to communicate, and `Authentication` plus business policy determine whether they are allowed to perform that action on the specific resource. When these layers are explicitly verified and the default policy is deny, a multiplexed connection can serve realtime requests safely without inadvertently broadening caller privileges.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — RSocket Security](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
 - [PayloadExchange API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/rsocket/api/PayloadExchange.html)

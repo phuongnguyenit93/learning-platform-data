@@ -1,23 +1,23 @@
-# Ánh xạ dữ liệu nhị phân và nội dung lớn bằng Lob trong JPA
+# Mapping Binary Data and Large Content with `@Lob` in JPA
 
-Trong ứng dụng Java dùng JPA để lưu dữ liệu quan hệ, không phải thuộc tính nào cũng là số, ngày hoặc chuỗi ngắn. Một hệ thống có thể phải lưu **ảnh đại diện, tài liệu PDF, tệp đính kèm, chữ ký số, mẫu hợp đồng dài hoặc nội dung HTML lớn**. Các giá trị này thường vượt phạm vi sử dụng thuận tiện của một cột `VARCHAR` hay `VARBINARY` thông thường.
+In Java applications using JPA for relational persistence, not every attribute is a number, date, or short string. A system may need to store **avatars, PDF documents, file attachments, digital signatures, long contract templates, or large HTML content**. These values often exceed the practical bounds of an ordinary `VARCHAR` or `VARBINARY` column.
 
-**LOB** là viết tắt của *Large Object*: dữ liệu có dung lượng lớn được cơ sở dữ liệu quản lý. Jakarta Persistence cung cấp annotation **`@Lob`** để yêu cầu ánh xạ một thuộc tính persistent dưới dạng dữ liệu lớn. Việc chọn kiểu Java và cấu hình JPA quyết định dữ liệu mang ý nghĩa nhị phân hay ký tự; kiểu SQL thực tế còn phụ thuộc cơ sở dữ liệu, JDBC driver và JPA provider.
+**LOB** stands for *Large Object*: high-volume data managed by the database. Jakarta Persistence provides the **`@Lob`** annotation to request mapping a persistent attribute as large data. The choice of Java type and JPA configuration determines whether the data carries binary or character semantics; the actual SQL type also depends on the database, JDBC driver, and JPA provider.
 
-Bài học này tập trung vào **ánh xạ thuộc tính**: dùng `@Lob` khi nào, phân biệt BLOB và CLOB, lưu/đọc an toàn, giới hạn lazy loading, cũng như cân nhắc lưu trực tiếp dữ liệu lớn vào database hay lưu ở hệ thống tệp/object storage.
+This lesson focuses on **attribute mapping**: when to use `@Lob`, distinguishing BLOB and CLOB, safe saving/reading, lazy loading limits, and weighing whether to store large data directly in the database or in a file system/object storage.
 
-## 1. Hiểu BLOB, CLOB và dữ liệu lớn
+## 1. Understanding BLOB, CLOB, and Large Data
 
-### 1.1. BLOB là gì?
+### 1.1. What Is a BLOB?
 
-**BLOB** (*Binary Large Object*) là dạng lưu trữ lượng lớn **byte**. Ví dụ:
+**BLOB** (*Binary Large Object*) is a storage form for large amounts of **bytes**. Examples:
 
-- Ảnh JPEG, PNG, WebP.
-- Tệp PDF, ZIP, âm thanh, video.
-- Dữ liệu nhị phân do một ứng dụng tạo ra.
-- Các định dạng mà nội dung chính không nên được diễn giải thành văn bản theo charset.
+- JPEG, PNG, WebP images.
+- PDF, ZIP, audio, video files.
+- Binary data produced by an application.
+- Formats whose core content should not be interpreted as text under a character encoding.
 
-Một BLOB có thể chứa chuỗi byte:
+A BLOB can hold a byte sequence:
 
 ```text
 PDF:
@@ -26,55 +26,55 @@ PDF:
 PNG:
 89 50 4E 47 0D 0A 1A 0A ...
 
-Một byte có giá trị 0xFF vẫn là byte dữ liệu,
-không bắt buộc là ký tự văn bản.
+A byte with value 0xFF is still a data byte,
+not necessarily a text character.
 ```
 
-Mã hóa BLOB thành chuỗi bằng `new String(bytes)` mà không có quy tắc charset hoặc định dạng phù hợp có thể làm hỏng dữ liệu. Trong JPA, biểu diễn thường gặp nhất của BLOB ở mức ứng dụng là `byte[]`.
+Decoding a BLOB into a string via `new String(bytes)` without an appropriate charset or format rule can corrupt the data. In JPA, the most common application-level representation of a BLOB is `byte[]`.
 
-### 1.2. CLOB là gì?
+### 1.2. What Is a CLOB?
 
-**CLOB** (*Character Large Object*) là dạng lưu trữ lượng lớn **ký tự**. Ví dụ:
+**CLOB** (*Character Large Object*) is a storage form for large amounts of **characters**. Examples:
 
-- Nội dung một bài viết dài.
-- Văn bản hợp đồng.
-- Tài liệu HTML, XML, JSON dài nếu ứng dụng chọn lưu chúng dưới dạng văn bản.
-- Nhật ký văn bản, ghi chú dung lượng lớn.
+- Long article body.
+- Contract text.
+- Large HTML, XML, or JSON documents if the application chooses to store them as text.
+- Text logs, large notes.
 
-Một CLOB có thể chứa:
+A CLOB can contain:
 
 ```text
-<h1>Điều khoản dịch vụ</h1>
-<p>Nội dung hợp đồng kéo dài nhiều trang...</p>
+<h1>Terms of Service</h1>
+<p>Contract content spanning many pages...</p>
 ```
 
-Ở mức Java, biểu diễn đơn giản nhất của CLOB là `String`. CLOB diễn giải dữ liệu như ký tự theo cơ chế mã hóa và kiểu dữ liệu của database, trong khi BLOB lưu byte chưa mang ngữ nghĩa ký tự.
+At the Java level, the simplest representation of a CLOB is `String`. CLOB interprets data as characters according to the database's encoding and type, whereas BLOB stores raw bytes without character semantics.
 
-### 1.3. Bảng so sánh nhanh
+### 1.3. Quick Comparison Table
 
-| Tiêu chí | BLOB | CLOB |
+| Criterion | BLOB | CLOB |
 |---|---|---|
-| Loại dữ liệu | Nhị phân, chuỗi byte | Nội dung ký tự |
-| Ví dụ | PDF, ảnh, ZIP, video | Văn bản dài, HTML, ghi chú dài |
-| Kiểu Java thường dùng với JPA | `byte[]`, `Byte[]`, `java.sql.Blob` | `String`, `char[]`, `Character[]`, `java.sql.Clob` |
-| Kiểu SQL biểu đạt ý định | `BLOB` hoặc kiểu LOB nhị phân tương đương | `CLOB` hoặc kiểu LOB ký tự tương đương |
-| Đơn vị kích thước thường quan tâm | Byte | Ký tự (dung lượng thực tế theo encoding) |
-| Cách khai thác | Đọc/ghi file, tải xuống, xử lý byte | Tìm kiếm, hiển thị và xử lý văn bản |
-| Lưu ý | Không chuyển tùy ý sang String | Cần tính đến charset và hỗ trợ Unicode |
+| Data type | Binary, byte sequence | Character content |
+| Examples | PDF, images, ZIP, video | Long text, HTML, long notes |
+| Java types commonly used with JPA | `byte[]`, `Byte[]`, `java.sql.Blob` | `String`, `char[]`, `Character[]`, `java.sql.Clob` |
+| SQL type expressing intent | `BLOB` or equivalent binary LOB type | `CLOB` or equivalent character LOB type |
+| Size unit typically relevant | Bytes | Characters (actual storage depends on encoding) |
+| Usage | File read/write, download, byte processing | Searching, displaying, and text processing |
+| Notes | Do not convert arbitrarily to String | Must account for charset and Unicode support |
 
-**Không nên suy ra tên kiểu cột SQL chỉ từ annotation.** Một số database có tên kiểu riêng như `BYTEA`, `TEXT`, `BLOB`, `CLOB` hoặc cơ chế *large object locator*. Hibernate và JDBC dialect có thể tạo kiểu DDL khác nhau cho cùng một mapping JPA. Việc kiểm tra schema thực tế của hệ quản trị đang dùng rất quan trọng khi triển khai.
+**Do not infer the SQL column type name from the annotation alone.** Some databases use specific type names such as `BYTEA`, `TEXT`, `BLOB`, `CLOB`, or *large object locator* mechanisms. Hibernate and JDBC dialects can generate different DDL types for the same JPA mapping. Inspecting the actual schema of your target DBMS is essential during deployment.
 
-## 2. Cơ chế ánh xạ của `@Lob`
+## 2. How `@Lob` Mapping Works
 
-Annotation JPA:
+JPA annotation:
 
 ```java
 import jakarta.persistence.Lob;
 ```
 
-`@Lob` là một marker annotation: không có tham số như `size` hoặc `maxBytes`. JPA dùng **kiểu Java** để suy ra kiểu LOB phù hợp.
+`@Lob` is a marker annotation: it has no parameters like `size` or `maxBytes`. JPA uses the **Java type** to infer the appropriate LOB kind.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 @Entity
@@ -83,20 +83,20 @@ public class StoredDocument {
     private Long id;
 
     @Lob
-    private byte[] binaryContent; // Nội dung nhị phân lớn.
+    private byte[] binaryContent; // Large binary content.
 
     @Lob
-    private String textualContent; // Nội dung ký tự lớn.
+    private String textualContent; // Large character content.
 
     protected StoredDocument() {
     }
 }
 ```
 
-Tư duy ánh xạ:
+Mapping model:
 
 ```text
-                 Entity Java
+                 Java Entity
                      |
           +----------+-----------+
           |                      |
@@ -111,14 +111,14 @@ Tư duy ánh xạ:
           JDBC + JPA provider + dialect
                      |
                      v
-       Kiểu cột cụ thể của database
+       Database-specific column type
 ```
 
-Với Jakarta Persistence, `@Lob` chủ yếu làm rõ ý định **large object** cho một persistent basic attribute. Nó không phải công cụ mã hóa dữ liệu, không tự nén file, không xác thực MIME type và cũng không tự áp giới hạn dung lượng upload.
+In Jakarta Persistence, `@Lob` primarily clarifies **large object** intent for a persistent basic attribute. It is not an encryption tool, does not compress files, does not validate MIME types, and does not enforce upload size limits.
 
-### 2.1. `@Lob` khác `@Column(length = ...)` như thế nào?
+### 2.1. How Does `@Lob` Differ from `@Column(length = ...)`?
 
-Xét hai thuộc tính:
+Consider two attributes:
 
 ```java
 @Column(length = 500)
@@ -128,39 +128,39 @@ private String description;
 private String fullText;
 ```
 
-- `description` mang ý nghĩa một chuỗi thông thường, giới hạn độ dài được khai báo cho mục đích ánh xạ/schema generation.
-- `fullText` mang ý nghĩa nội dung ký tự lớn, được JPA ánh xạ theo ngữ nghĩa CLOB.
-- `@Column(length = 500)` **không đồng nghĩa** `@Lob` và không đảm bảo mọi database tự chuyển sang kiểu CLOB khi vượt một ngưỡng cụ thể.
-- `@Lob` **không định nghĩa dung lượng tối đa mà hệ thống cho phép nhận**. Giới hạn nghiệp vụ phải được áp dụng riêng.
-- Tên kiểu SQL, cách lưu trữ ngoài dòng hay trong dòng, kích thước tối đa và hiệu năng phụ thuộc hệ quản trị.
+- `description` represents an ordinary string whose length limit is declared for mapping/schema generation.
+- `fullText` represents large character content, mapped by JPA with CLOB semantics.
+- `@Column(length = 500)` **is not synonymous** with `@Lob` and does not guarantee every database automatically switches to a CLOB type beyond a certain threshold.
+- `@Lob` **does not define the maximum size the system allows accepting**. Business limits must be enforced separately.
+- SQL type names, inline vs. out-of-line storage, maximum sizes, and performance depend on the DBMS.
 
-Có thể dùng `@Column(nullable = false)` cùng `@Lob` để diễn đạt ràng buộc không null, nhưng khả năng hỗ trợ chi tiết của ràng buộc và kiểu cột vẫn cần kiểm tra ở database đích.
+`@Column(nullable = false)` can be used alongside `@Lob` to express a non-null constraint, though exact constraint support and column types still need verification on the target database.
 
-### 2.2. Khi nào không cần `@Lob`?
+### 2.2. When Is `@Lob` Unnecessary?
 
-Không phải mọi `byte[]` đều là tệp lớn. Ví dụ:
+Not every `byte[]` is a large file. Example:
 
 ```java
 @Column(name = "checksum")
-private byte[] checksum; // Một digest nhị phân cố định, nhỏ.
+private byte[] checksum; // A small, fixed binary digest.
 ```
 
-Một checksum SHA-256 có 32 byte, thường có thể lưu ở cột nhị phân cố định hoặc biến độ dài thông thường. Tương tự, tiêu đề ngắn hay mô tả vài trăm ký tự thường không cần CLOB.
+A SHA-256 checksum is 32 bytes and can usually be stored in a standard fixed or variable-length binary column. Likewise, short titles or descriptions of a few hundred characters typically do not need CLOB.
 
-Đặt `@Lob` cho tất cả thuộc tính nhị phân có thể gây lựa chọn kiểu SQL không phù hợp, đặc biệt khi một database/provider phân biệt mạnh giữa các loại nhị phân thường và large-object locator. Hãy chọn mapping dựa trên **dung lượng thực tế, cách truy vấn và chiến lược lưu trữ**.
+Putting `@Lob` on all binary attributes can lead to inappropriate SQL type choices, especially when a database/provider strongly distinguishes regular binary types from large-object locators. Choose mappings based on **actual size, query patterns, and storage strategy**.
 
-## 3. Ví dụ đầy đủ: entity lưu tệp đính kèm bằng BLOB
+## 3. Complete Example: Entity Storing File Attachments as BLOB
 
-Giả sử hệ thống cần lưu một tài liệu nhỏ bên trong database. Mỗi tệp có:
+Suppose the system needs to store a small document inside the database. Each file has:
 
-- ID để định danh.
-- Tên gốc của tệp.
-- MIME type, ví dụ `application/pdf`.
-- Kích thước tính theo byte.
-- Nội dung nhị phân.
-- Thời điểm tạo.
+- ID for identification.
+- Original file name.
+- MIME type, e.g., `application/pdf`.
+- Size in bytes.
+- Binary content.
+- Creation timestamp.
 
-Một entity JPA có thể được viết như sau:
+A JPA entity can be written as follows:
 
 ```java
 package com.example.persistence;
@@ -212,13 +212,13 @@ public class DocumentAttachment {
             byte[] content
     ) {
         if (fileName == null || fileName.isBlank()) {
-            throw new IllegalArgumentException("Tên tệp không hợp lệ");
+            throw new IllegalArgumentException("Invalid file name");
         }
         if (mediaType == null || mediaType.isBlank()) {
-            throw new IllegalArgumentException("Thiếu media type");
+            throw new IllegalArgumentException("Missing media type");
         }
         if (content == null || content.length == 0) {
-            throw new IllegalArgumentException("Tệp rỗng");
+            throw new IllegalArgumentException("Empty file");
         }
 
         this.fileName = fileName;
@@ -254,22 +254,22 @@ public class DocumentAttachment {
 }
 ```
 
-Các chi tiết có chủ đích:
+Intentional details:
 
-1. **`@Lob` trên `byte[]`:** biểu thị nội dung lớn ở dạng binary.
-2. **`@Basic(fetch = FetchType.LAZY)`:** yêu cầu trì hoãn tải thuộc tính nếu provider hỗ trợ. Đây là **gợi ý (hint)** cho basic attribute, không phải cam kết rằng byte array chắc chắn không được tải.
-3. **Metadata ở các cột riêng:** danh sách tài liệu có thể lấy tên, loại và kích thước mà không cần truyền toàn bộ file.
-4. **`sizeBytes` tính từ `content.length`:** dùng để hiển thị và kiểm soát dung lượng; giới hạn upload thực tế phải đặt tại biên nhận request trước khi có mảng byte quá lớn.
-5. **Sao chép `byte[]` khi nhận và trả nội dung:** tránh code bên ngoài sửa mảng byte mà không đi qua cách quản lý trạng thái của entity. Điều này tốn thêm bộ nhớ, cần cân nhắc với file lớn.
-6. **Không đưa `content` vào `toString()`, `equals()` hay `hashCode()`:** tránh tốn bộ nhớ/CPU, rò rỉ nội dung hoặc so sánh mảng dung lượng lớn.
+1. **`@Lob` on `byte[]`:** expresses large binary content.
+2. **`@Basic(fetch = FetchType.LAZY)`:** requests deferred loading of the attribute if supported by the provider. This is a **hint** for basic attributes, not a guarantee that the byte array will definitely not be loaded.
+3. **Metadata in separate columns:** document listings can fetch name, type, and size without transferring the entire file.
+4. **`sizeBytes` computed from `content.length`:** used for display and size tracking; actual upload limits must be enforced at the request boundary before creating an oversized byte array.
+5. **Copying `byte[]` on input and output:** prevents external code from mutating the byte array without going through entity state management. This consumes extra memory and must be weighed for large files.
+6. **Excluding `content` from `toString()`, `equals()`, and `hashCode()`:** avoids heavy memory/CPU overhead, content leakage, or large array comparisons.
 
-Đây là một mô hình minh họa cho **tệp dung lượng vừa phải**. Nếu upload lên tới hàng trăm MB hoặc GB, `byte[]` thường không phải biểu diễn phù hợp vì phải nắm giữ toàn bộ nội dung trong bộ nhớ.
+This model illustrates **moderately sized files**. If uploads reach hundreds of MB or GB, `byte[]` is usually unsuitable because the entire content must reside in memory.
 
-### 3.1. Field access hay property access?
+### 3.1. Field Access or Property Access?
 
-Vì `@Id` của `DocumentAttachment` đặt trên **field `id`**, entity trong ví dụ dùng **field access** mặc định theo quy tắc JPA. Vì vậy `@Lob` và `@Basic` cũng nằm trên field `content`.
+Because `DocumentAttachment`'s `@Id` is placed on the **`id` field**, the entity in the example uses default **field access** per JPA rules. Therefore `@Lob` and `@Basic` are also placed on the `content` field.
 
-Nếu một entity chọn property access, mapping tương ứng phải đặt ở **getter**:
+If an entity chooses property access, the corresponding mappings must be placed on the **getter**:
 
 ```java
 private byte[] content;
@@ -286,11 +286,11 @@ public void setContent(byte[] content) {
 }
 ```
 
-Đoạn trên chỉ minh họa vị trí annotation. Để được coi là persistent property đúng cách, lớp còn cần cấu hình access type nhất quán và accessor phù hợp. Không trộn annotation giữa getter với field một cách ngẫu nhiên.
+The snippet above only illustrates annotation placement. To be treated properly as a persistent property, the class also needs consistent access type configuration and matching accessors. Do not mix annotations randomly between getters and fields.
 
-## 4. Ví dụ ánh xạ CLOB cho văn bản dài
+## 4. Example Mapping CLOB for Long Text
 
-Giả sử hệ thống có phần nội dung bài viết dài mà người quản trị có thể chỉnh sửa.
+Suppose a system stores long article bodies that administrators can edit.
 
 ```java
 package com.example.persistence;
@@ -330,10 +330,10 @@ public class Article {
 
     public Article(String title, String body) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tiêu đề");
+            throw new IllegalArgumentException("Missing title");
         }
         if (body == null || body.isBlank()) {
-            throw new IllegalArgumentException("Thiếu nội dung");
+            throw new IllegalArgumentException("Missing body");
         }
         this.title = title;
         this.body = body;
@@ -353,45 +353,45 @@ public class Article {
 
     public void replaceBody(String newBody) {
         if (newBody == null || newBody.isBlank()) {
-            throw new IllegalArgumentException("Nội dung rỗng");
+            throw new IllegalArgumentException("Empty body");
         }
         this.body = newBody;
     }
 }
 ```
 
-Ở đây:
+Here:
 
-- `title` là chuỗi ngắn ánh xạ bình thường.
-- `body` là `String` có `@Lob`, mang ngữ nghĩa nội dung ký tự lớn.
-- `@Version` hỗ trợ optimistic locking, tránh ghi đè im lặng khi có cập nhật cạnh tranh theo cơ chế version của JPA.
-- `@Basic(fetch = LAZY)` cũng chỉ là gợi ý với thuộc tính basic.
+- `title` is a short string mapped normally.
+- `body` is a `String` with `@Lob`, carrying large character content semantics.
+- `@Version` supports optimistic locking, preventing silent overwrites under concurrent updates per JPA's versioning mechanism.
+- `@Basic(fetch = LAZY)` is likewise only a hint for a basic attribute.
 
-**CLOB không có nghĩa ứng dụng được miễn mọi giới hạn kích thước.** Khi nhận HTML hoặc văn bản lớn, ứng dụng vẫn cần giới hạn dung lượng, xác thực nội dung theo nghiệp vụ, bảo đảm charset, và thực hiện escape/sanitization đúng ngữ cảnh nếu đưa HTML do người dùng tạo lên giao diện.
+**CLOB does not exempt the application from size limits.** When accepting HTML or large text, the application still needs size bounds, business content validation, charset guarantees, and context-appropriate escaping/sanitization if rendering user-supplied HTML in the UI.
 
-### 4.1. Unicode và mã hóa ký tự
+### 4.1. Unicode and Character Encoding
 
-Với `String`, Java biểu diễn văn bản bằng Unicode. Khi dữ liệu đi qua JDBC, database và driver quyết định cách chuyển ký tự sang hệ mã/kiểu cột phù hợp. Không nên giả định số byte của chuỗi bằng số ký tự.
+With `String`, Java represents text in Unicode. When data passes through JDBC, the database and driver determine how characters map to the appropriate encoding/column type. Do not assume a string's byte count equals its character count.
 
-Ví dụ:
+Example:
 
 ```java
 String text = "Tiếng Việt có dấu";
-int javaUnits = text.length(); // Số đơn vị UTF-16 của Java.
+int javaUnits = text.length(); // Number of Java UTF-16 code units.
 
 byte[] utf8 = text.getBytes(
     java.nio.charset.StandardCharsets.UTF_8
 );
-int utf8Bytes = utf8.length; // Số byte sau khi mã hóa UTF-8.
+int utf8Bytes = utf8.length; // Number of bytes after UTF-8 encoding.
 ```
 
-Hai giá trị không nhất thiết bằng nhau. Nếu API giới hạn theo byte, phải xác định byte theo charset giao tiếp; nếu giới hạn theo ký tự, phải xác định quy tắc đếm ký tự hoặc code point. Không dùng `String.length()` để khẳng định kích thước byte của CLOB trong database.
+These two values are not necessarily equal. If an API bounds by bytes, measure bytes in the transport charset; if bounding by characters, define character or code point counting rules. Never use `String.length()` to claim the byte size of a CLOB in the database.
 
-Một số hệ quản trị có kiểu LOB quốc gia riêng như NCLOB để xử lý tập ký tự quốc gia. Khả năng ánh xạ chi tiết các loại này phụ thuộc database, JDBC và provider; `@Lob String` không tự đảm bảo một tên cột SQL cụ thể cho mọi nơi.
+Some DBMSs have separate national LOB types such as `NCLOB` for handling national character sets. Detailed support for these types depends on the database, JDBC, and provider; `@Lob String` does not guarantee a single SQL column type everywhere.
 
-## 5. Lược đồ SQL tương ứng
+## 5. Corresponding SQL Schema
 
-Một cách biểu đạt ý định lưu trữ trên hệ quản trị **có hỗ trợ** các tên kiểu `BLOB` và `CLOB`:
+One way to express storage intent on a DBMS **that supports** `BLOB` and `CLOB` type names:
 
 ```sql
 CREATE TABLE document_attachment (
@@ -411,21 +411,21 @@ CREATE TABLE article (
 );
 ```
 
-Đây là **DDL khái niệm**, không phải script bảo đảm chạy nguyên vẹn trên mọi hệ quản trị: cách tạo cột auto-increment/identity, kiểu timestamp, BLOB/CLOB, độ dài và ràng buộc khác nhau giữa các database.
+This is **conceptual DDL**, not a script guaranteed to run unmodified on every DBMS: auto-increment/identity syntax, timestamp types, BLOB/CLOB types, lengths, and constraints differ across databases.
 
-| Thành phần Java | Ý nghĩa ở mức mapping | Triển khai SQL có thể thay đổi |
+| Java Element | Mapping-Level Meaning | SQL Implementation May Vary |
 |---|---|---|
-| `@Lob byte[] content` | Lưu dữ liệu nhị phân lớn | BLOB, binary large object, locator hoặc kiểu riêng của DB |
-| `@Lob String body` | Lưu ký tự lớn | CLOB, text large object hoặc kiểu văn bản lớn tương đương |
-| `@Column(nullable = false)` | Yêu cầu non-null theo mapping/schema | DB constraint `NOT NULL` khi schema được tạo phù hợp |
-| `@GeneratedValue` | Sinh giá trị định danh theo chiến lược | IDENTITY, SEQUENCE, TABLE hoặc cơ chế khác |
-| `@Version` | Quản lý phiên bản phục vụ optimistic locking | Cột phiên bản được cập nhật/kiểm tra khi ghi |
+| `@Lob byte[] content` | Store large binary data | BLOB, binary large object, locator, or DB-specific type |
+| `@Lob String body` | Store large characters | CLOB, text large object, or equivalent large text type |
+| `@Column(nullable = false)` | Non-null requirement in mapping/schema | DB `NOT NULL` constraint when schema is generated accordingly |
+| `@GeneratedValue` | Generate identifier per strategy | IDENTITY, SEQUENCE, TABLE, or other mechanism |
+| `@Version` | Manage version for optimistic locking | Version column updated/checked on writes |
 
-Ví dụ đặc biệt cần chú ý: với PostgreSQL, cách Hibernate map `@Lob byte[]` trong một số tổ hợp phiên bản/dialect có thể gắn với cơ chế PostgreSQL large object và cột tham chiếu đối tượng lớn, **không tương đương mặc định với ý định dùng `bytea`**. Nếu muốn kiểm soát chính xác kiểu `bytea`, phải chọn mapping kiểu JDBC/provider thích hợp và kiểm tra dialect thực tế. Ngược lại, một số database khác dùng các biến thể `BLOB` hoặc `LONGBLOB`. Không nên copy DDL từ database này sang database khác mà không xét mapping.
+One notable edge case: with PostgreSQL, how Hibernate maps `@Lob byte[]` in certain version/dialect combinations may bind to PostgreSQL's large object facility and a large-object OID reference column, **not defaulting to `bytea`**. If you specifically want `bytea`, configure the appropriate JDBC/provider type mapping and verify the actual dialect. Conversely, some other databases use variants such as `BLOB` or `LONGBLOB`. Do not copy DDL from one database to another without verifying the mapping.
 
-### 5.1. Có nên dùng `@Column(columnDefinition = "...")`?
+### 5.1. Should `@Column(columnDefinition = "...")` Be Used?
 
-JPA cho phép khai báo:
+JPA allows declaring:
 
 ```java
 @Lob
@@ -433,24 +433,24 @@ JPA cho phép khai báo:
 private byte[] content;
 ```
 
-Nhưng `columnDefinition` là phần **DDL phụ thuộc database**. Một giá trị phù hợp với hệ quản trị A có thể không tồn tại ở hệ quản trị B. Khi dự án sử dụng Flyway/Liquibase hoặc tự quản schema, thường cần đồng bộ entity mapping với migration riêng của hệ quản trị đó. Không nên dùng `columnDefinition` như cách “ép” mọi JDBC driver xử lý BLOB theo cùng một API.
+However, `columnDefinition` is **database-dependent DDL**. A value valid in DBMS A may not exist in DBMS B. When a project uses Flyway/Liquibase or manages its own schema, you usually synchronize entity mappings with migrations tailored to that DBMS. Do not use `columnDefinition` to "force" every JDBC driver to handle BLOBs through the same API.
 
-### 5.2. Một LOB có luôn nằm ngoài row không?
+### 5.2. Are LOBs Always Stored Out-of-Row?
 
-Không thể khẳng định. Database có thể lưu phần nhỏ inline, lưu phần lớn ngoài dòng hoặc dùng locator, page/chunk và cơ chế nội bộ khác. Những chi tiết này phụ thuộc engine, kích thước dữ liệu và cấu hình storage. JPA chỉ mô tả **ý định ánh xạ**, không quy định cấu trúc lưu trữ vật lý.
+You cannot assume so. A database may store small values inline, store large values out-of-line, or use locators, pages/chunks, and other internal structures. Those details depend on the engine, data size, and storage configuration. JPA only describes **mapping intent**, not physical storage layout.
 
-## 6. Luồng lưu tệp vào database
+## 6. Flow of Saving a File to the Database
 
-Với entity `DocumentAttachment`, luồng điển hình là:
+With the `DocumentAttachment` entity, the typical flow is:
 
 ```text
-Client gửi multipart/form-data
+Client sends multipart/form-data
           |
           v
 Controller/API
           |
-          | Xác thực quyền, giới hạn dung lượng,
-          | kiểm tra loại tệp và đọc dữ liệu
+          | Authorize, enforce size limits,
+          | inspect file type, and read data
           v
 byte[] + metadata
           |
@@ -463,14 +463,14 @@ Persistence context
           |
           | flush + transaction commit
           v
-Bảng document_attachment
+document_attachment table
           |
-          +--> Metadata: tên, MIME, size, thời gian
+          +--> Metadata: name, MIME, size, timestamp
           |
-          +--> LOB: nội dung byte
+          +--> LOB: byte content
 ```
 
-Một ví dụ đơn giản khi dùng `EntityManager` với transaction do ứng dụng quản lý (*resource-local transaction*):
+A simple example using `EntityManager` with an application-managed transaction (*resource-local transaction*):
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -491,7 +491,7 @@ public Long store(
             new DocumentAttachment(fileName, mediaType, data);
 
         em.persist(attachment);
-        em.flush(); // Bảo đảm đồng bộ trước khi đọc ID trong ví dụ.
+        em.flush(); // Ensures sync before reading ID in this example.
 
         Long id = attachment.getId();
         tx.commit();
@@ -505,43 +505,43 @@ public Long store(
 }
 ```
 
-Đoạn code giả định `EntityManager` được tạo và quản lý ở bên ngoài phương thức, không bị đóng giữa lúc chạy; chiến lược sinh ID `IDENTITY` được database/provider hỗ trợ. Trong ứng dụng Spring hoặc Jakarta EE dùng JTA/container-managed transaction, không gọi `em.getTransaction()` theo cách trên; tầng service/container quản lý transaction phù hợp.
+This snippet assumes `EntityManager` is created and managed outside the method without closing mid-execution, and that the `IDENTITY` ID strategy is supported by the database/provider. In Spring or Jakarta EE applications using JTA/container-managed transactions, do not invoke `em.getTransaction()` directly like this; the service/container layer manages transactions appropriately.
 
-**Điểm cần phân biệt:** `persist()` đưa entity vào persistence context; `flush()` đồng bộ thay đổi với database trong transaction; `commit()` xác nhận transaction. `flush` **không có nghĩa** dữ liệu đã được commit hay nhìn thấy từ transaction khác.
+**Key distinction:** `persist()` places the entity into the persistence context; `flush()` synchronizes changes to the database within the transaction; `commit()` finalizes the transaction. `flush` **does not mean** data is committed or visible to other transactions.
 
-### 6.1. Kiểm tra đầu vào trước khi tạo `byte[]` lớn
+### 6.1. Validate Input Before Materializing Large `byte[]`
 
-Nếu controller gọi `MultipartFile.getBytes()` hoặc API tương tự, toàn bộ tệp có thể bị vật thể hóa thành mảng byte trong heap. Vì vậy cần áp giới hạn sớm ở:
+If a controller calls `MultipartFile.getBytes()` or a similar API, the entire file may be materialized as a byte array on the heap. Therefore, enforce limits early at:
 
-- Reverse proxy/API gateway.
-- Cấu hình multipart của HTTP framework.
-- Logic validation theo loại tệp và nhu cầu nghiệp vụ.
-- Chính sách timeout, tổng kích thước request và số lượng file trong một request.
+- Reverse proxy / API gateway.
+- HTTP framework multipart configuration.
+- Validation logic based on file type and business rules.
+- Request timeouts, total request size, and file count limits per request.
 
-Ví dụ kiểm tra kích thước tệp sau khi đọc chỉ là **lớp bảo vệ bổ sung**, không thay thế giới hạn tại đầu request:
+Checking file size after reading into memory is only a **secondary safeguard**, not a replacement for request-entry limits:
 
 ```java
-long maxFileSize = 10L * 1024 * 1024; // Ví dụ 10 MiB.
+long maxFileSize = 10L * 1024 * 1024; // Example 10 MiB.
 
 if (data.length > maxFileSize) {
     throw new IllegalArgumentException(
-        "Tệp vượt giới hạn kích thước cho phép"
+        "File exceeds allowed size limit"
     );
 }
 ```
 
-Tương tự, trường `mediaType` do client cung cấp có thể sai hoặc bị giả mạo. Hệ thống cần kiểm tra định dạng thực tế nếu file type ảnh hưởng đến bảo mật hoặc quá trình xử lý.
+Similarly, the `mediaType` supplied by the client may be wrong or spoofed. The system must inspect actual file formats whenever file type affects security or downstream processing.
 
-## 7. Đọc và tải xuống LOB
+## 7. Reading and Downloading LOBs
 
-Để đọc nội dung từ database:
+To read content from the database:
 
 ```java
 DocumentAttachment attachment =
     entityManager.find(DocumentAttachment.class, documentId);
 
 if (attachment == null) {
-    throw new IllegalArgumentException("Không tìm thấy tài liệu");
+    throw new IllegalArgumentException("Document not found");
 }
 
 byte[] bytes = attachment.copyContent();
@@ -549,21 +549,21 @@ String fileName = attachment.getFileName();
 String mediaType = attachment.getMediaType();
 ```
 
-Khi entity đang managed và nội dung đã được tải, `copyContent()` trả một bản sao mảng byte. Nếu thuộc tính LOB chưa được tải và provider hỗ trợ lazy basic attribute, lần truy cập này có thể kích hoạt truy vấn tải LOB.
+When the entity is managed and content is loaded, `copyContent()` returns a copy of the byte array. If the LOB attribute is not yet loaded and the provider supports lazy basic attributes, accessing it may trigger a query to load the LOB.
 
-Để trả file qua HTTP, endpoint thường cần:
+When returning files over HTTP, an endpoint typically needs to:
 
-- Kiểm tra quyền truy cập đối với tài liệu được yêu cầu.
-- Trả `Content-Type` hợp lệ, sau khi xác minh/kiểm soát MIME.
-- Trả `Content-Disposition` phù hợp (thường `attachment` cho tệp tải xuống), với xử lý tên file an toàn.
-- Cân nhắc `Content-Length`, caching, ETag, yêu cầu Range/partial content khi có nhu cầu.
-- Cấu hình tránh browser diễn giải dữ liệu không tin cậy thành script hoặc HTML theo cách nguy hiểm.
+- Check access permissions for the **specific document**.
+- Return a valid `Content-Type` after verifying/controlling the MIME type.
+- Return an appropriate `Content-Disposition` (usually `attachment` for downloads) with safe filename handling.
+- Consider `Content-Length`, caching, ETag, and Range/partial content requests when needed.
+- Configure headers to prevent browsers from dangerously interpreting untrusted payloads as scripts or HTML.
 
-Không nên để API mặc định serialize toàn bộ entity có `byte[]` thành JSON: một số serializer như Jackson biểu diễn `byte[]` dưới dạng **Base64**, khiến payload phình ra và ràng buộc client vào mô hình lưu trữ. Hãy tách endpoint **metadata** và endpoint **download nội dung** khi phù hợp.
+Do not let APIs serialize whole entities containing `byte[]` into JSON by default: serializers such as Jackson encode `byte[]` as **Base64**, inflating payload size and coupling clients to storage layout. Separate **metadata** endpoints from **content download** endpoints when appropriate.
 
-## 8. Lazy loading với `@Lob`: hiểu đúng giới hạn
+## 8. Lazy Loading with `@Lob`: Understanding the Limits
 
-Một trong những hiểu nhầm phổ biến nhất là:
+One of the most common misconceptions is assuming:
 
 ```java
 @Lob
@@ -571,25 +571,25 @@ Một trong những hiểu nhầm phổ biến nhất là:
 private byte[] content;
 ```
 
-**không đảm bảo** mỗi truy vấn lấy entity sẽ bỏ qua cột `content`.
+**guarantees** that every entity query skips the `content` column.
 
-Trong JPA, `FetchType.EAGER` biểu thị yêu cầu tải eagerly; `FetchType.LAZY` với basic attribute là **gợi ý**. Provider có thể chọn tải ngay. Hibernate thường cần cơ chế bytecode enhancement hoặc điều kiện triển khai thích hợp để lazy-load từng basic attribute. Phiên bản provider và cấu hình dự án có thể khiến hành vi khác nhau.
+In JPA, `FetchType.EAGER` expresses a requirement to load eagerly; `FetchType.LAZY` on a basic attribute is a **hint**. The provider may choose to load it immediately. Hibernate typically requires bytecode enhancement or appropriate deployment conditions to lazy-load individual basic attributes. Provider versions and project setups can cause behavior to vary.
 
-### 8.1. Hệ quả nếu tin nhầm lazy loading
+### 8.1. Consequences of Misplaced Trust in Lazy Loading
 
-Giả sử có 1.000 hàng tài liệu, mỗi tệp 5 MiB. Nếu load full content cùng entity:
+Suppose there are 1,000 document rows, each file 5 MiB. Loading full content alongside the entity:
 
 ```text
-1.000 x 5 MiB = khoảng 5.000 MiB dữ liệu nhị phân
+1,000 x 5 MiB = roughly 5,000 MiB of binary data
 ```
 
-Chỉ để hiển thị tên file, việc kéo hàng gigabyte dữ liệu từ database vào ứng dụng có thể gây trễ mạng, bộ nhớ tăng mạnh hoặc lỗi out-of-memory.
+Merely to display file names, pulling gigabytes of data from the database into the application can cause network latency, memory spikes, or out-of-memory errors.
 
-Kể cả khi provider hỗ trợ lazy LOB, đọc nội dung khi persistence context đã đóng có thể phát sinh lỗi lazy initialization, tùy provider và cấu hình. Việc giữ context mở đến tầng JSON serializer cũng không phải cách thay thế cho một chiến lược tải dữ liệu rõ ràng.
+Even when a provider supports lazy LOBs, reading content after the persistence context closes can trigger lazy initialization errors, depending on provider and configuration. Keeping the context open all the way into the JSON serializer layer is not a substitute for an explicit loading strategy either.
 
-### 8.2. Projection metadata là cách giảm tải có chủ đích
+### 8.2. Metadata Projections Intentionally Reduce Load
 
-Định nghĩa DTO chỉ chứa metadata:
+Define a DTO containing only metadata:
 
 ```java
 package com.example.api;
@@ -605,7 +605,7 @@ public record AttachmentSummary(
 ) { }
 ```
 
-Truy vấn JPQL lấy đúng các trường cần dùng:
+JPQL query selecting only the needed fields:
 
 ```java
 List<AttachmentSummary> summaries =
@@ -625,13 +625,13 @@ List<AttachmentSummary> summaries =
     ).getResultList();
 ```
 
-Truy vấn này chọn các thuộc tính metadata, không chọn `a.content`. Vì vậy nó thể hiện ý định không tải LOB ngay trong câu truy vấn, không phụ thuộc vào việc provider có thực hiện basic lazy loading khi gọi `find()` hay không.
+This query selects metadata attributes and excludes `a.content`. Thus it explicitly states the intent not to load the LOB in the query itself, without relying on whether the provider performs basic lazy loading during `find()`.
 
-**Lưu ý:** nếu có quan hệ khác hoặc cơ chế fetch thêm dữ liệu, kế hoạch thực thi thực tế vẫn cần được xem xét khi triển khai; projection chỉ giải quyết rõ phần cột LOB được nêu ở ví dụ.
+**Note:** if other associations or extra fetching exist, actual execution plans still need verification during deployment; projections explicitly solve the LOB column aspect shown in this example.
 
-### 8.3. Tách metadata và content thành các entity/bảng
+### 8.3. Splitting Metadata and Content into Separate Entities/Tables
 
-Với ứng dụng có nhiều truy vấn danh sách và rất ít lần tải file, có thể tách:
+For applications with frequent list queries and rare file downloads, you can split them:
 
 ```text
 document
@@ -642,7 +642,7 @@ document
 +----+----------------+------------------+-----------+
                        1
                        |
-                       | liên kết theo id/document_id
+                       | linked by id/document_id
                        v
                        1
 document_content
@@ -653,46 +653,46 @@ document_content
 +-------------+----------------+
 ```
 
-Khi đó việc truy vấn metadata không cần bảng chứa LOB. Có thể ánh xạ bằng entity riêng và quan hệ một-một, hoặc cấu trúc truy vấn thích hợp; hiệu quả lazy của quan hệ cũng cần xét provider, nhưng **ràng buộc truy vấn tại tầng schema** trở nên rõ hơn.
+Then querying metadata does not touch the LOB table at all. This can be mapped with a separate entity and a one-to-one relationship or tailored queries; lazy efficiency of associations still depends on the provider, yet **query separation at the schema layer** becomes much clearer.
 
-Giải pháp này đánh đổi thêm join hoặc truy vấn riêng lấy content khi thực sự cần. Nó đặc biệt đáng cân nhắc nếu bảng metadata được truy cập thường xuyên, còn LOB hiếm khi được đọc.
+This approach trades an extra join or a separate query to fetch content when actually needed. It is especially worth considering when metadata is queried frequently while LOBs are rarely read.
 
-## 9. `byte[]`, `Blob`, `String` và `Clob`: khác nhau về bộ nhớ
+## 9. `byte[]`, `Blob`, `String`, and `Clob`: Memory Differences
 
-JPA có thể ánh xạ nhiều kiểu Java thành LOB, nhưng chúng có đặc điểm truy cập khác nhau.
+JPA can map several Java types to LOBs, each with different access characteristics.
 
-| Kiểu Java | Ý nghĩa | Thực tế khi truy cập |
+| Java Type | Meaning | Runtime Access Reality |
 |---|---|---|
-| `byte[]` | Toàn bộ dữ liệu nhị phân trong mảng Java | Dễ sử dụng; thường vật thể hóa đầy đủ vào heap |
-| `Byte[]` | Mảng wrapper byte | Có overhead lớn, khả năng hỗ trợ/hiệu quả phụ thuộc provider; thường không ưu tiên cho file lớn |
-| `java.sql.Blob` | Giao diện JDBC với dữ liệu nhị phân lớn | Có thể dùng stream/locator theo driver, chịu ràng buộc vòng đời kết nối/transaction |
-| `String` với `@Lob` | Toàn bộ nội dung ký tự | Dễ thao tác; thường vật thể hóa thành String |
-| `char[]` | Nội dung ký tự dưới dạng mảng | Có thể dùng với mapping ký tự; phải xét tương thích |
-| `java.sql.Clob` | Giao diện JDBC với dữ liệu ký tự lớn | Có thể đọc bằng character stream/locator, phụ thuộc driver |
+| `byte[]` | Full binary data in a Java array | Easy to use; typically materialized completely on the heap |
+| `Byte[]` | Wrapper byte array | High overhead, support/efficiency provider-dependent; generally avoided for large files |
+| `java.sql.Blob` | JDBC interface for large binary data | Can use streams/locators per driver, bound to connection/transaction lifetime |
+| `String` with `@Lob` | Full character content | Easy to manipulate; typically materialized as a String |
+| `char[]` | Character content as an array | Usable with character mapping; compatibility must be verified |
+| `java.sql.Clob` | JDBC interface for large character data | Can be read via character streams/locators, driver-dependent |
 
-### 9.1. Mảng byte dễ viết nhưng không tự streaming
+### 9.1. Byte Arrays Are Easy to Write Yet Do Not Stream Automatically
 
-Ví dụ:
+Example:
 
 ```java
 @Lob
 private byte[] payload;
 ```
 
-Đọc `payload` nghĩa là ứng dụng nhận một mảng chứa dữ liệu. Nếu file dài 100 MiB, mảng tiêu tốn khoảng 100 MiB bộ nhớ cho chính dữ liệu, chưa kể buffer của JDBC, ORM, serialization và các bản copy trung gian.
+Reading `payload` means the application receives an array holding the data. If a file is 100 MiB, the array consumes roughly 100 MiB of memory for the payload alone, excluding JDBC, ORM, serialization buffers, and intermediate copies.
 
-`@Lob` **không tự biến `byte[]` thành một luồng `InputStream`** và không tự loại bỏ nhu cầu đủ heap.
+`@Lob` **does not turn `byte[]` into an `InputStream`** and does not eliminate heap requirements.
 
-### 9.2. `Blob` và `Clob` có thể cung cấp giao diện dạng luồng
+### 9.2. `Blob` and `Clob` Can Expose Streaming Interfaces
 
-JDBC định nghĩa:
+JDBC defines:
 
 ```java
 import java.sql.Blob;
 import java.sql.Clob;
 ```
 
-Một entity có thể ánh xạ một property dạng:
+An entity can map properties as:
 
 ```java
 @Lob
@@ -702,89 +702,89 @@ private Blob fileContent;
 private Clob textContent;
 ```
 
-Các API tương ứng bao gồm:
+Corresponding APIs include:
 
 ```java
 try (java.io.InputStream stream =
          blob.getBinaryStream()) {
-    // Đọc từng phần từ stream theo cơ chế driver.
+    // Read chunks from stream per driver mechanism.
 }
 
 try (java.io.Reader reader =
          clob.getCharacterStream()) {
-    // Đọc từng phần ký tự từ reader.
+    // Read character chunks from reader.
 }
 ```
 
-Tuy nhiên, đây là **khả năng của JDBC interface**, không phải cam kết rằng mọi provider/database đều stream thực sự từ đĩa đến client mà không đệm trong bộ nhớ.
+However, this is a **JDBC interface capability**, not a guarantee that every provider/database truly streams directly from disk to client without memory buffering.
 
-Cần lưu ý:
+Keep in mind:
 
-- Locator hoặc stream có thể chỉ hoạt động khi JDBC connection và transaction cần thiết vẫn còn mở.
-- Driver có thể đọc trước hoặc buffer dữ liệu.
-- Cách tạo `Blob`/`Clob` và gán vào entity có thể phụ thuộc provider. JDBC có `Connection.createBlob()`/`createClob()`, nhưng đưa locator này vào JPA entity không phải một giải pháp streaming portable cho mọi hệ quản trị.
-- `Blob`/`Clob` có phương thức `free()` để giải phóng tài nguyên theo hợp đồng JDBC; việc ai sở hữu và khi nào giải phóng locator do ORM cấp cần phù hợp cơ chế của provider.
-- Việc truyền trực tiếp một stream phản hồi HTTP sau khi transaction đã đóng có thể làm stream không còn đọc được.
+- Locators or streams may only function while the underlying JDBC connection and transaction remain open.
+- Drivers may prefetch or buffer data.
+- How `Blob`/`Clob` instances are created and assigned to entities can be provider-dependent. JDBC offers `Connection.createBlob()`/`createClob()`, yet passing such locators into JPA entities is not a portable streaming solution across all DBMSs.
+- `Blob`/`Clob` provide `free()` to release resources per JDBC contract; who owns and when to free ORM-provided locators must follow provider rules.
+- Passing a stream directly to an HTTP response after the transaction has closed may leave the stream unreadable.
 
-Với file lớn và yêu cầu streaming chặt chẽ, cần cân nhắc driver/JDBC API phù hợp, quản lý transaction rõ ràng hoặc dùng object storage chuyên dụng.
+For large files with strict streaming requirements, consider appropriate driver/JDBC APIs, explicit transaction management, or dedicated object storage.
 
-## 10. Mỗi thao tác với LOB có ảnh hưởng gì đến transaction?
+## 10. How Do LOB Operations Affect Transactions?
 
-### 10.1. Lưu và cập nhật
+### 10.1. Saving and Updating
 
-Khi persist một entity có `@Lob`, nội dung LOB tham gia quá trình ghi vào database trong transaction. Một số database dùng các thao tác nội bộ riêng cho large object hoặc locator; điều đó có thể ảnh hưởng cách rollback, isolation và resource cleanup.
+When persisting an entity with `@Lob`, LOB content participates in the database write inside the transaction. Some databases use distinct internal operations for large objects or locators; this can affect rollback behavior, isolation, and resource cleanup.
 
-Nếu một tài liệu được thay bằng phiên bản mới:
+If a document is replaced by a new version:
 
 ```java
 DocumentAttachment attachment =
     entityManager.find(DocumentAttachment.class, id);
 
-// Cần thiết kế phương thức thay nội dung trong entity
-// nếu nghiệp vụ cho phép cập nhật file.
+// Design a content replacement method on the entity
+// if business rules allow updating files.
 ```
 
-Ứng dụng cần cân nhắc đây là **cập nhật tài liệu hiện hữu** hay **tạo một phiên bản mới**, vì dữ liệu file thường khó hợp nhất khi hai người sửa đồng thời. `@Version` giúp phát hiện ghi đè cạnh tranh theo mapping JPA nếu dùng đúng.
+The application must decide whether this is **updating an existing document** or **creating a new version**, since file payloads are difficult to merge when two users edit concurrently. `@Version` helps detect concurrent overwrites under JPA mapping when used properly.
 
-### 10.2. Chỉ gọi `flush()` chưa đủ
+### 10.2. Calling `flush()` Alone Is Not Enough
 
 ```java
 entityManager.persist(attachment);
 entityManager.flush();
 ```
 
-Sau `flush()`, JDBC/DB có thể đã nhận lệnh ghi, nhưng transaction vẫn có thể rollback. Một client bên ngoài chưa chắc thấy nội dung file trước commit.
+After `flush()`, JDBC/DB may have received the write command, yet the transaction can still roll back. An external client may not see the file content before commit.
 
-Với file đặt trong object storage còn metadata nằm ở database, không có transaction phân tán tự động chỉ nhờ JPA. Cần thiết kế cách xử lý thất bại giữa hai hệ thống, ví dụ dùng khóa lưu trữ tạm, trạng thái pending, retry và cleanup theo quy trình của ứng dụng.
+When files reside in object storage while metadata sits in the database, JPA provides no automatic distributed transaction across both. Failure handling between the two systems must be designed explicitly—for example using temporary storage keys, pending states, retries, and cleanup per application workflows.
 
-### 10.3. Đọc nội dung và lifetime của persistence context
+### 10.3. Reading Content and Persistence Context Lifetime
 
-Khi đọc một thuộc tính LOB lazily hoặc dùng locator `Blob`/`Clob`, truy cập dữ liệu sau khi kết thúc transaction/session có thể lỗi hoặc làm ứng dụng phụ thuộc vào tính năng không portable.
+When reading a LOB attribute lazily or using `Blob`/`Clob` locators, accessing data after the transaction/session ends can fail or tie the application to non-portable features.
 
-Vì vậy tầng service nên kiểm soát rõ thời điểm đọc nội dung và truyền dữ liệu tới nơi tiêu thụ, tránh trả về một entity có lazy LOB rồi để tầng presentation vô tình tải dữ liệu khi context đã đóng.
+Therefore, the service layer should explicitly control when content is read and transferred to the consumer, avoiding returning an entity with a lazy LOB and letting the presentation layer accidentally trigger loading after the context has closed.
 
-## 11. Quyết định lưu LOB trong database hay lưu ngoài
+## 11. Deciding Between Database LOBs and External Storage
 
-Không phải hệ thống nào cũng nên đặt file trong database. Lựa chọn còn tùy kích thước, lưu lượng, backup, truy cập theo range và yêu cầu nhất quán.
+Not every system should put files inside the database. The decision depends on size, throughput, backups, range requests, and consistency needs.
 
-| Tiêu chí | LOB trong relational database | File/object storage, database chỉ lưu metadata |
+| Criterion | LOB in Relational Database | File/Object Storage, DB Holds Metadata Only |
 |---|---|---|
-| **Tính nhất quán dữ liệu** | Metadata và content có thể nằm trong cùng transaction DB | Cần phối hợp trạng thái giữa database và storage |
-| **Quản lý truy cập** | Có thể gắn quyền với truy vấn DB | Cần chính sách bucket/object, URL ký số, quyền ứng dụng |
-| **Backup/restore** | File tăng dung lượng backup và thời gian restore DB | Có cơ chế sao lưu/lifecycle riêng cho object |
-| **Khả năng mở rộng lưu lượng tải file** | Tốn I/O và kết nối database | Dịch vụ lưu trữ/CDN có thể phù hợp hơn |
-| **Tìm kiếm theo metadata** | Thuận tiện qua bảng quan hệ | Vẫn thuận tiện nếu metadata ở DB |
-| **Dung lượng file lớn** | Có thể làm tăng áp lực transaction, cache, WAL/redo/log | Thường thuận lợi hơn cho file lớn và streaming |
-| **Triển khai ứng dụng nhỏ** | Đơn giản hơn vì ít hệ thống phụ trợ | Thêm thành phần quản lý storage |
-| **Bảo trì/lifecycle** | DBA quản cả metadata và content | Cần xử lý object mồ côi và database reference lỗi |
+| **Data consistency** | Metadata and content can share the same DB transaction | Must coordinate state between database and storage |
+| **Access control** | Can tie permissions to DB queries | Requires bucket/object policies, signed URLs, application auth |
+| **Backup/restore** | Files increase DB backup size and restore duration | Dedicated backup/lifecycle policies for objects |
+| **Download traffic scalability** | Consumes DB I/O and connections | Storage services/CDNs may scale better |
+| **Metadata search** | Convenient via relational tables | Still convenient with metadata in DB |
+| **Large file sizes** | Can pressure transactions, caches, WAL/redo logs | Generally better suited for large files and streaming |
+| **Small application deployment** | Simpler due to fewer auxiliary systems | Adds a storage management component |
+| **Maintenance/lifecycle** | DBAs manage both metadata and content | Must handle orphaned objects and dangling DB references |
 
-**Thường cân nhắc lưu LOB trong DB khi** tệp không quá lớn, số lượng và lưu lượng có kiểm soát, yêu cầu transaction chung cao hoặc quy trình backup/restore gắn với dữ liệu nghiệp vụ.
+**Consider DB LOBs when** files are moderate in size, volume and traffic are controlled, strict transactional atomicity is critical, or backup/restore naturally binds to business data.
 
-**Thường cân nhắc object storage khi** có nhiều ảnh/video/tệp lớn, cần streaming/download số lượng lớn, cần CDN, versioning/lifecycle riêng hoặc chi phí mở rộng dung lượng DB trở nên đáng kể.
+**Consider object storage when** handling many images/videos/large files, heavy streaming/download traffic, CDN needs, independent versioning/lifecycle rules, or when DB storage expansion costs become significant.
 
-### 11.1. Mô hình lưu metadata trong JPA, content ở object storage
+### 11.1. Model Storing Metadata in JPA and Content in Object Storage
 
-Một phương án:
+One approach:
 
 ```text
 Entity DocumentMetadata
@@ -800,7 +800,7 @@ Entity DocumentMetadata
                              [file bytes]
 ```
 
-Entity khi đó có thể chỉ chứa:
+The entity can then hold only:
 
 ```java
 @Entity
@@ -823,56 +823,56 @@ public class DocumentMetadata {
 }
 ```
 
-Ở mô hình này, `storageKey` là tham chiếu tới object bên ngoài, **không phải `@Lob`**. Việc tải nội dung do client SDK/storage adapter đảm nhiệm. Dữ liệu metadata vẫn được JPA quản lý, nhưng file không nằm trong một cột SQL.
+In this model, `storageKey` is a reference to an external object, **not `@Lob`**. Loading content is handled by a client SDK/storage adapter. Metadata remains managed by JPA, while files do not reside inside a SQL column.
 
-## 12. Bảo mật và vận hành dữ liệu lớn
+## 12. Security and Operations for Large Data
 
-Khi dùng `@Lob` cho file từ người dùng, cần xem đây là nội dung có thể không đáng tin cậy.
+When using `@Lob` for user-supplied files, treat the payload as potentially untrusted content.
 
-### 12.1. Xác thực loại và kích thước
+### 12.1. Type and Size Validation
 
-- Giới hạn kích thước request/tệp ở tầng HTTP trước khi vật thể hóa thành `byte[]`.
-- Xác thực định dạng thực tế khi cần; phần mở rộng và `Content-Type` do client cung cấp chỉ là thông tin đầu vào.
-- Với hệ thống cần tiếp nhận tệp không tin cậy, cân nhắc quy trình quét mã độc phù hợp.
-- Quy định loại tệp được phép và ngăn thực thi nội dung tải lên như mã ứng dụng.
-- Không dùng tên gốc do người dùng gửi làm đường dẫn filesystem khi chưa chuẩn hóa/kiểm tra.
+- Limit request/file sizes at the HTTP layer before materializing into `byte[]`.
+- Verify actual file formats when needed; client-supplied extensions and `Content-Type` headers are merely unverified inputs.
+- For systems accepting untrusted uploads, consider appropriate malware scanning workflows.
+- Restrict allowed file types and prevent uploaded content from executing as application code.
+- Never use client-supplied original filenames directly as filesystem paths without sanitization/validation.
 
-### 12.2. Tránh lộ nội dung qua log và JSON
+### 12.2. Avoid Content Exposure in Logs and JSON
 
-Không nên viết:
+Avoid writing:
 
 ```java
-// Không nên với nội dung lớn/nhạy cảm:
+// Avoid with large/sensitive content:
 log.info("attachment={}", attachment);
 ```
 
-Nếu `toString()` đưa toàn bộ `byte[]`/String CLOB vào log, ứng dụng có thể lộ dữ liệu và tạo log khổng lồ. DTO metadata nên chỉ gồm ID, tên, loại, kích thước và thông tin được phép công bố.
+If `toString()` includes the full `byte[]`/CLOB String in logs, the application risks leaking data and generating massive logs. Metadata DTOs should expose only ID, name, type, size, and intentionally public fields.
 
-Với CLOB chứa HTML người dùng soạn, lưu trữ dưới dạng CLOB **không đồng nghĩa** HTML an toàn để hiển thị. Cần chống XSS khi render; sanitize hay escape theo ngữ cảnh sử dụng.
+For CLOBs storing user-authored HTML, storing as CLOB **does not make HTML safe to render**. Prevent XSS when rendering by sanitizing or escaping appropriately for the output context.
 
-### 12.3. Kiểm soát quyền và vòng đời
+### 12.3. Access Control and Lifecycle
 
-- API download phải kiểm tra người dùng có quyền trên **tài liệu cụ thể** hay không.
-- Quyền đọc metadata và quyền tải nội dung có thể khác nhau.
-- Xác định chính sách giữ, xóa, sao lưu và phục hồi tài liệu.
-- Nội dung nhạy cảm có thể cần mã hóa ở rest và in transit; `@Lob` không cung cấp mã hóa tự động.
-- Nếu lưu hash SHA-256 để kiểm tra integrity hoặc nhận diện trùng lặp, hash nên nằm ở cột metadata riêng; không xem hash là cơ chế chống giả mạo hay xác thực quyền truy cập.
+- Download APIs must check whether the user is authorized for the **specific document**.
+- Permissions to read metadata and permissions to download content may differ.
+- Define retention, deletion, backup, and recovery policies for documents.
+- Sensitive content may require encryption at rest and in transit; `@Lob` does not encrypt automatically.
+- If storing a SHA-256 hash for integrity checking or deduplication, place the hash in a separate metadata column; do not treat hashes as tamper-proofing or access authentication.
 
-## 13. Tối ưu hiệu năng khi làm việc với LOB
+## 13. Performance Optimization When Working with LOBs
 
-### 13.1. Không tải toàn bộ file khi chỉ cần danh sách
+### 13.1. Do Not Load Whole Files When Only a Listing Is Needed
 
-Một danh sách tài liệu thông thường chỉ cần:
+A typical document listing only needs:
 
 ```text
 id | fileName | mediaType | sizeBytes | createdAt
 ```
 
-Hãy dùng projection/DTO hoặc bảng metadata riêng. Tránh `SELECT *` khi bảng chứa cột LOB lớn nếu cơ sở dữ liệu và driver khiến LOB bị tải kèm.
+Use projections/DTOs or a separate metadata table. Avoid `SELECT *` on tables with large LOB columns if the database and driver cause LOBs to be fetched alongside.
 
-### 13.2. Chú ý số bản sao bộ nhớ
+### 13.2. Watch Memory Copy Counts
 
-Luồng xử lý có thể vô tình tạo nhiều bản copy:
+Processing pipelines can inadvertently create multiple copies:
 
 ```text
 HTTP upload buffer
@@ -890,89 +890,89 @@ JDBC buffer
 Database
 ```
 
-Một file 50 MiB có thể chiếm hơn 50 MiB trong process vì có nhiều buffer và đối tượng trung gian. Nếu số request đồng thời cao, áp lực heap/GC tăng rất nhanh. Không dùng `@Lob` như bảo đảm rằng chỉ có một bản sao trong RAM.
+A 50 MiB file can consume well over 50 MiB in the process due to intermediate buffers and objects. Under high concurrency, heap/GC pressure rises rapidly. Do not treat `@Lob` as ensuring only a single copy exists in RAM.
 
-### 13.3. Truy cập dữ liệu lớn theo đợt và giới hạn phân trang
+### 13.3. Batch Access and Pagination
 
-Nếu cần duyệt nhiều tài liệu, phân trang theo metadata và xử lý có kiểm soát. Không dùng `findAll()` để lấy hàng chục nghìn entity chứa LOB rồi lặp serialize chúng.
+When iterating over many documents, paginate by metadata and process under control. Do not call `findAll()` to fetch tens of thousands of LOB-containing entities and loop over them for serialization.
 
-### 13.4. Đánh chỉ mục metadata, không giả định index toàn bộ LOB
+### 13.4. Index Metadata, Do Not Assume Full-LOB Indexing
 
-Các truy vấn phổ biến như tìm theo người sở hữu, trạng thái, ngày tạo, MIME hoặc checksum nên có cột và index thích hợp. Việc tìm trong nội dung CLOB/BLOB có thể cần full-text index, expression index, search engine hoặc cơ chế DB riêng, không mặc định có nhờ `@Lob`.
+Common queries such as filtering by owner, status, creation date, MIME type, or checksum should have dedicated columns and indexes. Searching inside CLOB/BLOB contents may require full-text indexes, expression indexes, search engines, or DB-specific features, which `@Lob` does not provide by default.
 
-### 13.5. Chú ý backup và replication
+### 13.5. Account for Backups and Replication
 
-LOB tăng kích thước database, log ghi (WAL/redo), replication traffic và thời gian backup/restore. Cần đánh giá theo lưu lượng thực tế, retention và khả năng phục hồi, nhất là khi tài liệu thường xuyên được sửa toàn bộ.
+LOBs increase database size, write logs (WAL/redo), replication traffic, and backup/restore durations. Evaluate according to actual throughput, retention, and recovery objectives, especially if documents undergo frequent full rewrites.
 
-## 14. Các lỗi phổ biến với `@Lob`
+## 14. Common Pitfalls with `@Lob`
 
-### 14.1. “`@Lob` chắc chắn tạo cột `BLOB` trên mọi database”
+### 14.1. "`@Lob` Definitely Creates a `BLOB` Column on Every Database"
 
-**Sai.** JPA diễn đạt ngữ nghĩa LOB. Provider và dialect chọn kiểu JDBC/SQL phù hợp; database khác nhau có kiểu và cơ chế riêng. Với PostgreSQL, còn phải phân biệt `bytea` và large object API theo mapping sử dụng.
+**False.** JPA expresses LOB semantics. The provider and dialect choose suitable JDBC/SQL types; different databases have their own types and mechanisms. With PostgreSQL, you must also distinguish `bytea` from the large object API depending on the mapping used.
 
-### 14.2. “Đã có `@Lob` thì không cần giới hạn upload”
+### 14.2. "With `@Lob`, Upload Limits Are No Longer Needed"
 
-**Sai.** Dung lượng tối đa nghiệp vụ, network request, heap và giới hạn database là những vấn đề riêng. Một request quá lớn vẫn có thể gây out-of-memory hoặc làm cạn tài nguyên.
+**False.** Maximum business file size, network request caps, heap limits, and database limits are separate concerns. Oversized requests can still trigger out-of-memory errors or exhaust resources.
 
-### 14.3. “`@Basic(fetch = LAZY)` luôn giúp tránh đọc BLOB”
+### 14.3. "`@Basic(fetch = LAZY)` Always Avoids Reading the BLOB"
 
-**Sai.** Đây là hint cho basic attribute. Một số provider/cấu hình vẫn tải cùng entity. Projection metadata và mô hình bảng tách riêng là những cách diễn đạt chiến lược đọc rõ ràng hơn.
+**False.** It is a hint for basic attributes. Some providers/configurations still load it eagerly with the entity. Metadata projections and split-table designs express read strategies much more reliably.
 
-### 14.4. “Có BLOB thì luôn stream được”
+### 14.4. "BLOBs Always Stream"
 
-**Sai.** `@Lob byte[]` thường đòi hỏi toàn bộ mảng. Giao diện JDBC `Blob` có API stream, nhưng hiệu quả streaming và thời gian sống locator còn phụ thuộc driver/provider/transaction.
+**False.** `@Lob byte[]` typically requires the whole array. JDBC `Blob` exposes streaming APIs, yet actual streaming efficiency and locator lifetimes still depend on the driver/provider/transaction.
 
-### 14.5. “Đổi `byte[]` thành `String` là tương đương”
+### 14.5. "Switching `byte[]` to `String` Is Equivalent"
 
-**Sai.** `byte[]` mô tả dữ liệu nhị phân; `String` mô tả văn bản Unicode. Chuyển tùy tiện có thể làm mất byte và thay đổi ngữ nghĩa. Nếu dữ liệu thực sự là văn bản, phải biết charset; nếu là file nhị phân, giữ dưới dạng byte.
+**False.** `byte[]` describes binary data; `String` describes Unicode text. Arbitrary conversion can corrupt bytes and alter semantics. If data is truly text, know its charset; if it is a binary file, keep it as bytes.
 
-### 14.6. “Đổi `@Lob` qua `@Column(length = 1000000)` không ảnh hưởng schema”
+### 14.6. "Changing `@Lob` to `@Column(length = 1000000)` Does Not Affect Schema"
 
-**Sai.** Mapping thường và LOB có thể dùng kiểu JDBC/SQL khác nhau, cách lưu trữ và ràng buộc khác nhau. Thay đổi mapping trên hệ thống đang có dữ liệu cần một kế hoạch migration rõ ràng.
+**False.** Regular mappings and LOB mappings can use different JDBC/SQL types, storage formats, and constraints. Changing mappings on a system with existing data requires an explicit migration plan.
 
-### 14.7. “Có `@Lob` là dữ liệu được nén và mã hóa”
+### 14.7. "`@Lob` Automatically Compresses and Encrypts Data"
 
-**Sai.** JPA không tự nén hoặc mã hóa file. Database có thể có tính năng riêng, nhưng không được suy ra chỉ từ annotation.
+**False.** JPA does not compress or encrypt files. Databases may offer separate features, but they cannot be inferred from the annotation alone.
 
-### 14.8. “Một Java entity chứa LOB nên được trả trực tiếp qua JSON”
+### 14.8. "A Java Entity Containing a LOB Should Be Returned Directly as JSON"
 
-**Không nên giả định phù hợp.** Serializer có thể đọc thuộc tính lazy, encode byte thành Base64 và đưa cả file vào JSON; điều này ảnh hưởng hiệu năng và hợp đồng API. Nên dùng DTO metadata và endpoint download có kiểm soát.
+**Do not assume this is suitable.** Serializers may trigger lazy attributes, encode bytes to Base64, and embed the whole file into JSON; this hurts performance and API contracts. Prefer metadata DTOs and controlled download endpoints.
 
-### 14.9. “Có thể dùng LOB locator sau khi đóng mọi connection”
+### 14.9. "LOB Locators Can Be Used After All Connections Close"
 
-**Không bảo đảm.** Nhiều driver yêu cầu transaction/connection còn hiệu lực khi đọc `Blob`/`Clob`. Không để API trả stream phụ thuộc connection đã đóng.
+**Not guaranteed.** Many drivers require an active transaction/connection when reading `Blob`/`Clob`. Do not have APIs return streams tied to closed connections.
 
-### 14.10. “`@Column(length)` đảm bảo giới hạn byte tệp”
+### 14.10. "`@Column(length)` Enforces File Byte Limits"
 
-**Sai.** Độ dài cột và số byte của file không đồng nhất. Validation phải làm ở tầng request/service; ràng buộc database tùy kiểu cột và dialect.
+**False.** Column length and file byte count are not uniform. Validation belongs at the request/service layer; database enforcement depends on column type and dialect.
 
-## 15. Bài tập thực hành có hướng dẫn
+## 15. Guided Practice Exercises
 
-### Bài 1: Chọn kiểu Java và annotation
+### Exercise 1: Choosing Java Types and Annotations
 
-Hệ thống lưu: (a) ảnh PNG, (b) mô tả 120 ký tự, (c) nội dung bài viết dài, (d) checksum SHA-256 gồm 32 byte.
+A system stores: (a) PNG images, (b) 120-character descriptions, (c) long article bodies, (d) 32-byte SHA-256 checksums.
 
-Đề xuất:
+Suggestions:
 
-| Dữ liệu | Mapping gợi ý | Vì sao |
+| Data | Suggested Mapping | Reason |
 |---|---|---|
-| Ảnh PNG | `@Lob byte[]` hoặc storage ngoài | Dữ liệu nhị phân lớn, không phải văn bản |
-| Mô tả 120 ký tự | `@Column(length = 120) String` | Chuỗi ngắn thông thường |
-| Bài viết dài | `@Lob String` | Văn bản ký tự dài |
-| SHA-256 (32 byte) | `byte[]` ở cột binary phù hợp | Dung lượng nhỏ, không nhất thiết dùng LOB |
+| PNG image | `@Lob byte[]` or external storage | Large binary data, not text |
+| 120-char description | `@Column(length = 120) String` | Ordinary short string |
+| Long article | `@Lob String` | Long character text |
+| SHA-256 (32 bytes) | `byte[]` in appropriate binary column | Small size, LOB unnecessary |
 
-Lưu ý rằng kích thước ảnh thực tế và tần suất tải file có thể khiến object storage phù hợp hơn việc lưu BLOB.
+Note that actual image sizes and download frequency may make object storage a better fit than BLOBs.
 
-### Bài 2: Phát hiện nguy cơ khi lấy danh sách
+### Exercise 2: Identifying Risk in List Queries
 
-Cho mapping:
+Given mapping:
 
 ```java
 @Lob
 private byte[] content;
 ```
 
-Service đang làm:
+The service runs:
 
 ```java
 List<DocumentAttachment> attachments =
@@ -984,53 +984,53 @@ List<DocumentAttachment> attachments =
 return attachments;
 ```
 
-**Vấn đề:** trả các entity đầy đủ có thể tải dữ liệu nhị phân lớn và để JSON serializer truy cập chúng; không kiểm soát rõ nội dung được gửi.
+**Issue:** returning full entities may load large binary payloads and let JSON serializers access them; sent content is poorly controlled.
 
-**Hướng xử lý:** tạo một DTO metadata chỉ chứa `id`, `fileName`, `mediaType`, `sizeBytes` và `createdAt`, lấy bằng projection như mục 8.2; chỉ đọc content khi có request download cụ thể và đã kiểm tra quyền.
+**Resolution:** create a metadata DTO containing only `id`, `fileName`, `mediaType`, `sizeBytes`, and `createdAt`, fetched via projection as in section 8.2; read content only on specific authorized download requests.
 
-### Bài 3: Đọc schema có kiểu khác mong đợi
+### Exercise 3: Dealing with Unexpected Schema Types
 
-Trong môi trường A, mapping `@Lob byte[]` hoạt động với cột BLOB. Khi chuyển sang PostgreSQL, migration tạo cột `bytea` nhưng Hibernate lại tìm mapping theo cơ chế large object khác.
+In environment A, `@Lob byte[]` worked with a BLOB column. After moving to PostgreSQL, migrations created a `bytea` column, yet Hibernate looks for a different large-object mapping mechanism.
 
-**Câu hỏi:** Có nên đổi ngay tên cột thành `BLOB`?
+**Question:** Should you immediately rename the column type to `BLOB`?
 
-**Hướng xử lý:** kiểm tra phiên bản Hibernate/JPA, dialect, JDBC type thực tế và migration/schema hiện tại. Chọn mapping phù hợp với kiểu cột mong muốn của PostgreSQL; có thể cần cấu hình kiểu JDBC chuyên biệt cho provider. Không giả định cùng annotation có cùng DDL trên mọi DB.
+**Resolution:** check the Hibernate/JPA version, dialect, actual JDBC type, and current migration/schema. Choose a mapping matching the desired PostgreSQL column type; provider-specific JDBC type configuration may be needed. Do not assume identical annotations produce identical DDL across every DB.
 
-### Bài 4: So sánh bộ nhớ khi đọc tệp
+### Exercise 4: Comparing Memory Usage When Reading Files
 
-Hệ thống có 200 file PDF, mỗi file 8 MiB. Nếu tải toàn bộ vào `byte[]` cùng lúc:
+A system has 200 PDF files, 8 MiB each. Loading all into `byte[]` simultaneously:
 
 ```text
-200 × 8 MiB = 1.600 MiB dữ liệu thô
+200 × 8 MiB = 1,600 MiB raw data
 ```
 
-Đây mới là kích thước mảng dữ liệu, chưa kể overhead và copy. **Hướng xử lý:** truy vấn metadata, phân trang, tải file theo yêu cầu, hoặc đổi sang lưu trữ/streaming phù hợp quy mô.
+That is merely the raw array size, before overhead and copies. **Resolution:** query metadata, paginate, load files on demand, or move to storage/streaming suited to the scale.
 
-### Bài 5: Xử lý hai người cập nhật CLOB
+### Exercise 5: Handling Two Users Updating a CLOB
 
-Hai người cùng sửa nội dung `Article.body`. Người A lưu trước; người B lưu bản cũ sau đó.
+Two users edit `Article.body` concurrently. User A saves first; user B saves an older version afterward.
 
-**Hướng xử lý:** dùng `@Version` để phát hiện optimistic locking conflict, yêu cầu người B xử lý xung đột, tải lại hoặc tạo phiên bản tài liệu mới theo nghiệp vụ. CLOB không tự giải quyết xung đột đồng thời.
+**Resolution:** use `@Version` to detect optimistic locking conflicts, prompt user B to resolve the conflict, reload, or create a new document version per business rules. CLOBs do not solve concurrent conflicts on their own.
 
-### Bài 6: Phân biệt CLOB với lưu JSON có cấu trúc
+### Exercise 6: Distinguishing CLOB from Structured JSON Storage
 
-Ứng dụng lưu JSON dài dưới dạng `@Lob String` nhưng thường xuyên truy vấn theo trường `$.customerId` bên trong JSON.
+An application stores large JSON as `@Lob String`, yet frequently queries by the `$.customerId` field inside the JSON.
 
-**Hướng xử lý:** Nếu cần truy vấn cấu trúc, cân nhắc kiểu JSON native hoặc tách dữ liệu cần index thành cột quan hệ tùy database/provider. `@Lob String` đơn thuần chỉ mô tả văn bản lớn và không tự cung cấp JSON index hay validation nội dung JSON.
+**Resolution:** If structured querying is needed, consider native JSON types or extract indexed data into relational columns depending on database/provider. Plain `@Lob String` merely models large text and provides neither JSON indexing nor JSON content validation.
 
-## 16. Ghi nhớ khi sử dụng `@Lob`
+## 16. Checklist When Using `@Lob`
 
-| Câu hỏi thiết kế | Điều cần xác định |
+| Design Question | What to Determine |
 |---|---|
-| Dữ liệu là byte hay văn bản? | `byte[]`/`Blob` cho binary; `String`/`Clob` cho text |
-| Có cần LOB không? | Kích thước, tần suất truy cập, mục đích lưu trữ |
-| Database đích là gì? | Dialect, JDBC driver, kiểu SQL thực tế và migration |
-| Có dùng lazy loading? | `@Basic(fetch = LAZY)` chỉ là hint; kiểm soát projection |
-| Tệp có thể rất lớn? | Tránh vật thể hóa `byte[]` quá lớn; cân nhắc streaming/storage ngoài |
-| Danh sách có cần nội dung file? | Thường chỉ lấy metadata; nội dung qua request riêng |
-| Đầu vào có đáng tin? | Validation size/type, quyền truy cập, xử lý an toàn |
-| Giao dịch có bao trùm content không? | DB LOB và transaction; object storage cần điều phối riêng |
-| Có nhiều người sửa cùng tài liệu? | Versioning/optimistic locking và quy tắc xử lý xung đột |
-| Cần tìm kiếm bên trong nội dung? | Chọn cơ chế full-text/index riêng; `@Lob` không đủ |
+| Is data binary or text? | `byte[]`/`Blob` for binary; `String`/`Clob` for text |
+| Is LOB needed? | Size, access frequency, storage purpose |
+| What is the target database? | Dialect, JDBC driver, actual SQL type, and migrations |
+| Using lazy loading? | `@Basic(fetch = LAZY)` is only a hint; control with projections |
+| Can files be very large? | Avoid materializing oversized `byte[]`; consider streaming/external storage |
+| Do listings need file content? | Usually fetch metadata only; content via separate request |
+| Is input trustworthy? | Size/type validation, access permissions, safe handling |
+| Should transactions cover content? | DB LOBs and transactions; object storage needs separate coordination |
+| Do multiple users edit the same document? | Versioning/optimistic locking and conflict resolution rules |
+| Is searching inside content required? | Choose dedicated full-text/indexing; `@Lob` is insufficient |
 
-**Kết luận:** `@Lob` là công cụ mô tả **một thuộc tính persistent chứa dữ liệu lớn** trong JPA. `@Lob byte[]` phù hợp với nội dung nhị phân; `@Lob String` phù hợp với văn bản dài. Tuy nhiên, annotation chỉ là một phần của thiết kế: loại cột SQL do database/provider quyết định, tải lazy không luôn được bảo đảm và chiến lược lưu trữ ảnh hưởng trực tiếp đến bộ nhớ, truy vấn, transaction, backup và API. Khi dữ liệu lớn, hãy xác định rõ **cần lưu gì, tải lúc nào, giới hạn bao nhiêu và ai có quyền truy cập** trước khi lựa chọn BLOB/CLOB trong database hoặc object storage bên ngoài.
+**Conclusion:** `@Lob` is the tool for describing **a persistent attribute holding large data** in JPA. `@Lob byte[]` fits binary content; `@Lob String` fits long text. Still, the annotation is only part of the design: SQL column types are decided by the database/provider, lazy loading is not always guaranteed, and storage strategy directly impacts memory, queries, transactions, backups, and APIs. When data is large, clearly establish **what to store, when to load, size limits, and access permissions** before choosing database BLOB/CLOB or external object storage.

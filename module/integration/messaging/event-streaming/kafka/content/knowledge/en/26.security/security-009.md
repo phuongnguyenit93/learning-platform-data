@@ -1,26 +1,26 @@
-# Listener nội bộ, listener bên ngoài và phân đoạn mạng
+# Internal Listeners, External Listeners, and Network Segmentation
 
-Kafka broker có thể phục vụ nhiều nhóm client trên các mạng khác nhau: ứng dụng chạy cùng private network, service ở Kubernetes, hệ thống đối tác qua VPN hoặc client từ mạng bên ngoài. Để kiểm soát đường kết nối, Kafka hỗ trợ nhiều listener trên cùng broker. Mỗi listener có thể dùng địa chỉ, cổng và security protocol riêng.
+A Kafka broker can serve multiple client groups across different networks: applications running in the same private network, services in Kubernetes, partner systems over a VPN, or clients from external networks. To control connection paths, Kafka supports multiple listeners on the same broker. Each listener can use its own address, port, and security protocol.
 
-Điểm dễ nhầm nhất là **địa chỉ broker lắng nghe** và **địa chỉ broker quảng bá cho client**. Client chỉ cần một bootstrap endpoint để bắt đầu, nhưng sau khi nhận metadata, nó sẽ kết nối trực tiếp tới các broker được metadata công bố. Vì vậy, listener và `advertised.listeners` phải phù hợp với từng vùng mạng. Một bootstrap endpoint truy cập được chưa đủ chứng minh client có thể sử dụng cluster.
+The easiest point to confuse is the **address the broker listens on** versus the **address the broker advertises to clients**. A client only needs a bootstrap endpoint to start, but once it receives metadata, it connects directly to the brokers advertised in metadata. Therefore, `listeners` and `advertised.listeners` must align with each network zone. Reaching the bootstrap endpoint alone does not prove clients can use the cluster.
 
-## 1. `listeners` và `advertised.listeners` khác nhau thế nào?
+## 1. How Do `listeners` and `advertised.listeners` Differ?
 
-Hai cấu hình có vai trò khác nhau:
+The two settings serve different roles:
 
-| Cấu hình | Vai trò | Ví dụ |
+| Setting | Role | Example |
 |---|---|---|
-| `listeners` | Địa chỉ và cổng mà broker bind socket để nhận kết nối | `INTERNAL://0.0.0.0:9092` |
-| `advertised.listeners` | Địa chỉ và cổng broker công bố trong metadata để client kết nối | `INTERNAL://broker-1.kafka.svc:9092` |
+| `listeners` | Address and port the broker binds a socket on to accept connections | `INTERNAL://0.0.0.0:9092` |
+| `advertised.listeners` | Address and port the broker publishes in metadata for clients to connect | `INTERNAL://broker-1.kafka.svc:9092` |
 
-`listeners` quyết định broker mở socket ở đâu. Có thể bind vào IP cụ thể hoặc `0.0.0.0` để lắng nghe trên mọi interface phù hợp. `advertised.listeners` phải là địa chỉ mà client trong network tương ứng thực sự truy cập được; không dùng `0.0.0.0` làm địa chỉ quảng bá.
+`listeners` determines where the broker opens its socket. You can bind to a specific IP or `0.0.0.0` to listen on all appropriate interfaces. `advertised.listeners` must be an address actually reachable by clients in the target network; never use `0.0.0.0` as an advertised address.
 
-Luồng kết nối Kafka diễn ra như sau:
+Kafka connection flow proceeds as follows:
 
-1. Client kết nối đến một địa chỉ trong `bootstrap.servers`.
-2. Broker bootstrap trả metadata về cluster, gồm broker ID và endpoint tương ứng với listener client đang sử dụng.
-3. Client kết nối trực tiếp tới broker được metadata chỉ định để gửi/đọc dữ liệu hoặc truy cập partition leader.
-4. Khi leader thay đổi, metadata mới có thể dẫn client đến broker khác.
+1. The client connects to an address in `bootstrap.servers`.
+2. The bootstrap broker returns cluster metadata, including broker IDs and endpoints matching the listener the client is using.
+3. The client connects directly to the broker indicated in metadata to send/read data or reach a partition leader.
+4. When leadership changes, updated metadata may direct the client to a different broker.
 
 ```mermaid
 sequenceDiagram
@@ -29,28 +29,28 @@ sequenceDiagram
     participant B2 as Partition leader
     C->>B1: Connect bootstrap endpoint
     B1-->>C: Metadata + advertised broker endpoints
-    C->>B2: Connect endpoint của leader
+    C->>B2: Connect leader endpoint
     B2-->>C: Produce / Fetch response
 ```
 
-Nếu client truy cập được bootstrap broker nhưng không truy cập được endpoint được quảng bá cho broker leader, request produce/consume vẫn thất bại. Đây là nguyên nhân phổ biến của lỗi timeout sau bước bootstrap.
+If the client can reach the bootstrap broker but cannot reach the advertised endpoint for the leader broker, produce/consume requests will still fail. This is a common cause of timeouts right after bootstrap.
 
-## 2. Tại sao cần listener nội bộ và listener bên ngoài?
+## 2. Why Separate Internal and External Listeners?
 
-Một cluster có thể phục vụ client từ nhiều vùng mạng:
+A cluster can serve clients across multiple network zones:
 
-- **Internal listener:** dành cho service trong cùng VPC, private subnet, Kubernetes hoặc mạng datacenter.
-- **External listener:** dành cho client nằm ngoài mạng broker, ví dụ ứng dụng đối tác qua VPN, client ở VPC khác hoặc hệ thống truy cập qua private endpoint.
-- **Inter-broker listener:** đường giao tiếp broker với broker, thường đặt trong private network.
-- **Controller listener:** đường giao tiếp giữa broker và KRaft controller, cũng như giữa các controller trong quorum.
+- **Internal listener:** for services within the same VPC, private subnet, Kubernetes cluster, or datacenter network.
+- **External listener:** for clients outside the broker network, such as partner apps over VPN, clients in another VPC, or systems connecting through private endpoints.
+- **Inter-broker listener:** broker-to-broker communication path, normally placed in a private network.
+- **Controller listener:** communication path between brokers and KRaft controllers, as well as among controllers in the quorum.
 
-“External” không nhất thiết có nghĩa là public Internet. Nó chỉ có nghĩa endpoint dành cho vùng mạng bên ngoài vùng broker nội bộ. Trong production, external access thường nên đi qua VPN, VPC peering, private link hoặc mạng riêng được kiểm soát. Nếu bắt buộc dùng Internet, cần giới hạn nguồn truy cập, TLS và xác thực mạnh.
+"External" does not necessarily mean the public Internet. It simply means an endpoint for a network zone outside the internal broker zone. In production, external access should typically traverse a VPN, VPC peering, PrivateLink, or a controlled private network. If Internet exposure is unavoidable, enforce strict source restrictions, TLS, and strong authentication.
 
-Ví dụ, ứng dụng nội bộ dùng `broker-1.kafka.svc:9092`, trong khi hệ thống đối tác dùng `broker-1.kafka.example.net:19094`. Cả hai endpoint có thể kết nối đến cùng broker nhưng đi qua listener, firewall rule và security policy khác nhau.
+For example, internal applications use `broker-1.kafka.svc:9092`, while partner systems use `broker-1.kafka.example.net:19094`. Both endpoints can terminate on the same broker yet pass through different listeners, firewall rules, and security policies.
 
-## 3. Cấu hình nhiều listener trên một broker KRaft
+## 3. Configuring Multiple Listeners on a KRaft Broker
 
-Ví dụ sau minh họa một node chạy cả broker và controller trong môi trường nhỏ. Cluster production thường nên tách broker và controller thành các role riêng khi cần cô lập tài nguyên và security boundary.
+The example below illustrates a node running both broker and controller roles in a small environment. Production clusters should generally separate broker and controller into dedicated roles when resource and security boundary isolation is needed.
 
 ```properties
 process.roles=broker,controller
@@ -66,26 +66,26 @@ inter.broker.listener.name=INTERNAL
 controller.listener.names=CONTROLLER
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- `INTERNAL` và `EXTERNAL` là tên listener do quản trị viên đặt; tên này không bắt buộc phải là `PLAINTEXT`, `SSL` hoặc `SASL_SSL`.
-- `listener.security.protocol.map` ánh xạ từng tên listener sang protocol Kafka hỗ trợ.
-- `inter.broker.listener.name=INTERNAL` chọn đường broker dùng để giao tiếp với nhau.
-- `controller.listener.names=CONTROLLER` xác định listener dùng cho KRaft controller traffic.
-- `CONTROLLER` không xuất hiện trong `advertised.listeners`, vì đây không phải endpoint cho producer/consumer ứng dụng.
-- `broker-1.kafka.example.net:19094` là endpoint bên ngoài mà client phải truy cập được. Ví dụ có thể dùng load balancer TCP ở cổng 19094 chuyển tiếp đến listener cổng 9094 của broker.
+- `INTERNAL` and `EXTERNAL` are administrator-defined listener names; names do not have to be `PLAINTEXT`, `SSL`, or `SASL_SSL`.
+- `listener.security.protocol.map` maps each listener name to a Kafka-supported protocol.
+- `inter.broker.listener.name=INTERNAL` selects the path brokers use to communicate with one another.
+- `controller.listener.names=CONTROLLER` specifies the listener used for KRaft controller traffic.
+- `CONTROLLER` does not appear in `advertised.listeners`, because it is not an endpoint for application producers/consumers.
+- `broker-1.kafka.example.net:19094` is the external endpoint clients must be able to reach. For instance, a TCP load balancer on port 19094 can forward to the broker's port 9094 listener.
 
-Mỗi broker cần quảng bá địa chỉ riêng của chính nó. Broker 2 phải quảng bá DNS/port của broker 2, broker 3 phải quảng bá DNS/port của broker 3. Không sao chép cùng một `advertised.listeners` host cho tất cả broker nếu endpoint đó không định tuyến chính xác đến node tương ứng.
+Each broker must advertise its own dedicated address. Broker 2 must advertise Broker 2's DNS/port, and Broker 3 must advertise Broker 3's DNS/port. Do not copy the same `advertised.listeners` host across all brokers unless that endpoint routes accurately to each corresponding node.
 
-`listeners` và `advertised.listeners` phải được thiết kế đồng bộ với DNS, NAT/load balancer và firewall. Nếu đổi cổng công khai, metadata phải trả về cổng công khai mà client dùng được, dù load balancer chuyển tiếp sang cổng nội bộ khác.
+`listeners` and `advertised.listeners` must be designed in sync with DNS, NAT/load balancers, and firewalls. If the public port changes, metadata must return the public port clients can reach, even if a load balancer forwards to a different internal port.
 
-## 4. Listener trong cluster KRaft có role tách riêng
+## 4. Listeners in KRaft Clusters with Separated Roles
 
-KRaft có hai mặt giao tiếp khác nhau: broker traffic và controller quorum traffic. Không nên coi controller listener là một listener client thứ ba.
+KRaft has two distinct communication planes: broker traffic and controller quorum traffic. Do not treat the controller listener as a third client listener.
 
-### Broker-only node
+### Broker-Only Node
 
-Broker-only node nhận kết nối client và giao tiếp với broker khác. Nó cần biết controller listener để liên lạc với quorum, nhưng không bind controller listener như một endpoint client:
+A broker-only node accepts client connections and communicates with peer brokers. It must know the controller listener to reach the quorum, without binding the controller listener as a client endpoint:
 
 ```properties
 process.roles=broker
@@ -100,9 +100,9 @@ controller.listener.names=CONTROLLER
 controller.quorum.voters=1@controller-1.internal:9093,2@controller-2.internal:9093,3@controller-3.internal:9093
 ```
 
-### Controller-only node
+### Controller-Only Node
 
-Controller-only node phục vụ quorum traffic. Không cấu hình listener ứng dụng hoặc quảng bá endpoint controller cho producer/consumer:
+A controller-only node serves quorum traffic. Do not configure application listeners or advertise controller endpoints to producers/consumers:
 
 ```properties
 process.roles=controller
@@ -115,13 +115,13 @@ controller.quorum.voters=1@controller-1.internal:9093,2@controller-2.internal:90
 listener.security.protocol.map=CONTROLLER:SSL
 ```
 
-Đây là các đoạn cấu hình minh họa cho static quorum. Khi dùng dynamic controller quorum hoặc cấu trúc triển khai khác, cần áp dụng đúng cấu hình quorum của phiên bản Kafka. Tất cả node phải thống nhất tên controller listener và protocol mapping cần thiết để giao tiếp.
+These snippets illustrate static quorum setups. When using a dynamic controller quorum or other deployment layouts, apply the exact quorum configuration for your Kafka version. All nodes must agree on the controller listener name and protocol mapping needed to communicate.
 
-Controller listener chỉ nên được mở giữa các broker/controller thuộc cluster. Chặn producer, consumer và hệ thống bên ngoài truy cập cổng này ở firewall/security group. Không đưa địa chỉ controller vào `bootstrap.servers` của ứng dụng nghiệp vụ.
+The controller listener should only be open among brokers/controllers belonging to the cluster. Block producers, consumers, and external systems from accessing this port at the firewall/security group. Never place controller addresses into `bootstrap.servers` of business applications.
 
-## 5. Thiết kế endpoint cho từng vùng mạng
+## 5. Designing Endpoints for Each Network Zone
 
-Một sơ đồ triển khai có thể chia thành các vùng:
+A deployment topology can be divided into zones:
 
 ```mermaid
 flowchart TB
@@ -160,56 +160,56 @@ flowchart TB
     C2 <--> C3
 ```
 
-Sơ đồ thể hiện các vùng logic. Trong triển khai thật, controller quorum traffic có thể đi qua network interface riêng; broker-to-broker và broker-to-controller cũng có thể dùng cùng private subnet nhưng vẫn cần rule và policy rõ ràng.
+The diagram shows logical zones. In real deployments, controller quorum traffic may traverse a dedicated network interface; broker-to-broker and broker-to-controller traffic may also share a private subnet while maintaining clear firewall rules and policies.
 
-### Ma trận kết nối tối thiểu
+### Minimal Connectivity Matrix
 
-| Nguồn | Đích | Cổng/listener | Quy tắc |
+| Source | Destination | Port/listener | Rules |
 |---|---|---|---|
-| Internal application | Broker | Internal listener | Chỉ mở từ subnet/service cần Kafka |
-| External/partner application | Broker qua VPN/private edge | External listener | Allowlist CIDR hoặc private endpoint; xác thực riêng |
-| Broker | Broker | Inter-broker listener | Chỉ cho phép các node Kafka trong cluster |
-| Broker | Controller | Controller listener | Chỉ broker/controller trong cluster |
-| Controller | Controller | Controller listener | Chỉ các controller voter |
-| Admin/jump host | Broker | Listener quản trị phù hợp | Qua mạng quản trị có kiểm soát; quyền Kafka vẫn phải giới hạn |
-| Monitoring | Broker/JMX/metrics endpoint | Cổng metrics riêng | Chỉ hệ thống giám sát được phép truy cập |
+| Internal application | Broker | Internal listener | Open only from subnets/services requiring Kafka |
+| External/partner application | Broker via VPN/private edge | External listener | CIDR allowlist or private endpoint; dedicated authentication |
+| Broker | Broker | Inter-broker listener | Allow only Kafka nodes within the cluster |
+| Broker | Controller | Controller listener | Only brokers/controllers in the cluster |
+| Controller | Controller | Controller listener | Only controller voters |
+| Admin/jump host | Broker | Appropriate management listener | Via controlled management network; Kafka permissions still restricted |
+| Monitoring | Broker/JMX/metrics endpoint | Dedicated metrics port | Allow only authorized monitoring systems |
 
-Không mở tất cả cổng broker cho toàn bộ VPC hoặc Internet chỉ để tránh lỗi kết nối. Rule nên giới hạn theo nguồn, đích, port và mục đích cụ thể. Nếu broker có nhiều interface, cần xác định rõ listener bind vào interface nào và firewall áp dụng cho từng interface.
+Do not open all broker ports to an entire VPC or the Internet just to avoid connectivity errors. Rules should restrict by specific source, destination, port, and purpose. If a broker has multiple interfaces, verify which interface each listener binds to and which firewall rules govern each interface.
 
-## 6. Load balancer và NAT cho Kafka external listener
+## 6. Load Balancers and NAT for Kafka External Listeners
 
-Kafka không hoạt động giống một HTTP service sau một load balancer round-robin đơn giản. Bootstrap broker trả metadata chứa endpoint của từng broker. Sau đó client cần kết nối đúng broker đang làm leader cho partition hoặc broker được chỉ định cho thao tác.
+Kafka does not behave like an HTTP service behind a simple round-robin load balancer. A bootstrap broker returns metadata containing the endpoint of every individual broker. Afterward, the client must connect to the exact broker leading a partition or designated for the operation.
 
-Vì vậy, một external listener thường cần endpoint ổn định cho từng broker:
+Therefore, an external listener generally needs a stable per-broker endpoint:
 
-| Broker | Endpoint public/private edge được quảng bá | Backend |
+| Broker | Advertised public/private edge endpoint | Backend |
 |---|---|---|
 | Broker 1 | `broker-1.kafka.example.net:19094` | Broker 1 `:9094` |
 | Broker 2 | `broker-2.kafka.example.net:19094` | Broker 2 `:9094` |
 | Broker 3 | `broker-3.kafka.example.net:19094` | Broker 3 `:9094` |
 
-Có thể dùng một bootstrap DNS riêng trỏ đến một hoặc vài endpoint broker, nhưng metadata sau bootstrap vẫn phải cung cấp các endpoint broker riêng và tất cả endpoint đó phải truy cập được từ client network. Không cấu hình mọi broker quảng bá cùng một load balancer round-robin có thể đưa kết nối của broker ID 1 đến broker ID 2; client sẽ gặp lỗi node mismatch, metadata hoặc timeout.
+A separate bootstrap DNS name can point to one or more broker endpoints, yet post-bootstrap metadata must still provide individual broker endpoints and all of them must be reachable from the client network. Never configure all brokers to advertise a single round-robin load balancer that could route a connection meant for Broker ID 1 to Broker ID 2; clients will encounter node mismatches, metadata errors, or timeouts.
 
-Một số nền tảng cung cấp một service bootstrap và nhiều service broker-specific. Cần kiểm tra hành vi của operator/managed Kafka service để bảo đảm metadata trả về hostname/port mà client có thể resolve và kết nối.
+Some platforms provide one bootstrap service alongside multiple per-broker services. Check your operator or managed Kafka service behavior to ensure returned metadata hostnames/ports can be resolved and reached by clients.
 
-### DNS và certificate
+### DNS and Certificates
 
-Địa chỉ `advertised.listeners` phải resolve từ network của client. Nếu dùng split-horizon DNS, cần xác nhận mỗi vùng nhận được record phù hợp. Với TLS, certificate của broker phải có SAN khớp hostname mà client sử dụng trong endpoint được quảng bá.
+`advertised.listeners` addresses must resolve from the client's network. If using split-horizon DNS, confirm each zone receives the proper records. With TLS, each broker certificate must have a SAN matching the hostname clients use in the advertised endpoint.
 
-Ví dụ broker quảng bá `broker-2.kafka.example.net`, certificate phải chứa DNS SAN tương ứng. Nếu certificate chỉ có `broker-2.kafka.svc`, client external có thể kết nối TCP nhưng thất bại ở TLS hostname verification.
+For example, if a broker advertises `broker-2.kafka.example.net`, its certificate must include the corresponding DNS SAN. If the certificate only includes `broker-2.kafka.svc`, external clients may establish TCP yet fail TLS hostname verification.
 
-## 7. Bảo vệ từng listener bằng TLS và SASL
+## 7. Securing Each Listener with TLS and SASL
 
-Listener chỉ xác định endpoint và security protocol. Để bảo vệ dữ liệu, cần kết hợp mã hóa, xác thực và phân quyền:
+Listeners only define endpoints and security protocols. Protecting data requires combining encryption, authentication, and authorization:
 
-- **TLS/SSL:** mã hóa traffic giữa client và broker, đồng thời xác minh danh tính broker qua certificate. Có thể dùng mutual TLS để xác thực client bằng certificate.
-- **SASL:** xác thực client bằng cơ chế được cluster hỗ trợ, ví dụ SCRAM hoặc OAUTHBEARER. Nếu dùng `SASL_SSL`, SASL thực hiện authentication trên kết nối đã mã hóa TLS.
-- **ACL/authorizer:** giới hạn principal được phép đọc/ghi topic, dùng consumer group, tạo/xóa topic hoặc thực hiện operation khác.
-- **Network policy/firewall:** giới hạn nguồn nào được phép mở kết nối TCP đến listener.
+- **TLS/SSL:** encrypts traffic between clients and brokers and verifies broker identity via certificates. Mutual TLS can also authenticate clients via certificates.
+- **SASL:** authenticates clients via a cluster-supported mechanism such as SCRAM or OAUTHBEARER. With `SASL_SSL`, SASL runs authentication inside the TLS-encrypted connection.
+- **ACLs/authorizer:** restricts which principals may read/write topics, use consumer groups, create/delete topics, or perform other operations.
+- **Network policies/firewalls:** restricts which sources may open TCP connections to a listener.
 
-Network segmentation không thay thế authentication hoặc ACL. Một client nằm trong private subnet vẫn phải xác thực và chỉ được cấp quyền đúng với workload. Ngược lại, SASL/ACL không thay thế firewall: listener không nên mở rộng ra các vùng không cần truy cập.
+Network segmentation does not replace authentication or ACLs. A client inside a private subnet must still authenticate and receive only workload-scoped permissions. Conversely, SASL/ACLs do not replace firewalls: listeners should not be exposed to zones that do not need access.
 
-Ví dụ ánh xạ listener:
+Example listener mapping:
 
 ```properties
 listener.security.protocol.map=INTERNAL:SASL_SSL,EXTERNAL:SASL_SSL,CONTROLLER:SSL
@@ -217,13 +217,13 @@ inter.broker.listener.name=INTERNAL
 controller.listener.names=CONTROLLER
 ```
 
-Broker cần cấu hình keystore/truststore phù hợp cho TLS. Với SASL, cần cấu hình mechanism và credential/JAAS cho từng listener theo chính sách xác thực. Có thể dùng cùng protocol nhưng credential, principal và ACL khác nhau giữa internal và external client. Không hard-code password trong file được commit; dùng secret manager hoặc cơ chế secret của nền tảng triển khai.
+Brokers need suitable keystores/truststores for TLS. For SASL, configure mechanisms and credentials/JAAS per listener according to authentication policy. Internal and external listeners can share the same protocol while using distinct credentials, principals, and ACLs. Never hardcode passwords in committed files; use a secret manager or deployment platform secrets.
 
-Nếu internal listener dùng `SASL_SSL` và external listener cũng dùng `SASL_SSL`, điều đó không bắt buộc hai nhóm client dùng chung principal. Hãy tạo principal riêng cho từng service/đối tác và cấp ACL tối thiểu. Với controller listener, dùng cơ chế xác thực/mã hóa phù hợp với mô hình KRaft của cluster và không chia sẻ credential controller với ứng dụng nghiệp vụ.
+Just because both internal and external listeners use `SASL_SSL` does not require the two client groups to share principals. Create separate principals for each service/partner and grant least-privilege ACLs. For the controller listener, use authentication/encryption aligned with the cluster's KRaft model and never share controller credentials with business applications.
 
-## 8. Listener-specific configuration
+## 8. Listener-Specific Configuration
 
-Kafka hỗ trợ cấu hình một số thuộc tính theo listener bằng tiền tố `listener.name.<listener-name>`. Tên listener trong phần thuộc tính thường được viết thường. Ví dụ khái niệm:
+Kafka supports overriding certain properties per listener using the `listener.name.<listener-name>` prefix. The listener name in the property key is typically lowercase. Conceptual example:
 
 ```properties
 listener.name.internal.ssl.client.auth=required
@@ -233,48 +233,48 @@ listener.name.internal.sasl.enabled.mechanisms=SCRAM-SHA-512
 listener.name.external.sasl.enabled.mechanisms=SCRAM-SHA-512
 ```
 
-Ví dụ này minh họa khả năng đặt policy riêng, không phải cấu hình đầy đủ cho production. `ssl.client.auth=required` buộc client internal trình certificate nếu TLS listener hỗ trợ mutual TLS; external listener trong ví dụ không yêu cầu client certificate và vẫn có thể yêu cầu SASL authentication. Cần cấu hình truststore, keystore, SASL JAAS và ACL tương ứng.
+This example illustrates setting separate policies, not a complete production configuration. `ssl.client.auth=required` forces internal clients to present certificates if the TLS listener uses mutual TLS; the external listener in this example does not require client certificates while still requiring SASL authentication. Appropriate truststores, keystores, SASL JAAS, and ACLs must be configured.
 
-Không phải mọi thuộc tính Kafka đều hỗ trợ override theo listener. Kiểm tra tài liệu cấu hình của phiên bản đang chạy trước khi dùng tiền tố listener-specific. Nếu một thuộc tính không hỗ trợ override, cấu hình theo listener có thể bị bỏ qua hoặc gây lỗi validation.
+Not every Kafka property supports per-listener overrides. Check the configuration documentation for your running version before using listener-specific prefixes. If a property does not support overrides, listener-prefixed settings may be ignored or fail validation.
 
-## 9. Quy tắc chọn listener cho broker-to-broker và controller
+## 9. Rules for Choosing Inter-Broker and Controller Listeners
 
-`inter.broker.listener.name` xác định listener broker dùng để kết nối với broker khác. Tất cả broker phải có thể resolve và truy cập endpoint nội bộ được quảng bá cho listener này. Không dùng external listener cho inter-broker traffic nếu không có lý do kiến trúc rõ ràng; traffic replication và metadata nội bộ nên ở private network.
+`inter.broker.listener.name` specifies the listener brokers use to connect to one another. Every broker must be able to resolve and reach the internal endpoints advertised for this listener. Do not route inter-broker traffic through an external listener without a clear architectural reason; internal replication and metadata traffic should remain on a private network.
 
-Trong KRaft, `controller.listener.names` xác định listener dành cho controller communication. Controller quorum cần giao tiếp ổn định và có độ trễ thấp. Chỉ broker/controller thuộc cluster mới nên được phép kết nối đến cổng này.
+In KRaft, `controller.listener.names` defines the listener reserved for controller communication. The controller quorum requires stable, low-latency connectivity. Only brokers/controllers belonging to the cluster should be allowed to connect to this port.
 
-Với node chạy cả `broker,controller`, `listeners` có thể chứa cả ba loại endpoint. Với broker-only node, `listeners` chứa broker endpoints còn controller listener được dùng để kết nối tới controller quorum. Với controller-only node, chỉ bind controller listener. Trong mọi trường hợp, không đưa controller listener vào `advertised.listeners` dành cho client ứng dụng.
+On combined `broker,controller` nodes, `listeners` can include all three endpoint types. On broker-only nodes, `listeners` contains broker endpoints while the controller listener is used to reach the controller quorum. On controller-only nodes, bind only the controller listener. In all cases, never put the controller listener in `advertised.listeners` intended for application clients.
 
-## 10. Kiểm tra kết nối từ từng network zone
+## 10. Testing Connectivity from Every Network Zone
 
-Không chỉ kiểm tra từ máy broker. Phải kiểm tra từ chính môi trường chạy client, vì DNS, route, firewall và certificate có thể khác nhau giữa các vùng.
+Do not test solely from the broker host. Test from the actual client runtime environment, because DNS, routing, firewalls, and certificates can differ across zones.
 
-### Bước 1: kiểm tra DNS và TCP
+### Step 1: Test DNS and TCP
 
-Từ internal client:
+From an internal client:
 
 ```bash
 nc -vz broker-1.kafka.svc 9092
 ```
 
-Từ external client:
+From an external client:
 
 ```bash
 nc -vz broker-1.kafka.example.net 19094
 ```
 
-Trên Windows có thể dùng `Test-NetConnection -ComputerName broker-1.kafka.example.net -Port 19094`. Kiểm tra từng broker endpoint, không chỉ bootstrap endpoint.
+On Windows, you can use `Test-NetConnection -ComputerName broker-1.kafka.example.net -Port 19094`. Test every individual broker endpoint, not just the bootstrap endpoint.
 
-### Bước 2: kiểm tra TLS
+### Step 2: Test TLS
 
 ```bash
 openssl s_client -connect broker-1.kafka.example.net:19094 \
   -servername broker-1.kafka.example.net
 ```
 
-Xác minh certificate chain, hostname/SAN, thời hạn certificate và CA trust. Nếu dùng mTLS, client cần cung cấp certificate/key phù hợp.
+Verify the certificate chain, hostname/SAN, certificate expiration, and CA trust. If using mTLS, the client must also supply its certificate/key.
 
-### Bước 3: kiểm tra metadata Kafka
+### Step 3: Inspect Kafka Metadata
 
 ```bash
 kcat -b broker-1.kafka.example.net:19094 -L \
@@ -284,57 +284,57 @@ kcat -b broker-1.kafka.example.net:19094 -L \
   -X sasl.password="$KAFKA_PASSWORD"
 ```
 
-Kiểm tra danh sách broker trả về. Tất cả hostname và port trong metadata phải truy cập được từ external client. Nếu metadata chứa `broker-1.kafka.svc:9092` hoặc hostname private không resolve được từ bên ngoài, cần sửa `advertised.listeners` cho external listener.
+Inspect the returned broker list. Every hostname and port in metadata must be reachable from the external client. If metadata contains `broker-1.kafka.svc:9092` or a private hostname unresolvable externally, fix `advertised.listeners` on the external listener.
 
-### Bước 4: kiểm tra authentication và authorization
+### Step 4: Test Authentication and Authorization
 
-Sau khi metadata và TLS hoạt động, dùng `kafka-topics.sh`, `kafka-console-producer.sh` hoặc ứng dụng thử nghiệm với `--command-config`/client properties để kiểm tra principal có đúng quyền trên topic và group hay không. Phân biệt lỗi xác thực (SASL/TLS) với lỗi phân quyền (ACL) và lỗi mạng (timeout/refused).
+Once metadata and TLS succeed, use `kafka-topics.sh`, `kafka-console-producer.sh`, or a test application with `--command-config`/client properties to verify the principal holds the right permissions on topics and groups. Distinguish authentication failures (SASL/TLS) from authorization failures (ACL) and network errors (timeout/refused).
 
-## 11. Triệu chứng thường gặp
+## 11. Common Symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Bootstrap thành công nhưng produce/fetch timeout | Broker quảng bá endpoint không truy cập được từ client zone | Dùng `kcat -L`, kiểm tra từng `advertised.listeners` endpoint |
-| `UnknownHostException` | DNS advertised hostname không resolve được | Kiểm tra DNS từ đúng container/host của client |
-| Connection refused | Sai port, listener không bind hoặc firewall/LB backend không mở | Kiểm tra `listeners`, route và backend mapping |
-| TLS hostname verification failed | SAN không khớp advertised DNS | Kiểm tra certificate của đúng broker và endpoint |
-| SSL handshake failure | CA/truststore, protocol/cipher hoặc mTLS không khớp | Kiểm tra TLS config hai phía và certificate chain |
-| SASL authentication failed | Sai mechanism, credential hoặc JAAS config | Kiểm tra principal, mechanism và secret được inject |
-| Topic/group authorization failed | ACL thiếu operation hoặc resource | Kiểm tra principal và ACL trên topic/group/cluster |
-| Broker-to-broker timeout | Inter-broker listener quảng bá private endpoint sai hoặc firewall chặn | Kiểm tra `inter.broker.listener.name` và đường nội bộ |
-| KRaft quorum mất kết nối | Controller listener, quorum endpoint hoặc firewall sai | Kiểm tra controller DNS/port và chỉ cho phép node trong cluster |
+| Bootstrap succeeds but produce/fetch times out | Broker advertises an endpoint unreachable from client zone | Run `kcat -L`, inspect each `advertised.listeners` endpoint |
+| `UnknownHostException` | Advertised DNS hostname fails to resolve | Check DNS from the exact client container/host |
+| Connection refused | Wrong port, listener not bound, or firewall/LB backend closed | Check `listeners`, routing, and backend mapping |
+| TLS hostname verification failed | SAN does not match advertised DNS | Check certificate for that exact broker and endpoint |
+| SSL handshake failure | CA/truststore, protocol/cipher, or mTLS mismatch | Check TLS configs on both sides and certificate chain |
+| SASL authentication failed | Wrong mechanism, credentials, or JAAS config | Check principal, mechanism, and injected secret |
+| Topic/group authorization failed | ACL missing operation or resource | Check principal and ACLs on topic/group/cluster |
+| Broker-to-broker timeout | Inter-broker listener advertises wrong private endpoint or firewall blocks | Check `inter.broker.listener.name` and internal path |
+| KRaft quorum loses connectivity | Wrong controller listener, quorum endpoint, or firewall | Check controller DNS/ports and restrict to cluster nodes only |
 
-Một lỗi timeout không tự động có nghĩa broker bị down. Broker có thể đang hoạt động bình thường nhưng endpoint trong metadata không thể truy cập từ client. Luôn kiểm tra theo chuỗi DNS → TCP → TLS → SASL → metadata → ACL.
+A timeout does not automatically mean the broker is down. The broker may be completely healthy while the endpoint returned in metadata is unreachable from the client. Always diagnose in order: DNS → TCP → TLS → SASL → metadata → ACL.
 
-## 12. Quy trình triển khai listener mới an toàn
+## 12. Safe Rollout Procedure for Adding a New Listener
 
-Khi thêm external listener vào cluster đang chạy, nên triển khai theo từng bước:
+When adding an external listener to a live cluster, roll out step by step:
 
-1. Xác định nhóm client, vùng mạng, port, DNS và security policy cần thiết.
-2. Tạo endpoint riêng cho từng broker; chuẩn bị private/public DNS hoặc per-broker load balancer.
-3. Cấp certificate có SAN khớp với hostname được quảng bá và chuẩn bị trust chain.
-4. Mở firewall theo allowlist từ client zone tới external listener; không mở controller port.
-5. Cấu hình listener, protocol mapping và `advertised.listeners` riêng trên từng broker theo quy trình rollout của phiên bản Kafka.
-6. Kiểm tra broker-to-broker traffic vẫn dùng internal listener và KRaft quorum vẫn ổn định.
-7. Từ external network, kiểm tra TCP, TLS, metadata và produce/consume thử bằng principal giới hạn quyền.
-8. Chuyển từng client sang external bootstrap endpoint; theo dõi connection error, authentication failure và request latency.
-9. Chỉ đóng listener cũ sau khi xác nhận không còn client sử dụng.
+1. Define client groups, network zones, ports, DNS, and security policies required.
+2. Create dedicated endpoints per broker; prepare private/public DNS or per-broker load balancers.
+3. Issue certificates with SANs matching advertised hostnames and prepare trust chains.
+4. Open firewalls by allowlist from the client zone to the external listener; never open the controller port.
+5. Configure the listener, protocol mapping, and `advertised.listeners` individually on each broker per your Kafka version's rollout procedure.
+6. Confirm broker-to-broker traffic continues using the internal listener and KRaft quorum remains healthy.
+7. From the external network, test TCP, TLS, metadata, and test produce/consume using a restricted-privilege principal.
+8. Migrate clients gradually to the external bootstrap endpoint; monitor connection errors, authentication failures, and request latency.
+9. Decommission the old listener only after confirming no clients still use it.
 
-Không thay đổi đồng loạt `advertised.listeners` mà chưa chuẩn bị DNS, firewall và load balancer. Một broker quảng bá endpoint sai có thể làm client chỉ lỗi khi partition leader nằm trên broker đó, khiến sự cố xuất hiện không đều.
+Do not change `advertised.listeners` across all brokers simultaneously before DNS, firewalls, and load balancers are ready. One broker advertising a broken endpoint can cause intermittent failures whenever partition leaders reside on that broker.
 
-## 13. Checklist phân đoạn mạng Kafka
+## 13. Kafka Network Segmentation Checklist
 
-- Tách rõ internal, external, inter-broker và controller listener.
-- Dùng `listeners` để bind socket và `advertised.listeners` để công bố endpoint client truy cập được.
-- Đảm bảo mọi broker có endpoint riêng đúng với từng network zone.
-- Không quảng bá `0.0.0.0` hoặc controller listener cho ứng dụng.
-- Dùng private network cho inter-broker và KRaft controller traffic.
-- Mở firewall theo nguồn/đích/port tối thiểu; không expose toàn bộ broker port ra Internet.
-- Dùng TLS và SASL/mTLS cho client phù hợp; cấp ACL theo principal và topic/group.
-- Bảo đảm TLS SAN khớp hostname được quảng bá.
-- Dùng per-broker L4 routing; không dùng một load balancer round-robin chung làm địa chỉ cho tất cả broker ID.
-- Kiểm tra metadata từ từng network zone, không chỉ kiểm tra bootstrap TCP.
-- Theo dõi DNS, TLS, SASL, ACL, broker connection và KRaft quorum health.
-- Thử nghiệm listener mới trước khi chuyển client và chỉ gỡ listener cũ sau migration.
+- Clearly separate internal, external, inter-broker, and controller listeners.
+- Use `listeners` to bind sockets and `advertised.listeners` to publish client-reachable endpoints.
+- Ensure every broker has its own endpoint matching each network zone.
+- Never advertise `0.0.0.0` or the controller listener to applications.
+- Use private networks for inter-broker and KRaft controller traffic.
+- Open firewalls with minimal source/destination/port rules; never expose all broker ports to the Internet.
+- Use TLS and SASL/mTLS for clients as appropriate; grant ACLs by principal and topic/group.
+- Ensure TLS SANs match advertised hostnames.
+- Use per-broker L4 routing; never put a single round-robin load balancer as the advertised address for all broker IDs.
+- Verify metadata from every network zone, not just bootstrap TCP.
+- Monitor DNS, TLS, SASL, ACLs, broker connections, and KRaft quorum health.
+- Test new listeners before migrating clients and remove old listeners only after migration completes.
 
-Listener nội bộ và listener bên ngoài cho phép một Kafka cluster phục vụ nhiều vùng mạng với endpoint và security policy khác nhau. `listeners` xác định nơi broker nhận kết nối; `advertised.listeners` xác định địa chỉ client sẽ dùng sau khi nhận metadata. Trong KRaft, controller listener là control plane riêng cần được cô lập. Khi kết hợp per-broker routing, DNS/certificate đúng, firewall allowlist, TLS/SASL và ACL tối thiểu, cluster có thể cung cấp kết nối nội bộ và bên ngoài mà vẫn giữ ranh giới mạng rõ ràng.
+Internal and external listeners enable one Kafka cluster to serve multiple network zones with distinct endpoints and security policies. `listeners` defines where the broker receives connections; `advertised.listeners` defines the addresses clients use after fetching metadata. In KRaft, the controller listener is a separate control plane that must stay isolated. Combined with per-broker routing, accurate DNS/certificates, firewall allowlists, TLS/SASL, and least-privilege ACLs, a cluster can provide both internal and external connectivity while maintaining clear network boundaries.

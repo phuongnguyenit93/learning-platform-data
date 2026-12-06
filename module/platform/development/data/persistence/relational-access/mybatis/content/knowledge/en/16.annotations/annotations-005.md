@@ -1,20 +1,20 @@
-# Tái sử dụng ánh xạ qua @ResultMap
+# Reusing Mappings via @ResultMap
 
-Khi nhiều phương thức Mapper trả về cùng một kiểu đối tượng, phần SQL của chúng có thể khác nhau nhưng quy tắc ánh xạ thường giống nhau. Chẳng hạn tìm tài khoản theo ID, tìm theo email và lấy danh sách tài khoản đang hoạt động đều cần chuyển các cột `account_id`, `account_email`, `display_name` thành các thuộc tính Java tương ứng.
+When multiple Mapper methods return the same object type, their SQL may differ while their mapping rules are often identical. For instance, finding an account by ID, finding by email, and listing active accounts all need to turn columns `account_id`, `account_email`, and `display_name` into the corresponding Java properties.
 
-Nếu sao chép `@Results` lên từng phương thức, một thay đổi như đổi alias cột hoặc thêm TypeHandler phải được cập nhật ở nhiều nơi. `@ResultMap` giúp phương thức tham chiếu một result map đã có tên, qua đó dùng chung hợp đồng ánh xạ thay vì lặp lại định nghĩa.
+If you duplicate `@Results` on every method, a change such as renaming a column alias or adding a TypeHandler has to be updated in multiple places. `@ResultMap` lets a method reference a named result map, sharing a single mapping contract instead of repeating definitions.
 
-Bài học tập trung vào tên result map, phạm vi namespace, điều kiện để tái sử dụng an toàn, và cách kết hợp SQL bằng annotation với ánh xạ định nghĩa trong XML.
+This lesson focuses on result map names, namespace scope, conditions for safe reuse, and combining annotation-based SQL with mappings defined in XML.
 
-## 1. Phân biệt @Results, @Result và @ResultMap
+## 1. Distinguishing @Results, @Result, and @ResultMap
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `@Result` | Mô tả một quy tắc ánh xạ, chẳng hạn từ cột `account_id` sang thuộc tính `id` |
-| `@Results` | Gom các quy tắc và có thể đặt tên cho result map bằng thuộc tính `id` |
-| `@ResultMap` | Tham chiếu result map đã được định nghĩa để dùng cho statement hiện tại |
+| `@Result` | Describes a single mapping rule, such as column `account_id` to property `id` |
+| `@Results` | Groups mapping rules and can name the result map via its `id` attribute |
+| `@ResultMap` | References an already-defined result map to use for the current statement |
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @Results(id = "accountViewMap", value = {
@@ -23,29 +23,29 @@ Ví dụ ý tưởng:
 })
 ```
 
-định nghĩa một map có tên. Một phương thức khác dùng:
+defines a named map. Another method uses:
 
 ```java
 @ResultMap("accountViewMap")
 ```
 
-để tham chiếu map đó.
+to reference that map.
 
-Tên `accountViewMap` là ID của cấu hình ánh xạ, không phải tên bảng, không phải tên thuộc tính Java và cũng không nhất thiết trùng tên phương thức Mapper.
+The name `accountViewMap` is the ID of the mapping configuration, not a table name, not a Java property name, and not necessarily the Mapper method name.
 
 ```mermaid
 flowchart LR
-    A[SELECT theo ID] --> M[accountViewMap]
-    B[SELECT theo email] --> M
-    C[SELECT danh sách] --> M
-    M --> D[AccountView hoặc List AccountView]
+    A[SELECT by ID] --> M[accountViewMap]
+    B[SELECT by email] --> M
+    C[SELECT list] --> M
+    M --> D[AccountView or List of AccountView]
 ```
 
-MyBatis dùng cùng một quy tắc cho từng hàng. Kiểu chứa kết quả như một object hay một `List` được xác định từ chữ ký phương thức và cách thực thi, không làm thay đổi tên map được tái sử dụng.
+MyBatis applies the same rule to each row. Whether the container is a single object or a `List` is determined by the method signature and execution mode, without changing the name of the reused map.
 
-## 2. Mô hình ví dụ
+## 2. Example Model
 
-Giả sử bảng có các cột:
+Suppose the table has these columns:
 
 ```sql
 CREATE TABLE app_account (
@@ -56,9 +56,9 @@ CREATE TABLE app_account (
 );
 ```
 
-Cú pháp `BOOLEAN` phù hợp với nhiều hệ quản trị nhưng không phải mọi dialect đều giống nhau. Khi triển khai, chọn kiểu cột và driver tương thích với hệ quản trị đang dùng.
+`BOOLEAN` syntax suits many database engines, though dialects vary. When implementing, choose column types and driver support compatible with the target DBMS.
 
-Đối tượng đọc là một JavaBean:
+The read object is a JavaBean:
 
 ```java
 package com.example.account;
@@ -106,11 +106,11 @@ public class AccountView {
 }
 ```
 
-Việc dùng wrapper `Long` và `Boolean` giúp biểu diễn trạng thái chưa được gán khi kết quả ánh xạ thiếu dữ liệu. Điều đó không thay thế kiểm thử; một object có thuộc tính `null` ngoài dự kiến vẫn có thể được trả về nếu cấu hình hoặc SQL không còn phù hợp.
+Using wrappers `Long` and `Boolean` represents an unset state when mapped data is missing. That does not replace testing; an object with unexpectedly `null` properties can still be returned if configuration or SQL drifts out of sync.
 
-## 3. Định nghĩa một map có tên và dùng lại
+## 3. Defining a Named Map and Reusing It
 
-Ví dụ sử dụng Java 17 text block để SQL dễ đọc:
+The example uses Java 17 text blocks to keep SQL readable:
 
 ```java
 package com.example.account;
@@ -169,39 +169,39 @@ public interface AccountMapper {
 }
 ```
 
-`findById` vừa khai báo SQL vừa định nghĩa map có tên. Hai phương thức còn lại chỉ khai báo SQL và tham chiếu `accountViewMap`.
+`findById` both declares SQL and defines the named map. The other two methods declare only SQL and reference `accountViewMap`.
 
-Ví dụ để `findByEmail` trả về danh sách vì DDL chưa đặt ràng buộc duy nhất cho email. Nếu nghiệp vụ yêu cầu email duy nhất, hãy có ràng buộc phù hợp ở cơ sở dữ liệu; khi đó có thể thiết kế phương thức trả một object hoặc `Optional<AccountView>`. Một phương thức trả một object không có nghĩa MyBatis tự lấy tùy ý hàng đầu nếu SQL trả nhiều hàng; trong cách đọc một kết quả thông thường, nhiều hàng có thể dẫn đến `TooManyResultsException`.
+The example makes `findByEmail` return a list because the DDL does not yet impose a unique constraint on email. If business rules require unique emails, enforce an appropriate database constraint; you can then design the method to return a single object or `Optional<AccountView>`. Returning a single object does not mean MyBatis arbitrarily picks the first row if SQL returns multiple rows; in standard single-result reading, multiple rows lead to `TooManyResultsException`.
 
-Các phương thức Mapper phải được đăng ký trước khi gọi. Với MyBatis thuần, có thể đăng ký interface bằng cấu hình hoặc `Configuration.addMapper`. Trong MyBatis-Spring Boot, dùng cơ chế quét mapper phù hợp với dự án.
+Mapper methods must be registered before calling. With plain MyBatis, register the interface via configuration or `Configuration.addMapper`. In MyBatis-Spring Boot, use the mapper-scanning mechanism suited to the project.
 
-### Ý nghĩa của id = true
+### Meaning of id = true
 
-`@Result(id = true, ...)` đánh dấu trường định danh trong result map. Thông tin định danh đặc biệt quan trọng cho các cấu trúc nested result mapping, nơi MyBatis cần nhận biết các object khi nhiều hàng JOIN có thể liên quan đến cùng một cha hoặc con.
+`@Result(id = true, ...)` marks an identifier field in the result map. Identity information is especially important for nested result-mapping structures, where MyBatis needs to recognize objects when multiple JOIN rows may belong to the same parent or child.
 
-Nó không tạo khóa chính cho bảng, không tạo ràng buộc `UNIQUE` và không tự biến mọi danh sách phẳng thành tập hợp không trùng. Nếu một SELECT phẳng trả ba hàng giống nhau, chỉ thêm `id = true` không phải một chiến lược tổng quát để khử trùng kết quả.
+It does not create a primary key on the table, does not add a `UNIQUE` constraint, and does not automatically turn every flat list into a deduplicated set. If a flat SELECT returns three identical rows, simply adding `id = true` is not a general deduplication strategy.
 
-## 4. Namespace quyết định tên đầy đủ của result map
+## 4. Namespaces Determine the Full Name of a Result Map
 
-Với interface:
+Given the interface:
 
 ```text
 com.example.account.AccountMapper
 ```
 
-map được định nghĩa bằng `@Results(id = "accountViewMap", ...)` có định danh đầy đủ:
+a map defined with `@Results(id = "accountViewMap", ...)` has the full identifier:
 
 ```text
 com.example.account.AccountMapper.accountViewMap
 ```
 
-Trong cùng mapper, cách viết ngắn thường đủ:
+Within the same mapper, the short form usually suffices:
 
 ```java
 @ResultMap("accountViewMap")
 ```
 
-Khi tham chiếu từ một mapper khác, hãy dùng định danh đầy đủ:
+When referencing from another mapper, use the fully qualified identifier:
 
 ```java
 package com.example.report;
@@ -225,35 +225,35 @@ public interface AccountReportMapper {
 }
 ```
 
-Các điều kiện để tham chiếu này hoạt động:
+Conditions for this reference to work:
 
-1. Mapper sở hữu map được đăng ký trong cấu hình MyBatis.
-2. Mapper sử dụng map nằm trong cùng một `Configuration` hoặc `SqlSessionFactory` chứa định nghĩa đó.
-3. ID đầy đủ đúng chính tả và đúng namespace.
-4. SQL của mapper sử dụng map trả về bộ cột phù hợp.
+1. The mapper owning the map is registered in the MyBatis configuration.
+2. The mapper using the map belongs to the same `Configuration` or `SqlSessionFactory` containing that definition.
+3. The full ID is spelled accurately with the right namespace.
+4. The SQL in the consuming mapper returns a compatible column set.
 
-Nếu ứng dụng có nhiều DataSource và nhiều `SqlSessionFactory`, việc map tồn tại ở factory A không làm nó tự xuất hiện ở factory B. Cần cấu hình và đăng ký đúng trong từng phạm vi sử dụng.
+If the application has multiple DataSources and multiple `SqlSessionFactory` instances, a map existing in factory A does not automatically appear in factory B. Configure and register appropriately within each scope of use.
 
-Không nên dựa vào thứ tự khai báo phương thức trong file Java như một cơ chế bảo đảm thứ tự tải metadata. Hãy bảo đảm toàn bộ mapper và tài nguyên cần thiết được đăng ký; kiểm thử việc khởi tạo cấu hình và thực thi các statement tham chiếu map.
+Do not rely on method declaration order inside a Java file as a guarantee of metadata load order. Ensure all required mappers and resources are registered; test configuration initialization and execute the statements referencing the map.
 
-### Hai mapper có thể có cùng ID ngắn
+### Two mappers can share the same short ID
 
-Hai map sau là hai định nghĩa khác nhau:
+These two maps are distinct definitions:
 
 ```text
 com.example.account.AccountMapper.summaryMap
 com.example.admin.AdminAccountMapper.summaryMap
 ```
 
-Cách viết đầy đủ loại bỏ sự mơ hồ giữa các namespace. Khi map được dùng rộng rãi, tên có ý nghĩa và tham chiếu đầy đủ giúp người đọc xác định ngay nguồn định nghĩa.
+Fully qualified naming eliminates ambiguity across namespaces. When a map is widely shared, a meaningful name and full reference help readers immediately locate its source definition.
 
-Trong cùng namespace, không khai báo hai map khác nhau với cùng ID. Thay vì trông chờ một định nghĩa ghi đè định nghĩa kia, hãy đặt tên phân biệt theo hình dạng dữ liệu.
+Within the same namespace, do not declare two different maps with the same ID. Rather than expecting one definition to override the other, assign distinct names reflecting each data shape.
 
-## 5. Tái sử dụng map là tái sử dụng hợp đồng cột
+## 5. Reusing a Map Means Reusing a Column Contract
 
-Một result map không chỉ nói rằng “kết quả là AccountView”. Nó còn quy định cột nào cung cấp dữ liệu cho thuộc tính nào, cùng các chi tiết như Java type, JDBC type hoặc TypeHandler khi có.
+A result map does not merely state "the result is AccountView". It also dictates which column supplies data for which property, along with details like Java type, JDBC type, or TypeHandler when present.
 
-Với map đang dùng, các nhãn cột cần thiết là:
+For the map in use, the required column labels are:
 
 ```text
 account_id
@@ -262,9 +262,9 @@ display_name
 enabled
 ```
 
-Hai SELECT có thể truy vấn bảng hoặc view khác nhau, có bộ lọc khác nhau và thứ tự khác nhau, miễn là cung cấp bộ cột có ý nghĩa tương thích.
+Two SELECTs can query different tables or views, have different filters, and use different ordering, as long as they supply a column set with compatible semantics.
 
-Ví dụ sau không giữ cùng hợp đồng:
+The following example breaks that contract:
 
 ```java
 @Select("""
@@ -276,13 +276,13 @@ Ví dụ sau không giữ cùng hợp đồng:
 List<AccountView> findEnabledBroken(@Param("enabled") boolean enabled);
 ```
 
-Nó vừa thiếu alias `account_id`, `account_email`, vừa thiếu hai cột còn lại. Tùy cấu hình và kiểu mapping, một số thuộc tính có thể nhận giá trị mặc định hoặc `null`; không nên trông đợi MyBatis luôn phát hiện thiếu cột bằng một lỗi rõ ràng.
+It both lacks aliases `account_id` and `account_email` and omits the other two columns. Depending on settings and mapping type, some properties may receive defaults or `null`; do not expect MyBatis to always catch missing columns with a clear error.
 
-### Tránh SELECT * cho hợp đồng dùng chung
+### Avoid SELECT * for shared contracts
 
-`SELECT *` khiến hợp đồng phụ thuộc vào tên cột hiện có trong bảng. Với JOIN, nhiều bảng còn có thể chứa cùng tên `id`, `name` hoặc `enabled`.
+`SELECT *` ties the contract to whatever columns currently exist in the table. With JOINs, multiple tables may also contain columns with the same names like `id`, `name`, or `enabled`.
 
-Hãy chọn cột rõ ràng và đặt alias nhất quán:
+Select columns explicitly and assign consistent aliases:
 
 ```sql
 SELECT a.id AS account_id,
@@ -292,16 +292,16 @@ SELECT a.id AS account_id,
 FROM app_account a
 ```
 
-Nếu đổi alias từ `account_email` thành `email_address`, mọi statement sử dụng map cũ đều cần được xem xét. Việc chỉ sửa map để phục vụ một SELECT có thể vô tình làm các SELECT khác mất dữ liệu.
+If an alias changes from `account_email` to `email_address`, every statement using the old map must be reviewed. Changing the map solely for one SELECT can silently deprive other SELECTs of data.
 
-## 6. Cùng kiểu Java chưa chắc nên dùng cùng result map
+## 6. Same Java Type Does Not Always Mean Sharing the Same Result Map
 
-Giả sử một màn hình chỉ cần ID và tên hiển thị, còn một màn hình khác cần email và trạng thái. Có hai lựa chọn rõ ràng:
+Suppose one screen needs only ID and display name, while another needs email and status. There are two clear options:
 
-- Cùng trả bộ cột đầy đủ và dùng một map chung nếu chi phí và hợp đồng đó phù hợp.
-- Dùng projection riêng với map riêng nếu các hình dạng dữ liệu khác nhau có ý nghĩa độc lập.
+- Return the full column set in both and share one map if that cost and contract fit.
+- Use a dedicated projection with its own map if the different data shapes have independent meaning.
 
-Ví dụ một projection tóm tắt:
+Example of a summary projection:
 
 ```java
 package com.example.account;
@@ -328,7 +328,7 @@ public class AccountSummary {
 }
 ```
 
-Và phương thức tương ứng:
+And the corresponding method:
 
 ```java
 @Select("""
@@ -344,34 +344,34 @@ Và phương thức tương ứng:
 List<AccountSummary> findSummaries(@Param("enabled") boolean enabled);
 ```
 
-Không gắn `accountViewMap` vào phương thức trả `AccountSummary` chỉ vì hai kiểu cùng có thuộc tính `id`. Result map có kiểu đích được xác định từ nơi định nghĩa; chữ ký phương thức sử dụng lại không tự chuyển kiểu đích đó thành một DTO mới.
+Do not attach `accountViewMap` to a method returning `AccountSummary` just because both types have an `id` property. A result map's target type is fixed at its definition; the reusing method's signature does not transform that target type into a new DTO.
 
-Tương tự, một truy vấn `COUNT(*)` trả số không nên dùng result map dành cho `AccountView`:
+Likewise, a `COUNT(*)` query returning a number must not use a result map meant for `AccountView`:
 
 ```java
 @Select("SELECT COUNT(*) FROM app_account WHERE enabled = #{enabled}")
 long countByEnabled(@Param("enabled") boolean enabled);
 ```
 
-## 7. @ResultMap không gộp các map thành một object
+## 7. @ResultMap Does Not Merge Maps into a Single Object
 
-Thuộc tính `value` của `@ResultMap` có kiểu mảng, nên Java cho phép cú pháp:
+The `value` attribute of `@ResultMap` is an array type, so Java allows the syntax:
 
 ```java
 @ResultMap({"firstMap", "secondMap"})
 ```
 
-Không diễn giải đây là yêu cầu “lấy thuộc tính của firstMap cộng với thuộc tính của secondMap để tạo một object”. Danh sách result map được sử dụng trong cơ chế xử lý kết quả của statement, đặc biệt các tình huống có nhiều result set; nó không phải cú pháp kế thừa hoặc trộn các quy tắc ánh xạ cho một hàng.
+Do not interpret this as "take properties of firstMap plus properties of secondMap to build one object". A list of result maps is used in statement result handling, particularly for multiple result sets; it is not syntax for inheriting or merging mapping rules for a single row.
 
-Nếu muốn định nghĩa một map đầy đủ dựa trên một map nền, Mapper XML có cơ chế `extends`. `@Results` không có thuộc tính `extends` tương đương để khai báo kế thừa theo cùng cách đó.
+If you want to define a complete map extending a base map, Mapper XML provides an `extends` mechanism. `@Results` has no equivalent `extends` attribute to declare inheritance in that way.
 
-Cũng không nên gắn đồng thời `@Results` và `@ResultMap` lên một phương thức rồi kỳ vọng MyBatis tự dùng map tham chiếu và bổ sung các dòng `@Result` tại chỗ. Hãy chọn một định nghĩa hoàn chỉnh để dùng, hoặc khai báo map mở rộng trong XML và tham chiếu map đó.
+Nor should you attach both `@Results` and `@ResultMap` to one method expecting MyBatis to use the referenced map and append inline `@Result` lines. Choose a single complete definition to use, or declare an extended map in XML and reference it.
 
-## 8. Dùng @ResultMap để tham chiếu ánh xạ XML
+## 8. Using @ResultMap to Reference an XML Mapping
 
-SQL có thể nằm trên annotation trong khi result map nằm trong XML. Cách này hữu ích khi muốn có `autoMapping="false"`, kế thừa map hoặc quản lý cấu trúc lồng nhau rõ ràng trong một tài nguyên ánh xạ.
+SQL can live in annotations while the result map lives in XML. This is helpful when you want `autoMapping="false"`, map inheritance, or clear management of nested structures inside a mapping resource.
 
-Giả sử XML có namespace trùng với interface `AccountMapper`:
+Suppose the XML has the same namespace as the `AccountMapper` interface:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -391,7 +391,7 @@ Giả sử XML có namespace trùng với interface `AccountMapper`:
 </mapper>
 ```
 
-Phương thức Java tham chiếu:
+Java method referencing it:
 
 ```java
 @Select("""
@@ -406,31 +406,31 @@ Phương thức Java tham chiếu:
 AccountView findByIdUsingXmlMap(@Param("id") Long id);
 ```
 
-Nếu XML dùng namespace khác, tham chiếu bằng tên đầy đủ của namespace đó cộng ID map.
+If the XML uses a different namespace, reference it using that namespace's full name plus the map ID.
 
-### Đảm bảo tài nguyên XML được tải
+### Ensuring the XML resource is loaded
 
-Có thể đặt tài nguyên tại đường dẫn classpath tương ứng với mapper, chẳng hạn:
+The resource can be placed on the classpath matching the mapper path, for example:
 
 ```text
 com/example/account/AccountMapper.xml
 ```
 
-Khi mapper interface được đăng ký, MyBatis có cơ chế tìm XML cùng vị trí tên tương ứng. Dự án cũng có thể tải XML qua cấu hình mapper resource hoặc `mapper-locations` của tích hợp Spring Boot.
+When a mapper interface is registered, MyBatis has a mechanism to look up a matching XML file at the same location and name. Projects can also load XML via mapper resource configuration or `mapper-locations` in Spring Boot integration.
 
-Điều cần kiểm tra là tài nguyên thật sự nằm trong classpath của ứng dụng đóng gói và được factory đang sử dụng tải vào. Một file XML có mặt trong thư mục mã nguồn nhưng bị bỏ khỏi resources khi build vẫn không cung cấp result map lúc chạy.
+What must be verified is that the resource is actually present on the packaged application's classpath and loaded by the active factory. An XML file sitting in the source directory that gets excluded from resources during build will still fail to provide the result map at runtime.
 
-Không định nghĩa lại cùng `accountBaseXmlMap` bằng `@Results` trong namespace đó. Cũng không khai báo lại cùng statement ID ở cả XML và annotation. Tách SQL annotation với result map XML là một lựa chọn hợp lệ; khai báo trùng một ID là một vấn đề cấu hình khác.
+Do not redefine `accountBaseXmlMap` with `@Results` in the same namespace. Nor should you redeclare the same statement ID in both XML and annotations. Splitting annotation SQL from XML result maps is a valid design choice; duplicating an ID is a configuration error.
 
-### Giới hạn của autoMapping trong @Results
+### Limitations of autoMapping in @Results
 
-`@Results` không có thuộc tính `autoMapping` như phần tử `<resultMap>` trong XML. Các thuộc tính chưa ánh xạ tường minh vẫn có thể chịu ảnh hưởng của cấu hình auto-mapping chung và cách xử lý nested mapping.
+`@Results` lacks an `autoMapping` attribute like the `<resultMap>` element in XML. Explicitly unmapped properties may still be affected by global auto-mapping settings and nested-mapping behavior.
 
-Nếu yêu cầu là chỉ ánh xạ đúng những trường đã khai báo, result map XML với `autoMapping="false"` thể hiện hợp đồng đó rõ ràng hơn. Không mặc định cho rằng việc liệt kê một số `@Result` đã tắt mọi hình thức auto-mapping.
+If the requirement is to map strictly the declared fields, an XML result map with `autoMapping="false"` expresses that contract more clearly. Do not assume that listing a few `@Result` entries disables all forms of auto-mapping.
 
-## 9. Kế thừa ánh xạ trong XML rồi tham chiếu từ annotation
+## 9. Extending Mappings in XML and Referencing Them from Annotations
 
-Ví dụ muốn map nền chỉ chứa ID và tên hiển thị, còn map đầy đủ bổ sung email và trạng thái:
+Suppose you want a base map containing only ID and display name, while a full map adds email and status:
 
 ```xml
 <resultMap id="accountIdentityMap"
@@ -449,78 +449,78 @@ Ví dụ muốn map nền chỉ chứa ID và tên hiển thị, còn map đầy
 </resultMap>
 ```
 
-Phương thức cần đầy đủ dữ liệu dùng:
+A method needing the full data uses:
 
 ```java
 @ResultMap("accountFullXmlMap")
 ```
 
-Đây là kế thừa cấu hình mapping, không phải cơ chế tự chọn SQL hoặc tự lấy thêm cột. Statement tham chiếu `accountFullXmlMap` vẫn phải trả những cột cần thiết.
+This is mapping configuration inheritance, not a mechanism for automatically selecting SQL or fetching extra columns. A statement referencing `accountFullXmlMap` must still return the required columns.
 
-Không nên dùng map nền với kiểu đầy đủ rồi công khai các object thiếu nhiều trường nếu ứng dụng coi các trường đó là bắt buộc. Một projection riêng vẫn là lựa chọn tốt hơn khi tập thuộc tính tối thiểu có ý nghĩa độc lập trong API.
+Do not use the base map with the full type and expose objects missing many fields if the application treats those fields as required. A dedicated projection remains a better choice when the minimal attribute set has independent meaning in the API.
 
-## 10. Tái sử dụng TypeHandler và ánh xạ lồng nhau
+## 10. Reusing TypeHandlers and Nested Mappings
 
-Result map có thể chứa nhiều hành vi hơn một phép đổi tên cột:
+A result map can hold more behavior than just column renaming:
 
-- Chọn Java type hoặc JDBC type.
-- Dùng một TypeHandler riêng để chuyển giá trị enum, JSON hoặc kiểu đặc thù.
-- Dùng association hoặc collection để lấy đối tượng con.
-- Dùng nested select và cấu hình fetch phù hợp.
-- Với định nghĩa XML, mô tả constructor hoặc các cấu trúc lồng nhau phức tạp.
+- Specifying Java types or JDBC types.
+- Using a custom TypeHandler to convert enum, JSON, or specialized types.
+- Using associations or collections to load child objects.
+- Using nested selects and appropriate fetch settings.
+- With XML definitions, describing constructors or complex nested structures.
 
-Khi tham chiếu map, phương thức sử dụng lại toàn bộ cấu hình có trong map đó. Đây là lợi ích về tính nhất quán, đồng thời là một dạng phụ thuộc cần hiểu rõ.
+When referencing a map, a method inherits all configurations contained in that map. That brings consistency benefits as well as dependencies you must understand clearly.
 
-### TypeHandler dùng chung phải giữ cùng ý nghĩa dữ liệu
+### Shared TypeHandlers must preserve the same data semantics
 
-Giả sử `status` được chuyển qua một TypeHandler dành cho mã `A` và `L`. Một truy vấn khác trả chuỗi `ACTIVE` hoặc `LOCKED` dưới cùng alias `status` không tự trở nên tương thích. Alias giống nhau chưa đủ; miền giá trị và cách giải mã cũng phải đúng với handler.
+Suppose `status` is converted through a TypeHandler built for codes `A` and `L`. Another query returning strings `ACTIVE` or `LOCKED` under the same `status` alias does not automatically become compatible. Matching aliases are not enough; the value domain and decoding logic must also match the handler.
 
-Thay đổi TypeHandler trong một map dùng chung có thể thay đổi hành vi của mọi phương thức tham chiếu map. Kiểm thử phải bao phủ các nguồn SQL khác nhau, nhất là khi chúng đọc từ bảng, view hoặc biểu thức tính toán không giống nhau.
+Changing a TypeHandler in a shared map can alter the behavior of every method referencing that map. Tests must cover different SQL sources, especially when they read from different tables, views, or computed expressions.
 
-### Nested select có thể mang theo chi phí N+1
+### Nested selects can carry N+1 costs
 
-Nếu map chứa một association được tải bằng nested select, một phương thức lấy danh sách sử dụng map đó có thể phát sinh thêm truy vấn cho từng hàng cha. Một map vốn thuận tiện cho `findById` chưa chắc phù hợp cho `findAll`.
+If a map contains an association loaded via a nested select, a list-fetching method using that map can trigger extra queries per parent row. A map convenient for `findById` may not suit `findAll`.
 
-Trước khi tái sử dụng map có quan hệ lồng nhau, cần xác định:
+Before reusing a map with nested relationships, determine:
 
-1. Có bao nhiêu statement thực thi khi đọc một cha và khi đọc nhiều cha?
-2. Association được tải ngay hay tải trì hoãn?
-3. Dữ liệu con đã sẵn sàng trong phạm vi session và giao dịch nào?
-4. Với JOIN, khóa định danh và alias có phân biệt rõ cha, con không?
+1. How many statements execute when reading one parent vs. many parents?
+2. Is the association loaded eagerly or lazily?
+3. Within what session and transaction scope is child data available?
+4. With JOINs, do identity keys and aliases cleanly distinguish parent from child?
 
-Có thể tách map phẳng và map chi tiết thay vì buộc mọi điểm đọc dữ liệu dùng cùng một graph object. Tên như `accountFlatMap` và `accountDetailMap` giúp người đọc nhận ra sự khác biệt về dữ liệu và chi phí.
+You can separate flat maps from detail maps rather than forcing every read point to use the same object graph. Names like `accountFlatMap` and `accountDetailMap` help readers spot differences in data shape and cost.
 
-## 11. @ResultMap không tái sử dụng SQL và không bật cache
+## 11. @ResultMap Neither Reuses SQL Nor Enables Caching
 
-Hai hiểu nhầm thường gặp:
+Two common misconceptions:
 
-### SQL vẫn phải được quản lý riêng
+### SQL must still be managed separately
 
-`@ResultMap` dùng lại quy tắc chuyển ResultSet thành object. Nó không tái sử dụng danh sách cột, JOIN hay `WHERE`.
+`@ResultMap` reuses the rules for converting a ResultSet into objects. It does not reuse column lists, JOINs, or `WHERE` clauses.
 
-Ví dụ ba phương thức cùng dùng `accountViewMap` vẫn đang chứa ba câu SQL riêng. Khi đổi alias, cần sửa các SELECT tương ứng. Nếu danh sách cột hoặc các đoạn SQL cần dùng chung đáng kể, có thể cân nhắc XML với SQL fragment hoặc SQL provider thích hợp.
+For example, three methods sharing `accountViewMap` still contain three separate SQL queries. When changing an alias, update the corresponding SELECTs. When column lists or SQL fragments need substantial sharing, consider XML SQL fragments or an appropriate SQL provider.
 
-Không nhầm result map với một prepared query đã được lưu sẵn. Nó là metadata ánh xạ kết quả, không phải bộ giá trị kết quả của một lần truy vấn.
+Do not confuse a result map with a stored prepared query. It is result-mapping metadata, not a cached result set from a query execution.
 
-### Cache vẫn phụ thuộc cấu hình và statement
+### Caching still depends on configuration and statements
 
-Hai phương thức dùng cùng result map không vì vậy mà chia sẻ cùng một kết quả cache. MyBatis còn xét statement, SQL, tham số và phạm vi cache tương ứng.
+Two methods sharing the same result map do not thereby share cached results. MyBatis also considers the statement, SQL, parameters, and corresponding cache scope.
 
-`@ResultMap` không tự bật second-level cache, không bảo đảm hai lời gọi trả cùng tham chiếu object và không làm object trở thành bất biến. Nếu ứng dụng dùng cache, cần đánh giá riêng vòng đời dữ liệu và khả năng bên gọi sửa object trả về.
+`@ResultMap` does not enable second-level cache, does not guarantee two calls return the same object reference, and does not make objects immutable. If caching is used, evaluate data lifecycle and whether callers might mutate returned objects separately.
 
-## 12. Chẩn đoán lỗi khi tham chiếu map
+## 12. Diagnosing Map Reference Errors
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng kiểm tra |
+| Symptom | Cause to Check | Diagnostic Step |
 | --- | --- | --- |
-| Không tìm thấy result map | Sai ID, namespace hoặc tài nguyên chưa tải | Kiểm tra định danh đầy đủ và cấu hình factory |
-| Map hoạt động trong mapper này nhưng không ở mapper khác | Dùng tên ngắn sai phạm vi hoặc hai factory khác nhau | Dùng tên đầy đủ và xác nhận cùng Configuration |
-| Một số thuộc tính là null | Alias thiếu, cột không được chọn hoặc tên thuộc tính sai | Đối chiếu SQL với từng dòng mapping |
-| Lỗi khi gán thuộc tính | Kiểu Java hoặc cách ghi thuộc tính không phù hợp | Kiểm tra getter, setter, constructor và TypeHandler |
-| Lỗi trùng định nghĩa | Cùng ID trong annotation và XML hoặc mapper bị cấu hình trùng theo cách không hợp lệ | Xác định nơi sở hữu từng result map |
-| Kiểu kết quả không khớp chữ ký | Dùng map của DTO khác | Tạo map đúng kiểu đích thay vì chỉ đổi generic trả về |
-| Số truy vấn tăng mạnh | Map dùng chung có nested select | Đo statement thực thi và cân nhắc map phẳng hoặc đọc theo lô |
+| Result map not found | Wrong ID, namespace, or resource not loaded | Verify full identifier and factory configuration |
+| Map works in one mapper but not another | Out-of-scope short name or two separate factories | Use full name and confirm shared `Configuration` |
+| Some properties are null | Missing alias, column not selected, or wrong property name | Cross-check SQL against every mapping line |
+| Error assigning property | Incompatible Java type or property write method | Check getters, setters, constructors, and TypeHandlers |
+| Duplicate definition error | Same ID in annotation and XML, or mapper registered twice improperly | Identify where each result map is owned |
+| Result type mismatches signature | Using a map from a different DTO | Create a map matching the target type rather than changing only the generic return type |
+| Query count spikes sharply | Shared map contains nested select | Measure executed statements and consider flat map or batch loading |
 
-Trong một kiểm thử hoặc bước chẩn đoán, có thể xác nhận map đã đăng ký:
+In a test or diagnostic step, you can check whether a map is registered:
 
 ```java
 String mapId = "com.example.account.AccountMapper.accountViewMap";
@@ -528,15 +528,15 @@ boolean registered = sqlSessionFactory.getConfiguration()
         .hasResultMap(mapId);
 ```
 
-Kiểm tra này chỉ chứng minh metadata tồn tại. Nó không xác nhận alias cột đúng, giá trị được chuyển đúng kiểu hay mọi SQL tham chiếu đều tương thích. Bước tiếp theo vẫn là thực thi từng statement với dữ liệu có chủ đích.
+This check proves only that the metadata exists. It does not confirm column aliases are right, values convert to the right types, or all referencing SQL queries are compatible. The next step is still executing each statement with intentional test data.
 
-Lỗi result map có thể xuất hiện khi khởi tạo hoặc khi MyBatis hoàn tất việc giải quyết các tham chiếu chưa đầy đủ trước lúc thực thi. Một ứng dụng khởi động được chưa đủ chứng minh tất cả mapper đều dùng được; bài kiểm thử cần gọi những statement quan trọng.
+Result map errors can surface during initialization or when MyBatis resolves incomplete references prior to execution. An application starting up successfully is not enough to prove every mapper works; tests must invoke the critical statements.
 
-## 13. Kiểm thử hợp đồng tái sử dụng
+## 13. Testing the Reuse Contract
 
-Nên tạo dữ liệu mà các thuộc tính có giá trị khác biệt, dễ phát hiện ánh xạ nhầm. Ví dụ ID là `42`, email là `map-test@example.com`, tên hiển thị là `Người kiểm thử`, còn `enabled` là `false`.
+Create test data with distinct property values so mis-mappings are easy to spot. For example, ID `42`, email `map-test@example.com`, display name `Người kiểm thử`, and `enabled` set to `false`.
 
-Với mỗi phương thức dùng map, xác nhận đầy đủ:
+For each method using the map, verify everything thoroughly:
 
 ```java
 AccountView account = mapper.findById(42L);
@@ -547,32 +547,32 @@ assertEquals("Người kiểm thử", account.getDisplayName());
 assertEquals(Boolean.FALSE, account.getEnabled());
 ```
 
-Chỉ kiểm tra `assertNotNull(account)` có thể bỏ qua trường hợp object được tạo nhưng các thuộc tính quan trọng không được gán.
+Checking only `assertNotNull(account)` can miss cases where the object is instantiated while important properties remain unset.
 
-Các nhóm kiểm thử có ích:
+Useful test groups:
 
-| Nhóm | Kỳ vọng |
+| Group | Expectation |
 | --- | --- |
-| Cùng map, SELECT theo ID | Từng thuộc tính nhận đúng cột và đúng giá trị |
-| Cùng map, SELECT danh sách | Mọi hàng đều được ánh xạ đúng, không mất dữ liệu giữa các hàng |
-| Truy vấn không có hàng | Hợp đồng single result hoặc danh sách rỗng đúng thiết kế |
-| Tham chiếu map từ mapper khác | Namespace đầy đủ được giải quyết đúng |
-| XML trong gói ứng dụng | Tài nguyên được tải khi chạy từ sản phẩm build |
-| TypeHandler trong map chung | Tất cả các nguồn SQL trả miền giá trị tương thích |
-| Map có nested select | Số truy vấn và phạm vi tải dữ liệu đúng kỳ vọng |
-| Thay đổi một alias | Các kiểm thử phụ thuộc map phát hiện sự không tương thích |
+| Same map, SELECT by ID | Each property receives the right column and value |
+| Same map, SELECT list | Every row maps accurately, no data lost across rows |
+| Query returning zero rows | Single-result or empty-list contract matches design |
+| Cross-mapper map reference | Full namespace resolves properly |
+| XML inside packaged app | Resource loads when running from the build artifact |
+| TypeHandler in shared map | All SQL sources return compatible value domains |
+| Map with nested select | Query count and fetch scope match expectations |
+| Alias change | Tests depending on the map detect incompatibility |
 
-Nên kiểm thử trên cấu hình MyBatis thật, không chỉ mock mapper. Mock có thể trả sẵn một `AccountView` đúng dữ liệu ngay cả khi `@ResultMap` đang tham chiếu sai tên.
+Test against a real MyBatis configuration, not solely mocked mappers. A mock can return a pre-populated `AccountView` even when `@ResultMap` references a nonexistent name.
 
-## 14. Quy tắc thiết kế nên áp dụng
+## 14. Design Rules to Apply
 
-- Đặt `id` tường minh cho map cần tái sử dụng; dùng tên phản ánh kiểu và hình dạng dữ liệu.
-- Trong cùng namespace có thể dùng ID ngắn; ngoài namespace nên dùng định danh đầy đủ.
-- Tái sử dụng khi SQL trả cùng hợp đồng cột và cùng ý nghĩa dữ liệu.
-- Giữ kiểu đích của map phù hợp với kiểu trả về của phương thức.
-- Tách projection và map nếu các màn hình hoặc nghiệp vụ cần hình dạng dữ liệu khác nhau.
-- Xem TypeHandler và nested mapping là một phần của hợp đồng dùng chung.
-- Khi cần kế thừa hoặc kiểm soát auto-mapping rõ ràng, cân nhắc định nghĩa map trong XML rồi tham chiếu bằng annotation.
-- Kiểm thử từng statement dùng map, vì một map hợp lệ không làm mọi câu SELECT trở nên tương thích.
+- Assign an explicit `id` to reusable maps; choose names reflecting type and data shape.
+- Within the same namespace, short IDs work; across namespaces, use full identifiers.
+- Reuse when SQL returns the same column contract and the same data semantics.
+- Keep the map's target type aligned with the method's return type.
+- Separate projections and maps when screens or workflows require different data shapes.
+- Treat TypeHandlers and nested mappings as part of the shared contract.
+- When map inheritance or strict auto-mapping control is needed, consider defining the map in XML and referencing it from annotations.
+- Test every statement using a map, because a valid map does not automatically make every SELECT compatible with it.
 
-`@ResultMap` giúp gom quy tắc ánh xạ về một nơi có tên và phạm vi rõ ràng. Hiệu quả của nó đến từ việc giữ nhất quán giữa metadata đó với các SELECT sử dụng nó, cùng các kiểm thử xác nhận dữ liệu trả về thực sự đúng.
+`@ResultMap` consolidates mapping rules into one named, clearly scoped place. Its value comes from keeping that metadata aligned with the SELECTs using it, backed by tests confirming the returned data is truly accurate.

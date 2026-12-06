@@ -1,23 +1,23 @@
-# Tạo form hoặc liên kết phát sự kiện
+# Creating Forms or Links That Emit Events
 
-Trong chương **Flow đầu tiên**, ta cần một cách để người dùng tương tác với từng trạng thái của luồng. Với **SPRING_WEB_FLOW**, form và liên kết có thể phát ra event để Spring Web Flow chọn transition tương ứng. Cách tổ chức này giúp mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow, thay vì đặt toàn bộ logic điều hướng trong controller.
+In the **First Flow** chapter, we need a way for users to interact with each state of the flow. With **SPRING_WEB_FLOW**, forms and links can emit events so Spring Web Flow selects the matching transition. Organizing things this way models multi-step web journeys using states, events, transitions, and subflows instead of placing all navigation logic in controllers.
 
-Bài học này tập trung vào việc gắn một form hoặc một liên kết với event của `view-state`, đồng thời truyền dữ liệu form vào model của flow.
+This lesson focuses on binding a form or a link to a `view-state`'s events while passing form data into the flow's model.
 
-## 1. Từ thao tác của người dùng đến event
+## 1. From user interaction to an event
 
-Một `view-state` hiển thị một màn hình. Khi người dùng gửi form hoặc nhấn liên kết, request quay lại URL thực thi flow và mang theo một event ID. Spring Web Flow đọc event đó, tìm `<transition>` có `on` trùng tên, rồi chuyển sang state đích nếu transition tồn tại.
+A `view-state` renders a screen. When the user submits a form or clicks a link, the request returns to the flow execution URL carrying an event ID. Spring Web Flow reads that event, finds a `<transition>` with a matching `on` attribute, and transitions to the target state if that transition exists.
 
-Ví dụ, màn hình nhập thông tin đặt chỗ có thể nhận hai event:
+For example, a booking input screen can accept two events:
 
-- `continue`: người dùng gửi thông tin để đi đến màn hình xem lại.
-- `cancel`: người dùng hủy và kết thúc luồng đặt chỗ.
+- `continue`: the user submits information to move to the review screen.
+- `cancel`: the user cancels and terminates the booking flow.
 
-Tên event trong request phải khớp với giá trị `on` trong flow definition. Event ID là tên hành động trong luồng, không phải tên URL hay tên method của controller.
+The event name in the request must match the `on` value in the flow definition. An event ID is an action name within the flow, not a URL or a controller method name.
 
-## 2. Khai báo model và transition trong flow
+## 2. Declaring the model and transitions in the flow
 
-Ta khai báo một đối tượng `contact` ở flow scope. Spring Web Flow tạo đối tượng khi flow bắt đầu và giữ nó trong suốt lần thực thi flow hiện tại. Thuộc tính `model` của `view-state` liên kết đối tượng này với màn hình để dữ liệu form có thể được bind vào nó.
+We declare a `contact` object in flow scope. Spring Web Flow instantiates the object when the flow begins and preserves it throughout the current flow execution. The `view-state`'s `model` attribute links this object to the screen so form data can bind into it.
 
 ```xml
 <var name="contact" class="com.example.web.ContactForm" />
@@ -36,30 +36,30 @@ Ta khai báo một đối tượng `contact` ở flow scope. Spring Web Flow t�
 <end-state id="cancelled" />
 ```
 
-Trong ví dụ:
+In this example:
 
-- `<var>` khai báo biến flow có tên `contact`. Lớp `ContactForm` cần có constructor phù hợp và các getter/setter JavaBean cho thuộc tính cần bind.
-- `model="contact"` chỉ ra đối tượng làm model cho view state hiện tại.
-- `<binder>` giới hạn các thuộc tính được phép nhận dữ liệu từ request. Chỉ `fullName` và `email` được bind trong ví dụ này.
-- Transition `continue` dẫn đến `reviewContact`; transition `cancel` dẫn đến end state `cancelled`.
-- `validate="false"` trên transition hủy cho phép người dùng rời form mà không bị giữ lại bởi lỗi validation của dữ liệu đang nhập.
+- `<var>` declares a flow variable named `contact`. The `ContactForm` class needs a suitable constructor and JavaBean getters/setters for the properties to bind.
+- `model="contact"` designates the object serving as the model for the current view-state.
+- `<binder>` restricts which properties may receive data from the request. Only `fullName` and `email` are bound in this example.
+- The `continue` transition leads to `reviewContact`; the `cancel` transition leads to end-state `cancelled`.
+- `validate="false"` on the cancel transition lets the user leave the form without being blocked by validation errors on incomplete input.
 
-`reviewContact` và `cancelled` là các state đích được khai báo trong cùng flow. Khi áp dụng vào ứng dụng, hãy bổ sung nội dung màn hình xem lại và xử lý kết thúc phù hợp với nghiệp vụ.
+`reviewContact` and `cancelled` are target states declared within the same flow. When applying this in an application, add the review screen content and appropriate end handling for your business logic.
 
-## 3. Tạo form để gửi event
+## 3. Creating a form to send an event
 
-Với JSP, Spring MVC Form Tag Library cung cấp các thẻ gắn trường nhập liệu với thuộc tính của model. Form cần gửi đến `${flowExecutionUrl}` để tiếp tục đúng lần thực thi flow hiện tại.
+With JSP, the Spring MVC Form Tag Library provides tags that bind input fields to model properties. The form must submit to `${flowExecutionUrl}` to continue the right active flow execution.
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h2>Thông tin liên hệ</h2>
+<h2>Contact Information</h2>
 
 <form:form modelAttribute="contact"
            method="post"
            action="${flowExecutionUrl}">
     <div>
-        <form:label path="fullName">Họ và tên</form:label>
+        <form:label path="fullName">Full Name</form:label>
         <form:input path="fullName" />
         <form:errors path="fullName" cssClass="error" />
     </div>
@@ -71,76 +71,76 @@ Với JSP, Spring MVC Form Tag Library cung cấp các thẻ gắn trường nh�
     </div>
 
     <button type="submit" name="_eventId_continue">
-        Tiếp tục
+        Continue
     </button>
 </form:form>
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-1. `modelAttribute="contact"` phải trùng tên biến model mà `view-state` sử dụng.
-2. `path="fullName"` và `path="email"` phải trùng với thuộc tính có thể truy cập trên lớp `ContactForm` và được cho phép trong binder.
-3. `action="${flowExecutionUrl}"` gửi request về URL thực thi flow. URL này mang thông tin nhận diện lần thực thi hiện tại; không nên tự ghép một URL controller cố định để thay thế.
-4. Tên nút `_eventId_continue` yêu cầu Spring Web Flow phát event `continue`. Hậu tố sau `_eventId_` chính là event ID được so khớp với `on="continue"`.
+1. `modelAttribute="contact"` must match the model variable name used by the `view-state`.
+2. `path="fullName"` and `path="email"` must match accessible properties on `ContactForm` that are allowed in the binder.
+3. `action="${flowExecutionUrl}"` posts the request to the flow execution URL. This URL carries information identifying the current execution; do not assemble a static controller URL as a replacement.
+4. The button name `_eventId_continue` tells Spring Web Flow to emit event `continue`. The suffix after `_eventId_` is the event ID matched against `on="continue"`.
 
-Khi request được xử lý, dữ liệu gửi lên được bind vào `contact`. Nếu validation của model được cấu hình và có lỗi, view state có thể hiển thị lại form cùng lỗi tương ứng; các thẻ `<form:errors>` hiển thị lỗi theo từng thuộc tính. Khi dữ liệu hợp lệ, event `continue` kích hoạt transition sang `reviewContact`.
+When the request is processed, submitted data binds into `contact`. If model validation is configured and finds errors, the view-state re-renders the form with the corresponding errors; `<form:errors>` tags display errors per property. When data is valid, event `continue` triggers the transition to `reviewContact`.
 
-## 4. Tạo liên kết để gửi event
+## 4. Creating a link to send an event
 
-Không phải thao tác nào cũng cần form. Một liên kết có thể gửi event trực tiếp bằng tham số `_eventId` trong URL thực thi flow:
+Not every action requires a form. A link can send an event directly via the `_eventId` parameter on the flow execution URL:
 
 ```jsp
-<a href="${flowExecutionUrl}&amp;_eventId=cancel">Hủy</a>
+<a href="${flowExecutionUrl}&amp;_eventId=cancel">Cancel</a>
 ```
 
-Ở đây, `_eventId=cancel` phát event `cancel`, khớp với transition `on="cancel"`. Dùng `&amp;` trong thuộc tính HTML để biểu diễn dấu `&` đúng cú pháp. `${flowExecutionUrl}` đã chứa thông tin thực thi flow, vì vậy liên kết vẫn gắn với đúng flow instance.
+Here, `_eventId=cancel` emits event `cancel`, matching `on="cancel"`. Use `&amp;` inside HTML attributes to represent `&` syntactically cleanly. `${flowExecutionUrl}` already holds the flow execution information, so the link stays bound to the right flow instance.
 
-Liên kết phù hợp với điều hướng đơn giản như quay lại, hủy hoặc chọn một nhánh không cần gửi dữ liệu form. Với thao tác gửi dữ liệu hoặc thay đổi dữ liệu nghiệp vụ, hãy dùng form `POST` và cấu hình bảo vệ CSRF phù hợp với Spring Security của ứng dụng. Tránh biến một liên kết `GET` thành thao tác có tác dụng phụ như tạo đơn hàng hay thanh toán.
+Links suit simple navigation such as going back, cancelling, or picking a branch without submitting form data. For operations that submit or mutate business data, use a `POST` form and configure CSRF protection matching your application's Spring Security setup. Avoid turning a `GET` link into an action with side effects such as creating an order or processing payment.
 
-## 5. Theo dõi một lần tương tác
+## 5. Tracing an interaction
 
-Với form ở trên, trình tự xử lý diễn ra như sau:
+With the form above, the processing sequence runs as follows:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant View as contactDetails.jsp
     participant Flow as Spring Web Flow
-    User->>View: Nhập họ tên, email
-    User->>View: Nhấn Tiếp tục
+    User->>View: Enter full name, email
+    User->>View: Click Continue
     View->>Flow: POST flowExecutionUrl + _eventId_continue
-    Flow->>Flow: Bind dữ liệu vào contact
-    Flow->>Flow: Validation model
-    alt Dữ liệu hợp lệ
-        Flow->>Flow: Chọn transition continue
-        Flow-->>View: Hiển thị reviewContact
-    else Có lỗi validation
-        Flow-->>View: Hiển thị lại contactDetails và lỗi
+    Flow->>Flow: Bind data into contact
+    Flow->>Flow: Validate model
+    alt Valid data
+        Flow->>Flow: Select continue transition
+        Flow-->>View: Render reviewContact
+    else Validation errors
+        Flow-->>View: Re-render contactDetails with errors
     end
 ```
 
-Khi người dùng chọn liên kết Hủy, request mang `_eventId=cancel`; flow chọn transition `cancel` và đi đến end state. Vì transition này đặt `validate="false"`, dữ liệu chưa hoàn chỉnh không ngăn người dùng thoát khỏi màn hình.
+When the user selects the Cancel link, the request carries `_eventId=cancel`; the flow selects the `cancel` transition and moves to the end-state. Because this transition sets `validate="false"`, incomplete data does not block the user from exiting the screen.
 
-## 6. Những lỗi thường gặp
+## 6. Common mistakes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 |---|---|
-| Nhấn nút nhưng không chuyển state | Tên `_eventId_<id>` không khớp `on="<id>"`, hoặc transition không nằm trong view state đang hoạt động. |
-| Form không hiển thị dữ liệu đã nhập | `modelAttribute`, `model` hoặc tên thuộc tính `path` không khớp; kiểm tra getter/setter và binder. |
-| Flow không nhận đúng lần thực thi | Form hoặc liên kết không gửi đến `${flowExecutionUrl}`. |
-| Một thuộc tính không được bind | Thuộc tính chưa được khai báo trong `<binder>` hoặc tên property không chính xác. |
-| Nút Hủy cũng bị chặn bởi validation | Kiểm tra transition hủy và đặt `validate="false"` nếu nghiệp vụ cho phép rời form khi dữ liệu chưa hợp lệ. |
+| Clicking button does not switch state | `_eventId_<id>` name does not match `on="<id>"`, or the transition is not inside the active view-state. |
+| Form does not show entered data | `modelAttribute`, `model`, or `path` property name mismatch; check getters/setters and binder. |
+| Flow does not resume the right execution | Form or link does not submit to `${flowExecutionUrl}`. |
+| A property is not bound | Property is not declared in `<binder>` or property name is misspelled. |
+| Cancel button is also blocked by validation | Check the cancel transition and set `validate="false"` if business rules allow leaving the form when data is invalid. |
 
-Khi cần nhiều nút submit trong cùng form, mỗi nút có thể dùng một tên event riêng, chẳng hạn `_eventId_saveDraft` và `_eventId_continue`. Hãy khai báo transition tương ứng cho từng event để flow có thể phân biệt hành động của người dùng.
+When multiple submit buttons are needed in the same form, each button can use a distinct event name, such as `_eventId_saveDraft` and `_eventId_continue`. Declare matching transitions for each event so the flow can distinguish user actions.
 
-## 7. Thực hành
+## 7. Practice
 
-Tạo một màn hình nhập thông tin liên hệ với hai trường `fullName` và `email`.
+Create a contact information entry screen with two fields, `fullName` and `email`.
 
-1. Khai báo biến flow `contact` và gắn nó vào `view-state` bằng `model="contact"`.
-2. Tạo form POST đến `${flowExecutionUrl}`; nút Tiếp tục gửi `_eventId_continue`.
-3. Thêm liên kết Hủy gửi `_eventId=cancel`.
-4. Khai báo hai transition tương ứng: `continue` đến màn hình xem lại, `cancel` đến end state. Cho phép transition hủy bỏ qua validation nếu phù hợp.
-5. Thử gửi form với dữ liệu hợp lệ, dữ liệu thiếu và thử hủy khi form còn trống. Quan sát event nào được phát, model thay đổi ra sao và flow đang ở state nào.
+1. Declare flow variable `contact` and attach it to `view-state` with `model="contact"`.
+2. Create a form POSTing to `${flowExecutionUrl}`; have the Continue button emit `_eventId_continue`.
+3. Add a Cancel link sending `_eventId=cancel`.
+4. Declare two matching transitions: `continue` to the review screen, `cancel` to the end-state. Allow the cancel transition to skip validation if appropriate.
+5. Test submitting the form with valid data, missing data, and cancelling when the form is empty. Observe which event is emitted, how the model changes, and which state the flow is in.
 
-Bạn hoàn thành bài khi giải thích được vì sao tên event trong request phải trùng với `on` của transition, cách form bind dữ liệu vào flow model và cách một liên kết phát event mà không cần gửi form.
+You complete this lesson when you can explain why the event name in the request must match the transition's `on` attribute, how a form binds data into a flow model, and how a link emits an event without submitting a form.

@@ -1,10 +1,10 @@
-# Ánh xạ đơn hàng cùng danh sách chi tiết từ kết quả JOIN
+# Mapping Orders with Line Items from a JOIN Result
 
-## 1. Bài toán tổng hợp: một đơn hàng, nhiều dòng chi tiết
+## 1. Integrated problem: one order, multiple detail lines
 
-Trong **JDBC**, `ResultSet` là một tập **hàng SQL**, trong khi ứng dụng Java thường muốn một mô hình đối tượng **cha–con**: mỗi đơn hàng (*order*) chứa danh sách các dòng chi tiết (*order lines*). Một câu `JOIN` có thể trả đủ dữ liệu trong một lần gửi SQL, nhưng kết quả **không tự động biến thành cấu trúc đối tượng lồng nhau**.
+In **JDBC**, a `ResultSet` is a flat set of **SQL rows**, whereas a Java application usually wants a **parent–child** object model: each order contains a list of order lines. A single `JOIN` query can return all the data in one SQL round trip, yet the result **does not automatically turn into nested objects**.
 
-Ví dụ đơn hàng `101` có hai sản phẩm, đơn `102` chưa có dòng sản phẩm và đơn `103` có một sản phẩm. Màn hình cần dữ liệu:
+For example, order `101` has two items, order `102` has no line items yet, and order `103` has one item. The screen needs:
 
 ```text
 OrderDetail(101, "DH-101", "Lan")
@@ -12,45 +12,45 @@ OrderDetail(101, "DH-101", "Lan")
   └── Line(1002, "SKU-B", 1, 5.75)
 
 OrderDetail(102, "DH-102", "Minh")
-  └── []                                  <- đơn hợp lệ, chưa có chi tiết
+  └── []                                  <- valid order, no lines yet
 
 OrderDetail(103, "DH-103", "Lan")
   └── Line(1003, "SKU-C", 3, 7.20)
 ```
 
-Thế nhưng SQL `LEFT JOIN` trả về **bốn hàng**: thông tin đơn hàng `101` lặp lại hai lần và đơn `102` vẫn có một hàng với phần cột của bảng con bằng `NULL`. Người viết DAO phải thực hiện **gom nhóm** mà vẫn giữ đúng thứ tự, không tạo đơn trùng, không bỏ đơn có danh sách con rỗng, không thêm chi tiết giả và không làm mất tính chính xác của tiền.
+Yet a SQL `LEFT JOIN` returns **four rows**: order `101`'s header repeats twice, and order `102` still produces one row with `NULL` values in the child columns. The DAO author must perform **grouping** while preserving order, avoiding duplicate orders, retaining orders with empty child lists, avoiding fake child lines, and preserving monetary precision.
 
 ```mermaid
 flowchart LR
-    A["SQL LEFT JOIN: mỗi hàng là cặp cha/con"] --> B["ResultSet.next()"]
-    B --> C["Map order_id -> bộ gom mutable"]
-    C --> D["Mỗi order_id tạo cha đúng một lần"]
-    C --> E["line_id khác NULL: thêm dòng chi tiết"]
-    D --> F["OrderDetail bất biến"]
+    A["SQL LEFT JOIN: each row is a parent/child pair"] --> B["ResultSet.next()"]
+    B --> C["Map order_id -> mutable accumulator"]
+    C --> D["Create parent once per order_id"]
+    C --> E["Non-NULL line_id: append line item"]
+    D --> F["Immutable OrderDetail"]
     E --> F
-    F --> G["List<OrderDetail> cho service/API"]
+    F --> G["List<OrderDetail> for service/API"]
 ```
 
-Bài thực hành này kết hợp các kỹ năng JDBC: `DataSource`, `Connection`, `PreparedStatement`, SQL tham số hóa, `ResultSet`, `wasNull()`, ánh xạ `BigDecimal`, vòng đời tài nguyên, kiểm thử và phân trang. Chúng ta dùng **Java 17+** và **PostgreSQL** cho ví dụ chạy được; ý tưởng gom nhóm áp dụng cho nhiều DBMS quan hệ, còn cú pháp `LIMIT` và cách ánh xạ ngày giờ cần kiểm tra theo driver.
+This lab combines core JDBC skills: `DataSource`, `Connection`, `PreparedStatement`, parameterized SQL, `ResultSet`, `wasNull()`, `BigDecimal` mapping, resource lifecycles, testing, and pagination. We use **Java 17+** and **PostgreSQL** for runnable examples; the grouping technique applies across relational DBMSs, while `LIMIT` syntax and date/time mapping should be verified per driver.
 
-## 2. Mục tiêu và tiêu chí hoàn thành
+## 2. Objectives and completion criteria
 
-Sau khi học và triển khai ví dụ, bạn có thể:
+After studying and implementing the example, you will be able to:
 
-1. Thiết kế truy vấn `JOIN` trả một hàng cho mỗi cặp đơn hàng–dòng chi tiết.
-2. Dùng `LEFT JOIN` để không làm mất đơn hàng chưa có sản phẩm.
-3. Đọc đúng một `ResultSet` và dựng **một `OrderDetail` cho mỗi `order_id`**, cùng danh sách dòng riêng của đơn đó.
-4. Phân biệt SQL `NULL` ở cột dòng chi tiết với giá trị số `0` của Java.
-5. Bảo toàn `DECIMAL` dưới dạng `BigDecimal` và không dùng `double` cho tiền.
-6. Dùng `PreparedStatement`, đóng tài nguyên đúng phạm vi và tránh N+1 queries.
-7. Phân trang **đơn hàng cha trước khi JOIN**, không cắt mất một phần danh sách chi tiết.
-8. Kiểm thử dữ liệu không có con, có nhiều con, trang rỗng, thứ tự, số tiền và concurrent update.
+1. Design a `JOIN` query returning one row per order–line-item pair.
+2. Use `LEFT JOIN` so orders without items are not dropped.
+3. Read a single `ResultSet` and build **one `OrderDetail` per `order_id`**, with each order's own list of lines.
+4. Distinguish SQL `NULL` in child columns from Java's numeric `0`.
+5. Preserve `DECIMAL` values as `BigDecimal` without using `double` for money.
+6. Use `PreparedStatement`, close resources in the proper scope, and avoid N+1 queries.
+7. Paginate **parent orders before JOINing**, without slicing off part of a child list.
+8. Test orders with zero children, multiple children, empty pages, ordering, monetary amounts, and concurrent updates.
 
-**Tiêu chí đầu ra:** truy vấn một trang có hai đơn `101` và `102` phải tạo **hai đối tượng `OrderDetail`**, với số dòng chi tiết lần lượt là `2` và `0`; không tạo ba đối tượng chỉ vì có ba hàng SQL sau JOIN.
+**Exit criterion:** querying a page containing orders `101` and `102` must produce **two `OrderDetail` objects**, with `2` and `0` line items respectively—not three objects just because the JOIN returned three SQL rows.
 
-## 3. Chuẩn bị schema và dữ liệu kiểm thử
+## 3. Preparing schema and test data
 
-Ta sử dụng ba bảng: khách hàng `shop_customers`, đơn hàng `shop_orders` và dòng hàng `shop_order_lines`. Quan hệ:
+We use three tables: customers `shop_customers`, orders `shop_orders`, and order lines `shop_order_lines`. Relationships:
 
 ```text
 shop_customers
@@ -67,7 +67,7 @@ shop_order_lines
   line_id (PK), order_id (FK)
 ```
 
-### 3.1. Tạo bảng
+### 3.1. Creating the tables
 
 ```sql
 CREATE TABLE shop_customers (
@@ -97,9 +97,9 @@ CREATE INDEX idx_shop_lines_order_id_line_id
     ON shop_order_lines(order_id, line_id);
 ```
 
-**Vì sao cần chỉ mục trên `(order_id, line_id)`?** Truy vấn sẽ tìm các dòng theo `order_id` và sắp xếp theo `line_id`. Chỉ mục này thường hữu ích, nhưng lựa chọn cuối cùng phụ thuộc kích thước bảng, mức chọn lọc và kế hoạch truy vấn thực tế (`EXPLAIN`).
+**Why index `(order_id, line_id)`?** The query looks up lines by `order_id` and sorts by `line_id`. This index is generally helpful, though the final choice depends on table size, selectivity, and the actual execution plan (`EXPLAIN`).
 
-### 3.2. Chèn dữ liệu mẫu
+### 3.2. Inserting sample data
 
 ```sql
 INSERT INTO shop_customers(customer_id, full_name)
@@ -123,21 +123,21 @@ VALUES
     (1003, 103, 'SKU-C', 3,  7.20);
 ```
 
-Đơn `102` **cố ý không có dòng con**. Đây là trường hợp thử bắt buộc để phát hiện lỗi dùng `INNER JOIN` hoặc ánh xạ sai `NULL`.
+Order `102` **intentionally has no child rows**. This is a mandatory test case to catch accidental `INNER JOIN` usage or incorrect `NULL` handling.
 
-### 3.3. Tính kết quả mong đợi
+### 3.3. Computing expected results
 
-| Đơn hàng | Khách | Dòng chi tiết | Tổng tiền từ các dòng |
+| Order | Customer | Line items | Total amount across lines |
 | --- | --- | ---: | ---: |
 | `101 / DH-101` | Lan | 2 | 30.75 |
 | `102 / DH-102` | Minh | 0 | 0 |
 | `103 / DH-103` | Lan | 1 | 21.60 |
 
-Tổng tiền được tính bằng `quantity × unit_price` rồi cộng các dòng. Với `NUMERIC(18,2)`, phía Java cần giữ `BigDecimal`; dùng `double` sẽ có nguy cơ sai biểu diễn số thập phân khi cộng/trừ nhiều khoản.
+The total is calculated by summing `quantity × unit_price` across lines. With `NUMERIC(18,2)`, Java must use `BigDecimal`; using `double` risks decimal representation drift when adding or subtracting multiple amounts.
 
-## 4. Viết truy vấn `LEFT JOIN` và xác định hình dạng `ResultSet`
+## 4. Writing the `LEFT JOIN` query and inspecting the `ResultSet` shape
 
-Truy vấn lấy một đơn:
+Query for a single order:
 
 ```sql
 SELECT
@@ -159,11 +159,11 @@ WHERE o.order_id = ?
 ORDER BY o.order_id, l.line_id;
 ```
 
-Phần `JOIN shop_customers` là `INNER JOIN` có chủ đích, vì `customer_id` ở đơn là `NOT NULL` và có khóa ngoại hợp lệ. Nhưng `LEFT JOIN shop_order_lines` là bắt buộc nếu cần giữ đơn **không có dòng chi tiết**.
+`JOIN shop_customers` is intentionally an `INNER JOIN`, since `customer_id` on an order is `NOT NULL` with a valid foreign key. However, `LEFT JOIN shop_order_lines` is mandatory to keep orders **that have no line items**.
 
-**Tại sao đặt alias `o_id`, `l_id`?** Khi hai bảng cùng có cột `order_id`, dùng `rs.getLong("order_id")` dễ nhầm nếu câu SQL chọn tên cột trùng nhau. Alias phân biệt rõ **khóa cha** và **khóa con**, giúp mapper không phụ thuộc vị trí cột.
+**Why use aliases like `o_id` and `l_id`?** When two tables both have an `order_id` column, `rs.getLong("order_id")` becomes ambiguous if both columns appear in the projection. Aliases clearly separate **parent keys** from **child keys**, keeping the mapper independent of column position.
 
-Kết quả trên cả ba đơn (`WHERE` được bỏ đi cho bảng minh họa):
+Result across all three orders (`WHERE` omitted for illustration):
 
 | `o_id` | `o_number` | `customer_name` | `l_id` | `l_sku` | `l_quantity` | `l_unit_price` |
 | ---: | --- | --- | ---: | --- | ---: | ---: |
@@ -172,17 +172,17 @@ Kết quả trên cả ba đơn (`WHERE` được bỏ đi cho bảng minh họa
 | 102 | DH-102 | Minh | `NULL` | `NULL` | `NULL` | `NULL` |
 | 103 | DH-103 | Lan | 1003 | SKU-C | 3 | 7.20 |
 
-**Quy tắc then chốt:** một hàng SQL **không** tương đương một đơn hàng Java. Với `LEFT JOIN`:
+**Core rule:** one SQL row is **not** one Java order. With `LEFT JOIN`:
 
-- `o_id` là khóa cha và không `NULL` theo schema.
-- `l_id` bằng `NULL` nghĩa là **không có dòng con** ở hàng đó.
-- `l_id` khác `NULL` nghĩa là có một dòng con hợp lệ; các cột `l_quantity`, `l_unit_price` được ánh xạ cùng dòng đó.
+- `o_id` is the parent key and is non-`NULL` per schema.
+- `l_id` equal to `NULL` means **there is no child line** in that row.
+- Non-`NULL` `l_id` means a valid child line exists; `l_quantity` and `l_unit_price` map to that line.
 
-## 5. Mô hình Java đích: một cha và danh sách con bất biến
+## 5. Target Java model: one parent and an immutable list of children
 
-Trong bài, đối tượng trả từ DAO là **read model / DTO**. Nó không phải entity ORM và không tự cập nhật database khi được thay đổi ở Java.
+In this lab, objects returned from the DAO are **read models / DTOs**. They are not ORM entities and do not automatically update the database when mutated in Java.
 
-Ta dùng hai `record` (Java 17 trở lên):
+We use two `record`s (Java 17 or later):
 
 ```java
 import java.math.BigDecimal;
@@ -220,73 +220,73 @@ public record OrderDetail(
 }
 ```
 
-**Lưu ý đóng gói Java:** đoạn trên minh họa hai type. Nếu đặt trong hai file `OrderLineView.java` và `OrderDetail.java` thì mỗi file có một `public record`; không để hai top-level public type trong cùng một file Java. Bên dưới, DAO tham chiếu hai type theo tên này.
+**Java packaging note:** the snippet above shows two types. If placed in `OrderLineView.java` and `OrderDetail.java`, each file has one `public record`; do not put two top-level public types in the same Java file. Below, the DAO references both types by these names.
 
-`List.copyOf(lines)` giúp đầu ra không bị sửa nội dung bằng `add/remove` sau khi mapping. Chúng ta xây một cấu trúc **mutable tạm thời** trong lúc đọc `ResultSet` rồi chuyển sang đối tượng **bất biến** khi đóng tập kết quả. Cách này rõ ràng hơn việc gắn `List` mutable trực tiếp vào record trả về.
+`List.copyOf(lines)` ensures the output cannot be modified via `add/remove` after mapping. We build a **temporary mutable** structure while reading the `ResultSet`, then convert it to an **immutable** object when closing the result set. This is cleaner than exposing a mutable `List` directly inside the returned record.
 
-`LocalDateTime` tương ứng cột `TIMESTAMP` không kèm múi giờ trong ví dụ PostgreSQL. Nếu cần biểu diễn một mốc thời gian toàn cầu, hãy chọn kiểu SQL và Java phù hợp (ví dụ `TIMESTAMPTZ`/`OffsetDateTime` theo hỗ trợ driver) và thống nhất chính sách timezone. Không ngầm hiểu `LocalDateTime` có UTC offset.
+`LocalDateTime` corresponds to a timezone-less `TIMESTAMP` column in the PostgreSQL example. If you need to represent a global point in time, pick an appropriate SQL and Java type (such as `TIMESTAMPTZ`/`OffsetDateTime` per driver support) and standardize your timezone policy. Never implicitly assume `LocalDateTime` carries a UTC offset.
 
-## 6. Thuật toán ánh xạ một `ResultSet` thành nhiều `OrderDetail`
+## 6. Algorithm to map one `ResultSet` into multiple `OrderDetail`s
 
-Ta cần một nơi lưu các cha đã gặp:
+We need a structure to hold parents already encountered:
 
 ```java
 Map<Long, MutableOrder> orders = new LinkedHashMap<>();
 ```
 
-Trong đó:
+Where:
 
-- **Key** là `order_id`. Hai hàng SQL cùng `o_id = 101` phải trỏ về **cùng bộ gom**.
-- **Value** là `MutableOrder` chứa metadata của cha và `List<OrderLineView>` đang xây.
-- `LinkedHashMap` lưu thứ tự cha theo **lần xuất hiện đầu tiên** trong `ResultSet`, phù hợp với `ORDER BY o.order_id`.
+- **Key** is `order_id`. Two SQL rows with `o_id = 101` must point to the **same accumulator**.
+- **Value** is `MutableOrder`, holding parent metadata and the `List<OrderLineView>` under construction.
+- `LinkedHashMap` preserves parent order by **first appearance** in the `ResultSet`, matching `ORDER BY o.order_id`.
 
-Với mỗi hàng:
+For each row:
 
-1. Đọc khóa cha và thuộc tính cha từ `ResultSet`.
-2. Tìm `MutableOrder` theo `o_id`. Nếu chưa có, tạo một lần và đưa vào map.
-3. Đọc `l_id` bằng `getLong` và gọi `wasNull()` **ngay sau getter đó**.
-4. Nếu `l_id` là SQL `NULL`, **không thêm** dòng chi tiết.
-5. Nếu `l_id` khác `NULL`, đọc `sku`, `quantity`, `unitPrice` và thêm một `OrderLineView` đúng đơn.
-6. Sau khi đọc hết, chuyển từng bộ gom sang `OrderDetail` với danh sách đã được copy bất biến.
+1. Read the parent key and parent attributes from the `ResultSet`.
+2. Look up `MutableOrder` by `o_id`. If absent, create it once and put it in the map.
+3. Read `l_id` with `getLong` and call `wasNull()` **immediately after that getter**.
+4. If `l_id` is SQL `NULL`, **do not add** a line item.
+5. If `l_id` is not `NULL`, read `sku`, `quantity`, `unitPrice`, and append an `OrderLineView` to the right order.
+6. After exhausting the rows, convert each accumulator into an `OrderDetail` with an immutable copy of its list.
 
 ```mermaid
 flowchart TD
-    A["rs.next()"] --> B{"Còn hàng?"}
-    B -- Không --> H["Đóng ResultSet, chuyển map thành List bất biến"]
-    B -- Có --> C["Đọc o_id và metadata cha"]
-    C --> D["Lấy/tạo MutableOrder theo o_id"]
-    D --> E["Đọc l_id; gọi wasNull() ngay"]
-    E --> F{"l_id là SQL NULL?"}
-    F -- Có --> A
-    F -- Không --> G["Ánh xạ OrderLineView; thêm vào cha"]
+    A["rs.next()"] --> B{"More rows?"}
+    B -- No --> H["Close ResultSet, convert map to immutable List"]
+    B -- Yes --> C["Read o_id and parent metadata"]
+    C --> D["Get or create MutableOrder by o_id"]
+    D --> E["Read l_id; call wasNull() immediately"]
+    E --> F{"Is l_id SQL NULL?"}
+    F -- Yes --> A
+    F -- No --> G["Map OrderLineView; append to parent"]
     G --> A
 ```
 
-### Vì sao phải dùng `wasNull()`?
+### Why must we use `wasNull()`?
 
-`ResultSet.getLong("l_id")` trả về kiểu nguyên thủy `long`. Khi giá trị SQL là `NULL`, getter kiểu nguyên thủy trả **0**; nếu không gọi `wasNull()`, mapper có thể nhầm “không có dòng con” thành dòng với `id = 0`.
+`ResultSet.getLong("l_id")` returns the primitive `long`. When the SQL value is `NULL`, primitive getters return **0**; without calling `wasNull()`, a mapper could mistake “no child line” for a line with `id = 0`.
 
 ```java
 long lineId = rs.getLong("l_id");
-boolean noLine = rs.wasNull(); // Phải kiểm tra NGAY sau getLong.
+boolean noLine = rs.wasNull(); // Must check IMMEDIATELY after getLong.
 
 if (!noLine) {
-    // Chỉ ánh xạ khi có dòng con.
+    // Map only when a child line is present.
 }
 ```
 
-Không đọc `rs.getString("l_sku")` hay getter khác **trước** khi gọi `wasNull()`, vì `wasNull()` phản ánh giá trị của **getter gần nhất**. Nếu khóa con là kiểu đối tượng và driver hỗ trợ, có thể dùng `rs.getObject("l_id", Long.class)` để nhận `null` trực tiếp; mẫu dùng `wasNull` để làm rõ quy tắc JDBC.
+Do not call `rs.getString("l_sku")` or any other getter **before** checking `wasNull()`, because `wasNull()` reflects the **most recent getter**. If the child key uses a boxed type and the driver supports it, you can use `rs.getObject("l_id", Long.class)` to receive `null` directly; the example uses `wasNull` to highlight the JDBC rule.
 
-## 7. Ví dụ DAO JDBC hoàn chỉnh
+## 7. Complete JDBC DAO example
 
-Chúng ta viết một DAO **chỉ đọc** sử dụng `DataSource`. Nó cung cấp hai thao tác:
+We will write a **read-only** DAO using `DataSource`. It provides two operations:
 
-- `findById(orderId)`: lấy **một đơn** cùng toàn bộ dòng chi tiết.
-- `findNextPage(lastSeenId, pageSize)`: lấy **một trang đơn** và danh sách chi tiết của từng đơn bằng **một câu SQL**, không N+1.
+- `findById(orderId)`: fetches **one order** along with all its line items.
+- `findNextPage(lastSeenId, pageSize)`: fetches **one page of orders** and each order's line items in **one SQL query**, avoiding N+1.
 
-Để ví dụ tự chứa, phần dưới là file `OrderReadDao.java`. Hai record `OrderDetail` và `OrderLineView` ở mục 5 nằm trong hai file Java cùng package.
+To keep the example self-contained, below is `OrderReadDao.java`. The two records `OrderDetail` and `OrderLineView` from Section 5 live in two Java files in the same package.
 
-### 7.1. Triển khai DAO
+### 7.1. DAO implementation
 
 ```java
 import java.math.BigDecimal;
@@ -328,7 +328,7 @@ public final class OrderReadDao {
             ORDER BY o.order_id, l.line_id
             """;
 
-    // Chọn trang đơn hàng TRƯỚC khi LEFT JOIN dòng chi tiết.
+    // Select the page of orders BEFORE LEFT JOINing line items.
     private static final String PAGE_SQL = """
             WITH page AS (
                 SELECT order_id
@@ -365,7 +365,7 @@ public final class OrderReadDao {
     public Optional<OrderDetail> findById(long orderId)
             throws SQLException {
         if (orderId <= 0) {
-            throw new IllegalArgumentException("orderId phải dương");
+            throw new IllegalArgumentException("orderId must be positive");
         }
 
         try (Connection c = dataSource.getConnection();
@@ -375,11 +375,11 @@ public final class OrderReadDao {
             try (ResultSet rs = ps.executeQuery()) {
                 List<OrderDetail> found = mapAll(rs);
                 if (found.isEmpty()) {
-                    return Optional.empty(); // Không có đơn.
+                    return Optional.empty(); // Order not found.
                 }
                 if (found.size() != 1) {
                     throw new SQLException(
-                            "Truy vấn theo khóa chính trả nhiều đơn");
+                            "Primary key query returned multiple orders");
                 }
                 return Optional.of(found.get(0));
             }
@@ -392,7 +392,7 @@ public final class OrderReadDao {
                 || pageSize < 1
                 || pageSize > MAX_PAGE_SIZE) {
             throw new IllegalArgumentException(
-                    "lastSeenId/pageSize không hợp lệ");
+                    "Invalid lastSeenId/pageSize");
         }
 
         try (Connection c = dataSource.getConnection();
@@ -426,13 +426,13 @@ public final class OrderReadDao {
             } else if (!target.sameHeader(
                     number, status, createdAt, customerName)) {
                 throw new SQLException(
-                        "Các hàng JOIN có metadata cha không nhất quán: "
+                        "JOIN rows have inconsistent parent metadata: "
                                 + orderId);
             }
 
             long lineId = rs.getLong("l_id");
             if (rs.wasNull()) {
-                // LEFT JOIN: đơn tồn tại nhưng không có dòng con.
+                // LEFT JOIN: order exists without child lines.
                 continue;
             }
 
@@ -440,16 +440,16 @@ public final class OrderReadDao {
             int quantity = rs.getInt("l_quantity");
             if (rs.wasNull()) {
                 throw new SQLException(
-                        "Dòng chi tiết có quantity NULL: " + lineId);
+                        "Line item has NULL quantity: " + lineId);
             }
             BigDecimal unitPrice = rs.getBigDecimal("l_unit_price");
             if (sku == null || unitPrice == null) {
                 throw new SQLException(
-                        "Dòng chi tiết thiếu sku/price: " + lineId);
+                        "Line item is missing sku/price: " + lineId);
             }
 
-            // Với JOIN đúng 1:N, một line_id không được lặp trong
-            // cùng một đơn. Báo lỗi thay vì cộng trùng dữ liệu.
+            // In a true 1:N JOIN, a line_id must not repeat within
+            // the same order. Fail instead of double-counting data.
             target.addLine(new OrderLineView(
                     lineId, sku, quantity, unitPrice));
         }
@@ -461,7 +461,7 @@ public final class OrderReadDao {
         return List.copyOf(result);
     }
 
-    // Bộ gom chỉ dùng trong lúc ResultSet còn mở.
+    // Accumulator used only while ResultSet is open.
     private static final class MutableOrder {
         private final long id;
         private final String number;
@@ -494,7 +494,7 @@ public final class OrderReadDao {
                 throws SQLException {
             if (!seenLineIds.add(line.id())) {
                 throw new SQLException(
-                        "Dòng chi tiết bị lặp do JOIN: " + line.id());
+                        "Duplicate line item from JOIN: " + line.id());
             }
             lines.add(line);
         }
@@ -507,19 +507,19 @@ public final class OrderReadDao {
 }
 ```
 
-### 7.2. Điều cần quan sát trong mã
+### 7.2. What to observe in the code
 
-**Không có truy vấn SQL bên trong vòng `while (rs.next())`.** Tất cả hàng cha và con được lấy từ một `JOIN`. Khi `o_id` trùng nhau, DAO tái sử dụng bộ gom cũ thay vì tạo một đối tượng đơn mới; chỉ có `OrderLineView` được thêm cho hàng có `l_id` thật.
+**No SQL queries inside the `while (rs.next())` loop.** All parent and child rows come from a single `JOIN`. When `o_id` repeats, the DAO reuses the existing accumulator instead of creating a new order object; only an `OrderLineView` is added for rows with a real `l_id`.
 
-`MutableOrder` được giữ **private** trong DAO và chỉ sống đến lúc mapping hoàn thành. Danh sách trả về có dạng `List<OrderDetail>` bất biến; không trả `ResultSet` ra khỏi phương thức khi `Connection` đã đóng.
+`MutableOrder` is kept **private** inside the DAO and only lives until mapping completes. The returned list is an immutable `List<OrderDetail>`; never return an open `ResultSet` from a method after the `Connection` is closed.
 
-Mã còn kiểm tra dữ liệu bất thường: metadata của cùng đơn thay đổi giữa các hàng, `quantity` hoặc `unit_price` bị `NULL`, hay `line_id` xuất hiện trùng trong một đơn. Với schema và truy vấn mẫu, các trường hợp đó không nên xảy ra; nếu xảy ra, báo lỗi rõ giúp phát hiện thay đổi JOIN hoặc schema.
+The code also checks for anomalous data: parent metadata changing between rows of the same order, `NULL` `quantity` or `unit_price`, or duplicate `line_id` within an order. With the sample schema and query, these should not occur; failing explicitly helps catch unintended JOIN or schema changes.
 
-**Vì sao có `seenLineIds`?** Nếu một người mở rộng truy vấn bằng cách JOIN thêm một bảng `1:N` khác, mỗi dòng hàng có thể xuất hiện nhiều lần do tích Descartes. Bộ phát hiện trùng ngăn DAO âm thầm nhân đôi tổng tiền. Nhưng đây là **cảnh báo**, không phải giải pháp tối ưu. Cần sửa SQL hoặc tách truy vấn thay vì dựa vào loại trùng sau JOIN.
+**Why include `seenLineIds`?** If someone extends the query by JOINing another `1:N` table, each line item may appear multiple times due to a Cartesian product. Duplicate detection prevents the DAO from silently multiplying totals. Still, this is an **alarm**, not an optimization; fix the SQL or split the queries rather than relying on post-JOIN deduplication.
 
-**Lưu ý về thứ tự:** câu `ORDER BY o.order_id, l.line_id` làm các cha xuất hiện theo `order_id` và các con theo `line_id`. `LinkedHashMap` giữ thứ tự cha lúc đọc; `ArrayList` giữ thứ tự các dòng con. Không dựa vào thứ tự ngẫu nhiên của bảng khi SQL không có `ORDER BY`.
+**Ordering note:** `ORDER BY o.order_id, l.line_id` makes parents appear ordered by `order_id` and children by `line_id`. `LinkedHashMap` preserves parent read order; `ArrayList` preserves child order. Never rely on arbitrary table scan order without `ORDER BY`.
 
-### 7.3. Gọi DAO
+### 7.3. Calling the DAO
 
 ```java
 OrderReadDao dao = new OrderReadDao(dataSource);
@@ -536,17 +536,17 @@ System.out.println(noLines.total());    // 0
 System.out.println(dao.findById(999L)); // Optional.empty
 
 List<OrderDetail> firstPage = dao.findNextPage(0L, 2);
-System.out.println(firstPage.size());   // 2 đơn: 101, 102
+System.out.println(firstPage.size());   // 2 orders: 101, 102
 ```
 
-Đoạn gọi sử dụng `dataSource` đã được cấu hình. Chương trình CLI có thể tạo pool một lần ở startup rồi đóng pool khi kết thúc; ứng dụng web nên inject `DataSource` có vòng đời ứng dụng, không tạo pool mới mỗi request.
+The caller uses a configured `dataSource`. A CLI program may create a pool once at startup and close it on exit; a web application should inject an application-scoped `DataSource` rather than creating a new pool per request.
 
-## 8. Vì sao không chỉ dùng `RowMapper<OrderDetail>` theo từng hàng?
+## 8. Why not just use a row-by-row `RowMapper<OrderDetail>`?
 
-Một `RowMapper<T>` thường biến **một hàng** thành **một đối tượng `T`**. Nếu áp dụng máy móc cho kết quả `LEFT JOIN` ở trên:
+A `RowMapper<T>` typically turns **one row** into **one `T` object**. Applied mechanically to the `LEFT JOIN` result above:
 
 ```java
-// KHÔNG đúng cho 1:N nếu mỗi hàng tạo một OrderDetail riêng!
+// WRONG for 1:N if each row creates a separate OrderDetail!
 while (rs.next()) {
     OrderDetail order = new OrderDetail(
             rs.getLong("o_id"),
@@ -554,21 +554,21 @@ while (rs.next()) {
             rs.getString("o_status"),
             rs.getObject("o_created_at", LocalDateTime.class),
             rs.getString("customer_name"),
-            List.of(/* chỉ một line của hàng hiện tại */));
+            List.of(/* only the single line from the current row */));
     result.add(order);
 }
 ```
 
-Đơn `101` sẽ xuất hiện **hai lần**; đơn `102` còn có nguy cơ bị gắn “dòng rỗng giả”. Cách đúng là **nhận thức cấu trúc một-nhiều** ở tầng mapping: gom theo khóa cha, rồi thêm các con.
+Order `101` would appear **twice**, and order `102` could end up with a fake empty line. The proper way is to make the mapping layer **one-to-many aware**: group by parent key, then attach children.
 
-Nếu sử dụng **Spring `JdbcTemplate`**, callback tương ứng với tình huống này thường là `ResultSetExtractor<List<OrderDetail>>` vì callback đó tự duyệt toàn `ResultSet` và trả về một cấu trúc tổng hợp. `RowMapper<OrderLineView>` vẫn hữu ích khi chỉ cần một danh sách các dòng chi tiết độc lập. Với JDBC thuần, `mapAll(ResultSet)` của ví dụ đã thực hiện vai trò tương tự extractor.
+If using **Spring `JdbcTemplate`**, the corresponding callback is typically `ResultSetExtractor<List<OrderDetail>>`, because that callback iterates over the entire `ResultSet` and returns an aggregated structure. `RowMapper<OrderLineView>` remains useful when only a flat list of independent line items is needed. In plain JDBC, `mapAll(ResultSet)` in this example plays that extractor role.
 
-## 9. Lỗi phân trang nguy hiểm: `LIMIT` sau `JOIN` một-nhiều
+## 9. Dangerous pagination bug: `LIMIT` after a one-to-many `JOIN`
 
-Giả sử muốn trang có **hai đơn hàng**, một người viết:
+Suppose you want a page of **two orders** and someone writes:
 
 ```sql
--- SAI nếu mong LIMIT 2 nghĩa là 2 đơn hàng.
+-- WRONG if you expect LIMIT 2 to mean 2 orders.
 SELECT o.order_id, l.line_id
 FROM shop_orders o
 LEFT JOIN shop_order_lines l ON l.order_id = o.order_id
@@ -576,18 +576,18 @@ ORDER BY o.order_id, l.line_id
 LIMIT 2;
 ```
 
-Kết quả chỉ là hai hàng:
+The result is only two rows:
 
 ```text
 o_id=101, l_id=1001
 o_id=101, l_id=1002
 ```
 
-Chương trình tưởng “trang có 2 đơn” nhưng thực tế chỉ có **đơn `101`**. Tệ hơn, nếu đơn `101` có ba dòng mà `LIMIT 2`, danh sách chi tiết của đơn đó bị **cắt dở**. Đây là lỗi **tính đúng đắn nghiệp vụ**, không chỉ hiệu năng.
+The program thinks “the page has 2 orders,” but in fact it only got **order `101`**. Worse, if order `101` had three lines and `LIMIT 2` was used, its line items would be **truncated mid-order**. This is a **business correctness bug**, not merely a performance issue.
 
-### Phân trang cha trước, JOIN con sau
+### Paginate parents first, JOIN children second
 
-Truy vấn `PAGE_SQL` ở mục 7 giải quyết bằng CTE:
+`PAGE_SQL` in Section 7 solves this with a CTE:
 
 ```sql
 WITH page AS (
@@ -604,33 +604,33 @@ LEFT JOIN shop_order_lines l ON l.order_id = o.order_id
 ORDER BY o.order_id, l.line_id;
 ```
 
-`LIMIT ?` nằm **bên trong** bước chọn đơn cha. Nếu `pageSize = 2`, CTE chọn đúng các `order_id = 101, 102`; câu JOIN sau đó trả **ba hàng**, đủ hai dòng chi tiết của `101` và một hàng với chi tiết `NULL` của `102`. DAO gom thành **hai đơn đầy đủ**.
+`LIMIT ?` sits **inside** the parent-order selection step. With `pageSize = 2`, the CTE selects `order_id = 101, 102`; the subsequent JOIN returns **three rows**, containing both lines of `101` and one row with `NULL` line columns for `102`. The DAO groups them into **two complete orders**.
 
-**Lưu ý:** phần SQL rút gọn trên cố ý không JOIN bảng khách và không chọn mọi cột; mã chạy đầy đủ dùng `PAGE_SQL` ở mục 7. Trên SQL Server/Oracle có cú pháp phân trang khác; phải điều chỉnh theo DBMS và thử với driver thật.
+**Note:** the abbreviated SQL above intentionally omits joining the customer table and some columns; the runnable code uses `PAGE_SQL` from Section 7. SQL Server and Oracle use different pagination syntax; adapt to your DBMS and test against the real driver.
 
-### Keyset pagination với `order_id`
+### Keyset pagination with `order_id`
 
-Ở ví dụ, `order_id` là khóa duy nhất, tăng theo thứ tự lựa chọn. Để lấy trang tiếp theo:
+In this example, `order_id` is unique and increases in selection order. To fetch the next page:
 
 ```java
 List<OrderDetail> page = dao.findNextPage(0L, 2);
 
 long lastId = page.get(page.size() - 1).id(); // 102
 List<OrderDetail> next = dao.findNextPage(lastId, 2);
-// Trang tiếp theo gồm đơn 103.
+// Next page contains order 103.
 ```
 
-Chỉ lấy `lastId` khi trang hiện tại không rỗng. Điều kiện `order_id > ?` giúp tránh `OFFSET` sâu, nhưng nó **không tự bảo đảm snapshot nhất quán** nếu bảng có thêm/xóa/sửa dữ liệu giữa hai lần gọi. Khi sắp xếp theo `created_at` không duy nhất, phải thêm khóa phụ (ví dụ `order_id`) và dùng predicate cursor tương ứng; không chỉ đổi `ORDER BY`.
+Only read `lastId` when the current page is non-empty. The `order_id > ?` predicate avoids deep `OFFSET` scans, though it **does not automatically guarantee a consistent snapshot** if rows are inserted, deleted, or modified between calls. When sorting by a non-unique `created_at`, add a secondary tie-breaker key (such as `order_id`) and update the cursor predicate accordingly—do not merely change `ORDER BY`.
 
-## 10. So sánh chiến lược một `JOIN` với hai truy vấn theo nhóm
+## 10. Comparing a single `JOIN` with two batched queries
 
-Ngoài cách một `LEFT JOIN`, ta có thể:
+Besides a single `LEFT JOIN`, you can:
 
-1. SELECT trang đơn cha.
-2. SELECT toàn bộ dòng con thuộc trang bằng `WHERE order_id IN (?, ?, ...)`.
-3. Gom các con theo `order_id` và gắn vào danh sách cha.
+1. SELECT a page of parent orders.
+2. SELECT all child lines for that page using `WHERE order_id IN (?, ?, ...)`.
+3. Group children by `order_id` and attach them to the parents.
 
-Ví dụ truy vấn con:
+Example child query:
 
 ```sql
 SELECT line_id, order_id, sku, quantity, unit_price
@@ -639,116 +639,116 @@ WHERE order_id IN (?, ?)
 ORDER BY order_id, line_id;
 ```
 
-Các dấu `?` phải được sinh từ **số lượng ID có giới hạn**; giá trị ID luôn gán bằng `PreparedStatement.setLong(...)`. Không tạo `IN ()` khi trang rỗng, và không nối raw ID từ client vào SQL. Nếu danh sách rất lớn, có thể cần chia nhóm do giới hạn bind parameters của DBMS/driver.
+The `?` placeholders must be generated for a **bounded list of IDs**, and ID values must always be bound via `PreparedStatement.setLong(...)`. Do not build `IN ()` when a page is empty, and never concatenate raw client IDs into SQL. For very large lists, chunking may be necessary due to DBMS/driver bind-parameter limits.
 
-| Tiêu chí | Một câu `JOIN` cha–con | Hai truy vấn cha và con theo nhóm |
+| Criterion | Single parent–child `JOIN` | Two batched parent and child queries |
 | --- | --- | --- |
-| Số SQL cho một trang không rỗng | Thường **1** | Thường **2** |
-| Metadata đơn lặp lại trên mạng | Có: một bản cho mỗi dòng con | Không trong truy vấn con |
-| Dễ phân trang cha | Cần chọn cha trước khi JOIN | Rất tự nhiên: SELECT trang cha |
-| Ánh xạ | Gom các hàng JOIN bằng khóa cha | Tạo cha trước, map con theo FK |
-| Câu SQL có nhiều quan hệ `1:N` | Có nguy cơ nhân số dòng mạnh | Có thể lấy từng quan hệ theo nhóm |
-| Nhất quán cùng thời điểm | Một SQL có snapshot theo DBMS/isolation | Hai SQL có thể thấy hai trạng thái khác nhau |
-| Khi phù hợp | Một quan hệ 1:N vừa phải, muốn một lượt SQL | Con rất nhiều, nhiều tập con hoặc cần kiểm soát kích thước kết quả |
+| SQL statements per non-empty page | Usually **1** | Usually **2** |
+| Parent metadata repeated over network | Yes: once per child row | No in the child query |
+| Ease of parent pagination | Must select parents before JOIN | Very natural: SELECT parent page |
+| Mapping | Group JOIN rows by parent key | Build parents first, map children by FK |
+| Multiple `1:N` relationships | High risk of row multiplication | Can fetch each relationship in batches |
+| Point-in-time consistency | Single SQL sees snapshot per DBMS/isolation | Two SQL queries may observe different states |
+| When suitable | One moderate `1:N` relation, single round trip desired | Many children, multiple child collections, or result-size control needed |
 
-**Không chọn chiến lược chỉ bằng số truy vấn.** Một JOIN tạo hàng triệu dòng lặp metadata có thể tốn mạng/bộ nhớ hơn hai truy vấn gọn. Ngược lại, N+1 (**1 truy vấn cha + 1 truy vấn con cho mỗi cha**) thường tạo quá nhiều round-trip và độ trễ lớn.
+**Do not choose a strategy solely by query count.** One JOIN producing millions of repeated metadata rows can consume more network and memory than two clean queries. Conversely, N+1 (**1 parent query + 1 child query per parent**) usually creates excessive round trips and high latency.
 
-### Tránh “nhân dòng” khi JOIN nhiều danh sách con
+### Avoiding “row multiplication” when JOINing multiple child lists
 
-Nếu mỗi đơn có `5` dòng hàng và `4` coupon, câu SQL JOIN **cả hai bảng con** có thể trả **20 hàng** cho một đơn do tích `5 × 4`. Lúc đó một `line_id` xuất hiện bốn lần, dễ bị cộng trùng tiền.
+If an order has `5` line items and `4` coupons, a query JOINing **both child tables** can return **20 rows** for a single order due to the `5 × 4` product. Each `line_id` then appears four times and risks being summed repeatedly.
 
-Các hướng xử lý:
+Remedies:
 
-- Tách từng tập con thành truy vấn theo nhóm.
-- Dùng câu SQL tổng hợp riêng (`COUNT`, `SUM`) khi chỉ cần thống kê.
-- Dùng subquery/CTE tiền tổng hợp hoặc JSON aggregation theo DBMS khi có lý do rõ ràng, nhưng kiểm tra `NULL`, thứ tự và tính portable.
+- Split each child collection into its own batched query.
+- Use dedicated aggregate queries (`COUNT`, `SUM`) when only statistics are needed.
+- Use pre-aggregated subqueries/CTEs or DBMS-specific JSON aggregation when clearly justified, verifying `NULL`s, ordering, and portability.
 
-**Không chỉ thêm `DISTINCT` rồi cho rằng đã sửa mô hình**: nó có thể che trùng ở một số cột nhưng vẫn làm thiếu dữ liệu hoặc tạo chi phí lớn.
+**Do not just add `DISTINCT` and assume the model is fixed**: it can hide duplicates in some columns while still dropping data or incurring heavy cost.
 
-## 11. Bảo vệ tính đúng đắn của dữ liệu ánh xạ
+## 11. Protecting the correctness of mapped data
 
-### 11.1. Dòng con rỗng và SQL `NULL`
+### 11.1. Empty child rows and SQL `NULL`
 
-Với `LEFT JOIN`, một đơn không có con **vẫn có một hàng cha**. Chỉ thêm dòng con khi `l_id` khác SQL `NULL`. Không dùng biểu thức như `if (lineId > 0)` làm phép kiểm tra null chung vì ID `0` có thể hợp lệ trong một schema khác; phải kiểm tra `wasNull()` hoặc getter object.
+With `LEFT JOIN`, an order without children **still produces one parent row**. Add a child line only when `l_id` is not SQL `NULL`. Never use `if (lineId > 0)` as a general null check because ID `0` may be valid in another schema; check `wasNull()` or use a boxed object getter.
 
-### 11.2. Cột có tên trùng nhau
+### 11.2. Duplicate column names
 
-`o.order_id` và `l.order_id` đều có thể xuất hiện trong `SELECT *`. Dùng `AS o_id`, `AS l_id`, truy vấn chọn **đúng cột** và getter theo alias thay vì `SELECT *`.
+Both `o.order_id` and `l.order_id` can appear under `SELECT *`. Use `AS o_id`, `AS l_id`, select **explicit columns**, and read by alias rather than `SELECT *`.
 
-### 11.3. Kiểu số tiền
+### 11.3. Monetary types
 
-`unit_price NUMERIC(18,2)` được đọc bằng `rs.getBigDecimal`. Tổng:
+`unit_price NUMERIC(18,2)` is read with `rs.getBigDecimal`. Total:
 
 \[
 \operatorname{orderTotal}
-= \sum_{\text{dòng hàng }i}
+= \sum_{\text{line item }i}
 \left(\operatorname{unitPrice}_i \times \operatorname{quantity}_i\right)
 \]
 
-Không dùng `getDouble` rồi tạo `BigDecimal` từ số thực nhị phân; có thể đưa ra kết quả thập phân ngoài mong đợi. Nếu bài toán có thuế, giảm giá hoặc nhiều loại tiền, **quy tắc làm tròn và đồng tiền** là yêu cầu nghiệp vụ riêng, không tự suy từ `NUMERIC(18,2)`.
+Never use `getDouble` and then construct `BigDecimal` from a binary floating-point value; doing so can introduce unexpected decimal fractions. If the problem involves taxes, discounts, or multiple currencies, **rounding and currency rules** are separate business requirements and must not be inferred from `NUMERIC(18,2)`.
 
-### 11.4. Thứ tự dòng
+### 11.4. Line ordering
 
-SQL không bảo đảm thứ tự nếu không có `ORDER BY`. Với đầu ra yêu cầu trình tự sản phẩm theo vị trí trong đơn, nên có cột `position` rõ ràng trong schema và `ORDER BY position, line_id`; `line_id` trong bài là thứ tự minh họa theo định danh, **không mặc định đại diện cho vị trí sản phẩm trong mọi ứng dụng**.
+SQL does not guarantee order without `ORDER BY`. When output requires item order as positioned in an order, define an explicit `position` column in the schema and use `ORDER BY position, line_id`; `line_id` here illustrates identifier ordering and **should not be assumed to represent item position in every application**.
 
-### 11.5. Khi thiếu FK hoặc dữ liệu bất thường
+### 11.5. Missing FKs or anomalous data
 
-Một `INNER JOIN` khách có thể làm mất đơn hàng nếu dữ liệu vi phạm ràng buộc tham chiếu hoặc FK bị vô hiệu. Schema mẫu dùng `FOREIGN KEY`; trong hệ thống có dữ liệu legacy, hãy quyết định rõ có cần `LEFT JOIN` khách hay báo lỗi thiếu khách thay vì âm thầm bỏ đơn.
+An `INNER JOIN` on customers can drop orders if data violates referential integrity or foreign keys are disabled. The sample schema enforces `FOREIGN KEY`; in systems with legacy data, decide explicitly whether to `LEFT JOIN` customers or fail on missing customers rather than silently dropping orders.
 
-## 12. Connection, transaction và dữ liệu thay đổi đồng thời
+## 12. Connections, transactions, and concurrently changing data
 
-`OrderReadDao` chỉ đọc, nên mỗi phương thức mượn một `Connection`, chạy một SQL, ánh xạ đầy đủ rồi đóng tài nguyên bằng `try-with-resources`. Trong môi trường có pool, `Connection.close()` thường trả handle về pool chứ không luôn đóng socket vật lý.
+`OrderReadDao` is read-only, so each method borrows a `Connection`, runs one SQL query, finishes mapping, and closes resources with `try-with-resources`. In pooled environments, `Connection.close()` usually returns the handle to the pool rather than closing the physical socket.
 
-**Không trả `ResultSet` hoặc `Stream` phụ thuộc connection ra ngoài** khi DAO đã đóng connection. Nếu cần streaming dữ liệu khổng lồ, thiết kế scope riêng giữ connection mở trong toàn bộ thời gian tiêu thụ và có giới hạn thời gian/tài nguyên rõ ràng.
+**Never return a `ResultSet` or a connection-backed `Stream`** after the DAO closes the connection. If you must stream massive datasets, design a dedicated scope that keeps the connection open for the entire consumption duration with clear time and resource bounds.
 
-### Một SQL JOIN và snapshot
+### Single SQL JOIN and snapshots
 
-Trên PostgreSQL, một câu `SELECT` thông thường quan sát một snapshot theo mức cô lập giao dịch. Khi gom từ **một `ResultSet` của một câu SQL**, metadata cha và dòng con thuộc cùng kết quả truy vấn ấy. Nhưng điều này **không đồng nghĩa các lần gọi `findById` khác nhau hoặc các trang khác nhau** sẽ thấy một snapshot duy nhất.
+In PostgreSQL, a single standard `SELECT` observes a snapshot according to the transaction isolation level. When grouping from **one `ResultSet` of a single SQL query**, parent metadata and child lines belong to that same query result. However, this **does not mean separate `findById` calls or separate pages** see the same snapshot.
 
-Với hai truy vấn (cha rồi con), ngay cả trên **cùng một connection** ở PostgreSQL `READ COMMITTED`, transaction khác có thể commit thay đổi giữa hai lần SELECT. Nếu nghiệp vụ yêu cầu snapshot nhất quán qua nhiều truy vấn, phải dùng transaction với mức cô lập thích hợp (ví dụ `REPEATABLE READ` theo ngữ nghĩa PostgreSQL) hoặc cơ chế version/snapshot khác; không giả định chỉ dùng cùng connection là đủ.
+With two queries (parent then child), even on the **same connection** under PostgreSQL `READ COMMITTED`, another transaction can commit changes between the two SELECTs. If business rules demand a consistent snapshot across multiple queries, use a transaction with an appropriate isolation level (such as `REPEATABLE READ` per PostgreSQL semantics) or another versioning/snapshot mechanism; do not assume sharing a connection alone suffices.
 
-### Khi đọc đồng thời với cập nhật
+### Concurrent reads during updates
 
-Một đơn có thể được thêm dòng trong lúc service xuất báo cáo. Cần xác định:
+An order may have lines added while a service exports a report. Clarify:
 
-- Kết quả được chốt theo thời điểm truy vấn hay yêu cầu “mới nhất” tại lúc trả API?
-- Trang 1 và trang 2 có cần cùng một snapshot?
-- Đơn có thể bị xóa, chuyển trạng thái hoặc thay đổi giá khi đang đọc không?
-- Việc hiển thị tổng tiền được tính từ giá ở dòng lúc tạo đơn hay từ bảng sản phẩm hiện tại?
+- Should results reflect a fixed point in time, or the “latest” state as the API responds?
+- Do Page 1 and Page 2 need to share the same snapshot?
+- Can orders be deleted, change status, or have prices altered during reads?
+- Should displayed totals use the price captured on the line item at order creation or the current product table price?
 
-Nếu phải tái hiện hóa đơn lịch sử, nên lưu **unit price đã chốt** trong `shop_order_lines` như schema mẫu, thay vì JOIN bảng sản phẩm để lấy giá hiện tại.
+If historical invoices must be reproducible, store the **captured unit price** in `shop_order_lines` as in the sample schema, rather than joining the products table for current prices.
 
-## 13. Hiệu năng và giới hạn tài nguyên
+## 13. Performance and resource limits
 
-Với một trang `N` đơn và số dòng chi tiết `L_i` của từng đơn, số hàng `LEFT JOIN` trả ra gần:
+For a page of `N` orders with `L_i` lines per order, the `LEFT JOIN` row count is roughly:
 
 \[
 R = \sum_{i=1}^{N} \max(1, L_i)
 \]
 
-Tức là một đơn rỗng vẫn tạo một hàng SQL. Khi `L_i` lớn, **giới hạn `pageSize` ở số đơn cha không đồng nghĩa giới hạn tổng hàng JOIN**. Ví dụ 100 đơn × 1.000 dòng mỗi đơn có thể tạo 100.000 hàng kết quả và nhiều đối tượng Java.
+That is, an empty order still produces one SQL row. When `L_i` is large, **capping `pageSize` on parent orders does not cap total JOIN rows**. For example, 100 orders × 1,000 lines each can yield 100,000 result rows and many Java objects.
 
-Các biện pháp:
+Mitigations:
 
-1. **Chặn kích thước trang** ở API/DAO, ví dụ tối đa 100 đơn trong bài.
-2. Chỉ chọn những cột cần thiết; đừng kéo `CLOB/BLOB` hoặc mô tả sản phẩm rất lớn vào từng hàng JOIN.
-3. Kiểm tra index theo `shop_order_lines(order_id, line_id)` và thứ tự khóa cha.
-4. Cân nhắc phân trang dòng con **riêng** nếu một đơn có hàng chục nghìn dòng; không tự cắt dòng con khi API hứa trả toàn bộ.
-5. Đo số hàng SQL trả, số đơn Java tạo, heap/GC, network bytes và thời gian giữ connection.
-6. Sử dụng `setFetchSize(...)` nếu driver có chế độ tải theo lô phù hợp, nhưng nhớ đó **chỉ là gợi ý** và không làm giảm tổng số hàng.
-7. Đặt timeout câu SQL/lock và hạn mức export phù hợp. Tránh dùng `Statement.setMaxRows(pageSize)` trực tiếp với JOIN một-nhiều vì nó có thể **cắt mất dòng chi tiết**.
+1. **Cap page size** at the API/DAO boundary, e.g., at most 100 orders in this lab.
+2. Select only necessary columns; avoid pulling large `CLOB/BLOB` values or huge product descriptions into every JOIN row.
+3. Verify indexes on `shop_order_lines(order_id, line_id)` and parent key ordering.
+4. Consider **separate child-line pagination** if a single order can hold tens of thousands of lines; never silently truncate lines when the API promises the full list.
+5. Measure SQL rows returned, Java objects allocated, heap/GC, network bytes, and connection hold time.
+6. Use `setFetchSize(...)` if the driver supports appropriate batch fetching, bearing in mind it is **only a hint** and does not reduce total row count.
+7. Set SQL/lock timeouts and export quotas. Avoid passing `Statement.setMaxRows(pageSize)` directly to a one-to-many JOIN, as it can **truncate child line items**.
 
 ```java
-// Ví dụ tùy chọn trong phạm vi PreparedStatement đã chuẩn bị:
-ps.setQueryTimeout(5); // 5 giây, không phải thời gian toàn HTTP request.
-ps.setFetchSize(100);  // Gợi ý số hàng fetch, không phải tổng số dòng.
+// Optional tuning inside the PreparedStatement scope:
+ps.setQueryTimeout(5); // 5 seconds, not the entire HTTP request budget.
+ps.setFetchSize(100);  // Hint for fetch batch size, not total row cap.
 ```
 
-Trong pgJDBC, server-side cursor/fetch theo lô còn phụ thuộc `autoCommit` và kiểu `ResultSet`; không chỉ thêm một lệnh `setFetchSize` rồi khẳng định đang stream. Nếu cần bắt buộc giới hạn thời gian/memory, hãy kiểm thử trên đúng driver/DBMS và thiết kế ngân sách ở service.
+In pgJDBC, server-side cursors / batched fetching also depend on `autoCommit` and `ResultSet` type; do not simply add `setFetchSize` and claim the query is streaming. When strict time/memory limits are required, test on the real driver/DBMS and enforce budgets in the service layer.
 
-## 14. Kiểm thử tích hợp trên dữ liệu mẫu
+## 14. Integration testing on sample data
 
-Với một `DataSource` trỏ tới test database chứa schema/dữ liệu mục 3, có thể dùng JUnit 5 để xác nhận các kết quả sau. Đây là ví dụ cấu trúc kiểm thử; `dataSource` được cung cấp bởi test fixture hoặc framework test của dự án.
+With a `DataSource` pointing to a test database containing the schema and seed data from Section 3, JUnit 5 can verify the following outcomes. This illustrates test structure; `dataSource` is provided by your project's test fixture or framework.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -812,71 +812,71 @@ class OrderReadDaoTest {
 }
 ```
 
-`TestDatabase.dataSource()` ở trên là **fixture do dự án test tự cung cấp**, không phải API của Java/JDBC. Có thể thay bằng `DataSource` được inject bởi Spring test, Testcontainers hoặc cấu hình test độc lập. Các test cần dữ liệu sạch/ổn định; nếu chạy chung DB test với các test khác, hãy reset fixture hoặc dùng transaction/isolated schema phù hợp để tránh kết quả phụ thuộc thứ tự chạy.
+`TestDatabase.dataSource()` above is a **test fixture provided by the project**, not a standard Java/JDBC API. You can replace it with a `DataSource` injected by Spring Test, Testcontainers, or standalone test configuration. Tests require clean, deterministic data; if sharing a test DB across suites, reset fixtures or use transactions/isolated schemas so outcomes do not depend on execution order.
 
-### Ma trận tình huống cần kiểm tra thêm
+### Additional scenario test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Đơn không tồn tại | `Optional.empty()` |
-| Đơn có 0 dòng | `OrderDetail` tồn tại, `lines=[]` |
-| Đơn có 1 hoặc nhiều dòng | Đúng số dòng, không trùng cha, thứ tự `line_id` đúng |
-| Trang 2 đơn, đơn đầu có 2 dòng | Trả 2 đơn đầy đủ, không cắt dòng con |
-| Trang cuối không còn đơn | Trả `List.of()` |
-| Giá có thập phân, số lượng khác 1 | Tổng `BigDecimal` chính xác |
-| Bảng con có dữ liệu `NULL` trái ràng buộc | Mapper phát hiện hợp đồng dữ liệu bị vi phạm |
-| JOIN thêm bảng `1:N` làm lặp `line_id` | Mapper báo lỗi, buộc sửa câu JOIN |
-| Đơn hàng thay đổi giữa hai lần gọi | Kết quả tuân theo isolation/snapshot đã chọn |
-| Lỗi SQL/driver ở giữa quá trình đọc | Không trả tập dữ liệu thiếu như thành công; JDBC resources được đóng |
-| Pool ít connection nhưng nhiều request đồng thời | Không leak handle; thời gian mượn/giữ kết nối được đo |
+| Nonexistent order | `Optional.empty()` |
+| Order with 0 lines | `OrderDetail` exists, `lines=[]` |
+| Order with 1 or more lines | Exact line count, no duplicate parent, right `line_id` order |
+| Page of 2 orders, first has 2 lines | Returns 2 complete orders without cutting child lines |
+| Past last page, no orders remain | Returns `List.of()` |
+| Decimal price, quantity ≠ 1 | Exact `BigDecimal` total |
+| Child table has `NULL` violating contract | Mapper detects broken data contract |
+| Extra `1:N` JOIN duplicates `line_id` | Mapper fails, forcing query fix |
+| Order changes between two calls | Result respects chosen isolation/snapshot |
+| SQL/driver error mid-read | Does not return partial result as success; JDBC resources closed |
+| Small pool under concurrent requests | No leaked handles; borrow/hold times measured |
 
-**Kiểm thử đơn vị một mapper bằng mock `ResultSet` không đủ** để xác minh `LEFT JOIN`, thứ tự hàng, kiểu PostgreSQL `NUMERIC/TIMESTAMP` và kế hoạch query. Hãy chạy integration test trên DBMS thật với dữ liệu có ít nhất một đơn nhiều dòng và một đơn không dòng.
+**Unit testing a mapper with a mock `ResultSet` is insufficient** to verify `LEFT JOIN`, row ordering, PostgreSQL `NUMERIC/TIMESTAMP` types, and query plans. Run integration tests on a real DBMS with at least one multi-line order and one empty order.
 
-## 15. Các lỗi thường gặp và cách sửa
+## 15. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mỗi hàng JOIN tạo một `OrderDetail` mới | Cha bị trùng theo số dòng con | Gom qua `Map<orderId, MutableOrder>` |
-| Dùng `INNER JOIN` dòng chi tiết | Mất đơn chưa có con | `LEFT JOIN` và kiểm tra khóa con `NULL` |
-| Không kiểm tra `wasNull()` ngay sau `getLong` | Tạo dòng con giả với ID `0` | Kiểm tra ngay, trước getter khác |
-| Dùng `SELECT *` khi hai bảng trùng tên cột | Lấy nhầm `order_id`, map sai | Chọn cột cụ thể, đặt alias cha/con |
-| Gọi `LIMIT 2` trực tiếp sau JOIN `1:N` | Trang chỉ có vài hàng JOIN, cắt dở chi tiết | Chọn trang cha trước trong CTE/subquery |
-| Dùng `getDouble` cho `NUMERIC(18,2)` | Sai lệch số thập phân | `getBigDecimal` và quy tắc rounding rõ |
-| Không có `ORDER BY` | Thứ tự cha/con không ổn định | Sắp xếp bằng khóa rõ ràng |
-| Đọc dòng con trong vòng lặp bằng DAO riêng | N+1 queries, tăng round-trip | Một JOIN hoặc hai query theo nhóm `IN` |
-| JOIN nhiều quan hệ `1:N` rồi âm thầm loại trùng | Cartesian explosion và tính tổng sai | Tách batch fetch, tổng hợp trước, báo lỗi lặp |
-| Tạo danh sách con mutable rồi trả ra service | Service có thể sửa tập đã ánh xạ ngoài ý muốn | `List.copyOf` sau khi map xong |
-| Trả `ResultSet` ra ngoài khi connection đã đóng | Cursor/statement không còn hợp lệ | Materialize DTO trong scope JDBC |
-| Một `Connection` cho hai SELECT rồi mặc định cùng snapshot | Đọc hai trạng thái khác nhau ở `READ COMMITTED` | Xác định isolation/transaction phù hợp |
-| `setMaxRows(pageSize)` trên JOIN một-nhiều | Cắt chi tiết của đơn cuối | Giới hạn đơn trong CTE, kiểm soát số dòng riêng |
+| Creating a new `OrderDetail` per JOIN row | Parent duplicated per child line | Group via `Map<orderId, MutableOrder>` |
+| Using `INNER JOIN` on line items | Drops orders with no lines | `LEFT JOIN` and check child key for `NULL` |
+| Not checking `wasNull()` immediately after `getLong` | Creates fake child line with ID `0` | Check immediately before any other getter |
+| Using `SELECT *` when tables share column names | Reads wrong `order_id`, corrupts mapping | Select explicit columns with parent/child aliases |
+| Putting `LIMIT 2` directly after a `1:N` JOIN | Page contains only a few JOIN rows, truncating lines | Paginate parent orders first in a CTE/subquery |
+| Using `getDouble` for `NUMERIC(18,2)` | Decimal rounding drift | `getBigDecimal` and explicit rounding rules |
+| Omitting `ORDER BY` | Unstable parent/child ordering | Sort by explicit keys |
+| Querying child lines in a loop via another DAO | N+1 queries, extra round trips | Single JOIN or two batched `IN` queries |
+| JOINing multiple `1:N` relations and silently deduplicating | Cartesian explosion and wrong totals | Split batch fetches, pre-aggregate, fail on duplicates |
+| Returning mutable child lists to the service | Service can accidentally mutate mapped collections | `List.copyOf` after mapping |
+| Returning `ResultSet` after closing connection | Cursor/statement becomes invalid | Materialize DTOs within JDBC scope |
+| Two SELECTs on one `Connection` assumed same snapshot | Can read two different states under `READ COMMITTED` | Choose appropriate isolation/transaction |
+| `setMaxRows(pageSize)` on a one-to-many JOIN | Truncates lines of the last order | Limit orders in CTE, cap row counts separately |
 
-## 16. Bài tập mở rộng
+## 16. Extension exercises
 
-Từ schema và DAO mẫu, bạn có thể tự mở rộng theo các bước có thể kiểm chứng:
+Starting from the sample schema and DAO, you can extend them with verifiable steps:
 
-1. **Thêm trạng thái đơn**: lọc `order_status = ?` trong bước chọn cha; bind tham số thay vì nối raw status. Kiểm tra trang sau dùng cùng bộ lọc.
-2. **Thêm tổng tiền SQL**: so sánh kết quả `SUM(l.quantity * l.unit_price)` từ DBMS với `OrderDetail.total()` và xử lý đơn không có dòng bằng `COALESCE`.
-3. **Thêm nhiều sản phẩm ở đơn `103`**: xác nhận mapper tạo đúng một cha và nhiều dòng, trang cha vẫn không bị cắt.
-4. **Thêm phí/giảm giá**: định nghĩa quy tắc làm tròn, trình tự áp dụng và tiền tệ; không suy total đơn giản đủ cho mọi hóa đơn.
-5. **Tạo truy vấn hai bước**: lấy trang cha, truy vấn con theo `IN` và đo sự khác biệt về số SQL, row count, bytes và latency với JOIN.
-6. **Thử lỗi JOIN nhiều tập con**: thêm bảng `shop_order_discounts`, quan sát số hàng nhân lên; sửa bằng truy vấn theo nhóm và kiểm tra `seenLineIds` không còn báo trùng.
-7. **Áp dụng tenant scope**: thêm `tenant_id` và bảo đảm lọc ở bước chọn cha từ ngữ cảnh xác thực, có chỉ mục/ràng buộc phù hợp; không tin tenant ID do client tự khai.
+1. **Filter by order status:** filter `order_status = ?` in the parent selection step; bind the parameter instead of concatenating raw status strings. Verify subsequent pages apply the same filter.
+2. **SQL-computed totals:** compare `SUM(l.quantity * l.unit_price)` from the DBMS with `OrderDetail.total()` and handle empty orders using `COALESCE`.
+3. **Add more items to order `103`:** verify the mapper produces one parent and multiple lines without truncating parent pages.
+4. **Add fees/discounts:** define rounding rules, application order, and currency; never assume a simple sum covers every invoice.
+5. **Two-step query:** fetch the parent page, query children with `IN`, and measure differences in SQL count, row count, bytes transferred, and latency versus the JOIN.
+6. **Trigger a multi-child JOIN bug:** add a `shop_order_discounts` table, observe row multiplication, fix it with batched queries, and verify `seenLineIds` no longer flags duplicates.
+7. **Apply tenant scope:** add `tenant_id` and filter in the parent selection step from the authenticated context with proper indexes/constraints; never trust a client-supplied tenant ID.
 
-Các bài mở rộng nên được kiểm tra bằng SQL thực trên test database và khẳng định **cả số câu SQL lẫn kết quả ánh xạ**. Số query ít hơn không có ý nghĩa nếu một đơn bị mất con hoặc tổng tiền bị tính trùng.
+All extensions should be verified with real SQL on a test database, checking **both SQL count and mapped results**. Fewer queries mean nothing if an order loses items or totals get double-counted.
 
-## 17. Checklist trước khi đưa vào ứng dụng
+## 17. Pre-production checklist
 
-1. **Schema có khóa chính và khóa ngoại rõ ràng** cho cha/con; chỉ mục hỗ trợ JOIN, filter và thứ tự.
-2. **SQL dùng `LEFT JOIN` khi con là tùy chọn**, cột cha/con có alias không nhập nhằng.
-3. **Phân biệt hàng SQL với đối tượng miền**: một cha có thể xuất hiện trên nhiều hàng JOIN.
-4. **Gom nhóm theo khóa cha** bằng `LinkedHashMap` hoặc cấu trúc thích hợp; kiểm tra dữ liệu cha nhất quán.
-5. **Chỉ thêm con khi khóa con khác SQL `NULL`**, dùng `wasNull()` đúng thời điểm.
-6. **Ánh xạ đúng kiểu dữ liệu**, nhất là `BigDecimal` cho `NUMERIC` và kiểu thời gian phù hợp.
-7. **Không nhân dòng khi JOIN nhiều quan hệ `1:N`**; có phát hiện trùng và thiết kế lại khi cần.
-8. **Giới hạn trang cha trước khi JOIN con**, không áp row cap trực tiếp làm thiếu dòng chi tiết.
-9. **Tham số hóa giá trị SQL** qua `PreparedStatement` và dùng hạn mức input hợp lệ.
-10. **Đóng `ResultSet`, `PreparedStatement` và `Connection`** bằng `try-with-resources`; không để cursor rò rỉ.
-11. **Chọn transaction/isolation phù hợp** nếu cần snapshot nhất quán qua nhiều câu SQL hoặc nhiều trang.
-12. **Đo và kiểm thử** số đơn, số con, trang rỗng, giá tiền, SQL count, bộ nhớ, query plan và concurrent updates trên DBMS thật.
+1. **Schema has explicit primary and foreign keys** for parent/child; indexes support JOINs, filters, and ordering.
+2. **SQL uses `LEFT JOIN` when children are optional**, with unambiguous parent/child column aliases.
+3. **Distinguish SQL rows from domain objects:** one parent can span multiple JOIN rows.
+4. **Group by parent key** using `LinkedHashMap` or an equivalent structure; validate parent metadata consistency.
+5. **Add children only when child key is not SQL `NULL`**, checking `wasNull()` at the right moment.
+6. **Map types accurately**, especially `BigDecimal` for `NUMERIC` and appropriate date/time types.
+7. **Avoid row multiplication across multiple `1:N` JOINs**; detect duplicates and redesign queries when needed.
+8. **Paginate parent orders before JOINing children**, without applying a row cap that slices line items.
+9. **Parameterize SQL values** via `PreparedStatement` and validate input limits.
+10. **Close `ResultSet`, `PreparedStatement`, and `Connection`** with `try-with-resources`; leak no cursors.
+11. **Choose appropriate transaction/isolation** if a consistent snapshot across multiple queries or pages is required.
+12. **Measure and test** order counts, child counts, empty pages, monetary values, SQL count, memory, query plans, and concurrent updates on a real DBMS.
 
-**Ghi nhớ:** Để ánh xạ **đơn hàng cùng danh sách chi tiết từ kết quả JOIN** trong JDBC, hãy xem `ResultSet` là tập hàng cần **gom theo khóa cha**, chứ không phải danh sách đối tượng đơn sẵn có. Dùng `LEFT JOIN` để giữ cha không có con, kiểm tra `NULL` ở khóa con trước khi thêm dòng, giữ `BigDecimal` cho tiền và chuyển bộ gom mutable sang DTO bất biến. Khi phân trang, **chọn trang đơn hàng trước rồi JOIN chi tiết**; cách này vừa tránh N+1, vừa giữ trọn các dòng hàng của mỗi đơn trong phạm vi trang được trả về.
+**Remember:** To map **orders with line items from a JOIN result** in JDBC, treat the `ResultSet` as rows to be **grouped by parent key**, not a ready-made list of order objects. Use `LEFT JOIN` to retain orders without lines, check child keys for `NULL` before adding items, use `BigDecimal` for money, and convert mutable accumulators into immutable DTOs. When paginating, **select the page of orders first and JOIN line items afterward**—avoiding both N+1 queries and truncated line lists within each returned page.

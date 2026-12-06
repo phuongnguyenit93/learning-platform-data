@@ -1,26 +1,26 @@
-# @Path, @GET, @POST, @PUT, @PATCH và @DELETE
+# @Path, @GET, @POST, @PUT, @PATCH, and @DELETE
 
-Trong API đơn hàng, `GET`, `POST`, `PUT`, `PATCH` và `DELETE` thao tác trên `/api/orders` hoặc `/api/orders/{id}`. Jakarta REST ánh xạ URI và HTTP method vào Java method; hợp đồng còn quy định dữ liệu, status, phân quyền, cập nhật đồng thời và retry.
+In an orders API, `GET`, `POST`, `PUT`, `PATCH`, and `DELETE` operate on `/api/orders` or `/api/orders/{id}`. Jakarta REST maps URIs and HTTP methods to Java methods; the contract also governs payloads, status codes, authorization, concurrent updates, and retries.
 
-Bài thuộc chương **Jakarta REST** của module **INTEGRATION_API_REST**, học thiết kế REST API dựa trên resource, URI, phương thức và mã trạng thái HTTP, cùng hợp đồng dữ liệu, idempotency, cache, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử. Ví dụ dùng Java 17 và Jakarta REST trên Jakarta EE/Jersey/RESTEasy tương thích; đối chiếu ngắn với Spring MVC. Tên thư viện và bootstrap cụ thể cần được điều chỉnh theo Jakarta REST runtime và phiên bản ứng dụng đang sử dụng.
+This lesson belongs to the **Jakarta REST** chapter of the **INTEGRATION_API_REST** module, covering REST API design based on resources, URIs, HTTP methods and status codes, along with data contracts, idempotency, caching, OpenAPI, authentication, authorization, error handling, and testing. Examples use Java 17 and Jakarta REST on a compatible Jakarta EE/Jersey/RESTEasy runtime, with a brief comparison to Spring MVC. Specific library names and bootstrap code must be adjusted to match your Jakarta REST runtime and application version.
 
-**Mục tiêu:** sau bài, người học phân biệt trách nhiệm từng annotation, thiết kế đúng ngữ nghĩa HTTP, triển khai resource đa tenant an toàn và viết kiểm thử không chỉ xác nhận route mà còn kiểm tra side effect/response.
+**Objectives:** after this lesson, learners can distinguish the responsibilities of each annotation, design accurate HTTP semantics, implement safe multi-tenant resources, and write tests that verify not just routing but also side effects and responses.
 
-## 1. Jakarta REST nằm ở đâu trong ứng dụng Java?
+## 1. Where Does Jakarta REST Sit in a Java Application?
 
-Jakarta RESTful Web Services (thường gọi **Jakarta REST**, trước đây là JAX-RS) là API tiêu chuẩn cho tài nguyên HTTP. Lập trình viên dùng `jakarta.ws.rs.*` để mô tả resource, còn **runtime/implementation** như Jersey, RESTEasy hoặc RESTEasy Reactive cung cấp cơ chế nhận request, tìm resource method, deserialize entity, invoke và serialize response.
+Jakarta RESTful Web Services (commonly **Jakarta REST**, formerly JAX-RS) is the standard API for HTTP resources. Developers use `jakarta.ws.rs.*` to describe resources, while a **runtime/implementation** such as Jersey, RESTEasy, or RESTEasy Reactive receives requests, resolves resource methods, deserializes entities, invokes handlers, and serializes responses.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `@ApplicationPath`, `Application` | Khai báo gốc URI và cấu hình ứng dụng Jakarta REST |
-| `@Path` | Định danh resource bằng URI template |
-| `@GET`, `@POST`, `@PUT`, `@PATCH`, `@DELETE` | Gắn **HTTP request method** với Java method |
-| `@Consumes` / `@Produces` | Định dạng body có thể **nhận** / **trả** |
-| `@PathParam`, `@QueryParam`, `@HeaderParam`, `@Context` | Bind thành phần request, lấy context |
-| `Response` / `EntityTag` / `Request` / `UriInfo` | Xây status/headers/body, validator, precondition và URI |
-| `ExceptionMapper`, `ContainerRequestFilter` | Chuẩn hóa lỗi và xử lý bảo mật/chính sách trước resource |
+| `@ApplicationPath`, `Application` | Declares base URI and configures the Jakarta REST application |
+| `@Path` | Identifies a resource via a URI template |
+| `@GET`, `@POST`, `@PUT`, `@PATCH`, `@DELETE` | Binds an **HTTP request method** to a Java method |
+| `@Consumes` / `@Produces` | Body media types the resource can **accept** / **return** |
+| `@PathParam`, `@QueryParam`, `@HeaderParam`, `@Context` | Binds request parts and injects runtime context |
+| `Response` / `EntityTag` / `Request` / `UriInfo` | Builds status/headers/body, validators, preconditions, and URIs |
+| `ExceptionMapper`, `ContainerRequestFilter` | Standardizes errors and applies security/policy checks before resources |
 
-Ví dụ bootstrap trong ứng dụng Jakarta EE:
+Bootstrap example in a Jakarta EE application:
 
 ```java
 import jakarta.ws.rs.ApplicationPath;
@@ -28,16 +28,16 @@ import jakarta.ws.rs.core.Application;
 
 @ApplicationPath("/api")
 public class RestApplication extends Application {
-    // Runtime có thể tự phát hiện các resource/provider.
+    // Runtime can auto-discover resources/providers.
 }
 ```
 
-Với cấu hình này và ứng dụng được triển khai ở context root thích hợp, `@Path("/orders")` ánh xạ dưới `/api/orders`. **Context root, URL đầy đủ, component scan và CDI integration phụ thuộc runtime/server**; không mặc định copy ví dụ sang một Spring Boot app là có endpoint Jakarta REST chạy ngay. Spring MVC có hệ thống mapping riêng.
+With this configuration and the app deployed at an appropriate context root, `@Path("/orders")` maps under `/api/orders`. **Context root, full URL, component scanning, and CDI integration depend on the runtime/server**; do not copy this snippet into a Spring Boot app expecting a Jakarta REST endpoint to run immediately. Spring MVC has its own mapping system.
 
-## 2. @Path: resource URI, path và query
+## 2. @Path: Resource URIs, Paths, and Queries
 
-`@Path` trên class xác định resource gốc; trên method xác định URI con hoặc *sub-resource locator*. Ví dụ:
- 
+`@Path` on a class defines the root resource; on a method it defines a sub-path or a *sub-resource locator*. Example:
+
 ```java
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
@@ -46,7 +46,7 @@ import java.util.List;
 @Path("/orders")
 @Produces(MediaType.APPLICATION_JSON)
 public class OrderReadResource {
-    private OrderService orders; // Cần CDI/constructor injection thật.
+    private OrderService orders; // Requires real CDI/constructor injection.
 
     @GET
     public List<OrderView> list(
@@ -63,24 +63,24 @@ public class OrderReadResource {
 }
 ```
 
-`GET /api/orders` gọi `list`; `GET /api/orders/ord-901` gọi `get`. Dùng path cho **định danh resource**, query cho lọc/phân trang; service phải lấy tenant/actor từ security context đã xác minh, không tin ID một mình. Method trên chỉ minh họa mapping, **chưa** có dependency/auth đầy đủ (xem mục 4 và 8).
+`GET /api/orders` invokes `list`; `GET /api/orders/ord-901` invokes `get`. Use path segments for **resource identification** and query parameters for filtering/pagination; the service must obtain tenant/actor from the verified security context rather than trusting an ID alone. The methods above only illustrate mapping and **do not** yet include full dependency wiring or auth (see Sections 4 and 8).
 
-`@Path("/orders/{id}/items")` **không kèm HTTP method annotation** có thể là sub-resource locator trả về object resource để runtime tiếp tục mapping, không phải GET ngầm định. Tránh URL hành động kiểu `/cancelOrder` nếu có thể biểu diễn thao tác nghiệp vụ thành resource như `POST /orders/{id}/cancellations`. Regex trong URI template là khả năng có sẵn nhưng cần tránh cấu trúc mơ hồ giữa đường dẫn tĩnh và động.
+`@Path("/orders/{id}/items")` **without an HTTP method annotation** can act as a sub-resource locator returning a resource object for continued runtime mapping, not an implicit GET. Avoid action-style URLs like `/cancelOrder` when a business operation can be modeled as a resource such as `POST /orders/{id}/cancellations`. Regex constraints in URI templates are supported, but avoid ambiguous overlaps between static and dynamic paths.
 
-## 3. Năm phương thức HTTP và tác dụng nghiệp vụ
+## 3. Five HTTP Methods and Their Business Effects
 
-| Annotation | Ý nghĩa | Safe? | Idempotent theo HTTP? | Thành công thường gặp |
+| Annotation | Meaning | Safe? | Idempotent per HTTP? | Common Success Codes |
 |---|---|---|---|---|
-| `@GET` | Đọc representation | Có | Có | 200, 304 có điều kiện |
-| `@POST` | Tạo thành viên collection/xử lý yêu cầu | Không | Không mặc định | 201, 200, 202 |
-| `@PUT` | Tạo/thay thế trạng thái resource tại URI đích | Không | Có | 200, 201, 204 |
-| `@PATCH` | Áp dụng tập thay đổi lên resource | Không | Không mặc định | 200, 204 |
-| `@DELETE` | Xóa liên kết tài nguyên theo hợp đồng | Không | Có | 200, 202, 204 |
+| `@GET` | Reads a representation | Yes | Yes | 200, conditional 304 |
+| `@POST` | Creates a collection member / processes request | No | Not by default | 201, 200, 202 |
+| `@PUT` | Creates/replaces resource state at target URI | No | Yes | 200, 201, 204 |
+| `@PATCH` | Applies a set of changes to a resource | No | Not by default | 200, 204 |
+| `@DELETE` | Removes resource association per contract | No | Yes | 200, 202, 204 |
 
-GET có thể ghi access log nhưng không được tạo tác dụng nghiệp vụ mà client không yêu cầu. Idempotent mô tả **hiệu quả dự kiến**, không bắt buộc các response giống nhau hay event/email ngoài DB được gửi chính xác một lần.
+GET may write access logs, but must never cause business side effects not requested by the client. Idempotency describes **intended effect**, not a requirement that responses are identical or that external events/emails outside the DB are sent only once.
 
-**GET** đọc chi tiết, có thể trả ETag để client áp dụng preconditions:
- 
+**GET** reads details and may return an ETag so clients can apply preconditions:
+
 ```http
 GET /api/orders/ord-901 HTTP/1.1
 Authorization: Bearer <access_token>
@@ -94,8 +94,8 @@ Cache-Control: private, no-store
 {"id":"ord-901","status":"PENDING","version":7}
 ```
 
-**POST** tạo thành viên collection và báo resource vừa tạo:
- 
+**POST** creates a collection member and identifies the newly created resource:
+
 ```http
 POST /api/orders HTTP/1.1
 Authorization: Bearer <access_token>
@@ -111,28 +111,28 @@ Content-Type: application/json
 {"id":"ord-902","status":"PENDING"}
 ```
 
-`Idempotency-Key` là cơ chế **hợp đồng bổ sung**, không phải điều Jakarta REST tự thực thi. Khi xử lý bất đồng bộ, POST có thể trả 202 kèm URI theo dõi thay vì tuyên bố đã xong.
+`Idempotency-Key` is an **opt-in contract mechanism**, not something Jakarta REST enforces automatically. When processed asynchronously, POST may return 202 with a tracking URI instead of claiming completion.
 
-**PUT** thay thế representation ở `/orders/{id}`; API cần định nghĩa **đầy đủ trường có thể thay thế**. PUT idempotent không ngăn hai client ghi đè nhau, nên endpoint quan trọng cần `If-Match`/ETag và atomic CAS. Nếu precondition sai trả 412; thiếu mà bắt buộc trả 428. PUT tạo resource chưa có hay không tùy chính sách cấp URI.
+**PUT** replaces the representation at `/orders/{id}`; the API must define the **complete set of replaceable fields**. Idempotent PUT does not prevent two clients from overwriting each other, so critical endpoints require `If-Match`/ETag and atomic CAS. Return 412 when the precondition fails; 428 if mandatory and missing. Whether PUT creates a nonexistent resource depends on URI-allocation policy.
 
-**PATCH** thay đổi một phần:
- 
+**PATCH** applies a partial modification:
+
 ```http
 PATCH /api/orders/ord-902 HTTP/1.1
 Authorization: Bearer <access_token>
 If-Match: "order-v8"
 Content-Type: application/json
 
-{"shippingNote":"Giao sau 18h"}
+{"shippingNote":"Deliver after 18:00"}
 ```
 
-Ở đây JSON là **DTO lệnh riêng** chỉ đổi `shippingNote`, không phải chuẩn JSON Patch (RFC 6902) hoặc JSON Merge Patch (RFC 7396). Nếu khai báo media type chuyên dụng, phải thực thi đúng semantics của chuẩn đó. `@PATCH` sẵn có trong các phiên bản Jakarta REST hiện đại như 3.1; nếu API/runtime cũ thiếu, có thể định nghĩa annotation với `@HttpMethod("PATCH")` theo khả năng provider và kiểm thử dispatch.
+Here the JSON is a **dedicated command DTO** changing only `shippingNote`, not JSON Patch (RFC 6902) or JSON Merge Patch (RFC 7396). If you declare a specialized media type, implement its exact semantics. `@PATCH` is built into modern Jakarta REST versions such as 3.1; on older APIs/runtimes lacking it, an annotation with `@HttpMethod("PATCH")` may be defined depending on provider support, and dispatch must be tested.
 
-**DELETE** thường trả 204 không có body khi xóa hoàn tất theo hợp đồng, hoặc 202 nếu cleanup chạy nền. Retry có thể trả 204, 404 hoặc 410 theo thiết kế mà vẫn idempotent về hiệu quả. Nếu có `If-Match`, xóa với validator cũ phải bị từ chối khi precondition sai; không gửi lại tác dụng ngoài DB mù quáng.
+**DELETE** typically returns 204 with no body once deletion completes per contract, or 202 if cleanup runs in the background. Retries may return 204, 404, or 410 by design while remaining idempotent in effect. If `If-Match` is used, deletion with a stale validator must be rejected when the precondition fails; do not blindly re-trigger external side effects.
 
-## 4. Resource Jakarta REST: một mẫu Java xuyên suốt
+## 4. Jakarta REST Resource: An End-to-End Java Example
 
-Ví dụ dùng Jakarta REST 3.1+ cho `@PATCH`, CDI và Bean Validation. Những interface `OrderService` và DTO là **thành phần dự án phải viết**, không có sẵn trong framework. Mục đích minh họa đường đi từ annotations đến HTTP status và response.
+Example uses Jakarta REST 3.1+ for `@PATCH`, CDI, and Bean Validation. `OrderService` interfaces and DTOs are **project-authored components**, not built into the framework. The goal is to trace annotations through to HTTP status codes and responses.
 
 ```java
 import jakarta.inject.Inject;
@@ -230,15 +230,15 @@ public class OrderResource {
 }
 ```
 
-**Trước sản xuất phải bảo đảm:**
+**Before production, ensure:**
 
-- Service kiểm **tenant và quyền từng order** từ danh tính đã xác thực; `requireActor` chỉ kiểm principal, không tự xác minh JWT.
-- Kiểm `If-Match` theo strong ETag và **CAS nguyên tử**; sai điều kiện trả 412, không SELECT rồi UPDATE vô điều kiện.
-- ETag phản ánh representation đúng role/format; weak tag không strong-match. Parser danh sách tags/`*` phải tuân theo hợp đồng HTTP.
-- POST dùng cùng Idempotency-Key cho cùng ý định, key trùng payload khác báo lỗi; DELETE/retry không gửi trùng tác dụng ngoài DB.
-- Cấu hình CDI, JSON provider, Jakarta Validation, security và xác minh runtime có hỗ trợ `@PATCH`.
+- The service checks **tenant and per-order permissions** from the verified identity; `requireActor` only checks for a principal and does not verify JWTs.
+- `If-Match` is checked with strong ETags and **atomic CAS**; mismatched conditions return 412 rather than doing an unconditional SELECT-then-UPDATE.
+- ETags reflect the representation matching role/format; weak tags do not strong-match. Parsers for tag lists/`*` must follow HTTP rules.
+- POST binds the same `Idempotency-Key` to the same intent and rejects reused keys with different payloads; DELETE retries do not duplicate external side effects.
+- CDI, JSON provider, Jakarta Validation, and security are configured, and runtime support for `@PATCH` is verified.
 
-### 4.1. DTO với Jakarta Bean Validation
+### 4.1. DTOs with Jakarta Bean Validation
 
 ```java
 import jakarta.validation.constraints.*;
@@ -264,27 +264,27 @@ public record OrderView(
 ) {}
 ```
 
-Các `public record` cần được đặt trong **file .java riêng** hoặc tổ chức lại theo quy tắc Java, không dán bốn public top-level types vào cùng một file. `@Valid` đánh dấu entity parameter cần kiểm tra; nếu Jakarta Bean Validation integration được bật, request vi phạm thường có phản hồi 400 trong ứng dụng được cấu hình phù hợp. Phải kiểm thử mapping thực tế của runtime, không coi lỗi từ constraint là HTTP 400 tự động trong mọi environment.
+Each `public record` must be placed in **its own `.java` file** or organized according to Java rules rather than pasting four public top-level types into one file. `@Valid` marks entity parameters for validation; when Jakarta Bean Validation integration is enabled, constraint violations typically return 400 in a properly configured app. Always test the runtime's actual error mapping rather than assuming constraint failures automatically produce HTTP 400 in every environment.
 
-## 5. @Consumes, @Produces và bind request
+## 5. @Consumes, @Produces, and Request Binding
 
-`@Consumes(MediaType.APPLICATION_JSON)` chỉ định format request entity có thể đọc; `@Produces(MediaType.APPLICATION_JSON)` là response representation có thể tạo. Có thể đặt ở class và override theo method.
+`@Consumes(MediaType.APPLICATION_JSON)` specifies acceptable request entity formats; `@Produces(MediaType.APPLICATION_JSON)` specifies producible response representations. Both can be set on the class and overridden per method.
 
-| Đầu vào | Hành vi điển hình |
+| Input | Typical Behavior |
 |---|---|
-| POST `Content-Type: text/plain` khi chỉ consume JSON | **415 Unsupported Media Type** |
-| GET `Accept: application/xml` khi chỉ produce JSON | **406 Not Acceptable** |
-| URI đúng nhưng HTTP method không hỗ trợ | **405 Method Not Allowed**, kèm `Allow` phù hợp |
-| JSON sai cú pháp/kiểu | Thường **400** ở message body provider |
-| DTO vi phạm Bean Validation | **400** theo contract/cấu hình validation |
+| POST `Content-Type: text/plain` when consuming JSON only | **415 Unsupported Media Type** |
+| GET `Accept: application/xml` when producing JSON only | **406 Not Acceptable** |
+| Matching URI but unsupported HTTP method | **405 Method Not Allowed**, with appropriate `Allow` |
+| Malformed JSON syntax or wrong types | Usually **400** in the message body provider |
+| DTO violates Bean Validation | **400** per contract/validation config |
 
-`@PathParam` bind biến URI; `@QueryParam` bind query; `@HeaderParam` bind header; `@Context` nhận runtime context. Tham số entity (như `CreateOrderRequest`) không cần `@RequestBody` kiểu Spring MVC: JSON provider đọc body theo `@Consumes`.
+`@PathParam` binds URI variables; `@QueryParam` binds query params; `@HeaderParam` binds headers; `@Context` injects runtime context. Entity parameters (like `CreateOrderRequest`) need no Spring-style `@RequestBody`: the JSON provider reads the body according to `@Consumes`.
 
-Giới hạn body size/collection ở gateway/container/provider: `@Valid` thường chạy **sau parse**, không thay chống DoS. Không dùng cách nối raw string để trả JSON hoặc log toàn bộ body có token/PII.
+Enforce body size/collection limits at the gateway/container/provider: `@Valid` usually runs **after parsing**, so it does not replace DoS protection. Never construct JSON via raw string concatenation or log full bodies containing tokens/PII.
 
-## 6. ETag, If-Match và cập nhật nguyên tử
+## 6. ETag, If-Match, and Atomic Updates
 
-Hai client đọc ETag `"order-v7"`. Minh PUT thành công thành v8; Lan PATCH với `If-Match: "order-v7"` phải nhận **412**, không ghi đè.
+Two clients read ETag `"order-v7"`. Minh PUTs successfully to v8; Lan PATCHes with `If-Match: "order-v7"` and must receive **412**, without overwriting.
 
 ```mermaid
 sequenceDiagram
@@ -296,11 +296,11 @@ sequenceDiagram
   B->>S: PUT If-Match v7
   S-->>B: 200 ETag v8
   A->>S: PATCH If-Match v7
-  S-->>A: 412, không sửa DB
+  S-->>A: 412, DB unchanged
 ```
 
-Jakarta REST hỗ trợ `Request.evaluatePreconditions(EntityTag)` cho conditional GET; khi `If-None-Match` khớp có thể trả **304**, không có body:
- 
+Jakarta REST supports `Request.evaluatePreconditions(EntityTag)` for conditional GET; when `If-None-Match` matches, it can return **304** with no body:
+
 ```java
 EntityTag tag = new EntityTag("order-v" + visible.version());
 Response.ResponseBuilder rb = request.evaluatePreconditions(tag);
@@ -308,10 +308,10 @@ if (rb != null) return rb.tag(tag).build();
 return Response.ok(visible).tag(tag).build();
 ```
 
-Phải **kiểm quyền và chọn representation đúng actor/tenant trước** khi đánh giá ETag. Một token `"order-vN"` chỉ hợp lệ nếu version phản ánh representation; `If-Match` dùng **strong comparison**, không coi `W/"..."` là bằng strong tag.
+Always **check authorization and select the representation for the actor/tenant first** before evaluating ETags. A `"order-vN"` token is valid only if the version reflects the representation; `If-Match` uses **strong comparison**, never treating `W/"..."` as equal to a strong tag.
 
-Đối với mutation, điều kiện và update phải **nguyên tử**:
- 
+For mutations, the condition check and update must be **atomic**:
+
 ```sql
 UPDATE orders SET shipping_note = :note, version = version + 1
 WHERE id = :id AND tenant_id = :verified_tenant_id
@@ -319,31 +319,31 @@ WHERE id = :id AND tenant_id = :verified_tenant_id
 RETURNING id, version;
 ```
 
-Nếu 0 row: cần phân loại ngoài quyền/không tồn tại (403/404), If-Match cũ (412) hoặc business state conflict (409), không tự trả 412 cho mọi lỗi. Nếu API buộc dùng precondition mà header thiếu, chọn **428**. `@PUT`/`@PATCH` tự nó không chống lost update.
+If 0 rows match: distinguish unauthorized/not found (403/404), stale `If-Match` (412), or business state conflict (409) instead of blindly returning 412 for every failure. If the API requires a precondition and the header is missing, return **428**. `@PUT`/`@PATCH` alone do not prevent lost updates.
 
-## 7. Mã HTTP theo kết quả thực tế
+## 7. HTTP Status Codes Reflecting Actual Outcomes
 
-| Status | Dùng khi |
+| Status | When to Use |
 |---|---|
-| **200/201/202/204** | Đọc/cập nhật thành công; mới tạo + Location; nhận xử lý nền; thành công không body |
-| **304** | Conditional GET chưa thay đổi representation |
-| **400** | JSON/tham số sai, input validation theo contract |
-| **401/403/404** | Chưa xác thực + challenge; thiếu quyền; không tồn tại hoặc che giấu |
-| **405/406/415** | Sai method; Accept không thể đáp ứng; Content-Type không hỗ trợ |
-| **409** | Xung đột trạng thái nghiệp vụ hiện tại |
-| **412/428** | If-Match sai; thiếu precondition bắt buộc |
+| **200/201/202/204** | Read/update succeeded; created + Location; accepted for background work; succeeded with no body |
+| **304** | Conditional GET representation unchanged |
+| **400** | Invalid JSON/parameters or input validation per contract |
+| **401/403/404** | Unauthenticated + challenge; insufficient permissions; nonexistent or concealed |
+| **405/406/415** | Wrong method; unfulfillable Accept; unsupported Content-Type |
+| **409** | Conflict with current business state |
+| **412/428** | Mismatched `If-Match`; missing required precondition |
 
-Không trả 200 với `"success": false` cho một lỗi thực sự; không gửi body kèm 204. `401` với Bearer cần `WWW-Authenticate` phù hợp. API có thể chọn `422` cho một số đầu vào hợp lệ cú pháp nhưng không xử lý được; cần nhất quán giữa code, OpenAPI và SDK.
+Never return 200 with `"success": false` for an actual error; never send a body with 204. `401` with Bearer requires an appropriate `WWW-Authenticate` header. An API may choose `422` for syntactically valid inputs that cannot be processed; keep code, OpenAPI, and SDKs consistent.
 
-## 8. Bảo mật: @Path không tự cấp quyền
+## 8. Security: @Path Does Not Grant Permissions
 
-Một route `GET /orders/{id}` có thể đúng mapping mà vẫn rò order tenant khác. Thiết kế bảo vệ gồm: **(1)** xác thực token/credential ở runtime/gateway; **(2)** authorization coarse-grained theo action/scope; **(3)** service tra cứu/cập nhật theo actor + tenant/membership đã xác minh; **(4)** kiểm tra domain state và DB transaction; **(5)** kiểm soát cache/log/response error.
+A `GET /orders/{id}` route can match cleanly while still leaking another tenant's orders. Defense in depth includes: **(1)** verifying tokens/credentials at the runtime/gateway; **(2)** coarse-grained action/scope authorization; **(3)** service lookup/update scoped by verified actor + tenant/membership; **(4)** checking domain state and DB transactions; **(5)** controlling caching, logging, and error responses.
 
-`SecurityContext` cho biết principal/role theo tích hợp runtime; nó **không tự kiểm JWT**. `@RolesAllowed` (`jakarta.annotation.security`) chỉ có hiệu lực khi môi trường thực thi security annotations và mapping role đúng. Không cho rằng JWT scope `orders:write` tự biến thành role đó. URI ID khó đoán cũng không thay ownership check.
+`SecurityContext` exposes the principal/roles from runtime integration; it **does not validate JWTs itself**. `@RolesAllowed` (`jakarta.annotation.security`) works only when the environment enforces security annotations and maps roles properly. Never assume a JWT scope `orders:write` automatically becomes that role. Unpredictable URI IDs never replace ownership checks.
 
 ### 8.1. ContainerRequestFilter
 
-`ContainerRequestFilter` dùng cho tracing, bảo mật/chính sách khi được cấu hình. Ví dụ kiểm tra request ID, **không phải JWT filter**:
+`ContainerRequestFilter` handles tracing and configured security/policy checks. Example request-ID guard—**not a JWT filter**:
 
 ```java
 import jakarta.annotation.Priority;
@@ -365,13 +365,13 @@ public class RequestIdGuard implements ContainerRequestFilter {
 }
 ```
 
-`@PreMatching` cho phép filter chạy trước resource matching nếu cần, nhưng lúc đó chưa có thông tin handler đích. Đừng tự viết một bộ xử lý Bearer token thiếu kiểm tra chữ ký/issuer/audience/expiry và scope; nên dùng integration bảo mật được kiểm chứng.
+`@PreMatching` runs a filter before resource matching if needed, though target handler info is not yet available there. Never hand-roll a Bearer token handler that skips signature, issuer, audience, expiry, and scope checks; use a verified security integration.
 
-**Tenant isolation:** actor A gọi URI order tenant B phải nhận 403/404 theo policy, **không** nhận body, ETag hay business state của B. Ràng buộc tenant trong truy vấn CAS/DELETE. Với dữ liệu nhạy cảm dùng `Cache-Control: no-store` hoặc cache policy theo quyền, không ghi log raw token, cookie, PII. CORS chỉ kiểm soát browser, không thay authorization server.
+**Tenant isolation:** when actor A requests tenant B's order URI, respond with 403/404 per policy—**never** return B's body, ETag, or business state. Enforce tenant predicates in CAS/DELETE queries. Use `Cache-Control: no-store` or permission-aware caching for sensitive data, and never log raw tokens, cookies, or PII. CORS governs browsers only and does not replace server authorization.
 
-## 9. ExceptionMapper và Problem Details
+## 9. ExceptionMapper and Problem Details
 
-Jakarta REST có `ExceptionMapper<T>` để ánh xạ exception thành `Response`; không dùng Spring `@RestControllerAdvice` trong một Jakarta REST runtime thuần.
+Jakarta REST uses `ExceptionMapper<T>` to map exceptions to `Response`; Spring's `@RestControllerAdvice` does not apply in a pure Jakarta REST runtime.
 
 ```java
 import jakarta.ws.rs.core.*;
@@ -398,24 +398,24 @@ public class OrderConflictMapper
 }
 ```
 
-`OrderStateConflictException` là domain exception do ứng dụng định nghĩa. Map được JSON provider serialize, nên phải bảo đảm runtime có provider phù hợp. `type/title/status` là thành phần chuẩn RFC 9457, còn `code` là extension do API định nghĩa.
+`OrderStateConflictException` is an application-defined domain exception. The `Map` is serialized by the JSON provider, so verify a matching provider is registered. `type/title/status` are standard RFC 9457 fields, while `code` is an API-defined extension.
 
-**Thứ tự xử lý:** exception từ code resource, converter, Bean Validation hoặc filter có thể được runtime ánh xạ bằng các mapper/built-in handlers khác nhau. Không bắt bừa mọi exception rồi trả 400/409: lỗi lập trình, DB unavailable và lỗi serialize cần 5xx đã được làm sạch, log correlation ID nhưng không lộ stack trace. Với lỗi auth trước Jakarta REST runtime (gateway/servlet/security), `ExceptionMapper` có thể không được gọi; cần thống nhất error contract giữa các lớp.
+**Handling order:** exceptions from resource code, converters, Bean Validation, or filters may be mapped by different mappers or built-in runtime handlers. Do not catch all exceptions blindly and return 400/409: programming bugs, DB outages, and serialization failures require sanitized 5xx responses, logged with a correlation ID without exposing stack traces. For auth failures occurring before the Jakarta REST runtime (gateway/servlet/security), `ExceptionMapper` may not run; align the error contract across layers.
 
-## 10. Đối chiếu với Spring MVC
+## 10. Comparison with Spring MVC
 
-| Mục đích | Jakarta REST | Spring MVC |
+| Purpose | Jakarta REST | Spring MVC |
 |---|---|---|
 | Resource class | `@Path("/orders")` | `@RestController @RequestMapping("/orders")` |
 | HTTP methods | `@GET/@POST/@PUT/@PATCH/@DELETE` | `@GetMapping/@PostMapping/@PutMapping/@PatchMapping/@DeleteMapping` |
 | URI/query/header | `@PathParam/@QueryParam/@HeaderParam` | `@PathVariable/@RequestParam/@RequestHeader` |
-| Body JSON | Entity parameter + JSON provider | `@RequestBody` + HttpMessageConverter |
+| JSON body | Entity parameter + JSON provider | `@RequestBody` + HttpMessageConverter |
 | Content negotiation | `@Consumes/@Produces` | `consumes/produces` |
 | Response/error | `Response` / `ExceptionMapper` | `ResponseEntity` / `@RestControllerAdvice` |
 | Auth | `SecurityContext` + runtime integration | Spring Security principal + service policy |
 
-Ví dụ Spring cho GET và POST:
- 
+Spring example for GET and POST:
+
 ```java
 import java.net.URI;
 import org.springframework.http.ResponseEntity;
@@ -443,12 +443,12 @@ class SpringOrderController {
 }
 ```
 
-Mã trên chỉ đối chiếu **annotations**, chưa thể hiện principal/tenant security, DTO validation hay Idempotency-Key. Production phải bổ sung vào Spring Security + service. Không giả định Spring MVC tự hiểu Jakarta REST resource chỉ vì cả hai đều dùng Java annotations.
+This code only compares **annotations** and omits principal/tenant security, DTO validation, and `Idempotency-Key`. Production code must add Spring Security + service checks. Never assume Spring MVC understands Jakarta REST resources just because both use Java annotations.
 
-## 11. Mô tả năm HTTP methods trong OpenAPI
+## 11. Describing the Five HTTP Methods in OpenAPI
 
-Java annotations không tự mô tả đủ request/response schema, security, errors và retry. OpenAPI 3.1 rút gọn cho cùng resource:
- 
+Java annotations alone do not fully describe request/response schemas, security, errors, and retries. Condensed OpenAPI 3.1 for the same resource:
+
 ```yaml
 openapi: 3.1.0
 info: { title: Orders API, version: 1.0.0 }
@@ -519,29 +519,29 @@ components:
         quantity: { type: integer, minimum: 1 }
 ```
 
-Đây là **khung minh họa**, không phải bản OpenAPI sẵn sàng phát hành: cần thêm 401/403/404/415/428, `WWW-Authenticate`, `application/problem+json`, response body/schema, requestBody PUT/PATCH, các rules `If-Match`, Idempotency-Key và security cho từng method. Nếu PATCH chỉ nhận DTO `shippingNote` qua `application/json`, phải ghi đúng semantics đó, không quảng bá JSON Merge Patch khi chưa hỗ trợ. Contract test cần kiểm tra spec khớp response thực.
+This is an **illustrative skeleton**, not a production-ready OpenAPI document: add 401/403/404/415/428, `WWW-Authenticate`, `application/problem+json`, response bodies/schemas, PUT/PATCH `requestBody`, `If-Match` rules, `Idempotency-Key`, and per-method security. If PATCH only accepts a `shippingNote` DTO over `application/json`, document those exact semantics rather than advertising JSON Merge Patch if unsupported. Contract tests must verify the spec matches real responses.
 
-## 12. Kiểm thử qua runtime HTTP thật
+## 12. Testing Through a Real HTTP Runtime
 
-Test gọi trực tiếp Java method không chứng minh `@Path`, `@PATCH`, JSON provider hay media type negotiation hoạt động. Có thể dùng Jersey/RESTEasy test framework hoặc HTTP integration test kết hợp JUnit, REST Assured/Java HttpClient và database thật.
+Calling Java methods directly in unit tests does not prove `@Path`, `@PATCH`, the JSON provider, or media type negotiation work. Use the Jersey/RESTEasy test framework or HTTP integration tests combining JUnit, REST Assured/Java `HttpClient`, and a real database.
 
-| Nhóm | Tình huống | Điều phải assert |
+| Group | Scenario | Must Assert |
 |---|---|---|
-| Mapping | GET list/detail, POST, PUT, PATCH, DELETE | Đúng method/URI, status, headers và **DB effect** |
-| Negotiation | POST text/plain; GET chỉ Accept XML; method sai | 415/406/405 (Allow), không ghi DB |
-| Validation | JSON hỏng, quantity âm | 400 theo hợp đồng, không tạo order |
-| ETag | GET If-None-Match; PUT/PATCH If-Match cũ | 304 không body; 412 không sửa DB |
-| Preconditions | Không gửi If-Match khi bắt buộc | 428, không ghi |
-| Concurrency | Hai PATCH cùng version | CAS chỉ một thành công, không mất update |
-| Idempotency | POST cùng key/body lặp và chạy song song | Chỉ một order; key trùng khác body bị chặn |
-| Security | Không token, thiếu scope, tenant A đọc order B | 401/403/404, không lộ body/ETag/tenant |
-| Errors | Domain state conflict, storage failure | 409 Problem Details; 5xx không lộ SQL/stack |
-| Retry | DELETE lặp, provider/event giao lại | Không tái tạo tác dụng phụ ngoài DB |
+| Mapping | GET list/detail, POST, PUT, PATCH, DELETE | Correct method/URI, status, headers, and **DB effect** |
+| Negotiation | POST `text/plain`; GET `Accept` XML only; wrong method | 415/406/405 (`Allow`), no DB write |
+| Validation | Malformed JSON, negative quantity | 400 per contract, no order created |
+| ETag | GET `If-None-Match`; PUT/PATCH stale `If-Match` | 304 without body; 412 without DB change |
+| Preconditions | Missing `If-Match` when required | 428, no write |
+| Concurrency | Two PATCHes on same version | CAS allows only one, no lost update |
+| Idempotency | Repeated and concurrent POST with same key/body | One order; reused key with different body blocked |
+| Security | Missing token, missing scope, tenant A reading B's order | 401/403/404, no body/ETag/tenant leak |
+| Errors | Domain state conflict, storage failure | 409 Problem Details; 5xx hides SQL/stack |
+| Retry | Repeated DELETE, redelivered provider/event | Does not re-trigger external side effects |
 
-### 12.1. Ví dụ JUnit với Java HttpClient
+### 12.1. JUnit Example with Java HttpClient
 
-Giả định test harness đã chạy ứng dụng trên localhost và cấp token/fixture hợp lệ. Test ở tầng HTTP độc lập Jakarta REST implementation:
- 
+Assume the test harness starts the app on localhost and provides valid tokens/fixtures. HTTP-layer test independent of the Jakarta REST implementation:
+
 ```java
 import static org.junit.jupiter.api.Assertions.*;
 import java.net.URI;
@@ -569,44 +569,44 @@ class OrderHttpContractTest {
         assertEquals(201, response.statusCode());
         assertTrue(response.headers().firstValue("Location").isPresent());
         assertTrue(response.body().contains("\"id\""));
-        // Kiểm thêm DB: đúng tenant, đúng một order.
+        // Also verify DB: right tenant, exactly one order.
     }
 }
 ```
 
-Token trong code là **placeholder**, không phải bearer token dùng thật. Cần test integration security/JSON provider được cấu hình đúng; test cạnh tranh dùng transaction/database thật, không chỉ mock repository. Assert cả `Location`, `ETag`, `WWW-Authenticate`, cache headers, response schema và business side effects.
+The token in code is a **placeholder**, not a real bearer token. Test that security and JSON providers are properly configured; test concurrency against real transactions/databases rather than mocked repositories alone. Assert `Location`, `ETag`, `WWW-Authenticate`, cache headers, response schemas, and business side effects.
 
-## 13. Các phản mẫu cần tránh
+## 13. Anti-Patterns to Avoid
 
-- Dùng `@POST` cho cả đọc/xóa; dùng GET để kích hoạt thay đổi trạng thái.
-- Coi `@Path` tự quyết định HTTP method; nhầm `@PUT` toàn phần với `@PATCH`.
-- Quảng bá media type JSON Merge Patch nhưng code chỉ nhận DTO lệnh tùy ý.
-- Trả 200 cho mọi tình huống, nhầm 201/202/204, hoặc gửi body cùng 204.
-- Gửi `If-Match` nhưng service chỉ SELECT rồi UPDATE không có version CAS.
-- Cho rằng PUT/DELETE idempotent đồng nghĩa email/payment ngoài DB không lặp.
-- Chỉ dùng `@RolesAllowed` mà không kiểm runtime enforcement/tenant ownership.
-- Trả lỗi 400/409 cho mọi exception và lộ SQL/stack trace.
-- Giả định Spring MVC tự hiểu Jakarta REST annotation mà không có integration.
-- Chỉ unit test Java method rồi kết luận routing/security/media types đã đúng.
+- Using `@POST` for reads/deletes too; using GET to trigger state mutations.
+- Thinking `@Path` alone decides the HTTP method; confusing full `@PUT` with `@PATCH`.
+- Advertising JSON Merge Patch media type when code accepts an arbitrary command DTO.
+- Returning 200 for everything, confusing 201/202/204, or sending a body with 204.
+- Sending `If-Match` while the service does SELECT-then-UPDATE without version CAS.
+- Assuming idempotent PUT/DELETE means external emails/payments cannot repeat.
+- Using `@RolesAllowed` without verifying runtime enforcement or tenant ownership.
+- Returning 400/409 for all exceptions and leaking SQL/stack traces.
+- Assuming Spring MVC understands Jakarta REST annotations without integration.
+- Only unit-testing Java methods and concluding routing, security, and media types work.
 
-## 14. Bài tập: API sản phẩm đa tenant
+## 14. Exercise: Multi-Tenant Product API
 
-Thiết kế `/api/products` và `/api/products/{id}` cho SaaS. `POST` tạo sản phẩm SKU/price, trả 201 + Location và chống trùng retry; `GET` đọc danh sách/chi tiết với ETag; `PUT` thay dữ liệu đầy đủ, `PATCH` chỉ đổi price, `DELETE` xóa mềm. PUT/PATCH/DELETE yêu cầu `If-Match`; hai client có thể sửa đồng thời, tenant B không được truy cập dữ liệu A.
+Design `/api/products` and `/api/products/{id}` for a SaaS platform. `POST` creates a product with SKU/price, returns 201 + Location, and prevents retry duplicates; `GET` reads list/detail with ETag; `PUT` replaces full data, `PATCH` updates price only, `DELETE` soft-deletes. PUT/PATCH/DELETE require `If-Match`; two clients may edit concurrently, and tenant B must never access tenant A's data.
 
-**Yêu cầu:** (1) triển khai class `@Path` cùng năm HTTP annotations; (2) khai báo `@Consumes/@Produces`, body/path/query và status; (3) dùng authorization theo tenant + DB CAS; (4) dùng `ExceptionMapper` cho domain conflict; (5) mô tả OpenAPI 3.1 và phiên bản `@PATCH`; (6) viết tối thiểu 12 tests về 201/204/304/409/412/428, validation, wrong media type, retry, concurrency, tenant isolation.
+**Requirements:** (1) implement a `@Path` class with all five HTTP annotations; (2) declare `@Consumes/@Produces`, body/path/query params, and status codes; (3) enforce tenant authorization + DB CAS; (4) add an `ExceptionMapper` for domain conflicts; (5) write an OpenAPI 3.1 description noting `@PATCH` versioning; (6) write at least 12 tests covering 201/204/304/409/412/428, validation, wrong media type, retry, concurrency, and tenant isolation.
 
-**Gợi ý:** POST 201, GET 200/304, PATCH/DELETE 204, stale ETag 412, thiếu If-Match 428, business conflict 409, actor ngoài quyền 403/404. Annotation không tự bảo vệ quyền, transaction hay retry.
+**Hints:** POST 201, GET 200/304, PATCH/DELETE 204, stale ETag 412, missing `If-Match` 428, business conflict 409, unauthorized actor 403/404. Annotations do not automatically enforce permissions, transactions, or retries.
 
-## 15. Checklist và nguồn tham khảo
+## 15. Checklist and References
 
-- [ ] `@Path` ở class/method, path/query và sub-resource được thiết kế rõ.
-- [ ] Dùng `@GET/@POST/@PUT/@PATCH/@DELETE` đúng HTTP safe/idempotent semantics.
-- [ ] Kiểm tra Jakarta REST runtime/version, `@PATCH`, CDI, JSON và Bean Validation providers.
-- [ ] `@Consumes/@Produces`, binding, status 201/202/204/304/405/406/415 đúng hợp đồng.
-- [ ] ETag/If-Match, 412/428/409, CAS và POST idempotency được xử lý tại service/DB.
-- [ ] Xác thực, quyền resource/tenant, cache, logging, Problem Details đều an toàn.
-- [ ] OpenAPI và HTTP integration tests kiểm chứng method routing, response và side effects.
+- [ ] `@Path` at class/method level, path/query params, and sub-resources are clearly designed.
+- [ ] `@GET/@POST/@PUT/@PATCH/@DELETE` follow HTTP safe/idempotent semantics.
+- [ ] Verified Jakarta REST runtime/version, `@PATCH`, CDI, JSON, and Bean Validation providers.
+- [ ] `@Consumes/@Produces`, bindings, and status codes 201/202/204/304/405/406/415 match the contract.
+- [ ] ETag/`If-Match`, 412/428/409, CAS, and POST idempotency are handled in the service/DB.
+- [ ] Authentication, resource/tenant authorization, caching, logging, and Problem Details are secure.
+- [ ] OpenAPI and HTTP integration tests verify method routing, responses, and side effects.
 
-**Đối chiếu:** [Jakarta RESTful Web Services](https://jakarta.ee/specifications/restful-ws/), Jakarta Validation, [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html), [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0). Đọc tài liệu provider cụ thể (Jersey, RESTEasy/Jakarta EE) để xác nhận hỗ trợ `@PATCH`, JSON, security.
+**References:** [Jakarta RESTful Web Services](https://jakarta.ee/specifications/restful-ws/), Jakarta Validation, [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html), [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0). Consult your provider's documentation (Jersey, RESTEasy/Jakarta EE) to confirm `@PATCH`, JSON, and security support.
 
-**Điểm cần nhớ:** **`@Path` xác định URI; `@GET/@POST/@PUT/@PATCH/@DELETE` xác định HTTP operation.** API đáng tin còn cần media types, status/headers, bảo mật tenant, conditional requests, transaction và test qua HTTP runtime thực; annotations không tự mang những bảo đảm đó.
+**Key Takeaway:** **`@Path` identifies the URI; `@GET/@POST/@PUT/@PATCH/@DELETE` identify the HTTP operation.** A trustworthy API also needs media types, status/headers, tenant security, conditional requests, transactions, and testing over a real HTTP runtime; annotations alone do not supply those guarantees.

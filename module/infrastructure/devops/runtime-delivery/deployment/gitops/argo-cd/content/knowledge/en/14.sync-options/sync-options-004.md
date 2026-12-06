@@ -1,14 +1,14 @@
-# Sử dụng CreateNamespace và quản lý metadata namespace có chủ đích
+# Using `CreateNamespace` and Intentionally Managing Namespace Metadata
 
-Một Application cần namespace đích tồn tại trước khi những resource có phạm vi namespace được tạo thành công. `CreateNamespace` giúp Argo CD xử lý nhu cầu này trong lúc đồng bộ. Khi muốn duy trì thêm labels hoặc annotations trên namespace đó, `managedNamespaceMetadata` cung cấp một vị trí khai báo riêng.
+An Application requires its destination namespace to exist before namespace-scoped resources can be created successfully. `CreateNamespace` helps Argo CD handle this need during synchronization. When you also want to maintain labels or annotations on that namespace, `managedNamespaceMetadata` provides a dedicated place to declare them.
 
-Hai khả năng cần đi cùng quyết định về chủ sở hữu namespace. Label trên namespace có thể ảnh hưởng chính sách mạng, admission hoặc những công cụ vận hành, còn nhận ownership namespace có thể ảnh hưởng vòng đời tài nguyên bên trong.
+Both capabilities must be paired with a decision about namespace ownership. Labels on a namespace can affect network policies, admission, or operational tools, while taking ownership of a namespace can affect the lifecycle of resources inside it.
 
-Bài học thuộc chương **Tùy chọn đồng bộ** của module **DEVOPS_ARGO_CD**, tập trung vào cấu hình, phạm vi và cách kiểm chứng những thay đổi namespace trong quy trình GitOps.
+This lesson belongs to the **Sync Options** chapter of the **DEVOPS_ARGO_CD** module, focusing on configuration, scope, and verifying namespace changes in a GitOps workflow.
 
-## 1. Phân biệt các vị trí có từ namespace
+## 1. Distinguishing Places Where `namespace` Appears
 
-Một Application có thể chứa nhiều thông tin namespace với vai trò khác nhau:
+An Application can contain several namespace fields with different roles:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -22,26 +22,26 @@ spec:
     namespace: catalog-staging
 ```
 
-| Vị trí | Ý nghĩa |
+| Location | Meaning |
 |---|---|
-| `Application.metadata.namespace` | Nơi chứa object Application |
-| `Application.spec.destination.namespace` | Namespace đích mặc định cho resource phù hợp |
-| `metadata.namespace` trong workload manifest | Namespace được khai báo trên từng resource |
-| `Namespace.metadata.name` | Tên của một object Namespace cấp cluster |
+| `Application.metadata.namespace` | Where the `Application` object itself lives |
+| `Application.spec.destination.namespace` | Default destination namespace for eligible resources |
+| `metadata.namespace` in workload manifest | Namespace declared on an individual resource |
+| `Namespace.metadata.name` | Name of a cluster-scoped `Namespace` object |
 
-Trong ví dụ, Application nằm ở `argocd`, workload hướng tới `catalog-staging`. Việc tự tạo namespace đích không giúp tạo namespace chứa Application trước khi Application đó có thể tồn tại.
+In the example, the Application resides in `argocd`, while the workload targets `catalog-staging`. Automatically creating the destination namespace does not create the namespace containing the Application before that Application can exist.
 
-Namespace bản thân là resource có phạm vi cluster. Những resource như Pod, Service hoặc ConfigMap mới nằm trong namespace. [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+A `Namespace` itself is a cluster-scoped resource. Resources like `Pod`, `Service`, or `ConfigMap` live inside a namespace. [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
 
-### Namespace đích không ghi đè mọi namespace đã render
+### Destination Namespace Does Not Override Every Rendered Namespace
 
-Destination namespace được dùng cho những resource namespace-scoped chưa khai báo namespace tương ứng. Một manifest đã trỏ namespace khác cần được kiểm tra ở kết quả render; không giả định Argo CD tự sửa nó về destination. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+The destination namespace is applied to namespace-scoped resources that have not declared a corresponding namespace. A manifest that already specifies a different namespace must be checked in the rendered output; do not assume Argo CD automatically rewrites it to the destination. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Nếu nguồn tạo resource ở nhiều namespace, phải thiết kế cách cung cấp từng namespace. Một dòng CreateNamespace không thể thay một kế hoạch provisioning cho mọi namespace xuất hiện trong nguồn.
+If a source creates resources across multiple namespaces, you must design how each namespace is provisioned. A single `CreateNamespace` line cannot replace a provisioning plan for every namespace appearing in the source.
 
-## 2. Khai báo CreateNamespace ở Application
+## 2. Declaring `CreateNamespace` on an Application
 
-Ví dụ tối thiểu phần liên quan:
+Minimal relevant snippet:
 
 ```yaml
 spec:
@@ -53,25 +53,25 @@ spec:
       - CreateNamespace=true
 ```
 
-Lựa chọn này yêu cầu Argo CD tạo namespace có tên trong `spec.destination.namespace` khi cần. Namespace của child manifest nên khớp destination hoặc được bỏ để nhận đích phù hợp. [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace).
+This option instructs Argo CD to create the namespace named in `spec.destination.namespace` when needed. Child manifest namespaces should match the destination or be omitted to receive the appropriate target. [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace).
 
-Những điều cần chốt trước sync:
+Items to confirm before sync:
 
-- Namespace đích đúng môi trường và đúng cluster.
-- Namespace chưa tồn tại hay đã có bên quản lý.
-- Nguồn workload thực sự hướng tới namespace đó.
-- Danh tính triển khai có quyền cần thiết.
-- Chính sách môi trường chấp nhận cách cấp namespace này.
+- The destination namespace matches the right environment and cluster.
+- Whether the namespace does not yet exist or already has a managing owner.
+- Whether the workload source actually targets that namespace.
+- Whether the deployment identity has the required permissions.
+- Whether environment policy permits this method of provisioning namespaces.
 
-### Cấu hình nguồn khác với hành động đã thực hiện
+### Source Configuration Differs from Executed Action
 
-Có dòng option trong Git chưa chứng minh namespace đã được tạo. Application cần nhận cấu hình mới và có lần sync tương ứng; sau đó mới kiểm tra object Namespace thật trên cluster.
+Having the option line in Git does not prove the namespace has been created. The Application must pick up the new configuration and undergo a corresponding sync; only then should you check the real `Namespace` object on the cluster.
 
-Nếu dùng nhiều instance Argo CD, cùng tên namespace ở hai cluster vẫn là hai đối tượng khác nhau. Luôn giữ cluster trong thông tin định danh khi điều tra.
+If operating multiple Argo CD instances, namespaces with the same name on two clusters are still two distinct objects. Always keep the cluster in identifying details when investigating.
 
-## 3. Khai báo labels và annotations qua managedNamespaceMetadata
+## 3. Declaring Labels and Annotations via `managedNamespaceMetadata`
 
-Ví dụ có chủ đích rõ ràng:
+Example with explicit intent:
 
 ```yaml
 spec:
@@ -89,23 +89,23 @@ spec:
       - CreateNamespace=true
 ```
 
-Các key trong ví dụ là minh họa. Thay bằng quy ước của tổ chức và ghi rõ bên chịu trách nhiệm từng key.
+The keys in the example are illustrative. Replace them with your organization's conventions and document which party is responsible for each key.
 
-`managedNamespaceMetadata` là cấu hình ngang hàng với `syncOptions` dưới `syncPolicy`. Nó không nằm trong `automated`, không nằm ở metadata của Application và không phải một chuỗi thêm vào danh sách syncOptions.
+`managedNamespaceMetadata` sits as a sibling to `syncOptions` under `syncPolicy`. It is not inside `automated`, not in the Application's `metadata`, and not a string added to the `syncOptions` list.
 
-Bảng đọc cấu hình:
+Configuration reading table:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `managedNamespaceMetadata.labels` | Những labels được yêu cầu trên namespace đích |
-| `managedNamespaceMetadata.annotations` | Những annotations được yêu cầu trên namespace đích |
-| `CreateNamespace=true` | Điều kiện để cơ chế quản lý metadata này có hiệu lực |
+| `managedNamespaceMetadata.labels` | Labels requested on the destination namespace |
+| `managedNamespaceMetadata.annotations` | Annotations requested on the destination namespace |
+| `CreateNamespace=true` | Condition for this metadata management mechanism to take effect |
 
-Trong implementation hiện hành, đường xử lý namespace phân biệt tạo mới với quản lý metadata và dùng SSA cho phần namespace được quản lý theo cơ chế này. [Namespace sync implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/sync_namespace.go).
+In the current implementation, the namespace handling path distinguishes fresh creation from metadata management and uses SSA for the portion of the namespace managed under this mechanism. [Namespace sync implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/sync_namespace.go).
 
-### Dùng string cho giá trị metadata
+### Use Strings for Metadata Values
 
-Khai báo giá trị theo kiểu chuỗi:
+Declare values as strings:
 
 ```yaml
 annotations:
@@ -113,23 +113,23 @@ annotations:
   learning.example.com/temporary: "true"
 ```
 
-Labels/annotations không phải nơi lưu token, mật khẩu hoặc dữ liệu bí mật. Những giá trị này xuất hiện rộng trong manifest, API và giao diện vận hành.
+Labels/annotations are not places to store tokens, passwords, or sensitive data. These values appear widely in manifests, APIs, and operational UIs.
 
-## 4. Chọn một nguồn quyết định cho namespace
+## 4. Choosing a Single Source of Decision for a Namespace
 
-Có ba mô hình thường gặp:
+There are three common models:
 
-| Mô hình | Nơi khai báo | Khi phù hợp |
+| Model | Where Declared | When Appropriate |
 |---|---|---|
-| Namespace được cấp trước | Hệ thống nền tảng hoặc quy trình cluster | Namespace dùng chung, có lifecycle độc lập |
-| Namespace đích được tạo theo nhu cầu sync | CreateNamespace và metadata cần quản lý | Ứng dụng được cấp namespace riêng theo thiết kế |
-| Namespace là resource khai báo trực tiếp | Manifest `kind: Namespace` trong nguồn sở hữu | Cần quản lý đầy đủ resource và lifecycle tương ứng |
+| Pre-provisioned namespace | Platform system or cluster process | Shared namespaces with independent lifecycles |
+| Destination namespace created on demand during sync | `CreateNamespace` and managed metadata | Applications given dedicated namespaces by design |
+| Namespace as a directly declared resource | `kind: Namespace` manifest in authoritative source | When full resource and lifecycle management is needed |
 
-Mục tiêu là có một đường giải thích rõ ràng cho giá trị cuối. Nếu nhiều Application cùng đặt một label namespace thành các giá trị khác nhau, reconcile của từng Application có thể tạo cạnh tranh ghi.
+The goal is a clear explanation path for the final value. If multiple Applications set the same namespace label to different values, their reconciles can create write contention.
 
-### Khi có Namespace manifest cùng tên
+### When a `Namespace` Manifest Has the Same Name
 
-Ví dụ nguồn đã chứa:
+Suppose the source already contains:
 
 ```yaml
 apiVersion: v1
@@ -140,139 +140,139 @@ metadata:
     learning.example.com/team: platform
 ```
 
-Đây là một Namespace được khai báo trực tiếp. Tài liệu Argo CD nêu manifest Namespace cùng tên được ưu tiên hơn cấu hình managedNamespaceMetadata. Vì vậy, không phân tán ý định cho cùng một key sang cả hai nơi rồi mong chúng được cộng tự động theo ý muốn.
+This is a directly declared `Namespace`. Argo CD documentation states that a `Namespace` manifest with the same name takes precedence over `managedNamespaceMetadata` configuration. Therefore, do not scatter intent for the same key across both places and expect them to merge automatically as desired.
 
-Trong mã sync engine, việc tạo namespace tự động cũng xét resource Namespace đã có trong tập nguồn. [Namespace task trong sync engine](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
+In the sync engine code, automatic namespace creation also checks whether a `Namespace` resource is already present in the source set. [Namespace task in sync engine](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
 
-### Namespace dùng chung cần một chủ sở hữu rõ
+### Shared Namespaces Need a Clear Owner
 
-Nếu platform quản lý namespace và nhiều Application triển khai workload vào đó, các Application có thể chỉ dùng namespace đã cấp. Những key muốn thay đổi cần đi qua nguồn sở hữu tương ứng hoặc một thỏa thuận quản lý field đã xác minh.
+If the platform manages a namespace and multiple Applications deploy workloads into it, the Applications can simply use the provisioned namespace. Keys that need changing must go through the appropriate owning source or a verified field management agreement.
 
-Không để mỗi ứng dụng tự suy rằng destination.namespace khiến nó sở hữu toàn namespace.
+Do not let every application assume `destination.namespace` makes it the owner of the entire namespace.
 
-## 5. Tạo namespace, quản lý metadata và resource tracking là ba chuyện riêng
+## 5. Creating a Namespace, Managing Metadata, and Resource Tracking Are Three Separate Things
 
-Một namespace được tạo tự động có thể tồn tại mà không trở thành resource được Application tracking theo cách giống manifest workload.
+An automatically created namespace can exist without becoming a resource tracked by the Application in the same way as workload manifests.
 
-Tài liệu stable hiện hành mô tả namespace được tạo theo cơ chế này thường không được gắn tracking mặc định. Việc chủ động gắn tracking để nhận ownership có thể đưa namespace vào phạm vi quản lý/xóa; cần đánh giá theo phiên bản và cấu hình thật. [Namespace Metadata](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#namespace-metadata).
+Current stable documentation notes that a namespace created via this mechanism is generally not attached with tracking by default. Actively attaching tracking to claim ownership can bring the namespace into management/deletion scope; you must evaluate this against your exact version and configuration. [Namespace Metadata](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#namespace-metadata).
 
-Vì thế, phân biệt:
+Therefore, distinguish:
 
 ```text
-CreateNamespace        → khả năng tạo namespace đích khi cần
-managedNamespaceMetadata → những key metadata được khai báo
-Resource tracking     → liên hệ ownership với Application
+CreateNamespace          → capability to create the destination namespace when needed
+managedNamespaceMetadata → metadata keys declared
+Resource tracking        → ownership association with the Application
 ```
 
-Không coi việc khai báo maps metadata rỗng là bằng chứng namespace tự động được nhận ownership. Cũng không tự thêm tracking annotation/label để bắt chước một ví dụ của phiên bản khác.
+Do not treat declaring empty metadata maps as proof the namespace automatically receives tracking ownership. Nor should you manually add tracking annotations/labels to imitate an example from another version.
 
-### Kiểm chứng tracking theo môi trường
+### Verify Tracking Per Environment
 
-Argo CD có các phương pháp tracking khác nhau, cùng thông tin installation khi nhiều instance tham gia. Đọc cấu hình instance và metadata live để biết ý nghĩa của những key đó. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Argo CD supports different tracking methods, along with installation info when multiple instances participate. Read the instance configuration and live metadata to know what those keys mean. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Với namespace, nhận ownership có ảnh hưởng lớn vì những ứng dụng khác có thể cùng dùng tài nguyên bên trong. Quyết định đó cần thể hiện rõ trong thiết kế lifecycle.
+For namespaces, taking ownership has broad consequences because other applications may share resources inside it. That decision must be explicitly reflected in the lifecycle design.
 
-## 6. Adoption namespace hiện hữu cần đọc metadata trước
+## 6. Adopting an Existing Namespace Requires Reading Metadata First
 
-Namespace có sẵn có thể mang dữ liệu từ nhiều nguồn:
+An existing namespace may carry data from multiple sources:
 
-| Nhóm metadata | Ví dụ mục đích |
+| Metadata Group | Example Purpose |
 |---|---|
-| Phân loại môi trường | Team, cost center, environment |
-| Chính sách bảo mật | Labels được admission sử dụng |
-| Kết nối | Labels được namespaceSelector sử dụng |
-| Hệ thống vận hành | Backup, quan sát, nền tảng hoặc integration |
-| Metadata hệ thống | Những key do Kubernetes/controller tạo |
+| Environment classification | Team, cost center, environment |
+| Security policy | Labels used by admission |
+| Connectivity | Labels used by `namespaceSelector` |
+| Operational systems | Backup, observability, platform, or integrations |
+| System metadata | Keys created by Kubernetes/controllers |
 
-Trước khi bật quản lý metadata, chụp dữ liệu hiện hành:
+Before enabling metadata management, snapshot the current data:
 
 ```bash
 kubectl get namespace catalog-staging -o yaml --show-managed-fields
 ```
 
-Ghi những key đang có, giá trị cần giữ, manager tương ứng và nguồn chịu trách nhiệm. Không export toàn bộ live YAML rồi đưa nguyên cả status, UID hoặc managedFields vào Git.
+Record existing keys, values to preserve, corresponding managers, and responsible sources. Do not export the entire live YAML and put `status`, `UID`, or `managedFields` straight into Git.
 
-### Xem lịch sử CSA/SSA
+### Inspect CSA/SSA History
 
-Namespace cũ có thể được tạo bằng client-side apply. Việc đưa một workflow SSA vào cần xét last-applied và field management để tránh xóa metadata ngoài ý định.
+An older namespace may have been created with client-side apply. Introducing an SSA workflow requires inspecting `last-applied` and field management to avoid unintended metadata deletion.
 
-Tài liệu namespace metadata khuyến nghị chuyển namespace hiện hữu sang SSA phù hợp trước khi adoption khi nó đã có metadata được quản lý theo cách cũ. Kế hoạch cụ thể cần khớp phiên bản, manager và scope field.
+Namespace metadata documentation recommends appropriately transitioning existing namespaces to SSA before adoption when they already have metadata managed by the legacy method. The specific plan must match the version, managers, and field scope.
 
-Kubernetes cung cấp cơ chế field management và chuyển đổi giữa cách apply; những field từng quản lý và những manager khác ảnh hưởng kết quả. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+Kubernetes provides field management and conversion mechanisms between apply modes; previously managed fields and other managers affect outcomes. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 
-### Một kế hoạch adoption có thể kiểm chứng
+### A Verifiable Adoption Plan
 
-1. Xác nhận namespace thuộc bên nào và có dùng chung không.
-2. Lập danh sách key được chuyển, key cần giữ và key không được chạm.
-3. Đọc cơ chế apply/ownership đang có.
-4. Chuẩn bị chuyển đổi trên môi trường tương đương theo đúng phiên bản.
-5. Áp dụng một phạm vi metadata nhỏ có mục tiêu.
-6. So sánh trước/sau và kiểm tra hệ thống sử dụng các key đó.
+1. Confirm who owns the namespace and whether it is shared.
+2. List keys to transfer, keys to preserve, and keys that must not be touched.
+3. Inspect the existing apply/ownership mechanism.
+4. Prepare the transition in an equivalent environment running the same version.
+5. Apply a small, targeted metadata scope.
+6. Compare before/after and check systems consuming those keys.
 
-Không suy rằng “chỉ thêm hai labels” luôn là thao tác không ảnh hưởng tới phần còn lại. Cần chứng minh kết quả merge và quyền quản lý field thực tế.
+Do not assume "just adding two labels" is always a non-disruptive operation for the rest of the object. You must verify the actual merge outcome and field management ownership.
 
-## 7. Metadata namespace có thể đổi hành vi hệ thống
+## 7. Namespace Metadata Can Alter System Behavior
 
-Labels không chỉ để sắp xếp trong UI. Ví dụ Pod Security Admission dùng những labels namespace để lựa chọn cách áp dụng chính sách. Thay đổi chúng cần được hiểu như thay đổi hành vi admission. [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/).
+Labels are not just for UI sorting. For instance, Pod Security Admission uses namespace labels to select how policies are enforced. Changing them must be treated as changing admission behavior. [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/).
 
-NetworkPolicy có thể dùng namespaceSelector; đổi một label được selector tham chiếu có thể thay đổi tập namespace khớp chính sách. [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+`NetworkPolicy` can use `namespaceSelector`; changing a label referenced by a selector can alter which namespaces match the policy. [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Những câu hỏi nên hỏi trong review:
+Questions to ask during review:
 
-- Key mới được ai đọc?
-- Nó ảnh hưởng tài nguyên mới, tài nguyên đang chạy hay cả hai theo cơ chế của hệ thống?
-- Có chính sách selector/admission nào đang dùng giá trị cũ không?
-- Có controller khác ghi lại key đó không?
-- Đổi key cần bước triển khai hoặc kiểm tra tiếp theo nào?
+- Who reads the new key?
+- Does it affect new resources, running resources, or both under that system's mechanism?
+- Is any selector/admission policy currently relying on the old value?
+- Does another controller rewrite that key?
+- What rollout or follow-up verification steps does changing the key require?
 
-### Dùng key có mục đích và chủ sở hữu
+### Use Keys with Purpose and an Owner
 
-Ví dụ bảng metadata:
+Example metadata table:
 
-| Key | Nguồn quyết định | Bên sử dụng | Cách xác minh |
+| Key | Decision Source | Consumer | Verification Method |
 |---|---|---|---|
-| `learning.example.com/team` | Nguồn namespace | Báo cáo nội bộ | Đọc label trên API |
-| `learning.example.com/environment` | Cấu hình môi trường | Quy trình vận hành | Đối chiếu namespace đúng đích |
-| Một key chính sách thật | Nguồn chính sách tương ứng | Admission/controller | Kiểm tra theo chức năng chính sách |
+| `learning.example.com/team` | Namespace source | Internal reporting | Read label from API |
+| `learning.example.com/environment` | Environment config | Operational workflows | Cross-check target namespace |
+| A real policy key | Corresponding policy source | Admission/controller | Functional policy check |
 
-Các key mẫu trong lab không được dùng để ngầm kích hoạt chính sách thật. Khi thay bằng key hệ thống thực tế, bổ sung phép kiểm tra chức năng tương ứng.
+Lab sample keys must not be used to implicitly activate real policies. When replacing with real system keys, add the corresponding functional checks.
 
-## 8. Quyền tạo namespace và chính sách project
+## 8. Namespace Creation Permissions and Project Policies
 
-Namespace là resource cấp cluster, nên cần xem quyền theo danh tính Argo CD thực sự dùng trên cluster đích. Quyền của người đang chạy kubectl trên máy cá nhân không tự chứng minh quyền của controller.
+A `Namespace` is a cluster-scoped resource, so permissions must be checked for the identity Argo CD actually uses on the target cluster. Permissions of a user running `kubectl` on a personal workstation do not prove the controller has permission.
 
-Khi đồng bộ thất bại, phân biệt:
+When sync fails, distinguish:
 
-| Dấu hiệu | Vùng kiểm tra |
+| Symptom | Area to Check |
 |---|---|
-| Forbidden khi tạo/patch Namespace | Quyền danh tính triển khai trên cluster |
-| Destination không được phép | Cấu hình AppProject và destination |
-| Admission từ chối namespace/metadata | Chính sách admission, label bắt buộc |
-| Resource vẫn dùng namespace khác | Manifest cuối sau render |
-| Namespace đang Terminating | Lifecycle xóa và controller liên quan |
-| Không truy cập được cluster | Kết nối và credential đúng cluster |
+| Forbidden when creating/patching Namespace | Deployment identity permissions on the cluster |
+| Destination not permitted | `AppProject` configuration and destination |
+| Admission rejects namespace/metadata | Admission policy, required labels |
+| Resources still use a different namespace | Final rendered manifest |
+| Namespace stuck `Terminating` | Deletion lifecycle and involved controllers |
+| Cannot reach cluster | Connectivity and credentials for the right cluster |
 
-AppProject giới hạn những nguồn, destination và loại tài nguyên được phép theo thiết kế. Xem nó cùng quyền Kubernetes và message thực tế. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+`AppProject` restricts allowed sources, destinations, and resource kinds by design. Inspect it alongside Kubernetes permissions and actual error messages. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-### Namespace có mặt chưa đồng nghĩa môi trường đã đầy đủ
+### Having the Namespace Present Does Not Mean the Environment Is Complete
 
-Một môi trường có thể còn cần ResourceQuota, LimitRange, NetworkPolicy, RBAC hoặc cấu hình nền tảng khác. Hãy khai báo và phân phối những resource đó ở nguồn sở hữu của chúng.
+An environment may also require `ResourceQuota`, `LimitRange`, `NetworkPolicy`, RBAC, or other platform configurations. Declare and distribute those resources from their owning source.
 
-Nếu workload chỉ được phép triển khai sau khi những điều kiện nền tảng hoàn tất, mô hình hóa thứ tự/điều kiện đó trong quy trình. Một Namespace vừa tạo xong chưa tự chứng minh những điều kiện ấy đã đạt.
+If workloads are only allowed to deploy after platform prerequisites are complete, model that ordering/condition in the process. A newly created `Namespace` does not by itself prove those prerequisites are met.
 
-## 9. Vòng đời namespace phải được đánh giá từ đầu
+## 9. Namespace Lifecycle Must Be Evaluated from the Start
 
-Trước khi để một Application quản lý namespace như một resource, cần trả lời:
+Before letting an Application manage a namespace as a resource, answer:
 
-- Ai còn dùng namespace?
-- Namespace có chứa dữ liệu hoặc workload ngoài Application không?
-- Khi Application bị xóa, namespace được giữ hay thu hồi theo cơ chế nào?
-- Khi đổi destination, namespace cũ và tài nguyên cũ được xử lý thế nào?
-- Khi không dùng CreateNamespace nữa, ai tiếp tục quản lý metadata?
+- Who else uses the namespace?
+- Does the namespace contain data or workloads outside the Application?
+- When the Application is deleted, is the namespace retained or reclaimed, and by what mechanism?
+- When changing destination, how are the old namespace and old resources handled?
+- When `CreateNamespace` is no longer used, who continues managing metadata?
 
-Xóa Application có lựa chọn cascade và finalizer riêng. Không dùng sự hiện diện của CreateNamespace để suy ra mọi trường hợp namespace sẽ được giữ hoặc luôn bị xóa. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+Application deletion has its own cascade options and finalizers. Do not use the presence of `CreateNamespace` to infer that in all cases the namespace will be kept or always deleted. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-### Đổi destination không phải phép di chuyển namespace
+### Changing Destination Is Not a Namespace Migration
 
 ```diff
  destination:
@@ -280,13 +280,13 @@ Xóa Application có lựa chọn cascade và finalizer riêng. Không dùng s�
 +  namespace: catalog-next
 ```
 
-Đây là thay đổi đích triển khai. Nó chưa mô tả việc chuyển dữ liệu, service client, quyền hay tài nguyên còn lại ở namespace trước.
+This is a deployment target change. It does not describe migrating data, service clients, permissions, or remaining resources from the previous namespace.
 
-Nếu cần đổi môi trường, lập danh sách tài nguyên và bước migration cụ thể. Namespace không phải một thư mục được đổi tên bằng cách sửa một chuỗi trong Application.
+If you need to change environments, list the resources and specific migration steps. A namespace is not a folder renamed by editing one string in an Application.
 
-## 10. Quan sát đúng lớp khi metadata chưa như mong muốn
+## 10. Observing the Right Layer When Metadata Is Not as Expected
 
-Một bộ lệnh đọc minh họa:
+Example inspection command set:
 
 ```bash
 argocd app get catalog-staging --refresh --show-operation
@@ -294,31 +294,31 @@ kubectl get application catalog-staging -n argocd -o yaml
 kubectl get namespace catalog-staging -o yaml --show-managed-fields
 ```
 
-Đối chiếu ba phần:
+Cross-check three parts:
 
 ```text
-Nguồn Application → spec live → Namespace live sau operation
+Application source → live spec → live Namespace after operation
 ```
 
-Nếu nguồn đúng mà spec live khác, tìm lớp quản lý Application. Nếu spec live đúng nhưng namespace chưa đổi, kiểm tra đã có sync, CreateNamespace có hiệu lực, Namespace manifest có mặt hay có lỗi API.
+If the source is right but the live spec differs, check the layer managing the Application. If the live spec is right but the namespace has not changed, verify whether a sync occurred, whether `CreateNamespace` is effective, whether a `Namespace` manifest is present, or whether an API error occurred.
 
-### Namespace tạo theo cơ chế sync có thể không phải manifest nguồn
+### A Namespace Created by Sync May Not Be in Source Manifests
 
-Output manifest workload và nhiệm vụ tạo namespace trong operation không nhất thiết là cùng một danh sách. Đọc thêm operation và object Namespace thật, thay vì chỉ kết luận từ việc không thấy Namespace trong một file render.
+Workload manifest output and the namespace creation task inside an operation are not necessarily the same list. Also read the operation and the real `Namespace` object instead of concluding solely from the absence of `Namespace` in a rendered file.
 
-### Thay metadata không bảo đảm operation tự khởi phát
+### Changing Metadata Does Not Guarantee an Operation Triggers Automatically
 
-Khi chỉ đổi cấu hình managed namespace, cần xác nhận cơ chế môi trường có tạo lần sync phù hợp. Trong lab, chủ động manual sync giúp quan sát một lượt rõ ràng.
+When only changing managed namespace configuration, confirm whether the environment mechanism triggers an appropriate sync. In the lab, performing a manual sync gives a clear single run to observe.
 
-Một Application đang Synced không thay việc kiểm tra key metadata quan trọng trên Namespace live.
+An Application showing `Synced` does not replace checking critical metadata keys on the live `Namespace`.
 
-## 11. Lab: tạo namespace đích mới và cập nhật metadata
+## 11. Lab: Creating a New Destination Namespace and Updating Metadata
 
-Lab dùng Application riêng, repository riêng và namespace mới `gitops-namespace-lab`. Trước khi làm, xác minh tên chưa tồn tại; nếu đã có, kiểm tra ownership hoặc chọn tên lab khác. Không xóa namespace có sẵn để chuẩn bị bài thực hành.
+The lab uses a dedicated Application, dedicated repository, and new namespace `gitops-namespace-lab`. Before starting, verify the name does not already exist; if it does, inspect ownership or pick another lab name. Do not delete an existing namespace to prepare the exercise.
 
-### 11.1. Nguồn workload không khai báo Namespace
+### 11.1. Workload Source Without Declaring a Namespace
 
-Trong path `labs/namespace-metadata`, tạo ConfigMap:
+In path `labs/namespace-metadata`, create a ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -329,9 +329,9 @@ data:
   release: lab-v1
 ```
 
-Manifest không có namespace, để resource nhận destination tương ứng. Không thêm manifest Namespace trong lượt này, nhằm quan sát riêng cơ chế CreateNamespace.
+The manifest omits `namespace` so the resource receives the corresponding destination. Do not add a `Namespace` manifest in this run, so you can observe the `CreateNamespace` mechanism in isolation.
 
-### 11.2. Application đầy đủ
+### 11.2. Complete Application
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -359,9 +359,9 @@ spec:
       - CreateNamespace=true
 ```
 
-Thay repository bằng nguồn thật, kiểm tra quyền/project/schema và tạo Application theo quy trình lab. Ví dụ không bật automated sync để có thể ghi rõ mốc quan sát.
+Replace the repository with your real source, check permissions/project/schema, and create the Application per lab procedures. The example leaves automated sync disabled so observation checkpoints can be clearly recorded.
 
-### 11.3. Review rồi đồng bộ
+### 11.3. Review and Sync
 
 ```bash
 argocd app get namespace-metadata-lab --refresh --show-operation
@@ -372,17 +372,17 @@ kubectl get namespace gitops-namespace-lab -o yaml --show-managed-fields
 kubectl get configmap namespace-demo -n gitops-namespace-lab -o yaml
 ```
 
-Xác minh:
+Verify:
 
-1. Namespace tạo ở đúng cluster và đúng tên.
-2. Các key metadata mẫu có giá trị dự kiến.
-3. ConfigMap nằm trong namespace đích.
-4. Operation không có lỗi quyền/admission.
-5. Tracking và managedFields được đọc đúng theo phiên bản/cấu hình, không suy từ tên Application.
+1. The namespace was created in the right cluster with the right name.
+2. Sample metadata keys have the expected values.
+3. The ConfigMap resides in the destination namespace.
+4. The operation has no permission/admission errors.
+5. Tracking and `managedFields` are read accurately per version/configuration, not guessed from the Application name.
 
-### 11.4. Đổi một key metadata có chủ đích
+### 11.4. Intentionally Changing a Metadata Key
 
-Sửa nguồn sở hữu Application:
+Edit the Application's authoritative source:
 
 ```diff
        annotations:
@@ -390,19 +390,19 @@ Sửa nguồn sở hữu Application:
 +        learning.example.com/change: LAB-NS-02
 ```
 
-Áp dụng Application theo mô hình lab, sync lại và đọc Namespace live. Đối chiếu key vừa đổi cùng những key khác cần giữ.
+Apply the Application per your lab model, sync again, and inspect the live Namespace. Compare the changed key alongside other keys that must be preserved.
 
-Việc đọc toàn bộ metadata trước/sau giúp phát hiện ngoài tác động dự kiến. Không chỉ dùng một JSONPath lấy đúng key mới rồi bỏ qua phần bị mất nếu có.
+Reading the full metadata before/after helps detect unintended side effects. Do not only run a JSONPath query for the new key and miss anything that might have been dropped.
 
-### 11.5. Quan sát xung đột nguồn khai báo trong lượt riêng
+### 11.5. Observing Declaration Source Conflict in a Separate Run
 
-Trong một lượt lab riêng, thêm manifest Namespace cùng tên với key `learning.example.com/team` khác giá trị managedNamespaceMetadata. Trước khi sync, dự đoán nguồn nào được ưu tiên rồi đối chiếu kết quả live.
+In a separate lab run, add a `Namespace` manifest with the same name and a `learning.example.com/team` key holding a different value from `managedNamespaceMetadata`. Before syncing, predict which source takes precedence, then verify against the live result.
 
-Sau bài tập, đưa cấu hình về một nguồn quyết định rõ ràng. Không để hai giá trị trái nhau tồn tại như trạng thái vận hành thông thường.
+After the exercise, return the configuration to a single clear source of truth. Do not leave two conflicting values in place as normal operational state.
 
-## 12. Lab adoption một namespace hiện hữu dùng SSA
+## 12. Lab: Adopting an Existing Namespace Using SSA
 
-Dùng namespace lab khác, ví dụ `gitops-adopt-lab`, chưa chứa tài nguyên dùng chung. Một workflow nền tảng lab chuẩn bị namespace bằng file:
+Use another lab namespace, e.g. `gitops-adopt-lab`, containing no shared resources. A lab platform workflow prepares the namespace with a file:
 
 ```yaml
 apiVersion: v1
@@ -418,7 +418,7 @@ kubectl apply --server-side --field-manager=lab-platform -f namespace-baseline.y
 kubectl get namespace gitops-adopt-lab -o yaml --show-managed-fields
 ```
 
-Ghi key platform và manager trước adoption. Tạo một Application lab độc lập hướng tới namespace này, với managedNamespaceMetadata chỉ khai báo key riêng của ứng dụng:
+Record the platform key and manager before adoption. Create an independent lab Application targeting this namespace, with `managedNamespaceMetadata` declaring only the application's own keys:
 
 ```yaml
 managedNamespaceMetadata:
@@ -428,29 +428,29 @@ managedNamespaceMetadata:
     learning.example.com/change: LAB-ADOPT-01
 ```
 
-Giữ `CreateNamespace=true`, không đưa Namespace manifest vào nguồn workload của lượt này. Sync rồi đọc toàn bộ metadata/managedFields để xác minh key platform còn được giữ và key mới có mặt.
+Keep `CreateNamespace=true` and do not include a `Namespace` manifest in this run's workload source. Sync and then read all metadata/`managedFields` to confirm the platform key is preserved and the new keys are present.
 
-Lab chuẩn bị namespace bằng SSA để quan sát phạm vi field rõ hơn. Nó chưa thay cho kế hoạch migration của namespace production đã có lịch sử CSA, manager khác hoặc metadata chính sách phức tạp.
+The lab prepares the namespace with SSA to make field scopes easier to observe. It does not replace a migration plan for a production namespace with CSA history, other managers, or complex policy metadata.
 
-## 13. Những chẩn đoán dễ gây thay đổi sai
+## 13. Diagnoses That Easily Lead to Wrong Changes
 
-| Kết luận vội | Điều cần kiểm tra |
+| Hasty Conclusion | What to Check |
 |---|---|
-| Bật CreateNamespace sẽ tạo mọi namespace trong YAML | Destination và từng namespace đã render |
-| Metadata của Application chính là metadata Namespace | Vị trí managedNamespaceMetadata và object live |
-| Có metadata là đã sở hữu toàn Namespace | Tracking, field management và lifecycle |
-| Maps rỗng nghĩa tự nhận tracking | Hành vi đúng phiên bản, metadata live |
-| Label mới đã có nên adoption không mất gì | Toàn bộ metadata trước/sau và những hệ thống liên quan |
-| Mọi field SSA đều được giữ tự động | Ownership, migration, conflict policy và manifest intent |
-| Namespace tồn tại nên rollout sẽ thành công | Quyền, quota, network, admission và workload |
-| Đổi destination là di chuyển resource cũ | Kế hoạch migration và kiểm kê namespace cũ |
-| Namespace manifest và metadata tự cộng như mong muốn | Nguồn có ưu tiên và giá trị render cuối |
-| Xóa Application chắc chắn giữ namespace | Cơ chế tracking, cascade và quyền sở hữu thật |
+| Enabling `CreateNamespace` creates every namespace in YAML | Destination and each rendered namespace |
+| Application metadata is the Namespace metadata | Location of `managedNamespaceMetadata` and live object |
+| Having metadata means owning the entire Namespace | Tracking, field management, and lifecycle |
+| Empty maps mean tracking is claimed automatically | Exact version behavior, live metadata |
+| New label succeeded so adoption lost nothing | Full before/after metadata and dependent systems |
+| All SSA fields are preserved automatically | Ownership, migration, conflict policy, and manifest intent |
+| Namespace exists so rollout will succeed | Permissions, quota, network, admission, and workload |
+| Changing destination moves old resources | Migration plan and inventory of the old namespace |
+| Namespace manifest and metadata merge as desired | Which source takes precedence and final rendered values |
+| Deleting Application definitely keeps namespace | Tracking mechanism, cascade, and true ownership |
 
-Nếu một label bị controller khác đổi lại, tìm chủ sở hữu key đó trước khi tăng nhịp sync. Hai bên liên tục ghi đè nhau là vấn đề ranh giới quản lý, không chỉ là độ trễ reconcile.
+If a label is flipped back by another controller, find the owner of that key before increasing sync frequency. Two parties continually overwriting each other is a management boundary issue, not just reconciliation latency.
 
-## 14. Kết quả cần đạt khi quản lý namespace có chủ đích
+## 14. Outcomes to Achieve When Intentionally Managing Namespaces
 
-Bạn nên chỉ ra được namespace nào được tạo, Application nào yêu cầu, những key nào do nguồn này duy trì và ai chịu trách nhiệm lifecycle namespace.
+You should be able to point out which namespaces are created, which Application requests them, which keys that source maintains, and who is responsible for the namespace lifecycle.
 
-Khi kết hợp đúng destination, CreateNamespace, managedNamespaceMetadata và ownership thực tế, cấu hình GitOps có thể cung cấp môi trường theo ý định rõ ràng. Bằng chứng cuối cần nằm ở Namespace live cùng những resource và chính sách sử dụng metadata đó, không chỉ ở một file Application đã được lưu.
+When destination, `CreateNamespace`, `managedNamespaceMetadata`, and actual ownership are properly combined, GitOps configuration can provision environments with clear intent. Final evidence must reside on the live `Namespace` along with the resources and policies consuming that metadata, not just in a saved Application file.

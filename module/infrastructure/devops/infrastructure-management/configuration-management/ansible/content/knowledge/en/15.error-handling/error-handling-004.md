@@ -1,51 +1,51 @@
-# Sử dụng assert và fail cho điều kiện tiên quyết trong Ansible
+# Using assert and fail for Preconditions in Ansible
 
-## 1. Vì sao cần kiểm tra điều kiện tiên quyết?
+## 1. Why check preconditions?
 
-Một playbook Ansible thường thực hiện nhiều bước liên tiếp: kiểm tra hệ điều hành, chuẩn bị thư mục, tạo cấu hình, cài gói, khởi động dịch vụ và xác minh kết quả. Những bước sau chỉ đúng khi điều kiện của bước trước đã được đáp ứng.
+An Ansible playbook typically executes multiple sequential steps: inspecting the operating system, preparing directories, generating configuration, installing packages, starting services, and verifying results. Subsequent steps are valid only when the conditions for prior steps have been met.
 
-Ví dụ, role triển khai ứng dụng có thể yêu cầu:
-- Máy đích thuộc một họ hệ điều hành được hỗ trợ.
-- Phiên bản hệ điều hành nằm trong phạm vi đã kiểm thử.
-- Biến tên gói, phiên bản, cổng và đường dẫn đã được khai báo.
-- Thư mục triển khai có thể truy cập và tài khoản thực thi có quyền phù hợp.
-- Dịch vụ phụ thuộc đã sẵn sàng trước khi cấu hình ứng dụng.
+For example, an application deployment role might require:
+- The target host belongs to a supported OS family.
+- The OS version falls within the tested range.
+- Package name, version, port, and path variables are declared.
+- The deployment directory is accessible and the execution account has appropriate permissions.
+- Dependent services are ready before configuring the application.
 
-Nếu playbook bỏ qua các điều kiện này, lỗi có thể chỉ xuất hiện ở một task xa hơn, như lỗi package manager, lỗi template hoặc dịch vụ không khởi động. Thông báo khi đó thường khó chỉ ra nguyên nhân đầu tiên.
+If the playbook skips these checks, failures might only surface in a later task—such as a package manager error, template error, or service startup failure. Messages at that point often make it harder to pinpoint the original root cause.
 
-Ansible cung cấp hai module hữu ích để kiểm soát điều kiện:
+Ansible provides two helpful modules for precondition control:
 
-- **`ansible.builtin.assert`**: kiểm tra một hoặc nhiều biểu thức. Nếu điều kiện không đúng, task thất bại với thông báo do người viết xác định.
-- **`ansible.builtin.fail`**: chủ động kết thúc task bằng trạng thái thất bại khi nhánh logic hiện tại không được phép tiếp tục.
+- **`ansible.builtin.assert`**: evaluates one or more expressions. If a condition is false, the task fails with an author-defined message.
+- **`ansible.builtin.fail`**: explicitly ends the task in a failed state when the current logic branch is not permitted to proceed.
 
-`assert` phù hợp khi bạn muốn diễn đạt “các điều kiện sau phải đúng”. `fail` phù hợp khi bạn đã xác định một tình huống cụ thể cần dừng ngay. Cả hai giúp playbook thất bại sớm, rõ nguyên nhân và tránh tiếp tục các thay đổi không phù hợp.
+`assert` fits when you want to state "all of the following conditions must be true." `fail` fits when you have identified a specific situation that must stop immediately. Both help the playbook fail early with clear causes and avoid making unsuitable changes.
 
-## 2. Cú pháp và hành vi của assert
+## 2. Syntax and behavior of assert
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~yaml
-- name: Xác nhận hệ điều hành thuộc phạm vi hỗ trợ
+- name: Verify OS family is supported
   ansible.builtin.assert:
     that:
       - ansible_facts['os_family'] in ['Debian', 'RedHat']
-    fail_msg: "Host {{ inventory_hostname }} dùng họ OS không được hỗ trợ"
-    success_msg: "Hệ điều hành của {{ inventory_hostname }} được hỗ trợ"
+    fail_msg: "Host {{ inventory_hostname }} uses an unsupported OS family"
+    success_msg: "OS on {{ inventory_hostname }} is supported"
 ~~~
 
-Các tham số thường dùng:
+Common parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `that` | Một biểu thức hoặc danh sách biểu thức phải đúng |
-| `fail_msg` | Thông báo khi có điều kiện không đạt |
-| `success_msg` | Thông báo khi tất cả điều kiện đạt |
-| `quiet` | Giảm thông tin hiển thị của task khi phiên bản hỗ trợ tùy chọn này |
+| `that` | An expression or list of expressions that must evaluate to true |
+| `fail_msg` | Message displayed when any condition is not met |
+| `success_msg` | Message displayed when all conditions are met |
+| `quiet` | Reduces task output verbosity when supported by the version |
 
-Với `that` là danh sách, **mọi điều kiện đều phải đúng**. Nếu một điều kiện sai, task thất bại. Không nên xem danh sách đó như cơ chế thu thập đầy đủ mọi lỗi giống một bộ kiểm định schema chuyên dụng. Hãy viết thông báo tổng hợp đủ rõ và chia thành các assert theo nhóm khi cần chẩn đoán từng loại đầu vào.
+When `that` is a list, **all conditions must be true**. If one condition is false, the task fails. Do not treat the list as a mechanism to collect every possible error like a dedicated schema validator. Write sufficiently clear summary messages and split assertions into groups when diagnosing different input types.
 
 ~~~yaml
-- name: Xác nhận tham số triển khai
+- name: Verify deployment parameters
   ansible.builtin.assert:
     that:
       - app_name is defined
@@ -53,41 +53,41 @@ Với `that` là danh sách, **mọi điều kiện đều phải đúng**. Nế
       - app_port is defined
       - app_port | int >= 1
       - app_port | int <= 65535
-    fail_msg: "Thiếu tên ứng dụng hoặc cổng nằm ngoài phạm vi hợp lệ"
+    fail_msg: "Missing application name or port is outside valid range"
 ~~~
 
-`is defined` kiểm tra biến đã tồn tại; các phép kiểm tra tiếp theo xác minh giá trị có thể dùng được. Cần chú ý rằng ép kiểu bằng filter `int` có thể biến một chuỗi không phải số thành giá trị số mặc định theo quy tắc của filter. Với đầu vào cần xác thực nghiêm ngặt, hãy kiểm tra định dạng trước khi chỉ dựa vào phép ép kiểu.
+`is defined` verifies the variable exists; subsequent checks verify its value is usable. Note that casting with the `int` filter can turn a non-numeric string into a default numeric value according to filter rules. For strict input validation, check format before relying solely on type casting.
 
-## 3. fail: chủ động dừng theo nhánh logic
+## 3. fail: explicitly stopping along a logic branch
 
-`ansible.builtin.fail` không kiểm tra danh sách điều kiện giống assert. Task này luôn thất bại khi được thực thi; người viết thường kết hợp nó với `when` để chỉ dừng trong trường hợp không được chấp nhận.
+`ansible.builtin.fail` does not check a list of conditions like `assert`. This task always fails when executed; authors typically pair it with `when` so it stops only in unacceptable cases.
 
 ~~~yaml
-- name: Dừng nếu hệ điều hành không nằm trong phạm vi
+- name: Stop if OS is out of scope
   ansible.builtin.fail:
     msg: >-
-      Không triển khai trên {{ ansible_facts['distribution'] }}
+      Cannot deploy on {{ ansible_facts['distribution'] }}
       {{ ansible_facts['distribution_version'] }}.
-      Chỉ hỗ trợ Debian và Ubuntu trong release đã kiểm thử.
+      Only Debian and Ubuntu are supported in tested releases.
   when: ansible_facts['distribution'] not in ['Debian', 'Ubuntu']
 ~~~
 
-Nếu điều kiện `when` sai, task bị skip; nếu đúng, task fail và play của host đó dừng theo cơ chế lỗi Ansible thông thường.
+If the `when` condition is false, the task is skipped; if true, the task fails and the play stops on that host via Ansible's standard error handling.
 
-| Tình huống | Module phù hợp | Lý do |
+| Situation | Appropriate module | Reason |
 |---|---|---|
-| Nhiều biến bắt buộc phải có | `assert` | Gom điều kiện vào một hợp đồng đầu vào |
-| Xác minh cổng nằm trong khoảng hợp lệ | `assert` | Diễn đạt rõ điều kiện đúng |
-| Xác minh service phụ thuộc đã sẵn sàng | `assert` hoặc `fail` có điều kiện | Có thể kiểm tra trạng thái rồi báo lý do |
-| Một hệ điều hành nằm ngoài phạm vi | `fail` với `when`, hoặc `assert` | Chọn một cách diễn đạt nhất quán |
-| Người vận hành chọn sai môi trường production | `fail` có điều kiện | Dừng rõ ràng trước thay đổi |
-| Một nhánh logic không được phép tiếp tục | `fail` | Diễn đạt trực tiếp quyết định dừng |
+| Multiple required variables must exist | `assert` | Consolidates conditions into one input contract |
+| Verifying port falls within valid range | `assert` | Clearly expresses true condition |
+| Verifying dependent service is ready | `assert` or conditional `fail` | Checks status and explains why |
+| Operating system outside supported scope | `fail` with `when`, or `assert` | Pick one consistent style |
+| Operator selected the wrong production environment | Conditional `fail` | Stops clearly before making changes |
+| A logic branch is not permitted to continue | `fail` | Directly expresses the stop decision |
 
-Không nên dùng `fail` như một cách thay thế cho mọi lỗi tự nhiên của module. Nếu task cài gói đã báo lỗi có ích, không cần bọc nó bằng task `fail` chung chung làm mất ngữ cảnh. Hãy kiểm tra điều kiện mà playbook có thể biết trước và để module chuyên trách báo lỗi vận hành thực tế.
+Do not use `fail` to wrap every natural module error. If a package installation task already provides a useful error message, wrapping it in a generic `fail` task removes context. Check preconditions that the playbook can know upfront and let specialized modules report runtime operational failures.
 
-## 4. Kiểm tra biến bắt buộc và giá trị hợp lệ
+## 4. Validating required variables and valid values
 
-Giả sử role triển khai một dịch vụ web có các biến đầu vào:
+Suppose a web service deployment role has input variables:
 
 ~~~yaml
 app_name: catalog-api
@@ -97,10 +97,10 @@ app_root: /opt/catalog-api
 app_environment: staging
 ~~~
 
-Có thể kiểm tra trước khi gọi các task thay đổi:
+You can validate them before invoking state-changing tasks:
 
 ~~~yaml
-- name: Kiểm tra biến bắt buộc và kiểu dữ liệu cơ bản
+- name: Validate required variables and basic data types
   ansible.builtin.assert:
     that:
       - app_name is defined
@@ -117,25 +117,25 @@ Có thể kiểm tra trước khi gọi các task thay đổi:
       - app_root.startswith('/')
       - app_environment in ['dev', 'staging', 'prod']
     fail_msg: >-
-      Tham số ứng dụng không hợp lệ. Kiểm tra tên, kiểu dữ liệu,
-      cổng, tài khoản, đường dẫn tuyệt đối và môi trường.
+      Invalid application parameters. Check name, data types,
+      port, account, absolute path, and environment.
 ~~~
 
-`app_port: 8080` là số; `app_port: "8080"` là chuỗi. Khi hợp đồng yêu cầu số, nên truyền đúng kiểu ngay tại nguồn và tránh chuyển đổi một cách âm thầm.
+`app_port: 8080` is a number; `app_port: "8080"` is a string. When the contract expects a number, pass the correct type at the source and avoid silent coercion.
 
-Có thể chia thành hai bước để thông báo dễ hiểu hơn:
+You can split into two steps for clearer messages:
 
 ~~~yaml
-- name: Kiểm tra biến đã khai báo
+- name: Check variables are declared
   ansible.builtin.assert:
     that:
       - app_name is defined
       - app_port is defined
       - app_root is defined
       - app_environment is defined
-    fail_msg: "Thiếu một hoặc nhiều biến bắt buộc của ứng dụng"
+    fail_msg: "Missing one or more required application variables"
 
-- name: Kiểm tra giá trị sau khi biến đã tồn tại
+- name: Check values after variables exist
   ansible.builtin.assert:
     that:
       - app_name is string
@@ -146,14 +146,14 @@ Có thể chia thành hai bước để thông báo dễ hiểu hơn:
       - app_root is string
       - app_root.startswith('/')
       - app_environment in ['dev', 'staging', 'prod']
-    fail_msg: "Có biến được khai báo nhưng giá trị hoặc kiểu không hợp lệ"
+    fail_msg: "Variables are declared but value or type is invalid"
 ~~~
 
-Tách hai task tránh tham chiếu một biến chưa khai báo trong chính biểu thức kiểm tra giá trị của nó. Đây là cách làm dễ đọc khi playbook có nhiều tham số.
+Splitting into two tasks avoids referencing an undeclared variable inside its value check expression. This improves readability when a playbook takes many parameters.
 
-## 5. Kiểm tra danh sách, dictionary và cấu trúc lồng nhau
+## 5. Validating lists, dictionaries, and nested structures
 
-Khi role nhận một danh sách backend, chỉ kiểm tra biến đã tồn tại là chưa đủ. Cần xác minh đó là danh sách và mỗi phần tử có cấu trúc mà template hoặc task mong đợi.
+When a role accepts a list of backends, checking only that the variable exists is insufficient. You must verify it is a list and that each element matches the structure expected by templates or tasks.
 
 ~~~yaml
 backends:
@@ -167,23 +167,23 @@ backends:
     enabled: true
 ~~~
 
-Điều kiện tổng quát:
+Overall check:
 
 ~~~yaml
-- name: Xác nhận danh sách backend
+- name: Verify backend list
   ansible.builtin.assert:
     that:
       - backends is defined
       - backends is sequence
       - backends is not string
       - backends | length > 0
-    fail_msg: "backends phải là danh sách không rỗng"
+    fail_msg: "backends must be a non-empty list"
 ~~~
 
-Sau đó kiểm tra từng phần tử:
+Then validate each element:
 
 ~~~yaml
-- name: Xác nhận trường của từng backend
+- name: Verify fields of each backend
   ansible.builtin.assert:
     that:
       - item is mapping
@@ -195,111 +195,111 @@ Sau đó kiểm tra từng phần tử:
       - item.port >= 1
       - item.port <= 65535
       - item.enabled is boolean
-    fail_msg: "Backend {{ item.name | default('không có tên') }} có dữ liệu không hợp lệ"
+    fail_msg: "Backend {{ item.name | default('unnamed') }} has invalid data"
   loop: "{{ backends }}"
 ~~~
 
-Điều kiện xác minh từng phần tử chạy riêng. Thông báo có thể bổ sung chỉ số vòng lặp hoặc tên backend để xác định bản ghi lỗi.
+Each element check runs individually. Messages can include the loop index or backend name to pinpoint the invalid entry.
 
-Nếu cấu trúc sâu hoặc có nhiều loại dữ liệu, việc viết toàn bộ logic trong một biểu thức assert trở nên khó đọc. Có thể dùng JSON Schema ở bước kiểm tra dữ liệu bên ngoài, module kiểm tra chuyên dụng hoặc chia thành các task kiểm tra theo nhóm trường. `assert` phù hợp cho hợp đồng cấu hình vừa phải, không phải một hệ thống xác thực schema tổng quát.
+If structures are deeply nested or have varied types, putting all logic in one `assert` expression becomes hard to read. Consider external JSON Schema validation steps, dedicated validation modules, or splitting checks by field group. `assert` fits moderate configuration contracts, not a general-purpose schema validation engine.
 
-## 6. Kiểm tra hệ điều hành và phiên bản trước khi chọn module
+## 6. Checking OS and version before selecting modules
 
-Một playbook quản lý package có thể hỗ trợ Debian/Ubuntu và RHEL, nhưng mỗi họ dùng package manager và repository khác nhau. Hãy thu thập facts trước khi truy cập các biến đó:
+A package-management playbook might support Debian/Ubuntu and RHEL, where each family uses different package managers and repositories. Gather facts before accessing those variables:
 
 ~~~yaml
 ---
-- name: Kiểm tra nền tảng
+- name: Check platform
   hosts: managed
   gather_facts: true
   tasks:
-    - name: Xác nhận họ hệ điều hành được hỗ trợ
+    - name: Confirm supported OS family
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] in ['Debian', 'RedHat']
         fail_msg: >-
-          Host {{ inventory_hostname }} có OS family
+          Host {{ inventory_hostname }} has OS family
           {{ ansible_facts['os_family'] | default('unknown') }}
-          nằm ngoài phạm vi hỗ trợ.
+          outside supported scope.
 ~~~
 
-Nếu chỉ hỗ trợ một số release, kiểm tra cả distribution và major version. Không nên dùng điều kiện `os_family` đơn lẻ nếu module hoặc repository chỉ tương thích một vài bản cụ thể.
+If only specific releases are supported, check both distribution and major version. Do not rely solely on `os_family` if modules or repositories only work with particular releases.
 
 ~~~yaml
-- name: Xác nhận bản phân phối và phiên bản
+- name: Confirm distribution and version
   ansible.builtin.assert:
     that:
       - ansible_facts['distribution'] in ['Ubuntu', 'Debian']
       - ansible_facts['distribution_major_version'] | int >= 22
     fail_msg: >-
-      Host {{ inventory_hostname }} không nằm trong ma trận
-      hệ điều hành đã được kiểm thử.
+      Host {{ inventory_hostname }} is not in the tested
+      operating system matrix.
   when: ansible_facts['os_family'] == 'Debian'
 ~~~
 
-Đoạn trên là ví dụ minh họa chính sách cho một dự án giả định; ngưỡng phiên bản phải thay bằng ma trận hỗ trợ thực tế. Debian và Ubuntu có chu kỳ phát hành khác nhau, nên không suy rằng cùng một ngưỡng major version có ý nghĩa tương đương cho hai distro.
+This snippet illustrates a policy for a hypothetical project; replace version thresholds with your actual support matrix. Debian and Ubuntu have different release cycles, so do not assume the same major version threshold means the same thing across both distros.
 
-Khi hỗ trợ nhiều nền tảng, có thể dùng group vars hoặc biến role xác định danh sách distro/release được hỗ trợ, sau đó assert trước khi cài gói hoặc ghi file.
+When supporting multiple platforms, use group vars or role variables to define supported distro/release lists, then assert before installing packages or writing files.
 
-## 7. Kiểm tra tài khoản, thư mục và quyền trước khi thay đổi
+## 7. Checking accounts, directories, and permissions before making changes
 
-Các task tạo tệp cấu hình hoặc triển khai release thường phụ thuộc vào user, group và thư mục đích. Có thể kiểm tra đường dẫn trước khi ghi:
+Tasks creating configuration files or deploying releases often depend on users, groups, and target directories. You can validate paths before writing:
 
 ~~~yaml
-- name: Bảo vệ đường dẫn triển khai
+- name: Guard deployment path
   ansible.builtin.assert:
     that:
       - app_root is defined
       - app_root is string
       - app_root.startswith('/')
       - app_root not in ['/', '/etc', '/usr', '/var']
-    fail_msg: "app_root phải là thư mục ứng dụng riêng, không phải thư mục hệ thống"
+    fail_msg: "app_root must be a dedicated application directory, not a system directory"
 ~~~
 
-Kiểm tra đường dẫn tồn tại và kiểu đối tượng:
+Check existing path and object type:
 
 ~~~yaml
-- name: Quan sát thư mục triển khai hiện có
+- name: Inspect existing deployment directory
   ansible.builtin.stat:
     path: "{{ app_root }}"
   register: app_root_stat
 
-- name: Không tiếp tục nếu đường dẫn tồn tại nhưng không phải thư mục
+- name: Stop if path exists but is not a directory
   ansible.builtin.fail:
-    msg: "Đường dẫn {{ app_root }} đã tồn tại nhưng không phải thư mục"
+    msg: "Path {{ app_root }} already exists but is not a directory"
   when:
     - app_root_stat.stat.exists
     - not app_root_stat.stat.isdir
 ~~~
 
-`stat` chỉ quan sát trạng thái; `fail` dừng nếu kết quả không đáp ứng điều kiện. Nếu thư mục chưa có, playbook có thể tạo bằng `ansible.builtin.file` sau khi các điều kiện khác đã đạt.
+`stat` only observes state; `fail` halts if the result violates the condition. If the directory does not exist yet, the playbook can create it using `ansible.builtin.file` once other preconditions pass.
 
-Đối với user/group, kiểm tra bằng module `ansible.builtin.getent` hoặc quản lý tường minh bằng `ansible.builtin.user` và `ansible.builtin.group`. Không giả định tham số `owner` trong module file tự tạo tài khoản tương ứng.
+For users/groups, check with `ansible.builtin.getent` or explicitly manage them using `ansible.builtin.user` and `ansible.builtin.group`. Never assume the `owner` parameter in the `file` module automatically creates the account.
 
-## 8. Kiểm tra service phụ thuộc và cổng trước khi cấu hình
+## 8. Checking dependent services and ports before configuring
 
-Ứng dụng có thể yêu cầu cơ sở dữ liệu hoặc dịch vụ nền đã chạy trước khi triển khai. Một pattern phổ biến là lấy service facts rồi assert:
+Applications may require databases or background services to be running before deployment. A common pattern is gathering service facts and asserting:
 
 ~~~yaml
-- name: Thu thập trạng thái service
+- name: Gather service state
   ansible.builtin.service_facts:
 
-- name: Yêu cầu PostgreSQL đang hoạt động
+- name: Require PostgreSQL to be active
   ansible.builtin.assert:
     that:
       - "'postgresql.service' in ansible_facts['services']"
       - ansible_facts['services']['postgresql.service']['state'] == 'running'
     fail_msg: >-
-      PostgreSQL chưa chạy trên {{ inventory_hostname }}.
-      Hãy kiểm tra service trước khi triển khai ứng dụng.
+      PostgreSQL is not running on {{ inventory_hostname }}.
+      Check the service before deploying the application.
 ~~~
 
-Tên service và cấu trúc dữ liệu phải phù hợp distro. Một số hệ thống có tên instance khác, chẳng hạn service gắn số phiên bản. Nếu không chắc tên unit, hãy quan sát `ansible_facts['services']` ở môi trường thử nghiệm trước khi viết điều kiện chặt.
+Service names and data structures must match the distro. Some systems include version numbers in unit names. If unsure of the unit name, inspect `ansible_facts['services']` in a test environment before writing strict conditions.
 
-Một kiểu kiểm tra khác là kiểm tra kết nối tới dependency. Ví dụ dùng `ansible.builtin.wait_for` để chờ cổng TCP:
+Another type of check verifies connectivity to dependencies. For example, using `ansible.builtin.wait_for` for a TCP port:
 
 ~~~yaml
-- name: Chờ PostgreSQL sẵn sàng trên máy đích
+- name: Wait for PostgreSQL readiness on target machine
   ansible.builtin.wait_for:
     host: 127.0.0.1
     port: 5432
@@ -307,25 +307,25 @@ Một kiểu kiểm tra khác là kiểm tra kết nối tới dependency. Ví d
     timeout: 30
 ~~~
 
-`wait_for` xác minh kết nối ở góc nhìn của host thực thi task. Nếu database ở máy khác, phải đặt host thành địa chỉ mà host hiện tại có thể truy cập. Cổng mở không chứng minh tài khoản database đăng nhập được hoặc schema ứng dụng đã sẵn sàng; cần kiểm tra mức ứng dụng nếu điều kiện đó quan trọng.
+`wait_for` verifies connectivity from the perspective of the host running the task. If the database resides on another machine, set `host` to an address reachable from the current host. An open port does not prove database credentials can log in or the application schema is ready; add application-level checks if those conditions matter.
 
-## 9. Kết hợp assert/fail với block, rescue và always
+## 9. Combining assert/fail with block, rescue, and always
 
-Ansible hỗ trợ `block`, `rescue` và `always` để nhóm task và xử lý lỗi:
+Ansible supports `block`, `rescue`, and `always` to group tasks and handle failures:
 
 ~~~yaml
-- name: Triển khai cấu hình ứng dụng
+- name: Deploy application configuration
   block:
-    - name: Kiểm tra tham số đầu vào
+    - name: Validate input parameters
       ansible.builtin.assert:
         that:
           - app_name is defined
           - app_port is defined
           - app_port | int >= 1
           - app_port | int <= 65535
-        fail_msg: "Thông tin ứng dụng không hợp lệ"
+        fail_msg: "Invalid application details"
 
-    - name: Tạo thư mục triển khai
+    - name: Create deployment directory
       ansible.builtin.file:
         path: "{{ app_root }}"
         state: directory
@@ -333,94 +333,94 @@ Ansible hỗ trợ `block`, `rescue` và `always` để nhóm task và xử lý 
       become: true
 
   rescue:
-    - name: Ghi thông tin lỗi
+    - name: Log error details
       ansible.builtin.debug:
-        msg: "Khối triển khai thất bại trên {{ inventory_hostname }}"
+        msg: "Deployment block failed on {{ inventory_hostname }}"
 
   always:
-    - name: Ghi nhận kết thúc khối
+    - name: Record block completion
       ansible.builtin.debug:
-        msg: "Đã xử lý xong khối trên {{ inventory_hostname }}"
+        msg: "Finished processing block on {{ inventory_hostname }}"
 ~~~
 
-Cần hiểu rõ semantics:
+Understand the exact semantics:
 
-- `block` nhóm các task được thực thi theo thứ tự.
-- `rescue` chạy khi một task trong block thất bại theo điều kiện xử lý lỗi của Ansible.
-- `always` chạy sau block, kể cả khi có lỗi thông thường cần xử lý.
-- Nếu `rescue` thành công, Ansible có thể xem lỗi đã được xử lý và tiếp tục play; điều này ảnh hưởng trạng thái tổng thể và cần được thiết kế có chủ đích.
+- `block` groups tasks executed sequentially.
+- `rescue` runs when a task in the block fails under Ansible's error-handling conditions.
+- `always` runs after the block, even when a standard handled failure occurs.
+- If `rescue` succeeds, Ansible can treat the error as handled and continue the play; this affects overall status and must be designed intentionally.
 
-**Không nên dùng rescue chỉ để in thông báo rồi mặc định tiếp tục như thành công.** Nếu không thể khôi phục hoặc điều kiện an toàn chưa được đáp ứng, hãy kết thúc nhánh xử lý bằng `fail` sau khi ghi nhận cần thiết. Cũng không đặt task xóa dữ liệu vào `always` nếu việc xóa không phải lúc nào cũng an toàn.
+**Do not use rescue simply to print a message and continue by default as if successful.** If recovery fails or safety conditions are not met, end the handling branch with `fail` after required logging. Also, do not put data-deletion tasks into `always` if deletion is not always safe.
 
-Một ví dụ khôi phục rõ ràng hơn là giữ cấu hình cũ, thử triển khai cấu hình mới, nếu thất bại thì khôi phục bản cũ và xác minh lại. Chiến lược backup/rollback phải được thiết kế theo ứng dụng; `rescue` không tự động tạo transaction hay hoàn tác những thay đổi trước đó.
+A clearer recovery pattern preserves the old config, attempts to deploy the new config, and if that fails, restores the old version and re-verifies. Backup/rollback strategies must be designed around the application; `rescue` does not automatically create transactions or undo prior changes.
 
-## 10. Kiểm tra điều kiện không làm lộ bí mật
+## 10. Checking conditions without leaking secrets
 
-`assert` thường cần mô tả điều kiện, nhưng không nên đưa giá trị nhạy cảm vào thông báo lỗi. Ví dụ, không nên hiển thị token hoặc password để nói rằng biến đã được khai báo.
+`assert` often needs to describe conditions, yet sensitive values must never be placed in failure messages. For instance, do not print a token or password to prove a variable was declared.
 
 ~~~yaml
-- name: Yêu cầu token API tồn tại
+- name: Require API token to exist
   ansible.builtin.assert:
     that:
       - api_token is defined
       - api_token | length > 0
-    fail_msg: "Thiếu API token cần thiết cho bước triển khai"
+    fail_msg: "Missing API token required for deployment step"
     quiet: true
   no_log: true
 ~~~
 
-`no_log: true` giúp hạn chế ghi dữ liệu task vào output/log của Ansible. Tùy tình huống, việc che toàn bộ task cũng làm khó chẩn đoán; thông báo `fail_msg` nên giải thích tên cấu hình bị thiếu mà không in giá trị bí mật.
+`no_log: true` helps limit writing task data to Ansible output/logs. Depending on the situation, hiding the entire task can make diagnostics harder; `fail_msg` should name the missing configuration key without printing the secret value.
 
-Bí mật nên được quản lý qua Ansible Vault hoặc hệ thống secrets phù hợp. `assert` chỉ kiểm tra điều kiện, không mã hóa biến và không thay thế kiểm soát truy cập.
+Manage secrets through Ansible Vault or a suitable secret management system. `assert` only evaluates conditions; it does not encrypt variables or replace access controls.
 
-## 11. Tiền kiểm trước khi thực hiện thay đổi diện rộng
+## 11. Preflight checks before broad changes
 
-Một quy trình an toàn có thể gồm:
+A safe workflow may include:
 
 ~~~bash
-# Xem inventory và nhóm host
+# Inspect inventory and host groups
 ansible-inventory -i inventory.yml --graph
 
-# Kiểm tra cú pháp playbook
+# Check playbook syntax
 ansible-playbook -i inventory.yml site.yml --syntax-check
 
-# Kiểm tra host được chọn
+# Check selected hosts
 ansible-playbook -i inventory.yml site.yml --list-hosts
 
-# Kiểm tra dự đoán trên một host đại diện
+# Predict changes on one representative host
 ansible-playbook -i inventory.yml site.yml --limit web01 --check --diff
 ~~~
 
-Tiền kiểm bằng assert vẫn có thể chạy trong check mode. Tuy nhiên, nếu điều kiện phụ thuộc kết quả của một task trước đó không thực sự thực thi trong check mode, dữ liệu kiểm tra có thể chưa tồn tại hoặc không phản ánh trạng thái thật. Không xem `--check` là sandbox mô phỏng đầy đủ mọi module và mọi nhánh.
+Preflight checks using `assert` can still run in check mode. However, if a condition depends on the result of a previous task that did not actually execute in check mode, check data may be missing or fail to reflect actual state. Do not treat `--check` as a complete sandbox simulating every module and branch.
 
-Với playbook nhiều host, xác nhận riêng:
-- Phạm vi host trong từng play.
-- Biến bắt buộc và kiểu dữ liệu đầu vào.
-- Hệ điều hành và release được hỗ trợ.
-- Đường dẫn, tài khoản, quyền và service phụ thuộc.
-- Những task nào thay đổi hệ thống và cách khôi phục nếu chúng thất bại.
+For multi-host playbooks, verify individually:
+- Host scope in each play.
+- Required variables and input data types.
+- Supported OS and release versions.
+- Paths, accounts, permissions, and dependent services.
+- Which tasks modify the system and how to recover if they fail.
 
-## 12. Những lỗi thường gặp khi viết điều kiện tiên quyết
+## 12. Common mistakes when writing preconditions
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Assert lỗi undefined variable | Tham chiếu biến trước khi kiểm tra nó tồn tại | Tách task kiểm tra is defined và task kiểm tra giá trị |
-| Cổng chuỗi "8080" được chấp nhận ngoài ý muốn | Ép kiểu bằng int làm mất thông tin kiểu đầu vào | Xác thực kiểu/định dạng tại nguồn trước khi dùng |
-| Host OS không hỗ trợ vẫn chạy task khác | Chỉ skip một task, không dừng play | Dùng assert/fail sớm trước khối cấu hình |
-| fail luôn báo lỗi | Không có when hoặc điều kiện luôn đúng | Kiểm tra logic nhánh và biến điều kiện |
-| Service facts không có unit mong đợi | Khác tên service giữa distro hoặc chưa có facts | Quan sát service facts và chuẩn hóa tên theo nền tảng |
-| Assert thành công nhưng ứng dụng vẫn lỗi | Điều kiện kiểm tra chưa bao phủ phụ thuộc thực tế | Bổ sung health check ở mức ứng dụng |
-| Rescue in lỗi rồi play tiếp | Rescue thành công khiến lỗi được xem là đã xử lý | Chỉ tiếp tục nếu khôi phục thực sự đạt; nếu không hãy fail lại |
-| Assert in bí mật ra log | Thông báo chứa giá trị nhạy cảm | Chỉ báo tên biến/trạng thái, dùng Vault và no_log |
-| Check mode báo thiếu dữ liệu task trước | Task trước chỉ mô phỏng thay đổi | Kiểm thử trong staging hoặc tách bước kiểm tra độc lập |
+| Assert fails with undefined variable | Referenced variable before checking it exists | Split `is defined` check and value check into separate tasks |
+| String port `"8080"` accepted unexpectedly | Casting via `int` loses input type info | Validate type/format at source before use |
+| Unsupported OS host still runs other tasks | Only skipped one task rather than stopping play | Use `assert`/`fail` early before config blocks |
+| `fail` always reports error | Missing `when` or condition always true | Check branch logic and condition variables |
+| Service facts missing expected unit | Service name differs across distros or facts missing | Inspect `service_facts` and normalize names per platform |
+| Assert passes but application still fails | Checks did not cover actual dependencies | Add application-level health checks |
+| Rescue prints error then play continues | Successful rescue marks error as handled | Continue only if recovery truly succeeded; otherwise re-fail |
+| Assert leaks secrets to logs | Message includes sensitive values | Report only variable name/status; use Vault and `no_log` |
+| Check mode reports missing data from prior task | Prior task only simulated changes | Test in staging or isolate verification steps |
 
-## 13. Bài thực hành: dừng sớm trước khi triển khai
+## 13. Hands-on exercise: failing early before deployment
 
-Bài thực hành chạy trên localhost, không sửa hệ thống. Tạo `preflight.yml`:
+This exercise runs on localhost without modifying the system. Create `preflight.yml`:
 
 ~~~yaml
 ---
-- name: Kiểm tra điều kiện trước triển khai
+- name: Check pre-deployment conditions
   hosts: localhost
   connection: local
   gather_facts: true
@@ -434,13 +434,13 @@ Bài thực hành chạy trên localhost, không sửa hệ thống. Tạo `pref
       - RedHat
 
   tasks:
-    - name: Xác nhận nền tảng
+    - name: Verify platform
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] in supported_os_families
-        fail_msg: "Họ hệ điều hành này không nằm trong phạm vi bài tập"
+        fail_msg: "This OS family is outside the exercise scope"
 
-    - name: Xác nhận tên và cổng ứng dụng
+    - name: Verify application name and port
       ansible.builtin.assert:
         that:
           - app_name is defined
@@ -450,40 +450,40 @@ Bài thực hành chạy trên localhost, không sửa hệ thống. Tạo `pref
           - app_port >= 1
           - app_port <= 65535
           - app_environment in ['dev', 'staging', 'prod']
-        fail_msg: "Tên, cổng hoặc môi trường ứng dụng không hợp lệ"
+        fail_msg: "Invalid application name, port, or environment"
 
-    - name: Chặn môi trường production trong bài học local
+    - name: Block production environment in local lesson
       ansible.builtin.fail:
-        msg: "Bài thực hành không cho phép triển khai production"
+        msg: "Exercise does not permit production deployment"
       when: app_environment == 'prod'
 
-    - name: Xác nhận tất cả điều kiện đã đạt
+    - name: Confirm all preconditions passed
       ansible.builtin.debug:
-        msg: "{{ app_name }} đã qua preflight trên {{ inventory_hostname }}"
+        msg: "{{ app_name }} passed preflight on {{ inventory_hostname }}"
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ansible-playbook -i 'localhost,' -c local preflight.yml --syntax-check
 ansible-playbook -i 'localhost,' -c local preflight.yml
 ~~~
 
-Sau khi chạy thành công, lần lượt thử:
-1. Đổi `app_port` thành `0`; assert phải dừng trước task debug.
-2. Đổi `app_name` thành chuỗi rỗng; kiểm tra thông báo.
-3. Đổi `app_environment` thành `prod`; task fail có điều kiện phải dừng play.
-4. Đổi `app_environment` thành `staging`; play tiếp tục nếu các điều kiện khác hợp lệ.
-5. Đổi danh sách hệ điều hành được hỗ trợ để quan sát assert kiểm soát nền tảng.
+After a successful run, test one by one:
+1. Change `app_port` to `0`; `assert` must halt before the debug task.
+2. Change `app_name` to an empty string; inspect the message.
+3. Change `app_environment` to `prod`; conditional `fail` must stop the play.
+4. Change `app_environment` to `staging`; play continues if other conditions are valid.
+5. Change the supported OS family list to observe platform enforcement.
 
-Đây là ví dụ học tập; khi chuyển sang managed hosts, cần thay `localhost` bằng nhóm inventory thật và bổ sung các điều kiện dựa trên facts, quyền và phụ thuộc của ứng dụng.
+This is a learning example; when moving to managed hosts, replace `localhost` with real inventory groups and add checks based on facts, permissions, and application dependencies.
 
-## 14. Bài thực hành mở rộng: kiểm tra thư mục trước khi ghi cấu hình
+## 14. Extended exercise: checking directory before writing configuration
 
-Giả sử task triển khai cần ghi vào thư mục `/opt/catalog-api`. Trước khi gọi template, cần xác nhận biến đường dẫn hợp lệ và không va chạm với một tệp thường:
+Suppose a deployment task needs to write into `/opt/catalog-api`. Before calling `template`, verify that the path variable is valid and does not collide with an existing regular file:
 
 ~~~yaml
-- name: Kiểm tra đường dẫn và chuẩn bị ứng dụng
+- name: Check path and prepare application
   hosts: app
   become: true
   gather_facts: true
@@ -491,27 +491,27 @@ Giả sử task triển khai cần ghi vào thư mục `/opt/catalog-api`. Trư�
     app_root: /opt/catalog-api
 
   tasks:
-    - name: Kiểm tra đường dẫn nằm trong vùng ứng dụng cho phép
+    - name: Check path lies within approved application area
       ansible.builtin.assert:
         that:
           - app_root is string
           - app_root.startswith('/opt/')
           - app_root != '/opt'
-        fail_msg: "Đường dẫn ứng dụng không nằm trong vùng được phê duyệt"
+        fail_msg: "Application path is outside approved area"
 
-    - name: Quan sát đường dẫn hiện tại
+    - name: Inspect current path
       ansible.builtin.stat:
         path: "{{ app_root }}"
       register: app_root_stat
 
-    - name: Dừng nếu đường dẫn đang là một tệp
+    - name: Stop if path is currently a file
       ansible.builtin.fail:
-        msg: "{{ app_root }} là tệp, không thể dùng làm thư mục triển khai"
+        msg: "{{ app_root }} is a file, cannot be used as deployment directory"
       when:
         - app_root_stat.stat.exists
         - not app_root_stat.stat.isdir
 
-    - name: Tạo thư mục sau khi tiền kiểm đạt
+    - name: Create directory after preflight passes
       ansible.builtin.file:
         path: "{{ app_root }}"
         state: directory
@@ -520,6 +520,6 @@ Giả sử task triển khai cần ghi vào thư mục `/opt/catalog-api`. Trư�
         mode: '0750'
 ~~~
 
-Ví dụ này đặt thứ tự rõ ràng: xác thực biến, quan sát filesystem, dừng ở trạng thái xung đột rồi mới tạo thư mục. Nếu tài khoản catalog chưa tồn tại hoặc quyền sudo không phù hợp, task tạo thư mục vẫn có thể thất bại; đó là điều kiện vận hành khác cần được quản lý.
+This example establishes a clear order: validate variable, observe filesystem, fail on conflicting state, and only then create the directory. If the `catalog` account does not exist yet or sudo permissions are insufficient, the directory creation task can still fail; that is another operational precondition to manage.
 
-assert và fail không làm cho một playbook trở nên an toàn một cách tự động. Chúng giúp biến các giả định thành điều kiện rõ ràng mà Ansible có thể kiểm tra. Khi đặt các kiểm tra này trước task thay đổi, người vận hành phát hiện sai cấu hình sớm hơn, nhận thông báo dễ hiểu hơn và tránh tiếp tục triển khai trên những host không đáp ứng điều kiện tiên quyết.
+`assert` and `fail` do not automatically make a playbook safe. They turn implicit assumptions into explicit checks that Ansible can evaluate. Placing these checks before state-modifying tasks helps operators catch misconfigurations earlier, receive clearer messages, and avoid proceeding on hosts that fail preconditions.

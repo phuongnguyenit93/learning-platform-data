@@ -1,14 +1,14 @@
-# Vai trò của OGNL trong biểu thức điều kiện
+# The Role of OGNL in Conditional Expressions
 
-Khi viết SQL động bằng MyBatis, ứng dụng thường cần thêm hoặc bỏ một điều kiện theo tham số đầu vào: chỉ lọc theo tên khi có từ khóa, chỉ lọc theo giá khi có giới hạn, hoặc chỉ tạo mệnh đề `IN` khi danh sách ID có phần tử.
+When writing dynamic SQL with MyBatis, an application often needs to include or omit a condition based on input parameters: filtering by name only when a keyword is provided, filtering by price only when a limit is specified, or generating an `IN` clause only when an ID list has elements.
 
-OGNL (*Object-Graph Navigation Language*) là ngôn ngữ biểu thức được MyBatis sử dụng để đọc dữ liệu từ ngữ cảnh tham số và đánh giá những điều kiện đó. OGNL giúp MyBatis quyết định **mảnh SQL nào được đưa vào câu lệnh**, trước khi câu SQL được gửi tới cơ sở dữ liệu.
+OGNL (*Object-Graph Navigation Language*) is the expression language MyBatis uses to read data from the parameter context and evaluate those conditions. OGNL helps MyBatis decide **which SQL fragments are included in the statement** before the SQL statement is sent to the database.
 
-Trong chương **SQL động** của module **MYBATIS**, hiểu OGNL là bước nền để chủ động viết SQL có điều kiện và ánh xạ tham số Java nhất quán. Bài này tập trung vào các biểu thức trong mapper XML; những script XML được dùng qua `<script>` trong annotation cũng có cùng nhóm khái niệm này.
+In the **Dynamic SQL** chapter of the **MYBATIS** module, understanding OGNL is a foundational step to writing conditional SQL deliberately and mapping Java parameters consistently. This lesson focuses on expressions in XML mappers; XML scripts used via `<script>` in annotations share this same set of concepts.
 
-## 1. OGNL đứng ở đâu trong quá trình thực thi?
+## 1. Where Does OGNL Fit in the Execution Flow?
 
-Xét mapper XML:
+Consider the XML mapper:
 
 ```xml
 <select id="findProducts"
@@ -23,16 +23,16 @@ Xét mapper XML:
 </select>
 ```
 
-Giả sử tham số có thuộc tính `name`, MyBatis xử lý theo trình tự:
+Assuming the parameter has a `name` property, MyBatis processes it in sequence:
 
-1. Tạo ngữ cảnh dựa trên tham số của lời gọi Mapper.
-2. Dùng OGNL đánh giá biểu thức `name != null and name != ''`.
-3. Nếu điều kiện đúng, giữ lại mảnh SQL trong `<if>`; nếu sai, bỏ mảnh đó.
-4. `<where>` xử lý từ khóa `WHERE` và tiền tố `AND` hoặc `OR` phù hợp.
-5. Tạo câu lệnh có dấu `?` và các ánh xạ tham số cho JDBC.
-6. Gán giá trị tham số rồi thực thi truy vấn.
+1. Create a context based on the Mapper call parameter.
+2. Use OGNL to evaluate the expression `name != null and name != ''`.
+3. If the condition is true, keep the SQL fragment inside `<if>`; if false, discard that fragment.
+4. `<where>` handles the `WHERE` keyword and any appropriate leading `AND` or `OR` prefix.
+5. Generate the statement with `?` placeholders and parameter mappings for JDBC.
+6. Bind parameter values and execute the query.
 
-Với `name = "Keyboard"`, câu SQL có dạng:
+With `name = "Keyboard"`, the SQL statement takes the form:
 
 ```sql
 SELECT id, name, price
@@ -40,16 +40,16 @@ FROM products
 WHERE name = ?
 ```
 
-Với `name = null`, điều kiện bị bỏ:
+With `name = null`, the condition is omitted:
 
 ```sql
 SELECT id, name, price
 FROM products
 ```
 
-OGNL được đánh giá ở phía Java. Cơ sở dữ liệu không nhận biểu thức `name != null and name != ''` trong thuộc tính `test`.
+OGNL is evaluated on the Java side. The database does not receive the expression `name != null and name != ''` from the `test` attribute.
 
-### Phân biệt điều kiện OGNL và điều kiện SQL
+### Distinguishing OGNL Conditions from SQL Conditions
 
 ```xml
 <if test="minPrice != null">
@@ -57,20 +57,20 @@ OGNL được đánh giá ở phía Java. Cơ sở dữ liệu không nhận bi�
 </if>
 ```
 
-Ở đây có hai câu hỏi khác nhau:
+There are two different questions here:
 
-| Thành phần | Nơi được đánh giá | Câu hỏi được trả lời |
+| Component | Where Evaluated | Question Answered |
 | --- | --- | --- |
-| `minPrice != null` | MyBatis, dựa trên tham số Java | Có thêm bộ lọc giá hay không? |
-| `price >= ?` | Cơ sở dữ liệu, trên từng hàng | Hàng hiện tại có giá thỏa giới hạn hay không? |
+| `minPrice != null` | MyBatis, based on Java parameters | Should the price filter be added? |
+| `price >= ?` | Database, on each row | Does the current row satisfy the price limit? |
 
-Không thể dùng tên cột trong bảng như thể OGNL đang duyệt từng hàng của cơ sở dữ liệu. Tên trong `test` phải có ý nghĩa trong ngữ cảnh tham số của Mapper.
+You cannot use table column names as if OGNL were iterating over every row of the database. Names in `test` must be meaningful within the Mapper parameter context.
 
-## 2. OGNL đọc dữ liệu từ đâu?
+## 2. Where Does OGNL Read Data From?
 
-Đối tượng gốc phụ thuộc cách khai báo tham số của phương thức Mapper. Vì vậy, trước khi viết biểu thức, cần xác định tên nào có thể được truy cập.
+The root object depends on how the Mapper method parameters are declared. Therefore, before writing an expression, determine which names can be accessed.
 
-### 2.1. Một JavaBean không có `@Param`
+### 2.1. A Single JavaBean Without `@Param`
 
 ```java
 public interface ProductMapper {
@@ -78,7 +78,7 @@ public interface ProductMapper {
 }
 ```
 
-Giả sử `ProductSearch` có `getKeyword()` và `getMinPrice()`, mapper có thể truy cập trực tiếp các thuộc tính:
+Assuming `ProductSearch` has `getKeyword()` and `getMinPrice()`, the mapper can access the properties directly:
 
 ```xml
 <if test="keyword != null and keyword.trim().length() > 0">
@@ -90,13 +90,13 @@ Giả sử `ProductSearch` có `getKeyword()` và `getMinPrice()`, mapper có th
 </if>
 ```
 
-Tên biến Java `query` trong chữ ký phương thức không tự động trở thành tiền tố bắt buộc trong XML. Với một JavaBean làm tham số gốc, đường dẫn thông thường bắt đầu từ thuộc tính của JavaBean.
+The Java parameter variable name `query` in the method signature does not automatically become a mandatory prefix in XML. With a single JavaBean as the root parameter, paths normally start from the properties of the JavaBean.
 
-Ví dụ trên chỉ minh họa cách truy cập thuộc tính; `LIKE #{keyword}` không tự thêm ký tự đại diện `%`.
+The example above only illustrates property access; `LIKE #{keyword}` does not automatically add `%` wildcards.
 
-### 2.2. Đặt tên tham số bằng `@Param`
+### 2.2. Naming Parameters with `@Param`
 
-Để tên trong mapper rõ ràng, có thể khai báo:
+To make names in the mapper explicit, you can declare:
 
 ```java
 public interface ProductMapper {
@@ -106,7 +106,7 @@ public interface ProductMapper {
 }
 ```
 
-Khi đó biểu thức dùng tiền tố `query`:
+Then expressions use the `query` prefix:
 
 ```xml
 <if test="query != null and query.minPrice != null">
@@ -114,7 +114,7 @@ Khi đó biểu thức dùng tiền tố `query`:
 </if>
 ```
 
-Nếu có nhiều tham số, đặt tên cho từng tham số:
+If there are multiple parameters, name each one:
 
 ```java
 List<Product> findProducts(
@@ -134,11 +134,11 @@ FROM products
 </where>
 ```
 
-`shopId` và `query` là các tên được đưa vào ngữ cảnh tham số. Không nên dựa vào việc tên biến trong source Java luôn sẵn có, vì hành vi đó còn phụ thuộc thông tin tham số khi biên dịch và cấu hình liên quan.
+`shopId` and `query` are the names placed into the parameter context. Do not rely on Java source variable names always being available, as that behavior depends on compile-time parameter metadata and related configuration.
 
-### 2.3. Thuộc tính lồng nhau
+### 2.3. Nested Properties
 
-OGNL có thể đi qua đồ thị đối tượng:
+OGNL can traverse object graphs:
 
 ```xml
 <if test="query != null
@@ -148,15 +148,15 @@ OGNL có thể đi qua đồ thị đối tượng:
 </if>
 ```
 
-Các đoạn `query.supplier` và `query.supplier.countryCode` truy cập thuộc tính JavaBean, thường thông qua getter.
+`query.supplier` and `query.supplier.countryCode` access JavaBean properties, typically through getters.
 
-Đường dẫn càng sâu càng cần kiểm soát giá trị `null`. Với biểu thức dùng `and`, điều kiện phía sau chỉ cần được đánh giá khi điều kiện phía trước đúng. Vì vậy, thứ tự kiểm tra ở trên bảo vệ việc truy cập các đối tượng con.
+The deeper the path, the more carefully `null` values must be guarded. With expressions using `and`, subsequent conditions only need to be evaluated when preceding conditions are true. Therefore, the check order above protects child object access.
 
-Nếu `query` có thể là `null`, viết ngay `query.supplier.countryCode != null` có thể làm quá trình tạo SQL thất bại trước khi JDBC được gọi.
+If `query` can be `null`, writing `query.supplier.countryCode != null` immediately can cause SQL generation to fail before JDBC is invoked.
 
-### 2.4. Map, danh sách và các biến ngữ cảnh
+### 2.4. Maps, Lists, and Context Variables
 
-Với Map, có thể đọc theo khóa:
+With a Map, you can read by key:
 
 ```xml
 <if test="filters['status'] != null">
@@ -164,9 +164,9 @@ Với Map, có thể đọc theo khóa:
 </if>
 ```
 
-Ví dụ này giả định Mapper có tham số `@Param("filters") Map<String, Object> filters` và Map không `null`. Cú pháp dấu ngoặc hữu ích khi muốn thể hiện rõ một giá trị theo khóa, đặc biệt khi khóa có thể gây nhầm với thuộc tính của đối tượng Map.
+This example assumes the Mapper has a parameter `@Param("filters") Map<String, Object> filters` and the Map is not `null`. Bracket notation is useful when you want to explicitly indicate lookup by key, especially when a key might be confused with a property on the Map object itself.
 
-Với collection, những thao tác thường dùng là kiểm tra `null`, `isEmpty()` hoặc `size()`:
+With collections, common operations are checking `null`, `isEmpty()`, or `size()`:
 
 ```xml
 <if test="ids != null and !ids.isEmpty()">
@@ -181,43 +181,43 @@ Với collection, những thao tác thường dùng là kiểm tra `null`, `isEm
 </if>
 ```
 
-Ví dụ giả định tham số được đặt tên `@Param("ids")`. Trong vòng `foreach`, tên `id` được ràng buộc cho phần tử hiện tại.
+The example assumes the parameter is named `@Param("ids")`. Inside the `foreach` loop, the name `id` is bound to the current element.
 
-MyBatis còn cung cấp những tên có ý nghĩa riêng:
+MyBatis also provides reserved context names:
 
-| Tên | Vai trò |
+| Name | Role |
 | --- | --- |
-| `_parameter` | Đối tượng tham số gốc mà ngữ cảnh MyBatis đang sử dụng. Với nhiều tham số hoặc tham số có tên, đó có thể là cấu trúc chứa các tham số được đặt tên. |
-| `_databaseId` | Mã cơ sở dữ liệu khi cấu hình `databaseIdProvider` cung cấp giá trị này. |
-| Tên từ `<bind>` | Giá trị bổ sung được tính và đặt vào ngữ cảnh SQL động. |
-| `item`, `index` trong `<foreach>` | Biến đại diện cho phần tử và chỉ số hoặc khóa trong phạm vi vòng lặp tương ứng. |
+| `_parameter` | The root parameter object currently used by the MyBatis context. With multiple parameters or named parameters, this may be a structure containing the named parameters. |
+| `_databaseId` | The database identifier when a configured `databaseIdProvider` supplies this value. |
+| Names from `<bind>` | An additional value computed and placed into the dynamic SQL context. |
+| `item`, `index` in `<foreach>` | Variables representing the element and index or key within that loop scope. |
 
-Không cần dùng `_parameter` cho mọi biểu thức. Đường dẫn ngắn, rõ và thống nhất với `@Param` thường dễ đọc hơn.
+You do not need to use `_parameter` for every expression. Short, clear paths consistent with `@Param` are usually easier to read.
 
-## 3. Cú pháp thường dùng trong điều kiện
+## 3. Common Syntax in Conditions
 
-OGNL hỗ trợ nhiều biểu thức hơn nhu cầu của một mapper thông thường. Với SQL động, nên ưu tiên những biểu thức nhỏ và rõ nghĩa.
+OGNL supports more expressions than a typical mapper needs. For dynamic SQL, prefer small, self-explanatory expressions.
 
-| Nhu cầu | Ví dụ OGNL |
+| Need | OGNL Example |
 | --- | --- |
-| Kiểm tra có giá trị | `query.minPrice != null` |
-| So sánh bằng | `query.status == "ACTIVE"` hoặc `query.status eq "ACTIVE"` |
-| So sánh khác | `query.status != null` hoặc `query.status ne null` |
-| Kết hợp điều kiện | `query != null and query.active != null` |
-| Một trong hai điều kiện | `query.keyword != null or query.categoryId != null` |
-| Phủ định | `!ids.isEmpty()` hoặc `not ids.isEmpty()` |
-| So sánh số | `query.minPrice >= 0` hoặc `query.minPrice ge 0` |
-| Gọi phương thức | `query.keyword.trim().length() > 0` |
-| Đọc thuộc tính lồng nhau | `query.supplier.countryCode` |
-| Lấy phần tử theo chỉ số | `ids[0]`, sau khi đã kiểm tra danh sách có phần tử |
+| Check for a value | `query.minPrice != null` |
+| Equality comparison | `query.status == "ACTIVE"` or `query.status eq "ACTIVE"` |
+| Inequality comparison | `query.status != null` or `query.status ne null` |
+| Combine conditions | `query != null and query.active != null` |
+| Either condition | `query.keyword != null or query.categoryId != null` |
+| Negation | `!ids.isEmpty()` or `not ids.isEmpty()` |
+| Numeric comparison | `query.minPrice >= 0` or `query.minPrice ge 0` |
+| Method call | `query.keyword.trim().length() > 0` |
+| Read nested property | `query.supplier.countryCode` |
+| Access element by index | `ids[0]`, after verifying the list has elements |
 
-Đây là cú pháp biểu thức OGNL, không phải toàn bộ cú pháp Java. Đặc biệt, OGNL có quy tắc chuyển đổi kiểu riêng; không nên suy luận mọi kết quả từ cách Java so sánh các kiểu dữ liệu.
+This is OGNL expression syntax, not full Java syntax. In particular, OGNL has its own type-conversion rules; do not infer every outcome from how Java compares types.
 
-### Viết toán tử trong XML
+### Writing Operators in XML
 
-Một biểu thức đúng theo OGNL vẫn phải hợp lệ theo cú pháp XML. Ký tự `<` và `&` không thể được chèn tùy ý vào giá trị thuộc tính.
+A valid OGNL expression must still be valid XML syntax. Characters like `<` and `&` cannot be placed arbitrarily inside attribute values.
 
-Hai cách viết thường dùng:
+Two common ways to write them:
 
 ```xml
 <if test="query != null and query.quantity &lt; 10">
@@ -231,17 +231,17 @@ Hai cách viết thường dùng:
 </if>
 ```
 
-Trong `test`, `lt` là toán tử OGNL. Trong phần SQL, `&lt;` được trình phân tích XML chuyển thành ký tự `<` trước khi gửi SQL đi.
+In `test`, `lt` is an OGNL operator. In the SQL body, `&lt;` is converted to `<` by the XML parser before the SQL is sent.
 
-Dùng `and` thay cho `&&` thường giúp mapper dễ đọc hơn và tránh phải viết `&amp;&amp;`.
+Using `and` instead of `&&` usually makes mappers easier to read and avoids writing `&amp;&amp;`.
 
-## 4. Giá trị điều kiện và các bẫy chuyển đổi kiểu
+## 4. Truthiness of Conditions and Type-Conversion Pitfalls
 
-### 4.1. Viết rõ điều mình muốn kiểm tra
+### 4.1. State Explicitly What You Want to Check
 
-MyBatis chuyển kết quả đánh giá biểu thức thành quyết định đúng hoặc sai. Với kết quả Boolean, nó dùng giá trị Boolean; với kết quả Number, số 0 được xem là sai và số khác 0 là đúng; với các kết quả còn lại, việc khác `null` có ý nghĩa quyết định.
+MyBatis converts the evaluated expression result into a true/false decision. For Boolean results, it uses the Boolean value; for Number results, `0` is treated as false and non-zero numbers as true; for other results, being non-`null` is decisive.
 
-Vì vậy, cách viết sau dễ gây hiểu nhầm:
+Therefore, writing the following can be misleading:
 
 ```xml
 <if test="query.keyword">
@@ -249,9 +249,9 @@ Vì vậy, cách viết sau dễ gây hiểu nhầm:
 </if>
 ```
 
-Không nên dùng nó như cách diễn đạt “chuỗi có nội dung”. Một chuỗi rỗng vẫn là đối tượng khác `null`.
+Do not use this to express "the string has content". An empty string is still a non-`null` object.
 
-Hãy viết điều kiện theo nhu cầu:
+Write the condition according to the requirement:
 
 ```xml
 <if test="query != null
@@ -261,9 +261,9 @@ Hãy viết điều kiện theo nhu cầu:
 </if>
 ```
 
-Điều kiện trên kiểm tra chuỗi sau khi bỏ khoảng trắng hai đầu có độ dài dương. Nếu nghiệp vụ yêu cầu chuẩn hóa khoảng trắng trước khi dùng giá trị, hãy chuẩn hóa tham số hoặc tạo giá trị phù hợp bằng `<bind>`; kiểm tra bằng `trim()` không tự thay đổi nội dung được truyền trong `#{query.keyword}`.
+The condition above checks that the string has positive length after trimming leading and trailing whitespace. If business logic requires normalizing whitespace before using the value, normalize the parameter or create the appropriate value using `<bind>`; checking with `trim()` does not itself alter the content passed in `#{query.keyword}`.
 
-### 4.2. Giá trị số 0 có thể là bộ lọc hợp lệ
+### 4.2. Numeric Value 0 Can Be a Valid Filter
 
 ```xml
 <if test="query.minPrice">
@@ -271,9 +271,9 @@ Hãy viết điều kiện theo nhu cầu:
 </if>
 ```
 
-Nếu giá tối thiểu bằng 0, điều kiện trên có thể bỏ mảnh SQL vì kết quả số 0 được xem là sai.
+If the minimum price is 0, the condition above may omit the SQL fragment because numeric 0 is treated as false.
 
-Cách diễn đạt đúng cho một bộ lọc tùy chọn là:
+The right expression for an optional filter is:
 
 ```xml
 <if test="query != null and query.minPrice != null">
@@ -281,19 +281,19 @@ Cách diễn đạt đúng cho một bộ lọc tùy chọn là:
 </if>
 ```
 
-Việc chấp nhận giá âm hay không là quy tắc xác thực dữ liệu đầu vào. Đừng dùng việc điều kiện bị bỏ để âm thầm xử lý một giá trị đầu vào không hợp lệ.
+Whether negative prices are accepted is an input validation rule. Do not rely on a condition being skipped to silently handle an invalid input value.
 
-### 4.3. Boolean `false` khác với không có bộ lọc
+### 4.3. Boolean `false` Differs from Having No Filter
 
-Giả sử `active` có kiểu `Boolean`:
+Suppose `active` has type `Boolean`:
 
-| Giá trị | Ý nghĩa ví dụ |
+| Value | Example Meaning |
 | --- | --- |
-| `null` | Không lọc theo trạng thái hoạt động. |
-| `true` | Chỉ lấy sản phẩm đang hoạt động. |
-| `false` | Chỉ lấy sản phẩm đã ngừng hoạt động. |
+| `null` | Do not filter by active status. |
+| `true` | Fetch only active products. |
+| `false` | Fetch only inactive products. |
 
-Nếu viết:
+If you write:
 
 ```xml
 <if test="query.active">
@@ -301,9 +301,9 @@ Nếu viết:
 </if>
 ```
 
-Nhánh này không được thêm khi `active=false`, làm mất bộ lọc hợp lệ.
+This branch is not added when `active=false`, dropping a valid filter.
 
-Cách viết phù hợp là:
+The appropriate way to write it is:
 
 ```xml
 <if test="query != null and query.active != null">
@@ -311,11 +311,11 @@ Cách viết phù hợp là:
 </if>
 ```
 
-Kiểu wrapper `Boolean` thể hiện được ba trạng thái. Kiểu nguyên thủy `boolean` chỉ có `true` và `false`, nên không thể tự biểu diễn trạng thái “người dùng không gửi bộ lọc”.
+The wrapper type `Boolean` represents three states. The primitive type `boolean` only has `true` and `false`, so it cannot represent "the user did not send a filter" on its own.
 
-### 4.4. Không so sánh số với chuỗi rỗng
+### 4.4. Do Not Compare Numbers with Empty Strings
 
-Tránh biểu thức:
+Avoid the expression:
 
 ```xml
 <if test="query.statusCode != null and query.statusCode != ''">
@@ -323,13 +323,13 @@ Tránh biểu thức:
 </if>
 ```
 
-Nếu `statusCode` là số, so sánh với chuỗi rỗng đưa biểu thức vào quy tắc ép kiểu của OGNL và có thể cho kết quả bất ngờ, đặc biệt với giá trị 0.
+If `statusCode` is numeric, comparing it with an empty string triggers OGNL's type-coercion rules and can yield unexpected results, especially with the value 0.
 
-Với thuộc tính số, dùng kiểm tra số và `null`. Với thuộc tính chuỗi, dùng kiểm tra chuỗi. Giữ đúng kiểu dữ liệu giúp điều kiện rõ hơn và tránh phụ thuộc vào ép kiểu ngầm.
+For numeric properties, use numeric and `null` checks. For string properties, use string checks. Keeping types consistent makes conditions clearer and avoids relying on implicit coercion.
 
-### 4.5. Chuỗi một ký tự cần được viết cẩn thận
+### 4.5. Single-Character Strings Must Be Written Carefully
 
-Trong OGNL, một literal dùng dấu nháy đơn có đúng một ký tự có thể được hiểu là `Character`. Nếu thuộc tính Java là `String`, biểu thức sau không diễn đạt rõ một phép so sánh chuỗi:
+In OGNL, a single-quoted literal containing exactly one character can be interpreted as a `Character`. If the Java property is a `String`, the following expression does not clearly express a string comparison:
 
 ```xml
 <if test="query.status == 'A'">
@@ -337,7 +337,7 @@ Trong OGNL, một literal dùng dấu nháy đơn có đúng một ký tự có 
 </if>
 ```
 
-Cách viết rõ kiểu chuỗi là dùng dấu nháy kép cho literal OGNL:
+A clear way to express a string type is to use double quotes for the OGNL literal:
 
 ```xml
 <if test='query != null and query.status == "A"'>
@@ -345,7 +345,7 @@ Cách viết rõ kiểu chuỗi là dùng dấu nháy kép cho literal OGNL:
 </if>
 ```
 
-Hoặc giữ dấu nháy kép bao thuộc tính XML và escape literal bên trong:
+Or keep double quotes around the XML attribute and escape the inner quotes:
 
 ```xml
 <if test="query != null and query.status == &quot;A&quot;">
@@ -353,13 +353,13 @@ Hoặc giữ dấu nháy kép bao thuộc tính XML và escape literal bên tron
 </if>
 ```
 
-Cần phân biệt hai lớp cú pháp: dấu nháy của XML và dấu nháy của biểu thức OGNL.
+Distinguish the two syntax layers: XML attribute quotes and OGNL expression quotes.
 
-## 5. OGNL phối hợp với các phần tử SQL động
+## 5. How OGNL Works with Dynamic SQL Elements
 
-### `<if>`: quyết định có đưa một mảnh SQL vào hay không
+### `<if>`: Decide Whether to Include an SQL Fragment
 
-Mỗi `<if>` được đánh giá độc lập. Nhiều điều kiện đúng có thể tạo nhiều bộ lọc:
+Each `<if>` is evaluated independently. Multiple true conditions can produce multiple filters:
 
 ```xml
 <where>
@@ -372,9 +372,9 @@ Mỗi `<if>` được đánh giá độc lập. Nhiều điều kiện đúng c�
 </where>
 ```
 
-OGNL quyết định nhánh nào được giữ. `<where>` đảm nhiệm cấu trúc phần `WHERE`, tránh câu SQL chỉ có `WHERE` hoặc mở đầu bằng `WHERE AND`.
+OGNL decides which branches are kept. `<where>` manages the `WHERE` structure, avoiding SQL that has only `WHERE` or starts with `WHERE AND`.
 
-### `<choose>`: chọn một nhánh theo thứ tự
+### `<choose>`: Select One Branch in Order
 
 ```xml
 <choose>
@@ -390,11 +390,11 @@ OGNL quyết định nhánh nào được giữ. `<where>` đảm nhiệm cấu 
 </choose>
 ```
 
-`<choose>` chọn nhánh `<when>` đúng đầu tiên; không ghép tất cả các nhánh đúng. Nếu không nhánh nào đúng, nó dùng `<otherwise>` khi có khai báo.
+`<choose>` selects the first `<when>` branch whose condition is true; it does not combine all true branches. If no branch is true, it uses `<otherwise>` when declared.
 
-Ví dụ này chỉ phù hợp nếu nghiệp vụ thực sự quy định ưu tiên tìm theo ID trước SKU. Tránh dùng thứ tự nhánh để vô tình che đi tham số mâu thuẫn mà đáng ra cần bị từ chối ở tầng xác thực.
+This example is only appropriate if business logic genuinely specifies searching by ID before SKU. Avoid using branch order to accidentally mask conflicting parameters that should be rejected at the validation layer.
 
-### `<bind>`: tạo giá trị dùng lại trong ngữ cảnh
+### `<bind>`: Create a Reusable Value in the Context
 
 ```xml
 <if test="query != null
@@ -406,11 +406,11 @@ Ví dụ này chỉ phù hợp nếu nghiệp vụ thực sự quy định ưu t
 </if>
 ```
 
-Thuộc tính `value` của `<bind>` cũng là biểu thức OGNL. Giá trị `namePattern` được tính phía Java rồi đưa vào ngữ cảnh. `#{namePattern}` tiếp tục được xử lý như tham số JDBC.
+The `value` attribute of `<bind>` is also an OGNL expression. The value `namePattern` is computed on the Java side and placed into the context. `#{namePattern}` is then processed as a JDBC parameter.
 
-Các ký tự `%` và `_` trong từ khóa vẫn có ý nghĩa mẫu của `LIKE`. Nếu yêu cầu là tìm ký tự theo nghĩa đen, cần quy ước escape phù hợp với cơ sở dữ liệu; việc dùng tham số JDBC không tự loại bỏ ý nghĩa wildcard.
+Characters `%` and `_` in the keyword still carry `LIKE` pattern meaning. If the requirement is to match literal characters, an escape convention suited to the database is required; using a JDBC parameter does not strip wildcard meaning.
 
-### `<foreach>`: chọn collection rồi lặp
+### `<foreach>`: Select a Collection and Iterate
 
 ```xml
 <if test="query != null
@@ -427,15 +427,15 @@ Các ký tự `%` và `_` trong từ khóa vẫn có ý nghĩa mẫu của `LIKE
 </if>
 ```
 
-Biểu thức `collection` xác định collection cần lặp. Điều kiện bên ngoài xác định khi nào nên tạo toàn bộ mệnh đề `IN`.
+The `collection` expression identifies the collection to iterate over. The outer condition determines when the entire `IN` clause should be generated.
 
-Phải quy định ý nghĩa của danh sách rỗng. Nếu danh sách rỗng có nghĩa “không có sản phẩm nào được phép xem”, bỏ điều kiện `IN` sẽ làm truy vấn rộng hơn yêu cầu. Với quy tắc đó, có thể trả danh sách rỗng từ service hoặc tạo nhánh SQL luôn sai một cách chủ định.
+You must define the meaning of an empty list. If an empty list means "no products are allowed to be viewed", omitting the `IN` condition will make the query broader than required. Under that rule, you can return an empty list from the service or deliberately generate an always-false SQL branch.
 
-## 6. Ví dụ hoàn chỉnh: bộ lọc tìm kiếm sản phẩm
+## 6. Complete Example: Product Search Filters
 
-### Tham số Java
+### Java Parameters
 
-Giả sử `ProductSearch` là JavaBean có getter và setter cho các trường sau:
+Suppose `ProductSearch` is a JavaBean with getters and setters for the following fields:
 
 ```java
 public class ProductSearch {
@@ -445,11 +445,11 @@ public class ProductSearch {
     private Boolean active;
     private List<Long> categoryIds;
 
-    // Getter và setter thông thường cho từng trường.
+    // Standard getters and setters for each field.
 }
 ```
 
-Mapper đặt tên tham số rõ ràng:
+The Mapper declares parameter names explicitly:
 
 ```java
 public interface ProductMapper {
@@ -457,7 +457,7 @@ public interface ProductMapper {
 }
 ```
 
-Ví dụ dùng `BigDecimal` cho giá để phù hợp dữ liệu thập phân, `Boolean` để biểu diễn bộ lọc có thể vắng mặt và `List<Long>` cho tập danh mục.
+The example uses `BigDecimal` for prices to fit decimal data, `Boolean` to represent an optional filter, and `List<Long>` for the category set.
 
 ### Mapper XML
 
@@ -511,7 +511,7 @@ Ví dụ dùng `BigDecimal` cho giá để phù hợp dữ liệu thập phân, 
 </mapper>
 ```
 
-`Product` có các thuộc tính phù hợp với các cột được chọn. Với tham số:
+`Product` has properties matching the selected columns. With parameters:
 
 ```text
 keyword = "  mouse  "
@@ -521,7 +521,7 @@ active = false
 categoryIds = [10, 20]
 ```
 
-Câu SQL có dạng:
+The SQL statement takes the form:
 
 ```sql
 SELECT id, name, price, active
@@ -533,49 +533,49 @@ WHERE name LIKE ?
 ORDER BY id
 ```
 
-Giá trị tham số tương ứng là:
+The corresponding bound parameter values are:
 
 ```text
 ["%mouse%", 0, false, 10, 20]
 ```
 
-Ví dụ cho thấy ba điểm quan trọng:
+The example highlights three key points:
 
-- Giá 0 vẫn tạo điều kiện vì kiểm tra `null`, không kiểm tra số theo kiểu đúng/sai.
-- `active=false` vẫn tạo điều kiện vì `false` là một bộ lọc có chủ định.
-- Chuỗi tìm kiếm được chuẩn hóa khi tạo `namePattern`, không chỉ được kiểm tra bằng `trim()`.
+- Price 0 still produces a condition because it checks for `null`, not numeric truthiness.
+- `active=false` still produces a condition because `false` is an intentional filter.
+- The search string is normalized when building `namePattern`, not merely checked with `trim()`.
 
-Nếu mọi bộ lọc đều vắng mặt, ví dụ này tạo truy vấn không có `WHERE`. Chỉ dùng hành vi đó khi phù hợp nghiệp vụ. Với dữ liệu lớn, cần thêm chính sách phân trang và giới hạn truy vấn phù hợp, thay vì để mapper tìm kiếm mặc nhiên đọc toàn bảng.
+If all filters are absent, this example produces a query without `WHERE`. Only use that behavior when business logic permits it. With large datasets, add appropriate pagination and query limit policies rather than letting a search mapper scan the full table by default.
 
-## 7. Phân biệt `test`, `#{...}` và `${...}`
+## 7. Distinguishing `test`, `#{...}`, and `${...}`
 
-Ba cú pháp này xuất hiện gần nhau nhưng đảm nhiệm các việc khác nhau:
+These three syntaxes appear close together but perform different jobs:
 
-| Cú pháp | Vai trò | Ví dụ |
+| Syntax | Role | Example |
 | --- | --- | --- |
-| `test="..."` | Đánh giá biểu thức để chọn mảnh SQL | `test="query.active != null"` |
-| `#{...}` | Khai báo tham số giá trị được gán qua JDBC | `active = #{query.active}` |
-| `${...}` | Đánh giá và chèn kết quả dạng văn bản trực tiếp vào SQL | `ORDER BY ${columnName}` |
+| `test="..."` | Evaluate an expression to select an SQL fragment | `test="query.active != null"` |
+| `#{...}` | Declare a value parameter bound via JDBC | `active = #{query.active}` |
+| `${...}` | Evaluate and insert the result as raw text directly into SQL | `ORDER BY ${columnName}` |
 
-Không nên coi `#{...}` là vị trí viết tùy ý một biểu thức OGNL. Chẳng hạn, nếu cần biến đổi từ khóa, hãy tạo giá trị bằng Java hoặc `<bind>`, rồi tham chiếu giá trị đó trong `#{...}`.
+Do not treat `#{...}` as a place to write arbitrary OGNL expressions. For example, if you need to transform a keyword, compute the value in Java or via `<bind>`, then reference that value inside `#{...}`.
 
-### Tham số giá trị không thay cho tên cột
+### Value Parameters Do Not Substitute for Column Names
 
 ```xml
 ORDER BY #{sortColumn}
 ```
 
-Câu trên không phải cách chọn tên cột động. Placeholder JDBC biểu diễn một giá trị, không biến giá trị đó thành định danh SQL.
+The line above is not a way to dynamically choose a column name. A JDBC placeholder represents a value; it does not turn that value into an SQL identifier.
 
-Cũng không nên chuyển thẳng sang:
+Nor should you switch directly to:
 
 ```xml
 ORDER BY ${sortColumn}
 ```
 
-nếu `sortColumn` đến trực tiếp từ request. Chèn văn bản không được bảo vệ bằng cơ chế bind tham số và có thể tạo SQL injection.
+if `sortColumn` comes directly from a request. Text substitution is not protected by parameter binding and can introduce SQL injection.
 
-Một cách kiểm soát tên cột là chọn giữa các mảnh SQL cố định:
+One way to control column names is to choose among fixed SQL fragments:
 
 ```xml
 ORDER BY
@@ -592,29 +592,29 @@ ORDER BY
 </choose>
 ```
 
-Ví dụ giả định Mapper có tham số `@Param("sortBy") String sortBy`. OGNL chỉ chọn nhánh; tên cột trong mỗi nhánh do người viết mapper kiểm soát. Nếu cho phép chiều sắp xếp động, cũng cần lựa chọn `ASC` hoặc `DESC` từ các giá trị được chấp nhận.
+The example assumes the Mapper has a parameter `@Param("sortBy") String sortBy`. OGNL only picks the branch; the column name in each branch is controlled by the mapper author. If dynamic sort direction is allowed, `ASC` or `DESC` must likewise be selected from accepted values.
 
-### Biểu thức phải do ứng dụng kiểm soát
+### Expressions Must Be Controlled by the Application
 
-Giá trị request như `query.keyword` là dữ liệu được đưa vào một biểu thức đã viết sẵn. Không lấy một chuỗi do người dùng cung cấp rồi cho thực thi như biểu thức OGNL hoặc nội dung mapper.
+Request values such as `query.keyword` are data fed into a pre-written expression. Never take a user-supplied string and execute it as an OGNL expression or mapper content.
 
-Quy tắc này giữ ranh giới rõ ràng giữa code biểu thức, dữ liệu tham số và văn bản SQL.
+This rule keeps a clear boundary between expression code, parameter data, and SQL text.
 
-## 8. Giữ biểu thức nhỏ và có thể dự đoán
+## 8. Keep Expressions Small and Predictable
 
-OGNL cho phép gọi phương thức. Tuy nhiên, getter và phương thức được gọi trong mapper nên trả về dữ liệu đã có, với hành vi đơn giản và không tạo tác dụng phụ.
+OGNL allows method calls. However, getters and methods called in a mapper should return existing data with simple behavior and no side effects.
 
-Tránh đưa những việc sau vào biểu thức:
+Avoid putting the following inside expressions:
 
-- Gọi dịch vụ ngoài hoặc truy cập cơ sở dữ liệu.
-- Thay đổi trạng thái của đối tượng tham số.
-- Tính toán nghiệp vụ phức tạp.
-- Kiểm tra quyền truy cập bằng chuỗi điều kiện dài khó quan sát.
-- Phụ thuộc vào giá trị có thể thay đổi sau mỗi lần gọi getter.
+- External service calls or database access.
+- Mutating the state of parameter objects.
+- Complex business calculations.
+- Access-control checks implemented via long, hard-to-observe condition chains.
+- Relying on values that may change across getter invocations.
 
-Một biểu thức có thể được đánh giá ở nhiều vị trí trong script. Không nên coi số lần getter được gọi là một phần của hợp đồng nghiệp vụ.
+An expression may be evaluated in multiple places within a script. Do not treat the number of times a getter is called as part of the business contract.
 
-Nếu điều kiện trở nên khó đọc:
+If a condition becomes hard to read:
 
 ```text
 query != null
@@ -623,50 +623,50 @@ and query.customer.level != null
 and query.customer.level.code ...
 ```
 
-hãy cân nhắc chuẩn bị một tham số tìm kiếm đơn giản hơn ở Java, chẳng hạn `customerLevelCode`, hoặc tính trước một lựa chọn truy vấn đã được xác thực.
+consider preparing a simpler search parameter in Java, such as `customerLevelCode`, or pre-computing a validated query option.
 
-Những quy tắc như `minPrice <= maxPrice`, giới hạn số ID và quyền sử dụng một chế độ tìm kiếm thường dễ xử lý ở service hoặc tầng xác thực đầu vào hơn. Mapper nhận dữ liệu đã hợp lệ rồi quyết định cách ghép SQL.
+Rules such as `minPrice <= maxPrice`, ID count limits, and permission to use a search mode are usually easier to handle in the service or input validation layer. The Mapper receives valid data and decides how to assemble the SQL.
 
-Điều kiện bắt buộc về phạm vi dữ liệu, chẳng hạn `tenant_id` hoặc `shop_id`, không nên bị đặt trong một `<if>` khiến nó biến mất khi tham số thiếu. Hãy xác thực tham số bắt buộc và giữ điều kiện phạm vi bắt buộc trong câu SQL.
+Mandatory data-scope conditions, such as `tenant_id` or `shop_id`, should not be placed inside an `<if>` that lets them disappear when a parameter is missing. Validate mandatory parameters and keep mandatory scope conditions in the SQL statement.
 
-## 9. Chẩn đoán lỗi theo từng lớp
+## 9. Diagnosing Errors Layer by Layer
 
-Một câu SQL động đi qua nhiều lớp, nên cần xác định lỗi xảy ra ở đâu:
+A dynamic SQL statement passes through multiple layers, so pinpoint where an error occurs:
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to Check |
 | --- | --- |
-| Mapper XML không được nạp | Kiểm tra XML hợp lệ, dấu nháy và escape ký tự đặc biệt. |
-| Báo lỗi đánh giá biểu thức | Kiểm tra cú pháp OGNL, tên tham số và đường dẫn thuộc tính. |
-| Báo không tìm thấy tham số | Đối chiếu `@Param` với tên đang dùng trong XML. |
-| Truy cập thuộc tính trên đối tượng `null` | Bổ sung kiểm tra cha trước con theo thứ tự ngắn mạch. |
-| Bộ lọc biến mất với 0 hoặc `false` | Đổi điều kiện đúng/sai ngầm thành kiểm tra `!= null` đúng kiểu. |
-| So sánh trạng thái một ký tự có hành vi lạ | Kiểm tra `Character` và `String`, cách dùng dấu nháy literal. |
-| SQL có `WHERE AND`, dấu phẩy thừa hoặc `IN ()` | Kiểm tra cấu trúc `where`, `trim`, `set`, `foreach` và nhánh rỗng. |
-| SQL hợp lệ nhưng trả sai dữ liệu | Kiểm tra ý nghĩa điều kiện SQL, giá trị được bind và quy tắc nghiệp vụ. |
+| Mapper XML fails to load | Check valid XML, quotes, and escaping of special characters. |
+| Expression evaluation error | Check OGNL syntax, parameter names, and property paths. |
+| Parameter not found error | Cross-check `@Param` against names used in XML. |
+| Property access on `null` object | Add parent-before-child checks in short-circuit order. |
+| Filter disappears for 0 or `false` | Change implicit truthy condition to a properly typed `!= null` check. |
+| Single-character status comparison behaves oddly | Check `Character` vs. `String` and literal quoting. |
+| SQL contains `WHERE AND`, trailing commas, or `IN ()` | Check `where`, `trim`, `set`, `foreach` structure, and empty branches. |
+| Valid SQL returns wrong data | Check SQL condition semantics, bound values, and business rules. |
 
-Khi quan sát, hãy xem đồng thời:
+When inspecting, examine all four together:
 
-1. Tham số Java thực tế và kiểu của từng giá trị.
-2. Các nhánh OGNL được kỳ vọng là đúng hoặc sai.
-3. SQL được tạo ra.
-4. Danh sách tham số JDBC được bind.
+1. Actual Java parameters and the type of each value.
+2. OGNL branches expected to be true or false.
+3. Generated SQL.
+4. List of bound JDBC parameters.
 
-Nếu SQL chưa được tạo do OGNL lỗi, sửa câu truy vấn trong công cụ cơ sở dữ liệu không giải quyết được nguyên nhân. Ngược lại, một biểu thức OGNL hợp lệ không đảm bảo SQL tạo ra đúng cú pháp hoặc đúng nghiệp vụ.
+If SQL was not generated because OGNL failed, fixing the query in a database tool will not resolve the root cause. Conversely, a valid OGNL expression does not guarantee that the generated SQL is syntactically valid or meets business requirements.
 
-## 10. Các tình huống cần kiểm chứng
+## 10. Scenarios to Verify
 
-Một mapper có bộ lọc tùy chọn nên được kiểm chứng theo những trạng thái có ý nghĩa, thay vì chỉ một trường hợp “có đủ dữ liệu”:
+A mapper with optional filters should be verified across meaningful states rather than only a "full data" case:
 
-| Nhóm tham số | Trạng thái nên bao phủ |
+| Parameter Group | States to Cover |
 | --- | --- |
-| Đối tượng tìm kiếm | Có giá trị, `null` nếu hợp đồng cho phép. |
-| Chuỗi | `null`, rỗng, chỉ có khoảng trắng, có nội dung. |
-| Số | `null`, 0, số dương, giá trị bị cấm theo nghiệp vụ. |
+| Search object | Present, `null` if the contract permits. |
+| String | `null`, empty, whitespace-only, non-empty content. |
+| Number | `null`, 0, positive number, business-disallowed values. |
 | Boolean | `null`, `false`, `true`. |
-| Danh sách | `null`, rỗng, một phần tử, nhiều phần tử. |
-| Thuộc tính lồng nhau | Cha vắng mặt, con vắng mặt, đủ dữ liệu. |
-| Nhiều bộ lọc | Từng bộ lọc riêng và các tổ hợp thực sự có ý nghĩa. |
+| List | `null`, empty, single element, multiple elements. |
+| Nested property | Parent absent, child absent, full data. |
+| Multiple filters | Each filter individually and genuinely meaningful combinations. |
 
-Việc kiểm chứng cần xác nhận cả SQL được tạo, tham số bind và kết quả dữ liệu. Với một bộ lọc `active=false`, chẳng hạn, chỉ kiểm tra “không có exception” sẽ không phát hiện việc điều kiện đã bị bỏ.
+Verification should confirm the generated SQL, bound parameters, and resulting data. For an `active=false` filter, for instance, merely checking "no exception thrown" will not catch that the condition was dropped.
 
-OGNL là cầu nối giữa hình dạng tham số Java và cấu trúc SQL động. Khi tên tham số rõ ràng, biểu thức đúng kiểu, điều kiện ngắn và giá trị được bind bằng `#{...}`, người đọc mapper có thể dự đoán chính xác vì sao một mảnh SQL xuất hiện và dữ liệu nào được gửi đến cơ sở dữ liệu.
+OGNL bridges the shape of Java parameters and the structure of dynamic SQL. When parameter names are clear, expressions are properly typed, conditions are short, and values are bound with `#{...}`, anyone reading the mapper can accurately predict why an SQL fragment appears and what data is sent to the database.

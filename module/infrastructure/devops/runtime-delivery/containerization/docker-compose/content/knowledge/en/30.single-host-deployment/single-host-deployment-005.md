@@ -1,100 +1,100 @@
-# Cập nhật image cùng cấu hình và hiểu container nào có thể bị tái tạo bằng Docker Compose
+# Updating Images and Configurations and Understanding Which Containers May Be Recreated with Docker Compose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi triển khai một ứng dụng nhiều container trên **một host**, phiên bản ứng dụng thay đổi không chỉ vì image được build hoặc pull mới. Cấu hình container cũng có thể đổi: biến môi trường, lệnh chạy, port binding, mount, healthcheck, network hoặc secrets. Docker Compose cần đối chiếu **mô hình mong muốn** với các container đang tồn tại để quyết định service nào cần được tạo mới, container nào cần được **recreate**, và service nào có thể giữ nguyên.
+When deploying a multi-container application on a **single host**, application versions change not only when images are newly built or pulled. Container configuration can also change: environment variables, commands, port bindings, mounts, healthchecks, networks, or secrets. Docker Compose must reconcile the **desired model** against existing containers to decide which services need to be created, which containers need to be **recreated**, and which services can remain untouched.
 
-Trong chương **Triển khai trên một host** của module `DEVOPS_DOCKER_COMPOSE`, bài này tập trung đúng một thao tác vận hành quan trọng: **cập nhật image cùng cấu hình, quan sát container được thay thế ra sao và giữ dữ liệu/dependency an toàn**.
+Within the **Single-Host Deployment** chapter of the `DEVOPS_DOCKER_COMPOSE` module, this lesson focuses on one critical operational task: **updating images alongside configurations, observing how containers are replaced, and keeping data and dependencies safe**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **image reference/tag**, **image ID/digest**, **mô hình service hiệu lực** và **container instance**.
-2. Hiểu lệnh `docker compose pull` hoặc `build` chỉ chuẩn bị image, còn `docker compose up -d` mới đối chiếu mô hình và có thể tái tạo container đang chạy.
-3. Nhận biết khi đổi image, biến môi trường, healthcheck, ports, mounts, command hoặc network, những service nào **có thể** bị recreate, và khi nào thay đổi trong file bind mount không tự kích hoạt việc này.
-4. Phân biệt `docker compose restart` với `docker compose up -d`, `--force-recreate`, `--no-recreate`, `--no-deps` và `--no-build`.
-5. Tự dựng lab một host gồm Nginx gateway, Python API và Redis có named volume, healthcheck, network và one-shot smoke test.
-6. Thực hiện bốn kịch bản: **chỉ đổi cấu hình**, **chỉ đổi image**, **đổi cả hai trong một lần cập nhật**, và **quay lại phiên bản trước**.
-7. Chụp `container ID`, `image ID`, cấu hình hiệu lực và kết quả request trước/sau để **chứng minh** container nào đã bị recreate — không chỉ đoán từ lệnh vừa chạy.
-8. Phân tích tác động của `depends_on`, healthcheck, IP container thay đổi, reverse proxy, restart policy, graceful shutdown và downtime trên một host.
-9. Bảo vệ named volume/data, runtime secrets và khả năng rollback; không dùng `down -v`, `prune` hoặc tag có thể bị ghi đè như một thao tác phát hành mặc định.
-10. Thiết kế checklist deploy có preflight, image approval, configuration review, quan sát, smoke test, xử lý thất bại và thu thập bằng chứng.
+1. Explain the differences between **image reference/tag**, **image ID/digest**, **effective service model**, and **container instance**.
+2. Understand that `docker compose pull` or `build` only prepares images, whereas `docker compose up -d` reconciles the model and can recreate running containers.
+3. Recognize when changing images, environment variables, healthchecks, ports, mounts, commands, or networks **may** recreate which services, and when editing bind-mounted file contents does not trigger recreation automatically.
+4. Distinguish `docker compose restart` from `docker compose up -d`, `--force-recreate`, `--no-recreate`, `--no-deps`, and `--no-build`.
+5. Build a single-host lab with an Nginx gateway, Python API, and Redis featuring a named volume, healthchecks, a network, and a one-shot smoke test.
+6. Execute four scenarios: **config-only change**, **image-only change**, **changing both in a single update**, and **rolling back to the previous version**.
+7. Capture `container ID`, `image ID`, effective config, and request responses before/after to **prove** which container was recreated—rather than guessing from the command run.
+8. Analyze the impacts of `depends_on`, healthchecks, changing container IPs, reverse proxies, restart policies, graceful shutdown, and single-host downtime.
+9. Protect named volumes/data, runtime secrets, and rollback capability; never use `down -v`, `prune`, or mutable tags as default release operations.
+10. Design a deployment checklist covering preflight, image approval, configuration review, observation, smoke tests, failure handling, and evidence capture.
 
-> Phạm vi: Docker Compose v2, một Docker Engine với Linux containers. Lab chạy HTTP trên loopback để học cách Compose recreate; các image được build tại host để không cần registry riêng. Đối với staging/production phải dùng artifact đã được build/publish, version/digest được duyệt, TLS/auth, secrets, backup và change control phù hợp. **Không có lệnh `up -d` nào trong bài được xem là bảo đảm zero-downtime.**
+> Scope: Docker Compose v2, one Docker Engine with Linux containers. The lab uses loopback HTTP to study Compose recreation mechanics; images are built on the host so no private registry is needed. Staging/production must use CI-built/published artifacts, approved versions/digests, TLS/auth, secrets, backups, and proper change control. **No `up -d` command in this lesson should be viewed as guaranteeing zero downtime.**
 
-## 1. Bốn đối tượng dễ bị nhầm khi cập nhật
+## 1. Four Concepts Easily Confused During Updates
 
-Trước khi bàn về recreate, cần tách bốn khái niệm:
+Before discussing recreation, separate four concepts:
 
-| Đối tượng | Ví dụ trong lab | Ý nghĩa |
+| Concept | Example in Lab | Meaning |
 |---|---|---|
-| **Image reference** | `rollout-api:v1`, `rollout-api:v2` | Tên/tag được Compose dùng để tìm image. Tag có thể bị gán lại cho nội dung khác. |
-| **Image ID/digest** | `sha256:...` | Định danh nội dung image theo phạm vi thích hợp; ID của image local và registry manifest digest không phải lúc nào đồng nhất. |
-| **Service configuration** | `services.api.environment.APP_MESSAGE`, `healthcheck`, `networks` | Mô hình container mà Compose định tạo, sau nội suy và merge. |
-| **Container instance** | `rollout-lab-api-1` và container ID cụ thể | Một thực thể runtime có ID, thời điểm tạo, PID, network attachment và mount. |
+| **Image reference** | `rollout-api:v1`, `rollout-api:v2` | Name/tag Compose uses to locate an image. A tag can be reassigned to different contents. |
+| **Image ID/digest** | `sha256:...` | Content identifier for an image in its respective scope; local image IDs and registry manifest digests are not always identical. |
+| **Service configuration** | `services.api.environment.APP_MESSAGE`, `healthcheck`, `networks` | Container specification Compose intends to create, after interpolation and merging. |
+| **Container instance** | `rollout-lab-api-1` and specific container ID | A runtime instance with an ID, creation timestamp, PID, network attachments, and mounts. |
 
-Một image có thể được nhiều container cùng sử dụng. Một service Compose có thể được biểu diễn bởi một hoặc nhiều container, tùy cách chạy/scale. Đối với lab, mỗi service thường có **một container** để so sánh dễ hơn.
+One image can be used by multiple containers. A Compose service may be represented by one or more containers depending on scaling. In this lab, each service runs **one container** to make comparisons straightforward.
 
-### Image mới chưa đồng nghĩa container mới
+### A New Image Does Not Equal a New Container
 
 ~~~mermaid
 flowchart LR
-    Source["Mã nguồn / registry"] --> Prep["docker build hoặc docker pull"]
-    Prep --> LocalImage["Image đã sẵn trên daemon"]
+    Source["Source code / registry"] --> Prep["docker build or docker pull"]
+    Prep --> LocalImage["Image ready on daemon"]
     LocalImage --> Up["docker compose up -d"]
-    Desired["Compose model hiệu lực<br/>image + environment + ..."] --> Up
-    Old["Container hiện tại"] --> Compare{"Compose đối chiếu"}
+    Desired["Effective Compose model<br/>image + environment + ..."] --> Up
+    Old["Existing container"] --> Compare{"Compose compares"}
     Up --> Compare
-    Compare -->|Không đổi cần thiết| Keep["Giữ container cũ"]
-    Compare -->|Image/config thay đổi| New["Stop & recreate<br/>container liên quan"]
+    Compare -->|No change needed| Keep["Keep old container"]
+    Compare -->|Image/config changed| New["Stop & recreate<br/>affected containers"]
     New --> Validate["Healthcheck + smoke"]
     Keep --> Validate
 ~~~
 
-- `docker build` tạo/cập nhật image trong daemon hoặc builder; nó **không** tự thay process đang chạy từ image cũ.
-- `docker compose pull` tải image từ registry; nó **không** tự recreate container hiện hữu.
-- `docker compose up -d` tạo container còn thiếu và có thể **dừng/tái tạo** những container đã tồn tại khi cấu hình service hoặc image cần cập nhật.
-- `docker compose restart api` chỉ khởi động lại container hiện có theo chính sách lệnh, **không áp dụng image/config mới trong Compose file**. Container ID thường giữ nguyên; `StartedAt` thay đổi.
-- `docker compose down` dừng và xóa container/network project, không phải phương pháp phát hành bản mới với downtime tối thiểu.
+- `docker build` creates/updates an image in the daemon or builder; it does **not** replace running processes using the old image.
+- `docker compose pull` downloads images from the registry; it does **not** automatically recreate existing containers.
+- `docker compose up -d` creates missing containers and can **stop/recreate** existing containers when service configs or images require updates.
+- `docker compose restart api` only restarts the existing container per command semantics, **applying neither new images nor new Compose configs**. The container ID usually stays the same while `StartedAt` changes.
+- `docker compose down` stops and removes project containers/networks; it is not a minimal-downtime release method.
 
-**Điểm cốt lõi:** Thay tag trong file, pull image, hay sửa file env chỉ mới thay **đầu vào**. Phải có thao tác đối chiếu/recreate phù hợp, sau đó kiểm chứng thực tế bằng ID và request.
+**Key point:** Changing a tag in a file, pulling an image, or editing an env file only changes the **inputs**. A proper reconciliation/recreation step is needed, followed by real verification using IDs and requests.
 
-## 2. Compose quyết định recreate dựa trên điều gì?
+## 2. What Does Compose Use to Decide on Recreation?
 
-Khi gọi `docker compose up` cho một service đã tồn tại, Compose so sánh mô hình service mong muốn với dấu vết cấu hình/image của container hiện tại. Nó có thể tạo container mới nếu có thay đổi mà phải áp dụng ở bước **container create**.
+When `docker compose up` runs for an existing service, Compose compares the desired service model against the recorded configuration/image fingerprint of the current container. It creates a new container if a change must be applied at **container create** time.
 
-Các thay đổi thường ảnh hưởng:
+Changes that commonly trigger this:
 
-- `image`: đổi image reference, hoặc image cục bộ được cập nhật sau pull/build khiến image ID cần chạy khác.
-- `environment` và `env_file`: giá trị runtime khác, dù source code không đổi.
-- `command`, `entrypoint`, `user`, `working_dir`, healthcheck, restart policy và nhiều thuộc tính container.
-- `ports`: thêm/bớt host binding, đổi port/IP host.
-- `volumes` và `mounts`: đổi nguồn hoặc target của mount, quyền read-only hoặc kiểu mount theo mô hình.
-- `networks`: thay network attachment, aliases hoặc cấu hình liên quan.
-- `secrets`/`configs` grant hoặc cấu hình mount theo mô hình.
+- `image`: changing the image reference, or updating the local image via pull/build so the target image ID differs.
+- `environment` and `env_file`: different runtime values, even when source code is unchanged.
+- `command`, `entrypoint`, `user`, `working_dir`, healthchecks, restart policies, and many other container properties.
+- `ports`: adding/removing host bindings, changing host ports or IPs.
+- `volumes` and `mounts`: changing mount sources or targets, read-only flags, or mount types in the model.
+- `networks`: changing network attachments, aliases, or related configs.
+- `secrets`/`configs`: grants or mount configurations in the model.
 
-**Không nên tuyệt đối hóa danh sách này như một hợp đồng recreate cho mọi version.** Compose implementation có quy tắc chuẩn hóa/merge, version và một số flag ảnh hưởng kế hoạch. Đặc biệt, thay **nội dung** của file được bind mount mà không đổi đường dẫn/field YAML thường **không** tự khiến Compose coi model đổi; daemon chỉ thấy file mới trong mount và ứng dụng có thể cần reload.
+**Do not treat this list as an absolute recreation contract across all versions.** Compose implementations have normalization/merge rules, version nuances, and flags affecting the plan. In particular, editing the **contents** of a bind-mounted file without changing the path or YAML fields usually does **not** cause Compose to treat the model as changed; the daemon sees the updated file inside the mount, and the app itself may require a reload.
 
-### Bảng quyết định ban đầu
+### Initial Decision Table
 
-| Thay đổi | Service thường bị ảnh hưởng | Cách áp dụng đúng | Điều cần kiểm chứng |
+| Change | Typically Affected Service | Correct Way to Apply | What to Verify |
 |---|---|---|---|
-| `API_IMAGE=v1` → `v2` | API | Image tồn tại/pull rồi `up -d` | API container ID và `.Image` có đổi không? |
-| `APP_MESSAGE=hello` → `welcome` | API | `up -d` để tạo container với env mới | `/api/info` và container ID. |
-| Cùng lúc đổi `API_IMAGE` và `APP_MESSAGE` | API | Một `up -d` với config đích duy nhất | Một lần đối chiếu; smoke theo version/config mới. |
-| `WEB_PORT=8080` → `8081` | Gateway | `up -d` với cấu hình port mới | Gateway có recreate? Host mapping thật là gì? |
-| Nginx config **nội dung** trong cùng bind mount path đổi | Nginx process | `nginx -t` + reload/restart có kiểm soát | Compose có thể giữ nguyên container ID. |
-| Redis image/command/mount đổi | Redis; có thể kéo theo dependency theo cấu hình/flag | `up` và kiểm tra availability | Redis có recreate? Volume và dữ liệu còn không? |
-| Mã API được `COPY` trong image nhưng source host đổi | Chưa có image mới | Build image mới rồi `up` | Image ID/binary có đổi, API đang chạy đúng bản không? |
-| Chỉ thay comment, thứ tự YAML tương đương | Thường không cần service recreate | `config` để xem model chuẩn hóa | Không suy ra recreate chỉ từ timestamp file. |
-| `restart api` sau khi sửa env file | Container API cũ | **Không đủ**; dùng `up` | Env process thường vẫn là giá trị cũ. |
-| `up --force-recreate api` không đổi cấu hình | API | Cố ý tạo container mới | ID đổi dù image/config tương đương. |
-| `up --no-recreate` khi cần đổi image | Không áp dụng thay đổi đã cần recreate | Không dùng để phát hành bản mới | Có thể vẫn đang chạy image/config cũ. |
+| `API_IMAGE=v1` → `v2` | API | Ensure image exists/pulled, then `up -d` | Did the API container ID and `.Image` change? |
+| `APP_MESSAGE=hello` → `welcome` | API | `up -d` to recreate with new env | `/api/info` and container ID. |
+| Change both `API_IMAGE` and `APP_MESSAGE` together | API | Single `up -d` with single target config | Single reconciliation; smoke test matches new version/config. |
+| `WEB_PORT=8080` → `8081` | Gateway | `up -d` with new port config | Did gateway recreate? What is the actual host mapping? |
+| Nginx config **contents** changed at same bind path | Nginx process | `nginx -t` + controlled reload/restart | Compose may keep the same container ID. |
+| Redis image/command/mount changed | Redis; may affect dependents per config/flags | `up` and verify availability | Did Redis recreate? Are volume and data intact? |
+| API code `COPY`ed into image changed on host | No new image yet | Build new image, then `up` | Did Image ID/binary change, is API running the right build? |
+| Only comments or equivalent YAML ordering changed | Usually no recreation needed | `config` to inspect normalized model | Do not infer recreation solely from file timestamps. |
+| `restart api` after editing env file | Old API container | **Insufficient**; use `up` | Process env usually still holds old values. |
+| `up --force-recreate api` with unchanged config | API | Intentionally creates a new container | ID changes even though image/config are equivalent. |
+| `up --no-recreate` when image must change | Skips applying changes requiring recreation | Do not use to roll out new releases | May still be running old image/config. |
 
-Một thay đổi có thể tác động **một service, vài service hoặc tất cả**. Ví dụ chạy `pull` hàng loạt với tag không pin có thể cập nhật image Redis và gateway cùng lúc với API; lần `up` sau đó có thể recreate nhiều container hơn bạn dự định.
+A change can impact **one service, several services, or all services**. For instance, running a bulk `pull` with unpinned tags can update Redis and gateway images alongside the API; the subsequent `up` may recreate more containers than you intended.
 
-## 3. Sơ đồ lab một host
+## 3. Single-Host Lab Diagram
 
-Bài dùng ba service liên tục và một service test tạm:
+The lesson uses three persistent services and one temporary test service:
 
 ~~~mermaid
 flowchart LR
@@ -102,23 +102,23 @@ flowchart LR
     GW["gateway:80<br/>Nginx"]
     API["api:8000<br/>Python v1/v2"]
     Redis["redis:6379<br/>Redis + named volume"]
-    Smoke["smoke<br/>profile tests"]
+    Smoke["smoke<br/>tests profile"]
     Host -->|"published host port"| GW
     GW -->|"/api/*"| API
     API -->|"GET/INCR"| Redis
-    Smoke -->|"HTTP qua gateway"| GW
+    Smoke -->|"HTTP via gateway"| GW
 ~~~
 
-**Mục tiêu kiến trúc và đo lường:**
+**Architecture and measurement goals:**
 
-- Chỉ `gateway` publish host port, mặc định `127.0.0.1:8080`; `api`/`redis` trao đổi qua network Compose `backend`.
-- API lấy `APP_MESSAGE` từ environment **khi container được tạo**. `APP_VERSION` nằm trong image, được set khi build `v1` hoặc `v2`.
-- Redis lưu counter trong named volume `redis_data`. Khi **API** bị recreate, Redis và volume không cần bị thay.
-- Gateway có **dynamic name resolution** qua Docker embedded DNS để tránh phụ thuộc vào IP API đã phân giải một lần trước khi recreate. Đây là lựa chọn riêng của lab; một Nginx config dùng static upstream có thể cần reload sau khi API đổi IP.
-- `smoke` chạy một lần, phụ thuộc gateway healthy và xác nhận version/config API. Nó không cần nhận Docker socket hoặc credential registry.
-- Chúng ta sẽ chụp **container ID trước/sau** từng lần `up`. Việc ID không đổi có ý nghĩa với một service đang tồn tại; không đồng nghĩa service luôn khỏe hoặc không có request gián đoạn.
+- Only `gateway` publishes a host port, defaulting to `127.0.0.1:8080`; `api` and `redis` talk on the Compose `backend` network.
+- API reads `APP_MESSAGE` from the environment **when the container is created**. `APP_VERSION` is baked into the image when building `v1` or `v2`.
+- Redis stores the counter in named volume `redis_data`. When the **API** is recreated, Redis and its volume do not need replacement.
+- Gateway uses **dynamic name resolution** via Docker embedded DNS to avoid holding an API IP resolved once before recreation. This is an explicit lab choice; Nginx configs with static upstreams may need reloading after API IP changes.
+- `smoke` runs once, depends on a healthy gateway, and validates API version/config. It needs neither the Docker socket nor registry credentials.
+- We will capture **container IDs before/after** every `up`. An unchanged ID is meaningful for an existing service, though it does not prove the service stayed healthy or suffered zero dropped requests.
 
-## 4. Chuẩn bị file và thư mục
+## 4. Preparing Files and Directories
 
 ~~~text
 compose-single-host-rollout/
@@ -141,7 +141,7 @@ compose-single-host-rollout/
     └── smoke.py
 ~~~
 
-Các file `.env.*` trong lab chỉ chứa biến **không nhạy cảm**. Không đặt DB password, registry PAT, SSH key hay token production vào file mẫu rồi commit.
+The `.env.*` files in this lab contain only **non-sensitive** variables. Never put DB passwords, registry PATs, SSH keys, or production tokens into sample files and commit them.
 
 `.gitignore`:
 
@@ -154,7 +154,7 @@ __pycache__/
 *.pyc
 ~~~
 
-Vì lệnh build dùng **`./api` làm build context**, file `.dockerignore` cần đặt trong chính thư mục đó. Nội dung `api/.dockerignore`:
+Because the build command uses **`./api` as the build context**, `.dockerignore` must sit inside that directory. Contents of `api/.dockerignore`:
 
 ~~~dockerignore
 __pycache__/
@@ -164,11 +164,11 @@ __pycache__/
 secrets/
 ~~~
 
-File này hạn chế đưa dữ liệu không cần thiết vào build context; nó **không mã hóa hay thu hồi** credential đã bị commit hoặc đưa vào một image layer trước đó. Không để secret thật trong thư mục nguồn build.
+This file limits unwanted files from entering the build context; it **does not encrypt or revoke** credentials already committed or baked into an earlier image layer. Keep real secrets out of the build source directory.
 
-## 5. API Python: version nằm trong image, message nằm trong cấu hình runtime
+## 5. Python API: Version Baked in Image, Message in Runtime Config
 
-Đây là điểm chủ ý để phân biệt hai loại cập nhật.
+This separation is intentional to distinguish the two update types.
 
 ### 5.1. `api/requirements.txt`
 
@@ -176,7 +176,7 @@ File này hạn chế đưa dữ liệu không cần thiết vào build context;
 redis==5.2.1
 ~~~
 
-Dùng driver Redis để API kiểm tra readiness và đọc/ghi counter. Pin một package trực tiếp chưa phải dependency lock đầy đủ; production cần lockfile/hashes hoặc quy trình quản lý dependency được phê duyệt.
+Uses the Redis driver so the API can check readiness and read/write the counter. Pinning a direct package is not a complete dependency lock; production needs lockfiles/hashes or an approved dependency management process.
 
 ### 5.2. `api/Dockerfile`
 
@@ -196,15 +196,15 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 COPY server.py /app/server.py
 
-# Port nội bộ, không phải host publish port.
+# Internal port, not a host published port.
 EXPOSE 8000
 
 CMD ["python", "-u", "/app/server.py"]
 ~~~
 
-`ARG APP_VERSION` là **tham số build công khai của lab**, không chứa secret. `ENV APP_VERSION` đóng dấu chuỗi version vào image. Khi build `v1` và `v2` với các giá trị khác nhau, `APP_VERSION` của hai image khác nhau dù mã Python giống nhau.
+`ARG APP_VERSION` is a **public build argument for the lab**, containing no secrets. `ENV APP_VERSION` stamps the version string into the image. Building `v1` and `v2` with different values gives two distinct images even with identical Python code.
 
-**Không dùng `ARG` hoặc `ENV` để đóng token/mật khẩu vào image.** Với image phát hành thật, version thường đến từ build metadata, VCS revision/label và immutable image digest; không chỉ từ chuỗi `APP_VERSION` tự khai báo.
+**Never use `ARG` or `ENV` to bake tokens/passwords into an image.** In real releases, versions usually come from build metadata, VCS revisions/labels, and immutable image digests—not just a self-declared `APP_VERSION` string.
 
 ### 5.3. `api/server.py`
 
@@ -243,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             if path == "/healthz":
-                # Probe readiness qua Redis, không chỉ kiểm tra port TCP.
+                # Readiness probe via Redis, not merely checking the TCP port.
                 redis_client.ping()
                 self.respond(200, {"status": "ready"})
 
@@ -288,20 +288,20 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Mỗi request `/info` trả hai giá trị **có nguồn khác nhau**:
+Each `/info` request returns two fields **from different origins**:
 
-| Trường response | Được thiết lập lúc nào? | Khi nào giá trị mới xuất hiện? |
+| Response Field | When Is It Set? | When Does a New Value Appear? |
 |---|---|---|
-| `version` | Image build (`ARG` → image `ENV`) | Container mới chạy từ image đã build/pull với version mới. |
-| `message` | Compose `services.api.environment.APP_MESSAGE` khi container tạo | Container mới được tạo lại với runtime environment mới. |
+| `version` | Image build (`ARG` → image `ENV`) | New container running an image built/pulled with the new version. |
+| `message` | Compose `services.api.environment.APP_MESSAGE` at container create | Container recreated with updated runtime environment. |
 
-Nếu bạn chỉ `docker compose restart api` sau khi sửa `.env.v2`, container cũ vẫn dùng environment được ghi lúc **create**. Vì vậy output `/info` là phép đo trực tiếp giúp phát hiện “tưởng đã cập nhật nhưng đang chạy cấu hình cũ”.
+If you only run `docker compose restart api` after editing `.env.v2`, the old container keeps using the environment recorded at **create** time. Thus `/info` acts as a direct probe to catch "thought it updated, actually still running old config."
 
-API chỉ dùng cho lab local. Endpoint POST chưa có authentication và Redis không có ACL trong ví dụ; không publish stack nguyên trạng ra Internet.
+The API is for the local lab only. The POST endpoint has no authentication and Redis has no ACL in this example; do not publish this stack as-is to the Internet.
 
-## 6. Nginx gateway: dùng hostname service và xử lý IP API thay đổi
+## 6. Nginx Gateway: Using Service Hostname and Handling Changing API IPs
 
-Đối với Nginx, một cấu hình đơn giản như:
+With Nginx, a simple block like:
 
 ~~~nginx
 location /api/ {
@@ -309,9 +309,9 @@ location /api/ {
 }
 ~~~
 
-có thể phân giải `api` khi Nginx nạp config. Sau khi Compose recreate container API với IP mới, Nginx có thể giữ địa chỉ upstream cũ và trả 502 cho tới khi reload. Đó là tác động vận hành **ngoài** câu hỏi service nào bị recreate.
+may resolve `api` once when Nginx loads its config. Once Compose recreates the API container with a new IP, Nginx can hold onto the old upstream IP and return 502 until reloaded. That is an operational consequence **separate** from which service gets recreated.
 
-Để lab chạy lặp lại mà không phụ thuộc thao tác reload sau mỗi lần API đổi IP, ta dùng biến trong `proxy_pass` và Docker embedded DNS resolver. File `nginx/default.conf`:
+To make the lab repeatable without manual reloads after every API IP change, we use a variable in `proxy_pass` and Docker's embedded DNS resolver. File `nginx/default.conf`:
 
 ~~~nginx
 server {
@@ -321,18 +321,18 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
-    # Docker embedded DNS trong user-defined network.
+    # Docker embedded DNS inside user-defined networks.
     resolver 127.0.0.11 valid=5s ipv6=off;
     resolver_timeout 3s;
 
     location /api/ {
         set $api_host "api:8000";
 
-        # Đổi /api/info thành /info cho server.py.
+        # Rewrite /api/info to /info for server.py.
         rewrite ^/api/(.*)$ /$1 break;
 
-        # Proxy_pass có biến và KHÔNG kèm URI;
-        # dùng URI đã được rewrite.
+        # proxy_pass uses a variable WITHOUT a URI;
+        # uses the URI rewritten above.
         proxy_pass http://$api_host;
 
         proxy_http_version 1.1;
@@ -347,15 +347,15 @@ server {
 }
 ~~~
 
-Cấu hình này phù hợp **Docker Compose user-defined network** của lab, nơi Docker DNS thường là `127.0.0.11`. Cơ chế resolver/`proxy_pass` có biến **khác** với cấu hình proxy tĩnh có dấu `/` ở cuối; vì vậy đã dùng `rewrite ... break` tường minh để backend nhận `/info` thay vì `/api/info`.
+This configuration fits the lab's **Docker Compose user-defined network**, where Docker DNS is typically `127.0.0.11`. The variable-based resolver/`proxy_pass` behaves **differently** from a static `proxy_pass` with a trailing `/`; hence an explicit `rewrite ... break` ensures the backend receives `/info` instead of `/api/info`.
 
-Dynamic DNS chỉ giảm vấn đề IP cũ; **không bảo đảm luôn có backend sẵn sàng** trong khoảng API bị dừng/recreate. Resolver vẫn có cache và request đang diễn ra có thể thất bại. Với production cần proxy/service discovery, retry/backoff, readiness/traffic draining và quy trình phát hành phù hợp.
+Dynamic DNS only mitigates stale-IP problems; **it does not guarantee a ready backend** during the window when the API is stopped/recreated. The resolver still caches briefly and in-flight requests can fail. Production needs proper proxy/service discovery, retries/backoff, readiness/traffic draining, and controlled release pipelines.
 
-### File `site/index.html`
+### `site/index.html` File
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -363,8 +363,8 @@ Dynamic DNS chỉ giảm vấn đề IP cũ; **không bảo đảm luôn có bac
 </head>
 <body>
   <h1>Compose single-host rollout</h1>
-  <p>API image và runtime configuration có thể cập nhật độc lập.</p>
-  <pre id="info">Đang đọc /api/info ...</pre>
+  <p>API image and runtime configuration can be updated independently.</p>
+  <pre id="info">Loading /api/info ...</pre>
   <script>
     fetch("/api/info")
       .then(response => {
@@ -377,16 +377,16 @@ Dynamic DNS chỉ giảm vấn đề IP cũ; **không bảo đảm luôn có bac
       })
       .catch(error => {
         document.getElementById("info").textContent =
-          "Lỗi: " + error.message;
+          "Error: " + error.message;
       });
   </script>
 </body>
 </html>
 ~~~
 
-Browser tải HTML qua gateway và gọi API qua **cùng origin** `http://127.0.0.1:8080`, không cần publish cổng API riêng ra host.
+The browser loads HTML from the gateway and calls the API on the **same origin** `http://127.0.0.1:8080`, without publishing a separate API port on the host.
 
-## 7. File `compose.yaml` — mô hình chung của stack một host
+## 7. `compose.yaml` File — Shared Model of the Single-Host Stack
 
 ~~~yaml
 services:
@@ -471,25 +471,25 @@ volumes:
   redis_data:
 ~~~
 
-### Đọc Compose theo trách nhiệm
+### Reading Compose by Responsibility
 
-| Service | Image | Network | Host port | Thay đổi chủ yếu trong lab |
+| Service | Image | Network | Host Port | Primary Change in Lab |
 |---|---|---|---|---|
-| `redis` | `redis:7.4-alpine` | `backend` | Không | Không thay đổi image/config giữa các lần cập nhật API. |
-| `api` | `${API_IMAGE}` | `backend` | Không | Đổi image và `APP_MESSAGE`. |
-| `gateway` | `nginx:1.27-alpine` | `backend` | `127.0.0.1:8080→80` | Không đổi trong các kịch bản API, chỉ proxy tới API. |
-| `smoke` | `python:3.12-alpine` | `backend` | Không | One-shot tester, chỉ chạy khi gọi profile/nhắm đích. |
+| `redis` | `redis:7.4-alpine` | `backend` | None | Image/config unchanged across API updates. |
+| `api` | `${API_IMAGE}` | `backend` | None | Image and `APP_MESSAGE` change. |
+| `gateway` | `nginx:1.27-alpine` | `backend` | `127.0.0.1:8080→80` | Unchanged in API scenarios; proxies to API. |
+| `smoke` | `python:3.12-alpine` | `backend` | None | One-shot tester, runs only when profile/target is invoked. |
 
-**Những điều không thay đổi trong kịch bản chuẩn:**
+**What stays unchanged in standard scenarios:**
 
-- Không đổi file `compose.yaml`, network definition, Redis image hoặc Redis volume.
-- Không dùng `depends_on.restart: true`; do đó không yêu cầu Compose restart gateway chỉ vì thao tác Compose cập nhật API.
-- Không thêm `--always-recreate-deps` hay `--force-recreate`; các flag đó có thể làm phạm vi thay đổi rộng hơn.
-- Redis giữ named volume `redis_data`. Khi API được recreate, Redis **không cần** bị xóa/tạo lại để API dùng image/config mới.
+- No edits to `compose.yaml`, network definition, Redis image, or Redis volume.
+- Do not enable `depends_on.restart: true`, so Compose is not instructed to restart gateway whenever Compose updates the API.
+- Do not pass `--always-recreate-deps` or `--force-recreate`, as those flags widen the scope of changes.
+- Redis keeps named volume `redis_data`. When the API is recreated, Redis **does not need** to be deleted or recreated for the API to use the new image/config.
 
-**Chú ý:** Khi chạy Compose với registry image tag có thể thay đổi và dùng lệnh pull nhiều service, image Redis/Nginx cũng có thể được cập nhật dù YAML giữ nguyên. Bài cố ý build **chỉ API** local và không pull các image nền mỗi lần rollout để có phép đo dễ giải thích.
+**Note:** When running Compose with mutable registry image tags and pulling all services, Redis/Nginx images can also update even though YAML did not change. This lesson intentionally builds **only the API** locally and skips pulling base images on each rollout so measurements stay clear.
 
-## 8. Smoke test xác nhận cả version, config và dữ liệu
+## 8. Smoke Test Verifying Version, Config, and Data Together
 
 File `tests/smoke.py`:
 
@@ -537,20 +537,20 @@ if __name__ == "__main__":
     main()
 ~~~
 
-Smoke test chạy **từ container khác qua gateway** và thực hiện:
+The smoke test runs **from a separate container through the gateway** and performs:
 
-1. `GET /api/info` để biết image version và runtime configuration đang dùng.
-2. `GET /api/counter` để đọc state Redis.
-3. `POST /api/counter` để chứng minh ghi state.
-4. Assert counter tăng đúng 1, không giả định volume bắt đầu ở 0.
+1. `GET /api/info` to check the active image version and runtime configuration.
+2. `GET /api/counter` to read Redis state.
+3. `POST /api/counter` to prove state writes work.
+4. Assert the counter increments by exactly 1, without assuming the volume starts at 0.
 
-Nhờ đó bài tách được ba câu hỏi: image mới đã chạy chưa, config mới đã áp dụng chưa, dữ liệu Redis có còn giao tiếp được không.
+This separates three checks: whether the new image is running, whether the new config applied, and whether Redis data communication works.
 
-Phép thử này **không** chứng minh zero-downtime hay Redis backup/restore. Nó chỉ xác minh các đường HTTP/Redis và hai giá trị đã được kỳ vọng ở thời điểm chạy.
+This test does **not** prove zero downtime or Redis backup/restore. It verifies only the HTTP/Redis path and expected values at execution time.
 
-## 9. Bốn file env để tách từng yếu tố thay đổi
+## 9. Four Env Files to Isolate Each Change Factor
 
-### 9.1. Bản đầu `.env.v1`
+### 9.1. Baseline `.env.v1`
 
 ~~~dotenv
 API_IMAGE=rollout-api:v1
@@ -560,7 +560,7 @@ EXPECTED_MESSAGE=welcome-v1
 WEB_PORT=8080
 ~~~
 
-### 9.2. Chỉ đổi cấu hình `.env.config-only`
+### 9.2. Config-Only Change `.env.config-only`
 
 ~~~dotenv
 API_IMAGE=rollout-api:v1
@@ -570,7 +570,7 @@ EXPECTED_MESSAGE=welcome-config-only
 WEB_PORT=8080
 ~~~
 
-### 9.3. Chỉ đổi image `.env.image-only`
+### 9.3. Image-Only Change `.env.image-only`
 
 ~~~dotenv
 API_IMAGE=rollout-api:v2
@@ -580,9 +580,9 @@ EXPECTED_MESSAGE=welcome-config-only
 WEB_PORT=8080
 ~~~
 
-Từ trạng thái **config-only** sang **image-only**, `APP_MESSAGE` vẫn là `welcome-config-only`; chỉ `API_IMAGE` đổi từ `v1` sang `v2`. Các biến `EXPECTED_*` chỉ ảnh hưởng **smoke test container tạm**, không khiến `api` hoặc `redis` nhận cấu hình mới trực tiếp.
+Moving from **config-only** to **image-only**, `APP_MESSAGE` remains `welcome-config-only`; only `API_IMAGE` changes from `v1` to `v2`. The `EXPECTED_*` variables affect only the **temporary smoke test container**, not the `api` or `redis` services directly.
 
-### 9.4. Image và cấu hình đều đổi `.env.v2`
+### 9.4. Both Image and Config Changed `.env.v2`
 
 ~~~dotenv
 API_IMAGE=rollout-api:v2
@@ -592,17 +592,17 @@ EXPECTED_MESSAGE=welcome-v2
 WEB_PORT=8080
 ~~~
 
-Để quan sát riêng kịch bản **đổi cả hai trong cùng một lần `up`**, bài sẽ chủ động đưa API về `.env.v1` trước khi chuyển thẳng tới `.env.v2`, thay vì đi từ `.env.image-only` qua.
+To isolate the **changing both in a single `up`** scenario, the lab explicitly resets the API to `.env.v1` before jumping straight to `.env.v2`, rather than stepping from `.env.image-only`.
 
-### Chú ý về precedence
+### Note on Precedence
 
-`docker compose --env-file .env.v2` cung cấp giá trị nội suy khi Compose đọc mô hình; biến có cùng tên đã export trong shell có thể ghi đè giá trị từ file này. Nếu `/api/info` không như dự kiến, kiểm tra **mô hình hiệu lực** và biến shell không nhạy cảm. Đừng cho rằng việc file tên `.env.v2` tồn tại là đủ.
+`docker compose --env-file .env.v2` provides interpolation values when Compose parses the model; variables with the same names exported in the shell can override values from this file. If `/api/info` differs from expectations, inspect the **effective model** and non-sensitive shell variables. Do not assume `.env.v2` existing guarantees its values won.
 
-Trong lab, `API_IMAGE`/`APP_MESSAGE` là giá trị không nhạy cảm. Không dùng `--env-file` như kho secrets.
+In this lab, `API_IMAGE`/`APP_MESSAGE` are non-sensitive values. Never treat `--env-file` as a secret vault.
 
-## 10. Build hai image API cục bộ trước khi rollout
+## 10. Build Two Local API Images Before Rollout
 
-Từ thư mục `compose-single-host-rollout`:
+From `compose-single-host-rollout`:
 
 ~~~bash
 docker version
@@ -622,20 +622,20 @@ docker build \
   api
 ~~~
 
-Kiểm tra hai image:
+Inspect both images:
 
 ~~~bash
 docker image inspect rollout-api:v1 --format 'v1 image ID={{.Id}}'
 docker image inspect rollout-api:v2 --format 'v2 image ID={{.Id}}'
 ~~~
 
-Dự kiến chúng có image ID khác nhau do `APP_VERSION` trong image. Nếu hai bản có cùng ID, phải kiểm tra bạn có truyền `--build-arg` đúng chưa, build có thực sự chạy trên daemon/context mong muốn không và image tag có đang trỏ tới artifact dự định không.
+Expect distinct image IDs due to `APP_VERSION` inside the image. If both builds share the same ID, check whether `--build-arg` was passed accurately, whether the build ran on the expected daemon/context, and whether image tags point to the intended artifacts.
 
-**Local tags vẫn có thể bị ghi đè.** Chúng chỉ là phương tiện lab giúp quan sát. Khi triển khai staging/prod, nên build trong CI, push artifact có digest được xác minh, kiểm tra provenance/signature theo policy và dùng **image reference bất biến** thay vì dựa vào hai tag local tồn tại trên một host.
+**Local tags can still be overwritten.** They are only a lab convenience for observation. For staging/prod, build in CI, push artifacts with verified digests, validate provenance/signatures per policy, and use **immutable image references** rather than relying on two local tags on one host.
 
-## 11. Chuẩn hóa lệnh gọi Compose để tránh tác động nhầm project
+## 11. Standardize Compose Invocations to Avoid Touching the Wrong Project
 
-Trong Bash, tạo helper cho phiên lab:
+In Bash, define a helper for the lab session:
 
 ~~~bash
 dc() {
@@ -649,7 +649,7 @@ dc() {
 }
 ~~~
 
-Từ đây:
+From here:
 
 ~~~bash
 dc .env.v1 config -q
@@ -657,11 +657,11 @@ dc .env.v1 config --services
 dc .env.v1 config --images
 ~~~
 
-`-p rollout-lab` đảm bảo bạn theo dõi cùng project khi đổi file env. **Không đổi project name giữa các bước** rồi so sánh container IDs: các project khác nhau có thể có container/volume khác nhau dù cấu hình giống nhau.
+`-p rollout-lab` ensures you stay on the same project as you switch env files. **Do not change the project name between steps** and then compare container IDs: different projects create separate containers and volumes even with identical configs.
 
-Trước thao tác quan trọng, nhìn `docker context show` để xác minh Docker CLI đang trỏ đúng một host được phép. Cờ `-p` chỉ phân nhóm resource trong một daemon; nó **không** ngăn thao tác nhầm daemon từ context khác.
+Before major operations, check `docker context show` to ensure Docker CLI targets the authorized host. `-p` only groups resources inside one daemon; it does **not** prevent operating on the wrong daemon from another context.
 
-### Hàm chụp trạng thái container
+### Container State Snapshot Helper
 
 ~~~bash
 snapshot() {
@@ -686,31 +686,31 @@ snapshot() {
 }
 ~~~
 
-Các trường cần đọc:
+Fields to read:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `.Id` | Container identity. **ID đổi** là bằng chứng container khác đã được tạo. |
-| `.Image` | ID image mà container hiện tại thực sự dùng. |
-| `.Config.Image` | Image reference tại thời điểm container được tạo; tag có thể bị gán lại về sau. |
-| `.Created` | Thời gian **container instance** được tạo, thay đổi khi recreate. |
-| `.State.StartedAt` | Thời gian process bắt đầu lần gần nhất; thay đổi khi restart, kể cả cùng container. |
-| `.RestartCount` | Số lần runtime restart theo trạng thái ghi nhận, không phải bộ đếm “đã deploy bao nhiêu lần”. |
+| `.Id` | Container identity. **An ID change** proves a new container was created. |
+| `.Image` | Actual image ID currently used by the container. |
+| `.Config.Image` | Image reference when the container was created; the tag could be reassigned later. |
+| `.Created` | Creation time of the **container instance**, changes on recreate. |
+| `.State.StartedAt` | Most recent process start time; changes on restart, even inside the same container. |
+| `.RestartCount` | Recorded runtime restart count, not a "how many times deployed" counter. |
 
-Không phải mọi lần thay đổi process đều thể hiện bằng đổi container ID. Ngược lại, ID đổi **chưa đủ chứng minh** ứng dụng đúng version hoặc đã sẵn sàng.
+Not every process change alters the container ID. Conversely, an ID change **alone does not prove** the app has the right version or is ready.
 
-### Chụp cả cấu hình hiệu lực
+### Capture Effective Configuration Too
 
 ~~~bash
 dc .env.v1 config -q
 dc .env.v1 config
 ~~~
 
-Output `config` là mô hình **sau khi nội suy và chuẩn hóa**, hữu ích để xem `api.image`, `api.environment.APP_MESSAGE`, host port, volumes và healthcheck. Nhưng trong hệ thống thật, `config` có thể in thông tin nhạy cảm được nội suy. Không upload nguyên output vào artifact public mà không lọc.
+`config` output shows the **interpolated and normalized** model, helpful for checking `api.image`, `api.environment.APP_MESSAGE`, host ports, volumes, and healthchecks. In real environments, `config` may print interpolated sensitive values—never upload raw output to public artifacts without filtering.
 
-## 12. Kịch bản A — khởi động lần đầu từ image v1
+## 12. Scenario A — Initial Startup from Image v1
 
-Từ thư mục project, sau khi đã build cả hai image, chạy:
+From the project directory, after building both images:
 
 ~~~bash
 dc .env.v1 config -q
@@ -726,9 +726,9 @@ dc .env.v1 --profile tests run --rm -T smoke
 snapshot .env.v1
 ~~~
 
-Nếu host port 8080 đã được sử dụng bởi ứng dụng khác, dừng lại kiểm tra chủ sở hữu; có thể đổi sang một loopback port khác **nhưng phải giữ giá trị `WEB_PORT` nhất quán trong mọi file env** của các kịch bản.
+If host port 8080 is already used by another app, stop and inspect its owner; you may switch to another free loopback port, **but keep `WEB_PORT` consistent across all env files** for every scenario.
 
-Kết quả mong đợi của `/api/info`:
+Expected `/api/info` response:
 
 ~~~json
 {
@@ -737,9 +737,9 @@ Kết quả mong đợi của `/api/info`:
 }
 ~~~
 
-`/api/counter` có một số nguyên, còn smoke tăng số ấy lên một đơn vị. Lần đầu dùng Redis volume mới thường bắt đầu 0, nhưng **không dùng 0 làm điều kiện bắt buộc**, vì volume cũ của cùng project có thể còn tồn tại.
+`/api/counter` returns an integer, and smoke increments it by one. A fresh Redis volume typically starts at 0, though **never assert 0 as a strict requirement**, as an older volume for the same project might already exist.
 
-### Chụp IDs trước khi cập nhật
+### Capture IDs Before Updating
 
 ~~~bash
 redis_before="$(dc .env.v1 ps -q redis)"
@@ -751,45 +751,45 @@ printf 'api_before=%s\n' "$api_before"
 printf 'gateway_before=%s\n' "$gateway_before"
 ~~~
 
-Trong lab mặc định, ba biến chứa ba container IDs khác nhau và **không rỗng** sau startup thành công. Chúng sẽ được đối chiếu ở bước sau.
+In the default lab, the three variables hold three distinct, **non-empty** container IDs after clean startup. We will compare against them in the next steps.
 
-### Vì sao `--no-build` được dùng?
+### Why Use `--no-build`?
 
-File `compose.yaml` của bài **không khai báo `build` cho `api`**. Chúng ta đã chủ động build image `rollout-api:v1` và `rollout-api:v2` bằng `docker build`. `--no-build` nhấn mạnh rằng lệnh deploy chỉ sử dụng image sẵn có, không phát sinh build ngầm.
+This lesson's `compose.yaml` **declares no `build` section for `api`**. We explicitly built `rollout-api:v1` and `rollout-api:v2` with `docker build`. `--no-build` underscores that deploy uses pre-built images without triggering implicit builds.
 
-Trên staging/prod, nguyên tắc tương tự là **đưa image đã build/publish/digest được phê duyệt đến host trước**, sau đó `up` theo cấu hình đích. Không build source không kiểm soát ngay trên host sản xuất.
+On staging/prod, the same principle applies: **deliver pre-built/published/digest-approved images to the host first**, then run `up` against the target config. Never build uncontrolled source code directly on a production host.
 
-## 13. Kịch bản B — chỉ đổi runtime config, image vẫn v1
+## 13. Scenario B — Config-Only Change, Image Remains v1
 
-Trước tiên, đối chiếu:
+First, compare:
 
-| Biến | `.env.v1` | `.env.config-only` |
+| Variable | `.env.v1` | `.env.config-only` |
 |---|---|---|
-| `API_IMAGE` | `rollout-api:v1` | **Giữ nguyên `rollout-api:v1`** |
-| `APP_MESSAGE` | `welcome-v1` | **Đổi sang `welcome-config-only`** |
+| `API_IMAGE` | `rollout-api:v1` | **Unchanged `rollout-api:v1`** |
+| `APP_MESSAGE` | `welcome-v1` | **Changed to `welcome-config-only`** |
 | `EXPECTED_VERSION` | `v1` | `v1` |
 | `EXPECTED_MESSAGE` | `welcome-v1` | `welcome-config-only` |
 | `WEB_PORT` | `8080` | `8080` |
 
-Lưu ý `EXPECTED_MESSAGE` chỉ được cấp cho `smoke` khi chạy one-shot; API không nhận biến này. Cấu hình thay đổi đối với **service API** chính là `APP_MESSAGE`.
+Note `EXPECTED_MESSAGE` is passed only to `smoke` during its one-shot run; the API does not receive it. The changed setting for the **API service** is specifically `APP_MESSAGE`.
 
-### 13.1. Kiểm tra mô hình đích
+### 13.1. Verify Target Model
 
 ~~~bash
 dc .env.config-only config -q
 dc .env.config-only config
 ~~~
 
-Trong output hiệu lực, xác minh:
+In the effective output, verify:
 
 ~~~text
 api.image = rollout-api:v1
 api.environment.APP_MESSAGE = welcome-config-only
 ~~~
 
-Hai dòng trên là **cách diễn đạt kết quả mong đợi**, không phải cú pháp YAML nguyên văn do `config` in ra. Không cần sửa Dockerfile hoặc build lại image để thay chuỗi cấu hình.
+These two lines **express the expected outcome**, not verbatim YAML syntax printed by `config`. You do not need to edit the Dockerfile or rebuild the image to change a config string.
 
-### 13.2. Đưa cấu hình vào container
+### 13.2. Apply Config to Container
 
 ~~~bash
 dc .env.config-only up -d --no-build
@@ -800,7 +800,7 @@ dc .env.config-only --profile tests run --rm -T smoke
 snapshot .env.config-only
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~json
 {
@@ -809,7 +809,7 @@ Kết quả mong đợi:
 }
 ~~~
 
-### 13.3. Đối chiếu container ID
+### 13.3. Compare Container IDs
 
 ~~~bash
 redis_after_config="$(dc .env.config-only ps -q redis)"
@@ -821,30 +821,30 @@ printf 'API same?    %s\n' "$([ "$api_before" = "$api_after_config" ] && echo ye
 printf 'Gateway same?%s\n' "$([ "$gateway_before" = "$gateway_after_config" ] && echo yes || echo no)"
 ~~~
 
-**Kỳ vọng với Compose và lab chuẩn:**
+**Expected with Compose and the standard lab:**
 
-- **API:** container ID **đổi**, bởi runtime environment khác và cần container mới. `.Image` vẫn là ID của image v1.
-- **Redis:** container ID **giữ nguyên**, bởi image/config Redis không đổi.
-- **Gateway:** container ID **giữ nguyên**, vì config/image gateway không đổi và ta không bật `depends_on.restart: true` để restart gateway khi API được cập nhật.
-- **Smoke:** container test chỉ được tạo trong `run --rm`, sau đó xóa; không phải service resident để đưa vào so sánh IDs trên.
+- **API:** container ID **changed**, because the runtime environment changed and required a new container. `.Image` still points to the v1 image ID.
+- **Redis:** container ID **unchanged**, because Redis image/config did not change.
+- **Gateway:** container ID **unchanged**, because gateway config/image did not change and we did not enable `depends_on.restart: true` to restart gateway on API updates.
+- **Smoke:** temporary test container created during `run --rm` and removed afterward; not a resident service for the ID comparison above.
 
-Nếu một ID không như dự đoán, đừng ghi đè bằng lý thuyết. Hãy xem `config`, `ps -a`, Docker events/logs, phiên bản Compose và có ai khác thao tác cùng project/daemon không.
+If an ID differs from expectations, do not force theory over facts. Check `config`, `ps -a`, Docker events/logs, Compose version, and whether someone else modified the same project/daemon.
 
-### Tại sao `restart api` không thay thế kịch bản này?
+### Why Doesn't `restart api` Replace This Scenario?
 
-`APP_MESSAGE` là biến environment được gắn vào container lúc tạo. Nếu thay `.env.v1` bằng `.env.config-only` rồi chỉ gọi:
+`APP_MESSAGE` is an environment variable injected when the container is created. If you switch `.env.v1` to `.env.config-only` and only run:
 
 ~~~bash
 dc .env.config-only restart api
 ~~~
 
-Compose **không tạo lại container từ environment mới** theo chức năng `restart`. Process được khởi động lại với environment đã nằm trong container trước đó. Trong lab, chỉ `up` đối chiếu mô hình mới và thực hiện recreate khi cần.
+Compose **does not recreate the container from the new environment** under `restart` semantics. The process restarts with the environment already saved inside the old container. In this lab, only `up` reconciles the new model and recreates where needed.
 
-## 14. Kịch bản C — chỉ đổi image, giữ nguyên runtime message
+## 14. Scenario C — Image-Only Change, Keeping Runtime Message
 
-Đây là lúc `.env.image-only` phát huy tác dụng. Từ trạng thái **config-only** ở phần trước, nó chỉ thay image API `v1` thành `v2`.
+Here `.env.image-only` comes into play. From the prior **config-only** state, it changes only the API image from `v1` to `v2`.
 
-### 14.1. Kiểm tra image v2 đã sẵn có
+### 14.1. Verify Image v2 Is Available
 
 ~~~bash
 docker image inspect rollout-api:v2 --format '{{.Id}}'
@@ -852,9 +852,9 @@ dc .env.image-only config -q
 dc .env.image-only config --images
 ~~~
 
-`docker image inspect` chứng minh tag local đang trỏ tới image ID có thể đọc được; nó **không chứng minh image đến từ CI đáng tin**. Lab dùng image do bạn vừa build.
+`docker image inspect` confirms the local tag resolves to a readable image ID; it **does not prove the image came from trusted CI**. This lab uses the image you built locally.
 
-### 14.2. Cập nhật image
+### 14.2. Update Image
 
 ~~~bash
 dc .env.image-only up -d --no-build
@@ -865,7 +865,7 @@ dc .env.image-only --profile tests run --rm -T smoke
 snapshot .env.image-only
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~json
 {
@@ -874,9 +874,9 @@ Kết quả mong đợi:
 }
 ~~~
 
-Đây là điểm rất quan trọng: **image version đã đổi nhưng runtime message không đổi**. Nếu bạn chỉ nhìn `/api/info.version`, bạn không biết một flag/config runtime có đúng hay không; nếu chỉ nhìn `message`, bạn không biết binary/image nào đang chạy.
+This point is crucial: **the image version changed while the runtime message did not**. Checking only `/api/info.version` misses whether a runtime flag/config is right; checking only `message` misses which binary/image is running.
 
-### 14.3. So sánh trạng thái
+### 14.3. Compare States
 
 ~~~bash
 api_after_image="$(dc .env.image-only ps -q api)"
@@ -893,17 +893,17 @@ printf 'Gateway stayed? %s\n' \
   "$([ "$gateway_after_config" = "$gateway_after_image" ] && echo yes || echo no)"
 ~~~
 
-**Kỳ vọng:**
+**Expected:**
 
-- API có ID mới và `.Image` trỏ tới image ID của `rollout-api:v2`.
-- Redis và gateway không cần recreate.
-- Counter trong Redis vẫn tồn tại; mỗi smoke chỉ tăng counter thêm một lần.
+- API has a new ID and `.Image` points to the `rollout-api:v2` image ID.
+- Redis and gateway did not need recreation.
+- The Redis counter remains intact; each smoke run increments it once more.
 
-Nếu `docker compose up` chỉ báo “running” nhưng response vẫn `v1`, cần kiểm tra image ref, image ID, env-source precedence, context và container ID. Không giải quyết bằng cách xóa Redis volume: Redis không quyết định version API.
+If `docker compose up` reports "running" yet the response remains `v1`, check image ref, image ID, env-source precedence, context, and container ID. Do not try fixing it by deleting the Redis volume: Redis does not determine the API version.
 
-## 15. Kịch bản D — đổi **cùng lúc** image v1→v2 và config v1→v2
+## 15. Scenario D — Changing **Both** Image v1→v2 and Config v1→v2 Together
 
-Hai kịch bản trước nhằm tách nguyên nhân. Lúc deploy thật, một bản release thường mang **cả image và runtime configuration đã được review**. Để minh họa đúng tình huống đó, trước tiên đưa API về trạng thái `v1` đã biết:
+The previous two scenarios isolated individual factors. In real deployments, a release typically brings **both a reviewed image and reviewed runtime configuration**. To illustrate that exact situation, first return the API to the known `v1` baseline:
 
 ~~~bash
 dc .env.v1 config -q
@@ -912,7 +912,7 @@ dc .env.v1 --profile tests run --rm -T smoke
 snapshot .env.v1
 ~~~
 
-Chụp ID của API và các service ổn định:
+Capture IDs of the API and stable services:
 
 ~~~bash
 api_v1_before_release="$(dc .env.v1 ps -q api)"
@@ -920,21 +920,21 @@ redis_v1_before_release="$(dc .env.v1 ps -q redis)"
 gateway_v1_before_release="$(dc .env.v1 ps -q gateway)"
 ~~~
 
-Bây giờ so sánh hai file:
+Now compare the two files:
 
-| Giá trị | Trước | Sau |
+| Value | Before | After |
 |---|---|---|
 | `API_IMAGE` | `rollout-api:v1` | **`rollout-api:v2`** |
 | `APP_MESSAGE` | `welcome-v1` | **`welcome-v2`** |
 | `EXPECTED_VERSION` | `v1` | `v2` |
 | `EXPECTED_MESSAGE` | `welcome-v1` | `welcome-v2` |
-| `WEB_PORT` | `8080` | **Không đổi** |
-| Redis image/volume | Redis `7.4` + `redis_data` | **Không đổi** |
-| Nginx image/config | Nginx `1.27` + same bind-mounted config | **Không đổi** |
+| `WEB_PORT` | `8080` | **Unchanged** |
+| Redis image/volume | Redis `7.4` + `redis_data` | **Unchanged** |
+| Nginx image/config | Nginx `1.27` + same bind-mounted config | **Unchanged** |
 
-### 15.1. Vì sao dùng **một** `up`?
+### 15.1. Why Use a **Single** `up`?
 
-Lý do vận hành: thay vì cập nhật cấu hình trước rồi image sau — tạo hai lần gián đoạn API — hãy chuẩn bị đầy đủ cả hai đầu vào, xác minh model đích, rồi cho Compose đối chiếu **một lần**.
+Operational reason: instead of updating config first and image second—creating two API interruptions—prepare both inputs completely, validate the target model, and let Compose reconcile **once**.
 
 ~~~bash
 dc .env.v2 config -q
@@ -942,11 +942,11 @@ dc .env.v2 config --images
 dc .env.v2 up -d --no-build
 ~~~
 
-Trong lab này, API là service có image/config khác. Compose sẽ tạo container API mới theo mô hình v2 khi cần; không cần tạo container API trung gian chỉ có một nửa bản release.
+In this lab, API is the service whose image/config changed. Compose creates a new API container from the v2 model when needed, avoiding an intermediate API container holding only half the release.
 
-**Không nên coi “một lần `up`” là transaction phân tán có rollback tự động.** Compose có thể hoàn thành một số tác vụ trước khi một service khác fail. Khi deploy nhiều service, bạn phải chụp trạng thái và có kế hoạch phục hồi.
+**Do not treat "a single `up`" as a distributed transaction with automatic rollback.** Compose may finish several steps before another service fails. When deploying multiple services, capture state and maintain a recovery plan.
 
-### 15.2. Quan sát kết quả
+### 15.2. Observe Results
 
 ~~~bash
 curl -i http://127.0.0.1:8080/api/healthz
@@ -956,7 +956,7 @@ dc .env.v2 --profile tests run --rm -T smoke
 snapshot .env.v2
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~json
 {
@@ -965,7 +965,7 @@ Kỳ vọng:
 }
 ~~~
 
-Kiểm tra IDs:
+Compare IDs:
 
 ~~~bash
 api_v2_after_release="$(dc .env.v2 ps -q api)"
@@ -982,19 +982,19 @@ printf 'Gateway same? %s\n' \
   "$([ "$gateway_v1_before_release" = "$gateway_v2_after_release" ] && echo yes || echo no)"
 ~~~
 
-### 15.3. Ma trận kết quả mong đợi của bốn kịch bản
+### 15.3. Expected Outcome Matrix Across Four Scenarios
 
-| Giai đoạn | Image API | Runtime message | API ID | Redis ID | Gateway ID |
+| Stage | API Image | Runtime Message | API ID | Redis ID | Gateway ID |
 |---|---|---|---|---|---|
-| Bắt đầu `.env.v1` | v1 | `welcome-v1` | Tạo mới | Tạo mới (nếu project chưa có) | Tạo mới (nếu project chưa có) |
-| `.env.config-only` | v1 | `welcome-config-only` | **Đổi** | Giữ | Giữ |
-| `.env.image-only` | v2 | `welcome-config-only` | **Đổi** | Giữ | Giữ |
-| Trở lại `.env.v1` | v1 | `welcome-v1` | **Đổi** | Giữ | Giữ |
-| Chuyển thẳng `.env.v2` | v2 | `welcome-v2` | **Đổi** | Giữ | Giữ |
+| Initial `.env.v1` | v1 | `welcome-v1` | Created | Created (if new project) | Created (if new project) |
+| `.env.config-only` | v1 | `welcome-config-only` | **Changed** | Kept | Kept |
+| `.env.image-only` | v2 | `welcome-config-only` | **Changed** | Kept | Kept |
+| Return to `.env.v1` | v1 | `welcome-v1` | **Changed** | Kept | Kept |
+| Jump straight to `.env.v2` | v2 | `welcome-v2` | **Changed** | Kept | Kept |
 
-Đây là dự báo cho **một host và đúng cấu hình lab**, không phải lời hứa rằng mọi bản Compose đều giữ nguyên dependency trong mọi trường hợp. Khi bật những flag/phần cấu hình khác hoặc khi image nền có version mới, kết quả có thể khác; phải đối chiếu IDs thực tế.
+This predicts behavior for **a single host and this exact lab configuration**, not a universal promise that every Compose release preserves dependencies in all cases. Enabling other flags/fields or updating base images can yield different results; always verify actual IDs.
 
-## 16. Phân biệt restart, recreate và các lệnh thường bị dùng nhầm
+## 16. Distinguishing Restart, Recreate, and Commonly Misused Commands
 
 ### 16.1. `docker compose restart api`
 
@@ -1002,13 +1002,13 @@ printf 'Gateway same? %s\n' \
 dc .env.v2 restart api
 ~~~
 
-- Dừng/khởi động lại tiến trình của container API hiện hữu.
-- Container ID thường **không đổi**.
-- `.State.StartedAt` có thể đổi, nhưng `.Created` và `.Image` vẫn như container cũ.
-- Không reload toàn bộ cấu hình Compose vào container dưới dạng mới.
-- Không thay image đã được container dùng, kể cả local tag có image ID mới.
+- Stops/restarts the process in the existing API container.
+- Container ID normally **stays unchanged**.
+- `.State.StartedAt` updates, while `.Created` and `.Image` stay from the old container.
+- Does not reload Compose configs into the container as a fresh container.
+- Does not swap the image used by the container, even if the local tag now points to a new image ID.
 
-**Ứng dụng:** khởi động lại một tiến trình sau sự cố hoặc sau sửa file bind mount mà process chỉ đọc lúc startup, khi bạn đã xác minh đây là hành động phù hợp. Không dùng làm deploy image/config mới.
+**Use cases:** restarting a process after a glitch or after updating a bind-mounted file read only at startup, when confirmed appropriate. Never use to deploy new images or configs.
 
 ### 16.2. `docker compose up -d`
 
@@ -1016,11 +1016,11 @@ dc .env.v2 restart api
 dc .env.v2 up -d --no-build
 ~~~
 
-- Đối chiếu service config/image với container hiện hữu.
-- Tạo container thiếu, recreate container khi image hoặc config cần cập nhật.
-- Có thể giữ container service không đổi.
-- Mặc định không biến một host thành hệ thống rolling-update/zero-downtime.
-- Chỉ một exit code 0 không bảo đảm API đúng nghiệp vụ; cần readiness và smoke.
+- Compares service configs/images against existing containers.
+- Creates missing containers, recreates containers whose image or config requires updating.
+- Can leave unchanged service containers untouched.
+- Does not turn a single host into a rolling-update/zero-downtime system by default.
+- An exit code of 0 alone does not guarantee the API works properly; verify readiness and smoke tests.
 
 ### 16.3. `--force-recreate`
 
@@ -1028,9 +1028,9 @@ dc .env.v2 up -d --no-build
 dc .env.v2 up -d --no-build --force-recreate api
 ~~~
 
-Dùng khi thật sự cần thay container dù model không đổi, ví dụ phục hồi một trạng thái container cụ thể. **Không dùng mặc định** trong mọi lần deploy nếu mục tiêu hạn chế downtime và không làm phiền những service ổn định.
+Use when you genuinely need a fresh container even though the model did not change—for example, recovering from a specific container state. **Do not use by default** on every deployment if your goal is minimizing downtime and avoiding disturbing stable services.
 
-Cờ này áp dụng cho service nằm trong phạm vi lệnh và có thể tương tác với dependency theo cách Compose xử lý. Muốn hạn chế dependency, cân nhắc `--no-deps` khi dependency đã sẵn sàng.
+This flag applies to targeted services and may interact with dependencies per Compose rules. To limit dependency involvement when dependencies are already ready, consider `--no-deps`.
 
 ### 16.4. `--no-recreate`
 
@@ -1038,9 +1038,9 @@ Cờ này áp dụng cho service nằm trong phạm vi lệnh và có thể tư�
 dc .env.v2 up -d --no-build --no-recreate
 ~~~
 
-Cờ này ngăn Compose recreate các container đang có, kể cả khi model/image đã thay đổi. Nó có ích trong một số luồng cần giữ instance, **nhưng trái với mục tiêu rollout phiên bản mới** nếu container cũ cần được thay.
+This flag prevents Compose from recreating existing containers even if the model or image changed. Useful when preserving existing instances is desired, **yet counterproductive for rolling out new versions** that require container replacement.
 
-Đừng kết luận “deploy thành công” chỉ vì lệnh dùng `--no-recreate` trả 0; response `/api/info` có thể vẫn là bản cũ.
+Never conclude "deploy succeeded" just because a command with `--no-recreate` exited 0; `/api/info` may still serve the old release.
 
 ### 16.5. `--no-deps`
 
@@ -1048,14 +1048,14 @@ Cờ này ngăn Compose recreate các container đang có, kể cả khi model/i
 dc .env.v2 up -d --no-build --no-deps api
 ~~~
 
-Lệnh chỉ nhắm tới API và bỏ qua việc khởi động dependency từ quan hệ `depends_on` trong invocation đó. Đây có thể là cách **giảm phạm vi can thiệp** trên một stack đã khỏe, nhưng:
+Targets only the API and skips starting dependencies from `depends_on` in that invocation. This can **narrow the blast radius** on an already healthy stack, provided:
 
-- Redis phải đang sẵn sàng từ trước.
-- API vẫn có thể bị recreate và gián đoạn.
-- Gateway phải đủ khả năng cập nhật upstream IP; lab dùng DNS động, không phải mọi Nginx config đều làm vậy.
-- Không dùng `--no-deps` để bỏ qua dependency chưa có hoặc healthy chưa đạt.
+- Redis is already ready beforehand.
+- The API may still be recreated and briefly interrupted.
+- The gateway must handle updated upstream IPs; the lab uses dynamic DNS, which not every Nginx config supports.
+- Never use `--no-deps` to bypass missing or unhealthy dependencies.
 
-### 16.6. `--no-build`, `build` và `pull`
+### 16.6. `--no-build`, `build`, and `pull`
 
 ~~~bash
 docker build -t rollout-api:v2 \
@@ -1065,10 +1065,10 @@ docker build -t rollout-api:v2 \
 dc .env.v2 up -d --no-build
 ~~~
 
-Trong lab, `docker build` chuẩn bị image; `up` dùng image đó. Trên production, thay build local bằng:
+In the lab, `docker build` prepares the image; `up` uses it. In production, replace local builds with:
 
 ~~~bash
-# Mẫu: image đã được publish và env file trỏ tới digest được duyệt.
+# Template: image already published and env file points to approved digest.
 docker compose -p rollout-prod --env-file .env.production \
   -f compose.yaml pull api
 
@@ -1076,15 +1076,15 @@ docker compose -p rollout-prod --env-file .env.production \
   -f compose.yaml up -d --no-build
 ~~~
 
-Các lệnh production chỉ là **mẫu**: `.env.production` không có trong lab, image phải tồn tại ở registry, và phải kiểm tra quyền/context/ingress trước khi chạy.
+These production commands are **templates**: `.env.production` does not exist in the lab, the image must exist in the registry, and permissions/context/ingress must be verified beforehand.
 
-**Pull không recreate.** Nếu `docker compose pull api` tải một image mới dưới cùng tag, container API cũ vẫn chạy image ID đã được ghi ở lúc create cho đến khi lệnh `up` phù hợp tái tạo nó. Ngược lại, nếu image không thay đổi và cấu hình không thay đổi, `up` có thể giữ nguyên container.
+**Pull does not recreate.** If `docker compose pull api` downloads a new image under the same tag, the old API container keeps running the image ID recorded at creation until a matching `up` recreates it. Conversely, if neither image nor config changed, `up` can leave the container untouched.
 
-### 16.7. Không phải mọi image tag là bất biến
+### 16.7. Not All Image Tags Are Immutable
 
-Tag `rollout-api:v2` có thể bị build lại hoặc gán sang image khác. Nếu cùng tên tag trỏ tới image ID mới, Compose có thể phát hiện sự khác biệt và recreate container khi `up`. **Tên tag hiển thị giống nhau không đủ chứng minh binary không đổi.**
+The tag `rollout-api:v2` can be rebuilt or reassigned to another image. When the same tag points to a new image ID, Compose can detect the difference and recreate the container on `up`. **Matching tag names do not prove binaries did not change.**
 
-Với release có yêu cầu kiểm soát cao, dùng registry digest đã xác minh:
+For tightly controlled releases, use verified registry digests:
 
 ~~~yaml
 services:
@@ -1092,13 +1092,13 @@ services:
     image: "registry.example.com/team/api@sha256:<verified-digest>"
 ~~~
 
-Đây là snippet minh họa; digest placeholder phải được thay bằng giá trị thật. Docker image ID local, registry manifest digest và multi-platform manifest list digest cần được đọc đúng ngữ cảnh, không coi mọi chuỗi `sha256` hiển thị là có cùng ý nghĩa.
+This is an illustrative snippet; replace the digest placeholder with an actual value. Local Docker image IDs, registry manifest digests, and multi-platform manifest list digests must be interpreted in their exact contexts rather than treating every `sha256` string as identical.
 
-## 17. Tại sao đổi một service có thể ảnh hưởng service khác?
+## 17. Why Can Changing One Service Affect Another Service?
 
-### 17.1. Dependency trong Compose
+### 17.1. Dependencies in Compose
 
-Trong lab:
+In the lab:
 
 ~~~yaml
 services:
@@ -1113,19 +1113,19 @@ services:
         condition: service_healthy
 ~~~
 
-Khi bắt đầu từ project trống, Compose hỗ trợ khởi động theo quan hệ và điều kiện `service_healthy`. Khi **API đã chạy rồi được recreate**, cần phân biệt:
+Starting from an empty project, Compose orders startup using these relationships and `service_healthy` conditions. When **the API is already running and gets recreated**, distinguish carefully:
 
-- Compose có thể dừng/tạo lại API do image/config mới.
-- Redis không cần recreate nếu image/config Redis không đổi.
-- Gateway không có image/config thay đổi nên thường giữ nguyên container instance.
-- Gateway có thể **nhìn thấy lỗi HTTP tạm thời** trong lúc API chưa sẵn sàng, dù chính container Nginx không bị recreate.
-- Healthcheck của gateway trong lab gọi `/api/healthz`, nên nó cũng có thể tạm thời `unhealthy` khi backend gián đoạn.
+- Compose stops and recreates the API due to its new image/config.
+- Redis does not need recreation if Redis image/config stayed the same.
+- Gateway has no config/image change, so it usually retains its existing container instance.
+- Gateway can **experience transient HTTP errors** while the API is unready, even though the Nginx container itself was not recreated.
+- Gateway's healthcheck in the lab queries `/api/healthz`, so gateway may also temporarily report `unhealthy` while the backend is down.
 
-Điểm cuối cực kỳ quan trọng: **container không bị recreate không đồng nghĩa ứng dụng phía trước không bị ảnh hưởng**.
+That last point is vital: **an un-recreated container does not mean the user-facing layer stays unaffected**.
 
-### 17.2. `depends_on.restart: true` khác restart policy của container
+### 17.2. `depends_on.restart: true` Differs from Container Restart Policies
 
-Một số phiên bản Docker Compose hỗ trợ long-form dependency:
+Some Docker Compose versions support long-form dependency syntax:
 
 ~~~yaml
 services:
@@ -1136,23 +1136,23 @@ services:
         restart: true
 ~~~
 
-Đây là **ví dụ tùy chọn**, không có trong lab. `restart: true` **bên trong `depends_on`** yêu cầu Compose restart dependent trong một số thao tác cập nhật/restart dependency do Compose điều khiển; không phải restart policy của service và không có nghĩa tự restart dependent cho mọi crash tự động của dependency.
+This is an **optional example**, not present in the lab. `restart: true` **inside `depends_on`** instructs Compose to restart the dependent during certain Compose-driven updates/restarts of the dependency; it is not a service restart policy and does not automatically restart dependents for every daemon-driven crash restart of a dependency.
 
-So sánh:
+Comparison:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| `services.api.restart: unless-stopped` | Chính sách Docker restart API khi process kết thúc/dựa vào điều kiện runtime. |
-| `services.gateway.depends_on.api.restart: true` | Quan hệ điều phối khi Compose chủ động cập nhật/restart service `api`, theo hỗ trợ của Compose version. |
-| `services.gateway.depends_on.api.condition: service_healthy` | Điều kiện khởi động phụ thuộc readiness, không bảo đảm backend mãi healthy. |
+| `services.api.restart: unless-stopped` | Docker Engine policy restarting the API when its process exits / per runtime conditions. |
+| `services.gateway.depends_on.api.restart: true` | Orchestration link when Compose actively updates/restarts `api`, subject to Compose version support. |
+| `services.gateway.depends_on.api.condition: service_healthy` | Startup readiness condition; does not keep the backend healthy forever. |
 
-Nếu bật `depends_on.restart: true` hoặc dùng `up --always-recreate-deps`, **phạm vi restart/recreate có thể rộng hơn** so với lab. Khi vận hành, phải dùng container IDs và events để xem thực tế dependent được restart hay recreate — hai thao tác không đồng nhất.
+If you enable `depends_on.restart: true` or pass `up --always-recreate-deps`, **the restart/recreation scope can be wider** than in the lab. In operations, inspect container IDs and events to distinguish whether a dependent was restarted or recreated—those two operations are not identical.
 
-### 17.3. Backend IP đổi, proxy có thể giữ IP cũ
+### 17.3. Backend IP Changes; Proxy May Cache the Old IP
 
-Docker Compose gắn service vào network và cung cấp DNS theo hostname `api`. Khi container API được recreate, nó có thể nhận IP mới. Một Nginx upstream tĩnh phân giải tên chỉ lúc startup có thể giữ IP cũ và trả 502.
+Docker Compose attaches services to a network and provides DNS for hostname `api`. When the API container is recreated, it can get a new IP. Static Nginx upstreams that resolve names only at startup can keep the old IP and return 502.
 
-Lab dùng:
+The lab uses:
 
 ~~~nginx
 resolver 127.0.0.11 valid=5s ipv6=off;
@@ -1160,74 +1160,74 @@ set $api_host "api:8000";
 proxy_pass http://$api_host;
 ~~~
 
-kèm `rewrite` để Nginx tái phân giải hostname theo cơ chế đã định nghĩa. Nếu dùng cấu hình khác, cần kiểm tra kỹ path rewriting và cache DNS. Đừng giả định “hostname service không đổi” nghĩa mọi process tự dùng IP mới mà không cần thay đổi.
+alongside `rewrite` so Nginx re-resolves the hostname per defined TTL. When using different configs, test path rewriting and DNS caching carefully. Do not assume "service hostname stayed the same" means every process automatically picks up the new IP without config adjustments.
 
-### 17.4. Healthcheck không làm recreate trở thành atomic
+### 17.4. Healthchecks Do Not Make Recreation Atomic
 
-Healthcheck giúp xác định API đã sẵn sàng tại thời điểm probe. Nó không tạo ra một API thứ hai để duy trì tất cả request cũ trong lúc API thứ nhất bị dừng. Một request đang đi qua gateway lúc API bị thay có thể lỗi, timeout hoặc bị ngắt.
+Healthchecks verify when the new API is ready at probe time. They do not keep a second copy serving all old requests while the first copy is stopped. Requests traversing the gateway as the API gets replaced can fail, time out, or reset.
 
-Với single-host deployment, chiến lược không gián đoạn thường đòi hỏi **nhiều instance**, proxy/load balancer điều phối, drain kết nối, readiness thực sự, dữ liệu/schema tương thích và orchestration phù hợp. Compose `up -d` mặc định không tự cung cấp rolling deployment với cam kết zero-downtime.
+For single-host deployments, zero-interruption strategies usually require **multiple instances**, proxy/load-balancer coordination, connection draining, true readiness, backward-compatible data/schemas, and suitable orchestration. Default Compose `up -d` does not automatically deliver rolling deployments with zero-downtime guarantees.
 
-## 18. Cập nhật port, mounts, healthcheck và nội dung file
+## 18. Updating Ports, Mounts, Healthchecks, and File Contents
 
-Bài lab chủ yếu đổi API image/config, nhưng runbook thật có thể đổi nhiều trường khác. Cần nhận biết những thao tác nào yêu cầu recreate.
+The lab primarily changes API image/config, though real runbooks update many other fields. Know which edits require recreation.
 
-### 18.1. Thay host port của gateway
+### 18.1. Changing the Gateway Host Port
 
-Giả sử đổi `WEB_PORT=8080` thành `WEB_PORT=8081` trong file env mới. Khi `up`, cấu hình `gateway.ports` thay đổi; Compose có thể recreate gateway để tạo mapping mới.
+Suppose you change `WEB_PORT=8080` to `WEB_PORT=8081` in a new env file. On `up`, `gateway.ports` changes, so Compose can recreate gateway to bind the new mapping.
 
-Không làm như sau:
+Do not do this:
 
 ~~~bash
 dc .env.v2 restart gateway
 ~~~
 
-rồi kỳ vọng Docker thay mapping host port. `restart` không tạo lại container với port binding mới; cần `up` với model đích.
+expecting Docker to change host port mappings. `restart` does not recreate the container with new port bindings; run `up` with the target model.
 
-Sau đó xác minh:
+Verify afterward:
 
 ~~~bash
 dc .env.v2 port gateway 80
 ~~~
 
-Nếu đang dùng env file vừa đổi port, helper phải được gọi **bằng đúng file mới**. Không dựa vào port cũ đã ghi trong tài liệu.
+When switching ports in a new env file, invoke the helper **with that exact new file**. Do not rely on old ports documented elsewhere.
 
-### 18.2. Sửa nội dung Nginx config được bind mount
+### 18.2. Editing Contents of a Bind-Mounted Nginx Config
 
-Nếu chỉ sửa `nginx/default.conf` mà không đổi nguồn/target mount trong YAML, Compose có thể không thấy khác biệt service config hash. Nginx cũng không tự reload chỉ vì file trên host đổi.
+If you only edit `nginx/default.conf` without changing the mount source/target in YAML, Compose may see no difference in the service config hash. Nginx also does not reload automatically merely because the host file changed.
 
-Với gateway vẫn chạy:
+While gateway is running:
 
 ~~~bash
 dc .env.v2 exec -T gateway nginx -t
 dc .env.v2 exec -T gateway nginx -s reload
 ~~~
 
-Kiểm tra request thật sau reload. Với config lỗi khiến gateway không start, đọc `docker compose logs gateway`, sửa file nguồn trên host rồi khởi động lại theo runbook. Không sửa file trực tiếp trong container rồi mong thay đổi sống qua recreate.
+Test real requests after reloading. If a bad config prevents gateway from starting, inspect `docker compose logs gateway`, fix the host source file, and start per runbook. Never edit files directly inside a container expecting them to survive recreation.
 
-### 18.3. Thay đường dẫn/target mount
+### 18.3. Changing Mount Paths or Targets
 
-Nếu đổi `./site/index.html:/usr/share/nginx/html/index.html:ro` sang một source hoặc target khác trong model Compose, đó là thay đổi cấu hình container và thường cần recreate service. Việc đổi **nội dung** `site/index.html` tại cùng bind mount thì Nginx có thể phục vụ bản mới mà không đổi container ID.
+Changing `./site/index.html:/usr/share/nginx/html/index.html:ro` to a different source or target in the Compose model alters container configuration and normally triggers service recreation. Changing the **contents** of `site/index.html` at the same bind mount lets Nginx serve the new content without changing the container ID.
 
-Điều này minh họa vì sao **thay file** và **thay khai báo mount** không phải cùng một sự kiện đối với Compose.
+This illustrates why **changing a file** and **changing a mount declaration** are two different events to Compose.
 
-### 18.4. Thay command, entrypoint hoặc environment
+### 18.4. Changing Command, Entrypoint, or Environment
 
-Nếu chuyển API command, user hoặc runtime environment, thông thường cần container mới theo model hiệu lực. Chỉ `restart` vẫn sử dụng cấu hình đã có lúc container create.
+Changing the API command, user, or runtime environment generally requires a new container under the effective model. `restart` alone keeps using the configuration captured at container creation.
 
-Nếu một script entrypoint bên trong image thay đổi nhưng image/container cũ vẫn chạy, cũng phải build/pull image mới và reconcile bằng `up`; việc sửa source trên host không tự đổi image đã được tạo.
+If an entrypoint script baked inside the image changes while the old image/container runs, you must build/pull the new image and reconcile via `up`; editing host source files does not alter an already built image.
 
-### 18.5. Thay healthcheck
+### 18.5. Changing Healthcheck
 
-Thay healthcheck trong model service có thể dẫn đến recreate để áp dụng `Config.Healthcheck` mới. Nhưng **không được bỏ healthcheck để che lỗi readiness**; thay probe phải đi cùng lý do và test tương ứng.
+Updating `healthcheck` in the service model can trigger recreation to apply the new `Config.Healthcheck`. Never **remove a healthcheck to hide readiness failures**; any probe change must have clear justification and testing.
 
-Một thay đổi nội dung script healthcheck được mount từ host có thể khác với thay healthcheck YAML: process kiểm tra có thể đọc nội dung script mới mà Compose không coi model khác, tùy cách mount/call. Vì vậy nên kiểm tra config và health logs thực tế.
+Editing the contents of a host-mounted healthcheck script differs from editing YAML healthcheck fields: the check process may read the updated script without Compose viewing the model as changed, depending on mount/invocation. Always verify both effective config and actual health logs.
 
-## 19. Redis volume và bảo toàn dữ liệu khi API được thay
+## 19. Redis Volumes and Data Preservation During API Updates
 
-### 19.1. Điều gì tồn tại qua việc recreate API?
+### 19.1. What Survives API Recreation?
 
-Redis có:
+Redis declares:
 
 ~~~yaml
 services:
@@ -1239,9 +1239,9 @@ volumes:
   redis_data:
 ~~~
 
-Trong các kịch bản của bài, **Redis container không cần được recreate**, nên volume của Redis cũng không cần đổi. Bộ đếm đã tăng qua smoke test vẫn lưu trong Redis và có thể tiếp tục được đọc sau mỗi lần thay API.
+Across this lesson's scenarios, **the Redis container does not need to be recreated**, so its volume remains untouched. The counter incremented by smoke tests stays in Redis and remains readable after every API change.
 
-Để kiểm tra:
+Verify:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8080/api/counter
@@ -1250,49 +1250,49 @@ dc .env.v2 ps -a
 dc .env.v2 logs --timestamps --no-color --tail=80 redis
 ~~~
 
-Dữ liệu Redis có cơ chế persistence AOF theo lệnh command. Dù vậy, **named volume không phải backup**, và một bài smoke nhỏ không chứng minh độ bền dữ liệu dưới mọi điều kiện crash, mất điện hoặc disk full. Production vẫn cần backup/restore verification và chính sách data durability phù hợp.
+Redis enables AOF persistence via its command. Even so, **a named volume is not a backup**, and a small smoke test does not prove durability across every crash, power loss, or disk-full event. Production still needs backup/restore verification and proper data durability policies.
 
-### 19.2. Nếu Redis được recreate thì sao?
+### 19.2. What If Redis Itself Is Recreated?
 
-Nếu bạn đổi image Redis, command hoặc cấu hình Redis rồi `up` khiến service Redis bị recreate, named volume `redis_data` vẫn có thể được mount lại vào container mới miễn là cấu hình volume, project và dữ liệu thật không bị xóa.
+If you update the Redis image, command, or Redis config and `up` recreates the Redis service, named volume `redis_data` can still reattach to the new container as long as volume settings, project name, and actual data were not deleted.
 
-Nhưng **khả năng tương thích dữ liệu/format** giữa các phiên bản Redis vẫn là việc cần đánh giá. Thay image Redis là một thay đổi data service có rủi ro riêng, không nên gộp mặc định với mọi release API.
+However, **data/format compatibility** across Redis versions must be evaluated. Changing the Redis image is a data-service change carrying separate risks and should not be bundled blindly into every API release.
 
-### 19.3. Vì sao không dùng `down -v` khi cập nhật API?
+### 19.3. Why Avoid `down -v` When Updating the API?
 
 ~~~bash
-# KHÔNG dùng làm lệnh deploy chuẩn nếu dữ liệu cần được giữ:
+# DO NOT use as a standard deploy command if data must be preserved:
 docker compose down -v
 ~~~
 
-`-v` có thể xóa named volumes do Compose quản lý, gây mất Redis data. Tương tự, `docker volume prune` hoặc `docker system prune` trên daemon dùng chung có thể ảnh hưởng tài nguyên không thuộc rollout.
+`-v` can delete Compose-managed named volumes, wiping Redis data. Similarly, `docker volume prune` or `docker system prune` on a shared daemon can destroy resources belonging to other stacks.
 
-Một bản API mới **không có lý do** yêu cầu xóa Redis volume nếu schema/data contract không thay đổi. Nếu có migration bất tương thích, cần kế hoạch migration/backup/rollback riêng — không dùng reset dữ liệu như một cách “triển khai sạch”.
+A new API release **has no reason** to delete the Redis volume if the schema/data contract has not changed. If an incompatible migration is needed, create a dedicated migration/backup/rollback plan—never treat wiping data as a "clean deployment."
 
-### 19.4. Runtime secrets và image registry credential không nên lẫn
+### 19.4. Do Not Mix Runtime Secrets with Image Registry Credentials
 
-Lab không cần mật khẩu Redis vì chỉ dùng network nội bộ trong môi trường học tập. Với production, Redis/DB và API cần cơ chế xác thực, secrets và phân quyền riêng.
+The lab needs no Redis password because it runs on an isolated local network for learning. In production, Redis/DB and API need dedicated authentication, secrets, and access controls.
 
-Nếu Compose model thay cách cấp secret hoặc đường dẫn secret mount cho service, service liên quan có thể cần recreate/reload để nhận cấu hình mới. Nhưng **đổi nội dung secret** hoặc rotate credential ở backend còn tùy cơ chế mount và cách app đọc/reload; không coi `up` là cơ chế rotation hoàn chỉnh.
+If the Compose model changes how a secret is granted or its mount path, affected services may need recreation/reloading to pick up the new configuration. However, **editing secret contents** or rotating backend credentials also depends on mount mechanics and how the app reads/reloads them; do not treat `up` as a complete rotation mechanism.
 
-Registry credential để pull image private thuộc Docker CLI/daemon workflow, không phải một biến nên đưa vào `services.api.environment` chỉ để image pull thành công.
+Registry credentials for pulling private images belong in the Docker CLI/daemon workflow—never put them into `services.api.environment` just to pull images.
 
-## 20. Rollback: đưa image và cấu hình trở về **cùng một** bản đã biết
+## 20. Rollback: Reverting **Both** Image and Config to the **Same** Known-Good Release
 
-Một rollback dễ làm sai khi chỉ sửa image reference nhưng để nguyên cấu hình của release lỗi. Ví dụ đưa image API về `v1` mà vẫn giữ `APP_MESSAGE=welcome-v2` có thể khiến code/config không tương thích trong hệ thống thật.
+A common rollback mistake is reverting only the image reference while leaving the broken release's config active. For instance, reverting the API image to `v1` while leaving `APP_MESSAGE=welcome-v2` can cause code/config mismatches in real systems.
 
-Trong lab, `.env.v1` định nghĩa **cặp image + runtime config** đã được kiểm thử trước. Nếu v2 fail và vẫn giữ image `rollout-api:v1` cục bộ:
+In this lab, `.env.v1` defines a previously tested **image + runtime config pair**. If v2 fails and `rollout-api:v1` remains available locally:
 
 ~~~bash
-# Ghi nhận bằng chứng trước khi thay container thêm lần nữa.
+# Capture evidence before replacing containers again.
 dc .env.v2 ps -a
 dc .env.v2 logs --timestamps --no-color --tail=100 api redis gateway
 
-# Đối chiếu mô hình rollback.
+# Verify rollback model.
 dc .env.v1 config -q
 dc .env.v1 config --images
 
-# Reconcile API image và message về bản v1.
+# Reconcile API image and message back to v1.
 dc .env.v1 up -d --no-build
 
 curl -fsS http://127.0.0.1:8080/api/info
@@ -1300,7 +1300,7 @@ dc .env.v1 --profile tests run --rm -T smoke
 snapshot .env.v1
 ~~~
 
-Kỳ vọng `/api/info`:
+Expected `/api/info`:
 
 ~~~json
 {
@@ -1309,39 +1309,39 @@ Kỳ vọng `/api/info`:
 }
 ~~~
 
-API có thể bị recreate **một lần nữa** để khôi phục image/config. Redis và gateway thường tiếp tục giữ container cũ. Counter Redis **không** quay về giá trị ở thời điểm trước khi deploy v2; các smoke test đã thực hiện vẫn làm tăng nó.
+The API is recreated **once more** to restore the v1 image/config. Redis and gateway keep their existing containers. The Redis counter does **not** rewind to its pre-v2 value; smoke tests run in between still incremented it.
 
-### Rollback ứng dụng không đồng nghĩa rollback dữ liệu
+### Application Rollback Does Not Equal Data Rollback
 
-Nếu release v2 thực thi migration database, ghi state dưới schema mới hoặc phát sự kiện cho hệ thống khác, chỉ thay image/config về v1 chưa chắc an toàn. Cần đánh giá:
+If v2 ran database migrations, wrote state in a new schema, or emitted events to other systems, merely reverting the image/config to v1 may not be safe. Evaluate:
 
-- API v1 có hiểu dữ liệu/schema mà v2 đã ghi không?
-- Migration có tương thích ngược/expand-contract hay cần forward fix?
-- Có dữ liệu nào đã thay đổi mà restore backup có thể mất giao dịch hợp lệ không?
-- Các worker/client/caches có còn dùng hợp đồng API v2 không?
-- Có cần dừng ghi, quiesce traffic hoặc yêu cầu change approval không?
+- Can API v1 understand the data/schema written by v2?
+- Were migrations backward-compatible (expand-contract), or is a forward fix required?
+- Would restoring a backup lose valid transactions committed after v2 went live?
+- Are other workers/clients/caches already relying on the v2 API contract?
+- Must writes be paused, traffic quiesced, or change approvals obtained?
 
-Trong bài lab, Redis chỉ có counter đơn giản nên rollback image/config không đòi migration. **Không suy rộng điều đó cho hệ thống SQL hoặc nghiệp vụ production.**
+In the lab, Redis holds only a simple counter, so rolling back image/config requires no migration. **Never generalize that simplicity to SQL systems or production workloads.**
 
-### Giữ bản image cũ đủ lâu để rollback
+### Retain Prior Images Long Enough to Roll Back
 
-Trên một host, rollback chỉ hoạt động nếu image được tham chiếu vẫn tải/đọc được và credential pull còn hợp lệ. Không xóa image cũ ngay sau deploy bằng `docker image prune -a` hoặc gắn lại tag v1 cho image mới.
+On a single host, rollback works only if the referenced image remains pullable/readable and pull credentials remain valid. Never wipe old images right after deploy with `docker image prune -a` or overwrite tag `v1` with a new image.
 
-Trong production, lưu image digest đã phê duyệt của cả bản trước và bản mới, kiểm tra registry retention và năng lực pull; cân nhắc giữ image locally trong cửa sổ rollback phù hợp. Không copy toàn bộ Docker image cache như một cơ chế backup dữ liệu.
+In production, record approved digests for both prior and current releases, verify registry retention and pull access, and consider retaining prior images locally during the rollback window. Never treat copying the Docker image cache as a data backup strategy.
 
-## 21. Tác động về uptime khi cập nhật trên **một host**
+## 21. Uptime Impact During Updates on a **Single Host**
 
-### 21.1. `up -d` có thể gây khoảng trống phục vụ
+### 21.1. `up -d` Can Cause a Service Gap
 
-Khi API container đang chạy bị thay bằng container mới, Compose có thể:
+When a running API container is replaced by a new one, Compose may:
 
-1. Yêu cầu process cũ dừng.
-2. Chờ hết khoảng grace period hoặc force stop nếu process chưa thoát.
-3. Xóa container cũ và tạo container mới với image/config đích.
-4. Gắn container mới vào network, mount và khởi động process.
-5. Chờ điều kiện dependency/healthcheck theo thao tác và version Compose.
+1. Ask the old process to stop.
+2. Wait through the grace period or force-stop if the process does not exit.
+3. Remove the old container and create a new container with the target image/config.
+4. Attach the new container to networks/mounts and start the process.
+5. Wait for dependency/healthcheck conditions per operation and Compose version.
 
-Trong thời gian ấy, gateway có thể vẫn ở trạng thái running nhưng **không có upstream API khỏe để nhận request**.
+During that interval, the gateway may still be running yet **lack a healthy upstream API to handle requests**.
 
 ~~~mermaid
 sequenceDiagram
@@ -1357,9 +1357,9 @@ sequenceDiagram
     O-->>G: 200 v1
     G-->>C: 200 v1
     P->>O: stop/recreate
-    Note over G,O: Upstream có thể không sẵn sàng
+    Note over G,O: Upstream may be unavailable
     C->>G: GET /api/info
-    G-->>C: Có thể 502/503 hoặc timeout
+    G-->>C: May 502/503 or timeout
     P->>N: create & start v2
     N->>R: PING
     R-->>N: PONG
@@ -1370,45 +1370,45 @@ sequenceDiagram
     G-->>C: 200 v2
 ~~~
 
-Đây là sơ đồ hành vi **có thể xảy ra**, không phải trace runtime đã đo. Thứ tự thao tác cụ thể và cách Compose xử lý dependency thay đổi theo model/phiên bản/flags. **Điều không được hứa** là mọi client request đều thành công xuyên suốt lệnh cập nhật.
+This diagram illustrates **possible behavior**, not a measured runtime trace. Exact operation order and dependency handling vary by model, Compose version, and flags. **What cannot be promised** is that every client request succeeds across the update command.
 
-### 21.2. Healthcheck không phải traffic draining
+### 21.2. Healthchecks Are Not Traffic Draining
 
-Healthcheck cho biết một probe đạt điều kiện, không giữ một bản API cũ phục vụ cho tới khi bản mới sẵn sàng. Nếu gateway vẫn gửi request tới IP API cũ khi nó vừa bị xóa, request sẽ thất bại. Lab dùng DNS động để giảm lỗi stale-IP lâu dài, nhưng vẫn có thể có khoảng gián đoạn.
+A healthcheck confirms when a probe passes; it does not keep the old API serving until the new one is ready. If the gateway keeps sending requests to the old API IP just as it is removed, requests fail. The lab uses dynamic DNS to avoid long-lived stale-IP errors, yet an interruption window can still occur.
 
-Trong hệ thống nhiều người dùng, cần xem xét:
+For user-heavy systems, consider:
 
-- Hai hoặc nhiều instance để tránh hết backend cùng lúc.
-- Reverse proxy/load balancer hỗ trợ cập nhật endpoint và loại instance chưa ready.
-- Khả năng drain in-flight requests, graceful SIGTERM và giới hạn timeout phù hợp.
-- Backward compatibility của API, schema và dữ liệu khi hai phiên bản cùng tồn tại.
-- Session/state externalization, idempotency cho request có retry.
-- Monitoring lỗi 5xx/latency và tín hiệu rollback.
+- Two or more instances so backends never drop to zero simultaneously.
+- Reverse proxies/load balancers supporting endpoint updates and removing unready instances.
+- Draining in-flight requests, graceful SIGTERM handling, and tuned timeouts.
+- Backward compatibility across APIs, schemas, and data while two versions coexist.
+- Externalized session/state and idempotency for retried requests.
+- Monitoring 5xx rates/latency and rollback triggers.
 
-Những kỹ thuật này vượt chức năng rollout mặc định của Compose single-host. Có thể xây một cơ chế trên một host với proxy/đa instance và script riêng, nhưng **Compose không tự cung cấp orchestration/rolling deployment HA như một hệ thống chuyên dụng**. Host vẫn là một điểm lỗi duy nhất.
+These techniques go beyond default single-host Compose rollouts. You can build partial mechanisms on one host with proxies, multiple instances, and custom scripts, yet **Compose does not inherently provide HA rolling-deployment orchestration like a dedicated platform**. The host also remains a single point of failure.
 
-### 21.3. Graceful shutdown phải được ứng dụng hỗ trợ
+### 21.3. Graceful Shutdown Must Be Implemented by the Application
 
-`stop_grace_period: 10s` trong lab là khoảng Compose/Docker có thể chờ sau tín hiệu dừng trước khi cưỡng bức kết thúc. Nó **không tự tạo** graceful shutdown cho process Python.
+`stop_grace_period: 10s` in the lab is the duration Compose/Docker may wait after a stop signal before force-killing. It **does not automatically implement** graceful shutdown inside the Python process.
 
-API lab dùng server tiêu chuẩn đơn giản để dễ đọc; không có cơ chế drain request hoặc xử lý signal tinh vi. Production cần server/runtime có signal handling, đóng kết nối, hoàn tất tác vụ in-flight, ngừng nhận request mới và exit code thích hợp.
+The lab API uses Python's simple standard server for readability, lacking request draining or sophisticated signal handling. Production servers/runtimes must handle signals, close listeners cleanly, finish in-flight work, reject new requests, and exit with appropriate codes.
 
-### 21.4. Restart policy không phải cơ chế rollout
+### 21.4. Restart Policies Are Not Rollout Mechanisms
 
-`restart: unless-stopped` có thể giúp một container tự khởi động lại khi process kết thúc theo policy. Nó không tự pull image mới hoặc áp dụng environment đã sửa. Một process crash/restart có thể giữ **cùng container ID, cùng image ID, cùng runtime env**, hoàn toàn khác recreate do `up`.
+`restart: unless-stopped` helps restart a container when its process exits per policy. It does not pull new images or apply edited environments. A process crash/restart preserves the **same container ID, same image ID, and same runtime env**, completely different from recreation via `up`.
 
-## 22. Readiness, health, exit code: không được chỉ nhìn `up` trả 0
+## 22. Readiness, Health, and Exit Codes: Never Rely Only on `up` Returning 0
 
-Có bốn câu hỏi cần xác minh riêng:
+Verify four separate questions:
 
-| Tín hiệu | Ý nghĩa | Bẫy cần tránh |
+| Signal | Meaning | Pitfall to Avoid |
 |---|---|---|
-| `docker compose up -d` exit code 0 | Lệnh đối chiếu/start đã hoàn thành theo ngữ nghĩa CLI. | Không tương đương smoke test nghiệp vụ. |
-| `docker compose ps -a` | Container đang running, exited hoặc health status gì. | Running không bảo đảm API trả đúng version. |
-| API/gateway healthcheck | Probe HTTP/Redis đạt điều kiện ở thời điểm thử. | Có thể chỉ đo một endpoint, không đo config release. |
-| `smoke.py` exit code | Assertions version/message/counter đạt hay không. | Chỉ chứng minh các case trong test, không chứng minh không gián đoạn. |
+| `docker compose up -d` exit code 0 | Reconcile/start command finished per CLI semantics. | Not equivalent to a business smoke test. |
+| `docker compose ps -a` | Whether containers are running, exited, or their health status. | Running does not guarantee the API serves the right version. |
+| API/gateway healthcheck | HTTP/Redis probe passed at check time. | May test only one endpoint, missing release config. |
+| `smoke.py` exit code | Whether version/message/counter assertions passed. | Only proves tested cases, not zero interruption. |
 
-### Kiểm tra sau deploy
+### Post-Deploy Checks
 
 ~~~bash
 dc .env.v2 ps -a
@@ -1421,9 +1421,9 @@ curl -i http://127.0.0.1:8080/api/info
 dc .env.v2 --profile tests run --rm -T smoke
 ~~~
 
-Nếu bản Compose hỗ trợ `docker compose up --wait`, tùy chọn này có thể hỗ trợ chờ các service đạt trạng thái running/healthy theo mô hình thay vì script `sleep` cố định. Nhưng **`--wait` không thay smoke test** có assertions về version và config; kiểm tra `docker compose up --help` trên runner trước khi sử dụng.
+If your Compose version supports `docker compose up --wait`, that flag can wait for services to reach running/healthy per model instead of fixed `sleep` scripts. However, **`--wait` does not replace smoke tests** asserting versions and configs; check `docker compose up --help` on your runner first.
 
-### Đọc log đúng service
+### Read Service-Specific Logs
 
 ~~~bash
 dc .env.v2 logs --timestamps --no-color --tail=80 api
@@ -1431,40 +1431,40 @@ dc .env.v2 logs --timestamps --no-color --tail=80 gateway
 dc .env.v2 logs --timestamps --no-color --tail=80 redis
 ~~~
 
-Với một lỗi `502` sau recreate, cần phân biệt:
+For a `502` after recreation, distinguish:
 
-- API thực sự không chạy hoặc không lắng nghe port 8000?
-- API đang unhealthy do Redis?
-- Nginx không phân giải được `api` hoặc giữ IP cũ theo cấu hình?
-- Path rewrite `/api/info` → `/info` đúng không?
-- Process API v2 startup crash do environment thiếu?
-- Gateway healthcheck/timing có đang kiểm tra thời điểm sớm không?
+- Is the API actually stopped or not listening on port 8000?
+- Is the API unhealthy because of Redis?
+- Did Nginx fail to resolve `api` or retain a stale IP per config?
+- Is the `/api/info` → `/info` rewrite working?
+- Did the API v2 process crash at startup due to missing environment variables?
+- Did the gateway healthcheck simply check too early?
 
-Không dùng `docker compose down -v` hoặc reset Redis chỉ vì một lỗi proxy 502.
+Never run `docker compose down -v` or reset Redis just over a proxy 502 error.
 
-## 23. Giới hạn phạm vi cập nhật và giữ tính tái hiện
+## 23. Limiting Update Scope and Preserving Reproducibility
 
-### 23.1. Nhắm service khi cần giảm blast radius
+### 23.1. Target Specific Services to Reduce Blast Radius
 
-Nếu API là service duy nhất thay đổi và các dependency đã healthy, có thể cân nhắc:
+If API is the only changed service and dependencies are already healthy, consider:
 
 ~~~bash
 dc .env.v2 up -d --no-build --no-deps api
 ~~~
 
-Sau đó thử HTTP qua gateway và kiểm tra logs. Lệnh này không chủ động reconcile Redis/gateway, vì thế giảm khả năng một thay đổi ngoài ý muốn ở những service đó được áp dụng trong cùng thao tác. Tuy nhiên, **đừng dùng `--no-deps` khi Redis chưa sẵn sàng**.
+Then test HTTP via gateway and check logs. This avoids actively reconciling Redis/gateway, lowering the chance of unintended changes to those services in the same operation. However, **never pass `--no-deps` when Redis is not ready**.
 
-Khi cần cập nhật gateway, Redis hoặc network top-level, kế hoạch phải xét phạm vi đầy đủ và tính tương thích dữ liệu. Một lệnh chỉ nhắm API không thể áp dụng mọi thay đổi hệ thống một cách thần kỳ.
+When gateway, Redis, or top-level networks need updating, plan around the full scope and data compatibility. Targeting only the API cannot magically apply system-wide changes.
 
-### 23.2. Kiểm soát image nền
+### 23.2. Controlling Base Images
 
-Trong lab, `redis:7.4-alpine` và `nginx:1.27-alpine` được giữ nguyên dưới dạng tag minh họa. Nếu một pipeline chạy `docker compose pull` toàn bộ service trước mỗi deploy, tag có thể trỏ tới image mới và lần `up` tiếp theo có thể recreate Redis/gateway **dù bạn nghĩ chỉ đang phát hành API**.
+In the lab, `redis:7.4-alpine` and `nginx:1.27-alpine` are left as illustrative tags. If a pipeline runs `docker compose pull` across the whole stack before every deploy, those tags can advance to newer images, causing the next `up` to recreate Redis/gateway **even when you thought you were only releasing the API**.
 
-Trong production, nên dùng image digest/định danh immutable cho **tất cả** service quan trọng, kế hoạch update riêng cho Redis/gateway và quét lỗ hổng theo policy. Một cập nhật bảo mật của image nền là chính đáng, nhưng cần được ghi trong release scope, backup và test phù hợp.
+In production, use immutable digests/identifiers for **all** critical services, schedule separate updates for Redis/gateway, and scan vulnerabilities per policy. Security updates to base images are important, yet belong in scoped releases with backups and proper testing.
 
-### 23.3. Kiểm soát cấu hình hiệu lực
+### 23.3. Controlling Effective Configuration
 
-Compose nội suy biến theo file/shell rồi merge mô hình. Với env files của lab:
+Compose interpolates variables from files/shell and merges the model. For the lab env files:
 
 ~~~bash
 dc .env.v1 config -q
@@ -1473,21 +1473,21 @@ dc .env.image-only config -q
 dc .env.v2 config -q
 ~~~
 
-Muốn chắc một lần deploy có cùng đầu vào ở CI và host, ghi nhận:
+To ensure a deploy shares identical inputs between CI and the host, record:
 
-- Source revision/commit của `compose.yaml`, Nginx config và API source.
-- Image references và digest/image ID đã được phê duyệt.
-- File Compose + thứ tự `-f`, `--env-file` và các biến **không nhạy cảm** có thể ảnh hưởng nội suy.
-- Docker context, project name, Engine/Compose version.
-- Những service sẽ bị ảnh hưởng theo kế hoạch.
-- Backup/data migration version khi có database/volume.
-- Thời điểm UTC, operator/change ID và kết quả health/smoke.
+- Source revision/commit of `compose.yaml`, Nginx config, and API source.
+- Approved image references and digests/image IDs.
+- Compose files + exact `-f` order, `--env-file`, and **non-sensitive** variables affecting interpolation.
+- Docker context, project name, Engine/Compose versions.
+- Services planned to be affected.
+- Backup/data migration versions where databases/volumes exist.
+- UTC timestamp, operator/change ID, and health/smoke results.
 
-Đừng tự động in toàn bộ `docker compose config`, environment, `docker inspect` hoặc file secrets vào artifact public. Những output này có thể chứa thông tin nhạy cảm.
+Never dump full `docker compose config`, environments, `docker inspect`, or secret files into public CI artifacts. Those outputs can leak sensitive data.
 
-### 23.4. Dấu vết cấu hình trên container
+### 23.4. Configuration Fingerprints on Containers
 
-Compose thường gắn labels/metadata để quản lý container. Khi cần điều tra, có thể xem label config hash theo implementation:
+Compose attaches labels/metadata to manage containers. When investigating, you can inspect the implementation's config hash label:
 
 ~~~bash
 cid="$(dc .env.v2 ps -q api)"
@@ -1497,33 +1497,33 @@ docker inspect --format \
   "$cid"
 ~~~
 
-Một số phiên bản Compose cũng có công cụ kiểm tra hash của mô hình; cú pháp và phạm vi tùy phiên bản. **Không dùng riêng hash làm bằng chứng đầy đủ**: cần kết hợp container ID, image ID, `config` hiệu lực và request smoke. Một label/hash có thể đổi do chuẩn hóa model hoặc metadata, còn image reference/tag và image ID là các dữ kiện khác nhau.
+Some Compose versions also provide tools to inspect model hashes; syntax and scope vary by version. **Do not rely solely on a hash as complete proof**: combine container ID, image ID, effective `config`, and smoke requests. A label/hash can change due to model normalization or metadata, while image reference/tag and image ID represent different facts.
 
-## 24. Quy trình triển khai image và cấu hình **cùng một release**
+## 24. Workflow for Deploying Both Image and Configuration in **One Release**
 
-Một runbook đáng tin trên một host thường có các cổng kiểm tra:
+A reliable single-host runbook typically enforces these gates:
 
 ~~~mermaid
 flowchart TD
-    A["Chuẩn bị release<br/>image digest + config revision"]
-    B["Kiểm tra context/project<br/>quyền daemon và registry"]
-    C["Validate Compose model hiệu lực"]
-    D["Backup/migration plan<br/>và compatibility review"]
-    E["Pull image approved<br/>không thay container chạy"]
-    F["Chụp IDs/logs/state trước deploy"]
-    G["Một lần Compose up<br/>với image + config đích"]
+    A["Prepare release<br/>image digest + config revision"]
+    B["Verify context/project<br/>daemon and registry permissions"]
+    C["Validate effective Compose model"]
+    D["Backup/migration plan<br/>and compatibility review"]
+    E["Pull approved image<br/>without altering running containers"]
+    F["Snapshot pre-deploy IDs/logs/state"]
+    G["Single Compose up<br/>with target image + config"]
     H["Health + smoke/monitoring"]
-    I{"Đạt điều kiện chấp nhận?"}
-    J["Ghi release evidence<br/>kết thúc thành công"]
-    K["Giữ bằng chứng lỗi<br/>phân tích rollback/forward fix"]
+    I{"Meets acceptance criteria?"}
+    J["Record release evidence<br/>finish successfully"]
+    K["Preserve failure evidence<br/>analyze rollback/forward fix"]
     A --> B --> C --> D --> E --> F --> G --> H --> I
-    I -->|Có| J
-    I -->|Không| K
+    I -->|Yes| J
+    I -->|No| K
 ~~~
 
-### Bước 1 — Chốt release artifact
+### Step 1 — Lock Down the Release Artifact
 
-Không nói chung chung “triển khai `v2`” nếu `v2` là tag có thể bị ghi đè. Ghi rõ:
+Do not vaguely state "deploy `v2`" if `v2` is a mutable tag. Record explicitly:
 
 ~~~text
 release_id: example-2026-11
@@ -1534,9 +1534,9 @@ docker_context: <approved-context>
 project_name: <approved-project>
 ~~~
 
-Đây là **mẫu metadata**, không phải giá trị thực. Image digest và tên context phải được thay bằng dữ liệu đã xác minh từ CI/registry.
+This is a **metadata template**, not real values. Image digest and context name must be replaced with verified CI/registry data.
 
-### Bước 2 — Xác định daemon và quyền
+### Step 2 — Verify Daemon and Permissions
 
 ~~~bash
 docker context show
@@ -1544,56 +1544,56 @@ docker compose version
 docker version
 ~~~
 
-Nếu cần remote context, chỉ rõ trong invocation và kiểm tra identity/daemon được cho phép. Có quyền pull image không đồng nghĩa có quyền Docker socket, và có quyền Docker daemon không tự cấp quyền trên private registry.
+If a remote context is required, specify it explicitly and verify authorized identity/daemon. Having pull access does not imply Docker socket access, and Docker daemon access does not automatically grant private registry access.
 
-### Bước 3 — Chạy config preflight cho đúng file đích
+### Step 3 — Run Config Preflight Against the Target Files
 
 ~~~bash
 docker compose -p rollout-prod --env-file .env.production \
   -f compose.yaml config -q
 ~~~
 
-Nếu môi trường dùng nhiều Compose files, **giữ đúng danh sách `-f`/thứ tự cho mọi lệnh**. `.env.production` trong ví dụ này phải được tạo bởi quy trình an toàn và chứa reference/giá trị thích hợp; đừng lấy file mẫu chứa digest placeholder để triển khai.
+If an environment uses multiple Compose files, **keep the exact `-f` list and order across all commands**. `.env.production` in this example must be generated through a secure process containing real references/values; never deploy with placeholder digests.
 
-### Bước 4 — Xem tác động đến các service
+### Step 4 — Review Impact on Services
 
-Đọc mô hình hiệu lực có kiểm soát, so với revision hiện tại:
+Read the effective model carefully against the current revision:
 
-- Service nào đổi `image`/image ID?
-- Service nào đổi environment, command, health, mount, port?
-- Có thêm/bớt network, secret grant hoặc volume?
-- Dùng `--force-recreate`, `--no-deps` hay `depends_on.restart: true` không?
-- Data service/DB có cần migration, backup/restore không?
-- Gateway có giữ upstream DNS cũ sau recreate không?
-- Có artifact rollback và cấu hình tương thích ngược không?
+- Which services change `image`/image ID?
+- Which services change environment, command, health, mounts, or ports?
+- Are networks, secret grants, or volumes added/removed?
+- Are `--force-recreate`, `--no-deps`, or `depends_on.restart: true` used?
+- Do data services/DBs need migrations or backup/restore?
+- Does the gateway retain stale upstream DNS after recreation?
+- Do rollback artifacts and backward-compatible configs exist?
 
-### Bước 5 — Lấy image nhưng chưa thay runtime
+### Step 5 — Fetch the Image Without Touching Runtime Yet
 
 ~~~bash
 docker compose -p rollout-prod --env-file .env.production \
   -f compose.yaml pull api
 ~~~
 
-Với registry private, CLI cần quyền `pull` đúng image/digest; không mount registry PAT vào API container. Nếu pull fail, **dừng trước khi up**, không “sửa” bằng cách gắn Docker socket vào container.
+For private registries, the CLI needs `pull` access to the exact image/digest; never mount a registry PAT into the API container. If pull fails, **stop before `up`**—never "fix" it by mounting the Docker socket into a container.
 
-### Bước 6 — Reconcile một lần
+### Step 6 — Reconcile Once
 
 ~~~bash
 docker compose -p rollout-prod --env-file .env.production \
   -f compose.yaml up -d --no-build
 ~~~
 
-Không dùng lệnh này trên host đang chạy dữ liệu thật khi chưa có approval/backup/runbook. Với image và config đã được chuẩn bị **cùng nhau**, Compose có thể recreate các service cần thiết trong một lượt đối chiếu, nhưng không bảo đảm atomic deploy cho cả stack.
+Do not run this on a host serving real data without approval, backups, and a runbook. With image and config prepared **together**, Compose can recreate the required services in one pass, though it does not guarantee an atomic stack-wide deploy.
 
-### Bước 7 — Chấp nhận release bằng bằng chứng
+### Step 7 — Accept the Release Using Evidence
 
-Kiểm tra `ps -a`, log, HTTP readiness, image ID, container ID và những smoke test **read-only** phù hợp production. Smoke test lab `POST /counter` **thay đổi dữ liệu**, nên không dùng nguyên trạng để test production có dữ liệu thật.
+Inspect `ps -a`, logs, HTTP readiness, image IDs, container IDs, and **read-only** smoke tests suitable for production. The lab smoke test `POST /counter` **mutates data**, so never run it unmodified against production data.
 
-Ghi lại kết quả, lỗi 5xx/latency, thời điểm, trạng thái Redis/DB và quyết định giữ hoặc rollback/forward fix. Nếu kết quả không đạt, ưu tiên thu thập bằng chứng **trước** thao tác thay container tiếp theo.
+Record results, 5xx errors/latency, timestamps, Redis/DB state, and the decision to keep, roll back, or forward-fix. If verification fails, capture failure evidence **before** changing containers again.
 
-## 25. Một script kiểm tra rollout trong lab, bảo toàn mã lỗi
+## 25. A Lab Rollout Verification Script That Preserves Exit Codes
 
-Để người học thực hành tránh trường hợp `up -d` thành công nhưng smoke fail, có thể tạo một script **bổ sung** `ops/release-check.sh` (thư mục `ops` không nằm trong bộ file tối thiểu và cần tạo nếu muốn dùng script).
+To avoid missing cases where `up -d` succeeds yet smoke fails, you can create an **optional** script `ops/release-check.sh` (the `ops` directory is not part of the minimal file set and must be created if you want to use it).
 
 ~~~bash
 #!/usr/bin/env bash
@@ -1630,7 +1630,7 @@ on_exit() {
       > artifacts/services.log 2>&1 || true
   fi
 
-  # Không tự down: đây là bài quan sát container tồn tại sau rollout.
+  # Do not auto-down: this lesson observes containers remaining after rollout.
   exit "$original_rc"
 }
 
@@ -1651,228 +1651,223 @@ cat artifacts/smoke.log
 echo "Release verification PASS for $env_file"
 ~~~
 
-Chạy trong thư mục lab:
+Run from the lab directory:
 
 ~~~bash
 mkdir -p ops artifacts
-# Lưu mã script trên thành ops/release-check.sh.
+# Save the script above as ops/release-check.sh.
 bash ops/release-check.sh .env.v2
 ~~~
 
-### Vì sao script không dùng `down` tự động?
+### Why Doesn't the Script Auto-`down`?
 
-Bài này dạy quan sát **container nào được giữ hoặc recreate** sau rollout. Nếu script chạy `down` ngay cuối, bạn sẽ mất các container để `inspect`, và phép so sánh ID trước/sau không còn ý nghĩa.
+This lesson teaches observing **which containers were kept or recreated** after rollout. Running `down` at the end would remove the containers before you can `inspect` them, making before/after ID comparisons meaningless.
 
-Với CI integration test disposable, có thể bổ sung cleanup sau khi đã thu bằng chứng; với deploy trên một host đang phục vụ người dùng, **không được down toàn stack theo mặc định**.
+In disposable CI integration tests, cleanup can run after collecting evidence; on a user-facing single-host deployment, **never run `down` on the entire stack by default**.
 
-### Vì sao giữ mã lỗi gốc?
+### Why Preserve the Original Exit Code?
 
-- `set -Eeuo pipefail` khiến script không tiến tới bước sau khi config/up/smoke fail.
-- `trap 'on_exit "$?"' EXIT` nhận exit code ban đầu.
-- Lệnh diagnostic logs/ps dùng `|| true` để thất bại khi lấy log không ghi đè failure gốc.
-- Sau cùng `exit "$original_rc"` trả đúng mã cho CI hoặc người gọi.
+- `set -Eeuo pipefail` halts the script immediately if config/up/smoke fails.
+- `trap 'on_exit "$?"' EXIT` captures the initial exit code.
+- Diagnostic logs/ps commands use `|| true` so a log-capture error does not overwrite the original failure.
+- Finally `exit "$original_rc"` returns the true failure code to CI or the caller.
 
-Các file `artifacts/` dùng tên cố định; khi chạy CI thật, dùng workspace/run ID riêng, tránh ghi đè hoặc nhầm artifacts cũ. Script không thay preflight image digest, authorization hoặc security review.
+The `artifacts/` files use fixed names; in real CI, isolate per workspace/run ID to avoid overwriting or confusing old artifacts. This script does not replace image digest preflight, authorization, or security reviews.
 
-## 26. Sơ đồ xử lý sự cố sau cập nhật
+## 26. Post-Update Troubleshooting Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["up -d đã chạy"] --> B["ps -a + container IDs"]
-    B --> C{"API container ID đổi?"}
-    C -->|Không| D["Kiểm tra image/config có thật sự đổi?<br/>--no-recreate, env precedence, wrong context?"]
-    C -->|Có| E["inspect .Image và config hiệu lực"]
+    A["up -d ran"] --> B["ps -a + container IDs"]
+    B --> C{"Did API container ID change?"}
+    C -->|No| D["Check if image/config actually changed:<br/>--no-recreate, env precedence, wrong context?"]
+    C -->|Yes| E["inspect .Image and effective config"]
     E --> F{"API health ready?"}
-    F -->|Không| G["Đọc API/Redis logs,<br/>mount/env/port/healthcheck"]
-    F -->|Có| H{"Gateway /api/info đúng?"}
-    H -->|Không| I["502/404/path rewrite,<br/>DNS stale, gateway/ports"]
-    H -->|Có| J["Smoke version + message + state"]
+    F -->|No| G["Read API/Redis logs,<br/>mounts/env/ports/healthcheck"]
+    F -->|Yes| H{"Gateway /api/info right?"}
+    H -->|No| I["502/404/path rewrite,<br/>stale DNS, gateway/ports"]
+    H -->|Yes| J["Smoke version + message + state"]
     J --> K{"Pass?"}
-    K -->|Không| L["Test expectation, code/data,<br/>runtime config và logs"]
-    K -->|Có| M["Ghi nhận accepted release<br/>theo phạm vi smoke"]
-    D --> N["Reconcile đúng model hoặc<br/>chọn rollback có kiểm soát"]
+    K -->|No| L["Test expectations, code/data,<br/>runtime config and logs"]
+    K -->|Yes| M["Record accepted release<br/>within smoke scope"]
+    D --> N["Reconcile right model or<br/>execute controlled rollback"]
     G --> N
     I --> N
     L --> N
 ~~~
 
-### Bảng lỗi thường gặp
+### Common Error Table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/khắc phục có mục tiêu |
+| Symptom | Possible Cause | Targeted Check/Fix |
 |---|---|---|
-| `API_IMAGE=v2` nhưng `/api/info.version` vẫn v1 | Chưa `up`, chạy `restart`, dùng nhầm env/context/project hoặc image tag trỏ v1. | `config`, `docker image inspect`, `docker inspect .Image`, container ID. |
-| Config mới không xuất hiện sau `restart api` | Runtime env được gắn lúc container create. | Gọi `up -d` với model đích, xác minh ID và `/info`. |
-| API ID đổi nhưng image ID không đổi | Chỉ thay config hoặc forced recreate. | So image ID và runtime env, xem flag thực tế. |
-| Image ID đổi nhưng API ID vẫn cũ | Mới build/pull, chưa recreate container đang chạy. | `up -d` theo cấu hình đích sau preflight. |
-| Cùng tag image nhưng API bị recreate | Tag đã bị gán tới image ID mới, config khác hoặc force flag. | So image ID, config hash/labels và logs. |
-| Gateway ID giữ nhưng `/api/info` lỗi 502 | API đang được thay/không ready hoặc Nginx giữ upstream IP cũ. | API health, DNS/resolver, logs gateway, path/proxy. |
-| API healthy nhưng smoke fail | APP_VERSION/APP_MESSAGE không như kỳ vọng hoặc logic test sai. | Xem `/api/info`, `EXPECTED_*` và env precedence. |
-| Gateway HTTP 200 nhưng API route 404 | Sai `rewrite`, upstream path hoặc file Nginx chưa reload. | `nginx -t`, `nginx -T`, proxy path và API logs. |
-| Redis ID đổi khi tưởng chỉ cập nhật API | Redis image/tag hoặc config đã thay, flag tác động dependency, thao tác khác trên daemon. | `ps` trước/sau, `config`, image ID Redis, Compose events/logs. |
-| Redis counter biến mất | Volume/project/context đổi, volume bị xóa hoặc Redis data không persist như dự định. | `-p`, volume mapping, `down -v`/prune history, Redis logs. |
-| `up` fail do port 8080 đã được dùng | Host port không rảnh hoặc gateway trước vẫn chiếm. | `port gateway 80`, host sockets, logs, project khác. |
-| `up` thành công nhưng `ps` còn unhealthy | Probe/Redis chưa ready hoặc app không phục vụ đúng đường. | Service logs, healthcheck test và dependency. |
-| `docker compose pull` báo unauthorized | Registry permission/identity/image ref không đúng. | Login/config/robot pull scope, registry host, digest. |
-| `docker compose config -q` báo missing API_IMAGE | Không truyền đúng env file hoặc bị ghi đè/rỗng. | `--env-file`, biến shell, file thật trên host. |
-| `down` làm mất khả năng inspect container | Teardown xóa container trước khi lấy bằng chứng. | Thu IDs/logs/inspect trước rollback hoặc cleanup. |
-| `--no-recreate` làm deploy “xanh” nhưng code cũ | Cờ chủ động chặn thay container hiện tại. | Không dùng khi rollout yêu cầu recreate. |
-| Data migration khiến rollback image v1 lỗi | API v1 không đọc được schema/data mới. | Compatibility review, backup/migration/forward fix. |
-| Một số request lỗi trong lúc cập nhật | Recreate có downtime, gateway không có backend healthy một khoảng. | 5xx/latency, graceful drain, multi-instance deployment strategy. |
+| `API_IMAGE=v2` yet `/api/info.version` stays v1 | Didn't run `up`, ran `restart`, wrong env/context/project, or tag points to v1. | `config`, `docker image inspect`, `docker inspect .Image`, container ID. |
+| New config missing after `restart api` | Runtime env was bound at container creation. | Run `up -d` with target model; verify ID and `/info`. |
+| API ID changed while image ID stayed the same | Config-only change or forced recreate. | Compare image ID and runtime env; check flags used. |
+| Image ID changed while API ID stayed the same | Built/pulled only; running container not recreated yet. | `up -d` with target config after preflight. |
+| Same image tag yet API recreated | Tag was reassigned to a new image ID, config differed, or force flag used. | Compare image ID, config hash/labels, and logs. |
+| Gateway ID unchanged yet `/api/info` returns 502 | API is replacing/unready or Nginx cached old upstream IP. | API health, DNS/resolver, gateway logs, paths/proxy. |
+| API healthy yet smoke fails | APP_VERSION/APP_MESSAGE mismatched expectations or wrong test logic. | Check `/api/info`, `EXPECTED_*`, and env precedence. |
+| Gateway HTTP 200 yet API route 404 | Wrong `rewrite`, upstream path, or Nginx config not reloaded. | `nginx -t`, `nginx -T`, proxy path, and API logs. |
+| Redis ID changed when expecting only API update | Redis image/tag or config changed, dependency flag, or external daemon action. | Before/after `ps`, `config`, Redis image ID, Compose events/logs. |
+| Redis counter disappeared | Volume/project/context changed, volume deleted, or Redis persistence disabled. | `-p`, volume mapping, `down -v`/prune history, Redis logs. |
+| `up` fails because port 8080 is in use | Host port occupied or previous gateway still holds it. | `port gateway 80`, host sockets, logs, other projects. |
+| `up` succeeds yet `ps` stays unhealthy | Probe/Redis not ready or app listening on wrong interface/path. | Service logs, healthcheck command, and dependencies. |
+| `docker compose pull` says unauthorized | Wrong registry permissions/identity/image ref. | Login/config/pull scope, registry host, digest. |
+| `docker compose config -q` reports missing API_IMAGE | Env file omitted or overridden/empty. | `--env-file`, shell vars, real host file. |
+| `down` prevented inspecting containers | Teardown removed containers before capturing evidence. | Capture IDs/logs/inspect before rollback or cleanup. |
+| `--no-recreate` makes deploy "green" with old code | Flag explicitly blocks replacing existing containers. | Omit when rollout requires recreation. |
+| Data migration breaks v1 image rollback | API v1 cannot read new schema/data. | Compatibility review, backup/migration/forward fix. |
+| Some requests fail during update | Recreation has downtime; gateway lacks healthy backend briefly. | 5xx/latency monitoring, graceful drain, multi-instance rollout strategy. |
 
-## 27. Bài tập thực hành
+## 27. Hands-On Exercises
 
-### Bài A — Chứng minh build image không tự cập nhật process
+### Exercise A — Prove Building an Image Does Not Update the Running Process
 
-Build `rollout-api:v2` khi stack vẫn chạy v1. Không gọi `up`. Kiểm tra `/api/info` và `docker inspect .Image` của API.
+Build `rollout-api:v2` while the stack is running v1. Do not run `up`. Check `/api/info` and `docker inspect .Image` on the API.
 
-**Tiêu chí đạt:** Image v2 đã tồn tại trên daemon nhưng API container v1 không tự biến thành v2.
+**Passing criterion:** Image v2 exists on the daemon, yet the v1 API container does not turn into v2 on its own.
 
-### Bài B — Chỉ đổi config
+### Exercise B — Config-Only Change
 
-Từ `.env.v1` chuyển sang `.env.config-only`. Ghi API/Redis/gateway container ID trước và sau, response `/api/info` và counter.
+Switch from `.env.v1` to `.env.config-only`. Record API/Redis/gateway container IDs before and after, `/api/info` response, and counter.
 
-**Tiêu chí đạt:** API ID đổi, version vẫn v1, message mới; Redis/gateway thường giữ ID và dữ liệu Redis còn.
+**Passing criterion:** API ID changes, version stays v1, message updates; Redis/gateway keep their IDs and Redis data remains.
 
-### Bài C — Chỉ đổi image
+### Exercise C — Image-Only Change
 
-Từ `.env.config-only` chuyển sang `.env.image-only`. Không đổi runtime message. Kiểm tra API image ID và response.
+Switch from `.env.config-only` to `.env.image-only`. Keep the runtime message unchanged. Check API image ID and response.
 
-**Tiêu chí đạt:** Version v2, message `welcome-config-only`, API recreate; không tự đổi host port hay Redis volume.
+**Passing criterion:** Version v2, message `welcome-config-only`, API recreated; host port and Redis volume remain untouched.
 
-### Bài D — Đổi cả image và config trong một `up`
+### Exercise D — Change Both Image and Config in One `up`
 
-Đưa về `.env.v1` rồi cập nhật thẳng tới `.env.v2`. Chứng minh API không phải chạy một container trung gian chỉ đổi một trong hai đầu vào.
+Reset to `.env.v1`, then update straight to `.env.v2`. Prove the API did not pass through an intermediate container changing only one input.
 
-**Tiêu chí đạt:** So model trước/sau và IDs, smoke `version=v2`/`message=welcome-v2`.
+**Passing criterion:** Compare before/after models and IDs; smoke passes `version=v2`/`message=welcome-v2`.
 
-### Bài E — So sánh `restart` và `up`
+### Exercise E — Compare `restart` and `up`
 
-Từ v1, gọi `dc .env.v2 restart api` trước rồi quan sát `.Id` và `.State.StartedAt`. Sau đó gọi `dc .env.v2 up -d --no-build`.
+From v1, run `dc .env.v2 restart api` first and observe `.Id` and `.State.StartedAt`. Then run `dc .env.v2 up -d --no-build`.
 
-**Tiêu chí đạt:** `restart` thường giữ container ID và image/env cũ; `up` có thể recreate để áp dụng model v2.
+**Passing criterion:** `restart` keeps the container ID and old image/env; `up` recreates to apply the v2 model.
 
-### Bài F — Giữ nguyên Redis qua rollout
+### Exercise F — Preserve Redis Across Rollouts
 
-Tăng counter vài lần, rollout API v1→v2→v1 rồi kiểm tra counter. Tại sao không nên gọi `down -v` khi chỉ cập nhật API?
+Increment the counter several times, roll API v1→v2→v1, and check the counter. Why should `down -v` not be run when updating only the API?
 
-**Tiêu chí đạt:** Phân biệt vòng đời API container với named volume Redis và backup.
+**Passing criterion:** Distinguish API container lifecycle from the Redis named volume and backups.
 
-### Bài G — Gateway không bị recreate vẫn có downtime
+### Exercise G — Unrecreated Gateway Still Experiences Downtime
 
-Trong một môi trường lab disposable, liên tục gọi `/api/info` trong khi chuyển v1→v2 rồi ghi nhận HTTP status/timing. Không giả định mọi request thành công.
+In a disposable lab, poll `/api/info` continuously while transitioning v1→v2 and record HTTP status/timing. Do not assume every request succeeds.
 
-**Tiêu chí đạt:** Hiểu gateway ID giữ nguyên nhưng một số request có thể lỗi khi API bị thay, và DNS động không tạo zero-downtime.
+**Passing criterion:** Understand gateway ID stays unchanged yet requests can fail while API is replaced, and dynamic DNS does not create zero downtime.
 
-### Bài H — Thay host port
+### Exercise H — Change Host Port
 
-Tạo một env file copy của lab với `WEB_PORT=8081`. Gọi `up` rồi kiểm tra gateway ID và `docker compose port gateway 80`. Vì sao `restart gateway` không đủ?
+Create a copy of the lab env file with `WEB_PORT=8081`. Run `up`, then inspect gateway ID and `docker compose port gateway 80`. Why is `restart gateway` insufficient?
 
-**Tiêu chí đạt:** Host binding là cấu hình container create, không phải runtime env của Nginx.
+**Passing criterion:** Host bindings are container-creation configs, not Nginx runtime env vars.
 
-### Bài I — Sửa file Nginx bind mount
+### Exercise I — Edit Bind-Mounted Nginx File
 
-Thay một dòng trong `nginx/default.conf` (trong bản sao lab), kiểm tra `nginx -t`, reload và so container ID trước/sau. Phân biệt thay **nội dung file** với thay **mount path** trong YAML.
+Change a line in `nginx/default.conf` (in a lab copy), run `nginx -t`, reload, and compare container IDs before/after. Distinguish editing **file contents** from changing the **mount path** in YAML.
 
-### Bài J — Phân tích `depends_on.restart`
+### Exercise J — Analyze `depends_on.restart`
 
-Thêm `depends_on.api.restart: true` cho gateway trong bản sao lab. Chạy một Compose operation cập nhật API và ghi nhận gateway được restart hay recreate, so với cấu hình gốc. Giải thích khác biệt với `services.gateway.restart`.
+Add `depends_on.api.restart: true` to gateway in a lab copy. Run a Compose update on the API and observe whether gateway restarts or recreates compared to the original config. Explain how it differs from `services.gateway.restart`.
 
-### Bài K — Phân biệt image tag và digest
+### Exercise K — Distinguish Image Tags and Digests
 
-Giả sử tag `team/api:stable` bị ghi đè bằng image mới. Làm sao biết container đã chạy đúng image mong muốn? Đề xuất dùng registry digest đã xác minh và ghi release metadata.
+Suppose tag `team/api:stable` gets overwritten by a new image. How do you verify which image a container actually runs? Propose using verified registry digests and release metadata records.
 
-### Bài L — Rollback đúng cặp image/config
+### Exercise L — Roll Back the Paired Image and Config
 
-Sau `.env.v2`, rollback về `.env.v1`. Vì sao chỉ đổi image v1 nhưng giữ `APP_MESSAGE=welcome-v2` có thể nguy hiểm với production? Nêu điều kiện database migration tương thích ngược.
+After `.env.v2`, roll back to `.env.v1`. Why can reverting only image v1 while keeping `APP_MESSAGE=welcome-v2` be dangerous in production? State conditions for backward-compatible database migrations.
 
-### Bài M — Thiết kế release cho host thực
+### Exercise M — Design a Real-Host Release
 
-Đề xuất checklist gồm context, project name, image digest/provenance, env-file, secrets, backup, schema compatibility, phạm vi recreate, readiness, smoke, logs, rollback và quyền deploy.
+Propose a checklist covering context, project name, image digest/provenance, env-file, secrets, backups, schema compatibility, recreation scope, readiness, smoke tests, logs, rollback, and deploy permissions.
 
-**Tiêu chí đạt:** Không coi `up -d` trả 0 là đủ để tuyên bố production release đã được chấp nhận.
+**Passing criterion:** Never treat `up -d` exiting 0 as sufficient to declare a production release accepted.
 
-### Bài N — Giải thích “đột nhiên recreate Redis”
+### Exercise N — Explain "Redis Suddenly Recreated"
 
-Một pipeline dùng `docker compose pull` toàn bộ stack trước `up`, còn các image dùng tag nổi. Sau deploy, Redis container ID cũng đổi.
+A pipeline runs `docker compose pull` across the whole stack before `up`, while images use floating tags. After deploy, the Redis container ID also changed.
 
-**Tiêu chí đạt:** Chỉ ra khả năng image Redis đã được cập nhật hoặc config/flag thay đổi và cách giới hạn release scope bằng pin digest.
+**Passing criterion:** Identify that the Redis image may have updated or config/flags changed, and explain scoping releases by pinning digests.
 
-### Bài O — Thu bằng chứng failure trước rollback
+### Exercise O — Capture Failure Evidence Before Rollback
 
-Một API v2 không healthy sau `up`. Hãy liệt kê thứ tự `config`, `ps -a`, `logs`, `inspect`, response, sự kiện thay container, rồi mới rollback. Tại sao không `down -v`?
+An API v2 comes up unhealthy after `up`. List the sequence of `config`, `ps -a`, `logs`, `inspect`, responses, container change events, and only then rollback. Why not `down -v`?
 
-### Bài P — Không cần build ở production
+### Exercise P — No Building in Production
 
-Chuyển quy trình lab local sang registry: CI build và push image, staging kiểm tra digest, production pull đúng digest, kiểm tra config rồi `up --no-build`. Phân biệt quyền build/push của CI và quyền pull/deploy của host.
+Adapt the local lab workflow to a registry: CI builds and pushes the image, staging verifies the digest, production pulls the exact digest, checks config, and runs `up --no-build`. Distinguish CI build/push permissions from host pull/deploy permissions.
 
-## 28. Câu hỏi ôn tập
+## 28. Review Questions
 
-1. Image reference/tag khác image ID và container ID ở điểm nào?
-2. Vì sao `docker build` thành công không tự đổi process API đang chạy?
-3. Vì sao `docker compose pull api` thành công không tự recreate container API?
-4. `docker compose up -d` dùng mô hình cấu hình và image như thế nào để quyết định recreate?
-5. Khi chỉ đổi `APP_MESSAGE`, API có thể bị recreate dù image không đổi không?
-6. Khi chỉ đổi `API_IMAGE`, Redis/gateway có bắt buộc bị recreate không?
-7. Một lần `up` có thể áp dụng đồng thời image và runtime environment không?
-8. Tại sao phải so image ID thực thay vì chỉ xem tag hiển thị?
-9. `.Created` và `.State.StartedAt` cho biết hai sự kiện nào khác nhau?
-10. Container ID không đổi có chứng minh HTTP request không gián đoạn không?
-11. `docker compose restart api` có áp dụng image/config mới không?
-12. `--force-recreate` khác `--no-recreate` ở mục đích gì?
-13. `--no-deps` giúp thu hẹp phạm vi cập nhật nhưng có rủi ro nào?
-14. `--no-build` có tác dụng gì khi deploy image đã build/publish?
-15. Vì sao bind-mounted file content đổi thường không tự kích hoạt Compose recreate?
-16. Vì sao đổi host port thường cần recreate gateway?
-17. Vì sao Nginx có thể trả 502 sau API recreate dù hostname `api` không đổi?
-18. Trong lab, vai trò của `resolver 127.0.0.11` và `rewrite` là gì?
-19. `depends_on.condition: service_healthy` khác `depends_on.restart: true` như thế nào?
-20. Restart policy `unless-stopped` có tự cập nhật image từ registry không?
-21. Vì sao một gateway vẫn running có thể tạm thời unhealthy trong lúc API được cập nhật?
-22. `up -d` và healthcheck có bảo đảm zero-downtime không?
-23. Thay APP_VERSION trong image khác thay APP_MESSAGE qua env thế nào?
-24. Vì sao smoke cần kiểm tra cả version và message?
-25. Vì sao test counter nên kiểm tra tăng tương đối thay vì giả định Redis luôn ở 0?
-26. Named volume giữ được gì khi API container bị recreate?
-27. `down -v` có thể gây mất dữ liệu gì?
-28. Khi Redis image cũng đổi trong đợt API release, rủi ro phát sinh là gì?
-29. Khi nào rollback image/config có thể không rollback được schema/data?
-30. Vì sao production nên dùng immutable digest thay vì tag có thể bị ghi đè?
-31. Phải lưu những metadata nào để biết container nào đã bị recreate sau deploy?
-32. Vì sao không nên upload toàn bộ Docker inspect/config/environment vào public CI logs?
-33. Có thể dùng service-targeted `up ... api` để giảm phạm vi cập nhật trong điều kiện nào?
-34. Vì sao single-host Compose cần thêm chiến lược nếu yêu cầu duy trì request xuyên suốt release?
-35. Quy trình phản ứng tốt nhất khi API v2 không healthy là gì trước khi rollback?
+1. How do image reference/tag, image ID, and container ID differ?
+2. Why does a successful `docker build` not automatically change the running API process?
+3. Why does a successful `docker compose pull api` not automatically recreate the API container?
+4. How does `docker compose up -d` use the configuration model and images to decide on recreation?
+5. When changing only `APP_MESSAGE`, can the API be recreated even though the image did not change?
+6. When changing only `API_IMAGE`, must Redis/gateway be recreated?
+7. Can a single `up` apply both image and runtime environment updates together?
+8. Why must you compare actual image IDs rather than just displayed tags?
+9. Which two different events do `.Created` and `.State.StartedAt` record?
+10. Does an unchanged container ID prove HTTP requests experienced zero interruption?
+11. Does `docker compose restart api` apply new images/configs?
+12. How do `--force-recreate` and `--no-recreate` differ in purpose?
+13. `--no-deps` narrows update scope, yet what risk does it carry?
+14. What purpose does `--no-build` serve when deploying pre-built/published images?
+15. Why does modifying bind-mounted file contents usually not trigger Compose recreation?
+16. Why does changing a host port usually require recreating the gateway?
+17. Why can Nginx return 502 after API recreation even though hostname `api` stayed the same?
+18. In this lab, what are the roles of `resolver 127.0.0.11` and `rewrite`?
+19. How does `depends_on.condition: service_healthy` differ from `depends_on.restart: true`?
+20. Does restart policy `unless-stopped` pull new images from a registry automatically?
+21. Why can a still-running gateway temporarily become unhealthy during an API update?
+22. Do `up -d` and healthchecks guarantee zero downtime?
+23. How does changing `APP_VERSION` in the image differ from changing `APP_MESSAGE` via env?
+24. Why must smoke tests verify both version and message?
+25. Why should counter tests verify a relative increment instead of assuming Redis always starts at 0?
+26. What does a named volume preserve when the API container is recreated?
+27. What data loss can `down -v` cause?
+28. What risk arises when the Redis image also changes during an API release?
+29. When can an image/config rollback fail to roll back schema/data?
+30. Why should production use immutable digests instead of overwritable tags?
+31. Which metadata must be saved to tell which containers were recreated after a deploy?
+32. Why should full Docker inspect/config/environment outputs not be uploaded to public CI logs?
+33. Under what conditions can service-targeted `up ... api` narrow update scope safely?
+34. Why does single-host Compose require extra strategies if requests must stay uninterrupted through releases?
+35. What is the best response flow when API v2 is unhealthy before executing a rollback?
 
-## 29. Checklist kiểm soát một lần cập nhật image + config
+## 29. Control Checklist for a Combined Image + Config Update
 
-| Kiểm tra | Bằng chứng/đầu ra cần có |
+| Check | Required Evidence/Output |
 |---|---|
-| Đang thao tác đúng host/daemon? | `docker context show`, endpoint/identity được duyệt. |
-| Đúng Compose project? | `-p` nhất quán qua config, pull, up, logs và rollback. |
-| Đúng image cần cập nhật? | Registry digest/CI artifact hoặc image ID local lab. |
-| Đúng bộ biến runtime? | `--env-file`, nguồn shell precedence được kiểm soát. |
-| Compose model đích hợp lệ? | `docker compose config -q` với đúng file/env. |
-| Scope thay đổi rõ chưa? | Image/config/ports/mounts/network/health/service list. |
-| Có image/tag của Redis/Nginx thay đổi vô tình? | Diffs reference/digest và kế hoạch pull có phạm vi. |
-| Các volume có giữ nguyên mục đích và owner? | `volumes` hiệu lực, project/daemon, backup/restore. |
-| Runtime secrets có được cấp đúng service? | Secret grants, không in/mount credential thừa. |
-| API và dependency readiness đã được định nghĩa? | Healthcheck, Redis readiness, retry/reconnect. |
-| Gateway chịu được API container đổi IP? | DNS refresh/service discovery và proxy route test. |
-| Có kế hoạch xử lý downtime/in-flight request? | Graceful shutdown, traffic routing, error budget. |
-| Đã chụp container ID/image ID trước deploy? | `snapshot`, logs, thời điểm UTC. |
-| Đã hoàn tất pull/build trước `up`? | Image tồn tại và từ nguồn được phép. |
-| Chỉ reconcile những service cần thiết? | `up`/target/flags được review. |
-| Có chụp trạng thái sau deploy? | IDs, `ps -a`, health và log theo service. |
-| Có test image **và** runtime config? | `/api/info` + smoke/read-only prod probes. |
-| Có kiểm tra dữ liệu vẫn đúng? | Counter/DB query hoặc nghiệp vụ có kiểm soát. |
-| Có kế hoạch rollback tương thích schema? | Image + config bản trước, migration/data plan. |
-| Không dùng `down -v`/prune để deploy? | Cleanup policy chỉ với disposable resource. |
-| Nếu lỗi, đã thu bằng chứng trước rollback? | Logs, ps, inspect, exit code, test result. |
-| Release được ghi nhận đúng phạm vi? | Commit, digest, config revision, thời điểm, người duyệt. |
+| Operating on the right host/daemon? | `docker context show`, approved endpoint/identity. |
+| Right Compose project? | Consistent `-p` across config, pull, up, logs, and rollback. |
+| Right image to update? | Registry digest/CI artifact or local lab image ID. |
+| Right runtime variable set? | `--env-file`, controlled shell precedence. |
+| Target Compose model valid? | `docker compose config -q` with exact files/env. |
+| Change scope clear? | Image/config/ports/mounts/networks/health/service list. |
+| Any unintentional Redis/Nginx image/tag change? | Reference/digest diff and scoped pull plan. |
+| Volumes keep intended purpose and ownership? | Effective `volumes`, project/daemon, backups/restore. |
+| Runtime secrets granted to right services? | Secret grants, no extra credential printing/mounting. |
+| API and dependency readiness defined? | Healthchecks, Redis readiness, retries/reconnects. |
+| Gateway resilient to API container IP changes? | DNS refresh/service discovery and proxy route tests. |
+| Downtime/in-flight request handling planned? | Graceful shutdown, traffic routing, error budget. |
+| Pre-deploy container ID/image ID captured? | `snapshot`, logs, UTC timestamp. |
+| Pull/build finished before `up`? | Image exists from an approved source. |
+| Only required services reconciled? | Reviewed `up`/targets/flags. |
+| Post-deploy state captured? | IDs, `ps -a`, health, and per-service logs. |
+| Both image **and** runtime config tested? | `/api/info` + smoke/read-only prod probes. |
+| Data verified intact? | Controlled counter/DB query or business check. |
+| Schema-compatible rollback plan ready? | Prior image + config, migration/data plan. |
+| Not using `down -v`/prune to deploy? | Cleanup policy restricted to disposable resources. |
+| If failed, evidence captured before rollback? | Logs, ps, inspect, exit codes, test results. |
+| Release properly documented? | Commit, digest, config revision, timestamp, approver. |
 
-**Ghi nhớ:** **Image mới và cấu hình mới không tự biến container đang chạy thành phiên bản mới.** `docker compose build`/`pull` chuẩn bị image; `docker compose up -d` đối chiếu image/config mong muốn với container hiện tại và có thể **recreate đúng những service cần thay**, trong khi service không đổi thường giữ container ID. `restart` chỉ khởi động lại container cũ, không thay image hoặc environment lúc create. Hãy đo container ID, image ID, runtime version/config và smoke test trước/sau, giữ volume/data an toàn, tránh pull/recreate những service không thuộc release và chuẩn bị downtime/rollback như một phần kế hoạch triển khai **trên một host**.
-
-
-
-
-
+**Remember:** **A new image and new configuration do not automatically turn running containers into the new release.** `docker compose build`/`pull` prepares images; `docker compose up -d` compares desired images/configs against existing containers and **recreates only the services needing updates**, while unchanged services typically retain their container IDs. `restart` merely restarts the existing container without changing its image or creation-time environment. Measure container IDs, image IDs, runtime versions/configs, and smoke tests before and after, keep volumes/data safe, avoid pulling/recreating unrelated services, and plan for downtime and rollback as standard parts of **single-host** deployment.

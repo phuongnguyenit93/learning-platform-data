@@ -1,82 +1,82 @@
-# Chạy playbook hoặc kiểm tra inventory bằng `ansible-navigator`
+# Running Playbooks or Inspecting Inventories with `ansible-navigator`
 
-## 1. `ansible-navigator` giải quyết vấn đề gì?
+## 1. What problem does `ansible-navigator` solve?
 
-Trong quản lý cấu hình hạ tầng bằng Ansible, một playbook không chỉ phụ thuộc vào file YAML. Nó còn cần đúng `ansible-core`, collections, connection plugins, Python SDK, thư viện hệ thống, inventory và secrets. Khi cùng playbook được chạy từ laptop, CI runner hoặc máy điều khiển vận hành, sự khác biệt giữa các môi trường đó có thể khiến kết quả thay đổi.
+In Ansible-based infrastructure configuration management, a playbook depends on more than a YAML file. It also relies on the right `ansible-core`, collections, connection plugins, Python SDKs, system libraries, inventory, and secrets. When the same playbook runs from a laptop, a CI runner, or an operations control node, differences between those environments can change outcomes.
 
-**`ansible-navigator`** cung cấp một giao diện dòng lệnh và **giao diện văn bản tương tác (TUI)** để chạy playbook, duyệt inventory, xem tài liệu plugin, xem collections và phân tích kết quả Ansible. Navigator có thể điều khiển Ansible chạy **bên trong Execution Environment (EE)** — container image đóng gói Ansible và các dependencies — hoặc chạy bằng Ansible được cài trực tiếp trên máy điều khiển.
+**`ansible-navigator`** provides a command-line interface and an **interactive text user interface (TUI)** for running playbooks, browsing inventories, reading plugin documentation, inspecting collections, and analyzing Ansible results. Navigator can execute Ansible **inside an Execution Environment (EE)**—a container image packaging Ansible and its dependencies—or run using Ansible installed directly on the control host.
 
-Hai thao tác trung tâm của bài học:
+Two core commands in this lesson:
 
 ```bash
-# Tương ứng ansible-playbook: chạy một playbook
+# Equivalent to ansible-playbook: run a playbook
 ansible-navigator run playbooks/check.yml -i inventories/lab/hosts.yml
 
-# Tương ứng ansible-inventory: xem một inventory
+# Equivalent to ansible-inventory: inspect an inventory
 ansible-navigator inventory -i inventories/lab/hosts.yml
 ```
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Chọn giữa **TUI (`interactive`)** để điều tra kết quả và **`stdout`** để ghi log hoặc chạy CI/CD.
-- Chạy playbook bằng `ansible-navigator run` với inventory, check mode, diff và giới hạn host xác định.
-- Kiểm tra inventory bằng `ansible-navigator inventory --graph`, `--list`, `--host` và so sánh với `--list-hosts` của playbook.
-- Chạy cùng một playbook **trong EE** hoặc **không dùng EE**, nhận diện sự khác nhau về Python, collections, filesystem và localhost.
-- Tổ chức cấu hình Navigator, bảo vệ secrets, ghi nhận artifacts và xử lý những lỗi thường gặp khi vận hành nhiều máy.
+- Choose between the **TUI (`interactive`)** for investigating results and **`stdout`** for logging or CI/CD pipelines.
+- Run playbooks with `ansible-navigator run` using explicit inventory, check mode, diff, and host limits.
+- Inspect inventories with `ansible-navigator inventory --graph`, `--list`, `--host` and compare with playbook `--list-hosts`.
+- Run the same playbook **inside an EE** or **without an EE**, identifying differences in Python, collections, filesystems, and localhost.
+- Organize Navigator configuration, protect secrets, manage artifacts, and troubleshoot common multi-host execution issues.
 
-> **Giới hạn bài học:** Ví dụ thực hành dùng một inventory **lab chỉ kết nối local** và một playbook chỉ `assert`/`debug`, không thay đổi máy production. Muốn kết nối host thật cần chuẩn bị mạng, credentials và quyền truy cập phù hợp; kiểm tra inventory không đồng nghĩa được phép triển khai.
+> **Lesson scope:** Practice examples use a **local-only lab inventory** and a playbook running only `assert`/`debug`, making no changes to production hosts. Connecting to real hosts requires proper networking, credentials, and permissions; inspecting inventory does not imply deployment authorization.
 
-## 2. Phân biệt Navigator, Ansible và Execution Environment
+## 2. Distinguishing Navigator, Ansible, and Execution Environments
 
 ```mermaid
 flowchart TD
-    A[Người dùng hoặc CI] --> B[ansible-navigator trên controller]
-    B --> C{Dùng EE?}
-    C -->|Có| D[Podman hoặc Docker chạy EE image]
-    C -->|Không| E[Ansible và dependencies cài trên controller]
-    D --> F[Đọc inventory và playbook]
+    A[User or CI] --> B[ansible-navigator on controller]
+    B --> C{Use EE?}
+    C -->|Yes| D[Podman or Docker runs EE image]
+    C -->|No| E[Ansible and dependencies installed on controller]
+    D --> F[Read inventory and playbook]
     E --> F
-    F --> G[Thực hiện module qua connection plugins]
-    G --> H[localhost hoặc các host được quản lý]
+    F --> G[Execute modules via connection plugins]
+    G --> H[localhost or managed hosts]
 ```
 
-| Thành phần | Chức năng | Điểm cần nhớ |
+| Component | Function | Key point to remember |
 |---|---|---|
-| `ansible-navigator` | Giao diện chạy/quan sát nội dung Ansible | Không tự thay thế playbook, inventory hoặc chính sách quyền truy cập |
-| `ansible-core` | Engine và các module/plugin built-in | Phải có trong EE hoặc trên controller nếu tắt EE |
-| Execution Environment | Container image chứa runtime Ansible, collections, Python/system dependencies | Image nào được chạy sẽ quyết định phần lớn môi trường thực thi |
-| Podman/Docker | Container engine khởi chạy EE | Phải được cài và runner có quyền sử dụng |
-| Inventory | Danh sách host, groups, host/group vars | Luôn chỉ rõ `-i` và xác minh tập host thực sự được chọn |
-| Connection plugin | Cách module truy cập host | `local`, `ssh`, `winrm`, `network_cli`... cần đúng theo host |
-| TUI/`stdout` | Hai cách xem đầu ra Navigator | **Không** quyết định quyền hay host được quản lý |
+| `ansible-navigator` | Interface to run and observe Ansible content | Does not replace playbooks, inventories, or access policies |
+| `ansible-core` | Engine and built-in modules/plugins | Must exist inside the EE, or on the controller if EE is disabled |
+| Execution Environment | Container image holding Ansible runtime, collections, Python/system deps | Which image runs largely determines the execution environment |
+| Podman/Docker | Container engine launching the EE | Must be installed and accessible to the runner |
+| Inventory | Host list, groups, host/group vars | Always specify `-i` explicitly and verify the selected host set |
+| Connection plugin | How modules reach hosts | `local`, `ssh`, `winrm`, `network_cli`, etc. must match target hosts |
+| TUI/`stdout` | Two Navigator output modes | **Do not** determine permissions or managed hosts |
 
-`ansible-navigator` **thường bật EE theo mặc định** và tự tìm container engine (thường ưu tiên Podman rồi Docker). Đây là hành vi đáng chú ý: máy cá nhân có `ansible-core` và collections đã cài nhưng Navigator vẫn có thể dùng **phiên bản khác nằm trong EE**, không phải phiên bản trên host. Khi tắt EE, điều ngược lại xảy ra: runtime của máy điều khiển sẽ được dùng.
+`ansible-navigator` **typically enables EE by default** and auto-detects a container engine (usually preferring Podman, then Docker). This behavior is crucial: your workstation may have `ansible-core` and collections installed locally, yet Navigator may execute a **different version inside the EE**, not the host's copy. When EE is disabled, the opposite occurs: the control host's runtime is used.
 
-### Một bảng đối chiếu lệnh
+### Command mapping table
 
-| Ansible CLI truyền thống | Giao diện Navigator | Công dụng |
+| Traditional Ansible CLI | Navigator interface | Purpose |
 |---|---|---|
-| `ansible-playbook site.yml -i hosts.yml` | `ansible-navigator run site.yml -i hosts.yml` | Chạy playbook |
-| `ansible-inventory -i hosts.yml --graph` | `ansible-navigator inventory -i hosts.yml --graph --mode stdout` | Xem cây nhóm và host |
-| `ansible-inventory -i hosts.yml --list` | `ansible-navigator inventory -i hosts.yml --list --mode stdout` | Xem dữ liệu inventory dạng JSON |
-| `ansible-config dump` | `ansible-navigator config dump --mode stdout` | Kiểm tra cấu hình Ansible có hiệu lực |
-| `ansible-doc ansible.builtin.copy` | `ansible-navigator doc ansible.builtin.copy` | Xem tài liệu module |
-| `ansible-galaxy collection list` | `ansible-navigator exec -- ansible-galaxy collection list` | Xem collections **bên trong EE** |
+| `ansible-playbook site.yml -i hosts.yml` | `ansible-navigator run site.yml -i hosts.yml` | Run a playbook |
+| `ansible-inventory -i hosts.yml --graph` | `ansible-navigator inventory -i hosts.yml --graph --mode stdout` | View group and host tree |
+| `ansible-inventory -i hosts.yml --list` | `ansible-navigator inventory -i hosts.yml --list --mode stdout` | View full inventory data as JSON |
+| `ansible-config dump` | `ansible-navigator config dump --mode stdout` | Check effective Ansible configuration |
+| `ansible-doc ansible.builtin.copy` | `ansible-navigator doc ansible.builtin.copy` | View module documentation |
+| `ansible-galaxy collection list` | `ansible-navigator exec -- ansible-galaxy collection list` | List collections **inside the EE** |
 
-Các lệnh `inventory --list` hoặc `--host` có thể hiển thị hostvars nhạy cảm. Chỉ chạy và lưu đầu ra trong môi trường được cấp quyền, không coi kết quả là dữ liệu công khai.
+Commands like `inventory --list` or `--host` can expose sensitive hostvars. Run them and store outputs only in authorized environments; never treat their output as public data.
 
-## 3. Chuẩn bị controller trước khi thử Navigator
+## 3. Preparing the controller before trying Navigator
 
-### 3.1. Yêu cầu cơ bản
+### 3.1. Basic requirements
 
-Nếu chạy qua EE, cần:
+When running with an EE, you need:
 
-1. Một hệ điều hành/ môi trường được Navigator hỗ trợ (ví dụ Linux hoặc Windows thông qua WSL2).
-2. Python và `ansible-navigator` trên máy điều khiển.
-3. **Podman hoặc Docker** có thể chạy container; lúc lấy EE image lần đầu thường cần quyền truy cập registry.
-4. Một EE image phù hợp với playbook, chứa `ansible-core`, collections và libraries cần thiết.
+1. An OS/environment supported by Navigator (such as Linux, or Windows via WSL2).
+2. Python and `ansible-navigator` on the control machine.
+3. **Podman or Docker** capable of running containers; initial EE image pulls typically require registry access.
+4. An EE image matching the playbook's required `ansible-core`, collections, and libraries.
 
-Trong lab Linux có sẵn Python và container engine, có thể cài Navigator vào virtual environment riêng:
+In a Linux lab with Python and a container engine already present, install Navigator in its own virtual environment:
 
 ```bash
 python3 -m venv .venv
@@ -84,27 +84,27 @@ python3 -m venv .venv
 python -m pip install ansible-navigator
 
 ansible-navigator --version
-podman --version            # Nếu dùng Podman
-# Hoặc: docker --version   # Nếu dùng Docker
+podman --version            # If using Podman
+# Or: docker --version      # If using Docker
 ```
 
-Không cần cài `ansible-core` trực tiếp trên host để **chạy qua EE đã có Ansible**. Nhưng nếu dùng `--execution-environment false`, chính host phải có `ansible-core` và dependencies liên quan. Trong dự án thật, hãy **ghim phiên bản Navigator và image digest** đã kiểm thử thay vì cài `latest` không có kiểm soát.
+You do not need `ansible-core` installed directly on the host to **run inside an EE that already contains Ansible**. However, if you pass `--execution-environment false`, the host itself must have `ansible-core` and its dependencies. In real projects, **pin Navigator versions and tested image digests** rather than running uncontrolled `latest` versions.
 
-### 3.2. Chọn image cho lab
+### 3.2. Choosing an image for lab use
 
-Ansible Community cung cấp một số image EE dùng thử. Ví dụ từ tài liệu chính thức:
+Ansible Community publishes sample EE images for testing. An example from official documentation:
 
 ```text
 ghcr.io/ansible-community/community-ee-minimal:latest
 ```
 
-Image `community-ee-minimal` chủ yếu chứa `ansible-core`; `community-ee-base` có thêm một số collections. **Tag `latest` thích hợp để học nhưng không tạo tính tái lập nghiêm ngặt**: lần pull sau có thể cho ra nội dung mới. Trong CI/production, dùng một image nội bộ hoặc image có digest dạng `image@sha256:<digest-đã-xác-minh>` và ghi nhận phiên bản Ansible/collections trong image đó.
+`community-ee-minimal` contains primarily `ansible-core`; `community-ee-base` adds several common collections. **The `latest` tag is fine for learning but does not provide strict reproducibility**: a future pull may retrieve newer contents. In CI/production, use an internal image or a digest reference such as `image@sha256:<verified-digest>` and record the exact Ansible/collection versions inside it.
 
-Ví dụ chạy một playbook lab với image cộng đồng sẽ xuất hiện ở mục 7. Không dùng image chưa được tin cậy để mount secrets hoặc SSH credentials production.
+Section 7 shows running a lab playbook with a community image. Never use an untrusted image when mounting production secrets or SSH credentials.
 
-## 4. Xây dựng project mẫu để kiểm tra inventory và playbook
+## 4. Building a sample project to test inventory and playbooks
 
-Giả sử đang đứng tại thư mục gốc `navigator-lab/`. Tạo cấu trúc:
+Assume you are in `navigator-lab/`. Create this structure:
 
 ```text
 navigator-lab/
@@ -120,7 +120,7 @@ navigator-lab/
 └── .gitignore
 ```
 
-Ví dụ inventory chỉ chứa **một alias chạy local**:
+Example inventory containing **a single local alias**:
 
 ```yaml
 # inventories/lab/hosts.yml
@@ -133,7 +133,7 @@ all:
           ansible_connection: local
 ```
 
-Tệp biến môi trường thử nghiệm:
+Lab variables file:
 
 ```yaml
 # inventories/lab/group_vars/all.yml
@@ -143,22 +143,22 @@ lab_listen_port: 18080
 lab_feature_enabled: true
 ```
 
-Vì `ansible_connection: local`, các task chạy trong **Ansible runtime đang được dùng**. Nếu bật EE, `local` là **bên trong container EE**, không phải máy developer nằm ngoài container. Đây là chi tiết rất quan trọng khi task đọc filesystem, phiên bản Python hoặc environment variables.
+Because `ansible_connection: local` is set, tasks run in the **active Ansible runtime**. When EE is enabled, `local` means **inside the EE container**, not on the developer machine outside the container. This distinction is critical whenever tasks inspect the filesystem, Python version, or environment variables.
 
-Không đưa địa chỉ IP production, mật khẩu hoặc SSH key vào inventory này. Các host cho development/staging/production cần có inventory và credential riêng; ví dụ lab chỉ phục vụ việc học cách chọn host và xem kết quả.
+Never put production IPs, passwords, or SSH keys into this inventory. Development, staging, and production hosts require separate inventories and credentials; the lab example solely demonstrates host selection and output inspection.
 
-### 4.1. Playbook không làm thay đổi host thật
+### 4.1. Playbook that makes no changes to real hosts
 
 ```yaml
 # playbooks/check.yml
 ---
-- name: Xác minh inventory lab trước khi thực thi automation
+- name: Verify lab inventory before running automation
   hosts: app
   gather_facts: false
   become: false
 
   tasks:
-    - name: Đảm bảo đang chọn đúng inventory chỉ có một host local
+    - name: Ensure only the single local host inventory is selected
       ansible.builtin.assert:
         that:
           - inventory_hostname == 'ee-lab-01'
@@ -167,19 +167,19 @@ Không đưa địa chỉ IP production, mật khẩu hoặc SSH key vào invent
           - lab_environment == 'lab'
           - lab_listen_port | int == 18080
           - lab_feature_enabled | bool
-        fail_msg: 'Inventory hoặc biến lab không đúng dữ liệu dự kiến'
+        fail_msg: 'Lab inventory or variables do not match expected data'
 
-    - name: Báo thông tin có thể công khai của lab
+    - name: Report non-sensitive lab information
       ansible.builtin.debug:
         msg: >-
-          Đang kiểm tra {{ inventory_hostname }},
-          môi trường={{ lab_environment }},
+          Checking {{ inventory_hostname }},
+          env={{ lab_environment }},
           port={{ lab_listen_port }}
 ```
 
-Playbook sử dụng `assert` và `debug`, không cài package hay chỉnh sửa dịch vụ. Điều kiện `groups['app'] | length == 1` hữu ích cho lab nhưng **không phải biện pháp phân quyền**: người sửa được playbook hoặc chọn inventory khác có thể sửa/bỏ điều kiện. Trong hệ thống thật, vẫn cần cơ chế giới hạn credentials và phê duyệt job riêng.
+The playbook uses only `assert` and `debug`, installing no packages and modifying no services. The `groups['app'] | length == 1` check is handy for lab safety, yet **is not an access control mechanism**: anyone able to edit the playbook or choose another inventory can bypass it. Production systems still require credential scoping and separate job approvals.
 
-### 4.2. `ansible.cfg` tối thiểu
+### 4.2. Minimal `ansible.cfg`
 
 ```ini
 # ansible.cfg
@@ -188,11 +188,11 @@ retry_files_enabled = False
 host_key_checking = True
 ```
 
-Vì ví dụ truyền `-i` trong mọi lệnh nên không cần thiết lập inventory mặc định. Với môi trường thật, **đừng để production là inventory mặc định** của lệnh dùng để kiểm thử. Khi chạy trong EE, hãy đặt `ansible.cfg` ở root project được Navigator mount hoặc chỉ rõ và mount file config khác theo hướng dẫn.
+Because every command in these examples passes `-i`, no default inventory is configured. In real environments, **never set production as the default inventory** for testing commands. When running inside an EE, place `ansible.cfg` at the project root mounted by Navigator, or explicitly pass and mount another config file per documentation.
 
-## 5. Cấu hình `ansible-navigator.yml` cho project
+## 5. Configuring `ansible-navigator.yml` for a project
 
-Navigator tìm file cấu hình tại đường dẫn được chỉ rõ bởi `ANSIBLE_NAVIGATOR_CONFIG`, rồi đến file **`ansible-navigator.yml`/`.yaml`/`.json` trong thư mục làm việc**, hoặc file có **dấu chấm ở đầu tên** trong thư mục home. Tệp project **không** mang tên `.ansible-navigator.yml`.
+Navigator looks for settings via `ANSIBLE_NAVIGATOR_CONFIG`, then **`ansible-navigator.yml`/`.yaml`/`.json` in the working directory**, or a **dot-prefixed file** in the home directory. A project settings file does **not** begin with a dot (not `.ansible-navigator.yml`).
 
 ```yaml
 # ansible-navigator.yml
@@ -209,51 +209,51 @@ ansible-navigator:
     enable: false
 ```
 
-Giải thích:
+Explanation:
 
-| Thuộc tính | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| `mode: stdout` | Dùng đầu ra văn bản có thể lưu trong log CI |
-| `execution-environment.enabled: true` | Chạy Ansible bên trong container EE |
-| `container-engine: auto` | Tự phát hiện Podman/Docker khả dụng |
-| `image: ...` | Chỉ định image EE; bản lab dùng tag `latest` |
-| `pull.policy: missing` | Chỉ tải image khi chưa có bản local |
-| `playbook-artifact.enable: false` | Không tự sinh artifact JSON trong lab để tránh file rác |
+| `mode: stdout` | Uses plain text output suitable for CI logs |
+| `execution-environment.enabled: true` | Runs Ansible inside the EE container |
+| `container-engine: auto` | Auto-detects available Podman/Docker |
+| `image: ...` | Selects the EE image; lab uses `latest` tag |
+| `pull.policy: missing` | Pulls the image only if not already cached locally |
+| `playbook-artifact.enable: false` | Disables automatic JSON artifact creation in the lab to avoid clutter |
 
-Đặt `playbook-artifact.enable: true` nếu cần lưu trạng thái từng task để xem lại; khi đó nên chỉ định thư mục artifact an toàn, chính sách giữ/xóa và không đưa secret vào file đó. Trong lab này, các task không có secrets nên bật artifact để thử cũng được.
+Set `playbook-artifact.enable: true` when you want to record per-task results for later review; when doing so, set a secure artifact path, retention policy, and keep secrets out of artifacts. Since the lab tasks contain no secrets, enabling artifacts to experiment is safe here.
 
-Kiểm tra settings hiệu lực, vì biến môi trường và CLI có thể **ghi đè** file project:
+Check effective settings, because environment variables and CLI flags can **override** the project file:
 
 ```bash
-# Chạy từ root navigator-lab/
+# Run from navigator-lab/ root
 ansible-navigator settings --effective
 ansible-navigator settings --sources
 ```
 
-Thứ tự ưu tiên thường là mặc định nội bộ → settings file → `ANSIBLE_NAVIGATOR_*` → tham số CLI → lệnh tương tác trong TUI. Một biến như `ANSIBLE_NAVIGATOR_EXECUTION_ENVIRONMENT_IMAGE` có thể khiến Navigator dùng image khác với tệp YAML. Kiểm tra settings thực tế khi máy dev và CI có kết quả không giống nhau.
+Precedence generally flows from internal defaults → settings file → `ANSIBLE_NAVIGATOR_*` → CLI flags → interactive TUI commands. An environment variable like `ANSIBLE_NAVIGATOR_EXECUTION_ENVIRONMENT_IMAGE` can cause Navigator to use a different image than the YAML file specifies. Inspect effective settings whenever developer machines and CI disagree.
 
-### 5.1. Khi nào dùng file cấu hình, khi nào dùng CLI?
+### 5.1. When to use a config file vs. CLI flags
 
-File project là nơi định nghĩa **mặc định ổn định và có review**. CLI phù hợp khi đang debug hoặc cần ghi đè có chủ đích. Ví dụ:
+The project file holds **stable, peer-reviewed defaults**. CLI flags fit debugging or deliberate one-off overrides. Examples:
 
 ```bash
-# Ghi đè mode stdout thành TUI cho buổi điều tra
+# Override stdout mode with TUI for an investigation session
 ansible-navigator inventory -i inventories/lab/hosts.yml \
   --mode interactive
 
-# Ghi đè image chỉ cho một lần chạy lab
+# Override image for a single lab run
 ansible-navigator inventory -i inventories/lab/hosts.yml \
   --execution-environment-image ghcr.io/ansible-community/community-ee-minimal:latest \
   --mode stdout --graph
 ```
 
-Nếu CI đòi tái lập, không nên dựa vào việc mỗi thành viên tự nhớ đặt `--execution-environment-image` khác nhau. Hãy ghi image digest vào cấu hình hoặc dùng environment variable được pipeline kiểm soát và ghi nhận trong log đã biên tập an toàn.
+When CI requires reproducibility, do not rely on team members remembering to pass `--execution-environment-image` manually. Put the image digest in configuration or a pipeline-controlled environment variable recorded safely in logs.
 
-## 6. Kiểm tra inventory bằng `ansible-navigator inventory`
+## 6. Inspecting inventory with `ansible-navigator inventory`
 
-Đây là bước nên chạy **trước mọi lần deploy**, vì muốn thay đổi hạ tầng nhất quán thì trước hết phải biết chính xác những máy nào được chọn.
+Run this **before every deployment**: consistent infrastructure changes start with knowing exactly which hosts are targeted.
 
-### 6.1. Xem cây nhóm và các host
+### 6.1. Viewing groups and hosts as a tree
 
 ```bash
 ansible-navigator inventory \
@@ -261,7 +261,7 @@ ansible-navigator inventory \
   --graph --mode stdout
 ```
 
-Kết quả có ý nghĩa tương tự:
+Conceptual output:
 
 ```text
 @all:
@@ -270,9 +270,9 @@ Kết quả có ý nghĩa tương tự:
   |  |--ee-lab-01
 ```
 
-Đây là **output minh họa**. Cấu trúc và khoảng trắng có thể khác giữa phiên bản công cụ, nhưng phải có đúng nhóm `app` với alias `ee-lab-01`. `--graph` là kiểm tra dễ đọc và thường không hiển thị đầy đủ hostvars.
+This is **illustrative output**. Formatting and spacing vary slightly across tool versions, but the `app` group containing alias `ee-lab-01` should appear. `--graph` gives a readable tree and usually omits full hostvars.
 
-### 6.2. Xem dữ liệu inventory ở dạng đầy đủ
+### 6.2. Viewing full inventory data
 
 ```bash
 ansible-navigator inventory \
@@ -280,9 +280,9 @@ ansible-navigator inventory \
   --list --mode stdout
 ```
 
-Kết quả JSON có thông tin nhóm, host và các hostvars như `ansible_connection`, `lab_environment`, `lab_listen_port`. Có thể lọc, phân tích trong CI để xác nhận số lượng host và giá trị không nhạy cảm. **Không upload nguyên JSON của inventory production lên artifact công khai**: `--list` có thể chứa tài khoản, hostnames nội bộ hoặc secret trong hostvars.
+JSON output displays groups, hosts, and hostvars such as `ansible_connection`, `lab_environment`, and `lab_listen_port`. CI can parse this to verify host counts and non-sensitive values. **Never upload raw `--list` JSON of a production inventory to public artifacts**: it may expose accounts, internal hostnames, or hostvar secrets.
 
-### 6.3. Xem biến của một host
+### 6.3. Viewing variables for a single host
 
 ```bash
 ansible-navigator inventory \
@@ -290,24 +290,24 @@ ansible-navigator inventory \
   --host ee-lab-01 --mode stdout
 ```
 
-`--host` phù hợp để xác nhận giá trị biến cuối của một host, từ đó phát hiện sai nguồn `group_vars`/`host_vars` hoặc giá trị bị ghi đè. Với inventory lab, nên thấy `ansible_connection: local`, `lab_environment: lab` và `lab_listen_port: 18080`.
+`--host` confirms the final resolved variables for one host, catching misplaced `group_vars`/`host_vars` or unexpected overrides. For the lab inventory, expect `ansible_connection: local`, `lab_environment: lab`, and `lab_listen_port: 18080`.
 
-Nếu kết quả thiếu các biến này, kiểm tra đường dẫn `inventories/lab/group_vars/all.yml`, tên biến và file inventory đang dùng. Nếu output chứa biến bí mật ngoài mong đợi, **dừng việc ghi log/đăng artifact** và rà soát cách quản lý secrets.
+If these variables are missing, verify the `inventories/lab/group_vars/all.yml` path, variable names, and selected inventory file. If unexpected secret variables appear in output, **stop logging or publishing artifacts** and review your secret management setup.
 
-### 6.4. Mở TUI để khám phá inventory
+### 6.4. Opening the TUI to browse inventory
 
 ```bash
 ansible-navigator inventory -i inventories/lab/hosts.yml \
   --mode interactive
 ```
 
-Trong TUI, dùng `Enter` hoặc phím số được hiển thị để đi sâu vào nhóm/host, `Esc` để quay lại, `/` để lọc và `:help` để xem hướng dẫn. Bạn có thể dùng `:inventory <path>` để mở nguồn inventory khác trong phiên tương tác. Chỉ làm việc này trên môi trường có quyền đọc nguồn tương ứng, không coi TUI là một vùng an toàn đặc biệt khi xem secrets.
+Inside the TUI, press `Enter` or the displayed number to drill into groups/hosts, `Esc` to go back, `/` to filter, and `:help` for guidance. Use `:inventory <path>` to open another inventory source interactively. Only do this in environments authorized to read that inventory, and never treat the TUI as an isolated safe viewer for secrets.
 
-## 7. Chạy playbook bằng `ansible-navigator run`
+## 7. Running playbooks with `ansible-navigator run`
 
-### 7.1. Chạy trực tiếp và xem kết quả dạng stdout
+### 7.1. Running directly with stdout output
 
-Từ root của `navigator-lab/`:
+From the `navigator-lab/` root:
 
 ```bash
 ansible-navigator run playbooks/check.yml \
@@ -315,11 +315,11 @@ ansible-navigator run playbooks/check.yml \
   --mode stdout
 ```
 
-Theo cấu hình ở mục 5, Navigator khởi chạy EE image, nạp playbook/inventory từ project và thực thi hai task `assert`/`debug`. Kết quả thành công thường có `ok` cho các task và recap với `failed=0`. **Đừng coi kết quả lab thành công là bằng chứng có quyền triển khai production**: trong ví dụ không có kết nối SSH, WinRM hay dịch vụ thật.
+Per Section 5 configuration, Navigator launches the EE image, mounts the playbook/inventory from the project, and runs the two `assert`/`debug` tasks. A passing run shows `ok` tasks and a recap with `failed=0`. **Do not treat a passing lab run as authorization or proof for production deployment**: this example performs no SSH, WinRM, or real service operations.
 
-Nếu image chưa được tải trước đó, `pull.policy: missing` cho phép tải từ registry. Với image nội bộ/digest, phải đảm bảo runner có quyền registry và đã được phê duyệt nguồn image.
+If the image has not been cached yet, `pull.policy: missing` pulls it from the registry. For internal or digest-pinned images, verify the runner has registry credentials and the image source is approved.
 
-### 7.2. Xem kết quả ở chế độ tương tác
+### 7.2. Inspecting results in interactive mode
 
 ```bash
 ansible-navigator run playbooks/check.yml \
@@ -327,23 +327,23 @@ ansible-navigator run playbooks/check.yml \
   --mode interactive
 ```
 
-TUI hiển thị playbook, play, kết quả theo host và task; có thể đi sâu để quan sát thông tin task. Những thao tác thường dùng:
+The TUI shows plays, per-host outcomes, and individual tasks; you can drill down into task details. Common controls:
 
-| Phím/lệnh | Tác dụng |
+| Key/command | Action |
 |---|---|
-| `Enter`, số của mục | Đi sâu vào mục đang hiển thị |
-| `Esc` hoặc `:back` | Quay về cấp trước |
-| `/` hoặc `:filter` | Lọc kết quả |
-| `:help` | Xem danh sách lệnh và phím tắt |
-| `:log` | Xem log Navigator |
-| `:quit` | Thoát phiên |
-| `:rr` | Chạy lại playbook gần nhất (khi có chủ đích) |
+| `Enter`, item number | Drill into the highlighted item |
+| `Esc` or `:back` | Return to previous view |
+| `/` or `:filter` | Filter displayed lines |
+| `:help` | Open command and shortcut reference |
+| `:log` | View Navigator logs |
+| `:quit` | Exit session |
+| `:rr` | Re-run the last playbook (use intentionally) |
 
-**Cẩn thận với `:rr`:** trên playbook thay đổi hạ tầng thật, chạy lại có thể kích hoạt tác vụ ngoài mong đợi. Chỉ dùng khi rõ playbook, inventory, biến và quyền đang có hiệu lực.
+**Be careful with `:rr`:** on playbooks that modify real infrastructure, re-running can trigger unintended actions. Use it only when fully certain of the active playbook, inventory, variables, and permissions.
 
-### 7.3. Kiểm tra danh sách máy đích trước khi chạy
+### 7.3. Checking targeted hosts before running
 
-`ansible-navigator inventory --graph` cho biết **inventory chứa gì**; nó chưa cho biết playbook với `hosts: ...`, `--limit`, `when` và pattern sẽ nhắm đến tập host nào. Vì vậy hãy xem thêm `--list-hosts`:
+`ansible-navigator inventory --graph` shows **what the inventory contains**; it does not tell you which hosts a playbook's `hosts: ...`, `--limit`, `when`, and patterns will select. Verify with `--list-hosts`:
 
 ```bash
 ansible-navigator run playbooks/check.yml \
@@ -351,9 +351,9 @@ ansible-navigator run playbooks/check.yml \
   --mode stdout -- --list-hosts
 ```
 
-Trong CLI Navigator, dấu **`--`** phân tách phần tùy chọn Navigator với **tham số truyền trực tiếp cho `ansible-playbook`**. Với lệnh `--list-hosts`, nội dung này chỉ in tập host được chọn cho các play và không áp dụng thay đổi. Trong ví dụ lab, chỉ một alias `ee-lab-01` được chọn.
+In Navigator CLI syntax, **`--`** separates Navigator flags from **arguments passed straight to `ansible-playbook`**. With `--list-hosts`, Navigator prints only the hosts matched by the plays without applying changes. In the lab example, only alias `ee-lab-01` is selected.
 
-### 7.4. Kiểm tra cú pháp trước khi thực thi
+### 7.4. Checking syntax before execution
 
 ```bash
 ansible-navigator run playbooks/check.yml \
@@ -361,11 +361,11 @@ ansible-navigator run playbooks/check.yml \
   --mode stdout -- --syntax-check
 ```
 
-`--syntax-check` giúp phát hiện lỗi cú pháp, cấu trúc hoặc một số vấn đề khi load nội dung Ansible. Nó **không thực thi toàn bộ logic** và không chứng minh task sẽ chạy thành công trên hệ điều hành đích. Kết hợp với `yamllint`, `ansible-lint`, test lab và kiểm thử tích hợp nếu dự án yêu cầu.
+`--syntax-check` catches syntax errors, structural issues, and certain Ansible content loading bugs. It **does not execute full logic** or prove tasks will succeed on target OSes. Pair it with `yamllint`, `ansible-lint`, lab tests, and integration tests per project standards.
 
-### 7.5. Dự đoán thay đổi và giới hạn host
+### 7.5. Previewing changes and limiting hosts
 
-Với playbook thực sự có task thay đổi được module hỗ trợ, dùng:
+For playbooks containing state-changing tasks supported by check mode:
 
 ```bash
 ansible-navigator run playbooks/check.yml \
@@ -374,16 +374,16 @@ ansible-navigator run playbooks/check.yml \
   --check --diff --limit ee-lab-01
 ```
 
-`--check` mô phỏng trạng thái, `--diff` giúp thấy khác biệt trước/sau nếu module hỗ trợ, và `--limit` chỉ **thu hẹp** tập host đã chọn từ `-i`. Trong playbook lab gồm `assert`/`debug`, không có thay đổi để hiển thị ở diff; ví dụ chỉ minh họa cú pháp. Với config chứa secret, `--diff` có thể làm lộ dữ liệu: đặt `no_log: true` và/hoặc `diff: false` trên task nhạy cảm, giới hạn quyền xem output.
+`--check` simulates changes, `--diff` shows before/after differences when supported by the module, and `--limit` **narrows** the hosts selected from `-i`. Since the lab playbook has only `assert`/`debug`, no diff is produced; the command simply shows the flags. For configs holding secrets, `--diff` can leak values: set `no_log: true` and/or `diff: false` on sensitive tasks and restrict output access.
 
-**Không nhầm `--limit` với lựa chọn môi trường:** Nếu `-i` trỏ production, `--limit app` vẫn chọn các host app của production. Luôn xác minh file inventory trước, rồi mới giới hạn máy hoặc batch triển khai.
+**Do not confuse `--limit` with selecting an environment:** if `-i` points to production, `--limit app` still targets production `app` hosts. Always verify the inventory file first before limiting hosts or rollout batches.
 
-## 8. Chạy Navigator không dùng EE
+## 8. Running Navigator without an EE
 
-Trong môi trường không có container engine, hoặc khi đang kiểm tra một cài đặt `ansible-core` trên controller, có thể tắt EE rõ ràng:
+In environments without a container engine, or when testing a controller-installed `ansible-core`, disable EE explicitly:
 
 ```bash
-# Chỉ hoạt động khi máy controller đã cài ansible-core/collections cần thiết
+# Works only when the controller already has required ansible-core/collections
 ansible-navigator inventory -i inventories/lab/hosts.yml \
   --execution-environment false --graph --mode stdout
 
@@ -392,66 +392,66 @@ ansible-navigator run playbooks/check.yml \
   --execution-environment false --mode stdout
 ```
 
-Khi tắt EE, việc cài `ansible-navigator` **không đảm bảo** đã có `ansible-core`, collections, SDK của plugin. Cần chuẩn bị một virtual environment hoặc cấu hình hệ thống phù hợp:
+With EE disabled, installing `ansible-navigator` **does not automatically provide** `ansible-core`, collections, or plugin SDKs. Set up an appropriate virtual environment or system installation:
 
 ```bash
-# Chỉ là ví dụ môi trường phát triển; dự án thật cần ghim version
+# Development example only; real projects must pin versions
 python -m pip install ansible-core
 ansible --version
 ansible-galaxy collection list
 ```
 
-So sánh hai chế độ:
+Comparison of the two modes:
 
-| Tiêu chí | `--execution-environment true` | `--execution-environment false` |
+| Criterion | `--execution-environment true` | `--execution-environment false` |
 |---|---|---|
-| Runtime Ansible | Trong image EE | Trong Python/environment của host controller |
-| Container engine | Cần Podman/Docker phù hợp | Không cần container engine |
-| Collections | Chủ yếu theo nội dung image và paths được mount | Theo cài đặt và paths của controller |
-| File `localhost` nhìn thấy | Filesystem của container (cộng mount) | Filesystem host controller |
-| Thư viện Python cho modules/plugins | Theo môi trường trong EE | Theo môi trường Python host |
-| Tái lập cho CI/CD | Tốt khi image/digest và dữ liệu đầu vào được kiểm soát | Phụ thuộc việc lock dependencies và kiểm soát host |
+| Ansible runtime | Inside the EE image | In the controller host's Python/environment |
+| Container engine | Requires compatible Podman/Docker | No container engine needed |
+| Collections | Primarily from image contents and mounted paths | From controller installation and paths |
+| Files visible to `localhost` | Container filesystem (plus mounts) | Controller host filesystem |
+| Python libraries for modules/plugins | From EE Python environment | From host Python environment |
+| CI/CD reproducibility | Strong when image digest and inputs are controlled | Depends on dependency locking and host control |
 
-Một lỗi khó phát hiện là **cài collection lên host nhưng vẫn chạy qua EE**, khiến Navigator không tìm được plugin. Cài thêm Python SDK lên host cũng không sửa được lỗi thư viện thiếu **trong EE**. Hãy dùng `ansible-navigator collections`, `images`, `config` hoặc `exec` để xem đúng môi trường đang thực thi.
+A subtle pitfall is **installing a collection onto the host while still running inside an EE**, so Navigator cannot find the plugin. Installing Python SDKs on the host likewise does not fix missing libraries **inside the EE**. Use `ansible-navigator collections`, `images`, `config`, or `exec` to inspect the active execution environment.
 
-## 9. Kiểm tra nội dung EE, cấu hình và collections
+## 9. Inspecting EE contents, configuration, and collections
 
-Một số lệnh hỗ trợ điều tra mà không chạy playbook:
+Diagnostic commands that inspect without running a playbook:
 
 ```bash
-# Xem các image có thể sử dụng trong môi trường container
+# List container images available in the environment
 ansible-navigator images --mode stdout
 
-# Xem collection có trong runtime mà Navigator sử dụng
+# List collections in the runtime used by Navigator
 ansible-navigator collections --mode stdout
 
-# Xem Ansible config đang có hiệu lực bên trong runtime
+# Dump active Ansible configuration inside the runtime
 ansible-navigator config dump --mode stdout
 
-# Xem tài liệu của một module builtin
+# View documentation for a built-in module
 ansible-navigator doc ansible.builtin.debug --mode stdout
 
-# Kiểm tra thông tin phiên bản Ansible từ bên trong EE
+# Check Ansible version info from inside the EE
 ansible-navigator exec --mode stdout -- ansible --version
 ```
 
-`exec` chạy command **trong EE**, không nên dùng để chạy shell script không tin cậy hoặc in environment chứa secrets. Nếu đang tắt EE, `exec` không phải phương thức tương đương để chạy trong host; muốn xem môi trường local, dùng các lệnh `ansible --version`, `ansible-galaxy collection list` trực tiếp ở controller.
+`exec` executes commands **inside the EE**; do not use it to run untrusted shell scripts or print environments containing secrets. When EE is disabled, `exec` is not a host-equivalent wrapper; inspect local environments by running `ansible --version` and `ansible-galaxy collection list` directly on the controller.
 
-### Collection và đường dẫn khi ở trong EE
+### Collections and paths inside an EE
 
-Đường dẫn project được Navigator mount phục vụ đọc playbook/inventory trong EE, nhưng **không phải mọi đường dẫn trên host đều tồn tại trong container**. Khi role/collection/custom plugin nằm ngoài project hoặc file `ansible.cfg` trỏ tới một path tuyệt đối của host, container có thể không nhìn thấy và playbook sẽ thất bại. Có ba cách thường dùng:
+Navigator mounts the project path so playbooks and inventories are readable inside the EE, yet **not every host path exists inside the container**. If roles, collections, or custom plugins sit outside the project, or `ansible.cfg` points to an absolute host path, the container may not see them and the playbook will fail. Three common solutions:
 
-1. Đóng gói collection, role và Python dependencies vào EE đã được xây và kiểm thử.
-2. Đặt những file cần thiết dưới project được Navigator mount và dùng đường dẫn được kiểm tra từ EE.
-3. Cấu hình volume mounts được cấp phép cho tài nguyên thực sự cần từ ngoài project, với quyền đọc/ghi tối thiểu.
+1. Package collections, roles, and Python dependencies into a built and tested EE image.
+2. Place required files inside the project directory mounted by Navigator and verify paths from inside the EE.
+3. Configure authorized volume mounts for genuinely external resources with minimal read/write permissions.
 
-Với production, ưu tiên image EE đã ghim digest và có nội dung nhất quán; không cài package từ mạng động mỗi lần `run`. Cách này giúp CI và controller khác nhau có thể dùng cùng bộ module và SDK.
+For production, prefer digest-pinned EE images with fixed contents rather than dynamically installing packages from the network on every `run`. That ensures CI and controllers share identical modules and SDKs.
 
-## 10. Quản lý artifacts và xem lại một phiên chạy
+## 10. Managing artifacts and replaying a session
 
-Navigator có thể tạo **playbook artifact JSON** chứa diễn tiến các play, task, host và output. Artifacts giúp review kết quả sau khi playbook hoàn thành hoặc trao đổi log giữa nhóm, nhưng không phải mọi loại dữ liệu đều an toàn để công khai.
+Navigator can write a **JSON playbook artifact** capturing plays, tasks, hosts, and outputs. Artifacts help review runs afterward or share results within a team, though not all captured data is safe for broad visibility.
 
-Để bật artifact cho một lần chạy **lab không có secret**:
+To enable artifacts for a **secret-free lab run**:
 
 ```bash
 ansible-navigator run playbooks/check.yml \
@@ -460,86 +460,86 @@ ansible-navigator run playbooks/check.yml \
   --playbook-artifact-enable true
 ```
 
-File artifact thường được tạo cạnh playbook với tên chứa timestamp, theo chính sách hiện hành. Có thể dùng đường dẫn được ghi trong output hoặc file cấu hình để tìm đúng artifact của lần chạy. Để mở lại:
+The artifact file is normally written alongside the playbook with a timestamped name per default settings. Locate the path from output or configuration, then reopen it:
 
 ```bash
-# Thay bằng đường dẫn file JSON thực sự do Navigator đã sinh
+# Replace with the actual JSON file path generated by Navigator
 ansible-navigator replay path/to/actual-artifact.json
 ```
 
-Lệnh `replay` **đọc artifact** để phân tích; nó không chạy lại playbook. Trong TUI, có thể dùng `:replay <path>` để mở và xem các task. Điều này khác với `:rr`, là **chạy lại playbook**.
+`replay` **reads the artifact** for analysis; it does not re-execute the playbook. Inside the TUI, `:replay <path>` opens an artifact to inspect tasks. This is completely distinct from `:rr`, which **re-runs the playbook**.
 
-**Bảo vệ artifact:** tệp có thể chứa thông tin hệ thống, biến đã debug, task results và đôi khi secrets nếu playbook/log được viết không cẩn thận. Với pipeline chỉ cần pass/fail, có thể giữ `playbook-artifact.enable: false`; nếu cần audit thì chỉ lưu vào vùng có quyền phù hợp, đặt retention và quy trình xóa. `no_log: true` giảm rủi ro lộ secrets trong task result nhưng không thay thế việc đánh giá callback/plugins và mọi điểm ghi log.
+**Protecting artifacts:** files may contain system details, debugged variables, task outputs, and potentially secrets if playbooks or logging are careless. For pass/fail pipelines, keep `playbook-artifact.enable: false`; if audit logs are needed, write them to access-controlled storage with retention and deletion policies. `no_log: true` lowers secret exposure in task results, though it does not replace auditing callbacks, plugins, and all log sinks.
 
-## 11. Secrets, Vault, SSH và quyền truy cập thiết bị thật
+## 11. Secrets, Vault, SSH, and accessing real devices
 
-Khi chuyển từ lab local sang nhiều host Linux/Windows/network, Navigator phải được cấp đúng credentials. Một EE không mặc nhiên mang theo mọi biến môi trường, file Vault hoặc file bên ngoài project của host controller.
+When moving from local labs to Linux, Windows, or network targets, Navigator must receive proper credentials. An EE does not automatically carry your controller's environment variables, Vault files, or files outside the project.
 
-### 11.1. Dùng Vault hoặc secret manager
+### 11.1. Using Vault or a secret manager
 
-Trong inventory/playbook thật, bí mật nên được lưu mã hóa bằng **Ansible Vault** hoặc lấy từ secret manager; không đặt vào `-e db_password=...` trên command line. Nếu playbook cần nhập password tương tác, Navigator có tùy chọn `--enable-prompts`, theo tài liệu hiện hành sẽ **chuyển sang stdout** và **vô hiệu hóa tạo playbook artifacts** để xử lý prompt.
+In real inventories and playbooks, encrypt secrets with **Ansible Vault** or fetch them from a secret manager; never pass `-e db_password=...` on the command line. When interactive password entry is needed, Navigator offers `--enable-prompts`, which per current documentation **switches to stdout** and **disables playbook artifact creation** to handle prompts.
 
 ```bash
-# Cú pháp minh họa, chỉ dùng trên inventory lab/staging được cấp phép
+# Illustrative syntax; use only on authorized lab/staging inventories
 ansible-navigator run playbooks/site.yml \
   -i inventories/staging/hosts.yml \
   --enable-prompts --mode stdout \
   -- --ask-vault-pass
 ```
 
-Đoạn trên cần file `playbooks/site.yml`, inventory staging và credentials **thực sự được cấp quyền**; không phải phần của lab local ở mục 4. Với job CI không tương tác, thường cung cấp khóa giải mã qua secret manager/credential injection hoặc file/command được mount an toàn vào EE thay cho prompt. Tuyệt đối không commit password file vào Git hoặc bật verbose để in secrets.
+This snippet requires `playbooks/site.yml`, a staging inventory, and **authorized credentials**; it is not part of the Section 4 local lab. Non-interactive CI jobs usually supply decryption keys via secret managers, credential injection, or securely mounted files/commands into the EE instead of prompts. Never commit password files to Git or enable verbose flags that print secrets.
 
-### 11.2. SSH keys và volume mounts
+### 11.2. SSH keys and volume mounts
 
-Navigator hỗ trợ chuyển tiếp SSH agent và mount thông tin SSH theo chính sách runtime, nhưng cần kiểm tra bản Navigator/engine và quyền của runner. Nếu playbook dùng SSH key bên ngoài project, secret file hoặc custom CA, hãy thiết kế mounts với quyền tối thiểu và **xác minh đường dẫn bên trong container**, không tắt xác minh host key/TLS để vượt lỗi.
+Navigator supports SSH agent forwarding and mounting SSH details per runtime policy, though behavior varies by Navigator/engine version and runner permissions. If a playbook needs SSH keys outside the project, secret files, or custom CAs, configure least-privilege mounts and **verify paths inside the container**—never disable host key or TLS verification to bypass errors.
 
-Khi truy cập hệ thống sản xuất, không mount toàn bộ thư mục home hay secret store vào EE nếu chỉ cần một khóa. Container image và code có quyền đọc mount có thể truy cập dữ liệu đó. Cần tách job dev/staging/production, dùng credentials riêng và tuân thủ quy trình phê duyệt.
+When accessing production systems, never mount your entire home directory or secret store into the EE when only one key is needed. Any container image or code able to read that mount can access all exposed files. Separate dev, staging, and production jobs with distinct credentials and approval gates.
 
-### 11.3. Chạy kiểm tra trước khi thay đổi thật
+### 11.3. Running preflight checks before real changes
 
-Một chuỗi có ý nghĩa khi đã có inventory staging:
+A practical sequence once a staging inventory exists:
 
 ```bash
-# Xem host được inventory nạp
+# Inspect hosts loaded by inventory
 ansible-navigator inventory -i inventories/staging/hosts.yml \
   --graph --mode stdout
 
-# Xem playbook sẽ nhắm host nào
+# Check which hosts the playbook will target
 ansible-navigator run playbooks/site.yml \
   -i inventories/staging/hosts.yml \
   --mode stdout -- --list-hosts
 
-# Kiểm tra cấu trúc playbook
+# Validate playbook syntax
 ansible-navigator run playbooks/site.yml \
   -i inventories/staging/hosts.yml \
   --mode stdout -- --syntax-check
 
-# Dự đoán thay đổi trên một nhóm nhỏ đã chọn
+# Preview changes on a small targeted group
 ansible-navigator run playbooks/site.yml \
   -i inventories/staging/hosts.yml \
   --mode stdout --check --diff --limit app
 ```
 
-Thực thi những lệnh này chỉ khi đã có project, credentials và quyền phù hợp; `--check` vẫn có thể kết nối tới host thật và một số module không hỗ trợ đầy đủ. Với production phải có approval và rollback/health check, không tự động chạy thật chỉ vì syntax check đã pass.
+Run these only with proper project files, credentials, and authorization; `--check` still connects to target hosts and some modules simulate imperfectly. Production requires approvals, health checks, and rollback—never auto-apply changes just because syntax check passed.
 
-## 12. Quy trình CI/CD dùng `ansible-navigator`
+## 12. CI/CD workflow using `ansible-navigator`
 
-Chế độ `stdout` phù hợp cho pipeline vì có output văn bản và mã thoát để job đánh giá. Một pipeline lab **chỉ đọc inventory và chạy task vô hại** có thể theo luồng:
+`stdout` mode fits pipelines cleanly because it produces plain logs and exit codes. A **read-only inventory and harmless assert/debug** lab pipeline can follow this flow:
 
 ```mermaid
 flowchart TD
-    A[Checkout một commit] --> B[Chuẩn bị Navigator và image EE đã xác minh]
-    B --> C[Đọc settings và thông tin image]
-    C --> D[Kiểm tra inventory lab bằng graph]
-    D --> E[Kiểm tra list-hosts]
+    A[Checkout a commit] --> B[Prepare Navigator and verified EE image]
+    B --> C[Inspect settings and image info]
+    C --> D[Check lab inventory with graph]
+    D --> E[Check list-hosts]
     E --> F[Syntax check playbook]
-    F --> G[Chạy playbook assert và debug]
-    G --> H{Kết quả có failed=0?}
-    H -->|Không| I[Fail job và điều tra]
-    H -->|Có| J[Cho phép bước kiểm thử tích hợp riêng]
+    F --> G[Run assert and debug playbook]
+    G --> H{Result has failed=0?}
+    H -->|No| I[Fail job and investigate]
+    H -->|Yes| J[Proceed to separate integration testing step]
 ```
 
-Ví dụ script Linux/CI từ root `navigator-lab` sau khi Navigator và engine đã được cài, image đã được phê duyệt:
+Example Linux/CI script run from `navigator-lab` root once Navigator and container engine are installed and the image is approved:
 
 ```bash
 #!/usr/bin/env bash
@@ -548,7 +548,7 @@ set -euo pipefail
 INVENTORY='inventories/lab/hosts.yml'
 PLAYBOOK='playbooks/check.yml'
 
-# Chỉ đọc dữ liệu và kiểm tra trước khi chạy playbook
+# Read-only inspections and pre-checks before executing playbook
 ansible-navigator settings --effective
 ansible-navigator inventory -i "$INVENTORY" --graph --mode stdout
 ansible-navigator run "$PLAYBOOK" -i "$INVENTORY" \
@@ -556,47 +556,47 @@ ansible-navigator run "$PLAYBOOK" -i "$INVENTORY" \
 ansible-navigator run "$PLAYBOOK" -i "$INVENTORY" \
   --mode stdout -- --syntax-check
 
-# Playbook lab chỉ có assert/debug và không dùng become
+# Lab playbook uses only assert/debug with no become
 ansible-navigator run "$PLAYBOOK" -i "$INVENTORY" --mode stdout
 ```
 
-Script này vẫn cần kiểm tra **đường dẫn làm việc** và cấu hình Navigator thực tế: nếu `ANSIBLE_NAVIGATOR_CONFIG` trỏ tới file khác, hoặc image đã bị thay qua environment variable, kết quả có thể không như dự kiến. Trong pipeline nghiêm ngặt, dùng image **digest**, khóa phiên bản Navigator/engine và ghi lại các versions/collections từ chính EE. Không dùng `--pull-policy always` với tag không bất biến nếu mục tiêu là tái lập chính xác.
+This script still requires verifying the **working directory** and effective Navigator configuration: if `ANSIBLE_NAVIGATOR_CONFIG` points elsewhere or an environment variable overrides the image, outcomes may diverge. Strict pipelines pin image **digests**, lock Navigator/engine versions, and log Ansible/collection versions from inside the EE. Avoid `--pull-policy always` with mutable tags when strict reproducibility is required.
 
-Thêm quality gate `yamllint`, `ansible-lint`, test role trên staging và check mode khi hệ thống yêu cầu. `ansible-navigator` là công cụ thực thi và quan sát, **không thay thế toàn bộ quy trình kiểm thử phần mềm hay chính sách thay đổi hạ tầng**.
+Add quality gates such as `yamllint`, `ansible-lint`, staging role tests, and check mode per policy. `ansible-navigator` is an execution and inspection tool, **not a substitute for software testing or infrastructure change governance**.
 
-## 13. Lỗi thường gặp khi dùng `ansible-navigator`
+## 13. Common errors when using `ansible-navigator`
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common cause | Remediation |
 |---|---|---|
-| `ansible-navigator: command not found` | Chưa cài Navigator hoặc virtual environment chưa được kích hoạt | Cài trong venv và kiểm tra `ansible-navigator --version` |
-| Không tìm thấy Podman/Docker | EE bật nhưng container engine chưa có/không truy cập được | Cài và cấu hình engine; hoặc dùng `--execution-environment false` khi host có Ansible và dependencies |
-| Image không pull được | Sai image, registry hạn chế mạng, chưa login hoặc policy `never` | Kiểm tra reference, quyền registry, pull policy và image được phê duyệt |
-| Playbook chạy `localhost` nhưng không thấy file trên host | `local` đang ở trong filesystem **EE container** | Đặt file dưới project mount, cấu hình mount có quyền hoặc tắt EE khi phù hợp |
-| `couldn't resolve module/action` | Collection có trên host nhưng không có trong EE, hoặc paths khác | Xem `ansible-navigator collections`, `exec -- ansible-galaxy collection list`, image và cấu hình collection paths |
-| `No inventory was parsed` hoặc không có host | Đường dẫn `-i` sai, file không được mount, plugin thiếu | Chạy `inventory --graph`, kiểm tra paths/EE/collection và cú pháp inventory |
-| Playbook không thấy group vars | Sai thư mục `group_vars` hoặc inventory khác dự kiến | Kiểm tra `--host`, `--list`; đặt file vars cạnh inventory đúng quy ước |
-| TUI báo lỗi trong CI | Terminal job không hỗ trợ giao diện tương tác | Dùng `--mode stdout` và không gọi các lệnh yêu cầu TTY |
-| `--check` vẫn tác động mạng hoặc fail | Check mode không được module hỗ trợ đầy đủ hoặc vẫn cần kết nối | Dùng lab/staging, hiểu module và xác minh `--list-hosts` trước |
-| `--list` in ra dữ liệu nhạy cảm | Hostvars chứa secrets hoặc connection details | Không lưu/in inventory JSON production vào log; dùng `--graph` khi chỉ cần danh sách nhóm |
-| Kết quả dev và CI khác nhau | Image, config, Python, collections hoặc pull policy khác | Ghim image digest, versions, kiểm tra `settings --sources` và runtime bên trong EE |
-| Nhiều artifact JSON xuất hiện | Navigator có thể tạo playbook artifact theo mặc định | Đặt `playbook-artifact.enable: false`, hoặc cấu hình thư mục và retention phù hợp |
-| Thiếu password Vault trong EE | File/env chứa khóa không được mount hoặc không được chuyển vào container | Dùng secret injection/volume mount phù hợp quyền, `--enable-prompts` trong phiên tương tác hoặc cơ chế quản lý khóa đã duyệt |
+| `ansible-navigator: command not found` | Navigator not installed or virtual environment not activated | Install in venv and verify `ansible-navigator --version` |
+| Podman/Docker not found | EE enabled but container engine missing or inaccessible | Install/configure engine, or pass `--execution-environment false` when host has Ansible & deps |
+| Cannot pull image | Wrong image name, restricted registry, unauthenticated, or `never` policy | Verify reference, registry credentials, pull policy, and approved image |
+| Playbook runs `localhost` but misses host files | `local` operates inside the **EE container** filesystem | Place files inside project mount, add scoped mounts, or disable EE when appropriate |
+| `couldn't resolve module/action` | Collection installed on host instead of EE, or path mismatch | Check `ansible-navigator collections`, `exec -- ansible-galaxy collection list`, image, and collection paths |
+| `No inventory was parsed` or no hosts matched | Wrong `-i` path, unmounted file, or missing plugin | Run `inventory --graph`, verify paths/EE/collections and inventory syntax |
+| Playbook misses group vars | Wrong `group_vars` directory or unexpected inventory | Check `--host` and `--list`; place vars alongside inventory per convention |
+| TUI fails in CI | Job terminal lacks interactive TTY | Use `--mode stdout` and avoid interactive-only commands |
+| `--check` still hits network or fails | Module lacks full check-mode support or requires connectivity | Test in lab/staging, understand module behavior, verify `--list-hosts` first |
+| `--list` prints sensitive data | Hostvars contain secrets or connection details | Never store/print production inventory JSON in logs; use `--graph` when only listing groups |
+| Dev and CI produce different outcomes | Different image, config, Python, collections, or pull policy | Pin image digest, versions, inspect `settings --sources`, and check runtime inside EE |
+| Many JSON artifacts accumulate | Navigator creates playbook artifacts by default | Set `playbook-artifact.enable: false` or configure an artifact folder with retention |
+| Missing Vault password inside EE | Key file/env var unmounted or not passed into container | Use scoped secret injection/volume mount, `--enable-prompts` interactively, or approved key manager |
 
-Khi cần chẩn đoán lỗi, hãy kiểm tra **bốn lớp theo thứ tự**: (1) file cấu hình Navigator, (2) image/runtime đang chạy, (3) inventory & biến được nạp, (4) playbook/module và quyền truy cập host. Cách này nhanh hơn việc đổi tùy tiện các tham số cho tới khi task hết báo lỗi.
+When troubleshooting, inspect **four layers in order**: (1) Navigator settings, (2) active image/runtime, (3) loaded inventory & variables, (4) playbook/modules and host access permissions. This is far faster than randomly tweaking flags until tasks stop failing.
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercises
 
-### Bài 1 — Dựng lab và xem hai góc nhìn inventory
+### Exercise 1 — Set up the lab and compare two inventory views
 
-Tạo cây thư mục mục 4. Chạy `ansible-navigator inventory -i inventories/lab/hosts.yml --graph --mode stdout`, rồi `--host ee-lab-01 --mode stdout`. Giải thích sự khác biệt giữa **cây nhóm/host** và **bộ biến hiệu lực của một host**. Xác nhận alias `ee-lab-01`, `ansible_connection: local`, `lab_environment: lab`.
+Create the directory tree from Section 4. Run `ansible-navigator inventory -i inventories/lab/hosts.yml --graph --mode stdout`, then `--host ee-lab-01 --mode stdout`. Explain the difference between the **group/host tree** and **effective variables for a single host**. Confirm alias `ee-lab-01`, `ansible_connection: local`, and `lab_environment: lab`.
 
-### Bài 2 — Chạy playbook bằng stdout và TUI
+### Exercise 2 — Run a playbook in stdout and TUI modes
 
-Chạy `playbooks/check.yml` với `--mode stdout`; ghi lại số task `ok` và `failed`. Chạy lại với `--mode interactive`, sử dụng `Enter`/`Esc`/`:help` để xem kết quả chi tiết. Giải thích tại sao CI phù hợp stdout hơn TUI và tại sao cả hai chế độ vẫn chọn **cùng inventory**.
+Run `playbooks/check.yml` with `--mode stdout` and note `ok` and `failed` counts. Run again with `--mode interactive`, navigating with `Enter`/`Esc`/`:help` to inspect task details. Explain why CI prefers stdout over TUI and why both modes still select **the exact same inventory**.
 
-### Bài 3 — Phát hiện lệnh chọn nhầm máy
+### Exercise 3 — Catching a command targeting the wrong hosts
 
-Cho lệnh:
+Given:
 
 ```bash
 ansible-navigator run playbooks/site.yml \
@@ -604,37 +604,37 @@ ansible-navigator run playbooks/site.yml \
   --mode stdout --check --limit app
 ```
 
-Hãy trả lời: môi trường nào đang được chọn? `--limit app` có chuyển sang lab không? Bước nào cần thực hiện **trước** khi dùng lệnh trên?
+Answer: which environment is targeted? Does `--limit app` switch to lab? Which steps are required **before** running this command?
 
-**Gợi ý:** `-i` vẫn chọn **production**; `--limit` chỉ thu hẹp host trong production. Trước tiên phải xác minh quyền truy cập, inventory bằng `--graph`, playbook bằng `--list-hosts` và chính sách phê duyệt. Không coi `--check` là cơ chế bảo vệ tuyệt đối.
+**Hint:** `-i` still selects **production**; `--limit` only narrows hosts within production. First verify authorization, inventory with `--graph`, playbook targets with `--list-hosts`, and approval policies. Never treat `--check` as an absolute safety barrier.
 
-### Bài 4 — So sánh EE với chạy local
+### Exercise 4 — Comparing EE vs. local execution
 
-Trên môi trường lab được phép, dùng image EE cộng đồng, sau đó thử cùng playbook với `--execution-environment false` **sau khi đã cài ansible-core trên controller**. Dùng `ansible-navigator config dump`, `collections` và `ansible --version` tương ứng để xác định runtime/collections đến từ đâu. Giải thích vì sao một collection có trên laptop nhưng không nhất thiết có trong EE.
+In an authorized lab environment, run with a community EE image, then test the same playbook with `--execution-environment false` **after installing ansible-core on the controller**. Use `ansible-navigator config dump`, `collections`, and `ansible --version` to trace where runtime/collections come from. Explain why a collection present on your laptop may not exist in the EE.
 
-### Bài 5 — Xây dựng quy trình kiểm tra đầu vào cho CI
+### Exercise 5 — Designing a CI preflight validation job
 
-Thiết kế một job kiểm tra inventory và playbook staging gồm các bước: pin image digest, kiểm tra config hiệu lực, kiểm tra `--graph`, `--list-hosts`, syntax check, `--check --diff` trên một host đã được cấp quyền, sau đó lưu báo cáo không chứa secrets. Nêu rõ khi nào bắt buộc chờ phê duyệt trước khi chạy thật.
+Design a job validating staging inventory and playbooks: pin image digest, inspect effective config, run `--graph`, `--list-hosts`, syntax check, and `--check --diff` on an authorized host, then archive a secret-free report. State clearly when manual approval is mandatory before real execution.
 
-## 15. Checklist trước khi dùng Navigator cho triển khai nhiều máy
+## 15. Checklist before using Navigator for multi-host deployments
 
-- [ ] Đã biết `ansible-navigator` chạy qua EE hay runtime trên controller; không nhầm lẫn phiên bản Ansible.
-- [ ] EE image, `ansible-core`, collections và Python/system dependencies được lựa chọn và kiểm thử cùng nhau.
-- [ ] Image của CI/production được ghim bằng digest đáng tin cậy, không dựa vào tag `latest` đang thay đổi.
-- [ ] `ansible-navigator.yml` được review; settings hiệu lực và nguồn ghi đè đã được kiểm tra.
-- [ ] Chạy `inventory --graph` và `run -- --list-hosts` với **đúng một inventory môi trường**.
-- [ ] Biết rõ `ansible_connection: local` trong EE chạy **bên trong container**, không phải host ngoài container.
-- [ ] Có syntax check, lint, check mode và bài thử nghiệm phù hợp trước khi triển khai thật.
-- [ ] `--diff`, `inventory --list`, `--host`, TUI và playbook artifacts không làm lộ secrets ra log hoặc hệ thống không được cấp quyền.
-- [ ] Credentials, SSH keys, Vault IDs và mounts có quyền tối thiểu, tách biệt giữa lab/staging/production.
-- [ ] Production có quy trình phê duyệt, rollout theo batch, health check và rollback; không dựa vào Navigator để thay thế chính sách an toàn.
+- [ ] Know whether `ansible-navigator` runs via an EE or controller runtime; never confuse Ansible versions.
+- [ ] EE image, `ansible-core`, collections, and Python/system dependencies are selected and tested together.
+- [ ] CI/production images are pinned by trusted digest, not a shifting `latest` tag.
+- [ ] `ansible-navigator.yml` is reviewed; effective settings and override sources are verified.
+- [ ] Run `inventory --graph` and `run -- --list-hosts` against **exactly one environment inventory**.
+- [ ] Understand that `ansible_connection: local` in an EE runs **inside the container**, not on the host outside.
+- [ ] Syntax checks, linting, check mode, and suitable tests run prior to real deployment.
+- [ ] `--diff`, `inventory --list`, `--host`, TUI, and playbook artifacts do not expose secrets to logs or unauthorized users.
+- [ ] Credentials, SSH keys, Vault IDs, and mounts follow least privilege and isolate lab/staging/production.
+- [ ] Production enforces approvals, batched rollouts, health checks, and rollback—never relying on Navigator alone as a safety boundary.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Ansible Navigator — Trang giới thiệu và lệnh mẫu](https://github.com/ansible/ansible-navigator): các chế độ TUI/stdout, subcommands `run`, `inventory`, `config`, `collections` và EE.
-- [Ansible Navigator — Settings](https://docs.ansible.com/projects/navigator/settings/): tên file config, thứ tự nạp và các tùy chọn EE, inventory, artifacts.
-- [Ansible Navigator — Subcommands](https://docs.ansible.com/projects/navigator/subcommands/): ánh xạ `ansible-playbook`/`ansible-inventory` sang `run`/`inventory`.
-- [Ansible Developer Tools — Navigator reference](https://ansible.github.io/vscode-ansible/python-tools/ansible-navigator/reference/): `--graph`, `--host`, check/diff, passthrough `--`, phím TUI và quản lý secrets/volume mounts.
-- [Ansible — Running an Execution Environment](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_execution_environment.html): chạy playbook local/remote qua EE và lưu ý về `localhost`.
-- [Ansible — Community EE images](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_community_ee_image.html): hình ảnh `community-ee-minimal` và `community-ee-base` để thử nghiệm.
-- [Ansible — Check mode và diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): giới hạn mô phỏng và nguy cơ lộ thông tin qua diff.
+- [Ansible Navigator — Overview and examples](https://github.com/ansible/ansible-navigator): TUI/stdout modes, `run`, `inventory`, `config`, `collections` subcommands, and EEs.
+- [Ansible Navigator — Settings](https://docs.ansible.com/projects/navigator/settings/): config filenames, precedence, and EE, inventory, and artifact options.
+- [Ansible Navigator — Subcommands](https://docs.ansible.com/projects/navigator/subcommands/): mapping `ansible-playbook`/`ansible-inventory` to `run`/`inventory`.
+- [Ansible Developer Tools — Navigator reference](https://ansible.github.io/vscode-ansible/python-tools/ansible-navigator/reference/): `--graph`, `--host`, check/diff, `--` passthrough, TUI shortcuts, and secrets/volume mounts.
+- [Ansible — Running an Execution Environment](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_execution_environment.html): running local/remote playbooks via EE and `localhost` caveats.
+- [Ansible — Community EE images](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_community_ee_image.html): `community-ee-minimal` and `community-ee-base` test images.
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): simulation limits and data exposure risks in diff output.

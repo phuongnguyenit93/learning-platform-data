@@ -1,22 +1,22 @@
-# Khóa phân vùng, thứ tự bên trong phân vùng và giới hạn kích thước
+# Partition Keys, Intra-Partition Ordering, and Size Limits
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập các hệ lưu trữ NoSQL theo mô hình document (MongoDB), key-value (Redis), wide-column (Cassandra) và graph (Neo4j). Để thiết kế đọc/ghi hiệu quả, cần biết dữ liệu được chia nhóm thế nào, kết quả có thứ tự ra sao và mỗi nhóm dữ liệu có thể tăng lớn hoặc chịu tải đến mức nào.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access NoSQL storage across document (MongoDB), key-value (Redis), wide-column (Cassandra), and graph (Neo4j) models. To design efficient reads and writes, you must know how data is grouped, how results are ordered, and how large or heavily loaded each data group can grow.
 
-Ba khái niệm cốt lõi của bài:
+Three core concepts of this lesson:
 
-1. **Khóa phân vùng (partition key)** xác định những hàng được đặt cùng một phân vùng logic và giúp hệ thống tìm nơi phục vụ yêu cầu.
-2. **Thứ tự trong phân vùng (clustering order)** giúp truy xuất một khoảng bản ghi hoặc các bản ghi mới nhất mà không phải sắp xếp toàn bộ tập dữ liệu.
-3. **Giới hạn kích thước và tải** buộc ta kiểm soát số bản ghi, dung lượng, tốc độ đọc/ghi và chi phí bảo trì của từng phân vùng.
+1. **Partition key** determines which rows are placed in the same logical partition and helps the system locate where to serve a request.
+2. **Clustering order** enables retrieving a range of records or the latest records without sorting the entire dataset.
+3. **Size and load limits** force you to control record counts, storage size, read/write throughput, and maintenance cost per partition.
 
-Các khái niệm này thể hiện rõ nhất trong **Apache Cassandra**. Khi đối chiếu MongoDB, Redis và Neo4j, cần phân biệt partition key của Cassandra với shard key của MongoDB, hash slot của Redis Cluster và quan hệ giữa các node trong Neo4j: đây là những cơ chế có mục đích khác nhau.
+These concepts are most explicit in **Apache Cassandra**. When comparing MongoDB, Redis, and Neo4j, distinguish Cassandra's partition key from MongoDB's shard key, Redis Cluster's hash slots, and Neo4j's relationships between nodes: these mechanisms serve different purposes.
 
-## 1. Partition key giải quyết bài toán gì?
+## 1. What Problem Does a Partition Key Solve?
 
-Hãy xét API **lấy 20 sự kiện đơn hàng mới nhất của một khách hàng**. Khi hệ thống có hàng trăm triệu sự kiện, cách đọc tất cả rồi lọc trong Java sẽ không thể mở rộng. Truy vấn phải tìm được nhóm dữ liệu cần đọc và đọc trực tiếp theo thứ tự thích hợp.
+Consider the API **fetch the 20 most recent order events of a customer**. When the system holds hundreds of millions of events, reading everything and filtering in Java will not scale. Queries must locate the target data group and read directly in the right order.
 
-Trong Cassandra, những hàng có cùng **partition key** thuộc cùng một **logical partition**. Cassandra tính token từ khóa này và phân phối partition trên các node theo cấu hình cluster. Nếu hệ thống có replication, bản sao của cùng partition có thể nằm trên nhiều node; “cùng một partition” không có nghĩa là chỉ có một bản vật lý duy nhất.
+In Cassandra, rows sharing the same **partition key** belong to the same **logical partition**. Cassandra computes a token from this key and distributes partitions across nodes per cluster configuration. With replication enabled, copies of the same partition may reside on multiple nodes; "same partition" does not mean only one physical copy exists.
 
-**Clustering columns** sắp xếp các hàng trong từng partition. Hai thành phần có nhiệm vụ khác nhau: partition key quyết định *hàng thuộc nhóm nào*, còn clustering key quyết định *hàng nằm ở vị trí nào trong nhóm*.
+**Clustering columns** sort rows within each partition. The two components have distinct jobs: the partition key decides *which group a row belongs to*, while the clustering key decides *where the row sits inside that group*.
 
 ~~~text
 Logical partition A: (shop-a, customer-42, 2026-11)
@@ -28,14 +28,14 @@ Logical partition B: (shop-a, customer-42, 2026-10)
   2026-10-31 23:40  event-009
   2026-10-30 09:15  event-008
 
-hash(token(partition key)) -> vùng token -> các replica của partition
+hash(token(partition key)) -> token range -> partition replicas
 ~~~
 
-Thứ tự trên chỉ có ý nghĩa **bên trong từng partition**. Cassandra không tự tạo thứ tự thời gian toàn cục giữa hai partition tháng 10 và tháng 11. Đây là điểm dễ bỏ sót khi thiết kế màn hình lịch sử, báo cáo theo năm hoặc truy vấn dữ liệu đa khách hàng.
+That ordering only applies **within each partition**. Cassandra does not automatically maintain a global chronological order across the October and November partitions. This detail is easy to miss when designing history screens, annual reports, or cross-customer queries.
 
-## 2. Phân tích PRIMARY KEY trong Cassandra
+## 2. Analyzing PRIMARY KEY in Cassandra
 
-Bảng CQL dưới đây phục vụ màn hình lịch sử sự kiện của một khách hàng, được chia theo tháng:
+The CQL table below serves a customer's event history screen, bucketed by month:
 
 ~~~sql
 CREATE TABLE order_events_by_customer (
@@ -58,27 +58,27 @@ CREATE TABLE order_events_by_customer (
 );
 ~~~
 
-| Cấu phần | Cột | Ý nghĩa |
+| Component | Columns | Meaning |
 | --- | --- | --- |
-| **Composite partition key** | `(tenant_id, customer_id, bucket_month)` | Tổ hợp đầy đủ xác định một partition; Cassandra tính token dựa trên tổ hợp này. |
-| **Clustering columns** | `(occurred_at, event_id)` | Xác định hàng trong partition và sắp thứ tự giảm dần; `event_id` tránh trùng khóa khi sự kiện có cùng timestamp. |
-| **Regular columns** | `order_id`, `event_type`, `payload` | Lưu nội dung nghiệp vụ; không tự quyết định phân vùng hay clustering order. |
+| **Composite partition key** | `(tenant_id, customer_id, bucket_month)` | Full combination identifies a partition; Cassandra computes the token from this tuple. |
+| **Clustering columns** | `(occurred_at, event_id)` | Identifies rows inside the partition and sorts descending; `event_id` prevents key collisions when events share a timestamp. |
+| **Regular columns** | `order_id`, `event_type`, `payload` | Stores business content; does not determine partitioning or clustering order. |
 
-Hãy phân biệt cú pháp:
+Distinguish the syntax:
 
 ~~~sql
--- Chỉ customer_id là partition key:
+-- Only customer_id is the partition key:
 PRIMARY KEY (customer_id, occurred_at, event_id)
 
--- Cả ba cột trong dấu ngoặc trong là composite partition key:
+-- All three columns inside the inner parentheses form the composite partition key:
 PRIMARY KEY ((tenant_id, customer_id, bucket_month), occurred_at, event_id)
 ~~~
 
-Với thiết kế thứ hai, truy vấn tìm một partition phải biết **đủ `tenant_id`, `customer_id` và `bucket_month`**. Chỉ biết `customer_id` không đủ định tuyến một phép đọc partition cụ thể. Một key gồm nhiều cột không đồng nghĩa với việc Cassandra tự hỗ trợ tìm hiệu quả bằng một phần bất kỳ của key.
+With the second design, a query targeting a partition must know **all of `tenant_id`, `customer_id`, and `bucket_month`**. Knowing only `customer_id` is insufficient to route a specific partition read. A multi-column key does not mean Cassandra automatically supports efficient lookups by an arbitrary subset of the key.
 
-**Ngữ nghĩa ghi:** tổ hợp toàn bộ primary key xác định một hàng. Thao tác ghi thông thường của Cassandra theo kiểu **upsert**; ghi lại đúng primary key có thể cập nhật giá trị, không mặc nhiên báo lỗi khóa trùng như unique constraint trong RDBMS. Nếu yêu cầu chỉ tạo khi chưa tồn tại, có thể cân nhắc câu lệnh điều kiện `IF NOT EXISTS` (LWT), nhưng phải đánh giá chi phí và phạm vi bảo đảm.
+**Write semantics:** the entire primary key combination identifies a row. Normal Cassandra writes behave as **upserts**; writing the exact same primary key again updates values rather than throwing a duplicate key error like an RDBMS unique constraint. If inserting only when absent is required, conditional `IF NOT EXISTS` (LWT) can be considered, evaluating its cost and scope of guarantees.
 
-### 2.1. Đọc đúng partition, tận dụng clustering order
+### 2.1. Reading the Right Partition, Leveraging Clustering Order
 
 ~~~sql
 SELECT occurred_at, event_id, order_id, event_type
@@ -89,7 +89,7 @@ WHERE tenant_id = 'shop-a'
 LIMIT 20;
 ~~~
 
-Với `CLUSTERING ORDER BY (occurred_at DESC, event_id DESC)`, các hàng trong partition được tổ chức để đọc bản ghi mới trước. Khi cần một khoảng thời gian, có thể dùng điều kiện trên clustering prefix:
+With `CLUSTERING ORDER BY (occurred_at DESC, event_id DESC)`, rows inside the partition are organized to read newest records first. When a time range is needed, apply predicates on a clustering prefix:
 
 ~~~sql
 SELECT occurred_at, event_id, order_id, event_type
@@ -102,76 +102,76 @@ WHERE tenant_id = 'shop-a'
 LIMIT 20;
 ~~~
 
-Các truy vấn này phù hợp vì điều kiện bằng bao phủ đầy đủ partition key và điều kiện khoảng áp dụng cho clustering column đầu tiên. Thứ tự theo clustering column chỉ có phạm vi trong partition. Một `ORDER BY` tùy ý theo `event_type` hoặc toàn bộ các tenant không trở thành truy vấn hiệu quả chỉ nhờ có bảng trên.
+These queries work well because equality predicates cover the full partition key and the range predicate applies to the first clustering column. Clustering column ordering is scoped only to the partition. Arbitrary `ORDER BY` on `event_type` or across all tenants does not become efficient solely from this table.
 
-Nếu API khác tìm bằng `order_id` mà không biết customer và bucket, phải thiết kế **access path** khác, chẳng hạn bảng `events_by_order` với partition key phù hợp. Có thể cân nhắc index theo tính năng và khối lượng công việc thực tế, nhưng không nên kỳ vọng một bảng wide-column phục vụ mọi tổ hợp điều kiện giống SQL quan hệ.
+If another API searches by `order_id` without knowing customer and bucket, design another **access path**, such as an `events_by_order` table with a matching partition key. Indexes may be considered based on product capabilities and real workload, yet you should not expect one wide-column table to serve every predicate combination like relational SQL.
 
-`ALLOW FILTERING` không sửa được partition key thiết kế sai: hệ có thể phải đọc nhiều dữ liệu rồi mới loại bỏ phần không khớp. `LIMIT 20` chỉ giới hạn số hàng trả về, **không làm partition nhỏ lại** và không xử lý hot partition.
+`ALLOW FILTERING` does not fix a poorly designed partition key: the engine may have to read lots of data before discarding non-matching rows. `LIMIT 20` only caps returned rows; it **does not shrink the partition** and does not cure a hot partition.
 
-### 2.2. Thứ tự không tự lan sang các partition khác
+### 2.2. Ordering Does Not Automatically Span Across Partitions
 
-Nếu tháng 11 có 8 sự kiện và màn hình cần 20 sự kiện, service có thể đọc 8 hàng từ tháng 11 rồi đọc tiếp tháng 10 cho đủ số lượng. Đây là **hai truy vấn** qua hai partition; không phải một phép sort toàn cục do Cassandra cung cấp.
+If November has 8 events and the screen needs 20, the service can read 8 rows from November and continue reading October for the rest. That is **two queries** across two partitions, not a global sort provided by Cassandra.
 
-Nếu sự kiện có thể đến muộn hoặc bị sửa thời gian, ứng dụng phải định nghĩa cách hợp nhất, giới hạn khoảng truy vấn và phân trang khi dữ liệu thay đổi. Cursor nghiệp vụ thường cần ghi nhớ `bucket_month` và clustering key cuối cùng như `(occurred_at, event_id)`. **Paging state** của driver dành cho một truy vấn nhất định, không tự trở thành cursor hợp nhất của nhiều bucket.
+If events can arrive late or have timestamps modified, the application must define merge behavior, query-range limits, and pagination while data changes. Business cursors typically need to track `bucket_month` and the last clustering key such as `(occurred_at, event_id)`. A driver's **paging state** belongs to one specific query and does not automatically become a merged cursor across buckets.
 
-Trường hợp nhiều sự kiện cùng timestamp, `event_id` bảo đảm hai hàng có khóa khác nhau trong partition; tuy nhiên UUID ngẫu nhiên **không chứng minh trình tự xảy ra thực tế**. Nếu cần thứ tự tuyệt đối, nguồn phát sự kiện phải cung cấp sequence/offset hoặc khóa sắp xếp đáng tin cậy.
+When multiple events share a timestamp, `event_id` keeps the two rows distinct inside the partition; however, a random UUID **does not prove actual occurrence order**. If strict order is required, the event producer must supply a reliable sequence/offset or sort key.
 
-## 3. Chọn partition key theo truy vấn và sự phân bố tải
+## 3. Choosing Partition Keys by Query and Load Distribution
 
-Partition key tốt cân bằng hai mục tiêu: **tìm nhanh dữ liệu cần đọc** và **phân tán tải cùng kích thước giữa nhiều partition**. Không có khóa nào tối ưu cho mọi cách đọc.
+A good partition key balances two goals: **quickly locating the data to read** and **spreading load and size across many partitions**. No single key is optimal for every read pattern.
 
-| Thiết kế partition key | Thuận lợi | Bất lợi |
+| Partition Key Design | Advantages | Disadvantages |
 | --- | --- | --- |
-| `customer_id` | Truy vấn tất cả lịch sử của một khách hàng dễ dàng | Partition tăng không giới hạn; khách lớn dễ nóng |
-| `tenant_id` | Truy vấn theo tenant đơn giản | Tenant lớn gom lượng dữ liệu khổng lồ vào một partition |
-| `(tenant_id, customer_id)` | Phân biệt khách giữa các tenant | Khách có lịch sử nhiều năm vẫn tạo partition lớn |
-| `(tenant_id, customer_id, bucket_month)` | Giới hạn tăng trưởng theo tháng | Muốn đọc nhiều tháng phải truy vấn nhiều bucket; khách cực nóng vẫn có thể quá tải |
-| `(tenant_id, customer_id, bucket_day)` | Partition thường nhỏ hơn | Truy vấn lịch sử dài làm tăng round trip |
-| `(tenant_id, customer_id, bucket_day, stripe)` | Có thể phân tán tải ghi cho một khách rất nóng | Đọc phải fan-out nhiều stripe rồi merge |
+| `customer_id` | Querying all history of one customer is straightforward | Unbounded partition growth; large customers easily get hot |
+| `tenant_id` | Querying per tenant is simple | Large tenants pack massive data into a single partition |
+| `(tenant_id, customer_id)` | Isolates customers across tenants | Multi-year customer histories still build huge partitions |
+| `(tenant_id, customer_id, bucket_month)` | Caps growth by month | Multi-month reads must query multiple buckets; ultra-hot customers can still overload |
+| `(tenant_id, customer_id, bucket_day)` | Partitions are typically smaller | Long-history queries increase round trips |
+| `(tenant_id, customer_id, bucket_day, stripe)` | Spreads write load for an extremely hot customer | Reads must fan out across stripes and merge |
 
-**Phân phối khóa khác nhau không đảm bảo một khóa nóng được chia tải.** Cassandra hash partition key để đưa các partition vào vùng token; nếu một khách hàng có tốc độ ghi rất cao vào một partition, nhóm replica của partition ấy vẫn có thể chịu áp lực. Chỉ tăng số node mà giữ nguyên khóa không nhất thiết giải quyết hotspot.
+**Having distinct keys does not guarantee a hot key gets split.** Cassandra hashes the partition key to place partitions onto token ranges; if one customer has a very high write rate to a single partition, that partition's replica group still absorbs the pressure. Adding nodes while keeping the same key does not necessarily resolve a hotspot.
 
-Khi chọn partition key, cần biết: API có sẵn tenant/customer/time range hay không; số hàng mỗi khách mỗi ngày; độ lệch giữa khách bình thường và khách rất lớn; có TTL/xóa hay không; hệ cần phân trang bao xa; replication factor, mức nhất quán và giới hạn độ trễ.
+When picking a partition key, determine: whether the API has tenant/customer/time range upfront; rows per customer per day; skew between typical and extreme customers; whether TTL/deletes apply; how far pagination goes; replication factor, consistency levels, and latency bounds.
 
-Một khóa phức hợp không tự phân bố đều nếu các thành phần ít biến thiên. Chẳng hạn thêm `tenant_id` không giúp chia tải trong một hệ chỉ có một tenant; ngược lại thêm cột vào partition key có thể khiến một API không biết đủ khóa để đọc trực tiếp.
+A composite key does not automatically distribute evenly if its components have low variance. Adding `tenant_id` does not distribute load in a single-tenant deployment; conversely, adding columns to a partition key can prevent an API from knowing enough key parts for a direct read.
 
-## 4. Bounded partition: kiểm soát dung lượng và tải
+## 4. Bounded Partitions: Controlling Storage Size and Load
 
-Không có **một ngưỡng kích thước partition tối ưu phổ quát** cho mọi phiên bản Cassandra, phần cứng và workload. Hệ triển khai có thể có giới hạn kỹ thuật/guardrail cấu hình riêng. Khi thiết kế, cần đo **dung lượng dữ liệu, số hàng/cell, kích thước hàng, số tombstone, read/write latency, compaction và streaming/repair** thay vì chỉ hỏi “database còn chấp nhận ghi được không?”.
+There is **no single universal optimal partition size threshold** across all Cassandra versions, hardware, and workloads. Deployments may have their own technical limits/configurable guardrails. During design, measure **data size, row/cell counts, row sizes, tombstone counts, read/write latency, compaction, and streaming/repair** instead of only asking "can the database still accept writes?".
 
-### 4.1. Tính thử trước khi chọn bucket
+### 4.1. Estimate Before Choosing a Bucket
 
 ~~~text
 rows_per_partition ≈ average_events_per_day × days_per_bucket
 payload_bytes ≈ rows_per_partition × avg_serialized_row_bytes
 
 actual_storage_cost = payload + metadata/index/encoding overhead
-                    + tombstones + chi phí lưu trữ/compaction liên quan
+                    + tombstones + related storage/compaction costs
 ~~~
 
-Ví dụ một khách hàng sinh **10.000 sự kiện/ngày**, mỗi sự kiện trung bình **2 KiB**, chưa tính overhead:
+Suppose one customer produces **10,000 events/day**, averaging **2 KiB** per event excluding overhead:
 
-| Độ dài bucket | Số sự kiện | Payload ước tính |
+| Bucket Length | Event Count | Estimated Payload |
 | --- | ---: | ---: |
-| 1 ngày | 10.000 | Khoảng 19,5 MiB |
-| 30 ngày | 300.000 | Khoảng 586 MiB |
-| 90 ngày | 900.000 | Khoảng 1,72 GiB |
+| 1 day | 10,000 | Around 19.5 MiB |
+| 30 days | 300,000 | Around 586 MiB |
+| 90 days | 900,000 | Around 1.72 GiB |
 
-Với tốc độ này, bucket tháng có nguy cơ tạo partition rộng, tăng chi phí quét và bảo trì. Chia bucket theo ngày giảm kích thước mỗi partition nhưng tăng số partition khi truy vấn lịch sử. Nếu một khách sinh **200.000 sự kiện/ngày**, bucket ngày vẫn có thể rất lớn, đòi hỏi chia thành các stripe hoặc thay đổi mô hình ghi.
+At this rate, a monthly bucket risks creating wide partitions, raising scan and maintenance overhead. Daily bucketing shrinks each partition but increases partition count during historical queries. If a customer generates **200,000 events/day**, even a daily bucket can grow huge, requiring striping or changing the write model.
 
-Đây là **phép ước lượng cho bài toán**, không phải giới hạn cứng hoặc khuyến nghị mặc định của Cassandra. Giá trị mục tiêu cần kiểm chứng bằng dữ liệu gần production, ưu tiên phân vị cao của số sự kiện mỗi khách, tốc độ ghi cực đại và p95/p99 latency.
+These are **sizing estimates for the problem**, not hard limits or universal Cassandra defaults. Target values should be validated against production-like data, prioritizing high percentiles of events per customer, peak write rates, and p95/p99 latency.
 
-### 4.2. Partition rộng khác với partition nóng
+### 4.2. Wide Partitions Differ from Hot Partitions
 
-**Wide partition** chứa nhiều dữ liệu. Việc đọc phạm vi rộng, compaction, backup/streaming hoặc repair có thể tốn RAM, I/O và thời gian hơn. Dù một câu lệnh chỉ đọc 20 hàng gần nhất, các tác vụ khác tác động đến partition rộng vẫn cần xét.
+A **wide partition** holds a large volume of data. Broad range reads, compaction, backup/streaming, or repairs can consume more RAM, I/O, and time. Even when a query only reads the 20 latest rows, background operations touching wide partitions still matter.
 
-**Hot partition** nhận rất nhiều truy cập trong thời gian ngắn. Một partition còn nhỏ vẫn có thể nóng nếu hàng chục nghìn ghi/giây cùng nhắm vào đó; tăng node không tự chia nhỏ một logical partition. Ngược lại một partition rất lớn nhưng ít được đọc có thể ít nóng nhưng gây vấn đề trong bảo trì.
+A **hot partition** receives heavy traffic within a short window. Even a small partition can become hot if tens of thousands of writes/second target it; adding nodes does not automatically split one logical partition. Conversely, a very large partition that is rarely read may not be hot yet still cause maintenance trouble.
 
-**TTL và tombstone:** dữ liệu hết hạn hoặc bị xóa không biến mất vật lý tức thì; các tombstone phải tồn tại đủ lâu theo cơ chế an toàn và được dọn qua compaction. Nhiều hàng ngắn hạn hoặc xóa theo phạm vi lớn có thể làm tăng chi phí đọc trong một khoảng thời gian. Khi tinh chỉnh retention, `gc_grace_seconds`, repair và compaction phải xét cấu hình replica, tránh bỏ sót khả năng dữ liệu đã xóa xuất hiện lại.
+**TTL and tombstones:** expired or deleted data does not physically vanish immediately; tombstones must remain long enough for safety mechanisms and get cleaned up via compaction. Many short-lived rows or large range deletes can raise read overhead over a period. When tuning retention, `gc_grace_seconds`, repair, and compaction, account for replica settings to avoid resurrected deleted data.
 
-### 4.3. Bucket theo thời gian và stripe
+### 4.3. Time Bucketing and Striping
 
-**Time bucketing** tạo partition mới theo tháng, ngày hoặc giờ:
+**Time bucketing** starts a new partition per month, day, or hour:
 
 ~~~text
 (shop-a, customer-42, 2026-11)
@@ -179,9 +179,9 @@ Với tốc độ này, bucket tháng có nguy cơ tạo partition rộng, tăng
 (shop-a, customer-42, 2027-01)
 ~~~
 
-Ưu điểm là lịch sử có điểm phân chia rõ ràng, dễ đặt chính sách lưu giữ và hỗ trợ truy vấn từ mới đến cũ. Nhược điểm là fan-out khi tìm xuyên nhiều bucket. Bucket quá ngắn tăng số request; bucket quá dài khiến partition lớn.
+The upside is clear history boundaries, simple retention policies, and support for newest-to-oldest reads. The downside is fan-out when querying across many buckets. Overly short buckets increase request count; overly long buckets bloat partitions.
 
-**Striping** thêm phân đoạn do ứng dụng tính, ví dụ `stripe = hash(eventId) % 8`:
+**Striping** adds an application-computed segment, e.g., `stripe = hash(eventId) % 8`:
 
 ~~~text
 (shop-a, customer-42, 2026-11-29, 0)
@@ -190,15 +190,15 @@ Với tốc độ này, bucket tháng có nguy cơ tạo partition rộng, tăng
 (shop-a, customer-42, 2026-11-29, 7)
 ~~~
 
-Khi mỗi stripe là một partition key khác nhau, tải ghi được trải ra nhiều partition hơn. Nhưng đọc 20 sự kiện mới nhất phải lấy ứng viên từ các stripe rồi **merge theo clustering key** ở Java. Đây là đánh đổi chủ đích giữa giảm hotspot ghi và tăng chi phí đọc; chỉ thêm stripe khi đo đạc chứng minh cần thiết.
+Since each stripe is a distinct partition key, write load spreads across more partitions. However, reading the 20 latest events requires fetching candidates from all stripes and **merging by clustering key** in Java. This is a deliberate trade-off between reducing write hotspots and increasing read cost; only add stripes when measurements prove the need.
 
-Tính bucket phải có quy ước thống nhất (thường dùng **UTC**), kể cả trường hợp sự kiện đến muộn. Nếu writer tính bucket theo giờ địa phương còn reader theo UTC, dữ liệu có thể bị ghi vào phân vùng ngoài phạm vi được đọc. Khi đổi quy tắc bucket/stripe, cần kế hoạch migration, backfill và hỗ trợ đọc dữ liệu lịch sử.
+Bucket calculation must follow a consistent rule (typically **UTC**), including for late-arriving events. If writers calculate buckets in local time while readers use UTC, data can land in partitions outside the read window. Changing bucket/stripe rules later requires a migration, backfill, and legacy-read support plan.
 
-## 5. Truy cập từ Java: query phải biết partition key
+## 5. Accessing from Java: Queries Must Know the Partition Key
 
-Cassandra Java Driver hỗ trợ CQL, prepared statement và phân trang kết quả; nó **không tự chọn bucket, sửa hot partition hoặc tổng hợp thứ tự giữa nhiều partition**.
+The Cassandra Java Driver supports CQL, prepared statements, and result pagination; it **does not automatically pick buckets, fix hot partitions, or merge order across multiple partitions**.
 
-Ví dụ đọc sự kiện trong một bucket bằng Java Driver dòng 4.x (giả sử `session` đã được cấu hình keyspace và quản lý lifecycle):
+Example reading events in one bucket with Java Driver 4.x (assuming `session` already has keyspace and lifecycle managed):
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.BoundStatement;
@@ -208,7 +208,7 @@ import com.datastax.oss.driver.api.core.cql.Row;
 import java.time.Instant;
 import java.util.UUID;
 
-// Nên prepare một lần, tái sử dụng trong nhiều request.
+// Prepare once and reuse across many requests.
 PreparedStatement recentEvents = session.prepare(
     "SELECT occurred_at, event_id, order_id, event_type " +
     "FROM order_events_by_customer " +
@@ -217,7 +217,7 @@ PreparedStatement recentEvents = session.prepare(
 );
 
 // tenantId: String; customerId: UUID; bucketMonth: String.
-// fromUtc và toUtc: Instant, ứng với cùng bucket đang đọc.
+// fromUtc and toUtc: Instant matching the bucket being read.
 BoundStatement statement = recentEvents.bind(
     tenantId, customerId, bucketMonth, fromUtc, toUtc
 );
@@ -226,27 +226,27 @@ for (Row row : session.execute(statement)) {
     UUID eventId = row.getUuid("event_id");
     Instant occurredAt = row.getInstant("occurred_at");
     String type = row.getString("event_type");
-    // Ánh xạ DTO hoặc đẩy vào luồng xử lý bounded.
+    // Map to DTO or push into bounded processing stream.
 }
 ~~~
 
-Ví dụ tập trung vào *access pattern*, nên bỏ qua phần khởi tạo cluster, xác thực, timeout và mapping DTO. Ứng dụng thật cần cấu hình timeout, retry theo ngữ nghĩa thao tác, connection pool và metrics. `PreparedStatement` nên tái sử dụng; với truy vấn đồng bộ, driver có thể lấy trang tiếp theo khi lặp kết quả.
+This example focuses on the *access pattern*, omitting cluster setup, authentication, timeouts, and DTO mapping. Real applications must configure timeouts, operation-aware retries, connection pools, and metrics. `PreparedStatement` instances should be reused; in synchronous queries, the driver fetches subsequent pages during iteration.
 
-Nếu 20 sự kiện gần nhất nằm trên nhiều bucket, service thực hiện logic như sau:
+If the 20 latest events span multiple buckets, the service runs logic like:
 
 ~~~text
-1. Xác định bucket hiện tại theo UTC.
-2. Đọc tối đa N sự kiện trong bucket đó.
-3. Nếu chưa đủ N, chuyển về bucket trước.
-4. Dừng khi đủ N, chạm ranh giới retention hoặc hết dữ liệu.
-5. Trả cursor ghi nhớ bucket và clustering key cuối.
+1. Determine the current bucket in UTC.
+2. Read up to N events in that bucket.
+3. If fewer than N found, step back to the previous bucket.
+4. Stop when N reached, retention boundary hit, or data exhausted.
+5. Return a cursor recording the last bucket and clustering key.
 ~~~
 
-Với nhiều stripe được ghi song song, không thể chỉ đọc một stripe rồi chuyển sang stripe khác; phải lấy các ứng viên và merge theo thứ tự. Nếu dữ liệu có thể được chèn trễ vào bucket cũ, phân trang trong khi dữ liệu thay đổi **không mặc định là một snapshot bất biến**. Các yêu cầu báo cáo lặp lại chính xác có thể cần cutoff, snapshot hoặc pipeline chuyên biệt.
+With multiple parallel-written stripes, you cannot read one stripe completely before moving to the next; candidates must be fetched and merged in order. If data can be inserted late into older buckets, paginating over mutating data **is not by default an immutable snapshot**. Exact repeatable reporting needs may require a cutoff, snapshot, or dedicated pipeline.
 
-**Fetch size khác với LIMIT và kích thước partition.** Fetch size điều khiển việc driver lấy từng trang dữ liệu từ server; `LIMIT` giới hạn kết quả của query; cả hai không thay đổi dữ liệu thực đang nằm trong partition. Cassandra không có mô hình `OFFSET` linh hoạt tương tự SQL quan hệ để thay thế paging state/cursor theo khóa.
+**Fetch size differs from LIMIT and partition size.** Fetch size controls how many rows the driver pulls per page from the server; `LIMIT` caps total query results; neither alters actual stored data inside the partition. Cassandra does not provide flexible relational `OFFSET` pagination to replace key-based paging state/cursors.
 
-### 5.1. Ghi an toàn và retry
+### 5.1. Safe Writes and Retries
 
 ~~~sql
 INSERT INTO order_events_by_customer (
@@ -255,22 +255,22 @@ INSERT INTO order_events_by_customer (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 ~~~
 
-`bucket_month` cần tính từ `occurred_at` theo quy tắc chung. Khi retry cùng một sự kiện, nên giữ nguyên `event_id` để ghi lại **cùng primary key**, tránh tạo hai hàng nghiệp vụ vì mỗi lần thử lại sinh UUID mới. Với sự kiện có thể đến sai thứ tự, cần thiết kế quy tắc version/event sequence tại nguồn.
+`bucket_month` should be derived from `occurred_at` via a shared rule. When retrying the same event, keep the same `event_id` to overwrite **the same primary key**, preventing duplicate business rows caused by generating a fresh UUID per retry. For out-of-order events, design version/event sequence rules at the source.
 
-Nếu một sự kiện được lưu trong nhiều bảng phục vụ các truy vấn khác nhau, cần cơ chế đồng bộ, phát lại và sửa lệch. Lệnh `BATCH` trong Cassandra không đồng nghĩa transaction ACID cách ly và rollback tổng quát trên nhiều partition như RDBMS. LWT chỉ nên dùng khi bất biến yêu cầu ghi có điều kiện trong phạm vi được hỗ trợ và chi phí đồng thuận là chấp nhận được.
+If one event is stored across multiple tables serving different queries, synchronization, replay, and drift-repair mechanisms are needed. Cassandra's `BATCH` statement is not an isolated cross-partition ACID transaction with general rollback like an RDBMS. LWT should only be used when invariants require conditional writes within its supported scope and consensus cost is acceptable.
 
-## 6. Đối chiếu MongoDB, Redis và Neo4j
+## 6. Comparing MongoDB, Redis, and Neo4j
 
-| Hệ | Cơ chế định vị hoặc phân bố | Cách có thứ tự | Giới hạn/nguy cơ đáng chú ý |
+| Engine | Location or Distribution Mechanism | How Ordering Works | Notable Limits/Risks |
 | --- | --- | --- | --- |
-| **Cassandra** | Partition key xác định logical partition và token; replicas do topology quyết định | Clustering columns sắp trong partition | Wide/hot partition, tombstone, compaction, fan-out |
-| **MongoDB sharded cluster** | Shard key phân phối document/chunk lên shard | Index hỗ trợ filter và sort; shard key không tự tạo clustering order kiểu Cassandra | Hot shard, scatter-gather, khóa phân mảnh thiếu chọn lọc, BSON document tối đa khoảng 16 MiB |
-| **Redis Cluster** | Hash slot của key quyết định node chứa key | Sorted set sắp theo score **trong một key** | Key nóng/lớn, áp lực RAM, thao tác nhiều key khác slot |
-| **Neo4j** | Node và relationship; cơ chế lưu trữ/phân phối tùy bản triển khai | Traversal và `ORDER BY` theo truy vấn/index | Supernode, mở rộng traversal, chi phí sắp xếp |
+| **Cassandra** | Partition key defines logical partition and token; replicas depend on topology | Clustering columns sort within partition | Wide/hot partitions, tombstones, compaction, fan-out |
+| **MongoDB sharded cluster** | Shard key distributes documents/chunks across shards | Indexes support filtering and sorting; shard keys do not create Cassandra-like clustering order | Hot shards, scatter-gather, low-selectivity shard keys, max ~16 MiB BSON document |
+| **Redis Cluster** | Key hash slot determines owning node | Sorted set orders by score **within one key** | Hot/big keys, RAM pressure, multi-key ops across slots |
+| **Neo4j** | Nodes and relationships; storage/distribution varies by edition | Traversal and `ORDER BY` per query/index | Supernodes, traversal explosion, sorting cost |
 
-### 6.1. MongoDB: shard key và index là hai quyết định
+### 6.1. MongoDB: Shard Key and Index Are Two Separate Decisions
 
-MongoDB lưu document; với sharded cluster, **shard key** ảnh hưởng định tuyến và phân phối document lên shard. Nhưng muốn lấy đơn mới nhất theo khách hàng vẫn phải xét index:
+MongoDB stores documents; in a sharded cluster, the **shard key** affects routing and document distribution across shards. However, fetching a customer's newest orders still requires evaluating indexes:
 
 ~~~javascript
 db.orders.createIndex({ customerId: 1, createdAt: -1 });
@@ -280,13 +280,13 @@ db.orders.find({ customerId: "customer-42" })
          .limit(20);
 ~~~
 
-Nếu truy vấn có shard key thích hợp, router có thể hướng request đến shard cần thiết. Thiếu shard key có thể gây truy vấn nhiều shard; shard key dạng hash giúp phân bố một số kiểu ghi nhưng có thể làm truy vấn khoảng theo key ít tập trung hơn. Một shard key **không phải** clustering order bên trong Cassandra partition.
+If the query includes an appropriate shard key, the router can target the relevant shard. Omitting the shard key can trigger multi-shard scatter-gather queries; hashed shard keys spread certain write patterns better yet can make range queries on that key less localized. A shard key is **not** intra-partition clustering order like in Cassandra.
 
-MongoDB còn có giới hạn **một BSON document khoảng 16 MiB**. Nhúng toàn bộ sự kiện lịch sử trong một array tăng vô hạn của một document có nguy cơ chạm giới hạn này hoặc gây tranh chấp cập nhật. Đó là vấn đề kích thước *document*, khác với wide partition chứa nhiều hàng ở Cassandra.
+MongoDB also enforces a **roughly 16 MiB BSON document size limit**. Embedding full event histories into an unbounded array within one document risks hitting this cap or causing update contention. That is a *document* size issue, distinct from a wide partition holding many rows in Cassandra.
 
-### 6.2. Redis: slot, key và sorted set
+### 6.2. Redis: Slots, Keys, and Sorted Sets
 
-Redis Cluster ánh xạ key vào **16.384 hash slot**, sau đó phân bố slot lên node. Hash tag trong dấu ngoặc nhọn có thể khiến các key cùng tag nằm cùng slot để hỗ trợ những thao tác đa key được phép; nhưng điều này không tạo thứ tự thời gian.
+Redis Cluster maps keys onto **16,384 hash slots**, then assigns slots to nodes. Hash tags in curly braces force keys sharing the tag onto the same slot to support allowed multi-key operations; this does not create chronological ordering.
 
 ~~~text
 ZADD recent-orders:{customer-42} 1795920000 order-1001
@@ -294,13 +294,13 @@ ZADD recent-orders:{customer-42} 1795920100 order-1002
 ZRANGE recent-orders:{customer-42} 0 19 REV
 ~~~
 
-Sorted set cho phép đọc 20 member có score cao nhất trong **một key**. Nếu hai member trùng score, thứ tự thứ cấp của Redis dựa vào member, không nhất thiết phản ánh trình tự nghiệp vụ; có thể cần quy tắc tie-break riêng.
+Sorted sets allow reading the 20 members with highest scores within **one key**. When two members share the same score, Redis breaks ties lexicographically by member, which does not necessarily reflect business order; custom tie-breaking rules may be needed.
 
-Một key có rất nhiều member hoặc lượng request lớn vẫn gây áp lực lên node và RAM. Chia thành nhiều key theo ngày/tháng có thể giảm kích thước từng key nhưng đòi hỏi ứng dụng merge kết quả. Gộp mọi key nóng vào một hash tag cũng có thể tạo hotspot vì những key này bị đặt cùng slot.
+A key with vast membership or high request volume still stresses a single node and RAM. Splitting into daily/monthly keys shrinks individual key sizes yet requires application-level merging. Forcing all hot keys under one hash tag can also create hotspots because all those keys land in the same slot.
 
-### 6.3. Neo4j: đường đi quan hệ không phải clustering key
+### 6.3. Neo4j: Relationship Paths Are Not Clustering Keys
 
-Neo4j mô hình hóa dữ liệu bằng node và relationship. Có thể truy vấn đơn hàng theo khách hàng:
+Neo4j models data as nodes and relationships. Orders by customer can be queried as:
 
 ~~~cypher
 MATCH (c:Customer {id: $customerId})-[:PLACED]->(o:Order)
@@ -309,13 +309,13 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-`ORDER BY` là yêu cầu của query, không chứng minh các relationship trong graph được lưu mặc định theo thời gian như clustering columns trong Cassandra. Nếu `Customer` có hàng triệu relationship, query có thể phải duyệt, lọc và sắp xếp nhiều kết quả. Cần xem execution plan, index ở node xuất phát, độ lớn neighborhood và khả năng mở rộng traversal.
+`ORDER BY` is a query clause, not proof that relationships are physically stored in time order like Cassandra clustering columns. If a `Customer` has millions of relationships, the query may traverse, filter, and sort many results. Inspect execution plans, starting-node indexes, neighborhood size, and traversal scalability.
 
-Graph thường phát huy lợi thế ở truy vấn nhiều bước quan hệ; lựa chọn Neo4j hay Cassandra phải dựa trên **tập hợp access pattern**, không chỉ một API lấy đơn gần đây.
+Graphs excel at multi-hop relationship queries; choosing between Neo4j and Cassandra must rest on the **full set of access patterns**, not just one recent-orders API.
 
-## 7. Ví dụ thiết kế sai và cách sửa
+## 7. Bad Design Example and Fix
 
-Giả sử tạo bảng:
+Suppose a table is created as:
 
 ~~~sql
 CREATE TABLE events_bad (
@@ -328,36 +328,36 @@ CREATE TABLE events_bad (
 );
 ~~~
 
-Mọi sự kiện của tenant được gom vào một partition `tenant_id`. Khi tenant lớn có hàng trăm triệu sự kiện và API muốn lấy 20 sự kiện mới nhất của một customer:
+All events of a tenant are crammed into a single `tenant_id` partition. When a large tenant has hundreds of millions of events and an API wants the 20 latest events of one customer:
 
-1. Partition tăng không giới hạn, có thể trở thành wide/hot partition.
-2. Điều kiện tìm `customer_id` không khớp partition key nên thiếu access path trực tiếp.
-3. Thêm node không tự chia logical partition nóng thành nhiều partition.
-4. `LIMIT 20` không thay đổi dữ liệu đã tích lũy dưới cùng partition key.
+1. The partition grows without bound, risking a wide/hot partition.
+2. Filtering by `customer_id` misses the partition key, leaving no direct access path.
+3. Adding nodes does not split a hot logical partition into multiple partitions.
+4. `LIMIT 20` does not shrink data accumulated under the same partition key.
 
-Cách sửa phù hợp cho màn hình khách hàng là bảng `order_events_by_customer` với partition key `(tenant_id, customer_id, bucket_month)` và clustering `(occurred_at DESC, event_id DESC)`. Nếu còn cần dashboard toàn tenant, hãy xây mô hình đọc/tổng hợp riêng (ví dụ sự kiện đếm theo ngày), thay vì quét lại toàn bộ chi tiết của mọi khách hàng.
+The appropriate fix for the customer screen is the `order_events_by_customer` table with partition key `(tenant_id, customer_id, bucket_month)` and clustering `(occurred_at DESC, event_id DESC)`. If a tenant-wide dashboard is also needed, build a separate read/aggregation model (e.g., daily event counts) rather than re-scanning every customer's full detail.
 
-Đổi thiết kế này đòi hỏi **backfill dữ liệu, kiểm tra đầy đủ và chuyển đường đọc/ghi**. Chỉ thay prepared statement trong Java mà không chuyển đổi mô hình lưu trữ thì không thể sửa tận gốc.
+Changing this design requires **data backfill, thorough verification, and switching read/write paths**. Swapping a Java prepared statement without changing the storage model cannot fix the root cause.
 
-## 8. Kiểm thử và giám sát
+## 8. Testing and Monitoring
 
-Khi thử nghiệm tải, hãy nạp dữ liệu lệch: nhiều khách nhỏ và ít khách cực lớn. So sánh bucket tháng/ngày/giờ trên các trường hợp sau:
+During load testing, populate skewed data: many small customers and a few massive ones. Compare monthly/daily/hourly buckets across these cases:
 
-| Thử nghiệm | Chỉ số hoặc vấn đề cần kiểm tra |
+| Test Case | Metrics or Issues to Check |
 | --- | --- |
-| Lấy 20 sự kiện mới nhất trong một partition | p50/p95/p99 latency, timeout, số hàng đọc |
-| Lấy lịch sử xuyên 3–12 bucket | Số round trip, độ trễ tổng, tính đúng của cursor |
-| Một khách ghi ở tốc độ rất cao | Replica hotspot, throughput, pending tasks, latency ghi |
-| TTL và xóa dữ liệu cũ | Tombstone scan, compaction backlog, read warnings |
-| Mở rộng node hoặc thay replication | Phân bố token/replica, streaming/repair, hotspot còn tồn tại |
-| Retry request hoặc nhận message trùng | Có tạo sự kiện trùng nghiệp vụ hoặc ghi sai bucket không? |
+| Fetch 20 latest events in one partition | p50/p95/p99 latency, timeouts, rows read |
+| Fetch history across 3–12 buckets | Round-trip count, total latency, cursor correctness |
+| One customer writing at very high rate | Replica hotspot, throughput, pending tasks, write latency |
+| TTL and deleting old data | Tombstone scans, compaction backlog, read warnings |
+| Scaling nodes or changing replication | Token/replica balance, streaming/repair, persistent hotspots |
+| Request retries or duplicate messages | Duplicate business events or misplaced bucket writes? |
 
-Có thể sử dụng công cụ quản trị Cassandra (chẳng hạn `nodetool tablestats`), tracing, log cảnh báo và metrics theo phiên bản được triển khai. Dung lượng partition cần xem cùng mức replication, consistency level, chiến lược compaction và độ trễ thực tế, không suy từ tốc độ ghi trung bình toàn cluster.
+Use Cassandra administrative tools (such as `nodetool tablestats`), tracing, warning logs, and version-appropriate metrics. Partition size must be evaluated alongside replication factor, consistency level, compaction strategy, and actual latency—not extrapolated from cluster-wide average write rates.
 
-**Bài tập thực hành:** mỗi khách bình thường tạo 5.000 sự kiện/ngày, nhưng 1% khách tạo 150.000 sự kiện/ngày. Kích thước trung bình 1,5 KiB/sự kiện. API cần lấy 50 sự kiện mới nhất và truy vấn lịch sử 90 ngày. Hãy ước lượng dung lượng của bucket ngày và bucket tháng, đề xuất partition key/clustering key, đánh giá khi nào cần stripe và mô tả cursor qua nhiều bucket. Sau đó dùng kết quả benchmark để điều chỉnh thiết kế; không chọn bucket chỉ bằng một ngưỡng dung lượng tùy ý.
+**Hands-on exercise:** typical customers generate 5,000 events/day, while 1% of customers generate 150,000 events/day. Average event size is 1.5 KiB. An API needs to fetch the 50 latest events and query 90-day history. Estimate the storage size of daily and monthly buckets, propose partition/clustering keys, evaluate when striping is needed, and describe a multi-bucket cursor. Then use benchmark results to tune the design; do not choose a bucket based on an arbitrary size threshold alone.
 
-## 9. Nguyên tắc vận dụng
+## 9. Guiding Principles
 
-Ở Cassandra, một mô hình truy cập tốt phải đáp ứng đồng thời: **API biết đủ partition key** để tìm đúng dữ liệu; **clustering columns phản ánh thứ tự hoặc khoảng truy vấn thực tế**; và **số hàng, dung lượng cùng lưu lượng trên mỗi partition được khống chế** bằng bucketing, retention hoặc chia tải dựa trên đo đạc.
+In Cassandra, a solid access model must simultaneously satisfy: **APIs supply the full partition key** to locate target data; **clustering columns reflect actual query ordering or ranges**; and **row counts, storage size, and traffic per partition are bounded** via bucketing, retention, or load distribution informed by measurement.
 
-Khi làm việc với MongoDB, Redis hoặc Neo4j, cần đánh giá lại cơ chế riêng của chúng: shard key/index ở MongoDB, key/slot/sorted set ở Redis, index/relationship/traversal ở Neo4j. Hiểu rõ sự khác biệt này giúp ứng dụng Java chọn driver, lập mô hình dữ liệu, tổ chức truy vấn và xử lý lỗi một cách có thể mở rộng khi khối lượng dữ liệu tăng.
+When working with MongoDB, Redis, or Neo4j, evaluate their own distinct mechanics: shard keys/indexes in MongoDB, keys/slots/sorted sets in Redis, and indexes/relationships/traversals in Neo4j. Understanding these differences enables Java applications to select drivers, model data, structure queries, and handle errors in a way that scales as data volume grows.

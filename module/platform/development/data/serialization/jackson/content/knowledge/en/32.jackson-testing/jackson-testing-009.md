@@ -1,14 +1,14 @@
-# Kiểm thử serializer, deserializer và module tùy biến
+# Testing Custom Serializers, Deserializers, and Modules
 
-Khi Jackson chuyển đổi một Java object thành JSON hoặc đọc JSON thành Java object, nó sử dụng serializer và deserializer tương ứng với kiểu dữ liệu. Serializer quyết định cách ghi giá trị ra token/JSON; deserializer quyết định cách đọc token và tạo giá trị Java. Khi định dạng mặc định không đáp ứng hợp đồng dữ liệu, ứng dụng có thể viết serializer/deserializer riêng và đăng ký chúng qua Jackson module.
+When Jackson converts a Java object to JSON or reads JSON into a Java object, it uses the serializer and deserializer registered for that type. The serializer determines how values are written to tokens/JSON; the deserializer determines how tokens are read and Java values constructed. When default formats do not satisfy the data contract, an application can write custom serializers/deserializers and register them via a Jackson module.
 
-Custom serializer/deserializer là code thực thi trong đường xử lý dữ liệu. Vì vậy, chỉ kiểm tra rằng class đã compile hoặc module đã đăng ký là chưa đủ. Cần kiểm thử hợp đồng JSON ở cả hai chiều, giá trị biên, token sai kiểu, null, object lồng nhau, collection, lỗi chuyển đổi và mapper thực tế của ứng dụng. Với module tùy biến, cần xác nhận mapper sử dụng đúng handler và các cấu hình khác không vô tình ghi đè hành vi mong đợi.
+Custom serializers and deserializers are executable code in the data processing path. Therefore, checking only that the class compiles or that the module is registered is not enough. You need to test the JSON contract in both directions, boundary values, mistyped tokens, nulls, nested objects, collections, conversion errors, and the application's actual mapper. For custom modules, verify that the mapper selects the right handler and that other configurations do not accidentally override the intended behavior.
 
-Bài học sử dụng Jackson 2.x, Java 17 và JUnit 5. Các ví dụ dùng `com.fasterxml.jackson`. Nếu dự án dùng Jackson 3.x, hãy đối chiếu API/package và module compatibility của đúng major version trước khi áp dụng.
+This lesson uses Jackson 2.x, Java 17, and JUnit 5. Examples use `com.fasterxml.jackson`. If your project uses Jackson 3.x, check API/package changes and module compatibility for that major version before applying.
 
-## 1. Phân biệt serializer, deserializer và module
+## 1. Distinguishing Serializers, Deserializers, and Modules
 
-Một serializer chuyển Java value thành JSON token:
+A serializer converts a Java value into JSON tokens:
 
 ```text
 Java value
@@ -23,7 +23,7 @@ JsonGenerator
 JSON output
 ```
 
-Deserializer thực hiện chiều ngược lại:
+A deserializer performs the reverse direction:
 
 ```text
 JSON input
@@ -38,27 +38,27 @@ JsonDeserializer<T>
 Java value
 ```
 
-Module là đơn vị đóng gói cấu hình Databind. Một module có thể đăng ký serializer, deserializer, key serializer/deserializer, subtype, mix-in, modifier hoặc các extension point khác.
+A module is the packaging unit for Databind configuration. A module can register serializers, deserializers, key serializers/deserializers, subtypes, mix-ins, modifiers, or other extension points.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `JsonSerializer<T>` | Ghi một giá trị Java kiểu `T` ra JSON |
-| `JsonDeserializer<T>` | Đọc JSON token và tạo giá trị Java kiểu `T` |
-| `SimpleModule` | Đăng ký các handler và cấu hình Databind thông dụng |
-| `ObjectMapper` | Quản lý cấu hình, serializer/deserializer cache và thao tác đọc/ghi |
-| `ObjectReader` / `ObjectWriter` | Đóng gói cấu hình đọc/ghi bất biến cho use case cụ thể |
+| `JsonSerializer<T>` | Writes a Java value of type `T` to JSON |
+| `JsonDeserializer<T>` | Reads JSON tokens and constructs a Java value of type `T` |
+| `SimpleModule` | Registers common Databind handlers and configurations |
+| `ObjectMapper` | Manages configuration, serializer/deserializer caches, and read/write operations |
+| `ObjectReader` / `ObjectWriter` | Encapsulates immutable read/write configuration for specific use cases |
 
-Một test tốt cần chứng minh kết quả quan sát được: JSON có đúng hình dạng/giá trị không, object sau deserialize có đúng không và lỗi được phát hiện đúng khi input không hợp lệ.
+A good test must prove observable outcomes: does the JSON have the right shape and values, does the deserialized object match expectations, and are invalid inputs rejected properly.
 
-## 2. Tổ chức code ví dụ: kiểu `Money`
+## 2. Organizing Example Code: The `Money` Type
 
-Giả sử API muốn biểu diễn tiền dưới dạng một chuỗi duy nhất:
+Suppose an API represents money as a single string:
 
 ```json
 "VND 1500.00"
 ```
 
-Trong Java, ta muốn dùng value object gồm currency và amount thay vì nối chuỗi ở mọi nơi:
+In Java, we want a value object holding currency and amount rather than concatenating strings everywhere:
 
 ```java
 import java.math.BigDecimal;
@@ -67,25 +67,25 @@ public record Money(String currency, BigDecimal amount) {
 }
 ```
 
-Quy ước wire format:
+Wire format conventions:
 
-- Currency là mã gồm ba chữ cái in hoa, ví dụ `VND`, `USD`, `EUR`.
-- Có đúng một dấu cách giữa currency và amount.
-- Amount dùng biểu diễn decimal với dấu chấm, không dùng dấu phân cách hàng nghìn.
-- Giá trị được serialize bằng `BigDecimal.toPlainString()` để tránh scientific notation.
+- Currency is a three-letter uppercase code, such as `VND`, `USD`, or `EUR`.
+- Exactly one space separates currency and amount.
+- Amount uses decimal notation with a period and no thousands separators.
+- Values are serialized with `BigDecimal.toPlainString()` to avoid scientific notation.
 
-Ví dụ:
+Examples:
 
 | Java value | JSON |
 |---|---|
 | `new Money("VND", new BigDecimal("1500.00"))` | `"VND 1500.00"` |
 | `new Money("USD", new BigDecimal("12.5"))` | `"USD 12.5"` |
 
-Đây là một hợp đồng do ứng dụng định nghĩa. Nếu API cần biểu diễn currency và amount thành object JSON, hãy dùng object serializer thông thường thay vì ép mọi thứ thành chuỗi.
+This is an application-defined contract. If the API needs to represent currency and amount as a JSON object, use standard object serialization rather than forcing everything into a string.
 
-## 3. Viết custom serializer
+## 3. Writing a Custom Serializer
 
-Custom serializer kế thừa `JsonSerializer<T>` và triển khai `serialize()`:
+A custom serializer extends `JsonSerializer<T>` and implements `serialize()`:
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -106,31 +106,31 @@ public final class MoneySerializer extends JsonSerializer<Money> {
 }
 ```
 
-Serializer không cần tự tạo dấu ngoặc kép hoặc escape JSON. `JsonGenerator.writeString()` chịu trách nhiệm ghi một JSON string hợp lệ, bao gồm escaping ký tự cần thiết.
+The serializer does not need to emit quotes or escape JSON manually. `JsonGenerator.writeString()` handles writing a valid JSON string, including any necessary character escaping.
 
-Không làm:
+Do not do this:
 
 ```java
 generator.writeRaw("\"" + value.currency() + " " + value.amount() + "\"");
 ```
 
-`writeRaw()` bỏ qua một phần bảo vệ của generator. Nếu giá trị chứa dấu quote, backslash hoặc ký tự điều khiển, code tự nối chuỗi có thể tạo JSON sai hoặc lỗ hổng injection. Hãy dùng API typed của `JsonGenerator` như `writeString`, `writeNumber`, `writeStartObject`, `writeFieldName` và `writeEndObject`.
+`writeRaw()` bypasses generator safeguards. If a value contains quotes, backslashes, or control characters, manual string concatenation can produce invalid JSON or injection vulnerabilities. Use the typed APIs on `JsonGenerator` such as `writeString`, `writeNumber`, `writeStartObject`, `writeFieldName`, and `writeEndObject`.
 
-### 3.1. Xác định trách nhiệm của serializer
+### 3.1. Defining Serializer Responsibilities
 
-Serializer nên tập trung vào việc biểu diễn giá trị thành JSON. Nó không nên:
+A serializer should focus solely on converting a value to JSON. It should not:
 
-- Gọi database hoặc HTTP service.
-- Thực hiện transaction hay thay đổi trạng thái nghiệp vụ.
-- Đọc file hoặc gọi shell command.
-- Lấy user hiện tại từ global mutable state.
-- Thay đổi object đang serialize.
+- Call databases or HTTP services.
+- Execute transactions or mutate business state.
+- Read files or invoke shell commands.
+- Pull the current user from global mutable state.
+- Mutate the object being serialized.
 
-Nếu output phụ thuộc ngữ cảnh, dùng cơ chế Jackson phù hợp như contextual serializer, provider attribute hoặc DTO/output model được tạo trước khi serialize. Không đưa side effect vào serializer vì serializer có thể được cache và gọi ở nhiều luồng.
+If output depends on context, use appropriate Jackson mechanisms such as contextual serializers, provider attributes, or a DTO/output model built prior to serialization. Do not introduce side effects inside serializers, as serializers can be cached and invoked across multiple threads.
 
-## 4. Viết custom deserializer
+## 4. Writing a Custom Deserializer
 
-Deserializer đọc token hiện tại từ `JsonParser`, kiểm tra loại token rồi chuyển đổi thành Java value.
+A deserializer reads the current token from `JsonParser`, validates the token type, and converts it into a Java value.
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -179,37 +179,37 @@ public final class MoneyDeserializer extends JsonDeserializer<Money> {
 }
 ```
 
-Deserializer kiểm tra `JsonToken.VALUE_STRING` trước khi đọc text. Nếu input là number, object hoặc array, nó báo mapping error có vị trí parser thay vì cố chuyển đổi ngầm.
+The deserializer checks `JsonToken.VALUE_STRING` before reading text. If the input is a number, object, or array, it reports a mapping error with parser location instead of attempting implicit coercion.
 
-Regex trong ví dụ chỉ là format minh họa. Trong hệ thống thật, hãy quyết định có chấp nhận số âm, số 0, số chữ số thập phân, currency nào và whitespace ra sao. Kiểm tra format và quy tắc nghiệp vụ là hai việc khác nhau: serializer/deserializer có thể đảm bảo cú pháp wire format, còn giới hạn số tiền hoặc currency được phép nên thuộc validation/domain layer.
+The regex in this example is purely for format illustration. In a production system, decide whether negative numbers or zero are allowed, how many decimal places are permitted, which currencies are valid, and how whitespace is handled. Format checking and business rules are distinct concerns: serializers/deserializers enforce wire-format syntax, while amount bounds or allowed currencies belong in the validation/domain layer.
 
-### 4.1. Phân biệt parse error và mapping error
+### 4.1. Distinguishing Parse Errors from Mapping Errors
 
-Nếu JSON thiếu dấu ngoặc hoặc dấu quote, Jackson Core parser có thể ném `JsonParseException`. Nếu JSON hợp lệ nhưng token không phù hợp với `MoneyDeserializer`, lỗi thường là `JsonMappingException` hoặc subtype.
+If JSON is missing braces or quotes, the Jackson Core parser throws `JsonParseException`. If the JSON is syntactically valid yet the token does not satisfy `MoneyDeserializer`, the error is typically `JsonMappingException` or a subtype.
 
-Ví dụ:
+Examples:
 
 ```json
 "VND 1500.00"
 ```
 
-là JSON hợp lệ và đúng custom format.
+is valid JSON matching the custom format.
 
 ```json
 1500
 ```
 
-là JSON hợp lệ nhưng sai token type mà deserializer yêu cầu.
+is valid JSON with the wrong token type for the deserializer.
 
 ```text
 "VND 1500.00
 ```
 
-là JSON syntax sai. Không nên bắt tất cả lỗi bằng một exception tùy ý rồi báo rằng custom deserializer đã thất bại; hãy giữ được sự phân biệt giữa parser và mapping.
+is syntactically invalid JSON. Do not collapse all failures into an arbitrary exception claiming the custom deserializer failed; preserve the distinction between parser and mapping layers.
 
-## 5. Đóng gói serializer/deserializer trong `SimpleModule`
+## 5. Packaging Serializers/Deserializers in a `SimpleModule`
 
-Tạo module:
+Create the module:
 
 ```java
 import com.fasterxml.jackson.databind.module.SimpleModule;
@@ -224,20 +224,20 @@ public final class MoneyModule extends SimpleModule {
 }
 ```
 
-Đăng ký module trên mapper:
+Register the module on the mapper:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new MoneyModule());
 ```
 
-Từ đó, khi Databind gặp `Money`, mapper có thể chọn serializer/deserializer đã đăng ký.
+From then on, whenever Databind encounters `Money`, the mapper selects the registered serializer and deserializer.
 
-Module nên được cấu hình ở một nơi tập trung, ví dụ mapper configuration của ứng dụng. Không đăng ký module cho từng request và không thay đổi mapper sau khi nó đã được chia sẻ cho nhiều luồng.
+Modules should be configured in one central place, such as the application's mapper configuration. Do not register modules per request, and do not mutate a mapper after sharing it across threads.
 
-### 5.1. Đăng ký nhiều handler trong một module
+### 5.1. Registering Multiple Handlers in One Module
 
-Một module có thể đăng ký nhiều kiểu:
+One module can register multiple types:
 
 ```java
 public final class DomainJsonModule extends SimpleModule {
@@ -251,17 +251,17 @@ public final class DomainJsonModule extends SimpleModule {
 }
 ```
 
-Gom các handler có cùng mục đích giúp việc đăng ký và kiểm thử cấu hình đơn giản hơn. Tuy nhiên, đừng tạo một module khổng lồ không có ranh giới rõ ràng; có thể tách module theo domain hoặc integration.
+Grouping related handlers simplifies registration and configuration testing. However, avoid creating one giant module with no clear boundaries; split modules by domain or integration boundary where appropriate.
 
-### 5.2. `SimpleModule` phù hợp khi nào?
+### 5.2. When Is `SimpleModule` Appropriate?
 
-`SimpleModule` phù hợp với đăng ký theo kiểu cụ thể, ví dụ `Money.class`, `PhoneNumber.class` hoặc `LegacyStatus.class`.
+`SimpleModule` fits registrations keyed by concrete types such as `Money.class`, `PhoneNumber.class`, or `LegacyStatus.class`.
 
-Với generic type cần phân biệt `Box<String>` và `Box<Integer>`, đăng ký serializer/deserializer theo raw class có thể không đủ vì cả hai có cùng raw type `Box.class`. Khi cần lựa chọn theo `JavaType`/generic parameter, dùng extension point nâng cao như `Serializers`, `Deserializers`, `BeanSerializerModifier` hoặc `BeanDeserializerModifier`, hay thiết kế value type riêng để handler không phải đoán generic argument.
+For generic types needing to distinguish `Box<String>` from `Box<Integer>`, registering serializers/deserializers by raw class may be insufficient because both share the raw type `Box.class`. When selection depends on `JavaType`/generic parameters, use advanced extension points like `Serializers`, `Deserializers`, `BeanSerializerModifier`, or `BeanDeserializerModifier`, or design dedicated value types so handlers do not have to guess generic arguments.
 
-## 6. Kiểm thử serializer qua output JSON
+## 6. Testing Serializers via JSON Output
 
-Dùng JUnit 5:
+Using JUnit 5:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -295,11 +295,11 @@ class MoneyModuleTest {
 }
 ```
 
-Test parse output thành `JsonNode` để xác nhận đây là JSON string, không chỉ kiểm tra nội dung trông giống chuỗi. Nếu serializer vô tình ghi `1500.00` thành JSON number hoặc object, assertion kiểu node sẽ phát hiện.
+The test parses the output into `JsonNode` to verify it is a JSON string, rather than just inspecting text content. If the serializer accidentally wrote `1500.00` as a JSON number or object, the node-type assertion catches it.
 
-Có thể kiểm tra chuỗi JSON chính xác khi format string là wire contract, nhưng cấu trúc/type assertion thường bền vững hơn trước thay đổi whitespace hoặc formatting không liên quan.
+You can assert exact JSON strings when string formatting is the wire contract, though structural/type assertions are usually more resilient to unrelated whitespace or formatting changes.
 
-## 7. Kiểm thử deserializer với input hợp lệ
+## 7. Testing Deserializers with Valid Input
 
 ```java
 @Test
@@ -311,17 +311,17 @@ void deserializesCanonicalMoneyString() throws Exception {
 }
 ```
 
-Kiểm tra từng thành phần giúp test chỉ ra lỗi nằm ở currency hay amount. `BigDecimal.equals()` có phân biệt scale, vì vậy `1500.00` khác `1500.0` theo equality. Nếu hợp đồng chỉ quan tâm giá trị số học, dùng `compareTo()`:
+Checking each component shows whether failures occur in currency or amount. `BigDecimal.equals()` distinguishes scale, so `1500.00` differs from `1500.0` under equality. If the contract cares only about numeric value, use `compareTo()`:
 
 ```java
 assertEquals(0, money.amount().compareTo(new BigDecimal("1500.0")));
 ```
 
-Nếu scale là một phần của hợp đồng tiền tệ, hãy giữ assertion scale cụ thể. Không chuẩn hóa scale tùy tiện trong test vì điều đó có thể che mất khác biệt quan trọng của dữ liệu tài chính.
+If scale is part of the monetary contract, keep explicit scale assertions. Do not normalize scale arbitrarily in tests, as that can hide important discrepancies in financial data.
 
-## 8. Kiểm thử round-trip
+## 8. Testing Round-Trip
 
-Round-trip kiểm tra một value được serialize rồi deserialize có trở lại đúng giá trị cần thiết không:
+Round-trip tests verify whether a value serialized and deserialized returns to the expected value:
 
 ```java
 @Test
@@ -335,18 +335,18 @@ void roundTripsMoney() throws Exception {
 }
 ```
 
-Round-trip hữu ích khi serializer và deserializer được thiết kế thành một cặp cho cùng wire format. Tuy nhiên, nó không thay thế test độc lập:
+Round-tripping is helpful when a serializer and deserializer are designed as a pair for the same wire format. However, it does not replace independent tests:
 
-- Serializer và deserializer có thể cùng sai theo một cách đối xứng.
-- Cả hai có thể cùng chấp nhận một format không đúng contract.
-- Một test round-trip không chứng minh payload do client cũ gửi vẫn đọc được.
-- Một test round-trip không kiểm tra lỗi khi input sai kiểu hoặc sai format.
+- Serializer and deserializer may share symmetric bugs.
+- Both may agree on a format that violates the contract.
+- A round-trip test does not prove payloads sent by older clients still parse.
+- A round-trip test does not verify failures on mistyped or malformed inputs.
 
-Vì vậy, cần có test output canonical, test input canonical, test round-trip và test negative riêng.
+Therefore, maintain separate canonical output tests, canonical input tests, round-trip tests, and negative tests.
 
-## 9. Kiểm thử token sai kiểu và format không hợp lệ
+## 9. Testing Mistyped Tokens and Invalid Formats
 
-Custom deserializer nên từ chối input không đúng contract:
+Custom deserializers must reject inputs violating the contract:
 
 ```java
 @Test
@@ -368,9 +368,9 @@ void rejectsUnknownCurrencyShape() {
 }
 ```
 
-Các test này xác nhận parser không tự coercion một JSON number thành string hoặc chấp nhận chuỗi không đúng format.
+These tests confirm the parser does not silently coerce a JSON number into a string or accept malformed strings.
 
-### 9.1. Test malformed JSON riêng
+### 9.1. Testing Malformed JSON Separately
 
 ```java
 @Test
@@ -380,11 +380,11 @@ void malformedJsonFailsBeforeMoneyDeserializerCanReadValue() {
 }
 ```
 
-Lỗi cú pháp có thể phát sinh trước khi custom deserializer được gọi. Nếu cần xác nhận riêng loại lỗi, bắt `JsonParseException` theo version Jackson đang dùng. Không gộp test này vào nhóm invalid money format.
+Syntax errors can occur before the custom deserializer is ever invoked. If verifying the exact error kind, catch `JsonParseException` per your Jackson version. Do not lump this test into invalid money format tests.
 
-### 9.2. Kiểm tra thông tin path khi deserialize property lồng nhau
+### 9.2. Checking Path Information When Deserializing Nested Properties
 
-Ví dụ:
+Example:
 
 ```java
 public record Invoice(Money total) {
@@ -399,7 +399,7 @@ Input:
 }
 ```
 
-Jackson có thể bọc lỗi ở property `total`. Test có thể kiểm tra path/reference chain:
+Jackson wraps errors with the `total` property path. Tests can inspect the path/reference chain:
 
 ```java
 @Test
@@ -413,13 +413,13 @@ void reportsInvalidNestedMoneyProperty() {
 }
 ```
 
-Không phụ thuộc toàn bộ exception message vì wording có thể thay đổi giữa Jackson version. Path và exception type thường ổn định hơn cho mục đích test.
+Do not depend on full exception messages since wording can change across Jackson versions. Paths and exception types are much more stable for testing.
 
-## 10. Kiểm thử null semantics
+## 10. Testing Null Semantics
 
-Thông thường, Jackson xử lý JSON `null` qua null value provider; `deserialize()` của custom deserializer không nhất thiết được gọi cho token null. Mặc định, `null` cho reference type sẽ trở thành Java `null`, trừ khi có cấu hình/annotation null handling khác.
+Ordinarily, Jackson handles JSON `null` via a null value provider; a custom deserializer's `deserialize()` method is not necessarily invoked for null tokens. By default, `null` for reference types becomes Java `null`, unless null-handling annotations or configurations specify otherwise.
 
-Test:
+Tests:
 
 ```java
 @Test
@@ -435,20 +435,20 @@ void writesNullAsJsonNull() throws Exception {
 }
 ```
 
-Nếu cần custom null semantics cho kiểu cụ thể, có thể override `getNullValue(DeserializationContext)` hoặc cấu hình null handling ở property bằng annotation/configuration phù hợp. Hãy test riêng null ở root và null ở nested property vì property-level setting có thể khác default toàn mapper.
+If custom null semantics are needed for a specific type, override `getNullValue(DeserializationContext)` or configure property-level null handling using appropriate annotations/settings. Test root nulls and nested property nulls separately, as property-level settings can override mapper defaults.
 
-Không dùng `deserialize()` để giả định nó sẽ nhận mọi trường hợp null. Nếu logic cần phân biệt field bị thiếu với field explicit null, DTO thông thường có thể chưa đủ; cần biểu diễn trạng thái absent/null/value bằng kiểu hoặc deserializer chuyên biệt.
+Do not rely on `deserialize()` assuming it receives every null case. If logic must distinguish missing fields from explicit nulls, a regular DTO may not suffice; represent absent/null/value states via specialized types or deserializers.
 
-## 11. Kiểm thử custom handler trong object lồng nhau
+## 11. Testing Custom Handlers in Nested Objects
 
-Module đăng ký theo kiểu `Money.class` nên được áp dụng cả khi `Money` là property của một object khác:
+A module registered for `Money.class` should also apply when `Money` is a property of another object:
 
 ```java
 public record Invoice(String id, Money total) {
 }
 ```
 
-Test serialize:
+Serialization test:
 
 ```java
 @Test
@@ -465,7 +465,7 @@ void usesMoneySerializerForNestedProperty() throws Exception {
 }
 ```
 
-Test deserialize:
+Deserialization test:
 
 ```java
 @Test
@@ -481,11 +481,11 @@ void usesMoneyDeserializerForNestedProperty() throws Exception {
 }
 ```
 
-Đây là test quan trọng vì ứng dụng hiếm khi serialize mọi value object ở root. Phần lớn custom type xuất hiện trong DTO, collection, map hoặc object graph lồng nhau.
+This test matters because applications rarely serialize value objects only at the root. Most custom types appear inside DTOs, collections, maps, or nested object graphs.
 
-## 12. Kiểm thử collection và map
+## 12. Testing Collections and Maps
 
-Custom serializer/deserializer theo kiểu có thể được áp dụng cho từng phần tử collection:
+Type-registered custom serializers/deserializers can apply to each collection element:
 
 ```java
 @Test
@@ -502,7 +502,7 @@ void serializesMoneyCollection() throws Exception {
 }
 ```
 
-Deserialize collection:
+Collection deserialization:
 
 ```java
 @Test
@@ -517,29 +517,29 @@ void deserializesMoneyCollection() throws Exception {
 }
 ```
 
-Với map, cần phân biệt map value và map key. `addSerializer(Money.class, ...)` đăng ký serializer cho value kiểu `Money`; nó không tự biến `Money` thành JSON object key. JSON object key là string, vì vậy nếu `Money` được dùng làm key, cần key serializer/deserializer riêng và một quy ước chuỗi key rõ ràng.
+For maps, distinguish map values from map keys. `addSerializer(Money.class, ...)` registers a serializer for values of type `Money`; it does not turn `Money` into a JSON object key. JSON object keys are strings, so if `Money` is used as a key, a separate key serializer/deserializer and a clear key-string convention are required.
 
-## 13. Kiểm thử key serializer và key deserializer
+## 13. Testing Key Serializers and Key Deserializers
 
-Giả sử map dùng `CurrencyCode` làm key. Module có thể đăng ký:
+Suppose a map uses `CurrencyCode` as keys. A module can register:
 
 ```java
 addKeySerializer(CurrencyCode.class, new CurrencyCodeKeySerializer());
 addKeyDeserializer(CurrencyCode.class, new CurrencyCodeKeyDeserializer());
 ```
 
-Serializer key thường ghi tên field qua `JsonGenerator.writeFieldName(...)`; key deserializer nhận tên field từ parser/context. Test cần xác nhận:
+Key serializers typically write field names via `JsonGenerator.writeFieldName(...)`; key deserializers receive field names from the parser/context. Tests should confirm:
 
-- Key được ghi thành tên JSON mong muốn.
-- Key hợp lệ được đọc lại đúng kiểu.
-- Key sai format bị từ chối.
-- Hai key khác nhau không bị chuẩn hóa thành cùng một chuỗi gây ghi đè.
+- Keys serialize as the expected JSON field names.
+- Valid keys deserialize back to the expected type.
+- Malformed keys are rejected.
+- Distinct keys are not normalized into the same string causing overwrites.
 
-Không kiểm thử key serializer bằng `writeValueAsString(key)` vì API đó kiểm tra scalar serializer, không phải map key serializer. Hãy đặt key trong `Map<CurrencyCode, Value>` rồi serialize/deserialize map để đi qua đúng extension point.
+Do not test a key serializer by calling `writeValueAsString(key)`, because that exercises the scalar serializer rather than the map key serializer. Put the key inside a `Map<CurrencyCode, Value>` and serialize/deserialize the map to exercise the true extension point.
 
-## 14. Kiểm thử module registration
+## 14. Testing Module Registration
 
-Một module có thể compile nhưng chưa được đăng ký vào mapper production. Test cần chứng minh mapper thực tế sử dụng handler:
+A module can compile yet never be registered on the production mapper. Tests must prove the actual mapper invokes the handlers:
 
 ```java
 @Test
@@ -554,27 +554,27 @@ void registeredModuleControlsMoneyWireFormat() throws Exception {
 }
 ```
 
-Nếu module không được đăng ký, Jackson có thể xử lý `Money` theo bean introspection hoặc báo lỗi tùy kiểu/model. Assertion output canonical xác nhận module đã thực sự tham gia.
+Without the module registered, Jackson would handle `Money` via bean introspection or fail depending on the model. Asserting the canonical output proves the module actually took effect.
 
-### 14.1. Module ID và đăng ký lặp
+### 14.1. Module IDs and Duplicate Registration
 
-Đặt tên module có ý nghĩa:
+Give modules meaningful names:
 
 ```java
 super("money-module");
 ```
 
-Tên module giúp chẩn đoán và hỗ trợ cơ chế đăng ký module của Jackson. Nếu dùng `MapperFeature.IGNORE_DUPLICATE_MODULE_REGISTRATIONS`, module có type ID trùng có thể bị bỏ qua theo cấu hình. Không dựa vào việc đăng ký lặp để thay thế handler cũ; hãy tạo mapper với một cấu hình cuối cùng rõ ràng và test module được chọn.
+Module names assist diagnostics and support Jackson's module registration mechanism. When `MapperFeature.IGNORE_DUPLICATE_MODULE_REGISTRATIONS` is active, modules with duplicate type IDs may be ignored per configuration. Do not rely on re-registering a module to overwrite an earlier handler; construct the mapper with a single, clean final configuration and test the selected module.
 
-### 14.2. Đăng ký qua `findAndRegisterModules()`
+### 14.2. Registration via `findAndRegisterModules()`
 
-`ObjectMapper.findAndRegisterModules()` tìm module qua cơ chế service loading. Cách này tiện nếu dependency cung cấp service metadata và môi trường runtime giữ lại metadata đó.
+`ObjectMapper.findAndRegisterModules()` discovers modules via service loading. This is convenient when dependencies ship service metadata and the runtime preserves it.
 
-Tuy nhiên, test không nên phụ thuộc ngầm vào classpath nếu module là một phần bắt buộc của contract. Với module nghiệp vụ quan trọng, đăng ký tường minh trong mapper configuration thường dễ đọc và dễ kiểm soát hơn. Nếu production chủ đích dùng auto-discovery, hãy có integration test xác nhận mapper production đã nạp module.
+However, tests should not implicitly rely on classpath scanning when a module is a mandatory part of the contract. For critical business modules, explicit registration in mapper configuration is easier to read and control. If production intentionally uses auto-discovery, include an integration test confirming the production mapper loaded the module.
 
-## 15. Kiểm thử annotation-level serializer/deserializer
+## 15. Testing Annotation-Level Serializers and Deserializers
 
-Ngoài đăng ký toàn kiểu qua module, Jackson cho phép chỉ định handler ở class hoặc property bằng annotation:
+In addition to type-wide module registration, Jackson allows specifying handlers on a class or property via annotations:
 
 ```java
 public class LegacyRecord {
@@ -582,17 +582,17 @@ public class LegacyRecord {
     @JsonDeserialize(using = LegacyCodeDeserializer.class)
     private LegacyCode code;
 
-    // getter và setter
+    // getters and setters
 }
 ```
 
-Test cần xác nhận property đó dùng custom handler và property cùng kiểu ở nơi khác có giữ policy mặc định/module policy mong muốn không.
+Tests should verify that the annotated property uses the custom handler while other properties of the same type elsewhere retain the intended default or module policy.
 
-Annotation-level handler hữu ích khi format chỉ đúng cho một property. Module registration hữu ích khi kiểu value có cùng wire representation ở mọi nơi. Tránh dùng annotation và module để khai báo hai format khác nhau cho cùng một vị trí mà không có test thể hiện rõ handler nào được ưu tiên.
+Annotation-level handlers fit formats unique to one property. Module registration fits value types sharing the same wire representation everywhere. Avoid combining annotations and modules to declare conflicting formats at the same location without tests confirming which handler wins.
 
-## 16. Kiểm thử custom deserializer khi token sai cấu trúc
+## 16. Testing Custom Deserializers on Structurally Invalid Tokens
 
-Deserializer cho một scalar nên kiểm tra token type. Deserializer cho object cần kiểm tra field name và token boundary:
+A scalar deserializer checks the token type. An object deserializer must also check field names and token boundaries:
 
 ```java
 @Override
@@ -628,23 +628,23 @@ public Coordinate deserialize(JsonParser parser,
 }
 ```
 
-Đây là skeleton minh họa; triển khai production cần xử lý `END_OBJECT`/end-of-input, null, duplicate field, unknown property và coercion đúng policy. Với phần lớn object thông thường, nên để Jackson tạo bean/record bằng default deserializer và chỉ custom hóa property thực sự có format đặc biệt. Viết lại toàn bộ object binding làm tăng trách nhiệm và nguy cơ bỏ sót feature của Databind.
+This is an illustrative skeleton; production implementations must handle `END_OBJECT`/end-of-input, nulls, duplicate fields, unknown properties, and coercions per policy. For most ordinary objects, let Jackson bind beans/records using its default deserializer and customize only properties with truly special formats. Re-implementing full object binding increases maintenance burden and risks skipping Databind features.
 
-Test negative nên bao gồm:
+Negative tests should cover:
 
-- Root token không phải object.
-- Field bắt buộc bị thiếu.
-- Field có token sai kiểu.
-- Field không biết.
-- Field lặp.
-- JSON kết thúc giữa chừng.
-- Giá trị vượt phạm vi Java type.
+- Root token is not an object.
+- Missing required field.
+- Field with mistyped token.
+- Unknown field.
+- Duplicate field.
+- Truncated JSON mid-object.
+- Value exceeding Java type bounds.
 
-## 17. Kiểm thử deserializer có contextual behavior
+## 17. Testing Deserializers with Contextual Behavior
 
-Một deserializer có thể triển khai `ContextualDeserializer` nếu cách đọc phụ thuộc annotation hoặc generic type của property. Khi đó, test chỉ gọi `readValue()` ở root có thể chưa bao phủ contextual path.
+A deserializer can implement `ContextualDeserializer` when reading behavior depends on property annotations or generic types. In that case, tests calling only `readValue()` at the root miss contextual paths.
 
-Ví dụ, một `FlexibleCodeDeserializer` có thể đọc cùng kiểu `Code` theo pattern khác nhau tùy property annotation. Test cần tạo model có ít nhất hai property dùng cùng kiểu nhưng metadata khác nhau:
+For example, a `FlexibleCodeDeserializer` might parse the same `Code` type against different patterns depending on a property annotation. Tests must create a model with at least two properties of the same type carrying different metadata:
 
 ```java
 public record PartnerPayload(
@@ -653,20 +653,20 @@ public record PartnerPayload(
 }
 ```
 
-Sau đó deserialize một payload có cả hai field và xác nhận mỗi property dùng đúng pattern. Đồng thời test một input chỉ hợp lệ với pattern của property thứ nhất nhưng được gửi vào property thứ hai; deserializer phải từ chối.
+Then deserialize a payload containing both fields and verify each property applied its own pattern. Also test sending an input valid only for the first property's pattern into the second property; the deserializer must reject it.
 
-Với contextual deserializer, tránh lưu `BeanProperty` hoặc trạng thái request mutable vào một instance được chia sẻ. `createContextual()` nên tạo instance cấu hình bất biến cho property. Test cần xác nhận hai property không rò cấu hình lẫn nhau khi mapper được dùng đồng thời.
+For contextual deserializers, avoid storing `BeanProperty` or mutable request state inside a shared instance. `createContextual()` should return an immutable instance configured for that property. Tests should verify that two properties do not leak configuration to each other under concurrent mapper usage.
 
-## 18. Kiểm thử custom serializer/deserializer có generic type
+## 18. Testing Custom Serializers/Deserializers with Generic Types
 
-Một `SimpleModule` đăng ký theo raw class có thể không phân biệt các kiểu như:
+A `SimpleModule` registered by raw class cannot distinguish types such as:
 
 ```java
 Box<String>
 Box<Integer>
 ```
 
-Cả hai đều có raw class `Box.class`, nhưng nội dung cần deserialize khác nhau. Nếu custom handler phụ thuộc generic parameter, hãy kiểm thử bằng `JavaType` cụ thể:
+Both share raw class `Box.class`, yet their contents must deserialize differently. If a custom handler depends on generic parameters, test with concrete `JavaType`s:
 
 ```java
 JavaType type = mapper.getTypeFactory()
@@ -675,41 +675,41 @@ JavaType type = mapper.getTypeFactory()
 Box<String> box = mapper.readValue(json, type);
 ```
 
-Test ít nhất hai parameter type khác nhau và nested generic type. Nếu module hiện tại chỉ đăng ký theo raw class, hãy xác nhận nó không vô tình đọc mọi `Box<T>` theo cùng một kiểu. Có thể cần `ContextualDeserializer`, `Deserializers` hoặc type-specific adapter.
+Test at least two distinct parameter types plus nested generic types. If the current module registers only by raw class, verify that it does not mistakenly read every `Box<T>` as the same type. You may need `ContextualDeserializer`, `Deserializers`, or type-specific adapters.
 
-## 19. Kiểm thử module modifier
+## 19. Testing Module Modifiers
 
-Module có thể đăng ký `BeanSerializerModifier` hoặc `BeanDeserializerModifier` để thay đổi cách Jackson tạo handler cho bean. Khi dùng modifier, test nên đi qua mapper sau khi đăng ký module và kiểm tra output/input của bean thực tế.
+A module can register a `BeanSerializerModifier` or `BeanDeserializerModifier` to alter how Jackson constructs handlers for beans. When using modifiers, test through the mapper after registering the module and inspect actual bean input/output.
 
-Ví dụ, modifier có thể thay serializer cho một bean type hoặc điều chỉnh property writer. Các modifier thường tác động ở giai đoạn xây dựng serializer/deserializer và kết quả có thể được cache. Vì vậy:
+For instance, a modifier may swap a serializer for a bean type or customize property writers. Modifiers typically run when serializers/deserializers are constructed, and the results are cached. Therefore:
 
-- Đăng ký module trước khi mapper được sử dụng.
-- Không thay modifier động theo request.
-- Test cả bean có annotation và bean không có annotation.
-- Test nested property để xác nhận modifier được áp dụng đúng phạm vi.
-- Test mapper mới sau khi cấu hình thay đổi; không mong cache cũ tự phản ánh cấu hình vừa sửa.
+- Register modules before the mapper is used.
+- Do not change modifiers dynamically per request.
+- Test both annotated and unannotated beans.
+- Test nested properties to confirm the modifier applies at the right scope.
+- Test with a fresh mapper after configuration changes; do not expect old caches to reflect updated settings.
 
-Nếu modifier chỉ phục vụ một kiểu cụ thể, cân nhắc đăng ký serializer/deserializer tường minh vì code dễ hiểu và test hơn.
+If a modifier serves only a single concrete type, consider registering an explicit serializer/deserializer instead, which is simpler to understand and test.
 
-## 20. Kiểm thử thứ tự và xung đột cấu hình
+## 20. Testing Configuration Precedence and Conflicts
 
-Một property có thể đồng thời chịu ảnh hưởng từ:
+A single property can be influenced simultaneously by:
 
-- Annotation `@JsonSerialize`/`@JsonDeserialize`.
-- Mix-in annotation.
-- Serializer/deserializer đăng ký trong module.
-- Module modifier.
-- Default serializer/deserializer của Databind.
+- `@JsonSerialize`/`@JsonDeserialize` annotations.
+- Mix-in annotations.
+- Serializers/deserializers registered in a module.
+- Module modifiers.
+- Default Databind serializers/deserializers.
 
-Không nên dựa vào giả định chung rằng “module luôn thắng” hoặc “annotation luôn thắng” trong mọi tình huống. Jackson hợp nhất metadata theo loại extension point và property context. Khi có cấu hình chồng lấn, viết test trên mapper cuối cùng để xác nhận handler thực sự được dùng.
+Do not rely on broad assumptions like "modules always win" or "annotations always win" in every scenario. Jackson merges metadata based on extension point type and property context. When configurations overlap, write tests against the final mapper to confirm which handler is actually selected.
 
-Một cách kiểm tra hữu ích là dùng hai handler có output marker khác nhau trong test fixture, sau đó xác nhận output marker của handler được chọn. Không giữ marker/debug serializer trong production.
+A helpful technique is using two handlers with distinct output markers in test fixtures to observe which handler was chosen. Do not leave marker/debug serializers in production code.
 
-## 21. Kiểm thử custom serializer không làm lộ dữ liệu
+## 21. Testing That Custom Serializers Do Not Leak Data
 
-Serializer thường là nơi quyết định field nào được xuất ra. Nếu model chứa token, password hoặc thông tin nội bộ, test cần xác nhận chúng không xuất hiện trong JSON output.
+Serializers often decide which fields appear in output. If a model holds tokens, passwords, or internal metadata, tests must confirm they are absent from JSON output.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -724,28 +724,28 @@ void doesNotSerializeInternalSecret() throws Exception {
 }
 ```
 
-Nếu custom serializer tự viết object output, cần kiểm tra mọi field được ghi có nằm trong allowlist không. Không chỉ test rằng field cần có tồn tại; test cả field nhạy cảm không được xuất.
+If a custom serializer constructs object output manually, verify that every emitted field belongs to an allowlist. Do not assert only that expected fields exist; also assert sensitive fields are absent.
 
-Serializer không thay thế authorization. Việc ẩn field trong output không ngăn code service hoặc endpoint khác truy cập giá trị.
+Serializers do not replace authorization. Hiding a field during serialization does not prevent other services or endpoints from accessing that value.
 
-## 22. Kiểm thử determinism và canonical representation
+## 22. Testing Determinism and Canonical Representation
 
-Nếu custom serializer tạo representation dùng cho chữ ký, hash hoặc cache key, output có thể cần tính xác định. Khi đó, test cần kiểm tra:
+If a custom serializer produces output used for signatures, hashes, or cache keys, output may require determinism. In such cases, tests must verify:
 
-- Cùng input tạo cùng bytes trong cùng contract/version.
-- Thứ tự field có được quy định không.
-- Decimal có giữ scale hay chuẩn hóa không.
-- Date/time có timezone và precision ổn định không.
-- Unicode normalization có phải một phần của contract không.
-- Null/missing/empty có representation riêng không.
+- Identical inputs produce identical bytes within the same contract/version.
+- Whether field order is specified.
+- Whether decimals preserve scale or normalize.
+- Whether dates/times keep fixed timezone and precision.
+- Whether Unicode normalization is part of the contract.
+- Whether null/missing/empty have distinct representations.
 
-Đừng dùng JSON output thông thường làm canonical byte sequence cho chữ ký nếu chưa có quy tắc canonicalization rõ ràng. JSON object property order không phải lúc nào cũng là hợp đồng. Nếu chữ ký phụ thuộc bytes, dùng canonical JSON specification hoặc một encoding/signature scheme được thiết kế cho mục đích đó.
+Do not treat regular JSON output as canonical bytes for signing unless a clear canonicalization rule is defined. JSON object property order is not always part of the contract. If signatures depend on bytes, use a canonical JSON specification or a signature scheme designed for that purpose.
 
-## 23. Kiểm thử exception mapping và error path
+## 23. Testing Exception Mapping and Error Paths
 
-Custom deserializer có thể ném `JsonMappingException` với parser context. Jackson thường bọc hoặc bổ sung path khi lỗi xảy ra trong nested property/list.
+Custom deserializers can throw `JsonMappingException` with parser context. Jackson typically wraps or appends path segments when errors occur inside nested properties or lists.
 
-Ví dụ test một phần tử lỗi trong list:
+Example testing an invalid element inside a list:
 
 ```java
 @Test
@@ -760,30 +760,30 @@ void reportsInvalidMoneyInsideCollection() {
 }
 ```
 
-Với root collection, path có thể chứa index thay vì field name. Test nên kiểm tra phần path cần thiết, không cố định toàn bộ message/stack trace.
+For root collections, the path may contain an index rather than a field name. Tests should verify the relevant path segment without pinning entire error messages or stack traces.
 
-Ở tầng API, chuyển mapping error thành response ổn định, ví dụ `INVALID_FIELD_FORMAT`. Không trả stack trace hoặc raw input có thể chứa secret cho client.
+At the API boundary, translate mapping errors into stable responses such as `INVALID_FIELD_FORMAT`. Never return stack traces or raw input containing potential secrets to clients.
 
-## 24. Kiểm thử thread safety và lifecycle
+## 24. Testing Thread Safety and Lifecycle
 
-Jackson mapper thường được chia sẻ sau khi cấu hình xong; serializer/deserializer có thể được cache và gọi đồng thời. Custom handler nên là stateless hoặc chỉ chứa cấu hình bất biến.
+Jackson mappers are typically shared once configured; serializers and deserializers can be cached and invoked concurrently. Custom handlers should be stateless or hold only immutable configuration.
 
-Không lưu dữ liệu theo request vào field instance:
+Do not store per-request data in instance fields:
 
 ```java
-// Không nên: trạng thái này có thể bị chia sẻ giữa các request.
+// Avoid: this state can be shared across concurrent requests.
 private String currentCurrency;
 ```
 
-Hãy dùng biến local trong `serialize()`/`deserialize()`, hoặc dùng contextual instance bất biến khi property cần cấu hình riêng.
+Use local variables inside `serialize()`/`deserialize()`, or immutable contextual instances when per-property configuration is needed.
 
-Nếu handler cần cache nội bộ, dùng cấu trúc thread-safe và có giới hạn. Tránh giữ `JsonParser`, `JsonGenerator`, request object hoặc `BeanProperty` mutable sau khi callback kết thúc.
+If a handler requires an internal cache, use a thread-safe, bounded structure. Avoid retaining `JsonParser`, `JsonGenerator`, request objects, or mutable `BeanProperty` references after the callback completes.
 
-Một concurrency test có thể serialize/deserialize cùng kiểu từ nhiều thread và xác nhận không rò dữ liệu giữa request. Tuy nhiên, trước hết thiết kế handler stateless; concurrency test chỉ là bổ sung, không thay thế thiết kế đúng.
+A concurrency test can serialize/deserialize the same type across multiple threads and confirm no cross-request leakage occurs. Still, design handlers statelessly first; concurrency tests supplement rather than replace sound design.
 
-## 25. Kiểm thử mapper production trong Spring
+## 25. Testing Production Mappers in Spring
 
-Trong Spring Boot, module có thể được đăng ký qua bean `Module` và được auto-configured `ObjectMapper` nạp tùy version/cấu hình:
+In Spring Boot, modules can be registered as `Module` beans and picked up by the auto-configured `ObjectMapper` depending on version and configuration:
 
 ```java
 @Configuration
@@ -795,9 +795,9 @@ public class JacksonConfiguration {
 }
 ```
 
-Không giả định mọi ứng dụng Spring đều dùng đúng một mapper. Có thể có mapper riêng cho HTTP, message broker, file import hoặc `@Qualifier` khác nhau.
+Do not assume every Spring application uses only one mapper. Separate mappers may exist for HTTP, message brokers, file imports, or distinct `@Qualifier` beans.
 
-Test cấu hình bean:
+Test the bean configuration:
 
 ```java
 @SpringBootTest
@@ -815,13 +815,13 @@ class MoneyModuleConfigurationTest {
 }
 ```
 
-Test này xác nhận mapper được inject trong application context có module. Nếu endpoint dùng một mapper khác, hãy test đúng HTTP message converter hoặc gọi endpoint bằng `MockMvc`/`WebTestClient`.
+This test confirms the injected mapper in the application context includes the module. If an endpoint uses a different mapper, test the specific HTTP message converter or invoke the endpoint with `MockMvc`/`WebTestClient`.
 
-## 26. Dùng `@JsonTest` khi phù hợp
+## 26. Using `@JsonTest` When Appropriate
 
-Spring Boot cung cấp test slice `@JsonTest` cho các thành phần JSON như `ObjectMapper`, Jackson modules và JSON testers. Nó có thể giúp test serializer/deserializer mà không cần khởi tạo toàn bộ ứng dụng.
+Spring Boot provides the `@JsonTest` slice for JSON components such as `ObjectMapper`, Jackson modules, and JSON testers. It allows testing serializers/deserializers without starting the full application.
 
-Ví dụ:
+Example:
 
 ```java
 @JsonTest
@@ -840,11 +840,11 @@ class MoneyJsonSliceTest {
 }
 ```
 
-Để test slice nạp custom module, cần bảo đảm module được import hoặc được cấu hình trong test context theo phiên bản Spring Boot. Nếu test slice không tự nạp bean module của ứng dụng, thêm cấu hình test rõ ràng. Không coi `@JsonTest` tự động chứng minh HTTP endpoint dùng cùng mapper.
+For the test slice to load custom modules, ensure the module is imported or configured in the test context according to your Spring Boot version. If the slice does not automatically pick up your application's module bean, add explicit test configuration. Do not treat `@JsonTest` as automatic proof that HTTP endpoints use the exact same mapper.
 
-## 27. Test contract với golden files
+## 27. Contract Testing with Golden Files
 
-Khi wire format ổn định và có nhiều payload mẫu, có thể lưu JSON fixtures trong `src/test/resources`:
+When wire formats stabilize with multiple sample payloads, store JSON fixtures in `src/test/resources`:
 
 ```text
 src/test/resources/json/
@@ -853,7 +853,7 @@ src/test/resources/json/
   partner-event-v2.json
 ```
 
-Test đọc fixture:
+Test reading a fixture:
 
 ```java
 String json = Files.readString(
@@ -864,13 +864,13 @@ Money money = mapper.readValue(json, Money.class);
 assertEquals("VND", money.currency());
 ```
 
-Golden fixture hữu ích cho compatibility test với payload đã được producer phát hành. Giữ fixture đại diện cho version cũ và mới; khi thay serializer, test đảm bảo output mới không vô tình phá contract.
+Golden fixtures are valuable for compatibility testing with payloads published by producers. Retain fixtures representing both old and new versions; when altering serializers, tests ensure new outputs do not accidentally break contracts.
 
-Không lưu token thật, password hoặc dữ liệu cá nhân trong fixture. Dùng dữ liệu giả đã được tạo riêng cho test.
+Do not store real tokens, passwords, or personal data in fixtures. Use synthetic test data.
 
-## 28. Test compatibility khi format thay đổi
+## 28. Testing Compatibility When Formats Change
 
-Giả sử version cũ dùng JSON object:
+Suppose the old version used a JSON object:
 
 ```json
 {
@@ -879,25 +879,25 @@ Giả sử version cũ dùng JSON object:
 }
 ```
 
-Version mới dùng chuỗi:
+The new version uses a string:
 
 ```json
 "VND 1500.00"
 ```
 
-Nếu cần hỗ trợ cả hai trong giai đoạn migration, deserializer có thể chấp nhận hai token shape hoặc ứng dụng có thể dùng versioned DTO/reader. Khi đó, test cần ghi rõ:
+If both must be supported during a migration window, the deserializer can accept both token shapes or the application can use versioned DTOs/readers. In that case, tests must explicitly verify:
 
-- Input legacy vẫn đọc được.
-- Input canonical mới đọc được.
-- Output luôn dùng representation canonical mới.
-- Input không thuộc hai format bị từ chối.
-- Thời điểm loại bỏ legacy format được quản lý bằng version/deprecation policy.
+- Legacy inputs still parse.
+- New canonical inputs parse.
+- Output always emits the new canonical representation.
+- Inputs matching neither format are rejected.
+- Removal of legacy format support is governed by a versioning/deprecation policy.
 
-Không mở rộng parser mãi mãi để chấp nhận mọi biến thể cũ. Hãy ghi lại compatibility window và có metric để biết còn producer nào dùng format cũ.
+Do not expand parsers indefinitely to accept every historical variant. Document the compatibility window and track metrics to see whether producers still send the old format.
 
-## 29. Test module không ghi đè các kiểu không liên quan
+## 29. Testing That Modules Do Not Override Unrelated Types
 
-Một module domain nên chỉ tác động kiểu đã đăng ký. Test một kiểu thông thường song song:
+A domain module should affect only its registered types. Test an ordinary type alongside it:
 
 ```java
 @Test
@@ -907,13 +907,13 @@ void leavesOrdinaryStringSerializationUnchanged() throws Exception {
 }
 ```
 
-Nếu module đăng ký modifier toàn cục, test thêm bean không thuộc domain để bảo đảm không làm thay đổi serializer ngoài ý muốn.
+If a module registers global modifiers, also test unrelated beans to verify no unintended serialization changes occur.
 
-Với module có nhiều handler, test từng handler độc lập và ít nhất một object graph tích hợp để phát hiện tương tác.
+For modules with multiple handlers, test each handler independently and at least one integrated object graph to catch interactions.
 
-## 30. Test không phụ thuộc thứ tự property
+## 30. Testing Without Depending on Property Order
 
-Nếu serializer ghi object với nhiều field, không nên mặc định JSON property order là contract. Ví dụ:
+If a serializer writes an object with multiple fields, do not assume JSON property order is part of the contract. Example:
 
 ```java
 JsonNode expected = mapper.readTree("""
@@ -924,37 +924,37 @@ JsonNode actual = mapper.readTree(mapper.writeValueAsString(invoice));
 assertEquals(expected, actual);
 ```
 
-So sánh tree kiểm tra cấu trúc và giá trị mà không buộc serializer phải ghi property theo thứ tự văn bản cố định. Nếu downstream ký trên bytes hoặc yêu cầu canonical order, cần một contract canonicalization riêng và test bytes theo đúng chuẩn đó.
+Tree comparison verifies structure and values without forcing the serializer to emit properties in a fixed textual sequence. If downstream signs bytes or mandates canonical ordering, establish a separate canonicalization contract and test bytes against that standard.
 
-## 31. Kiểm thử module theo ma trận
+## 31. Module Testing Matrix
 
-Một bộ test đầy đủ có thể được tổ chức như sau:
+A comprehensive test suite can be structured as follows:
 
-| Nhóm test | Ví dụ | Điều cần chứng minh |
+| Test group | Example | What to prove |
 |---|---|---|
-| Serializer unit/contract | `Money` → JSON string | Type và format output đúng |
-| Deserializer unit/contract | JSON string → `Money` | Currency/amount đúng |
-| Round-trip | Object → JSON → object | Giá trị được bảo toàn theo contract |
-| Invalid token | Number/object thay cho string | Mapping từ chối token sai |
-| Invalid value | Chuỗi tiền sai format | Deserializer báo mapping error |
-| Null | Root/property null | Null policy đúng |
-| Nested object | `Invoice.total` | Module áp dụng ở property lồng nhau |
-| Collection | `List<Money>` | Handler áp dụng cho từng phần tử |
-| Map key | `Map<CurrencyCode, ...>` | Key serializer/deserializer đúng |
-| Module registration | Mapper production/test | Module thực sự được nạp |
-| Annotation interaction | Property có `using` | Handler đúng được chọn |
-| Contextual behavior | Hai property cùng type, annotation khác | Metadata không rò giữa property |
-| Generic type | `Box<String>` và `Box<Integer>` | Generic argument được xử lý đúng |
-| Error path | Nested/list item sai | Path chỉ đúng property/index |
-| Concurrency | Nhiều thread dùng mapper | Handler không chia sẻ state sai |
-| Regression | Golden payload cũ/mới | Contract tương thích |
-| Integration | HTTP converter/message mapper | Đúng mapper ở ranh giới thật |
+| Serializer unit/contract | `Money` → JSON string | Output type and format are correct |
+| Deserializer unit/contract | JSON string → `Money` | Currency/amount match |
+| Round-trip | Object → JSON → object | Values preserved per contract |
+| Invalid token | Number/object instead of string | Mapping rejects wrong token |
+| Invalid value | Malformed money string | Deserializer reports mapping error |
+| Null | Root/property `null` | Null policy works as designed |
+| Nested object | `Invoice.total` | Module applies to nested properties |
+| Collection | `List<Money>` | Handler applies to every element |
+| Map key | `Map<CurrencyCode, ...>` | Key serializer/deserializer works |
+| Module registration | Production/test mapper | Module is actually loaded |
+| Annotation interaction | Property with `using` | Right handler takes precedence |
+| Contextual behavior | Two properties, same type, different annotations | Metadata does not leak between properties |
+| Generic types | `Box<String>` vs `Box<Integer>` | Generic arguments handled accurately |
+| Error path | Invalid nested/list item | Path points to right property/index |
+| Concurrency | Multiple threads sharing mapper | Handlers share no mutable state |
+| Regression | Old/new golden payloads | Contract compatibility intact |
+| Integration | HTTP converter/message mapper | Exact mapper used at real boundaries |
 
-Không phải mọi module đều cần tất cả nhóm. Chọn test theo extension point thực sự sử dụng, nhưng luôn có test output/input canonical, negative case và registration.
+Not every module needs all categories. Select tests matching the extension points actually used, while always covering canonical input/output, negative cases, and registration.
 
-## 32. Tổ chức test và fixture
+## 32. Organizing Tests and Fixtures
 
-Một cấu trúc thư mục có thể là:
+A sample directory layout:
 
 ```text
 src/test/java/
@@ -971,46 +971,46 @@ src/test/resources/
     invoice-v1.json
 ```
 
-Tách test serializer/deserializer giúp lỗi dễ xác định. Test module tập trung vào đăng ký và tương tác. Integration test xác nhận mapper được framework quản lý. Compatibility test dùng fixture để bảo vệ wire contract qua các lần nâng cấp.
+Separating serializer and deserializer tests makes isolating failures straightforward. Module tests focus on registration and interactions. Integration tests verify framework-managed mappers. Compatibility tests use fixtures to protect wire contracts across upgrades.
 
-Nếu module chỉ có một handler rất nhỏ, có thể gom unit test trong một class. Đừng tạo quá nhiều class test rỗng; cấu trúc cần phản ánh ranh giới thực tế của code.
+If a module contains only one tiny handler, combining unit tests into one class is fine. Avoid creating empty boilerplate test classes; structure should mirror real code boundaries.
 
-## 33. Các lỗi thường gặp khi kiểm thử custom handler
+## 33. Common Mistakes When Testing Custom Handlers
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Serializer không được gọi | Module chưa đăng ký hoặc mapper khác đang được dùng | Test mapper cuối cùng và cấu hình production |
-| JSON output là object thay vì string | Custom serializer không được chọn | Kiểm tra type registration và annotation/property override |
-| Deserializer chấp nhận token sai | Không kiểm tra `JsonToken` | Kiểm tra token trước khi đọc giá trị |
-| Null test không đi qua `deserialize()` | Jackson xử lý null qua null provider | Override/test `getNullValue()` hoặc property null policy |
-| Round-trip pass nhưng contract sai | Hai handler cùng sai theo một cách | Test input và output canonical độc lập |
-| Nested property dùng handler mặc định | Module/target type không được áp dụng như dự kiến | Test object graph và kiểm tra mapper configuration |
-| Map key không được chuyển đổi | Chỉ đăng ký value serializer | Đăng ký key serializer/deserializer riêng |
-| Generic type đọc sai tham số | Handler chỉ được đăng ký theo raw class | Dùng contextual/type-aware extension point |
-| Test phụ thuộc exception message | Message thay đổi giữa version | Assert exception type và path cần thiết |
-| Test pass nhưng HTTP sai | HTTP converter dùng mapper khác | Integration test qua endpoint/converter |
-| Concurrency làm lẫn dữ liệu | Custom handler giữ mutable request state | Handler stateless hoặc contextual immutable |
-| Module registration bị bỏ qua | Duplicate module ID hoặc auto-discovery khác môi trường | Đăng ký tường minh và test module cuối cùng |
+| Serializer never invoked | Module unregistered or a different mapper is used | Test the final mapper and production configuration |
+| JSON output is an object instead of a string | Custom serializer not selected | Check type registration and annotation/property overrides |
+| Deserializer accepts wrong tokens | `JsonToken` not checked | Validate token before reading value |
+| Null test bypasses `deserialize()` | Jackson handles null via null provider | Override/test `getNullValue()` or property null policy |
+| Round-trip passes, contract fails | Both handlers share the same bug | Test canonical input and output independently |
+| Nested property uses default handler | Module/target type not applied as expected | Test object graphs and inspect mapper configuration |
+| Map key is not converted | Registered only value serializer | Register key serializer/deserializer separately |
+| Generic type binds wrong argument | Handler registered only by raw class | Use contextual/type-aware extension points |
+| Tests depend on exception messages | Wording changes across versions | Assert exception types and required paths |
+| Unit tests pass, HTTP fails | HTTP converter uses a different mapper | Run integration tests through endpoint/converter |
+| Concurrency corrupts data | Custom handler holds mutable request state | Keep handlers stateless or contextually immutable |
+| Module registration ignored | Duplicate module ID or auto-discovery differs by env | Register explicitly and test the final mapper |
 
-## 34. Quy trình phát triển một module tùy biến
+## 34. Workflow for Developing a Custom Module
 
-Khi cần thêm một serializer/deserializer, thực hiện theo thứ tự:
+When adding a custom serializer/deserializer, follow this sequence:
 
-1. Định nghĩa wire contract bằng JSON mẫu cho input và output.
-2. Xác định handler áp dụng cho toàn kiểu, một property, map key hay generic type.
-3. Viết serializer dùng API typed của `JsonGenerator`.
-4. Viết deserializer kiểm tra token, format và phạm vi dữ liệu.
-5. Xác định null, missing, unknown field và lỗi mapping.
-6. Đóng gói handler vào `SimpleModule` hoặc extension point phù hợp.
-7. Đăng ký module trước khi mapper được sử dụng.
-8. Viết test output, input, round-trip, negative và null.
-9. Test nested object, collection/map và property context nếu có.
-10. Test mapper thực tế của framework/integration.
-11. Kiểm tra handler stateless/thread-safe và không có side effect.
-12. Giữ fixture compatibility để bảo vệ contract qua nâng cấp.
+1. Define the wire contract with sample input and output JSON.
+2. Determine whether the handler applies type-wide, per property, to map keys, or to generic types.
+3. Write the serializer using `JsonGenerator`'s typed APIs.
+4. Write the deserializer checking tokens, formats, and data bounds.
+5. Define handling for null, missing, unknown fields, and mapping errors.
+6. Package handlers in a `SimpleModule` or suitable extension point.
+7. Register the module before the mapper is used.
+8. Write tests for output, input, round-trip, negative cases, and nulls.
+9. Test nested objects, collections/maps, and property context if applicable.
+10. Test the actual framework/integration mapper.
+11. Verify handlers are stateless/thread-safe with no side effects.
+12. Retain compatibility fixtures to guard the contract across upgrades.
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-Serializer quyết định cách ghi Java value thành JSON; deserializer đọc token và tạo Java value; module đóng gói các handler cùng cấu hình Databind. Một custom handler cần được kiểm thử ở mức wire contract: output có đúng token type/format không, input canonical có tạo đúng object không, input sai có bị từ chối không, null và lỗi nested có được xử lý đúng không.
+Serializers decide how Java values become JSON; deserializers read tokens to construct Java values; modules package handlers together with Databind settings. Custom handlers must be verified at the wire-contract level: does output have the expected token type/format, does canonical input build the right object, are invalid inputs rejected, and are nulls and nested errors handled properly.
 
-Hãy kiểm thử riêng serializer và deserializer, bổ sung round-trip nhưng không chỉ dựa vào round-trip, xác nhận module đã đăng ký trên mapper thực tế, và bao phủ object lồng nhau, collection, map key, generic/contextual type nếu ứng dụng dùng. Giữ custom handler bất biến, không có side effect và dùng API typed của generator/parser. Khi module được kiểm tra bằng cả unit test lẫn integration test, các thay đổi wire format sẽ dễ phát hiện và ít gây lỗi tương thích hơn.
+Test serializers and deserializers independently, supplement with round-trips without relying on them exclusively, verify module registration on the actual mapper, and cover nested objects, collections, map keys, and generic/contextual types when used by the application. Keep custom handlers immutable, side-effect-free, and built on typed generator/parser APIs. Testing modules with both unit and integration tests catches wire-format changes early and prevents compatibility regressions.

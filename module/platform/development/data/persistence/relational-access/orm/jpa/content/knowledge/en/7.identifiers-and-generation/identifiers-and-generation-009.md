@@ -1,40 +1,40 @@
-# Kiểm tra hỗ trợ chiến lược sinh khóa theo hệ quản trị và JPA provider
+# Verifying Key Generation Strategy Support Across DBMSs and JPA Providers
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong ứng dụng sử dụng **Jakarta Persistence (JPA)**, nhiều entity có khóa chính được tạo tự động. Lập trình viên có thể viết **@GeneratedValue** trên trường **@Id**, nhưng việc sinh giá trị ID thành công phụ thuộc vào nhiều yếu tố: phiên bản JPA, nhà cung cấp ORM (*provider*), SQL dialect, khả năng của hệ quản trị cơ sở dữ liệu (*DBMS*), cấu trúc bảng và sequence, quyền của tài khoản kết nối, cùng cấu hình triển khai.
+In applications using **Jakarta Persistence (JPA)**, many entities have auto-generated primary keys. Developers can write **@GeneratedValue** on the **@Id** field, yet successful ID generation depends on many factors: JPA version, ORM provider (*provider*), SQL dialect, database management system (*DBMS*) capabilities, table and sequence structures, connection account privileges, and deployment configuration.
 
-Ví dụ, cùng một entity được cấu hình **GenerationType.SEQUENCE** có thể hoạt động trực tiếp với sequence trên PostgreSQL, nhưng có thể thất bại hoặc cần cơ chế mô phỏng trên một hệ quản trị không có sequence độc lập. Ngược lại, **GenerationType.IDENTITY** có thể phù hợp với MySQL nhưng ảnh hưởng đến cách Hibernate gom lệnh INSERT thành batch. Dùng **GenerationType.AUTO** có thể chạy ở cả hai nơi nhưng chọn cơ chế sinh khác nhau.
+For example, the exact same entity configured with **GenerationType.SEQUENCE** may work directly with sequences on PostgreSQL, yet fail or require an emulation mechanism on a DBMS without standalone sequences. Conversely, **GenerationType.IDENTITY** may suit MySQL well while affecting how Hibernate batches INSERT statements. Using **GenerationType.AUTO** may run on both yet select different generation mechanisms.
 
-Do đó, yêu cầu “kiểm tra hỗ trợ chiến lược sinh” không chỉ là xem DB có từ khóa SQL tương ứng. Cần xác nhận cả chuỗi thực thi:
+Therefore, "verifying generation strategy support" is not merely checking whether the DB has a corresponding SQL keyword. You must confirm the entire execution chain:
 
 ~~~text
 Java entity + @GeneratedValue
            |
            v
-Phiên bản Jakarta Persistence
+Jakarta Persistence version
            |
            v
-JPA provider và phiên bản (Hibernate, EclipseLink, ...)
+JPA provider and version (Hibernate, EclipseLink, ...)
            |
            v
-Dialect / cơ chế generator mà provider lựa chọn
+Dialect / generator mechanism selected by the provider
            |
            v
-JDBC driver + quyền của tài khoản ứng dụng
+JDBC driver + application account privileges
            |
            v
-DBMS + phiên bản + DDL/schema thực tế
+DBMS + version + actual DDL/schema
            |
            v
-INSERT thành công, ID duy nhất, đọc lại được và ổn định khi chạy đồng thời
+INSERT succeeds, ID is unique, readable back, and stable under concurrency
 ~~~
 
-**Mục tiêu của bài:** biết các chiến lược chuẩn của JPA, hiểu khả năng của DBMS và provider khác nhau, xây dựng một quy trình kiểm chứng trên môi trường thật, rồi chọn cấu hình phù hợp cho ứng dụng.
+**Lesson goal:** understand JPA's standard strategies, know how DBMSs and providers differ, establish a verification workflow in a real environment, and select the right configuration for your application.
 
-## 2. @Id và @GeneratedValue: hai trách nhiệm khác nhau
+## 2. @Id and @GeneratedValue: Two Separate Responsibilities
 
-**@Id** xác định thuộc tính làm định danh entity. **@GeneratedValue** yêu cầu cơ chế sinh định danh cho entity đó:
+**@Id** designates the property acting as the entity identifier. **@GeneratedValue** requests an identifier generation mechanism for that entity:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -63,27 +63,27 @@ public class Product {
 }
 ~~~
 
-Một số điểm nền tảng:
+Key foundational points:
 
-- **@Id không đồng nghĩa với tự sinh khóa.** Entity chỉ có @Id thường cần ứng dụng gán ID theo cơ chế đã thiết kế.
-- **@GeneratedValue không tạo ràng buộc PRIMARY KEY trong một database hiện hữu.** Ràng buộc và cột thực tế vẫn phải được khai báo trong schema; việc sinh DDL tự động, nếu có, là công việc riêng của provider/schema generation.
-- **Khóa tự sinh không bảo đảm giá trị liên tiếp không có khoảng trống.** Rollback, lỗi INSERT, cấp ID theo lô và nhiều node ứng dụng đều có thể tạo khoảng cách giữa các ID.
-- **ID là định danh kỹ thuật, không mặc nhiên là số thứ tự nghiệp vụ.** Nếu hóa đơn cần số liên tục theo quy định riêng, cần thiết kế đánh số nghiệp vụ ngoài giả định rằng ID tăng không có lỗ hổng.
-- **Không dùng giá trị khóa vừa khởi tạo để suy luận entity đã commit.** Provider có thể cấp ID trước khi INSERT; transaction vẫn có thể rollback.
+- **@Id is not synonymous with auto-generating keys.** An entity with only @Id typically requires the application to assign the ID via a designed mechanism.
+- **@GeneratedValue does not create a PRIMARY KEY constraint in an existing database.** Actual constraints and columns must still be declared in the schema; automatic DDL generation, if enabled, is a separate provider/schema-generation step.
+- **Auto-generated keys do not guarantee gapless consecutive values.** Rollbacks, INSERT failures, block ID allocation, and multiple application nodes can all create gaps between IDs.
+- **IDs are technical identifiers, not inherently business sequence numbers.** If invoices require contiguous numbers by regulation, design business numbering separately from assumptions that IDs increment without gaps.
+- **Never use a newly initialized key value to infer the entity has committed.** A provider may allocate the ID before INSERT; the transaction can still roll back.
 
-JPA định nghĩa **GenerationType**, nhưng provider đảm nhiệm cách dịch chiến lược thành SQL và các đối tượng schema. Vì vậy, “hỗ trợ theo chuẩn API” và “chạy trên tổ hợp provider + DB” phải được kiểm tra riêng.
+JPA defines **GenerationType**, while the provider handles translating the strategy into SQL and schema objects. Thus, "supported by the API spec" and "runs on a provider + DB combination" must be verified separately.
 
-## 3. Các chiến lược sinh khóa cần nhận diện
+## 3. Key Generation Strategies to Recognize
 
-| Strategy | Ý tưởng | Điểm phụ thuộc chính |
+| Strategy | Concept | Main Dependencies |
 |---|---|---|
-| **AUTO** | Provider tự chọn cơ chế sinh phù hợp với cấu hình | Provider, dialect, phiên bản, kiểu ID |
-| **IDENTITY** | DB cấp ID khi INSERT vào cột có khả năng tự sinh | Hỗ trợ identity/auto-increment, quyền INSERT, cách lấy generated key |
-| **SEQUENCE** | Provider nhận giá trị từ sequence trước hoặc trong quá trình ghi | Native sequence hoặc khả năng mô phỏng của provider; cấu hình generator |
-| **TABLE** | Dùng một bảng riêng lưu trạng thái cấp ID | Transaction/locking và hiệu năng của bảng cấp ID |
-| **UUID** | Sinh định danh dạng UUID theo chiến lược JPA hiện đại | Phiên bản JPA/provider, kiểu Java, JDBC và kiểu cột lưu UUID |
+| **AUTO** | Provider automatically chooses a suitable generation mechanism per configuration | Provider, dialect, version, ID type |
+| **IDENTITY** | DB issues ID upon INSERT into an auto-generating column | Identity/auto-increment support, INSERT rights, generated-key retrieval |
+| **SEQUENCE** | Provider obtains values from a sequence before or during writes | Native sequences or provider emulation; generator configuration |
+| **TABLE** | Uses a dedicated table storing ID allocation state | Transactions/locking and performance of the allocation table |
+| **UUID** | Generates UUID identifiers under modern JPA strategies | JPA/provider version, Java type, JDBC, and UUID column storage type |
 
-Trong các phiên bản JPA trước khi **Jakarta Persistence 3.1**, enum chuẩn chưa có **GenerationType.UUID**. Với dự án JPA 2.x dùng namespace **javax.persistence** hoặc dự án Jakarta Persistence cũ hơn, cần xác định tính năng UUID cụ thể của provider thay vì sao chép annotation từ dự án mới.
+In JPA versions prior to **Jakarta Persistence 3.1**, the standard enum did not yet have **GenerationType.UUID**. For JPA 2.x projects using the **javax.persistence** namespace or older Jakarta Persistence projects, check your provider's specific UUID features instead of copying annotations from newer projects.
 
 ### 3.1. AUTO
 
@@ -93,7 +93,7 @@ Trong các phiên bản JPA trước khi **Jakarta Persistence 3.1**, enum chu�
 private Long id;
 ~~~
 
-Đây là cách yêu cầu provider chọn chiến lược. Khai báo **@GeneratedValue** mà bỏ strategy cũng có ý nghĩa chọn AUTO theo mặc định. AUTO giúp ứng dụng ít gắn chặt với một hệ quản trị, nhưng **không cam kết cùng một SQL hoặc cùng một cách cấp ID** giữa các provider/DBMS hay sau khi nâng cấp phiên bản. Khi chuyển database, cần kiểm tra provider đã chọn sequence, table hoặc cơ chế khác và đối tượng schema cần thiết có tồn tại.
+This instructs the provider to pick a strategy. Writing **@GeneratedValue** without `strategy` also selects AUTO by default. AUTO decouples the application somewhat from a specific DBMS, yet **does not promise identical SQL or key-allocation mechanics** across providers/DBMSs or after version upgrades. When migrating databases, verify whether the provider picked sequence, table, or another mechanism and whether the required schema objects exist.
 
 ### 3.2. IDENTITY
 
@@ -103,7 +103,7 @@ private Long id;
 private Long id;
 ~~~
 
-IDENTITY dựa vào cột được DB cấp giá trị khi INSERT. Tên tính năng khác nhau giữa các hệ quản trị: **GENERATED ... AS IDENTITY**, **AUTO_INCREMENT**, **IDENTITY** hoặc cơ chế tương đương. Provider thường cần thực hiện INSERT để lấy khóa DB tạo, vì vậy thời điểm SQL và khả năng JDBC batching có thể khác SEQUENCE.
+IDENTITY relies on a column whose value is issued by the DB upon INSERT. Feature names vary across DBMSs: **GENERATED ... AS IDENTITY**, **AUTO_INCREMENT**, **IDENTITY**, or equivalent mechanisms. The provider usually must execute INSERT to obtain the DB-created key, so SQL timing and JDBC batching behavior can differ from SEQUENCE.
 
 ### 3.3. SEQUENCE
 
@@ -121,7 +121,7 @@ IDENTITY dựa vào cột được DB cấp giá trị khi INSERT. Tên tính n�
 private Long id;
 ~~~
 
-SEQUENCE tham chiếu đối tượng cấp số trong DB hoặc cơ chế được provider hỗ trợ. **name** của @SequenceGenerator là tên generator trong metadata JPA; **sequenceName** là tên đối tượng sequence trong DB. Hai giá trị không bắt buộc giống nhau. Nếu DB không hỗ trợ native sequence, provider có thể không hỗ trợ chiến lược này hoặc dùng cơ chế mô phỏng; không được mặc định rằng SQL sẽ gọi **NEXTVAL**.
+SEQUENCE references a number-issuing object in the DB or a provider-supported mechanism. **name** in @SequenceGenerator is the generator name in JPA metadata; **sequenceName** is the sequence object name in the DB. The two values do not have to match. If the DB lacks native sequences, the provider may reject the strategy or fall back to an emulation mechanism; never assume SQL will always emit **NEXTVAL**.
 
 ### 3.4. TABLE
 
@@ -142,7 +142,7 @@ SEQUENCE tham chiếu đối tượng cấp số trong DB hoặc cơ chế đư�
 private Long id;
 ~~~
 
-TABLE giữ thông tin cấp khóa trong **một bảng thông thường** và dùng cơ chế đồng bộ phù hợp để tránh hai transaction cấp trùng ID. Phương án này có thể dùng trên nhiều DB quan hệ, nhưng tạo thêm truy cập vào bảng cấp ID, phát sinh tranh chấp khi có nhiều transaction, và vẫn phải kiểm tra provider hỗ trợ cú pháp khóa hoặc cập nhật nguyên tử tương ứng.
+TABLE stores key allocation metadata in **an ordinary table** and uses proper synchronization to keep two transactions from receiving duplicate IDs. This works across many relational DBs, yet adds queries against the allocation table, introduces contention under concurrent transactions, and still requires checking whether the provider supports corresponding locking or atomic update syntax.
 
 ### 3.5. UUID
 
@@ -154,111 +154,111 @@ import java.util.UUID;
 private UUID id;
 ~~~
 
-UUID là lựa chọn hữu ích khi cần sinh định danh mà không phụ thuộc vào một sequence cấp số tập trung. Trong Jakarta Persistence 3.1 trở lên, chiến lược UUID là một phần của API chuẩn; kiểu khóa **UUID** hoặc **String** có thể được provider hỗ trợ theo quy tắc đặc tả. Tuy nhiên, **cách UUID được lưu trong SQL** có thể là kiểu UUID bản địa, kiểu ký tự hoặc kiểu nhị phân tùy database và provider. Vì vậy, hai việc “sinh UUID” và “đọc/ghi cột UUID đúng kiểu” phải được kiểm tra tách biệt.
+UUID is a helpful option when identifiers must be generated without relying on a centralized numeric sequence. In Jakarta Persistence 3.1 and later, the UUID strategy is part of the standard API; **UUID** or **String** key types may be supported per specification rules. However, **how UUIDs are stored in SQL** can be a native UUID type, character type, or binary type depending on database and provider. Thus, "generating a UUID" and "reading/writing the UUID column with the right type" must be verified separately.
 
-## 4. “DB hỗ trợ” cần được hiểu ở nhiều mức
+## 4. "DB Support" Must Be Understood at Multiple Levels
 
-Nhiều lỗi triển khai bắt nguồn từ việc đánh đồng một khả năng SQL với hỗ trợ đầy đủ của JPA.
+Many deployment failures stem from equating a single SQL capability with full JPA support.
 
-**Mức 1 — Khả năng nguyên thủy của DBMS.** DB có native sequence không? Có identity column hoặc auto-increment không? Có kiểu UUID không? DDL tạo đối tượng là gì?
+**Level 1 — Primitive DBMS capabilities.** Does the DB have native sequences? Does it have identity or auto-increment columns? Does it have a UUID type? What is the DDL to create those objects?
 
-**Mức 2 — Khả năng của provider/dialect.** Hibernate hoặc EclipseLink có nhận diện chính xác DB/phiên bản không? Dialect có biết cách tạo, đọc sequence hoặc lấy generated key không? Có trình cấp khóa dựa trên bảng hay mô phỏng sequence không?
+**Level 2 — Provider/dialect capabilities.** Do Hibernate or EclipseLink accurately detect the DB/version? Does the dialect know how to create or read sequences or retrieve generated keys? Is there a table-based allocator or sequence emulator?
 
-**Mức 3 — Cấu hình và quyền runtime.** DataSource có trỏ đúng schema không? Tài khoản chạy ứng dụng có quyền gọi sequence, truy cập bảng cấp ID, INSERT hoặc lấy khóa vừa sinh không? Có đúng JDBC driver không?
+**Level 3 — Runtime configuration and privileges.** Does the DataSource point to the right schema? Does the application account have rights to query sequences, access the allocation table, INSERT, or fetch generated keys? Is the right JDBC driver used?
 
-**Mức 4 — Tính tương thích schema.** Cột ID có đúng loại, identity, default, PK, sequence, giới hạn numeric và mối liên hệ với generator đã khai báo không? Có một hệ thống khác cùng cấp ID bằng cơ chế khác không?
+**Level 4 — Schema compatibility.** Does the ID column have the right type, identity, default, PK, sequence, numeric limits, and alignment with the declared generator? Is another system concurrently issuing IDs via a different mechanism?
 
-**Mức 5 — Hành vi thực tế.** Nhiều lần persist, chạy đồng thời, rollback, khởi động lại ứng dụng, triển khai nhiều node và batch insert có sinh khóa duy nhất, đúng phạm vi, không bị lỗi trạng thái hoặc hiệu năng quá kém không?
+**Level 5 — Runtime behavior.** Under repeated persists, concurrency, rollbacks, application restarts, multi-node deployments, and batch inserts, are keys generated uniquely, within bounds, without state errors or severe bottlenecks?
 
-Ví dụ, database có chức năng **CREATE SEQUENCE** chưa đủ để kết luận GenerationType.SEQUENCE hoạt động. Provider còn phải dùng đúng cú pháp lấy NEXT VALUE, mapping cần đúng tên sequence, và tài khoản phải có quyền đọc sequence đó.
+For instance, a database supporting **CREATE SEQUENCE** is not enough to conclude GenerationType.SEQUENCE works. The provider must also use valid NEXT VALUE syntax, the mapping must reference the right sequence name, and the account must have read privileges on that sequence.
 
-## 5. Ma trận tham khảo theo hệ quản trị
+## 5. Reference Matrix by DBMS
 
-Ma trận dưới đây nói về **tính năng native của DBMS** ở các dòng phiên bản tham khảo, **không phải giấy bảo đảm tương thích JPA**. Việc provider thật sự dùng cơ chế nào phải được xác nhận trên runtime.
+The matrix below describes **native DBMS features** across reference version lines, **not a JPA compatibility guarantee**. Which mechanism a provider actually uses must be confirmed at runtime.
 
-| DBMS / phiên bản tham khảo | Identity hoặc auto-increment native | Native sequence | TABLE generator | UUID JPA |
+| DBMS / Reference Version | Native Identity or Auto-Increment | Native Sequence | TABLE Generator | JPA UUID |
 |---|---|---|---|---|
-| **PostgreSQL 12+** | Có, identity column; cũng có serial theo kiểu DDL cũ | Có | Có thể dùng bảng cấp ID | Có kiểu UUID native; kiểm tra provider |
-| **MySQL 8.x** | Có, AUTO_INCREMENT | Không có sequence độc lập theo cú pháp SQL chuẩn tương tự PostgreSQL | Có thể dùng bảng cấp ID | Sinh ở Java được; kiểu lưu UUID phụ thuộc mapping |
-| **MariaDB 10.3+** | Có, AUTO_INCREMENT | Có sequence ở các phiên bản hỗ trợ | Có thể dùng bảng cấp ID | Sinh ở Java được; kiểu lưu phụ thuộc phiên bản/mapping |
-| **Oracle Database 12c+** | Có identity column | Có | Có thể dùng bảng cấp ID | Sinh ở Java được; kiểu lưu phụ thuộc bản DB/provider |
-| **SQL Server 2012+** | Có IDENTITY | Có CREATE SEQUENCE | Có thể dùng bảng cấp ID | Có uniqueidentifier; kiểm tra mapping UUID |
-| **H2 2.x** | Có identity column | Có | Có thể dùng bảng cấp ID | Kiểm tra cấu hình provider và chế độ DB |
-| **SQLite** | Có cơ chế ROWID/INTEGER PRIMARY KEY, không hoàn toàn giống DDL của các DB trên | Không có sequence native tương đương | Có thể tự thiết kế bảng, nhưng cần dialect/provider phù hợp | Thường lưu dạng text/blob qua mapping thích hợp |
+| **PostgreSQL 12+** | Yes, identity columns; also legacy serial DDL style | Yes | Can use ID allocation table | Has native UUID type; verify provider |
+| **MySQL 8.x** | Yes, AUTO_INCREMENT | No standalone sequence via standard SQL syntax like PostgreSQL | Can use ID allocation table | Can generate in Java; UUID storage type depends on mapping |
+| **MariaDB 10.3+** | Yes, AUTO_INCREMENT | Has sequences in supporting versions | Can use ID allocation table | Can generate in Java; storage depends on version/mapping |
+| **Oracle Database 12c+** | Has identity columns | Yes | Can use ID allocation table | Can generate in Java; storage depends on DB/provider version |
+| **SQL Server 2012+** | Has IDENTITY | Has CREATE SEQUENCE | Can use ID allocation table | Has uniqueidentifier; verify UUID mapping |
+| **H2 2.x** | Has identity columns | Yes | Can use ID allocation table | Check provider config and DB mode |
+| **SQLite** | Has ROWID/INTEGER PRIMARY KEY mechanics, not identical to above DB DDL | No equivalent native sequence | Table can be designed, needs compatible dialect/provider | Often stored as text/blob via appropriate mapping |
 
-Đối với từng ô **“Có”**, cần phân biệt tiếp: DB có tính năng nhưng phiên bản provider đã cấu hình có khai thác được hay không. Một số ví dụ:
+For every **"Yes"** cell, distinguish further: the DB has the feature, yet can your configured provider version leverage it? Examples:
 
-- **PostgreSQL** có sequence native; IDENTITY cũng thường được provider hỗ trợ với schema thích hợp. Nếu ứng dụng dùng bảng sinh khóa từ đời cũ, chuyển chiến lược phải kiểm tra dữ liệu hiện hữu.
-- **MySQL** dùng AUTO_INCREMENT tự nhiên cho IDENTITY. Nếu cấu hình SEQUENCE, một số provider có thể sử dụng cơ chế mô phỏng bằng bảng, provider khác có thể từ chối hoặc yêu cầu generator khác. Không giả định MySQL tự sinh một native sequence.
-- **MariaDB** có tính năng sequence ở các phiên bản tương ứng, nhưng provider cần nhận đúng dialect MariaDB và phiên bản; cấu hình nhầm MySQL dialect có thể dẫn tới lựa chọn generator khác.
-- **Oracle** có sequence lâu đời và có identity từ dòng 12c. Hệ thống Oracle đời cũ có thể dùng sequence kết hợp trigger hoặc mapping riêng, không nên tự suy ra IDENTITY từ cấu hình mới.
-- **SQL Server** có IDENTITY và CREATE SEQUENCE ở các phiên bản hiện đại, nhưng cú pháp đọc sequence và cách lấy generated key khác PostgreSQL/Oracle.
-- **H2** rất hữu ích cho ví dụ nhanh, nhưng một bài test thành công trên H2 không chứng minh mapping đó sẽ chạy trên MySQL, PostgreSQL hoặc Oracle sản xuất.
-- **SQLite** phụ thuộc mạnh vào provider, dialect và cách mapping rowid; cần xác minh riêng nếu muốn chạy JPA. Không coi nó là một hệ có native sequence chỉ vì tồn tại bảng nội bộ sqlite_sequence cho AUTOINCREMENT.
+- **PostgreSQL** has native sequences; IDENTITY is also commonly supported by providers with matching schemas. If an application used legacy generator tables, changing strategies requires checking existing data.
+- **MySQL** naturally uses AUTO_INCREMENT for IDENTITY. If configured with SEQUENCE, some providers fall back to table-based emulation, while others reject it or require a different generator. Never assume MySQL creates a native sequence automatically.
+- **MariaDB** supports sequences in corresponding versions, yet the provider must detect the right MariaDB dialect and version; misconfiguring MySQL dialect can alter generator selection.
+- **Oracle** has long-standing sequences and identity columns starting in 12c. Older Oracle systems may use sequences with triggers or custom mappings; do not infer IDENTITY blindly from modern configs.
+- **SQL Server** supports IDENTITY and CREATE SEQUENCE in modern versions, though sequence-reading syntax and generated-key retrieval differ from PostgreSQL/Oracle.
+- **H2** is great for quick examples, yet a passing test on H2 does not prove the mapping runs on production MySQL, PostgreSQL, or Oracle.
+- **SQLite** heavily depends on provider, dialect, and rowid mapping; verify separately if running JPA. Never treat it as having native sequences merely because an internal sqlite_sequence table exists for AUTOINCREMENT.
 
-**TABLE** về nguyên lý có thể triển khai bằng bảng SQL trong rất nhiều DBMS, nhưng chữ “có thể” chưa nói đến locking, isolation, hỗ trợ generator của provider hay hiệu năng. **UUID** có thể được tạo trong JVM, song kiểu cột, JDBC binding, collation và chỉ mục vẫn phụ thuộc hệ quản trị.
+**TABLE** can in principle be implemented using SQL tables across almost any DBMS, yet "can" says nothing about locking, isolation, provider generator support, or performance. **UUID** can be generated inside the JVM, yet column types, JDBC binding, collation, and indexing still depend on the DBMS.
 
-## 6. Ma trận theo JPA provider và phiên bản
+## 6. Matrix by JPA Provider and Version
 
-JPA là đặc tả API; chính provider triển khai cách cấp ID. Trong hệ sinh thái Java, hai provider phổ biến là **Hibernate ORM** và **EclipseLink**.
+JPA is an API specification; the provider implements ID allocation. In the Java ecosystem, two common providers are **Hibernate ORM** and **EclipseLink**.
 
-| Câu hỏi | Hibernate ORM | EclipseLink |
+| Question | Hibernate ORM | EclipseLink |
 |---|---|---|
-| Chọn generator khi dùng AUTO | Dựa trên metadata, kiểu ID, dialect và phiên bản Hibernate | Dựa trên metadata và cơ chế sequencing của EclipseLink |
-| Dịch IDENTITY | Phụ thuộc khả năng identity của Hibernate Dialect và JDBC | Phụ thuộc platform/database adapter của EclipseLink |
-| Dịch SEQUENCE | Có thể dùng sequence native hoặc cơ chế thay thế tùy generator và dialect | Có các cơ chế sequencing và platform integration riêng |
-| Dịch TABLE | Có generator bảng với các đặc tính cấp phát và đồng bộ riêng | Có cơ chế cấp phát qua bảng riêng |
-| UUID | Cần phiên bản có API tương ứng hoặc tính năng UUID riêng của provider | Cần phiên bản hỗ trợ API tương ứng hoặc generator của provider |
-| Log để xác minh | SQL logging, category của Hibernate, statistics khi phù hợp | EclipseLink logging và cấu hình SQL/database session |
-| Tên class/thuộc tính cấu hình | Có nhiều extension riêng Hibernate | Có nhiều extension riêng EclipseLink |
+| Choosing generator for AUTO | Based on metadata, ID type, dialect, and Hibernate version | Based on metadata and EclipseLink sequencing mechanisms |
+| Translating IDENTITY | Depends on Hibernate Dialect identity capabilities and JDBC | Depends on EclipseLink platform/database adapter |
+| Translating SEQUENCE | Uses native sequences or fallback mechanisms per generator and dialect | Uses EclipseLink's own sequencing and platform integration |
+| Translating TABLE | Provides table generators with specific allocation and synchronization rules | Provides dedicated table-based allocation mechanisms |
+| UUID | Needs a version with corresponding API or provider-specific UUID feature | Needs a version supporting the API or provider-specific generator |
+| Logs for verification | SQL logging, Hibernate categories, statistics when appropriate | EclipseLink logging and SQL/database session settings |
+| Config classes/properties | Many Hibernate-specific extensions | Many EclipseLink-specific extensions |
 
-Không cần kết luận provider nào “hỗ trợ hết” từ tên thương hiệu. **Cùng Hibernate nhưng khác major version hoặc dialect** có thể chọn generator khác. Cùng một JDBC URL nhưng đổi từ Hibernate sang EclipseLink có thể thay đổi SQL và cơ chế cấp phát.
+Never conclude a provider "supports everything" from its brand name. **Different major versions or dialects of Hibernate** can select different generators. With the exact same JDBC URL, switching from Hibernate to EclipseLink can change SQL and allocation mechanics.
 
-Đặc biệt:
+Specifically:
 
-- **GenerationType.UUID** yêu cầu một API Jakarta Persistence đủ mới và provider thực sự triển khai tính năng. Annotation **@UuidGenerator** của Hibernate, nếu dùng, là extension riêng, không tương đương về tính portable với mã chỉ dùng API chuẩn.
-- **GenerationType.SEQUENCE** không luôn đồng nghĩa một lệnh **NEXTVAL** native. Một số generator của provider có thể mô phỏng sequence bằng bảng khi DB không có sequence native. Đó là hành vi triển khai, không nên viết tài liệu hệ thống như thể mọi provider bắt buộc mô phỏng giống nhau.
-- **GenerationType.AUTO** là lựa chọn tiện lợi nhưng không cố định chiến lược qua nâng cấp provider; mọi thay đổi liên quan ID cần được xem như thay đổi tương thích dữ liệu, không chỉ là refactor Java.
+- **GenerationType.UUID** requires a sufficiently recent Jakarta Persistence API and a provider implementing it. Hibernate's **@UuidGenerator** annotation, if used, is a proprietary extension and not equivalent in portability to standard-API code.
+- **GenerationType.SEQUENCE** does not always mean a native **NEXTVAL** statement. Some provider generators emulate sequences via a table when the DB lacks native sequences. That is an implementation detail; do not document your system as if every provider emulates identically.
+- **GenerationType.AUTO** is a convenient option yet does not pin down the strategy across provider upgrades; any ID-related change should be treated as a data-compatibility change, not just a Java refactor.
 
-## 7. Thu thập thông tin trước khi quyết định chiến lược
+## 7. Gathering Information Before Deciding on a Strategy
 
-Trước khi thử annotation, nên ghi rõ cấu hình sẽ kiểm chứng:
+Before trying annotations, document the configuration you are verifying:
 
-| Thông tin | Ví dụ | Lý do cần biết |
+| Item | Example | Why You Need to Know |
 |---|---|---|
-| Jakarta Persistence API | 3.1 hoặc 3.2 | Biết enum/annotation chuẩn khả dụng |
-| Provider | Hibernate ORM 6.x, EclipseLink 4.x | Biết cách sinh SQL và đặc tính provider |
-| DBMS | PostgreSQL, MySQL, Oracle... | Xác định khả năng DDL và cú pháp cấp ID |
-| Phiên bản DBMS | PostgreSQL 16; MySQL 8.0 | Chức năng identity/sequence có thể phụ thuộc phiên bản |
-| JDBC driver | PostgreSQL JDBC Driver, MySQL Connector/J... | Hỗ trợ generated keys và kiểu JDBC |
-| Dialect/platform | PostgreSQLDialect, MySQLDialect... | Provider chọn generator và SQL đúng |
-| Schema | public, app, dbo... | Tên sequence/bảng và search path có thể khác |
-| Quyền DB | CREATE/USAGE/SELECT/INSERT/UPDATE... | Generator phải được phép truy cập tài nguyên |
-| Cách sinh schema | Migration hoặc schema generation | Cần biết sequence/identity/table do ai tạo |
-| Mô hình triển khai | Một instance hay nhiều node | Kiểm tra tránh trùng khóa khi cấp phát đồng thời |
+| Jakarta Persistence API | 3.1 or 3.2 | Know which standard enums/annotations are available |
+| Provider | Hibernate ORM 6.x, EclipseLink 4.x | Know SQL generation behavior and provider traits |
+| DBMS | PostgreSQL, MySQL, Oracle... | Determine DDL capabilities and ID-issuing syntax |
+| DBMS version | PostgreSQL 16; MySQL 8.0 | Identity/sequence features can depend on version |
+| JDBC driver | PostgreSQL JDBC Driver, MySQL Connector/J... | Generated-keys support and JDBC type handling |
+| Dialect/platform | PostgreSQLDialect, MySQLDialect... | Provider selects matching generators and SQL |
+| Schema | public, app, dbo... | Sequence/table names and search paths may differ |
+| DB privileges | CREATE/USAGE/SELECT/INSERT/UPDATE... | Generator must be authorized to access resources |
+| Schema management | Migrations or schema generation | Know who creates sequences/identities/tables |
+| Deployment topology | Single instance or multi-node | Prevent key collisions under concurrent allocation |
 
-Một ghi chép triển khai mẫu:
+Sample deployment record:
 
 ~~~text
 Persistence unit: catalogPu
 JPA API: Jakarta Persistence 3.1
 Provider: Hibernate ORM 6.x
 Database: PostgreSQL 16
-JDBC driver: PostgreSQL JDBC tương thích
+JDBC driver: Compatible PostgreSQL JDBC
 Schema: catalog
 ID Java type: Long
 Proposed strategy: SEQUENCE
 Physical sequence: catalog.product_id_seq
 allocationSize: 1
 Schema ownership: Flyway migration
-Validation environment: test database dùng chính PostgreSQL
+Validation environment: test database using real PostgreSQL
 ~~~
 
-Số phiên bản ở ví dụ chỉ để minh họa cách ghi chép, không phải yêu cầu cố định. Khi nâng cấp một thành phần, chạy lại quy trình kiểm tra thay vì tin rằng kết quả cũ chắc chắn còn đúng.
+Version numbers in the example merely illustrate record-keeping, not fixed requirements. Whenever upgrading any component, re-run verification rather than assuming old results remain valid.
 
-## 8. Kiểm tra cấu hình IDENTITY
+## 8. Verifying IDENTITY Configuration
 
-### 8.1. Entity mẫu
+### 8.1. Sample Entity
 
 ~~~java
 package com.example.idcheck;
@@ -292,9 +292,9 @@ public class IdentityRecord {
 }
 ~~~
 
-### 8.2. Ví dụ DDL
+### 8.2. DDL Examples
 
-PostgreSQL hiện đại có thể sử dụng:
+Modern PostgreSQL can use:
 
 ~~~sql
 CREATE TABLE identity_records (
@@ -303,7 +303,7 @@ CREATE TABLE identity_records (
 );
 ~~~
 
-MySQL sử dụng cú pháp khác:
+MySQL uses different syntax:
 
 ~~~sql
 CREATE TABLE identity_records (
@@ -312,7 +312,7 @@ CREATE TABLE identity_records (
 );
 ~~~
 
-SQL Server dùng cú pháp identity của nó:
+SQL Server uses its identity syntax:
 
 ~~~sql
 CREATE TABLE identity_records (
@@ -321,22 +321,22 @@ CREATE TABLE identity_records (
 );
 ~~~
 
-Các câu SQL này là **ví dụ riêng cho từng DB**, không chạy cả ba trên cùng một DB. Oracle, H2 và MariaDB cũng có cách khai báo tương ứng theo phiên bản.
+These SQL statements are **separate per-DB examples**; do not run all three on the same DB. Oracle, H2, and MariaDB also have corresponding declarations per version.
 
-### 8.3. Điều cần xác nhận
+### 8.3. What to Confirm
 
-1. Cột ID được cấu hình để DB tự cấp giá trị, thay vì chỉ là một cột BIGINT có khóa chính.
-2. SQL INSERT mà provider phát ra không tự ghi một ID chưa hợp lệ vào cột tự sinh.
-3. Provider lấy được khóa sau INSERT và đưa vào **entity.getId()** theo quy tắc lifecycle.
-4. Hai bản ghi mới khác nhau nhận ID khác nhau.
-5. Lỗi transaction và rollback được xử lý đúng; không yêu cầu ID tái sử dụng sau rollback.
-6. Nếu có insert số lượng lớn, đo khả năng JDBC batching thực tế thay vì dựa vào tuyên bố chung rằng IDENTITY luôn nhanh hoặc luôn chậm.
+1. The ID column is configured for DB-side auto-generation, rather than just being a plain BIGINT primary key column.
+2. SQL INSERT emitted by the provider does not write an invalid ID into the auto-generated column.
+3. The provider retrieves the key after INSERT and populates **entity.getId()** per lifecycle rules.
+4. Two distinct new records receive distinct IDs.
+5. Transaction errors and rollbacks are handled properly; do not expect IDs to be reused after rollback.
+6. If high-volume inserts occur, measure actual JDBC batching capability rather than relying on blanket claims that IDENTITY is always fast or always slow.
 
-Đối với một số tổ hợp provider/dialect, IDENTITY khiến INSERT phải được thực hiện sớm để lấy khóa. Vì vậy **ID có thể đã có trước khi transaction commit**, và thứ tự SQL có thể khác cơ chế SEQUENCE. Không dùng thời điểm xuất hiện ID để làm tín hiệu rằng bản ghi đã được ghi vĩnh viễn.
+For some provider/dialect combinations, IDENTITY forces INSERT to execute early to retrieve the key. Consequently, **the ID may already exist prior to transaction commit**, and SQL order may differ from SEQUENCE. Never use the moment an ID appears as a signal that the record is durably persisted.
 
-## 9. Kiểm tra cấu hình SEQUENCE
+## 9. Verifying SEQUENCE Configuration
 
-### 9.1. Entity và @SequenceGenerator
+### 9.1. Entity and @SequenceGenerator
 
 ~~~java
 package com.example.idcheck;
@@ -374,7 +374,7 @@ public class SequenceRecord {
 }
 ~~~
 
-### 9.2. DDL tham khảo PostgreSQL
+### 9.2. PostgreSQL Reference DDL
 
 ~~~sql
 CREATE SEQUENCE sequence_record_id_seq
@@ -387,18 +387,18 @@ CREATE TABLE sequence_records (
 );
 ~~~
 
-Với ví dụ này, **JPA provider lấy ID từ sequence** rồi dùng giá trị đó để INSERT. Cột **id** không bắt buộc có SQL DEFAULT nextval nếu provider luôn cung cấp ID tường minh cho mọi thao tác INSERT. Nếu hệ thống khác cũng chèn dữ liệu, cần thiết kế một cơ chế cấp ID chung, tránh hai nguồn cấp khác nhau đụng khóa.
+In this example, **the JPA provider fetches the ID from the sequence** and uses that value for INSERT. The **id** column does not need a SQL `DEFAULT nextval` if the provider always supplies an explicit ID on every INSERT. If another system also inserts data, design a unified ID source so two distinct sources never collide on keys.
 
-Oracle, SQL Server, MariaDB và H2 có thể hỗ trợ native sequence, nhưng cú pháp CREATE SEQUENCE, cách lấy giá trị và các thuộc tính nâng cao khác nhau. Không nên copy DDL PostgreSQL nguyên xi cho mọi hệ quản trị.
+Oracle, SQL Server, MariaDB, and H2 can support native sequences, yet `CREATE SEQUENCE` syntax, retrieval calls, and advanced attributes vary. Never copy PostgreSQL DDL verbatim across all DBMSs.
 
-### 9.3. Kiểm tra tên và schema
+### 9.3. Checking Name and Schema
 
-Hai chỗ dễ lệch:
+Two common mismatches:
 
-- **sequenceName** trong annotation khác tên sequence vật lý.
-- Sequence nằm ở schema khác search path mặc định hoặc tài khoản ứng dụng thiếu quyền truy cập.
+- **sequenceName** in the annotation differs from the physical sequence name.
+- The sequence resides in a schema outside the default search path, or the application account lacks access privileges.
 
-Ví dụ:
+Example:
 
 ~~~java
 @SequenceGenerator(
@@ -409,11 +409,11 @@ Ví dụ:
 )
 ~~~
 
-Nếu database quản lý sequence trong schema **sales**, provider cần tham chiếu đúng đối tượng và tài khoản cần quyền tương ứng. Cách thiết lập quyền, quoting và search path phụ thuộc DBMS.
+If the database manages the sequence inside schema **sales**, the provider must reference the qualified object and the account must have matching grants. Grant syntax, quoting, and search paths depend on the DBMS.
 
-### 9.4. allocationSize và increment của sequence
+### 9.4. `allocationSize` and Sequence Increment
 
-**allocationSize** cho phép provider cấp phát trước hoặc theo nhóm những ID để giảm số lần gọi sequence. Giá trị mặc định của @SequenceGenerator là **50**; nhiều dự án chủ động cấu hình giá trị khác.
+**allocationSize** allows the provider to pre-allocate or batch IDs to reduce sequence calls. The default on @SequenceGenerator is **50**; many projects explicitly configure another value.
 
 ~~~java
 @SequenceGenerator(
@@ -423,25 +423,25 @@ Nếu database quản lý sequence trong schema **sales**, provider cần tham c
 )
 ~~~
 
-Không được kết luận rằng với allocationSize = 50 thì provider sẽ chạy đúng một câu SQL lấy sequence sau mỗi 50 INSERT trong mọi trường hợp. Hành vi còn tùy optimizer của provider và cấu hình generator. Một số cách tối ưu yêu cầu **INCREMENT BY** của sequence ở DB phù hợp với allocationSize; cấu hình không khớp có thể gây lỗi validation hoặc khiến các bộ cấp phát hoạt động sai.
+Never conclude that with `allocationSize = 50` the provider will always run exactly one sequence SQL statement per 50 INSERTs in every scenario. Behavior also depends on the provider's optimizer and generator config. Some optimizers require the DB sequence's **INCREMENT BY** to match `allocationSize`; mismatched settings can fail startup validation or cause allocators to behave erroneously.
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Nếu muốn ví dụ dễ hiểu, có thể dùng **allocationSize = 1** và sequence DB **INCREMENT BY 1**.
-2. Nếu muốn hiệu năng cao, chọn allocationSize theo khả năng provider và tải thực tế, sau đó đồng bộ cấu hình sequence ở DB.
-3. Khi **nhiều ứng dụng** cùng dùng sequence, phải bảo đảm cách phân vùng và cấp phát không tạo ID trùng.
-4. **Không tái tạo hoặc reset sequence** trong production chỉ vì muốn ID bắt đầu lại từ 1; dữ liệu hiện hữu và các cache cấp phát có thể vẫn sử dụng khoảng giá trị cũ.
-5. Chênh lệch ID lớn hoặc có khoảng trống là chuyện bình thường với sequence và cơ chế cấp phát theo lô.
+1. For easy-to-follow examples, use **allocationSize = 1** with DB sequence **INCREMENT BY 1**.
+2. For high performance, choose `allocationSize` based on provider capabilities and actual load, then synchronize the DB sequence configuration.
+3. When **multiple applications** share a sequence, ensure partitioning and allocation settings cannot produce duplicate IDs.
+4. **Never recreate or reset a sequence** in production just to restart IDs from 1; existing data and allocation caches may still use old ranges.
+5. Large ID jumps or gaps are normal with sequences and batch allocation mechanisms.
 
-### 9.5. Kiểm chứng provider có dùng native sequence không
+### 9.5. Confirming Whether the Provider Uses a Native Sequence
 
-Khi bật SQL log của provider, có thể thấy lệnh lấy giá trị từ sequence trước INSERT hoặc SQL liên quan generator. Tên hàm và cú pháp khác nhau giữa PostgreSQL, Oracle, SQL Server.
+When provider SQL logging is enabled, you should see sequence value-fetching statements before INSERT or generator-related SQL. Function names and syntax differ across PostgreSQL, Oracle, and SQL Server.
 
-Nếu chạy trên MySQL, cần đặc biệt chú ý: **không nên kết luận SEQUENCE native chỉ vì INSERT thành công**. Một số provider có thể tự dùng bảng mô phỏng. Hãy xem SQL và các bảng generator thực tế.
+When running on MySQL, pay special attention: **do not assume a native SEQUENCE merely because INSERT succeeds**. Some providers transparently use an emulation table. Inspect the actual SQL and generator tables.
 
-## 10. Kiểm tra cấu hình TABLE
+## 10. Verifying TABLE Configuration
 
-### 10.1. Entity mẫu
+### 10.1. Sample Entity
 
 ~~~java
 package com.example.idcheck;
@@ -482,9 +482,9 @@ public class TableRecord {
 }
 ~~~
 
-### 10.2. Cấu trúc bảng cấp phát
+### 10.2. Allocation Table Structure
 
-Ví dụ DDL:
+DDL example:
 
 ~~~sql
 CREATE TABLE id_allocation (
@@ -498,22 +498,22 @@ CREATE TABLE table_records (
 );
 ~~~
 
-Trong ví dụ, **id_allocation** là bảng dùng làm bộ cấp số; **table_records** là bảng dữ liệu nghiệp vụ. Giá trị **pkColumnValue = "table_record"** giúp generator xác định hàng dành cho loại ID này. Tùy provider, hàng generator có thể được khởi tạo tự động hoặc cần quy trình khởi tạo theo quy tắc của provider/schema; không tự chèn một giá trị bất kỳ nếu chưa xác định ý nghĩa bộ đếm và initialValue.
+In the example, **id_allocation** is the numbering table; **table_records** is the business data table. **pkColumnValue = "table_record"** tells the generator which row belongs to this ID type. Depending on the provider, the generator row may be initialized automatically or require initialization per provider/schema rules; never manually insert an arbitrary starting number without knowing how the counter and `initialValue` are interpreted.
 
-### 10.3. Các điều kiện cần kiểm tra
+### 10.3. Conditions to Verify
 
-- Ứng dụng có quyền **SELECT, INSERT, UPDATE** trên bảng cấp phát không?
-- Bảng generator có **khóa duy nhất** trên cột định danh generator không?
-- Provider có thực hiện khóa hàng hoặc cập nhật an toàn để hai transaction không cùng nhận ID không?
-- Khi bị nhiều luồng hoặc nhiều node truy cập, bảng cấp phát có trở thành điểm nghẽn không?
-- Nếu dùng allocationSize lớn, provider giữ cache cấp phát ra sao khi ứng dụng restart?
-- Khi schema đã tồn tại, tên và kiểu cột có khớp metadata generator không?
+- Does the application have **SELECT, INSERT, UPDATE** privileges on the allocation table?
+- Does the generator table have a **unique key** on the generator identifier column?
+- Does the provider perform row locking or safe atomic updates so two transactions cannot receive the same ID?
+- Under multi-threaded or multi-node access, does the allocation table become a bottleneck?
+- With a large `allocationSize`, how does the provider handle cached allocations across application restarts?
+- On an existing schema, do column names and types match generator metadata?
 
-TABLE thường hữu ích khi native sequence không có hoặc muốn một cơ chế mô hình hóa chung, nhưng **đổi lại cần chi phí SQL/locking**. Không nên chọn TABLE chỉ vì thấy nó có mặt trong enum mà bỏ qua khả năng IDENTITY hoặc SEQUENCE native phù hợp hơn.
+TABLE is often helpful when native sequences are absent or a uniform modeling mechanism is desired, yet **at the cost of extra SQL and locking**. Never pick TABLE merely because it appears in the enum while overlooking better-suited native IDENTITY or SEQUENCE options.
 
-## 11. Kiểm tra cấu hình UUID
+## 11. Verifying UUID Configuration
 
-### 11.1. Entity mẫu
+### 11.1. Sample Entity
 
 ~~~java
 package com.example.idcheck;
@@ -544,33 +544,33 @@ public class UuidRecord {
 }
 ~~~
 
-Để biên dịch đoạn mã, project cần dùng **Jakarta Persistence API có GenerationType.UUID**, tức từ phiên bản 3.1. Dự án cũ có thể dùng generator riêng của provider hoặc tự sinh UUID trong Java theo một thiết kế khác.
+To compile this snippet, the project needs a **Jakarta Persistence API containing GenerationType.UUID**, i.e., version 3.1+. Older projects can use provider-specific generators or self-generate UUIDs in Java via another design.
 
-### 11.2. Hai kiểm tra độc lập
+### 11.2. Two Independent Checks
 
-**Kiểm tra A — Sinh giá trị.** Sau khi persist theo cơ chế đã cấu hình, thuộc tính ID có giá trị UUID hợp lệ, không bị để null, và hai entity mới có ID khác nhau.
+**Check A — Value generation.** After persisting under the configured mechanism, the ID property holds a valid non-null UUID, and two new entities receive distinct IDs.
 
-**Kiểm tra B — Lưu trữ và truy vấn.** JDBC/provider có thể ghi UUID vào cột DB, đọc lại đúng giá trị và dùng trong mệnh đề WHERE để tải entity bằng khóa chính.
+**Check B — Storage and querying.** JDBC/provider can write the UUID into the DB column, read back the exact value, and use it in a WHERE clause to load the entity by primary key.
 
-PostgreSQL có kiểu SQL **UUID**. SQL Server có **uniqueidentifier**. DB khác có thể lưu trong BINARY, VARBINARY, CHAR hoặc VARCHAR tùy schema và converter. Vì vậy, không áp dụng một DDL UUID duy nhất cho tất cả DB:
+PostgreSQL has the **UUID** SQL type. SQL Server has **uniqueidentifier**. Other DBs may store UUIDs in BINARY, VARBINARY, CHAR, or VARCHAR depending on schema and converters. Thus, no single UUID DDL fits every DB:
 
 ~~~sql
--- Ví dụ riêng cho PostgreSQL:
+-- PostgreSQL-specific example:
 CREATE TABLE uuid_records (
     id UUID PRIMARY KEY,
     label VARCHAR(120) NOT NULL
 );
 ~~~
 
-Khi provider ánh xạ UUID sang kiểu cột khác, schema phải tương thích với quy tắc binding của provider. Nếu sử dụng kiểu chuỗi, cần quy định chuẩn biểu diễn, độ dài, chữ hoa/chữ thường và khả năng index. Nếu dùng dạng nhị phân, cần thống nhất thứ tự byte và cách chuyển đổi khi nhiều dịch vụ cùng đọc dữ liệu.
+When the provider maps UUID to another column type, the schema must match the provider's binding rules. If using string columns, standardize representation, length, case sensitivity, and indexing. If using binary formats, align byte ordering and conversion logic across all reading services.
 
-### 11.3. UUID không tự thay thế kiểm tra tính duy nhất
+### 11.3. UUID Does Not Replace Uniqueness Checks
 
-UUID được thiết kế để có xác suất va chạm cực thấp theo phương thức sinh phù hợp, nhưng bảng vẫn cần **PRIMARY KEY/UNIQUE** để bảo vệ dữ liệu. UUID cũng có đặc tính chỉ mục và locality khác số thứ tự tăng dần; nếu dữ liệu lớn hoặc tốc độ INSERT cao, cần đo trên DB thật. Việc chọn biến thể UUID cụ thể có thể do provider quyết định; đừng mặc định **GenerationType.UUID** luôn phát sinh một version UUID cố định nếu provider/đặc tả không cam kết điều đó.
+UUIDs are designed for vanishingly low collision probability when generated properly, yet tables still need **PRIMARY KEY/UNIQUE** constraints to protect data. UUIDs also have different index and locality characteristics from incrementing integers; for large datasets or high INSERT rates, benchmark on the real DB. Specific UUID variant selection may be decided by the provider; never assume **GenerationType.UUID** always emits a fixed UUID version unless guaranteed by your provider/spec.
 
-## 12. AUTO: phải kiểm tra SQL do provider tự chọn
+## 12. AUTO: You Must Inspect the SQL Chosen by the Provider
 
-Ví dụ:
+Example:
 
 ~~~java
 @Id
@@ -578,27 +578,27 @@ Ví dụ:
 private Long id;
 ~~~
 
-Một sai lầm phổ biến là nghĩ AUTO “đọc DB rồi luôn chọn cơ chế tốt nhất” theo cùng quy tắc bất kể provider. Trên thực tế, AUTO trao quyết định cho provider; thuật toán lựa chọn có thể thay đổi theo **major version**, kiểu ID, dialect hoặc metadata generator.
+A common misconception is thinking AUTO "inspects the DB and always picks the optimal strategy" identically across all providers. In reality, AUTO delegates the choice to the provider; selection logic can vary by **major version**, ID type, dialect, or generator metadata.
 
-Khi chọn AUTO cần lưu lại:
+When choosing AUTO, document:
 
-1. Provider đang chọn generator nào.
-2. Có tạo hoặc đòi hỏi sequence/bảng generator riêng không.
-3. Tên đối tượng generator và schema thực tế là gì.
-4. Giá trị allocation size và ảnh hưởng đến ID hiện hữu.
-5. Kết quả khi cập nhật phiên bản provider/dialect hoặc chuyển DBMS.
+1. Which generator the provider currently selects.
+2. Whether it creates or expects a separate sequence or generator table.
+3. The actual generator object name and schema.
+4. The `allocationSize` value and its effect on existing IDs.
+5. Impact when upgrading provider/dialect versions or switching DBMSs.
 
-Đặc biệt, khi chuyển từ provider phiên bản cũ sang phiên bản mới, một chiến lược AUTO có thể chuyển từ TABLE sang SEQUENCE hoặc thay đổi cách đặt tên đối tượng cấp phát. **Nếu schema không được migration tương ứng, ứng dụng có thể không khởi động hoặc phát sinh lỗi tạo ID khi INSERT.**
+In particular, when upgrading from an older provider version to a newer one, AUTO may switch from TABLE to SEQUENCE or change default allocator object names. **Without a matching schema migration, the application may fail to start or error on ID generation during INSERT.**
 
-AUTO phù hợp khi cho phép provider tự quyết định và có kiểm chứng tích hợp rõ ràng. Nếu ứng dụng cần ổn định về DDL, tên sequence, cấp phát ID hoặc tính tương thích dữ liệu lâu dài, thường nên khai báo strategy và generator tường minh.
+AUTO works when delegating the choice to the provider is acceptable and backed by strict integration verification. When an application needs stability in DDL, sequence names, ID allocation, or long-term data compatibility, declaring explicit strategies and generators is usually preferable.
 
-## 13. Xây dựng phép kiểm chứng tích hợp trên database thật
+## 13. Building an Integration Verification on a Real Database
 
-Một bảng so sánh lý thuyết chưa đủ. Nên có một phép thử sử dụng **đúng DBMS/phiên bản**, **đúng provider** và **đúng schema** dự định triển khai. Trước hết kiểm tra một entity chiến lược, sau đó mở rộng cho các generator còn lại.
+A theoretical comparison table is not enough. Run a verification test against the **exact DBMS/version**, **exact provider**, and **exact schema** intended for deployment. Verify one entity strategy first, then expand to the remaining generators.
 
-### 13.1. Persistence unit cho bài thử
+### 13.1. Persistence Unit for the Test
 
-Ví dụ chạy ứng dụng Java SE với PostgreSQL và persistence unit RESOURCE_LOCAL:
+Example running a Java SE app with PostgreSQL and a `RESOURCE_LOCAL` persistence unit:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -631,13 +631,13 @@ Ví dụ chạy ứng dụng Java SE với PostgreSQL và persistence unit RESOU
 </persistence>
 ~~~
 
-Đoạn cấu hình giả định đã có dependencies tương ứng (Jakarta Persistence API, Hibernate hoặc EclipseLink, JDBC driver) và các bảng/sequence phù hợp. Thông tin kết nối là **ví dụ**, không đưa mật khẩu thật vào mã nguồn. Với DB hoặc provider khác, thay driver, URL, schema và cấu hình phù hợp.
+The configuration assumes matching dependencies (Jakarta Persistence API, Hibernate or EclipseLink, JDBC driver) and pre-created tables/sequences. Connection credentials are **examples only**; never commit real passwords to source control. For other DBs or providers, substitute appropriate drivers, URLs, schemas, and properties.
 
-Ví dụ chỉ bật các entity có generator/schema đã chuẩn bị đúng. Trong dự án thực tế, việc thêm một entity sai mapping có thể khiến toàn bộ persistence unit khởi tạo thất bại trước khi phép thử bắt đầu.
+The example only registers entities whose generators and schemas are properly prepared. In real projects, including one misconfigured entity can cause the entire persistence unit to fail initialization before the test starts.
 
-### 13.2. Ví dụ JPA smoke test
+### 13.2. JPA Smoke Test Example
 
-Đoạn mã sau kiểm tra **SequenceRecord** đã được khai báo ở phần trước:
+The snippet below verifies **SequenceRecord** declared earlier:
 
 ~~~java
 package com.example.idcheck;
@@ -704,55 +704,55 @@ public final class SequenceSmokeTest {
 }
 ~~~
 
-Ở ví dụ này, **flush()** được gọi để phát hiện lỗi SQL trước khi commit và kiểm tra ID sau khi đồng bộ. **flush không phải commit**: entity chỉ được xác nhận bền vững sau khi commit thành công. Đoạn kiểm tra dành cho entity có khóa **Long**; với UUID cần đổi kiểu biến ID tương ứng.
+In this example, **flush()** is called to catch SQL errors before commit and inspect the ID after synchronization. **flush is not commit**: the entity is only durably confirmed after commit succeeds. The check targets an entity with a **Long** key; adjust the ID variable type for UUIDs.
 
-Đây là một smoke test kỹ thuật, chưa kiểm tra được tải lớn, race condition hoặc toàn bộ migration. Trên môi trường kiểm chứng nên mở rộng thành integration test tự động, có setup/teardown database và không dùng dữ liệu production.
+This is a technical smoke test; it does not test heavy load, race conditions, or full migrations. In verification environments, expand it into automated integration tests with proper database setup/teardown and never run against production data.
 
-### 13.3. Danh sách tình huống phải kiểm chứng
+### 13.3. Checklist of Scenarios to Verify
 
-| Tình huống | Quan sát mong đợi | Vì sao quan trọng |
+| Scenario | Expected Observation | Why It Matters |
 |---|---|---|
-| Persist một entity mới | Không lỗi; ID được tạo đúng kiểu | Khả năng cơ bản của generator |
-| Persist hai entity liên tiếp | Hai ID khác nhau | Không trùng khóa trong một lần chạy |
-| Flush trước commit | Không lỗi mapping/DDL/SQL | Phát hiện vấn đề generator sớm |
-| Commit rồi tạo EntityManager mới | Tìm lại theo ID thành công | Giá trị ID được DB lưu và provider đọc được |
-| Đóng rồi tạo lại EntityManagerFactory | ID không bị reset bất thường | Trạng thái cấp số được quản lý bền vững đúng cách |
-| Rollback một INSERT | Không commit dữ liệu | Phân biệt cấp ID và tính bền vững transaction |
-| Hai transaction song song | Không sinh trùng ID | Kiểm tra concurrency, nhất là TABLE |
-| Hai instance ứng dụng | Không đụng khóa do cache cấp phát | Kiểm tra môi trường nhiều node |
-| Insert theo lô | Tốc độ và số roundtrip chấp nhận được | Kiểm tra hiệu năng IDENTITY/SEQUENCE/TABLE |
-| Nâng cấp provider hoặc DB | Hành vi generator vẫn phù hợp | Tránh thay đổi cơ chế cấp ID âm thầm |
+| Persist a new entity | No errors; ID created with expected type | Basic capability of the generator |
+| Persist two entities consecutively | Two distinct IDs | No duplicate keys within a single run |
+| Flush before commit | No mapping/DDL/SQL errors | Surfaces generator problems early |
+| Commit then open a new EntityManager | Finding by ID succeeds | ID was stored by DB and read back by provider |
+| Close and recreate EntityManagerFactory | IDs do not reset unexpectedly | Numbering state is durably persisted |
+| Roll back an INSERT | Data not committed | Distinguishes ID allocation from transaction durability |
+| Two parallel transactions | No duplicate IDs generated | Verifies concurrency, especially for TABLE |
+| Two application instances | No key collisions from allocation caches | Verifies multi-node environments |
+| Batch inserts | Acceptable speed and round trips | Verifies IDENTITY/SEQUENCE/TABLE performance |
+| Provider or DB upgrade | Generator behavior stays compatible | Prevents silent key-allocation regressions |
 
-Với test concurrency, có thể dùng hai EntityManager riêng trong hai thread hoặc hai tiến trình khác nhau; **không chia sẻ một EntityManager giữa các thread**. Đừng chỉ chạy một transaction duy nhất rồi kết luận TABLE đã an toàn trong môi trường nhiều node.
+For concurrency tests, use two separate EntityManagers in two threads or two separate processes; **never share one EntityManager across threads**. Do not run a single transaction and conclude TABLE is safe for multi-node deployments.
 
-## 14. Đối chiếu DDL và SQL thực tế
+## 14. Inspecting Actual DDL and SQL
 
-### 14.1. Xem schema
+### 14.1. Inspecting Schema
 
-Đối với PostgreSQL:
+For PostgreSQL:
 
 ~~~sql
--- Kiểm tra tên và increment của sequence đã được tạo.
+-- Check names and increments of created sequences.
 SELECT schemaname, sequencename, increment_by
 FROM pg_sequences
 WHERE schemaname = current_schema();
 
--- Kiểm tra column identity của một bảng.
+-- Check identity column metadata for a table.
 SELECT table_name, column_name, is_identity, identity_generation
 FROM information_schema.columns
 WHERE table_schema = current_schema()
   AND table_name = 'identity_records';
 ~~~
 
-Đối với MySQL:
+For MySQL:
 
 ~~~sql
 SHOW CREATE TABLE identity_records;
 ~~~
 
-Cần kiểm tra ID có **AUTO_INCREMENT** thực sự hay chỉ được khai báo BIGINT PRIMARY KEY.
+Verify that the ID column truly has **AUTO_INCREMENT** rather than being declared merely as BIGINT PRIMARY KEY.
 
-Đối với SQL Server, có thể xem metadata về sequence và identity:
+For SQL Server, inspect sequence and identity metadata:
 
 ~~~sql
 SELECT name
@@ -766,141 +766,141 @@ FROM sys.columns AS c
 WHERE c.object_id = OBJECT_ID('dbo.identity_records');
 ~~~
 
-Đối với Oracle, có thể truy vấn metadata phù hợp, ví dụ **USER_SEQUENCES**, **USER_TAB_COLUMNS**, tùy quyền và schema hiện tại. Tên đối tượng trong catalog có thể phân biệt chữ hoa/chữ thường nếu được tạo với quoted identifiers.
+For Oracle, query corresponding catalog views such as **USER_SEQUENCES** or **USER_TAB_COLUMNS**, depending on privileges and current schema. Object names in the catalog may be case-sensitive if created with quoted identifiers.
 
-### 14.2. Xem SQL phát sinh
+### 14.2. Inspecting Generated SQL
 
-Với Hibernate, có thể bật log SQL trên môi trường dev/test bằng cấu hình provider tương ứng, chẳng hạn:
+With Hibernate, enable SQL logging in dev/test environments via appropriate provider configuration, such as:
 
 ~~~properties
-# Thuộc tính riêng Hibernate (không phải chuẩn JPA).
+# Hibernate-specific properties (not part of standard JPA).
 hibernate.show_sql=true
 hibernate.format_sql=true
 ~~~
 
-Trong Spring Boot, việc cấu hình logger Hibernate thường được thực hiện ở namespace logger của framework, và tên category có thể đổi giữa Hibernate 5/6. Với EclipseLink, dùng logger/cấu hình SQL của EclipseLink. Không nên áp dụng nguyên các property riêng Hibernate cho EclipseLink.
+In Spring Boot, Hibernate logger settings are typically configured under the framework's logger namespace, and category names may differ between Hibernate 5 and 6. With EclipseLink, use EclipseLink's SQL loggers/properties. Never apply Hibernate-specific properties verbatim to EclipseLink.
 
-Khi quan sát:
+When observing:
 
-- **IDENTITY**: kiểm tra lệnh INSERT cùng cơ chế nhận generated key.
-- **SEQUENCE**: xem có câu SQL đọc sequence native, hay các câu SELECT/UPDATE trên bảng generator.
-- **TABLE**: xem truy cập bảng cấp phát, khóa hoặc update được provider tạo.
-- **UUID**: xem ID được provider cấp và bind vào cột SQL kiểu gì.
-- **AUTO**: xác định chiến lược được chọn thực tế bằng cả log và schema.
+- **IDENTITY**: inspect the INSERT statement and generated-key retrieval mechanism.
+- **SEQUENCE**: verify whether SQL reads a native sequence or runs SELECT/UPDATE on a generator table.
+- **TABLE**: inspect allocation table accesses, locks, or updates emitted by the provider.
+- **UUID**: observe the provider-supplied ID and which SQL type binds it.
+- **AUTO**: identify the actual selected strategy via both logs and schema.
 
-Khi bật log, chú ý không ghi mật khẩu hoặc dữ liệu nhạy cảm. Trong production, logging chi tiết SQL/bind parameter có thể gây chi phí và rủi ro bảo mật; dùng có kiểm soát trên môi trường kiểm chứng.
+When enabling logging, be careful not to log passwords or sensitive data. In production, verbose SQL/bind-parameter logging incurs overhead and security risks; use it strictly in controlled verification environments.
 
-### 14.3. Không dùng một API metadata đơn lẻ làm bằng chứng đầy đủ
+### 14.3. Do Not Rely on a Single Metadata API as Full Proof
 
-Ví dụ JDBC **DatabaseMetaData.supportsGetGeneratedKeys()** là thông tin hữu ích về khả năng lấy khóa DB sinh, nhưng không tự trả lời provider sẽ dùng SEQUENCE hay TABLE. Tương tự, việc DB hỗ trợ **CREATE SEQUENCE** không chứng minh JPA provider biết cách dùng sequence trong phiên bản dialect đang chạy.
+For instance, JDBC's **DatabaseMetaData.supportsGetGeneratedKeys()** provides helpful information about retrieving DB-generated keys, yet does not tell you whether the provider will pick SEQUENCE or TABLE. Likewise, a DB supporting **CREATE SEQUENCE** does not prove the JPA provider knows how to use sequences in your current dialect version.
 
-Kết luận đáng tin cậy phải dựa trên **DDL đúng + cấu hình provider đúng + transaction persist thành công + đọc lại được + hành vi dưới tải phù hợp**.
+Reliable conclusions require **proper DDL + proper provider config + successful transactional persist + readback + verified behavior under load**.
 
-## 15. Các yếu tố provider-specific cần kiểm tra
+## 15. Provider-Specific Factors to Check
 
 ### 15.1. Dialect
 
-Một ORM provider dùng **dialect** hoặc **database platform** để chọn câu SQL phù hợp. Nếu Hibernate xác định sai database hoặc ứng dụng ép dùng dialect không khớp, generator có thể sử dụng cú pháp sai.
+An ORM provider uses a **dialect** or **database platform** to generate compatible SQL. If Hibernate misdetects the database or the application forces a mismatched dialect, the generator may emit invalid syntax.
 
-Ví dụ, **MySQLDialect** không phải là lựa chọn tương đương cho mọi phiên bản MariaDB khi cần sequence native. Khi gặp lỗi “sequence not found”, “syntax error near NEXT VALUE” hoặc câu SQL tạo cột ID không hợp lệ, cần xem lại dialect/platform, JDBC metadata và phiên bản server.
+For instance, **MySQLDialect** is not equivalent for all MariaDB versions when native sequences are needed. When encountering "sequence not found", "syntax error near NEXT VALUE", or invalid ID column DDL, inspect dialect/platform, JDBC metadata, and server version.
 
-Ở những phiên bản Hibernate hiện đại, dialect có thể được tự nhận diện qua JDBC; đừng ép cấu hình một dialect cũ chỉ vì ví dụ trên mạng. Khi dùng EclipseLink, kiểm tra loại database platform và cấu hình sequencing tương ứng.
+In modern Hibernate versions, dialects can be auto-detected over JDBC; avoid hardcoding an outdated dialect just because of an online snippet. With EclipseLink, verify the database platform class and sequencing configuration.
 
-### 15.2. Generator và optimizer riêng của provider
+### 15.2. Provider-Specific Generators and Optimizers
 
-Provider có thể có generator đặc thù, như generator cấp ID theo khối, theo UUID version nhất định hoặc theo một bảng riêng. Những tính năng đó có thể cải thiện hiệu năng nhưng làm code gắn chặt hơn với provider. Nếu sử dụng extension:
+Providers may offer specialized generators, such as block-allocating optimizers, specific UUID-version generators, or custom table allocators. Those features can boost performance yet couple code more tightly to the provider. If using extensions:
 
-1. Ghi lại tên và phiên bản provider.
-2. Xác định extension có còn được hỗ trợ sau khi nâng cấp không.
-3. Xác định DDL và giá trị cấu hình generator (allocation, increment, table name).
-4. Kiểm tra ranh giới phân bổ giữa các node ứng dụng.
-5. Chuẩn bị migration nếu đổi từ generator riêng sang API chuẩn.
+1. Record the provider name and version.
+2. Check whether the extension remains supported after upgrades.
+3. Document DDL and generator settings (allocation, increment, table name).
+4. Verify allocation boundaries across application nodes.
+5. Prepare a migration path if moving from a proprietary generator back to standard APIs.
 
-Đặc biệt, tên class nội bộ của generator hoặc phương thức kiểm tra Dialect có thể thay đổi giữa các major version; không nên thiết kế code ứng dụng phụ thuộc vào class nội bộ khi chỉ cần API JPA chuẩn.
+In particular, internal generator class names or Dialect inspection methods can change across major versions; avoid coupling application code to internal classes when standard JPA APIs suffice.
 
-### 15.3. Bytecode enhancement không phải điều kiện của generator
+### 15.3. Bytecode Enhancement Is Not a Generator Prerequisite
 
-Các tính năng ORM như lazy loading và dirty checking có thể phụ thuộc enhancement, nhưng **không nên nhầm chúng với hỗ trợ chiến lược sinh ID**. Kiểm tra generator tập trung vào DDL, dialect, JDBC và lifecycle, không suy ra kết quả chỉ từ cấu hình enhancement.
+ORM features like lazy loading and dirty checking may depend on bytecode enhancement, yet **never confuse those with ID generation strategy support**. Verifying generators centers on DDL, dialect, JDBC, and lifecycle—not enhancement flags.
 
-## 16. Đổi chiến lược trên hệ thống đã có dữ liệu
+## 16. Changing Strategies on Systems with Existing Data
 
-Việc chuyển chiến lược ID của một bảng đang vận hành có thể nguy hiểm hơn việc tạo bảng mới. Một số tình huống:
+Switching ID strategies on a live table is riskier than creating a new table. Key scenarios:
 
-### 16.1. Từ IDENTITY sang SEQUENCE
+### 16.1. From IDENTITY to SEQUENCE
 
-Nếu IDENTITY đã cấp đến 50.000 nhưng sequence mới bắt đầu ở 1, lần INSERT tiếp theo có thể vi phạm khóa chính. Cần tạo sequence trong schema với điểm bắt đầu **cao hơn vùng ID đang sử dụng**, xét transaction đang chạy, cache cấp phát và nhiều node. Không nên chỉ chạy **CREATE SEQUENCE ... START 1** rồi đổi annotation.
+If IDENTITY has already allocated up to 50,000 while the new sequence starts at 1, the next INSERT will violate the primary key. Create the sequence in the schema starting **above the highest active ID range**, accounting for active transactions, allocation caches, and multiple nodes. Never blindly run **CREATE SEQUENCE ... START 1** and flip the annotation.
 
-### 16.2. Từ TABLE sang SEQUENCE
+### 16.2. From TABLE to SEQUENCE
 
-Bảng generator có thể lưu giá trị cấp phát kế tiếp hoặc giá trị biên của một khối ID, tùy provider. Không nên copy đơn giản số đang có từ bảng generator sang START WITH của sequence mà chưa hiểu ý nghĩa của giá trị đó và optimizer.
+The generator table may hold the next allocation value or the upper bound of an ID block, depending on the provider. Never simply copy the number sitting in the generator table into a sequence's `START WITH` without understanding what that stored value and optimizer mean.
 
-### 16.3. Đổi allocationSize
+### 16.3. Changing `allocationSize`
 
-Nếu trước đây provider phân bổ ID theo khối 50, còn phiên bản mới dùng khối 100, cấu hình **sequence increment**, giá trị sequence hiện tại và các node đang chạy phải được xét cùng nhau. Triển khai rolling upgrade khi nhiều phiên bản còn cùng ghi dữ liệu cần kế hoạch tương thích.
+If an earlier provider allocated IDs in blocks of 50 while the new version uses blocks of 100, **sequence increment**, current sequence value, and running nodes must be coordinated together. Rolling upgrades while multiple versions concurrently write data require a compatibility plan.
 
-### 16.4. Đổi từ Long sang UUID
+### 16.4. Switching from `Long` to `UUID`
 
-Đây là thay đổi **kiểu khóa** chứ không chỉ đổi thuật toán sinh. Nó có thể ảnh hưởng:
+This is a **key type change**, not just a generation algorithm change. It can impact:
 
-- Kiểu cột và chỉ mục PRIMARY KEY.
-- Tất cả khóa ngoại tham chiếu tới entity.
-- DTO, API path, cache key và giao thức trao đổi giữa dịch vụ.
-- Dữ liệu lịch sử, job batch, log và hệ thống tích hợp.
+- Primary key column type and indexes.
+- Every foreign key referencing the entity.
+- DTOs, API paths, cache keys, and inter-service contracts.
+- Historical data, batch jobs, logs, and integrated systems.
 
-Thay đổi nên có migration và kế hoạch chuyển đổi dữ liệu cụ thể; không đơn giản chỉ đổi **Long id** thành **UUID id** và strategy thành UUID.
+Such changes require full migrations and data conversion plans; never simply change **Long id** to **UUID id** and flip the strategy to UUID.
 
-## 17. Rủi ro đặc biệt khi có nhiều hệ thống cùng ghi một bảng
+## 17. Special Risks When Multiple Systems Write to One Table
 
-Giả sử ứng dụng A dùng JPA **GenerationType.SEQUENCE**, ứng dụng B dùng SQL INSERT và một job ETL lại tự tính **MAX(id) + 1**. Dù ứng dụng A có generator đúng, B hoặc ETL vẫn có thể sinh giá trị trùng hoặc vượt vùng cấp phát của A.
+Suppose application A uses JPA **GenerationType.SEQUENCE**, application B executes raw SQL INSERTs, and an ETL job computes **MAX(id) + 1**. Even though application A has a valid generator, B or the ETL job can generate colliding values or overrun A's allocated range.
 
-**MAX(id) + 1 không an toàn khi có nhiều transaction** vì hai transaction có thể đọc cùng MAX rồi cùng chọn một ID.
+**MAX(id) + 1 is unsafe under concurrency** because two transactions can read the same MAX and pick the same ID.
 
-Khi nhiều hệ thống cùng ghi một bảng cần:
+When multiple systems write to the same table:
 
-- Thống nhất một nguồn cấp ID, chẳng hạn cùng sequence hoặc identity của DB.
-- Nếu có vùng ID riêng, phải thiết kế phân vùng rõ ràng và kiểm tra giới hạn của từng vùng.
-- Bảo đảm schema có PRIMARY KEY để chặn mọi trường hợp trùng khóa còn sót.
-- Cân nhắc UUID khi cần định danh độc lập giữa các hệ thống, đồng thời chuẩn hóa kiểu lưu và cơ chế chuyển đổi.
-- Tính đến transaction rollback và retry; yêu cầu ID tăng liên tục không có khoảng trống thường không phù hợp với generator kỹ thuật.
+- Standardize on one ID source, such as a shared DB sequence or identity column.
+- If separate ID ranges are used, design strict range partitioning and enforce range bounds.
+- Ensure the schema has a PRIMARY KEY to catch any leftover key collisions.
+- Consider UUIDs when systems need independent identifier generation, while standardizing storage format and conversions.
+- Account for transaction rollbacks and retries; expecting gapless sequential IDs generally conflicts with technical generators.
 
-## 18. Các triệu chứng lỗi thường gặp
+## 18. Common Error Symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Cách tiếp cận |
+| Symptom | Possible Cause | Approach |
 |---|---|---|
-| Table không tồn tại khi chạy AUTO | Provider tự chọn table generator nhưng schema chưa tạo | Xem SQL, generator và migration |
-| Sequence không tồn tại | sequenceName/schema sai hoặc chưa triển khai DDL | Xác nhận tên trong catalog và quyền |
-| SQL sequence báo lỗi cú pháp | DB không có native sequence hoặc dialect sai | Kiểm tra DB version và dialect; cân nhắc generator khác |
-| IDENTITY INSERT thất bại vì cột không tự sinh | Cột DB chỉ là BIGINT PRIMARY KEY thông thường | Kiểm tra DDL thực của cột |
-| ORM không lấy được ID sau INSERT | Generated-key support/driver/provider/schema không khớp | Kiểm tra SQL, driver, IDENTITY DDL và logs |
-| Trùng primary key sau migration | Sequence/counter thấp hơn dữ liệu hiện có hoặc hai nguồn cấp ID | Đối chiếu dữ liệu, generator và plan migration |
-| Startup báo mismatch increment/sequence | allocationSize và increment DB không nhất quán theo optimizer | Đồng bộ cấu hình provider và sequence DDL |
-| TABLE generator chậm | Tranh chấp trên hàng cấp ID, nhiều roundtrip | Đo tải; cân nhắc SEQUENCE/IDENTITY khi phù hợp |
-| Hibernate chạy H2 nhưng lỗi ở MySQL | Tính năng SQL/dialect khác nhau | Test với DB production tương đương |
-| UUID persist được nhưng find theo ID không trả kết quả | Cột UUID, converter hoặc JDBC mapping không khớp | Kiểm tra biểu diễn và type binding |
-| Đổi AUTO sau nâng cấp provider bị lỗi | Provider đổi generator hoặc tên sequence/table | Xem release notes và chạy migration tương thích |
-| Hai node sinh trùng ID | Generator thủ công/caching/optimizer sai, chia vùng cấp phát lỗi | Kiểm tra concurrency và nhất quán nguồn cấp ID |
+| Table does not exist under AUTO | Provider picked table generator yet schema lacks it | Inspect SQL, generator, and migrations |
+| Sequence does not exist | Wrong `sequenceName`/schema or DDL not applied | Verify catalog name and privileges |
+| Sequence SQL syntax error | DB lacks native sequences or wrong dialect | Check DB version and dialect; consider another generator |
+| IDENTITY INSERT fails because column is not auto-generated | DB column is only a plain BIGINT PRIMARY KEY | Inspect actual column DDL |
+| ORM fails to retrieve ID after INSERT | Mismatch in generated-key support/driver/provider/schema | Inspect SQL, driver, IDENTITY DDL, and logs |
+| Duplicate primary key after migration | Sequence/counter lower than existing data or dual ID sources | Audit data, generator state, and migration plan |
+| Startup reports increment/sequence mismatch | `allocationSize` and DB increment disagree per optimizer | Align provider config and sequence DDL |
+| TABLE generator is slow | Contention on ID allocation row, many round trips | Measure load; consider SEQUENCE/IDENTITY where suitable |
+| Hibernate passes on H2 yet fails on MySQL | SQL/dialect features differ | Test against a production-equivalent DB |
+| UUID persists yet `find` by ID returns nothing | Mismatched UUID column, converter, or JDBC binding | Inspect storage representation and type binding |
+| AUTO breaks after provider upgrade | Provider changed default generator or sequence/table naming | Check release notes and apply compatible migrations |
+| Two nodes generate duplicate IDs | Flawed manual generator/caching/optimizer or overlapping ranges | Inspect concurrency and unify ID allocation source |
 
-Không kết luận lỗi chỉ từ thông điệp “could not execute statement”. Cần nhìn **root cause**, tên đối tượng DB, SQL phát sinh, SQLState nếu có, và metadata của provider/driver.
+Never diagnose solely from a generic "could not execute statement" message. Inspect the **root cause**, DB object names, emitted SQL, SQLState if present, and provider/driver metadata.
 
-## 19. Lựa chọn chiến lược theo bối cảnh
+## 19. Choosing Strategies by Context
 
-| Bối cảnh | Hướng lựa chọn thường gặp | Kiểm tra quyết định |
+| Context | Common Direction | What to Verify |
 |---|---|---|
-| PostgreSQL và khóa số tăng, cần batch nhiều | SEQUENCE là ứng viên mạnh | Native sequence, allocationSize, batching và schema |
-| MySQL với cột AUTO_INCREMENT | IDENTITY thường tự nhiên | Generated keys và batching thực tế |
-| Oracle dùng schema có sẵn với sequence | SEQUENCE thường phù hợp | Sequence name, quyền và increment |
-| SQL Server với identity column hiện hữu | IDENTITY thường hợp với schema | IDENTITY property, driver và DDL |
-| DB không có sequence native nhưng cần cơ chế dùng chung | TABLE hoặc cơ chế DB/provider phù hợp | Locking, hiệu năng và migration |
-| Nhiều dịch vụ cần sinh ID độc lập | UUID là ứng viên | Phiên bản JPA, lưu UUID, index, tính tương thích |
-| Ứng dụng cần portable và chấp nhận provider chọn | AUTO | SQL/DDL thực tế sau mỗi lần thay provider/DB |
+| PostgreSQL with incrementing numeric keys, heavy batching | SEQUENCE is a strong candidate | Native sequence, `allocationSize`, batching, and schema |
+| MySQL with `AUTO_INCREMENT` columns | IDENTITY is usually natural | Generated keys and actual batching |
+| Oracle with existing schema sequences | SEQUENCE usually fits well | Sequence name, privileges, and increment |
+| SQL Server with existing identity columns | IDENTITY usually aligns with schema | IDENTITY property, driver, and DDL |
+| DB without native sequences needing shared counter | TABLE or suitable DB/provider mechanism | Locking, performance, and migrations |
+| Multiple services needing independent ID generation | UUID is a candidate | JPA version, UUID storage, indexing, compatibility |
+| App needing portability and accepting provider selection | AUTO | Actual SQL/DDL after every provider/DB change |
 
-Đây là **định hướng**, không phải luật tuyệt đối. Nếu dự án đang dùng một cơ chế ổn định, có migration đầy đủ và đạt yêu cầu hiệu năng, không cần thay đổi chỉ vì thấy một strategy khác phổ biến hơn.
+These are **guidelines**, not absolute rules. If a project already runs a stable mechanism with complete migrations and meets performance goals, do not change it merely because another strategy is popular.
 
-## 20. Tình huống thực hành
+## 20. Practical Scenarios
 
-### Tình huống 1: SEQUENCE trên MySQL
+### Scenario 1: SEQUENCE on MySQL
 
-Một entity khai báo:
+An entity declares:
 
 ~~~java
 @Id
@@ -915,19 +915,19 @@ Một entity khai báo:
 private Long id;
 ~~~
 
-Hệ quản trị là MySQL 8.x. Hãy dự đoán vấn đề.
+The DBMS is MySQL 8.x. Predict the issue.
 
-**Phân tích:** MySQL 8.x không có native sequence độc lập như PostgreSQL/Oracle. Một số provider có cơ chế bảng mô phỏng cho chiến lược SEQUENCE, nhưng đó không phải bằng chứng về sequence native. Cần xem provider/dialect có thực sự hỗ trợ đường đi này không. Nếu database dùng AUTO_INCREMENT và không có yêu cầu đặc biệt, IDENTITY là lựa chọn dễ hiểu hơn; nếu dùng TABLE, cần đo khả năng chịu tải.
+**Analysis:** MySQL 8.x has no standalone native sequences like PostgreSQL/Oracle. Some providers include a table-emulation mechanism for the SEQUENCE strategy, though that is not native sequence support. Verify whether your provider/dialect actually supports that path. If the database uses `AUTO_INCREMENT` without special requirements, IDENTITY is clearer; if using TABLE, measure concurrency under load.
 
-### Tình huống 2: Sequence trên PostgreSQL, sai allocation
+### Scenario 2: Sequence on PostgreSQL, Mismatched Allocation
 
-JPA khai báo **allocationSize = 50**, trong khi migration tạo sequence **INCREMENT BY 1**. Một phiên bản Hibernate có thể báo mismatch khi khởi động.
+JPA declares **allocationSize = 50**, while the migration created the sequence with **INCREMENT BY 1**. A Hibernate version may report a mismatch at startup.
 
-**Cách xử lý:** xác định optimizer và contract của Hibernate phiên bản đang chạy. Chỉnh annotation hoặc DDL để khớp cơ chế cấp phát; với dữ liệu đã có, cần xem cả sequence value và nhiều instance trước khi thay đổi. Không tự tắt validation như biện pháp đầu tiên.
+**Resolution:** determine your Hibernate version's optimizer and contract. Adjust either the annotation or DDL so allocation aligns; with existing data, review both current sequence value and multiple running instances before modifying. Never disable validation as a first reflex.
 
-### Tình huống 3: IDENTITY có ID dù transaction rollback
+### Scenario 3: IDENTITY Has an ID Despite Transaction Rollback
 
-Đoạn mã:
+Code:
 
 ~~~java
 tx.begin();
@@ -938,31 +938,31 @@ Long id = record.getId();
 tx.rollback();
 ~~~
 
-**Câu hỏi:** Nếu id có giá trị, record có chắc tồn tại trong DB không?
+**Question:** If `id` has a value, is the record guaranteed to exist in the DB?
 
-**Trả lời:** Không. Provider có thể đã INSERT để lấy ID, nhưng rollback vẫn hủy ghi dữ liệu trong transaction. ID có thể bị tiêu hao và không được tái sử dụng, tùy DB.
+**Answer:** No. The provider may have executed INSERT to get the ID, yet rollback still discarded the transaction's write. The ID value may be consumed and not reused, depending on the DB.
 
-### Tình huống 4: AUTO sau khi nâng cấp provider
+### Scenario 4: AUTO After Upgrading the Provider
 
-Trước khi nâng cấp, DB có bảng generator; sau khi nâng cấp, log cho thấy provider tìm một sequence không tồn tại.
+Before upgrading, the DB had a generator table; after upgrading, logs show the provider looking for a nonexistent sequence.
 
-**Phân tích:** AUTO không cam kết chọn cùng cơ chế qua các phiên bản. Phải xem metadata generator mới, release notes và schema hiện có; nếu muốn ổn định, cân nhắc khai báo strategy/generator tường minh và migration.
+**Analysis:** AUTO does not promise picking the same mechanism across versions. Inspect new generator metadata, release notes, and existing schemas; for stability, consider declaring an explicit strategy/generator and migrations.
 
-### Tình huống 5: UUID sinh thành công nhưng cột sai kiểu
+### Scenario 5: UUID Generated Successfully, Wrong Column Type
 
-Java entity có **UUID id**, DB lưu ID trong **VARCHAR(16)**.
+The Java entity has **UUID id**, while the DB stores IDs in **VARCHAR(16)**.
 
-**Phân tích:** UUID dưới dạng chuỗi chuẩn thường dài hơn 16 ký tự; một mapping mặc định UUID có thể sử dụng nhị phân hoặc kiểu native, không khớp VARCHAR(16). Cần quyết định kiểu lưu được hỗ trợ, sửa schema/converter tương ứng và kiểm tra persist/find qua JDBC.
+**Analysis:** Standard string-formatted UUIDs exceed 16 characters; a default UUID mapping may use binary or native types incompatible with `VARCHAR(16)`. Decide on a supported storage type, fix the schema or converter accordingly, and test persist/find over JDBC.
 
-### Tình huống 6: Một ứng dụng dùng TABLE generator trên ba node
+### Scenario 6: Application Using TABLE Generator Across Three Nodes
 
-Tất cả node ghi vào bảng cấp phát nhưng hiện tượng chậm rõ khi tải cao.
+All nodes write to the allocation table, yet severe slowdowns appear under high load.
 
-**Phân tích:** Một hàng cấp số chung có thể trở thành điểm tranh chấp. Đo SQL, thời gian chờ khóa và số lượt cấp phát. Có thể cân nhắc allocation theo khối, native sequence, IDENTITY hoặc UUID tùy database và yêu cầu, nhưng phải xác minh cơ chế cấp phát tránh trùng khóa khi thay đổi.
+**Analysis:** A shared counter row can become a contention hotspot. Measure SQL, lock wait times, and allocation calls. Consider larger block `allocationSize`, native sequences, IDENTITY, or UUIDs depending on database and requirements, while verifying conflict-free key allocation during migration.
 
-## 21. Mẫu hồ sơ kiểm chứng chiến lược sinh ID
+## 21. Template for an ID Strategy Verification Record
 
-Sau khi thử nghiệm, một quyết định có thể được ghi lại để người khác vận hành hoặc nâng cấp:
+After testing, a decision can be documented for future operators or upgrades:
 
 ~~~text
 Entity: SequenceRecord
@@ -971,33 +971,33 @@ JPA strategy: SEQUENCE
 Generator name: sequence_record_generator
 Sequence name: sequence_record_id_seq
 allocationSize: 1
-Provider/version: [điền kết quả kiểm tra]
-DBMS/version: [điền kết quả kiểm tra]
-JDBC driver/version: [điền kết quả kiểm tra]
-Dialect/platform: [điền kết quả kiểm tra]
-Schema & permissions: [điền kết quả kiểm tra]
-Schema creation: migration đã áp dụng
-SQL observed: [mô tả lệnh lấy ID và INSERT]
+Provider/version: [fill in test result]
+DBMS/version: [fill in test result]
+JDBC driver/version: [fill in test result]
+Dialect/platform: [fill in test result]
+Schema & permissions: [fill in test result]
+Schema creation: applied migration
+SQL observed: [describe ID-fetch and INSERT statements]
 Persist/readback: PASS / FAIL
 Restart: PASS / FAIL
 Concurrency: PASS / FAIL
 Rollback behavior: PASS / FAIL
-Load/batching: [số liệu nếu có]
-Decision: giữ SEQUENCE hoặc chọn phương án khác
+Load/batching: [metrics if available]
+Decision: keep SEQUENCE or choose alternative
 ~~~
 
-Mẫu này giúp phân biệt **một strategy hoạt động trên máy phát triển** với **một strategy được xác nhận đủ điều kiện cho môi trường triển khai**. Nếu nâng cấp DBMS, provider hoặc driver, nên tái sử dụng hồ sơ để kiểm tra đúng những giả định có thể thay đổi.
+This template separates **a strategy that runs on a dev laptop** from **a strategy verified ready for deployment**. Whenever upgrading DBMS, provider, or driver, reuse this checklist to verify assumptions that might shift.
 
-## 22. Ghi nhớ
+## 22. Takeaways
 
-**GenerationType là yêu cầu trừu tượng của JPA; DBMS và provider quyết định việc triển khai cụ thể.** Một lựa chọn thành công chỉ khi có đủ ba điều kiện: **database có cơ chế hoặc đường mô phỏng được provider hỗ trợ; schema và quyền được cấu hình đúng; ứng dụng xác nhận được tính duy nhất và hành vi transaction qua kiểm thử thực tế**.
+**`GenerationType` is an abstract JPA directive; the DBMS and provider determine concrete execution.** A choice only succeeds when three conditions hold: **the database has a mechanism or emulation supported by the provider; schemas and privileges are properly configured; and the application verifies uniqueness and transactional behavior via real tests**.
 
-Khi phải chọn:
+When choosing:
 
-1. **IDENTITY** thường hợp với cột auto-increment/identity có sẵn.
-2. **SEQUENCE** thường hợp với hệ có native sequence, nhất là khi muốn chủ động cấp phát theo nhóm và tối ưu batching.
-3. **TABLE** có thể dùng như phương án dựa trên bảng khi cần, nhưng phải xem locking và tải.
-4. **UUID** phù hợp khi cần sinh ID độc lập, với điều kiện API/provider và biểu diễn SQL tương thích.
-5. **AUTO** để provider quyết định, nhưng cần kiểm tra lại khi nâng cấp hoặc chuyển DB.
+1. **IDENTITY** usually fits existing auto-increment/identity columns.
+2. **SEQUENCE** usually fits databases with native sequences, especially when wanting pre-allocation and batch optimization.
+3. **TABLE** can serve as a table-based fallback when needed, though locking and load must be checked.
+4. **UUID** fits independent ID generation, provided API/provider and SQL representation align.
+5. **AUTO** delegates the choice to the provider, requiring re-verification after upgrades or DB switches.
 
-**Đừng chọn chỉ bằng bảng so sánh:** hãy chạy thử trên đúng bộ **JPA API + provider + dialect + JDBC driver + DBMS + schema**. Quan sát SQL phát sinh, dữ liệu lưu, khả năng đọc lại, rollback, đồng thời và hiệu năng. Kết quả kiểm chứng đó mới là cơ sở xác nhận chiến lược sinh khóa phù hợp cho dự án.
+**Do not choose from a comparison table alone:** test against your exact stack of **JPA API + provider + dialect + JDBC driver + DBMS + schema**. Observe emitted SQL, persisted data, readback, rollbacks, concurrency, and performance. Those verification results form the true basis for confirming the right key generation strategy for your project.

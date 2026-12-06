@@ -1,54 +1,54 @@
-# Khởi chạy Sonatype Nexus Repository bằng container với phiên bản image được ghim
+# Running Sonatype Nexus Repository in a Container with a Pinned Image Version
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Sonatype Nexus Repository là dịch vụ quản lý và phân phối artifact trong chuỗi build/phát hành: nhận gói nội bộ qua **hosted repository**, truy xuất gói bên ngoài qua **proxy repository**, và cung cấp endpoint đọc tổng hợp qua **group repository**. Nexus có thể phục vụ Maven, npm, Docker registry và các định dạng được phiên bản/cấu hình đang sử dụng hỗ trợ.
+Sonatype Nexus Repository manages and distributes artifacts across build and release pipelines: receiving internal packages in **hosted repositories**, fetching external dependencies via **proxy repositories**, and serving consolidated read endpoints via **group repositories**. Nexus supports Maven, npm, Docker registries, and other formats enabled by your version and configuration.
 
-Khi triển khai Nexus dưới dạng container, có hai đối tượng cần quản lý riêng:
+When running Nexus as a container, two distinct components must be managed separately:
 
-- **Container image chạy Nexus:** phần mềm và môi trường chạy của máy chủ Nexus, ví dụ image `sonatype/nexus3`. Bài này tập trung vào việc chọn và **ghim phiên bản image** cho đối tượng này.
-- **Artifact được Nexus lưu trữ:** JAR, package npm, Docker/OCI image và metadata nằm trong các repository. Chúng phải tiếp tục tồn tại khi container Nexus được thay thế.
+- **Nexus container image:** the server software and runtime environment, such as `sonatype/nexus3`. This lesson focuses on selecting and **pinning the image version** for this component.
+- **Artifacts stored by Nexus:** JARs, npm packages, Docker/OCI images, and repository metadata. These must survive whenever the Nexus container is replaced.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt ghim **tag phiên bản cụ thể** và ghim **digest SHA-256**.
-2. Chạy Nexus bằng `docker run` hoặc Docker Compose, với cổng quản trị và vùng lưu trữ bền vững.
-3. Xác minh container đang dùng image nào, kiểm tra Nexus sẵn sàng và hoàn tất đăng nhập lần đầu.
-4. Thực hiện restart, thay image có kiểm soát và xác định các lỗi khởi động thường gặp mà không làm mất dữ liệu.
+1. Distinguish between pinning a **specific version tag** and pinning a **SHA-256 digest**.
+2. Run Nexus using `docker run` or Docker Compose with an admin port and persistent storage.
+3. Verify which image a container is running, check Nexus readiness, and complete initial login.
+4. Perform controlled restarts and image replacements, and diagnose common startup failures without losing data.
 
-Tất cả lệnh dùng tên `nexus3`, cổng quản trị `8081` và image `sonatype/nexus3` làm ví dụ. **Phải chọn một phiên bản được phê duyệt và thay toàn bộ placeholder trước khi chạy.** Tên tag, digest có sẵn, yêu cầu bộ nhớ, hỗ trợ kiến trúc CPU và thủ tục nâng cấp cần đối chiếu với tài liệu của đúng bản Nexus mà tổ chức sử dụng.
+All commands use the container name `nexus3`, admin port `8081`, and image `sonatype/nexus3` as examples. **Select an approved version and replace every placeholder before running.** Available tags, digests, memory requirements, CPU architecture support, and upgrade procedures must be checked against documentation for your organization's exact Nexus version.
 
-## 2. Vì sao phải ghim image?
+## 2. Why Pin the Image?
 
-Nếu khai báo `sonatype/nexus3:latest` hoặc không ghi tag (Docker mặc định hiểu là `latest`), việc `pull` ở hai thời điểm có thể nhận các bản khác nhau. Một lần triển khai lại, khôi phục sau sự cố hoặc dựng môi trường kiểm thử có thể chạy phần mềm khác bản đã được đánh giá.
+If you specify `sonatype/nexus3:latest` or omit the tag (Docker defaults to `latest`), pulling at two different times can retrieve different software versions. A redeployment, disaster recovery, or test environment rebuild may end up running an unevaluated release.
 
-| Cách tham chiếu image | Ví dụ minh họa | Tính ổn định | Khi nào dùng |
+| Image Reference Style | Illustrative Example | Stability | When to Use |
 | --- | --- | --- | --- |
-| Tag động | `sonatype/nexus3:latest` | Có thể thay đổi theo thời gian | Không dùng cho triển khai Nexus cần kiểm soát phiên bản |
-| Tag phiên bản cụ thể | `sonatype/nexus3:<APPROVED_VERSION>` | Rõ phiên bản, nhưng registry về kỹ thuật vẫn có thể gán lại tag | Bước tối thiểu nếu quy trình quản lý cho phép |
-| Digest | `sonatype/nexus3@sha256:<DIGEST>` | Chỉ đích danh manifest/index theo digest | Ưu tiên khi cần tái lập chính xác image tham chiếu |
-| Tag kèm digest | `sonatype/nexus3:<APPROVED_VERSION>@sha256:<DIGEST>` | Dễ đọc phiên bản và có danh tính theo digest | Cấu hình minh họa xuyên suốt bài |
+| Mutable tag | `sonatype/nexus3:latest` | Can change over time | Never use for version-controlled Nexus deployments |
+| Specific version tag | `sonatype/nexus3:<APPROVED_VERSION>` | Clear version, though technically a registry can still re-point a tag | Minimum step if governance permits |
+| Digest | `sonatype/nexus3@sha256:<DIGEST>` | Addresses an exact manifest/index by digest | Preferred when exact image reproducibility is required |
+| Tag with digest | `sonatype/nexus3:<APPROVED_VERSION>@sha256:<DIGEST>` | Human-readable version plus immutable digest identity | Illustrative format used throughout this lesson |
 
-**Khi có cả tag và digest, digest quyết định nội dung image được chọn.** Tag là thông tin giúp người vận hành đọc cấu hình, không phải bằng chứng riêng về byte của image. Digest của **multi-platform image index** có thể dẫn đến các manifest theo kiến trúc khác nhau, nên khi yêu cầu bit-for-bit ở nhiều máy phải kiểm soát cả kiến trúc/nền tảng `linux/amd64`, `linux/arm64` và digest phù hợp.
+**When both a tag and a digest are present, the digest determines the exact image content pulled.** The tag helps operators read the configuration, not prove image bytes on its own. A **multi-platform image index** digest can resolve to different per-architecture manifests, so when bit-for-bit consistency across hosts is required, verify both the target platform (`linux/amd64`, `linux/arm64`) and the corresponding digest.
 
-Ghim digest cũng **không tự bảo đảm image an toàn**: nguồn phát hành, tính xác thực, CVE, thay đổi cấu hình và chính sách phê duyệt vẫn phải được kiểm tra. Nexus server image cần được quản lý tương tự mọi thành phần hạ tầng có trạng thái.
+Pinning a digest also **does not guarantee an image is secure on its own**: release provenance, authenticity, CVEs, config changes, and approval policies must still be checked. Treat the Nexus server image like any stateful infrastructure component.
 
-## 3. Chuẩn bị máy chạy và chọn image
+## 3. Preparing the Host and Selecting an Image
 
-### 3.1. Điều kiện trước khi khởi động
+### 3.1. Pre-startup prerequisites
 
-- Máy đã cài **Docker Engine**; nếu dùng Compose, cần **Docker Compose v2** với lệnh `docker compose`.
-- Máy có CPU, RAM, không gian lưu trữ và I/O phù hợp với phiên bản Nexus và khối lượng artifact dự kiến. Nexus sử dụng bộ nhớ, cơ sở dữ liệu và hệ thống lưu trữ lâu dài; không thiết kế máy chỉ theo dung lượng của image.
-- Host có thể tải image từ nguồn được phê duyệt, hoặc từ registry mirror nội bộ.
-- Cổng TCP `8081` chưa bị ứng dụng khác chiếm. Đường dẫn này phục vụ web UI và API Nexus theo cấu hình mặc định thường gặp.
-- Đã quyết định nơi đặt dữ liệu bền vững. Trong các ví dụ, Nexus ghi dữ liệu vào **`/nexus-data`** bên trong container; trên host dùng **Docker named volume** `nexus-data`.
-- Đã có chính sách về mật khẩu quản trị ban đầu, quyền publish/read, TLS, sao lưu và giám sát cho môi trường sử dụng thực tế.
+- **Docker Engine** installed; if using Compose, **Docker Compose v2** (`docker compose`).
+- Sufficient CPU, RAM, disk space, and I/O for the Nexus version and expected artifact volume. Nexus relies on memory, databases, and long-lived storage; never size a host based only on image size.
+- Host can pull images from an approved source or an internal registry mirror.
+- TCP port `8081` is free. This is the common default port for the Nexus web UI and API.
+- Persistent storage location decided. In the examples, Nexus writes data to **`/nexus-data`** inside the container; on the host, a **Docker named volume** `nexus-data` is used.
+- Policies defined for initial admin passwords, publish/read permissions, TLS, backups, and monitoring for your target environment.
 
-Cách dùng `127.0.0.1:8081:8081` ở các lệnh sau chỉ công bố Nexus trên **localhost của máy host**. Với truy cập từ máy khác, đặt reverse proxy có TLS, firewall và cấu hình host name đúng, hoặc thay đổi cách publish cổng theo thiết kế mạng đã phê duyệt.
+Using `127.0.0.1:8081:8081` in the commands below exposes Nexus only on the **host's localhost**. For remote access, place a TLS reverse proxy, firewall, and proper hostname in front, or publish ports according to your approved network design.
 
-### 3.2. Tìm tag đúng và ghi lại digest
+### 3.2. Finding the right tag and recording the digest
 
-Trước tiên chọn **tag phiên bản thực sự tồn tại** trong nguồn phát hành chính thức hoặc registry nội bộ. Ví dụ trong Bash, thay `<APPROVED_VERSION>` bằng tag đã duyệt:
+First pick a **real, existing version tag** from the official release channel or internal registry. For example in Bash, replace `<APPROVED_VERSION>` with your approved tag:
 
 ```bash
 docker pull 'sonatype/nexus3:<APPROVED_VERSION>'
@@ -57,47 +57,47 @@ docker image inspect 'sonatype/nexus3:<APPROVED_VERSION>' \
   --format '{{range .RepoDigests}}{{println .}}{{end}}'
 ```
 
-Đầu ra của lệnh `inspect` có thể có dạng `sonatype/nexus3@sha256:...`. Hãy ghi lại digest của image/reference phù hợp sau khi xác minh registry và kiến trúc. Trong môi trường nhiều kiến trúc, có thể kiểm tra thêm manifest/index bằng công cụ được triển khai, ví dụ `docker buildx imagetools inspect` nếu có Buildx.
+The `inspect` output will look like `sonatype/nexus3@sha256:...`. Record the digest for the appropriate image/reference after verifying the registry and architecture. In multi-arch environments, inspect the manifest/index with available tooling, such as `docker buildx imagetools inspect` if Buildx is installed.
 
-Khai báo biến cho các lệnh bên dưới:
+Set a variable for the commands below:
 
 ```bash
-# Thay cả <APPROVED_VERSION> và <DIGEST> bằng giá trị thật.
+# Replace both <APPROVED_VERSION> and <DIGEST> with real values.
 export NEXUS_IMAGE='sonatype/nexus3:<APPROVED_VERSION>@sha256:<DIGEST>'
 docker pull "$NEXUS_IMAGE"
 ```
 
-Ví dụ trong **PowerShell**, cú pháp biến môi trường tương ứng là:
+In **PowerShell**, the equivalent environment variable syntax is:
 
 ```powershell
 $env:NEXUS_IMAGE = 'sonatype/nexus3:<APPROVED_VERSION>@sha256:<DIGEST>'
 docker pull $env:NEXUS_IMAGE
 ```
 
-Các dấu ngoặc nhọn `<...>` ở ví dụ chỉ là placeholder, **không phải tên tag hoặc digest thật**. Không sao chép nguyên placeholder vào môi trường triển khai. Có thể dùng đường dẫn registry mirror của tổ chức nếu image đó đã được đồng bộ và duyệt theo chính sách nội bộ; khi ấy repository name và digest cần khớp với reference thực tế.
+Angle brackets `<...>` in examples are placeholders, **not real tags or digests**. Never paste placeholders verbatim into deployment environments. You may point to an internal mirror if the image is synced and approved under internal policy; ensure the repository name and digest match the actual mirrored reference.
 
-### 3.3. Thông tin cần đưa vào hồ sơ thay đổi
+### 3.3. Information to include in change records
 
-Một cấu hình có thể kiểm toán nên ghi:
+An auditable deployment record should capture:
 
-| Trường | Ví dụ giá trị cần lưu |
+| Field | Example Value to Record |
 | --- | --- |
-| Image repository | `sonatype/nexus3` hoặc registry nội bộ được duyệt |
-| Tag phiên bản | `<APPROVED_VERSION>` |
-| Digest đầy đủ | `sha256:<DIGEST>` |
-| Kiến trúc | `linux/amd64` hoặc nền tảng đã kiểm tra |
-| Data volume | `nexus-data` gắn vào `/nexus-data` |
-| Cổng UI/API | `127.0.0.1:8081` trên host |
-| Trạng thái xác minh | Phiên bản, log startup, API/web, backup/restore test |
-| Nguồn phê duyệt | Release note, quy trình kiểm tra bảo mật/nâng cấp của tổ chức |
+| Image repository | `sonatype/nexus3` or approved internal registry |
+| Version tag | `<APPROVED_VERSION>` |
+| Full digest | `sha256:<DIGEST>` |
+| Architecture | `linux/amd64` or verified target platform |
+| Data volume | `nexus-data` mounted at `/nexus-data` |
+| UI/API port | `127.0.0.1:8081` on host |
+| Verification status | Version, startup logs, API/web, backup/restore test |
+| Approval source | Release notes, organizational security/upgrade review |
 
-Điều này giúp phân biệt rõ thay đổi **phiên bản máy chủ Nexus** với thay đổi **các repository và artifact** mà máy chủ đang quản lý.
+This clearly separates changes to the **Nexus server version** from changes to **repositories and artifacts** managed inside Nexus.
 
-## 4. Cách 1: khởi chạy trực tiếp bằng Docker
+## 4. Method 1: Launching Directly with Docker
 
-Các lệnh dưới đây dành cho **Bash trên Linux/macOS/WSL** và giả định biến `NEXUS_IMAGE` đã được thiết lập ở phần 3. Để tránh xung đột tên container và cổng, hãy **chọn Docker run hoặc Compose ở phần 5**, không chạy đồng thời cả hai ví dụ trên cùng host.
+The commands below target **Bash on Linux/macOS/WSL** and assume `NEXUS_IMAGE` was set in Section 3. To avoid container name and port conflicts, **choose either `docker run` or Compose in Section 5**—do not run both concurrently on the same host.
 
-### 4.1. Tạo volume và chạy container
+### 4.1. Create the volume and run the container
 
 ```bash
 docker volume create nexus-data
@@ -111,41 +111,41 @@ docker run -d \
   "$NEXUS_IMAGE"
 ```
 
-Giải thích từng lựa chọn:
+Explanation of options:
 
-| Thành phần | Vai trò |
+| Option | Role |
 | --- | --- |
-| `--name nexus3` | Tên container để theo dõi log, inspect và quản trị |
-| `--restart unless-stopped` | Cho Docker tự khởi động lại container theo chính sách này |
-| `--stop-timeout 120` | Cho tiến trình thêm thời gian dừng có trật tự trước khi Docker buộc kết thúc |
-| `-p 127.0.0.1:8081:8081` | Ánh xạ web UI/API vào localhost; không mở công khai |
-| `--mount type=volume,.../nexus-data` | Giữ dữ liệu ngoài vòng đời của container |
-| `"$NEXUS_IMAGE"` | Dùng reference đã ghim phiên bản/digest, không phụ thuộc `latest` |
+| `--name nexus3` | Container name for logs, inspect, and administration |
+| `--restart unless-stopped` | Instructs Docker to restart the container automatically under this policy |
+| `--stop-timeout 120` | Grants the process extra time for graceful shutdown before forced kill |
+| `-p 127.0.0.1:8081:8081` | Binds the web UI/API to localhost only; avoids public exposure |
+| `--mount type=volume,.../nexus-data` | Persists data beyond the container lifecycle |
+| `"$NEXUS_IMAGE"` | Uses the pinned version/digest reference instead of `latest` |
 
-Container image là phần có thể thay thế khi nâng cấp; **volume dữ liệu phải tồn tại độc lập**. Không lưu toàn bộ artifact chỉ trên writable layer của container. Nếu không mount `/nexus-data`, xóa container có thể làm mất dữ liệu được ghi trong lớp tạm của nó.
+The container image is replaceable during upgrades; the **data volume must exist independently**. Never store artifacts solely inside the container's writable layer. Without mounting `/nexus-data`, removing the container can destroy data written to its ephemeral layer.
 
-### 4.2. Khi nào dùng bind mount?
+### 4.2. When to use a bind mount
 
-Có thể dùng bind mount như `/srv/nexus/data:/nexus-data` nếu tổ chức cần quản trị filesystem host trực tiếp. Khi đó phải xử lý quyền ghi đúng với user/group thực tế của image. Image `sonatype/nexus3` thường vận hành Nexus với UID/GID `200:200`, nhưng phải **kiểm tra image đã ghim** và cách triển khai hiện hành trước khi cấp quyền.
+You can use a bind mount such as `/srv/nexus/data:/nexus-data` if your team manages the host filesystem directly. When doing so, permissions must match the actual UID/GID used inside the image. The `sonatype/nexus3` image commonly runs Nexus as UID/GID `200:200`, though you must **verify the pinned image** and current deployment setup before setting ownership.
 
-Ví dụ hướng tiếp cận trên Linux:
+Example approach on Linux:
 
 ```bash
-# Chỉ thực hiện sau khi xác minh UID/GID của image được sử dụng.
+# Run only after verifying the UID/GID of your selected image.
 sudo mkdir -p /srv/nexus/data
 sudo chown -R 200:200 /srv/nexus/data
 
-# Thay --mount type=volume,... ở lệnh docker run bằng:
+# Replace --mount type=volume,... in docker run with:
 # --mount type=bind,source=/srv/nexus/data,target=/nexus-data
 ```
 
-Nếu dùng Docker Desktop trên Windows, named volume thường đơn giản hơn so với bind mount vào ổ đĩa Windows. Với SELinux/Podman, mount còn có thể cần nhãn truy cập phù hợp. Không chọn `chmod 777` để xử lý lỗi permission.
+On Docker Desktop for Windows, named volumes are generally simpler than bind-mounting Windows drives. With SELinux or Podman, mounts may also require appropriate security labels. Never use `chmod 777` to work around permission errors.
 
-## 5. Cách 2: dùng Docker Compose để lưu cấu hình triển khai
+## 5. Method 2: Using Docker Compose for Versioned Deployment Config
 
-Compose phù hợp khi cần ghi cấu hình vào mã nguồn hạ tầng, review thay đổi và chạy lại một cách nhất quán.
+Compose fits well when storing deployment config as infrastructure code, reviewing changes, and reproducing runs consistently.
 
-### 5.1. Tệp `compose.yaml`
+### 5.1. `compose.yaml` file
 
 ```yaml
 services:
@@ -163,15 +163,15 @@ volumes:
   nexus-data:
 ```
 
-Tạo tệp `.env` **cùng thư mục dự án Compose**, thay hai placeholder bằng phiên bản và digest đã duyệt:
+Create an `.env` file **in the same Compose project directory**, replacing both placeholders with your approved version and digest:
 
 ```dotenv
 NEXUS_IMAGE=sonatype/nexus3:<APPROVED_VERSION>@sha256:<DIGEST>
 ```
 
-`.env` ở đây chứa **reference của image** chứ không chứa mật khẩu. Docker Compose cũng có thể đọc biến từ môi trường shell; hãy bảo đảm giá trị sử dụng thực tế được kiểm tra và thống nhất với cấu hình đã duyệt.
+Here `.env` holds only the **image reference**, not passwords. Docker Compose can also read variables from the shell environment; make sure the effective value matches the approved configuration.
 
-### 5.2. Kiểm tra và khởi chạy
+### 5.2. Validate and launch
 
 ```bash
 docker compose config
@@ -180,11 +180,11 @@ docker compose up -d
 docker compose ps
 ```
 
-`docker compose config` giúp kiểm tra cú pháp và xem giá trị image sau khi nội suy. Nếu `NEXUS_IMAGE` bị thiếu hoặc còn placeholder, hãy sửa trước khi `pull` hay `up`. `docker compose up -d` tạo/chạy dịch vụ; named volume giữ dữ liệu qua các lần tạo lại container với cùng project/volume.
+`docker compose config` validates YAML syntax and shows the interpolated image reference. If `NEXUS_IMAGE` is missing or still has placeholders, fix it before running `pull` or `up`. `docker compose up -d` starts the service; the named volume preserves data across container recreations within the same project/volume.
 
-**Lưu ý về tên volume:** Docker Compose thường tạo tên volume có tiền tố theo tên project, ví dụ `<project>_nexus-data`, trong khi lệnh `docker run` ở phần 4 dùng volume tên `nexus-data` trực tiếp. Vì vậy, nếu chuyển giữa Docker run và Compose, cần xác định **đúng volume chứa dữ liệu hiện tại** trước khi thay đổi, tránh chạy Nexus với volume rỗng rồi tưởng đã mất repository. Đừng cố chạy hai container dùng cùng dữ liệu Nexus đồng thời.
+**Note on volume naming:** Docker Compose usually prefixes volume names with the project name, e.g., `<project>_nexus-data`, whereas `docker run` in Section 4 uses `nexus-data` directly. When switching between `docker run` and Compose, identify **the exact volume holding existing data** first to avoid launching Nexus against an empty volume and thinking repositories were lost. Never run two containers against the same Nexus data concurrently.
 
-Nếu đội vận hành yêu cầu Compose sử dụng **đúng volume hiện có** mang tên `nexus-data`, có thể cấu hình rõ:
+If operations require Compose to reuse an **existing volume** named `nexus-data`, declare it explicitly:
 
 ```yaml
 volumes:
@@ -193,26 +193,26 @@ volumes:
     name: nexus-data
 ```
 
-Với cấu hình `external: true`, volume phải được tạo sẵn. Đây là **phương án thay thế** cho phần khai báo `volumes` ở mẫu đầu; không ghép hai khối `volumes` có cùng tên vào một tệp YAML.
+With `external: true`, the volume must already exist. This is an **alternative** to the first template's `volumes` block; do not put two `volumes` blocks with the same key in one YAML file.
 
-## 6. Xác nhận Nexus đã khởi động và sẵn sàng
+## 6. Verifying Nexus Has Started and Is Ready
 
-### 6.1. Kiểm tra container và log
+### 6.1. Inspect container and logs
 
 ```bash
 docker ps --filter 'name=nexus3'
 docker logs --tail 100 nexus3
 ```
 
-Để theo dõi tiến trình startup:
+To follow startup progress:
 
 ```bash
 docker logs -f nexus3
 ```
 
-Một container có trạng thái **Up** chỉ cho biết tiến trình chính đang chạy; Nexus có thể vẫn đang khởi tạo storage, database hoặc ứng dụng web. Thời gian sẵn sàng thay đổi theo cấu hình, lượng dữ liệu và tài nguyên host. Không coi lệnh `docker ps` là một kiểm tra readiness đủ mạnh.
+A container status of **Up** only tells you the main process is running; Nexus may still be initializing storage, the database, or the web application. Readiness time depends on configuration, dataset size, and host resources. Never treat `docker ps` alone as a sufficient readiness check.
 
-Kiểm tra endpoint qua localhost:
+Test the endpoint via localhost:
 
 ```bash
 curl --silent --show-error \
@@ -221,28 +221,28 @@ curl --silent --show-error \
   http://127.0.0.1:8081/
 ```
 
-Bạn có thể kiểm tra REST status nếu endpoint và quyền truy cập của phiên bản đó cho phép:
+You can also query the REST status endpoint if enabled and permitted for your version:
 
 ```bash
 curl --silent --show-error \
   http://127.0.0.1:8081/service/rest/v1/status
 ```
 
-Một phản hồi HTTP từ web UI (có thể là trang hoặc chuyển hướng) xác nhận máy chủ có thể truy cập; kiểm tra readiness cần xem thêm phản hồi status, log và chức năng thao tác thực tế. HTTP `401/403` ở API có thể liên quan đến chính sách xác thực, còn `connection refused` thường liên quan tới tiến trình, cổng hoặc ánh xạ mạng. Không kết luận về sức khỏe dịch vụ từ riêng mã HTTP thiếu ngữ cảnh.
+An HTTP response from the web UI (page or redirect) confirms the server is reachable; thorough readiness checks also inspect status endpoints, logs, and actual repository operations. HTTP `401/403` on an API endpoint may reflect auth policy, while `connection refused` typically points to process startup, ports, or network mapping. Never infer full health from a single HTTP code out of context.
 
-### 6.2. Đăng nhập lần đầu
+### 6.2. First-time login
 
-Mở **`http://127.0.0.1:8081/`** trên máy host. Với image Nexus Repository 3 dùng cơ chế mật khẩu mặc định lúc khởi tạo, mật khẩu ngẫu nhiên ban đầu của tài khoản `admin` thường được lưu trong file `/nexus-data/admin.password`. Trên Docker:
+Open **`http://127.0.0.1:8081/`** on the host. On Nexus Repository 3 images using default initial password generation, the random initial password for `admin` is typically saved in `/nexus-data/admin.password`. On Docker:
 
 ```bash
 docker exec nexus3 cat /nexus-data/admin.password
 ```
 
-File này có thể không còn sau khi đã hoàn tất quy trình thiết lập ban đầu hoặc thay đổi phương thức quản lý mật khẩu theo bản/cấu hình. Đọc mật khẩu tại máy quản trị đáng tin cậy, **không đưa nó vào log CI, commit Git, ticket công khai hoặc ảnh chụp chia sẻ**.
+This file may no longer exist once initial setup is completed or if password management is configured differently in your release. Read the password only from a trusted admin workstation, and **never place it in CI logs, Git commits, public tickets, or shared screenshots**.
 
-Trong trình hướng dẫn lần đầu, đổi mật khẩu mạnh, rà soát truy cập anonymous và thực hiện cấu hình theo chính sách tổ chức. Sau đó tạo tài khoản dịch vụ và quyền riêng cho CI publish, cho developer đọc dependency và cho môi trường triển khai kéo artifact. Không dùng tài khoản `admin` làm credential dùng chung của pipeline.
+In the first-run wizard, set a strong password, review anonymous access, and configure according to organizational policy. Next, create dedicated service accounts and scoped roles for CI publishing, developer dependency reads, and deployment pulls. Never share `admin` credentials across pipelines.
 
-### 6.3. Xác minh image và mount của container
+### 6.3. Verify container image and mounts
 
 ```bash
 docker inspect nexus3 --format '{{.Config.Image}}'
@@ -251,88 +251,88 @@ docker inspect nexus3 \
 docker image inspect "$NEXUS_IMAGE" --format '{{.Id}}'
 ```
 
-Kết quả `.Config.Image` cho biết image reference đã truyền vào cấu hình container. `.Id` là image ID cục bộ, **không đồng nhất** với registry manifest digest trong mọi tình huống. Hãy đối chiếu reference đã ghim, manifest/digest và kiến trúc khi cần chứng minh nguồn gốc image.
+`.Config.Image` reports the image reference passed when creating the container. `.Id` is the local image ID, which is **not identical** to the registry manifest digest in every context. Cross-check the pinned reference, manifest/digest, and architecture when auditing image provenance.
 
-Mount phải có đích `/nexus-data` và trỏ đúng volume dự kiến. Kiểm tra volume bằng `docker volume inspect <TEN_VOLUME_THUC_TE>`. Khi dùng Compose, lấy tên volume thực tế từ kết quả inspect, không đoán tên theo cấu hình.
+The mount must target `/nexus-data` and point to the intended volume. Inspect the volume via `docker volume inspect <ACTUAL_VOLUME_NAME>`. With Compose, confirm the actual volume name from `inspect` output rather than guessing.
 
-## 7. Bảo đảm dữ liệu tồn tại qua restart và thay container
+## 7. Preserving Data Across Restarts and Container Replacements
 
-Nexus lưu dữ liệu vận hành lâu dài tại `/nexus-data`. Tùy phiên bản và cấu hình, vùng này chứa dữ liệu repository, blob store, cấu hình và dữ liệu liên quan cơ sở dữ liệu nội bộ. Nếu chọn backend bên ngoài hoặc lưu blob qua object storage, còn có phụ thuộc khác phải được quản trị cùng deployment.
+Nexus stores long-lived operational data at `/nexus-data`. Depending on version and configuration, this includes repository data, blob stores, config, and internal database files. If using an external database or object storage for blobs, those dependencies must be managed alongside the deployment.
 
-### 7.1. Khởi động lại có kiểm soát
+### 7.1. Controlled restart
 
 ```bash
 docker restart nexus3
 docker logs --tail 100 nexus3
 ```
 
-Sau khi khởi động lại, kiểm tra web/API, một repository mẫu và khả năng truy xuất artifact đã publish. Trong môi trường học tập, có thể tạo repository thử nghiệm, publish một artifact không nhạy cảm, restart rồi kiểm tra tải lại đúng asset.
+After restarting, test the web UI/API, a sample repository, and downloading a previously published artifact. In a learning environment, create a test repository, publish a non-sensitive artifact, restart, and verify you can still download the exact asset.
 
-Restart **không phải** phép thử đầy đủ của backup. Để khẳng định khả năng phục hồi, cần thử khôi phục dữ liệu ở môi trường riêng và đối chiếu checksum/digest của các artifact.
+Restarting is **not** a complete backup test. To prove recoverability, restore data into an isolated environment and verify artifact checksums/digests.
 
-### 7.2. Dừng dịch vụ mà giữ dữ liệu
+### 7.2. Stopping the service while preserving data
 
-Với `docker run`:
+With `docker run`:
 
 ```bash
 docker stop nexus3
 docker start nexus3
 ```
 
-Với Compose:
+With Compose:
 
 ```bash
 docker compose stop
 docker compose start
 ```
 
-Lệnh `docker compose down` thường xóa container/network của project nhưng **không tự xóa named volume**, còn tùy chọn `-v` yêu cầu xóa volume. Trong bài thực hành có dữ liệu thật, **không sử dụng `docker compose down -v` hoặc `docker volume rm`** trừ khi đó là thao tác hủy dữ liệu đã được phê duyệt và kiểm tra backup.
+`docker compose down` removes project containers and networks but **does not delete named volumes** by default, whereas `-v` explicitly deletes volumes. In environments holding real data, **never run `docker compose down -v` or `docker volume rm`** unless an approved data destruction with verified backups is intended.
 
-Không chạy đồng thời hai tiến trình Nexus độc lập ghi vào cùng `/nexus-data`. Nếu xây dựng mô hình HA, phải theo kiến trúc, giấy phép, database và storage backend được Sonatype hỗ trợ cho phiên bản tương ứng; việc chia sẻ một volume Docker không tự tạo thành cluster an toàn.
+Never run two independent Nexus processes writing to `/nexus-data` simultaneously. If building HA, follow the exact architecture, licensing, database, and storage backend supported by Sonatype for your version; sharing one Docker volume does not create a safe cluster.
 
-## 8. Tài nguyên, mạng và bảo mật sau khởi tạo
+## 8. Post-Initialization Resources, Networking, and Security
 
-### 8.1. CPU, bộ nhớ, đĩa và JVM
+### 8.1. CPU, memory, disk, and JVM
 
-Nexus cần thời gian và tài nguyên khi khởi động, tạo index, xử lý metadata, proxy cache, cleanup và backup. Với môi trường thật, cần:
+Nexus needs adequate time and resources for startup, indexing, metadata handling, proxy caching, cleanup, and backups. For real environments:
 
-- Cấp CPU/RAM phù hợp tài liệu bản Nexus và tải đồng thời dự kiến.
-- Xác định chính sách sizing JVM heap/direct memory nếu cần tùy chỉnh; không sao chép tham số cũ khi chưa kiểm tra phiên bản Java/Nexus của image hiện tại.
-- Giám sát dung lượng và I/O của volume/blob store, độ trễ storage, mức sử dụng CPU/RAM, log lỗi và trạng thái repository.
-- Cấu hình giới hạn tài nguyên container cẩn thận: đặt memory limit quá thấp có thể làm tiến trình bị OOM kill và restart lặp lại.
-- Đảm bảo quy trình backup không làm mất tính nhất quán giữa metadata/database và blob store.
+- Provision CPU/RAM matching Nexus version docs and expected concurrent load.
+- Set JVM heap/direct memory sizing policies when tuning is needed; never copy legacy flags without checking the active Java/Nexus versions inside the image.
+- Monitor volume/blob store capacity and I/O, storage latency, CPU/RAM usage, error logs, and repository health.
+- Configure container resource limits carefully: setting memory limits too low can trigger OOM kills and restart loops.
+- Ensure backup processes maintain consistency between metadata/database and blob stores.
 
-Image Nexus chứa phần mềm được nhà phát hành đóng gói; không nên chép đè JDK hoặc sửa file bên trong container bằng tay để “vá” phiên bản. Muốn nâng cấp máy chủ, hãy triển khai image đã duyệt mới theo quy trình ở phần 9.
+The Nexus image packages vendor-released software; do not manually overwrite the JDK or edit files inside a running container to "patch" versions. To upgrade the server, deploy a newly approved image following Section 9.
 
-### 8.2. Phân biệt cổng UI và cổng Docker registry
+### 8.2. Separating the UI port from Docker registry ports
 
-Cổng `8081` thường dành cho Nexus UI và REST API. Khi dùng **Docker hosted/proxy/group repository**, client Docker có thể cần một **Docker connector** với cổng/host name riêng hoặc reverse proxy phù hợp. Đừng mặc định có thể `docker push` vào URL Maven/npm dạng `http://host:8081/repository/docker-hosted/`.
+Port `8081` is typically for the Nexus UI and REST API. When using **Docker hosted/proxy/group repositories**, Docker clients may require a dedicated **Docker connector** port/hostname or matching reverse proxy routing. Do not assume you can `docker push` to a Maven/npm-style URL like `http://host:8081/repository/docker-hosted/`.
 
-Chỉ publish thêm cổng Docker registry khi đã cấu hình connector trong Nexus, port mapping trong container, TLS, host name và firewall. Endpoint của package Maven/npm thường là URL `/repository/<repo-name>/`, nhưng Docker registry có quy tắc client riêng.
+Expose additional Docker registry ports only after configuring the connector in Nexus, container port mappings, TLS, DNS hostnames, and firewalls. Maven/npm package endpoints normally live under `/repository/<repo-name>/`, whereas Docker registries follow separate client conventions.
 
-### 8.3. Bề mặt truy cập
+### 8.3. Attack surface controls
 
-- Dùng **TLS** và reverse proxy/ingress được cấu hình đúng khi Nexus phục vụ máy khác; cổng localhost trong ví dụ hạn chế truy cập từ bên ngoài.
-- Giới hạn quyền đọc, publish, xóa artifact và quản trị repository theo nhóm/người dùng hoặc service account.
-- Không chèn bí mật trong `compose.yaml`, image reference hoặc mã nguồn. Dùng secret manager/cơ chế cấu hình an toàn đã chuẩn hóa.
-- Thực hiện phân tách release/snapshot, hosted/proxy/group và cleanup/retention theo mục đích.
-- Xem xét khả năng bảo vệ artifact, nguồn upstream và quy trình kiểm tra lỗ hổng/chữ ký theo chính sách; **ghim server image** không thay thế kiểm soát chuỗi cung ứng của artifact trong Nexus.
+- Enforce **TLS** via a properly configured reverse proxy/ingress whenever Nexus serves other hosts; localhost bindings in examples block external traffic.
+- Scope read, publish, delete, and repository admin privileges per group/user or service account.
+- Keep secrets out of `compose.yaml`, image references, and source code. Use an approved secret manager or secure config mechanism.
+- Separate releases/snapshots, hosted/proxy/group repos, and cleanup/retention policies by purpose.
+- Enforce artifact protection, upstream allowlists, and vulnerability/signature scanning per policy; **pinning the server image** does not replace supply-chain controls for artifacts stored inside Nexus.
 
-## 9. Nâng cấp Nexus khi image đã được ghim
+## 9. Upgrading Nexus When the Image Is Pinned
 
-Ghim phiên bản giúp thay đổi được lên lịch rõ ràng. Nó không có nghĩa giữ nguyên một bản vĩnh viễn; cần theo dõi thông báo bảo mật và khả năng tương thích để cập nhật có kiểm soát.
+Pinning versions turns upgrades into scheduled, auditable events. It does not mean staying on one version forever; track security advisories and compatibility to update in a controlled manner.
 
-### 9.1. Chuẩn bị nâng cấp
+### 9.1. Upgrade preparation
 
-1. Đọc release notes, yêu cầu Java/JVM, thay đổi cơ sở dữ liệu, tương thích plugin và **đường nâng cấp được hỗ trợ** giữa bản hiện tại và bản đích.
-2. Kiểm tra dung lượng trống và trạng thái storage, database, các tác vụ bảo trì và tính sẵn sàng của upstream nếu có.
-3. Tạo **backup nhất quán của dữ liệu và metadata** theo tài liệu bản Nexus; bao gồm cấu hình/bí mật cần thiết và mọi backend storage/database liên quan. Thử khả năng khôi phục trước khi thay đổi.
-4. Chuẩn bị image version + digest mới, xác minh nguồn phát hành và lưu hồ sơ thay đổi. Thử khởi động/nâng cấp trong môi trường staging có bản sao dữ liệu phù hợp khi cần.
-5. Lập kế hoạch downtime/maintenance và xác định tiêu chí rollback dựa trên bản sao dữ liệu đáng tin cậy.
+1. Review release notes, Java/JVM changes, database changes, plugin compatibility, and **supported upgrade paths** between current and target versions.
+2. Check free disk space and the health of storage, databases, maintenance tasks, and upstream connectivity.
+3. Take a **consistent backup of data and metadata** per Nexus docs for your version, including required configs/secrets and external DB/storage backends. Test restore before changing anything.
+4. Prepare the new version tag + digest, verify provenance, and log the change record. Test startup/upgrade in staging with a representative data copy when appropriate.
+5. Schedule a maintenance window and define rollback criteria anchored in a verified backup.
 
-### 9.2. Thay image trong Compose
+### 9.2. Updating the image in Compose
 
-Cập nhật `NEXUS_IMAGE` trong `.env` thành **tag + digest của bản được phê duyệt mới**, rồi:
+Update `NEXUS_IMAGE` in `.env` to the **newly approved tag + digest**, then run:
 
 ```bash
 docker compose config
@@ -342,61 +342,61 @@ docker compose ps
 docker compose logs --tail 100
 ```
 
-Sau khi container được tạo lại, kiểm tra log, UI/API, version ứng dụng, các repository và một số asset đại diện cho Maven, npm hoặc Docker nếu có. Kiểm tra tác vụ nền/metadata và khả năng CI resolve/publish trên môi trường thích hợp. **Dữ liệu cũ được tiếp tục dùng thông qua volume hoặc storage backend đã cấu hình**, không copy dữ liệu bằng cách sửa filesystem trong container.
+Once recreated, verify logs, UI/API, application version, repositories, and representative assets for Maven, npm, or Docker. Check background/metadata tasks and CI resolve/publish flows in the appropriate environment. **Existing data continues to be used through the configured volume or storage backend**—never copy data by manually editing container filesystems.
 
-Chỉ thay reference image trong một container Docker run đã tạo **không tự làm thay image đang chạy**; phải dừng và tạo lại container với reference mới cùng volume và cấu hình cần giữ. Với Compose, cấu hình khai báo giúp kiểm soát thao tác thay thế thuận tiện hơn.
+Changing an image reference in a shell script for an already-created `docker run` container **does not swap the running container's image**; you must stop and recreate the container with the new reference while keeping the same volume and configs. Compose makes this declarative replacement cleaner.
 
-### 9.3. Vì sao không rollback chỉ bằng tag cũ?
+### 9.3. Why you cannot roll back solely by switching back to the old tag
 
-Một bản Nexus mới có thể **di trú (migrate) metadata, database hoặc định dạng lưu trữ** khi startup. Vì vậy, quay lại image cũ nhưng trỏ vào dữ liệu đã được bản mới nâng cấp có thể không được hỗ trợ và gây hỏng dữ liệu. Kịch bản rollback phải dựa trên **bản backup/snapshot nhất quán từ trước khi nâng cấp** và thủ tục khôi phục được hỗ trợ, cùng image cũ phù hợp. Không thử downgrade trực tiếp trên dữ liệu production đang hoạt động.
+A newer Nexus release may **migrate metadata, database schemas, or storage formats** on startup. Pointing an older image back at data already upgraded by a newer release may be unsupported and corrupt data. Rollback plans must rely on a **consistent pre-upgrade backup/snapshot** and a supported restore procedure paired with the matching old image. Never attempt an ad-hoc downgrade directly against live production data.
 
-## 10. Bảng xử lý sự cố khi chạy container
+## 10. Container Troubleshooting Matrix
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra và hướng khắc phục |
+| Symptom | Common Causes | Verification and Fix |
 | --- | --- | --- |
-| `docker pull` báo manifest/tag không tồn tại | Tag sai, digest không khớp reference/registry, nền tảng không có manifest | Xác nhận tag thực tế, tên registry, digest và kiến trúc bằng công cụ inspect/registry |
-| Container thoát ngay hoặc restart liên tục | Startup lỗi, tham số môi trường không phù hợp, dữ liệu hoặc tài nguyên có vấn đề | `docker logs nexus3`, `docker inspect nexus3`, kiểm tra OOM/dung lượng/quyền |
-| Lỗi `bind: address already in use` | Cổng host 8081 đã có tiến trình khác | Kiểm tra tiến trình/port mapping và chọn địa chỉ/cổng phù hợp |
-| Nexus không ghi được `/nexus-data` | UID/GID hoặc quyền bind mount sai; volume không cho ghi | Xác định user của image đã ghim, owner/quyền filesystem và SELinux nếu có |
-| UI không mở dù container Up | Nexus chưa ready, map sai cổng, host firewall/proxy | Theo dõi log startup, thử localhost trên host, kiểm tra `docker port nexus3` |
-| Truy cập từ máy khác thất bại | Mapping chỉ bind `127.0.0.1` | Dùng reverse proxy TLS hoặc mở cổng có kiểm soát theo kiến trúc mạng |
-| Restart xong như một Nexus mới | Container gắn nhầm volume hoặc không có mount dữ liệu bền vững | Kiểm tra `docker inspect` mục `Mounts`, đối chiếu tên volume và bản backup |
-| Không đọc được `admin.password` | Setup đã hoàn tất, đường dẫn/volume khác, hoặc cấu hình bản khác | Kiểm tra trạng thái khởi tạo, volume hiện tại và cơ chế reset được hỗ trợ |
-| CI pull Maven được nhưng `docker push` thất bại | Chưa tạo Docker hosted connector, sai endpoint/TLS/quyền | Xem cấu hình Docker repository, port mapping, hostname, service account |
-| Sau nâng cấp dữ liệu không tương thích | Bỏ qua bước nâng cấp được hỗ trợ hoặc migration lỗi | Dừng thay đổi, giữ log/bằng chứng, khôi phục từ backup nhất quán theo hướng dẫn |
+| `docker pull` reports manifest/tag not found | Wrong tag, digest mismatch with reference/registry, missing platform manifest | Verify actual tag, registry name, digest, and architecture via inspect/registry tools |
+| Container exits immediately or crash-loops | Startup error, bad env vars, data or resource issue | `docker logs nexus3`, `docker inspect nexus3`, check OOM/disk/permissions |
+| `bind: address already in use` | Host port 8081 already occupied | Identify conflicting process/port mapping and choose an available address/port |
+| Nexus cannot write `/nexus-data` | UID/GID or bind mount permissions wrong; read-only volume | Check pinned image's user, host/volume ownership, permissions, and SELinux labels |
+| UI unreachable even though container is Up | Nexus still booting, wrong port map, host firewall/proxy | Watch startup logs, curl localhost on host, verify `docker port nexus3` |
+| Remote connections fail | Port mapped only to `127.0.0.1` | Place behind a TLS reverse proxy or publish ports per network architecture |
+| After restart Nexus looks brand-new | Mounted wrong volume or no persistent mount configured | Check `docker inspect` `Mounts`, match actual volume name and backups |
+| Cannot read `admin.password` | Initial setup already finished, different path/volume, or version differences | Check initialization status, active volume, and supported password reset steps |
+| CI pulls Maven fine but `docker push` fails | Missing Docker hosted connector, wrong endpoint/TLS/permissions | Inspect Docker repo connector, port mapping, hostname, and service account roles |
+| Data incompatible after upgrade | Skipped supported upgrade path or failed migration | Halt changes, preserve logs/evidence, restore from consistent backup per guide |
 
-Khi lỗi xuất hiện, xác định **tầng bị lỗi** trước: image/registry → container runtime → mount/storage → tiến trình Nexus → API/registry endpoint → quyền và CI/CD. Tránh xóa volume, file blob hoặc database để “khởi động lại sạch” khi chưa hiểu nguyên nhân.
+When failures occur, isolate the **failing layer** first: image/registry → container runtime → mount/storage → Nexus process → API/registry endpoint → permissions and CI/CD. Avoid deleting volumes, blobs, or databases for a "clean restart" before identifying the root cause.
 
-## 11. Bài thực hành kiểm tra cấu hình
+## 11. Configuration Verification Scenarios
 
-**Tình huống A: Nhóm dùng `sonatype/nexus3:latest` trong Compose. Một tháng sau, máy staging khởi tạo lại và phiên bản Nexus thay đổi ngoài dự kiến.** Điều gì cần điều chỉnh?
+**Scenario A: A team uses `sonatype/nexus3:latest` in Compose. A month later, staging rebuilds and the Nexus version changes unexpectedly.** What must be fixed?
 
-**Đáp án:** Chọn tag phiên bản được phê duyệt và ưu tiên cố định reference bằng digest; ghi nhận kiến trúc, lưu reference trong cấu hình có kiểm soát, cập nhật có chủ đích sau đánh giá tương thích.
+**Answer:** Pin an approved version tag and preferably a digest; record the architecture, store the reference in version-controlled config, and update intentionally after compatibility review.
 
-**Tình huống B: Đã chạy `docker run` mà không mount `/nexus-data`. Người vận hành xóa container để tạo lại với image mới.** Rủi ro là gì?
+**Scenario B: Someone ran `docker run` without mounting `/nexus-data`, then removed the container to recreate it with a newer image.** What is the risk?
 
-**Đáp án:** Dữ liệu viết trong writable layer của container cũ có thể mất. Cần dùng named volume/bind mount hoặc storage backend bền vững ngay từ đầu, kèm backup nhất quán trước mọi thay đổi.
+**Answer:** Data written inside the old container's writable layer may be lost. Always use a named volume, bind mount, or supported persistent backend from the start, plus consistent backups before changes.
 
-**Tình huống C: Một bản Compose dùng volume `demo_nexus-data`; người vận hành tạo container khác với `nexus-data` và thấy kho rỗng.** Đây có chắc là mất artifact không?
+**Scenario C: One Compose deployment used volume `demo_nexus-data`; an operator later starts a container with `nexus-data` and sees an empty repository list.** Are artifacts definitely lost?
 
-**Đáp án:** Chưa thể kết luận. Hai tên volume có thể trỏ vào hai vùng dữ liệu khác nhau. Kiểm tra mount thực tế của container cũ/mới, trạng thái volume và backup trước khi can thiệp.
+**Answer:** Not necessarily. The two volume names likely point to separate storage directories. Inspect actual mounts on the old and new containers, list Docker volumes, and check backups before acting.
 
-**Tình huống D: Nexus container lên trạng thái `Up` nhưng REST status chưa trả kết quả mong đợi.** Bước tiếp theo?
+**Scenario D: The Nexus container reaches `Up` status, but REST status has not returned the expected response yet.** What is the next step?
 
-**Đáp án:** Đọc log và chờ quá trình startup/migration hoàn tất, kiểm tra readiness/API với quyền phù hợp, dung lượng và bộ nhớ. Trạng thái `Up` không đồng nghĩa ứng dụng sẵn sàng phục vụ artifact.
+**Answer:** Check logs and allow startup/migration to finish, then check readiness/API with appropriate permissions, disk space, and memory. Container `Up` does not mean the application is ready to serve artifacts.
 
-**Tình huống E: Sau khi cập nhật image, bản Nexus mới đã chạy migration database. Có thể dùng lại image cũ với volume hiện tại để rollback nhanh không?**
+**Scenario E: After an image update, the new Nexus release ran database migrations. Can you simply switch back to the old image tag against the current volume for a quick rollback?**
 
-**Đáp án:** Không mặc định an toàn. Phải kiểm tra chính sách hỗ trợ downgrade; thông thường cần kế hoạch rollback dựa trên backup/snapshot nhất quán có trước nâng cấp, thay vì gắn image cũ vào metadata đã được migration.
+**Answer:** Not safely by default. Check downgrade support policies; normally you must roll back using a consistent pre-upgrade backup/snapshot rather than attaching an older image to migrated metadata.
 
-## 12. Checklist hoàn thành bài thực hành
+## 12. Practice Completion Checklist
 
-- [ ] Image Nexus lấy từ nguồn được duyệt, đã thay tag mẫu bằng **phiên bản cụ thể** và ghi **SHA-256 digest**.
-- [ ] Đã kiểm tra `docker compose config` hoặc `docker inspect` để xác nhận reference, mount và cổng.
-- [ ] `/nexus-data` nằm trên volume/storage bền vững, có owner/quyền phù hợp.
-- [ ] Container khởi động, log không có lỗi chặn, UI/API sẵn sàng và có thể đăng nhập.
-- [ ] Mật khẩu admin ban đầu được xử lý an toàn, quyền CI và truy cập người dùng được phân tách.
-- [ ] Đã thử restart và xác nhận một asset mẫu vẫn tải được.
-- [ ] Có phương án backup/restore và đường nâng cấp được kiểm tra trước khi thay digest ở production.
+- [ ] Nexus image comes from an approved source, with example tags replaced by a **specific version** and recorded **SHA-256 digest**.
+- [ ] `docker compose config` or `docker inspect` verified to confirm image reference, mounts, and ports.
+- [ ] `/nexus-data` is backed by a persistent volume/storage with proper ownership and permissions.
+- [ ] Container starts without blocking errors in logs; UI/API are ready and login succeeds.
+- [ ] Initial admin password handled securely; CI and user access roles are separated.
+- [ ] Tested container restart and confirmed a sample asset remains downloadable.
+- [ ] Backup/restore plan and upgrade path verified before changing digests in production.
 
-**Điểm cần nhớ:** Khởi chạy Nexus bằng container chỉ làm nhiệm vụ đóng gói **phần mềm máy chủ**. Cấu hình image bằng **tag phiên bản cụ thể + digest**, giữ dữ liệu tại `/nexus-data` hoặc storage backend bền vững, kiểm tra readiness sau startup, và chỉ nâng cấp khi đã có backup nhất quán cùng kế hoạch phục hồi. Khi đó Nexus mới có thể làm kho artifact tin cậy cho Maven, npm, Docker registry và các pipeline CI/CD.
+**Key takeaway:** Running Nexus in a container only packages the **server software**. Pin the image by **specific version tag + digest**, keep data in `/nexus-data` or a persistent backend, verify post-startup readiness, and upgrade only with a consistent backup and recovery plan. Only then can Nexus serve as a reliable artifact repository for Maven, npm, Docker registries, and CI/CD pipelines.

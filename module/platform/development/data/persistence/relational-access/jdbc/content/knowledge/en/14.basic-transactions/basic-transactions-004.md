@@ -1,88 +1,88 @@
-# Xác nhận dữ liệu bằng `commit` trong JDBC
+# Confirming Data with `commit` in JDBC
 
-Trong JDBC, phương thức `Connection.commit()` đánh dấu **điểm xác nhận thành công** của một giao dịch (transaction): những thay đổi dữ liệu được thực hiện trong giao dịch đó được xác nhận như một đơn vị. Đây là cơ chế quan trọng khi một thao tác nghiệp vụ cần nhiều câu SQL cùng thành công, chẳng hạn tạo đơn hàng gồm phần thông tin chung và các dòng sản phẩm, chuyển tiền giữa hai tài khoản hoặc ghi phiếu nhập và cập nhật tồn kho.
+In JDBC, the `Connection.commit()` method marks the **success confirmation point** of a transaction: the data changes made within that transaction are confirmed as a single unit. This is an essential mechanism when a business operation requires multiple SQL statements to succeed together, such as creating an order consisting of header information and product line items, transferring money between two accounts, or recording a stock receipt and updating inventory.
 
-Bài học thuộc chương **Giao dịch cơ bản** của JDBC. Mục tiêu là hiểu đúng thời điểm gọi `commit()`, cách dùng `DataSource`, `Connection` và `PreparedStatement` để gom nhiều thao tác CRUD vào cùng một giao dịch, cũng như xử lý lỗi bằng `rollback()`. Quy tắc đặc biệt quan trọng: **`executeUpdate()` báo câu lệnh đã được thực thi, nhưng không đồng nghĩa toàn bộ giao dịch đã được xác nhận bằng `commit()`.**
+This lesson belongs to the **Basic Transactions** chapter of JDBC. The goal is to understand the right time to call `commit()`, how to use `DataSource`, `Connection`, and `PreparedStatement` to group multiple CRUD operations into one transaction, and how to handle errors with `rollback()`. A particularly important rule: **`executeUpdate()` reports that the statement has been executed, but does not mean the entire transaction has been confirmed with `commit()`.**
 
-## 1. `commit` xác nhận điều gì?
+## 1. What does `commit` confirm?
 
-Một giao dịch là nhóm thao tác được hệ quản trị cơ sở dữ liệu (DBMS) xem là một đơn vị. Khi ứng dụng dùng giao dịch tường minh, luồng xử lý thường là:
+A transaction is a group of operations treated as a single unit by the database management system (DBMS). When an application uses explicit transactions, the workflow is typically:
 
-1. Lấy một `Connection` từ `DataSource`.
-2. Chuyển kết nối sang chế độ tự quản lý giao dịch bằng `setAutoCommit(false)`.
-3. Thực thi các câu `INSERT`, `UPDATE`, `DELETE` hoặc câu SQL cần thiết trên **cùng kết nối**.
-4. Chỉ khi **toàn bộ** thao tác và kiểm tra nghiệp vụ thành công, gọi `connection.commit()`.
-5. Nếu có lỗi trước khi xác nhận, gọi `connection.rollback()` để yêu cầu hủy các thay đổi chưa được xác nhận.
-6. Đóng `PreparedStatement`, `ResultSet` và `Connection` đúng cách.
+1. Obtain a `Connection` from `DataSource`.
+2. Switch the connection to manual transaction management via `setAutoCommit(false)`.
+3. Execute `INSERT`, `UPDATE`, `DELETE`, or other required SQL statements on the **same connection**.
+4. Only when **all** operations and business checks succeed, call `connection.commit()`.
+5. If an error occurs before confirmation, call `connection.rollback()` to request discarding uncommitted changes.
+6. Properly close `PreparedStatement`, `ResultSet`, and `Connection`.
 
-Ví dụ, một đơn hàng có hai phần:
+For example, an order has two parts:
 
-- Thêm hàng vào `order_header` để tạo đơn.
-- Thêm hàng vào `order_line` để ghi sản phẩm thuộc đơn.
+- Insert a row into `order_header` to create the order.
+- Insert rows into `order_line` to record products belonging to the order.
 
-Nếu bước thêm `order_line` thất bại do vi phạm khóa chính hoặc khóa ngoại, nghiệp vụ thường không muốn tồn tại một `order_header` “mồ côi”. Đặt cả hai câu lệnh trong **một giao dịch** và chỉ `commit` khi cả hai thành công sẽ ngăn kết quả dở dang này.
+If inserting into `order_line` fails due to a primary key or foreign key violation, the business usually does not want an "orphaned" `order_header` to exist. Placing both statements in **one transaction** and calling `commit` only when both succeed prevents this incomplete outcome.
 
 ```mermaid
 flowchart TD
-    A["Lấy Connection"] --> B["setAutoCommit(false)"]
-    B --> C["Thực thi các lệnh SQL trên cùng Connection"]
-    C --> D{"Tất cả câu lệnh và kiểm tra đều thành công?"}
-    D -->|Có| E["commit(): xác nhận giao dịch"]
-    D -->|Không| F["rollback(): hủy thay đổi chưa xác nhận"]
-    E --> G["Đóng tài nguyên"]
+    A["Obtain Connection"] --> B["setAutoCommit(false)"]
+    B --> C["Execute SQL statements on same Connection"]
+    C --> D{"All statements and checks succeeded?"}
+    D -->|Yes| E["commit(): confirm transaction"]
+    D -->|No| F["rollback(): discard unconfirmed changes"]
+    E --> G["Close resources"]
     F --> G
 ```
 
-### Mối liên hệ với tính chất ACID
+### Relationship to ACID properties
 
-- **Atomicity (nguyên tử):** các thay đổi của một giao dịch được xác nhận cùng nhau, hoặc có thể bị hủy nếu chưa xác nhận.
-- **Consistency (nhất quán):** giao dịch hoàn tất phải tuân thủ các ràng buộc dữ liệu; ứng dụng vẫn phải thiết kế và kiểm tra quy tắc nghiệp vụ đúng.
-- **Isolation (cô lập):** các giao dịch đồng thời quan sát lẫn nhau theo mức cô lập của DBMS; `commit` không tự giải quyết mọi xung đột đồng thời.
-- **Durability (bền vững):** khi DBMS báo xác nhận thành công, dữ liệu đã xác nhận được bảo vệ theo cam kết về độ bền của hệ quản trị và cấu hình lưu trữ.
+- **Atomicity:** changes in a transaction are confirmed together, or can be discarded if not yet confirmed.
+- **Consistency:** a completed transaction must obey data constraints; the application must still design and validate business rules properly.
+- **Isolation:** concurrent transactions observe each other according to the DBMS isolation level; `commit` does not automatically resolve all concurrency conflicts.
+- **Durability:** once the DBMS reports successful confirmation, confirmed data is protected according to the durability guarantees of the DBMS and storage configuration.
 
-Vì vậy, `commit()` là **ranh giới xác nhận**, còn quy tắc kiểm tra dữ liệu, khóa, isolation và cấu hình DBMS vẫn cần thiết.
+Therefore, `commit()` is the **confirmation boundary**, while data validation rules, locking, isolation, and DBMS configuration remain necessary.
 
-## 2. Auto-commit: vì sao phải tắt trước khi gom nhiều lệnh?
+## 2. Auto-commit: why disable it before grouping multiple statements?
 
-Theo JDBC, một `Connection` mới mặc định bật chế độ **auto-commit**. Khi đó, mỗi câu SQL được tự động xác nhận khi hoàn tất theo quy tắc JDBC và driver. Với câu `INSERT`/`UPDATE` thông thường, điều này thường có nghĩa mỗi lần gọi `executeUpdate()` thành công đã được xác nhận độc lập.
+According to JDBC, a new `Connection` has **auto-commit** mode enabled by default. When enabled, each SQL statement is automatically confirmed upon completion per JDBC and driver rules. For typical `INSERT`/`UPDATE` statements, this usually means each successful `executeUpdate()` call is already independently confirmed.
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
-    System.out.println(connection.getAutoCommit()); // Thường là true theo mặc định JDBC
+    System.out.println(connection.getAutoCommit()); // Usually true by JDBC default
 }
 ```
 
-Hãy so sánh hai tình huống:
+Compare two situations:
 
-| Tình huống | Khi lệnh thêm đơn thành công, nhưng thêm dòng đơn thất bại |
+| Situation | When inserting order header succeeds, but inserting order line fails |
 |---|---|
-| `autoCommit = true` | Lệnh đầu có thể đã được commit, nên `rollback()` sau đó không thể hủy thay đổi đã commit. |
-| `autoCommit = false` | Cả hai lệnh thuộc cùng giao dịch nếu thực thi trên một `Connection`; có thể `rollback()` để hủy lệnh đầu nếu lệnh sau thất bại. |
+| `autoCommit = true` | The first statement may already be committed, so a subsequent `rollback()` cannot undo the committed change. |
+| `autoCommit = false` | Both statements belong to the same transaction if executed on one `Connection`; `rollback()` can discard the first statement if the second fails. |
 
-Để tự quyết định thời điểm xác nhận:
+To control the confirmation timing yourself:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
-    // Các thao tác SQL thực hiện trên chính connection này.
+    // SQL operations executed on this same connection.
 
-    connection.commit(); // Chỉ gọi sau khi mọi bước cần thiết đều thành công.
+    connection.commit(); // Call only after all required steps succeed.
 }
 ```
 
-Đoạn ngắn trên minh họa API; **mã sản xuất phải có xử lý lỗi và `rollback()`** như ví dụ hoàn chỉnh ở phần sau.
+The short snippet above illustrates the API; **production code must include error handling and `rollback()`** as shown in the complete example later.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Trong chế độ `autoCommit = false`, giao dịch được kết thúc bằng `commit()` hoặc `rollback()`; lệnh SQL tiếp theo trên kết nối sẽ tham gia giao dịch tiếp theo.
-- `commit()` được thiết kế cho kết nối đã tắt auto-commit; gọi khi auto-commit đang bật có thể gây `SQLException` theo hợp đồng JDBC.
-- Gọi `setAutoCommit(true)` khi một giao dịch đang hoạt động có thể **tự commit** giao dịch đó. Đừng dùng thao tác bật lại auto-commit làm cách xử lý lỗi.
-- Giao dịch gắn với **`Connection`**, không gắn với đối tượng `PreparedStatement` hay với toàn bộ `DataSource`. Hai kết nối riêng sẽ không tự động nằm trong cùng một giao dịch.
+- In `autoCommit = false` mode, a transaction is ended by `commit()` or `rollback()`; the next SQL statement on the connection joins the next transaction.
+- `commit()` is designed for connections with auto-commit disabled; calling it while auto-commit is enabled may throw a `SQLException` per the JDBC contract.
+- Calling `setAutoCommit(true)` while a transaction is active may **automatically commit** that transaction. Do not use re-enabling auto-commit as an error-handling approach.
+- A transaction is bound to a **`Connection`**, not to a `PreparedStatement` object or to the entire `DataSource`. Two separate connections will not automatically share the same transaction.
 
-## 3. Ví dụ hoàn chỉnh: chỉ commit khi tạo đơn hàng thành công
+## 3. Complete example: commit only when order creation succeeds
 
-Giả sử CSDL có hai bảng và hỗ trợ giao dịch. Ví dụ dùng khóa chính do ứng dụng truyền vào để tập trung vào cách commit; trong ứng dụng thực tế, có thể dùng khóa phát sinh và `getGeneratedKeys()`.
+Suppose the database has two tables and supports transactions. The example uses application-supplied primary keys to focus on how `commit` works; in real applications, generated keys and `getGeneratedKeys()` may be used.
 
 ```sql
 CREATE TABLE order_header (
@@ -99,7 +99,7 @@ CREATE TABLE order_line (
 );
 ```
 
-Giả định ứng dụng đã cấu hình một `javax.sql.DataSource` hợp lệ, CSDL và engine bảng có hỗ trợ transaction. Với Java 8+ và một JDBC driver hỗ trợ các API sử dụng trong ví dụ:
+Assume the application has configured a valid `javax.sql.DataSource`, and the DB and table engine support transactions. With Java 8+ and a JDBC driver supporting the APIs used in the example:
 
 ```java
 import java.sql.Connection;
@@ -120,7 +120,7 @@ public final class OrderWriter {
             int quantity
     ) throws SQLException {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
 
         String insertOrder =
@@ -141,7 +141,7 @@ public final class OrderWriter {
                     orderPs.setLong(1, orderId);
                     orderPs.setLong(2, customerId);
                     if (orderPs.executeUpdate() != 1) {
-                        throw new SQLException("Không tạo được order_header");
+                        throw new SQLException("Failed to create order_header");
                     }
 
                     linePs.setLong(1, lineId);
@@ -149,19 +149,19 @@ public final class OrderWriter {
                     linePs.setLong(3, productId);
                     linePs.setInt(4, quantity);
                     if (linePs.executeUpdate() != 1) {
-                        throw new SQLException("Không tạo được order_line");
+                        throw new SQLException("Failed to create order_line");
                     }
                 }
 
-                // Điểm duy nhất xác nhận cả hai lệnh INSERT.
+                // Single point confirming both INSERT statements.
                 connection.commit();
 
             } catch (SQLException | RuntimeException failure) {
-                // Nếu chưa commit được, cố gắng hủy thay đổi chưa xác nhận.
+                // If not yet committed, attempt to discard unconfirmed changes.
                 try {
                     connection.rollback();
                 } catch (SQLException rollbackFailure) {
-                    // Giữ nguyên lỗi gốc; gắn lỗi rollback để chẩn đoán.
+                    // Preserve original error; attach rollback error for diagnostics.
                     failure.addSuppressed(rollbackFailure);
                 }
                 throw failure;
@@ -171,10 +171,10 @@ public final class OrderWriter {
 }
 ```
 
-Ví dụ gọi phương thức:
+Example invocation:
 
 ```java
-// dataSource được cung cấp từ cấu hình ứng dụng.
+// dataSource is provided by the application configuration.
 OrderWriter.createOrder(
         dataSource,
         1001L, // orderId
@@ -185,51 +185,51 @@ OrderWriter.createOrder(
 );
 ```
 
-**Điểm cần quan sát trong ví dụ:**
+**Points to observe in the example:**
 
-1. `connection.setAutoCommit(false)` phải được gọi **trước câu SQL ghi đầu tiên**.
-2. Cả `orderPs` và `linePs` được tạo từ **cùng một biến `connection`**.
-3. Các tham số `?` được bind bằng `setLong()` và `setInt()`; không ghép trực tiếp giá trị vào chuỗi SQL.
-4. Kiểm tra số bản ghi cập nhật xảy ra trước commit; nếu số lượng ngoài mong đợi, phương thức ném lỗi và đi vào nhánh rollback.
-5. Chỉ có **một lệnh `connection.commit()`** sau khi toàn bộ bước ghi thành công.
-6. `catch` cố gắng rollback khi câu SQL hoặc phần kiểm tra thất bại; nếu rollback cũng thất bại, lỗi rollback được ghi dưới dạng *suppressed exception* để không che mất lỗi ban đầu.
-7. `try-with-resources` đóng statement và kết nối kể cả khi phát sinh ngoại lệ. Việc đóng kết nối **không thay thế** lời gọi rollback tường minh.
+1. `connection.setAutoCommit(false)` must be called **before the first write SQL statement**.
+2. Both `orderPs` and `linePs` are created from the **same `connection` variable**.
+3. `?` parameters are bound using `setLong()` and `setInt()`; values are not concatenated directly into SQL strings.
+4. Checking the affected record count occurs before commit; if the count is unexpected, the method throws an error and enters the rollback branch.
+5. There is only **one `connection.commit()` call** after all write steps succeed.
+6. `catch` attempts to roll back when a SQL statement or check fails; if rollback also fails, the rollback error is recorded as a *suppressed exception* so it does not mask the original error.
+7. `try-with-resources` closes the statements and connection even when an exception occurs. Closing the connection **does not replace** an explicit rollback call.
 
-Các khóa `orderId`, `lineId` phải thỏa ràng buộc duy nhất. Nếu `order_line` đã tồn tại với `lineId` đó, lệnh thứ hai có thể phát sinh lỗi khóa trùng. Khi `rollback()` thành công, dòng `order_header` vừa chèn cũng không được giữ lại.
+The keys `orderId` and `lineId` must satisfy uniqueness constraints. If an `order_line` already exists with that `lineId`, the second statement may raise a duplicate-key error. When `rollback()` succeeds, the newly inserted `order_header` row is also not retained.
 
-### Tại sao statement được đóng trước khi commit?
+### Why are the statements closed before commit?
 
-Trong ví dụ, khối `try-with-resources` bên trong hoàn tất, đóng hai `PreparedStatement` rồi mới gọi `connection.commit()` trên kết nối vẫn đang mở. Đây là trình tự hợp lệ đối với các câu `INSERT`/`UPDATE` đã được thực thi. **Đóng `PreparedStatement` không tự commit giao dịch.** Nếu một lệnh đang giữ `ResultSet`, cần quản lý vòng đời `ResultSet` theo quy tắc driver trước khi kết thúc giao dịch.
+In the example, the inner `try-with-resources` block finishes, closing both `PreparedStatement` objects before calling `connection.commit()` on the still-open connection. This is a valid sequence for executed `INSERT`/`UPDATE` statements. **Closing a `PreparedStatement` does not automatically commit the transaction.** If a statement holds a `ResultSet`, the `ResultSet` lifecycle must be managed according to driver rules before ending the transaction.
 
-## 4. Phân biệt `executeUpdate()`, `commit()` và `rollback()`
+## 4. Distinguishing `executeUpdate()`, `commit()`, and `rollback()`
 
-Ba thao tác xử lý những việc khác nhau:
+These three operations handle different responsibilities:
 
-| API | Vai trò | Điều **không** được suy ra |
+| API | Role | What must **not** be inferred |
 |---|---|---|
-| `PreparedStatement.executeUpdate()` | Gửi câu DML đến DBMS và trả về số dòng bị ảnh hưởng trong trường hợp áp dụng. | Không đảm bảo giao dịch nhiều bước đã được commit nếu auto-commit tắt. |
-| `Connection.commit()` | Yêu cầu DBMS xác nhận toàn bộ giao dịch đang hoạt động trên kết nối. | Không xác nhận các giao dịch trên kết nối khác; không sửa logic nghiệp vụ sai. |
-| `Connection.rollback()` | Yêu cầu hủy những thay đổi **chưa được commit** trong giao dịch. | Không thể hủy giao dịch đã commit bằng cùng lệnh rollback thông thường. |
+| `PreparedStatement.executeUpdate()` | Sends a DML statement to the DBMS and returns the affected row count where applicable. | Does not guarantee a multi-step transaction has been committed if auto-commit is off. |
+| `Connection.commit()` | Requests the DBMS to confirm the entire active transaction on the connection. | Does not confirm transactions on other connections; does not fix flawed business logic. |
+| `Connection.rollback()` | Requests discarding **uncommitted** changes in the transaction. | Cannot cancel an already committed transaction with the same ordinary rollback command. |
 
-Ví dụ:
+Example:
 
 ```java
 connection.setAutoCommit(false);
 
-int inserted = ps.executeUpdate(); // Có thể trả về 1.
+int inserted = ps.executeUpdate(); // May return 1.
 if (inserted != 1) {
     connection.rollback();
-    throw new SQLException("Kết quả INSERT ngoài mong đợi");
+    throw new SQLException("Unexpected INSERT result");
 }
 
-connection.commit();               // Xác nhận sau kiểm tra.
+connection.commit();               // Confirm after verification.
 ```
 
-Nếu sau khi `commit()` thành công mà nghiệp vụ cần hoàn tác, ứng dụng phải thực hiện **giao dịch bù** (ví dụ tạo nghiệp vụ hủy đơn hoặc hoàn tiền) tùy quy tắc dữ liệu; gọi `rollback()` khi đó không đảo ngược commit trước.
+If after `commit()` succeeds the business operation needs to be undone, the application must execute a **compensating transaction** (for example, an order cancellation or refund flow) depending on data rules; calling `rollback()` at that point will not reverse the earlier commit.
 
-### Sau `commit()`, auto-commit có tự bật lại không?
+### After `commit()`, does auto-commit re-enable itself?
 
-**Không.** Gọi `commit()` khi `autoCommit = false` kết thúc giao dịch hiện tại nhưng giữ cấu hình auto-commit của kết nối. Nếu sau đó thực hiện thêm `UPDATE`, thay đổi mới thuộc một giao dịch mới và vẫn cần `commit()` hoặc `rollback()`.
+**No.** Calling `commit()` when `autoCommit = false` ends the current transaction while keeping the connection's auto-commit setting. If you subsequently execute another `UPDATE`, the new change belongs to a new transaction and still requires `commit()` or `rollback()`.
 
 ```java
 connection.setAutoCommit(false);
@@ -237,126 +237,126 @@ updateFirstGroup(connection);
 connection.commit();
 
 updateSecondGroup(connection);
-connection.commit(); // Cần cho nhóm thao tác thứ hai.
+connection.commit(); // Needed for the second group of operations.
 ```
 
-Hai hàm `updateFirstGroup` và `updateSecondGroup` ở đây tượng trưng cho các thao tác SQL trên chính `connection`, không phải API JDBC có sẵn.
+The two functions `updateFirstGroup` and `updateSecondGroup` here represent application SQL operations on that same `connection`, not built-in JDBC APIs.
 
-## 5. Điều gì xảy ra khi `commit()` thất bại?
+## 5. What happens when `commit()` fails?
 
-`commit()` có thể ném `SQLException`, ví dụ vì mất kết nối, lỗi I/O, xung đột giao dịch hoặc DBMS không thể xác nhận giao dịch. Cách xử lý phụ thuộc thời điểm lỗi.
+`commit()` can throw a `SQLException`, for example due to connection loss, I/O errors, transaction conflicts, or the DBMS being unable to confirm the transaction. Handling depends on when the error occurs.
 
-**Trước khi commit thành công:** nếu một câu SQL thất bại, chương trình nên rollback giao dịch nếu kết nối còn sử dụng được. Điều này tránh để các câu trước đó dở dang trong cùng transaction.
+**Before commit succeeds:** if a SQL statement fails, the program should roll back the transaction if the connection is still usable. This prevents leaving earlier statements half-done within the same transaction.
 
-**Ngay trong lúc commit:** nếu kết nối đứt hoặc phản hồi bị mất, ứng dụng đôi khi **không biết chắc DBMS đã commit hay chưa**. Một số DBMS có thể đã ghi nhận commit nhưng ứng dụng không nhận được thông báo; việc gọi `rollback()` sau lỗi cũng có thể thất bại hoặc không đảo ngược commit đã xảy ra.
+**Right during commit:** if the connection drops or the response is lost, the application sometimes **cannot be sure whether the DBMS committed or not**. Some DBMSs may have recorded the commit while the application never received the acknowledgment; calling `rollback()` after the error may also fail or fail to reverse a commit that already happened.
 
-Do đó:
+Therefore:
 
-- Đừng kết luận rằng mọi `SQLException` từ `commit()` đồng nghĩa “chắc chắn đã rollback”.
-- Đừng thử gửi lại toàn bộ thao tác tạo đơn hoặc chuyển tiền ngay lập tức nếu có nguy cơ tạo dữ liệu trùng, trừ khi thiết kế đã hỗ trợ **idempotency** (ví dụ mã yêu cầu duy nhất, ràng buộc unique và quy trình đối soát).
-- Giữ thông tin lỗi gốc, kiểm tra trạng thái giao dịch theo quy trình vận hành; khi cần, dùng mã nghiệp vụ duy nhất để xác định kết quả đã được ghi hay chưa.
-- Chỉ báo thành công cho người gọi sau khi đã nhận kết quả commit thành công. Tuy nhiên, nếu xảy ra lỗi khi **đóng** kết nối sau commit, commit có thể đã thành công; cần phân biệt loại lỗi trong log/chẩn đoán.
+- Do not conclude that every `SQLException` from `commit()` means "definitely rolled back".
+- Do not immediately retry the entire order-creation or transfer operation if there is a risk of duplicate data, unless the design already supports **idempotency** (such as a unique request ID, unique constraints, and a reconciliation flow).
+- Preserve the original error details, inspect transaction status per operational procedures; when needed, use a unique business key to determine whether the outcome was persisted.
+- Report success to the caller only after receiving a successful commit result. However, if an error occurs while **closing** the connection after commit, the commit may already have succeeded; distinguish error types in logs/diagnostics.
 
-Mẫu `catch` trong phần 3 thực hiện rollback theo nguyên tắc **cố gắng tốt nhất** (*best effort*) khi xảy ra lỗi. Nó không thể bảo đảm giao dịch chưa được commit nếu kết quả `commit()` bị mất do sự cố mạng.
+The `catch` pattern in Section 3 performs rollback on a **best effort** basis when an error occurs. It cannot guarantee the transaction was not committed if the `commit()` result was lost due to a network failure.
 
-## 6. Những sai lầm thường gặp khi dùng commit
+## 6. Common mistakes when using `commit`
 
-| Lỗi | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Quên `setAutoCommit(false)` | Mỗi lệnh có thể đã được xác nhận riêng, không còn atomicity cho nhiều bước. | Tắt auto-commit trước câu ghi đầu tiên. |
-| Gọi `commit()` ngay sau từng `INSERT` | Một bước sau thất bại vẫn để lại thay đổi của các bước trước. | Đặt commit sau khi **tất cả** thao tác thuộc nghiệp vụ thành công. |
-| Dùng `DataSource.getConnection()` cho từng statement | Các statement có thể chạy ở những giao dịch khác nhau. | Truyền một `Connection` qua các thao tác trong cùng transaction. |
-| Bắt ngoại lệ rồi bỏ qua, vẫn commit | Có thể commit dữ liệu thiếu hoặc sai. | Xử lý thất bại theo chính sách: rollback hoặc xác định rõ có thể tiếp tục. |
-| Coi `close()` tự rollback | Hành vi với transaction đang hoạt động khi đóng kết nối có thể phụ thuộc driver/pool. | Gọi `commit()` hoặc `rollback()` rõ ràng trước khi đóng. |
-| Bật `setAutoCommit(true)` để “dọn” kết nối khi đang lỗi | Có thể vô tình commit giao dịch còn hoạt động. | Rollback trước; chỉ thay đổi trạng thái sau khi đã kết thúc giao dịch an toàn. |
-| Tự gửi SQL `COMMIT` xen lẫn `Connection.commit()` | Driver và logic quản lý trạng thái có thể không nhất quán. | Ưu tiên API quản lý transaction của JDBC. |
-| Nghĩ commit giải quyết mọi ghi đè đồng thời | Có thể xảy ra lost update, deadlock hoặc lỗi serialization. | Thiết kế isolation, khóa hoặc optimistic locking theo nghiệp vụ. |
+| Forgetting `setAutoCommit(false)` | Each statement may be confirmed individually, losing multi-step atomicity. | Disable auto-commit before the first write statement. |
+| Calling `commit()` immediately after each `INSERT` | A later step failing still leaves changes from earlier steps persisted. | Place commit after **all** operations in the business flow succeed. |
+| Calling `DataSource.getConnection()` per statement | Statements may run in different transactions. | Pass one `Connection` across operations in the same transaction. |
+| Catching and ignoring exceptions, then still committing | May commit incomplete or invalid data. | Handle failures per policy: roll back or explicitly determine whether continuation is safe. |
+| Assuming `close()` automatically rolls back | Behavior with an active transaction when closing a connection may depend on driver/pool. | Explicitly call `commit()` or `rollback()` before closing. |
+| Calling `setAutoCommit(true)` to "clean up" a connection on error | May accidentally commit a still-active transaction. | Roll back first; only change state after the transaction has safely ended. |
+| Mixing raw SQL `COMMIT` with `Connection.commit()` | Driver and state-management logic may become inconsistent. | Prefer JDBC transaction-management APIs. |
+| Thinking commit resolves all concurrent overwrites | Lost updates, deadlocks, or serialization errors can still happen. | Design isolation, locking, or optimistic locking per business needs. |
 
-### Giao dịch ngắn và batch
+### Short transactions and batches
 
-Một transaction dài có thể giữ khóa lâu hơn, tăng khả năng tranh chấp hoặc dùng nhiều tài nguyên DBMS. Không nên bao gồm cuộc gọi HTTP chậm, chờ thao tác người dùng hoặc xử lý nặng không liên quan trong thời gian giữ giao dịch mở.
+A long transaction can hold locks longer, increase contention, or consume more DBMS resources. Do not include slow HTTP calls, waiting on user input, or heavy unrelated processing while holding a transaction open.
 
-Khi ghi nhiều bản ghi bằng `PreparedStatement.addBatch()` / `executeBatch()`, vẫn có thể gom toàn bộ batch trong **một transaction** bằng `setAutoCommit(false)` rồi `commit()` sau khi kiểm tra kết quả. Nếu batch gặp lỗi, xử lý `BatchUpdateException` và rollback theo yêu cầu atomicity. Một số câu trong batch có thể đã được thực thi trước khi gặp lỗi, nên **không suy đoán batch tự rollback** chỉ từ việc `executeBatch()` ném ngoại lệ.
+When writing multiple records via `PreparedStatement.addBatch()` / `executeBatch()`, you can still wrap the entire batch in **one transaction** using `setAutoCommit(false)` and then calling `commit()` after checking the results. If the batch encounters an error, handle `BatchUpdateException` and roll back according to atomicity requirements. Some statements in the batch may already have executed before the error occurred, so **do not assume a batch rolls back automatically** merely because `executeBatch()` throws an exception.
 
-## 7. Phạm vi giao dịch, mức cô lập và DDL
+## 7. Transaction scope, isolation levels, and DDL
 
-**Phạm vi một kết nối.** Các lệnh thuộc cùng transaction phải được thực hiện qua cùng `Connection`. Ví dụ, mở một kết nối mới trong DAO con sẽ khiến lệnh của DAO con nằm ở một transaction riêng, dù phương thức bên ngoài chưa commit.
+**Single-connection scope.** Statements belonging to the same transaction must execute through the same `Connection`. For instance, opening a new connection in a child DAO puts the child DAO's statements in a separate transaction, even if the outer method has not committed yet.
 
-**Isolation.** Khi giao dịch A commit, thay đổi trở thành dữ liệu đã xác nhận. Tuy nhiên, giao dịch B đang dùng snapshot cũ hoặc một mức isolation nhất định có thể chưa nhìn thấy thay đổi này cho đến khi bắt đầu transaction hoặc snapshot mới. Vì vậy, không nên phát biểu “mọi kết nối sẽ nhìn thấy dữ liệu ngay lập tức” mà bỏ qua mức cô lập và thời điểm đọc.
+**Isolation.** When transaction A commits, changes become confirmed data. However, transaction B using an older snapshot or a certain isolation level may not yet see those changes until starting a new transaction or snapshot. Therefore, you should not state "every connection will see the data immediately" while ignoring isolation levels and read timing.
 
-**DDL.** Một số hệ quản trị tự commit trước hoặc sau lệnh định nghĩa cấu trúc như `CREATE TABLE` hoặc `ALTER TABLE`; có hệ hỗ trợ DDL transaction tốt hơn. Đừng giả định rằng đặt DDL giữa hai câu `INSERT` luôn có thể rollback toàn bộ. Ví dụ tạo bảng ở phần 3 chỉ để chuẩn bị schema, **không** phải thao tác được chạy giữa transaction tạo đơn.
+**DDL.** Some DBMSs implicitly commit before or after schema-definition statements such as `CREATE TABLE` or `ALTER TABLE`; others have better support for transactional DDL. Do not assume that placing DDL between two `INSERT` statements can always be rolled back as a whole. The table-creation example in Section 3 is only for schema setup, **not** an operation to run mid-transaction during order creation.
 
-**Khả năng hỗ trợ:** các ví dụ giả định engine và driver hỗ trợ transaction. Có thể truy vấn `DatabaseMetaData.supportsTransactions()` để kiểm tra khả năng cơ bản, đồng thời xác minh loại bảng, mức isolation và hành vi của phiên bản DBMS thực tế.
+**Capability support:** the examples assume the engine and driver support transactions. You can query `DatabaseMetaData.supportsTransactions()` to check basic support, while also verifying table types, isolation levels, and the behavior of your actual DBMS version.
 
-## 8. Commit khác gì với savepoint?
+## 8. How is `commit` different from a savepoint?
 
-Khi một nghiệp vụ có phần được phép thử lại hoặc bỏ qua, JDBC cung cấp `Savepoint` nếu DBMS/driver hỗ trợ:
+When a business flow has a part that may be retried or skipped, JDBC provides `Savepoint` if supported by the DBMS/driver:
 
 ```java
 import java.sql.Connection;
 import java.sql.Savepoint;
 
-// Giả định connection.setAutoCommit(false) đã được gọi.
+// Assume connection.setAutoCommit(false) has already been called.
 Savepoint beforeOptionalStep = connection.setSavepoint();
 
 try {
-    // Thực thi một thao tác phụ có thể thất bại.
+    // Execute an optional operation that might fail.
     performOptionalUpdate(connection);
 } catch (SQLException problem) {
     connection.rollback(beforeOptionalStep);
-    // Quyết định nghiệp vụ: ghi log hoặc xử lý lỗi phù hợp.
+    // Business decision: log or handle the error appropriately.
 }
 
-// Sau đó vẫn cần commit toàn bộ các thay đổi được giữ lại.
+// Afterward, all retained changes still need to be committed.
 connection.commit();
 ```
 
-`performOptionalUpdate` là phương thức minh họa do ứng dụng tự định nghĩa.
+`performOptionalUpdate` is an illustrative application-defined method.
 
-`rollback(savepoint)` chỉ hoàn tác phần thay đổi sau savepoint tương ứng, còn `commit()` vẫn là **lần xác nhận cuối cùng** cho các thay đổi còn lại. Savepoint không phải “commit nhỏ”, không nên dùng để che lỗi vi phạm quy tắc bắt buộc, và có thể bị hạn chế tùy DBMS.
+`rollback(savepoint)` only undoes changes made after that savepoint, whereas `commit()` remains the **final confirmation** for the remaining changes. A savepoint is not a "mini-commit", should not be used to mask violations of mandatory rules, and may have DBMS-specific limitations.
 
-## 9. Kiểm chứng hành vi commit bằng thí nghiệm
+## 9. Verifying commit behavior experimentally
 
-Nên dùng CSDL thử nghiệm có transaction thực sự, tránh kiểm tra chỉ bằng mock `Connection`. Với schema `order_header` và `order_line` ở trên, thử các tình huống:
+Use a real transactional test database rather than testing solely with a mocked `Connection`. With the `order_header` and `order_line` schema above, try these cases:
 
-1. **Cả hai câu chèn thành công:** gọi `createOrder(...)`, sau khi phương thức trả về, mở **kết nối mới** và xác nhận có đúng một `order_header` cùng một `order_line`.
-2. **Câu thứ hai thất bại:** thử `lineId` trùng khóa chính hoặc ràng buộc thích hợp khiến `INSERT order_line` thất bại; xác nhận không có `order_header` mới của lần gọi đó sau khi rollback thành công.
-3. **So sánh auto-commit:** tách hai lệnh chèn thành hai câu chạy trong chế độ auto-commit; thấy rằng lỗi câu thứ hai không tự xóa dữ liệu câu thứ nhất đã commit.
-4. **Nhiều lần ghi trên cùng kết nối:** gọi `commit()` sau nhóm thứ nhất, thực hiện thêm thao tác ở nhóm thứ hai; nếu nhóm thứ hai thất bại và rollback, nhóm thứ nhất vẫn tồn tại.
-5. **Lỗi khi commit:** mô phỏng sự cố kết nối bằng môi trường kiểm thử phù hợp và xác minh tầng gọi không tự động kết luận dữ liệu đã rollback; nếu có retry, phải dựa vào khóa nghiệp vụ/idempotency.
-6. **Tính hiển thị:** một kết nối thứ hai đọc sau commit trong transaction mới; khi đánh giá kết quả, kiểm tra cả mức isolation và thời điểm snapshot của kết nối đọc.
+1. **Both inserts succeed:** call `createOrder(...)`, and after the method returns, open a **new connection** and verify there is exactly one `order_header` and one `order_line`.
+2. **Second statement fails:** try a duplicate `lineId` primary key or suitable constraint so `INSERT order_line` fails; verify no new `order_header` from that call remains after rollback succeeds.
+3. **Compare auto-commit:** separate the two inserts into two statements run under auto-commit mode; observe that failure of the second statement does not automatically remove data committed by the first.
+4. **Multiple writes on the same connection:** call `commit()` after the first group, perform more operations in a second group; if the second group fails and rolls back, the first group remains present.
+5. **Failure during commit:** simulate a connection failure in an appropriate test environment and verify the caller does not automatically conclude data was rolled back; if retrying, rely on a business key/idempotency.
+6. **Visibility:** a second connection reads after commit in a new transaction; when evaluating results, check both the isolation level and snapshot timing of the reading connection.
 
-Có thể dùng câu SQL kiểm tra với tham số:
+You can use parameterized verification SQL queries:
 
 ```sql
 SELECT COUNT(*) FROM order_header WHERE id = ?;
 SELECT COUNT(*) FROM order_line WHERE order_id = ?;
 ```
 
-Khi viết test tích hợp, nên xóa hoặc cô lập dữ liệu thử một cách có chủ đích. Trường hợp lỗi rollback có thể làm dữ liệu cần kiểm tra khác dự tính, nên kiểm tra kết quả thực tế thay vì dựa vào thông báo lỗi.
+When writing integration tests, intentionally clean up or isolate test data. In cases where a rollback error leaves data different from expectations, inspect the actual data state rather than relying solely on error messages.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**1. Tại sao gọi `executeUpdate()` thành công hai lần vẫn chưa đủ để kết luận “đơn hàng đã được xác nhận”?**
+**1. Why is calling `executeUpdate()` successfully twice still not enough to conclude "the order has been confirmed"?**
 
-Vì khi `autoCommit = false`, các câu SQL đã thực thi vẫn đang thuộc transaction chưa commit. Chỉ sau `connection.commit()` thành công mới có kết quả xác nhận được báo về từ DBMS.
+Because when `autoCommit = false`, the executed SQL statements still belong to an uncommitted transaction. Only after `connection.commit()` succeeds is the confirmed result reported back by the DBMS.
 
-**2. Nếu thêm `order_header` rồi `commit()`, sau đó thêm `order_line` thất bại, có thể gọi `rollback()` để xóa `order_header` vừa commit không?**
+**2. If you insert `order_header` and call `commit()`, and then inserting `order_line` fails, can you call `rollback()` to delete the just-committed `order_header`?**
 
-Không. `rollback()` chỉ xử lý thay đổi chưa commit của giao dịch hiện tại. Cần thiết kế điểm commit ở cuối toàn bộ nghiệp vụ hoặc thực hiện một giao dịch bù phù hợp.
+No. `rollback()` only handles uncommitted changes in the current transaction. You need to place the commit point at the end of the entire business operation or execute an appropriate compensating transaction.
 
-**3. Sau khi `commit()` thành công, `connection.getAutoCommit()` sẽ là gì nếu trước đó đã gọi `setAutoCommit(false)`?**
+**3. After `commit()` succeeds, what will `connection.getAutoCommit()` be if `setAutoCommit(false)` was called beforehand?**
 
-Vẫn là `false`. Ứng dụng cần quyết định rõ transaction tiếp theo và cách hoàn tất hoặc đóng kết nối.
+It remains `false`. The application must explicitly decide the next transaction and how to finish or close the connection.
 
-**4. Nếu `commit()` ném lỗi do mất kết nối, có chắc chắn dữ liệu chưa được ghi không?**
+**4. If `commit()` throws an error due to connection loss, is it certain that the data was not written?**
 
-Không. Trạng thái có thể chưa biết vì DBMS có thể đã commit nhưng ứng dụng không nhận được phản hồi. Cần cơ chế đối soát và idempotency nếu thử lại.
+No. The state may be unknown because the DBMS might have committed while the application failed to receive the response. Reconciliation and idempotency mechanisms are needed if retrying.
 
-**5. Tại sao một phương thức con tự mở kết nối mới có thể phá vỡ transaction của phương thức gọi?**
+**5. Why can a child method opening a new connection on its own break the caller's transaction?**
 
-Vì transaction JDBC thông thường gắn với từng `Connection`. `commit()` của kết nối ngoài không xác nhận hoặc rollback được thay đổi trên kết nối khác.
+Because typical JDBC transactions are bound to each `Connection`. `commit()` on the outer connection does not confirm or roll back changes on a different connection.
 
-## Ghi nhớ khi áp dụng
+## Takeaways when applying
 
-`Connection.commit()` là điểm xác nhận cho **toàn bộ thao tác SQL chưa commit trên cùng một kết nối**. Để bảo vệ một nghiệp vụ nhiều bước, hãy tắt auto-commit, thực thi SQL tham số hóa bằng `PreparedStatement`, kiểm tra kết quả, chỉ commit khi mọi điều kiện thành công và rollback khi thất bại. Xử lý ngoại lệ từ commit cẩn thận vì kết quả giao dịch có thể không xác định khi mất liên lạc với DBMS; đóng tài nguyên bằng `try-with-resources` và dùng thiết kế idempotency cho các thao tác có thể phải thử lại.
+`Connection.commit()` is the confirmation point for **all uncommitted SQL operations on the same connection**. To protect a multi-step business operation, disable auto-commit, execute parameterized SQL with `PreparedStatement`, inspect results, commit only when every condition succeeds, and roll back on failure. Handle exceptions from commit carefully because transaction outcomes can be indeterminate when communication with the DBMS is lost; close resources using `try-with-resources` and use idempotency designs for operations that may need retries.

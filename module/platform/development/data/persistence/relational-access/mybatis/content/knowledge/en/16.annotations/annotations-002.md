@@ -1,20 +1,20 @@
-# Ghi dữ liệu bằng @Insert, @Update và @Delete
+# Writing Data with @Insert, @Update, and @Delete
 
-MyBatis cho phép đặt các câu SQL ghi dữ liệu ngay trên phương thức của Mapper interface. Ba annotation thường dùng là `@Insert`, `@Update` và `@Delete`. Chúng phù hợp với các câu lệnh ngắn, có cấu trúc rõ ràng và không cần mở một file XML chỉ để chứa một vài thao tác đơn giản.
+MyBatis lets you place data-writing SQL statements directly on Mapper interface methods. The three commonly used annotations are `@Insert`, `@Update`, and `@Delete`. They fit short, clearly structured statements where opening an XML file just to hold a few simple operations is unnecessary.
 
-Việc sử dụng annotation không thay đổi bản chất của MyBatis: lập trình viên chủ động viết SQL, MyBatis bind tham số và thực thi câu lệnh thông qua JDBC. Vì vậy, vẫn phải quyết định đúng điều kiện `WHERE`, hiểu số hàng tác động, quản lý giao dịch và xử lý khóa được cơ sở dữ liệu sinh ra.
+Using annotations does not change the core nature of MyBatis: the developer remains in charge of writing the SQL, while MyBatis binds parameters and executes the statement through JDBC. Therefore, you still must choose the right `WHERE` conditions, understand affected row counts, manage transactions, and handle database-generated keys.
 
-Bài học sử dụng Java 17 để có text block và ví dụ bảng tài khoản. Các ví dụ annotation thuộc package `org.apache.ibatis.annotations`, trừ khi có ghi chú khác.
+This lesson uses Java 17 for text blocks and an account table example. Annotation examples belong to the `org.apache.ibatis.annotations` package unless noted otherwise.
 
-## 1. Hợp đồng cơ bản của ba annotation
+## 1. Basic Contract of the Three Annotations
 
-| Annotation | Loại thao tác điển hình | Giá trị trả về thường dùng |
+| Annotation | Typical Operation Type | Common Return Value |
 | --- | --- | --- |
-| `@Insert` | Thêm một hoặc nhiều bản ghi | `int`: số hàng tác động |
-| `@Update` | Sửa dữ liệu theo điều kiện | `int`: số hàng tác động |
-| `@Delete` | Xóa dữ liệu theo điều kiện | `int`: số hàng tác động |
+| `@Insert` | Insert one or more records | `int`: number of affected rows |
+| `@Update` | Modify data matching conditions | `int`: number of affected rows |
+| `@Delete` | Delete data matching conditions | `int`: number of affected rows |
 
-Một ví dụ tối giản:
+A minimal example:
 
 ```java
 public interface AccountMapper {
@@ -23,13 +23,13 @@ public interface AccountMapper {
 }
 ```
 
-MyBatis tạo implementation cho interface này khi Mapper đã được đăng ký. Ứng dụng gọi phương thức Java như bình thường; mapper proxy lấy SQL từ annotation rồi thực thi với các giá trị được truyền vào.
+MyBatis generates an implementation for this interface once the Mapper has been registered. The application calls the Java method normally; the mapper proxy takes the SQL from the annotation and executes it with the supplied values.
 
-Không cần tự cài đặt `AccountMapper`, cũng không cần gắn `@Update` lên một phương thức trong lớp service. Trong MyBatis thuần, đăng ký bằng `configuration.addMapper(AccountMapper.class)` hoặc cấu hình tương đương. Với MyBatis-Spring Boot, dự án có thể dùng `@Mapper` trên interface hoặc `@MapperScan` để quét package.
+There is no need to implement `AccountMapper` manually, nor to place `@Update` on a method in a service class. In plain MyBatis, register it via `configuration.addMapper(AccountMapper.class)` or equivalent configuration. With MyBatis-Spring Boot, the project can use `@Mapper` on the interface or `@MapperScan` to scan packages.
 
-## 2. Chuẩn bị bảng và đối tượng tham số
+## 2. Preparing the Table and Parameter Object
 
-DDL sau sử dụng cú pháp identity tương thích PostgreSQL. Khi dùng hệ quản trị khác, cần điều chỉnh phần sinh khóa và kiểu dữ liệu theo dialect tương ứng.
+The following DDL uses PostgreSQL-compatible identity syntax. When using another database engine, adjust key generation and data types according to the target dialect.
 
 ```sql
 CREATE TABLE app_account (
@@ -40,7 +40,7 @@ CREATE TABLE app_account (
 );
 ```
 
-Đối tượng tham số có getter để MyBatis đọc thuộc tính và setter cho `id` để nhận khóa sinh ra:
+The parameter object provides getters for MyBatis to read properties and a setter for `id` to receive the generated key:
 
 ```java
 package com.example.account;
@@ -94,9 +94,9 @@ public class Account {
 }
 ```
 
-Đây là một đối tượng tham số mutable có chủ đích, thuận tiện cho ví dụ generated key. Nếu ứng dụng dùng domain bất biến hoặc record, không nên trông đợi MyBatis ghi ngược khóa vào một thành phần final. Có thể dùng command mutable riêng, sinh ID trước, hoặc chọn cơ chế lấy kết quả phù hợp với hệ quản trị và phiên bản MyBatis.
+This is intentionally a mutable parameter object, convenient for demonstrating generated keys. If the application uses an immutable domain model or record, do not expect MyBatis to write a generated key back into a final component. You can use a separate mutable command object, generate the ID beforehand, or choose a result-retrieval mechanism compatible with your database and MyBatis version.
 
-## 3. Thêm một bản ghi bằng @Insert
+## 3. Inserting a Record with @Insert
 
 ```java
 package com.example.account;
@@ -130,9 +130,9 @@ public interface AccountMapper {
 }
 ```
 
-Ở phương thức `insert`, tham số duy nhất là một `Account` và không có `@Param`. Vì vậy, `#{email}` đọc thuộc tính `email` từ đối tượng đó. Tên trong placeholder là tên thuộc tính Java, không phải tên cột SQL: `#{displayName}` tương ứng với getter `getDisplayName()`, còn cột đích là `display_name`.
+In the `insert` method, the sole parameter is an `Account` without `@Param`. Thus, `#{email}` reads the `email` property from that object. The name inside the placeholder is the Java property name, not the SQL column name: `#{displayName}` corresponds to getter `getDisplayName()`, while the target column is `display_name`.
 
-Lệnh gọi:
+Call:
 
 ```java
 Account account = new Account("an@example.com", "An");
@@ -145,24 +145,24 @@ if (affectedRows != 1) {
 Long generatedId = account.getId();
 ```
 
-Có hai kết quả khác nhau:
+There are two distinct outputs:
 
-- `affectedRows` là số hàng tác động do câu INSERT trả về qua JDBC.
-- `account.getId()` là khóa MyBatis ghi ngược sau khi lấy generated keys.
+- `affectedRows` is the number of affected rows returned by the INSERT via JDBC.
+- `account.getId()` is the key MyBatis writes back after retrieving generated keys.
 
-Đổi kiểu trả về của phương thức `insert` từ `int` thành `Long` không biến nó thành phương thức trả ID. Với hợp đồng DML thông thường, MyBatis vẫn diễn giải giá trị trả về từ số hàng tác động.
+Changing the return type of the `insert` method from `int` to `Long` does not turn it into a method that returns the ID. Under standard DML contracts, MyBatis still derives the return value from the affected row count.
 
-### 3.1. Ý nghĩa của các thuộc tính generated key
+### 3.1. Meaning of the Generated Key Attributes
 
-`useGeneratedKeys = true` yêu cầu sử dụng cơ chế generated keys của JDBC. `keyProperty = "id"` là thuộc tính Java cần nhận giá trị; `keyColumn = "id"` mô tả cột khóa ở phía cơ sở dữ liệu.
+`useGeneratedKeys = true` requests using JDBC's generated keys mechanism. `keyProperty = "id"` is the Java property that receives the value; `keyColumn = "id"` describes the key column on the database side.
 
-Khả năng lấy khóa phụ thuộc hệ quản trị, JDBC driver và cách thực thi câu lệnh. Cần kiểm thử trên cấu hình thực tế, đặc biệt với INSERT nhiều hàng hoặc batch. Không nên suy ra rằng driver đã trả đúng khóa chỉ vì INSERT thành công.
+Key retrieval capability depends on the database, JDBC driver, and statement execution mode. Test on the actual configuration, especially with multi-row INSERTs or batching. Do not infer that the driver returned the right key simply because the INSERT succeeded.
 
-Khóa được gán vào object trước khi giao dịch nhất thiết đã commit. Nếu giao dịch rollback sau đó, object Java vẫn có thể đang giữ ID, nhưng bản ghi không tồn tại trong dữ liệu đã commit. Giá trị ID trên object không phải bằng chứng rằng nghiệp vụ đã lưu thành công.
+The key is assigned to the object before the transaction has necessarily committed. If the transaction rolls back afterward, the Java object may still hold the ID, even though the record does not exist in committed data. Having an ID value on the object is not proof that the business operation saved successfully.
 
-### 3.2. Khi thêm @Param cho đối tượng
+### 3.2. When Adding @Param to the Object
 
-Nếu đổi chữ ký thành:
+If the signature is changed to:
 
 ```java
 @Insert("""
@@ -174,38 +174,38 @@ Nếu đổi chữ ký thành:
 int insertNamed(@Param("account") Account account);
 ```
 
-thì các đường dẫn tham số và `keyProperty` cũng được đổi theo tên `account` đã công khai. Giữ nhất quán quy tắc đặt tên giúp tránh lỗi không tìm thấy thuộc tính hoặc gán khóa sai đối tượng khi phương thức có nhiều tham số.
+then both the parameter paths and `keyProperty` must also change to match the exposed name `account`. Keeping naming rules consistent prevents property-not-found errors or assigning the key to the wrong object when a method has multiple parameters.
 
-## 4. Bind tham số bằng #{...}
+## 4. Binding Parameters with #{...}
 
-`#{...}` tạo tham số bind trong `PreparedStatement`. Ví dụ:
+`#{...}` creates bind parameters in a `PreparedStatement`. For example:
 
 ```java
 @Update("UPDATE app_account SET display_name = #{name} WHERE id = #{id}")
 int rename(@Param("id") Long id, @Param("name") String name);
 ```
 
-Về ý tưởng, SQL được gửi đi với placeholder JDBC:
+Conceptually, the SQL sent uses JDBC placeholders:
 
 ```sql
 UPDATE app_account SET display_name = ? WHERE id = ?
 ```
 
-Giá trị được truyền riêng qua driver. Một chuỗi có dấu nháy vẫn là giá trị của cột `display_name`, không tự trở thành một phần của cú pháp SQL.
+Values are passed separately through the driver. A string containing quotes remains a value for the `display_name` column and does not become part of SQL syntax.
 
-Không bọc placeholder trong dấu nháy:
+Do not wrap placeholders in quotes:
 
 ```sql
--- Đúng
+-- Correct
 SET display_name = #{name}
 
--- Sai: placeholder JDBC bị đặt trong chuỗi SQL
+-- Wrong: JDBC placeholder is placed inside a SQL string literal
 SET display_name = '#{name}'
 ```
 
-`${...}` là thay thế văn bản trực tiếp. Nó không phù hợp để chèn email, tên hiển thị hoặc ID do bên gọi cung cấp. Tên bảng và tên cột thường không thể bind bằng `#{...}`; nếu thật sự có nhu cầu lựa chọn động, hãy ánh xạ một tập lựa chọn cố định sang SQL do ứng dụng kiểm soát.
+`${...}` performs direct text substitution. It is unsuitable for inserting caller-supplied emails, display names, or IDs. Table names and column names generally cannot be bound with `#{...}`; if dynamic selection is truly needed, map a fixed set of choices to application-controlled SQL.
 
-Khi một giá trị `null` cần được bind, một số driver yêu cầu JDBC type cụ thể. Có thể khai báo tại placeholder:
+When a `null` value needs to be bound, some drivers require an explicit JDBC type. It can be declared in the placeholder:
 
 ```java
 @Update("""
@@ -218,41 +218,41 @@ int updateBiography(
         @Param("biography") String biography);
 ```
 
-Ví dụ trên giả định cột `biography` cho phép `NULL`. Khai báo `jdbcType` không làm mất ràng buộc `NOT NULL` của cơ sở dữ liệu.
+This example assumes the `biography` column allows `NULL`. Specifying `jdbcType` does not override a `NOT NULL` constraint in the database.
 
-Với nhiều tham số, nên dùng `@Param` có tên rõ ràng. Không phụ thuộc vào những tên như `arg0`, `param1` hoặc tên tham số mà chỉ có một số cấu hình biên dịch mới giữ lại.
+With multiple parameters, use `@Param` with clear names. Do not rely on names like `arg0`, `param1`, or parameter names preserved only under certain compiler flags.
 
-## 5. Cập nhật và diễn giải số hàng tác động
+## 5. Updating and Interpreting Affected Row Counts
 
-Phương thức cập nhật tên ở ví dụ chính có điều kiện `WHERE id = #{id}`. Vì `id` là khóa chính, số hàng phù hợp tối đa là một.
+The name-updating method in the main example has the condition `WHERE id = #{id}`. Because `id` is the primary key, at most one row can match.
 
 ```java
 int rows = mapper.updateDisplayName(10L, "An Nguyễn");
 if (rows == 0) {
-    // Xử lý theo hợp đồng nghiệp vụ và hành vi driver đang dùng.
+    // Handle according to the business contract and the driver's behavior.
 }
 ```
 
-Không nên luôn diễn giải `0` là “ID không tồn tại”. Với UPDATE, cách tính số hàng phù hợp hay số hàng thực sự thay đổi có thể phụ thuộc hệ quản trị và cấu hình driver. Nếu giá trị mới giống giá trị hiện tại, kết quả cần được hiểu theo hành vi đã kiểm chứng của môi trường triển khai.
+Do not always interpret `0` as "ID does not exist". For UPDATE, whether the count reflects matched rows or actually modified rows can depend on the database and driver configuration. If the new value equals the current value, the result must be interpreted according to the verified behavior of the deployment environment.
 
-Các kiểu trả về thông dụng cho DML còn có `long`, `boolean` và `void`:
+Other common DML return types include `long`, `boolean`, and `void`:
 
-| Kiểu trả về | Cách hiểu | Khi nên dùng |
+| Return Type | Interpretation | When to Use |
 | --- | --- | --- |
-| `int` hoặc `Integer` | Số hàng tác động | Khi cần kiểm tra 0, 1 hoặc nhiều hàng |
-| `long` hoặc `Long` | Giá trị số hàng tác động được biểu diễn dưới dạng long | Khi hợp đồng phương thức chọn kiểu long; không tự tạo khả năng đếm vượt giới hạn của cơ chế JDBC đang dùng |
-| `boolean` hoặc `Boolean` | Có số hàng tác động lớn hơn 0 hay không trong chế độ thực thi thông thường | Chỉ khi không cần phân biệt một hàng và nhiều hàng |
-| `void` | Bỏ qua giá trị đếm | Khi ứng dụng chủ động không dùng số hàng tác động |
+| `int` or `Integer` | Number of affected rows | When you need to check 0, 1, or multiple rows |
+| `long` or `Long` | Affected row count represented as a long | When the method contract chooses long; does not itself grant counting beyond the underlying JDBC mechanism's limits |
+| `boolean` or `Boolean` | Whether affected rows > 0 in normal execution mode | Only when distinguishing one row from multiple rows is unnecessary |
+| `void` | Discards the count | When the application intentionally does not use the affected row count |
 
-Nếu nghiệp vụ yêu cầu sửa đúng một bản ghi, `int` thường truyền đạt hợp đồng tốt hơn `boolean`. Giá trị `true` không cho biết đã sửa một hay nhiều hàng.
+If business logic requires modifying exactly one record, `int` generally communicates the contract better than `boolean`. Returning `true` does not indicate whether one or many rows were modified.
 
-Các diễn giải trên dành cho executor thực thi statement trực tiếp như `SIMPLE` hoặc `REUSE`. Với `ExecutorType.BATCH`, giá trị nhận ngay từ lời gọi mapper chưa phải số hàng cuối cùng; cần đọc kết quả khi batch được flush.
+These interpretations apply to executors that execute statements directly, such as `SIMPLE` or `REUSE`. With `ExecutorType.BATCH`, the value returned immediately from a mapper call is not yet the final row count; results must be read when the batch is flushed.
 
-## 6. Cập nhật có điều kiện với optimistic locking
+## 6. Conditional Updates with Optimistic Locking
 
-Nếu hai yêu cầu cùng đọc một tài khoản rồi cập nhật, câu UPDATE chỉ có `WHERE id = ...` có thể khiến yêu cầu sau ghi đè thay đổi của yêu cầu trước. MyBatis không tự thêm điều kiện version chỉ vì object có trường `version`.
+If two requests both read an account and then update it, an UPDATE with only `WHERE id = ...` can allow the later request to overwrite the earlier request's changes. MyBatis does not automatically add a version condition just because the object has a `version` field.
 
-Có thể viết điều kiện kiểm soát đồng thời ngay trong annotation:
+Concurrency control conditions can be written directly in the annotation:
 
 ```java
 @Update("""
@@ -268,37 +268,37 @@ int updateDisplayNameIfVersionMatches(
         @Param("expectedVersion") long expectedVersion);
 ```
 
-Với bản ghi đang có `version = 3`:
+For a record currently at `version = 3`:
 
-1. Yêu cầu A cập nhật bằng `expectedVersion = 3`, thành công và đưa version lên 4.
-2. Yêu cầu B vẫn gửi `expectedVersion = 3`; không còn hàng phù hợp.
-3. Ứng dụng nhận `0` và xử lý xung đột hoặc trường hợp dữ liệu đã bị xóa.
+1. Request A updates with `expectedVersion = 3`, succeeds, and advances version to 4.
+2. Request B still sends `expectedVersion = 3`; no rows match.
+3. The application receives `0` and handles the conflict or the case where the record was deleted.
 
-Một lời gọi trả về `0` ở đây chưa phân biệt bản ghi không tồn tại với version đã thay đổi. API có thể coi cả hai là không cập nhật được; nếu cần phân biệt cho người dùng, phải thiết kế thêm bước đọc và chấp nhận các vấn đề cạnh tranh có thể xuất hiện giữa các statement.
+A return value of `0` here does not distinguish between a non-existent record and a changed version. The API can treat both as unable to update; if they must be distinguished for the user, an additional read step is needed while accepting potential race conditions between statements.
 
-Vì SQL đã tăng version, MyBatis không tự tăng `account.version` trong object Java đã có ở bộ nhớ. Ứng dụng cần cập nhật snapshot của mình hoặc đọc lại theo hợp đồng thích hợp.
+Because the SQL increments the version, MyBatis does not automatically increment `account.version` in the Java object already in memory. The application needs to update its snapshot or re-read according to an appropriate contract.
 
-Khi áp dụng optimistic locking cho một loại dữ liệu, các đường cập nhật khác cũng cần tuân thủ quy tắc version. Nếu một phương thức khác sửa dữ liệu mà không tăng version, cơ chế phát hiện xung đột có thể bị bỏ qua. Phương thức cập nhật cơ bản ở phần trước chỉ minh họa cú pháp; trong thiết kế dùng optimistic locking, cần thay nó bằng hợp đồng có version phù hợp.
+When applying optimistic locking to a data type, all other update paths must also obey the version rule. If another method modifies data without incrementing the version, conflict detection can be bypassed. The basic update method in the earlier section only illustrated syntax; in a design using optimistic locking, it should be replaced by a version-aware contract.
 
-## 7. Xóa dữ liệu bằng @Delete
+## 7. Deleting Data with @Delete
 
 ```java
 @Delete("DELETE FROM app_account WHERE id = #{id}")
 int deleteById(@Param("id") Long id);
 ```
 
-`@Delete` không tự thêm `WHERE`, không tự kiểm tra khóa chính và không yêu cầu xác nhận trước khi thực thi. Câu SQL nào được khai báo thì câu đó được chạy.
+`@Delete` does not automatically add a `WHERE` clause, check primary keys, or ask for confirmation before executing. Whatever SQL is declared is what gets executed.
 
-Với thao tác xóa một bản ghi, hãy dùng phương thức có hợp đồng rõ ràng thay vì một phương thức nhận những điều kiện tùy ý có thể đều rỗng. Câu lệnh không có `WHERE` sẽ xóa tất cả hàng của bảng:
+For single-record deletion, use a method with a clear contract rather than one taking arbitrary optional criteria that could all be empty. A statement without `WHERE` deletes every row in the table:
 
 ```java
 @Delete("DELETE FROM app_account")
 int deleteAll();
 ```
 
-Chỉ khai báo một thao tác như vậy nếu đó thực sự là nghiệp vụ được thiết kế. Tên phương thức Java không giới hạn phạm vi của SQL: một phương thức tên `deleteById` nhưng SQL thiếu `WHERE` vẫn xóa toàn bảng.
+Declare such an operation only if it is truly an intended business capability. The Java method name does not restrict the SQL's scope: a method named `deleteById` whose SQL omits `WHERE` still deletes the entire table.
 
-Nếu dùng optimistic locking cho thao tác xóa:
+When using optimistic locking for deletion:
 
 ```java
 @Delete("""
@@ -310,13 +310,13 @@ int deleteIfVersionMatches(
         @Param("expectedVersion") long expectedVersion);
 ```
 
-Soft delete thường được viết bằng `@Update`, chẳng hạn cập nhật cờ `deleted` hoặc thời điểm xóa. Annotation được chọn theo loại SQL thực tế; không có yêu cầu rằng nghiệp vụ gọi là “xóa” thì bắt buộc dùng `@Delete`.
+Soft delete is typically written with `@Update`, such as updating a `deleted` flag or deletion timestamp. Annotations are chosen according to the actual SQL type; there is no requirement that a business operation called "delete" must use `@Delete`.
 
-## 8. SQL động trong annotation với <script>
+## 8. Dynamic SQL in Annotations with <script>
 
-Annotation hỗ trợ các phần tử SQL động của MyBatis khi dùng language driver XML mặc định và bao SQL trong `<script>`.
+Annotations support MyBatis dynamic SQL elements when using the default XML language driver and wrapping the SQL in `<script>`.
 
-Ví dụ chỉ cập nhật các trường có giá trị:
+Example updating only non-null fields:
 
 ```java
 @Update("""
@@ -339,7 +339,7 @@ int patchAccount(
         @Param("displayName") String displayName);
 ```
 
-`<set>` thêm `SET` và loại dấu phẩy thừa ở cuối các phép gán. Tuy nhiên, nó không tự tạo một phép cập nhật hợp lệ nếu cả hai giá trị đều `null`. Bên gọi cần kiểm tra có ít nhất một trường được yêu cầu cập nhật trước khi gọi mapper:
+`<set>` prepends `SET` and strips trailing commas from the assignments. However, it cannot produce a valid update if both values are `null`. The caller must verify that at least one field is requested for update before calling the mapper:
 
 ```java
 if (email == null && displayName == null) {
@@ -348,11 +348,11 @@ if (email == null && displayName == null) {
 int rows = mapper.patchAccount(id, email, displayName);
 ```
 
-Hợp đồng ví dụ quy định `null` nghĩa là “không sửa”. Vì vậy, nó không thể đồng thời biểu diễn yêu cầu “gán cột về NULL”. Với cột nullable cần cả hai thao tác, dùng command phân biệt trường không được gửi với trường được gửi có giá trị null.
+The example contract specifies that `null` means "do not modify". Therefore, it cannot simultaneously represent "set column to NULL". For nullable columns needing both operations, use a command that distinguishes an omitted field from a field explicitly sent as null.
 
-Cũng như phương thức cập nhật cơ bản, ví dụ patch này chưa tích hợp version. Nếu bảng đang áp dụng optimistic locking, cần thêm phép tăng version và điều kiện expected version vào cùng statement.
+Just like the basic update method, this patch example does not yet include versioning. If the table uses optimistic locking, add the version increment and expected version condition to the same statement.
 
-### Xóa danh sách ID và xử lý đầu vào rỗng
+### Deleting a list of IDs and handling empty input
 
 ```java
 @Delete("""
@@ -376,15 +376,15 @@ Cũng như phương thức cập nhật cơ bản, ví dụ patch này chưa tí
 int deleteByIds(@Param("ids") java.util.List<Long> ids);
 ```
 
-Danh sách rỗng hoặc `null` tạo điều kiện luôn sai, nên không xóa hàng nào. Cách này tránh `IN ()` không hợp lệ và tránh mất điều kiện khi bỏ qua một đoạn SQL động.
+An empty or `null` list produces an always-false condition, deleting no rows. This avoids invalid `IN ()` syntax and avoids dropping the condition when skipping a dynamic SQL block.
 
-Có thể kiểm tra và trả về 0 ngay ở service khi danh sách rỗng để tránh gửi statement không cần thiết. Điều kiện bảo vệ trong SQL vẫn làm hợp đồng mapper rõ ràng nếu nó được gọi từ nơi khác.
+You can check and return `0` directly in the service when the list is empty to avoid sending an unnecessary statement. Keeping the guard inside the SQL still makes the mapper contract safe if called from elsewhere.
 
-Vì nội dung `<script>` được phân tích như XML, các ký tự đặc biệt trong đoạn SQL hoặc biểu thức phải tuân theo cú pháp XML. Chẳng hạn toán tử nhỏ hơn trong nội dung XML có thể viết `&lt;`, còn ký tự `&` phải được escape khi cần. Java text block chỉ giúp viết chuỗi nhiều dòng; nó không loại bỏ các quy tắc của XML bên trong.
+Because the `<script>` content is parsed as XML, special characters in SQL fragments or expressions must follow XML syntax. For instance, a less-than operator inside XML content may be written as `&lt;`, and `&` characters must be escaped when required. A Java text block only helps with writing multi-line strings; it does not remove XML rules inside.
 
-## 9. INSERT nhiều hàng và batch là hai cơ chế khác nhau
+## 9. Multi-Row INSERT and Batching Are Two Different Mechanisms
 
-Một câu INSERT nhiều bộ giá trị có thể được viết bằng `<foreach>`:
+A multi-value INSERT statement can be written using `<foreach>`:
 
 ```java
 @Insert("""
@@ -399,25 +399,25 @@ Một câu INSERT nhiều bộ giá trị có thể được viết bằng `<for
 int insertMany(@Param("accounts") java.util.List<Account> accounts);
 ```
 
-Phương thức này yêu cầu danh sách không rỗng; service phải kiểm tra trước khi gọi. MyBatis tạo một statement chứa nhiều nhóm giá trị. Cú pháp đó cũng phải được hệ quản trị mục tiêu hỗ trợ.
+This method requires a non-empty list; the service must validate before calling. MyBatis generates a single statement containing multiple value tuples. That syntax must also be supported by the target database engine.
 
-Ví dụ cố ý chưa khai báo generated keys cho danh sách. Muốn ghi ngược ID cho từng object cần xác nhận driver trả đầy đủ khóa theo thứ tự phù hợp và cấu hình `keyProperty` đúng đường dẫn tham số. Không lấy khóa của hàng đầu rồi tự cộng để đoán khóa các hàng sau.
+The example intentionally omits generated keys for the list. To write IDs back to each object, verify that the driver returns all keys in the proper order and configure `keyProperty` with the matching parameter path. Never take the first row's key and increment it manually to guess subsequent rows' keys.
 
-Với `ExecutorType.BATCH`, ứng dụng gọi INSERT một hàng nhiều lần, còn MyBatis gom thao tác để gửi batch. Trong chế độ đó:
+With `ExecutorType.BATCH`, the application calls a single-row INSERT repeatedly, and MyBatis groups the operations for batch submission. In that mode:
 
-- Lời gọi mapper có thể chỉ xếp statement vào batch.
-- Giá trị `int` nhận ngay không phải số hàng đã ghi thành công của lời gọi đó.
-- `flushStatements()` thực thi batch đang chờ và trả các `BatchResult` để xem kết quả JDBC.
-- `commit()` cũng có thể làm flush, nhưng flush tự nó không phải commit.
-- JDBC có thể trả các mã như `Statement.SUCCESS_NO_INFO`; không phải mọi phần tử trong update counts đều là một số đếm cụ thể.
+- A mapper call may only queue the statement into the batch.
+- The `int` returned immediately is not the number of rows successfully written by that call.
+- `flushStatements()` executes pending batches and returns `BatchResult` objects to inspect JDBC outcomes.
+- `commit()` may also trigger a flush, but flushing itself is not committing.
+- JDBC may return codes such as `Statement.SUCCESS_NO_INFO`; not every element in update counts is a specific row count.
 
-Lỗi ràng buộc cũng có thể chỉ xuất hiện khi flush hoặc commit. Khi chọn batch, thiết kế cách báo lỗi và ranh giới giao dịch theo thời điểm thực thi thật, không theo thời điểm phương thức mapper được gọi.
+Constraint violations may also surface only at flush or commit time. When choosing batching, design error reporting and transaction boundaries around actual execution time rather than mapper invocation time.
 
-## 10. Annotation không quản lý giao dịch thay ứng dụng
+## 10. Annotations Do Not Manage Transactions on the Application's Behalf
 
-`@Insert`, `@Update` và `@Delete` mô tả statement, không có ý nghĩa “tự commit”. Việc ghi được giữ lại hay rollback phụ thuộc cách quản lý `SqlSession`, auto-commit và framework tích hợp.
+`@Insert`, `@Update`, and `@Delete` describe statements; they do not mean "auto-commit". Whether writes persist or roll back depends on how `SqlSession`, auto-commit, and the integration framework are managed.
 
-### 10.1. MyBatis thuần
+### 10.1. Plain MyBatis
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(false)) {
@@ -441,9 +441,9 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 }
 ```
 
-`openSession(false)` tạo session không auto-commit trong cấu hình thông thường của MyBatis thuần. Hai thao tác thuộc cùng đơn vị công việc; chỉ commit sau khi cả hai đáp ứng hợp đồng. Khối `try-with-resources` đóng session để giải phóng tài nguyên.
+`openSession(false)` creates a non-auto-commit session in typical plain MyBatis configurations. Both operations belong to the same unit of work; commit only after both satisfy their contracts. The `try-with-resources` block closes the session to release resources.
 
-Khi dùng optimistic locking, thay phương thức cập nhật trong ví dụ bằng phương thức có expected version và xử lý version tương ứng.
+When using optimistic locking, replace the update method in the example with the expected-version method and handle the version accordingly.
 
 ### 10.2. MyBatis-Spring Boot
 
@@ -471,48 +471,48 @@ public class AccountService {
 }
 ```
 
-Các annotation trong đoạn này lần lượt là `org.springframework.stereotype.Service` và `org.springframework.transaction.annotation.Transactional`. Mapper được đăng ký và transaction manager phải dùng cấu hình DataSource phù hợp.
+The annotations in this snippet are `org.springframework.stereotype.Service` and `org.springframework.transaction.annotation.Transactional`. The mapper must be registered and the transaction manager must use the matching `DataSource` configuration.
 
-Trong tích hợp do Spring quản lý, không tự gọi `commit()` hoặc `rollback()` trên session của mapper. Ranh giới giao dịch thuộc về Spring. Đặc biệt, gọi một phương thức `@Transactional` từ chính object đó có thể không đi qua transaction proxy trong chế độ proxy thông thường; nên đặt điểm vào giao dịch tại phương thức service được gọi qua bean của Spring.
+In a Spring-managed integration, do not manually call `commit()` or `rollback()` on the mapper's session. Transaction boundaries belong to Spring. In particular, calling a `@Transactional` method from within the same object may bypass the transaction proxy under standard proxy mode; place transaction entry points on service methods invoked through the Spring bean.
 
-Rollback mặc định của Spring thường áp dụng cho `RuntimeException` và `Error`. Nếu nghiệp vụ ném checked exception nhưng vẫn cần rollback, cấu hình quy tắc rollback phù hợp. Một service bắt lỗi rồi bỏ qua cũng có thể thay đổi kết quả giao dịch, nên không chỉ dựa vào việc có annotation trên phương thức.
+Spring's default rollback applies to `RuntimeException` and `Error`. If business logic throws a checked exception that still requires rollback, configure appropriate rollback rules. A service that catches and swallows exceptions can also alter transaction outcomes, so do not rely solely on the presence of an annotation on the method.
 
-## 11. Lỗi cơ sở dữ liệu và trạng thái object Java
+## 11. Database Errors and Java Object State
 
-Một lỗi vi phạm `UNIQUE(email)` hoặc `NOT NULL` thường được báo bằng exception, không phải số hàng tác động bằng 0. Trong MyBatis-Spring, exception SQL thường được dịch sang hệ thống `DataAccessException` của Spring khi đi qua cấu hình tích hợp chuẩn.
+A `UNIQUE(email)` or `NOT NULL` violation is usually reported via an exception, not an affected row count of 0. In MyBatis-Spring, SQL exceptions are typically translated into Spring's `DataAccessException` hierarchy when routed through standard integration configuration.
 
-Phân biệt ba loại kết quả:
+Distinguish three kinds of outcomes:
 
-| Kết quả | Ví dụ | Cách xử lý phù hợp |
+| Outcome | Example | Appropriate Handling |
 | --- | --- | --- |
-| Statement thực thi nhưng không có hàng phù hợp | DELETE theo ID không tồn tại | Áp dụng hợp đồng về không tìm thấy hoặc idempotency |
-| Statement không thể hoàn thành | Trùng email, lỗi kết nối, vi phạm ràng buộc | Xử lý exception và giao dịch |
-| Statement thực thi nhưng nghiệp vụ không chấp nhận | Cần đúng một hàng nhưng kết quả khác kỳ vọng | Ném lỗi nghiệp vụ thích hợp để điều phối rollback nếu cần |
+| Statement executed, no matching rows | DELETE by non-existent ID | Apply not-found or idempotency contract |
+| Statement could not complete | Duplicate email, connection error, constraint violation | Handle exception and transaction |
+| Statement executed, business rule rejects outcome | Expected exactly one row, got unexpected count | Throw an appropriate business error to drive rollback if needed |
 
-Rollback không tự phục hồi các thay đổi trên object Java. Một `Account` đã nhận ID vẫn có thể giữ ID sau rollback; object đã được ứng dụng sửa version cũng không tự quay lại giá trị cũ. Sau thất bại của một đơn vị công việc, nên tạo lại command hoặc tải lại snapshot thay vì mặc định tái sử dụng object như thể chưa có thao tác nào xảy ra.
+Rollback does not automatically revert changes on Java objects. An `Account` that received an ID may still retain that ID after rollback; an object whose version was modified by the application will not automatically revert to its old value. After a unit of work fails, recreate the command or reload the snapshot rather than assuming the object can be reused as if no operation occurred.
 
-Các câu ghi thường làm mất hiệu lực cache theo cơ chế mặc định của MyBatis. Cache không thay thế commit và cũng không bảo đảm các hệ thống đọc ngoài phạm vi mapper tự thấy dữ liệu mới. Khi ứng dụng có cache riêng, phải thiết kế việc làm mới cache theo kết quả giao dịch.
+Write statements normally invalidate caches under MyBatis's default mechanism. Caches do not replace commits and do not guarantee that readers outside the mapper scope will automatically see new data. When the application maintains its own cache, design cache invalidation around transaction outcomes.
 
-## 12. Kiểm thử cần tập trung vào hành vi SQL thật
+## 12. Testing Should Focus on Actual SQL Behavior
 
-Việc mock `AccountMapper` có thể kiểm tra service phản ứng với số hàng tác động, nhưng không xác nhận annotation SQL đúng, placeholder đúng tên hay generated keys hoạt động với driver thật.
+Mocking `AccountMapper` can verify how a service reacts to affected row counts, but it does not verify that the SQL annotation is valid, placeholders are named correctly, or generated keys work with the real driver.
 
-Các trường hợp tích hợp quan trọng:
+Important integration cases:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| INSERT một tài khoản hợp lệ | Có một hàng, các cột đúng giá trị và ID được gán đúng |
-| INSERT trùng email | Có exception phù hợp; giao dịch không lưu một phần ngoài dự kiến |
-| UPDATE đúng ID | Chỉ bản ghi mục tiêu thay đổi |
-| UPDATE giá trị không đổi | Hành vi số hàng tác động đúng với hệ quản trị và driver đang dùng |
-| UPDATE có expected version | Version đúng cập nhật được; version cũ không ghi đè dữ liệu |
-| DELETE một ID | Hàng mục tiêu biến mất, hàng khác giữ nguyên |
-| DELETE danh sách rỗng | Không xóa hàng nào |
-| Patch không có trường | Bị chặn trước khi tạo câu UPDATE thiếu SET |
-| Hai thao tác, thao tác sau thất bại | Thao tác đầu được rollback theo hợp đồng giao dịch |
-| Batch có lỗi | Lỗi xuất hiện và được xử lý đúng tại flush hoặc commit |
+| INSERT valid account | One row exists, columns hold expected values, and ID is assigned properly |
+| INSERT duplicate email | Appropriate exception raised; transaction does not partially persist unexpectedly |
+| UPDATE valid ID | Only the target record changes |
+| UPDATE unchanged value | Affected row count matches the target DBMS and driver behavior |
+| UPDATE with expected version | Matching version updates; stale version does not overwrite data |
+| DELETE single ID | Target row disappears, other rows remain intact |
+| DELETE empty list | No rows deleted |
+| Patch with no fields | Rejected before producing an UPDATE missing SET |
+| Two operations, second fails | First operation rolls back per transaction contract |
+| Batch with error | Error surfaces and is handled properly upon flush or commit |
 
-Ví dụ các xác nhận của một kiểm thử INSERT có thể là:
+Example assertions for an INSERT test:
 
 ```java
 Account account = new Account("test@example.com", "Test User");
@@ -521,26 +521,26 @@ int rows = mapper.insert(account);
 assertEquals(1, rows);
 assertNotNull(account.getId());
 
-// Dùng truy vấn kiểm chứng để đọc hàng theo account.getId(),
-// rồi so sánh email, display_name và version đã lưu.
+// Use a verification query to read the row by account.getId(),
+// then compare the persisted email, display_name, and version.
 ```
 
-Không khẳng định ID luôn bắt đầu từ 1 hoặc liên tiếp sau rollback. Sequence và identity có thể tiêu thụ giá trị ngay cả khi giao dịch không commit.
+Do not assert that IDs always start at 1 or stay contiguous after a rollback. Sequences and identity columns may consume values even when a transaction does not commit.
 
-Kiểm thử rollback hoặc commit cần quan sát dữ liệu từ phạm vi giao dịch phù hợp. Đọc lại bằng chính session còn giao dịch chưa commit chỉ xác nhận trạng thái bên trong giao dịch đó, không chứng minh dữ liệu đã được commit cho một kết nối khác.
+Testing rollback or commit requires observing data from an appropriate transaction scope. Re-reading via the same uncommitted session only confirms state inside that transaction, not that data is committed for another connection.
 
-## 13. Khi nào nên chuyển SQL ra XML hoặc provider?
+## 13. When Should SQL Move to XML or a Provider?
 
-Annotation vẫn là lựa chọn tốt khi câu SQL ngắn và người đọc có thể thấy ngay các cột, điều kiện và tham số. Khi SQL chứa nhiều nhánh động, nhiều đoạn lặp hoặc cần tái sử dụng các đoạn lớn, chuỗi annotation có thể khó đọc và khó bảo trì.
+Annotations remain a good choice when the SQL is short and readers can immediately see columns, conditions, and parameters. When SQL contains many dynamic branches, repeated blocks, or needs to reuse large fragments, annotation strings can become hard to read and maintain.
 
-Khi đó, có thể chuyển statement sang Mapper XML hoặc một SQL provider phù hợp. Không khai báo cùng một statement ở cả annotation và XML với cùng namespace và ID phương thức, vì có thể gây xung đột đăng ký hoặc khiến cấu hình khó hiểu.
+At that point, you can move the statement to Mapper XML or an appropriate SQL provider. Do not declare the same statement in both an annotation and XML with the same namespace and method ID, as that causes registration conflicts or confusing configuration.
 
-Việc đổi nơi chứa SQL không thay đổi các nguyên tắc cốt lõi:
+Changing where SQL is stored does not change the core principles:
 
-- Bind dữ liệu bằng `#{...}` và đặt tên tham số rõ ràng.
-- Viết điều kiện `WHERE` theo đúng phạm vi nghiệp vụ.
-- Phân biệt số hàng tác động với ID hoặc dữ liệu trả về.
-- Kiểm tra generated keys trên driver thực tế.
-- Đặt giao dịch tại đơn vị công việc của ứng dụng.
-- Xem batch là cơ chế thực thi có thời điểm flush riêng.
-- Kiểm thử những tình huống không tìm thấy, xung đột và rollback, bên cạnh đường đi thành công.
+- Bind data with `#{...}` and use clear parameter names.
+- Write `WHERE` conditions matching the exact business scope.
+- Distinguish affected row counts from returned IDs or data.
+- Verify generated keys on the actual driver.
+- Place transactions at the application's unit-of-work boundary.
+- Treat batching as an execution mode with its own flush timing.
+- Test not-found, conflict, and rollback scenarios alongside the happy path.

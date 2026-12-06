@@ -1,61 +1,61 @@
-# Rẽ nhánh theo dữ liệu, kết quả nghiệp vụ hoặc quyền người dùng
+# Branching by Data, Business Outcome, or User Permissions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Spring Web Flow, một hành trình nhiều bước không phải lúc nào cũng đi theo một đường cố định. Cùng một màn hình, người dùng có thể được chuyển đến bước xác minh bổ sung, vào quy trình xét duyệt hoặc kết thúc với kết quả khác nhau. Chương **Rẽ nhánh và kết thúc** giúp mô tả các quyết định này bằng state, event và transition thay vì phân tán chúng trong nhiều Spring MVC controller.
+In Spring Web Flow, a multi-step journey does not always follow a single fixed path. From the same screen, a user might be routed to an additional verification step, sent into an approval workflow, or terminated with different outcomes. The **Branching and Termination** chapter helps express these decisions using states, events, and transitions rather than scattering them across multiple Spring MVC controllers.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **event từ giao diện**, **điều kiện dựa trên dữ liệu**, **kết quả service** và **quyết định phân quyền**.
-- Dùng `<decision-state>` và `<if test="..." then="..." else="..." />` để rẽ nhánh theo dữ liệu.
-- Dùng `<action-state>`, `<evaluate>` và outcome event để rẽ nhánh theo kết quả nghiệp vụ.
-- Thiết kế nhánh cho người dùng có quyền và không có quyền mà vẫn bảo vệ state/transition và lệnh ghi ở server.
-- Kết hợp các nhánh với `view-state`, `subflow-state` và `end-state` để kết thúc flow đúng outcome.
-- Kiểm thử đầy đủ các trường hợp thành công, bị từ chối, cần xét duyệt, xung đột dữ liệu hoặc session hết hạn.
+- Distinguish between **UI events**, **data-driven conditions**, **service outcomes**, and **authorization decisions**.
+- Use `<decision-state>` and `<if test="..." then="..." else="..." />` to branch based on data.
+- Use `<action-state>`, `<evaluate>`, and outcome events to branch based on business outcomes.
+- Design branches for authorized and unauthorized users while still protecting states/transitions and write operations on the server.
+- Combine branches with `view-state`, `subflow-state`, and `end-state` to terminate the flow with the right outcome.
+- Thoroughly test success, rejection, pending review, data conflict, and session expiration scenarios.
 
-## 1. Có ba nguồn quyết định khác nhau
+## 1. Three Different Sources of Decisions
 
-Giả sử website có quy trình gửi yêu cầu mua thiết bị:
+Suppose a website has an equipment purchase request workflow:
 
-1. Người dùng nhập thông tin và số tiền dự kiến.
-2. Yêu cầu giá trị nhỏ có thể được gửi ngay.
-3. Yêu cầu vượt ngưỡng phải qua bước xét duyệt.
-4. Người có quyền duyệt có thể xem màn hình duyệt; người không có quyền chỉ được gửi yêu cầu vào hàng đợi.
-5. Khi lưu, hệ thống còn có thể trả kết quả `submitted`, `conflict` hoặc `rejected`.
+1. The user enters information and the estimated amount.
+2. Small-value requests can be submitted immediately.
+3. Requests exceeding a threshold must go through an approval step.
+4. Users with approval permission can view the approval screen; users without it can only submit the request to a queue.
+5. When saving, the system can also return `submitted`, `conflict`, or `rejected`.
 
-Nhìn từ Web Flow, ta có ba loại câu hỏi:
+From a Web Flow perspective, there are three kinds of questions:
 
-| Câu hỏi | Nguồn dữ liệu để quyết định | Thành phần thường dùng |
+| Question | Data Source for the Decision | Commonly Used Component |
 | --- | --- | --- |
-| “Yêu cầu có vượt ngưỡng xét duyệt không?” | Dữ liệu form và quy tắc nghiệp vụ | `decision-state` với biểu thức Boolean |
-| “Service có gửi thành công, có xung đột hay bị từ chối?” | Kết quả xử lý nghiệp vụ | `action-state` với các transition theo outcome |
-| “Người đang đăng nhập được phép duyệt yêu cầu này không?” | Danh tính, quyền, quan hệ với tài nguyên | Policy service, `decision-state` cho UX; Spring Security và kiểm tra phía service cho bảo vệ thực sự |
+| "Does the request exceed the approval threshold?" | Form data and business rules | `decision-state` with a Boolean expression |
+| "Did the service submit successfully, hit a conflict, or get rejected?" | Business processing result | `action-state` with outcome-based transitions |
+| "Is the currently logged-in user allowed to approve this request?" | Identity, permissions, relationship to the resource | Policy service and `decision-state` for UX; Spring Security and server-side service checks for real protection |
 
-Đó là những quyết định **khác bản chất**. Một nhánh chỉ để chọn giao diện không thể thay thế kiểm tra phân quyền; một nhánh theo kết quả service cũng không có nghĩa người dùng được tự chỉ định kết quả đó từ request.
+These decisions are **fundamentally different**. A branch solely for choosing the UI cannot replace an authorization check; likewise, a branch based on a service outcome does not mean the user may specify that outcome in the request.
 
-Một số thành phần quan trọng:
+Some key components:
 
 ```mermaid
 flowchart TD
-    A["view-state: nhập thông tin"] -->|"event next"| B{"decision-state: cần duyệt?"}
-    B -->|"Không"| C["action-state: gửi yêu cầu"]
-    B -->|"Có"| D{"Người dùng có quyền duyệt?"}
-    D -->|"Có"| E["view-state: màn hình duyệt"]
-    D -->|"Không"| F["action-state: xếp hàng chờ duyệt"]
+    A["view-state: enter info"] -->|"event next"| B{"decision-state: approval needed?"}
+    B -->|"No"| C["action-state: submit request"]
+    B -->|"Yes"| D{"User has approval permission?"}
+    D -->|"Yes"| E["view-state: approval screen"]
+    D -->|"No"| F["action-state: queue for approval"]
     E -->|"event approve"| C
     C -->|"submitted"| G(["end-state: completed"])
-    C -->|"conflict"| H["view-state: xử lý xung đột"]
+    C -->|"conflict"| H["view-state: resolve conflict"]
     C -->|"rejected"| I(["end-state: ineligible"])
     F -->|"queued"| J(["end-state: waitingForApproval"])
 ```
 
-`view-state` cần HTTP request và thường chờ người dùng tương tác. Ngược lại, `decision-state` và `action-state` thường **thực thi ngay khi được vào**, chọn transition tiếp theo mà không hiển thị một màn hình chờ riêng.
+A `view-state` requires an HTTP request and typically waits for user interaction. In contrast, `decision-state` and `action-state` usually **execute immediately upon entry**, selecting the next transition without displaying a separate waiting screen.
 
-## 2. Rẽ nhánh theo dữ liệu với `decision-state`
+## 2. Branching by Data with `decision-state`
 
-### 2.1. Cú pháp `if / then / else`
+### 2.1. `if / then / else` Syntax
 
-Ví dụ đơn giản: yêu cầu giao hàng tới nhà cần điền địa chỉ; yêu cầu nhận tại cửa hàng đi thẳng sang bước xem lại.
+Simple example: home delivery requires filling in an address; in-store pickup goes straight to the review step.
 
 ```xml
 <decision-state id="chooseDeliveryPath">
@@ -65,15 +65,15 @@ Ví dụ đơn giản: yêu cầu giao hàng tới nhà cần điền địa ch�
 </decision-state>
 ```
 
-Giải thích:
+Explanation:
 
-- `id="chooseDeliveryPath"` đặt tên cho state chịu trách nhiệm **ra quyết định**.
-- `test` là biểu thức cần trả về giá trị Boolean.
-- Khi `test` là `true`, flow đi tới state `enterShippingAddress`.
-- Khi `test` là `false`, flow đi tới state `reviewOrder`.
-- `then` và `else` tham chiếu **state ID**, không phải URL và không phải tên template.
+- `id="chooseDeliveryPath"` names the state responsible for **making the decision**.
+- `test` is an expression that must return a Boolean value.
+- When `test` is `true`, the flow goes to state `enterShippingAddress`.
+- When `test` is `false`, the flow goes to state `reviewOrder`.
+- `then` and `else` reference **state IDs**, not URLs and not template names.
 
-Giả sử một `view-state` trước đó đã bind các trường từ form vào `flowScope.orderDraft`:
+Suppose a preceding `view-state` has bound form fields into `flowScope.orderDraft`:
 
 ```xml
 <view-state id="chooseDelivery" view="checkout/delivery"
@@ -82,21 +82,21 @@ Giả sử một `view-state` trước đó đã bind các trường từ form v
 </view-state>
 ```
 
-Khi người dùng gửi event `next`, Web Flow xử lý việc binding/validation của `view-state` theo cấu hình. Nếu transition được thực hiện, nó đi vào `chooseDeliveryPath`; `decision-state` đọc dữ liệu đã có trong flow và lựa chọn nhánh thích hợp.
+When the user sends the `next` event, Web Flow processes `view-state` binding/validation according to its configuration. If the transition executes, it enters `chooseDeliveryPath`; `decision-state` reads the data already present in the flow and picks the appropriate branch.
 
-Một quyết định như vậy nên **nhanh, có đầu ra rõ ràng và không gây tác dụng phụ**. Nếu cần gọi dữ liệu từ database, hãy đặt logic trong bean/service chuyên trách; đừng giấu những thao tác ghi hoặc gọi API thanh toán bên trong một biểu thức Boolean.
+Such a decision should be **fast, have a clear output, and cause no side effects**. If you need to query a database, put the logic in a dedicated bean/service; do not hide write operations or payment API calls inside a Boolean expression.
 
-### 2.2. Vì sao nên gọi method thay vì nhét mọi điều kiện vào XML?
+### 2.2. Why Call a Method Instead of Stuffing Every Condition into XML?
 
-Có thể viết điều kiện đơn giản dựa trên thuộc tính dữ liệu. Nhưng quy tắc thực tế thường có thêm loại khách hàng, hạn mức, sản phẩm bị hạn chế hoặc chính sách thay đổi theo thời gian.
+You can write simple conditions based on data properties. However, real-world rules often involve customer tiers, limits, restricted products, or policies that change over time.
 
-Thay vì điều kiện XML dài:
+Instead of a long XML condition:
 
 ```text
-số tiền > ngưỡng && loại tài khoản == ... && khu vực == ... && ...
+amount > threshold && accountType == ... && region == ... && ...
 ```
 
-hãy đưa quy tắc vào một bean:
+move the rule into a bean:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -117,9 +117,9 @@ public class PurchaseRouting {
 }
 ```
 
-`PurchaseDraft` là model/DTO minh họa do ứng dụng cung cấp, với `getAmount()` trả về `BigDecimal`. Nếu giá trị bằng `10.000.000`, `compareTo(...) > 0` trả `false`; nếu lớn hơn, trả `true`. Quy tắc “lớn hơn hay lớn hơn hoặc bằng” phải được xác định rõ với nghiệp vụ.
+`PurchaseDraft` is an illustrative model/DTO provided by the application, with `getAmount()` returning a `BigDecimal`. If the value equals `10,000,000`, `compareTo(...) > 0` returns `false`; if greater, it returns `true`. Whether the rule is "greater than" or "greater than or equal to" must be clearly defined with the business domain.
 
-XML trở nên dễ đọc:
+The XML becomes easy to read:
 
 ```xml
 <decision-state id="routeByAmount">
@@ -129,31 +129,31 @@ XML trở nên dễ đọc:
 </decision-state>
 ```
 
-Lợi ích là bạn có thể unit test `PurchaseRouting` không cần khởi chạy toàn bộ flow. Ngoài ra, thay đổi quy tắc có thể thực hiện ở một nơi mà không nhân bản cùng điều kiện trong nhiều XML.
+The benefit is that you can unit-test `PurchaseRouting` without launching the entire flow. Moreover, rule changes can be made in one place instead of duplicating the same condition across multiple XML files.
 
-### 2.3. Một `decision-state` không tự thay thế validation
+### 2.3. A `decision-state` Does Not Replace Validation
 
-Giả sử người dùng tự thêm vào request:
+Suppose the user manually injects into the request:
 
 ```text
 amount=-1
 deliveryType=UNEXPECTED_VALUE
 ```
 
-Nếu `routeByAmount` chạy khi chưa xác minh dữ liệu, nó có thể chọn nhánh không hợp lệ. Do đó:
+If `routeByAmount` runs before data is verified, it may choose an invalid branch. Therefore:
 
-1. Form model có Bean Validation hoặc validator phù hợp.
-2. Binder chỉ chấp nhận những thuộc tính được phép sửa.
-3. Transition `next` chỉ thực hiện khi binding/validation hợp lệ.
-4. Các hành động có tác dụng ghi vẫn kiểm tra lại điều kiện nghiệp vụ tại thời điểm ghi.
+1. The form model has Bean Validation or an appropriate validator.
+2. The binder only accepts properties allowed to be edited.
+3. The `next` transition executes only when binding/validation succeeds.
+4. Actions with write side effects still re-check business rules at write time.
 
-**Không được xem kết quả của `decision-state` như bằng chứng dữ liệu vĩnh viễn hợp lệ**: giữa lúc người dùng nhập và lúc gửi xác nhận, dữ liệu trong database hoặc quyền người dùng có thể thay đổi.
+**Never treat the result of a `decision-state` as permanent proof that data is valid**: between the time the user submits input and the time they confirm, database records or user permissions may have changed.
 
-## 3. Rẽ nhánh theo kết quả nghiệp vụ với `action-state`
+## 3. Branching by Business Outcome with `action-state`
 
-### 3.1. Khi nào `action-state` hợp lý hơn?
+### 3.1. When Does `action-state` Make More Sense?
 
-Nếu cần thực hiện một thao tác, rồi quyết định tiếp theo dựa trên **kết quả thao tác đó**, hãy dùng `action-state`.
+If you need to execute an operation and then decide what comes next based on **the result of that operation**, use `action-state`.
 
 ```xml
 <action-state id="checkAvailability">
@@ -164,26 +164,26 @@ Nếu cần thực hiện một thao tác, rồi quyết định tiếp theo d�
 </action-state>
 ```
 
-Trong ví dụ, `inventoryPolicy.checkAvailability(...)` là method Java **trả chuỗi** (`String`) đúng một trong ba giá trị: `available`, `insufficient` hoặc `discontinued`. Spring Web Flow chuyển giá trị trả về thành outcome event, rồi so khớp với thuộc tính `on` của transition.
+In this example, `inventoryPolicy.checkAvailability(...)` is a Java method **returning a string** (`String`) equal to one of three values: `available`, `insufficient`, or `discontinued`. Spring Web Flow converts the return value into an outcome event and matches it against the `on` attribute of the transitions.
 
-Điểm khác với `decision-state`:
+How it differs from `decision-state`:
 
-- `decision-state` thích hợp với phép chọn nhánh Boolean rõ ràng.
-- `action-state` thích hợp khi phải **gọi nghiệp vụ** và nhận các outcome như `approved`, `rejected`, `needsReview`, `conflict`.
-- Không có bước render tạm sau mỗi action nếu nó đã tìm thấy transition; framework tiếp tục đến state kế tiếp.
+- `decision-state` fits a clear Boolean branch choice.
+- `action-state` fits when you must **invoke business logic** and receive outcomes like `approved`, `rejected`, `needsReview`, or `conflict`.
+- There is no intermediate render step after an action if it finds a matching transition; the framework continues to the next state.
 
-### 3.2. Kiểu trả về Java được đổi thành event ra sao?
+### 3.2. How Are Java Return Types Converted into Events?
 
-Spring Web Flow chuyển kết quả action thành event theo quy ước:
+Spring Web Flow converts action results into events by convention:
 
-| Kiểu trả về từ Java | Event được tạo |
+| Java Return Type | Generated Event |
 | --- | --- |
-| `String` | Giá trị chuỗi đó, ví dụ `"approved"` → `approved` |
+| `String` | That string value, e.g., `"approved"` → `approved` |
 | `Boolean` | `true` → `yes`; `false` → `no` |
-| `Enum` | Tên enum, ví dụ `NEEDS_REVIEW` → `NEEDS_REVIEW` |
-| Các kiểu khác | Thông thường event `success` |
+| `Enum` | Enum name, e.g., `NEEDS_REVIEW` → `NEEDS_REVIEW` |
+| Other types | Typically the `success` event |
 
-Ví dụ với Boolean:
+Boolean example:
 
 ```xml
 <action-state id="checkMoreDocuments">
@@ -193,7 +193,7 @@ Ví dụ với Boolean:
 </action-state>
 ```
 
-Ví dụ với enum:
+Enum example:
 
 ```java
 public enum RiskDecision {
@@ -212,20 +212,20 @@ public enum RiskDecision {
 </action-state>
 ```
 
-**Đồng nhất tên outcome** là điều bắt buộc. Nếu Java trả `NEEDS_REVIEW` nhưng XML khai báo `on="needsReview"`, transition này không khớp. Khi dùng String event, nên đặt các giá trị hợp lệ thành hằng số hoặc enum tại tầng nghiệp vụ thay vì rải literal ở nhiều nơi.
+**Consistent outcome naming** is mandatory. If Java returns `NEEDS_REVIEW` while the XML declares `on="needsReview"`, the transition will not match. When using String events, define valid values as constants or an enum in the business layer rather than scattering literals across multiple places.
 
-### 3.3. Phân biệt outcome nghiệp vụ với exception kỹ thuật
+### 3.3. Distinguishing Business Outcomes from Technical Exceptions
 
-Ví dụ:
+Examples:
 
-- `outOfStock`: kết quả nghiệp vụ có thể dự kiến, nên cho chọn sản phẩm khác.
-- `rejected`: chính sách không cho phép giao dịch, nên có màn hình giải thích hoặc kết thúc thích hợp.
-- `conflict`: người khác vừa cập nhật dữ liệu, nên cho xem bản mới.
-- `databaseUnavailable`: lỗi hạ tầng, có thể cần retry có kiểm soát hoặc trả lỗi hệ thống.
+- `outOfStock`: an expected business outcome; let the user choose another product.
+- `rejected`: policy disallows the transaction; show an explanation screen or end appropriately.
+- `conflict`: someone else just updated the data; show the latest version.
+- `databaseUnavailable`: infrastructure error; may require controlled retry or returning a system error.
 
-Không nên bắt mọi `Exception` rồi trả `"approved"` hoặc `"success"` để flow tự đi tiếp. Một action có thể bắt **ngoại lệ nghiệp vụ đã định nghĩa** và chuyển thành outcome rõ nghĩa, nhưng lỗi bất thường cần được xử lý theo chính sách lỗi của ứng dụng.
+Do not catch every `Exception` and return `"approved"` or `"success"` to let the flow blindly continue. An action may catch **defined business exceptions** and translate them into meaningful outcomes, whereas unexpected errors must follow the application's error-handling policy.
 
-Ví dụ action wrapper:
+Example action wrapper:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -240,7 +240,7 @@ public class RequestFlowAction {
 
     public String submit(PurchaseDraft draft) {
         try {
-            commandService.submit(draft); // service @Transactional
+            commandService.submit(draft); // @Transactional service
             return "submitted";
         } catch (StaleDraftException ex) {
             return "conflict";
@@ -251,9 +251,9 @@ public class RequestFlowAction {
 }
 ```
 
-`RequestCommandService`, `StaleDraftException` và `BusinessRejectedException` là các thành phần minh họa do ứng dụng định nghĩa. `RequestFlowAction` nằm **ngoài** transaction của service để khi lời gọi service kết thúc, commit/rollback đã được transaction interceptor xử lý trước khi action trả outcome. Không nên nuốt exception trong transaction rồi vô tình commit dữ liệu nửa chừng.
+`RequestCommandService`, `StaleDraftException`, and `BusinessRejectedException` are illustrative application-defined components. `RequestFlowAction` sits **outside** the service's transaction so that when the service call finishes, commit/rollback has already been handled by the transaction interceptor before the action returns an outcome. Never swallow an exception inside a transaction and accidentally commit partial data.
 
-Tương ứng trong XML:
+Corresponding XML:
 
 ```xml
 <action-state id="submitPurchase">
@@ -264,13 +264,13 @@ Tương ứng trong XML:
 </action-state>
 ```
 
-Khi kết quả có nhiều ý nghĩa nghiệp vụ, cách này thường rõ ràng hơn một chuỗi `if/else` trong controller hoặc trong biểu thức XML.
+When an outcome carries multiple business meanings, this approach is usually clearer than a chain of `if/else` statements in a controller or inside XML expressions.
 
-## 4. Rẽ nhánh theo quyền người dùng: điều hướng và bảo mật là hai lớp
+## 4. Branching by User Permissions: Navigation and Security Are Two Layers
 
-### 4.1. Quyết định giao diện dựa trên quyền
+### 4.1. Choosing the UI Based on Permissions
 
-Giả sử yêu cầu cần người có vai trò **người duyệt**. Người có quyền có thể thấy màn hình xét duyệt; người bình thường sẽ thấy lựa chọn gửi yêu cầu chờ duyệt:
+Suppose a request requires a user with the **approver** role. Authorized users see the review screen; regular users see an option to submit the request for approval:
 
 ```xml
 <decision-state id="chooseApprovalRoute">
@@ -280,13 +280,13 @@ Giả sử yêu cầu cần người có vai trò **người duyệt**. Người
 </decision-state>
 ```
 
-`approvalAccess` là bean phía server: nó đọc người dùng **đã xác thực** từ security context và kiểm tra quyền đối với **yêu cầu cụ thể**. Không lấy `role=ADMIN`, `canApprove=true` hoặc `userId` từ một trường form để coi là quyền đã xác thực.
+`approvalAccess` is a server-side bean: it reads the **authenticated** user from the security context and checks permissions against the **specific request**. Never read `role=ADMIN`, `canApprove=true`, or `userId` from a form field and treat it as verified authority.
 
-Nhánh trên cải thiện UX nhưng chưa tạo ra rào chắn bảo mật đầy đủ. Một người dùng có thể gửi event giả mạo, sử dụng execution key cũ hoặc có quyền bị thu hồi sau khi flow bắt đầu. Bởi vậy, những thao tác đặc quyền phải được bảo vệ **ở chính state/transition và tại service xử lý dữ liệu**.
+The branch above improves UX but does not establish a full security boundary. A user could submit a forged event, use an old execution key, or have their permissions revoked after the flow started. Therefore, privileged operations must be protected **on the state/transition itself and in the data-processing service**.
 
-### 4.2. Bảo vệ state bằng `<secured>`
+### 4.2. Protecting States with `<secured>`
 
-Spring Web Flow có thể tích hợp Spring Security qua `SecurityFlowExecutionListener`. Ví dụ:
+Spring Web Flow integrates with Spring Security via `SecurityFlowExecutionListener`. Example:
 
 ```xml
 <view-state id="managerReview" view="purchases/manager-review">
@@ -298,9 +298,9 @@ Spring Web Flow có thể tích hợp Spring Security qua `SecurityFlowExecution
 </view-state>
 ```
 
-`<secured attributes="ROLE_APPROVER" />` khai báo yêu cầu quyền cho state; phần đặt trong transition khai báo bảo vệ thêm hành động `approve`. Cơ chế bảo vệ này có hiệu lực khi listener bảo mật đã được đăng ký và Spring Security đã cấu hình xác thực/phân quyền phù hợp.
+`<secured attributes="ROLE_APPROVER" />` declares the permission requirement for the state; the one placed inside the transition declares extra protection on the `approve` action. This protection takes effect when the security listener is registered and Spring Security is properly configured for authentication and authorization.
 
-Ví dụ XML phần cấu hình **ứng dụng**, nằm ngoài file định nghĩa flow:
+Example **application** configuration XML, outside the flow definition file:
 
 ```xml
 <webflow:flow-executor id="flowExecutor" flow-registry="flowRegistry">
@@ -313,18 +313,18 @@ Ví dụ XML phần cấu hình **ứng dụng**, nằm ngoài file định ngh�
       class="org.springframework.webflow.security.SecurityFlowExecutionListener" />
 ```
 
-Đoạn trên giả định application context đã khai báo namespace `webflow` cùng Spring beans. **Chỉ thêm `<secured>` vào flow mà không gắn `SecurityFlowExecutionListener` sẽ không thực thi đầy đủ các rule bảo vệ**. Khi bị từ chối quyền, Spring Security có thể xử lý `AccessDeniedException`; không nên bắt rồi âm thầm cho flow chuyển sang nhánh thành công.
+The snippet above assumes the application context declares the `webflow` namespace along with Spring beans. **Merely adding `<secured>` to the flow without attaching `SecurityFlowExecutionListener` will not fully enforce the security rules**. When access is denied, Spring Security can handle `AccessDeniedException`; do not catch it and silently let the flow proceed to a success branch.
 
-### 4.3. Role khác quyền trên một đối tượng cụ thể
+### 4.3. Roles Differ from Object-Level Permissions
 
-`ROLE_APPROVER` có thể là điều kiện cần để mở màn hình, nhưng **chưa chắc đủ** để duyệt một yêu cầu nhất định. Ví dụ:
+`ROLE_APPROVER` may be a necessary condition to open the screen, but **not necessarily sufficient** to approve a specific request. For example:
 
-- Người duyệt chỉ được duyệt yêu cầu của phòng ban mình.
-- Người tạo yêu cầu không được tự duyệt yêu cầu của chính mình.
-- Yêu cầu đã hủy không được duyệt dù người dùng có role phù hợp.
-- Chính sách hạn mức áp dụng khác nhau cho từng nhóm.
+- An approver may only approve requests from their own department.
+- A request creator may not approve their own request.
+- A cancelled request cannot be approved even if the user holds the right role.
+- Limit policies differ across groups.
 
-Vì thế, service thực hiện `approve`/`submit` phải **tải lại dữ liệu từ nguồn đáng tin cậy** và kiểm tra quyền, trạng thái và version trong transaction ghi:
+Therefore, the service executing `approve`/`submit` must **reload the data from a trusted source** and verify permissions, status, and version inside the write transaction:
 
 ```java
 @Transactional
@@ -340,30 +340,30 @@ public void approvePurchase(long requestId) {
 }
 ```
 
-`PurchaseRequest`, `repository`, `approvalPolicy` và `currentUserProvider` là thành phần minh họa; ứng dụng phải triển khai và wire bean tương ứng. Đừng tin một cờ `wasApproved=true` đã lưu trong `flowScope` từ request trước như căn cứ duy nhất để ghi database.
+`PurchaseRequest`, `repository`, `approvalPolicy`, and `currentUserProvider` are illustrative components; the application must implement and wire the corresponding beans. Do not rely on a `wasApproved=true` flag stored in `flowScope` from a previous request as the sole basis for writing to the database.
 
-### 4.4. Khi nào rẽ nhánh, khi nào từ chối?
+### 4.4. When to Branch vs. When to Deny?
 
-| Tình huống | Lựa chọn hợp lý |
+| Scenario | Reasonable Choice |
 | --- | --- |
-| Người dùng không có quyền duyệt nhưng được phép **gửi yêu cầu chờ duyệt** | Dẫn tới nhánh `requestApproval` |
-| Người dùng không được xem dữ liệu của yêu cầu | Chặn truy cập ở server, không chỉ chuyển sang view khác |
-| Người dùng là người duyệt hợp lệ của yêu cầu cụ thể | Cho vào `managerReview`, nhưng kiểm tra lại trước khi ghi |
-| Quyền bị thu hồi khi flow đang mở | Từ chối hành động tại thời điểm submit/approve |
-| Client tự gửi event `approve` | Không mặc định cho phép; bảo vệ state, transition và service |
+| User lacks approval permission but is allowed to **submit for approval** | Route to the `requestApproval` branch |
+| User is not allowed to view the request's data | Deny access on the server, not just switch to another view |
+| User is a valid approver for the specific request | Allow into `managerReview`, but re-verify before writing |
+| Permission is revoked while the flow is open | Reject the action at submit/approve time |
+| Client manually sends the `approve` event | Do not allow by default; protect state, transition, and service |
 
-Một nhánh UX có thể thông báo “cần yêu cầu người quản lý duyệt”; một **kiểm tra bảo mật** phải quyết định thực sự người dùng có được phép thực hiện tác vụ nhạy cảm hay không.
+A UX branch can inform the user "needs manager approval"; a **security check** must decide whether the user is actually allowed to perform the sensitive operation.
 
-## 5. Ví dụ hoàn chỉnh: phân nhánh một yêu cầu mua hàng
+## 5. Complete Example: Branching a Purchase Request
 
-Ví dụ dưới đây kết hợp cả ba nguồn quyết định. Quy trình:
+The example below combines all three decision sources. Workflow:
 
-1. Người dùng nhập số tiền và mục đích.
-2. Policy phân loại yêu cầu có cần duyệt hay không.
-3. Nếu cần duyệt, hệ thống phân nhánh theo quyền của người đang đăng nhập.
-4. Nếu không có quyền duyệt, service xếp hàng chờ xét duyệt.
-5. Nếu được phép gửi trực tiếp, action xử lý kết quả `submitted`, `conflict` hoặc `rejected`.
-6. Flow kết thúc ở `completed`, `waitingForApproval`, `ineligible` hoặc `cancelled`.
+1. The user enters the amount and purpose.
+2. A policy determines whether the request requires approval.
+3. If approval is required, the system branches by the currently logged-in user's permissions.
+4. If the user lacks approval permission, a service queues it for review.
+5. If direct submission is allowed, an action handles outcomes `submitted`, `conflict`, or `rejected`.
+6. The flow terminates at `completed`, `waitingForApproval`, `ineligible`, or `cancelled`.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -377,7 +377,7 @@ Ví dụ dưới đây kết hợp cả ba nguồn quyết định. Quy trình:
                   result="flowScope.purchaseDraft" />
     </on-start>
 
-    <!-- Bước đầu để người dùng nhập dữ liệu. -->
+    <!-- Initial step for the user to enter data. -->
     <view-state id="enterPurchase"
                 view="purchases/edit"
                 model="purchaseDraft">
@@ -389,21 +389,21 @@ Ví dụ dưới đây kết hợp cả ba nguồn quyết định. Quy trình:
         <transition on="cancel" to="cancelled" bind="false" />
     </view-state>
 
-    <!-- Rẽ nhánh theo dữ liệu và quy tắc nghiệp vụ. -->
+    <!-- Branch by data and business rules. -->
     <decision-state id="routeByAmount">
         <if test="purchaseRouting.requiresApproval(purchaseDraft)"
             then="checkApprovalPermission"
             else="submitPurchase" />
     </decision-state>
 
-    <!-- Điều hướng theo quyền của người hiện đang đăng nhập. -->
+    <!-- Route by the currently logged-in user's permissions. -->
     <decision-state id="checkApprovalPermission">
         <if test="approvalAccess.canCurrentUserApprove(purchaseDraft)"
             then="managerReview"
             else="queueApproval" />
     </decision-state>
 
-    <!-- Bảo vệ state và hành động đặc quyền. -->
+    <!-- Protect the state and privileged action. -->
     <view-state id="managerReview"
                 view="purchases/manager-review">
         <secured attributes="ROLE_APPROVER" />
@@ -413,7 +413,7 @@ Ví dụ dưới đây kết hợp cả ba nguồn quyết định. Quy trình:
         <transition on="back" to="enterPurchase" />
     </view-state>
 
-    <!-- Action xếp hàng khi người dùng không được duyệt trực tiếp. -->
+    <!-- Action to queue when the user cannot approve directly. -->
     <action-state id="queueApproval">
         <evaluate expression="purchaseFlowAction.queue(purchaseDraft)" />
         <transition on="queued" to="waitingForApproval" />
@@ -421,7 +421,7 @@ Ví dụ dưới đây kết hợp cả ba nguồn quyết định. Quy trình:
         <transition on="rejected" to="ineligible" />
     </action-state>
 
-    <!-- Action gửi yêu cầu; outcome do service phía server quyết định. -->
+    <!-- Action to submit the request; outcome decided by server-side service. -->
     <action-state id="submitPurchase">
         <evaluate expression="purchaseFlowAction.submit(purchaseDraft)" />
         <transition on="submitted" to="completed" />
@@ -441,22 +441,22 @@ Ví dụ dưới đây kết hợp cả ba nguồn quyết định. Quy trình:
 </flow>
 ```
 
-### 5.1. Những gì ví dụ đã biểu đạt
+### 5.1. What the Example Expresses
 
-| Điều kiện/kết quả | Đường đi | Outcome |
+| Condition / Result | Path | Outcome |
 | --- | --- | --- |
-| Giá trị không vượt ngưỡng, service cho phép gửi | `enterPurchase` → `routeByAmount` → `submitPurchase` | `completed` |
-| Giá trị vượt ngưỡng và người hiện tại có quyền duyệt | `routeByAmount` → `checkApprovalPermission` → `managerReview` → `submitPurchase` | `completed` nếu lưu thành công |
-| Giá trị vượt ngưỡng và người hiện tại không có quyền duyệt | `checkApprovalPermission` → `queueApproval` | `waitingForApproval` nếu xếp hàng thành công |
-| Service phát hiện dữ liệu đã thay đổi | Một `action-state` → `resolveConflict` | Chờ người dùng xử lý xung đột |
-| Service xác định yêu cầu không hợp lệ | Một `action-state` → `ineligible` | Kết thúc với outcome bị từ chối |
-| Người dùng nhấn `cancel` | `enterPurchase` → `cancelled` | Kết thúc do hủy |
+| Amount within threshold, service allows submission | `enterPurchase` → `routeByAmount` → `submitPurchase` | `completed` |
+| Amount above threshold and current user has approval permission | `routeByAmount` → `checkApprovalPermission` → `managerReview` → `submitPurchase` | `completed` if saving succeeds |
+| Amount above threshold and current user lacks approval permission | `checkApprovalPermission` → `queueApproval` | `waitingForApproval` if queuing succeeds |
+| Service detects data has changed | An `action-state` → `resolveConflict` | Waits for user to resolve conflict |
+| Service determines request is invalid | An `action-state` → `ineligible` | Ends with rejected outcome |
+| User clicks `cancel` | `enterPurchase` → `cancelled` | Ends due to cancellation |
 
-Tại `enterPurchase`, `purchaseDraft` tồn tại trong `flowScope` nên còn khi flow chuyển sang `managerReview`. Các `end-state` kết thúc lần chạy và trả outcome. **Các tên `view`, bean và DTO là ví dụ**: để chạy cần cấu hình Web Flow với Spring MVC, `ViewResolver`, Spring Security, validator, service và template thực tế.
+At `enterPurchase`, `purchaseDraft` lives in `flowScope`, so it remains available when the flow moves to `managerReview`. The `end-state` elements terminate the execution and return an outcome. **The `view`, bean, and DTO names are illustrative**: running this requires configuring Web Flow with Spring MVC, a `ViewResolver`, Spring Security, validators, services, and actual templates.
 
-### 5.2. Contract giữa flow và service
+### 5.2. Contract Between the Flow and the Service
 
-Để flow trên nhất quán, hai method của `purchaseFlowAction` cần trả các outcome sau:
+For the flow above to stay consistent, the two methods of `purchaseFlowAction` must return the following outcomes:
 
 ```text
 purchaseFlowAction.queue(PurchaseDraft):
@@ -466,32 +466,32 @@ purchaseFlowAction.submit(PurchaseDraft):
   "submitted" | "conflict" | "rejected"
 ```
 
-Khi method trả `"submitted"`, thao tác ghi đã phải thành công theo contract của service. Khi trả `"conflict"`, service phải tránh ghi đè bản dữ liệu mới hơn; khi trả `"rejected"`, nguyên nhân phải là điều kiện nghiệp vụ được định nghĩa rõ.
+When the method returns `"submitted"`, the write operation must have succeeded per the service contract. When it returns `"conflict"`, the service must avoid overwriting newer data; when it returns `"rejected"`, the cause must be a clearly defined business rule.
 
-Đối với operation `submit`, server phải kiểm tra lại **giá trị và quyền tại thời điểm ghi**. Ví dụ yêu cầu vượt ngưỡng chỉ được gửi trực tiếp nếu người thực hiện thật sự có quyền phê duyệt; việc điều hướng tới `managerReview` trước đó không bảo đảm quyền vẫn còn khi event `approve` được gửi. Với `queue`, server phải kiểm tra người dùng có quyền tạo yêu cầu xét duyệt và yêu cầu chưa được xếp hàng trùng.
+For the `submit` operation, the server must re-verify **the amount and permissions at write time**. For instance, a request exceeding the threshold may only be submitted directly if the actor genuinely has approval permission; previously routing to `managerReview` does not guarantee the permission still exists when the `approve` event arrives. For `queue`, the server must verify the user is allowed to create an approval request and the request has not been queued twice.
 
-### 5.3. Ba nơi sở hữu ba quyết định
+### 5.3. Three Places Owning Three Decisions
 
 ```mermaid
 flowchart LR
     V["View / form"] -->|"event next"| D["Decision: amount/policy"]
     D --> A["Decision: permission"]
     A --> X["Business service: commit"]
-    X -->|"submitted/queued"| OK(["Outcome thành công"])
-    X -->|"rejected/conflict"| ERR(["Outcome khác"])
+    X -->|"submitted/queued"| OK(["Success outcome"])
+    X -->|"rejected/conflict"| ERR(["Other outcome"])
 ```
 
-- View gửi **ý định** như `next`, `approve`, `cancel`.
-- `decision-state` gọi policy phía server để xác định đường đi.
-- Service transactional kiểm tra điều kiện tại thời điểm ghi và trả **kết quả thực**.
+- The view sends **intent** such as `next`, `approve`, `cancel`.
+- `decision-state` invokes server-side policies to determine the path.
+- The transactional service verifies conditions at write time and returns the **actual outcome**.
 
-Một `decision-state` không tự động thực hiện transaction ghi. Một `action-state` có thể gọi service ghi; giữ transaction ngắn và ở tầng service. Form không quyết định outcome `submitted` bằng hidden input.
+A `decision-state` does not execute a write transaction automatically. An `action-state` can call a write service; keep transactions short and inside the service layer. Forms do not decide the `submitted` outcome via a hidden input.
 
-## 6. Rẽ nhánh và kết thúc flow
+## 6. Branching and Ending a Flow
 
-### 6.1. `end-state` thể hiện kết quả cuối cùng
+### 6.1. `end-state` Represents the Final Outcome
 
-Trong ví dụ:
+In the example:
 
 ```xml
 <end-state id="completed" />
@@ -500,16 +500,16 @@ Trong ví dụ:
 <end-state id="cancelled" />
 ```
 
-Mỗi end-state biểu thị **một outcome khác nhau** của flow. Khi đi tới end-state, lần thực thi flow kết thúc; đây không chỉ là “đổi sang một view khác”. Repository quản lý vòng đời execution sẽ loại bỏ hoặc vô hiệu hóa execution theo cơ chế được cấu hình.
+Each end-state represents **a distinct outcome** of the flow. Upon reaching an end-state, the flow execution terminates; this is not merely "switching to another view." The repository managing the execution lifecycle removes or invalidates the execution according to its configured mechanism.
 
-Đặt outcome theo ngữ nghĩa:
+Name outcomes semantically:
 
-- `completed`: yêu cầu đã được gửi/lưu theo contract.
-- `waitingForApproval`: yêu cầu đã được xếp vào hàng chờ duyệt.
-- `ineligible`: yêu cầu bị từ chối theo chính sách.
-- `cancelled`: người dùng chủ động hủy.
+- `completed`: the request was submitted/saved per contract.
+- `waitingForApproval`: the request was placed in the approval queue.
+- `ineligible`: the request was rejected by policy.
+- `cancelled`: the user actively cancelled.
 
-Nếu flow là một **subflow**, end-state ID của flow con là outcome event để flow cha có thể chọn transition tiếp theo:
+If the flow is a **subflow**, the subflow's end-state ID becomes an outcome event so the parent flow can select the next transition:
 
 ```xml
 <subflow-state id="collectDocuments" subflow="documentFlow">
@@ -518,11 +518,11 @@ Nếu flow là một **subflow**, end-state ID của flow con là outcome event 
 </subflow-state>
 ```
 
-Ví dụ giả định flow `documentFlow` có các end-state `documentsCompleted` và `documentsCancelled`. Flow cha có thể xử lý outcome thay vì kiểm tra URL hay chi tiết view của flow con. Nếu cần trả thêm dữ liệu, flow con có thể khai báo `<output>` trong end-state để flow cha đọc ở transition.
+The example assumes `documentFlow` has end-states `documentsCompleted` and `documentsCancelled`. The parent flow can handle the outcome instead of inspecting URLs or view details of the subflow. If additional data must be returned, the subflow can declare `<output>` inside its end-state for the parent flow to read in the transition.
 
-### 6.2. Không kết thúc trước khi tác vụ nghiệp vụ cần thiết hoàn thành
+### 6.2. Do Not Terminate Before Required Business Tasks Complete
 
-Khai báo này có vẻ ngắn:
+This declaration looks concise:
 
 ```xml
 <view-state id="reviewPurchase">
@@ -530,26 +530,26 @@ Khai báo này có vẻ ngắn:
 </view-state>
 ```
 
-Nhưng nó **chỉ điều hướng**, không tự tạo đơn hàng hoặc ghi database. Nếu nghiệp vụ yêu cầu lưu trước khi hoàn tất, cần một action-state hoặc transition action gọi service, rồi chỉ chuyển tới `completed` khi service trả outcome thành công.
+However, it **only navigates**—it does not automatically create an order or write to the database. If the business process requires saving before finishing, you need an `action-state` or transition action that calls the service, and only transition to `completed` when the service returns a success outcome.
 
-Với thao tác nhạy cảm, phải xét khả năng double submit/retry. Việc end-state kết thúc flow **không phải bảo đảm exactly-once** cho thanh toán hoặc tạo đơn; hãy thiết kế idempotency key, unique constraint và transaction ở tầng nghiệp vụ.
+For sensitive operations, account for double submit/retry. Having an `end-state` terminate the flow **is not an exactly-once guarantee** for payment or order creation; design idempotency keys, unique constraints, and transactions in the business layer.
 
-## 7. Khi nào dùng `decision-state`, `action-state` hay transition?
+## 7. When to Use `decision-state`, `action-state`, or Transition?
 
-| Mục tiêu | Thành phần nên cân nhắc | Ví dụ |
+| Goal | Component to Consider | Example |
 | --- | --- | --- |
-| Đợi người dùng chọn một hành động | `view-state` + `<transition on="...">` | `next`, `back`, `cancel` |
-| Chọn nhanh một trong hai nhánh bằng điều kiện Boolean | `decision-state` + `<if>` | Có cần bước giao hàng không? |
-| Gọi service rồi chọn theo outcome | `action-state` + `<evaluate>` + `<transition>` | `approved`, `rejected`, `conflict` |
-| Gọi một quy trình con có outcome riêng | `subflow-state` | Xác minh danh tính, nhập thông tin bổ sung |
-| Đóng quy trình với một kết quả rõ ràng | `end-state` | `completed`, `cancelled`, `ineligible` |
-| Chặn thao tác vì quyền hoặc chính sách | Spring Security + kiểm tra ở service | Từ chối người không có quyền duyệt |
+| Wait for user to pick an action | `view-state` + `<transition on="...">` | `next`, `back`, `cancel` |
+| Quickly pick one of two branches by Boolean condition | `decision-state` + `<if>` | Is a shipping step needed? |
+| Call a service and branch on its outcome | `action-state` + `<evaluate>` + `<transition>` | `approved`, `rejected`, `conflict` |
+| Invoke a sub-process with its own outcomes | `subflow-state` | Identity verification, entering supplemental info |
+| Close the workflow with a clear outcome | `end-state` | `completed`, `cancelled`, `ineligible` |
+| Block an operation due to permissions or policy | Spring Security + service checks | Deny users without approval permission |
 
-Nếu chỉ cần đổi màn hình sau event, không cần thêm `decision-state` vô ích. Nếu một quy tắc có nhiều điều kiện phức tạp, hãy đưa vào policy Java và để XML biểu đạt **đường đi**. Nếu action có side effect, hãy đặt trong service chịu trách nhiệm transaction, validation và idempotency.
+If you only need to switch screens after an event, do not add a pointless `decision-state`. If a rule has many complex conditions, move it into a Java policy and let XML express the **path**. If an action has side effects, place it in a service responsible for transactions, validation, and idempotency.
 
-### So sánh hai cách diễn tả cùng một quyết định Boolean
+### Comparing Two Ways to Express the Same Boolean Decision
 
-Với `decision-state`:
+With `decision-state`:
 
 ```xml
 <decision-state id="moreQuestions">
@@ -559,7 +559,7 @@ Với `decision-state`:
 </decision-state>
 ```
 
-Với `action-state`:
+With `action-state`:
 
 ```xml
 <action-state id="moreQuestions">
@@ -569,17 +569,17 @@ Với `action-state`:
 </action-state>
 ```
 
-Nếu `moreAnswersNeeded()` trả Boolean, cả hai cách đều có thể điều hướng theo đúng quy tắc. `decision-state` nêu điều kiện `if/else` rõ hơn; `action-state` hữu ích khi cần đọc outcome của một lời gọi action. Chỉ chọn một cách cho một state; không khai báo cùng ID ở hai state.
+If `moreAnswersNeeded()` returns a Boolean, both approaches can navigate according to the exact same rule. `decision-state` expresses the `if/else` condition more explicitly; `action-state` is useful when you need to read the outcome of an action call. Pick only one approach for a state; do not declare the same ID on two states.
 
-## 8. Các lỗi thường gặp khi rẽ nhánh
+## 8. Common Mistakes When Branching
 
-### 8.1. Rẽ nhánh trước khi dữ liệu được validate
+### 8.1. Branching Before Data Is Validated
 
-Nếu flow chuyển từ form sang `decision-state` khi dữ liệu âm, trống hoặc sai kiểu, policy có thể chọn nhầm nhánh hoặc ném exception. Hãy cấu hình binder/validator đúng cho `view-state`, đưa các biến bất biến và điều kiện nghiệp vụ quan trọng về server.
+If the flow transitions from a form to a `decision-state` when data is negative, blank, or malformed, the policy may pick the wrong branch or throw an exception. Configure the binder/validator properly on `view-state`, and keep invariants and critical business rules on the server.
 
-### 8.2. Outcome Java không có transition phù hợp
+### 8.2. Java Outcome Has No Matching Transition
 
-Ví dụ action trả `"needsManualReview"` nhưng XML chỉ khai báo `approved` và `rejected`. Flow không thể tìm transition phù hợp với outcome đó. Hãy làm rõ danh sách outcome hợp lệ, đối chiếu tên chính xác và có test cho mỗi giá trị.
+For example, the action returns `"needsManualReview"`, but the XML only declares `approved` and `rejected`. The flow cannot find a transition matching that outcome. Document the list of valid outcomes clearly, cross-check exact names, and write tests for every value.
 
 ```xml
 <action-state id="assessPurchase">
@@ -590,147 +590,147 @@ Ví dụ action trả `"needsManualReview"` nhưng XML chỉ khai báo `approved
 </action-state>
 ```
 
-Không nên viết một nhánh mặc định vô điều kiện dẫn đến **thành công** khi có outcome lạ; một outcome không nhận diện được cần được phát hiện và xử lý rõ.
+Do not write an unconditional default branch leading to **success** when an unexpected outcome occurs; an unrecognized outcome must be detected and handled explicitly.
 
-### 8.3. Dùng điều kiện quyền chỉ để ẩn nút
+### 8.3. Using Permission Conditions Only to Hide Buttons
 
-Ẩn nút “Approve” trong HTML không chặn HTTP request tự tạo. Phải có kiểm tra tại state/transition và tại service. `currentUser` phải được lấy từ ngữ cảnh xác thực phía server; không lấy từ hidden field làm nguồn quyền.
+Hiding the "Approve" button in HTML does not stop forged HTTP requests. Checks must exist on the state/transition and in the service. `currentUser` must come from the server-side authentication context; never read it from a hidden field as an authority source.
 
-### 8.4. Nhầm “không có quyền duyệt” với “không được tham gia flow”
+### 8.4. Confusing "Lacks Approval Permission" with "Cannot Participate in Flow"
 
-Trong nhiều quy trình, người bình thường **được gửi yêu cầu chờ xét duyệt**. Việc điều hướng họ tới `waitingForApproval` là hành vi nghiệp vụ hợp lệ. Tuy nhiên, nếu họ không có quyền đọc chính yêu cầu hoặc cố truy cập state đặc quyền, server phải từ chối thật sự.
+In many workflows, regular users **are allowed to submit a request for review**. Routing them to `waitingForApproval` is valid business behavior. However, if they are not allowed to read the request itself or try to access a privileged state, the server must genuinely deny access.
 
-### 8.5. Dùng snapshot/Back làm cơ chế rollback nghiệp vụ
+### 8.5. Using Snapshots/Back as a Business Rollback Mechanism
 
-Browser Back có thể dẫn về snapshot cũ của flow khi được repository hỗ trợ, nhưng **không hoàn tác** các thao tác đã commit. Nếu một action đã gửi yêu cầu, xếp hàng hay trừ tồn kho, người dùng quay lại một view cũ không có nghĩa những việc đó đã được rollback.
+Browser Back may return to an older flow snapshot when supported by the repository, but it **does not undo** committed operations. If an action has already submitted a request, queued it, or deducted inventory, going back to a previous view does not mean those operations were rolled back.
 
-### 8.6. Dựa vào kết quả policy cũ sau nhiều phút
+### 8.6. Relying on Stale Policy Results Minutes Later
 
-Người dùng mở màn hình duyệt, rồi quyền bị thu hồi hoặc trạng thái yêu cầu thay đổi. Đến lúc nhấn Approve, service phải kiểm tra lại quyền, version và trạng thái. Quyết định ở `decision-state` giúp điều hướng tại thời điểm đó; nó không cấp quyền vĩnh viễn.
+A user opens the review screen, and then their permission is revoked or the request status changes. When they click Approve, the service must re-verify permissions, version, and status. The decision in `decision-state` helps navigate at that moment; it does not grant permanent permission.
 
-### 8.7. Bắt lỗi hệ thống và biến thành outcome thành công
+### 8.7. Catching System Errors and Turning Them into Success Outcomes
 
-`DataAccessException`, timeout hay sự cố transaction không nên biến thành `"submitted"` chỉ để flow đi tới `completed`. Giữ outcome nghiệp vụ phân biệt với lỗi hạ tầng. Nếu cần cho retry, phải bảo vệ thao tác khỏi tạo trùng.
+`DataAccessException`, timeouts, or transaction failures must not be turned into `"submitted"` just to let the flow reach `completed`. Keep business outcomes distinct from infrastructure errors. If retries are needed, protect the operation against duplicate creation.
 
-## 9. Cách kiểm thử các nhánh
+## 9. How to Test Branches
 
-Với flow mua hàng ở mục 5, nên xác định ma trận kiểm thử thay vì chỉ kiểm một đường thành công:
+For the purchase flow in section 5, define a test matrix rather than testing only a single happy path:
 
-| Dữ liệu/quyền/kết quả | State hoặc đường đi mong đợi |
+| Data / Permission / Result | Expected State or Path |
 | --- | --- |
-| Số tiền dưới hoặc bằng ngưỡng; service trả `submitted` | `routeByAmount` → `submitPurchase` → `completed` |
-| Số tiền trên ngưỡng; người dùng có quyền duyệt yêu cầu | `checkApprovalPermission` → `managerReview` |
-| Số tiền trên ngưỡng; người dùng không có quyền duyệt nhưng được gửi duyệt | `checkApprovalPermission` → `queueApproval` → `waitingForApproval` |
-| Người dùng không có `ROLE_APPROVER` cố vào `managerReview` | Spring Security từ chối quyền |
-| Client giả mạo event `approve` hoặc tự gửi dữ liệu vai trò | Service và rule bảo mật vẫn từ chối |
-| Service trả `conflict` | `resolveConflict`, không báo thành công |
-| Service trả `rejected` | `ineligible` |
-| Số tiền sai định dạng hoặc âm | Validation ngăn nhánh lưu; form hiển thị lỗi |
-| Request lỗi hạ tầng khi lưu | Xử lý exception/rollback, không đi nhánh thành công |
-| Người dùng nhấn `cancel` ở form | `cancelled`, không gọi service gửi yêu cầu |
-| Double submit hoặc retry sau khi response mất | Tầng service tránh tạo nghiệp vụ trùng theo idempotency/transaction |
-| Quyền bị thu hồi giữa lúc mở form và nhấn Approve | Lệnh ghi bị từ chối khi server kiểm tra lại |
+| Amount at or below threshold; service returns `submitted` | `routeByAmount` → `submitPurchase` → `completed` |
+| Amount above threshold; user has approval permission for the request | `checkApprovalPermission` → `managerReview` |
+| Amount above threshold; user lacks approval permission but may submit for approval | `checkApprovalPermission` → `queueApproval` → `waitingForApproval` |
+| User without `ROLE_APPROVER` attempts to enter `managerReview` | Spring Security denies access |
+| Client forges `approve` event or submits role data | Service and security rules still reject |
+| Service returns `conflict` | `resolveConflict`, does not report success |
+| Service returns `rejected` | `ineligible` |
+| Amount malformed or negative | Validation prevents save branch; form displays errors |
+| Infrastructure error on save | Exception/rollback handling, does not take success branch |
+| User clicks `cancel` on form | `cancelled`, does not call submit service |
+| Double submit or retry after lost response | Service layer prevents duplicate records via idempotency/transaction |
+| Permission revoked between opening form and clicking Approve | Write operation rejected upon server re-verification |
 
-### 9.1. Kiểm thử logic flow
+### 9.1. Testing Flow Logic
 
-Sử dụng kiểm thử flow để xác nhận:
+Use flow tests to verify:
 
-1. State khởi đầu là `enterPurchase`.
-2. Event `next` đưa vào `routeByAmount` khi dữ liệu hợp lệ.
-3. Policy `requiresApproval(...)` trả `true`/`false` tạo đúng nhánh.
-4. Outcome của action được ánh xạ đúng với `on` ở transition.
-5. Các nhánh kết thúc ở end-state đúng mục đích.
+1. The initial state is `enterPurchase`.
+2. The `next` event enters `routeByAmount` when data is valid.
+3. Policy `requiresApproval(...)` returning `true`/`false` produces the right branches.
+4. Action outcomes map accurately to `on` attributes on transitions.
+5. Branches terminate at the intended end-states.
 
-Ví dụ kiểm thử Java ở mức ý tưởng:
+Conceptual Java test example:
 
 ```java
-// Pseudocode: API cụ thể tùy test framework/cấu hình Spring Web Flow.
+// Pseudocode: exact API depends on your test framework / Spring Web Flow setup.
 given(purchaseRouting.requiresApproval(draft)).willReturn(true);
 given(approvalAccess.canCurrentUserApprove(draft)).willReturn(false);
 given(purchaseFlowAction.queue(draft)).willReturn("queued");
 
-// startFlow → submit event next → assert flow outcome waitingForApproval.
+// startFlow -> submit event next -> assert flow outcome waitingForApproval.
 ```
 
-Đừng chỉ dựa vào mock trả kết quả thuận lợi. Kiểm tra cả trường hợp `rejected`, `conflict` và outcome không có transition để phát hiện cấu hình thiếu.
+Do not rely solely on mocks returning favorable outcomes. Also test `rejected`, `conflict`, and outcomes without matching transitions to catch missing configurations.
 
-### 9.2. Kiểm thử tích hợp bảo mật và transaction
+### 9.2. Integration Testing Security and Transactions
 
-Ngoài kiểm thử flow, cần kiểm thử Spring Security listener thực sự được đăng ký, `ROLE_APPROVER` có hiệu lực và các luật theo đối tượng được áp dụng trong service. Dùng hai người dùng với vai trò khác nhau, một yêu cầu thuộc phòng ban khác và tình huống bị thu hồi quyền trước lúc gửi event.
+Beyond flow unit tests, test that `SecurityFlowExecutionListener` is genuinely registered, `ROLE_APPROVER` is enforced, and object-level rules run inside the service. Use two users with different roles, a request belonging to another department, and a scenario where permission is revoked before sending the event.
 
-Kiểm thử transaction phải quan sát **database sau commit/rollback**. Nếu giao dịch có nguy cơ retry, kiểm tra một idempotency key không tạo hai bản ghi. Một bài kiểm thử chỉ assert state đi tới `completed` chưa chứng minh rằng dữ liệu đã được lưu an toàn.
+Transaction tests must observe **the database after commit/rollback**. If an operation risks retries, verify that an idempotency key does not create two records. A test that only asserts the state reaches `completed` does not prove data was saved safely.
 
-## 10. Gỡ lỗi bằng cách theo dõi đúng quyết định
+## 10. Debugging by Tracing the Exact Decision
 
-Khi người dùng phản ánh “đi nhầm màn hình”, hãy lần theo:
+When a user reports "wrong screen," trace along:
 
 ```text
 flow ID
-  → state hiện tại
-  → event đầu vào
-  → kết quả binding/validation
-  → decision-state: test trả true/false?
-  → quyền người dùng: được kiểm tra ở đâu?
-  → action-state: outcome thực tế là gì?
-  → transition nào được chọn?
-  → state hoặc end-state kế tiếp
+  → current state
+  → incoming event
+  → binding/validation result
+  → decision-state: did test return true/false?
+  → user permissions: where were they checked?
+  → action-state: what was the actual outcome?
+  → which transition was chosen?
+  → next state or end-state
 ```
 
-Ví dụ sự cố:
+Incident examples:
 
-**Triệu chứng:** người dùng đã nhập số tiền nhỏ nhưng vẫn vào `managerReview`.
+**Symptom:** user entered a small amount yet still landed on `managerReview`.
 
-**Điểm kiểm tra:** DTO `purchaseDraft.amount` sau binding có đúng số không? Bean `purchaseRouting` có đang đọc ngưỡng đúng không? `requiresApproval(...)` có tính cả chi phí phát sinh hoặc điều kiện đặc biệt khác không? Flow đã thật sự chuyển vào `routeByAmount` hay đang khôi phục một snapshot cũ?
+**Checkpoints:** Does `purchaseDraft.amount` hold the right number after binding? Is the `purchaseRouting` bean reading the right threshold? Does `requiresApproval(...)` factor in extra fees or special conditions? Did the flow actually enter `routeByAmount` or restore an old snapshot?
 
-**Triệu chứng:** tài khoản không có quyền vẫn gửi Approve thành công.
+**Symptom:** unauthorized account still succeeded in sending Approve.
 
-**Điểm kiểm tra:** Spring Security và `SecurityFlowExecutionListener` đã cấu hình chưa? `<secured>` có đặt tại state/transition nhạy cảm không? `approvalPolicy.requireCanApprove(...)` có được gọi trong service transactional không? Service có vô tình tin cờ `canApprove` từ form không?
+**Checkpoints:** Are Spring Security and `SecurityFlowExecutionListener` configured? Is `<secured>` placed on the sensitive state/transition? Is `approvalPolicy.requireCanApprove(...)` invoked inside the transactional service? Did the service accidentally trust a `canApprove` flag from the form?
 
-**Triệu chứng:** service trả `conflict` nhưng trang báo thành công.
+**Symptom:** service returned `conflict`, yet the page reported success.
 
-**Điểm kiểm tra:** action wrapper có thực sự trả đúng `"conflict"` không? Transaction có rollback không? Trong XML có nhầm `on` hoặc `to` không? Có một transition/global rule quá rộng khiến đi sang `completed` không?
+**Checkpoints:** Did the action wrapper actually return `"conflict"`? Did the transaction roll back? Is `on` or `to` mixed up in the XML? Is an overly broad transition or global rule routing to `completed`?
 
-Khi ghi log, chỉ log thông tin đủ để chẩn đoán (flow/state/event, loại outcome, ID nghiệp vụ đã che nếu cần). Không log token xác thực, flow execution key đầy đủ hoặc dữ liệu nhạy cảm từ form một cách không cần thiết.
+When logging, log only enough information to diagnose (flow/state/event, outcome category, masked business ID if needed). Do not unnecessarily log authentication tokens, full flow execution keys, or sensitive form data.
 
-## 11. Bài tập thực hành
+## 11. Hands-on Exercise
 
-Thiết kế flow nộp đơn nghỉ phép với các yêu cầu:
+Design a leave-request submission flow with these requirements:
 
-1. Người dùng nhập số ngày nghỉ và chọn loại nghỉ; sau khi hợp lệ, nếu số ngày nghỉ vượt 3 ngày thì phải xin duyệt.
-2. Người dùng có quyền `ROLE_MANAGER` và được phân công duyệt đơn có thể vào màn hình duyệt; những người còn lại chỉ được gửi đơn vào hàng đợi.
-3. Service gửi đơn trả một trong các outcome `submitted`, `conflict`, `rejected`.
-4. Flow có end-state `completed`, `waitingApproval`, `cancelled` và `ineligible`.
-5. Nếu quyền bị thu hồi sau khi màn hình duyệt đã hiện, nút Approve không được ghi thành công.
+1. The user enters the number of leave days and selects the leave type; once valid, if the number of days exceeds 3, approval is required.
+2. Users with `ROLE_MANAGER` who are assigned to approve the request can enter the approval screen; others can only submit the request to the queue.
+3. The submission service returns one of the outcomes `submitted`, `conflict`, or `rejected`.
+4. The flow has end-states `completed`, `waitingApproval`, `cancelled`, and `ineligible`.
+5. If permission is revoked after the approval screen is shown, the Approve button must not succeed in saving.
 
-Hãy viết phần XML tối thiểu cho `view-state`, `decision-state`, `action-state`, `end-state`; định nghĩa contract Java của policy và service; sau đó lập ma trận kiểm thử cho bốn mức dữ liệu/quyền cơ bản.
+Write the minimal XML for `view-state`, `decision-state`, `action-state`, and `end-state`; define the Java contracts of the policy and service; then build a test matrix for four baseline data/permission combinations.
 
-**Gợi ý cấu trúc:**
+**Structural hint:**
 
 ```text
 enterLeaveRequest
     └─ next → routeByDays
-                 ├─ không cần duyệt → submitLeave
-                 └─ cần duyệt → checkManagerPermission
-                                    ├─ được quyền → managerReview
-                                    └─ không được → queueLeave
+                 ├─ no approval needed → submitLeave
+                 └─ approval needed → checkManagerPermission
+                                        ├─ permitted → managerReview
+                                        └─ not permitted → queueLeave
 ```
 
-Hãy nhớ rằng role chỉ là một phần của quyền duyệt. Service vẫn phải kiểm tra người đang đăng nhập có quyền đối với **đơn nghỉ phép cụ thể**, kiểm tra trạng thái và version trước khi ghi.
+Remember that a role is only part of approval authority. The service must still verify that the currently logged-in user has permission for **the specific leave request**, and check status and version before writing.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Trong Spring Web Flow, quyết định rẽ nhánh nên được biểu đạt bằng state chuyên trách và kết quả rõ ràng:
+In Spring Web Flow, branching decisions should be expressed with dedicated states and explicit outcomes:
 
-- **Theo dữ liệu:** `decision-state` dùng `if / then / else` để hỏi một policy Boolean.
-- **Theo kết quả nghiệp vụ:** `action-state` gọi service/action và chọn transition bằng outcome event.
-- **Theo quyền người dùng:** dùng điều kiện policy để chọn trải nghiệm phù hợp, kết hợp Spring Security và kiểm tra service để bảo vệ thao tác thực sự.
-- **Kết thúc:** `end-state` cho biết outcome của flow; với subflow, outcome đó có thể trở thành event cho flow cha.
+- **By data:** `decision-state` uses `if / then / else` to query a Boolean policy.
+- **By business outcome:** `action-state` invokes a service/action and selects a transition via outcome events.
+- **By user permissions:** use policy conditions to pick the appropriate experience, combined with Spring Security and service checks to protect real operations.
+- **Termination:** `end-state` declares the flow's outcome; for a subflow, that outcome can become an event for the parent flow.
 
-Sự rõ ràng của các nhánh giúp kiểm thử từng con đường, xử lý lỗi đúng nơi và tránh để một yêu cầu bị từ chối vô tình đi sang nhánh thành công.
+Clear branches make it easy to test each path, handle errors in the right place, and prevent a rejected request from accidentally slipping onto a success branch.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow Reference Guide 3.0.2 — Executing Actions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#executing-actions): `action-state`, `decision-state`, ánh xạ kiểu trả về sang event.
+- [Spring Web Flow Reference Guide 3.0.2 — Executing Actions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#executing-actions): `action-state`, `decision-state`, mapping return types to events.
 - [Spring Web Flow Reference Guide 3.0.2 — Securing Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#securing-flows): `secured`, `SecurityFlowExecutionListener`, Spring Security.
 - [Spring Web Flow Reference Guide 3.0.2 — Essential Language Elements](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#essential-language-elements): `view-state`, `transition`, `end-state`.
-- [Spring Security Reference — Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html): kiểm tra quyền trong ứng dụng Spring.
+- [Spring Security Reference — Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html): authorization checks in Spring applications.

@@ -1,114 +1,114 @@
-# merge và sự khác nhau giữa đối tượng truyền vào với kết quả được quản lý
+# merge and the Difference Between the Passed-In Object and the Managed Result
 
-Trong Hibernate/JPA, `merge()` là một trong những API dễ gây hiểu nhầm nhất của vòng đời entity. Nhiều người thấy đoạn code:
+In Hibernate/JPA, `merge()` is one of the most easily misunderstood APIs of the entity lifecycle. Many people see the snippet:
 
 ~~~java
 entityManager.merge(customer);
 ~~~
 
-rồi kết luận rằng `customer` đã “được gắn lại” vào `EntityManager` và Hibernate sẽ theo dõi mọi sửa đổi tiếp theo của chính biến đó. **Kết luận này không đúng với một entity detached.**
+and conclude that `customer` has been "reattached" to the `EntityManager` and that Hibernate will track all subsequent modifications on that exact variable. **That conclusion is incorrect for a detached entity.**
 
-Ý nghĩa cốt lõi của `merge()` là: **sao chép trạng thái persistent từ đối tượng nguồn vào một đối tượng tương ứng đang được quản lý trong persistence context, rồi trả về đối tượng managed đó**. Đối tượng truyền vào **không tự trở thành managed** chỉ vì được gọi `merge()`.
+The core meaning of `merge()` is: **copy persistent state from the source object into a corresponding managed object in the persistence context, and then return that managed object**. The object passed in **does not itself become managed** simply because `merge()` was called on it.
 
-Sự khác biệt giữa **đối tượng truyền vào** và **đối tượng trả về** ảnh hưởng trực tiếp đến việc cập nhật dữ liệu, optimistic locking, cascade, transaction, quan hệ và cách dùng repository. Bài học này trình bày toàn bộ luồng thao tác, những trường hợp cụ thể và cách tránh ghi đè dữ liệu không mong muốn.
+The difference between **the passed-in object** and **the returned object** directly affects data updates, optimistic locking, cascades, transactions, relationships, and repository usage. This lesson presents the complete operation flow, specific scenarios, and how to avoid unintended data overwrites.
 
-## 1. Ôn lại các trạng thái của entity
+## 1. Reviewing Entity States
 
-Một entity JPA có thể trải qua các trạng thái sau:
+A JPA entity can go through the following states:
 
-| Trạng thái | Ý nghĩa | Hibernate có theo dõi thay đổi? |
+| State | Meaning | Does Hibernate Track Changes? |
 | --- | --- | --- |
-| **New/transient** | Đối tượng Java mới được tạo, chưa có identity persistent được quản lý | Chưa |
-| **Managed/persistent** | Đối tượng có mặt trong persistence context của `EntityManager` hiện tại | Có, theo mapping và cơ chế dirty checking |
-| **Detached** | Đã từng thuộc persistence context nhưng hiện không còn được quản lý ở đó | Không, đối với context đã tách |
-| **Removed** | Đối tượng được đánh dấu xóa trong persistence context | Đang trong quá trình xóa khi flush/commit |
+| **New/transient** | Newly created Java object without a managed persistent identity | Not yet |
+| **Managed/persistent** | Object present in the current `EntityManager`'s persistence context | Yes, per mapping and dirty checking mechanics |
+| **Detached** | Previously belonged to a persistence context, but is no longer managed there | No, with respect to the detached context |
+| **Removed** | Object marked for deletion within the persistence context | In the process of deletion at flush/commit |
 
-Một đối tượng có `id != null` **không đủ để chứng minh** nó đang managed. ID chỉ là một phần identity persistent; trạng thái managed còn phụ thuộc vào **persistence context cụ thể**.
+An object having `id != null` **is not enough to prove** it is managed. The ID is only part of persistent identity; managed state also depends on **a specific persistence context**.
 
-Ví dụ:
+Example:
 
 ~~~java
 Customer customer = entityManager.find(Customer.class, 42L);
-// customer là managed trong EntityManager hiện tại.
+// customer is managed in the current EntityManager.
 
 entityManager.detach(customer);
-// customer vẫn có id, name, version..., nhưng giờ là detached.
+// customer still has id, name, version..., but is now detached.
 
-customer.setName("Đổi tên ở ngoài context");
-// Hibernate không tự theo dõi sửa đổi này qua context vừa detach.
+customer.setName("Renamed outside context");
+// Hibernate does not automatically track this modification through the detached context.
 ~~~
 
-Có thể dùng `entityManager.contains(customer)` để kiểm tra một đối tượng có đang được quản lý **bởi EntityManager này** hay không:
+You can use `entityManager.contains(customer)` to check whether an object is currently managed **by this EntityManager**:
 
 ~~~java
 boolean isManaged = entityManager.contains(customer);
 ~~~
 
-`contains()` không trả lời rằng hàng tương ứng có tồn tại trong database hay không; nó trả lời câu hỏi về **đối tượng Java và persistence context hiện tại**.
+`contains()` does not answer whether a corresponding row exists in the database; it answers a question about **the Java object and the current persistence context**.
 
-### 1.1. Tại sao detached thường xuất hiện?
+### 1.1. Why Do Detached Objects Commonly Occur?
 
-Detached không phải lỗi bất thường. Nó xuất hiện tự nhiên khi:
+Detached state is not an abnormal error. It arises naturally when:
 
-- Transaction/persistence context kết thúc và entity được giữ lại để dùng sau.
-- `EntityManager` được đóng.
-- Gọi `entityManager.detach(entity)` hoặc `entityManager.clear()`.
-- Một entity được gửi qua tầng giao diện, qua một request, rồi được đưa trở lại ở request khác.
-- Đối tượng được deserialize hoặc được dựng lại từ một nguồn bên ngoài, mang identity tương ứng với bản ghi đã có.
+- A transaction/persistence context ends and the entity is retained for later use.
+- The `EntityManager` is closed.
+- `entityManager.detach(entity)` or `entityManager.clear()` is called.
+- An entity is sent through the UI layer, across a request, and brought back in another request.
+- An object is deserialized or reconstructed from an external source carrying an identity corresponding to an existing record.
 
-Điều quan trọng là phân biệt **đối tượng Java đang tồn tại** với **đối tượng đang được Hibernate quản lý trong ngữ cảnh hiện tại**.
+It is essential to distinguish **an existing Java object** from **an object currently managed by Hibernate in the current context**.
 
-## 2. merge() thực sự làm gì?
+## 2. What Does merge() Actually Do?
 
-Phương thức chuẩn JPA:
+Standard JPA method:
 
 ~~~java
 <T> T EntityManager.merge(T entity);
 ~~~
 
-Khi truyền một entity detached vào `merge()`, JPA/Hibernate về mặt khái niệm sẽ:
+When passing a detached entity into `merge()`, JPA/Hibernate conceptually:
 
-1. Xác định entity type và persistent identity của đối tượng nguồn.
-2. Tìm một đối tượng **managed tương ứng** trong persistence context; nếu chưa có, có thể phải tải từ database hoặc tạo managed instance phù hợp.
-3. Sao chép trạng thái persistent được phép merge từ đối tượng nguồn sang managed instance.
-4. Xử lý các liên kết được cấu hình cascade `MERGE`/`ALL` theo quy tắc JPA.
-5. Trả về managed instance.
-6. Đồng bộ thay đổi của managed instance xuống database khi flush/commit theo transaction hợp lệ.
+1. Determines the entity type and persistent identity of the source object.
+2. Finds a **corresponding managed object** in the persistence context; if not present, it may need to load from the database or create an appropriate managed instance.
+3. Copies allowed persistent state from the source object onto the managed instance.
+4. Processes associations configured with cascade `MERGE`/`ALL` per JPA rules.
+5. Returns the managed instance.
+6. Synchronizes changes of the managed instance to the database at flush/commit within a valid transaction.
 
-**Không phải toàn bộ các bước trên đều là một câu UPDATE ngay lúc gọi `merge()`.** Hibernate có thể cần SELECT, có thể dùng object đã managed, và có thể trì hoãn SQL UPDATE đến flush. Nếu trạng thái persistent không thay đổi, thậm chí có thể không có UPDATE.
+**Not all of these steps amount to an immediate UPDATE at the `merge()` call.** Hibernate may need a SELECT, may reuse an already-managed object, and may defer SQL UPDATE until flush. If persistent state has not changed, there might not even be an UPDATE.
 
 ~~~mermaid
 flowchart TD
-    A["detachedCustomer<br/>đối tượng nguồn, không managed"] -->|"em.merge(detachedCustomer)"| B{"Managed instance<br/>đã có trong context?"}
-    B -->|"Có"| C["Lấy instance managed hiện có"]
-    B -->|"Chưa"| D["Tải/tạo instance managed phù hợp"]
+    A["detachedCustomer<br/>source object, unmanaged"] -->|"em.merge(detachedCustomer)"| B{"Managed instance<br/>already in context?"}
+    B -->|"Yes"| C["Retrieve existing managed instance"]
+    B -->|"No"| D["Load/create appropriate managed instance"]
     D --> C
-    C -->|"Sao chép persistent state"| E["managedCustomer<br/>đối tượng kết quả"]
+    C -->|"Copy persistent state"| E["managedCustomer<br/>resulting object"]
     E -->|"dirty checking + flush/commit"| F[("Database")]
-    A -. "Vẫn detached, không tự được gắn lại" .-> A
+    A -. "Remains detached, not reattached" .-> A
 ~~~
 
-### 2.1. Đối tượng truyền vào và kết quả trả về
+### 2.1. Passed-In Object vs. Returned Result
 
-Với một entity detached thông thường:
+For a typical detached entity:
 
 ~~~java
 Customer managedCustomer = entityManager.merge(detachedCustomer);
 ~~~
 
-thì:
+we have:
 
-- `detachedCustomer`: là **nguồn trạng thái**, tiếp tục là đối tượng detached.
-- `managedCustomer`: là **đối tượng managed** tương ứng do `merge()` trả về.
-- Hai biến thường tham chiếu tới **hai Java object khác nhau**.
-- Hibernate theo dõi sửa đổi trên `managedCustomer`, **không theo dõi** sửa đổi tiếp theo trên `detachedCustomer`.
-- Cả hai object có thể có cùng persistent identity (cùng ID và entity type), nhưng không có cùng **Java object identity** (tham chiếu bộ nhớ).
+- `detachedCustomer`: the **source of state**, which continues to be a detached object.
+- `managedCustomer`: the corresponding **managed object** returned by `merge()`.
+- The two variables typically reference **two different Java objects**.
+- Hibernate tracks modifications on `managedCustomer`, **not** subsequent modifications on `detachedCustomer`.
+- Both objects can have the same persistent identity (same ID and entity type), while having different **Java object identities** (memory references).
 
-Đây là lý do nên **luôn dùng giá trị trả về** khi thực sự muốn làm việc tiếp với entity managed sau merge.
+This is why you should **always use the return value** when you genuinely need to continue working with the managed entity after merge.
 
-## 3. Ví dụ hoàn chỉnh với Customer
+## 3. Complete Example with Customer
 
-Giả sử bảng `customers` có `id`, `name`, `email` và `version`. Entity:
+Suppose table `customers` has `id`, `name`, `email`, and `version`. Entity:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -137,7 +137,7 @@ public class Customer {
     private long version;
 
     protected Customer() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public Customer(String name, String email) {
@@ -171,9 +171,9 @@ public class Customer {
 }
 ~~~
 
-Đoạn tiếp theo giả định `EntityManager em` đang mở, có transaction hợp lệ, và schema tương thích với mapping.
+The following snippets assume `EntityManager em` is open, has a valid transaction, and the schema matches the mapping.
 
-### 3.1. Tạo entity rồi detach
+### 3.1. Creating an Entity and Detaching It
 
 ~~~java
 Customer original = new Customer(
@@ -182,7 +182,7 @@ Customer original = new Customer(
 );
 
 em.persist(original);
-em.flush();          // Bản ghi được đồng bộ xuống DB.
+em.flush();          // Record is synchronized to the DB.
 Long id = original.getId();
 
 System.out.println(em.contains(original)); // true
@@ -192,17 +192,17 @@ em.detach(original);
 System.out.println(em.contains(original)); // false
 ~~~
 
-`original` vẫn là một object Java có ID, tên và email. Nhưng nó không còn được Hibernate theo dõi trong persistence context hiện tại.
+`original` is still a Java object with an ID, name, and email. However, it is no longer tracked by Hibernate in the current persistence context.
 
-Thay đổi sau đây diễn ra **chỉ trên object detached**:
+The following modification occurs **only on the detached object**:
 
 ~~~java
 original.rename("An Nguyen");
 ~~~
 
-Nếu không có thao tác lưu phù hợp nào khác, riêng thay đổi này **không tự sinh UPDATE** trong context đã detach.
+Without another appropriate save operation, this change alone **does not automatically generate an UPDATE** in the detached context.
 
-### 3.2. Merge và kiểm tra object identity
+### 3.2. Merging and Checking Object Identity
 
 ~~~java
 Customer merged = em.merge(original);
@@ -210,44 +210,44 @@ Customer merged = em.merge(original);
 System.out.println(em.contains(original)); // false
 System.out.println(em.contains(merged));   // true
 
-System.out.println(original == merged);    // false với original detached
+System.out.println(original == merged);    // false when original is detached
 System.out.println(original.getId().equals(merged.getId())); // true
 ~~~
 
-Ở thời điểm này, `original` và `merged` có thể có cùng dữ liệu persistent được sao chép, nhưng chúng không phải cùng object.
+At this point, `original` and `merged` can have the same copied persistent data, yet they are not the same object.
 
-Nếu sửa tiếp:
+If modified further:
 
 ~~~java
-original.rename("Tên chỉ sửa trên detached");
+original.rename("Name modified only on detached");
 merged.changeEmail("new-an@example.test");
 
 em.flush();
 ~~~
 
-Hibernate theo dõi `merged`. Vì vậy, email mới trên `merged` là trạng thái được quản lý; còn tên thay đổi thêm trên `original` **sau lần merge** không tự được sao chép tiếp sang `merged`.
+Hibernate tracks `merged`. Therefore, the new email on `merged` is managed state; meanwhile, the extra name change on `original` **after the merge** is not automatically copied over to `merged`.
 
-Nếu cần tên mới nhất từ `original`, phải thực hiện một thao tác có chủ đích để đưa thay đổi đó vào managed state, chẳng hạn cập nhật `merged` hoặc cân nhắc merge lại trong điều kiện phù hợp. Cách rõ ràng hơn thường là **ngừng sửa detached object sau merge và chỉ sử dụng managed result**.
+If you need the latest name from `original`, you must perform an intentional operation to bring that change into managed state, such as updating `merged` or re-merging under appropriate conditions. The cleaner approach is usually to **stop modifying the detached object after merge and use only the managed result**.
 
-### 3.3. Vì sao phải gọi flush để quan sát?
+### 3.3. Why Call flush to Observe?
 
-Trong JPA, `merge()` không bảo đảm SQL UPDATE được thực thi ngay tại dòng gọi. Hibernate có thể ghi khi flush, trước một số truy vấn hoặc lúc commit. Điều đó phụ thuộc trạng thái entity, flush mode và transaction.
+In JPA, `merge()` does not guarantee a SQL UPDATE executes right at the call line. Hibernate can write at flush, before certain queries, or at commit. This depends on entity state, flush mode, and transaction.
 
 ~~~java
 Customer managed = em.merge(original);
 
-// Đối tượng managed đã có state được sao chép.
+// The managed object already has the copied state.
 System.out.println(managed.getName());
 
-// SQL có thể được gửi tại đây:
+// SQL can be sent here:
 em.flush();
 ~~~
 
-Đừng dùng việc chưa thấy SQL lập tức để kết luận merge không hoạt động. Cũng đừng kết luận database đã được cập nhật bền vững chỉ vì vừa gọi `flush()`: **commit transaction** mới quyết định việc thay đổi được xác nhận sau giao dịch.
+Do not conclude merge is broken just because you do not see SQL immediately. Nor should you conclude the database is durably updated merely because you called `flush()`: **committing the transaction** determines whether changes are confirmed after the transaction.
 
-## 4. Trường hợp EntityManager đã có một instance managed cùng ID
+## 4. When the EntityManager Already Holds a Managed Instance with the Same ID
 
-Một persistence context chỉ nên có **một managed entity instance cho một persistent identity** tại một thời điểm. Giả sử:
+A persistence context should have only **one managed entity instance for a given persistent identity** at a time. Suppose:
 
 ~~~java
 Customer managed = em.find(Customer.class, customerId);
@@ -256,43 +256,43 @@ Customer detached = loadDetachedCopyFromPreviousRequest();
 Customer result = em.merge(detached);
 ~~~
 
-Ở đây `loadDetachedCopyFromPreviousRequest()` là một phương thức minh họa trả về object detached đại diện cho cùng bản ghi.
+Here `loadDetachedCopyFromPreviousRequest()` is an illustrative method returning a detached object representing the same record.
 
-Nếu `managed` đã tồn tại trong persistence context cho cùng identity, `merge()` sẽ sao chép trạng thái của `detached` lên managed instance đó và trả về managed reference:
+If `managed` already exists in the persistence context for the same identity, `merge()` copies the state of `detached` onto that managed instance and returns the managed reference:
 
 ~~~java
-System.out.println(result == managed); // Thường là true.
-System.out.println(result == detached); // Không, nếu detached thật.
+System.out.println(result == managed); // Usually true.
+System.out.println(result == detached); // No, if truly detached.
 ~~~
 
-Đây là một tình huống nguy hiểm khi detached object mang dữ liệu **cũ hoặc thiếu**:
+This is a dangerous scenario when the detached object carries **stale or incomplete** data:
 
 ~~~java
 Customer managed = em.find(Customer.class, id);
 managed.changeEmail("new@example.test");
 
-// Một object detached cũ vẫn giữ email trước đây.
+// An old detached object still holds the previous email.
 Customer result = em.merge(detachedOldCustomer);
 ~~~
 
-Nếu email nằm trong persistent state được merge, thao tác này có thể **ghi đè email mới của managed object bằng giá trị cũ** từ detached source. `merge()` không phải thuật toán “chỉ cập nhật field đã sửa ở client”; nó sao chép trạng thái theo mapping, không tự biết ý nghĩa “field không được người dùng nhập”.
+If `email` is part of the merged persistent state, this operation can **overwrite the managed object's new email with the old value** from the detached source. `merge()` is not an algorithm that "updates only fields edited on the client"; it copies state per the mapping without knowing what "field omitted by user" means.
 
-Cần xem version, validation và cơ chế phối hợp dữ liệu để tránh mất cập nhật.
+You must consider versions, validation, and data coordination mechanisms to prevent lost updates.
 
-## 5. Đối tượng truyền vào có thể ở trạng thái nào?
+## 5. What States Can the Passed-In Object Be In?
 
-`merge()` không chỉ nhận detached entity. Hiểu đầy đủ hơn:
+`merge()` does not accept only detached entities. More completely:
 
-| Trạng thái nguồn | Hành vi merge về mặt khái niệm | Đối tượng trả về |
+| Source State | Conceptual Merge Behavior | Returned Object |
 | --- | --- | --- |
-| **Detached** | Sao chép trạng thái sang managed entity tương ứng | Managed instance; đối tượng truyền vào tiếp tục detached |
-| **New/transient** | Tạo một managed copy, với thao tác insert sẽ được lên lịch khi thích hợp | Managed copy; nguồn vẫn không tự managed |
-| **Managed** | Nguồn đã managed; trạng thái đang do context theo dõi, cascade merge có thể được xử lý | Managed entity tương ứng, thường chính nguồn đó |
-| **Removed** | Không phải trạng thái hợp lệ để merge như một entity bình thường | Có thể ném `IllegalArgumentException` theo quy tắc JPA |
+| **Detached** | Copies state into a corresponding managed entity | Managed instance; passed-in object remains detached |
+| **New/transient** | Creates a managed copy, with an insert scheduled as appropriate | Managed copy; source does not itself become managed |
+| **Managed** | Source is already managed; state is tracked by context, cascade merge may run | Corresponding managed entity, typically the source itself |
+| **Removed** | Not a valid state to merge as a normal entity | May throw `IllegalArgumentException` per JPA rules |
 
-Đối với entity new, việc `merge()` quyết định insert hay load tùy ID, mapping, unsaved-value/version và cách Hibernate phân loại đối tượng. **Không tự gán ID tùy tiện rồi kỳ vọng merge luôn INSERT hoặc luôn UPDATE.** Với các bản Hibernate mới, những trường hợp đối tượng được xác định chắc chắn là detached nhưng hàng trong database đã biến mất có thể dẫn đến lỗi optimistic locking/stale state thay vì tự INSERT lại.
+For a new entity, whether `merge()` decides to insert or load depends on ID, mapping, unsaved-value/version, and how Hibernate classifies the object. **Do not arbitrarily assign an ID and expect merge to always INSERT or always UPDATE.** In newer Hibernate releases, cases where an object is clearly identified as detached yet the database row has disappeared may raise an optimistic locking/stale state error instead of silently re-INSERTing.
 
-### 5.1. New entity: nên dùng persist() khi mục đích là tạo mới
+### 5.1. New Entity: Prefer persist() When Creating New Records
 
 ~~~java
 Customer source = new Customer(
@@ -303,9 +303,9 @@ Customer source = new Customer(
 Customer managed = em.merge(source);
 ~~~
 
-`managed` là object được Hibernate quản lý; `source` vẫn không trở thành managed. Với ID generated như IDENTITY, giá trị ID có thể chưa được đồng bộ theo cách người gọi mong đợi tại mọi điểm trong quá trình insert. Nên dùng object trả về khi cần lấy ID/giá trị generated của bản managed.
+`managed` is the object managed by Hibernate; `source` still does not become managed. With generated IDs like IDENTITY, ID values may not be synchronized on `source` as callers expect at every step of insertion. Use the returned object whenever you need the generated ID/values of the managed copy.
 
-Nếu nhiệm vụ chỉ là tạo mới:
+If the task is simply creating a new entity:
 
 ~~~java
 Customer created = new Customer(
@@ -314,83 +314,83 @@ Customer created = new Customer(
 );
 
 em.persist(created);
-// created chính là managed instance.
+// created itself is the managed instance.
 ~~~
 
-`persist()` rõ ý định hơn và không tạo ra hai biến có cùng logical identity nhưng khác object identity như merge(new entity).
+`persist()` states intent more clearly and avoids creating two variables with the same logical identity but different object identities as `merge(new entity)` does.
 
-### 5.2. Managed entity: thường không cần merge
+### 5.2. Managed Entity: Usually No Need to merge
 
 ~~~java
 Customer customer = em.find(Customer.class, id);
-customer.rename("Tên mới");
+customer.rename("New name");
 
-// Không cần em.merge(customer) chỉ để ghi thay đổi.
+// No need for em.merge(customer) just to save changes.
 ~~~
 
-Nếu đang trong transaction và entity managed, dirty checking sẽ xử lý thay đổi persistent khi flush/commit. Việc gọi merge thừa có thể làm code rối và gây cascade không cần thiết.
+Inside a transaction with a managed entity, dirty checking handles persistent changes at flush/commit. Calling merge unnecessarily clutters code and can trigger unwanted cascades.
 
-### 5.3. Removed entity: không dùng merge để “khôi phục”
+### 5.3. Removed Entity: Do Not Use merge to "Restore"
 
 ~~~java
 Customer customer = em.find(Customer.class, id);
 em.remove(customer);
-// em.merge(customer); // Không phải cách khôi phục đúng.
+// em.merge(customer); // Not a proper restore mechanism.
 ~~~
 
-Một entity đang removed có vòng đời khác. Nếu nghiệp vụ cần khôi phục soft delete, nên thiết kế lệnh restore riêng hoặc cơ chế soft-delete tương ứng, không giả định `merge()` đảo ngược `remove()`.
+A removed entity has a different lifecycle. If business logic requires restoring a soft delete, design a dedicated restore command or matching soft-delete mechanism; do not assume `merge()` reverses `remove()`.
 
-## 6. persist() và merge() khác nhau ở điểm nào?
+## 6. How Do persist() and merge() Differ?
 
-| Tiêu chí | `persist(entity)` | `merge(entity)` |
+| Criterion | `persist(entity)` | `merge(entity)` |
 | --- | --- | --- |
-| Mục đích chính | Đưa entity mới vào persistence context để insert | Sao chép persistent state vào managed entity tương ứng |
-| Giá trị trả về | `void` | Managed entity reference |
-| Object truyền vào | Với entity mới, chính object này trở thành managed | Với detached/new source, object truyền vào không tự managed |
-| Với detached entity | Không phải thao tác đúng; có thể báo lỗi | Là use case chính |
-| Với managed entity | Không cần để tiếp tục tracking | Thường thừa |
-| SQL tức thì? | Không bảo đảm INSERT ngay, trừ yêu cầu generation/flush | Không bảo đảm SELECT/UPDATE ngay như cách người dùng tưởng |
+| Primary purpose | Brings a new entity into persistence context to insert | Copies persistent state into a corresponding managed entity |
+| Return value | `void` | Managed entity reference |
+| Passed-in object | For new entities, this exact object becomes managed | For detached/new sources, passed-in object does not become managed |
+| On a detached entity | Not the proper operation; may throw an error | Primary use case |
+| On a managed entity | Not needed to continue tracking | Usually redundant |
+| Immediate SQL? | No guarantee of immediate INSERT, unless required by generation/flush | No guarantee of immediate SELECT/UPDATE as callers might assume |
 | Cascade | `CascadeType.PERSIST` / `ALL` | `CascadeType.MERGE` / `ALL` |
-| Việc tiếp tục sửa dữ liệu | Sửa object đã persist khi còn managed | Sửa **object trả về** khi còn managed |
+| Continuing edits | Edit the persisted object while still managed | Edit **the returned object** while still managed |
 
-Không phải lúc nào “có ID” cũng có nghĩa nên merge, hoặc “ID null” luôn có nghĩa nên persist. Quyết định còn liên quan đến ID generation, version, trạng thái entity, quy tắc nghiệp vụ và framework ở tầng repository.
+"Having an ID" does not always mean you should merge, nor does "null ID" always mean you should persist. The decision also involves ID generation, versions, entity state, business rules, and repository-layer frameworks.
 
-### 6.1. Không nhầm với Session.update() của Hibernate cũ
+### 6.1. Do Not Confuse with Legacy Hibernate Session.update()
 
-Trong API Hibernate native có các cơ chế reattachment như `Session.update()` ở một số thế hệ API, với semantics khác `merge()`. Chúng không nên bị xem là tương đương, và sự sẵn có của các API này thay đổi qua các phiên bản Hibernate.
+Native Hibernate APIs have had reattachment mechanisms such as `Session.update()` in certain API generations, with different semantics from `merge()`. They should not be treated as equivalent, and availability of these APIs varies across Hibernate versions.
 
-Cách diễn đạt an toàn khi học JPA là:
+The safe phrasing when learning JPA is:
 
-- `persist()`: quản lý chính object mới.
-- `merge()`: sao chép trạng thái từ object truyền vào sang object managed được trả về.
-- Với object managed đã load qua `find()`, thường chỉ cần thay đổi thuộc tính trong transaction.
+- `persist()`: manages the new object itself.
+- `merge()`: copies state from the passed-in object into the returned managed object.
+- For a managed object loaded via `find()`, usually just modify its properties inside a transaction.
 
-## 7. Những nhầm lẫn trực tiếp về biến truyền vào và biến trả về
+## 7. Direct Confusions About Input Variable vs. Return Variable
 
-Hãy nhìn đoạn code:
+Look at this code snippet:
 
 ~~~java
 Customer detached = getCustomerFromSomewhere();
 
 em.merge(detached);
 
-detached.rename("Tên cuối cùng");
+detached.rename("Final name");
 
 em.flush();
 ~~~
 
-Thay đổi sau lệnh merge có thể **không được lưu**, vì `detached` không được gắn trở lại. Đây là lỗi dễ gặp khi bỏ qua return value.
+The change after the merge call may **not be saved**, because `detached` was not reattached. This is an easy mistake when ignoring the return value.
 
-Nên viết:
+Instead, write:
 
 ~~~java
 Customer managed = em.merge(detached);
-managed.rename("Tên cuối cùng");
+managed.rename("Final name");
 
 em.flush();
 ~~~
 
-Hoặc nếu chỉ cần áp dụng thay đổi từ một DTO:
+Or if you only need to apply changes from a DTO:
 
 ~~~java
 Customer managed = em.find(Customer.class, dto.id());
@@ -398,13 +398,13 @@ managed.rename(dto.name());
 managed.changeEmail(dto.email());
 ~~~
 
-Cách thứ hai thường an toàn và dễ kiểm soát hơn vì bạn quyết định chính xác field nào được phép thay đổi.
+The second approach is usually safer and easier to control because you decide exactly which fields are permitted to change.
 
-### 7.1. Sau khi transaction kết thúc, managed result có còn managed mãi không?
+### 7.1. After the Transaction Ends, Does the Managed Result Stay Managed Forever?
 
-Không. `merge()` trả về đối tượng managed **trong persistence context hiện tại**.
+No. `merge()` returns an object managed **within the current persistence context**.
 
-Khi context đóng hoặc entity bị detach/clear, chính object trả về đó **cũng có thể trở thành detached**:
+When the context closes or the entity is detached/cleared, that returned object **also becomes detached**:
 
 ~~~java
 Customer managed = em.merge(detached);
@@ -415,13 +415,13 @@ em.clear();
 System.out.println(em.contains(managed)); // false
 ~~~
 
-Vì vậy, câu “dùng biến trả về sau merge” phải được hiểu đúng scope: **sử dụng biến trả về khi còn trong context/transaction nơi nó được quản lý**, không phải giữ đối tượng đó qua mọi request rồi kỳ vọng Hibernate theo dõi mãi.
+Thus, "use the return variable after merge" must be understood in the right scope: **use the return variable while still inside the context/transaction where it is managed**, rather than holding that object across requests and expecting Hibernate to track it forever.
 
-## 8. merge() sao chép trạng thái gì?
+## 8. What State Does merge() Copy?
 
-`merge()` hướng tới **persistent state** theo mapping, không phải toàn bộ nội dung bộ nhớ của một Java object một cách mù quáng.
+`merge()` targets **persistent state** per mapping, not blindly the entire memory contents of a Java object.
 
-Xét entity:
+Consider the entity:
 
 ~~~java
 @Entity
@@ -441,35 +441,35 @@ public class Profile {
 }
 ~~~
 
-Với field access, hai field `uiMessage` và `temporaryNote` không thuộc persistent state. Việc merge không có trách nhiệm lưu chúng xuống database; không nên dựa vào merge để chuyển các giá trị không persistent từ source sang managed target.
+With field access, `uiMessage` and `temporaryNote` are not part of persistent state. Merging has no responsibility to save them to the database; do not rely on merge to transfer non-persistent values from source to managed target.
 
-Tương tự, các thuộc tính được ánh xạ `updatable = false`, field generated hoặc property chịu converter có semantics riêng. Không thể kết luận rằng mọi field Java được copy nguyên vẹn rồi sinh một UPDATE tương ứng.
+Similarly, properties mapped with `updatable = false`, generated fields, or converter-backed properties have their own semantics. You cannot conclude every Java field is copied verbatim and then generates a matching UPDATE.
 
-### 8.1. Trạng thái từ entity detached có thể là dữ liệu cũ
+### 8.1. State from a Detached Entity Can Be Stale
 
-Detached object không tự đồng bộ với database trong thời gian tách khỏi context. Nếu nó được giữ trong session web hoặc client rồi gửi lại sau vài phút, các giá trị có thể đã bị transaction khác sửa.
+A detached object does not stay synchronized with the database while outside the context. If kept in a web session or client and submitted minutes later, values may have been modified by another transaction.
 
-Khi merge, những giá trị cũ có thể được sao chép về managed instance. Cần đánh giá:
+On merge, stale values can be copied onto the managed instance. Evaluate:
 
-- Có `@Version` để phát hiện xung đột không?
-- Client gửi về toàn bộ entity hay chỉ những trường được phép sửa?
-- Trường không gửi có bị deserialize thành `null` và vô tình ghi đè dữ liệu không?
-- Có field nhạy cảm mà client không được quyền thay đổi không?
-- Có quan hệ/cascade mà client không nên điều khiển không?
+- Is there a `@Version` to detect conflicts?
+- Did the client send the whole entity or only editable fields?
+- Will omitted fields deserialize as `null` and accidentally overwrite data?
+- Are there sensitive fields the client must not be authorized to change?
+- Are there relationships/cascades the client should not control?
 
-**Merge không phải cơ chế patch HTTP.** Với PATCH hoặc form chỉ cập nhật vài thuộc tính, tốt hơn là load managed entity và áp dụng các thay đổi đã validate theo whitelist.
+**Merge is not an HTTP patch mechanism.** For PATCH requests or forms updating only a few properties, it is better to load the managed entity and apply validated changes against an allowlist.
 
-### 8.2. Lazy attribute chưa được tải
+### 8.2. Unloaded Lazy Attributes
 
-Một detached entity có thể có thuộc tính lazy chưa initialized. Theo semantics JPA, provider phải xử lý trạng thái chưa được fetch của các thuộc tính lazy và không được xem chúng như giá trị đã biết để ghi đè tùy tiện trong quá trình merge.
+A detached entity can have uninitialized lazy attributes. Under JPA semantics, the provider must respect the unfetched state of lazy attributes and must not treat them as known values to arbitrarily overwrite during merge.
 
-Điều đó **khác** với việc client dựng một object Java mới có `null` trong field và gọi merge; `null` đó có thể là trạng thái persistent thực sự được sao chép. Không đánh đồng “lazy chưa tải của một detached entity do JPA cung cấp” với “field không có trong JSON request”.
+That is **different** from a client building a new Java object with `null` in a field and calling merge; that `null` can be treated as real persistent state to copy. Do not equate "an unloaded lazy attribute of a JPA-provided detached entity" with "a missing field in a JSON request".
 
-Để cập nhật một phần, tránh việc dựng entity từ JSON rồi merge thẳng vào database.
+For partial updates, avoid constructing an entity from JSON and merging it straight into the database.
 
-## 9. Cascade MERGE và đồ thị entity
+## 9. Cascade MERGE and Entity Graphs
 
-Đối với quan hệ có cascade:
+For a relationship with cascade:
 
 ~~~java
 @OneToMany(
@@ -479,20 +479,20 @@ Một detached entity có thể có thuộc tính lazy chưa initialized. Theo s
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-khi merge `Order`, Hibernate có thể cascade merge tới các `OrderLine` liên quan. Nhưng `cascade = MERGE` **không thay đổi owning side của FK** và **không tự biến domain graph thành đúng nghiệp vụ**.
+when merging `Order`, Hibernate can cascade merge to associated `OrderLine` instances. However, `cascade = MERGE` **does not change the owning side of the FK** and **does not automatically make a domain graph business-valid**.
 
-Điều quan trọng:
+Key points:
 
-1. Hibernate tạo/tìm **managed copy** của entity con theo identity.
-2. State từ detached child có thể được sao chép sang managed child.
-3. Quan hệ hai chiều vẫn phải có mapping owning side phù hợp.
-4. Collection có thể có semantics orphan removal, ordered list, bag hoặc set khác nhau.
-5. Những child mới và child cũ trong cùng một graph phải có identity hợp lệ.
-6. Một object graph quá rộng có thể gây nhiều SELECT, INSERT, UPDATE ngoài dự kiến.
+1. Hibernate finds/creates **managed copies** of child entities by identity.
+2. State from detached children can be copied onto managed children.
+3. Bidirectional relationships must still have proper owning-side mapping.
+4. Collections may have differing orphan removal, ordered list, bag, or set semantics.
+5. New children and existing children within the same graph must have valid identities.
+6. An overly broad object graph can trigger many unexpected SELECT, INSERT, and UPDATE statements.
 
-### 9.1. Không giữ giả định rằng source graph trở thành managed
+### 9.1. Do Not Assume the Source Graph Becomes Managed
 
-Ví dụ:
+Example:
 
 ~~~java
 Order detachedOrder = loadDetachedOrder();
@@ -500,13 +500,13 @@ Order detachedOrder = loadDetachedOrder();
 Order managedOrder = em.merge(detachedOrder);
 ~~~
 
-Nếu merge được cascade, các phần tử trong `managedOrder.getLines()` là những managed references hoặc giá trị tương ứng theo Hibernate. Những object trong `detachedOrder.getLines()` **không tự được “gắn lại”** thành managed chỉ bởi cascade merge.
+If merge cascades, elements inside `managedOrder.getLines()` are managed references or corresponding values managed by Hibernate. Objects inside `detachedOrder.getLines()` **do not automatically get "reattached"** as managed just by cascade merge.
 
-Vì thế, sau merge, không nên tiếp tục sửa `detachedOrder` hoặc các child detached rồi kỳ vọng SQL tự xuất hiện.
+Therefore, after merge, do not keep modifying `detachedOrder` or its detached children expecting SQL to appear automatically.
 
-### 9.2. Collection thiếu phần tử: có thể dẫn tới xóa con
+### 9.2. Collection Missing Elements: Can Trigger Child Deletion
 
-Một mối nguy lớn khi gắn:
+A major danger when combining:
 
 ~~~java
 @OneToMany(
@@ -517,92 +517,92 @@ Một mối nguy lớn khi gắn:
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Nếu ứng dụng tạo một object detached Order với collection không đầy đủ, rồi merge, trạng thái collection được sao chép có thể được diễn giải là loại bỏ những child không còn nằm trong collection. Với orphan removal, điều này **có thể làm xóa những child** mà client không hề yêu cầu xóa.
+If an application constructs a detached Order with an incomplete collection and merges it, the copied collection state can be interpreted as removing children no longer present in the collection. With orphan removal, this **can delete children** that the client never asked to delete.
 
-Không nên để client gửi một JSON payload thiếu `lines`, map thành entity với collection rỗng, rồi merge nguyên cả aggregate. Hãy load Order managed, kiểm tra quyền, thực hiện các phương thức nghiệp vụ `addLine()`, `changeQuantity()`, `removeLine()` tương ứng với **lệnh được xác định rõ**.
+Do not let a client send a JSON payload missing `lines`, map it to an entity with an empty collection, and merge the whole aggregate. Load the managed Order, verify permissions, and invoke business methods like `addLine()`, `changeQuantity()`, `removeLine()` matching **explicit commands**.
 
-### 9.3. Các detached copy trùng identity
+### 9.3. Duplicate Identities in Detached Copies
 
-Một graph có thể chứa hai object Java detached khác nhau nhưng cùng persistent identity (ví dụ hai bản `Customer` có cùng ID được nhét vào hai nhánh). Hibernate có cơ chế xử lý trường hợp **multiple representations of same entity** khi merge, có thể phát hiện và báo lỗi hoặc có cấu hình xử lý tùy phiên bản.
+A graph can contain two distinct detached Java objects sharing the same persistent identity (for example, two `Customer` objects with the same ID placed in two branches). Hibernate has mechanisms for handling **multiple representations of the same entity** during merge, which may detect and throw errors or handle them depending on configuration and version.
 
-Không nên tin rằng Hibernate sẽ luôn tự quyết định object nào đúng khi hai copy mang state khác nhau. Giữ một identity nhất quán trong domain graph hoặc cập nhật theo managed reference đã load.
+Do not count on Hibernate to always guess which object is right when two copies carry conflicting state. Keep a single consistent identity in the domain graph or update via a loaded managed reference.
 
-## 10. @Version và optimistic locking trong merge
+## 10. @Version and Optimistic Locking During merge
 
-Nếu entity có:
+If an entity has:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Hibernate có thể kiểm tra version của detached source và entity/database state để phát hiện giao dịch cạnh tranh. Một tình huống:
+Hibernate can compare the version of the detached source against the entity/database state to detect concurrent transactions. Scenario:
 
-1. Transaction A tải Customer version 3, rồi detach object A.
-2. Transaction B tải cùng Customer version 3, thay email và commit, làm version tăng thành 4.
-3. Transaction A gọi `merge(detachedA)` với version 3.
-4. Hibernate có thể phát hiện version không khớp và phát sinh `OptimisticLockException` hoặc exception Hibernate tương ứng, tại merge, flush hoặc commit tùy trường hợp.
+1. Transaction A loads Customer version 3, then detaches object A.
+2. Transaction B loads the same Customer version 3, changes email, and commits, incrementing version to 4.
+3. Transaction A calls `merge(detachedA)` with version 3.
+4. Hibernate can detect the version mismatch and raise `OptimisticLockException` or a corresponding Hibernate exception, at merge, flush, or commit depending on the case.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant DB as Database
-    A->>DB: Đọc Customer version=3
-    B->>DB: Đọc Customer version=3
+    A->>DB: Read Customer version=3
+    B->>DB: Read Customer version=3
     B->>DB: UPDATE ... WHERE version=3
-    DB-->>B: Thành công, version=4
-    A->>DB: Merge/flush trạng thái version=3
-    DB-->>A: Xung đột version
+    DB-->>B: Success, version=4
+    A->>DB: Merge/flush state version=3
+    DB-->>A: Version conflict
 ~~~
 
-`@Version` giúp ngăn một số dạng **lost update**, nhưng không thay thế việc kiểm tra quyền, validation, và ý định người dùng. Khi gặp optimistic lock conflict, ứng dụng nên rollback transaction, cung cấp thông tin xung đột và quyết định retry/merge dữ liệu theo nghiệp vụ; không tự động bỏ version hoặc ghi đè dữ liệu mới.
+`@Version` helps prevent some forms of **lost update**, yet does not replace authorization, validation, and user intent checks. When encountering an optimistic lock conflict, the application should roll back the transaction, surface conflict details, and decide how to retry/merge data per business rules; do not automatically drop the version or overwrite newer data.
 
-### 10.1. Merge không bảo đảm “last write wins” hay “có xung đột thì tự giải quyết”
+### 10.1. Merge Does Not Guarantee "Last Write Wins" or "Auto-Resolve Conflicts"
 
-Không có `@Version`, việc merge dữ liệu cũ lên managed instance có thể ghi đè thay đổi của người khác khi commit. Có `@Version`, Hibernate có cơ chế phát hiện xung đột, nhưng **không biết field nào quan trọng hơn** hoặc phiên bản nào “đúng” theo nhu cầu business.
+Without `@Version`, merging stale data onto a managed instance can overwrite someone else's changes on commit. With `@Version`, Hibernate has a conflict detection mechanism, but **does not know which field matters more** or which version is "correct" for business needs.
 
-### 10.2. Xung đột có thể phát hiện muộn
+### 10.2. Conflicts Can Be Detected Late
 
-Một lỗi có thể chỉ xuất hiện khi `flush()` hoặc transaction commit, không nhất thiết ngay tại `merge()`. Vì thế:
+An error may appear only at `flush()` or transaction commit, not necessarily right at `merge()`. Therefore:
 
 ~~~java
 Customer managed = em.merge(detached);
-// Chưa thấy lỗi không có nghĩa transaction sẽ commit thành công.
+// Seeing no error here does not guarantee the transaction will commit successfully.
 ~~~
 
-Ứng dụng phải xử lý exception và transaction boundary đúng cách. Trong Spring, exception JPA thường được dịch thành loại exception dữ liệu/optimistic locking phù hợp tại tầng repository hoặc transaction manager.
+The application must handle exceptions and transaction boundaries properly. In Spring, JPA exceptions are typically translated into appropriate data/optimistic locking exceptions at the repository or transaction manager layer.
 
-## 11. Trong Spring Data JPA: repository.save() có thể gọi merge
+## 11. In Spring Data JPA: repository.save() Can Call merge
 
-Spring Data JPA cung cấp:
+Spring Data JPA provides:
 
 ~~~java
 Customer saved = customerRepository.save(customer);
 ~~~
 
-Nhiều người gọi `save()` rồi tiếp tục thay đổi `customer` vì nghĩ repository đã “gắn lại” object. Đây có thể là cùng một lỗi như khi bỏ qua kết quả `EntityManager.merge()`.
+Many developers call `save()` and then keep modifying `customer`, thinking the repository "reattached" the object. This can be the exact same bug as ignoring the return value of `EntityManager.merge()`.
 
-Về ý tưởng, Spring Data JPA thường quyết định:
+Conceptually, Spring Data JPA typically decides:
 
-- Nếu entity được coi là **new**, dùng `EntityManager.persist()`.
-- Nếu entity được coi là **existing**, dùng `EntityManager.merge()`.
+- If the entity is considered **new**, call `EntityManager.persist()`.
+- If the entity is considered **existing**, call `EntityManager.merge()`.
 
-Cách xác định “new” phụ thuộc mapping ID, version, việc implement `Persistable` và cấu hình/version của Spring Data. **Không được suy luận rằng `save()` luôn là INSERT hoặc luôn UPDATE chỉ từ tên phương thức**.
+How "new" is determined depends on ID mapping, version, `Persistable` implementation, and Spring Data configuration/version. **Do not infer that `save()` is always INSERT or always UPDATE solely from the method name.**
 
-### 11.1. Vì sao dùng giá trị trả về của save()?
+### 11.1. Why Use the Return Value of save()?
 
 ~~~java
 Customer saved = customerRepository.save(customer);
 ~~~
 
-Nếu repository gọi merge, `saved` là managed instance được trả về trong context liên quan; `customer` có thể vẫn detached. Vì vậy, khi cần dùng giá trị đã được cập nhật hoặc ID generated, nên sử dụng `saved` thay vì mặc định coi hai biến là cùng object.
+If the repository calls merge, `saved` is the managed instance returned in the associated context; `customer` may remain detached. Thus, when you need updated values or generated IDs, use `saved` instead of assuming both variables point to the same object.
 
-Tuy nhiên, trong Spring, transaction/persistence context có thể đã kết thúc ngay sau một repository call nếu không có transaction service bao ngoài. Khi đó object `saved` cũng có thể trở thành detached tại code gọi. **Giữ reference trả về không kéo dài thời gian managed của nó.**
+However, in Spring, the transaction/persistence context may already end right after a repository call if there is no enclosing service transaction. In that case, `saved` can also become detached in the calling code. **Keeping the returned reference does not extend its managed lifetime.**
 
-### 11.2. Mẫu service an toàn: load và cập nhật có chọn lọc
+### 11.2. Safe Service Pattern: Load and Update Selectively
 
-Thay vì:
+Instead of:
 
 ~~~java
 @Transactional
@@ -611,7 +611,7 @@ public Customer updateFromRequest(Customer payload) {
 }
 ~~~
 
-hãy cân nhắc DTO cho phép thay đúng field được cấp quyền:
+consider a DTO allowing only authorized fields to change:
 
 ~~~java
 public record UpdateCustomerRequest(
@@ -635,92 +635,92 @@ public class CustomerService {
                                UpdateCustomerRequest request) {
         Customer customer = customerRepository.findById(customerId)
             .orElseThrow(() ->
-                new IllegalArgumentException("Không tìm thấy khách hàng"));
+                new IllegalArgumentException("Customer not found"));
 
         customer.rename(request.name());
         customer.changeEmail(request.email());
 
-        // customer đang managed; dirty checking sẽ xử lý thay đổi.
+        // customer is managed; dirty checking will handle changes.
     }
 }
 ~~~
 
-Cách này phân biệt rõ **HTTP request DTO** và **persistent entity**, dễ kiểm tra validation, quyền sửa field và hành vi transaction. Không nhất thiết gọi `save()` trên entity đã managed trong cùng transaction để dirty checking hoạt động.
+This clearly separates **HTTP request DTO** from **persistent entity**, making validation, field-edit permissions, and transaction behavior easy to verify. You do not necessarily need to call `save()` on an already-managed entity inside the same transaction for dirty checking to work.
 
-## 12. merge() và trạng thái detached do API/client tạo
+## 12. merge() and Detached State Created by APIs/Clients
 
-Một nhầm lẫn điển hình:
+A classic mistake:
 
 ~~~java
-// Controller nhận JSON:
+// Controller receives JSON:
 Customer customerFromJson = objectMapper.readValue(
     body,
     Customer.class
 );
 
-// Sau đó service gọi:
+// Then service calls:
 em.merge(customerFromJson);
 ~~~
 
-Object dựng từ JSON **không nhất thiết** là một detached entity hợp lệ theo nghĩa đã từng được Hibernate quản lý. Nó có thể chỉ là object mới mang ID từ client, thiếu version, thiếu field và có collection rỗng.
+An object constructed from JSON **is not necessarily** a valid detached entity in the sense of having once been managed by Hibernate. It may just be a brand-new object carrying a client-supplied ID, missing version, missing fields, and empty collections.
 
-Rủi ro:
+Risks:
 
-- Client tự gán ID để sửa hàng không được phép.
-- Field thiếu bị coi là `null` và ghi đè dữ liệu.
-- Quan hệ tới entity khác bị thay đổi ngoài ý định.
-- Cascade MERGE đi qua object graph do client kiểm soát.
-- Thiếu version khiến conflict detection yếu đi.
-- Một entity có field generated hoặc invariant nội bộ bị ghi sai.
+- Client supplies arbitrary IDs to modify unauthorized rows.
+- Omitted fields are treated as `null` and overwrite existing data.
+- Relationships to other entities are changed unintentionally.
+- Cascade MERGE traverses a client-controlled object graph.
+- Missing version weakens conflict detection.
+- Entities with generated fields or internal invariants are overwritten improperly.
 
-Do đó không nên coi “JSON có id” đồng nghĩa với “entity detached an toàn để merge”. Dùng request DTO, service validation, authorization, và áp dụng thay đổi lên managed entity thường là hướng dễ bảo vệ hơn.
+Therefore, do not equate "JSON with an id" with "a detached entity safe to merge". Using request DTOs, service validation, authorization, and applying changes onto a managed entity is usually much easier to secure.
 
-### 12.1. Ví dụ PUT và PATCH
+### 12.1. PUT and PATCH Examples
 
-Với `PUT`, API có thể chủ đích thay toàn bộ representation do client quản lý. Nhưng điều đó **không đồng nghĩa** representation chứa tất cả field persistent của entity. Server vẫn có những field riêng như createdAt, internalStatus, ownerId, version, giá trị audit.
+With `PUT`, an API may intentionally replace an entire client-managed representation. Still, that **does not mean** the representation contains every persistent field of the entity. The server still owns fields like `createdAt`, `internalStatus`, `ownerId`, `version`, and audit values.
 
-Với `PATCH`, chỉ một tập trường được gửi. Gọi `merge()` trên object chỉ có vài trường dễ làm mất dữ liệu những field không được gửi. Đối với PATCH, gần như luôn nên load managed entity và cập nhật rõ các field được sửa.
+With `PATCH`, only a subset of fields is sent. Calling `merge()` on an object holding only a few fields easily loses data on omitted fields. For PATCH, you should almost always load the managed entity and update only the specified fields explicitly.
 
-## 13. Luồng transaction hoàn chỉnh với detached entity
+## 13. Complete Transaction Flow with a Detached Entity
 
-Giả sử request 1 đọc customer, trả dữ liệu ra bên ngoài, request 2 gửi thay đổi. Mô hình vòng đời:
+Suppose request 1 reads a customer, returns data externally, and request 2 sends modifications. Lifecycle model:
 
 ~~~text
 Transaction 1:
   em.find(Customer.class, 42)
       ↓
   Customer managed
-      ↓ transaction/context kết thúc
-  Customer detached / DTO gửi client
+      ↓ transaction/context ends
+  Customer detached / DTO sent to client
 
-Thời gian giữa hai request:
-  dữ liệu DB có thể đã thay đổi bởi người khác
+Time between the two requests:
+  DB data may have been changed by someone else
 
 Transaction 2:
-  nhận cập nhật từ client
+  receives update from client
       ↓
-  Cách A: em.merge(detached)
+  Approach A: em.merge(detached)
       ↓
-  nhận managed result, xử lý optimistic lock và commit
+  receive managed result, handle optimistic lock, and commit
 
-  Cách B: em.find(id) → kiểm tra quyền/version
+  Approach B: em.find(id) → check authorization/version
       ↓
-  áp dụng field được phép sửa lên managed entity
+  apply permitted fields onto managed entity
       ↓
   commit (dirty checking)
 ~~~
 
-Cách A phù hợp khi có một **detached entity graph đáng tin cậy** mà ứng dụng kiểm soát đầy đủ và muốn đồng bộ lại. Cách B phù hợp hơn khi nhận input từ client hoặc chỉ sửa một phần entity.
+Approach A fits when you have a **trusted detached entity graph** fully controlled by the application that needs resynchronization. Approach B fits better when receiving client input or performing partial entity updates.
 
-### 13.1. Không sử dụng EntityManager ngoài scope
+### 13.1. Do Not Use EntityManager Out of Scope
 
-Một object managed chỉ có nghĩa trong persistence context đang mở. Đừng giữ `EntityManager` hoặc managed entity làm biến global để tái dùng qua thread/request. Trong Spring, `@PersistenceContext` thường inject proxy gắn EntityManager với transaction/context thích hợp.
+A managed object is meaningful only within an open persistence context. Do not store an `EntityManager` or managed entities in global variables to reuse across threads/requests. In Spring, `@PersistenceContext` usually injects a proxy binding `EntityManager` to the active transaction/context.
 
-`EntityManager` tự nó không thread-safe; không được chia sẻ một instance tự tạo đồng thời giữa nhiều thread.
+`EntityManager` itself is not thread-safe; a manually created instance must never be shared concurrently across multiple threads.
 
-### 13.2. Flush và commit
+### 13.2. Flush and Commit
 
-Một quy trình có thể có:
+A workflow might look like:
 
 ~~~java
 @Transactional
@@ -731,52 +731,52 @@ public Long mergeCustomer(Customer detached) {
 }
 ~~~
 
-`flush()` có thể phát hiện lỗi SQL/constraint/optimistic locking sớm hơn trong transaction, nhưng **không commit**. Nếu transaction bị rollback sau đó, dữ liệu không được xác nhận. Trong phần lớn service, không cần flush thủ công chỉ để “lưu được” nếu transaction commit sẽ flush theo cơ chế phù hợp.
+`flush()` can catch SQL/constraint/optimistic locking errors earlier in the transaction, yet **does not commit**. If the transaction rolls back afterward, data is not confirmed. In most services, manual flush is unnecessary just to "make it save" if transaction commit will flush appropriately.
 
-## 14. Khi entity đã bị xóa ở database
+## 14. When the Entity Was Already Deleted in the Database
 
-Giả sử một detached object có ID 42, nhưng hàng ID 42 đã bị transaction khác xóa. Gọi:
+Suppose a detached object has ID 42, but row ID 42 was deleted by another transaction. Calling:
 
 ~~~java
 Customer managed = em.merge(detached);
 ~~~
 
-không có một kết quả duy nhất bất biến cho mọi cách mapping/phiên bản:
+does not have a single universal outcome across every mapping/version:
 
-- Provider có thể phát hiện entity detached không còn tồn tại và báo optimistic locking/stale state.
-- Với các mapping không đủ thông tin phân biệt new và detached, provider có thể có cách xử lý khác, tùy phiên bản và chiến lược ID.
-- Các bản Hibernate mới đã siết chặt một số trường hợp nhận diện detached entity để tránh âm thầm INSERT lại hàng đã xóa.
+- The provider may detect that the detached entity no longer exists and report optimistic locking/stale state.
+- For mappings lacking sufficient info to distinguish new from detached, the provider may behave differently depending on version and ID strategy.
+- Newer Hibernate versions have tightened several detached-entity detection cases to avoid silently re-INSERTing deleted rows.
 
-Vì thế **không sử dụng merge như “upsert mặc định”**. Nếu nghiệp vụ cần tạo hoặc cập nhật tùy tồn tại, hãy thiết kế quy trình upsert rõ ràng với transaction, unique constraint, version và các ngoại lệ race condition.
+Therefore, **do not use merge as a "default upsert"**. If the business needs create-or-update depending on existence, design an explicit upsert workflow with transactions, unique constraints, versions, and race-condition handling.
 
-## 15. Vì sao merge có thể tạo nhiều SQL hơn mong đợi?
+## 15. Why merge Can Generate More SQL Than Expected
 
-Với một detached entity, Hibernate thường cần tìm managed instance tương ứng hoặc lấy snapshot để biết state database. Điều đó có thể kéo theo `SELECT` trước khi phát `UPDATE`. Khi cascade vào graph lớn, có thể có thêm nhiều query.
+For a detached entity, Hibernate typically needs to locate the corresponding managed instance or obtain a snapshot to know the database state. That can trigger a `SELECT` before issuing an `UPDATE`. When cascading into a large graph, additional queries can follow.
 
-Ví dụ graph `Order` với hàng trăm `OrderLine`, `Product`, `Address` và các relationship khác:
+For example, an `Order` graph with hundreds of `OrderLine`, `Product`, `Address`, and other relationships:
 
 ~~~java
 Order managed = em.merge(detachedOrder);
 ~~~
 
-Câu lệnh tưởng chừng một dòng nhưng có thể:
+What looks like a one-line call can:
 
-- Tải Order hiện có.
-- Đi qua các association được cascade MERGE.
-- Tải/tạo managed counterparts của child entity.
-- So sánh trạng thái và xử lý collection snapshots.
-- INSERT/UPDATE/DELETE các hàng sau flush.
-- Kiểm tra version và constraint.
+- Load the existing Order.
+- Traverse associations configured with cascade MERGE.
+- Load/create managed counterparts of child entities.
+- Compare state and process collection snapshots.
+- INSERT/UPDATE/DELETE rows on flush.
+- Validate versions and constraints.
 
-Đây là lý do không nên gọi merge lên toàn bộ object graph một cách tùy tiện trong mỗi API cập nhật đơn giản. Một update command có mục đích rõ ràng thường dễ dự đoán SQL hơn.
+This is why you should not carelessly call merge on an entire object graph in every simple update API. A purposeful update command typically yields much more predictable SQL.
 
-### 15.1. Merge không phải “batch update miễn phí”
+### 15.1. Merge Is Not a "Free Batch Update"
 
-Nếu cần cập nhật hàng chục nghìn record, lặp qua detached entity rồi `merge()` có thể tiêu tốn memory, SELECT và dirty checking. Cân nhắc batching có kiểm soát hoặc JPQL/native bulk UPDATE khi phù hợp, đồng thời xử lý ranh giới persistence context, version và callback rõ ràng.
+If tens of thousands of records need updating, looping over detached entities and calling `merge()` can consume heavy memory, SELECTs, and dirty checking. Consider controlled batching or JPQL/native bulk UPDATE where appropriate, while handling persistence context boundaries, versions, and callbacks explicitly.
 
-### 15.2. Bulk update không đồng bộ managed object
+### 15.2. Bulk Updates Do Not Synchronize Managed Objects
 
-JPQL bulk UPDATE/DELETE có semantics khác merge:
+JPQL bulk UPDATE/DELETE has different semantics from merge:
 
 ~~~java
 em.createQuery("""
@@ -789,96 +789,96 @@ em.createQuery("""
     .executeUpdate();
 ~~~
 
-Bulk DML thao tác trực tiếp lên database và không đồng bộ mọi managed entity như khi sửa đối tượng. Khi kết hợp các cách ghi trong một transaction, có thể cần `flush()`, `clear()` hoặc `refresh()` phù hợp.
+Bulk DML operates directly on the database and does not update every managed entity the way object modification does. When combining write approaches within one transaction, appropriate `flush()`, `clear()`, or `refresh()` calls may be required.
 
-## 16. equals(), hashCode() và hai object cùng ID
+## 16. equals(), hashCode(), and Two Objects with the Same ID
 
-Sau merge, nguồn detached và kết quả managed có thể là hai object khác nhau:
+After merge, the detached source and managed result can be two distinct objects:
 
 ~~~java
 Customer detached = ...;
 Customer managed = em.merge(detached);
 
-System.out.println(detached == managed); // false nếu detached thật
+System.out.println(detached == managed); // false if truly detached
 ~~~
 
-Tuy nhiên, chúng có thể đại diện cho **cùng một hàng database**. Nếu ứng dụng định nghĩa `equals()` theo persistent identity thì `detached.equals(managed)` có thể là `true`, dù `==` là `false`.
+However, they can represent **the exact same database row**. If an application defines `equals()` based on persistent identity, `detached.equals(managed)` can be `true` even though `==` is `false`.
 
-Những lưu ý:
+Notes:
 
-- Không dùng `==` để thay thế mọi so sánh identity nghiệp vụ trong object graph có detached entities.
-- Không tùy ý dùng ID generated chưa có giá trị trong `hashCode()` của một entity được đưa vào `HashSet` trước khi persist, rồi thay ID sau persist; điều này có thể phá hợp đồng hash collection.
-- Thiết kế equals/hashCode với proxy Hibernate, inheritance và ID generation cần nhất quán.
-- Dù hai object được coi là equal, **chỉ đối tượng managed mới được context theo dõi**.
+- Do not use `==` in place of every business identity check in object graphs containing detached entities.
+- Do not casually use an unpopulated generated ID in `hashCode()` for an entity placed into a `HashSet` before persist, changing its ID after persist; this can break hash collection contracts.
+- Design `equals`/`hashCode` consistently with Hibernate proxies, inheritance, and ID generation.
+- Even when two objects are considered equal, **only the managed object is tracked by the context**.
 
-Quy tắc “giữ managed return” không phải vì ID khác, mà vì **trạng thái quản lý khác**.
+The rule "keep the managed return value" exists not because the ID differs, but because **the management state differs**.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Misconceptions
 
-| Cách hiểu sai | Vấn đề thực tế | Cách dùng đúng |
+| Misconception | Real Problem | Correct Usage |
 | --- | --- | --- |
-| “`merge(detached)` biến chính detached thành managed.” | Detached source vẫn không được context theo dõi | Dùng object do `merge()` trả về |
-| “Không cần lưu biến trả về.” | Sửa source sau merge có thể mất cập nhật | Gán `managed = em.merge(source)` |
-| “`merge()` luôn chạy UPDATE ngay.” | SQL có thể đến lúc flush/commit hoặc không có UPDATE | Hiểu dirty checking và transaction |
-| “`merge()` chỉ cập nhật các field client gửi.” | Persistent null/stale values có thể ghi đè dữ liệu | Dùng DTO + load managed + cập nhật có chọn lọc |
-| “Một entity có ID thì chắc chắn đang managed.” | Detached entity vẫn giữ ID | Kiểm tra scope và `em.contains()` |
-| “`merge()` là upsert an toàn.” | New/detached/stale identity có semantics riêng | Thiết kế upsert tường minh |
-| “Cascade MERGE biến toàn bộ source graph thành managed.” | Các managed copies được tạo/tìm, source graph vẫn detached | Dùng graph kết quả, giới hạn cascade |
-| “Nếu collection thiếu child, ORM sẽ bỏ qua.” | Orphan removal có thể xóa child do bản sao thiếu | Không merge graph không đầy đủ |
-| “`@Version` tự hòa giải conflict.” | Version chỉ phát hiện, không tự quyết định ghi đè nào đúng | Xử lý conflict theo nghiệp vụ |
-| “`save(entity)` trong Spring luôn quản lý chính entity đó.” | Nhánh merge có thể trả object managed khác | Dùng return và hiểu transaction |
-| “Sau khi gọi merge, object kết quả managed vĩnh viễn.” | Khi context kết thúc nó cũng detached | Không giữ entity managed xuyên request |
-| “Detached copy có ID bằng managed thì là cùng object.” | Persistent identity khác với Java reference identity | Phân biệt `==`, `equals()` và trạng thái managed |
+| "`merge(detached)` turns `detached` itself into managed." | Detached source remains untracked by the context | Use the object returned by `merge()` |
+| "No need to save the return variable." | Modifying source after merge can lose updates | Assign `managed = em.merge(source)` |
+| "`merge()` always runs UPDATE immediately." | SQL may wait until flush/commit or omit UPDATE | Understand dirty checking and transactions |
+| "`merge()` updates only fields sent by the client." | Persistent null/stale values can overwrite data | Use DTO + load managed + selective update |
+| "An entity with an ID is definitely managed." | Detached entities retain their IDs | Check scope and `em.contains()` |
+| "`merge()` is a safe upsert." | New/detached/stale identities have specific semantics | Design explicit upsert logic |
+| "Cascade MERGE turns the entire source graph into managed." | Managed copies are found/created; source graph stays detached | Use the resulting graph, limit cascades |
+| "If a collection omits children, the ORM ignores them." | Orphan removal can delete children missing from the copy | Do not merge incomplete graphs |
+| "`@Version` automatically resolves conflicts." | Version detects conflicts; it does not pick a winner | Handle conflicts per business rules |
+| "`save(entity)` in Spring always manages that exact entity." | Merge branch can return a different managed object | Use return value and understand transactions |
+| "After merge, the resulting object stays managed forever." | When the context ends, it detaches too | Do not keep managed entities across requests |
+| "A detached copy with the same ID as managed is the same object." | Persistent identity differs from Java reference identity | Distinguish `==`, `equals()`, and managed state |
 
-## 18. Quy trình ra quyết định: khi nào nên dùng merge?
+## 18. Decision Workflow: When Should You Use merge?
 
-**Trường hợp A — Entity mới hoàn toàn**
+**Case A — Brand-New Entity**
 
-Bạn tạo mới dữ liệu bên trong transaction và không có yêu cầu đồng bộ detached graph:
+You create new data inside a transaction with no requirement to synchronize a detached graph:
 
 ~~~java
 Customer customer = new Customer("Chi", "chi@example.test");
 em.persist(customer);
 ~~~
 
-Ưu tiên `persist()`: rõ mục đích, chính object được quản lý.
+Prefer `persist()`: clear intent, and the exact object becomes managed.
 
-**Trường hợp B — Đã load entity managed để sửa**
+**Case B — Already Loaded a Managed Entity to Edit**
 
 ~~~java
 Customer customer = em.find(Customer.class, id);
 customer.rename("Chi Nguyen");
 ~~~
 
-Không cần `merge()`; để dirty checking xử lý.
+No `merge()` needed; let dirty checking handle it.
 
-**Trường hợp C — Có detached entity đáng tin cậy**
+**Case C — Trusted Detached Entity Available**
 
 ~~~java
 Customer managed = em.merge(detachedCustomer);
 managed.changeEmail("updated@example.test");
 ~~~
 
-Dùng merge khi cần sao chép state và hiểu rõ mọi field/cascade có thể bị ảnh hưởng. Luôn dùng managed result.
+Use merge when state copying is needed and you understand every field/cascade affected. Always use the managed result.
 
-**Trường hợp D — API nhận request cập nhật một phần**
+**Case D — API Receives a Partial Update Request**
 
 ~~~java
 Customer managed = em.find(Customer.class, request.id());
 managed.rename(request.name());
 ~~~
 
-Ưu tiên DTO và update có chọn lọc; không tạo entity mới từ JSON rồi merge nguyên cả object.
+Prefer DTOs and selective updates; do not construct a new entity from JSON and merge the whole object.
 
-**Trường hợp E — Cập nhật hàng loạt**
+**Case E — Bulk Updates**
 
-Đánh giá batch hoặc bulk DML có chủ đích; không mặc định merge hàng nghìn entity là phương pháp tối ưu.
+Evaluate batching or purposeful bulk DML; do not assume merging thousands of entities is optimal.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài 1 — Đối tượng nào được theo dõi?
+### Exercise 1 — Which Object Is Tracked?
 
-Cho đoạn code trong transaction:
+Given this transactional snippet:
 
 ~~~java
 Customer a = em.find(Customer.class, id);
@@ -892,58 +892,58 @@ b.changeEmail("b@example.test");
 em.flush();
 ~~~
 
-Hãy xác định: `a` và `b` có cùng ID không, có cùng Java reference không, đối tượng nào managed và vì sao việc đổi tên thành `"B"` có thể không được lưu.
+Determine: do `a` and `b` share the same ID, do they share the same Java reference, which object is managed, and why renaming to `"B"` may not be saved.
 
-### Bài 2 — Khi context đã có managed instance
+### Exercise 2 — When the Context Already Has a Managed Instance
 
 ~~~java
 Customer managed = em.find(Customer.class, id);
 managed.changeEmail("fresh@example.test");
 
-Customer oldDetached = ...; // Cùng ID, email cũ.
+Customer oldDetached = ...; // Same ID, old email.
 Customer merged = em.merge(oldDetached);
 ~~~
 
-Hãy giải thích vì sao dữ liệu mới vừa sửa trên `managed` có thể bị ghi đè và cách tránh bằng request DTO, version và giới hạn field được phép thay đổi.
+Explain why the fresh data just edited on `managed` can be overwritten and how to avoid this using request DTOs, versions, and restricting modifiable fields.
 
-### Bài 3 — Persist hay merge?
+### Exercise 3 — Persist or Merge?
 
-Phân loại cách xử lý hợp lý:
+Classify the appropriate handling:
 
-1. Tạo một Customer mới với IDENTITY.
-2. Load Customer qua `find()` và sửa tên.
-3. Nhận một detached Customer từ một persistence context cũ, cần đồng bộ toàn bộ trạng thái đã được xác thực.
-4. Nhận JSON PATCH chỉ chứa field `email`.
-5. Nhận một object có ID do client tự gán nhưng không rõ hàng đã tồn tại.
+1. Creating a new Customer with IDENTITY.
+2. Loading Customer via `find()` and renaming it.
+3. Receiving a detached Customer from an old persistence context needing full synchronization of validated state.
+4. Receiving a JSON PATCH containing only the `email` field.
+5. Receiving an object with a client-assigned ID when it is unknown whether the row exists.
 
-### Bài 4 — Collection và orphanRemoval
+### Exercise 4 — Collections and orphanRemoval
 
-`Order` có `@OneToMany(cascade = ALL, orphanRemoval = true)`. Client gửi lại payload có collection `lines` rỗng do form chỉ sửa tên đơn hàng. Tại sao merge thẳng payload thành Order có thể nguy hiểm? Hãy mô tả thao tác cập nhật an toàn hơn.
+`Order` has `@OneToMany(cascade = ALL, orphanRemoval = true)`. A client sends a payload with an empty `lines` collection because the form only edits the order name. Why can directly merging the payload as an Order be dangerous? Describe a safer update operation.
 
-### Bài 5 — Optimistic locking
+### Exercise 5 — Optimistic Locking
 
-Request A giữ detached Customer version 5. Request B đã cập nhật hàng và commit version 6. Request A merge version 5. Hibernate có thể làm gì? Lỗi có nhất thiết xuất hiện ngay tại dòng merge không?
+Request A holds a detached Customer at version 5. Request B has updated the row and committed version 6. Request A merges version 5. What can Hibernate do? Must the error appear right at the `merge` line?
 
-### Bài 6 — Spring Data JPA
+### Exercise 6 — Spring Data JPA
 
-Với:
+Given:
 
 ~~~java
 Customer saved = repository.save(customer);
-customer.rename("Tên sau save");
+customer.rename("Name after save");
 ~~~
 
-Hãy giải thích vì sao việc đổi tên trên `customer` không chắc được ghi sau `save()`, và tại sao ngay cả `saved` cũng có thể detached khi repository call kết thúc.
+Explain why renaming `customer` is not guaranteed to be saved after `save()`, and why even `saved` can become detached once the repository call finishes.
 
-### Gợi ý
+### Hints
 
-- **Bài 1:** `a` và `b` cùng persistent identity nhưng khác Java object; `b` managed, `a` detached; thay đổi `"B"` trên `a` sau merge không được sao chép tự động.
-- **Bài 2:** Merge sao chép persistent state từ nguồn cũ lên managed target; nên load entity và cập nhật field xác định, dùng `@Version` để phát hiện conflict.
-- **Bài 3:** (1) `persist`; (2) chỉ sửa managed; (3) có thể merge và dùng kết quả; (4) DTO + tìm managed + áp dụng email; (5) không đoán new/detached, xác định trạng thái và nghiệp vụ rõ.
-- **Bài 4:** Graph không đầy đủ có thể làm orphanRemoval xóa child; chỉ cập nhật thuộc tính được yêu cầu trên managed root.
-- **Bài 5:** Version mismatch có thể gây optimistic locking exception tại merge, flush hoặc commit.
-- **Bài 6:** `save()` có thể gọi merge và trả managed copy khác; transaction/context kết thúc thì object trả về cũng có thể detached.
+- **Exercise 1:** `a` and `b` share persistent identity yet are different Java objects; `b` is managed, `a` is detached; change `"B"` on `a` after merge is not copied automatically.
+- **Exercise 2:** Merge copies persistent state from the stale source onto the managed target; load the entity and update specific fields, using `@Version` to detect conflicts.
+- **Exercise 3:** (1) `persist`; (2) just modify managed; (3) can merge and use the result; (4) DTO + find managed + apply email; (5) do not guess new/detached, clarify state and business rules explicitly.
+- **Exercise 4:** An incomplete graph can cause orphanRemoval to delete children; update only requested properties on the managed root.
+- **Exercise 5:** Version mismatch can trigger an optimistic locking exception at merge, flush, or commit.
+- **Exercise 6:** `save()` may call merge and return a different managed copy; when the transaction/context ends, the returned object may also be detached.
 
 ---
 
-**Ghi nhớ:** `EntityManager.merge(source)` **không gắn lại chính `source`** khi nó là detached. Hibernate sao chép persistent state vào một managed entity tương ứng và **trả về managed instance đó**. Muốn tiếp tục sửa dữ liệu trong cùng persistence context, hãy sử dụng object được trả về; muốn cập nhật một phần từ request, thường nên tải entity managed và áp dụng thay đổi có chủ đích. Luôn xem xét transaction, cascade, optimistic locking và trạng thái detached trước khi sử dụng merge.
+**Key takeaway:** `EntityManager.merge(source)` **does not reattach `source` itself** when it is detached. Hibernate copies persistent state into a corresponding managed entity and **returns that managed instance**. To continue editing data in the same persistence context, use the returned object; to perform a partial update from a request, usually load the managed entity and apply intentional changes. Always consider transactions, cascades, optimistic locking, and detached state before using merge.

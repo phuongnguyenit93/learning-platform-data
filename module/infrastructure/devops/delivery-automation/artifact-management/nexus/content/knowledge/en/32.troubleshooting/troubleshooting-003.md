@@ -1,292 +1,292 @@
-# Chẩn đoán thiếu quyền add, edit hoặc quyền theo đường dẫn
+# Diagnosing Missing Add, Edit, or Path-Based Permissions
 
-Khi một người dùng hoặc pipeline không thể publish artifact lên Sonatype Nexus Repository, nguyên nhân thường nằm ở quyền thao tác trên repository, quyền theo namespace/path, role được gán cho tài khoản hoặc endpoint mà client đang gọi. Một lỗi `403 Forbidden` có thể xuất hiện dù tài khoản đăng nhập thành công; ngược lại, người dùng có thể nhìn thấy artifact trong giao diện nhưng vẫn không tải xuống hoặc upload được vì `browse`, `read`, `add` và `edit` là các quyền khác nhau.
+When a user or pipeline cannot publish artifacts to Sonatype Nexus Repository, the cause often lies in repository action permissions, namespace/path permissions, roles assigned to the account, or the endpoint the client is calling. A `403 Forbidden` error can appear even when the account logs in successfully; conversely, a user may see an artifact in the UI yet still fail to download or upload it because `browse`, `read`, `add`, and `edit` are distinct permissions.
 
-Bài này hướng dẫn phân tích quyền hiệu lực theo chuỗi **user/group → role → privilege → repository hoặc content selector**, phân biệt quyền quản trị repository với quyền thao tác artifact, sau đó kiểm tra từng bước bằng một tình huống Maven, npm hoặc Docker. Mục tiêu là cấp đúng quyền tối thiểu để nhóm build phát hành artifact trong namespace của mình mà không mở rộng quyền ghi cho toàn repository.
+This article guides you through analyzing effective permissions along the chain **user/group → role → privilege → repository or content selector**, distinguishing repository admin permissions from artifact operation permissions, and stepping through Maven, npm, and Docker scenarios. The goal is to grant exact least-privilege permissions so build teams can publish artifacts within their own namespace without opening write access to the entire repository.
 
-## 1. Hiểu mô hình phân quyền của Nexus
+## 1. Understand the Nexus Authorization Model
 
-Nexus Repository dùng Role-Based Access Control (RBAC). Một user có thể nhận role trực tiếp hoặc thông qua group; role gom một hay nhiều privilege và có thể chứa role khác. Privilege xác định hành động được phép cùng phạm vi tài nguyên.
+Nexus Repository uses Role-Based Access Control (RBAC). A user can receive roles directly or via groups; a role bundles one or more privileges and may contain other roles. A privilege defines permitted actions along with the resource scope.
 
 ```mermaid
 flowchart TD
-    U[User hoặc service account] -->|được gán trực tiếp| R[Role]
-    G[Group từ LDAP/IdP hoặc local] -->|được gán| R
+    U[User or service account] -->|assigned directly| R[Role]
+    G[Group from LDAP/IdP or local] -->|assigned| R
     R --> P1[Repository View privilege]
     R --> P2[Repository Content Selector privilege]
     R --> P3[Application / Repository Admin privilege]
-    P1 --> REPO[Repository hoặc format]
+    P1 --> REPO[Repository or format]
     P2 --> SEL[Content Selector + repository]
-    SEL --> PATH[Path / namespace được chọn]
-    P3 --> CFG[Cấu hình và chức năng quản trị]
+    SEL --> PATH[Selected path / namespace]
+    P3 --> CFG[Configuration and admin features]
 ```
 
-Để một request được chấp nhận, Nexus xác định danh tính request, tìm các role/privilege áp dụng rồi kiểm tra hành động trên tài nguyên được yêu cầu. Cần kiểm tra toàn bộ role của user, kể cả role được kế thừa và role mặc định; chỉ nhìn một role có tên như `developer` hoặc `publisher` chưa đủ để biết quyền thực tế.
+To accept a request, Nexus resolves the request identity, finds applicable roles/privileges, and checks the action against the requested resource. You must inspect all roles of the user, including inherited roles and default roles; looking at a single role named `developer` or `publisher` is not enough to know effective permissions.
 
-Các nguồn danh tính thường gặp:
+Common identity sources:
 
-- **Local user:** tài khoản được quản lý trong Nexus.
-- **External realm:** LDAP, SAML hoặc cơ chế xác thực ngoài đã cấu hình. User có thể được ánh xạ từ group bên ngoài sang role Nexus.
-- **Anonymous user:** danh tính áp dụng cho request không được xác thực khi anonymous access được bật. Credential sai hoặc hết hạn vẫn cần được chẩn đoán như lỗi xác thực.
-- **Service account:** tài khoản dành riêng cho pipeline hoặc automation, nên có role riêng và chỉ nhận quyền cần cho repository đích.
+- **Local user:** an account managed inside Nexus.
+- **External realm:** LDAP, SAML, or another configured external auth mechanism. Users can be mapped from external groups to Nexus roles.
+- **Anonymous user:** the identity applied to unauthenticated requests when anonymous access is enabled. Wrong or expired credentials must still be diagnosed as authentication errors.
+- **Service account:** an account dedicated to pipelines or automation, which should have its own role and receive only the permissions needed for the target repository.
 
-Nếu đăng nhập được bằng trình duyệt nhưng pipeline vẫn lỗi, hãy xác minh hai phía đang dùng cùng hostname, realm, tài khoản và credential. Docker client còn có bước lấy bearer token từ Docker Bearer Token Realm; xác thực thành công ở UI không tự chứng minh luồng token của Docker đã cấu hình đúng.
+If browser login works yet the pipeline fails, verify that both sides use the same hostname, realm, account, and credentials. Docker clients also perform a bearer token step via the Docker Bearer Token Realm; successful UI login does not prove Docker token flows are configured properly.
 
-## 2. Phân biệt các action thường bị nhầm
+## 2. Distinguish Commonly Confused Actions
 
-| Action | Ý nghĩa trong quyền repository | Khi nào cần |
+| Action | Meaning in Repository Permissions | When Needed |
 |---|---|---|
-| `browse` | Xem danh sách/nội dung trong giao diện hoặc kết quả tìm kiếm; không cấp quyền tải file | Người dùng cần duyệt repository nhưng không cần tải artifact |
-| `read` | Đọc hoặc tải nội dung repository; tự nó không cấp quyền browse danh sách | Maven/npm/Docker client cần resolve hoặc pull artifact |
-| `add` | Thêm nội dung mới vào repository | Pipeline publish artifact hoặc package mới |
-| `edit` | Sửa nội dung hiện có; với `repository-view`, cho phép sửa nội dung qua HTTP PUT | Client cập nhật/ghi đè asset hoặc thao tác push cần PUT |
-| `delete` | Xóa nội dung repository | Chỉ cấp cho nhóm có nhiệm vụ xóa artifact |
-| `create` / `update` | Tạo hoặc cập nhật đối tượng/cấu hình của Repository Manager, thường thuộc application privilege | Quản trị user, role, repository hoặc tính năng UI tương ứng |
+| `browse` | View listings/content in the UI or search results; does not grant file download permission | Users need to browse the repository without downloading artifacts |
+| `read` | Read or download repository content; by itself does not grant UI browse listing | Maven/npm/Docker clients need to resolve or pull artifacts |
+| `add` | Add new content to a repository | Pipelines publish new artifacts or packages |
+| `edit` | Modify existing content; for `repository-view`, allows modifying content via HTTP PUT | Clients update/overwrite assets or push flows require PUT |
+| `delete` | Delete repository content | Grant only to teams responsible for deleting artifacts |
+| `create` / `update` | Create or update Repository Manager objects/configuration, typically application privileges | Administering users, roles, repositories, or corresponding UI features |
 
-Hai cặp quyền cần phân biệt:
+Two permission pairs to distinguish:
 
-- Có `browse` nhưng thiếu `read`: người dùng thấy tên component hoặc tag trong UI/search nhưng tải artifact bị từ chối.
-- Có `read` nhưng thiếu `browse`: client biết URL có thể tải artifact, nhưng giao diện Browse hoặc tìm kiếm không liệt kê nội dung như mong đợi. Với Search UI, còn cần `nx-search-read`.
+- Has `browse` but lacks `read`: the user sees the component name or tag in the UI/search, yet downloading the artifact is denied.
+- Has `read` but lacks `browse`: clients that know the URL can download artifacts, while the Browse UI or search does not list contents as expected. For Search UI, `nx-search-read` is also required.
 
-Tương tự, `add` và `edit` không đồng nghĩa. Một request tạo asset mới có thể cần `add`; request ghi đè/cập nhật asset có thể cần `edit`. Một số client hoặc định dạng gửi nhiều loại HTTP method trong cùng quy trình. Hãy ghi nhận method và path thực tế từ log/client debug để xác định action thiếu. Ví dụ Docker push theo hướng dẫn Sonatype cần `add,edit` trên content selector phù hợp; không suy rộng tổ hợp này cho mọi định dạng mà không kiểm thử.
+Similarly, `add` and `edit` are not synonymous. Creating a new asset may require `add`; overwriting/updating an asset may require `edit`. Some clients or formats send multiple HTTP methods within a single workflow. Record the actual method and path from logs/client debug output to identify the missing action. For example, Docker push per Sonatype guidance requires `add,edit` on the appropriate content selector; do not generalize that combination to every format without testing.
 
-`create` cũng không phải quyền upload. Action này thường tạo một đối tượng trong cấu hình Nexus và không tự cấp quyền nhìn thấy hoặc sửa nội dung repository vừa được tạo.
+`create` is also not an upload permission. It typically creates an object in Nexus configuration and does not automatically grant visibility or write access to the newly created repository's contents.
 
-## 3. Chọn đúng loại privilege
+## 3. Choose the Right Privilege Type
 
-### Repository View: quyền trên nội dung repository
+### Repository View: Permissions on Repository Content
 
-Repository View privilege cấp quyền tổng quát trên nội dung của một repository hoặc một format. Dạng permission được mô tả như sau:
+Repository View privileges grant broad permissions over the content of a repository or format. The permission string looks like:
 
 ```text
 nexus:repository-view:{format}:{repository}:{actions}
 ```
 
-Ví dụ, role của nhóm build có thể được cấp `add` và `edit` trên repository Maven hosted `maven-releases`:
+For example, a build team's role might be granted `add` and `edit` on the Maven hosted repository `maven-releases`:
 
 ```text
 nexus:repository-view:maven2:maven-releases:add,edit
 ```
 
-Các privilege dựng sẵn thường có ID dạng `nx-repository-view-<format>-<repository>-<action>`, ví dụ `nx-repository-view-maven2-maven-releases-add`. Hãy chọn privilege đúng format và đúng tên repository đang tồn tại.
+Built-in privileges typically have IDs like `nx-repository-view-<format>-<repository>-<action>`, such as `nx-repository-view-maven2-maven-releases-add`. Choose the privilege matching the exact format and existing repository name.
 
-### Repository Admin: quyền quản trị cấu hình repository
+### Repository Admin: Permissions to Administer Repository Configuration
 
-Repository Admin privilege kiểm soát việc quản lý cấu hình repository, chẳng hạn xem, sửa hoặc xóa cấu hình. Dạng permission:
+Repository Admin privileges control repository configuration management, such as viewing, editing, or deleting repository settings. Permission format:
 
 ```text
 nexus:repository-admin:{format}:{repository}:{actions}
 ```
 
-Ví dụ `nx-repository-admin-maven2-maven-releases-edit` cho phép sửa cấu hình repository theo phạm vi privilege đó. Nó không thay thế quyền `repository-view` để upload artifact. Nếu người dùng có thể mở trang cấu hình nhưng `mvn deploy` vẫn bị từ chối, kiểm tra quyền nội dung thay vì tiếp tục thêm quyền quản trị.
+For example, `nx-repository-admin-maven2-maven-releases-edit` allows editing that repository's configuration within that privilege's scope. It does not substitute for `repository-view` permissions to upload artifacts. If a user can open the repository settings page yet `mvn deploy` is still rejected, check content permissions instead of adding more admin privileges.
 
-### Repository Content Selector: quyền theo path hoặc namespace
+### Repository Content Selector: Permissions by Path or Namespace
 
-Khi nhiều nhóm dùng chung một hosted repository, cấp `add/edit` toàn repository có thể cho phép một nhóm ghi vào namespace của nhóm khác. Content Selector cho phép xác định tập nội dung theo path/namespace, sau đó gắn selector vào một privilege và privilege vào role.
+When multiple teams share a single hosted repository, granting repository-wide `add/edit` would let one team write into another team's namespace. Content Selectors define a subset of content by path/namespace, which you attach to a privilege and assign to a role.
 
-Dạng permission:
+Permission format:
 
 ```text
 nexus:repository-content-selector:{selector}:{format}:{repository}:{actions}
 ```
 
-Ví dụ: nhóm Payments được ghi vào namespace Maven `/com/acme/payments/` của repository `maven-releases`. Tạo selector với biểu thức:
+Example: the Payments team is allowed to write to the Maven namespace `/com/acme/payments/` in `maven-releases`. Create a selector with the expression:
 
 ```text
 format == "maven2" and path =^ "/com/acme/payments/"
 ```
 
-Sau đó tạo Repository Content Selector privilege gắn selector này với format `maven2`, repository `maven-releases` và actions `add,edit`. Gắn privilege vào role `payments-publisher`, rồi gán role cho user hoặc group Payments.
+Then create a Repository Content Selector privilege binding this selector with format `maven2`, repository `maven-releases`, and actions `add,edit`. Attach the privilege to the `payments-publisher` role, and assign that role to the Payments user or group.
 
-Đường dẫn trong selector là đường dẫn nội dung repository và phải bắt đầu bằng dấu `/`. Với Maven, groupId thường được biểu diễn thành các thư mục trong path; ví dụ `com.acme.payments` tương ứng phần đầu `/com/acme/payments/`. Đừng đoán path từ tên project: hãy mở Browse hoặc dùng Preview của selector để so sánh với asset thực tế.
+The path in a selector is the repository content path and must start with `/`. For Maven, the groupId maps to directories in the path; for example, `com.acme.payments` corresponds to the prefix `/com/acme/payments/`. Do not guess paths from project names: open Browse or use the selector Preview to compare against actual assets.
 
-## 4. Các nguyên tắc quan trọng khi dùng Content Selector
+## 4. Key Principles When Using Content Selectors
 
-1. **Tạo selector trước privilege.** Vào Settings → Content Selectors, tạo selector với tên và biểu thức CSEL. Chọn repository để Preview, kiểm tra các kết quả khớp, rồi Save.
-2. **Tạo privilege đúng loại.** Vào Settings → Security → Privileges, chọn Create Privilege → Repository Content Selector. Chọn selector, repository/format và actions cần thiết.
-3. **Gắn privilege vào role.** Mở Settings → Roles, thêm privilege vào role phù hợp và Save. Sau đó kiểm tra role được gán cho đúng user/group.
-4. **Kiểm tra cả quyền đã có.** Content Selector chỉ bổ sung quyền cho phần path khớp; nó không thu hồi quyền đã được cấp bởi privilege khác hoặc selector khác.
-5. **Giữ biểu thức đơn giản.** Với triển khai HA/PostgreSQL, ưu tiên `==`, `=^`, `and`, `or` và ngoặc. Tránh regex `=~` khi có thể vì chi phí truy vấn có thể cao; nếu bắt buộc dùng, kiểm tra hiệu năng với dữ liệu thực.
+1. **Create the selector before the privilege.** Go to Settings → Content Selectors, create a selector with a name and CSEL expression. Select a repository to Preview, inspect matched results, then Save.
+2. **Create the right privilege type.** Go to Settings → Security → Privileges, choose Create Privilege → Repository Content Selector. Pick the selector, repository/format, and required actions.
+3. **Attach the privilege to a role.** Open Settings → Roles, add the privilege to the appropriate role, and Save. Then verify the role is assigned to the right user/group.
+4. **Check existing permissions too.** Content Selectors only add permissions for the matched path; they never revoke permissions already granted by another privilege or selector.
+5. **Keep expressions simple.** For HA/PostgreSQL deployments, prefer `==`, `=^`, `and`, `or`, and parentheses. Avoid regex `=~` whenever possible because query cost can be high; if unavoidable, benchmark against real data.
 
-Ví dụ selector cho một nhóm Maven khác:
+Example selector for another Maven team:
 
 ```text
 format == "maven2" and path =^ "/com/acme/platform/"
 ```
 
-Selector trên chỉ mô tả phần nội dung phù hợp; quyền cuối cùng còn phụ thuộc repository và action được chọn trong privilege. Nếu privilege gắn với nhầm repository, hoặc path thực tế khác dấu hoa/thường, dấu gạch chéo hay namespace, request vẫn có thể bị từ chối.
+The selector above only describes matching content; final access also depends on the repository and actions selected in the privilege. If the privilege targets the wrong repository, or the actual path differs in casing, slashes, or namespace, the request will still be denied.
 
-Sonatype khuyến nghị Content Selector chủ yếu để cấp quyền ghi theo namespace. Nếu cần giới hạn quyền đọc dữ liệu riêng tư, cách phù hợp thường là đưa dữ liệu vào hosted repository riêng và giới hạn quyền trên repository đó. Content Selector không phải cơ chế deny: một privilege rộng ở role khác vẫn có thể cấp quyền đọc/ghi ngoài path mong muốn.
+Sonatype recommends using Content Selectors primarily to grant write permissions by namespace. If you need to restrict read access to private data, the preferred approach is usually placing that data in a dedicated hosted repository and restricting permissions on that repository. Content Selectors are not a deny mechanism: a broad privilege in another role can still grant read/write access outside the intended path.
 
-### Lưu ý với group repository
+### Note on Group Repositories
 
-Group repository cung cấp một endpoint tổng hợp các member. Quyền trên group có thể cho phép user truy cập nội dung của member thông qua endpoint group, kể cả khi user không có quyền gọi trực tiếp endpoint của member. Ngược lại, quyền trên group không tự cấp quyền truy cập trực tiếp vào từng member repository. Khi kiểm tra quyền, hãy ghi rõ client đang gọi URL của group hay URL của hosted/proxy member.
+A group repository exposes a unified endpoint across its members. Permissions on a group can allow users to access member content through the group endpoint even if they do not have permission to call a member's direct endpoint. Conversely, permissions on a group do not automatically grant direct access to individual member repositories. When checking permissions, explicitly note whether the client is calling the group URL or a hosted/proxy member URL.
 
-Content Selector gắn với group cũng cần được kiểm tra cẩn thận: quyền trên group có thể làm lộ nội dung từ các member theo cách không giống với quyền gắn trực tiếp trên từng member. Không coi selector trên group là ranh giới bảo mật duy nhất cho repository riêng tư.
+Content Selectors attached to a group also require careful inspection: permissions on a group can expose content from members differently than permissions attached directly to each member. Do not treat a selector on a group as the sole security boundary for a private repository.
 
-## 5. Quy trình chẩn đoán theo từng bước
+## 5. Step-by-Step Diagnostic Workflow
 
-### Bước 1: Ghi lại request bị lỗi
+### Step 1: Capture the Failing Request
 
-Thu thập các thông tin sau từ client hoặc pipeline:
+Collect the following from the client or pipeline:
 
-- Thời điểm lỗi và hostname/port Nexus.
-- Username hoặc service account (không ghi mật khẩu/token vào ticket).
-- HTTP method, URL đầy đủ, repository đích và path của artifact.
-- HTTP status, response body đã loại bỏ thông tin nhạy cảm và request/correlation ID nếu có.
-- Loại client và phiên bản: Maven, npm, Docker/Podman, curl hoặc REST API.
+- Error timestamp and Nexus hostname/port.
+- Username or service account (do not put passwords/tokens in tickets).
+- HTTP method, full URL, target repository, and artifact path.
+- HTTP status, sanitized response body, and request/correlation ID if available.
+- Client type and version: Maven, npm, Docker/Podman, curl, or REST API.
 
-Không bắt đầu bằng việc thêm `nx-all`. Cần biết request nào thất bại trước khi thay đổi role.
+Do not start by adding `nx-all`. You need to know which exact request failed before changing roles.
 
-### Bước 2: Phân biệt xác thực và phân quyền
+### Step 2: Separate Authentication from Authorization
 
-- `401 Unauthorized` thường cho biết request chưa được xác thực hợp lệ hoặc credential không được gửi/không được chấp nhận.
-- `403 Forbidden` thường cho biết user đã được nhận diện nhưng không có privilege cho hành động/tài nguyên đó.
-- `404 Not Found` có thể là URL, repository, context path hoặc asset không tồn tại; một số client/proxy cũng có thể che chi tiết lỗi. Không kết luận đây chắc chắn là lỗi quyền.
+- `401 Unauthorized` typically means the request was not validly authenticated or credentials were not sent/accepted.
+- `403 Forbidden` typically means the user was recognized but lacks a privilege for that action/resource.
+- `404 Not Found` may indicate a non-existent URL, repository, context path, or asset; some clients/proxies may also mask error details. Do not assume it is definitely a permission error.
 
-Mã HTTP cụ thể có thể khác theo phiên bản, endpoint, reverse proxy và client. Với REST API ở các bản Nexus mới, Sonatype mô tả việc phân biệt 401 cho request không có credential và 403 cho user đã xác thực nhưng thiếu quyền. Hãy đối chiếu cả response body và log phía server.
+Specific HTTP codes can vary by version, endpoint, reverse proxy, and client. For REST APIs in recent Nexus versions, Sonatype documents distinguishing 401 for unauthenticated requests and 403 for authenticated users lacking permission. Correlate both the response body and server logs.
 
-Nếu nghi ngờ sai credential, thử đăng nhập bằng cùng tài khoản qua một luồng được phép, kiểm tra token hết hạn, username, realm và cấu hình secret của CI. Không dùng mật khẩu admin để “thử nhanh” trong pipeline.
+If you suspect wrong credentials, try logging in with the same account through an authorized flow, check token expiration, username, realm, and CI secret configuration. Never use an admin password for a "quick test" in a pipeline.
 
-### Bước 3: Xác định đúng repository và đúng thao tác
+### Step 3: Verify the Right Repository and Operation
 
-Kiểm tra URL mà client sử dụng:
+Inspect the URL used by the client:
 
-- Download dependency thường trỏ tới group hoặc proxy repository.
-- Publish Maven/npm/Docker cần trỏ tới hosted repository được cấu hình cho phép ghi.
-- Group repository không phải endpoint publish chung cho mọi định dạng. Nếu pipeline publish vào group/proxy, hãy kiểm tra cấu hình endpoint trước khi thay quyền.
-- Xác nhận repository đang Online, đúng format, đúng tên và đúng port/context path.
+- Dependency downloads typically point to a group or proxy repository.
+- Maven/npm/Docker publishes must point to a hosted repository configured to allow writes.
+- Group repositories are not universal publish endpoints across all formats. If a pipeline publishes to a group/proxy, check endpoint configuration before changing permissions.
+- Confirm the repository is Online, has the right format, name, and port/context path.
 
-Sau đó đối chiếu method với action: download cần `read`; duyệt danh sách cần `browse`; upload nội dung mới cần `add`; cập nhật nội dung đã tồn tại có thể cần `edit`. Với Docker push, kiểm tra cả `add` và `edit` theo hướng dẫn format.
+Then match the method to the action: downloads need `read`; listing needs `browse`; uploading new content needs `add`; updating existing content may need `edit`. For Docker push, check both `add` and `edit` per format guidance.
 
-### Bước 4: Tính quyền hiệu lực của user
+### Step 4: Compute Effective User Permissions
 
-Trong giao diện Security:
+In the Security UI:
 
-1. Mở Users và xác nhận user đúng là tài khoản trong request. Nếu dùng LDAP/SSO, kiểm tra realm và group mapping.
-2. Mở Roles và xem role gán trực tiếp, role qua group, role lồng nhau và Default Role.
-3. Mở từng role để xem privilege; tìm privilege repository view, content selector và application/admin.
-4. Kiểm tra Anonymous Access nếu request không gửi credential hoặc client đang vô tình dùng anonymous.
-5. Tìm privilege rộng như `nx-all`, wildcard repository view hoặc role quản trị. Quyền từ các role được cộng dồn; role hẹp không thể phủ định quyền rộng từ role khác.
+1. Open Users and confirm the exact account used in the request. If using LDAP/SSO, check realm and group mapping.
+2. Open Roles and review directly assigned roles, group-mapped roles, nested roles, and Default Role.
+3. Open each role to inspect its privileges; look for repository view, content selector, and application/admin privileges.
+4. Check Anonymous Access in case the request sends no credentials or the client accidentally uses anonymous access.
+5. Look for broad privileges such as `nx-all`, wildcard repository view, or admin roles. Role permissions are additive; a narrow role cannot override a broad permission from another role.
 
-Default Role được áp dụng cho user đã xác thực; Anonymous Role áp dụng cho request chưa xác thực khi anonymous access được bật. Vì thế, một privilege vô tình đặt trong Default Role có thể ảnh hưởng tới mọi user đăng nhập, còn quyền trong Anonymous Role có thể mở nội dung cho người không đăng nhập.
+Default Role applies to authenticated users; Anonymous Role applies to unauthenticated requests when anonymous access is enabled. Thus, a privilege accidentally placed in Default Role can affect every logged-in user, while permissions in Anonymous Role can expose content to unauthenticated callers.
 
-### Bước 5: Kiểm tra Content Selector và path
+### Step 5: Check Content Selectors and Paths
 
-Nếu quyền được cấp theo đường dẫn, kiểm tra tuần tự:
+If permissions are path-scoped, verify sequentially:
 
-1. Selector có tồn tại và đúng tên không?
-2. Biểu thức có đúng CSEL syntax, format và dấu `/` đầu path không?
-3. Preview selector trên đúng repository có hiển thị asset bị lỗi không? Preview giới hạn số kết quả để giảm tải, vì vậy hãy lọc theo tên/path cụ thể khi cần.
-4. Privilege có dùng đúng selector, format, repository và actions không?
-5. Privilege có được gắn vào role đang hiệu lực cho user không?
-6. Có privilege rộng nào ở role khác đang làm quyền bị rộng hơn hoặc có selector khác đang được cộng thêm không?
+1. Does the selector exist with the exact expected name?
+2. Are the CSEL syntax, format, and leading `/` on the path correct?
+3. Does selector Preview on the exact repository show the failing asset? Preview limits result count to reduce load, so filter by specific name/path when needed.
+4. Does the privilege reference the right selector, format, repository, and actions?
+5. Is the privilege attached to an active role held by the user?
+6. Are any broad privileges in other roles widening access, or are other selectors being added?
 
-Nếu Preview không trả về asset cần ghi, hãy sửa biểu thức dựa trên path thật. Nếu Preview có asset nhưng upload vẫn bị từ chối, tập trung kiểm tra actions `add`/`edit`, repository đích và role assignment.
+If Preview does not return the asset to be written, fix the expression based on the actual path. If Preview shows the asset yet upload is still rejected, focus on `add`/`edit` actions, target repository, and role assignment.
 
-### Bước 6: Thử lại bằng tài khoản và endpoint thật
+### Step 6: Retest with the Real Account and Endpoint
 
-Sau khi cập nhật role, privilege hoặc selector:
+After updating roles, privileges, or selectors:
 
-- Đăng xuất/đăng nhập lại UI hoặc làm mới credential/token của client để loại trừ session cũ.
-- Chạy lại đúng lệnh hoặc pipeline gây lỗi với cùng endpoint và path.
-- Thử một upload mới vào namespace được phép.
-- Thử cập nhật một asset thử nghiệm nếu yêu cầu có quyền `edit`.
-- Thử upload vào namespace ngoài phạm vi bằng tài khoản kiểm thử; thao tác này phải bị từ chối.
-- Kiểm tra download/browse theo đúng yêu cầu của nhóm, bảo đảm không vô tình cấp `read` hoặc `browse` rộng hơn.
+- Log out/back into the UI or refresh client credentials/tokens to rule out stale sessions.
+- Rerun the exact failing command or pipeline against the same endpoint and path.
+- Test a fresh upload into the permitted namespace.
+- Test updating a test asset if `edit` is required.
+- Test uploading into an out-of-scope namespace with a test account; this must be rejected.
+- Verify download/browse per team requirements, ensuring `read` or `browse` was not inadvertently widened.
 
-Với Nexus Repository từ 3.89.0, permissions cache được bật mặc định và tự xóa khi có thay đổi liên quan đến bảo mật như role hoặc authorization. Nếu hành vi chưa cập nhật, kiểm tra phiên bản và xác nhận thay đổi đã Save/đồng bộ từ IdP trước khi cân nhắc các biện pháp vận hành khác; không chỉnh cấu hình cache như phản xạ đầu tiên.
+Starting with Nexus Repository 3.89.0, the permissions cache is enabled by default and clears automatically when security-related changes such as roles or authorization occur. If behavior has not updated, check your version and confirm changes were saved/synced from the IdP before considering other operational measures; do not tweak cache settings as a first reflex.
 
-## 6. Ví dụ theo định dạng artifact
+## 6. Examples by Artifact Format
 
-### Maven: upload bị từ chối ở một groupId
+### Maven: Upload Denied for One groupId
 
-Giả sử pipeline phát hành `com.acme.payments:ledger-service:1.4.0` vào hosted repository `maven-releases`.
+Suppose a pipeline publishes `com.acme.payments:ledger-service:1.4.0` to the hosted repository `maven-releases`.
 
-1. Kiểm tra `distributionManagement` hoặc cấu hình deploy của Maven đang trỏ tới URL hosted `maven-releases`, không phải group `maven-public`.
-2. Xác nhận user/service account có role `payments-publisher`.
-3. Xác nhận role có Repository Content Selector privilege gắn selector `/com/acme/payments/` với `add,edit` trên `maven2` và `maven-releases`.
-4. Dùng Browse hoặc selector Preview để xác nhận path asset thực tế nằm dưới `/com/acme/payments/`.
-5. Thử deploy một phiên bản kiểm thử mới. Nếu chỉ ghi đè phiên bản đã có bị từ chối, xem lại `edit` và chính sách redeploy của hosted repository; quyền đúng không vượt qua chính sách repository cấm redeploy.
+1. Verify `distributionManagement` or Maven deploy config points to the hosted `maven-releases` URL, not the `maven-public` group.
+2. Confirm the user/service account holds the `payments-publisher` role.
+3. Confirm the role has a Repository Content Selector privilege binding the `/com/acme/payments/` selector with `add,edit` on `maven2` and `maven-releases`.
+4. Use Browse or selector Preview to verify the actual asset path lies under `/com/acme/payments/`.
+5. Test deploying a new test version. If only overwriting an existing version is denied, check `edit` and the hosted repository's redeploy policy; valid permissions do not override a repository policy that disables redeploy.
 
-### npm: package scoped không khớp path
+### npm: Scoped Package Does Not Match Path
 
-Với package như `@acme/ui-kit`, URL/path có thể được biểu diễn khác nhau giữa client, registry và asset lưu trong Nexus. Không lấy chuỗi package name rồi tự suy ra biểu thức CSEL. Hãy bật log client ở mức phù hợp, xem request thực tế và dùng selector Preview để đối chiếu asset. Xác nhận `.npmrc` đang publish tới hosted registry dự kiến; package download có thể đi qua group registry và cần quyền `read` trên endpoint đó.
+For packages like `@acme/ui-kit`, URLs/paths can be represented differently across client, registry, and stored Nexus assets. Do not take the package name string and guess a CSEL expression. Enable client logging at an appropriate level, inspect the actual HTTP request, and use selector Preview to compare against assets. Confirm `.npmrc` publishes to the intended hosted registry; package downloads may traverse a group registry and require `read` on that endpoint.
 
-### Docker: push bị từ chối dù `docker login` thành công
+### Docker: Push Denied Despite Successful `docker login`
 
-Docker Registry dùng API path đặc thù. Với content selector theo team, tài liệu Sonatype minh họa prefix `/v2/team/`, ví dụ:
+Docker Registry uses specialized API paths. For team-based content selectors, Sonatype documentation illustrates prefixes like `/v2/team/`, for example:
 
 ```text
 path =^ "/v2/team/"
 ```
 
-Để push theo path này, privilege có thể cần actions `add,edit`; pull cần `read`, và Browse UI/Search có thể cần thêm `browse` cùng `nx-search-read`. Kiểm tra Docker Bearer Token Realm đã nằm trong Active Realms. Lệnh `docker login` phải dùng hostname và port registry (hoặc subdomain connector); không thêm context path dạng `/repository-name` vào registry URL. Docker client cũng lưu credential trong `~/.docker/config.json`, nên hãy xác minh nó đang dùng đúng registry/account.
+To push under this path, the privilege may require `add,edit` actions; pull requires `read`, and UI Browse/Search may also require `browse` along with `nx-search-read`. Confirm the Docker Bearer Token Realm is in Active Realms. `docker login` must use the registry hostname and port (or subdomain connector); do not include a `/repository-name` context path in the registry URL. Docker clients also cache credentials in `~/.docker/config.json`, so verify it is using the right registry/account.
 
-Lưu ý rằng Docker selectors có quy tắc path riêng; selector phù hợp cho `docker pull` không nhất thiết phù hợp cho `docker push`. Hãy kiểm tra hướng dẫn Docker của Sonatype và thử trên repository staging.
+Note that Docker selectors have specific path rules; a selector that works for `docker pull` does not necessarily work for `docker push`. Consult Sonatype's Docker selector documentation and test in a staging repository.
 
-## 7. Ma trận triệu chứng và hướng kiểm tra
+## 7. Symptom and Check Matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra đầu tiên |
+| Symptom | Common Causes | First Check |
 |---|---|---|
-| UI thấy component nhưng tải file bị từ chối | Có `browse`, thiếu `read` | Repository View hoặc Content Selector privilege có `read` trên đúng repository không? |
-| Client tải được URL nhưng UI Browse trống | Có `read`, thiếu `browse`; thiếu `nx-search-read` khi dùng Search UI | Thêm đúng quyền browse/search nếu nghiệp vụ cần xem danh sách |
-| Upload artifact mới bị 403 | Thiếu `add`, role chưa gán hoặc sai repository đích | Xác minh method/path, hosted repository và action `add` |
-| Chỉ ghi đè artifact cũ bị từ chối | Thiếu `edit` hoặc hosted repository cấm redeploy | Kiểm tra `edit` và Deployment Policy của repository |
-| Ghi được namespace A nhưng không ghi được namespace B | Selector chỉ cho phép A hoặc path B không khớp | Dùng Preview và so sánh path thực tế |
-| Selector Preview có kết quả nhưng user vẫn bị từ chối | Privilege chưa gắn vào role/user; sai repo/action; request đi endpoint khác | Kiểm tra chuỗi selector → privilege → role → user và URL client |
-| User được cấp quyền hẹp nhưng vẫn ghi được mọi nơi | Một role khác cấp `add/edit` rộng hoặc wildcard | Rà tất cả role, role lồng nhau, Default Role và group mapping |
-| Có `repository-admin-edit` nhưng publish artifact thất bại | Nhầm quyền sửa cấu hình repository với quyền sửa nội dung | Cấp Repository View hoặc Content Selector privilege phù hợp |
-| Docker login thành công nhưng push bị 403 | Thiếu `add/edit`, selector không khớp `/v2/...`, sai repository hoặc bearer realm | Kiểm tra realm, registry endpoint và path selector |
-| Maven/npm resolve được nhưng deploy thất bại | Read endpoint và deploy endpoint khác nhau; deploy trỏ nhầm group/proxy | Xác minh URL hosted và role ghi trên hosted repository |
+| UI shows component but file download is denied | Has `browse`, lacks `read` | Does the Repository View or Content Selector privilege include `read` on the right repository? |
+| Client can download URL but Browse UI is empty | Has `read`, lacks `browse`; lacks `nx-search-read` for Search UI | Add appropriate browse/search permissions if users need listing access |
+| Uploading a new artifact returns 403 | Missing `add`, role unassigned, or wrong target repository | Verify method/path, hosted repository, and `add` action |
+| Only overwriting an existing artifact is rejected | Missing `edit` or hosted repository disables redeploy | Check `edit` and repository Deployment Policy |
+| Can write namespace A but cannot write namespace B | Selector only permits A or path B does not match | Use Preview and compare against actual paths |
+| Selector Preview returns results yet user is still denied | Privilege not attached to role/user; wrong repo/action; request hits another endpoint | Check the chain selector → privilege → role → user and client URL |
+| Narrowly scoped user can still write everywhere | Another role grants broad `add/edit` or wildcard | Audit all roles, nested roles, Default Role, and group mappings |
+| Has `repository-admin-edit` yet artifact publish fails | Confused repository config edit permission with content write permission | Grant appropriate Repository View or Content Selector privilege |
+| Docker login succeeds yet push returns 403 | Missing `add/edit`, selector does not match `/v2/...`, wrong repo, or bearer realm | Check realm, registry endpoint, and path selector |
+| Maven/npm resolves fine yet deploy fails | Read endpoint and deploy endpoint differ; deploy points to group/proxy | Verify hosted URL and write role on the hosted repository |
 
-## 8. Mẫu role tối thiểu cho nhóm phát hành
+## 8. Minimal Role Template for Release Teams
 
-Ví dụ tổ chức có một hosted Maven repository dùng chung cho nhiều nhóm. Mỗi nhóm chỉ được ghi vào namespace của mình:
+Example where an organization shares one hosted Maven repository across multiple teams, each restricted to writing only its own namespace:
 
-| Thành phần | Payments | Platform |
+| Component | Payments | Platform |
 |---|---|---|
 | User/group | `grp-payments-build` | `grp-platform-build` |
 | Role | `payments-publisher` | `platform-publisher` |
 | Content Selector | `/com/acme/payments/` | `/com/acme/platform/` |
 | Repository | `maven-releases` | `maven-releases` |
 | Actions | `add,edit` | `add,edit` |
-| Quyền đọc | Cấp riêng theo nhu cầu resolve artifact | Cấp riêng theo nhu cầu resolve artifact |
-| Quyền xóa/quản trị | Không cấp nếu nhóm không có nhiệm vụ này | Không cấp nếu nhóm không có nhiệm vụ này |
+| Read access | Granted separately per artifact resolution needs | Granted separately per artifact resolution needs |
+| Delete/admin access | Not granted unless the team owns those duties | Not granted unless the team owns those duties |
 
-Mô hình này giúp nhóm phát hành trong namespace được giao. Trước khi áp dụng, rà soát các role mặc định và role rộng khác để chắc chắn chúng không vô tình cấp quyền ghi toàn repository. Nếu tổ chức cần tách cả quyền đọc, hãy cân nhắc hosted repository riêng cho từng mức độ bảo mật.
+This model lets teams publish within their assigned namespaces. Before applying it, audit default and broad roles to ensure they do not accidentally grant repository-wide write access. If your organization also needs read isolation, consider separate hosted repositories per security tier.
 
-## 9. Những cách xử lý dễ tạo thêm rủi ro
+## 9. Workarounds That Introduce New Risks
 
-- **Gán `nx-all` hoặc role admin để thử:** có thể làm lỗi biến mất nhưng che khuất nguyên nhân và cấp quyền vượt nhu cầu. Dùng một role thử nghiệm giới hạn trên staging để xác định action thiếu.
-- **Coi `edit` là quyền thay thế `add`:** tạo mới và cập nhật nội dung là các hành động khác nhau; hãy kiểm tra cả method và action.
-- **Dùng Content Selector để deny một quyền đã cấp rộng:** selector không thu hồi privilege khác. Phải loại bỏ quyền rộng khỏi các role có liên quan.
-- **Cấp quyền ghi trên group endpoint:** có thể mở quyền qua nội dung của các member. Publish vào hosted repository chuyên dụng và chỉ cấp quyền trên endpoint đó.
-- **Dùng regex phức tạp cho mọi namespace:** có thể gây chi phí xử lý cao, đặc biệt trên PostgreSQL/HA. Ưu tiên prefix selector `=^` khi phù hợp.
-- **Chia sẻ tài khoản admin trong CI/CD:** làm khó truy vết và tăng tác động khi credential lộ. Tạo service account riêng, quản lý secret tập trung và luân chuyển token theo chính sách.
-- **Đưa token hoặc mật khẩu vào log:** che credential trước khi đính kèm log vào ticket hoặc chia sẻ với nhóm khác.
+- **Assigning `nx-all` or an admin role to test:** may make the error disappear while masking the root cause and granting excessive permissions. Use a scoped test role in staging to identify the missing action.
+- **Treating `edit` as a substitute for `add`:** creating new content and updating existing content are separate actions; check both HTTP method and action.
+- **Using a Content Selector to deny a broadly granted permission:** selectors never revoke other privileges. You must remove broad permissions from the relevant roles.
+- **Granting write permissions on a group endpoint:** can open unintended access across member contents. Publish to a dedicated hosted repository and grant permissions on that endpoint only.
+- **Using complex regex for every namespace:** can incur high evaluation cost, especially on PostgreSQL/HA. Prefer prefix selectors `=^` when appropriate.
+- **Sharing admin accounts in CI/CD:** hinders auditing and increases blast radius if credentials leak. Create dedicated service accounts, manage secrets centrally, and rotate tokens per policy.
+- **Exposing tokens or passwords in logs:** redact credentials before attaching logs to tickets or sharing with other teams.
 
-## 10. Checklist xác minh sau khi sửa quyền
+## 10. Post-Fix Verification Checklist
 
-- [ ] Xác định đúng user/service account và nguồn xác thực.
-- [ ] Xác định đúng repository, format, URL, HTTP method và asset path.
-- [ ] Phân biệt quyền browse/read/add/edit/delete với quyền create/update cấu hình.
-- [ ] Kiểm tra toàn bộ role trực tiếp, role lồng nhau, group và Default/Anonymous Role.
-- [ ] Xác nhận privilege là Repository View, Repository Admin hay Repository Content Selector đúng mục đích.
-- [ ] Preview selector trên repository thật và xác nhận chỉ khớp namespace được phép.
-- [ ] Kiểm tra quyền đã được gắn vào role và role đã được gán cho user/group.
-- [ ] Kiểm thử upload mới, cập nhật asset thử nghiệm, download và thao tác ngoài path được phép.
-- [ ] Xác nhận không cấp thêm `delete`, wildcard hoặc quyền admin nếu không cần.
-- [ ] Lưu lại người phê duyệt, thay đổi role/privilege, kết quả thử và thời điểm xác minh.
+- [ ] Identified the exact user/service account and authentication source.
+- [ ] Identified the exact repository, format, URL, HTTP method, and asset path.
+- [ ] Distinguished browse/read/add/edit/delete permissions from config create/update permissions.
+- [ ] Checked all direct roles, nested roles, groups, and Default/Anonymous Roles.
+- [ ] Confirmed whether the privilege is Repository View, Repository Admin, or Repository Content Selector as needed.
+- [ ] Previewed the selector on the live repository and confirmed it matches only the permitted namespace.
+- [ ] Verified the privilege is attached to the role and the role is assigned to the user/group.
+- [ ] Tested new upload, test asset update, download, and an out-of-scope path operation.
+- [ ] Confirmed no unnecessary `delete`, wildcard, or admin permissions were granted.
+- [ ] Recorded approver, role/privilege changes, test results, and verification timestamp.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype: Access Control](https://help.sonatype.com/en/access-control.html) — mô hình RBAC, role mặc định, anonymous role và nguyên tắc least privilege.
-- [Sonatype: Privileges](https://help.sonatype.com/en/privileges.html) — action `browse/read/add/edit`, Repository View, Repository Admin và Repository Content Selector.
-- [Sonatype: Content Selectors](https://help.sonatype.com/en/content-selectors.html) — CSEL, preview, path selector, giới hạn và best practices.
-- [Sonatype: Roles](https://help.sonatype.com/en/roles.html) — tạo role, gắn privilege và role lồng nhau.
-- [Sonatype: Repository Management](https://help.sonatype.com/en/repository-management.html) — phân biệt repository-admin và cấu hình repository.
-- [Sonatype: Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html) — path selector cho Docker pull/push và actions tương ứng.
-- [Sonatype: Docker Authentication](https://help.sonatype.com/en/docker-authentication.html) — Docker Bearer Token Realm và đăng nhập Docker client.
-- [Sonatype: Realms](https://help.sonatype.com/en/realms.html) — nguồn xác thực và thứ tự realm.
-- [Sonatype: Nexus Repository 3.91.0 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-91-0-release-notes.html) — thay đổi phản hồi 401/403 cho các REST API endpoint.
+- [Sonatype: Access Control](https://help.sonatype.com/en/access-control.html) — RBAC model, default roles, anonymous role, and least privilege principles.
+- [Sonatype: Privileges](https://help.sonatype.com/en/privileges.html) — `browse/read/add/edit` actions, Repository View, Repository Admin, and Repository Content Selector.
+- [Sonatype: Content Selectors](https://help.sonatype.com/en/content-selectors.html) — CSEL, preview, path selectors, limitations, and best practices.
+- [Sonatype: Roles](https://help.sonatype.com/en/roles.html) — creating roles, attaching privileges, and nested roles.
+- [Sonatype: Repository Management](https://help.sonatype.com/en/repository-management.html) — distinguishing repository-admin and repository configuration.
+- [Sonatype: Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html) — path selectors for Docker pull/push and corresponding actions.
+- [Sonatype: Docker Authentication](https://help.sonatype.com/en/docker-authentication.html) — Docker Bearer Token Realm and Docker client login.
+- [Sonatype: Realms](https://help.sonatype.com/en/realms.html) — authentication sources and realm ordering.
+- [Sonatype: Nexus Repository 3.91.0 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-91-0-release-notes.html) — 401/403 response changes for REST API endpoints.

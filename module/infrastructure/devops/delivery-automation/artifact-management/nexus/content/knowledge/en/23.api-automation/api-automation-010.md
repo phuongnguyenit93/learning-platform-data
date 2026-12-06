@@ -1,105 +1,105 @@
-# Thiết kế thao tác thử lại an toàn và xử lý lỗi từng bước
+# Designing Safe Retry Operations and Step-by-Step Error Handling
 
-## 1. Vì sao automation cần retry có kiểm soát?
+## 1. Why Does Automation Need Controlled Retries?
 
-Nexus Repository REST API cho phép CI/CD và công cụ vận hành quản lý repository, tìm kiếm component/asset, upload package, chạy task và thu thập trạng thái. Request qua mạng có thể timeout, connection reset, reverse proxy trả 502/504, server trả 429 hoặc client không nhận được response dù Nexus đã xử lý xong.
+The Nexus Repository REST API enables CI/CD and operational tools to manage repositories, search components/assets, upload packages, run tasks, and collect status. Network requests can time out, drop with connection resets, receive `502`/`504` from reverse proxies, hit `429` from the server, or lose responses even after Nexus has finished processing.
 
-Nếu tự động retry mọi request, pipeline có thể tạo repository trùng, upload artifact với bytes khác, xóa nhầm component hoặc khởi chạy task nhiều lần. Nếu không retry, lỗi mạng tạm thời có thể làm pipeline thất bại dù thao tác phía server đã thành công.
+Blindly retrying every request can cause pipelines to create duplicate repositories, upload conflicting artifact bytes, accidentally delete components, or launch tasks multiple times. Conversely, never retrying causes transient network glitches to fail pipelines even when server-side actions could succeed.
 
-Bài học thuộc chương **API và tự động hóa** của module vận hành Sonatype Nexus Repository. Mục tiêu là thiết kế quy trình API có thể phục hồi khi gặp lỗi nhưng vẫn bảo toàn trạng thái repository và tính toàn vẹn artifact.
+This lesson belongs to the **API and Automation** chapter in the Sonatype Nexus Repository operations module. The goal is designing API workflows that recover gracefully from failures while preserving repository state and artifact integrity.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Khám phá API đúng theo Nexus version đang chạy.
-2. Phân biệt request an toàn để retry với request cần xác minh trạng thái trước.
-3. Thiết kế retry có exponential backoff, jitter, giới hạn lần thử và timeout tổng.
-4. Xử lý 401/403/404/409/429/5xx theo đúng nguyên nhân.
-5. Dùng continuationToken để phân trang không bỏ sót kết quả.
-6. Upload artifact theo quy trình verify-after-write và checksum.
-7. Theo dõi task bất đồng bộ, poll trạng thái và tránh khởi chạy trùng.
-8. Viết script CI có log, checkpoint và khả năng resume.
+1. Discover the exact API for your running Nexus version.
+2. Distinguish requests safe to retry from requests requiring prior state verification.
+3. Design retries with exponential backoff, jitter, attempt caps, and overall timeouts.
+4. Handle `401`/`403`/`404`/`409`/`429`/`5xx` according to root cause.
+5. Use `continuationToken` to paginate without missing results.
+6. Upload artifacts following verify-after-write and checksum verification.
+7. Track asynchronous tasks, poll status, and avoid duplicate launches.
+8. Write CI scripts with logging, checkpoints, and resumability.
 
-> **Nguyên tắc:** Nexus REST API không cung cấp một idempotency key chung cho mọi endpoint. Hãy thiết kế idempotency ở phía caller: nhận diện tài nguyên bằng khóa ổn định, đọc trạng thái trước/sau thao tác và chỉ retry khi biết request có thể chạy lại an toàn.
+> **Principle:** The Nexus REST API does not provide a universal idempotency key across all endpoints. Design idempotency on the caller side: identify resources using stable keys, inspect state before/after operations, and retry only when you know re-execution is safe.
 
-## 2. Khám phá API đúng phiên bản
+## 2. Discovering the Version-Matched API
 
-### 2.1. Dùng OpenAPI của chính Nexus instance
+### 2.1. Using Your Nexus Instance's OpenAPI Spec
 
-Nexus Repository cung cấp OpenAPI document tại:
+Nexus Repository serves its OpenAPI document at:
 
 ~~~text
 https://nexus.example.org/service/rest/swagger.json
 ~~~
 
-Swagger UI nằm trong API section của giao diện Nexus:
-- Nexus One UI: tab API trong navigation.
-- Classic UI: Settings → System → API.
+Swagger UI resides in the API section of the Nexus interface:
+- Nexus One UI: API tab in navigation.
+- Classic UI: **Settings → System → API**.
 
-Tài liệu từ instance cho biết endpoint, request schema, response, parameters và security requirements phù hợp với version đang chạy. API Reference public giúp tra cứu nhanh nhưng phải chọn đúng product/version; không copy request schema từ instance khác mà chưa xác minh.
+Instance documentation specifies endpoints, request schemas, responses, parameters, and security requirements matching the running version. The public API Reference is useful for quick lookup, provided you select the right product/version; never copy request schemas from another instance without verification.
 
-Trước khi tự động hóa, ghi vào repository script hoặc runbook:
+Before automating, document in your script repository or runbook:
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 |---|---|
-| Nexus base URL | Hostname và base path chính thức |
-| Nexus version | Version/build từ instance |
-| API specification | URL OpenAPI hoặc versioned reference |
-| Authentication | Service account/user token hoặc cơ chế phù hợp |
-| Role | Privilege cần cho endpoint |
-| Target repositories | Tên repository và format/type |
-| Client runtime | curl/PowerShell/Python/Java và version |
-| Network path | Proxy, TLS trust, timeout |
+| Nexus base URL | Official hostname and base path |
+| Nexus version | Version/build from instance |
+| API specification | OpenAPI URL or versioned reference |
+| Authentication | Service account/user token or appropriate mechanism |
+| Role | Privileges required for endpoints |
+| Target repositories | Repository names and formats/types |
+| Client runtime | `curl`/PowerShell/Python/Java and version |
+| Network path | Proxy, TLS trust, timeouts |
 
-### 2.2. Endpoint phổ biến
+### 2.2. Common Endpoints
 
-| Mục tiêu | Endpoint minh họa | Method |
+| Goal | Illustrative Endpoint | Method |
 |---|---|---|
-| Liệt kê repository | /service/rest/v1/repositories | GET |
-| Xem repository | /service/rest/v1/repositories/{name} | GET |
-| Tạo repository | /service/rest/v1/repositories/{format}/{type} | POST |
-| Tìm component/asset | /service/rest/v1/search | GET |
-| Liệt kê component | /service/rest/v1/components?repository=... | GET |
-| Liệt kê asset | /service/rest/v1/assets?repository=... | GET |
-| Lấy component theo ID | /service/rest/v1/components/{id} | GET |
-| Xóa component | /service/rest/v1/components/{id} | DELETE |
-| Upload component | /service/rest/v1/components | POST |
-| Liệt kê task | /service/rest/v1/tasks | GET |
-| Invalidate proxy/group cache | /service/rest/v1/repositories/{name}/invalidate-cache | POST |
-| Export configuration | /service/rest/v1/configuration | GET |
+| List repositories | `/service/rest/v1/repositories` | `GET` |
+| Inspect repository | `/service/rest/v1/repositories/{name}` | `GET` |
+| Create repository | `/service/rest/v1/repositories/{format}/{type}` | `POST` |
+| Search components/assets | `/service/rest/v1/search` | `GET` |
+| List components | `/service/rest/v1/components?repository=...` | `GET` |
+| List assets | `/service/rest/v1/assets?repository=...` | `GET` |
+| Get component by ID | `/service/rest/v1/components/{id}` | `GET` |
+| Delete component | `/service/rest/v1/components/{id}` | `DELETE` |
+| Upload component | `/service/rest/v1/components` | `POST` |
+| List tasks | `/service/rest/v1/tasks` | `GET` |
+| Invalidate proxy/group cache | `/service/rest/v1/repositories/{name}/invalidate-cache` | `POST` |
+| Export configuration | `/service/rest/v1/configuration` | `GET` |
 
-Đây là danh sách định hướng; endpoint và request schema phụ thuộc format, Nexus version và edition. Repository create endpoint thường là format/type-specific; không gửi một JSON body chung cho mọi format.
+This is an orientation list; endpoints and request schemas depend on format, Nexus version, and edition. Repository creation endpoints are typically format/type-specific; never send one generic JSON body for all formats.
 
-### 2.3. API không phải contract bất biến
+### 2.3. APIs Are Not Immutable Contracts
 
-Nexus 3.81.0 chuyển sang Jetty 12 và parsing URL nghiêm ngặt hơn. Request sai chuẩn RFC 3986 có thể nhận 404 dù trước đây từng được chấp nhận. Ví dụ dấu quote kép trong query cần percent-encode thành %22 nếu endpoint yêu cầu giá trị có quote; thường có thể bỏ quote không cần thiết.
+Nexus 3.81.0 migrated to Jetty 12 with stricter URL parsing. Requests violating RFC 3986 may receive `404` even if previously accepted. For instance, double quotes in queries must be percent-encoded as `%22` if the endpoint expects quoted values; usually unnecessary quotes can be omitted.
 
-Search behavior cũng thay đổi ở Nexus 3.88.0 khi chuyển hoàn toàn sang SQL search và loại bỏ Elasticsearch. Một số wildcard pattern từng hoạt động có thể không còn được hỗ trợ. Do đó:
+Search behavior also changed in Nexus 3.88.0 when migrating completely to SQL search and removing Elasticsearch. Certain wildcard patterns that previously worked may no longer be supported. Therefore:
 
-- Kiểm tra OpenAPI của instance trước khi nâng cấp script.
-- Dùng query parameter đúng chuẩn URL encoding.
-- Không dựa vào wildcard search cũ nếu chưa test trên version hiện tại.
-- Khi nâng Nexus, chạy contract/smoke tests cho endpoint automation quan trọng.
+- Check your instance's OpenAPI spec before upgrading scripts.
+- Use proper URL encoding for query parameters.
+- Do not rely on legacy wildcard searches without testing on your current version.
+- When upgrading Nexus, run contract/smoke tests on critical automation endpoints.
 
-## 3. Authentication và quyền tối thiểu
+## 3. Authentication and Least Privilege
 
-Tạo tài khoản/service account riêng cho từng automation workload. Không dùng tài khoản admin trong pipeline.
+Create a dedicated account/service account for each automation workload. Never use admin accounts in pipelines.
 
-| Công việc | Quyền cần xem xét |
+| Task | Privileges to Review |
 |---|---|
-| Đọc repository config | Repository read/view privilege phù hợp |
-| Search/list asset | Search và browse/read theo API |
-| Upload component | nx-component-upload và repository edit privilege phù hợp |
-| Xem asset sau upload | Repository browse/read |
-| Xóa component | Delete privilege giới hạn đúng repository |
-| Quản lý repository | Repository admin privilege tương ứng |
-| Quản lý task | Privilege cho thao tác xem/chạy task |
-| Export configuration | Configuration read privilege phù hợp |
+| Read repository config | Appropriate repository read/view privilege |
+| Search/list assets | Search and browse/read per API |
+| Upload components | `nx-component-upload` and appropriate repository edit privilege |
+| View assets after upload | Repository browse/read |
+| Delete components | Delete privilege scoped to exact repository |
+| Manage repositories | Corresponding repository admin privilege |
+| Manage tasks | Privileges to view/run tasks |
+| Export configuration | Appropriate configuration read privilege |
 
-Sonatype nêu upload component cần nx-component-upload và repository edit; để xem kết quả upload, caller cần browse/read tương ứng. Chỉ cấp đúng repository/format thay vì wildcard toàn instance.
+Sonatype notes component uploads require `nx-component-upload` and repository edit; viewing upload results requires corresponding browse/read permissions. Grant access strictly per repository/format instead of instance-wide wildcards.
 
-### 3.1. Basic hoặc Bearer
+### 3.1. Basic or Bearer
 
-API client có thể dùng HTTP Basic hoặc Bearer tùy token/client/version. Ví dụ Bearer:
+API clients can use HTTP Basic or Bearer depending on token/client/version. Bearer example:
 
 ~~~bash
 curl --fail --show-error \
@@ -108,7 +108,7 @@ curl --fail --show-error \
   "https://nexus.example.org/service/rest/v1/repositories"
 ~~~
 
-Ví dụ Basic:
+Basic example:
 
 ~~~bash
 curl --fail --show-error \
@@ -117,111 +117,111 @@ curl --fail --show-error \
   "https://nexus.example.org/service/rest/v1/repositories"
 ~~~
 
-Dùng HTTPS. Không ghi Authorization header, password hoặc token vào log. Secret lấy từ CI secret store; không hardcode trong YAML pipeline hay commit file settings.
+Use HTTPS. Never write `Authorization` headers, passwords, or tokens to logs. Retrieve secrets from a CI secret store; never hardcode them in pipeline YAML or commit settings files.
 
-Nếu API request thay đổi dữ liệu được xác thực qua reverse proxy thay vì Nexus, CSRF protection có thể yêu cầu header và cookie khớp nhau. Kiểm tra tài liệu Nexus/API của deployment và proxy flow; không tắt CSRF để né lỗi.
+If data-modifying API requests are authenticated via a reverse proxy rather than directly by Nexus, CSRF protection may require matching headers and cookies. Check Nexus/API documentation for your deployment and proxy flow; never disable CSRF to work around errors.
 
-## 4. Idempotency: hiểu request có thể chạy lại hay không
+## 4. Idempotency: Knowing Whether a Request Can Be Re-Run
 
-### 4.1. Idempotency là gì?
+### 4.1. What Is Idempotency?
 
-Một thao tác là idempotent nếu thực hiện lại cùng yêu cầu nhiều lần vẫn đưa hệ thống về cùng trạng thái như thực hiện một lần.
+An operation is idempotent if executing the same request multiple times leaves the system in the same state as executing it once.
 
-Ví dụ:
-- GET repository details: không thay đổi trạng thái.
-- PUT cấu hình với cùng payload: thường có semantics đặt trạng thái thành giá trị mong muốn, nhưng phải kiểm tra endpoint.
-- POST create repository: có thể tạo tài nguyên hoặc trả conflict nếu tên đã tồn tại.
-- POST upload component: endpoint có thể upload/redeploy theo policy; retry cần kiểm tra kết quả lần trước.
-- DELETE component: lần đầu có thể xóa thành công, lần sau có thể trả 404; caller phải coi trạng thái cuối là mục tiêu đã đạt hay lỗi nghiệp vụ tùy contract.
+Examples:
+- `GET` repository details: does not alter state.
+- `PUT` configuration with identical payload: typically sets state to the desired value, though endpoint semantics must be checked.
+- `POST` create repository: creates a resource or returns a conflict if the name exists.
+- `POST` upload component: may upload or interact with redeploy policy; retries must verify the prior attempt's outcome.
+- `DELETE` component: first call may succeed, subsequent calls may return `404`; callers must treat the end state as goal achieved or business error per contract.
 
-**HTTP method một mình không đủ để kết luận idempotency.** API thực tế, deployment policy và tác động phụ của endpoint mới quyết định cách retry.
+**The HTTP method alone is not enough to determine idempotency.** Actual API semantics, deployment policies, and endpoint side effects govern retry behavior.
 
-### 4.2. Ma trận retry
+### 4.2. Retry Matrix
 
-| Loại request | Retry tự động? | Điều kiện |
+| Request Type | Auto-Retry? | Conditions |
 |---|---|---|
-| GET/HEAD đọc config/search/asset | Có, khi lỗi tạm thời | Query giống nhau, có giới hạn và backoff |
-| PUT đặt cấu hình | Có điều kiện | Cùng payload, kiểm tra version/state và side effects |
-| POST create repository | Không retry mù | Sau timeout phải GET kiểm tra tên đã tồn tại chưa |
-| POST upload component | Không retry mù | Xác minh asset/path/checksum trước khi gửi lại |
-| POST chạy task | Không retry mù | Tìm task/run đang tồn tại hoặc kiểm tra state trước |
-| POST invalidate cache/rebuild index | Có điều kiện | Kiểm tra task/state và tác động lặp |
-| DELETE asset/component | Có điều kiện | Xác định trạng thái mong muốn và phân biệt 404 với lỗi quyền |
-| PATCH update một phần | Theo endpoint | Đọc lại resource và xác minh update trước retry |
+| `GET`/`HEAD` reading config/search/assets | Yes, on transient errors | Identical query, bounded attempts and backoff |
+| `PUT` setting config | Conditional | Identical payload; check version/state and side effects |
+| `POST` create repository | Never blindly retry | After timeout, `GET` to check if name already exists |
+| `POST` upload component | Never blindly retry | Verify asset/path/checksum before resending |
+| `POST` run task | Never blindly retry | Check existing task/run or state first |
+| `POST` invalidate cache/rebuild index | Conditional | Check task/state and impact of repetition |
+| `DELETE` asset/component | Conditional | Define desired state and distinguish `404` from permission errors |
+| `PATCH` partial update | Per endpoint | Re-read resource and verify update before retrying |
 
-### 4.3. Caller-side idempotency key
+### 4.3. Caller-Side Idempotency Key
 
-Nếu endpoint không hỗ trợ header Idempotency-Key, tạo khóa ổn định trong pipeline:
+When an endpoint lacks an `Idempotency-Key` header, construct a stable key in the pipeline:
 
 ~~~text
 operationKey = pipelineRunId + repository + artifactCoordinate + sha256
 ~~~
 
-Lưu operation key cùng trạng thái:
-- planned
-- submitted
-- verified
-- failed
-- needs-investigation
+Store the operation key alongside its state:
+- `planned`
+- `submitted`
+- `verified`
+- `failed`
+- `needs-investigation`
 
-Trước khi gửi lại:
-1. Tìm operation key trong state store.
-2. Nếu đã verified, bỏ qua.
-3. Nếu submitted nhưng client mất response, kiểm tra Nexus bằng component/asset path và checksum.
-4. Nếu artifact đúng đã có, đánh dấu verified.
-5. Nếu chưa có và không có request đang xử lý, gửi lại.
-6. Nếu bytes khác với artifact cùng path/version, dừng và yêu cầu quyết định; không overwrite mù.
+Before resending:
+1. Look up the operation key in the state store.
+2. If already `verified`, skip.
+3. If `submitted` but the client lost the response, inspect Nexus by component/asset path and checksum.
+4. If the exact artifact already exists, mark `verified`.
+5. If absent and no request is in flight, resend.
+6. If different bytes exist at the same path/version, halt and escalate; never overwrite blindly.
 
-State store có thể là pipeline artifact, database nhỏ hoặc release manifest được kiểm soát. Không dùng biến trong một job ephemeral làm nguồn duy nhất nếu pipeline có thể resume ở runner khác.
+The state store can be a pipeline artifact, lightweight database, or controlled release manifest. Never rely solely on an ephemeral job variable if pipelines can resume on another runner.
 
-## 5. Retry policy: exponential backoff và jitter
+## 5. Retry Policy: Exponential Backoff and Jitter
 
-Retry quá nhanh có thể làm Nexus/upstream quá tải, nhất là khi nhiều pipeline cùng gặp lỗi. Một policy cơ bản:
+Retrying too aggressively can overload Nexus or upstreams, especially when multiple pipelines fail simultaneously. A baseline policy:
 
-- Chỉ retry lỗi transient: connection reset, timeout, HTTP 429, 502, 503, 504.
-- Không retry tự động lỗi request/auth/permission như 400, 401, 403.
-- Với 404, kiểm tra endpoint/path/resource; chỉ retry nếu tài liệu xác nhận eventual consistency hoặc task chưa hoàn tất.
-- Với 409, đọc lại state trước khi quyết định.
-- Sử dụng exponential backoff với jitter.
-- Có số lần thử tối đa và deadline tổng.
-- Nếu response có Retry-After, tôn trọng giá trị hợp lệ.
-- Không giữ kết nối/worker vô hạn.
+- Retry only transient errors: connection resets, timeouts, HTTP `429`, `502`, `503`, `504`.
+- Never auto-retry request/auth/permission errors such as `400`, `401`, `403`.
+- For `404`, inspect endpoint/path/resource; retry only if documentation confirms eventual consistency or an incomplete task.
+- For `409`, re-read state before deciding.
+- Use exponential backoff with jitter.
+- Enforce maximum attempts and an overall deadline.
+- Honor valid `Retry-After` headers when present.
+- Never hold connections/workers open indefinitely.
 
-Ví dụ:
-- Attempt 1: đợi khoảng 1 giây.
-- Attempt 2: khoảng 2 giây.
-- Attempt 3: khoảng 4 giây.
-- Các lần tiếp theo tăng theo exponential nhưng có cap.
-- Thêm random jitter để pipeline không đồng loạt request lại.
+Example:
+- Attempt 1: wait ~1 second.
+- Attempt 2: ~2 seconds.
+- Attempt 3: ~4 seconds.
+- Subsequent attempts grow exponentially up to a cap.
+- Add random jitter so pipelines do not retry in lockstep.
 
-Không hardcode một thời gian chờ duy nhất cho mọi endpoint. Search GET có thể retry nhanh hơn task hay upload lớn.
+Do not hardcode one wait duration across all endpoints. Search `GET` calls can retry faster than tasks or large uploads.
 
-### 5.1. Tránh retry nhân đôi giữa các lớp
+### 5.1. Avoiding Multiplicative Retries Across Layers
 
-Nếu curl wrapper retry 5 lần, pipeline retry 4 lần và job được restart 3 lần, một thao tác có thể bị gửi tới 60 lần. Chọn một lớp chịu trách nhiệm retry, truyền deadline/correlation ID qua các lớp và ghi số attempt.
+If a `curl` wrapper retries 5 times, the pipeline retries 4 times, and the job restarts 3 times, one operation could execute up to 60 times. Designate a single layer to own retries, propagate deadlines/correlation IDs across layers, and log attempt numbers.
 
-## 6. Phân loại lỗi theo HTTP response
+## 6. Classifying Errors by HTTP Response
 
-| Status | Ý nghĩa phổ biến | Hành động |
+| Status | Common Meaning | Action |
 |---|---|---|
-| 200/201 | Thành công đồng bộ/tạo mới | Kiểm tra response/body khi endpoint trả |
-| 202 | Đã nhận request, xử lý bất đồng bộ | Poll task/resource state |
-| 204 | Thành công không có response body | Không parse JSON |
-| 400 | Payload/query không hợp lệ | Sửa request, không retry |
-| 401 | Credential/token/realm không hợp lệ | Kiểm tra secret, expiry, auth scheme |
-| 403 | Thiếu privilege hoặc CSRF | Kiểm tra role/endpoint/CSRF |
-| 404 | Sai route hoặc resource chưa có | Kiểm tra version/path/id/URL encoding |
-| 409 | Conflict/trạng thái đã tồn tại | GET resource/state và đối chiếu |
-| 413 | Body quá lớn ở proxy/gateway | Điều chỉnh upload/proxy limit |
-| 429 | Rate limit/throttling | Đọc Retry-After, backoff và giảm concurrency |
-| 500 | Lỗi phía server | Lấy request/correlation log; retry có giới hạn nếu transient |
-| 502/503/504 | Proxy/upstream/service tạm thời không sẵn sàng | Backoff, kiểm tra backend và network |
+| `200`/`201` | Synchronous success / created | Inspect response/body when returned by endpoint |
+| `202` | Request accepted, processing asynchronously | Poll task/resource state |
+| `204` | Success with no response body | Do not parse JSON |
+| `400` | Invalid payload/query | Fix request, do not retry |
+| `401` | Invalid credential/token/realm | Check secret, expiry, auth scheme |
+| `403` | Missing privilege or CSRF | Check role/endpoint/CSRF |
+| `404` | Wrong route or resource absent | Check version/path/id/URL encoding |
+| `409` | Conflict / resource already exists | `GET` resource/state and reconcile |
+| `413` | Body too large at proxy/gateway | Adjust upload/proxy limits |
+| `429` | Rate limit / throttling | Read `Retry-After`, back off, reduce concurrency |
+| `500` | Server-side error | Collect request/correlation logs; bounded retry if transient |
+| `502`/`503`/`504` | Proxy/upstream/service temporarily unavailable | Back off, check backend and network |
 
-Không xử lý mọi status khác 2xx giống nhau. Giữ status code, response body đã redacted và endpoint trong log để phân loại.
+Do not treat all non-`2xx` statuses identically. Log status codes, redacted response bodies, and endpoints for classification.
 
-## 7. Pagination: luôn theo continuationToken
+## 7. Pagination: Always Follow `continuationToken`
 
-Nhiều API list/search dùng pagination. Response thường có:
+Many list/search APIs paginate. Responses typically look like:
 
 ~~~json
 {
@@ -232,11 +232,11 @@ Nhiều API list/search dùng pagination. Response thường có:
 }
 ~~~
 
-Nếu continuationToken khác null, gửi request tiếp theo với cùng query và token đó. Lặp đến khi token null.
+If `continuationToken` is non-null, send the next request with the exact same query and that token. Repeat until the token is null.
 
-Không tự tăng offset nếu endpoint không hỗ trợ; không giả định page size cố định giữa API/version; không bỏ continuationToken sau một trang; không thay filter giữa các trang; không dùng token của query này cho query khác.
+Never increment offsets if unsupported by the endpoint; never assume fixed page sizes across APIs/versions; never drop `continuationToken` after one page; never change filters mid-pagination; and never reuse one query's token on another query.
 
-Ví dụ Bash/curl với jq:
+Bash/`curl` example with `jq`:
 
 ~~~bash
 set -euo pipefail
@@ -265,35 +265,35 @@ while :; do
 done
 ~~~
 
-Trong production, không để response chứa secret hoặc dữ liệu nhạy cảm tràn vào console. Ghi item vào output có cấu trúc, checkpoint token nếu cần resume và bảo vệ file kết quả.
+In production, never dump responses containing secrets or sensitive data to the console. Write items to structured output, checkpoint tokens if resuming is needed, and protect output files.
 
-## 8. Upload an toàn: verify-after-write
+## 8. Safe Uploads: Verify-After-Write
 
-Upload dễ gây lỗi khi client timeout sau khi Nexus đã nhận đủ bytes.
+Uploads often fail ambiguously when clients time out after Nexus has already received all bytes.
 
-Quy trình:
-1. Tính SHA-256 file local.
-2. Tạo release operation key từ repository, coordinate/path, version và digest.
-3. Kiểm tra artifact/path đã tồn tại chưa.
-4. Nếu tồn tại, lấy metadata/digest và so sánh.
-5. Nếu chưa tồn tại, upload một lần.
-6. Nếu response timeout/mất kết nối, không upload ngay lần hai.
-7. Search/list asset hoặc GET path để xác minh.
-8. So checksum server-side nếu API trả checksum; nếu không, download lại và tự tính.
-9. Chỉ đánh dấu verified khi artifact và metadata khớp.
-10. Nếu cùng coordinate/path có digest khác, dừng pipeline và mở conflict.
+Workflow:
+1. Compute local file SHA-256.
+2. Construct a release operation key from repository, coordinate/path, version, and digest.
+3. Check whether the artifact/path already exists.
+4. If present, retrieve metadata/digest and compare.
+5. If absent, upload once.
+6. If the response times out or drops, do not immediately upload a second time.
+7. Search/list assets or `GET` the path to verify.
+8. Compare server-side checksum if returned by the API; otherwise, re-download and compute locally.
+9. Mark `verified` only when both artifact and metadata match.
+10. If the same coordinate/path holds a different digest, halt the pipeline and raise a conflict.
 
-### 8.1. Upload component qua Components API
+### 8.1. Uploading Components via the Components API
 
-Endpoint tổng quát:
+Generic endpoint:
 
 ~~~text
 POST /service/rest/v1/components
 ~~~
 
-Body thường là multipart/form-data và fields phụ thuộc repository format. Maven cần coordinates; npm/PyPI/NuGet và format khác có fields riêng. Xem Swagger của instance để xác định field names, content types và required metadata.
+The body is typically `multipart/form-data` with fields depending on repository format. Maven requires coordinates; npm/PyPI/NuGet and other formats have their own fields. Inspect your instance's Swagger for exact field names, content types, and required metadata.
 
-Ví dụ Maven minh họa; field cụ thể phải theo API format:
+Illustrative Maven example; exact fields must follow the format API:
 
 ~~~bash
 curl --fail --show-error \
@@ -306,37 +306,37 @@ curl --fail --show-error \
   "https://nexus.example.org/service/rest/v1/components?repository=maven-releases"
 ~~~
 
-Không copy field từ format khác. Kiểm tra response và sau upload dùng Search/Assets API để verify. Một số endpoint có thể redirect hoặc trả body khác theo version; không giả định luôn có JSON response.
+Never copy fields from another format. Inspect the response and use the Search/Assets API afterward to verify. Some endpoints may redirect or return different bodies by version; do not assume a JSON response always exists.
 
-### 8.2. Raw upload
+### 8.2. Raw Uploads
 
-Raw thường dùng PUT tới repository path thay vì Components API generic:
+Raw typically uses `PUT` to the repository path rather than the generic Components API:
 
 ~~~text
 PUT /repository/raw-hosted/path/to/file
 ~~~
 
-Khi timeout:
-- GET/HEAD path để kiểm tra file.
-- Nếu file có, tải về hoặc đọc metadata và so SHA-256.
-- Nếu file không có, xác định request trước đã kết thúc hay còn đang xử lý rồi mới gửi lại.
-- Nếu deployment policy cấm redeploy, không thay path/file; phát hành version path mới.
+On timeout:
+- `GET`/`HEAD` the path to check the file.
+- If present, download or read metadata and compare SHA-256.
+- If absent, verify whether the prior request finished or is still in flight before resending.
+- If deployment policy forbids redeploy, never replace the path/file; publish a new versioned path.
 
-## 9. Tạo repository an toàn khi POST timeout
+## 9. Safe Repository Creation When `POST` Times Out
 
-Tạo repository thường là POST và có thể mất response sau khi server đã tạo xong.
+Repository creation is typically a `POST` and may lose its response after the server completes creation.
 
-Quy trình caller-side idempotency:
+Caller-side idempotency workflow:
 
-1. Chọn tên repository ổn định, duy nhất.
-2. GET danh sách repository hoặc GET theo tên nếu API hỗ trợ.
-3. Nếu đã tồn tại, so format, type và cấu hình quan trọng.
-4. Nếu chưa có, POST create.
-5. Nếu POST thành công, GET lại để xác nhận.
-6. Nếu timeout, GET theo tên trước khi POST lần nữa.
-7. Nếu repository tồn tại và config đúng, coi operation đã đạt mục tiêu.
-8. Nếu cùng tên nhưng config khác, dừng và yêu cầu review; không tự PUT đè.
-9. Nếu chưa có, retry POST theo policy giới hạn.
+1. Choose a stable, unique repository name.
+2. `GET` repository list or `GET` by name if supported by the API.
+3. If it already exists, compare format, type, and key settings.
+4. If absent, `POST` create.
+5. If `POST` succeeds, re-`GET` to confirm.
+6. On timeout, `GET` by name before sending another `POST`.
+7. If the repository exists with matching config, treat the operation as having achieved its goal.
+8. If the same name exists with different config, stop and require review; never blindly overwrite with `PUT`.
+9. If still absent, retry `POST` within policy limits.
 
 ~~~yaml
 desiredRepository:
@@ -347,26 +347,26 @@ desiredRepository:
   deploymentPolicy: "DISABLE_REDEPLOY"
 ~~~
 
-So sánh các field có ý nghĩa; không so JSON theo byte vì server có thể trả default fields hoặc thứ tự khác. Không coi HTTP 409 là chắc chắn thành công: phải GET resource và so desired state.
+Compare meaningful fields; do not compare JSON byte-for-byte since the server may return default fields or different ordering. Never treat HTTP `409` as guaranteed success: re-`GET` the resource and compare against desired state.
 
-## 10. Task bất đồng bộ: start một lần, poll nhiều lần
+## 10. Asynchronous Tasks: Start Once, Poll Many Times
 
-Một số API tạo task hoặc khởi chạy hoạt động dài. Khi nhận HTTP 202 hoặc response chứa task ID, coi request đã được chấp nhận; không gửi POST start lần nữa chỉ vì task chưa hoàn tất.
+Some APIs create tasks or start long-running operations. Upon receiving HTTP `202` or a response containing a task ID, treat the request as accepted; never send `POST` start again simply because the task has not finished.
 
-Quy trình:
-1. Gửi lệnh start đúng một lần.
-2. Lưu task ID/operation ID và correlation ID.
-3. GET task list hoặc task detail theo API có sẵn.
-4. Poll trạng thái với backoff.
-5. Tiếp tục đến trạng thái terminal hoặc deadline.
-6. Nếu client mất response ở bước start, tìm task theo tên/type/time window trước khi gửi lại.
-7. Nếu không thể xác định request đã chạy hay chưa, dừng và yêu cầu operator kiểm tra.
+Workflow:
+1. Send the start command exactly once.
+2. Persist the task ID/operation ID and correlation ID.
+3. `GET` task list or task details per available API.
+4. Poll status with backoff.
+5. Continue until terminal state or deadline.
+6. If the client lost the start response, look up tasks by name/type/time window before resending.
+7. If unable to determine whether the prior request ran, stop and request operator verification.
 
-Task API có thể liệt kê task ID, name, type, currentState, lastRunResult, nextRun và lastRun. Kiểm tra OpenAPI version của instance để xác nhận endpoint detail/run phù hợp; không giả định mọi task type có cùng lifecycle.
+The Task API can return task ID, name, type, `currentState`, `lastRunResult`, `nextRun`, and `lastRun`. Check your instance's OpenAPI version to confirm the right detail/run endpoints; never assume every task type shares an identical lifecycle.
 
-## 11. Script mẫu: retry GET với giới hạn
+## 11. Sample Script: Bounded `GET` Retry
 
-Ví dụ shell function dưới đây chỉ dành cho GET đọc dữ liệu. Nó retry lỗi mạng hoặc status transient đã chọn; lỗi 4xx khác được trả về ngay.
+The shell function below is strictly for read-only `GET` calls. It retries network errors or selected transient statuses; other `4xx` errors return immediately.
 
 ~~~bash
 api_get() {
@@ -413,165 +413,165 @@ api_get() {
 }
 ~~~
 
-Mẫu tối giản này chưa xử lý Retry-After, jitter, TLS options, timeout tổng hoặc JSON error schema. Dùng làm minh họa phân loại request; bổ sung điều kiện production và không tái sử dụng cho POST upload/create/delete.
+This minimal template omits `Retry-After`, jitter, TLS options, overall timeout, and JSON error schemas. Use it to illustrate request classification; add production safeguards and never reuse it for `POST` upload/create/delete.
 
-## 12. Logging, correlation và checkpoint
+## 12. Logging, Correlation, and Checkpointing
 
-Mỗi operation automation nên ghi:
+Every automation operation should log:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| operationKey | Nhận diện thao tác giữa các lần chạy |
-| pipelineRunId | Liên kết CI run |
-| attempt | Số lần request |
-| method/endpoint | Request thực hiện |
-| repository | Phạm vi dữ liệu |
-| artifact coordinate/path | Đối tượng thao tác |
-| request timestamp | Tương quan log |
-| HTTP status | Phân loại kết quả |
-| elapsed time | Phát hiện timeout/latency |
-| task ID | Theo dõi tác vụ bất đồng bộ |
-| artifact digest | Kiểm tra integrity |
-| final state | verified/failed/needs-investigation |
+| `operationKey` | Identify the operation across runs |
+| `pipelineRunId` | Link to CI run |
+| `attempt` | Request attempt number |
+| `method`/`endpoint` | Request executed |
+| `repository` | Data scope |
+| `artifact coordinate`/`path` | Target object |
+| `request timestamp` | Log correlation |
+| `HTTP status` | Outcome classification |
+| `elapsed time` | Detect timeouts/latency |
+| `task ID` | Track async operations |
+| `artifact digest` | Integrity check |
+| `final state` | `verified`/`failed`/`needs-investigation` |
 
-Không ghi credential, Authorization header, cookie hoặc multipart body chứa artifact nhạy cảm.
+Never log credentials, `Authorization` headers, cookies, or multipart bodies containing sensitive artifacts.
 
-### 12.1. Resume sau khi job bị hủy
+### 12.1. Resuming After Job Cancellation
 
 1. Load operation state.
-2. Nếu verified, skip.
-3. Nếu submitted/unknown, GET state từ Nexus.
-4. So metadata/checksum với desired state.
-5. Nếu khớp, cập nhật verified.
-6. Nếu không tồn tại, thực hiện lại theo retry policy.
-7. Nếu tồn tại nhưng khác expected state, chuyển needs-investigation.
+2. If `verified`, skip.
+3. If `submitted`/unknown, `GET` state from Nexus.
+4. Compare metadata/checksum against desired state.
+5. If matching, update to `verified`.
+6. If absent, re-execute per retry policy.
+7. If present with unexpected state, transition to `needs-investigation`.
 
-Đây là cách tránh biến pipeline retry thành thao tác duplicate hoặc overwrite ngoài ý muốn.
+This prevents pipeline retries from turning into duplicate operations or unintended overwrites.
 
-## 13. Troubleshooting theo từng nhóm lỗi
+## 13. Troubleshooting by Error Category
 
-| Triệu chứng | Nguyên nhân thường gặp | Hành động |
+| Symptom | Common Cause | Action |
 |---|---|---|
-| GET trả 401 | Token/realm/credential sai hoặc hết hạn | Kiểm tra secret, auth scheme, realm |
-| GET trả 403 | Thiếu privilege search/read | Kiểm tra role và repository scope |
-| POST create trả 409 | Repository name đã tồn tại | GET và so config |
-| POST timeout nhưng repository đã có | Response mất sau khi server commit | Không POST lại; GET verify |
-| Upload timeout, asset tồn tại | Server đã nhận bytes | So checksum rồi đánh dấu verified |
-| Upload timeout, asset chưa thấy | Request chưa hoàn tất hoặc đang xử lý | Đợi bounded interval, kiểm tra lại rồi retry |
-| 400 trên query có quote | URL encoding sai | Dùng RFC 3986 percent-encoding hoặc bỏ quote |
-| 404 search query | URL malformed, endpoint/version sai hoặc resource không tồn tại | So OpenAPI, URL encode và query semantics |
-| Search bỏ sót dữ liệu | Dừng pagination sớm hoặc wildcard không còn hỗ trợ | Theo continuationToken và test SQL search |
-| 429 | Quá nhiều request | Tôn trọng Retry-After, giảm concurrency |
-| 502/504 | Proxy/Nexus/upstream timeout | Correlate reverse proxy và Nexus logs |
-| Task chạy trùng | Retry POST start sau timeout | Tìm task hiện hữu trước khi start lại |
-| Delete lần hai trả 404 | Resource đã bị xóa trước đó | GET/list xác nhận desired state |
-| Pipeline fail dù upload thành công | Không có verify step | Thêm search/download/checksum verification |
-| Secret xuất hiện trong log | Debug/verbose hoặc in env | Redact, rotate secret, kiểm tra access |
+| `GET` returns `401` | Wrong/expired token/realm/credential | Check secret, auth scheme, realm |
+| `GET` returns `403` | Missing search/read privilege | Check role and repository scope |
+| `POST` create returns `409` | Repository name exists | `GET` and compare config |
+| `POST` times out, repo already exists | Response lost after server commit | Do not re-`POST`; `GET` to verify |
+| Upload times out, asset exists | Server received bytes | Compare checksum and mark `verified` |
+| Upload times out, asset absent | Request incomplete or still processing | Wait bounded interval, recheck, then retry |
+| `400` on quoted query | Bad URL encoding | Use RFC 3986 percent-encoding or omit quotes |
+| `404` on search query | Malformed URL, wrong endpoint/version, or missing resource | Cross-check OpenAPI, URL encoding, query semantics |
+| Search misses data | Pagination stopped early or unsupported wildcard | Follow `continuationToken` and test SQL search |
+| `429` | Too many requests | Honor `Retry-After`, reduce concurrency |
+| `502`/`504` | Proxy/Nexus/upstream timeout | Correlate reverse proxy and Nexus logs |
+| Duplicate task runs | Retried `POST` start after timeout | Find existing task before restarting |
+| Second delete returns `404` | Resource already deleted | `GET`/list to confirm desired state |
+| Pipeline fails despite upload success | Missing verification step | Add search/download/checksum verification |
+| Secret appears in logs | Debug/verbose flags or env dump | Redact, rotate secret, audit access |
 
-## 14. Quy trình triển khai một automation workflow
+## 14. Step-by-Step Automation Workflow Implementation
 
-1. **Discover:** lấy OpenAPI, version, endpoint và privilege.
-2. **Define desired state:** repository/artifact identity và config mong muốn.
-3. **Plan:** tạo operation key, timeout tổng, retry policy và checkpoint.
-4. **Preflight:** xác minh auth, repository và artifact đã tồn tại chưa.
-5. **Execute:** gửi request với timeout phù hợp.
-6. **Classify:** đọc HTTP status và response; quyết định retry hay dừng.
-7. **Verify:** GET/search/list và checksum sau write.
-8. **Persist:** lưu operation state, task ID, digest và pipeline run.
-9. **Resume safely:** khi job restart, đọc lại trạng thái trước khi thực thi.
-10. **Review:** log, rate, error count và credential exposure.
+1. **Discover:** fetch OpenAPI, version, endpoints, and privileges.
+2. **Define desired state:** target repository/artifact identity and config.
+3. **Plan:** construct operation key, overall timeout, retry policy, and checkpoint.
+4. **Preflight:** verify auth, repository, and whether the artifact already exists.
+5. **Execute:** send request with appropriate timeouts.
+6. **Classify:** inspect HTTP status and response; decide to retry or halt.
+7. **Verify:** `GET`/search/list and checksum after writes.
+8. **Persist:** save operation state, task ID, digest, and pipeline run.
+9. **Resume safely:** on job restart, read state before executing.
+10. **Review:** inspect logs, rates, error counts, and credential exposure.
 
-Không đưa thao tác create/upload/delete vào một script monolithic mà không có checkpoint. Chia bước để mỗi trạng thái có thể quan sát và phục hồi.
+Never bundle create/upload/delete operations into a monolithic script without checkpoints. Break operations into steps so every state is observable and recoverable.
 
-## 15. Bài thực hành: thiết kế retry và idempotency
+## 15. Lab: Designing Retries and Idempotency
 
-### Bài A — GET repository list
+### Exercise A — `GET` Repository List
 
-1. Gọi GET repositories.
-2. Mô phỏng timeout và 503.
-3. Cấu hình retry 5 lần, exponential backoff và jitter.
-4. Xác nhận 401/403 không bị retry.
-5. Ghi số attempt và elapsed time.
+1. Call `GET` repositories.
+2. Simulate timeouts and `503`.
+3. Configure 5 retries with exponential backoff and jitter.
+4. Confirm `401`/`403` are not retried.
+5. Record attempt counts and elapsed times.
 
-### Bài B — Pagination assets
+### Exercise B — Asset Pagination
 
-1. Gọi Assets API cho hosted repository có nhiều asset.
-2. Theo continuationToken đến null.
-3. Lưu toàn bộ asset ID/path.
-4. Đếm số item duy nhất và so sánh với Search/Browse.
-5. Resume từ checkpoint token trong lab.
+1. Call the Assets API for a hosted repository with many assets.
+2. Follow `continuationToken` until `null`.
+3. Save all asset IDs/paths.
+4. Count unique items and compare against Search/Browse.
+5. Resume from a checkpoint token in lab.
 
-### Bài C — POST create repository bị timeout
+### Exercise C — `POST` Create Repository Timeout
 
-1. Gửi POST tạo repository lab.
-2. Mô phỏng client mất response sau request.
-3. GET repository theo tên/list.
-4. Nếu tồn tại và config khớp, đánh dấu verified.
-5. Nếu chưa tồn tại, retry.
-6. Nếu config khác, dừng và ghi review record.
+1. Send `POST` to create a lab repository.
+2. Simulate the client losing the response after the request.
+3. `GET` the repository by name/list.
+4. If present with matching config, mark `verified`.
+5. If absent, retry.
+6. If config differs, halt and log a review record.
 
-### Bài D — Upload artifact và verify-after-write
+### Exercise D — Artifact Upload and Verify-After-Write
 
-1. Tạo file test và SHA-256 local.
-2. Upload qua Components API hoặc Raw PUT theo format.
-3. Mô phỏng timeout sau request.
-4. Search asset/component.
-5. Download file và tính lại hash.
-6. Chỉ upload lại nếu asset không tồn tại hoặc được xác minh chưa hoàn tất.
-7. Nếu path tồn tại nhưng hash khác, dừng.
+1. Create a test file and compute local SHA-256.
+2. Upload via Components API or Raw `PUT` per format.
+3. Simulate a timeout after the request.
+4. Search for the asset/component.
+5. Download the file and recompute its hash.
+6. Re-upload only if the asset is absent or verified incomplete.
+7. If the path exists with a different hash, halt.
 
-### Bài E — Task bất đồng bộ
+### Exercise E — Asynchronous Tasks
 
-1. Khởi chạy task lab.
-2. Lưu task ID.
-3. Poll state bằng GET và backoff.
-4. Mô phỏng mất response của lệnh start.
-5. Tìm task hiện hữu trước khi gửi lệnh start lại.
-6. Ghi final state và thời gian thực thi.
+1. Launch a lab task.
+2. Persist the task ID.
+3. Poll state via `GET` with backoff.
+4. Simulate losing the start command response.
+5. Look up existing tasks before resending start.
+6. Record final state and execution duration.
 
-### Tiêu chí PASS
+### PASS Criteria
 
-| Tiêu chí | PASS khi... |
+| Criterion | PASS When... |
 |---|---|
-| API contract | Dùng OpenAPI đúng instance/version |
-| Auth | Dùng service account và quyền tối thiểu |
-| Retry | Chỉ retry transient và có giới hạn |
-| Idempotency | POST/upload/task không chạy trùng khi kết quả chưa rõ |
-| Pagination | Đọc hết continuationToken tới null |
-| Upload | Có checksum/metadata verification |
-| Task | Poll task ID, không start lại mù |
-| Logging | Có operation key, attempt, status và digest |
-| Secret | Không xuất hiện trong log |
-| Resume | Job restart đọc state và tiếp tục an toàn |
+| API contract | Uses exact instance/version OpenAPI |
+| Auth | Uses service account with least privilege |
+| Retry | Retries transient errors only, with bounds |
+| Idempotency | `POST`/upload/task never duplicates when outcome is ambiguous |
+| Pagination | Reads all `continuationToken` pages to `null` |
+| Upload | Includes checksum/metadata verification |
+| Task | Polls task ID, never blindly restarts |
+| Logging | Includes operation key, attempt, status, and digest |
+| Secrets | Never appear in logs |
+| Resume | Job restarts read state and continue safely |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **Nexus có idempotency key chung cho mọi REST endpoint không?** Không; caller cần thiết kế kiểm tra trạng thái và operation key.
-2. **GET có nên retry khi timeout không?** Có, với giới hạn và backoff.
-3. **POST create repository timeout thì làm gì?** GET kiểm tra tên và config trước khi POST lại.
-4. **Upload timeout nhưng asset đã tồn tại thì sao?** So metadata/hash rồi đánh dấu verified, không upload lại mù.
-5. **HTTP 429 cần xử lý thế nào?** Tôn trọng Retry-After, giảm concurrency và backoff.
-6. **HTTP 409 có nghĩa thao tác đã thành công không?** Không; đọc lại resource và so desired state.
-7. **HTTP 202 nên xử lý thế nào?** Poll task/resource state thay vì gửi lại lệnh start.
-8. **Pagination kết thúc khi nào?** continuationToken trả null.
-9. **Có nên giả định page size cố định?** Không; theo response/token và contract API.
-10. **Wildcard search cũ có thể hỏng sau upgrade không?** Có; Search đổi sang SQL ở 3.88.0 và một số wildcard không còn hỗ trợ.
-11. **Nexus 3.81.0 thay đổi gì liên quan URL?** Jetty 12 parsing nghiêm ngặt hơn, request malformed có thể trả 404.
-12. **Upload component cần quyền gì?** nx-component-upload và repository edit phù hợp; browse/read để xem kết quả.
-13. **Vì sao phải verify-after-write?** Response có thể mất dù server đã commit, hoặc artifact không đúng expected state.
-14. **Vì sao tránh retry ở nhiều layer?** Retry nhân lên tạo tải lớn và thao tác lặp ngoài dự kiến.
-15. **Khi nào dừng và điều tra?** State không xác định, identity có digest/config khác hoặc retry vượt deadline.
+1. **Does Nexus provide a universal idempotency key for all REST endpoints?** No; callers must design state checks and operation keys.
+2. **Should `GET` retry on timeout?** Yes, with bounds and backoff.
+3. **What do you do if `POST` create repository times out?** `GET` to check name and config before `POST`ing again.
+4. **What if upload times out, yet the asset already exists?** Compare metadata/hash and mark `verified`, rather than blindly re-uploading.
+5. **How should HTTP `429` be handled?** Honor `Retry-After`, reduce concurrency, and back off.
+6. **Does HTTP `409` mean the operation succeeded?** No; re-read the resource and compare against desired state.
+7. **How should HTTP `202` be handled?** Poll task/resource state instead of resending the start command.
+8. **When does pagination end?** When `continuationToken` returns `null`.
+9. **Should you assume a fixed page size?** No; follow responses/tokens and the API contract.
+10. **Can old wildcard searches break after an upgrade?** Yes; Search moved to SQL in 3.88.0 and certain wildcards are no longer supported.
+11. **What did Nexus 3.81.0 change regarding URLs?** Jetty 12 enforces stricter parsing; malformed requests may return `404`.
+12. **What privileges are needed to upload components?** `nx-component-upload` and appropriate repository edit; browse/read to verify results.
+13. **Why is verify-after-write necessary?** Responses can drop even after server commit, or artifacts may not match expected state.
+14. **Why avoid retrying across multiple layers?** Retries multiply, causing heavy load and unexpected duplicate operations.
+15. **When should you stop and investigate?** Indeterminate state, matching identity with different digest/config, or retries exceeding deadline.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): OpenAPI, endpoint và schema theo version.
-- [Automation](https://help.sonatype.com/en/automation.html): REST API, OpenAPI tại instance, URL parsing và API UI.
-- [Pagination](https://help.sonatype.com/en/pagination.html): continuationToken và page traversal.
-- [Components API](https://help.sonatype.com/en/components-api.html): list, get, delete và upload component.
-- [Assets API](https://help.sonatype.com/en/assets-api.html): list/get asset, checksum và pagination.
-- [Search API](https://help.sonatype.com/en/search-api.html): search component/asset, pagination và thay đổi SQL search ở 3.88.0.
-- [Repositories API](https://help.sonatype.com/en/repositories-api.html): create/update/get repository theo format/type.
-- [Tasks API](https://help.sonatype.com/en/tasks-api.html): list và theo dõi task.
-- [Uploading Components](https://help.sonatype.com/en/uploading-components.html): privilege và hosted repository upload.
+- [Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): OpenAPI, endpoints, and schemas by version.
+- [Automation](https://help.sonatype.com/en/automation.html): REST API, per-instance OpenAPI, URL parsing, and API UI.
+- [Pagination](https://help.sonatype.com/en/pagination.html): `continuationToken` and page traversal.
+- [Components API](https://help.sonatype.com/en/components-api.html): listing, getting, deleting, and uploading components.
+- [Assets API](https://help.sonatype.com/en/assets-api.html): listing/getting assets, checksums, and pagination.
+- [Search API](https://help.sonatype.com/en/search-api.html): searching components/assets, pagination, and SQL search changes in 3.88.0.
+- [Repositories API](https://help.sonatype.com/en/repositories-api.html): creating/updating/getting repositories by format/type.
+- [Tasks API](https://help.sonatype.com/en/tasks-api.html): listing and tracking tasks.
+- [Uploading Components](https://help.sonatype.com/en/uploading-components.html): privileges and hosted repository uploads.
 
-*Endpoint, request fields, authentication và behavior có thể khác theo Nexus version/edition. Script là ví dụ cần điều chỉnh cho shell/client thực tế; xác minh OpenAPI trên đúng instance, dùng repository lab và kiểm thử timeout sau khi server đã xử lý trước khi đưa retry logic vào production.*
+*Endpoints, request fields, authentication, and behavior may differ by Nexus version/edition. Scripts are examples requiring adjustment for your actual shell/client; verify OpenAPI on the exact instance, use lab repositories, and test post-server-commit timeouts before putting retry logic into production.*

@@ -1,107 +1,107 @@
-# HMAC, băm và mục đích sử dụng khác nhau trong Vault Transit
+# HMAC, Hashing, and Distinct Use Cases in Vault Transit
 
-Trong chương **Mã hóa Transit**, chúng ta đã tiếp cận HashiCorp Vault như một dịch vụ mật mã mà ứng dụng Java có thể gọi thông qua Spring Vault. Transit không chỉ mã hóa và giải mã: nó còn **tính hàm băm (hash)**, **tạo mã xác thực thông điệp HMAC** và **xác minh HMAC**. Ba thao tác này thường xuất hiện cạnh nhau nhưng giải quyết những bài toán bảo mật khác nhau.
+In the **Transit Encryption** chapter, we approached HashiCorp Vault as a cryptographic service that Java applications can call through Spring Vault. Transit does more than encrypt and decrypt: it also **computes cryptographic hashes**, **generates HMAC message authentication codes**, and **verifies HMACs**. These three operations often appear side by side, yet they solve different security problems.
 
-Ví dụ, dịch vụ thanh toán nhận một thông điệp “đơn hàng 123 đã thanh toán 500.000 đồng”. Nếu chỉ cần tạo dấu vân tay để phát hiện thay đổi khi so sánh với một giá trị tin cậy, SHA-256 có thể phù hợp. Nếu cần xác nhận thông điệp do một thành phần được cấp quyền tạo mã xác thực gửi đến, nên dùng HMAC. Nếu cần che nội dung đơn hàng khỏi người đọc trái phép, phải **mã hóa**, bởi cả hash lẫn HMAC đều không che giấu dữ liệu gốc.
+For example, a payment service receives a message "order 123 paid 500,000 VND". If you only need a fingerprint to detect changes when compared against a trusted value, SHA-256 can work. If you need to verify the message came from a component authorized to generate authentication tags, use HMAC. If you need to hide the order contents from unauthorized readers, you must **encrypt**, because neither a hash nor an HMAC conceals the original data.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hash, HMAC, mã hóa và chữ ký số theo mục tiêu bảo mật.
-- Gọi đúng API `transit/hash`, `transit/hmac` và `transit/verify`.
-- Tạo HMAC bằng `VaultTemplate`/`VaultOperations` trong ứng dụng Spring; xác minh dữ liệu bằng Vault.
-- Thiết kế dữ liệu đầu vào, phân quyền và kiểm thử để tránh các lỗi thường gặp như phát lại yêu cầu hoặc nhầm hash với xác thực.
+- Distinguish hashing, HMAC, encryption, and digital signatures by security goal.
+- Properly call `transit/hash`, `transit/hmac`, and `transit/verify`.
+- Generate HMACs using `VaultTemplate`/`VaultOperations` in a Spring application and verify data via Vault.
+- Design inputs, authorization, and tests to avoid common mistakes such as request replay or mistaking hashes for authentication.
 
-## 1. Hash và HMAC hoạt động như thế nào?
+## 1. How Do Hashing and HMAC Work?
 
-### Hàm băm mật mã (cryptographic hash)
+### Cryptographic Hash Functions
 
-Hàm băm nhận một chuỗi byte có độ dài bất kỳ và tạo một giá trị có độ dài cố định. Ví dụ, SHA-256 tạo đầu ra 256 bit, tức 32 byte. Ký hiệu:
+A hash function takes an arbitrary-length byte sequence and produces a fixed-length value. For instance, SHA-256 outputs 256 bits, or 32 bytes. Notation:
 
 \[
 h = \operatorname{SHA256}(m)
 \]
 
-Trong đó `m` là dữ liệu đầu vào, `h` là digest. Với cùng thuật toán và **cùng dãy byte**, kết quả luôn giống nhau. Chỉ một thay đổi nhỏ trong dữ liệu cũng thường làm digest thay đổi rất nhiều.
+Where `m` is the input data and `h` is the digest. Given the same algorithm and **exact same byte sequence**, the output is always identical. Even a tiny change in the data typically changes the digest dramatically.
 
-Hàm băm mật mã tốt hướng đến các thuộc tính khó đảo ngược đầu vào, khó tìm đầu vào khác trùng digest và khó tìm hai đầu vào bất kỳ trùng nhau. Tuy vậy, **không thể chứng minh danh tính người tạo dữ liệu chỉ từ hash**: bất kỳ ai biết dữ liệu đều có thể tính lại SHA-256, kể cả kẻ tấn công vừa sửa nội dung.
+A good cryptographic hash aims for properties making it infeasible to invert the input, find another input producing a target digest, or find any two colliding inputs. Nevertheless, **you cannot prove the creator's identity from a hash alone**: anyone who knows the data can recompute SHA-256, including an attacker who just modified the content.
 
-Ví dụ, SHA-256 của chuỗi UTF-8 `hello` là:
+For example, the SHA-256 of the UTF-8 string `hello` is:
 
 ~~~text
 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
 ~~~
 
-Nếu tải một tệp cùng checksum từ một nguồn **được xác thực độc lập**, có thể dùng hash để phát hiện tệp đã thay đổi trong quá trình truyền. Nếu kẻ tấn công thay được cả tệp lẫn checksum, cơ chế đó không bảo đảm tính xác thực.
+If you download a file together with a checksum from an **independently authenticated** source, a hash can detect tampering during transit. If an attacker can modify both the file and the checksum, that mechanism provides no authenticity guarantee.
 
 ### HMAC (Hash-based Message Authentication Code)
 
-HMAC kết hợp một **khóa bí mật** với hàm băm mật mã. Với HMAC-SHA256, chỉ các thành phần có quyền sử dụng khóa tương ứng mới tạo được mã xác thực hợp lệ:
+HMAC combines a **secret key** with a cryptographic hash function. With HMAC-SHA256, only parties permitted to use the corresponding key can produce a valid authentication tag:
 
 \[
 t = \operatorname{HMAC}_{K,\mathrm{SHA256}}(m)
 \]
 
-Ở đây `K` là khóa bí mật, `m` là thông điệp và `t` là mã HMAC. Người xác minh có thể kiểm tra thông điệp và mã HMAC có khớp với khóa đó hay không.
+Here `K` is the secret key, `m` is the message, and `t` is the HMAC tag. A verifier can check whether the message and HMAC tag match that key.
 
-HMAC cung cấp **tính toàn vẹn có xác thực**: nếu khóa được bảo vệ và phân quyền đúng, dữ liệu bị thay đổi sẽ không vượt qua bước xác minh. HMAC vẫn **không mã hóa** thông điệp; người nhận vẫn nhìn thấy dữ liệu nếu thông điệp được truyền ở dạng rõ. HMAC cũng không cung cấp tính không thể chối bỏ như chữ ký số bất đối xứng, vì nhiều bên có thể cùng dùng một khóa bí mật.
+HMAC provides **authenticated integrity**: as long as the key is protected and properly scoped, modified data will fail verification. HMAC still **does not encrypt** the message; recipients still see the data if the message is sent in the clear. HMAC also does not provide non-repudiation like asymmetric digital signatures, because multiple parties can share the same secret key.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Cơ chế | Cần khóa bí mật? | Kết quả | Mục đích phù hợp | Điều không bảo đảm |
+| Mechanism | Requires Secret Key? | Output | Suitable Purpose | What It Does Not Guarantee |
 | --- | --- | --- | --- | --- |
-| SHA-256 / SHA-3 | Không | Digest cố định | Dấu vân tay tệp, đối chiếu dữ liệu với digest tin cậy, phát hiện trùng nội dung | Danh tính người gửi, chống sửa đổi khi cả digest cũng có thể bị thay |
-| HMAC-SHA256 | Có | Mã xác thực có khóa | Xác thực webhook, lệnh giữa dịch vụ, giá trị lưu trữ cần kiểm tra toàn vẹn có xác thực | Bí mật nội dung, chống phát lại nếu không thêm timestamp/nonce |
-| Mã hóa Transit | Có | Ciphertext có thể giải mã bởi bên được cấp quyền | Giữ bí mật thông tin trước nơi lưu trữ hoặc truyền dẫn không tin cậy | Tự động xác thực danh tính người gửi hay ngăn replay ở tầng nghiệp vụ |
-| Chữ ký số | Có cặp khóa riêng/công khai | Chữ ký có thể kiểm tra bằng khóa công khai | Xác thực bên ký với nhiều bên kiểm tra độc lập | Bí mật nội dung |
+| SHA-256 / SHA-3 | No | Fixed-size digest | File fingerprints, comparing data against a trusted digest, duplicate detection | Sender identity, tamper resistance when the digest itself can also be replaced |
+| HMAC-SHA256 | Yes | Keyed authentication tag | Authenticating webhooks, inter-service commands, stored values needing authenticated integrity checks | Content confidentiality, replay protection without timestamp/nonce |
+| Transit Encryption | Yes | Ciphertext decryptable by authorized parties | Keeping information confidential from untrusted storage or transport | Automatic sender authentication or business-layer replay prevention |
+| Digital Signatures | Yes, private/public key pair | Signature verifiable with public key | Authenticating a signer across multiple independent verifiers | Content confidentiality |
 
-**Quy tắc chọn:** Cần bảo mật nội dung thì mã hóa; cần dấu vân tay không dựa vào khóa thì hash; cần chứng minh dữ liệu được xử lý bởi bên có quyền dùng khóa chung thì HMAC; cần người kiểm tra độc lập với khóa công khai thì cân nhắc chữ ký số.
+**Selection rule:** Need content confidentiality → encrypt; need a keyless fingerprint → hash; need proof data was processed by a party authorized for a shared key → HMAC; need independent verifiers using a public key → consider digital signatures.
 
-## 2. Vault Transit thực hiện hash và HMAC
+## 2. How Vault Transit Performs Hashing and HMAC
 
-Giả sử Transit được mount ở đường dẫn `transit/`. Các endpoint chính:
+Assume Transit is mounted at `transit/`. Key endpoints:
 
-| API Vault | Đầu vào nổi bật | Đầu ra nổi bật | Có cần Transit key theo tên? |
+| Vault API | Notable Input | Notable Output | Requires Named Transit Key? |
 | --- | --- | --- | --- |
-| `POST /v1/transit/hash/sha2-256` | `input` là Base64 của dữ liệu; có thể đặt `format=hex` | `data.sum` | Không |
-| `POST /v1/transit/hmac/orders-mac/sha2-256` | `input` là Base64 của dữ liệu | `data.hmac`, ví dụ dạng `vault:v1:...` | Có |
-| `POST /v1/transit/verify/orders-mac/sha2-256` | `input` và mã `hmac` đã nhận | `data.valid` là `true` hoặc `false` | Có |
+| `POST /v1/transit/hash/sha2-256` | `input` is Base64 of data; can set `format=hex` | `data.sum` | No |
+| `POST /v1/transit/hmac/orders-mac/sha2-256` | `input` is Base64 of data | `data.hmac`, e.g., `vault:v1:...` | Yes |
+| `POST /v1/transit/verify/orders-mac/sha2-256` | `input` and received `hmac` tag | `data.valid` as `true` or `false` | Yes |
 
-**Base64 chỉ là cách biểu diễn byte khi gửi JSON**, không phải mã hóa bảo mật. Chẳng hạn, chuỗi UTF-8 `hello` có Base64 là `aGVsbG8=`. Phải dùng cùng byte đầu vào khi tạo và xác minh HMAC: khoảng trắng, ký tự xuống dòng, cách viết hoa và mã hóa ký tự đều ảnh hưởng kết quả.
+**Base64 is merely a byte representation for JSON transport**, not security encryption. For instance, the UTF-8 string `hello` has Base64 `aGVsbG8=`. You must use identical input bytes when creating and verifying an HMAC: whitespace, newlines, casing, and character encoding all affect the output.
 
-Transit hash hỗ trợ nhóm SHA-2 và SHA-3; khi không chỉ định, thuật toán mặc định thường là `sha2-256`. Định dạng đầu ra hash mặc định là `hex`, có thể chọn `base64`. HMAC cũng mặc định sử dụng `sha2-256`; mã HMAC trả về chứa thông tin **phiên bản khóa**, do đó nên lưu nguyên chuỗi mà Vault cung cấp.
+Transit hash supports the SHA-2 and SHA-3 families; when unspecified, the default algorithm is usually `sha2-256`. The default hash output format is `hex`, with `base64` as an option. HMAC also defaults to `sha2-256`; the returned HMAC carries **key version** metadata, so store the exact string Vault provides.
 
-Transit có kiểu khóa `hmac` dành riêng cho HMAC. Các kiểu Transit key khác cũng có thể dùng HMAC vì Vault quản lý vật liệu khóa HMAC riêng cho từng phiên bản Transit key. Khóa bí mật dùng cho HMAC được giữ ở phía Vault; ứng dụng Java gửi dữ liệu đến Vault và nhận mã xác thực, không cần tải khóa thô về.
+Transit offers a dedicated `hmac` key type for HMACs. Other Transit key types can also compute HMACs because Vault manages separate HMAC key material per Transit key version. The secret key used for HMAC stays inside Vault; the Java application sends data to Vault and receives the authentication tag without ever downloading the raw key.
 
-### Thử nhanh với Vault CLI
+### Quick Test with Vault CLI
 
-Các lệnh tạo mount và khóa bên dưới dành cho **người quản trị/môi trường thử nghiệm**; ứng dụng production chỉ cần quyền sử dụng những endpoint được cấp.
+The mount and key creation commands below are for **administrators/test environments**; production applications only need permissions to use the granted endpoints.
 
 ~~~bash
-# Chỉ chạy một lần nếu mount transit chưa tồn tại.
+# Run once if the transit mount does not exist yet.
 vault secrets enable transit
 
-# Khởi tạo khóa HMAC; không cần cấp quyền tạo khóa cho ứng dụng.
+# Initialize an HMAC key; do not grant key-creation permission to applications.
 vault write transit/keys/orders-mac type=hmac
 
-# "hello" (không kèm ký tự xuống dòng) -> aGVsbG8=
+# "hello" (without trailing newline) -> aGVsbG8=
 vault write transit/hash/sha2-256 input=aGVsbG8= format=hex
 
-# Nhận data.hmac, ví dụ vault:v1:<chuỗi do Vault tạo>
+# Receive data.hmac, e.g. vault:v1:<string-generated-by-Vault>
 vault write transit/hmac/orders-mac/sha2-256 input=aGVsbG8=
 
-# Thay <HMAC_VUA_NHAN> bằng toàn bộ chuỗi data.hmac thực tế.
+# Replace <RECEIVED_HMAC> with the full actual data.hmac string.
 vault write transit/verify/orders-mac/sha2-256 \
   input=aGVsbG8= \
-  hmac='<HMAC_VUA_NHAN>'
+  hmac='<RECEIVED_HMAC>'
 ~~~
 
-Lệnh hash ở trên phải cho `data.sum` bằng digest SHA-256 của `hello` đã nêu ở mục 1. Với HMAC đúng và dữ liệu đúng, `data.valid=true`; nếu giữ nguyên HMAC nhưng thay dữ liệu đầu vào, kết quả sẽ là `false`. Không lấy một giá trị HMAC mẫu bất kỳ để so sánh: kết quả phụ thuộc vào khóa thực đang được Vault quản lý.
+The hash command above should output `data.sum` equal to the SHA-256 digest of `hello` shown in section 1. With a matching HMAC and data, `data.valid=true`; keeping the same HMAC while changing the input yields `false`. Never compare against a static sample HMAC: output depends on the actual key managed by Vault.
 
-## 3. Tích hợp Spring Vault trong Java
+## 3. Spring Vault Integration in Java
 
-Trong Spring Vault, `VaultTemplate` triển khai `VaultOperations`. Ta có thể gọi API mức cao qua `opsForTransit().getHmac(...)` và dùng `write(...)` để truy cập các endpoint verify/hash. Cách này phù hợp với ứng dụng đã cấu hình Vault endpoint, TLS và xác thực workload (ví dụ Kubernetes auth hoặc AppRole) để có bean `VaultOperations` hoạt động.
+In Spring Vault, `VaultTemplate` implements `VaultOperations`. We can invoke high-level APIs via `opsForTransit().getHmac(...)` and use `write(...)` to access verify/hash endpoints. This suits applications already configured with a Vault endpoint, TLS, and workload authentication (e.g., Kubernetes auth or AppRole) providing a working `VaultOperations` bean.
 
-Ví dụ sau dùng một khóa cố định `orders-mac`, dữ liệu đầu vào là **byte[]** để tránh phụ thuộc bảng mã mặc định của máy. Việc tạo khóa và cấp policy thực hiện trước bước triển khai ứng dụng.
+The following example uses a fixed `orders-mac` key and **`byte[]`** inputs to avoid depending on the JVM's default charset. Key creation and policy provisioning occur prior to application deployment.
 
 ~~~java
 import java.util.Base64;
@@ -123,7 +123,7 @@ public class TransitIntegrityService {
         this.vault = vault;
     }
 
-    // Sinh HMAC-SHA256 bằng API cấp cao của Spring Vault.
+    // Generate HMAC-SHA256 using Spring Vault's high-level API.
     public String createHmac(byte[] message) {
         Objects.requireNonNull(message, "message");
         return vault.opsForTransit()
@@ -131,7 +131,7 @@ public class TransitIntegrityService {
                 .getHmac();
     }
 
-    // Gửi HMAC cho Vault xác minh; không tự tái tạo/so sánh chuỗi.
+    // Send HMAC to Vault for verification; never recompute/compare strings manually.
     public boolean verifyHmac(byte[] message, String hmac) {
         Objects.requireNonNull(message, "message");
         Objects.requireNonNull(hmac, "hmac");
@@ -142,12 +142,12 @@ public class TransitIntegrityService {
 
         Object valid = data(response).get("valid");
         if (!(valid instanceof Boolean)) {
-            throw new IllegalStateException("Vault thiếu data.valid");
+            throw new IllegalStateException("Vault response missing data.valid");
         }
         return Boolean.TRUE.equals(valid);
     }
 
-    // Hash SHA-256 không dùng khóa, trả về chuỗi hex.
+    // Keyless SHA-256 hash returning a hex string.
     public String sha256Hex(byte[] message) {
         Objects.requireNonNull(message, "message");
 
@@ -157,7 +157,7 @@ public class TransitIntegrityService {
 
         Object sum = data(response).get("sum");
         if (!(sum instanceof String)) {
-            throw new IllegalStateException("Vault thiếu data.sum");
+            throw new IllegalStateException("Vault response missing data.sum");
         }
         return (String) sum;
     }
@@ -168,14 +168,14 @@ public class TransitIntegrityService {
 
     private static Map<String, Object> data(VaultResponse response) {
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Vault không trả về data");
+            throw new IllegalStateException("Vault returned no data");
         }
         return response.getData();
     }
 }
 ~~~
 
-Cách gọi từ service khác:
+Calling from another service:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -188,13 +188,13 @@ boolean accepted = transitIntegrityService.verifyHmac(payload, mac);
 String digest = transitIntegrityService.sha256Hex(payload);
 ~~~
 
-Ở đây `accepted` phải là `true` nếu Vault còn giữ phiên bản khóa tạo ra `mac` và policy cho phép xác minh. Khi thay một byte trong `payload`, xác minh phải trả về `false`. Ngược lại, lỗi mạng, token hết hạn hoặc thiếu quyền gọi Vault **không phải** là “chữ ký không hợp lệ”: Spring Vault có thể ném ngoại lệ và ứng dụng cần xử lý đường lỗi riêng.
+Here `accepted` must be `true` if Vault still retains the key version that produced `mac` and policy allows verification. Changing one byte in `payload` must return `false`. Conversely, network errors, expired tokens, or missing Vault permissions are **not** "invalid signature": Spring Vault may throw exceptions and the application must handle that error path separately.
 
-Nếu Transit được mount ở tên khác, chẳng hạn `crypto/`, có thể dùng `vault.opsForTransit("crypto")` cho HMAC và đổi đường dẫn `write(...)` tương ứng. Với thuật toán HMAC khác SHA-256, phải bảo đảm endpoint verify sử dụng cùng thuật toán đã dùng lúc tạo.
+If Transit is mounted under another name, such as `crypto/`, use `vault.opsForTransit("crypto")` for HMAC and update the `write(...)` paths accordingly. For HMAC algorithms other than SHA-256, ensure the verify endpoint uses the exact algorithm used during creation.
 
-### Có cần gọi Vault để tính SHA-256 không?
+### Do You Need to Call Vault to Compute SHA-256?
 
-Không bắt buộc. SHA-256 là phép toán công khai, Java có sẵn `MessageDigest`:
+Not necessarily. SHA-256 is a public operation, and Java provides `MessageDigest`:
 
 ~~~java
 import java.security.MessageDigest;
@@ -202,16 +202,16 @@ import java.security.MessageDigest;
 byte[] digest = MessageDigest.getInstance("SHA-256").digest(payload);
 ~~~
 
-Chọn `transit/hash` khi muốn chuẩn hóa luồng thao tác qua Vault hoặc có yêu cầu vận hành cụ thể; chọn `MessageDigest` cục bộ nếu chỉ cần digest chuẩn, không cần chuyến gọi mạng. **HMAC với khóa do Vault quản lý có giá trị bảo mật khác**, vì ứng dụng không phải giữ khóa HMAC trong cấu hình hay bộ nhớ của chính mình.
+Choose `transit/hash` when you want to standardize operations through Vault or have specific operational requirements; choose local `MessageDigest` if you simply need a standard digest without a network round trip. **Vault-managed keyed HMACs carry different security value**, because the application never holds the HMAC key in its own config or memory.
 
-## 4. Ví dụ nghiệp vụ: xác thực thông điệp thanh toán
+## 4. Business Example: Authenticating Payment Messages
 
-Giả sử service A gửi kết quả thanh toán cho service B. Một thiết kế tối thiểu:
+Suppose service A sends payment results to service B. A minimal design:
 
-1. A xây dựng thông điệp theo quy tắc byte thống nhất, gồm phiên bản định dạng, mã đơn hàng, số tiền, timestamp và nonce.
-2. A nhờ Transit tạo HMAC từ chính chuỗi byte đó, rồi gửi thông điệp và HMAC đến B qua HTTPS.
-3. B kiểm tra timestamp còn trong khoảng chấp nhận, nonce chưa được sử dụng và định dạng hợp lệ.
-4. B gọi `transit/verify` với **chính các byte thông điệp đã nhận** và HMAC; chỉ xử lý giao dịch nếu `valid=true`.
+1. A constructs the message following a canonical byte rule, including format version, order ID, amount, timestamp, and nonce.
+2. A asks Transit to generate an HMAC over those exact bytes, then sends the message and HMAC to B over HTTPS.
+3. B checks that the timestamp is within an acceptable window, the nonce has not been used yet, and the format is valid.
+4. B calls `transit/verify` with the **exact received message bytes** and HMAC; only process the transaction if `valid=true`.
 
 ~~~mermaid
 sequenceDiagram
@@ -220,14 +220,14 @@ sequenceDiagram
     participant B as Service B
     A->>V: HMAC(canonicalPayload)
     V-->>A: vault:vN:...
-    A->>B: payload + HMAC qua HTTPS
-    B->>B: Kiểm tra timestamp, nonce, định dạng
+    A->>B: payload + HMAC over HTTPS
+    B->>B: Validate timestamp, nonce, format
     B->>V: Verify(payload, HMAC)
     V-->>B: valid=true/false
-    B->>B: Chấp nhận hoặc từ chối
+    B->>B: Accept or reject
 ~~~
 
-Ví dụ chuỗi thông điệp được quy ước rõ ràng:
+Example of a clearly specified message format:
 
 ~~~text
 v1
@@ -238,13 +238,13 @@ timestamp=2026-11-25T12:30:00Z
 nonce=70fe15e7-9d4b-49cf-8500-9e6f30ae00c1
 ~~~
 
-Ở ví dụ này, trường `amountMinor` dùng đơn vị nhỏ nhất đã thống nhất trước, tránh cách biểu diễn số thực và dấu phân cách khác nhau. Ngày giờ dùng UTC dạng ISO-8601, khóa trường cố định thứ tự, dấu xuống dòng là LF và nội dung được mã hóa UTF-8. Nếu gửi JSON, cần một quy tắc canonicalization rõ ràng; cùng một đối tượng JSON có thể được biểu diễn bằng các byte khác nhau do thứ tự thuộc tính hoặc khoảng trắng.
+In this example, `amountMinor` uses an agreed smallest currency unit to avoid floating-point and separator inconsistencies. Timestamps use ISO-8601 UTC, field order is fixed, line endings are LF, and content is UTF-8 encoded. If sending JSON, define an explicit canonicalization rule; the same JSON object can serialize to different bytes due to property ordering or whitespace.
 
-**HMAC tự nó không chống phát lại (replay).** Kẻ tấn công có thể gửi lại một thông điệp và HMAC vẫn hợp lệ. Timestamp chỉ giới hạn khoảng thời gian tấn công; nonce duy nhất kèm nơi lưu trạng thái chống trùng mới giúp chặn yêu cầu lặp lại. Service B cũng phải kiểm tra quyền nghiệp vụ, trạng thái đơn hàng và bảo đảm thao tác xử lý idempotent.
+**HMAC alone does not prevent replay.** An attacker can resend a captured message and the HMAC remains valid. Timestamps only bound the replay window; a unique nonce backed by deduplication state is what blocks repeated requests. Service B must also verify business permissions, order state, and ensure idempotent processing.
 
-## 5. Quyền truy cập Vault theo nguyên tắc tối thiểu
+## 5. Least-Privilege Vault Access
 
-Đội vận hành tạo mount/khóa và cấp các policy khác nhau cho từng workload. Ví dụ policy HCL cho service **tạo** HMAC:
+Operations creates mounts/keys and assigns distinct policies per workload. Example HCL policy for a service **generating** HMACs:
 
 ~~~hcl
 path "transit/hmac/orders-mac/sha2-256" {
@@ -252,7 +252,7 @@ path "transit/hmac/orders-mac/sha2-256" {
 }
 ~~~
 
-Policy cho service **xác minh** HMAC:
+Policy for a service **verifying** HMACs:
 
 ~~~hcl
 path "transit/verify/orders-mac/sha2-256" {
@@ -260,7 +260,7 @@ path "transit/verify/orders-mac/sha2-256" {
 }
 ~~~
 
-Nếu một workload thực sự cần tính hash qua Vault, cấp thêm:
+If a workload genuinely needs to compute hashes via Vault, also grant:
 
 ~~~hcl
 path "transit/hash/sha2-256" {
@@ -268,60 +268,60 @@ path "transit/hash/sha2-256" {
 }
 ~~~
 
-Các API trên dùng HTTP `POST` và trong ACL của Vault thường cần capability `update`. Không cấp `transit/keys/*`, quyền xuất khóa, tạo khóa, xóa khóa hay xoay khóa cho service chỉ cần tạo/xác minh HMAC. Nếu một service dùng toàn bộ ba thao tác trong `TransitIntegrityService` thì token của chính service đó phải có đủ ba quyền; trong kiến trúc nhiều service, nên cấp policy riêng theo nhiệm vụ từng service.
+These APIs use HTTP `POST` and in Vault ACLs normally require the `update` capability. Never grant `transit/keys/*`, key export, creation, deletion, or rotation permissions to services that only generate/verify HMACs. If a single service performs all three operations in `TransitIntegrityService`, that service's token must carry all three permissions; in multi-service architectures, issue narrow policies tailored to each service's role.
 
-Spring Vault sử dụng token từ cơ chế xác thực workload và session manager được cấu hình. Không đặt token Vault trực tiếp vào mã nguồn, log hoặc request của người dùng. Đường truyền đến Vault cần TLS và danh tính Vault server phải được xác minh.
+Spring Vault obtains tokens via configured workload authentication and session managers. Never place Vault tokens directly in source code, logs, or user requests. Connections to Vault require TLS with server identity verification.
 
-### Vòng đời và phiên bản khóa HMAC
+### HMAC Key Lifecycle and Versioning
 
-- HMAC Vault thường có dạng `vault:v<key-version>:<digest>`. Giữ nguyên **toàn bộ chuỗi**, kể cả tiền tố phiên bản, khi lưu cùng bản ghi hoặc truyền đến bên xác minh.
-- Khi rotate Transit key, Vault sử dụng phiên bản mới cho yêu cầu HMAC mới. Việc xác minh dữ liệu cũ phụ thuộc vào phiên bản khóa tương ứng còn được giữ và chính sách phiên bản cho phép sử dụng.
-- Không tự cắt tiền tố `vault:vN:`, không âm thầm tạo lại HMAC cũ bằng khóa hiện hành rồi so sánh, và không thu hồi phiên bản cũ trước khi dữ liệu cần xác minh hết thời gian lưu trữ.
-- Cần quy trình quản trị riêng cho tạo/rotate/thu hồi khóa, giới hạn người và ứng dụng có quyền tạo HMAC, đồng thời giám sát lỗi xác thực, phân quyền và truy cập bất thường.
+- Vault HMACs normally have the format `vault:v<key-version>:<digest>`. Keep the **entire string**, including the version prefix, when storing alongside records or sending to verifiers.
+- When rotating a Transit key, Vault uses the new version for new HMAC requests. Verifying older data depends on retaining the corresponding key version and keeping it allowed by version policy.
+- Never strip the `vault:vN:` prefix, never silently recompute old HMACs under the current key to compare, and never retire old versions before verifiable data reaches its retention expiry.
+- Establish dedicated admin procedures for creating/rotating/retiring keys, restrict which users and apps may generate HMACs, and monitor authentication, authorization, and anomalous access errors.
 
-HMAC có tính xác định đối với cùng dữ liệu, thuật toán và phiên bản khóa. Vì vậy, lạm dụng HMAC làm chỉ mục cho dữ liệu có tập giá trị nhỏ có thể làm lộ quan hệ bằng nhau; người có quyền gọi endpoint HMAC còn có thể thử từng ứng viên để suy ra dữ liệu. Phải cân nhắc phân quyền, hạn mức và nhu cầu bảo vệ dữ liệu đầu vào.
+HMAC is deterministic for the same data, algorithm, and key version. Therefore, misusing HMAC as an index over low-cardinality domains can leak equality; anyone permitted to call the HMAC endpoint could also brute-force candidates to infer values. Weigh authorization, rate limits, and input-protection needs accordingly.
 
-## 6. Các lỗi thiết kế cần tránh
+## 6. Design Mistakes to Avoid
 
-| Nhầm lẫn | Hậu quả | Cách khắc phục |
+| Misconception | Consequence | Fix |
 | --- | --- | --- |
-| Dùng SHA-256 không khóa làm “chữ ký” cho webhook | Kẻ sửa dữ liệu tự tính lại digest hợp lệ | Dùng HMAC hoặc chữ ký số; quản lý khóa và danh tính bên gửi |
-| Dùng hash/HMAC để “mã hóa” số tài khoản | Dữ liệu gốc không có cơ chế giải mã; hash thường bị dò với dữ liệu dễ đoán | Dùng Transit encrypt/decrypt nếu cần giữ bí mật và khôi phục dữ liệu |
-| Dùng SHA-256 nhanh để lưu mật khẩu | Dễ bị thử đoán hàng loạt khi cơ sở dữ liệu lộ | Dùng thuật toán băm mật khẩu chuyên dụng như Argon2id, scrypt hoặc bcrypt với tham số phù hợp |
-| Xác minh HMAC bằng cách so chuỗi kết quả mới với chuỗi cũ | Sai khi rotate khóa; dễ mắc lỗi xử lý định dạng và so sánh nhạy cảm thời gian | Dùng `transit/verify` với nguyên HMAC đã nhận |
-| HMAC trên JSON chưa chuẩn hóa | Các biểu diễn cùng ý nghĩa tạo mã khác nhau | Chuẩn hóa byte đầu vào, bảng mã, thứ tự trường và cách biểu diễn số/ngày |
-| Chỉ dựa vào HMAC để chặn replay | Yêu cầu cũ hợp lệ vẫn có thể được gửi lại | Dùng timestamp, nonce, bộ nhớ chống trùng, kiểm tra trạng thái và idempotency |
-| Coi lỗi 403/timeout của Vault là `valid=false` | Che giấu lỗi phân quyền/hạ tầng và làm sai luồng xử lý | Phân biệt lỗi xác minh và lỗi hệ thống; fail closed, theo dõi metrics |
+| Using keyless SHA-256 as a webhook "signature" | Anyone tampering with data recomputes a valid digest | Use HMAC or digital signatures; manage keys and sender identity |
+| Using hash/HMAC to "encrypt" account numbers | Original data cannot be decrypted; hashes can be guessed on predictable inputs | Use Transit encrypt/decrypt when confidentiality and data recovery are needed |
+| Using fast SHA-256 to store passwords | Vulnerable to high-speed brute force if the database leaks | Use dedicated password hashing such as Argon2id, scrypt, or bcrypt with proper cost parameters |
+| Verifying HMAC by comparing a newly computed string against the old one | Breaks on key rotation; prone to format bugs and timing side channels | Use `transit/verify` with the exact received HMAC |
+| Computing HMAC over uncanonicalized JSON | Equivalent objects produce different tags | Canonicalize input bytes, encoding, field order, and number/date formatting |
+| Relying solely on HMAC to block replay | Valid old requests can still be replayed | Combine timestamps, nonces, replay cache, state checks, and idempotency |
+| Treating Vault 403/timeout as `valid=false` | Masks authorization/infra failures and corrupts control flow | Separate verification results from system errors; fail closed and track metrics |
 
-Khi nhận HTTP 400 từ Vault, kiểm tra Base64, tham số `hmac`, tên thuật toán và định dạng request. Với 403, kiểm tra policy và trạng thái token/workload auth; với 404, kiểm tra mount, key và đường dẫn. Lỗi timeout, 429 hoặc 5xx cần giám sát và áp dụng retry hữu hạn khi phù hợp, tránh làm nghẽn Vault. Không ghi nguyên payload nhạy cảm, token hoặc HMAC vào log ứng dụng.
+When receiving HTTP 400 from Vault, inspect Base64, the `hmac` parameter, algorithm name, and request format. On 403, inspect policies and token/workload auth state; on 404, inspect mount, key, and path. Timeouts, 429s, or 5xxs require monitoring and bounded retries where appropriate without overwhelming Vault. Never write sensitive payloads, tokens, or HMACs into application logs.
 
-## 7. Gợi ý kiểm thử tích hợp
+## 7. Integration Testing Suggestions
 
-Một bài thực hành có thể sử dụng Vault Dev hoặc một Vault test instance có mount Transit và khóa `orders-mac` được tạo trước. Không cần đưa khóa bí mật ra khỏi Vault.
+An exercise can use Vault Dev or a test Vault instance with Transit mounted and `orders-mac` pre-created. Secret keys never need to leave Vault.
 
-1. **Hash ổn định:** cùng byte `hello` gọi `transit/hash/sha2-256` hai lần phải nhận cùng digest; đối chiếu với SHA-256 do Java `MessageDigest` tính.
-2. **HMAC thành công:** gọi `createHmac(payload)`, sau đó `verifyHmac(payload, hmac)` phải cho `true`.
-3. **Dữ liệu thay đổi:** sửa một byte của `payload` và xác minh với HMAC cũ phải cho `false`.
-4. **HMAC bị sửa:** thay một ký tự trong mã HMAC hợp lệ; yêu cầu phải bị từ chối bằng `valid=false` hoặc báo request không hợp lệ tùy dạng dữ liệu sửa.
-5. **Thiếu quyền:** dùng token chỉ có quyền `transit/hash/sha2-256` để gọi `transit/hmac/orders-mac/sha2-256`; phải nhận lỗi phân quyền, không xử lý như xác minh thất bại bình thường.
-6. **Xoay khóa:** tạo HMAC trước và sau rotation; xác nhận phiên bản đầu ra thay đổi, rồi kiểm tra khả năng xác minh mã cũ theo chính sách lưu giữ phiên bản đã cấu hình.
-7. **Tình huống nghiệp vụ:** gửi lại một request có HMAC đúng nhưng nonce đã dùng; tầng nghiệp vụ phải chặn, dù Vault có thể trả `valid=true`.
+1. **Deterministic hash:** calling `transit/hash/sha2-256` twice with `hello` bytes must return the same digest; cross-check against Java `MessageDigest` SHA-256.
+2. **Valid HMAC:** calling `createHmac(payload)` then `verifyHmac(payload, hmac)` must return `true`.
+3. **Modified data:** flip one byte of `payload` and verify against the old HMAC—must return `false`.
+4. **Tampered HMAC:** alter one character in a valid HMAC; request must be rejected with `valid=false` or invalid-request error depending on corruption.
+5. **Missing permission:** use a token permitted only for `transit/hash/sha2-256` to call `transit/hmac/orders-mac/sha2-256`; must receive a permission error rather than treating it as a normal verification failure.
+6. **Key rotation:** generate HMACs before and after rotation; confirm output version changes, then verify old tags remain verifiable per configured version retention policy.
+7. **Business scenario:** replay a request with a valid HMAC but an already-used nonce; the business layer must block it even though Vault may return `valid=true`.
 
-Trong CI, nên khởi tạo mount và key qua bước setup có quyền quản trị riêng; workload của ứng dụng dùng token/policy hạn chế. Test cần bao phủ cả khả năng Vault không truy cập được và đường khôi phục của ứng dụng khi token hết hạn, bên cạnh các trường hợp HMAC hợp lệ/không hợp lệ.
+In CI, initialize mounts and keys via a setup step with separate admin permissions; application workloads run with restricted tokens/policies. Tests should cover Vault unreachability and application recovery when tokens expire, alongside valid/invalid HMAC cases.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-Hash tạo dấu vân tay dữ liệu **không có khóa**; HMAC tạo dấu xác thực **có khóa bí mật**; mã hóa bảo vệ **tính bí mật** của dữ liệu. Vault Transit giúp ứng dụng Spring Vault sử dụng HMAC mà không mang khóa ra khỏi Vault, hỗ trợ key version và kiểm soát quyền theo API. Tính bảo mật thực tế vẫn phụ thuộc vào byte đầu vào nhất quán, phân quyền workload, quản lý khóa và kiểm soát replay ở tầng nghiệp vụ.
+Hashing creates a **keyless** data fingerprint; HMAC creates a **secret-keyed** authentication tag; encryption protects data **confidentiality**. Vault Transit lets Spring Vault applications use HMACs without pulling keys out of Vault, supporting key versions and API-level access control. Real security still depends on consistent input bytes, workload authorization, key management, and business-layer replay controls.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `SHA256(message)` không đủ để xác thực một webhook đến từ đối tác?
-2. Khi B nhận thông điệp, HMAC và timestamp hợp lệ nhưng nonce đã được xử lý, B phải làm gì? Vì sao?
-3. Khi Transit key rotate, việc chỉ lưu phần digest mà bỏ tiền tố phiên bản có thể gây khó khăn gì?
-4. Có nên sử dụng endpoint `transit/hash` để băm mọi chuỗi mật khẩu người dùng? Giải thích.
-5. Trong Java, điều gì khác biệt giữa kết quả `data.valid=false` và exception do Vault trả về 403 hoặc timeout?
+1. Why is `SHA256(message)` insufficient to authenticate a webhook from a partner?
+2. When B receives a message with a valid HMAC and timestamp, yet the nonce has already been processed, what must B do and why?
+3. When a Transit key rotates, what difficulty arises if you stored only the digest and stripped the version prefix?
+4. Should you use the `transit/hash` endpoint to hash user passwords? Explain.
+5. In Java, what is the difference between `data.valid=false` and an exception caused by Vault returning 403 or timing out?
 
-### Tài liệu tham khảo
+### References
 
 - [HashiCorp Vault — Transit secrets engine](https://developer.hashicorp.com/vault/docs/secrets/transit)
 - [HashiCorp Vault — Transit HTTP API: Hash, HMAC, Verify](https://developer.hashicorp.com/vault/api-docs/secret/transit)

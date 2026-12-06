@@ -1,23 +1,23 @@
-# Lựa chọn dependency cho JSON và cho các định dạng mở rộng
+# Choosing Dependencies for JSON and Extended Formats
 
-Khi dùng Jackson, việc chọn dependency phụ thuộc vào hai câu hỏi: ứng dụng cần **API nào để đọc/ghi dữ liệu**, và cần **định dạng dữ liệu nào**. JSON đã được hỗ trợ trực tiếp bởi Jackson Core và Jackson Databind; các định dạng như XML, YAML, CSV, CBOR hay Smile cần module tương ứng. Ngoài ra, những kiểu Java như `LocalDateTime` hoặc `Optional` có module hỗ trợ riêng, nhưng đó là mở rộng kiểu dữ liệu chứ không phải định dạng mới.
+When using Jackson, choosing dependencies comes down to two questions: **which API does the application need to read/write data**, and **which data formats does it need**. JSON is already supported directly by Jackson Core and Jackson Databind; formats such as XML, YAML, CSV, CBOR, or Smile require their corresponding modules. Additionally, Java types like `LocalDateTime` or `Optional` have separate support modules, though those are datatype extensions rather than new formats.
 
-Chọn đúng dependency giúp classpath gọn, tránh xung đột phiên bản và làm rõ khả năng dữ liệu mà ứng dụng thực sự cần.
+Choosing the right dependencies keeps the classpath lean, prevents version conflicts, and makes explicit the data capabilities the application actually needs.
 
-## 1. Hiểu các lớp dependency trong hệ sinh thái Jackson
+## 1. Understanding dependency layers in the Jackson ecosystem
 
-Jackson được chia thành nhiều module. Ba module nền tảng thường gặp nhất trong ứng dụng xử lý JSON là Core, Annotations và Databind.
+Jackson is split into multiple modules. The three foundational modules most commonly encountered in JSON-processing applications are Core, Annotations, and Databind.
 
-| Module | Maven artifact (Jackson 2.x) | Trách nhiệm |
+| Module | Maven artifact (Jackson 2.x) | Responsibility |
 |---|---|---|
-| Core | `com.fasterxml.jackson.core:jackson-core` | Đọc và ghi JSON theo luồng token; cung cấp parser, generator và factory |
-| Annotations | `com.fasterxml.jackson.core:jackson-annotations` | Cung cấp annotation như `@JsonProperty`, `@JsonIgnore`, `@JsonFormat` |
-| Databind | `com.fasterxml.jackson.core:jackson-databind` | Ánh xạ JSON với đối tượng Java và mô hình cây `JsonNode` |
+| Core | `com.fasterxml.jackson.core:jackson-core` | Reads and writes JSON as a token stream; provides parser, generator, and factory |
+| Annotations | `com.fasterxml.jackson.core:jackson-annotations` | Provides annotations such as `@JsonProperty`, `@JsonIgnore`, `@JsonFormat` |
+| Databind | `com.fasterxml.jackson.core:jackson-databind` | Maps between JSON and Java objects and provides the `JsonNode` tree model |
 
-Có thể hình dung mối quan hệ thường gặp như sau:
+The common relationship can be visualized as follows:
 
 ```text
-Ứng dụng
+Application
    |
    +-- ObjectMapper / JsonNode
    |       |
@@ -26,16 +26,16 @@ Có thể hình dung mối quan hệ thường gặp như sau:
    |               +-- jackson-core
    |               +-- jackson-annotations
    |
-   +-- JsonParser / JsonGenerator (nếu dùng streaming trực tiếp)
+   +-- JsonParser / JsonGenerator (if using streaming directly)
            |
            +-- jackson-core
 ```
 
-`jackson-databind` phụ thuộc vào Core và Annotations. Vì vậy, khi chỉ cần `ObjectMapper`, khai báo `jackson-databind` thường đã đưa các module nền tảng cần thiết vào dependency graph.
+`jackson-databind` depends on Core and Annotations. Therefore, when only `ObjectMapper` is needed, declaring `jackson-databind` usually brings the required foundational modules into the dependency graph.
 
-### 1.1. Chọn Databind khi cần ánh xạ object với JSON
+### 1.1. Choosing Databind for object-to-JSON mapping
 
-Đây là lựa chọn phổ biến cho REST API, DTO, file JSON và thông điệp giữa các dịch vụ.
+This is the common choice for REST APIs, DTOs, JSON files, and inter-service messages.
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -44,17 +44,17 @@ String json = mapper.writeValueAsString(user);
 User restored = mapper.readValue(json, User.class);
 ```
 
-Dependency chính:
+Primary dependency:
 
 ```groovy
 implementation("com.fasterxml.jackson.core:jackson-databind")
 ```
 
-Không cần tìm một artifact riêng có tên `jackson-dataformat-json` cho trường hợp thông thường. JSON là định dạng nền tảng mà Jackson Core hỗ trợ; Databind xây dựng khả năng ánh xạ object trên nền tảng đó.
+There is no need to look for a separate artifact named `jackson-dataformat-json` for normal cases. JSON is the baseline format supported by Jackson Core; Databind builds object mapping on top of that foundation.
 
-### 1.2. Chọn Core khi chỉ cần streaming API
+### 1.2. Choosing Core when only the streaming API is needed
 
-Nếu ứng dụng xử lý dữ liệu lớn theo từng token, không cần tạo toàn bộ object graph hoặc cây `JsonNode`, có thể dùng Core trực tiếp.
+If an application processes large data token by token without needing to construct a full object graph or `JsonNode` tree, it can use Core directly.
 
 ```java
 JsonFactory factory = new JsonFactory();
@@ -62,7 +62,7 @@ JsonFactory factory = new JsonFactory();
 try (JsonParser parser = factory.createParser(inputStream)) {
     while (parser.nextToken() != null) {
         JsonToken token = parser.currentToken();
-        // Xử lý từng token tại đây
+        // Process each token here
     }
 }
 ```
@@ -73,36 +73,36 @@ Dependency:
 implementation("com.fasterxml.jackson.core:jackson-core")
 ```
 
-Streaming giúp đọc/ghi tuần tự và kiểm soát bộ nhớ tốt hơn trong một số workload. Đổi lại, ứng dụng phải tự điều khiển việc đi qua token và ánh xạ dữ liệu; không có trải nghiệm data binding đầy đủ như `ObjectMapper`.
+Streaming enables sequential reading/writing and better memory control for certain workloads. In return, the application must manually drive token traversal and data mapping; there is no full data-binding experience like `ObjectMapper`.
 
-### 1.3. Khi nào cần khai báo Annotations?
+### 1.3. When should Annotations be declared?
 
-Nếu ứng dụng sử dụng các annotation Jackson trong mã nguồn, chẳng hạn `@JsonProperty` hoặc `@JsonIgnore`, dependency Annotations là phần API mà mã nguồn đang tham chiếu.
+If the application uses Jackson annotations in source code, such as `@JsonProperty` or `@JsonIgnore`, the Annotations dependency is part of the API the source code references.
 
 ```groovy
 implementation("com.fasterxml.jackson.core:jackson-annotations")
 ```
 
-Khi đã khai báo Databind, Annotations thường có mặt qua dependency bắc cầu. Tuy vậy, trong dự án coi annotation là dependency trực tiếp của mã nguồn, có thể khai báo rõ artifact này và để BOM quản lý phiên bản. Không cần tự thêm cả ba artifact nền tảng một cách máy móc nếu ứng dụng chỉ dùng `ObjectMapper`.
+Once Databind is declared, Annotations is usually present as a transitive dependency. However, in projects that treat annotations as a direct source dependency, this artifact can be declared explicitly and have its version managed by the BOM. There is no need to mechanically add all three foundational artifacts if the application only uses `ObjectMapper`.
 
-## 2. Dependency cho những kiểu Java thường gặp
+## 2. Dependencies for common Java types
 
-Một số kiểu dữ liệu của Java cần module hỗ trợ riêng để Jackson ánh xạ đúng ý nghĩa.
+Some Java data types require dedicated support modules so Jackson maps them with the right semantics.
 
-| Nhu cầu | Artifact (Jackson 2.x) | Ghi chú |
+| Need | Artifact (Jackson 2.x) | Notes |
 |---|---|---|
-| `java.time`: `LocalDate`, `LocalDateTime`, `Instant`, `OffsetDateTime` | `com.fasterxml.jackson.datatype:jackson-datatype-jsr310` | Cung cấp `JavaTimeModule` |
-| Các kiểu JDK 8 như `Optional`, `OptionalInt` | `com.fasterxml.jackson.datatype:jackson-datatype-jdk8` | Cung cấp hỗ trợ cho các kiểu thuộc JDK 8 |
-| Tên tham số constructor | `com.fasterxml.jackson.module:jackson-module-parameter-names` | Hữu ích khi data binding qua constructor có tham số và metadata tương ứng |
-| Kotlin data class, nullability và constructor Kotlin | `com.fasterxml.jackson.module:jackson-module-kotlin` | Chỉ thêm trong ứng dụng Kotlin |
+| `java.time`: `LocalDate`, `LocalDateTime`, `Instant`, `OffsetDateTime` | `com.fasterxml.jackson.datatype:jackson-datatype-jsr310` | Provides `JavaTimeModule` |
+| JDK 8 types such as `Optional`, `OptionalInt` | `com.fasterxml.jackson.datatype:jackson-datatype-jdk8` | Provides support for JDK 8 types |
+| Constructor parameter names | `com.fasterxml.jackson.module:jackson-module-parameter-names` | Useful when data binding via parameterized constructors with corresponding metadata |
+| Kotlin data classes, nullability, and Kotlin constructors | `com.fasterxml.jackson.module:jackson-module-kotlin` | Add only in Kotlin applications |
 
-Ví dụ với Java Time:
+Example with Java Time:
 
 ```groovy
 implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
 ```
 
-Trong ứng dụng Java thuần, đăng ký module với mapper:
+In a plain Java application, register the module with the mapper:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -111,31 +111,31 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Sau đó Jackson có thể xử lý các kiểu `java.time` theo quy tắc của module. Việc tắt `WRITE_DATES_AS_TIMESTAMPS` trong ví dụ này khiến ngày giờ được ghi theo dạng văn bản thay vì dạng số/mảng theo cấu hình mặc định tương ứng.
+Jackson can then handle `java.time` types according to the module's rules. Disabling `WRITE_DATES_AS_TIMESTAMPS` in this example writes dates and times in text form rather than numeric/array form under the corresponding default configuration.
 
-**Datatype module không phải dataformat module.** `jackson-datatype-jsr310` mở rộng cách ánh xạ kiểu `LocalDateTime` trong JSON, YAML hoặc định dạng khác có hỗ trợ data binding. Nó không tạo ra một định dạng file mới.
+**A datatype module is not a dataformat module.** `jackson-datatype-jsr310` extends how `LocalDateTime` is mapped in JSON, YAML, or other formats that support data binding. It does not introduce a new file format.
 
-## 3. Dependency cho các định dạng mở rộng
+## 3. Dependencies for extended formats
 
-JSON là định dạng mặc định. Khi cần đọc/ghi định dạng khác, thêm dataformat module tương ứng và sử dụng mapper hoặc factory của module đó.
+JSON is the default format. When you need to read/write another format, add the corresponding dataformat module and use that module's mapper or factory.
 
-| Định dạng | Artifact (Jackson 2.x) | API thường dùng | Trường hợp phù hợp |
+| Format | Artifact (Jackson 2.x) | Common API | Suitable use case |
 |---|---|---|---|
-| XML | `com.fasterxml.jackson.dataformat:jackson-dataformat-xml` | `XmlMapper` | Tích hợp hệ thống dùng XML, tài liệu có element/attribute/namespace |
-| YAML | `com.fasterxml.jackson.dataformat:jackson-dataformat-yaml` | `YAMLMapper`, `YAMLFactory` | File cấu hình hoặc dữ liệu dạng cây cần dễ đọc |
-| CSV | `com.fasterxml.jackson.dataformat:jackson-dataformat-csv` | `CsvMapper`, `CsvSchema` | Dữ liệu bảng với hàng và cột |
-| CBOR | `com.fasterxml.jackson.dataformat:jackson-dataformat-cbor` | `CBORFactory` | Biểu diễn nhị phân gọn theo mô hình dữ liệu CBOR |
-| Smile | `com.fasterxml.jackson.dataformat:jackson-dataformat-smile` | `SmileFactory` | Biểu diễn nhị phân theo định dạng Smile của Jackson |
+| XML | `com.fasterxml.jackson.dataformat:jackson-dataformat-xml` | `XmlMapper` | System integrations using XML, documents with elements/attributes/namespaces |
+| YAML | `com.fasterxml.jackson.dataformat:jackson-dataformat-yaml` | `YAMLMapper`, `YAMLFactory` | Configuration files or tree data that needs to be human-readable |
+| CSV | `com.fasterxml.jackson.dataformat:jackson-dataformat-csv` | `CsvMapper`, `CsvSchema` | Tabular data with rows and columns |
+| CBOR | `com.fasterxml.jackson.dataformat:jackson-dataformat-cbor` | `CBORFactory` | Compact binary representation following the CBOR data model |
+| Smile | `com.fasterxml.jackson.dataformat:jackson-dataformat-smile` | `SmileFactory` | Binary representation following Jackson's Smile format |
 
 ### 3.1. XML
 
-Thêm module XML:
+Add the XML module:
 
 ```groovy
 implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-xml")
 ```
 
-Sử dụng `XmlMapper`:
+Use `XmlMapper`:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -146,17 +146,17 @@ String xml = xmlMapper.writeValueAsString(user);
 User restored = xmlMapper.readValue(xml, User.class);
 ```
 
-XML có khái niệm element, attribute và namespace. Cấu trúc XML không hoàn toàn tương đương object JSON, vì vậy các mô hình XML đặc thù có thể cần annotation hoặc cấu hình riêng. Không nên giả định rằng mọi JSON DTO đều tự động tạo ra XML đúng hợp đồng của hệ thống bên ngoài.
+XML has concepts of elements, attributes, and namespaces. XML structure is not strictly equivalent to JSON objects, so specialized XML models may require dedicated annotations or configuration. Do not assume every JSON DTO automatically produces XML matching an external system's contract.
 
 ### 3.2. YAML
 
-Thêm module YAML:
+Add the YAML module:
 
 ```groovy
 implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
 ```
 
-Ví dụ:
+Example:
 
 ```java
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
@@ -167,17 +167,17 @@ String yaml = yamlMapper.writeValueAsString(user);
 User restored = yamlMapper.readValue(yaml, User.class);
 ```
 
-YAML thường được chọn cho file cấu hình hoặc tài liệu cần con người đọc và chỉnh sửa. Module YAML có dependency parser YAML bắc cầu; hãy để BOM quản lý các phiên bản tương thích và chỉ ghi đè parser khi có lý do cụ thể.
+YAML is often chosen for configuration files or documents meant to be read and edited by humans. The YAML module carries a transitive YAML parser dependency; let the BOM manage compatible versions and only override the parser for a specific reason.
 
 ### 3.3. CSV
 
-Thêm module CSV:
+Add the CSV module:
 
 ```groovy
 implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-csv")
 ```
 
-CSV là định dạng bảng nên việc ánh xạ cần quan tâm đến schema cột:
+CSV is a tabular format, so mapping must account for column schemas:
 
 ```java
 import com.fasterxml.jackson.dataformat.csv.CsvMapper;
@@ -192,11 +192,11 @@ String csv = csvMapper.writer(schema)
     .writeValueAsString(users);
 ```
 
-Schema quyết định tên và thứ tự cột, cũng như việc có ghi header hay không. CSV phù hợp với danh sách bản ghi phẳng; cấu trúc lồng nhau hoặc quan hệ phức tạp cần được chuyển thành mô hình bảng phù hợp trước khi ghi.
+The schema determines column names and ordering, as well as whether a header row is written. CSV suits flat lists of records; nested structures or complex relationships must be transformed into an appropriate tabular model before writing.
 
-### 3.4. CBOR và Smile
+### 3.4. CBOR and Smile
 
-Hai định dạng này biểu diễn dữ liệu theo dạng nhị phân. Chúng hữu ích khi hệ thống cần định dạng máy đọc và không yêu cầu payload có thể mở bằng trình soạn thảo văn bản thông thường.
+Both formats represent data in binary form. They are useful when a system needs a machine-readable format and does not require payloads to be opened in a plain text editor.
 
 CBOR:
 
@@ -220,15 +220,15 @@ byte[] bytes = smileMapper.writeValueAsBytes(user);
 User restored = smileMapper.readValue(bytes, User.class);
 ```
 
-Dependency tương ứng là `jackson-dataformat-cbor` và `jackson-dataformat-smile`. Cần thống nhất định dạng ở cả phía ghi và phía đọc; không thể gửi byte CBOR hoặc Smile cho bên nhận đang chờ JSON văn bản.
+The corresponding dependencies are `jackson-dataformat-cbor` and `jackson-dataformat-smile`. Writer and reader must agree on the format; you cannot send CBOR or Smile bytes to a receiver expecting text JSON.
 
-## 4. Khai báo dependency theo từng hệ build
+## 4. Declaring dependencies per build system
 
-Các ví dụ dưới đây sử dụng tọa độ Maven của Jackson 2.x (`com.fasterxml.jackson.*`). Hãy chọn phiên bản phù hợp với JDK, framework và các thư viện còn lại trong ứng dụng. Không sao chép một số phiên bản ngẫu nhiên vào từng dependency.
+The examples below use Jackson 2.x Maven coordinates (`com.fasterxml.jackson.*`). Choose a version compatible with the JDK, framework, and remaining libraries in the application. Do not copy arbitrary version numbers into individual dependencies.
 
-### 4.1. Maven: dùng Jackson BOM
+### 4.1. Maven: using the Jackson BOM
 
-BOM (Bill of Materials) quản lý tập phiên bản tương thích của các module Jackson. BOM không tự thêm thư viện vào ứng dụng; nó chỉ cung cấp phiên bản để các dependency được khai báo bên dưới sử dụng.
+A BOM (Bill of Materials) manages a compatible set of versions for Jackson modules. A BOM does not add libraries to the application by itself; it only supplies versions for dependencies declared below it.
 
 ```xml
 <properties>
@@ -260,7 +260,7 @@ BOM (Bill of Materials) quản lý tập phiên bản tương thích của các 
         <artifactId>jackson-datatype-jsr310</artifactId>
     </dependency>
 
-    <!-- YAML, chỉ thêm nếu ứng dụng thực sự dùng YAML -->
+    <!-- YAML, add only if the application actually uses YAML -->
     <dependency>
         <groupId>com.fasterxml.jackson.dataformat</groupId>
         <artifactId>jackson-dataformat-yaml</artifactId>
@@ -268,9 +268,9 @@ BOM (Bill of Materials) quản lý tập phiên bản tương thích của các 
 </dependencies>
 ```
 
-Thay `2.x.y` bằng một phiên bản Jackson 2.x cụ thể đã được dự án lựa chọn. Khi thêm XML, CSV, CBOR hoặc Smile, khai báo artifact tương ứng mà không phải lặp lại version nếu BOM đã quản lý nó.
+Replace `2.x.y` with a specific Jackson 2.x version selected by the project. When adding XML, CSV, CBOR, or Smile, declare the corresponding artifact without repeating the version if the BOM already manages it.
 
-### 4.2. Gradle Groovy DSL: dùng Jackson BOM
+### 4.2. Gradle Groovy DSL: using the Jackson BOM
 
 ```groovy
 def jacksonVersion = providers.gradleProperty("jacksonVersion").get()
@@ -283,77 +283,77 @@ dependencies {
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
 
-    // Chỉ thêm module định dạng khi có nhu cầu
+    // Add format modules only when needed
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
 }
 ```
 
-Có thể đặt phiên bản trong `gradle.properties`:
+The version can be placed in `gradle.properties`:
 
 ```properties
 jacksonVersion=2.x.y
 ```
 
-Gradle `platform(...)` đưa các quy tắc phiên bản từ BOM vào dependency resolution. Những dependency Jackson cùng nằm trong BOM sẽ được căn chỉnh theo bộ phiên bản đã chọn.
+Gradle `platform(...)` brings the BOM's version rules into dependency resolution. Jackson dependencies included in the BOM are aligned to the selected version set.
 
-### 4.3. Spring Boot: ưu tiên dependency management của Boot
+### 4.3. Spring Boot: prefer Boot's dependency management
 
-Khi ứng dụng dùng Spring Boot, starter web thông thường đã đưa hỗ trợ JSON/Jackson vào dependency graph thông qua các starter liên quan. Ví dụ:
+When an application uses Spring Boot, the web starter typically already brings JSON/Jackson support into the dependency graph via its associated starters. For example:
 
 ```groovy
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
 
-    // Chỉ thêm nếu ứng dụng cần ánh xạ XML
+    // Add only if the application needs XML mapping
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-xml")
 }
 ```
 
-Trong dự án đã dùng Spring Boot dependency management, nên để BOM của phiên bản Boot đang chạy quản lý các module Jackson. Khi thêm một dataformat module, thường chỉ cần khai báo artifact và không tự gắn version riêng.
+In a project already using Spring Boot dependency management, let the BOM of the running Boot version manage Jackson modules. When adding a dataformat module, usually only the artifact needs to be declared without pinning an explicit version.
 
-Nếu dự án dùng Gradle native BOM thay cho plugin quản lý dependency, có thể import BOM `spring-boot-dependencies` theo phiên bản Boot đang dùng. Không nên đồng thời ép nhiều BOM hoặc khai báo version thủ công nếu chưa xác định rõ quy tắc ưu tiên của Gradle/Maven.
+If the project uses Gradle native BOM support instead of the dependency management plugin, it can import the `spring-boot-dependencies` BOM for the Boot version in use. Do not simultaneously force multiple BOMs or declare manual versions without clearly understanding Gradle/Maven precedence rules.
 
-Điều quan trọng là không nâng riêng `jackson-databind` trong khi `jackson-core`, `jackson-annotations` và các module mở rộng vẫn do một bộ phiên bản khác quản lý. Một ứng dụng có thể biên dịch nhưng lỗi ở runtime do API không tương thích.
+Importantly, do not upgrade `jackson-databind` alone while `jackson-core`, `jackson-annotations`, and extension modules remain managed by a different version set. An application may compile yet fail at runtime due to incompatible APIs.
 
-## 5. Phân biệt Jackson 2.x và Jackson 3.x khi chọn tọa độ
+## 5. Distinguishing Jackson 2.x and Jackson 3.x when choosing coordinates
 
-Các ví dụ dependency và import trong bài này minh họa dòng Jackson 2.x, vốn dùng tọa độ Maven `com.fasterxml.jackson.*` và package Java quen thuộc như `com.fasterxml.jackson.databind`.
+The dependency and import examples in this article illustrate the Jackson 2.x line, which uses `com.fasterxml.jackson.*` Maven coordinates and familiar Java packages such as `com.fasterxml.jackson.databind`.
 
-Jackson 3.x là major line riêng, có thay đổi namespace/package và tọa độ artifact sang hệ `tools.jackson.*` ở các module tương ứng. Vì vậy:
+Jackson 3.x is a separate major line, with namespace/package and artifact coordinate changes to `tools.jackson.*` in the corresponding modules. Therefore:
 
-- Không ghép dependency Jackson 2.x và Jackson 3.x trong cùng một cấu hình như thể chúng là các module cùng phiên bản.
-- Chọn BOM thuộc đúng major line và dùng các artifact/module được phát hành cho major line đó.
-- Khi nâng major version, đọc hướng dẫn migration và kiểm tra các API, annotation, module datatype/dataformat mà ứng dụng đang dùng.
-- Nếu Spring Boot hoặc framework khác đang quản lý Jackson, xác định major line do framework chọn trước khi thêm module mới.
+- Do not mix Jackson 2.x and Jackson 3.x dependencies in the same configuration as if they were modules of the same version.
+- Choose a BOM belonging to the right major line and use artifacts/modules released for that major line.
+- When upgrading major versions, read the migration guide and check the APIs, annotations, and datatype/dataformat modules the application uses.
+- If Spring Boot or another framework manages Jackson, determine which major line the framework selects before adding new modules.
 
-Tên class và package trong mã nguồn cũng phải khớp với major line. Việc chỉ đổi version số mà giữ nguyên mọi tọa độ và import có thể không đủ khi chuyển từ Jackson 2 sang Jackson 3.
+Class and package names in source code must also match the major line. Merely changing the version number while keeping all coordinates and imports unchanged may not suffice when moving from Jackson 2 to Jackson 3.
 
-## 6. Chọn dependency theo nhu cầu thực tế
+## 6. Choosing dependencies based on real needs
 
-Có thể dùng bảng quyết định sau để bắt đầu:
+You can use the following decision table as a starting point:
 
-| Nhu cầu | Dependency nên khai báo |
+| Need | Dependency to declare |
 |---|---|
-| Dùng `ObjectMapper` để đọc/ghi JSON | `jackson-databind` |
-| Đọc/ghi JSON theo token, không cần data binding | `jackson-core` |
-| Mã nguồn trực tiếp dùng annotation Jackson | `jackson-annotations` (thường đã có bắc cầu qua Databind) |
-| Xử lý `LocalDate`, `LocalDateTime`, `Instant` | `jackson-datatype-jsr310` |
-| Xử lý `Optional` của JDK 8 | `jackson-datatype-jdk8` |
-| Đọc/ghi XML | `jackson-dataformat-xml` |
-| Đọc/ghi YAML | `jackson-dataformat-yaml` |
-| Đọc/ghi CSV | `jackson-dataformat-csv` |
-| Đọc/ghi CBOR | `jackson-dataformat-cbor` |
-| Đọc/ghi Smile | `jackson-dataformat-smile` |
+| Use `ObjectMapper` to read/write JSON | `jackson-databind` |
+| Read/write JSON by tokens, no data binding needed | `jackson-core` |
+| Source code directly uses Jackson annotations | `jackson-annotations` (usually already present transitively via Databind) |
+| Handle `LocalDate`, `LocalDateTime`, `Instant` | `jackson-datatype-jsr310` |
+| Handle JDK 8 `Optional` | `jackson-datatype-jdk8` |
+| Read/write XML | `jackson-dataformat-xml` |
+| Read/write YAML | `jackson-dataformat-yaml` |
+| Read/write CSV | `jackson-dataformat-csv` |
+| Read/write CBOR | `jackson-dataformat-cbor` |
+| Read/write Smile | `jackson-dataformat-smile` |
 
-Một cấu hình tối thiểu cho REST API dùng JSON và kiểu ngày giờ Java có thể chỉ cần Databind cùng Java Time module. Nếu ứng dụng chỉ đọc JSON theo luồng, Core là lựa chọn phù hợp hơn. Chỉ thêm dataformat module khi có đầu vào/đầu ra thuộc định dạng đó.
+A minimal setup for a REST API using JSON and Java date/time types may only need Databind along with the Java Time module. If the application only reads JSON as a stream, Core is a better fit. Add dataformat modules only when inputs/outputs belong to those formats.
 
-Không nên thêm toàn bộ module chỉ vì "có thể sẽ cần". Mỗi dependency bổ sung làm tăng dependency graph, bề mặt cập nhật bảo mật và khả năng phát sinh xung đột phiên bản.
+Do not add every module just because "we might need it later." Each additional dependency expands the dependency graph, security update surface, and risk of version conflicts.
 
-## 7. Kiểm tra dependency graph và lỗi thường gặp
+## 7. Inspecting the dependency graph and common mistakes
 
-Sau khi khai báo, cần xác nhận phiên bản thực tế mà build đã chọn.
+After declaring dependencies, confirm the actual versions selected by the build.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -361,42 +361,41 @@ Với Gradle:
 ./gradlew dependencyInsight --dependency jackson-core --configuration runtimeClasspath
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree -Dincludes=com.fasterxml.jackson
 ```
 
-Khi kiểm tra, chú ý các điểm sau:
+When checking, pay attention to the following points:
 
-1. `jackson-core`, `jackson-annotations`, `jackson-databind`, datatype và dataformat module có nằm trên major line tương thích không.
-2. Có framework hoặc thư viện khác kéo một phiên bản Jackson khác vào không.
-3. Có khai báo version thủ công ghi đè BOM ngoài ý muốn không.
-4. Module định dạng có thật sự được dùng bằng mapper/factory tương ứng không.
-5. Dependency có đúng scope không: mã nguồn dùng API thường cần `implementation` (Gradle) hoặc scope mặc định phù hợp trong Maven; tránh để thư viện cần lúc chạy chỉ nằm trong test scope.
+1. Are `jackson-core`, `jackson-annotations`, `jackson-databind`, datatype, and dataformat modules on a compatible major line?
+2. Does any framework or other library pull in a different Jackson version?
+3. Does any manual version declaration unintentionally override the BOM?
+4. Is the format module actually used via its corresponding mapper/factory?
+5. Are dependency scopes right: source code using APIs typically needs `implementation` (Gradle) or the appropriate default scope in Maven; avoid leaving libraries needed at runtime in test scope only.
 
-### Các lỗi cấu hình thường gặp
+### Common configuration mistakes
 
-**Chỉ thêm `jackson-core` nhưng lại import `ObjectMapper`.** `ObjectMapper` thuộc Databind. Hãy thêm `jackson-databind` hoặc dùng Core API đúng với nhu cầu streaming.
+**Adding only `jackson-core` while importing `ObjectMapper`.** `ObjectMapper` belongs to Databind. Add `jackson-databind` or use the Core API properly for streaming needs.
 
-**Tự khai báo nhiều version khác nhau.** Ví dụ Databind ở một phiên bản nhưng Core hoặc YAML ở phiên bản khác. Hãy dùng Jackson BOM hoặc dependency management của framework để căn chỉnh.
+**Declaring multiple different versions manually.** For example, Databind on one version while Core or YAML is on another. Use the Jackson BOM or framework dependency management to align them.
 
-**Đã dùng Spring Boot starter nhưng thêm lại toàn bộ Jackson không cần thiết.** Kiểm tra dependency graph trước; starter có thể đã cung cấp Databind và các module nền tảng.
+**Already using a Spring Boot starter yet redundantly adding all of Jackson.** Inspect the dependency graph first; the starter may already supply Databind and foundational modules.
 
-**Thêm module YAML nhưng vẫn tạo mapper JSON mặc định.** Dependency chỉ đưa khả năng vào classpath; mã nguồn cần dùng `YAMLMapper` hoặc `YAMLFactory` để đọc/ghi YAML.
+**Adding the YAML module yet still creating a default JSON mapper.** The dependency only puts the capability on the classpath; source code must use `YAMLMapper` or `YAMLFactory` to read/write YAML.
 
-**Nhầm datatype với dataformat.** Java Time module hỗ trợ kiểu `LocalDateTime`; YAML module hỗ trợ cú pháp YAML. Hai module giải quyết hai chiều mở rộng khác nhau và có thể cùng được dùng trong một ứng dụng.
+**Confusing datatype with dataformat.** The Java Time module supports types like `LocalDateTime`; the YAML module supports YAML syntax. The two modules address two different dimensions of extension and can be used together in the same application.
 
-**Nâng riêng một module để xử lý CVE hoặc lỗi runtime.** Hãy xem advisory, phiên bản framework và BOM trước khi nâng. Cập nhật một module Jackson đơn lẻ có thể tạo ra tổ hợp phiên bản không được kiểm thử cùng nhau.
+**Upgrading a single module to address a CVE or runtime error.** Review the advisory, framework version, and BOM before upgrading. Updating a single Jackson module can produce a version combination not tested together.
 
-## 8. Nguyên tắc lựa chọn
+## 8. Selection principles
 
-- Bắt đầu từ API cần dùng: streaming hay object binding.
-- Chọn định dạng theo hợp đồng dữ liệu: JSON, XML, YAML, CSV hay một định dạng nhị phân.
-- Bổ sung datatype module khi mô hình Java có kiểu cần hỗ trợ đặc biệt.
-- Quản lý toàn bộ phiên bản Jackson bằng một BOM hoặc BOM của framework.
-- Tôn trọng major line mà framework đang sử dụng; không trộn Jackson 2.x và 3.x.
-- Kiểm tra dependency graph và thử đọc/ghi một payload đại diện cho từng định dạng trước khi đưa vào luồng nghiệp vụ.
+- Start from the API needed: streaming or object binding.
+- Choose formats by data contract: JSON, XML, YAML, CSV, or a binary format.
+- Add datatype modules when Java models contain types needing special support.
+- Manage all Jackson versions through one BOM or the framework's BOM.
+- Respect the major line used by the framework; do not mix Jackson 2.x and 3.x.
+- Inspect the dependency graph and test reading/writing a representative payload for each format before moving into business flows.
 
-Lựa chọn dependency tốt là lựa chọn phản ánh đúng khả năng ứng dụng cần, có phiên bản nhất quán và tạo ra classpath dễ hiểu, dễ bảo trì.
-
+Good dependency choices accurately reflect the capabilities an application needs, maintain consistent versions, and produce a classpath that is easy to understand and maintain.

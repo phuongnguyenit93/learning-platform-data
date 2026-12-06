@@ -1,76 +1,76 @@
-# Trả liên kết repository, entity và kết quả cho người dùng
+# Returning Repository Links, Entity Links, and Results to Users
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một Software Template hoàn thành khi các action tạo được kết quả mong muốn và người dùng biết phải tiếp tục ở đâu. Sau khi tạo service, lập trình viên thường cần mở repository mới, kiểm tra Component trong Software Catalog, xem tài liệu hướng dẫn hoặc lấy thông tin về môi trường đã được khởi tạo. Nếu workflow chỉ báo thành công mà không trả các liên kết và thông tin này, người dùng phải tự tìm repository, tự tra Catalog hoặc hỏi nhóm platform.
+A Software Template completes when its actions produce the expected artifacts and users know where to go next. After creating a service, developers typically need to open the new repository, inspect the Component in the Software Catalog, view documentation, or retrieve information about the provisioned environment. If a workflow only reports success without returning these links and details, users have to search for the repository manually, query the Catalog on their own, or ask the platform team.
 
-Scaffolder cho phép mỗi action xuất dữ liệu qua step output. Template có thể dùng output đó trong những step tiếp theo và tổng hợp chúng trong khối `spec.output`. Giao diện Scaffolder hiển thị liên kết và nội dung sau khi task hoàn tất. Ví dụ, action `publish:github` trả URL repository; action `catalog:register` trả entity reference của Component được đăng ký. Template kết hợp hai kết quả này để tạo trang hoàn tất có liên kết tới repository và Catalog.
+Scaffolder lets each action expose data via step outputs. Templates can consume those outputs in subsequent steps and aggregate them in the `spec.output` block. The Scaffolder UI displays links and content once the task finishes. For example, the `publish:github` action returns repository URLs; the `catalog:register` action returns the entity reference of the registered Component. Templates combine both outputs to build a completion page with links to the repository and Catalog.
 
-Bài học thuộc chương **Quy trình Scaffolder** của module **DEVOPS_BACKSTAGE**. Module kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; vì vậy phần kết quả cần giúp người dùng điều hướng từ thao tác tạo service tới các tài nguyên đã tạo. Sau bài này, bạn có thể:
+This lesson belongs to the **Scaffolder Workflows** chapter of the **DEVOPS_BACKSTAGE** module. The module brings together the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience; therefore, the result view must guide users from service creation to the created resources. After this lesson, you will be able to:
 
-- Phân biệt output của action, output của step và output cuối cùng của template.
-- Truyền output giữa các step bằng biểu thức `steps`.
-- Trả liên kết repository bằng URL do action publish cung cấp.
-- Trả liên kết tới entity Catalog bằng `entityRef`.
-- Hiển thị thông tin bổ sung bằng `output.text`.
-- Dùng điều kiện để chỉ hiển thị liên kết khi kết quả tương ứng tồn tại.
-- Tạo output từ custom action và kiểm tra output contract.
-- Xử lý trường hợp workflow thất bại, output thiếu hoặc đăng ký Catalog chưa hoàn tất.
-- Thiết kế trang hoàn tất dễ dùng và an toàn với dữ liệu nhạy cảm.
+- Distinguish action outputs, step outputs, and final template outputs.
+- Pass outputs between steps using `steps` expressions.
+- Return repository links using URLs provided by publish actions.
+- Return links to Catalog entities using `entityRef`.
+- Display additional information using `output.text`.
+- Use conditions to show links only when the corresponding result exists.
+- Produce outputs from custom actions and verify output contracts.
+- Handle workflow failures, missing outputs, or incomplete Catalog registration.
+- Design a completion page that is user-friendly and safe for sensitive data.
 
-## 2. Ba lớp output trong Scaffolder
+## 2. Three Layers of Output in Scaffolder
 
-### 2.1. Action output
+### 2.1. Action Output
 
-Một Scaffolder action thực hiện một công việc cụ thể và có thể xuất dữ liệu cho workflow:
+A Scaffolder action performs a specific job and can emit data for the workflow:
 
-- `fetch:template` tải skeleton, render biến và ghi kết quả vào workspace.
-- `publish:github` publish workspace lên GitHub và trả các URL của repository.
-- `catalog:register` đăng ký descriptor vào Software Catalog và trả entity reference.
-- Custom action có thể trả URL dashboard, mã deployment hoặc thông tin tài nguyên đã tạo.
+- `fetch:template` downloads a skeleton, renders variables, and writes results to the workspace.
+- `publish:github` publishes the workspace to GitHub and returns repository URLs.
+- `catalog:register` registers the descriptor in the Software Catalog and returns an entity reference.
+- Custom actions can return dashboard URLs, deployment IDs, or details of created resources.
 
-Với custom action, backend gọi `ctx.output(name, value)` để xuất dữ liệu. Action cung cấp kết quả có cấu trúc cho workflow; template quyết định phần nào cần hiển thị cho người dùng.
+In a custom action, the backend calls `ctx.output(name, value)` to emit data. The action provides structured results to the workflow; the template decides what to display to users.
 
-### 2.2. Step output
+### 2.2. Step Output
 
-Mỗi step có `id`. Output của action trong step có thể được đọc ở những step phía sau qua `steps`.
+Each step has an `id`. An action's output in a step can be read in later steps via `steps`.
 
-Ví dụ:
+Example:
 
 ```yaml
 steps:
   - id: publish
-    name: Tạo repository
+    name: Create repository
     action: publish:github
     input:
       repoUrl: ${{ parameters.repoUrl }}
 
   - id: register
-    name: Đăng ký Catalog
+    name: Register in Catalog
     action: catalog:register
     input:
       repoContentsUrl: ${{ steps['publish'].output.repoContentsUrl }}
       catalogInfoPath: /catalog-info.yaml
 ```
 
-Step `register` dùng output `repoContentsUrl` từ step `publish`. Cú pháp `steps['publish'].output.repoContentsUrl` có ba phần:
+The `register` step uses the `repoContentsUrl` output from the `publish` step. The expression `${{ steps['publish'].output.repoContentsUrl }}` has three parts:
 
-- `steps`: tập hợp các step đã thực thi.
-- `['publish']`: step ID cần tham chiếu.
-- `output.repoContentsUrl`: giá trị action đã xuất.
+- `steps`: the collection of executed steps.
+- `['publish']`: the step ID being referenced.
+- `output.repoContentsUrl`: the value emitted by the action.
 
-Dùng dấu ngoặc vuông khi step ID chứa dấu gạch nối hoặc ký tự khiến dot notation khó đọc. Đặt ID ngắn, ổn định và dùng camelCase cũng giúp biểu thức dễ bảo trì.
+Use bracket notation when a step ID contains hyphens or characters that make dot notation harder to read. Using short, stable, camelCase IDs also makes expressions easier to maintain.
 
-### 2.3. Template output
+### 2.3. Template Output
 
-Khối `spec.output` tổng hợp kết quả mà người dùng cần thấy sau khi workflow hoàn tất. Hai loại output thường dùng là:
+The `spec.output` block aggregates the results users need to see after the workflow finishes. Two common output types are:
 
-- `links`: danh sách liên kết URL hoặc liên kết entity trong Catalog.
-- `text`: nội dung Markdown để giải thích kết quả hoặc hiển thị thông tin bổ sung.
+- `links`: a list of URL links or Catalog entity links.
+- `text`: Markdown content explaining results or showing additional information.
 
-Template output tham chiếu step output, nhưng không cần hiển thị tất cả dữ liệu mà action đã trả. Chỉ đưa ra kết quả hữu ích cho người dùng cuối.
+Template outputs reference step outputs, but do not need to display every piece of data returned by actions. Only expose results useful to end users.
 
-### 2.4. Luồng dữ liệu
+### 2.4. Data Flow
 
 ```mermaid
 flowchart TD
@@ -82,7 +82,7 @@ flowchart TD
     C["catalog:register"]
     E["entityRef<br/>catalogInfoUrl"]
     O["spec.output<br/>links + text"]
-    UI["Trang kết quả Scaffolder"]
+    UI["Scaffolder Results Page"]
 
     P --> F --> W --> U --> R --> C --> E
     R --> O
@@ -90,22 +90,22 @@ flowchart TD
     O --> UI
 ```
 
-Mỗi action xuất dữ liệu cho bước tiếp theo hoặc cho template output. Giao diện kết quả là nơi người dùng nhận các liên kết đã được workflow tổng hợp.
+Each action emits data for the next step or for the template output. The results page is where users receive the links aggregated by the workflow.
 
-## 3. Trả liên kết repository
+## 3. Returning Repository Links
 
-### 3.1. Output từ action publish
+### 3.1. Output from Publish Actions
 
-Các action publish của Scaffolder thường cung cấp URL của repository và URL gốc của nội dung repository. Với GitHub, workflow thường sử dụng:
+Scaffolder publish actions typically provide the repository URL and the root URL of repository contents. For GitHub, workflows commonly use:
 
-| Output | Mục đích |
+| Output | Purpose |
 | --- | --- |
-| `remoteUrl` | URL để mở repository trên giao diện Git provider |
-| `repoContentsUrl` | URL tới nội dung repository, phù hợp làm đầu vào cho action đăng ký Catalog |
+| `remoteUrl` | URL to open the repository in the Git provider UI |
+| `repoContentsUrl` | URL to repository contents, suitable as input for the Catalog registration action |
 
-Tên và cấu trúc output phụ thuộc action/provider đã cài. Hãy kiểm tra schema và examples của action trong phiên bản đang dùng hoặc mở route `/create/actions` của Backstage instance để xem các action đã đăng ký.
+Output names and structures depend on the installed action/provider. Check the action's schema and examples for your version, or open the `/create/actions` route of your Backstage instance to view registered actions.
 
-Ví dụ:
+Example:
 
 ```yaml
 steps:
@@ -118,11 +118,11 @@ steps:
       defaultBranch: main
 ```
 
-Sau khi action thành công, các step sau có thể tham chiếu `steps['publish'].output.remoteUrl` và `steps['publish'].output.repoContentsUrl`.
+Once the action succeeds, later steps can reference `steps['publish'].output.remoteUrl` and `steps['publish'].output.repoContentsUrl`.
 
-### 3.2. Hiển thị liên kết repository
+### 3.2. Displaying Repository Links
 
-Trong khối output của template:
+In the template's `output` block:
 
 ```yaml
 output:
@@ -131,38 +131,38 @@ output:
       url: ${{ steps['publish'].output.remoteUrl }}
 ```
 
-Sau khi task thành công, trang kết quả hiển thị liên kết **Repository**. Người dùng có thể mở repository để xem mã nguồn, branch và lịch sử commit.
+After the task succeeds, the results page displays a **Repository** link. Users can open the repository to view source code, branches, and commit history.
 
-Dùng URL action trả về thay vì tự ghép URL từ tên organization và repository. Cách này tránh giả định về host, URL format, project path hoặc provider đang sử dụng.
+Use the URL returned by the action instead of manually assembling a URL from the organization and repository names. This avoids assumptions about hosts, URL formats, project paths, or providers in use.
 
-### 3.3. Repository URL khác repository contents URL
+### 3.3. Repository URL vs. Repository Contents URL
 
-Hai URL phục vụ hai mục đích:
+The two URLs serve two distinct purposes:
 
-- `remoteUrl` dành cho người dùng mở trang repository.
-- `repoContentsUrl` dành cho action cần truy cập nội dung repository, ví dụ `catalog:register`.
+- `remoteUrl` is for users opening the repository page.
+- `repoContentsUrl` is for actions needing to access repository contents, such as `catalog:register`.
 
-Không dùng `repoContentsUrl` làm liên kết repository nếu URL đó là đường dẫn nội dung/branch. Cũng không truyền `remoteUrl` vào input yêu cầu root URL của repository contents nếu action không hỗ trợ kiểu URL đó.
+Do not use `repoContentsUrl` as a user-facing repository link if that URL points to a contents/branch path. Similarly, do not pass `remoteUrl` to an input expecting a repository contents root URL if the action does not support that URL format.
 
-### 3.4. Nhiều SCM provider
+### 3.4. Multiple SCM Providers
 
-Một tổ chức có thể dùng GitHub, GitLab, Bitbucket hoặc Azure DevOps. Mỗi action publish có thể trả output khác nhau hoặc cách biểu diễn URL khác nhau. Hãy:
+An organization might use GitHub, GitLab, Bitbucket, or Azure DevOps. Each publish action may return different outputs or URL representations. You should:
 
-1. Chọn action publish đúng provider.
-2. Kiểm tra action đã được đăng ký ở backend.
-3. Xem input/output contract tại `/create/actions` hoặc tài liệu action module.
-4. Dùng output chính thức để tạo liên kết.
-5. Kiểm tra URL thực tế sau khi chạy thử.
+1. Pick the publish action matching the provider.
+2. Verify the action is registered on the backend.
+3. Inspect the input/output contract at `/create/actions` or in the action module documentation.
+4. Use official outputs to construct links.
+5. Verify actual URLs after a test run.
 
-Không mặc định mọi action publish đều trả cùng tên output. Nếu template hỗ trợ nhiều provider, có thể dùng từng nhánh workflow riêng hoặc chuẩn hóa output qua custom action.
+Do not assume every publish action returns the exact same output names. If a template supports multiple providers, use separate workflow branches or normalize outputs through a custom action.
 
-## 4. Trả liên kết entity trong Software Catalog
+## 4. Returning Entity Links in the Software Catalog
 
-### 4.1. Đăng ký descriptor sau khi publish
+### 4.1. Registering the Descriptor After Publishing
 
-Một repository thường chứa `catalog-info.yaml` mô tả Component. Sau khi publish repository, action `catalog:register` có thể đăng ký vị trí của descriptor với Software Catalog.
+A repository typically includes `catalog-info.yaml` describing the Component. After publishing the repository, the `catalog:register` action registers the descriptor's location with the Software Catalog.
 
-Ví dụ:
+Example:
 
 ```yaml
 steps:
@@ -180,19 +180,19 @@ steps:
       catalogInfoPath: /catalog-info.yaml
 ```
 
-`repoContentsUrl` chỉ vị trí gốc của repository; `catalogInfoPath` chỉ đường dẫn tương đối tới descriptor. Nếu file nằm trong thư mục con, hãy chỉ rõ path phù hợp, ví dụ `/service/catalog-info.yaml`.
+`repoContentsUrl` points to the repository root; `catalogInfoPath` specifies the relative path to the descriptor. If the file resides in a subdirectory, specify the appropriate path, such as `/service/catalog-info.yaml`.
 
-Action `catalog:register` trả `entityRef` khi có thể xác định entity được đăng ký, đồng thời trả `catalogInfoUrl`. Entity reference có dạng:
+`catalog:register` returns `entityRef` when it can identify the registered entity, along with `catalogInfoUrl`. An entity reference looks like:
 
 ```text
 component:default/payments-api
 ```
 
-Đây là định danh entity trong Catalog, không phải URL HTTP. Frontend dùng entity reference để tạo liên kết tới trang entity phù hợp.
+This is a Catalog entity identifier, not an HTTP URL. The frontend uses the entity reference to build a link to the appropriate entity page.
 
-### 4.2. Hiển thị liên kết mở Catalog
+### 4.2. Displaying the Open in Catalog Link
 
-Dùng `entityRef` trong template output:
+Use `entityRef` in the template output:
 
 ```yaml
 output:
@@ -202,13 +202,13 @@ output:
       entityRef: ${{ steps['register'].output.entityRef }}
 ```
 
-Khi task hoàn tất, Scaffolder hiển thị liên kết **Open in Catalog**. Thuộc tính `entityRef` cho phép frontend tạo liên kết Catalog theo route và cấu hình ứng dụng hiện tại.
+When the task finishes, Scaffolder displays an **Open in Catalog** link. The `entityRef` property lets the frontend build the Catalog link based on current application routes and configuration.
 
-Không tự tạo URL Catalog bằng cách nối chuỗi tên entity. Entity có thể nằm ở namespace khác hoặc frontend có route binding tùy chỉnh; dùng `entityRef` giữ cho liên kết dựa trên định danh Catalog.
+Do not manually build Catalog URLs by concatenating entity names. Entities may live in different namespaces or the frontend may use custom route bindings; using `entityRef` keeps links anchored to the Catalog identifier.
 
-### 4.3. Trả cả descriptor URL
+### 4.3. Returning the Descriptor URL as Well
 
-Action đăng ký Catalog cũng cung cấp `catalogInfoUrl`. Có thể hiển thị liên kết tới descriptor để người dùng kiểm tra file metadata:
+The Catalog registration action also provides `catalogInfoUrl`. You can expose a link to the descriptor so users can inspect the metadata file:
 
 ```yaml
 output:
@@ -222,51 +222,51 @@ output:
       entityRef: ${{ steps['register'].output.entityRef }}
 ```
 
-Descriptor URL hữu ích cho platform engineer khi cần xác minh owner, System, lifecycle, tags hoặc annotation trong file nguồn. Người dùng cuối thường chỉ cần Repository và Open in Catalog; hãy chọn liên kết phù hợp với quy trình thực tế.
+The descriptor URL is useful for platform engineers verifying `owner`, `System`, `lifecycle`, `tags`, or annotations in the source file. End users usually only need Repository and Open in Catalog; select the links suited to your actual workflow.
 
-### 4.4. Đăng ký Catalog không đồng nghĩa entity đã hoàn tất mọi xử lý
+### 4.4. Catalog Registration Does Not Mean All Processing Is Complete
 
-`catalog:register` thêm location/descriptor vào Catalog và có thể trả entity reference từ kết quả xử lý. Catalog vẫn cần ingest và xử lý metadata theo pipeline của nó. Nếu entity chưa xuất hiện ngay:
+`catalog:register` adds the location/descriptor to the Catalog and can return an entity reference from processing results. The Catalog still needs to ingest and process metadata through its pipeline. If the entity does not appear immediately:
 
-- Kiểm tra task step đăng ký có thành công không.
-- Kiểm tra `catalogInfoUrl` và nội dung descriptor.
-- Kiểm tra entity reference trả về.
-- Kiểm tra Catalog processing status và lỗi của location/entity.
-- Xác nhận owner, System và các reference đích có thể phân giải.
+- Verify whether the register task step succeeded.
+- Check `catalogInfoUrl` and the descriptor's contents.
+- Check the returned entity reference.
+- Inspect Catalog processing status and location/entity errors.
+- Confirm that `owner`, `System`, and target references can resolve.
 
-Không hiển thị thông báo “Component đã sẵn sàng production” chỉ vì location đã được đăng ký. Chỉ mô tả trạng thái mà workflow đã xác minh.
+Do not display a message saying "Component is production-ready" merely because the location was registered. Only state the status actually verified by the workflow.
 
-## 5. Hiển thị nội dung bổ sung bằng output.text
+## 5. Displaying Additional Content with output.text
 
-### 5.1. Khi cần hướng dẫn tiếp theo
+### 5.1. When Next-Step Guidance Is Needed
 
-Không phải mọi kết quả đều là URL. Template có thể trả nội dung Markdown để hướng dẫn người dùng:
+Not all results are URLs. Templates can return Markdown content to guide users on:
 
-- Nhánh chính đã tạo.
-- Bước tiếp theo cần thực hiện.
-- Nơi tìm pipeline hoặc dashboard.
-- Quy trình review/approval.
-- Ghi chú cấu hình được sinh ra.
+- The main branch created.
+- Next steps to perform.
+- Where to find pipelines or dashboards.
+- Review/approval processes.
+- Notes about generated configuration.
 
-Ví dụ:
+Example:
 
 ```yaml
 output:
   text:
-    - title: Bước tiếp theo
+    - title: Next Steps
       content: |
-        Service đã được tạo.
+        The service has been created.
 
-        1. Mở repository để kiểm tra source code.
-        2. Mở Component trong Catalog để xác nhận owner.
-        3. Tạo pull request cho thay đổi đầu tiên.
+        1. Open the repository to inspect the source code.
+        2. Open the Component in the Catalog to confirm the owner.
+        3. Create a pull request for your first change.
 ```
 
-Nội dung `content` hỗ trợ Markdown. Dùng tiêu đề, danh sách và liên kết có ý nghĩa để người dùng hiểu kết quả mà không cần đọc log task.
+`content` supports Markdown. Use meaningful headings, lists, and links so users understand the outcome without reading task logs.
 
-### 5.2. Kết hợp output links và text
+### 5.2. Combining Output Links and Text
 
-Một trang hoàn tất hữu ích có thể vừa cung cấp liên kết vừa giải thích trạng thái:
+A helpful completion page can provide both links and status explanations:
 
 ```yaml
 output:
@@ -277,20 +277,20 @@ output:
       icon: catalog
       entityRef: ${{ steps['register'].output.entityRef }}
   text:
-    - title: Service đã được khởi tạo
+    - title: Service Created
       content: |
         Owner: ${{ parameters.owner }}
 
         Environment: ${{ parameters.environment }}
 
-        Hãy kiểm tra repository và xác nhận metadata của Component.
+        Please inspect the repository and verify the Component metadata.
 ```
 
-Chỉ hiển thị thông tin không nhạy cảm. Owner và environment có thể hữu ích để xác nhận; client secret, token, credential, private key và nội dung cấu hình bí mật không được đưa vào output text.
+Display only non-sensitive information. Owner and environment can be helpful for confirmation; client secrets, tokens, credentials, private keys, and confidential configuration contents must not be included in `output.text`.
 
-### 5.3. Điều kiện hiển thị từng output
+### 5.3. Conditionally Displaying Individual Outputs
 
-Mỗi item trong `output.links` và `output.text` có thể dùng `if` để chỉ hiển thị khi điều kiện đúng. Ví dụ, chỉ hiển thị link tài liệu nếu người dùng yêu cầu tạo TechDocs:
+Each item in `output.links` and `output.text` can use `if` to display only when a condition holds. For example, display a documentation link only if the user requested TechDocs creation:
 
 ```yaml
 output:
@@ -307,45 +307,45 @@ output:
       if: ${{ parameters.includeDocs }}
 ```
 
-Điều kiện cần khớp với các step thực tế và output mà action tạo ra. Nếu step bị bỏ qua, không tham chiếu output của nó ở một item luôn được đánh giá. Đặt `if` trên item tương ứng để loại item khỏi kết quả khi điều kiện không thỏa.
+Conditions must match actual steps and the outputs actions produce. If a step is skipped, do not reference its output in an item that is always evaluated. Place `if` on the corresponding item to exclude it when the condition is unmet.
 
-## 6. Workflow mẫu: tạo repository và đăng ký Component
+## 6. Sample Workflow: Creating a Repository and Registering a Component
 
-### 6.1. Mục tiêu workflow
+### 6.1. Workflow Goal
 
-Workflow mẫu thực hiện ba việc:
+The sample workflow performs three tasks:
 
-1. Tạo source code từ skeleton.
-2. Publish source code lên GitHub.
-3. Đăng ký `catalog-info.yaml` vào Software Catalog.
+1. Generate source code from a skeleton.
+2. Publish source code to GitHub.
+3. Register `catalog-info.yaml` in the Software Catalog.
 
-Sau khi thành công, người dùng nhận liên kết repository và liên kết tới Component.
+Upon success, the user receives the repository link and a link to the Component.
 
-### 6.2. Template minh họa
+### 6.2. Sample Template
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: create-service-with-results
-  title: Tạo service và mở kết quả
-  description: Tạo repository, đăng ký Component và trả các liên kết
+  title: Create service and open results
+  description: Create a repository, register the Component, and return links
 spec:
   owner: group:default/platform
   type: service
   parameters:
-    - title: Thông tin service
+    - title: Service Information
       required:
         - name
         - owner
         - repoUrl
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
           pattern: '^[a-z][a-z0-9-]*$'
         owner:
-          title: Nhóm sở hữu
+          title: Owning group
           type: string
           ui:field: OwnerPicker
           ui:options:
@@ -359,13 +359,13 @@ spec:
             allowedHosts:
               - github.com
         description:
-          title: Mô tả
+          title: Description
           type: string
-          default: Service được tạo từ Backstage
+          default: Service created from Backstage
 
   steps:
     - id: fetchBase
-      name: Sinh source code
+      name: Generate source code
       action: fetch:template
       input:
         url: ./skeleton
@@ -397,20 +397,20 @@ spec:
         icon: catalog
         entityRef: ${{ steps['register'].output.entityRef }}
     text:
-      - title: Kết quả
+      - title: Results
         content: |
-          Đã tạo service: ${{ parameters.name }}
+          Created service: ${{ parameters.name }}
 
           Owner: ${{ parameters.owner }}
 
-          Hãy mở Component trong Catalog để xác nhận metadata và các quan hệ.
+          Open the Component in the Catalog to verify metadata and relationships.
 ```
 
-Template trên giả định skeleton có file `catalog-info.yaml` được render với `metadata.name` và `spec.owner` tương ứng. Nó cũng giả định backend đã cài action module GitHub, cấu hình SCM integration và có quyền publish repository.
+The template above assumes the skeleton has a `catalog-info.yaml` file rendered with corresponding `metadata.name` and `spec.owner`. It also assumes the backend has installed the GitHub action module, configured SCM integration, and holds permission to publish repositories.
 
-### 6.3. Dữ liệu trong skeleton
+### 6.3. Data in the Skeleton
 
-Ví dụ file `skeleton/catalog-info.yaml`:
+Example `skeleton/catalog-info.yaml`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -424,25 +424,25 @@ spec:
   owner: ${{ values.owner }}
 ```
 
-`fetch:template` render các giá trị được truyền trong `input.values` vào file skeleton. Vì vậy, dữ liệu được dùng trong descriptor phải lấy từ tham số đã thu thập và được kiểm tra phù hợp. Nếu template tạo file khác tên hoặc đặt descriptor trong thư mục khác, hãy đồng bộ `catalogInfoPath` của action register.
+`fetch:template` renders values passed in `input.values` into skeleton files. Therefore, data used in the descriptor must come from collected and properly validated parameters. If the template creates a differently named file or places the descriptor in another directory, align `catalogInfoPath` in the register action accordingly.
 
-### 6.4. Kết quả hiển thị
+### 6.4. Displayed Results
 
-Trang kết quả sau khi workflow thành công nên cung cấp:
+The results page after a successful workflow should provide:
 
-| Kết quả | Người dùng có thể làm gì? |
+| Result | What Can the User Do? |
 | --- | --- |
-| Repository | Mở mã nguồn và xem commit |
-| Open in Catalog | Mở Component đã đăng ký |
-| Kết quả | Xác nhận tên service, owner và bước tiếp theo |
+| Repository | Open source code and view commits |
+| Open in Catalog | Open the registered Component |
+| Results | Confirm service name, owner, and next steps |
 
-Nếu action publish hoặc register thất bại, task chuyển sang trạng thái lỗi và người dùng cần xem step log. Không coi các link ở output template là bằng chứng thay thế cho trạng thái thực thi của task.
+If the `publish` or `register` action fails, the task transitions to the error state and the user must check the step logs. Do not treat links in the template output as a substitute for task execution status.
 
-## 7. Tạo output từ custom action
+## 7. Producing Outputs from Custom Actions
 
-### 7.1. Action xuất kết quả có cấu trúc
+### 7.1. Actions Returning Structured Results
 
-Khi tổ chức có action triển khai nội bộ, action có thể trả URL dashboard hoặc mã deployment. Ví dụ:
+When an organization has an internal deployment action, the action can return a dashboard URL or deployment ID. Example:
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -451,7 +451,7 @@ import { z } from 'zod';
 export const createDeploymentAction = () =>
   createTemplateAction({
     id: 'platform:deployService',
-    description: 'Triển khai service và trả thông tin deployment',
+    description: 'Deploy a service and return deployment details',
     schema: {
       input: z => z.object({
         serviceName: z.string(),
@@ -471,11 +471,11 @@ export const createDeploymentAction = () =>
   });
 ```
 
-Đây là ví dụ cấu trúc rút gọn; action thực tế cần import hàm triển khai tương ứng, xác thực credential, xử lý lỗi và tuân thủ permission policy. Chỉ gọi `ctx.output` sau khi đã có kết quả cần thiết.
+This is a simplified structural example; a real action must import the actual deployment function, verify credentials, handle errors, and enforce permission policies. Only call `ctx.output` after obtaining the required results.
 
-### 7.2. Dùng custom action output trong template
+### 7.2. Using Custom Action Outputs in a Template
 
-Sau khi action chạy, step tiếp theo hoặc template output có thể đọc các trường:
+After the action runs, subsequent steps or the template output can read the fields:
 
 ```yaml
 steps:
@@ -498,26 +498,26 @@ output:
         Status: ${{ steps['deployService'].output.status }}
 ```
 
-Tên field phải khớp chính xác với tên truyền vào `ctx.output`. Nếu action đổi output contract, các template tham chiếu action đó cũng cần được cập nhật.
+Field names must match the exact names passed to `ctx.output`. If an action changes its output contract, templates referencing that action must also be updated.
 
-### 7.3. Thiết kế output contract ổn định
+### 7.3. Designing a Stable Output Contract
 
-Một custom action nên có output contract ngắn, rõ và có kiểu dữ liệu ổn định. Ví dụ:
+A custom action should have a concise, clear output contract with stable data types. Example:
 
-| Output | Kiểu | Ý nghĩa |
+| Output | Type | Meaning |
 | --- | --- | --- |
-| `deploymentId` | string | Định danh lần triển khai |
-| `dashboardUrl` | string | URL dashboard |
-| `status` | string | Trạng thái đã xác nhận |
-| `environment` | string | Môi trường đích |
+| `deploymentId` | string | Deployment identifier |
+| `dashboardUrl` | string | Dashboard URL |
+| `status` | string | Confirmed status |
+| `environment` | string | Target environment |
 
-Tránh trả object lớn hoặc dữ liệu nội bộ mà template không cần. Output có thể được lưu cùng task và hiển thị cho người dùng; chỉ xuất thông tin được phép công bố.
+Avoid returning large objects or internal data that templates do not need. Outputs may be persisted with the task and shown to users; expose only publishable information.
 
-## 8. Điều kiện, output tùy chọn và workflow nhiều nhánh
+## 8. Conditions, Optional Outputs, and Multi-Branch Workflows
 
-### 8.1. Chỉ hiển thị link khi step có chạy
+### 8.1. Display a Link Only When the Step Ran
 
-Một số template có các step tùy chọn:
+Some templates have optional steps:
 
 ```yaml
 steps:
@@ -535,7 +535,7 @@ steps:
       sourcePath: ./docs
 ```
 
-Template output có thể điều kiện hóa link tài liệu theo cùng tham số:
+Template output can condition the documentation link on the same parameter:
 
 ```yaml
 output:
@@ -548,164 +548,164 @@ output:
       if: ${{ parameters.includeDocs }}
 ```
 
-Nếu `includeDocs` là false, step tài liệu không chạy và link tương ứng bị loại khỏi output. Khi dùng nhiều nhánh, hãy kiểm tra điều kiện output trùng với điều kiện step.
+If `includeDocs` is `false`, the documentation step does not run and the corresponding link is excluded from the output. When using multiple branches, verify that output conditions match step conditions.
 
-### 8.2. Nhiều SCM provider
+### 8.2. Multiple SCM Providers
 
-Nếu template hỗ trợ nhiều SCM provider, mỗi nhánh có thể gọi action publish tương ứng. Có thể chuẩn hóa link cuối cùng qua custom action hoặc chọn output theo tham số. Trong workflow phức tạp, dùng custom action chuẩn hóa kết quả thường dễ bảo trì hơn việc viết biểu thức nhiều nhánh trong output.
+If a template supports multiple SCM providers, each branch can call the corresponding publish action. Final links can be normalized via a custom action or selected based on parameters. In complex workflows, using a custom action to normalize results is often easier to maintain than writing multi-branch expressions in `output`.
 
-### 8.3. Không giả định output tồn tại khi step thất bại
+### 8.3. Do Not Assume Outputs Exist When a Step Fails
 
-Nếu step publish thất bại, các step sau không thể sử dụng kết quả publish như thể nó đã tồn tại. Tương tự, nếu register không trả entity reference, template không nên tạo link Catalog giả định. Thiết kế workflow theo dependency rõ ràng và dùng điều kiện cho các kết quả thực sự tùy chọn.
+If the `publish` step fails, later steps cannot consume the publish result as if it existed. Similarly, if `register` does not return an entity reference, the template should not construct a speculative Catalog link. Design workflows with explicit dependencies and use conditions for genuinely optional outcomes.
 
-## 9. Kết quả, task log và lỗi thực thi
+## 9. Results, Task Logs, and Execution Errors
 
-### 9.1. Thành công và thất bại là hai trạng thái khác nhau
+### 9.1. Success and Failure Are Distinct States
 
-Khi tất cả step cần thiết hoàn tất, Scaffolder hiển thị trang thành công và các output đã khai báo. Khi step lỗi, người dùng có thể mở task detail, xem step thất bại và đọc log để tìm nguyên nhân.
+When all required steps finish, Scaffolder shows the success page and declared outputs. When a step errors, users can open task details, inspect the failed step, and read logs to find the root cause.
 
-| Trạng thái | Thông tin người dùng cần |
+| Status | Information Users Need |
 | --- | --- |
-| Task thành công | Repository, Catalog entity, tài liệu và kết quả triển khai |
-| Task đang chạy | Step hiện tại, tiến trình và khả năng cancel |
-| Task thất bại | Step lỗi, log, thông báo và hướng khắc phục |
-| Task bị hủy | Step đang chạy bị dừng nếu action hỗ trợ abort; các step sau không tiếp tục |
+| Task succeeded | Repository, Catalog entity, documentation, and deployment result |
+| Task running | Current step, progress, and cancel capability |
+| Task failed | Failed step, logs, message, and remediation guidance |
+| Task cancelled | Running step stopped if action supports abort; subsequent steps do not proceed |
 
-Không cố dùng `output.text` để che một lỗi action. Hãy để task thể hiện trạng thái thất bại và cung cấp hướng dẫn dựa trên log đã được làm sạch.
+Do not attempt to use `output.text` to mask an action failure. Let the task reflect the `failed` status and provide guidance based on sanitized logs.
 
-### 9.2. Output không thay thế task details
+### 9.2. Output Does Not Replace Task Details
 
-Output là bản tóm tắt cho người dùng. Task detail cung cấp thông tin vận hành như trạng thái, step, event và log. Cần giữ cả hai:
+Output is a user-facing summary. Task details provide operational data such as statuses, steps, events, and logs. Keep both:
 
-- Output giúp người dùng đi tới tài nguyên đã tạo.
-- Task detail giúp platform engineer điều tra lỗi.
-- Task ID giúp hỗ trợ truy vết một lần thực thi cụ thể.
+- Outputs help users navigate to created resources.
+- Task details help platform engineers investigate errors.
+- The Task ID supports tracing a specific execution.
 
-Không đưa toàn bộ log vào output text. Log có thể lớn, khó đọc và chứa dữ liệu không nên công bố.
+Do not dump entire logs into `output.text`. Logs can be large, hard to read, and contain data that should not be exposed.
 
-### 9.3. Hủy task và side effect
+### 9.3. Task Cancellation and Side Effects
 
-Khi người dùng hủy task, Scaffolder gửi abort signal. Step hiện tại chỉ dừng được nếu action hỗ trợ cancellation; các step sau sẽ không được thực thi. Một action tạo repository hoặc cloud resource cần xử lý abort và có kế hoạch cleanup nếu thao tác dở dang.
+When a user cancels a task, Scaffolder sends an abort signal. The current step stops only if the action supports cancellation; subsequent steps will not run. Actions creating repositories or cloud resources must handle abort signals and plan cleanup if an operation is left incomplete.
 
-Không giả định hủy task tự động xóa repository, database hoặc cloud resource đã được tạo ở step trước. Nếu cần rollback, hãy thiết kế action cleanup hoặc quy trình bù trừ riêng và hiển thị trạng thái chính xác.
+Do not assume cancelling a task automatically deletes repositories, databases, or cloud resources created in earlier steps. If rollback is needed, design dedicated cleanup actions or compensating procedures and display accurate statuses.
 
-### 9.4. Thông báo lỗi có ích
+### 9.4. Helpful Error Messages
 
-Action nên trả lỗi nêu rõ:
+Actions should return errors clearly stating:
 
-- Công đoạn thất bại.
-- Tài nguyên hoặc provider liên quan.
-- Nguyên nhân có thể xử lý được.
-- Bước tiếp theo cần kiểm tra.
+- Which stage failed.
+- Which resource or provider was involved.
+- An actionable cause.
+- The next check to perform.
 
-Không đưa access token, client secret, private key hoặc response chứa dữ liệu nhạy cảm vào error message hay task log.
+Never include access tokens, client secrets, private keys, or responses containing sensitive data in error messages or task logs.
 
-## 10. Kiểm thử output và liên kết
+## 10. Testing Outputs and Links
 
-### 10.1. Kiểm tra action contract trước
+### 10.1. Verify the Action Contract First
 
-Trước khi viết output template:
+Before writing template outputs:
 
-1. Mở `/create/actions` trong Backstage instance.
-2. Tìm action publish, register hoặc custom action cần dùng.
-3. Kiểm tra input schema, output fields và ví dụ.
-4. Xác nhận action module đã được cài và đăng ký ở backend.
-5. Chạy thử trong môi trường development.
+1. Open `/create/actions` in your Backstage instance.
+2. Locate the publish, register, or custom action you need.
+3. Check the input schema, output fields, and examples.
+4. Confirm the action module is installed and registered in the backend.
+5. Test in a development environment.
 
-Không đoán output field dựa vào tên action. Provider và phiên bản có thể khác nhau.
+Do not guess output field names from action names. Providers and versions may differ.
 
-### 10.2. Ma trận kiểm thử kết quả
+### 10.2. Output Test Matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Publish repository thành công | `remoteUrl` mở đúng repository |
-| Publish trả contents URL | `repoContentsUrl` dùng được cho register |
-| Register thành công | `entityRef` trỏ tới entity đúng |
-| Catalog descriptor ở thư mục con | `catalogInfoPath` đúng đường dẫn |
-| Entity có namespace riêng | Liên kết Catalog mở đúng namespace |
-| Không bật tài liệu | Link Documentation không xuất hiện |
-| Custom action thành công | Tất cả output contract có giá trị đúng kiểu |
-| Step publish thất bại | Task hiển thị lỗi; không có link repository giả |
-| Step register thất bại | Task log cho biết lỗi; không hiển thị entity link không hợp lệ |
-| Hủy task giữa workflow | Không chạy step sau; side effect đã tạo được xử lý theo thiết kế |
-| Output text có thông tin cấu hình | Không chứa secret hoặc dữ liệu nhạy cảm |
+| Repository publish succeeded | `remoteUrl` opens the correct repository |
+| Publish returned contents URL | `repoContentsUrl` works for register |
+| Register succeeded | `entityRef` points to the right entity |
+| Catalog descriptor in subdirectory | `catalogInfoPath` specifies the correct path |
+| Entity in a custom namespace | Catalog link opens the correct namespace |
+| Documentation not enabled | Documentation link does not appear |
+| Custom action succeeded | All contract outputs have the expected types and values |
+| Publish step failed | Task displays error; no fake repository link |
+| Register step failed | Task log indicates error; no invalid entity link displayed |
+| Task cancelled mid-workflow | Subsequent steps do not run; created side effects handled per design |
+| Output text has config info | Contains no secrets or sensitive data |
 
-### 10.3. Kiểm tra đường dẫn và quyền truy cập
+### 10.3. Verifying Paths and Access Permissions
 
-Mở từng liên kết trong một phiên người dùng phù hợp:
+Open each link in an appropriate user session:
 
-- Repository URL có thể yêu cầu quyền truy cập Git provider.
-- Catalog entity cần được Catalog ingest và người dùng có quyền xem.
-- Dashboard triển khai có thể cần SSO hoặc quyền cloud riêng.
-- TechDocs có thể chưa sẵn sàng nếu build/publish tài liệu chạy bất đồng bộ.
+- Repository URLs may require access permissions on the Git provider.
+- Catalog entities must be ingested by the Catalog and the user must have read permission.
+- Deployment dashboards may require SSO or separate cloud permissions.
+- TechDocs may not be ready yet if documentation build/publish runs asynchronously.
 
-Backstage trả liên kết không có nghĩa người dùng tự động được cấp quyền ở hệ thống đích. Cần xác minh cả URL lẫn authorization tại nơi đích.
+Backstage returning a link does not automatically grant the user access to the target system. Verify both the URL and authorization on the destination system.
 
-## 11. Bài thực hành: trả kết quả service sau khi tạo
+## 11. Hands-On Exercise: Returning Service Results After Creation
 
-### Bối cảnh
+### Context
 
-Nhóm platform cung cấp template tạo `payments-api`. Workflow tạo source code, publish repository, đăng ký Component vào Catalog và triển khai staging. Sau khi hoàn tất, người dùng cần liên kết repository, Component và deployment dashboard.
+The platform team provides a template to create `payments-api`. The workflow generates source code, publishes the repository, registers the Component in the Catalog, and deploys to staging. Upon completion, the user needs links to the repository, Component, and deployment dashboard.
 
-### Các bước thực hiện
+### Execution Steps
 
-1. Tạo template `create-payments-service` với các parameter `name`, `owner`, `repoUrl` và `environment`.
-2. Thêm step `fetchBase` dùng `fetch:template` để render skeleton và `catalog-info.yaml`.
-3. Thêm step `publish` dùng `publish:github`; kiểm tra output `remoteUrl` và `repoContentsUrl`.
-4. Thêm step `register` dùng `catalog:register`, truyền `repoContentsUrl` và `catalogInfoPath`.
-5. Xác nhận output `entityRef` và `catalogInfoUrl` từ step register.
-6. Thêm action triển khai staging; action trả `deploymentId`, `dashboardUrl` và `status`.
-7. Khai báo `spec.output.links` cho Repository, Open in Catalog và Deployment dashboard.
-8. Khai báo `spec.output.text` để hiển thị tên service, owner và hướng dẫn tiếp theo.
-9. Thêm điều kiện nếu một liên kết là tùy chọn; bảo đảm điều kiện output khớp điều kiện step.
-10. Chạy template trong môi trường development và mở từng liên kết.
-11. Thử làm register thất bại bằng descriptor sai; xác nhận task detail có log và không hiển thị Catalog link giả.
-12. Thử hủy task trong khi action triển khai chạy; xác nhận abort và xử lý side effect theo thiết kế.
-13. Kiểm tra output text và log không chứa secret.
-14. Ghi lại output contract của từng action để template có thể được bảo trì khi action module thay đổi.
+1. Create the template `create-payments-service` with parameters `name`, `owner`, `repoUrl`, and `environment`.
+2. Add a `fetchBase` step using `fetch:template` to render the skeleton and `catalog-info.yaml`.
+3. Add a `publish` step using `publish:github`; check outputs `remoteUrl` and `repoContentsUrl`.
+4. Add a `register` step using `catalog:register`, passing `repoContentsUrl` and `catalogInfoPath`.
+5. Verify outputs `entityRef` and `catalogInfoUrl` from the register step.
+6. Add a staging deployment action; the action returns `deploymentId`, `dashboardUrl`, and `status`.
+7. Declare `spec.output.links` for Repository, Open in Catalog, and Deployment dashboard.
+8. Declare `spec.output.text` to display the service name, owner, and next steps.
+9. Add conditions if a link is optional; ensure output conditions match step conditions.
+10. Run the template in a development environment and open each link.
+11. Test failing `register` with an invalid descriptor; confirm task details contain logs and no broken Catalog link is shown.
+12. Test cancelling the task while the deployment action is running; verify abort handling and side-effect handling per design.
+13. Verify `output.text` and logs contain no secrets.
+14. Document each action's output contract so the template remains maintainable when action modules change.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Output của publish action được đọc đúng qua `steps`.
-- Repository link mở đúng trang Git provider.
-- Register action trả entity reference đúng Component.
-- Catalog link dùng `entityRef`, không tự ghép URL.
-- Deployment action trả dashboard URL và trạng thái có ý nghĩa.
-- `output.text` tóm tắt kết quả và hướng dẫn bước tiếp theo.
-- Output tùy chọn chỉ xuất hiện khi step tương ứng chạy thành công.
-- Task failure/cancel được thể hiện đúng trong task detail.
-- Không đưa secret hoặc log nội bộ vào trang kết quả.
+- Publish action outputs are read accurately via `steps`.
+- Repository link opens the correct Git provider page.
+- Register action returns the entity reference for the right Component.
+- Catalog link uses `entityRef`, not a manually concatenated URL.
+- Deployment action returns a meaningful dashboard URL and status.
+- `output.text` summarizes the outcome and next-step guidance.
+- Optional outputs appear only when the corresponding step ran successfully.
+- Task failure/cancellation is accurately reflected in task details.
+- No secrets or internal logs are exposed on the results page.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Action output, step output và template output khác nhau như thế nào?
-2. `remoteUrl` và `repoContentsUrl` thường được dùng cho mục đích gì?
-3. Vì sao nên truyền `repoContentsUrl` vào `catalog:register`?
-4. `entityRef` khác URL Catalog như thế nào?
-5. `output.text` phù hợp với loại thông tin nào?
-6. Làm thế nào để ẩn link tài liệu khi step publish tài liệu không chạy?
-7. Vì sao cần kiểm tra output contract ở `/create/actions`?
-8. Hủy task có tự động rollback repository hoặc cloud resource không?
-9. Vì sao task logs và template output cần được thiết kế riêng?
-10. Vì sao link hợp lệ không đồng nghĩa người dùng có quyền truy cập hệ thống đích?
+1. How do action output, step output, and template output differ?
+2. What are `remoteUrl` and `repoContentsUrl` typically used for?
+3. Why should `repoContentsUrl` be passed into `catalog:register`?
+4. How does `entityRef` differ from a Catalog URL?
+5. What types of information is `output.text` suitable for?
+6. How do you hide the documentation link when the doc-publishing step did not run?
+7. Why should you check output contracts at `/create/actions`?
+8. Does cancelling a task automatically roll back repositories or cloud resources?
+9. Why should task logs and template outputs be designed separately?
+10. Why does a valid link not imply the user has access permissions on the target system?
 
-## 12. Nguyên tắc trả kết quả cho người dùng
+## 12. Principles for Returning Results to Users
 
-- Dùng action output làm nguồn dữ liệu cho step tiếp theo và template output.
-- Dùng `remoteUrl` cho liên kết repository và `repoContentsUrl` cho bước đăng ký Catalog khi action cung cấp các trường đó.
-- Dùng `entityRef` để tạo liên kết mở entity trong Catalog.
-- Dùng `output.text` cho hướng dẫn và tóm tắt ngắn gọn.
-- Dùng `if` trên output item cho kết quả tùy chọn.
-- Kiểm tra output contract tại action đã đăng ký và theo đúng phiên bản.
-- Chỉ hiển thị kết quả đã được action xác nhận.
-- Dùng task detail và log để điều tra lỗi; không biến output thành bản sao log.
-- Thiết kế action có thể hủy và xử lý side effect đã tạo.
-- Không hiển thị secret hoặc giả định rằng link tự cấp quyền ở hệ thống đích.
+- Use action outputs as the data source for subsequent steps and template outputs.
+- Use `remoteUrl` for repository links and `repoContentsUrl` for Catalog registration when actions provide those fields.
+- Use `entityRef` to construct links that open entities in the Catalog.
+- Use `output.text` for concise guidance and summaries.
+- Use `if` on output items for optional results.
+- Verify output contracts on registered actions for your specific version.
+- Display only results confirmed by actions.
+- Use task details and logs to investigate errors; do not turn outputs into a log dump.
+- Design actions to support cancellation and handle created side effects.
+- Never expose secrets or assume a link grants authorization on the target system.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): step output, `spec.output.links`, `spec.output.text` và điều kiện output.
-- [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/): luồng chạy template, trang thành công/thất bại, task list và Start Over.
-- [Backstage — Built-in Actions](https://backstage.io/docs/features/software-templates/builtin-actions/): action fetch, publish và register cùng action modules.
-- [Backstage — Catalog Register Action](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-backend/src/scaffolder/actions/builtin/catalog/register.ts): input và output của `catalog:register`.
-- [Backstage — Adding Templates](https://backstage.io/docs/features/software-templates/adding-templates/): đưa template vào Catalog và refresh location.
+- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): step outputs, `spec.output.links`, `spec.output.text`, and output conditions.
+- [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/): template execution flow, success/failure pages, task list, and Start Over.
+- [Backstage — Built-in Actions](https://backstage.io/docs/features/software-templates/builtin-actions/): fetch, publish, and register actions and action modules.
+- [Backstage — Catalog Register Action](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-backend/src/scaffolder/actions/builtin/catalog/register.ts): inputs and outputs of `catalog:register`.
+- [Backstage — Adding Templates](https://backstage.io/docs/features/software-templates/adding-templates/): adding templates to the Catalog and refreshing locations.

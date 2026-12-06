@@ -1,53 +1,53 @@
-# Giới hạn kích thước, số luồng và tốc độ để chống lạm dụng
+# Limiting Size, Streams, and Rate to Prevent Abuse
 
-RSocket multiplex nhiều tương tác trên một kết nối và hỗ trợ truyền dữ liệu theo luồng. Những đặc điểm này giúp ứng dụng realtime hiệu quả, nhưng cũng tạo ra nhiều tài nguyên mà một client lỗi hoặc độc hại có thể tiêu thụ: bộ nhớ để nhận payload lớn, CPU để giải mã metadata, stream đang hoạt động, truy vấn tới dịch vụ phụ thuộc, hàng đợi và băng thông mạng.
+RSocket multiplexes many interactions over a single connection and supports streaming data flows. These traits make realtime applications efficient, yet also expose multiple resources that a buggy or malicious client can exhaust: memory to receive large payloads, CPU to decode metadata, active streams, queries to downstream dependencies, queues, and network bandwidth.
 
-Muốn chống lạm dụng, server cần áp dụng giới hạn ở nhiều tầng: kích thước frame và payload, số kết nối và stream đồng thời, số request trong một khoảng thời gian, nhu cầu dữ liệu của stream, thời gian xử lý và dung lượng queue. Một giới hạn đơn lẻ không đủ bảo vệ toàn bộ hệ thống. Ví dụ, backpressure kiểm soát tốc độ phát dữ liệu của stream nhưng không giới hạn số request-response mới được gửi mỗi giây; rate limit kiểm soát số request nhưng không ngăn một request duy nhất gửi payload rất lớn.
+To prevent abuse, the server must enforce limits across multiple layers: frame and payload size, concurrent connections and streams, request counts over time windows, stream data demand, processing duration, and queue capacity. No single limit suffices to protect the entire system. For instance, backpressure controls stream emission rate without capping new request-response calls per second; rate limiting caps request counts without stopping a single request from sending a massive payload.
 
-## 1. Những tài nguyên cần bảo vệ
+## 1. Resources That Need Protection
 
-Các tình huống lạm dụng thường gặp:
+Common abuse scenarios include:
 
-- Gửi payload hoặc metadata rất lớn khiến server tốn bộ nhớ để nhận, ghép mảnh và giải mã.
-- Mở nhiều kết nối hoặc khởi tạo quá nhiều stream đồng thời.
-- Gửi request liên tục tới một route tốn CPU hoặc truy vấn cơ sở dữ liệu.
-- Mở stream dài hạn nhưng tiêu thụ rất chậm, khiến tài nguyên phía server bị giữ lâu.
-- Gửi channel với tốc độ cao hơn khả năng xử lý của handler.
-- Tạo queue hoặc buffer không giới hạn để giữ dữ liệu đang chờ.
-- Mở kết nối rồi không gửi `SETUP`, hoặc gửi request nhưng không hoàn tất trong thời gian hợp lý.
-- Dùng nhiều tài khoản hoặc nhiều IP để vượt qua giới hạn được áp dụng riêng lẻ ở một lớp.
+- Sending huge payloads or metadata forcing the server to spend memory receiving, reassembling, and decoding them.
+- Opening many connections or initiating too many concurrent streams.
+- Flooding requests to CPU-intensive or database-heavy routes.
+- Opening long-lived streams while consuming very slowly, holding server resources open for long periods.
+- Sending channel messages faster than handlers can process them.
+- Creating unbounded queues or buffers to hold pending data.
+- Opening connections without sending `SETUP`, or sending requests that never complete within a reasonable time.
+- Using multiple accounts or IP addresses to bypass limits applied at only one layer.
 
-Hãy coi mỗi request là một khoản chi phí. Server cần giới hạn kích thước dữ liệu, số công việc đang chạy và tổng tốc độ phát sinh công việc từ mỗi danh tính cũng như toàn hệ thống.
+Treat every request as a cost. The server must bound data size, concurrent in-flight work, and total work generation rate per identity as well as globally across the system.
 
-## 2. Ma trận giới hạn theo từng tầng
+## 2. Multi-Layer Limit Matrix
 
-| Tài nguyên | Giới hạn nên có | Phạm vi áp dụng |
+| Resource | Recommended Limit | Enforcement Scope |
 |---|---|---|
-| Kết nối TCP/WebSocket | Số kết nối, tốc độ mở kết nối, timeout handshake | IP, principal, gateway và toàn server |
-| Frame transport | Kích thước frame tối đa | Transport hoặc WebSocket server |
-| Payload đã ghép mảnh | Kích thước data và metadata sau reassembly | Mỗi payload nhận vào |
-| Metadata | Số byte, số entry và độ dài từng trường | Mỗi payload hoặc SETUP |
-| Stream | Số stream đang hoạt động | Mỗi kết nối, principal/tenant và toàn server |
-| Request | Số request trong một cửa sổ thời gian | Principal, tenant, route và toàn hệ thống |
-| Xử lý nghiệp vụ | Số tác vụ đồng thời, thời gian xử lý | Từng route và dịch vụ phụ thuộc |
-| Stream output | Nhu cầu `REQUEST_N`, prefetch và buffer | Mỗi subscription |
-| Queue | Số phần tử hoặc tổng byte đang chờ | Mỗi producer/consumer và toàn ứng dụng |
+| TCP/WebSocket connections | Connection count, connection open rate, handshake timeout | IP, principal, gateway, and entire server |
+| Transport frames | Maximum frame size | Transport or WebSocket server |
+| Reassembled payloads | Data and metadata size after reassembly | Each inbound payload |
+| Metadata | Byte count, entry count, and per-field length | Each payload or `SETUP` |
+| Streams | Active stream count | Per connection, principal/tenant, and entire server |
+| Requests | Request count within a time window | Principal, tenant, route, and system-wide |
+| Business processing | Concurrent tasks, execution timeout | Per route and downstream dependency |
+| Stream output | `REQUEST_N` demand, prefetch, and buffers | Per subscription |
+| Queues | Element count or total pending bytes | Per producer/consumer and application-wide |
 
-Nên kết hợp giới hạn cứng ở transport với giới hạn theo danh tính ở tầng ứng dụng. Giới hạn theo IP hữu ích trước xác thực, nhưng không đủ khi nhiều người dùng hợp lệ cùng đi qua NAT hoặc một người dùng có thể đổi IP.
+Combine hard transport limits with identity-based application limits. IP-based limits help before authentication, though they fall short when many legitimate users sit behind NAT or a single user rotates IPs.
 
-## 3. Phân biệt frame size, payload size và fragmentation
+## 3. Distinguishing Frame Size, Payload Size, and Fragmentation
 
-RSocket frame và payload là hai khái niệm khác nhau:
+RSocket frames and payloads are two different concepts:
 
-- **Frame size** là kích thước một frame RSocket được transport chuyển tới tầng giao thức.
-- **Payload size** là tổng data và metadata của một thông điệp sau khi các fragment được ghép lại.
-- **Fragment size/MTU** là ngưỡng kích thước frame mà sender dùng để chia payload lớn thành nhiều fragment.
+- **Frame size** is the size of a single RSocket frame delivered by the transport to the protocol layer.
+- **Payload size** is the combined data and metadata of a message once fragments are reassembled.
+- **Fragment size/MTU** is the frame threshold a sender uses to split a large payload into multiple fragments.
 
-Theo đặc tả RSocket, kích thước tối đa của một frame là 16.777.215 byte. Fragmentation cho phép một payload được truyền qua nhiều frame nhỏ hơn, nhưng không tự giới hạn tổng kích thước payload sau khi ghép. Vì vậy, đặt `fragment-size` nhỏ không có nghĩa là đã ngăn client gửi một payload tổng thể rất lớn.
+Per the RSocket specification, the maximum size of a single frame is 16,777,215 bytes. Fragmentation allows a payload to travel across multiple smaller frames, yet does not inherently cap total reassembled payload size. Thus, setting a small `fragment-size` does not stop a client from sending a massive overall payload.
 
-RSocket Java cung cấp `maxInboundPayloadSize(...)` trên `RSocketServer` và `RSocketConnector` để giới hạn kích thước payload được reassemble. Giá trị này phải ít nhất 64 byte và lớn hơn hoặc bằng `Transport.maxFrameLength()` của transport đang dùng. Nếu muốn đặt giới hạn nhỏ hơn frame length mặc định, cần cấu hình transport tương ứng để hai giới hạn tương thích.
+RSocket Java provides `maxInboundPayloadSize(...)` on `RSocketServer` and `RSocketConnector` to cap reassembled payload sizes. This value must be at least 64 bytes and greater than or equal to the active transport's `Transport.maxFrameLength()`. To set a limit smaller than the default frame length, configure the transport accordingly so both limits remain compatible.
 
-Ví dụ cấu hình mức thấp cho server RSocket Java:
+Low-level RSocket Java server configuration example:
 
 ```java
 RSocketServer.create(acceptor)
@@ -57,14 +57,14 @@ RSocketServer.create(acceptor)
     .bind(transport);
 ```
 
-Trong đó:
+Here:
 
-- `maxInboundPayloadSize` giới hạn payload inbound sau khi ghép fragment.
-- `fragment(16 * 1024)` đặt MTU cho frame outbound do server gửi.
-- `maxTimeToFirstFrame` giới hạn thời gian server chờ frame đầu tiên như `SETUP` sau khi nhận kết nối.
-- `transport` phải có `maxFrameLength()` không vượt quá `maxInboundPayloadBytes`.
+- `maxInboundPayloadSize` caps inbound payloads after fragment reassembly.
+- `fragment(16 * 1024)` sets the MTU for outbound frames sent by the server.
+- `maxTimeToFirstFrame` limits how long the server waits for the first frame such as `SETUP` after accepting a connection.
+- `transport` must have a `maxFrameLength()` not exceeding `maxInboundPayloadBytes`.
 
-Phía client cũng có thể đặt giới hạn payload inbound để bảo vệ bộ nhớ của chính client:
+The client side can also set an inbound payload limit to protect its own memory:
 
 ```java
 RSocketConnector.create()
@@ -72,11 +72,11 @@ RSocketConnector.create()
     .connect(clientTransport);
 ```
 
-Không chọn giới hạn chỉ dựa trên khả năng tối đa của giao thức. Hãy đo payload thực tế của ứng dụng, chọn mức đủ cho request hợp lệ và chừa khoảng an toàn cho metadata cùng overhead.
+Do not pick limits based solely on protocol maximums. Measure actual application payloads, choose sizes sufficient for legitimate requests, and leave safety headroom for metadata and overhead.
 
-## 4. Cấu hình giới hạn WebSocket trong Spring Boot
+## 4. Configuring WebSocket Limits in Spring Boot
 
-Với RSocket chạy qua WebSocket, Spring Boot cung cấp các thuộc tính cho WebSocket server. Ví dụ:
+For RSocket running over WebSocket, Spring Boot exposes WebSocket server properties. For example:
 
 ```yaml
 spring:
@@ -89,21 +89,21 @@ spring:
         max-frame-payload-length: 64KB
 ```
 
-`spring.rsocket.server.spec.max-frame-payload-length` giới hạn frame payload mà WebSocket server chấp nhận. Thuộc tính này chỉ áp dụng cho WebSocket transport. `spring.rsocket.server.fragment-size` điều khiển kích thước frame khi phân mảnh dữ liệu gửi đi. Hai thuộc tính này không thay thế giới hạn tổng payload sau reassembly ở tầng RSocket Java.
+`spring.rsocket.server.spec.max-frame-payload-length` caps frame payloads accepted by the WebSocket server. This property applies only to the WebSocket transport. `spring.rsocket.server.fragment-size` controls outbound frame size when fragmenting data. Neither replaces the total reassembled payload limit at the RSocket Java layer.
 
-Với TCP, không có WebSocket frame spec. Cần cấu hình giới hạn ở RSocket transport/runtime và ở tầng ứng dụng. Hãy kiểm tra đúng transport trước khi áp dụng một thuộc tính cấu hình; không giả định mọi thuộc tính trong `spring.rsocket.server.spec` đều có tác dụng với TCP.
+For TCP, there is no WebSocket frame spec. Limits must be configured on the RSocket transport/runtime and at the application layer. Always check the transport in use before applying configuration properties; do not assume properties under `spring.rsocket.server.spec` take effect on TCP.
 
-## 5. Kiểm tra data và metadata ở tầng ứng dụng
+## 5. Validating Data and Metadata at the Application Layer
 
-Giới hạn ở tầng giao thức bảo vệ bộ nhớ khi nhận và ghép frame. Sau khi payload đã được giải mã, ứng dụng vẫn cần kiểm tra cấu trúc và kích thước theo nghiệp vụ:
+Protocol-layer limits protect memory while receiving and reassembling frames. Once a payload is decoded, the application still needs business-level structure and size checks:
 
-- Số phần tử trong một batch, ví dụ không nhận một request chứa hàng trăm nghìn ID.
-- Độ dài chuỗi, tên file, trường tìm kiếm hoặc nội dung chat.
-- Số entry trong composite metadata và độ dài từng giá trị.
-- Số bộ lọc, điều kiện truy vấn hoặc trường sắp xếp mà client yêu cầu.
-- Kích thước file hoặc nội dung nhị phân mà nghiệp vụ cho phép.
+- Number of items in a batch, e.g., rejecting a request containing hundreds of thousands of IDs.
+- String lengths, filenames, search queries, or chat message bodies.
+- Number of entries in composite metadata and length of each value.
+- Number of filters, query predicates, or sort fields requested by the client.
+- File or binary content sizes allowed by business rules.
 
-Ví dụ kiểm tra DTO trước khi gọi service:
+Example validating a DTO before invoking a service:
 
 ```java
 @MessageMapping("orders.batch-find")
@@ -120,19 +120,19 @@ public Flux<OrderView> findBatch(@Payload BatchOrderRequest request) {
 }
 ```
 
-Kiểm tra trong handler diễn ra sau bước nhận và decode payload. Vì vậy, nó không thay thế `maxInboundPayloadSize`; hai lớp kiểm soát bảo vệ hai giai đoạn khác nhau.
+Handler-level validation happens after receiving and decoding the payload. Therefore, it does not replace `maxInboundPayloadSize`; the two controls protect different stages.
 
-Metadata cũng cần giới hạn riêng. Không cho phép metadata tùy ý chứa chuỗi lớn, hàng nghìn entry hoặc cấu trúc lồng nhau sâu. Chỉ chấp nhận MIME type và schema đã định nghĩa, đồng thời giới hạn độ dài các giá trị như route variable, correlation ID và tenant context.
+Metadata also requires dedicated limits. Never allow arbitrary metadata containing huge strings, thousands of entries, or deeply nested structures. Accept only defined MIME types and schemas, and cap lengths of values such as route variables, correlation IDs, and tenant contexts.
 
-## 6. Giới hạn số kết nối và stream đồng thời
+## 6. Limiting Concurrent Connections and Streams
 
-RSocket multiplex nhiều stream trên một kết nối. Một client không cần mở một kết nối mới cho mỗi request, nhưng cũng không nên được phép tạo số stream không giới hạn. Nên áp dụng ít nhất ba mức:
+RSocket multiplexes many streams over one connection. A client does not need to open a new connection per request, nor should it be allowed to create unlimited streams. Enforce at least three levels:
 
-1. **Per connection**: giới hạn số stream đồng thời trên một kết nối.
-2. **Per principal/tenant**: giới hạn tổng số stream của một người dùng hoặc tenant, kể cả khi họ mở nhiều kết nối.
-3. **Global**: giới hạn tổng số công việc đang chạy trên một instance hoặc toàn cụm.
+1. **Per connection**: limit concurrent streams on a single connection.
+2. **Per principal/tenant**: limit total streams for a user or tenant, even across multiple connections.
+3. **Global**: limit total active work on an instance or across the cluster.
 
-Ví dụ dùng `Semaphore` để giới hạn số request-response đang thực thi đồng thời trong một instance:
+Example using a `Semaphore` to cap concurrent request-response executions within an instance:
 
 ```java
 private final Semaphore requestSlots = new Semaphore(128);
@@ -150,11 +150,11 @@ public Mono<OrderView> find(@Payload FindOrderRequest request) {
 }
 ```
 
-`tryAcquire()` từ chối ngay khi hết slot, tránh tạo một hàng đợi chờ không giới hạn. `doFinally` giải phóng slot khi publisher hoàn tất, phát lỗi hoặc bị hủy. Dùng `Mono.defer` để việc lấy slot xảy ra khi mỗi subscription bắt đầu, không phải khi Spring tạo publisher.
+`tryAcquire()` rejects immediately when slots are exhausted, avoiding an unbounded wait queue. `doFinally` releases the slot when the publisher completes, errors, or cancels. Use `Mono.defer` so slot acquisition occurs when each subscription starts, not when Spring builds the publisher.
 
-Ví dụ trên là giới hạn toàn cục trong một instance. Muốn giới hạn theo connection hoặc principal, cần duy trì counter/permit theo định danh đáng tin cậy và giải phóng khi stream kết thúc. Không dùng `tenantId` do client tự khai báo làm khóa quota trước khi xác minh danh tính. Trong môi trường nhiều instance, semaphore cục bộ không tạo ra quota toàn cụm; cần gateway hoặc bộ giới hạn phân tán nếu quota phải có hiệu lực toàn hệ thống.
+The example above is a global limit within one instance. To limit per connection or per principal, maintain counters/permits keyed by a trusted identifier and release them when streams end. Never use a client-supplied `tenantId` as a quota key before identity verification. In multi-instance deployments, a local semaphore does not enforce a cluster-wide quota; use a gateway or distributed limiter if quotas must hold system-wide.
 
-Đối với stream dài hạn, giữ permit trong suốt thời gian stream hoạt động:
+For long-lived streams, retain the permit for the entire active duration of the stream:
 
 ```java
 private final Semaphore watchSlots = new Semaphore(64);
@@ -172,13 +172,13 @@ public Flux<OrderEvent> watch(@Payload OrderWatchRequest request) {
 }
 ```
 
-Permit chỉ được giữ cho tới khi stream hoàn tất, lỗi hoặc bị cancel. Nếu client giữ stream mở lâu nhưng không tiêu thụ, flow control và timeout vẫn cần thiết để tránh giữ tài nguyên vô thời hạn.
+The permit is held only until the stream completes, errors, or cancels. If a client keeps a stream open long-term without consuming, flow control and timeouts are still required to avoid holding resources indefinitely.
 
-## 7. Giới hạn số tác vụ song song trong request-channel
+## 7. Limiting Parallel Tasks Inside Request-Channel
 
-Một request-channel có thể mang nhiều payload đầu vào. Nếu handler dùng `flatMap` mà không đặt concurrency, nhiều thao tác phụ thuộc có thể chạy cùng lúc và làm cạn connection pool hoặc thread pool.
+A request-channel can carry many inbound payloads. If a handler uses `flatMap` without setting concurrency, many downstream operations can execute simultaneously and exhaust connection or thread pools.
 
-Ví dụ giới hạn tối đa 16 tác vụ xử lý song song:
+Example capping parallel processing to at most 16 tasks:
 
 ```java
 @MessageMapping("events.ingest")
@@ -191,29 +191,29 @@ public Flux<EventAck> ingest(@Payload Flux<ClientEvent> events) {
 }
 ```
 
-Nếu cần giữ thứ tự sự kiện, dùng `concatMap` để xử lý tuần tự:
+If event ordering must be preserved, use `concatMap` for sequential processing:
 
 ```java
 return events.concatMap(event -> eventService.accept(event)
     .map(result -> new EventAck(event.eventId(), result.status())));
 ```
 
-`flatMap(..., 16)` giới hạn số publisher con đang hoạt động ở pipeline này; `concatMap` chỉ xử lý một publisher con tại một thời điểm. Hãy chọn theo yêu cầu thứ tự và năng lực của dịch vụ phụ thuộc. Giới hạn concurrency của một handler không thay thế quota tổng thể theo tenant hoặc toàn server.
+`flatMap(..., 16)` caps active inner publishers in this pipeline; `concatMap` processes only one inner publisher at a time. Choose based on ordering guarantees and downstream capacity. Handler concurrency limits do not substitute for overall per-tenant or server-wide quotas.
 
-## 8. Backpressure và REQUEST_N
+## 8. Backpressure and REQUEST_N
 
-RSocket dùng cơ chế credit-based flow control cho `request-stream` và `request-channel`. Requester gửi `REQUEST_N` để cấp quyền cho responder phát thêm một số payload. Responder chỉ được phát trong phạm vi demand đã được cấp; khi hết credit, nó phải chờ requester cấp thêm.
+RSocket uses credit-based flow control for `request-stream` and `request-channel`. The requester sends `REQUEST_N` to grant the responder credit to emit a certain number of payloads. The responder may only emit within the granted demand; once credit runs out, it must wait for the requester to grant more.
 
-Điều này bảo vệ consumer chậm khỏi việc bị đẩy dữ liệu vô hạn. Tuy nhiên, backpressure không giới hạn:
+This protects slow consumers from unbounded data pushes. However, backpressure does not limit:
 
-- Số request-response hoặc fire-and-forget mà client khởi tạo trong một giây.
-- Số stream mới được mở đồng thời.
-- Kích thước một payload đơn lẻ.
-- Chi phí CPU của một request hoặc truy vấn dữ liệu.
+- How many request-response or fire-and-forget calls a client initiates per second.
+- How many new streams are opened concurrently.
+- The byte size of a single payload.
+- The CPU cost of a request or database query.
 
-Vì vậy, hãy dùng backpressure cho stream, đồng thời dùng payload cap, concurrency limit và rate limit cho những tài nguyên còn lại.
+Therefore, use backpressure for streams alongside payload caps, concurrency limits, and rate limits for the remaining resources.
 
-Ví dụ giới hạn tốc độ prefetch ở responder bằng `LimitRateInterceptor` của RSocket Java:
+Example limiting responder prefetch speed with RSocket Java's `LimitRateInterceptor`:
 
 ```java
 RSocketServer.create(acceptor)
@@ -223,21 +223,21 @@ RSocketServer.create(acceptor)
     .bind(transport);
 ```
 
-Interceptor này áp dụng `Flux.limitRate` lên các stream outbound để điều chỉnh cách demand từ peer được chuyển thành batch prefetch. Nó hữu ích để kiểm soát lượng phần tử mà publisher lấy trước, nhưng **không phải rate limiter cho số request mới** và cũng không giới hạn byte của mỗi payload.
+This interceptor applies `Flux.limitRate` to outbound streams to regulate how peer demand translates into prefetch batches. It helps bound how many elements a publisher prefetches, yet **is not a rate limiter for new requests** and does not cap per-payload bytes.
 
-Không đặt `onBackpressureBuffer()` với dung lượng không giới hạn. Nếu nguồn dữ liệu là hot publisher và không thể giảm tốc, hãy dùng buffer có giới hạn cùng chính sách overflow rõ ràng, hoặc loại bỏ sự kiện cũ/mới theo yêu cầu nghiệp vụ.
+Never place an unbounded `onBackpressureBuffer()`. If the source is a hot publisher that cannot slow down, use a bounded buffer with an explicit overflow strategy, or drop older/newer events per business rules.
 
-## 9. Giới hạn số request theo thời gian bằng RSocket LEASE
+## 9. Limiting Requests Over Time with RSocket LEASE
 
-RSocket có extension **Leasing** để responder cấp cho requester một số lượng request được phép gửi trong một khoảng thời gian. Một lease gồm:
+RSocket includes a **Leasing** extension allowing a responder to grant a requester a quota of requests over a time window. A lease includes:
 
-- `numberOfRequests`: số request được phép thực hiện.
-- `timeToLive`: khoảng thời gian lease còn hiệu lực.
-- Metadata tùy chọn nếu ứng dụng cần truyền thêm ngữ cảnh.
+- `numberOfRequests`: number of requests permitted.
+- `timeToLive`: duration the lease remains valid.
+- Optional metadata if the application needs to convey extra context.
 
-LEASE giới hạn số request mà peer được phép khởi tạo trong thời gian lease, áp dụng cho các interaction type. Nó không giới hạn số payload trong một stream, không giới hạn kích thước payload và không thay thế kiểm soát đồng thời ở handler.
+`LEASE` limits how many requests a peer may initiate during the lease window across interaction types. It does not limit payloads within an active stream, does not cap payload sizes, and does not replace handler concurrency controls.
 
-Ví dụ server cấp tối đa 40 request mỗi giây:
+Example server granting up to 40 requests per second:
 
 ```java
 RSocketServer.create(acceptor)
@@ -248,7 +248,7 @@ RSocketServer.create(acceptor)
     .bind(transport);
 ```
 
-Client phải bật khả năng lease và tôn trọng quota được cấp:
+The client must enable leasing and respect the granted quota:
 
 ```java
 RSocketConnector.create()
@@ -256,28 +256,28 @@ RSocketConnector.create()
     .connect(clientTransport);
 ```
 
-`maxPendingRequests(16)` giới hạn số request đang chờ lease được cấp. Giá trị này không phải số request mỗi giây; quota theo thời gian được xác định bởi các `Lease` mà server phát.
+`maxPendingRequests(16)` caps how many requests may wait for a lease to be granted. This value is not requests per second; time-window quotas are determined by the `Lease` frames emitted by the server.
 
-Leasing là cơ chế điều tiết ở cấp kết nối/requester. Nếu server có nhiều client hoặc cần quota theo user/tenant/route, vẫn phải kết hợp rate limiter ở tầng ứng dụng. Không nên giả định một lease chung tự chia đều tài nguyên giữa các tenant.
+Leasing operates at the connection/requester level. If a server handles many clients or requires quotas per user/tenant/route, still pair it with application-layer rate limiters. Do not assume a shared lease automatically distributes resources fairly across tenants.
 
-## 10. Rate limiting ở tầng ứng dụng
+## 10. Rate Limiting at the Application Layer
 
-Rate limiter thường dùng token bucket hoặc sliding window. Với token bucket:
+Rate limiters commonly use token bucket or sliding window algorithms. With a token bucket:
 
-1. Bucket có dung lượng tối đa, cho phép một burst ngắn.
-2. Token được bổ sung đều theo thời gian.
-3. Mỗi request tiêu thụ một hoặc nhiều token tùy chi phí.
-4. Nếu không đủ token, server từ chối request hoặc yêu cầu client thử lại sau.
+1. The bucket has a maximum capacity, permitting short bursts.
+2. Tokens replenish steadily over time.
+3. Each request consumes one or more tokens depending on cost.
+4. When tokens are insufficient, the server rejects the request or asks the client to retry later.
 
-Nên đặt quota theo nhiều chiều:
+Enforce quotas across multiple dimensions:
 
-- Principal đã xác thực.
-- Tenant đã được xác minh.
-- Route hoặc nhóm thao tác.
-- IP/gateway cho lưu lượng trước xác thực.
-- Tổng quota của toàn dịch vụ.
+- Authenticated principal.
+- Verified tenant.
+- Route or operation group.
+- IP/gateway for pre-authentication traffic.
+- Global quota for the entire service.
 
-Ví dụ áp dụng rate limiter trong handler bằng một interface do ứng dụng triển khai:
+Example applying a rate limiter inside a handler using an application-defined interface:
 
 ```java
 @MessageMapping("orders.find")
@@ -296,23 +296,23 @@ public Mono<OrderView> find(@Payload FindOrderRequest request) {
 }
 ```
 
-`rateLimiter` ở đây là thành phần ứng dụng cung cấp thuật toán token bucket hoặc sliding window. Khóa quota phải lấy từ principal đã xác thực, không lấy trực tiếp từ trường `userId` hoặc `tenantId` trong payload. Với hệ thống nhiều replica, cần đồng bộ quota hoặc đặt rate limiter ở API gateway để tránh mỗi instance cấp một quota riêng làm tổng quota vượt mức.
+`rateLimiter` here is an application component implementing a token bucket or sliding window. Quota keys must come from the authenticated principal, never directly from `userId` or `tenantId` fields in the payload. In multi-replica deployments, synchronize quotas or enforce rate limits at an API gateway so individual instances do not multiply the allowed total quota.
 
-Đoạn mã giả định route đã được Spring Security xác thực và security context luôn có mặt. Nếu không có principal, ứng dụng phải fail closed theo chính sách xác thực; không được bỏ qua bước rate limit hoặc trả kết quả rỗng như thể request đã thành công.
+This snippet assumes the route is authenticated by Spring Security and a security context is always present. If no principal exists, the application must fail closed per authentication policy; never skip the rate limit check or return an empty result as if the request succeeded.
 
-Khi từ chối trước khi bắt đầu xử lý nghiệp vụ, có thể dùng `RejectedException` để phát RSocket `REJECTED`. Responder cần từ chối trước side effect để caller biết request chưa được xử lý. Client nên retry có backoff nếu contract cho phép; retry ngay lập tức sẽ làm tình trạng quá tải nặng hơn.
+When rejecting before business execution starts, `RejectedException` can emit an RSocket `REJECTED` error. The responder must reject before side effects so the caller knows the request was not processed. Clients should retry with backoff if the contract allows; immediate retries worsen overload.
 
-## 11. Timeout và giới hạn thời gian sống của công việc
+## 11. Timeouts and Bounding Task Lifetimes
 
-Giới hạn kích thước và tốc độ vẫn chưa đủ nếu một request có thể giữ tài nguyên vô thời hạn. Cần đặt timeout phù hợp cho:
+Size and rate limits are still insufficient if a single request can hold resources indefinitely. Set appropriate timeouts for:
 
-- Thời gian chờ frame đầu tiên/SETUP sau khi transport được chấp nhận.
-- Thời gian xử lý request-response.
-- Thời gian chờ dịch vụ phụ thuộc như database hoặc HTTP service.
-- Thời gian idle tối đa của stream realtime.
-- Thời gian giữ kết nối không hoạt động.
+- Waiting for the first frame/`SETUP` after transport acceptance.
+- Request-response processing duration.
+- Waiting on downstream dependencies such as databases or HTTP services.
+- Maximum idle duration of realtime streams.
+- Retaining inactive connections.
 
-RSocket Java có `maxTimeToFirstFrame(Duration)` trên `RSocketServer` để giới hạn thời gian chờ frame đầu tiên sau khi accept connection. Ở tầng ứng dụng, dùng timeout theo route và theo SLA:
+RSocket Java provides `maxTimeToFirstFrame(Duration)` on `RSocketServer` to cap how long the server waits for the initial frame after accepting a connection. At the application layer, apply timeouts per route and SLA:
 
 ```java
 @MessageMapping("reports.generate")
@@ -322,20 +322,20 @@ public Mono<ReportView> generate(@Payload ReportRequest request) {
 }
 ```
 
-Với stream, timeout có thể là thời gian chờ giữa các tín hiệu hoặc deadline tổng tùy operator được chọn. `Flux.timeout(Duration)` thường là timeout khi không có tín hiệu trong khoảng thời gian đó, không phải tự động là giới hạn tổng thời gian stream. Nếu cần deadline tổng, hãy thiết kế deadline riêng và hủy subscription khi hết hạn.
+For streams, a timeout may apply to gaps between signals or an overall deadline depending on the chosen operator. `Flux.timeout(Duration)` typically triggers when no signal arrives within that duration, not automatically as a total stream lifetime limit. If a hard total deadline is required, implement a separate deadline and cancel the subscription when it expires.
 
-Khi timeout hoặc client cancel, handler cần propagate cancellation tới truy vấn và dịch vụ phụ thuộc để giải phóng tài nguyên. Không chỉ dừng việc gửi response mà vẫn để công việc nền tiếp tục chạy.
+Upon timeout or client cancellation, handlers must propagate cancellation to underlying queries and dependencies to release resources. Do not merely stop emitting responses while leaving background work running.
 
-## 12. Queue hữu hạn và load shedding
+## 12. Bounded Queues and Load Shedding
 
-Nếu hệ thống nhận công việc nhanh hơn tốc độ xử lý, queue sẽ tăng. Queue vô hạn chỉ trì hoãn thời điểm cạn bộ nhớ. Nên đặt:
+If work arrives faster than the system processes it, queues grow. Unbounded queues merely delay out-of-memory failures. Configure:
 
-- Số phần tử tối đa trong queue.
-- Tổng byte tối đa nếu phần tử có kích thước khác nhau.
-- Thời gian tối đa một phần tử được phép chờ.
-- Chính sách khi queue đầy: từ chối, drop, coalesce hoặc ghi vào broker bền vững.
+- Maximum element count in queues.
+- Maximum total bytes when items vary in size.
+- Maximum wait time allowed per queued item.
+- Full-queue policy: reject, drop, coalesce, or persist to a durable broker.
 
-Ví dụ với một nguồn hot publisher không thể điều tiết, có thể dùng buffer giới hạn:
+Example for a hot publisher source that cannot slow down, using a bounded buffer:
 
 ```java
 Flux<MetricEvent> boundedMetrics = hotMetrics
@@ -346,95 +346,95 @@ Flux<MetricEvent> boundedMetrics = hotMetrics
     );
 ```
 
-Ví dụ chọn `DROP_OLDEST` phù hợp với metric hoặc trạng thái realtime mà giá trị mới quan trọng hơn lịch sử cũ. Với lệnh thanh toán hoặc sự kiện nghiệp vụ không được mất, không dùng chính sách drop; hãy từ chối sớm hoặc ghi vào hàng đợi bền vững có dung lượng và chính sách retry rõ ràng.
+Choosing `DROP_OLDEST` fits metrics or realtime state where newer readings matter more than stale history. For payment commands or business events that must never be dropped, do not use drop policies; reject early or persist to a durable queue with bounded capacity and explicit retry semantics.
 
-Load shedding là từ chối có kiểm soát khi server đã gần ngưỡng bảo vệ. Dùng `RejectedException` khi request hợp lệ nhưng không được tiếp nhận vì thiếu năng lực. Ghi metric về số lần từ chối và tránh để client retry tức thì.
+Load shedding means controlled rejection when the server approaches protective thresholds. Use `RejectedException` when a valid request cannot be accepted due to lack of capacity. Record metrics for rejections and prevent clients from retrying immediately.
 
-## 13. Giới hạn kết nối và chống mở kết nối hàng loạt
+## 13. Connection Limits and Preventing Connection Floods
 
-RSocket multiplex nhiều stream trên một kết nối, do đó client nên tái sử dụng kết nối cho các tương tác liên quan. Ở phía server và gateway, giới hạn:
+RSocket multiplexes many streams over one connection, so clients should reuse connections for related interactions. On servers and gateways, limit:
 
-- Số kết nối đồng thời trên mỗi IP hoặc principal.
-- Tốc độ mở kết nối mới trong một khoảng thời gian.
-- Số kết nối tổng thể mà mỗi instance có thể phục vụ.
-- Thời gian chờ SETUP và số kết nối chưa hoàn tất xác thực.
-- Số kết nối nhàn rỗi và thời gian giữ chúng.
+- Concurrent connections per IP or principal.
+- Rate of new connection openings over a time window.
+- Total connections served per instance.
+- `SETUP` wait time and unauthenticated pending connections.
+- Idle connections and how long they are kept open.
 
-Giới hạn trước xác thực nên dùng IP/gateway và có ngưỡng phù hợp với NAT. Sau xác thực, áp dụng quota theo principal/tenant để một người dùng không thể mở nhiều kết nối nhằm vượt giới hạn stream. Trong triển khai rolling, drain kết nối có kiểm soát để tránh reconnect storm.
+Pre-authentication limits should use IP/gateway with thresholds accounting for NAT. Post-authentication, enforce quotas per principal/tenant so a single user cannot open multiple connections to bypass stream limits. During rolling deployments, drain connections gracefully to prevent reconnect storms.
 
-## 14. Phân loại lỗi khi vượt giới hạn
+## 14. Classifying Errors When Limits Are Exceeded
 
-Không phải mọi vi phạm quota đều cần đóng kết nối. Chọn phạm vi từ chối phù hợp:
+Not every quota violation requires closing the connection. Pick the appropriate rejection scope:
 
-| Tình huống | Cách phản hồi thường phù hợp | Phạm vi |
+| Situation | Typical Appropriate Response | Scope |
 |---|---|---|
-| Payload vượt giới hạn frame hoặc reassembly | Từ chối frame/payload theo cơ chế transport/protocol | Frame, payload hoặc kết nối tùy lỗi |
-| DTO sai cấu trúc hoặc trường vượt giới hạn | `INVALID` hoặc lỗi ứng dụng theo contract | Request hiện tại |
-| Hết quota request tạm thời | `REJECTED` | Request hiện tại |
-| Hết slot xử lý đồng thời | `REJECTED` trước side effect | Request hiện tại |
-| Stream bị requester hủy | `CANCEL` | Stream tương ứng |
-| SETUP không đáp ứng chính sách | Từ chối setup | Kết nối mới |
-| Vi phạm bảo mật nghiêm trọng hoặc lặp lại | Từ chối request, thu hồi session hoặc đóng kết nối theo chính sách | Request hoặc kết nối |
+| Payload exceeds frame or reassembly limit | Reject frame/payload per transport/protocol mechanism | Frame, payload, or connection depending on error |
+| Malformed DTO or field exceeds limit | `INVALID` or contract-defined application error | Current request |
+| Request quota temporarily exhausted | `REJECTED` | Current request |
+| Concurrent processing slots exhausted | `REJECTED` prior to side effects | Current request |
+| Stream cancelled by requester | `CANCEL` | Corresponding stream |
+| `SETUP` violates policy | Reject setup | New connection |
+| Severe or repeated security violations | Reject request, revoke session, or close connection per policy | Request or connection |
 
-Thông báo lỗi nên cung cấp mã ổn định và thông tin retry an toàn nếu ứng dụng hỗ trợ. Không gửi chi tiết nội bộ, stack trace hoặc cấu hình quota nhạy cảm cho client.
+Error messages should provide stable error codes and safe retry hints if supported by the application. Never send internal details, stack traces, or sensitive quota configurations to clients.
 
-## 15. Quan sát và cảnh báo
+## 15. Observability and Alerting
 
-Theo dõi các chỉ số sau để phát hiện lạm dụng trước khi server cạn tài nguyên:
+Track these metrics to detect abuse before server resources exhaust:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Active connections | Số kết nối TCP/WebSocket hiện hành |
-| Active streams | Số stream đang chạy trên mỗi instance và mỗi connection |
-| Rejected requests | Request bị từ chối do rate limit hoặc hết slot |
-| Payload size distribution | Phân bố kích thước data và metadata |
-| Frame/reassembly failures | Lỗi do frame hoặc payload vượt giới hạn |
-| Requests per second by route | Tốc độ request theo route |
-| In-flight handler count | Số handler đang thực thi |
-| Queue depth and dropped events | Dung lượng queue và số phần tử bị drop |
-| Stream lifetime and idle duration | Thời gian sống và thời gian idle của stream |
-| Downstream pool saturation | Mức sử dụng connection pool và thread pool của dependency |
+| Active connections | Current TCP/WebSocket connection count |
+| Active streams | Running streams per instance and per connection |
+| Rejected requests | Requests rejected due to rate limits or exhausted slots |
+| Payload size distribution | Size distribution of data and metadata |
+| Frame/reassembly failures | Errors from oversized frames or payloads |
+| Requests per second by route | Request rate per route |
+| In-flight handler count | Number of handlers currently executing |
+| Queue depth and dropped events | Queue occupancy and dropped item counts |
+| Stream lifetime and idle duration | Active lifetime and idle periods of streams |
+| Downstream pool saturation | Utilization of dependency connection and thread pools |
 
-Tránh dùng user ID, token, session ID hoặc connection ID làm label metric có cardinality cao. Dùng principal đã che hoặc tenant tier để phân nhóm, còn điều tra từng request thì dùng log/tracing có kiểm soát.
+Avoid using user IDs, tokens, session IDs, or connection IDs as high-cardinality metric labels. Use masked principals or tenant tiers for grouping, and use controlled logs/tracing to investigate individual requests.
 
-## 16. Kiểm thử khả năng chống lạm dụng
+## 16. Testing Abuse Resistance
 
-Kiểm thử cần xác nhận cả request hợp lệ lẫn hành vi khi vượt giới hạn:
+Tests must verify both legitimate requests and limit-exceeding behavior:
 
-1. Gửi payload ngay dưới, đúng bằng và vượt ngưỡng cho phép.
-2. Gửi metadata có nhiều entry hoặc một giá trị quá dài.
-3. Mở stream đồng thời tới ngưỡng và vượt ngưỡng.
-4. Gửi request theo burst ngắn rồi giữ tốc độ cao liên tục để kiểm tra token bucket.
-5. Gửi request-stream/request-channel với subscriber tiêu thụ chậm để kiểm tra `REQUEST_N` và backpressure.
-6. Gửi channel nhanh hơn năng lực service và xác nhận concurrency/queue có giới hạn.
-7. Mở kết nối nhưng không gửi SETUP để kiểm tra timeout first-frame.
-8. Hủy stream giữa chừng và xác nhận permit, listener, query được giải phóng.
-9. Chạy nhiều instance để xác nhận quota phân tán không bị nhân lên ngoài ý muốn.
-10. Gửi lại request sau `REJECTED` theo backoff và xác nhận server phục hồi bình thường.
+1. Send payloads just below, exactly at, and above the allowed threshold.
+2. Send metadata with many entries or an oversized value.
+3. Open concurrent streams up to the limit and beyond the limit.
+4. Send requests in short bursts followed by sustained high rates to verify token buckets.
+5. Send request-stream/request-channel with a slow-consuming subscriber to verify `REQUEST_N` and backpressure.
+6. Send channel messages faster than service capacity and confirm bounded concurrency/queues.
+7. Open a connection without sending `SETUP` to verify the first-frame timeout.
+8. Cancel a stream mid-flight and verify permits, listeners, and queries are released.
+9. Run multiple instances to verify distributed quotas do not multiply unintentionally.
+10. Retry requests after `REJECTED` using backoff and confirm the server recovers cleanly.
 
-Đo CPU, heap, direct memory, số kết nối, stream đang hoạt động, độ trễ p95/p99, queue depth và tỷ lệ từ chối. Một bài kiểm thử đạt yêu cầu khi tải hợp lệ vẫn có SLA, tải vượt ngưỡng bị chặn có kiểm soát và tài nguyên được giải phóng sau khi client cancel hoặc timeout.
+Measure CPU, heap, direct memory, connection count, active streams, p95/p99 latency, queue depth, and rejection rate. A test passes when valid load maintains SLAs, excess load is shed cleanly, and resources are released after client cancellations or timeouts.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Có giới hạn frame và payload inbound phù hợp với transport.
-- [ ] Phân biệt `fragment-size` với giới hạn payload sau reassembly.
-- [ ] Giới hạn kích thước data, metadata, batch và từng trường DTO.
-- [ ] Giới hạn kết nối và stream đồng thời theo connection, principal/tenant và toàn hệ thống.
-- [ ] Có rate limit theo principal/tenant/route và quota toàn cục.
-- [ ] Dùng RSocket LEASE nếu cần điều tiết số request theo thời gian ở cấp kết nối.
-- [ ] Dùng backpressure/REQUEST_N cho stream và channel; không coi đó là rate limiter cho request mới.
-- [ ] Giới hạn concurrency trong `flatMap` và giữ `concatMap` khi cần thứ tự.
-- [ ] Không dùng queue/buffer không giới hạn.
-- [ ] Có timeout cho SETUP, request, dependency và stream idle/deadline.
-- [ ] Từ chối sớm trước side effect khi hết quota hoặc slot.
-- [ ] Theo dõi metric và kiểm thử burst, slow consumer, payload lớn và nhiều kết nối.
-- [ ] Xác minh quota theo danh tính đã xác thực và có hiệu lực phù hợp khi chạy nhiều replica.
+- [ ] Inbound frame and payload limits match the transport.
+- [ ] `fragment-size` is distinguished from reassembled payload limits.
+- [ ] Data, metadata, batch counts, and DTO field sizes are bounded.
+- [ ] Concurrent connections and streams are capped per connection, principal/tenant, and globally.
+- [ ] Rate limits exist per principal/tenant/route alongside global quotas.
+- [ ] RSocket `LEASE` is used if connection-level time-window throttling is needed.
+- [ ] Backpressure/`REQUEST_N` is used for streams and channels; not mistaken for a new-request rate limiter.
+- [ ] Concurrency is capped in `flatMap`, using `concatMap` when ordering is required.
+- [ ] No unbounded queues or buffers are used.
+- [ ] Timeouts cover `SETUP`, requests, dependencies, and stream idle/deadlines.
+- [ ] Early rejection occurs before side effects when quotas or slots run out.
+- [ ] Metrics and tests cover bursts, slow consumers, large payloads, and high connection counts.
+- [ ] Quotas key off authenticated identities and remain effective across multiple replicas.
 
-Chống lạm dụng RSocket cần nhiều lớp kiểm soát cùng hoạt động. Giới hạn frame và payload bảo vệ bộ nhớ; quota kết nối và stream bảo vệ số công việc đồng thời; rate limiting và LEASE kiểm soát tốc độ request; backpressure kiểm soát lượng dữ liệu của stream; timeout và queue hữu hạn bảo vệ vòng đời tài nguyên. Khi các giới hạn được đặt theo danh tính đáng tin cậy, đo lường và kiểm thử thường xuyên, server có thể từ chối tải bất thường mà vẫn duy trì dịch vụ cho client hợp lệ.
+Preventing RSocket abuse requires multiple layers of controls working together. Frame and payload limits protect memory; connection and stream quotas protect concurrent work; rate limiting and `LEASE` govern request rates; backpressure governs stream data volume; timeouts and bounded queues govern resource lifecycles. When limits tie to trusted identities and are continuously measured and tested, the server can reject abnormal load while preserving service for valid clients.
 
-## Tài liệu tham khảo
+## References
 
-- [RSocket Protocol — Frames, REQUEST_N và Flow Control](https://rsocket.io/about/protocol/)
+- [RSocket Protocol — Frames, REQUEST_N, and Flow Control](https://rsocket.io/about/protocol/)
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Boot 3.5 — RSocket Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/)
 - [RSocket Java 1.1.5 — RSocketServer](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketServer.html)

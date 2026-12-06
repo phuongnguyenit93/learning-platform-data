@@ -1,64 +1,64 @@
-# Xử lý cấu hình sai, biến môi trường thiếu và base URL không khớp
+# Handling Misconfiguration, Missing Environment Variables, and Base URL Mismatches
 
-Khi Backstage khởi động lỗi, một số plugin không kết nối được, đăng nhập OAuth quay vòng hoặc trình duyệt báo CORS, nguyên nhân thường nằm ở cấu hình được nạp, biến môi trường chưa được cấp hoặc URL công khai giữa frontend, backend và reverse proxy không thống nhất. Các lỗi này có thể xuất hiện sau khi đổi môi trường, deploy container mới, đổi domain/TLS, chuyển ingress hoặc cập nhật secret.
+When Backstage fails to start, certain plugins fail to connect, OAuth login loops, or the browser reports CORS errors, the root cause typically lies in the loaded configuration, unprovided environment variables, or inconsistent public URLs across the frontend, backend, and reverse proxy. These issues often surface after changing environments, deploying a new container, changing domains/TLS, switching ingress, or updating secrets.
 
-Backstage có nhiều lớp cấu hình. `app.baseUrl` mô tả địa chỉ công khai của giao diện; `backend.baseUrl` mô tả địa chỉ công khai của backend; `backend.listen.port` là cổng process backend lắng nghe bên trong môi trường chạy; `backend.cors.origin` xác định origin frontend được phép gọi backend từ trình duyệt. Những giá trị này có liên hệ nhưng không thay thế cho nhau. Nếu cấu hình một URL nội bộ thành URL công khai, hoặc ngược lại, ứng dụng có thể chạy nhưng tạo callback, link, request hoặc redirect sai.
+Backstage has multiple configuration layers. `app.baseUrl` describes the public address of the frontend UI; `backend.baseUrl` describes the public address of the backend; `backend.listen.port` is the port the backend process listens on inside the runtime environment; `backend.cors.origin` defines the frontend origin allowed to call the backend from a browser. These values are related but not interchangeable. Configuring an internal URL as a public URL—or vice versa—can let the application start while generating broken callbacks, links, requests, or redirects.
 
-Bài học hướng dẫn điều tra theo thứ tự: xác định cấu hình nào thực sự được nạp, kiểm tra schema và precedence, xác minh biến môi trường/secret, sau đó đối chiếu URL công khai với ingress/proxy, CORS và OAuth callback. Các ví dụ dùng Backstage portal có frontend và backend chạy trong Kubernetes hoặc container; điều chỉnh tên host, namespace và provider theo môi trường của tổ chức.
+This lesson guides a structured investigation: determine which configuration is actually loaded, validate schema and precedence, verify environment variables/secrets, and then reconcile public URLs with ingress/proxy, CORS, and OAuth callbacks. The examples use a Backstage portal with frontend and backend running in Kubernetes or containers; adjust hostnames, namespaces, and providers to match your organization's environment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt cấu hình frontend, backend, listener nội bộ và URL công khai.
-2. Xác định file cấu hình và thứ tự override thực tế của process Backstage.
-3. Chẩn đoán YAML sai, key sai, kiểu dữ liệu sai hoặc config overlay ghi đè ngoài ý muốn.
-4. Phát hiện biến môi trường thiếu, sai tên, không được inject hoặc chưa reload sau khi đổi secret.
-5. Phân biệt config substitution với `APP_CONFIG_` override và cấu hình đã đóng gói trong frontend build.
-6. Sửa `app.baseUrl`, `backend.baseUrl`, `backend.cors.origin` và listener theo topology thực tế.
-7. Chẩn đoán CORS, redirect, OAuth callback và reverse proxy path mismatch.
-8. Kiểm tra an toàn mà không in secret ra log, terminal hoặc task output.
-9. Xây dựng runbook, test matrix và quality gate trước khi đưa cấu hình vào production.
+1. Distinguish frontend configuration, backend configuration, internal listener, and public URLs.
+2. Identify the actual configuration files and override precedence of a Backstage process.
+3. Diagnose invalid YAML, wrong keys, wrong data types, or unintended config overlay overrides.
+4. Detect missing, misnamed, uninjected environment variables, or stale values not reloaded after secret updates.
+5. Distinguish config substitution from `APP_CONFIG_` overrides and configuration baked into a frontend build.
+6. Fix `app.baseUrl`, `backend.baseUrl`, `backend.cors.origin`, and listener settings according to the actual topology.
+7. Diagnose CORS, redirect, OAuth callback, and reverse proxy path mismatches.
+8. Inspect safely without printing secrets to logs, terminals, or task outputs.
+9. Build a runbook, test matrix, and quality gate before promoting configuration to production.
 
-## 1. Nhận diện triệu chứng
+## 1. Recognizing Symptoms
 
-### 1.1. Triệu chứng ở thời điểm khởi động
+### 1.1. Startup-Time Symptoms
 
-- Backend dừng ngay sau khi start với lỗi config validation.
-- Log báo thiếu một config key hoặc không tìm thấy biến môi trường.
-- Một plugin không khởi tạo vì thiếu token, client ID, client secret hoặc URL.
-- Backend lắng nghe cổng khác với cổng Service/Container đang forward.
-- Frontend tải được nhưng các API call trả 404, 502 hoặc không kết nối.
-- Cấu hình local chạy được nhưng container production lỗi.
-- Thay biến môi trường/Secret rồi nhưng process vẫn dùng giá trị cũ.
+- Backend exits immediately after starting with a config validation error.
+- Logs report a missing config key or an unresolved environment variable.
+- A plugin fails to initialize due to a missing token, client ID, client secret, or URL.
+- Backend listens on a different port than the one the Service/Container forwards to.
+- Frontend loads, but API calls return 404, 502, or fail to connect.
+- Local configuration works, but the production container fails.
+- Environment variables/Secrets were updated, yet the process still uses old values.
 
-### 1.2. Triệu chứng ở trình duyệt
+### 1.2. Browser Symptoms
 
-- Trang portal tải được nhưng catalog, scaffolder hoặc TechDocs không hoạt động.
-- Browser console báo CORS hoặc preflight `OPTIONS` bị từ chối.
-- OAuth provider trả `redirect_uri_mismatch`, callback URL không khớp hoặc đăng nhập quay lại trang ban đầu.
-- Sau đăng nhập, browser chuyển về `localhost`, HTTP thay vì HTTPS hoặc domain cũ.
-- API call đi tới host nội bộ như `backstage:7007` mà browser bên ngoài không truy cập được.
-- Link repository, catalog entity hoặc TechDocs trỏ tới hostname/path sai.
-- Cookie/session bị mất do domain, scheme hoặc proxy headers không nhất quán.
+- The portal page loads, but Catalog, Scaffolder, or TechDocs do not work.
+- The browser console reports CORS errors or rejected `OPTIONS` preflight requests.
+- The OAuth provider returns `redirect_uri_mismatch`, callback URL mismatch, or login loops back to the initial page.
+- After login, the browser redirects to `localhost`, HTTP instead of HTTPS, or an old domain.
+- API calls go to an internal host like `backstage:7007` that external browsers cannot reach.
+- Repository, catalog entity, or TechDocs links point to the wrong hostname/path.
+- Cookies/sessions are lost due to inconsistent domain, scheme, or proxy headers.
 
-### 1.3. Triệu chứng theo nơi chạy
+### 1.3. Symptoms by Runtime Environment
 
-| Nơi chạy | Dấu hiệu thường gặp | Hướng kiểm tra đầu tiên |
+| Runtime Environment | Common Indicators | First Area to Check |
 |---|---|---|
-| Local development | Chạy được trên máy lập trình viên nhưng không chạy trong container | Config local, `.env`, shell environment và script start |
-| Docker/Compose | Biến có trên host nhưng process container báo thiếu | `environment`, `env_file`, secret mount và tên biến bên trong container |
-| Kubernetes | ConfigMap/Secret đúng nhưng Pod vẫn dùng giá trị cũ | Deployment env mapping, Pod template revision và restart/rollout |
-| Reverse proxy/Ingress | Portal mở được nhưng API/OAuth sai host hoặc path | `app.baseUrl`, `backend.baseUrl`, rewrite `/api`, forwarded headers và TLS |
-| Split frontend/backend | Browser bị CORS hoặc request gọi nhầm origin | Frontend origin, backend public URL và `backend.cors.origin` |
+| Local development | Works on developer machine, fails in container | Local config, `.env`, shell environment, and start script |
+| Docker/Compose | Variable exists on host, missing inside container | `environment`, `env_file`, secret mounts, and variable names inside container |
+| Kubernetes | ConfigMap/Secret looks right, Pod still uses old values | Deployment env mapping, Pod template revision, and restart/rollout |
+| Reverse proxy/Ingress | Portal opens, but API/OAuth uses wrong host or path | `app.baseUrl`, `backend.baseUrl`, `/api` rewrite, forwarded headers, and TLS |
+| Split frontend/backend | Browser hits CORS or sends requests to wrong origin | Frontend origin, backend public URL, and `backend.cors.origin` |
 
-Một triệu chứng có thể do nhiều lớp cùng lúc. Không sửa nhiều URL ngẫu nhiên trước khi xác định request nào đang sai, được tạo bởi lớp nào và process đã nạp config từ nguồn nào.
+A single symptom can involve multiple layers at once. Do not change multiple URLs randomly before identifying which request is wrong, which layer generated it, and which sources the process loaded its config from.
 
-## 2. Hiểu mô hình cấu hình Backstage
+## 2. Understanding the Backstage Configuration Model
 
-### 2.1. Cấu hình nền và cấu hình theo môi trường
+### 2.1. Base Configuration and Environment-Specific Configuration
 
-Một repository Backstage thường có các file như:
+A Backstage repository typically includes files such as:
 
 ```text
 app-config.yaml
@@ -66,54 +66,54 @@ app-config.local.yaml
 app-config.production.yaml
 ```
 
-- `app-config.yaml` chứa giá trị nền và cấu hình không bí mật dùng chung.
-- `app-config.local.yaml` thường chứa override phục vụ phát triển trên máy cá nhân; không nên đưa secret hoặc hostname local vào cấu hình production.
-- `app-config.production.yaml` chứa các override dành cho production, ví dụ domain công khai, CORS origin và cấu hình triển khai.
+- `app-config.yaml` holds base values and shared non-secret configuration.
+- `app-config.local.yaml` typically holds overrides for local development; do not put secrets or local hostnames into production configuration.
+- `app-config.production.yaml` holds production overrides, such as public domains, CORS origins, and deployment settings.
 
-Không giả định file `app-config.production.yaml` tự động được nạp chỉ vì nó tồn tại. Kiểm tra chính xác command/entrypoint khởi chạy backend và frontend, các tham số `--config` được truyền vào và thứ tự của chúng. Với các lệnh Backstage CLI, cấu hình được truyền qua nhiều `--config` sẽ được hợp nhất theo thứ tự; giá trị trong lớp sau có thể override lớp trước.
+Do not assume `app-config.production.yaml` is loaded automatically just because it exists. Check the exact command/entrypoint starting the backend and frontend, the `--config` flags passed, and their order. With Backstage CLI commands, configs passed via multiple `--config` flags are merged in order; values in later layers can override earlier ones.
 
-Ví dụ lệnh chạy backend với hai lớp cấu hình:
+Example command running the backend with two config layers:
 
 ```bash
 yarn backstage-cli backend --config app-config.yaml --config app-config.production.yaml
 ```
 
-Command thực tế phụ thuộc script và phiên bản Backstage của repository. Hãy kiểm tra `package.json`, Docker entrypoint hoặc manifest deployment để biết process đang chạy lệnh nào; ví dụ trên minh họa nguyên tắc nạp lớp config, không phải command bắt buộc cho mọi dự án.
+The actual command depends on the repository's scripts and Backstage version. Check `package.json`, Docker entrypoint, or deployment manifests to see what the process actually runs; the example above illustrates the layered config-loading principle, not a mandatory command for every project.
 
-### 2.2. Thứ tự override có thể tạo ra cấu hình ngoài dự kiến
+### 2.2. Override Order Can Produce Unexpected Configuration
 
-Giả sử `app-config.yaml` đặt `app.baseUrl` là `http://localhost:3000`, còn production overlay đặt là `https://portal.example.com`. Nếu production process không nạp overlay, nó vẫn dùng localhost. Ngược lại, nếu local config bị nạp cuối trong production, nó có thể ghi đè domain production.
+Suppose `app-config.yaml` sets `app.baseUrl` to `http://localhost:3000`, while the production overlay sets it to `https://portal.example.com`. If the production process fails to load the overlay, it keeps using localhost. Conversely, if local config is loaded last in production, it can overwrite the production domain.
 
-Khi gặp lỗi, ghi lại:
+When troubleshooting, record:
 
-1. Tên file config mà command truyền vào.
-2. Thứ tự các `--config`.
-3. Biến môi trường được dùng để thay placeholder.
-4. Các override `APP_CONFIG_` nếu có.
-5. Process nào đang đọc config: frontend build, backend startup hay sidecar/proxy.
+1. Config filenames passed by the command.
+2. The order of `--config` flags.
+3. Environment variables used to substitute placeholders.
+4. Any `APP_CONFIG_` overrides if present.
+5. Which process reads the config: frontend build, backend startup, or sidecar/proxy.
 
-Không gửi toàn bộ output cấu hình đã resolve lên ticket/chat nếu trong đó có secret. Chỉ ghi path, tên biến, hostname không nhạy cảm và trạng thái đã/thiếu.
+Do not paste full resolved config outputs into tickets/chats if they contain secrets. Record only paths, variable names, non-sensitive hostnames, and set/missing status.
 
-### 2.3. Cấu hình frontend và backend có thời điểm nạp khác nhau
+### 2.3. Frontend and Backend Config Are Loaded at Different Times
 
-Backend thường đọc cấu hình khi process khởi động. Thay env var hoặc Secret sau khi Pod đã chạy không tự thay giá trị bên trong process; cần tạo Pod/process mới để nhận môi trường mới.
+The backend typically reads configuration at process startup. Changing env vars or Secrets after a Pod is already running does not automatically update values inside the process; a new Pod/process is needed to pick up the new environment.
 
-Với mô hình frontend static truyền thống, nhiều giá trị cấu hình được đọc khi build bundle. Nếu đổi `app.baseUrl` hoặc cấu hình frontend sau khi static assets đã được build, chỉ thay env var ở container runtime có thể không làm bundle cũ thay đổi. Cần xác định quy trình build/deploy của portal hoặc cơ chế runtime config injection mà tổ chức đã triển khai.
+In the traditional static frontend model, many config values are read when building the bundle. If you change `app.baseUrl` or frontend config after static assets are built, changing runtime env vars alone may not change the existing bundle. Identify your portal's build/deploy pipeline or any runtime config injection mechanism implemented by your organization.
 
-Không đưa credential, token hoặc private key vào cấu hình frontend. Bất kỳ giá trị nào được đóng gói và gửi xuống browser đều có thể được người dùng xem.
+Never place credentials, tokens, or private keys in frontend configuration. Any value bundled and sent to the browser can be inspected by users.
 
-### 2.4. Kiểm tra schema và kiểu dữ liệu
+### 2.4. Validate Schema and Data Types
 
-Backstage config có schema. Lỗi có thể đến từ:
+Backstage config is schema-validated. Errors can stem from:
 
-- Sai tên key hoặc đặt nhầm cấp YAML.
-- Giá trị chuỗi được đặt ở nơi cần số/boolean/list.
-- Indentation làm key trở thành con của section khác.
-- Plugin chưa cài nhưng config của plugin vẫn được khai báo, hoặc plugin yêu cầu key chưa có.
-- Config overlay tạo cấu trúc không tương thích với schema của phiên bản hiện tại.
-- Giá trị bắt buộc bị bỏ trống hoặc placeholder không được resolve.
+- Misspelled keys or placing a key at the wrong YAML nesting level.
+- Providing a string where a number, boolean, or list is expected.
+- Indentation making a key a child of another section.
+- Keeping plugin config for an uninstalled plugin, or missing a required plugin key.
+- An overlay introducing structure incompatible with the current version's schema.
+- Empty required values or unresolved placeholders.
 
-Ví dụ cấu hình listener cần giữ `port` là số:
+For example, listener config requires `port` to be a number:
 
 ```yaml
 backend:
@@ -121,23 +121,23 @@ backend:
     port: 7007
 ```
 
-Không đặt `port: "seven-thousand-seven"` hoặc lồng `listen` bên dưới `cors`. YAML parse được không đồng nghĩa config schema hợp lệ.
+Do not set `port: "seven-thousand-seven"` or nest `listen` under `cors`. Valid YAML syntax does not guarantee a valid config schema.
 
-### 2.5. Chạy kiểm tra cấu hình
+### 2.5. Run Config Validation
 
-Trong repository Backstage, dùng CLI của phiên bản đang cài để validate các file sẽ được nạp:
+In the Backstage repository, use the installed version's CLI to validate the exact files that will be loaded:
 
 ```bash
 yarn backstage-cli config:check --config app-config.yaml --config app-config.production.yaml
 ```
 
-Nếu repository dùng script wrapper, truyền cùng các lớp config vào đúng script đó. Xem lỗi schema và path được báo, sửa nguồn cấu hình rồi chạy lại. Không dùng output `config:print` ở nơi chia sẻ nếu chưa kiểm soát việc redact secret.
+If the repository uses a wrapper script, pass the same config layers into that script. Inspect reported schema errors and paths, fix the source config, and re-run. Do not share `config:print` output publicly without verifying secret redaction.
 
-## 3. Chẩn đoán biến môi trường thiếu
+## 3. Diagnosing Missing Environment Variables
 
-### 3.1. Cách config substitution hoạt động
+### 3.1. How Config Substitution Works
 
-Backstage hỗ trợ tham chiếu biến môi trường trong file cấu hình bằng cú pháp `${VARIABLE}`. Ví dụ:
+Backstage supports referencing environment variables inside configuration files using `${VARIABLE}` syntax. For example:
 
 ```yaml
 integrations:
@@ -153,26 +153,26 @@ auth:
         clientSecret: ${GITHUB_CLIENT_SECRET}
 ```
 
-Nếu process không có biến được tham chiếu, config loader có thể báo lỗi ngay lúc load. Tên biến phân biệt chữ hoa/chữ thường trên Linux; `GITHUB_TOKEN` khác `Github_Token`.
+If the process lacks the referenced variable, the config loader may fail immediately upon load. Variable names are case-sensitive on Linux; `GITHUB_TOKEN` is different from `Github_Token`.
 
-Một số cấu hình hỗ trợ giá trị mặc định qua cú pháp placeholder như `${VARIABLE:-default}`. Chỉ dùng default cho giá trị không bí mật và có default an toàn, ví dụ một timeout phù hợp. Không đặt default cho token, client secret, signing key hoặc backend auth secret.
+Some setups support default values via placeholder syntax such as `${VARIABLE:-default}`. Only use defaults for non-secret values with safe defaults, such as an appropriate timeout. Never set defaults for tokens, client secrets, signing keys, or backend auth secrets.
 
-### 3.2. Lập danh sách biến bắt buộc
+### 3.2. Inventory Required Variables
 
-Trước khi kiểm tra runtime, tạo inventory gồm:
+Before inspecting runtime, create an inventory:
 
-| Biến | Dùng cho | Nguồn cấp | Bắt buộc ở môi trường nào? |
+| Variable | Purpose | Source | Required in Which Environments? |
 |---|---|---|---|
-| `GITHUB_TOKEN` | GitHub integration | Secret manager/Kubernetes Secret | Môi trường cần đọc GitHub API |
-| `GITHUB_CLIENT_ID` | OAuth GitHub | OAuth application config | Môi trường bật GitHub sign-in |
-| `GITHUB_CLIENT_SECRET` | OAuth GitHub | Secret manager | Môi trường bật GitHub sign-in |
-| `BACKEND_SECRET` | Secret backend theo cấu hình triển khai | Secret manager | Nếu config có tham chiếu |
-| `POSTGRES_HOST` | Database plugin | Config/secret runtime | Nếu backend dùng PostgreSQL |
-| `TECHDOCS_STORAGE_URL` | Publisher/storage tùy kiến trúc | Config runtime | Nếu publisher cần endpoint riêng |
+| `GITHUB_TOKEN` | GitHub integration | Secret manager/Kubernetes Secret | Environments reading GitHub API |
+| `GITHUB_CLIENT_ID` | GitHub OAuth | OAuth application config | Environments enabling GitHub sign-in |
+| `GITHUB_CLIENT_SECRET` | GitHub OAuth | Secret manager | Environments enabling GitHub sign-in |
+| `BACKEND_SECRET` | Backend secret per deployment config | Secret manager | If referenced by config |
+| `POSTGRES_HOST` | Plugin database | Runtime config/secret | If backend uses PostgreSQL |
+| `TECHDOCS_STORAGE_URL` | Publisher/storage per architecture | Runtime config | If publisher needs a dedicated endpoint |
 
-Đây là ví dụ tên biến; dùng đúng tên mà config thực tế tham chiếu. Không thêm biến vào danh sách bắt buộc nếu plugin hoặc môi trường không dùng chúng.
+These are example variable names; use the exact names referenced by your actual config. Do not add variables to the required list if your plugins or environment do not use them.
 
-### 3.3. Kiểm tra biến có tồn tại mà không in giá trị
+### 3.3. Check Variable Existence Without Printing Values
 
 PowerShell:
 
@@ -200,11 +200,11 @@ for name in GITHUB_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET; do
 done
 ```
 
-Các lệnh chỉ in trạng thái. Không dùng `env`, `printenv` không đối số hoặc `echo $GITHUB_TOKEN` trong log chia sẻ; chúng có thể làm lộ toàn bộ secret.
+These commands only print presence status. Do not run bare `env`, `printenv` without arguments, or `echo $GITHUB_TOKEN` in shared logs; they can expose every secret.
 
-### 3.4. Biến có trên host nhưng thiếu trong container
+### 3.4. Variable Exists on Host but Is Missing in Container
 
-Biến môi trường của terminal/host không tự động xuất hiện trong container. Với Docker Compose, kiểm tra `environment`, `env_file` hoặc secret integration. Ví dụ khai báo mapping tới secret được cấp bên ngoài:
+Host/terminal environment variables do not automatically appear inside containers. With Docker Compose, inspect `environment`, `env_file`, or secret integrations. Example mapping externally provided secrets:
 
 ```yaml
 services:
@@ -216,11 +216,11 @@ services:
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET}
 ```
 
-Compose đọc các biến ở phía deploy để tạo môi trường container. Không commit file `.env` chứa secret vào repository. Với production, ưu tiên secret manager hoặc cơ chế secret của nền tảng thay vì file `.env` lâu dài.
+Compose reads variables from the deploy environment to populate the container environment. Do not commit `.env` files containing secrets into the repository. For production, prefer a secret manager or platform secret mechanism over long-lived `.env` files.
 
-### 3.5. Inject secret vào Kubernetes
+### 3.5. Injecting Secrets into Kubernetes
 
-Khai báo Secret được quản lý riêng, sau đó map key thành env var trong Pod:
+Declare a separately managed Secret, then map keys into Pod env vars:
 
 ```yaml
 apiVersion: apps/v1
@@ -262,9 +262,9 @@ spec:
                   key: github-client-secret
 ```
 
-Manifest này chỉ minh họa mapping, không chứa giá trị Secret. Secret `backstage-secrets` phải được tạo và quản lý bằng quy trình bảo mật của cluster, ví dụ external secret controller hoặc secret manager integration. Không đưa secret value vào Git.
+This manifest illustrates the mapping only and contains no Secret values. The `backstage-secrets` Secret must be created and managed via your cluster's security process, such as an external secret controller or secret manager integration. Never put secret values into Git.
 
-Kiểm tra tên key và env mapping:
+Verify key names and env mapping:
 
 ```bash
 kubectl -n backstage describe deployment backstage
@@ -272,49 +272,49 @@ kubectl -n backstage get pods -l app=backstage
 kubectl -n backstage describe pod <backstage-pod>
 ```
 
-Để xác minh env trong container mà không in giá trị:
+To verify an env var inside the container without printing its value:
 
 ```bash
 kubectl -n backstage exec deploy/backstage -- sh -c \
   'test -n "$GITHUB_TOKEN" && echo GITHUB_TOKEN=SET || echo GITHUB_TOKEN=MISSING'
 ```
 
-Nếu image không có shell, dùng startup diagnostic an toàn trong ứng dụng hoặc init check đã được review. Không in giá trị env trong log.
+If the image lacks a shell, use a safe startup diagnostic in the application or a reviewed init check. Never log env values.
 
-### 3.6. Secret đã đổi nhưng process vẫn dùng giá trị cũ
+### 3.6. Secret Changed, but the Process Still Uses the Old Value
 
-Env var được gắn vào process khi container khởi động. Cập nhật Kubernetes Secret không tự thay env var của container đang chạy. Nếu Secret được map thành env, cần tạo Pod mới qua rollout/restart theo quy trình deploy. Nếu Secret được mount thành file, ứng dụng phải hỗ trợ reload file và cần xác minh behavior của volume projection.
+Env vars are bound to the process when the container starts. Updating a Kubernetes Secret does not automatically update env vars of running containers. If the Secret is mapped to env vars, you must trigger new Pods via rollout/restart according to your deploy procedure. If the Secret is mounted as a file, the application must support file reloading and you must verify volume projection behavior.
 
-Kiểm tra revision và Pod creation time sau khi đổi Secret. Không restart tất cả replica cùng lúc nếu điều đó làm mất capacity hoặc gây downtime; dùng rolling restart và quan sát readiness.
+Check the Deployment revision and Pod creation timestamps after updating the Secret. Do not restart all replicas simultaneously if doing so drops capacity or causes downtime; use a rolling restart and monitor readiness.
 
-### 3.7. Phân biệt lỗi thiếu biến với lỗi giá trị không hợp lệ
+### 3.7. Distinguishing Missing Variables from Invalid Values
 
-| Tình huống | Dấu hiệu | Cách xử lý |
+| Situation | Indicator | Resolution |
 |---|---|---|
-| Biến không tồn tại | Config loader báo placeholder chưa được resolve | Cấp đúng env var cho process và restart |
-| Biến tồn tại nhưng rỗng | Startup hoặc plugin báo credential rỗng | Kiểm tra secret source/key mapping và rotation |
-| Sai tên biến | Host có biến nhưng process không có biến config tham chiếu | Đối chiếu tên chính xác, case và deployment manifest |
-| Sai credential | Plugin khởi tạo nhưng API trả 401/403 | Xác minh token/client secret, scope, expiry và provider |
-| Credential đúng nhưng host sai | TLS/DNS/connection error | Kiểm tra integration host, proxy và network |
-| Secret mới chưa nạp | Một số Pod dùng secret cũ, Pod mới dùng secret mới | So sánh Pod revision và rollout state; thay Pod có kiểm soát |
+| Variable does not exist | Config loader reports unresolved placeholder | Provide the right env var to the process and restart |
+| Variable exists but is empty | Startup or plugin reports empty credential | Check secret source/key mapping and rotation |
+| Wrong variable name | Host has variable, process lacks referenced name | Cross-check exact spelling, case, and deployment manifest |
+| Invalid credential | Plugin initializes, but API returns 401/403 | Verify token/client secret, scopes, expiry, and provider |
+| Valid credential, wrong host | TLS/DNS/connection error | Check integration host, proxy, and network |
+| New secret not yet loaded | Some Pods use old secret, new Pods use new secret | Compare Pod revisions and rollout state; replace Pods in a controlled way |
 
-## 4. Phân biệt các URL trong Backstage
+## 4. Distinguishing URLs in Backstage
 
-### 4.1. Vai trò từng URL
+### 4.1. Role of Each URL
 
-| Config | Ý nghĩa | Ví dụ production |
+| Config | Meaning | Production Example |
 |---|---|---|
-| `app.baseUrl` | URL công khai của frontend portal | `https://portal.example.com` |
-| `backend.baseUrl` | URL công khai mà browser/provider dùng để gọi backend | `https://portal.example.com` hoặc `https://backstage-api.example.com` |
-| `backend.listen.port` | Cổng process backend lắng nghe trong container/VM | `7007` |
-| `backend.cors.origin` | Origin frontend được phép gọi backend từ browser | `https://portal.example.com` |
-| Ingress/Proxy upstream | Địa chỉ nội bộ nơi proxy chuyển request | `http://backstage:7007` |
+| `app.baseUrl` | Public URL of the frontend portal | `https://portal.example.com` |
+| `backend.baseUrl` | Public URL used by browsers/providers to call backend | `https://portal.example.com` or `https://backstage-api.example.com` |
+| `backend.listen.port` | Port the backend process listens on inside container/VM | `7007` |
+| `backend.cors.origin` | Frontend origin allowed to call backend from a browser | `https://portal.example.com` |
+| Ingress/Proxy upstream | Internal address where the proxy forwards requests | `http://backstage:7007` |
 
-Các giá trị ví dụ giả định frontend và backend dùng cùng host hoặc backend có host riêng. `backend.baseUrl` phải là địa chỉ mà client bên ngoài có thể truy cập theo topology thực tế; `backend.listen.port` có thể là cổng nội bộ không được public trực tiếp.
+Example values assume frontend and backend share a host or backend has a dedicated host. `backend.baseUrl` must be reachable by external clients according to the actual topology; `backend.listen.port` can be an internal port not exposed directly to the public.
 
-### 4.2. Cùng một host, backend nằm sau `/api`
+### 4.2. Single Host, Backend Behind `/api`
 
-Một topology phổ biến:
+A common topology:
 
 ```text
 Browser
@@ -327,7 +327,7 @@ https://portal.example.com
   +-- /api/*        -> Reverse proxy -> http://backstage:7007/api/*
 ```
 
-Config minh họa:
+Illustrative config:
 
 ```yaml
 app:
@@ -342,18 +342,18 @@ backend:
     credentials: true
 ```
 
-Trong mô hình same-origin này, browser gọi API qua host portal; proxy route `/api/*` tới backend. Proxy cần giữ hoặc rewrite path đúng theo cấu hình thực tế. Không tự thêm `/api` vào `backend.baseUrl` nếu routing và callback construction của ứng dụng đã thêm `/api` ở phần endpoint; kiểm tra URL cuối cùng trong browser network và OAuth provider.
+In this same-origin model, the browser calls APIs via the portal host; the proxy routes `/api/*` to the backend. The proxy must preserve or rewrite paths according to actual configuration. Do not append `/api` to `backend.baseUrl` if the application's routing and callback construction already add `/api` on endpoints; inspect the final URL in browser network traffic and the OAuth provider.
 
-### 4.3. Frontend và backend dùng hai host
+### 4.3. Separate Hosts for Frontend and Backend
 
-Một topology khác:
+Another topology:
 
 ```text
 Frontend: https://portal.example.com
 Backend:  https://backstage-api.example.com
 ```
 
-Config minh họa:
+Illustrative config:
 
 ```yaml
 app:
@@ -368,31 +368,31 @@ backend:
     credentials: true
 ```
 
-Ở đây `backend.cors.origin` là origin của frontend, không phải URL backend. Nếu có nhiều frontend origin được phép, khai báo theo schema và policy của phiên bản Backstage đang chạy; chỉ cho phép các origin cần thiết.
+Here `backend.cors.origin` is the frontend origin, not the backend URL. If multiple frontend origins are allowed, declare them according to the schema and policy of your Backstage version; allow only required origins.
 
-### 4.4. Listener nội bộ không phải base URL công khai
+### 4.4. Internal Listener Is Not the Public Base URL
 
-`backend.listen.port: 7007` chỉ quyết định cổng process lắng nghe trong runtime. Kubernetes Service có thể expose port 80 và targetPort 7007; Ingress có thể expose HTTPS 443. Không đặt `backend.baseUrl` thành `http://backstage:7007` nếu browser ngoài cluster không thể resolve hostname `backstage`.
+`backend.listen.port: 7007` only controls the port the process binds inside the runtime. A Kubernetes Service may expose port 80 with targetPort 7007; Ingress may expose HTTPS 443. Do not set `backend.baseUrl` to `http://backstage:7007` if browsers outside the cluster cannot resolve the `backstage` hostname.
 
-Ngược lại, không để backend bind vào một cổng khác với `containerPort`, Service targetPort hoặc port được process start script cấp. Nếu container chạy ở port 7007 nhưng Service chuyển tới 7000, portal có thể mở được frontend nhưng API trả 502.
+Conversely, do not bind the backend to a port different from `containerPort`, Service `targetPort`, or the port passed by the process start script. If the container listens on 7007 while the Service routes to 7000, the portal may load the frontend while API calls return 502.
 
-### 4.5. URL phải thống nhất về scheme, host và port
+### 4.5. URLs Must Agree on Scheme, Host, and Port
 
-Kiểm tra ba phần:
+Check all three parts:
 
-- Scheme: production public URL thường là `https`; không để callback hoặc link sinh ra `http` sau TLS termination.
-- Host: dùng domain canonical, không trộn `localhost`, service DNS nội bộ và public domain.
-- Port: public URL thường dùng 443/80 ngầm định; internal listener có thể là 7007.
+- Scheme: production public URLs are typically `https`; avoid generating `http` callbacks or links behind TLS termination.
+- Host: use canonical domains; do not mix `localhost`, internal service DNS, and public domains.
+- Port: public URLs typically use implicit 443/80; the internal listener can be 7007.
 
-Tránh trailing slash không cần thiết trong base URL để giảm lỗi ghép URL hoặc double slash. Với path prefix, xác định rõ proxy giữ prefix hay rewrite prefix và đối chiếu URL thực tế.
+Avoid unnecessary trailing slashes in base URLs to prevent double slashes or URL joining bugs. With path prefixes, confirm explicitly whether the proxy preserves or rewrites the prefix and compare against actual URLs.
 
-## 5. Cấu hình CORS và reverse proxy
+## 5. Configuring CORS and Reverse Proxy
 
-### 5.1. CORS origin phải khớp origin frontend
+### 5.1. CORS Origin Must Match the Frontend Origin
 
-Origin gồm scheme, host và port; path không thuộc origin. `https://portal.example.com` khác `http://portal.example.com`, và khác `https://portal.example.com:8443`.
+An origin consists of scheme, host, and port; paths are not part of an origin. `https://portal.example.com` differs from `http://portal.example.com` and from `https://portal.example.com:8443`.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 backend:
@@ -402,11 +402,11 @@ backend:
     credentials: true
 ```
 
-Nếu frontend và backend cùng host qua reverse proxy, request browser có thể là same-origin và không cần CORS cho route đó. Nếu browser gọi backend host khác, backend cần trả CORS header cho đúng frontend origin. Không dùng wildcard `*` cùng credentialed request; browser sẽ từ chối cấu hình này.
+If frontend and backend share a host behind a reverse proxy, browser requests may be same-origin and not require CORS for those routes. If the browser calls a different backend host, the backend must return CORS headers for the exact frontend origin. Never use wildcard `*` with credentialed requests; browsers reject that configuration.
 
-### 5.2. Kiểm tra preflight OPTIONS
+### 5.2. Inspecting Preflight `OPTIONS`
 
-Dùng browser DevTools để xác định request `OPTIONS` nào bị fail. Có thể kiểm tra thủ công:
+Use browser DevTools to see which `OPTIONS` request fails. You can also test manually:
 
 ```bash
 curl -i -X OPTIONS \
@@ -416,39 +416,39 @@ curl -i -X OPTIONS \
   -H 'Access-Control-Request-Headers: authorization,content-type'
 ```
 
-Kiểm tra response có `Access-Control-Allow-Origin` khớp origin được phép, methods/headers phù hợp và `Access-Control-Allow-Credentials` đúng khi dùng cookie/credential. Nếu request đi qua ingress, proxy có thể chặn OPTIONS trước khi tới backend; kiểm tra cả access log của proxy.
+Verify the response has `Access-Control-Allow-Origin` matching the allowed origin, appropriate methods/headers, and `Access-Control-Allow-Credentials` set properly when using cookies/credentials. If traffic passes through an ingress, the proxy might block `OPTIONS` before reaching the backend; check proxy access logs too.
 
-### 5.3. HTTPS termination và forwarded headers
+### 5.3. HTTPS Termination and Forwarded Headers
 
-Khi TLS kết thúc ở ingress/load balancer, backend có thể nhận request nội bộ bằng HTTP. Reverse proxy cần truyền đúng thông tin public request, đặc biệt host và scheme, thường qua các header `X-Forwarded-Host` và `X-Forwarded-Proto` theo topology. Nếu proxy gửi scheme `http`, backend hoặc auth provider có thể tạo redirect HTTP dù người dùng truy cập HTTPS.
+When TLS terminates at the ingress/load balancer, the backend may receive internal requests over HTTP. The reverse proxy must forward public request metadata accurately, especially host and scheme, usually via `X-Forwarded-Host` and `X-Forwarded-Proto` depending on topology. If the proxy sends scheme `http`, the backend or auth provider may emit HTTP redirects even though the user accessed HTTPS.
 
-Không tin forwarded headers từ mọi client trực tiếp. Chỉ nhận các header này từ proxy/load balancer tin cậy; chặn đường truy cập bypass proxy nếu policy yêu cầu.
+Do not trust forwarded headers from arbitrary direct clients. Only accept these headers from trusted proxies/load balancers; block direct proxy-bypass traffic if policy requires.
 
-### 5.4. Path rewrite sai
+### 5.4. Path Rewrite Mistakes
 
-Các lỗi phổ biến:
+Common errors:
 
-- Browser gọi `/api/catalog/...` nhưng ingress route sang frontend service thay vì backend.
-- Proxy strip `/api` trong khi backend route vẫn mong đợi `/api`.
-- Proxy thêm `/api` lần thứ hai làm backend nhận `/api/api/...`.
-- `backend.baseUrl` trỏ tới path prefix khác với ingress.
-- Health check dùng sai path hoặc bị auth middleware chặn.
+- Browser requests `/api/catalog/...`, but ingress routes it to the frontend service instead of the backend.
+- Proxy strips `/api` while the backend route still expects `/api`.
+- Proxy prepends `/api` a second time, causing the backend to receive `/api/api/...`.
+- `backend.baseUrl` points to a different path prefix than ingress.
+- Health checks use the wrong path or are blocked by auth middleware.
 
-Đối chiếu request path trong browser, ingress access log và backend access log. Xác định request bị đổi path ở hop nào; không sửa plugin endpoint trước khi xác minh proxy rewrite.
+Compare request paths across the browser, ingress access logs, and backend access logs. Identify which hop alters the path; do not modify plugin endpoints before verifying proxy rewrites.
 
-## 6. Chẩn đoán OAuth và redirect URL không khớp
+## 6. Diagnosing OAuth and Redirect URL Mismatches
 
-### 6.1. Callback URL phải trỏ tới backend public route
+### 6.1. Callback URL Must Point to the Public Backend Route
 
-OAuth provider cần callback URL đã đăng ký chính xác. Với GitHub provider, callback thường có dạng:
+An OAuth provider requires an exact registered callback URL. For the GitHub provider, the callback typically looks like:
 
 ```text
 https://portal.example.com/api/auth/github/handler/frame
 ```
 
-Đường dẫn callback phụ thuộc provider/flow và cấu hình Backstage. Dùng URL mà Backstage thực tế tạo ra hoặc tài liệu provider tương ứng; không tự thay `frame` bằng `redirect` nếu flow đang dùng không hỗ trợ.
+The callback path depends on the provider/flow and Backstage configuration. Use the URL actually generated by Backstage or the corresponding provider documentation; do not manually change `frame` to `redirect` if the active flow does not support it.
 
-Ví dụ config:
+Example config:
 
 ```yaml
 auth:
@@ -461,31 +461,31 @@ auth:
         callbackUrl: https://portal.example.com/api/auth/github/handler/frame
 ```
 
-Nếu frontend và backend ở hai host, callback thường nằm trên backend public URL, ví dụ `https://backstage-api.example.com/api/auth/github/handler/frame`. Kiểm tra cấu hình auth provider, `backend.baseUrl`, proxy route và callback URL đã đăng ký ở provider phải khớp nhau.
+If frontend and backend sit on separate hosts, the callback normally lives on the backend public URL, e.g., `https://backstage-api.example.com/api/auth/github/handler/frame`. Verify that the auth provider config, `backend.baseUrl`, proxy route, and callback URL registered at the provider all match.
 
-### 6.2. Dấu hiệu OAuth URL mismatch
+### 6.2. OAuth URL Mismatch Indicators
 
-- Provider báo `redirect_uri_mismatch`.
-- Provider quay về host cũ hoặc `localhost`.
-- Callback trả 404/502 do ingress không route `/api/auth/*` tới backend.
-- Callback chạy HTTP trong khi provider yêu cầu HTTPS.
-- Login bắt đầu được nhưng state/cookie validation fail sau redirect.
-- Login thành công nhưng frontend không nhận session do origin/cookie khác.
+- Provider reports `redirect_uri_mismatch`.
+- Provider redirects back to an old host or `localhost`.
+- Callback returns 404/502 because ingress does not route `/api/auth/*` to backend.
+- Callback uses HTTP while the provider requires HTTPS.
+- Login starts, but state/cookie validation fails after redirect.
+- Login succeeds, but the frontend does not receive the session due to differing origin/cookies.
 
-### 6.3. Kiểm tra theo thứ tự
+### 6.3. Ordered Verification
 
-1. Ghi public frontend URL thực tế trên browser address bar.
-2. Mở Network tab, tìm request bắt đầu OAuth và xem `redirect_uri` đã gửi tới provider.
-3. So sánh với callback URL trong provider console.
-4. Xác minh `backend.baseUrl` và `callbackUrl` trong config đã nạp.
-5. Kiểm tra ingress route `/api/auth/*`, TLS và forwarded headers.
-6. Sau callback, kiểm tra response, cookie domain/secure/same-site và frontend origin theo cấu hình auth.
+1. Record the actual public frontend URL in the browser address bar.
+2. Open the Network tab, find the request initiating OAuth, and inspect the `redirect_uri` sent to the provider.
+3. Compare it with the callback URL in the provider console.
+4. Verify `backend.baseUrl` and `callbackUrl` in the loaded config.
+5. Inspect ingress routing for `/api/auth/*`, TLS, and forwarded headers.
+6. After callback, inspect the response, cookie domain/secure/same-site attributes, and frontend origin against auth config.
 
-Không copy authorization code, state, cookie hoặc access token vào ticket. Chỉ ghi hostname/path, status code, timestamp và request ID đã được làm sạch.
+Do not copy authorization codes, states, cookies, or access tokens into tickets. Record only sanitized hostnames/paths, status codes, timestamps, and request IDs.
 
-## 7. Cấu hình production mẫu tổng hợp
+## 7. Combined Sample Production Configuration
 
-Ví dụ dưới đây dùng cùng host public cho frontend/backend, backend chạy nội bộ port 7007 và GitHub integration/auth. Các secret chỉ được tham chiếu qua env var:
+The example below uses the same public host for frontend/backend, runs the backend internally on port 7007, and configures GitHub integration/auth. Secrets are referenced strictly via env vars:
 
 ```yaml
 app:
@@ -517,40 +517,40 @@ auth:
         callbackUrl: https://portal.example.com/api/auth/github/handler/frame
 ```
 
-Đây là cấu hình khung. Các plugin và phiên bản Backstage có thể yêu cầu thêm cấu hình auth, catalog, database, TechDocs hoặc proxy. Không copy nguyên mẫu vào production nếu chưa đối chiếu schema và topology thật. `BACKEND_SECRET` phải là secret mạnh, ổn định và được quản lý/rotate theo quy trình; không dùng chuỗi ví dụ.
+This is a skeleton configuration. Plugins and Backstage versions may require additional auth, catalog, database, TechDocs, or proxy configuration. Do not copy this template verbatim into production without verifying the actual schema and topology. `BACKEND_SECRET` must be a strong, stable secret managed and rotated per procedure; never use an example string.
 
-## 8. Quy trình chẩn đoán từng bước
+## 8. Step-by-Step Diagnostic Workflow
 
 ```mermaid
 flowchart TD
-    A[Portal hoặc plugin lỗi] --> B{Backend có khởi động?}
-    B -->|Không| C[Kiểm tra config layers, schema và env vars]
-    B -->|Có| D{Browser gọi đúng URL?}
-    D -->|Không| E[Đối chiếu app.baseUrl, backend.baseUrl và frontend build]
-    D -->|Có| F{Request bị CORS hoặc redirect?}
-    F -->|CORS| G[Kiểm tra cors.origin, OPTIONS và proxy]
-    F -->|OAuth| H[Kiểm tra callbackUrl, provider và forwarded scheme]
-    F -->|Không| I[Kiểm tra listener, Service targetPort và API route]
-    C --> J[Validate config và kiểm tra secret an toàn]
+    A[Portal or plugin failure] --> B{Does backend start?}
+    B -->|No| C[Check config layers, schema, and env vars]
+    B -->|Yes| D{Does browser call the right URL?}
+    D -->|No| E[Verify app.baseUrl, backend.baseUrl, and frontend build]
+    D -->|Yes| F{Request blocked by CORS or redirect?}
+    F -->|CORS| G[Check cors.origin, OPTIONS, and proxy]
+    F -->|OAuth| H[Check callbackUrl, provider, and forwarded scheme]
+    F -->|No| I[Check listener, Service targetPort, and API route]
+    C --> J[Validate config and check secrets safely]
     E --> J
-    G --> K[Deploy có kiểm soát]
+    G --> K[Controlled deploy]
     H --> K
     I --> K
     J --> K
-    K --> L[Smoke test portal, API, auth và plugin]
+    K --> L[Smoke test portal, API, auth, and plugins]
 ```
 
-### Bước 1 — Xác định impact và phạm vi
+### Step 1 — Determine Impact and Scope
 
-- Portal không truy cập được, hay chỉ một plugin bị lỗi?
-- Lỗi xuất hiện sau deploy, đổi secret, đổi domain, đổi ingress hay thay provider config?
-- Tất cả replica bị lỗi hay chỉ một Pod?
-- Local/staging/production khác nhau ở điểm nào?
-- Có user đang đăng nhập hoặc tạo task bị ảnh hưởng không?
+- Is the entire portal unreachable, or is only one plugin failing?
+- Did the error appear after a deploy, secret change, domain change, ingress change, or provider config change?
+- Are all replicas failing, or just one Pod?
+- What differs between local, staging, and production?
+- Are users currently logging in or running tasks affected?
 
-Ghi thời điểm, release/build ID, namespace, Pod revision và một request ID. Nếu sự cố ảnh hưởng toàn portal, dùng trang status/incident channel của tổ chức để thông báo theo quy trình.
+Record the timestamp, release/build ID, namespace, Pod revision, and a request ID. If the incident affects the entire portal, communicate via your organization's status page/incident channel per procedure.
 
-### Bước 2 — Kiểm tra process và listener
+### Step 2 — Check Process and Listener
 
 ```bash
 kubectl -n backstage get pods -l app=backstage -o wide
@@ -559,280 +559,280 @@ kubectl -n backstage logs deployment/backstage --since=20m
 kubectl -n backstage get service backstage -o yaml
 ```
 
-Kiểm tra Pod Ready, restart count, image digest, env mapping, containerPort, Service port/targetPort và startup log. Nếu backend lắng nghe 7007 nhưng Service targetPort 7000, sửa mapping sau khi xác minh process config.
+Inspect Pod Ready status, restart count, image digest, env mappings, `containerPort`, Service `port`/`targetPort`, and startup logs. If the backend listens on 7007 while the Service `targetPort` is 7000, fix the mapping after verifying the process config.
 
-### Bước 3 — Xác định config overlay thực tế
+### Step 3 — Identify Actual Config Overlays
 
-- Kiểm tra command/entrypoint có các `--config` nào.
-- Xác định thứ tự overlay.
-- Xác minh file config được mount vào đúng container path.
-- So sánh cấu hình nền và production overlay theo từng key bị lỗi.
-- Kiểm tra có `app-config.local.yaml` bị nạp trong production không.
-- Kiểm tra frontend bundle được build từ lớp config nào.
+- Check which `--config` flags are passed by the command/entrypoint.
+- Identify the overlay order.
+- Verify config files are mounted at the right container paths.
+- Compare the base config and production overlay for each failing key.
+- Check whether `app-config.local.yaml` is being loaded in production.
+- Check which config layers built the frontend bundle.
 
-Không đọc/in toàn bộ config đã resolve nếu chưa redact. Đối chiếu có mục tiêu các path liên quan như `app.baseUrl`, `backend.baseUrl`, `backend.listen.port` và `backend.cors.origin`.
+Do not read/print the full resolved config unless redacted. Compare relevant paths in a targeted way, such as `app.baseUrl`, `backend.baseUrl`, `backend.listen.port`, and `backend.cors.origin`.
 
-### Bước 4 — Kiểm tra biến môi trường
+### Step 4 — Check Environment Variables
 
-- Lấy danh sách placeholder `${...}` từ đúng file config đang nạp.
-- Đối chiếu tên với Secret key, env mapping và process.
-- Chỉ log `SET/MISSING`, không log value.
-- Kiểm tra secret có rỗng, hết hạn hoặc sai scope không.
-- Kiểm tra Pod đã được tạo lại sau khi secret/env đổi chưa.
+- List `${...}` placeholders from the exact loaded config files.
+- Cross-check names against Secret keys, env mappings, and the running process.
+- Log only `SET/MISSING`, never values.
+- Check whether secrets are empty, expired, or missing scopes.
+- Verify whether Pods have been recreated after secret/env changes.
 
-### Bước 5 — Kiểm tra public URL và proxy
+### Step 5 — Check Public URLs and Proxy
 
-- So sánh browser URL với `app.baseUrl`.
-- Xác minh backend public URL và `backend.baseUrl`.
-- Kiểm tra `backend.cors.origin` khớp frontend origin.
-- Kiểm tra ingress `/` và `/api/*` route đúng service/path.
-- Kiểm tra TLS, forwarded host/proto và redirect.
-- Kiểm tra port nội bộ, Service targetPort và readiness path.
+- Compare the browser URL with `app.baseUrl`.
+- Verify the backend public URL and `backend.baseUrl`.
+- Verify `backend.cors.origin` matches the frontend origin.
+- Verify ingress `/` and `/api/*` route to the right service/path.
+- Verify TLS, forwarded host/proto, and redirects.
+- Verify the internal port, Service `targetPort`, and readiness path.
 
-### Bước 6 — Kiểm tra auth/provider
+### Step 6 — Check Auth/Provider
 
-- So sánh OAuth callback URL thực tế với provider console.
-- Kiểm tra client ID/secret có được inject đúng không.
-- Kiểm tra provider environment key có khớp `auth.environment` không.
-- Kiểm tra backend auth route và callback path qua proxy.
-- Kiểm tra CORS/cookie/session sau callback.
+- Compare the actual OAuth callback URL with the provider console.
+- Verify client ID/secret are injected properly.
+- Verify the provider environment key matches `auth.environment`.
+- Verify the backend auth route and callback path through the proxy.
+- Verify CORS/cookies/sessions after callback.
 
-### Bước 7 — Validate, deploy và xác minh
+### Step 7 — Validate, Deploy, and Verify
 
-1. Sửa đúng config source hoặc secret mapping.
-2. Chạy `config:check` với đúng config layers.
-3. Review diff, đặc biệt URL và secret references.
-4. Deploy canary/rolling theo quy trình của tổ chức.
-5. Xác minh Pod mới nạp config, listener và health.
-6. Mở portal bằng domain public, kiểm tra API, auth và plugin liên quan.
-7. Quan sát error rate và rollback nếu regression vượt gate.
+1. Fix the appropriate config source or secret mapping.
+2. Run `config:check` with the exact config layers.
+3. Review the diff, especially URLs and secret references.
+4. Deploy via canary/rolling rollout per your organization's procedure.
+5. Verify new Pods load the config, listener, and health checks.
+6. Open the portal via the public domain and test API, auth, and affected plugins.
+7. Monitor error rates and roll back if regressions exceed thresholds.
 
-## 9. Bảng triệu chứng và hướng khoanh vùng
+## 9. Symptom and Isolation Reference Table
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng phân biệt | Hướng xử lý |
+| Symptom | Possible Cause | Distinguishing Evidence | Resolution |
 |---|---|---|---|
-| Backend không start, báo missing config | Placeholder env var thiếu | Startup log nêu config path/biến | Cấp env/secret đúng process, validate lại |
-| Config parse/schema error | YAML indentation, key sai hoặc type sai | `config:check` chỉ path lỗi | Sửa file nguồn và overlay |
-| Chạy local được, production fail | Production overlay không được nạp hoặc env khác | Command args và Pod env mapping | Sửa entrypoint/deployment config |
-| Secret đổi nhưng không có hiệu lực | Pod env cũ hoặc process chưa restart | Pod creation time/revision | Rollout restart có kiểm soát |
-| Portal gọi `localhost` | Frontend build dùng base URL local | Browser Network URL và build config | Rebuild frontend với config đúng hoặc sửa runtime injection |
-| Browser báo CORS | Origin/scheme/port không khớp | OPTIONS response và browser console | Sửa `backend.cors.origin`/proxy route |
-| OAuth `redirect_uri_mismatch` | Callback URL khác provider registration | `redirect_uri` trong network request | Đồng bộ backend base URL/callback/provider |
-| OAuth redirect về HTTP | Proxy không truyền proto hoặc config base URL sai | Location header, forwarded proto | Sửa TLS termination/forwarded headers |
-| API 502 | Backend listener/Service targetPort/ingress upstream sai | Proxy log, Pod port và Service targetPort | Đồng bộ listener và routing |
-| API 404 `/api/api/...` | Proxy rewrite hoặc base path bị nhân đôi | Request path từng hop | Sửa rewrite/base path theo topology |
-| GitHub plugin 401 | Token sai/hết hạn/thiếu quyền | Provider response và secret version | Rotate token đúng scope, restart Pod |
-| Catalog link sai host | Base URL hoặc annotation/source URL sai | Link được render và catalog entity | Sửa URL nguồn/canonical base URL |
+| Backend fails to start, reports missing config | Missing env var placeholder | Startup log names config path/variable | Supply env/secret to process, revalidate |
+| Config parse/schema error | YAML indentation, wrong key, or wrong type | `config:check` points to error path | Fix source file and overlay |
+| Works locally, fails in production | Production overlay not loaded or env differs | Command args and Pod env mapping | Fix entrypoint/deployment config |
+| Secret updated, no effect | Stale Pod env or un-restarted process | Pod creation time/revision | Controlled rollout restart |
+| Portal calls `localhost` | Frontend built with local base URL | Browser Network URL and build config | Rebuild frontend with right config or fix runtime injection |
+| Browser reports CORS | Mismatched origin/scheme/port | OPTIONS response and browser console | Fix `backend.cors.origin`/proxy route |
+| OAuth `redirect_uri_mismatch` | Callback URL differs from provider registration | `redirect_uri` in network request | Align backend base URL/callback/provider |
+| OAuth redirects to HTTP | Proxy drops proto or base URL config wrong | `Location` header, forwarded proto | Fix TLS termination/forwarded headers |
+| API 502 | Backend listener/Service targetPort/ingress upstream mismatch | Proxy log, Pod port, and Service targetPort | Align listener and routing |
+| API 404 `/api/api/...` | Proxy rewrite or base path doubled | Request path at each hop | Fix rewrite/base path per topology |
+| GitHub plugin 401 | Wrong/expired/under-scoped token | Provider response and secret version | Rotate token with right scope, restart Pod |
+| Catalog link has wrong host | Wrong base URL or annotation/source URL | Rendered link and catalog entity | Fix source URL/canonical base URL |
 
-## 10. Kiểm thử sau khi sửa
+## 10. Post-Fix Testing
 
-### 10.1. Config validation
+### 10.1. Config Validation
 
-- [ ] Các file config đúng environment được nạp theo thứ tự đã định.
-- [ ] `config:check` pass với cùng lớp config như production process.
-- [ ] Không có placeholder bắt buộc chưa resolve.
-- [ ] Không có secret bị in trong startup log hoặc config diagnostic.
-- [ ] Schema/key/type khớp phiên bản Backstage và plugin đã cài.
+- [ ] Environment-appropriate config files load in the intended order.
+- [ ] `config:check` passes with the exact same config layers as production.
+- [ ] No required placeholders remain unresolved.
+- [ ] No secrets are printed in startup logs or config diagnostics.
+- [ ] Schema/keys/types match the installed Backstage version and plugins.
 
-### 10.2. Runtime và network
+### 10.2. Runtime and Network
 
-- [ ] Backend lắng nghe đúng port nội bộ.
-- [ ] Service targetPort trỏ đúng listener.
-- [ ] Pod Ready và health endpoint hoạt động.
-- [ ] Frontend domain trả static app đúng.
-- [ ] API request tới đúng public backend route.
-- [ ] Ingress/proxy giữ hoặc rewrite path theo thiết kế.
-- [ ] TLS và forwarded scheme/host đúng.
+- [ ] Backend listens on the right internal port.
+- [ ] Service `targetPort` points to the right listener.
+- [ ] Pods are Ready and health endpoints work.
+- [ ] Frontend domain serves static app properly.
+- [ ] API requests reach the right public backend route.
+- [ ] Ingress/proxy preserves or rewrites paths as designed.
+- [ ] TLS and forwarded scheme/host are accurate.
 
-### 10.3. Browser, CORS và auth
+### 10.3. Browser, CORS, and Auth
 
-- [ ] `app.baseUrl` khớp URL browser dùng.
-- [ ] `backend.baseUrl` truy cập được từ client/provider theo topology.
-- [ ] `backend.cors.origin` khớp frontend origin khi cross-origin.
-- [ ] Preflight OPTIONS pass với methods/headers cần thiết.
-- [ ] OAuth `redirect_uri` khớp provider callback registration.
-- [ ] Cookie/session được lưu và gửi đúng domain/scheme.
-- [ ] Không còn redirect tới localhost hoặc host nội bộ.
+- [ ] `app.baseUrl` matches the URL used by browsers.
+- [ ] `backend.baseUrl` is reachable from clients/providers per topology.
+- [ ] `backend.cors.origin` matches frontend origin when cross-origin.
+- [ ] Preflight OPTIONS passes with required methods/headers.
+- [ ] OAuth `redirect_uri` matches provider callback registration.
+- [ ] Cookies/sessions are stored and sent with right domain/scheme.
+- [ ] No redirects to localhost or internal hosts remain.
 
-### 10.4. Plugin và portal workflow
+### 10.4. Plugins and Portal Workflows
 
-- [ ] Catalog load entities.
-- [ ] GitHub integration đọc repository theo quyền được cấp.
-- [ ] Scaffolder tải template và chạy task sandbox.
-- [ ] TechDocs tải/build tài liệu.
-- [ ] Plugin proxy gọi đúng upstream.
-- [ ] Link entity/repository/docs dùng domain/path hợp lệ.
+- [ ] Catalog loads entities.
+- [ ] GitHub integration reads repositories per granted permissions.
+- [ ] Scaffolder loads templates and executes sandbox tasks.
+- [ ] TechDocs loads/builds documentation.
+- [ ] Plugin proxy calls the right upstream.
+- [ ] Entity/repository/docs links use valid domains/paths.
 
-### 10.5. Quan sát sau deploy
+### 10.5. Post-Deploy Observation
 
-Theo dõi tối thiểu qua observation window phù hợp:
+Monitor through an appropriate observation window:
 
-- Backend startup/restart và health.
-- 4xx/5xx, timeout và latency theo route.
-- CORS preflight failure.
-- OAuth callback failure và login completion.
-- Plugin initialization/API error.
-- Catalog refresh và Scaffolder task failure.
-- Secret/authentication provider 401/403.
+- Backend startup/restarts and health.
+- 4xx/5xx, timeouts, and latency by route.
+- CORS preflight failures.
+- OAuth callback failures and login completions.
+- Plugin initialization/API errors.
+- Catalog refreshes and Scaffolder task failures.
+- Secret/authentication provider 401/403 responses.
 
-Nếu portal tải được nhưng một workflow quan trọng chưa được kiểm tra, ghi rõ phần đó còn Hold thay vì đánh dấu toàn bộ cấu hình Pass.
+If the portal loads but a critical workflow has not been tested yet, mark that workflow as Hold rather than marking the entire configuration Pass.
 
-## 11. Kubernetes và container checklist
+## 11. Kubernetes and Container Checklist
 
 ### 11.1. Deployment/Service/Ingress
 
-Đối chiếu các giá trị sau:
+Reconcile the following values:
 
-| Thành phần | Cần khớp với |
+| Component | Must Match |
 |---|---|
 | Container process port | `backend.listen.port` |
-| Container port declaration | Listener thực tế |
+| Container port declaration | Actual listener |
 | Service `targetPort` | Container port/listener |
 | Ingress backend service port | Service `port` |
-| Public TLS host | `app.baseUrl` và backend public host nếu cùng domain |
-| Ingress `/api` route | Backend API path và rewrite policy |
+| Public TLS host | `app.baseUrl` and backend public host if same domain |
+| Ingress `/api` route | Backend API path and rewrite policy |
 | Frontend route `/` | Frontend static service |
 
-Khai báo `containerPort` không tự làm process lắng nghe cổng đó; cấu hình listener và command vẫn phải đúng.
+Declaring `containerPort` does not automatically make the process listen on that port; listener config and command must still be right.
 
-### 11.2. Secret rotation
+### 11.2. Secret Rotation
 
-Khi rotate token/client secret:
+When rotating a token/client secret:
 
-1. Tạo secret version mới trong secret manager.
-2. Cập nhật Kubernetes Secret/external secret reference.
-3. Tạo rollout mới để process nhận env mới nếu dùng env injection.
-4. Chờ Pod mới Ready.
-5. Kiểm tra provider call bằng health/synthetic test an toàn.
-6. Theo dõi 401/403 và chỉ thu hồi credential cũ khi rollout ổn định.
+1. Create a new secret version in the secret manager.
+2. Update the Kubernetes Secret/external secret reference.
+3. Trigger a new rollout so processes pick up the new env vars if using env injection.
+4. Wait for new Pods to become Ready.
+5. Verify provider calls with a safe health/synthetic test.
+6. Monitor 401/403 errors and revoke the old credential only once the rollout is stable.
 
-Không xóa credential cũ trước khi xác minh tất cả replica đã chuyển sang version mới, trừ trường hợp credential bị lộ cần revoke khẩn cấp theo incident procedure.
+Do not delete the old credential before confirming all replicas have switched to the new version, unless the credential was compromised and requires immediate revocation per incident procedure.
 
-### 11.3. Rollback config
+### 11.3. Config Rollback
 
-Nếu cấu hình mới làm backend không start:
+If a new configuration prevents the backend from starting:
 
-- Revert config revision/Secret reference về bản đã biết tốt.
-- Redeploy theo rolling policy.
-- Xác minh Pod nạp lại cấu hình và service health.
-- Kiểm tra frontend bundle nếu lỗi nằm ở static config; rollback backend không tự sửa bundle đã build sai.
-- Lưu diff và nguyên nhân để tránh lặp lại.
+- Revert the config revision/Secret reference to a known-good state.
+- Redeploy via rolling policy.
+- Verify Pods reload the configuration and report healthy.
+- Check the frontend bundle if the bug lies in static config; rolling back the backend will not fix a misbuilt frontend bundle.
+- Save the diff and root cause to prevent recurrence.
 
-Không rollback secret value đã bị lộ; phải rotate/revoke theo quy trình bảo mật.
+Do not roll back to a compromised secret value; rotate/revoke it per security procedure.
 
-## 12. Runbook xử lý incident cấu hình Backstage
+## 12. Backstage Configuration Incident Runbook
 
-| Bước | Hành động | Evidence cần lưu |
+| Step | Action | Evidence to Preserve |
 |---|---|---|
-| 1. Detect | Phân loại startup, API, CORS, OAuth hay plugin issue | Alert, request ID, timestamp |
-| 2. Scope | Xác định environment, release, replica và workflow bị ảnh hưởng | Pod revision, build ID, impact |
-| 3. Config source | Xác định file và thứ tự config thực sự được nạp | Command args/entrypoint, config revision |
-| 4. Env check | Kiểm tra placeholder và secret mapping, chỉ ghi SET/MISSING | Variable inventory, secret version |
-| 5. URL map | Đối chiếu app/backend/listener/CORS/ingress | URL matrix, proxy route, TLS state |
-| 6. Provider | Kiểm tra callback URL, OAuth provider và integration | Callback path, status code, provider config revision |
-| 7. Validate | Chạy schema/config validation và review diff | `config:check` output đã redact |
-| 8. Recover | Deploy config/secret đúng hoặc rollback revision | Deployment revision, Pod health |
-| 9. Verify | Test portal, API, auth và plugin workflow | Synthetic result, browser/network evidence |
-| 10. Close | Ghi root cause, impact và action owner | Incident report, follow-up |
+| 1. Detect | Classify startup, API, CORS, OAuth, or plugin issue | Alert, request ID, timestamp |
+| 2. Scope | Identify affected environment, release, replicas, and workflows | Pod revision, build ID, impact |
+| 3. Config source | Identify actual config files and merge order loaded | Command args/entrypoint, config revision |
+| 4. Env check | Check placeholders and secret mappings, log only SET/MISSING | Variable inventory, secret version |
+| 5. URL map | Cross-check app/backend/listener/CORS/ingress | URL matrix, proxy route, TLS state |
+| 6. Provider | Check callback URL, OAuth provider, and integration | Callback path, status code, provider config revision |
+| 7. Validate | Run schema/config validation and review diff | Redacted `config:check` output |
+| 8. Recover | Deploy correct config/secret or roll back revision | Deployment revision, Pod health |
+| 9. Verify | Test portal, API, auth, and plugin workflows | Synthetic result, browser/network evidence |
+| 10. Close | Document root cause, impact, and action owners | Incident report, follow-up |
 
-### 12.1. Điều kiện đóng incident
+### 12.1. Incident Closure Criteria
 
-- Backend và frontend đang dùng đúng config revision.
-- Không còn placeholder bắt buộc thiếu.
-- Secret đúng version đã được nạp vào mọi replica.
-- Base URL, CORS, ingress path và TLS thống nhất.
-- OAuth callback và sign-in workflow thành công.
-- Catalog/Scaffolder/TechDocs hoặc plugin bị ảnh hưởng đã được kiểm tra.
-- Error rate và latency trở về trong ngưỡng qua observation window.
-- Không có secret bị lộ trong log/ticket; nếu có, đã xử lý rotation/revocation.
+- Backend and frontend are running the right config revision.
+- No required placeholders remain missing.
+- Correct secret version is loaded across all replicas.
+- Base URLs, CORS, ingress paths, and TLS are consistent.
+- OAuth callback and sign-in workflows succeed.
+- Affected Catalog/Scaffolder/TechDocs or plugins have been verified.
+- Error rates and latency have returned within thresholds across the observation window.
+- No secrets were exposed in logs/tickets; if any were, rotation/revocation has been completed.
 
-### 12.2. Phân loại root cause
+### 12.2. Root Cause Classification
 
-- **Confirmed:** có log/config diff/request chứng minh nguyên nhân.
-- **Contributing factor:** làm lỗi nặng hơn nhưng không phải trigger đầu tiên.
-- **Hypothesis:** có dấu hiệu nhưng cần thêm test hoặc telemetry.
-- **Unknown:** thiếu log, config revision hoặc request trace để kết luận.
+- **Confirmed:** logs/config diffs/requests prove the cause.
+- **Contributing factor:** worsened the outage but was not the initial trigger.
+- **Hypothesis:** indicators exist, but further testing or telemetry is needed.
+- **Unknown:** missing logs, config revisions, or request traces to conclude.
 
-Ví dụ: “Production frontend được build từ `app-config.yaml` có `app.baseUrl` là localhost vì build pipeline không nạp production overlay. Backend đang dùng public URL đúng, nên API backend hoạt động nhưng browser gọi nhầm localhost. Đã build lại frontend với overlay production, kiểm tra Network request và đăng nhập thành công.” Chỉ dùng kết luận này nếu build manifest và browser trace chứng minh.
+Example: "The production frontend was built from `app-config.yaml` with `app.baseUrl` set to localhost because the build pipeline failed to load the production overlay. The backend used the right public URL, so backend APIs worked while browsers called localhost. Rebuilt the frontend with the production overlay, verified Network requests, and login succeeded." Only use this conclusion if build manifests and browser traces prove it.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Biến môi trường thiếu trong Kubernetes
+### Exercise 1 — Missing Environment Variable in Kubernetes
 
-Backend start thất bại với lỗi không resolve được `${GITHUB_TOKEN}`. Token có trong secret manager nhưng Pod không nhận biến. Hãy nêu các điểm cần kiểm tra theo thứ tự.
+Backend fails to start with an error unable to resolve `${GITHUB_TOKEN}`. The token exists in the secret manager, but the Pod does not receive the variable. List the checkpoints in order.
 
-**Gợi ý:** kiểm tra Secret sync/controller, Secret name/key, Deployment `secretKeyRef`, tên env var, Pod revision và process container. Chỉ xác minh `SET/MISSING`, không in token. Sau khi mapping đúng, tạo Pod mới để env được nạp.
+**Hint:** check Secret sync/controller, Secret name/key, Deployment `secretKeyRef`, env var name, Pod revision, and container process. Verify only `SET/MISSING`, never print the token. Once the mapping is fixed, create new Pods so the env var is loaded.
 
-### Bài 2 — CORS sai origin
+### Exercise 2 — Incorrect CORS Origin
 
-Frontend chạy `https://portal.example.com`, backend public là `https://backstage-api.example.com`, nhưng `backend.cors.origin` đang là `http://localhost:3000`. Browser báo CORS. Hãy xác định giá trị cần đổi và cách kiểm tra.
+Frontend runs at `https://portal.example.com`, public backend is `https://backstage-api.example.com`, but `backend.cors.origin` is `http://localhost:3000`. The browser reports CORS errors. Identify the value to change and how to verify it.
 
-**Gợi ý:** origin phải là `https://portal.example.com`; kiểm tra OPTIONS preflight, Access-Control-Allow-Origin và credentials. Không đặt wildcard khi gửi credential.
+**Hint:** the origin must be `https://portal.example.com`; inspect OPTIONS preflight, `Access-Control-Allow-Origin`, and credentials. Do not use a wildcard when sending credentials.
 
-### Bài 3 — OAuth callback về HTTP
+### Exercise 3 — OAuth Callback Using HTTP
 
-Người dùng mở portal bằng HTTPS nhưng OAuth provider nhận callback `http://portal.example.com/api/auth/github/handler/frame`. Hãy tìm các lớp có thể tạo URL sai.
+Users open the portal via HTTPS, but the OAuth provider receives callback `http://portal.example.com/api/auth/github/handler/frame`. Identify which layers could generate the wrong URL.
 
-**Gợi ý:** `backend.baseUrl`, `callbackUrl`, ingress TLS termination và `X-Forwarded-Proto`. So sánh redirect_uri thực tế với provider registration và kiểm tra proxy trust.
+**Hint:** `backend.baseUrl`, `callbackUrl`, ingress TLS termination, and `X-Forwarded-Proto`. Compare the actual `redirect_uri` against provider registration and verify proxy trust.
 
-### Bài 4 — Service port không khớp listener
+### Exercise 4 — Service Port Mismatch with Listener
 
-Backstage backend lắng nghe port 7007 nhưng Kubernetes Service targetPort là 7000. Portal tải được nhưng API trả 502. Hãy nêu cách xác minh và sửa.
+Backstage backend listens on port 7007, but Kubernetes Service `targetPort` is 7000. The portal loads, yet API calls return 502. Explain how to verify and fix it.
 
-**Gợi ý:** kiểm tra process listener, containerPort, Service port/targetPort, ingress upstream và access log. Đồng bộ targetPort với port process thực sự lắng nghe; `containerPort` chỉ là metadata, không tự đổi listener.
+**Hint:** check the process listener, `containerPort`, Service `port`/`targetPort`, ingress upstream, and access logs. Align `targetPort` with the port the process actually listens on; `containerPort` is metadata only and does not change the listener.
 
-### Bài 5 — Secret mới chưa được áp dụng
+### Exercise 5 — New Secret Not Yet Applied
 
-GitHub token đã rotate trong Kubernetes Secret nhưng một số replica vẫn trả 401. Hãy xác định nguyên nhân có thể và quy trình hoàn tất an toàn.
+The GitHub token was rotated in the Kubernetes Secret, yet some replicas still return 401. Identify possible causes and a safe completion workflow.
 
-**Gợi ý:** env injection không cập nhật process đang chạy; một số Pod chưa restart hoặc rollout không đồng nhất. Tạo rollout có kiểm soát, xác minh tất cả replica dùng Secret version mới qua synthetic GitHub API call, rồi revoke token cũ theo policy.
+**Hint:** env injection does not update running processes; some Pods have not restarted or the rollout was uneven. Trigger a controlled rollout, verify all replicas use the new Secret version via a synthetic GitHub API call, then revoke the old token per policy.
 
-## 14. Checklist phòng ngừa
+## 14. Prevention Checklist
 
-### Configuration management
+### Configuration Management
 
-- [ ] Có file config nền và overlay rõ ràng theo môi trường.
-- [ ] Production entrypoint nạp đúng file và đúng thứ tự.
-- [ ] Config được validate bằng schema trước deploy.
-- [ ] Không để local config override production.
-- [ ] Frontend build và backend runtime dùng đúng nguồn config.
+- [ ] Clear base config file and environment-specific overlays.
+- [ ] Production entrypoint loads the right files in the right order.
+- [ ] Config is schema-validated prior to deploy.
+- [ ] Local config is prevented from overriding production.
+- [ ] Frontend build and backend runtime use the proper config sources.
 
-### Environment và secrets
+### Environment and Secrets
 
-- [ ] Mọi placeholder bắt buộc có inventory và nguồn cấp.
-- [ ] Tên biến, Secret key và env mapping khớp chính xác.
-- [ ] Secret không nằm trong Git, frontend bundle, log hoặc task output.
-- [ ] Secret rotation có rollout/reload và xác minh mọi replica.
-- [ ] Không có default yếu cho credential hoặc signing secret.
+- [ ] All required placeholders are inventoried with defined sources.
+- [ ] Variable names, Secret keys, and env mappings match exactly.
+- [ ] Secrets do not appear in Git, frontend bundles, logs, or task outputs.
+- [ ] Secret rotation includes rollout/reload and verification across all replicas.
+- [ ] No weak defaults exist for credentials or signing secrets.
 
-### URL, proxy và auth
+### URLs, Proxy, and Auth
 
-- [ ] `app.baseUrl` khớp frontend public URL.
-- [ ] `backend.baseUrl` là URL backend public có thể truy cập.
-- [ ] `backend.listen.port` khớp process và Service targetPort.
-- [ ] `backend.cors.origin` khớp frontend origin khi cross-origin.
-- [ ] Ingress route/rewrite `/api` đúng.
-- [ ] TLS và forwarded host/proto đúng.
-- [ ] OAuth callback URL khớp provider registration.
-- [ ] Không có redirect tới localhost hoặc host nội bộ.
+- [ ] `app.baseUrl` matches the frontend public URL.
+- [ ] `backend.baseUrl` is a reachable public backend URL.
+- [ ] `backend.listen.port` matches the process and Service `targetPort`.
+- [ ] `backend.cors.origin` matches the frontend origin when cross-origin.
+- [ ] Ingress `/api` routing/rewriting is accurate.
+- [ ] TLS and forwarded host/proto are configured properly.
+- [ ] OAuth callback URL matches provider registration.
+- [ ] No redirects to localhost or internal hosts occur.
 
-### Verification và operations
+### Verification and Operations
 
-- [ ] Có smoke test cho portal, backend API, catalog và auth.
-- [ ] Có alert cho startup failure, 5xx, CORS/OAuth và plugin error.
-- [ ] Có release/config revision trong log và deployment metadata.
-- [ ] Có rollback config và frontend bundle riêng khi cần.
-- [ ] Có owner duy trì config schema, secret rotation và canonical domains.
+- [ ] Smoke tests exist for portal, backend API, catalog, and auth.
+- [ ] Alerts exist for startup failures, 5xx, CORS/OAuth, and plugin errors.
+- [ ] Release/config revisions appear in logs and deployment metadata.
+- [ ] Separate rollback paths exist for config and frontend bundles when needed.
+- [ ] Designated owners maintain config schemas, secret rotation, and canonical domains.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Xác định config file và thứ tự override thực tế trước khi sửa giá trị.
-- Backend thường nạp config lúc process start; env/Secret đổi cần process mới nếu được inject thành env.
-- Frontend static bundle truyền thống có thể giữ config từ build time; runtime env change không nhất thiết cập nhật bundle.
-- Không in secret để kiểm tra; chỉ ghi trạng thái SET/MISSING và version nguồn cấp.
-- `app.baseUrl`, `backend.baseUrl`, `backend.listen.port` và `backend.cors.origin` có vai trò khác nhau.
-- Public URL phải khớp scheme, host và port; listener nội bộ không phải địa chỉ để browser truy cập.
-- CORS origin phải khớp origin frontend; không dùng wildcard với credentialed request.
-- OAuth callback, ingress path, TLS termination và forwarded headers phải tạo ra cùng một URL công khai.
-- Kiểm tra request trong browser, proxy log và backend log theo cùng timestamp/request ID để xác định hop gây sai.
-- Chỉ đóng incident khi portal, API, auth và workflow plugin liên quan đã được kiểm tra sau deploy.
+- Identify actual loaded config files and override precedence before changing values.
+- The backend usually loads config at process start; env/Secret updates require new processes if injected as env vars.
+- Traditional static frontend bundles may bake in build-time config; runtime env changes do not necessarily update existing bundles.
+- Do not print secrets to inspect them; log only `SET/MISSING` status and source versions.
+- `app.baseUrl`, `backend.baseUrl`, `backend.listen.port`, and `backend.cors.origin` serve distinct roles.
+- Public URLs must align on scheme, host, and port; internal listeners are not browser-accessible addresses.
+- CORS origin must match the frontend origin; never use wildcards with credentialed requests.
+- OAuth callbacks, ingress paths, TLS termination, and forwarded headers must resolve to the same public URL.
+- Trace requests across browser, proxy logs, and backend logs using the same timestamp/request ID to pinpoint the faulty hop.
+- Close incidents only after portal, API, auth, and relevant plugin workflows are verified post-deploy.

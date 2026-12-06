@@ -1,101 +1,101 @@
-# Kiểm soát tốc độ đọc theo khả năng xử lý phía sau
+# Controlling Read Rate Based on Downstream Processing Capacity
 
-> **Chương:** Đọc dữ liệu  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming, xử lý phân tán và các vấn đề trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Data Reading  
+> **Module:** DATA_PROCESSING — Designing pipelines for normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing alongside state, time windows, load control, failures, and verification.
 
-Một pipeline đọc dữ liệu không nên mặc định lấy càng nhanh càng tốt. Nếu nguồn đọc 1.000 sự kiện/giây nhưng các công đoạn phía sau chỉ xử lý bền vững được 400 sự kiện/giây, dữ liệu chưa xử lý sẽ tích lũy. Hệ quả có thể là tăng RAM, kéo dài độ trễ, tăng thời gian GC, hết kết nối, timeout hoặc mất dữ liệu khi hệ thống gặp lỗi.
+A data reading pipeline should not default to fetching as fast as possible. If a source reads 1,000 events/second while downstream stages can sustainably complete only 400 events/second, unprocessed data accumulates. Consequences include rising RAM usage, longer latencies, heavier GC pauses, exhausted connections, timeouts, or data loss during crashes.
 
-**Kiểm soát tốc độ đọc theo khả năng xử lý phía sau** là việc cho nguồn đọc hoặc phát thêm dữ liệu *khi* downstream có đủ năng lực tiếp nhận. Cơ chế trung tâm thường được gọi là **backpressure** (áp lực ngược): tình trạng quá tải ở bước sau được phản hồi ngược về bước trước để làm chậm hoặc tạm dừng việc tạo thêm công việc.
+**Controlling read rate based on downstream capacity** means letting the source read or emit more data *only when* downstream has room to accept it. The central mechanism is called **backpressure**: downstream overload propagates backward to upstream stages to slow down or pause work generation.
 
-Bài này tập trung vào bước đọc dữ liệu, nhưng việc kiểm soát chỉ hiệu quả khi xét cả đường đi: **read → normalize → filter → transform → group/join → aggregate → sink**. Một bộ đọc nhanh không có giá trị nếu hàng đợi ở công đoạn cuối vẫn tăng vô hạn.
+This lesson focuses on the reading step, yet throttling works only when considering the entire path: **read → normalize → filter → transform → group/join → aggregate → sink**. A fast reader adds no value if queues at the final stage grow without bound.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết sự khác nhau giữa tốc độ đọc, tốc độ xử lý, độ trễ, số phần tử đang xử lý và dung lượng hàng đợi.
-2. Giải thích sự khác nhau giữa **backpressure**, giới hạn tốc độ (**rate limiting**) và giới hạn số yêu cầu đồng thời (**concurrency/in-flight limiting**).
-3. Thiết kế bộ đọc theo mô hình pull hoặc push với hàng đợi hữu hạn và quy tắc chờ/tạm dừng rõ ràng.
-4. Viết ví dụ Java 17 sử dụng `BlockingQueue` và `Semaphore` để nguồn chỉ đọc thêm khi downstream còn khả năng xử lý.
-5. Áp dụng tư duy tương tự cho file/JDBC, HTTP API, message broker, Stream API, batch, streaming và hệ thống phân tán.
-6. Chọn cách xử lý khi đầy hàng đợi, hủy tác vụ, lỗi, retry và đo lường để điều chỉnh năng lực hệ thống.
+1. Distinguish among read rate, processing rate, latency, in-flight item count, and queue capacity.
+2. Explain the differences between **backpressure**, **rate limiting**, and **concurrency/in-flight limiting**.
+3. Design pull- or push-based readers with bounded queues and explicit wait/pause rules.
+4. Write a Java 17 example using `BlockingQueue` and `Semaphore` so the source reads more only when downstream capacity exists.
+5. Apply the same principles to files/JDBC, HTTP APIs, message brokers, Stream API, batch, streaming, and distributed systems.
+6. Choose full-queue policies, cancellation, error/retry handling, and metrics to tune system capacity.
 
-## 2. Tốc độ đọc cần phụ thuộc vào thông lượng bền vững
+## 2. Read Rate Must Match Sustainable Throughput
 
-Gọi:
+Let:
 
-- **λin:** tốc độ dữ liệu thực sự được nguồn đưa vào pipeline, tính theo bản ghi/giây.
-- **μout:** tốc độ xử lý và hoàn tất của downstream, tính theo bản ghi/giây.
-- **B:** số bản ghi đang chờ trong buffer/hàng đợi.
+- **λin:** rate at which data is actually admitted from the source into the pipeline (records/second).
+- **μout:** rate at which downstream finishes processing and writes outputs (records/second).
+- **B:** number of records waiting in buffers/queues.
 
-Trong một khoảng ngắn không có cơ chế hãm nguồn, backlog xấp xỉ tăng theo:
+Over a short interval without upstream throttling, backlog grows roughly as:
 
 ```text
 ΔB / Δt ≈ max(0, λin − μout)
 ```
 
-Ví dụ: nguồn đọc 800 bản ghi/giây, downstream chỉ hoàn tất 400 bản ghi/giây; backlog tăng khoảng 400 bản ghi mỗi giây. Với hàng đợi chứa tối đa 2.000 bản ghi và ban đầu rỗng, nó có thể đầy sau khoảng 5 giây nếu hai tốc độ được giữ ổn định. Đây là minh họa lý tưởng hóa; thực tế có burst, dữ liệu kích thước khác nhau và năng lực xử lý biến thiên.
+For example: the source reads 800 records/second while downstream completes only 400 records/second; backlog grows by about 400 records per second. An initially empty queue holding at most 2,000 records fills in roughly 5 seconds if both rates hold steady. This is an idealized illustration; real workloads exhibit bursts, varying record sizes, and fluctuating processing speeds.
 
-Nếu tiếp tục đọc bất chấp giới hạn, hệ thống phải chịu một trong các hậu quả: tăng hàng đợi, bỏ dữ liệu, đẩy tải sang nơi khác hoặc gặp lỗi. Nếu **dừng đọc khi đầy**, tốc độ đưa dữ liệu vào sẽ giảm theo khả năng giải phóng chỗ của downstream. Với nhu cầu liên tục, thông lượng hoàn tất dài hạn bị giới hạn bởi nút thắt thực tế, không phải bởi tốc độ đọc cực đại.
+Continuing to read regardless of capacity forces one of four outcomes: growing queues, dropping data, pushing load elsewhere, or crashing. If reading **pauses when full**, admission speed naturally matches downstream drain rate. Over sustained workloads, long-term completion throughput is capped by the true bottleneck, not by peak read speed.
 
-Một chỉ số liên quan khác là **số công việc đang xử lý (in-flight)**, gồm cả đang xếp hàng và đang thực thi. Trong trạng thái tương đối ổn định, định luật Little mô tả:
+A related metric is **in-flight work count**, covering both queued and executing items. In steady state, Little's Law states:
 
 ```text
 L = λ × W
 
-L: số công việc trung bình đang có trong hệ thống
-λ: thông lượng hoàn tất trung bình (công việc/giây)
-W: thời gian một công việc ở trong hệ thống (giây)
+L: average number of items currently inside the system
+λ: average completion throughput (items/second)
+W: average time an item spends in the system (seconds)
 ```
 
-Chẳng hạn nếu hoàn tất khoảng 200 yêu cầu/giây và mỗi yêu cầu tồn tại trung bình 0,2 giây từ lúc vào đến lúc xong, số yêu cầu in-flight trung bình khoảng 40. Đây là **quan hệ đo lường trong trạng thái ổn định**, không phải công thức tự động xác định kích thước queue tối ưu.
+For instance, completing roughly 200 requests/second with an average 0.2-second residence time yields about 40 in-flight requests on average. This is a **steady-state measurement relationship**, not an automatic formula for optimal queue size.
 
-## 3. Phân biệt ba cơ chế điều tiết
+## 3. Distinguishing Three Throttling Mechanisms
 
-| Cơ chế | Câu hỏi được giải quyết | Ví dụ | Giới hạn |
+| Mechanism | Question answered | Example | Limitation |
 | --- | --- | --- | --- |
-| **Backpressure** | Downstream có còn nhận được công việc mới không? | Khi 8 slot đều bận, reader đợi đến khi worker hoàn tất và trả slot | Phải có tín hiệu ngược tới nơi tạo công việc |
-| **Rate limiting** | Trong một khoảng thời gian cho phép đọc/phát bao nhiêu? | Chỉ gọi API tối đa 100 request/giây theo quota | Giới hạn cố định có thể vẫn quá cao khi xử lý phía sau chậm |
-| **Concurrency limiting** | Có tối đa bao nhiêu công việc đồng thời? | Tối đa 10 request đang chờ phản hồi; các request sau phải đợi | Không tự quy định số request/giây |
+| **Backpressure** | Can downstream still accept new work? | When all 8 slots are busy, the reader waits until a worker finishes and returns a slot | Requires backward signaling to the work producer |
+| **Rate limiting** | How many reads/emissions are allowed per time unit? | Call API at most 100 requests/second per quota | A fixed rate can still exceed capacity when downstream slows |
+| **Concurrency limiting** | How many concurrent tasks are active at most? | At most 10 in-flight requests awaiting responses; later requests wait | Does not cap requests/second directly |
 
-Ba cơ chế có thể kết hợp. Ví dụ một hệ thống đọc HTTP API vừa cần tuân thủ quota 100 request/giây của nguồn, vừa giới hạn 10 request in-flight để tránh quá tải network, đồng thời chỉ đưa dữ liệu vào downstream khi hàng đợi xử lý còn chỗ.
+All three can combine. For instance, an HTTP API reader may respect a 100 requests/second source quota, cap in-flight network calls at 10, and admit records downstream only when the processing queue has space.
 
-**Điểm dễ nhầm:** ngủ cố định 100 ms sau mỗi lần đọc chỉ tạo giới hạn gần 10 lần đọc/giây. Nó không biết downstream đang rảnh hay bận. Khi dữ liệu lớn hơn hoặc bước join/aggregate trở nên chậm, rate limit cố định không tự tạo ra backpressure.
+**Common pitfall:** sleeping a fixed 100 ms after every read only enforces roughly 10 reads/second. It has no idea whether downstream is idle or jammed. When payloads grow larger or joins/aggregations slow down, fixed rate limits do not create true backpressure.
 
-## 4. Hình dạng một pipeline có áp lực ngược
+## 4. Shape of a Backpressure-Aware Pipeline
 
 ```mermaid
 flowchart LR
-    S["Nguồn: file, DB, API, broker"] -->|"Chỉ đọc khi có slot"| R["Reader"]
-    R -->|"Đưa dữ liệu vào"| Q["Hàng đợi hữu hạn"]
+    S["Source: file, DB, API, broker"] -->|"Read only with slot"| R["Reader"]
+    R -->|"Enqueue data"| Q["Bounded queue"]
     Q --> W["Normalize / Filter / Join / Aggregate"]
     W --> O["Sink"]
-    W -->|"Hoàn tất, trả slot"| P["Ngân sách in-flight"]
-    P -->|"Cho phép đọc bản ghi mới"| R
+    W -->|"Complete, release slot"| P["In-flight budget"]
+    P -->|"Permit reading new record"| R
 ```
 
-Khi downstream chậm, các slot in-flight hết dần. Reader phải chờ, qua đó việc lấy thêm dữ liệu từ nguồn cũng chậm lại. Tùy nguồn, "chờ" có thể là không gọi `readLine` tiếp, không request trang API kế tiếp, không fetch thêm record từ cursor, tạm dừng nhận message hoặc giảm demand đối với publisher.
+When downstream slows down, in-flight slots deplete. The reader must wait, thereby slowing source fetching. Depending on the source, "waiting" means pausing `readLine`, holding off the next API page request, stopping cursor fetches, pausing broker consumption, or withholding publisher demand.
 
-Trong thực tế cần phân biệt hai vùng bộ nhớ:
+In practice, distinguish two memory regions:
 
-1. **Đã lấy từ nguồn nhưng chưa hoàn tất**: dữ liệu đang trong queue, worker, request hoặc bộ nhớ giải mã.
-2. **Chưa lấy từ nguồn**: dữ liệu nằm ở file/DB/broker/dịch vụ nguồn, nơi có khả năng lưu giữ và cho đọc tiếp theo cơ chế riêng.
+1. **Fetched from source but incomplete**: data sitting in queues, workers, requests, or decode buffers.
+2. **Not yet fetched from source**: data still residing in files/DBs/brokers/services, retained according to source mechanisms.
 
-Muốn giới hạn bộ nhớ chính xác, phải tính cả vùng thứ nhất, kể cả các buffer do thư viện tạo ra. Một queue giới hạn 100 phần tử **không đủ** nếu thư viện đọc trước 100.000 phần tử vào bộ đệm riêng trước khi đưa vào queue.
+To bound memory accurately, account for region 1—including library-internal buffers. A 100-item bounded queue **is insufficient** if an underlying client library prefetches 100,000 items into its own internal buffer before pushing to the queue.
 
-### Pull, push và tín hiệu demand
+### Pull, push, and demand signals
 
-| Kiểu cung cấp dữ liệu | Nơi thường kiểm soát nhịp đọc | Cách truyền tín hiệu ngược |
+| Delivery style | Where pace is typically controlled | How backward signaling works |
 | --- | --- | --- |
-| **Pull**: consumer yêu cầu phần tử tiếp theo | Consumer hoặc reader điều khiển vòng lặp | Chỉ gọi `next()`/`read()`/`fetch()` khi còn năng lực |
-| **Push có hỗ trợ backpressure** | Publisher/subscription | Consumer yêu cầu thêm một số phần tử cụ thể (`request(n)`, credit) |
-| **Push không hỗ trợ dừng nguồn** | Bộ tiếp nhận cục bộ | Dùng queue hữu hạn và chính sách overflow; muốn bảo đảm không mất dữ liệu cần nguồn/broker lưu giữ hoặc giao thức flow control phù hợp |
+| **Pull**: consumer requests next item | Consumer or reader drives the loop | Call `next()`/`read()`/`fetch()` only when capacity remains |
+| **Push with backpressure** | Publisher/subscription | Consumer requests an explicit count (`request(n)`, credits) |
+| **Push without source pause** | Local receiver | Bounded queues + overflow policy; zero-loss requires broker retention or proper flow control |
 
-Trong Java, `java.util.concurrent.Flow` biểu diễn mô hình subscription với demand: subscriber gọi `Subscription.request(n)` để yêu cầu thêm tối đa `n` phần tử (tuân theo hợp đồng publisher). Gọi `request(Long.MAX_VALUE)` về bản chất báo demand rất lớn; nếu downstream chưa có khả năng xử lý tương ứng thì không đạt mục tiêu hãm nguồn.
+In Java, `java.util.concurrent.Flow` models subscriptions with demand: subscribers call `Subscription.request(n)` to request up to `n` items (per publisher contract). Calling `request(Long.MAX_VALUE)` effectively signals unbounded demand; if downstream lacks matching capacity, source throttling fails.
 
-## 5. Ví dụ Java 17: chỉ đọc khi còn slot xử lý
+## 5. Java 17 Example: Reading Only When Processing Slots Remain
 
-Ví dụ tự chứa dưới đây giả lập một reader đọc 30 bản ghi và một worker xử lý chậm. `Semaphore` giữ ngân sách tối đa **5 bản ghi chưa hoàn tất**; `ArrayBlockingQueue` giữ tối đa 5 bản ghi chờ. Reader phải `acquire()` **trước khi đọc** bản ghi tiếp theo; worker chỉ `release()` sau khi xử lý xong.
+The self-contained example below simulates a reader fetching 30 records and a slow worker. A `Semaphore` enforces a budget of at most **5 incomplete records**; `ArrayBlockingQueue` holds at most 5 queued records. The reader must call `acquire()` **before reading** the next record; the worker calls `release()` only after processing completes.
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -113,12 +113,12 @@ public final class BackpressureReadDemo {
     private static final Row END = new Row(-1, "__END__");
 
     static Row readNext(int id) {
-        // Thực tế có thể là cursor.next(), file read hoặc lần fetch tiếp.
+        // Real code might call cursor.next(), file read, or next page fetch.
         return new Row(id, "record-" + id);
     }
 
     static void process(Row row) throws InterruptedException {
-        // Đại diện cho normalize, join, aggregate hoặc ghi sink.
+        // Represents normalize, join, aggregate, or sink write.
         Thread.sleep(150);
         System.out.println("Processed " + row.id());
     }
@@ -132,18 +132,18 @@ public final class BackpressureReadDemo {
             Future<?> reader = pool.submit(() -> {
                 try {
                     for (int id = 1; id <= 30; id++) {
-                        slots.acquire(); // Đợi downstream trả chỗ.
+                        slots.acquire(); // Wait for downstream to free a slot.
                         boolean enqueued = false;
                         try {
                             Row row = readNext(id);
-                            queue.put(row); // Cũng chờ nếu queue đã đầy.
+                            queue.put(row); // Also blocks if queue is full.
                             enqueued = true;
                         } finally {
-                            // Không làm rò slot nếu đọc hoặc enqueue thất bại.
+                            // Never leak a slot if reading or enqueuing fails.
                             if (!enqueued) slots.release();
                         }
                     }
-                    queue.put(END); // Một tín hiệu kết thúc cho một worker.
+                    queue.put(END); // Single sentinel for one worker.
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException("Reader interrupted", e);
@@ -158,7 +158,7 @@ public final class BackpressureReadDemo {
                         try {
                             process(row);
                         } finally {
-                            slots.release(); // Chỉ trả sau khi xử lý xong.
+                            slots.release(); // Release only after finishing work.
                         }
                     }
                 } catch (InterruptedException e) {
@@ -170,43 +170,43 @@ public final class BackpressureReadDemo {
             reader.get(20, TimeUnit.SECONDS);
             worker.get(20, TimeUnit.SECONDS);
         } finally {
-            pool.shutdownNow(); // Ngắt nếu task lỗi hoặc quá thời gian.
+            pool.shutdownNow(); // Interrupt if a task fails or times out.
         }
     }
 }
 ```
 
-**Diễn biến khi chạy:**
+**Execution trace:**
 
-1. Reader lấy 5 slot rồi tạo tối đa 5 bản ghi chưa hoàn tất.
-2. Khi không còn slot, reader dừng ở `slots.acquire()`; lúc này không gọi `readNext` thêm.
-3. Worker lấy bản ghi, xử lý xong mới trả slot. Reader có thể tiếp tục đọc đúng lượng công việc vừa được giải phóng.
-4. Danh sách kết quả không tích lũy vô hạn trong bộ nhớ; tốc độ đọc tự bị giới hạn bởi tốc độ xử lý và `MAX_IN_FLIGHT`.
+1. The reader acquires 5 slots and produces at most 5 incomplete records.
+2. When no slots remain, the reader blocks on `slots.acquire()`; `readNext` is not called again yet.
+3. The worker pulls a record, finishes processing, and releases a slot. The reader resumes to fetch exactly as much work as was freed.
+4. Memory never grows unboundedly; read speed automatically matches processing speed and `MAX_IN_FLIGHT`.
 
-Đoạn mã tập trung vào **happy path** của một producer và một consumer. `END` là tín hiệu hoàn tất riêng cho ví dụ, không phải thiết kế phù hợp cho tất cả hệ thống. Khi triển khai thật cần xử lý hủy, thông báo lỗi của worker cho reader, shutdown có kiểm soát, retry, offset/transaction và cách dừng nguồn khi consumer chết; giới hạn 20 giây chỉ để ví dụ không treo vô thời hạn.
+This snippet focuses on the **happy path** of a single producer and single consumer. `END` is a demo-specific completion sentinel, not suitable for every architecture. Real implementations need cancellation handling, worker-to-reader error propagation, graceful shutdown, retries, offset/transaction coordination, and source shutdown on consumer death; the 20-second wait merely keeps the demo from hanging indefinitely.
 
-**Vì sao cần cả semaphore và queue?** Với chỉ `queue.put()`, reader có thể đã tạo xong một bản ghi rồi mới bị chặn khi queue đầy. Khi đặt `slots.acquire()` trước `readNext()` và trả slot sau `process()`, ta giới hạn cả các bản ghi nằm trong queue **và** đang xử lý. Với nguồn thật, hàm đọc và thư viện nguồn cũng phải tránh prefetch không kiểm soát.
+**Why use both a semaphore and a queue?** With `queue.put()` alone, the reader already constructs one extra record before blocking on a full queue. Placing `slots.acquire()` before `readNext()` and releasing after `process()` bounds both queued **and** actively executing items. For real sources, underlying reader functions and client libraries must also avoid uncontrolled prefetching.
 
-## 6. Khi queue đầy, nên làm gì?
+## 6. What Should Happen When the Queue Is Full?
 
-| Chiến lược | Khi phù hợp | Rủi ro cần kiểm soát |
+| Strategy | When appropriate | Risks to control |
 | --- | --- | --- |
-| **Chờ/block** (`put`, `acquire`) | Đọc file, cursor, nguồn hỗ trợ đợi hoặc đọc lại | Phải có cơ chế hủy, timeout và tránh deadlock |
-| **Pause/resume nguồn** | Message broker, subscription hoặc nguồn có flow control | Phải tiếp tục đáp ứng yêu cầu heartbeat, lease hoặc polling theo hợp đồng nguồn |
-| **Từ chối/đáp lỗi rõ ràng** | HTTP ingress có khả năng yêu cầu bên gửi thử lại | Trả mã/phản hồi đúng hợp đồng, có retry/backoff hợp lý |
-| **Bỏ/ghép mẫu dữ liệu** | Telemetry, preview, dữ liệu cho phép mất hoặc rút gọn | Không dùng khi đơn hàng, giao dịch hay sự kiện bắt buộc xử lý đủ |
-| **Ghi đệm bền vững** | Nguồn không thể tạm dừng nhưng phải giữ dữ liệu | Cần giới hạn lưu trữ, theo dõi dung lượng, khả năng replay và chính sách đầy ổ đĩa |
-| **Mở rộng worker/partition** | Downstream có thể chạy song song và nút thắt có thể mở rộng | DB/sink, quota, thứ tự và skew theo khóa vẫn có thể là điểm nghẽn |
+| **Block/wait** (`put`, `acquire`) | Files, cursors, sources that tolerate waiting or re-reading | Requires cancellation, timeouts, and deadlock prevention |
+| **Pause/resume source** | Message brokers, subscriptions, flow-controlled sources | Must still satisfy heartbeats, leases, or poll intervals per contract |
+| **Reject with clear error** | HTTP ingress capable of asking callers to retry | Return contract-compliant codes with proper retry/backoff |
+| **Drop/sample data** | Telemetry, previews, lossy metrics | Never use for orders, payments, or mandatory events |
+| **Buffer durably** | Sources that cannot pause yet data must not be lost | Requires storage caps, disk monitoring, replay, and disk-full policy |
+| **Scale workers/partitions** | Downstream is parallelizable and bottlenecks can scale | DB/sink limits, quotas, ordering, and key skew may still bottleneck |
 
-Không có chiến lược an toàn cho mọi hệ thống. Với dữ liệu tài chính, ưu tiên bảo toàn dữ liệu và xử lý lại có kiểm soát. Với luồng biểu đồ thời gian thực có thể cho phép bỏ bớt điểm đo, nhưng chính sách đó phải được công bố rõ.
+No single policy fits every system. Financial data prioritizes zero loss and controlled reprocessing. Real-time chart telemetry may permit dropping samples, provided that policy is explicitly documented.
 
-`BlockingQueue.offer(item, timeout, unit)` là lựa chọn khi không thể chờ mãi. Nếu `offer` trả `false`, ứng dụng phải quyết định **bảo lưu, retry, báo lỗi hoặc từ chối**; không được bỏ qua `false` và coi như xử lý thành công.
+`BlockingQueue.offer(item, timeout, unit)` helps when indefinite blocking is unacceptable. If `offer` returns `false`, the application must decide to **retain, retry, fail, or reject**—never ignore `false` and report success.
 
-## 7. Kiểm soát tốc độ đọc ở những nguồn thường gặp
+## 7. Throttling Reads Across Common Sources
 
-### 7.1. File và dữ liệu batch
+### 7.1. Files and batch data
 
-Đối với file lớn, cách làm đơn giản là **đọc từng dòng hoặc từng chunk** rồi chuyển qua downstream có giới hạn. Không nên `Files.readAllLines` với file rất lớn nếu chỉ cần xử lý tuần tự.
+For large files, simply **read line by line or chunk by chunk** and pass downstream with bounds. Avoid `Files.readAllLines` on huge files when sequential processing suffices.
 
 ```java
 try (var lines = java.nio.file.Files.lines(path)) {
@@ -216,47 +216,47 @@ try (var lines = java.nio.file.Files.lines(path)) {
 }
 ```
 
-`Files.lines` cho phép xử lý tuần tự theo nhu cầu của Stream, còn `forEach` đồng bộ khiến nguồn không tiếp tục thực hiện phần tử kế tiếp cho đến khi `processSynchronously` trả về. Cần đóng Stream bằng try-with-resources để giải phóng tài nguyên file. Ví dụ giả định `path` và `processSynchronously` được khai báo trong ngữ cảnh sử dụng.
+`Files.lines` reads lazily on demand from the Stream, while synchronous `forEach` prevents advancing to the next line until `processSynchronously` returns. Always close the Stream with `try-with-resources` to release file handles. The snippet assumes `path` and `processSynchronously` exist in the enclosing scope.
 
-Nếu tách bước đọc và xử lý thành các luồng riêng, hãy thêm queue hữu hạn hoặc ngân sách in-flight như ví dụ trước. Trong batch, một chunk có thể được đánh số và ghi checkpoint sau khi toàn bộ chunk hoàn thành; tránh ghi nhận tiến độ chỉ vì đã đọc vào RAM.
+If reading and processing run on separate threads, introduce a bounded queue or in-flight budget as in the earlier example. In batch jobs, chunks can be numbered and checkpointed once the full chunk completes; avoid marking progress merely upon loading into RAM.
 
-### 7.2. JDBC và đọc theo trang
+### 7.2. JDBC and paginated reads
 
-Đối với database, hãy giới hạn số hàng mỗi đợt bằng phân trang hoặc cursor/fetch-size, đồng thời **không tải trang tiếp theo** cho đến khi downstream có đủ chỗ. Ví dụ về trình tự:
+For databases, cap rows per round-trip using pagination or cursors/fetch sizes, and **do not fetch the next page** until downstream has room. Typical sequence:
 
 ```text
-Xin ngân sách cho tối đa N hàng
-  -> lấy page/cursor batch
-  -> biến đổi và ghi sink
-  -> xác nhận xử lý thành công
-  -> giải phóng ngân sách
-  -> lấy batch tiếp theo
+Acquire budget for up to N rows
+  -> fetch page/cursor batch
+  -> transform and write to sink
+  -> confirm write success
+  -> release budget
+  -> fetch next batch
 ```
 
-`Statement.setFetchSize(...)` chỉ là gợi ý cho driver; cơ chế thực tế khác nhau tùy JDBC driver, chế độ cursor, transaction và database. Do đó phải đo lượng RAM, network và hành vi fetch thật thay vì mặc định fetch-size luôn đảm bảo streaming. Với dữ liệu thay đổi liên tục, phân trang theo offset có thể bị bỏ lặp bản ghi; nên cân nhắc khóa sắp xếp ổn định, keyset pagination hoặc snapshot/transaction phù hợp.
+`Statement.setFetchSize(...)` is only a driver hint; actual behavior varies by JDBC driver, cursor mode, transaction settings, and database engine. Measure actual RAM, network traffic, and fetch patterns instead of assuming fetch size guarantees streaming. For actively mutating tables, offset pagination risks gaps and duplicates; consider stable sort keys, keyset pagination, or appropriate snapshots/transactions.
 
-### 7.3. Đọc HTTP API
+### 7.3. Reading HTTP APIs
 
-Ở HTTP API, thường phải áp dụng đồng thời:
+For HTTP APIs, typically enforce all of the following together:
 
-- **Giới hạn request/giây** theo quota nhà cung cấp.
-- **Giới hạn request đang chạy** bằng semaphore hoặc pool có số worker hữu hạn.
-- **Giới hạn số trang đã nhận nhưng chưa xử lý**; chỉ gửi request trang tiếp khi pipeline còn slot.
-- **Retry có backoff và jitter** với lỗi tạm thời; tôn trọng `Retry-After` nếu có.
+- **Requests/second cap** matching provider quotas.
+- **In-flight request cap** via semaphores or bounded worker pools.
+- **Unprocessed-page cap**; request the next page only while pipeline slots remain.
+- **Retries with backoff and jitter** on transient errors; honor `Retry-After` headers when supplied.
 
-Nếu nhận HTTP 429, việc liên tục retry ngay tức thì làm tình hình xấu hơn. Nếu downstream đã nghẽn, tăng request timeout hoặc tăng số kết nối không giải quyết được nút thắt. Tránh mở luồng mới không giới hạn cho mỗi trang trả về.
+Upon HTTP 429, immediate retries worsen congestion. When downstream is already backed up, raising request timeouts or opening more connections never clears the bottleneck. Avoid spawning unbounded threads per returned page.
 
-### 7.4. Message broker và streaming
+### 7.4. Message brokers and streaming
 
-Trong streaming, broker thường lưu giữ dữ liệu chưa tiêu thụ, cho phép consumer giảm nhịp nhận. Với hệ thống kiểu Kafka, có thể giới hạn lượng record trả về trong một `poll`, chủ động `pause` các partition đang quá tải và `resume` khi còn ngân sách. Tuy nhiên **pause không đồng nghĩa ngừng mọi hoạt động của consumer**: các yêu cầu poll/heartbeat, thời gian lease và quy tắc rebalance vẫn cần được đáp ứng theo thư viện cụ thể.
+In streaming, brokers retain unconsumed messages, letting consumers slow down. With Kafka-like systems, cap records per `poll`, actively `pause` overloaded partitions, and `resume` once budget returns. However, **pausing does not halt all consumer obligations**: heartbeats, poll/lease timeouts, and rebalance rules must still be honored per client library.
 
-Đặc biệt, **offset đã đọc không đồng nghĩa offset đã xử lý thành công**. Chỉ commit hoặc xác nhận dữ liệu tại thời điểm đáp ứng hợp đồng đảm bảo xử lý của hệ thống; nếu commit trước khi sink hoàn tất, lỗi có thể gây mất kết quả. Nếu retry sau lỗi, phải xét khả năng xử lý trùng và tính idempotent của sink. Cần phân biệt cam kết *at-most-once*, *at-least-once* và cơ chế xử lý đúng một lần khi framework và sink hỗ trợ.
+Crucially, **an offset read is not an offset completed**. Commit or acknowledge records only when meeting the system's processing guarantee; committing before sink completion risks data loss on crashes. Retrying after errors requires handling duplicates and idempotent sinks. Distinguish *at-most-once*, *at-least-once*, and end-to-end exactly-once semantics where supported by framework and sink.
 
-Với pipeline xử lý theo **event time**, việc reader chậm làm tăng end-to-end lag nhưng không tự thay đổi timestamp của event. Cửa sổ, watermark, dữ liệu đến trễ và chính sách cập nhật kết quả vẫn phải được thiết kế riêng. Khi xử lý phân tán, cần quan sát backlog theo từng partition/key vì skew có thể khiến một partition quá tải dù mức trung bình toàn hệ thống còn thấp.
+In **event-time** pipelines, a slow reader raises end-to-end lag without changing event timestamps. Windows, watermarks, late arrivals, and result-update policies must still be designed explicitly. In distributed runs, monitor lag per partition/key because skew can overload a single partition while system averages look low.
 
-## 8. Java Stream API: khi nào có, khi nào không có backpressure?
+## 8. Java Stream API: When Does Backpressure Exist vs. Not?
 
-Java Stream API mô tả chuỗi thao tác trên dữ liệu; một pipeline Stream tuần tự với terminal operation đồng bộ thường tiến từng phần tử theo nhu cầu của các bước sau. Tuy nhiên **Stream API không cung cấp giao thức demand cho hệ thống push bất đồng bộ**.
+The Java Stream API describes a chain of data operations; a sequential Stream with a synchronous terminal operation typically pulls elements one by one as downstream demands. However, **the Stream API provides no demand protocol for asynchronous push systems**.
 
 ```java
 List<Result> results = input.stream()
@@ -266,9 +266,9 @@ List<Result> results = input.stream()
     .toList();
 ```
 
-Mã trên phù hợp khi `input` vừa kích thước bộ nhớ và kết quả có thể lưu thành `List`. Nếu `input` là hàng triệu bản ghi, `toList()` vẫn thu thập tất cả kết quả vào bộ nhớ; bản thân cấu trúc lazy của Stream ở các bước trung gian **không** giới hạn bộ nhớ của terminal operation.
+This works when `input` fits in memory and outputs can reside in a `List`. If `input` has millions of records, `toList()` still buffers all results in RAM; intermediate Stream laziness **does not** bound terminal-operation memory.
 
-Khi xử lý tập lớn và có sink tương ứng, cân nhắc:
+For large inputs with an appropriate sink, consider:
 
 ```java
 try (var lines = java.nio.file.Files.lines(path)) {
@@ -279,143 +279,143 @@ try (var lines = java.nio.file.Files.lines(path)) {
 }
 ```
 
-Giả định `parse`, `normalize`, `isValid` và `writeToSinkSynchronously` là các phương thức đồng bộ được khai báo sẵn, không tích lũy dữ liệu bên trong. Nếu sink ghi bất đồng bộ và `writeToSinkSynchronously` thực chất chỉ enqueue không giới hạn, thì vòng lặp trông đồng bộ vẫn có thể tạo backlog vô hạn.
+This assumes `parse`, `normalize`, `isValid`, and `writeToSinkSynchronously` are synchronous methods without internal accumulation. If the sink writes asynchronously and `writeToSinkSynchronously` merely enqueues unboundedly, even a synchronous-looking loop builds infinite backlogs.
 
-**Cẩn trọng với `parallelStream()`:** nó tăng mức song song CPU theo cơ chế của Stream nhưng không phải bộ điều tiết I/O, số request API hoặc số record in-flight. Không nên dùng `parallelStream().forEach` để tự đẩy việc vào một executor/queue vô hạn. Với nguồn ngoài và sink chậm, dùng executor giới hạn số worker và hàng đợi hữu hạn, hoặc thư viện reactive có hỗ trợ demand và lifecycle rõ ràng.
+**Beware `parallelStream()`:** it parallelizes CPU work under Stream rules, not I/O concurrency, API request rates, or in-flight records. Never use `parallelStream().forEach` to push work into an unbounded executor or queue. For external sources and slow sinks, use a bounded worker pool and bounded queue, or a reactive library with explicit demand and lifecycle support.
 
-## 9. Thiết kế demand trong Java Flow hoặc reactive pipeline
+## 9. Designing Demand in Java Flow or Reactive Pipelines
 
-Khi dùng `Flow.Publisher` / `Flow.Subscriber` hoặc một reactive library tuân thủ backpressure, subscriber yêu cầu thêm dữ liệu tùy khả năng xử lý:
+With `Flow.Publisher` / `Flow.Subscriber` or backpressure-aware reactive libraries, subscribers request data matching their processing capacity:
 
 ```text
-Subscriber đăng ký:
+Subscriber subscribes:
     request(1)
 
-Khi nhận phần tử:
-    xử lý (hoặc chờ xử lý bất đồng bộ hoàn tất)
-    xác nhận trạng thái liên quan, nếu có
-    request(1) tiếp
+On item received:
+    process (or wait for async processing to finish)
+    confirm associated state, if any
+    request(1) next
 
-Khi lỗi:
-    hủy subscription hoặc chuyển trạng thái lỗi theo hợp đồng
+On error:
+    cancel subscription or transition error state per contract
 ```
 
-Mẫu này minh họa demand theo từng đơn vị, dễ lập luận về giới hạn in-flight. Trong hệ thống thực có thể request theo lô để giảm overhead và cải thiện throughput, ví dụ yêu cầu thêm khi số phần tử đã xử lý làm vùng đệm giảm dưới ngưỡng thấp.
+Requesting one by one makes in-flight bounds easy to reason about. Production pipelines often request in batches to reduce overhead and boost throughput, e.g., replenishing demand once processed items drop buffer occupancy below a low-water mark.
 
-Những điểm phải chú ý:
+Key points to watch:
 
-- `request(n)` biểu thị số phần tử yêu cầu thêm theo hợp đồng publisher, **không** tự bảo đảm phần tử được persist hoặc xử lý thành công.
-- Khi `onNext` chuyển việc sang executor bất đồng bộ, không được coi là hoàn tất ngay sau khi submit; demand tiếp theo phải cân đối với số việc **đã hoàn tất** hoặc ngân sách in-flight còn lại.
-- Subscription cần được hủy khi không thể tiếp tục và bộ xử lý phải có cơ chế giải phóng tài nguyên.
-- Các operator buffering/prefetch có thể giữ nhiều phần tử hơn mức demand trực tiếp ở một chỗ; phải xem chính sách buffer của toàn pipeline.
+- `request(n)` expresses requested item count under the publisher contract—it does **not** automatically guarantee items were persisted or succeeded.
+- When `onNext` dispatches work to an async executor, submitting the task is not completion; base new demand on **completed** tasks or remaining in-flight budget.
+- Cancel subscriptions when unable to proceed and ensure processors clean up resources.
+- Buffering/prefetch operators may hold more items than locally requested demand; inspect buffering across the entire pipeline.
 
-## 10. Tính toán năng lực và kích thước buffer
+## 10. Sizing Capacity and Buffers
 
-Không có một kích thước queue đúng cho mọi hệ thống. Hãy dựa trên khối lượng công việc, giới hạn RAM, độ trễ chấp nhận được và mức biến động downstream.
+No single queue size fits every system. Base sizing on workload, RAM budget, acceptable latency, and downstream variance.
 
-### 10.1. Số worker xử lý
+### 10.1. Processing worker count
 
-Nếu mỗi worker xử lý **tuần tự** trung bình 50 bản ghi/giây và công việc có thể chia đều, 4 worker có thông lượng lý tưởng khoảng 200 bản ghi/giây. Nếu giới hạn ở DB/sink chỉ 120 bản ghi/giây, tăng worker lên 8 không giúp đạt 400 bản ghi/giây; còn có thể tăng contention và timeout.
+If each worker processes **sequentially** at 50 records/second on average and work splits evenly, 4 workers yield an ideal ~200 records/second. If the DB/sink caps at 120 records/second, raising workers to 8 will not achieve 400 records/second; instead it increases contention and timeouts.
 
-Tốc độ hoàn tất thực tế cần đo ở **đầu ra thành công**, không tính các bản ghi mới đưa vào queue.
+Measure actual completion throughput at **successful sink outputs**, never counting items merely entering a queue.
 
-### 10.2. Kích thước queue
+### 10.2. Queue size
 
-Queue đủ lớn có thể hấp thụ burst ngắn, nhưng không chữa được chênh lệch thông lượng kéo dài. Nếu nguồn vượt downstream 300 bản ghi/giây trong 2 giây, backlog phát sinh khoảng 600 bản ghi; một queue cỡ 600 chỗ có thể chứa đợt tăng này **nếu đủ bộ nhớ và không có backlog ban đầu**. Nếu quá tải kéo dài mãi, mọi queue hữu hạn đều sẽ đầy.
+A sufficiently large queue absorbs short bursts, yet cannot fix sustained throughput deficits. If a source outpaces downstream by 300 records/second for 2 seconds, backlog grows by ~600 records; a 600-slot queue absorbs that burst **given enough RAM and zero initial backlog**. If overload persists indefinitely, every bounded queue eventually fills.
 
-Vì record có kích thước khác nhau, giới hạn **số lượng phần tử** không phải lúc nào cũng là giới hạn bộ nhớ. Với payload rất lớn, cân nhắc ngân sách theo byte hoặc chia theo kích thước record.
+Because record sizes vary, capping **element count** does not always cap memory. With huge payloads, budget by bytes or split by record size.
 
-### 10.3. Độ trễ
+### 10.3. Latency
 
-Độ trễ của một sự kiện bao gồm thời gian chờ trong queue, thời gian xử lý và thời gian downstream/sink hoàn tất. Queue lớn có thể che giấu nghẽn trong thời gian ngắn nhưng làm tăng thời gian chờ. Khi cần SLO về độ trễ, ưu tiên các cơ chế phản hồi tải sớm thay vì chỉ tăng `queueCapacity`.
+Event latency equals queue wait time + processing time + downstream/sink completion time. Oversized queues mask congestion briefly while inflating wait times. When strict latency SLOs apply, prefer early backpressure feedback over blindly increasing `queueCapacity`.
 
-## 11. Quan sát để điều khiển tốc độ đọc
+## 11. Observability to Guide Read Throttling
 
-Các metric tối thiểu cần theo dõi:
+Minimum metrics to monitor:
 
-| Metric | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signs to investigate |
 | --- | --- | --- |
-| Tốc độ nguồn đọc (records/s, bytes/s) | Lượng dữ liệu thực đưa vào pipeline | Tăng nhưng tốc độ hoàn tất không tăng |
-| Tốc độ hoàn tất thành công | Năng lực downstream thực tế | Giảm kéo dài dù đầu vào vẫn lớn |
-| Queue depth và mức sử dụng capacity | Backlog đang ở đâu | Gần đầy liên tục |
-| In-flight, worker busy, thời gian chờ slot | Downstream có phát tín hiệu hãm được không | Reader chờ slot lâu, worker luôn bận |
-| End-to-end latency (p50, p95, p99) | Thời gian hoàn tất từ lúc nhận | Đuôi latency tăng mạnh |
-| Source lag, event-time lag | Khoảng cách với tiến độ của nguồn | Lag tăng dù queue cục bộ đã bị giới hạn |
-| Số lỗi, retry, 429, timeout, reject | Tải thực đang vượt hợp đồng nguồn/sink | Nhiều retry gây vòng lặp khuếch đại tải |
-| Heap, GC pause, kích thước payload | Chi phí bộ nhớ | GC tăng hoặc OOM dù queue count còn thấp |
+| Source read rate (records/s, bytes/s) | Data admitted into pipeline | Rising while completion rate stays flat |
+| Successful completion rate | True downstream capacity | Sustained drop despite high input |
+| Queue depth and capacity usage | Where backlog sits | Constantly near full |
+| In-flight count, busy workers, slot wait time | Whether downstream backpressure propagates | Reader waits long on slots; workers 100% busy |
+| End-to-end latency (p50, p95, p99) | Time from ingest to completion | Tail latency spiking |
+| Source lag, event-time lag | Distance behind source head | Lag climbs even when local queues stay bounded |
+| Errors, retries, 429s, timeouts, rejects | Real load exceeding source/sink contracts | Retries amplifying load in feedback loops |
+| Heap, GC pauses, payload size | Memory cost | Rising GC or OOM despite low queue counts |
 
-**Đọc đồ thị đúng cách:** queue depth gần 0 không luôn có nghĩa pipeline khỏe; reader có thể đang lỗi hoặc không có dữ liệu. Ngược lại, queue luôn đầy cho biết downstream đang là nút thắt **hoặc** cơ chế đọc/giới hạn đầu vào chưa phù hợp. Xem đồng thời throughput, latency, lag và lỗi để kết luận.
+**Reading charts properly:** near-zero queue depth does not always mean a healthy pipeline; the reader could be erroring or receiving no data. Conversely, a constantly full queue indicates either a downstream bottleneck **or** misconfigured input throttling. Always examine throughput, latency, lag, and error counts together.
 
-Khi muốn điều chỉnh tự động, có thể dùng cơ chế tăng/giảm số worker hoặc ngân sách in-flight theo các metric. Cần đặt ngưỡng trên/dưới, khoảng thời gian quan sát và độ trễ hồi phục để tránh dao động liên tục khi tải thay đổi.
+For auto-scaling or adaptive throttling, worker counts or in-flight budgets can adjust from metrics. Set upper/lower bounds, observation windows, and cooldown intervals to avoid thrashing as load shifts.
 
-## 12. Xử lý lỗi và đảm bảo kết quả trong pipeline có backpressure
+## 12. Error Handling and Output Guarantees Under Backpressure
 
-Backpressure giải quyết **tốc độ**, không tự giải quyết **tính đúng đắn**. Một thiết kế hoàn chỉnh cần phân biệt ít nhất bốn trạng thái:
+Backpressure solves **rate**, not **correctness**. A complete design distinguishes at least four states:
 
 ```text
-Chưa đọc -> Đã đọc -> Đang xử lý -> Hoàn tất tại sink
-                       \-> Lỗi -> Retry / Dead-letter / Dừng nguồn
+Unread -> Read -> Processing -> Completed at sink
+                     \-> Error -> Retry / Dead-letter / Halt source
 ```
 
-Những quyết định phải được ghi rõ trong hợp đồng:
+Decisions that must be documented in the contract:
 
-1. **Khi worker lỗi:** nguồn ngừng đọc thêm ra sao, các slot đang giữ được giải phóng thế nào, dữ liệu đang chờ sẽ xử lý lại từ đâu?
-2. **Khi hủy pipeline:** đánh thức reader đang `put`/`acquire` bằng interrupt/cancel hoặc cơ chế đóng; không để luồng chờ vĩnh viễn.
-3. **Khi retry:** mỗi lần thử lại có dùng cùng ngân sách in-flight không, có giới hạn số lần thử và backoff không? Retry vô hạn không được phép làm vô hạn backlog.
-4. **Khi ghi sink:** chỉ xác nhận hoàn tất/commit offset khi thỏa điều kiện ghi thành công của nghiệp vụ. Cần idempotency key hoặc giao dịch phù hợp nếu có thể xử lý lại.
-5. **Khi nhiều worker:** xác định có cần giữ thứ tự theo khóa, theo partition hay toàn cục; không giả định nhiều worker bảo toàn thứ tự hoàn tất.
-6. **Khi restart:** checkpoint phải đủ để xác định bản ghi nào cần phát lại và bản ghi nào đã được xác nhận.
+1. **On worker error:** how the reader stops fetching, how held slots release, and from where pending data resumes.
+2. **On pipeline cancellation:** wake blocked `put`/`acquire` calls via interrupt/cancel or closing hooks; never leave threads stranded forever.
+3. **On retry:** do retries consume from the same in-flight budget, with bounded attempts and backoff? Infinite retries must never create infinite backlogs.
+4. **On sink writes:** confirm completion or commit offsets only when business write criteria pass. Use idempotency keys or transactions when reprocessing can occur.
+5. **Across multiple workers:** clarify whether ordering is needed per key, per partition, or globally; never assume parallel workers preserve completion order.
+6. **On restart:** checkpoints must pinpoint which records need replay and which are already confirmed.
 
-Với mô hình phân tán, việc pause ở một node có thể chuyển áp lực sang broker hoặc node upstream. Cần xác nhận tầng nhận tải đó **cũng có giới hạn và chính sách lưu giữ**; nếu chỉ đẩy backlog lên tầng khác thì giới hạn bộ nhớ cục bộ chưa đủ để khẳng định toàn hệ thống ổn định.
+In distributed setups, pausing one node shifts pressure back to the broker or upstream node. Confirm that upstream tier **also has bounded retention and policies**; pushing backlog upstream without bounds does not make the overall system stable.
 
-## 13. Tình huống thiết kế: đọc giao dịch, join và tổng hợp theo cửa sổ
+## 13. Design Scenario: Reading Transactions, Joining, and Windowed Aggregation
 
-Xét hệ thống đọc giao dịch từ message broker, chuẩn hóa `customerId`, join với dữ liệu khách hàng, tổng hợp doanh số theo cửa sổ thời gian 5 phút và ghi kết quả ra DB.
+Consider reading transactions from a message broker, normalizing `customerId`, joining with customer data, aggregating sales over 5-minute windows, and writing results to a DB.
 
-Giả sử nguồn có thể cấp 1.200 event/giây nhưng bước join với DB và ghi sink chỉ hoàn tất khoảng 500 event/giây lúc tải cao. Thiết kế hợp lý có thể gồm:
+Suppose the source can emit 1,200 events/second, while DB joins and sink writes complete only ~500 events/second at peak load. A sound design includes:
 
 ```mermaid
 flowchart TB
-    B["Broker giữ sự kiện chưa tiêu thụ"] --> R["Reader theo partition"]
-    R -->|"Có demand / slot"| Q["Queue hữu hạn"]
-    Q --> N["Chuẩn hóa, lọc"]
+    B["Broker holds unconsumed events"] --> R["Per-partition reader"]
+    R -->|"With demand / slot"| Q["Bounded queue"]
+    Q --> N["Normalize, filter"]
     N --> J["Join + Window Aggregate"]
     J --> DB["DB sink"]
-    DB -->|"Xác nhận hoàn tất"| ACK["Commit/checkpoint theo hợp đồng"]
-    J -->|"Trả slot sau khi hoàn tất"| R
-    Q -.->|"Gần đầy: pause partition"| B
-    Q -.->|"Hạ ngưỡng: resume"| R
+    DB -->|"Confirm completion"| ACK["Commit/checkpoint per contract"]
+    J -->|"Release slot on finish"| R
+    Q -.->|"Near full: pause partition"| B
+    Q -.->|"Below threshold: resume"| R
 ```
 
-Kịch bản cần đánh giá:
+Scenarios to evaluate:
 
-- **Tải ổn định:** reader theo năng lực của worker, queue dao động ở mức thấp hoặc trung bình, lag không tăng kéo dài.
-- **DB chậm 30 giây:** queue và in-flight đạt giới hạn, reader giảm/pause, dữ liệu còn lại được giữ ở broker theo chính sách lưu giữ của broker.
-- **DB phục hồi:** reader resume có kiểm soát; tránh đồng thời tăng tất cả worker làm DB nghẽn lại.
-- **Một partition nhiều dữ liệu hơn:** phân tích lag theo partition/key thay vì chỉ nhìn trung bình; vẫn đảm bảo thứ tự theo key nếu nghiệp vụ yêu cầu.
-- **Worker chết trước commit:** bản ghi chưa xác nhận có thể được đọc lại; aggregate/sink cần tránh nhân đôi kết quả hoặc phải có cơ chế cập nhật idempotent.
+- **Steady load:** reader matches worker pace, queue fluctuates low-to-mid range, lag stays flat.
+- **30-second DB slowdown:** queue and in-flight budget saturate, reader slows/pauses, remaining events stay safely retained on the broker per retention policy.
+- **DB recovers:** reader resumes in a controlled manner; avoid waking all workers simultaneously and re-jamming the DB.
+- **One hot partition:** inspect lag per partition/key rather than averages alone; preserve per-key ordering if required.
+- **Worker dies before commit:** uncommitted records may replay; aggregation/sink must avoid doubling results via idempotent updates.
 
-Không có một ngưỡng pause/resume cố định cho mọi hệ thống. Có thể bắt đầu với queue capacity dựa trên ngân sách RAM và SLO, thiết lập ngưỡng pause cao hơn ngưỡng resume, rồi điều chỉnh bằng quan sát tải thật.
+No single pause/resume threshold fits every system. Start with queue capacity sized to RAM budget and SLOs, set the pause threshold above the resume threshold (hysteresis), and tune against real load tests.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài 1 — Giới hạn đọc:** sửa `BackpressureReadDemo` để có 3 worker nhưng vẫn giữ tổng in-flight tối đa 12. Đảm bảo có tín hiệu kết thúc phù hợp cho cả 3 worker và mỗi bản ghi chỉ được xử lý một lần trong lần chạy thành công. Thử mô phỏng xử lý 50 ms, 200 ms và 1 giây, quan sát mức chờ của reader.
+**Exercise 1 — Bounded reading:** modify `BackpressureReadDemo` to run 3 workers while maintaining a total `MAX_IN_FLIGHT` of 12. Ensure clean termination signals for all 3 workers and verify each record processes exactly once on a healthy run. Test simulated processing times of 50 ms, 200 ms, and 1 second, observing reader wait behavior.
 
-**Bài 2 — Tăng tải:** một API cho tối đa 100 request/giây. Mỗi request trả 20 bản ghi; downstream chỉ xử lý được 1.000 bản ghi/giây. Thiết kế giới hạn request/giây **và** cơ chế ngăn các trang trả về làm đầy RAM. Giải thích vì sao chỉ đặt rate limit 100 request/giây chưa đủ.
+**Exercise 2 — Scaled load:** an API permits up to 100 requests/second. Each response returns 20 records; downstream handles only 1,000 records/second. Design both the requests/second limiter **and** a mechanism preventing returned pages from filling RAM. Explain why a 100 req/s rate limit alone is insufficient.
 
-**Bài 3 — Độ tin cậy:** với một consumer kiểu Kafka, mô tả trình tự `poll → enqueue → process → sink → commit` và phản ứng khi worker lỗi ở từng đoạn. Giải thích tại sao không thể coi offset đã enqueue là hoàn tất, đồng thời cho biết cách tránh duplicate ở sink.
+**Exercise 3 — Reliability:** for a Kafka-style consumer, trace `poll → enqueue → process → sink → commit` and detail behavior when a worker fails at each stage. Explain why marking an offset committed upon enqueuing is unsafe, and show how to prevent duplicates at the sink.
 
-**Bài 4 — Đo kiểm:** đo các metric: queue depth, in-flight, read rate, completion rate, p95 latency, retry count, source lag. Cố tình làm chậm sink trong 10 giây và trả lời: có buffer nào tăng vô hạn không, reader có dừng được không, throughput có phục hồi sau sự cố không?
+**Exercise 4 — Measurement:** instrument queue depth, in-flight count, read rate, completion rate, p95 latency, retry count, and source lag. Deliberately stall the sink for 10 seconds and answer: did any buffer grow unboundedly, did the reader stop fetching, and did throughput recover afterward?
 
-### Tiêu chí tự đánh giá
+### Self-assessment criteria
 
-- Mọi buffer giữa các công đoạn đều có giới hạn hoặc chính sách tràn rõ ràng.
-- Reader không tiếp tục lấy dữ liệu ngoài ngân sách in-flight đã định.
-- Tốc độ đọc tăng/giảm theo năng lực downstream, đồng thời tôn trọng quota của nguồn.
-- Chính sách pause, cancel, retry, commit/checkpoint và duplicate được mô tả chính xác.
-- Các metric giúp phân biệt nguồn ít dữ liệu, downstream nghẽn và pipeline lỗi.
-- Không có khẳng định sai rằng `Stream.toList`, `parallelStream` hoặc queue hữu hạn **tự động** bảo đảm toàn pipeline có backpressure.
+- Every inter-stage buffer has a capacity bound or explicit overflow policy.
+- Readers never pull data beyond the defined in-flight budget.
+- Read rates adapt to downstream capacity while respecting source quotas.
+- Pause, cancel, retry, commit/checkpoint, and duplicate policies are accurately specified.
+- Metrics distinguish low source traffic, downstream congestion, and pipeline errors.
+- No false claims that `Stream.toList`, `parallelStream`, or a bounded queue **automatically** guarantees end-to-end backpressure.
 
-## Kết luận
+## Conclusion
 
-Trong `DATA_PROCESSING`, điều tiết tốc độ đọc là một phần của **hợp đồng giữa các công đoạn**. Đọc nhanh chỉ có ích khi pipeline phía sau xử lý kịp và sink ghi hoàn tất. Hãy đặt giới hạn in-flight và queue hữu hạn, ưu tiên phát tín hiệu demand tới nguồn, lựa chọn chính sách tràn phù hợp với yêu cầu dữ liệu, sau đó kiểm chứng bằng throughput, latency, lag và số lỗi. Với batch, streaming hay xử lý phân tán, nguyên tắc giống nhau: **nguồn chỉ tạo thêm công việc tương ứng với năng lực mà toàn tuyến xử lý thực sự có thể tiếp nhận**.
+In `DATA_PROCESSING`, controlling read rate is part of the **inter-stage contract**. Fast reading helps only when downstream stages keep pace and sinks durably commit. Establish bounded queues and in-flight budgets, propagate demand upstream, pick overflow policies matching data criticality, and verify with throughput, latency, lag, and error metrics. Across batch, streaming, and distributed pipelines, the rule holds: **the source only produces work at the rate the entire processing pipeline can genuinely absorb**.

@@ -1,25 +1,25 @@
-# Tự động phát hiện catalog descriptor từ hệ thống quản lý mã nguồn
+# Automatic Discovery of Catalog Descriptors from Source Control
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Nạp dữ liệu** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After this lesson from the **Data Ingestion** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Giải thích cách Backstage phát hiện tệp catalog descriptor trong các repository Git và đưa chúng vào Software Catalog.
-2. Phân biệt đăng ký location tĩnh, đăng ký thủ công và entity provider discovery.
-3. Cài đặt, cấu hình và giới hạn phạm vi discovery cho GitHub, GitLab hoặc Azure DevOps.
-4. Kết hợp lịch quét định kỳ với webhook/event để cập nhật Catalog kịp thời.
-5. Quản lý quyền đọc repository, provider identity, vòng đời entity và nguy cơ xóa dữ liệu ngoài ý muốn.
-6. Điều tra repository không được phát hiện, location không đọc được, entity không xuất hiện hoặc dữ liệu bị trùng.
+1. Explain how Backstage discovers catalog descriptor files in Git repositories and ingests them into the Software Catalog.
+2. Distinguish between static location registration, manual registration, and discovery entity providers.
+3. Install, configure, and scope discovery for GitHub, GitLab, or Azure DevOps.
+4. Combine scheduled scans with webhooks/events to keep the Catalog updated promptly.
+5. Manage repository read permissions, provider identity, entity lifecycle, and the risk of unintended data deletion.
+6. Investigate undiscovered repositories, unreadable locations, missing entities, or duplicate data.
 
-## 1. Bài toán phát hiện catalog descriptor
+## 1. The Problem of Discovering Catalog Descriptors
 
-Software Catalog chỉ có thể hiển thị phần mềm khi biết nơi lấy metadata mô tả phần mềm đó. Backstage sử dụng entity descriptor, thường là file catalog-info.yaml, đặt trong source control cùng mã nguồn hoặc trong repository catalog tập trung.
+The Software Catalog can only display software when it knows where to fetch metadata describing that software. Backstage uses entity descriptors, typically `catalog-info.yaml` files, placed in source control alongside source code or in a centralized catalog repository.
 
-Nếu tổ chức chỉ có vài repository, quản trị viên có thể đăng ký từng file YAML. Nhưng với hàng trăm hoặc hàng nghìn repository, cách làm thủ công khó duy trì: repository mới dễ bị bỏ sót, file metadata đổi vị trí phải cập nhật thủ công và nhóm platform phải theo dõi nhiều location riêng lẻ.
+If an organization has only a few repositories, administrators can register each YAML file individually. With hundreds or thousands of repositories, however, a manual approach is hard to maintain: new repositories are easily missed, moved metadata files require manual updates, and the platform team must track many individual locations.
 
-**Discovery provider** giải quyết vấn đề này bằng cách kết nối tới hệ thống quản lý mã nguồn, tìm repository phù hợp với phạm vi cấu hình, phát hiện đường dẫn descriptor và đăng ký các location tương ứng vào Catalog. Catalog tiếp tục đọc descriptor, kiểm tra và xử lý entity.
+A **Discovery provider** solves this by connecting to the source control management system, finding repositories matching the configured scope, discovering descriptor paths, and registering the corresponding locations into the Catalog. The Catalog then reads the descriptors, validates them, and processes the entities.
 
-Ví dụ, một tổ chức có GitHub organization acme với 300 repository. Mỗi repository dịch vụ có thể chứa:
+For example, an organization has a GitHub organization `acme` with 300 repositories. Each service repository may contain:
 
 ~~~text
 payment-api/
@@ -37,57 +37,57 @@ identity-service/
   catalog-info.yaml
 ~~~
 
-Thay vì đăng ký từng file bằng tay, Backstage có thể quét organization acme để tìm catalog-info.yaml theo đường dẫn và filter đã cấu hình. Khi team tạo repository mới có descriptor, provider sẽ phát hiện nó trong lần quét tiếp theo hoặc sau khi nhận event được hỗ trợ.
+Instead of registering each file by hand, Backstage can scan the `acme` organization to find `catalog-info.yaml` according to configured paths and filters. When a team creates a new repository with a descriptor, the provider discovers it on the next scan or upon receiving a supported event.
 
-**Điều kiện quan trọng:** discovery tìm đường dẫn descriptor trong repository. Nó không tự suy ra owner, system, dependency hay lifecycle nếu các thông tin đó không có trong descriptor hoặc không được bổ sung qua integration/processor khác.
+**Important prerequisite:** discovery finds descriptor paths in repositories. It does not automatically infer owner, system, dependencies, or lifecycle if that information is absent from the descriptor or not supplied via another integration/processor.
 
-## 2. Luồng từ SCM đến entity trong Catalog
+## 2. Flow from SCM to Entities in the Catalog
 
-Một discovery provider không phải là giao diện Catalog và cũng không trực tiếp biến mọi repository thành Component hoàn chỉnh. Luồng thường diễn ra như sau:
+A discovery provider is not the Catalog UI, nor does it directly turn every repository into a complete Component. The flow typically proceeds as follows:
 
 ~~~mermaid
 flowchart TD
     SCM["GitHub / GitLab / Azure DevOps"] --> Q["Discovery Provider"]
-    Q --> F["Tìm repository theo scope/filter"]
-    F --> P["Tìm catalog-info.yaml theo path/branch"]
-    P --> L["Phát Location cho Catalog"]
-    L --> R["Location reader tải descriptor"]
+    Q --> F["Find repositories by scope/filters"]
+    F --> P["Find catalog-info.yaml by path/branch"]
+    P --> L["Emit Location to Catalog"]
+    L --> R["Location reader fetches descriptor"]
     R --> V["Catalog policies + processors"]
     V --> S["Stitching"]
-    S --> E["Entity trong Catalog API"]
+    S --> E["Entity in Catalog API"]
     E --> UI["Catalog UI / Plugins"]
     SCM -. "Webhook / event" .-> Q
     Q -. "Scheduled reconciliation" .-> F
 ~~~
 
-Các trách nhiệm được tách như sau:
+Responsibilities are separated as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| SCM integration | Cung cấp kết nối và xác thực để đọc repository |
-| Discovery provider | Tìm repository và đường dẫn descriptor theo filter |
-| Location | Ghi nhận nơi Catalog cần đọc dữ liệu |
-| UrlReader/processor | Tải nội dung từ URL và trích xuất entity |
-| Catalog policy | Quyết định loại entity nào được phép ingest |
-| Catalog processors | Validate, enrich, tạo relations hoặc phát sinh entity liên quan |
-| Stitching | Ghép dữ liệu đã xử lý thành entity cuối |
-| Catalog API/UI | Cung cấp entity để tìm kiếm và hiển thị |
+| SCM integration | Provides connection and authentication to read repositories |
+| Discovery provider | Finds repositories and descriptor paths matching filters |
+| Location | Records where the Catalog needs to read data |
+| UrlReader/processor | Downloads content from URLs and extracts entities |
+| Catalog policy | Decides which entity types are permitted for ingestion |
+| Catalog processors | Validates, enriches, creates relations, or emits related entities |
+| Stitching | Assembles processed data into the final entity |
+| Catalog API/UI | Serves entities for search and display |
 
-Discovery provider thường phát Location entity hoặc location reference; Catalog mới đọc nội dung descriptor và xử lý entity. Vì vậy, **phát hiện được file** và **ingest thành công entity** là hai bước khác nhau.
+A discovery provider usually emits Location entities or location references; the Catalog itself reads descriptor contents and processes entities. Therefore, **discovering a file** and **successfully ingesting an entity** are two distinct steps.
 
-Nếu repository được tìm thấy nhưng YAML sai cú pháp, thiếu kind/name hoặc không được phép theo Catalog rules, location có thể tồn tại nhưng entity vẫn không xuất hiện trong Catalog UI.
+If a repository is found but its YAML has syntax errors, lacks kind/name, or is disallowed by Catalog rules, the location may exist while the entity still does not appear in the Catalog UI.
 
-## 3. Ba cách đưa repository vào Catalog
+## 3. Three Ways to Bring Repositories into the Catalog
 
-| Cách | Cơ chế | Khi phù hợp | Hạn chế |
+| Method | Mechanism | When Appropriate | Limitations |
 | --- | --- | --- | --- |
-| Đăng ký thủ công | Người dùng nhập URL file descriptor qua Catalog Import | Thử nghiệm hoặc repository ngoại lệ | Tốn công khi số lượng lớn; cần người duy trì |
-| Static location | Khai báo location trong app-config.yaml | Danh sách nhỏ, ổn định, nguồn trung tâm | Phải sửa cấu hình khi thêm/bớt; không tự quét repository |
-| SCM discovery provider | Provider quét organization/project/repository theo filter | Nhiều repository, cần tự động cập nhật | Cần quyền API, lịch quét, giới hạn phạm vi và quản lý provider |
+| Manual registration | User enters descriptor file URL via Catalog Import | Trials or exception repositories | Tedious at scale; requires manual upkeep |
+| Static location | Declared in `app-config.yaml` | Small, stable list, central source | Requires config edits to add/remove; does not scan repositories |
+| SCM discovery provider | Provider scans organization/project/repositories by filters | Many repositories, automated updates needed | Requires API permissions, scan schedules, scope limits, and provider management |
 
-### 3.1. Static location
+### 3.1. Static Location
 
-Ví dụ đăng ký một descriptor từ GitHub:
+Example registering a descriptor from GitHub:
 
 ~~~yaml
 catalog:
@@ -96,39 +96,39 @@ catalog:
       target: https://github.com/acme/payment-api/blob/main/catalog-info.yaml
 ~~~
 
-Catalog dùng URL reader và GitHub integration để đọc file. Cách này đơn giản, nhưng location được khai báo tĩnh trong cấu hình không thể xóa qua Catalog locations API; muốn gỡ phải chỉnh app-config.yaml.
+The Catalog uses the URL reader and GitHub integration to read the file. This approach is simple, but locations declared statically in configuration cannot be deleted through the Catalog locations API; removing them requires editing `app-config.yaml`.
 
-Static location hữu ích cho repository catalog trung tâm hoặc một vài entity đặc biệt. Nó không phải cơ chế crawl toàn bộ organization.
+Static locations are useful for a central catalog repository or a few special entities. They are not a mechanism for crawling an entire organization.
 
-### 3.2. SCM discovery provider
+### 3.2. SCM Discovery Provider
 
-Provider quét nguồn theo cấu hình. Ví dụ, một provider có thể tìm file /catalog-info.yaml ở nhánh main trong tất cả repository của organization acme, chỉ lấy repository có topic backstage-catalog.
+The provider scans sources according to configuration. For example, a provider can look for `/catalog-info.yaml` on the `main` branch across all repositories in the `acme` organization, selecting only repositories with the `backstage-catalog` topic.
 
-Ưu điểm:
+Advantages:
 
-- Repository mới có thể tự xuất hiện sau khi thỏa điều kiện.
-- Có thể áp dụng một quy ước descriptor chung.
-- Giảm thao tác đăng ký lặp lại.
-- Có thể chạy nhiều provider với phạm vi khác nhau.
-- Hỗ trợ đồng bộ theo lịch hoặc event tùy tích hợp.
+- New repositories can appear automatically once they meet the criteria.
+- A shared descriptor convention can be enforced.
+- Reduces repetitive registration tasks.
+- Multiple providers can run with different scopes.
+- Supports scheduled or event-driven synchronization depending on the integration.
 
-### 3.3. Discovery không thay thế quy trình sở hữu metadata
+### 3.3. Discovery Does Not Replace Metadata Ownership Processes
 
-Discovery chỉ giúp Catalog tìm ra descriptor. Team sở hữu dịch vụ vẫn chịu trách nhiệm duy trì metadata qua Git workflow bình thường: pull request, review, merge và lịch sử commit.
+Discovery only helps the Catalog locate descriptors. Service-owning teams remain responsible for maintaining metadata through normal Git workflows: pull requests, reviews, merges, and commit history.
 
-Không nên để một bot hoặc discovery provider tự ghi đè owner/lifecycle của team nếu tổ chức chưa định nghĩa rõ nguồn dữ liệu có thẩm quyền. Nếu owner được đồng bộ từ IAM hoặc HR, cần xác định integration nào được phép ghi trường đó và xử lý xung đột thế nào.
+Do not let a bot or discovery provider automatically overwrite a team's owner/lifecycle if the organization has not clearly defined authoritative data sources. If owners are synced from IAM or HR, specify which integration is permitted to write that field and how conflicts are resolved.
 
-## 4. Cấu hình GitHub Discovery
+## 4. Configuring GitHub Discovery
 
-GitHub discovery provider là cách được tài liệu Backstage khuyến nghị để ingest entity từ GitHub organization hoặc GitHub App thay cho việc khai báo từng static location.
+The GitHub discovery provider is the approach recommended by Backstage documentation for ingesting entities from a GitHub organization or GitHub App instead of declaring individual static locations.
 
-### 4.1. Cài backend module
+### 4.1. Installing the Backend Module
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-github
 ~~~
 
-Đăng ký module trong backend initialization hiện đại:
+Register the module in modern backend initialization:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -141,13 +141,13 @@ backend.add(import('@backstage/plugin-catalog-backend-module-github'));
 backend.start();
 ~~~
 
-Ví dụ trên chỉ minh họa phần đăng ký Catalog và GitHub discovery module; ứng dụng thực tế còn đăng ký các plugin/module khác mà portal cần.
+This example only illustrates registering the Catalog and GitHub discovery module; a real application also registers other plugins/modules needed by the portal.
 
-### 4.2. Cấu hình GitHub integration
+### 4.2. Configuring the GitHub Integration
 
-Discovery cần xác thực để liệt kê repository và đọc descriptor. Có thể dùng Personal Access Token hoặc GitHub App.
+Discovery requires authentication to list repositories and read descriptors. You can use a Personal Access Token or a GitHub App.
 
-Ví dụ cấu hình integration:
+Example integration configuration:
 
 ~~~yaml
 integrations:
@@ -156,18 +156,18 @@ integrations:
       token: ${GITHUB_TOKEN}
 ~~~
 
-Biến GITHUB_TOKEN phải được cấp qua môi trường chạy hoặc secret manager. Không commit token thật vào repository cấu hình.
+The `GITHUB_TOKEN` variable must be provided via the runtime environment or a secret manager. Never commit real tokens to the configuration repository.
 
-Quyền đọc tối thiểu theo tài liệu provider:
+Minimum read permissions per provider documentation:
 
-- Personal Access Token: cần scope repo để đọc component từ repository tương ứng.
-- GitHub App: cần quyền Contents: Read-only cho nội dung repository.
+- Personal Access Token: requires the `repo` scope to read components from corresponding repositories.
+- GitHub App: requires `Contents: Read-only` permission for repository contents.
 
-GitHub App thường phù hợp hơn cho tổ chức muốn quản lý cài đặt theo organization, repository selection và quyền ứng dụng. Chọn đúng loại credential theo chính sách doanh nghiệp và chỉ cấp quyền đọc cần thiết.
+A GitHub App is usually a better fit for organizations that want to manage installation per organization, repository selection, and app permissions. Choose the credential type matching enterprise policy and grant only necessary read permissions.
 
-### 4.3. Khai báo provider
+### 4.3. Declaring the Provider
 
-Ví dụ quét organization acme:
+Example scanning the `acme` organization:
 
 ~~~yaml
 catalog:
@@ -192,27 +192,27 @@ catalog:
           timeout: { minutes: 3 }
 ~~~
 
-Giải thích:
+Explanation:
 
-| Khóa | Ý nghĩa |
+| Key | Meaning |
 | --- | --- |
-| github | Loại provider |
-| acmeServices | Provider ID duy nhất, dạng camelCase |
-| organization | GitHub organization cần quét |
-| catalogPath | Đường dẫn descriptor trong repository |
-| filters.branch | Nhánh dùng để tìm descriptor |
-| filters.repository | Regex lọc tên repository |
-| filters.visibility | Chỉ lấy repository có visibility được liệt kê |
-| filters.topic.include | Chỉ nhận repository có ít nhất một topic được chỉ định |
-| filters.topic.exclude | Loại repository có topic nằm trong danh sách loại trừ |
-| schedule.frequency | Chu kỳ chạy discovery |
-| schedule.timeout | Thời gian tối đa cho một lần chạy |
+| `github` | Provider type |
+| `acmeServices` | Unique provider ID, in camelCase |
+| `organization` | GitHub organization to scan |
+| `catalogPath` | Descriptor path within repositories |
+| `filters.branch` | Branch used to locate descriptors |
+| `filters.repository` | Regex filtering repository names |
+| `filters.visibility` | Includes only repositories with listed visibility |
+| `filters.topic.include` | Accepts only repositories with at least one specified topic |
+| `filters.topic.exclude` | Excludes repositories with topics in the exclusion list |
+| `schedule.frequency` | Discovery run interval |
+| `schedule.timeout` | Maximum duration for a single run |
 
-Provider ID nên ổn định qua các lần chỉnh cấu hình vì nó xác định dataset mà provider sở hữu. Có thể khai báo nhiều provider ID để quét nhiều organization hoặc nhiều phạm vi khác nhau.
+The provider ID should remain stable across configuration edits because it identifies the dataset owned by that provider. Multiple provider IDs can be declared to scan different organizations or scopes.
 
-### 4.4. Đường dẫn descriptor và glob
+### 4.4. Descriptor Paths and Globs
 
-Mặc định provider tìm /catalog-info.yaml ở root repository. Có thể tìm file trong thư mục con hoặc nhiều file bằng glob:
+By default, the provider looks for `/catalog-info.yaml` at the repository root. You can search subdirectories or multiple files using globs:
 
 ~~~yaml
 catalog:
@@ -229,35 +229,35 @@ catalog:
           timeout: { minutes: 3 }
 ~~~
 
-Một số pattern:
+Some common patterns:
 
-| catalogPath | Ý nghĩa |
+| catalogPath | Meaning |
 | --- | --- |
-| /catalog-info.yaml | File ở root repository |
-| /services/catalog-info.yaml | File trong thư mục services |
-| /services/*/catalog-info.yaml | Một cấp thư mục dưới services |
-| /**/catalog-info.yaml | Tìm file tên catalog-info.yaml ở các cấp |
-| /catalog/**/*.yaml | Tìm các YAML file dưới thư mục catalog |
+| `/catalog-info.yaml` | File at repository root |
+| `/services/catalog-info.yaml` | File in the `services` directory |
+| `/services/*/catalog-info.yaml` | One directory level under `services` |
+| `/**/catalog-info.yaml` | Finds `catalog-info.yaml` at any directory level |
+| `/catalog/**/*.yaml` | Finds YAML files under the `catalog` directory |
 
-Provider hỗ trợ wildcard theo quy tắc glob/minimatch. Nếu dùng validateLocationsExist để xác minh file tồn tại trước khi phát location, tài liệu GitHub lưu ý không thể kết hợp tùy chọn đó với wildcard trong catalogPath do giới hạn truy vấn repository object của GitHub API.
+The provider supports wildcards following glob/minimatch rules. If `validateLocationsExist` is used to verify file existence before emitting a location, GitHub documentation notes that option cannot be combined with wildcards in `catalogPath` due to GitHub API repository object query limitations.
 
-### 4.5. Filter theo topic, visibility và archived repository
+### 4.5. Filtering by Topic, Visibility, and Archived Repositories
 
-Đừng quét toàn bộ organization nếu chỉ một phần repository được quản lý bởi Backstage. Dùng topic như backstage-catalog hoặc platform-service để xác định phạm vi tham gia.
+Do not scan the entire organization if only a subset of repositories is managed by Backstage. Use topics such as `backstage-catalog` or `platform-service` to define participation scope.
 
-Ví dụ tổ chức có thể thống nhất:
+For example, an organization might agree on:
 
-- Repository có topic backstage-catalog sẽ được discovery.
-- Repository có topic archived-experiments sẽ bị loại.
-- Chỉ branch main là nguồn metadata chính thức.
-- Chỉ repository private/internal được đưa vào Catalog nội bộ.
-- Repository archived không được ingest nếu không có nhu cầu quản lý lịch sử.
+- Repositories with the `backstage-catalog` topic are discovered.
+- Repositories with the `archived-experiments` topic are excluded.
+- Only the `main` branch is the official metadata source.
+- Only `private`/`internal` repositories are ingested into the internal Catalog.
+- Archived repositories are not ingested unless there is a historical management requirement.
 
-GitHub provider có tùy chọn allowArchived ở cấp cấu hình provider; mặc định là false. Khi thay đổi visibility hoặc topic, cần hiểu rằng repository có thể được thêm hoặc loại khỏi tập entity mà provider quản lý.
+The GitHub provider has an `allowArchived` option at the provider configuration level; the default is `false`. When changing visibility or topics, understand that repositories may be added to or removed from the entity set managed by the provider.
 
-### 4.6. GitHub Enterprise và nhiều organization
+### 4.6. GitHub Enterprise and Multiple Organizations
 
-Với GitHub Enterprise Server, khai báo host tương ứng trong integrations.github và dùng cùng host trong provider:
+For GitHub Enterprise Server, declare the corresponding host in `integrations.github` and use the same host in the provider:
 
 ~~~yaml
 integrations:
@@ -280,24 +280,24 @@ catalog:
           timeout: { minutes: 3 }
 ~~~
 
-Host trong provider phải khớp host đã cấu hình ở GitHub integration. Với GitHub App, provider cũng có thể tham chiếu app ID thay cho organization theo khả năng của phiên bản tích hợp.
+The host in the provider must match the host configured under GitHub integrations. With a GitHub App, a provider can also reference an app ID instead of an organization depending on the integration version's capabilities.
 
-### 4.7. Webhook GitHub
+### 4.7. GitHub Webhooks
 
-GitHub discovery module hỗ trợ event cho các topic github.push và github.repository. Để nhận event qua HTTP, cài thêm Events backend và GitHub event module:
+The GitHub discovery module supports events for the `github.push` and `github.repository` topics. To receive events over HTTP, install the Events backend and GitHub event module:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-events-backend @backstage/plugin-events-backend-module-github
 ~~~
 
-Đăng ký các module:
+Register the modules:
 
 ~~~ts
 backend.add(import('@backstage/plugin-events-backend'));
 backend.add(import('@backstage/plugin-events-backend-module-github'));
 ~~~
 
-Cho phép topic github qua HTTP transport và cấu hình webhook secret:
+Allow the `github` topic over HTTP transport and configure the webhook secret:
 
 ~~~yaml
 events:
@@ -309,33 +309,33 @@ events:
       webhookSecret: ${GITHUB_WEBHOOK_SECRET}
 ~~~
 
-Sau khi thay placeholder bằng secret được cấp từ secret manager/biến môi trường, cấu hình GitHub webhook với event push và repository. Payload URL có dạng:
+After replacing placeholders with secrets provided from a secret manager/environment variable, configure the GitHub webhook for `push` and `repository` events. The payload URL takes the form:
 
 ~~~text
 https://backstage.example.com/api/events/http/github
 ~~~
 
-GitHub Events module định tuyến topic github tổng quát thành topic chuyên biệt mà discovery provider đăng ký. Nếu dùng SQS, Pub/Sub hoặc Kafka thay cho HTTP, cần cài event transport module tương ứng và cấu hình subscription/topic. Webhook giúp cập nhật nhanh, còn schedule vẫn là cơ chế đối soát định kỳ.
+The GitHub Events module routes the generic `github` topic into specific topics subscribed to by the discovery provider. If using SQS, Pub/Sub, or Kafka instead of HTTP, install the corresponding event transport module and configure subscriptions/topics. Webhooks provide fast updates, while the schedule remains the periodic reconciliation mechanism.
 
-## 5. Cấu hình GitLab Discovery
+## 5. Configuring GitLab Discovery
 
-GitLab có entity provider riêng để quét instance hoặc group, tìm các repository/project chứa descriptor phù hợp.
+GitLab has its own entity provider to scan an instance or group and find repositories/projects containing matching descriptors.
 
-### 5.1. Cài đặt và backend module
+### 5.1. Installation and Backend Module
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-gitlab
 ~~~
 
-Đăng ký module:
+Register the module:
 
 ~~~ts
 backend.add(import('@backstage/plugin-catalog-backend-module-gitlab'));
 ~~~
 
-Cần cấu hình GitLab integration với host và token đọc được project. Provider ID nên ổn định và mỗi cấu hình có thể quét một group/subgroup riêng.
+You must configure the GitLab integration with a host and a token that can read projects. The provider ID should be stable, and each configuration can scan a separate group/subgroup.
 
-### 5.2. Cấu hình provider
+### 5.2. Configuring the Provider
 
 ~~~yaml
 integrations:
@@ -363,48 +363,48 @@ catalog:
           timeout: { minutes: 3 }
 ~~~
 
-Các trường đáng chú ý:
+Notable fields:
 
-- host: host của GitLab integration đã cấu hình.
-- group: group/subgroup cần quét; nếu không có, provider có thể quét toàn instance.
-- branch: branch cụ thể nếu muốn cố định nguồn metadata.
-- entityFilename: tên file descriptor; mặc định là catalog-info.yaml.
-- groupPattern/projectPattern: regex lọc group và project.
-- excludeRepos: danh sách project path cần loại trừ.
-- skipForkedRepos: bỏ qua project là fork.
-- includeArchivedRepos: quyết định có nhận project archived hay không.
-- schedule: lịch chạy discovery; tài liệu GitLab yêu cầu cấu hình schedule cho provider.
+- `host`: host of the configured GitLab integration.
+- `group`: group/subgroup to scan; if omitted, the provider may scan the entire instance.
+- `branch`: specific branch if pinning the metadata source.
+- `entityFilename`: descriptor filename; defaults to `catalog-info.yaml`.
+- `groupPattern`/`projectPattern`: regexes to filter groups and projects.
+- `excludeRepos`: list of project paths to exclude.
+- `skipForkedRepos`: skips forked projects.
+- `includeArchivedRepos`: determines whether archived projects are included.
+- `schedule`: discovery execution schedule; GitLab documentation requires configuring a schedule for the provider.
 
-Nếu dùng useSearch để tìm file bằng GitLab group search API, cần lưu ý tính năng này yêu cầu GitLab Premium hoặc Ultimate. Đừng bật useSearch khi license hoặc khả năng API của instance không đáp ứng.
+If using `useSearch` to find files via the GitLab group search API, note that this feature requires GitLab Premium or Ultimate. Do not enable `useSearch` if the instance's license or API capabilities do not support it.
 
-### 5.3. Webhook GitLab
+### 5.3. GitLab Webhooks
 
-GitLab discovery có thể nhận push event để cập nhật nhanh hơn lịch quét. Theo tài liệu hiện tại, event discovery được hỗ trợ là push.
+GitLab discovery can receive push events for faster updates than scheduled scans. According to current documentation, the supported discovery event is `push`.
 
-Để sử dụng event:
+To use events:
 
-1. Cài plugin catalog backend module GitLab.
-2. Cài và cấu hình plugin-events-backend cùng plugin-events-backend-module-gitlab.
-3. Thêm webhook ở cấp group hoặc project với push event.
-4. Cấu hình webhook secret trong backend.
-5. Cho phép HTTP event topic gitlab nếu dùng HTTP transport.
+1. Install the GitLab catalog backend module plugin.
+2. Install and configure `plugin-events-backend` along with `plugin-events-backend-module-gitlab`.
+3. Add a group- or project-level webhook for push events.
+4. Configure the webhook secret in the backend.
+5. Enable the HTTP event topic `gitlab` if using HTTP transport.
 
-Cài package event module:
+Install the event module packages:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-events-backend @backstage/plugin-events-backend-module-gitlab
 ~~~
 
-Đăng ký vào backend:
+Register in the backend:
 
 ~~~ts
 backend.add(import('@backstage/plugin-events-backend'));
 backend.add(import('@backstage/plugin-events-backend-module-gitlab'));
 ~~~
 
-Module GitLab nhận topic gitlab tổng quát và định tuyến theo event type, ví dụ gitlab.push, để Catalog discovery provider xử lý.
+The GitLab module receives the generic `gitlab` topic and routes it by event type, such as `gitlab.push`, for the Catalog discovery provider to process.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 events:
@@ -416,38 +416,38 @@ events:
       webhookSecret: ${GITLAB_WEBHOOK_SECRET}
 ~~~
 
-Endpoint webhook có dạng:
+Webhook endpoint format:
 
 ~~~text
 https://backstage.example.com/api/events/http/gitlab
 ~~~
 
-Webhook secret phải trùng với secret thiết lập ở GitLab và được lưu trong secret manager/biến môi trường. Chỉ mở endpoint cần thiết, dùng HTTPS và kiểm tra cơ chế xác thực webhook theo module đang triển khai.
+The webhook secret must match the secret configured in GitLab and be stored in a secret manager/environment variable. Expose only the necessary endpoint, use HTTPS, and verify the webhook authentication mechanism according to the deployed module.
 
-## 6. Cấu hình Azure DevOps Discovery
+## 6. Configuring Azure DevOps Discovery
 
-Azure DevOps có entity provider riêng để quét organization/project/repository theo đường dẫn. Provider dựa vào tính năng Code Search của Azure DevOps; tính năng này có thể chưa được bật mặc định.
+Azure DevOps has its own entity provider to scan organizations/projects/repositories by path. The provider relies on Azure DevOps Code Search, which may not be enabled by default.
 
-### 6.1. Điều kiện trước khi cấu hình
+### 6.1. Prerequisites Before Configuration
 
-- Bật hoặc cài Azure DevOps Code Search extension.
-- Cấu hình Azure integration với host và token.
-- Xác định organization, project, repository, branch và path chứa catalog-info.yaml.
-- Nếu dùng branch cụ thể, branch đó phải nằm trong danh sách Searchable branches của repository; Azure cần thời gian index để có thể tìm kiếm.
+- Enable or install the Azure DevOps Code Search extension.
+- Configure the Azure integration with host and token.
+- Identify organization, project, repository, branch, and path containing `catalog-info.yaml`.
+- If targeting a specific branch, that branch must be included in the repository's Searchable branches list; Azure needs time to index before it becomes searchable.
 
-### 6.2. Cài module
+### 6.2. Installing the Module
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-azure
 ~~~
 
-Đăng ký trong backend:
+Register in the backend:
 
 ~~~ts
 backend.add(import('@backstage/plugin-catalog-backend-module-azure'));
 ~~~
 
-### 6.3. Cấu hình provider
+### 6.3. Configuring the Provider
 
 ~~~yaml
 integrations:
@@ -469,39 +469,39 @@ catalog:
           timeout: { minutes: 3 }
 ~~~
 
-Các tham số:
+Parameters:
 
-| Khóa | Ý nghĩa |
+| Key | Meaning |
 | --- | --- |
-| organization | Organization slug hoặc collection |
-| project | Project cần tìm; hỗ trợ wildcard |
-| repository | Repository cần tìm; hỗ trợ wildcard |
-| path | Vị trí descriptor; mặc định /catalog-info.yaml |
-| branch | Branch được tìm kiếm |
-| host | Mặc định dev.azure.com; cần khai báo cho on-premise hoặc domain legacy |
-| schedule | Chu kỳ và timeout của discovery |
+| `organization` | Organization slug or collection |
+| `project` | Project to search; supports wildcards |
+| `repository` | Repository to search; supports wildcards |
+| `path` | Descriptor location; defaults to `/catalog-info.yaml` |
+| `branch` | Branch to search |
+| `host` | Defaults to `dev.azure.com`; must be declared for on-premise or legacy domains |
+| `schedule` | Discovery frequency and timeout |
 
-Có thể khai báo nhiều provider ID cho nhiều project hoặc repository group. Dùng phạm vi hẹp giúp giảm truy vấn và tránh đưa repository thử nghiệm vào Catalog.
+Multiple provider IDs can be declared for multiple projects or repository groups. Using narrow scopes reduces query volume and keeps experimental repositories out of the Catalog.
 
-## 7. So sánh các SCM discovery provider
+## 7. Comparing SCM Discovery Providers
 
-| Khả năng | GitHub | GitLab | Azure DevOps |
+| Capability | GitHub | GitLab | Azure DevOps |
 | --- | --- | --- | --- |
-| Backend module | catalog-backend-module-github | catalog-backend-module-gitlab | catalog-backend-module-azure |
-| Phạm vi quét | Organization hoặc GitHub App | Group/subgroup hoặc instance | Organization, project, repository |
-| Đường dẫn descriptor | catalogPath, hỗ trợ glob | entityFilename | path, hỗ trợ wildcard |
-| Lọc repository | Regex, branch, topic, visibility | Group/project regex, excludeRepos, fork/archive | Project/repository wildcard, branch |
-| Lịch chạy | schedule | schedule; cần khai báo | schedule |
-| Event discovery | push và repository events | push event | Hướng dẫn provider hiện tại tập trung schedule |
-| Phụ thuộc đặc biệt | GitHub integration và quyền API | GitLab integration token; useSearch cần Premium/Ultimate | Azure Code Search và Azure integration |
+| Backend module | `catalog-backend-module-github` | `catalog-backend-module-gitlab` | `catalog-backend-module-azure` |
+| Scan scope | Organization or GitHub App | Group/subgroup or instance | Organization, project, repository |
+| Descriptor path | `catalogPath`, supports glob | `entityFilename` | `path`, supports wildcards |
+| Repository filtering | Regex, branch, topic, visibility | Group/project regex, `excludeRepos`, fork/archive | Project/repository wildcard, branch |
+| Execution schedule | `schedule` | `schedule`; required | `schedule` |
+| Event discovery | `push` and `repository` events | `push` event | Current provider guide focuses on schedules |
+| Special dependencies | GitHub integration and API permissions | GitLab integration token; `useSearch` requires Premium/Ultimate | Azure Code Search and Azure integration |
 
-Tên khóa cấu hình khác nhau giữa các provider. Không sao chép nguyên block github sang gitlab hoặc azureDevOps rồi chỉ đổi tên host. Hãy dùng schema và tài liệu của module tương ứng với phiên bản Backstage đang cài.
+Configuration key names differ across providers. Do not copy a `github` block directly to `gitlab` or `azureDevOps` and merely swap the host name. Follow the schema and module documentation matching the installed Backstage version.
 
-## 8. Lịch quét và webhook: kết hợp hai cơ chế
+## 8. Scan Schedules and Webhooks: Combining Both Mechanisms
 
-### 8.1. Scheduled discovery
+### 8.1. Scheduled Discovery
 
-Lịch quét định kỳ là cơ chế đối soát toàn bộ phạm vi được cấu hình. Ví dụ provider chạy mỗi 30 phút:
+A periodic scan schedule acts as a full reconciliation mechanism across the configured scope. Example provider running every 30 minutes:
 
 ~~~yaml
 schedule:
@@ -509,18 +509,18 @@ schedule:
   timeout: { minutes: 3 }
 ~~~
 
-- frequency: khoảng thời gian giữa các lần chạy.
-- timeout: thời gian tối đa một lần chạy.
-- initialDelay: trì hoãn lần chạy đầu tiên nếu được hỗ trợ.
-- scope: phạm vi điều phối concurrency, tùy SchedulerServiceTaskScheduleDefinition.
+- `frequency`: interval between runs.
+- `timeout`: maximum duration of a single run.
+- `initialDelay`: delays the first run if supported.
+- `scope`: concurrency coordination scope, per `SchedulerServiceTaskScheduleDefinition`.
 
-Lịch quá ngắn có thể tạo nhiều request tới SCM, tăng chi phí API và dễ chạm rate limit. Lịch quá dài làm repository mới hoặc metadata thay đổi xuất hiện chậm hơn.
+Too short an interval can send excessive requests to the SCM, increase API costs, and quickly hit rate limits. Too long an interval delays the appearance of new repositories or metadata changes.
 
-### 8.2. Webhook/event
+### 8.2. Webhooks/Events
 
-Webhook gửi thông báo khi có thay đổi. Provider hỗ trợ event có thể xử lý repository push hoặc repository lifecycle event mà không cần chờ chu kỳ quét tiếp theo.
+Webhooks send notifications when changes occur. Providers supporting events can process repository push or repository lifecycle events without waiting for the next scan cycle.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -531,54 +531,54 @@ sequenceDiagram
     participant C as Catalog
 
     G->>H: Webhook push/repository
-    H->>H: Kiểm tra secret/signature
+    H->>H: Verify secret/signature
     H->>E: Publish event topic
-    E->>P: Phát event chuyên biệt
-    P->>G: Đọc lại repository/descriptor
-    P->>C: Cập nhật tập location
+    E->>P: Deliver specialized event
+    P->>G: Re-read repository/descriptor
+    P->>C: Update location set
     C->>C: Process + stitch
 ~~~
 
-Webhook không nhất thiết mang toàn bộ entity descriptor. Thường event chỉ báo rằng nguồn đã thay đổi; provider truy vấn SCM để lấy trạng thái mới.
+Webhooks do not necessarily carry the entire entity descriptor. Usually the event merely signals that the source changed; the provider queries the SCM to fetch the latest state.
 
-### 8.3. Vì sao vẫn cần scheduled reconciliation?
+### 8.3. Why Is Scheduled Reconciliation Still Needed?
 
-Webhook có thể bị mất do endpoint gián đoạn, secret sai, queue bị lỗi hoặc delivery retry hết hạn. Vì vậy, nếu provider hỗ trợ cả event và schedule, nên dùng event để cập nhật nhanh và schedule để đối soát định kỳ.
+Webhooks can be lost due to endpoint downtime, wrong secrets, queue errors, or expired delivery retries. Therefore, if a provider supports both events and schedules, use events for fast updates and schedules for periodic reconciliation.
 
-Đây là hai cơ chế bổ trợ:
+These two mechanisms complement each other:
 
-- Webhook giảm độ trễ sau một thay đổi cụ thể.
-- Schedule phát hiện những thay đổi mà event không chuyển đến được.
-- Provider identity và Catalog ownership giữ cho tập entity được đồng bộ có kiểm soát.
+- Webhooks reduce latency after a specific change.
+- Schedules catch changes whose events were never delivered.
+- Provider identity and Catalog ownership keep the entity set synchronized in a controlled manner.
 
-## 9. Quyền sở hữu dữ liệu và hành vi xóa
+## 9. Data Ownership and Deletion Behavior
 
-Entity provider có danh tính riêng và quản lý tập entity mà nó phát ra. Catalog lưu lại provider nào sở hữu từng unprocessed entity. Hai provider không nên phát cùng một entity identity.
+An entity provider has its own identity and manages the set of entities it emits. The Catalog tracks which provider owns each unprocessed entity. Two providers should not emit the same entity identity.
 
-Điều này quan trọng khi:
+This becomes critical when:
 
-- Một repository được phát hiện bởi hai provider có filter chồng lấn.
-- Một provider ID bị đổi tên.
-- Provider bị gỡ khỏi app-config hoặc backend module.
-- Repository chuyển organization/group.
-- Repository bị xóa hoặc không còn thỏa filter.
+- A repository is discovered by two providers with overlapping filters.
+- A provider ID is renamed.
+- A provider is removed from `app-config` or backend modules.
+- A repository moves to a different organization/group.
+- A repository is deleted or no longer matches filters.
 
-Theo hành vi mặc định, khi provider đã cung cấp entity không còn được cấu hình, Catalog có thể tự động xóa các entity do provider đó sở hữu. Có thể cấu hình catalog.orphanProviderStrategy: keep để giữ lại dữ liệu khi provider bị gỡ, nhưng cần có kế hoạch quản trị và dọn dẹp sau đó.
+By default, when a provider that supplied entities is no longer configured, the Catalog can automatically delete the entities owned by that provider. You can configure `catalog.orphanProviderStrategy: keep` to retain data when a provider is removed, though a governance and cleanup plan is needed afterward.
 
 ~~~yaml
 catalog:
   orphanProviderStrategy: keep
 ~~~
 
-Đây là chiến lược giữ entity của provider không còn được cấu hình. Nó khác với catalog.orphanStrategy: keep, vốn liên quan đến entity orphan do location không còn giữ sống.
+This strategy keeps entities from a provider that is no longer configured. It differs from `catalog.orphanStrategy: keep`, which relates to entities orphaned because a location no longer keeps them alive.
 
-**Không đổi provider ID tùy tiện.** Trước khi đổi hoặc xóa provider, hãy xác định tập entity mà provider sở hữu, kiểm tra có provider khác thay thế chưa và quyết định có muốn giữ dữ liệu hay xóa theo vòng đời nguồn.
+**Do not rename provider IDs arbitrarily.** Before changing or removing a provider, identify the entity set owned by that provider, check whether another provider has replaced it, and decide whether to keep data or delete it along with the source lifecycle.
 
-## 10. Catalog rules và loại entity được phép ingest
+## 10. Catalog Rules and Allowed Entity Types for Ingestion
 
-Mặc định Catalog chỉ cho phép một số kind cơ bản như Component, API và Location. Nếu descriptor trong repository còn chứa Group, User, System, Domain, Resource hoặc Template, cần cho phép các kind đó bằng Catalog rules.
+By default, the Catalog allows only a few basic kinds such as `Component`, `API`, and `Location`. If descriptors in repositories also contain `Group`, `User`, `System`, `Domain`, `Resource`, or `Template`, those kinds must be allowed via Catalog rules.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 catalog:
@@ -595,197 +595,197 @@ catalog:
         - Template
 ~~~
 
-**Lưu ý:** khi khai báo catalog.rules, danh sách này thay thế danh sách mặc định. Vì vậy phải thêm lại Component, API và Location nếu tổ chức vẫn muốn ingest các kind đó. Có thể đặt rules riêng cho một static location khi cần giới hạn kind theo nguồn.
+**Note:** when `catalog.rules` is declared, this list replaces the default list. Thus you must include `Component`, `API`, and `Location` again if the organization still wants to ingest those kinds. Specific rules can be placed on a static location when restricting kinds per source.
 
-Discovery provider tìm thấy file không có nghĩa mọi entity trong file đều được chấp nhận. Nếu loại entity bị rules từ chối, cần điều tra log/pipeline Catalog thay vì sửa filter SCM.
+A discovery provider finding a file does not mean every entity inside the file is accepted. If an entity kind is rejected by rules, investigate Catalog logs/pipeline rather than modifying SCM filters.
 
-## 11. Bảo mật và giới hạn phạm vi discovery
+## 11. Security and Limiting Discovery Scope
 
-Discovery có quyền đọc nhiều repository, vì vậy credential và phạm vi tìm kiếm cần được quản trị như một integration backend.
+Discovery has read access across many repositories, so credentials and search scopes must be governed like a backend integration.
 
-### 11.1. Credential tối thiểu
+### 11.1. Least-Privilege Credentials
 
-- Dùng GitHub App với Contents: Read-only khi phù hợp; nếu dùng PAT, cấp scope cần thiết cho repository cần đọc.
-- GitLab token chỉ có quyền đọc group/project cần đồng bộ.
-- Azure token chỉ cấp quyền đọc code/repository theo phạm vi tổ chức.
-- Lưu credential ở secret manager hoặc biến môi trường backend.
-- Không đưa token vào Catalog annotation, descriptor, frontend config hoặc log.
+- Use a GitHub App with `Contents: Read-only` where appropriate; if using a PAT, grant only scopes required for the repositories to be read.
+- GitLab tokens should only have read access to the groups/projects being synced.
+- Azure tokens should only grant code/repository read permissions within the organization scope.
+- Store credentials in a secret manager or backend environment variables.
+- Never put tokens into Catalog annotations, descriptors, frontend config, or logs.
 
-### 11.2. Giới hạn repository được quét
+### 11.2. Restricting Scanned Repositories
 
-- Chọn organization/group/project rõ ràng.
-- Lọc repository theo naming convention hoặc topic.
-- Chỉ quét branch được xem là nguồn metadata chính thức.
-- Loại repository fork, archived hoặc thử nghiệm nếu không cần.
-- Dùng catalogPath cụ thể thay vì wildcard rộng khi có thể.
-- Chia nhiều provider ID theo team hoặc domain nếu quyền và ownership khác nhau.
+- Select explicit organizations/groups/projects.
+- Filter repositories by naming convention or topic.
+- Scan only branches considered official metadata sources.
+- Exclude forks, archived repositories, or experiments if unnecessary.
+- Use specific `catalogPath` values instead of broad wildcards when possible.
+- Split multiple provider IDs by team or domain if permissions and ownership differ.
 
-### 11.3. Webhook an toàn
+### 11.3. Securing Webhooks
 
-- Chỉ đăng ký event cần thiết.
-- Bật HTTPS cho endpoint nhận event.
-- Dùng webhook secret và xác minh request theo module.
-- Giới hạn endpoint qua ingress/WAF nếu phù hợp.
-- Không tin payload webhook là dữ liệu entity đã xác thực; provider cần truy vấn lại nguồn SCM.
-- Theo dõi delivery failure và event queue backlog.
+- Subscribe only to required events.
+- Enable HTTPS on the event-receiving endpoint.
+- Use a webhook secret and verify requests per the module.
+- Restrict endpoint access via ingress/WAF where appropriate.
+- Do not trust webhook payloads as validated entity data; the provider should re-query the SCM source.
+- Monitor delivery failures and event queue backlogs.
 
-### 11.4. API rate limit và quy mô
+### 11.4. API Rate Limits and Scale
 
-GitHub có giới hạn API theo credential; tài liệu discovery nêu mức phổ biến 5.000 request/giờ cho một số loại credential, có thể cao hơn với Enterprise. Discovery có thể tạo nhiều request theo số repository/location, vì vậy lịch quét quá dày dễ gây throttling.
+GitHub enforces per-credential API limits; discovery documentation cites a common threshold of 5,000 requests per hour for several credential types, potentially higher with Enterprise. Discovery can generate many requests proportional to the number of repositories/locations, so overly frequent scan schedules easily cause throttling.
 
-Khi tăng quy mô:
+When scaling up:
 
-- Theo dõi số repository được quét, thời gian chạy và lỗi rate limit.
-- Điều chỉnh frequency, timeout và page size theo nhu cầu.
-- Dùng GitHub App nếu phù hợp với mô hình xác thực và giới hạn API.
-- Tránh quét lặp cùng repository từ nhiều provider.
-- Cân nhắc incremental provider nếu nguồn quá lớn và hỗ trợ phân trang/backoff phù hợp.
+- Monitor the number of repositories scanned, run duration, and rate-limit errors.
+- Tune frequency, timeout, and page size as needed.
+- Use a GitHub App if suitable for your auth model and API limits.
+- Avoid scanning the same repositories redundantly across multiple providers.
+- Consider an incremental provider if sources are massive and require appropriate pagination/backoff.
 
-## 12. Kiểm chứng discovery sau khi cấu hình
+## 12. Verifying Discovery After Configuration
 
-Thực hiện theo trình tự để xác định lỗi ở đúng lớp.
+Follow these steps in sequence to pinpoint errors in the right layer.
 
-### Bước 1 — Kiểm tra module đã được nạp
+### Step 1 — Verify the Module Is Loaded
 
-Xác nhận package provider nằm trong dependencies của backend và module được thêm vào backend initialization. Kiểm tra log lúc khởi động để phát hiện lỗi import hoặc cấu hình provider.
+Confirm the provider package is in the backend's dependencies and the module is added to backend initialization. Check startup logs for import or provider configuration errors.
 
-### Bước 2 — Kiểm tra integration và credential
+### Step 2 — Verify Integration and Credentials
 
-- Host trong provider có khớp host trong integrations không?
-- Token còn hạn và có quyền đọc repository không?
-- Với GitHub App, App đã được cài vào organization/repository cần quét chưa?
-- Với Azure DevOps, Code Search đã hoạt động và branch đã được index chưa?
-- Với GitLab, token có quyền đọc group/project và schedule đã được cấu hình chưa?
+- Does the host in the provider match the host in `integrations`?
+- Is the token valid and authorized to read repositories?
+- For a GitHub App, is the App installed on the target organization/repositories?
+- For Azure DevOps, is Code Search active and has the branch been indexed?
+- For GitLab, does the token have group/project read permissions and is `schedule` configured?
 
-### Bước 3 — Kiểm tra filter và path
+### Step 3 — Verify Filters and Paths
 
-Lấy một repository đã biết có descriptor và so sánh:
+Take a known repository containing a descriptor and compare:
 
-- Organization/group/project có nằm trong phạm vi provider không?
-- Repository name có khớp regex/wildcard không?
-- Branch được tìm có tồn tại và có chứa file không?
-- catalogPath/entityFilename/path có đúng chữ hoa/thường và đường dẫn không?
-- Repository có topic/visibility/archive state khiến filter loại bỏ không?
+- Is the organization/group/project within the provider's scope?
+- Does the repository name match the regex/wildcard?
+- Does the searched branch exist and contain the file?
+- Does `catalogPath`/`entityFilename`/`path` have the exact casing and path?
+- Does the repository have a topic/visibility/archive state that causes filters to exclude it?
 
-Bắt đầu với một repository thử nghiệm và path rõ ràng, sau đó mở rộng phạm vi.
+Start with one test repository and an explicit path, then expand the scope.
 
-### Bước 4 — Kiểm tra location đã được phát hiện
+### Step 4 — Verify Locations Were Discovered
 
-Sau lần chạy provider, tìm location hoặc entity qua Catalog UI/API. Có thể kiểm tra entity:
+After a provider run, look up locations or entities via the Catalog UI/API. You can inspect entities:
 
 ~~~bash
 curl -sS \
   "http://localhost:7007/api/catalog/entities/by-query?filter=kind=component&limit=20"
 ~~~
 
-Nếu đã biết entity reference:
+If the entity reference is known:
 
 ~~~bash
 curl -sS \
   "http://localhost:7007/api/catalog/entities/by-name/component/default/payment-api"
 ~~~
 
-Location và entity API phản ánh trạng thái Catalog sau các giai đoạn xử lý. Việc provider log đã tìm thấy file chưa chứng minh entity đã hoàn tất processing/stitching.
+Location and entity APIs reflect Catalog state after processing stages. A provider logging that it found a file does not prove the entity finished processing/stitching.
 
-### Bước 5 — Điều tra descriptor không hợp lệ
+### Step 5 — Investigate Invalid Descriptors
 
-Nếu location đã xuất hiện nhưng entity không có trong Catalog:
+If the location appeared but the entity is missing from the Catalog:
 
-- Kiểm tra YAML có parse được không.
-- Kiểm tra apiVersion, kind, metadata.name.
-- Kiểm tra Catalog rules có cho phép kind không.
-- Kiểm tra entity reference trùng với entity đã được provider khác phát ra không.
-- Xem backend logs và Unprocessed Entities để phân biệt pending với failed.
-- Kiểm tra quyền đọc các file được tham chiếu tương đối từ descriptor.
+- Check whether the YAML parses cleanly.
+- Check `apiVersion`, `kind`, and `metadata.name`.
+- Check whether Catalog rules allow the kind.
+- Check whether the entity reference collides with an entity emitted by another provider.
+- Inspect backend logs and Unprocessed Entities to distinguish pending from failed.
+- Check read permissions for files referenced relatively from the descriptor.
 
-### Bước 6 — Kiểm tra event và lịch chạy
+### Step 6 — Verify Events and Execution Schedule
 
-Với webhook:
+For webhooks:
 
-- Xác nhận URL callback có thể truy cập từ SCM.
-- Xác nhận secret đúng.
-- Kiểm tra Recent Deliveries ở SCM.
-- Kiểm tra HTTP response của endpoint và event topic được publish.
-- Kiểm tra provider có nhận event và thực hiện refresh không.
+- Confirm the callback URL is reachable from the SCM.
+- Confirm the secret matches.
+- Check Recent Deliveries on the SCM side.
+- Check the endpoint HTTP response and published event topic.
+- Confirm the provider receives the event and triggers a refresh.
 
-Với schedule:
+For schedules:
 
-- Xác nhận provider có schedule hợp lệ.
-- Kiểm tra lần chạy gần nhất, thời lượng và timeout.
-- Xem API rate limit/throttling.
-- Đợi provider hoàn tất và Catalog processing/stitching chạy xong.
+- Confirm the provider has a valid schedule.
+- Check the latest run, duration, and timeout.
+- Look for API rate limits/throttling.
+- Wait for the provider to finish and Catalog processing/stitching to complete.
 
-## 13. Các lỗi phổ biến
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Không repository nào được phát hiện | Provider module chưa cài, token sai hoặc sai host | Kiểm tra backend module, integration host và credential |
-| Một số repository bị bỏ sót | Regex/filter không khớp, visibility/topic không đạt | So sánh repository cụ thể với filter |
-| Repository có file nhưng không có location | Sai branch hoặc catalogPath; file không được provider tìm thấy | Xác minh path trên đúng branch và cấu hình provider |
-| Location có nhưng entity không xuất hiện | YAML lỗi, kind không được allow hoặc processing pending/failed | Kiểm tra Catalog rules, log và Unprocessed Entities |
-| Entity biến mất sau thay đổi config | Provider ID bị đổi/gỡ hoặc repository không còn thỏa filter | Kiểm tra provider ownership và orphanProviderStrategy |
-| Discovery chậm | Schedule quá dài, API throttling hoặc provider quét quá rộng | Điều chỉnh filter, page size, frequency và credentials |
-| GitHub webhook không kích hoạt cập nhật | Thiếu events module, sai topic hoặc webhook không gửi push/repository event | Kiểm tra endpoint, secret, module và Recent Deliveries |
-| GitLab webhook không có tác dụng | Thiếu event router/module hoặc webhook secret sai | Kiểm tra events backend module và gitlab.push |
-| Azure không tìm thấy file ở branch | Code Search chưa bật hoặc branch chưa được index | Bật Code Search và chờ index |
-| Entity bị duplicate/conflict | Hai provider hoặc location phát cùng entity ref | Xác định một nguồn có thẩm quyền và loại overlap |
+| No repositories discovered | Provider module not installed, invalid token, or wrong host | Check backend module, integration host, and credentials |
+| Some repositories are missed | Regex/filter mismatch, visibility/topic not met | Compare specific repository against filters |
+| Repository has file but no location | Wrong branch or `catalogPath`; provider could not find file | Verify path on the right branch and provider config |
+| Location exists but entity does not appear | Invalid YAML, kind not allowed, or processing pending/failed | Check Catalog rules, logs, and Unprocessed Entities |
+| Entities vanish after config change | Provider ID renamed/removed or repo no longer matches filter | Check provider ownership and `orphanProviderStrategy` |
+| Discovery is slow | Schedule interval too long, API throttling, or overly broad scan | Adjust filters, page size, frequency, and credentials |
+| GitHub webhook does not trigger updates | Missing events module, wrong topic, or webhook not sending push/repository events | Check endpoint, secret, module, and Recent Deliveries |
+| GitLab webhook has no effect | Missing event router/module or wrong webhook secret | Check events backend module and `gitlab.push` |
+| Azure cannot find file on branch | Code Search not enabled or branch not yet indexed | Enable Code Search and wait for indexing |
+| Duplicate/conflicting entity | Two providers or locations emit the same entity ref | Designate one authoritative source and remove overlap |
 
-## 14. Thiết kế quy ước discovery cho tổ chức
+## 14. Designing Organizational Discovery Conventions
 
-Một tổ chức nên công bố quy ước rõ ràng để các nhóm biết cách tham gia Catalog.
+An organization should publish clear conventions so teams know how to onboard to the Catalog.
 
-Ví dụ:
+Example:
 
-| Quy ước | Giá trị đề xuất |
+| Convention | Recommended Value |
 | --- | --- |
-| Tên descriptor | catalog-info.yaml |
-| Vị trí mặc định | Root repository |
-| Branch chính | main |
-| Topic đăng ký | backstage-catalog |
-| Owner bắt buộc | Group hoặc User tồn tại trong Catalog |
-| Component name | Tên dịch vụ ổn định, chữ thường và dấu gạch nối |
-| Thay đổi metadata | Pull request và code review |
-| Repository archived | Không tự động ingest hoặc được gắn lifecycle deprecated theo chính sách |
-| Nguồn sự thật | Repository Git hoặc hệ thống registry có thẩm quyền |
+| Descriptor name | `catalog-info.yaml` |
+| Default location | Repository root |
+| Primary branch | `main` |
+| Opt-in topic | `backstage-catalog` |
+| Required owner | Group or User existing in the Catalog |
+| Component name | Stable service name, lowercase with hyphens |
+| Metadata changes | Pull requests and code review |
+| Archived repositories | Do not auto-ingest or mark `lifecycle: deprecated` per policy |
+| Source of truth | Git repository or authoritative registry system |
 
-Có thể cung cấp một Software Template để tạo sẵn catalog-info.yaml khi tạo repository mới. Như vậy discovery provider sẽ phát hiện entity ngay khi file được merge vào branch đã cấu hình.
+You can provide a Software Template to pre-populate `catalog-info.yaml` when creating a new repository. That way, the discovery provider picks up the entity as soon as the file is merged into the configured branch.
 
-Đối với repository cũ, có thể chạy discovery ở chế độ thử nghiệm với filter hẹp, kiểm tra chất lượng owner/metadata trước khi mở rộng. Không nên bật quét toàn bộ organization ngay từ đầu nếu chưa có quy ước descriptor và cách xử lý repository không đạt chuẩn.
+For legacy repositories, run discovery in a trial mode with narrow filters and inspect owner/metadata quality before expanding. Do not turn on organization-wide scanning from day one without descriptor conventions and a plan for non-compliant repositories.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-Một công ty có GitHub organization acme với 500 repository. Team platform muốn tự động đưa vào Catalog những repository dịch vụ có file catalog-info.yaml ở root branch main. Repository thử nghiệm và fork không được đưa vào. Khi team push thay đổi descriptor, Catalog nên cập nhật sớm; mỗi 30 phút vẫn phải đối soát toàn bộ phạm vi.
+A company has a GitHub organization `acme` with 500 repositories. The platform team wants to automatically bring service repositories with `catalog-info.yaml` at the root of the `main` branch into the Catalog. Experimental repositories and forks must be excluded. When teams push descriptor changes, the Catalog should update promptly; every 30 minutes, full scope reconciliation must still run.
 
-Hãy thiết kế:
+Design:
 
-1. Backend module và GitHub integration cần cài.
-2. Provider ID, organization, catalogPath và filter phù hợp.
-3. Lịch chạy frequency/timeout.
-4. Event modules, webhook topics và endpoint cần cấu hình.
-5. Quyền GitHub App hoặc PAT tối thiểu.
-6. Catalog rules nếu descriptor có Component, Group, System và Resource.
-7. Kịch bản kiểm chứng repository được phát hiện, descriptor bị lỗi và repository bị archive.
-8. Cách xử lý nếu provider bị gỡ khỏi app-config.
+1. The backend module and GitHub integration to install.
+2. Appropriate provider ID, organization, `catalogPath`, and filters.
+3. Execution schedule frequency/timeout.
+4. Event modules, webhook topics, and endpoint to configure.
+5. Minimum GitHub App or PAT permissions.
+6. Catalog rules if descriptors contain Component, Group, System, and Resource entities.
+7. Verification scenarios for a discovered repository, a broken descriptor, and an archived repository.
+8. How to handle removing the provider from `app-config`.
 
-**Gợi ý đối chiếu:** dùng GitHub entity provider với ID ổn định, path /catalog-info.yaml, branch main và filter theo topic/repository. Cài catalog-backend-module-github; nếu dùng event thì cài Events backend và GitHub events module, nhận push/repository event với webhook secret. Giữ schedule 30 phút làm reconciliation. GitHub App chỉ cần quyền Contents: Read-only cho repository được chọn. Thêm các kind cần thiết vào Catalog rules, đồng thời giữ Component, API và Location. Trước khi gỡ provider, xác định tập entity provider sở hữu và quyết định hành vi giữ/xóa dữ liệu.
+**Reference hints:** use the GitHub entity provider with a stable ID, path `/catalog-info.yaml`, branch `main`, and filters by topic/repository. Install `catalog-backend-module-github`; if using events, install the Events backend and GitHub events module to receive `push`/`repository` events with a webhook secret. Keep a 30-minute schedule for reconciliation. A GitHub App only needs `Contents: Read-only` for selected repositories. Add required kinds to Catalog rules while preserving `Component`, `API`, and `Location`. Before removing a provider, identify the entity set owned by the provider and decide whether to retain or delete data.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Discovery provider quét SCM để tìm descriptor theo organization/group/project, repository, branch và path.
-- Provider phát location; Catalog đọc descriptor rồi tiếp tục validate, process và stitch thành entity.
-- Static location phù hợp với danh sách nhỏ, còn provider phù hợp với discovery ở quy mô nhiều repository.
-- GitHub, GitLab và Azure DevOps có module, field cấu hình, filter và event support khác nhau.
-- Schedule là cơ chế reconciliation; webhook giảm độ trễ nhưng cần secret, event module và endpoint đúng.
-- Credential cần quyền đọc tối thiểu, phạm vi quét cần được giới hạn và API rate limit cần được theo dõi.
-- Provider ID là định danh dataset sở hữu entity; thay đổi hoặc gỡ provider có thể dẫn đến xóa entity do provider quản lý.
-- Descriptor vẫn là nguồn metadata cần được team sở hữu duy trì qua Git workflow.
+- Discovery providers scan SCMs to find descriptors by organization/group/project, repository, branch, and path.
+- Providers emit locations; the Catalog reads descriptors and then validates, processes, and stitches them into entities.
+- Static locations fit small lists, while providers fit discovery at the scale of many repositories.
+- GitHub, GitLab, and Azure DevOps have different modules, config fields, filters, and event support.
+- Schedules act as reconciliation; webhooks reduce latency but require proper secrets, event modules, and endpoints.
+- Credentials need least-privilege read permissions, scan scopes must be bounded, and API rate limits must be monitored.
+- A provider ID is the dataset identifier owning entities; renaming or removing a provider can delete the entities it manages.
+- Descriptors remain metadata sources that owning teams must maintain through Git workflows.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — GitHub Discovery](https://backstage.io/docs/integrations/github/discovery/) — GitHub Entity Provider, cài đặt, catalogPath, filters, schedule, webhook events và rate limits.
-2. [Backstage — GitLab Discovery](https://backstage.io/docs/integrations/gitlab/discovery/) — GitLab Entity Provider, group/project filters, schedule và push events.
-3. [Backstage — Azure DevOps Discovery](https://backstage.io/docs/integrations/azure/discovery/) — Azure provider, Code Search, project/repository/path và branch indexing.
-4. [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/) — static locations, catalog rules, provider options, readonly và orphan provider strategy.
-5. [Backstage — External Integrations](https://backstage.io/docs/features/software-catalog/external-integrations/) — lựa chọn entity provider, processor và incremental provider.
-6. [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — ingestion, processing, stitching và quyền sở hữu dữ liệu theo provider.
-7. [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/) — tổng quan các cách đưa component vào Catalog và trách nhiệm duy trì metadata.
+1. [Backstage — GitHub Discovery](https://backstage.io/docs/integrations/github/discovery/) — GitHub Entity Provider, installation, catalogPath, filters, schedule, webhook events, and rate limits.
+2. [Backstage — GitLab Discovery](https://backstage.io/docs/integrations/gitlab/discovery/) — GitLab Entity Provider, group/project filters, schedule, and push events.
+3. [Backstage — Azure DevOps Discovery](https://backstage.io/docs/integrations/azure/discovery/) — Azure provider, Code Search, project/repository/path, and branch indexing.
+4. [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/) — static locations, catalog rules, provider options, readonly, and orphan provider strategy.
+5. [Backstage — External Integrations](https://backstage.io/docs/features/software-catalog/external-integrations/) — choosing entity providers, processors, and incremental providers.
+6. [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — ingestion, processing, stitching, and provider-based data ownership.
+7. [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/) — overview of ways to bring components into the Catalog and metadata maintenance responsibilities.

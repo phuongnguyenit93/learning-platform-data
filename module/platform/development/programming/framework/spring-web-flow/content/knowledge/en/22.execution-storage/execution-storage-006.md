@@ -1,81 +1,81 @@
-# Serializable và đồ thị đối tượng được lưu theo execution
+# `Serializable` and Object Graphs Stored with Executions
 
-Trong **Spring Web Flow**, một hành trình như đặt phòng, đăng ký tài khoản hoặc xử lý đơn hàng có thể dừng ở một màn hình rồi tiếp tục sau nhiều HTTP request. Để tiếp tục đúng bước, Web Flow phải lưu trạng thái của lần chạy: flow đang ở state nào, dữ liệu nào đã được nhập, các flow con nào đang hoạt động và những thông tin nào cần để xử lý event tiếp theo.
+In **Spring Web Flow**, a journey such as booking a room, registering an account, or processing an order can pause on one screen and resume across multiple HTTP requests. To resume at the right step, Web Flow must persist the state of that run: which state the flow is in, what data has been entered, which child flows are active, and what metadata is needed to process the next event.
 
-FlowExecution đại diện cho trạng thái runtime của một lần chạy flow. Khi repository lưu execution hoặc tạo snapshot, dữ liệu runtime cần được giữ lại để lần request sau có thể khôi phục và tiếp tục. Với cơ chế mặc định dựa trên Java serialization, các object được lưu trong những scope tồn tại qua request phải có khả năng serialize. Điều kiện này áp dụng cho **đồ thị đối tượng thực tế**, không chỉ class ở ngoài cùng.
+`FlowExecution` represents the runtime state of a flow run. When the repository saves an execution or creates a snapshot, runtime data must be preserved so a subsequent request can restore and continue it. With the default mechanism based on Java serialization, objects stored in scopes that survive across requests must be serializable. This requirement applies to the **entire reachable object graph**, not just the outermost class.
 
-Bài học thuộc chương **Lưu trữ execution**, tập trung vào ý nghĩa của Serializable, các object có thể nằm trong execution graph, cách các scope tham gia vào lưu trữ, nguyên nhân NotSerializableException, cách thiết kế DTO nhỏ và ổn định, ảnh hưởng của thay đổi class khi triển khai, cùng các kiểm thử serialize/restore qua repository thật.
+This lesson in the **Execution Storage** chapter focuses on what `Serializable` means, which objects may appear in an execution graph, how each scope participates in storage, causes of `NotSerializableException`, designing small and stable DTOs, impacts of class changes during deployment, and serialize/restore testing through a real repository.
 
-## 1. Vì sao flow execution cần được lưu?
+## 1. Why Does a Flow Execution Need to Be Stored?
 
-Giả sử người dùng đang thực hiện quy trình đặt phòng:
+Suppose a user is going through a room booking workflow:
 
-1. Mở flow booking.
-2. Nhập ngày đến, số khách và thông tin liên hệ.
-3. Chuyển sang màn hình xem lại.
-4. Quay lại sửa số khách.
-5. Xác nhận và hoàn tất.
+1. Open the booking flow.
+2. Enter arrival date, guest count, and contact details.
+3. Advance to the review screen.
+4. Go back to edit the guest count.
+5. Confirm and complete.
 
-Mỗi lần người dùng gửi request, Web Flow tiếp tục một execution đã tồn tại. Nếu server không giữ được dữ liệu từ các bước trước, flow sẽ không biết người dùng đang ở đâu hoặc đã nhập gì.
+Each time the user submits a request, Web Flow resumes an existing execution. If the server cannot preserve data from earlier steps, the flow will not know where the user is or what they entered.
 
-Một execution đang tạm dừng có thể chứa:
+A paused execution may contain:
 
-- Flow definition và active flow session/state.
-- Các biến của flow được khai báo bằng phần tử var.
-- Giá trị trong flowScope, viewScope và flashScope.
-- Dữ liệu trong conversationScope được lưu theo conversation/session.
-- Stack các flow session khi flow cha đang gọi subflow.
-- Các attributes hoặc dữ liệu runtime khác mà implementation/repository đưa vào snapshot.
+- Flow definition and active flow session/state.
+- Flow variables declared via the `var` element.
+- Values in `flowScope`, `viewScope`, and `flashScope`.
+- Data in `conversationScope` stored per conversation/session.
+- The stack of flow sessions when a parent flow has called a subflow.
+- Other attributes or runtime metadata placed into the snapshot by the implementation/repository.
 
-Khi execution được khôi phục, Web Flow cần dựng lại trạng thái runtime và kết nối nó với các flow definition đã đăng ký. Vì vậy, **định nghĩa flow trong registry và dữ liệu của một execution là hai phần khác nhau**: XML mô tả quy trình; execution giữ tiến trình cụ thể của một người dùng.
+When the execution is restored, Web Flow must reconstruct runtime state and reconnect it to registered flow definitions. Therefore, **a flow definition in the registry and an execution's data are two separate things**: XML describes the workflow; the execution holds one user's specific progress.
 
 ```mermaid
 flowchart TD
-    A["HTTP request: người dùng gửi event"] --> B["FlowExecutor resume execution"]
+    A["HTTP request: user sends event"] --> B["FlowExecutor resumes execution"]
     B --> C["FlowExecutionRepository"]
-    C --> D["Đọc snapshot theo FlowExecutionKey"]
-    D --> E["Khôi phục FlowExecution"]
-    E --> F["Tiếp tục state và xử lý event"]
-    F --> G["Flow pause ở state mới"]
-    G --> H["Lưu execution/snapshot mới"]
-    H --> I["Trả URL hoặc response cho trình duyệt"]
+    C --> D["Read snapshot by FlowExecutionKey"]
+    D --> E["Restore FlowExecution"]
+    E --> F["Resume state and process event"]
+    F --> G["Flow pauses at new state"]
+    G --> H["Save new execution/snapshot"]
+    H --> I["Return URL or response to browser"]
 ```
 
-Đây là vòng đời khái quát. Repository cụ thể quyết định execution được lưu ở session, bộ nhớ hay một nơi lưu trữ khác; snapshot factory quyết định cách tạo snapshot.
+This is the high-level lifecycle. The specific repository decides whether executions are stored in the session, memory, or another backend; the snapshot factory decides how snapshots are created.
 
-## 2. FlowExecutionRepository lưu và khôi phục những gì?
+## 2. What Does `FlowExecutionRepository` Save and Restore?
 
-FlowExecutionRepository là subsystem chịu trách nhiệm lưu, khôi phục và xóa các flow execution được khởi chạy bởi ứng dụng. Một execution được đánh chỉ mục bằng FlowExecutionKey.
+`FlowExecutionRepository` is the subsystem responsible for saving, restoring, and removing flow executions launched by the application. An execution is indexed by a `FlowExecutionKey`.
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 | --- | --- |
-| putFlowExecution(execution) | Lưu hoặc cập nhật trạng thái execution đang hoạt động nhưng tạm dừng |
-| getFlowExecution(key) | Khôi phục execution tương ứng với key để tiếp tục |
-| removeFlowExecution(execution) | Xóa execution khi flow kết thúc |
-| getLock(key) | Lấy khóa để thao tác an toàn trên execution được chỉ định |
+| `putFlowExecution(execution)` | Saves or updates the state of an active, paused execution |
+| `getFlowExecution(key)` | Restores the execution matching the key to continue |
+| `removeFlowExecution(execution)` | Removes the execution when the flow ends |
+| `getLock(key)` | Acquires a lock to operate safely on the specified execution |
 
-Hợp đồng repository yêu cầu caller lấy lock trước khi đọc/ghi execution theo key và nhả lock sau khi hoàn tất. Khi dùng FlowExecutor tiêu chuẩn, engine điều phối chu trình này; nếu tự viết repository, cần thực hiện đúng hợp đồng khóa để tránh hai request đồng thời sửa cùng một execution.
+The repository contract requires callers to acquire a lock before reading/writing an execution by key and release the lock afterward. When using the standard `FlowExecutor`, the engine orchestrates this cycle; if implementing a custom repository, you must uphold the locking contract so two concurrent requests cannot corrupt the same execution.
 
-### FlowExecutionImpl và Java serialization
+### `FlowExecutionImpl` and Java Serialization
 
-Implementation mặc định FlowExecutionImpl triển khai Externalizable và Serializable. API mô tả nó có thể được lưu trong HTTP session hoặc một persistent store khác như file hay database. Sau khi deserialize, FlowExecutionImplFactory được dùng để khôi phục execution về trạng thái có thể tiếp tục.
+The default implementation `FlowExecutionImpl` implements `Externalizable` and `Serializable`. The API docs note it can be stored in an HTTP session or another persistent store such as a file or database. After deserialization, `FlowExecutionImplFactory` is used to restore the execution to a resumable state.
 
-Điều đó **không có nghĩa mọi object do ứng dụng đặt vào flow đều tự động serialize được**. Execution root có thể serializable, nhưng một object trong flowScope chứa InputStream hoặc một field tham chiếu tới servlet request vẫn có thể khiến toàn bộ snapshot thất bại.
+That **does not mean every object placed into the flow by the application is automatically serializable**. The execution root may be serializable, yet an object inside `flowScope` holding an `InputStream` or a field referencing a servlet request will still cause the entire snapshot to fail.
 
-### Snapshot và history
+### Snapshots and History
 
-Một số repository tạo snapshot để hỗ trợ quay lại trạng thái trước đó. SerializedFlowExecutionSnapshot là implementation snapshot dựa trên Java serialization. Các implementation snapshot khác có thể giữ execution theo cách khác; vì vậy phải phân biệt:
+Some repositories create snapshots to support navigating back to earlier states. `SerializedFlowExecutionSnapshot` is a snapshot implementation based on Java serialization. Other snapshot implementations may retain executions differently; thus you should distinguish:
 
-- FlowExecution là trạng thái runtime cần lưu/khôi phục.
-- FlowExecutionRepository quản lý storage và key.
-- FlowExecutionSnapshotFactory tạo snapshot theo chiến lược được cấu hình.
-- SerializedFlowExecutionSnapshot là một dạng snapshot cụ thể sử dụng Java serialization.
+- `FlowExecution` is the runtime state to save/restore.
+- `FlowExecutionRepository` manages storage and keys.
+- `FlowExecutionSnapshotFactory` creates snapshots according to the configured strategy.
+- `SerializedFlowExecutionSnapshot` is one concrete snapshot form using Java serialization.
 
-Không nên suy luận rằng mọi loại repository hoặc mọi cấu hình đều serialize cùng một cách chỉ vì FlowExecutionImpl hỗ trợ Serializable.
+Do not assume every repository type or configuration serializes identically simply because `FlowExecutionImpl` supports `Serializable`.
 
-## 3. Serializable áp dụng cho đồ thị đối tượng, không chỉ class gốc
+## 3. `Serializable` Applies to the Object Graph, Not Just the Root Class
 
-Giả sử flow lưu một object:
+Suppose the flow stores an object:
 
 ```java
 public class BookingDraft implements Serializable {
@@ -84,7 +84,7 @@ public class BookingDraft implements Serializable {
 }
 ```
 
-Class BookingDraft implements Serializable, nhưng điều đó chưa đủ. Khi serializer đi qua field guests, nó tiếp tục serialize danh sách và từng phần tử. Nếu một GuestDraft hoặc một object nằm sâu hơn trong graph không serialize được, quá trình có thể thất bại.
+`BookingDraft` implements `Serializable`, but that alone is not enough. When the serializer traverses `guests`, it continues serializing the list and each element. If a `GuestDraft` or an object deeper in the graph is not serializable, serialization can fail.
 
 ```mermaid
 flowchart TD
@@ -97,33 +97,33 @@ flowchart TD
     G --> H["NotSerializableException"]
 ```
 
-Để một object graph serialize thành công, các object thực sự được serializer đi tới phải tuân thủ quy tắc serialization của Java. Một field transient được bỏ qua theo cơ chế mặc định; field static không thuộc trạng thái instance được serialize. Với custom serialization như writeObject, readObject, writeExternal và readExternal, ứng dụng có thể điều khiển dữ liệu được ghi và khôi phục, nhưng phải tự bảo đảm tính nhất quán.
+For an object graph to serialize cleanly, every object actually reached by the serializer must satisfy Java serialization rules. A `transient` field is skipped by default serialization; `static` fields do not belong to serialized instance state. With custom serialization such as `writeObject`, `readObject`, `writeExternal`, and `readExternal`, the application controls what is written and restored, but must guarantee consistency itself.
 
-| Thành phần trong graph | Điều cần kiểm tra |
+| Graph Component | What to Check |
 | --- | --- |
-| Object gốc | Class triển khai Serializable hoặc Externalizable |
-| Field instance | Kiểu và object được tham chiếu có serialize được không |
-| Collection | Cả collection, key và value/phần tử |
-| Object lồng nhau | Toàn bộ nhánh được tham chiếu từ field không transient |
-| Superclass | Trạng thái của superclass không serializable không được tự động lưu như class serializable |
-| Field transient | Bị bỏ qua; cần khôi phục nếu ứng dụng vẫn cần sau deserialize |
-| Field static | Không thuộc object instance được serialize |
+| Root object | Class implements `Serializable` or `Externalizable` |
+| Instance fields | Whether field types and referenced objects are serializable |
+| Collections | The collection itself, keys, and values/elements |
+| Nested objects | Every branch reachable from non-`transient` fields |
+| Superclass | Non-serializable superclass state is not automatically saved like a serializable class |
+| `transient` fields | Skipped; must be restored if the application still needs them after deserialization |
+| `static` fields | Do not belong to serialized object instances |
 
-**Kiểm tra một class có implements Serializable chỉ là bước đầu.** Cần kiểm tra graph bằng cách serialize một instance thật có dữ liệu đại diện.
+**Checking that a class implements `Serializable` is only step one.** Verify the actual graph by serializing a realistic instance populated with representative data.
 
-## 4. Những scope nào yêu cầu Serializable?
+## 4. Which Scopes Require `Serializable`?
 
-Theo implementation mặc định của Spring Web Flow, các object được lưu trong flowScope, viewScope và flashScope cần serializable vì trạng thái flow được lưu giữa các request. conversationScope được lưu trong HTTP session ở cấu hình thông dụng và nhìn chung cũng nên serializable để hỗ trợ session replication.
+In Spring Web Flow's default implementation, objects stored in `flowScope`, `viewScope`, and `flashScope` must be serializable because flow state is persisted across requests. `conversationScope` is stored in the HTTP session in standard configurations and generally should also be serializable to support session replication.
 
-| Scope | Vòng đời | Yêu cầu serialization trong cấu hình mặc định |
+| Scope | Lifecycle | Serialization Requirement in Default Setup |
 | --- | --- | --- |
-| flowScope | Từ lúc flow bắt đầu đến khi flow kết thúc | Object được lưu cần Serializable |
-| viewScope | Từ khi vào đến khi rời một view-state | Object được lưu cần Serializable |
-| flashScope | Đến sau lần render view kế tiếp | Object được lưu cần Serializable |
-| conversationScope | Từ lúc top-level flow bắt đầu đến khi kết thúc | Thường nên Serializable vì nằm trong HTTP session |
-| requestScope | Trong lần flow xử lý request hiện tại | Ngắn hạn; không dùng để giữ trạng thái qua request |
+| `flowScope` | From flow start until flow end | Stored objects must be `Serializable` |
+| `viewScope` | From entering until exiting a `view-state` | Stored objects must be `Serializable` |
+| `flashScope` | Until after the next view render | Stored objects must be `Serializable` |
+| `conversationScope` | From top-level flow start until completion | Usually should be `Serializable` since it resides in HTTP session |
+| `requestScope` | Within the current flow request cycle | Short-lived; not used to retain state across requests |
 
-Ví dụ khai báo biến flow:
+Example flow variable declaration:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -138,19 +138,19 @@ Ví dụ khai báo biến flow:
 </flow>
 ```
 
-Biến được tạo từ var tồn tại theo flow session; class của biến phải triển khai Serializable để trạng thái instance có thể được lưu giữa các request. Tương tự, object đặt vào viewScope hoặc flashScope cũng cần đáp ứng yêu cầu serialization của default implementation.
+A variable created via `var` lives for the flow session; its class must implement `Serializable` so instance state can be stored across requests. Likewise, objects placed in `viewScope` or `flashScope` must meet the default implementation's serialization requirements.
 
-### Conversation scope và session replication
+### Conversation Scope and Session Replication
 
-conversationScope được chia sẻ giữa top-level flow và các subflow. Trong cách triển khai thông dụng, dữ liệu conversation nằm trong HTTP session. Nếu ứng dụng chạy nhiều node và container sao chép session, object trong conversation scope cũng phải tương thích với cơ chế serialization của session replication.
+`conversationScope` is shared between the top-level flow and its subflows. In common setups, conversation data resides in the HTTP session. If the application runs on multiple nodes and the container replicates sessions, objects in conversation scope must also be compatible with the session replication serializer.
 
-Không nên đưa trực tiếp HttpServletRequest, HttpServletResponse, HttpSession hoặc các resource gắn với một request vào conversation scope. Chúng có vòng đời gắn với servlet request/session và không phải DTO dữ liệu có thể phục hồi an toàn qua node khác.
+Avoid putting `HttpServletRequest`, `HttpServletResponse`, `HttpSession`, or single-request resources directly into conversation scope. Their lifecycle is tied to a servlet request/session and they are not data DTOs safe to restore on another node.
 
-## 5. Thiết kế DTO serializable cho flow
+## 5. Designing Serializable DTOs for Flows
 
-Một DTO lưu trong flow nên biểu diễn **dữ liệu cần để tiếp tục quy trình**, không phải giữ toàn bộ đối tượng runtime của ứng dụng.
+A DTO stored in a flow should represent **only the data needed to continue the workflow**, not the application's entire runtime machinery.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.booking;
@@ -229,11 +229,11 @@ public final class GuestDraft implements Serializable {
 }
 ```
 
-LocalDate, Long, Integer, String, ArrayList và GuestDraft trong ví dụ đều phù hợp với Java serialization. Khi thêm field mới vào DTO, hãy xem lại graph và khả năng tương thích với snapshot đang tồn tại.
+`LocalDate`, `Long`, `Integer`, `String`, `ArrayList`, and `GuestDraft` in this example all work cleanly with Java serialization. When adding new fields to a DTO, re-check the graph and compatibility with existing snapshots.
 
-### Lưu ID và dữ liệu cần thiết, không lưu cả runtime service
+### Store IDs and Necessary Data, Not Runtime Services
 
-Một BookingDraft chỉ cần bookingId, ngày đến, số khách và danh sách khách. Khi flow tiếp tục, action gọi service để nạp dữ liệu mới nhất hoặc kiểm tra quyền:
+`BookingDraft` only needs `bookingId`, arrival date, guest count, and the guest list. When the flow resumes, an action invokes a service to load fresh data or verify permissions:
 
 ```java
 public Event reloadBooking(RequestContext context) {
@@ -241,34 +241,34 @@ public Event reloadBooking(RequestContext context) {
         (BookingDraft) context.getFlowScope().get("bookingDraft");
 
     Booking booking = bookingService.findById(draft.getBookingId());
-    // Kiểm tra người dùng hiện tại có quyền tiếp tục booking.
-    // Đồng bộ những dữ liệu cần thiết vào draft hoặc view model.
+    // Verify the current user is authorized to continue this booking.
+    // Sync required data into the draft or view model.
     return success();
 }
 ```
 
-Không đưa BookingService, EntityManager, repository, connection pool hay client HTTP vào DTO chỉ để gọi lại khi flow resume. Các service nên được quản lý bởi Spring; execution lưu dữ liệu và định danh cần thiết, sau đó gọi service qua action/bean expression khi cần.
+Never place `BookingService`, `EntityManager`, repositories, connection pools, or HTTP clients inside a DTO just to call them again on resume. Services belong in Spring; the execution stores necessary data and identifiers, then invokes services via action/bean expressions when needed.
 
-## 6. Những object thường gây NotSerializableException
+## 6. Objects That Commonly Cause `NotSerializableException`
 
-Các lỗi thường xuất hiện khi object graph chứa resource runtime hoặc object framework không được thiết kế để lưu cùng flow:
+Failures typically appear when the object graph contains runtime resources or framework objects never intended to be persisted with a flow:
 
-| Object thường gặp | Vì sao rủi ro | Cách thiết kế phù hợp |
+| Common Object | Why It Is Risky | Proper Design |
 | --- | --- | --- |
-| InputStream, OutputStream, Reader, Writer | Đại diện resource đang mở, không phải dữ liệu có thể khôi phục | Lưu byte/file ID hoặc vị trí resource đã lưu bền vững |
-| HttpServletRequest, HttpServletResponse | Gắn với một request cụ thể | Chỉ đọc dữ liệu cần thiết rồi chép vào DTO |
-| EntityManager, JDBC Connection | Quản lý resource/persistence context runtime | Lưu ID/entity data phù hợp; tạo context qua listener/service |
-| Thread, executor, lock | Gắn với hoạt động đồng thời đang chạy | Lưu trạng thái tác vụ/ID, khởi tạo worker riêng |
-| Socket, HTTP client request đang chạy | Có trạng thái kết nối và resource bên ngoài | Lưu endpoint/ID tác vụ, gọi lại service khi resume |
-| Lambda/inner class giữ tham chiếu ngoài | Có thể kéo theo object enclosing không serializable | Dùng DTO/class rõ ràng, không lưu callback runtime |
-| Proxy lazy hoặc entity graph phức tạp | Phụ thuộc provider, session và proxy implementation | Chuyển thành DTO hoặc lưu khóa định danh |
-| ClassLoader, ApplicationContext | Gắn với runtime/container | Để Spring quản lý, không đặt trong scope |
+| `InputStream`, `OutputStream`, `Reader`, `Writer` | Represents an open resource, not restorable data | Store bytes/file ID or a durable storage location |
+| `HttpServletRequest`, `HttpServletResponse` | Bound to a specific request | Extract only needed data and copy into a DTO |
+| `EntityManager`, JDBC `Connection` | Manages runtime resource/persistence context | Store IDs/appropriate entity data; obtain context via listener/service |
+| `Thread`, executor, lock | Bound to active concurrent execution | Store task state/ID and dispatch worker separately |
+| Socket, active HTTP client request | Holds connection state and external resources | Store endpoint/task ID; re-invoke service on resume |
+| Lambda/inner class capturing outer references | May drag along a non-serializable enclosing object | Use explicit DTOs/classes; do not store runtime callbacks |
+| Lazy proxies or complex entity graphs | Depends on provider, session, and proxy implementation | Convert to DTOs or store identifying keys |
+| `ClassLoader`, `ApplicationContext` | Bound to runtime/container | Let Spring manage them; never place in scope |
 
-Một số loại như JPA entity hoặc proxy có thể serializable trong một provider/cấu hình cụ thể, nhưng **không nên mặc định điều đó đúng cho mọi provider, mọi association và mọi version**. Test với graph thực tế và cân nhắc dùng DTO thay vì phụ thuộc serialization nội bộ của ORM.
+Some types like JPA entities or proxies may happen to be serializable in one provider/configuration, yet **do not assume that holds across every provider, association, and version**. Test with realistic graphs and prefer DTOs over relying on ORM internal serialization.
 
-## 7. transient: bỏ field khỏi snapshot nhưng phải khôi phục đúng
+## 7. `transient`: Omitting Fields from Snapshots While Restoring Properly
 
-Java bỏ qua field transient trong serialization mặc định. Điều này hữu ích cho cache hoặc tham chiếu runtime có thể dựng lại:
+Java skips `transient` fields during default serialization. This is useful for caches or runtime references that can be reconstructed:
 
 ```java
 public class BookingDraft implements Serializable {
@@ -279,15 +279,15 @@ public class BookingDraft implements Serializable {
 
     private transient String calculatedLabel;
 
-    // getter/setter
+    // getters/setters
 }
 ```
 
-Sau khi deserialize, calculatedLabel nhận giá trị mặc định null. Nếu logic flow cần giá trị này, phải tính lại hoặc nạp lại trước khi sử dụng.
+After deserialization, `calculatedLabel` defaults to `null`. If flow logic needs this value, it must be recomputed or reloaded before use.
 
-**Không đánh dấu field transient chỉ để làm biến mất NotSerializableException** khi field đó chứa dữ liệu nghiệp vụ cần tiếp tục. Cách đó khiến dữ liệu âm thầm mất sau resume.
+**Never mark a field `transient` just to silence `NotSerializableException`** when that field holds business data required to resume. Doing so silently drops data upon restoration.
 
-Có thể khôi phục field bằng readObject:
+Fields can be restored in `readObject`:
 
 ```java
 private void readObject(ObjectInputStream in)
@@ -297,15 +297,15 @@ private void readObject(ObjectInputStream in)
 }
 ```
 
-Nhưng custom deserialization nên tránh gọi service hoặc phụ thuộc Spring context một cách ngầm định. Thường an toàn hơn khi lưu ID/giá trị cần thiết, rồi dùng action rõ ràng để nạp lại sau khi flow được khôi phục.
+However, custom deserialization should avoid calling services or implicitly relying on the Spring context. It is usually safer to persist the required IDs/values and use an explicit action to reload derived state after the flow resumes.
 
-### Trường hợp flow variable có transient @Autowired
+### Flow Variables with `transient @Autowired`
 
-Tài liệu Spring Web Flow ghi nhận các tham chiếu @Autowired transient mà một flow variable giữ có thể được wiring lại khi flow resume. Đây là hỗ trợ đặc thù của cơ chế khôi phục flow variable; không có nghĩa mọi field transient trong bất kỳ object nào sẽ tự được Spring inject lại. Nếu dùng cách này, phải tuân thủ đúng loại flow variable và kiểm thử sau deserialize. Với đa số ứng dụng, để Spring bean ở ngoài DTO và gọi qua action vẫn dễ hiểu hơn.
+Spring Web Flow documentation notes that `transient` `@Autowired` references held by a flow variable can be re-wired when the flow resumes. This is specialized support for flow-variable restoration; it does not mean every `transient` field in any arbitrary object will automatically be re-injected by Spring. If relying on this, adhere strictly to flow-variable rules and test deserialization. For most applications, keeping Spring beans outside DTOs and calling them via actions remains clearer.
 
-## 8. Collection và object graph lồng nhau
+## 8. Collections and Nested Object Graphs
 
-Collection thường là nơi lỗi bị ẩn vì class gốc nhìn có vẻ hợp lệ:
+Collections are a frequent hiding spot for serialization bugs because the outer class looks valid:
 
 ```java
 public class SearchState implements Serializable {
@@ -315,38 +315,38 @@ public class SearchState implements Serializable {
 }
 ```
 
-Nếu SearchResult chứa một javax.servlet.http.Cookie hoặc một object tùy biến không serializable, serialize SearchState vẫn có thể thất bại.
+If `SearchResult` holds a `javax.servlet.http.Cookie` or a custom non-serializable object, serializing `SearchState` will still fail.
 
-Hãy kiểm tra:
+Verify:
 
-- Phần tử của List, Set, mảng.
-- Cả key và value của Map.
-- Object lồng nhau trong field của phần tử.
-- Quan hệ vòng (object A tham chiếu B, B tham chiếu lại A): Java serialization có thể xử lý tham chiếu vòng, nhưng graph vẫn phải tuân thủ quy tắc serializable.
-- Custom wrapper, decorator hoặc proxy giữ thêm field ẩn.
+- Elements of `List`, `Set`, and arrays.
+- Both keys and values of `Map`.
+- Nested objects inside element fields.
+- Cycles (object A references B, B references A): Java serialization handles cyclic references, but every object in the graph must still satisfy serializability.
+- Custom wrappers, decorators, or proxies holding hidden fields.
 
-Không cần tự duyệt graph bằng reflection trong code production chỉ để kiểm tra. Dùng serialization round-trip test trên fixture đại diện thường giúp phát hiện lỗi thực tế rõ hơn.
+You do not need reflection graph walkers in production code just to validate. A serialization round-trip test on representative fixtures surfaces real issues far more reliably.
 
-## 9. Những gì không được serialize như trạng thái instance
+## 9. What Is Not Serialized as Instance State
 
-Một số khác biệt của Java serialization rất dễ bị hiểu nhầm:
+Several Java serialization rules are commonly misunderstood:
 
-| Thành phần | Có được lưu mặc định? | Ghi chú |
+| Element | Saved by Default? | Notes |
 | --- | --- | --- |
-| Field instance không transient | Có, nếu graph của nó serialize được | Giá trị được khôi phục khi deserialize |
-| Field transient | Không | Cần tái tạo nếu cần |
-| Field static | Không | Thuộc class, không thuộc instance |
-| Hằng static final | Không lưu như field instance | Class phải có mặt khi deserialize |
-| Field trong superclass serializable | Được lưu theo quy tắc serialization | Phụ thuộc superclass và custom serialization |
-| Field của superclass không serializable | Không được serialize như phần trạng thái serializable | Constructor không tham số của superclass không serializable được gọi khi deserialize |
+| Non-`transient` instance fields | Yes, if their object graph is serializable | Restored upon deserialization |
+| `transient` fields | No | Must be recomputed if needed |
+| `static` fields | No | Belong to the class, not the instance |
+| `static final` constants | Not saved as instance fields | Class must be present during deserialization |
+| Fields in a serializable superclass | Saved per serialization rules | Depends on superclass and custom serialization |
+| Fields of a non-serializable superclass | Not serialized as serializable state | Non-serializable superclass's no-arg constructor runs on deserialization |
 
-Nếu class dùng Externalizable hoặc custom writeObject/readObject, ứng dụng chịu trách nhiệm ghi và đọc các field tương ứng. Một lỗi trong custom serialization có thể khiến snapshot không khôi phục đúng dữ liệu dù writeObject không ném exception.
+If a class uses `Externalizable` or custom `writeObject`/`readObject`, the application is responsible for writing and reading those fields. A bug in custom serialization can silently fail to restore data even when `writeObject` throws no exception.
 
-## 10. serialVersionUID và thay đổi class khi triển khai
+## 10. `serialVersionUID` and Class Changes During Deployment
 
-Java serialization sử dụng serialVersionUID để xác định phiên bản tương thích của class. Nếu không khai báo tường minh, Java có thể tính giá trị mặc định dựa trên cấu trúc class. Một thay đổi tưởng nhỏ như đổi method, field hoặc cấu trúc class có thể làm giá trị tính toán thay đổi.
+Java serialization uses `serialVersionUID` to check class version compatibility. If omitted, Java computes a default value from class structure. Even a seemingly minor edit to a method, field, or class signature can alter that computed hash.
 
-Khai báo:
+Declare it explicitly:
 
 ```java
 public final class BookingDraft implements Serializable {
@@ -357,17 +357,17 @@ public final class BookingDraft implements Serializable {
 }
 ```
 
-Giữ serialVersionUID ổn định giúp tránh một số lỗi không tương thích nhị phân khi thay đổi class, nhưng **không bảo đảm dữ liệu cũ có cùng ý nghĩa với schema mới**. Ví dụ:
+Keeping `serialVersionUID` stable avoids certain binary incompatibility errors during minor edits, yet **it does not guarantee old data matches the new semantics**. For example:
 
-- Đổi ý nghĩa của guestCount từ số người sang số phòng.
-- Đổi tên field và không viết logic migration.
-- Thay kiểu field nhưng vẫn giữ UID.
-- Thêm field mới mà giá trị mặc định không phù hợp với nghiệp vụ.
-- Bỏ field mà flow đang chờ tiếp tục vẫn cần.
+- Changing the meaning of `guestCount` from people count to room count.
+- Renaming a field without migration logic.
+- Changing a field's type while keeping the UID unchanged.
+- Adding a new field whose default value violates business rules.
+- Removing a field still needed by a paused flow waiting to resume.
 
-Nếu flow execution có thể sống qua lần deploy, cần có chiến lược versioning/migration cho object graph. Với quy trình ngắn, cách vận hành đơn giản là drain hoặc kết thúc các execution cũ trước khi deploy breaking change. Với quy trình dài, thiết kế DTO có schemaVersion, hỗ trợ chuyển đổi phiên bản và kiểm thử snapshot được tạo từ phiên bản ứng dụng trước.
+If flow executions can outlive deployments, establish a versioning/migration strategy for your object graphs. For short journeys, draining or ending old executions before deploying breaking changes is simpler operationally. For long journeys, design DTOs with a `schemaVersion`, support version conversion, and test snapshots generated by the prior application build.
 
-### Ví dụ DTO có schema version
+### Example DTO with Schema Version
 
 ```java
 public final class BookingDraft implements Serializable {
@@ -379,44 +379,44 @@ public final class BookingDraft implements Serializable {
 
     public void normalizeAfterRestore() {
         if (schemaVersion == 1) {
-            // Ví dụ: chuyển dữ liệu cũ sang cách biểu diễn hiện tại.
+            // Example: convert legacy data into the current representation.
             schemaVersion = 2;
         }
     }
 }
 ```
 
-Đây chỉ là minh họa. Trong thực tế, nếu class đã đổi field hoặc kiểu, cần thiết kế readObject, readResolve, custom deserializer hoặc một lớp migration riêng phù hợp. Đừng chỉ đổi số schemaVersion rồi giả định dữ liệu đã được chuyển đổi.
+This is purely illustrative. In practice, if fields or types changed, design `readObject`, `readResolve`, a custom deserializer, or a dedicated migration class. Never bump `schemaVersion` alone and assume legacy data migrated itself.
 
-## 11. Deploy nhiều node và classpath phải tương thích
+## 11. Multi-Node Deployments and Compatible Classpaths
 
-Khi flow execution được lưu trong session có replication hoặc repository dùng chung, một node có thể tạo snapshot và node khác khôi phục nó. Để quá trình này thành công:
+When flow executions live in replicated sessions or a shared repository, one node may write a snapshot and another node may restore it. For this to succeed:
 
-1. Class của object graph phải có mặt trên node khôi phục.
-2. Package và tên class phải tương thích với dữ liệu đã serialize.
-3. serialVersionUID và cấu trúc field phải tương thích hoặc có migration.
-4. Các node phải dùng phiên bản flow definition, action bean và dependency tương thích với execution đang chờ.
-5. Không lưu tham chiếu đến classloader, Spring context hoặc resource chỉ tồn tại trong node đã tạo snapshot.
+1. Every class in the object graph must exist on the restoring node.
+2. Package and class names must match the serialized stream.
+3. `serialVersionUID` and field layouts must be compatible or migrated.
+4. Nodes must run compatible flow definitions, action beans, and dependencies for in-flight executions.
+5. Never store references to classloaders, Spring contexts, or resources local to the creating node.
 
-Ví dụ node A lưu com.example.booking.BookingDraft, nhưng node B đã deploy class cùng tên với serialVersionUID khác. Khi B khôi phục snapshot, Java có thể ném InvalidClassException. Nếu class không có trên B, có thể gặp ClassNotFoundException.
+For instance, node A saves `com.example.booking.BookingDraft`, while node B already deployed a class of the same name with a different `serialVersionUID`. When node B restores the snapshot, Java can throw `InvalidClassException`. If the class is absent on node B, you can hit `ClassNotFoundException`.
 
-Ngay cả khi deserialize thành công, flow definition có thể đã đổi state ID hoặc thay đổi logic action. Vì vậy khả năng tương thích không chỉ là Java serialization; còn cần **tương thích giữa execution đang chờ và flow definition hiện tại**.
+Even if deserialization succeeds, the flow definition might have renamed a state ID or changed action logic. Compatibility therefore spans more than Java serialization: you also need **compatibility between the paused execution and the current flow definition**.
 
-## 12. Kích thước object graph ảnh hưởng hiệu năng
+## 12. Object Graph Size Impacts Performance
 
-Flow scope không nên trở thành cache tổng quát. Một object graph lớn làm tăng:
+Flow scope must never become a general-purpose cache. A bloated object graph increases:
 
-- Thời gian serialize/deserialize.
-- Dung lượng session hoặc snapshot.
-- Bộ nhớ heap trên mỗi node.
-- Lượng dữ liệu phải sao chép qua session replication hoặc durable store.
-- Chi phí tạo history snapshot khi người dùng đi qua nhiều transition.
+- Serialization/deserialization time.
+- Session or snapshot payload size.
+- Heap memory per node.
+- Bytes copied across session replication or durable stores.
+- Cost of creating history snapshots across multiple transitions.
 
-Không lưu cả danh sách hàng chục nghìn kết quả tìm kiếm trong flowScope chỉ để hiển thị một màn hình. Lưu điều kiện tìm kiếm và phân trang, rồi truy vấn lại khi cần. Không lưu cả file upload lớn; lưu file ở storage phù hợp và giữ file ID hoặc metadata trong flow.
+Do not store tens of thousands of search results in `flowScope` just to render one screen. Store search criteria and pagination state, then re-query when needed. Do not store large uploaded files in flow scope; store files in appropriate storage and keep only the file ID or metadata in the flow.
 
-### Điều chỉnh giới hạn execution và snapshot
+### Tuning Execution and Snapshot Limits
 
-Spring Web Flow cho phép giới hạn số execution trên mỗi user session và số history snapshot trên mỗi execution:
+Spring Web Flow allows limiting executions per user session and history snapshots per execution:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -427,36 +427,36 @@ Spring Web Flow cho phép giới hạn số execution trên mỗi user session v
 </webflow:flow-executor>
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 | --- | --- |
-| max-executions | Giới hạn số flow execution có thể tạo trên mỗi user session; khi vượt giới hạn, execution cũ nhất bị loại |
-| max-execution-snapshots | Giới hạn số history snapshot cho mỗi execution |
-| max-execution-snapshots="0" | Tắt snapshot history |
-| max-execution-snapshots="-1" | Không giới hạn số history snapshot |
+| `max-executions` | Limits flow executions allowed per user session; oldest is evicted when exceeded |
+| `max-execution-snapshots` | Limits history snapshots per execution |
+| `max-execution-snapshots="0"` | Disables snapshot history |
+| `max-execution-snapshots="-1"` | Unlimited history snapshots |
 
-History snapshot hỗ trợ nút Back của trình duyệt. Nếu tắt snapshot, request quay lại bằng execution key trỏ đến snapshot chưa được ghi sẽ không hoạt động như khi bật history. Cần chọn giới hạn dựa trên bộ nhớ, session replication, kích thước graph và nhu cầu điều hướng.
+History snapshots support the browser Back button. When snapshots are disabled, a back request carrying an execution key to an unrecorded checkpoint will not work as when history is enabled. Choose limits based on memory, session replication cost, graph size, and navigation needs.
 
-## 13. Bảo mật dữ liệu trong execution store
+## 13. Security of Data in the Execution Store
 
-Object graph được lưu có thể chứa thông tin cá nhân, dữ liệu đơn hàng hoặc thông tin xác thực nếu ứng dụng thiết kế không cẩn thận.
+Stored object graphs can contain personal data, order details, or sensitive info if designed carelessly.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ lưu dữ liệu thực sự cần để tiếp tục flow.
-- Không đưa password, access token, private key hoặc thông tin thanh toán bí mật vào scope.
-- Không coi FlowExecutionKey là bằng chứng người dùng có quyền truy cập tài nguyên; service vẫn phải kiểm tra người dùng hiện tại.
-- Bảo vệ HTTP session cookie, session store và durable repository theo chính sách của ứng dụng.
-- Nếu dùng database hoặc file store, giới hạn quyền đọc/ghi và cân nhắc mã hóa dữ liệu nhạy cảm theo yêu cầu.
-- Không deserialize dữ liệu Java tùy ý từ nguồn không tin cậy; Java native deserialization có rủi ro bảo mật nếu đầu vào bị kiểm soát bởi kẻ tấn công.
-- Không log toàn bộ flow execution hoặc object graph có dữ liệu cá nhân khi chẩn đoán lỗi.
+- Store only data genuinely needed to continue the flow.
+- Never place passwords, access tokens, private keys, or secret payment details in scope.
+- Never treat `FlowExecutionKey` as proof of resource authorization; services must still verify the current user.
+- Secure HTTP session cookies, session stores, and durable repositories per application security policy.
+- If using a database or file store, restrict read/write permissions and encrypt sensitive data as required.
+- Never deserialize arbitrary Java data from untrusted sources; native Java deserialization poses severe security risks if input is attacker-controlled.
+- Never log entire flow executions or object graphs containing personal data when troubleshooting.
 
-Serializable chỉ mô tả khả năng chuyển object thành dạng lưu trữ; nó không mã hóa, không kiểm tra quyền và không bảo đảm dữ liệu an toàn khi được khôi phục.
+`Serializable` only defines how to convert objects into a storable form; it does not encrypt, authorize, or make restored data safe on its own.
 
-## 14. Kiểm tra nhanh bằng ObjectOutputStream
+## 14. Quick Verification with `ObjectOutputStream`
 
-Một test nhỏ có thể phát hiện object graph không serialize được:
+A small unit test can catch non-serializable object graphs early:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -496,125 +496,125 @@ class BookingDraftSerializationTest {
 }
 ```
 
-Đây là **unit test cho DTO graph**. Test chứng minh object có thể serialize và deserialize, đồng thời các giá trị quan trọng được giữ lại. Không nên chỉ assert object khác null.
+This is a **unit test for the DTO graph**. It proves the object can serialize and deserialize while preserving key values. Never assert only that the restored object is non-null.
 
-Test này chưa chứng minh FlowExecutionRepository của ứng dụng lưu/khôi phục đúng. Nó chỉ cô lập vấn đề Java serialization của DTO.
+This test does not yet prove the application's `FlowExecutionRepository` saves and restores properly. It isolates Java serialization for the DTO itself.
 
-## 15. Kiểm thử repository round-trip và resume execution
+## 15. Testing Repository Round-Trip and Resuming Executions
 
-Một integration test nên sử dụng repository và snapshot factory thực tế mà FlowExecutor đang cấu hình:
+An integration test should exercise the real repository and snapshot factory configured for `FlowExecutor`:
 
 ```text
 Given:
-  flow booking được đăng ký trong FlowDefinitionRegistry
-  flow có bookingDraft trong flowScope
-  bookingDraft chứa danh sách GuestDraft serializable
+  booking flow is registered in FlowDefinitionRegistry
+  flow holds bookingDraft in flowScope
+  bookingDraft contains a list of serializable GuestDraft items
 
 When:
-  khởi động flow
-  gửi event next
-  flow pause tại reviewBooking
-  repository lưu execution dưới FlowExecutionKey K
+  start the flow
+  send event next
+  flow pauses at reviewBooking
+  repository saves execution under FlowExecutionKey K
 
 Then:
-  repository.getFlowExecution(K) khôi phục được execution
-  active state vẫn là reviewBooking
-  bookingDraft.bookingId vẫn giữ nguyên
-  danh sách guests và từng phần tử vẫn giữ nguyên
+  repository.getFlowExecution(K) restores the execution
+  active state is still reviewBooking
+  bookingDraft.bookingId is preserved
+  guests list and each element are preserved
 
 When:
-  tiếp tục execution K với event confirm
+  resume execution K with event confirm
 
 Then:
-  flow đi tới đúng state tiếp theo
-  action nhận dữ liệu đã được khôi phục
+  flow advances to the expected next state
+  action receives the restored data
 ```
 
-### Ma trận test cần có
+### Required Test Matrix
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| DTO đơn giản implements Serializable | Serialize/deserialize thành công |
-| DTO chứa list/map | Cả collection và phần tử/key/value đều khôi phục |
-| Object lồng nhau không serializable | Test phát hiện NotSerializableException |
-| Field transient | Giá trị bị bỏ qua và được tái tạo nếu cần |
-| Flow pause rồi resume | Active state và dữ liệu scope được giữ |
-| Flow cha đang ở subflow | Stack session và dữ liệu cần thiết khôi phục đúng |
-| Conversation scope có dữ liệu | Session/repository có thể lưu object graph theo cấu hình |
-| Class đổi serialVersionUID | Test tương thích cũ/mới phát hiện lỗi |
-| Snapshot được tạo ở version cũ | Migration hoặc chính sách drain hoạt động |
-| Hai request đồng thời cùng execution key | Repository lock ngăn cập nhật không nhất quán |
-| Execution kết thúc | Repository xóa execution theo hợp đồng |
-| Graph lớn | Đo kích thước snapshot và thời gian serialize/restore |
+| Simple DTO implementing `Serializable` | Serializes/deserializes cleanly |
+| DTO containing list/map | Collection and all elements/keys/values restore |
+| Non-serializable nested object | Test catches `NotSerializableException` |
+| `transient` field | Skipped and recomputed if needed |
+| Flow pause then resume | Active state and scope data preserved |
+| Parent flow inside subflow | Session stack and needed data restore properly |
+| Populated `conversationScope` | Session/repository persists object graph per configuration |
+| Class changes `serialVersionUID` | Compatibility test catches mismatch |
+| Snapshot created on old build | Migration or drain policy works |
+| Concurrent requests with same key | Repository lock prevents inconsistent updates |
+| Execution ends | Repository removes execution per contract |
+| Large graph | Measure snapshot size and serialize/restore time |
 
-### Kiểm tra object graph trong flow thật
+### Testing the Object Graph in a Real Flow
 
-Một test flow nên đi qua:
+A flow test should walk through:
 
-1. Khởi động flow từ registry.
-2. Đưa object fixture vào flowScope, viewScope hoặc conversationScope đúng vị trí.
-3. Gửi event làm flow pause ở view-state.
-4. Để repository lưu snapshot.
-5. Khôi phục bằng execution key.
-6. Assert active state, scope values và các phần tử collection.
-7. Gửi event tiếp theo và xác nhận flow vẫn chạy.
+1. Start the flow from the registry.
+2. Populate fixture objects into `flowScope`, `viewScope`, or `conversationScope` in the right spots.
+3. Fire an event causing the flow to pause at a `view-state`.
+4. Let the repository save a snapshot.
+5. Restore using the execution key.
+6. Assert active state, scope values, and collection elements.
+7. Fire the next event and confirm the flow keeps running.
 
-Test này phát hiện lỗi mà ObjectOutputStream trên DTO riêng lẻ không thể phát hiện, chẳng hạn một object khác được flow lưu trong view scope hoặc custom execution attribute.
+This catches issues that standalone `ObjectOutputStream` DTO tests miss, such as another object placed by the flow into `viewScope` or a custom execution attribute.
 
-## 16. Chẩn đoán lỗi serialization và restore
+## 16. Diagnosing Serialization and Restoration Failures
 
-| Lỗi/triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Error / Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| NotSerializableException | Một object trong graph không serializable | Đọc tên class trong exception; lần theo field/collection chứa object |
-| Serialize DTO riêng thành công nhưng snapshot flow thất bại | Một scope/attribute khác trong execution graph chứa object không hợp lệ | Kiểm tra flowScope, viewScope, flashScope, conversationScope và custom attributes |
-| Deserialize ném InvalidClassException | serialVersionUID hoặc cấu trúc class không tương thích | Duy trì compatibility, migration hoặc drain execution cũ |
-| Deserialize ném ClassNotFoundException | Node khôi phục thiếu class hoặc classloader không tương thích | Đồng bộ artifact/classpath giữa node |
-| Giá trị field thành null sau resume | Field transient, custom readObject hoặc migration không khôi phục | Tái tạo field có chủ đích hoặc lưu dữ liệu cần thiết |
-| Flow resume nhưng lỗi khi gọi action | Runtime dependency bị lưu sai hoặc không được wiring lại | Để Spring quản lý service; chỉ dùng cơ chế transient autowiring khi phù hợp |
-| Lazy loading thất bại | Entity/proxy không còn persistence context phù hợp | Dùng DTO, nạp dữ liệu trong request hiện hành |
-| Snapshot quá lớn | Lưu collection/entity graph/file trong scope | Lưu ID và truy vấn lại, giới hạn dữ liệu |
-| Flow cũ không chạy sau deploy | State ID, action contract hoặc DTO đã đổi | Quản lý version execution và flow definition |
-| Hai request ghi đè state | Không tuân thủ lock của repository tùy biến | Lấy/nhả lock đúng quanh thao tác execution |
-| Session replication thất bại | Object trong conversation/session không serializable | Kiểm tra session attributes và DTO graph |
+| `NotSerializableException` | An object in the graph is not serializable | Read the class name in the exception; trace back through fields/collections |
+| DTO serializes alone, but flow snapshot fails | Another scope/attribute in the execution graph holds a bad object | Inspect `flowScope`, `viewScope`, `flashScope`, `conversationScope`, and custom attributes |
+| Deserialization throws `InvalidClassException` | Incompatible `serialVersionUID` or class structure | Maintain compatibility, migrate, or drain old executions |
+| Deserialization throws `ClassNotFoundException` | Restoring node lacks the class or has mismatched classloaders | Synchronize artifacts/classpath across nodes |
+| Field becomes `null` after resume | `transient` field, custom `readObject`, or unmigrated field | Recompute intentionally or persist needed data |
+| Flow resumes but fails on action call | Runtime dependency stored improperly or not re-wired | Let Spring manage services; use transient autowiring only when appropriate |
+| Lazy loading fails | Entity/proxy detached from persistence context | Use DTOs and load fresh data in the current request |
+| Snapshot too large | Large collections/entity graphs/files in scope | Store IDs and re-query; bound data size |
+| Old flow breaks after deploy | State ID, action contract, or DTO changed | Version executions and flow definitions |
+| Two requests overwrite state | Custom repository failed to honor locking | Acquire/release lock around execution operations |
+| Session replication fails | Object in conversation/session is non-serializable | Inspect session attributes and DTO graphs |
 
-### Trình tự chẩn đoán
+### Diagnostic Sequence
 
 ```text
-1. Xác định thao tác nào tạo lỗi: save snapshot hay restore.
-2. Đọc class đầu tiên được nêu trong NotSerializableException.
-3. Tìm object đó trong scope/attribute và lần theo object cha.
-4. Kiểm tra transient/custom serialization và giá trị sau deserialize.
-5. Xác minh classpath, serialVersionUID và phiên bản flow definition.
-6. Chạy lại bằng repository thật và cùng cấu hình node/runtime.
-7. Đo kích thước graph nếu snapshot lưu được nhưng quá chậm/lớn.
+1. Identify which operation failed: saving snapshot or restoring.
+2. Read the first class named in NotSerializableException.
+3. Locate that object in scope/attributes and trace its parent owners.
+4. Check transient/custom serialization and post-deserialization values.
+5. Verify classpath, serialVersionUID, and flow definition version.
+6. Reproduce with the real repository and matching node/runtime setup.
+7. Measure graph size if snapshots save cleanly but are too slow/large.
 ```
 
-## 17. Bài thực hành: làm cho booking execution có thể lưu và khôi phục
+## 17. Hands-On Exercise: Making the Booking Execution Savable and Restorable
 
-Tạo flow booking gồm enterDetails, reviewBooking và completed. Flow lưu BookingDraft trong flowScope; form có danh sách GuestDraft.
+Create a booking flow with `enterDetails`, `reviewBooking`, and `completed`. The flow stores `BookingDraft` in `flowScope`, and the form holds a list of `GuestDraft` items.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo BookingDraft và GuestDraft triển khai Serializable, khai báo serialVersionUID.
-2. Chỉ lưu ID, ngày đến, số khách và dữ liệu khách cần để tiếp tục; không giữ service, request, response, stream hoặc EntityManager.
-3. Đăng ký flow trong FlowDefinitionRegistry và dùng FlowExecutor với repository phù hợp.
-4. Khởi động flow, nhập dữ liệu rồi chuyển tới reviewBooking.
-5. Xác nhận repository lưu execution và khôi phục được cùng state cùng dữ liệu.
-6. Gửi event confirm sau restore và kiểm tra flow tiếp tục đúng.
-7. Thêm một field không serializable vào GuestDraft, chạy test và quan sát NotSerializableException; sau đó thay bằng ID/metadata serializable.
-8. Thêm field transient, kiểm tra giá trị sau restore và viết logic tái tạo nếu cần.
-9. Mô phỏng thay đổi class giữa hai version; xác định chính sách compatibility hoặc drain execution cũ.
-10. Đo kích thước snapshot khi danh sách khách tăng; chuyển dữ liệu lớn ra storage riêng nếu cần.
-11. Kiểm tra session replication hoặc durable repository nếu ứng dụng cần tiếp tục flow sau khi người dùng đổi node hoặc server restart.
+1. Make `BookingDraft` and `GuestDraft` implement `Serializable` with an explicit `serialVersionUID`.
+2. Store only IDs, arrival date, guest count, and guest info needed to proceed; never store services, requests, responses, streams, or `EntityManager`.
+3. Register the flow in `FlowDefinitionRegistry` and configure `FlowExecutor` with an appropriate repository.
+4. Launch the flow, enter data, and transition to `reviewBooking`.
+5. Verify the repository saves the execution and restores the exact state and data.
+6. Fire the `confirm` event after restoration and verify the flow continues correctly.
+7. Add a non-serializable field to `GuestDraft`, run the test to observe `NotSerializableException`, then replace it with a serializable ID/metadata field.
+8. Add a `transient` field, inspect its value after restoration, and write recomputation logic if needed.
+9. Simulate a class change between two versions; define a compatibility or old-execution drain policy.
+10. Measure snapshot size as the guest list grows; offload large data to dedicated storage if needed.
+11. Test session replication or a durable repository if the app must continue flows across node switches or server restarts.
 
-Tiêu chí hoàn thành: execution được lưu và restore qua repository thực tế, mọi dữ liệu cần cho bước tiếp theo còn nguyên, object runtime không bị giữ trong graph và thay đổi class được quản lý có chủ đích.
+Completion criteria: the execution saves and restores via a real repository, all data needed for subsequent steps remains intact, runtime resources are absent from the graph, and class changes are managed deliberately.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Spring Web Flow 2.5.x Reference Guide — Defining Flows, Variables and Scopes](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/defining-flows.html): yêu cầu Serializable của flow variables, flow/view/flash scopes và lưu ý conversation scope trong HTTP session.
-- [FlowExecutionRepository API — Spring Web Flow 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html): hợp đồng lưu, khôi phục, xóa execution và quản lý key/lock.
-- [FlowExecutionImpl API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/impl/FlowExecutionImpl.html): FlowExecutionImpl triển khai Externalizable/Serializable và cần factory để restore về trạng thái có thể dùng.
-- [SerializedFlowExecutionSnapshot API — Spring Web Flow 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshot.html): snapshot implementation dựa trên Java serialization.
-- [Spring Web Flow 2.5.1 Reference Guide — System Setup](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html): cấu hình repository, giới hạn số execution và history snapshots.
+- [Spring Web Flow 2.5.x Reference Guide — Defining Flows, Variables and Scopes](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/defining-flows.html): `Serializable` requirements for flow variables, flow/view/flash scopes, and notes on conversation scope in HTTP sessions.
+- [FlowExecutionRepository API — Spring Web Flow 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html): contract for saving, restoring, removing executions, and managing keys/locks.
+- [FlowExecutionImpl API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/impl/FlowExecutionImpl.html): `FlowExecutionImpl` implements `Externalizable`/`Serializable` and requires a factory to restore to a usable state.
+- [SerializedFlowExecutionSnapshot API — Spring Web Flow 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshot.html): snapshot implementation built on Java serialization.
+- [Spring Web Flow 2.5.1 Reference Guide — System Setup](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html): configuring the repository, execution limits, and history snapshots.
 
-Một flow execution có thể khôi phục được khi **toàn bộ dữ liệu cần lưu trong object graph tương thích với cơ chế storage đang dùng**. Hãy thiết kế scope bằng DTO nhỏ, serializable; giữ service và resource runtime bên ngoài graph; kiểm tra collection và object lồng nhau; quản lý serialVersionUID cùng thay đổi schema; rồi kiểm thử bằng repository round-trip. Làm đúng những bước đó giúp Spring Web Flow tiếp tục hành trình nhiều request mà không mất dữ liệu hoặc phụ thuộc vào object runtime của request trước.
+A flow execution is restorable when **all data stored in the object graph is compatible with the active storage mechanism**. Design scopes using small, serializable DTOs; keep services and runtime resources outside the graph; test collections and nested objects; manage `serialVersionUID` alongside schema changes; and validate with repository round-trip tests. Following these practices lets Spring Web Flow sustain multi-request journeys without losing data or leaking request-scoped runtime objects.

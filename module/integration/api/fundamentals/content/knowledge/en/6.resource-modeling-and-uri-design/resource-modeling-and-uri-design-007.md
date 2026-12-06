@@ -1,29 +1,29 @@
-# Cân nhắc độ sâu của URI và vòng đời độc lập của tài nguyên
+# Weighing URI Nesting Depth and Independent Resource Lifecycles
 
-## 1. Vấn đề: một URI nên lồng bao nhiêu cấp?
+## 1. The problem: how many levels deep should a URI nest?
 
-Giả sử hệ thống bán hàng cần tích hợp với dịch vụ vận chuyển. Đội phát triển đề xuất địa chỉ:
+Suppose a sales system needs to integrate with a shipping service. The development team proposes the address:
 
 ~~~text
 /v1/customers/{customerId}/orders/{orderId}/shipments/{shipmentId}/events/{eventId}
 ~~~
 
-URI này diễn đạt sự kiện theo dõi nằm trong vận đơn, vận đơn liên quan đơn hàng và đơn hàng thuộc khách hàng. Nhưng khi tài khoản khách hàng được hợp nhất, đơn hàng bị hủy còn vận đơn vẫn đang vận chuyển, hoặc đối tác chỉ biết mã vận đơn, URI đó có còn thuận tiện không?
+This URI expresses that a tracking event sits inside a shipment, the shipment relates to an order, and the order belongs to a customer. Yet when customer accounts are merged, an order is cancelled while the shipment is still in transit, or a partner only knows the shipment ID, is that URI still convenient?
 
-Hai câu hỏi cần giải quyết là:
+Two questions need to be resolved:
 
-1. **Độ sâu URI (URI nesting depth):** có nên thể hiện mọi cấp quan hệ cha–con trong đường dẫn?
-2. **Vòng đời độc lập:** tài nguyên con có định danh, trạng thái, quyền và nhu cầu truy cập riêng đến mức nào?
+1. **URI nesting depth:** should every parent-child relationship tier appear in the path?
+2. **Independent lifecycle:** to what extent does a child resource have its own identity, status, permissions, and direct access needs?
 
-Trong **INTEGRATION_API_FUNDAMENTALS**, API là **hợp đồng giao tiếp giữa các hệ thống**. URI là một phần của hợp đồng: client có thể lưu URI, đưa vào webhook, dùng để cache hoặc điều hướng. Vì vậy quyết định về URI liên quan đến **request–response, dữ liệu, HTTP, lỗi, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích**.
+In **INTEGRATION_API_FUNDAMENTALS**, an API is a **communication contract between systems**. URIs are part of the contract: clients may store URIs, embed them in webhooks, and use them for caching or navigation. Thus URI decisions affect **request–response, data, HTTP, errors, security, reliability, performance, and compatibility**.
 
-Mục tiêu bài học là biết lúc nào nên dùng **đường dẫn lồng**, **URI phẳng**, hoặc **tập hợp lọc theo quan hệ**; từ đó thiết kế định danh ổn định mà không áp đặt cấu trúc dữ liệu nội bộ lên client.
+The goal of this lesson is to know when to use **nested paths**, **flat URIs**, or **relationship-filtered collections**, thereby designing stable identifiers without imposing internal data structures onto clients.
 
-## 2. Phân biệt tài nguyên, representation và quan hệ
+## 2. Distinguishing resources, representations, and relationships
 
-**Tài nguyên (resource)** là một thực thể hoặc khái niệm mà API nhận diện được: đơn hàng, dòng hàng, vận đơn, yêu cầu hoàn tiền hoặc sự kiện theo dõi. **URI** nhận diện tài nguyên hoặc tập hợp tài nguyên. **Representation** là dữ liệu được trả về mô tả tài nguyên ấy tại một thời điểm.
+A **resource** is an entity or concept identified by the API: an order, line item, shipment, refund request, or tracking event. A **URI** identifies a resource or collection of resources. A **representation** is the data returned describing that resource at a point in time.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/orders/ord-501 HTTP/1.1
@@ -43,23 +43,23 @@ Content-Type: application/json
 }
 ~~~
 
-`/v1/orders/ord-501` định danh **đơn hàng**. Trường `customerId` mô tả **quan hệ**; không bắt buộc phải biến quan hệ đó thành tiền tố `/customers/cus-42` của URI.
+`/v1/orders/ord-501` identifies **the order**. The `customerId` field describes **the relationship**; turning that relationship into a `/customers/cus-42` prefix of the URI is not mandatory.
 
-Các kiểu thiết kế thường gặp:
+Common design patterns:
 
-| Kiểu URI | Ví dụ | Mục đích |
+| URI style | Example | Purpose |
 | --- | --- | --- |
-| **URI phẳng** | `/v1/orders/ord-501` | Nhận diện đơn hàng bằng ID đủ duy nhất |
-| **URI lồng** | `/v1/orders/ord-501/items/item-2` | Nhận diện dòng hàng trong phạm vi một đơn |
-| **Tập hợp con** | `/v1/orders/ord-501/shipments` | Liệt kê vận đơn liên quan đến một đơn |
-| **Tập hợp có bộ lọc** | `/v1/shipments?orderId=ord-501` | Tìm vận đơn theo quan hệ và điều kiện |
-| **URI phẳng của con** | `/v1/shipments/shp-900` | Tra cứu trực tiếp vận đơn có ID độc lập |
+| **Flat URI** | `/v1/orders/ord-501` | Identify an order using a sufficiently unique ID |
+| **Nested URI** | `/v1/orders/ord-501/items/item-2` | Identify a line item within the scope of an order |
+| **Sub-collection** | `/v1/orders/ord-501/shipments` | List shipments related to an order |
+| **Filtered collection** | `/v1/shipments?orderId=ord-501` | Find shipments by relationship and criteria |
+| **Flat child URI** | `/v1/shipments/shp-900` | Look up a shipment with an independent ID directly |
 
-Quan hệ cha–con trong **cơ sở dữ liệu** không quyết định bắt buộc cấu trúc URI. Một tài nguyên có thể thuộc tài nguyên khác theo nghiệp vụ mà vẫn có danh tính truy cập độc lập.
+Parent-child relationships in **a database** do not dictate URI structure. A resource can belong to another resource in business terms while still maintaining an independent access identity.
 
-## 3. Độ sâu URI: lợi ích và chi phí
+## 3. URI depth: benefits and costs
 
-Độ sâu thường được hình dung qua số cấp tài nguyên trong path:
+Depth is often visualized via the number of resource tiers in a path:
 
 ~~~text
 /v1/orders
@@ -69,58 +69,58 @@ Quan hệ cha–con trong **cơ sở dữ liệu** không quyết định bắt 
 /v1/customers/cus-42/orders/ord-501/items/item-2
 ~~~
 
-Không có một con số tối đa được HTTP hoặc REST áp đặt cho số cấp URI. Các gợi ý “không quá hai” hoặc “không quá ba cấp” chỉ là **quy ước thực hành**, không phải quy tắc giao thức.
+Neither HTTP nor REST mandates a maximum number of URI levels. Suggestions like "no more than two" or "no more than three levels" are merely **practical heuristics**, not protocol rules.
 
-**Lợi ích của URI lồng phù hợp:**
+**Benefits of appropriate nested URIs:**
 
-- Diễn đạt rõ quan hệ hoặc **phạm vi định danh**: `item-2` là dòng hàng trong đơn `ord-501`.
-- Làm rõ ngữ cảnh khi thao tác trên collection con: `POST /orders/ord-501/items`.
-- Hữu ích nếu con **không có danh tính riêng** hoặc chỉ sống trong cha.
-- Giúp client điều hướng từ một tài nguyên đã biết sang tập hợp con.
+- Clearly expresses relationship or **identifier scope**: `item-2` is a line item inside order `ord-501`.
+- Clarifies context when operating on a sub-collection: `POST /orders/ord-501/items`.
+- Helpful when the child **has no separate identity** or only lives inside the parent.
+- Helps clients navigate from a known resource to its sub-collection.
 
-**Chi phí khi lồng quá sâu:**
+**Costs of overly deep nesting:**
 
-- Client phải biết nhiều ID tổ tiên ngay cả khi đã có ID con.
-- Mỗi thay đổi cấu trúc quan hệ có thể kéo theo thay đổi path mà client đang lưu.
-- API phải xử lý thêm trường hợp ID cha và con **không khớp**.
-- Nhiều đường dẫn cùng trỏ một đối tượng có thể làm phức tạp cache, quyền và hướng dẫn phiên bản.
-- Khi tài nguyên đổi chủ sở hữu hoặc di chuyển cha, URI gắn chuỗi tổ tiên dễ mất ổn định.
+- Clients must know multiple ancestor IDs even when they already hold the child ID.
+- Any structural change in relationships can force changes to paths stored by clients.
+- The API must handle extra cases where parent and child IDs **do not match**.
+- Multiple paths pointing to the same object can complicate caching, permissions, and versioning guidance.
+- When a resource changes owners or moves parents, URIs tied to an ancestor chain lose stability.
 
-Đường dẫn sâu **không tự làm request chậm**; tốc độ phụ thuộc truy vấn dữ liệu, xác minh quan hệ, cache, lưu lượng và cách hiện thực. Tương tự, một URI nhiều đoạn không tự vi phạm REST.
+Deep paths **do not inherently make requests slow**; speed depends on data queries, relationship verification, caching, traffic, and implementation. Likewise, a multi-segment URI does not automatically violate REST.
 
-**Nguyên tắc lựa chọn:** chỉ đưa một cấp cha vào URI khi cấp đó có **ý nghĩa thật sự đối với việc nhận diện hoặc tổ chức tương tác**. Nếu tài nguyên đã có danh tính bền vững và thường được truy cập trực tiếp, nên cân nhắc URI độc lập.
+**Selection principle:** include a parent tier in a URI only when that tier carries **genuine meaning for identification or interaction organization**. If a resource already has a durable identity and is frequently accessed directly, consider an independent URI.
 
-## 4. Vòng đời tài nguyên quyết định cách nhận diện
+## 4. Resource lifecycles dictate how resources are identified
 
-Vòng đời là chuỗi các hoạt động và trạng thái: tạo, cập nhật, xử lý, chuyển chủ sở hữu, lưu trữ, đóng hoặc xóa. Một vật thể được hiển thị “bên trong” vật thể khác trên giao diện chưa chắc phụ thuộc toàn bộ vòng đời vào vật thể đó.
+A lifecycle is the sequence of activities and states: creation, updates, processing, ownership transfer, archiving, closing, or deletion. An entity displayed "inside" another entity in a UI does not necessarily depend on it for its entire lifecycle.
 
-Trước khi chọn URI, hãy trả lời:
+Before choosing a URI, answer:
 
-| Câu hỏi | Nghiêng về lồng | Nghiêng về độc lập |
+| Question | Favors nesting | Favors independence |
 | --- | --- | --- |
-| ID của con có duy nhất trên toàn hệ thống không? | Không, chỉ duy nhất trong cha | Có, đủ để nhận diện riêng |
-| Con có thể tồn tại sau khi cha đóng/hủy không? | Không | Có |
-| Con có thể chuyển sang cha khác mà vẫn là cùng thực thể không? | Không | Có |
-| Ai sở hữu trạng thái và quy tắc chuyển trạng thái? | Cha quyết định toàn bộ | Con có quy trình và quyền riêng |
-| Client thường có ID nào? | Luôn biết ID cha | Có thể chỉ biết ID con từ callback/webhook |
-| Có cần tra cứu con từ nhiều đường đi không? | Ít khi | Có, từ nhiều hệ thống |
-| Xóa cha có kéo theo xóa con không? | Thường có, theo nghiệp vụ | Có thể phải giữ lịch sử hoặc thực thể con |
+| Is the child's ID unique system-wide? | No, unique only within parent | Yes, sufficient for standalone identification |
+| Can the child exist after parent closes/cancels? | No | Yes |
+| Can the child move to another parent while remaining the same entity? | No | Yes |
+| Who owns state and state-transition rules? | Parent dictates everything | Child has its own workflow and permissions |
+| Which IDs do clients usually hold? | Always know parent ID | May only know child ID from callbacks/webhooks |
+| Is child lookup needed from multiple paths? | Rarely | Yes, from multiple systems |
+| Does deleting parent cascade-delete child? | Typically yes, per business rules | May need to retain history or child entities |
 
-Các câu hỏi này là **dấu hiệu thiết kế**, không phải một bài kiểm tra cho kết quả tuyệt đối. Ví dụ, vận đơn phải gắn với một đơn hàng nhưng vẫn cần tồn tại để đối tác tra cứu trong lúc đơn đã đóng.
+These questions are **design signals**, not a binary test yielding absolute answers. For example, a shipment must tie to an order yet still exist for partners to look up even after the order has closed.
 
-### 4.1. Phụ thuộc định danh khác phụ thuộc nghiệp vụ
+### 4.1. Identity dependency vs. business dependency
 
-Dòng hàng `item-2` chỉ duy nhất trong đơn `ord-501`: cần kết hợp `orderId` và `itemId` để nhận diện. Đó là **phụ thuộc định danh**.
+Line item `item-2` is unique only within order `ord-501`: both `orderId` and `itemId` are needed to identify it. That is **identity dependency**.
 
-Một vận đơn `shp-900` có ID toàn cục, nhưng chỉ được tạo khi đơn hàng đã xác nhận. Nó **phụ thuộc điều kiện nghiệp vụ** vào đơn, song **không phụ thuộc định danh** vào đơn. Trộn hai ý nghĩa này dễ dẫn đến URI lồng sâu không cần thiết.
+A shipment `shp-900` has a global ID, yet is only created once an order is confirmed. It has a **business precondition dependency** on the order, not an **identity dependency** on the order. Conflating these two notions often leads to needlessly deep URIs.
 
-### 4.2. “Vòng đời độc lập” không có nghĩa không có ràng buộc
+### 4.2. "Independent lifecycle" does not mean unconstrained
 
-Vận đơn độc lập vẫn phải tuân theo quyền truy cập, trạng thái đơn, chính sách hủy, dữ liệu người nhận và quy tắc vận chuyển. Lựa chọn URI phẳng không xóa bỏ các quan hệ ấy; chúng vẫn được kiểm tra trong tầng nghiệp vụ.
+An independent shipment must still obey access permissions, order status, cancellation policies, recipient data, and shipping rules. Choosing a flat URI does not erase those relationships; they remain enforced in the business layer.
 
-## 5. Ví dụ URI lồng hợp lý: dòng hàng phụ thuộc đơn
+## 5. Reasonable nested URI example: order-dependent line items
 
-Giả sử mỗi dòng hàng được đánh số cục bộ, chỉ tồn tại bên trong đơn và không thể chuyển sang đơn khác. Một mô hình phù hợp:
+Suppose each line item is locally numbered, exists solely inside the order, and cannot move to another order. A suitable model:
 
 ~~~text
 GET    /v1/orders/ord-501/items
@@ -130,9 +130,9 @@ PATCH  /v1/orders/ord-501/items/item-2
 DELETE /v1/orders/ord-501/items/item-2
 ~~~
 
-Ở đây `item-2` không đủ để phân biệt dòng hàng thuộc đơn nào; chuỗi `ord-501/items/item-2` tạo định danh trong **phạm vi của cha**.
+Here `item-2` is insufficient to distinguish which order a line item belongs to; the chain `ord-501/items/item-2` establishes identification within **the parent's scope**.
 
-Ví dụ tạo dòng hàng:
+Example creating a line item:
 
 ~~~http
 POST /v1/orders/ord-501/items HTTP/1.1
@@ -158,30 +158,30 @@ Content-Type: application/json
 }
 ~~~
 
-Server phải kiểm tra **quyền sửa đơn**, định dạng dữ liệu và **trạng thái đơn có cho phép thêm dòng hay không**. Nếu đơn đã thanh toán và bị khóa sửa, có thể trả `409 Conflict` cùng mã lỗi nghiệp vụ được công bố.
+The server must verify **permission to edit the order**, data formatting, and **whether the order state permits adding lines**. If the order is already paid and locked against edits, it can return `409 Conflict` with a published business error code.
 
-Nếu ID dòng hàng được thay bằng ID toàn cục bền vững, ví dụ `line-9f3a`, API **có thể** dùng `/v1/order-lines/line-9f3a`. Nhưng thay đổi mô hình chỉ đáng làm khi có nhu cầu tra cứu, tham chiếu hoặc quản lý độc lập; không phải mọi item đều cần endpoint riêng.
+If line item IDs were replaced by durable global IDs, such as `line-9f3a`, the API **could** use `/v1/order-lines/line-9f3a`. Yet changing the model is only worthwhile when there is a real need for independent lookup, referencing, or management; not every item needs a standalone endpoint.
 
-### 5.1. Trường hợp cha bị xóa
+### 5.1. When the parent is deleted
 
-Nếu đơn bị xóa mềm, các dòng hàng có thể vẫn tồn tại trong lịch sử kế toán. Khi đó hợp đồng phải nêu việc URI lồng còn truy cập được không, mức quyền xem lịch sử, response khi bị ẩn và thời hạn lưu dữ liệu. Không tự động suy ra “xóa cha thì xóa mọi con” từ hình thức URI.
+If an order is soft-deleted, its line items may still exist in accounting history. The contract must then state whether the nested URI remains accessible, permission levels for viewing history, responses when hidden, and data retention periods. Never automatically deduce "deleting parent deletes all children" from URI shape alone.
 
-## 6. Ví dụ URI độc lập: vận đơn có vòng đời riêng
+## 6. Independent URI example: shipment with its own lifecycle
 
-Một vận đơn (`shipment`) sau khi sinh ra có thể chuyển trạng thái:
+Once created, a `shipment` may transition across states:
 
 ~~~text
 CREATED -> PICKED_UP -> IN_TRANSIT -> DELIVERED
                                \-> FAILED_DELIVERY
 ~~~
 
-Nó có mã vận chuyển, lịch sử, quyền truy cập và quy trình riêng. Đối tác vận chuyển có thể chỉ nhận `shipmentId` từ một webhook. Vì thế URI chuẩn nên cân nhắc:
+It has its own tracking code, history, access permissions, and workflow. A shipping partner might receive only `shipmentId` from a webhook. Therefore, consider the canonical URI:
 
 ~~~text
 GET /v1/shipments/shp-900
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -200,21 +200,21 @@ Content-Type: application/json
 }
 ~~~
 
-`links` là **cấu trúc minh họa do API quy định**. API thực tế phải công bố quan hệ liên kết và quyền truy cập; không phải mọi HTTP API đều dùng cùng định dạng.
+`links` is an **illustrative structure defined by the API**. A real API must publish its link relations and access permissions; not every HTTP API uses the same format.
 
-Ở đây, `shipmentId` đủ nhận diện thực thể ngay cả khi quan hệ tới khách hàng hay đơn hàng bị sắp xếp lại. Vận đơn vẫn gắn với `orderId`, chỉ là quan hệ được lưu ở **dữ liệu/hypermedia** thay vì phải có trong **URI chuẩn**.
+Here, `shipmentId` suffices to identify the entity even if relationships to customers or orders are reorganized. The shipment remains tied to `orderId`, except the relationship lives in **data/hypermedia** rather than having to sit in the **canonical URI**.
 
-Một số nghiệp vụ chỉ cho hủy vận đơn trước khi `PICKED_UP`; quy tắc đó nằm ở **hợp đồng thao tác**, không thể suy ra từ path.
+Some business rules only allow cancelling a shipment before `PICKED_UP`; that rule belongs in the **operation contract**, not inferred from the path.
 
-## 7. Dùng URI chuẩn và endpoint theo quan hệ cùng lúc
+## 7. Using canonical URIs and relationship endpoints together
 
-Không nhất thiết chọn duy nhất một hình thức. Một API có thể quy định:
+You do not have to pick exclusively one form. An API can define:
 
-- **URI chuẩn cho vận đơn:** `/v1/shipments/{shipmentId}`.
-- **Tập hợp trong ngữ cảnh đơn:** `/v1/orders/{orderId}/shipments`.
-- **Tìm kiếm trong tập hợp chính:** `/v1/shipments?orderId={orderId}`.
+- **Canonical URI for shipments:** `/v1/shipments/{shipmentId}`.
+- **Collection in order context:** `/v1/orders/{orderId}/shipments`.
+- **Search in primary collection:** `/v1/shipments?orderId={orderId}`.
 
-Ví dụ liệt kê vận đơn của một đơn:
+Example listing an order's shipments:
 
 ~~~http
 GET /v1/orders/ord-501/shipments HTTP/1.1
@@ -238,21 +238,21 @@ Content-Type: application/json
 }
 ~~~
 
-Endpoint lồng thực hiện **liệt kê theo quan hệ**, còn `href` trỏ đến **URI chuẩn** của từng vận đơn. Client đã biết ID con không phải giữ thêm ID cha để truy cập trực tiếp.
+The nested endpoint performs **relationship-based listing**, while `href` points to each shipment's **canonical URI**. Clients already holding the child ID do not have to track the parent ID for direct access.
 
-### 7.1. Khi nào chọn nested collection, khi nào dùng bộ lọc?
+### 7.1. When to choose a nested collection vs. a filter?
 
-| Lựa chọn | Tốt khi | Cần chú ý |
+| Option | Good when | Watch out for |
 | --- | --- | --- |
-| `/orders/{id}/shipments` | Bên gọi đang làm việc trong ngữ cảnh một đơn | Kiểm tra quyền xem đơn và các vận đơn |
-| `/shipments?orderId={id}` | Client cần tìm kiếm theo nhiều tiêu chí, chẳng hạn trạng thái hoặc thời gian | Mô tả bộ lọc, phân trang và quyền trên kết quả |
-| `/shipments/{shipmentId}` | Client biết ID con và cần lấy/cập nhật trực tiếp | Kiểm tra quyền theo đối tượng; ID không tự tạo quyền |
+| `/orders/{id}/shipments` | Caller is already working within an order's context | Checking permissions on both order and shipments |
+| `/shipments?orderId={id}` | Client needs multi-criteria search, such as status or time | Documenting filters, pagination, and permissions on results |
+| `/shipments/{shipmentId}` | Client knows child ID and needs direct fetch/update | Per-object authorization; knowing ID grants no permission |
 
-Không cần cung cấp đồng thời cả ba nếu chúng không tạo giá trị tương xứng. Các cách truy cập trùng lặp dễ khiến logic lọc, cache hoặc quyền không nhất quán nếu triển khai riêng rẽ.
+There is no need to provide all three simultaneously unless they deliver commensurate value. Duplicate access paths risk inconsistent filtering, caching, or permission logic if implemented separately.
 
-### 7.2. Tạo tài nguyên con tại URI nào?
+### 7.2. At which URI should child resources be created?
 
-Có thể chọn `POST /v1/orders/ord-501/shipments` nếu việc tạo luôn khởi đầu từ đơn hàng. Sau khi tạo, response có thể dùng:
+You can choose `POST /v1/orders/ord-501/shipments` if creation always starts from an order. After creation, the response can use:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -266,91 +266,91 @@ Content-Type: application/json
 }
 ~~~
 
-Cũng có thể chọn `POST /v1/shipments` kèm `orderId` trong body nếu dịch vụ vận chuyển quản lý riêng và chấp nhận nhiều nguồn tạo.
+You can also choose `POST /v1/shipments` with `orderId` in the body if the shipping service manages independently and accepts multiple creation sources.
 
-**Điểm cốt lõi:** công bố **một cách tạo chính thức** hoặc mô tả rõ các cách tương đương, rồi trả về **URI chuẩn** để client có thể tra cứu về sau. Nếu hai đường tạo cùng tồn tại, phải đồng nhất kiểm tra quyền, lỗi và chống trùng.
+**Key takeaway:** publish **one official creation path** or clearly document equivalent ones, then return the **canonical URI** so clients can look it up later. If two creation paths coexist, enforce identical authorization, errors, and duplicate-prevention rules.
 
-## 8. Dùng sự thay đổi quan hệ để thử độ bền của URI
+## 8. Stress-testing URI durability against relationship changes
 
-So sánh:
+Compare:
 
 ~~~text
 A. /v1/customers/cus-42/orders/ord-501/shipments/shp-900
 B. /v1/shipments/shp-900
 ~~~
 
-Khi khách hàng chuyển tài khoản, bộ phận bán hàng thay đổi hoặc hệ thống nguồn được tái tổ chức, đường A phụ thuộc cả chuỗi tổ tiên. Đường B giữ nguyên nếu vận đơn vẫn là cùng một thực thể.
+When customers transfer accounts, sales departments reorganize, or source systems restructure, path A depends on the entire ancestor chain. Path B holds steady if the shipment remains the same entity.
 
-**Không nên dùng thuộc tính dễ thay đổi trong URI chuẩn** nếu định danh phải bền vững:
+**Avoid using volatile attributes in canonical URIs** when identifiers must endure:
 
-- Tên hiển thị, email, số điện thoại của người dùng.
-- Tên phòng ban, nhãn vùng kinh doanh hoặc trạng thái nghiệp vụ.
-- Vị trí trong danh sách khi thứ tự có thể đổi.
-- Mã cha tạm thời chỉ phục vụ một bước quy trình.
+- User display names, emails, or phone numbers.
+- Department names, business region labels, or business statuses.
+- List positions when ordering can change.
+- Temporary parent codes serving only one workflow step.
 
-Cần phân biệt **chuyển cha của cùng tài nguyên** với **tạo tài nguyên mới**. Nếu chuyển cha khiến bản chất nghiệp vụ thay đổi, việc sinh ID mới có thể đúng; đó là quyết định miền, không phải quy tắc URI.
+Distinguish **re-parenting the same resource** from **creating a new resource**. If moving parents changes the business nature of the entity, issuing a new ID may be right; that is a domain decision, not a URI rule.
 
-### 8.1. Định danh chuẩn cần được công bố nhất quán
+### 8.1. Canonical identifiers must be published consistently
 
-Nếu có nhiều URI cùng truy cập một đối tượng, hãy quyết định:
+If multiple URIs reach the same object, decide:
 
-1. URI nào được trả trong `Location` sau khi tạo?
-2. URI nào được gắn trong webhook, export, liên kết và tài liệu?
-3. Cách truy cập còn lại là **collection theo ngữ cảnh**, **alias đọc** hay một điểm cập nhật chính thức?
-4. Cache, ETag và quyền có nhất quán giữa các đường dẫn?
-5. Nếu quan hệ đổi, URI cũ sẽ trả gì?
+1. Which URI is returned in `Location` after creation?
+2. Which URI is attached in webhooks, exports, links, and documentation?
+3. Are the remaining access paths **context collections**, **read aliases**, or official update endpoints?
+4. Are caching, ETags, and permissions consistent across paths?
+5. If relationships change, what will old URIs return?
 
-Nếu đổi URI đã công bố, cần kế hoạch **tương thích ngược**, cập nhật ví dụ và tài liệu, xác định thời gian duy trì alias. Redirect HTTP như `308 Permanent Redirect` có thể bảo toàn method, nhưng **không nên giả định mọi client tích hợp tự theo redirect cho thao tác ghi**. Với POST/PATCH/DELETE, phải kiểm thử hành vi client và an toàn credential trước khi áp dụng.
+When changing published URIs, prepare a **backward compatibility** plan, update examples and docs, and set an alias retention window. HTTP redirects like `308 Permanent Redirect` can preserve methods, yet **do not assume all integration clients automatically follow redirects on writes**. For POST/PATCH/DELETE, test client behavior and credential safety before applying.
 
-## 9. Đường dẫn không phải cơ chế phân quyền
+## 9. Paths are not an authorization mechanism
 
-Một path có `tenantId` không tự bảo đảm người gọi thuộc tenant đó.
+A path containing `tenantId` does not guarantee the caller belongs to that tenant.
 
 ~~~http
 GET /v1/tenants/tenant-b/orders/ord-501 HTTP/1.1
-Authorization: Bearer <token-cua-tenant-a>
+Authorization: Bearer <tenant-a-token>
 ~~~
 
-Server phải xác minh danh tính từ credential đáng tin cậy, kiểm tra quyền xem tài nguyên và quan hệ tenant thật trong dữ liệu. Không tin `tenant-b` chỉ vì client đưa vào URL.
+The server must verify identity from trusted credentials, check resource read permissions, and verify actual tenant ownership in data. Never trust `tenant-b` merely because the client put it in the URL.
 
-Với path `/orders/ord-501/items/item-2`, server cũng phải xác minh **`item-2` thuộc `ord-501`**. Nếu chỉ kiểm tra quyền với đơn `ord-501` nhưng tìm item theo ID toàn cục không ràng buộc cha, client có thể ghép ID item thuộc đơn khác để lấy dữ liệu trái phép.
+For `/orders/ord-501/items/item-2`, the server must also verify that **`item-2` belongs to `ord-501`**. Checking permission on order `ord-501` while fetching the item by global ID without binding to the parent lets a client pair a mismatched parent and child ID to read unauthorized data.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Xác thực người gọi và phân quyền theo **thao tác, tài nguyên và tenant**.
-- Kiểm tra **quan hệ cha–con thật**, không chỉ kiểm tra cú pháp ID.
-- Không đưa dữ liệu nhạy cảm như mật khẩu, token, số điện thoại, email cá nhân vào URL vì URI có thể xuất hiện trong log và lịch sử.
-- Có thể trả **404** thay cho 403 khi cần che giấu sự tồn tại tài nguyên theo chính sách bảo mật.
-- Đường dẫn ngắn không kém an toàn chỉ vì có ít cấp; bảo mật đến từ triển khai kiểm soát truy cập.
+- Authenticate the caller and authorize by **action, resource, and tenant**.
+- Verify **actual parent-child relationships**, not merely ID syntax.
+- Do not put sensitive data like passwords, tokens, phone numbers, or personal emails in URLs because URIs can appear in logs and history.
+- Return **404** instead of 403 when hiding resource existence per security policy.
+- Short paths are not less secure simply for having fewer tiers; security comes from proper access control enforcement.
 
-## 10. HTTP và xử lý lỗi khi cha–con thay đổi
+## 10. HTTP and error handling when parent-child changes
 
-Một API cần mô tả điều gì xảy ra khi cha bị xóa, con bị xóa, quan hệ thay đổi hoặc client dùng đường dẫn không còn hợp lệ.
+An API must describe what happens when parent is deleted, child is deleted, relationships change, or clients use paths that are no longer valid.
 
-| Trường hợp | Hành vi cần công bố |
+| Case | Behavior to publish |
 | --- | --- |
-| Cha không tồn tại hoặc không được tiết lộ | Thường `404 Not Found` hoặc kết quả phù hợp chính sách bảo mật |
-| Con không tồn tại | Thường `404 Not Found` |
-| Cha và con đều tồn tại nhưng **không có quan hệ** như URI mô tả | Không trả nhầm con; thường 404 đối với URI lồng đó |
-| Cha bị đóng, con vẫn hoạt động | URI chuẩn của con có được giữ và tiếp tục cập nhật không? |
-| Con được chuyển sang cha khác | URI lồng cũ bị vô hiệu, chuyển hướng hay trả thông tin tương thích? |
-| Con bị xóa mềm nhưng còn lịch sử | 404, 410, hoặc representation lưu trữ theo chính sách đã công bố |
-| Cập nhật xung đột trạng thái | Có thể trả `409 Conflict` với mã lỗi ứng dụng ổn định |
+| Parent does not exist or is undisclosed | Typically `404 Not Found` or response matching security policy |
+| Child does not exist | Typically `404 Not Found` |
+| Both parent and child exist yet **have no relationship** as URI claims | Do not return child by mistake; typically 404 on that nested URI |
+| Parent closed while child remains active | Is child's canonical URI preserved and updatable? |
+| Child moved to a different parent | Is old nested URI invalidated, redirected, or kept compatible? |
+| Child soft-deleted yet history remains | 404, 410, or archived representation per published policy |
+| Update conflicts with state | May return `409 Conflict` with a stable application error code |
 
-`410 Gone` có thể được dùng khi server biết tài nguyên không còn và muốn công bố tình trạng đó; không bắt buộc mọi tài nguyên bị xóa đều phải trả 410.
+`410 Gone` can be used when the server knows a resource is permanently unavailable and wants to announce that status; returning 410 for every deleted resource is not mandatory.
 
-### 10.1. URI chuẩn, cache và phiên bản tài nguyên
+### 10.1. Canonical URIs, caching, and resource versioning
 
-Hai URI thường tạo **hai cache key HTTP khác nhau** dù cùng trỏ đến một thực thể:
+Two URIs typically produce **two distinct HTTP cache keys** even when pointing to the same entity:
 
 ~~~text
 /v1/orders/ord-501/shipments/shp-900
 /v1/shipments/shp-900
 ~~~
 
-Nếu cả hai đều là điểm đọc/ghi chính thức, một thay đổi qua URI này có thể khiến cache của URI kia cũ. Hợp đồng cần xác định URI chuẩn, chính sách `Cache-Control`, ETag và cách làm mới biểu diễn.
+If both are official read/write endpoints, modifying via one URI can leave the other URI's cache stale. The contract must define the canonical URI, `Cache-Control` policies, ETags, and representation refresh behavior.
 
-Ví dụ cập nhật có điều kiện trên URI chuẩn:
+Example conditional update on canonical URI:
 
 ~~~http
 PATCH /v1/shipments/shp-900 HTTP/1.1
@@ -359,58 +359,58 @@ Content-Type: application/merge-patch+json
 If-Match: "shipment-900-v4"
 
 {
-  "deliveryNote": "Giao sau 17 giờ"
+  "deliveryNote": "Deliver after 5 PM"
 }
 ~~~
 
-Khi tài nguyên đã đổi, server có thể trả **412 Precondition Failed** để tránh ghi đè. Đây là lựa chọn minh họa: API phải công bố hỗ trợ PATCH và media type đó. URI phẳng hay sâu **không tự giải quyết** xung đột đồng thời.
+When the resource has changed, the server can return **412 Precondition Failed** to prevent overwrites. This is an illustrative choice: the API must publish support for PATCH and that media type. Flat vs. deep URIs **do not inherently solve** concurrency conflicts.
 
-### 10.2. Retry tạo con
+### 10.2. Retrying child creation
 
-Một `POST /orders/ord-501/shipments` có thể tạo vận đơn thành công nhưng response bị mất. Client retry có nguy cơ tạo trùng. API cần hỗ trợ khóa idempotency hoặc một định danh nghiệp vụ duy nhất, cùng cách tra cứu kết quả sau timeout.
+A `POST /orders/ord-501/shipments` can succeed in creating a shipment while the response is lost. Retrying risks creating duplicates. The API must support an idempotency key or a unique business identifier, plus a way to look up outcomes after timeouts.
 
-**Lồng URI không làm POST tự động idempotent.** Tính an toàn khi retry đến từ hợp đồng thao tác và triển khai trên server.
+**URI nesting does not make POST automatically idempotent.** Retry safety comes from the operation contract and server implementation.
 
-## 11. Hiệu năng: đánh giá theo thực thi, không đếm dấu gạch chéo
+## 11. Performance: evaluate by execution, not by counting slashes
 
-URI sâu không mặc nhiên khiến API chậm, nhưng thiết kế lồng nhiều quan hệ có thể kéo theo thêm các bước xác minh. Cần đo thực tế những điểm sau:
+Deep URIs do not inherently slow down APIs, yet designs nesting many relationships can trigger extra verification steps. Measure these areas in practice:
 
-| Vấn đề | Câu hỏi |
+| Area | Question |
 | --- | --- |
-| **Truy vấn dữ liệu** | API có phải lần lượt tra customer → order → shipment → event không? |
-| **Phân quyền** | Có cần kiểm tra tenant và phạm vi từng quan hệ? |
-| **Phân trang** | Collection có `limit`/`cursor`, sắp xếp ổn định và giới hạn trang không? |
-| **Bộ lọc** | Client có thể cần tìm trên nhiều đơn hoặc nhiều trạng thái cùng lúc không? |
-| **Cache** | Dữ liệu có phân chia theo người dùng, tenant và điều kiện truy vấn không? |
-| **Thời gian chờ** | Có nhiều dịch vụ phụ thuộc phải gọi tuần tự không? |
-| **Lưu lượng** | Có rate limit, xử lý 429 và retry an toàn không? |
+| **Data queries** | Must the API sequentially resolve customer → order → shipment → event? |
+| **Authorization** | Must tenant and scope be verified at every relationship tier? |
+| **Pagination** | Do collections have `limit`/`cursor`, stable ordering, and page caps? |
+| **Filtering** | Might clients need to search across multiple orders or statuses at once? |
+| **Caching** | Is data partitioned by user, tenant, and query criteria? |
+| **Timeouts** | Must multiple dependent services be called sequentially? |
+| **Traffic** | Are rate limits, 429 handling, and safe retries in place? |
 
-Để lấy tất cả vận đơn `IN_TRANSIT` của một đối tác, client không nên bị buộc lặp qua từng URI đơn hàng nếu API có thể cung cấp tập hợp tìm kiếm với phân quyền phù hợp. Ngược lại, việc liệt kê dòng hàng của **một đơn** thường hợp lý với endpoint lồng theo đơn.
+To retrieve all `IN_TRANSIT` shipments for a partner, clients should not be forced to loop over every order URI if the API can provide a properly authorized search collection. Conversely, listing items of **one order** usually fits an order-nested endpoint well.
 
-Không nên tối ưu chỉ để URL trông ngắn: mục tiêu là **mô hình truy cập rõ ràng, ổn định và có khả năng vận hành**.
+Do not optimize merely to make URLs look short: the goal is **a clear, stable, and operable access model**.
 
-## 12. Tình huống thực hành: tích hợp đơn hàng với theo dõi giao nhận
+## 12. Practical scenario: integrating orders with delivery tracking
 
-Hệ thống A quản lý đơn bán hàng; B xử lý vận chuyển; C theo dõi sự kiện giao nhận. Ban đầu nhóm đề xuất:
+System A manages sales orders; B handles shipping; C tracks delivery events. Initially the team proposes:
 
 ~~~text
 GET /v1/customers/{customerId}/orders/{orderId}/shipments/{shipmentId}/events
 ~~~
 
-Sau khi phân tích nhu cầu, nhóm nhận thấy B và C thường chỉ biết `shipmentId`, vận đơn có vòng đời dài hơn đơn bán hàng và nhiều sự kiện lịch sử cần giữ dù khách hàng đổi thông tin.
+After analyzing needs, the team observes that B and C often know only `shipmentId`, shipments outlive sales orders, and historical events must remain intact even if customer details change.
 
-### 12.1. Thiết kế đề xuất
+### 12.1. Proposed design
 
-| Nhu cầu | Endpoint minh họa | Lý do |
+| Need | Illustrative endpoint | Rationale |
 | --- | --- | --- |
-| Xem đơn | `GET /v1/orders/{orderId}` | Đơn có định danh riêng |
-| Liệt kê vận đơn theo đơn | `GET /v1/orders/{orderId}/shipments` | Truy cập theo ngữ cảnh quan hệ |
-| Xem vận đơn | `GET /v1/shipments/{shipmentId}` | Vận đơn có định danh và vòng đời riêng |
-| Xem lịch sử vận đơn | `GET /v1/shipments/{shipmentId}/events` | Collection sự kiện nằm trong phạm vi vận đơn |
-| Xem một sự kiện | `GET /v1/shipments/{shipmentId}/events/{eventId}` nếu ID event cục bộ | Event được định danh theo vận đơn |
-| Tìm vận đơn | `GET /v1/shipments?orderId={orderId}&status=IN_TRANSIT` | Cần tìm theo nhiều điều kiện |
+| View order | `GET /v1/orders/{orderId}` | Order has its own identifier |
+| List shipments by order | `GET /v1/orders/{orderId}/shipments` | Access in relationship context |
+| View shipment | `GET /v1/shipments/{shipmentId}` | Shipment has independent identity and lifecycle |
+| View shipment history | `GET /v1/shipments/{shipmentId}/events` | Event collection scoped under shipment |
+| View single event | `GET /v1/shipments/{shipmentId}/events/{eventId}` if event ID is local | Event identified per shipment |
+| Search shipments | `GET /v1/shipments?orderId={orderId}&status=IN_TRANSIT` | Need multi-criteria filtering |
 
-### 12.2. Sơ đồ quan hệ và đường truy cập
+### 12.2. Relationship and access-path diagram
 
 ~~~mermaid
 flowchart TD
@@ -418,14 +418,14 @@ flowchart TD
     S["Shipment shp-900"]
     E1["Event evt-1"]
     E2["Event evt-2"]
-    O -->|"liên quan; có endpoint liệt kê"| S
-    S -->|"sở hữu lịch sử"| E1
-    S -->|"sở hữu lịch sử"| E2
+    O -->|"related; has listing endpoint"| S
+    S -->|"owns history"| E1
+    S -->|"owns history"| E2
 ~~~
 
-Sơ đồ thể hiện **quan hệ nghiệp vụ**. Không cần chuyển mọi mũi tên thành cấp URI. Nếu event thực tế có ID toàn cục và cần tra cứu riêng từ nhiều hệ thống, có thể tiếp tục cân nhắc URI độc lập cho event.
+The diagram depicts **business relationships**. Not every arrow needs to become a URI tier. If events in fact have global IDs and need standalone lookup from multiple systems, an independent URI for events can also be considered.
 
-### 12.3. Đưa liên kết vào response
+### 12.3. Including links in responses
 
 ~~~http
 GET /v1/shipments/shp-900 HTTP/1.1
@@ -450,75 +450,75 @@ ETag: "shipment-900-v4"
 }
 ~~~
 
-Định dạng `links` ở đây chỉ là ví dụ. Nếu API muốn client điều hướng thông qua liên kết, cần tài liệu hóa các quan hệ, media type và hành vi khi không có quyền đối với tài nguyên liên quan.
+The `links` format here is just an example. If the API expects clients to navigate via links, document link relations, media types, and behavior when callers lack permission on linked resources.
 
-### 12.4. Tiêu chí nghiệm thu
+### 12.4. Acceptance criteria
 
-- Response tạo vận đơn trả `Location` trỏ tới URI chuẩn đã công bố.
-- Client có `shipmentId` và credential phù hợp có thể xem vận đơn mà không cần `customerId`.
-- Danh sách vận đơn theo `orderId` không chứa vận đơn thuộc đơn khác hoặc vượt quyền người gọi.
-- Đóng đơn bán hàng không làm mất URI vận đơn nếu vận đơn vẫn cần được theo dõi.
-- Truy cập event bằng `shipmentId` sai không làm lộ event của vận đơn khác.
-- Cơ chế chống tạo trùng, cache và thay đổi URI được kiểm thử theo hợp đồng.
+- Shipment creation response returns `Location` pointing to the published canonical URI.
+- A client with `shipmentId` and valid credentials can view the shipment without needing `customerId`.
+- Shipment list by `orderId` contains no shipments from other orders or outside caller permissions.
+- Closing the sales order does not break the shipment URI if the shipment still needs tracking.
+- Accessing events with the wrong `shipmentId` never leaks events from another shipment.
+- Duplicate creation prevention, caching, and URI change handling are tested per contract.
 
-Các endpoint, ID, trạng thái và quy tắc trong tình huống này **chỉ là minh họa**, cần được chủ sở hữu nghiệp vụ và kỹ thuật xác nhận trong dự án thực tế.
+The endpoints, IDs, statuses, and rules in this scenario **are purely illustrative** and must be confirmed with business and technical owners in real projects.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common misconceptions
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Có khóa ngoại thì phải lồng URI.” | Quan hệ dữ liệu có thể thể hiện bằng ID, link hoặc filter |
-| “URI càng sâu càng RESTful.” | REST/HTTP không chấm điểm dựa trên số cấp path |
-| “URI phẳng làm mất quan hệ.” | Quan hệ vẫn tồn tại trong schema và logic nghiệp vụ |
-| “Có tenant trong path thì tự có quyền.” | Server phải kiểm tra quyền theo credential và tài nguyên |
-| “Con sinh từ cha nên luôn bị xóa cùng cha.” | Cần xác định vòng đời, lưu lịch sử và ràng buộc miền |
-| “Hai URI cho một đối tượng không có chi phí gì.” | Có thể phát sinh cache khác nhau, nhiều đường cập nhật và khó bảo trì |
-| “URI ngắn chắc chắn nhanh.” | Hiệu năng phụ thuộc dữ liệu, xử lý và tải |
-| “ID con đã đủ thì không cần xác minh cha.” | Với URI lồng, phải kiểm tra cặp cha–con khớp |
-| “Thay path không phá vỡ tích hợp.” | Client có thể lưu URI, dùng trong webhook hoặc tự xây URL |
-| “URI phẳng nghĩa là không cần quản lý vòng đời.” | Quy tắc trạng thái, quyền, xóa và lưu trữ vẫn cần thiết |
+| "Foreign keys require nesting URIs." | Data relationships can be expressed via IDs, links, or filters |
+| "Deeper URIs are more RESTful." | REST/HTTP does not score designs by path segment count |
+| "Flat URIs erase relationships." | Relationships still live in schemas and business logic |
+| "Having tenant in path grants permission." | The server must verify permissions via credentials and resources |
+| "Children born from parents always delete with parents." | Must define lifecycles, history retention, and domain constraints |
+| "Two URIs for one object cost nothing." | Can cause split caches, multiple update paths, and maintenance burden |
+| "Short URIs are guaranteed faster." | Performance depends on data, processing, and load |
+| "Child ID alone removes need to verify parent." | For nested URIs, parent–child pairing must be verified |
+| "Changing paths never breaks integrations." | Clients may store URIs, embed them in webhooks, or construct URLs |
+| "Flat URIs mean no lifecycle management needed." | Rules for states, permissions, deletion, and retention are still required |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-**Câu 1:** Hai đơn đều có dòng hàng `item-1`. Muốn định danh dòng hàng, nên chọn URI nào?
+**Q1:** Two orders both have line item `item-1`. To identify a line item, which URI should be chosen?
 
-**Trả lời:** `/orders/{orderId}/items/{itemId}` phù hợp vì `itemId` chỉ duy nhất trong cha. Nếu muốn URI phẳng, phải tạo ID đủ duy nhất.
+**Answer:** `/orders/{orderId}/items/{itemId}` fits because `itemId` is unique only within its parent. To use a flat URI, a sufficiently unique ID must be generated.
 
-**Câu 2:** Webhook của đối tác chỉ mang `shipmentId`; vận đơn còn hoạt động sau khi đơn đã đóng. Có bắt đối tác luôn truyền cả `customerId` và `orderId` không?
+**Q2:** A partner webhook carries only `shipmentId`; shipments stay active after an order closes. Must partners always pass both `customerId` and `orderId`?
 
-**Trả lời:** Thường không cần. URI `/shipments/{shipmentId}` phù hợp khi ID đủ duy nhất và vòng đời vận đơn độc lập; vẫn có thể cung cấp danh sách vận đơn theo đơn.
+**Answer:** Usually unnecessary. `/shipments/{shipmentId}` fits when the ID is sufficiently unique and the shipment lifecycle is independent; a per-order shipment list can still be provided.
 
-**Câu 3:** Server kiểm tra quyền của `orderId` nhưng không kiểm tra `itemId` thuộc đơn đó. Rủi ro là gì?
+**Q3:** The server checks permissions on `orderId` but omits checking that `itemId` belongs to that order. What is the risk?
 
-**Trả lời:** Có thể trả dữ liệu của đơn khác khi client ghép ID cha và ID con không khớp. Cần xác minh quan hệ và quyền trên thực thể được trả về.
+**Answer:** It may return data from another order if a client pairs a mismatched parent ID and child ID. Always verify both the relationship and authorization on the returned entity.
 
-**Câu 4:** Một vận đơn có hai đường dẫn đọc và sửa. Điều gì phải được chốt trước khi công bố?
+**Q4:** A shipment has two read/update paths. What must be locked down before publishing?
 
-**Trả lời:** URI chuẩn, phạm vi các alias, quy tắc cập nhật, cache, ETag, quyền và cách xử lý khi quan hệ thay đổi.
+**Answer:** The canonical URI, scope of aliases, update rules, caching, ETags, permissions, and behavior when relationships change.
 
-**Câu 5:** Đường dẫn sâu bốn cấp có bắt buộc chuyển về URI phẳng?
+**Q5:** Must a four-level nested path always be converted to flat URIs?
 
-**Trả lời:** Không. Cần xem ID cục bộ hay toàn cục, vòng đời, khả năng chuyển cha, nhu cầu client và chi phí tương thích. Độ sâu chỉ là dấu hiệu để đặt câu hỏi.
+**Answer:** No. Evaluate whether IDs are local or global, lifecycles, re-parenting possibility, client needs, and compatibility costs. Depth is merely a prompt to ask questions.
 
-## 15. Checklist thiết kế URI và vòng đời
+## 15. URI and lifecycle design checklist
 
-- [ ] Đã xác định tài nguyên và **ID đủ duy nhất** trong phạm vi nào?
-- [ ] Con có thể **tồn tại, chuyển trạng thái hoặc được đọc** sau khi cha đóng/hủy không?
-- [ ] Con có thể chuyển sang cha khác mà vẫn giữ danh tính không?
-- [ ] Các client có thể chỉ biết **ID con** qua webhook hoặc log không?
-- [ ] URI lồng biểu đạt **phụ thuộc định danh thật**, hay chỉ sao chép cấu trúc bảng?
-- [ ] Có quy định **URI chuẩn** và vai trò của mọi endpoint liệt kê, filter hoặc alias không?
-- [ ] Server kiểm tra quyền và **quan hệ cha–con** với dữ liệu đáng tin cậy không?
-- [ ] Xóa mềm, xóa cứng, chuyển cha và lưu lịch sử có phản hồi HTTP rõ ràng không?
-- [ ] Collection có phân trang, lọc, giới hạn tải và thứ tự ổn định khi cần không?
-- [ ] `Location`, `404`, `409`, `410`, `412` được dùng phù hợp chính sách không?
-- [ ] Cache, ETag và retry/idempotency có xét tới nhiều URI của cùng tài nguyên không?
-- [ ] Có kế hoạch tương thích khi đổi URI, quan hệ, ID hoặc chính sách vòng đời không?
+- [ ] Are resources and **within what scope IDs are unique** clearly identified?
+- [ ] Can the child **exist, transition state, or be read** after the parent closes/cancels?
+- [ ] Can the child move to another parent while keeping its identity?
+- [ ] Might clients know only the **child ID** from webhooks or logs?
+- [ ] Do nested URIs express **true identity dependencies**, rather than copying table structure?
+- [ ] Are the **canonical URI** and roles of all listing, filter, or alias endpoints defined?
+- [ ] Does the server verify permissions and **parent–child relationships** using trusted data?
+- [ ] Do soft delete, hard delete, re-parenting, and history retention have clear HTTP responses?
+- [ ] Do collections have pagination, filtering, load caps, and stable ordering where needed?
+- [ ] Are `Location`, `404`, `409`, `410`, and `412` used consistently with policy?
+- [ ] Do caching, ETags, and retry/idempotency account for multiple URIs reaching the same resource?
+- [ ] Is there a compatibility plan when changing URIs, relationships, IDs, or lifecycle policies?
 
-## 16. Ghi nhớ
+## 16. Key takeaway
 
-**Độ sâu URI không phải mục tiêu tự thân.** URI lồng hợp lý khi tài nguyên con được định danh trong phạm vi cha hoặc vòng đời phụ thuộc chặt vào cha. URI độc lập hợp lý khi con có danh tính bền vững, trạng thái riêng, cần truy cập trực tiếp hoặc có thể tồn tại/chuyển cha mà vẫn là cùng thực thể. Một collection lồng có thể bổ sung cho URI chuẩn bằng cách cung cấp hướng liệt kê theo quan hệ.
+**URI depth is not an end in itself.** Nested URIs make sense when child resources are identified within a parent's scope or tightly depend on the parent's lifecycle. Independent URIs make sense when children have durable identities, their own states, direct access needs, or can survive/move across parents as the same entity. A nested collection can complement a canonical URI by offering relationship-based listing.
 
-Một hợp đồng tích hợp tốt phải làm rõ **định danh, quyền truy cập, vòng đời, cách trả lỗi, cache, retry, hiệu năng và quy tắc đổi URI**. Khi những điều đó ổn định, hai hệ thống có thể phối hợp dù mô hình dữ liệu và cách triển khai phía sau thay đổi.
+A solid integration contract must clarify **identity, access control, lifecycle, error responses, caching, retries, performance, and URI-change rules**. When those stay stable, two systems can collaborate even as underlying data models and implementations evolve.
 
-**Tài liệu tham khảo định hướng:** RFC 3986 (*Uniform Resource Identifier: Generic Syntax*); RFC 9110 (*HTTP Semantics*); RFC 9111 (*HTTP Caching*); RFC 9457 (*Problem Details for HTTP APIs*); Roy T. Fielding, *Architectural Styles and the Design of Network-based Software Architectures* (Chương 5). Ví dụ endpoint, trạng thái và chính sách trong bài phục vụ học tập, không phải những giới hạn bắt buộc của các tiêu chuẩn này.
+**Further reading:** RFC 3986 (*Uniform Resource Identifier: Generic Syntax*); RFC 9110 (*HTTP Semantics*); RFC 9111 (*HTTP Caching*); RFC 9457 (*Problem Details for HTTP APIs*); Roy T. Fielding, *Architectural Styles and the Design of Network-based Software Architectures* (Chapter 5). Example endpoints, statuses, and policies in this lesson are for educational illustration, not mandatory restrictions of those standards.

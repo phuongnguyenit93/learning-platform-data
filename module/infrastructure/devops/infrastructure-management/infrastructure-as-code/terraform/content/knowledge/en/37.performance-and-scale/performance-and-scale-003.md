@@ -1,31 +1,31 @@
-# Điều chỉnh -parallelism theo giới hạn API và đặc điểm provider
+# Tuning -parallelism based on API limits and provider characteristics
 
-Terraform thực hiện các thao tác resource theo dependency graph. Những thao tác độc lập có thể chạy đồng thời; thao tác phụ thuộc phải chờ resource upstream hoàn tất. Cờ `-parallelism` giới hạn số graph operations Terraform xử lý đồng thời trong một lần chạy. Giá trị mặc định là `10`.
+Terraform executes resource operations according to its dependency graph. Independent operations can run concurrently; dependent operations must wait for upstream resources to finish. The `-parallelism` flag limits the number of graph operations Terraform processes concurrently in a single run. Its default value is `10`.
 
-Tăng parallelism có thể rút ngắn thời gian khi có nhiều resource độc lập và provider/API còn dư năng lực. Nhưng nếu cloud API áp dụng rate limit thấp, provider có thời gian phản hồi dài hoặc nhiều pipeline cùng gọi một account, concurrency cao có thể gây throttling, retry và lỗi. Mức phù hợp cần dựa trên đặc điểm provider, giới hạn dịch vụ và số liệu của các lần chạy thực tế.
+Increasing parallelism can reduce duration when there are many independent resources and provider/API capacity remains available. However, if cloud APIs enforce low rate limits, providers have long response times, or multiple pipelines target the same account, high concurrency can trigger throttling, retries, and failures. The right setting depends on provider characteristics, service limits, and metrics from actual runs.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích Terraform thực thi resource operations theo dependency graph.
-- Mô tả ý nghĩa và giá trị mặc định của `-parallelism`.
-- Phân biệt số graph operations đồng thời với số API requests thực tế.
-- Nhận diện rate limit, throttling, retry và các dấu hiệu provider quá tải.
-- Chọn parallelism dựa trên API quota, latency, dependency depth và workload.
-- Điều chỉnh riêng plan, apply và destroy theo đặc điểm của từng giai đoạn.
-- Phân biệt `-parallelism` với state locking và CI concurrency control.
-- Đánh giá ảnh hưởng của nhiều workspace/pipeline cùng dùng một provider account.
-- Đo hiệu năng có kiểm soát và thay đổi concurrency theo từng bước.
-- Thiết kế runbook xử lý throttling và partial failure.
+- Explain how Terraform executes resource operations according to the dependency graph.
+- Describe the meaning and default value of `-parallelism`.
+- Distinguish concurrent graph operations from actual API requests.
+- Recognize rate limits, throttling, retries, and signs of provider overload.
+- Select parallelism based on API quotas, latency, dependency depth, and workload.
+- Tune plan, apply, and destroy separately according to each phase's characteristics.
+- Distinguish `-parallelism` from state locking and CI concurrency controls.
+- Evaluate the impact of multiple workspaces/pipelines sharing one provider account.
+- Measure performance in a controlled manner and adjust concurrency incrementally.
+- Design a runbook for handling throttling and partial failures.
 
-## 2. Terraform thực thi song song như thế nào?
+## 2. How Terraform executes in parallel
 
 ### 2.1. Dependency graph
 
-Terraform xây graph từ resource references, data dependencies, provider configuration và các quan hệ được khai báo bằng `depends_on`. Graph quyết định thao tác nào phải chạy trước và thao tác nào có thể chạy đồng thời.
+Terraform builds a graph from resource references, data dependencies, provider configurations, and relationships declared via `depends_on`. The graph determines which operations must run first and which can run concurrently.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -47,7 +47,7 @@ resource "aws_route_table" "app" {
 }
 ```
 
-`aws_vpc.main` phải được tạo trước subnet và route table. Sau khi VPC sẵn sàng, hai subnet và route table độc lập có thể được xử lý đồng thời nếu không có dependency khác.
+`aws_vpc.main` must be created before the subnets and route table. Once the VPC is ready, the two subnets and route table are independent and can be processed concurrently if no other dependencies exist.
 
 ```text
                     VPC
@@ -56,15 +56,15 @@ resource "aws_route_table" "app" {
           Subnet A Subnet B Route table
 ```
 
-### 2.2. Parallelism giới hạn graph operations
+### 2.2. Parallelism limits graph operations
 
-`-parallelism=n` giới hạn số graph operations Terraform xử lý đồng thời trong một graph walk. Nó không yêu cầu mọi resource phải chạy cùng lúc và không phá vỡ thứ tự dependency.
+`-parallelism=n` caps the number of graph operations Terraform processes concurrently during a graph walk. It does not force all resources to run simultaneously and never violates dependency ordering.
 
-Nếu graph có một chuỗi phụ thuộc dài, phần lớn thao tác vẫn phải chạy tuần tự dù đặt concurrency cao. Nếu graph có hàng trăm resource độc lập, concurrency có thể ảnh hưởng rõ đến thời gian chạy.
+If the graph consists of a long dependency chain, most operations still run sequentially even with high concurrency. If the graph has hundreds of independent resources, concurrency can noticeably affect runtime.
 
-### 2.3. Giá trị mặc định
+### 2.3. Default value
 
-Terraform CLI mặc định dùng parallelism bằng `10`. Có thể điều chỉnh bằng cờ `-parallelism` cho các lệnh hỗ trợ như `plan`, `apply` và `destroy`.
+Terraform CLI defaults to parallelism `10`. This can be adjusted using the `-parallelism` flag on supported commands such as `plan`, `apply`, and `destroy`.
 
 ```bash
 terraform plan -parallelism=5
@@ -72,118 +72,118 @@ terraform apply -parallelism=5
 terraform destroy -parallelism=2
 ```
 
-Giá trị phải là số nguyên dương. `1` buộc các graph operations của lần chạy được xử lý lần lượt, hữu ích khi điều tra provider/API throttling hoặc cần giảm tải có chủ đích.
+The value must be a positive integer. `1` forces graph operations in the run to execute one at a time, which is useful when investigating provider/API throttling or intentionally reducing load.
 
-### 2.4. Parallelism không phải số API requests chính xác
+### 2.4. Parallelism is not an exact API request count
 
-Một graph operation của provider có thể thực hiện nhiều API calls, polling hoặc retry trước khi hoàn tất. Vì vậy:
+A single provider graph operation may execute multiple API calls, polling loops, or retries before completing. Therefore:
 
-- `-parallelism=5` không có nghĩa cloud API chỉ nhận tối đa đúng 5 request.
-- Một thao tác dài có thể giữ slot trong khi provider chờ resource đạt trạng thái sẵn sàng.
-- Retry có thể làm số API calls lớn hơn số graph operations.
-- Provider hoặc SDK có thể có cơ chế retry/concurrency riêng.
+- `-parallelism=5` does not mean the cloud API receives at most 5 requests.
+- A long-running operation can occupy a slot while the provider waits for a resource to become ready.
+- Retries can multiply API calls beyond the number of graph operations.
+- Providers or SDKs may implement their own internal retry/concurrency mechanisms.
 
-Dùng `-parallelism` như một nút điều tiết concurrency ở tầng Terraform, không xem nó là cấu hình quota chính xác cho API.
+Use `-parallelism` as a concurrency throttle at the Terraform layer, not as an exact API quota configuration.
 
-## 3. Giới hạn API và đặc điểm provider
+## 3. API limits and provider characteristics
 
 ### 3.1. Rate limits
 
-Cloud API thường giới hạn request theo một hoặc nhiều chiều:
+Cloud APIs commonly limit requests along one or more dimensions:
 
-- Account, subscription hoặc project.
-- Region hoặc endpoint.
-- API service và loại operation.
-- Identity, tenant hoặc client.
-- Số request trong một khoảng thời gian hoặc số request đang chạy.
+- Account, subscription, or project.
+- Region or endpoint.
+- API service and operation type.
+- Identity, tenant, or client.
+- Requests per time window or concurrent in-flight requests.
 
-Giới hạn có thể khác nhau giữa read, create, update, delete và polling. Một dịch vụ có thể chịu được nhiều read requests nhưng giới hạn chặt các thao tác tạo hoặc thay đổi.
+Limits can differ across read, create, update, delete, and polling operations. A service may tolerate high read volumes while strictly throttling creation or mutation operations.
 
 ### 3.2. Provider latency
 
-Provider gọi API và chờ kết quả. Một resource operation có thể bao gồm create request, polling trạng thái, đọc metadata và kiểm tra readiness.
+Providers call APIs and wait for results. One resource operation may encompass a create request, status polling, metadata reads, and readiness checks.
 
-Đặc điểm latency ảnh hưởng hiệu quả của parallelism:
+Latency traits affect how effective parallelism is:
 
-- API phản hồi nhanh và ổn định có thể tận dụng concurrency cao hơn.
-- API có thời gian tạo resource dài có thể giữ operation slot lâu.
-- Eventual consistency có thể khiến provider phải retry hoặc chờ.
-- Network latency hoặc private endpoint congestion có thể làm concurrency cao không cải thiện throughput.
+- Fast, stable APIs can benefit from higher concurrency.
+- APIs with long resource creation times can tie up operation slots for extended periods.
+- Eventual consistency can force providers to retry or wait.
+- Network latency or private endpoint congestion can prevent higher concurrency from improving throughput.
 
-### 3.3. Provider retry và backoff
+### 3.3. Provider retries and backoff
 
-Provider/SDK có thể retry khi nhận throttling, lỗi tạm thời hoặc timeout. Chính sách retry phụ thuộc provider và phiên bản.
+Providers/SDKs may retry upon receiving throttling, transient errors, or timeouts. Retry policies depend on the provider and version.
 
-Backoff giúp giảm áp lực khi API đang quá tải. Tuy nhiên, nếu concurrency vẫn quá cao, nhiều operation có thể đồng loạt retry và làm thời gian apply kéo dài.
+Backoff relieves pressure when APIs are overloaded. However, if concurrency remains too high, many operations can retry simultaneously and stretch out apply times.
 
-Kiểm tra tài liệu provider cho các thiết lập retry, timeout hoặc request behavior có sẵn. Không giả định mọi provider dùng cùng thuật toán hoặc cùng biến cấu hình.
+Check provider documentation for available retry, timeout, or request behavior settings. Never assume all providers use the same algorithm or configuration variables.
 
-### 3.4. Các operation có chi phí khác nhau
+### 3.4. Operations have different costs
 
-| Operation | Đặc điểm có thể gặp | Cách xem xét concurrency |
+| Operation | Common characteristics | Concurrency considerations |
 |---|---|---|
-| Data source/read | Nhiều truy vấn độc lập, có thể chịu quota read riêng | Theo dõi read throttling và refresh duration |
-| Create | Có thể tạo tài nguyên và chờ provisioning | Theo dõi quota create và thời gian chờ |
-| Update | Có thể gây rollout hoặc thay đổi control plane | Giới hạn khi API hoặc workload nhạy cảm |
-| Delete | Có thể có dependency và cleanup bất đồng bộ | Dùng concurrency thận trọng nếu có quota delete |
-| Poll/wait | Nhiều request trạng thái trong thời gian dài | Xem retry, polling interval và provider behavior |
+| Data source/read | Many independent queries; may have separate read quotas | Monitor read throttling and refresh duration |
+| Create | May provision resources and wait for completion | Monitor create quotas and wait times |
+| Update | May trigger rollouts or control-plane changes | Limit when APIs or workloads are sensitive |
+| Delete | May involve dependencies and asynchronous cleanup | Use cautious concurrency if delete quotas apply |
+| Poll/wait | Many status requests over long durations | Review retries, polling intervals, and provider behavior |
 
-Không phải mọi resource cùng provider đều có cùng chi phí API. Một số resource types có thể tiêu thụ nhiều request hơn những resource khác.
+Not all resources within the same provider have equal API cost. Certain resource types consume far more requests than others.
 
-## 4. Dấu hiệu parallelism quá cao
+## 4. Signs that parallelism is too high
 
 ### 4.1. API throttling
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
 - HTTP `429 Too Many Requests`.
-- Provider errors như `Throttling`, `Rate exceeded`, `TooManyRequests` hoặc quota-specific messages.
-- HTTP `503` hoặc lỗi dịch vụ tạm thời trong lúc có nhiều operations.
-- Retry liên tục, thời gian chờ tăng hoặc resource operation timeout.
-- Plan/apply không ổn định dù cấu hình HCL không đổi.
+- Provider errors such as `Throttling`, `Rate exceeded`, `TooManyRequests`, or quota-specific messages.
+- HTTP `503` or transient service errors while many operations are running.
+- Continuous retries, increasing wait times, or resource operation timeouts.
+- Unstable plan/apply times even when HCL configuration is unchanged.
 
-Tên lỗi cụ thể tùy provider/API. Ghi nhận operation, region, resource type và thời điểm để xác định quota đang bị chạm.
+Exact error names vary by provider/API. Record the operation, region, resource type, and timestamp to pinpoint which quota is being hit.
 
-### 4.2. Throughput không tăng
+### 4.2. Throughput stops improving
 
-Nếu tăng parallelism nhưng tổng thời gian không giảm, có thể:
+If raising parallelism does not reduce total duration, possible reasons include:
 
-- Graph chủ yếu là một chuỗi phụ thuộc.
-- Provider/API đang throttling và retry.
-- Resource creation chờ control plane hoặc external process.
-- Runner/network là bottleneck.
-- Nhiều pipeline khác đang dùng cùng quota.
+- The graph is predominantly a sequential dependency chain.
+- Providers/APIs are throttling and retrying.
+- Resource creation is waiting on control planes or external processes.
+- The runner or network is the bottleneck.
+- Other pipelines are consuming the same quota.
 
-Concurrency cao hơn không đồng nghĩa throughput cao hơn.
+Higher concurrency does not automatically translate to higher throughput.
 
-### 4.3. Lỗi không chỉ xuất hiện trong Terraform
+### 4.3. Errors appear outside Terraform as well
 
-Quá nhiều requests từ Terraform có thể ảnh hưởng những client khác dùng chung account, subscription, project hoặc API quota. Theo dõi cả hệ thống xung quanh, không chỉ log của một run.
+Excessive Terraform requests can affect other clients sharing the same account, subscription, project, or API quota. Monitor surrounding systems, not just logs from a single run.
 
-### 4.4. Phân biệt throttling với lỗi cấu hình
+### 4.4. Distinguishing throttling from configuration errors
 
-Access denied, invalid parameter, quota exhaustion, resource conflict và throttling có nguyên nhân khác nhau. Giảm parallelism có thể giúp khi lỗi do rate limit, nhưng không sửa được IAM policy sai hoặc cấu hình resource không hợp lệ.
+Access denied, invalid parameters, quota exhaustion, resource conflicts, and throttling have distinct root causes. Lowering parallelism helps with rate limits, but will not fix an incorrect IAM policy or invalid resource configuration.
 
-Đọc error code và response details trước khi chọn cách xử lý.
+Read error codes and response details before choosing a remediation.
 
-## 5. Chọn parallelism theo workload
+## 5. Choosing parallelism for a workload
 
-### 5.1. Bắt đầu từ baseline
+### 5.1. Start from a baseline
 
-Giữ giá trị mặc định `10` làm baseline nếu chưa có bằng chứng cần điều chỉnh. Ghi lại:
+Keep the default `10` as a baseline unless evidence warrants adjustment. Record:
 
-- Tổng thời gian plan/apply/destroy.
-- Số resource operations và resource types.
-- Số lần throttling, retry và timeout.
-- API latency/error metrics nếu dịch vụ cung cấp.
-- Số pipeline/run khác hoạt động cùng lúc.
-- Thời gian chờ do dependency hoặc resource provisioning.
+- Total plan/apply/destroy duration.
+- Number of resource operations and resource types.
+- Throttling, retry, and timeout counts.
+- API latency/error metrics if exposed by the service.
+- Number of other concurrent pipelines/runs.
+- Wait time caused by dependencies or resource provisioning.
 
-Không chọn một con số cố định cho mọi module hoặc mọi provider.
+Do not apply one fixed number across all modules or providers.
 
-### 5.2. Khi cần giảm concurrency
+### 5.2. When to lower concurrency
 
-Thử giảm dần khi xuất hiện throttling hoặc lỗi tạm thời:
+Step concurrency down when throttling or transient errors appear:
 
 ```bash
 terraform apply -parallelism=5
@@ -191,66 +191,66 @@ terraform apply -parallelism=3
 terraform apply -parallelism=1
 ```
 
-Đây là các mức minh họa để điều tra, không phải quota hay khuyến nghị chung. Chỉ thay đổi một yếu tố mỗi lần và so sánh kết quả.
+These are illustrative values for investigation, not universal quotas or recommendations. Change only one factor at a time and compare results.
 
-### 5.3. Khi có thể tăng concurrency
+### 5.3. When concurrency can be raised
 
-Có thể thử tăng từng bước nếu:
+You can try stepping up incrementally if:
 
-- API metrics cho thấy còn headroom.
-- Không có throttling hoặc retry bất thường.
-- Graph có nhiều operations độc lập.
-- Runner có đủ CPU, memory và network capacity.
-- Các pipeline khác không làm tổng tải vượt quota.
+- API metrics show remaining headroom.
+- No unusual throttling or retries occur.
+- The graph has many independent operations.
+- The runner has sufficient CPU, memory, and network capacity.
+- Other pipelines will not push aggregate load over quotas.
 
-Ví dụ thử nghiệm `12` hoặc `15` chỉ nên thực hiện trong môi trường và khung thời gian có thể quan sát. Nếu latency/error rate tăng hoặc throughput không cải thiện, quay về mức ổn định.
+For example, testing `12` or `15` should only happen in an observable environment and time window. If latency/error rates rise or throughput fails to improve, revert to a stable level.
 
-### 5.4. Mức khác nhau cho plan, apply và destroy
+### 5.4. Different levels for plan, apply, and destroy
 
-Plan thường đọc nhiều resource/data sources để refresh và tạo proposed changes. Apply có create/update/delete operations và polling. Destroy có thể tạo nhiều delete requests hoặc cleanup operations.
+Plan typically reads many resources and data sources to refresh and compute proposed changes. Apply runs create/update/delete operations and polling. Destroy can issue bursts of delete requests or cleanup operations.
 
-Do đó, có thể chọn mức riêng:
+Thus, distinct settings may be appropriate:
 
-| Giai đoạn | Yếu tố cần xem |
+| Phase | Factors to consider |
 |---|---|
-| Plan | Read API quota, số data sources, refresh latency |
-| Apply | Create/update quota, provisioning latency, retry |
-| Destroy | Delete quota, finalizers/cleanup và dependency order |
+| Plan | Read API quotas, data source count, refresh latency |
+| Apply | Create/update quotas, provisioning latency, retries |
+| Destroy | Delete quotas, finalizers/cleanup, and dependency order |
 
-Không nhất thiết dùng cùng một giá trị cho mọi lệnh. Hãy dựa trên metrics và risk của từng giai đoạn.
+You do not have to use the same value for every command. Base choices on each phase's metrics and risk profile.
 
-## 6. Ví dụ lựa chọn concurrency
+## 6. Example concurrency selection
 
-Giả sử một root module tạo nhiều resources độc lập qua provider có API quota tương đối chặt. Baseline `10` gây throttling trong create operations.
+Suppose a root module creates many independent resources via a provider with relatively tight API quotas. The baseline of `10` triggers throttling during create operations.
 
-| Lần chạy | Parallelism | Kết quả giả định để minh họa | Diễn giải |
+| Run | Parallelism | Hypothetical illustrative result | Interpretation |
 |---|---:|---|---|
-| A | 10 | Nhiều throttling, apply kéo dài do retry | Concurrency vượt năng lực API tại thời điểm đó |
-| B | 5 | Ít throttling, thời gian ổn định hơn | Giảm tải giúp provider hoàn tất operation đều hơn |
-| C | 3 | Không throttling nhưng thời gian tăng nhẹ | Mức an toàn hơn, có thể dùng khi API bận |
-| D | 8 | Throttling quay lại | Mức cao chưa phù hợp với quota hiện tại |
+| A | 10 | Heavy throttling; apply dragged out by retries | Concurrency exceeds API capacity at that time |
+| B | 5 | Little throttling; more consistent duration | Reduced load lets provider complete operations smoothly |
+| C | 3 | No throttling, slightly longer duration | Safer level; usable when API is busy |
+| D | 8 | Throttling returns | Higher level exceeds current quota comfort |
 
-Các số liệu trong bảng là giả định để minh họa phương pháp. Trong thực tế, thu thập thời gian và API metrics từ môi trường của mình trước khi chọn cấu hình.
+The figures in this table are hypothetical to illustrate methodology. In practice, collect timings and API metrics from your own environment before selecting a configuration.
 
-### 6.1. Không chỉ so sánh tổng thời gian
+### 6.1. Do not compare total duration alone
 
-Đánh giá ít nhất:
+Evaluate at least:
 
-- Thời gian tới khi operation cuối cùng hoàn tất.
-- Tỷ lệ request thành công và throttling.
-- Số lần retry và timeout.
-- Số lần phải chạy lại do partial failure.
-- Ảnh hưởng đến các ứng dụng khác dùng chung API quota.
+- Time until the final operation finishes.
+- Request success and throttling rates.
+- Retry and timeout counts.
+- Re-runs required due to partial failures.
+- Impact on other applications sharing the same API quota.
 
-Một lần chạy nhanh hơn vài phút nhưng gây lỗi hoặc ảnh hưởng workload khác có thể là lựa chọn kém hơn.
+A run that finishes a few minutes faster while causing errors or disrupting other workloads may be the worse choice.
 
-### 6.2. Tìm critical path
+### 6.2. Find the critical path
 
-Nếu một resource phải chờ resource khác, giảm hoặc tăng parallelism có thể không thay đổi thời gian critical path. Xem dependency graph và identify những chuỗi provisioning dài.
+If one resource must wait on another, lowering or raising parallelism may not change the critical path duration. Inspect the dependency graph and identify long provisioning chains.
 
-Khi bottleneck là dependency hoặc dịch vụ provisioning, tối ưu cấu trúc module, quy trình rollout hoặc service behavior có thể có tác động lớn hơn tăng concurrency.
+When the bottleneck is a dependency or provisioning service, restructuring modules, rollout workflows, or service behavior can yield far greater impact than adjusting concurrency.
 
-## 7. Điều chỉnh parallelism trong lệnh Terraform
+## 7. Setting parallelism in Terraform commands
 
 ### 7.1. Plan
 
@@ -258,7 +258,7 @@ Khi bottleneck là dependency hoặc dịch vụ provisioning, tối ưu cấu t
 terraform plan -parallelism=5 -out=network.tfplan
 ```
 
-Giới hạn graph operations trong quá trình plan. Điều này có thể giảm số thao tác refresh/read đồng thời, nhưng không làm giảm mọi loại xử lý cục bộ của Terraform.
+Limits graph operations during plan. This can reduce concurrent refresh/read operations, though it does not reduce all local Terraform processing.
 
 ### 7.2. Apply
 
@@ -266,7 +266,7 @@ Giới hạn graph operations trong quá trình plan. Điều này có thể gi�
 terraform apply -parallelism=5 network.tfplan
 ```
 
-Khi apply saved plan, kiểm tra CLI version và syntax đang dùng. Giữ artifact plan được bảo vệ vì nó có thể chứa dữ liệu nhạy cảm.
+When applying a saved plan, verify the CLI version and syntax in use. Keep plan artifacts protected because they may contain sensitive data.
 
 ### 7.3. Destroy
 
@@ -274,11 +274,11 @@ Khi apply saved plan, kiểm tra CLI version và syntax đang dùng. Giữ artif
 terraform destroy -parallelism=2
 ```
 
-Destroy concurrency thấp có thể phù hợp khi provider có delete quota chặt hoặc cleanup phụ thuộc controller. Parallelism không thay thế dependency graph; Terraform vẫn phải tuân thủ thứ tự hủy.
+Low destroy concurrency can fit providers with strict delete quotas or controller-driven cleanup. Parallelism never overrides the dependency graph; Terraform still honors teardown order.
 
-### 7.4. Chọn giá trị nhất quán trong CI
+### 7.4. Using consistent values in CI
 
-CI có thể truyền flag rõ ràng trong command của job. Ghi lại giá trị được dùng để reviewer có thể so sánh run-to-run.
+CI can pass explicit flags in job commands. Log the value used so reviewers can compare runs consistently.
 
 ```yaml
 steps:
@@ -288,241 +288,241 @@ steps:
     run: terraform apply -parallelism=5 tfplan
 ```
 
-Đây là ví dụ YAML tổng quát; cú pháp thực tế phụ thuộc CI platform và cách quản lý approval/artifacts của tổ chức.
+This is a generic YAML example; exact syntax depends on your CI platform and organizational approval/artifact practices.
 
-### 7.5. Tránh cấu hình ẩn khó truy vết
+### 7.5. Avoid hidden, hard-to-trace settings
 
-Không để nhiều lớp wrapper tự thêm `-parallelism` mà người vận hành không biết. Nếu dùng `TF_CLI_ARGS` hoặc `TF_CLI_ARGS_<subcommand>`, ghi rõ trong CI configuration và kiểm tra thứ tự arguments.
+Do not let wrapper layers silently inject `-parallelism` without operators knowing. If using `TF_CLI_ARGS` or `TF_CLI_ARGS_<subcommand>`, document them clearly in CI configuration and check argument precedence.
 
-Giá trị concurrency nên hiển thị trong log job hoặc run metadata mà không làm lộ credentials.
+The concurrency value should appear in job logs or run metadata without exposing credentials.
 
-## 8. Phân biệt parallelism, state locking và CI concurrency
+## 8. Distinguishing parallelism, state locking, and CI concurrency
 
-Ba cơ chế này kiểm soát các phạm vi khác nhau:
+These three mechanisms control different scopes:
 
-| Cơ chế | Phạm vi | Mục đích |
+| Mechanism | Scope | Purpose |
 |---|---|---|
-| `-parallelism` | Một graph walk trong một Terraform command | Giới hạn operations đồng thời trong run |
-| State locking | Một state/backend lock | Ngăn nhiều thao tác ghi cùng state đồng thời |
-| CI concurrency control | Các jobs/runs theo nhóm do pipeline định nghĩa | Hạn chế nhiều run cùng lúc dùng chung account/API hoặc workspace |
+| `-parallelism` | One graph walk in a single Terraform command | Cap concurrent operations within a run |
+| State locking | One state/backend lock | Prevent multiple concurrent writes to the same state |
+| CI concurrency control | Pipeline-defined groups of jobs/runs | Restrict multiple runs simultaneously hitting the same account/API or workspace |
 
-### 8.1. State lock không điều tiết API quota toàn account
+### 8.1. State locks do not throttle account-wide API quotas
 
-State lock giúp tránh concurrent writes vào cùng state. Hai Terraform runs dùng hai state khác nhau vẫn có thể gọi cùng cloud API đồng thời.
+State locks prevent concurrent writes to the same state. Two Terraform runs using separate states can still hit the same cloud API simultaneously.
 
-Do đó, state locking không bảo đảm tổng request rate của organization hoặc account nằm trong quota.
+Consequently, state locking does not guarantee an organization's or account's aggregate request rate stays within quota.
 
-### 8.2. Parallelism không khóa các Terraform runs khác
+### 8.2. Parallelism does not lock other Terraform runs
 
-`-parallelism=3` trong một run không ngăn một pipeline khác chạy song song với concurrency `10`. Nếu cả hai dùng chung provider account, tổng tải vẫn có thể cao.
+`-parallelism=3` in one run does not stop another pipeline from running concurrently with concurrency `10`. If both share a provider account, aggregate load can still be high.
 
-### 8.3. Dùng CI concurrency groups khi cần
+### 8.3. Use CI concurrency groups when needed
 
-Pipeline có thể serialize các jobs theo account, region, service hoặc workspace khi các runs cùng cạnh tranh một API quota hoặc shared resource.
+Pipelines can serialize jobs by account, region, service, or workspace when runs compete for the same API quota or shared resources.
 
-Không serialize toàn bộ hệ thống nếu chỉ một service có quota chặt. Chọn group theo phạm vi quota thực tế và vẫn giữ state locking.
+Do not serialize the entire organization if only one service has tight quotas. Scope groups to actual quota boundaries while keeping state locking enabled.
 
-## 9. Tác động của provider và resource design
+## 9. Impact of provider and resource design
 
-### 9.1. Chọn provider version ổn định
+### 9.1. Choose stable provider versions
 
-Provider version có thể thay đổi cách gọi API, retry behavior, waiters hoặc resource implementation. Pin version trong `required_providers` và commit `.terraform.lock.hcl` để giảm biến động giữa môi trường.
+Provider versions can alter API call patterns, retry behavior, waiters, or resource implementations. Pin versions in `required_providers` and commit `.terraform.lock.hcl` to reduce variance across environments.
 
-Khi nâng provider, xem release notes và theo dõi lại latency/throttling. Không mặc định phiên bản mới luôn tạo ít API calls hơn.
+When upgrading providers, read release notes and re-monitor latency/throttling. Do not assume newer versions always make fewer API calls.
 
-### 9.2. Hạn chế refresh không cần thiết một cách có kiểm soát
+### 9.2. Curb unnecessary refreshes thoughtfully
 
-Plan có thể cần đọc nhiều resource để refresh state. Với root module rất lớn, thời gian refresh có thể đáng kể.
+Plans may read many resources to refresh state. For very large root modules, refresh time can be considerable.
 
-Không dùng `-refresh=false` chỉ để làm plan nhanh hơn nếu mục tiêu là đánh giá chính xác trạng thái hiện tại. Tùy chọn này bỏ qua refresh và có thể khiến plan dựa trên dữ liệu state cũ.
+Do not use `-refresh=false` just to speed up plans when the goal is accurately evaluating current state. That option skips refresh and risks basing plans on stale state data.
 
-Thay vào đó, xem xét số data sources, module boundaries, provider behavior và cách chia root modules theo ownership/lifecycle.
+Instead, review data source counts, module boundaries, provider behavior, and how root modules are split by ownership/lifecycle.
 
-### 9.3. Tránh tạo graph quá lớn không cần thiết
+### 9.3. Avoid unnecessarily huge graphs
 
-Một root module quản lý nhiều hệ thống không liên quan có thể tạo plan lớn, state rộng và nhiều API operations cùng lúc.
+A single root module managing multiple unrelated systems can generate huge plans, bloated state, and many simultaneous API operations.
 
-Cân nhắc tách root modules khi các nhóm resource có lifecycle, owner, permissions hoặc nhịp thay đổi độc lập. Tách state làm rõ blast radius nhưng cũng tạo contract và orchestration giữa states; không chia chỉ để tăng parallelism.
+Consider splitting root modules when resource groups have independent lifecycles, owners, permissions, or change cadences. Splitting state clarifies blast radius but introduces cross-state contracts and orchestration; do not split solely to increase parallelism.
 
-### 9.4. Giảm các thao tác không cần thiết
+### 9.4. Reduce unnecessary operations
 
-Review plan để nhận diện:
+Review plans to spot:
 
-- Resource bị replace do argument không ổn định.
-- Data source đọc lặp cùng dữ liệu.
-- Resource bị tạo/xóa lại vì key `for_each` thay đổi.
-- Provider refresh trên phạm vi lớn không cần thiết.
-- Module hoặc resource không có thay đổi nhưng bị tác động bởi cấu trúc dependency.
+- Resources replaced due to unstable arguments.
+- Data sources repeatedly reading identical data.
+- Resources recreated because `for_each` keys shifted.
+- Overly broad provider refreshes.
+- Modules or resources with no changes affected by dependency structure.
 
-Giảm churn thường có ích hơn tăng số operations đồng thời.
+Reducing churn usually helps more than raising concurrent operations.
 
-## 10. Quản lý throttling và retry
+## 10. Managing throttling and retries
 
-### 10.1. Khi gặp throttling
+### 10.1. When encountering throttling
 
-Quy trình xử lý:
+Response steps:
 
-1. Lưu run ID, command, provider version và parallelism đang dùng.
-2. Ghi nhận resource type, API operation, region và error code.
-3. Kiểm tra API metrics/quota và các pipeline khác cùng thời điểm.
-4. Giảm parallelism ở lần chạy kế tiếp nếu evidence cho thấy rate limit.
-5. Kiểm tra provider retry/backoff settings theo tài liệu phiên bản.
-6. Chạy plan để xác định trạng thái sau partial apply.
-7. Chỉ tiếp tục apply sau khi hiểu rõ resource nào đã được tạo/thay đổi.
+1. Save the run ID, command, provider version, and parallelism setting used.
+2. Record the resource type, API operation, region, and error code.
+3. Check API metrics/quotas and other pipelines running at the same time.
+4. Lower parallelism on the next run if evidence points to rate limiting.
+5. Check provider retry/backoff settings per version documentation.
+6. Run plan to determine state after any partial apply.
+7. Resume apply only after understanding which resources were created or changed.
 
-Không chạy lại apply liên tục với cùng concurrency khi API đang throttling.
+Do not repeatedly re-run apply at the same concurrency while the API is actively throttling.
 
 ### 10.2. Partial failure
 
-Terraform apply có thể đã hoàn tất một số resource operations trước khi một operation khác thất bại. State có thể đã được cập nhật từng phần theo kết quả provider.
+Terraform apply may complete some resource operations before another fails. State may have been partially updated per provider results.
 
-Sau failure:
+After a failure:
 
-- Đọc error và state hiện tại.
-- Chạy plan mới để xác định drift hoặc operations còn lại.
-- Kiểm tra remote resources trực tiếp nếu cần.
-- Không xóa state entries để che lỗi.
-- Không dùng targeted apply/destroy như giải pháp mặc định.
+- Read the error and inspect current state.
+- Run a fresh plan to identify drift or remaining operations.
+- Inspect remote resources directly if needed.
+- Do not delete state entries to hide failures.
+- Do not use targeted apply/destroy as a default workaround.
 
-### 10.3. Retry không thay thế giảm tải
+### 10.3. Retries do not replace load reduction
 
-Retry giúp vượt qua lỗi tạm thời, nhưng không tạo thêm API quota. Nếu request rate liên tục vượt giới hạn, tăng retry count có thể kéo dài run và làm dịch vụ chịu thêm tải.
+Retries help overcome transient errors, but they do not create additional API quota. If request rates continuously exceed limits, raising retry counts can prolong runs and add load to the service.
 
-Điều chỉnh concurrency, retry và pipeline schedule như các biện pháp phối hợp.
+Tune concurrency, retries, and pipeline scheduling together.
 
-### 10.4. Phân biệt rate limit với quota exhaustion
+### 10.4. Distinguishing rate limits from quota exhaustion
 
-Rate limit thường là giới hạn tốc độ request trong một khoảng thời gian. Quota exhaustion có thể là giới hạn tổng tài nguyên hoặc số lượng object, ví dụ đạt giới hạn số load balancers hoặc IP addresses.
+Rate limits typically cap request frequency over a time window. Quota exhaustion refers to total resource or object limits, such as hitting the maximum number of load balancers or IP addresses.
 
-Giảm parallelism có thể giúp rate limit nhưng không giải quyết quota tổng đã cạn. Với quota exhaustion, cần giải phóng tài nguyên hoặc yêu cầu tăng quota theo quy trình cloud provider.
+Lowering parallelism helps rate limits, not exhausted total quotas. For quota exhaustion, free unused resources or request a quota increase through your cloud provider's process.
 
-## 11. Tối ưu theo từng giai đoạn
+## 11. Optimizing by phase
 
 ### 11.1. Plan
 
-Plan có thể đọc nhiều resource và data sources. Theo dõi read API quotas, refresh latency và số lượng data sources. Nếu chỉ đọc bị throttling, kiểm tra provider read behavior và các jobs khác dùng cùng API.
+Plans can read many resources and data sources. Watch read API quotas, refresh latency, and data source counts. If only reads are throttled, check provider read behavior and other jobs calling the same API.
 
 ### 11.2. Apply
 
-Apply thường tạo/update resource và chờ provisioning. Xem API quotas cho write operations, resource dependencies, rollout behavior và thời gian waiter.
+Applies typically create/update resources and wait for provisioning. Inspect write API quotas, resource dependencies, rollout behavior, and waiter times.
 
-Không tăng concurrency nếu API write đang bị giới hạn hoặc nhiều resource cần một shared control plane.
+Do not raise concurrency if write APIs are constrained or if many resources share a single control plane.
 
 ### 11.3. Destroy
 
-Destroy có thể kích hoạt cleanup bất đồng bộ, detach, deletion protection hoặc controller operations. Giá trị thấp hơn có thể giúp ổn định nhưng vẫn phải bảo toàn dependency order.
+Destroy can trigger asynchronous cleanup, detaches, deletion protection, or controller operations. Lower values can aid stability while still preserving dependency order.
 
-Với resource quan trọng, review destroy plan và xác minh external cleanup; parallelism không bảo đảm teardown an toàn.
+For critical resources, review destroy plans and verify external cleanup; parallelism does not guarantee safe teardown.
 
-### 11.4. Một profile cho từng workflow
+### 11.4. One profile per workflow
 
-Có thể quản lý profile vận hành như sau:
+Operational profiles can be managed as follows:
 
-| Workflow | Profile ví dụ | Khi áp dụng |
+| Workflow | Example profile | When to apply |
 |---|---|---|
-| Plan thông thường | 10 | Baseline, API read ổn định |
-| Apply provider quota chặt | 3-5 | Có throttling ở write operations |
-| Destroy dịch vụ nhiều dependency | 1-3 | Cleanup cần thận trọng và API quota thấp |
+| Routine plan | 10 | Baseline, stable read APIs |
+| Apply on tight-quota provider | 3-5 | Throttling occurs on write operations |
+| Destroy on dependency-heavy service | 1-3 | Careful cleanup and low delete API quotas |
 
-Đây là ví dụ về cách phân loại, không phải giá trị chuẩn cho mọi hệ thống. Profile phải được xác minh bằng số liệu của provider/account cụ thể.
+These illustrate categorization, not universal defaults. Profiles must be validated against metrics for your specific provider and account.
 
-## 12. Đo lường và thử nghiệm có kiểm soát
+## 12. Controlled measurement and testing
 
-### 12.1. Xác định baseline
+### 12.1. Establish a baseline
 
-Chọn một workload đại diện và ghi nhận:
+Select a representative workload and record:
 
-- Số resource tạo/update/delete.
-- Dependency depth và số nhánh độc lập.
-- Thời gian plan và apply.
-- API request count, latency, error rate nếu có metrics.
-- Throttling/retry/timeouts.
-- Số Terraform runs khác hoạt động đồng thời.
+- Number of resources created/updated/deleted.
+- Dependency depth and count of independent branches.
+- Plan and apply durations.
+- API request counts, latency, and error rates if metrics are available.
+- Throttling/retries/timeouts.
+- Number of concurrent Terraform runs.
 
-### 12.2. Thay đổi một biến mỗi lần
+### 12.2. Change one variable at a time
 
-Giữ nguyên code, provider version, workspace và thời điểm tương đối nếu có thể. Thử một mức parallelism, quan sát kết quả rồi mới đổi tiếp.
+Keep code, provider version, workspace, and relative timing consistent where possible. Test one parallelism level, observe results, then adjust.
 
-Không đồng thời nâng provider, đổi module structure và tăng concurrency vì sẽ khó xác định yếu tố tạo ra khác biệt.
+Do not simultaneously upgrade providers, refactor module structure, and change concurrency, or it becomes impossible to isolate what caused the difference.
 
-### 12.3. Đánh giá ổn định qua nhiều lần chạy
+### 12.3. Evaluate stability across multiple runs
 
-Một run không đủ để kết luận nếu API load thay đổi theo giờ hoặc tenant. So sánh nhiều lần chạy tương đương và xem cả median/duration range cùng error rate.
+A single run is not conclusive if API load varies by hour or tenant. Compare multiple equivalent runs and check both median/duration range and error rates.
 
-### 12.4. Đặt ngưỡng dừng
+### 12.4. Set stop criteria
 
-Trước thử nghiệm, định nghĩa điều kiện dừng như:
+Before testing, define abort conditions such as:
 
-- Throttling vượt ngưỡng nội bộ.
-- Provider timeout tăng rõ.
-- API error rate ảnh hưởng hệ thống khác.
-- Run thất bại lặp lại hoặc partial apply.
-- Thời gian không cải thiện dù concurrency tăng.
+- Throttling exceeds internal thresholds.
+- Provider timeouts rise noticeably.
+- API error rates affect other systems.
+- Runs fail repeatedly or result in partial applies.
+- Duration fails to improve despite higher concurrency.
 
-Nếu chạm điều kiện dừng, quay về profile ổn định và điều tra quota/provider behavior.
+If stop criteria trigger, revert to the stable profile and investigate quotas/provider behavior.
 
-## 13. Ví dụ runbook chọn parallelism
+## 13. Example runbook for selecting parallelism
 
 ```text
-1. Xác nhận workspace, provider account và provider version.
-2. Đọc plan để xác định số resource operations và dependency graph.
-3. Chạy baseline với parallelism mặc định 10.
-4. Thu thập duration, throttling, retry và API metrics.
-5. Nếu throttling: giảm xuống 5, sau đó 3 hoặc 1 nếu cần.
-6. Nếu không throttling và graph có nhiều nhánh độc lập: thử tăng từng bước.
-7. So sánh throughput, stability và ảnh hưởng tới client khác.
-8. Lưu profile đã chọn trong CI configuration/runbook.
-9. Đánh giá lại khi provider version, resource mix hoặc quota thay đổi.
+1. Confirm workspace, provider account, and provider version.
+2. Read the plan to determine resource operation counts and dependency graph.
+3. Run baseline with default parallelism of 10.
+4. Collect duration, throttling, retry, and API metrics.
+5. If throttling occurs: step down to 5, then 3 or 1 if needed.
+6. If no throttling occurs and the graph has many independent branches: try stepping up incrementally.
+7. Compare throughput, stability, and impact on other clients.
+8. Record the chosen profile in CI configuration/runbook.
+9. Re-evaluate when provider versions, resource mix, or quotas change.
 ```
 
-Runbook này là quy trình ra quyết định. Không chạy thử nghiệm concurrency trên production nếu chưa có cửa sổ thay đổi, quan sát và rollback phù hợp.
+This runbook is a decision-making process. Do not run concurrency experiments in production without an appropriate change window, monitoring, and rollback plan.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tăng parallelism để chữa mọi run chậm | Có thể tăng throttling và retry | Xác định bottleneck trước |
-| Nghĩ `-parallelism=10` là 10 API calls | Ước lượng sai tải provider | Hiểu đây là graph operations đồng thời |
-| Dùng một giá trị cho mọi provider | Không phù hợp quota/latency khác nhau | Đo theo provider, account và workload |
-| Bỏ qua các pipeline khác | Tổng API load vượt quota | Dùng CI concurrency control theo quota scope |
-| Nhầm state lock với API rate limit | State lock không điều tiết các state khác | Kết hợp state locking và run scheduling |
-| Tăng retry mà không giảm concurrency | Kéo dài run và tạo thêm request | Điều chỉnh concurrency/backoff cùng nhau |
-| Dùng `-refresh=false` để che read throttling | Plan có thể dựa trên state cũ | Tối ưu refresh/data sources có kiểm soát |
-| Bỏ qua partial apply | Lần chạy sau có thể tạo thay đổi bất ngờ | Đọc state và tạo plan mới sau failure |
-| Chia root module chỉ để tăng tốc | Tăng cross-state dependency và vận hành | Tách theo ownership/lifecycle thực |
-| Không ghi lại parallelism trong CI | Khó tái hiện và so sánh runs | Hiển thị flag trong job configuration |
+| Raising parallelism to fix every slow run | Can increase throttling and retries | Identify the bottleneck first |
+| Thinking `-parallelism=10` means 10 API calls | Misestimates provider load | Understand it caps concurrent graph operations |
+| Using one setting for every provider | Mismatches varying quotas/latencies | Measure per provider, account, and workload |
+| Ignoring other pipelines | Aggregate API load exceeds quota | Use CI concurrency controls scoped to quotas |
+| Confusing state locks with API rate limits | State locks do not throttle other states | Combine state locking with run scheduling |
+| Raising retries without lowering concurrency | Stretches runs and generates more requests | Tune concurrency and backoff together |
+| Using `-refresh=false` to hide read throttling | Plans may rely on stale state | Optimize refreshes/data sources thoughtfully |
+| Ignoring partial applies | Subsequent runs can make unexpected changes | Read state and generate a fresh plan after failure |
+| Splitting root modules just for speed | Multiplies cross-state dependencies and operations | Split by real ownership/lifecycle |
+| Not recording parallelism in CI | Hard to reproduce and compare runs | Make flags explicit in job configuration |
 
-## 15. Checklist review
+## 15. Review checklist
 
-- [ ] Đã xác định provider, account/project, region và API quota liên quan.
-- [ ] Đã hiểu parallelism giới hạn graph operations, không phải API request count.
-- [ ] Đã xem dependency graph và critical path.
-- [ ] Đã ghi baseline duration, throttling, retry và timeout.
-- [ ] Plan, apply và destroy được đánh giá riêng khi workload khác nhau.
-- [ ] Parallelism chỉ thay đổi theo từng bước có quan sát.
-- [ ] Provider retry/timeout settings được kiểm tra theo tài liệu phiên bản.
-- [ ] Các Terraform runs khác dùng chung quota được xem xét.
-- [ ] State locking vẫn được bật cho backend hỗ trợ.
-- [ ] CI concurrency control có scope phù hợp với API quota.
-- [ ] Không dùng `-refresh=false` để che lỗi hoặc làm sai plan.
-- [ ] Partial apply được kiểm tra bằng state và plan mới.
-- [ ] Giá trị parallelism được ghi lại trong CI/runbook.
-- [ ] Có ngưỡng dừng và cách quay về profile ổn định.
-- [ ] Provider upgrades và resource mix changes kích hoạt đánh giá lại.
+- [ ] Identified relevant provider, account/project, region, and API quotas.
+- [ ] Understood that parallelism caps graph operations, not API request counts.
+- [ ] Reviewed the dependency graph and critical path.
+- [ ] Recorded baseline duration, throttling, retries, and timeouts.
+- [ ] Evaluated plan, apply, and destroy separately when workloads differ.
+- [ ] Adjusted parallelism only in observed increments.
+- [ ] Checked provider retry/timeout settings in version-specific docs.
+- [ ] Accounted for other Terraform runs sharing the same quota.
+- [ ] Kept state locking enabled for supported backends.
+- [ ] Scoped CI concurrency controls appropriately to API quotas.
+- [ ] Avoided using `-refresh=false` to mask errors or skew plans.
+- [ ] Verified partial applies using state and a fresh plan.
+- [ ] Documented parallelism values in CI/runbooks.
+- [ ] Defined stop criteria and rollback path to a stable profile.
+- [ ] Triggered re-evaluation on provider upgrades and resource mix changes.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-assessment questions
 
-1. Terraform `-parallelism` giới hạn điều gì?
-2. Giá trị parallelism mặc định là bao nhiêu?
-3. Vì sao số graph operations không bằng số API requests?
-4. Dependency graph ảnh hưởng concurrency ra sao?
-5. Những dấu hiệu nào cho thấy provider/API đang throttling?
-6. Vì sao tăng parallelism có thể làm apply chậm hơn?
-7. Plan, apply và destroy có thể cần mức concurrency khác nhau vì sao?
-8. State locking khác `-parallelism` và CI concurrency control như thế nào?
-9. Vì sao nhiều Terraform runs trên các state khác nhau vẫn có thể vượt API quota?
-10. Khi apply thất bại một phần, cần kiểm tra gì trước khi chạy lại?
-11. Vì sao `-refresh=false` không phải giải pháp chung cho read throttling?
-12. Cần đo những chỉ số nào trước khi chọn profile parallelism?
+1. What does Terraform `-parallelism` limit?
+2. What is the default parallelism value?
+3. Why does the number of graph operations not equal the number of API requests?
+4. How does the dependency graph influence concurrency?
+5. What signs indicate a provider/API is throttling?
+6. Why can increasing parallelism make apply slower?
+7. Why might plan, apply, and destroy need different concurrency levels?
+8. How does state locking differ from `-parallelism` and CI concurrency controls?
+9. Why can multiple Terraform runs across different states still exceed API quotas?
+10. After a partial apply failure, what must be checked before re-running?
+11. Why is `-refresh=false` not a general solution for read throttling?
+12. Which metrics should be measured before selecting a parallelism profile?
 
-Người học sẵn sàng điều chỉnh Terraform parallelism khi có thể đọc dependency graph, hiểu quota và retry behavior của provider, đo throughput cùng lỗi API và chọn concurrency cho từng workflow mà vẫn giữ state locking, CI orchestration và plan review.
+Learners are ready to tune Terraform parallelism when they can read dependency graphs, understand provider quotas and retry behavior, measure throughput alongside API errors, and select per-workflow concurrency while preserving state locking, CI orchestration, and plan review.

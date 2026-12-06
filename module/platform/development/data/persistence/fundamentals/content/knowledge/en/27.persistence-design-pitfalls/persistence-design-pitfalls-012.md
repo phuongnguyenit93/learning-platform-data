@@ -1,103 +1,103 @@
-# Lựa chọn kho dữ liệu theo trào lưu thay vì yêu cầu truy cập
+# Choosing a Data Store Based on Trends Instead of Access Patterns
 
-Một nhóm phát triển Java có thể nghe rằng **NoSQL dễ mở rộng**, **document database linh hoạt**, **vector database là tương lai AI**, hoặc **search engine trả kết quả cực nhanh**. Những nhận định này có thể đúng trong một số điều kiện, nhưng sẽ trở thành sai lầm thiết kế nếu được dùng thay cho câu hỏi quan trọng hơn: **ứng dụng thực sự đọc và ghi dữ liệu theo mẫu nào, với những bất biến nào, ở mức tải và rủi ro nào?**
+A Java development team might hear that **NoSQL scales easily**, **document databases are flexible**, **vector databases are the future of AI**, or **search engines return results blazingly fast**. Those claims can hold under specific conditions, yet turn into a design pitfall when used instead of the more important question: **how does the application actually read and write data, with which invariants, at what load and risk?**
 
-Ví dụ, dịch vụ đặt hàng cần đồng thời tạo đơn, ghi các dòng hàng, giảm tồn kho và tránh ghi trùng. Chọn một kho chỉ vì có nhãn “cloud-native” hay “schema-less” có thể khiến nhóm phải tự giải quyết những vấn đề về transaction, join, uniqueness và consistency mà một RDBMS quen thuộc đã hỗ trợ tốt. Ngược lại, bắt cơ sở dữ liệu giao dịch xử lý truy vấn văn bản phức tạp hoặc phân tích trên hàng trăm tỷ sự kiện cũng có thể đẩy một công cụ vào phạm vi không phù hợp.
+For instance, an ordering service needs to atomically create an order, insert order lines, decrement inventory, and block duplicate writes. Picking a store merely because it is labeled "cloud-native" or "schema-less" can force the team to hand-roll solutions for transactions, joins, uniqueness, and consistency that a familiar RDBMS already handles well. Conversely, forcing a transactional database to run complex full-text queries or scan hundreds of billions of analytical events also pushes a tool outside its sweet spot.
 
-Bài thuộc chương **Lỗi thiết kế** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Trong bối cảnh Java persistence, mục tiêu là ra quyết định từ **mô hình dữ liệu, truy vấn, chỉ mục, giao dịch, cô lập, đồng thời, durability, bảo mật, sao lưu, tiến hóa schema và hiệu năng** thay vì từ xu hướng công nghệ hoặc kinh nghiệm rời rạc. Ví dụ dùng PostgreSQL và Java JDBC/Spring Data ở mức khái niệm. Các tính năng, giới hạn và chi phí của từng sản phẩm thay đổi theo phiên bản và dịch vụ triển khai; cần đánh giá thực nghiệm theo điều kiện cụ thể.
+This lesson belongs to the **Design Pitfalls** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. In Java persistence, the goal is making decisions grounded in **data models, queries, indexes, transactions, isolation, concurrency, durability, security, backups, schema evolution, and performance** rather than technology hype or anecdotal habits. Examples use PostgreSQL and Java JDBC/Spring Data conceptually. Exact features, limits, and costs vary by product version and managed offering; verify empirically under concrete conditions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện lỗi **technology-first design**: chọn loại kho trước khi biết access patterns.
-2. Thu thập workload từ những thao tác đọc/ghi có thể đo, không chỉ từ các danh từ như “big data”.
-3. Phân biệt **OLTP, cache, search, analytics, time-series, graph, document và vector retrieval** theo mục tiêu truy cập.
-4. Đánh giá **atomicity, consistency, durability, availability, latency, throughput, growth, security và recoverability** trước khi chọn.
-5. So sánh ưu và nhược của **RDBMS, document store, key-value, wide-column, graph, search index, analytical warehouse và vector index** mà không mặc định công nghệ nào “tốt nhất”.
-6. Dùng ví dụ SQL, index, truy vấn và ranh giới transaction để chứng minh một lựa chọn phù hợp.
-7. Thiết kế thử nghiệm **proof of concept/benchmark** có tiêu chí chấp nhận, dữ liệu và tải đại diện.
-8. Nhận biết chi phí **polyglot persistence**, đồng bộ hóa, dual writes, CDC/outbox, vận hành và migration.
-9. Viết **decision record** giúp nhóm giải thích, đánh giá lại và thay thế lựa chọn khi workload thực tế thay đổi.
+1. Recognize **technology-first design**: picking a store category before understanding access patterns.
+2. Capture workloads through measurable read/write operations rather than buzzwords like "big data".
+3. Distinguish **OLTP, cache, search, analytics, time-series, graph, document, and vector retrieval** by access goals.
+4. Evaluate **atomicity, consistency, durability, availability, latency, throughput, growth, security, and recoverability** before choosing.
+5. Compare strengths and weaknesses of **RDBMS, document stores, key-value, wide-column, graph, search indexes, analytical warehouses, and vector indexes** without declaring any single technology "best".
+6. Use SQL, indexes, queries, and transaction boundaries to substantiate a fit.
+7. Design **proof-of-concept/benchmark** tests with acceptance criteria, representative data, and realistic load.
+8. Account for costs of **polyglot persistence**, synchronization, dual writes, CDC/outbox, operations, and migrations.
+9. Write a **decision record** helping the team explain, re-evaluate, and swap choices if real workloads change.
 
-## 2. Sai lầm bắt đầu từ câu hỏi không đúng
+## 2. Mistakes Begin With the Wrong Question
 
-Các cuộc thảo luận thường bắt đầu như sau:
+Discussions often start like this:
 
-> “Ứng dụng mới nên dùng NoSQL vì nhanh hơn SQL.”
+> "The new app should use NoSQL because it's faster than SQL."
 
-> “Dữ liệu dạng JSON nên bỏ relational database.”
+> "Data is JSON-shaped, so ditch relational databases."
 
-> “Sắp có AI nên phải lưu tất cả vào vector database.”
+> "AI is coming, so put everything in a vector database."
 
-> “Hệ thống cần scale nên mọi dữ liệu phải chia shard từ ngày đầu.”
+> "We need scale, so shard everything from day one."
 
-Những câu khẳng định này thiếu thông tin về **đơn vị dữ liệu**, **query**, **transaction**, **dữ liệu quan trọng**, **phân bố tải**, **tăng trưởng**, **mức độ chấp nhận mất dữ liệu** và **khả năng vận hành của nhóm**.
+These statements omit **data units**, **queries**, **transactions**, **critical invariants**, **load distribution**, **growth**, **acceptable data loss**, and **team operational capacity**.
 
-Một thứ được gọi là “NoSQL” không có tập đặc điểm thống nhất: key-value, document, wide-column và graph có mô hình truy cập, consistency, indexing và transaction khác nhau. Ngược lại, PostgreSQL không chỉ làm SELECT theo khóa chính; nó còn hỗ trợ index phức hợp, JSONB, full-text search, partitioning và nhiều kiểu dữ liệu. Việc so sánh chỉ bằng hai nhãn **SQL/NoSQL** là không đủ.
+Anything called "NoSQL" lacks a single shared feature set: key-value, document, wide-column, and graph stores have vastly different access models, consistency, indexing, and transactions. Conversely, PostgreSQL does far more than primary-key `SELECT`s; it supports composite indexes, `JSONB`, full-text search, partitioning, and rich data types. Comparing technologies with just two labels—**SQL vs. NoSQL**—is inadequate.
 
-### 2.1. Đổi từ câu hỏi công nghệ sang câu hỏi nghiệp vụ
+### 2.1. Shifting From Technology Questions to Business Questions
 
-| Câu hỏi hấp dẫn nhưng mơ hồ | Câu hỏi có thể kiểm chứng |
+| Catchy but Vague Question | Testable Question |
 |---|---|
-| “NoSQL có scale tốt hơn không?” | “Dự kiến bao nhiêu thao tác/giây, kích thước bản ghi, số partition nóng và tốc độ tăng trưởng?” |
-| “Document DB linh hoạt hơn chứ?” | “Các aggregate thường được đọc/ghi nguyên khối hay cần join/query nhiều quan hệ?” |
-| “Redis nhanh hơn DB phải không?” | “Đang tối ưu đường đọc nào? Khi cache miss/failover, nguồn dữ liệu có thẩm quyền là gì?” |
-| “Search engine có thể thay SQL không?” | “Cần ranking full-text hay transaction/unique constraint/update tức thời?” |
-| “Graph DB là lựa chọn cho mọi quan hệ?” | “Truy vấn có thực sự là traversal biến thiên nhiều bước trên đồ thị lớn?” |
-| “Vector index thay được mọi search?” | “Đang cần độ giống ngữ nghĩa, hay filter chính xác, phân quyền, kết quả mới nhất?” |
-| “Phải shard trước khi launch?” | “Một instance có partition/index/scale-up hợp lý đã đạt SLO chưa?” |
+| "Does NoSQL scale better?" | "What peak ops/sec, record size, hot-partition count, and growth rate are expected?" |
+| "Isn't a document DB more flexible?" | "Are aggregates normally read/written whole, or do queries join/filter across many relations?" |
+| "Isn't Redis faster than a DB?" | "Which read path is being accelerated? On cache miss/failover, what is the authoritative source?" |
+| "Can a search engine replace SQL?" | "Do we need full-text relevance ranking, or transactions/unique constraints/immediate updates?" |
+| "Should every relationship use a graph DB?" | "Are queries truly variable-depth multi-hop traversals over large graphs?" |
+| "Do vector indexes replace all search?" | "Do we need semantic similarity, or exact filters, permissions, and freshest state?" |
+| "Must we shard before launch?" | "Does a well-indexed/partitioned/scaled single instance already meet SLOs?" |
 
-**Nguyên tắc:** công nghệ là một giả thuyết để kiểm chứng, không phải tiền đề bất biến.
+**Principle:** technology is a hypothesis to test, not an immutable premise.
 
-## 3. “Yêu cầu truy cập” bao gồm những gì?
+## 3. What Do "Access Patterns" Include?
 
-**Access pattern** không chỉ là câu SQL hiện có. Nó mô tả **ai truy cập đối tượng nào, theo khóa hoặc điều kiện gì, đọc/ghi bao nhiêu, độ mới yêu cầu, dung lượng và tính nhất quán phải giữ**.
+An **access pattern** is more than an existing SQL query. It describes **who accesses which objects, by which keys or predicates, how much is read/written, required freshness, volume, and invariants to preserve**.
 
-Một mô tả đủ hữu ích cần ít nhất:
+A useful specification covers at least:
 
-- **Thao tác:** point lookup, range scan, join, update có điều kiện, bulk ingest, aggregation, traversal, full-text hoặc nearest-neighbor search.
-- **Khóa truy cập:** ID, tenant_id, time range, status, foreign key, text term, graph node, vector.
-- **Tần suất:** số request/giây trung bình, đỉnh, read/write ratio, burst.
-- **Kích thước:** hàng, payload, kết quả trả về, lưu trữ và retention.
-- **Độ trễ:** p50/p95/p99 và deadline, không chỉ trung bình.
-- **Tính mới:** đọc ngay sau ghi hay chấp nhận dữ liệu trễ vài giây/phút.
-- **Tính đúng:** transaction nhiều hàng/bảng, UNIQUE, FOREIGN KEY, CHECK, isolation, idempotency.
-- **Vận hành:** HA, restore, RPO/RTO, monitoring, ACL, encryption, multi-region.
-- **Diễn tiến:** migration, backfill, quyền truy cập mới, thay đổi query trong 6–24 tháng.
-- **Chi phí:** năng lực đội ngũ, dịch vụ quản lý, network, storage, read/write amplification, khả năng di chuyển dữ liệu.
+- **Operations:** point lookups, range scans, joins, conditional updates, bulk ingest, aggregations, traversals, full-text, or nearest-neighbor search.
+- **Access keys:** ID, `tenant_id`, time range, status, foreign keys, text terms, graph nodes, vectors.
+- **Frequency:** average requests/sec, peak, read/write ratio, bursts.
+- **Sizes:** row, payload, result set, total storage, retention.
+- **Latency:** p50/p95/p99 and deadlines, never averages alone.
+- **Freshness:** read-your-writes vs. tolerating seconds/minutes of lag.
+- **Correctness:** multi-row/multi-table transactions, `UNIQUE`, `FOREIGN KEY`, `CHECK`, isolation, idempotency.
+- **Operations:** HA, restores, RPO/RTO, monitoring, ACLs, encryption, multi-region.
+- **Evolution:** migrations, backfills, new access rules, query changes over 6–24 months.
+- **Cost:** team expertise, managed services, network, storage, read/write amplification, portability.
 
-### 3.1. Mẫu bảng access-pattern inventory
+### 3.1. Sample Access-Pattern Inventory Table
 
-| ID | Luồng | Dữ liệu | Cách truy cập | Tải mục tiêu minh họa | Tính nhất quán |
+| ID | Flow | Data | Access Shape | Illustrative Target Load | Consistency |
 |---|---|---|---|---|---|
-| AP-1 | Tạo đơn | orders + order_items | Ghi nhiều hàng, dùng operation_id | 300 đơn/s đỉnh | Atomic, không ghi trùng |
-| AP-2 | Xem đơn | orders + items | Theo tenant_id + order_id | 2.000 req/s đỉnh | Read-your-writes cho khách vừa đặt |
-| AP-3 | Danh sách đơn | orders | tenant + status, created_at desc | 900 req/s đỉnh | Phân trang ổn định |
-| AP-4 | Tìm sản phẩm | catalog | Full-text + filter + ranking | 1.500 req/s đỉnh | Chấp nhận trễ cập nhật có kiểm soát |
-| AP-5 | Sự kiện click | events | Append theo thời gian | 20.000 events/s đỉnh | Có idempotency/retention |
-| AP-6 | Báo cáo tuần | orders + events | Aggregate nhiều tháng | 20 truy vấn/phút | Trễ ETL vài phút được |
-| AP-7 | Gợi ý tương tự | embeddings | Similarity + quyền tenant | 100 req/s | Chấp nhận index cập nhật trễ |
+| AP-1 | Create order | `orders` + `order_items` | Multi-row write using `operation_id` | 300 orders/s peak | Atomic, zero duplicate writes |
+| AP-2 | View order | `orders` + `items` | By `tenant_id` + `order_id` | 2,000 req/s peak | Read-your-writes for placing customer |
+| AP-3 | List orders | `orders` | `tenant` + `status`, `created_at desc` | 900 req/s peak | Stable pagination |
+| AP-4 | Search products | `catalog` | Full-text + filters + ranking | 1,500 req/s peak | Bounded indexing delay OK |
+| AP-5 | Click events | `events` | Time-ordered append | 20,000 events/s peak | Idempotency/retention |
+| AP-6 | Weekly report | `orders` + `events` | Multi-month aggregates | 20 queries/min | Minutes of ETL lag OK |
+| AP-7 | Similar items | `embeddings` | Similarity + tenant authz | 100 req/s | Lagging index updates OK |
 
-**Toàn bộ con số là giả định để minh họa cách định nghĩa yêu cầu**, không phải benchmark hay khuyến nghị sản phẩm. Bảng này cho thấy một dịch vụ thương mại có **nhiều kiểu truy cập**, không nhất thiết nên đưa tất cả vào một loại storage.
+**All numbers are hypothetical illustrations of defining requirements**, not benchmarks or product recommendations. This table shows one commerce service has **multiple access shapes**, which do not all belong in a single store type.
 
-### 3.2. Đừng chỉ ghi average load
+### 3.2. Never Record Only Average Load
 
-Một hệ thống trung bình 50 request/giây có thể tăng lên 2.000 request/giây khi sale. Nếu chỉ benchmark tải trung bình, quyết định về index, partitioning, kết nối và số node sẽ sai.
+A system averaging 50 requests/sec can spike to 2,000 requests/sec during a flash sale. Benchmarking only averages leads to wrong decisions on indexes, partitioning, pools, and node counts.
 
-Cần thêm:
+Also capture:
 
-- Peak và burst dài bao lâu.
-- Tỷ lệ hàng nóng: 5% SKU chiếm 80% giao dịch có thể tạo lock contention.
-- Kích thước hàng p95/p99 thay vì chỉ trung bình.
-- Query distribution: 95% point lookup nhưng 5% chạy full scan lớn vẫn có thể chiếm phần lớn CPU.
-- Khác biệt theo tenant: một tenant doanh nghiệp có thể lớn hơn hàng nghìn tenant nhỏ.
+- Peak rates and burst durations.
+- Hot-row skew: 5% of SKUs taking 80% of writes can create severe lock contention.
+- p95/p99 row sizes rather than averages alone.
+- Query mix: 95% point lookups plus 5% massive scans can still saturate CPU.
+- Tenant skew: one enterprise tenant can outweigh thousands of tiny tenants.
 
-## 4. Từ workload đến mô hình dữ liệu
+## 4. From Workload to Data Model
 
-Một lựa chọn storage tốt thường bắt đầu bằng mô hình **thực thể, bất biến và đường truy cập**.
+Good storage choices start by modeling **entities, invariants, and access paths**.
 
-Ví dụ đặt hàng:
+Ordering example:
 
 ~~~text
 Customer (id, tenant_id)
@@ -113,69 +113,69 @@ OrderItem (order_id, sku, quantity, price)
 Inventory (tenant_id, sku, available_quantity)
 ~~~
 
-Nghiệp vụ có thể yêu cầu:
+Business rules may require:
 
-1. Một đơn thuộc đúng một tenant.
-2. Mỗi order_item thuộc một order đã tồn tại.
-3. Một operation_id chỉ được xử lý theo giao thức chống trùng đã xác định.
-4. Không bán vượt tồn kho khi có nhiều transaction cạnh tranh.
-5. Tạo đơn và items phải commit/rollback cùng nhau.
-6. Danh sách đơn truy vấn theo tenant và thời gian, có điều kiện status.
-7. Khách hàng vừa đặt đơn phải nhìn thấy đơn khi API xác nhận thành công.
+1. An order belongs to exactly one tenant.
+2. Every `order_item` belongs to an existing order.
+3. One `operation_id` processes once per defined deduplication protocol.
+4. Never oversell stock under concurrent transactions.
+5. Order and items commit/roll back together.
+6. Order lists filter by tenant, time, and status.
+7. Customers immediately see their order right after API confirmation.
 
-Nếu **đa số thao tác phụ thuộc ràng buộc và transaction xuyên các thực thể liên quan**, RDBMS là một **ứng viên mạnh cần thử trước**, không phải vì “SQL luôn tốt” mà vì các chức năng native có thể khớp yêu cầu.
+When **most operations depend on constraints and transactions spanning related entities**, an RDBMS is a **strong first candidate to evaluate**—not because "SQL is always good", but because native primitives align with those requirements.
 
-Nếu phần catalog thường được đọc thành **một tài liệu tự chứa** với cấu trúc thuộc tính thay đổi theo nhóm sản phẩm, một document store có thể là ứng viên cho **catalog read model**. Nhưng cần xác định việc cập nhật nhiều tài liệu, index và joins xảy ra thường xuyên đến mức nào.
+If catalog items are typically read as **self-contained documents** with attributes varying by category, a document store may be a candidate for the **catalog read model**. Still check how often multi-document updates, indexes, and joins arise.
 
-### 4.1. Aggregate boundary khác với bảng hoặc collection
+### 4.1. Aggregate Boundaries Differ From Tables or Collections
 
-**Aggregate** là ranh giới nhất quán theo domain: những đối tượng nào cần thay đổi như một đơn vị nghiệp vụ. Nó **không tự động trùng** với một bảng SQL hoặc một document.
+An **aggregate** is a domain consistency boundary: which objects must change together as one business unit. It **does not automatically align** one-to-one with a SQL table or a single document.
 
-Ví dụ, một đơn với vài chục dòng hàng có thể phù hợp để lưu một document nếu phần lớn thao tác là đọc/ghi cả đơn; nhưng nếu có hàng triệu dòng con, update từng dòng độc lập, nhiều truy vấn lọc xuyên con và ràng buộc đối chiếu với tồn kho, việc nhúng toàn bộ có thể gây khó khăn.
+For instance, an order with a dozen line items fits inside one document if mostly read/written whole; yet having millions of child records, independent line-item updates, cross-child queries, and stock constraints makes embedding awkward.
 
-Không quyết định **embed hay reference** chỉ vì “document DB ưu tiên embed”; quyết định dựa trên vòng đời, kích thước, tần suất thay đổi và tính nguyên tử thực tế.
+Never decide **embed vs. reference** merely because "document DBs prefer embedding"; decide based on lifecycle, size, mutation frequency, and real atomicity needs.
 
-## 5. Các loại kho dữ liệu giải quyết bài toán nào?
+## 5. Which Problems Do Different Data Stores Solve?
 
-Bảng sau so sánh **kiểu công cụ**, không khẳng định một sản phẩm bất kỳ có hoặc thiếu tuyệt đối một tính năng. Các DBMS hiện đại thường mở rộng nhiều tính năng ngoài nhãn cơ bản.
+This table compares **store categories**, not asserting every product lacks or supports a feature absolutely. Modern DBMSs frequently span capabilities beyond their core label.
 
-| Kiểu kho | Phù hợp khi | Cần kiểm chứng cẩn thận |
+| Store Type | Fits Well When | Verify Carefully |
 |---|---|---|
-| **Relational OLTP** | Quan hệ, joins, constraints, transaction đa hàng/bảng, truy vấn hỗn hợp | Index, lock, contention, partition, query plan và scale |
-| **Document database** | Aggregate dạng tài liệu, cấu trúc linh hoạt, đọc/ghi tài liệu nguyên khối | Join, transaction đa document, tăng kích thước document, index và query cross-aggregate |
-| **Key-value store** | Lookup theo key, session/cache, counter hoặc trạng thái đơn giản | Truy vấn ngoài key, TTL, eviction, durability và replication |
-| **Wide-column/distributed partitioned store** | Ghi/phân vùng theo khóa ở quy mô lớn, query định hình trước, phân phối rộng | Hot partition, partition key, consistency levels, query ad hoc và read repair |
-| **Search engine/index** | Full-text, ranking, faceting, filtering và search relevance | Near-real-time indexing, unique constraints, write source of truth và consistency |
-| **Time-series database** | Dữ liệu theo thời gian, ingest liên tục, retention, downsampling | High cardinality, late-arriving data, update/delete và join nghiệp vụ |
-| **Graph database** | Traversal nhiều bước, đường đi, quan hệ biến thiên, phát hiện cộng đồng | Đường traversal không giới hạn, super-node, scale và consistency |
-| **Columnar/analytical warehouse** | Scan/aggregate dữ liệu lớn, BI/OLAP, batch queries | Point updates, low-latency OLTP, transaction trên luồng ghi nhỏ |
-| **Vector index/database** | Approximate nearest neighbor, semantic retrieval | Recall, filter, freshness, quyền truy cập, embedding version, exact-match |
-| **Object storage** | File, blob, snapshot, backup, dữ liệu phân tích dạng đối tượng | Transaction nhỏ, predicate query, khóa ngoại, lookup latency |
+| **Relational OLTP** | Relations, joins, constraints, multi-row/table transactions, mixed queries | Indexes, locks, contention, partitions, query plans, scale |
+| **Document database** | Document aggregates, varying schemas, whole-document reads/writes | Joins, multi-document transactions, document size growth, cross-aggregate queries |
+| **Key-value store** | Key lookups, sessions/caches, simple counters or state | Non-key queries, TTL, eviction, durability, replication |
+| **Wide-column / distributed partitioned store** | High-scale key-partitioned writes, predefined queries, wide distribution | Hot partitions, partition keys, consistency levels, ad hoc queries, read repair |
+| **Search engine/index** | Full-text, ranking, faceting, filtering, relevance | Near-real-time indexing, unique constraints, authoritative writes, consistency |
+| **Time-series database** | Time-ordered data, continuous ingest, retention, downsampling | High cardinality, late-arriving data, updates/deletes, business joins |
+| **Graph database** | Multi-hop traversals, paths, variable-edge relations, community detection | Unbounded traversals, super-nodes, scale, consistency |
+| **Columnar/analytical warehouse** | Large scans/aggregates, BI/OLAP, batch queries | Point updates, low-latency OLTP, small-write transactions |
+| **Vector index/database** | Approximate nearest neighbor, semantic retrieval | Recall, filters, freshness, ACLs, embedding versions, exact matching |
+| **Object storage** | Files, blobs, snapshots, backups, analytical object datasets | Small transactions, predicate queries, foreign keys, lookup latency |
 
-Một kho có thể hỗ trợ nhiều loại truy vấn, và một dịch vụ managed có thể kết hợp index, cache và pipeline. Do đó **loại kho cho biết hướng thử nghiệm, không thay thế benchmark**.
+One store can support multiple query styles, and managed services often bundle indexes, caches, and pipelines. Thus **categories suggest candidates to test, never replacing benchmarks**.
 
-### 5.1. RDBMS không bị loại chỉ vì dữ liệu là JSON
+### 5.1. RDBMS Is Not Disqualified Just Because Data Is JSON
 
-PostgreSQL có **JSONB** và indexing thích hợp cho một số truy vấn. Nếu một entity cần cả khóa ngoại/transaction mạnh và vài thuộc tính mở rộng, có thể lưu thuộc tính trong JSONB bên cạnh các cột quan trọng. Tuy nhiên, JSONB không miễn việc thiết kế schema, index, validation, versioning hoặc quản lý dữ liệu nhạy cảm.
+PostgreSQL provides **`JSONB`** and matching indexing for suitable queries. When an entity needs both strong foreign keys/transactions and flexible extension attributes, keeping attributes in `JSONB` alongside structured columns can work cleanly. Still, `JSONB` does not exempt you from schema design, indexing, validation, versioning, or sensitive-data protection.
 
-Ngược lại, dùng PostgreSQL chỉ vì nhóm đã quen SQL rồi nhồi hàng trăm tỷ sự kiện vào một bảng không partition/retention/index phù hợp cũng là **technology-first design** theo hướng ngược lại.
+Conversely, picking PostgreSQL out of SQL habit and stuffing hundreds of billions of events into one unpartitioned table without retention or proper indexes is **technology-first design** in reverse.
 
-### 5.2. Một sản phẩm không tự đại diện cho mọi thuộc tính của một nhóm
+### 5.2. One Product Does Not Represent Its Entire Category
 
-Ví dụ:
+Examples:
 
-- Document DB có thể hỗ trợ transaction đa tài liệu ở một số cấu hình, nhưng cần đo overhead và giới hạn áp dụng.
-- Key-value service có thể hỗ trợ conditional write/transaction trong phạm vi nhất định, nhưng không biến nó thành cơ sở dữ liệu quan hệ với join tùy ý.
-- Search engine có hỗ trợ cập nhật tài liệu và một số kiểm soát phiên bản, nhưng không vì vậy tự trở thành nguồn giao dịch chính an toàn cho mọi nghiệp vụ.
-- PostgreSQL có full-text và vector extension tùy triển khai; có thể đủ cho nhu cầu search ban đầu mà chưa cần thêm một hệ thống vận hành riêng.
+- Document DBs may support multi-document transactions in certain topologies, yet you must measure overhead and limits.
+- Key-value services may offer conditional writes/transactions within limits without becoming relational databases with arbitrary joins.
+- Search engines support document updates and optimistic versioning without safely serving as primary transactional ledgers for all domains.
+- PostgreSQL offers full-text and vector extensions depending on setup, often enough initially without operating another separate cluster.
 
-**Không đánh giá bằng khẩu hiệu “có” hoặc “không có transaction”**; phải xem transaction **trên những key/document/partition nào**, ở isolation nào, khi failover ra sao và giới hạn chi phí tại tải mong đợi.
+**Never evaluate using slogans like "has transactions" vs. "no transactions"**; examine transactions **across which keys/documents/partitions**, at what isolation, during failovers, and at target load cost.
 
-## 6. Khi nào mô hình quan hệ thường hợp lý?
+## 6. When Does a Relational Model Usually Fit?
 
-Một ứng dụng có nhiều **foreign keys**, uniqueness, joins theo tenant, transaction tạo/sửa nhiều thực thể và truy vấn thay đổi theo nghiệp vụ thường có lợi khi dùng relational OLTP.
+Applications with **foreign keys**, uniqueness, tenant-scoped joins, multi-entity transactions, and evolving business queries typically benefit from relational OLTP.
 
-Ví dụ schema PostgreSQL:
+PostgreSQL schema example:
 
 ~~~sql
 CREATE TABLE orders (
@@ -201,18 +201,18 @@ CREATE TABLE order_items (
 );
 ~~~
 
-Lược đồ chứng minh một số bất biến ở mức DB:
+This schema proves several DB-level invariants:
 
-- Một order không thể có total_amount âm.
-- Một operation_id được lặp trong cùng tenant sẽ bị UNIQUE chặn.
-- Order item không thể tham chiếu order không tồn tại.
-- Một line_no không bị trùng trong cùng order.
+- An order cannot hold a negative `total_amount`.
+- Repeated `operation_id` within the same tenant is blocked by `UNIQUE`.
+- Order items cannot reference a nonexistent order.
+- `line_no` cannot duplicate within an order.
 
-Đây là các **ràng buộc của ví dụ**, không có nghĩa đã kiểm tra toàn bộ nghiệp vụ. Kiểm tra tổng tiền khớp các dòng, quyền tenant, trạng thái hợp lệ và idempotency khi retry còn phải được thiết kế.
+These are **the example's constraints**, not every business check. Total-matches-lines validation, tenant permissions, valid state transitions, and retry idempotency must still be designed.
 
-### 6.1. Một truy vấn phải dựa trên access pattern cụ thể
+### 6.1. A Query Must Match a Specific Access Pattern
 
-Người dùng liệt kê đơn **PAID** của tenant 7, mới nhất trước:
+Users list **PAID** orders for tenant 7, newest first:
 
 ~~~sql
 SELECT id, status, total_amount, created_at
@@ -223,20 +223,20 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 ~~~
 
-Với workload truy vấn này, một index ứng viên:
+Candidate index for this query shape:
 
 ~~~sql
 CREATE INDEX orders_tenant_status_created_id_idx
 ON orders (tenant_id, status, created_at DESC, id DESC);
 ~~~
 
-Index phù hợp vì điều kiện **equality trên tenant_id và status** đứng trước các cột sắp xếp. **Không phải cứ tạo index là DB chắc sử dụng**: optimizer còn phụ thuộc thống kê, phân bố dữ liệu, kích thước bảng, số row trả về và selectivity. Index cũng tăng chi phí INSERT/UPDATE và storage.
+The index fits because **equality predicates on `tenant_id` and `status`** precede the sort columns. **Creating an index never guarantees the DB uses it**: optimizers weigh statistics, skew, table size, returned rows, and selectivity. Indexes also increase `INSERT`/`UPDATE` and storage overhead.
 
-**Dấu ? là placeholder JDBC**, không phải cú pháp chạy SQL console nguyên văn. Khi chạy trực tiếp trong PostgreSQL cần bind bằng prepared statement hoặc dùng giá trị cụ thể.
+**`?` markers are JDBC placeholders**, not literal console SQL syntax. When running directly in PostgreSQL, bind via prepared statements or substitute concrete test values.
 
-### 6.2. Khi tìm theo tenant nhưng không lọc status
+### 6.2. Searching by Tenant Without Filtering Status
 
-Index ở trên không nhất thiết tối ưu cho truy vấn:
+The index above is not necessarily optimal for:
 
 ~~~sql
 SELECT id, status, total_amount, created_at
@@ -246,18 +246,18 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 ~~~
 
-Vì có cột status nằm giữa tenant_id và created_at trong composite index, thứ tự các row cho nhiều status có thể không đáp ứng trực tiếp ORDER BY mong muốn. Tùy workload, có thể cần thêm index:
+Because `status` sits between `tenant_id` and `created_at` in the composite index, rows across multiple statuses may not satisfy the desired `ORDER BY` directly. Depending on workload, you might add:
 
 ~~~sql
 CREATE INDEX orders_tenant_created_id_idx
 ON orders (tenant_id, created_at DESC, id DESC);
 ~~~
 
-**Không tạo cả hai chỉ mục theo thói quen.** Đếm query thực, đo EXPLAIN/latency và chi phí ghi trước. Đây là ví dụ cho thấy **một kho dữ liệu hợp lý vẫn cần thiết kế đường truy cập**, không chỉ chọn đúng nhãn PostgreSQL.
+**Never add both indexes out of habit.** Count real queries, inspect `EXPLAIN`/latency, and weigh write costs first. This shows **even choosing the right DB still requires designing access paths**, not just picking the PostgreSQL label.
 
-### 6.3. Phân trang bằng keyset khi dữ liệu lớn
+### 6.3. Keyset Pagination at Scale
 
-OFFSET lớn có thể khiến database phải xét nhiều hàng trước đó. Với sắp xếp **created_at DESC, id DESC**, ứng dụng có thể dùng keyset:
+Large `OFFSET` values make the database scan past prior rows. Ordered by **`created_at DESC, id DESC`**, the app can use keyset seeking:
 
 ~~~sql
 SELECT id, status, total_amount, created_at
@@ -269,19 +269,19 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 ~~~
 
-Tuple comparison ở đây phù hợp với thứ tự giảm dần của cả hai cột và điều kiện seek “nhỏ hơn cursor” theo thứ tự từ điển. Cần dùng cursor từ hàng cuối trang trước, xử lý timestamp/id nhất quán và hiểu ảnh hưởng của concurrent inserts/updates tới pagination. **Keyset không tự đảm bảo snapshot nhất quán giữa các request**; nó chỉ là một lựa chọn truy cập thường tốt cho deep pagination.
+Tuple comparison here matches descending order on both columns and seeking "less than cursor" lexicographically. Derive the cursor from the prior page's last row, handle timestamps/IDs consistently, and understand how concurrent inserts/updates affect pagination. **Keyset does not guarantee an immutable snapshot across requests**; it is simply a far better access strategy for deep pagination.
 
-## 7. Bất biến và transaction quan trọng hơn tên sản phẩm
+## 7. Invariants and Transactions Matter More Than Product Names
 
-Giả sử checkout cần:
+Suppose checkout must:
 
-1. Tạo order.
-2. Ghi các order_items.
-3. Giảm tồn kho.
-4. Ghi outbox event OrderCreated.
-5. Commit cùng nhau.
+1. Create order.
+2. Insert `order_items`.
+3. Decrement inventory.
+4. Insert outbox event `OrderCreated`.
+5. Commit together.
 
-Nếu tất cả cùng một PostgreSQL database, có thể đặt trong **một transaction** để cùng commit/rollback. Bất biến “không bán hàng đã hết” cần câu UPDATE có điều kiện và kiểm tra số hàng ảnh hưởng.
+If all live in one PostgreSQL database, wrap them in **one transaction** so they commit/roll back together. The "never oversell" invariant needs a conditional `UPDATE` plus checking affected row counts.
 
 ~~~sql
 UPDATE inventory
@@ -292,39 +292,39 @@ WHERE tenant_id = ?
 RETURNING available_quantity;
 ~~~
 
-Nếu trả về **không có hàng**, tồn kho không đủ hoặc SKU/tenant không tồn tại theo query; service cần phân biệt theo hợp đồng. Nếu cập nhật tồn kho phải commit cùng order, đừng dùng autocommit riêng cho mỗi câu.
+If **no row returns**, stock is insufficient or SKU/tenant does not exist per query; the service classifies per contract. If inventory updates must commit with the order, never run statements in separate autocommits.
 
-### 7.1. Nếu dữ liệu chia nhiều kho thì sao?
+### 7.1. What If Data Spans Multiple Stores?
 
-Nếu orders ở relational database, inventory ở document database và outbox ở một service khác, **một JDBC transaction cục bộ không commit nguyên tử qua tất cả**. Có thể dùng saga, outbox, idempotency và giao thức bù trừ, nhưng tăng độ phức tạp và mở ra những trạng thái trung gian.
+If orders live in a relational DB, inventory in a document DB, and outbox in another service, **one local JDBC transaction cannot commit atomically across all of them**. Sagas, outboxes, idempotency, and compensating protocols work around this, adding complexity and intermediate states.
 
-Sự phức tạp đó đôi khi đáng giá khi các domain có yêu cầu thực sự khác biệt và quy mô vận hành đủ lớn. Tuy nhiên, **không nên tạo phân tán đa kho chỉ vì mỗi dịch vụ muốn dùng một công nghệ “hot”**.
+That complexity can be worthwhile when domains have genuinely divergent requirements at large scale. However, **never split stores across services merely because each team wanted a trendy database**.
 
-### 7.2. Tính bền vững là một ràng buộc riêng
+### 7.2. Durability Is an Independent Constraint
 
-Một cache hoặc memory-oriented store có thể có persistence/replication theo cấu hình, nhưng không được giả định nó đáp ứng RPO/RTO hoặc durability tương đương database giao dịch nếu chưa kiểm chứng cơ chế ghi, snapshot, WAL/AOF, failover và backup.
+A cache or memory-oriented store may offer configurable persistence/replication, yet never assume it meets RPO/RTO or durability equivalent to a transactional database without verifying write paths, snapshots, WAL/AOF, failovers, and backups.
 
-Trong mọi lựa chọn, hỏi rõ:
+For every choice, ask explicitly:
 
-- Khi JVM/process crash, bản ghi nào phải còn?
-- Khi database host hoặc zone bị mất, RPO bao nhiêu?
-- Có cần đọc ngay sau COMMIT từ replica không?
-- Làm thế nào restore một bản ghi bị xóa nhầm?
-- Có backup độc lập/retention và restore drill không?
+- On JVM/process crash, which records must survive?
+- On DB host or zone loss, what is the RPO?
+- Do we need immediate post-COMMIT reads from replicas?
+- How do we restore an accidentally deleted record?
+- Are there independent backups/retention and restore drills?
 
-**Durability, consistency và availability có thể đánh đổi theo công cụ/cấu hình**, nhưng phải ghi rõ trade-off trước khi chọn.
+**Durability, consistency, and availability involve trade-offs across tools and configs**, which must be documented before choosing.
 
-## 8. Document database: linh hoạt không đồng nghĩa không cần mô hình
+## 8. Document Databases: Flexibility Still Requires Modeling
 
-Document database phù hợp khi đối tượng thường được đọc/ghi dưới dạng **aggregate tự chứa**, cấu trúc có phần biến thiên và query đã biết tương đối rõ.
+Document databases fit when objects are typically read/written as **self-contained aggregates**, schemas vary across subtypes, and queries are well known upfront.
 
-Ví dụ sản phẩm catalog:
+Product catalog example:
 
 ~~~json
 {
   "productId": "P-101",
   "tenantId": 7,
-  "name": "Tai nghe Bluetooth",
+  "name": "Bluetooth Headphones",
   "category": "electronics",
   "attributes": {
     "color": "black",
@@ -334,74 +334,74 @@ Ví dụ sản phẩm catalog:
 }
 ~~~
 
-Tài liệu này tiện cho truy vấn **productId → toàn bộ product**, đặc biệt khi thuộc tính biến thiên theo ngành hàng. Nhưng “có JSON” chưa đủ để chọn document database.
+This document fits **productId -> whole product** lookups nicely, especially when attributes vary per category. Yet "looks like JSON" is not enough to pick a document DB.
 
-### 8.1. Những câu hỏi cần trả lời
+### 8.1. Questions to Answer
 
-- Kích thước document tối đa kỳ vọng là bao nhiêu?
-- Có cần update từng phần hay thường thay toàn bộ document?
-- Trường nào phải được index và truy vấn kết hợp?
-- Có thường xuyên joins/aggregations qua nhiều documents không?
-- Bất biến nào cần transaction xuyên documents?
-- Query theo tenant, status, time và quyền được thực thi thế nào?
-- Có cần version/migration document, validate và backfill không?
-- Document cũ được xử lý ra sao khi thêm field?
-- Database bảo đảm consistency/transaction gì ở deployment đã chọn?
+- What is the expected maximum document size?
+- Are updates partial or full-document replacements?
+- Which fields need indexes and combined predicates?
+- How frequent are cross-document joins/aggregations?
+- Which invariants need cross-document transactions?
+- How are tenant, status, time, and authorization predicates enforced?
+- How are document versions/migrations, validation, and backfills handled?
+- How are older documents handled when adding fields?
+- Which consistency/transaction guarantees hold under the chosen deployment?
 
-**Schema-less không có nghĩa không có schema.** Java vẫn phải giải mã tài liệu, kiểm tra field bắt buộc, xử lý missing/null, migration và tương thích giữa các version.
+**Schema-less does not mean schema-free.** Java still decodes documents, checks required fields, handles missing/null values, migrates versions, and preserves compatibility.
 
-### 8.2. Khi embedding thành nút thắt
+### 8.2. When Embedding Becomes a Bottleneck
 
-Một document order chứa hàng triệu **shipment events** cập nhật liên tục có thể quá lớn, gây write contention hoặc vượt giới hạn document. Nếu truy vấn chính là sự kiện theo thời gian, nên cân nhắc collection/table riêng với partition/index. Ngược lại, đơn có vài dòng và luôn đọc cùng nhau có thể phù hợp để embed.
+An order document embedding millions of continuously appended **shipment events** grows oversized, triggers write contention, or breaches document size limits. When queries primarily access time-ordered events, consider separate tables/collections with partitioning/indexes. Conversely, orders with a handful of lines always read together embed nicely.
 
-### 8.3. Benchmark phải bao phủ query thật
+### 8.3. Benchmarks Must Cover Real Queries
 
-Benchmark chỉ lấy document theo productId dễ bỏ qua filter nhiều thuộc tính, sort, phân trang, aggregate và update con. Phải đo **tập query đại diện**, không chỉ một point lookup.
+Benchmarks fetching only by `productId` miss multi-attribute filters, sorting, pagination, aggregations, and partial updates. Measure a **representative query mix**, never point lookups alone.
 
-## 9. Key-value và cache: nhanh nhưng có phải nguồn sự thật?
+## 9. Key-Value Stores and Caches: Fast, Yet Are They the Source of Truth?
 
-Key-value store có thể phù hợp cho cache, session ngắn hạn, rate limiting hoặc lookup theo key. Phải phân biệt **cache** với **system of record**.
+Key-value stores excel at caching, short-lived sessions, rate limiting, and pure key lookups. Always separate **caches** from **systems of record**.
 
 ~~~text
 Java API
    |
    +-- Cache GET product:123
    |      |
-   |      +-- HIT -> trả theo freshness policy
-   |      +-- MISS -> đọc database gốc, điền cache
+   |      +-- HIT -> return per freshness policy
+   |      +-- MISS -> read authoritative DB, populate cache
    |
    +-- Authoritative database
-          -> transaction, constraints, backup, restore
+          -> transactions, constraints, backups, restores
 ~~~
 
-Cache-aside giảm tải đọc nhưng tạo thêm các vấn đề: invalidation, TTL, stale reads, cache stampede, eviction, network errors, tenant isolation và serialization.
+Cache-aside reduces read load while introducing invalidation, TTLs, stale reads, cache stampedes, eviction, network failures, tenant isolation, and serialization issues.
 
-### 9.1. Sai lầm: cập nhật cache trước khi database commit
+### 9.1. Pitfall: Updating Cache Before Database Commit
 
 ~~~text
 SET cache:inventory:SKU-1 = 0
       |
       v
-UPDATE inventory trên database -> thất bại
+UPDATE inventory in database -> fails
       |
       v
-Cache và database mâu thuẫn
+Cache and database contradict each other
 ~~~
 
-Không xem **SET thành công trong cache** là bằng chứng transaction DB đã commit. Cần quy định invalidation, idempotency hoặc dùng outbox/CDC cho read model, với eventual consistency đã được chấp nhận rõ.
+Never treat a **successful cache `SET`** as proof the DB transaction committed. Define invalidation, idempotency, or outbox/CDC-driven read models with explicitly accepted eventual consistency.
 
-### 9.2. Khi key-value làm nguồn dữ liệu gốc
+### 9.2. When Key-Value Serves as Source of Truth
 
-Điều này có thể hợp lý nếu thao tác chính theo key và hệ thống hỗ trợ đúng conditional writes, durability, replication, backup và consistency cần thiết. Nhưng không được mặc định một cache có TTL/eviction đã có cùng RPO/RTO với kho nghiệp vụ.
+This can be sound when operations are genuinely key-centric and the store supports needed conditional writes, durability, replication, backups, and consistency. Never assume an eviction/TTL cache automatically shares the RPO/RTO of an operational store.
 
-## 10. Search index: tra cứu khác giao dịch
+## 10. Search Indexes: Retrieval Differs From Transactions
 
-Tìm kiếm sản phẩm có thể đòi relevance ranking, phân tích ngôn ngữ, synonyms, typo tolerance và faceting theo màu/giá/thương hiệu. Search engine phù hợp làm **read-optimized index**, nhưng thường không nên coi nó là nguồn duy nhất cho đơn hàng, tồn kho hay số dư mà chưa phân tích tính nguyên tử, uniqueness và độ mới dữ liệu.
+Product search often demands relevance ranking, language analyzers, synonyms, typo tolerance, and color/price/brand facets. Search engines make strong **read-optimized indexes**, yet usually should not serve as the sole source for orders, inventory, or balances without analyzing atomicity, uniqueness, and freshness.
 
 ~~~text
-PostgreSQL (nguồn sự thật)
+PostgreSQL (source of truth)
     |
-    +-- Transaction tạo/cập nhật catalog
+    +-- Transaction creates/updates catalog
     +-- Outbox/CDC/indexer
                 |
                 v
@@ -413,79 +413,79 @@ PostgreSQL (nguồn sự thật)
              Search API
 ~~~
 
-### 10.1. Trễ lập chỉ mục là một phần hợp đồng
+### 10.1. Indexing Lag Is Part of the Contract
 
-Sản phẩm vừa cập nhật có thể chưa xuất hiện ngay trong search index. Nếu màn hình quản trị yêu cầu **read-your-writes**, API có thể đọc bản authoritative, hiển thị trạng thái đang index hoặc đợi checkpoint trong deadline.
+A newly edited product may not appear in search immediately. If admin screens require **read-your-writes**, read the authoritative store, show an "indexing" badge, or wait on checkpoints within a deadline.
 
-### 10.2. Search không tự xử lý dual-write
+### 10.2. Search Does Not Auto-Solve Dual Writes
 
 ~~~text
-COMMIT PostgreSQL -> thành công
+COMMIT PostgreSQL -> succeeds
 Update search index -> network timeout
 ~~~
 
-Source đã commit mà index lỗi thì search có thể thiếu thay đổi. Một phương án là **transactional outbox/CDC + consumer idempotent**, theo dõi backlog và rebuild khi cần.
+Source committed while indexing failed leaves search missing updates. A common solution is **transactional outbox/CDC + idempotent consumers**, monitoring lag and supporting full rebuilds.
 
-Với nhu cầu tìm kiếm đơn giản, thử PostgreSQL full-text/trigram trước khi vận hành search cluster riêng. Nhưng khi relevance, ngôn ngữ, filter và tải vượt SLO, engine chuyên dụng có thể đáng giá. Phải đo thay vì suy từ thương hiệu.
+For modest search needs, test PostgreSQL full-text/trigram first before operating a separate search cluster. Once relevance, linguistics, facets, and load exceed SLOs, a dedicated engine earns its keep. Measure instead of picking by brand name.
 
-## 11. Time-series và event ingestion
+## 11. Time-Series and Event Ingestion
 
-Một hệ thống telemetry có dữ liệu:
+A telemetry system records:
 
 ~~~text
 (device_id, timestamp, temperature, status, tenant_id)
 ~~~
 
-Truy vấn thường gặp:
+Typical queries:
 
-- Đọc mẫu trong một giờ của thiết bị.
-- Aggregate min/max/average theo phút, ngày và tenant.
-- Giữ raw trong 30 ngày, rollup trong một năm.
-- Nhận sự kiện đến muộn hoặc gửi lặp.
-- Ingest tốc độ cao với retention đã định.
+- Read one hour of samples for a device.
+- Aggregate min/max/average by minute, day, and tenant.
+- Retain raw 30 days, rollups one year.
+- Handle late-arriving or duplicate events.
+- High-rate ingest with defined retention.
 
-Time-series DB có thể hỗ trợ partition/chunk, compression, retention/downsampling. Nhưng PostgreSQL partitioning hoặc extension phù hợp cũng có thể đáp ứng ở nhiều mức tải; phải thử với số liệu thực.
+Time-series DBs offer partitioning/chunking, compression, and retention/downsampling. Yet PostgreSQL partitioning or extensions can also satisfy many load tiers; verify with real numbers.
 
-### 11.1. Câu hỏi khó
+### 11.1. Hard Questions
 
-- Append-only hay cần update/delete dữ liệu cũ?
-- Late events và out-of-order ingestion phổ biến không?
-- Chống trùng theo event_id ở đâu?
-- Cardinality labels/tags và tenants lớn thế nào?
-- Có query time range sử dụng index/partition pruning được không?
-- Cần join sang order/customer OLTP với tần suất nào?
-- Retention và recovery raw so với rollup ra sao?
+- Append-only or must old rows be updated/deleted?
+- How frequent are late and out-of-order events?
+- Where is deduplication by `event_id` enforced?
+- How high is label/tag and tenant cardinality?
+- Can time-range queries leverage index/partition pruning?
+- How often must queries join to OLTP orders/customers?
+- How do retention and recovery compare for raw vs. rollups?
 
-**Đừng trộn warehouse sự kiện với kho xử lý đơn chỉ vì cả hai dùng timestamp.**
+**Never confuse an event warehouse with an order-processing store just because both carry timestamps.**
 
-### 11.2. Event streaming khác cơ sở dữ liệu point lookup
+### 11.2. Event Streaming Differs From Point-Lookup Databases
 
-Message log như Kafka phù hợp cho truyền sự kiện, replay và decoupling, nhưng không tự đáp ứng query account balance theo khóa, foreign keys hay transaction đa bảng. Event sourcing là kiến trúc riêng với projection, ordering, idempotency và rebuild; không bắt Java service đọc lại hàng triệu messages chỉ để tìm một trạng thái.
+Message logs like Kafka excel at event transport, replay, and decoupling, yet do not natively serve keyed account-balance queries, foreign keys, or multi-table transactions. Event sourcing is a distinct architecture requiring projections, ordering, idempotency, and rebuilds; never force Java services to scan millions of messages just to compute one current state.
 
-## 12. Graph, vector và OLAP: phân biệt dữ liệu với thao tác
+## 12. Graph, Vector, and OLAP: Separate Data Shapes From Operations
 
-### 12.1. Graph database
+### 12.1. Graph Databases
 
-Graph engine đáng cân nhắc khi truy vấn thực sự gồm **traversal nhiều bước**, đường đi, quan hệ nhiều loại cạnh và độ sâu thay đổi lúc thực thi. Ví dụ: phát hiện vòng gian lận, đường đi ngắn nhất, tìm cụm ảnh hưởng hoặc truy vết quan hệ.
+Graph engines shine when queries truly require **multi-hop traversals**, paths, diverse edge types, and runtime-variable depths—for example, fraud rings, shortest paths, blast-radius discovery, or relationship tracing.
 
-Nhưng chỉ vì bảng có foreign key chưa đủ để chọn graph DB: RDBMS thực hiện joins tốt cho nhiều quan hệ có độ sâu cố định. Benchmark cần đo **branching factor, graph density, super-node, depth, mutation rate và memory**; traversal không giới hạn trên node có hàng triệu cạnh vẫn có thể rất đắt.
+Yet merely having foreign keys in tables does not justify a graph DB: RDBMSs handle fixed-depth joins very well. Benchmarks must measure **branching factors, graph density, super-nodes, depths, mutation rates, and memory**; unbounded traversals touching million-edge super-nodes remain expensive anywhere.
 
-### 12.2. Vector index/database
+### 12.2. Vector Indexes/Databases
 
-Vector retrieval tìm các đối tượng gần nhau trong không gian embedding; phù hợp semantic search, retrieval-augmented generation và recommendation.
+Vector retrieval finds near neighbors in embedding space, fitting semantic search, RAG, and recommendations.
 
-Nhưng **nearest neighbor không thay exact filtering và quyền truy cập**. Approximate search có **recall–latency trade-off**; model version, dimensionality, ACL và việc cập nhật/xóa tài liệu phải được quản lý.
+Yet **nearest neighbor does not replace exact filters and access controls**. Approximate search trades **recall vs. latency**; model versions, dimensions, ACLs, and document updates/deletes must all be managed.
 
-Một kiến trúc có thể dùng PostgreSQL cho metadata/ACL, vector index cho candidate retrieval, rồi kiểm tra quyền trước khi trả kết quả. Với quy mô phù hợp, PostgreSQL cùng extension vector có thể đáp ứng cả hai. Không chọn vector database làm nguồn tiền tệ/đơn hàng chỉ vì có một index semantic search.
+One clean architecture uses PostgreSQL for metadata/ACLs, a vector index for candidate retrieval, and strict permission filtering before returning items. At suitable scales, PostgreSQL with a vector extension can handle both. Never move transactional orders into a vector store just because an app adds semantic search.
 
-### 12.3. Kho phân tích columnar/OLAP
+### 12.3. Columnar/OLAP Analytical Warehouses
 
-Dashboard phân tích doanh thu nhiều năm, hàng trăm triệu giao dịch có thể phù hợp một kho columnar hơn là truy vấn scan lớn trên primary OLTP.
+Multi-year revenue dashboards scanning hundreds of millions of transactions fit columnar warehouses far better than hammering the OLTP primary.
 
 ~~~text
 Order DB (OLTP)
     |
-    +-- CDC / ETL / Batch có checkpoint
+    +-- Checkpointed CDC / ETL / Batch
                 |
                 v
         Analytical warehouse
@@ -493,19 +493,19 @@ Order DB (OLTP)
           GROUP BY / BI / OLAP
 ~~~
 
-Cần hỏi:
+Questions to ask:
 
-- Báo cáo chấp nhận trễ bao lâu?
-- ETL xử lý correction, update và duplicate ra sao?
-- PII được mask và bảo vệ khi sao chép chưa?
-- Schema version nguồn thay đổi có làm hỏng pipeline không?
-- Báo cáo nào đòi dữ liệu mới nhất theo snapshot thay vì eventual consistency?
+- How much reporting lag is acceptable?
+- How does ETL handle corrections, updates, and duplicates?
+- Is PII masked and protected during replication?
+- Will source schema changes break downstream pipelines?
+- Which reports need live transactional snapshots vs. eventual consistency?
 
-Đừng đặt mọi báo cáo nặng lên primary chỉ để tránh công cụ thứ hai; nhưng cũng không cần thêm warehouse nếu vài COUNT/SUM nhỏ đã đạt SLO.
+Never run heavy scans on the OLTP primary merely to avoid a second tool; equally, never spin up a warehouse if a few tiny `COUNT`/`SUM` queries easily meet SLOs.
 
-## 13. Polyglot persistence: thêm kho là thêm giao thức
+## 13. Polyglot Persistence: Every Added Store Adds a Protocol
 
-**Polyglot persistence** có thể rất tốt khi mỗi kho giải quyết một access pattern rõ ràng, nhưng mỗi kho mới tạo thêm failure modes, monitoring, backup, quyền và pipeline đồng bộ.
+**Polyglot persistence** works nicely when each store serves a clear access pattern, yet each added store brings extra failure modes, monitoring, backups, permissions, and sync pipelines.
 
 ~~~mermaid
 flowchart LR
@@ -518,48 +518,48 @@ flowchart LR
     CACHE -. "miss / invalidate" .-> DB
 ~~~
 
-Mỗi mũi tên cần trả lời:
+Every arrow must answer:
 
-- Source commit nhưng consumer lỗi thì ai retry?
-- Event trùng được nhận biết bằng ID nào?
-- Ordering theo entity/tenant có được bảo đảm không?
-- Có checkpoint và replay idempotent không?
-- Khi index lỗi, có thể rebuild từ nguồn không?
-- Thời gian stale tối đa theo hợp đồng API bao nhiêu?
-- Xóa PII trên source thì các bản sao/cache/index xóa khi nào?
+- If source commits and consumer fails, who retries?
+- Which ID deduplicates repeated events?
+- Is per-entity/tenant ordering preserved?
+- Are checkpoints and idempotent replays supported?
+- When an index corrupts, can it rebuild from source?
+- What is the max allowed staleness per API contract?
+- When PII deletes on source, when do replicas/caches/indexes delete?
 
-**Nhiều driver chạy trong cùng JVM không làm các datastore có một transaction nguyên tử.**
+**Running multiple drivers in one JVM does not create an atomic transaction across datastores.**
 
-### 13.1. Dual-write không phải một transaction
+### 13.1. Dual Writes Are Not One Transaction
 
-Ví dụ:
+Example:
 
 ~~~java
-orderRepository.save(order);  // DB đã COMMIT.
+orderRepository.save(order);  // DB COMMITted.
 searchClient.index(order);    // Network timeout.
 ~~~
 
-Lúc này source đã đổi nhưng search index có thể chưa đổi. Nếu đảo thứ tự, search có thể hiện order mà DB sau đó rollback. Cách giải quyết thường dùng là:
+Now source updated while search missed it. Reversing the order lets search show orders that DB later rolls back. Standard fix:
 
-1. Ghi order và **outbox event** trong cùng source transaction.
-2. Dispatcher chuyển event đã commit sang search/analytics.
-3. Consumer **idempotent** theo event_id, hiểu ordering và version.
-4. Theo dõi lag/backlog và có quy trình rebuild.
-5. Công bố consistency contract cho UI/API.
+1. Write order and **outbox event** in the same source transaction.
+2. Dispatcher forwards committed events to search/analytics.
+3. **Idempotent** consumers handle `event_id`, ordering, and versions.
+4. Track lag/backlogs and maintain rebuild procedures.
+5. Publish consistency contracts for UIs/APIs.
 
-Outbox giảm khoảng trống dual-write nhưng **không tự bảo đảm exactly-once end-to-end**: consumer vẫn phải xử lý thông điệp được gửi lặp.
+Outbox narrows dual-write gaps yet **does not guarantee end-to-end exactly-once**: consumers must handle redeliveries.
 
-### 13.2. Không chuyển mọi thao tác sang queue theo trào lưu
+### 13.2. Do Not Shove Every Operation Onto a Queue for Trendiness
 
-Queue làm giảm coupling nhưng có thể khiến API chỉ trả **“đã nhận yêu cầu”** thay cho **“đã đặt hàng thành công”**. Nếu checkout cần xác nhận chắc chắn, phải thiết kế state machine, reservation, idempotency và giao thức bù trừ. Không tự thêm eventual consistency khi nghiệp vụ cần commit đồng bộ.
+Queues reduce coupling yet can force APIs to return **"request accepted"** instead of **"order placed"**. When checkout requires immediate confirmation, design state machines, reservations, idempotency, and compensations. Never inject eventual consistency where business rules demand synchronous commits.
 
-### 13.3. Xác định nguồn sự thật cho từng invariant
+### 13.3. Define One Source of Truth per Invariant
 
-Nếu PostgreSQL và search index đều cho phép sửa trạng thái order độc lập, sẽ phát sinh xung đột khó đối soát. Quy tắc phổ biến là **một authoritative source cho mỗi invariant**, các projection có khả năng rebuild. Multi-master cũng có thể hợp lý nhưng phải định nghĩa rõ conflict resolution và failure model.
+Letting both PostgreSQL and a search index mutate order statuses independently creates intractable conflicts. Standard rule: **one authoritative source per invariant**, with rebuildable projections. Multi-master can work in special cases only with explicit conflict resolution and failure models.
 
-## 14. Java persistence boundary: domain không nên phụ thuộc tên DB
+## 14. Java Persistence Boundaries: Domains Should Not Depend on DB Brand Names
 
-Định nghĩa repository theo **hợp đồng truy cập của nghiệp vụ**, không phải theo mọi thao tác tùy ý một backend tình cờ hỗ trợ.
+Define repositories around **business access contracts**, not arbitrary features a backend happens to expose.
 
 ~~~java
 import java.time.Instant;
@@ -582,182 +582,182 @@ public interface OrderQueryRepository {
 }
 ~~~
 
-Trong Java, **JDBC/Spring JDBC** cho SQL tường minh; **JPA/Hibernate** giúp quản lý entity nhưng cần chú ý lazy loading, N+1 và flush; Spring Data/client chuyên biệt tiện thao tác kho nhưng không xóa khác biệt consistency, index hay transaction.
+In Java, **JDBC/Spring JDBC** gives explicit SQL; **JPA/Hibernate** manages entities yet demands vigilance over lazy loading, N+1, and flushing; Spring Data/specialized clients simplify store access without erasing differences in consistency, indexing, or transactions.
 
-### 14.1. “Đổi driver là chuyển DB được” thường sai
+### 14.1. "Just Swap Drivers to Switch DBs" Is Usually False
 
-Hai backend cùng có CRUD vẫn có thể khác:
+Two backends sharing CRUD can still diverge on:
 
-- UNIQUE và transaction xuyên nhiều đối tượng.
-- JOIN, aggregation, sort/pagination.
-- Conditional updates và affected rows.
-- Retryable errors, timeout, unknown commit outcome.
-- Decimal, timestamp, JSON, identity mapping.
-- Backup, failover, CDC, security và audit.
-- Cost model, partitioning, indexing và query planner.
+- Uniqueness and multi-object transactions.
+- Joins, aggregations, sorting/pagination.
+- Conditional updates and affected row counts.
+- Retryable errors, timeouts, unknown commit outcomes.
+- Decimals, timestamps, JSON, identity mapping.
+- Backups, failovers, CDC, security, auditing.
+- Cost models, partitioning, indexing, query planners.
 
-Abstraction giúp giảm coupling nhưng không biến các kho thành tương đương. Muốn đổi backend phải kiểm tra **repository contract**, migration dữ liệu và workload benchmark.
+Abstractions lower coupling yet never make stores equivalent. Switching backends requires verifying **repository contracts**, data migrations, and workload benchmarks.
 
-### 14.2. Generic repository có thể che giấu chi phí
+### 14.2. Generic Repositories Can Hide Costs
 
-Một phương thức **findAll()** dễ khiến Java tải hàng triệu records rồi filter trong bộ nhớ, hoặc tạo scan/fan-out trên store phân tán theo key. Thay vào đó, repository nên nói rõ **query shape, tenant predicate, projection, pagination và giới hạn kết quả**.
+A generic **`findAll()`** invites Java to pull millions of rows to filter in memory, or triggers full-cluster scatter/gather scans on partitioned stores. Instead, make repositories express **query shapes, tenant predicates, projections, pagination, and result limits**.
 
-Đừng lựa chọn kho chỉ vì “Spring có starter”, hoặc cho rằng ORM tự tạo index đúng: repository abstraction không thay thế thiết kế access patterns.
+Never pick a store because "Spring has a starter", nor assume ORMs build optimal indexes: repository abstractions never replace access-pattern design.
 
-## 15. Khả năng thay đổi truy vấn theo thời gian
+## 15. How Queries Evolve Over Time
 
-Ngày đầu ứng dụng chỉ lookup bằng ID. Sau sáu tháng có thể cần lọc theo thời gian, phân quyền, phân tích, full-text hoặc báo cáo trên nhiều quan hệ. Không thể dự đoán tất cả, nhưng cần xem:
+Day one an app looks up only by ID. Six months later it needs time-range filters, permissions, analytics, full-text, or multi-relation reports. You cannot predict everything, yet ask:
 
-- Query ad hoc và quan hệ có tăng nhanh không?
-- Optional attributes có biến động lớn không?
-- OLAP có thể được tách khỏi OLTP về sau không?
-- Partition key hiện tại có khiến query mới fan-out không?
-- Có thể export/rebuild read model khi đổi công nghệ không?
-- Java adapters có phụ thuộc API riêng của backend quá sâu không?
-- Migration/index/backfill được làm dần mà không downtime không?
-- Đội ngũ có đủ năng lực vận hành công nghệ mới không?
+- Will ad hoc queries and relationships grow rapidly?
+- Do optional attributes vary wildly?
+- Can OLAP split from OLTP later?
+- Would the current partition key cause new queries to fan out across all shards?
+- Can read models be exported/rebuilt when switching technologies?
+- Are Java adapters overly coupled to proprietary backend APIs?
+- Can migrations/indexes/backfills run gradually without downtime?
+- Can the team operate the new technology reliably?
 
-Một kho linh hoạt hơn có thể hữu ích khi access patterns chưa ổn định. Nhưng **một khả năng giả định trong tương lai không đủ để xây hệ thống phân tán phức tạp ngay ngày đầu**.
+A flexible store helps when access patterns are still settling. Yet **hypothetical future needs never justify building a complex distributed system on day one**.
 
-## 16. Quy trình lựa chọn kho dữ liệu theo bằng chứng
+## 16. Evidence-Based Data Store Selection Process
 
-Một quy trình tốt không bắt đầu bằng slide so sánh logo công nghệ. Nó bắt đầu bằng **luồng nghiệp vụ quan trọng**, bất biến và số đo mà team sẽ phải chịu trách nhiệm sau khi deploy.
+A sound process never starts with vendor logo slides. It starts with **critical business flows**, invariants, and metrics the team will own in production.
 
-### Bước 1 — Xác định hệ thống có thẩm quyền và đối tượng dữ liệu
+### Step 1 — Identify Authoritative Systems and Data Units
 
-Liệt kê:
+List:
 
-- Đối tượng nào đang là **source of truth**: orders, inventory, accounts, catalog, telemetry.
-- Ai có quyền tạo/sửa/xóa và theo ranh giới tenant nào.
-- Đơn vị nào phải commit nguyên tử.
-- Khi mất dữ liệu hoặc restore nhầm mốc, hậu quả nghiệp vụ là gì.
-- Những dữ liệu nào chỉ là projection/cache có thể xây lại.
+- Which objects are **sources of truth**: orders, inventory, accounts, catalog, telemetry.
+- Who may create/edit/delete and within which tenant scopes.
+- Which units must commit atomically.
+- Business impact if data is lost or restored to an older timestamp.
+- Which data is merely rebuildable projections/caches.
 
-Không chọn cache làm source of truth chỉ vì point lookup nhanh nếu nghiệp vụ không chấp nhận dữ liệu bị evict hoặc mất sau failover.
+Never pick a cache as source of truth for fast lookups if the business cannot tolerate evictions or failover loss.
 
-### Bước 2 — Ghi bảng read/write access patterns
+### Step 2 — Document Read/Write Access Patterns
 
-Cho mỗi operation, ghi:
+For every operation, record:
 
-1. Query/command chính xác hoặc pseudo query.
-2. Partition/shard/tenant key và predicate.
+1. Exact query/command or pseudo-query.
+2. Partition/shard/tenant key and predicates.
 3. Payload size, result size, read/write ratio.
-4. Throughput trung bình, đỉnh và burst.
-5. p95/p99 SLO, deadline.
-6. Freshness/consistency/durability cần thiết.
-7. Growth và retention.
-8. Các truy vấn mới dự kiến gần hạn.
+4. Average, peak, and burst throughput.
+5. p95/p99 SLOs and deadlines.
+6. Required freshness/consistency/durability.
+7. Growth and retention.
+8. Expected near-term query additions.
 
-Không dùng yêu cầu “scale 10 triệu người dùng” làm con số duy nhất: **10 triệu tài khoản không cho biết bao nhiêu giao dịch đồng thời, khóa nóng hay query nặng**.
+Never rely on "10 million users scale" as a single number: **10 million accounts tell nothing about concurrent transactions, hot keys, or heavy queries**.
 
-### Bước 3 — Đặt điều kiện loại trừ bắt buộc
+### Step 3 — Set Hard Exclusion Gates
 
-Một số yêu cầu **không được bù bằng điểm mạnh khác**. Ví dụ:
+Some requirements **cannot be traded away for other strengths**. Examples:
 
-- Không thể chấp nhận ghi nửa giao dịch chuyển tiền.
-- Cần quyền đọc phân biệt tenant và audit bắt buộc.
-- RPO/RTO và restore drill phải đạt.
-- Không được mất idempotency khi retry.
-- Phải tuân thủ nơi lưu dữ liệu, mã hóa và retention.
-- Database/driver phải được vận hành và hỗ trợ bởi đội hiện có hoặc nhà cung cấp được chấp thuận.
+- Half-written money transfers are unacceptable.
+- Tenant-isolated reads and mandatory audits are required.
+- RPO/RTO and restore drills must pass.
+- Retry idempotency must hold.
+- Data residency, encryption, and retention rules apply.
+- The DB/driver must be supportable by the team or approved vendors.
 
-Đây là **gates**. Một kho rất nhanh nhưng không đáp ứng gate về transaction hoặc backup phải được loại khỏi vai trò nguồn dữ liệu chính, dù benchmark point lookup đạt 1 ms.
+These are **gates**. A blazing-fast store failing transaction or backup gates must be disqualified as primary source of truth, even if point-lookup benchmarks run in 1 ms.
 
-### Bước 4 — Chọn một số ứng viên có lý do
+### Step 4 — Pick a Small Set of Justified Candidates
 
-Đối với workload order:
+For an ordering workload:
 
-- Ứng viên A: PostgreSQL relational OLTP, index theo tenant/status/time.
-- Ứng viên B: document store với schema/order aggregate và chiến lược transaction.
-- Ứng viên C: key-value/wide-column nếu query gần như hoàn toàn theo key và thật sự cần partition scale, với ranh giới consistency được chứng minh.
+- Candidate A: PostgreSQL relational OLTP, indexed by tenant/status/time.
+- Candidate B: document store with order-aggregate schemas and transaction strategy.
+- Candidate C: key-value/wide-column if queries are almost purely keyed and partition scale is truly needed, with proven consistency boundaries.
 
-Không cần POC 20 sản phẩm. Chọn 2–3 phương án có khả năng đáp ứng yêu cầu, gồm **lựa chọn đơn giản nhất mà đội ngũ vận hành tốt**.
+Do not POC 20 products. Pick 2–3 viable candidates, including the **simplest option the team already operates well**.
 
-### Bước 5 — Benchmark có dữ liệu và failure modes đại diện
+### Step 5 — Benchmark With Representative Data and Failure Modes
 
-Chạy cùng business commands và queries, không chỉ so một lệnh GET hay INSERT tối giản. Gồm:
+Run actual business commands and queries—not trivial `GET` or `INSERT` loops. Include:
 
-- Write transaction có parent/child và constraint.
-- Truy vấn danh sách theo tenant/status/time, keyset pagination.
-- Đọc ngay sau ghi, retry/duplicate ID.
-- Dữ liệu nhiều tenant với skew/hot keys.
-- Concurrency và peak burst.
-- Backup/restore và failover phù hợp.
-- Schema migration, thêm index, backfill.
-- Error handling/recovery và vận hành.
+- Parent/child write transactions with constraints.
+- Tenant/status/time list queries and keyset pagination.
+- Read-after-write, retries/duplicate IDs.
+- Multi-tenant skew and hot keys.
+- Concurrency and peak bursts.
+- Appropriate backups/restores and failovers.
+- Schema migrations, adding indexes, backfills.
+- Error handling/recovery and operations.
 
-### Bước 6 — Chọn với trade-off được ghi thành quyết định
+### Step 6 — Choose With Documented Trade-Offs
 
-Ghi rõ vì sao chọn, nhược điểm chấp nhận, tiêu chí đo lại, trách nhiệm team, phương án nếu workload tăng. Quyết định phải có thể review, không phụ thuộc một thành viên “thấy công nghệ mới hay”.
+State why chosen, accepted downsides, re-evaluation metrics, team ownership, and scaling triggers. Decisions must be reviewable rather than resting on one engineer thinking "the new tech looks cool".
 
-## 17. Ma trận đánh giá: đừng biến điểm số thành sự thật giả
+## 17. Evaluation Matrices: Never Turn Scores Into Fake Truth
 
-Một ma trận có thể giúp so sánh phương án, nhưng không nên biến tính năng định tính thành con số 9.5/10 không có bằng chứng.
+A matrix helps compare options, yet never turn qualitative capabilities into an unverified 9.5/10 score.
 
-| Tiêu chí | Câu hỏi đánh giá | Bằng chứng nên có |
+| Criterion | Evaluation Question | Evidence Needed |
 |---|---|---|
-| Access fit | Truy vấn quan trọng có index/path hiệu quả không? | Query plan, latency, rows scanned |
-| Atomicity | Có commit/rollback toàn đơn vị nghiệp vụ không? | Integration tests và failure injection |
-| Data integrity | UNIQUE, constraints, conditional update xử lý ra sao? | Race tests, duplicate tests |
-| Consistency | Read-after-write và replica freshness thế nào? | Consistency test, lag metrics |
-| Scalability | Throughput đỉnh tại dữ liệu thật và skew? | Load test p95/p99, bottlenecks |
-| Durability | RPO/RTO, backups, WAL, restore? | Restore drill và báo cáo |
-| Security | Tenant isolation, roles, encryption, audit? | Access tests và policy review |
-| Operability | Team có deploy/monitor/upgrade/recover được không? | Runbook, failure drill |
-| Schema evolution | Thêm/đổi field hoặc index có gián đoạn? | Migration rehearsal |
-| Cost | Tổng chi phí sở hữu khi tăng tải? | TCO model và dự báo |
-| Portability | Có thể export/di chuyển mà không mất dữ liệu? | Proof of export/rebuild |
-| Ecosystem Java | Driver, transaction manager, tracing? | Test integration và support policy |
+| Access fit | Do key queries have efficient indexes/paths? | Query plans, latency, rows scanned |
+| Atomicity | Does the whole business unit commit/roll back? | Integration tests and fault injection |
+| Data integrity | How are `UNIQUE`, constraints, conditional updates handled? | Race tests, duplicate tests |
+| Consistency | How do read-after-write and replica freshness behave? | Consistency tests, lag metrics |
+| Scalability | Peak throughput on real data and skew? | Load tests p95/p99, bottlenecks |
+| Durability | RPO/RTO, backups, WAL, restores? | Restore drills and reports |
+| Security | Tenant isolation, roles, encryption, audits? | Access tests and policy reviews |
+| Operability | Can the team deploy/monitor/upgrade/recover? | Runbooks, failure drills |
+| Schema evolution | Do field/index changes disrupt traffic? | Migration rehearsals |
+| Cost | Total cost of ownership as load grows? | TCO model and forecasts |
+| Portability | Can data export/migrate without loss? | Export/rebuild proof |
+| Java ecosystem | Drivers, transaction managers, tracing? | Integration tests and support policy |
 
-### 17.1. Phân biệt gate và ưu tiên
+### 17.1. Distinguish Gates From Preferences
 
-Ví dụ:
+Example:
 
-- **Gate:** tạo order + items + inventory phải nguyên tử trong một DB, hoặc có giao thức thay thế đã phê duyệt.
-- **Gate:** restore drill đạt mục tiêu RPO/RTO.
-- **Ưu tiên:** p99 nhỏ hơn hoặc cost thấp hơn khi các gate đã đạt.
+- **Gate:** creating order + items + inventory must be atomic in one DB, or use an approved alternative protocol.
+- **Gate:** restore drill meets RPO/RTO targets.
+- **Preference:** lower p99 or lower cost once gates pass.
 
-Nếu một phương án không đáp ứng gate, không cộng điểm tốc độ để “bù” cho rủi ro mất dữ liệu.
+If a candidate fails a gate, never award extra speed points to "offset" data-loss risk.
 
-### 17.2. Có thể dùng trọng số nhưng phải khai báo giả định
+### 17.2. Weights Are Allowed When Assumptions Are Declared
 
-Ví dụ nhóm chọn trọng số: correctness 35%, query fit 25%, performance 20%, operations 15%, cost 5%. Đây là **phương án tổ chức ưu tiên mang tính ví dụ**, không phải công thức chuẩn. Kết quả cần được xem lại khi workload và rủi ro đổi.
+Suppose a team weighs correctness 35%, query fit 25%, performance 20%, operations 15%, cost 5%. That is an **illustrative priority scheme**, not a universal formula. Revisit when workloads or risk profiles shift.
 
-Một lựa chọn khác có thể ưu tiên latency hoặc TCO cao hơn, nhưng vẫn phải đạt các gate về an toàn dữ liệu và tuân thủ.
+Another workload might weigh latency or TCO higher while still requiring all data-safety and compliance gates to pass.
 
-## 18. POC/benchmark đúng nghĩa: test workloads và consistency
+## 18. Real POCs/Benchmarks: Test Workloads and Consistency
 
-### 18.1. Kịch bản ví dụ cho dịch vụ đơn hàng
+### 18.1. Sample Scenario for an Order Service
 
-Giả sử (con số **giả định**) cần:
+Suppose (**hypothetical** numbers) requirements are:
 
-- 300 create-order/s đỉnh, mỗi order trung bình 4 items.
-- 2.000 point reads/s và 900 list queries/s.
-- p99 create-order dưới 150 ms, list page dưới 120 ms.
-- Tối đa 20 triệu orders hiện tại; 70% traffic thuộc 10% tenants lớn.
-- Không được ghi trùng operation_id hay tạo order thiếu item.
-- Cần đọc đơn vừa tạo ngay sau COMMIT trên API xác nhận.
-- Backup/restore phải đáp ứng RPO/RTO do nghiệp vụ phê duyệt.
+- 300 create-order/s peak, averaging 4 items per order.
+- 2,000 point reads/s and 900 list queries/s.
+- p99 create-order under 150 ms, list page under 120 ms.
+- Up to 20 million current orders; 70% traffic from top 10% large tenants.
+- Zero duplicate `operation_id` writes or itemless orders.
+- Immediate post-COMMIT reads on confirmation API.
+- Backups/restores meeting business-approved RPO/RTO.
 
-Một POC nên tạo dữ liệu có phân bố tenant/status/time giống kỳ vọng, bao gồm các **hot tenants** và đợt peak chứ không chỉ INSERT tuần tự vào bảng trống.
+A proper POC seeds expected tenant/status/time distributions—including **hot tenants** and burst peaks—rather than sequential inserts into empty tables.
 
-### 18.2. Kịch bản functional correctness
+### 18.2. Functional Correctness Scenarios
 
-Không chỉ đo thời gian:
+Measure more than latency:
 
-1. Chèn cùng operation ID từ hai request cạnh tranh.
-2. Gây lỗi khi chèn item thứ hai, kiểm parent và items rollback.
-3. Cập nhật tồn kho cùng SKU từ nhiều transaction, kiểm không âm.
-4. Đọc ngay sau ghi từ đường route được công bố cho client.
-5. Thử failover/reconnect, SQLSTATE handling và unknown COMMIT outcome.
-6. Đo latency khi database đầy index, WAL nhiều và autovacuum đang hoạt động.
-7. Kiểm tra backup và restore trên môi trường độc lập.
+1. Submit identical operation ID from two competing requests.
+2. Fault on inserting the second item; confirm parent and items roll back.
+3. Update stock on the same SKU across concurrent transactions; verify non-negative.
+4. Read immediately after write via the published client route.
+5. Test failover/reconnects, SQLSTATE handling, and unknown `COMMIT` outcomes.
+6. Measure latency with full indexes, heavy WAL, and active autovacuum.
+7. Test backup and restore in an isolated environment.
 
-**Nếu một candidate không bảo vệ invariants theo yêu cầu, không được tuyên bố “đạt POC” chỉ vì throughput cao.**
+**If a candidate fails required invariants, never mark the POC "passed" because throughput looks high.**
 
-### 18.3. Kịch bản PostgreSQL: xem plan thật
+### 18.3. PostgreSQL Scenario: Inspect Real Plans
 
-Với một fixture có quy mô và phân bố gần workload đích:
+On a fixture matching target scale and skew:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -769,117 +769,117 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-**EXPLAIN ANALYZE thực sự thực thi truy vấn**. Ví dụ SELECT không thay đổi dữ liệu, nhưng nếu dùng trên DML, lệnh có thể làm thay đổi dữ liệu và cần transaction/test DB được kiểm soát.
+**`EXPLAIN ANALYZE` actually executes the statement.** `SELECT` changes no data, whereas running it on DML alters rows unless wrapped in controlled test transactions.
 
-Cần xem:
+Inspect:
 
-- Actual rows, estimated rows và chênh lệch ước lượng.
-- Index scan/seq scan và nguyên nhân lựa chọn.
-- Buffers read/hit, I/O, rows removed by filter.
-- Planning/execution time, kích thước dữ liệu.
-- Độ ổn định ở tenant nhỏ và tenant lớn.
+- Actual rows, estimated rows, and estimation gaps.
+- Index scan vs. seq scan and planner reasoning.
+- Buffers hit/read, I/O, rows removed by filter.
+- Planning/execution times, data footprint.
+- Stability across small vs. huge tenants.
 
-Không so kết quả từ một bảng 20 hàng với workload 20 triệu hàng rồi chọn công nghệ dựa trên đó.
+Never test on a 20-row table and extrapolate to 20 million rows to pick a database.
 
-### 18.4. Thang đo có đơn vị rõ ràng
+### 18.4. Metrics With Clear Units
 
-| Metric | Đo điều gì? |
+| Metric | What It Measures |
 |---|---|
-| **orders/s** | Đơn được commit thành công mỗi giây |
-| **rows written/s** | Số hàng ghi trên toàn hệ |
-| **query p50/p95/p99** | Độ trễ từng đường query |
-| **error/timeout rate** | Tỷ lệ lỗi và quá hạn |
-| **connection/pool wait** | Chờ mượn connection |
-| **lock wait/deadlock** | Tranh chấp transaction |
-| **CPU/disk/network/WAL** | Tài nguyên tiêu thụ |
-| **replication lag** | Khả năng phục vụ stale read/failover |
-| **backup and restore duration** | RTO đo được |
-| **bytes stored per business record** | Write amplification/index/storage |
-| **cost per workload window** | Chi phí tại tải cụ thể |
+| **orders/s** | Orders committed successfully per second |
+| **rows written/s** | Total row writes across tables |
+| **query p50/p95/p99** | Latency per query path |
+| **error/timeout rate** | Failure and deadline breach rates |
+| **connection/pool wait** | Time waiting to borrow connections |
+| **lock wait/deadlock** | Transaction contention |
+| **CPU/disk/network/WAL** | Resource consumption |
+| **replication lag** | Stale read / failover exposure |
+| **backup & restore duration** | Measured RTO |
+| **bytes stored per business record** | Write amplification / index / storage overhead |
+| **cost per workload window** | Real cost at target load |
 
-**TPS giảm không nhất thiết có nghĩa hệ thống tệ hơn** nếu đã gom nhiều rows/transaction; **rows/s cao cũng không đủ** nếu p99 request nghiệp vụ vượt SLO hoặc ràng buộc dữ liệu bị phá.
+**Lower TPS is not automatically worse** if batching multiple rows per transaction; **high rows/s is useless** if business p99 breaches SLOs or invariants fail.
 
-## 19. Benchmark sai sẽ chọn nhầm database
+## 19. Bad Benchmarks Pick the Wrong Database
 
-Những lỗi phổ biến khi làm POC:
+Common POC mistakes:
 
-| Cách benchmark sai | Hậu quả |
+| Bad Benchmark Practice | Consequence |
 |---|---|
-| Chỉ đọc bằng ID | Không thấy chi phí query đa điều kiện/join |
-| Chỉ INSERT vào DB trống | Không thấy index maintenance, WAL, vacuum và retention |
-| Dùng payload nhỏ đồng nhất | Không bộc lộ tài liệu lớn hoặc hot partitions |
-| Tải không có peak hoặc multi-tenancy | Không thấy skew, lock contention |
-| So managed cluster mạnh với single node yếu | Kết luận công nghệ sai vì cấu hình không công bằng |
-| Bật caching ở một phương án, tắt ở phương án khác | Đo cache thay vì database |
-| Không chạy full transaction | Không đo đúng latency của nghiệp vụ |
-| Không xác minh kết quả | Thông lượng cao vì ghi rơi hoặc thiếu dữ liệu |
-| Không tính chi phí backup/failover | Lựa chọn rẻ giả tạo |
-| Không có thời gian warm-up và lặp lại | Dễ bị ảnh hưởng cache, checkpoint, GC |
-| Đo average mà bỏ p99 | Che tail latency và timeout |
-| Không test schema migration | Chưa biết vận hành thay đổi dữ liệu thế nào |
+| Reading only by ID | Misses multi-predicate/join query costs |
+| Inserting only into an empty DB | Hides index maintenance, WAL, vacuum, retention costs |
+| Uniform small payloads | Hides large documents or hot partitions |
+| Steady load without peaks or multi-tenancy | Hides skew and lock contention |
+| Comparing a beefy managed cluster to a tiny single node | Biases technology conclusions via unfair hardware |
+| Caching enabled on one option, off on another | Benchmarks cache instead of the database |
+| Skipping full transactions | Underreports true business latency |
+| Skipping result verification | Inflates throughput via dropped writes or missing rows |
+| Ignoring backup/failover cost | Artificially cheap estimates |
+| Skipping warm-ups and repeated trials | Skewed by cold caches, checkpoints, GC |
+| Reporting averages while hiding p99 | Conceals tail latency and timeouts |
+| Skipping schema migrations | Leaves operational evolution untested |
 
-**Benchmark phải công bằng về mục tiêu phục vụ**, không nhất thiết giống nhau về thông số phần cứng tuyệt đối. Điều quan trọng là chi phí/tài nguyên để mỗi phương án đáp ứng cùng nghiệp vụ và SLO.
+**Benchmarks must be fair on business targets**, not necessarily identical raw hardware specs. What matters is the cost and resources each option needs to satisfy the exact same functionality and SLOs.
 
-### 19.1. Test dữ liệu lỗi và replay
+### 19.1. Test Failures and Replays
 
-Một kho phục vụ được 10.000 writes/s trong điều kiện không lỗi có thể không phù hợp nếu failover gây mất các giao dịch mà nghiệp vụ yêu cầu bền vững. Cần đo khả năng phục hồi và bất biến khi:
+A store sustaining 10,000 writes/s when healthy may fail if failovers drop transactions the business requires to be durable. Verify recovery and invariants under:
 
-- Transaction timeout.
-- Node restart hoặc loss of connectivity.
-- Replica chậm hoặc chuyển vai trò.
-- Schema version cũ/mới cùng hoạt động.
-- Consumer outbox nhận lặp hoặc thiếu tạm thời.
-- Restore và đối soát dữ liệu.
+- Transaction timeouts.
+- Node restarts or lost connectivity.
+- Lagging or promoted replicas.
+- Coexisting old/new schema versions.
+- Duplicate or temporarily missing outbox deliveries.
+- Restores and data reconciliation.
 
-**Tính đúng khi gặp lỗi là một phần của kết quả POC**, không phải việc để sau khi đã chọn sản phẩm.
+**Correctness under failure is part of POC results**, never something deferred until after signing the contract.
 
-## 20. Case study: chọn kho cho ứng dụng thương mại Java
+## 20. Case Study: Choosing Stores for a Java E-Commerce App
 
-Giả sử nhóm có các chức năng:
+Suppose an application needs:
 
-- Khách đặt hàng và xem đơn theo ID.
-- Nhân viên lọc đơn theo tenant/status/date.
-- Catalog có thuộc tính sản phẩm linh hoạt.
-- Người dùng tìm sản phẩm bằng từ khóa.
-- Hệ thống thu thập click/view events để làm báo cáo.
-- Có thể bổ sung semantic search trong tương lai.
+- Customers placing orders and viewing by ID.
+- Staff filtering orders by tenant/status/date.
+- Catalogs with flexible product attributes.
+- Keyword product search.
+- Click/view event collection for reporting.
+- Potential future semantic search.
 
-Không nên quyết định “công ty làm thương mại điện tử, vậy phải dùng document DB cho tất cả”. Hãy phân tích theo từng đơn vị.
+Never say "we're e-commerce, so put everything in a document DB." Analyze unit by unit.
 
-### 20.1. Orders và order_items
+### 20.1. Orders and `order_items`
 
-Yêu cầu: tạo đơn + dòng hàng nguyên tử, UNIQUE operation ID theo tenant, foreign key, transaction đồng thời, truy vấn lọc và phân trang. **Ứng viên khởi đầu hợp lý:** PostgreSQL relational OLTP với index theo access patterns và integration tests.
+Requirements: atomic order + lines, tenant-scoped `UNIQUE` operation ID, foreign keys, concurrent transactions, filtered/paginated queries. **Sensible starting candidate:** PostgreSQL relational OLTP with access-pattern indexes and integration tests.
 
-Đây không phải khẳng định PostgreSQL thắng mọi quy mô. Nếu workload thực tế vượt một node, có thể đánh giá partitioning, vertical scaling, read replicas, sharding hoặc hệ phân tán khác **trên bằng chứng bottleneck**, thay vì nhảy thẳng sang giải pháp đắt nhất.
+This does not claim PostgreSQL wins at every scale. If real load outgrows a single node, evaluate partitioning, vertical scaling, read replicas, sharding, or another distributed store **grounded in bottleneck evidence**, rather than jumping straight to the most complex architecture.
 
 ### 20.2. Catalog
 
-Yêu cầu: tìm bằng product ID, cập nhật một số optional attributes, lọc theo category và tenant. Hai phương án có thể thử:
+Requirements: lookup by product ID, updating optional attributes, filtering by category and tenant. Two viable options:
 
-- **PostgreSQL với cột chính + JSONB** cho optional attributes, index theo truy vấn.
-- **Document database** nếu aggregate đơn giản, thay đổi cấu trúc nhiều và các truy vấn document fit tốt.
+- **PostgreSQL core columns + `JSONB`** for optional attributes, indexed per query.
+- **Document database** if aggregates are self-contained, schemas shift frequently, and document queries fit cleanly.
 
-Đánh giá cả nhu cầu joins, số update đa document, tenant filtering, indexing, schema evolution và TCO. Đừng chọn document chỉ vì payload API là JSON.
+Evaluate join needs, multi-document updates, tenant filtering, indexing, schema evolution, and TCO. Never pick a document DB solely because API payloads use JSON.
 
 ### 20.3. Search
 
-Yêu cầu: full-text, ranking, synonyms và facet. Bắt đầu kiểm thử PostgreSQL full-text nếu scope nhỏ. Khi không đạt relevance/latency SLO, bổ sung search index riêng với outbox/CDC.
+Requirements: full-text, ranking, synonyms, facets. Test PostgreSQL full-text first if scope is modest. Once relevance/latency exceeds SLOs, add a dedicated search index fed by outbox/CDC.
 
-Search index là **projection có thể xây lại**, không cho phép ghi trạng thái đơn hàng vào search như nguồn sự thật cạnh tranh.
+The search index is a **rebuildable projection**; never let order status updates write directly to search as a competing source of truth.
 
-### 20.4. Clickstream/analytics
+### 20.4. Clickstream/Analytics
 
-Yêu cầu: append nhiều, retention ngắn cho raw, aggregate theo ngày/tenant. Có thể thu vào event pipeline, lưu raw ở object/time-series store và phân tích bằng warehouse. Cần biết ingest peak, late events, PII và độ trễ báo cáo chấp nhận được.
+Requirements: heavy appends, short raw retention, daily/tenant aggregates. Feed through an event pipeline into object/time-series storage and query via an analytical warehouse. Know peak ingest, late events, PII, and acceptable reporting lag.
 
-Không đặt báo cáo aggregate lớn trực tiếp trên transaction-critical primary khi nó gây giảm SLO đặt hàng.
+Never run massive analytical aggregations on the transaction-critical primary during peak hours if doing so degrades checkout SLOs.
 
-### 20.5. Recommendation/semantic search
+### 20.5. Recommendations / Semantic Search
 
-Chỉ khi có nhu cầu và dữ liệu thực, mới benchmark vector similarity, recall và ACL. Lựa chọn có thể là extension vector trong PostgreSQL hoặc index chuyên biệt. Cần quản lý embedding version và update/delete; không migrate transactional orders sang vector store.
+Only when real requirements and data exist, benchmark vector similarity, recall, and ACLs. Options include PostgreSQL vector extensions or specialized indexes. Manage embedding versions and updates/deletes; never migrate transactional orders into a vector store.
 
-### 20.6. Quyết định giai đoạn đầu có thể ít hệ thống hơn dự kiến
+### 20.6. Phase-One Designs May Need Fewer Stores Than Expected
 
-Một bản thiết kế **đơn giản nhưng có đường mở rộng**:
+A **simple yet extensible** architecture:
 
 ~~~text
                  Java Services
@@ -891,343 +891,343 @@ Một bản thiết kế **đơn giản nhưng có đường mở rộng**:
             |
         Outbox events
             |
-            +--> Search projection (khi thật sự cần)
-            +--> Analytics pipeline (khi tải báo cáo cần)
-            +--> Vector projection (khi feature được xác nhận)
+            +--> Search projection (only when genuinely needed)
+            +--> Analytics pipeline (when reporting load demands)
+            +--> Vector projection (when feature validated)
 ~~~
 
-Giai đoạn đầu chỉ cần PostgreSQL và monitoring/backup phù hợp nếu các access patterns đã đạt SLO. Các kho phụ trợ được thêm **khi có bằng chứng** và có chiến lược xây lại từ nguồn, thay vì dựa trên trào lưu.
+Initially, PostgreSQL plus solid monitoring/backups suffices if all access patterns meet SLOs. Auxiliary stores enter **when backed by evidence** with clear rebuild-from-source paths, never on hype.
 
-### 20.7. Một quyết định lưu trữ không loại bỏ nhu cầu thiết kế tốt
+### 20.7. Picking the Right Store Does Not Eliminate Design Bugs
 
-Dù chọn PostgreSQL, vẫn có thể làm sai:
+Even on PostgreSQL, you can still fail by:
 
-- Không index cột tenant/status/time dùng thường xuyên.
-- ORM tải toàn bộ order_items theo N+1 queries.
-- Transaction giữ khóa qua HTTP call.
-- Thiếu unique operation ID và retry mù khi COMMIT chưa rõ.
-- Không có migrations/backup/restore drills.
-- Truy vấn báo cáo lâu trên primary vào giờ cao điểm.
+- Skipping indexes on hot tenant/status/time predicates.
+- Loading `order_items` via ORM N+1 queries.
+- Holding transactions open across HTTP calls.
+- Omitting unique operation IDs and retrying blindly on unknown `COMMIT`s.
+- Skipping migrations/backups/restore drills.
+- Running long analytical reports on the primary at peak traffic.
 
-**Chọn đúng nhóm kho chỉ là điểm bắt đầu; access path, transaction boundary và vận hành quyết định tính đúng thực tế.**
+**Choosing the right store category is just the starting point; access paths, transaction boundaries, and operations determine actual correctness.**
 
-## 21. Tổng chi phí sở hữu (TCO) và vận hành
+## 21. Total Cost of Ownership (TCO) and Operations
 
-Giá niêm yết theo GB hoặc request là một phần nhỏ của quyết định. Tổng chi phí có thể bao gồm:
+Sticker price per GB or request is a tiny piece of cost. Total cost includes:
 
-| Nhóm chi phí | Câu hỏi |
+| Cost Category | Question |
 |---|---|
-| Compute/requests | P99/peak cần bao nhiêu node/CPU/throughput? |
-| Storage | Bản sao, index, WAL, snapshot, tiering, compression |
-| Network | Cross-AZ/region replication, egress và ETL |
-| Backup/retention | Kho độc lập, encryption, restore tests |
-| Migration | Chuyển dữ liệu cũ, dual-write, backfill và downtime |
-| Operations | Upgrade, failover, monitoring, incident response |
-| Developer productivity | Debug query, transaction, mapping và SDK |
-| Security/compliance | IAM, key rotation, audit, data residency |
-| Data movement | CDC/outbox, pipelines, replay, schema versioning |
-| Lock-in | Thay sản phẩm có tốn bao nhiêu thời gian/chuyển đổi? |
+| Compute/requests | How many nodes/CPUs/throughput needed at p99/peak? |
+| Storage | Replicas, indexes, WAL, snapshots, tiering, compression |
+| Network | Cross-AZ/region replication, egress, ETL |
+| Backups/retention | Independent vaults, encryption, restore drills |
+| Migration | Legacy data conversion, dual-writes, backfills, downtime |
+| Operations | Upgrades, failovers, monitoring, incident response |
+| Developer productivity | Debugging queries, transactions, mappings, SDKs |
+| Security/compliance | IAM, key rotation, audits, data residency |
+| Data movement | CDC/outbox, pipelines, replays, schema versioning |
+| Lock-in | How costly/slow is switching products later? |
 
-Một sản phẩm có giá request thấp nhưng cần thêm một đội vận hành, một ETL pipeline và ba bản sao có thể **đắt hơn** một PostgreSQL managed đáp ứng cùng SLO.
+A store with low per-request pricing requiring a dedicated ops team, ETL pipelines, and three copies can **cost more** than a managed PostgreSQL instance meeting the same SLOs.
 
-Ngược lại, một kho chuyên dụng có thể tiết kiệm đáng kể ở quy mô lớn nhờ query/retention phù hợp. Kết luận phải dựa trên **chi phí tại workload dự kiến và khả năng tăng trưởng**, không phải niềm tin chung “managed = rẻ” hay “open source = miễn phí”.
+Conversely, a specialized store can save hugely at large scale when query/retention shapes match. Decide on **cost at projected workload and growth**, never generic slogans like "managed = cheap" or "open source = free".
 
-### 21.1. Tính cả chi phí khi hệ thống gặp lỗi
+### 21.1. Account for Failure Costs
 
-- Khi index cần rebuild, mất bao lâu và ai trực xử lý?
-- Khi primary chết, có failover an toàn theo RPO không?
-- Khi một shard nóng, có cách phân tải không gián đoạn không?
-- Khi backup hỏng, restore test có phát hiện từ trước không?
-- Khi cần xóa dữ liệu người dùng, có kiểm soát được các bản sao/backup/index không?
+- When an index needs rebuilding, how long does it take and who handles on-call?
+- When primary dies, is failover safe within RPO?
+- When a shard runs hot, can load be split without downtime?
+- When backups corrupt, do restore drills catch it early?
+- When deleting user data, can all replicas/backups/indexes comply?
 
-Một lựa chọn đạt latency trung bình tốt nhưng không có runbook và restore được thử nghiệm vẫn có rủi ro vận hành cao.
+An option with fast average latency yet no runbooks or tested restores carries high operational risk.
 
-## 22. Kế hoạch đổi kho dữ liệu nếu quyết định ban đầu không còn phù hợp
+## 22. Planning Store Migrations If Initial Choices Stop Fitting
 
-Dù quyết định hiện tại đúng, access patterns có thể đổi. Cần tính trước **khả năng tiến hóa**, không phải sợ thay đổi tới mức chọn kiến trúc quá phức tạp từ đầu.
+Even right initial choices can be outgrown as access patterns evolve. Plan **evolvability**, without over-engineering distributed architectures on day one.
 
-### 22.1. Migration không đơn giản là export rồi import
+### 22.1. Migration Is Never Simply Export Then Import
 
-Chuyển từ PostgreSQL sang document store có thể cần:
+Moving from PostgreSQL to a document store can require:
 
-1. Định nghĩa model document/aggregate mới và khóa truy cập.
-2. Migrate dữ liệu cũ, kiểm đếm và đối soát giá trị.
-3. Xây index, constraint thay thế hoặc validation ở tầng ứng dụng.
-4. Cập nhật Java repository adapter và transaction boundaries.
-5. Đồng bộ cập nhật phát sinh trong lúc backfill.
-6. Kiểm tra tenant isolation, authorization và dữ liệu nhạy cảm.
-7. Thử failover, timeout, unknown COMMIT outcome và retry.
-8. Tổ chức cutover, rollback plan và cleanup.
+1. Defining new document/aggregate models and access keys.
+2. Migrating historical data, counting, and reconciling values.
+3. Building indexes, replacement constraints, or app-level validation.
+4. Updating Java repository adapters and transaction boundaries.
+5. Syncing live mutations occurring during backfill.
+6. Checking tenant isolation, authz, and sensitive data.
+7. Testing failovers, timeouts, unknown `COMMIT`s, and retries.
+8. Orchestrating cutovers, rollback plans, and cleanup.
 
-Với nhiều backend cùng hoạt động, dual-write dễ phát sinh khác biệt; cần CDC/outbox, idempotency và reconciliation theo từng giai đoạn.
+While two backends run live, dual-writes drift easily; rely on CDC/outbox, idempotency, and phased reconciliation.
 
-### 22.2. Mẫu migration có kiểm chứng
+### 22.2. Verified Migration Pattern
 
 ~~~text
-Source of truth hiện tại
+Current source of truth
           |
-          +-- Snapshot/backfill có checkpoint
+          +-- Checkpointed snapshot/backfill
           |
-          +-- CDC/outbox theo dõi thay đổi mới
+          +-- CDC/outbox capturing ongoing changes
                      |
                      v
               Target datastore
                      |
-               So sánh dữ liệu
+               Compare data
                      |
-               Shadow reads/queries
+             Shadow reads/queries
                      |
             Canary read traffic
                      |
-            Controlled cutover
+             Controlled cutover
                      |
-            Decommission sau rollback window
+          Decommission after rollback window
 ~~~
 
-Không tự ghi song song với hai nguồn sự thật mà chưa quyết định cách xử lý xung đột. Trong quá trình canary, có thể đọc target ở chế độ shadow rồi so sánh với source mà **không dùng kết quả target để quyết định nghiệp vụ** cho tới khi đạt tiêu chí.
+Never write independently to two sources of truth without a conflict-resolution protocol. During canaries, run shadow reads comparing target against source without **letting target results drive business decisions** until acceptance checks pass.
 
-### 22.3. Tiêu chí dừng hoặc quay lại
+### 22.3. Stop or Rollback Triggers
 
-- Tỷ lệ mismatch dữ liệu vượt ngưỡng.
-- p99 hoặc error rate vượt SLO.
-- Event backlog không bắt kịp.
-- Tenant/ACL test thất bại.
-- Backup/restore target chưa đạt.
-- Không xử lý được retry/unknown commit outcome.
-- Tổng chi phí vận hành vượt phạm vi phê duyệt.
+- Data mismatch rates exceed thresholds.
+- p99 or error rates breach SLOs.
+- Event backlogs fall behind.
+- Tenant/ACL tests fail.
+- Backup/restore targets fail.
+- Retries/unknown commit outcomes cannot be handled safely.
+- Operational costs exceed approved budgets.
 
-**Rollback window phải được thiết kế trước**, nhất là khi app đã bắt đầu ghi những field mà datastore cũ chưa biểu diễn được.
+**Design rollback windows upfront**, especially once apps write fields the legacy store cannot represent.
 
-## 23. Bảo mật, tenant isolation và compliance là access patterns bắt buộc
+## 23. Security, Tenant Isolation, and Compliance Are Mandatory Access Patterns
 
-Một kho chỉ được chọn sau khi trả lời những câu hỏi này:
+Approve a store only after answering:
 
-1. Mỗi query theo tenant có bị kiểm soát ở điểm truy cập đúng không?
-2. Kho có role/policy/permission đáp ứng mô hình phân quyền không?
-3. Ai có thể truy cập backup, replica và search projection?
-4. Có mã hóa khi truyền, lưu, quản lý khóa và rotate không?
-5. Có audit theo user/service và trace tới transaction không?
-6. PII bị loại/mask trong cache, analytics, vector index và logs chưa?
-7. Có dữ liệu nào phải ở một region theo quy định áp dụng không?
-8. Có hỗ trợ xóa/retention nhất quán qua các bản sao theo chính sách không?
+1. Is every tenant query enforced at the right access point?
+2. Does the store offer roles/policies/permissions matching our authz model?
+3. Who can access backups, replicas, and search projections?
+4. Are encryption in transit/at rest, key management, and rotation supported?
+5. Are user/service actions audited and traceable to transactions?
+6. Is PII redacted/masked in caches, analytics, vector indexes, and logs?
+7. Must certain data stay pinned to regulated regions?
+8. Are policy-mandated deletions/retention consistent across all copies?
 
-### 23.1. Search và vector index không được bỏ qua ACL
+### 23.1. Search and Vector Indexes Must Never Bypass ACLs
 
-Một retrieval index có thể trả candidates thuộc nhiều tenants. Nếu service chỉ lọc quyền **sau khi** đã đưa snippet hoặc embedding metadata vào logs/response, có thể lộ dữ liệu trước khi lọc.
+Retrieval indexes can return candidates spanning tenants. If services filter permissions **only after** logging snippets or embedding metadata, unauthorized data leaks beforehand.
 
-Cần đưa tenant/ACL filters vào query và **kiểm tra quyền trước khi trả kết quả** bằng nguồn đáng tin, tùy mô hình; đồng thời kiểm thử trường hợp index chưa nhận bản cập nhật quyền mới.
+Push tenant/ACL filters into retrieval queries and **re-verify permissions before returning results** via trusted sources as appropriate, while testing stale indexes lagging behind permission revocations.
 
-### 23.2. Phân vùng không tự bằng phân quyền
+### 23.2. Partitioning Is Not Authorization
 
-Dùng shard key = tenant_id không tự bảo đảm một tenant không đọc nhầm data của tenant khác. Java queries, authorization, connection routing, row-level security (nếu dùng) và integration tests đều phải thống nhất.
+Setting `shard_key = tenant_id` does not automatically keep one tenant from reading another's rows. Java queries, authz checks, connection routing, row-level security (if used), and integration tests must align.
 
-Khi một request thiếu tenant predicate hoặc route sai shard, hậu quả có thể là **data leak**, không chỉ latency tăng.
+Missing a tenant predicate or misrouting shards causes a **data leak**, not merely higher latency.
 
-### 23.3. Backup và phục hồi là một phần lựa chọn kho
+### 23.3. Backups and Recovery Are Part of Store Selection
 
-Một managed DB có backup tự động nhưng chưa biết bản backup phục hồi được hay không thì chưa đủ đánh giá durability. Cần test restore đến mốc đã cam kết, đo RPO/RTO, xem cơ chế encryption, quyền và retention. Đừng so chi phí kho chỉ theo khả năng ghi, bỏ qua recovery.
+Managed DBs with auto-backups whose restorability is untested provide insufficient durability evidence. Test restores to target timestamps, measure RPO/RTO, and audit encryption, access controls, and retention. Never compare store costs purely on write throughput while ignoring recovery.
 
-## 24. Dấu hiệu nhận biết lựa chọn công nghệ theo trào lưu
+## 24. Signs of Trend-Driven Technology Choices
 
-| Phát biểu/thiết kế | Vấn đề | Câu hỏi sửa |
+| Claim / Design | Flaw | Corrective Question |
 |---|---|---|
-| “Ai cũng dùng NoSQL để scale.” | Không có workload/consistency model | Query và peak load thực sự là gì? |
-| “Dữ liệu JSON phải ở document store.” | Nhầm serialization với storage design | Đọc/ghi aggregate và joins như thế nào? |
-| “Redis nhanh, dùng làm database chính luôn.” | Bỏ qua durability/eviction/restore | RPO/RTO và dữ liệu nào được mất? |
-| “Elastic/search đủ cho orders.” | Nhầm index tra cứu với nguồn giao dịch | UNIQUE, transaction và cập nhật tức thời ở đâu? |
-| “Vector DB là nơi lưu mọi tài liệu.” | Bỏ qua ACL, exact search và source of truth | Embedding index đóng vai trò nào? |
-| “Có nhiều quan hệ nên tất cả phải graph.” | Không xét query traversal thật | Query có chiều sâu biến thiên không? |
-| “Cứ shard trước để chuẩn bị scale.” | Tăng complexity trước khi cần | Bottleneck hiện tại và ngưỡng kích hoạt? |
-| “Mỗi microservice chọn DB riêng theo sở thích.” | Nhiều semantics, dual-write và ops | Mỗi store giải quyết access pattern nào? |
-| “ORM sẽ làm query nhanh.” | N+1/index/transaction không tự biến mất | EXPLAIN và query count có gì? |
-| “Cloud managed sẽ xử lý tất cả backup.” | Không đo restore/RPO | Có restore drill và kiểm WAL/manifest không? |
-| “Benchmark chỉ cần lấy một key thật nhanh.” | Không đại diện business workload | Các read/write paths phổ biến và critical là gì? |
-| “Thêm index để chữa mọi query.” | Tăng write cost và storage | Index nào phục vụ predicate/sort cụ thể? |
-| “Nếu DB không đủ nhanh, thêm cache.” | Che query/lock vấn đề và thêm stale data | Query plan/transaction bottleneck ban đầu? |
-| “Read replica luôn có dữ liệu mới nhất.” | Bỏ qua replication lag | Read consistency contract là gì? |
-| “Đổi DB chỉ cần đổi dependency.” | Chênh lệch semantics, schema, query | Contract tests và migration plan ở đâu? |
-| “Data store nào cũng có transaction giống nhau.” | Phạm vi/level/durability khác nhau | Những key nào commit cùng nhau, dưới isolation nào? |
-| “Đã có event broker thì không cần database.” | Nhầm event log với read model | Query state hiện tại được phục vụ từ đâu? |
-| “Đến lúc cần mới tính vận hành.” | Backup, IAM, incidents tốn lớn | Ai chịu SLO/on-call/restore? |
+| "Everyone uses NoSQL to scale." | Lacks workload/consistency model | What are the real queries and peak loads? |
+| "JSON data belongs in a document store." | Confuses serialization with storage design | How are aggregates read/written and joined? |
+| "Redis is fast—use it as the primary DB." | Ignores durability/eviction/restore | What are RPO/RTO and tolerable losses? |
+| "Elastic/search is enough for orders." | Confuses search indexes with transaction ledgers | Where live `UNIQUE`, transactions, and immediate updates? |
+| "Store all documents in a vector DB." | Ignores ACLs, exact match, source of truth | What exact role does the embedding index serve? |
+| "Lots of relations means we need graph." | Ignores actual traversal shapes | Do queries traverse variable multi-hop depths? |
+| "Shard upfront for future scale." | Adds complexity prematurely | What is the current bottleneck and trigger threshold? |
+| "Every microservice picks its favorite DB." | Multiplies semantics, dual-writes, ops burden | Which access pattern does each store solve? |
+| "ORM makes queries fast." | N+1/indexes/transactions do not vanish | What do `EXPLAIN` and query counts show? |
+| "Cloud managed handles all backups." | Unmeasured restores/RPO | Have restore drills and WAL/manifests been verified? |
+| "Benchmark by reading one key fast." | Misrepresents business workload | What are common and critical read/write paths? |
+| "Add indexes to fix every query." | Increases write cost and storage | Which index serves which exact predicate/sort? |
+| "DB too slow? Add a cache." | Masks bad queries/locks and adds stale reads | What is the underlying plan/transaction bottleneck? |
+| "Read replicas always have latest data." | Ignores replication lag | What is the read consistency contract? |
+| "Switching DBs is just changing a dependency." | Ignores semantics, schemas, query differences | Where are contract tests and migration plans? |
+| "Every data store has identical transactions." | Scopes/levels/durability vary | Which keys commit together, at what isolation? |
+| "With an event broker, no DB needed." | Confuses event logs with queryable read models | Where are current-state queries served? |
+| "We'll figure out ops later." | Backups, IAM, and incidents carry huge cost | Who owns SLOs, on-call, and restores? |
 
-Điểm chung của các sai lầm là **lấy tính năng nổi bật của sản phẩm thay cho chứng cứ về khả năng đáp ứng nghiệp vụ cụ thể**.
+The shared flaw is **substituting product marketing highlights for proof of meeting concrete business requirements**.
 
-## 25. Bài tập tình huống
+## 25. Case-Based Exercises
 
-### Bài 1 — Chọn theo nhãn NoSQL
+### Exercise 1 — Choosing by the NoSQL Label
 
-Một nhóm có 200 đơn/s ở đỉnh, cần tạo đơn + dòng hàng + giảm tồn kho nguyên tử, nhưng muốn dùng một key-value store vì đọc theo ID rất nhanh. Điều gì phải được xác minh trước khi chọn?
+A team expects 200 orders/s peak needing atomic order + lines + stock decrement, yet wants a key-value store because ID reads are super fast. What must be verified before choosing?
 
-**Gợi ý:** đơn vị transaction, conditional writes, consistency, uniqueness, truy vấn danh sách theo tenant/status/time, recovery, và p99 toàn nghiệp vụ. Point lookup nhanh không đủ.
+**Hint:** transaction scope, conditional writes, consistency, uniqueness, tenant/status/time list queries, recovery, and end-to-end business p99. Fast point lookups are insufficient.
 
-### Bài 2 — JSON có cần document DB?
+### Exercise 2 — Does JSON Require a Document DB?
 
-Catalog lưu thuộc tính tùy loại sản phẩm, nhưng cũng cần join với tồn kho và pricing, lọc theo tenant, và có quan hệ rõ ràng. Có nhất thiết phải chuyển hết từ PostgreSQL sang document DB không?
+A catalog stores category-specific attributes, yet also joins with inventory and pricing, filters by tenant, and carries strict relations. Must the team migrate off PostgreSQL to a document DB?
 
-**Gợi ý:** không. So sánh PostgreSQL cột + JSONB với document model, index và truy vấn thực; tách catalog read model chỉ khi có lợi ích rõ.
+**Hint:** No. Compare PostgreSQL columns + `JSONB` against document models, indexes, and real queries; split out a catalog read model only with clear payoff.
 
-### Bài 3 — Redis làm nguồn chính
+### Exercise 3 — Redis as Primary Store
 
-Ứng dụng lưu số dư ví điện tử vào cache có eviction và TTL. Một cache node bị mất khiến số dư không còn. Đây chỉ là lỗi hiệu năng hay còn là lỗi dữ liệu?
+An app stores e-wallet balances in an eviction/TTL-enabled cache. Losing one cache node erases balances. Is this merely a performance bug or a data bug?
 
-**Gợi ý:** nếu cache là nguồn duy nhất, đây là lỗi durability nghiêm trọng. Cần source of truth, transaction, backup/restore và failover theo RPO.
+**Hint:** If the cache was the sole store, it is a severe durability failure. You need an authoritative source of truth, transactions, backups/restores, and RPO-compliant failover.
 
-### Bài 4 — Search cập nhật trễ
+### Exercise 4 — Delayed Search Updates
 
-Sau khi đổi tên sản phẩm thành công ở PostgreSQL, API search chưa thấy tên mới trong 3 giây. Lỗi này có phải lúc nào cũng sai?
+After updating a product name in PostgreSQL, search API misses the new name for 3 seconds. Is this always a bug?
 
-**Gợi ý:** phụ thuộc freshness contract. Với search eventually consistent có thể chấp nhận; với read-your-writes ở màn quản trị cần route hoặc UX phù hợp. Đo indexing lag.
+**Hint:** Depends on freshness contract. Eventual consistency may be fine for public search; admin read-your-writes needs primary reads or UX adjustment. Measure indexing lag.
 
-### Bài 5 — Hai kho và một nghiệp vụ
+### Exercise 5 — Two Stores for One Business Action
 
-Một service ghi order ở database A và inventory ở database B, sau khi A COMMIT thì B timeout. Có thể gọi cả nghiệp vụ nguyên tử không?
+A service writes orders to DB A and inventory to DB B; after A commits, B times out. Can the overall action be considered atomic?
 
-**Gợi ý:** không qua một JDBC transaction cục bộ. Cần thiết kế saga, reservation, bù trừ, idempotency hoặc thay đổi ranh giới dữ liệu.
+**Hint:** Not via a single local JDBC transaction. Use Sagas, reservations, compensations, idempotency, or rethink data boundaries.
 
-### Bài 6 — Thêm graph DB
+### Exercise 6 — Adding a Graph DB
 
-Một bảng customers có quan hệ customer_orders và orders_items, nhưng các truy vấn chủ yếu là join cố định hai bước. Có cần graph DB?
+Tables `customers`, `customer_orders`, and `orders_items` have relations, yet queries are mostly fixed two-hop joins. Is a graph DB warranted?
 
-**Gợi ý:** chưa đủ cơ sở. Đo SQL joins hiện tại; graph DB phù hợp hơn khi traversal đa bước biến thiên và dữ liệu/độ sâu thực sự yêu cầu.
+**Hint:** Not yet justified. Measure existing SQL joins; graph DBs fit better when queries involve variable multi-hop traversals at sufficient graph scale/depth.
 
-### Bài 7 — Vector search và ACL
+### Exercise 7 — Vector Search and ACLs
 
-Semantic search trả tài liệu có score cao nhưng metadata tenant chưa kịp cập nhật. API có được trả snippet trước khi kiểm tra quyền không?
+Semantic search returns a high-scoring document whose tenant metadata has not synced yet. May the API return the snippet before checking permissions?
 
-**Gợi ý:** không. ACL phải được thực thi theo nguồn đáng tin trước khi lộ nội dung; stale index là rủi ro bảo mật, không chỉ chất lượng search.
+**Hint:** No. Enforce ACLs against a trusted source before exposing content; stale indexes pose security risks, not just search-quality issues.
 
-### Bài 8 — Chỉ benchmark inserts
+### Exercise 8 — Insert-Only Benchmarks
 
-Nhóm đo 100.000 INSERT/s trên database trống, tuyên bố có thể phục vụ checkout. Thiếu gì?
+A team benchmarks 100,000 `INSERT`/s against an empty DB and declares it ready for checkout. What is missing?
 
-**Gợi ý:** transaction thật, parent/child constraints, contention, index cost, p99, select queries, backup/restore, failure/retry và dữ liệu đại diện.
+**Hint:** Real transactions, parent/child constraints, contention, index costs, p99, `SELECT` queries, backups/restores, failures/retries, and representative skew.
 
-### Bài 9 — Peak và tenant skew
+### Exercise 9 — Peaks and Tenant Skew
 
-Một DB đạt average 500 req/s, nhưng 3 tenant lớn tạo 80% tải và query theo tenant chạm partition nóng. Nên kiểm tra gì?
+A DB averages 500 req/s, yet 3 giant tenants drive 80% of load hitting hot partitions. What should be examined?
 
-**Gợi ý:** phân bố key, index/partition design, hot-key contention, peak burst, p99 theo tenant; không chỉ tăng node.
+**Hint:** Key distribution, index/partition design, hot-key contention, peak bursts, per-tenant p99—not blindly adding nodes.
 
-### Bài 10 — Kho phân tích
+### Exercise 10 — Analytical Warehouse
 
-Một báo cáo doanh thu quét 200 triệu rows làm API đặt hàng chậm. Có nên chuyển toàn bộ transaction sang warehouse?
+A revenue report scanning 200 million rows slows down checkout APIs. Should all transactions move into the warehouse?
 
-**Gợi ý:** thường không; giữ nguồn giao dịch ở OLTP, thử query/index/replica phù hợp và tách analytical read model/ETL nếu cần. Kiểm freshness và đối soát.
+**Hint:** Usually no; keep transactions on OLTP, evaluate queries/indexes/replicas, and offload heavy reports to an analytical read model/ETL. Track freshness and reconciliation.
 
-### Bài 11 — Đổi driver
+### Exercise 11 — Swapping Drivers
 
-Ứng dụng chuyển sang document store bằng cách đổi implementation OrderRepository, nhưng trước đây dùng foreign keys và transaction parent/child. Unit test vẫn xanh. Đủ điều kiện deploy chưa?
+An app swaps `OrderRepository` to target a document store, whereas previously it relied on foreign keys and parent/child transactions. Unit tests still pass. Ready to deploy?
 
-**Gợi ý:** chưa. Cần contract/integration tests của invariant, transaction, query, migration, backup và xử lý lỗi theo backend mới.
+**Hint:** No. Run contract/integration tests covering invariants, transactions, queries, migrations, backups, and error handling on the new backend.
 
-### Bài 12 — Backup tự động
+### Exercise 12 — Automated Backups
 
-Managed datastore cung cấp daily snapshot, chưa ai từng thử khôi phục. Có thể coi đã đáp ứng RTO 30 phút không?
+A managed datastore takes daily snapshots, yet nobody has tested restoring. Can you claim a 30-minute RTO?
 
-**Gợi ý:** không. RTO phải đo end-to-end bằng restore drill; còn cần xét RPO, điểm phục hồi, khóa giải mã và quyền.
+**Hint:** No. RTO must be measured end-to-end via restore drills; also check RPO, recovery points, decryption keys, and permissions.
 
-### Bài 13 — Phân tích chi phí
+### Exercise 13 — Cost Analysis
 
-Hai phương án có cùng p99 và correctness trên workload đại diện. A rẻ hơn tiền compute nhưng đòi đội tự vận hành cluster và CDC; B dùng managed service có phí cao hơn. Nên so thế nào?
+Two options achieve identical p99 and correctness on representative load. Option A has cheaper compute yet requires self-managing clusters and CDC; Option B is a pricier managed service. How do you compare?
 
-**Gợi ý:** TCO gồm on-call, backup, migration, security, network, incident recovery, nhân lực và khả năng scale; không chỉ đơn giá compute.
+**Hint:** TCO covers on-call, backups, migrations, security, networking, incident recovery, engineering hours, and scaling—not raw compute rates alone.
 
-### Bài 14 — Khi nào thay công nghệ?
+### Exercise 14 — When to Switch Technologies?
 
-PostgreSQL vẫn đạt SLO hiện tại, nhưng nhóm muốn chuyển ngay sang distributed database vì dự đoán một ngày có 100 triệu users. Cần yêu cầu bằng chứng nào?
+PostgreSQL meets current SLOs, yet a team wants to migrate immediately to a distributed database expecting 100 million users someday. What evidence is required?
 
-**Gợi ý:** dự báo truy vấn và peak thực, giới hạn đã đo, phương án scale đơn giản hơn, cost/failure modes và tiêu chí kích hoạt thay đổi. Dự đoán user count không đủ.
+**Hint:** Concrete query/peak projections, measured bottlenecks, simpler scaling paths, cost/failure modes, and concrete migration triggers. Projected user count alone is insufficient.
 
-### Bài 15 — Mất dữ liệu sau COMMIT chưa rõ
+### Exercise 15 — Unknown Data After `COMMIT`
 
-Java gửi COMMIT, mất mạng, đọc replica thấy chưa có order nên retry bằng operation_id mới. Có thể gây gì?
+Java sends `COMMIT`, loses network, checks a replica seeing no order, and retries with a new `operation_id`. What can go wrong?
 
-**Gợi ý:** primary có thể đã commit, replica còn trễ. Retry bằng ID mới có thể ghi trùng. Cần ID ổn định, đối soát trên nguồn có thẩm quyền, đọc đúng consistency contract.
+**Hint:** The primary may have committed while the replica lagged. Retrying with a new ID can duplicate writes. Use stable IDs, authoritative reconciliation, and proper consistency reads.
 
-### Bài 16 — Yêu cầu dữ liệu mới
+### Exercise 16 — Freshness Requirements
 
-Ứng dụng cần đọc kết quả sau ghi tức thì nhưng chọn search index eventual consistency làm nguồn trả lời. Có những phương án nào?
+An app needs immediate read-after-write yet relies on an eventually consistent search index for responses. What are the options?
 
-**Gợi ý:** đọc primary, đợi index checkpoint trong deadline, hoặc thay đổi UX/API contract. Không hứa strong consistency khi kiến trúc không cung cấp.
+**Hint:** Read primary, wait for index checkpoints within a deadline, or adjust the UX/API contract. Never promise strong consistency the architecture cannot deliver.
 
-## 26. Mẫu bản ghi quyết định kiến trúc (ADR)
+## 26. Architecture Decision Record (ADR) Template
 
-Một bản **Architecture Decision Record** giúp quyết định kho dữ liệu được xem lại sau này. Mẫu ngắn:
+An **Architecture Decision Record** keeps datastore choices reviewable later. Brief template:
 
 ~~~text
-ADR-007: Kho lưu trữ giao dịch cho Order Service
+ADR-007: Transactional Store for Order Service
 
-Trạng thái: Proposed / Accepted / Superseded
-Ngày quyết định: YYYY-MM-DD
-Chủ sở hữu: Nhóm Order Platform
+Status: Proposed / Accepted / Superseded
+Decision Date: YYYY-MM-DD
+Owner: Order Platform Team
 
-Bối cảnh:
-- 300 create-order/s peak, 2.000 point reads/s.
-- Query tenant + status + time; 20 triệu orders dự kiến.
-- Order + items + inventory phải bảo đảm bất biến.
-- p99 create-order mục tiêu 150 ms.
-- RPO/RTO, quyền tenant và audit bắt buộc theo chính sách.
+Context:
+- 300 create-order/s peak, 2,000 point reads/s.
+- Queries on tenant + status + time; 20M orders projected.
+- Order + items + inventory must preserve invariants.
+- Target p99 create-order 150 ms.
+- Mandatory RPO/RTO, tenant isolation, and auditing per policy.
 
-Các phương án:
-A. PostgreSQL relational với index và backup.
-B. Document store với transaction/constraint tương ứng.
-C. Distributed key-value với mô hình dữ liệu mới.
+Options:
+A. Relational PostgreSQL with indexes and backups.
+B. Document store with matching transactions/constraints.
+C. Distributed key-value with redesigned data model.
 
-Điều kiện loại trừ:
-- Không được ghi nửa đơn hàng.
-- Phải xử lý operation_id trùng và COMMIT chưa rõ.
-- Restore drill đạt mục tiêu.
-- Tenant isolation được chứng minh qua test.
+Exclusion Gates:
+- No half-written orders permitted.
+- Must handle duplicate operation_id and unknown COMMITs.
+- Restore drill meets targets.
+- Tenant isolation proven via tests.
 
-Bằng chứng:
-- Workload trace/fixture và peak benchmark.
+Evidence:
+- Workload traces/fixtures and peak benchmarks.
 - Query plans, p95/p99, lock waits, error rates.
 - Transaction/failover/restore tests.
-- TCO và năng lực vận hành.
+- TCO and operational readiness.
 
-Quyết định:
-- Chọn A cho order authoritative source
-  NẾU các số đo thực tế đạt gates/SLO.
-- Search/analytics là read projections có thể rebuild.
-- Không dùng cache làm nguồn dữ liệu gốc.
+Decision:
+- Select A as order authoritative source
+  IF empirical measurements pass gates/SLOs.
+- Search/analytics remain rebuildable read projections.
+- Never treat caches as primary data sources.
 
 Trade-offs:
-- Cần quản lý index, lock contention, WAL/backup.
-- Có thể phải phân vùng/shard khi workload tăng.
-- Projection bất đồng bộ có indexing lag.
+- Must manage indexes, lock contention, WAL/backups.
+- May require partitioning/sharding if workload grows further.
+- Async projections carry indexing lag.
 
-Triggers xem lại:
-- p99 hoặc error rate vượt SLO liên tục.
-- Capacity/lock hot spots không xử lý bằng index/scale.
-- Workload query thay đổi đáng kể.
-- RPO/RTO hoặc quy định dữ liệu thay đổi.
+Review Triggers:
+- p99 or error rates persistently breach SLOs.
+- Capacity/lock hot spots unsolvable via indexes/scaling.
+- Query workload shifts substantially.
+- RPO/RTO or data compliance mandates change.
 
-Kế hoạch kiểm tra:
-- POC, integration tests, restore drill, canary.
-- Review định kỳ sau số liệu production.
+Verification Plan:
+- POC, integration tests, restore drills, canary.
+- Periodic review against production telemetry.
 ~~~
 
-Đây là **mẫu có điều kiện**, không phải một bản quyết định đã được thông qua; các con số trong ví dụ cần thay bằng thực tế. Một ADR tốt ghi cả **những điều đã không chọn** và lý do, không chỉ chốt một tên database.
+This is a **conditional template**, not a pre-approved decision; replace example numbers with real ones. Good ADRs also document **rejected options** and why, rather than simply naming one database.
 
-### 26.1. Checklist trước khi ký quyết định
+### 26.1. Pre-Signoff Checklist
 
-- [ ] Có inventory các read/write operations và peak load.
-- [ ] Có tính nguyên tử/nhất quán/durability bắt buộc.
-- [ ] Có danh sách những candidate thỏa gates.
-- [ ] Có POC dùng data skew và query đại diện.
-- [ ] Có test lỗi, retry, failover, backup/restore.
-- [ ] Có chi phí sở hữu và người trực vận hành.
-- [ ] Có phương án schema migration và tenant security.
-- [ ] Có lý do thêm từng datastore ngoài nguồn sự thật.
-- [ ] Có contract dữ liệu trễ và idempotency cho projections.
-- [ ] Có điều kiện xem lại quyết định và cách kiểm chứng.
+- [ ] Inventoried read/write operations and peak load.
+- [ ] Defined mandatory atomicity/consistency/durability rules.
+- [ ] Listed candidates passing exclusion gates.
+- [ ] Ran POCs using skewed data and representative queries.
+- [ ] Tested failures, retries, failovers, and backup/restores.
+- [ ] Accounted for TCO and on-call operational ownership.
+- [ ] Planned schema migrations and tenant security.
+- [ ] Justified every datastore beyond the primary source of truth.
+- [ ] Defined staleness contracts and idempotency for projections.
+- [ ] Established review triggers and verification criteria.
 
-Không phải mọi đội đều cần một ADR dài hàng chục trang. Điều quan trọng là **dự đoán rủi ro, tiêu chí đánh giá và bằng chứng có thể kiểm tra**.
+Not every team needs a 20-page ADR. What matters is **anticipating risks, setting evaluation criteria, and gathering verifiable evidence**.
 
-## 27. Tổng kết
+## 27. Summary
 
-**Lựa chọn kho dữ liệu theo trào lưu** là lỗi bắt đầu từ tên công nghệ rồi cố ép domain, query và transaction vào nó. Cách tiếp cận phù hợp hơn là đi từ **access patterns → bất biến và SLO → candidate stores → POC với dữ liệu/tải đại diện → kiểm thử lỗi và restore → quyết định có trade-off rõ**.
+**Choosing a data store based on trends instead of access patterns** starts with a technology name and tries to force domains, queries, and transactions to fit it. A sound approach moves from **access patterns -> invariants and SLOs -> candidate stores -> POCs with representative data/load -> failure and restore tests -> decisions with explicit trade-offs**.
 
-RDBMS thường là ứng viên mạnh cho giao dịch có quan hệ, ràng buộc và truy vấn hỗn hợp; document, key-value, search, time-series, graph, vector và analytical stores đều có chỗ đứng khi **truy vấn thực tế** chứng minh lợi ích. Không có một hệ thống lưu trữ tốt nhất cho mọi dữ liệu, và cũng không có lý do bắt buộc một ứng dụng phải dùng nhiều kho chỉ để thể hiện tính hiện đại.
+RDBMSs are strong default candidates for relational transactions, constraints, and mixed queries; document, key-value, search, time-series, graph, vector, and analytical stores each shine when **real query patterns** prove their value. No single storage engine fits all data, nor must every app juggle multiple stores just to look modern.
 
-Với Java, hãy thiết kế **persistence boundary theo nghiệp vụ**, viết repository methods phục vụ query cụ thể, dùng transaction đúng mức, theo dõi SQL và lỗi, bảo đảm backup/restore và đánh giá tính nhất quán khi thêm projection. **Đừng để một nhãn “SQL”, “NoSQL”, “cloud-native” hoặc “AI-ready” thay thế bằng chứng về dữ liệu đúng, truy vấn đủ nhanh và hệ thống có thể phục hồi.**
+In Java, design **business-driven persistence boundaries**, write repository methods tailored to concrete queries, scope transactions properly, monitor SQL and errors, prove backups/restores, and respect consistency contracts when adding projections. **Never let labels like "SQL", "NoSQL", "cloud-native", or "AI-ready" substitute for evidence of accurate data, fast enough queries, and recoverable systems.**

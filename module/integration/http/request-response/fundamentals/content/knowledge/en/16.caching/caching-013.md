@@ -1,20 +1,20 @@
-# Vô hiệu hóa bộ nhớ đệm sau thao tác thay đổi dữ liệu
+# Cache Invalidation After Data Mutation Operations
 
-Một HTTP cache làm ứng dụng nhanh hơn bằng cách tái sử dụng response của những request trước. Khi dữ liệu ở server thay đổi, bản response đã lưu có thể trở nên **cũ** (*stale*). Nếu không thiết kế cơ chế vô hiệu hóa (*invalidation*), người dùng có thể sửa sản phẩm thành công nhưng tải lại trang vẫn thấy giá cũ, xóa một mục nhưng danh sách vẫn còn mục đó, hoặc đăng xuất nhưng giao diện tiếp tục hiển thị thông tin phiên trước.
+An HTTP cache makes applications faster by reusing responses from previous requests. When data on the server changes, a stored response can become **stale**. Without a well-designed **invalidation** mechanism, users may successfully edit a product yet still see the old price on page reload, delete an item yet still see it in the list, or log out yet continue seeing information from the previous session.
 
-Trong hành trình HTTP request–response, cần phân biệt rõ:
+In the HTTP request–response journey, several concepts must be clearly distinguished:
 
-- **Invalidation (vô hiệu hóa):** đánh dấu hoặc loại bỏ bản cache để không tiếp tục dùng nó như một response hợp lệ mà không kiểm tra lại.
-- **Expiration (hết độ mới):** bản lưu vượt thời gian được phép coi là *fresh* theo `Cache-Control` và các quy tắc HTTP. Bản lưu stale vẫn có thể tồn tại để được xác thực lại.
-- **Revalidation (xác thực lại):** cache dùng điều kiện như `If-None-Match`/`ETag` hoặc `If-Modified-Since`/`Last-Modified` hỏi phía server xem có thể tiếp tục dùng bản cũ không.
-- **Purge/eviction (xóa bản lưu):** chủ động xóa một hoặc nhiều entry khỏi CDN, proxy, cache ứng dụng hoặc cache phía client.
-- **Refresh (nạp lại):** tải phiên bản mới để thay thế dữ liệu cũ; có thể thực hiện sau invalidation hoặc khi bản cũ hết hạn.
+- **Invalidation:** marking or removing a cached entry so it is not reused as a valid response without revalidation.
+- **Expiration:** a stored entry exceeding the time it is permitted to be considered *fresh* under `Cache-Control` and HTTP rules. A stale entry can still exist to be revalidated.
+- **Revalidation:** the cache uses conditions such as `If-None-Match`/`ETag` or `If-Modified-Since`/`Last-Modified` to ask the server whether the old copy can continue to be used.
+- **Purge/eviction:** actively removing one or more entries from a CDN, proxy, application cache, or client-side cache.
+- **Refresh:** fetching a new version to replace stale data; this can happen after invalidation or when the old entry expires.
 
-Không có một thao tác “xóa cache” nào mặc nhiên áp dụng cho mọi browser, CDN, service worker, Redis và database cùng lúc. Phải xác định **bản nào đang được lưu, ở đâu, key là gì, thành phần nào chứng kiến việc cập nhật, và người dùng cần thấy dữ liệu mới nhanh đến mức nào**.
+No single "clear cache" operation applies automatically to every browser, CDN, service worker, Redis, and database simultaneously. You must identify **which entries are stored, where they live, what their keys are, which components witness the update, and how quickly users need to see the new data**.
 
-## 1. Một kịch bản gây nhầm lẫn: cập nhật thành công nhưng GET vẫn cũ
+## 1. A Confusing Scenario: Update Succeeds Yet GET Still Returns Stale Data
 
-Giả sử một API sản phẩm cho phép đọc và sửa giá:
+Suppose a product API allows reading and editing prices:
 
 ```http
 GET /api/products/42 HTTP/1.1
@@ -28,65 +28,65 @@ Content-Type: application/json
 Cache-Control: public, max-age=60, s-maxage=180
 ETag: "product-42-v3"
 
-{"id":42,"name":"Bình giữ nhiệt","price":250000}
+{"id":42,"name":"Thermos bottle","price":250000}
 ```
 
-Một cache có thể giữ response này; browser được phép dùng bản *fresh* trong 60 giây theo `max-age`, còn shared cache như CDN có thể áp dụng 180 giây theo `s-maxage` nếu các điều kiện caching khác thỏa mãn.
+A cache can store this response; the browser is allowed to use the *fresh* copy for 60 seconds per `max-age`, while a shared cache such as a CDN can apply 180 seconds per `s-maxage` if other caching conditions are met.
 
-Người quản trị đổi giá từ 250.000 thành 260.000. Database đã ghi giá mới, nhưng hai nơi vẫn có thể giữ response cũ:
+An administrator changes the price from 250,000 to 260,000. The database writes the new price, yet two places may still hold the old response:
 
 ```text
-Browser của người A: GET /api/products/42 -> response v3
-CDN vùng X:          GET /api/products/42 -> response v3
+User A's browser:    GET /api/products/42 -> response v3
+CDN region X:        GET /api/products/42 -> response v3
 
-Origin database:     product 42         -> dữ liệu v4
+Origin database:     product 42         -> data v4
 ```
 
-Lúc này cần đặt hai câu hỏi khác nhau:
+At this point, two different questions must be asked:
 
-1. **Có cách nào buộc cache đã biết về thao tác sửa phải bỏ bản v3?** HTTP có quy tắc vô hiệu hóa một số URI khi cache chứng kiến request bằng phương thức thay đổi dữ liệu và response không báo lỗi.
-2. **Các cache khác, vốn không hề chứng kiến lần sửa, biết dữ liệu v4 bằng cách nào?** Cần TTL, revalidation, purge, đổi URL phiên bản hoặc cơ chế cập nhật riêng.
+1. **Is there a way to force caches that witnessed the edit operation to discard v3?** HTTP defines rules to invalidate certain URIs when a cache observes a request using an unsafe data-modifying method and a non-error response.
+2. **How do other caches, which never witnessed the edit, learn about data v4?** Through TTLs, revalidation, purging, versioned URLs, or dedicated update mechanisms.
 
-Đây là cốt lõi của invalidation: **một mutation ở origin không tự truyền tín hiệu xóa mọi bản cache trên Internet**.
+This is the core of invalidation: **a mutation at the origin does not automatically broadcast a signal to clear every cache across the Internet**.
 
-## 2. HTTP tự vô hiệu hóa những gì sau phương thức không an toàn?
+## 2. What Does HTTP Automatically Invalidate After Unsafe Methods?
 
-Trong HTTP, method được chia theo ngữ nghĩa:
+In HTTP, methods are categorized by semantics:
 
-| Method | An toàn (*safe*)? | Kỳ vọng về thay đổi dữ liệu | Ảnh hưởng trực tiếp đến invalidation |
+| Method | Safe? | Data Change Expectation | Direct Impact on Invalidation |
 |---|---|---|---|
-| `GET` | Có | Chỉ đọc; không dùng để thực hiện thay đổi trạng thái được yêu cầu. | Không tự kích hoạt quy tắc invalidation vì là method an toàn. |
-| `HEAD` | Có | Lấy metadata của biểu diễn, không nhận body. | Có quy tắc cập nhật/đánh giá response cache riêng, nhưng không phải mutation. |
-| `POST` | Không | Thực hiện hành động, tạo tài nguyên hoặc xử lý dữ liệu. | Cache thấy response không lỗi của request này phải xử lý invalidation theo HTTP. |
-| `PUT` | Không | Tạo/thay thế trạng thái tài nguyên đích theo ngữ nghĩa PUT. | Tương tự POST. |
-| `PATCH` | Không | Sửa một phần tài nguyên. | Tương tự nếu cache xử lý method và response đó. |
-| `DELETE` | Không | Xóa liên kết giữa tài nguyên đích và chức năng hiện tại của nó. | Tương tự nếu cache xử lý method và response đó. |
+| `GET` | Yes | Read-only; not used to perform a requested state change. | Does not automatically trigger invalidation rules because it is a safe method. |
+| `HEAD` | Yes | Retrieves representation metadata without a body. | Has specific rules for updating/evaluating cached responses, but is not a mutation. |
+| `POST` | No | Performs an action, creates a resource, or processes data. | A cache seeing a non-error response to this request must perform HTTP invalidation. |
+| `PUT` | No | Creates/replaces target resource state per PUT semantics. | Same as POST. |
+| `PATCH` | No | Partially modifies a resource. | Same if the cache processes that method and response. |
+| `DELETE` | No | Removes the association between the target resource and its current functionality. | Same if the cache processes that method and response. |
 
-**Safe** không đồng nghĩa **idempotent**. Ví dụ `PUT` và `DELETE` là phương thức không an toàn nhưng có ngữ nghĩa idempotent; `POST` và `PATCH` không được mặc nhiên coi là idempotent. Đặc tính này quan trọng khi client thử lại mutation, nhưng đều phải được xem xét với cache sau khi dữ liệu thay đổi.
+**Safe** does not mean **idempotent**. For example, `PUT` and `DELETE` are unsafe methods that carry idempotent semantics; `POST` and `PATCH` must not be assumed to be idempotent by default. That distinction matters when clients retry mutations, though all of them require consideration with caches after data changes.
 
-### Quy tắc invalidation chuẩn của HTTP cache
+### Standard HTTP Cache Invalidation Rules
 
-Theo ngữ nghĩa HTTP caching, **một cache nhận được response có status không lỗi (nhóm 2xx hoặc 3xx) cho request dùng phương thức không an toàn** phải vô hiệu hóa các bản lưu phù hợp với:
+Under HTTP caching semantics, **a cache receiving a non-error status response (2xx or 3xx) to a request using an unsafe method** must invalidate stored entries matching:
 
-1. **Target URI của request**: URI mà request POST/PUT/PATCH/DELETE đang nhắm tới.
-2. **URI trong header `Location`**, nếu có.
-3. **URI trong header `Content-Location`**, nếu có.
+1. **The request's Target URI**: the URI targeted by the POST/PUT/PATCH/DELETE request.
+2. **The URI in the `Location` header**, if present.
+3. **The URI in the `Content-Location` header**, if present.
 
-Với URI lấy từ `Location` hoặc `Content-Location`, cache **không được** vô hiệu hóa URI có origin khác với origin của target URI; đây là giới hạn để tránh dùng một response làm ảnh hưởng tùy ý tới cache của website khác.
+For URIs taken from `Location` or `Content-Location`, the cache **must not** invalidate URIs whose origin differs from the target URI's origin; this restriction prevents one response from arbitrarily affecting another website's cache.
 
-Cần hiểu chính xác các giới hạn:
+Understand the boundaries accurately:
 
-- Quy tắc áp dụng cho **cache thực sự quan sát và xử lý response của request không an toàn**. Một CDN chỉ nhận GET, còn PATCH đi trực tiếp đến origin theo đường khác, không thể biết mutation đó qua quy tắc HTTP này.
-- Invalidation của target URI **không suy rộng thành xóa mọi URI có dữ liệu liên quan**. Sửa `/products/42` không tự vô hiệu hóa `/products?page=1`, `/search?q=bottle` hay `/recommendations`.
-- Response nhóm **4xx/5xx** không tự kích hoạt quy tắc trên; không thể suy ra dữ liệu đã đổi chỉ vì server nhận request không an toàn.
-- Hệ thống có cache key, proxy routing hoặc chính sách edge tùy chỉnh vẫn cần kiểm tra triển khai thực tế; không giả định mọi CDN đều chứng kiến/tuân thủ cùng đường request.
-- `Location` thường được dùng trong response tạo tài nguyên hoặc redirect. Nó không phải danh sách tùy ý các khóa cache để purge nhiều tài nguyên.
+- The rule applies to **caches that actually observe and process the unsafe request's response**. A CDN that only receives GET requests while PATCH goes directly to the origin over another path cannot know about that mutation via this HTTP rule.
+- Invalidating the target URI **does not generalize to clearing all URIs containing related data**. Editing `/products/42` does not automatically invalidate `/products?page=1`, `/search?q=bottle`, or `/recommendations`.
+- **4xx/5xx** responses do not trigger this rule; you cannot infer that data changed merely because the server received an unsafe request.
+- Systems with custom cache keys, proxy routing, or edge policies still need actual deployment verification; do not assume every CDN observes/follows the same request path.
+- `Location` is commonly used in resource creation or redirect responses. It is not an arbitrary list of cache keys for purging multiple resources.
 
-Đừng thay `POST`/`PATCH` thành `GET` chỉ để “dễ gọi API”: một hành động thay đổi dữ liệu qua GET có thể bị browser, crawler hoặc proxy coi như đọc an toàn, làm phát sinh hành vi không mong muốn và mất cơ chế invalidation đúng ngữ nghĩa.
+Do not replace `POST`/`PATCH` with `GET` just to make "calling the API easier": performing a data-mutating action via GET can cause browsers, crawlers, or proxies to treat it as a safe read, creating unwanted side effects and losing proper invalidation semantics.
 
-## 3. Theo dõi cụ thể một chuỗi GET → PATCH → GET
+## 3. Tracing a Specific GET → PATCH → GET Sequence
 
-### Bước A: đọc và cache sản phẩm
+### Step A: Read and Cache the Product
 
 ```http
 GET /api/products/42 HTTP/1.1
@@ -99,14 +99,14 @@ Content-Type: application/json
 Cache-Control: public, max-age=60, s-maxage=180
 ETag: "product-42-v3"
 
-{"id":42,"name":"Bình giữ nhiệt","price":250000}
+{"id":42,"name":"Thermos bottle","price":250000}
 ```
 
-Browser hoặc CDN có thể lưu biểu diễn v3 theo chính sách HTTP.
+Browsers or CDNs can store representation v3 according to HTTP policy.
 
-### Bước B: cập nhật bằng phương thức không an toàn
+### Step B: Update Using an Unsafe Method
 
-Client gửi request thay đổi trạng thái cùng target URI:
+The client sends a state-changing request to the same target URI:
 
 ```http
 PATCH /api/products/42 HTTP/1.1
@@ -117,7 +117,7 @@ If-Match: "product-42-v3"
 {"price":260000}
 ```
 
-Server xử lý, ghi dữ liệu thành công và trả:
+The server processes the update, writes the data successfully, and responds:
 
 ```http
 HTTP/1.1 204 No Content
@@ -125,20 +125,20 @@ ETag: "product-42-v4"
 Cache-Control: no-store
 ```
 
-`204 No Content` là response thành công, **không có body**. Header `If-Match` trên request PATCH giúp bảo vệ khỏi cập nhật dựa trên phiên bản đã cũ: nếu validator hiện tại không còn phù hợp, server có thể trả `412 Precondition Failed` thay vì chấp nhận ghi đè. Đây là **kiểm soát đồng thời khi ghi**, khác với việc cache dùng `If-None-Match` để xác thực lại khi đọc.
+`204 No Content` is a successful response **with no body**. The `If-Match` header on the PATCH request protects against updates based on a stale version: if the current validator no longer matches, the server can return `412 Precondition Failed` instead of accepting an overwrite. This is **write-time concurrency control**, distinct from a cache using `If-None-Match` to revalidate on read.
 
-Khi browser HTTP cache xử lý cặp PATCH/204 này, nó phải vô hiệu hóa biểu diễn đã lưu cho target URI `/api/products/42` theo quy tắc HTTP. Một shared cache cũng xử lý như vậy **nếu chính nó nhìn thấy request/response PATCH đó**. Tuy nhiên, một CDN khác hoặc browser của người dùng khác không biết gì về sự kiện này thì vẫn có thể giữ v3.
+When the browser's HTTP cache processes this PATCH/204 pair, it must invalidate stored representations for the target URI `/api/products/42` per HTTP rules. A shared cache behaves the same way **if it itself sees that PATCH request/response**. However, a different CDN or another user's browser that knows nothing of this event may still keep v3.
 
-### Bước C: đọc lại
+### Step C: Read Again
 
-Client gửi:
+The client sends:
 
 ```http
 GET /api/products/42 HTTP/1.1
 Host: shop.example.com
 ```
 
-Nếu cache đã bị vô hiệu hóa, hoặc không còn bản phù hợp để dùng, request phải được lấy từ nguồn mới hơn theo đường xử lý của hệ thống. Origin có thể trả:
+If the cache has been invalidated or no longer has an eligible entry to use, the request must be fetched from a fresher source along the system's request path. The origin can respond:
 
 ```http
 HTTP/1.1 200 OK
@@ -146,104 +146,104 @@ Content-Type: application/json
 Cache-Control: public, max-age=60, s-maxage=180
 ETag: "product-42-v4"
 
-{"id":42,"name":"Bình giữ nhiệt","price":260000}
+{"id":42,"name":"Thermos bottle","price":260000}
 ```
 
-Đây là kết quả mong muốn **nếu nguồn dữ liệu mà origin đọc cũng đã mới**. Nếu tầng backend có cache ứng dụng cũ, GET vẫn có thể trả v3 dù HTTP cache đã invalidated đúng.
+This is the desired outcome **if the data source read by the origin is also fresh**. If the backend layer still holds a stale application cache, GET can still return v3 even though the HTTP cache invalidated properly.
 
 ```mermaid
 sequenceDiagram
     participant A as Client A
-    participant C as HTTP cache thấy PATCH
+    participant C as HTTP cache seeing PATCH
     participant S as Origin
-    participant D as Dữ liệu
+    participant D as Data
     A->>C: GET /products/42
     C->>S: GET (miss)
-    S->>D: Đọc v3
+    S->>D: Read v3
     D-->>S: v3
     S-->>C: 200 + ETag v3
-    C-->>A: 200 v3 (lưu cache)
+    C-->>A: 200 v3 (stored in cache)
     A->>C: PATCH /products/42 (If-Match v3)
-    C->>S: Chuyển PATCH
-    S->>D: Ghi v4
-    D-->>S: Thành công
+    C->>S: Forward PATCH
+    S->>D: Write v4
+    D-->>S: Success
     S-->>C: 204 No Content
-    Note over C: Vô hiệu hóa bản lưu của URI đích
+    Note over C: Invalidate stored entry for target URI
     C-->>A: 204
     A->>C: GET /products/42
-    C->>S: GET (miss / cần lấy mới)
-    S->>D: Đọc v4
+    C->>S: GET (miss / must fetch fresh)
+    S->>D: Read v4
     D-->>S: v4
     S-->>C: 200 + ETag v4
     C-->>A: 200 v4
 ```
 
-Sơ đồ có một cache minh họa trên đường đi. Trong hệ thống thật, có thể có nhiều cache độc lập; việc cache này thấy PATCH không có nghĩa mọi cache khác cũng thấy.
+The diagram shows one illustrative cache on the path. In real systems, there can be many independent caches; one cache seeing PATCH does not mean all other caches see it.
 
-## 4. Một thao tác ghi thường ảnh hưởng đến nhiều URL
+## 4. A Single Write Operation Often Affects Multiple URLs
 
-Khi sửa giá sản phẩm 42, thay đổi có thể xuất hiện ở nhiều response:
+When editing the price of product 42, the change may appear in many responses:
 
 ```text
-GET /api/products/42                  -> chi tiết sản phẩm 42
-GET /api/products?page=1             -> danh sách sản phẩm
-GET /api/products?category=drinkware  -> danh mục liên quan
-GET /api/search?q=bottle              -> kết quả tìm kiếm
-GET /api/home                        -> sản phẩm nổi bật
-GET /api/cart                         -> giỏ hàng tùy người dùng
+GET /api/products/42                  -> product 42 details
+GET /api/products?page=1             -> product listing
+GET /api/products?category=drinkware  -> related category
+GET /api/search?q=bottle              -> search results
+GET /api/home                        -> featured products
+GET /api/cart                         -> user-specific cart
 ```
 
-Quy tắc invalidation theo target URI của PATCH chỉ giải quyết được phần trực tiếp. Nó **không tự suy ra đồ thị phụ thuộc nghiệp vụ** giữa các URL. Đối với những response còn lại, ứng dụng phải xây dựng một trong các cơ chế:
+Target-URI invalidation on PATCH solves only the direct piece. It **does not automatically infer the business dependency graph** across URLs. For the remaining responses, the application must implement one of these mechanisms:
 
-- **TTL ngắn:** chấp nhận dữ liệu cũ trong một khoảng có giới hạn bằng freshness lifetime hợp lý.
-- **Revalidation:** dùng `ETag`/`Last-Modified` để cache kiểm tra lại khi hết hạn hoặc khi được yêu cầu.
-- **CDN purge theo URL/cache key/tag:** chủ động xóa các bản lưu liên quan khi có sự kiện cập nhật.
-- **URL phiên bản:** thay URL khi nội dung bất biến theo phiên bản, thường thích hợp cho CSS/JS/ảnh tạo sẵn hơn là API danh sách động.
-- **Cập nhật cache phía client:** xóa hoặc làm mới state của ứng dụng sau mutation; vẫn phải xử lý trường hợp người dùng khác hoặc tab khác giữ dữ liệu cũ.
+- **Short TTL:** accept stale data for a bounded window using a reasonable freshness lifetime.
+- **Revalidation:** use `ETag`/`Last-Modified` so caches check back on expiration or when required.
+- **CDN purge by URL/cache key/tag:** actively remove related stored entries upon an update event.
+- **Versioned URLs:** change the URL when content is immutable per version, typically suited for prebuilt CSS/JS/images rather than dynamic listing APIs.
+- **Client-side cache updates:** delete or refresh application state after mutation; still must handle other users or tabs holding stale data.
 
-Ví dụ một sự kiện nghiệp vụ `ProductUpdated(id=42)` có thể tương ứng với:
+For example, a business event `ProductUpdated(id=42)` could correspond to:
 
-| Dữ liệu thay đổi | HTTP response chịu ảnh hưởng | Chiến lược gợi ý |
+| Changed Data | Affected HTTP Response | Suggested Strategy |
 |---|---|---|
-| Thông tin chi tiết sản phẩm | `/products/42` | Invalidated URI đích nếu cache thấy mutation; có thể purge CDN hoặc revalidation. |
-| Trang danh sách có sản phẩm | `/products?page=1` và các biến thể khác | TTL ngắn, purge theo cache tag/danh sách URL hoặc version tài nguyên. |
-| Kết quả tìm kiếm | `/search?q=...` | TTL chấp nhận được hoặc invalidation theo index/tag nếu cần cập nhật nhanh. |
-| Giỏ hàng cá nhân | `/cart`, `/api/me/cart` | Tránh shared-cache; cập nhật state riêng của người dùng và xét chính sách private cache. |
-| Dữ liệu tồn kho để chốt đơn | Endpoint kiểm tra tồn kho | Không dựa vào cache cũ làm nguồn quyết định giao dịch; xác minh ở nguồn đủ mới. |
+| Product details | `/products/42` | Target URI invalidated if cache sees mutation; can purge CDN or revalidate. |
+| Listing page containing the product | `/products?page=1` and other variants | Short TTL, purge by cache tag/URL list, or resource versioning. |
+| Search results | `/search?q=...` | Acceptable TTL or index/tag-based invalidation if fast updates are required. |
+| Personal cart | `/cart`, `/api/me/cart` | Avoid shared caching; update user-specific state and configure private cache policy. |
+| Inventory data for order checkout | Inventory check endpoint | Do not rely on stale caches for transaction decisions; verify at a sufficiently fresh source. |
 
-Một danh sách có nhiều query (`page`, `sort`, `filter`) có thể tạo hàng trăm biến thể trong CDN. Xóa riêng `/products?page=1` không nhất thiết xóa `/products?page=2`. API purge của nhà cung cấp cũng có thể dùng URL đầy đủ, prefix, surrogate key/tag hoặc quy tắc đặc biệt; phải xem hợp đồng và cấu hình thực tế.
+A listing with many query parameters (`page`, `sort`, `filter`) can generate hundreds of variants in a CDN. Deleting only `/products?page=1` does not necessarily delete `/products?page=2`. Provider purge APIs may also operate by full URL, prefix, surrogate key/tag, or special rules; check the actual contract and configuration.
 
-## 5. TTL không đồng nghĩa invalidation ngay
+## 5. TTL Does Not Mean Immediate Invalidation
 
-Giả sử lúc 10:00, response `GET /products/42` được lưu với:
+Suppose at 10:00, the `GET /products/42` response is stored with:
 
 ```http
 Cache-Control: public, max-age=60, s-maxage=300
 ETag: "product-42-v3"
 ```
 
-Lúc 10:01, dữ liệu đổi thành v4. Nếu không có purge hoặc invalidation nhìn thấy được, một CDN có bản v3 còn *fresh* theo `s-maxage=300` có thể tiếp tục trả v3 trong thời hạn của nó. `max-age=60` ở browser không ép CDN phải làm mới mỗi 60 giây khi shared cache có `s-maxage` dài hơn.
+At 10:01, the data changes to v4. Without a purge or visible invalidation, a CDN holding v3 still *fresh* under `s-maxage=300` can continue returning v3 during its lifetime. Having `max-age=60` in the browser does not force the CDN to refresh every 60 seconds when the shared cache has a longer `s-maxage`.
 
-Phân biệt hai câu sau:
+Distinguish these two statements:
 
-- **“Bản lưu sẽ hết fresh sau X giây.”** Đây là chính sách freshness do thời hạn cache.
-- **“Người dùng sẽ thấy dữ liệu mới ngay sau mutation.”** Đây là yêu cầu về tính nhất quán cần cơ chế invalidation/refresh xuyên các lớp.
+- **"The stored entry will stop being fresh after X seconds."** This is a freshness policy driven by cache lifetime.
+- **"Users will see new data immediately after a mutation."** This is a consistency requirement requiring cross-layer invalidation/refresh mechanisms.
 
-Một TTL dài giúp tăng cache hit nhưng tăng cửa sổ hiển thị dữ liệu cũ nếu không có purge. TTL quá ngắn gây thêm request đến origin và có thể giảm lợi ích cache. TTL nên được chọn theo mức độ chấp nhận stale của từng tài nguyên, không theo một con số chung cho tất cả endpoint.
+A long TTL boosts cache hits but widens the window of displaying stale data without purging. Too short a TTL causes extra requests to the origin and can reduce cache benefit. TTLs should be chosen per resource based on staleness tolerance, not a single blanket number for every endpoint.
 
-### Đừng nhầm các chỉ dẫn Cache-Control
+### Do Not Confuse Cache-Control Directives
 
-| Cơ chế/header | Nó làm gì? | Điều nó không bảo đảm |
+| Mechanism / Header | What Does It Do? | What Does It NOT Guarantee? |
 |---|---|---|
-| `Cache-Control: no-store` (response) | Yêu cầu cache tuân thủ chuẩn không lưu response/request đó. | Không xóa hồi tố mọi bản cũ đã được lưu trước khi header mới xuất hiện. |
-| `Cache-Control: no-cache` (response) | Cho phép lưu nhưng phải xác thực lại trước khi dùng bản lưu. | Không bảo đảm backend sẽ bỏ qua cache ứng dụng. |
-| `Cache-Control: max-age=0` | Đặt freshness lifetime bằng 0 cho response. | Không đồng nghĩa xóa bản lưu; có thể còn revalidation. |
-| `Cache-Control: private` | Cấm shared cache lưu response; private cache có thể lưu nếu điều kiện khác cho phép. | Không cấm cache trong trình duyệt. |
-| `Cache-Control: must-revalidate` | Hạn chế việc dùng response stale khi chưa xác thực lại theo quy tắc. | Không khiến một bản còn fresh tự cập nhật sau mutation ở nơi khác. |
-| `ETag` + `If-None-Match` | Cho phép xác thực lại biểu diễn đã lưu và có thể nhận `304`. | Không tự phát hiện thay đổi nếu origin so sánh với dữ liệu ứng dụng đã cũ. |
-| CDN purge | Xóa/đánh dấu stale bản lưu trong vùng áp dụng theo API/chính sách CDN. | Không tự xóa cache browser, Redis, mọi CDN khác hoặc state JavaScript. |
+| `Cache-Control: no-store` (response) | Tells compliant caches not to store that response/request. | Does not retroactively erase older entries already cached before the new header appeared. |
+| `Cache-Control: no-cache` (response) | Allows storage, but requires revalidation before reusing the stored copy. | Does not guarantee the backend skips its application cache. |
+| `Cache-Control: max-age=0` | Sets the response freshness lifetime to 0. | Does not mean deleting the stored entry; revalidation may still occur. |
+| `Cache-Control: private` | Forbids shared caches from storing the response; private caches may store if other conditions allow. | Does not forbid caching in the browser. |
+| `Cache-Control: must-revalidate` | Restricts reusing a stale response without revalidation per the rules. | Does not cause a still-fresh entry to self-update after a mutation elsewhere. |
+| `ETag` + `If-None-Match` | Enables revalidating stored representations and potentially receiving `304`. | Does not automatically detect changes if the origin compares against stale application data. |
+| CDN purge | Removes/marks stale entries within the applicable scope per CDN API/policy. | Does not automatically clear browser caches, Redis, all other CDNs, or JavaScript state. |
 
-Một request:
+A request:
 
 ```http
 GET /api/products/42 HTTP/1.1
@@ -251,11 +251,11 @@ Host: shop.example.com
 Cache-Control: no-cache
 ```
 
-yêu cầu các HTTP cache không dùng lại bản lưu khi chưa xác thực lại thành công. Đây là công cụ **kiểm tra freshness**, không phải một lệnh xóa Redis hay purge toàn bộ CDN.
+asks HTTP caches not to reuse stored copies without successful revalidation. This is a **freshness checking** tool, not a command to flush Redis or purge an entire CDN.
 
-## 6. Xác thực lại bằng ETag sau khi dữ liệu thay đổi
+## 6. Revalidating with ETag After Data Changes
 
-Khi response đã stale hoặc client yêu cầu revalidation, cache có thể gửi:
+When a response is stale or the client requires revalidation, a cache can send:
 
 ```http
 GET /api/products/42 HTTP/1.1
@@ -263,7 +263,7 @@ Host: shop.example.com
 If-None-Match: "product-42-v3"
 ```
 
-Nếu biểu diễn hiện tại vẫn là v3, origin có thể trả:
+If the current representation is still v3, the origin can return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -271,7 +271,7 @@ ETag: "product-42-v3"
 Cache-Control: public, max-age=60
 ```
 
-`304` không chứa body tài nguyên mới; cache cập nhật metadata cho bản đã lưu phù hợp. Nếu biểu diễn đã là v4, origin cần trả nội dung mới:
+`304` contains no new resource body; the cache updates metadata for the matching stored entry. If the representation is now v4, the origin must return the new content:
 
 ```http
 HTTP/1.1 200 OK
@@ -279,41 +279,41 @@ ETag: "product-42-v4"
 Content-Type: application/json
 Cache-Control: public, max-age=60
 
-{"id":42,"name":"Bình giữ nhiệt","price":260000}
+{"id":42,"name":"Thermos bottle","price":260000}
 ```
 
-Validator phải phản ánh **biểu diễn** mà HTTP gửi cho client. Nếu response phụ thuộc ngôn ngữ, định dạng hoặc các biến thể khác, thiết kế ETag và `Vary` cần nhất quán để một validator không bị dùng sai cho các biểu diễn khác nhau.
+The validator must reflect the **representation** sent by HTTP to the client. If responses depend on language, format, or other variants, ETag and `Vary` design must stay aligned so a validator is never misapplied across different representations.
 
-**Cảnh báo về dữ liệu nguồn:** nếu origin dùng Redis cache phiên bản v3 để trả lời `If-None-Match: "v3"`, server có thể trả `304` dù database đã có v4. HTTP cache làm đúng phần việc revalidation, nhưng hệ thống backend đã cung cấp validator lỗi thời. Vì vậy invalidation app cache và validator HTTP phải cùng bám vào nguồn/version đáng tin cậy.
+**Data source warning:** if the origin uses a Redis cache holding v3 to answer `If-None-Match: "v3"`, the server may return `304` even though the database already holds v4. The HTTP cache did its revalidation job properly, yet the backend supplied a stale validator. Therefore, app-cache invalidation and HTTP validators must both rely on an authoritative source/version.
 
-### If-Match và If-None-Match giải quyết hai vấn đề khác nhau
+### If-Match and If-None-Match Solve Two Different Problems
 
-| Header điều kiện | Trường hợp phổ biến | Mục đích |
+| Conditional Header | Common Case | Purpose |
 |---|---|---|
-| `If-None-Match: "v3"` với `GET` | Cache/client đang có v3 và muốn đọc lại. | Tránh tải body nếu chưa đổi; có thể nhận `304`. |
-| `If-Match: "v3"` với `PATCH` hoặc `PUT` | Client muốn sửa dựa trên version v3. | Ngăn ghi đè thay đổi của người khác; có thể nhận `412` nếu version không khớp. |
+| `If-None-Match: "v3"` with `GET` | Cache/client holds v3 and wants to read again. | Avoid downloading the body if unchanged; may receive `304`. |
+| `If-Match: "v3"` with `PATCH` or `PUT` | Client wants to edit based on version v3. | Prevent overwriting someone else's changes; may receive `412` on version mismatch. |
 
-Một API nên quyết định riêng cơ chế đọc có điều kiện và cơ chế cập nhật có điều kiện. `304` không xác nhận rằng thao tác ghi đã thành công; `412` không tự giải quyết cách purge các bản cache của URL liên quan.
+An API should design its conditional read mechanism and conditional update mechanism separately. `304` does not confirm a write succeeded; `412` does not automatically handle purging cached copies of related URLs.
 
-## 7. Purge CDN: khi nào cần và phạm vi ra sao?
+## 7. CDN Purging: When Is It Needed and What Is Its Scope?
 
-Khi yêu cầu nghiệp vụ là “sau khi chỉnh sửa phải sớm thấy nội dung mới trên toàn bộ vùng CDN”, chỉ chờ TTL có thể không đủ. Ứng dụng có thể gọi API invalidation của CDN sau khi thay đổi dữ liệu.
+When the business requirement is "after an edit, new content must appear soon across all CDN regions," waiting solely for TTL expiration may be insufficient. The application can call the CDN's invalidation API after data changes.
 
-Các phương án thường gặp:
+Common options:
 
-| Cách vô hiệu hóa | Phạm vi điển hình | Đánh đổi |
+| Invalidation Method | Typical Scope | Trade-offs |
 |---|---|---|
-| **Purge theo URL chính xác** | Một tài nguyên/đường dẫn và các biến thể theo hợp đồng CDN. | Dễ hiểu, nhưng cần biết query/header nào thuộc cache key. |
-| **Purge theo prefix/path** | Một nhóm đường dẫn, nếu CDN hỗ trợ. | Tiện cho danh mục nhưng có thể xóa quá rộng. |
-| **Purge theo tag/surrogate key** | Mọi response gắn tag như `product-42`. | Chính xác với đồ thị phụ thuộc, nhưng phải gắn tag nhất quán khi tạo response. |
-| **Purge toàn bộ zone** | Phần lớn/toàn bộ cache trong một phạm vi lớn. | Rủi ro tạo tải đột biến đến origin; ít phù hợp cho mỗi lần cập nhật thông thường. |
-| **Soft purge** | Đánh dấu bản lưu là stale, có thể giữ để tái xác thực hoặc phục vụ theo chính sách. | Có thể vẫn thấy nội dung stale trong vài điều kiện; phụ thuộc CDN. |
+| **Exact URL purge** | One resource/path and its variants per CDN contract. | Easy to understand, but requires knowing which query/headers belong to the cache key. |
+| **Prefix/path purge** | A group of paths, if supported by the CDN. | Convenient for catalogs, but can clear overly broadly. |
+| **Tag / surrogate key purge** | Every response tagged with e.g. `product-42`. | Precise for dependency graphs, but requires consistent tagging at response generation time. |
+| **Purge entire zone** | Most/all cache in a broad scope. | Risk of traffic spikes hitting the origin; rarely suitable for routine updates. |
+| **Soft purge** | Marks stored entries stale, possibly keeping them for revalidation or policy-governed serving. | May still expose stale content under some conditions; CDN-dependent. |
 
-Các tên gọi và semantics cụ thể khác nhau theo nhà cung cấp. Không có một method HTTP `PURGE` chung được tất cả trình duyệt/proxy/CDN tự động hỗ trợ như GET/POST. Nhiều CDN dùng API quản trị có xác thực và giới hạn tốc độ.
+Exact names and semantics vary by provider. There is no universal HTTP `PURGE` method automatically supported by all browsers/proxies/CDNs like GET/POST. Many CDNs provide authenticated, rate-limited management APIs.
 
-### Dùng cache tag cho quan hệ một-nhiều
+### Using Cache Tags for One-to-Many Relationships
 
-Ví dụ các response sau cùng chứa sản phẩm 42:
+For example, these responses all contain product 42:
 
 ```text
 GET /products/42
@@ -326,81 +326,81 @@ GET /home
   Cache tag: product-42, home-featured
 ```
 
-Khi sản phẩm đổi, một lệnh purge theo tag `product-42` có thể vô hiệu hóa những bản lưu đã được đánh tag, **nếu CDN hỗ trợ và nhận tag này từ response**. Trong thiết kế, phải tránh để lộ metadata nhạy cảm qua tag/header dùng để quản trị cache; chi tiết triển khai phụ thuộc nền tảng.
+When the product changes, a single purge command by tag `product-42` can invalidate those tagged stored entries, **if the CDN supports and ingests this tag from the response**. In design, avoid exposing sensitive metadata through cache-management tags/headers; implementation details depend on the platform.
 
-### Thứ tự thao tác an toàn
+### Safe Order of Operations
 
-Một trình tự minh họa cho cập nhật sản phẩm:
-
-```text
-1. Xác thực và phân quyền request PATCH/PUT.
-2. Kiểm tra điều kiện ghi (ví dụ If-Match) và validate payload.
-3. Ghi vào nguồn dữ liệu chính, commit giao dịch.
-4. Vô hiệu hóa hoặc cập nhật cache ứng dụng chịu ảnh hưởng.
-5. Phát sự kiện ProductUpdated và purge/đánh dấu stale response CDN liên quan.
-6. Làm mới trạng thái ở frontend đang thao tác; phản ánh kết quả hoặc chính sách chờ đồng bộ.
-7. Theo dõi kết quả purge và kiểm tra các đường GET chịu ảnh hưởng.
-```
-
-Thực tế, bước 4–5 có thể cần sự kiện sau commit, transactional outbox hoặc cơ chế retry để tránh tình huống **database đã commit nhưng thông báo purge bị mất**. Một số hệ thống chọn thực hiện invalidation đồng bộ trước khi báo thành công để đạt yêu cầu đọc-sau-ghi; những hệ thống khác chấp nhận cập nhật eventual consistency có giới hạn và thông báo rõ cho client.
-
-Không được giả định một lệnh purge đã gửi là **đã hoàn tất trên mọi edge**. Cần đọc kết quả, trạng thái propagation và độ trễ theo hợp đồng của CDN đang dùng.
-
-## 8. Hai cuộc đua dễ khiến cache cũ quay trở lại
-
-### Cuộc đua 1: nạp bản cũ sau khi xóa cache
+An illustrative sequence for updating a product:
 
 ```text
-T0  Request đọc A miss cache, bắt đầu tải sản phẩm v3 từ nguồn chậm.
-T1  Request ghi B cập nhật sản phẩm thành v4.
-T2  B xóa key product:42 trong cache ứng dụng.
-T3  A hoàn tất với dữ liệu v3 và ghi v3 vào cache lần nữa.
-T4  Request đọc C hit v3 -> dữ liệu cũ xuất hiện lại.
+1. Authenticate and authorize the PATCH/PUT request.
+2. Check write preconditions (e.g., If-Match) and validate the payload.
+3. Write to the primary data source and commit the transaction.
+4. Invalidate or update affected application caches.
+5. Emit a ProductUpdated event and purge/mark stale related CDN responses.
+6. Refresh state in the active frontend; reflect the result or synchronization wait policy.
+7. Monitor purge results and verify affected GET paths.
 ```
 
-Trong ví dụ này, invalidation đã chạy nhưng một thao tác nạp dữ liệu chậm **ghi đè bản mới bằng bản cũ**. Có thể xử lý bằng versioned key, compare-and-set theo version, tránh cache kết quả quá cũ hoặc đồng bộ có kiểm soát theo key. Mức độ nhất quán yêu cầu quyết định lựa chọn kỹ thuật.
+In practice, steps 4–5 may require post-commit events, a transactional outbox, or retry mechanisms to avoid a situation where **the database committed yet the purge notification was lost**. Some systems perform synchronous invalidation before reporting success to meet read-after-write requirements; others accept bounded eventual consistency and communicate it clearly to clients.
 
-### Cuộc đua 2: purge chạy trước khi nguồn dữ liệu mới sẵn sàng
+Do not assume sending a purge command means it has **completed across every edge**. Check the result, propagation state, and latency according to your CDN's contract.
+
+## 8. Two Race Conditions That Easily Bring Stale Cache Back
+
+### Race 1: Repopulating Stale Data After Cache Deletion
 
 ```text
-T0  Yêu cầu cập nhật bắt đầu.
-T1  CDN purge /products/42.
-T2  Một GET mới vào CDN, miss rồi gọi origin.
-T3  Origin vẫn đọc được v3 do database chưa commit hoặc replica/app cache chưa cập nhật.
-T4  CDN lưu response v3 với TTL mới.
-T5  Giao dịch cập nhật v4 mới hoàn tất.
+T0  Read request A misses cache, starts loading product v3 from slow source.
+T1  Write request B updates product to v4.
+T2  B deletes key product:42 in application cache.
+T3  A finishes with v3 data and writes v3 back into cache.
+T4  Read request C hits v3 -> stale data reappears.
 ```
 
-Kết quả là một bản v3 vừa được “làm mới” TTL. Thứ tự commit, invalidation cache ứng dụng, đồng bộ replica và purge CDN phải phù hợp yêu cầu đọc-sau-ghi; với nhiều replica, có thể cần đọc từ nguồn nhất quán hơn trong giai đoạn chuyển tiếp.
+In this example, invalidation ran, yet a slow fetch **overwrote newer state with old state**. This can be addressed using versioned keys, compare-and-set by version, avoiding caching excessively old fetches, or controlled per-key synchronization. Required consistency determines the engineering choice.
 
-Đây cũng là lý do không nên xem “xóa cache một lần” là đủ khi có nhiều cache hoặc các nguồn dữ liệu cập nhật bất đồng bộ.
+### Race 2: Purge Runs Before the New Data Source Is Ready
 
-### Tránh cache stampede sau purge
+```text
+T0  Update request begins.
+T1  CDN purges /products/42.
+T2  A new GET arrives at CDN, misses, and calls origin.
+T3  Origin still reads v3 because DB hasn't committed or replica/app cache isn't updated yet.
+T4  CDN stores response v3 with a fresh TTL.
+T5  v4 update transaction finally commits.
+```
 
-Nếu purge một tài nguyên được truy cập hàng triệu lần, nhiều request có thể đồng thời miss và dồn về origin. Tùy mức độ chấp nhận stale, có thể dùng:
+The result is a v3 copy whose TTL was just "refreshed." The order of commit, application cache invalidation, replica sync, and CDN purge must align with read-after-write needs; with multiple replicas, reading from a more consistent source during transition windows may be necessary.
 
-- Request coalescing/single-flight ở CDN hoặc ứng dụng để gộp các lần nạp cùng key.
-- TTL có phân tán (*jitter*) và cơ chế làm mới chủ động.
-- `stale-while-revalidate` hoặc phục vụ stale có kiểm soát khi nghiệp vụ cho phép; không dùng với dữ liệu bắt buộc phải mới ngay.
-- Warmup một số URL quan trọng và rate limiting để tránh dồn tải vào nguồn.
+This is also why "clearing the cache once" cannot be treated as sufficient when multiple caches or asynchronously updated data sources exist.
 
-Nên ưu tiên purge phạm vi hẹp theo key/tag thay vì xóa toàn bộ cache khi chỉ một sản phẩm đổi.
+### Avoiding Cache Stampede After a Purge
 
-## 9. Browser cache, service worker và cache phía frontend
+If a resource accessed millions of times is purged, many requests may miss simultaneously and flood the origin. Depending on staleness tolerance, you can use:
 
-Ngay cả khi CDN đã purge thành công, người dùng có thể vẫn thấy bản cũ do:
+- Request coalescing/single-flight at the CDN or application to merge concurrent loads for the same key.
+- Jittered TTLs and proactive refresh mechanisms.
+- `stale-while-revalidate` or controlled stale serving when business rules allow; do not use for data that must be immediately fresh.
+- Warming up key URLs and rate limiting to prevent overloading the source.
 
-- Browser HTTP cache đang giữ response còn fresh.
-- Service worker lưu response trong Cache Storage theo chiến lược riêng.
-- Thư viện dữ liệu frontend giữ object trong memory (query cache/client state).
-- Một tab khác đã tải dữ liệu trước khi thay đổi và chưa đồng bộ trạng thái.
-- Ứng dụng hiển thị nội dung từ render phía client mà không gửi lại request.
+Prefer narrow-scope purging by key/tag over clearing the entire cache when only one product changes.
 
-HTTP cache và **Cache Storage API của service worker** là hai cơ chế khác nhau. Một response ở Cache Storage có thể được trả theo code service worker dù TTL HTTP của CDN đã hết; phải xét logic service worker để cập nhật/xóa mục đã lưu.
+## 9. Browser Cache, Service Workers, and Frontend Caches
 
-### Sau mutation, frontend nên làm gì?
+Even when the CDN purges successfully, users may still see old versions because:
 
-Ví dụ một SPA sửa sản phẩm:
+- The browser HTTP cache holds a still-fresh response.
+- A service worker stores responses in Cache Storage according to its own strategy.
+- A frontend data library keeps objects in memory (query cache/client state).
+- Another tab loaded the data before the change and has not synced state.
+- The application displays client-rendered content without resending a request.
+
+The HTTP cache and the **service worker's Cache Storage API** are two separate mechanisms. A response in Cache Storage can be served by service worker code even after the CDN's HTTP TTL expires; service worker logic must be considered to update/delete stored items.
+
+### After a Mutation, What Should the Frontend Do?
+
+Example of an SPA editing a product:
 
 ```javascript
 async function updateProduct(id, patch, etag) {
@@ -414,24 +414,24 @@ async function updateProduct(id, patch, etag) {
   });
 
   if (response.status === 412) {
-    throw new Error("Sản phẩm đã thay đổi, cần tải lại trước khi sửa");
+    throw new Error("Product has changed, please reload before editing");
   }
   if (!response.ok) {
-    throw new Error("Không thể cập nhật sản phẩm");
+    throw new Error("Unable to update product");
   }
 
-  // Sau khi cập nhật thành công, làm mới nguồn dữ liệu mà UI đang dùng.
-  // Ví dụ: queryClient.invalidateQueries({ queryKey: ["product", id] });
+  // After a successful update, refresh the data sources used by the UI.
+  // Example: queryClient.invalidateQueries({ queryKey: ["product", id] });
 }
 ```
 
-Dòng chú thích cuối chỉ ra trách nhiệm ứng dụng: sau khi PATCH thành công, **invalidate/refetch client query cache** cho sản phẩm và những danh sách liên quan. Nếu gọi lại `fetch` với `cache: "no-store"`, trình duyệt sẽ bỏ qua việc sử dụng/lưu HTTP cache cho request Fetch đó theo chế độ được hỗ trợ; điều này **không tương đương purge CDN hay xóa cache ứng dụng**.
+The final comment highlights application responsibility: after PATCH succeeds, **invalidate/refetch the client query cache** for the product and related lists. Calling `fetch` again with `cache: "no-store"` tells the browser to bypass reading/writing the HTTP cache for that Fetch request according to supported modes; this is **not equivalent to a CDN purge or clearing application caches**.
 
-Muốn những người dùng khác nhìn thấy cập nhật ngay, cần chiến lược server/CDN và có thể thêm polling, WebSocket, Server-Sent Events hoặc thông báo thay đổi phù hợp. Refetch trong tab của Alice không tự refresh tab của Bob.
+For other users to see updates immediately, a server/CDN strategy is needed, potentially augmented by polling, WebSockets, Server-Sent Events, or appropriate change notifications. Refetching in Alice's tab does not automatically refresh Bob's tab.
 
-## 10. Đừng đánh đổi quyền riêng tư để lấy dữ liệu mới
+## 10. Do Not Trade Away Privacy to Get Fresh Data
 
-Invalidation có thể sai cả về **độ mới** lẫn **quyền truy cập**. Đặc biệt chú ý các endpoint dựa vào `Cookie` hoặc `Authorization`:
+Invalidation can fail on both **freshness** and **access control**. Pay special attention to endpoints relying on `Cookie` or `Authorization`:
 
 ```http
 GET /api/me HTTP/1.1
@@ -447,88 +447,88 @@ Cache-Control: no-store
 {"id":"u123","displayName":"An"}
 ```
 
-Với thông tin tài khoản, đặt chính sách tránh shared cache (thường `no-store` hoặc `private` tùy yêu cầu), đồng thời kiểm soát state/cache riêng theo người dùng, tenant và quyền. Đăng xuất, thu hồi phiên hoặc đổi quyền là những sự kiện cần xử lý sâu hơn TTL: **không được dựa vào bản cache cũ như bằng chứng người dùng vẫn được phép truy cập**.
+For account information, set a policy preventing shared caching (typically `no-store` or `private` depending on requirements), while controlling user-, tenant-, and permission-scoped state/caches. Logout, session revocation, or permission changes are events requiring deeper handling than TTLs: **never rely on a stale cached entry as proof that a user is still authorized to access data**.
 
-Nếu hệ thống đang dùng chung response cá nhân hóa sai cách, chỉ purge một key không đủ. Cần sửa chính sách lưu ở shared cache, rà soát cache key và xóa các bản đã lưu sai. Những response cá nhân hóa từ trước có thể còn ở các edge khác hoặc browser nên cần xác định phạm vi ảnh hưởng.
+If a system is improperly sharing personalized responses, purging a single key is not enough. Fix the shared-cache storage policy, audit cache keys, and delete mis-cached entries. Previously stored personalized responses may still reside on other edges or browsers, so scope the impact carefully.
 
-Với URL ký (*signed URL*), một response còn fresh ở edge không được bỏ qua các điều kiện xác thực/ủy quyền mà hệ thống yêu cầu tại thời điểm truy cập. Cần thiết kế việc kiểm tra chữ ký/hạn sử dụng cho cả cache hit theo cơ chế CDN hỗ trợ.
+For **signed URLs**, a response still fresh at the edge must not bypass authentication/authorization checks required at access time. Signature and expiration validation must be designed to run even on cache hits via supported CDN mechanisms.
 
-## 11. Chẩn đoán khi dữ liệu sau cập nhật vẫn cũ
+## 11. Diagnosing When Post-Update Data Remains Stale
 
-Để xác định nguyên nhân, trước tiên **theo dõi một lần ghi đã thành công** rồi lần đọc tiếp theo. Ghi lại URI, status, response headers, thời điểm commit, request ID và phiên bản dữ liệu ở từng lớp.
+To pinpoint the cause, first **trace a single successful write** followed by the next read. Record URI, status, response headers, commit timestamp, request ID, and data version at each layer.
 
-| Triệu chứng | Khả năng cần kiểm tra | Bằng chứng hữu ích |
+| Symptom | Possibilities to Check | Useful Evidence |
 |---|---|---|
-| PATCH trả `204` nhưng GET cùng URI từ browser vẫn hiển thị v3. | Browser cache không thấy mutation, service worker/client state giữ dữ liệu hoặc HTTP cache ở lớp khác vẫn fresh. | DevTools Network, nguồn response, service worker, `Age` và log CDN. |
-| GET sau sửa có `Age: 120` và CDN báo HIT. | Shared cache chưa bị purge hoặc vẫn còn fresh. | Cache status theo CDN, `s-maxage`, key, vùng edge và trạng thái purge. |
-| Origin nhận GET nhưng trả `ETag: "v3"` sau khi DB đã v4. | Cache ứng dụng/replica cũ hoặc logic validator sai. | Log lookup Redis, nguồn đọc, version dữ liệu và trace repository. |
-| CDN đã purge nhưng vẫn thấy v3 được cache trở lại. | Purge chạy trước commit/đồng bộ hoặc có race giữa đọc và ghi cache. | Timeline sự kiện, thời điểm lưu cache, version ở origin. |
-| Chi tiết v4 nhưng danh sách `/products?page=1` còn v3. | Chỉ invalidated target URI; danh sách dùng URL/cache key khác. | Danh sách cache key/tags và đường phụ thuộc nghiệp vụ. |
-| Một số vùng thấy v4, vùng khác thấy v3. | CDN nhiều vùng hoặc propagation purge chưa hoàn tất. | Cache status, POP/region, thời gian purge và request ID. |
-| Đổi header sang `no-store` vẫn có người thấy bản cũ. | Cache đã lưu từ trước còn tồn tại hoặc proxy có policy ghi đè. | Header của bản cache cũ, cấu hình edge và yêu cầu purge. |
-| User A thấy dữ liệu của user B sau cập nhật. | Cache key/chính sách shared cache sai với dữ liệu cá nhân hóa. | `Cache-Control`, `Vary`, Cookie/Authorization và các key riêng tư. |
+| PATCH returns `204` yet GET to same URI from browser still displays v3. | Browser cache did not see mutation, service worker/client state holds old data, or another layer's HTTP cache is still fresh. | DevTools Network, response source, service worker, `Age`, and CDN logs. |
+| GET after edit has `Age: 120` and CDN reports HIT. | Shared cache was not purged or is still fresh. | CDN cache status, `s-maxage`, key, edge region, and purge status. |
+| Origin receives GET yet returns `ETag: "v3"` after DB is v4. | Stale application cache/replica or flawed validator logic. | Redis lookup logs, read source, data version, and repository traces. |
+| CDN purged yet v3 still gets re-cached. | Purge ran before commit/sync or read/write cache race occurred. | Event timeline, cache store time, version at origin. |
+| Detail shows v4 yet listing `/products?page=1` stays v3. | Only target URI invalidated; listing uses different URL/cache key. | List of cache keys/tags and business dependency paths. |
+| Some regions show v4, others show v3. | Multi-region CDN or incomplete purge propagation. | Cache status, POP/region, purge time, and request ID. |
+| Changed header to `no-store` yet some users still see old copy. | Previously stored cache entries still exist or proxy overrides policy. | Headers of the cached copy, edge configuration, and purge requests. |
+| User A sees User B's data after update. | Incorrect cache key/shared-cache policy for personalized data. | `Cache-Control`, `Vary`, Cookie/Authorization, and private keys. |
 
-### Đọc request/response bằng công cụ
+### Inspecting Requests/Responses with Tools
 
-Ví dụ trên môi trường thử nghiệm do bạn kiểm soát:
+Example in a test environment you control:
 
 ```bash
-# Đọc tài nguyên và xem header Cache-Control, Age, ETag.
+# Read the resource and inspect Cache-Control, Age, and ETag headers.
 curl -i 'https://staging.example.com/api/products/42'
 
-# Sau khi thực hiện thao tác cập nhật hợp lệ, yêu cầu xác thực lại HTTP cache.
+# After performing a valid update, ask HTTP caches to revalidate.
 curl -i -H 'Cache-Control: no-cache' \
   'https://staging.example.com/api/products/42'
 
-# Kiểm tra cơ chế conditional GET với validator đang quan sát được.
+# Check conditional GET behavior with the observed validator.
 curl -i -H 'If-None-Match: "product-42-v3"' \
   'https://staging.example.com/api/products/42'
 ```
 
-`curl` thông thường không có browser HTTP cache tự động qua nhiều lần gọi. Nếu vẫn nhận response cũ hoặc `Age`, cần xem CDN/proxy/origin. `Cache-Control: no-cache` trên request yêu cầu HTTP cache xác thực lại trước khi dùng bản lưu; **không trực tiếp xóa Redis**, không thay cho purge CDN và không chứng minh dữ liệu đã được commit vào database.
+Standard `curl` does not maintain an automatic browser HTTP cache across calls. If you still get an old response or `Age`, inspect the CDN/proxy/origin. Request `Cache-Control: no-cache` instructs HTTP caches to revalidate before reusing a stored copy; it **does not directly delete Redis**, replace a CDN purge, or prove data has committed to the database.
 
-Đừng dùng lệnh PATCH/DELETE thử nghiệm trên dữ liệu production chỉ để kiểm tra caching. Có thể dùng test record ở staging và đối chiếu version trong database, app cache, CDN, browser.
+Do not run experimental PATCH/DELETE commands on production data just to test caching. Use test records on staging and compare versions across the database, app cache, CDN, and browser.
 
-### Các câu hỏi trong một lần điều tra
+### Questions During an Investigation
 
-1. Mutation thật sự thành công chưa? Status gì, transaction đã commit chưa, có cập nhật vào đúng bản ghi/tenant không?
-2. Cache nào có thể trả GET hiện tại: browser, service worker, CDN, proxy hay app cache?
-3. Cache đó đã **nhìn thấy** request/response của phương thức thay đổi dữ liệu chưa, hay mutation đi đường khác?
-4. Target URI mutation là gì? Những URI danh sách/tìm kiếm khác có liên quan nhưng không được tự invalidated không?
-5. Response cũ còn fresh theo `Cache-Control`/`Age` không? Có `ETag`/`Last-Modified` và revalidation đúng không?
-6. Nếu đã purge, phạm vi, cache key, query variants, tags, vùng CDN và thời gian hoàn thành có khớp không?
-7. Origin tạo response từ dữ liệu mới hay từ app cache/replica cũ? Có race khiến bản cũ bị nạp lại không?
-8. Sau khi sửa, đã kiểm tra cả người dùng/tab/vùng edge khác nhau chưa?
+1. Did the mutation genuinely succeed? What status, has the transaction committed, and did it update the right record/tenant?
+2. Which cache could be serving the current GET: browser, service worker, CDN, proxy, or app cache?
+3. Did that cache actually **see** the unsafe method's request/response, or did the mutation take a different path?
+4. What was the mutation's target URI? Are related listing/search URIs not automatically invalidated?
+5. Is the old response still fresh per `Cache-Control`/`Age`? Are `ETag`/`Last-Modified` and revalidation working properly?
+6. If purged, did scope, cache key, query variants, tags, CDN regions, and completion timing match?
+7. Did the origin build the response from fresh data or from a stale app cache/replica? Did a race reload stale data?
+8. After fixing, did you test across different users, tabs, and edge regions?
 
-## 12. Ba bài tập tổng hợp
+## 12. Three Synthesis Exercises
 
-### Bài 1 — DELETE thành công, danh sách vẫn hiển thị mục đã xóa
+### Exercise 1 — DELETE Succeeds, List Still Shows Deleted Item
 
-Client gửi `DELETE /api/tasks/7` và nhận `204 No Content`. Ngay sau đó, `GET /api/tasks` trả danh sách vẫn có task 7. Có phải HTTP cache hoạt động sai?
+A client sends `DELETE /api/tasks/7` and receives `204 No Content`. Immediately afterward, `GET /api/tasks` returns a list still containing task 7. Is the HTTP cache malfunctioning?
 
-**Phân tích:** Không thể kết luận như vậy. Quy tắc invalidation chuẩn liên quan đến target URI `/api/tasks/7`, **không mặc nhiên bao gồm `/api/tasks`**. Cache danh sách có thể vẫn fresh theo TTL và chưa thấy tín hiệu purge. Cần invalidation danh sách phía client, chiến lược TTL/revalidation hoặc purge CDN theo URL/tag liên quan. Nếu origin vẫn trả task 7, kiểm tra cả app cache và transaction.
+**Analysis:** You cannot conclude that. Standard invalidation rules apply to the target URI `/api/tasks/7`, **not automatically `/api/tasks`**. The list cache may still be fresh per TTL and unaware of any purge signal. You need client-side list invalidation, a TTL/revalidation strategy, or CDN purging by related URL/tag. If the origin still returns task 7, also check app caches and transactions.
 
-### Bài 2 — PUT trả lỗi, bản cache có cần invalidated không?
+### Exercise 2 — PUT Returns Error, Should the Cached Entry Be Invalidated?
 
-Client gửi `PUT /api/products/42` với `If-Match: "v2"` nhưng bản hiện tại là v3. Server trả `412 Precondition Failed`.
+A client sends `PUT /api/products/42` with `If-Match: "v2"` while the current version is v3. The server returns `412 Precondition Failed`.
 
-**Phân tích:** `412` là status lỗi do tiền điều kiện không đạt, không phải tín hiệu cập nhật thành công để kích hoạt invalidation chuẩn cho phương thức không an toàn. Client cần tải version mới rồi quyết định có thử lại hay không. Không nên tự suy đoán database đã cập nhật từ việc request PUT từng được gửi.
+**Analysis:** `412` is an error status caused by an unmet precondition, not a successful update signal that triggers standard unsafe-method invalidation. The client needs to fetch the new version and decide whether to retry. Do not assume the database changed merely because a PUT request was sent.
 
-### Bài 3 — Cập nhật đã xong, CDN trả 304 và UI vẫn cũ
+### Exercise 3 — Update Finished, CDN Returns 304 and UI Stays Stale
 
-Browser gửi `If-None-Match: "v3"`; CDN phải xác thực lại với origin. Origin vẫn có app cache v3 dù database v4 nên trả `304`. Browser giữ body v3.
+The browser sends `If-None-Match: "v3"`; the CDN must revalidate with the origin. The origin still holds v3 in its app cache despite DB v4, so it returns `304`. The browser keeps the v3 body.
 
-**Phân tích:** Revalidation HTTP có thể hoàn toàn hợp lệ theo validator origin trả, nhưng validator đó được tính từ **nguồn dữ liệu stale**. Cần sửa cập nhật/invalidation app cache và quy trình tạo ETag trước khi chỉ tăng tần suất revalidation. Việc dùng `Cache-Control: no-cache` liên tục không giúp nếu origin cứ cho biết v3 vẫn là bản hiện tại.
+**Analysis:** HTTP revalidation can be completely valid against the validator the origin returned, yet that validator was computed from a **stale data source**. Fix application cache updates/invalidation and ETag generation before merely increasing revalidation frequency. Repeatedly sending `Cache-Control: no-cache` will not help if the origin keeps asserting v3 is still current.
 
-## 13. Nguyên tắc thiết kế đáng ghi nhớ
+## 13. Design Principles Worth Remembering
 
-| Yêu cầu | Cách thiết kế ưu tiên xem xét |
+| Requirement | Design Approach to Prioritize |
 |---|---|
-| Ảnh/CSS/JS bất biến theo phiên bản | URL có content hash/version và HTTP cache lâu; khi nội dung đổi, phát URL mới. |
-| Danh mục công khai chấp nhận chậm vài phút | HTTP TTL hợp lý, revalidation, app cache TTL; purge chọn lọc khi cần. |
-| Trang sản phẩm cần thấy chỉnh sửa gần như ngay | Mutation sau commit + invalidation app cache + purge/tag CDN + frontend refetch; đo propagation và race. |
-| API thay đổi một tài nguyên nhưng ảnh hưởng nhiều danh sách | Mô hình hóa quan hệ phụ thuộc, dùng tag/keys hoặc TTL cho từng response liên quan. |
-| Dữ liệu tài khoản nhạy cảm | Tránh shared cache; `private`/`no-store` đúng mục đích, phân quyền và invalidation phiên ở mọi lớp cần thiết. |
-| Dữ liệu dùng để quyết định giao dịch | Không tin response/cache cũ làm nguồn xác nhận cuối; kiểm soát consistency tại backend và database. |
+| Immutable versioned images/CSS/JS | Content-hashed/versioned URLs with long HTTP caching; when content changes, emit a new URL. |
+| Public catalog tolerating a few minutes of lag | Reasonable HTTP TTL, revalidation, app cache TTL; selective purge when needed. |
+| Product page needing near-immediate edits | Post-commit mutation + app cache invalidation + CDN purge/tag + frontend refetch; measure propagation and races. |
+| API modifying one resource affecting many listings | Model dependency relationships, use tags/keys or tailored TTLs per related response. |
+| Sensitive account data | Avoid shared caches; proper `private`/`no-store`, authorization, and session invalidation across all required layers. |
+| Data used for transaction decisions | Never trust stale responses/caches as final confirmation; enforce consistency at backend and database. |
 
-Với mỗi thao tác POST/PUT/PATCH/DELETE, hãy truy vết **target URI**, **những URL phụ thuộc**, **cache nào thấy response thành công**, **cache nào cần purge riêng**, **nguồn dữ liệu nào được đọc khi làm mới** và **bao lâu người dùng phải thấy thay đổi**. Khi tách những trách nhiệm này, hệ thống có thể vừa tận dụng cache HTTP, vừa tránh phục vụ dữ liệu cũ hoặc sai quyền truy cập sau khi cập nhật.
+For every POST/PUT/PATCH/DELETE operation, trace **the target URI**, **dependent URLs**, **which cache observes the successful response**, **which caches need explicit purging**, **which data source is read on refresh**, and **how soon users must see the change**. Separating these responsibilities lets the system leverage HTTP caching while avoiding serving stale data or violating access boundaries after updates.

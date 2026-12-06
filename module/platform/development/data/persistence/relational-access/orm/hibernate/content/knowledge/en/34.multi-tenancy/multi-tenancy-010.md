@@ -1,23 +1,23 @@
-# Kiểm thử chống lộ dữ liệu và thay đổi lược đồ cho nhiều tổ chức trong Hibernate
+# Anti-Leak Testing and Multi-Organization Schema Changes in Hibernate
 
-Một ứng dụng SaaS có thể phục vụ hàng trăm tổ chức (*tenant*): công ty A lưu hợp đồng, công ty B lưu hóa đơn và công ty C quản lý đơn hàng. Cùng một entity Java như `Invoice` hoặc `Document` được dùng cho nhiều tổ chức, nhưng **người dùng của A không được đọc, sửa, đếm hoặc suy luận thông tin của B**.
+A SaaS application may serve hundreds of organizations (*tenants*): Company A stores contracts, Company B stores invoices, and Company C manages orders. The same Java entity such as `Invoice` or `Document` serves multiple organizations, yet **users of A must never read, modify, count, or infer information belonging to B**.
 
-Hibernate có thể hỗ trợ các cách tổ chức dữ liệu đa tenant như dùng cột phân biệt tenant, schema riêng hoặc database riêng. Tuy nhiên, chọn cách mapping và tạo `Session` mới là bước đầu. Hệ thống còn cần kiểm thử mọi đường truy cập dữ liệu và có quy trình cập nhật schema nhất quán khi một số tenant đã migrate còn một số tenant chưa.
+Hibernate supports multi-tenant data layouts such as discriminator columns, separate schemas, or separate databases. However, choosing a mapping strategy and creating a `Session` is only the first step. The system also needs tests covering every data access path and a consistent schema upgrade process when some tenants have migrated while others have not.
 
-Bài này trả lời hai câu hỏi lớn:
+This lesson answers two major questions:
 
-1. **Kiểm thử chống lộ dữ liệu:** Làm sao chứng minh root query, direct load-by-ID, association, native SQL, bulk mutation, cache, background job, connection pool và các API export không đọc/ghi nhầm tenant?
-2. **Thay đổi lược đồ nhiều tổ chức:** Làm sao triển khai migration lên hàng chục hoặc hàng nghìn schema/database tenant, theo dõi phiên bản riêng, xử lý tenant lỗi, rolling deployment và khôi phục mà không làm mất dữ liệu?
+1. **Anti-leak testing:** How do we prove root queries, direct load-by-ID, associations, native SQL, bulk mutations, caches, background jobs, connection pools, and export APIs never read or write the wrong tenant?
+2. **Multi-organization schema changes:** How do we roll out migrations across dozens or thousands of tenant schemas/databases, track per-tenant versions, handle failed tenants, support rolling deployments, and recover without losing data?
 
-> **Nguyên tắc cốt lõi:** *Tenant isolation là một bất biến bảo mật xuyên tầng, còn schema migration là một quy trình vận hành có trạng thái.* Không thể chứng minh điều thứ nhất chỉ bằng một repository filter, cũng không thể chứng minh điều thứ hai chỉ bằng việc bật Hibernate `ddl-auto=update`.
+> **Core principle:** *Tenant isolation is a cross-layer security invariant, whereas schema migration is a stateful operational process.* Neither can be proven solely by a single repository filter for the former, nor by enabling Hibernate `ddl-auto=update` for the latter.
 
-Các ví dụ dùng Java, Spring, Jakarta Persistence, Hibernate ORM và PostgreSQL để minh họa. API, tên property và mức hỗ trợ của từng mô hình multi-tenancy phụ thuộc phiên bản Hibernate, Spring Boot, Dialect và driver; cần kiểm tra phiên bản thực chạy. SQL PostgreSQL được ghi rõ nơi có tính đặc thù, không mặc định chạy nguyên văn trên MySQL, Oracle hoặc SQL Server.
+Examples use Java, Spring, Jakarta Persistence, Hibernate ORM, and PostgreSQL for illustration. APIs, property names, and support levels for each multi-tenancy model depend on your Hibernate, Spring Boot, Dialect, and driver versions; verify against your running versions. PostgreSQL-specific SQL is marked where applicable and is not assumed to run verbatim on MySQL, Oracle, or SQL Server.
 
 ---
 
-## 1. Vì sao “test tạo và đọc dữ liệu” chưa đủ?
+## 1. Why Are "Create and Read Data" Tests Insufficient?
 
-Một test thông thường:
+A typical test:
 
 ```java
 @Test
@@ -27,32 +27,32 @@ void saveAndFindInvoice() {
 }
 ```
 
-chỉ chứng minh workflow của một tenant có thể đọc lại dữ liệu mình ghi. Nó **không chứng minh** tenant B không đọc được cùng ID. Một implementation thậm chí có thể bỏ toàn bộ điều kiện tenant và test này vẫn pass.
+only proves one tenant's workflow can read back what it wrote. It **does not prove** tenant B cannot read that same ID. An implementation could strip out every tenant condition and this test would still pass.
 
-Kiểm thử bảo mật cần có các **negative assertions**:
+Security testing requires **negative assertions**:
 
-- Tenant A đọc ID của B → không nhận nội dung B.
-- Tenant A gọi `existsById(idB)` → không được lộ sự tồn tại nếu contract yêu cầu giấu.
-- Tenant A cập nhật/xóa ID của B → không thay đổi hàng của B.
-- Tenant A gọi search/count/export → không chứa B, kể cả metadata.
-- Cache đã chứa DTO của B → A không lấy được DTO đó.
-- Async job nhận tenant A nhưng connection/session giữ context B → không chạy với B.
-- Tenant A và B có business key trùng nhau → unique constraint không khóa sai tenant.
-- Migration schema A thất bại → schema B không bị đánh dấu đã migrate và không bị dùng nhầm connection.
+- Tenant A reads B's ID → must not receive B's content.
+- Tenant A calls `existsById(idB)` → must not reveal existence if the contract requires hiding it.
+- Tenant A updates/deletes B's ID → must not alter B's row.
+- Tenant A calls search/count/export → must exclude B, including metadata.
+- Cache already holds B's DTO → A must not retrieve that DTO.
+- Async job targets tenant A while connection/session holds B's context → must not execute against B.
+- Tenants A and B share a business key → unique constraint must not block the other tenant wrongly.
+- Migration of schema A fails → schema B must not be marked migrated or hit the wrong connection.
 
-Đây là những bất biến phải được định nghĩa rõ ngay từ đầu, không phải chỉ kiểm tra sau khi xảy ra lộ dữ liệu.
+These invariants must be defined upfront, not checked only after a data leak occurs.
 
-## 2. Ba mô hình lưu trữ multi-tenancy
+## 2. Three Multi-Tenancy Storage Models
 
-| Mô hình | Ví dụ | Isolation vật lý | Điểm cần kiểm thử |
+| Model | Example | Physical isolation | What to test |
 |---|---|---|---|
-| **Shared tables + tenant discriminator** | `invoice(tenant_id, id, ...)` | Các tenant cùng bảng | Mọi query/mutation phải giữ tenant predicate |
-| **Schema per tenant** | `tenant_a.invoice`, `tenant_b.invoice` | Bảng tách theo schema | Đúng schema/search_path/connection, migration mỗi schema |
-| **Database per tenant** | `db_tenant_a`, `db_tenant_b` | Database tách biệt | Đúng DataSource, credentials, pool và migration mỗi DB |
+| **Shared tables + tenant discriminator** | `invoice(tenant_id, id, ...)` | Tenants share tables | Every query/mutation preserves the tenant predicate |
+| **Schema per tenant** | `tenant_a.invoice`, `tenant_b.invoice` | Tables separated by schema | Right schema/`search_path`/connection, per-schema migrations |
+| **Database per tenant** | `db_tenant_a`, `db_tenant_b` | Separate databases | Right `DataSource`, credentials, pool, and per-DB migrations |
 
-Các mô hình không loại trừ việc tách riêng những tenant có yêu cầu cao. Một SaaS có thể cho tenant nhỏ dùng shared tables, tenant lớn dùng database riêng, nhưng lúc đó routing/migration phức tạp hơn.
+These models do not rule out isolating demanding tenants separately. A SaaS can place small tenants on shared tables and large tenants on dedicated databases, though that increases routing/migration complexity.
 
-### 2.1. Một sơ đồ tổng quan
+### 2.1. An Overview Diagram
 
 ```mermaid
 flowchart TD
@@ -68,68 +68,68 @@ flowchart TD
     H --> K["Connection pool routing + migration version"]
 ```
 
-### 2.2. Tách “tenant identity” khỏi “quyền truy cập”
+### 2.2. Separating "Tenant Identity" from "Access Permission"
 
-Một request mang đường dẫn:
+A request targeting path:
 
 ```text
 GET /tenants/123/invoices/9001
 ```
 
-không có nghĩa caller được phép chọn bất kỳ `tenantId=123`. Hệ thống phải xác minh:
+does not mean the caller is allowed to pick any `tenantId=123`. The system must verify:
 
-1. Caller đã được xác thực.
-2. Caller thuộc tổ chức 123 hoặc có quyền quản trị hợp lệ.
-3. Tenant 123 đang active, không suspended/deleted theo chính sách.
-4. Tenant được ánh xạ đến datasource/schema hợp lệ.
-5. Mọi thao tác bên dưới sử dụng chính tenant đã được xác minh.
+1. Caller is authenticated.
+2. Caller belongs to organization 123 or holds valid administrative permissions.
+3. Tenant 123 is active, not suspended or deleted per policy.
+4. Tenant maps to a valid datasource/schema.
+5. All downstream operations use the exact verified tenant.
 
-**Tenant ID do request truyền vào là dữ liệu chưa tin cậy cho đến khi được kiểm quyền.**
+**A request-supplied tenant ID is untrusted input until authorized.**
 
-## 3. Threat model: những đường lộ dữ liệu cần nghĩ đến
+## 3. Threat Model: Data-Leak Vectors to Consider
 
-Lộ dữ liệu đa tenant không chỉ là một `SELECT *` thiếu `WHERE tenant_id`.
+Multi-tenant data leaks go far beyond a `SELECT *` missing `WHERE tenant_id`.
 
-| Đường tấn công/lỗi | Ví dụ | Hậu quả |
+| Attack/bug vector | Example | Consequence |
 |---|---|---|
-| IDOR/direct object reference | A đoán ID hóa đơn của B | Đọc/sửa object B |
-| Search/list | Quên tenant filter trong dynamic query | Dữ liệu B lọt vào danh sách A |
-| Count/exists | Trả tổng số tài liệu toàn DB | Rò rỉ sự tồn tại/quy mô hoạt động |
-| Association | A tải child thuộc B qua FK hỏng | Lộ graph B |
-| Native SQL/JDBC | Query raw không có tenant | Bỏ qua ORM restriction |
-| Bulk update/delete | `UPDATE ... WHERE status=?` | Sửa/xóa hàng của mọi tenant |
-| Caching | Cache key chỉ chứa documentId | Trả DTO B cho A |
-| Thread reuse | ThreadLocal tenant không clear | Request sau nhận context trước |
-| Connection pool | `search_path` không reset | SQL A chạy trên schema B |
-| Async/event | Message thiếu tenant context | Worker chọn tenant mặc định sai |
-| Logging/export | Log/CSV chứa rows tenant khác | Rò rỉ gián tiếp |
-| Migration routing | Migrator chọn sai schema/DB | DDL hoặc backfill nhầm tenant |
+| IDOR/direct object reference | A guesses B's invoice ID | Reads/modifies B's object |
+| Search/list | Forgot tenant filter in dynamic query | B's rows leak into A's list |
+| Count/exists | Returns total document count across DB | Leaks existence/operational scale |
+| Association | A loads B's child via broken FK | Exposes B's graph |
+| Native SQL/JDBC | Raw query lacks tenant | Bypasses ORM restrictions |
+| Bulk update/delete | `UPDATE ... WHERE status=?` | Modifies/deletes rows across all tenants |
+| Caching | Cache key contains only `documentId` | Serves B's DTO to A |
+| Thread reuse | Uncleared `ThreadLocal` tenant | Next request inherits prior context |
+| Connection pool | `search_path` not reset | A's SQL executes on B's schema |
+| Async/events | Message missing tenant context | Worker picks wrong default tenant |
+| Logging/exports | Logs/CSV include another tenant's rows | Indirect leak |
+| Migration routing | Migrator picks wrong schema/DB | DDL or backfill hits wrong tenant |
 
-Một thiết kế tốt kết hợp các lớp bảo vệ: **authorization ở application, tenant-aware ORM/data access, constraint đúng scope, DB privileges/RLS khi phù hợp, cùng integration/security tests**.
+A sound design combines defense layers: **application authorization, tenant-aware ORM/data access, properly scoped constraints, DB privileges/RLS where suitable, and integration/security tests**.
 
-## 4. Định nghĩa bất biến kiểm thử trước khi viết code
+## 4. Define Test Invariants Before Writing Code
 
-Giả sử request được cấp quyền cho tenant A. Tối thiểu:
+Suppose a request is authorized for tenant A. At minimum:
 
-**Bất biến đọc:** Mọi API trả dữ liệu thuộc A hoặc tài nguyên dùng chung được cho phép. Không trả object của B, kể cả qua nested association, pagination metadata và export.
+**Read invariant:** Every API returns only A's data or permitted shared resources. Never return B's objects, even via nested associations, pagination metadata, or exports.
 
-**Bất biến ghi:** Tác động của transaction A lên dữ liệu riêng B bằng 0, kể cả khi A biết chính xác khóa chính B.
+**Write invariant:** Transaction A's effect on B's private data is zero, even when A knows B's exact primary key.
 
-**Bất biến định tuyến:** EntityManager/connection được dùng cho A luôn trỏ tới storage partition dành cho A theo protocol; không giữ schema/tenant của request trước.
+**Routing invariant:** The `EntityManager`/connection used for A always points to A's storage partition per protocol; never retains the schema/tenant of a prior request.
 
-**Bất biến cache:** Cache không cho phép truy vấn của A sử dụng kết quả riêng B.
+**Cache invariant:** Caches never allow A's query to consume B's private results.
 
-**Bất biến migration:** Tenant chỉ được đánh dấu schema version Vn sau khi các thay đổi tương ứng đã hoàn tất và được xác minh theo migration contract.
+**Migration invariant:** A tenant is marked schema version `Vn` only after corresponding changes complete and are verified per the migration contract.
 
-**Bất biến phục hồi:** Lỗi migrate A không làm runner “nhảy cóc” ghi Vn cho B hoặc ghi nhận hoàn thành nhầm A.
+**Recovery invariant:** A failed migration on A never causes the runner to "skip ahead" recording `Vn` for B or falsely marking A complete.
 
-**Bất biến quản trị:** Super-admin cross-tenant access chỉ tồn tại trên đường được cấp phép, có log và không làm suy yếu đường truy cập user bình thường.
+**Admin invariant:** Cross-tenant super-admin access exists only on explicitly authorized, audited paths and never weakens normal user access paths.
 
-Những bất biến này là cơ sở cho ma trận test và deployment gates.
+These invariants form the baseline for test matrices and deployment gates.
 
-## 5. Ví dụ schema shared-table
+## 5. Shared-Table Schema Example
 
-Giả sử hai bảng:
+Suppose two tables:
 
 ```sql
 CREATE TABLE invoice (
@@ -155,33 +155,33 @@ CREATE TABLE invoice_line (
 );
 ```
 
-DDL này minh họa một chiến lược **FK cùng tenant**: một line mang tenant A không thể tham chiếu invoice tenant B nếu composite FK được enforce.
+This DDL illustrates a **same-tenant FK** strategy: a line carrying tenant A cannot reference an invoice belonging to tenant B when the composite FK is enforced.
 
-### 5.1. Vì sao chỉ có `invoice_id` chưa đủ?
+### 5.1. Why Is `invoice_id` Alone Insufficient?
 
-Nếu `invoice_line(invoice_id)` tham chiếu `invoice(id)` mà không kiểm tra `tenant_id`, một bug mapper có thể tạo line tenant A trỏ invoice B. Query join theo FK có thể kéo object B vào graph A hoặc tạo quan hệ bất hợp lệ.
+If `invoice_line(invoice_id)` references `invoice(id)` without checking `tenant_id`, a mapper bug can create a tenant-A line pointing to B's invoice. Join queries along that FK can pull B's object into A's graph or create invalid links.
 
-Composite FK hoặc domain constraints phù hợp giúp ngăn lỗi ở database, kể cả khi ORM service bỏ sót một kiểm tra.
+Composite FKs or suitable domain constraints prevent the bug in the database, even when an ORM service misses a check.
 
-### 5.2. Unique constraint phải theo phạm vi nghiệp vụ
+### 5.2. Unique Constraints Must Match Business Scope
 
-Nếu hai tổ chức được phép có invoice number `INV-001`, thì:
+If two organizations are permitted to share invoice number `INV-001`, then:
 
 ```sql
 UNIQUE (invoice_number)
 ```
 
-là sai phạm vi. Constraint:
+has the wrong scope. Constraint:
 
 ```sql
 UNIQUE (tenant_id, invoice_number)
 ```
 
-cho phép A và B cùng số hóa đơn nhưng chặn trùng trong một tenant. Ngược lại, những khóa toàn cục thực sự phải unique toàn hệ thống vẫn được định nghĩa theo scope riêng.
+allows A and B to share the same invoice number while blocking duplicates inside one tenant. Conversely, truly global keys requiring system-wide uniqueness keep their own global scope.
 
-## 6. Entity với tenant discriminator
+## 6. Entity with Tenant Discriminator
 
-Ví dụ giản lược khi dùng Hibernate hỗ trợ `@TenantId` cho mô hình partition theo tenant:
+Simplified example using Hibernate `@TenantId` support for tenant-partitioned models:
 
 ```java
 import jakarta.persistence.*;
@@ -217,36 +217,36 @@ public class Invoice {
 }
 ```
 
-`@TenantId` là **Hibernate-specific** chứ không phải annotation chuẩn Jakarta Persistence. Cách Hibernate dùng tenant discriminator, generator/ID requirements, collection handling và tenant resolver cần kiểm tra theo phiên bản ORM. Entity có thể có khóa `id` toàn cục như ví dụ hoặc khóa ghép, tùy kiến trúc.
+`@TenantId` is **Hibernate-specific**, not a standard Jakarta Persistence annotation. How Hibernate handles tenant discriminators, ID/generator requirements, collections, and tenant resolvers must be checked for your ORM version. Entities may use global `id` keys as shown or composite keys, depending on architecture.
 
-### 6.1. Không thay `@TenantId` bằng một field đặt tên `tenantId` rồi mong tự lọc
+### 6.1. Do Not Replace `@TenantId` with a Plain `tenantId` Field Expecting Auto-Filtering
 
-Nếu chỉ có:
+With only:
 
 ```java
 @Column(name = "tenant_id")
 private Long tenantId;
 ```
 
-Hibernate không tự hiểu đó là tenant discriminator với multi-tenancy enforcement. Bạn phải dùng một mechanism phù hợp: `@TenantId` theo version, tenant-aware query guards, `@Filter`, DB RLS hoặc kết hợp theo threat model.
+Hibernate does not treat it as a tenant discriminator with multi-tenancy enforcement. You must use an explicit mechanism: `@TenantId` per version, tenant-aware query guards, `@Filter`, DB RLS, or a combination suited to your threat model.
 
-### 6.2. Ranh giới hỗ trợ theo Hibernate series
+### 6.2. Support Boundaries Across Hibernate Series
 
-Các Hibernate versions có sự khác biệt về:
+Hibernate versions differ in:
 
-- Cách bootstrap multi-tenant mode.
-- Cấu hình `CurrentTenantIdentifierResolver`.
-- Support cho `@TenantId`.
-- Tenant ID type.
+- How multi-tenant mode bootstraps.
+- Configuring `CurrentTenantIdentifierResolver`.
+- `@TenantId` support.
+- Tenant ID types.
 - Database/schema routing APIs.
-- Tenant isolation trong cache.
-- HQL bulk/native/direct key behavior.
+- Cache tenant isolation.
+- HQL bulk, native SQL, and direct-key lookup behavior.
 
-Đừng sao chép nguyên ví dụ của một version khác mà không kiểm thử trên thư viện đang chạy.
+Never copy an example from another version verbatim without testing on your running library.
 
-## 7. Tenant context được lấy từ đâu?
+## 7. Where Does Tenant Context Come From?
 
-Luồng an toàn cho HTTP request:
+Safe flow for an HTTP request:
 
 ```mermaid
 sequenceDiagram
@@ -267,29 +267,29 @@ sequenceDiagram
     S->>T: Clear context in finally
 ```
 
-**Không** lấy tenant từ untrusted header rồi đưa thẳng vào `Session`:
+**Never** grab a tenant from an untrusted header and feed it straight into a `Session`:
 
 ```java
 String tenantId = request.getHeader("X-Tenant-Id");
-tenantContext.set(tenantId); // Sai nếu chưa xác thực quyền.
+tenantContext.set(tenantId); // Wrong without permission checks.
 ```
 
-Cần xác thực quyền sử dụng tenant trước khi thiết lập context; nếu caller được cấp quyền nhiều tenant, chọn tenant theo danh sách được phép.
+Authorize tenant access before setting context; when a caller holds permissions for multiple tenants, pick from the permitted set.
 
-### 7.1. Nguyên tắc fail closed
+### 7.1. Fail-Closed Principle
 
-Nếu context không có tenant hoặc tenant không hợp lệ:
+When context lacks a tenant or the tenant is invalid:
 
-- Từ chối thao tác trên dữ liệu tenant, không tự chọn “default tenant” vô điều kiện.
-- Không chuyển sang schema `public` hoặc database chung chỉ vì resolver trả null.
-- Với background job, tenant phải là thông tin bắt buộc từ metadata đã xác minh.
-- Chỉ có administrative cross-tenant mode theo giao thức và quyền rõ ràng.
+- Reject operations on tenant data; never pick a "default tenant" unconditionally.
+- Never fall back to `public` schema or a shared database simply because the resolver returned null.
+- For background jobs, tenant must be a mandatory field from verified metadata.
+- Administrative cross-tenant mode must exist only under explicit protocols and permissions.
 
-Mặc định không an toàn thường biến một lỗi thiếu context thành lộ dữ liệu diện rộng.
+Unsafe defaults turn a missing-context bug into widespread data exposure.
 
 ## 8. `CurrentTenantIdentifierResolver`
 
-Hibernate có interface giúp xác định tenant hiện tại khi khởi tạo Session theo chế độ multi-tenancy được cấu hình. Ví dụ ý tưởng:
+Hibernate provides an interface to determine the current tenant when initializing a `Session` under configured multi-tenancy modes. Conceptual example:
 
 ```java
 import org.hibernate.context.spi.CurrentTenantIdentifierResolver;
@@ -315,25 +315,25 @@ public class TenantResolver
 }
 ```
 
-`TenantContext` là abstraction ứng dụng tự định nghĩa; ví dụ `requireAuthorizedTenant()` phải ném lỗi nếu chưa có tenant được cấp quyền. Kiểu generic và cách cung cấp resolver cho Hibernate có thể thay đổi theo Hibernate series.
+`TenantContext` is an application-defined abstraction; `requireAuthorizedTenant()` must throw if no authorized tenant is present. Generic types and how the resolver is supplied to Hibernate vary across Hibernate series.
 
-### 8.1. `validateExistingCurrentSessions()` giúp gì?
+### 8.1. What Does `validateExistingCurrentSessions()` Help With?
 
-Trong các cấu hình dùng current-session context, tùy implementation, Hibernate có thể kiểm tra Session hiện có có tenant phù hợp với tenant resolver hiện tại hay không. Điều này hữu ích để phát hiện việc đổi tenant context khi vẫn giữ Session cũ.
+In configurations using current-session context, depending on implementation, Hibernate checks whether an existing Session's tenant matches the current tenant resolver. This helps catch switching tenant context while reusing an old Session.
 
-Nhưng nó không thay thế tenant-aware connection routing, constraints, API authorization hay kiểm thử cache. Không xem boolean này là “đã bật bảo mật đa tenant cho mọi query”.
+Yet it does not replace tenant-aware connection routing, constraints, API authorization, or cache testing. Never treat this boolean as "multi-tenant security is enabled for all queries."
 
-### 8.2. Tenant ID là danh tính của Session, không phải query parameter tùy ý
+### 8.2. Tenant ID Is the Session's Identity, Not an Arbitrary Query Parameter
 
-Một Hibernate Session đã được tạo cho tenant A không nên bị dùng như Session B chỉ bằng thay `ThreadLocal`.
+A Hibernate `Session` opened for tenant A should not be treated as tenant B simply by changing a `ThreadLocal`.
 
-Nếu cần xử lý tenant khác, đóng unit of work hiện tại và tạo Session/transaction phù hợp cho tenant mới theo framework contract.
+To work with another tenant, close the current unit of work and create a matching `Session`/transaction for the new tenant per framework contracts.
 
-## 9. Schema-per-tenant: định tuyến connection
+## 9. Schema-per-Tenant: Connection Routing
 
-Với mô hình một database nhiều schemas, Hibernate có thể dùng `MultiTenantConnectionProvider` để lấy connection và chọn schema theo tenant.
+With one database holding multiple schemas, Hibernate can use `MultiTenantConnectionProvider` to acquire connections and select the tenant's schema.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Tenant A -> Connection -> schema tenant_a -> invoice
@@ -341,16 +341,16 @@ Tenant B -> Connection -> schema tenant_b -> invoice
 Tenant C -> Connection -> schema tenant_c -> invoice
 ```
 
-Một implementation phải xử lý cẩn thận:
+An implementation must handle carefully:
 
-- Trả đúng connection cho tenant.
-- Đổi schema trước khi chạy query (nếu driver/DBMS hỗ trợ).
-- Reset schema khi trả connection về pool.
-- Không dùng tenant ID trực tiếp làm SQL identifier nếu chưa whitelist.
-- Đảm bảo connection metadata/DDL bootstrap không chạy nhầm schema.
-- Kiểm soát transaction isolation và pool reuse.
+- Returning the right connection for the tenant.
+- Switching schema before running queries (if driver/DBMS supports it).
+- Resetting schema when returning the connection to the pool.
+- Never using tenant ID directly as an SQL identifier without allowlisting.
+- Ensuring metadata/DDL bootstrap connections do not run against the wrong schema.
+- Controlling transaction isolation and pool reuse.
 
-### 9.1. Pseudocode routing
+### 9.1. Routing Pseudocode
 
 ```java
 Connection getConnection(String tenantId) throws SQLException {
@@ -376,29 +376,29 @@ void releaseConnection(
 }
 ```
 
-Đây là **pseudocode ở mức connection provider**, không phải implementation đầy đủ `MultiTenantConnectionProvider`. Một số DBMS/driver không hỗ trợ `Connection.setSchema` giống nhau; connection pool có thể có behavior riêng. Trong ứng dụng thật, cần test reset dưới lỗi, transaction rollback, timeout và reuse.
+This is **connection-provider-level pseudocode**, not a complete `MultiTenantConnectionProvider` implementation. Some DBMSs/drivers support `Connection.setSchema` differently; connection pools have specific behaviors. In real applications, test reset behavior under errors, transaction rollbacks, timeouts, and reuse.
 
-### 9.2. Không ghép tên schema từ request
+### 9.2. Never Concatenate Schema Names from Requests
 
-Sai:
+Wrong:
 
 ```java
 statement.execute("SET search_path TO " + requestTenant);
 ```
 
-Tenant ID hoặc schema name là **identifier**, thường không bind được như giá trị `?` trong SQL. Cần ánh xạ server-side từ tenant ID đã được cấp quyền sang một tên schema **đã đăng ký và được validate/quote**.
+A tenant ID or schema name is an **identifier**, normally unbindable as a `?` value in SQL. Map server-side from an authorized tenant ID to a **registered and validated/quoted** schema name.
 
-Ví dụ:
+Example:
 
 ```text
 tenantId="org-42" -> registry.schemaName="tenant_000042"
 ```
 
-Không cho client tự cung cấp `tenant_000042` hoặc một chuỗi SQL làm schema identifier.
+Never let clients supply `tenant_000042` or arbitrary SQL strings as schema identifiers.
 
-## 10. Database-per-tenant: định tuyến datasource
+## 10. Database-per-Tenant: `DataSource` Routing
 
-Mô hình database riêng:
+Separate-database model:
 
 ```text
 Tenant A -> Pool A -> DB A
@@ -406,18 +406,18 @@ Tenant B -> Pool B -> DB B
 Tenant C -> Pool C -> DB C
 ```
 
-Đặc điểm:
+Characteristics:
 
-- Dễ định nghĩa backup/restore/migration theo tenant.
-- Có mức cô lập vật lý cao hơn shared schema.
-- Tốn tài nguyên quản lý pools, connections, secrets và monitoring.
-- Cross-tenant analytics khó hơn.
-- Nâng cấp schema cần theo dõi version của từng DB.
-- Có nguy cơ định tuyến sai nếu registry/cache mapping lỗi.
+- Easier to define per-tenant backups, restores, and migrations.
+- Stronger physical isolation than shared schemas.
+- Resource overhead managing pools, connections, secrets, and monitoring.
+- Harder cross-tenant analytics.
+- Schema upgrades require per-DB version tracking.
+- Risk of misrouting if registry/mapping caches contain bugs.
 
-### 10.1. Registry là thành phần quan trọng
+### 10.1. The Registry Is a Critical Component
 
-Ví dụ metadata:
+Example metadata:
 
 | tenant_id | storage_mode | target | schema_version | state |
 |---|---|---|---|---|
@@ -425,34 +425,34 @@ Ví dụ metadata:
 | org-20 | SCHEMA | shared/tenant_20 | V11 | MIGRATING |
 | org-30 | SHARED | app/shared | V12 | ACTIVE |
 
-Thông tin `target` phải được bảo vệ khỏi sửa trái phép, có validation và không chỉ đến một database/schema khác với chủ sở hữu tenant.
+The `target` column must be protected from unauthorized modification, validated, and must never point to another owner's database/schema.
 
-**Tenant registry là control plane, không phải dữ liệu request tùy tiện.**
+**The tenant registry is a control plane, not arbitrary request data.**
 
-## 11. Mối nguy của tenant ID trùng và identity map
+## 11. Hazards of Duplicate Tenant IDs and the Identity Map
 
-Nếu shared-table model dùng `invoice.id` không unique toàn cục mà chỉ unique theo `(tenant_id,id)`, Hibernate phải nhận biết danh tính entity và tenant đúng theo mapping/multi-tenancy strategy.
+If a shared-table model makes `invoice.id` unique only per `(tenant_id, id)` rather than globally, Hibernate must recognize entity identity and tenant cleanly via the mapping/multi-tenancy strategy.
 
-Một `Session` không thể coi:
+A `Session` must never treat:
 
 ```text
 Tenant A, invoice ID 7
 Tenant B, invoice ID 7
 ```
 
-là cùng business object. Cần thiết kế entity key/multi-tenancy identifier đúng theo Hibernate version.
+as the same business object. Align entity keys/multi-tenancy identifiers with your Hibernate version.
 
-Với schema/database-per-tenant, cùng số `id=7` ở nhiều tenant là bình thường, nhưng **không chia sẻ cùng Session giữa tenants**.
+With schema/database-per-tenant, having `id=7` across multiple tenants is normal, yet **never share one `Session` across tenants**.
 
-### 11.1. Đừng dựa vào ID khó đoán để bảo mật
+### 11.1. Never Rely on Hard-to-Guess IDs for Security
 
-Dùng UUID ngẫu nhiên thay ID tuần tự giúp khó đoán nhưng không thay kiểm quyền. Người dùng có thể lấy UUID B từ logs, email, event, URL hoặc chia sẻ nhầm.
+Using random UUIDs instead of sequential IDs hinders guessing, yet never replaces authorization. Users can still learn B's UUID via logs, emails, events, URLs, or accidental sharing.
 
-Một test tốt phải dùng **ID thật của B** rồi thử mọi access path từ A.
+A good test uses **B's real ID** and exercises every access path from A.
 
-## 12. Bộ fixture kiểm thử bắt buộc
+## 12. Required Test Fixture Set
 
-Tạo ít nhất ba tenant:
+Create at least three tenants:
 
 ```text
 Tenant A (org-a):
@@ -469,25 +469,25 @@ Tenant C (org-c):
     empty tenant, no invoices
 ```
 
-Nếu dùng schema/database riêng, có thể cố tình dùng **cùng id=101** trong A và B để kiểm tra định tuyến; còn trong shared-table ví dụ khóa chính toàn cục thì nên giữ IDs khác và kiểm tra business number trùng.
+With separate schemas/databases, you can intentionally use **the same `id=101`** in A and B to test routing; in shared-table examples with global primary keys, keep IDs distinct while testing duplicate business numbers.
 
-### 12.1. Vì sao cần cùng business key?
+### 12.1. Why Are Duplicate Business Keys Needed?
 
-Nếu A và B đều có `invoice_number=INV-001`, test sẽ phát hiện query:
+When both A and B have `invoice_number=INV-001`, tests catch unscoped queries like:
 
 ```sql
 SELECT * FROM invoice WHERE invoice_number='INV-001';
 ```
 
-không có tenant scope, thay vì vô tình pass do giá trị unique toàn DB trong fixture nhỏ.
+instead of accidentally passing because values happened to be unique across a tiny fixture.
 
-### 12.2. Vì sao cần tenant rỗng?
+### 12.2. Why Is an Empty Tenant Needed?
 
-Tenant C là negative fixture cho count/list. Nếu một request C trả dữ liệu A/B thì rõ ràng routing/query policy đã sai, thay vì kết quả trông có vẻ hợp lệ do dữ liệu C cũng có sẵn.
+Tenant C acts as a negative fixture for counts/lists. If a request for C returns A/B data, routing/query policy is clearly broken rather than disguised by C having its own rows.
 
-## 13. Test đầu tiên: root query chỉ thấy tenant hiện tại
+## 13. First Test: Root Queries See Only the Current Tenant
 
-Ví dụ integration test ý tưởng:
+Conceptual integration test:
 
 ```java
 @Test
@@ -504,9 +504,9 @@ void tenantAOnlySeesItsInvoices() {
 }
 ```
 
-`runAsTenant` là test helper **tự triển khai** phải thiết lập authenticated tenant context và tạo transaction/Session phù hợp. Không đơn giản chỉ sửa một global variable trong Session đang mở.
+`runAsTenant` is a **custom test helper** that sets an authenticated tenant context and opens a proper transaction/`Session`. Never simply mutate a global variable inside an already-open Session.
 
-### 13.1. Test cả count
+### 13.1. Also Test Counts
 
 ```java
 long aCount = runAsTenant("org-a", invoiceQuery::count);
@@ -518,11 +518,11 @@ assertThat(bCount).isEqualTo(2L);
 assertThat(cCount).isZero();
 ```
 
-Count có thể leak quy mô tổ chức nếu query quên scope. Không chỉ test danh sách và bỏ qua summary metrics.
+Counts can leak organizational scale if queries omit scope. Never test lists while skipping summary metrics.
 
-### 13.2. Test không được tự che lỗi bằng filter trong assertion
+### 13.2. Never Mask Bugs by Filtering in Test Assertions
 
-Nếu service trả toàn bộ 4 invoices rồi test viết:
+If a service returns all 4 invoices and the test writes:
 
 ```java
 result.stream()
@@ -530,11 +530,11 @@ result.stream()
       .toList();
 ```
 
-trước khi assert, test có thể pass dù API đã leak. **Assert trực tiếp response thật**, không làm lọc “hộ” implementation đang kiểm thử.
+before asserting, the test passes despite an API leak. **Assert directly on the real response**, never filtering on behalf of the code under test.
 
-## 14. Truy cập theo ID: test IDOR
+## 14. Access by ID: Testing for IDOR
 
-Trong nhiều hệ thống, một bug phổ biến:
+A common bug in many systems:
 
 ```java
 @GetMapping("/invoices/{id}")
@@ -543,9 +543,9 @@ public InvoiceDto getInvoice(@PathVariable Long id) {
 }
 ```
 
-Nếu `findById` không được tenant-scope đúng trong strategy/provider đang dùng, A có thể yêu cầu ID B.
+If `findById` is not properly tenant-scoped in your strategy/provider, A can request B's ID.
 
-Một test bắt buộc:
+Mandatory test:
 
 ```java
 @Test
@@ -556,32 +556,32 @@ void tenantACannotGetTenantBInvoiceByKnownId() {
 }
 ```
 
-`NotFoundOrForbiddenException` là exception application minh họa; API có thể trả HTTP 404 để che sự tồn tại hoặc 403 theo policy. Quan trọng là **không trả dữ liệu B**.
+`NotFoundOrForbiddenException` is an illustrative application exception; APIs may return HTTP 404 to conceal existence or 403 per policy. What matters is **never returning B's data**.
 
-### 14.1. Kiểm tra các biến thể
+### 14.1. Check Variants
 
 - `repository.findById(idB)`.
 - `entityManager.find(Invoice.class, idB)`.
-- `getReferenceById(idB)` và truy cập field.
+- `getReferenceById(idB)` followed by accessing a field.
 - `existsById(idB)`.
-- `getByInvoiceNumber("INV-001")` khi A/B cùng number.
-- `SELECT` với ID trong `@Query`.
-- Graph traversal từ entity A qua association có FK B.
-- Service admin/reconciliation path.
+- `getByInvoiceNumber("INV-001")` when A and B share that number.
+- `SELECT` by ID in `@Query`.
+- Graph traversal from an A entity across an association whose FK points to B.
+- Admin/reconciliation service paths.
 
-Kết quả các API không nhất thiết giống nhau giữa multi-tenant strategies. **Test theo contract bảo mật thay vì đoán behavior Hibernate.**
+Results across these APIs are not necessarily identical across multi-tenant strategies. **Test against your security contract instead of guessing Hibernate's behavior.**
 
-## 15. Tính đúng của `getReference` và lazy loading
+## 15. Correctness of `getReference` and Lazy Loading
 
-`getReferenceById`/`EntityManager.getReference` có thể trả proxy không phát SQL ngay. Vì thế:
+`getReferenceById`/`EntityManager.getReference` may return a proxy without firing SQL immediately. Therefore:
 
 ```java
 Invoice reference = repository.getReferenceById(201L);
 ```
 
-không chứng minh tenant A có quyền xem invoice B, và cũng không chứng minh B bị chặn.
+neither proves tenant A can view B's invoice nor proves B is blocked.
 
-Test cần **kích hoạt proxy**:
+Tests must **trigger the proxy**:
 
 ```java
 assertThatThrownBy(() ->
@@ -595,38 +595,38 @@ assertThatThrownBy(() ->
 );
 ```
 
-Đoạn assert là ý tưởng: exception có thể khác do strategy/provider; sản phẩm nên chuẩn hóa thành contract API. Test không được kết thúc ngay sau khi lấy reference nếu muốn kiểm tra lazy loading.
+The assertion is conceptual: exception types vary by strategy/provider; standardize them into an API contract. Tests verifying lazy loading must not end immediately after grabbing a reference.
 
-### 15.1. Thời điểm load quan trọng
+### 15.1. Load Timing Matters
 
-Khi serialize DTO sau khi service transaction đã đóng, lazy load có thể gây `LazyInitializationException` trước khi tenant policy được kiểm. Vì vậy truy cập dữ liệu cần thiết bên trong transaction có tenant scope và trả DTO, không trả managed graph cho serializer quyết định.
+When serializing DTOs after the service transaction closes, lazy loading can trigger `LazyInitializationException` before tenant policies are checked. Fetch required data inside a tenant-scoped transaction and return DTOs rather than letting serializers traverse managed graphs.
 
-## 16. Test association không bắc cầu qua tenant
+## 16. Testing That Associations Do Not Bridge Across Tenants
 
-Một `Invoice` có nhiều `InvoiceLine`. Nếu FK chỉ đảm bảo invoice ID mà không đảm bảo tenant, có thể tạo link sai tenant.
+An `Invoice` has many `InvoiceLine`s. If the FK checks invoice ID without checking tenant, a cross-tenant link can be created.
 
-Fixture cố tình thử:
+Intentional negative fixture:
 
 ```text
 Invoice A1 (tenant=A)
 Line X (tenant=B, invoice_id=A1.id)
 ```
 
-Với composite FK như phần 5, database phải từ chối. Nếu schema không có constraint tương tự, test service/query phải phát hiện và từ chối link bất hợp lệ.
+With the composite FK from Section 5, the database must reject this. If the schema lacks such a constraint, service/query tests must catch and reject the invalid link.
 
-### 16.1. To-one và to-many đều cần kiểm tra
+### 16.1. Both To-One and To-Many Must Be Checked
 
-- `invoice.getCustomer()` có thể tải target không tenant-scope nếu mapping sai.
-- `customer.getInvoices()` có thể tải collection con của tenant khác nếu FK/tenant filter thiếu.
-- Many-to-many link table có thể bắc cầu A-B.
-- Eager join fetch và lazy collection load có thể dùng SQL khác.
-- Native query load graph có thể bỏ rule ORM.
+- `invoice.getCustomer()` may load an unscoped target if mis-mapped.
+- `customer.getInvoices()` may load child rows from another tenant if FKs/tenant filters are missing.
+- Many-to-many link tables can bridge A–B.
+- Eager join fetches and lazy collection loads can emit different SQL.
+- Native queries loading object graphs can bypass ORM rules.
 
-Không chỉ kiểm tra root `Invoice`; kiểm tra **các đường đi trong đồ thị đối tượng**.
+Never test only root `Invoice`; test **paths through the object graph**.
 
-## 17. LEFT JOIN, COUNT và paging có thể leak gián tiếp
+## 17. `LEFT JOIN`, `COUNT`, and Paging Can Leak Indirectly
 
-Ví dụ list invoices kèm số lines:
+Example listing invoices with line counts:
 
 ```hql
 select i.id, count(l.id)
@@ -635,24 +635,24 @@ left join i.lines l
 group by i.id
 ```
 
-Nếu join line/filter không được scope đúng, số lines của tenant khác có thể được tính vào aggregate dù không trả từng line.
+If line joins/filters are mis-scoped, lines from another tenant could enter the aggregate even without returning individual lines.
 
-Các kiểm thử:
+Tests:
 
-1. A có invoice không có lines → count phải 0.
-2. A có invoice với hai lines → count 2.
-3. B có lines dùng business number giống A → không làm count A thay đổi.
-4. Tenant C rỗng → count 0.
-5. `Page.totalElements` đếm số root invoices đúng, không đếm join rows.
-6. Sort/pagination trả đúng tenant qua nhiều pages.
+1. A has an invoice with zero lines → count must be `0`.
+2. A has an invoice with two lines → count `2`.
+3. B has lines with numbers matching A's → never alters A's count.
+4. Empty tenant C → count `0`.
+5. `Page.totalElements` counts root invoices accurately, not joined rows.
+6. Sorting/pagination returns the right tenant across multiple pages.
 
-### 17.1. Không để SQL filter làm đổi LEFT JOIN ngoài ý muốn
+### 17.1. Never Let SQL Filters Alter `LEFT JOIN` Unintentionally
 
-Điều kiện child trong `WHERE` có thể biến outer join thành inner-like behavior, làm mất root không có child. Nếu muốn giữ root, chọn `ON`/subquery đúng và kiểm SQL. Vừa chống leak vừa phải bảo đảm logic nghiệp vụ.
+A child predicate placed in `WHERE` turns an outer join into inner-like behavior, dropping roots without children. When preserving roots, use `ON` or subqueries carefully and inspect SQL. You must prevent leaks while preserving business logic.
 
-## 18. Native SQL và JDBC: đường bypass phải được test
+## 18. Native SQL and JDBC: Bypass Paths Must Be Tested
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 em.createNativeQuery(
@@ -662,9 +662,9 @@ em.createNativeQuery(
 .getResultList();
 ```
 
-Với shared-table discriminator, query native này **không mặc nhiên được Hibernate viết lại** để thêm tenant predicate trong mọi trường hợp.
+With shared-table discriminators, Hibernate **does not automatically rewrite** this native query to inject a tenant predicate in all cases.
 
-An toàn hơn khi có explicit scope:
+Safer with explicit scoping:
 
 ```java
 em.createNativeQuery(
@@ -680,17 +680,17 @@ em.createNativeQuery(
 .getResultList();
 ```
 
-`authorizedTenantId` phải được lấy từ identity/authorization context hợp lệ. Nếu shared table có RLS, database còn có thể enforce thêm một lớp bảo vệ.
+`authorizedTenantId` must come from a valid identity/authorization context. With RLS on shared tables, the database adds an extra layer of enforcement.
 
-### 18.1. SQL không có tenant vẫn có thể “đúng” ở schema-per-tenant
+### 18.1. SQL Without a Tenant Column Can Still Be "Right" in Schema-per-Tenant
 
-`SELECT * FROM invoice` có thể chỉ đọc tenant hiện tại nếu connection thực sự gắn với `tenant_a` schema và không thể nhìn schema khác. Nhưng nếu `search_path` còn giữ `tenant_b` từ pool, đó sẽ là leak dù SQL bản thân không có `tenant_id`.
+`SELECT * FROM invoice` reads only the current tenant if the connection truly binds to `tenant_a`'s schema and cannot see others. Yet if `search_path` retains `tenant_b` from the pool, it leaks even though the SQL itself has no `tenant_id`.
 
-Do đó test native SQL cần xét **storage model**, không chỉ tìm một chuỗi `WHERE tenant_id`.
+Therefore, native SQL tests must reflect the **storage model**, not merely grep for `WHERE tenant_id`.
 
-## 19. Bulk UPDATE/DELETE: kiểm thử chống sửa nhầm tenant
+## 19. Bulk `UPDATE`/`DELETE`: Testing Against Mutating the Wrong Tenant
 
-Một job có thể viết:
+A job might write:
 
 ```java
 em.createQuery(
@@ -700,9 +700,9 @@ em.createQuery(
 .executeUpdate();
 ```
 
-Nếu không có tenant guard, một HQL bulk mutation có thể ảnh hưởng ngoài phạm vi dự kiến. Các mutation paths có semantics riêng, không giống cập nhật managed entity từng hàng; Hibernate filters/callbacks/`@Version` không được mặc định áp giống nhau.
+Without a tenant guard, an HQL bulk mutation can affect beyond the intended scope. Mutation paths have distinct semantics from row-by-row managed entity updates; Hibernate filters, callbacks, and `@Version` do not apply identically by default.
 
-Một query có guard tường minh:
+An explicitly guarded query:
 
 ```java
 int affected = em.createQuery(
@@ -719,25 +719,25 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-### 19.1. Test điều kiện ghi qua trạng thái database mới
+### 19.1. Verify Write Conditions Against Fresh Database State
 
-Với tenant A:
+From tenant A:
 
-1. Lưu snapshot invoices B trước mutation.
-2. Chạy bulk UPDATE/DELETE từ context A, thử truyền ID B.
-3. Commit hoặc rollback theo kịch bản.
-4. Mở Session/transaction mới với tenant B.
-5. So sánh mọi field có thể bị tác động của B.
-6. Kỳ vọng B không thay đổi.
-7. Kiểm tra rows affected, auditing/side effects và optimistic version policy.
+1. Snapshot B's invoices before the mutation.
+2. Run bulk `UPDATE`/`DELETE` in A's context, attempting to pass B's ID.
+3. Commit or roll back per scenario.
+4. Open a **fresh** Session/transaction under tenant B.
+5. Compare all mutable fields on B.
+6. Expect B unchanged.
+7. Check affected row counts, auditing/side effects, and optimistic version policies.
 
-Không chỉ assert controller trả lỗi mà bỏ qua database state sau request.
+Never assert only that a controller threw an error while ignoring post-request database state.
 
-## 20. Database Row-Level Security như lớp phòng thủ bổ sung
+## 20. Database Row-Level Security as an Extra Defense Layer
 
-Ở PostgreSQL, **Row-Level Security (RLS)** có thể cưỡng chế chính sách tenant ở tầng database ngay cả khi một SQL query quên `WHERE tenant_id`.
+In PostgreSQL, **Row-Level Security (RLS)** enforces tenant policy at the database layer even if a query omits `WHERE tenant_id`.
 
-Ví dụ minh họa cho bảng shared-table:
+Illustrative example for a shared table:
 
 ```sql
 ALTER TABLE invoice ENABLE ROW LEVEL SECURITY;
@@ -757,25 +757,25 @@ WITH CHECK (
 );
 ```
 
-Giả định tenant ID numeric và DB session context `app.tenant_id` được đặt an toàn. Predicate phải được review theo PostgreSQL version, role ownership, policies khác và nhu cầu admin. RLS **không thay authentication**: nếu app user có thể tùy ý đặt tenant variable từ request không kiểm quyền, policy vẫn có thể bị vượt qua.
+Assumes a numeric tenant ID and a securely set DB session variable `app.tenant_id`. Predicates must be reviewed against PostgreSQL version, role ownership, other policies, and admin needs. RLS **does not replace authentication**: if an app user can arbitrarily set the tenant variable from an unverified request, the policy can still be bypassed.
 
-### 20.1. Vai trò DB cần được cấu hình đúng
+### 20.1. DB Roles Must Be Configured Properly
 
-- Runtime role không nên có `BYPASSRLS`.
-- Table owner có đặc quyền bypass nhất định trừ khi `FORCE ROW LEVEL SECURITY`; phải hiểu role/ownership cụ thể.
-- Migration/admin role có quyền riêng, không dùng chung credential với app runtime.
-- Các policy `USING`/`WITH CHECK` được áp theo operation/role.
-- Không mở đường native SQL bằng superuser connection cho application code.
+- Runtime roles must not have `BYPASSRLS`.
+- Table owners have bypass privileges unless `FORCE ROW LEVEL SECURITY` is set; verify exact role/ownership behavior.
+- Migration/admin roles use separate credentials from app runtime.
+- `USING`/`WITH CHECK` policies apply per operation/role.
+- Never open native SQL superuser connections for application code.
 
-### 20.2. `SET LOCAL` và connection pooling
+### 20.2. `SET LOCAL` and Connection Pooling
 
-Trong transaction PostgreSQL, ứng dụng có thể đặt context:
+Within a PostgreSQL transaction, set context:
 
 ```sql
 SELECT set_config('app.tenant_id', '10', true);
 ```
 
-Tham số `true` nghĩa là local to current transaction. Có thể dùng bind parameter:
+Argument `true` makes it local to the current transaction. Use bind parameters:
 
 ```java
 entityManager.createNativeQuery(
@@ -785,11 +785,11 @@ entityManager.createNativeQuery(
 .getSingleResult();
 ```
 
-Phải đảm bảo lệnh thiết lập context và các query thực thi trong **cùng transaction/connection** và được chạy trước access dữ liệu. Nếu code không có transaction, connection pool có thể chọn connection khác, khiến context không tồn tại. Test cả commit/rollback và connection reuse.
+Ensure setting context and running queries happen in **the exact same transaction/connection**, before data access. Without a transaction, a connection pool might issue a different connection where context is absent. Test commit, rollback, and connection reuse.
 
-## 21. Kiểm thử pool leak giữa tenant A và B
+## 21. Testing Pool Leaks Between Tenant A and Tenant B
 
-Với schema-per-tenant hoặc RLS session context, cần test chuỗi:
+With schema-per-tenant or RLS session context, test the sequence:
 
 ```text
 1. Borrow physical connection #1
@@ -799,54 +799,54 @@ Với schema-per-tenant hoặc RLS session context, cần test chuỗi:
 5. Borrow same physical connection #1
 6. Set tenant B / schema tenant_b
 7. Query B
-8. Assert không còn A
+8. Assert no A remains
 ```
 
-Các bài test bổ sung:
+Additional test cases:
 
-- A query ném SQLException trước khi release.
-- A transaction rollback.
-- A request bị timeout/cancel.
+- A's query throws `SQLException` before release.
+- A's transaction rolls back.
+- A's request times out or cancels.
 - Connection eviction/reconnect/failover.
 - Prepared statement/cache reuse.
-- Async task chuyển thread.
-- Pool nhỏ, chỉ 1 connection để ép reuse.
-- Pool lớn, chạy concurrent requests.
+- Async task hopping threads.
+- Tiny pool, max 1 connection to force reuse.
+- Large pool under concurrent load.
 
-### 21.1. Tài liệu kiểm thử cần xác nhận SQL context thực
+### 21.1. Test Instrumentation Should Verify Real SQL Context
 
-Với schema strategy, có thể query metadata DB như `current_schema()` (PostgreSQL) trong test để xác minh connection đang đúng schema. Nhưng đừng dùng câu introspection này như cơ chế authorization trong production; nó chỉ là công cụ quan sát.
+With schema strategies, tests can query DB metadata like `current_schema()` (PostgreSQL) to confirm the connection sits on the right schema. Never use this introspection as a production authorization mechanism; it is strictly an observation tool.
 
-Với RLS, test raw SELECT thiếu tenant predicate dưới runtime role để bảo đảm database policy thực sự chặn rows khác tenant.
+With RLS, test an unfiltered raw `SELECT` under the runtime role to prove the database policy blocks other tenants' rows.
 
-## 22. First-level cache và việc đổi tenant context
+## 22. First-Level Cache and Changing Tenant Context
 
-Một `EntityManager`/Hibernate `Session` giữ identity map. Nếu đã load một Invoice của tenant A, rồi chỉ thay một `ThreadLocal tenant` sang B mà vẫn dùng same Session, có thể xảy ra hành vi không an toàn: ORM trả object managed từ context mà không chạy SQL mới.
+An `EntityManager`/Hibernate `Session` maintains an identity map. Loading an Invoice for tenant A and then flipping a `ThreadLocal tenant` to B on the same Session causes unsafe behavior: the ORM returns the already-managed object from context without issuing new SQL.
 
-Vì vậy:
+Therefore:
 
-- Không đổi tenant của một unit of work đang hoạt động.
-- Không reuse cùng persistence context giữa requests của tenant khác nhau.
-- Không dùng `EntityManager` như singleton stateful object.
-- Trong test isolation, mở transaction/Session mới khi chuyển tenant.
-- Có thể dùng kiểm tra current tenant Session ở Hibernate khi được hỗ trợ, nhưng không thay những invariant trên.
+- Never switch the tenant of a running unit of work.
+- Never reuse the same persistence context across requests of different tenants.
+- Never treat `EntityManager` as a stateful singleton.
+- In isolation tests, open a fresh transaction/`Session` when switching tenants.
+- Current-session tenant checks in Hibernate help where supported, yet never replace these invariants.
 
-**Tenant context là một phần của lifecycle Session, không chỉ một giá trị trang trí trong request.**
+**Tenant context is part of the `Session` lifecycle, not merely a request decoration.**
 
-## 23. Cache key: không được lẫn dữ liệu giữa tenants
+## 23. Cache Keys: Never Mix Data Across Tenants
 
-Cache có nhiều tầng:
+Caches exist at multiple layers:
 
-| Cache | Nguy cơ |
+| Cache | Risk |
 |---|---|
-| Hibernate first-level | Dùng cùng Session với tenant context khác |
-| Hibernate second-level | Cấu hình keys/provider không tương thích tenant separation |
-| Hibernate query cache | Query cache key/filter parameters và tenant phải đúng |
-| Spring `@Cacheable` | Method key chỉ có ID, không có tenant |
-| Distributed cache (Redis, v.v.) | Namespace/key collision giữa tenants |
-| CDN/API cache | Response có auth/tenant scope nhưng cache public |
+| Hibernate first-level | Reusing the same Session with a different tenant context |
+| Hibernate second-level | Keys/provider config incompatible with tenant separation |
+| Hibernate query cache | Query cache keys/filter parameters and tenant must align |
+| Spring `@Cacheable` | Method key holds only ID without tenant |
+| Distributed cache (Redis, etc.) | Namespace/key collisions across tenants |
+| CDN/API cache | Auth/tenant-scoped responses cached publicly |
 
-Ví dụ đáng ngờ:
+Suspicious example:
 
 ```java
 @Cacheable("invoice-view")
@@ -857,89 +857,89 @@ public InvoiceDto loadInvoice(long invoiceId) {
 }
 ```
 
-Nếu invoice ID có thể trùng giữa DB/schema tenants, cache key chỉ có ID chắc chắn không đủ. Ngay cả khi IDs toàn cục, tenant authorization có thể khác và response có field được phép hiển thị khác.
+If invoice IDs can collide across tenant DBs/schemas, an ID-only cache key is clearly broken. Even with global IDs, tenant authorization and visible fields can differ.
 
-### 23.1. Cách kiểm thử cache poisoning
+### 23.1. How to Test Cache Poisoning
 
-1. Từ B, gọi endpoint invoice B; xác nhận cache chứa kết quả.
-2. Từ A, gọi cùng ID.
-3. Kỳ vọng A không nhận B, dù truy vấn không đến DB.
-4. Đổi thứ tự A→B, đổi context trong nhiều threads.
-5. Kiểm tra invalidation sau delete/role changes.
-6. Test cả null/not-found cache entries theo scope.
+1. From B, call B's invoice endpoint; verify the cache holds the result.
+2. From A, call the same ID.
+3. Expect A never receives B, even when queries do not hit the DB.
+4. Reverse A→B order and switch contexts across threads.
+5. Verify invalidation after deletions or role changes.
+6. Test null/not-found cache entries per scope as well.
 
-Có thể thêm tenant vào cache key **và** enforce authorization mỗi request hoặc cache only tenant-scoped DTOs; không coi cache key là lớp duy nhất chống truy cập trái phép.
+Add the tenant to cache keys **and** enforce authorization on every request or cache only tenant-scoped DTOs; never rely on cache keys as the sole defense against unauthorized access.
 
-## 24. Background jobs, events và async
+## 24. Background Jobs, Events, and Async
 
-HTTP filter có thể thiết lập tenant context, nhưng một worker nhận message:
+An HTTP filter can establish tenant context, yet a worker receiving a message:
 
 ```json
 {"jobId":"job-12","tenantId":"org-b","invoiceId":201}
 ```
 
-không tự có authenticated HTTP security context.
+has no authenticated HTTP security context automatically.
 
-Cần:
+Requirements:
 
-1. Message provenance được xác minh hoặc xuất phát từ queue nội bộ đáng tin.
-2. Tenant ID tồn tại và được phép cho job.
-3. Registry chỉ đúng storage partition.
-4. Worker tạo Session/transaction cho tenant tương ứng.
-5. Context được clear trong `finally`.
-6. Retry vẫn mang tenant ID và idempotency key chính xác.
-7. Log/metrics không lộ PII vượt policy.
+1. Message provenance is verified or comes from a trusted internal queue.
+2. Tenant ID exists and is authorized for the job.
+3. Registry points to the right storage partition.
+4. Worker creates a `Session`/transaction for that tenant.
+5. Context clears in `finally`.
+6. Retries retain exact tenant ID and idempotency key.
+7. Logs/metrics never leak PII beyond policy.
 
-### 24.1. `ThreadLocal` không tự truyền qua `@Async`
+### 24.1. `ThreadLocal` Does Not Auto-Propagate Across `@Async`
 
-Với thread pools, Reactor hoặc CompletableFuture, `ThreadLocal` có thể không được propagate, hoặc thread cũ giữ context nếu cleanup sai.
+Across thread pools, Reactor, or `CompletableFuture`, `ThreadLocal` may fail to propagate, or old threads may retain stale context on faulty cleanup.
 
-Không khắc phục bằng một global static `currentTenant`. Dùng explicit tenant parameter trong job payload/transaction runner hoặc context propagation được thiết kế và test theo concurrency model.
+Never work around this with a global static `currentTenant`. Use explicit tenant parameters in job payloads/transaction runners or context propagation designed and tested for your concurrency model.
 
-## 25. Test đa tenant phải dùng transaction thật
+## 25. Multi-Tenant Tests Must Use Real Transactions
 
-Một `@DataJpaTest` có thể mở outer transaction cho test rồi rollback khi kết thúc. Nếu tenant context thay đổi trong cùng transaction, Hibernate Session đã được tạo cho tenant đầu tiên có thể không được tái định tuyến.
+A `@DataJpaTest` often wraps the test in an outer transaction that rolls back at the end. Switching tenant context inside that single transaction leaves the Hibernate `Session` bound to the first tenant without rerouting.
 
-Với isolation test:
+For isolation tests:
 
-- Dùng helper mở transaction mới mỗi tenant.
-- Tách setup fixture và assertions bằng các committed transactions.
-- Không để outer test transaction join các tenant sessions.
-- Nếu dùng `TransactionTemplate`, hiểu propagation `REQUIRED` có thể join outer transaction.
-- Có thể dùng service được gọi qua Spring proxy hoặc transaction manager trực tiếp.
-- Kiểm tra database sau commit/rollback bằng fresh EntityManager.
+- Use a helper that opens a fresh transaction per tenant.
+- Separate fixture setup and assertions into committed transactions.
+- Never let an outer test transaction join tenant sessions.
+- With `TransactionTemplate`, remember `REQUIRED` propagation joins outer transactions.
+- Invoke services via Spring proxies or directly through the transaction manager.
+- Verify database state post-commit/rollback using a fresh `EntityManager`.
 
-### 25.1. Vì sao test cùng context dễ pass giả?
+### 25.1. Why Can Same-Context Tests Pass Falsely?
 
-Nếu setup đã persist Invoice B trong cùng Session, rồi assertion A gọi `findById(idB)`, first-level cache có thể trả object B dù SQL filter sẽ chặn ở Session mới. Đây là một bug thật nếu production có context reuse, nhưng cũng có thể khiến test không phân biệt được routing SQL với cache state.
+If setup persisted Invoice B inside the same Session and assertion A calls `findById(idB)`, the first-level cache returns B's object even if SQL filtering would block it in a new Session. That represents a real bug if production reuses contexts, while preventing tests from distinguishing SQL routing from cache state.
 
-Thiết kế **hai nhóm test**: isolation khi Session mới, và failure case khi context bị reuse không đúng. Đừng gộp thành một test mơ hồ.
+Write **two separate test groups**: isolation under fresh Sessions, and negative failure tests when contexts are improperly reused. Never lump them into one ambiguous test.
 
-## 26. Test concurrent requests có tenant khác nhau
+## 26. Testing Concurrent Requests Across Different Tenants
 
-Ví dụ kịch bản:
+Example scenario:
 
 ```text
-Thread 1: tenant A, loop đọc invoice A1 100 lần
-Thread 2: tenant B, loop đọc invoice B1 100 lần
-Thread 3: tenant C, loop count = 0
-Thread 4: admin job nhập invoice cho B
+Thread 1: tenant A, loops reading invoice A1 100 times
+Thread 2: tenant B, loops reading invoice B1 100 times
+Thread 3: tenant C, loops asserting count = 0
+Thread 4: admin job importing invoices for B
 ```
 
-Test dùng concurrency barriers để buộc các request xen kẽ khi connections và worker threads được reuse. Assertions:
+Use concurrency barriers so requests interleave while connections and worker threads are reused. Assertions:
 
-- Không response nào chứa tenant khác.
-- A/B counts đúng.
-- B ghi không làm A thay đổi.
-- Connection schema/context không rò.
-- Exception path không để lại tenant context.
-- Thread pool task tiếp theo không kế thừa tenant cũ.
+- Zero responses contain data from another tenant.
+- A/B counts remain exact.
+- B's writes never alter A.
+- Connection schemas/contexts never leak.
+- Exception paths never leave tenant context behind.
+- Subsequent thread pool tasks never inherit prior tenants.
 
-Không chỉ chạy sequential A→B trong cùng test rồi coi đã kiểm concurrency.
+Never run sequential A→B in one test and consider concurrency tested.
 
-## 27. Cross-tenant IDOR ở API và authorization
+## 27. Cross-Tenant IDOR in APIs and Authorization
 
-Các endpoint nguy hiểm:
+High-risk endpoints:
 
 ```text
 GET /invoices/{id}
@@ -950,32 +950,32 @@ POST /files/{id}/download
 GET /reports?invoiceId={id}
 ```
 
-Test nên thử với **ID hợp lệ của tenant khác**. Các trường hợp:
+Test using **valid IDs from another tenant**. Include:
 
-- Path ID.
-- Nested path ID.
-- Query parameter.
+- Path IDs.
+- Nested path IDs.
+- Query parameters.
 - Request body IDs.
-- GraphQL node ID.
-- CSV export request.
-- Webhook callback.
+- GraphQL node IDs.
+- CSV export requests.
+- Webhook callbacks.
 - Search filters.
-- Attachments signed URLs.
-- Batch API nhiều IDs chứa lẫn A/B.
+- Attachment signed URLs.
+- Batch APIs mixing IDs from A and B.
 
-Với batch API, cần quy định: reject toàn batch hay chỉ chấp nhận allowed IDs? Tránh tình trạng “âm thầm bỏ qua ID B” nếu caller có thể suy luận sự tồn tại từ count/error detail.
+For batch APIs, define whether to reject the entire batch or return only allowed IDs—avoid "silently skipping B's ID" if callers can infer existence from counts or error details.
 
-### 27.1. Response status và timing
+### 27.1. Response Status and Timing
 
-Một sản phẩm có thể trả 404 cho object thuộc tenant khác để không xác nhận sự tồn tại; sản phẩm khác trả 403 theo security policy. Cần giữ semantics nhất quán, không leak qua thông điệp lỗi chi tiết hoặc response differences không cần thiết.
+One product returns 404 for another tenant's object to hide existence; another returns 403 per security policy. Keep semantics consistent without leaking details in verbose error messages or unnecessary response differences.
 
-Timing side-channel rất khó loại bỏ hoàn toàn, nhưng các count/search/debug endpoints dễ leak trực tiếp hơn và cần ưu tiên kiểm thử.
+Timing side-channels are difficult to eliminate completely, yet count/search/debug endpoints leak far more directly and deserve priority testing.
 
-## 28. Repository convenience không phải authorization
+## 28. Repository Convenience Is Not Authorization
 
-`JpaRepository<Invoice, Long>` cung cấp `findAll`, `findById`, `deleteById`, `count`. Nó không biết người gọi được phép xem tenant nào trừ khi data access layer/ORM/DB được cấu hình và dùng đúng.
+`JpaRepository<Invoice, Long>` provides `findAll`, `findById`, `deleteById`, and `count`. It has no awareness of which tenant a caller may access unless the data-access layer/ORM/DB is properly configured and used.
 
-Một pattern rõ cho shared-table:
+A clear pattern for shared-table:
 
 ```java
 public interface InvoiceRepository
@@ -993,13 +993,13 @@ public interface InvoiceRepository
 }
 ```
 
-Và service lấy tenant ID từ authenticated context, không từ input tùy ý.
+And the service obtains the tenant ID from the authenticated context, never arbitrary input.
 
-Nhưng **cũng không nên kết luận** rằng chỉ cần đặt `AndTenantId` vào vài method là đủ. Những method thừa kế như `findAll` vẫn có thể được gọi ở nơi khác; native/bulk/custom queries và association traversal cần policy chung.
+Still, **never conclude** that adding `AndTenantId` to a few methods suffices. Inherited methods like `findAll` can still be called elsewhere; native/bulk/custom queries and association traversals need a unified policy.
 
-## 29. Kiểm tra query logging mà không lộ dữ liệu nhạy cảm
+## 29. Inspecting Query Logs Without Exposing Sensitive Data
 
-Ở test environment, có thể bật Hibernate SQL logging/statistics:
+In test environments, enable Hibernate SQL logging/statistics:
 
 ```properties
 spring.jpa.show-sql=true
@@ -1007,11 +1007,11 @@ spring.jpa.properties.hibernate.format_sql=true
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Test cần xác minh SQL có đúng table/schema/tenant predicate khi model yêu cầu. Tuy nhiên, log query là **quan sát phụ**, assertions vẫn phải kiểm tra actual persisted data và response.
+Tests can verify SQL targets the right table/schema/tenant predicate per model. Still, query logs are **secondary observations**; assertions must still verify actual persisted data and responses.
 
-### 29.1. Log các thông tin điều phối an toàn
+### 29.1. Safe Operational Logging
 
-Hữu ích:
+Helpful fields:
 
 ```text
 requestId=req-42
@@ -1022,27 +1022,27 @@ queryCategory=invoice-list
 rowsReturned=2
 ```
 
-Không log customer email, invoice amount chi tiết, tokens, JDBC password hoặc raw SQL bind params chứa PII tùy tiện. Tenant identifier cũng có thể là dữ liệu nhạy cảm theo hệ thống; sử dụng alias an toàn hoặc hashing/retention phù hợp.
+Never log customer emails, detailed invoice amounts, tokens, JDBC passwords, or raw SQL bind params containing arbitrary PII. Tenant identifiers themselves can be sensitive in some domains; use safe aliases or hashing/retention controls.
 
-## 30. Ma trận test isolation theo strategy
+## 30. Isolation Test Matrix by Strategy
 
 | Test | Discriminator shared table | Schema per tenant | Database per tenant |
 |---|---|---|---|
-| Root HQL query | Check `tenant_id` scope | Check schema selected | Check datasource selected |
+| Root HQL query | Check `tenant_id` scope | Check selected schema | Check selected datasource |
 | Direct `findById` | Check tenant-aware load | Same ID in A/B returns respective row | Same ID in A/B returns respective row |
-| Native SQL | Explicit tenant/RLS | Correct schema/search_path | Correct DB |
-| Bulk DML | Explicit tenant guard/RLS | Correct schema | Correct DB |
-| FK cross-tenant | Composite FK/guards | FK scope within schema | Cross-DB FK not generally available |
+| Native SQL | Explicit tenant/RLS | Right schema/`search_path` | Right DB |
+| Bulk DML | Explicit tenant guard/RLS | Right schema | Right DB |
+| Cross-tenant FK | Composite FK/guards | FK scoped inside schema | Cross-DB FKs generally unavailable |
 | Cache | Tenant-aware keys/provider | Tenant-aware keys/provider | Tenant-aware keys/provider |
 | Pool reuse | DB session tenant/RLS context | Schema reset on release | Pool/datasource routing |
-| Migration | One shared schema with tenant data backfill | Migration every tenant schema | Migration every tenant DB |
-| Restore | Per-tenant logical restore may be difficult | Schema-level restore depends DB features | Database-level restore often simpler |
+| Migration | One shared schema with tenant data backfill | Migrate every tenant schema | Migrate every tenant DB |
+| Restore | Per-tenant logical restore can be hard | Schema restore depends on DB features | DB-level restore often simpler |
 
-**Không có chiến lược nào cho phép bỏ toàn bộ security testing.** Các lỗi có thể chuyển từ query predicate sang connection routing hoặc tenant registry.
+**No strategy lets you skip security testing.** Bugs merely shift from query predicates to connection routing or the tenant registry.
 
-## 31. Thiết kế test helper đúng boundary
+## 31. Designing Test Helpers at the Right Boundary
 
-Một helper có thể nhận tenant và lambda, nhưng phải mở Session/transaction theo tenant **sau khi** context được thiết lập:
+A helper may accept a tenant and a lambda, opening a tenant-scoped `Session`/transaction **after** setting context:
 
 ```java
 public <T> T runAsTenant(
@@ -1058,47 +1058,47 @@ public <T> T runAsTenant(
 }
 ```
 
-Ví dụ này chỉ là skeleton. `transactionTemplate` mặc định có thể join outer transaction; cần đảm bảo không có Session cũ hoặc transaction ngoại lai. `AuthorizedTenant` phải được tạo sau authorization (trong test có thể là fixture trusted). Nếu dùng tenant-per-connection routing, provider phải nhận tenant identifier đúng thời điểm.
+This is only a skeleton. Default `transactionTemplate` may join an outer transaction; ensure no stale Session or extraneous transaction exists. `AuthorizedTenant` should be constructed post-authorization (trusted fixture in tests). With per-connection tenant routing, the provider must see the tenant identifier at the right moment.
 
-### 31.1. Không dùng helper test để bypass security layer
+### 31.1. Never Use Test Helpers to Bypass the Security Layer
 
-Một test unit trực tiếp gọi `setTenant("A")` không chứng minh HTTP auth middleware hoạt động. Cần cả:
+A unit test calling `setTenant("A")` directly does not prove HTTP auth middleware works. You need all four:
 
-- **Repository/ORM tests** để kiểm tenant semantics ở data layer.
-- **HTTP integration tests** để kiểm membership/role/header/path handling.
-- **Database policy tests** nếu có RLS.
-- **End-to-end tests** để kiểm response/cache/export.
+- **Repository/ORM tests** checking data-layer tenant semantics.
+- **HTTP integration tests** checking membership/role/header/path handling.
+- **Database policy tests** if using RLS.
+- **End-to-end tests** checking responses, caches, and exports.
 
-## 32. Kiểm thử RLS như một thành phần độc lập
+## 32. Testing RLS as an Independent Component
 
-Nếu dùng PostgreSQL RLS, tạo tests bằng **runtime DB role**, không dùng migration/superuser role:
+When using PostgreSQL RLS, write tests using the **runtime DB role**, never a migration or superuser role:
 
-1. Set `app.tenant_id=A` trong transaction.
-2. Chạy `SELECT * FROM invoice` không có tenant predicate.
-3. Kỳ vọng chỉ A.
-4. Thử `UPDATE invoice SET amount=0 WHERE id=idB`.
-5. Kỳ vọng B không đổi.
-6. Thử `INSERT` row có tenant_id=B từ context A.
-7. Kỳ vọng `WITH CHECK` từ chối.
-8. Reset transaction, dùng context B.
-9. Kiểm kết quả B.
-10. Không set tenant context → fail closed.
+1. Set `app.tenant_id=A` inside a transaction.
+2. Run `SELECT * FROM invoice` without a tenant predicate.
+3. Expect only A.
+4. Attempt `UPDATE invoice SET amount=0 WHERE id=idB`.
+5. Expect B unchanged.
+6. Attempt `INSERT` of a row with `tenant_id=B` from context A.
+7. Expect `WITH CHECK` rejection.
+8. Reset transaction, switch to context B.
+9. Verify B's results.
+10. Without setting tenant context → fail closed.
 
-Nếu test dùng role có `BYPASSRLS`, nó không kiểm được policy người dùng thực tế.
+If tests run as a role with `BYPASSRLS`, they fail to verify real user policy enforcement.
 
-### 32.1. Phân quyền migration role
+### 32.1. Separating Migration Role Privileges
 
-Migration runner có thể cần quyền vượt RLS hoặc DDL cao hơn. Nó phải dùng identity khác runtime role và chỉ hoạt động trong deployment pipeline. Không để controller vô tình inject migration DataSource rồi chạy query của người dùng dưới superuser.
+Migration runners may require RLS-bypass or elevated DDL privileges. They must use a distinct identity from the runtime role and run only inside deployment pipelines. Never let a controller inject the migration `DataSource` and run user queries as superuser.
 
-## 33. Vì sao migration multi-tenant phức tạp hơn single schema?
+## 33. Why Are Multi-Tenant Migrations More Complex Than Single-Schema?
 
-Trong database đơn, một release có thể chạy:
+In a single database, a release runs:
 
 ```text
 V12__add_payment_reference.sql
 ```
 
-một lần rồi khởi động ứng dụng. Với schema-per-tenant:
+once and starts the application. With schema-per-tenant:
 
 ```text
 tenant_a: V12 complete
@@ -1107,20 +1107,20 @@ tenant_c: V12 complete
 tenant_d: V10 (offline, waiting)
 ```
 
-Một app version mới có thể truy cập tenant chưa được migrate. Vì vậy cần biết **schema version theo tenant**, **compatibility window** và **cách ngăn traffic/routing đến tenant không tương thích**.
+A new app version may receive requests for an unmigrated tenant. Hence you need **per-tenant schema versions**, **compatibility windows**, and **ways to prevent traffic/routing to incompatible tenants**.
 
-Với database-per-tenant, bài toán tương tự nhưng mỗi DB có connection/migration history riêng.
+With database-per-tenant, the problem is similar while each DB carries its own connection and migration history.
 
-### 33.1. Multi-tenancy có hai loại lịch sử
+### 33.1. Multi-Tenancy Has Two Kinds of Versions
 
-- **Application release version:** build của service đang chạy.
-- **Tenant schema version:** tập migrations đã áp dụng cho storage tenant đó.
+- **Application release version:** the running service build.
+- **Tenant schema version:** the set of migrations applied to that tenant's storage.
 
-Chúng không bắt buộc trùng nhau. Một release có thể tương thích với schema V11 và V12 trong giai đoạn rollout.
+They do not always match. One release may need to support both V11 and V12 schemas during rollouts.
 
-## 34. Tenant registry và migration state
+## 34. Tenant Registry and Migration State
 
-Một control-plane table minh họa:
+An illustrative control-plane table:
 
 ```sql
 CREATE TABLE tenant_registry (
@@ -1136,7 +1136,7 @@ CREATE TABLE tenant_registry (
 );
 ```
 
-Trạng thái có thể là:
+Possible states:
 
 ```text
 ACTIVE
@@ -1147,32 +1147,32 @@ PAUSED
 SUSPENDED
 ```
 
-Bảng này dùng để điều phối; **nguồn sự thật migration** còn gồm Flyway/Liquibase history nằm trong chính schema/DB tenant, nếu công cụ được cấu hình theo cách đó.
+This table coordinates orchestration; the **source of migration truth** also includes Flyway/Liquibase history inside each tenant schema/DB when configured that way.
 
-### 34.1. Không đánh dấu version bằng dự đoán
+### 34.1. Never Mark Versions Optimistically
 
-Sai:
+Wrong:
 
 ```text
-Khi dispatch migration V12 -> registry.version=V12
+On dispatching V12 migration -> registry.version=V12
 ```
 
-Nếu migration thất bại giữa chừng, registry sẽ nói đã nâng trong khi schema chưa hoàn chỉnh.
+If migration fails midway, the registry claims the upgrade succeeded while the schema remains incomplete.
 
-An toàn hơn:
+Safer:
 
-1. Claim/lock tenant.
-2. Chạy migrations.
-3. Kiểm migration tool state và DB schema.
-4. Xác nhận phiên bản áp dụng thành công.
-5. Cập nhật registry observed version.
-6. Mở traffic theo compatibility policy.
+1. Claim/lock the tenant.
+2. Execute migrations.
+3. Inspect migration tool state and DB schema.
+4. Confirm the target version applied cleanly.
+5. Update the registry's observed version.
+6. Open traffic per compatibility policy.
 
-Nếu registry nằm ngoài tenant DB, không thể giả định atomicity của cả hai cập nhật. Cần reconciliation/idempotent control plane.
+If the registry lives outside the tenant DB, never assume atomicity across both updates. Use reconciliation and an idempotent control plane.
 
-## 35. Flyway/Liquibase: quản lý phiên bản theo tenant
+## 35. Flyway/Liquibase: Per-Tenant Version Management
 
-Với schema-per-tenant, một lựa chọn là chạy Flyway/Liquibase riêng cho từng schema.
+With schema-per-tenant, one option runs Flyway/Liquibase individually per schema.
 
 Pseudo-flow:
 
@@ -1189,9 +1189,9 @@ for each tenant in registry:
     release lock
 ```
 
-**Không chỉ set Hibernate `ddl-auto=update` và coi đã có migration.** Hibernate không quản lý đầy đủ rename/data backfill/compatibility giữa releases, cũng không có một lịch sử versioned migration per tenant theo nghĩa Flyway/Liquibase.
+**Never merely enable Hibernate `ddl-auto=update` and assume migrations are solved.** Hibernate does not reliably manage renames, data backfills, cross-release compatibility, or per-tenant versioned history in the sense of Flyway/Liquibase.
 
-### 35.1. PostgreSQL schema-per-tenant, ví dụ API khái niệm
+### 35.1. PostgreSQL Schema-per-Tenant Conceptual API Example
 
 ```java
 for (TenantDescriptor tenant : registry.activeTenants()) {
@@ -1206,27 +1206,27 @@ for (TenantDescriptor tenant : registry.activeTenants()) {
 }
 ```
 
-Đây là ví dụ minh họa ý tưởng (phải bổ sung imports, locks, retries, status, error handling, validation và quyền DB). Cấu hình schema history table, defaultSchema, placeholder, current schema/search_path và phương pháp quote identifiers phải được kiểm tra đúng Flyway/DBMS version.
+This illustrates the concept only (production needs imports, locks, retries, status tracking, error handling, validation, and DB privileges). Verify schema history table placement, `defaultSchema`, placeholders, current schema/`search_path`, and identifier quoting against your Flyway/DBMS versions.
 
-### 35.2. Migration history table ở đâu?
+### 35.2. Where Does the Migration History Table Live?
 
-Có hai thiết kế:
+Two designs:
 
-- **Mỗi schema/DB tenant có history riêng**: dễ thấy từng version, cách ly thay đổi.
-- **History tập trung có tenant key**: cần custom orchestration/model, không tự đạt được bằng mọi migration tool.
+- **Each tenant schema/DB keeps its own history:** clear per-tenant version visibility and isolated changes.
+- **Centralized history keyed by tenant:** requires custom orchestration/modeling not natively supported out-of-the-box by all migration tools.
 
-Nếu dùng Flyway mặc định theo schema, hãy xác minh nó đặt schema history table ở vị trí mong muốn. Không chạy tất cả tenant migration với một history table chung rồi ngộ nhận mọi schema đều đã nâng.
+When using Flyway's default per-schema setup, verify it places the history table in the intended schema. Never run all tenant migrations against one shared history table assuming every schema was upgraded.
 
-## 36. Thay đổi shared-table schema khác schema-per-tenant
+## 36. Shared-Table Schema Changes Differ from Schema-per-Tenant
 
-Với shared-table discriminator, cột mới thường được thêm **một lần**:
+With a shared-table discriminator, a new column is typically added **once**:
 
 ```sql
 ALTER TABLE invoice
 ADD COLUMN payment_reference VARCHAR(100);
 ```
 
-Nhưng **data migration** có thể cần xử lý theo từng tenant:
+Yet **data migrations** may still need per-tenant execution:
 
 ```sql
 UPDATE invoice
@@ -1235,123 +1235,123 @@ WHERE tenant_id = :tenantId
   AND payment_reference IS NULL;
 ```
 
-Chia theo tenant giúp giới hạn phạm vi và theo dõi progress; vẫn cần kiểm soát transaction/chunk để tránh một UPDATE hàng triệu rows kéo dài.
+Splitting by tenant bounds scope and tracks progress; still manage transactions and chunks to avoid long-running `UPDATE`s across millions of rows.
 
-### 36.1. Phân biệt version schema và version dữ liệu
+### 36.1. Distinguishing Schema Version from Data Version
 
-Một shared schema đã có cột V12 không có nghĩa mọi tenant đã được backfill payment_reference. Có thể cần:
+A shared schema having the V12 column does not mean every tenant has finished backfilling `payment_reference`. You may need:
 
-- Schema version chung V12.
-- Tenant data migration status riêng: `PENDING/BACKFILLING/COMPLETE`.
-- Compatibility code đọc fallback khi chưa backfill.
-- Validation per tenant trước khi siết NOT NULL.
+- Shared schema version V12.
+- Per-tenant data migration status: `PENDING/BACKFILLING/COMPLETE`.
+- Compatibility code falling back when backfill is incomplete.
+- Per-tenant validation before tightening `NOT NULL`.
 
-Đây là lý do migrate multi-tenant đôi khi đòi hỏi nhiều lớp trạng thái hơn một con số version.
+This is why multi-tenant migrations often require more state dimensions than a single version number.
 
-## 37. Migrate một tenant thất bại: tiếp tục hay dừng tất cả?
+## 37. When One Tenant's Migration Fails: Continue or Halt All?
 
-Giả sử migration V13 thêm bảng `payment_schedule`. Tenant B lỗi do thiếu quyền hoặc dữ liệu cũ không hợp lệ.
+Suppose migration V13 adds `payment_schedule`. Tenant B fails due to missing grants or bad legacy data.
 
-Có ba policy phổ biến:
+Three common policies:
 
-1. **Fail whole rollout:** dừng cả campaign để xử lý B, phù hợp thay đổi không thể hỗ trợ version skew.
-2. **Isolate failure:** đánh dấu B MIGRATION_FAILED; tiếp tục C/D và giữ B ở app/schema cũ hoặc maintenance mode.
-3. **Canary first:** nâng một vài tenant được chọn rồi mở rộng khi metrics/test đạt.
+1. **Fail whole rollout:** halt the campaign to fix B; fits changes unable to tolerate version skew.
+2. **Isolate failure:** mark B `MIGRATION_FAILED`; continue C/D while keeping B on the older app/schema or in maintenance mode.
+3. **Canary first:** upgrade a chosen subset of tenants first, expanding once metrics/tests pass.
 
-Không có một đáp án cho mọi tổ chức. Policy phải dựa trên compatibility của application với schema cũ và mức độ ảnh hưởng.
+No single policy fits every organization. Base the choice on application compatibility with older schemas and blast radius.
 
-### 37.1. Không dùng tenant migration state để che lỗi dữ liệu
+### 37.1. Never Use Tenant Migration State to Mask Broken Data
 
-Nếu B đang V11 nhưng app chỉ tương thích V12+, không được chuyển B sang ACTIVE với V11 để “hệ thống vẫn hoạt động”. Cần route B sang version app tương thích, giữ maintenance, hoặc hoàn tất migration.
+If B sits at V11 while the app requires V12+, never flip B to `ACTIVE` on V11 just to "keep the system up." Route B to a compatible app version, keep it in maintenance, or complete its migration.
 
-## 38. Migration cần khả năng resume/idempotency
+## 38. Migrations Need Resumability and Idempotency
 
-Một worker có thể crash giữa 1.000 tenant schemas. Khi chạy lại, nó cần:
+A worker can crash halfway through 1,000 tenant schemas. On restart, it must:
 
-- Biết tenant nào đã hoàn tất migrations.
-- Biết tenant nào có migration failed/incomplete.
-- Không chạy lại DDL nguy hiểm mù quáng.
-- Không tạo trùng bảng/index.
-- Không đánh dấu tenant đã hoàn tất nếu chưa được validate.
-- Không mất dấu tenant chưa từng nhận job.
+- Know which tenants completed migrations.
+- Know which tenants have failed/incomplete migrations.
+- Avoid blindly re-running unsafe DDL.
+- Avoid creating duplicate tables/indexes.
+- Never mark a tenant complete without validation.
+- Never lose track of tenants that never received a job.
 
-Flyway/Liquibase history và checksums hỗ trợ quản lý migration, nhưng **không thay hoàn toàn** nhu cầu kiểm tra idempotency, backfill state, DBMS DDL transaction behavior và recovery procedure.
+Flyway/Liquibase history and checksums help manage migrations, yet **do not fully replace** checking idempotency, backfill state, DBMS DDL transaction behavior, and recovery procedures.
 
-### 38.1. DDL không phải lúc nào rollback nguyên tử
+### 38.1. DDL Does Not Always Roll Back Atomically
 
-PostgreSQL có hỗ trợ transactional DDL cho nhiều lệnh, nhưng các DBMS và operations có semantics khác nhau. Có thể có migration thực hiện một phần trước khi fail.
+PostgreSQL supports transactional DDL for many commands, while other DBMSs and operations have different semantics. A migration can apply partially before failing.
 
-Với MySQL/Oracle hoặc các lệnh đặc biệt, cần đánh giá implicit commit và repair/forward-fix policy. Không giả định toàn bộ file migration là một transaction rollback được ở mọi database.
+With MySQL/Oracle or special commands, evaluate implicit commits and repair/forward-fix policies. Never assume every migration script rolls back as one clean transaction across all databases.
 
-## 39. Tenant onboarding và migration race
+## 39. Tenant Onboarding and Migration Races
 
-Một race dễ bị bỏ qua:
+An easily missed race:
 
 ```text
-T1: Migrator lấy danh sách tenants A..Z
-T2: Hệ thống tạo tenant NEW
-T3: Migrator hoàn tất A..Z
-T4: NEW chưa được migrate nhưng traffic đã mở
+T1: Migrator fetches tenant list A..Z
+T2: System creates tenant NEW
+T3: Migrator finishes A..Z
+T4: NEW is unmigrated yet traffic opens
 ```
 
-Cần một **tenant provisioning protocol**:
+You need a **tenant provisioning protocol**:
 
-1. Tạo registry row trạng thái PROVISIONING.
-2. Tạo database/schema.
-3. Chạy migrations đến minimum compatible version.
+1. Insert registry row with status `PROVISIONING`.
+2. Create database/schema.
+3. Run migrations up to the minimum compatible version.
 4. Seed baseline/reference data.
-5. Verify indexes/constraints và test smoke tenant.
-6. Chuyển ACTIVE.
-7. Chỉ sau đó cho phép định tuyến traffic.
+5. Verify indexes/constraints and run tenant smoke tests.
+6. Transition to `ACTIVE`.
+7. Only then allow traffic routing.
 
-Khi deploy migration campaign, tenant mới phải được đưa vào orchestration hoặc provisioning tự chạy đến version yêu cầu. Không được tự active trước schema-ready gate.
+During an active migration campaign, newly onboarded tenants must enter the orchestration or provision straight to the target version. Never mark `ACTIVE` before the schema-ready gate passes.
 
-## 40. Concurrent migration workers và locking
+## 40. Concurrent Migration Workers and Locking
 
-Hai migrators có thể cùng xử lý tenant A do retry/job duplication. Nếu không coordination:
+Two migrators may pick up tenant A due to retries or duplicate jobs. Without coordination:
 
-- Cả hai kiểm tra table chưa có.
-- Cả hai cố `CREATE TABLE`.
-- Một worker báo lỗi hoặc làm trạng thái nửa vời.
-- Registry có thể bị ghi version không nhất quán.
+- Both see the table missing.
+- Both run `CREATE TABLE`.
+- One fails or leaves half-finished state.
+- The registry records inconsistent versions.
 
-Các biện pháp:
+Safeguards:
 
-- Dùng migration tool locking ở scope đúng.
-- Thêm claim/lease/owner cho tenant migration job.
-- Dùng optimistic version hoặc database lock trên registry.
-- Thiết lập bounded retry/backoff.
-- Có fencing khi lease hết hạn mà worker cũ vẫn còn chạy.
-- Kiểm tra version/history sau khi lock được cấp.
+- Use migration tool locking at the appropriate scope.
+- Add claim/lease/owner tracking on tenant migration jobs.
+- Use optimistic versioning or database locks on the registry.
+- Configure bounded retries with backoff.
+- Enforce fencing when a lease expires while an old worker lingers.
+- Re-check version/history after acquiring the lock.
 
-**Lease chỉ giảm cạnh tranh; không thay thế idempotent migration và recovery.**
+**Leases only reduce contention; they do not replace idempotent migrations and recovery.**
 
-## 41. Expand-and-contract khi rolling deployment
+## 41. Expand-and-Contract During Rolling Deployments
 
-Giả sử V12 đổi `invoice.customer_name` thành `invoice.buyer_name`. Nếu drop/rename ngay, app cũ đang chạy sẽ lỗi.
+Suppose V12 renames `invoice.customer_name` to `invoice.buyer_name`. Dropping or renaming immediately breaks running old app instances.
 
-Quy trình an toàn hơn:
+Safer workflow:
 
 ```mermaid
 flowchart TD
-    A["V11: customer_name"] --> B["Expand: thêm buyer_name nullable"]
-    B --> C["Deploy code đọc fallback/dual-write theo policy"]
-    C --> D["Backfill buyer_name theo tenant/chunk"]
+    A["V11: customer_name"] --> B["Expand: add nullable buyer_name"]
+    B --> C["Deploy code reading fallback / dual-writing per policy"]
+    C --> D["Backfill buyer_name per tenant/chunk"]
     D --> E["Validate tenant-by-tenant"]
-    E --> F["Switch read path sang buyer_name"]
-    F --> G["Contract: bỏ customer_name khi mọi app/tenant tương thích"]
+    E --> F["Switch read path to buyer_name"]
+    F --> G["Contract: drop customer_name when all apps/tenants are compatible"]
 ```
 
-### 41.1. Thêm trước, xóa sau
+### 41.1. Add First, Remove Last
 
-Migration expand:
+Expand migration:
 
 ```sql
 ALTER TABLE invoice
 ADD COLUMN buyer_name VARCHAR(200);
 ```
 
-Backfill minh họa trong một tenant schema hoặc có `WHERE tenant_id` đúng:
+Illustrative backfill inside a tenant schema or with an explicit `WHERE tenant_id`:
 
 ```sql
 UPDATE invoice
@@ -1359,21 +1359,21 @@ SET buyer_name = customer_name
 WHERE buyer_name IS NULL;
 ```
 
-Sau khi tất cả tenant và app versions đã đồng bộ, mới drop old column. Với shared table, backfill theo chunks/tenant để kiểm soát load.
+Only after every tenant and app instance is synchronized, drop the old column. In shared tables, backfill in chunks/per tenant to control load.
 
-### 41.2. Tại sao cần compatibility matrix?
+### 41.2. Why Is a Compatibility Matrix Needed?
 
 | App version | Schema V11 | Schema V12-expanded | Schema V13-contracted |
 |---|---|---|---|
-| App cũ chỉ đọc customer_name | Có | Có nếu còn cột | Không |
-| App trung gian đọc fallback | Có nếu mapping compatible | Có | Cần kiểm |
-| App mới chỉ đọc buyer_name | Không | Có sau backfill | Có |
+| Old app reading only `customer_name` | Yes | Yes if column stays | No |
+| Transitional app reading fallback | Yes if mapping compatible | Yes | Must verify |
+| New app reading only `buyer_name` | No | Yes after backfill | Yes |
 
-Đây là bảng minh họa. Release pipeline phải mô tả chính xác code/schema combinations được hỗ trợ, không gọi mọi kết hợp là tương thích chỉ vì startup pass.
+This table is illustrative. Release pipelines must explicitly define supported code/schema combinations rather than calling every pairing compatible merely because startup succeeds.
 
-## 42. Dữ liệu backfill theo tenant phải đo và checkpoint
+## 42. Per-Tenant Data Backfills Must Be Metered and Checkpointed
 
-Một migration lớn:
+A large migration:
 
 ```sql
 UPDATE invoice
@@ -1381,27 +1381,27 @@ SET buyer_name = customer_name
 WHERE buyer_name IS NULL;
 ```
 
-trên bảng nhiều trăm triệu rows có thể gây lock/transaction bloat và ảnh hưởng người dùng.
+on a table with hundreds of millions of rows causes heavy locking/transaction bloat and impacts users.
 
-Một backfill worker nên:
+A backfill worker should:
 
-- Xác định tenant scope từ registry.
-- Xử lý theo ID/keyset hoặc range trong transactions ngắn.
-- Lưu checkpoint và thống kê tiến độ.
-- Có idempotent condition như `WHERE buyer_name IS NULL` khi phù hợp.
-- Có bounded retry cho deadlocks/timeouts.
-- Không đánh dấu tenant COMPLETE trước khi validate toàn bộ rows cần chuyển.
-- Có metrics cho last progress/rows failed.
+- Resolve tenant scope from the registry.
+- Process by ID/keyset or range in short transactions.
+- Persist checkpoints and progress metrics.
+- Include idempotent conditions like `WHERE buyer_name IS NULL` where appropriate.
+- Apply bounded retries for deadlocks/timeouts.
+- Never mark a tenant `COMPLETE` until all target rows are validated.
+- Emit metrics for last progress and failed rows.
 
-### 42.1. Checkpoint không phải chỉ “đã duyệt đến ID N”
+### 42.1. A Checkpoint Is More Than "Scanned Up to ID N"
 
-Nếu dữ liệu nguồn thay đổi trong lúc backfill, checkpoint theo ID có thể bỏ sót rows được insert/update sau khi cursor đi qua. Cần high watermark/snapshot, dual-write trong compatibility window hoặc CDC để bắt thay đổi mới.
+If source data mutates during backfill, an ID cursor can miss rows inserted/updated behind the cursor. Use high watermarks/snapshots, dual-writes during compatibility windows, or CDC to capture ongoing changes.
 
-Đối với shared-table, checkpoint nên có ít nhất `tenantId` cộng cursor. Dùng cursor chung cho A/B có thể làm B mất dữ liệu nếu ID ranges khác nhau.
+For shared tables, checkpoints should include at least `tenantId` plus cursor. Sharing one cursor across A and B can skip data for B if ID ranges differ.
 
-## 43. Migrate riêng từng database tenant
+## 43. Migrating Each Tenant Database Separately
 
-Với database-per-tenant, orchestration:
+With database-per-tenant, orchestration looks like:
 
 ```text
 Tenant A -> DB A -> Flyway history V12
@@ -1409,47 +1409,47 @@ Tenant B -> DB B -> Flyway history V11
 Tenant C -> DB C -> Flyway history V12
 ```
 
-Lợi ích: rollback/backup có thể khoanh theo tenant tùy DBMS. Nhưng cần:
+Benefit: rollbacks/backups can be isolated per tenant depending on the DBMS. Requirements:
 
-- Khám phá đúng datasource/secret.
-- Giới hạn số kết nối đồng thời.
-- Không scan toàn bộ databases bằng superuser credential nếu tránh được.
-- Đảm bảo migration scripts tương thích DBMS version từng tenant.
-- Theo dõi downtime/canary tenant.
-- Reconcile registry version với actual migration history.
-- Thử backup restore tenant trước thay đổi rủi ro.
+- Resolve the right datasource/secret.
+- Bound concurrent connections.
+- Avoid scanning all databases with superuser credentials when possible.
+- Ensure migration scripts match each tenant's DBMS version.
+- Monitor downtime and canary tenants.
+- Reconcile registry versions against actual migration history.
+- Test restoring a tenant backup before risky changes.
 
-### 43.1. Không chạy migrations với cùng transaction manager của HTTP request
+### 43.1. Never Run Migrations on the HTTP Request Transaction Manager
 
-Migration job thường có quyền DDL cao và lifecycle độc lập. Nên tách runner, credentials, resource limits và scheduling khỏi app request path, tránh một request mở transaction rồi “nâng cấp schema ngay trong query”.
+Migration jobs carry high DDL privileges and independent lifecycles. Isolate the runner, credentials, resource limits, and scheduling from app request paths—never let an HTTP request open a transaction and "upgrade schemas mid-query."
 
-## 44. Schema drift giữa tenant A và B
+## 44. Schema Drift Between Tenant A and Tenant B
 
-Hai tenant cùng được ghi `V12` nhưng có thể có schema khác do manual hotfix, migration skip hoặc permission failure:
+Two tenants both recorded as `V12` can still diverge due to manual hotfixes, skipped migrations, or permission errors:
 
 ```text
-A: V12, index idx_invoice_buyer tồn tại
-B: V12, index idx_invoice_buyer bị thiếu
+A: V12, index idx_invoice_buyer exists
+B: V12, index idx_invoice_buyer missing
 ```
 
-Migration version chỉ là một tín hiệu. Cần drift detection:
+Migration version is only one signal. Implement drift detection:
 
-- Kiểm migration history/checksum.
-- So sánh DDL metadata được chuẩn hóa.
-- Kiểm columns/types/nullability/constraints/indexes quan trọng.
-- Test query plans cho tenant lớn.
-- Kiểm role/grants và RLS policy khi shared DB.
-- Phát hiện tenant chạy sai storage locator/schema.
+- Check migration history and checksums.
+- Compare normalized DDL metadata.
+- Check critical columns, types, nullability, constraints, and indexes.
+- Inspect query plans on large tenants.
+- Verify roles/grants and RLS policies on shared DBs.
+- Detect tenants pointing to the wrong storage locator/schema.
 
-**Không dùng `ddl-auto=update` để tự sửa drift production**; nó có thể tạo schema sai/thiếu migration history, che vấn đề gốc.
+**Never use `ddl-auto=update` to auto-repair production drift**; it creates untracked schema changes lacking migration history and hides root causes.
 
-## 45. Hibernate `validate` trong môi trường nhiều tenant
+## 45. Hibernate `validate` in Multi-Tenant Environments
 
-`hibernate.hbm2ddl.auto=validate` giúp phát hiện một phần mismatch giữa mapping và schema Hibernate kiểm tra lúc bootstrap.
+`hibernate.hbm2ddl.auto=validate` catches some mismatches between mappings and the schema Hibernate checks during bootstrap.
 
-Nhưng với schema/database-per-tenant, **không mặc định việc app startup validate một schema đồng nghĩa mọi tenant schema đã được validate**. Cần biết Hibernate bootstrap dùng connection/tenant nào và strategy/provider hỗ trợ kiểm tra đến đâu.
+However, with schema/database-per-tenant, **do not assume startup validation of one schema validates all tenant schemas**. Know which connection/tenant Hibernate uses at bootstrap and what your strategy/provider checks.
 
-Một migration pipeline mạnh hơn:
+A stronger migration pipeline:
 
 ```text
 for tenant:
@@ -1461,164 +1461,164 @@ for tenant:
     mark tenant ready
 ```
 
-Có thể dùng riêng công cụ schema diff/validation hoặc chạy một kiểm chứng mapping theo tenant nếu framework hỗ trợ, nhưng phải tránh bootstrap Hibernate `create`/`update` tự thay schema ngoài ý định.
+Separate schema-diff/validation tools or per-tenant mapping checks can be used where supported, while avoiding Hibernate `create`/`update` modifying schemas unexpectedly at bootstrap.
 
-## 46. Schema permission và security khi migrate
+## 46. Schema Permissions and Security During Migrations
 
-Một thiết kế thường có:
+A typical privilege separation:
 
-| Role | Quyền | Dùng ở đâu |
+| Role | Privileges | Where used |
 |---|---|---|
-| Application runtime | SELECT/INSERT/UPDATE/DELETE theo policy | HTTP/workers |
-| Migration runner | DDL trên tenant schemas/DB được giao | Deployment job |
-| Tenant provisioning | CREATE schema/DB và setup roles | Control plane |
-| Read-only auditor | SELECT giới hạn | Audit/report |
-| Emergency administrator | Quyền đặc biệt, có quy trình | Incident response |
+| Application runtime | `SELECT`/`INSERT`/`UPDATE`/`DELETE` per policy | HTTP/workers |
+| Migration runner | DDL on assigned tenant schemas/DBs | Deployment jobs |
+| Tenant provisioning | `CREATE` schema/DB and setup roles | Control plane |
+| Read-only auditor | Restricted `SELECT` | Audits/reports |
+| Emergency administrator | Special privileges with approval workflow | Incident response |
 
-Hạn chế khả năng runtime app gọi `DROP TABLE`/`ALTER TABLE`. Với shared tables + RLS, đảm bảo runtime role không bypass policies; migration/admin roles tách biệt và có giám sát.
+Prevent runtime app roles from executing `DROP TABLE`/`ALTER TABLE`. With shared tables + RLS, ensure the runtime role never bypasses policies; keep migration/admin roles separate and monitored.
 
-### 46.1. Không để migration SQL nhận identifier không được validate
+### 46.1. Never Feed Unvalidated Identifiers into Migration SQL
 
-Nếu tên schema đến từ registry bị sửa trái phép, chuỗi SQL dynamic:
+If a schema name in the registry is tampered with, dynamic SQL:
 
 ```text
 ALTER TABLE <schemaName>.invoice ...
 ```
 
-có thể định tuyến sai hoặc injection. Sử dụng tenant registry có kiểm soát, identifier allowlist/quoting qua thư viện database phù hợp và không build SQL từ header/client string.
+can misroute or inject SQL. Use a controlled tenant registry, identifier allowlisting/quoting via a trusted DB library, and never build SQL from headers or client strings.
 
-## 47. Canary rollout và tenant lớn
+## 47. Canary Rollouts and Large Tenants
 
-Một SaaS có 1.000 tenants, trong đó 5 tenants chiếm 80% dữ liệu. Migration cùng SQL có thể chạy vài giây trên tenant nhỏ và nhiều giờ trên tenant lớn.
+A SaaS has 1,000 tenants where 5 tenants hold 80% of all data. The exact same migration SQL can finish in seconds on a small tenant and take hours on a large one.
 
-Chiến lược:
+Strategy:
 
-1. Chọn một vài tenants đại diện để canary.
-2. Quan sát migration duration, locks, errors và query latency.
-3. Giới hạn concurrency theo DB instance, không chỉ số tenants.
-4. Thực thi tenant lớn ở maintenance/low-traffic window nếu cần.
-5. Theo dõi phiên bản giữa các tenants.
-6. Ngăn app mới dùng feature chỉ có ở schema Vn khi tenant còn V(n-1).
-7. Có kill switch/feature flags và pause/resume an toàn.
+1. Pick representative canary tenants first.
+2. Monitor migration duration, locks, errors, and query latency.
+3. Limit concurrency per DB instance, not merely by tenant count.
+4. Schedule large tenants during maintenance/low-traffic windows if needed.
+5. Track versions across tenants.
+6. Gate new app features requiring schema `Vn` when a tenant is still at `V(n-1)`.
+7. Keep kill switches/feature flags and safe pause/resume controls.
 
-Feature flag không thay migration. Nếu schema chưa có cột mới, chỉ bật flag sau khi xác nhận tenant đã sẵn sàng.
+Feature flags do not replace migrations. If a schema lacks a new column, enable the flag only after verifying tenant readiness.
 
-## 48. Rollback, restore và point-in-time recovery
+## 48. Rollbacks, Restores, and Point-in-Time Recovery
 
-Đổi schema và dữ liệu có thể không đảo lại được bằng chạy ngược SQL:
+Schema and data changes are often not reversible simply by running reverse SQL:
 
-- Drop column làm mất nội dung cũ.
-- Backfill có thể chuyển đổi giá trị không thể đảo.
-- Rename có thể phá app cũ.
-- Index/constraint có thể tạo lock dài hoặc fail giữa chừng.
-- Partial migrations ở DBMS có DDL implicit commit.
+- Dropping a column loses old data.
+- Backfills can perform irreversible transformations.
+- Renaming can break older app versions.
+- Indexes/constraints can hold long locks or fail mid-way.
+- Partial migrations on DBMSs with implicit DDL commits.
 
-Nên chuẩn bị:
+Prepare:
 
-- Backup/snapshot đã xác minh.
-- Test restore tenant riêng.
-- Point-in-time recovery (PITR) nếu DBMS hỗ trợ và RPO/RTO yêu cầu.
-- Forward-fix/rollback plan tương thích app releases.
-- Reconciliation những writes phát sinh sau snapshot.
-- Audit trail ai chạy migration, code version, tenant và timestamp.
-- Contingency cho registry version sai.
+- Verified backups/snapshots.
+- Tested per-tenant restores.
+- Point-in-time recovery (PITR) if DBMS supports it and RPO/RTO require it.
+- Forward-fix/rollback plans compatible with app releases.
+- Reconciliation for writes occurring after snapshots.
+- Audit trails recording who ran migrations, code version, tenant, and timestamp.
+- Contingencies for stale registry versions.
 
-### 48.1. Khác nhau giữa models
+### 48.1. Differences Across Models
 
-Shared-table tenant restore có thể khó hơn vì nhiều tenants cùng database và một restore toàn DB có thể ảnh hưởng các tenants không lỗi. Schema-per-tenant cũng phụ thuộc khả năng selective restore của DBMS. Database-per-tenant có thể dễ tách restore hơn nhưng không tự động hoàn toàn, nhất là khi dùng shared external services/events.
+Shared-table tenant restores are harder because multiple tenants share a database and a full DB restore disrupts healthy tenants. Schema-per-tenant also depends on selective restore features of the DBMS. Database-per-tenant isolates restores more cleanly, yet is still not fully automatic when external services/events are shared.
 
-## 49. Test migration từ schema cũ có dữ liệu thật
+## 49. Testing Migrations from Old Schemas with Realistic Data
 
-Một migration chỉ chạy trên database trống không chứng minh được production sẽ thành công. Fixture cần có:
+A migration passing against an empty database proves nothing about production safety. Test fixtures must include:
 
-- NULL trong cột sắp được NOT NULL.
-- Duplicate values trước khi UNIQUE.
-- Foreign-key orphan cases.
-- Enum strings cũ.
-- Tenant với rất nhiều rows.
-- Tenant có bảng rỗng.
-- Dữ liệu được ghi đồng thời.
-- Tenant schema vắng một index/constraint do drift.
-- Tenant chưa có một migration trước.
-- Tenant bị suspended trong quá trình migrate.
+- `NULL` values in columns becoming `NOT NULL`.
+- Duplicate values before adding `UNIQUE`.
+- Orphan foreign-key cases.
+- Legacy enum strings.
+- Tenants with huge row counts.
+- Tenants with empty tables.
+- Concurrent writes occurring during backfill.
+- A tenant schema missing an index/constraint due to drift.
+- A tenant missing an earlier migration.
+- A tenant suspended mid-migration.
 
-Chạy migration V(n-1) → Vn, sau đó:
+Run `V(n-1) → Vn`, then verify:
 
-1. Kiểm data counts và invariants.
-2. Kiểm tenant isolation.
-3. Kiểm app cũ/mới compatibility theo matrix.
-4. Kiểm read/write queries.
-5. Kiểm migration history.
-6. Kiểm rollback/restore hoặc forward-fix.
-7. Không dựa chỉ vào `EntityManagerFactory` khởi động thành công.
+1. Data counts and invariants.
+2. Tenant isolation.
+3. Old/new app compatibility against the matrix.
+4. Read/write queries.
+5. Migration history.
+6. Rollback/restore or forward-fix.
+7. Never rely solely on `EntityManagerFactory` starting without error.
 
-## 50. Fault injection cho migration runner
+## 50. Fault Injection for the Migration Runner
 
-Các tình huống cần diễn tập:
+Scenarios to rehearse:
 
-| Điểm lỗi | Kỳ vọng |
+| Failure point | Expected outcome |
 |---|---|
-| Process crash trước claim tenant | Tenant vẫn chờ xử lý |
-| Crash sau claim, trước DDL | Lease/recovery cho phép tiếp tục |
-| Crash giữa backfill | Checkpoint/version không nhảy cóc |
-| DDL fail do quyền thiếu | Tenant ghi FAILED, không mark Vn |
-| DB failover sau commit không nhận ACK | Đọc history/schema để xác minh outcome |
-| Hai workers claim cùng tenant | Lock/fencing ngăn double migration |
-| Tenant tạo mới giữa campaign | Provision lên minimum version trước ACTIVE |
-| Migration A thành công, B fail | Không làm sai version A/C |
-| Registry mất kết nối sau migration | Reconcile registry với tenant DB history |
-| App mới nhận tenant schema cũ | Compatibility gate chặn feature/route |
-| Connection pool giữ schema A | Test B không đọc A |
-| Restore tenant B | Registry và migration history được đồng bộ lại |
+| Process crashes before claiming tenant | Tenant remains pending |
+| Crashes after claim, before DDL | Lease/recovery allows resuming |
+| Crashes mid-backfill | Checkpoint/version never skips ahead |
+| DDL fails due to missing grant | Tenant marked `FAILED`, never marked `Vn` |
+| DB failover after commit before ACK | Inspect history/schema to confirm outcome |
+| Two workers claim same tenant | Locking/fencing prevents double migration |
+| New tenant created mid-campaign | Provisioned to minimum version before `ACTIVE` |
+| A succeeds, B fails | Never corrupts A's or C's version |
+| Registry connection drops after migration | Reconcile registry against tenant DB history |
+| New app receives old-schema tenant | Compatibility gate blocks feature/routing |
+| Connection pool retains schema A | Test confirms B never reads A |
+| Tenant B restored from backup | Registry and migration history resynchronized |
 
-**Đừng chỉ test happy path chạy một Flyway script trên DB trống.**
+**Never test only the happy path of one Flyway script on an empty DB.**
 
-## 51. Ma trận kiểm thử end-to-end trước release
+## 51. End-to-End Pre-Release Test Matrix
 
-Một pipeline có thể chia thành các tầng:
+A pipeline can be structured into four layers:
 
-### Tầng A — ORM/JPA integration
+### Layer A — ORM/JPA Integration
 
-- Root HQL query theo tenant.
-- Direct `findById`, proxy, lazy association.
-- Join/collection/count/page.
-- Update/delete/bulk/native.
-- `@TenantId` hoặc schema routing đúng.
-- First-level cache và second-level cache isolation.
+- Tenant-scoped root HQL queries.
+- Direct `findById`, proxies, lazy associations.
+- Joins, collections, counts, pagination.
+- Updates, deletes, bulk DML, native SQL.
+- Correct `@TenantId` or schema routing.
+- First-level and second-level cache isolation.
 
-### Tầng B — API/security
+### Layer B — API/Security
 
-- Authenticated user A thử mọi ID của B.
+- Authenticated user A tries every ID belonging to B.
 - Header/path tenant spoofing.
-- Search/filter/export/report.
-- Nested resource and file downloads.
+- Search, filters, exports, reports.
+- Nested resources and file downloads.
 - Admin permission boundaries.
-- 403/404/error body không leak metadata.
+- 403/404/error bodies leak zero metadata.
 
-### Tầng C — Infrastructure
+### Layer C — Infrastructure
 
-- Connection pool reuse, schema reset.
-- RLS policies dưới runtime role nếu dùng.
+- Connection pool reuse and schema resets.
+- RLS policies under runtime role if used.
 - Async/queue/scheduler tenant propagation.
 - Tenant registry routing.
-- Concurrent requests và failover.
+- Concurrent requests and failover.
 
-### Tầng D — Schema migration
+### Layer D — Schema Migration
 
-- Tenant schema V(n-1) → Vn.
-- Tenant schema trống onboarding → Vn.
+- Tenant schema `V(n-1) → Vn`.
+- Empty tenant onboarding → `Vn`.
 - Drifted tenant.
-- Partial failure và resume.
-- App/schema compatibility khi rolling deploy.
-- Backfill theo tenant.
-- Canary/large tenant performance.
+- Partial failures and resume.
+- App/schema compatibility during rolling deploys.
+- Per-tenant backfill.
+- Canary/large-tenant performance.
 - Backup restore/reconciliation.
 
-Bốn tầng bổ sung nhau. Một số lỗi ở tầng infrastructure sẽ không lộ ra trong unit test mock repository.
+All four layers complement each other. Infrastructure bugs will not surface in unit tests mocking repositories.
 
-## 52. Ví dụ HTTP integration test chống IDOR
+## 52. Example HTTP Integration Test Against IDOR
 
-Pseudocode Spring MVC test:
+Spring MVC test pseudocode:
 
 ```java
 @Test
@@ -1637,9 +1637,9 @@ void orgBCanReadItsOwnInvoice() throws Exception {
 }
 ```
 
-`authenticatedUserOf` là test helper do dự án định nghĩa. Kỳ vọng 404 là policy giả định; có thể dùng 403 nếu hệ thống quy định. Test cần xác nhận principal thật được middleware chuyển thành authorized tenant context.
+`authenticatedUserOf` is a project-defined test helper. Expecting `404` is an illustrative policy; `403` may be used if specified by your system. Tests must confirm real principals flow through middleware into an authorized tenant context.
 
-### 52.1. Test write denial phải đọc lại database
+### 52.1. Write-Denial Tests Must Re-Read the Database
 
 ```java
 @Test
@@ -1660,21 +1660,21 @@ void orgACannotModifyOrgBInvoice() throws Exception {
 }
 ```
 
-Không chỉ assert response 404; phải xác nhận tài nguyên B không bị sửa vì có thể code ghi DB trước rồi mới ném exception, hoặc transaction propagation sai.
+Do not assert only HTTP 404; confirm B's resource remained unchanged in case code wrote to the DB before throwing or transaction propagation failed.
 
-## 53. Quan sát migration mà không lộ tenant data
+## 53. Observing Migrations Without Leaking Tenant Data
 
 Metrics:
 
-- Tenant schema versions (phân bố Vn).
-- Count tenants ACTIVE/MIGRATING/FAILED.
-- Migration success/failure/latency.
-- Backfill rows committed và cursor per tenant.
-- Lock wait/deadlock/connection pool load.
-- Application errors theo schema compatibility.
-- Query latency/plan theo tenant size.
+- Tenant schema versions (distribution of `Vn`).
+- Counts of `ACTIVE`/`MIGRATING`/`FAILED` tenants.
+- Migration successes, failures, and latency.
+- Committed backfill rows and cursor per tenant.
+- Lock waits, deadlocks, and connection pool load.
+- Application errors by schema compatibility.
+- Query latency/plans by tenant size.
 - Cross-tenant access denial alerts.
-- Security exception counts và suspicious IDOR patterns.
+- Security exception counts and suspicious IDOR patterns.
 
 Log correlation:
 
@@ -1689,51 +1689,51 @@ attempt=2
 status=COMPLETED
 ```
 
-Không log secrets/raw SQL bind values chứa PII, và không tự gửi dữ liệu khách hàng giữa tenant vào dashboard không được phân quyền.
+Never log secrets or raw SQL bind values holding PII, and never send customer data across tenants to unauthorized dashboards.
 
-## 54. Những lỗi thiết kế thường gặp
+## 54. Common Design Mistakes
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| A đọc được B qua `findById` | Direct load path chưa tenant-aware | Test `find`/proxy, dùng mapping/guard/DB policy |
-| List đúng nhưng count sai | Count query thiếu tenant scope | Count tests và explicit predicates |
-| Cache trả invoice B cho A | Key thiếu tenant/security context | Tenant-aware keys và authorization |
-| Native report có data B | SQL bypass ORM filter | Explicit tenant predicate hoặc RLS |
-| Bulk UPDATE sửa mọi tenant | Thiếu WHERE/RLS | Explicit tenant guard + tests |
-| A dùng schema B sau request trước | Connection pool schema không reset | Release/borrow verification |
-| Async worker dùng tenant trước | ThreadLocal không clear/propagate | Explicit tenant job context |
-| FK nối A line đến B invoice | Constraint thiếu tenant component | Composite FK và integration tests |
-| App mới lỗi với một tenant | Tenant schema chưa migrate | Compatibility gate/version registry |
-| Migrator đánh dấu Vn trước DDL | Registry update quá sớm | Verify actual history rồi reconcile |
-| Hai migrators làm cùng tenant | Thiếu lock/claim | Migration lock + fencing |
-| Tenant mới chưa có bảng | Onboarding race | Provision/migrate trước ACTIVE |
-| `validate` pass nhưng tenant B lệch | Startup chỉ validate một schema | Per-tenant verification |
-| Không rollback được DDL | DBMS implicit commit/data transform | Backup, forward-fix, incident plan |
-| Report leak tenant qua export | Export path thiếu policy | Security testing mọi output channels |
-| UUID ID không đoán được nên không test | Nhầm obscurity với auth | Thử known valid foreign-tenant IDs |
+| A reads B via `findById` | Direct load path not tenant-aware | Test `find`/proxies; add mapping/guard/DB policy |
+| List accurate, count wrong | Count query missing tenant scope | Count tests and explicit predicates |
+| Cache returns B's invoice to A | Key lacks tenant/security context | Tenant-aware keys and authorization |
+| Native report includes B's data | SQL bypasses ORM filter | Explicit tenant predicate or RLS |
+| Bulk `UPDATE` modifies all tenants | Missing `WHERE`/RLS | Explicit tenant guard + tests |
+| A uses schema B after prior request | Pool failed to reset schema | Release/borrow verification |
+| Async worker uses prior tenant | `ThreadLocal` not cleared/propagated | Explicit tenant job context |
+| FK links A's line to B's invoice | Constraint omits tenant component | Composite FK and integration tests |
+| New app errors on one tenant | Tenant schema unmigrated | Compatibility gate/version registry |
+| Migrator marks `Vn` before DDL | Registry updated too early | Verify actual history, then reconcile |
+| Two migrators run on same tenant | Missing lock/claim | Migration lock + fencing |
+| New tenant lacks tables | Onboarding race | Provision/migrate before `ACTIVE` |
+| `validate` passes yet tenant B drifted | Startup validated only one schema | Per-tenant verification |
+| Cannot roll back DDL | DBMS implicit commit/data transform | Backups, forward-fix, incident plan |
+| Report leaks tenant via export | Export path lacks policy | Security-test all output channels |
+| Untested UUIDs assumed secure | Confused obscurity with auth | Test with known valid foreign-tenant IDs |
 
-## 55. Bài thực hành A — Thiết kế test chống leak
+## 55. Practice A — Designing Anti-Leak Tests
 
-Cho tenant A và B mỗi bên có hai invoices, cùng invoice number `INV-001`. B có invoice ID 201.
+Tenants A and B each have two invoices sharing invoice number `INV-001`. B owns invoice ID `201`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết test root list của A chỉ thấy hai invoices A.
-2. Viết test count A=2, B=2, tenant C=0.
-3. Viết test `findById(201)` từ A không trả invoice B.
-4. Viết test `existsById(201)` không leak theo policy.
-5. Viết test `PATCH /invoices/201` từ A không làm đổi B.
-6. Viết test `GET /invoices/201` từ B trả đúng B.
-7. Thêm test native SQL và bulk DML.
-8. Tạo một test cache poisoning B→A.
+1. Write a test proving A's root list sees only A's two invoices.
+2. Write a test proving counts A=2, B=2, empty tenant C=0.
+3. Write a test proving `findById(201)` from A does not return B's invoice.
+4. Write a test proving `existsById(201)` does not leak per policy.
+5. Write a test proving `PATCH /invoices/201` from A leaves B unchanged.
+6. Write a test proving `GET /invoices/201` from B returns B's invoice.
+7. Add tests for native SQL and bulk DML.
+8. Add a B→A cache poisoning test.
 
-**Gợi ý:** Đo actual API responses và database state trong transaction mới. Không lọc kết quả trong assertion code để che leak.
+**Hint:** Verify real API responses and database state inside a fresh transaction. Never filter results inside test assertions to cover up leaks.
 
-## 56. Bài thực hành B — Schema-per-tenant connection leak
+## 56. Practice B — Schema-per-Tenant Connection Leak
 
-Ứng dụng dùng `setSchema(tenantSchema)` trên pool size=1.
+An application uses `setSchema(tenantSchema)` on a pool with size=1.
 
-**Kịch bản:**
+**Scenario:**
 
 ```text
 A request selects tenant_a.invoice
@@ -1742,131 +1742,131 @@ Connection returned
 B request selects invoice without schema qualifier
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. B có thể thấy gì nếu schema không reset?
-2. Vì sao dùng một connection trong test giúp tái hiện?
-3. Reset nên ở điểm nào?
-4. Nên phản ứng ra sao nếu reset thất bại?
-5. Vì sao tenant schema name phải đến từ registry thay vì request?
-6. Có cần kiểm tra trên DBMS/driver thực tế không?
+1. What can B see if the schema is not reset?
+2. Why does using a single-connection pool in tests reproduce this?
+3. Where must the reset happen?
+4. How should the system react if resetting fails?
+5. Why must the tenant schema name come from the registry instead of the request?
+6. Must this be tested on the real target DBMS/driver?
 
-**Gợi ý:** Connection state sống vượt request khi pool reuse; reset phải nằm trong release/cleanup path có `finally`, và connection lỗi cần được loại khỏi pool nếu không thể đảm bảo trạng thái sạch.
+**Hint:** Connection state outlives requests under pool reuse; reset must sit in the release/cleanup path with `finally`, and broken connections must be evicted from the pool if clean state cannot be guaranteed.
 
-## 57. Bài thực hành C — Migration trên 1.000 tenants
+## 57. Practice C — Migrating 1,000 Tenants
 
-Cho:
+Given:
 
 ```text
-600 tenants ở V10
-350 tenants ở V11
-50 tenants ở V12
+600 tenants at V10
+350 tenants at V11
+50 tenants at V12
 Desired version V12
 ```
 
-Migration V11 thêm cột nullable, V12 backfill và tạo index.
+Migration V11 adds a nullable column; V12 backfills and creates an index.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xây plan phân lô tenants.
-2. Chọn canary tenants theo kích thước dữ liệu.
-3. Không migrate lại vô nghĩa tenants V12 đã verified.
-4. Với tenants V10, phải áp V11 trước V12.
-5. Thiết kế registry state và migration lock.
-6. Nếu tenant 17 fail V11, xử lý các tenants khác ra sao?
-7. Kiểm version history và schema drift.
-8. Test app compatibility với V10/V11/V12 trong rollout.
-9. Không tự mark COMPLETE chỉ vì migration job được dispatch.
-10. Có metrics và resume sau worker crash.
+1. Design a tenant batching plan.
+2. Pick canary tenants by data size.
+3. Avoid pointlessly re-migrating verified V12 tenants.
+4. Ensure V10 tenants apply V11 before V12.
+5. Design registry states and migration locks.
+6. If tenant 17 fails V11, how are other tenants handled?
+7. Verify version history and schema drift.
+8. Test app compatibility with V10/V11/V12 during rollout.
+9. Never mark `COMPLETE` merely because a migration job was dispatched.
+10. Include metrics and recovery after a worker crash.
 
-**Gợi ý:** Chọn fail-all/partial rollout theo compatibility contract; mỗi tenant cần durable progress và recovery path.
+**Hint:** Choose fail-all vs. partial rollout based on the compatibility contract; every tenant needs durable progress and a recovery path.
 
-## 58. Bài thực hành D — Expand-and-contract
+## 58. Practice D — Expand-and-Contract
 
-Schema V1 có `customer_name NOT NULL`. Schema mới muốn `buyer_name NOT NULL`.
+Schema V1 has `customer_name NOT NULL`. The new schema wants `buyer_name NOT NULL`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao rename/drop ngay nguy hiểm khi rolling deploy?
-2. Bước expand nên thêm cột thế nào?
-3. Code trung gian nên đọc/ghi thế nào?
-4. Backfill theo tenant và chunk ra sao?
-5. Khi nào có thể siết NOT NULL?
-6. Khi nào được xóa cột cũ?
-7. Nếu B đang V1 nhưng A ở V2, app phải quyết định ra sao?
-8. Nếu backfill crash sau 40%, resume thế nào?
+1. Why is renaming/dropping immediately dangerous during rolling deploys?
+2. How should the expand step add the column?
+3. How should transitional code read and write?
+4. How should backfills be scoped per tenant and chunked?
+5. When can `NOT NULL` be enforced?
+6. When can the old column be dropped?
+7. If B is at V1 while A is at V2, how must the app behave?
+8. If backfill crashes at 40%, how does it resume?
 
-**Gợi ý:** Dùng compatibility window, dual-write/fallback theo policy, checkpoints và verification; feature gate theo tenant schema version.
+**Hint:** Use compatibility windows, dual-write/fallback per policy, checkpoints, and verification; feature-gate by tenant schema version.
 
-## 59. Bài thực hành E — RLS và native SQL
+## 59. Practice E — RLS and Native SQL
 
-Một hệ thống shared-table dùng PostgreSQL. App runtime role có RLS theo `app.tenant_id`.
+A shared-table system uses PostgreSQL. The runtime app role has RLS on `app.tenant_id`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết policy `USING` và `WITH CHECK` cho invoice.
-2. Thiết lập tenant context trong same DB transaction.
-3. Test `SELECT * FROM invoice` không có WHERE tenant.
-4. Test UPDATE/DELETE invoice tenant khác.
-5. Test INSERT row có tenant khác bị chặn.
-6. Test không có context thì không thấy dữ liệu.
-7. Test pool reuse A→B, transaction rollback.
-8. Xác minh runtime role không bypass RLS.
+1. Write `USING` and `WITH CHECK` policies for `invoice`.
+2. Set tenant context inside the same DB transaction.
+3. Test `SELECT * FROM invoice` without a tenant `WHERE`.
+4. Test `UPDATE`/`DELETE` targeting another tenant's invoice.
+5. Test `INSERT` of a row carrying another tenant is blocked.
+6. Test no data is visible when context is unset.
+7. Test pool reuse A→B and transaction rollbacks.
+8. Verify the runtime role cannot bypass RLS.
 
-**Gợi ý:** RLS là defense in depth, không thay xác thực tenant input; migration role khác runtime role.
+**Hint:** RLS is defense in depth, not a replacement for validating tenant input; keep migration roles separate from runtime roles.
 
-## 60. Checklist release multi-tenant
+## 60. Multi-Tenant Release Checklist
 
-### Isolation và security
+### Isolation and Security
 
-- [ ] Tenant ID được xác minh từ authenticated identity/membership.
-- [ ] Không có fallback tenant mặc định thiếu kiểm quyền.
-- [ ] Root query/list/count/exists theo đúng tenant.
-- [ ] Direct `findById`, `getReference` và association loads được test.
-- [ ] Native SQL/JdbcTemplate/bulk HQL được tenant-scope hoặc DB policy chặn.
-- [ ] FK/unique constraints có scope đúng.
-- [ ] Cache keys và invalidation không lẫn tenants.
-- [ ] Session/persistence context không đổi tenant giữa unit of work.
-- [ ] Connection pool được reset đúng sau success/error/rollback.
-- [ ] Async jobs/queues truyền tenant context rõ và cleanup.
-- [ ] HTTP API IDOR/exports/search/files/metrics không leak.
-- [ ] Admin cross-tenant path có authorization/audit riêng.
-- [ ] RLS được test bằng runtime role nếu dùng.
-- [ ] Test concurrency trên DBMS/driver mục tiêu.
+- [ ] Tenant ID is verified from authenticated identity/membership.
+- [ ] No unverified default tenant fallback.
+- [ ] Root query/list/count/exists match the right tenant.
+- [ ] Direct `findById`, `getReference`, and association loads tested.
+- [ ] Native SQL/`JdbcTemplate`/bulk HQL tenant-scoped or DB-policy blocked.
+- [ ] FK/unique constraints have proper scope.
+- [ ] Cache keys and invalidations never mix tenants.
+- [ ] Session/persistence context never switches tenants mid-unit-of-work.
+- [ ] Connection pool resets cleanly after success/error/rollback.
+- [ ] Async jobs/queues pass tenant context explicitly and clean up.
+- [ ] HTTP API IDOR/exports/search/files/metrics do not leak.
+- [ ] Cross-tenant admin paths have dedicated authorization and auditing.
+- [ ] RLS tested under the runtime role if used.
+- [ ] Concurrency tested on target DBMS/driver.
 
-### Migration và vận hành
+### Migrations and Operations
 
-- [ ] Có registry lưu storage locator và schema compatibility per tenant.
-- [ ] Migration tool quản lý history/checksum phù hợp từng schema/DB.
-- [ ] Runtime app không có DDL quyền không cần thiết.
-- [ ] Tenant mới được provision/migrate trước khi ACTIVE.
-- [ ] Migration workers có lock/lease/fencing và bounded retry.
-- [ ] Có trạng thái FAILED và resume/reconciliation rõ.
-- [ ] Không mark Vn trước khi verify history + schema.
-- [ ] Test nâng cấp từ schema cũ chứa data edge cases.
-- [ ] Có expand-and-contract cho rolling deployments.
-- [ ] Backfill chia chunk/checkpoint và không bỏ sót concurrent writes.
-- [ ] Có canary, concurrency limit và large-tenant plan.
-- [ ] Mọi tenant schema được validate, không chỉ bootstrap schema.
-- [ ] Có backup/PITR/restore rehearsal và forward-fix.
-- [ ] Metrics cho migration progress/errors/DB load.
-- [ ] Có gate ngăn app mới phục vụ schema tenant không tương thích.
+- [ ] Registry tracks storage locator and schema compatibility per tenant.
+- [ ] Migration tool manages history/checksums per schema/DB.
+- [ ] Runtime app has no unnecessary DDL privileges.
+- [ ] New tenants provision/migrate before turning `ACTIVE`.
+- [ ] Migration workers use locks/leases/fencing and bounded retries.
+- [ ] Clear `FAILED` state and resume/reconciliation procedures exist.
+- [ ] Never mark `Vn` before verifying history + schema.
+- [ ] Upgrades tested from old schemas populated with edge-case data.
+- [ ] Expand-and-contract workflow ready for rolling deployments.
+- [ ] Backfills chunked/checkpointed without missing concurrent writes.
+- [ ] Canary plan, concurrency limits, and large-tenant plan ready.
+- [ ] All tenant schemas validated, not only the bootstrap schema.
+- [ ] Backup/PITR/restore rehearsals and forward-fix plans ready.
+- [ ] Metrics cover migration progress, errors, and DB load.
+- [ ] Gate prevents new app code from serving incompatible tenant schemas.
 
-## 61. Kết luận
+## 61. Conclusion
 
-**Kiểm thử chống lộ dữ liệu và migration schema trong hệ thống nhiều tổ chức là hai phần không thể tách rời của tính đúng đắn.** Một tenant được định tuyến đúng hôm nay nhưng schema cũ, cache sai hoặc native SQL thiếu scope vẫn có thể gặp lỗi dữ liệu; một migration chạy thành công trên một tenant không chứng minh những tenant khác an toàn.
+**Anti-leak testing and schema migrations in multi-organization systems are two inseparable halves of correctness.** A tenant routed correctly today can still hit data corruption if its schema lags behind, caches collide, or native SQL lacks scope; a migration succeeding on one tenant does not prove every other tenant is safe.
 
-Cần nhớ mười nguyên tắc:
+Remember ten principles:
 
-1. **Multi-tenancy là security boundary**; mỗi entry path phải được kiểm tra bằng negative tests với ID thật của tenant khác.
-2. **Discriminator, schema và database** có những điểm rò rỉ khác nhau: query predicate, connection schema và datasource routing.
-3. **Root/list thành công chưa đủ**: kiểm direct ID, proxy, association, count, pagination, bulk/native SQL, export và cache.
-4. **Tenant context phải được xác minh và cố định cho Session/transaction**, không dựa vào header không kiểm quyền hay ThreadLocal không cleanup.
-5. **DB constraints và RLS** có thể bảo vệ thêm những đường bypass ORM, nhưng phải cấu hình roles, context và connection pool đúng.
-6. **Migration tool/history theo tenant** cung cấp khả năng kiểm soát phiên bản; Hibernate `ddl-auto=update` không thay thế được.
-7. **Schema version có thể lệch giữa tenants**; app rollout cần compatibility matrix, feature gate và schema readiness checks.
-8. **Onboarding, retries và concurrent migrators cần protocol**: claim/lock, verify, reconcile và resume; không tăng version bằng suy đoán.
-9. **Backfill có dữ liệu thật cần chunk, checkpoint và kiểm tra concurrent changes**; expand-and-contract giúp rolling deployment an toàn hơn.
-10. **Độ tin cậy phải được chứng minh trên DBMS thực** bằng integration/security tests, fault injection, observability và backup/restore rehearsal.
+1. **Multi-tenancy is a security boundary**; test every entry path with negative tests using real IDs from another tenant.
+2. **Discriminator, schema, and database** models have distinct leak surfaces: query predicates, connection schemas, and datasource routing.
+3. **Passing root/list tests is insufficient**: verify direct IDs, proxies, associations, counts, pagination, bulk/native SQL, exports, and caches.
+4. **Tenant context must be verified and fixed per `Session`/transaction**, never relying on unverified headers or uncleaned `ThreadLocal`s.
+5. **DB constraints and RLS** guard paths bypassing ORM, provided roles, context, and connection pools are configured cleanly.
+6. **Per-tenant migration tools and history** enable version control; Hibernate `ddl-auto=update` cannot replace them.
+7. **Schema versions can skew across tenants**; app rollouts need compatibility matrices, feature gates, and schema readiness checks.
+8. **Onboarding, retries, and concurrent migrators require a protocol**: claim/lock, verify, reconcile, and resume—never bump versions optimistically.
+9. **Backfills with real data need chunking, checkpoints, and concurrent-write handling**; expand-and-contract makes rolling deployments safer.
+10. **Reliability must be proven on the real DBMS** through integration/security tests, fault injection, observability, and backup/restore rehearsals.
 
-Tư duy kiểm thử quan trọng nhất là: **“Nếu tenant A chủ động gửi đúng ID của B, dùng một đường API khác, gặp một connection vừa được B trả về, hoặc đang chạy trên schema chưa migrate, hệ thống có còn giữ được ranh giới dữ liệu và trạng thái nhất quán không?”** Khi trả lời được bằng test lặp lại được và các bảo vệ vận hành, ứng dụng Hibernate nhiều tổ chức mới có nền tảng đáng tin cậy.
+The most valuable testing question is: **"If tenant A actively sends B's exact ID, takes a different API path, gets a connection just returned by B, or hits an unmigrated schema, does the system still preserve its data boundary and consistent state?"** Only when answered by repeatable tests and operational safeguards does a multi-organization Hibernate application rest on a trustworthy foundation.

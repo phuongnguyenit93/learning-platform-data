@@ -1,62 +1,62 @@
-# CronJob, cú pháp lịch và múi giờ thực thi
+# CronJob, Schedule Syntax, and Execution Time Zones
 
-> **Chương: Job và CronJob.** Bài học thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn. Trọng tâm là **CronJob lên lịch tạo Job lúc nào**, cách diễn giải biểu thức cron, chọn múi giờ và kiểm soát trường hợp lịch bị trễ hoặc chạy chồng nhau.
+> **Chapter: Jobs and CronJobs.** This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module: mastering Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; practicing deploying, updating, monitoring, and troubleshooting workloads on a cluster under **desired-state** and safe-operations principles. The focus here is **when a CronJob schedules Job creation**, how cron expressions are interpreted, choosing time zones, and controlling late or overlapping runs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **CronJob → Job → Pod** và lý do CronJob không trực tiếp chạy lệnh tại thời điểm lịch khớp.
-2. Viết và đọc biểu thức cron năm trường: **phút, giờ, ngày trong tháng, tháng, ngày trong tuần**.
-3. Thiết lập `spec.timeZone` bằng tên múi giờ IANA, giải thích khác biệt giữa múi giờ **lập lịch** và múi giờ **bên trong container**, kể cả ảnh hưởng của DST.
-4. Dự đoán hành vi của `concurrencyPolicy`, `startingDeadlineSeconds`, `suspend` và `jobTemplate` khi có Job kéo dài hoặc controller bỏ lỡ lịch.
-5. Cấu hình một CronJob thực hành trong YAML, kiểm tra lịch, Job/Pod được tạo và quan sát lỗi qua `kubectl`.
-6. Thiết kế tác vụ định kỳ an toàn trước nguy cơ **chạy trùng, bỏ lỡ lượt, dữ liệu thay đổi, retry** và phụ thuộc ngoài cluster.
+1. Distinguish **CronJob → Job → Pod** and explain why CronJob does not directly run commands when a schedule matches.
+2. Read and write five-field cron expressions: **minute, hour, day of month, month, day of week**.
+3. Configure `spec.timeZone` using IANA timezone names, explaining the difference between the **scheduling** timezone and the timezone **inside the container**, including DST impacts.
+4. Predict the behavior of `concurrencyPolicy`, `startingDeadlineSeconds`, `suspend`, and `jobTemplate` when Jobs run long or controllers miss ticks.
+5. Configure a hands-on CronJob in YAML, inspect schedules, spawned Jobs/Pods, and troubleshoot issues using `kubectl`.
+6. Design periodic tasks resilient against **duplicate runs, missed ticks, shifting data, retries**, and external dependencies.
 
-## 1. CronJob là bộ điều khiển lịch, không phải một tiến trình cron trong container
+## 1. CronJob Is a Schedule Controller, Not a Cron Daemon Inside a Container
 
-**Job** quản lý một công việc hữu hạn: tạo Pod, theo dõi thành công/thất bại và thử lại tùy cấu hình. **CronJob** quản lý **lịch tạo Job**. Mỗi lần lịch được kích hoạt, CronJob controller có thể tạo **một đối tượng Job mới** từ `spec.jobTemplate`; Job controller sau đó quản lý Pod của lượt chạy.
+A **Job** manages a finite task: creating Pods, tracking success/failure, and retrying per configuration. A **CronJob** manages the **schedule for creating Jobs**. Each time a scheduled tick triggers, the CronJob controller can create **a new Job object** from `spec.jobTemplate`; the Job controller then manages Pods for that run.
 
 ```mermaid
 flowchart LR
-    S["CronJob: schedule + timeZone"] -->|"Đến lịch, controller đối soát"| J["Job cho một lượt chạy"]
-    J -->|"jobTemplate.spec.template"| P["Pod chạy tác vụ"]
-    P -->|"Hoàn thành / thất bại"| ST["Job status"]
-    ST -->|"History, metrics, events"| OBS["Quan sát và dọn dẹp"]
+    S["CronJob: schedule + timeZone"] -->|"Schedule due, controller reconciles"| J["Job for one run"]
+    J -->|"jobTemplate.spec.template"| P["Pod executing task"]
+    P -->|"Succeeded / failed"| ST["Job status"]
+    ST -->|"History, metrics, events"| OBS["Observability and cleanup"]
 ```
 
-Ví dụ, một tác vụ tổng hợp báo cáo mỗi ngày lúc 09:00 là CronJob; báo cáo ngày thứ Hai và báo cáo ngày thứ Ba là **những Job khác nhau**. Pod của mỗi Job có thời gian khởi động, scheduler, image pull, tài nguyên và trạng thái riêng.
+For example, a daily report aggregation at 09:00 is a CronJob; Monday's report and Tuesday's report are **distinct Jobs**. Each Job's Pods have their own startup time, scheduling, image pull, resources, and status.
 
-| Loại tài nguyên | Mục tiêu | Đặc điểm cần nhớ |
+| Resource Type | Goal | Key Characteristics |
 |---|---|---|
-| `Pod` | Chạy tiến trình/container. | Một Pod đơn lẻ không biểu diễn lịch định kỳ. |
-| `Job` | Hoàn thành một khối công việc hữu hạn. | Có `backoffLimit`, `completions`, `parallelism`; không tự lập lịch hằng ngày. |
-| `CronJob` | Tạo Job vào các thời điểm phù hợp với lịch. | Có `schedule`, `timeZone`, `concurrencyPolicy`, `startingDeadlineSeconds` và `jobTemplate`. |
-| `Deployment` | Duy trì workload thường trực. | Không thích hợp để biểu diễn lịch chạy một tác vụ rồi kết thúc. |
+| `Pod` | Run processes/containers. | A standalone Pod cannot represent a recurring schedule. |
+| `Job` | Complete a finite unit of work. | Has `backoffLimit`, `completions`, `parallelism`; does not self-schedule daily. |
+| `CronJob` | Create Jobs at times matching a schedule. | Has `schedule`, `timeZone`, `concurrencyPolicy`, `startingDeadlineSeconds`, and `jobTemplate`. |
+| `Deployment` | Maintain always-on workloads. | Unsuitable for representing a run-to-completion scheduled task. |
 
-### 1.1 Tính chất cần nhớ: gần đúng, không phải “exactly once”
+### 1.1 Key Property: Approximate, Not "Exactly Once"
 
-CronJob controller **không phải đồng hồ thời gian thực**. Nó đối soát lịch qua Kubernetes API, có thể bị trễ do controller, API server, leader election, load, sự cố cluster hay trạng thái Job. Trong các tình huống nhất định, CronJob có thể tạo **hai Job cho một thời điểm lịch** hoặc **không tạo Job nào**. Vì vậy, một chương trình chạy bằng CronJob phải chịu được khả năng **chạy trùng**, **chạy muộn** và **bỏ lỡ lượt**.
+The CronJob controller **is not a real-time clock**. It reconciles schedules through the Kubernetes API and can be delayed by the controller, API server, leader election, load, cluster incidents, or Job states. Under certain conditions, a CronJob can create **two Jobs for one scheduled tick** or **none at all**. Therefore, programs triggered by CronJobs must tolerate **duplicate runs**, **late starts**, and **missed ticks**.
 
-Đừng tự diễn giải `schedule: "0 9 * * *"` thành cam kết tiến trình bắt đầu chính xác **09:00:00** và đúng một lần. Lịch là **thời điểm đủ điều kiện tạo Job**; Pod có thể bắt đầu muộn hơn do scheduling và runtime.
+Never interpret `schedule: "0 9 * * *"` as a guarantee that the process starts at **09:00:00** sharp and runs strictly once. The schedule marks **when a Job becomes eligible for creation**; Pods may start later due to scheduling and runtime overhead.
 
-**Khuyến nghị kiến trúc:** tác vụ quan trọng cần idempotency theo thời điểm nghiệp vụ, khóa phân tán hoặc unique key trong DB, kiểm tra trạng thái đầu vào, giao dịch có kiểm soát và cơ chế phát hiện lượt bị bỏ lỡ. `concurrencyPolicy: Forbid` chỉ ngăn một số trường hợp Job cùng CronJob chồng nhau; nó **không bảo đảm exactly-once** cho side effect bên ngoài.
+**Architectural recommendation:** critical tasks require idempotency keyed by business period, distributed locks or DB unique keys, input validation, controlled transactions, and missed-tick detection. `concurrencyPolicy: Forbid` only prevents some cases of Jobs from the same CronJob overlapping; it **does not guarantee exactly-once** for external side effects.
 
-## 2. Cú pháp cron năm trường
+## 2. Five-Field Cron Syntax
 
-CronJob Kubernetes dùng biểu thức cron theo **năm trường**, không chứa trường giây hoặc năm:
+Kubernetes CronJob uses **five-field** cron expressions, with no seconds or year field:
 
 ```text
-┌───────────── phút (0-59)
-│ ┌─────────── giờ (0-23)
-│ │ ┌───────── ngày trong tháng (1-31)
-│ │ │ ┌─────── tháng (1-12)
-│ │ │ │ ┌───── ngày trong tuần (0-6, 0 = Chủ nhật)
+┌───────────── minute (0-59)
+│ ┌─────────── hour (0-23)
+│ │ ┌───────── day of the month (1-31)
+│ │ │ ┌─────── month (1-12)
+│ │ │ │ ┌───── day of the week (0-6, 0 = Sunday)
 │ │ │ │ │
 * * * * *
 ```
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: batch/v1
@@ -76,57 +76,57 @@ spec:
               command: ["/bin/sh", "-c", "echo Hello from scheduled Job"]
 ```
 
-Biểu thức `"30 9 * * 1-5"` nghĩa là **09:30 từ thứ Hai đến thứ Sáu** theo múi giờ áp dụng cho CronJob. Đây là ví dụ cấu trúc tối thiểu; phần tiếp theo sẽ bổ sung `timeZone` và các trường vận hành.
+The expression `"30 9 * * 1-5"` means **09:30 Monday through Friday** in the CronJob's effective timezone. This is a minimal structural example; subsequent sections add `timeZone` and operational fields.
 
-### 2.1 Ý nghĩa các ký tự
+### 2.1 Meaning of Characters
 
-| Cú pháp | Diễn giải | Ví dụ |
+| Syntax | Interpretation | Example |
 |---|---|---|
-| `*` | Mọi giá trị hợp lệ của trường. | `* * * * *`: mỗi phút. |
-| `,` | Danh sách giá trị. | `0 9,17 * * *`: 09:00 và 17:00 hằng ngày. |
-| `-` | Khoảng liên tục. | `0 9 * * 1-5`: 09:00 các ngày thứ Hai–thứ Sáu. |
-| `/` | Bước nhảy trong khoảng hoặc tập giá trị. | `*/15 * * * *`: phút 00, 15, 30, 45 mỗi giờ. |
-| `1-10/2` | Bước 2 từ 1 đến 10. | `1-10/2 * * * *`: phút 01, 03, 05, 07, 09. |
+| `*` | Every valid value for the field. | `* * * * *`: every minute. |
+| `,` | List of values. | `0 9,17 * * *`: 09:00 and 17:00 daily. |
+| `-` | Contiguous range. | `0 9 * * 1-5`: 09:00 Monday–Friday. |
+| `/` | Step value within a range or set. | `*/15 * * * *`: minutes 00, 15, 30, 45 of every hour. |
+| `1-10/2` | Step of 2 from 1 to 10. | `1-10/2 * * * *`: minutes 01, 03, 05, 07, 09. |
 
-Trong YAML, **nên luôn đặt `spec.schedule` trong dấu nháy** vì ký tự `*` có ý nghĩa riêng trong cú pháp YAML. Không dùng biểu thức **sáu trường có giây** của các scheduler khác như Quartz hoặc một số thư viện lập lịch: CronJob Kubernetes yêu cầu cú pháp được API hỗ trợ.
+In YAML, **always quote `spec.schedule`** because `*` has special meaning in YAML syntax. Never use **six-field expressions with seconds** from other schedulers like Quartz or certain libraries: Kubernetes CronJob requires API-supported syntax.
 
-### 2.2 Bảng ví dụ lịch thường gặp
+### 2.2 Common Schedule Examples
 
-| `spec.schedule` | Lịch có nghĩa là | Lưu ý |
+| `spec.schedule` | Schedule Meaning | Notes |
 |---|---|---|
-| `"* * * * *"` | Mỗi phút. | Dễ tạo nhiều Job, không nên dùng cho tác vụ nặng. |
-| `"*/5 * * * *"` | Mỗi 5 phút. | Tại các phút 00, 05, 10, ... của mỗi giờ. |
-| `"0 * * * *"` | Đầu mỗi giờ. | 00 phút mọi giờ. |
-| `"30 2 * * *"` | 02:30 mỗi ngày. | Theo `spec.timeZone` nếu đã đặt. |
-| `"0 9 * * 1-5"` | 09:00 thứ Hai đến thứ Sáu. | Theo ngày/giờ địa phương của múi giờ lịch. |
-| `"0 0 1 * *"` | 00:00 ngày đầu tiên mỗi tháng. | Không phải 24 giờ/lần theo số giây. |
-| `"0 8 1,15 * *"` | 08:00 ngày 1 và 15 hằng tháng. | Có hai ngày trong tháng. |
-| `"0 3 * * 0"` | 03:00 Chủ nhật hằng tuần. | Ở cách đánh số dùng trong bảng, Chủ nhật là `0`. |
-| `"0 4 1 1 *"` | 04:00 ngày 1 tháng 1 mỗi năm. | Lịch năm theo giờ địa phương của múi giờ đã chọn. |
+| `"* * * * *"` | Every minute. | Creates many Jobs quickly; avoid for heavy workloads. |
+| `"*/5 * * * *"` | Every 5 minutes. | At minutes 00, 05, 10, ... of each hour. |
+| `"0 * * * *"` | Top of every hour. | Minute 00 of every hour. |
+| `"30 2 * * *"` | 02:30 every day. | In `spec.timeZone` if specified. |
+| `"0 9 * * 1-5"` | 09:00 Monday to Friday. | In local date/time of the schedule timezone. |
+| `"0 0 1 * *"` | 00:00 on the 1st of every month. | Not fixed 24-hour intervals in seconds. |
+| `"0 8 1,15 * *"` | 08:00 on the 1st and 15th of every month. | Two days per month. |
+| `"0 3 * * 0"` | 03:00 every Sunday. | Under this table's numbering, Sunday is `0`. |
+| `"0 4 1 1 *"` | 04:00 on January 1st each year. | Annual schedule in local time of selected timezone. |
 
-**Điểm dễ nhầm về hai trường ngày:** khi **ngày trong tháng** và **ngày trong tuần** đều bị giới hạn cụ thể, cú pháp cron kiểu truyền thống mà Kubernetes sử dụng thường áp dụng điều kiện **OR** giữa hai trường ngày, không phải AND.
+**Common trap with the two day fields:** when both **day of month** and **day of week** are explicitly constrained, traditional cron syntax used by Kubernetes typically applies an **OR** condition between them, not AND.
 
-Ví dụ `"0 9 1 * 1"` không có nghĩa “09:00 khi ngày 1 rơi vào thứ Hai”; nó có thể khớp **ngày 1 hằng tháng hoặc mọi thứ Hai**. Nếu nghiệp vụ cần đồng thời “thứ Hai và ngày 1”, hãy thiết kế logic kiểm tra ngày trong Job hoặc một cơ chế lập lịch phù hợp, thay vì giả định hai trường ngày là AND.
+For example, `"0 9 1 * 1"` does not mean "09:00 when the 1st falls on a Monday"; it matches **the 1st of every month OR every Monday**. If business logic strictly needs "Monday AND the 1st," check the date inside the Job or use an appropriate scheduler rather than assuming those two fields combine with AND.
 
-### 2.3 Những macro thuận tiện
+### 2.3 Convenient Macros
 
-Ngoài năm trường, Kubernetes cũng hỗ trợ một số macro cron quen thuộc:
+Beyond five fields, Kubernetes also supports familiar cron macros:
 
-| Macro | Ý nghĩa tương ứng |
+| Macro | Equivalent Meaning |
 |---|---|
-| `@hourly` | Mỗi giờ một lần, vào đầu giờ. |
-| `@daily` / `@midnight` | Mỗi ngày vào 00:00. |
-| `@weekly` | Mỗi tuần vào đầu tuần theo quy ước cron, thường 00:00 Chủ nhật. |
-| `@monthly` | 00:00 ngày 1 hằng tháng. |
-| `@yearly` / `@annually` | 00:00 ngày 1 tháng 1. |
+| `@hourly` | Once an hour, at the start of the hour. |
+| `@daily` / `@midnight` | Every day at 00:00. |
+| `@weekly` | Weekly at the start of the week per cron convention, typically 00:00 Sunday. |
+| `@monthly` | 00:00 on the 1st of every month. |
+| `@yearly` / `@annually` | 00:00 on January 1st. |
 
-Ví dụ `schedule: "@daily"`. Với hệ thống cần kiểm toán thời điểm, biểu thức năm trường thường dễ đọc và rà soát hơn. **Không mặc nhiên** áp dụng cú pháp `@every 30s` của thư viện khác cho Kubernetes CronJob nếu chưa xác nhận API phiên bản đang dùng hỗ trợ; lịch CronJob không phải cơ chế chạy mỗi vài giây.
+For instance, `schedule: "@daily"`. For auditable systems, five-field expressions are often clearer to read and review. **Do not assume** syntax like `@every 30s` from other libraries works in Kubernetes CronJob without verifying API support; CronJob is not designed for sub-minute intervals.
 
-## 3. Chọn múi giờ với `spec.timeZone`
+## 3. Setting the Time Zone with `spec.timeZone`
 
-### 3.1 Lịch phải có mốc múi giờ
+### 3.1 Schedules Must Have a Time Zone Anchor
 
-Lệnh “chạy lúc 09:00” **chưa đủ xác định** nếu không biết 09:00 ở đâu. Trong Kubernetes hiện đại, CronJob có `spec.timeZone` (stable từ Kubernetes v1.27) để khai báo múi giờ cho **việc tính lịch**:
+Saying "run at 09:00" **is underspecified** without stating 09:00 where. In modern Kubernetes, CronJob provides `spec.timeZone` (stable since Kubernetes v1.27) to declare the timezone for **schedule evaluation**:
 
 ```yaml
 spec:
@@ -134,9 +134,9 @@ spec:
   timeZone: "Asia/Ho_Chi_Minh"
 ```
 
-Ví dụ này tạo lịch **09:00 từ thứ Hai đến thứ Sáu theo múi giờ Việt Nam**, không phải 09:00 UTC. Khi môi trường dùng UTC+07:00 theo quy tắc hiện hành, mốc tương ứng là **02:00 UTC**. Việc đối chiếu thời gian nên dựa trên múi giờ/tzdata chính thức, không hard-code một offset cho mọi quốc gia hoặc mọi mùa.
+This schedules **09:00 Monday through Friday in Vietnam time**, not 09:00 UTC. Under UTC+07:00 rules, that corresponds to **02:00 UTC**. Time conversions should rely on official timezones/tzdata rather than hardcoding fixed offsets across countries or seasons.
 
-Để có lịch UTC rõ ràng:
+For an explicit UTC schedule:
 
 ```yaml
 spec:
@@ -144,64 +144,64 @@ spec:
   timeZone: "Etc/UTC"
 ```
 
-**Dùng tên múi giờ IANA**, như `Asia/Ho_Chi_Minh`, `Etc/UTC`, `Europe/Berlin`, `America/New_York`; không dùng nhãn múi giờ mơ hồ như `CST` vì có thể chỉ nhiều vùng, và không thêm `TZ=...` hay `CRON_TZ=...` trực tiếp vào chuỗi `schedule`. Kubernetes từ chối cách chèn biến múi giờ đó trong biểu thức lịch; dùng trường `spec.timeZone`.
+**Use IANA timezone names**, such as `Asia/Ho_Chi_Minh`, `Etc/UTC`, `Europe/Berlin`, `America/New_York`; avoid ambiguous abbreviations like `CST` that refer to multiple regions, and never prepend `TZ=...` or `CRON_TZ=...` directly inside `schedule`. Kubernetes rejects inline timezone variables in the schedule string; use `spec.timeZone`.
 
-### 3.2 Nếu không đặt `spec.timeZone` thì sao?
+### 3.2 What Happens If `spec.timeZone` Is Omitted?
 
-Khi bỏ `spec.timeZone`, controller diễn giải `schedule` theo **múi giờ cục bộ của tiến trình kube-controller-manager**. Điều này phụ thuộc cách control plane được cài đặt/quản lý và **không được phép mặc định suy ra là UTC hoặc múi giờ máy đang chạy `kubectl`**.
+When `spec.timeZone` is omitted, the controller interprets `schedule` using the **local timezone of the `kube-controller-manager` process**. That depends on how the control plane is installed/managed and **must never be assumed to be UTC or the timezone of the machine running `kubectl`**.
 
-Rủi ro thực tế:
+Practical risks:
 
-- Cluster self-managed ở múi giờ này nhưng cluster managed ở múi giờ khác có thể lên lịch lệch giờ.
-- Khi di chuyển workload giữa cluster hoặc thay cấu hình control plane, giờ chạy thực tế có thể khác.
-- Quy trình audit có thể khó phân biệt “09:00 giờ nào?” nếu YAML chỉ có `schedule`.
+- A self-managed cluster in one timezone and a managed cluster in another will trigger on different hours.
+- Moving workloads between clusters or changing control-plane settings can shift execution times.
+- Audits cannot easily tell "09:00 in which timezone?" from YAML with only `schedule`.
 
-Với manifest triển khai mới, nên **đặt `spec.timeZone` tường minh** nếu phiên bản cluster hỗ trợ. Nếu môi trường quá cũ không hỗ trợ trường này, phải xác nhận múi giờ controller và lựa chọn nâng cấp/quy trình thay thế an toàn; **không** trông chờ API âm thầm hiểu `timeZone` chưa được hỗ trợ.
+For new manifests, **set `spec.timeZone` explicitly** when supported by the cluster version. On older clusters lacking support, verify the controller's timezone and plan upgrades or safe alternatives; **never** expect the API to silently understand an unsupported `timeZone`.
 
-### 3.3 Múi giờ lập lịch không tự đổi đồng hồ container
+### 3.3 Scheduling Time Zone Does Not Change the Container Clock
 
-Đây là hai vấn đề **khác nhau**:
+These are **two separate concerns**:
 
-- **CronJob controller:** đọc `spec.schedule` + `spec.timeZone` để xác định khi nào tạo Job.
-- **Tiến trình trong container:** đọc clock và cấu hình timezone của image/runtime hoặc biến `TZ` mà **ứng dụng hỗ trợ** để hiển thị/diễn giải giờ.
+- **CronJob controller:** reads `spec.schedule` + `spec.timeZone` to decide when to create Jobs.
+- **Process inside the container:** reads the image/runtime clock and timezone settings or `TZ` variable if **supported by the application** to display/interpret times.
 
-Vì vậy một CronJob được lên lịch lúc **09:00 theo Asia/Ho_Chi_Minh** vẫn có thể in ra `02:00 UTC` qua `date -u` trong log. Đây **không phải** lỗi lịch: `date -u` cố ý in UTC. Tương tự, khai báo `TZ=Asia/Ho_Chi_Minh` trong container **không thay đổi lịch** của CronJob; cần `spec.timeZone`.
+Hence, a CronJob scheduled at **09:00 Asia/Ho_Chi_Minh** can still print `02:00 UTC` via `date -u` in logs. That is **not** a scheduling bug: `date -u` intentionally prints UTC. Similarly, setting `TZ=Asia/Ho_Chi_Minh` inside the container **does not change the CronJob's schedule**; that requires `spec.timeZone`.
 
-Khi ghi log/audit, nên dùng timestamp có timezone/offset hoặc UTC (ví dụ RFC3339), đồng thời có thông tin **scheduled time** và **actual start time** để đánh giá độ trễ. Một số phiên bản Kubernetes mới có annotation trên Job `batch.kubernetes.io/cronjob-scheduled-timestamp` ghi thời điểm lịch được tính (từ v1.32); kiểm tra hỗ trợ theo phiên bản cluster, không giả định mọi Job đều có annotation này.
+When writing logs/audits, use timestamps with timezone/offset or UTC (e.g., RFC3339), alongside **scheduled time** and **actual start time** to measure lag. Newer Kubernetes versions add the `batch.kubernetes.io/cronjob-scheduled-timestamp` annotation on Jobs recording the calculated schedule time (since v1.32); check cluster version support rather than assuming every Job has it.
 
-### 3.4 DST và sự khác biệt giữa “mỗi ngày” với “mỗi 24 giờ”
+### 3.4 DST and the Difference Between "Every Day" and "Every 24 Hours"
 
-Một số múi giờ IANA áp dụng **Daylight Saving Time (DST)**, khi đồng hồ nhảy tiến hoặc lùi:
+Some IANA timezones observe **Daylight Saving Time (DST)**, where clocks jump forward or backward:
 
-- Khi chuyển sang giờ mùa hè, một khoảng giờ địa phương có thể **không tồn tại**; lịch `02:30` trong ngày đó có thể không kích hoạt đúng như ngày thường.
-- Khi chuyển ngược, một khoảng giờ địa phương có thể xảy ra **hai lần**; logic lịch, phiên bản controller và cơ chế xử lý missed schedule/concurrency có thể ảnh hưởng số lượt được tạo.
-- Với các tác vụ nghiệp vụ theo ngày địa phương, “mỗi ngày 02:30” **không đồng nghĩa** “mỗi 24 giờ tuyệt đối”.
+- When springing forward, a local hour may **not exist**; a `02:30` schedule on that day may not trigger as on normal days.
+- When falling back, a local hour occurs **twice**; scheduling logic, controller version, and missed-schedule/concurrency handling can affect how many runs spawn.
+- For business jobs tied to local calendar days, "every day at 02:30" **does not mean** "strictly every 24 hours."
 
-Ví dụ `timeZone: "Europe/Berlin"` và `schedule: "30 2 * * *"` phải được kiểm thử ở những ngày chuyển DST. Không khẳng định lịch luôn chạy đúng một lần theo local time vào ngày có bước nhảy đồng hồ. Khi tác vụ đòi hỏi chu kỳ đều theo thời gian tuyệt đối, cân nhắc lập lịch UTC hoặc cơ chế hàng đợi/timer chuyên dụng; khi tác vụ gắn với lịch kinh doanh địa phương, lưu **business date** và xử lý ngoại lệ DST.
+For example, `timeZone: "Europe/Berlin"` with `schedule: "30 2 * * *"` must be tested across DST transitions. Never claim a schedule runs strictly once per local day across clock jumps. When tasks require uniform absolute intervals, prefer UTC scheduling or dedicated timers/queues; when tied to local business calendars, persist **business date** and handle DST edge cases explicitly.
 
-## 4. Ba ràng buộc quan trọng bên cạnh `schedule`
+## 4. Three Critical Constraints Alongside `schedule`
 
-### 4.1 `concurrencyPolicy`: cho phép hay cản Job chồng nhau
+### 4.1 `concurrencyPolicy`: Allowing or Preventing Overlapping Jobs
 
-| Giá trị | Hành vi | Phù hợp khi |
+| Value | Behavior | Suitable When |
 |---|---|---|
-| `Allow` (mặc định) | Cho phép nhiều Job của **cùng CronJob** hoạt động đồng thời nếu các lượt lịch trùng/chồng. | Công việc độc lập, idempotent và có đủ tài nguyên. |
-| `Forbid` | Không bắt đầu lượt Job mới khi CronJob còn Job trước đang hoạt động; lượt bị bỏ có thể được tính là **missed schedule**. | Cần tránh tác vụ cùng CronJob ghi chồng vào một vùng dữ liệu. |
-| `Replace` | Thay thế Job đang hoạt động bằng Job cho lượt mới theo cơ chế controller. | Chỉ dùng khi an toàn dừng/cắt ngang công việc cũ. |
+| `Allow` (default) | Allows multiple Jobs of the **same CronJob** to run concurrently if schedules overlap. | Work is independent, idempotent, and resources suffice. |
+| `Forbid` | Does not start a new Job run while a prior Job of the CronJob is still active; skipped tick may count as a **missed schedule**. | Avoiding concurrent runs of the same CronJob colliding on a shared data region. |
+| `Replace` | Replaces the currently active Job with a new Job for the incoming tick per controller logic. | Only when aborting/interrupting prior work is safe. |
 
-**Giới hạn:** `concurrencyPolicy` chỉ điều chỉnh các Job do **cùng CronJob đó** quản lý; nó không tự khóa Job thuộc CronJob khác, chương trình chạy ngoài cluster hoặc thao tác tay. `Forbid` không thay thế distributed lock hay idempotency của ứng dụng.
+**Limitation:** `concurrencyPolicy` governs only Jobs managed by **that specific CronJob**; it does not lock out Jobs from other CronJobs, external processes, or manual runs. `Forbid` does not replace distributed locks or application idempotency.
 
-Ví dụ lịch mỗi 5 phút, mỗi lượt mất 8 phút:
+Example: 5-minute schedule, each run takes 8 minutes:
 
-- Với `Allow`, nhiều Job có thể chạy cùng lúc.
-- Với `Forbid`, lượt mới đến trong khi lượt cũ vẫn chạy sẽ không được khởi chạy như Job song song.
-- Với `Replace`, lượt cũ có thể bị controller chấm dứt để nhường chỗ cho lượt mới; nếu tác vụ có ghi dữ liệu không nguyên tử, điều này có thể nguy hiểm.
+- With `Allow`, multiple Jobs can run concurrently.
+- With `Forbid`, the new tick arriving while the prior run is active will not launch as a parallel Job.
+- With `Replace`, the old run may be terminated by the controller to make way for the new run; if the task performs non-atomic writes, this can be hazardous.
 
-**Không dùng Replace** cho backup, transaction, thanh toán hoặc migration nếu chưa có cơ chế dừng/khôi phục nhất quán và kiểm thử dữ liệu. Ngay cả `Forbid` cũng không bảo đảm rằng một Job bị kẹt sẽ tự hết: cần giới hạn thời gian thực thi và giám sát.
+**Never use `Replace`** for backups, transactions, payments, or migrations without consistent cancellation/recovery and data testing. Even `Forbid` cannot guarantee a hung Job will finish: runtime limits and monitoring remain essential.
 
-### 4.2 `startingDeadlineSeconds`: còn chấp nhận một lượt trễ đến đâu?
+### 4.2 `startingDeadlineSeconds`: How Late Can a Tick Still Start?
 
-Trường `spec.startingDeadlineSeconds` đặt **khoảng thời gian tính bằng giây** mà một lượt đã tới lịch vẫn có thể được bắt đầu muộn. Ví dụ:
+`spec.startingDeadlineSeconds` sets **the window in seconds** during which a due scheduled run can still be started late. Example:
 
 ```yaml
 spec:
@@ -209,61 +209,61 @@ spec:
   startingDeadlineSeconds: 300
 ```
 
-Nếu controller bỏ lỡ lịch vì mất kết nối/điều phối hoặc tác vụ trước chưa kết thúc, giới hạn này giúp xác định những lượt trễ **còn hợp lệ** so với deadline. Đừng hiểu đây là timeout chạy Job: nó nói về **thời điểm được phép bắt đầu**, không phải thời gian Job hoàn thành.
+If the controller missed a tick due to connectivity/reconciliation issues or a prior job running long, this limit determines which delayed ticks remain **eligible** before expiring. Do not mistake this for a Job runtime timeout: it governs **start eligibility**, not completion time.
 
-Lưu ý vận hành:
+Operational notes:
 
-- CronJob controller kiểm tra lịch theo chu kỳ (thường khoảng **10 giây**). Đặt `startingDeadlineSeconds` **nhỏ hơn khoảng 10 giây** có thể làm lượt lịch không được tạo vì controller không kịp nhìn thấy trong cửa sổ rất ngắn.
-- Nếu có quá nhiều lượt bị bỏ lỡ (ngưỡng kiểm tra hơn **100 missed schedules**), controller có thể không tạo Job và ghi cảnh báo trong log. Có `startingDeadlineSeconds` phù hợp giúp giới hạn cửa sổ đếm; không nên đặt giá trị tùy tiện chỉ để né lỗi mà bỏ qua nguyên nhân.
-- Khi `concurrencyPolicy: Forbid`, lịch đến trong lúc Job cũ đang active có thể được tính là bị lỡ; nên đọc cùng `startingDeadlineSeconds` và thời gian chạy thực tế.
-- Một lượt bị lỡ không phải lúc nào sẽ được “trả bù” y hệt sau sự cố. Hệ thống nghiệp vụ phải kiểm toán **mốc dữ liệu/lượt xử lý** chứ không chỉ đếm Job object.
+- The CronJob controller checks schedules periodically (typically roughly every **10 seconds**). Setting `startingDeadlineSeconds` **below ~10 seconds** can prevent ticks from spawning Jobs because the controller may miss the narrow window.
+- If too many ticks are missed (threshold over **100 missed schedules**), the controller may stop creating Jobs and log warnings. A sensible `startingDeadlineSeconds` bounds the counting window; avoid picking arbitrary values just to hide errors while ignoring root causes.
+- Under `concurrencyPolicy: Forbid`, ticks arriving while an earlier Job is active may be counted as missed; interpret together with `startingDeadlineSeconds` and actual runtimes.
+- Missed runs are not guaranteed to be "replayed" identically after an incident. Business systems should audit **data periods/batches**, not merely count Job objects.
 
-### 4.3 `suspend`: tạm dừng tạo Job mới
+### 4.3 `suspend`: Pausing New Job Creation
 
-`spec.suspend: true` khiến CronJob **ngừng lên lịch tạo những Job tiếp theo**, nhưng **không tự dừng các Job đã bắt đầu**. Lượt lịch bị tạm dừng có thể được coi là missed schedule.
+`spec.suspend: true` causes the CronJob to **stop scheduling future Jobs**, without **stopping already-started Jobs**. Ticks skipped while suspended may count as missed schedules.
 
 ```yaml
 spec:
   suspend: true
 ```
 
-Khi chuyển từ `true` về `false`, nếu có các lịch đã bị lỡ và không đặt giới hạn deadline phù hợp, controller có thể **tạo ngay những Job cho lượt bỏ lỡ**. Đây là rủi ro lớn khi tạm dừng tác vụ tốn tài nguyên, gửi email hoặc thực hiện hành động ngoài hệ thống.
+When switching back from `true` to `false`, if schedules were missed and no tight deadline bounds them, the controller may **immediately create Jobs for missed ticks**. This poses major risk when pausing resource-heavy, email-sending, or external-mutating tasks.
 
-Ví dụ thao tác ghi **chỉ dùng trên môi trường được phép**:
+Write-command example **only for authorized environments**:
 
 ```bash
 kubectl patch cronjob daily-report -n cron-lab --type=merge -p '{"spec":{"suspend":true}}'
 kubectl get cronjob daily-report -n cron-lab -o yaml
 
-# Khi đã đánh giá missed schedules và được phép tiếp tục:
+# Once missed schedules are evaluated and resuming is approved:
 kubectl patch cronjob daily-report -n cron-lab --type=merge -p '{"spec":{"suspend":false}}'
 ```
 
-Trong hệ thống dùng GitOps, phải cập nhật manifest trong nguồn khai báo chính thức; sửa trực tiếp cluster có thể bị công cụ đối soát ghi đè. Trước khi unsuspend, xác định chính sách concurrency/deadline và liệu tác vụ có an toàn nếu bắt kịp lượt cũ.
+In GitOps setups, update the manifest in the declarative source of truth; patching the cluster directly may be reverted by reconciliation tools. Before unsuspending, verify concurrency/deadline policies and whether catching up old runs is safe.
 
-## 5. Phân biệt giới hạn lập lịch với giới hạn thực thi Job
+## 5. Distinguishing Scheduling Limits from Job Execution Limits
 
-| Trường | Nằm ở đâu? | Chức năng |
+| Field | Where? | Purpose |
 |---|---|---|
-| `schedule` | `CronJob.spec` | Khi nào đến lượt tạo Job. |
-| `timeZone` | `CronJob.spec` | Múi giờ để diễn giải lịch. |
-| `startingDeadlineSeconds` | `CronJob.spec` | Một lượt đã tới lịch còn được bắt đầu trễ tối đa bao lâu. |
-| `concurrencyPolicy` | `CronJob.spec` | Xử lý trùng thời gian giữa các Job của cùng CronJob. |
-| `suspend` | `CronJob.spec` | Tạm dừng lên lịch các lượt mới. |
-| `backoffLimit` | `CronJob.spec.jobTemplate.spec` | Giới hạn retry do Job controller quản lý khi công việc thất bại. |
-| `activeDeadlineSeconds` | `CronJob.spec.jobTemplate.spec` | Giới hạn thời gian Job hoạt động (tính từ khi Job bắt đầu active), sau đó có thể đánh dấu fail và dừng Pod. |
-| `parallelism` / `completions` | `CronJob.spec.jobTemplate.spec` | Số Pod chạy song song và số lần hoàn thành của **một Job**, tùy chế độ Job. |
-| `restartPolicy` | `CronJob.spec.jobTemplate.spec.template.spec` | Cơ chế restart container ở Pod của Job: `OnFailure` hoặc `Never`. |
-| `successfulJobsHistoryLimit` / `failedJobsHistoryLimit` | `CronJob.spec` | Bao nhiêu Job hoàn thành/thất bại được giữ lại để quan sát. |
-| `ttlSecondsAfterFinished` | `CronJob.spec.jobTemplate.spec` | Tự dọn Job đã hoàn thành theo TTL nếu cơ chế hỗ trợ. |
+| `schedule` | `CronJob.spec` | When it is time to create a Job. |
+| `timeZone` | `CronJob.spec` | Timezone for interpreting the schedule. |
+| `startingDeadlineSeconds` | `CronJob.spec` | Maximum allowed lateness to start a scheduled run. |
+| `concurrencyPolicy` | `CronJob.spec` | Handling overlap between Jobs of the same CronJob. |
+| `suspend` | `CronJob.spec` | Pausing scheduling of new runs. |
+| `backoffLimit` | `CronJob.spec.jobTemplate.spec` | Retry cap managed by the Job controller on failures. |
+| `activeDeadlineSeconds` | `CronJob.spec.jobTemplate.spec` | Max active duration of a Job (from when it becomes active), after which it can be failed and Pods stopped. |
+| `parallelism` / `completions` | `CronJob.spec.jobTemplate.spec` | Concurrent Pods and completion target of **one Job**, per Job mode. |
+| `restartPolicy` | `CronJob.spec.jobTemplate.spec.template.spec` | Pod container restart policy for the Job: `OnFailure` or `Never`. |
+| `successfulJobsHistoryLimit` / `failedJobsHistoryLimit` | `CronJob.spec` | How many completed/failed Jobs to retain for inspection. |
+| `ttlSecondsAfterFinished` | `CronJob.spec.jobTemplate.spec` | Auto-cleans finished Jobs by TTL if supported. |
 
-**Bẫy:** `startingDeadlineSeconds: 300` không giới hạn mỗi lượt được chạy trong 300 giây. Muốn giới hạn **thời gian thực thi Job**, dùng `jobTemplate.spec.activeDeadlineSeconds` và thiết kế timeout nội bộ của ứng dụng.
+**Trap:** `startingDeadlineSeconds: 300` does not limit each run to 300 seconds of execution. To cap **Job execution duration**, use `jobTemplate.spec.activeDeadlineSeconds` plus internal application timeouts.
 
-`backoffLimit` cũng không có nghĩa CronJob tự lập lịch một lượt bổ sung vào phút khác. Nó điều khiển retry **trong Job đang xử lý một lượt**, còn chuỗi lịch CronJob tiếp tục được đánh giá riêng.
+Likewise, `backoffLimit` does not cause CronJob to reschedule a missed tick for a later minute. It governs retries **inside the Job handling one run**, while CronJob's schedule continues evaluating independently.
 
-## 6. Manifest CronJob đầy đủ với múi giờ Việt Nam
+## 6. Complete CronJob Manifest with Vietnam Time Zone
 
-Bài lab minh họa một tác vụ in timestamp rồi kết thúc; **không thực hiện backup hoặc thay đổi dữ liệu thật**. Lưu nội dung sau vào `daily-report.yaml` trong namespace lab `cron-lab`.
+This lab illustrates a task that prints a timestamp and exits; **it performs no backups or real data mutations**. Save the following to `daily-report.yaml` in lab namespace `cron-lab`.
 
 ```yaml
 apiVersion: batch/v1
@@ -321,21 +321,21 @@ spec:
                   type: RuntimeDefault
 ```
 
-### 6.1 Đọc ví dụ theo đúng từng tầng
+### 6.1 Reading the Example Layer by Layer
 
-1. **CronJob controller:** tại 09:00 các ngày thứ Hai–thứ Sáu theo `Asia/Ho_Chi_Minh`, đánh giá có nên tạo Job; sai lệch vài giây/độ trễ có thể xảy ra.
-2. **Concurrency:** `Forbid` tránh tạo Job mới chồng lên Job active do cùng CronJob, nhưng cần giám sát missed schedules.
-3. **Deadline bắt đầu:** 600 giây sau mốc lịch là cửa sổ cho phép controller tạo lượt trễ, không phải thời gian chạy Job.
-4. **Job:** `backoffLimit: 2` điều khiển số lần retry thất bại; `activeDeadlineSeconds: 300` giới hạn thời gian Job active.
-5. **Pod:** `restartPolicy: Never` nghĩa là container lỗi không được restart ngay trong cùng Pod theo chính sách này; Job controller có thể tạo Pod thử lại theo Job rules.
-6. **Lệnh trong container:** `date -u` in **UTC**, kể cả CronJob được kích hoạt theo giờ Việt Nam. Đây là lựa chọn có chủ đích để thấy khác biệt múi giờ scheduler và runtime.
-7. **Tài nguyên/bảo mật:** requests/limits và securityContext chỉ là cấu hình mẫu. Việc chạy thành công vẫn phụ thuộc image registry, architecture, quota và Pod Security policy của cluster.
+1. **CronJob controller:** at 09:00 Monday–Friday in `Asia/Ho_Chi_Minh`, evaluates whether to create a Job; delays of a few seconds can happen.
+2. **Concurrency:** `Forbid` avoids spawning a new Job overlapping an active Job from this CronJob, though missed schedules still need monitoring.
+3. **Start deadline:** 600 seconds past scheduled time is the window allowing late Job creation, not Job runtime.
+4. **Job:** `backoffLimit: 2` governs failure retries; `activeDeadlineSeconds: 300` caps active Job duration.
+5. **Pod:** `restartPolicy: Never` means failing containers do not restart in place inside the same Pod; the Job controller can spawn retry Pods per Job rules.
+6. **Container command:** `date -u` prints **UTC**, even though the CronJob triggered in Vietnam time. This is deliberate to highlight the difference between scheduler and runtime timezones.
+7. **Resources/security:** requests/limits and `securityContext` are sample configs. Successful runs still depend on image registry, architecture, quotas, and cluster Pod Security policies.
 
-**Không thay ví dụ trên bằng lệnh backup database thật** trước khi thiết kế idempotency, quyền tối thiểu, Secret và quy trình khôi phục. Tác vụ vận hành production nên có tên Job/lượt, thông tin business date và chỉ số thành công độc lập với trạng thái Job.
+**Do not swap the command above for a real database backup** without first designing idempotency, least privilege, Secrets, and recovery procedures. Production operations should track Job/run names, business dates, and success metrics independent of Job status.
 
-### 6.2 Những gì có thể thay đổi mà không chỉnh schedule
+### 6.2 What Changes Without Touching `schedule`
 
-Nếu muốn chạy 02:30 giờ Việt Nam mỗi ngày, đổi:
+To run at 02:30 Vietnam time daily, change:
 
 ```yaml
 spec:
@@ -343,7 +343,7 @@ spec:
   timeZone: "Asia/Ho_Chi_Minh"
 ```
 
-Nếu muốn chạy vào 02:30 UTC:
+To run at 02:30 UTC:
 
 ```yaml
 spec:
@@ -351,13 +351,13 @@ spec:
   timeZone: "Etc/UTC"
 ```
 
-Hai biểu thức **giống hệt về năm trường** nhưng chỉ các mốc thời gian khác nhau do `timeZone`. Đừng chỉnh ngược offset bằng tay rồi để trống `timeZone`; điều đó dễ sai khi chuyển cluster hoặc ở múi giờ có DST.
+Both expressions have **identical five fields**, differing only by `timeZone`. Never manually shift hours to compensate while leaving `timeZone` unset; that easily breaks when switching clusters or crossing DST.
 
-## 7. Kiểm tra và thực hành trên cluster lab
+## 7. Verification and Practice on a Lab Cluster
 
-Các lệnh dưới đây phân biệt **đọc**, **kiểm tra trước khi ghi** và **thay đổi cluster**. Chỉ chạy phần ghi trên cluster lab được phép.
+Commands below separate **read-only**, **pre-write validation**, and **cluster mutation**. Run mutating commands only on an authorized lab cluster.
 
-### 7.1 Kiểm tra context và API được phục vụ
+### 7.1 Check Context and Available APIs
 
 ```bash
 kubectl config current-context
@@ -369,54 +369,54 @@ kubectl explain cronjob.spec.timeZone
 kubectl explain cronjob.spec.concurrencyPolicy
 ```
 
-Nếu cluster báo không biết `timeZone`, hãy đối chiếu phiên bản Kubernetes đang chạy, tài liệu của provider và API schema. Không xóa vội trường timeZone rồi giả định hệ thống sẽ dùng giờ địa phương đúng.
+If the cluster does not recognize `timeZone`, check your Kubernetes version, provider docs, and API schema. Never blindly delete `timeZone` and assume the system uses the right local timezone.
 
-Nếu namespace chưa tồn tại, **chỉ trong lab được phép**:
+If the namespace does not exist yet, **only in an authorized lab**:
 
 ```bash
 kubectl create namespace cron-lab
 ```
 
-### 7.2 Kiểm tra YAML rồi tạo CronJob
+### 7.2 Validate YAML and Create the CronJob
 
 ```bash
 kubectl apply --dry-run=client -f daily-report.yaml -o yaml
 kubectl apply --dry-run=server -f daily-report.yaml
 kubectl diff -f daily-report.yaml
 
-# Ghi lên cluster lab, sau khi xác nhận đúng context và namespace:
+# Write to lab cluster after confirming context and namespace:
 kubectl apply -f daily-report.yaml
 
-# Các lệnh quan sát:
+# Observation commands:
 kubectl get cronjobs -n cron-lab
 kubectl describe cronjob daily-report -n cron-lab
 kubectl get cronjob daily-report -n cron-lab -o yaml
 ```
 
-Server-side dry-run có thể lỗi vì namespace, RBAC hoặc admission webhook; thành công **không chứng minh** Job sẽ được tạo đúng thời điểm hoặc Pod sẽ chạy khỏe. `kubectl diff` có thể trả exit code `1` khi có khác biệt dự kiến.
+Server-side dry-run can fail due to missing namespace, RBAC, or admission webhooks; succeeding **does not prove** Jobs will spawn on time or Pods will run healthy. `kubectl diff` may exit `1` when expected diffs exist.
 
-Ở lệnh `kubectl get cronjobs`, các cột như `SCHEDULE`, `TIMEZONE`, `SUSPEND`, `ACTIVE`, `LAST SCHEDULE` là **thông tin tóm tắt**. Xem YAML để phân biệt rõ `spec.schedule`, `spec.timeZone`, `status.lastScheduleTime` và `status.lastSuccessfulTime` khi các trường tồn tại.
+In `kubectl get cronjobs`, columns like `SCHEDULE`, `TIMEZONE`, `SUSPEND`, `ACTIVE`, and `LAST SCHEDULE` are **summary views**. Inspect full YAML to clearly distinguish `spec.schedule`, `spec.timeZone`, `status.lastScheduleTime`, and `status.lastSuccessfulTime` when populated.
 
-### 7.3 Không cần đợi đến lịch: tạo Job thủ công từ template
+### 7.3 Don't Wait for the Clock: Create a Manual Job from the Template
 
-CronJob ví dụ chỉ chạy 09:00 ngày làm việc, nên để kiểm tra **Job template** ngay trong lab có thể tạo một Job thủ công:
+Since the sample CronJob only runs at 09:00 on weekdays, you can immediately test the **Job template** in the lab by creating a manual Job:
 
 ```bash
-# Lệnh ghi: tạo Job mới dựa trên template CronJob, chỉ dùng lab.
+# Write command: creates a new Job from CronJob template, lab only.
 kubectl create job manual-report-001 --from=cronjob/daily-report -n cron-lab
 
-# Quan sát:
+# Observe:
 kubectl get jobs -n cron-lab --sort-by=.metadata.creationTimestamp
 kubectl get pods -n cron-lab -o wide
 kubectl describe job manual-report-001 -n cron-lab
 kubectl logs -n cron-lab job/manual-report-001
 ```
 
-Lệnh `kubectl create job --from=cronjob/...` kiểm tra nội dung **jobTemplate**, không chứng minh CronJob controller tính múi giờ/schedule đúng. Job tạo thủ công có thể chạy cùng thời điểm với lượt định kỳ, nên **không mặc nhiên tin concurrencyPolicy sẽ bảo vệ tác vụ thủ công**. Với nghiệp vụ quan trọng, dùng khóa/idempotency ở lớp ứng dụng.
+`kubectl create job --from=cronjob/...` tests **jobTemplate** contents; it does not prove the CronJob controller evaluates timezone/schedule correctly. A manual Job can run concurrently with a scheduled tick, so **never assume `concurrencyPolicy` protects manual runs**. For critical tasks, enforce locking/idempotency at the application layer.
 
-Tác vụ này rất ngắn, Job/Pod có thể kết thúc trước khi bạn xem; dùng `kubectl get jobs`, `kubectl describe` và log khi Pod/Job còn được lưu. Nếu policy xóa Job nhanh, bạn cần log tập trung/metrics thay vì trông chờ Pod còn mãi.
+This task is very brief, so the Job/Pod may finish before you inspect it; use `kubectl get jobs`, `kubectl describe`, and logs while retained. If cleanup policies delete Jobs quickly, rely on centralized logs/metrics rather than expecting Pods to stay forever.
 
-### 7.4 Theo dõi các Job tự động được tạo
+### 7.4 Tracking Automatically Spawned Jobs
 
 ```bash
 kubectl get cronjob daily-report -n cron-lab -o jsonpath='{.status.lastScheduleTime}'
@@ -426,155 +426,155 @@ kubectl get pods -n cron-lab -o wide
 kubectl get events -n cron-lab --sort-by=.metadata.creationTimestamp
 ```
 
-Xác định Job được controller tạo ra và đọc `metadata.ownerReferences` của Job; CronJob thông thường sở hữu Job lịch đó, còn Job sở hữu Pod. Tên Job thường mang hậu tố thời điểm, nhưng **ownerReferences** là tín hiệu đáng tin hơn tên hoặc nhãn.
+Identify controller-spawned Jobs and inspect `metadata.ownerReferences`; the CronJob normally owns scheduled Jobs, and each Job owns its Pods. Job names typically carry a timestamp suffix, yet **`ownerReferences` is more trustworthy than names or labels**.
 
-Ở phiên bản hỗ trợ annotation mốc lịch:
+On versions supporting the scheduled-timestamp annotation:
 
 ```bash
-# Thay <ten-job> bằng Job tự động thực tế.
-kubectl get job <ten-job> -n cron-lab -o jsonpath='{.metadata.annotations.batch\.kubernetes\.io/cronjob-scheduled-timestamp}'
+# Replace <job-name> with an actual auto-created Job.
+kubectl get job <job-name> -n cron-lab -o jsonpath='{.metadata.annotations.batch\.kubernetes\.io/cronjob-scheduled-timestamp}'
 ```
 
-Nếu annotation không có, không đồng nghĩa controller bị lỗi: tính năng này phụ thuộc phiên bản và cách Job được tạo. Không nhầm `metadata.creationTimestamp` (lúc đối tượng thực sự được tạo) với **mốc lịch dự kiến**.
+If the annotation is absent, that does not mean the controller failed: support depends on version and how the Job was created. Do not confuse `metadata.creationTimestamp` (when the object was actually created) with the **nominal scheduled time**.
 
-### 7.5 Dọn lab cẩn thận
+### 7.5 Careful Lab Cleanup
 
-Chỉ khi đã kiểm tra quyền sở hữu, không dùng namespace chia sẻ để xóa toàn bộ:
+Only after verifying ownership—never wipe a shared namespace wholesale:
 
 ```bash
-# Dừng các lượt mới trước khi dọn (lệnh ghi):
+# Pause new scheduled runs before cleanup (write command):
 kubectl patch cronjob daily-report -n cron-lab --type=merge -p '{"spec":{"suspend":true}}'
 
-# Xóa đúng CronJob demo nếu không còn cần (lệnh ghi):
+# Delete the demo CronJob once no longer needed (write command):
 kubectl delete cronjob daily-report -n cron-lab
 
-# Xóa Job thủ công do bạn tạo riêng nếu còn tồn tại (lệnh ghi):
+# Delete your separate manual Job if it still exists (write command):
 kubectl delete job manual-report-001 -n cron-lab --ignore-not-found
 ```
 
-Khi xóa CronJob, các Job phụ thuộc có thể bị xóa qua garbage collection tùy propagation policy; Job thủ công cần kiểm tra ownership riêng. Việc **xóa Job/Pod không hoàn tác dữ liệu hoặc các side effect đã phát sinh**. Không mặc định xóa namespace `cron-lab` vì nó có thể chứa tài nguyên người khác.
+Deleting a CronJob can cascade to dependent Jobs via garbage collection depending on propagation policy; check manual Jobs' ownership separately. **Deleting Jobs/Pods does not undo data or side effects already produced.** Do not automatically delete the `cron-lab` namespace if it might hold other people's resources.
 
-## 8. Chẩn đoán lệch lịch, bỏ lượt hoặc chạy chồng
+## 8. Diagnosing Schedule Skew, Missed Ticks, or Overlaps
 
-| Triệu chứng | Khả năng thường gặp | Kiểm tra/hành động |
+| Symptom | Common Possibilities | Checks / Actions |
 |---|---|---|
-| Không thấy Job lúc 09:00 trên máy cá nhân | CronJob dùng múi giờ khác, `timeZone` chưa đặt hoặc nhìn sai cluster. | Xem `spec.timeZone`, timezone controller khi thiếu trường, so timestamp UTC/local có offset. |
-| CronJob chưa từng tạo Job | Schedule sai, `suspend: true`, namespace/RBAC, API/controller gặp vấn đề, chưa đến lịch. | `kubectl describe cronjob`, schedule, `timeZone`, events/controller logs theo quyền. |
-| Schedule hợp lệ nhưng Job tạo trễ | Controller chạy bất đồng bộ, API tải cao, Job controller/scheduler/image pull có độ trễ. | Phân biệt **creation time**, **scheduled time** và **Pod start time**. |
-| CronJob bị missed schedules hoặc báo quá nhiều lượt lỡ | Control plane từng ngừng, lịch quá dày, `Forbid` với Job dài, thiếu deadline. | Xem `startingDeadlineSeconds`, `concurrencyPolicy`, Job active, controller events/logs. |
-| `Forbid` nhưng có tác vụ bên ngoài chạy cùng lúc | ConcurrencyPolicy chỉ áp dụng Job của **cùng CronJob**, không khóa DB/toàn cluster. | Thiết kế distributed lock/idempotency hoặc điều phối chung. |
-| Có Job mới dù Job cũ vẫn đang chạy | `Allow` hoặc Job thủ công/Job từ CronJob khác. | Xem `concurrencyPolicy` và ownerReferences. |
-| Job cũ bị dừng khi đến lịch mới | `Replace` có thể thay lượt đang hoạt động. | Đánh giá an toàn dừng và chuyển sang `Forbid` nếu cần tránh cắt ngang. |
-| Unsuspend tạo nhiều Job | Lượt đã bỏ lỡ có thể được controller xử lý khi hoạt động trở lại. | Xem `startingDeadlineSeconds`, lịch, concurrency và ảnh hưởng tải/side effect. |
-| Job tạo đúng lịch nhưng Pod `Pending` | Scheduler thiếu capacity, quota, PVC, taint, node affinity. | `kubectl describe pod`, events, requests/limits, Node conditions. |
-| Job `Failed` và được retry | Lệnh trả exit code khác 0, `backoffLimit`/`activeDeadlineSeconds` hoặc cấu hình app. | `kubectl describe job`, Pod logs, exit code và Job conditions. |
-| Job chạy xong nhưng tác vụ nghiệp vụ mất dữ liệu | Không có transaction/idempotency/checkpoint, side effect ngoài thất bại. | Kiểm tra log/metrics nghiệp vụ và hệ thống lưu dữ liệu; Job `Complete` không phải kiểm chứng backup thành công. |
-| Lịch 02:30 bị bất thường ở ngày đổi DST | Giờ địa phương không tồn tại hoặc lặp lại. | Kiểm tra tz IANA, DST transition, thời điểm thực, idempotency và cơ chế missed schedule. |
-| Container in UTC dù CronJob timeZone Việt Nam | `date -u` hoặc runtime/container dùng UTC. | Đọc mốc lịch và offset riêng; `spec.timeZone` không chỉnh TZ của tiến trình. |
-| CronJob ngừng tạo Job sau thay đổi timezone database | Tên timezone không còn hợp lệ/không tải được với môi trường controller. | Xem events/log lỗi múi giờ, xác minh tên IANA và phiên bản tzdata. |
+| No Job seen at 09:00 local workstation time | CronJob uses a different timezone, `timeZone` unset, or looking at wrong cluster. | Check `spec.timeZone`, controller timezone if unset, compare UTC vs. local offset timestamps. |
+| CronJob has never created a Job | Bad schedule, `suspend: true`, namespace/RBAC, API/controller issue, schedule not yet due. | `kubectl describe cronjob`, `schedule`, `timeZone`, events/controller logs per permissions. |
+| Valid schedule yet Job created late | Asynchronous controller loop, API load, Job controller/scheduler/image pull delay. | Separate **creation time**, **scheduled time**, and **Pod start time**. |
+| CronJob has missed schedules or complains of too many misses | Control-plane downtime, too frequent schedule, `Forbid` with long Job, missing deadline. | Check `startingDeadlineSeconds`, `concurrencyPolicy`, active Jobs, controller events/logs. |
+| `Forbid` yet external task ran simultaneously | `concurrencyPolicy` applies only to Jobs of **the same CronJob**, does not lock DB or cluster. | Design distributed locks/idempotency or shared coordination. |
+| New Job spawned while old Job still running | `Allow`, manual Job, or Job from another CronJob. | Check `concurrencyPolicy` and `ownerReferences`. |
+| Old Job stopped when new schedule arrived | `Replace` replaced the active run. | Evaluate cancellation safety and switch to `Forbid` to avoid interruption. |
+| Unsuspending spawns multiple Jobs | Missed ticks evaluated by controller upon resuming. | Check `startingDeadlineSeconds`, schedule, concurrency, and load/side-effect impact. |
+| Job created on schedule yet Pod `Pending` | Scheduler lacks capacity, quota, PVC, taints, node affinity. | `kubectl describe pod`, events, requests/limits, Node conditions. |
+| Job `Failed` and retrying | Command exited non-zero, `backoffLimit`/`activeDeadlineSeconds`, or app config. | `kubectl describe job`, Pod logs, exit codes, Job conditions. |
+| Job finished yet business task lost data | Missing transactions/idempotency/checkpoints, external side-effect failure. | Check business logs/metrics and datastore; Job `Complete` does not verify backup integrity. |
+| 02:30 schedule acts oddly on DST transition day | Local hour does not exist or happens twice. | Check IANA tz, DST transition, real timestamps, idempotency, missed-schedule logic. |
+| Container prints UTC despite Vietnam CronJob `timeZone` | `date -u` or runtime/container uses UTC. | Read scheduled time and offset separately; `spec.timeZone` does not alter process `TZ`. |
+| CronJob stops spawning Jobs after tzdata update | Timezone name invalid/unloadable in controller environment. | Check timezone errors in events/logs, verify IANA name and tzdata version. |
 
-### 8.1 Trình tự kiểm tra hiệu quả
+### 8.1 Effective Diagnostic Sequence
 
-1. **Đúng nơi:** `kubectl config current-context`, namespace, tên CronJob và bản Kubernetes?
-2. **Đúng lịch:** đọc nguyên văn `spec.schedule`, có đủ năm trường và quy tắc day-of-month/day-of-week không?
-3. **Đúng múi giờ:** `spec.timeZone` có hợp lệ và được hỗ trợ không; nếu trống, controller dùng múi giờ nào?
-4. **Đúng điều kiện tạo lượt:** `suspend`, `concurrencyPolicy`, `startingDeadlineSeconds`, số Job active và missed schedules?
-5. **Job đã được tạo chưa:** CronJob status, Job ownerReferences, Job creation/scheduled timestamp, controller events?
-6. **Job tạo Pod được chưa:** quota, image pull, RBAC/ServiceAccount, admission, scheduling, storage, resources?
-7. **Công việc chạy thành công chưa:** Pod logs, exit code, `backoffLimit`, deadline và trạng thái data/side effects?
-8. **Đã quan sát và báo động được chưa:** metric độ trễ từ lịch đến start, Job failure, job active quá lâu, số lượt đã xử lý, business date, RPO/RTO?
+1. **Right place:** `kubectl config current-context`, namespace, CronJob name, and Kubernetes version?
+2. **Right schedule:** read verbatim `spec.schedule`—five fields valid, and day-of-month/day-of-week OR semantics understood?
+3. **Right timezone:** is `spec.timeZone` valid and supported; if empty, what timezone does the controller use?
+4. **Right launch conditions:** `suspend`, `concurrencyPolicy`, `startingDeadlineSeconds`, active Jobs, and missed schedules?
+5. **Was the Job created:** CronJob status, Job `ownerReferences`, Job creation/scheduled timestamps, controller events?
+6. **Did the Job spawn Pods:** quota, image pull, RBAC/ServiceAccount, admission, scheduling, storage, resources?
+7. **Did the work succeed:** Pod logs, exit codes, `backoffLimit`, deadline, and data/side-effect status?
+8. **Observed and alerted:** schedule-to-start lag metrics, Job failures, long-running active Jobs, processed periods, business dates, RPO/RTO?
 
-Không xử lý trường hợp mất lịch bằng cách tăng hàng loạt `parallelism` hoặc bật `Allow` mà không phân tích tải và dữ liệu. Lập lịch đúng **không bảo đảm ứng dụng đúng**.
+Never try fixing missed schedules by cranking up `parallelism` or flipping on `Allow` without analyzing load and data safety. Correct scheduling **does not guarantee a correct application**.
 
-## 9. Thiết kế tác vụ định kỳ an toàn
+## 9. Designing Safe Periodic Tasks
 
-### 9.1 Idempotency theo lượt nghiệp vụ
+### 9.1 Idempotency per Business Period
 
-Một lượt báo cáo ngày 2026-11-28 nên có **khóa idempotency** chẳng hạn `daily-report:2026-11-28:Asia/Ho_Chi_Minh` trong hệ thống lưu trạng thái. Trước khi ghi kết quả hoặc gửi thông báo, Job kiểm tra xem lượt đã được hoàn thành chưa. Nếu hai Job cùng chạy, cơ chế unique constraint/transaction giúp chỉ một lượt thực hiện side effect hoặc bảo đảm có thể chạy lại an toàn.
+A daily report for 2026-11-28 should use an **idempotency key** like `daily-report:2026-11-28:Asia/Ho_Chi_Minh` in a status store. Before writing output or sending notifications, the Job checks whether that run already finished. If two Jobs run together, unique constraints/transactions ensure only one executes side effects or reruns safely.
 
-Không chỉ dựa vào tên Pod/Job làm khóa nghiệp vụ: tên này có thể khác nhau khi controller retry hoặc tạo Job trùng. Với tác vụ liên quan thanh toán, gửi email, xóa dữ liệu hay import, cần thiết kế idempotency và audit thích hợp.
+Never rely solely on Pod/Job names as business keys: names differ across controller retries or duplicate Jobs. Tasks involving payments, emails, deletions, or imports require proper idempotency and auditing.
 
-### 9.2 Mốc dữ liệu cần xử lý khác mốc container bắt đầu
+### 9.2 Target Data Window Differs from Container Start Time
 
-CronJob tạo Job trễ không nhất thiết phải xử lý dữ liệu của **ngày mà container bắt đầu chạy**. Ví dụ một Job dự kiến chạy 23:59, nhưng do lỗi scheduler đến 00:03 mới chạy. Nếu chương trình tự lấy `today()` theo đồng hồ container mà không xét scheduled business date, nó có thể xử lý nhầm kỳ. Đối với nghiệp vụ theo ngày/tháng, truyền/tra **mốc lịch đã định** khi có nguồn đáng tin; xây dựng quy tắc cutoff, watermark và catch-up rõ ràng.
+A CronJob spawning a Job late must not automatically process data for **the day the container happened to start**. Suppose a Job is scheduled for 23:59, yet scheduler delays start it at 00:03. If the code calls `today()` using the container clock instead of the scheduled business date, it processes the wrong period. For daily/monthly jobs, pass or look up the **intended scheduled timestamp** from a reliable source, with explicit cutoffs, watermarks, and catch-up rules.
 
-Khi cần bắt kịp nhiều ngày bị lỡ, đừng kỳ vọng CronJob tự tạo tất cả lượt trễ theo đúng trình tự hoặc có bảo đảm exactly-once. Có thể dùng Job backfill riêng với các tham số kỳ xử lý, theo dõi quyền, tải và idempotency.
+When catching up multiple missed days, do not expect CronJob to automatically emit every late run in exact order or with exactly-once guarantees. Use a dedicated backfill Job with explicit period parameters, tracking permissions, load, and idempotency.
 
-### 9.3 Giới hạn tải, dữ liệu và quyền
+### 9.3 Bounding Load, Data, and Permissions
 
-- **Requests/limits:** tác vụ đột biến có thể cạnh tranh CPU/memory với workload khác; cần quota/capacity và quan sát.
-- **Backoff/timeout:** phân biệt lỗi tạm thời với lỗi dữ liệu, giới hạn retry và deadline, tránh vòng lặp side effect.
-- **Dữ liệu bền vững:** `Job Complete` không chứng minh backup đã có thể restore; cần kiểm tra checksum, retention và diễn tập khôi phục.
-- **Secrets và ServiceAccount:** không hard-code credential trong image/manifest, dùng quyền tối thiểu và cơ chế rotate; phân quyền Job chỉ với API/tài nguyên cần thiết.
-- **History/TTL:** `successfulJobsHistoryLimit` và `failedJobsHistoryLimit` chỉ giới hạn lịch sử Job object; dọn Job/Pod có thể khiến log bị mất nếu không có log tập trung. `ttlSecondsAfterFinished` cũng có thể xóa Job/Pod trước khi người vận hành kiểm tra.
-- **Tên CronJob:** đặt tên ngắn, ổn định; theo ràng buộc Kubernetes, CronJob thường cần tên không quá **52 ký tự** vì controller ghép thêm hậu tố khi đặt tên Job.
-- **Monitor:** đo scheduled timestamp, actual start, duration, completion, retry, hàng đợi/tài nguyên, số kỳ đã xử lý và các lỗi nghiệp vụ.
+- **Requests/limits:** bursty jobs can contend with serving workloads for CPU/memory; configure quotas/capacity and monitor.
+- **Backoff/timeouts:** distinguish transient from data errors, bound retries and deadlines, prevent side-effect loops.
+- **Durable data:** `Job Complete` does not prove a backup can restore; verify checksums, retention, and perform restore drills.
+- **Secrets and ServiceAccounts:** never hardcode credentials in images/manifests; enforce least privilege and rotation; scope Job RBAC strictly to needed APIs/resources.
+- **History/TTL:** `successfulJobsHistoryLimit` and `failedJobsHistoryLimit` only cap Job objects; Job/Pod cleanup can lose logs without centralized logging. `ttlSecondsAfterFinished` can also delete Jobs/Pods before inspection.
+- **CronJob names:** keep names short and stable; per Kubernetes constraints, CronJob names generally must not exceed **52 characters** because the controller appends a suffix when naming Jobs.
+- **Monitoring:** measure scheduled timestamp, actual start, duration, completion, retries, queue/resource usage, processed periods, and business errors.
 
-## 10. Bài tập áp dụng
+## 10. Applied Exercises
 
-**Bối cảnh:** Nhóm vận hành có ba yêu cầu khác nhau trong cùng cluster lab:
+**Scenario:** An operations team has three distinct requirements in the same lab cluster:
 
-- **A.** Tổng hợp báo cáo mỗi ngày làm việc lúc 09:00 theo giờ Việt Nam; nếu kỳ trước chưa xong, không muốn chạy đồng thời.
-- **B.** Đồng bộ số liệu mỗi 15 phút, có thể chạy đồng thời nếu độc lập, nhưng phải kiểm soát duplicate.
-- **C.** Job bảo trì lúc 02:30 theo giờ Berlin; yêu cầu bảo đảm xử lý đúng business date khi chuyển DST.
+- **A.** Aggregate a report every weekday at 09:00 Vietnam time; if the prior run hasn't finished, do not run concurrently.
+- **B.** Sync metrics every 15 minutes; concurrent runs are fine if independent, but duplicates must be controlled.
+- **C.** Maintenance Job at 02:30 Berlin time; must process the proper business date across DST changes.
 
-### Nhiệm vụ 1 — Đọc và viết lịch
+### Task 1 — Reading and Writing Schedules
 
-Hãy đề xuất `schedule`, `timeZone` và `concurrencyPolicy` cho từng yêu cầu:
+Propose `schedule`, `timeZone`, and `concurrencyPolicy` for each requirement:
 
-| Yêu cầu | Cấu hình gợi ý | Điều cần đánh giá thêm |
+| Requirement | Suggested Configuration | Further Considerations |
 |---|---|---|
-| A | `"0 9 * * 1-5"`, `Asia/Ho_Chi_Minh`, `Forbid`. | Job dài hơn một ngày, missed schedule và thông báo kỳ đã hoàn thành. |
-| B | `"*/15 * * * *"`, `Etc/UTC`, `Allow` khi an toàn. | Idempotency, số Job chồng, quota và độ trễ thực thi. |
-| C | `"30 2 * * *"`, `Europe/Berlin`, chính sách concurrency theo ứng dụng. | Giờ không tồn tại/lặp DST, chiến lược catch-up/skip và business date. |
+| A | `"0 9 * * 1-5"`, `Asia/Ho_Chi_Minh`, `Forbid`. | Jobs lasting over a day, missed schedules, and period completion alerts. |
+| B | `"*/15 * * * *"`, `Etc/UTC`, `Allow` when safe. | Idempotency, overlapping Job counts, quotas, and execution lag. |
+| C | `"30 2 * * *"`, `Europe/Berlin`, app-aligned concurrency policy. | Non-existent/repeated DST hours, catch-up/skip strategy, and business dates. |
 
-### Nhiệm vụ 2 — Dự đoán hành vi
+### Task 2 — Predicting Behavior
 
-Một CronJob `"*/5 * * * *"` với `concurrencyPolicy: Forbid` tạo Job lúc 10:00 và Job này chạy 12 phút. Dự đoán những lượt lịch 10:05, 10:10, 10:15 và tác động của `startingDeadlineSeconds`. Vì sao không nên chỉ đếm số Job được tạo để kết luận mọi kỳ dữ liệu đã hoàn thành?
+A CronJob `"*/5 * * * *"` with `concurrencyPolicy: Forbid` creates a Job at 10:00 that runs for 12 minutes. Predict the 10:05, 10:10, and 10:15 ticks and the effect of `startingDeadlineSeconds`. Why shouldn't you count spawned Jobs alone to conclude all data periods succeeded?
 
-**Gợi ý:** 10:05 và 10:10 đến khi Job cũ còn hoạt động nên có thể bị coi là missed; 10:15 có thể được xét khi Job cũ đã xong, tùy thời gian kết thúc và đối soát controller. Deadline quyết định cửa sổ cho lượt bắt đầu trễ; việc catch-up chính xác phụ thuộc controller, trạng thái và cấu hình. Dữ liệu cần có audit riêng.
+**Hint:** 10:05 and 10:10 arrive while the prior Job is active so they may be treated as missed; 10:15 can be considered once the prior Job has finished, depending on finish time and controller reconciliation. The deadline sets the window for late starts; exact catch-up depends on controller, state, and settings. Data requires separate auditing.
 
-### Nhiệm vụ 3 — Thực hành YAML
+### Task 3 — YAML Practice
 
-Trong lab, tạo `daily-report.yaml` phần 6, chạy server-side dry-run, apply, tạo `manual-report-001` từ template và xem Job log. Nêu **ba điều mà manual Job không chứng minh** về CronJob: thời gian lập lịch thực, múi giờ controller và hành vi missed schedules/concurrency khi nhiều lượt thực tế.
+In your lab, create `daily-report.yaml` from Section 6, run server-side dry-run, apply, spawn `manual-report-001` from the template, and read Job logs. State **three things a manual Job does not prove** about a CronJob: actual scheduled trigger timing, controller timezone behavior, and missed-schedule/concurrency handling across real ticks.
 
-### Nhiệm vụ 4 — Xác minh múi giờ
+### Task 4 — Time Zone Verification
 
-Giải thích vì sao log `date -u` của CronJob A lúc 09:00 Việt Nam có thể ghi 02:00 UTC. So sánh khi đổi `timeZone: Etc/UTC` nhưng không đổi biểu thức `schedule`. Dữ liệu nào cần lưu để đội vận hành đối chiếu planned time và start time?
+Explain why `date -u` in CronJob A's logs at 09:00 Vietnam time prints 02:00 UTC. Compare what happens if you switch to `timeZone: Etc/UTC` without changing `schedule`. What data must be recorded so operators can reconcile planned vs. actual start times?
 
-### Nhiệm vụ 5 — Thiết kế an toàn
+### Task 5 — Safe Design
 
-Đề xuất cách ngăn chạy trùng gửi email và cách phát hiện đã bỏ lỡ báo cáo ngày. Nêu vai trò của idempotency key, unique constraint, mốc lịch nghiệp vụ, metrics/alert và manual backfill Job.
+Propose how to prevent duplicate email sends and detect a missed daily report. Describe the roles of idempotency keys, unique constraints, business schedule timestamps, metrics/alerts, and manual backfill Jobs.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. CronJob khác Job ở đâu, và đối tượng nào thực sự tạo Pod?
-2. Chuỗi `"30 9 * * 1-5"` có năm trường nào và kích hoạt vào giờ nào?
-3. `"*/10 * * * *"` có nghĩa chạy mỗi 10 giây không? Vì sao?
-4. `"0 9 1 * 1"` biểu diễn AND hay OR giữa ngày trong tháng và ngày trong tuần?
-5. Nếu bỏ `spec.timeZone`, ai quyết định múi giờ áp dụng?
-6. `spec.timeZone` có tự thay biến `TZ` hoặc `date -u` bên trong container không?
-7. Điều gì có thể xảy ra với lịch 02:30 ở vùng có DST?
-8. Khác nhau giữa `Allow`, `Forbid` và `Replace`?
-9. Tại sao `Forbid` không đủ để đảm bảo chỉ một tác vụ thanh toán chạy toàn hệ thống?
-10. `startingDeadlineSeconds` khác `jobTemplate.spec.activeDeadlineSeconds` thế nào?
-11. `suspend: true` có dừng Job đã bắt đầu không? Khi unsuspend cần lo điều gì?
-12. Vì sao một Job `Complete` chưa đủ chứng minh báo cáo/backup nghiệp vụ thành công?
-13. Điều gì khiến Job trễ dù thời điểm CronJob schedule đã đến đúng?
-14. Cần kiểm tra những gì nếu không thấy Job ở thời điểm mong muốn?
-15. Cần lưu thông tin nào để phân biệt scheduled timestamp, Job creation time và Pod start time?
-16. Có thể khôi phục dữ liệu đã bị tác vụ xóa sai chỉ bằng xóa Job không?
+1. How does CronJob differ from Job, and which object actually creates Pods?
+2. What are the five fields in `"30 9 * * 1-5"` and when does it trigger?
+3. Does `"*/10 * * * *"` mean running every 10 seconds? Why or why not?
+4. Does `"0 9 1 * 1"` express AND or OR between day of month and day of week?
+5. If `spec.timeZone` is omitted, what determines the applied timezone?
+6. Does `spec.timeZone` automatically alter `TZ` or `date -u` inside the container?
+7. What can happen to a 02:30 schedule in a region observing DST?
+8. What distinguishes `Allow`, `Forbid`, and `Replace`?
+9. Why is `Forbid` insufficient to guarantee only one payment job runs system-wide?
+10. How does `startingDeadlineSeconds` differ from `jobTemplate.spec.activeDeadlineSeconds`?
+11. Does `suspend: true` stop already-started Jobs? What must you watch out for on unsuspending?
+12. Why is a `Complete` Job not enough to prove a business report or backup succeeded?
+13. What can delay a Job even when the CronJob schedule tick arrived on time?
+14. What should you inspect if no Job appears at the expected time?
+15. What data should be stored to distinguish scheduled timestamp, Job creation time, and Pod start time?
+16. Can you restore data deleted by a faulty task simply by deleting the Job?
 
-**Gợi ý đáp án:** (1) CronJob lên lịch tạo Job, Job tạo/quản lý Pod. (2) Phút 30, giờ 9, mọi ngày/tháng, thứ Hai–Sáu theo timezone lịch. (3) Không, năm trường tối thiểu độ phân giải phút. (4) Theo cú pháp cron này, hai trường ngày giới hạn kết hợp OR. (5) Múi giờ cục bộ của tiến trình kube-controller-manager. (6) Không. (7) Giờ có thể bị bỏ qua hoặc lặp; cần chiến lược nghiệp vụ. (8) Chạy chồng, bỏ lượt mới khi lượt trước active, hoặc thay lượt cũ. (9) Chỉ áp dụng Job cùng CronJob và không ngăn tác vụ ngoài cluster. (10) Deadline bắt đầu lượt trễ vs thời gian thực thi Job. (11) Không; unsuspend có thể xử lý lượt bỏ lỡ. (12) Job status không chứng minh dữ liệu/side effect bên ngoài chính xác. (13) Controller, API, scheduler, image pull và tài nguyên. (14) Context, schedule, timezone, suspend, policy, deadline, Job/events. (15) Nguồn thời gian có offset, mốc lịch theo nghiệp vụ, metadata/annotation khi có, log thực thi. (16) Không, cần backup/restore hoặc bù trừ riêng.
+**Answer hints:** (1) CronJob schedules Job creation; Job creates/manages Pods. (2) Minute 30, hour 9, any day/month, Monday–Friday in schedule timezone. (3) No, five fields have minimum minute resolution. (4) Under this cron syntax, two constrained day fields combine with OR. (5) Local timezone of the `kube-controller-manager` process. (6) No. (7) Hour may be skipped or repeated; needs a business strategy. (8) Allow overlap, skip new run while prior is active, or replace old run. (9) Applies only to Jobs of the same CronJob and does not block external tasks. (10) Late-start deadline vs. Job runtime limit. (11) No; unsuspending can process missed ticks. (12) Job status does not verify external data/side effects. (13) Controller, API, scheduler, image pull, and resources. (14) Context, schedule, timezone, suspend, policy, deadline, Jobs/events. (15) Offset-aware timestamps, business schedule date, metadata/annotations if present, execution logs. (16) No; requires separate backup/restore or compensation.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/) — cơ chế tạo Job theo lịch, `timeZone`, deadline, concurrency và các giới hạn của lịch.
-- [Kubernetes: Job](https://kubernetes.io/docs/concepts/workloads/controllers/job/) — retry, hoàn thành, parallelism/completions và Job lifecycle.
-- [Kubernetes: CronJob API Reference](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/cron-job-v1/) — trường `batch/v1` của CronJob.
-- [Kubernetes: TTL-after-finished Controller](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/) — dọn Job sau khi hoàn thành.
-- [Kubernetes: Cron Syntax](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#cron-syntax) — cách diễn giải biểu thức lịch và các macro hỗ trợ.
+- [Kubernetes: CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/) — scheduled Job creation, `timeZone`, deadlines, concurrency, and schedule limits.
+- [Kubernetes: Job](https://kubernetes.io/docs/concepts/workloads/controllers/job/) — retries, completion, parallelism/completions, and Job lifecycle.
+- [Kubernetes: CronJob API Reference](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/cron-job-v1/) — `batch/v1` fields of CronJob.
+- [Kubernetes: TTL-after-finished Controller](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/) — post-completion Job cleanup.
+- [Kubernetes: Cron Syntax](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#cron-syntax) — schedule expression parsing and supported macros.
 
-## Kết luận
+## Conclusion
 
-**CronJob điều phối việc tạo Job dựa trên biểu thức lịch năm trường và múi giờ đã khai báo; nó không trực tiếp chạy container và không cam kết chính xác tuyệt đối một lần cho mỗi lượt.** Hãy dùng `spec.timeZone` IANA để tránh mơ hồ, đọc đúng quy tắc phút/giờ/ngày và lưu ý DST; dùng `concurrencyPolicy`, `startingDeadlineSeconds`, `suspend` cùng giới hạn Job để kiểm soát tình huống trễ hoặc chồng nhau. Đối với tác vụ quan trọng, kết hợp **idempotency, business date, backup/khôi phục, quan sát scheduled-versus-actual time** và kiểm thử thực tế để duy trì trạng thái mong muốn và vận hành an toàn.
+**CronJob orchestrates Job creation using a five-field schedule and declared timezone; it does not run containers directly and does not promise strictly once-per-tick execution.** Use IANA `spec.timeZone` to eliminate ambiguity, read minute/hour/day rules accurately while accounting for DST, and combine `concurrencyPolicy`, `startingDeadlineSeconds`, and `suspend` with Job limits to handle lateness or overlap. For critical workloads, pair **idempotency, business dates, backups/recovery, scheduled-versus-actual observability**, and real testing to preserve desired state and operate safely.

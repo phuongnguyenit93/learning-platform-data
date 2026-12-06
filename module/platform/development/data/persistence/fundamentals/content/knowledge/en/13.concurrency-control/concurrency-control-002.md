@@ -1,12 +1,12 @@
-# Cuộc đua giữa đọc, kiểm tra điều kiện và cập nhật
+# The Race Between Read, Condition Check, and Update
 
-Trong chương **Kiểm soát đồng thời** của **DATA_PERSISTENCE_FUNDAMENTALS**, một lỗi phổ biến ở tầng persistence là chương trình **đọc một giá trị, kiểm tra điều kiện rồi mới cập nhật** nhưng quên rằng dữ liệu có thể đã bị giao dịch khác thay đổi ở giữa các bước. Đây là kiểu *check-then-act race* hoặc *time-of-check to time-of-use* (**TOCTOU**) trên dữ liệu bền vững.
+In the **Concurrency Control** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, a common persistence-layer bug occurs when a program **reads a value, checks a condition, and then updates**, forgetting that another transaction may have modified the data in between. This is a *check-then-act race* or *time-of-check to time-of-use* (**TOCTOU**) bug on persistent data.
 
-Một ứng dụng Java cần biết ranh giới giao dịch, mô hình dữ liệu, cách viết SQL và mức cô lập để giữ đúng các bất biến nghiệp vụ khi nhiều yêu cầu xử lý cùng lúc. Mục tiêu bài này là nhận diện cuộc đua, phân biệt những dạng sai lệch nó gây ra và chọn biện pháp phù hợp: **cập nhật có điều kiện tại database**, ràng buộc dữ liệu, khóa bi quan, khóa lạc quan hoặc mức cô lập mạnh hơn.
+A Java application needs to understand transaction boundaries, data modeling, SQL authoring, and isolation levels to uphold business invariants when multiple requests execute concurrently. The goal of this lesson is to recognize the race, distinguish the anomalies it causes, and choose the right remedy: **conditional updates at the database**, data constraints, pessimistic locking, optimistic locking, or a stronger isolation level.
 
-## 1. Vấn đề bắt đầu từ đâu?
+## 1. Where Does the Problem Begin?
 
-Giả sử kho hàng chỉ còn **1 sản phẩm**, nhưng hai khách A và B đặt mua đồng thời. Một cách viết dễ gặp:
+Suppose inventory has only **1 item left**, and customers A and B place orders simultaneously. A commonly seen implementation is:
 
 ```java
 Product product = repository.findById(productId);
@@ -16,30 +16,30 @@ if (product.getAvailable() >= 1) {
 }
 ```
 
-Ý định là “chỉ nhận đơn khi còn hàng”. Nhưng đoạn mã thực hiện **ba bước rời rạc**:
+The intent is "only accept an order when stock is available." However, the code executes **three separate steps**:
 
-1. Đọc số lượng tồn (`available`).
-2. Kiểm tra `available >= 1` trên dữ liệu vừa đọc.
-3. Ghi số lượng mới và tạo đơn.
+1. Read the available quantity (`available`).
+2. Check `available >= 1` on the value just read.
+3. Write the new quantity and create the order.
 
-Giữa bước 2 và bước 3, giao dịch khác vẫn có thể cập nhật chính sản phẩm đó. Kết quả kiểm tra ở Java chỉ đúng **tại thời điểm đọc**, không phải lời bảo đảm cho lần ghi sau.
+Between step 2 and step 3, another transaction can still update that very product. The check in Java is only true **at the time of reading**, not a guarantee for the subsequent write.
 
-### 1.1. Lịch chạy xen kẽ
+### 1.1. Interleaved Execution Schedule
 
-Ban đầu `available = 1`:
+Initially `available = 1`:
 
-| Thời điểm | Yêu cầu A | Yêu cầu B | Tồn kho trong DB |
+| Time | Request A | Request B | DB Stock |
 | --- | --- | --- | ---: |
 | T0 | — | — | 1 |
 | T1 | `SELECT available` → 1 | — | 1 |
 | T2 | — | `SELECT available` → 1 | 1 |
-| T3 | Kiểm tra `1 >= 1` → đúng | — | 1 |
-| T4 | — | Kiểm tra `1 >= 1` → đúng | 1 |
+| T3 | Check `1 >= 1` → true | — | 1 |
+| T4 | — | Check `1 >= 1` → true | 1 |
 | T5 | `UPDATE ... SET available = 0` | — | 0 |
 | T6 | — | `UPDATE ... SET available = 0` | 0 |
-| T7 | Tạo đơn A | Tạo đơn B | 0 nhưng có **2 đơn** |
+| T7 | Create order A | Create order B | 0, yet **2 orders** exist |
 
-Số tồn sau cùng không âm, nhưng hệ thống đã nhận hai đơn cho một sản phẩm. Một ràng buộc `CHECK (available >= 0)` **không phát hiện được** lỗi nghiệp vụ này vì cả hai lần cập nhật đều ghi số `0`.
+The final stock is non-negative, yet the system accepted two orders for a single item. A `CHECK (available >= 0)` constraint **fails to catch** this business bug because both updates write `0`.
 
 ```mermaid
 sequenceDiagram
@@ -48,48 +48,48 @@ sequenceDiagram
     participant B as Request B
     A->>DB: SELECT available → 1
     B->>DB: SELECT available → 1
-    A->>A: Kiểm tra đủ hàng
-    B->>B: Kiểm tra đủ hàng
+    A->>A: Check sufficient stock
+    B->>B: Check sufficient stock
     A->>DB: UPDATE available = 0
     B->>DB: UPDATE available = 0
     A->>DB: INSERT order A
     B->>DB: INSERT order B
-    Note over DB: Hai đơn cùng sử dụng một đơn vị tồn kho
+    Note over DB: Both orders consume the same single unit of stock
 ```
 
-Sơ đồ là một lịch chạy **có thể xảy ra**, không hàm ý mọi hệ quản trị hoặc mọi mức cô lập đều cho phép cùng lịch đó hoàn tất. Ví dụ, mức `SERIALIZABLE` có thể hủy một giao dịch. Điều quan trọng là code đọc rồi kiểm tra ở Java **không tự tạo bảo đảm đồng thời**.
+The diagram shows a **possible** execution schedule; it does not imply every DBMS or isolation level permits that same schedule to complete. For instance, `SERIALIZABLE` may abort one transaction. The takeaway is that read-then-check code in Java **provides no concurrency guarantees on its own**.
 
-## 2. Phân biệt các kiểu lỗi trong cuộc đua
+## 2. Distinguishing Error Types in the Race
 
-| Hiện tượng | Điều xảy ra | Ví dụ | Nguyên nhân |
+| Phenomenon | What Happens | Example | Root Cause |
 | --- | --- | --- | --- |
-| **TOCTOU / check-then-act** | Điều kiện hợp lệ lúc đọc nhưng có thể hết hợp lệ lúc ghi | Hai khách cùng thấy còn hàng | Kiểm tra và hành động không là một bước nguyên tử |
-| **Lost update** (*mất cập nhật*) | Một lần ghi dựa trên dữ liệu cũ ghi đè ảnh hưởng của lần ghi khác | Hai người cùng tăng bộ đếm từ 5 lên 6, thay vì 7 | Ghi lại giá trị đã tính từ bản đọc cũ |
-| **Overselling / vi phạm bất biến** | Trạng thái cuối hoặc hiệu ứng nghiệp vụ vượt giới hạn | Một đơn vị hàng được bán hai lần | Chưa có cơ chế ràng buộc chấp nhận yêu cầu |
-| **Write skew** (*ghi lệch*) | Hai giao dịch đọc cùng điều kiện tổng thể nhưng ghi các hàng khác nhau, kết hợp lại phá bất biến | Hai bác sĩ đồng thời tự rút khỏi ca trực | Điều kiện nhiều hàng không được bảo vệ bằng khóa/kiểm soát phù hợp |
-| **Duplicate creation** | Hai yêu cầu cùng kiểm tra “chưa tồn tại”, rồi cùng tạo | Hai tài khoản dùng cùng username | “Kiểm tra trước” không thay thế `UNIQUE` |
+| **TOCTOU / check-then-act** | Condition holds at read time but may no longer hold at write time | Two customers both see stock available | Checking and acting are not a single atomic step |
+| **Lost update** | A write based on stale data overwrites another write's effect | Two increments turn 5 into 6 instead of 7 | Writing back a value computed from a stale read |
+| **Overselling / invariant violation** | Final state or business side effects exceed limits | One unit of inventory sold twice | No mechanism constraining request acceptance |
+| **Write skew** | Two transactions read a shared aggregate condition but update different rows, jointly breaking an invariant | Two doctors simultaneously take themselves off call | Multi-row condition is unprotected by suitable locking/control |
+| **Duplicate creation** | Two requests both check "does not exist," then both insert | Two accounts share the same username | "Checking beforehand" does not replace `UNIQUE` |
 
-Một lỗi có thể thuộc nhiều nhóm. Lịch bán vượt tồn ở mục 1 có **dạng lost update** trên giá trị tồn nhưng hậu quả quan trọng nhất là **hai đơn cùng được chấp nhận**. Sửa lỗi ghi đè mà không giới hạn quyền tạo đơn vẫn có thể khiến bất biến bị phá.
+A single bug can span multiple categories. The overselling schedule in section 1 takes the **shape of a lost update** on stock, yet the most critical consequence is **both orders being accepted**. Fixing the overwrite without gating order creation can still allow the invariant to break.
 
-### 2.1. `UPDATE` tương đối có đủ không?
+### 2.1. Is a Relative `UPDATE` Enough?
 
-So sánh hai câu SQL:
+Compare two SQL statements:
 
 ```sql
--- Ghi đè bằng giá trị Java tính từ dữ liệu cũ:
+-- Overwriting with a value computed in Java from stale data:
 UPDATE products SET available = 0 WHERE id = 101;
 
--- Biến đổi từ giá trị hiện tại tại DB:
+-- Mutating relative to the current value in the DB:
 UPDATE products SET available = available - 1 WHERE id = 101;
 ```
 
-Câu thứ hai tránh dạng ghi đè mất cập nhật của câu đầu trong những hệ quản trị xử lý xung đột ghi đúng, nhưng **vẫn không kiểm tra có đủ hàng**. Nếu hai giao dịch đều trừ một từ `1`, kết quả có thể xuống `-1` khi không có constraint. Khi có `CHECK (available >= 0)`, một câu lệnh có thể thất bại, nhưng ứng dụng phải xử lý lỗi và rollback các thay đổi liên quan.
+The second statement avoids the lost-update overwrite of the first on engines that serialize write conflicts properly, yet **still does not check if stock is sufficient**. If two transactions both subtract one from `1`, the result could drop to `-1` without a constraint. With `CHECK (available >= 0)`, one statement may fail, forcing the application to handle the error and roll back related changes.
 
-Để kiểm tra điều kiện và cập nhật **cùng một thao tác tại DB**, cần đưa điều kiện vào chính câu lệnh thay đổi dữ liệu.
+To check the condition and update in **the same DB operation**, the condition must be placed directly inside the data-modifying statement.
 
-## 3. Cách ưu tiên khi có thể: cập nhật SQL có điều kiện
+## 3. Preferred Approach When Possible: Conditional SQL Update
 
-Một bảng tồn kho đơn giản dùng trong các ví dụ PostgreSQL:
+A simple inventory table used in the PostgreSQL examples:
 
 ```sql
 CREATE TABLE products (
@@ -100,7 +100,7 @@ CREATE TABLE products (
 INSERT INTO products (id, available) VALUES (101, 1);
 ```
 
-Cách giữ bất biến **không bán quá tồn** là:
+The way to preserve the **no-overselling** invariant is:
 
 ```sql
 UPDATE products
@@ -109,45 +109,45 @@ UPDATE products
    AND available >= 1;
 ```
 
-Ứng dụng phải kiểm tra **số hàng được cập nhật**:
+The application must inspect the **updated row count**:
 
-- `1` hàng: một lần trừ kho đã thành công; có thể thực hiện các bước nghiệp vụ khác trong **cùng transaction**.
-- `0` hàng: không tìm thấy sản phẩm hoặc tồn kho không đủ; không được tạo đơn thành công.
-- Lỗi DB: xử lý theo mã lỗi và rollback transaction nếu cần; không coi đó là đặt hàng thành công.
+- `1` row: one stock deduction succeeded; other business steps can proceed within the **same transaction**.
+- `0` rows: product not found or insufficient stock; do not create a successful order.
+- DB error: handle by error code and roll back the transaction if needed; do not treat it as a successful order.
 
-Trong PostgreSQL ở mức `READ COMMITTED`, nếu hai giao dịch đồng thời thực hiện `UPDATE` trên cùng hàng, một giao dịch có thể chờ giao dịch còn lại, rồi **đánh giá lại điều kiện `WHERE`** trên phiên bản hàng mới. Với `available = 1`, một câu lệnh thành công và câu còn lại cập nhật `0` hàng (giả sử giao dịch thứ nhất commit). Ở hệ quản trị/mức cô lập khác, xung đột có thể báo lỗi thay vì trả `0`; ứng dụng cần xử lý đúng cả hai trường hợp.
+In PostgreSQL under `READ COMMITTED`, if two transactions concurrently `UPDATE` the same row, one transaction may wait for the other and then **re-evaluate the `WHERE` condition** against the new row version. With `available = 1`, one statement succeeds and the other updates `0` rows (assuming the first commits). In other DBMSs or isolation levels, conflicts may raise an error instead of returning `0`; the application must handle both cases properly.
 
 ```sql
--- Tham số hóa cho yêu cầu đặt qty sản phẩm:
+-- Parameterized for an order requesting qty units:
 UPDATE products
    SET available = available - :qty
  WHERE id = :product_id
    AND available >= :qty;
 ```
 
-Ứng dụng cần kiểm tra `qty > 0` trước khi chạy để tránh trừ số âm; ràng buộc hoặc kiểu dữ liệu phù hợp ở database có thể bổ sung lớp bảo vệ. Dùng `UPDATE ... RETURNING available` trong PostgreSQL nếu cần nhận lại số tồn mới **chỉ khi lệnh thực sự cập nhật hàng**.
+The application must validate `qty > 0` before executing to prevent subtracting negative amounts; constraints or suitable DB data types can add another layer of defense. Use `UPDATE ... RETURNING available` in PostgreSQL if you need the new stock count **only when the statement actually updates a row**.
 
-### 3.1. Đủ điều kiện trừ kho chưa có nghĩa đã tạo đơn an toàn
+### 3.1. Being Eligible to Deduct Stock Does Not Mean Order Creation Is Already Safe
 
-Trừ kho và ghi đơn hàng phải thuộc **cùng transaction** để tránh trường hợp trừ kho thành công nhưng ghi đơn lỗi:
+Stock deduction and order insertion must belong to the **same transaction** to avoid deducting stock while order creation fails:
 
 ```text
 BEGIN
     UPDATE products
        SET available = available - :qty
      WHERE id = :product_id AND available >= :qty
-    → yêu cầu đúng 1 hàng
+    → require exactly 1 row
 
     INSERT INTO orders(request_id, product_id, quantity, ...)
     VALUES (:request_id, :product_id, :qty, ...)
 COMMIT
 ```
 
-Nếu câu `INSERT` thất bại, phải rollback cả lần trừ kho. Khi client mất kết nối lúc commit, trạng thái có thể **chưa xác định ở phía client**; không tự động chạy lại nghiệp vụ mà chưa đối chiếu mã yêu cầu duy nhất và thiết kế idempotency.
+If the `INSERT` fails, the stock deduction must roll back as well. If the client loses connection during commit, the state may be **indeterminate on the client side**; never automatically rerun the operation without reconciling a unique request ID and idempotency design.
 
-### 3.2. Khi nào điều kiện trong `UPDATE` là đủ?
+### 3.2. When Is a Condition Inside `UPDATE` Sufficient?
 
-Mẫu này phù hợp khi bất biến có thể diễn đạt trên **hàng đang cập nhật**, ví dụ số dư không âm, số lượng tồn không âm, hoặc trạng thái đang là `PENDING` trước khi chuyển sang `PAID`:
+This pattern fits when the invariant can be expressed on the **row being updated**, such as non-negative balance, non-negative stock, or status currently being `PENDING` before transitioning to `PAID`:
 
 ```sql
 UPDATE orders
@@ -156,26 +156,26 @@ UPDATE orders
    AND status = 'PENDING';
 ```
 
-Số hàng ảnh hưởng phải được kiểm tra: nếu trả `0`, đơn đã chuyển trạng thái hoặc không tồn tại. Đối với bất biến liên quan **nhiều hàng, số lượng bản ghi hoặc tài nguyên ngoài database**, một câu `UPDATE` trên một hàng có thể chưa đủ; cần cân nhắc khóa, constraint, serialization hoặc mô hình dữ liệu phù hợp.
+Affected rows must be checked: returning `0` means the order already transitioned or does not exist. For invariants involving **multiple rows, record counts, or external resources**, a single-row `UPDATE` may not suffice; consider appropriate locks, constraints, serialization, or data modeling.
 
-## 4. Khóa lạc quan: phát hiện dữ liệu đã thay đổi
+## 4. Optimistic Locking: Detecting Changed Data
 
-**Optimistic locking** thích hợp khi tranh chấp tương đối hiếm và ứng dụng có thể phát hiện thay đổi rồi tải lại/thử lại. Thay vì giữ khóa trong khoảng thời gian ứng dụng đọc, xử lý rồi ghi, mỗi hàng có một trường phiên bản.
+**Optimistic locking** fits when contention is relatively rare and the application can detect changes and reload/retry. Instead of holding locks while the application reads, processes, and writes, each row carries a version field.
 
 ```sql
 ALTER TABLE products
 ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
 ```
 
-Luồng cơ bản:
+Basic flow:
 
-1. Đọc `id`, `available`, `version` của sản phẩm. Giả sử phiên bản là `7`.
-2. Tính toán theo dữ liệu đã đọc.
-3. Khi ghi, yêu cầu `version` vẫn là `7`; đồng thời tăng version thành `8`.
-4. Kiểm tra số hàng cập nhật. Nếu `0`, dữ liệu không còn khớp điều kiện ban đầu; phải đọc lại hoặc báo xung đột, **không giả vờ ghi thành công**.
+1. Read `id`, `available`, and `version` of the product. Suppose version is `7`.
+2. Compute using the data read.
+3. On write, require `version` to still be `7`, while incrementing version to `8`.
+4. Check the updated row count. If `0`, the data no longer matches the initial condition; re-read or report a conflict, **never pretend the write succeeded**.
 
 ```sql
--- Cả hai biến thể điều kiện được kiểm tra tại thời điểm UPDATE.
+-- Both condition variants are evaluated at UPDATE time.
 UPDATE products
    SET available = available - :qty,
        version = version + 1
@@ -184,15 +184,15 @@ UPDATE products
    AND available >= :qty;
 ```
 
-Với ví dụ `available = 1`, `version = 7`, hai người đều đọc phiên bản `7`. Người đầu cập nhật thành `available = 0`, `version = 8`. Người thứ hai không thể dùng phiên bản cũ để ghi thành công; kết quả là `0` hàng (hoặc lỗi xung đột tùy DB/mức cô lập).
+With `available = 1` and `version = 7`, both actors read version `7`. The first updates to `available = 0`, `version = 8`. The second cannot succeed with the stale version; the result is `0` rows (or a conflict error depending on the DB/isolation level).
 
-So với câu `UPDATE ... AND available >= :qty` ở mục 3, điều kiện `version` giúp phát hiện **mọi thay đổi có tham gia cơ chế tăng version**, không chỉ thay đổi tồn kho. Nhưng nó cũng có thể tạo thêm xung đột do các thay đổi không trực tiếp liên quan đến quy tắc tồn kho. Trong trường hợp chỉ cần decrement khi đủ hàng, câu `UPDATE` có điều kiện thường đơn giản hơn.
+Compared to `UPDATE ... AND available >= :qty` in section 3, the `version` check detects **every change participating in version increments**, not just stock changes. However, it can also cause extra conflicts from edits unrelated to the inventory rule. When you only need to decrement if stock is sufficient, a conditional `UPDATE` is usually simpler.
 
-**Quy tắc quan trọng:** mọi đường ghi có thể làm dữ liệu liên quan thay đổi phải tăng version nhất quán. Nếu một script hoặc repository khác cập nhật trực tiếp mà không tăng version, cơ chế optimistic locking có thể bị vô hiệu.
+**Key rule:** every write path that can alter the relevant data must increment the version consistently. If another script or repository updates directly without incrementing version, optimistic locking can be defeated.
 
-### 4.1. Liên hệ JPA/Hibernate
+### 4.1. JPA/Hibernate Connection
 
-Với JPA, có thể khai báo trường `@Version`:
+With JPA, you can declare a `@Version` field:
 
 ```java
 @Entity
@@ -206,17 +206,17 @@ public class Product {
     @Column(nullable = false)
     private int available;
 
-    // Getter, setter và constructor lược bỏ.
+    // Getters, setters, and constructors omitted.
 }
 ```
 
-Provider có thể phát sinh câu `UPDATE` kèm điều kiện phiên bản. Khi phát hiện xung đột, nó thường báo lỗi như `OptimisticLockException` (hoặc ngoại lệ tương ứng được Spring chuyển đổi). Lỗi có thể xuất hiện lúc `flush` hoặc commit, không nhất thiết ngay ở dòng Java đổi trường. Giao dịch bị lỗi phải rollback; muốn thử lại, hãy **tạo transaction mới và đọc lại dữ liệu**, tránh retry bằng entity đang giữ phiên bản cũ.
+The provider can generate `UPDATE` statements with a version predicate. Upon detecting a conflict, it typically throws something like `OptimisticLockException` (or a corresponding Spring-translated exception). The error can occur at `flush` or commit time, not necessarily on the Java line mutating the field. A failed transaction must roll back; to retry, **start a new transaction and re-read the data**, avoiding retrying with an entity holding the stale version.
 
-`@Version` không tự bảo đảm kiểm tra đúng quy tắc tồn kho nếu ứng dụng không thực hiện kiểm tra số lượng hợp lệ; phải đặt điều kiện nghiệp vụ và ràng buộc DB tương ứng. Các bulk update JPQL/SQL và đường ghi bên ngoài ORM cũng cần được thiết kế để không bỏ qua cơ chế version.
+`@Version` does not automatically enforce inventory rules if the application does not validate quantities properly; business predicates and corresponding DB constraints must still be in place. Bulk JPQL/SQL updates and write paths outside the ORM must also be designed not to bypass versioning.
 
-## 5. Khóa bi quan: khóa hàng trước khi kiểm tra
+## 5. Pessimistic Locking: Locking Rows Before Checking
 
-**Pessimistic locking** sử dụng khóa do database quản lý để những giao dịch có xung đột không thể cùng thay đổi hàng được bảo vệ mà không đồng bộ. Với PostgreSQL, một mẫu minh họa là:
+**Pessimistic locking** uses database-managed locks so conflicting transactions cannot concurrently mutate protected rows without coordination. In PostgreSQL, an illustrative pattern is:
 
 ```sql
 BEGIN;
@@ -226,7 +226,7 @@ FROM products
 WHERE id = 101
 FOR UPDATE;
 
--- Ứng dụng kiểm tra available và quyết định có đặt hàng không.
+-- Application checks available and decides whether to place the order.
 UPDATE products
    SET available = available - 1
  WHERE id = 101;
@@ -237,36 +237,36 @@ VALUES ('11111111-1111-1111-1111-111111111111', 101, 1);
 COMMIT;
 ```
 
-**Không thực hiện vô điều kiện** hai lệnh cuối: chỉ trừ tồn và tạo đơn nếu kết quả đọc dưới khóa cho biết đủ hàng. Khi hàng đã bị một transaction khác khóa, `SELECT ... FOR UPDATE` có thể phải đợi transaction kia kết thúc. Sau khi giành được khóa, transaction đọc dữ liệu theo quy tắc của DB/mức cô lập rồi mới kiểm tra điều kiện.
+**Do not execute the final two statements unconditionally**: only deduct stock and create the order if the read under the lock confirms sufficient inventory. When the row is already locked by another transaction, `SELECT ... FOR UPDATE` may have to wait for that transaction to finish. After acquiring the lock, the transaction reads data according to DB/isolation rules before evaluating the condition.
 
-Điểm cần tránh: nếu dùng `SELECT ... FOR UPDATE` khi `autoCommit = true` và transaction đã kết thúc ngay sau câu SELECT, khóa không còn bảo vệ đoạn kiểm tra/cập nhật tại Java. Muốn khóa có tác dụng, **SELECT, kiểm tra và UPDATE phải trong một transaction liên tục**, sử dụng đúng kết nối/giao dịch.
+Pitfall to avoid: if `SELECT ... FOR UPDATE` runs with `autoCommit = true` and the transaction ends immediately after the `SELECT`, the lock no longer protects the Java check/update phase. For the lock to take effect, **`SELECT`, check, and `UPDATE` must occur within one continuous transaction**, using the exact same connection/transaction.
 
-### 5.1. Khi nào nên khóa trước?
+### 5.1. When Should You Lock First?
 
-Khóa bi quan có ích khi phải đọc nhiều trường rồi ra quyết định phức tạp, tranh chấp cao, hoặc phải đảm bảo một thứ tự xử lý trên tập hàng đã xác định. Ví dụ:
+Pessimistic locking is useful when you must read multiple fields and make complex decisions, when contention is high, or when you must guarantee a processing order over an identified set of rows. For example:
 
-- Cập nhật nhiều cột liên quan của cùng một tài khoản.
-- Chuyển tiền có khóa tài khoản theo thứ tự ID nhất quán.
-- Xử lý một hàng công việc mà không muốn hai worker cùng nhận (một số DB hỗ trợ `SKIP LOCKED` để xây queue).
+- Updating multiple related columns of the same account.
+- Transferring funds by locking accounts in a consistent ID order.
+- Claiming a job row without two workers picking up the same item (some DBs support `SKIP LOCKED` for queues).
 
-Tuy nhiên, khóa kéo dài làm tăng thời gian chờ, deadlock và chiếm kết nối. Khi chỉ cần “trừ số lượng nếu còn đủ”, **một `UPDATE` có điều kiện** thường gọn và dễ vận hành hơn việc SELECT rồi khóa trước.
+However, prolonged locks increase wait times, deadlocks, and connection occupancy. When you simply need "deduct quantity if sufficient," **a conditional `UPDATE`** is usually cleaner and easier to operate than selecting and locking upfront.
 
-`SELECT ... FOR UPDATE` chỉ khóa những hàng thực sự phù hợp theo cơ chế DB; nó **không tự bảo vệ mọi điều kiện về tập các hàng chưa tồn tại**. Để cấm hai đơn cùng dùng một mã duy nhất, cần constraint `UNIQUE`, không chỉ tìm trước rồi khóa một danh sách kết quả rỗng.
+`SELECT ... FOR UPDATE` only locks rows that actually match according to DB rules; it **does not automatically protect conditions over rows that do not yet exist**. To forbid two orders from sharing a unique code, a `UNIQUE` constraint is needed—not just searching first and locking an empty result set.
 
-## 6. Kiểm tra “chưa tồn tại” rồi INSERT cũng là một cuộc đua
+## 6. Checking "Does Not Exist" Before `INSERT` Is Also a Race
 
-Ví dụ hai request cùng tạo username `"linh"`:
+Suppose two requests both try to create the username `"linh"`:
 
 ```text
-T1: SELECT 1 FROM users WHERE username = 'linh'  → chưa có
-T2: SELECT 1 FROM users WHERE username = 'linh'  → chưa có
+T1: SELECT 1 FROM users WHERE username = 'linh'  → not found
+T2: SELECT 1 FROM users WHERE username = 'linh'  → not found
 T1: INSERT username='linh'
 T2: INSERT username='linh'
 ```
 
-Nếu hệ thống không có ràng buộc ở database, hai bản ghi trùng có thể được tạo. Kể cả kiểm tra trong service với `@Transactional`, một giao dịch không nhất thiết nhìn thấy thay đổi chưa commit của giao dịch kia và cả hai có thể vượt qua câu `SELECT`.
+Without a database constraint, two duplicate records can be created. Even if checked inside a `@Transactional` service, one transaction does not necessarily see uncommitted changes from another, so both can pass the `SELECT`.
 
-**Đặt bất biến ở DB**:
+**Put the invariant in the DB**:
 
 ```sql
 CREATE TABLE users (
@@ -275,7 +275,7 @@ CREATE TABLE users (
 );
 ```
 
-Sau đó thử `INSERT` trực tiếp và xử lý xung đột unique. Với PostgreSQL có thể dùng:
+Then attempt `INSERT` directly and handle unique conflicts. In PostgreSQL, you can use:
 
 ```sql
 INSERT INTO users (username)
@@ -284,62 +284,62 @@ ON CONFLICT (username) DO NOTHING
 RETURNING id;
 ```
 
-Nếu trả về một hàng, ứng dụng đã tạo user. Nếu không trả hàng, giá trị trùng đã tồn tại, có thể báo lỗi “username đã được sử dụng”. Nếu cần cập nhật khi trùng, cân nhắc `ON CONFLICT ... DO UPDATE` với quy tắc nghiệp vụ rõ ràng; không tự suy luận rằng mọi bản ghi trùng đều nên bị ghi đè.
+If one row is returned, the application created the user. If no row is returned, the duplicate value already exists, and you can report "username already taken." If you need to update on conflict, consider `ON CONFLICT ... DO UPDATE` with explicit business rules; do not assume every duplicate record should be overwritten.
 
-**Bài học:** kiểm tra trước có ích để thông báo sớm cho người dùng, nhưng **không thay thế constraint**. Với bất biến dựa trên tập bản ghi, hãy ưu tiên database constraint (`UNIQUE`, `CHECK`, foreign key, hoặc ràng buộc đặc thù DB). Một số bất biến phức tạp cần đổi mô hình dữ liệu, khóa trên một hàng đại diện hoặc transaction cô lập mạnh.
+**Lesson:** pre-checking is helpful for early user feedback, but **does not replace constraints**. For set-based uniqueness invariants, prefer database constraints (`UNIQUE`, `CHECK`, foreign keys, or DB-specific constraints). Some complex invariants require changing the data model, locking a representative row, or stronger transaction isolation.
 
-## 7. Bất biến nhiều hàng: hiện tượng write skew
+## 7. Multi-Row Invariants: The Write Skew Phenomenon
 
-Giả sử một bệnh viện yêu cầu **luôn có ít nhất một bác sĩ trực**, và hai bác sĩ A, B đều đang trực. Mỗi người muốn nghỉ, ứng dụng kiểm tra số người còn trực trước khi cập nhật hàng của **chính mình**:
+Suppose a hospital requires **at least one doctor on call at all times**, and doctors A and B are both currently on call. Each wants to go off call, so the application checks how many remain on call before updating **their own** row:
 
 ```text
-Trạng thái đầu: A = on_call, B = on_call
+Initial state: A = on_call, B = on_call
 
-T1 đọc COUNT(on_call) = 2
-T2 đọc COUNT(on_call) = 2
-T1 thấy còn người khác → UPDATE A = off_call
-T2 thấy còn người khác → UPDATE B = off_call
+T1 reads COUNT(on_call) = 2
+T2 reads COUNT(on_call) = 2
+T1 sees someone else remains → UPDATE A = off_call
+T2 sees someone else remains → UPDATE B = off_call
 
-Kết quả sau cùng: không còn ai trực.
+Final result: nobody is on call.
 ```
 
-Hai transaction **ghi hai hàng khác nhau**, nên cơ chế chỉ ngăn hai writer ghi đè cùng một hàng có thể chưa đủ. Đây là ví dụ *write skew*: mỗi transaction thấy điều kiện tổng thể hợp lệ theo snapshot của mình, nhưng tổng hợp hai thay đổi lại phá bất biến.
+Both transactions **write to two different rows**, so mechanisms that merely prevent two writers from overwriting the same row may fall short. This is *write skew*: each transaction sees the overall condition as valid under its snapshot, yet combining both changes breaks the invariant.
 
-Cách khắc phục phụ thuộc mô hình dữ liệu và DB:
+Remedies depend on the data model and DB:
 
-1. Chuyển quy tắc thành một thao tác trên **một hàng đại diện** (ví dụ hàng số lượng người trực) rồi kiểm tra/cập nhật có điều kiện, nếu cách duy trì hàng đại diện nhất quán.
-2. Khóa trước **toàn bộ các hàng đang tham gia quyết định** theo thứ tự thống nhất và giữ khóa tới khi hoàn tất kiểm tra/ghi.
-3. Dùng **`SERIALIZABLE`** khi DB có cơ chế phát hiện lịch thực thi không thể tuần tự hóa, đồng thời **retry toàn bộ giao dịch** khi gặp lỗi serialization.
-4. Thiết kế constraint hoặc cơ chế đảm bảo bất biến tại DB nếu khả thi.
+1. Convert the rule into an operation on **one representative row** (e.g., an on-call count row) and perform a conditional check/update, provided the representative row is maintained consistently.
+2. Lock **all rows involved in the decision** upfront in a consistent order and hold the locks until checks/writes complete.
+3. Use **`SERIALIZABLE`** when the DB detects non-serializable schedules, and **retry the entire transaction** on serialization errors.
+4. Design a constraint or DB-level enforcement mechanism where feasible.
 
-Lưu ý `SELECT COUNT(*)` thông thường không khóa tất cả thay đổi của tập dữ liệu, và ngay cả `SELECT ... FOR UPDATE` cũng có giới hạn khi điều kiện liên quan tới hàng chưa tồn tại. Không có một câu khóa hàng phổ quát bảo vệ mọi dạng điều kiện tổng hợp.
+Note that a regular `SELECT COUNT(*)` does not lock all changes to the dataset, and even `SELECT ... FOR UPDATE` has limitations when conditions involve non-existent rows. No universal row-locking statement protects every aggregate condition.
 
-## 8. Mức cô lập giao dịch có giải quyết được cuộc đua?
+## 8. Do Transaction Isolation Levels Solve the Race?
 
-**Isolation level** quy định những trạng thái giao dịch có thể quan sát và kiểu bất thường mà database cho phép. Tuy nhiên, việc đặt `@Transactional` hoặc bắt đầu một transaction **không tự động** biến ba bước “đọc → kiểm tra → ghi” thành thao tác nguyên tử theo quy tắc nghiệp vụ.
+The **isolation level** dictates which states transactions can observe and which anomalies the database permits. However, adding `@Transactional` or starting a transaction **does not automatically** turn the three steps "read → check → write" into an atomic operation with respect to business rules.
 
-| Mức cô lập SQL | Góc nhìn thực tế đối với cuộc đua | Điều cần kiểm tra |
+| SQL Isolation Level | Practical View on Races | What to Verify |
 | --- | --- | --- |
-| `READ UNCOMMITTED` | Có thể cho phép đọc thay đổi chưa commit, tùy DB; một số hệ quản trị thực thi mạnh hơn mức này | Đừng giả định cùng mức cô lập có cùng hành vi trên mọi DB |
-| `READ COMMITTED` | Tránh đọc bẩn; mỗi câu lệnh có thể thấy trạng thái commit mới hơn câu trước | Đọc/kiểm tra trước rồi ghi sau vẫn có khe hở giữa các câu lệnh |
-| `REPEATABLE READ` | Các lần đọc có thể nhìn một snapshot ổn định hơn; mức bảo đảm cụ thể khác nhau giữa DB | Snapshot ổn định không đồng nghĩa bất biến liên quan nhiều hàng luôn được bảo vệ |
-| `SERIALIZABLE` | Kết quả các giao dịch hoàn tất tương đương một lịch tuần tự, theo cơ chế DB | Giao dịch có thể bị hủy khi xung đột; caller phải xử lý retry |
+| `READ UNCOMMITTED` | May allow reading uncommitted changes depending on DB; some engines enforce stronger guarantees | Never assume the same isolation level behaves identically across all DBs |
+| `READ COMMITTED` | Prevents dirty reads; each statement can see newer committed state than the prior statement | Reading/checking first then writing still leaves a gap between statements |
+| `REPEATABLE READ` | Reads can observe a steadier snapshot; exact guarantees vary by DB | A stable snapshot does not mean multi-row invariants are always protected |
+| `SERIALIZABLE` | Outcome of completed transactions matches a serial schedule per DB rules | Transactions can be aborted on conflict; callers must handle retries |
 
-Ví dụ với PostgreSQL:
+PostgreSQL examples:
 
-- Ở `READ COMMITTED`, câu `UPDATE ... WHERE available >= :qty` trên một hàng được database đồng bộ với các cập nhật cạnh tranh và kiểm tra lại điều kiện phù hợp khi cần. Đây là cơ sở giúp hai yêu cầu không cùng trừ thành công một đơn vị tồn.
-- Ở `REPEATABLE READ`, PostgreSQL cung cấp snapshot isolation và có thể báo lỗi serialization khi một giao dịch cố cập nhật hàng đã bị transaction khác thay đổi sau snapshot; nhưng các bất biến nhiều hàng có thể vẫn gặp write skew.
-- Ở `SERIALIZABLE`, PostgreSQL có thể phát hiện những phụ thuộc gây lịch không tuần tự hóa và hủy một trong các giao dịch. Ứng dụng phải có chiến lược **retry toàn bộ transaction** khi gặp SQLSTATE `40001`.
+- Under `READ COMMITTED`, `UPDATE ... WHERE available >= :qty` on a single row is synchronized by the database against competing updates, re-evaluating the condition when needed. This is what prevents two requests from both successfully deducting the same single unit.
+- Under `REPEATABLE READ`, PostgreSQL provides snapshot isolation and can raise a serialization error if a transaction tries to update a row already modified by another transaction after the snapshot; however, multi-row invariants can still suffer write skew.
+- Under `SERIALIZABLE`, PostgreSQL can detect dependencies causing non-serializable schedules and abort one of the transactions. The application must have a strategy to **retry the entire transaction** on SQLSTATE `40001`.
 
-Các nhận định trên nêu rõ **PostgreSQL** vì MySQL/InnoDB, SQL Server và Oracle có chi tiết khóa, snapshot, hành vi xung đột khác nhau. Không nên suy từ tên mức cô lập ra một lịch chạy chính xác mà không kiểm tra tài liệu và truy vấn thực tế của hệ quản trị đang dùng.
+The notes above explicitly reference **PostgreSQL** because MySQL/InnoDB, SQL Server, and Oracle differ in locking, snapshots, and conflict behavior. Never deduce an exact execution schedule solely from an isolation level's name without checking the documentation and actual queries of your DBMS.
 
-**`SERIALIZABLE` không có nghĩa mọi yêu cầu sẽ luôn thành công:** nó có thể từ chối một số giao dịch để giữ tính đúng đắn. Ngoài ra, logic nghiệp vụ vẫn phải thực thi đầy đủ điều kiện và xử lý retry đúng; serialization không tạo ra các constraint mà ứng dụng chưa định nghĩa.
+**`SERIALIZABLE` does not mean every request will succeed:** it can reject transactions to preserve correctness. Moreover, business logic must still fully enforce conditions and handle retries properly; serialization does not invent constraints the application never defined.
 
-## 9. Ví dụ Java JDBC: kiểm tra và ghi trên cùng transaction
+## 9. Java JDBC Example: Checking and Writing in the Same Transaction
 
-Ví dụ sau dùng một câu **conditional UPDATE** để quyết định có nhận đơn, rồi ghi bản ghi đơn hàng trên **cùng kết nối JDBC**. Các câu SQL có cú pháp phù hợp PostgreSQL; các tên tham số dạng `:qty` ở các mục trước chỉ là ký hiệu minh họa, còn JDBC thật dùng dấu `?`.
+The following example uses a **conditional `UPDATE`** to decide whether to accept an order, then inserts the order record on the **same JDBC connection**. SQL statements use PostgreSQL syntax; parameter names like `:qty` in earlier sections were illustrative notation, while actual JDBC uses `?`.
 
-Lược đồ đơn hàng bổ sung:
+Additional order schema:
 
 ```sql
 CREATE TABLE orders (
@@ -349,7 +349,7 @@ CREATE TABLE orders (
 );
 ```
 
-`request_id` là định danh của một yêu cầu nghiệp vụ, giúp database từ chối tạo hai đơn có cùng mã. Mã Java:
+`request_id` identifies a logical business request, allowing the database to reject creating two orders with the same ID. Java code:
 
 ```java
 import java.sql.Connection;
@@ -374,8 +374,8 @@ public final class ReservationService {
         Objects.requireNonNull(requestId, "requestId");
 
         try (Connection c = dataSource.getConnection()) {
-            // Giả định DataSource cấp kết nối chưa có transaction
-            // và được cấu hình autoCommit=true.
+            // Assumes DataSource supplies connections outside any transaction
+            // and configured with autoCommit=true.
             if (!c.getAutoCommit()) {
                 throw new SQLException("Expected autoCommit=true");
             }
@@ -397,7 +397,7 @@ public final class ReservationService {
 
                 if (updated != 1) {
                     c.rollback();
-                    return false; // Không đủ hàng hoặc không có sản phẩm.
+                    return false; // Insufficient stock or product not found.
                 }
 
                 String createOrder = """
@@ -421,27 +421,27 @@ public final class ReservationService {
                 }
                 throw failure;
             }
-            // try-with-resources đóng connection logic của caller.
+            // try-with-resources closes the caller's logical connection.
         }
     }
 }
 ```
 
-### 9.1. Vì sao kết quả `executeUpdate()` quan trọng?
+### 9.1. Why Does the Result of `executeUpdate()` Matter?
 
-`executeUpdate()` trả số hàng bị tác động với kiểu câu `UPDATE` đơn giản trên một hàng xác định. Ứng dụng chỉ được coi là đã trừ kho khi kết quả đúng `1`. Trường hợp `0` là **một nhánh nghiệp vụ cần xử lý**; không thể tiếp tục tạo đơn chỉ vì câu lệnh không phát sinh exception.
+`executeUpdate()` returns the number of affected rows for a simple `UPDATE` targeting an identified row. The application must only consider stock deducted when the result is exactly `1`. The `0` case is **a business branch to handle**; you cannot proceed to create an order simply because the statement threw no exception.
 
-Việc cập nhật và tạo đơn cùng một transaction giải quyết trường hợp **trừ kho rồi INSERT lỗi**: rollback phải đưa cả hai bước trở lại trạng thái trước khi giao dịch. Trong mã mẫu, `Connection` thuộc về service; `PreparedStatement` thuộc từng khối `try-with-resources`. Không giao kết nối này cho các luồng khác hoặc repository có thể tự commit/close.
+Putting the update and order creation in the same transaction handles the case of **deducting stock followed by a failing `INSERT`**: rolling back must revert both steps to the state prior to the transaction. In the sample code, `Connection` belongs to the service; each `PreparedStatement` belongs to its own `try-with-resources` block. Never hand this connection to other threads or a repository that might commit/close it on its own.
 
-### 9.2. Giới hạn về idempotency và trạng thái commit
+### 9.2. Limitations Regarding Idempotency and Commit Status
 
-`PRIMARY KEY (request_id)` ngăn tạo hai bản ghi có cùng mã, và lỗi trùng khóa làm giao dịch mới rollback cả phần trừ kho vừa thực hiện. Nhưng ví dụ **chưa hoàn chỉnh chính sách trả kết quả idempotent**: khi gọi lại yêu cầu cũ, nếu hết hàng, phương thức có thể trả `false` trước khi kiểm tra mã đã được xử lý thành công; nếu trùng khóa khi còn hàng, nó ném exception. Ứng dụng thực tế cần tra cứu **trạng thái yêu cầu đã ghi bền vững** và trả lại kết quả đã có, sau khi xác thực mã yêu cầu gắn với đúng nội dung nghiệp vụ.
+`PRIMARY KEY (request_id)` prevents creating two records with the same ID, and a duplicate-key error causes the new transaction to roll back the stock deduction just performed. However, the example **does not complete a full idempotent response policy**: when replaying an old request, if stock is now empty, the method might return `false` before checking whether the ID was already processed successfully; if stock still exists, the duplicate key throws an exception. A real application must look up the **persisted request status** and return the existing result after verifying the request ID matches the same business payload.
 
-Khi lỗi xảy ra trong hoặc sau `commit()`, client có thể không biết database đã commit hay chưa. Thử `rollback()` không chứng minh transaction chưa được commit. Trước khi thử lại với cùng `requestId`, caller phải đối chiếu trạng thái trên DB; thao tác đọc trạng thái này cần được thiết kế phù hợp với cơ chế retry và độ sẵn sàng của hệ thống.
+When an error occurs during or after `commit()`, the client may not know whether the database committed or not. Calling `rollback()` does not prove the transaction failed to commit. Before retrying with the same `requestId`, the caller must reconcile status in the DB; this status-read operation should be designed to match the retry mechanism and system availability requirements.
 
-### 9.3. Nếu dùng Spring và JPA
+### 9.3. Using Spring and JPA
 
-Với Spring, có thể đặt `@Transactional` ở service và dùng `JdbcTemplate.update(...)` hoặc repository JPA được transaction manager điều phối. Vẫn phải bảo đảm **kiểm tra số hàng bị cập nhật** hay xử lý `OptimisticLockException`, không dựa đơn thuần vào annotation:
+With Spring, you can place `@Transactional` on the service and use `JdbcTemplate.update(...)` or a JPA repository coordinated by the transaction manager. You must still ensure **updated row counts are checked** or `OptimisticLockException` is handled, rather than relying solely on the annotation:
 
 ```java
 @Transactional
@@ -459,32 +459,21 @@ public void reserveProduct(long productId, int qty) {
         throw new IllegalStateException("Insufficient stock");
     }
 
-    // Gọi repository ghi đơn hàng trong cùng transaction Spring.
+    // Call repository to insert order within the same Spring transaction.
 }
 ```
 
-Nếu một đoạn code bắt ngoại lệ trên rồi **nuốt ngoại lệ** để phương thức `@Transactional` trả về bình thường, transaction manager có thể commit những thay đổi đã thực hiện trước đó (tùy trạng thái rollback-only và cấu hình). Hãy để lỗi kích hoạt rollback hoặc đánh dấu rollback một cách có chủ đích theo quy tắc nghiệp vụ.
+If code catches the exception above and **swallows it** so the `@Transactional` method returns normally, the transaction manager may commit earlier changes (depending on rollback-only state and configuration). Let errors trigger rollback or explicitly mark rollback-only according to business rules.
 
-## 10. Kiểm thử cuộc đua bằng hai transaction thực sự
+## 10. Testing the Race with Two Real Transactions
 
-Lỗi đồng thời thường **không xuất hiện** trong unit test chỉ gọi tuần tự các phương thức repository hoặc mock database. Cần có integration test dùng hai kết nối/giao dịch độc lập tới một DB phù hợp môi trường chạy thật.
+Concurrency bugs often **do not appear** in unit tests that call repository methods sequentially or mock the database. You need integration tests using two independent connections/transactions against a DB matching the real runtime environment.
 
-### 10.1. Thí nghiệm với hai phiên PostgreSQL
+### 10.1. Experiment with Two PostgreSQL Sessions
 
-Khởi tạo lại sản phẩm `101` có `available = 1` trong môi trường thử nghiệm. Mở hai phiên SQL độc lập với isolation `READ COMMITTED`.
+Reset product `101` with `available = 1` in a test environment. Open two independent SQL sessions with isolation `READ COMMITTED`.
 
-Phiên A:
-
-```sql
-BEGIN;
-
-UPDATE products
-   SET available = available - 1
- WHERE id = 101 AND available >= 1;
--- 1 hàng được cập nhật; chưa COMMIT để giữ transaction mở.
-```
-
-Trước khi A commit, phiên B bắt đầu:
+Session A:
 
 ```sql
 BEGIN;
@@ -492,86 +481,94 @@ BEGIN;
 UPDATE products
    SET available = available - 1
  WHERE id = 101 AND available >= 1;
--- Có thể chờ khóa do phiên A đang giữ.
+-- 1 row updated; do not COMMIT yet to keep the transaction open.
 ```
 
-Sau đó cho phiên A chạy `COMMIT`. Phiên B tiếp tục và theo hành vi PostgreSQL `READ COMMITTED` sẽ đánh giá lại điều kiện trên dữ liệu phù hợp. Khi `available = 0`, phiên B cập nhật **0 hàng**. Kết thúc phiên B bằng `ROLLBACK` hoặc `COMMIT` (vì không có thay đổi) và xác nhận số tồn vẫn là `0`.
+Before A commits, Session B starts:
 
-Nếu thay câu lệnh bằng `UPDATE products SET available = 0 WHERE id = 101` trong cả hai phiên, có thể có **hai lần cập nhật báo thành công**, nhưng tồn kho vẫn là `0`. Điều này minh họa vì sao “câu SQL chạy thành công” và “đặt hàng được chấp nhận hợp lệ” là hai điều khác nhau.
+```sql
+BEGIN;
 
-### 10.2. Kiểm thử ở tầng Java
+UPDATE products
+   SET available = available - 1
+ WHERE id = 101 AND available >= 1;
+-- May wait for the lock held by Session A.
+```
 
-Tình huống kiểm thử cần bảo đảm:
+Then run `COMMIT` in Session A. Session B resumes and, per PostgreSQL `READ COMMITTED` behavior, re-evaluates the condition against the appropriate data. With `available = 0`, Session B updates **0 rows**. End Session B with `ROLLBACK` or `COMMIT` (since no changes occurred) and confirm stock remains `0`.
 
-1. Khởi tạo sản phẩm có `available = 1`.
-2. Khởi chạy hai lời gọi `reserve(productId, 1, requestId)` đồng thời với **hai `requestId` khác nhau**, sử dụng hai kết nối riêng.
-3. Sau khi cả hai hoàn tất, đúng **một** yêu cầu nhận hàng, số tồn bằng `0`, và chỉ có **một** bản ghi đơn hàng.
-4. Giả lập lỗi ở bước `INSERT orders` sau khi đã trừ kho: transaction phải rollback, số tồn không bị mất.
-5. Tạo hai yêu cầu có **cùng** `requestId`: DB không được có hai bản ghi cùng mã; ứng dụng phải xử lý kết quả lặp lại theo chính sách idempotency.
+If you replace the statement with `UPDATE products SET available = 0 WHERE id = 101` in both sessions, **both updates can report success**, leaving stock at `0`. This illustrates why "the SQL statement ran successfully" and "the order was validly accepted" are two different things.
 
-Có thể dùng `CountDownLatch` hoặc `CyclicBarrier` để đồng bộ điểm bắt đầu hai tác vụ Java, nhưng **bắt đầu cùng lúc không bảo đảm luôn tái hiện mọi lịch chạy lỗi**. Để kiểm tra mẫu đọc–kiểm tra–ghi bị lỗi, có thể cố ý đặt điểm đồng bộ **sau khi cả hai giao dịch đã đọc** và trước khi chúng ghi. Với mẫu `UPDATE` có điều kiện, nên quan sát đồng thời cả kết quả số hàng ảnh hưởng lẫn trạng thái bền vững sau commit.
+### 10.2. Testing at the Java Layer
 
-Trong các test đồng thời, nên dùng database thực hoặc môi trường tương thích hành vi locking/isolation, đặt timeout để không treo test vô hạn và luôn đóng connection/transaction. Một DB giả lập in-memory có thể không có cùng hành vi khóa và snapshot như DB triển khai.
+Test scenarios should verify:
 
-## 11. Chọn giải pháp theo dạng bất biến
+1. Initialize a product with `available = 1`.
+2. Launch two concurrent calls to `reserve(productId, 1, requestId)` with **two different `requestId` values**, using two separate connections.
+3. After both complete, exactly **one** request gets the item, stock equals `0`, and only **one** order record exists.
+4. Simulate a failure at the `INSERT orders` step after deducting stock: the transaction must roll back and stock must not be lost.
+5. Send two requests with the **same** `requestId`: the DB must not contain two records with that ID; the application must handle the repeated result per the idempotency policy.
 
-| Bài toán | Giải pháp thường ưu tiên | Đừng bỏ qua |
+`CountDownLatch` or `CyclicBarrier` can synchronize the start of two Java tasks, though **starting at the same time does not guarantee reproducing every faulty schedule**. To test a broken read–check–write pattern, deliberately place a synchronization barrier **after both transactions have read** and before they write. For the conditional `UPDATE` pattern, observe both the affected row count and the durable post-commit state.
+
+In concurrency tests, use a real database or an environment matching locking/isolation semantics, set timeouts so tests do not hang indefinitely, and always close connections/transactions. An in-memory mock DB may not share the same locking and snapshot behavior as your deployment DB.
+
+## 11. Choosing a Solution by Invariant Shape
+
+| Problem | Typically Preferred Solution | Do Not Overlook |
 | --- | --- | --- |
-| Trừ tồn khi đủ hàng | `UPDATE ... SET available = available - ? WHERE available >= ?`, kiểm tra affected rows | Cùng transaction với ghi đơn; `CHECK` bảo vệ dữ liệu |
-| Chuyển `PENDING` → `PAID` đúng một lần | Conditional `UPDATE` kèm trạng thái cũ | Không thực hiện side effect ngoài DB hai lần nếu retry |
-| Ghi đối tượng có nguy cơ bị sửa trong lúc người dùng chỉnh form | Optimistic locking bằng `version` / JPA `@Version` | Tất cả đường ghi đều duy trì version; xử lý xung đột rõ ràng |
-| Đọc nhiều trường rồi thực hiện chuỗi cập nhật cần giữ hàng ổn định | `SELECT ... FOR UPDATE` và transaction ngắn | Thứ tự khóa ổn định, deadlock, connection pool |
-| Chỉ cho phép một tên đăng nhập/mã yêu cầu | `UNIQUE`, `INSERT`, xử lý trùng khóa | Kiểm tra “chưa tồn tại” trước INSERT không đủ |
-| Bất biến liên quan tổng hợp nhiều hàng | Constraint hoặc thiết kế lại mô hình; locking thích hợp; `SERIALIZABLE` khi cần | Write skew, phantom, serialization failure, retry |
-| Đồng bộ DB với API/message broker | Outbox, idempotency và cơ chế phối hợp nghiệp vụ phù hợp | Transaction DB không rollback hệ thống bên ngoài |
+| Deduct stock if sufficient | `UPDATE ... SET available = available - ? WHERE available >= ?`, check affected rows | Same transaction as order write; `CHECK` guarding data |
+| Transition `PENDING` → `PAID` exactly once | Conditional `UPDATE` with old status | Avoid duplicating external side effects on retry |
+| Save an object at risk of edits while user edits a form | Optimistic locking with `version` / JPA `@Version` | Every write path maintains version; explicit conflict handling |
+| Read multiple fields then run a sequence of updates needing a stable row | `SELECT ... FOR UPDATE` and short transaction | Consistent lock order, deadlocks, connection pool |
+| Allow only one username / request ID | `UNIQUE`, `INSERT`, handle duplicate-key conflict | Checking "not exists" before `INSERT` is insufficient |
+| Invariant spanning aggregates of multiple rows | Constraints or redesigned model; proper locking; `SERIALIZABLE` when needed | Write skew, phantoms, serialization failures, retries |
+| Syncing DB with external API / message broker | Outbox, idempotency, and suitable business coordination | DB transactions do not roll back external systems |
 
-**Không có một biện pháp áp dụng cho mọi cuộc đua.** Một câu `UPDATE` có điều kiện trên một hàng thường là lựa chọn trực tiếp nhất khi bất biến có thể diễn đạt tại hàng đó. `UNIQUE` là tuyến phòng thủ đúng cho tính duy nhất. Khi điều kiện phụ thuộc nhiều hàng hoặc một trạng thái dài hạn, phải kết hợp mô hình dữ liệu, mức cô lập và phương thức quản lý transaction.
+**No single measure solves every race.** A conditional `UPDATE` on a single row is usually the most direct option when the invariant can be expressed on that row. `UNIQUE` is the right line of defense for uniqueness. When conditions depend on multiple rows or long-lived state, you must combine data modeling, isolation levels, and transaction management.
 
-### 11.1. Các sai lầm cần tránh
+### 11.1. Mistakes to Avoid
 
-- **Tin rằng `@Transactional` tự khóa mọi bản đọc.** Annotation chỉ định phạm vi transaction; hiệu lực bảo vệ còn phụ thuộc SQL, isolation và cơ chế khóa.
-- **Dựa vào `synchronized` trong Java để chống tranh chấp DB.** Nó chỉ đồng bộ trong phạm vi đối tượng/JVM tương ứng; nhiều instance của ứng dụng, worker khác hoặc câu SQL ngoài ứng dụng không chịu cùng khóa đó.
-- **Chỉ kiểm tra điều kiện bằng `SELECT`, rồi `INSERT`/`UPDATE` không điều kiện.** Khoảng thời gian giữa hai câu SQL cho phép dữ liệu bị thay đổi.
-- **Bỏ qua số hàng ảnh hưởng.** `UPDATE` ảnh hưởng `0` hàng không có nghĩa là đã thành công.
-- **Giữ transaction mở khi gọi API ngoài hoặc chờ người dùng.** Điều này làm tăng thời gian giữ khóa/kết nối mà vẫn không tạo atomicity cho hệ thống bên ngoài.
-- **Retry câu SQL cuối cùng sau deadlock hoặc serialization failure.** Nhiều hệ quản trị yêu cầu rollback và chạy lại **toàn bộ transaction** với dữ liệu vừa đọc.
-- **Retry mù quáng khi không rõ kết quả commit.** Dùng idempotency key/mã yêu cầu bền vững và truy vấn trạng thái trước khi quyết định thực hiện lại.
+- **Believing `@Transactional` locks every read automatically.** The annotation defines transaction scope; protection depends on SQL, isolation, and locking mechanisms.
+- **Relying on Java `synchronized` to prevent DB races.** It only synchronizes within the corresponding object/JVM; multiple app instances, other workers, or SQL outside the app do not share that lock.
+- **Checking a condition with `SELECT`, then running an unconditional `INSERT`/`UPDATE`.** The gap between the two SQL statements allows data to change.
+- **Ignoring affected row counts.** An `UPDATE` affecting `0` rows does not mean success.
+- **Keeping a transaction open during external API calls or user waits.** This lengthens lock/connection hold times without providing atomicity for external systems.
+- **Retrying only the final SQL statement after a deadlock or serialization failure.** Many DBMSs require rolling back and rerunning the **entire transaction** with fresh reads.
+- **Retrying blindly when the commit outcome is unknown.** Use durable idempotency keys / request IDs and query state before deciding to rerun.
 
-## 12. Quy trình thực hiện khi gặp một đoạn read–check–update
+## 12. Workflow When Reviewing a Read–Check–Update Snippet
 
-Khi review code persistence Java, có thể dùng trình tự:
+When reviewing Java persistence code, follow this sequence:
 
-1. **Ghi rõ bất biến nghiệp vụ.** Ví dụ `available >= 0` *và* tổng số đơn được chấp nhận không vượt số lượng hàng có thể bán.
-2. **Liệt kê các câu SQL và điểm đọc dữ liệu.** Phân biệt dữ liệu dùng để hiển thị với dữ liệu được dùng quyết định một cập nhật.
-3. **Vẽ lịch chạy của ít nhất hai giao dịch.** Cho cả hai cùng đọc trạng thái cũ trước khi một trong hai ghi; tìm xem điều kiện đã kiểm tra có thể bị vô hiệu hay không.
-4. **Đưa kiểm tra đến nơi có thể thực thi nguyên tử.** Nếu bất biến trên một hàng, thử conditional `UPDATE`; nếu tính duy nhất, đặt `UNIQUE`; nếu có phiên bản, dùng compare-and-swap.
-5. **Chọn transaction boundary.** Gom các lệnh phải cùng commit/rollback; xác định tầng nào sở hữu connection và cách xử lý lỗi.
-6. **Xem xét tranh chấp nhiều hàng và isolation.** Kiểm tra write skew, thứ tự khóa, chi phí chờ, deadlock và retry.
-7. **Xác minh bằng integration test đồng thời.** Chỉ kết luận khi đã kiểm tra cả dữ liệu cuối cùng và phản hồi của từng yêu cầu trên DB tương ứng môi trường triển khai.
+1. **State the business invariant explicitly.** For example, `available >= 0` *and* total accepted orders must not exceed sellable stock.
+2. **List all SQL statements and data read points.** Distinguish data read for display from data used to decide an update.
+3. **Trace an interleaved schedule of at least two transactions.** Have both read the initial state before either writes; check whether the validated condition can be invalidated.
+4. **Move the check to where it can execute atomically.** If the invariant is on one row, try a conditional `UPDATE`; if uniqueness, add `UNIQUE`; if versioned, use compare-and-swap.
+5. **Define transaction boundaries.** Group statements that must commit/roll back together; identify which layer owns the connection and error handling.
+6. **Review multi-row contention and isolation.** Check for write skew, lock ordering, wait costs, deadlocks, and retries.
+7. **Verify with concurrent integration tests.** Conclude only after verifying both final DB state and per-request responses on a DB matching production.
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu hỏi 1.** Kho còn một sản phẩm, hai request cùng đọc `1`, sau đó đều chạy `UPDATE products SET available = 0`. Ràng buộc `CHECK (available >= 0)` có đủ để ngăn nhận hai đơn không?
+**Question 1.** One item remains in stock; two requests both read `1` and then run `UPDATE products SET available = 0`. Is `CHECK (available >= 0)` enough to stop two orders from being accepted?
 
-**Gợi ý:** Không. Tồn kho cuối cùng là `0` nên constraint vẫn hợp lệ. Cần điều kiện ở lệnh cập nhật và chỉ tạo đơn nếu lệnh thực sự trừ kho thành công.
+**Hint:** No. Final stock is `0`, so the constraint remains satisfied. You need a predicate on the update statement and must only create an order if the stock deduction succeeded.
 
-**Câu hỏi 2.** Tại sao `UPDATE products SET available = available - 1 WHERE id = ?` vẫn có thể sai?
+**Question 2.** Why can `UPDATE products SET available = available - 1 WHERE id = ?` still be wrong?
 
-**Gợi ý:** Câu lệnh tránh tính toán từ bản đọc cũ, nhưng thiếu `AND available >= 1`; nếu hai giao dịch cùng trừ, số tồn có thể âm hoặc câu lệnh thứ hai gặp lỗi constraint.
+**Hint:** The statement avoids computing from a stale read, yet lacks `AND available >= 1`; if two transactions both subtract, stock could go negative or the second statement could hit a constraint error.
 
-**Câu hỏi 3.** Hai người cùng muốn tạo username `linh`. Vì sao không nên chỉ `SELECT` trước khi `INSERT`?
+**Question 3.** Two users simultaneously want to create the username `linh`. Why shouldn't you rely solely on `SELECT` before `INSERT`?
 
-**Gợi ý:** Hai transaction có thể cùng thấy chưa tồn tại. Đặt `UNIQUE` ở DB và xử lý lỗi trùng khóa; phép kiểm tra trước chỉ phục vụ trải nghiệm, không tạo bảo đảm duy nhất.
+**Hint:** Both transactions can observe it does not yet exist. Put `UNIQUE` in the DB and handle duplicate-key errors; pre-checking only improves UX and does not guarantee uniqueness.
 
-**Câu hỏi 4.** Hai bác sĩ cùng tự rút khỏi ca trực sau khi mỗi người thấy còn hai người trực. Khóa một hàng bác sĩ đang sửa có đủ không?
+**Question 4.** Two doctors both take themselves off call after each sees two doctors on call. Is locking only the doctor row being modified sufficient?
 
-**Gợi ý:** Không nhất thiết. Hai giao dịch cập nhật các hàng khác nhau. Cần bảo vệ điều kiện tổng thể bằng thiết kế constraint, khóa đủ các hàng liên quan hoặc `SERIALIZABLE` và xử lý retry.
+**Hint:** Not necessarily. Both transactions update different rows. You must guard the overall condition via constraint design, locking all relevant rows, or `SERIALIZABLE` with retry handling.
 
-**Câu hỏi 5.** `@Version` hoặc conditional `UPDATE` báo `0` hàng ảnh hưởng. Có nên bỏ qua và coi là thành công?
+**Question 5.** `@Version` or a conditional `UPDATE` reports `0` affected rows. Should you ignore it and treat it as success?
 
-**Gợi ý:** Không. Đây là tín hiệu dữ liệu đã thay đổi hoặc không còn thỏa điều kiện. Ứng dụng phải báo xung đột/hết hàng hoặc đọc lại và thử trong transaction mới khi an toàn.
+**Hint:** No. It signals the data changed or no longer satisfies the condition. The application must report a conflict/out-of-stock or re-read and retry in a new transaction when safe.
 
-**Điểm cần ghi nhớ:** **Đọc đúng tại một thời điểm không đồng nghĩa với được phép ghi ở thời điểm sau đó.** Để tránh cuộc đua giữa đọc, kiểm tra và cập nhật, hãy diễn đạt bất biến ở database và buộc bước ghi xác nhận điều kiện còn đúng, sau đó kiểm tra kết quả và quản lý toàn bộ thay đổi trong một phạm vi giao dịch phù hợp.
-
-
-
+**Key takeaway:** **A valid read at one point in time does not grant permission to write at a later point.** To eliminate races between reading, checking, and updating, express invariants in the database, force the write step to confirm the condition still holds, then inspect the result and manage all changes within an appropriate transaction boundary.

@@ -1,34 +1,34 @@
-# Rà soát quyền rộng của default project
+# Auditing Broad Permissions of the default Project
 
-## Mục tiêu và tình huống
+## Objectives and Scenario
 
-AppProject `default` giúp bắt đầu với Argo CD nhanh, nhưng cấu hình ban đầu thường rộng hơn nhu cầu của một nhóm ứng dụng. Khi hệ thống phát triển từ lab thành nền tảng dùng chung, cần biết Application nào đang dựa vào phạm vi đó, ai có thể đưa ứng dụng mới vào project và cách thu hẹp mà vẫn duy trì vận hành.
+The `default` AppProject makes getting started with Argo CD fast, but its initial configuration is typically broader than what any single application team needs. As a system grows from a lab into a shared platform, you need to know which Applications rely on that scope, who can put new applications into the project, and how to narrow it while maintaining operations.
 
-Bài học này thuộc chương AppProject của DEVOPS_ARGO_CD. Bạn sẽ đọc quyền khai báo và quyền hiệu lực, kiểm kê các Application dùng default kể cả khi không ghi `spec.project`, lập phương án chuyển sang project cụ thể và kiểm chứng kết quả bằng cả trường hợp được phép lẫn bị chặn.
+This lesson belongs to the AppProject chapter of DEVOPS_ARGO_CD. You will read declared and effective permissions, inventory Applications using `default` even when `spec.project` is omitted, design a migration plan to explicit projects, and verify outcomes through both allowed and blocked test cases.
 
-Tình huống minh họa:
+Illustrative scenario:
 
 ~~~text
-Argo CD dùng chung
-├── default: source *, destination *, nhiều loại resource
-├── app cũ: không ghi project hoặc ghi project: default
-├── AppSet: tạo thêm Application theo template
-└── nhóm muốn tách commerce-lab thành project có phạm vi rõ
+Shared Argo CD
+├── default: source *, destination *, broad resource types
+├── legacy apps: project omitted or project: default
+├── AppSet: creates additional Applications from templates
+└── team wants to split commerce-lab into a clearly scoped project
 ~~~
 
-Kết quả mong muốn là ứng dụng hợp lệ tiếp tục phân phối qua project được thiết kế, còn default không trở thành một đường chọn project rộng hơn ngoài ý định.
+The desired outcome is that valid applications continue delivering through designed projects, while `default` does not become an unintended path to a broader project.
 
-## 1. Ba thứ cùng tên default cần phân biệt
+## 1. Three things named default to distinguish
 
-| Tên/cấu hình | Nằm ở đâu | Vai trò |
+| Name/config | Where it lives | Role |
 | --- | --- | --- |
-| AppProject `default` | Resource AppProject của Argo CD | Giới hạn nguồn, destination, resource và các cấu hình project |
-| `policy.default` | `argocd-rbac-cm` | Role mặc định mà người dùng nhận trong Argo CD RBAC |
-| Namespace Kubernetes `default` | Cluster Kubernetes | Một namespace của workload |
+| AppProject `default` | Argo CD AppProject resource | Restricts sources, destinations, resources, and project settings |
+| `policy.default` | `argocd-rbac-cm` | Default role users receive in Argo CD RBAC |
+| Kubernetes `default` Namespace | Kubernetes cluster | A workload namespace |
 
-Siết AppProject `default` không tự thay `policy.default`. Đổi namespace đích khỏi Kubernetes `default` không tự chuyển Application sang AppProject khác.
+Tightening AppProject `default` does not change `policy.default`. Changing the target namespace away from Kubernetes `default` does not move the Application to another AppProject.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -37,9 +37,9 @@ spec:
     namespace: commerce
 ~~~
 
-Application vẫn dùng AppProject `default`, dù workload ở namespace `commerce`.
+The Application still uses AppProject `default`, even though workloads sit in namespace `commerce`.
 
-Ngược lại:
+Conversely:
 
 ~~~yaml
 spec:
@@ -48,11 +48,11 @@ spec:
     namespace: default
 ~~~
 
-Application dùng AppProject `commerce`. Namespace `default` ở đây là destination Kubernetes, không phải tên project.
+The Application uses AppProject `commerce`. Namespace `default` here is the Kubernetes destination, not the project name.
 
-## 2. Cấu hình khởi tạo rộng đến đâu?
+## 2. How broad is the initial configuration?
 
-Ví dụ cấu hình ban đầu được tài liệu Argo CD mô tả:
+Example initial configuration described by Argo CD documentation:
 
 ~~~yaml
 spec:
@@ -66,23 +66,23 @@ spec:
       kind: '*'
 ~~~
 
-Mỗi Application thuộc một project; nếu không chỉ định thì sử dụng `default`. Project này có thể sửa policy và là tên project được bảo lưu, không phải thứ nên xóa để thay cho việc quản lý quyền. [Argo CD: The Default Project](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#the-default-project).
+Every Application belongs to a project; if unspecified, it uses `default`. This project's policy can be edited and it is a reserved project name, not something to delete in place of managing permissions. [Argo CD: The Default Project](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#the-default-project).
 
-Ba chiều rộng cần đánh giá:
+Three broad dimensions to evaluate:
 
-| Chiều | Khả năng được mở ở cấp project | Giới hạn khác vẫn tồn tại |
+| Dimension | Capability opened at project level | Other limits that still exist |
 | --- | --- | --- |
-| Nguồn | Repository bất kỳ ở chiều source policy | Credential, trust, mạng và quy trình nguồn |
-| Destination | Cluster/namespace rộng ở chiều project | Cluster đã đăng ký, quyền API và admission |
-| Resource | Resource cấp cluster rộng; resource namespaced cần xem policy thực tế | Kubernetes RBAC, loại API và admission |
+| Source | Any repository at the source policy layer | Credentials, trust, network, and source workflows |
+| Destination | Broad clusters/namespaces at the project layer | Registered clusters, API permissions, and admission |
+| Resource | Broad cluster-scoped resources; namespaced resources depend on actual policy | Kubernetes RBAC, API types, and admission |
 
-Không diễn giải cấu hình này thành “mọi người đều là cluster-admin”. Người dùng còn cần quyền Argo CD tương ứng, nguồn phải truy cập được và credential triển khai còn bị Kubernetes kiểm soát.
+Do not interpret this configuration as "everyone is cluster-admin". Users still need corresponding Argo CD permissions, sources must be reachable, and deployment credentials remain governed by Kubernetes.
 
-Tuy nhiên, nếu nhiều lớp đều rộng, default có thể trở thành đường phân phối vượt phạm vi nhóm mong muốn. Đó là điều cần chứng minh bằng inventory và kiểm thử, không chỉ bằng việc thấy dấu `*`.
+However, if multiple layers are broad, `default` can become a delivery path exceeding the team's intended scope. That is what needs to be proven through inventory and testing, not merely by spotting `*`.
 
-### 2.1. Không ghi project vẫn là sử dụng default
+### 2.1. Omitting project still uses default
 
-Manifest sau không “đứng ngoài” AppProject:
+The following manifest does not sit "outside" AppProjects:
 
 ~~~yaml
 spec:
@@ -95,83 +95,83 @@ spec:
     namespace: commerce
 ~~~
 
-Mã `GetProject` trả về tên default khi field project rỗng. Khi rà soát, phải tính cả giá trị không có/chuỗi rỗng, không chỉ tìm literal `project: default`. [Mã ApplicationSpec.GetProject](https://github.com/argoproj/argo-cd/blob/master/pkg/apis/application/v1alpha1/types.go).
+The `GetProject` code returns the `default` name when the project field is empty. When auditing, count missing or empty-string values too, not only literal `project: default`. [ApplicationSpec.GetProject source code](https://github.com/argoproj/argo-cd/blob/master/pkg/apis/application/v1alpha1/types.go).
 
-Nguồn sinh Application cũng cần khai báo project tường minh. Việc sửa CR live chưa đủ nếu template hoặc pipeline lần sau tiếp tục bỏ field này.
+Application-generating sources must also declare `project` explicitly. Fixing a live CR is insufficient if templates or pipelines omit that field next time.
 
-### 2.2. Quyền resource namespaced cũng phải được đọc
+### 2.2. Namespaced resource permissions must also be read
 
-Đừng chỉ xem `clusterResourceWhitelist` rồi kết luận phần còn lại đã đóng. Policy resource namespaced có cơ chế allow/deny riêng. Cấu hình thiếu danh sách hạn chế có thể vẫn cho nhiều loại resource namespaced.
+Do not inspect only `clusterResourceWhitelist` and conclude the rest is locked down. Namespaced resource policy has its own allow/deny mechanism. A config lacking restricting lists may still allow many namespaced resource types.
 
-Khi muốn chặn triển khai trên default, cần kiểm tra cả resource namespaced lẫn cấp cluster. Mã AppProject đánh giá allow và blacklist cho từng loại phạm vi. [Mã kiểm tra quyền resource AppProject](https://github.com/argoproj/argo-cd/blob/master/pkg/apis/application/v1alpha1/app_project_types.go).
+When intending to block deployments on `default`, check both namespaced and cluster-scoped resources. AppProject code evaluates allowlists and blacklists for each scope. [AppProject resource permission check code](https://github.com/argoproj/argo-cd/blob/master/pkg/apis/application/v1alpha1/app_project_types.go).
 
-## 3. Những đường làm quyền rộng trở thành tác động thực
+## 3. Paths that turn broad permissions into real impact
 
-### 3.1. Quyền tạo hoặc sửa Application
+### 3.1. Permission to create or update Applications
 
-Một tài khoản có thể đưa Application vào default bằng:
+An account can place an Application into `default` by:
 
-- Tạo Application ghi `project: default`.
-- Bỏ field project trong nguồn khai báo.
-- Chuyển Application đang có từ project hẹp sang project khác nếu quyền cho phép.
-- Sửa ApplicationSet/template/nguồn generator dẫn đến Application dùng default.
+- Creating an Application with `project: default`.
+- Omitting the `project` field in the declarative source.
+- Moving an existing Application from a narrow project to another project if permissions allow.
+- Editing an ApplicationSet/template/generator source so Applications use `default`.
 
-Vì vậy cần xem quyền create/update Application và quyền sửa nguồn sinh Application, không chỉ quyền sync.
+Therefore, inspect create/update Application permissions and permissions on Application-generating sources, not just sync permissions.
 
-Nếu một người chỉ có quyền sync một Application với source/destination đã được khóa phù hợp, tác động khác với người có thể thay toàn bộ spec. Quyền thật cần được đánh giá theo danh tính cụ thể.
+If someone only has permission to sync an Application whose source/destination are already properly locked down, the impact differs from someone able to alter the entire spec. Actual permissions must be evaluated for specific identities.
 
-### 3.2. Git được tin cậy và destination control plane
+### 3.2. Trusted Git and control plane destination
 
-Nếu default cho phép nguồn rộng, người có khả năng đưa manifest từ nguồn đó vào Application có thể tác động đến những loại resource/destination mà các lớp quyền còn lại cho phép.
+If `default` permits broad sources, someone able to feed manifests from those sources into an Application can affect the resource types/destinations allowed by the remaining permission layers.
 
-Đặc biệt cần rà soát destination chứa chính Argo CD và các resource quản trị như ConfigMap RBAC, Application, AppProject, repository/cluster Secrets. Đây là phạm vi quản trị nền tảng, cần được phân chia rõ khỏi workload sản phẩm.
+In particular, audit destinations containing Argo CD itself and administrative resources such as the RBAC ConfigMap, Applications, AppProjects, and repository/cluster Secrets. That is platform administration scope and must be clearly separated from product workloads.
 
-Tài liệu bảo mật ApplicationSet cảnh báo rằng project quá ít hạn chế, kết hợp project field được template hóa và quyền sửa nguồn generator, có thể dẫn đến thay đổi cấu hình Argo CD. [ApplicationSet Security: Templated project](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/#templated-project-field).
+ApplicationSet security documentation warns that overly permissive projects, combined with templated project fields and write access to generator sources, can lead to modifying Argo CD configuration. [ApplicationSet Security: Templated project](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/#templated-project-field).
 
-Bài thực hành không cần triển khai resource quản trị để chứng minh rủi ro này. Có thể đánh giá quyền và dùng ConfigMap vô hại trong namespace lab riêng.
+Exercises do not need to deploy administrative resources to prove this risk. You can evaluate permissions and use a harmless ConfigMap in a separate lab namespace.
 
-### 3.3. Credential Kubernetes quyết định tác động cuối
+### 3.3. Kubernetes credentials determine final impact
 
-AppProject là một lớp policy. Nếu credential triển khai có quyền rộng, phạm vi cho phép của default đáng được chú ý hơn. Nếu credential đã hạn chế namespace và resource, phải ghi rõ giới hạn đó trong kết luận.
+AppProject is one policy layer. If deployment credentials have broad permissions, `default`'s permissive scope warrants closer attention. If credentials are already restricted by namespace and resource, explicitly note those limits in the conclusion.
 
-Tài liệu Argo CD phân biệt quyền cần cho controller và khả năng thu hẹp write privileges tại cluster đích. [Argo CD Security: Cluster RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#cluster-rbac).
+Argo CD documentation distinguishes controller-needed permissions and narrowing write privileges on target clusters. [Argo CD Security: Cluster RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#cluster-rbac).
 
-Không tăng quyền credential chỉ để làm một phép thử “default rộng” thành công. Mục tiêu rà soát là mô tả phạm vi hiện tại và thiết kế phù hợp, không làm mọi lớp trở nên rộng.
+Do not elevate credential permissions just to make a "broad default" probe succeed. The goal of auditing is to describe current scope and appropriate design, not to make every layer broad.
 
-## 4. Rà soát theo sáu nhóm bằng chứng
+## 4. Audit across six groups of evidence
 
-### 4.1. Policy khai báo và nguồn sở hữu
+### 4.1. Declared policy and owning source
 
-Đọc AppProject live:
+Read the live AppProject:
 
 ~~~powershell
 kubectl --context management-lab -n argocd get appproject default -o yaml
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được AppProject default' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read default AppProject' }
 
 argocd proj get default --argocd-context shared-cd -o yaml
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được project qua Argo CD' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read project via Argo CD' }
 ~~~
 
-`management-lab` và `shared-cd` là tên minh họa cho Kubernetes context control plane và Argo CD context. Thay đúng instance đang được đánh giá.
+`management-lab` and `shared-cd` are illustrative names for the control plane Kubernetes context and Argo CD context. Substitute the exact instance being evaluated.
 
-Ghi lại:
+Record:
 
-- Source repos, destination và các pattern phủ định.
-- Resource allow/blacklist theo namespace/cấp cluster.
-- `sourceNamespaces` nếu sử dụng Application ở nhiều namespace.
-- Project roles, nhóm và token metadata cần rà soát.
-- Source integrity, sync window hoặc điều kiện khác đang có.
-- Nguồn Git/Helm/Kustomize/controller nào quản lý AppProject.
+- Source repos, destinations, and negation patterns.
+- Namespaced/cluster-scoped resource allow/blacklists.
+- `sourceNamespaces` if using Applications in multiple namespaces.
+- Project roles, groups, and token metadata requiring audit.
+- Source integrity, sync windows, or other existing conditions.
+- Which Git/Helm/Kustomize/controller source manages the AppProject.
 
-Một patch live có thể bị source quản trị hoàn nguyên. Muốn thay quyền bền vững cần sửa đúng nguồn sở hữu.
+A live patch can be reverted by the owning source. Sustainable permission changes require updating the owning source.
 
-### 4.2. Tập Application thực sự dùng default
+### 4.2. Applications actually using default
 
-Đọc Application trong toàn bộ phạm vi controller quản lý. Ví dụ dưới dùng `-A` khi người rà soát có quyền đọc các namespace cần thiết:
+Read Applications across the full scope managed by the controller. The example below uses `-A` when the auditor has permission to read the required namespaces:
 
 ~~~powershell
 $rawApps = kubectl --context management-lab get applications.argoproj.io -A -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được danh sách Application' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read Application list' }
 
 $appList = $rawApps | ConvertFrom-Json
 $defaultApps = @(
@@ -207,69 +207,69 @@ $defaultApps = @(
 $defaultApps | Sort-Object Namespace, Application | Format-Table -AutoSize
 ~~~
 
-Đây là inventory cho nguồn Application thông thường. Nếu sử dụng Source Hydrator hoặc kiểu nguồn khác, bổ sung các URL/field tương ứng.
+This is an inventory for standard Application sources. If using Source Hydrator or other source types, add the corresponding URLs/fields.
 
-Danh sách rỗng từ một tài khoản thiếu quyền không chứng minh không còn Application. Đối chiếu phạm vi watch của controller và lỗi truy vấn.
+An empty list from an under-privileged account does not prove no Applications exist. Cross-check controller watch scope and query errors.
 
-`automated.enabled` rỗng cũng không tự có nghĩa auto-sync tắt; phải đọc cả cấu trúc `automated` và semantics của phiên bản. Bảng này chỉ giúp tìm Application cần xem sâu, không tự chốt trạng thái vận hành.
+An empty `automated.enabled` does not automatically mean auto-sync is off either; inspect the `automated` structure and version semantics. This table only helps locate Applications needing deeper inspection, rather than settling operational state on its own.
 
-### 4.3. Nguồn tạo Application trong tương lai
+### 4.3. Future Application-creating sources
 
-Tìm theo nguồn cấu hình quản trị:
+Search across governance configuration sources:
 
-- AppProject default có được một Application nền tảng quản lý không.
-- ApplicationSet có template mặc định hoặc template trong từng generator không.
-- Project field có được lấy từ tham số do người khác sửa được không.
-- App of Apps có manifest con bỏ project không.
-- CI có lệnh `app create`/`app set` nào không chỉ định project.
-- Chart/Kustomize bootstrap có giá trị mặc định trả về default không.
+- Is the `default` AppProject managed by a platform Application?
+- Do ApplicationSets have default templates or per-generator templates?
+- Is the `project` field pulled from parameters editable by others?
+- Does App of Apps have child manifests omitting `project`?
+- Do CI scripts have `app create`/`app set` commands without specifying `project`?
+- Do bootstrap charts/Kustomize have defaults falling back to `default`?
 
-Owner reference có thể chỉ ra ApplicationSet, nhưng App of Apps có thể thể hiện qua tracking và nguồn Git thay vì owner reference. Không có owner reference không đủ để kết luận CR hoàn toàn độc lập.
+Owner references can reveal an ApplicationSet, whereas App of Apps may show up via tracking and Git sources instead of owner references. Lacking an owner reference is not enough to conclude a CR is standalone.
 
-Rà soát cả template và một số Application đã render/sinh thực tế. Chỉ sửa CR hiện tại có thể không ngăn nguồn sinh đưa ứng dụng trở lại default.
+Inspect both templates and a few rendered/generated Applications. Fixing only current CRs may fail to stop generating sources from putting apps back into `default`.
 
-### 4.4. Policy hiệu lực từ kế thừa và scoped entries
+### 4.4. Effective policy from inheritance and scoped entries
 
-Project-scoped repository/cluster registrations có thể bổ sung nguồn và destination khi Argo CD đánh giá project. Global project cũng có thể bổ sung cấu hình.
+Project-scoped repository/cluster registrations can add sources and destinations when Argo CD evaluates a project. Global projects can also add configuration.
 
-Ví dụ:
+Example:
 
 ~~~text
-AppProject default khai báo sourceRepos: []
-nhưng còn repository registration project: default
-→ Nguồn đó có thể vẫn tham gia policy hiệu lực
+AppProject default declares sourceRepos: []
+yet a repository registration with project: default remains
+→ That source may still participate in effective policy
 
-AppProject default khai báo destinations: []
-nhưng còn cluster registration project: default
-→ Destination ngầm có thể vẫn xuất hiện
+AppProject default declares destinations: []
+yet a cluster registration with project: default remains
+→ Implicit destinations may still appear
 ~~~
 
-Mã `GetAppProjectByName` ghép scoped repository URL và cluster destination trước khi trả project dùng để đánh giá. [Mã tổng hợp project hiệu lực](https://github.com/argoproj/argo-cd/blob/master/util/argo/argo.go).
+`GetAppProjectByName` merges scoped repository URLs and cluster destinations before returning the project used for evaluation. [Effective project composition code](https://github.com/argoproj/argo-cd/blob/master/util/argo/argo.go).
 
-Vì vậy cần inventory metadata của repository/cluster registrations có `project: default`, global project liên quan và quyền tự đăng ký thêm entry. Không in token/password chỉ để kiểm tra field project.
+Therefore, inventory metadata of repository/cluster registrations with `project: default`, relevant global projects, and permissions to register new entries. Do not print tokens/passwords just to check the `project` field.
 
-Một cluster scoped không có danh sách namespaces có thể bổ sung destination namespace rộng. Khi siết default, xem cả registration và quyền người có thể tạo/update registration đó.
+A scoped cluster without a `namespaces` list can add broad namespace destinations. When tightening `default`, inspect both registrations and who can create/update those registrations.
 
-### 4.5. Argo CD RBAC và policy.default
+### 4.5. Argo CD RBAC and policy.default
 
-Đọc các field RBAC cần thiết:
+Read the necessary RBAC fields:
 
 ~~~powershell
 $rawRbac = kubectl --context management-lab -n argocd get configmap argocd-rbac-cm -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được RBAC ConfigMap' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read RBAC ConfigMap' }
 
 $rbacConfig = $rawRbac | ConvertFrom-Json
 $rbacConfig.data.'policy.default'
 $rbacConfig.data.'policy.csv'
 ~~~
 
-Nếu môi trường dùng các field `policy.<name>.csv` hoặc cơ chế hợp nhất khác, phải đọc đủ policy được nạp. Xem nhóm SSO và các quyền cấp rộng qua role khác.
+If the environment uses `policy.<name>.csv` fields or other merging mechanisms, read all loaded policies. Inspect SSO groups and broad permissions granted via other roles.
 
-`policy.default` cấp role mặc định cho người dùng xác thực; quyền từ policy mặc định không bị giảm bằng một deny bổ sung theo cách đánh giá được tài liệu mô tả. Đây là lý do phải rà soát role mặc định riêng với AppProject default. [Argo CD RBAC: Default Policy](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#default-policy-for-authenticated-users).
+`policy.default` assigns a default role to authenticated users; permissions from the default policy are not reduced by an extra deny under the documented evaluation model. That is why the default role must be audited separately from AppProject `default`. [Argo CD RBAC: Default Policy](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#default-policy-for-authenticated-users).
 
-Nếu anonymous access được bật, cần xem nó nhận role nào. Không suy rằng khóa AppProject default đã xử lý xong quyền nhìn/sửa các resource Argo CD ở mức RBAC.
+If anonymous access is enabled, check which role it receives. Do not assume locking down AppProject `default` has finished handling RBAC permissions to view/edit Argo CD resources.
 
-Dùng đúng tài khoản nhóm để hỏi quyền:
+Use the right team account to query permissions:
 
 ~~~powershell
 argocd account can-i create applications 'default/review-demo' --argocd-context member-cd
@@ -277,54 +277,54 @@ argocd account can-i sync applications 'default/review-demo' --argocd-context me
 argocd account can-i update projects default --argocd-context member-cd
 ~~~
 
-Lệnh `account can-i` hỏi quyền API của danh tính hiện tại. Nó không tự đánh giá đầy đủ nội dung source/destination/manifest của một Application. Nếu dùng Application ở namespace khác control plane, đối tượng RBAC có thể cần định dạng chứa namespace tương ứng. [Tham chiếu argocd account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
+`account can-i` queries API permissions of the current identity. It does not fully evaluate an Application's source/destination/manifest content. If using Applications in namespaces other than the control plane, RBAC objects may require the format containing that namespace. [argocd account can-i reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
 
-### 4.6. Quyền Kubernetes trực tiếp và backend
+### 4.6. Direct Kubernetes permissions and backend
 
-Người có quyền tạo/patch Application hoặc AppProject trực tiếp trong Kubernetes có một đường vào khác với API Argo CD. Quyền sửa Secret cấu hình hoặc nguồn Git quản trị Argo CD cũng cần được xem.
+People with permission to create/patch Applications or AppProjects directly in Kubernetes have a different entry path than the Argo CD API. Permissions to edit config Secrets or Argo CD-managing Git sources must also be checked.
 
-Ở cluster đích, ghi rõ quyền của credential triển khai theo namespace, loại resource và verb. Không kết luận phạm vi chỉ từ một dòng AppProject.
+On target clusters, record deployment credential permissions by namespace, resource type, and verb. Do not conclude scope from a single AppProject line alone.
 
-## 5. Viết kết luận rà soát có thể hành động
+## 5. Write actionable audit findings
 
-Một phát hiện nên nêu bốn phần:
+A finding should state four parts:
 
 ~~~text
-Cấu hình:
-  default cho source/destination/resource nào
+Configuration:
+  which sources/destinations/resources default permits
 
-Đường sử dụng:
-  danh tính/nguồn sinh Application nào có thể chọn default
+Usage path:
+  which identities/Application-generating sources can select default
 
-Tác động có điều kiện:
-  credential và API hiện có cho phép gì
+Conditional impact:
+  what existing credentials and APIs allow
 
-Phương án:
-  project đích, nguồn cần sửa, kiểm thử và thời điểm siết
+Remediation plan:
+  target project, sources to update, testing, and tightening timing
 ~~~
 
-Ví dụ:
+Example:
 
-> ApplicationSet của nhóm commerce sinh Application không ghi project, nên chúng dùng default. Default cho nhiều repository và namespace; credential triển khai có write ở hai namespace sản phẩm. Cần chuyển template sang project commerce với nguồn/destination rõ, kiểm thử ứng dụng hiện tại và Application sinh mới, rồi thu hẹp default sau khi không còn phụ thuộc.
+> The commerce team's ApplicationSet generates Applications without specifying `project`, so they use `default`. `default` permits multiple repositories and namespaces; deployment credentials have write access in two product namespaces. We need to move the template to the `commerce` project with explicit sources/destinations, test existing and newly generated Applications, and then narrow `default` once no dependencies remain.
 
-Đây rõ hơn câu “default nguy hiểm, cần khóa”. Nó chỉ ra điều kiện tác động và công việc cụ thể.
+This is clearer than "default is dangerous, lock it down". It states conditional impact and concrete tasks.
 
-Bảng kế hoạch:
+Planning table:
 
-| Nhóm Application | Project hiện tại | Project đích | Nguồn phải sửa | Bằng chứng cần có |
+| Application group | Current project | Target project | Source to update | Required evidence |
 | --- | --- | --- | --- | --- |
-| Commerce | default | commerce | AppSet/Git quản trị | Source, namespace và resource đúng; sync đạt |
-| Platform bootstrap | default | platform-bootstrap | App of Apps | Đủ quyền quản trị cần thiết, người sửa nguồn được xác định |
-| Lab cũ | default | lab hoặc dừng | Manifest độc lập | Người sở hữu quyết định giữ/xóa |
-| Nguồn không rõ | default | Chưa quyết định | Cần truy ngược | Không siết mù trước khi xác định trách nhiệm |
+| Commerce | default | commerce | AppSet/owning Git | Right sources, namespaces, and resources; sync passes |
+| Platform bootstrap | default | platform-bootstrap | App of Apps | Necessary admin permissions present; source editors identified |
+| Legacy lab | default | lab or retire | Standalone manifest | Owner decides keep/delete |
+| Unknown source | default | Undecided | Trace back | Do not tighten blindly before establishing responsibility |
 
-Không mặc định đưa mọi ứng dụng vào một project mới vẫn có `'*'` ở tất cả chiều. Tên mới chỉ tạo tổ chức, chưa thu hẹp quyền.
+Do not automatically move all apps into a new project that still has `'*'` across all dimensions. A new name only adds organization; it does not narrow permissions.
 
-## 6. Chuyển Application sang project cụ thể
+## 6. Migrating Applications to explicit projects
 
-### 6.1. Thiết kế project theo nhu cầu thật
+### 6.1. Design projects around real needs
 
-Ví dụ project cho lab ConfigMap:
+Example project for a ConfigMap lab:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -344,38 +344,38 @@ spec:
       kind: ConfigMap
 ~~~
 
-Production cần các loại resource thực tế và nguồn/destination phù hợp, gồm Helm chart/values, custom resource và resource do controller tạo khi cần cho quan sát. Không sao chép allowlist ConfigMap sang workload thật rồi coi lỗi sau đó là lỗi Argo CD.
+Production needs actual resource types and suitable sources/destinations, including Helm charts/values, custom resources, and controller-created resources where needed for observability. Do not copy a ConfigMap allowlist onto real workloads and then treat subsequent errors as Argo CD bugs.
 
-Nếu Application cần quản lý tài nguyên nền tảng, đặt vào project quản trị với quyền và nguồn được quản lý phù hợp; đừng giải quyết bằng cách giữ default rộng cho mọi nhóm.
+If an Application must manage platform resources, place it in an administrative project with properly governed permissions and sources; do not solve it by keeping `default` broad for every team.
 
-### 6.2. Chuyển đúng nguồn sở hữu
+### 6.2. Update at the right owning source
 
-Với Application độc lập, đổi `spec.project` ở nguồn khai báo. Với ApplicationSet, đổi template hoặc nguồn tham số. Với App of Apps, đổi manifest con trong Git.
+For standalone Applications, update `spec.project` in the declarative source. For ApplicationSets, update the template or parameter source. For App of Apps, update child manifests in Git.
 
-Có thể dùng CLI `app set --project` trong tình huống quản trị phù hợp, nhưng nếu nguồn khai báo còn giá trị cũ thì thay đổi live có thể bị ghi đè. Người thực hiện phải có quyền với project đích.
+CLI `app set --project` can be used in appropriate admin scenarios, but if the declarative source still holds the old value, live edits can be overwritten. The operator must have permissions on the target project.
 
-Giữ nguyên tên Application, namespace CR, repository, revision, destination và tập resource trong lần chuyển nếu mục tiêu chỉ thay project. Điều này giúp cô lập phép thử, giảm việc lẫn migration dữ liệu hoặc đổi ownership resource vào thay đổi policy.
+Keep the Application name, CR namespace, repository, revision, destination, and resource set unchanged during the move if the sole goal is switching projects. This isolates the test and avoids mixing data migration or resource ownership changes into a policy change.
 
-### 6.3. Không cần xóa Application để đổi project
+### 6.3. No need to delete an Application to change its project
 
-Chuyển project không đòi hỏi xóa rồi tạo lại Application. Xóa Application có thể kích hoạt resources finalizer/cascading deletion, làm thay đổi vòng đời workload và dữ liệu.
+Switching projects does not require deleting and recreating the Application. Deleting an Application can trigger resource finalizers/cascading deletion, altering workload and data lifecycles.
 
-Nếu Application đang có operation chạy, đánh giá thời điểm chuyển và nguồn tự động có thể ghi tiếp. Việc siết policy không là lệnh tự dừng mọi operation đã bắt đầu.
+If the Application has an active operation running, consider timing and automated sources that could write next. Tightening policy is not a command that automatically halts every operation already started.
 
-Sau chuyển:
+After switching:
 
-- Đọc `spec.project` live.
-- Kiểm tra source/destination/resource được project mới cho phép.
-- Kiểm tra condition và revision.
-- Thực hiện thao tác sync đã xác định phạm vi.
-- Đối chiếu UID và trạng thái resource nếu việc giữ object là yêu cầu.
-- Xác nhận lần reconcile/generate tiếp theo không đưa Application về default.
+- Inspect live `spec.project`.
+- Verify source/destination/resources are allowed by the new project.
+- Inspect conditions and revisions.
+- Execute a scoped sync operation.
+- Check resource UIDs and status if preserving objects is required.
+- Confirm the next reconcile/generate pass does not revert the Application to `default`.
 
-## 7. Thu hẹp default sau khi xử lý phụ thuộc
+## 7. Narrowing default after handling dependencies
 
-### 7.1. Mẫu policy dành cho default không triển khai ứng dụng
+### 7.1. Policy pattern for a default project that deploys no applications
 
-Mẫu dưới minh họa ý định chặn triển khai bằng default sau khi các phụ thuộc đã được xử lý:
+The pattern below illustrates the intent to block deployments through `default` once dependencies are handled:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -396,55 +396,55 @@ spec:
       kind: '*'
 ~~~
 
-Đoạn này cần được hợp nhất/áp dụng trong nguồn quản lý AppProject hiện tại, rồi đọc lại những field liên quan. Đừng giả định việc bỏ một field khỏi manifest mới sẽ xóa giá trị live do công cụ khác quản lý trước đó.
+This snippet must be merged/applied in the current AppProject management source, then the relevant fields read back. Do not assume omitting a field from a new manifest removes live values previously managed by another tool.
 
-Mẫu dùng blacklist resource namespaced và cấp cluster tường minh để thể hiện ý định chặn resource. Nó không tự thu hồi credential Git/Kubernetes, xóa role token hoặc thay global RBAC.
+The pattern uses explicit namespaced and cluster-scoped resource blacklists to express intent to block resources. It does not revoke Git/Kubernetes credentials, delete role tokens, or replace global RBAC.
 
-Không dùng `sourceRepos: ['!*']` làm “deny all”: đó là rule không hợp lệ theo validation Argo CD. Danh sách source/destination rỗng cũng cần đi cùng việc rà soát scoped registrations và kế thừa như phần trước.
+Do not use `sourceRepos: ['!*']` as a "deny all": that is an invalid rule under Argo CD validation. Empty source/destination lists must also be paired with auditing scoped registrations and inheritance as covered earlier.
 
-### 7.2. sourceNamespaces không là thay thế RBAC hoặc khóa resource
+### 7.2. sourceNamespaces is not an RBAC or resource lock
 
-`sourceNamespaces` liên quan namespace chứa Application trong mô hình Application ở nhiều namespace. Nó không phải danh sách namespace workload.
+`sourceNamespaces` relates to namespaces containing Applications under the Applications-in-multiple-namespaces model. It is not a list of workload namespaces.
 
-Ứng dụng trong namespace control plane có cách đánh giá riêng; đừng coi `sourceNamespaces: []` là bằng chứng mọi Application đều bị cấm tham chiếu project. Kiểm chứng việc triển khai bằng source/destination/resource policy và quyền API phù hợp.
+Applications in the control plane namespace have separate evaluation rules; do not treat `sourceNamespaces: []` as proof all Applications are forbidden from referencing the project. Verify deployment via source/destination/resource policies and appropriate API permissions.
 
-### 7.3. Giữ khả năng quản trị và khôi phục policy
+### 7.3. Keep governance and policy recovery ready
 
-Trước thay đổi cần có:
+Before the change, ensure:
 
-- Bản cấu hình cũ và nguồn commit đã xác định.
-- Tài khoản quản trị phù hợp vẫn truy cập được control plane.
-- Project đích và quyền của Application hợp lệ đã được kiểm chứng.
-- Danh sách Application cố ý còn default, nếu có.
-- Người chịu trách nhiệm xử lý lỗi và rollback policy cụ thể.
+- The old configuration and exact commit are identified.
+- Suitable admin accounts can still reach the control plane.
+- Target projects and permissions for valid Applications are verified.
+- Any intentionally remaining `default` Applications are listed, if any.
+- Specific owners for troubleshooting and policy rollback are assigned.
 
-Rollback ở đây là thay lại policy đã xác định khi cần, không nhất thiết mở toàn bộ wildcard. Nếu policy mới làm một ứng dụng chưa chuyển bị chặn, ưu tiên xử lý đúng project/phụ thuộc đã biết.
+Rollback here means restoring the defined policy when needed, not necessarily opening all wildcards. If the new policy blocks an unmigrated application, prioritize fixing the known project/dependency properly.
 
-Argo CD API có thể từ chối một thay đổi project khi nó làm source/destination của Application đang dùng trở thành không hợp lệ. Cần xử lý phụ thuộc và đọc lỗi; không dùng việc gửi patch trực tiếp qua Kubernetes như cách bỏ qua tín hiệu đó cho xong. [Mã cập nhật project](https://github.com/argoproj/argo-cd/blob/master/server/project/project.go).
+The Argo CD API may reject a project update if it renders an active Application's source/destination invalid. Resolve dependencies and read errors; do not use direct Kubernetes patching to ignore that signal. [Project update code](https://github.com/argoproj/argo-cd/blob/master/server/project/project.go).
 
-## 8. Thực hành trên Argo CD lab riêng
+## 8. Lab on a dedicated Argo CD instance
 
-### 8.1. Điều kiện
+### 8.1. Prerequisites
 
-Phần đọc inventory có thể dùng cho rà soát môi trường được phép. Phần thay quyền default dưới đây chỉ thực hiện trên instance lab dành riêng, không có Application khác phụ thuộc.
+Reading inventories can be used to audit authorized environments. Changing `default` permissions below must be performed only on a dedicated lab instance with no other dependent Applications.
 
-Giả định:
+Assumptions:
 
-| Thành phần | Tên lab |
+| Component | Lab name |
 | --- | --- |
-| Kubernetes context của cluster lab | `lab-k8s` |
+| Lab cluster Kubernetes context | `lab-k8s` |
 | Argo CD CLI context | `lab-cd` |
-| Namespace control plane | `argocd` |
-| Namespace workload | `default-review-lab` |
-| Repository lab | `https://git.example.com/lab/default-review.git` |
-| Application cần chuyển | `default-audit-demo` |
-| Project đích | `commerce-lab` |
+| Control plane namespace | `argocd` |
+| Workload namespace | `default-review-lab` |
+| Lab repository | `https://git.example.com/lab/default-review.git` |
+| Application to migrate | `default-audit-demo` |
+| Target project | `commerce-lab` |
 
-Không có auto-sync, hook, Force/Replace hay dữ liệu thật. Namespace workload được tạo riêng ngoài đường dẫn nguồn Application.
+No auto-sync, hooks, Force/Replace, or real data. The workload namespace is created separately outside the Application source path.
 
-### 8.2. Chuẩn bị hai đường dẫn ConfigMap
+### 8.2. Prepare two ConfigMap paths
 
-Repository lab:
+Lab repository:
 
 ~~~text
 default-review/
@@ -478,9 +478,9 @@ data:
   test: default-must-not-deploy
 ~~~
 
-Commit/push và lấy SHA đầy đủ. Hai marker khác tên để không lẫn một resource đã tồn tại với kết quả phép thử mới.
+Commit/push and grab the full SHA. Two differently named markers avoid confusing an existing resource with a new test result.
 
-### 8.3. Tạo Application dùng default và sync baseline
+### 8.3. Create an Application using default and sync baseline
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -499,17 +499,17 @@ spec:
     namespace: default-review-lab
 ~~~
 
-Apply manifest quản trị, kiểm tra đúng context và sync:
+Apply the managed manifest, verify the right context, and sync:
 
 ~~~powershell
 argocd app sync default-audit-demo --argocd-context lab-cd --prune=false --dry-run=false
-if ($LASTEXITCODE -ne 0) { throw 'Baseline lab chưa sync được' }
+if ($LASTEXITCODE -ne 0) { throw 'Lab baseline failed to sync' }
 
 $rawAppBefore = kubectl --context lab-k8s -n argocd get application default-audit-demo -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được Application baseline' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read baseline Application' }
 
 $rawMarkerBefore = kubectl --context lab-k8s -n default-review-lab get configmap migrated-project-marker -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được ConfigMap baseline' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read baseline ConfigMap' }
 
 $appBefore = $rawAppBefore | ConvertFrom-Json
 $markerBefore = $rawMarkerBefore | ConvertFrom-Json
@@ -517,77 +517,77 @@ $appUidBefore = $appBefore.metadata.uid
 $markerUidBefore = $markerBefore.metadata.uid
 ~~~
 
-Nếu default của instance lab đã bị hạn chế sẵn, không mở rộng một môi trường dùng chung để ép phép thử này. Sử dụng instance riêng hoặc ghi rõ baseline hiện có và thiết kế lab phù hợp.
+If `default` on the lab instance is already restricted, do not widen a shared environment to force this test. Use a dedicated instance or document the existing baseline and design the lab accordingly.
 
-### 8.4. Tạo project hẹp và đổi spec.project
+### 8.4. Create a narrow project and update spec.project
 
-Tạo `commerce-lab` theo mẫu phần 6, với URL và namespace lab thật. Giữ ConfigMap là resource duy nhất cần thiết.
+Create `commerce-lab` following section 6, using the real lab URL and namespace. Keep ConfigMap as the only needed resource.
 
-Sửa file quản trị Application:
+Edit the Application's managed file:
 
 ~~~yaml
 spec:
   project: commerce-lab
 ~~~
 
-Hợp nhất thay đổi vào manifest đầy đủ, giữ các field khác. Apply rồi đọc lại:
+Merge the change into the full manifest, keeping other fields intact. Apply and read back:
 
 ~~~powershell
 $rawAppAfter = kubectl --context lab-k8s -n argocd get application default-audit-demo -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được Application sau chuyển' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read Application after switch' }
 
 $appAfter = $rawAppAfter | ConvertFrom-Json
-if ($appAfter.spec.project -ne 'commerce-lab') { throw 'Project live chưa đúng' }
-if ($appAfter.metadata.uid -ne $appUidBefore) { throw 'Application đã bị tạo lại ngoài dự kiến' }
+if ($appAfter.spec.project -ne 'commerce-lab') { throw 'Live project is wrong' }
+if ($appAfter.metadata.uid -ne $appUidBefore) { throw 'Application was recreated unexpectedly' }
 
 argocd app get default-audit-demo --argocd-context lab-cd --refresh
-if ($LASTEXITCODE -ne 0) { throw 'Không refresh được Application đã chuyển' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to refresh migrated Application' }
 
 argocd app sync default-audit-demo --argocd-context lab-cd --prune=false --dry-run=false
-if ($LASTEXITCODE -ne 0) { throw 'Project đích chưa đáp ứng ứng dụng lab' }
+if ($LASTEXITCODE -ne 0) { throw 'Target project does not support the lab application' }
 ~~~
 
-Kiểm tra ConfigMap vẫn cùng UID. Nếu UID đổi, cần điều tra thao tác ngoài phạm vi; không coi việc cùng tên là bằng chứng object đã được giữ.
+Verify the ConfigMap keeps the same UID. If the UID changed, investigate out-of-scope operations; do not treat having the same name as proof the object was preserved.
 
-### 8.5. Siết default trên instance lab
+### 8.5. Tighten default on the lab instance
 
-Chạy inventory để xác nhận không còn Application cần default trong instance lab. Xem cả nguồn sinh và scoped registrations/global project có liên quan.
+Run the inventory to confirm no Applications still need `default` in the lab instance. Check generating sources and related scoped registrations/global projects as well.
 
-Áp dụng policy default hạn chế ở phần 7 bằng nguồn quản trị của lab. Đọc lại YAML live và kiểm tra project `commerce-lab` không bị thay đổi ngoài ý định.
+Apply the restricted `default` policy from section 7 via the lab's management source. Read back the live YAML and verify project `commerce-lab` was not altered unintentionally.
 
-Không xóa AppProject default. Không xóa Application đã chuyển. Đây là thay đổi policy, không phải thao tác decommission workload.
+Do not delete the `default` AppProject. Do not delete the migrated Application. This is a policy change, not a workload decommission.
 
-### 8.6. Positive test: ứng dụng đã chuyển tiếp tục cập nhật
+### 8.6. Positive test: migrated application continues updating
 
-Đổi dữ liệu marker trong đường dẫn `active`:
+Change the marker data in the `active` path:
 
 ~~~yaml
 data:
   stage: after-default-restriction
 ~~~
 
-Commit/push, lấy SHA mới và cập nhật `targetRevision` của Application đã chuyển qua nguồn khai báo. Refresh rồi sync:
+Commit/push, get the new SHA, and update `targetRevision` of the migrated Application via the declarative source. Refresh then sync:
 
 ~~~powershell
 argocd app get default-audit-demo --argocd-context lab-cd --refresh
-if ($LASTEXITCODE -ne 0) { throw 'Không refresh được positive test' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to refresh positive test' }
 
 argocd app sync default-audit-demo --argocd-context lab-cd --prune=false --dry-run=false
-if ($LASTEXITCODE -ne 0) { throw 'Ứng dụng đã chuyển bị gián đoạn ngoài dự kiến' }
+if ($LASTEXITCODE -ne 0) { throw 'Migrated application disrupted unexpectedly' }
 
 $rawPositive = kubectl --context lab-k8s -n default-review-lab get configmap migrated-project-marker -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được kết quả positive test' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read positive test result' }
 
 $positive = $rawPositive | ConvertFrom-Json
-if ($positive.data.stage -ne 'after-default-restriction') { throw 'Dữ liệu marker chưa cập nhật' }
-if ($positive.metadata.uid -ne $markerUidBefore) { throw 'Marker đã bị tái tạo ngoài dự kiến' }
+if ($positive.data.stage -ne 'after-default-restriction') { throw 'Marker data not updated' }
+if ($positive.metadata.uid -ne $markerUidBefore) { throw 'Marker was recreated unexpectedly' }
 ~~~
 
-Phép thử có thay đổi dữ liệu thật trong ConfigMap lab giúp chứng minh đường cập nhật hoạt động sau khi default bị siết, thay vì chỉ nhìn một trạng thái Synced cũ.
+Testing an actual data update in the lab ConfigMap proves the update path works after `default` is tightened, rather than merely checking an old `Synced` status.
 
-### 8.7. Negative test: Application mới dùng default bị chặn
+### 8.7. Negative test: new Application using default is blocked
 
-Tạo Application lab mới trỏ vào đường dẫn `blocked`. Ví dụ cố ý bỏ `spec.project`:
+Create a new lab Application pointing to the `blocked` path. Example intentionally omitting `spec.project`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -605,113 +605,113 @@ spec:
     namespace: default-review-lab
 ~~~
 
-Có thể Kubernetes nhận CR hợp lệ schema; Argo CD vẫn phải đánh giá theo default. Nếu tạo qua API Argo CD, validation có thể từ chối ngay trước khi CR được lưu. Chọn đường vào rõ để diễn giải kết quả.
+Kubernetes may accept the schema-valid CR; Argo CD still evaluates it under `default`. If created via the Argo CD API, validation may reject it before the CR is saved. Choose a clear entry path to interpret results.
 
-Sau refresh và khi controller đã xử lý, đọc condition:
+After refresh and controller processing, read the conditions:
 
 ~~~powershell
 $rawProbe = kubectl --context lab-k8s -n argocd get application omitted-project-probe -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được CR probe được tạo qua Kubernetes' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read probe CR created via Kubernetes' }
 
 $probe = $rawProbe | ConvertFrom-Json
 $probe.status.conditions | Format-Table type, message -Wrap
 ~~~
 
-Thử sync và lưu exit code ngay:
+Attempt sync and save exit code immediately:
 
 ~~~powershell
 $probeOutput = argocd app sync omitted-project-probe --argocd-context lab-cd --prune=false --dry-run=false 2>&1
 $probeExitCode = $LASTEXITCODE
 $probeOutput
-if ($probeExitCode -eq 0) { throw 'Probe dùng default chưa bị chặn như dự kiến' }
+if ($probeExitCode -eq 0) { throw 'Probe using default was not blocked as expected' }
 ~~~
 
-Đọc message để bảo đảm lỗi liên quan project/source/destination/resource policy. Một lỗi token CLI hết hạn không chứng minh default đã được giới hạn.
+Read the message to ensure the error relates to project/source/destination/resource policy. An expired CLI token error does not prove `default` is restricted.
 
-Kiểm tra marker không có:
+Verify the marker is absent:
 
 ~~~powershell
 $unexpectedMarker = kubectl --context lab-k8s -n default-review-lab get configmap should-not-deploy-from-default --ignore-not-found -o name
-if ($LASTEXITCODE -ne 0) { throw 'Không kiểm tra được negative marker' }
-if ($unexpectedMarker) { throw 'Marker negative tồn tại ngoài dự kiến' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to check negative marker' }
+if ($unexpectedMarker) { throw 'Negative marker exists unexpectedly' }
 ~~~
 
-Có thể thử thêm một probe ghi tường minh `project: default`. Cả bỏ field và ghi default đều phải đi vào policy đã thiết kế.
+You can also test another probe explicitly writing `project: default`. Both omitting the field and writing `default` must hit the designed policy.
 
-### 8.8. Kiểm thử quyền danh tính riêng
+### 8.8. Test separate identity permissions
 
-Kiểm tra bằng tài khoản nhóm rằng họ không được tự mở lại AppProject default hoặc chuyển sang project rộng khác ngoài vai trò.
+Verify with a team account that they cannot reopen AppProject `default` themselves or switch to another broad project outside their role.
 
-Điều này khác negative test ở trên: tài khoản admin có thể được phép gửi yêu cầu sync ở tầng RBAC, nhưng controller vẫn từ chối manifest do AppProject. Một lần `can-i` trả “yes” không chứng minh source/destination/resource sẽ qua policy.
+This differs from the negative test above: an admin account may be allowed to submit a sync request at the RBAC layer, yet the controller rejects manifests due to AppProject. A `can-i` returning "yes" does not prove source/destination/resources will pass policy.
 
-Kết quả lab cần lưu cả hai lớp, cùng phiên bản Argo CD và thời điểm kiểm tra.
+Lab results should save both layers, along with the Argo CD version and test timestamp.
 
-## 9. Theo dõi sau thay đổi
+## 9. Monitor after changes
 
-Một thay đổi policy hoàn tất cần quan sát cả hiện tại và lần tạo Application tiếp theo.
+A completed policy change requires observing both current state and subsequent Application creation.
 
-Kiểm tra:
+Check:
 
-- Application cũ đã nằm ở project đích và vẫn cập nhật đúng revision.
-- Generator/pipeline mới không sinh Application vào default ngoài ý định.
-- Default policy không bị nguồn bootstrap/Helm/GitOps hoàn nguyên.
-- Không có scoped repository/cluster mới gắn default ngoài kế hoạch.
-- Không có condition mới về source/destination/resource trên các ứng dụng đã chuyển.
-- Quyền quản trị default được giới hạn theo danh tính đã xác định.
-- Các ngoại lệ còn dùng default có chủ sở hữu, lý do và thời điểm xem lại.
+- Old Applications sit in target projects and continue updating cleanly to new revisions.
+- New generators/pipelines do not spawn Applications into `default` unintentionally.
+- `default` policy is not reverted by bootstrap/Helm/GitOps sources.
+- No new scoped repositories/clusters attach to `default` unexpectedly.
+- No new source/destination/resource conditions appear on migrated apps.
+- Administrative access to `default` is restricted to designated identities.
+- Any exceptions still using `default` have an owner, justification, and review date.
 
-Không dùng số Application trong default bằng 0 làm tiêu chí duy nhất. Nếu người dùng hoặc template vẫn tạo được Application mới vào default rộng, đường phụ thuộc có thể quay lại sau lần triển khai tiếp theo.
+Do not use "0 Applications in default" as the sole criterion. If users or templates can still create new Applications in a broad `default`, dependency paths can return on the next deployment.
 
-Nếu siết policy làm cleanup/deletion bị ảnh hưởng, đọc resource permissions, finalizer và credential liên quan. Không dùng xóa Application hoặc gỡ finalizer như cách sửa lỗi quyền rộng mặc định.
+If tightening policy affects cleanup/deletion, inspect resource permissions, finalizers, and related credentials. Do not use deleting Applications or stripping finalizers as the default fix for broad permission errors.
 
-## 10. Các ngộ nhận cần loại bỏ
+## 10. Misconceptions to eliminate
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| default project giống Kubernetes namespace default | Hai đối tượng khác nhau |
-| Không ghi project thì không dùng AppProject | Field rỗng được hiểu là default |
-| Tạo project mới là đã giảm quyền | Phải giảm phạm vi source/destination/resource và quản trị quyền chọn project |
-| Chỉ bỏ wildcard source là đủ | Còn destination, resource, scoped entries, kế thừa và RBAC |
-| default project rộng nghĩa ai cũng cluster-admin | Tác động còn phụ thuộc danh tính, quyền API, credential và nguồn |
-| policy.default là cấu hình AppProject | Đây là role mặc định trong Argo CD RBAC |
-| Siết default tự thu hồi token và credential | Cần xử lý vòng đời credential/role riêng |
-| Đổi project cần xóa/tạo lại Application | Có thể cập nhật field ở đúng nguồn sở hữu |
-| can-i sync trả yes thì manifest sẽ được triển khai | RBAC API và AppProject policy là các lớp khác nhau |
-| Một file AppProject có danh sách rỗng chứng minh quyền hiệu lực rỗng | Cần xem registration scoped và cấu hình tổng hợp |
-| Application đang Synced cũ là đủ chứng minh không gián đoạn | Cần một cập nhật được kiểm soát và đọc kết quả mới |
+| `default` project is the same as Kubernetes `default` namespace | Two different objects |
+| Omitting `project` means not using an AppProject | Empty field resolves to `default` |
+| Creating a new project reduces permissions by itself | Source/destination/resource scope must be narrowed and project selection governed |
+| Removing source wildcards is enough | Also destinations, resources, scoped entries, inheritance, and RBAC |
+| A broad `default` project means everyone is `cluster-admin` | Impact also depends on identities, API permissions, credentials, and sources |
+| `policy.default` is an AppProject config | It is the default role in Argo CD RBAC |
+| Tightening `default` automatically revokes tokens and credentials | Credential/role lifecycles must be handled separately |
+| Changing projects requires deleting/recreating the Application | The field can be updated in the owning source |
+| `can-i sync` returning yes means manifests will deploy | API RBAC and AppProject policy are separate layers |
+| An AppProject file with empty lists proves zero effective permissions | Scoped registrations and composite configs must be inspected |
+| An Application still `Synced` from earlier proves zero disruption | A controlled update and fresh result inspection are required |
 
-## 11. Tự kiểm tra và tiêu chí hoàn thành
+## 11. Self-check and completion criteria
 
-**Ứng dụng ở namespace commerce nhưng không khai báo project có còn liên quan default không?**
+**Does an app in namespace `commerce` without `project` declared still relate to `default`?**
 
-Có. Namespace workload không chọn AppProject; project rỗng được hiểu là default.
+Yes. The workload namespace does not select the AppProject; an empty project resolves to `default`.
 
-**Đã chuyển mọi Application live sang project khác, có thể dừng rà soát không?**
+**Once all live Applications are moved to other projects, can auditing stop?**
 
-Chưa. Cần xem ApplicationSet, App of Apps, pipeline và quyền người có thể tạo Application mới hoặc sửa policy.
+Not yet. You must inspect ApplicationSets, App of Apps, pipelines, and who can create new Applications or edit policies.
 
-**sourceRepos và destinations đều rỗng có luôn khóa default không?**
+**Do empty `sourceRepos` and `destinations` always lock down `default`?**
 
-Không thể kết luận từ hai field đó riêng lẻ. Scoped registrations và cấu hình hiệu lực khác còn cần được kiểm tra, cùng quyền resource và bằng chứng thực thi.
+You cannot conclude from those two fields alone. Scoped registrations and other effective configurations must be checked, along with resource permissions and execution evidence.
 
-**Muốn thu hẹp default có nên xóa project đó không?**
+**To narrow `default`, should that project be deleted?**
 
-Không dùng xóa project để thay quản lý policy. Default là tên bảo lưu trong Argo CD; thiết kế và kiểm chứng quyền hạn chế trên nó.
+Do not use project deletion in place of policy management. `default` is a reserved name in Argo CD; design and verify restrictions on it.
 
-**Nếu Application cũ bị chặn sau siết, có nên mở lại tất cả wildcard không?**
+**If an old Application gets blocked after tightening, should all wildcards be reopened?**
 
-Cần xác định phụ thuộc còn thiếu và khôi phục/sửa đúng phạm vi đã biết. Việc mở toàn bộ có thể làm mất mục tiêu thay đổi.
+Identify the missing dependency and restore/fix only the known scope. Opening everything can defeat the goal of the change.
 
-Bạn hoàn thành bài khi có một kết quả rà soát bao gồm:
+You have completed this lesson when you have an audit report containing:
 
-- Policy default khai báo và các nguồn tạo quyền hiệu lực.
-- Danh sách Application dùng default, kể cả field rỗng.
-- Nguồn tạo Application hiện tại và trong tương lai.
-- Quyền Argo CD RBAC, policy.default và quyền Kubernetes liên quan.
-- Project đích, người sở hữu và kế hoạch chuyển từng nhóm ứng dụng.
-- Positive test cho cập nhật ứng dụng hợp lệ sau chuyển.
-- Negative test cho Application mới chọn default hoặc bỏ project.
-- Bằng chứng UID/resource và condition phù hợp với mục tiêu.
-- Nguồn quản trị policy, phương án khôi phục và theo dõi sau thay đổi.
+- Declared `default` policy and sources contributing to effective permissions.
+- List of Applications using `default`, including empty fields.
+- Current and future Application-creating sources.
+- Argo CD RBAC, `policy.default`, and related Kubernetes permissions.
+- Target projects, owners, and migration plan per application group.
+- Positive test for valid application updates after migration.
+- Negative test for new Applications selecting `default` or omitting `project`.
+- UID/resource and condition evidence matching objectives.
+- Policy governance source, recovery plan, and post-change monitoring.
 
-Rà soát default project là công việc nối policy với cách ứng dụng thực sự được tạo và vận hành. Quyền được thu hẹp có ý nghĩa khi nguồn sinh Application, danh tính quản trị, credential và kiểm thử đều phù hợp với phạm vi phân phối GitOps đã chọn.
+Auditing the `default` project connects policy to how applications are actually created and operated. Narrowed permissions are meaningful when generating sources, admin identities, credentials, and testing all align with the chosen GitOps delivery scope.

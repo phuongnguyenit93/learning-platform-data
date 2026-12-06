@@ -1,89 +1,89 @@
-# Chọn phương án endpoint qua cổng, tên miền hoặc reverse proxy
+# Choosing an Endpoint Strategy via Port, Domain Name, or Reverse Proxy
 
-> **Chương:** Container  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý và phân phối artifact trong chuỗi build/phát hành, gồm hosted/proxy/group repository, Maven, npm, Docker registry, quyền truy cập, chính sách lưu giữ, tích hợp CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Container  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage and distribute artifacts across build/release pipelines, including hosted/proxy/group repositories, Maven, npm, Docker registry, access permissions, retention policies, CI/CD integration, backup, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Giải thích endpoint mà Docker/OCI client sử dụng để truy cập registry.
-2. So sánh Docker connector port, hostname/virtual host và reverse proxy.
-3. Chọn phương án theo DNS, TLS, firewall, CI runner và Kubernetes.
-4. Cấu hình routing, authentication và privilege cho pull/push.
-5. Kiểm thử endpoint và chẩn đoán lỗi DNS, TLS, 401/403, 404, timeout.
-6. Lập kế hoạch migration endpoint có kiểm soát.
+After this lesson, you will be able to:
+1. Explain the endpoints Docker/OCI clients use to access a registry.
+2. Compare Docker connector ports, hostnames/virtual hosts, and reverse proxies.
+3. Choose an approach based on DNS, TLS, firewalls, CI runners, and Kubernetes.
+4. Configure routing, authentication, and privileges for pull/push.
+5. Test endpoints and diagnose DNS, TLS, 401/403, 404, and timeout errors.
+6. Plan a controlled endpoint migration.
 
-## 1. Endpoint registry là gì?
+## 1. What Is a Registry Endpoint?
 
-Docker image thường được tham chiếu như sau:
+Docker images are typically referenced as follows:
 
 ~~~text
 registry.example.com/team/inventory-api:2.4.0
 ~~~
 
-`registry.example.com` là registry endpoint; phần còn lại xác định image và tag. Khi cần định danh nội dung ổn định, consumer có thể dùng digest như `registry.example.com/team/inventory-api@sha256:<digest>`.
+`registry.example.com` is the registry endpoint; the remainder identifies the image and tag. When a stable content identifier is required, consumers can use a digest such as `registry.example.com/team/inventory-api@sha256:<digest>`.
 
-Với Sonatype Nexus Repository, Docker repository có thể là hosted, proxy hoặc group. Client phải kết nối tới endpoint được ánh xạ đúng vào repository theo **Docker Registry HTTP API**. URL của trang UI hoặc URL Maven như `/repository/maven-public/` không tự biến thành Docker registry.
+With Sonatype Nexus Repository, a Docker repository can be hosted, proxy, or group. Clients must connect to an endpoint properly mapped to the repository under the **Docker Registry HTTP API**. UI page URLs or Maven URLs like `/repository/maven-public/` do not automatically act as a Docker registry.
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 | --- | --- | --- |
-| Nexus repository | `docker-internal` | Cấu hình logic hosted/proxy/group |
-| Connector/listener | Cổng riêng của Docker repository | Nhận request và gắn với repository |
-| Public endpoint | `registry.example.com:5443` | Địa chỉ Docker client dùng |
+| Nexus repository | `docker-internal` | Hosted/proxy/group logical configuration |
+| Connector/listener | Dedicated port for the Docker repository | Accepts requests and binds to the repository |
+| Public endpoint | `registry.example.com:5443` | Address used by Docker clients |
 
-Endpoint public có thể kết nối trực tiếp tới connector hoặc đi qua reverse proxy/load balancer. Proxy không thay thế repository recipe; nó route request tới listener phù hợp.
+The public endpoint can connect directly to the connector or pass through a reverse proxy/load balancer. A proxy does not replace a repository recipe; it routes requests to the appropriate listener.
 
 ~~~mermaid
 flowchart LR
     C["Docker / OCI client"] --> D["DNS resolve"]
     D --> T["TCP + TLS"]
-    T --> R["Connector hoặc reverse proxy"]
+    T --> R["Connector or reverse proxy"]
     R --> N["Nexus Docker repository"]
-    N --> B["Blob store và metadata"]
-    N --> U["Upstream registry khi proxy cần tải"]
+    N --> B["Blob store and metadata"]
+    N --> U["Upstream registry when proxy needs to fetch"]
 ~~~
 
-Pull từ hosted trả image đã lưu; proxy có thể cần truy cập upstream khi cache miss/revalidation; group phân giải từ các member cùng format theo cấu hình.
+Pulling from hosted returns stored images; proxy may need to reach upstream on cache misses/revalidation; group resolves across same-format members per configuration.
 
-## 2. Ba phương án công bố endpoint
+## 2. Three Approaches to Exposing Endpoints
 
-Ba cách triển khai phổ biến là:
-- **Docker connector port:** Nexus lắng nghe repository qua một cổng riêng; client dùng hostname kèm port.
-- **Hostname/virtual host:** client dùng hostname riêng; DNS và cơ chế route ánh xạ hostname tới repository.
-- **Reverse proxy:** proxy/load balancer nhận request, xử lý TLS và chuyển tiếp tới connector/repository tương ứng.
+Three common deployment approaches are:
+- **Docker connector port:** Nexus listens for the repository on a dedicated port; clients use hostname plus port.
+- **Hostname/virtual host:** clients use dedicated hostnames; DNS and routing mechanisms map hostnames to repositories.
+- **Reverse proxy:** a proxy/load balancer receives requests, handles TLS, and forwards to the corresponding connector/repository.
 
-Tên trường UI và khả năng hỗ trợ thay đổi theo phiên bản/edition Nexus. Phải xác minh tài liệu của phiên bản thực tế; không mặc định mọi bản hỗ trợ mọi kiểu virtual-host routing.
+UI field names and support capabilities vary by Nexus version/edition. Always verify documentation for the actual version; do not assume every release supports every virtual-host routing style.
 
-| Tiêu chí | Connector port | Hostname / virtual host | Reverse proxy |
+| Criterion | Connector port | Hostname / virtual host | Reverse proxy |
 | --- | --- | --- | --- |
-| Client endpoint | `registry.example.com:5443` | `docker-internal.example.com` | Hostname/port do proxy công bố |
-| DNS | Có thể dùng một hostname nhiều port | Một record cho mỗi host hoặc wildcard | DNS trỏ tới proxy/LB |
-| TLS | Certificate phải khớp hostname | Certificate SAN/wildcard phù hợp host | Thường kết thúc TLS ở proxy; có thể dùng TLS upstream |
-| Phân biệt repository | Port riêng | Hostname route | Rule host/path tới connector |
-| Ưu điểm | Trực tiếp, dễ hiểu | Endpoint dễ nhớ, dùng 443 thuận tiện | Tập trung TLS, routing, ACL và log |
-| Hạn chế | Phải mở/quản lý nhiều port | Cần DNS, cert và mapping | Thêm lớp timeout/body-size/header cần cấu hình |
+| Client endpoint | `registry.example.com:5443` | `docker-internal.example.com` | Hostname/port exposed by proxy |
+| DNS | Can use one hostname with multiple ports | One record per host or wildcard | DNS points to proxy/LB |
+| TLS | Certificate must match hostname | Appropriate SAN/wildcard certificate for host | Usually terminates TLS at proxy; upstream TLS optional |
+| Repository distinction | Dedicated port | Hostname route | Host/path rules to connector |
+| Advantages | Direct, easy to understand | Memorable endpoints, convenient port 443 usage | Centralizes TLS, routing, ACLs, and logs |
+| Limitations | Must open/manage multiple ports | Requires DNS, certs, and mapping | Adds timeout/body-size/header layers to configure |
 
-Không có phương án tối ưu cho mọi môi trường. Số repository, chính sách firewall, khả năng quản trị DNS/PKI và vị trí CI/Kubernetes quyết định lựa chọn.
+No single approach is optimal for every environment. Repository count, firewall policies, DNS/PKI management capabilities, and CI/Kubernetes locations determine the choice.
 
-## 3. Phương án A — Docker connector port
+## 3. Approach A — Docker Connector Port
 
-Ví dụ mapping:
+Example mapping:
 
-| Repository | Format/type | Port minh họa | Endpoint |
+| Repository | Format/type | Illustrative Port | Endpoint |
 | --- | --- | ---: | --- |
 | `docker-internal` | Docker hosted | 5443 | `registry.example.com:5443` |
 | `docker-proxy` | Docker proxy | 5444 | `registry.example.com:5444` |
 | `docker-all` | Docker group | 5445 | `registry.example.com:5445` |
 
-Các port chỉ là ví dụ; cần chọn port chưa được sử dụng và cấu hình listener theo đúng tính năng của Nexus version. Quy trình:
-1. Tạo repository đúng type: hosted để push nội bộ, proxy để lấy upstream, group để pull hợp nhất nếu cần.
-2. Cấu hình Docker connector phù hợp cho repository.
-3. Mở port từ các network được phép qua host firewall, security group và load balancer.
-4. Thiết lập HTTPS/certificate phù hợp hostname.
-5. Cấu hình authentication realm và privilege cho pull/push.
-6. Thử Docker login, push image lab vào hosted và pull qua endpoint dự kiến.
+The ports are examples; choose unused ports and configure listeners according to Nexus version capabilities. Workflow:
+1. Create the repository with the right type: hosted for internal pushes, proxy for upstream fetches, group for consolidated pulls if needed.
+2. Configure the appropriate Docker connector for the repository.
+3. Open the port from allowed networks via host firewall, security groups, and load balancers.
+4. Set up HTTPS/certificates matching the hostname.
+5. Configure the authentication realm and pull/push privileges.
+6. Test Docker login, push a lab image to hosted, and pull through the intended endpoint.
 
-Ví dụ client:
+Client example:
 
 ~~~bash
 docker login registry.example.com:5443
@@ -92,11 +92,11 @@ docker push registry.example.com:5443/team/inventory-api:2.4.0
 docker pull registry.example.com:5443/team/inventory-api:2.4.0
 ~~~
 
-Push hướng tới hosted endpoint mà account được cấp quyền. Pull có thể từ hosted hoặc group. Không giả định group là đích push. Connector port phù hợp lab hoặc mạng nội bộ cho phép port riêng; nếu edge chỉ mở 443, hostname/reverse proxy có thể thuận lợi hơn.
+Pushes target the hosted endpoint where the account holds permissions. Pulls can use hosted or group. Do not assume a group is a push target. Connector ports fit labs or internal networks permitting custom ports; if the edge only opens 443, hostname/reverse proxy may be more suitable.
 
-## 4. Phương án B — hostname hoặc virtual host
+## 4. Approach B — Hostname or Virtual Host
 
-Ví dụ endpoint:
+Example endpoints:
 
 ~~~text
 docker-internal.example.com
@@ -104,21 +104,21 @@ docker-proxy.example.com
 docker-all.example.com
 ~~~
 
-DNS cần trỏ các hostname tới proxy/load balancer hoặc hạ tầng có khả năng route tới đúng Docker connector. Hostname tự nó không chọn repository; phải có mapping theo Host header/SNI hoặc virtual-host mechanism được Nexus hỗ trợ.
+DNS needs to point the hostnames to a proxy/load balancer or infrastructure capable of routing to the right Docker connector. A hostname alone does not select a repository; there must be Host header/SNI mapping or a virtual-host mechanism supported by Nexus.
 
-| Hostname public | Đích nội bộ ví dụ | Repository | Mục đích |
+| Public Hostname | Example Internal Target | Repository | Purpose |
 | --- | --- | --- | --- |
-| `docker-internal.example.com` | Connector 5443 | `docker-internal` | Push/pull nội bộ |
+| `docker-internal.example.com` | Connector 5443 | `docker-internal` | Internal push/pull |
 | `docker-proxy.example.com` | Connector 5444 | `docker-proxy` | Pull/cache upstream |
-| `docker-all.example.com` | Connector 5445 | `docker-all` | Pull hợp nhất |
+| `docker-all.example.com` | Connector 5445 | `docker-all` | Consolidated pull |
 
-Ưu điểm là endpoint sạch, dễ phân biệt repository và có thể dùng HTTPS cổng chuẩn. Đổi lại, phải quản trị DNS, certificate, SNI và route. Khi đổi hostname, cập nhật Docker login, image references, CI variables, Kubernetes manifests, imagePullSecrets và allowlists.
+The advantage is clean endpoints, clear repository distinction, and standard HTTPS port usage. In return, DNS, certificates, SNI, and routes must be managed. When changing hostnames, update Docker logins, image references, CI variables, Kubernetes manifests, `imagePullSecrets`, and allowlists.
 
-Chỉ tạo DNS record là chưa đủ. Xác minh request của từng hostname thật sự đi tới connector/repository mong muốn.
+Creating a DNS record alone is not enough. Verify that requests for each hostname actually reach the intended connector/repository.
 
-## 5. Phương án C — reverse proxy tập trung
+## 5. Approach C — Centralized Reverse Proxy
 
-Reverse proxy/ingress tiếp nhận kết nối và chuyển tới Docker connector. Nó có thể kết thúc TLS ở edge, áp dụng ACL, giới hạn nguồn, tạo access log và route theo hostname.
+A reverse proxy/ingress accepts connections and forwards them to Docker connectors. It can terminate TLS at the edge, enforce ACLs, restrict sources, generate access logs, and route by hostname.
 
 ~~~mermaid
 flowchart TD
@@ -131,19 +131,19 @@ flowchart TD
     G --> N
 ~~~
 
-Reverse proxy phải bảo toàn các thành phần giao thức:
-- HTTP methods cần thiết cho registry, như GET, HEAD, POST, PATCH, PUT và các method khác theo thao tác/API.
-- Path `/v2/`, manifest, blob và upload session; không rewrite prefix tùy tiện.
-- `WWW-Authenticate`, `Authorization` và bearer token challenge/response.
-- Host/scheme/forwarded headers đúng để URL và redirect được tạo phù hợp.
-- Streaming/body lớn, timeout đọc/ghi và hành vi redirect/range phù hợp.
-- TLS hostname, SNI và certificate chain; nếu dùng TLS upstream, phải xác minh certificate Nexus.
+The reverse proxy must preserve protocol elements:
+- HTTP methods required by the registry, such as GET, HEAD, POST, PATCH, PUT, and others per operation/API.
+- `/v2/`, manifest, blob, and upload session paths; do not arbitrarily rewrite prefixes.
+- `WWW-Authenticate`, `Authorization`, and bearer token challenge/response.
+- Proper Host/scheme/forwarded headers so URLs and redirects are generated accurately.
+- Large streaming/bodies, read/write timeouts, and proper redirect/range behavior.
+- TLS hostname, SNI, and certificate chain; if using upstream TLS, verify the Nexus certificate.
 
-Nếu proxy timeout quá ngắn hoặc buffer layer lớn vào bộ nhớ/đĩa tạm, push/pull có thể lỗi dù login thành công.
+If proxy timeouts are too short or large layers are buffered into memory/temp disk, push/pull can fail even when login succeeds.
 
-### Ví dụ Nginx minh họa
+### Illustrative Nginx Example
 
-Đoạn dưới chỉ minh họa virtual host; không dùng nguyên trạng cho production. Cần chỉnh upstream, TLS, forwarded headers, timeout, body size, logging và auth theo kiến trúc thực tế:
+The snippet below only illustrates a virtual host; do not use verbatim in production. Adjust upstream, TLS, forwarded headers, timeouts, body size, logging, and auth to match the actual architecture:
 
 ~~~nginx
 server {
@@ -165,53 +165,53 @@ server {
 }
 ~~~
 
-`client_max_body_size 0` bỏ giới hạn body ở Nginx; chỉ cân nhắc khi đã có quota/giới hạn phù hợp ở tầng khác và hiểu rủi ro tài nguyên. Ví dụ dùng HTTP upstream; nếu yêu cầu mã hóa proxy-to-Nexus, cấu hình HTTPS upstream và xác minh CA thay vì bỏ kiểm tra certificate. Với nhiều repository, dùng server block/rule riêng hoặc cơ chế virtual host đã được kiểm chứng.
+`client_max_body_size 0` disables body limits in Nginx; consider this only when appropriate quotas/limits exist at another layer and resource risks are understood. The example uses HTTP upstream; if proxy-to-Nexus encryption is required, configure HTTPS upstream and verify the CA rather than skipping certificate checks. For multiple repositories, use separate server blocks/rules or a verified virtual-host mechanism.
 
-## 6. Chọn phương án theo môi trường
+## 6. Choosing an Approach by Environment
 
-| Điều kiện | Phương án thường phù hợp | Lý do |
+| Condition | Typically Suitable Approach | Reason |
 | --- | --- | --- |
-| Lab nhỏ, mạng mở được port riêng | Connector port | Ít lớp, dễ kiểm tra |
-| Chỉ mở HTTPS 443, DNS/PKI sẵn có | Hostname + reverse proxy | Dùng standard port |
-| Nhiều Docker hosted/proxy/group | Hostname hoặc reverse proxy | Route dễ phân biệt |
-| Kubernetes đã có ingress được quản lý | Reverse proxy/ingress | Dùng chung TLS, monitoring |
-| CI runner ngoài mạng nội bộ | Public/partner HTTPS endpoint | Không mở nhiều port trực tiếp |
-| Yêu cầu egress/audit tập trung | Proxy tập trung | ACL và log tại edge |
+| Small lab, network allows custom ports | Connector port | Fewer layers, easy to verify |
+| Only HTTPS 443 open, DNS/PKI available | Hostname + reverse proxy | Uses standard port |
+| Many Docker hosted/proxy/group repos | Hostname or reverse proxy | Easy to distinguish routes |
+| Kubernetes already has managed ingress | Reverse proxy/ingress | Shares TLS, monitoring |
+| CI runners outside internal network | Public/partner HTTPS endpoint | Avoids opening multiple direct ports |
+| Centralized egress/audit requirement | Centralized proxy | Edge ACLs and logging |
 
-Trước khi chốt, trả lời: client ở laptop, cloud runner hay Kubernetes node? Mạng có cho port riêng không? Ai quản lý DNS/certificate? Proxy có hỗ trợ streaming upload lớn? Có bao nhiêu repository? Token realm tạo URL có thể truy cập từ client không? Cách chuyển endpoint ảnh hưởng image references và secret nào?
+Before finalizing, answer: are clients on laptops, cloud runners, or Kubernetes nodes? Does the network permit custom ports? Who manages DNS/certificates? Does the proxy support large streaming uploads? How many repositories are there? Are URLs generated by the token realm reachable from clients? Which image references and secrets are impacted by endpoint changes?
 
-## 7. DNS, TLS và firewall
+## 7. DNS, TLS, and Firewalls
 
-**DNS:** tạo A/AAAA/CNAME theo kiến trúc; kiểm tra từ đúng runner/node; với split-horizon DNS, thử cả mạng nội bộ và bên ngoài. TTL DNS thấp chỉ hỗ trợ cutover, không bảo đảm mọi resolver cập nhật ngay.
+**DNS:** create A/AAAA/CNAME records per architecture; test from the exact runners/nodes; with split-horizon DNS, test both internal and external networks. Low DNS TTL helps cutover, but does not guarantee all resolvers update immediately.
 
-**TLS:** certificate cần chứa hostname public trong SAN và được Docker engine/container runtime tin cậy. Với connector port, port không nằm trong SAN nhưng hostname phải khớp. Nếu TLS kết thúc ở proxy, client xác minh certificate proxy; proxy cần xác minh certificate Nexus khi TLS upstream được dùng.
+**TLS:** certificates must contain the public hostname in the SAN and be trusted by the Docker engine/container runtime. With connector ports, the port is not in the SAN, but the hostname must match. If TLS terminates at the proxy, clients verify the proxy certificate; the proxy must verify the Nexus certificate when upstream TLS is used.
 
-Không dùng `--tls-verify=false`, insecure registry hoặc tắt xác minh certificate như giải pháp mặc định. Với CA nội bộ, cài CA vào trust store phù hợp của Docker/container runtime và OS.
+Do not use `--tls-verify=false`, insecure registry, or disable certificate verification as a default workaround. For internal CAs, install the CA into the appropriate trust store of Docker/container runtime and the OS.
 
-**Firewall:** chỉ mở source/port cần thiết. Ví dụ:
+**Firewall:** open only required sources/ports. Example:
 
-| Nguồn | Đích | Port | Mục đích |
+| Source | Destination | Port | Purpose |
 | --- | --- | ---: | --- |
-| Developer workstation | Public endpoint | 443 hoặc connector port | Pull/push theo quyền |
-| CI runner | Registry endpoint | 443/port công bố | Pull base image, push image |
-| Kubernetes node/runtime | Registry endpoint | 443/port công bố | Pull image khi khởi chạy Pod |
-| Reverse proxy | Nexus connector | Port nội bộ | Chuyển request đúng repository |
-| Nexus proxy | Upstream registry | 443 | Lấy manifest/layer |
+| Developer workstation | Public endpoint | 443 or connector port | Pull/push per permissions |
+| CI runner | Registry endpoint | 443/exposed port | Pull base images, push images |
+| Kubernetes node/runtime | Registry endpoint | 443/exposed port | Pull images when starting Pods |
+| Reverse proxy | Nexus connector | Internal port | Forward requests to right repository |
+| Nexus proxy | Upstream registry | 443 | Fetch manifests/layers |
 
-Kubernetes node/container runtime có thể pull image trước khi container chạy; network policy của Pod không đủ để chứng minh node truy cập registry được.
+Kubernetes nodes/container runtimes may pull images before a container starts; Pod network policies are insufficient to prove nodes can reach the registry.
 
-## 8. Authentication, token và repository privilege
+## 8. Authentication, Tokens, and Repository Privileges
 
-Docker login thường dùng hostname/port của registry. Nexus cần realm phù hợp cho Docker bearer token flow theo phiên bản; nếu có reverse proxy, challenge phải được client truy cập đúng.
+Docker login typically uses the registry hostname/port. Nexus requires an appropriate realm for the Docker bearer token flow depending on version; if behind a reverse proxy, the challenge must be reachable by clients.
 
-- Token realm/auth challenge phải công bố URL realm/service mà client phân giải được.
-- Bảo toàn `WWW-Authenticate`, `Authorization`, Host và scheme qua proxy.
-- Anonymous pull chỉ bật khi tổ chức chủ động chấp nhận; không mở anonymous push.
-- CI publisher dùng service account có quyền ghi vào Docker hosted cần thiết.
-- Kubernetes pull secret hoặc credential provider chỉ cần quyền đọc.
-- Kiểm tra token không bị redirect hoặc gửi sang host/path ngoài dự kiến.
+- Token realm/auth challenge must advertise a realm/service URL that clients can resolve.
+- Preserve `WWW-Authenticate`, `Authorization`, `Host`, and scheme through the proxy.
+- Enable anonymous pull only when the organization explicitly accepts it; never open anonymous push.
+- CI publishers use service accounts with write permissions to required Docker hosted repositories.
+- Kubernetes pull secrets or credential providers only need read permissions.
+- Verify tokens are not redirected or sent to unexpected hosts/paths.
 
-Ví dụ push hosted:
+Example hosted push:
 
 ~~~bash
 docker login docker-internal.example.com
@@ -219,95 +219,95 @@ docker tag inventory-api:2.4.0 docker-internal.example.com/team/inventory-api:2.
 docker push docker-internal.example.com/team/inventory-api:2.4.0
 ~~~
 
-Ví dụ pull group:
+Example group pull:
 
 ~~~bash
 docker login docker-all.example.com
 docker pull docker-all.example.com/team/inventory-api:2.4.0
 ~~~
 
-Hostname ví dụ phải được cấu hình DNS/TLS/route đúng. Nếu dùng connector port, thêm port thực tế trong login và image reference.
+Illustrative hostnames must have proper DNS/TLS/routing configured. If using a connector port, include the actual port in login and image references.
 
-## 9. Kiểm tra Registry HTTP API và endpoint
+## 9. Testing Registry HTTP API and Endpoints
 
-Request cơ bản:
+Basic request:
 
 ~~~bash
 curl -i https://docker-internal.example.com/v2/
 ~~~
 
-Endpoint có thể trả `200 OK` hoặc `401 Unauthorized` kèm `WWW-Authenticate` challenge tùy anonymous/auth policy. **401 ở bước chưa đăng nhập có thể là hành vi bình thường**; cần xác minh challenge trỏ tới token realm có thể truy cập và login/pull tiếp theo thành công.
+The endpoint may return `200 OK` or `401 Unauthorized` with a `WWW-Authenticate` challenge depending on anonymous/auth policies. **A 401 before logging in can be normal behavior**; verify the challenge points to a reachable token realm and subsequent login/pull succeeds.
 
-| Kiểm tra | Bằng chứng |
+| Check | Evidence |
 | --- | --- |
-| DNS | Hostname phân giải đúng IP/LB |
-| TCP | Port mở từ network client |
-| TLS | Certificate hợp lệ, đúng SAN/chain |
-| Registry API | `/v2/` trả response phù hợp |
-| Auth challenge | `WWW-Authenticate` có realm/service reachable |
-| Pull hosted | Image lab tải được và digest đúng |
-| Push hosted | CI publisher đẩy image lab thành công |
-| Pull group/proxy | Image được lấy qua endpoint mong muốn |
-| Logging | Request xuất hiện đúng ở edge và Nexus |
+| DNS | Hostname resolves to expected IP/LB |
+| TCP | Port open from client network |
+| TLS | Valid certificate, matching SAN/chain |
+| Registry API | `/v2/` returns expected response |
+| Auth challenge | `WWW-Authenticate` has reachable realm/service |
+| Pull hosted | Lab image pulls and digest matches |
+| Push hosted | CI publisher pushes lab image successfully |
+| Pull group/proxy | Image retrieved through expected endpoint |
+| Logging | Requests appear properly at edge and Nexus |
 
-Kiểm tra manifest nếu Buildx có sẵn:
+Inspect manifest if Buildx is available:
 
 ~~~bash
 docker buildx imagetools inspect docker-all.example.com/team/inventory-api:2.4.0
 ~~~
 
-Sau push, ghi digest được registry xác nhận và dùng `image@sha256:...` trong production khi cần ghim nội dung.
+After pushing, record the registry-confirmed digest and use `image@sha256:...` in production when content pinning is needed.
 
-## 10. Lỗi endpoint thường gặp
+## 10. Common Endpoint Errors
 
-| Triệu chứng | Nguyên nhân có thể | Bước điều tra |
+| Symptom | Possible Cause | Investigation Steps |
 | --- | --- | --- |
-| `no such host` | DNS record/resolver/split DNS sai | Kiểm tra DNS từ đúng runner/node |
-| `connection refused` | Sai port hoặc listener chưa mở | Kiểm tra connector, firewall, service |
-| Timeout | Firewall drop, route hoặc proxy/Nexus chậm | TCP probe, LB/Nexus logs, latency |
-| Certificate mismatch | Hostname không khớp SAN hoặc SNI route sai | Kiểm tra certificate và virtual host |
-| `x509: certificate signed by unknown authority` | CA chưa tin cậy ở Docker runtime | Cài CA đúng trust store |
-| `401 Unauthorized` | Token thiếu/sai hoặc realm/challenge sai | Đọc `WWW-Authenticate`, auth log |
-| `403 Forbidden` | User xác thực nhưng thiếu privilege | Kiểm tra read/write role |
-| `404` qua group | Sai image path/tag hoặc group thiếu member | Kiểm tra hosted trực tiếp và group |
-| `manifest unknown` | Tag/digest không tồn tại | Xác minh image path, tag, digest |
-| Push layer lớn thất bại | Body limit, timeout, buffering hoặc storage | Kiểm tra proxy và blob store |
-| Login được nhưng push bị từ chối | User chỉ có read hoặc sai target | Kiểm tra hosted endpoint và write privilege |
-| `/v2/` được nhưng pull lỗi | Route, redirect, auth hoặc layer path sai | Theo dõi manifest/token/blob request |
-| Route nhầm repository | Host header/virtual host mapping sai | Kiểm tra proxy rule và connector |
+| `no such host` | Wrong DNS record/resolver/split DNS | Check DNS from the exact runner/node |
+| `connection refused` | Wrong port or listener not open | Check connector, firewall, service |
+| Timeout | Firewall drop, routing, or slow proxy/Nexus | TCP probe, LB/Nexus logs, latency |
+| Certificate mismatch | Hostname mismatches SAN or wrong SNI route | Check certificate and virtual host |
+| `x509: certificate signed by unknown authority` | CA not trusted by Docker runtime | Install CA in proper trust store |
+| `401 Unauthorized` | Missing/wrong token or wrong realm/challenge | Read `WWW-Authenticate`, auth logs |
+| `403 Forbidden` | Authenticated user lacks privilege | Check read/write roles |
+| `404` via group | Wrong image path/tag or group missing member | Check hosted directly and group |
+| `manifest unknown` | Tag/digest does not exist | Verify image path, tag, digest |
+| Large layer push fails | Body limit, timeout, buffering, or storage | Check proxy and blob store |
+| Login works but push denied | User has read-only or wrong target | Check hosted endpoint and write privilege |
+| `/v2/` works but pull fails | Wrong route, redirect, auth, or layer path | Trace manifest/token/blob requests |
+| Routed to wrong repository | Wrong Host header/virtual host mapping | Check proxy rules and connectors |
 
-Trình tự xử lý: ghi image reference/lệnh/thời điểm → kiểm tra DNS → TCP/port → TLS/SNI → `/v2/` và challenge → login bằng user tối thiểu → repository route/member → manifest/digest/blob store → đối chiếu log edge và Nexus. Không tắt TLS, mở anonymous write hay cấp admin để thử.
+Troubleshooting sequence: record image reference/command/timestamp → check DNS → TCP/port → TLS/SNI → `/v2/` and challenge → login with least-privilege user → repository route/member → manifest/digest/blob store → compare edge and Nexus logs. Do not disable TLS, open anonymous write, or grant admin to test.
 
-## 11. Migration endpoint an toàn
+## 11. Safe Endpoint Migration
 
-Đổi connector port sang hostname/reverse proxy có thể ảnh hưởng Dockerfiles, CI variables, Kubernetes manifests, Helm values, imagePullSecrets, allowlists và tài liệu. Thực hiện theo trình tự:
+Switching from a connector port to a hostname/reverse proxy can impact Dockerfiles, CI variables, Kubernetes manifests, Helm values, `imagePullSecrets`, allowlists, and documentation. Follow this sequence:
 
-1. **Kiểm kê:** tìm mọi endpoint cũ và credential gắn với hostname đó.
-2. **Dựng endpoint mới song song:** DNS, route, certificate, connector và auth; chưa dừng endpoint cũ.
-3. **Kiểm thử pull:** tải image hosted và image qua proxy/group; đối chiếu digest.
-4. **Kiểm thử push:** đẩy image lab mới vào hosted; xác minh manifest/digest.
-5. **Chuyển theo đợt:** cập nhật developer, CI, cluster và secret; xác nhận node runtime truy cập được.
-6. **Giám sát:** theo dõi 401/403, 404, timeout, latency và push/pull success.
-7. **Cắt endpoint cũ:** chỉ sau khi không còn traffic hợp lệ; giữ kế hoạch rollback DNS/route.
+1. **Inventory:** find all old endpoints and credentials tied to those hostnames.
+2. **Stand up new endpoint in parallel:** DNS, routes, certificates, connectors, and auth; do not stop the old endpoint yet.
+3. **Test pull:** pull hosted images and proxy/group images; compare digests.
+4. **Test push:** push a new lab image to hosted; verify manifest/digest.
+5. **Migrate in waves:** update developers, CI, clusters, and secrets; confirm node runtimes have access.
+6. **Monitor:** watch 401/403, 404, timeouts, latency, and push/pull success rates.
+7. **Decommission old endpoint:** only after no legitimate traffic remains; retain a DNS/route rollback plan.
 
-Không rebuild image chỉ để đổi hostname registry nếu mục tiêu là giữ nguyên nội dung. Có thể pull, retag và push cùng nội dung vào endpoint mới, sau đó xác minh digest/manifest theo công cụ hỗ trợ. DNS TTL ảnh hưởng cache resolver nhưng không bảo đảm mọi client chuyển đồng thời.
+Do not rebuild images solely to change the registry hostname if the goal is to preserve identical content. You can pull, retag, and push the same content to the new endpoint, then verify digests/manifests with supported tools. DNS TTL affects resolver caching but does not guarantee all clients switch simultaneously.
 
-## 12. Kubernetes và CI/CD
+## 12. Kubernetes and CI/CD
 
-Kubernetes cần credential hợp lệ qua `imagePullSecrets` hoặc credential provider được cluster hỗ trợ. Ví dụ:
+Kubernetes requires valid credentials via `imagePullSecrets` or a cluster-supported credential provider. Example:
 
 ~~~yaml
 spec:
   containers:
     - name: inventory-api
-      image: docker-internal.example.com/team/inventory-api@sha256:<digest-da-duyet>
+      image: docker-internal.example.com/team/inventory-api@sha256:<approved-digest>
   imagePullSecrets:
     - name: nexus-registry-pull
 ~~~
 
-Đây là Pod spec minh họa; Secret phải ở đúng namespace, có định dạng hợp lệ và được quản lý an toàn. Node/container runtime cần tin cậy certificate và truy cập endpoint; lỗi `ImagePullBackOff` có thể xảy ra trước khi container chạy.
+This is an illustrative Pod spec; the Secret must be in the right namespace, properly formatted, and securely managed. Nodes/container runtimes must trust the certificate and reach the endpoint; `ImagePullBackOff` errors can happen before the container starts.
 
-CI thường cần pull base image qua proxy/group và push image tạo ra vào hosted. Ví dụ:
+CI typically pulls base images via proxy/group and pushes built images to hosted. Example:
 
 ~~~bash
 set -eu
@@ -317,72 +317,72 @@ docker push docker-internal.example.com/team/inventory-api:"$IMAGE_VERSION"
 docker buildx imagetools inspect docker-internal.example.com/team/inventory-api:"$IMAGE_VERSION"
 ~~~
 
-Credential phải lấy từ secret manager, không bật shell trace và không ghi token ra log. Runner cần được kiểm tra DNS/TLS/firewall từ chính network của nó; laptop truy cập được không chứng minh runner truy cập được.
+Credentials must come from a secret manager, without shell tracing enabled and without logging tokens. Runners must have DNS/TLS/firewall verified from their own networks; a laptop having access does not prove a runner has access.
 
-## 13. Bài thực hành: chọn endpoint cho ba loại registry
+## 13. Practical Exercise: Choosing Endpoints for Three Registry Types
 
-**Bối cảnh:** Có Docker hosted `docker-internal`, proxy `docker-proxy` và group `docker-all`. Developer dùng VPN; CI runner ở subnet riêng; Kubernetes production pull image trong private network. Edge firewall chỉ mở HTTPS 443 nhưng mạng nội bộ có thể mở connector port.
+**Context:** There is a Docker hosted `docker-internal`, proxy `docker-proxy`, and group `docker-all`. Developers use VPN; CI runners are in a dedicated subnet; production Kubernetes pulls images in a private network. The edge firewall only opens HTTPS 443, while internal networks can open connector ports.
 
-### Nhiệm vụ A — chọn phương án
-1. Đề xuất endpoint cho developer push vào hosted.
-2. Đề xuất endpoint cho CI pull base image qua proxy và push image ứng dụng.
-3. Chọn cách Kubernetes node pull image production bằng digest.
-4. So sánh connector port, hostname/virtual host và reverse proxy theo DNS, firewall, certificate, route.
+### Task A — Select Approaches
+1. Propose an endpoint for developers pushing to hosted.
+2. Propose endpoints for CI pulling base images via proxy and pushing application images.
+3. Choose how Kubernetes nodes pull production images by digest.
+4. Compare connector port, hostname/virtual host, and reverse proxy across DNS, firewall, certificate, and routing.
 
-### Nhiệm vụ B — thiết kế mapping
+### Task B — Design the Mapping
 
-| Public endpoint | Listener/proxy đích | Nexus repository | Quyền | Client |
+| Public Endpoint | Target Listener/Proxy | Nexus Repository | Permissions | Clients |
 | --- | --- | --- | --- | --- |
 | ? | ? | `docker-internal` | ? | ? |
 | ? | ? | `docker-proxy` | ? | ? |
 | ? | ? | `docker-all` | ? | ? |
 
-Vẽ đường đi gồm DNS, TLS, connector/proxy, auth challenge và repository. Ghi rõ endpoint nào dùng để push và endpoint nào dùng để pull.
+Diagram the path covering DNS, TLS, connector/proxy, auth challenge, and repository. Clearly mark which endpoint is for pushing and which is for pulling.
 
-### Nhiệm vụ C — kiểm thử lab
-1. Kiểm tra DNS và TCP từ laptop, CI runner và Kubernetes node.
-2. Gọi `/v2/`, ghi status và `WWW-Authenticate` (che thông tin nhạy cảm).
-3. Pull image lab và push tag mới vào hosted.
-4. Đối chiếu manifest/digest; xác nhận CD dùng digest.
-5. Thử sai port hoặc user read-only trong lab để phân biệt lỗi kết nối và privilege.
-6. Mô phỏng timeout/body limit trong lab và xác định log edge/Nexus.
-7. Thử Pod pull image qua imagePullSecret trên môi trường tương đương production.
+### Task C — Lab Testing
+1. Check DNS and TCP from a laptop, CI runner, and Kubernetes node.
+2. Call `/v2/`, record status and `WWW-Authenticate` (redact sensitive info).
+3. Pull a lab image and push a new tag to hosted.
+4. Cross-check manifest/digest; confirm CD uses the digest.
+5. Test a wrong port or read-only user in the lab to distinguish connection errors from privilege errors.
+6. Simulate timeout/body limits in the lab and identify edge/Nexus logs.
+7. Test Pod image pull via `imagePullSecret` in a production-like environment.
 
-### Biên bản nghiệm thu
+### Acceptance Report
 
-| Trường | Dữ liệu cần ghi |
+| Field | Data to Record |
 | --- | --- |
-| Nexus version/edition | Phiên bản thực tế |
+| Nexus version/edition | Actual version |
 | Repository | Name, format, type |
 | Endpoint | Hostname, port, scheme |
-| Routing | Connector, virtual host hoặc reverse proxy rule |
+| Routing | Connector, virtual host, or reverse proxy rule |
 | DNS/TLS | Record, SAN/CA, expiry |
 | Firewall | Source/destination/port |
 | Authentication | Realm, token challenge, identity |
-| Authorization | Quyền pull/push theo hosted/group |
+| Authorization | Pull/push permissions per hosted/group |
 | Test | `/v2/`, login, pull, push, digest |
 | Clients | Developer, CI runner, Kubernetes node |
-| Operations | Log/metrics, owner, rollback |
+| Operations | Logs/metrics, owner, rollback |
 
-### Câu hỏi tự đánh giá
-1. Vì sao Docker cần Registry API endpoint thay URL repository Maven?
-2. Connector port và hostname/virtual host khác nhau ở phần mapping nào?
-3. Reverse proxy phải giữ những path/header nào để bearer token flow hoạt động?
-4. Khi nào `/v2/` trả 401 là auth challenge bình thường?
-5. Vì sao cần kiểm tra DNS/TLS từ Kubernetes node?
-6. Vì sao login thành công nhưng push vẫn có thể nhận 403?
-7. Vì sao CD production nên dùng digest thay tag mutable?
-8. Vì sao không nên mở connector port hoặc bỏ TLS trên mạng công cộng?
-9. Khi đổi endpoint, những cấu hình nào phải cập nhật ngoài Docker CLI?
-10. Vì sao proxy timeout/body limit có thể làm push layer lớn lỗi?
-11. Nếu hostname route nhầm repository, cần kiểm tra Host/SNI và connector thế nào?
-12. Kế hoạch rollback phải giữ mapping và credential nào?
+### Self-Assessment Questions
+1. Why does Docker need a Registry API endpoint instead of a Maven repository URL?
+2. Where do connector port and hostname/virtual host differ in mapping?
+3. Which paths/headers must a reverse proxy preserve for the bearer token flow to work?
+4. When is `/v2/` returning 401 a normal auth challenge?
+5. Why must DNS/TLS be verified from Kubernetes nodes?
+6. Why can login succeed while push still returns 403?
+7. Why should production CD use digests instead of mutable tags?
+8. Why should connector ports not be exposed or TLS disabled on public networks?
+9. When changing endpoints, what configurations must be updated besides Docker CLI?
+10. Why can proxy timeouts/body limits cause large layer pushes to fail?
+11. If a hostname routes to the wrong repository, how do you inspect Host/SNI and connectors?
+12. Which mappings and credentials must a rollback plan preserve?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Docker/OCI client cần **registry endpoint** route đúng theo Docker Registry API; Nexus repository name và hostname public là hai khái niệm khác nhau.
-- **Connector port** trực tiếp nhưng cần quản lý nhiều port; **hostname/virtual host** dễ nhớ nhưng cần DNS/certificate/route; **reverse proxy** tập trung TLS và routing nhưng phải bảo toàn protocol, auth challenge, path, body và timeout.
-- Chọn phương án theo firewall, DNS/PKI, Nexus version, số repository, vị trí CI runner và Kubernetes node.
-- TLS, DNS, connector mapping, Docker bearer token realm và privilege phải hoạt động đồng bộ. Hosted thường nhận publish; group/proxy phục vụ pull.
-- Kiểm thử từ đúng network location bằng `/v2/`, auth challenge, login, pull, push và digest. 401 ở endpoint chưa đăng nhập có thể là challenge bình thường.
-- Khi migration, dựng endpoint song song, kiểm thử digest, chuyển consumer theo đợt, giám sát log/metrics và chỉ đóng endpoint cũ sau khi xác nhận không còn traffic.
+- Docker/OCI clients require a **registry endpoint** properly routed per the Docker Registry API; Nexus repository names and public hostnames are two distinct concepts.
+- **Connector ports** are direct but require managing multiple ports; **hostnames/virtual hosts** are easy to remember but require DNS/certificates/routes; **reverse proxies** centralize TLS and routing but must preserve protocol, auth challenges, paths, bodies, and timeouts.
+- Choose an approach based on firewalls, DNS/PKI, Nexus version, repository count, CI runner locations, and Kubernetes nodes.
+- TLS, DNS, connector mappings, Docker bearer token realm, and privileges must work in sync. Hosted typically accepts publishes; group/proxy serve pulls.
+- Test from the exact network locations using `/v2/`, auth challenge, login, pull, push, and digests. A 401 on an unauthenticated endpoint can be a normal challenge.
+- During migration, stand up parallel endpoints, verify digests, migrate consumers in waves, monitor logs/metrics, and shut down old endpoints only after confirming zero remaining traffic.

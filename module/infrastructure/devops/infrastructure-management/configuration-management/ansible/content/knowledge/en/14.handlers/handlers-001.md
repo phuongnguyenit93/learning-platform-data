@@ -1,61 +1,61 @@
-# Vai trò của handler trong phản ứng với thay đổi trong Ansible
+# The Role of Handlers in Responding to Changes in Ansible
 
-Trong một playbook Ansible, việc cập nhật file cấu hình chưa chắc đã làm dịch vụ đang chạy nhận cấu hình mới. Ví dụ, task dùng `ansible.builtin.template` render file Nginx thành công, nhưng tiến trình Nginx vẫn có thể tiếp tục sử dụng cấu hình đã nạp trước đó. Bạn cần một hành động tiếp theo như **reload dịch vụ**, chỉ thực hiện khi nội dung cấu hình thực sự thay đổi.
+In an Ansible playbook, updating a configuration file does not necessarily make the running service pick up the new configuration. For example, a task using `ansible.builtin.template` may render an Nginx file successfully, yet the Nginx process can still continue using the previously loaded configuration. You need a follow-up action, such as **reloading the service**, that runs only when the configuration content actually changes.
 
-Ansible cung cấp **handler** cho tình huống này. Task gửi thông báo bằng `notify` khi nó báo trạng thái `changed`; handler tương ứng được đưa vào danh sách chờ và chạy tại thời điểm xử lý handler. Nhờ đó, nhiều task có thể cùng yêu cầu một hành động, nhưng hành động đó được thực hiện **một lần trên mỗi host trong mỗi lượt xử lý handler**, thay vì lặp lại ngay sau từng task.
+Ansible provides **handlers** for this situation. A task sends a notification using `notify` when it reports a `changed` status; the corresponding handler is queued and executed at handler execution time. As a result, multiple tasks can request the same action, while that action is performed **once per host per handler flush**, instead of repeating immediately after each task.
 
-Bài thuộc chương **Handlers** của module tự động hóa cấu hình hạ tầng bằng Ansible. Bạn sẽ hiểu vai trò của handler trong phản ứng với thay đổi, cách kết hợp `notify` và `changed`, gom nhiều thông báo, đặt tên và chia sẻ handler bằng `listen`, chủ động gọi bằng `meta: flush_handlers`, xử lý lỗi bằng `force_handlers` và phối hợp handler với template, module, role तथा rolling deployment trên nhiều host.
+This lesson belongs to the **Handlers** chapter of the Ansible infrastructure configuration automation module. You will learn the role of handlers in responding to changes, how `notify` works with `changed`, deduplicating multiple notifications, naming and sharing handlers with `listen`, explicitly triggering them with `meta: flush_handlers`, handling failures with `force_handlers`, and coordinating handlers with templates, modules, roles, and multi-host rolling deployments.
 
-## 1. Handler giải quyết vấn đề gì?
+## 1. What problem do handlers solve?
 
-Hãy xem một playbook có hai task quản lý cấu hình:
+Consider a playbook with two configuration management tasks:
 
-1. Render `/etc/nginx/nginx.conf` bằng template.
-2. Render `/etc/nginx/conf.d/catalog.conf` bằng template.
+1. Render `/etc/nginx/nginx.conf` using a template.
+2. Render `/etc/nginx/conf.d/catalog.conf` using a template.
 
-Nếu mỗi task hoàn thành và đều gọi `service: state: reloaded` ngay sau đó, Nginx có thể bị reload hai lần trong cùng một lượt chạy. Điều này tạo thêm thao tác không cần thiết, đặc biệt khi cấu hình thay đổi nhiều file.
+If each task completes and immediately calls `service: state: reloaded`, Nginx could be reloaded twice in the same run. This creates unnecessary operations, especially when configuration changes span multiple files.
 
-Handler cho phép hai task **chỉ thông báo ý định reload**. Ansible ghi nhận handler cần chạy; đến điểm xử lý handler, nó thực thi hành động đó một lần trên host đã được thông báo.
+Handlers allow both tasks to **simply notify the intent to reload**. Ansible records which handler needs to run; when it reaches the handler execution point, it runs that action once on the notified host.
 
 ```text
-Task cập nhật nginx.conf ───┐
+Task updating nginx.conf ───┐
                             ├── notify "Reload nginx"
-Task cập nhật catalog.conf ┘
+Task updating catalog.conf ─┘
                                     │
-                         Task báo changed?
-                                    │
-                                    ▼
-                         Handler được đánh dấu
-                                    │
-                  Các task khác tiếp tục hoàn thành
+                          Did the task report changed?
                                     │
                                     ▼
-                         Xử lý handler tại điểm flush
+                          Handler is flagged
+                                    │
+                   Other tasks continue to complete
                                     │
                                     ▼
-                            Reload nginx một lần
+                         Process handlers at flush point
+                                    │
+                                    ▼
+                             Reload nginx once
 ```
 
-Cơ chế này mang lại ba lợi ích:
+This mechanism brings three benefits:
 
-- **Phản ứng theo thay đổi:** chỉ chạy hành động phụ khi task nguồn thật sự báo `changed`.
-- **Gom thông báo:** nhiều task trên cùng host có thể yêu cầu cùng một handler nhưng handler không bị chạy lặp nhiều lần trong cùng một lượt flush.
-- **Tách trách nhiệm:** task mô tả trạng thái file/gói/tài nguyên; handler mô tả hành động cần thực hiện sau thay đổi, chẳng hạn reload hoặc restart service.
+- **Change-driven reaction:** only runs the follow-up action when the source task actually reports `changed`.
+- **Notification deduplication:** multiple tasks on the same host can request the same handler without running it repeatedly in the same flush cycle.
+- **Separation of concerns:** tasks describe the desired state of files/packages/resources; handlers describe the action required after a change, such as reloading or restarting a service.
 
-Handler không phải một loại module đặc biệt. Một handler là **task được khai báo trong phần `handlers`**, dùng module Ansible giống task thông thường nhưng được kích hoạt thông qua cơ chế notification.
+A handler is not a special module type. A handler is **a task declared in the `handlers` section**, using Ansible modules just like a regular task, but triggered through the notification mechanism.
 
-## 2. Cú pháp cơ bản: `notify` và `handlers`
+## 2. Basic syntax: `notify` and `handlers`
 
-Ví dụ tối giản:
+Minimal example:
 
 ```yaml
 ---
-- name: Quản lý cấu hình Nginx
+- name: Manage Nginx configuration
   hosts: webservers
   become: true
 
   tasks:
-    - name: Render cấu hình Nginx
+    - name: Render Nginx configuration
       ansible.builtin.template:
         src: nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -71,49 +71,49 @@ Ví dụ tối giản:
         state: reloaded
 ```
 
-Giải thích:
+Explanation:
 
-- `tasks` chứa task render template.
-- `notify: Reload nginx` tham chiếu handler có `name: Reload nginx`.
-- `handlers` chứa định nghĩa hành động reload.
-- Handler chỉ được đưa vào hàng chờ khi task nguồn báo `changed`.
+- `tasks` contains the task that renders the template.
+- `notify: Reload nginx` references the handler with `name: Reload nginx`.
+- `handlers` contains the definition of the reload action.
+- The handler is queued only when the source task reports `changed`.
 
-Nếu nội dung file đã đúng và metadata không đổi, module `template` thường báo `ok`. Khi đó handler không được thông báo và Nginx không bị reload.
+If the file content is already correct and metadata has not changed, the `template` module usually reports `ok`. In that case, the handler is not notified and Nginx is not reloaded.
 
-Nếu nội dung template khác file đích, task báo `changed`; handler được kích hoạt khi đến thời điểm xử lý handler.
+If the template content differs from the destination file, the task reports `changed`; the handler is triggered when Ansible reaches the handler processing point.
 
-### Handler không chạy ngay sau task gửi notify
+### Handlers do not run immediately after the notifying task
 
-Với một play thông thường, handler được xử lý sau khi Ansible hoàn tất các task trong phần play tương ứng, theo các điểm flush mặc định. Vì vậy, giữa task gửi thông báo và handler có thể còn nhiều task khác tiếp tục chạy.
+In a typical play, handlers are processed after Ansible finishes the tasks in the corresponding play section, according to the default flush points. Therefore, many other tasks can continue running between the notifying task and the handler.
 
-Điều này rất quan trọng khi task tiếp theo phụ thuộc vào hành động của handler. Nếu phải đảm bảo reload hoặc restart hoàn tất trước task kế tiếp, bạn cần chủ động gọi `meta: flush_handlers` tại vị trí phù hợp (xem phần 7).
+This is critical when a subsequent task depends on the handler's action. If you must ensure the reload or restart completes before the next task, you need to explicitly call `meta: flush_handlers` at the appropriate position (see section 7).
 
-### Một host có handler riêng trong trạng thái riêng
+### Each host has its own handlers in its own state
 
-Thông báo handler được theo dõi **theo từng host**. Nếu `web01` có template thay đổi còn `web02` không thay đổi, handler được kích hoạt trên `web01`, không tự động chạy trên `web02`.
+Handler notifications are tracked **per host**. If `web01` has a template change while `web02` does not, the handler is triggered on `web01` and does not automatically run on `web02`.
 
-Ví dụ:
+Example:
 
-| Host | Kết quả task template | Handler |
+| Host | Template task result | Handler |
 | --- | --- | --- |
-| `web01` | `changed` | Được đưa vào hàng chờ |
-| `web02` | `ok` | Không được thông báo |
-| `web03` | `changed` | Được đưa vào hàng chờ |
+| `web01` | `changed` | Queued |
+| `web02` | `ok` | Not notified |
+| `web03` | `changed` | Queued |
 
-Một handler được định nghĩa một lần trong play có thể phục vụ nhiều host; Ansible thực thi nó trên host đã thông báo. Đừng nhầm “một handler definition” với “một lần chạy toàn cụm”.
+A handler defined once in a play can serve multiple hosts; Ansible executes it on the notified hosts. Do not confuse "one handler definition" with "one cluster-wide execution".
 
-## 3. Khi nào task gửi thông báo handler?
+## 3. When does a task notify a handler?
 
-Điều kiện cốt lõi là task nguồn phải **báo `changed`**. Trạng thái thay đổi do module trả về, hoặc do bạn điều khiển bằng `changed_when` nếu cần.
+The core condition is that the source task must **report `changed`**. The changed state is returned by the module, or controlled by you via `changed_when` if needed.
 
-### 3.1. Module có khả năng nhận biết trạng thái
+### 3.1. State-aware modules
 
-Những module khai báo như `template`, `copy`, `lineinfile`, `file` hay `package` thường có thể so sánh trạng thái thực tế với trạng thái mong muốn.
+Declarative modules such as `template`, `copy`, `lineinfile`, `file`, or `package` can usually compare the actual state with the desired state.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Đảm bảo cấu hình ứng dụng đúng
+- name: Ensure application configuration is correct
   ansible.builtin.copy:
     src: app.conf
     dest: /etc/catalog/app.conf
@@ -123,72 +123,72 @@ Ví dụ:
   notify: Restart catalog
 ```
 
-Nếu file cần tạo hoặc nội dung/metadata phải thay đổi, task báo `changed` và thông báo handler. Nếu file đã đúng, task thường báo `ok`.
+If the file needs to be created or its content/metadata must change, the task reports `changed` and notifies the handler. If the file is already in the desired state, the task usually reports `ok`.
 
-### 3.2. Lệnh shell/command không tự biết trạng thái nghiệp vụ
+### 3.2. Shell/command tasks do not automatically know business state
 
-Với `ansible.builtin.command` hoặc `ansible.builtin.shell`, Ansible thường không thể biết lệnh có thật sự làm thay đổi hệ thống hay không chỉ từ nội dung lệnh.
+With `ansible.builtin.command` or `ansible.builtin.shell`, Ansible usually cannot tell from the command string alone whether the command actually modified the system.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Ví dụ lệnh kiểm tra chỉ đọc
+- name: Example read-only check command
   ansible.builtin.command: nginx -t
   register: nginx_test
   changed_when: false
 ```
 
-`nginx -t` là kiểm tra cú pháp; task không thay đổi hệ thống nên đặt `changed_when: false` là phù hợp. Nó không gửi handler vì không báo `changed`.
+`nginx -t` is a syntax check; the task does not modify the system, so setting `changed_when: false` is appropriate. It does not notify a handler because it does not report `changed`.
 
-Nếu một lệnh có tác dụng phụ:
+If a command has side effects:
 
 ```yaml
-- name: Lệnh tùy biến có thể sửa cấu hình
+- name: Custom command that may modify configuration
   ansible.builtin.command: /usr/local/bin/update-catalog
   notify: Restart catalog
 ```
 
-Ansible có thể báo `changed` theo mặc định cho lệnh được thực thi, kể cả khi kết quả nghiệp vụ không thay đổi. Handler vì vậy có thể chạy mỗi lần playbook gọi lệnh. Trong trường hợp này, cần **mô tả chính xác điều kiện thay đổi** bằng module chuyên dụng, guard hoặc `changed_when` có căn cứ.
+Ansible may report `changed` by default whenever the command executes, even if the business outcome did not change. Consequently, the handler may run on every playbook invocation. In this case, you should **accurately describe the change condition** using a dedicated module, a guard, or a well-founded `changed_when`.
 
-Ví dụ dùng `creates` để chỉ khởi chạy khi file đánh dấu chưa tồn tại:
+Example using `creates` to run only if a marker file does not yet exist:
 
 ```yaml
-- name: Khởi tạo catalog một lần nếu chưa có dấu hoàn thành
+- name: Initialize catalog once if completion marker is absent
   ansible.builtin.command:
     cmd: /usr/local/bin/catalog-init
     creates: /var/lib/catalog/.initialized
   notify: Restart catalog
 ```
 
-Điều này giả định chương trình `catalog-init` tạo file `.initialized` **sau khi khởi tạo thành công**. Nếu dấu hoàn thành không đáng tin cậy, guard có thể bỏ qua tác vụ cần thiết. Hãy kiểm tra trạng thái thực tế và ưu tiên module khai báo.
+This assumes the `/usr/local/bin/catalog-init` program creates the `.initialized` file **after successful initialization**. If the completion marker is unreliable, the guard might skip a necessary operation. Check the actual state and prefer declarative modules.
 
-### 3.3. Không dùng `changed_when: false` để che thay đổi
+### 3.3. Do not use `changed_when: false` to hide changes
 
-Ví dụ sai về ý định:
+Example of wrong intent:
 
 ```yaml
-- name: Lệnh thực sự sửa cấu hình nhưng bị che trạng thái
+- name: Command that actually edits configuration but hides status
   ansible.builtin.shell: "echo 'port=8443' >> /etc/catalog/app.conf"
   changed_when: false
   notify: Restart catalog
 ```
 
-Dù lệnh nối thêm dòng có thể thay đổi file, `changed_when: false` làm task báo `ok`. Vì vậy handler không được thông báo. Những lượt sau có thể tiếp tục nối lặp dòng, nhưng output vẫn không phản ánh thay đổi.
+Even though appending the line modifies the file, `changed_when: false` makes the task report `ok`. As a result, the handler is not notified. Subsequent runs may keep appending duplicate lines while the output still shows no changes.
 
-`changed_when` chỉ nên diễn tả thay đổi thật. Nếu mục tiêu là bảo đảm một cấu hình có giá trị cụ thể, ưu tiên `lineinfile`, `template` hoặc `copy`.
+`changed_when` should only express genuine changes. If the goal is to ensure a configuration setting has a specific value, prefer `lineinfile`, `template`, or `copy`.
 
-## 4. Nhiều task thông báo cùng một handler
+## 4. Multiple tasks notifying the same handler
 
-Đây là trường hợp sử dụng handler phổ biến nhất: nhiều nguồn cấu hình khác nhau cùng yêu cầu reload một dịch vụ.
+This is the most common handler use case: multiple configuration sources requiring the same service to reload.
 
 ```yaml
 ---
-- name: Quản lý Nginx
+- name: Manage Nginx
   hosts: webservers
   become: true
 
   tasks:
-    - name: Render file cấu hình chính
+    - name: Render main configuration file
       ansible.builtin.template:
         src: nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -197,7 +197,7 @@ Dù lệnh nối thêm dòng có thể thay đổi file, `changed_when: false` l
         mode: '0644'
       notify: Reload nginx
 
-    - name: Render virtual host catalog
+    - name: Render catalog virtual host
       ansible.builtin.template:
         src: catalog.conf.j2
         dest: /etc/nginx/conf.d/catalog.conf
@@ -206,7 +206,7 @@ Dù lệnh nối thêm dòng có thể thay đổi file, `changed_when: false` l
         mode: '0644'
       notify: Reload nginx
 
-    - name: Render giới hạn truy cập
+    - name: Render access restrictions
       ansible.builtin.template:
         src: access.conf.j2
         dest: /etc/nginx/conf.d/access.conf
@@ -222,27 +222,27 @@ Dù lệnh nối thêm dòng có thể thay đổi file, `changed_when: false` l
         state: reloaded
 ```
 
-Giả sử cả ba file thay đổi trên `web01`. Handler `Reload nginx` được đưa vào hàng chờ của host này; đến điểm xử lý, nó chỉ chạy một lần. Nếu chỉ hai file thay đổi, handler vẫn chỉ chạy một lần. Nếu không file nào thay đổi, handler không chạy.
+Suppose all three files change on `web01`. The `Reload nginx` handler is queued on this host; at the processing point, it runs only once. If only two files change, the handler still runs only once. If no files change, the handler does not run.
 
-**Ansible loại bỏ thông báo trùng cho cùng handler trên cùng host trước một điểm xử lý handler.** Hãy coi đây là cơ chế gom hành động, không phải đảm bảo “một lần duy nhất trong toàn bộ vòng đời playbook”: nếu handler được kích hoạt lại sau một lần flush và có thay đổi mới, nó có thể chạy thêm lần nữa ở điểm flush tiếp theo.
+**Ansible deduplicates notifications for the same handler on the same host before a handler flush point.** Treat this as an action-coalescing mechanism, not a guarantee of "only once in the entire playbook lifecycle": if the handler is notified again after a flush due to new changes, it can run again at the next flush point.
 
-### Một handler nhưng nhiều task có thể thông báo
+### One handler notified by multiple tasks
 
-| Task | Kết quả | Thông báo |
+| Task | Result | Notification |
 | --- | --- | --- |
-| Template cấu hình chính | `changed` | `Reload nginx` |
-| Template virtual host | `changed` | `Reload nginx` |
-| Copy cấu hình access | `ok` | Không có |
-| Template TLS | `changed` | `Reload nginx` |
-| Điểm flush | — | `Reload nginx` một lần trên host |
+| Main configuration template | `changed` | `Reload nginx` |
+| Virtual host template | `changed` | `Reload nginx` |
+| Access configuration copy | `ok` | None |
+| TLS template | `changed` | `Reload nginx` |
+| Flush point | — | `Reload nginx` once on the host |
 
-Việc gom thông báo đặc biệt hữu ích khi một lần triển khai có nhiều file cấu hình cùng ảnh hưởng một daemon. Nó giảm thao tác reload lặp, nhưng vẫn cần kiểm tra **toàn bộ cấu hình** trước khi reload để tránh nạp một phần cấu hình không hợp lệ.
+Notification deduplication is especially useful when a deployment modifies multiple configuration files affecting the same daemon. It reduces repeated reloads, though you still need to validate the **entire configuration** before reloading to avoid loading a partially invalid configuration.
 
-## 5. Thứ tự xử lý handler
+## 5. Handler execution order
 
-Handler được xử lý theo **thứ tự khai báo trong danh sách `handlers`**, không phải thứ tự task đã gửi `notify`.
+Handlers are processed in the **order they are declared in the `handlers` list**, not the order in which tasks sent `notify`.
 
-Ví dụ:
+Example:
 
 ```yaml
 handlers:
@@ -256,37 +256,37 @@ handlers:
       state: reloaded
 ```
 
-Task notify có thể xuất hiện theo bất cứ thứ tự nào, nhưng handler sẽ chạy theo thứ tự được định nghĩa trong danh sách. Tuy vậy, ví dụ trên chỉ đúng nếu bạn thực sự cần hai handler; thông thường nên **validate cấu hình ngay tại task cập nhật file bằng tham số `validate` của module `template`**, hoặc dùng một task validate rõ ràng trước khi gọi reload.
+Notifying tasks can appear in any order, but handlers run in the order defined in the list. However, the example above is only appropriate if you genuinely need two handlers; normally, you should **validate the configuration directly in the file-updating task using the `validate` parameter of the `template` module**, or use an explicit validation task before calling reload.
 
-Không nên dựa vào thứ tự `notify` để ép handler chạy theo ý muốn. Nếu có phụ thuộc, hãy đặt định nghĩa handler theo thứ tự phù hợp, hoặc tách task thường và handler sao cho luồng thực thi rõ ràng.
+Do not rely on `notify` order to force handlers to run in a specific sequence. If dependencies exist, define the handlers in the appropriate order, or separate regular tasks and handlers so the execution flow is clear.
 
-### Tránh trùng tên handler
+### Avoiding duplicate handler names
 
-Tên handler được dùng như định danh trong cơ chế notification. Nếu các role hoặc play khai báo handler trùng tên, việc tìm handler có thể bị ảnh hưởng bởi thứ tự nạp handler; một handler cùng tên có thể che khuất handler khác.
+Handler names serve as identifiers in the notification mechanism. If multiple roles or plays declare handlers with the same name, handler resolution can be affected by handler loading order; one handler with the same name can shadow another.
 
-Nên đặt tên đủ rõ phạm vi, ví dụ:
+Use names with clear scope, for example:
 
 - `nginx | reload service`
 - `catalog | restart application`
 - `firewalld | reload rules`
 
-Có thể dùng các tên handler mang ý nghĩa kỹ thuật thống nhất trong dự án, miễn tránh va chạm và tên notify dễ kiểm tra.
+You can use consistent, technically meaningful handler names across a project, as long as collisions are avoided and notify names are easy to verify.
 
-## 6. Dùng `listen` để tạo notification topic
+## 6. Using `listen` to create notification topics
 
-Khi nhiều task không cần biết tên handler triển khai cụ thể, có thể dùng `listen`. Đây là cơ chế đăng ký một handler nghe một **topic** thay vì task phải tham chiếu trực tiếp tên handler.
+When multiple tasks do not need to know the exact implementation handler name, you can use `listen`. This mechanism registers a handler to listen to a **topic** rather than having tasks reference the handler name directly.
 
-Ví dụ:
+Example:
 
 ```yaml
 tasks:
-  - name: Cập nhật cấu hình nginx chính
+  - name: Update main nginx configuration
     ansible.builtin.template:
       src: nginx.conf.j2
       dest: /etc/nginx/nginx.conf
     notify: nginx configuration changed
 
-  - name: Cập nhật virtual host
+  - name: Update virtual host
     ansible.builtin.template:
       src: catalog.conf.j2
       dest: /etc/nginx/conf.d/catalog.conf
@@ -305,35 +305,35 @@ handlers:
       state: reloaded
 ```
 
-Ở đây các task gửi topic `nginx configuration changed`. Các handler cùng `listen` topic đó sẽ được kích hoạt khi có notification tương ứng. Cách này giúp task nguồn ít phụ thuộc vào tên nội bộ handler.
+Here, tasks notify the `nginx configuration changed` topic. Handlers listening to that topic are triggered when the corresponding notification arrives. This decouples source tasks from internal handler names.
 
-**Chú ý quan trọng:** trong ví dụ trên, hai handler nghe cùng topic được thực thi theo thứ tự khai báo handler. Nhưng kiểm tra bằng `command: nginx -t` chỉ là task báo `ok`, không tự bảo đảm file vừa được render đã hợp lệ trước khi thay thế nếu validation diễn ra sau khi file thật đã thay đổi. Với `template`, lựa chọn phù hợp hơn là dùng tham số `validate` để kiểm tra file tạm trước khi thay thế file đích; xem ví dụ ở phần 8.
+**Important note:** in the example above, the two handlers listening to the same topic execute in handler declaration order. However, checking with `command: nginx -t` only reports `ok` and does not guarantee the newly rendered file was valid before replacing the live file if validation runs after the real file has already changed. With `template`, a better choice is to use the `validate` parameter to check the temporary file before replacing the destination file; see the example in section 8.
 
-`listen` đặc biệt hữu ích khi một thay đổi cần kích hoạt **nhiều hành động có liên quan** hoặc khi role muốn công bố một topic ổn định cho playbook bên ngoài. Tuy nhiên, không nên gắn quá nhiều handler vào một topic nếu trình tự và hậu quả của từng hành động chưa rõ.
+`listen` is especially useful when a change needs to trigger **multiple related actions** or when a role wants to expose a stable topic for external playbooks. However, avoid attaching too many handlers to a single topic if the order and consequences of each action are unclear.
 
-### Handler trong role và topic dùng chung
+### Handlers in roles and shared topics
 
-Role có thể khai báo handler nội bộ rồi để các task bên ngoài thông báo bằng topic mà role công bố. Điều này giảm phụ thuộc vào tên handler của role. Tuy nhiên, phải bảo đảm role đã được nạp vào play trước khi notification có thể tìm thấy handler phù hợp; kiểm tra thứ tự nạp role/handler nếu xảy ra lỗi “handler not found”.
+A role can declare internal handlers and let external tasks notify a topic exposed by the role. This reduces coupling to the role's internal handler names. However, ensure the role is already loaded into the play before a notification needs to resolve its handlers; check role/handler loading order if a "handler not found" error occurs.
 
-## 7. Chủ động chạy handler bằng `meta: flush_handlers`
+## 7. Explicitly running handlers with `meta: flush_handlers`
 
-Thông thường handler chờ đến điểm flush mặc định. Có lúc bạn cần **áp dụng thay đổi ngay giữa play**, chẳng hạn:
+Normally, handlers wait until the default flush point. Sometimes you need to **apply changes immediately mid-play**, for instance:
 
-1. Render file cấu hình.
-2. Reload service.
-3. Gọi API health check để xác nhận service đã nhận cấu hình.
-4. Chỉ khi thành công mới tiếp tục bước triển khai tiếp theo.
+1. Render the configuration file.
+2. Reload the service.
+3. Call a health check API to confirm the service loaded the configuration.
+4. Continue to the next deployment step only if it succeeds.
 
-Dùng `ansible.builtin.meta` với `flush_handlers`:
+Use `ansible.builtin.meta` with `flush_handlers`:
 
 ```yaml
 ---
-- name: Cập nhật và kiểm tra Nginx
+- name: Update and verify Nginx
   hosts: webservers
   become: true
 
   tasks:
-    - name: Render cấu hình Nginx
+    - name: Render Nginx configuration
       ansible.builtin.template:
         src: nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -343,10 +343,10 @@ Dùng `ansible.builtin.meta` với `flush_handlers`:
         validate: '/usr/sbin/nginx -t -c %s'
       notify: Reload nginx
 
-    - name: Buộc xử lý các handler đã được thông báo
+    - name: Force execution of notified handlers
       ansible.builtin.meta: flush_handlers
 
-    - name: Kiểm tra endpoint sau reload
+    - name: Check endpoint after reload
       ansible.builtin.uri:
         url: http://127.0.0.1/health
         status_code: 200
@@ -358,46 +358,46 @@ Dùng `ansible.builtin.meta` với `flush_handlers`:
         state: reloaded
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `flush_handlers` chỉ chạy **những handler đang chờ**, không gọi tất cả handler đã khai báo.
-- Sau khi flush, handler đã được xử lý sẽ không còn nằm trong hàng chờ của điểm flush đó.
-- Nếu task sau đó lại có thay đổi và notify cùng handler, handler có thể được đưa vào hàng chờ cho điểm xử lý tiếp theo.
-- Các handler được thông báo bởi các task trước điểm flush được xử lý theo thứ tự handler.
-- `uri` trong ví dụ kiểm tra endpoint từ host đang chạy task; nếu cần kiểm tra qua load balancer hoặc từ control node, cân nhắc `delegate_to` và đường mạng tương ứng.
+- `flush_handlers` runs only **pending handlers**, not all declared handlers.
+- After flushing, processed handlers are no longer queued for that flush point.
+- If a subsequent task makes another change and notifies the same handler, the handler can be queued for the next flush point.
+- Handlers notified by tasks before the flush point are processed in handler declaration order.
+- `uri` in the example checks the endpoint from the host running the task; if you need to check through a load balancer or from the control node, consider `delegate_to` and the corresponding network path.
 
-`flush_handlers` không thay thế kiểm thử cấu hình. Ví dụ dùng `validate` để kiểm tra file tạm trước khi ghi đè file thật; nếu validation thất bại, task template thất bại và không notify handler.
+`flush_handlers` does not replace configuration validation. The example uses `validate` to check the temporary file before overwriting the real file; if validation fails, the template task fails and does not notify the handler.
 
-### Khi nào nên flush sớm?
+### When should you flush early?
 
-| Tình huống | Có nên flush sớm? | Lý do |
+| Scenario | Flush early? | Reason |
 | --- | --- | --- |
-| Nhiều file config cùng đổi, reload một lần cuối play | Thường không cần | Cơ chế mặc định đã gom thông báo |
-| Đổi config rồi cần health check ngay trước task sau | Có thể cần | Task kế tiếp phải quan sát trạng thái sau reload |
-| Đổi file nhiều đợt, mỗi đợt có xác minh riêng | Có thể dùng | Tạo ranh giới rõ giữa thay đổi và kiểm tra |
-| Flush sau mọi task template | Thường không nên | Làm mất lợi ích gom thông báo, reload nhiều lần |
+| Multiple config files change, reload once at end of play | Usually unnecessary | The default mechanism already deduplicates notifications |
+| Config changes and health check is needed before next task | May be needed | Next task must observe post-reload state |
+| Files updated in multiple phases, each with separate verification | Can be used | Creates a clear boundary between changes and checks |
+| Flush after every template task | Usually avoid | Defeats notification deduplication and causes repeated reloads |
 
-## 8. Kết hợp handler với `template` và kiểm tra cấu hình
+## 8. Combining handlers with `template` and configuration validation
 
-Một quy trình chuẩn cho dịch vụ thường gồm:
+A standard workflow for a service typically includes:
 
-1. Render file cấu hình mong muốn.
-2. Kiểm tra cú pháp nội dung ứng viên.
-3. Nếu file thay đổi và hợp lệ, notify handler.
-4. Handler reload hoặc restart dịch vụ.
-5. Kiểm tra dịch vụ/endpoint sau hành động.
+1. Render the desired configuration file.
+2. Validate the syntax of the candidate content.
+3. If the file changed and is valid, notify the handler.
+4. The handler reloads or restarts the service.
+5. Verify the service/endpoint after the action.
 
-Ví dụ cho Nginx:
+Example for Nginx:
 
 ```yaml
 ---
-- name: Quản lý cấu hình Nginx có handler
+- name: Manage Nginx configuration with handler
   hosts: webservers
   become: true
   gather_facts: false
 
   tasks:
-    - name: Render cấu hình chính
+    - name: Render main configuration
       ansible.builtin.template:
         src: nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -408,7 +408,7 @@ Ví dụ cho Nginx:
         validate: '/usr/sbin/nginx -t -c %s'
       notify: Reload nginx
 
-    - name: Render cấu hình ứng dụng
+    - name: Render application configuration
       ansible.builtin.template:
         src: catalog.conf.j2
         dest: /etc/nginx/conf.d/catalog.conf
@@ -426,15 +426,15 @@ Ví dụ cho Nginx:
         state: reloaded
 ```
 
-`validate` chạy lệnh kiểm tra trên file tạm do module cung cấp qua placeholder `%s` trước khi thay file đích. Đường dẫn `/usr/sbin/nginx` là ví dụ; xác minh binary thật trên hệ điều hành đang quản lý. Các file include của Nginx và đường dẫn trong cấu hình cũng cần tồn tại phù hợp để kiểm tra thành công.
+`validate` runs the validation command on the temporary file provided by the module via the `%s` placeholder before replacing the destination file. The `/usr/sbin/nginx` path is an example; verify the actual binary on the managed OS. Included Nginx files and referenced paths in the configuration must also exist properly for validation to succeed.
 
-Nếu hai task cùng thay đổi trên một host, handler reload được gom và thực thi một lần tại điểm flush mặc định. Nếu file thứ hai không hợp lệ, task thất bại; do đó phải hiểu rõ cơ chế lỗi và `force_handlers` (phần 10) trước khi chọn chính sách triển khai.
+If both tasks report changes on a host, the reload handler is coalesced and executed once at the default flush point. If the second file is invalid, the task fails; therefore, understand error handling and `force_handlers` (section 10) before choosing a deployment policy.
 
-**Không nhất thiết task nào cũng cần handler.** Thay đổi một file dữ liệu mà ứng dụng tự đọc theo từng request có thể không cần reload; còn thay đổi file cấu hình cần daemon nạp lại mới cần notify. Quyết định dựa trên cách ứng dụng thực sự tiếp nhận cấu hình.
+**Not every task needs a handler.** Changing a data file that the application reads per request may not require a reload, whereas changing a configuration file that a daemon must re-read does require notification. Decide based on how the application actually consumes its configuration.
 
-## 9. Handler theo từng host và theo lô `serial`
+## 9. Per-host handlers and `serial` batches
 
-Khi play có `serial`, handler được xử lý theo **các batch host**. Ví dụ có năm máy web và `serial: 2`, Ansible lần lượt xử lý các lô tối đa hai host; các handler được thông báo trong lô được xử lý tại điểm flush của lô trước khi play tiếp tục sang lô sau.
+When a play specifies `serial`, handlers are processed **by host batch**. For example, with five web servers and `serial: 2`, Ansible processes batches of up to two hosts sequentially; handlers notified within a batch are processed at that batch's flush point before the play advances to the next batch.
 
 ```yaml
 ---
@@ -445,7 +445,7 @@ Khi play có `serial`, handler được xử lý theo **các batch host**. Ví d
   strategy: linear
 
   tasks:
-    - name: Cập nhật cấu hình trên từng host
+    - name: Update configuration on each host
       ansible.builtin.template:
         src: nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -459,50 +459,50 @@ Khi play có `serial`, handler được xử lý theo **các batch host**. Ví d
         state: reloaded
 ```
 
-Với năm host:
+With five hosts:
 
-| Batch | Host | Handler |
+| Batch | Hosts | Handler |
 | --- | --- | --- |
-| 1 | `web01`, `web02` | Mỗi host có thay đổi đều reload một lần ở điểm xử lý của batch |
-| 2 | `web03`, `web04` | Tương tự, dựa trên changed/notify riêng từng host |
-| 3 | `web05` | Handler chạy nếu host này có thông báo |
+| 1 | `web01`, `web02` | Each host with changes reloads once at the batch flush point |
+| 2 | `web03`, `web04` | Same, based on per-host changed/notify state |
+| 3 | `web05` | Handler runs if this host received a notification |
 
-Đây là một phần của **rolling update**: handler reload được xử lý theo host và batch, không phải một lần toàn bộ fleet. `serial` không tự động drain host khỏi load balancer, kiểm tra đủ capacity hay rollback nếu reload lỗi. Các bước này phải được thiết kế trong playbook/runbook và phù hợp kiến trúc dịch vụ.
+This is part of a **rolling update**: reload handlers are processed per host and per batch, not once across the entire fleet at once. `serial` does not automatically drain hosts from a load balancer, verify sufficient capacity, or roll back if a reload fails. Those steps must be designed into the playbook/runbook to fit the service architecture.
 
-### Handler có được chia sẻ giữa các host không?
+### Are handlers shared across hosts?
 
-Một host không tự động thông báo handler trên host khác. Nếu `web01` đổi cấu hình, handler chạy trên `web01`; `web02` chỉ chạy handler nếu nó cũng có task nguồn báo `changed` và gửi notification.
+One host does not automatically notify a handler on another host. If `web01` changes configuration, the handler runs on `web01`; `web02` only runs the handler if it also has a source task that reports `changed` and sends a notification.
 
-Nếu có một hành động toàn cục trên control node (ví dụ gọi API cập nhật trạng thái deployment), thiết kế một play hoặc bước điều phối riêng để chạy đúng phạm vi, thay vì mong handler host này kích hoạt trên host kia.
+If you have a global action on the control node (such as calling an API to update deployment status), design a separate play or orchestration step to run at the right scope instead of expecting one host's handler to trigger on another host.
 
-## 10. Điều gì xảy ra khi task thất bại sau khi đã notify?
+## 10. What happens when a task fails after notifying?
 
-Đây là một tình huống vận hành cần quyết định rõ. Giả sử:
+This is an operational scenario that requires a clear decision. Suppose:
 
-1. Task template thay đổi file và notify handler reload.
-2. Task tiếp theo kiểm tra một điều kiện khác rồi thất bại.
-3. Theo mặc định, handler trên host đó có thể **không được chạy** vì host đã gặp failure.
+1. A template task modifies a file and notifies a reload handler.
+2. A subsequent task checks another condition and fails.
+3. By default, the handler on that host may **not run** because the host encountered a failure.
 
-Hệ quả là file cấu hình trên đĩa đã thay đổi, nhưng dịch vụ vẫn dùng cấu hình cũ. Trạng thái này có thể kéo dài nếu bạn không điều tra và xử lý.
+The consequence is that the configuration file on disk has changed, while the service is still running with the old configuration. This state can persist if you do not investigate and resolve it.
 
 ### `force_handlers`
 
-Ansible hỗ trợ `force_handlers` để yêu cầu thực thi handler đã được notify ngay cả khi task khác trên host thất bại:
+Ansible supports `force_handlers` to request execution of notified handlers even if another task on the host fails:
 
 ```yaml
 ---
-- name: Play minh họa force_handlers
+- name: Play demonstrating force_handlers
   hosts: webservers
   force_handlers: true
 
   tasks:
-    - name: Cập nhật cấu hình
+    - name: Update configuration
       ansible.builtin.template:
         src: nginx.conf.j2
         dest: /etc/nginx/nginx.conf
       notify: Reload nginx
 
-    - name: Task minh họa có thể lỗi
+    - name: Example task that may fail
       ansible.builtin.command: /usr/local/bin/check-application
       changed_when: false
 
@@ -513,55 +513,55 @@ Ansible hỗ trợ `force_handlers` để yêu cầu thực thi handler đã đ�
         state: reloaded
 ```
 
-`force_handlers: true` thay đổi chính sách xử lý: handler đã được thông báo vẫn được chạy sau khi host có task thất bại, miễn host còn có thể truy cập và handler thực thi được. Nó **không bảo đảm chạy trên host unreachable** hoặc khi chính handler gặp lỗi.
+`force_handlers: true` changes the handling policy: already-notified handlers still run after a host encounters a failed task, provided the host remains reachable and the handler can execute. It **does not guarantee execution on unreachable hosts** or when the handler itself fails.
 
-Không phải mọi play đều nên bật `force_handlers`. Nếu task thất bại vì phát hiện cấu hình không đạt điều kiện cần thiết, việc tiếp tục reload có thể không an toàn. `force_handlers` nên được chọn theo **ngữ nghĩa thay đổi** và mức độ cần đồng bộ file trên đĩa với tiến trình đang chạy.
+Not every play should enable `force_handlers`. If a task failed because it detected that the configuration did not meet prerequisites, continuing to reload may be unsafe. `force_handlers` should be chosen based on the **semantics of the change** and how critical it is to synchronize the file on disk with the running process.
 
-### Chọn chiến lược lỗi phù hợp
+### Choosing the right failure strategy
 
-| Tình huống | Hành vi nên cân nhắc |
+| Situation | Behavior to consider |
 | --- | --- |
-| File cấu hình đổi hợp lệ, task kiểm tra phụ không quan trọng thất bại | Có thể cần `force_handlers` để dịch vụ nạp cấu hình mới |
-| File đổi nhưng validation thất bại | Module template không thay file và không notify; không reload |
-| Service unreachable | Không thể đảm bảo handler chạy |
-| Handler reload thất bại | Host cần được xem là không hoàn tất triển khai; điều tra service và config |
-| Muốn dừng toàn đợt khi một host gặp lỗi | Xem `any_errors_fatal`, `max_fail_percentage` và chiến lược batch phù hợp |
-| Cần khôi phục cấu hình cũ | Chuẩn bị backup/version và task rollback có chủ đích; handler không tự rollback |
+| Config file changed validly, minor check task fails | May need `force_handlers` so the service loads the new config |
+| File changed but validation failed | `template` module does not replace the file and does not notify; no reload |
+| Service unreachable | Cannot guarantee handler execution |
+| Reload handler fails | Host should be treated as incomplete deployment; investigate service and config |
+| Want to stop entire rollout when one host fails | Check `any_errors_fatal`, `max_fail_percentage`, and appropriate batch strategy |
+| Need to restore previous configuration | Prepare backups/versions and deliberate rollback tasks; handlers do not auto-rollback |
 
-**Handler không phải cơ chế rollback.** Nó chỉ thực thi hành động phản ứng đã định nghĩa. Nếu reload thất bại sau khi file được thay, cần một quy trình khôi phục file hoặc artifact và xác minh service.
+**Handlers are not a rollback mechanism.** They only execute the defined reactive action. If a reload fails after a file was replaced, you need a separate workflow to restore the file or artifact and verify the service.
 
-## 11. `changed_when` và `failed_when` ảnh hưởng handler thế nào?
+## 11. How do `changed_when` and `failed_when` affect handlers?
 
-Handler phụ thuộc vào trạng thái task nguồn, do đó điều kiện báo trạng thái phải chính xác.
+Handlers depend on the source task's status, so status reporting conditions must be accurate.
 
-Ví dụ task kiểm tra chỉ đọc:
+Example of a read-only check task:
 
 ```yaml
-- name: Kiểm tra trạng thái nginx
+- name: Check nginx status
   ansible.builtin.command: nginx -t
   register: nginx_syntax
   changed_when: false
 ```
 
-Task luôn báo `ok` khi lệnh thành công; không kích hoạt handler. Nếu cú pháp sai, task có thể thất bại theo exit code của chương trình.
+The task always reports `ok` when the command succeeds; it does not trigger a handler. If syntax is invalid, the task fails based on the program's exit code.
 
-Một task lệnh tùy biến có thể khai báo thay đổi khi output chỉ rõ có cập nhật:
+A custom command task can declare a change when its output explicitly indicates an update:
 
 ```yaml
-- name: Đồng bộ cấu hình bằng công cụ chuyên dụng
+- name: Sync configuration using dedicated tool
   ansible.builtin.command: /usr/local/bin/catalog-sync
   register: sync_result
   changed_when: "'updated' in sync_result.stdout"
   notify: Restart catalog
 ```
 
-Đây chỉ là ví dụ khi công cụ **được kiểm chứng trả output có định dạng ổn định**. Nếu nó đổi cấu hình nhưng không in từ `updated`, handler sẽ không được thông báo. Nếu nó in chuỗi đó khi không có thay đổi, handler sẽ chạy thừa.
+This example only applies when the tool **is verified to emit stable output formatting**. If it modifies configuration without printing `updated`, the handler will not be notified. If it prints that string when no change occurred, the handler will run unnecessarily.
 
-`failed_when` quyết định task được coi là thất bại trong trường hợp nào, còn `changed_when` xác định có báo thay đổi hay không. Hai trường này có thể cùng xuất hiện; không nên dùng `failed_when: false` để che lỗi hoặc `changed_when: false` để đạt recap đẹp.
+`failed_when` decides when a task is considered failed, while `changed_when` determines whether it reports changed. Both can appear together; never use `failed_when: false` to hide errors or `changed_when: false` just to make the recap look clean.
 
-## 12. Tổ chức handler trong role
+## 12. Organizing handlers in roles
 
-Khi playbook lớn dần, nên đặt handler trong cấu trúc role tiêu chuẩn:
+As playbooks grow, place handlers inside the standard role structure:
 
 ```text
 roles/
@@ -575,11 +575,11 @@ roles/
       catalog.conf.j2
 ```
 
-Tệp `roles/nginx/tasks/main.yml`:
+File `roles/nginx/tasks/main.yml`:
 
 ```yaml
 ---
-- name: Render cấu hình Nginx
+- name: Render Nginx configuration
   ansible.builtin.template:
     src: nginx.conf.j2
     dest: /etc/nginx/nginx.conf
@@ -587,7 +587,7 @@ Tệp `roles/nginx/tasks/main.yml`:
   notify: Reload nginx
 ```
 
-Tệp `roles/nginx/handlers/main.yml`:
+File `roles/nginx/handlers/main.yml`:
 
 ```yaml
 ---
@@ -597,136 +597,136 @@ Tệp `roles/nginx/handlers/main.yml`:
     state: reloaded
 ```
 
-Playbook gọi role:
+Playbook calling the role:
 
 ```yaml
 ---
-- name: Áp dụng role Nginx
+- name: Apply Nginx role
   hosts: webservers
   become: true
   roles:
     - nginx
 ```
 
-Ansible tự nạp handler của role khi role được sử dụng trong play. Handler role có thể được kích hoạt từ task ngoài role nếu handler đã được nạp và tên/topic đúng.
+Ansible automatically loads a role's handlers when the role is used in a play. Role handlers can also be triggered from tasks outside the role if the handlers are already loaded and the name/topic matches.
 
-Với role chia sẻ giữa nhiều hệ thống, có thể chọn dịch vụ qua biến defaults hoặc facts; nhưng handler cũng phải dùng đúng tên service. Nếu từng OS có hành vi reload khác nhau, đặt mapping và kiểm thử ở role, không để playbook bên ngoài đoán.
+For roles shared across multiple systems, you can select the service via defaults variables or facts; however, the handler must also use the right service name. If reload behavior differs across operating systems, keep the mapping and testing inside the role rather than letting external playbooks guess.
 
-### Tách handler theo hành động
+### Separating handlers by action
 
-Không nên tạo handler quá tổng quát kiểu `Restart everything`. Hãy mô tả đúng hành động:
+Avoid overly generic handlers like `Restart everything`. Describe the exact action:
 
-- `Reload nginx`: nạp lại cấu hình mà không yêu cầu restart toàn tiến trình nếu dịch vụ hỗ trợ.
-- `Restart catalog worker`: khởi động lại worker khi binary hoặc cấu hình không thể reload.
-- `Reload systemd daemon`: dùng khi unit file systemd thay đổi và cần `daemon_reload`.
-- `Restart sshd`: tác động tới dịch vụ truy cập từ xa, cần kiểm tra đặc biệt để không tự khóa đường quản trị.
+- `Reload nginx`: reloads configuration without requiring a full process restart if the service supports it.
+- `Restart catalog worker`: restarts the worker when the binary or configuration cannot be reloaded.
+- `Reload systemd daemon`: used when a systemd unit file changes and `daemon_reload` is needed.
+- `Restart sshd`: affects remote access, requiring extra verification so you do not lock yourself out of management access.
 
-Mỗi handler nên có phạm vi tác động rõ ràng và chỉ được notify bởi những task có thay đổi liên quan.
+Each handler should have a clear scope of impact and should only be notified by tasks with relevant changes.
 
-## 13. Các lỗi thường gặp với handler
+## 13. Common handler pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| File đã đổi nhưng handler không chạy | Task nguồn báo `ok` hoặc `changed_when: false` | Kiểm tra trạng thái task và điều kiện `changed_when` |
-| Handler chạy mỗi lần playbook | Lệnh `shell/command` luôn báo changed | Dùng module idempotent, guard hoặc điều kiện changed chính xác |
-| Handler chạy hai lần trong cùng lượt | Có nhiều điểm flush hoặc thay đổi mới sau flush | Rà lại notification và vị trí `flush_handlers` |
-| Không tìm thấy handler | Sai tên notify, handler chưa được nạp hoặc khác phạm vi | Kiểm tra tên, role và thứ tự nạp handler |
-| Handler chạy sai thứ tự mong muốn | Nhầm thứ tự notify với thứ tự khai báo | Sắp xếp danh sách handler và dùng task/flush nếu cần |
-| Reload xảy ra trước khi cấu hình hợp lệ | Chưa dùng tham số validate hoặc kiểm tra quá muộn | Validate file ứng viên trước khi thay thế |
-| Handler không chạy sau task failure | Host đã failed và mặc định bỏ qua handler | Đánh giá `force_handlers`; không bật máy móc |
-| Handler không chạy trên host mất kết nối | Host unreachable | Khôi phục kết nối rồi chạy lại và xác minh trạng thái |
-| Handler role bị trùng tên | Nhiều role khai báo tên handler giống nhau | Đặt tên duy nhất theo component/role |
-| `listen` topic không kích hoạt | Sai tên topic hoặc handler chưa được nạp | Đối chiếu chính xác chuỗi topic và scope |
-| Handler reload thành công nhưng ứng dụng vẫn lỗi | Reload không tương đương health check | Kiểm tra endpoint, metric, log và cấu hình thực tế |
-| Nghĩ handler tự rollback file | Handler chỉ thực hiện hành động được mô tả | Thiết kế backup/version và quy trình khôi phục riêng |
+| File changed but handler did not run | Source task reported `ok` or `changed_when: false` | Check task status and `changed_when` condition |
+| Handler runs on every playbook execution | `shell`/`command` always reports changed | Use an idempotent module, guard, or accurate changed condition |
+| Handler runs twice in the same run | Multiple flush points or new changes after a flush | Review notifications and `flush_handlers` placement |
+| Handler not found | Wrong notify name, handler not loaded, or out of scope | Check handler name, role, and handler loading order |
+| Handlers run in unexpected order | Confusing notify order with declaration order | Order the handlers list and use regular tasks/flush if needed |
+| Reload occurs before config is valid | Missing `validate` parameter or checking too late | Validate the candidate file before replacing the target |
+| Handler does not run after task failure | Host failed and skips handlers by default | Evaluate `force_handlers`; do not enable blindly |
+| Handler does not run on disconnected host | Host unreachable | Restore connectivity, then re-run and verify state |
+| Role handler name collision | Multiple roles declare identical handler names | Use unique names scoped by component/role |
+| `listen` topic does not trigger | Wrong topic string or handler not loaded | Match exact topic string and scope |
+| Handler reload succeeds but app still errors | Reload is not equivalent to a health check | Check endpoints, metrics, logs, and actual configuration |
+| Expecting handler to auto-rollback files | Handlers only execute the described action | Design backups/versioning and separate recovery procedures |
 
-### Quy trình điều tra
+### Troubleshooting flow
 
 ```text
-Task nguồn có thực sự chạy?
+Did the source task actually run?
         │
         ▼
-Task báo changed hay ok/skipped/failed?
+Did the task report changed or ok/skipped/failed?
         │
-        ├── ok/skipped → Không có notification mới
+        ├── ok/skipped → No new notification
         │
         └── changed
               │
               ▼
-          Notify đúng tên/topic?
+          Does notify match the exact name/topic?
               │
               ▼
-          Handler đã được nạp?
+          Has the handler been loaded?
               │
               ▼
-          Có điểm flush chưa?
+          Has a flush point been reached?
               │
               ▼
-          Host có failure/unreachable?
+          Did the host fail or become unreachable?
               │
               ▼
-          Handler có chạy và thành công?
+          Did the handler run and succeed?
               │
               ▼
-          Service/endpoint đã phản ánh cấu hình?
+          Does the service/endpoint reflect the config?
 ```
 
-Đi theo trình tự này giúp phân biệt lỗi do task không báo thay đổi, lỗi khai báo notification, lỗi nạp handler, lỗi host hoặc lỗi dịch vụ sau reload.
+Following this sequence helps distinguish between a task not reporting changes, a notification declaration error, a handler loading issue, a host failure, or a post-reload service issue.
 
-## 14. Thực hành và câu hỏi tự kiểm tra
+## 14. Practice and self-check questions
 
-### Bài thực hành: chỉ reload dịch vụ khi template đổi
+### Practice lab: reload service only when template changes
 
-Trên môi trường lab có Nginx và nhóm web thử nghiệm:
+In a lab environment with Nginx and a test web group:
 
-1. Tạo template `nginx.conf.j2` không chứa secret, với cấu hình hợp lệ.
-2. Viết task `template` đặt file tại đường dẫn phù hợp; dùng `validate` với binary Nginx trên host thử nghiệm.
-3. Thêm `notify: Reload nginx` và handler dùng `ansible.builtin.service` với `state: reloaded`.
-4. Chạy lần đầu; quan sát task template báo `changed` và handler được gọi.
-5. Chạy lần thứ hai mà không đổi đầu vào; task nên báo `ok` và handler không chạy.
-6. Sửa một biến cấu hình có kiểm soát, chạy lại và xác minh handler được thông báo.
-7. Thêm một template virtual host thứ hai cùng notify handler; thay đổi cả hai file trong một lượt và đếm số lần reload.
-8. Thêm `meta: flush_handlers` giữa task cập nhật và health check; so sánh thời điểm handler chạy.
-9. Trong lab, tạo một task sau notify có thể thất bại có kiểm soát; so sánh mặc định với `force_handlers`. Khôi phục trạng thái lab sau thử nghiệm.
-10. Ghi nhận trường hợp file thay đổi nhưng reload thất bại; thiết kế cách khôi phục file và xác minh service.
+1. Create a valid `nginx.conf.j2` template without secrets.
+2. Write a `template` task placing the file at the appropriate path; use `validate` with the Nginx binary on the test host.
+3. Add `notify: Reload nginx` and a handler using `ansible.builtin.service` with `state: reloaded`.
+4. Run the first time; observe the template task reporting `changed` and the handler being invoked.
+5. Run a second time without changing inputs; the task should report `ok` and the handler should not run.
+6. Modify a configuration variable in a controlled way, re-run, and verify the handler is notified.
+7. Add a second virtual host template notifying the same handler; change both files in one run and count the reloads.
+8. Add `meta: flush_handlers` between the update task and a health check; compare when the handler runs.
+9. In the lab, create a task after notify that fails in a controlled manner; compare default behavior with `force_handlers`. Restore the lab state afterward.
+10. Note the case where the file changes but reload fails; design how to restore the file and verify the service.
 
-Chỉ thực hiện các bước gây lỗi có chủ đích trong lab hoặc môi trường được phép. Không thử làm mất kết nối SSH hay cố tình phá cấu hình trên production.
+Perform intentional failure steps only in a lab or authorized environment. Never intentionally drop SSH connectivity or break configuration on production.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Handler được kích hoạt khi nào?**  
-Khi một task gửi `notify` và task đó báo `changed`; handler được đưa vào hàng chờ cho điểm xử lý tương ứng.
+**1. When is a handler triggered?**  
+When a task sends `notify` and that task reports `changed`; the handler is queued for the corresponding execution point.
 
-**2. Ba task cùng notify một handler trên một host thì handler chạy mấy lần tại cùng một điểm flush?**  
-Một lần, vì Ansible gom notification trùng cho handler trên host đó.
+**2. If three tasks notify the same handler on one host, how many times does the handler run at the same flush point?**  
+Once, because Ansible deduplicates notifications for that handler on that host.
 
-**3. Task báo `ok` có thể kích hoạt handler không?**  
-Không. Nếu không báo `changed` thì không tạo notification mới.
+**3. Can a task reporting `ok` trigger a handler?**  
+No. If it does not report `changed`, no new notification is generated.
 
-**4. Handler chạy ngay sau task notify không?**  
-Không mặc định. Nó chạy ở điểm flush handler; có thể chủ động flush sớm bằng `meta: flush_handlers`.
+**4. Does a handler run immediately after the notifying task?**  
+Not by default. It runs at the handler flush point; you can explicitly flush early using `meta: flush_handlers`.
 
-**5. Thứ tự handler theo thứ tự notify hay thứ tự khai báo?**  
-Theo thứ tự định nghĩa handler trong play/role sau khi nạp, không theo thứ tự task gửi notify.
+**5. Is handler execution order determined by notify order or declaration order?**  
+By the order handlers are defined in the play/role after loading, not the order of tasks sending notify.
 
-**6. `listen` để làm gì?**  
-Để handler đăng ký một notification topic; task có thể thông báo topic thay vì phụ thuộc trực tiếp vào tên handler.
+**6. What is `listen` used for?**  
+To register a handler on a notification topic; tasks can notify the topic instead of depending directly on the handler's name.
 
-**7. `run_once` có biến handler thành hành động toàn cụm không?**  
-Không. Handler vẫn gắn với host được thông báo; `serial` và phạm vi play ảnh hưởng thời điểm xử lý theo batch.
+**7. Does `run_once` turn a handler into a cluster-wide action?**  
+No. Handlers remain bound to the notified hosts; `serial` and play scope affect batch processing timing.
 
-**8. `force_handlers` có thể chạy handler trên host unreachable không?**  
-Không bảo đảm. Host không còn kết nối để thực thi module thì handler không thể chạy bình thường.
+**8. Can `force_handlers` run handlers on an unreachable host?**  
+Not guaranteed. If a host has no connectivity to run modules, handlers cannot execute normally.
 
-**9. Handler có tự rollback cấu hình khi reload lỗi không?**  
-Không. Cần thiết kế backup, phiên bản cấu hình trước và task/quy trình khôi phục riêng.
+**9. Does a handler automatically roll back configuration when reload fails?**  
+No. You must design backups, previous configuration versions, and separate recovery tasks/procedures.
 
-**10. Vì sao nên validate template trước khi notify reload?**  
-Để không thay file đích bằng cấu hình sai rồi mới phát hiện khi dịch vụ reload. Tham số `validate` của module template cho phép kiểm tra file ứng viên trước khi thay thế.
+**10. Why should you validate a template before notifying a reload?**  
+To avoid replacing the destination file with invalid configuration only to discover it when the service reloads. The `validate` parameter of the template module checks the candidate file before replacement.
 
-Handler là cơ chế giúp playbook **phản ứng theo thay đổi có ý nghĩa**: cập nhật tài nguyên trước, rồi chỉ thực hiện hành động phụ khi cần. Dùng đúng `notify`, module idempotent, `listen`, `flush_handlers` và chính sách lỗi sẽ giảm thao tác reload/restart thừa, đồng thời làm rõ ranh giới giữa cấu hình trên đĩa và trạng thái dịch vụ đang chạy. Khi kết hợp với inventory, facts, biến Jinja2, roles và triển khai theo lô, handler giúp quản lý hạ tầng nhiều máy có thể dự đoán và kiểm tra được.
+Handlers are the mechanism that lets playbooks **react to meaningful changes**: update resources first, then perform follow-up actions only when needed. Using `notify`, idempotent modules, `listen`, `flush_handlers`, and failure policies properly reduces unnecessary reloads/restarts while keeping a clear boundary between configuration on disk and the running service state. Combined with inventory, facts, Jinja2 variables, roles, and batched deployments, handlers make multi-machine infrastructure management predictable and verifiable.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Ansible — Handlers: running operations on change](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html)
 - [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)

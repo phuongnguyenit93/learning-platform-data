@@ -1,24 +1,24 @@
-# Ngăn lưu tệp bí mật trong Git, image hoặc artifact chia sẻ
+# Preventing Secret Files from Being Stored in Git, Images, or Shared Artifacts
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Configs và secrets  
-> **Bài học:** Ngăn lưu tệp bí mật trong Git, image hoặc artifact chia sẻ
+> **Chapter:** Configs and secrets  
+> **Lesson:** Preventing secret files from being stored in Git, images, or shared artifacts
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định các loại dữ liệu cần bảo vệ: mật khẩu, API token, private key, credential của registry, file chứa chứng chỉ và dữ liệu xác thực khác.
-2. Giải thích vì sao `.gitignore`, `.dockerignore`, Docker Compose `secrets` và trình quản lý bí mật giải quyết **những bề mặt rủi ro khác nhau**, không thay thế cho nhau.
-3. Phân biệt **`configs` dành cho cấu hình không nhạy cảm** và **`secrets` dành cho giá trị nhạy cảm** được cấp vào container theo nhu cầu.
-4. Ngăn secret lọt vào Git, Git history, Docker build context, image layer, build cache, log, crash dump và gói artifact được chia sẻ.
-5. Dùng **BuildKit secret mount** khi bước build cần credential; không nhúng credential vào Dockerfile `ARG`, `ENV` hoặc `COPY`.
-6. Xây dựng stack Node.js + PostgreSQL trong Docker Compose, cấp hai secret độc lập cho hai service, cấu hình API bằng `configs`, dùng network/volume/healthcheck và kiểm tra quyền truy cập thực tế.
-7. Viết checklist phát hành và CI để phát hiện sai sót **trước khi push image hoặc upload artifact**, đồng thời biết các bước ứng phó nếu một secret đã bị lộ.
+1. Identify types of data that require protection: passwords, API tokens, private keys, registry credentials, certificate files, and other authentication data.
+2. Explain why `.gitignore`, `.dockerignore`, Docker Compose `secrets`, and secret managers address **different risk surfaces** and do not replace one another.
+3. Distinguish **`configs` for non-sensitive configuration** from **`secrets` for sensitive values** granted to containers as needed.
+4. Prevent secrets from leaking into Git, Git history, Docker build contexts, image layers, build caches, logs, crash dumps, and shared artifact packages.
+5. Use **BuildKit secret mounts** when build steps require credentials; never embed credentials in Dockerfile `ARG`, `ENV`, or `COPY`.
+6. Build a Node.js + PostgreSQL stack in Docker Compose, grant two independent secrets to two services, configure the API via `configs`, use networks/volumes/healthchecks, and verify actual access permissions.
+7. Write release and CI checklists to catch mistakes **before pushing images or uploading artifacts**, and know the response steps if a secret has already leaked.
 
-## 1. Vấn đề: “Đã dùng Compose secrets, vậy sao token vẫn xuất hiện trên Git?”
+## 1. The Problem: "We Used Compose Secrets, So Why Did the Token Still Show Up in Git?"
 
-Một đội phát triển có thể khai báo:
+A development team might declare:
 
 ~~~yaml
 services:
@@ -32,74 +32,74 @@ secrets:
     file: ./secrets/api_token.txt
 ~~~
 
-Điều này cho biết Compose sẽ cấp file bí mật cho service `api` khi chạy, nhưng **không có nghĩa** file `./secrets/api_token.txt` đã được bảo vệ khỏi mọi hình thức rò rỉ.
+This tells Compose to deliver the secret file to the `api` service at runtime, yet **does not mean** `./secrets/api_token.txt` is protected from every form of leakage.
 
-Ví dụ, token vẫn có thể lộ nếu:
+For example, the token can still leak if:
 
-- Tệp nguồn đã được commit vào Git từ trước.
-- Một script đóng gói toàn bộ repository, bao gồm thư mục `secrets/`, thành ZIP rồi upload lên CI artifact storage.
-- Build context bao gồm file bí mật và Dockerfile có lệnh `COPY . .`.
-- Người lập trình dùng `ARG TOKEN` hoặc `ENV TOKEN` để đưa token vào image.
-- CI bật shell tracing hoặc in `docker compose config` / `printenv` chứa dữ liệu nhạy cảm.
-- Một ứng dụng đọc token rồi vô tình ghi vào log, exception hoặc HTTP response.
+- The source file was previously committed to Git.
+- A script archives the entire repository—including `secrets/`—into a ZIP file and uploads it to CI artifact storage.
+- The build context includes the secret file and the Dockerfile runs `COPY . .`.
+- A developer uses `ARG TOKEN` or `ENV TOKEN` to bake the token into the image.
+- CI enables shell tracing or prints `docker compose config` / `printenv` containing sensitive data.
+- An application reads the token and accidentally writes it to logs, exceptions, or HTTP responses.
 
-**Compose secrets là cơ chế cấp dữ liệu bí mật cho container cần sử dụng nó, không phải công cụ tự động xóa bí mật khỏi Git, image hoặc artifact đã tồn tại.**
+**Compose secrets are a mechanism for delivering secret data to containers that need it—not a tool that automatically scrubs secrets from Git, images, or existing artifacts.**
 
-Bài học này theo một nguyên tắc quan trọng:
+This lesson follows a core principle:
 
-> **Dữ liệu bí mật phải được quản lý từ nguồn đến nơi sử dụng.** Không để nó đi qua những kênh dành cho mã nguồn, image hoặc gói chia sẻ rộng nếu không thật sự cần.
+> **Secret data must be governed from source to point of use.** Do not let it pass through channels meant for source code, images, or broadly shared packages unless strictly necessary.
 
-## 2. Nhận diện thông tin nào không nên commit hoặc đóng gói
+## 2. Identifying Information That Must Not Be Committed or Packaged
 
-Không chỉ chuỗi có tên `PASSWORD` mới là secret.
+Not only strings named `PASSWORD` are secrets.
 
-| Loại dữ liệu | Ví dụ | Hậu quả có thể xảy ra nếu lộ |
+| Data Type | Examples | Possible Impact if Exposed |
 | --- | --- | --- |
-| Mật khẩu database | Mật khẩu của PostgreSQL/MySQL | Truy cập hoặc sửa dữ liệu |
-| API token | Token gọi dịch vụ thứ ba | Giả mạo yêu cầu, phát sinh chi phí, truy cập tài nguyên |
-| Private key | SSH private key, khóa ký JWT | Đăng nhập hoặc giả mạo chữ ký |
-| Credential registry | Docker registry username/password hoặc access token | Pull/push image trái phép |
-| Cloud credentials | Service account key, access key | Truy cập dịch vụ đám mây |
-| File cấu hình có nhúng credential | `.npmrc` chứa auth token, `.pypirc`, URL có password | Lộ credential dù tên file không có từ “secret” |
-| TLS private key | `server.key` | Rủi ro mạo danh dịch vụ |
-| Session cookie, refresh token | Cookie/token người dùng | Chiếm phiên nếu còn hiệu lực |
-| Debug dump | Core dump, HTTP trace, log request headers | Lộ bí mật đã đi qua tiến trình |
-| Dữ liệu cá nhân hoặc sản xuất | Snapshot DB, export CSV | Vi phạm quyền riêng tư, hợp đồng hoặc pháp luật |
+| Database passwords | PostgreSQL/MySQL passwords | Unauthorized data access or modification |
+| API tokens | Third-party service tokens | Request spoofing, financial charges, resource access |
+| Private keys | SSH private keys, JWT signing keys | Unauthorized login or signature forgery |
+| Registry credentials | Docker registry username/password or access tokens | Unauthorized image pull/push |
+| Cloud credentials | Service account keys, access keys | Cloud service access |
+| Config files embedding credentials | `.npmrc` with auth token, `.pypirc`, URLs with passwords | Credential leak even when filename lacks the word "secret" |
+| TLS private keys | `server.key` | Service impersonation risk |
+| Session cookies, refresh tokens | User cookies/tokens | Session hijacking while still valid |
+| Debug dumps | Core dumps, HTTP traces, request header logs | Leaks secrets passing through the process |
+| Personal or production data | DB snapshots, CSV exports | Privacy, contractual, or regulatory violations |
 
-Ngược lại, những thông tin như cổng dịch vụ, tên network, feature flag hoặc hostname nội bộ **không mặc định là secret**, mặc dù vẫn có thể là cấu hình cần kiểm soát. Phân loại theo nội dung và tác động khi lộ, không chỉ theo phần mở rộng hoặc tên file.
+Conversely, details like service ports, network names, feature flags, or internal hostnames **are not secrets by default**, even though they may still be controlled configuration. Classify by content and impact of exposure, not merely by file extension or filename.
 
-### Các nơi bí mật dễ bị lưu ngoài ý muốn
+### Where Secrets Easily Get Stored Unintentionally
 
 ~~~mermaid
 flowchart TD
-    S["Nguồn secret / secret manager"] --> C["Cấp bí mật đúng thời điểm"]
-    C --> R["Container được cấp quyền"]
-    G["Git + history"] -.->|"Không đưa secret vào"| S
-    B["Build context / image layers"] -.->|"Không nhúng secret"| S
-    A["CI artifact / ZIP / TAR"] -.->|"Không đóng gói secret"| S
-    L["Logs / test reports / tracing"] -.->|"Không in secret"| S
-    R --> P["Ứng dụng sử dụng bí mật"]
+    S["Secret source / secret manager"] --> C["Deliver secret just in time"]
+    C --> R["Authorized container"]
+    G["Git + history"] -.->|"Do not put secrets here"| S
+    B["Build context / image layers"] -.->|"Do not embed secrets"| S
+    A["CI artifact / ZIP / TAR"] -.->|"Do not package secrets"| S
+    L["Logs / test reports / tracing"] -.->|"Do not print secrets"| S
+    R --> P["Application uses secret"]
 ~~~
 
-Mục tiêu không phải “đặt secret vào một chỗ có tên khó đoán”, mà là giảm số lượng bản sao và điểm truy cập đến mức cần thiết.
+The goal is not "put the secret in a place with a hard-to-guess name," but to minimize copies and access points strictly to what is necessary.
 
-## 3. Phân biệt `configs`, `secrets`, `environment` và `env_file`
+## 3. Distinguishing `configs`, `secrets`, `environment`, and `env_file`
 
-Docker Compose cung cấp nhiều cơ chế cấu hình, nhưng chúng có mục đích khác nhau.
+Docker Compose provides multiple configuration mechanisms with distinct purposes.
 
-| Cơ chế | Mục đích chính | Có nên chứa secret? | Cách ứng dụng tiếp nhận |
+| Mechanism | Primary Purpose | Should It Hold Secrets? | How Application Receives It |
 | --- | --- | --- | --- |
-| `configs` | Cấp nội dung file cấu hình cho service | **Không** dùng cho credential nhạy cảm | Đọc file tại target được mount |
-| `secrets` | Cấp file bí mật cho **service được cấp quyền** | **Có**, với quản lý nguồn an toàn | Đọc file tại `/run/secrets/<name>` hoặc target được khai báo |
-| `environment` | Cấp biến môi trường runtime | Tránh dùng cho giá trị bí mật khi có lựa chọn tốt hơn | Tiến trình đọc biến env |
-| `env_file` trong service | Nạp tập biến môi trường runtime | Tránh chứa mật khẩu/token trong file dễ chia sẻ | Tiến trình đọc biến env |
-| `.env` / CLI `--env-file` | Nguồn biến **nội suy Compose YAML** | Không xem là secret manager | Compose thay biến vào cấu hình |
-| Dockerfile `ENV` | Giá trị mặc định trong metadata image | **Không** chứa secret | Image cung cấp biến khi chạy |
-| Dockerfile `ARG` | Tham số build-time | **Không** dùng cho secret | Builder sử dụng trong quá trình build |
+| `configs` | Deliver config file content to services | **Do not** use for sensitive credentials | Reads file at mounted target |
+| `secrets` | Deliver secret files to **granted services** | **Yes**, with secure source management | Reads file at `/run/secrets/<name>` or declared target |
+| `environment` | Supply runtime environment variables | Avoid for secret values when better options exist | Process reads env var |
+| `env_file` in service | Load a set of runtime environment variables | Avoid putting passwords/tokens in easily shared files | Process reads env var |
+| `.env` / CLI `--env-file` | Source variables for **Compose YAML interpolation** | Do not treat as a secret manager | Compose substitutes variables into config |
+| Dockerfile `ENV` | Default values in image metadata | **Do not** contain secrets | Image supplies variables at runtime |
+| Dockerfile `ARG` | Build-time parameters | **Do not** use for secrets | Builder uses during build |
 
-### 3.1. Configs phù hợp cho gì?
+### 3.1. What Is `configs` For?
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -114,7 +114,7 @@ configs:
     file: ./config/settings.json
 ~~~
 
-Với `config/settings.json`:
+With `config/settings.json`:
 
 ~~~json
 {
@@ -123,11 +123,11 @@ Với `config/settings.json`:
 }
 ~~~
 
-Đây là dữ liệu cấu hình **không nhạy cảm**. `configs` giúp cung cấp file theo giao diện nhất quán; nó không tự biến nội dung đó thành bí mật, không phải kho mã hóa secret.
+This is **non-sensitive** configuration data. `configs` provides files through a consistent interface; it does not turn content into a secret or act as an encrypted secret store.
 
-Trong môi trường Docker Compose chạy local, configs có thể được triển khai bằng file mount từ host. Quyền sở hữu/chmod của file mount phải xét theo platform/Compose phiên bản thực tế; các tùy chọn `uid`/`gid`/`mode` trong long syntax không nên được xem là cơ chế bảo mật tuyệt đối khi nguồn là file bind mount.
+In local Docker Compose environments, configs can be implemented via host file mounts. Ownership/permissions of mounted files depend on the actual platform and Compose version; `uid`/`gid`/`mode` options in long syntax should not be treated as absolute security controls when the source is a bind-mounted file.
 
-### 3.2. Secrets phù hợp cho gì?
+### 3.2. What Is `secrets` For?
 
 ~~~yaml
 services:
@@ -141,28 +141,28 @@ secrets:
     file: ./secrets/api_token.txt
 ~~~
 
-Service `api` được cấp secret tên `api_token`, thường đọc ở đường dẫn:
+Service `api` is granted the secret named `api_token`, normally read at:
 
 ~~~text
 /run/secrets/api_token
 ~~~
 
-Một service khác trong cùng Compose file **không tự nhận secret này** nếu không khai báo quyền truy cập. Bí mật không tự được đưa vào biến môi trường hoặc in ra command line.
+Another service in the same Compose file **does not automatically receive this secret** unless explicitly granted access. Secrets are not automatically placed into environment variables or printed on command lines.
 
-Tuy nhiên, khi dùng Docker Compose cục bộ với nguồn `file`, **file nguồn trên host vẫn tồn tại** và cần được bảo vệ bằng quyền filesystem, chính sách truy cập, quy trình cấp phát và cleanup. Không suy ra rằng mọi secret cục bộ đều đã được mã hóa tại chỗ hoặc được quản lý như Docker Swarm secrets.
+However, when using local Docker Compose with a `file` source, **the source file on the host still exists** and must be protected via filesystem permissions, access policies, provisioning workflows, and cleanup. Do not assume local secrets are encrypted in place or managed like Docker Swarm secrets.
 
-### 3.3. Hai lớp không thay thế nhau
+### 3.3. Two Layers Do Not Replace Each Other
 
-- Config có thể được commit nếu nội dung đã được phân loại là **không nhạy cảm**.
-- Secret nên được cấp riêng cho từng môi trường và từng service, không nằm trong mã nguồn hoặc image.
-- Cấu hình runtime bằng `environment` vẫn hữu ích cho `DB_HOST=db` hay `LOG_LEVEL=info`; không nên vì vậy mà đưa toàn bộ credential vào `environment`.
-- File chứa bí mật dùng lúc **build image** cần cơ chế riêng của BuildKit, không tự động được bảo vệ bởi `services.<name>.secrets` ở runtime.
+- Configs can be committed once contents are classified as **non-sensitive**.
+- Secrets should be provisioned separately per environment and per service, kept out of source code and images.
+- Runtime configuration via `environment` remains useful for `DB_HOST=db` or `LOG_LEVEL=info`; do not put all credentials into `environment` because of that.
+- Secret files used during **image builds** require dedicated BuildKit mechanisms and are not protected automatically by runtime `services.<name>.secrets`.
 
-## 4. Ngăn Git lưu secret ngay từ đầu
+## 4. Preventing Git from Storing Secrets from the Start
 
-### 4.1. Tách cây thư mục mã nguồn và file bí mật
+### 4.1. Separate the Source Tree and Secret Files
 
-Ví dụ dự án:
+Example project:
 
 ~~~text
 secret-safety-lab/
@@ -180,39 +180,39 @@ secret-safety-lab/
 │   ├── api_token.txt
 │   └── db_password.txt
 └── out/
-    └── (artifact sinh từ CI, không commit)
+    └── (CI-generated artifacts, uncommitted)
 ~~~
 
-Trong repo được quản lý Git, có thể **commit** `compose.yaml`, `.env.example`, `api/Dockerfile`, `api/server.js`, `config/settings.json` sau khi đã review; **không commit** `.env`, `secrets/` và artifact có thể chứa thông tin nhạy cảm.
+In a Git-managed repo, you can **commit** `compose.yaml`, `.env.example`, `api/Dockerfile`, `api/server.js`, and `config/settings.json` after review; **do not commit** `.env`, `secrets/`, or artifacts that may contain sensitive data.
 
-### 4.2. Viết `.gitignore` ngay khi tạo repo
+### 4.2. Write `.gitignore` Immediately When Creating the Repo
 
 ~~~gitignore
-# Giá trị môi trường local
+# Local environment values
 .env
 .env.*
 !.env.example
 
-# Bí mật và khóa
+# Secrets and keys
 secrets/
 *.pem
 *.key
 *.p12
 
-# Output có thể chứa bản sao thông tin runtime
+# Outputs that may contain copies of runtime data
 out/
 artifacts/
 coverage/
 *.log
 ~~~
 
-Các mẫu trên là **lưới phòng ngừa ban đầu**, không thể thay cho kiểm tra nội dung. Một tệp `settings.json` hoặc `test-results.xml` cũng có thể chứa token nếu ứng dụng/test đã ghi vào đó.
+These patterns are an **initial safety net**, not a substitute for content inspection. A `settings.json` or `test-results.xml` file can still contain tokens if an app or test wrote them there.
 
-Việc cho phép `.env.example` là chủ ý: file này chỉ nên có **tên biến, chú thích và giá trị giả**. Không copy mật khẩu thật sang `.env.example` rồi coi là an toàn chỉ vì tên có hậu tố `example`.
+Allowing `.env.example` is intentional: it should contain only **variable names, comments, and dummy values**. Never copy real passwords into `.env.example` assuming it is safe just because of the `example` suffix.
 
-### 4.3. Kiểm tra Git bỏ qua file đúng như mong đợi
+### 4.3. Verify Git Ignores Files as Expected
 
-Trong một **Git repository**, có thể dùng:
+Inside a **Git repository**, you can run:
 
 ~~~bash
 git check-ignore -v -- secrets/api_token.txt
@@ -221,46 +221,46 @@ git status --short --ignored
 git ls-files -- secrets/
 ~~~
 
-- `git check-ignore -v` chỉ ra quy tắc nào đang ignore đường dẫn.
-- `git status --short --ignored` giúp thấy file nào bị ignore; không cần đọc nội dung secret.
-- `git ls-files -- secrets/` liệt kê các file trong thư mục đó **đã được Git track**.
+- `git check-ignore -v` shows which rule ignores the path.
+- `git status --short --ignored` reveals ignored files without reading secret contents.
+- `git ls-files -- secrets/` lists files in that folder **already tracked by Git**.
 
-Mục tiêu đối với thư mục `secrets/` là `git ls-files -- secrets/` **không trả tên file nào**. Những lệnh trên chỉ có ý nghĩa khi đang ở repo Git; bài lab nếu chưa `git init` thì chưa có Git index để kiểm tra.
+The goal for `secrets/` is that `git ls-files -- secrets/` **returns no filenames**. These commands only apply inside a Git repo; if the lab has not run `git init`, there is no Git index yet to check.
 
-### 4.4. `.gitignore` không bảo vệ file đã được track
+### 4.4. `.gitignore` Does Not Protect Previously Tracked Files
 
-Nếu một secret đã bị commit/tracked từ trước, thêm quy tắc `secrets/` vào `.gitignore` **không tự loại file khỏi index hoặc Git history**.
+If a secret was committed/tracked earlier, adding `secrets/` to `.gitignore` **does not remove the file from the index or Git history**.
 
-Để ngừng track **bản sao ở những commit tiếp theo** nhưng giữ file local:
+To stop tracking **copies in future commits** while keeping the local file:
 
 ~~~bash
 git rm --cached -- secrets/api_token.txt
 git commit -m "Stop tracking local API token"
 ~~~
 
-Đây là ví dụ thao tác trên repo do bạn quản lý, cần kiểm tra đúng đường dẫn trước khi chạy. **Nó không xóa secret khỏi lịch sử commit cũ**, bản clone cũ, pull request cache, remote backup hoặc artifact đã phát hành.
+This example applies to repos you control—verify the exact path before running. **It does not remove the secret from past commit history**, old clones, pull request caches, remote backups, or published artifacts.
 
-Nếu credential đã lộ qua Git, hãy ưu tiên **thu hồi/rotate credential ngay**. Việc viết lại Git history (ví dụ bằng công cụ chuyên dụng như `git filter-repo`) là công việc có tác động lên collaborators, branches và CI, cần phối hợp với chủ sở hữu repository; dù làm xong cũng không thể bảo đảm mọi bản sao đã biến mất.
+If a credential leaked via Git, prioritize **revoking/rotating the credential immediately**. Rewriting Git history (e.g., via specialized tools like `git filter-repo`) affects collaborators, branches, and CI and requires coordination with repository owners; even then, you cannot guarantee every copy has disappeared.
 
-### 4.5. Pre-commit và secret scanning
+### 4.5. Pre-Commit and Secret Scanning
 
-Có thể cấu hình hook/pre-commit và pipeline scanner để ngăn commit/push vô ý. Một scanner thường cần:
+Pre-commit hooks and pipeline scanners can help catch accidental commits/pushes. A scanner typically needs to:
 
-- Phát hiện mẫu private key, token format và credential đã biết.
-- Phân tích file mới lẫn file thay đổi.
-- Giữ false positive ở mức có thể xử lý; review ngoại lệ có lý do.
-- Không in **giá trị token nguyên văn** vào log scanner hoặc báo cáo công khai.
-- Không thay thế chính sách hạn chế quyền truy cập và rotation.
+- Detect private key patterns, token formats, and known credentials.
+- Analyze both newly added and modified files.
+- Keep false positives manageable; document reviewed exceptions properly.
+- Never print **verbatim token values** into scanner logs or public reports.
+- Never replace access-restriction policies and rotation.
 
-Secret scanning là **phát hiện**, không phải biện pháp chứng minh repo không chứa bí mật. Một token tùy biến hoặc file nhị phân mã hóa không đúng quy trình có thể lọt qua mọi mẫu.
+Secret scanning is **detection**, not proof that a repo contains zero secrets. Custom tokens or improperly encoded binary files can slip past any pattern set.
 
-## 5. Ngăn secret lọt vào Docker build context
+## 5. Preventing Secrets from Entering the Docker Build Context
 
-### 5.1. Docker build context là gì?
+### 5.1. What Is the Docker Build Context?
 
-Khi Dockerfile build image với context `.`, builder được cung cấp nội dung từ build context sau khi áp dụng các quy tắc ignore tương ứng. Nếu tệp bí mật nằm trong context và không bị loại trừ, nó có thể được gửi đến builder và trở thành nguồn của `COPY` hoặc một bước build khác.
+When a Dockerfile builds an image with context `.`, the builder receives contents from the build context after applying ignore rules. If a secret file sits inside the context without being excluded, it can be sent to the builder and picked up by `COPY` or another build step.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -269,11 +269,11 @@ COPY . .
 CMD ["node", "api/server.js"]
 ~~~
 
-Nếu `secrets/api_token.txt` nằm trong context và không bị loại, `COPY . .` có thể **đưa secret vào image**. Secret vẫn có thể được lấy ra từ image ngay cả khi container runtime không có quyền truy cập file nguồn trên host.
+If `secrets/api_token.txt` sits in the context unexcluded, `COPY . .` can **bake the secret into the image**. That secret can still be extracted from the image even when the runtime container has no access to host source files.
 
-### 5.2. Dùng `.dockerignore` tại đúng build context
+### 5.2. Place `.dockerignore` at the Exact Build Context Root
 
-Với Compose:
+With Compose:
 
 ~~~yaml
 services:
@@ -283,7 +283,7 @@ services:
       dockerfile: api/Dockerfile
 ~~~
 
-tệp `.dockerignore` thông thường cần nằm ở **gốc build context**, tức thư mục chứa `compose.yaml` trong ví dụ này:
+`.dockerignore` normally must sit at the **root of the build context**, which is the directory containing `compose.yaml` in this example:
 
 ~~~dockerignore
 .git
@@ -300,33 +300,33 @@ node_modules/
 **/*.p12
 ~~~
 
-Việc này ngăn các tệp phù hợp được đưa vào build context qua quy trình thông thường. Tuy nhiên:
+This keeps matching files out of the build context under normal workflows. However:
 
-- Phải kiểm tra **build context thật** của từng service, không mặc định tất cả dùng context `.`.
-- Dockerfile-specific ignore file và các quy tắc ưu tiên có thể tồn tại trong dự án phức tạp; cần xem cấu hình thật.
-- `.dockerignore` không ảnh hưởng tới việc Git đã track file, không lọc ZIP artifact và không xóa bí mật đã nằm trong image cũ.
-- Không thể bù đắp một script build chủ động tải credential từ network rồi nhúng vào layer chỉ bằng `.dockerignore`.
-- Một tệp không có tên “secret” vẫn có thể chứa giá trị nhạy cảm. Phải review nội dung và luồng dữ liệu.
+- Check the **actual build context** of every service; do not assume all use `.`.
+- Dockerfile-specific ignore files and precedence rules can exist in complex projects; inspect real configurations.
+- `.dockerignore` does not stop Git from tracking files, does not filter ZIP artifacts, and does not erase secrets already inside older images.
+- `.dockerignore` cannot compensate for a build script that actively downloads credentials over the network and writes them into a layer.
+- Files without "secret" in their names can still hold sensitive values. Review contents and data flows.
 
-### 5.3. Ưu tiên `COPY` theo danh sách cần thiết
+### 5.3. Prefer Explicit Allowlist `COPY` Instructions
 
-Thay vì:
+Instead of:
 
 ~~~dockerfile
 COPY . .
 ~~~
 
-với ví dụ API JavaScript thuần, dùng:
+for a plain JavaScript API example, write:
 
 ~~~dockerfile
 COPY api/server.js /app/server.js
 ~~~
 
-Khi cần nhiều file để build, hãy copy những thành phần cần thiết và dùng `.dockerignore` như **lớp bảo vệ bổ sung**. Việc copy theo allowlist giảm xác suất đưa nhầm artifact hoặc tệp bí mật vào image.
+When multiple files are needed to build, copy only the necessary components and use `.dockerignore` as an **additional defense layer**. Allowlist copying lowers the chance of accidentally baking artifacts or secret files into images.
 
-### 5.4. “Copy rồi xóa ở layer sau” vẫn có thể lộ
+### 5.4. "Copy Then Delete in a Later Layer" Still Leaks
 
-Không dùng cách sau để “che” secret:
+Never use this pattern to "hide" a secret:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -334,15 +334,15 @@ COPY secrets/api_token.txt /tmp/api_token.txt
 RUN rm /tmp/api_token.txt
 ~~~
 
-Ngay cả khi file biến mất khỏi filesystem cuối cùng của container, layer trước có thể vẫn giữ nội dung. Người có quyền truy cập image/layers hoặc cache có thể khôi phục nó.
+Even though the file disappears from the final container filesystem, the earlier layer still preserves its contents. Anyone with access to the image, its layers, or the build cache can recover it.
 
-**Hành động đúng là không đưa secret vào build context/layer từ đầu**, hoặc dùng BuildKit secret mount nếu một bước build bắt buộc cần xác thực.
+**The right action is never putting secrets into the build context or layers in the first place**, or using a BuildKit secret mount if a build step truly needs authentication.
 
-## 6. Không dùng Dockerfile `ARG` hay `ENV` làm nơi giữ credential
+## 6. Never Use Dockerfile `ARG` or `ENV` to Hold Credentials
 
-### 6.1. Tại sao `ARG` không phải kho secret?
+### 6.1. Why Is `ARG` Not a Secret Store?
 
-Một ví dụ không an toàn:
+An unsafe example:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -350,30 +350,30 @@ ARG PRIVATE_TOKEN
 RUN echo "$PRIVATE_TOKEN" > /tmp/token
 ~~~
 
-Kể cả khi sau đó xóa file, giá trị token có thể bị lộ qua lệnh build, provenance, cache metadata, history hoặc artifacts phát sinh, tùy cách build và cấu hình xuất kết quả.
+Even if the file is removed later, the token value can leak via build commands, provenance, cache metadata, image history, or generated artifacts depending on build configuration and export settings.
 
-Tương tự, đừng đưa token trực tiếp vào lệnh CLI:
+Likewise, never pass tokens directly on the CLI:
 
 ~~~bash
 docker build --build-arg PRIVATE_TOKEN=actual-token-value .
 ~~~
 
-Dòng này có nguy cơ xuất hiện trong shell history, danh sách tiến trình, CI command logs và metadata. Đây là **ví dụ hành vi phải tránh**, không phải bước thực hành.
+This line risks appearing in shell history, process lists, CI command logs, and metadata. This is an **anti-pattern to avoid**, not a lab step.
 
-### 6.2. Vì sao `ENV` trong image nguy hiểm?
+### 6.2. Why Is `ENV` in an Image Dangerous?
 
 ~~~dockerfile
 FROM alpine:3.21
 ENV PRIVATE_TOKEN=actual-token-value
 ~~~
 
-`ENV` là metadata của image và được cung cấp cho container khi chạy. Giá trị có thể bị xem qua image inspection và những hệ thống có quyền truy cập registry/image.
+`ENV` becomes image metadata and is injected into containers when run. Its value can be read via image inspection and any system with access to the registry or image.
 
-Không bao giờ hard-code giá trị thực vào Dockerfile `ENV`, kể cả repository là private. Quyền của private repo, registry và CI runner có thể thay đổi theo thời gian.
+Never hardcode real values into Dockerfile `ENV`, even for private repositories. Access controls on private repos, registries, and CI runners can change over time.
 
-### 6.3. BuildKit secret mount cho nhu cầu build-time
+### 6.3. BuildKit Secret Mounts for Build-Time Needs
 
-Giả sử quá trình cài package cần file cấu hình registry riêng có token. Dockerfile **minh họa**, sử dụng BuildKit:
+Suppose package installation requires a private registry config file containing a token. **Illustrative** Dockerfile using BuildKit:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -388,14 +388,14 @@ RUN --mount=type=secret,id=private_npmrc,target=/root/.npmrc \
 COPY api/ .
 ~~~
 
-Ở đây:
+Here:
 
-- `private_npmrc` được mount tạm trong đúng bước `RUN`.
-- Nội dung secret không được nhúng vào Dockerfile `ARG` hoặc `ENV`.
-- File secret không tự có trong image cuối **chỉ vì được mount** vào bước build.
-- Quy trình cài package vẫn có thể làm lộ credential nếu script tự copy file, in token hoặc đưa nó vào output. BuildKit secret mount giảm rủi ro mặc định nhưng không thay thế review script.
+- `private_npmrc` is mounted temporarily only during that `RUN` step.
+- Secret content is never embedded in Dockerfile `ARG` or `ENV`.
+- The secret file does not automatically exist in the final image **just from being mounted** in a build step.
+- Package install scripts can still leak credentials if a script copies the file, prints the token, or includes it in outputs. BuildKit secret mounts reduce default exposure yet do not replace reviewing build scripts.
 
-Cấu hình Compose tương ứng cho **build secret**:
+Corresponding Compose config for a **build secret**:
 
 ~~~yaml
 services:
@@ -411,41 +411,41 @@ secrets:
     file: ./secrets/.npmrc
 ~~~
 
-Đoạn này là ví dụ tách biệt, **không phải** Dockerfile của lab runnable ở phần sau; muốn dùng thật phải có `api/package.json`, lockfile và file Dockerfile `api/Dockerfile.private` tương ứng.
+This snippet is a separate illustration, **not** the Dockerfile for the runnable lab below; running it for real requires `api/package.json`, its lockfile, and `api/Dockerfile.private`.
 
-Phân biệt hai vị trí:
+Distinguish the two locations:
 
-| Khai báo Compose | Giai đoạn | Ai sử dụng? |
+| Compose Declaration | Stage | Who Uses It? |
 | --- | --- | --- |
-| `services.api.build.secrets` | Build image | Bước Dockerfile `RUN --mount=type=secret` |
-| `services.api.secrets` | Runtime | Tiến trình trong container, thường ở `/run/secrets/...` |
+| `services.api.build.secrets` | Image build | Dockerfile `RUN --mount=type=secret` step |
+| `services.api.secrets` | Runtime | Processes inside the container, typically at `/run/secrets/...` |
 
-Một service cần token lúc runtime không tự được cấp token ở build-time; ngược lại, build secret không mặc định được cấp cho container chạy. **Chỉ khai báo ở giai đoạn thật sự cần**.
+A service needing a runtime token does not automatically get it at build time; conversely, a build secret is not granted by default to the running container. **Declare each only at the stage where it is genuinely needed.**
 
-## 7. Ngăn bí mật lọt vào CI logs, test reports và artifact chia sẻ
+## 7. Preventing Secrets from Leaking into CI Logs, Test Reports, and Shared Artifacts
 
-Ngay cả khi Git và image sạch, một pipeline vẫn có thể tạo ra bản sao bí mật trong những file thứ cấp.
+Even when Git and images are clean, a pipeline can still create copies of secrets in secondary files.
 
-### 7.1. Các đường rò rỉ phổ biến
+### 7.1. Common Leak Channels
 
-| Kênh | Tình huống gây lộ | Biện pháp |
+| Channel | Exposure Scenario | Mitigation |
 | --- | --- | --- |
-| CI console log | `set -x`, in lệnh chứa token hoặc `printenv` | Tắt tracing khi thao tác secret; không echo giá trị |
-| Test report | Assertion/exception chèn full request headers | Redact Authorization, Cookie và thông tin định danh |
-| Crash/core dump | Tiến trình dump memory chứa token | Giới hạn quyền tạo/truy cập/retention |
-| ZIP/TAR artifact | Đóng gói cả thư mục dự án, gồm `secrets/` | Tạo allowlist các đường dẫn được phép phát hành |
-| Container logs | App log password trong URL DB | Log hostname/trạng thái, không log credential |
-| Image build logs | `RUN cat /run/secrets/...` hoặc script cài gói in token | Không in nội dung secret; review script build |
-| Generated config | Tool tạo `dist/config.json` với credential | Tách config không nhạy cảm khỏi token runtime |
-| Docker image history | ARG, ENV hoặc lệnh ghi secret vào layer | Dùng secret mount; rebuild và rotate nếu đã lộ |
-| Build cache | Layer/cache được chia sẻ chứa dữ liệu nhạy cảm | Không đưa secret vào layer; kiểm soát quyền cache |
-| Debug artifacts | HAR, packet trace, snapshot UI | Redact và hạn chế chia sẻ/retention |
+| CI console log | `set -x`, printing commands with tokens, or `printenv` | Disable tracing when handling secrets; never echo values |
+| Test reports | Assertions/exceptions dump full request headers | Redact Authorization, Cookie, and identity fields |
+| Crash/core dumps | Process dumps memory containing tokens | Restrict dump creation, access, and retention |
+| ZIP/TAR artifacts | Archiving the entire project folder, including `secrets/` | Build an allowlist of approved release paths |
+| Container logs | App logs password inside DB URL | Log hostname/status, never credentials |
+| Image build logs | `RUN cat /run/secrets/...` or install script prints token | Never print secret contents; review build scripts |
+| Generated configs | Tool generates `dist/config.json` with credentials | Separate non-sensitive configs from runtime tokens |
+| Docker image history | `ARG`, `ENV`, or commands writing secrets to layers | Use secret mounts; rebuild cleanly and rotate if leaked |
+| Build cache | Shared cache/layers holding sensitive data | Keep secrets out of layers; control cache access |
+| Debug artifacts | HAR files, packet traces, UI snapshots | Redact and limit sharing/retention |
 
-**Nguyên tắc:** artifact cần chứa đúng đầu ra phục vụ test/phát hành, không được coi là bản sao mặc định của toàn bộ workspace.
+**Principle:** artifacts should contain only outputs intended for testing or release, never a default snapshot of the entire workspace.
 
-### 7.2. Đóng gói từ danh sách cho phép
+### 7.2. Packaging from an Allowlist
 
-Một cách đóng gói mã nguồn mẫu trên môi trường Unix:
+Example of packaging source files safely in a Unix environment:
 
 ~~~bash
 mkdir -p out
@@ -458,59 +458,59 @@ tar -czf out/release-source.tgz \
   .dockerignore
 ~~~
 
-Lệnh trên cố tình **không** thêm `.env` hoặc thư mục `secrets/`. Đây là **artifact nguồn minh họa**, không chứa secret runtime nên môi trường nhận artifact phải tự cấp secret hợp lệ khi triển khai.
+This command deliberately **omits** `.env` and `secrets/`. This is an **illustrative source artifact** holding no runtime secrets, so any target environment receiving the artifact must supply valid secrets itself on deployment.
 
-Xem **danh sách file** bên trong trước khi upload:
+Inspect the **file list** inside before uploading:
 
 ~~~bash
 tar -tzf out/release-source.tgz
 ~~~
 
-Không dựa vào tên file `release-source.tgz` để kết luận nội dung an toàn. Tệp trong allowlist vẫn có thể chứa secret nếu đã bị chỉnh nhầm; cần quy trình review/scanning thích hợp.
+Do not rely on the filename `release-source.tgz` to assume its contents are safe. Allowlisted files can still hold secrets if edited mistakenly; apply proper review and scanning.
 
-Tránh đóng gói bằng cách thiếu kiểm soát:
+Avoid uncontrolled packaging like:
 
 ~~~bash
 tar -czf out/everything.tgz .
 ~~~
 
-Lệnh này có nguy cơ cuốn theo `secrets/`, `.env`, `.git` và cả artifacts trước đó. Đây là **phản ví dụ**, không nên chạy trong repo chứa dữ liệu nhạy cảm.
+This risks sweeping in `secrets/`, `.env`, `.git`, and prior artifacts. This is an **anti-example**, not a command to run in repos with sensitive data.
 
-### 7.3. Không in toàn bộ cấu hình đã nội suy khi có secret
+### 7.3. Do Not Print Full Interpolated Configs When Secrets Exist
 
 ~~~bash
 docker compose config --quiet
 ~~~
 
-Lệnh `config --quiet` giúp kiểm tra cấu trúc mà không xuất toàn bộ mô hình cấu hình, nhưng **không phải secret scanner**. Nếu YAML có giá trị nhạy cảm được nội suy vào `environment`, lệnh `docker compose config` thông thường có thể đưa chúng ra output. Một số phiên bản/cơ chế có xử lý hiển thị khác nhau; **không dựa vào redaction mặc định như một cam kết bảo mật**.
+`config --quiet` validates structure without printing the full configuration model, yet **is not a secret scanner**. If YAML has sensitive values interpolated into `environment`, plain `docker compose config` can emit them in output. Different versions/mechanisms handle display differently; **do not rely on default redaction as a security guarantee**.
 
-Người viết pipeline nên giới hạn log, tránh `env`/`printenv` toàn bộ, và chỉ log những thông tin không nhạy cảm như image tag đã xác minh, health status hoặc số lượng test đạt.
+Pipeline authors should restrict logs, avoid dumping `env`/`printenv`, and log only non-sensitive details like verified image tags, health statuses, or passed test counts.
 
-### 7.4. Kiểm tra artifact trước khi chia sẻ
+### 7.4. Inspect Artifacts Before Sharing
 
-Tối thiểu cần kiểm tra:
+At minimum, verify:
 
-1. **Danh sách file**: không có `.env`, `secrets/`, private key hay file credential.
-2. **Nội dung**: không có token nhúng trong source, config, HTML/JS build output, logs và test reports.
-3. **Quyền truy cập**: ai có thể tải artifact từ CI, trong bao lâu và qua liên kết nào.
-4. **Nguồn gốc**: artifact được sinh từ commit và pipeline nào.
-5. **Thời gian lưu**: chính sách retention hợp lý; dọn artifact nhạy cảm theo quy trình khi sự cố xảy ra.
+1. **File list**: no `.env`, `secrets/`, private keys, or credential files.
+2. **Contents**: no tokens embedded in source, configs, HTML/JS build outputs, logs, or test reports.
+3. **Access permissions**: who can download artifacts from CI, for how long, and via which links.
+4. **Provenance**: which commit and pipeline produced the artifact.
+5. **Retention**: sensible retention policy; purge sensitive artifacts per incident procedures when leaks happen.
 
-Nên chạy secret scanner trên **artifact đã tạo**, không chỉ repository. Điều này đặc biệt quan trọng với frontend bundler có thể đưa biến môi trường build-time vào JavaScript phát hành.
+Run a secret scanner on the **generated artifacts**, not just the repository. This is especially critical for frontend bundlers that can inline build-time environment variables into distributed JavaScript.
 
-## 8. Thực hành: Stack Node API + PostgreSQL với `configs` và `secrets`
+## 8. Hands-On: Node API + PostgreSQL Stack with `configs` and `secrets`
 
-Phần này là ví dụ đầy đủ có thể dựng trên Docker Engine chạy Linux containers/Docker Desktop có Compose plugin. Mục tiêu là chứng minh:
+This section provides a complete runnable example on Docker Engine running Linux containers / Docker Desktop with the Compose plugin. The goal is to demonstrate:
 
-- Mỗi service chỉ nhận **secret của chính nó**.
-- File cấu hình không nhạy cảm được cấp qua `configs`.
-- Không cần `COPY` secret vào image hoặc đặt mật khẩu trực tiếp trong `environment`.
-- PostgreSQL có named volume, network nội bộ và healthcheck.
-- API expose endpoint kiểm tra sẵn sàng nhưng **không in token**.
+- Each service receives **only its own secret**.
+- Non-sensitive configuration files are delivered via `configs`.
+- No `COPY`ing secrets into images or putting passwords directly in `environment`.
+- PostgreSQL uses a named volume, internal network, and healthcheck.
+- The API exposes a readiness endpoint **without printing tokens**.
 
-Ví dụ dùng token và mật khẩu **giả, chỉ dành cho lab**. Không dùng chúng cho hệ thống thật.
+The example uses **dummy** tokens and passwords **for lab use only**. Never use them in real systems.
 
-### 8.1. Chuẩn bị cấu trúc
+### 8.1. Prepare the Structure
 
 ~~~text
 secret-safety-lab/
@@ -528,10 +528,10 @@ secret-safety-lab/
 │   ├── api_token.txt
 │   └── db_password.txt
 └── out/
-    └── (được tạo khi cần đóng gói)
+    └── (created when packaging)
 ~~~
 
-Trên Bash/Zsh:
+On Bash/Zsh:
 
 ~~~bash
 mkdir -p secret-safety-lab/api secret-safety-lab/config secret-safety-lab/secrets
@@ -541,7 +541,7 @@ printf '%s' 'demo-api-token-change-me' > secrets/api_token.txt
 printf '%s' 'demo-db-password-change-me' > secrets/db_password.txt
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force secret-safety-lab\api | Out-Null
@@ -562,9 +562,9 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 )
 ~~~
 
-Trên PowerShell/Windows, việc viết file bằng `WriteAllText` **không tự đặt ACL hạn chế tương đương `umask 077` trên Linux**. Với secret thật, cấp quyền bằng cơ chế quản trị của hệ điều hành hoặc secret manager, không dựa vào tên thư mục `secrets`.
+On PowerShell/Windows, writing files with `WriteAllText` **does not automatically set restricted ACLs equivalent to `umask 077` on Linux**. For real secrets, enforce permissions via OS administrative controls or a secret manager, rather than relying on the `secrets` directory name.
 
-### 8.2. `.gitignore` và `.dockerignore`
+### 8.2. `.gitignore` and `.dockerignore`
 
 **`.gitignore`:**
 
@@ -580,7 +580,7 @@ coverage/
 *.key
 ~~~
 
-**`.dockerignore` tại gốc build context `.`:**
+**`.dockerignore` at build context root `.`:**
 
 ~~~dockerignore
 .git
@@ -596,37 +596,37 @@ node_modules/
 **/*.key
 ~~~
 
-Hai file có vai trò khác nhau:
+The two files have distinct roles:
 
-- `.gitignore` ngăn Git thêm file **chưa được track** theo những mẫu này.
-- `.dockerignore` ngăn các file phù hợp vào Docker **build context**.
-- Không file nào xóa dữ liệu khỏi Git history hoặc image đã được push.
-- Không file nào làm artifact `tar -czf ... .` tự loại secret.
+- `.gitignore` stops Git from adding **untracked** files matching these patterns.
+- `.dockerignore` stops matching files from entering the Docker **build context**.
+- Neither erases data from Git history or already pushed images.
+- Neither automatically excludes secrets from `tar -czf ... .` archives.
 
-### 8.3. `.env.example` và `.env`
+### 8.3. `.env.example` and `.env`
 
-Nội dung `.env.example`:
+Contents of `.env.example`:
 
 ~~~dotenv
-# Chỉ chứa cấu hình không nhạy cảm
+# Contains non-sensitive configuration only
 API_PORT=8080
 ~~~
 
-Sao chép thành `.env`:
+Copy to `.env`:
 
 ~~~bash
 cp .env.example .env
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Copy-Item .env.example .env
 ~~~
 
-`API_PORT` dùng để nội suy port trên host. **Không** thêm `DB_PASSWORD` hoặc token thật vào `.env.example`.
+`API_PORT` interpolates the host port. **Do not** add `DB_PASSWORD` or real tokens to `.env.example`.
 
-### 8.4. Config không nhạy cảm `config/settings.json`
+### 8.4. Non-Sensitive Config `config/settings.json`
 
 ~~~json
 {
@@ -635,7 +635,7 @@ Copy-Item .env.example .env
 }
 ~~~
 
-Nội dung này dùng qua Compose `configs`. Nếu tương lai bạn thêm credential vào JSON, file đó **không còn là config an toàn để commit**. Phân loại lại dữ liệu và di chuyển credential sang secret.
+This content is delivered via Compose `configs`. If you add credentials to this JSON in the future, it is **no longer a safe config to commit**. Reclassify the data and move credentials into secrets.
 
 ### 8.5. `api/Dockerfile`
 
@@ -652,9 +652,9 @@ EXPOSE 3000
 CMD ["node", "/app/server.js"]
 ~~~
 
-Dockerfile dùng `COPY` cho **một file mã nguồn được phép**. Không có `COPY secrets/`, `ARG TOKEN` hoặc `ENV API_TOKEN`.
+The Dockerfile uses `COPY` for **a single permitted source file**. There is no `COPY secrets/`, `ARG TOKEN`, or `ENV API_TOKEN`.
 
-Trong dự án production, nên pin base image đã xác minh bằng digest thích hợp và quản lý cập nhật dependency. Tag `node:22-alpine` ở đây ưu tiên dễ đọc cho lab, không phải bảo đảm build bất biến theo thời gian.
+In production projects, pin verified base images by digest and manage dependency updates. The `node:22-alpine` tag here prioritizes lab readability rather than guaranteeing immutable builds over time.
 
 ### 8.6. `api/server.js`
 
@@ -667,8 +667,8 @@ const settings = JSON.parse(
   fs.readFileSync('/etc/app/settings.json', 'utf8')
 );
 
-// Chỉ kiểm tra secret có thể đọc và không rỗng.
-// Tuyệt đối không ghi token ra log, response hoặc lỗi.
+// Verify only that the secret is readable and non-empty.
+// NEVER write the token to logs, responses, or errors.
 const token = fs.readFileSync('/run/secrets/api_token', 'utf8').trim();
 if (!token) {
   throw new Error('Required API token is empty');
@@ -716,12 +716,12 @@ server.listen(3000, '0.0.0.0', () => {
 });
 ~~~
 
-Điều đáng chú ý:
+Notable points:
 
-- Token được đọc từ file runtime và **không xuất hiện** trong HTTP response hoặc log.
-- API chỉ mở một TCP connection để kiểm tra cổng DB; nó **không đăng nhập, truy vấn SQL hoặc chứng minh quyền DB**.
-- `settings.displayName` là dữ liệu config đã được phân loại không nhạy cảm.
-- Trong ứng dụng thật, secret có thể được dùng để xác thực với upstream hoặc ký yêu cầu. Không đưa token vào URL, exception, metrics label hoặc debug output.
+- The token is read from the runtime file and **never appears** in HTTP responses or logs.
+- API only opens a TCP connection to check the DB port; it **does not log in, run SQL queries, or verify DB privileges**.
+- `settings.displayName` is config data classified as non-sensitive.
+- In real applications, secrets may authenticate upstream calls or sign requests. Never put tokens into URLs, exceptions, metric labels, or debug output.
 
 ### 8.7. `compose.yaml`
 
@@ -796,21 +796,21 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-### 8.8. Giải thích ranh giới truy cập
+### 8.8. Explaining Access Boundaries
 
-| Tài nguyên | Được cấp cho | Không tự được cấp cho |
+| Resource | Granted To | Not Automatically Granted To |
 | --- | --- | --- |
 | `api_token` | Service `api` | `db` |
 | `db_password` | Service `db` | `api` |
 | `app_settings` config | Service `api` | `db` |
 | `pg_data` named volume | Service `db` | `api` |
-| `backend` network | Cả `api` và `db` | Container khác không được gắn network |
+| `backend` network | Both `api` and `db` | Other containers not attached to the network |
 
-Việc API và DB cùng network chỉ cho phép giao tiếp đến những cổng ứng dụng được lắng nghe; nó **không tự chia sẻ secret hoặc volume**.
+Sharing a network allows API and DB to communicate on listening application ports; it **does not automatically share secrets or volumes**.
 
-API không được cấp mật khẩu database vì bài lab chỉ thử TCP. Nếu một API thật cần truy vấn SQL, cần thiết kế credential **riêng cho API với quyền database tối thiểu**, không tự sao chép mật khẩu admin của DB sang mọi service.
+API is not granted the database password because this lab only tests TCP. If a real API needs SQL queries, create a **dedicated API credential with least database privilege**, rather than copying the DB admin password to every service.
 
-### 8.9. Chạy stack và kiểm tra mà không in secret
+### 8.9. Run the Stack and Verify Without Printing Secrets
 
 ~~~bash
 docker compose config --quiet
@@ -819,15 +819,15 @@ docker compose up -d
 docker compose ps
 ~~~
 
-Nếu Compose plugin có `up -d --wait`, có thể dùng để đợi trạng thái running/healthy; nếu không, hãy quan sát `docker compose ps` và healthcheck.
+If your Compose plugin supports `up -d --wait`, you can use it to wait for running/healthy status; otherwise monitor `docker compose ps` and healthchecks.
 
-Kiểm tra endpoint:
+Test the endpoint:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8080/health
 ~~~
 
-Kết quả minh họa khi DB TCP sẵn sàng:
+Example output when DB TCP is ready:
 
 ~~~json
 {
@@ -836,9 +836,9 @@ Kết quả minh họa khi DB TCP sẵn sàng:
 }
 ~~~
 
-**Không có token hoặc mật khẩu trong response.**
+**No token or password appears in the response.**
 
-Kiểm tra quyền được cấp **mà không đọc nội dung file secret**:
+Verify granted permissions **without reading secret file contents**:
 
 ~~~bash
 docker compose exec api sh -c 'test -r /run/secrets/api_token && echo "api_token readable"'
@@ -848,40 +848,40 @@ docker compose exec db sh -c 'test ! -e /run/secrets/api_token && echo "api_toke
 docker compose exec api sh -c 'test -r /etc/app/settings.json && echo "settings config readable"'
 ~~~
 
-Những lệnh này chỉ kiểm tra tồn tại/quyền đọc và in **nhãn kết quả**, không in giá trị bí mật.
+These commands check only existence/readability and print **status labels**, never secret values.
 
-Nếu một phép thử “không được cấp” thất bại, kiểm tra cấu hình và mount của service. Đừng tiếp tục in secret ra terminal để debug.
+If a "not granted" check fails, inspect the service configuration and mounts. Never print the secret in the terminal to debug.
 
-### 8.10. Kiểm tra secret không bị copy vào image
+### 8.10. Verify Secrets Were Not Copied into the Image
 
-Vì Dockerfile của API chỉ `COPY api/server.js` và build context loại `secrets/`, image API không được thiết kế để chứa secret runtime. Có thể thử:
+Because API's Dockerfile copies only `api/server.js` and the build context excludes `secrets/`, the API image is not designed to contain runtime secrets. You can test:
 
 ~~~bash
 docker run --rm --entrypoint sh secret-safety-api:dev \
   -c 'test ! -e /run/secrets/api_token && echo "runtime secret absent from image container"'
 ~~~
 
-Lệnh trên chạy image **không có Compose secret mount**, nên `/run/secrets/api_token` không nên tồn tại. Đây là phép kiểm tra đường dẫn, **không phải bằng chứng tuyệt đối** rằng không có bản sao secret ở lớp khác hoặc trong image history.
+This runs the image **without Compose secret mounts**, so `/run/secrets/api_token` should not exist. This is a path check, **not absolute proof** that no secret copy exists in another layer or in image history.
 
-Để đánh giá image phát hành, hãy kết hợp review Dockerfile, build context, secret scanning image/layers, kiểm tra metadata và chính sách cache/registry. Các lệnh inspect có thể hiển thị biến nhạy cảm nếu build sai; chỉ chạy trên môi trường kiểm soát và không tự đưa output lên log công khai.
+To vet release images, combine Dockerfile review, build context review, image/layer secret scanning, metadata checks, and cache/registry policies. Inspection commands can display sensitive variables if built improperly; run them only in controlled environments and never push raw output to public logs.
 
-### 8.11. Dọn lab và dữ liệu bền vững
+### 8.11. Lab Cleanup and Persistent Data
 
 ~~~bash
 docker compose down
 ~~~
 
-`down` thông thường giữ named volume `pg_data`. File nguồn `secrets/api_token.txt` và `secrets/db_password.txt` vẫn nằm trên host; Compose không tự xóa chúng. Nếu đây là file demo, dọn theo chính sách của bạn sau khi lab kết thúc.
+Standard `down` preserves the `pg_data` named volume. Source files `secrets/api_token.txt` and `secrets/db_password.txt` remain on the host; Compose does not delete them automatically. If these are demo files, clean them up per your policy after finishing the lab.
 
-Không dùng `down -v` khi dữ liệu PostgreSQL còn quan trọng. Trên môi trường thật, vòng đời secret và volume phải được quản lý riêng.
+Never run `down -v` while PostgreSQL data still matters. In real environments, secret and volume lifecycles must be managed separately.
 
-## 9. Secret file trong Compose local: hiểu rõ giới hạn bảo vệ
+## 9. Secret Files in Local Compose: Understanding Protection Limits
 
-Cơ chế `secrets` giúp **quản lý quyền truy cập theo service** và tránh đặt giá trị nhạy cảm trực tiếp trong image/Compose YAML. Nhưng nó có giới hạn cần biết.
+The `secrets` mechanism helps **manage per-service access** and avoid placing sensitive values directly in images or Compose YAML. Yet it has limits you must know.
 
-### 9.1. File nguồn trên host vẫn phải được bảo vệ
+### 9.1. Host Source Files Still Require Protection
 
-Với:
+With:
 
 ~~~yaml
 secrets:
@@ -889,31 +889,31 @@ secrets:
     file: ./secrets/api_token.txt
 ~~~
 
-tệp nguồn có thể vẫn là file văn bản thông thường trên host. Ai có quyền đọc file nguồn hoặc quyền quản trị phù hợp với Docker Engine có thể tiếp cận secret.
+the source file may still be an ordinary plaintext file on the host. Anyone with read permissions on the source file or sufficient administrative control over the Docker Engine can access the secret.
 
-Biện pháp quan trọng:
+Key measures:
 
-- Chỉ tạo file trong môi trường có quyền truy cập phù hợp.
-- Hạn chế ACL/permission trên host.
-- Không đưa source file lên network share tùy tiện.
-- Không backup đồng bộ vào nơi công khai theo mặc định.
-- Xóa bản demo không cần giữ và rotate credential khi cần.
-- Trong CI/production, cân nhắc secret manager và cơ chế cấp phát tạm thời theo chính sách tổ chức.
+- Create the file only in environments with appropriate access controls.
+- Restrict ACLs/permissions on the host.
+- Do not place source files on broad network shares.
+- Do not sync backups into public locations by default.
+- Delete unneeded demo files and rotate credentials when necessary.
+- In CI/production, consider a secret manager and short-lived provisioning per organizational policy.
 
-### 9.2. Runtime file không tự biến thành biến môi trường
+### 9.2. Runtime Files Do Not Automatically Become Environment Variables
 
-Service được cấp file `/run/secrets/api_token`; ứng dụng phải **đọc file** hoặc dùng biến dạng `*_FILE` mà image hỗ trợ. Docker Compose không tự tạo biến `API_TOKEN` có chứa nội dung secret.
+The service receives `/run/secrets/api_token`; the application must **read the file** or use an image-supported `*_FILE` variable. Docker Compose does not automatically create an `API_TOKEN` variable containing the secret content.
 
-Ví dụ image PostgreSQL hỗ trợ:
+Example supported by the PostgreSQL image:
 
 ~~~yaml
 environment:
   POSTGRES_PASSWORD_FILE: /run/secrets/db_password
 ~~~
 
-Giá trị biến là **đường dẫn file**, không phải mật khẩu. Không phải mọi image đều hỗ trợ cách đặt `_FILE`; hãy kiểm tra tài liệu của image hoặc tự triển khai logic đọc file.
+The variable's value is a **file path**, not the password. Not every image supports `*_FILE` settings; check the image documentation or implement file-reading logic yourself.
 
-### 9.3. Long syntax và quyền file cần kiểm chứng
+### 9.3. Long Syntax and File Permissions Must Be Verified
 
 ~~~yaml
 services:
@@ -924,28 +924,28 @@ services:
         target: api_token
 ~~~
 
-Long syntax cho phép diễn đạt nguồn/đích, và một số thuộc tính quyền theo Compose Specification. Tuy nhiên, trên Docker Compose local với nguồn `file` triển khai bằng bind mount, `uid`/`gid`/`mode` không phải lúc nào được áp dụng như kỳ vọng. Đừng dựa vào chỉ một trường YAML để kết luận tệp secret chỉ đọc được bởi một UID nhất định.
+Long syntax expresses source/target mappings and permission attributes under the Compose Specification. However, in local Docker Compose with `file` sources implemented via bind mounts, `uid`/`gid`/`mode` are not always enforced as expected. Never conclude from a single YAML field that a secret file is readable only by a specific UID.
 
-Hãy kiểm tra quyền **trong container thực**, chính sách của host và nhu cầu của tiến trình non-root. Đừng dùng `chmod 777` cho file bí mật để giải quyết nhanh lỗi truy cập.
+Verify permissions **inside the actual container**, check host policies, and validate non-root process needs. Never run `chmod 777` on secret files as a quick fix for access errors.
 
-### 9.4. Thay secret không có nghĩa mọi tiến trình tự cập nhật
+### 9.4. Changing a Secret Does Not Make Every Process Update Automatically
 
-Ứng dụng có thể chỉ đọc secret **một lần khi startup** như ví dụ Node. Nếu secret được rotate, tiến trình còn chạy có thể vẫn sử dụng giá trị cũ. Cách Compose local mount file, việc thay nội dung/tệp nguồn và cơ chế inotify cũng ảnh hưởng khả năng thấy thay đổi.
+An application may read secrets **only once at startup**, as in the Node example. If a secret is rotated, a running process may keep using the old value. How local Compose mounts files, how source files are replaced, and inotify behavior all affect whether changes are seen.
 
-Quy trình rotation an toàn cần xác định:
+A safe rotation workflow must define:
 
-1. Tạo credential mới.
-2. Cấp lại file secret vào nguồn được quản lý.
-3. Đảm bảo service đọc lại secret bằng cách được hỗ trợ; có thể cần **recreate/restart có kiểm soát**.
-4. Kiểm tra chức năng với credential mới.
-5. Thu hồi credential cũ.
-6. Ghi nhận thay đổi trong audit log mà không in giá trị bí mật.
+1. Creating the new credential.
+2. Re-provisioning the secret file to the managed source.
+3. Ensuring services re-read the secret via a supported method; **controlled recreate/restart** may be required.
+4. Verifying functionality with the new credential.
+5. Revoking the old credential.
+6. Recording the change in an audit log without printing secret values.
 
-Không dựa vào giả định mọi secret sẽ “hot reload” chỉ vì file trên host đã đổi.
+Never assume secrets automatically "hot reload" just because the host file changed.
 
-## 10. Từ Git đến registry: kiểm soát toàn bộ chuỗi cung ứng
+## 10. From Git to Registry: Controlling the Entire Supply Chain
 
-Một quy trình phát hành cần quan sát nhiều lớp:
+A release workflow must watch multiple layers:
 
 ~~~mermaid
 flowchart LR
@@ -953,43 +953,43 @@ flowchart LR
     B --> I["Image + build cache"]
     I --> R["Registry"]
     C --> T["CI test + logs"]
-    T --> A["Artifacts chia sẻ"]
-    S["Secret manager / file được cấp an toàn"] -->|"Runtime secrets"| D["Container được cấp quyền"]
+    T --> A["Shared artifacts"]
+    S["Secret manager / securely provisioned files"] -->|"Runtime secrets"| D["Granted containers"]
     R --> D
 ~~~
 
-Một secret có thể đi lạc vào bất kỳ nút nào nếu quy trình cho phép copy/in nó.
+A secret can slip into any node if processes allow copying or printing it.
 
-### Kiểm soát tại mỗi chặng
+### Controls at Every Stage
 
-| Chặng | Kiểm tra trước khi chuyển tiếp | Ví dụ sai sót |
+| Stage | Check Before Advancing | Example Mistake |
 | --- | --- | --- |
-| Trước commit | `.gitignore`, tracked files, secret scan | Mật khẩu thêm vào `config.json` |
-| Trước Docker build | `.dockerignore` và review `COPY` | Build context chứa `secrets/` |
-| Trong Docker build | Secret mount build-time, không ARG/ENV credential | Token xuất hiện trong layer |
-| Trước push image | Review history/metadata, image scanner | Image có file `.npmrc` |
-| Khi chạy container | Grant secret theo service, kiểm tra mount | Mọi service đều nhận DB password |
-| Trước upload artifact | Allowlist đường dẫn, secret scan artifact | ZIP chứa `.env` và log token |
-| Sau phát hành | Retention, audit, rotation | Artifact public giữ token cũ |
-| Khi sự cố | Revoke/rotate, điều tra phạm vi lộ | Chỉ xóa commit mà không thu hồi token |
+| Before commit | `.gitignore`, tracked files, secret scan | Password added to `config.json` |
+| Before Docker build | `.dockerignore` and `COPY` review | Build context includes `secrets/` |
+| During Docker build | Build-time secret mount, no `ARG`/`ENV` credentials | Token appears in a layer |
+| Before image push | History/metadata review, image scanner | Image contains `.npmrc` file |
+| At container runtime | Per-service secret grants, mount checks | Every service receives the DB password |
+| Before artifact upload | Path allowlist, artifact secret scan | ZIP includes `.env` and token logs |
+| After release | Retention, audit, rotation | Public artifact holds old token |
+| During an incident | Revoke/rotate, investigate leak scope | Deleting commit without revoking token |
 
-**Tính tái hiện của môi trường phát triển/CI không yêu cầu công bố cùng giá trị secret.** Ta cần cùng **cách cấp secret, tên mount, quyền, luồng ứng dụng và bài test**; credential thực nên khác theo môi trường và có vòng đời riêng.
+**Reproducibility across dev/CI does not require sharing identical secret values.** We need identical **delivery mechanisms, mount names, permissions, app flows, and tests**; actual credentials should differ per environment and follow separate lifecycles.
 
-## 11. CI pipeline an toàn: kiểm tra gì trước khi build và upload?
+## 11. Safe CI Pipelines: What to Check Before Building and Uploading?
 
-Một pipeline mẫu có thể thực hiện các bước sau. Đây là **quy trình tổng quát**, không phụ thuộc nhà cung cấp CI cụ thể.
+A sample pipeline can follow these steps. This is a **general workflow**, independent of any specific CI vendor.
 
-### 11.1. Chuẩn bị dữ liệu
+### 11.1. Prepare Data
 
-- Checkout đúng commit.
-- Cấp `secrets/api_token.txt` và `secrets/db_password.txt` từ secret manager hoặc CI secret store đến workspace **chỉ trong thời gian job cần**.
-- Không in secret bằng `echo`, `cat`, `printenv` hoặc shell tracing.
-- Đặt quyền file/ACL phù hợp với runner và container runtime.
-- Chọn project name riêng nếu nhiều jobs chia sẻ Docker Engine.
+- Check out the exact commit.
+- Provision `secrets/api_token.txt` and `secrets/db_password.txt` from a secret manager or CI secret store into the workspace **only for the duration the job needs them**.
+- Never print secrets with `echo`, `cat`, `printenv`, or shell tracing.
+- Set file permissions/ACLs suitable for the runner and container runtime.
+- Pick a distinct project name if multiple jobs share a Docker Engine.
 
-### 11.2. Kiểm tra trước Docker build
+### 11.2. Check Before Docker Build
 
-Trong repo Git, kiểm tra không track các file bí mật đã biết:
+In the Git repo, verify known secret files are untracked:
 
 ~~~bash
 git ls-files -- secrets/
@@ -998,11 +998,11 @@ git check-ignore -v -- secrets/db_password.txt
 docker compose config --quiet
 ~~~
 
-Kiểm tra bằng kết quả đường dẫn, không bằng cách in nội dung. Nếu output `git ls-files -- secrets/` chứa đường dẫn, phải **dừng quy trình phát hành để điều tra**; không coi `.gitignore` đã sửa được lịch sử.
+Verify via path output, never by printing contents. If `git ls-files -- secrets/` outputs any paths, **halt the release pipeline and investigate**; do not assume `.gitignore` fixed history.
 
-Đồng thời, dùng secret scanner được cấu hình cho repo và artifact. Scanner cần chạy trước push/upload, trả trạng thái lỗi nếu phát hiện vấn đề chưa được xử lý.
+At the same time, run secret scanners configured for both the repo and artifacts. Scanners should run before push/upload and fail the step on unresolved findings.
 
-### 11.3. Build và chạy kiểm tra tích hợp
+### 11.3. Build and Run Integration Checks
 
 ~~~bash
 docker compose build api
@@ -1010,19 +1010,19 @@ docker compose up -d
 docker compose ps
 ~~~
 
-Trong CI, thay việc kiểm tra bằng tay bằng bài test tự động:
+In CI, replace manual checks with automated tests:
 
-- API health trả status thành công, không chứa token.
-- API đọc được `api_token` nhưng không được cấp `db_password`.
-- DB đọc được `db_password` nhưng không được cấp `api_token`.
-- PostgreSQL healthy và có dữ liệu trong named volume nếu test cần.
-- Không có secret trong image build output/metadata theo công cụ kiểm tra.
+- API health returns success status without containing tokens.
+- API can read `api_token` and is not granted `db_password`.
+- DB can read `db_password` and is not granted `api_token`.
+- PostgreSQL is healthy and holds test data in its named volume if needed.
+- Inspection tools find no secrets in image build outputs or metadata.
 
-Dùng đúng Docker context và đúng flags `--env-file`/`-p` giữa các lệnh; một project name khác có thể khiến CI kết nối tới stack hoặc volume khác.
+Use consistent Docker context and `--env-file`/`-p` flags across commands; a different project name can make CI talk to the wrong stack or volume.
 
-### 11.4. Đóng gói artifact từ allowlist
+### 11.4. Package Artifacts from an Allowlist
 
-Ví dụ source artifact:
+Example source artifact:
 
 ~~~bash
 mkdir -p out
@@ -1036,171 +1036,171 @@ tar -czf out/release-source.tgz \
 tar -tzf out/release-source.tgz
 ~~~
 
-Chỉ upload sau khi rà soát danh sách và scanner. Không dùng lại artifact cũ chưa được xác minh. Nếu pipeline cần phát hành **image**, push đúng image đã được scan, không cần đính kèm file secret cùng image.
+Upload only after reviewing the file list and running scanners. Do not reuse unverified old artifacts. If the pipeline releases an **image**, push the scanned image itself—no need to attach secret files alongside it.
 
-### 11.5. Cleanup job
+### 11.5. Job Cleanup
 
-- Gỡ container/network do job tạo, theo đúng project name.
-- Xóa file secret tạm theo quy trình runner và chính sách dữ liệu.
-- Không upload toàn bộ workspace sau khi chạy test.
-- Hạn chế quyền xem artifacts/logs và đặt retention phù hợp.
-- Không giả định xóa file trong container cũng xóa bản copy trên runner, Git history, image hoặc registry.
-- Với runner dùng chung, không xóa bừa volume/cache của job khác.
+- Remove containers and networks created by the job using the exact project name.
+- Delete temporary secret files per runner workflow and data policy.
+- Never upload the entire workspace after tests run.
+- Restrict viewer access to artifacts/logs and set sensible retention.
+- Never assume deleting a file inside a container removes copies on the runner, Git history, images, or registries.
+- On shared runners, avoid blindly wiping volumes or caches belonging to other jobs.
 
-Mặc dù ví dụ lab dùng nguồn secret là file, trên hạ tầng production hãy ưu tiên cấp credential theo vòng đời ngắn, quyền tối thiểu và cơ chế audit của secret manager.
+Even though the lab uses file secret sources, in production infrastructure prefer short-lived credentials, least privilege, and secret manager auditing.
 
-## 12. Nếu secret đã lộ: Xử lý sự cố theo đúng thứ tự
+## 12. If a Secret Leaked: Incident Response in the Right Order
 
-Đây là tình huống **incident**, không chỉ là lỗi `.gitignore`.
+This is an **incident**, not merely a `.gitignore` bug.
 
-### Bước 1 — Giới hạn tác động ngay
+### Step 1 — Contain Impact Immediately
 
-- Xác định secret nào đã lộ, hệ thống nào sử dụng nó và quyền mà nó cấp.
-- Thu hồi hoặc rotate credential theo quy trình quản trị. Với private key hay token có quyền rộng, cần ưu tiên hơn việc dọn file.
-- Nếu có khả năng đang bị khai thác, thông báo đội phụ trách bảo mật/vận hành và áp dụng biện pháp hạn chế truy cập phù hợp.
+- Identify which secret leaked, which systems use it, and what permissions it grants.
+- Revoke or rotate the credential per governance procedures. For private keys or broad tokens, prioritize this over cleaning up files.
+- If active exploitation is possible, notify security/operations teams and apply appropriate access restrictions.
 
-### Bước 2 — Tìm các bản sao có thể còn
+### Step 2 — Locate Possible Remaining Copies
 
-- Git working tree, index, commit history, pull request và các bản clone.
-- Docker images đã build, layers, registry tags/digests và build cache.
-- CI artifacts, test reports, logs, shell history, crash dumps.
-- File secret đã sao chép sang máy, volume hoặc container khác.
-- Cache/CDN và hệ thống lưu trữ bên ngoài nếu artifact đã được chia sẻ.
+- Git working tree, index, commit history, pull requests, and clones.
+- Built Docker images, layers, registry tags/digests, and build caches.
+- CI artifacts, test reports, logs, shell history, and crash dumps.
+- Secret files copied to other machines, volumes, or containers.
+- Caches/CDNs and external storage if artifacts were shared.
 
-Không cần **in nguyên credential** để xác định phạm vi: dùng đường dẫn, loại dữ liệu, metadata và kết quả scanner được redact theo quy trình.
+You do not need to **print the raw credential** to scope exposure: use paths, data types, metadata, and redacted scanner results per procedure.
 
-### Bước 3 — Loại bỏ nguồn gây rò rỉ
+### Step 3 — Eliminate the Leak Source
 
-Ví dụ:
+For example:
 
-- Sửa Dockerfile để không `COPY` secret và không dùng `ARG`/`ENV` chứa token.
-- Thêm `.dockerignore`/`.gitignore` đúng vị trí.
-- Đổi cách CI build/package theo allowlist.
-- Di chuyển credential từ config thường sang secret manager hoặc Compose `secrets`.
-- Sửa logging/test framework để redact header, cookie, token và DB URL.
+- Fix the Dockerfile so it does not `COPY` secrets or pass tokens in `ARG`/`ENV`.
+- Add `.dockerignore`/`.gitignore` in the right locations.
+- Switch CI packaging/builds to an allowlist.
+- Move credentials from regular configs to a secret manager or Compose `secrets`.
+- Fix logging/test frameworks to redact headers, cookies, tokens, and DB URLs.
 
-Nếu bí mật đã nằm trong image layer, **xóa file ở một layer mới không đủ**. Cần build sạch từ nguồn đã sửa, kiểm tra image mới và xử lý image/cache/registry cũ theo chính sách có thể thực hiện.
+If the secret entered an image layer, **deleting the file in a later layer is not enough**. Build cleanly from fixed sources, inspect the new image, and handle old images/caches/registries according to policy.
 
-### Bước 4 — Xử lý lịch sử và các bản sao cũ
+### Step 4 — Handle History and Old Copies
 
-Viết lại lịch sử Git hoặc xóa artifact ở remote có thể giúp giảm khả năng truy cập các bản sao đã biết, nhưng không đảm bảo mọi người đã tải trước đó đều mất bản copy. Do đó **rotation/revocation vẫn là hành động cốt lõi**.
+Rewriting Git history or deleting remote artifacts reduces exposure of known copies, yet cannot guarantee anyone who pulled earlier lost their copy. Thus **rotation/revocation remains the core action**.
 
-Khi cần force-push history rewrite, hãy phối hợp với repository owner vì có thể ảnh hưởng branch protection, collaborator clones, CI và các mã tham chiếu commit.
+When force-pushing rewritten history is necessary, coordinate with repository owners since it affects branch protection, collaborator clones, CI, and commit references.
 
-### Bước 5 — Phòng ngừa tái diễn
+### Step 5 — Prevent Recurrence
 
-- Thêm kiểm tra tự động vào pre-commit và CI.
-- Phân quyền và cấp secret theo service/nhu cầu.
-- Kiểm tra nội dung artifact và image sau build.
-- Giảm retention logs/artifacts chứa dữ liệu không cần thiết.
-- Thực hành tình huống credential rotation và restore dịch vụ.
-- Ghi nhận nguyên nhân, thay đổi quy trình và người chịu trách nhiệm.
+- Add automated checks to pre-commit and CI.
+- Scope permissions and grant secrets strictly per service/need.
+- Scan artifact and image contents after building.
+- Shorten retention of logs/artifacts containing unnecessary data.
+- Practice credential rotation and service restoration drills.
+- Document root cause, process changes, and owners.
 
-**Không coi việc đổi tên file hoặc chuyển secret sang thư mục `secrets/` là hoàn tất ứng phó.** Quyền của credential đã lộ mới là rủi ro phải xử lý.
+**Never treat renaming a file or moving a secret into `secrets/` as completing the response.** The permissions held by the exposed credential are the risk you must eliminate.
 
-## 13. Các lỗi thường gặp và cách xác minh
+## 13. Common Mistakes and How to Verify
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `.gitignore` đã thêm mà secret vẫn có trong commit | File đã được track từ trước | `git ls-files`; ngừng track, rotate và xử lý history theo quy trình |
-| `docker compose config` hiển thị password | Password đang được nội suy vào `environment` hoặc config YAML | Chuyển sang file secret; tránh in cấu hình ra log |
-| Image chứa `secrets/api_token.txt` | Build context không ignore hoặc Dockerfile `COPY . .` | Chỉnh context/`.dockerignore`/`COPY`; rebuild sạch, rotate nếu cần |
-| Xóa secret ở layer sau nhưng scanner vẫn phát hiện | Secret vẫn nằm trong layer trước/cache | Loại khỏi build từ đầu và thay image đã phát hành |
-| Service `api` báo không tìm thấy `/run/secrets/api_token` | Chưa grant secret, sai tên/target, file nguồn thiếu | Kiểm tra `services.api.secrets` và top-level `secrets` |
-| Service `db` không thấy mật khẩu | Sai `POSTGRES_PASSWORD_FILE` hoặc file source không đọc được | Kiểm tra đường dẫn, quyền mount, logs không in secret |
-| Non-root container không đọc được secret | Quyền file host/mount không phù hợp | Kiểm tra runtime/OS, không dùng `chmod 777` |
-| File config chứa token thật | Nhầm `configs` với kho secret | Tách phần nhạy cảm ra `secrets` và rotate |
-| Test report chứa Authorization header | Test framework log full HTTP request | Redact trước khi ghi/upload |
-| CI artifact có `.env` | Đóng gói cả workspace thay vì allowlist | Đổi script package; scan artifact |
-| Token biến mất sau sửa source nhưng image cũ vẫn có | Registry/cache/image đã phát hành lưu bản cũ | Xử lý từng nơi lưu, rebuild, thay image và rotate |
-| Đổi nội dung secret file mà app vẫn dùng token cũ | Ứng dụng đọc một lần, runtime chưa reload | Kế hoạch rotate và recreate/restart có kiểm soát |
-| Hai service đều đọc được mọi secret | Cấu hình cấp quyền quá rộng hoặc cùng dùng volume/file chung | Chỉ grant từng secret cho service cần |
-| Scanner không báo nhưng token vẫn lộ | Scanner thiếu pattern hoặc có ngoại lệ sai | Review dữ liệu nhạy cảm và phạm vi artifacts |
-| Dockerfile dùng `ARG` để truyền password | Build-time argument bị hiểu nhầm là cơ chế bảo mật | Dùng BuildKit secret mount |
-| DB bị lộ ra host dù secret được cấp đúng | Network/`ports` quá rộng hoặc auth yếu | Phân tách network, giới hạn publish, auth và TLS |
+| Added `.gitignore` yet secret stays in commits | File was tracked previously | `git ls-files`; untrack, rotate, and scrub history per policy |
+| `docker compose config` displays password | Password interpolated into `environment` or YAML config | Move to secret files; avoid logging rendered configs |
+| Image contains `secrets/api_token.txt` | Build context unignored or Dockerfile `COPY . .` | Fix context/`.dockerignore`/`COPY`; rebuild cleanly and rotate if needed |
+| Removed secret in later layer yet scanner detects it | Secret remains in prior layer/cache | Exclude from build from the start and replace published images |
+| `api` service reports `/run/secrets/api_token` missing | Secret not granted, wrong name/target, missing source file | Check `services.api.secrets` and top-level `secrets` |
+| `db` cannot find password | Wrong `POSTGRES_PASSWORD_FILE` or unreadable source file | Check path, mount permissions, and logs without printing secret |
+| Non-root container cannot read secret | Host/mount file permissions incompatible | Check runtime/OS behavior; never use `chmod 777` |
+| Config file contains real token | Confused `configs` with secret store | Move sensitive fields to `secrets` and rotate |
+| Test report contains Authorization header | Test framework logs full HTTP requests | Redact before writing/uploading |
+| CI artifact contains `.env` | Packaged whole workspace instead of allowlist | Switch packaging script to allowlist; scan artifacts |
+| Token gone after source fix yet old image still has it | Registry/cache/published image holds old copy | Remediate each storage location, rebuild, replace image, and rotate |
+| Edited secret file content yet app uses old token | App reads once, runtime has not reloaded | Plan controlled rotation and recreate/restart |
+| Both services can read every secret | Overly broad grant config or shared volume/file | Grant each secret only to the service needing it |
+| Scanner reports clean yet token still leaked | Scanner lacks pattern or wrong exclusion rule | Review sensitive data and artifact scopes manually |
+| Dockerfile uses `ARG` to pass password | Build-time argument mistaken for security control | Switch to BuildKit secret mounts |
+| DB exposed on host despite proper secret grants | Overly broad network/`ports` or weak auth | Segment networks, restrict published ports, enforce auth and TLS |
 
-### Luồng chẩn đoán theo vị trí lộ
+### Diagnostic Flow by Leak Location
 
 ~~~text
-Bí mật xuất hiện ở đâu?
+Where did the secret appear?
          │
-         ├── Git → tracked files, history, clone, rotation
+         ├── Git → tracked files, history, clones, rotation
          │
          ├── Image → context, .dockerignore, COPY, ARG/ENV, layers/cache
          │
-         ├── CI artifact → package script, allowlist, report/log scan
+         ├── CI artifact → packaging script, allowlist, report/log scan
          │
          └── Runtime → secret grants, mounts, app logs, env/inspect
                               │
                               ▼
-                    Giảm quyền + rotate nếu lộ
+                    Reduce privileges + rotate if exposed
                               │
                               ▼
-                    Kiểm chứng lại trước phát hành
+                    Re-verify before releasing
 ~~~
 
-Một công cụ chỉ quan sát được **một lớp**. Ví dụ `docker compose config --quiet` không scan Git history; `git check-ignore` không scan image layers; `docker image inspect` không chứng minh artifact ZIP không chứa secret.
+Any single tool inspects only **one layer**. For instance, `docker compose config --quiet` does not scan Git history; `git check-ignore` does not scan image layers; `docker image inspect` does not prove a ZIP artifact is free of secrets.
 
-## 14. Checklist review trước khi push image hoặc chia sẻ artifact
+## 14. Review Checklist Before Pushing Images or Sharing Artifacts
 
-| Câu hỏi | Bằng chứng hoặc hành động |
+| Question | Evidence or Action |
 | --- | --- |
-| Có file bí mật trong Git index không? | `git ls-files -- secrets/` rỗng, review file tracked khác |
-| `.gitignore` có đúng phạm vi? | `git check-ignore -v` với file thử |
-| File đã từng bị commit không? | Kiểm tra lịch sử theo quy trình, rotate nếu đã lộ |
-| `.dockerignore` nằm đúng context? | So sánh `build.context` và vị trí ignore file |
-| Dockerfile có `COPY . .` không kiểm soát? | Review allowlist file và mọi đường copy |
-| Có `ARG`/`ENV` chứa credential không? | Loại khỏi Dockerfile và build invocation |
-| Build cần xác thực? | Dùng BuildKit secret mount, không ghi vào layer/log |
-| `configs` có chứa dữ liệu nhạy cảm không? | Review JSON/YAML đã commit |
-| Runtime secrets chỉ cấp cho service cần? | Soát `services.*.secrets` và kiểm tra mount |
-| Source secret có quyền host an toàn? | ACL/mode, secret manager, cleanup |
-| Ứng dụng có log hoặc trả về token không? | Redaction tests và review error paths |
-| Image đã được scan trước push? | Kết quả scanner trên artifact/image thực |
-| Artifact chỉ chứa file allowlist? | `tar -tzf` hoặc danh sách file ZIP |
-| CI logs/artifacts có retention hợp lý? | Chính sách quyền xem và tự xóa |
-| Token có đường rotation/revocation không? | Runbook và người chịu trách nhiệm |
-| Database có network và storage phù hợp? | Không publish DB không cần thiết, named volume, backup |
-| CI có tái hiện mà không chia sẻ credential thật? | Cùng cấu trúc mount và bài test, secret cấp riêng |
+| Are any secret files in the Git index? | `git ls-files -- secrets/` is empty; other tracked files reviewed |
+| Does `.gitignore` have the right scope? | `git check-ignore -v` on test files |
+| Was the file ever committed before? | Check history per procedure; rotate if exposed |
+| Is `.dockerignore` at the right context root? | Match `build.context` against ignore file location |
+| Does the Dockerfile have uncontrolled `COPY . .`? | Review file allowlist and all copy paths |
+| Do any `ARG`/`ENV` fields hold credentials? | Remove from Dockerfile and build invocations |
+| Does the build require authentication? | Use BuildKit secret mounts; keep out of layers/logs |
+| Does `configs` contain sensitive data? | Review committed JSON/YAML |
+| Are runtime secrets granted only to needed services? | Audit `services.*.secrets` and verify mounts |
+| Do source secrets have safe host permissions? | ACL/mode, secret manager, cleanup |
+| Does the app log or return tokens? | Redaction tests and error-path review |
+| Was the image scanned before pushing? | Scanner results on the actual artifact/image |
+| Does the artifact contain only allowlisted files? | `tar -tzf` or ZIP file listing |
+| Do CI logs/artifacts have sensible retention? | View permissions and automatic expiration |
+| Do tokens have a rotation/revocation path? | Runbook and assigned owner |
+| Do databases have proper networks and storage? | No unnecessary DB port publishing, named volumes, backups |
+| Is CI reproducible without sharing real credentials? | Same mount structure and tests, environment-specific secrets |
 
-Một kết quả “pipeline xanh” chưa đủ nếu credential đã đi vào image hay artifact. Điều kiện chấp nhận phải có **bằng chứng không cố tình đóng gói/ghi log secret**, đồng thời có cơ chế xử lý sự cố khi scanner hoặc kiểm toán phát hiện rò rỉ.
+A "green pipeline" is insufficient if credentials entered images or artifacts. Acceptance criteria must include **evidence that secrets were not packaged or logged**, alongside an incident response plan when scanners or audits detect leaks.
 
-## 15. Bài tập và tình huống tự kiểm tra
+## 15. Exercises and Self-Test Scenarios
 
-**Bài 1 — Phân loại.** Trong `config/settings.json` có feature flag và `private_api_key`. Phần nào phù hợp đưa vào Compose `configs`, phần nào phải chuyển sang `secrets`? Vì sao tên file `settings.json` không quyết định tính bảo mật?
+**Exercise 1 — Classification.** `config/settings.json` contains a feature flag and `private_api_key`. Which part belongs in Compose `configs` and which must move to `secrets`? Why doesn't the filename `settings.json` determine security?
 
-**Bài 2 — Git ignore.** Tệp `secrets/db_password.txt` đã được commit tuần trước. Sau đó bạn thêm `secrets/` vào `.gitignore`. File đã biến mất khỏi Git history chưa? Nêu thao tác ngừng track và hành động quan trọng nhất với password đã lộ.
+**Exercise 2 — Git Ignore.** `secrets/db_password.txt` was committed last week. Later you add `secrets/` to `.gitignore`. Has the file vanished from Git history? State the command to stop tracking it and the highest-priority action for the exposed password.
 
-**Bài 3 — Build context.** Compose dùng `build.context: .`, Dockerfile có `COPY . .`, repository có `secrets/api_token.txt`. Những điểm nào có thể làm token nằm trong image? Nêu hai lớp phòng ngừa ở Dockerfile và `.dockerignore`.
+**Exercise 3 — Build Context.** Compose uses `build.context: .`, the Dockerfile runs `COPY . .`, and the repo has `secrets/api_token.txt`. What can cause the token to end up inside the image? Name two preventive layers in the Dockerfile and `.dockerignore`.
 
-**Bài 4 — Layer.** Một Dockerfile `COPY` token vào `/tmp/token`, sau đó dùng `RUN rm /tmp/token`. Vì sao image vẫn có nguy cơ bị khôi phục token từ layer? Cách xử lý đúng là gì?
+**Exercise 4 — Layers.** A Dockerfile `COPY`s a token to `/tmp/token`, then runs `RUN rm /tmp/token`. Why can the token still be recovered from image layers? What is the right fix?
 
-**Bài 5 — Build-time vs runtime.** Một bước `npm ci` cần auth từ private package registry, còn ứng dụng chạy không cần token đó. Nên dùng `build.secrets` hay `services.api.secrets`? Nêu cách mount vào đúng bước build.
+**Exercise 5 — Build-Time vs. Runtime.** An `npm ci` step needs auth for a private package registry, while the running app does not need that token. Should you use `build.secrets` or `services.api.secrets`? Show how to mount it only in the build step.
 
-**Bài 6 — Tách quyền.** Với stack ở mục 8, API có nên được đọc `db_password` không? PostgreSQL có nên được đọc `api_token` không? Viết các phép kiểm tra dùng `test -r` hoặc `test ! -e` mà không in nội dung bí mật.
+**Exercise 6 — Separating Permissions.** In the section 8 stack, should `api` be able to read `db_password`? Should PostgreSQL be able to read `api_token`? Write checks using `test -r` or `test ! -e` without printing secret contents.
 
-**Bài 7 — Cấu hình và bí mật.** So sánh hai file `config/settings.json` và `secrets/api_token.txt` trong lab. File nào được phép xuất hiện trong source artifact allowlist? Việc mount cả hai là read-only có đủ để coi chúng có mức nhạy cảm bằng nhau không?
+**Exercise 7 — Config vs. Secret.** Compare `config/settings.json` and `secrets/api_token.txt` in the lab. Which file may appear in a source artifact allowlist? Does mounting both read-only mean they have equal sensitivity?
 
-**Bài 8 — CI artifact.** Một script dùng `tar -czf release.tgz .` rồi upload cho tester. Liệt kê những file có thể bị cuốn vào và thiết kế một lệnh đóng gói theo danh sách cho phép.
+**Exercise 8 — CI Artifacts.** A script runs `tar -czf release.tgz .` and uploads it for testers. List files that could be swept in and design an allowlist packaging command.
 
-**Bài 9 — Log.** Một API log toàn bộ request headers để debug. Header `Authorization` xuất hiện trong report CI. Bạn sẽ sửa hành vi log, cleanup artifact và credential ra sao?
+**Exercise 9 — Logs.** An API logs all request headers for debugging. The `Authorization` header appears in CI reports. How would you fix logging behavior, clean up artifacts, and handle the credential?
 
-**Bài 10 — Image metadata.** Vì sao `ENV DB_PASSWORD=...` trong Dockerfile là nguy hiểm ngay cả khi image được push lên private registry? `docker image inspect` có thể cho biết loại thông tin nào?
+**Exercise 10 — Image Metadata.** Why is `ENV DB_PASSWORD=...` in a Dockerfile dangerous even if pushed to a private registry? What kinds of information can `docker image inspect` reveal?
 
-**Bài 11 — Rotation.** Mật khẩu database đã bị commit lên nhánh có nhiều người pull. Viết thứ tự ưu tiên giữa revoke/rotate, sửa source/CI, xử lý history và thông báo sự cố. Vì sao xóa commit không thay thế rotation?
+**Exercise 11 — Rotation.** A database password was committed to a branch pulled by many people. Order your priorities among revoking/rotating, fixing source/CI, handling history, and incident notification. Why doesn't deleting the commit replace rotation?
 
-**Bài 12 — Thực hành lab.** Dựng Node API + PostgreSQL ở mục 8, dùng `curl /health` và kiểm tra service-specific secrets. Hãy chứng minh endpoint không trả token, trong khi API vẫn đọc được file token và DB đọc được file password.
+**Exercise 12 — Lab Practice.** Deploy the Node API + PostgreSQL stack from section 8, run `curl /health`, and inspect service-specific secrets. Prove the endpoint returns no tokens while API reads its token file and DB reads its password file.
 
-**Bài 13 — Kiểm tra file trên image.** Chạy image API không có Compose mount và xác nhận không thấy `/run/secrets/api_token`. Giải thích vì sao phép thử này có ích nhưng vẫn không thay thế image/layer scanner.
+**Exercise 13 — Checking Files on the Image.** Run the API image without Compose mounts and confirm `/run/secrets/api_token` is absent. Explain why this check is useful yet still does not replace image/layer scanners.
 
-**Bài 14 — Phân tích sai lầm.** Một người bảo “Đã thêm `.dockerignore` nên không cần `.gitignore`” và người khác bảo “Đã thêm `.gitignore` nên artifact `tar .` sẽ an toàn”. Giải thích hai nhận định sai ở đâu.
+**Exercise 14 — Analyzing Misconceptions.** One person says, "I added `.dockerignore`, so I don't need `.gitignore`," and another says, "I added `.gitignore`, so `tar .` artifacts will be safe." Explain where both claims fail.
 
-**Bài 15 — CI và môi trường.** Thiết kế pipeline kiểm thử nhiều container: checkout, lấy secret từ secret manager, kiểm tra Git, build image, cấp secrets, chạy healthcheck, đóng gói artifact theo allowlist và cleanup. Chỉ rõ ở những bước nào **không được in credential**.
+**Exercise 15 — CI and Environments.** Design a multi-container test pipeline: checkout, fetch secrets from a secret manager, verify Git, build image, grant secrets, run healthchecks, package allowlisted artifacts, and clean up. Specify which steps **must never print credentials**.
 
-**Bài 16 — Sự cố thực tế.** Một token xuất hiện trong Git history, container logs và image đã push. Hãy lập danh sách ba nơi phải xử lý, thứ tự ưu tiên theo rủi ro và cách kiểm chứng sau khi token được thay thế.
+**Exercise 16 — Real Incident.** A token appeared in Git history, container logs, and a pushed image. List the three locations to remediate, prioritize them by risk, and describe how to verify once the token is replaced.
 
-**Tiêu chí hoàn thành:** Bạn phân biệt đúng `configs` và `secrets`, biết cách ngăn secret được track hoặc đi vào build context/layer/artifact, sử dụng secret mount build-time và runtime đúng phạm vi, kiểm tra bằng lệnh không tiết lộ giá trị, và trình bày được quy trình rotation khi có sự cố.
+**Completion criteria:** You accurately distinguish `configs` from `secrets`, prevent secrets from being tracked or entering build contexts/layers/artifacts, use build-time and runtime secret mounts with proper scoping, verify with non-disclosing commands, and outline a rotation workflow during incidents.
 
-## Kết luận
+## Conclusion
 
-**Bảo vệ secret là một quá trình xuyên suốt**, không phải chỉ đặt tệp vào thư mục `secrets/` hay khai báo `secrets:` trong Compose. `.gitignore` giảm nguy cơ commit file mới, `.dockerignore` giảm nguy cơ gửi file vào build context, BuildKit secret mount bảo vệ dữ liệu cần dùng trong lúc build, còn Compose runtime `secrets` giúp cấp file cho đúng container. **Không cơ chế nào tự bảo vệ Git history, image layer, CI log và artifact đã phát hành.** Vì vậy, cần review Dockerfile, dùng allowlist khi đóng gói, giới hạn quyền service, kiểm tra trước khi push/upload, và lập kế hoạch revoke/rotate ngay khi credential có dấu hiệu lộ. Khi kết hợp configs không nhạy cảm, secrets được cấp đúng phạm vi, network/volume/healthcheck và kiểm soát CI, nhóm có thể dựng stack Docker Compose phát triển hoặc kiểm thử tích hợp có khả năng tái tạo mà không phải sao chép credential bí mật vào những nơi dùng để chia sẻ.
+**Protecting secrets is an end-to-end process**, not merely dropping files into `secrets/` or writing `secrets:` in Compose. `.gitignore` reduces the risk of committing new files, `.dockerignore` reduces the risk of sending files into build contexts, BuildKit secret mounts protect build-time credentials, and Compose runtime `secrets` deliver files only to authorized containers. **No single mechanism automatically protects Git history, image layers, CI logs, or published artifacts.** Therefore, review Dockerfiles, package via allowlists, scope service permissions, scan before pushing/uploading, and plan immediate revocation/rotation whenever credentials show signs of exposure. Combining non-sensitive configs, properly scoped secrets, networks/volumes/healthchecks, and CI controls lets teams build reproducible development and integration testing Compose stacks without copying secret credentials into shared locations.

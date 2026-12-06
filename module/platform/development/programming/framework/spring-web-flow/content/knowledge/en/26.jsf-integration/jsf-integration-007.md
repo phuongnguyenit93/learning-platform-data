@@ -1,32 +1,32 @@
-# Tham chiếu dữ liệu các scope bằng EL của Faces
+# Referencing Scoped Data with Faces EL
 
-## 1. Kết hợp Faces EL với dữ liệu của Spring Web Flow
+## 1. Combining Faces EL with Spring Web Flow data
 
-Khi dùng **Spring Web Flow với JavaServer Faces (JSF)**, Facelets đảm nhiệm phần giao diện component, còn Web Flow điều khiển hành trình qua các view-state, event và transition. Một màn hình có thể được render nhiều lần qua các postback; người dùng nhập dữ liệu, bấm nút, xem kết quả rồi chuyển sang bước tiếp theo. Vì vậy, đối tượng mà component JSF đọc/ghi cần có vòng đời phù hợp với hành trình đó.
+When using **Spring Web Flow with JavaServer Faces (JSF)**, Facelets handles the component UI while Web Flow drives the journey through view-states, events, and transitions. A screen may render multiple times across postbacks; the user enters data, clicks buttons, views results, and moves to the next step. Consequently, the objects JSF components read and write need lifetimes matching that journey.
 
-Trong Facelets, **Expression Language (EL)** thường xuất hiện dưới dạng:
+In Facelets, **Expression Language (EL)** typically appears as:
 
 ```xhtml
 <h:inputText value="#{searchCriteria.keyword}"/>
 <h:outputText value="#{booking.confirmationNumber}"/>
 ```
 
-Với JSF thuần, những tên như `searchCriteria` và `booking` thường là managed bean do JSF hoặc CDI quản lý. Khi tích hợp Spring Web Flow, biến do flow quản lý và bean do Spring quản lý cũng có thể được truy cập qua Faces EL. Web Flow tích hợp các scope `view`, `flow`, `flash` và `conversation` thông qua EL resolver của JSF.
+In plain JSF, names like `searchCriteria` and `booking` are usually JSF- or CDI-managed beans. When integrated with Spring Web Flow, flow-managed variables and Spring-managed beans can also be accessed through Faces EL. Web Flow exposes the `view`, `flow`, `flash`, and `conversation` scopes via the JSF EL resolver.
 
-Điều này cho phép đặt model ở đúng vòng đời của quy trình:
+This lets you place models in the exact workflow lifetime they belong to:
 
-- Dữ liệu của cả hành trình nằm trong `flowScope`.
-- Dữ liệu chỉ thuộc màn hình hiện tại nằm trong `viewScope`.
-- Thông báo cần hiển thị ở lần render kế tiếp nằm trong `flashScope`.
-- Dữ liệu cần chia sẻ giữa flow cha và subflow nằm trong `conversationScope`.
+- Data for the entire journey lives in `flowScope`.
+- Data belonging only to the current screen lives in `viewScope`.
+- Notifications shown on the next render live in `flashScope`.
+- Data shared between a parent flow and subflows lives in `conversationScope`.
 
-Bạn có thể tham chiếu biến trực tiếp theo tên, chẳng hạn `#{searchCriteria.keyword}`. Nếu cần tránh trùng tên thì chỉ rõ `#{flowScope.searchCriteria}`.
+You can reference variables directly by name, such as `#{searchCriteria.keyword}`. When you need to avoid name collisions, qualify them explicitly as `#{flowScope.searchCriteria}`.
 
-## 2. EL resolver tìm biến như thế nào?
+## 2. How does the EL resolver find variables?
 
-### 2.1. Dùng tên biến trực tiếp
+### 2.1. Using a variable name directly
 
-Giả sử flow khai báo:
+Suppose a flow declares:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -37,22 +37,22 @@ Giả sử flow khai báo:
 </flow>
 ```
 
-Trong Facelets của view `catalog/search.xhtml`, có thể viết:
+In the Facelets view `catalog/search.xhtml`, you can write:
 
 ```xhtml
 <h:form id="searchForm">
-    <h:outputLabel for="keyword" value="Từ khóa"/>
+    <h:outputLabel for="keyword" value="Keyword"/>
     <h:inputText id="keyword"
                  value="#{searchCriteria.keyword}"/>
-    <h:commandButton value="Tìm kiếm" action="search"/>
+    <h:commandButton value="Search" action="search"/>
 </h:form>
 ```
 
-Không cần viết `#{flowScope.searchCriteria.keyword}` vì Web Flow variable resolver tìm biến trong các scope có sẵn. Cách viết ngắn này giúp view ít phụ thuộc vào vị trí lưu model. Nếu sau này chuyển biến từ flow scope sang view scope, biểu thức `#{searchCriteria.keyword}` vẫn có thể giữ nguyên, miễn là tại thời điểm render chỉ có một biến cùng tên phù hợp.
+You do not need to write `#{flowScope.searchCriteria.keyword}` because Web Flow's variable resolver searches available scopes. This concise syntax keeps the view loosely coupled to where the model is stored. If you later move the variable from flow scope to view scope, `#{searchCriteria.keyword}` can stay unchanged as long as only one matching variable exists at render time.
 
-### 2.2. Chỉ rõ scope khi cần
+### 2.2. Specifying the scope explicitly when needed
 
-Nếu có các biến trùng tên hoặc muốn làm rõ vòng đời dữ liệu, hãy chỉ rõ scope:
+If variables share names or you want to make the data lifetime explicit, qualify the scope:
 
 ```xhtml
 <h:inputText value="#{flowScope.searchCriteria.keyword}"/>
@@ -61,11 +61,11 @@ Nếu có các biến trùng tên hoặc muốn làm rõ vòng đời dữ liệ
 <h:outputText value="#{flashScope.notice}"/>
 ```
 
-Các tên `flowScope`, `viewScope`, `flashScope` và `conversationScope` ở đây là các scope của **Spring Web Flow** được tích hợp vào Faces EL. Chúng không phải tên bean mà bạn phải tự khai báo trong `faces-config.xml`.
+Here `flowScope`, `viewScope`, `flashScope`, and `conversationScope` are **Spring Web Flow** scopes integrated into Faces EL. They are not beans you have to declare yourself in `faces-config.xml`.
 
-### 2.3. Quy tắc tìm kiếm khi không ghi scope
+### 2.3. Lookup order when scope is omitted
 
-Khi dùng một tên biến không có prefix, Web Flow tìm trong các scope theo thứ tự:
+When using an unqualified variable name, Web Flow searches scopes in this order:
 
 1. `requestScope`
 2. `flashScope`
@@ -73,69 +73,69 @@ Khi dùng một tên biến không có prefix, Web Flow tìm trong các scope th
 4. `flowScope`
 5. `conversationScope`
 
-Ví dụ, nếu cả `viewScope.searchCriteria` và `flowScope.searchCriteria` cùng tồn tại, biểu thức `#{searchCriteria}` có thể resolve tới biến ở view scope trước. Đây là lý do nên tránh khai báo hai biến cùng tên trong nhiều scope nếu không thật sự cần.
+For instance, if both `viewScope.searchCriteria` and `flowScope.searchCriteria` exist, `#{searchCriteria}` resolves to the view-scope variable first. That is why you should avoid declaring two variables with the same name across multiple scopes unless truly necessary.
 
-Khi có nguy cơ trùng tên, viết rõ:
+When name collisions are a risk, be explicit:
 
 ```xhtml
 <h:inputText value="#{flowScope.searchCriteria.keyword}"/>
 <h:outputText value="#{viewScope.searchCriteria.keyword}"/>
 ```
 
-Tên biến trực tiếp phù hợp cho model chính có một vị trí lưu rõ ràng. Scope prefix phù hợp khi muốn đọc đúng một biến trong các scope chồng lấp hoặc khi code review cần thấy ngay vòng đời dữ liệu.
+Unqualified names work well for a primary model with a single clear home. Scope prefixes are useful when you want to read a specific variable among overlapping scopes or make data lifetimes immediately obvious during code review.
 
-## 3. Phân biệt scope của Web Flow và scope chuẩn của JSF
+## 3. Distinguishing Web Flow scopes from standard JSF scopes
 
-JSF và Spring Web Flow cùng có khái niệm request/view/flash, nhưng chúng phục vụ những cơ chế quản lý khác nhau. Trong tích hợp Web Flow, cần hiểu đối tượng nào đang được truy cập.
+JSF and Spring Web Flow both have request/view/flash concepts, yet they serve different management mechanisms. In Web Flow integration, know which object is being accessed.
 
-| Tên | Ý nghĩa trong JSF/Web Flow | Vòng đời và mục đích |
+| Name | Meaning in JSF/Web Flow | Lifetime and purpose |
 | --- | --- | --- |
-| `flowScope` | Scope của flow session trong Web Flow | Tồn tại từ khi flow bắt đầu đến khi flow kết thúc |
-| `viewScope` | Scope của view-state trong Web Flow | Được tạo khi vào view-state và hủy khi rời state |
-| `flashScope` | Flash scope của Web Flow | Dữ liệu được giữ đến lần render view kế tiếp rồi được dọn |
-| `conversationScope` | Scope của top-level flow trong Web Flow | Dùng chung giữa flow cha và các subflow; kết thúc khi top-level flow kết thúc |
-| `requestScope` | JSF có implicit request map; flow definition cũng có request scope riêng | Chỉ dùng cho dữ liệu tạm trong request; không phù hợp cho model nhiều bước |
-| `sessionScope` | Scope chuẩn của JSF/Servlet | Tồn tại trong HTTP session, có thể dài hơn một flow |
-| `applicationScope` | Scope chuẩn của JSF/Servlet | Dùng cho dữ liệu ứng dụng dùng chung, thường không chứa model theo người dùng |
-| `flash` | Flash object chuẩn của JSF | Cơ chế flash của Faces, có quy tắc riêng với Web Flow flash scope |
+| `flowScope` | Web Flow flow-session scope | Lives from flow start until flow end |
+| `viewScope` | Web Flow view-state scope | Created upon entering a view-state and destroyed upon leaving it |
+| `flashScope` | Web Flow flash scope | Kept until the next view render, then cleared |
+| `conversationScope` | Web Flow top-level flow scope | Shared between parent flow and subflows; ends when the top-level flow ends |
+| `requestScope` | JSF has an implicit request map; flow definitions also have their own request scope | Only for temporary per-request data; unsuitable for multi-step models |
+| `sessionScope` | Standard JSF/Servlet scope | Lives in the HTTP session, potentially outliving a single flow |
+| `applicationScope` | Standard JSF/Servlet scope | Shared application-wide data, usually not per-user models |
+| `flash` | Standard JSF flash object | Faces' built-in flash mechanism, with separate rules from Web Flow flash scope |
 
-### 3.1. flowScope không phải sessionScope
+### 3.1. flowScope is not sessionScope
 
-`flowScope` gắn với một flow execution. Người dùng có thể mở nhiều flow độc lập trong cùng HTTP session; mỗi flow có dữ liệu riêng. `sessionScope` của JSF lại gắn với toàn bộ session của người dùng.
+`flowScope` is tied to a single flow execution. A user can open multiple independent flows within the same HTTP session; each flow gets its own data. JSF's `sessionScope` is tied to the user's entire session.
 
-Không đưa model của một quy trình đặt hàng vào session scope chỉ để giữ dữ liệu qua nhiều màn hình. Khi flow kết thúc, dữ liệu flow scope được dọn theo vòng đời flow; dữ liệu session scope có thể còn lại và ảnh hưởng một quy trình mới nếu không tự dọn.
+Do not place an ordering workflow's model in session scope merely to keep data across screens. When a flow ends, flow-scoped data is cleaned up with the flow lifecycle; session-scoped data can linger and corrupt a new workflow if not cleaned up manually.
 
-### 3.2. conversationScope không phải CDI conversation scope
+### 3.2. conversationScope is not CDI conversation scope
 
-`conversationScope` của Spring Web Flow bắt đầu cùng top-level flow và được chia sẻ với các subflow trong conversation đó. Đây là cơ chế của Web Flow, không phải CDI conversation context.
+Spring Web Flow's `conversationScope` starts with the top-level flow and is shared with subflows in that conversation. It is a Web Flow mechanism, not the CDI conversation context.
 
-Ví dụ flow `checkout` gọi subflow `selectAddress`. Nếu cả hai cần đọc cùng một đối tượng `checkoutContext`, có thể đặt nó trong conversation scope. Nếu dữ liệu chỉ cần truyền từ cha sang con hoặc từ con về cha một lần, input/output mapping của subflow thường rõ ràng hơn.
+For example, a `checkout` flow calls a `selectAddress` subflow. If both need to read the same `checkoutContext` object, it can live in conversation scope. If data only needs to pass from parent to child or back once, subflow input/output mappings are usually clearer.
 
-### 3.3. viewScope của Web Flow không phải một view-state khác
+### 3.3. Web Flow's viewScope is not another view-state
 
-`viewScope` của Web Flow gắn với **một view-state**. Nó tồn tại qua các postback hoặc event nội trang khi flow vẫn ở state đó, và bị hủy khi flow chuyển sang state khác.
+Web Flow's `viewScope` is tied to **one view-state**. It persists across postbacks or in-page events while the flow stays in that state, and is destroyed when the flow transitions to another state.
 
-JSF cũng có view map thông qua `UIViewRoot.getViewMap()` và cơ chế bean `@ViewScoped`. Hai cơ chế có thể cùng xuất hiện trong ứng dụng JSF, nhưng không nên giả định chúng có cùng chủ sở hữu hoặc cùng thời điểm hủy. Khi model cần sống theo view-state của flow, ưu tiên khai báo biến bằng `<var>` bên trong `<view-state>` để Web Flow quản lý vòng đời.
+JSF also has a view map via `UIViewRoot.getViewMap()` and `@ViewScoped` beans. Both mechanisms can coexist in a JSF app, but do not assume they share the same owner or destruction timing. When a model should live for a flow's view-state, prefer declaring `<var>` inside `<view-state>` so Web Flow manages its lifecycle.
 
-### 3.4. requestScope cần được dùng cẩn thận trong Facelets
+### 3.4. Use requestScope carefully in Facelets
 
-Trong flow definition, `requestScope` là scope tạm của Web Flow. Trong JSF, `requestScope` cũng là implicit map chuẩn đại diện cho request attributes của Servlet. Web Flow có biến EL `flowRequestContext`, qua đó có thể truy cập RequestContext của flow một cách tường minh khi cần phân biệt hai ngữ cảnh.
+In a flow definition, `requestScope` is Web Flow's temporary scope. In JSF, `requestScope` is also the standard implicit map representing Servlet request attributes. Web Flow exposes the `flowRequestContext` EL variable, allowing explicit access to the flow's `RequestContext` when you need to disambiguate.
 
-Không dùng request scope làm nơi giữ model qua nhiều postback hoặc state. Nếu cần một biến chỉ thuộc màn hình, dùng `viewScope`; nếu cần tồn tại qua nhiều bước, dùng `flowScope`. Với request attribute của Servlet, `#{requestScope.someAttribute}` là cách truy cập chuẩn của JSF. Trong flow definition, `requestScope` luôn chỉ scope request của Web Flow.
+Do not use request scope to hold models across postbacks or states. If a variable belongs only to one screen, use `viewScope`; if it spans multiple steps, use `flowScope`. For Servlet request attributes, `#{requestScope.someAttribute}` is standard JSF access. Inside a flow definition, `requestScope` always refers to Web Flow's request scope.
 
-Nếu cần truy cập rõ request scope của Web Flow từ Faces EL mà không nhầm với implicit request map của JSF, có thể đi qua biến context của flow:
+To explicitly access Web Flow's request scope from Faces EL without colliding with JSF's implicit request map, go through the flow context variable:
 
 ```xhtml
 <h:outputText value="#{flowRequestContext.requestScope.notice}"/>
 ```
 
-Tương tự, `#{flash}` của JSF và `#{flashScope.notice}` của Web Flow không nên được coi là cùng một map. Chọn đúng cơ chế mà ứng dụng đang sử dụng và kiểm thử hành vi sau redirect/render.
+Similarly, JSF's `#{flash}` and Web Flow's `#{flashScope.notice}` should not be treated as the same map. Choose the exact mechanism your application uses and test behavior across redirects/renders.
 
-## 4. Khai báo flow variable để Facelets sử dụng
+## 4. Declaring flow variables for Facelets to use
 
-### 4.1. Biến cấp flow
+### 4.1. Flow-level variables
 
-Khai báo `<var>` ở cấp flow để tạo biến trong flow scope:
+Declare `<var>` at the flow level to create a variable in flow scope:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -150,7 +150,7 @@ Khai báo `<var>` ở cấp flow để tạo biến trong flow scope:
 </flow>
 ```
 
-Facelets có thể dùng biến trực tiếp:
+Facelets can reference the variable directly:
 
 ```xhtml
 <h:form>
@@ -158,15 +158,15 @@ Facelets có thể dùng biến trực tiếp:
                  value="#{searchCriteria.keyword}"/>
     <h:inputText id="category"
                  value="#{flowScope.searchCriteria.category}"/>
-    <h:commandButton value="Tìm" action="search"/>
+    <h:commandButton value="Search" action="search"/>
 </h:form>
 ```
 
-`searchCriteria` tồn tại qua request tìm kiếm, request hiển thị kết quả và những lần người dùng quay lại view trong cùng flow execution. Khi flow kết thúc, biến không còn thuộc flow đó.
+`searchCriteria` survives the search request, the results display request, and navigating back to views within the same flow execution. Once the flow ends, the variable is no longer part of that flow.
 
-### 4.2. Biến chỉ thuộc một view-state
+### 4.2. Variables scoped to a single view-state
 
-Nếu model chỉ cần trong màn hình tìm kiếm và không cần giữ sau khi chuyển sang state khác, khai báo `<var>` bên trong view-state:
+If a model is only needed on the search screen and not after moving to another state, declare `<var>` inside the `view-state`:
 
 ```xml
 <view-state id="search" view="catalog/search.xhtml">
@@ -177,7 +177,7 @@ Nếu model chỉ cần trong màn hình tìm kiếm và không cần giữ sau 
 </view-state>
 ```
 
-Trong Facelets:
+In Facelets:
 
 ```xhtml
 <h:panelGroup id="suggestions">
@@ -185,11 +185,11 @@ Trong Facelets:
 </h:panelGroup>
 ```
 
-Biến này thuộc view scope của state `search`. Khi flow chuyển tới `results`, view scope của `search` được hủy. Nếu `suggestions` cần dùng ở state kết quả, hãy chuyển dữ liệu cần thiết sang flow scope trước khi rời state, hoặc nạp lại từ service.
+This variable belongs to `search`'s view scope. When the flow transitions to `results`, `search`'s view scope is destroyed. If `suggestions` is needed on the results state, copy required data to flow scope before leaving the state, or reload it from a service.
 
-### 4.3. Chỉ rõ scope trong flow definition và Facelets
+### 4.3. Specifying scopes in flow definitions vs. Facelets
 
-Flow definition dùng biểu thức EL chuẩn không cần dấu `#{...}`:
+Flow definitions use standard expressions without `#{...}` delimiters:
 
 ```xml
 <on-render>
@@ -198,28 +198,28 @@ Flow definition dùng biểu thức EL chuẩn không cần dấu `#{...}`:
 </on-render>
 ```
 
-Facelets lại dùng cú pháp EL của JSF:
+Facelets, by contrast, uses JSF EL syntax:
 
 ```xhtml
 <h:outputText value="#{viewScope.suggestions.summary}"/>
 ```
 
-Không nhầm hai ngữ cảnh:
+Do not confuse the two contexts:
 
-- Trong flow XML, `expression="..."` là standard expression của Web Flow.
-- Trong Facelets, thuộc tính component chứa biểu thức EL có dạng `#{...}`.
+- In flow XML, `expression="..."` is a standard Web Flow expression.
+- In Facelets, component attributes contain EL expressions wrapped in `#{...}`.
 
-## 5. Dùng flowScope trong form JSF
+## 5. Using flowScope in JSF forms
 
-### 5.1. JSF component cập nhật trực tiếp model của flow
+### 5.1. JSF components update the flow model directly
 
-Trong JSF, component đọc/ghi model qua value expression:
+In JSF, components read/write the model via value expressions:
 
 ```xhtml
 <h:form id="bookingForm">
     <h:messages id="messages"/>
 
-    <h:outputLabel for="guestName" value="Tên khách"/>
+    <h:outputLabel for="guestName" value="Guest name"/>
     <h:inputText id="guestName"
                  value="#{flowScope.booking.guestName}"
                  required="true"/>
@@ -232,12 +232,12 @@ Trong JSF, component đọc/ghi model qua value expression:
     <h:message for="email"/>
 
     <h:commandButton id="review"
-                     value="Xem lại"
+                     value="Review"
                      action="review"/>
 </h:form>
 ```
 
-Flow cần có biến `booking` trong flow scope:
+The flow must declare `booking` in flow scope:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -251,13 +251,13 @@ Flow cần có biến `booking` trong flow scope:
 </flow>
 ```
 
-JSF xử lý input theo lifecycle tiêu chuẩn: decode request, convert/validate component, cập nhật model values rồi phát action event. Khi component validation thất bại, action event điều hướng flow thường không được thực thi trong request đó; view được render lại cùng lỗi component.
+JSF processes inputs per its standard lifecycle: decode request, convert/validate components, update model values, and fire the action event. When component validation fails, the navigation action event normally does not execute in that request; the view re-renders with component errors.
 
-### 5.2. Không trộn hai cơ chế binding
+### 5.2. Do not mix two binding mechanisms
 
-Với view công nghệ Spring MVC thông thường, Web Flow có thể binding request parameters vào model qua thuộc tính `model` của view-state. Với JSF, **standard JSF component lifecycle** thực hiện binding và validation. Không giả định Web Flow sẽ tự binding lại các field JSF như khi xử lý một MVC form view.
+With standard Spring MVC views, Web Flow can bind request parameters to a model via `view-state`'s `model` attribute. With JSF, the **standard JSF component lifecycle** performs binding and validation. Do not assume Web Flow will re-bind JSF fields the way it handles an MVC form view.
 
-Hãy để component JSF liên kết với model bằng `value="#{...}"`, và để event action của component khớp với transition trong flow. Ví dụ:
+Let JSF components bind to the model via `value="#{...}"`, and match component action events to flow transitions. For example:
 
 ```xml
 <view-state id="enterDetails" view="booking/details.xhtml">
@@ -266,14 +266,14 @@ Hãy để component JSF liên kết với model bằng `value="#{...}"`, và đ
 ```
 
 ```xhtml
-<h:commandButton value="Xem lại" action="review"/>
+<h:commandButton value="Review" action="review"/>
 ```
 
-Tên action `review` là event mà Web Flow nhận để chọn transition `on="review"`.
+The action name `review` is the event Web Flow receives to select `transition on="review"`.
 
-### 5.3. Validation cấp component và validation cấp model
+### 5.3. Component-level vs. model-level validation
 
-JSF có thể kiểm tra field ngay tại component bằng `required`, converter hoặc validator. Khi cần kiểm tra quy tắc liên quan nhiều field, có thể gọi method của model trong transition và truyền `messageContext`:
+JSF can validate individual fields on components via `required`, converters, or validators. When cross-field rules are needed, call a model method in a transition and pass `messageContext`:
 
 ```xml
 <view-state id="enterDetails" view="booking/details.xhtml">
@@ -283,17 +283,17 @@ JSF có thể kiểm tra field ngay tại component bằng `required`, converter
 </view-state>
 ```
 
-Model hoặc service có thể thêm lỗi vào `MessageContext`; các message này được tích hợp để hiển thị cùng message của Faces trong view. Cách này giúp domain model không phải phụ thuộc trực tiếp vào `FacesContext`.
+The model or service can add errors to `MessageContext`; those messages are integrated so they display alongside Faces messages in the view. This keeps the domain model free of direct dependencies on `FacesContext`.
 
-`MessageContext` là nơi trao đổi thông báo validation; việc có message không tự thay thế quy tắc điều hướng của flow. Nếu dữ liệu không hợp lệ, transition cần có cơ chế quyết định giữ người dùng ở view hiện tại hoặc đi tới state sửa lỗi theo đúng kết quả validation.
+`MessageContext` is a channel for validation messages; adding messages does not automatically replace flow navigation rules. If data is invalid, the transition must enforce keeping the user on the current view or routing to a correction state based on the validation outcome.
 
-## 6. Dùng viewScope cho dữ liệu nội trang và Ajax
+## 6. Using viewScope for in-page data and Ajax
 
-### 6.1. Một view-state có thể xử lý nhiều request
+### 6.1. One view-state can handle multiple requests
 
-JSF thường có nhiều hành động diễn ra ngay trong một màn hình: đổi trang bảng, lọc kết quả, mở rộng một vùng hoặc tải fragment. Những request này có thể vẫn ở cùng một view-state.
+JSF often supports multiple interactions on the same screen: paging a table, filtering results, expanding a section, or loading a fragment. These requests can stay within the same `view-state`.
 
-Ví dụ view `reviewHotels` cần giữ tiêu chí tìm kiếm và trang hiện tại:
+For example, view `reviewHotels` keeps search criteria and the current page:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -320,9 +320,9 @@ Ví dụ view `reviewHotels` cần giữ tiêu chí tìm kiếm và trang hiện
 </flow>
 ```
 
-Ví dụ giả định subflow `addressSelection` kết thúc ở end-state `addressSelected` và khai báo output có tên `address`. Khi đó parent đọc được `currentEvent.attributes.address` trong transition tương ứng.
+The example assumes subflow `addressSelection` ends in end-state `addressSelected` and declares an output named `address`. The parent can then read `currentEvent.attributes.address` in the matching transition.
 
-Trong Facelets:
+In Facelets:
 
 ```xhtml
 <h:form id="hotelResults">
@@ -331,45 +331,45 @@ Trong Facelets:
                  var="hotel"
                  rendered="#{hotels.rowCount gt 0}">
         <h:column>
-            <f:facet name="header">Khách sạn</f:facet>
+            <f:facet name="header">Hotel</f:facet>
             <h:outputText value="#{hotel.name}"/>
         </h:column>
         <h:column>
-            <f:facet name="header">Thành phố</f:facet>
+            <f:facet name="header">City</f:facet>
             <h:outputText value="#{hotel.city}"/>
         </h:column>
         <h:column>
-            <h:commandLink value="Chi tiết" action="select"/>
+            <h:commandLink value="Details" action="select"/>
         </h:column>
     </h:dataTable>
 
-    <h:commandButton value="Trang tiếp" action="next"/>
+    <h:commandButton value="Next Page" action="next"/>
 </h:form>
 ```
 
-Khi event `next` xảy ra mà transition không có `to`, flow vẫn ở state `reviewHotels`. `searchCriteria.nextPage()` thay đổi trang; `on-render` chạy lại và nạp trang kết quả mới vào view scope. Khi người dùng chọn một dòng, DataModel theo dõi dòng được chọn; transition `select` lấy `hotels.selectedRow` và chuyển đối tượng cần dùng sang `flowScope.hotel`.
+When the `next` event fires on a transition without `to`, the flow remains in `reviewHotels`. `searchCriteria.nextPage()` advances the page; `on-render` runs again and loads the new result page into view scope. When the user picks a row, the `DataModel` tracks the selected row; the `select` transition reads `hotels.selectedRow` and places the selected object into `flowScope.hotel`.
 
-### 6.2. Vì sao dùng DataModel thay cho List thuần?
+### 6.2. Why use DataModel instead of a raw List?
 
-`result-type="dataModel"` chuyển kết quả `List` sang JSF DataModel do Spring Faces cung cấp. DataModel này hỗ trợ:
+`result-type="dataModel"` converts the `List` result into a JSF `DataModel` provided by Spring Faces. This `DataModel` supports:
 
-- Tương thích với `h:dataTable`.
-- Lưu trạng thái phù hợp với flow view qua các postback.
-- Truy cập dòng được chọn thông qua `selectedRow`.
-- Theo dõi lựa chọn một dòng với `OneSelectionTrackingListDataModel`.
+- Compatibility with `h:dataTable`.
+- Preserving view-friendly state across postbacks.
+- Accessing the selected row via `selectedRow`.
+- Single-row selection tracking via `OneSelectionTrackingListDataModel`.
 
-`FacesConversionService` đăng ký `DataModelConverter` với alias `dataModel`. Vì vậy `result-type="dataModel"` trong flow XML có thể dùng converter này. Nếu cần theo dõi nhiều dòng được chọn, Spring Faces cung cấp `ManySelectionTrackingListDataModel`; ứng dụng phải đăng ký converter phù hợp.
+`FacesConversionService` registers `DataModelConverter` under the `dataModel` alias. That is why `result-type="dataModel"` in flow XML works with this converter. When tracking multiple selected rows is required, Spring Faces provides `ManySelectionTrackingListDataModel`; the application must register the matching converter.
 
-Không nên giữ một danh sách rất lớn trong view scope chỉ để render bảng. Hãy truy vấn theo trang và chỉ nạp phần dữ liệu cần hiển thị.
+Avoid keeping a huge list in view scope just to render a table. Query page by page and load only the slice needed for display.
 
-### 6.3. Ajax event vẫn thuộc view-state
+### 6.3. Ajax events still belong to the view-state
 
-JSF có thể gửi Ajax postback và render lại một phần component tree. Web Flow vẫn nhận action event từ component và xử lý transition của view-state. Ví dụ:
+JSF can send Ajax postbacks and re-render part of the component tree. Web Flow still receives action events from components and runs `view-state` transitions. For example:
 
 ```xhtml
 <h:form id="hotelSearch">
     <h:inputText value="#{searchCriteria.city}"/>
-    <h:commandButton value="Lọc" action="filter">
+    <h:commandButton value="Filter" action="filter">
         <f:ajax execute="@form" render="results messages"/>
     </h:commandButton>
 
@@ -384,7 +384,7 @@ JSF có thể gửi Ajax postback và render lại một phần component tree. 
 </h:form>
 ```
 
-Flow có thể xử lý event `filter` ngay trong state, cập nhật tiêu chí rồi render lại dữ liệu:
+The flow can process the `filter` event inside the state, update criteria, and re-render data:
 
 ```xml
 <view-state id="reviewHotels" view="hotels/review.xhtml">
@@ -399,17 +399,17 @@ Flow có thể xử lý event `filter` ngay trong state, cập nhật tiêu chí
 </view-state>
 ```
 
-Với Ajax request, Web Flow phối hợp qua `JsfFlowHandlerAdapter` và `JsfAjaxHandler`. Nếu thư viện component có quy tắc riêng về partial execute/render, hãy kiểm tra request đó thực sự gửi event nào và những component nào được xử lý.
+For Ajax requests, Web Flow coordinates via `JsfFlowHandlerAdapter` and `JsfAjaxHandler`. If a component library has custom rules for partial execute/render, inspect which events the request actually sends and which components are processed.
 
-## 7. Dùng flashScope cho thông báo sau hành động
+## 7. Using flashScope for post-action notices
 
-`flashScope` của Web Flow thích hợp với dữ liệu ngắn hạn cần hiển thị trong view kế tiếp:
+Web Flow's `flashScope` is suited for short-lived data shown on the next view:
 
 ```xml
 <action-state id="saveProfile">
     <evaluate expression="profileService.save(flowScope.profile)"/>
     <set name="flashScope.notice"
-         value="'Đã lưu hồ sơ thành công'"/>
+         value="'Profile saved successfully'"/>
     <transition on="success" to="profileSaved"/>
 </action-state>
 
@@ -424,15 +424,15 @@ Facelets:
 </h:panelGroup>
 ```
 
-Flash scope của Web Flow được dọn sau mỗi lần view render. Vì vậy nếu người dùng refresh hoặc tiếp tục một request khác sau khi thông báo đã render, không nên kỳ vọng thông báo còn nguyên.
+Web Flow's flash scope is cleared after each view render. Therefore, if the user refreshes or submits another request after the notice has already rendered, do not expect it to persist.
 
-Đối với thông báo validation, hãy dùng JSF `FacesMessage` hoặc Web Flow `MessageContext` theo tích hợp; không dùng flash scope để thay thế message lifecycle của component.
+For validation messages, use JSF `FacesMessage` or Web Flow `MessageContext` through the integration; do not use flash scope to replace the component message lifecycle.
 
-## 8. Dùng conversationScope khi flow cha và subflow cần dữ liệu chung
+## 8. Using conversationScope when parent flow and subflows share data
 
-Conversation scope tồn tại từ khi top-level flow bắt đầu đến khi top-level flow kết thúc. Các subflow thuộc conversation có thể đọc cùng dữ liệu.
+Conversation scope lives from when the top-level flow starts until the top-level flow ends. Subflows in that conversation can read the same data.
 
-Flow cha:
+Parent flow:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -456,34 +456,34 @@ Flow cha:
 </flow>
 ```
 
-Ví dụ giả định subflow `addressSelection` kết thúc ở end-state `addressSelected` và khai báo output có tên `address`. Khi đó parent đọc được `currentEvent.attributes.address` trong transition tương ứng.
+This example assumes subflow `addressSelection` ends in end-state `addressSelected` and declares an output named `address`. The parent can then read `currentEvent.attributes.address` in the matching transition.
 
-Facelets trong flow con có thể đọc dữ liệu conversation nếu cần:
+Facelets in child flows can read conversation data if needed:
 
 ```xhtml
 <h:outputText value="#{conversationScope.checkoutContext.customerName}"/>
 ```
 
-Tuy nhiên, chia sẻ scope không phải cách duy nhất để trao đổi dữ liệu. Nếu subflow chỉ cần `customerId` và trả `address`, dùng input/output mapping sẽ làm hợp đồng giữa hai flow rõ ràng hơn. Dùng conversation scope khi nhiều bước trong cùng conversation thật sự cần đọc/ghi cùng một context.
+However, sharing a scope is not the only way to exchange data. If a subflow only needs `customerId` and returns `address`, using input/output mappings makes the contract between both flows clearer. Use conversation scope when multiple steps across the conversation genuinely need to read/write the same context.
 
-Theo mặc định, conversation scope được lưu trong HTTP session. Đối tượng cần tồn tại qua execution snapshot hoặc session replication nên có khả năng serialize. Không lưu `FacesContext`, `HttpServletRequest`, `EntityManager`, stream hoặc tài nguyên phụ thuộc thread vào conversation scope.
+By default, conversation scope is stored in the HTTP session. Objects that must survive execution snapshots or session replication should be serializable. Never put `FacesContext`, `HttpServletRequest`, `EntityManager`, streams, or thread-bound resources into conversation scope.
 
-## 9. Kết hợp biến flow với Spring bean có scope
+## 9. Combining flow variables with Spring scoped beans
 
-### 9.1. Dùng flow variable khi model thuộc riêng flow
+### 9.1. Use flow variables when a model belongs solely to a flow
 
-Khai báo `<var>` trong flow là lựa chọn tự nhiên khi model chỉ phục vụ một hành trình:
+Declaring `<var>` in a flow is the natural choice when a model serves only one journey:
 
 ```xml
 <var name="booking"
      class="com.example.booking.Booking"/>
 ```
 
-Spring Web Flow quản lý vòng đời biến này. Trong Facelets, có thể dùng `#{booking}` hoặc `#{flowScope.booking}`.
+Spring Web Flow manages this variable's lifecycle. In Facelets, you can use `#{booking}` or `#{flowScope.booking}`.
 
-### 9.2. Dùng Spring scoped bean khi cần AOP hoặc khả năng của container
+### 9.2. Use Spring scoped beans when AOP or container features are needed
 
-Nếu model cần Spring AOP, proxy hoặc các tính năng khác của ApplicationContext, có thể khai báo Spring bean với Web Flow scope:
+If a model needs Spring AOP, proxies, or other `ApplicationContext` features, declare a Spring bean with a Web Flow scope:
 
 ```xml
 <bean id="searchCriteria"
@@ -491,29 +491,29 @@ Nếu model cần Spring AOP, proxy hoặc các tính năng khác của Applicat
       scope="flow"/>
 ```
 
-Bean được khởi tạo lười khi được truy cập lần đầu qua EL. Trong Facelets:
+The bean is lazily initialized when first accessed via EL. In Facelets:
 
 ```xhtml
 <h:inputText value="#{searchCriteria.keyword}"/>
 ```
 
-Không khai báo đồng thời flow variable và Spring scoped bean cùng tên nếu không có lý do rõ ràng. Khi resolver tìm tên `searchCriteria`, hai đối tượng cùng tên có thể khiến người đọc khó xác định model nào đang được cập nhật.
+Do not declare both a flow variable and a Spring scoped bean with the same name without a clear reason. When the resolver looks up `searchCriteria`, two objects sharing a name make it hard for readers to know which model is being updated.
 
-### 9.3. Managed bean JSF cũ và Spring bean
+### 9.3. Legacy JSF managed beans and Spring beans
 
-Web Flow có hỗ trợ tích hợp để tham chiếu JSF managed bean cũ trong các ứng dụng đang chuyển đổi. Tuy nhiên, với thiết kế mới, nên ưu tiên:
+Web Flow includes integration support for referencing legacy JSF managed beans in migrating applications. For new designs, however, prefer:
 
-- Flow variable cho model thuộc vòng đời flow.
-- Spring bean cho service và dependency nghiệp vụ.
-- Spring scoped bean khi cần một object do container quản lý với scope của Web Flow.
+- Flow variables for models tied to the flow lifecycle.
+- Spring beans for services and business dependencies.
+- Spring scoped beans when you need a container-managed object with a Web Flow scope.
 
-Tránh duy trì hai hệ thống managed bean cùng sở hữu một model nghiệp vụ. Nếu ứng dụng vẫn dùng bean khai báo trong `faces-config.xml`, hãy kiểm tra cấu hình flow builder services và EL resolver của phiên bản đang dùng.
+Avoid maintaining two managed-bean systems owning the same business model. If an application still uses beans declared in `faces-config.xml`, check the flow builder services and EL resolver configuration for your exact version.
 
-## 10. Cấu hình để Faces EL nhìn thấy Web Flow scopes
+## 10. Configuring Faces EL to see Web Flow scopes
 
-### 10.1. Cấu hình XML
+### 10.1. XML configuration
 
-Web Flow cần cấu hình JSF-specific flow builder services và listener quản lý FacesContext:
+Web Flow needs JSF-specific flow builder services and the listener managing `FacesContext`:
 
 ```xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -553,11 +553,11 @@ Web Flow cần cấu hình JSF-specific flow builder services và listener quả
 </beans>
 ```
 
-`FlowFacesContextLifecycleListener` tạo một FacesContext phù hợp trong suốt một Web Flow request rồi giải phóng sau khi request được xử lý. `faces:flow-builder-services` cấu hình view factory và conversion cho môi trường JSF. `JsfFlowHandlerAdapter` thay adapter Web Flow mặc định để xử lý Ajax theo cách phù hợp với JSF.
+`FlowFacesContextLifecycleListener` creates an appropriate `FacesContext` for the duration of a Web Flow request and releases it once the request completes. `faces:flow-builder-services` configures view factories and conversion for JSF. `JsfFlowHandlerAdapter` replaces the default Web Flow adapter so Ajax is handled compatibly with JSF.
 
-### 10.2. Cấu hình Java
+### 10.2. Java configuration
 
-Có thể dùng lớp cấu hình chuyên cho Faces:
+You can use the dedicated Faces configuration base class:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -589,18 +589,18 @@ public class FacesWebFlowConfiguration
 }
 ```
 
-`AbstractFacesFlowConfiguration` cung cấp cấu hình phù hợp cho JSF integration. Trong ứng dụng đã có `FlowExecutor` và `FlowDefinitionRegistry`, hãy bổ sung Faces integration vào cấu hình hiện hữu thay vì tạo hai executor khác nhau.
+`AbstractFacesFlowConfiguration` provides the appropriate setup for JSF integration. In an application that already defines `FlowExecutor` and `FlowDefinitionRegistry`, add Faces integration to the existing configuration instead of creating two separate executors.
 
-### 10.3. Bootstrap JSF và đường đi request
+### 10.3. JSF bootstrap and request path
 
-Với Spring Web Flow 3.0:
+With Spring Web Flow 3.0:
 
-- JSF 4.0 trở lên được yêu cầu.
-- `FacesServlet` vẫn cần được khai báo để JSF bootstrap, dù request chạy Web Flow thường được dispatch qua Spring MVC `DispatcherServlet`.
-- Facelets thường dùng file `.xhtml` và context parameter `jakarta.faces.DEFAULT_SUFFIX`.
-- Request flow được xử lý qua `JsfFlowHandlerAdapter`.
+- JSF 4.0 or higher is required.
+- `FacesServlet` must still be declared to bootstrap JSF, even though Web Flow requests are usually dispatched through Spring MVC `DispatcherServlet`.
+- Facelets typically uses `.xhtml` files and the `jakarta.faces.DEFAULT_SUFFIX` context parameter.
+- Flow requests are handled through `JsfFlowHandlerAdapter`.
 
-Ví dụ khai báo suffix:
+Example suffix declaration:
 
 ```xml
 <context-param>
@@ -609,21 +609,21 @@ Ví dụ khai báo suffix:
 </context-param>
 ```
 
-Đừng trỏ request flow qua một đường servlet khác với đường đã cấu hình `JsfFlowHandlerAdapter`; nếu request không đi qua Web Flow JSF integration, flow EL resolver và FacesContext lifecycle có thể không hoạt động như mong đợi.
+Do not route flow requests through a different servlet path from the one configured with `JsfFlowHandlerAdapter`; if requests bypass Web Flow JSF integration, the flow EL resolver and `FacesContext` lifecycle may not behave as expected.
 
-## 11. EL trong Facelets và EL trong flow definition
+## 11. EL in Facelets vs. EL in flow definitions
 
-Hai nơi dùng biểu thức có cú pháp khác nhau:
+The two places use different expression syntax:
 
-| Vị trí | Cú pháp | Ví dụ |
+| Location | Syntax | Example |
 | --- | --- | --- |
-| Facelets component | JSF EL có dấu `#{...}` | `value="#{flowScope.booking.guestName}"` |
-| Flow XML `expression` | Standard expression, không bọc dấu | `bookingService.load(bookingId)` |
-| Flow XML `result` | Tên scope và biến đích | `flowScope.booking` |
-| Flow XML `value` | Biểu thức nguồn | `flowScope.booking.id` |
-| Flow XML template expression | Ghép văn bản tĩnh và biểu thức bằng dấu phân cách | `view="booking-#{externalContext.locale}.xhtml"` |
+| Facelets component | JSF EL wrapped in `#{...}` | `value="#{flowScope.booking.guestName}"` |
+| Flow XML `expression` | Standard expression, unwrapped | `bookingService.load(bookingId)` |
+| Flow XML `result` | Scope and target variable name | `flowScope.booking` |
+| Flow XML `value` | Source expression | `flowScope.booking.id` |
+| Flow XML template expression | Static text plus delimited expressions | `view="booking-#{externalContext.locale}.xhtml"` |
 
-Ví dụ:
+Example:
 
 ```xml
 <on-render>
@@ -636,134 +636,134 @@ Ví dụ:
 <h:outputText value="#{flowScope.booking.confirmationNumber}"/>
 ```
 
-Không thêm `#{ }` vào `expression` của flow XML nếu thuộc tính đó yêu cầu standard expression. Ngược lại, không bỏ `#{...}` khỏi value expression của Facelets component.
+Do not wrap `expression` in `#{ }` inside flow XML where a standard expression is expected. Conversely, do not omit `#{...}` from Facelets component value expressions.
 
-## 12. Phân biệt request parameter với biến trong scope
+## 12. Distinguishing request parameters from scoped variables
 
-JSF có implicit object `param`, còn Web Flow có biến `requestParameters`. Cả hai đều giúp đọc dữ liệu client gửi, nhưng chúng không phải model của flow:
+JSF has the `param` implicit object, while Web Flow has `requestParameters`. Both let you read client-sent data, yet neither is a flow model:
 
 ```xhtml
 <h:outputText value="#{param.campaign}"/>
 ```
 
-Trong flow XML:
+In flow XML:
 
 ```xml
 <set name="flowScope.campaignCode"
      value="requestParameters.campaign"/>
 ```
 
-Giá trị từ URL hoặc form parameter vẫn là dữ liệu không đáng tin cậy. Hãy validate định dạng, kiểm tra quyền và chỉ chuyển vào flow scope khi flow thực sự cần giữ nó qua các request.
+Values from URL or form parameters remain untrusted input. Validate format, check permissions, and move them into flow scope only when the flow genuinely needs them across requests.
 
-Với dữ liệu do người dùng nhập trong JSF form, nên binding vào model đã được khai báo:
+For user-entered data in JSF forms, bind directly to a declared model:
 
 ```xhtml
 <h:inputText value="#{flowScope.booking.campaignCode}"/>
 ```
 
-Không đọc lại request parameter để thay thế giá trị model đã được JSF convert/validate. Cách đó có thể bỏ qua conversion, validation và quy tắc binding của component.
+Do not re-read raw request parameters to overwrite model values already converted/validated by JSF. Doing so can bypass component conversion, validation, and binding rules.
 
-## 13. Lưu ý về serialization và tài nguyên
+## 13. Serialization and resource considerations
 
-Flow execution thường được lưu snapshot để hỗ trợ resume và browser back. Vì vậy các object trong flow scope, view scope hoặc conversation scope có thể cần serializable theo repository mặc định.
+Flow executions are often snapshotted to support resuming and browser back. Therefore, objects in flow scope, view scope, or conversation scope may need to be serializable depending on the default repository.
 
-Khi dùng Faces EL để tham chiếu dữ liệu, cần tránh lưu:
+When referencing data with Faces EL, avoid storing:
 
-- `FacesContext`, `UIComponent`, `UIViewRoot` hoặc đối tượng gắn với một lần render.
-- `HttpServletRequest`, `HttpServletResponse`, `ExternalContext` hoặc đối tượng request runtime.
-- `EntityManager`, Hibernate Session, JDBC Connection, stream hoặc file handle.
-- Object graph quá lớn hoặc chứa proxy lazy không thể khôi phục sau khi context đóng.
-- Dữ liệu bí mật không cần giữ trong flow snapshot.
+- `FacesContext`, `UIComponent`, `UIViewRoot`, or objects tied to a single render.
+- `HttpServletRequest`, `HttpServletResponse`, `ExternalContext`, or runtime request objects.
+- `EntityManager`, Hibernate Session, JDBC Connections, streams, or file handles.
+- Huge object graphs or lazy proxies that cannot reattach after a context closes.
+- Sensitive secrets that do not need to live inside a flow snapshot.
 
-Ưu tiên DTO serializable, ID và dữ liệu nhỏ có ý nghĩa rõ ràng. Nếu cần truy vấn lại, lưu ID và gọi service ở lần render tiếp theo thay vì giữ toàn bộ entity graph.
+Prefer serializable DTOs, IDs, and small, well-defined data objects. When re-querying is needed, store the ID and call the service on the next render rather than keeping a full entity graph.
 
-## 14. Lỗi thường gặp khi tham chiếu scope trong Faces EL
+## 14. Common errors when referencing scopes in Faces EL
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
+|---|---|---|
+| `#{searchCriteria.keyword}` evaluates to null | Variable not declared or not created in active scope | Declare `<var>` on flow or view-state and check active state |
+| EL resolves the wrong object with same name | Multiple scopes hold variables of same name | Qualify with a prefix like `#{flowScope.searchCriteria}` |
+| `#{flowScope.booking}` fails to resolve | Request bypassed JSF/Web Flow integration or Faces resolver misconfigured | Check `JsfFlowHandlerAdapter`, flow builder services, and `FacesContext` listener |
+| Model lost when moving to next view | Model was placed in view scope | Copy required data to flow scope before transitioning |
+| Model shared across two flows | Stored mistakenly in session/application scope or mutable singleton bean | Use flow scope or conversation scope appropriately |
+| Notice disappears after render | Flash scope cleared per lifecycle | Re-set notice in appropriate action or use message context |
+| Table does not know which row was selected | Used raw `List` or lacked selection-tracking model | Use `result-type="dataModel"` and verify converter |
+| `selectedRow` is null | Event did not originate from row action or `DataModel` missed selection | Inspect component action and selection tracking |
+| Ajax fails to update data | Component outside execute or render regions | Check `f:ajax execute`/`render` and transition events |
+| `ClassCastException` after postback | EL binding or converter returned unexpected type | Inspect property types, converters, and models |
+| Data corrupted after resuming flow | Scoped object cannot serialize/restore | Use serializable DTOs or store IDs to reload |
+| Two same-named variables cause unpredictable behavior | Resolver searches scopes in fixed order | Use distinct names or explicit scope prefixes |
+
+### Diagnostic procedure
+
+1. Verify whether the request is actually handled by `JsfFlowHandlerAdapter`.
+2. Check which `view-state` the flow is currently in.
+3. Check whether the variable is declared with `<var>` at flow level or inside `view-state`.
+4. Check if another scope holds a variable with the same name.
+5. Test an explicit scope prefix in EL to see which scope the resolver reads.
+6. Check whether the JSF component completes the full lifecycle and updates the model.
+7. If errors appear only after postback or resume, check serialization and view-state snapshots.
+
+## 15. Testing scope references
+
+Test the real lifecycle rather than merely checking that EL throws no errors.
+
+| Scenario | Action | Expectation |
 | --- | --- | --- |
-| `#{searchCriteria.keyword}` trả null | Biến chưa được khai báo hoặc chưa được tạo trong scope hiện tại | Khai báo `<var>` ở flow hoặc view-state và kiểm tra state đang render |
-| EL lấy nhầm object cùng tên | Nhiều scope có biến trùng tên | Dùng prefix như `#{flowScope.searchCriteria}` |
-| `#{flowScope.booking}` không resolve | Request không đi qua JSF/Web Flow integration hoặc Faces resolver chưa được cấu hình | Kiểm tra `JsfFlowHandlerAdapter`, flow builder services và listener FacesContext |
-| Model mất khi chuyển sang view khác | Model được đặt trong view scope | Chuyển dữ liệu cần giữ sang flow scope trước transition |
-| Model của hai flow bị dùng chung | Lưu nhầm trong session/application scope hoặc singleton mutable bean | Dùng flow scope hoặc conversation scope phù hợp |
-| Thông báo biến mất sau lần render | Flash scope đã được dọn theo vòng đời | Ghi lại thông báo ở action phù hợp hoặc dùng message context |
-| Bảng không biết dòng nào được chọn | Dùng List thuần hoặc không có selection tracking model | Dùng `result-type="dataModel"` và kiểm tra converter |
-| `selectedRow` null | Event không đến từ row action hoặc DataModel không ghi nhận selection | Kiểm tra component action và selection tracking |
-| Ajax không cập nhật dữ liệu | Component không nằm trong vùng execute hoặc render | Kiểm tra `f:ajax execute`/`render` và event transition |
-| `ClassCastException` sau postback | EL binding hoặc converter trả kiểu không như mong đợi | Kiểm tra property type, converter và model |
-| Dữ liệu lỗi sau khi resume flow | Đối tượng trong scope không thể serialize/restore | Dùng DTO serializable hoặc lưu ID để nạp lại |
-| Hai biến cùng tên gây hành vi khó đoán | Resolver tìm biến theo thứ tự scope | Đặt tên khác nhau hoặc tham chiếu scope tường minh |
+| Flow variable | Open flow and render Facelets | `#{searchCriteria}` reads variable declared in flow scope |
+| Form binding | Enter keyword and submit event | Value is updated in model by JSF before transition runs |
+| View variable | Send multiple postbacks in same `view-state` | View-scoped variable persists |
+| Leave `view-state` | Transition to another state | Variable scoped only to old `view-state` is destroyed |
+| Flow scope | Move across multiple `view-state`s and back | Flow-scoped model persists |
+| Conversation scope | Parent invokes subflow | Both parent and child read shared conversation data |
+| Flash scope | Write notice and render next view | Next view reads it; subsequent renders do not assume it persists |
+| Name collision across scopes | Declare same name in view and flow scopes | Explicit prefix reads the intended variable |
+| `DataModel` | Render table, select row, fire event | `selectedRow` returns the selected object |
+| Ajax postback | Send in-page event and render fragment | Current `view-state` and view scope are preserved |
+| Resume snapshot | Resume flow on a new request | Scoped objects restore properly |
 
-### Quy trình chẩn đoán
+For XML flows, you can use `AbstractXmlFlowExecutionTests` to verify states, events, and actions. To test Facelets EL and the JSF component lifecycle, add integration tests running real Faces configuration or tests on a compatible container. Pure flow unit tests do not prove JSF components bind properly.
 
-1. Xác định request có thực sự được xử lý bởi `JsfFlowHandlerAdapter` không.
-2. Kiểm tra flow đang ở view-state nào.
-3. Xác định biến được khai báo bằng `<var>` ở cấp flow hay trong view-state.
-4. Kiểm tra biến có trùng tên ở scope khác không.
-5. Thử EL có prefix để xác định resolver đang đọc scope nào.
-6. Kiểm tra component JSF có chạy đủ lifecycle và cập nhật model không.
-7. Nếu lỗi chỉ xuất hiện sau postback hoặc resume, kiểm tra serialization và view-state snapshot.
+## 16. Practice exercise
 
-## 15. Kiểm thử việc tham chiếu scope
+Build a three-screen hotel search flow:
 
-Nên kiểm thử vòng đời thực tế thay vì chỉ kiểm tra EL không báo lỗi.
+1. `criteria`: user enters city and check-in/check-out dates.
+2. `results`: displays results table, supports paging and selecting a hotel.
+3. `details`: displays the selected hotel and allows confirmation.
 
-| Kịch bản | Thao tác | Kỳ vọng |
-| --- | --- | --- |
-| Flow variable | Mở flow và render Facelets | `#{searchCriteria}` đọc được biến đã khai báo ở flow scope |
-| Binding form | Nhập từ khóa rồi gửi event | Giá trị được JSF cập nhật vào model trước khi transition xử lý |
-| View variable | Gửi nhiều postback trong cùng view-state | Biến view scope vẫn còn |
-| Rời view-state | Chuyển sang state khác | Biến chỉ thuộc view scope cũ được dọn |
-| Flow scope | Chuyển qua nhiều view-state và quay lại | Model flow scope vẫn tồn tại |
-| Conversation scope | Parent gọi subflow | Cả parent và child đọc được dữ liệu conversation đã chia sẻ |
-| Flash scope | Ghi thông báo và render view tiếp theo | View kế tiếp đọc được; lần render sau không giả định còn dữ liệu |
-| Tên trùng scope | Khai báo hai biến cùng tên trong view và flow scope | Prefix đọc đúng biến dự kiến |
-| DataModel | Render bảng, chọn một dòng rồi phát event | `selectedRow` trả đúng object đã chọn |
-| Ajax postback | Gửi event nội trang và render fragment | View-state hiện tại và view scope được giữ |
-| Resume snapshot | Tiếp tục flow sau request mới | Các object trong scope được khôi phục đúng |
+Requirements:
 
-Với flow XML, có thể dùng `AbstractXmlFlowExecutionTests` để kiểm tra state, event và action. Để kiểm tra Facelets EL và JSF component lifecycle, cần thêm integration test chạy cấu hình Faces thật hoặc test trên container tương thích. Unit test flow không tự chứng minh component JSF đã binding đúng.
+- Declare `searchCriteria` in flow scope to preserve search criteria across multiple `view-state`s.
+- Declare `hotels` in view scope of the `results` state.
+- In `on-render`, call the search service with `result-type="dataModel"`.
+- In Facelets, bind form inputs via `#{searchCriteria.city}` and `#{searchCriteria.checkIn}`.
+- Use `h:dataTable` with `#{hotels}` and a `select` event to pick a row.
+- In the `select` transition, copy `hotels.selectedRow` into `flowScope.selectedHotel`.
+- Display `#{flowScope.selectedHotel.name}` in the `details` view.
+- Write a notice to `flashScope` when the user confirms successfully.
+- Write tests for in-state postbacks, view-state transitions, row selection, and flow resumption.
 
-## 16. Bài tập thực hành
+**Completion criteria:** explain why search criteria belong in flow scope, table results belong in view scope, how Facelets EL resolves unprefixed variables, how scope prefixes avoid collisions, and how `DataModel` retains the selected row across postbacks.
 
-Xây dựng flow tìm kiếm khách sạn có ba màn hình:
+## 17. Summary
 
-1. `criteria`: người dùng nhập thành phố và ngày nhận/trả phòng.
-2. `results`: hiển thị bảng kết quả, hỗ trợ chuyển trang và chọn khách sạn.
-3. `details`: hiển thị khách sạn đã chọn và cho phép xác nhận.
+- Web Flow integrates `view`, `flow`, `flash`, and `conversation` scopes with Faces EL via JSF's EL resolver.
+- Flow variables can be referenced directly as `#{searchCriteria.keyword}`; use `#{flowScope.searchCriteria.keyword}` when explicit scoping is needed.
+- Without a prefix, the resolver searches request, flash, view, flow, and then conversation scope; avoid declaring same-named variables across multiple scopes.
+- Web Flow's `viewScope` is bound to one `view-state`, persists across that state's postbacks, and is destroyed on exit.
+- `flowScope` retains models across multiple `view-state`s; `conversationScope` shares data between a top-level flow and subflows.
+- Web Flow's `flashScope` is cleared after a view renders; do not confuse it with JSF's `flash`.
+- The JSF component lifecycle handles conversion, validation, and model updates; Web Flow receives action events to pick transitions.
+- `result-type="dataModel"` supports `h:dataTable` and tracks selected rows via `selectedRow`.
+- Store serializable DTOs/IDs in scopes; never store `FacesContext`, requests, connections, or runtime resources inside flow snapshots.
+- Spring Web Flow 3.0 requires JSF 4.0 or higher; configure Faces flow builder services, `FlowFacesContextLifecycleListener`, and `JsfFlowHandlerAdapter` for complete integration.
 
-Yêu cầu:
+### References
 
-- Khai báo `searchCriteria` ở flow scope để giữ điều kiện tìm kiếm qua nhiều view-state.
-- Khai báo `hotels` ở view scope của state `results`.
-- Trong `on-render`, gọi service tìm kiếm và dùng `result-type="dataModel"`.
-- Trong Facelets, bind form qua `#{searchCriteria.city}` và `#{searchCriteria.checkIn}`.
-- Dùng `h:dataTable` với `#{hotels}` và event `select` để chọn dòng.
-- Trong transition `select`, chuyển `hotels.selectedRow` sang `flowScope.selectedHotel`.
-- Hiển thị `#{flowScope.selectedHotel.name}` ở view `details`.
-- Ghi một thông báo vào `flashScope` khi người dùng xác nhận thành công.
-- Viết test cho postback trong cùng view-state, chuyển view-state, lựa chọn dòng và resume flow.
-
-**Tiêu chí đạt:** giải thích được vì sao tiêu chí tìm kiếm ở flow scope, kết quả bảng ở view scope, cách Facelets EL tìm biến không prefix, cách prefix scope để tránh trùng tên và cách DataModel giữ dòng được chọn qua postback.
-
-## 17. Ghi nhớ
-
-- Web Flow tích hợp các scope `view`, `flow`, `flash` và `conversation` với Faces EL qua resolver của JSF.
-- Biến flow có thể được tham chiếu trực tiếp như `#{searchCriteria.keyword}`; dùng `#{flowScope.searchCriteria.keyword}` khi cần xác định rõ scope.
-- Khi không ghi prefix, resolver tìm theo thứ tự request, flash, view, flow rồi conversation; tránh khai báo các biến cùng tên ở nhiều scope.
-- `viewScope` của Web Flow gắn với một view-state, tồn tại qua postback của state và bị hủy khi rời state.
-- `flowScope` giữ model qua nhiều view-state; `conversationScope` chia sẻ dữ liệu giữa top-level flow và subflow.
-- `flashScope` của Web Flow được dọn sau khi view render; không đồng nhất nó với JSF `flash`.
-- JSF component lifecycle chịu trách nhiệm conversion, validation và cập nhật model; Web Flow nhận action event để chọn transition.
-- `result-type="dataModel"` hỗ trợ `h:dataTable` và theo dõi dòng được chọn qua `selectedRow`.
-- Dùng DTO/ID serializable trong scope; không giữ FacesContext, request, connection hoặc tài nguyên runtime trong flow snapshot.
-- Spring Web Flow 3.0 yêu cầu JSF 4.0 trở lên; cấu hình Faces flow builder services, `FlowFacesContextLifecycleListener` và `JsfFlowHandlerAdapter` để tích hợp đầy đủ.
-
-### Tài liệu tham khảo
-
-- [Spring Web Flow 3.0 Reference Guide – JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#jsf-integration): tích hợp Facelets, flow variables, scoped Spring beans, DataModel và JSF events.
-- [Spring Web Flow 3.0 Reference Guide – Variable Scopes](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#variable-scopes): vòng đời flow, view, request, flash và conversation scope.
-- [Spring Web Flow 3.0 Reference Guide – Scope Searching Algorithm](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#scope-searching-algorithm): thứ tự tìm biến khi không chỉ rõ scope.
-- [FlowELResolver Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/webflow/FlowELResolver.html): EL resolver dành cho biểu thức đặc thù của Web Flow trong JSF.
-- [ImplicitFlowVariableELResolver Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/expression/el/ImplicitFlowVariableELResolver.html): các biến implicit như `flowScope`, `viewScope`, `flashScope` và `conversationScope`.
-- [Spring Web Flow 3.0.1 – FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/config/FlowBuilderServicesBuilder.html): cấu hình flow builder services dành cho JSF.
+- [Spring Web Flow 3.0 Reference Guide – JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#jsf-integration): integrating Facelets, flow variables, scoped Spring beans, `DataModel`, and JSF events.
+- [Spring Web Flow 3.0 Reference Guide – Variable Scopes](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#variable-scopes): lifecycles of flow, view, request, flash, and conversation scopes.
+- [Spring Web Flow 3.0 Reference Guide – Scope Searching Algorithm](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#scope-searching-algorithm): lookup order when scope is omitted.
+- [FlowELResolver Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/webflow/FlowELResolver.html): EL resolver for Web Flow-specific expressions in JSF.
+- [ImplicitFlowVariableELResolver Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/expression/el/ImplicitFlowVariableELResolver.html): implicit variables such as `flowScope`, `viewScope`, `flashScope`, and `conversationScope`.
+- [Spring Web Flow 3.0.1 – FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/config/FlowBuilderServicesBuilder.html): configuring flow builder services for JSF.

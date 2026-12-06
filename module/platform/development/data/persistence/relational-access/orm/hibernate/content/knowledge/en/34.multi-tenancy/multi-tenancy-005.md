@@ -1,8 +1,8 @@
-# @TenantId trong mô hình phân biệt dữ liệu theo tổ chức
+# `@TenantId` in Discriminator-Based Multi-Organization Models
 
-Một ứng dụng SaaS có thể phục vụ hàng trăm tổ chức (**tenant**) trên cùng hệ thống Java và Hibernate. Tổ chức A và tổ chức B dùng chung code, cùng màn hình “Đơn hàng”, nhưng **không được nhìn thấy, sửa hoặc liên kết dữ liệu của nhau**.
+A SaaS application may serve hundreds of organizations (**tenants**) on the same Java and Hibernate system. Organization A and Organization B share the same codebase and the same "Orders" screen, yet **must never view, modify, or link each other's data**.
 
-Ví dụ, hai tổ chức có bảng dữ liệu:
+For example, two organizations share a data table:
 
 | tenant_id | id | order_number | amount |
 | --- | ---: | --- | ---: |
@@ -10,9 +10,9 @@ Ví dụ, hai tổ chức có bảng dữ liệu:
 | `beta` | 102 | `SO-001` | 400.00 |
 | `alpha` | 103 | `SO-002` | 125.00 |
 
-Với người dùng thuộc `alpha`, API liệt kê đơn hàng chỉ được trả hàng 101 và 103. Nếu người dùng tự thay URL thành `/orders/102`, hệ thống vẫn không được trả đơn hàng của `beta`.
+For a user belonging to `alpha`, the order-listing API must return only rows 101 and 103. Even if the user manually changes the URL to `/orders/102`, the system must never return `beta`'s order.
 
-Trong mô hình nhiều tenant **chia sẻ bảng, phân biệt theo cột** (*shared schema / discriminator-based multitenancy*), Hibernate cung cấp annotation `org.hibernate.annotations.TenantId`. Annotation này xác định thuộc tính lưu tenant identifier để Hibernate xử lý việc **gán tenant ID lúc persist** và **hạn chế dữ liệu theo tenant của Session** trong các thao tác ORM được hỗ trợ.
+In a multi-tenant model with **shared tables and a discriminator column** (*shared schema / discriminator-based multitenancy*), Hibernate provides the `org.hibernate.annotations.TenantId` annotation. This annotation identifies the property storing the tenant identifier so Hibernate handles **assigning the tenant ID on persist** and **restricting data to the Session's tenant** across supported ORM operations.
 
 ```java
 @Entity
@@ -38,27 +38,27 @@ public class PurchaseOrder {
 }
 ```
 
-Với Session của `alpha`, Hibernate xử lý query theo phạm vi `alpha` và đặt tenant ID cho entity mới. Nhưng **`@TenantId` không phải là cơ chế bảo mật toàn năng**: SQL viết tay, JDBC, các job bên ngoài ORM, kiểm soát tenant identity, ràng buộc khóa ngoại và cache riêng của ứng dụng vẫn có thể làm rò rỉ dữ liệu nếu thiết kế sai.
+With an `alpha` Session, Hibernate scopes queries to `alpha` and populates the tenant ID for new entities. However, **`@TenantId` is not an all-powerful security mechanism**: hand-written SQL, JDBC, jobs outside ORM, tenant identity control, foreign key constraints, and custom application caches can still leak data if poorly designed.
 
-Bài học thuộc chương **Nhiều tổ chức**, tập trung vào ngữ nghĩa `@TenantId`, cách gắn tenant vào Session, mapping entity và database constraints, các vùng không được tự lọc, cùng chiến lược bảo mật, kiểm thử và vận hành trên hệ thống nhiều tenant.
+This lesson belongs to the **Multi-Tenancy** chapter, focusing on `@TenantId` semantics, binding tenants to Sessions, entity mapping and database constraints, paths not filtered automatically, and security, testing, and operations strategies in multi-tenant systems.
 
-> **Phạm vi phiên bản:** `@TenantId` xuất hiện từ Hibernate ORM 6.0. Các ví dụ chính dùng Hibernate 6.x, Jakarta Persistence (`jakarta.persistence`) và Java hiện đại. Hibernate 7.x bổ sung/tài liệu hóa một số trường hợp như tenant-root và composite identifier chi tiết hơn; tính năng HQL INSERT/UPDATE và cách xử lý custom SQL phải đối chiếu **User Guide của phiên bản đang chạy**. Hibernate 5.x không có `@TenantId` theo SPI hiện đại này, thường dùng filter hoặc phương án khác.
+> **Version scope:** `@TenantId` appeared in Hibernate ORM 6.0. Primary examples use Hibernate 6.x, Jakarta Persistence (`jakarta.persistence`), and modern Java. Hibernate 7.x adds/documents cases such as tenant-root and composite identifiers in greater detail; HQL `INSERT`/`UPDATE` behavior and custom SQL handling must be checked against the **User Guide for your running version**. Hibernate 5.x lacks `@TenantId` under this modern SPI and typically uses filters or other approaches.
 
 ---
 
-## 1. Tenant là đơn vị phân vùng dữ liệu, không nhất thiết là user
+## 1. A Tenant Is a Data Partitioning Unit, Not Necessarily a User
 
-**Tenant** có thể là:
+A **tenant** can be:
 
-- Một công ty đăng ký sử dụng hệ thống.
-- Một trường học/chi nhánh có vùng dữ liệu độc lập.
-- Một tổ chức khách hàng có hàng trăm nhân viên.
-- Một workspace/project nếu kiến trúc xác định project là ranh giới sở hữu dữ liệu.
-- Một đơn vị kế toán/pháp nhân có chính sách quản trị riêng.
+- A company subscribing to the system.
+- A school or branch with an independent data space.
+- A customer organization with hundreds of employees.
+- A workspace/project if the architecture defines the project as the data ownership boundary.
+- An accounting/legal entity with its own governance policies.
 
-**User** là principal được xác thực; user có thể thuộc một hoặc nhiều tenants.
+A **user** is an authenticated principal; a user can belong to one or more tenants.
 
-Ví dụ:
+Example:
 
 ```text
 User u-42
@@ -66,31 +66,31 @@ User u-42
     - alpha / role=ADMIN
     - beta  / role=VIEWER
 
-Request hiện tại:
+Current request:
   activeTenant=beta
   action=GET /orders
 ```
 
-Tenant của Session phải là **tenant đã được chọn và kiểm tra quyền** của request hiện tại, không mặc nhiên là user ID. Ngay cả admin của tenant `alpha` cũng không tự có quyền truy cập tenant `beta`.
+The Session's tenant must be the **selected and authorized tenant** of the current request, never implicitly the user ID. Even an admin of tenant `alpha` has no automatic permission to access tenant `beta`.
 
-### Tenant isolation và authorization là hai lớp khác nhau
+### Tenant Isolation and Authorization Are Two Separate Layers
 
-- **Isolation:** chỉ xem dữ liệu thuộc tenant đang hoạt động.
-- **Authorization:** trong tenant ấy, user có quyền xem/sửa đối tượng cụ thể hay không.
+- **Isolation:** view only data belonging to the active tenant.
+- **Authorization:** within that tenant, whether the user has permission to view/edit a specific object.
 
-`@TenantId` hỗ trợ lớp **isolation** tại những thao tác ORM được hỗ trợ. Nó không thay role-based permissions, ownership checks, approval workflow hoặc quy tắc “chỉ người tạo mới được sửa”.
+`@TenantId` supports the **isolation** layer across supported ORM operations. It does not replace role-based permissions, ownership checks, approval workflows, or rules like "only the creator may edit."
 
-## 2. Ba mô hình multi-tenancy chính
+## 2. Three Main Multi-Tenancy Models
 
-Hibernate mô tả ba cách phân tách dữ liệu thông dụng.
+Hibernate describes three common data separation approaches.
 
-| Mô hình | Dữ liệu của mỗi tenant | Cách ORM chọn tenant | `@TenantId` |
+| Model | Data per tenant | How ORM selects tenant | `@TenantId` |
 | --- | --- | --- | --- |
-| **Database per tenant** | Mỗi tenant một database | Connection/DataSource theo tenant | Không phải cơ chế cốt lõi |
-| **Schema per tenant** | Mỗi tenant một schema riêng | Connection/schema mapping | Không phải cơ chế cốt lõi |
-| **Shared schema / discriminator** | Cùng bảng; mỗi row có `tenant_id` | Session tenant + mapping `@TenantId` | **Mục tiêu trực tiếp** |
+| **Database per tenant** | One database per tenant | Connection/`DataSource` per tenant | Not the core mechanism |
+| **Schema per tenant** | Separate schema per tenant | Connection/schema mapping | Not the core mechanism |
+| **Shared schema / discriminator** | Shared tables; each row has `tenant_id` | Session tenant + `@TenantId` mapping | **Direct target** |
 
-### 2.1. Database riêng
+### 2.1. Separate Database
 
 ```text
 Database alpha                 Database beta
@@ -99,11 +99,11 @@ Database alpha                 Database beta
   invoices                      invoices
 ```
 
-Ứng dụng cần chọn đúng connection cho tenant; `MultiTenantConnectionProvider` và những công cụ mapping DataSource theo phiên bản Hibernate có thể tham gia.
+The application must choose the right connection for the tenant; `MultiTenantConnectionProvider` and `DataSource` mapping tools depending on Hibernate version may participate.
 
-Ưu điểm: ranh giới dữ liệu ở database vật lý rõ. Đánh đổi: provisioning, migrations, backup và pool management theo tenant phức tạp hơn.
+Advantage: clear physical database boundary. Trade-off: provisioning, migrations, backups, and per-tenant pool management are more complex.
 
-### 2.2. Schema riêng
+### 2.2. Separate Schema
 
 ```text
 One database
@@ -111,9 +111,9 @@ One database
   schema beta.purchase_orders
 ```
 
-ORM cần chọn schema hoặc connection phù hợp. Tùy Hibernate version có `MultiTenantConnectionProvider` và các schema mapping APIs. Cần reset connection state đúng khi trả về pool.
+ORM must pick the right schema or connection. Depending on Hibernate version, `MultiTenantConnectionProvider` and schema mapping APIs are available. Connection state must be properly reset when returned to the pool.
 
-### 2.3. Bảng dùng chung
+### 2.3. Shared Tables
 
 ```text
 One database / one schema
@@ -125,19 +125,19 @@ purchase_orders
  103 | alpha     | SO-002       | 125
 ```
 
-Hibernate có thể gắn predicate tenant vào các thao tác ORM trên entity có `@TenantId`. Ứng dụng thường dùng chung DataSource; không cần `MultiTenantConnectionProvider` chỉ để lọc theo cột.
+Hibernate can attach tenant predicates to ORM operations on entities carrying `@TenantId`. Applications typically share one `DataSource`; `MultiTenantConnectionProvider` is not needed solely for column-based filtering.
 
-**Sai lầm phổ biến:** thêm `@TenantId` vào entity rồi tưởng Hibernate tự tạo database hoặc schema khác cho từng tenant. Annotation này nhắm tới **phân vùng dữ liệu trong bảng**.
+**Common mistake:** adding `@TenantId` to an entity and assuming Hibernate automatically creates separate databases or schemas per tenant. This annotation targets **in-table data partitioning**.
 
-## 3. `@TenantId` là annotation Hibernate-specific
+## 3. `@TenantId` Is a Hibernate-Specific Annotation
 
 ```java
 import org.hibernate.annotations.TenantId;
 ```
 
-Nó không thuộc Jakarta Persistence chuẩn. Một persistence provider khác không có nghĩa bắt buộc hiểu annotation này.
+It is not part of standard Jakarta Persistence. Another persistence provider is not obligated to understand this annotation.
 
-Trong Hibernate ORM 6+, cách sử dụng cơ bản:
+In Hibernate ORM 6+, basic usage:
 
 ```java
 @Entity
@@ -155,23 +155,23 @@ public class TenantDocument {
 }
 ```
 
-Hibernate xác định `tenantId` là discriminator thuộc sở hữu của tenant context của Session.
+Hibernate treats `tenantId` as a discriminator owned by the Session's tenant context.
 
-Những cam kết quan trọng:
+Key guarantees:
 
-1. Khi entity được persist qua ORM, Hibernate gán tenant ID theo Session.
-2. Khi truy vấn/load entity thuộc tenant-partitioned mapping, Hibernate dùng tenant của Session để hạn chế dữ liệu theo cơ chế ORM hỗ trợ.
-3. Tenant gắn với **Session** chứ không phải tham số tùy ý của một query.
-4. `@TenantId` không tự kiểm soát mọi SQL có thể được chạy qua cùng JDBC connection.
-5. Một field tenant được generate/điều khiển bởi Hibernate; business code không nên tự dùng setter để chuyển quyền sở hữu row sang tenant khác.
+1. When an entity is persisted through ORM, Hibernate assigns the tenant ID from the Session.
+2. When querying/loading an entity belonging to a tenant-partitioned mapping, Hibernate uses the Session's tenant to restrict data via supported ORM mechanisms.
+3. The tenant is bound to the **Session**, not an arbitrary per-query parameter.
+4. `@TenantId` does not automatically govern every SQL statement executed over the same JDBC connection.
+5. A tenant field is generated/controlled by Hibernate; business code should not use setters to transfer row ownership to another tenant.
 
-Javadocs của Hibernate 7.x còn ghi rõ một số semantics khác nhau cho tenant field không phải ID và tenant field thuộc composite identifier. Khi dùng các trường hợp ấy cần kiểm tra đúng phiên bản ORM.
+Hibernate 7.x Javadocs also document differing semantics for non-ID tenant fields versus tenant fields inside composite identifiers. Check your exact ORM version when using those cases.
 
-## 4. Mô hình entity mẫu: khách hàng và đơn hàng
+## 4. Sample Entity Model: Customer and Purchase Order
 
-Ta dùng hai entity đơn giản.
+Let us use two simple entities.
 
-### 4.1. Customer
+### 4.1. `Customer`
 
 ```java
 package com.example.saas.domain;
@@ -211,7 +211,7 @@ public class Customer {
 }
 ```
 
-### 4.2. PurchaseOrder
+### 4.2. `PurchaseOrder`
 
 ```java
 package com.example.saas.domain;
@@ -262,11 +262,11 @@ public class PurchaseOrder {
 }
 ```
 
-**Chú ý:** mapping `@ManyToOne` ở trên chỉ cho thấy cách ORM biểu diễn association. Để ngăn một đơn hàng của `alpha` trỏ đến Customer của `beta` ngay cả khi dữ liệu bị ghi bởi native SQL/ETL, ta sẽ cần **khóa ngoại ghép theo tenant ở database**, trình bày ở phần sau.
+**Note:** the `@ManyToOne` mapping above only shows how ORM expresses the association. To prevent an `alpha` order from pointing to a `beta` Customer even when data is written via native SQL/ETL, we will need **tenant-scoped composite foreign keys in the database**, covered later.
 
-## 5. Tenant ID được gán lúc persist
+## 5. Tenant ID Is Assigned on Persist
 
-Một Session được tạo với tenant `alpha`:
+A Session created for tenant `alpha`:
 
 ```java
 try (Session session = sessionFactory
@@ -277,7 +277,7 @@ try (Session session = sessionFactory
     Transaction tx = session.beginTransaction();
 
     Customer customer = new Customer(
-        "Công ty Alpha",
+        "Alpha Company",
         "info@alpha.example"
     );
 
@@ -290,9 +290,9 @@ try (Session session = sessionFactory
 }
 ```
 
-Hibernate lấy tenant identifier của Session rồi gán vào mapped `@TenantId` property khi entity được làm persistent.
+Hibernate reads the Session's tenant identifier and assigns it to the mapped `@TenantId` property when the entity becomes persistent.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 INSERT INTO customers (
@@ -305,33 +305,33 @@ INSERT INTO customers (
 );
 ```
 
-SQL thực tế có thể dùng bind parameter, sinh ID bằng sequence/identity và đặt thứ tự cột khác; không dùng output minh họa như một SQL contract cố định.
+Actual SQL may use bind parameters, generate IDs via sequence/identity, and order columns differently; do not treat the illustrative output as a fixed SQL contract.
 
-### Không truyền tenantId từ request vào entity
+### Do Not Copy `tenantId` from Request DTOs into Entities
 
-Không nên:
+Avoid:
 
 ```java
 @PostMapping("/customers")
 public void create(@RequestBody CreateCustomerRequest req) {
     Customer customer = new Customer();
-    customer.setTenantId(req.tenantId()); // Không nên.
+    customer.setTenantId(req.tenantId()); // Bad practice.
     repository.save(customer);
 }
 ```
 
-Lý do:
+Reasons:
 
-- Client có thể giả mạo `tenantId="beta"`.
-- Hibernate đã có nguồn tenant ở Session.
-- Có thể tạo mismatch hoặc exception tùy mapping/ORM version.
-- API không nên cấp quyền chọn chủ sở hữu row chỉ bằng một field trong body.
+- Clients can spoof `tenantId="beta"`.
+- Hibernate already gets the tenant from the Session.
+- May cause mismatches or exceptions depending on mapping/ORM version.
+- APIs should never grant row ownership selection via a body field.
 
-Chỉ dùng tenant từ **security-validated application context**. Với nonidentifier `@TenantId`, tài liệu Hibernate mới mô tả giá trị tự gán không khớp tenant Session bị từ chối cho tenant thường; không dùng điều này thay server-side authorization.
+Use only a tenant from a **security-validated application context**. For non-identifier `@TenantId`, newer Hibernate docs state that manually assigned values mismatching the Session tenant are rejected for regular tenants; never rely on this instead of server-side authorization.
 
-## 6. Query HQL/JPQL được giới hạn theo tenant
+## 6. HQL/JPQL Queries Are Scoped by Tenant
 
-Ứng dụng viết:
+The application writes:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -347,7 +347,7 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-Trong Session tenant `alpha`, Hibernate xử lý tenant discrimination đối với mapped query. Có thể hình dung SQL:
+In an `alpha` tenant Session, Hibernate applies tenant discrimination to the mapped query. Conceptually the SQL looks like:
 
 ```sql
 SELECT o.*
@@ -357,36 +357,36 @@ WHERE o.tenant_id = ?
 ORDER BY o.id;
 ```
 
-Khi parameter tenant = `alpha`, hai dòng của `beta` không hiện trong result set của entity đã mapped.
+With the tenant parameter = `alpha`, `beta`'s two rows do not appear in the mapped entity result set.
 
-### Không cần truyền tenant vào từng query repository
+### No Need to Pass Tenant into Every Repository Query
 
-Nếu dùng ORM multi-tenancy đúng:
+When using ORM multi-tenancy properly:
 
 ```java
 List<PurchaseOrder> findByOrderNumber(String orderNumber);
 ```
 
-vẫn được xử lý trong phạm vi Session tenant. Đó là lợi ích chính so với việc quên thêm `tenantId` trong mỗi phương thức repository.
+still runs within the Session's tenant scope. That is a major advantage over risking forgetting `tenantId` in every repository method.
 
-Tuy vậy, **không phải mọi câu SQL ứng dụng có thể gửi đều qua mapped query path**. Native queries, stored procedures và JDBC là các ngoại lệ cực kỳ quan trọng.
+However, **not all SQL the application sends passes through mapped query paths**. Native queries, stored procedures, and JDBC are critical exceptions.
 
-## 7. `EntityManager.find` cũng phải được kiểm thử theo tenant
+## 7. `EntityManager.find` Must Also Be Tested per Tenant
 
-Với tenant `alpha`:
+With tenant `alpha`:
 
 ```java
 PurchaseOrder order =
     entityManager.find(PurchaseOrder.class, orderId);
 ```
 
-Đối với entity có `@TenantId`, Hibernate hỗ trợ tenant-aware identifier loading. Nếu `orderId` thuộc tenant khác, caller không được đọc entity ấy qua Session của `alpha` theo contract multi-tenancy.
+For an entity with `@TenantId`, Hibernate supports tenant-aware identifier loading. If `orderId` belongs to another tenant, the caller must not read that entity via `alpha`'s Session under the multi-tenancy contract.
 
-Về API, thường nên trả 404 hoặc một lỗi có chính sách anti-enumeration phù hợp, thay vì tiết lộ “ID này tồn tại nhưng thuộc tenant beta”.
+At the API level, returning 404 or an error with an anti-enumeration policy is usually better than disclosing "this ID exists but belongs to tenant `beta`."
 
-### Tenant predicate không tự chứng minh user có quyền
+### A Tenant Predicate Alone Does Not Prove User Permission
 
-Nếu Order thuộc `alpha` nhưng chỉ chủ dự án được xem, `@TenantId` chưa đủ. Service vẫn phải áp authorization:
+If an Order belongs to `alpha` yet only the project owner may view it, `@TenantId` is not enough. The service must still enforce authorization:
 
 ```java
 @Transactional(readOnly = true)
@@ -400,24 +400,24 @@ public OrderDto getOrder(Long id, Principal actor) {
 }
 ```
 
-`orderPolicy` là domain/application authorization component minh họa; không phải API Hibernate.
+`orderPolicy` is an illustrative domain/application authorization component, not a Hibernate API.
 
-## 8. Tenant gắn với Session, không đổi giữa hai truy vấn
+## 8. Tenant Binds to the Session, Not Switching Between Two Queries
 
-Có thể biểu diễn:
+This can be illustrated as:
 
 ```text
 Session S1:
   tenant = alpha
-  query A -> rows của alpha
-  query B -> rows của alpha
+  query A -> alpha's rows
+  query B -> alpha's rows
 
 Session S2:
   tenant = beta
-  query A -> rows của beta
+  query A -> beta's rows
 ```
 
-**Không dùng một Session có tenant alpha rồi đổi thread-local thành beta để query beta.**
+**Never open a Session for tenant `alpha` and then change a thread-local to `beta` to query `beta`.**
 
 ```java
 TenantContext.set("alpha");
@@ -426,26 +426,26 @@ EntityManager em = createEntityManagerSomehow();
 
 TenantContext.set("beta");
 
-// Không có nghĩa em giờ phục vụ beta.
+// Does not mean em now serves beta.
 ```
 
-Hibernate chọn tenant khi Session/EntityManager được mở. Đổi application context hoặc gọi `entityManager.clear()` chỉ thay persistence-context managed state, **không retarget Session sang tenant mới**.
+Hibernate selects the tenant when the `Session`/`EntityManager` opens. Changing an application context or calling `entityManager.clear()` only clears persistence-context managed state—it **does not retarget the Session to a new tenant**.
 
-### Luôn mở persistence context mới khi chuyển tenant
+### Always Open a Fresh Persistence Context When Switching Tenants
 
-Trong một workflow được phép đọc hai tenants, hãy:
+In a workflow authorized to read two tenants:
 
-1. Authorize rõ từng tenant.
-2. Kết thúc transaction/Session hiện tại.
-3. Tạo transaction/Session mới cho tenant thứ hai.
-4. Không reuse managed entities giữa hai vùng.
-5. Không giữ lazy proxies/collections từ Session cũ.
+1. Explicitly authorize each tenant.
+2. End the current transaction/Session.
+3. Create a new transaction/Session for the second tenant.
+4. Never reuse managed entities across the two scopes.
+5. Never retain lazy proxies/collections from the old Session.
 
-Không tạo “admin cross-tenant transaction” mặc định bằng cách đổi biến toàn cục giữa các repository calls.
+Never build a default "admin cross-tenant transaction" by flipping a global variable between repository calls.
 
-## 9. Cung cấp tenant trực tiếp khi mở Hibernate Session
+## 9. Supplying the Tenant Directly When Opening a Hibernate Session
 
-Đây là cách dễ hiểu nhất trong ví dụ standalone:
+This is the clearest approach in standalone examples:
 
 ```java
 import org.hibernate.Session;
@@ -464,7 +464,7 @@ public void createFor(
 
         try {
             session.persist(new Customer(
-                "Khách hàng mới",
+                "New Customer",
                 "demo@example.test"
             ));
 
@@ -479,21 +479,21 @@ public void createFor(
 }
 ```
 
-Giả định method `createFor` chỉ được gọi sau khi tenant string đã được kiểm tra/ủy quyền. Không đưa trực tiếp HTTP query parameter vào `tenantIdentifier(...)`.
+Assumes `createFor` is called only after the tenant string has been validated/authorized. Never pass an HTTP query parameter straight into `tenantIdentifier(...)`.
 
-### Lấy tenant hiện tại từ Session
+### Getting the Current Tenant from a Session
 
-Tùy Hibernate version, Session có API như:
+Depending on Hibernate version, `Session` offers an API such as:
 
 ```java
 String tenant = session.getTenantIdentifier();
 ```
 
-Các dòng Hibernate hiện đại còn cung cấp accessor typed tenant identifier value. Không dùng `tenantId` trích từ request để thay thế việc kiểm tra tenant đang thật sự gắn vào Session.
+Modern Hibernate releases also offer typed tenant identifier accessors. Do not use a `tenantId` extracted from the request as a substitute for checking which tenant is actually bound to the Session.
 
-## 10. Dùng Jakarta EntityManager cùng Hibernate tenant hint
+## 10. Using Jakarta `EntityManager` with the Hibernate Tenant Hint
 
-Hibernate giới thiệu hint để chọn tenant khi tạo EntityManager:
+Hibernate introduces a hint to select the tenant when creating an `EntityManager`:
 
 ```java
 import org.hibernate.jpa.HibernateHints;
@@ -509,7 +509,7 @@ EntityManager em =
 try {
     em.getTransaction().begin();
 
-    // Entity operations trên tenant alpha.
+    // Entity operations on tenant alpha.
     List<Customer> customers =
         em.createQuery(
             "from Customer c order by c.id",
@@ -522,19 +522,19 @@ try {
 }
 ```
 
-Ví dụ dùng transaction resource-local. Với Spring/JTA, container/transaction manager thường quản lý EntityManager và transaction; không tự gọi `getTransaction().begin()` trên container-managed EntityManager.
+This example uses resource-local transactions. With Spring/JTA, the container/transaction manager typically manages the `EntityManager` and transactions; do not call `getTransaction().begin()` manually on a container-managed `EntityManager`.
 
-`HibernateHints.HINT_TENANT_ID` là **Hibernate-specific**: đây không phải chuẩn portable mà mọi JPA provider buộc hỗ trợ.
+`HibernateHints.HINT_TENANT_ID` is **Hibernate-specific**: it is not a portable standard that all JPA providers must support.
 
 ## 11. `CurrentTenantIdentifierResolver`
 
-Trong ứng dụng Spring/SaaS, service không thường xuyên tự mở Session. Hibernate có interface:
+In Spring/SaaS applications, services rarely open Sessions manually. Hibernate provides:
 
 ```java
 org.hibernate.context.spi.CurrentTenantIdentifierResolver<T>
 ```
 
-Implement để trả tenant của application context:
+Implement it to return the application context's tenant:
 
 ```java
 import org.hibernate.context.spi
@@ -562,23 +562,23 @@ public final class SecurityTenantResolver
 }
 ```
 
-`TenantContextProvider` là abstraction do ứng dụng triển khai để lấy tenant **đã kiểm tra từ authentication/membership**, không phải class Hibernate.
+`TenantContextProvider` is an application-implemented abstraction that retrieves a tenant **already verified via authentication/membership**, not a Hibernate class.
 
 ### `validateExistingCurrentSessions()`
 
-Khi trả `true`, Hibernate có thể kiểm tra tenant identifier của **current Session** tồn tại có khớp resolver hay không trong những cơ chế current-session được hỗ trợ. Tài liệu Hibernate lưu ý kiểm tra này gắn với current-session context, không phải một quy tắc sẽ tự chặn mọi ThreadLocal change trong mọi integration.
+When returning `true`, Hibernate can verify whether an existing **current Session**'s tenant identifier matches the resolver in supported current-session mechanisms. Hibernate docs note this check ties into current-session context rather than acting as a rule that blocks every `ThreadLocal` mutation in every integration.
 
-Không dùng flag này làm thay thế cho lifecycle context đúng.
+Do not use this flag as a substitute for proper context lifecycles.
 
-### Không trả tenant mặc định cho request chưa xác thực
+### Never Return a Default Tenant for Unauthenticated Requests
 
-Ví dụ rủi ro:
+Risky example:
 
 ```java
 return tenant == null ? "alpha" : tenant;
 ```
 
-Nếu thiếu tenant vì lỗi security filter, request có thể rơi vào tenant `alpha` một cách âm thầm. Policy an toàn hơn là **fail closed** khi request bắt buộc có tenant mà context bị thiếu:
+If a tenant is missing due to a security filter bug, requests could silently land in tenant `alpha`. A safer policy is to **fail closed** when a request requires a tenant but context is missing:
 
 ```java
 String tenant = context.requireValidatedTenant();
@@ -588,19 +588,19 @@ if (tenant == null || tenant.isBlank()) {
 return tenant;
 ```
 
-Các thao tác public không có tenant hoặc migration/background jobs phải dùng đường chạy được thiết kế riêng, không “đi nhờ” tenant production ngẫu nhiên.
+Public tenantless operations or migrations/background jobs must use dedicated, explicitly designed execution paths rather than hitchhiking on an arbitrary production tenant.
 
-## 12. Cấu hình resolver cho Hibernate
+## 12. Configuring the Resolver in Hibernate
 
-Tên property thường dùng:
+Common property name:
 
 ```properties
 hibernate.tenant_identifier_resolver
 ```
 
-Có thể đăng ký instance qua bootstrap API hoặc integration framework.
+An instance can be registered via bootstrap APIs or framework integration.
 
-Với Spring Boot và Spring Data JPA, một cách phổ biến là:
+With Spring Boot and Spring Data JPA, a common approach is:
 
 ```java
 import org.springframework.boot.autoconfigure.orm.jpa
@@ -617,24 +617,24 @@ HibernatePropertiesCustomizer tenantResolverCustomizer(
 }
 ```
 
-Để mẫu chạy, resolver phải được tạo dưới dạng Spring bean cùng `TenantContextProvider` và môi trường Spring Boot phải quản lý Hibernate bootstrap. Tránh ép dùng đúng snippet này trên phiên bản Spring Boot mới/cũ không có cùng integration contract.
+For this pattern to run, the resolver must be created as a Spring bean alongside `TenantContextProvider` and Spring Boot must manage Hibernate bootstrapping. Avoid forcing this exact snippet onto newer/older Spring Boot versions that have different integration contracts.
 
-Có thể dùng constant:
+You can use the constant:
 
 ```java
 org.hibernate.cfg.MultiTenancySettings
     .MULTI_TENANT_IDENTIFIER_RESOLVER
 ```
 
-trong các Hibernate versions có constant ấy, thay vì tự nhớ chuỗi.
+in Hibernate versions that define it, instead of memorizing the string key.
 
-### Cấu hình resolver không bằng cấp cho user quyền chọn bất kỳ tenant
+### Configuring a Resolver Does Not Grant Users Permission to Pick Any Tenant
 
-Resolver nhận diện active tenant cho Session. Nó không phải access-control service. Request được xác thực phải đi qua membership/authorization trước khi resolver được gọi.
+The resolver identifies the active tenant for the Session. It is not an access-control service. Authenticated requests must pass membership/authorization checks before the resolver is called.
 
-## 13. Xác lập tenant ở HTTP security boundary
+## 13. Establishing Tenant at the HTTP Security Boundary
 
-Một flow hợp lý:
+A sound flow:
 
 ```mermaid
 sequenceDiagram
@@ -644,20 +644,20 @@ sequenceDiagram
     participant H as Hibernate
     participant DB as Database
     U->>G: GET /orders (tenant=alpha)
-    G->>G: Xác thực user và kiểm tra membership alpha
-    G->>S: Gọi service với validated tenant context
-    S->>H: Mở Session/transaction tenant alpha
+    G->>G: Authenticate user and verify alpha membership
+    G->>S: Call service with validated tenant context
+    S->>H: Open Session/transaction for tenant alpha
     H->>DB: SELECT ... WHERE tenant_id=alpha
-    DB-->>H: Chỉ rows alpha
+    DB-->>H: Alpha rows only
     H-->>S: Entities / DTO
-    S-->>U: Data đã authorization
+    S-->>U: Authorized data
 ```
 
-**Tenant filter phải thiết lập context trước khi transaction/EntityManager được mở.**
+**The tenant filter must establish context before the transaction/`EntityManager` opens.**
 
-Trong Spring, một `@Transactional` method có thể kích hoạt Session creation trước khi business code chạy. Nếu active tenant chỉ được set **bên trong** method ấy thì thường đã quá muộn.
+In Spring, a `@Transactional` method can trigger Session creation before business code runs. Setting the active tenant **inside** that method is usually already too late.
 
-### Tenant header là gợi ý chọn, không phải bằng chứng quyền
+### Tenant Header Is a Selection Hint, Not Proof of Permission
 
 Request:
 
@@ -667,13 +667,13 @@ X-Tenant-Id: beta
 Authorization: Bearer ...
 ```
 
-Server phải xác thực principal và kiểm tra quyền trên `beta`. Không tin rằng client gửi header hợp lệ thì được truy cập.
+The server must authenticate the principal and check permissions on `beta`. Never trust that sending a valid-looking header grants access.
 
-Với web có host/subdomain theo tenant, cũng phải validate tenant-domain mapping, không tin bất kỳ Host header hoặc forwarded header chưa được proxy xác thực.
+For apps using per-tenant hosts/subdomains, also validate the tenant-domain mapping; never trust an unverified `Host` or forwarded header from an untrusted proxy.
 
-## 14. Context propagation và ThreadLocal
+## 14. Context Propagation and `ThreadLocal`
 
-Một thiết kế dùng ThreadLocal:
+A `ThreadLocal`-based design:
 
 ```java
 public final class TenantContext {
@@ -705,7 +705,7 @@ public final class TenantContext {
 }
 ```
 
-Nếu dùng trong servlet filter, phải bảo đảm context được đặt **sau auth** và xóa bằng `finally`:
+When used in a servlet filter, ensure the context is set **after auth** and cleared with `finally`:
 
 ```java
 try {
@@ -716,27 +716,27 @@ try {
 }
 ```
 
-**Đây chỉ là mô hình kỹ thuật**, chưa phải filter bảo mật hoàn chỉnh. Trong ứng dụng thật có Spring Security hoặc framework khác, ưu tiên context abstraction đã được kiểm soát và phù hợp với request lifecycle.
+**This is only a technical skeleton**, not a complete security filter. In real applications using Spring Security or another framework, prefer controlled context abstractions aligned with the request lifecycle.
 
-### Vì sao phải `remove()`?
+### Why Must `remove()` Be Called?
 
-Thread pool tái sử dụng threads. Nếu tenant `alpha` còn trong ThreadLocal khi request `beta` chạy trên cùng thread, request sau có thể lấy tenant sai.
+Thread pools reuse threads. If `alpha` remains in `ThreadLocal` when a `beta` request runs on the same thread, the subsequent request can pick up the wrong tenant.
 
-### Async/reactive
+### Async/Reactive
 
-ThreadLocal không tự truyền qua:
+`ThreadLocal` does not automatically propagate across:
 
 - `CompletableFuture`.
 - `@Async`.
-- Scheduler/background worker.
+- Schedulers/background workers.
 - Kafka/message consumers.
-- Reactive pipelines đổi thread.
+- Reactive pipelines switching threads.
 
-Với async, mỗi task cần tenant context **được truyền qua dữ liệu công việc có xác thực**, sau đó thiết lập trước khi mở Session và dọn sạch cuối task. Với reactive stack, dùng context propagation thích hợp thay vì trông chờ plain ThreadLocal.
+For async work, each task needs its tenant context **passed via authenticated work metadata**, established before opening a Session, and cleaned up at the end of the task. For reactive stacks, use appropriate context propagation instead of relying on plain `ThreadLocal`.
 
-## 15. Transaction boundary và tenant context
+## 15. Transaction Boundaries and Tenant Context
 
-Một service:
+A service:
 
 ```java
 @Service
@@ -756,23 +756,23 @@ public class OrderService {
             .toList();
     }
 
-    // toDto minh họa mapping dữ liệu đã tải.
+    // toDto illustrates mapping loaded data.
 }
 ```
 
-Khi resolver đã được cấu hình và context có tenant hợp lệ trước method call, Session phục vụ transaction theo tenant đó.
+Once the resolver is configured and context holds a valid tenant before the method call, the Session serves the transaction for that tenant.
 
-Những điểm cần hiểu:
+Points to understand:
 
-- `@Transactional` không tự chọn tenant từ HTTP header.
-- Transaction service không tự thay thế membership authorization.
-- Nested service calls thường dùng chung persistence context/transaction; không được tự đổi tenant ở giữa.
-- `REQUIRES_NEW` tạo transaction mới nhưng không tự cho phép tenant switch nếu context/Session lifecycle chưa được xử lý đúng.
-- Không mở nhiều Session khác tenant trong cùng flow nếu không có policy transaction/reconciliation rõ.
+- `@Transactional` does not pick a tenant from HTTP headers.
+- A transactional service does not replace membership authorization.
+- Nested service calls normally share the persistence context/transaction; never switch tenants mid-way.
+- `REQUIRES_NEW` starts a new transaction, yet does not automatically enable safe tenant switching if context/Session lifecycle is mishandled.
+- Do not open multiple Sessions for different tenants in the same flow without a clear transaction/reconciliation policy.
 
-### Nếu cần xử lý nhiều tenants trong batch job
+### When a Batch Job Needs to Process Multiple Tenants
 
-Tổ chức vòng lặp ở **boundary bên ngoài** các transactions:
+Place the loop at the **boundary outside** transactions:
 
 ```java
 for (String authorizedTenant : tenantCatalog.activeTenants()) {
@@ -780,11 +780,11 @@ for (String authorizedTenant : tenantCatalog.activeTenants()) {
 }
 ```
 
-Trong `runForTenant`, thiết lập tenant trước khi gọi bean `@Transactional`, rồi dọn context sau khi transaction kết thúc. Không tạo một transaction chung rồi vòng qua 100 tenants và thay biến resolver.
+Inside `runForTenant`, set the tenant before calling the `@Transactional` bean, then clear the context after the transaction ends. Never wrap 100 tenants in one big transaction while changing the resolver variable.
 
-## 16. Query repository không cần nhận tenant như parameter hiển thị
+## 16. Repository Queries Need Not Accept Tenant as an Explicit Parameter
 
-Với Spring Data JPA:
+With Spring Data JPA:
 
 ```java
 public interface PurchaseOrderRepository
@@ -794,15 +794,15 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Khi Hibernate Session được thiết lập đúng với tenant `alpha`, các mapped ORM queries áp dụng tenant discrimination theo configuration.
+When the Hibernate Session is properly configured for tenant `alpha`, mapped ORM queries apply tenant discrimination per configuration.
 
-Một lợi ích thiết kế:
+A design benefit:
 
 ```java
 repository.findByOrderNumber("SO-001");
 ```
 
-không cần:
+does not require:
 
 ```java
 repository.findByOrderNumberAndTenantId(
@@ -811,11 +811,11 @@ repository.findByOrderNumberAndTenantId(
 );
 ```
 
-Tuy nhiên, để dễ review trong hệ thống rủi ro cao, có thể giữ tenant id trong query/service signature như một business constraint hoặc audit context **nhưng tuyệt đối không tin tenant user-supplied**. Nguồn tenant ở Session vẫn phải hợp lệ.
+However, for auditability in high-risk systems, keeping `tenantId` in query/service signatures as a business constraint or audit context is acceptable—**provided user-supplied tenants are never trusted**. The Session's tenant source must still remain valid.
 
-## 17. DTO projection và pagination
+## 17. DTO Projection and Pagination
 
-Một API liệt kê đơn hàng nên trả DTO, không xuất nguyên managed entity.
+An order-listing API should return DTOs rather than exposing raw managed entities.
 
 ```java
 public record OrderListDto(
@@ -844,31 +844,31 @@ Page<OrderListDto> listForCurrentTenant(
 );
 ```
 
-Trong tenant-aware Session, các mapped entities `PurchaseOrder` và `Customer` phải được xử lý theo tenant đúng theo semantics Hibernate version.
+Inside a tenant-aware Session, mapped entities `PurchaseOrder` and `Customer` must be filtered per tenant according to your Hibernate version's semantics.
 
-Cần đảm bảo:
+Ensure:
 
-- Tenant context được tạo trước repository call.
-- Count query của `Page` cũng bị giới hạn theo tenant.
-- Sort fields được whitelist; page size được giới hạn.
-- DTO không mang entity/proxy của tenant khác.
-- Không nhầm query projection ORM với native SQL projection.
+- Tenant context is established before the repository call.
+- `Page`'s count query is also scoped by tenant.
+- Sort fields are allowlisted and page size is bounded.
+- DTOs never carry entities/proxies from another tenant.
+- ORM query projections are not confused with native SQL projections.
 
-### Vì sao DTO vẫn hữu ích?
+### Why Are DTOs Still Valuable?
 
-`@TenantId` giúp phân vùng dữ liệu ORM, còn DTO giúp:
+`@TenantId` handles ORM data partitioning, while DTOs help:
 
-- Không lộ trường nội bộ như `tenantId` nếu không cần.
-- Không lazy-load associations ngoài transaction.
-- Tránh N+1 bằng projection phù hợp.
-- Kiểm soát trường nào user/role được xem.
-- Có contract API ổn định khi mapping DB thay đổi.
+- Avoid exposing internal fields like `tenantId` unnecessarily.
+- Avoid lazy-loading associations outside transactions.
+- Prevent N+1 issues via targeted projections.
+- Control which fields a user/role may see.
+- Maintain stable API contracts when DB mappings evolve.
 
-`@TenantId` và DTO giải quyết những vấn đề khác nhau; nên kết hợp.
+`@TenantId` and DTOs solve different problems and should be combined.
 
-## 18. Khóa chính toàn cục: `id` không nhất thiết trùng trong tenant khác
+## 18. Global Primary Keys: `id` Need Not Collide Across Tenants
 
-Với mapping:
+With the mapping:
 
 ```java
 @Id
@@ -879,9 +879,9 @@ private Long id;
 private String tenantId;
 ```
 
-`tenantId` **không tự trở thành một phần PRIMARY KEY**. Database PK thường là `id`, nên ID phải duy nhất **trên toàn bộ bảng**.
+`tenantId` **does not automatically become part of the `PRIMARY KEY`**. The database PK is usually `id`, so IDs must be unique **across the entire table**.
 
-Ví dụ DDL:
+DDL example:
 
 ```sql
 CREATE TABLE customers (
@@ -891,57 +891,57 @@ CREATE TABLE customers (
 );
 ```
 
-Hai rows:
+Two rows:
 
 ```text
 alpha, id=1
 beta,  id=1
 ```
 
-**không thể** cùng tồn tại nếu `PRIMARY KEY(id)`. Việc ORM lọc theo `tenant_id` không thay quy tắc uniqueness vật lý của database.
+**cannot** coexist under `PRIMARY KEY(id)`. ORM filtering on `tenant_id` does not alter physical database uniqueness rules.
 
-### Vì sao global ID thường đơn giản?
+### Why Are Global IDs Often Simpler?
 
-- Repository `findById(Long)` phù hợp.
-- Foreign keys dùng một cột `id` ở dạng đơn giản.
-- Entity equality/identity dễ hơn composite identifiers.
-- Sequence/identity generator chung có thể cấp IDs duy nhất.
+- Standard repository `findById(Long)` fits naturally.
+- Foreign keys use a single `id` column simply.
+- Entity equality/identity is simpler than composite identifiers.
+- Shared sequence/identity generators can issue unique IDs.
 
-Nhưng vẫn cần bảo vệ **tenant-scoped relationships và business uniqueness** bằng constraints thích hợp.
+Still, **tenant-scoped relationships and business uniqueness** must be protected with proper constraints.
 
-## 19. Business key thường chỉ cần unique trong mỗi tenant
+## 19. Business Keys Usually Need Uniqueness Only Within Each Tenant
 
-Cùng số đơn `SO-001` có thể xuất hiện ở hai tenants.
+The same order number `SO-001` can appear in two tenants.
 
-Sai:
+Wrong:
 
 ```sql
 UNIQUE (order_number)
 ```
 
-trên bảng shared schema, vì tenant beta không thể dùng mã đã có của tenant alpha.
+on a shared-schema table, because tenant `beta` would be blocked from using a number already taken by `alpha`.
 
-Đúng hơn nếu business contract là “mã đơn duy nhất trong tenant”:
+Better when the business contract is "order number unique per tenant":
 
 ```sql
 CONSTRAINT uk_order_number_per_tenant
     UNIQUE (tenant_id, order_number)
 ```
 
-Tương tự:
+Similarly:
 
-- `UNIQUE(tenant_id, email)` nếu email chỉ cần unique trong tenant.
-- `UNIQUE(tenant_id, sku)` cho sản phẩm.
-- `UNIQUE(tenant_id, reference_code)` cho mã đơn/phiếu.
-- `UNIQUE(tenant_id, external_system, external_id)` nếu external key phân vùng theo tổ chức.
+- `UNIQUE(tenant_id, email)` if email need only be unique per tenant.
+- `UNIQUE(tenant_id, sku)` for products.
+- `UNIQUE(tenant_id, reference_code)` for order/voucher codes.
+- `UNIQUE(tenant_id, external_system, external_id)` if external keys are partitioned per organization.
 
-### Không lấy global uniqueness nếu nghiệp vụ muốn per-tenant
+### Do Not Enforce Global Uniqueness When the Domain Wants Per-Tenant Uniqueness
 
-Một API có thể cho phép cùng tên project hoặc cùng số đơn ở nhiều tổ chức. Constraint sai vừa gây lỗi chức năng vừa vô tình tiết lộ rằng một giá trị đã được dùng ở tenant khác.
+An API may allow the same project name or order number across different organizations. The wrong constraint both breaks functionality and inadvertently reveals that a value is already taken in another tenant.
 
-## 20. Khóa ngoại phải có khả năng chống liên kết chéo tenant
+## 20. Foreign Keys Must Prevent Cross-Tenant Links
 
-Ví dụ dữ liệu sai:
+Invalid data example:
 
 ```text
 customers
@@ -951,20 +951,20 @@ purchase_orders
   id=101, tenant_id=alpha, customer_id=10
 ```
 
-Nếu database chỉ có:
+If the database only has:
 
 ```sql
 FOREIGN KEY (customer_id)
     REFERENCES customers(id)
 ```
 
-thì row Order alpha có thể trỏ tới Customer beta hợp lệ về PK nhưng **sai về tenant ownership**.
+then an `alpha` Order row can point to a `beta` Customer—valid by PK, yet **invalid by tenant ownership**.
 
-Hibernate có thể áp tenant predicates trên những thao tác ORM, nhưng database vẫn nên ngăn một quan hệ không hợp lệ bị tạo qua native SQL, external writer hoặc lỗi ứng dụng.
+Hibernate may apply tenant predicates in ORM operations, yet the database should still prevent invalid links created via native SQL, external writers, or application bugs.
 
-### Thiết kế composite foreign key
+### Composite Foreign Key Design
 
-Giả sử Customer có global PK `id`. Thêm unique constraint:
+Suppose `Customer` has global PK `id`. Add a unique constraint:
 
 ```sql
 ALTER TABLE customers
@@ -972,7 +972,7 @@ ALTER TABLE customers
     UNIQUE (tenant_id, id);
 ```
 
-Bảng Order:
+Order table:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -991,11 +991,11 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Với constraint này, một Order tenant alpha không thể tham chiếu Customer tenant beta.
+With this constraint, an `alpha` Order cannot reference a `beta` Customer.
 
-### Mapping Hibernate tương ứng cần tránh ghi trùng cột
+### Corresponding Hibernate Mapping Must Avoid Duplicate Column Writes
 
-Nếu một entity đã map `tenant_id` bằng `@TenantId`, một association dùng cùng cột trong composite join phải được cấu hình thống nhất về insert/update ownership:
+When an entity already maps `tenant_id` via `@TenantId`, an association sharing that column in a composite join must configure consistent insert/update ownership:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1014,31 +1014,31 @@ Nếu một entity đã map `tenant_id` bằng `@TenantId`, một association d�
 private Customer customer;
 ```
 
-Ví dụ chỉ minh họa cấu trúc mapping; cần kiểm tra mapping metadata, tên columns và DDL trên ORM version/dialect đang chạy. Hệ thống thực nên integration-test việc Hibernate generated joins nhất quán với composite FK constraint.
+This example illustrates mapping structure only; verify mapping metadata, column names, and DDL against your running ORM version and dialect. Real systems should integration-test that Hibernate-generated joins align with the composite FK constraint.
 
-### Đây là defense in depth
+### This Is Defense in Depth
 
-- ORM giúp scope queries.
-- DB composite FK bảo vệ toàn vẹn quan hệ.
-- Authorization bảo vệ quyền thao tác.
-- RLS (nếu có) có thể bảo vệ access của database role.
+- ORM scopes queries.
+- DB composite FKs protect relationship integrity.
+- Authorization protects operation permissions.
+- RLS (if used) protects database-role access.
 
-Không một lớp nào đủ để thay thế toàn bộ các lớp khác.
+No single layer suffices to replace all the others.
 
-## 21. Local IDs với composite primary key
+## 21. Local IDs with Composite Primary Keys
 
-Một số hệ thống muốn ID được cấp **trong phạm vi từng tenant**:
+Some systems want IDs allocated **within each tenant**:
 
 ```text
 alpha, invoice_id=1
 beta,  invoice_id=1
 ```
 
-Lúc này `@Id Long id` toàn cục không phù hợp. Một lựa chọn là composite identifier `(tenant_id, id)`.
+Here a global `@Id Long id` does not fit. One option is a composite identifier `(tenant_id, id)`.
 
-Hibernate 7.x Javadocs mô tả `@TenantId` có thể là một thành phần của composite key khi field đồng thời có `@Id`.
+Hibernate 7.x Javadocs describe `@TenantId` participating as part of a composite key when the field is also annotated with `@Id`.
 
-Ví dụ khai báo:
+Declaration example:
 
 ```java
 import jakarta.persistence.*;
@@ -1105,7 +1105,7 @@ public class LocalInvoiceKey implements Serializable {
 }
 ```
 
-DDL tương ứng:
+Corresponding DDL:
 
 ```sql
 CREATE TABLE local_invoices (
@@ -1116,34 +1116,34 @@ CREATE TABLE local_invoices (
 );
 ```
 
-### Khi tenant field là một phần `@Id`
+### When the Tenant Field Is Part of `@Id`
 
-Các phiên bản Hibernate hiện đại tài liệu hóa generation behavior của `@Id @TenantId` khác một field tenant bình thường: giá trị tenant trong composite identifier có thể được gán từ Session khi insert; không dựa vào giá trị application tự đưa là được giữ hoặc bị từ chối giống non-ID field.
+Modern Hibernate versions document generation behavior for `@Id @TenantId` differently from regular tenant fields: the tenant component in a composite identifier may be assigned from the Session on insert; do not assume an application-supplied value is retained or rejected identically to non-ID fields.
 
-Đây là **trường hợp nâng cao và phụ thuộc version**. Hãy để Hibernate cấp tenant component, dùng ID class chính xác, và test persist/find/merge dưới các tenants khác nhau. Không dựa vào JPA chuẩn tự hỗ trợ `@TenantId`.
+This is an **advanced, version-dependent case**. Let Hibernate populate the tenant component, implement the ID class accurately, and test persist/find/merge across multiple tenants. Do not rely on standard JPA supporting `@TenantId` natively.
 
-### ID được cấp trong mỗi tenant cần allocator đúng
+### Per-Tenant Allocated IDs Need a Proper Allocator
 
-Nếu `localId` là 1..N theo từng tenant, phải có allocator/sequence đảm bảo uniqueness theo tenant, không dùng `SELECT MAX(local_id)+1` thiếu lock. Một database shared table với composite PK cần chọn chiến lược ID thực sự tương thích concurrency và indexing.
+If `localId` runs 1..N per tenant, you need an allocator/sequence guaranteeing per-tenant uniqueness—never `SELECT MAX(local_id)+1` without locking. A shared-table database with a composite PK must pick an ID strategy compatible with concurrency and indexing.
 
-## 22. So sánh global ID và composite ID
+## 22. Comparing Global IDs and Composite IDs
 
-| Tiêu chí | Global surrogate ID | Composite (tenant_id, local_id) |
+| Criterion | Global surrogate ID | Composite `(tenant_id, local_id)` |
 | --- | --- | --- |
 | Primary key | `id` | `tenant_id, local_id` |
-| Có thể trùng local ID giữa tenants? | Không, nếu id là PK | Có |
-| API path | `/orders/101` | Có thể `/tenants/alpha/orders/101`, nhưng vẫn phải authorize |
-| Foreign key | Thường đơn giản hơn | Phải mang tenant component |
-| Tenant integrity | Cần composite FK/constraints bổ sung | PK mang tenant scope; associations vẫn phải đúng |
-| Index/SQL | Khóa ngắn hơn | Khóa ghép lớn hơn |
-| ORM mapping | Đơn giản | `@IdClass`/`@EmbeddedId`, equality phức tạp hơn |
-| Merge/identity | Theo ID toàn cục | Theo cặp tenant + local ID |
+| Can local IDs repeat across tenants? | No, if `id` is PK | Yes |
+| API path | `/orders/101` | Possibly `/tenants/alpha/orders/101`, still requires authorization |
+| Foreign key | Usually simpler | Must carry tenant component |
+| Tenant integrity | Needs extra composite FK/constraints | PK carries tenant scope; associations still must match |
+| Index/SQL | Narrower keys | Wider composite keys |
+| ORM mapping | Simple | `@IdClass`/`@EmbeddedId`, trickier equality |
+| Merge/identity | By global ID | By tenant + local ID pair |
 
-Không có lựa chọn luôn tối ưu. Nếu không cần local ID reuse, dùng global surrogate thường giảm độ phức tạp. Nếu database/tenant model bắt buộc local ID, composite identifier có thể phù hợp.
+Neither option is universally optimal. If local ID reuse is unnecessary, global surrogates generally reduce complexity. If the database/tenant model mandates local IDs, composite identifiers can fit.
 
-## 23. Entity kế thừa có thể dùng tenant mapping chung
+## 23. Entity Inheritance Can Share Tenant Mapping
 
-Nhiều entity cùng có `tenant_id`. Có thể dùng `@MappedSuperclass`:
+Many entities share `tenant_id`. You can use `@MappedSuperclass`:
 
 ```java
 import jakarta.persistence.*;
@@ -1179,23 +1179,23 @@ public class Product extends TenantOwnedEntity {
 }
 ```
 
-Lợi ích:
+Benefits:
 
-- Một mapping tenant nhất quán.
-- Hạn chế quên tenant field ở một entity mới.
-- Giảm lặp mapping.
-- Thuận tiện thiết kế common tenant-aware validation/logging.
+- Consistent tenant mapping.
+- Less chance of forgetting the tenant field on new entities.
+- Reduced mapping boilerplate.
+- Easier common tenant-aware validation/logging.
 
-Nhưng:
+However:
 
-- Không nên bắt entity **global reference data** kế thừa tenant field một cách vô tình.
-- Inheritance/JPA access type phải nhất quán.
-- Các hệ thống cần composite IDs có thể không dùng được chung một mapped superclass đơn giản.
-- Audit/entity callbacks của superclass không thay tenant authorization.
+- Do not accidentally make **global reference data** entities inherit the tenant field.
+- Inheritance/JPA access types must remain consistent.
+- Systems needing composite IDs may not fit a simple shared mapped superclass.
+- Superclass audit/entity callbacks do not replace tenant authorization.
 
-## 24. Global reference entity không thuộc tenant
+## 24. Global Reference Entities Belong to No Tenant
 
-Ví dụ bảng `country_codes` dùng chung cho mọi tenant:
+For example, a `country_codes` table shared by all tenants:
 
 ```java
 @Entity
@@ -1209,33 +1209,33 @@ public class CountryCode {
 }
 ```
 
-Không bắt buộc mọi entity phải có `@TenantId`. Các bảng **thật sự global** có thể không cần tenant discrimination.
+Not every entity must carry `@TenantId`. **Truly global** tables need no tenant discrimination.
 
-Tuy vậy, cần câu hỏi rõ:
+Still, clarify:
 
-- Một tenant có thể sửa `CountryCode` không?
-- Dữ liệu global có bị lẫn với override theo tenant không?
-- Tenant nào được phép tạo/sửa shared references?
-- Có cần tách read-only global data và tenant-specific custom data?
+- Can a tenant modify `CountryCode`?
+- Is global data mixed with per-tenant overrides?
+- Which tenant/role is permitted to create/edit shared references?
+- Should read-only global data be separated from tenant-specific custom data?
 
-Nếu một bảng có cả global rows `tenant_id=NULL` lẫn tenant rows trong cùng table, `@TenantId` đơn giản không tự tạo semantics “tenant rows OR global rows”. Nên thiết kế read model/filter/global entity riêng thay vì dùng NULL như một “tenant đặc biệt” ngầm định.
+If a single table mixes global rows (`tenant_id=NULL`) and tenant rows, plain `@TenantId` does not automatically implement "tenant rows OR global rows" semantics. Design dedicated read models/filters/global entities instead of overloading `NULL` as an implicit "special tenant."
 
-## 25. Không tự đổi tenant của một row đã persist
+## 25. Never Arbitrarily Reassign the Tenant of a Persisted Row
 
-Một thực thể có thể thuộc tenant `alpha` từ lúc tạo. Đưa nó sang `beta` không giống đổi tên Customer.
+An entity belongs to tenant `alpha` from creation. Moving it to `beta` is not like renaming a Customer.
 
-Không làm:
+Do not do:
 
 ```java
 customer.setTenantId("beta");
 ```
 
-hoặc thay private field qua reflection để “chuyển tổ chức”.
+or mutate the private field via reflection to "transfer organization."
 
-Đây là thay đổi **ownership/security boundary**, có thể kéo theo:
+This changes an **ownership/security boundary**, affecting:
 
-- Foreign keys và collections.
-- Events/history/audit.
+- Foreign keys and collections.
+- Events/history/audits.
 - External integrations.
 - Cache keys.
 - Tenant-scoped unique constraints.
@@ -1244,22 +1244,22 @@ hoặc thay private field qua reflection để “chuyển tổ chức”.
 - Composite key identity.
 - Billing/contractual boundaries.
 
-Nếu nghiệp vụ thực sự cần transfer, phải thiết kế **một workflow migration/transfer được ủy quyền**, với transaction, constraints, reconciliation và kiểm toán riêng. Không coi tenant ID là field editable thông thường.
+If the domain genuinely requires transfers, design an **authorized migration/transfer workflow** with dedicated transactions, constraints, reconciliation, and auditing. Never treat tenant ID as an ordinary editable field.
 
-## 26. `@TenantId` không thay thế row-level security
+## 26. `@TenantId` Does Not Replace Row-Level Security
 
-`@TenantId` hoạt động ở tầng ORM. Database vẫn có thể được truy cập qua:
+`@TenantId` operates at the ORM layer. The database may still be accessed via:
 
-- JDBC thuần.
-- SQL console của admin.
+- Plain JDBC.
+- Admin SQL consoles.
 - ETL.
 - Reporting tools.
 - Stored procedures.
 - Native SQL.
 - Migration jobs.
-- Ứng dụng khác dùng cùng database.
+- Other applications sharing the database.
 
-Một lớp bổ sung là **row-level security** (RLS) của DBMS nếu có. Ví dụ khái niệm với PostgreSQL:
+An additional layer is DBMS **row-level security** (RLS) where available. Conceptual PostgreSQL example:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -1275,23 +1275,23 @@ WITH CHECK (
 );
 ```
 
-Câu SQL mang tính **PostgreSQL-specific**. Để policy có hiệu lực đúng:
+This SQL is **PostgreSQL-specific**. For the policy to work properly:
 
-1. Ứng dụng phải set `app.tenant_id` bằng giá trị đã được kiểm tra quyền trên **connection/transaction thực tế**.
-2. Cần reset/giới hạn scope tenant variable khi connection trả về pool, ví dụ transaction-local setting phù hợp.
-3. Database role không được có quyền bypass RLS nếu muốn dùng nó làm lớp an ninh.
-4. Cần xem table-owner bypass, `FORCE ROW LEVEL SECURITY` và các đặc quyền DBA.
-5. Phải test cả `SELECT`, `INSERT`, `UPDATE`, `DELETE`, foreign key behaviors và schema migration.
+1. The application must set `app.tenant_id` to an authorized value on the **actual connection/transaction**.
+2. Tenant variables must be reset/scoped when connections return to the pool, such as via appropriate transaction-local settings.
+3. The database role must not have RLS-bypass privileges if used as a security layer.
+4. Account for table-owner bypasses, `FORCE ROW LEVEL SECURITY`, and DBA privileges.
+5. Test `SELECT`, `INSERT`, `UPDATE`, `DELETE`, foreign key behaviors, and schema migrations.
 
-Hibernate `@TenantId` **không tự cấu hình RLS hoặc set PostgreSQL session variables**. Khi kết hợp hai lớp, application phải triển khai binding phù hợp và không để user tự chọn DB tenant bằng SQL tùy ý.
+Hibernate `@TenantId` **does not configure RLS or set PostgreSQL session variables automatically**. When combining both layers, the application must implement proper binding and prevent users from picking arbitrary DB tenants via SQL.
 
 ---
 
-## 27. Native SQL là ranh giới quan trọng nhất
+## 27. Native SQL Is the Most Critical Boundary
 
-Tài liệu Hibernate nhấn mạnh: **native SQL không tự được thêm tenant predicate** bởi `@TenantId`.
+Hibernate documentation emphasizes: **native SQL does not automatically receive a tenant predicate** via `@TenantId`.
 
-Sai:
+Wrong:
 
 ```java
 List<Object[]> rows = em.createNativeQuery(
@@ -1303,9 +1303,9 @@ List<Object[]> rows = em.createNativeQuery(
 ).getResultList();
 ```
 
-Query đó có thể trả rows của nhiều tenants nếu database role cho phép.
+That query can return rows across multiple tenants if the database role allows it.
 
-Đúng hơn:
+Better:
 
 ```java
 List<Object[]> rows = em.createNativeQuery(
@@ -1320,9 +1320,9 @@ List<Object[]> rows = em.createNativeQuery(
 .getResultList();
 ```
 
-`validatedTenant` phải lấy từ tenant context đáng tin, không lấy trực tiếp query parameter/body.
+`validatedTenant` must come from a trusted tenant context, never straight from query parameters or request bodies.
 
-### Đừng tin native entity mapping tự thêm WHERE
+### Do Not Trust Native Entity Mapping to Inject `WHERE`
 
 ```java
 em.createNativeQuery(
@@ -1331,33 +1331,33 @@ em.createNativeQuery(
 );
 ```
 
-Việc result được map vào `PurchaseOrder` **không đồng nghĩa Hibernate tự viết lại SQL text để thêm WHERE tenant_id**. Hãy coi native SQL là ranh giới phải audit độc lập.
+Mapping results to `PurchaseOrder` **does not mean Hibernate rewrites the SQL text to add `WHERE tenant_id`**. Treat native SQL as a boundary requiring independent auditing.
 
-### Những đường khác cũng phải review
+### Other Paths That Must Be Reviewed
 
-- `Session.doWork(...)` và `doReturningWork(...)`.
+- `Session.doWork(...)` and `doReturningWork(...)`.
 - `JdbcTemplate`.
-- Stored procedure và database function.
-- `@SQLSelect` / custom loader.
-- Custom mutation SQL (`@SQLInsert`, `@SQLUpdate`, `@SQLDelete` tùy version).
-- Native bulk update/delete.
-- Bulk imports/ETL và scheduler dùng JDBC.
-- Database triggers và scripts.
+- Stored procedures and database functions.
+- `@SQLSelect` / custom loaders.
+- Custom mutation SQL (`@SQLInsert`, `@SQLUpdate`, `@SQLDelete` depending on version).
+- Native bulk updates/deletes.
+- Bulk imports/ETL and schedulers using JDBC.
+- Database triggers and scripts.
 
-Không đưa những API trên vào “vùng an toàn” chỉ vì chúng được gọi từ method `@Transactional` có một tenant Session.
+Do not place these APIs in a "safe zone" merely because they are called from a `@Transactional` method holding a tenant Session.
 
-## 28. SQL UPDATE/DELETE viết tay phải có tenant predicate
+## 28. Hand-Written SQL `UPDATE`/`DELETE` Must Carry a Tenant Predicate
 
-Ví dụ xóa nhầm:
+Accidental deletion example:
 
 ```sql
 DELETE FROM purchase_orders
 WHERE status = 'CANCELLED';
 ```
 
-Nếu mục đích là dọn dữ liệu của tenant alpha, câu này có thể xóa toàn bộ tenants.
+If the intent is cleaning up tenant `alpha`, this statement can wipe out all tenants.
 
-Cần ràng buộc:
+Required constraint:
 
 ```sql
 DELETE FROM purchase_orders
@@ -1365,7 +1365,7 @@ WHERE tenant_id = :tenant_id
   AND status = 'CANCELLED';
 ```
 
-Tương tự:
+Similarly:
 
 ```sql
 UPDATE purchase_orders
@@ -1374,36 +1374,36 @@ WHERE tenant_id = :tenant_id
   AND id = :id;
 ```
 
-Nếu một job phải chạy nhiều tenants, loop theo tenants được ủy quyền với audit/metrics, không bỏ predicate tenant một cách tùy tiện.
+If a job must process multiple tenants, loop over authorized tenants with audits/metrics rather than dropping the tenant predicate arbitrarily.
 
-### Bulk HQL/JPQL khác bulk native SQL
+### Bulk HQL/JPQL Differs from Bulk Native SQL
 
-Hibernate phiên bản hiện đại có tenant-aware restrictions cho các HQL/Criteria mapped updates/deletes khi dùng `@TenantId`. Tuy nhiên, bulk mutation vẫn có semantics khác entity-by-entity mutation (L1 cache stale, callbacks, versioning, Envers, cascades).
+Modern Hibernate versions apply tenant-aware restrictions to mapped HQL/Criteria updates and deletes when using `@TenantId`. Still, bulk mutations have different semantics from entity-by-entity mutations (stale L1 cache, callbacks, versioning, Envers, cascades).
 
-Vì tính nhạy cảm của bulk writes, hãy kiểm tra SQL được sinh **trên phiên bản Hibernate đang chạy**; không chuyển suy luận về HQL update/delete sang native SQL hoặc HQL INSERT mà không test.
+Because bulk writes are high-risk, inspect the generated SQL **on your running Hibernate version**; do not extrapolate HQL update/delete behavior to native SQL or HQL `INSERT` without testing.
 
-### HQL INSERT là trường hợp riêng
+### HQL `INSERT` Is a Special Case
 
-Tài liệu Hibernate hiện đại nêu rằng `insert ... select` và `insert ... values` của HQL không đi qua cùng tenant-value generation/validation của `persist(entity)`. Nếu dùng các lệnh này, phải cung cấp tenant attribute phù hợp ở INSERT target và kiểm tra DB constraints/RLS.
+Modern Hibernate docs note that HQL `insert ... select` and `insert ... values` do not go through the same tenant-value generation/validation as `persist(entity)`. When using these commands, provide the appropriate tenant attribute in the `INSERT` target and verify DB constraints/RLS.
 
-Không dùng:
+Do not run:
 
 ```hql
 insert into PurchaseOrder(orderNumber, amount)
 select ...
 ```
 
-và mong `@TenantId` chắc chắn gán tenant như `session.persist(new PurchaseOrder(...))` trên mọi phiên bản.
+assuming `@TenantId` automatically assigns the tenant just like `session.persist(new PurchaseOrder(...))` across all versions.
 
-## 29. Tránh SQL injection trong tenant predicates
+## 29. Preventing SQL Injection in Tenant Predicates
 
-Dù tenant ID đã được xác thực, vẫn phải bind parameter:
+Even after the tenant ID is validated, always bind parameters:
 
 ```java
 query.setParameter("tenantId", validatedTenant);
 ```
 
-Không nối SQL:
+Never concatenate SQL:
 
 ```java
 String sql =
@@ -1411,13 +1411,13 @@ String sql =
     requestTenant + "'";
 ```
 
-Với DB/schema-per-tenant, schema/table identifiers không bind bằng parameter theo cách thông thường; phải dùng tenant → schema mapping allowlist/trusted configuration, không ghép raw user input vào SQL identifier.
+For DB/schema-per-tenant, schema/table identifiers cannot be bound as normal parameters; use an allowlisted tenant → schema mapping/trusted configuration, never concatenating raw user input into SQL identifiers.
 
-**Tenant isolation và SQL injection là hai ranh giới bảo mật riêng**: cần xử lý cả hai.
+**Tenant isolation and SQL injection are two distinct security boundaries**: both must be addressed.
 
-## 30. HQL/Criteria queries và associations
+## 30. HQL/Criteria Queries and Associations
 
-Trong mô hình mapped entities:
+In mapped entity models:
 
 ```hql
 select o
@@ -1426,60 +1426,60 @@ join fetch o.customer c
 where o.amount > :minimum
 ```
 
-Query ORM sử dụng metadata của Order và Customer, nên Hibernate có thể áp tenant discrimination cho những entities tương ứng theo contract.
+ORM queries use the metadata of Order and Customer, so Hibernate can apply tenant discrimination to the relevant entities per contract.
 
-Nhưng association vẫn cần **integrity constraint**:
+Still, associations need **integrity constraints**:
 
-- Nếu Customer không có tenant discriminator, nó có thể là shared global entity; đó là quyết định data model.
-- Nếu Customer có `@TenantId`, foreign key nên ngăn Order trỏ sai tenant.
-- Nếu raw SQL đã tạo dữ liệu sai, query ORM có thể bỏ qua association không phù hợp hoặc trả kết quả khác kỳ vọng; không coi điều đó là sửa dữ liệu.
-- Bulk operations có thể bypass entity callbacks.
+- If `Customer` has no tenant discriminator, it may be a shared global entity; that is a data modeling decision.
+- If `Customer` has `@TenantId`, foreign keys should prevent Order from pointing to the wrong tenant.
+- If raw SQL already introduced bad data, ORM queries may skip mismatched associations or behave unexpectedly; do not treat that as fixing the data.
+- Bulk operations can bypass entity callbacks.
 
-**Tầng ORM giúp lọc; database phải bảo vệ toàn vẹn quan hệ.**
+**The ORM layer filters; the database must enforce relational integrity.**
 
-## 31. Lazy loading khi Session đã đóng
+## 31. Lazy Loading After the Session Closes
 
-`@TenantId` không xóa các nguyên tắc thông thường của Hibernate lazy loading.
+`@TenantId` does not remove Hibernate's normal lazy loading rules.
 
 ```java
 OrderDto dto = orderService.get(id);
 ```
 
-Nếu controller trả entity `PurchaseOrder` trực tiếp và JSON serializer gọi `getCustomer().getName()` sau khi Session đóng, vẫn có thể bị `LazyInitializationException`.
+If a controller returns a `PurchaseOrder` entity directly and a JSON serializer calls `getCustomer().getName()` after the Session closes, `LazyInitializationException` can still happen.
 
-Giải pháp:
+Solutions:
 
-1. Tải association cần dùng trong transaction.
-2. Map sang DTO chỉ chứa scalar/nested DTO.
-3. Trả DTO độc lập với Session.
-4. Đo N+1 khi query nhiều Orders.
+1. Fetch needed associations within the transaction.
+2. Map to DTOs containing only scalars/nested DTOs.
+3. Return DTOs independent of the Session.
+4. Measure N+1 queries when fetching many Orders.
 
-Đừng bật Open Session in View hoặc EAGER tràn lan chỉ để che lỗi, vì có thể khiến query phát sinh ở serialization và tăng khả năng rò rỉ dữ liệu khi cấu hình tenant context sai.
+Do not enable Open Session in View or scatter `EAGER` everywhere just to hide errors, as that triggers queries during serialization and raises data-leak risk if tenant context is misconfigured.
 
-## 32. L1/L2 và query cache phải mang đúng tenant scope
+## 32. L1/L2 and Query Caches Must Carry Proper Tenant Scope
 
 ### L1 — Persistence Context
 
-Một Session có identity map riêng và tenant đã chọn. Không reuse Session giữa hai tenants.
+A Session has its own identity map and selected tenant. Never reuse a Session across two tenants.
 
-### L2 — Second-level cache
+### L2 — Second-Level Cache
 
-Hibernate thiết kế L2 cache keys trong môi trường multi-tenancy có thông tin tenant để tránh đọc lẫn entity state của hai tenants có cùng identifier khi mapping hỗ trợ.
+In multi-tenancy, Hibernate constructs L2 cache keys carrying tenant information so entity states from two tenants sharing an identifier do not collide when mappings support it.
 
-Nhưng:
+However:
 
-- Cache provider và Hibernate version phải được cấu hình đúng.
-- Một cache interceptor tự viết không tự thừa hưởng mọi semantics của Hibernate.
-- External SQL có thể làm cache stale nếu invalidation không đúng.
-- Multi-tenant schema/database strategies có những cache namespaces/lifecycle khác.
+- Cache provider and Hibernate version must be configured properly.
+- Custom cache interceptors do not automatically inherit all Hibernate semantics.
+- External SQL can leave the cache stale without proper invalidation.
+- Multi-tenant schema/database strategies have different cache namespaces/lifecycles.
 
-### Query cache
+### Query Cache
 
-Query cache phải gắn với ngữ cảnh tenant của các mapped ORM queries. Tuy vậy, query cache hit không thay authorization và không bảo đảm dữ liệu từ các nguồn SQL ngoài ORM đã invalidate cache.
+The query cache must tie to the tenant context of mapped ORM queries. Still, a query cache hit does not replace authorization and does not guarantee SQL paths outside ORM invalidated the cache.
 
-### Application/Redis cache
+### Application/Redis Cache
 
-Sai:
+Wrong:
 
 ```java
 @Cacheable(cacheNames = "orders", key = "#id")
@@ -1488,25 +1488,25 @@ public OrderDto getOrder(Long id) {
 }
 ```
 
-Nếu ID chỉ unique trong tenant hoặc cùng ID có thể xuất hiện ở nhiều tenant databases/schemas, một key chỉ gồm ID có thể lẫn dữ liệu.
+If IDs are only unique per tenant or the same ID can appear across tenant databases/schemas, a key containing only ID can mix data.
 
-Nên:
+Better:
 
 ```text
 order:{validatedTenant}:{orderId}
 ```
 
-với tenant từ context đáng tin. Nếu data là per-user hoặc per-role, key/policy còn cần những thành phần quyền liên quan. Không đưa toàn bộ JWT/raw PII vào cache key hoặc logs.
+with the tenant taken from a trusted context. If data is per-user or per-role, keys/policies also need those permission dimensions. Never place entire JWTs or raw PII into cache keys or logs.
 
-### Cảnh báo khi session tenant thay đổi
+### Warning When Session Tenant Changes
 
-Clear Persistence Context không “đổi cache key tenant”; phải mở Session mới đúng tenant. Chỉ đổi context ở lớp ứng dụng mà giữ Cache/Session cũ có thể tạo sai lệch khó phát hiện.
+Clearing the Persistence Context does not "switch the cache key tenant"; open a new Session for the right tenant. Mutating context at the application layer while retaining an old Cache/Session can produce subtle bugs.
 
-## 33. Index phục vụ truy vấn nhiều tenant
+## 33. Indexing for Multi-Tenant Queries
 
-Các mapped queries thường thêm điều kiện trên `tenant_id`. Nên xem xét index bắt đầu bằng tenant ID cho những access patterns quan trọng.
+Mapped queries commonly add a condition on `tenant_id`. Consider indexes leading with the tenant ID for major access patterns.
 
-Ví dụ liệt kê đơn hàng gần nhất:
+Example listing recent orders:
 
 ```sql
 SELECT id, order_number, amount
@@ -1517,7 +1517,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Một index ứng viên:
+Candidate index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -1529,19 +1529,19 @@ ON purchase_orders(
 );
 ```
 
-Tác động thực tế phụ thuộc DBMS, cardinality, distribution và execution plan; không tạo mọi index có thể tưởng tượng.
+Actual impact depends on DBMS, cardinality, distribution, and execution plans; do not create every imaginable index.
 
-### Vì sao tenant-leading index có ích?
+### Why Is a Tenant-Leading Index Helpful?
 
-Khi một bảng chứa hàng triệu rows của hàng trăm tenants, truy vấn một tenant thường nên thu hẹp search space sớm. Tuy nhiên một tenant rất lớn có thể khác hàng nghìn tenants nhỏ; cần benchmark trên dữ liệu đại diện.
+When a table holds millions of rows across hundreds of tenants, querying one tenant usually narrows the search space early. Still, one huge tenant behaves differently from thousands of tiny ones; benchmark on representative data.
 
-### Unique index cũng phải phản ánh tenant scope
+### Unique Indexes Must Also Reflect Tenant Scope
 
-`UNIQUE(tenant_id, order_number)` vừa enforce business rule vừa hỗ trợ một số tenant-scoped lookups. Không dùng hai indexes trùng lặp nếu một unique index đã đáp ứng access pattern.
+`UNIQUE(tenant_id, order_number)` both enforces a business rule and supports tenant-scoped lookups. Avoid duplicate indexes if a unique index already covers the access pattern.
 
-## 34. Tenant context trong logs và tracing
+## 34. Tenant Context in Logs and Tracing
 
-Khi một request thất bại:
+When a request fails:
 
 ```text
 requestId=req-123
@@ -1551,24 +1551,24 @@ operation=OrderService.list
 sqlCount=3
 ```
 
-Thông tin tenant hỗ trợ điều tra performance và security incidents.
+Tenant context aids performance and security incident investigation.
 
-Cần chú ý:
+Watch out for:
 
-- Tenant ID đến từ validated context.
-- Không log credential, secret, raw authorization header.
-- Không dùng tenant ID bất kỳ làm high-cardinality metric label nếu hệ thống có quá nhiều tenants và monitoring policy không cho phép.
-- Propagate correlation IDs qua async jobs.
-- Audit tenant switching của privileged users.
-- Không in SQL bind values chứa thông tin nhạy cảm ở production vô điều kiện.
+- `tenantId` comes from the validated context.
+- Never log credentials, secrets, or raw authorization headers.
+- Avoid using arbitrary tenant IDs as high-cardinality metric labels when tenant count is huge and monitoring policies disallow it.
+- Propagate correlation IDs across async jobs.
+- Audit tenant switching by privileged users.
+- Never log SQL bind values containing sensitive data unconditionally in production.
 
-### Tenant context khác transaction context
+### Tenant Context Differs from Transaction Context
 
-Log có `tenant=alpha` không chứng minh Session đã mở dưới alpha. Trong integration tests, nên xác nhận cả resolved tenant và SQL/result isolation.
+A log line showing `tenant=alpha` does not prove the Session opened under `alpha`. Integration tests should verify both resolved tenant and SQL/result isolation.
 
-## 35. Kiểm thử với hai tenant phải có dữ liệu dễ va chạm
+## 35. Testing with Two Tenants Must Include Colliding Data
 
-Một fixture tối thiểu:
+A minimal fixture:
 
 ```text
 Tenant alpha:
@@ -1578,23 +1578,23 @@ Tenant beta:
   Order#102, order_number=SO-001, amount=200
 ```
 
-Kiểm tra:
+Verify:
 
-- Trong Session alpha, query theo `SO-001` chỉ trả alpha.
-- Trong Session beta, query theo `SO-001` chỉ trả beta.
-- `find(Order.class, 102)` từ alpha không cho đọc Order beta.
-- Tạo Order trong Session alpha tự gán `tenant_id=alpha`.
-- Truy vấn native SQL **không** mặc nhiên được hạn chế nếu thiếu predicate.
-- Dùng composite FK, INSERT Order alpha trỏ Customer beta phải fail.
-- Repository pagination/count đúng tenant.
-- Query aggregate SUM/COUNT không cộng chéo tenant.
-- Không có stale cross-tenant values trong application cache.
+- In an `alpha` Session, querying `SO-001` returns only `alpha`.
+- In a `beta` Session, querying `SO-001` returns only `beta`.
+- `find(Order.class, 102)` from `alpha` cannot read `beta`'s Order.
+- Creating an Order in an `alpha` Session auto-populates `tenant_id=alpha`.
+- Native SQL queries are **not** implicitly restricted without a predicate.
+- With composite FK, inserting an `alpha` Order pointing to a `beta` Customer fails.
+- Repository pagination/count match the tenant.
+- Aggregate `SUM`/`COUNT` queries do not sum across tenants.
+- No stale cross-tenant values remain in application caches.
 
-**Một test chỉ có một tenant sẽ không phát hiện được nhiều lỗi nghiêm trọng.**
+**A single-tenant test will fail to catch many critical bugs.**
 
-## 36. Test tenant context không được rò qua thread pool
+## 36. Testing That Tenant Context Does Not Leak Across Thread Pools
 
-Một test phục vụ lỗi ThreadLocal:
+A test targeting `ThreadLocal` leaks:
 
 ```text
 Thread worker-1:
@@ -1603,22 +1603,22 @@ Thread worker-1:
 
 Thread worker-1 reused:
   Request B -> tenant beta -> success
-  Query phải chỉ trả beta
+  Query must return only beta
 ```
 
-Thử thêm:
+Also test:
 
-- Request bị exception giữa filter chain.
-- Authentication thất bại.
-- Async task bị cancel/timeout.
-- Scheduled job không có HTTP request context.
-- Transaction nằm trong service method được proxy.
-- Nested call đổi active tenant (phải fail hoặc bị chặn).
-- Background listener nhận message chứa tenant ID không được xác thực.
+- Requests throwing exceptions mid-filter chain.
+- Authentication failures.
+- Cancelled/timed-out async tasks.
+- Scheduled jobs with no HTTP request context.
+- Transactions inside proxied service methods.
+- Nested calls switching the active tenant (must fail or be blocked).
+- Background listeners receiving messages with unauthenticated tenant IDs.
 
-### Không dùng resolver có biến toàn cục mutable
+### Never Use a Resolver with a Mutable Global Variable
 
-Ví dụ test-only:
+Test-only anti-example:
 
 ```java
 class UnsafeResolver
@@ -1630,47 +1630,47 @@ class UnsafeResolver
 }
 ```
 
-Dù `volatile` làm các threads nhìn thấy giá trị mới, nó vẫn chỉ có **một tenant hiện tại cho toàn JVM**. Hai requests song song sẽ đè nhau.
+Even though `volatile` makes updates visible across threads, it still holds **one current tenant for the whole JVM**. Concurrent requests will overwrite each other.
 
-Dùng request/security/task context có scope đúng hoặc truyền tenant trực tiếp vào Session builder ở boundary được phép.
+Use properly scoped request/security/task contexts or pass the tenant explicitly to the Session builder at authorized boundaries.
 
-## 37. Test bulk HQL, native SQL và custom SQL
+## 37. Testing Bulk HQL, Native SQL, and Custom SQL
 
-Ngoài `find` và query thông thường, phải chủ đích test:
+Beyond `find` and standard queries, intentionally test:
 
-- HQL UPDATE/DELETE.
-- Criteria mutation nếu dùng.
-- HQL INSERT (nếu Hibernate version hỗ trợ).
-- Native SELECT/UPDATE/DELETE/INSERT.
-- `@SQLInsert`/custom loaders nếu dùng.
+- HQL `UPDATE`/`DELETE`.
+- Criteria mutations if used.
+- HQL `INSERT` (if supported by your Hibernate version).
+- Native `SELECT`/`UPDATE`/`DELETE`/`INSERT`.
+- `@SQLInsert`/custom loaders if used.
 - Stored procedures.
 - `Session.doWork`.
 - `JdbcTemplate`.
 - ETL/jobs.
-- Database RLS nếu có.
+- Database RLS if used.
 
-### Ví dụ negative test với native SQL
+### Negative Test Example with Native SQL
 
-Không nên chỉ assert số rows trả bởi ORM query.
+Do not only assert row counts returned by ORM queries.
 
-Trong môi trường test được cô lập, chạy:
+In an isolated test environment, execute:
 
 ```sql
 SELECT COUNT(*)
 FROM purchase_orders;
 ```
 
-theo native JDBC và chứng minh rằng SQL thiếu predicate có thể thấy tập nhiều tenants nếu DB role không dùng RLS. Kết quả test này là lời nhắc cần review SQL-native boundary, **không phải chức năng nên mở cho user**.
+via raw JDBC to demonstrate that SQL missing a predicate sees rows across multiple tenants when the DB role lacks RLS. This test serves as a reminder to review native-SQL boundaries, **not a feature to expose to users**.
 
-Sau đó dùng SQL có `tenant_id = ?` hoặc RLS policy và assert không có leak.
+Then run SQL with `tenant_id = ?` or an RLS policy and assert zero leakage.
 
 ---
 
-## 38. Lưu ý về schema migrations
+## 38. Notes on Schema Migrations
 
-Khi thêm `@TenantId` vào hệ thống đơn tenant cũ, cần một quá trình migration rõ.
+When adding `@TenantId` to an existing single-tenant system, a clear migration process is required.
 
-Ví dụ bảng ban đầu:
+Initial table example:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -1679,14 +1679,14 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Mở rộng:
+Expand:
 
 ```sql
 ALTER TABLE purchase_orders
 ADD COLUMN tenant_id VARCHAR(64);
 ```
 
-Backfill theo dữ liệu đã được xác định thuộc tenant nào:
+Backfill according to verified tenant ownership:
 
 ```sql
 UPDATE purchase_orders
@@ -1694,70 +1694,70 @@ SET tenant_id = 'legacy-tenant'
 WHERE tenant_id IS NULL;
 ```
 
-Ví dụ chỉ đúng nếu **toàn bộ hàng cũ thực sự thuộc cùng tenant**. Với dữ liệu nhiều khách hàng trộn từ trước, phải có mapping ownership đúng; không gán một giá trị giả cho tiện.
+This example is valid only if **all legacy rows genuinely belong to the same tenant**. With pre-existing multi-customer data mixed together, proper ownership mapping is required; never assign a dummy value out of convenience.
 
-Tiếp theo:
+Next:
 
-1. Validate mọi row đã có tenant chính xác.
-2. Thiết lập constraints `NOT NULL`.
-3. Chuyển business unique constraints sang tenant-scoped.
-4. Sửa foreign keys thành same-tenant constraints khi cần.
-5. Bổ sung indexes theo access pattern.
-6. Triển khai resolver và tenant-aware mapping.
-7. Kiểm thử rolling deployment và các writers cũ.
-8. Chặn/null-safe migration các jobs không truyền tenant.
-9. Đảm bảo backups/replicas/reporting pipelines hiểu tenant.
-10. Chỉ đóng compatibility window sau khi toàn bộ dữ liệu và traffic đã hợp lệ.
+1. Validate every row has an accurate tenant.
+2. Add `NOT NULL` constraints.
+3. Convert business unique constraints to tenant-scoped.
+4. Update foreign keys to same-tenant constraints where needed.
+5. Add indexes for access patterns.
+6. Deploy resolver and tenant-aware mappings.
+7. Test rolling deployments and legacy writers.
+8. Block or make null-safe legacy jobs that do not supply a tenant.
+9. Ensure backups/replicas/reporting pipelines understand tenants.
+10. Close compatibility windows only once all data and traffic are valid.
 
-**Không bật `@TenantId` khi nhiều rows còn `tenant_id=NULL` rồi tin rằng chúng tự xuất hiện đúng tenant.** ORM sẽ lọc theo tenant hiện tại; dữ liệu không có tenant mapping hợp lệ có thể trở nên “vô hình” hoặc gây lỗi INSERT.
+**Never enable `@TenantId` while many rows still have `tenant_id=NULL` assuming they will appear in the right tenant automatically.** The ORM filters by the current tenant; rows without valid tenant mappings can become "invisible" or trigger `INSERT` errors.
 
-## 39. Rolling deployment và mixed-version writers
+## 39. Rolling Deployments and Mixed-Version Writers
 
-Giả sử phiên bản cũ không biết `tenant_id`, phiên bản mới yêu cầu cột tenant bắt buộc.
+Suppose the old version does not know `tenant_id`, while the new version requires the tenant column.
 
-Trong giai đoạn cùng chạy:
+While both run concurrently:
 
-- Old app có thể INSERT row thiếu tenant.
-- New app không nhìn thấy row đó.
-- `NOT NULL` có thể làm old app lỗi INSERT.
-- Legacy jobs có thể tiếp tục ghi dữ liệu không được phân vùng.
-- Query native của old app vẫn có thể đọc mọi row.
+- Old app may `INSERT` rows missing a tenant.
+- New app cannot see those rows.
+- `NOT NULL` may break old app `INSERT`s.
+- Legacy jobs may continue writing unpartitioned data.
+- Old app native queries can still read all rows.
 
-Một chiến lược expand–migrate–contract:
+An expand–migrate–contract strategy:
 
-1. Add nullable column/constraints mềm.
-2. Xác định và bảo vệ đường ghi legacy trong cửa sổ rollout.
-3. Triển khai compatible writers hoặc DB mechanisms có kiểm soát.
-4. Backfill và reconcile.
-5. Cắt toàn bộ old writers/readers không có tenant scope.
-6. Enforce `NOT NULL`, composite FKs và RLS/permissions nếu dùng.
-7. Deploy/enable tenant-aware features cho toàn traffic.
-8. Chặn rollback về phiên bản không tenant-safe.
+1. Add nullable column and soft constraints.
+2. Identify and guard legacy write paths during the rollout window.
+3. Roll out compatible writers or controlled DB mechanisms.
+4. Backfill and reconcile.
+5. Shut down all old non-tenant-scoped writers/readers.
+6. Enforce `NOT NULL`, composite FKs, and RLS/permissions if used.
+7. Enable tenant-aware features for all traffic.
+8. Prevent rolling back to non-tenant-safe versions.
 
-Không có một quy trình tự động từ Hibernate annotation có thể thay kiến trúc deployment này.
+No automatic process from a Hibernate annotation replaces this deployment architecture.
 
-## 40. Multi-tenant admin và quyền truy cập xuyên tổ chức
+## 40. Multi-Tenant Admin and Cross-Organization Access
 
-Có thể có nhân viên support cần xem dữ liệu nhiều tenants.
+Support staff may need to view data across multiple tenants.
 
-**Không** tạo một resolver trả tenant `"all"` mặc định cho bất kỳ user có header đặc biệt.
+**Never** build a resolver returning a default `"all"` tenant for any user sending a special header.
 
-Tài liệu Hibernate `CurrentTenantIdentifierResolver` có phương thức `isRoot(tenantId)` cho phép nhận diện privileged root tenant trong các phiên bản tương ứng. Root behavior ảnh hưởng khả năng nhìn nhiều partitions trong shared-table mode.
+Hibernate's `CurrentTenantIdentifierResolver` docs include `isRoot(tenantId)` to identify a privileged root tenant in corresponding versions. Root behavior affects visibility across partitions in shared-table mode.
 
-Khi dùng:
+When using it:
 
-- Chỉ account/service đặc quyền được chọn root tenant.
-- Có authorization riêng và audit truy cập.
-- Hạn chế exported fields/PII.
-- Không dùng root Session làm mặc định cho jobs thuận tiện.
-- Không nhầm root tenant của Hibernate với superuser của DB; database RLS/permissions có thể vẫn hạn chế.
-- Không cho client truyền chuỗi `root` rồi tự có quyền.
+- Only privileged accounts/services may select the root tenant.
+- Enforce dedicated authorization and access auditing.
+- Restrict exported fields/PII.
+- Never use a root Session as a convenient default for jobs.
+- Do not confuse Hibernate's root tenant with a DB superuser; database RLS/permissions may still restrict access.
+- Never let clients pass `"root"` and gain privileges.
 
-Một lựa chọn khác là orchestration theo tenants được phép với các Sessions riêng, dù tốn round trips hơn nhưng có ranh giới trách nhiệm rõ.
+An alternative is orchestrating across permitted tenants using separate Sessions—costing more round trips while preserving clear responsibility boundaries.
 
-## 41. @TenantId và Hibernate Filters
+## 41. `@TenantId` and Hibernate Filters
 
-Một hệ thống Hibernate cũ có thể sử dụng:
+Older Hibernate systems may use:
 
 ```java
 @FilterDef(
@@ -1773,29 +1773,29 @@ Một hệ thống Hibernate cũ có thể sử dụng:
 )
 ```
 
-và bật filter thủ công:
+and enable the filter manually:
 
 ```java
 session.enableFilter("tenantFilter")
     .setParameter("tenantId", validatedTenant);
 ```
 
-Cách này có thể hữu ích cho query conditions tùy động, nhưng có rủi ro quên bật filter trên một Session và dễ dẫn tới leak.
+This helps with dynamic query conditions, but carries the risk of forgetting to enable the filter on a Session, easily causing leaks.
 
-`@TenantId` là cơ chế chuyên biệt cho discriminator multitenancy ở Hibernate 6+, liên kết tenant trực tiếp với Session. Không cần bật `@Filter` mỗi repository method để tái hiện cùng predicate khi `@TenantId` đã dùng đúng.
+`@TenantId` is the dedicated mechanism for discriminator multitenancy in Hibernate 6+, binding the tenant directly to the Session. You do not need to enable `@Filter` on every repository method to replicate the same predicate when `@TenantId` is used properly.
 
-### Khi nào vẫn dùng `@Filter`?
+### When Should `@Filter` Still Be Used?
 
-- Soft/business visibility rules: active records, status.
-- Quy tắc lọc phụ thuộc project/permissions bên trong tenant.
-- Khoảng thời gian hiệu lực.
-- Đọc dữ liệu với điều kiện nghiệp vụ không chỉ tenant.
+- Soft/business visibility rules: active records, statuses.
+- Filtering rules depending on projects/permissions inside a tenant.
+- Effective date ranges.
+- Reading data with business conditions beyond the tenant.
 
-Nhưng đừng dùng filter như thay thế cho authorization hoặc RLS. Với Hibernate 5 không có `@TenantId`, một filter tenant tự viết cần được review bật/tắt và các loading paths đặc biệt.
+Never use a filter as a replacement for authorization or RLS. On Hibernate 5 without `@TenantId`, custom tenant filters require reviewing enable/disable paths and special loading paths.
 
-## 42. Soft delete không giống tenant partition
+## 42. Soft Delete Is Not Tenant Partitioning
 
-Ví dụ:
+Example:
 
 ```java
 @SoftDelete
@@ -1805,53 +1805,53 @@ public class PurchaseOrder {
 }
 ```
 
-Hibernate `@SoftDelete` hỗ trợ một số kiểu soft deletion từ những phiên bản Hibernate nhất định, nhưng nó trả lời: “Bản ghi đã bị xóa mềm chưa?”, không trả lời “thuộc tổ chức nào?”.
+Hibernate `@SoftDelete` supports certain soft-deletion patterns in supporting Hibernate versions, yet it answers "Has this record been soft-deleted?", not "Which organization owns it?".
 
-Có thể cần đồng thời:
+Both may be needed simultaneously:
 
 ```text
 tenant_id = :currentTenant
 AND deleted = false
 ```
 
-Không dùng `deleted=false` thay tenant filter; cũng không dùng tenant isolation thay authorization/soft-delete rules.
+Never use `deleted=false` instead of a tenant filter; likewise, never use tenant isolation in place of authorization or soft-delete rules.
 
-## 43. @TenantId không tự bảo đảm tính nhất quán của báo cáo
+## 43. `@TenantId` Does Not Automatically Ensure Report Consistency
 
-Một ORM query:
+An ORM query:
 
 ```hql
 select count(o), sum(o.amount)
 from PurchaseOrder o
 ```
 
-trong tenant-aware Session có thể được tenant-scoped.
+in a tenant-aware Session can be tenant-scoped.
 
-Nhưng báo cáo SQL riêng:
+However, a standalone SQL report:
 
 ```sql
 SELECT COUNT(*), SUM(amount)
 FROM purchase_orders;
 ```
 
-có thể gộp mọi tenants nếu thiếu filter/RLS.
+can aggregate all tenants if missing filters/RLS.
 
-Các trường hợp dễ quên:
+Easy-to-miss paths:
 
-- Export CSV chạy bằng `JdbcTemplate`.
-- BI dashboard kết nối trực tiếp read replica.
+- CSV exports run via `JdbcTemplate`.
+- BI dashboards querying a read replica directly.
 - Scheduled monthly billing.
-- Search index được build từ CDC.
-- Data lake import.
+- Search indexes built from CDC.
+- Data lake imports.
 - Materialized views.
-- Distributed cache aggregate.
-- Admin reports bypass repository.
+- Distributed aggregate caches.
+- Admin reports bypassing repositories.
 
-Mỗi pipeline cần tenant scoping/cross-tenant authorization **độc lập**, không dựa vào việc ở một entity đã viết `@TenantId`.
+Every pipeline needs **independent** tenant scoping/cross-tenant authorization, never relying on `@TenantId` placed on an entity.
 
-## 44. Search index và external projections
+## 44. Search Indexes and External Projections
 
-Nếu dữ liệu Order được chuyển sang Elasticsearch/OpenSearch hoặc một search engine khác:
+If Order data is synced to Elasticsearch/OpenSearch or another search engine:
 
 ```json
 {
@@ -1861,15 +1861,15 @@ Nếu dữ liệu Order được chuyển sang Elasticsearch/OpenSearch hoặc m
 }
 ```
 
-Một query search phải lọc theo `tenantId` (hoặc index-per-tenant/security mechanism tương đương).
+Search queries must filter by `tenantId` (or use index-per-tenant/equivalent security mechanisms).
 
-`@TenantId` trên JPA entity **không tự thêm filter vào search query, Kafka stream hoặc Redis key**.
+`@TenantId` on a JPA entity **does not automatically add filters to search queries, Kafka streams, or Redis keys**.
 
-Nếu search index trả IDs của nhiều tenants rồi ứng dụng gọi `EntityManager.find` để hydrate, Hibernate có thể không trả entity cross-tenant, nhưng dữ liệu thô/search hit metadata đã có thể bị lộ ở lớp search. Phải lọc sớm tại source.
+If a search index returns IDs across multiple tenants and the app calls `EntityManager.find` to hydrate them, Hibernate may withhold cross-tenant entities, yet raw data or hit metadata may already leak at the search layer. Filter early at the source.
 
-## 45. Sự kiện, outbox và background jobs
+## 45. Events, Outbox, and Background Jobs
 
-Một event:
+An event:
 
 ```java
 public record OrderCreatedEvent(
@@ -1879,19 +1879,19 @@ public record OrderCreatedEvent(
 ) {}
 ```
 
-sử dụng tenant ID để worker biết phạm vi làm việc.
+uses the tenant ID so workers know their operating scope.
 
-Nhưng:
+However:
 
-- Tenant trên event phải được ký/xác thực hoặc đi qua trusted messaging route theo threat model.
-- Worker phải validate sender và quyền truy cập tenant.
-- Mở Session cho tenant trước khi truy vấn.
-- Không truyền Hibernate entity/proxy qua message.
-- Không dùng thread-local còn sót từ message trước.
-- Consumer idempotency key nên cân nhắc tenant scope.
-- Tenant và eventId không nên làm lộ dữ liệu trong logs/metrics quá mức.
+- The event's tenant must be signed/verified or travel via a trusted messaging path per your threat model.
+- The worker must validate the sender and tenant permissions.
+- Open a Session for the tenant before querying.
+- Never pass Hibernate entities/proxies inside messages.
+- Never rely on a leftover `ThreadLocal` from the previous message.
+- Consumer idempotency keys should account for tenant scope.
+- Tenants and event IDs must not over-expose data in logs/metrics.
 
-### Một worker xử lý nhiều tenants
+### One Worker Processing Multiple Tenants
 
 ```text
 Message alpha/order101
@@ -1909,548 +1909,548 @@ Message beta/order102
   -> clear
 ```
 
-Không dùng một transaction/persistence context chứa hai tenant requests chỉ vì chúng nằm trong cùng batch Kafka.
+Never pack two tenant requests into the same transaction/persistence context merely because they arrived in the same Kafka batch.
 
-## 46. Audit/Envers trong môi trường multi-tenant
+## 46. Audit/Envers in Multi-Tenant Environments
 
-Nếu dùng Hibernate Envers cho các entity tenant-partitioned, lịch sử có thể được lưu trong bảng audit chung. Cần đánh giá:
+When using Hibernate Envers on tenant-partitioned entities, history may be stored in shared audit tables. Evaluate:
 
-- Audit rows có đủ tenant context để phân quyền truy vấn không?
-- Revision metadata có actor, tenant, request ID đúng không?
-- Envers AuditReader queries có bị tenant-scoped đúng như yêu cầu version/mapping không?
-- Native SQL truy vấn `_AUD` có tenant predicate không?
-- Người dùng có thể xem lịch sử của tenant khác qua ID không?
-- Backup/retention có phân biệt tenant không?
+- Do audit rows carry enough tenant context to authorize queries?
+- Does revision metadata accurately record actor, tenant, and request ID?
+- Are Envers `AuditReader` queries tenant-scoped as needed by your version/mapping?
+- Does native SQL querying `*_AUD` include a tenant predicate?
+- Can a user view another tenant's history by guessing an ID?
+- Do backup/retention policies distinguish tenants?
 
-Không mặc định `@TenantId` trên entity hiện tại có nghĩa **mọi audit table, query lịch sử hoặc third-party audit tool** tự có isolation tương đương. Cần integration test và enforce tenant authorization ở application/audit boundaries.
+Do not assume `@TenantId` on the current entity automatically gives **every audit table, history query, or third-party audit tool** equivalent isolation. Write integration tests and enforce tenant authorization at application/audit boundaries.
 
-## 47. Không đổ toàn bộ lỗi lên @TenantId
+## 47. Do Not Blame Everything on `@TenantId`
 
-Nếu một user thấy dữ liệu tenant khác, có thể nguyên nhân là:
+If a user sees another tenant's data, the root cause may be:
 
-- Tenant resolver lấy từ header chưa validate.
-- Session được mở trước khi tenant context được set.
-- Session bị reuse sau tenant switch.
-- Native SQL không có `WHERE tenant_id`.
-- Cache của ứng dụng key theo ID nhưng thiếu tenant.
-- Search index/query bỏ tenant filter.
-- DB table có row sai tenant do external writer.
-- Association không có composite FK.
-- Report/export pipeline đọc toàn bộ tenants.
-- Root-tenant privilege bị cấp sai.
-- Tenant filter missing trong Hibernate version cũ.
-- Object được lưu tạm rồi serialize sau khi chuyển context.
-- RLS session setting bị leak qua pooled connections.
+- Tenant resolver reading an unvalidated header.
+- Session opened before tenant context was set.
+- Session reused after switching tenants.
+- Native SQL missing `WHERE tenant_id`.
+- Application cache keyed by ID without tenant.
+- Search index/query omitting the tenant filter.
+- DB table holding a wrong-tenant row from an external writer.
+- Association lacking a composite FK.
+- Report/export pipeline reading across all tenants.
+- Root-tenant privilege wrongly granted.
+- Missing tenant filter in an older Hibernate version.
+- Temporary object cached and serialized after switching contexts.
+- RLS session setting leaked across pooled connections.
 
-`@TenantId` giúp giảm một lớp lỗi phổ biến nhưng không chịu trách nhiệm thay mọi ranh giới.
+`@TenantId` eliminates a common class of bugs but cannot cover every boundary by itself.
 
-## 48. Khi nào shared-schema không phù hợp?
+## 48. When Is Shared-Schema Unsuitable?
 
-Shared-schema có thể tiết kiệm vận hành khi nhiều tenants nhỏ, nhưng có những đánh đổi:
+Shared-schema saves operational overhead for many small tenants, yet involves trade-offs:
 
-- Khó restore chỉ một tenant từ backup chung.
-- Một truy vấn/index sai có thể ảnh hưởng toàn tenants.
-- Cần kiểm soát tenant predicate xuyên mọi hệ thống.
-- Một tenant lớn gây noisy-neighbor về CPU/IO/locks.
-- Retention và data residency riêng có thể khó hơn.
-- Quyền DBA/admin trên DB chung có phạm vi rộng.
-- Migration schema ảnh hưởng tất cả tenants cùng lúc.
+- Hard to restore a single tenant from a shared backup.
+- A bad query or index can impact all tenants.
+- Requires enforcing tenant predicates across every system.
+- One huge tenant causes noisy-neighbor CPU/I/O/lock contention.
+- Custom retention and data residency are harder.
+- DBA/admin privileges on a shared DB have wide blast radius.
+- Schema migrations impact all tenants simultaneously.
 
-Khi có yêu cầu isolation pháp lý/mức dịch vụ cao, database-per-tenant hoặc schema-per-tenant có thể phù hợp hơn. `@TenantId` không phải lý do duy nhất để chọn shared schema.
+With strict legal or SLA isolation requirements, database-per-tenant or schema-per-tenant may fit better. `@TenantId` is not a reason by itself to pick shared schema.
 
-## 49. Một khung quyết định kiến trúc
+## 49. An Architectural Decision Framework
 
-| Yêu cầu | Shared schema + `@TenantId` | Schema/database riêng |
+| Requirement | Shared schema + `@TenantId` | Separate schema/database |
 | --- | --- | --- |
-| Rất nhiều tenants nhỏ | Thường vận hành gọn | Có overhead provisioning |
-| Query/report cross-tenant hợp lệ | Dễ thực hiện ở DB nhưng phải chặn lạm quyền | Cần kết hợp nhiều sources |
-| Restore từng tenant | Có thể khó | Thường dễ khoanh vùng hơn |
-| Database privilege isolation | Cần RLS/roles/controls | Tự nhiên hơn theo DB/schema |
-| Cập nhật schema | Một migration chung | Nhiều schema/databases |
-| Data residency | Cần partition/routing nâng cao | Dễ phân vùng vật lý |
-| Nguy cơ quên tenant predicate | `@TenantId` giảm cho ORM paths | Connection routing là ranh giới khác |
-| SQL/JDBC bên ngoài Hibernate | Bắt buộc tự phân vùng | Vẫn cần chọn đúng DB/schema |
+| Very many small tenants | Usually streamlined operations | Provisioning overhead |
+| Legitimate cross-tenant queries/reports | Easy at DB level, must guard against abuse | Must aggregate across sources |
+| Per-tenant restore | Can be hard | Usually easier to isolate |
+| Database privilege isolation | Needs RLS/roles/controls | More natural per DB/schema |
+| Schema updates | One shared migration | Multiple schemas/databases |
+| Data residency | Needs advanced partitioning/routing | Easy physical partitioning |
+| Risk of missing tenant predicate | `@TenantId` reduces risk on ORM paths | Connection routing is a separate boundary |
+| SQL/JDBC outside Hibernate | Must partition manually | Still must pick the right DB/schema |
 
-Nhiều hệ thống kết hợp: tenants nhỏ ở shared schema, tenants lớn hoặc có yêu cầu riêng ở database khác. Khi đó phải quản lý cả tenant→storage routing và tenant→row scoping, không tự coi chúng như một cơ chế đồng nhất.
+Many systems combine models: small tenants in shared schema, large or regulated tenants in dedicated databases. That requires managing both tenant → storage routing and tenant → row scoping, rather than treating them as a single uniform mechanism.
 
-## 50. Những lỗi thường gặp
+## 50. Common Mistakes
 
-### Lỗi 1: hiểu `@TenantId` là database-per-tenant
+### Mistake 1: Thinking `@TenantId` Means Database-per-Tenant
 
-Không đúng; nó phục vụ discriminator-based sharing.
+Incorrect; it serves discriminator-based sharing.
 
-**Sửa:** chọn đúng model và connection strategy.
+**Fix:** pick the right model and connection strategy.
 
-### Lỗi 2: lấy tenant từ request header mà không kiểm tra membership
+### Mistake 2: Reading Tenant from Request Header Without Checking Membership
 
-User có thể giả tenant khác.
+Users can spoof other tenants.
 
-**Sửa:** authentication + authorization trước khi tạo tenant context.
+**Fix:** authenticate and authorize before creating tenant context.
 
-### Lỗi 3: tự set tenantId trong entity constructor
+### Mistake 3: Setting `tenantId` Manually in the Entity Constructor
 
-Hibernate sở hữu tenant value lúc persist.
+Hibernate owns the tenant value on persist.
 
-**Sửa:** tạo entity từ dữ liệu nghiệp vụ, để Session gán tenant.
+**Fix:** construct the entity from business data and let the Session assign the tenant.
 
-### Lỗi 4: cho phép setter đổi tenant của row đã persist
+### Mistake 4: Exposing a Setter to Change the Tenant of a Persisted Row
 
-Phá isolation, FK và audit.
+Breaks isolation, FKs, and audits.
 
-**Sửa:** không expose setter; transfer là workflow riêng.
+**Fix:** do not expose a setter; transfers require a dedicated workflow.
 
-### Lỗi 5: tenant resolver trả hardcoded fallback khi context thiếu
+### Mistake 5: Tenant Resolver Returning a Hardcoded Fallback When Context Is Missing
 
-Lỗi auth có thể biến thành truy cập tenant mặc định.
+Auth bugs become default-tenant access.
 
-**Sửa:** fail closed, xử lý tenantless jobs riêng.
+**Fix:** fail closed; handle tenantless jobs separately.
 
-### Lỗi 6: đổi ThreadLocal sau khi Session đã mở
+### Mistake 6: Mutating `ThreadLocal` After the Session Opens
 
-Session vẫn thuộc tenant cũ.
+The Session still belongs to the old tenant.
 
-**Sửa:** mở Session mới cho tenant mới.
+**Fix:** open a new Session for the new tenant.
 
-### Lỗi 7: không clear ThreadLocal sau request
+### Mistake 7: Not Clearing `ThreadLocal` After Requests
 
-Thread pool có thể rò tenant context sang request kế.
+Thread pools leak tenant context to the next request.
 
-**Sửa:** `try/finally` và context lifecycle phù hợp.
+**Fix:** `try/finally` and proper context lifecycles.
 
-### Lỗi 8: dùng mutable global variable làm current tenant
+### Mistake 8: Using a Mutable Global Variable as Current Tenant
 
-Hai requests song song đè nhau.
+Concurrent requests overwrite each other.
 
-**Sửa:** request/task scoped context hoặc explicit tenant Session.
+**Fix:** request/task-scoped context or explicit tenant Sessions.
 
-### Lỗi 9: nghĩ native SQL được lọc như JPQL
+### Mistake 9: Assuming Native SQL Is Filtered Like JPQL
 
-Native SQL không tự rewrite predicate.
+Native SQL does not automatically rewrite predicates.
 
-**Sửa:** explicit `tenant_id` filter/RLS.
+**Fix:** explicit `tenant_id` filters/RLS.
 
-### Lỗi 10: bulk JDBC DELETE không giới hạn tenant
+### Mistake 10: Bulk JDBC `DELETE` Without Tenant Restriction
 
-Có thể xóa rows toàn tenants.
+Can wipe rows across all tenants.
 
-**Sửa:** bắt buộc predicate tenant và guard rails ở DB/job.
+**Fix:** mandatory tenant predicates and DB/job guardrails.
 
-### Lỗi 11: HQL INSERT được xem giống `persist`
+### Mistake 11: Treating HQL `INSERT` Like `persist`
 
-Có thể không gọi tenant value generator/validation.
+May bypass tenant value generation/validation.
 
-**Sửa:** kiểm tra version và bind tenant rõ ở INSERT source/target.
+**Fix:** check your version and bind tenant explicitly in `INSERT` source/target.
 
-### Lỗi 12: mapping `@TenantId` nhưng không có NOT NULL ở DB
+### Mistake 12: Mapping `@TenantId` Without `NOT NULL` in the DB
 
-External writers có thể tạo rows vô chủ.
+External writers can insert ownerless rows.
 
-**Sửa:** backfill rồi enforce `NOT NULL`.
+**Fix:** backfill, then enforce `NOT NULL`.
 
-### Lỗi 13: coi `@TenantId` tự thành composite PK
+### Mistake 13: Assuming `@TenantId` Automatically Forms a Composite PK
 
-Không đúng nếu field không phải `@Id`.
+False unless the field is also `@Id`.
 
-**Sửa:** xác định PK global hoặc composite.
+**Fix:** explicitly decide between global or composite PKs.
 
-### Lỗi 14: composite ID dùng sai equals/hashCode
+### Mistake 14: Composite ID with Broken `equals`/`hashCode`
 
-Có thể lỗi entity identity, cache và collections.
+Breaks entity identity, caching, and collections.
 
-**Sửa:** ID class immutable/consistent và test.
+**Fix:** immutable/consistent ID class with tests.
 
-### Lỗi 15: business uniqueness đặt global không đúng
+### Mistake 15: Global Business Uniqueness Configured by Mistake
 
-Tenant beta bị chặn vì mã của alpha.
+Tenant `beta` blocked by `alpha`'s code.
 
-**Sửa:** `UNIQUE(tenant_id, business_key)`.
+**Fix:** `UNIQUE(tenant_id, business_key)`.
 
-### Lỗi 16: foreign key chỉ trên customer_id
+### Mistake 16: Foreign Key Only on `customer_id`
 
-Có thể link Order alpha tới Customer beta.
+Can link an `alpha` Order to a `beta` Customer.
 
-**Sửa:** composite FK `(tenant_id, customer_id)`.
+**Fix:** composite FK `(tenant_id, customer_id)`.
 
-### Lỗi 17: map cùng tenant_id hai lần đều writable
+### Mistake 17: Mapping the Same `tenant_id` Twice as Writable
 
-Có thể gây repeated column mapping error.
+Causes duplicate column mapping errors.
 
-**Sửa:** xác định write ownership và `insertable=false,updatable=false` cho joined column thích hợp.
+**Fix:** designate write ownership and mark `insertable=false, updatable=false` on the joined column.
 
-### Lỗi 18: entity toàn cục cũng gắn tenant discriminator
+### Mistake 18: Putting a Tenant Discriminator on Global Entities
 
-Global reference data trở nên “vô hình” với tenants hoặc bị nhân bản không cần thiết.
+Global reference data becomes "invisible" to tenants or unnecessarily duplicated.
 
-**Sửa:** phân loại global vs tenant-owned entities.
+**Fix:** classify global vs. tenant-owned entities.
 
-### Lỗi 19: cache Redis chỉ dùng ID
+### Mistake 19: Redis Cache Keyed Only by ID
 
-Có thể lẫn tenants khi IDs trùng hoặc data scope khác.
+Can mix tenants when IDs collide or data scopes differ.
 
-**Sửa:** cache key chứa validated tenant và quyền nếu cần.
+**Fix:** cache keys containing validated tenant and permissions if needed.
 
-### Lỗi 20: export/search quên tenant
+### Mistake 20: Exports/Search Forgetting the Tenant
 
-Hibernate không bảo vệ external engines.
+Hibernate does not protect external engines.
 
-**Sửa:** áp scope và authorization tại nguồn xuất/search.
+**Fix:** apply scoping and authorization at export/search sources.
 
-### Lỗi 21: chia sẻ EntityManager giữa hai tenants
+### Mistake 21: Sharing an `EntityManager` Between Two Tenants
 
-Persistence Context và tenant cố định không nên reuse.
+Persistence context and fixed tenant must not be reused.
 
-**Sửa:** session lifecycle theo tenant.
+**Fix:** scope Session lifecycle per tenant.
 
-### Lỗi 22: dùng root tenant cho tác vụ tiện lợi
+### Mistake 22: Using Root Tenant for Convenience
 
-Vô tình bypass isolation.
+Accidentally bypasses isolation.
 
-**Sửa:** root privilege giới hạn, audit và review.
+**Fix:** restrict, audit, and review root privileges.
 
-### Lỗi 23: RLS policy có nhưng DB role bypass
+### Mistake 23: RLS Policy Present While DB Role Bypasses It
 
-RLS không bảo vệ như mong đợi.
+RLS fails to protect as expected.
 
-**Sửa:** test roles, FORCE RLS/ownership và transaction-local context.
+**Fix:** test roles, `FORCE` RLS/ownership, and transaction-local context.
 
-### Lỗi 24: nghĩ @Transactional tự phân vùng tenant
+### Mistake 24: Thinking `@Transactional` Partitions Tenants Automatically
 
-Annotation quản lý transaction, không xác thực tenant.
+The annotation manages transactions, not tenant authentication.
 
-**Sửa:** resolver/context trước khi transaction mở.
+**Fix:** set resolver/context before the transaction opens.
 
-### Lỗi 25: dùng `@Filter` legacy nhưng quên bật
+### Mistake 25: Using Legacy `@Filter` and Forgetting to Enable It
 
-Một Session có thể đọc toàn bộ data.
+A Session can read all data.
 
-**Sửa:** dùng `@TenantId` khi thích hợp và test Hibernate version.
+**Fix:** use `@TenantId` where appropriate and test on your Hibernate version.
 
-### Lỗi 26: chỉ test một tenant
+### Mistake 26: Testing Only One Tenant
 
-Không phát hiện cross-tenant leak.
+Cannot detect cross-tenant leaks.
 
-**Sửa:** fixtures hai tenants, dữ liệu va chạm và negative assertions.
+**Fix:** two-tenant fixtures, colliding data, and negative assertions.
 
-### Lỗi 27: kết hợp soft-delete với tenant sai
+### Mistake 27: Mixing Soft Delete with Tenant Scoping Incorrectly
 
-Hai predicate xử lý hai vấn đề khác nhau.
+Two predicates solve two distinct problems.
 
-**Sửa:** test tenant scope, deleted state và authorization riêng.
+**Fix:** test tenant scope, deleted state, and authorization separately.
 
-### Lỗi 28: không xem xét Envers/history tables
+### Mistake 28: Overlooking Envers/History Tables
 
-Audit API có thể lộ lịch sử tenant khác.
+Audit APIs can expose another tenant's history.
 
-**Sửa:** kiểm tra audit schema và authorization.
+**Fix:** inspect audit schemas and authorization.
 
-### Lỗi 29: migration gán tenant giả cho mọi row
+### Mistake 29: Migration Assigning a Dummy Tenant to All Rows
 
-Có thể chuyển quyền dữ liệu sang sai tổ chức.
+Can grant ownership of data to the wrong organization.
 
-**Sửa:** mapping ownership và reconciliation trước backfill.
+**Fix:** map ownership and reconcile before backfilling.
 
-### Lỗi 30: xóa predicate tenant vì “ORM đã có sẵn” trong raw SQL
+### Mistake 30: Removing Tenant Predicate from Raw SQL Because "ORM Handles It"
 
-Một code review nhầm giữa HQL và JDBC có thể tạo leak nghiêm trọng.
+A code review confusing HQL and JDBC can introduce a critical leak.
 
-**Sửa:** phân loại query path và enforce nguyên tắc cho từng lớp.
+**Fix:** classify query paths and enforce rules per layer.
 
 ---
 
-## 51. Thực hành 1 — Tạo hai tenants
+## 51. Practice 1 — Creating Two Tenants
 
-Tạo các entities:
+Create entities:
 
 ```text
 Customer alpha: "A Corp"
 Customer beta:  "B Corp"
 ```
 
-Mở hai Hibernate Sessions khác tenant và persist mỗi Customer. Dùng SQL/ORM query xác nhận tenant_id được gán đúng.
+Open two Hibernate Sessions for different tenants and persist each Customer. Use SQL/ORM queries to verify `tenant_id` is populated accurately.
 
-## 52. Thực hành 2 — Query HQL tự động phân vùng
+## 52. Practice 2 — Automatically Partitioned HQL Queries
 
-Tạo Order `SO-001` ở cả alpha và beta; query:
+Create Order `SO-001` in both `alpha` and `beta`; query:
 
 ```hql
 from PurchaseOrder where orderNumber = :number
 ```
 
-trong hai Sessions. Mỗi Session phải chỉ thấy row của mình.
+in both Sessions. Each Session must see only its own row.
 
-## 53. Thực hành 3 — Truy cập ID tenant khác
+## 53. Practice 3 — Accessing Another Tenant's ID
 
-Dùng `EntityManager.find` từ alpha với ID thuộc beta, assert không được xem dữ liệu beta theo semantics ORM đã cấu hình. Thực hiện test bằng Persistence Context mới.
+Use `EntityManager.find` from `alpha` with an ID belonging to `beta`, asserting `beta`'s data cannot be read per configured ORM semantics. Run the test with a fresh Persistence Context.
 
-## 54. Thực hành 4 — Khóa trùng mã theo tenant
+## 54. Practice 4 — Per-Tenant Unique Codes
 
-Tạo constraint:
+Create constraint:
 
 ```sql
 UNIQUE(tenant_id, order_number)
 ```
 
-Kiểm tra alpha và beta đều tạo `SO-001` được, nhưng alpha không thể tạo hai Order cùng mã.
+Verify both `alpha` and `beta` can create `SO-001`, while `alpha` cannot create two Orders with the same code.
 
-## 55. Thực hành 5 — Composite foreign key
+## 55. Practice 5 — Composite Foreign Key
 
-Bổ sung `FOREIGN KEY(tenant_id, customer_id) REFERENCES customers(tenant_id,id)`.
+Add `FOREIGN KEY(tenant_id, customer_id) REFERENCES customers(tenant_id, id)`.
 
-Thử insert Order alpha liên kết Customer beta bằng SQL trong test và xác nhận DB từ chối. Sau đó thử ORM relation mapping với cùng constraints.
+Attempt via SQL in a test to insert an `alpha` Order linked to a `beta` Customer and verify the DB rejects it. Then test the ORM relation mapping under the same constraints.
 
-## 56. Thực hành 6 — Tenant resolver và context lifecycle
+## 56. Practice 6 — Tenant Resolver and Context Lifecycle
 
-Viết `CurrentTenantIdentifierResolver<String>` lấy tenant từ validated context.
+Write a `CurrentTenantIdentifierResolver<String>` reading the tenant from a validated context.
 
-Tạo request lifecycle có `try/finally`. Test request alpha sau đó beta trên cùng pooled thread không bị lẫn.
+Create a request lifecycle using `try/finally`. Test an `alpha` request followed by `beta` on the same pooled thread without cross-contamination.
 
-## 57. Thực hành 7 — Transaction boundary
+## 57. Practice 7 — Transaction Boundary
 
-Thử set tenant ở:
+Attempt setting the tenant in:
 
-1. Web filter trước service.
-2. Ngay trong method `@Transactional` sau khi repository đã được dùng.
-3. Thread khác trong `CompletableFuture`.
+1. A web filter before the service.
+2. Inside the `@Transactional` method after the repository has already been used.
+3. Another thread inside `CompletableFuture`.
 
-Giải thích vì sao chỉ cách thứ nhất phù hợp theo request/Session lifecycle nếu framework thực thi như mô hình.
+Explain why only the first approach fits the request/Session lifecycle when the framework executes per this model.
 
-## 58. Thực hành 8 — Native SQL bypass
+## 58. Practice 8 — Native SQL Bypass
 
-Trong test database không bật RLS, chạy native SELECT không có predicate và xem kết quả nhiều tenants. Thêm `tenant_id=:tenantId`, assert đúng. Không expose test query không lọc ra API production.
+In a test database without RLS enabled, run an unfiltered native `SELECT` and observe multi-tenant results. Add `tenant_id=:tenantId` and assert correctness. Never expose the unfiltered test query in a production API.
 
-## 59. Thực hành 9 — Bulk updates
+## 59. Practice 9 — Bulk Updates
 
-Chạy HQL UPDATE và raw SQL UPDATE trên dữ liệu của hai tenants trong môi trường test. Kiểm tra SQL được Hibernate sinh, tenant scoping, L1 cache stale và kết quả sau commit.
+Run HQL `UPDATE` and raw SQL `UPDATE` across two tenants' data in a test environment. Inspect Hibernate-generated SQL, tenant scoping, stale L1 caches, and post-commit results.
 
-## 60. Thực hành 10 — Composite ID
+## 60. Practice 10 — Composite ID
 
-Thiết kế `@IdClass` với `@Id @TenantId` (trên phiên bản hỗ trợ), chèn local ID 1 cho alpha và beta, test khóa ghép, lookup và associations.
+Design `@IdClass` with `@Id @TenantId` (on a supporting version), insert local ID 1 for both `alpha` and `beta`, and test composite keys, lookups, and associations.
 
-## 61. Thực hành 11 — Cache key
+## 61. Practice 11 — Cache Keys
 
-Tạo custom cache key chỉ bằng Order ID và cho thấy thiết kế có nguy cơ leak khi IDs local trùng. Sửa thành tenant + ID và test cached DTO giữa hai tenants.
+Create a custom cache keyed solely by Order ID and demonstrate the leak risk when local IDs collide. Fix it to tenant + ID and test cached DTOs across two tenants.
 
-## 62. Thực hành 12 — Async job
+## 62. Practice 12 — Async Jobs
 
-Đưa `tenantId` và `orderId` vào message được xác thực; xử lý qua worker thread. Mỗi message cần context/Session mới; kiểm tra không rò tenant khi lỗi/retry.
+Put `tenantId` and `orderId` into a verified message and process on a worker thread. Each message needs a fresh context/Session; verify no tenant leaks on errors/retries.
 
-## 63. Thực hành 13 — Reporting aggregate
+## 63. Practice 13 — Reporting Aggregates
 
-So sánh COUNT/SUM theo ORM tenant-scoped query và native SQL. Với raw SQL, dùng tenant predicate hoặc DB RLS; test không cộng dữ liệu của beta vào báo cáo alpha.
+Compare `COUNT`/`SUM` via an ORM tenant-scoped query versus native SQL. For raw SQL, add a tenant predicate or DB RLS; verify `beta` data is never included in `alpha`'s report.
 
-## 64. Thực hành 14 — RLS defense in depth
+## 64. Practice 14 — RLS Defense in Depth
 
-Trên PostgreSQL test DB:
+On a PostgreSQL test DB:
 
-- Tạo RLS policy dựa trên transaction tenant variable.
-- Dùng role không bypass RLS.
-- Test SQL SELECT/INSERT/UPDATE/DELETE.
-- Test connection pool reuse, thiếu tenant setting và tenant switching.
+- Create an RLS policy based on a transaction tenant variable.
+- Use a role without RLS bypass.
+- Test SQL `SELECT`/`INSERT`/`UPDATE`/`DELETE`.
+- Test connection pool reuse, missing tenant setting, and tenant switching.
 
-Chú ý rằng đây là phần DB policy tự cấu hình, không do `@TenantId` tự triển khai.
+Note that this DB policy must be configured separately and is not deployed automatically by `@TenantId`.
 
-## 65. Thực hành 15 — Tenant migration
+## 65. Practice 15 — Tenant Migration
 
-Thêm `tenant_id` vào bảng legacy, backfill từ owner mapping thực tế, thêm constraints/indexes, triển khai resolver và test rollback/mixed-version writers trong môi trường staging.
+Add `tenant_id` to a legacy table, backfill from real owner mappings, add constraints/indexes, deploy the resolver, and test rollbacks/mixed-version writers in staging.
 
-## 66. Câu hỏi tự kiểm tra
+## 66. Self-Check Questions
 
-**1. `@TenantId` dùng cho mô hình multi-tenant nào?**
+**1. Which multi-tenant model does `@TenantId` serve?**
 
-Shared-schema/discriminator-based, trong đó rows cùng bảng được phân biệt bằng tenant column.
+Shared-schema/discriminator-based, where rows in the same table are separated by a tenant column.
 
-**2. Có phải annotation Jakarta Persistence portable không?**
+**2. Is it a portable Jakarta Persistence annotation?**
 
-Không. Nó là API Hibernate.
+No. It is a Hibernate API.
 
-**3. Từ phiên bản Hibernate nào có `@TenantId`?**
+**3. Since which Hibernate version has `@TenantId` existed?**
 
 Hibernate ORM 6.0.
 
-**4. TenantId được gán lúc nào?**
+**4. When is `TenantId` assigned?**
 
-Khi entity được làm persistent thông qua cơ chế ORM tương ứng, từ tenant của Session.
+When the entity becomes persistent through the corresponding ORM mechanism, from the Session's tenant.
 
-**5. Có nên lấy tenant từ JSON body trực tiếp để set entity không?**
+**5. Should the tenant be taken directly from a JSON body to populate an entity?**
 
-Không; phải xác thực và authorize active tenant, để ORM gán field.
+No; authenticate and authorize the active tenant, and let ORM assign the field.
 
-**6. Tenant gắn với query hay Session?**
+**6. Is the tenant bound to a query or to a Session?**
 
-Gắn với Session/EntityManager; các mapped operations áp dụng tenant của Session.
+Bound to the `Session`/`EntityManager`; mapped operations apply the Session's tenant.
 
-**7. Đổi ThreadLocal có retarget Session cũ không?**
+**7. Does changing `ThreadLocal` retarget an existing Session?**
 
-Không.
+No.
 
-**8. `clear()` có đổi tenant không?**
+**8. Does `clear()` change the tenant?**
 
-Không, chỉ xử lý persistence context.
+No, it only clears the persistence context.
 
-**9. Cách mở Session trực tiếp theo tenant?**
+**9. How do you open a Session directly for a tenant?**
 
 `sessionFactory.withOptions().tenantIdentifier(tenantId).openSession()`.
 
-**10. Làm sao chọn tenant khi container tạo Session?**
+**10. How is the tenant selected when a container creates the Session?**
 
-Cấu hình `CurrentTenantIdentifierResolver` từ context đáng tin.
+Configure `CurrentTenantIdentifierResolver` backed by a trusted context.
 
-**11. Tên property resolver trong Hibernate là gì?**
+**11. What is the Hibernate property name for the resolver?**
 
 `hibernate.tenant_identifier_resolver`.
 
-**12. Resolver có phải authorization service không?**
+**12. Is the resolver an authorization service?**
 
-Không. Nó chọn tenant context; quyền của principal phải được kiểm tra riêng.
+No. It resolves tenant context; principal permissions must be checked separately.
 
-**13. Native SQL có tự được thêm tenant WHERE không?**
+**13. Does native SQL automatically receive a tenant `WHERE` clause?**
 
-Không.
+No.
 
-**14. Native entity result mapping có tự biến raw SQL thành tenant-safe không?**
+**14. Does native entity result mapping make raw SQL tenant-safe automatically?**
 
-Không nên giả định; SQL text phải tự giới hạn tenant hoặc dựa vào DB policy đúng.
+Never assume so; the SQL text must restrict the tenant itself or rely on proper DB policies.
 
-**15. HQL bulk UPDATE/DELETE có giống native bulk SQL không?**
+**15. Are HQL bulk `UPDATE`/`DELETE` identical to native bulk SQL?**
 
-Không. Hibernate hiện đại có tenant-aware mapped mutation semantics; native SQL phải tự bảo vệ. Cần test version cụ thể.
+No. Modern Hibernate provides tenant-aware mapped mutation semantics; native SQL must be guarded manually. Test on your exact version.
 
-**16. HQL INSERT có tự gán @TenantId như persist không?**
+**16. Does HQL `INSERT` automatically assign `@TenantId` like `persist`?**
 
-Không nên giả định. Hibernate hiện đại phân biệt HQL INSERT với entity persist và yêu cầu cung cấp tenant ở target.
+Never assume so. Modern Hibernate distinguishes HQL `INSERT` from entity persist and requires supplying the tenant in the target.
 
-**17. Nếu tenant field không là @Id, nó có tự thành composite PK không?**
+**17. If the tenant field is not `@Id`, does it automatically become a composite PK?**
 
-Không.
+No.
 
-**18. Khi nào cần composite PK?**
+**18. When is a composite PK needed?**
 
-Khi muốn định danh local trong tenant, cùng local ID có thể xuất hiện ở nhiều tenants và mapping hỗ trợ.
+When tenant-local identifiers are desired, the same local ID can appear across multiple tenants, and mappings support it.
 
-**19. `UNIQUE(order_number)` có đúng nếu mã đơn chỉ unique trong tenant?**
+**19. Is `UNIQUE(order_number)` right if order numbers are unique only per tenant?**
 
-Không. Cần `UNIQUE(tenant_id, order_number)`.
+No. You need `UNIQUE(tenant_id, order_number)`.
 
-**20. Vì sao composite foreign key có ích?**
+**20. Why are composite foreign keys useful?**
 
-Ngăn bản ghi tenant alpha trỏ tới entity tenant beta ngay cả khi SQL ngoài ORM tạo association.
+They prevent an `alpha` record from pointing to a `beta` entity even when non-ORM SQL creates the association.
 
-**21. @TenantId có thay RLS không?**
+**21. Does `@TenantId` replace RLS?**
 
-Không. RLS bảo vệ ở database level nếu được triển khai đúng; Hibernate chỉ bảo vệ các ORM paths của nó.
+No. RLS protects at the database level when implemented properly; Hibernate protects only its ORM paths.
 
-**22. Tenant variable trong PostgreSQL RLS phải lấy từ đâu?**
+**22. Where must the tenant variable in PostgreSQL RLS come from?**
 
-Từ validated application context, set đúng transaction/connection và không để client chọn tùy ý.
+From a validated application context, set on the right transaction/connection without letting clients pick arbitrarily.
 
-**23. L2 cache của Hibernate có tính tenant scope không?**
+**23. Does Hibernate's L2 cache account for tenant scope?**
 
-Hibernate multi-tenancy thiết kế cache keys tenant-aware, nhưng custom caches phải tự scope.
+Hibernate multi-tenancy designs tenant-aware cache keys, but custom caches must be scoped manually.
 
-**24. Vì sao Redis key chỉ dùng ID có thể nguy hiểm?**
+**24. Why can a Redis key using only ID be dangerous?**
 
-Cùng ID có thể tồn tại giữa tenants hoặc cache entry có data scope không phù hợp.
+Identical IDs may exist across tenants, or cache entries may have incompatible data scopes.
 
-**25. @TenantId có ngăn N+1 và LazyInitializationException không?**
+**25. Does `@TenantId` prevent N+1 queries and `LazyInitializationException`?**
 
-Không. Cần fetch plan/DTO mapping bình thường.
+No. Standard fetch plans/DTO mappings are still required.
 
-**26. Tenant root là gì?**
+**26. What is a root tenant?**
 
-Một privileged tenant context được resolver đánh dấu theo API Hibernate để truy cập nhiều partitions khi được hỗ trợ. Không phải quyền mặc định cho mọi admin.
+A privileged tenant context marked by the resolver per Hibernate's API to access multiple partitions when supported. Not a default privilege for every admin.
 
-**27. `@Filter` và `@TenantId` khác nhau?**
+**27. How do `@Filter` and `@TenantId` differ?**
 
-Filter là điều kiện động có thể cần enable; `@TenantId` là cơ chế tenant-specific trên Session của Hibernate 6+.
+A filter is a dynamic condition that may need enabling; `@TenantId` is Hibernate 6+'s Session-level tenant-specific mechanism.
 
-**28. Vì sao soft-delete không thay tenant isolation?**
+**28. Why does soft-delete not replace tenant isolation?**
 
-Soft delete chỉ chọn rows chưa xóa, không phân biệt tổ chức.
+Soft delete only selects non-deleted rows; it does not distinguish organizations.
 
-**29. Hai tenants dùng chung bảng có thể có cùng business key không?**
+**29. Can two tenants sharing a table have the same business key?**
 
-Có nếu constraints được đặt theo tenant, ví dụ `UNIQUE(tenant_id, sku)`.
+Yes, if constraints are scoped per tenant, such as `UNIQUE(tenant_id, sku)`.
 
-**30. Tại sao job export dùng JdbcTemplate cần audit?**
+**30. Why does an export job using `JdbcTemplate` need auditing?**
 
-Vì JDBC không tự nhận Hibernate tenant predicate.
+Because JDBC does not automatically inherit Hibernate tenant predicates.
 
-**31. Một background worker cần làm gì trước khi query?**
+**31. What must a background worker do before querying?**
 
-Validate tenant từ message/task, thiết lập context, mở Session/transaction mới và clear sau khi xong.
+Validate the tenant from the message/task, set context, open a new Session/transaction, and clear afterward.
 
-**32. Vì sao một test chỉ có tenant alpha là thiếu?**
+**32. Why is a test with only tenant `alpha` insufficient?**
 
-Không thể phát hiện leak từ beta hoặc tenant switching/cache collisions.
+It cannot detect leaks from `beta`, tenant switching bugs, or cache collisions.
 
-**33. Có thể lấy tenant từ URL nếu user gửi không?**
+**33. Can the tenant be read from a URL supplied by the user?**
 
-Chỉ sau khi xác thực và xác nhận quyền trên tenant được chọn.
+Only after authenticating and verifying permission on the selected tenant.
 
-**34. Khi migrate bảng cũ, có thể gán cùng tenant cho mọi row không?**
+**34. When migrating an old table, can the same tenant be assigned to all rows?**
 
-Chỉ khi bằng chứng domain/data xác nhận toàn bộ rows thật sự thuộc tenant ấy.
+Only when domain/data evidence confirms all rows truly belong to that tenant.
 
-**35. Nguyên tắc an toàn quan trọng nhất là gì?**
+**35. What is the single most important safety rule?**
 
-Tenant phải được xác thực/authorize trước khi Session mở; ORM mapping, database constraints và mọi đường truy cập ngoài ORM phải có cách giữ đúng phạm vi tenant.
+The tenant must be authenticated/authorized before the Session opens; ORM mappings, database constraints, and all non-ORM access paths must preserve tenant scope.
 
-## 67. Checklist production
+## 67. Production Checklist
 
-Trước khi triển khai `@TenantId`:
+Before deploying `@TenantId`:
 
-1. [ ] Đã chọn đúng mô hình shared-schema và xác định những entities tenant-owned.
-2. [ ] Dùng Hibernate phiên bản hỗ trợ annotation.
-3. [ ] `tenant_id` có schema type, `NOT NULL` và index phù hợp.
-4. [ ] Tenant ID type nhất quán trong mappings.
-5. [ ] Có resolver/Session creation nhận tenant từ validated identity context.
-6. [ ] Không có default tenant unsafe cho request thiếu auth.
-7. [ ] Tenant context được tạo trước transaction/EntityManager và clear đúng lifecycle.
-8. [ ] Không reuse Session giữa tenants.
-9. [ ] Các entities và relationships không bị bỏ quên tenant scope.
-10. [ ] PK model là global hoặc composite có chủ đích.
-11. [ ] Business uniqueness được scope theo tenant.
-12. [ ] Foreign keys ngăn cross-tenant references.
-13. [ ] Native SQL, JdbcTemplate, stored procedures và custom SQL được review.
-14. [ ] Bulk HQL/Criteria INSERT/UPDATE/DELETE được test trên version thực.
-15. [ ] Có authorization trong tenant, không chỉ isolation.
-16. [ ] Có RLS/DB privileges nếu threat model yêu cầu.
-17. [ ] Cache keys, search indexes và reports có tenant scope.
-18. [ ] DTO không trả entity/proxy và field nhạy cảm không cần thiết.
-19. [ ] Async jobs propagate tenant an toàn, dọn context sau retry/exception.
-20. [ ] Audit/Envers/history APIs không lộ tenants khác.
-21. [ ] Migration/backfill xử lý dữ liệu legacy và old writers đúng.
-22. [ ] Integration tests có ít nhất hai tenants và negative assertions.
-23. [ ] Monitoring có cảnh báo cross-tenant mismatch và coverage tests.
-24. [ ] Có kế hoạch vận hành cho tenant lớn, archive/restore và data residency.
-25. [ ] Root-tenant privilege được bảo vệ và audit rõ.
+1. [ ] Shared-schema model explicitly chosen and tenant-owned entities identified.
+2. [ ] Running a Hibernate version supporting the annotation.
+3. [ ] `tenant_id` has proper schema type, `NOT NULL`, and indexes.
+4. [ ] Tenant ID type is consistent across mappings.
+5. [ ] Resolver/Session creation pulls tenant from a validated identity context.
+6. [ ] No unsafe default tenant for unauthenticated requests.
+7. [ ] Tenant context created before transaction/`EntityManager` and cleaned up per lifecycle.
+8. [ ] Sessions are never reused across tenants.
+9. [ ] No entities or relationships missing tenant scope.
+10. [ ] PK model is intentionally global or composite.
+11. [ ] Business uniqueness is scoped per tenant.
+12. [ ] Foreign keys prevent cross-tenant references.
+13. [ ] Native SQL, `JdbcTemplate`, stored procedures, and custom SQL reviewed.
+14. [ ] Bulk HQL/Criteria `INSERT`/`UPDATE`/`DELETE` tested on the real version.
+15. [ ] In-tenant authorization enforced, not isolation alone.
+16. [ ] RLS/DB privileges configured if required by threat model.
+17. [ ] Cache keys, search indexes, and reports are tenant-scoped.
+18. [ ] DTOs do not leak entities/proxies or unnecessary sensitive fields.
+19. [ ] Async jobs propagate tenants safely and clean context after retries/exceptions.
+20. [ ] Audit/Envers/history APIs do not leak other tenants.
+21. [ ] Migrations/backfills handle legacy data and old writers safely.
+22. [ ] Integration tests include at least two tenants and negative assertions.
+23. [ ] Monitoring alerts on cross-tenant mismatches and test coverage.
+24. [ ] Operational plan exists for large tenants, archive/restore, and data residency.
+25. [ ] Root-tenant privileges are strictly protected and audited.
 
-## 68. Tổng kết
+## 68. Summary
 
-- **`@TenantId` là annotation của Hibernate 6+** dành cho các entity dùng chung bảng nhưng phân vùng rows theo tenant.
-- Hibernate **gán tenant ID từ Session khi persist** và giới hạn các thao tác ORM mapped được hỗ trợ theo tenant hiện tại.
-- **Tenant là context của Session**, không phải một tham số tùy ý có thể đổi giữa các query trong cùng persistence context.
-- `CurrentTenantIdentifierResolver` giúp tích hợp tenant đã được xác thực vào Session creation; `hibernate.tenant_identifier_resolver` là cấu hình quan trọng.
-- **Tenant header, subdomain hoặc message field không phải bằng chứng quyền**. Phải kiểm tra membership/authorization trước.
-- **Native SQL, JDBC, stored procedures và custom SQL không tự nhận predicate của `@TenantId`**; cần SQL tenant-aware hoặc DB policy như RLS.
-- Một **non-ID `@TenantId` không tự thêm tenant vào PK**. Chọn global IDs hoặc composite IDs, cùng constraints đúng phạm vi.
-- **Composite foreign key và tenant-scoped unique constraints** giúp ngăn dữ liệu quan hệ sai ngay trong DB, kể cả khi writer bỏ qua ORM.
-- L1/L2/cache và external projections cần tenant context đúng; custom application cache phải tự phân vùng.
-- **Async context, rolling deployment, reporting, audit và migration** là các vùng dễ quên tenant scope.
-- Test ít nhất hai tenants với dữ liệu trùng business keys, thử wrong-tenant IDs, native SQL, relationships, bulk writes và cache.
-- `@TenantId` là một phần của **defense in depth**, không thay authorization, schema constraints hoặc bảo vệ database.
+- **`@TenantId` is a Hibernate 6+ annotation** for entities sharing tables while partitioning rows by tenant.
+- Hibernate **assigns the tenant ID from the Session on persist** and restricts supported mapped ORM operations to the current tenant.
+- **Tenant is Session context**, not an arbitrary parameter switchable between queries inside the same persistence context.
+- `CurrentTenantIdentifierResolver` integrates a verified tenant into Session creation; `hibernate.tenant_identifier_resolver` is a key setting.
+- **Tenant headers, subdomains, or message fields are not proof of permission.** Membership/authorization must be checked first.
+- **Native SQL, JDBC, stored procedures, and custom SQL do not automatically receive `@TenantId` predicates**; use tenant-aware SQL or DB policies like RLS.
+- A **non-ID `@TenantId` does not automatically add the tenant to the PK**. Choose global or composite IDs with appropriately scoped constraints.
+- **Composite foreign keys and tenant-scoped unique constraints** prevent invalid relational data inside the DB even when writers bypass ORM.
+- L1/L2/caches and external projections need accurate tenant context; custom application caches must partition themselves.
+- **Async context, rolling deployments, reporting, auditing, and migrations** are areas where tenant scope is easily forgotten.
+- Test with at least two tenants sharing colliding business keys, wrong-tenant IDs, native SQL, relationships, bulk writes, and caching.
+- `@TenantId` is one part of **defense in depth**, never replacing authorization, schema constraints, or database protection.
 
-**Ghi nhớ cuối cùng:** tenant isolation không nằm trong một annotation đơn lẻ. `@TenantId` giúp Hibernate tự động hóa phân vùng **trên những thao tác ORM được hỗ trợ**, nhưng tính đúng đắn của một hệ thống nhiều tổ chức vẫn phụ thuộc tenant identity đáng tin, vòng đời Session, ràng buộc database và cách bảo vệ mọi đường đọc/ghi khác ngoài ORM.
+**Final takeaway:** tenant isolation does not live in a single annotation. `@TenantId` helps Hibernate automate partitioning **across supported ORM operations**, yet the correctness of a multi-organization system still depends on trustworthy tenant identity, Session lifecycle management, database constraints, and guarding every non-ORM read/write path.
 
 ---
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Hibernate ORM 6.6 — Introduction, Multi-tenancy](https://docs.hibernate.org/orm/6.6/introduction/html_single/#multitenancy): ví dụ `@TenantId`, cách mở Session theo tenant và giới hạn native SQL.
-2. [Hibernate ORM 6.6 User Guide — Multitenancy](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#multitenancy): discriminator mapping, resolver, connection providers và L2 cache.
-3. [Hibernate ORM 6.0 Migration Guide — Multitenancy simplification](https://docs.hibernate.org/orm/6.0/migration-guide/migration-guide/#multitenancy): `@TenantId` và loại bỏ `MultiTenancyStrategy`/`hibernate.multiTenancy` cũ.
-4. [Hibernate ORM 7.2 Javadocs — @TenantId](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/annotations/TenantId.html): generation semantics và composite identifier.
-5. [Hibernate ORM 7.2 Javadocs — CurrentTenantIdentifierResolver](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/context/spi/CurrentTenantIdentifierResolver.html): chọn tenant, validate existing Session và root tenant.
-6. [Hibernate ORM User Guide 8.0 — Multi-tenancy](https://docs.hibernate.org/orm/8.0/userguide/html_single/#multitenancy): mô tả chi tiết mapped operations, HQL INSERT, RLS, database constraints và Session tenant lifecycle.
+1. [Hibernate ORM 6.6 — Introduction, Multi-tenancy](https://docs.hibernate.org/orm/6.6/introduction/html_single/#multitenancy): `@TenantId` examples, opening tenant-scoped Sessions, and native SQL limitations.
+2. [Hibernate ORM 6.6 User Guide — Multitenancy](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#multitenancy): discriminator mapping, resolvers, connection providers, and L2 cache.
+3. [Hibernate ORM 6.0 Migration Guide — Multitenancy simplification](https://docs.hibernate.org/orm/6.0/migration-guide/migration-guide/#multitenancy): `@TenantId` and removal of legacy `MultiTenancyStrategy`/`hibernate.multiTenancy`.
+4. [Hibernate ORM 7.2 Javadocs — @TenantId](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/annotations/TenantId.html): generation semantics and composite identifiers.
+5. [Hibernate ORM 7.2 Javadocs — CurrentTenantIdentifierResolver](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/context/spi/CurrentTenantIdentifierResolver.html): tenant resolution, existing Session validation, and root tenants.
+6. [Hibernate ORM User Guide 8.0 — Multi-tenancy](https://docs.hibernate.org/orm/8.0/userguide/html_single/#multitenancy): detailed coverage of mapped operations, HQL `INSERT`, RLS, database constraints, and Session tenant lifecycle.
 
-Đọc **đúng hướng dẫn của phiên bản Hibernate đang sử dụng** khi quyết định cấu hình ở production: chức năng core của `@TenantId` khá ổn định từ Hibernate 6, nhưng một số API và các trường hợp đặc biệt được mở rộng/tài liệu hóa chi tiết qua từng phiên bản.
+Read the **exact guide for your running Hibernate version** when deciding production configurations: core `@TenantId` functionality has remained fairly stable since Hibernate 6, while specific APIs and edge cases are expanded and documented in more detail across releases.

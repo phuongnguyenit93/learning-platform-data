@@ -1,150 +1,150 @@
-# Phân biệt module, action plugin, lookup, filter và callback
+# Distinguishing Modules, Action Plugins, Lookups, Filters, and Callbacks
 
-> **Chương:** Mở rộng Ansible  
-> **Phạm vi module:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — làm chủ tự động hóa cấu hình hạ tầng bằng Ansible qua inventory, kết nối, playbook, module và biến Jinja2; tổ chức roles, collections, bảo vệ bí mật bằng Vault, kiểm tra thay đổi trước khi chạy và vận hành nhiều máy nhất quán.
+> **Chapter:** Extending Ansible  
+> **Module scope:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — mastering infrastructure configuration automation with Ansible across inventory, connections, playbooks, modules, and Jinja2 variables; organizing roles and collections, protecting secrets with Vault, checking changes before execution, and operating multiple hosts consistently.
 
-## 1. Tại sao cần phân biệt các điểm mở rộng của Ansible?
+## 1. Why distinguish Ansible's extension points?
 
-Một nhóm DevOps có thể gặp năm yêu cầu tưởng giống nhau:
+A DevOps team might face five seemingly similar requests:
 
-1. **Kiểm tra metadata một file trên máy Linux** rồi trả về trạng thái có cấu trúc.
-2. **Chuẩn bị hoặc điều chỉnh tham số ở controller** trước khi gọi thao tác từ xa.
-3. **Lấy một giá trị từ môi trường CI hoặc kho dữ liệu bên ngoài** để cung cấp cho playbook.
-4. **Chuẩn hóa chuỗi/tập biến** khi render Jinja2 template.
-5. **Ghi thống kê Job ở cuối lượt chạy** vào stdout hoặc hệ thống quan sát.
+1. **Inspect a file's metadata on a Linux host** and return structured state.
+2. **Prepare or adjust parameters on the controller** before invoking a remote operation.
+3. **Fetch a value from a CI environment or external data store** to supply to a playbook.
+4. **Normalize strings or variable sets** when rendering a Jinja2 template.
+5. **Write Job statistics at the end of a run** to stdout or an observability system.
 
-Nếu viết tất cả bằng `ansible.builtin.shell` hoặc một plugin Python duy nhất, chương trình sẽ khó tái sử dụng, khó kiểm thử và dễ ghi dữ liệu nhạy cảm vào sai vị trí. Ansible có nhiều điểm mở rộng (*extension points*) vì mỗi điểm tham gia vào **một giai đoạn khác nhau** của quá trình chạy.
+If you implement all of these using `ansible.builtin.shell` or a single Python plugin, the code becomes hard to reuse, hard to test, and prone to writing sensitive data in the wrong places. Ansible has multiple *extension points* because each participates in **a different stage** of execution.
 
-Bài này tập trung vào năm loại:
+This lesson focuses on five types:
 
-- **Module:** thực hiện một đơn vị tác vụ Ansible, thường trên managed node hoặc nơi task được ủy quyền thực thi.
-- **Action plugin:** chạy ở controller để điều phối và chuẩn bị hành động, có thể gọi module tương ứng trên máy đích.
-- **Lookup plugin:** truy xuất dữ liệu từ nguồn ngoài trong quá trình đánh giá biểu thức/template ở controller.
-- **Filter plugin:** biến đổi dữ liệu trong biểu thức Jinja2, thường như một hàm thuần và chạy tại controller.
-- **Callback plugin:** nhận sự kiện thực thi Ansible để định dạng đầu ra, tạo thống kê hoặc chuyển sự kiện đến hệ thống được phép.
+- **Module:** executes a unit of Ansible task work, typically on the managed node or wherever the task is delegated.
+- **Action plugin:** runs on the controller to coordinate and prepare an action, optionally invoking a corresponding module on the target host.
+- **Lookup plugin:** retrieves data from external sources during expression/template evaluation on the controller.
+- **Filter plugin:** transforms data inside Jinja2 expressions, typically as a pure function running on the controller.
+- **Callback plugin:** receives Ansible execution events to format output, generate statistics, or forward events to authorized systems.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng module/plugin cho một yêu cầu thay vì dùng shell hoặc custom code thiếu cần thiết.
-- Giải thích **nơi chạy**, **thời điểm chạy**, **cách gọi** và **kiểu đầu ra** của năm thành phần.
-- Phân biệt module và action plugin mặc dù chúng có thể phối hợp sau **cùng một tên task FQCN**.
-- Dùng `lookup()` / `query()` và Jinja2 filter một cách đúng ngữ cảnh.
-- Biết cách đặt mã vào `plugins/modules`, `plugins/action`, `plugins/lookup`, `plugins/filter`, `plugins/callback` của collection.
-- Xây dựng module chỉ đọc, action plugin bổ trợ, filter biến đổi chuỗi và callback tổng hợp thống kê.
-- Kiểm tra `changed`, check mode, idempotence, plugin loading và an toàn dữ liệu trước khi triển khai qua nhiều máy.
-- Hiểu sự liên hệ giữa plugin, inventory, execution environment (EE), Vault, AWX/Controller và quy trình CI.
+- Choose the right module/plugin for a requirement instead of relying on shell or unnecessary custom code.
+- Explain **where they run**, **when they run**, **how they are called**, and **what output types** the five components produce.
+- Distinguish between a module and an action plugin even when they collaborate behind the **same task FQCN**.
+- Use `lookup()` / `query()` and Jinja2 filters in the appropriate context.
+- Know how to organize code into `plugins/modules`, `plugins/action`, `plugins/lookup`, `plugins/filter`, and `plugins/callback` inside a collection.
+- Build a read-only module, a supporting action plugin, a string-transforming filter, and a summary-aggregating callback.
+- Verify `changed`, check mode, idempotence, plugin loading, and data safety before deploying across multiple hosts.
+- Understand how plugins interact with inventory, execution environments (EEs), Vault, AWX/Controller, and CI pipelines.
 
-## 2. Bảng so sánh năm loại plugin
+## 2. Comparison table of the five plugin types
 
-| Tiêu chí | Module | Action plugin | Lookup plugin | Filter plugin | Callback plugin |
+| Criterion | Module | Action plugin | Lookup plugin | Filter plugin | Callback plugin |
 |---|---|---|---|---|---|
-| **Vai trò** | Thực thi một task có đầu vào/đầu ra chuẩn | Điều phối logic phía controller trước/sau module | Lấy dữ liệu từ file, environment, API hoặc nguồn khác | Biến đổi giá trị Jinja2 | Xử lý sự kiện, thống kê và output |
-| **Thường chạy ở đâu?** | Managed node; có thể là localhost/đích ủy quyền | Controller / EE | Controller / EE | Controller / EE khi templating | Controller / EE |
-| **Khi nào?** | Khi task được chạy | Khi task gọi module tương ứng được thực hiện | Khi biểu thức `lookup`/`query` được đánh giá | Khi biểu thức Jinja2 dùng filter được đánh giá | Khi event được phát trong vòng đời Job |
-| **Cách gọi phổ biến** | `ansible.builtin.file: ...` | Tự động đi cùng module tương ứng | `lookup('ansible.builtin.env', 'HOME')` | `value | lower` | Bật trong cấu hình callback |
-| **Đầu ra** | Result dictionary: `changed`, `failed` và trường riêng | Thường trả task result, có thể từ module | Giá trị/list cho template | Giá trị đã biến đổi | Side effect: stdout/event/metrics |
-| **Có quản lý desired state?** | Thường có đối với module cấu hình | Gián tiếp, tùy module được gọi | Không nên | Không nên | Không |
-| **Nơi đặt trong collection** | `plugins/modules/` | `plugins/action/` | `plugins/lookup/` | `plugins/filter/` | `plugins/callback/` |
-| **Ví dụ** | `ansible.builtin.stat` | Action đi cùng `ansible.builtin.template` | `ansible.builtin.fileglob` | `ansible.builtin.regex_replace` | `ansible.builtin.default` |
+| **Role** | Executes a task with standard inputs/outputs | Orchestrates controller-side logic before/after a module | Fetches data from files, environment, APIs, or other sources | Transforms Jinja2 values | Handles events, statistics, and output |
+| **Where does it usually run?** | Managed node; can be localhost or delegated target | Controller / EE | Controller / EE | Controller / EE during templating | Controller / EE |
+| **When does it run?** | When the task executes | When a task invoking the corresponding module runs | When a `lookup`/`query` expression is evaluated | When a Jinja2 expression using the filter is evaluated | When events fire during the Job lifecycle |
+| **Common invocation** | `ansible.builtin.file: ...` | Automatically paired with its corresponding module | `lookup('ansible.builtin.env', 'HOME')` | `value | lower` | Enabled in callback configuration |
+| **Output** | Result dictionary: `changed`, `failed`, and custom fields | Usually returns a task result, possibly from a module | Value/list for templates | Transformed value | Side effect: stdout/events/metrics |
+| **Manages desired state?** | Usually yes, for configuration modules | Indirectly, depending on the invoked module | Should not | Should not | No |
+| **Collection directory** | `plugins/modules/` | `plugins/action/` | `plugins/lookup/` | `plugins/filter/` | `plugins/callback/` |
+| **Example** | `ansible.builtin.stat` | Action paired with `ansible.builtin.template` | `ansible.builtin.fileglob` | `ansible.builtin.regex_replace` | `ansible.builtin.default` |
 
-**Lưu ý thuật ngữ:** phần lớn module là mã thực thi trên máy đích, nhưng một số task được xử lý đặc biệt ở controller, và một module hoàn toàn có thể chạy ở `localhost` hoặc qua `delegate_to`. Vì vậy phát biểu “mọi module luôn chạy remote” là **sai**. Ngược lại, lookup/filter/callback thường thuộc **quá trình điều phối ở controller**, không tự mở phiên SSH đến managed node chỉ vì playbook đang xử lý host đó.
+**Terminology note:** most modules execute code on the target machine, but some tasks are handled specially on the controller, and any module can run on `localhost` or via `delegate_to`. Therefore, stating "every module always runs remotely" is **false**. Conversely, lookups/filters/callbacks generally belong to **controller-side orchestration** and do not open SSH sessions to a managed node simply because a playbook is currently processing that host.
 
-### 2.1. Sơ đồ vòng đời đơn giản hóa
+### 2.1. Simplified lifecycle diagram
 
 ~~~mermaid
 flowchart TD
-    S["Ansible controller đọc inventory, vars, playbook"] --> T["Đánh giá biểu thức Jinja2"]
-    T --> L["Lookup: lấy dữ liệu bên ngoài"]
-    T --> F["Filter: biến đổi dữ liệu"]
-    L --> ACT["Action plugin trên controller"]
+    S["Ansible controller reads inventory, vars, playbook"] --> T["Evaluates Jinja2 expressions"]
+    T --> L["Lookup: fetches external data"]
+    T --> F["Filter: transforms data"]
+    L --> ACT["Action plugin on controller"]
     F --> ACT
-    ACT --> MOD["Module chạy trên managed node\nhoặc nơi task được delegate"]
+    ACT --> MOD["Module runs on managed node\nor delegated target"]
     MOD --> R["Task result: changed / failed / data"]
     R --> ACT
-    ACT --> C["Callback xử lý sự kiện và thống kê"]
+    ACT --> C["Callback processes events and stats"]
     C --> OUT["Terminal / AWX Job Events / logs"]
 ~~~
 
-Sơ đồ minh họa một task thường gặp; không phải mọi task đều gọi lookup/filter, không phải action nào cũng gọi module remote, và Ansible có thể thực thi thêm vòng đời khác như handlers, strategies, blocks và retries.
+This diagram illustrates a typical task; not every task invokes a lookup or filter, not every action invokes a remote module, and Ansible executes additional lifecycle mechanisms such as handlers, strategies, blocks, and retries.
 
-### 2.2. Câu hỏi chọn loại plugin nhanh
+### 2.2. Quick plugin selection questions
 
-- **Muốn thay hoặc kiểm tra trạng thái tài nguyên?** Dùng module có sẵn trước; nếu không có, xem xét custom module.
-- **Muốn chuẩn bị dữ liệu, copy/render hoặc điều phối nhiều bước khi gọi module?** Xem action plugin.
-- **Muốn đọc giá trị từ nguồn bên ngoài lúc templating?** Dùng lookup.
-- **Muốn chuẩn hóa hoặc tính toán trên dữ liệu đã có?** Dùng filter.
-- **Muốn quan sát kết quả Job mà không can thiệp task?** Dùng callback.
+- **Want to change or inspect resource state?** Use an existing module first; if none fits, consider a custom module.
+- **Want to prepare data, copy/render files, or coordinate steps around a module call?** Look at an action plugin.
+- **Want to read values from an external source during templating?** Use a lookup.
+- **Want to normalize or compute over existing data?** Use a filter.
+- **Want to observe Job outcomes without interfering with tasks?** Use a callback.
 
-Nhiều yêu cầu thực tế **không cần custom plugin**: dùng `ansible.builtin.stat`, `ansible.builtin.template`, `ansible.builtin.env`, filter có sẵn và stdout callback mặc định thường đủ.
+Many real-world requirements **do not need custom plugins**: `ansible.builtin.stat`, `ansible.builtin.template`, `ansible.builtin.env`, built-in filters, and the default stdout callback are often sufficient.
 
-## 3. Module: đơn vị thực thi và hợp đồng trạng thái
+## 3. Module: execution unit and state contract
 
-Một module nhận arguments, thực hiện chức năng được thiết kế và trả về **kết quả có cấu trúc**. Các module cấu hình nên cố gắng **idempotent**: nếu trạng thái đã đúng, không thay đổi nữa.
+A module accepts arguments, performs its designed function, and returns a **structured result**. Configuration modules should aim to be **idempotent**: if the state already matches, make no further changes.
 
-Ví dụ kiểm tra file có sẵn:
+Example checking an existing file:
 
 ~~~yaml
-- name: Đọc metadata file cấu hình trên máy đích
+- name: Read config file metadata on target host
   ansible.builtin.stat:
     path: /etc/ssh/sshd_config
     get_checksum: false
   register: sshd_config_stat
 
-- name: Xác nhận file tồn tại
+- name: Confirm file exists
   ansible.builtin.assert:
     that:
       - sshd_config_stat.stat.exists
       - sshd_config_stat.stat.isreg
 ~~~
 
-Ở đây:
+Here:
 
-- `stat` là **module** lấy metadata file trên **managed node**.
-- `register` là **cơ chế của task**, không phải lookup plugin.
-- `assert` là module/action có chức năng kiểm chứng điều kiện.
-- Task `stat` không thay đổi file; `changed` thường là `false`.
+- `stat` is a **module** retrieving file metadata on the **managed node**.
+- `register` is a **task mechanism**, not a lookup plugin.
+- `assert` is a module/action that verifies conditions.
+- The `stat` task does not alter the file; `changed` is normally `false`.
 
-### 3.1. Module chạy ở đâu phụ thuộc task/connection
+### 3.1. Where a module runs depends on task/connection
 
 ~~~yaml
-- name: Đọc metadata trên máy Linux mục tiêu
+- name: Read metadata on target Linux hosts
   hosts: app_servers
   tasks:
-    - name: Đọc file của máy hiện tại
+    - name: Read file on current host
       ansible.builtin.stat:
         path: /etc/ssh/sshd_config
       register: remote_stat
 
-    - name: Đọc file trên controller thay vì managed node
+    - name: Read file on controller instead of managed node
       ansible.builtin.stat:
         path: /etc/ansible/ansible.cfg
       delegate_to: localhost
       register: controller_stat
 ~~~
 
-Trong task thứ hai, `delegate_to: localhost` khiến thao tác dùng **localhost của controller hoặc container EE**, theo cấu hình connection. Không suy luận rằng `/etc/ansible/ansible.cfg` của controller đồng nhất với file trên managed node.
+In the second task, `delegate_to: localhost` causes the operation to run against the **localhost of the controller or EE container**, per connection settings. Do not assume `/etc/ansible/ansible.cfg` on the controller matches files on the managed node.
 
-Tương tự, module cloud như `amazon.aws.ec2_instance_info` thường được dùng với `hosts: localhost` / `connection: local` và yêu cầu SDK Python của controller, trong khi các module cấu hình Linux thường cần Python trên managed node.
+Similarly, cloud modules like `amazon.aws.ec2_instance_info` are typically used with `hosts: localhost` / `connection: local` and require Python SDKs on the controller, whereas Linux configuration modules usually require Python on the managed node.
 
-### 3.2. Hợp đồng đầu ra của module
+### 3.2. Module output contract
 
-Khi viết module riêng:
+When writing a custom module:
 
-- Dùng `argument_spec` để khai báo đầu vào, kiểu, bắt buộc, mặc định và ràng buộc.
-- Trả `changed: true` **khi đã thay trạng thái thật**, hoặc dự đoán thay đổi trong check mode theo hợp đồng module.
-- Dùng `fail_json` khi có lỗi có thể giải thích và `exit_json` khi hoàn tất.
-- Tôn trọng `check_mode` với module có khả năng mô phỏng; hỗ trợ `diff` khi phù hợp.
-- Không xuất password, access key, private key hoặc toàn bộ response nhạy cảm.
-- Có test về idempotence: converge lần đầu có thể changed; lần sau với cùng trạng thái phải ổn định.
-- Tài liệu hóa interface, result keys và ví dụ.
+- Use `argument_spec` to declare inputs, types, required flags, defaults, and constraints.
+- Return `changed: true` **only when state actually changed**, or when predicting a change in check mode per the module's contract.
+- Use `fail_json` for explainable errors and `exit_json` on completion.
+- Respect `check_mode` for modules capable of simulation; support `diff` where appropriate.
+- Never output passwords, access keys, private keys, or full sensitive responses.
+- Include idempotence tests: the first convergence run may report changed; subsequent runs in the same state must remain stable.
+- Document the interface, result keys, and examples.
 
-**Không giải quyết lỗi idempotence bằng cách ép mọi task `changed_when: false`**. Điều đó chỉ che báo cáo, không sửa việc hệ thống bị ghi đè ở mỗi lần chạy.
+**Do not fix idempotence bugs by forcing `changed_when: false` on every task.** That only masks the reporting—it does not stop the system from being overwritten on every run.
 
-### 3.3. Mẫu custom module chỉ đọc
+### 3.3. Read-only custom module example
 
-Giả sử collection nội bộ có FQCN `acme.platform.marker_info`, dùng để lấy metadata một đường dẫn mà không đọc nội dung file.
+Suppose an internal collection has the FQCN `acme.platform.marker_info` to retrieve path metadata without reading file contents.
 
 ~~~python
 # plugins/modules/marker_info.py
@@ -219,22 +219,22 @@ if __name__ == "__main__":
     main()
 ~~~
 
-Mã trên là **ví dụ tự chứa để học interface module**, giả định target dùng Python 3 tương thích với bản Ansible. `os.stat` chạy ở nơi module được thực thi (thường máy đích), theo quyền tài khoản Ansible/become. Nó **không đọc nội dung** file; tuy nhiên metadata như path và size vẫn có thể được phân loại nội bộ.
+The code above is a **self-contained example for learning module interfaces**, assuming targets run a Python 3 version compatible with the Ansible release. `os.stat` executes wherever the module runs (typically the target machine) under the Ansible/become user's permissions. It **does not read file contents**; however, metadata like path and size can still be classified internally.
 
-Để trở thành plugin phát hành production cần thêm integration/unit tests, xử lý edge case (symlink, permissions, file biến mất), tài liệu hóa behavior và kiểm thử trên hệ điều hành hỗ trợ.
+To become a production-ready plugin, it needs integration/unit tests, edge-case handling (symlinks, permissions, vanishing files), behavior documentation, and testing across supported operating systems.
 
-### 3.4. Dùng module có sẵn trước khi viết mới
+### 3.4. Use existing modules before writing new ones
 
-Nếu yêu cầu chỉ là đọc metadata file, `ansible.builtin.stat` đã đáp ứng; custom `marker_info` trong bài chủ yếu minh họa cơ chế. Trong dự án thật, **tránh nhân bản chức năng module chuẩn**. Chỉ tạo custom module khi có business rule/API hoặc kiểu tài nguyên riêng mà module hiện có không đáp ứng.
+If the requirement is simply reading file metadata, `ansible.builtin.stat` already covers it; the custom `marker_info` here mainly illustrates the mechanism. In real projects, **avoid duplicating standard module functionality**. Only create a custom module when there are specific business rules, APIs, or resource types that existing modules do not cover.
 
-## 4. Action plugin: xử lý phía controller và phối hợp với module
+## 4. Action plugin: controller-side processing and module coordination
 
-**Action plugin chạy ở controller/EE**, thường để xử lý tiền điều kiện, chuẩn hóa arguments, render, truyền dữ liệu hoặc gọi module trên target. Đối với phần lớn module không có action plugin chuyên biệt, Ansible dùng action plugin chuẩn (`normal`) để điều phối việc gọi module.
+**Action plugins run on the controller/EE**, usually to handle preconditions, normalize arguments, render templates, transfer data, or invoke a module on the target. For most modules without a dedicated action plugin, Ansible uses the standard action plugin (`normal`) to coordinate module execution.
 
-Ví dụ quen thuộc là `ansible.builtin.template`: công việc render Jinja2 được xử lý ở controller, sau đó nội dung được chuyển đến managed node thông qua cơ chế module/copy liên quan. Vì vậy “module” và “action” **không nhất thiết là hai dòng YAML phải viết riêng**.
+A familiar example is `ansible.builtin.template`: Jinja2 rendering happens on the controller, and the content is then transferred to the managed node through the underlying module/copy mechanism. Thus, "module" and "action" **are not necessarily two separate YAML lines you write**.
 
 ~~~yaml
-- name: Render cấu hình ứng dụng từ Jinja2
+- name: Render application configuration from Jinja2
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/demo-app/app.conf
@@ -243,11 +243,11 @@ Ví dụ quen thuộc là `ansible.builtin.template`: công việc render Jinja2
     mode: "0644"
 ~~~
 
-Người viết playbook gọi **một FQCN**. Nếu có action plugin tương ứng, Ansible tự chọn khi thực thi task. Người dùng thông thường không cần khai báo thêm một task gọi action plugin bằng tên khác.
+Playbook authors call **one FQCN**. If a matching action plugin exists, Ansible selects it automatically when running the task. Regular users do not need to declare another task calling the action plugin by a different name.
 
-### 4.1. Module và action có thể dùng cùng tên
+### 4.1. A module and action can share the same name
 
-Trong custom collection:
+Inside a custom collection:
 
 ~~~text
 ansible_collections/
@@ -260,9 +260,9 @@ ansible_collections/
                 └── marker_info.py
 ~~~
 
-Cùng basename `marker_info.py` chỉ **một module** với **action plugin tương ứng**. Khi task gọi `acme.platform.marker_info`, action plugin được Ansible chọn để chuẩn bị task và có thể gọi module qua `_execute_module`.
+The shared basename `marker_info.py` pairs **one module** with a **corresponding action plugin**. When a task calls `acme.platform.marker_info`, Ansible selects the action plugin to prepare the task, which can then invoke the module via `_execute_module`.
 
-### 4.2. Skeleton action plugin
+### 4.2. Action plugin skeleton
 
 ~~~python
 # plugins/action/marker_info.py
@@ -275,7 +275,7 @@ class ActionModule(ActionBase):
         result = super().run(tmp, task_vars)
         args = dict(self._task.args)
 
-        # Kiểm tra argument tại controller trước khi chạy module.
+        # Validate argument on the controller before running the module.
         if not args.get("path"):
             result.update(
                 failed=True,
@@ -283,8 +283,8 @@ class ActionModule(ActionBase):
             )
             return result
 
-        # Chỉ chuẩn bị/điều phối ở controller; metadata của
-        # file trên target sẽ được chính module xử lý.
+        # Only prepare/coordinate on the controller; file metadata
+        # on the target is handled by the module itself.
         module_result = self._execute_module(
             module_name="acme.platform.marker_info",
             module_args=args,
@@ -295,33 +295,33 @@ class ActionModule(ActionBase):
         return result
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. `ActionModule` kế thừa `ActionBase`, có quyền truy cập task context tại controller.
-2. Action kiểm tra argument `path` và trả lỗi sớm nếu thiếu.
-3. `_execute_module` kích hoạt **module tương ứng** thông qua connection của task, nơi target được chọn.
-4. Module trả kết quả `exists`, `is_regular`, `size` và `changed: false`; action trả lại result để Ansible đưa đến callback.
+1. `ActionModule` inherits from `ActionBase`, gaining access to task context on the controller.
+2. The action validates the `path` argument and fails early if missing.
+3. `_execute_module` triggers the **corresponding module** over the task's connection on the selected target.
+4. The module returns `exists`, `is_regular`, `size`, and `changed: false`; the action returns the result so Ansible passes it to callbacks.
 
-**Chú ý:** đoạn này không nhằm thay thế phần validate của `AnsibleModule.argument_spec` trên target; cả hai có thể kiểm tra tại lớp tương ứng. Với logic đơn giản như `path required`, **viết custom action plugin là không cần thiết trong production** — nó chỉ giúp người học nhìn rõ ranh giới.
+**Note:** this snippet is not meant to replace `AnsibleModule.argument_spec` validation on the target; both layers can validate appropriately. For simple logic like `path required`, **writing a custom action plugin is unnecessary in production**—it serves here to clarify the boundary.
 
-### 4.3. Những điều không nên đặt trong action
+### 4.3. What not to put in an action
 
-- Không thực hiện thay đổi remote filesystem trực tiếp bằng Python ở controller khi ý định là thay file trên managed node.
-- Không đọc file `/etc/...` trên controller rồi tưởng rằng đó là file của target.
-- Không in token/credential trong log để “gỡ lỗi”; action có thể thấy task arguments nhạy cảm.
-- Không tự động coi action đã hỗ trợ check mode/idempotence chỉ vì nó gọi module.
-- Không dùng action plugin cho công thức biến đổi Jinja2 đơn giản; chọn filter.
+- Do not directly modify the remote filesystem via Python on the controller when the intent is changing files on a managed node.
+- Do not read `/etc/...` on the controller assuming it is the target's file.
+- Do not print tokens/credentials in logs for "debugging"; actions can see sensitive task arguments.
+- Do not assume an action automatically supports check mode or idempotence just because it invokes a module.
+- Do not use an action plugin for simple Jinja2 transformation formulas; choose a filter.
 
-Action plugin có thể quản lý truyền file hoặc logic controller phức tạp, nhưng phải tuân thủ context/connection/check mode của Ansible. Cần kiểm thử cả môi trường execution environment và connection plugin thật được dùng.
+Action plugins can manage file transfers or complex controller logic, but must respect Ansible's context, connection, and check mode. Test against both the real execution environment and the actual connection plugin in use.
 
-## 5. Lookup plugin: tìm dữ liệu từ nguồn ngoài khi templating
+## 5. Lookup plugin: fetching external data during templating
 
-**Lookup** là điểm mở rộng cho việc **truy vấn dữ liệu tại controller khi một biểu thức được đánh giá**: file trong project, biến môi trường, key/value store, secret manager hoặc nguồn API được plugin hỗ trợ.
+A **lookup** is the extension point for **querying data on the controller when an expression is evaluated**: files in the project, environment variables, key/value stores, secret managers, or plugin-supported API sources.
 
-Ví dụ dùng lookup có sẵn:
+Example using a built-in lookup:
 
 ~~~yaml
-- name: Ví dụ đọc cấu hình local của controller
+- name: Example reading local controller configuration
   hosts: localhost
   connection: local
   gather_facts: false
@@ -330,43 +330,43 @@ Ví dụ dùng lookup có sẵn:
     app_env: "{{ lookup('ansible.builtin.env', 'APP_ENV', default='lab') }}"
 
   tasks:
-    - name: Hiển thị biến môi trường không nhạy cảm
+    - name: Display non-sensitive environment variable
       ansible.builtin.debug:
         msg: "Environment: {{ app_env }}"
 ~~~
 
-`APP_ENV` được đọc từ **môi trường tiến trình controller/EE**, không phải biến môi trường của remote host. Trong AWX, môi trường bên trong execution environment có thể khác laptop; không dựa vào `lookup('env', 'HOME')` để lấy home của managed node.
+`APP_ENV` is read from the **controller/EE process environment**, not the remote host's environment variables. In AWX, the environment inside the execution environment may differ from a laptop; do not rely on `lookup('env', 'HOME')` to find a managed node's home directory.
 
-**Bảo mật:** không in giá trị từ lookup nếu đó là token hoặc password. Với secret, dùng lookup được nhà cung cấp hỗ trợ, quyền tối thiểu, chính sách cache và `no_log` ở task tiêu thụ bí mật. Không giả định lookup luôn tự che giá trị.
+**Security:** never print lookup values if they are tokens or passwords. For secrets, use vendor-supported lookups, least-privilege permissions, cache policies, and `no_log` on tasks consuming secrets. Do not assume lookups automatically mask values.
 
-### 5.1. `lookup()` khác `query()`
+### 5.1. `lookup()` differs from `query()`
 
-`lookup()` thường trả về chuỗi trong trường hợp đơn giản. Với lookup có nhiều kết quả, `lookup` mặc định có thể ghép giá trị; `query()` được thiết kế **trả về list**, thuận tiện cho `loop`.
+`lookup()` typically returns a string in simple cases. When a lookup yields multiple items, `lookup` may join values by default; `query()` is designed to **always return a list**, making it convenient for `loop`.
 
 ~~~yaml
-- name: Lấy danh sách file ở controller qua lookup
+- name: List files on controller via lookup
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Hiển thị tên file cấu hình được tìm thấy
+    - name: Display discovered config filenames
       ansible.builtin.debug:
         msg: "File: {{ item }}"
       loop: "{{ query('ansible.builtin.fileglob', 'files/*.conf') }}"
 ~~~
 
-`fileglob` ở đây tìm file **trong đường dẫn tìm kiếm của controller/project**, không phải glob trên managed node. Nếu muốn tìm file ở host remote, dùng module phù hợp, ví dụ `ansible.builtin.find`, thay vì lookup `fileglob`.
+Here, `fileglob` searches files **in the controller/project search path**, not globbing on the managed node. To find files on a remote host, use an appropriate module such as `ansible.builtin.find` instead of the `fileglob` lookup.
 
-Một lựa chọn tương đương cho list là:
+An equivalent option returning a list is:
 
 ~~~yaml
 loop: "{{ lookup('ansible.builtin.fileglob', 'files/*.conf', wantlist=True) }}"
 ~~~
 
-Không cần dùng `with_...` cũ khi `loop` + `query` biểu đạt yêu cầu rõ hơn.
+There is no need to use legacy `with_...` loops when `loop` + `query` expresses the intent more clearly.
 
-### 5.2. Lookup và filter có thể dùng chung
+### 5.2. Lookups and filters can be combined
 
 ~~~yaml
 vars:
@@ -374,23 +374,23 @@ vars:
   normalized_environment: "{{ raw_environment | lower | trim }}"
 ~~~
 
-Lookup **lấy dữ liệu** từ nguồn ngoài; các filter `lower` và `trim` **biến đổi giá trị đã lấy**. Hai hành động được đánh giá tại controller và có thể xuất hiện trong cùng một biểu thức.
+The lookup **fetches data** from an external source; the `lower` and `trim` filters **transform the retrieved value**. Both evaluate on the controller and can appear in the same expression.
 
-### 5.3. Giới hạn và lỗi thường gặp với lookup
+### 5.3. Common limits and pitfalls with lookups
 
-- Lookup có thể chạy **khi biến/template được đánh giá**, không nhất thiết đúng lúc file YAML được parse.
-- Lookup trả danh sách hoặc chuỗi theo contract riêng; trước khi dùng làm `loop` hãy ưu tiên `query`.
-- Nếu lookup gọi API/secret manager, mỗi lần evaluate có thể phát sinh request/chi phí; nên xét cache, retry, rate limit và thời điểm đánh giá.
-- Dữ liệu bên ngoài có thể không tin cậy; không tự đánh giá chuỗi lookup như template tùy ý. Ansible có cơ chế xử lý giá trị lookup unsafe và các tùy chọn liên quan.
-- Nếu lookup cần authentication, credential phải có tại **controller/EE**, không tự có trên managed node.
+- Lookups can run **when a variable or template is evaluated**, not necessarily when the YAML file is parsed.
+- Lookups return lists or strings per their individual contract; prefer `query` when feeding `loop`.
+- If a lookup calls an API or secret manager, each evaluation may trigger requests/costs; consider caching, retries, rate limits, and evaluation timing.
+- External data may be untrusted; never evaluate arbitrary lookup strings as templates. Ansible has mechanisms for handling unsafe lookup values and related options.
+- If a lookup requires authentication, credentials must exist on the **controller/EE**, as they are not automatically available from the managed node.
 
-Một lookup tùy biến thường đặt ở `plugins/lookup/<name>.py` và kế thừa `LookupBase`. Tuy nhiên trước khi tự viết, nên tìm plugin có sẵn từ `ansible.builtin` hoặc collection tin cậy.
+A custom lookup normally lives in `plugins/lookup/<name>.py` and inherits from `LookupBase`. Before writing one, look for existing plugins in `ansible.builtin` or trusted collections.
 
-## 6. Filter plugin: biến đổi giá trị Jinja2 mà không tự quản lý host
+## 6. Filter plugin: transforming Jinja2 values without managing hosts
 
-**Filter** nhận một giá trị, áp dụng phép biến đổi và trả một giá trị khác trong expression Jinja2. Trong mô hình tốt, filter càng **thuần (pure)** càng dễ kiểm thử: cùng đầu vào cho cùng đầu ra, không tạo file, không gọi API để thay đổi trạng thái.
+A **filter** takes a value, applies a transformation, and returns another value within a Jinja2 expression. In a clean design, the more **pure** a filter is, the easier it is to test: identical inputs produce identical outputs, with no file creation or state-changing API calls.
 
-Ví dụ dùng filter có sẵn:
+Example using built-in filters:
 
 ~~~yaml
 vars:
@@ -398,11 +398,11 @@ vars:
   app_slug: "{{ app_name | trim | lower | regex_replace('[^a-z0-9]+', '-') }}"
 ~~~
 
-Kết quả `app_slug` dự kiến là `payment-api`. Không cần custom module để xử lý một chuỗi trong `vars` hoặc `template`.
+The expected `app_slug` result is `payment-api`. You do not need a custom module to process a string inside `vars` or `template`.
 
-### 6.1. Tạo custom filter với quy tắc nghiệp vụ
+### 6.1. Building a custom filter with business rules
 
-Giả sử tổ chức muốn chuẩn hóa tên môi trường, chỉ cho các giá trị `lab`, `dev`, `staging` và `prod`. Bộ lọc riêng có thể kiểm tra allowlist chặt chẽ:
+Suppose an organization wants to normalize environment names, allowing only `lab`, `dev`, `staging`, and `prod`. A custom filter can enforce a strict allowlist:
 
 ~~~python
 # plugins/filter/environments.py
@@ -439,10 +439,10 @@ class FilterModule:
         }
 ~~~
 
-Khai báo trong collection `acme.platform`, dùng FQCN filter:
+Declared inside the `acme.platform` collection, used via filter FQCN:
 
 ~~~yaml
-- name: Chuẩn hóa đầu vào theo hợp đồng của nhóm
+- name: Normalize input per team contract
   hosts: localhost
   connection: local
   gather_facts: false
@@ -453,38 +453,38 @@ Khai báo trong collection `acme.platform`, dùng FQCN filter:
       {{ requested_environment | acme.platform.normalize_environment }}
 
   tasks:
-    - name: Kiểm tra kết quả filter
+    - name: Verify filter result
       ansible.builtin.assert:
         that:
           - normalized_environment == 'development'
 ~~~
 
-**Ưu điểm:** khi người vận hành nhập `PROD`, filter trả `production`; khi nhập `pord`, filter báo lỗi sớm thay vì âm thầm chọn môi trường không xác định. Đối với kiểm soát triển khai thật, vẫn cần **RBAC và kiểm tra inventory/IAM**; filter chỉ validate chuỗi chứ không cấp quyền.
+**Advantage:** when an operator enters `PROD`, the filter returns `production`; when they enter `pord`, the filter fails early instead of silently picking an undefined environment. For real deployment controls, you still need **RBAC and inventory/IAM checks**; a filter validates strings, it does not grant authorization.
 
-### 6.2. Filter khác lookup và action ra sao?
+### 6.2. How filters differ from lookups and actions
 
-| Yêu cầu | Dùng | Lý do |
+| Requirement | Use | Reason |
 |---|---|---|
-| Đọc `APP_ENV` từ environment controller | Lookup `env` | Truy vấn nguồn ngoài |
-| Biến `" Dev "` thành `"development"` | Filter | Biến đổi giá trị có sẵn |
-| Đọc danh sách file local từ thư mục project | Lookup `fileglob` | Nguồn filesystem controller |
-| Kiểm tra metadata file **trên remote host** | Module `stat` | Cần module chạy tại host |
-| Render template và chuyển tới remote host | Action + module `template` | Điều phối controller và sửa trạng thái |
-| Ghi kết quả cuối Job ra hệ thống quan sát | Callback | Bắt event Job |
+| Read `APP_ENV` from controller environment | `env` lookup | Queries external source |
+| Convert `" Dev "` to `"development"` | Filter | Transforms existing value |
+| Read local file list from project directory | `fileglob` lookup | Controller filesystem source |
+| Inspect file metadata **on a remote host** | `stat` module | Needs module running on host |
+| Render template and push to remote host | `template` action + module | Controller orchestration and state modification |
+| Write Job summary to observability system | Callback | Captures Job events |
 
-Một filter **không nên** tự SSH sang máy đích hoặc ghi file trên controller. Nếu cần side effect, dùng task/module và diễn đạt idempotence, check mode, quyền, log rõ ràng.
+A filter **should never** SSH to a target host or write files on the controller. When side effects are needed, use a task/module and explicitly express idempotence, check mode, permissions, and logging.
 
-### 6.3. Test filter đơn lẻ
+### 6.3. Testing a filter in isolation
 
-Với project có Ansible và collection đúng version, một playbook `assert` có thể kiểm tra nhiều giá trị:
+In a project with the proper Ansible and collection versions, an `assert` playbook can validate multiple values:
 
 ~~~yaml
-- name: Test filter bằng dữ liệu giả
+- name: Test filter with mock data
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Phải chuẩn hóa đúng các alias hợp lệ
+    - name: Must properly normalize valid aliases
       ansible.builtin.assert:
         that:
           - "' dev ' | acme.platform.normalize_environment == 'development'"
@@ -492,32 +492,32 @@ Với project có Ansible và collection đúng version, một playbook `assert`
           - "'lab' | acme.platform.normalize_environment == 'lab'"
 ~~~
 
-Đoạn này là ví dụ cấu trúc test, không thay thế Python unit tests và các case không hợp lệ. Khi phát hành filter cho nhiều team, cần test thêm `None`, number, whitespace, key không có trong allowlist và tương thích version Ansible/Jinja2.
+This snippet illustrates test structure and does not replace Python unit tests and invalid-input cases. When distributing a filter to multiple teams, also test `None`, numbers, whitespace, disallowed keys, and compatibility across Ansible/Jinja2 versions.
 
-## 7. Callback plugin: quan sát sự kiện mà không sửa task
+## 7. Callback plugin: observing events without altering tasks
 
-Callback plugin nhận thông báo từ Ansible khi play bắt đầu/kết thúc, task thành công/thất bại, host không thể truy cập và khi có thống kê tổng hợp. Callback có thể:
+Callback plugins receive notifications from Ansible when plays start/finish, tasks succeed/fail, hosts become unreachable, and summary stats are compiled. Callbacks can:
 
-- Định dạng stdout của `ansible-playbook`.
-- Tổng hợp recap, thời gian hoặc số host.
-- Gửi notification/metrics tới hệ thống giám sát đã được cho phép.
-- Ghi Job events phục vụ chẩn đoán và kiểm toán.
+- Format `ansible-playbook` stdout.
+- Aggregate recaps, timings, or host counts.
+- Send notifications/metrics to an authorized monitoring system.
+- Record Job events for diagnostics and auditing.
 
-Khác với module, callback **không được gọi như một task riêng trong playbook**. Nó được bật ở controller/EE và chạy theo **sự kiện** của quá trình thực thi.
+Unlike modules, callbacks **are not invoked as separate tasks in a playbook**. They are enabled on the controller/EE and react to **events** in the execution lifecycle.
 
-### 7.1. Ba loại callback thường gặp
+### 7.1. Three common callback types
 
-| Loại | Chức năng | Lưu ý |
+| Type | Function | Notes |
 |---|---|---|
-| **stdout** | Trình bày output chính trên console | Chỉ có một stdout callback chính tại một thời điểm |
-| **aggregate** | Bổ sung thống kê hoặc thông tin cạnh stdout callback | Tránh in dữ liệu task chưa phân loại |
-| **notification** | Thông báo/gửi sự kiện đến hệ thống ngoài | Phải có TLS, authentication, allowlist và retention |
+| **stdout** | Formats primary console output | Only one primary stdout callback may be active at a time |
+| **aggregate** | Adds stats or summaries alongside stdout callback | Avoid printing unclassified task data |
+| **notification** | Alerts/sends events to external systems | Requires TLS, authentication, allowlists, and retention controls |
 
-Đừng viết callback chỉ để in `_result` thô của mọi task. Kết quả có thể chứa token, nội dung secret template, HTTP response hoặc dữ liệu đã `register`. Các phiên bản Ansible có thêm secret masking nhưng **không nên xem đó là ranh giới bảo mật tuyệt đối** cho callback tùy biến.
+Do not write a callback just to print raw `_result` payloads for every task. Results can contain tokens, rendered secret template contents, HTTP responses, or `register`ed data. Newer Ansible versions add secret masking, but **do not treat that as an absolute security boundary** for custom callbacks.
 
-### 7.2. Custom callback chỉ in thống kê an toàn
+### 7.2. Custom callback printing safe summaries only
 
-Ví dụ callback aggregate trong `acme.platform`:
+Aggregate callback example in `acme.platform`:
 
 ~~~python
 # plugins/callback/safe_summary.py
@@ -530,7 +530,7 @@ class CallbackModule(CallbackBase):
     CALLBACK_NAME = "safe_summary"
 
     def v2_playbook_on_stats(self, stats):
-        # Chỉ tổng hợp các bộ đếm; không dump raw results.
+        # Aggregate counters only; do not dump raw results.
         for host in sorted(stats.processed):
             item = stats.summarize(host)
             self._display.display(
@@ -544,9 +544,9 @@ class CallbackModule(CallbackBase):
             )
 ~~~
 
-Callback này không gọi module và không thay trạng thái host. Nó chỉ quan sát kết quả cuối cùng. **Hostname cũng có thể là dữ liệu nội bộ**, nên vẫn cần giới hạn quyền xem stdout/log trong CI/AWX.
+This callback calls no modules and makes no host state changes. It merely observes final results. **Hostnames can also be internal data**, so restrict access to stdout/logs in CI/AWX accordingly.
 
-Bật callback ở controller (sau khi collection đã được cài):
+Enable the callback on the controller (once the collection is installed):
 
 ~~~ini
 # ansible.cfg
@@ -555,17 +555,17 @@ stdout_callback = default
 callbacks_enabled = acme.platform.safe_summary
 ~~~
 
-**Không nhầm** `stdout_callback` với `callbacks_enabled`. Trường đầu chọn callback stdout chính, trường sau bật callback bổ sung. Với AWX/Automation Controller, job runner có callback/format event riêng; phải kiểm tra chính sách của controller trước khi thay đổi callback để không làm hỏng việc thu Job Events.
+**Do not confuse** `stdout_callback` with `callbacks_enabled`. The first selects the primary stdout callback; the second enables additional aggregate/notification callbacks. In AWX/Automation Controller, the job runner manages its own event callbacks/formatting; check controller policies before altering callbacks so you do not break Job Event collection.
 
-### 7.3. Callback không thay thế verify task
+### 7.3. Callbacks do not replace verification tasks
 
-Nếu cuối play có `failed=0`, callback chỉ phản ánh **những gì Ansible đã báo**. Nó không chứng minh file thực sự đúng nội dung, service khỏe hay tác vụ business đạt yêu cầu.
+If a play ends with `failed=0`, the callback reflects only **what Ansible reported**. It does not prove file contents are truly right, services are healthy, or business operations succeeded.
 
-Để xác minh trạng thái, dùng module `stat`, `service_facts`, `uri`, `assert` hoặc test độc lập. Callback phù hợp để tổng hợp kết quả, **không nên quyết định desired state bằng cách âm thầm thay đổi host**.
+To verify state, use `stat`, `service_facts`, `uri`, `assert`, or independent checks. Callbacks are suited for summarizing results—**never enforce desired state by silently altering hosts from a callback**.
 
-## 8. Đặt mã trong collection và gọi bằng FQCN
+## 8. Placing code in a collection and invoking via FQCN
 
-Một bộ mở rộng nội bộ nên được đóng gói trong collection thay vì copy tùy tiện giữa nhiều playbook:
+An internal extension suite should be packaged in a collection rather than copied arbitrarily across playbooks:
 
 ~~~text
 ansible_collections/
@@ -589,39 +589,39 @@ ansible_collections/
         └── README.md
 ~~~
 
-`project_setting.py` chỉ là vị trí **đề xuất** nếu nhóm thực sự cần một lookup tự viết; bài học không triển khai file đó. `module_utils` chứa thư viện dùng chung cho các module, **không phải một task loại thứ sáu**. Cần quản lý API và compatibility của mã dùng chung nếu nhiều module phụ thuộc.
+`project_setting.py` is only a **suggested placement** if the team actually needs a custom lookup; this lesson does not implement that file. `module_utils` holds shared libraries for modules, **not a sixth task type**. Manage APIs and compatibility of shared code carefully if multiple modules depend on it.
 
-### 8.1. FQCN khác nhau theo loại plugin
+### 8.1. FQCN syntax varies by plugin type
 
-| Thành phần | Cách tham chiếu |
+| Component | How to reference |
 |---|---|
-| Module | `acme.platform.marker_info:` trong task |
-| Action plugin đi cùng module | Tự động chọn khi module `acme.platform.marker_info` được gọi |
-| Lookup | `lookup('acme.platform.project_setting', 'key')` nếu có plugin đó |
+| Module | `acme.platform.marker_info:` in a task |
+| Action plugin paired with module | Selected automatically when module `acme.platform.marker_info` is called |
+| Lookup | `lookup('acme.platform.project_setting', 'key')` if that plugin exists |
 | Filter | `value | acme.platform.normalize_environment` |
 | Callback | `callbacks_enabled = acme.platform.safe_summary` |
-| Role | `ansible.builtin.include_role: { name: acme.platform.role_name }` nếu collection có role đó |
+| Role | `ansible.builtin.include_role: { name: acme.platform.role_name }` if the collection includes that role |
 
-Đối với lookup, **ưu tiên FQCN** để Ansible tìm đúng plugin; `collections:` ở playbook không thay thế được yêu cầu chỉ rõ FQCN cho mọi lookup trong collection. Với filter, FQCN cũng giảm rủi ro trùng tên và giúp đọc code rõ ràng.
+For lookups, **prefer FQCN** so Ansible resolves the exact plugin; playbook-level `collections:` does not eliminate the need to specify FQCNs reliably for collection lookups. For filters, FQCNs also reduce name collisions and make code clearer to read.
 
-### 8.2. Plugin cục bộ và plugin trong collection
+### 8.2. Local plugins versus collection plugins
 
-Ansible cũng có thể nạp custom plugin từ các thư mục `library/`, `action_plugins/`, `lookup_plugins/`, `filter_plugins/`, `callback_plugins/` gần playbook hoặc role, theo cơ chế tìm kiếm của từng plugin.
+Ansible can also load custom plugins from `library/`, `action_plugins/`, `lookup_plugins/`, `filter_plugins/`, and `callback_plugins/` directories adjacent to playbooks or roles, according to each plugin type's search rules.
 
-Cách này phù hợp thử nghiệm nhỏ; khi cần dùng chung nhiều repository và CI:
+This works for small experiments; when sharing across multiple repositories and CI:
 
-- Chuyển vào collection có `galaxy.yml` và version rõ.
-- Kiểm tra loader/search path và tránh trùng tên với plugin chuẩn.
-- Dùng FQCN trong playbook để minh bạch nguồn.
-- Khai báo version collection ở `requirements.yml`.
-- Đóng gói collection cùng Python/system dependencies trong EE đã kiểm thử.
-- Ghi release notes khi đổi result fields, option names hoặc behavior.
+- Move into a collection with `galaxy.yml` and clear versioning.
+- Verify loader/search paths and avoid name collisions with built-in plugins.
+- Use FQCNs in playbooks for source transparency.
+- Pin collection versions in `requirements.yml`.
+- Package the collection alongside Python/system dependencies in a tested EE.
+- Document release notes when changing result fields, option names, or behavior.
 
-## 9. Một ví dụ xuyên suốt: lookup → filter → action → module → callback
+## 9. An end-to-end example: lookup → filter → action → module → callback
 
-Giả sử Ansible controller cần kiểm tra sự tồn tại của file `/etc/ssh/sshd_config` trên máy Linux lab và xuất báo cáo cuối Job. Môi trường được chọn bằng biến môi trường `APP_ENV` trong EE; giá trị được chuẩn hóa bằng filter.
+Suppose the Ansible controller needs to check whether `/etc/ssh/sshd_config` exists on a lab Linux host and print a report at the end of the Job. The environment is chosen via the `APP_ENV` variable inside the EE, and the value is normalized using a filter.
 
-### 9.1. Inventory lab
+### 9.1. Lab inventory
 
 ~~~yaml
 # inventory/hosts.yml
@@ -634,14 +634,14 @@ all:
           ansible_user: automation
 ~~~
 
-Hostname và user là ví dụ. SSH credentials phải được cấp qua nguồn được phép; không đưa private key hoặc password vào YAML. Bài thực hành yêu cầu một host đã cho phép chạy kiểm tra.
+Hostnames and users are examples. SSH credentials must come from an approved source; never place private keys or passwords into YAML. This exercise requires an authorized host for verification.
 
-### 9.2. Playbook kết hợp
+### 9.2. Combined playbook
 
 ~~~yaml
 # playbooks/check-marker.yml
 ---
-- name: Kiểm tra cấu hình host Linux
+- name: Inspect Linux host configuration
   hosts: lab_linux
   gather_facts: false
 
@@ -652,24 +652,24 @@ Hostname và user là ví dụ. SSH credentials phải được cấp qua nguồ
       {{ env_from_controller | acme.platform.normalize_environment }}
 
   tasks:
-    - name: Kiểm tra chỉ chạy ở môi trường lab
+    - name: Enforce running only in lab environment
       ansible.builtin.assert:
         that:
           - normalized_env == 'lab'
-        fail_msg: "Playbook kiểm tra này chỉ được phép chạy trong lab."
+        fail_msg: "This check playbook is only allowed to run in lab."
 
-    - name: Đọc metadata file trên managed node
+    - name: Read file metadata on managed node
       acme.platform.marker_info:
         path: /etc/ssh/sshd_config
       register: marker_result
 
-    - name: Xác minh file mục tiêu tồn tại
+    - name: Verify target file exists
       ansible.builtin.assert:
         that:
           - marker_result.exists
           - marker_result.is_regular
 
-    - name: In kết quả kiểm tra không chứa nội dung file
+    - name: Print check result without file contents
       ansible.builtin.debug:
         msg:
           - "Host: {{ inventory_hostname }}"
@@ -677,24 +677,24 @@ Hostname và user là ví dụ. SSH credentials phải được cấp qua nguồ
           - "File exists: {{ marker_result.exists }}"
 ~~~
 
-Trong một lần chạy này:
+In this single run:
 
-1. **Lookup `ansible.builtin.env`** lấy `APP_ENV` từ process của controller/EE.
-2. **Filter `acme.platform.normalize_environment`** đổi tên môi trường theo allowlist.
-3. **Action plugin `acme.platform.marker_info`** nhận task, kiểm tra argument và gọi module.
-4. **Module `acme.platform.marker_info`** chạy trên Linux target qua connection, đọc metadata và trả result.
-5. **Callback `acme.platform.safe_summary`** nhận thống kê Job ở cuối và xuất các bộ đếm.
+1. **Lookup `ansible.builtin.env`** reads `APP_ENV` from the controller/EE process.
+2. **Filter `acme.platform.normalize_environment`** normalizes the environment name against the allowlist.
+3. **Action plugin `acme.platform.marker_info`** intercepts the task, validates arguments, and invokes the module.
+4. **Module `acme.platform.marker_info`** runs on the Linux target via the connection, reads metadata, and returns the result.
+5. **Callback `acme.platform.safe_summary`** receives Job statistics at the end and prints the counters.
 
-Bài dùng `APP_ENV=lab` để kiểm tra lab; nếu `APP_ENV=prod`, filter trả `production`, assertion **phải chặn play trước khi đọc metadata**. Đây chỉ là một guardrail ở playbook, không thay thế kiểm soát inventory, RBAC hoặc credential.
+The example uses `APP_ENV=lab` for lab checks; if `APP_ENV=prod`, the filter returns `production` and the assertion **blocks the play before reading metadata**. This is only a playbook guardrail, not a substitute for inventory, RBAC, or credential controls.
 
-### 9.3. Lệnh kiểm tra có phạm vi
+### 9.3. Scoped verification commands
 
 ~~~bash
-# Xác minh collection đã cài ở controller/EE
+# Verify collection is installed on controller/EE
 ansible-galaxy collection list
 ansible-doc -t module acme.platform.marker_info
 
-# Kiểm tra cú pháp và host được chọn trước
+# Check syntax and targeted hosts first
 ansible-playbook \
   -i inventory/hosts.yml playbooks/check-marker.yml \
   --syntax-check
@@ -703,62 +703,62 @@ ansible-playbook \
   -i inventory/hosts.yml playbooks/check-marker.yml \
   --list-hosts
 
-# Chỉ chạy khi đã có collection, SSH hợp lệ và APP_ENV=lab.
+# Run only when the collection, valid SSH, and APP_ENV=lab are ready.
 APP_ENV=lab ansible-playbook \
   -i inventory/hosts.yml playbooks/check-marker.yml \
   --limit lab-app-01.example.net
 ~~~
 
-Không coi phần trên là command đã được thực thi trong bài học. Nếu collection chỉ nằm trong repository ở dạng source, cần bảo đảm Ansible biết collection path hoặc cài collection vào EE; `ansible-galaxy collection list` trên laptop **không chứng minh** AWX/CI dùng cùng phiên bản.
+Do not treat the above as commands executed within this lesson. If the collection only exists in source form inside a repository, ensure Ansible knows the collection path or install it into the EE; `ansible-galaxy collection list` on a laptop **does not prove** AWX/CI uses the same version.
 
-## 10. Mối quan hệ với connection, inventory và execution environment
+## 10. Relationship with connections, inventory, and execution environments
 
-Khi mở rộng Ansible, một lỗi phổ biến là cài thư viện ở **sai nơi**.
+When extending Ansible, a common mistake is installing libraries in the **wrong place**.
 
-| Thành phần | Phụ thuộc cần ở đâu? | Ví dụ |
+| Component | Where do dependencies belong? | Example |
 |---|---|---|
-| Module chạy trên Linux managed node | Python/thư viện remote cho module đó | `marker_info` cần Python 3 trên máy đích |
-| Action plugin | Controller/EE | `ActionBase` và thư viện Python dùng trong action |
-| Lookup plugin | Controller/EE | SDK client/secret manager và network access từ EE |
-| Filter plugin | Controller/EE | Thư viện Python cho phép biến đổi dữ liệu |
-| Callback plugin | Controller/EE | SDK gửi metrics/notification nếu có |
-| Inventory plugin động | Controller/EE | Cloud API SDK và IAM đọc inventory |
-| WinRM connection | Controller/EE + Windows endpoint | `pywinrm` ở EE; WinRM/PowerShell trên Windows |
+| Module running on Linux managed node | Remote Python/libraries for that module | `marker_info` needs Python 3 on target host |
+| Action plugin | Controller/EE | `ActionBase` and Python libraries used by action |
+| Lookup plugin | Controller/EE | Secret manager client SDK and network access from EE |
+| Filter plugin | Controller/EE | Python libraries for data transformations |
+| Callback plugin | Controller/EE | SDK for sending metrics/notifications if used |
+| Dynamic inventory plugin | Controller/EE | Cloud API SDK and read-only inventory IAM |
+| WinRM connection | Controller/EE + Windows endpoint | `pywinrm` in EE; WinRM/PowerShell on Windows |
 
-Các thành phần plugin đều nằm trong collection, nhưng **môi trường thực thi và quyền truy cập có thể khác nhau**. Với EE, phải đóng gói đúng bộ Ansible, collection và Python/system dependencies, khóa phiên bản, rồi chạy test bên trong image trước khi phát hành.
+All plugin components reside inside the collection, but **execution environments and access permissions can differ**. For EEs, package the exact Ansible version, collections, and Python/system dependencies, pin versions, and run tests inside the built image before release.
 
-### 10.1. Đừng nhầm filter với bước triển khai
+### 10.1. Do not confuse filters with deployment steps
 
-Ví dụ `{{ app_name | lower }}` chạy khi Jinja2 được đánh giá. Nó không tự “deploy” gì lên host. Chỉ khi task như `ansible.builtin.template` hoặc `ansible.builtin.copy` dùng giá trị ấy, module/action tương ứng mới có thể thay file trên target.
+For instance, `{{ app_name | lower }}` runs when Jinja2 evaluates. It does not "deploy" anything to a host. Only when a task like `ansible.builtin.template` or `ansible.builtin.copy` consumes that value can the corresponding module/action modify files on the target.
 
-### 10.2. Đừng nhầm lookup với task dùng module cloud
+### 10.2. Do not confuse lookups with cloud module tasks
 
-Một lookup secret-manager có thể đọc token từ API tại controller. Một module cloud như `amazon.aws.ec2_instance_info` cũng có thể gọi API ở localhost, nhưng đó là **task module** với result/changed/failure semantics và khả năng dùng `register`. Chọn điểm mở rộng phù hợp với ngữ nghĩa:
+A secret-manager lookup can read a token from an API on the controller. A cloud module like `amazon.aws.ec2_instance_info` may also call an API on localhost, but it is a **task module** with result/changed/failure semantics and `register` support. Pick the extension point matching the semantics:
 
-- **Cần giá trị để template hoặc biến:** lookup.
-- **Cần một bước tác vụ, logging rõ và kiểm chứng/trả result:** module.
-- **Cần biến đổi giá trị đã có:** filter.
+- **Need a value for a template or variable:** lookup.
+- **Need a task step with clear logging, verification, and result output:** module.
+- **Need to transform an existing value:** filter.
 
-## 11. Bảo mật: mỗi điểm mở rộng tạo một đường xử lý dữ liệu
+## 11. Security: every extension point creates a data path
 
-### 11.1. Ranh giới bảo mật theo thành phần
+### 11.1. Security boundaries per component
 
-| Loại plugin | Nguy cơ đặc trưng | Biện pháp chính |
+| Plugin type | Typical risk | Primary defense |
 |---|---|---|
-| Module | Arguments/result hoặc lệnh remote chứa secret | Argument spec `no_log`, task `no_log: true`, hạn chế file/command logs |
-| Action plugin | Thấy task args và vars trên controller | Không debug raw args; chỉ xử lý dữ liệu cần thiết |
-| Lookup | Trả credential từ secret store | Không in lookup result; truy cập nguồn qua IAM tối thiểu |
-| Filter | Biến secret thành chuỗi mới có thể lộ | Không log input/output nhạy cảm; hạn chế side effect |
-| Callback | Gửi raw result và task event ra hệ thống ngoài | Allowlist fields; review plugin, TLS, RBAC và retention |
+| Module | Arguments/results or remote commands containing secrets | Argument spec `no_log`, task `no_log: true`, restrict file/command logs |
+| Action plugin | Sees task args and vars on controller | Never debug raw args; process only required data |
+| Lookup | Returns credentials from secret stores | Never print lookup results; least-privilege IAM access to source |
+| Filter | Transforms secrets into new strings that might leak | Never log sensitive input/output; avoid side effects |
+| Callback | Exports raw results and task events externally | Allowlist fields; review plugins, TLS, RBAC, and retention |
 
-Ansible Vault mã hóa dữ liệu khi lưu trữ. Khi playbook chạy, một lookup có thể trả secret, filter có thể biến đổi secret và module có thể nhận nó. **Mã hóa Vault không tự ngăn callback hoặc `debug` in giá trị đã giải mã**.
+Ansible Vault encrypts data at rest. During execution, a lookup can return a secret, a filter can transform it, and a module can receive it. **Vault encryption does not stop callbacks or `debug` from printing decrypted values**.
 
-### 11.2. Bảo vệ module có arguments nhạy cảm
+### 11.2. Protecting modules with sensitive arguments
 
-Ví dụ task gọi API:
+Example API call task:
 
 ~~~yaml
-- name: Gọi API bằng credential do controller cấp
+- name: Call API with controller-provided credential
   ansible.builtin.uri:
     url: https://api.example.invalid/v1/status
     headers:
@@ -770,160 +770,159 @@ Ví dụ task gọi API:
   no_log: true
 ~~~
 
-`no_log: true` ở task hạn chế hiển thị task result nhưng không xóa nội dung `register`. Đừng thêm một task `debug: var=api_result` hoặc callback tùy chỉnh in nguyên result. Với `template` chứa bí mật nên cân nhắc `diff: false` bên cạnh `no_log`, đồng thời đặt ACL/file mode đúng trên target.
+`no_log: true` on a task suppresses standard task result display, but does not erase `register`ed contents. Never add a `debug: var=api_result` task or a custom callback dumping entire results. For `template` tasks containing secrets, consider `diff: false` alongside `no_log`, and set strict ACLs/file modes on the target.
 
-### 11.3. Custom callback không nên tự xử lý mật khẩu
+### 11.3. Custom callbacks should not process passwords directly
 
-Callback đơn giản ở mục 7 chỉ dùng các bộ đếm `ok/changed/failed/unreachable`. Nếu muốn gửi events ra ngoài:
+The simple callback in Section 7 uses only `ok/changed/failed/unreachable` counters. If forwarding events externally:
 
-- Không gửi `task_result._result` thô.
-- Không in giá trị biến hoặc task arguments chưa được phân loại.
-- Không đưa token vào URL query, task name hay callback payload.
-- Đọc tài liệu secret masking của **đúng bản ansible-core**; không giả định masking luôn bao phủ biến thể encode hoặc external logging.
-- Đặt TLS và credential theo quyền tối thiểu, lưu log có retention và giới hạn người xem.
+- Never send raw `task_result._result`.
+- Never print unclassified variable values or task arguments.
+- Never embed tokens in URL queries, task names, or callback payloads.
+- Read the secret masking docs for your **exact ansible-core version**; do not assume masking always catches encoded variants or external logging.
+- Enforce TLS and least-privilege credentials, and apply log retention and viewer restrictions.
 
-Một callback không phải nơi thích hợp để thực hiện thay đổi hạ tầng “âm thầm” sau khi task thành công. Những thay đổi đó phải được biểu diễn bằng task/module có review và theo dõi `changed`.
+A callback is not the right place to perform "silent" infrastructure changes after a task succeeds. Such changes must be represented as reviewed tasks/modules with `changed` tracking.
 
-## 12. Kiểm thử từng loại plugin thay vì chỉ chạy playbook lớn
+## 12. Testing each plugin type instead of relying only on large playbooks
 
-**Kiểm thử không chỉ là “mã Python import được”.** Mỗi loại cần xác minh hợp đồng riêng.
+**Testing is more than "Python imports cleanly."** Each extension type must verify its specific contract.
 
-| Thành phần | Unit test | Integration test | Đặc điểm cần xác nhận |
+| Component | Unit test | Integration test | Key traits to verify |
 |---|---|---|---|
-| Module | Parse input, `exit_json`/`fail_json` | Chạy trên target giả/lab | `changed`, check mode, permission, error |
-| Action | Validate args, phối hợp `_execute_module` | Chạy task dùng FQCN | Chạy đúng controller/target, xử lý result |
-| Lookup | Đầu vào và dữ liệu nguồn giả | Templating bằng `lookup`/`query` | Chuỗi/list, thiếu dữ liệu, retry, bí mật |
-| Filter | Hàm pure, edge cases, type errors | Jinja2 expression và `assert` | Đầu vào/đầu ra nhất quán |
-| Callback | Event hooks với kết quả giả | Chạy playbook và kiểm tra event/summary | Không lộ secret, chỉ đúng fields, không gây side effect |
+| Module | Input parsing, `exit_json`/`fail_json` | Run against mock/lab target | `changed`, check mode, permissions, errors |
+| Action | Arg validation, `_execute_module` coordination | Run task using FQCN | Correct controller/target split, result handling |
+| Lookup | Input and mock source data | Templating with `lookup`/`query` | String/list return, missing data, retries, secrets |
+| Filter | Pure function, edge cases, type errors | Jinja2 expression and `assert` | Consistent input/output |
+| Callback | Event hooks with mock results | Run playbook and inspect events/summary | No secret leaks, allowlisted fields only, no side effects |
 
-### 12.1. Kiểm tra FQCN và loader
+### 12.1. Checking FQCNs and loaders
 
 ~~~bash
 ansible --version
 ansible-galaxy collection list
 
-# Module tự viết hoặc module chuẩn:
+# Custom or built-in module:
 ansible-doc -t module acme.platform.marker_info
 
-# Lookup và callback có tài liệu plugin:
+# Lookups and callbacks with plugin documentation:
 ansible-doc -t lookup ansible.builtin.env
 ansible-doc -t callback ansible.builtin.default
 
-# Liệt kê plugin của loại tương ứng
+# List plugins of a given type
 ansible-doc -t lookup -l
 ansible-doc -t filter -l
 ansible-doc -t callback -l
 ~~~
 
-**Không có một lệnh `ansible-doc -t action -l` chuẩn để liệt kê trực tiếp action plugins như module**; thông tin action đi cùng thường thể hiện qua tài liệu module tương ứng. Khi plugin chưa được package/cài hoặc thiếu metadata documentation, `ansible-doc` có thể không hiển thị như kỳ vọng dù source file tồn tại.
+**There is no standard `ansible-doc -t action -l` command to list action plugins directly like modules**; paired action behavior is usually documented via the corresponding module's docs. When a plugin is not packaged/installed or lacks documentation metadata, `ansible-doc` may fail to display it even if the source file exists.
 
-### 12.2. Kiểm tra module/idempotence
+### 12.2. Verifying modules and idempotence
 
-Module `marker_info` là read-only: chạy lặp với input không đổi phải trả `changed: false`. Đối với module **thực sự cấu hình** tài nguyên, cần kiểm tra ít nhất:
+The `marker_info` module is read-only: repeated runs with unchanged inputs must return `changed: false`. For modules that **actively configure** resources, verify at least:
 
-1. Lần đầu áp dụng desired state, có thể changed.
-2. Lần hai với cùng input/trạng thái, phải ổn định.
-3. Khi có drift, module phải sửa đúng và báo changed.
-4. Trong `--check`, module chỉ dự đoán thay đổi nếu hỗ trợ.
-5. Lỗi permission và input invalid phải báo thất bại có kiểm soát, không để lộ secret.
+1. First application of desired state may report changed.
+2. Second run with identical input/state must be stable.
+3. When drift occurs, the module corrects it and reports changed.
+4. Under `--check`, the module only predicts changes if supported.
+5. Permission errors and invalid inputs fail cleanly without leaking secrets.
 
-Molecule hữu ích để test role/collection module trong lab. Với action/filter/lookup/callback, có thể bổ sung unit tests bằng mock để tránh gọi API/secret manager thật.
+Molecule is useful for testing role/collection modules in a lab. For actions/filters/lookups/callbacks, add mocked unit tests to avoid hitting live APIs or secret managers.
 
-### 12.3. Kiểm tra output của callback
+### 12.3. Verifying callback output
 
-Dùng một callback mẫu chỉ đếm `ok/changed/failed/unreachable`, chạy trên localhost hoặc host lab với dữ liệu giả. Xác minh nó không in raw result, `hostvars` hoặc task arguments.
+Use a sample callback that only counts `ok/changed/failed/unreachable`, running on localhost or a lab host with mock data. Verify it prints no raw results, `hostvars`, or task arguments.
 
-Một bài test bảo mật giá trị là tạo **token giả** rồi quét stdout/CI logs/callback sink. Không dùng credential thật để thử cơ chế che dữ liệu. `no_log` không thay thế bảo vệ fact cache, file tạm hoặc logs ở managed node.
+A valuable security test is generating a **fake token** and scanning stdout, CI logs, and callback sinks. Never use real credentials to test masking mechanisms. `no_log` does not replace protecting fact caches, temporary files, or logs on managed nodes.
 
-## 13. Xử lý lỗi mở rộng Ansible theo từng lớp
+## 13. Troubleshooting Ansible extensions layer by layer
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation path |
 |---|---|---|
-| `couldn't resolve module/action` | FQCN sai, collection không nằm trong search path | Kiểm tra `ansible-galaxy collection list` và EE thực tế |
-| Module báo `No module named ...` | Python dependency thiếu nơi module chạy | Phân biệt controller/EE với managed node |
-| Action có mặt nhưng không chạy | Tên action không khớp module, loader/path/version sai | Kiểm tra basename, FQCN, action plugin path |
-| Action lỗi `_execute_module` | Module name sai hoặc module args/connection không hợp lệ | Kiểm tra module FQCN và task vars/connection |
-| Lookup đọc sai file | File ở controller nhưng người viết tưởng là remote | Xem controller/project search path |
-| `loop` chạy theo từng ký tự/chuỗi | Lookup trả string thay vì list | Dùng `query` hoặc `wantlist=True` |
-| Filter không tìm thấy | Chưa cài collection, plugin path sai hoặc tên filter sai | Kiểm tra FQCN và `FilterModule.filters()` |
-| Filter xử lý `None` không đúng | Không validate kiểu hoặc thiếu mặc định | Thêm type check, test trường hợp thiếu |
-| Callback không xuất thống kê | Chưa bật, không load từ EE hoặc cấu hình sai | Xem `callbacks_enabled` và callback type |
-| Callback làm trùng output | Dùng stdout và aggregate không đúng hoặc bật nhiều plugin | Giữ một stdout callback chính, review hooks |
-| Log vô tình có mật khẩu | Debug raw args/result hoặc callback bên thứ ba | `no_log`, output allowlist, review callback/CI |
-| Lần chạy lại vẫn changed | Module/role chưa idempotent | Đọc task result, so sánh desired state, Molecule |
-| Trên laptop đúng nhưng AWX sai | EE/collection/runtime/credential khác | Đối chiếu EE digest, SCM revision và Job config |
+| `couldn't resolve module/action` | Wrong FQCN, collection missing from search path | Check `ansible-galaxy collection list` and actual EE |
+| Module reports `No module named ...` | Python dependency missing where module runs | Distinguish controller/EE from managed node |
+| Action exists but does not run | Action name doesn't match module, wrong loader/path/version | Check basename, FQCN, action plugin path |
+| Action fails at `_execute_module` | Wrong module name or invalid module args/connection | Check module FQCN and task vars/connection |
+| Lookup reads wrong file | File is on controller when author expected remote | Check controller/project search paths |
+| `loop` iterates character by character | Lookup returned string instead of list | Use `query` or `wantlist=True` |
+| Filter not found | Collection not installed, wrong plugin path, or wrong filter name | Check FQCN and `FilterModule.filters()` |
+| Filter handles `None` poorly | Missing type validation or defaults | Add type checks and test missing cases |
+| Callback outputs no summary | Not enabled, not loaded from EE, or misconfigured | Check `callbacks_enabled` and callback type |
+| Callback duplicates output | Misused stdout vs aggregate or multiple plugins enabled | Keep one primary stdout callback; review hooks |
+| Password appears in logs | Debugged raw args/results or third-party callback | `no_log`, output allowlist, review callbacks/CI |
+| Re-run still reports changed | Module/role not idempotent | Inspect task results, compare desired state, run Molecule |
+| Works on laptop, fails in AWX | Different EE/collection/runtime/credentials | Compare EE digest, SCM revision, and Job config |
 
-### 13.1. Trình tự chẩn đoán đề xuất
+### 13.1. Recommended diagnostic sequence
 
 ~~~text
-1. Kiểm tra FQCN, collection path và version.
-2. Phân loại: task module hay biểu thức lookup/filter hay callback event?
-3. Xác định mã chạy ở controller/EE hay managed node.
-4. Kiểm tra Python/system SDK đúng phía thực thi.
-5. Kiểm tra input, quyền, inventory và thời điểm biểu thức được đánh giá.
-6. Thu output ở mức vừa đủ; bảo vệ secret/no_log.
-7. Thử trên localhost/lab/canary; kiểm tra changed, result và callback.
-8. Đưa test vào CI và chỉ nâng version collection sau review.
+1. Verify FQCN, collection path, and version.
+2. Classify: task module, lookup/filter expression, or callback event?
+3. Determine if code runs on controller/EE or managed node.
+4. Check Python/system SDKs on the actual execution side.
+5. Check inputs, permissions, inventory, and expression evaluation timing.
+6. Collect minimal output; protect secrets/no_log.
+7. Test on localhost/lab/canary; verify changed, results, and callbacks.
+8. Add tests to CI and bump collection version only after review.
 ~~~
 
-Không vội viết custom plugin chỉ vì một built-in module có tham số chưa rõ. Trước hết đọc tài liệu FQCN của phiên bản đang dùng để xem module hiện có có đáp ứng không.
+Do not rush to write a custom plugin just because a built-in module's parameters seem unclear. Read the FQCN documentation for your exact Ansible version first to confirm whether existing modules already meet the need.
 
-## 14. Bài tập thực hành: chọn đúng điểm mở rộng
+## 14. Practice exercises: choosing the right extension point
 
-**Tình huống:** Đội Platform đang xây một collection nội bộ để quản lý Linux, lấy dữ liệu từ CI và chuẩn hóa nhãn môi trường. Đội muốn biết liệu từng chức năng nên được viết thành module, action, lookup, filter hay callback.
+**Scenario:** The Platform team is building an internal collection to manage Linux hosts, fetch data from CI, and normalize environment labels. The team wants to know whether each capability should be implemented as a module, action, lookup, filter, or callback.
 
-### Phần A — Nhận diện loại plugin
+### Part A — Identify plugin types
 
-Với mỗi yêu cầu, chọn loại phù hợp và giải thích nơi chạy:
+For each requirement, pick the appropriate type and explain where it executes:
 
-1. Đọc size và trạng thái tồn tại của `/etc/ssh/sshd_config` trên Linux host.
-2. Chuẩn hóa `" PROD "` thành `"production"` khi render cấu hình.
-3. Lấy `APP_ENV` từ environment của container EE.
-4. Kiểm tra argument trên controller trước khi gửi module sang host đích.
-5. Ghi tóm tắt số host `failed/unreachable` sau Job.
-6. Tìm danh sách file `files/*.conf` trong repository.
-7. Thay nội dung `/etc/demo-app/app.conf` nếu sai so với desired state.
-8. Gửi thông báo một đợt deployment có phê duyệt: cân nhắc task `uri` riêng hay callback, và giải thích ranh giới side effect.
+1. Read the size and existence of `/etc/ssh/sshd_config` on a Linux host.
+2. Normalize `" PROD "` to `"production"` when rendering configuration.
+3. Read `APP_ENV` from the EE container environment.
+4. Validate arguments on the controller before sending a module to the target host.
+5. Print a count summary of `failed/unreachable` hosts after a Job.
+6. Find the list of `files/*.conf` files inside the repository.
+7. Update `/etc/demo-app/app.conf` if it differs from the desired state.
+8. Send a notification for an approved deployment: weigh using a dedicated `uri` task vs a callback, and explain the side-effect boundary.
 
-### Phần B — Thực hành mã nguồn
+### Part B — Hands-on coding
 
-1. Tạo skeleton collection `acme.platform` trong môi trường thử với thư mục plugin đúng loại.
-2. Tạo module `marker_info.py` và action plugin cùng basename. Kiểm tra action gọi module thay vì trực tiếp kiểm tra file controller.
-3. Tạo filter `normalize_environment` nhận một chuỗi, validate allowlist và trả giá trị chuẩn.
-4. Dùng `lookup('ansible.builtin.env', 'APP_ENV', default='lab')` để đọc môi trường controller.
-5. Viết playbook trong mục 9 và chạy `--syntax-check`/`--list-hosts`.
-6. Chạy trên một máy Linux lab có quyền SSH phù hợp, kiểm tra output không có nội dung file.
-7. Thêm custom callback `safe_summary`, bật qua `callbacks_enabled` và xem recap.
-8. Thử input filter `pord` (không hợp lệ), xem lỗi validation; không âm thầm chuyển nó thành production.
-9. Thử thiếu `path` ở module, quan sát lỗi có cấu trúc từ validation.
-10. Xác nhận chạy lại module read-only vẫn `changed: false` và output không chứa bí mật.
-11. Đóng gói collection vào EE, so sánh việc chạy trên developer và CI bằng cùng version/digest.
-12. Viết thêm kiểm thử unit/integration cho plugin, sử dụng dữ liệu giả và callback allowlist.
+1. Initialize an `acme.platform` collection skeleton in a test environment with proper plugin directories.
+2. Create `marker_info.py` as a module and an action plugin with the same basename. Verify the action invokes the module rather than inspecting controller files directly.
+3. Create the `normalize_environment` filter accepting a string, validating against an allowlist, and returning normalized values.
+4. Use `lookup('ansible.builtin.env', 'APP_ENV', default='lab')` to read the controller environment.
+5. Write the playbook from Section 9 and run `--syntax-check` / `--list-hosts`.
+6. Run against a lab Linux host with valid SSH access, verifying output contains no file contents.
+7. Add the custom `safe_summary` callback, enable it via `callbacks_enabled`, and inspect the recap.
+8. Test invalid filter input `pord` and verify validation failure instead of silently turning it into production.
+9. Test omitting `path` on the module and observe structured validation failure.
+10. Verify repeated runs of the read-only module stay `changed: false` and leak no secrets.
+11. Package the collection into an EE and compare developer vs CI runs using the same version/digest.
+12. Add unit/integration tests for the plugins using mock data and callback allowlists.
 
-### Phần C — Đánh giá vận hành
+### Part C — Operational review
 
-- Nếu lookup lấy token thật từ secret manager, các task tiêu thụ token cần `no_log` ở đâu?
-- Nếu filter làm network call mỗi lần evaluate, có thể gây lỗi gì về performance/reproducibility?
-- Nếu callback gửi mọi `task_result` sang chat, dữ liệu nào có thể lộ?
-- Nếu custom module chạy ở managed node không có Python dependency, sửa ở EE hay node?
-- Khi module, action và callback đều có logic, phần nào nên chịu trách nhiệm kết quả `changed`?
-- Tại sao thêm `changed_when: false` không phải cách sửa module ghi file lặp đi lặp lại?
+- If a lookup retrieves a real token from a secret manager, where do tasks consuming that token need `no_log`?
+- If a filter makes network calls on every evaluation, what performance/reproducibility issues arise?
+- If a callback sends every `task_result` to chat, what sensitive data could leak?
+- If a custom module running on a managed node lacks a Python dependency, do you fix the EE or the node?
+- When a module, action, and callback all contain logic, which one should own the `changed` result?
+- Why is adding `changed_when: false` not a valid fix for a module that repeatedly overwrites a file?
 
-**Tiêu chí hoàn thành:** người học nhận diện đúng năm điểm mở rộng, giải thích nơi/thời điểm thực thi, dùng FQCN phù hợp, triển khai được ít nhất một module+action và một filter+callback tối giản, kiểm tra output an toàn và hiểu cách đóng gói vào collection/EE.
+**Completion criteria:** learners accurately distinguish the five extension points, explain execution locations and timing, use proper FQCNs, implement at least one minimal module+action and filter+callback, verify safe output, and understand collection/EE packaging.
 
-## 15. Ghi nhớ và nguồn tham khảo
+## 15. Summary and official references
 
-**Module trả lời “task làm gì với tài nguyên?”; action plugin trả lời “controller chuẩn bị/phối hợp việc làm ấy thế nào?”; lookup trả lời “dữ liệu đầu vào lấy từ đâu?”; filter trả lời “biến đổi dữ liệu thế nào?”; callback trả lời “sự kiện và kết quả được trình bày/thu thập ra sao?”**
+**Modules answer "what does the task do to the resource?"; action plugins answer "how does the controller prepare/coordinate that work?"; lookups answer "where does external input data come from?"; filters answer "how is data transformed?"; callbacks answer "how are execution events and results presented/collected?"**
 
-Sự phân biệt này giúp tự động hóa Ansible rõ trách nhiệm, dễ kiểm thử và an toàn khi chạy nhiều máy. Hãy ưu tiên module/plugin có sẵn, chọn FQCN chính xác, khóa version collections trong execution environment, tránh đưa bí mật vào output và thử nghiệm idempotence/check mode trước khi phát hành.
+Keeping these boundaries clear makes Ansible automation modular, testable, and safe across fleets. Prefer existing modules and plugins, use exact FQCNs, pin collection versions in execution environments, keep secrets out of output, and test idempotency and check mode prior to release.
 
-**Tài liệu chính thức để đối chiếu theo phiên bản Ansible đang dùng:**
+**Official documentation for your Ansible version:**
 
-- [Ansible — Introduction to modules](https://docs.ansible.com/projects/ansible/latest/module_plugin_guide/modules_intro.html): module, thực thi và result.
-- [Ansible — Action plugins](https://docs.ansible.com/projects/ansible/latest/plugins/action.html): quan hệ action và module, cách loader chọn action.
-- [Ansible — Lookup plugins](https://docs.ansible.com/projects/ansible/latest/plugins/lookup.html): dữ liệu controller, `lookup`, `query` và `wantlist`.
-- [Ansible — Filter plugins](https://docs.ansible.com/projects/ansible/latest/plugins/filter.html): filter, cách gọi và tìm plugin.
-- [Ansible — Callback plugins](https://docs.ansible.com/projects/ansible/latest/plugins/callback.html): stdout, aggregate, notification và bật plugin.
-- [Ansible — Developing plugins](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_plugins.html): `ActionBase`, `_execute_module`, `FilterModule` và callback hooks.
-- [Ansible — Developing modules](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_modules_general.html): argument spec, result, check mode, tests.
-
+- [Ansible — Introduction to modules](https://docs.ansible.com/projects/ansible/latest/module_plugin_guide/modules_intro.html): modules, execution, and results.
+- [Ansible — Action plugins](https://docs.ansible.com/projects/ansible/latest/plugins/action.html): relationship between actions and modules, and how the loader selects actions.
+- [Ansible — Lookup plugins](https://docs.ansible.com/projects/ansible/latest/plugins/lookup.html): controller data, `lookup`, `query`, and `wantlist`.
+- [Ansible — Filter plugins](https://docs.ansible.com/projects/ansible/latest/plugins/filter.html): filters, invocation, and plugin discovery.
+- [Ansible — Callback plugins](https://docs.ansible.com/projects/ansible/latest/plugins/callback.html): stdout, aggregate, notification callbacks, and enabling plugins.
+- [Ansible — Developing plugins](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_plugins.html): `ActionBase`, `_execute_module`, `FilterModule`, and callback hooks.
+- [Ansible — Developing modules](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_modules_general.html): argument specs, results, check mode, and tests.

@@ -1,52 +1,52 @@
-# OOMKilled, CPU throttling và chẩn đoán giới hạn tài nguyên
+# OOMKilled, CPU Throttling, and Resource Limit Troubleshooting
 
-> **Chương:** Chẩn đoán workload
+> **Chapter:** Workload Troubleshooting
 >
-> **Bối cảnh:** Workload Kubernetes được duy trì theo trạng thái mong muốn, nhưng Pod có thể liên tục khởi động lại, xử lý chậm hoặc không đạt số replica sẵn sàng do cấu hình tài nguyên. Bài học nối thông tin từ Pod, Deployment, Service, scheduling, autoscaling và quan sát hệ thống để xác định nguyên nhân, giảm tác động tới dịch vụ và thay đổi an toàn.
+> **Context:** Kubernetes workloads are maintained toward desired state, yet Pods can repeatedly restart, process slowly, or fail to reach desired ready replicas due to resource configuration. This lesson connects signals across Pods, Deployments, Services, scheduling, autoscaling, and system observability to pinpoint root causes, reduce service impact, and apply safe changes.
 
-## 1. Mục tiêu và bức tranh triệu chứng
+## 1. Objectives and Symptom Overview
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích sự khác nhau giữa **OOMKilled**, **CPU throttling**, **Pod Evicted** và **CrashLoopBackOff**.
-2. Phân biệt vai trò của **CPU/memory requests** trong scheduling với **CPU/memory limits** lúc chạy.
-3. Kết hợp trạng thái Pod, sự kiện Kubernetes, log trước lần restart, số liệu cgroup và metrics để chẩn đoán sự cố.
-4. Chọn cách xử lý có căn cứ: sửa ứng dụng, thay đổi request/limit, điều chỉnh autoscaling, cải thiện probe hoặc khắc phục thiếu tài nguyên node.
-5. Xác nhận workload phục hồi và lưu thay đổi theo quy trình triển khai an toàn.
+1. Explain the differences between **OOMKilled**, **CPU throttling**, **Pod Evicted**, and **CrashLoopBackOff**.
+2. Distinguish the role of **CPU/memory requests** in scheduling from **CPU/memory limits** at runtime.
+3. Combine Pod status, Kubernetes events, pre-restart logs, cgroup counters, and metrics to diagnose incidents.
+4. Select an evidence-based remediation: fix the application, adjust requests/limits, tune autoscaling, improve probes, or resolve node resource shortages.
+5. Verify workload recovery and commit changes through a safe deployment workflow.
 
-Ví dụ xuyên suốt là Deployment **checkout-api** ở namespace **shop**. Hệ thống có thể có ba biểu hiện:
+The running example throughout is Deployment **checkout-api** in namespace **shop**. The system can exhibit three symptoms:
 
-- Một Pod tái khởi động với **last terminated reason = OOMKilled**; số replica Ready giảm và có lúc Service trả 503.
-- Không thấy container chết, nhưng thời gian đáp ứng p99 tăng sau khi đặt **CPU limit thấp**; bộ đếm **CFS throttling** tăng.
-- Pod mới ở trạng thái **Pending** sau rollout hoặc HPA scale-up, dù container hiện tại chưa quá tải: scheduler không tìm được node đủ tài nguyên theo **requests** hoặc ràng buộc scheduling.
+- A Pod restarts with **last terminated reason = OOMKilled**; Ready replicas drop and the Service occasionally returns 503.
+- Containers do not crash, yet p99 response latency climbs after setting a **low CPU limit**; **CFS throttling** counters increase.
+- New Pods stay **Pending** after a rollout or HPA scale-up, even though existing containers are not overloaded: the scheduler cannot find a node with enough capacity under **requests** or scheduling constraints.
 
-Ba hiện tượng có thể cùng tồn tại nhưng cần xử lý khác nhau. Đừng chỉ nhìn số Pod Running hoặc chỉ tăng limits để kết luận đã khắc phục.
+All three phenomena can coexist while requiring different fixes. Never look solely at Running Pod counts or blindly raise limits and assume the problem is solved.
 
-### Bảng nhận diện nhanh
+### Quick Identification Table
 
-| Hiện tượng | Biểu hiện thường gặp | Cơ chế / tín hiệu cần kiểm tra |
+| Phenomenon | Common Symptom | Mechanism / Signals to Check |
 | --- | --- | --- |
-| **OOMKilled** | Container bị kết thúc, thường hiển thị exit code **137** và reason **OOMKilled** trong lần kết thúc gần nhất | Kernel OOM kill vì áp lực bộ nhớ/cgroup; đối chiếu memory limit, node pressure, event, memory usage |
-| **CPU throttling** | Container vẫn Running nhưng xử lý chậm, latency tăng, queue dài, đôi khi probe timeout | Cgroup CPU quota giới hạn thời gian CPU có thể sử dụng trong chu kỳ; xem CPU usage, throttled periods, p95/p99 |
-| **Evicted** | Pod ở trạng thái Failed với reason **Evicted**, có thông báo thiếu tài nguyên node | Kubelet chủ động thu hồi Pod do node pressure, có thể liên quan memory/disk/PID |
-| **CrashLoopBackOff** | Kubernetes kéo dài khoảng nghỉ giữa các lần restart | **Trạng thái chờ thử khởi động lại**, không phải nguyên nhân gốc; xem last termination reason và log |
-| **Pending / FailedScheduling** | Pod chưa được gán node, hoặc không thể khởi tạo đủ tài nguyên | Scheduler xét CPU/memory requests, taint/toleration, affinity, topology, quota, PVC |
-| **Liveness probe failed** | Pod bị restart theo chính sách probe, có thể exit code 137 khi bị SIGKILL sau grace period | Xem events và probe timeout; **137 không tự chứng minh OOMKilled** |
+| **OOMKilled** | Container is terminated, often showing exit code **137** and reason **OOMKilled** in the latest termination | Kernel OOM kill due to memory/cgroup pressure; cross-reference memory limit, node pressure, events, memory usage |
+| **CPU throttling** | Container remains Running yet responds slowly, latency rises, queues grow, probes may time out | Cgroup CPU quota caps CPU time available per period; inspect CPU usage, throttled periods, p95/p99 |
+| **Evicted** | Pod is in Failed state with reason **Evicted**, accompanied by a node resource shortage message | Kubelet actively reclaims the Pod due to node pressure, potentially involving memory/disk/PIDs |
+| **CrashLoopBackOff** | Kubernetes extends the backoff delay between restart attempts | **Restart retry waiting state**, not a root cause; inspect last termination reason and logs |
+| **Pending / FailedScheduling** | Pod is not assigned to a node, or cannot allocate sufficient resources | Scheduler evaluates CPU/memory requests, taints/tolerations, affinity, topology, quota, PVC |
+| **Liveness probe failed** | Pod restarts per probe policy, potentially with exit code 137 if SIGKILLed after grace period | Inspect events and probe timeouts; **137 alone does not prove OOMKilled** |
 
-**Điểm quan trọng:** exit code 137 nghĩa là quá trình bị kết thúc bởi **SIGKILL** (128 + 9). OOM kill là một nguyên nhân có thể tạo mã này; tiến trình cũng có thể bị SIGKILL do các tình huống khác. Cần đọc **reason** và bằng chứng từ kernel/kubelet khi có.
+**Key point:** exit code 137 means the process was terminated by **SIGKILL** (128 + 9). An OOM kill is one reason this code can appear; a process can also be SIGKILLed for other reasons. Read **reason** and kernel/kubelet evidence whenever available.
 
-## 2. Requests, limits và điều gì thực sự được đảm bảo?
+## 2. Requests, Limits, and What Is Actually Guaranteed?
 
-Kubernetes cho phép khai báo **resources.requests** và **resources.limits** trong từng container. Chúng phục vụ hai giai đoạn khác nhau.
+Kubernetes lets each container declare **resources.requests** and **resources.limits**. They serve two different stages.
 
-| Thuộc tính | CPU | Memory |
+| Attribute | CPU | Memory |
 | --- | --- | --- |
-| **Request** | Scheduler dùng để tính khả năng bố trí Pod lên node; ảnh hưởng mức chia CPU khi tranh chấp | Scheduler dùng để xét đủ khả năng đặt Pod; góp phần vào QoS/eviction |
-| **Limit** | Runtime dùng quota CFS/cgroup để khống chế mức CPU; vượt nhu cầu sẽ bị **throttling** | Cgroup đặt ngưỡng bộ nhớ được tính cho container; vượt ngưỡng không thể thu hồi đủ có thể dẫn tới **OOM kill** |
-| **Dấu hiệu khi thiếu** | Latency, queue, CPU throttling hoặc contention | Restart/OOMKilled hoặc node memory pressure và eviction |
-| **Có tự khởi động lại khi vượt?** | Không, CPU limit tự nó không kill container | Có thể, nếu kernel OOM killer chọn tiến trình trong cgroup |
+| **Request** | Used by the scheduler to evaluate Pod placement on nodes; influences CPU share during contention | Used by the scheduler to verify node fit; factors into QoS/eviction |
+| **Limit** | Runtime uses CFS/cgroup quota to cap CPU time; exceeding demand causes **throttling** | Cgroup sets the memory ceiling charged to the container; exceeding it when reclaim fails can trigger **OOM kill** |
+| **Sign of shortage** | Latency, queuing, CPU throttling, or contention | Restarts/OOMKilled or node memory pressure and eviction |
+| **Auto-restarts when exceeded?** | No, a CPU limit itself does not kill the container | Possible, if the kernel OOM killer selects a process in the cgroup |
 
-Ví dụ phần resources của container:
+Example container resources section:
 
 ~~~yaml
 resources:
@@ -58,67 +58,67 @@ resources:
     memory: "512Mi"
 ~~~
 
-- **250m CPU** là 0,25 CPU logic làm request scheduling; **500m** là mức CPU quota tương đương 0,5 CPU để thực thi.
-- **256Mi memory request** dùng trong tính toán scheduling. Khi container thực thi, memory thực dùng có thể vượt request; việc vượt request **không tự gây OOMKilled**.
-- **512Mi memory limit** là giới hạn liên quan tới lượng bộ nhớ được cgroup tính phí cho container, không phải chỉ giới hạn heap hoặc RSS của một tiến trình duy nhất.
-- Nếu có sidecar, init container hoặc nhiều Pod trên node, cần đánh giá ngân sách tài nguyên của **toàn workload/node**, chứ không nhìn một container độc lập.
+- **250m CPU** is 0.25 logical CPU as a scheduling request; **500m** is a CPU quota equivalent to 0.5 CPU at execution time.
+- **256Mi memory request** is used in scheduling math. At runtime, actual memory usage may exceed the request; exceeding the request **does not itself cause OOMKilled**.
+- **512Mi memory limit** is the cap on memory charged to the container's cgroup, not merely the heap or RSS of a single process.
+- When sidecars, init containers, or multiple Pods share a node, evaluate the resource budget of the **entire workload/node**, rather than looking at one container in isolation.
 
-**Scheduler dựa vào requests**, nên Pod có thể Pending dù node còn memory nhàn rỗi ở thời điểm nhìn qua dashboard: tổng requests của các Pod đã được bố trí và các ràng buộc scheduling có thể không cho phép đặt thêm. Ngược lại, scheduler có thể đặt nhiều Pod có tổng **limits** cao hơn tài nguyên node; khi chúng đồng thời dùng nhiều memory, node có thể chịu memory pressure.
+**The scheduler relies on requests**, so a Pod can stay Pending even when a dashboard shows idle memory on nodes: the sum of requests of already-placed Pods plus scheduling constraints may leave no room. Conversely, the scheduler can place Pods whose combined **limits** exceed node capacity; if they simultaneously consume high memory, the node can experience memory pressure.
 
-### QoS class ảnh hưởng gì?
+### How Does QoS Class Affect Behavior?
 
-- **Guaranteed:** trong tất cả container, CPU và memory đều có cả request và limit và hai giá trị tương ứng bằng nhau.
-- **Burstable:** có cấu hình request/limit CPU hoặc memory nhưng không đáp ứng điều kiện Guaranteed.
-- **BestEffort:** không có request/limit CPU và memory.
+- **Guaranteed:** in every container, both CPU and memory specify requests and limits, and each request equals its limit.
+- **Burstable:** CPU or memory requests/limits are configured without meeting the Guaranteed criteria.
+- **BestEffort:** no CPU or memory requests/limits are specified.
 
-QoS ảnh hưởng ưu tiên khi node thiếu tài nguyên và cơ chế điều chỉnh OOM score, nhưng **Guaranteed không miễn trừ OOM tại memory limit của chính container**. Kubelet eviction có thêm các yếu tố như Pod priority, mức sử dụng vượt request và tình trạng tài nguyên; không nên quy tất cả quyết định eviction về QoS.
+QoS influences prioritization during node resource shortages and OOM score adjustment, yet **Guaranteed does not grant immunity from OOM at the container's own memory limit**. Kubelet eviction also factors in Pod priority, usage exceeding requests, and resource conditions; do not reduce all eviction behavior solely to QoS.
 
-### Liên hệ với HPA và autoscaling
+### Connection to HPA and Autoscaling
 
-Nếu HPA tính CPU utilization theo phần trăm request, công thức ở mức container/Pod về ý nghĩa là:
+When an HPA computes CPU utilization as a percentage of request, the container/Pod-level formula conceptually is:
 
 ~~~text
 CPU utilization (%) ≈ CPU usage / CPU request × 100
 ~~~
 
-Ví dụ ứng dụng dùng trung bình **200m**, request **250m** thì utilization gần **80%**. Một request khai báo quá thấp có thể làm chỉ số utilization tăng và kích hoạt HPA không đúng với kế hoạch capacity; request quá cao lại hạn chế khả năng scheduling. CPU limit quá thấp có thể làm request không được phục vụ đủ nhanh **ngay cả khi HPA đang scale**. HPA không tự chữa memory leak, cấu hình heap sai hoặc lỗi dependency.
+For instance, if an app uses **200m** on average with a **250m** request, utilization is near **80%**. Setting a request too low inflates utilization and triggers HPA prematurely relative to capacity planning; setting it too high restricts scheduling. Setting a CPU limit too low can prevent requests from being served fast enough **even as HPA scales out**. HPA does not fix memory leaks, bad heap settings, or dependency bottlenecks.
 
-## 3. OOMKilled: cơ chế, tín hiệu và cách phân biệt
+## 3. OOMKilled: Mechanism, Signals, and How to Distinguish
 
-**OOM (Out Of Memory)** xảy ra khi quá trình cấp phát memory không thể đáp ứng theo chính sách kernel/cgroup. Trên Linux, giới hạn memory container thường được áp dụng bằng memory cgroup. Khi cgroup chạm giới hạn và kernel không thể thu hồi bộ nhớ đủ để đáp ứng, tiến trình có thể bị OOM killer kết thúc. Kubernetes ghi nhận lần kết thúc đó ở **containerStatuses.lastState.terminated**, thường với reason **OOMKilled**.
+**OOM (Out Of Memory)** occurs when a memory allocation cannot be satisfied under kernel/cgroup policy. On Linux, container memory limits are typically enforced via the memory cgroup. When the cgroup hits its limit and the kernel cannot reclaim enough memory, a process can be terminated by the OOM killer. Kubernetes records that termination in **containerStatuses.lastState.terminated**, typically with reason **OOMKilled**.
 
 ~~~mermaid
 flowchart TD
-    A["Workload phân bổ bộ nhớ"] --> B{"Bộ nhớ cgroup tiến gần / vượt limit?"}
-    B -->|Có| C["Kernel cố thu hồi bộ nhớ"]
-    C --> D{"Thu hồi đủ?"}
-    D -->|Không| E["OOM kill tiến trình"]
-    E --> F["Container kết thúc / kubelet ghi nhận reason"]
-    F --> G["Restart theo restartPolicy và Pod controller"]
-    B -->|Không| H{"Node có memory pressure?"}
-    H -->|Có| I["Kubelet có thể Evict Pod; node-level OOM cũng có thể xảy ra"]
-    H -->|Không| J["Tiếp tục theo dõi xu hướng và ứng dụng"]
+    A["Workload allocates memory"] --> B{"Cgroup memory near / over limit?"}
+    B -->|Yes| C["Kernel attempts memory reclaim"]
+    C --> D{"Enough reclaimed?"}
+    D -->|No| E["OOM kill process"]
+    E --> F["Container exits / kubelet records reason"]
+    F --> G["Restart per restartPolicy and Pod controller"]
+    B -->|No| H{"Node under memory pressure?"}
+    H -->|Yes| I["Kubelet may Evict Pod; node-level OOM can also occur"]
+    H -->|No| J["Continue monitoring trends and application"]
 ~~~
 
-Có hai nhánh cần tách khi điều tra:
+Separate two branches during investigation:
 
-1. **Container/cgroup OOM:** bộ nhớ được tính cho container tiến gần limit, phát sinh OOM tại giới hạn đó. Có thể do tải tăng, memory leak, cache, cấu hình JVM heap/ngoài heap hoặc số kết nối/worker tăng.
-2. **Node memory pressure / node-level OOM:** node thiếu memory tổng thể. Kubelet có thể **Evict Pod** theo ngưỡng eviction; nếu tình hình nghiêm trọng, kernel có thể kill tiến trình. Cần kiểm tra tình trạng node và sự kiện, không mặc định nguyên nhân luôn là limit container.
+1. **Container/cgroup OOM:** memory charged to the container approaches its limit, triggering OOM at that ceiling. Causes include higher load, memory leaks, caches, JVM heap/off-heap config, or increased connections/workers.
+2. **Node memory pressure / node-level OOM:** the node runs short on overall memory. Kubelet may **Evict Pods** per eviction thresholds; if severe, the kernel may kill processes. Inspect node conditions and events rather than assuming the container limit is always to blame.
 
-**Phân biệt OOMKilled với Evicted:** OOMKilled thường là nguyên nhân chấm dứt **container** trong Pod, sau đó có thể restart. Evicted là một trạng thái thất bại của **Pod** do kubelet thu hồi tài nguyên. Một Pod Evicted thường được controller thay bằng Pod mới; nó không phải đơn thuần là container restart tại chỗ.
+**Distinguishing OOMKilled from Evicted:** `OOMKilled` is normally the termination reason of a **container** inside a Pod, which may then restart. `Evicted` is a Failed state of the **Pod** caused by kubelet reclaiming resources. An Evicted Pod is typically replaced by its controller with a new Pod rather than simply restarting a container in place.
 
-### Những con số memory dễ bị hiểu nhầm
+### Memory Figures Frequently Misunderstood
 
-- **Working set** (ví dụ metric container_memory_working_set_bytes) hữu ích để theo dõi xu hướng sử dụng memory khó thu hồi, nhưng **không phải một bản sao chính xác của bộ đếm quyết định OOM**. Working set và lượng memory được cgroup tính phí có thể khác nhau.
-- **RSS** phản ánh bộ nhớ resident của tiến trình nhưng có thể không đủ để giải thích toàn bộ memory được tính vào cgroup.
-- **Page cache, shared memory, mmap, thread stack, native allocations** có thể ảnh hưởng tới memory được tính, tùy cgroup và cơ chế kernel.
-- Với JVM, **heap không phải toàn bộ memory container**: còn metaspace, direct buffers, thread stacks, JIT/code cache, GC/native overhead. Đặt heap tối đa sát 100% memory limit là rủi ro.
+- **Working set** (e.g., metric `container_memory_working_set_bytes`) is useful for tracking non-easily-reclaimable memory trends, yet **is not an exact mirror of the counter deciding OOM**. Working set and cgroup-charged memory can differ.
+- **RSS** reflects a process's resident memory, which may not account for all memory charged to the cgroup.
+- **Page cache, shared memory, mmap, thread stacks, and native allocations** can all affect charged memory depending on cgroup and kernel behavior.
+- For JVM apps, **heap is not all container memory**: there is also metaspace, direct buffers, thread stacks, JIT/code cache, and GC/native overhead. Setting max heap close to 100% of the memory limit is risky.
 
-Ví dụ: container có limit **512Mi**, JVM heap tối đa **450Mi**. Khi traffic tăng, direct buffers, threads và native allocations làm tổng memory tính vào cgroup vượt ngưỡng. Container có thể OOMKilled dù dashboard heap Java còn chưa đạt 450Mi. Cách xử lý là phân tích **heap và non-heap/native** cùng nhau trước khi chọn cấu hình mới.
+Example: a container has a **512Mi** limit and JVM max heap **450Mi**. As traffic rises, direct buffers, threads, and native allocations push total cgroup memory past the limit. The container can be `OOMKilled` even while a Java heap dashboard remains below 450Mi. Analyze **heap and non-heap/native** together before choosing new settings.
 
-### Chẩn đoán OOM theo bằng chứng
+### Evidence-Based OOM Diagnosis
 
-Dùng các lệnh chỉ đọc sau; thay **POD_NAME** bằng tên Pod thực tế:
+Run these read-only commands, replacing **POD_NAME** with the actual Pod name:
 
 ~~~bash
 kubectl -n shop get pods -l app=checkout-api -o wide
@@ -129,15 +129,15 @@ kubectl -n shop top node
 kubectl -n shop get events --sort-by=.lastTimestamp
 ~~~
 
-**Đọc kết quả theo thứ tự:**
+**Read results in order:**
 
-1. Trong **describe pod**, xem **Last State → Terminated → Reason: OOMKilled**, exit code và số lần restart của đúng container. Nếu Pod có sidecar, cần phân biệt container nào chết.
-2. Xem **resources.requests/limits** của container đó; so sánh time series memory trước restart, không chỉ snapshot sau restart.
-3. Đọc **logs --previous** để tìm lỗi ứng dụng, GC, stack trace và mốc thời gian. Log phiên bản trước chỉ có khi kubelet/runtime còn giữ dữ liệu và có một lần container trước đó; không đảm bảo luôn truy xuất được.
-4. Kiểm tra **Node Conditions** (MemoryPressure), kubelet events, eviction và tình trạng nhiều Pod trên cùng node.
-5. Đối chiếu thời điểm OOM với rollout, tăng lưu lượng, tăng concurrency, thay đổi heap, cache hoặc dependency. Một lần OOM không đủ kết luận là memory leak.
+1. In **describe pod**, inspect **Last State → Terminated → Reason: OOMKilled**, exit code, and restart count for the exact container. If the Pod has sidecars, verify which container died.
+2. Inspect that container's **resources.requests/limits**; compare memory time series before the restart rather than only a post-restart snapshot.
+3. Read **logs --previous** for app errors, GC logs, stack traces, and timestamps. Previous logs are only available if kubelet/runtime still retains data from a prior container run; retrieval is not guaranteed.
+4. Inspect **Node Conditions** (`MemoryPressure`), kubelet events, evictions, and co-located Pods on the same node.
+5. Correlate OOM timing with rollouts, traffic spikes, higher concurrency, or changes to heap, caches, or dependencies. A single OOM does not prove a memory leak.
 
-Nếu cần kiểm tra sâu trên node/container Linux sử dụng **cgroup v2**, trong môi trường được cấp quyền có thể đọc các file sau tại cgroup tương ứng:
+If deeper inspection on a Linux node/container using **cgroup v2** is needed and authorized, you can read the following files in the corresponding cgroup:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.current
@@ -145,111 +145,111 @@ cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.events
 ~~~
 
-**memory.current** là memory hiện được tính cho cgroup, **memory.max** là giới hạn hoặc chữ **max** nếu không đặt giới hạn tại cgroup đó. **memory.events** có bộ đếm về các sự kiện như oom và oom_kill. Các đường dẫn này phụ thuộc cgroup namespace, runtime, phiên bản kernel và cgroup v1/v2; nếu không có file thì không suy luận rằng không xảy ra OOM. Trong sản xuất, việc vào node hoặc exec container cần quyền phù hợp và nên ưu tiên hệ thống metrics/log tập trung.
+**memory.current** is the memory currently charged to the cgroup; **memory.max** is the cap or **max** if unlimited at that cgroup level. **memory.events** contains counters such as `oom` and `oom_kill`. Exact paths depend on cgroup namespaces, runtime, kernel version, and cgroup v1/v2; absence of these files does not prove no OOM occurred. In production, node access or container exec requires proper authorization, and centralized metrics/logs should come first.
 
-## 4. CPU throttling: tại sao container không chết mà vẫn chậm?
+## 4. CPU Throttling: Why Does a Container Slow Down Without Dying?
 
-Trên Linux, CPU limit của Kubernetes thường được thực thi qua **CFS bandwidth control** của cgroup. Trong một chu kỳ quota, nếu workload đã dùng hết phần CPU cho phép, các tác vụ của cgroup phải chờ đến khi quota được cấp lại. Kết quả là container có thể **Running**, không tăng restart, nhưng thời gian đáp ứng request tăng.
+On Linux, Kubernetes CPU limits are typically enforced via cgroup **CFS bandwidth control**. Within a quota period, once a workload exhausts its allotted CPU time, runnable tasks in that cgroup must wait until quota is replenished. Consequently, the container stays **Running** with zero extra restarts, yet request response times climb.
 
-Ví dụ giới hạn **cpu: 250m**: về nguyên tắc quota tương đương **25ms CPU time trong mỗi chu kỳ 100ms** nếu chu kỳ được cấu hình 100ms. Đây là minh họa cách quota hoạt động; cgroup thực tế có thể có chu kỳ khác, nhiều thread chạy đồng thời và thời điểm cạn quota sớm hơn. Bộ đếm **throttled periods** không đo trực tiếp phần trăm latency hoặc lượng CPU bị mất.
+Example **cpu: 250m** limit: in principle, quota corresponds to **25ms of CPU time per 100ms period** when the period is configured as 100ms. This illustrates how quota works; real cgroups may use different periods, run multiple threads concurrently, and exhaust quota earlier. The **throttled periods** counter does not directly measure latency percentage or lost CPU percentage.
 
-### CPU utilization khác CPU throttling
+### CPU Utilization vs. CPU Throttling
 
-| Tín hiệu | Đo điều gì | Cách diễn giải |
+| Signal | What It Measures | How to Interpret |
 | --- | --- | --- |
-| **container_cpu_usage_seconds_total** | Tổng CPU time đã được sử dụng, dạng counter | Lấy rate để có mức CPU sử dụng theo core; 0,5 tương đương nửa CPU trong cửa sổ đo |
-| **container_cpu_cfs_periods_total** | Số chu kỳ CFS quota được quan sát | Mẫu số cho tỷ lệ chu kỳ có throttling |
-| **container_cpu_cfs_throttled_periods_total** | Số chu kỳ có ít nhất một lần bị throttle | Tỷ lệ lớn báo hiệu quota ảnh hưởng tới khả năng chạy, nhưng **không** phải % CPU bị mất |
-| **container_cpu_cfs_throttled_seconds_total** | Thời gian throttling được ghi nhận theo cơ chế kế toán CPU | Giúp đối chiếu mức độ nghẽn; không đồng nhất máy móc với độ trễ request |
-| **p95/p99 latency, queue depth, saturation** | Ảnh hưởng quan sát được tại dịch vụ | Xác nhận throttling có đang gây hại cho người dùng hay chỉ là burst ngắn |
+| **container_cpu_usage_seconds_total** | Total CPU time consumed (counter) | Take `rate` for CPU usage in cores; 0.5 equals half a CPU core over the window |
+| **container_cpu_cfs_periods_total** | Number of observed CFS quota periods | Denominator for throttled period ratio |
+| **container_cpu_cfs_throttled_periods_total** | Periods with at least one throttling event | High ratio shows quota is constraining runnability, **not** % CPU lost |
+| **container_cpu_cfs_throttled_seconds_total** | Throttling duration recorded by CPU accounting | Helps gauge contention severity; do not mechanically equate to request latency |
+| **p95/p99 latency, queue depth, saturation** | Observed service impact | Confirms whether throttling harms users or is merely benign short bursting |
 
-CPU usage trung bình thấp **không loại trừ throttling**: workload có thể bùng nổ nhiều luồng trong thời gian ngắn, hết quota sớm rồi đợi phần còn lại của chu kỳ. Ngược lại, số chu kỳ throttle tăng chưa chắc đã là nguyên nhân chính của p99 tăng nếu dịch vụ đồng thời chờ database hoặc I/O.
+Low average CPU usage **does not rule out throttling**: a workload can burst across multiple threads briefly, burn its quota early, and stall for the remainder of the period. Conversely, rising throttled periods need not be the main driver of p99 spikes if the service is simultaneously waiting on a database or I/O.
 
-### Khi nào nghi ngờ CPU throttling?
+### When to Suspect CPU Throttling?
 
-- p95/p99 latency tăng nhưng không thấy OOMKilled.
-- CPU usage tiến sát limit; throttled periods tăng cùng thời điểm tăng load.
-- Service có nhiều request đồng thời, nhiều worker/thread hoặc xử lý CPU-intensive.
-- Probe timeout khi CPU limit quá chặt; kubelet có thể restart vì liveness failure, gây hiểu nhầm thành lỗi memory.
-- Sau thay đổi limit, request hoặc version, throughput không tăng tương ứng dù HPA vẫn scale.
+- p95/p99 latency climbs while no `OOMKilled` occurs.
+- CPU usage approaches the limit; throttled periods rise alongside load spikes.
+- Service handles high concurrency, multiple workers/threads, or CPU-intensive tasks.
+- Probes time out when the CPU limit is too tight; kubelet may restart via liveness failure, misleadingly resembling a memory issue.
+- After changing limits, requests, or app version, throughput fails to scale proportionally even as HPA adds replicas.
 
-Nếu cgroup v2 được expose, có thể đối chiếu:
+If cgroup v2 files are exposed, you can inspect:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/cpu.stat
 ~~~
 
-**cpu.max** thường có dạng **quota period**, ví dụ **25000 100000** tương đương 0,25 CPU, hoặc **max 100000** khi không đặt quota ở cgroup đó. **cpu.stat** có thể chứa **nr_periods**, **nr_throttled**, **throttled_usec**. Các file/field thực tế thay đổi theo kernel, runtime và phiên bản cgroup. Với cgroup v1, vị trí và tên file khác.
+**cpu.max** usually takes the form **quota period**, e.g., **25000 100000** for 0.25 CPU, or **max 100000** when no quota is set at that cgroup. **cpu.stat** may include **nr_periods**, **nr_throttled**, and **throttled_usec**. Exact files and fields vary by kernel, runtime, and cgroup version; cgroup v1 uses different paths and filenames.
 
-## 5. Quy trình chẩn đoán theo mức ảnh hưởng dịch vụ
+## 5. Diagnostic Workflow Driven by Service Impact
 
-Trước khi thay đổi resources, hãy nối thông tin Kubernetes với trải nghiệm người dùng. Ví dụ, nếu checkout-api có OOMKilled nhưng Deployment vẫn đủ replica Ready, phải xác nhận tỷ lệ lỗi và độ trễ của Service có thực sự xấu đi không. Nếu nhiều Pod đều chậm do CPU throttling, ảnh hưởng có thể lớn hơn một lần restart riêng lẻ.
+Before tuning resources, tie Kubernetes signals to user experience. For instance, if `checkout-api` experiences an `OOMKilled` yet the Deployment still maintains enough Ready replicas, verify whether Service error rates and latency actually degraded. If multiple Pods are sluggish due to CPU throttling, user impact can exceed that of an isolated restart.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng lỗi / chậm, hoặc alert workload"] --> B["Đo SLI: 5xx, latency, request rate, số replica Ready"]
-    B --> C{"Container restart hay Pod bị loại?"}
-    C -->|Có| D["Đọc Last State, events, previous logs"]
+    A["User errors / slowness, or workload alert"] --> B["Measure SLIs: 5xx, latency, request rate, Ready replicas"]
+    B --> C{"Container restarts or Pod evicted?"}
+    C -->|Yes| D["Read Last State, events, previous logs"]
     D --> E{"OOMKilled / Evicted / probe failure?"}
     E -->|OOMKilled| F["Memory cgroup, limit, heap/native, load, node pressure"]
     E -->|Evicted| G["Node MemoryPressure, requests, priority, eviction events"]
-    E -->|Probe / khác| H["Timeout, exit reason, dependency, liveness config"]
-    C -->|Không| I{"CPU throttling và latency cùng tăng?"}
-    I -->|Có| J["CPU quota, usage, concurrency, latency, dependency"]
-    I -->|Không| K["Networking, DNS, Service endpoints, storage, scheduling"]
-    F --> L["Khắc phục nguyên nhân với phương án an toàn"]
+    E -->|Probe / other| H["Timeouts, exit reason, dependencies, liveness config"]
+    C -->|No| I{"CPU throttling and latency rising together?"}
+    I -->|Yes| J["CPU quota, usage, concurrency, latency, dependencies"]
+    I -->|No| K["Networking, DNS, Service endpoints, storage, scheduling"]
+    F --> L["Remediate root cause with a safe plan"]
     G --> L
     H --> L
     J --> L
     K --> L
-    L --> M["Xác minh SLI, Pod Ready và rollout ổn định"]
+    L --> M["Verify SLIs, Pod Ready, and stable rollout"]
 ~~~
 
-### Lệnh kiểm tra từ workload tới node
+### Inspection Commands from Workload to Node
 
 ~~~bash
-# Phạm vi dịch vụ và trạng thái thực tế
+# Service scope and live state
 kubectl -n shop get deployment checkout-api
 kubectl -n shop rollout status deployment/checkout-api
 kubectl -n shop get pods -l app=checkout-api -o wide
 kubectl -n shop get hpa
 kubectl -n shop get service checkout-api
 
-# Điều tra một Pod, thay POD_NAME bằng tên thực
+# Inspect one Pod; replace POD_NAME with actual name
 kubectl -n shop describe pod POD_NAME
 kubectl -n shop logs POD_NAME -c checkout-api --previous --tail=200
 kubectl -n shop get events --sort-by=.lastTimestamp
 
-# Metrics snapshot; cần metrics-server hoặc nguồn metrics tương đương
+# Metrics snapshot; requires metrics-server or equivalent Metrics API source
 kubectl -n shop top pod --containers
 kubectl top node
 
-# Khi Pod Pending hoặc Service không có backend khỏe
+# When Pods are Pending or Service lacks healthy backends
 kubectl -n shop describe deployment checkout-api
 kubectl -n shop get endpointslice -l kubernetes.io/service-name=checkout-api
 ~~~
 
-Các lệnh trên là **đọc dữ liệu**. **kubectl top** cung cấp snapshot, không thay thế time series đúng thời điểm trước OOM hoặc lúc CPU throttling. Nếu không có metric hoặc event, ghi nhận lỗ hổng quan sát; không mặc định container khỏe. Pod chưa Ready có thể bị loại khỏi endpoint phục vụ lưu lượng; phải kiểm tra Service và EndpointSlice nếu sự cố xuất hiện ở lớp truy cập.
+These commands are **read-only**. **kubectl top** gives a point-in-time snapshot, not a time series right before OOM or during CPU throttling. If metrics or events are unavailable, note the observability gap; never assume the container is healthy. Unready Pods may be removed from traffic endpoints; inspect Service and EndpointSlices whenever failures appear at the access layer.
 
-### Bảng điều tra thực tế
+### Practical Investigation Table
 
-| Bằng chứng | Giả thuyết cần kiểm tra | Kiểm tra thêm trước khi xử lý |
+| Evidence | Hypothesis to Test | Additional Checks Before Acting |
 | --- | --- | --- |
-| Last State = OOMKilled, memory cao sát limit | Memory footprint vượt limit hoặc tăng bất thường | Working set/time series, heap vs non-heap, memory.events, thay đổi concurrency |
-| Evicted, node MemoryPressure | Tổng nhu cầu bộ nhớ trên node vượt khả năng đáp ứng | Node events/conditions, Pod trên node, requests, priority và eviction policy |
-| CPU throttled periods tăng, p99 tăng, container không restart | CPU quota không đủ cho burst | CPU usage theo core, CPU limit, latency theo route, queue và tải từ dependency |
-| CPU usage cao nhưng hầu như không throttle | Ứng dụng thật sự dùng nhiều CPU hoặc tranh chấp node | Node utilization, CPU request, profiling, HPA và scheduling |
-| Pod Pending với FailedScheduling | Request quá lớn hoặc node/ràng buộc không thỏa | Scheduler events, taints, affinity, quota, PVC, allocatable và requests |
-| CrashLoopBackOff, last reason = Error | Lỗi khởi động, config, dependency hoặc liveness | Previous logs, entrypoint, probes, ConfigMap/Secret (theo quyền) |
-| 5xx từ Gateway, Pod không ghi nhận request | Backend không sẵn sàng hoặc lỗi networking | Service selector, EndpointSlice, readiness, DNS, Ingress/Gateway |
-| Restart sau liveness failure trong lúc CPU cao | Probe quá chặt hoặc container không xử lý kịp | Probe timeout/threshold, startup time, CPU throttling, app threads |
+| Last State = OOMKilled, memory near limit | Memory footprint exceeds limit or grows abnormally | Working set time series, heap vs. non-heap, `memory.events`, concurrency changes |
+| Evicted, node MemoryPressure | Aggregate node memory demand exceeds available capacity | Node events/conditions, co-located Pods, requests, priority, and eviction policy |
+| CPU throttled periods rising, p99 rising, no restarts | CPU quota insufficient for bursts | CPU usage in cores, CPU limit, per-route latency, queue depth, dependency latency |
+| High CPU usage with almost no throttling | App genuinely consumes heavy CPU or node contention | Node utilization, CPU requests, profiling, HPA, and scheduling |
+| Pod Pending with FailedScheduling | Requests too large or node/constraints unsatisfied | Scheduler events, taints, affinity, quota, PVC, allocatable vs. requests |
+| CrashLoopBackOff, last reason = Error | Startup, config, dependency, or liveness failure | Previous logs, entrypoint, probes, ConfigMap/Secret (as authorized) |
+| 5xx from Gateway, Pod logs no requests | Backends not ready or networking fault | Service selector, EndpointSlice, readiness, DNS, Ingress/Gateway |
+| Restarts after liveness failure under high CPU | Probe too strict or container too slow to respond | Probe timeout/threshold, startup duration, CPU throttling, app threads |
 
-## 6. PromQL để xác minh nguyên nhân
+## 6. PromQL to Verify Root Causes
 
-Giả định có **Prometheus**, **kube-state-metrics** và **kubelet/cAdvisor metrics**. Các metric/tên nhãn thay đổi theo phiên bản Kubernetes, exporter và cách scrape; kiểm tra series thật trước khi copy query. Ví dụ dùng namespace **shop**, container **checkout-api**, đồng thời giữ nhãn **namespace, pod, container** để phân biệt nhiều replica.
+Assumes **Prometheus**, **kube-state-metrics**, and **kubelet/cAdvisor metrics**. Metric and label names vary across Kubernetes versions, exporters, and scrape configs; verify actual series before copying queries. Examples filter by namespace **shop** and container **checkout-api**, preserving **namespace, pod, container** labels to separate replicas.
 
-### 6.1. Container restart trong 15 phút
+### 6.1. Container Restarts in 15 Minutes
 
 ~~~promql
 sum by (namespace, pod, container) (
@@ -259,7 +259,7 @@ sum by (namespace, pod, container) (
 )
 ~~~
 
-Chỉ số này cho biết số lần restart gần đây, **không tự nói nguyên nhân**. Cần đọc last termination reason và events. Có thể lọc Pod vừa restart và có last reason OOMKilled:
+This metric reports recent restart counts, **not the cause**. Read last termination reason and events. You can filter for Pods that restarted recently and have last reason `OOMKilled`:
 
 ~~~promql
 (
@@ -275,9 +275,9 @@ and on (namespace,pod,container)
 )
 ~~~
 
-Đây là truy vấn **gợi ý điều tra**, không phải bộ đếm OOM chính xác theo thời gian: **last terminated reason** chỉ phản ánh lần kết thúc gần nhất được ghi nhận và có thể thay đổi sau một lần restart khác. Muốn thống kê sự kiện OOM tin cậy, bổ sung Kubernetes events được lưu dài hạn, log kubelet hoặc metric sự kiện OOM từ runtime/cAdvisor nếu có.
+This query is a **diagnostic aid**, not an exact OOM counter over time: **last terminated reason** only reflects the most recent recorded termination and can change after a subsequent restart. For reliable OOM event counting, supplement with long-term Kubernetes event storage, kubelet logs, or runtime/cAdvisor OOM event metrics if available.
 
-### 6.2. Working set so với memory limit
+### 6.2. Working Set vs. Memory Limit
 
 ~~~promql
 max by (namespace, pod, container) (
@@ -295,9 +295,9 @@ max by (namespace, pod, container) (
 )
 ~~~
 
-Kết quả khoảng **0,9** nghĩa là working set đang xấp xỉ **90% memory limit**. Đây là **tín hiệu nguy cơ**, không phải xác suất OOM hoặc điều kiện chính xác để kernel kill. Nếu memory limit không tồn tại, mẫu số có thể vắng; nên hiển thị **No data / No limit** riêng. Một số môi trường không expose **kube_pod_container_resource_limits**, khi đó phải dùng metric hoặc inventory cấu hình tương đương.
+A result around **0.9** means the working set is roughly **90% of the memory limit**. This is a **risk indicator**, not an OOM probability or exact kernel kill trigger. If no memory limit is set, the denominator series may be absent; display **No data / No limit** separately. Some environments do not expose **kube_pod_container_resource_limits**, requiring an equivalent metric or config inventory.
 
-### 6.3. CPU usage theo số core
+### 6.3. CPU Usage in Cores
 
 ~~~promql
 sum by (namespace, pod, container) (
@@ -307,9 +307,9 @@ sum by (namespace, pod, container) (
 )
 ~~~
 
-Giá trị **0,4** là khoảng **0,4 core CPU** được sử dụng trung bình trong cửa sổ 5 phút, không phải 40% của CPU limit trừ khi limit đúng 1 core.
+A value of **0.4** indicates roughly **0.4 CPU cores** used on average over the 5-minute window, not 40% of the CPU limit unless the limit happens to be 1 core.
 
-### 6.4. Tỷ lệ chu kỳ CFS có throttling
+### 6.4. CFS Throttled Period Ratio
 
 ~~~promql
 sum by (namespace, pod, container) (
@@ -325,9 +325,9 @@ sum by (namespace, pod, container) (
 )
 ~~~
 
-Ví dụ giá trị **0,3** nghĩa là khoảng **30% các kỳ CFS quan sát được có xảy ra throttling**; không có nghĩa container bị giảm 30% hiệu năng hay mất 30% CPU time. Phải so sánh đồng thời với p95/p99 latency, throughput, queue depth và các thay đổi CPU limit. Nếu metric CFS không được expose bởi runtime hoặc không áp dụng CPU quota tại cgroup đó, cần kiểm tra cơ chế thu thập trước khi kết luận.
+For example, **0.3** means roughly **30% of observed CFS periods experienced throttling**; it does not mean the container lost 30% of performance or 30% of CPU time. Compare alongside p95/p99 latency, throughput, queue depth, and CPU limit changes. If CFS metrics are not exposed by the runtime or no CPU quota applies to that cgroup, verify collection mechanics before drawing conclusions.
 
-### 6.5. Tỷ lệ replica khả dụng
+### 6.5. Available Replica Ratio
 
 ~~~promql
 kube_deployment_status_replicas_available{
@@ -339,47 +339,47 @@ kube_deployment_spec_replicas{
 }
 ~~~
 
-Khi mong muốn bằng **0 replica**, phép chia cần xử lý riêng. Replica available giảm trong lúc OOM/crash liên tục là tín hiệu tác động tới tính sẵn sàng, nhưng phải đối chiếu **HTTP error rate, latency và Service endpoints** mới đo được ảnh hưởng tới người dùng.
+When desired replicas equal **0**, handle division by zero explicitly. Dropping available replicas during repeated OOMs/crashes signals availability impact, though **HTTP error rates, latency, and Service endpoints** are needed to measure user impact.
 
-### Cảnh báo theo tác động, không theo một metric đơn lẻ
+### Alert on Impact, Not on Isolated Metrics
 
-Cân nhắc cấu hình dashboard và thông báo như sau:
+Consider structuring dashboards and alerts as follows:
 
-| Mục đích | Tín hiệu ưu tiên | Cách cảnh báo |
+| Purpose | Preferred Signals | Alerting Approach |
 | --- | --- | --- |
-| Phát hiện dịch vụ suy giảm | 5xx/latency/synthetic probe theo SLI/SLO, replica available | **Page** nếu ảnh hưởng người dùng và vượt ngưỡng tác động |
-| Phát hiện memory failure lặp lại | OOMKilled + restart tăng + replica chưa hồi phục | **Page/ticket** tùy mức tác động; kèm pod/container, limit, runbook |
-| Tìm nguy cơ CPU bottleneck | Throttled periods + latency tăng + CPU usage/limit | **Ticket hoặc page có điều kiện**, tránh page chỉ vì throttle cao |
-| Phát hiện node pressure | Node MemoryPressure, eviction, Pending | Phân loại theo phạm vi ảnh hưởng; thông báo đúng đội platform/workload |
-| Mất quan sát | Scrape thất bại, thiếu series và probe không có dữ liệu | Cảnh báo mất telemetry riêng; không diễn giải No data là khỏe |
+| Detect service degradation | SLI/SLO 5xx/latency/synthetic probes, available replicas | **Page** when users are impacted and impact threshold is breached |
+| Detect repeated memory failures | OOMKilled + rising restarts + unrecovered replicas | **Page/ticket** per severity; include pod/container, limit, runbook |
+| Spot CPU bottleneck risk | Throttled periods + rising latency + CPU usage/limit | **Ticket or conditional page**; avoid paging solely on high throttling |
+| Detect node pressure | Node MemoryPressure, evictions, Pending | Triage by blast radius; route to platform/workload owner |
+| Observability loss | Scrape failures, missing series, no probe data | Alert separately on missing telemetry; never interpret No data as healthy |
 
-Không alert đơn giản chỉ vì working set vượt 80% hoặc CPU throttling xuất hiện. Các ngưỡng này rất phụ thuộc ứng dụng, nhịp tải và đặc tính bộ nhớ/CPU. Dashboard phải hiển thị thời điểm rollout, phiên bản image và HPA để liên hệ nguyên nhân với thay đổi.
+Do not alert simply because working set crosses 80% or CPU throttling appears. Safe thresholds vary heavily with application profile, traffic burstiness, and memory/CPU patterns. Dashboards should annotate rollout timestamps, image versions, and HPA activity to tie symptoms to changes.
 
-## 7. Từ kết quả chẩn đoán đến cấu hình tài nguyên phù hợp
+## 7. From Diagnosis to Right-Sized Resource Configuration
 
-Khi cần sửa request/limit, đánh giá đồng thời **tính ổn định, chi phí, scheduling, autoscaling, độ trễ** và khả năng chịu lỗi. Việc tăng tài nguyên bừa bãi có thể chuyển sự cố từ container sang node hoặc làm Pod mới không schedule được.
+When adjusting requests/limits, evaluate **stability, cost, scheduling, autoscaling, latency**, and fault tolerance together. Blindly inflating limits/requests can shift failures from containers onto nodes or make new Pods unschedulable.
 
-### Đối với memory
+### For Memory
 
-1. **Làm rõ nguyên nhân:** memory tăng theo số request đang xử lý hay tăng liên tục dù tải không đổi? Đo memory qua thời gian, heap, GC, native, cache, thread và connection pool.
-2. **Ước lượng nhu cầu đỉnh hợp lệ:** dựa trên tải mục tiêu, concurrency, spike theo giờ và thời gian giữ cache. Dự phòng cho runtime overhead, tránh đặt limit đúng bằng giá trị heap/app cache.
-3. **Chọn request có ý nghĩa scheduling:** phản ánh memory tối thiểu hoặc mức cần thiết dưới tải bình thường với mục tiêu reliability. Request quá thấp tạo overcommit khó kiểm soát; request quá cao làm Pending.
-4. **Chọn limit hợp lý hoặc cơ chế cô lập tương đương:** bảo vệ node khỏi mức sử dụng bất thường trong khi không cắt mất workload hợp lệ. Sự lựa chọn phụ thuộc quy định platform, ResourceQuota/LimitRange và QoS.
-5. **Xử lý root cause:** leak phải được sửa bằng code và profiling. Tăng limit chỉ có thể giảm triệu chứng tạm thời nếu consumption tiếp tục không giới hạn.
+1. **Clarify the cause:** does memory scale with in-flight requests or climb steadily even under constant load? Track memory over time across heap, GC, native allocations, caches, threads, and connection pools.
+2. **Estimate valid peak demand:** base it on target load, concurrency, hourly spikes, and cache retention. Leave headroom for runtime overhead; avoid setting the limit equal to heap/app cache size.
+3. **Choose meaningful scheduling requests:** reflect minimum or steady-state memory required for reliability. Requests set too low invite unmanageable overcommit; requests set too high cause Pending Pods.
+4. **Choose a sensible limit or equivalent isolation:** protect nodes from runaway usage without killing legitimate workloads. Choices depend on platform rules, ResourceQuota/LimitRange, and QoS goals.
+5. **Fix the root cause:** leaks must be fixed in code via profiling. Raising limits only buys temporary relief if consumption grows unboundedly.
 
-Với ứng dụng Java, nên kiểm tra JVM nhận biết giới hạn container, tham số **-Xmx**, **-XX:MaxRAMPercentage**, memory native/direct, thread stacks và heap dump policy. Không tùy tiện bật heap dump đầy đủ trên node thiếu disk hoặc đưa dữ liệu nhạy cảm ra ngoài. Nếu dùng sidecar/agent, cần tính overhead của chính container đó.
+For Java applications, check whether the JVM detects container limits, review **-Xmx**, **-XX:MaxRAMPercentage**, native/direct memory, thread stacks, and heap dump policies. Do not casually enable full heap dumps on nodes low on disk or risk exposing sensitive data. If using sidecars/agents, account for their memory overhead too.
 
-### Đối với CPU
+### For CPU
 
-1. Đo CPU utilization, throttling, p99 và throughput **cùng cửa sổ thời gian**.
-2. Xác định CPU bottleneck thực sự hay ứng dụng chờ database/network/storage. Profiling hữu ích nếu CPU cao liên tục.
-3. Đặt **request** đủ cho lịch tải và scheduling. Nếu HPA dựa trên CPU utilization, sau khi đổi request phải rà lại HPA target và hành vi scale.
-4. Đặt **limit** sao cho không bóp các burst quan trọng; một số nền tảng chọn **không áp CPU limit** với workload nhạy latency và kiểm soát qua requests, quota và node capacity. Lựa chọn này phải tuân theo chính sách chia sẻ tài nguyên của cluster.
-5. Giảm concurrency hoặc làm việc CPU-efficient nếu ứng dụng gây bão hòa thật sự. Tăng replica có thể hiệu quả với tải song song, nhưng sẽ không sửa được dependency nghẽn hoặc một request đơn lẻ quá tốn CPU.
+1. Measure CPU utilization, throttling, p99, and throughput over the **same time window**.
+2. Determine whether it is a true CPU bottleneck or time spent waiting on databases/network/storage. Profiling helps when CPU stays persistently high.
+3. Set **requests** sufficient for steady load and scheduling. If HPA scales on CPU utilization, revisit HPA targets and scaling behavior after changing requests.
+4. Set **limits** so critical bursts are not choked; some platforms choose **no CPU limit** for latency-sensitive workloads, governing capacity via requests, quotas, and node headroom. Any such choice must follow cluster resource-sharing policies.
+5. Reduce concurrency or improve CPU efficiency if the app genuinely saturates cores. Adding replicas helps parallel load, but will not cure a bottlenecked dependency or a single overly expensive request.
 
-### Một ví dụ Deployment được điều chỉnh theo tải
+### Example Deployment Tuned to Load
 
-Giả sử sau khi đo và kiểm thử, checkout-api cần tối thiểu **500m CPU, 512Mi memory** để vận hành ổn định, và cần giới hạn memory đủ cho peak hợp lệ. Một cấu hình minh họa:
+Suppose after measurement and testing, `checkout-api` requires at least **500m CPU and 512Mi memory** for stable operation, with enough memory headroom for valid peaks. An illustrative configuration:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -421,17 +421,17 @@ spec:
             timeoutSeconds: 2
 ~~~
 
-Ví dụ **không khai báo CPU limit** để minh họa một lựa chọn khi latency nhạy với CFS quota, nhưng điều đó **không mặc nhiên phù hợp mọi cluster**. **registry.example.org** và endpoint **/ready** là placeholder; phải dùng image, probes và chính sách tài nguyên thật. Nếu namespace có LimitRange, Kubernetes có thể áp dụng default limit hoặc từ chối cấu hình không phù hợp. RollingUpdate với **maxSurge: 1** cần có capacity cho Pod bổ sung; nếu node không đủ requests, rollout có thể bị kẹt Pending.
+This example **omits a CPU limit** to illustrate one option when latency is sensitive to CFS quota, though this is **not automatically appropriate for every cluster**. **registry.example.org** and **/ready** are placeholders; use real images, probes, and resource policies. If the namespace has a LimitRange, Kubernetes may inject default limits or reject non-compliant specs. RollingUpdate with **maxSurge: 1** requires capacity for the extra Pod; if nodes lack request headroom, the rollout can stall Pending.
 
-Trong triển khai thực tế, dùng manifest/Helm/GitOps theo quy trình kiểm soát thay đổi, review tác động HPA và ResourceQuota, theo dõi rollout và sẵn sàng rollback nếu SLI xấu đi.
+In real operations, roll out changes via manifests/Helm/GitOps under change control, review HPA and ResourceQuota impacts, watch the rollout, and stay ready to rollback if SLIs degrade.
 
-## 8. Lab tái hiện OOMKilled và CPU throttling trong staging
+## 8. Staging Lab to Reproduce OOMKilled and CPU Throttling
 
-**Mục tiêu:** nhận diện bằng trạng thái Pod, log, events, cgroup/metrics rồi liên hệ tới cấu hình resources. Dùng **cluster thực hành** hoặc namespace staging được cấp quyền, không tạo tải thử trên production. Bảo đảm node còn tài nguyên, có giới hạn phù hợp và metrics quan sát được.
+**Goal:** recognize symptoms via Pod status, logs, events, cgroup/metrics, and tie them back to resource settings. Use a **practice cluster** or authorized staging namespace; never generate synthetic load on production. Ensure nodes have spare capacity, suitable limits, and observable metrics.
 
-### Lab A — Container bị OOMKilled
+### Lab A — Container Killed by OOMKilled
 
-Tạo namespace **k8s-resource-lab** và manifest Pod minh họa sau. Chương trình Python cố tình cấp phát thêm các khối 8Mi và chạm từng trang bộ nhớ để việc cấp phát được tính vào cgroup.
+Create namespace **k8s-resource-lab** and the illustrative Pod manifest below. The Python script intentionally allocates 8Mi chunks and touches each memory page so allocations are accounted to the cgroup.
 
 ~~~yaml
 apiVersion: v1
@@ -464,7 +464,7 @@ spec:
           memory: "64Mi"
 ~~~
 
-Lưu thành file **memory-demo.yml** tại máy thực hành, sau đó thực hiện:
+Save as **memory-demo.yml** on your lab workstation, then run:
 
 ~~~bash
 kubectl create namespace k8s-resource-lab
@@ -472,7 +472,7 @@ kubectl apply -f memory-demo.yml
 kubectl -n k8s-resource-lab get pod memory-demo -w
 ~~~
 
-Dừng lệnh theo dõi bằng Ctrl+C khi đã thấy các lần restart. Để xem bằng chứng:
+Stop watching with Ctrl+C once restarts appear. Inspect the evidence:
 
 ~~~bash
 kubectl -n k8s-resource-lab describe pod memory-demo
@@ -480,11 +480,11 @@ kubectl -n k8s-resource-lab logs memory-demo -c memory-hog --previous --tail=50
 kubectl -n k8s-resource-lab get events --sort-by=.lastTimestamp
 ~~~
 
-**Kỳ vọng:** memory tăng đến mức vượt khả năng cấp phát theo limit; container bị OOMKilled rồi được kubelet restart theo chính sách; nếu lặp lại, trạng thái có thể là CrashLoopBackOff. **Không bắt buộc mọi lần chạy đều xuất hiện cùng thời điểm** do runtime/kernel quyết định thời điểm reclaim/kill. Previous logs có thể ít hoặc không có dòng log vì chương trình không in ra và bị kill đột ngột.
+**Expected result:** memory grows until it exceeds the limit's allocation ceiling; the container is `OOMKilled` and restarted by kubelet per policy; if repeated, status may become `CrashLoopBackOff`. **Exact timing may vary across runs** depending on when the runtime/kernel reclaims or kills. Previous logs may be minimal or empty because the script prints nothing and is killed abruptly.
 
-Câu hỏi thảo luận: với Pod này, request là **32Mi**, limit là **64Mi**; container có bị kill ngay khi vượt 32Mi không? Tại sao việc chỉ tăng request lên 64Mi không trực tiếp loại bỏ OOM khi limit vẫn 64Mi?
+Discussion question: in this Pod, request is **32Mi** and limit is **64Mi**; is the container killed immediately upon crossing 32Mi? Why does merely raising the request to 64Mi not directly prevent OOM while the limit stays 64Mi?
 
-### Lab B — CPU quota gây throttling
+### Lab B — CPU Quota Causing Throttling
 
 ~~~yaml
 apiVersion: v1
@@ -507,7 +507,7 @@ spec:
           memory: "64Mi"
 ~~~
 
-Lưu thành **cpu-demo.yml**, áp dụng và quan sát:
+Save as **cpu-demo.yml**, apply, and observe:
 
 ~~~bash
 kubectl apply -f cpu-demo.yml
@@ -516,55 +516,55 @@ kubectl -n k8s-resource-lab top pod cpu-demo --containers
 kubectl -n k8s-resource-lab describe pod cpu-demo
 ~~~
 
-Nếu Prometheus thu thập cAdvisor metrics, lọc thêm **namespace=k8s-resource-lab, pod=cpu-demo, container=cpu-hog** trong hai counter **container_cpu_cfs_periods_total** và **container_cpu_cfs_throttled_periods_total**. Kỳ vọng chương trình sử dụng CPU liên tục và bị cgroup khống chế gần **100m**, có các kỳ CFS bị throttle. Pod vẫn có thể ở trạng thái **Running** với restart count bằng 0, minh họa CPU throttling không đồng nghĩa container crash.
+If Prometheus scrapes cAdvisor metrics, filter by **namespace=k8s-resource-lab, pod=cpu-demo, container=cpu-hog** on **container_cpu_cfs_periods_total** and **container_cpu_cfs_throttled_periods_total**. Expect the loop to consume CPU continuously while cgroup quota caps it near **100m**, generating throttled CFS periods. The Pod can remain **Running** with 0 restarts, demonstrating that CPU throttling does not equal container crashes.
 
-Thử so sánh trên staging với một bản cấu hình CPU limit cao hơn và quan sát **usage + throttling + thời gian hoàn tất công việc**. Không dựa riêng vào tỷ lệ throttled periods để quyết định sizing.
+In staging, try comparing a higher CPU limit and observe **usage + throttling + task completion time**. Never size limits solely from the throttled period ratio.
 
-**Dọn môi trường thử nghiệm sau khi ghi nhận kết quả:**
+**Clean up the test environment after recording results:**
 
 ~~~bash
 kubectl -n k8s-resource-lab delete pod memory-demo cpu-demo
 kubectl delete namespace k8s-resource-lab
 ~~~
 
-Việc xóa namespace chỉ phù hợp khi namespace này được tạo riêng cho lab và không chứa tài nguyên khác cần giữ.
+Deleting the namespace is appropriate only when it was created specifically for this lab and holds no other resources that must be kept.
 
-## 9. Case study: một thay đổi tạo ra hai triệu chứng
+## 9. Case Study: One Change Producing Two Symptoms
 
-Ứng dụng checkout-api vừa triển khai phiên bản mới. Mức request tăng 30%, p99 latency tăng từ 250ms lên 1,8s, một Pod liên tục OOMKilled. Deployment có ba replica nhưng số Ready đôi lúc còn hai. Kiểm tra cấu hình cho thấy mỗi container có **memory limit 512Mi** và **CPU limit 300m**.
+`checkout-api` just deployed a new version. Request rate rose 30%, p99 latency jumped from 250ms to 1.8s, and one Pod repeatedly hit `OOMKilled`. The Deployment has three replicas, though Ready count occasionally drops to two. Config inspection shows each container has a **512Mi memory limit** and **300m CPU limit**.
 
-Quy trình phân tích hợp lý:
+Reasoned investigation flow:
 
-1. **Tác động:** biểu đồ lỗi ở Service, độ trễ p99 và các mốc rollout xác nhận có ảnh hưởng tới người dùng sau lần triển khai.
-2. **Memory:** describe Pod ghi reason OOMKilled, memory tăng gần limit trước restart. Metric JVM cho thấy heap dao động hợp lý nhưng direct memory và số thread tăng đáng kể. Điều này gợi ý giới hạn memory đã không đủ cho **tổng footprint**, đồng thời ứng dụng có nguy cơ giữ buffer quá lâu.
-3. **CPU:** container khác không restart nhưng throttled periods tăng trùng lúc p99 xấu đi; CPU usage tiệm cận 300m. Profiling cho thấy phiên bản mới xử lý nhiều JSON và mã hóa hơn mỗi request.
-4. **Scheduling/HPA:** request CPU chỉ 100m, HPA sớm tăng replica. Các Pod bổ sung có lúc Pending vì node không còn đủ yêu cầu scheduling cho toàn bộ Pod.
-5. **Khắc phục:** ưu tiên giảm tác động khách hàng bằng phương án rollback/mitigation theo runbook; sau đó sửa vòng đời buffer, tối ưu xử lý CPU, sizing lại request/limit và kiểm thử dưới tải tương tự production.
-6. **Xác minh:** đảm bảo replica Ready ổn định, OOM dừng, throttling không còn gây tăng p99, số Pod Pending giảm và 5xx/latency trở lại mức SLO.
+1. **Impact:** Service error charts, p99 latency, and rollout markers confirm user impact right after the deployment.
+2. **Memory:** `describe pod` records reason `OOMKilled`, with memory climbing near the limit before restart. JVM metrics show heap oscillating normally while direct memory and thread counts climbed sharply. This indicates the memory limit no longer covers the **total footprint**, and the app may be retaining buffers too long.
+3. **CPU:** other containers did not restart, yet throttled periods spiked in lockstep with p99 degradation; CPU usage hugged 300m. Profiling revealed the new release performs extra JSON parsing and encryption per request.
+4. **Scheduling/HPA:** CPU request is only 100m, so HPA quickly added replicas. Extra Pods intermittently stayed Pending because nodes lacked remaining scheduling headroom for all Pods.
+5. **Remediation:** prioritize reducing customer impact via rollback/mitigation per runbook; afterward fix buffer lifecycle, optimize CPU work, right-size requests/limits, and load-test under production-like traffic.
+6. **Verification:** ensure Ready replicas stabilize, OOMs stop, throttling stops driving p99 spikes, Pending Pods clear, and 5xx/latency return within SLO.
 
-**Bài học:** tăng memory limit không sửa CPU throttling; tăng CPU limit không sửa memory leak; tăng replica mà không tính requests/node capacity có thể biến sự cố latency thành sự cố scheduling.
+**Lesson:** raising the memory limit does not fix CPU throttling; raising the CPU limit does not fix a memory leak; adding replicas without accounting for requests/node capacity can turn a latency incident into a scheduling outage.
 
-## 10. Những sai lầm thường gặp và checklist vận hành
+## 10. Common Pitfalls and Operational Checklist
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Pitfall | Why It Is Wrong | Proper Practice |
 | --- | --- | --- |
-| Xem exit code 137 là bằng chứng duy nhất của OOM | 137 chỉ cho biết SIGKILL | Kiểm tra last reason, kubelet/node events và time series |
-| Nhầm CrashLoopBackOff với root cause | Đây là cách kubelet backoff restart | Tìm OOMKilled, Error, probe failure hoặc lỗi cấu hình |
-| Tăng memory request để sửa container OOM tại limit không đổi | Request phục vụ scheduling; limit kiểm soát memory khi chạy | Phân tích footprint, sửa leak, sizing limit phù hợp |
-| Dựa vào một ảnh chụp kubectl top sau restart | Memory đã giảm khi container chạy lại | Dùng metric lịch sử ngay trước thời điểm OOM |
-| Coi mọi CPU throttling là sự cố nghiêm trọng | Burst ngắn không nhất thiết làm tăng latency | Liên hệ throttling với SLI, p99, queue và throughput |
-| Coi CPU usage thấp đồng nghĩa không throttle | Burst ngắn có thể bị chặn dù trung bình thấp | Xem CFS periods, thời gian đo và cấu hình quota |
-| Đặt requests quá thấp để tạo nhiều Pod | Node dễ overcommit, HPA metric biến dạng | Sizing requests dựa trên tải, khả năng node và mục tiêu SLO |
-| Tăng cả requests/limits mà không xem capacity | Rollout hoặc HPA có thể tạo Pod Pending | Kiểm tra allocatable, quota, affinity và maxSurge |
-| Coi OOMKilled và Evicted là cùng một trạng thái | Cơ chế và phạm vi xử lý khác nhau | Đọc container last state và Pod/node conditions |
-| Khắc phục trực tiếp ở production không kiểm tra | Có thể gây thêm downtime hoặc phá trạng thái GitOps | Kiểm thử staging, rollout theo quy trình, theo dõi SLI và chuẩn bị rollback |
+| Treating exit code 137 as sole proof of OOM | 137 only indicates SIGKILL | Inspect last reason, kubelet/node events, and time series |
+| Confusing CrashLoopBackOff with root cause | It is kubelet's restart backoff mechanism | Look for OOMKilled, Error, probe failures, or config errors |
+| Raising memory request to fix container OOM at unchanged limit | Requests affect scheduling; limits enforce runtime memory cap | Analyze footprint, fix leaks, size limit appropriately |
+| Relying on a `kubectl top` snapshot taken after restart | Memory dropped once the container restarted | Use historical metrics right up to the OOM event |
+| Treating every CPU throttle event as a critical outage | Brief bursts do not always harm latency | Correlate throttling with SLIs, p99, queue depth, and throughput |
+| Assuming low average CPU usage means zero throttling | Short bursts can exhaust quota despite low averages | Check CFS periods, measurement windows, and quota config |
+| Setting requests artificially low to pack more Pods | Nodes easily overcommit; HPA percentages skew | Size requests from load, node capacity, and SLO goals |
+| Raising requests/limits without checking capacity | Rollouts or HPA can produce Pending Pods | Check allocatable, quota, affinity, and `maxSurge` |
+| Treating OOMKilled and Evicted as identical | Different mechanisms and scopes | Inspect container last state alongside Pod/node conditions |
+| Tweaking production directly without testing | Risks extra downtime or breaking GitOps state | Test in staging, roll out via workflow, watch SLIs, prepare rollback |
 
-**Checklist trước khi đóng incident:**
+**Pre-closure incident checklist:**
 
-- **Tác động:** HTTP error rate, latency, throughput và synthetic probe đã trở về ngưỡng chấp nhận chưa?
-- **Kubernetes state:** desired/available replicas, Pending, restart, readiness, EndpointSlice và HPA đã ổn định chưa?
-- **Bằng chứng nguyên nhân:** có time series memory/CPU, last termination reason, events, log/traces và mốc thay đổi hỗ trợ kết luận chưa?
-- **Cấu hình:** requests/limits đã phù hợp tải, namespace quota, QoS, node allocatable và autoscaling chưa?
-- **Vận hành:** thay đổi đã được ghi lại trong manifest/GitOps, có người phụ trách, dashboard/alert và runbook cập nhật chưa?
+- **Impact:** Have HTTP error rates, latency, throughput, and synthetic probes returned within acceptable thresholds?
+- **Kubernetes state:** Are desired/available replicas, Pending count, restarts, readiness, EndpointSlices, and HPA stable?
+- **Root-cause evidence:** Do memory/CPU time series, last termination reasons, events, logs/traces, and change timelines support the conclusion?
+- **Configuration:** Are requests/limits aligned with load, namespace quotas, QoS, node allocatable, and autoscaling?
+- **Operations:** Are changes committed in manifests/GitOps with clear ownership, updated dashboards/alerts, and runbooks?
 
-Đích đến của chẩn đoán workload là **khôi phục chất lượng dịch vụ có thể đo được**, đồng thời giữ cluster theo trạng thái mong muốn và thay đổi có kiểm soát. **OOMKilled**, **CPU throttling** và **Pending/Evicted** đều là tín hiệu quan trọng, nhưng phải được giải thích bằng cơ chế tài nguyên, quan sát qua thời gian và tác động thực tới người sử dụng.
+The goal of workload troubleshooting is **restoring measurable service quality** while keeping the cluster aligned with desired state and controlled changes. **OOMKilled**, **CPU throttling**, and **Pending/Evicted** are all vital signals, but they must be interpreted through resource mechanics, longitudinal observation, and real user impact.

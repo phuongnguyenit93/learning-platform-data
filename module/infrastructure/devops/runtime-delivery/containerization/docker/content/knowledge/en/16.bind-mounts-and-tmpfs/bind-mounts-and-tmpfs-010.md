@@ -1,60 +1,60 @@
-# Chọn cơ chế lưu theo vòng đời, hiệu năng và yêu cầu di chuyển
+# Choosing Storage Mechanisms by Lifecycle, Performance, and Portability Requirements
 
-## 1. Câu hỏi đúng không phải “mount nào nhanh nhất?”
+## 1. The Right Question Is Not "Which Mount Is Fastest?"
 
-Trong Docker, ứng dụng có thể ghi dữ liệu vào **writable layer** của container, **named volume**, **bind mount**, **tmpfs** hoặc một hệ thống lưu trữ nằm ngoài host. Những cơ chế này không thể thay thế nhau trong mọi tình huống.
+In Docker, an application can write data to the container's **writable layer**, a **named volume**, a **bind mount**, **`tmpfs`**, or a storage system external to the host. These mechanisms are not interchangeable across all scenarios.
 
-Ví dụ một hệ thống API có thể cần đồng thời:
+For example, an API system might simultaneously need:
 
-- Mã nguồn và cấu hình được developer chỉnh ngay trên máy host.
-- Database có dữ liệu phải còn sau khi nâng cấp image hoặc thay container.
-- Vùng xử lý file tạm cần I/O nhanh nhưng có thể mất khi container dừng.
-- File upload phải sẵn có khi chuyển dịch vụ sang host khác.
-- Secrets không được đưa vào image hoặc ghi vào thư mục công khai.
+- Source code and configuration edited by developers directly on the host machine.
+- A database whose data must survive image upgrades and container replacements.
+- A temporary file-processing scratch area needing fast I/O that can vanish when the container stops.
+- Uploaded files that must remain available when moving the service to another host.
+- Secrets that must never be baked into images or written into public directories.
 
-Nếu dùng một bind mount cho mọi thứ, hệ thống sẽ gắn chặt vào đường dẫn của host. Nếu dùng tmpfs cho database, dữ liệu có thể mất khi container kết thúc. Nếu chỉ dùng named volume `local` rồi chuyển sang máy khác, dữ liệu **không tự đi theo**. Nếu ghi mọi file vào writable layer, xóa container sẽ xóa dữ liệu thuộc lớp ghi đó.
+Using a bind mount for everything tightly couples the system to host paths. Using tmpfs for a database loses data when the container exits. Using only a `local` named volume and then migrating to another machine leaves the data behind—it **does not follow automatically**. Writing every file into the writable layer means deleting the container deletes that writable-layer data.
 
-Vì vậy cần chọn theo **ba trục chính**:
+Therefore, choose along **three primary axes**:
 
-1. **Vòng đời:** dữ liệu cần tồn tại bao lâu — trong một tiến trình, một container, nhiều lần tạo lại container hay qua sự cố host?
-2. **Hiệu năng:** kiểu I/O nào quan trọng — độ trễ, IOPS, throughput, dung lượng, số lượng file, tính nhất quán hay giới hạn RAM?
-3. **Di chuyển:** dữ liệu cần dùng trên một host, sang host khác theo kế hoạch hay đồng thời bởi nhiều node?
+1. **Lifecycle:** how long must the data survive—within one process, one container, across container recreations, or across host failures?
+2. **Performance:** what I/O characteristics matter—latency, IOPS, throughput, capacity, file count, consistency, or RAM limits?
+3. **Portability:** is the data used on one host, planned to move across hosts, or accessed simultaneously by multiple nodes?
 
-Đồng thời phải kiểm tra **bảo mật, quyền, backup và khả năng khôi phục**. Không có một mount type đáp ứng tối ưu mọi yêu cầu.
+At the same time, inspect **security, permissions, backups, and recovery capability**. No single mount type is optimal for every requirement.
 
 ```mermaid
 flowchart TD
-    A["Dữ liệu ứng dụng cần ghi"] --> B{"Cần giữ sau khi xóa container?"}
-    B -->|"Không"| C{"Nhạy với độ trễ và đủ nhỏ để giữ trong RAM?"}
-    C -->|"Có"| T["tmpfs, giới hạn dung lượng và memory"]
-    C -->|"Không"| W["Writable layer hoặc vùng tạm có quản lý"]
-    B -->|"Có"| D{"Có cần thay host hoặc chia sẻ nhiều node?"}
-    D -->|"Không"| E{"Muốn Docker quản lý vùng lưu?"}
-    E -->|"Có"| V["Named volume + backup"]
-    E -->|"Không"| M["Bind mount + quản lý host path"]
-    D -->|"Có"| F["Backup/restore, replication, remote/shared storage"]
+    A["App data requiring writes"] --> B{"Must survive container removal?"}
+    B -->|"No"| C{"Latency-sensitive and small enough for RAM?"}
+    C -->|"Yes"| T["tmpfs with size and memory limits"]
+    C -->|"No"| W["Writable layer or managed scratch area"]
+    B -->|"Yes"| D{"Needs host moves or multi-node sharing?"}
+    D -->|"No"| E{"Let Docker manage the storage area?"}
+    E -->|"Yes"| V["Named volume + backup"]
+    E -->|"No"| M["Bind mount + host path management"]
+    D -->|"Yes"| F["Backup/restore, replication, remote/shared storage"]
 ```
 
-Sơ đồ là **điểm bắt đầu lựa chọn**, không phải quy tắc tuyệt đối: một database nhỏ vẫn cần consistency dù nằm trên một host; tmpfs có thể sử dụng swap; và remote filesystem chỉ an toàn nếu ứng dụng hỗ trợ semantics chia sẻ tương ứng.
+This diagram is a **starting point for selection**, not an absolute rule: a small database still needs consistency even on a single host; tmpfs can use swap; and remote filesystems are only safe if the application supports the corresponding sharing semantics.
 
-## 2. Năm nơi dữ liệu có thể nằm
+## 2. Five Places Data Can Live
 
-### 2.1. Writable layer của container
+### 2.1. Container Writable Layer
 
-Khi chạy image, Docker cung cấp lớp filesystem có thể ghi ở phía trên các lớp chỉ đọc của image. Ứng dụng ghi vào đường dẫn không bị mount đè thì dữ liệu thuộc lớp ghi container.
+When running an image, Docker adds a writable filesystem layer above the read-only image layers. When an app writes to a path not covered by a mount, data goes to the container's writable layer.
 
 ```bash
 docker run --rm alpine:3.20 sh -c \
   'echo ephemeral > /tmp/test.txt; cat /tmp/test.txt'
 ```
 
-Trong lần chạy trên, file `/tmp/test.txt` chỉ thuộc container đó. Vì có `--rm`, container bị xóa khi lệnh kết thúc, và dữ liệu lớp ghi cũng không còn. Nếu **chỉ dừng rồi khởi động lại cùng container**, writable layer thông thường vẫn tồn tại; phải phân biệt `docker stop/start` với `docker rm` và tạo container mới.
+In that run, `/tmp/test.txt` belongs solely to that container. Because `--rm` is set, the container is removed when the command ends, and the writable-layer data is gone too. If you **only stop and restart the same container**, the writable layer normally persists; distinguish `docker stop/start` from `docker rm` and creating a new container.
 
-Phù hợp cho thay đổi tạm nhỏ, không cần giữ lâu dài. Không nên dùng writable layer làm nơi lưu dữ liệu chính của database hay file upload cần phục hồi.
+Suitable for small transient changes not needing long-term retention. Never use the writable layer as primary storage for databases or recoverable user uploads.
 
-### 2.2. Named volume
+### 2.2. Named Volume
 
-Named volume là tài nguyên lưu trữ do Docker Engine/volume driver quản lý:
+A named volume is a storage resource managed by Docker Engine / a volume driver:
 
 ```bash
 docker volume create lab-persistent
@@ -64,28 +64,28 @@ docker run --rm \
   sh -c 'echo durable > /data/note.txt'
 ```
 
-Container đã bị xóa, nhưng named volume thông thường vẫn tồn tại. Khi tạo container mới mount cùng volume từ **cùng Docker Engine**, ứng dụng tiếp tục đọc được file.
+The container was removed, yet the named volume normally persists. When creating a new container mounting the same volume on the **same Docker Engine**, the app continues reading the file.
 
-Driver `local` mặc định gắn với backend của một Docker host; **không tự replicate** sang host khác. Độ bền qua `docker rm` không đồng nghĩa backup, high availability hoặc lưu trữ phân tán.
+The default `local` driver is tied to a single Docker host's backend; it **does not automatically replicate** to another host. Surviving `docker rm` does not equal backups, high availability, or distributed storage.
 
-### 2.3. Bind mount
+### 2.3. Bind Mount
 
-Bind mount gắn một **file hoặc thư mục cụ thể trên host Docker daemon** vào container:
+A bind mount attaches a **specific file or directory on the Docker daemon host** into the container:
 
 ```bash
-# Ví dụ trên Linux, giả định thư mục có sẵn trên host daemon:
+# Linux example, assuming the directory already exists on the daemon host:
 docker run --rm \
   --mount type=bind,source=/srv/app-data,target=/data \
   alpine:3.20 ls -la /data
 ```
 
-Đây là giải pháp phù hợp để xem/sửa mã nguồn lúc phát triển, đưa cấu hình đã quản lý trên host vào container hoặc kết nối với một thư mục ngoài Docker. Nhưng container phụ thuộc trực tiếp vào **sự tồn tại, quyền và nội dung** của đường dẫn host.
+This fits viewing/editing source code during development, passing host-managed configs into containers, or integrating with directories outside Docker. However, the container depends directly on the **existence, permissions, and contents** of that host path.
 
-Trên Docker Desktop, Docker Engine cho Linux container thường chạy trong VM, có cơ chế chia sẻ file với Windows/macOS host. Với **remote Docker context**, `/srv/app-data` là đường dẫn phía **máy chạy daemon**, không phải máy đang gõ lệnh Docker.
+On Docker Desktop, the Docker Engine for Linux containers normally runs inside a VM with file sharing to the Windows/macOS host. With a **remote Docker context**, `/srv/app-data` is a path on the **machine running the daemon**, not the machine typing the Docker command.
 
-### 2.4. tmpfs mount
+### 2.4. `tmpfs` Mount
 
-Tmpfs là filesystem tạm của Linux dựa vào bộ nhớ và cơ chế quản lý bộ nhớ của kernel:
+Tmpfs is a temporary Linux filesystem backed by memory and kernel memory management:
 
 ```bash
 docker run --rm \
@@ -94,67 +94,67 @@ docker run --rm \
   sh -c 'printf "temp\n" > /run/work/message.txt; cat /run/work/message.txt'
 ```
 
-Vùng này hữu ích cho file tạm, intermediate results và dữ liệu không cần giữ sau khi container kết thúc. Dữ liệu không nằm trong image layer hoặc named volume. Khi mount tmpfs mới ở container khác, nội dung cũ không còn.
+This space is useful for temporary files, intermediate results, and data not needing retention after the container exits. The data resides in neither image layers nor named volumes. When a new tmpfs is mounted in another container, old contents are gone.
 
-**Không khẳng định tuyệt đối “tmpfs không bao giờ chạm đĩa”**: Linux có thể đưa trang tmpfs vào swap nếu hệ thống bật swap; hành vi còn tùy cấu hình kernel/container. Tmpfs **tiêu thụ bộ nhớ**, có thể gây áp lực bộ nhớ, OOM hoặc thất bại khi vượt giới hạn. Nó không phải lựa chọn mặc định cho dữ liệu bền vững hoặc secret cần bảo đảm chống ghi xuống disk.
+**Never state categorically that "tmpfs never touches disk"**: Linux can push tmpfs pages to swap if swap is enabled; exact behavior depends on kernel/container configuration. Tmpfs **consumes memory**, which can cause memory pressure, OOMs, or write failures when limits are exceeded. It is not the default choice for durable data or secrets guaranteed never to hit disk.
 
-### 2.5. Storage ngoài host
+### 2.5. External Off-Host Storage
 
-Để dữ liệu còn khi host bị mất hoặc workload chạy ở node khác, cần giải pháp như backup/restore, replication của database, remote/shared volume driver, block storage được quản lý hoặc object storage qua API.
+For data to survive host loss or run on other nodes, you need solutions such as backup/restore, database replication, remote/shared volume drivers, managed block storage, or object storage via APIs.
 
-Đây không chỉ là “thêm một kiểu `-v`”: backend phải bảo đảm **khả năng truy cập từ node mới, consistency, locking, quota, bảo mật, latency và recovery**. Ví dụ object storage rất phù hợp cho file upload lớn nhưng không hoạt động như một filesystem POSIX tùy ý nếu ứng dụng chưa được thiết kế theo API/semantics tương ứng.
+This is not just "adding another `-v` flag": the backend must ensure **reachability from the new node, consistency, locking, quotas, security, acceptable latency, and recovery**. For instance, object storage is ideal for large uploads yet does not behave like an arbitrary POSIX filesystem unless the app is written for the corresponding API/semantics.
 
-## 3. Bảng quyết định nhanh theo vòng đời và khả năng di chuyển
+## 3. Quick Decision Table by Lifecycle and Portability
 
-| Cơ chế | Qua `stop/start` cùng container | Qua xóa và tạo lại container | Qua hỏng/chuyển host | Trường hợp nên dùng |
+| Mechanism | Across `stop/start` of same container | Across container removal & recreate | Across host failure / migration | When to use |
 |---|---|---|---|---|
-| Writable layer | Thường còn | **Không**, khi container cũ bị xóa | Không tự chuyển | Scratch nhỏ gắn với container |
-| Named volume `local` | Còn | **Có**, khi volume chưa bị xóa và dùng lại đúng tên | **Không tự chuyển**; cần backup/restore hoặc backend khác | Database/số liệu stateful trên một host |
-| Bind mount | Còn nếu dữ liệu host còn | Có, nếu tạo lại đúng host path | Không tự chuyển; phải chuyển dữ liệu host hoặc gắn lại shared filesystem | Source code dev, file cấu hình và thư mục host quản lý |
-| Tmpfs | Chỉ còn trong vòng đời mount/container đang hoạt động; đừng dựa vào restart để giữ | **Không** | Không | File tạm, dữ liệu trung gian có thể tạo lại |
-| Shared/remote storage có cấu hình đúng | Theo backend | Theo backend | Có thể, nếu backend/mount được thiết kế để chuyển node | Dịch vụ nhiều node hoặc cần failover |
+| Writable layer | Usually remains | **No**, once old container is removed | Does not migrate automatically | Small container-scoped scratch data |
+| `local` named volume | Remains | **Yes**, while volume is intact and reused by name | **Does not migrate automatically**; needs backup/restore or different backend | Stateful data/databases on a single host |
+| Bind mount | Remains if host data remains | Yes, if recreated with same host path | Does not migrate automatically; must migrate host data or attach shared fs | Dev source code, config files, host-managed directories |
+| Tmpfs | Only during active mount/container lifecycle; do not rely on restart | **No** | No | Temporary files, regenerable intermediate data |
+| Properly configured shared/remote storage | Per backend | Per backend | Yes, if backend/mount is designed for node failover | Multi-node services or failover needs |
 
-Các cột “Có” **không có nghĩa dữ liệu an toàn trước lỗi ổ đĩa, xóa nhầm hoặc corruption**. Named volume có thể bị xóa bằng `docker volume rm` hoặc một số lệnh dọn dẹp; bind mount phụ thuộc lifecycle của filesystem host. Backup và phục hồi là trách nhiệm riêng.
+The "Yes" entries **do not mean data is safe from disk failure, accidental deletion, or corruption**. Named volumes can be deleted with `docker volume rm` or certain cleanup commands; bind mounts depend on the host filesystem's lifecycle. Backup and recovery remain separate responsibilities.
 
-### 3.1. Bảng đánh đổi về hiệu năng
+### 3.1. Performance Trade-Off Table
 
-| Cơ chế | Đặc tính thường gặp | Chi phí/giới hạn cần đánh giá |
+| Mechanism | Typical characteristics | Costs / limits to evaluate |
 |---|---|---|
-| Writable layer | Có cơ chế filesystem nhiều lớp; tiện và không cần cấu hình | Overlay/CoW có thể gây chi phí ghi hoặc copy-up trong tình huống nhất định |
-| Named volume `local` | Truy cập filesystem lưu trữ được Docker quản lý, phù hợp ghi lâu dài | Phụ thuộc loại ổ đĩa, filesystem, IOPS/quota, snapshot và host |
-| Bind mount | Có thể I/O trực tiếp qua filesystem host trên Linux | Docker Desktop có thể thêm overhead chia sẻ file; quyền và đường dẫn host |
-| Tmpfs | Truy cập từ RAM, có thể giảm độ trễ và ghi disk cho dữ liệu tạm | Giới hạn RAM, swap, áp lực memory và dữ liệu không bền |
-| Storage qua mạng | Cho phép tách dữ liệu khỏi node chạy container | Latency, băng thông, độ khả dụng mạng, consistency, giá và giới hạn backend |
+| Writable layer | Multi-layer filesystem; convenient and zero-config | Overlay/CoW can add write or copy-up overhead in certain workloads |
+| `local` named volume | Accesses Docker-managed storage filesystem; suits sustained writes | Depends on disk type, filesystem, IOPS/quotas, snapshots, and host |
+| Bind mount | Can perform direct host filesystem I/O on Linux | Docker Desktop can add file-sharing overhead; host permissions and paths |
+| Tmpfs | Memory-backed access; can reduce latency and disk writes for temp data | RAM limits, swap, memory pressure, and non-persistence |
+| Networked storage | Decouples data from container compute node | Latency, bandwidth, network availability, consistency, cost, backend limits |
 
-Không thể khẳng định “bind mount luôn nhanh hơn volume” hay “tmpfs luôn nhanh nhất cho mọi workload”. Kết quả còn tùy số file, pattern read/write, random/sequential I/O, page cache, host OS, filesystem, Docker Desktop VM, cgroups, network và cách ứng dụng đồng bộ dữ liệu.
+You cannot assert universally that "bind mounts are always faster than volumes" or "tmpfs is always fastest for every workload." Outcomes depend on file counts, read/write patterns, random/sequential I/O, page cache, host OS, filesystem, Docker Desktop VM, cgroups, network, and how the application syncs data.
 
-## 4. Vòng đời phải được mô tả bằng sự kiện cụ thể
+## 4. Lifecycles Must Be Described by Concrete Events
 
-Một yêu cầu “dữ liệu phải bền vững” chưa đủ để chọn lưu trữ. Hãy đặt câu hỏi theo sự kiện:
+A requirement like "data must be persistent" is too vague to pick storage. Ask by specific event:
 
-1. **Ứng dụng/process kết thúc:** dữ liệu có cần giữ không?
-2. **Container bị stop rồi start:** dữ liệu có cần giữ không?
-3. **Container bị remove và recreate:** dữ liệu có cần giữ không?
-4. **Image hoặc phiên bản ứng dụng thay đổi:** dữ liệu và schema có cần nâng cấp không?
-5. **Docker Engine hoặc host khởi động lại:** dữ liệu có phải còn và có mount lại được không?
-6. **Host hỏng hoàn toàn:** RPO/RTO của dữ liệu là bao nhiêu?
-7. **Ứng dụng chạy thêm node:** cần chia sẻ, nhân bản hay phân vùng dữ liệu?
+1. **App/process exits:** must the data stay?
+2. **Container is stopped and started:** must the data stay?
+3. **Container is removed and recreated:** must the data stay?
+4. **Image or app version changes:** must data and schemas be upgraded?
+5. **Docker Engine or host reboots:** must the data remain and remount?
+6. **Host fails completely:** what are the RPO/RTO targets for the data?
+7. **Application scales to more nodes:** does data need sharing, replication, or partitioning?
 
 ```mermaid
 flowchart LR
-    I["Image: chỉ đọc, phiên bản ứng dụng"] --> C["Container: writable layer"]
-    C -->|"rm"| X["Writable layer bị loại bỏ"]
+    I["Image: read-only, app version"] --> C["Container: writable layer"]
+    C -->|"rm"| X["Writable layer discarded"]
     C -->|"mount"| V["Named volume / bind host path"]
-    V -->|"recreate cùng host"| C2["Container mới đọc lại dữ liệu"]
-    V -->|"chuyển host"| M["Cần kế hoạch chuyển dữ liệu"]
-    C -->|"tmpfs"| T["Dữ liệu chỉ sống với mount tạm"]
+    V -->|"recreate on same host"| C2["New container reads existing data"]
+    V -->|"move host"| M["Requires data migration plan"]
+    C -->|"tmpfs"| T["Data lives only with temporary mount"]
 ```
 
-**Lưu ý về `--rm`:** cờ này xóa container khi kết thúc. Named volume được chỉ định bằng tên thường không bị xóa cùng container. Anonymous volume có thể được Docker xóa theo `--rm` và cơ chế lifecycle tương ứng. Vì vậy nên dùng **named volume** cho dữ liệu mà người vận hành phải tìm lại và quản lý rõ ràng.
+**Note on `--rm`:** this flag removes the container upon exit. Volumes specified by name are normally not removed with the container. Anonymous volumes may be removed by Docker under `--rm` and corresponding lifecycle rules. Therefore, always use **named volumes** for data operators must find and manage explicitly.
 
-## 5. Đọc đúng ngữ nghĩa mount và vị trí dữ liệu
+## 5. Reading Mount Semantics and Data Locations Correctly
 
-Hai cú pháp chính trên Docker CLI:
+Two primary syntaxes on the Docker CLI:
 
 ```bash
 docker run --mount type=volume,source=app-data,target=/data IMAGE
@@ -162,71 +162,71 @@ docker run --mount type=bind,source=/srv/app-data,target=/data IMAGE
 docker run --mount type=tmpfs,target=/run/cache,tmpfs-size=67108864 IMAGE
 ```
 
-| Thuộc tính | `type=volume` | `type=bind` | `type=tmpfs` |
+| Attribute | `type=volume` | `type=bind` | `type=tmpfs` |
 |---|---|---|---|
-| `source` | Tên volume hoặc nguồn theo driver | Đường dẫn host tuyệt đối/đường dẫn được daemon nhận | Không cần nguồn host |
-| `target` | Đường dẫn trong container | Đường dẫn trong container | Đường dẫn trong container |
-| Quản lý dữ liệu | Docker Engine/volume driver | Chủ sở hữu filesystem host | Kernel/runtime, tạm theo mount |
-| Quan sát | `docker volume ls/inspect` và `docker inspect` | `docker inspect` và filesystem host | `docker inspect`, cấu hình runtime/mount |
-| Quyền chỉ đọc | Có thể dùng `readonly` | Có thể dùng `readonly` | Tùy options, thường tạo vùng tạm cần ghi |
+| `source` | Volume name or driver-specific source | Absolute host path / path accepted by daemon | No host source needed |
+| `target` | Path inside container | Path inside container | Path inside container |
+| Data management | Docker Engine / volume driver | Owner of host filesystem | Kernel/runtime, mount-scoped transient |
+| Inspection | `docker volume ls/inspect` and `docker inspect` | `docker inspect` and host filesystem | `docker inspect`, runtime/mount config |
+| Read-only access | Can use `readonly` | Can use `readonly` | Option-dependent; normally creates writable scratch space |
 
-### 5.1. Cú pháp `-v` ngắn và giới hạn
+### 5.1. Short `-v` Syntax and Limitations
 
 ```bash
 docker run --rm -v app-data:/data alpine:3.20 ls /data
 docker run --rm -v /srv/app-data:/data:ro alpine:3.20 ls /data
 ```
 
-Ở lệnh đầu, `app-data` là tên volume; ở lệnh sau `/srv/app-data` là đường dẫn host cho bind mount. Dạng ngắn `-v` có thể **tự tạo thư mục nguồn host khi thiếu** trong một số tình huống bind mount, làm che lỗi gõ sai đường dẫn. Với `--mount type=bind`, nguồn thông thường phải tồn tại trước, nên dễ phát hiện sai cấu hình hơn.
+In the first command, `app-data` is a volume name; in the second, `/srv/app-data` is a host path for a bind mount. The short `-v` syntax can **auto-create a missing host source directory** in certain bind mount cases, masking path typos. With `--mount type=bind`, the source must normally already exist, catching misconfigurations earlier.
 
-Đối với tmpfs, Docker có `--tmpfs /run/cache:rw,size=64m` trên môi trường hỗ trợ; `--mount type=tmpfs` rõ ràng hơn khi muốn thống nhất cách đọc cấu hình.
+For tmpfs, Docker offers `--tmpfs /run/cache:rw,size=64m` in supporting environments; `--mount type=tmpfs` is clearer when standardizing configuration readability.
 
-### 5.2. Dữ liệu trong image có thể bị che bởi mount
+### 5.2. Image Data Can Be Obscured by Mounts
 
-Giả sử image có `/app/default-config.yml`. Nếu bind mount thư mục host vào `/app`, các tệp ở `/app` trong image **bị che** khi container chạy. Tmpfs mount cũng có thể che nội dung ở đường dẫn target.
+Suppose an image contains `/app/default-config.yml`. If you bind-mount a host directory onto `/app`, the files at `/app` in the image **are obscured** while the container runs. A tmpfs mount can likewise obscure contents at the target path.
 
-Với **volume mới rỗng**, Docker có thể *populate* nội dung từ thư mục target của image vào volume khi mount lần đầu, trừ khi tắt bằng tùy chọn `volume-nocopy`. Volume đã có dữ liệu thì nội dung của nó che thư mục target của image.
+With a **new empty volume**, Docker can *populate* contents from the image's target directory into the volume on first mount unless disabled with `volume-nocopy`. When a volume already contains data, its contents obscure the image's target directory.
 
-Điều này quan trọng khi:
+This matters when:
 
-- Cập nhật image mới nhưng ứng dụng vẫn đọc cấu hình cũ trong volume.
-- Dùng bind mount thư mục host đang trống và tưởng các file trong image bị xóa.
-- Mount tmpfs vào đúng thư mục chứa tệp runtime cần thiết rồi gặp lỗi không tìm thấy file.
-- Dockerfile khai báo `VOLUME` hoặc Compose tạo anonymous volume mà không dự kiến trước.
+- Updating to a new image yet the application still reads old configuration from a volume.
+- Bind-mounting an empty host directory and thinking files inside the image were deleted.
+- Mounting tmpfs onto the exact directory holding required runtime files and hitting file-not-found errors.
+- A Dockerfile declares `VOLUME` or Compose creates anonymous volumes unexpectedly.
 
-Luôn kiểm tra **source**, **target** và nội dung tồn tại sau mount thay vì chỉ xem lệnh `docker run` thành công.
+Always verify **source**, **target**, and actual post-mount contents rather than just checking that `docker run` succeeded.
 
-## 6. Hiệu năng: nhìn vào workload, không chỉ tên mount
+## 6. Performance: Look at the Workload, Not Just the Mount Name
 
-### 6.1. Hiểu chi phí copy-on-write
+### 6.1. Understanding Copy-on-Write Cost
 
-Với storage driver kiểu overlay/CoW, container writable layer hoạt động dựa trên filesystem nhiều lớp. Khi ghi đè một tệp vốn chỉ có ở image layer bên dưới, runtime có thể phải thực hiện *copy-up* vào lớp có thể ghi. Điều này gây overhead với một số workload ghi/ghi lại file lớn hoặc nhiều metadata.
+With overlay/CoW storage drivers, the container writable layer relies on a layered filesystem. When modifying a file that exists only in a lower image layer, the runtime may have to perform a *copy-up* into the writable layer. This introduces overhead for certain write-heavy or metadata-heavy workloads.
 
-Named volume và bind mount không ghi dữ liệu ứng dụng qua writable layer ở đường dẫn được mount, nên phù hợp hơn cho các luồng ghi có vòng đời dài. Tuy nhiên chúng vẫn phải chịu giới hạn của **filesystem và thiết bị lưu trữ thực tế**. Việc chuyển dữ liệu ra volume không tự làm SSD chậm thành nhanh.
+Named volumes and bind mounts bypass the writable layer for mounted paths, making them better suited for sustained writes. However, they are still bounded by the **actual underlying filesystem and storage device**. Moving data into a volume does not turn a slow disk into an SSD.
 
-### 6.2. Docker Desktop và hiệu năng bind mount
+### 6.2. Docker Desktop and Bind Mount Performance
 
-Khi Linux container chạy trong Docker Desktop trên macOS/Windows, một số bind mount từ thư mục của host phải đi qua cơ chế chia sẻ file giữa hệ điều hành host và Linux VM. Những workload có **hàng nghìn file nhỏ và thao tác metadata liên tục** có thể chậm hơn khi cùng file tree nằm trong volume do Linux VM quản lý.
+When Linux containers run inside Docker Desktop on macOS/Windows, some bind mounts from host directories pass through a file-sharing layer between the host OS and the Linux VM. Workloads involving **thousands of small files and continuous metadata operations** can run slower than keeping the same file tree in a volume managed inside the Linux VM.
 
-Ví dụ phát triển Node.js:
+Node.js development example:
 
-- Bind mount mã nguồn để editor trên host và ứng dụng trong container cùng nhìn thấy thay đổi.
-- Đặt thư mục cài package hoặc cache phát sinh nhiều file vào named volume khi phù hợp, thay vì buộc mọi I/O phụ thuộc host-file sharing.
-- Kiểm tra tính đúng đắn của hot reload/file watchers, quyền và mục tiêu phát triển trước khi tối ưu.
+- Bind-mount source code so the host editor and container app see changes together.
+- Put package install directories or high-file-count caches into a named volume where appropriate, instead of forcing all I/O across host file sharing.
+- Verify hot reload / file watcher accuracy, permissions, and dev goals before optimizing.
 
-Đây là **hướng đo đạc**, không phải quy tắc bắt buộc cho tất cả phiên bản Docker Desktop hoặc hệ điều hành.
+This is a **measurement direction**, not a rigid rule across every Docker Desktop version or OS.
 
-### 6.3. Tmpfs nhanh vì dùng bộ nhớ, nhưng có giá
+### 6.3. `tmpfs` Is Fast Because It Uses Memory, Yet Has Costs
 
-Tmpfs có thể rất phù hợp với file tạm nhỏ bị ghi/xóa nhiều lần. Tuy nhiên:
+Tmpfs can be an excellent fit for small temporary files written and deleted repeatedly. However:
 
-- Dữ liệu chiếm **RAM/page cache** và có thể ảnh hưởng memory accounting/limits của container.
-- Nếu bị giới hạn `tmpfs-size`, ghi quá dung lượng có thể gặp `No space left on device`, dù filesystem disk trên host còn chỗ.
-- Khi container hoặc host chịu áp lực bộ nhớ, có thể xảy ra OOM hoặc swap tùy cấu hình.
-- Tmpfs không phù hợp với file cần giữ sau khi container bị thay thế.
-- Ghi vào tmpfs không bảo đảm dữ liệu bí mật chưa từng được ghi ra swap/backup của môi trường host.
+- Data consumes **RAM / page cache** and can affect container memory accounting and limits.
+- If capped by `tmpfs-size`, exceeding capacity raises `No space left on device`, even if the host disk still has free space.
+- Under container or host memory pressure, OOMs or swapping may occur depending on configuration.
+- Tmpfs is unsuitable for files that must survive container replacement.
+- Writing to tmpfs does not guarantee secret data was never written to host swap or backups.
 
-Ví dụ giới hạn khoảng 64 MiB:
+Example with an approximately 64 MiB cap:
 
 ```bash
 docker run --rm \
@@ -236,28 +236,28 @@ docker run --rm \
   sh -c 'df -h /run/cache; mount | grep /run/cache'
 ```
 
-`--memory` và `tmpfs-size` không thay thế nhau: một giới hạn tài nguyên của container (tùy kernel/cgroup), một giới hạn dung lượng của mount. Các giá trị này chỉ để minh họa và cần được đo theo workload thực.
+`--memory` and `tmpfs-size` do not replace each other: one caps the container's memory budget (per kernel/cgroup), and the other caps the mount's capacity. These numbers are illustrative and must be tuned against real workloads.
 
-### 6.4. Kiểm thử hiệu năng có ý nghĩa
+### 6.4. Meaningful Performance Testing
 
-Đừng chỉ chạy `dd` một lần rồi kết luận. Một phép thử nên ghi nhận:
+Do not run `dd` once and draw conclusions. A proper test should record:
 
-| Câu hỏi | Dữ liệu cần đo |
+| Question | Metrics to capture |
 |---|---|
-| Ứng dụng đọc/ghi loại file nào? | Kích thước file, số lượng file, random/sequential I/O |
-| I/O bị nghẽn ở đâu? | Throughput, IOPS, latency p95/p99, CPU, memory, filesystem |
-| Dữ liệu có cần `fsync`/durability không? | Độ trễ khi đồng bộ đĩa và hành vi khi crash |
-| Hệ thống chạy ở đâu? | Linux native, Docker Desktop VM, remote host, network storage |
-| Có chịu tải đồng thời không? | Số readers/writers, lock contention và consistency |
-| Giới hạn dữ liệu là gì? | Disk quota, tmpfs-size, memory limit, network bandwidth |
+| What files does the app read/write? | File sizes, file counts, random vs. sequential I/O |
+| Where is I/O bottlenecked? | Throughput, IOPS, p95/p99 latency, CPU, memory, filesystem |
+| Does data require `fsync`/durability? | Disk sync latency and crash behavior |
+| Where does the system run? | Native Linux, Docker Desktop VM, remote host, network storage |
+| Is there concurrent load? | Reader/writer counts, lock contention, consistency |
+| What are the resource limits? | Disk quotas, `tmpfs-size`, memory limits, network bandwidth |
 
-Với công cụ benchmark chuyên dụng như `fio` hoặc test nghiệp vụ, cần chuẩn hóa dataset, số lần chạy, trạng thái cache, đồng thời không thử nghiệm phá hoại trên data volume production. **Kết quả workload mới quyết định lựa chọn lưu trữ**, không phải một phép đo tổng quát duy nhất.
+With dedicated benchmarking tools like `fio` or realistic business tests, standardize datasets, iteration counts, and cache state, and never run destructive tests against production data volumes. **Workload measurements decide storage choices**, not a single generic benchmark.
 
-## 7. Thực hành: so sánh vòng đời ba loại mount và writable layer
+## 7. Practice: Comparing Lifecycles of the Three Mount Types and Writable Layer
 
-Đây là lab tự chứa sử dụng `alpine:3.20`, không cần viết Dockerfile và không sử dụng dữ liệu thật. Các lệnh dành cho **POSIX shell trên Linux/macOS với Docker Engine cục bộ**; đối với PowerShell, Docker Desktop hoặc daemon từ xa, cần điều chỉnh cú pháp tạo thư mục và đường dẫn bind mount.
+This self-contained lab uses `alpine:3.20`, needs no Dockerfile, and touches no real data. Commands target a **POSIX shell on Linux/macOS with a local Docker Engine**; for PowerShell, Docker Desktop, or remote daemons, adjust directory creation and bind path syntax.
 
-Chuẩn bị ở một thư mục bài tập không chứa dữ liệu sản xuất:
+Prepare inside a practice directory holding no production data:
 
 ```bash
 mkdir -p storage-lab-host
@@ -265,9 +265,9 @@ docker volume create storage-lab-volume
 docker volume inspect storage-lab-volume
 ```
 
-Nếu `storage-lab-volume` đã tồn tại và chứa dữ liệu không rõ chủ sở hữu, **dừng lab và chọn tên mới**, không xóa hoặc ghi đè.
+If `storage-lab-volume` already exists and holds data of unknown ownership, **stop the lab and pick a new name** rather than deleting or overwriting it.
 
-### 7.1. Writable layer: chỉ gắn với container
+### 7.1. Writable Layer: Scoped to One Container
 
 ```bash
 docker run --rm alpine:3.20 \
@@ -277,9 +277,9 @@ docker run --rm alpine:3.20 \
   sh -c 'test ! -e /tmp/layer-note.txt && echo "new container: file absent"'
 ```
 
-Container thứ nhất được xóa sau khi hoàn thành; container thứ hai bắt đầu với lớp ghi mới, vì vậy không thấy `layer-note.txt`. Nếu **stop/start lại cùng container chưa xóa**, dữ liệu ở writable layer có thể còn. Thí nghiệm chỉ chứng minh dữ liệu writable layer **không tự chuyển sang container mới**.
+The first container is removed upon completion; the second starts with a fresh writable layer, so `layer-note.txt` is absent. If you **stop and restart the same unremoved container**, writable-layer data can persist. The experiment proves only that writable-layer data **does not automatically carry over to a new container**.
 
-### 7.2. Named volume: dữ liệu vẫn còn sau khi xóa container
+### 7.2. Named Volume: Data Survives Container Removal
 
 ```bash
 docker run --rm \
@@ -293,12 +293,12 @@ docker run --rm \
   cat /data/note.txt
 ```
 
-Kết quả lần đọc thứ hai dự kiến là `volume-record`. Docker tạo **container mới** nhưng gắn cùng named volume. Không dùng `docker image ls` để tìm dữ liệu này: nó thuộc volume, không thuộc image layer.
+Expected output from the second read is `volume-record`. Docker created a **new container** while attaching the same named volume. Do not use `docker image ls` to look for this data: it belongs to the volume, not image layers.
 
-### 7.3. Bind mount: dữ liệu nằm trong thư mục host
+### 7.3. Bind Mount: Data Resides in a Host Directory
 
 ```bash
-# source là đường dẫn có thật trên host Docker daemon.
+# source is an actual path on the Docker daemon host.
 docker run --rm \
   --mount "type=bind,source=$(pwd)/storage-lab-host,target=/work" \
   alpine:3.20 \
@@ -307,11 +307,11 @@ docker run --rm \
 cat storage-lab-host/note.txt
 ```
 
-Trên Linux với Engine cục bộ và quyền phù hợp, file host sẽ có nội dung `host-record`. Với Docker Desktop, thư mục phải được chia sẻ/cho phép mount; với remote daemon, `$(pwd)` của CLI có thể **không tồn tại trên máy daemon**, nên lệnh có thể thất bại hoặc dùng sai nguồn. Hãy chọn đường dẫn hợp lệ trên **host thực sự chạy Docker daemon** khi dùng remote context.
+On Linux with a local Engine and suitable permissions, the host file contains `host-record`. With Docker Desktop, the directory must be shared/permitted for mounting; with a remote daemon, the CLI's `$(pwd)` may **not exist on the daemon machine**, causing failure or mounting the wrong source. Pick a valid path on the **host actually running the Docker daemon** when using a remote context.
 
-Bind mount cho phép host và container cùng truy cập file, nhưng cũng tạo khả năng container **sửa dữ liệu host** nếu mount ở chế độ ghi. Khi chỉ đọc, dùng `readonly`.
+Bind mounts let both host and container access files, while also enabling the container to **modify host data** if mounted writable. When only reading is required, use `readonly`.
 
-### 7.4. Tmpfs: dữ liệu không qua container mới
+### 7.4. `tmpfs`: Data Does Not Carry Into a New Container
 
 ```bash
 docker run --rm \
@@ -325,18 +325,18 @@ docker run --rm \
   sh -c 'test ! -e /run/work/note.txt && echo "new tmpfs: file absent"'
 ```
 
-Lần chạy thứ hai tạo một mount tmpfs riêng, không có file của container trước. Nếu ứng dụng cần dữ liệu sau restart/recreate, tmpfs không phải phương án đúng.
+The second run creates a distinct tmpfs mount without the prior container's file. If the app needs data after restarts or recreates, tmpfs is the wrong option.
 
-### 7.5. So sánh kết quả và kiểm tra Mounts
+### 7.5. Comparing Outcomes and Inspecting `Mounts`
 
-| Nơi ghi thử | Container mới có tự thấy dữ liệu cũ? | Vị trí tồn tại |
+| Write target | Does a new container automatically see old data? | Where it resides |
 |---|---|---|
-| `/tmp/layer-note.txt` trong writable layer | Không | Lớp ghi container cũ đã xóa |
-| `/data/note.txt` trên named volume | Có, khi mount lại đúng volume | Backend của Docker Engine |
-| `/work/note.txt` trên bind mount | Có, khi mount lại cùng host path | Thư mục host |
-| `/run/work/note.txt` trên tmpfs | Không | Mount tmpfs của container đã kết thúc |
+| `/tmp/layer-note.txt` in writable layer | No | Old removed container's writable layer |
+| `/data/note.txt` on named volume | Yes, when reattaching the same volume | Docker Engine backend |
+| `/work/note.txt` on bind mount | Yes, when reattaching the same host path | Host directory |
+| `/run/work/note.txt` on tmpfs | No | Ended container's tmpfs mount |
 
-Muốn xem Docker thực sự gắn gì vào container, tạo một container lab tạm còn đang chạy:
+To see what Docker actually attached to a container, start a temporary running lab container:
 
 ```bash
 docker run -d --name storage-lab-inspect \
@@ -353,25 +353,25 @@ docker stop storage-lab-inspect
 docker rm storage-lab-inspect
 ```
 
-`.Mounts` cho biết các mount mà daemon báo cáo, đặc biệt Type/Source/Destination/RW đối với volume và bind mount. Tùy hình thức khai báo/phiên bản Engine, cấu hình tmpfs có thể nằm trong dữ liệu cấu hình host hoặc metadata mount thích hợp. `docker volume inspect` **chỉ cung cấp metadata của Docker volume**, không phải danh sách mọi bind/tmpfs mount.
+`.Mounts` shows the mounts reported by the daemon, specifically Type/Source/Destination/RW for volumes and bind mounts. Depending on declaration style and Engine version, tmpfs config may live in `HostConfig` or appropriate mount metadata. `docker volume inspect` **returns metadata only for Docker volumes**, not a list of bind or tmpfs mounts.
 
-### 7.6. Dọn lab không làm mất dữ liệu thật
+### 7.6. Lab Cleanup Without Losing Real Data
 
-Sau khi xác nhận đây đúng là volume thử nghiệm và không còn container tham chiếu:
+After confirming this is indeed the test volume and no containers reference it:
 
 ```bash
 docker volume inspect storage-lab-volume
 docker ps -a --filter volume=storage-lab-volume
 
-# Có thể làm mất dữ liệu bên trong named volume:
+# Permanently destroys data inside the named volume:
 docker volume rm storage-lab-volume
 ```
 
-Thư mục `storage-lab-host` và file `note.txt` là **dữ liệu host**; lệnh `docker volume rm` không xóa chúng. Chỉ xóa thủ công sau khi kiểm tra đường dẫn, owner và nội dung. Không đưa `docker volume prune`, `docker system prune` hoặc lệnh xóa đệ quy vào bước dọn mặc định trên máy có thể chứa dữ liệu quan trọng.
+The `storage-lab-host` directory and `note.txt` are **host data**; `docker volume rm` does not delete them. Only delete them manually after verifying paths, ownership, and contents. Never include `docker volume prune`, `docker system prune`, or recursive deletions in default cleanup steps on machines that might hold important data.
 
-## 8. Docker Compose: kết hợp nhiều cơ chế trong một service
+## 8. Docker Compose: Combining Multiple Mechanisms in One Service
 
-Ví dụ một ứng dụng cần giữ dữ liệu nghiệp vụ, đọc cấu hình từ host và dùng cache tạm:
+Example of an app needing persistent business data, host-supplied config, and a temporary cache:
 
 ```yaml
 services:
@@ -395,17 +395,17 @@ volumes:
       purpose: "persistent"
 ```
 
-Đây là ví dụ cấu hình mount, không phải một ứng dụng sử dụng các thư mục đã khai báo. Trước khi chạy, thư mục `./config` phải tồn tại và có nội dung hợp lệ. `./config` được Compose phân giải theo quy tắc đường dẫn của project/Compose file; với remote deployment cần bảo đảm host daemon truy cập được đường dẫn thực.
+This is a mount configuration example, not a full application using those paths. Before running, `./config` must exist and hold valid content. Compose resolves `./config` relative to the project/Compose file rules; for remote deployments, ensure the daemon host can access the real path.
 
-Phân tích:
+Breakdown:
 
-- `app_data` là named volume do Compose quản lý theo tên project trừ khi cấu hình tên khác; thích hợp cho dữ liệu cần giữ khi container được recreate.
-- `./config` là bind mount read-only để container đọc cấu hình do host quản lý; cần chuẩn bị thư mục và quyền host.
-- `/run/cache` là tmpfs giới hạn kích thước; dữ liệu có thể bị bỏ khi container được thay.
+- `app_data` is a named volume managed by Compose under the project name unless configured otherwise; suited for data that must persist across container recreations.
+- `./config` is a read-only bind mount for reading host-managed configuration; requires preparing the host directory and permissions.
+- `/run/cache` is a size-bounded tmpfs; data can be discarded when the container is replaced.
 
-Về vòng đời, `docker compose down` thông thường **giữ named volume khai báo**; `docker compose down --volumes` có thể xóa volume dự án. Bind mount vẫn là dữ liệu host và tmpfs không tồn tại lâu dài. Không chạy `down --volumes` trên dự án có dữ liệu thật khi chưa kiểm tra backup/retention.
+Regarding lifecycle, `docker compose down` normally **retains declared named volumes**; `docker compose down --volumes` can remove project volumes. Bind mounts remain host data and tmpfs does not persist long-term. Never run `down --volumes` on a project with real data without checking backups and retention first.
 
-### 8.1. Một mẫu Compose cho môi trường phát triển
+### 8.1. A Compose Pattern for Development Environments
 
 ```yaml
 services:
@@ -425,38 +425,38 @@ volumes:
   deps_cache:
 ```
 
-`./src` dành cho hot reload/chỉnh source trên host; `deps_cache` giúp lưu dependency tách khỏi host-file tree nếu workload phù hợp. Nếu dự án cần đồng bộ nội dung dependency thực tế, phải có bước cài package/kiểm tra lockfile trong môi trường container; **volume rỗng tự nó không cài Node modules**. Ví dụ không có tác vụ ứng dụng thực, chỉ minh họa cách phân chia mount.
+`./src` supports hot reload and editing source on the host; `deps_cache` keeps dependencies separate from the host file tree when the workload benefits. If the project must sync actual dependency contents, include a package install / lockfile check step inside the container environment; **an empty volume does not install Node modules by itself**. This example has no active workload and only illustrates mount separation.
 
-## 9. Bảo mật: đường dẫn host, secrets và đặc quyền
+## 9. Security: Host Paths, Secrets, and Privileges
 
-### 9.1. Bind mount có thể cấp quyền sửa host
+### 9.1. Bind Mounts Can Grant Permission to Modify the Host
 
-Nếu container có quyền ghi và bạn mount một thư mục nhạy cảm của host, tiến trình trong container có thể sửa các file được cung cấp. Mount `/var/run/docker.sock` còn có thể cho tiến trình trong container quyền điều khiển Docker daemon, thường dẫn đến mức đặc quyền rất cao trên host. **Không mount Docker socket vào ứng dụng không tin cậy**.
+If a container has write access and you mount a sensitive host directory, processes in the container can modify the provided files. Mounting `/var/run/docker.sock` can additionally grant container processes control over the Docker daemon, typically amounting to very high privileges on the host. **Never mount the Docker socket into untrusted applications.**
 
-Nguyên tắc:
+Principles:
 
-- Chỉ mount **đường dẫn cần thiết**, không mount cả `/` hoặc thư mục chứa nhiều dữ liệu ngoài phạm vi.
-- Dùng `readonly` đối với code/config không cần thay đổi.
-- Chạy ứng dụng bằng user ít đặc quyền, cân nhắc user namespaces/rootless, SELinux/AppArmor và giới hạn capabilities.
-- Không tự ý thêm `--privileged` để giải quyết lỗi permissions.
-- Giữ riêng quyền truy cập storage, secret và Docker daemon.
+- Mount **only required paths**; never mount `/` or directories holding out-of-scope data.
+- Use `readonly` for code and configs that do not need modification.
+- Run apps under least-privilege users; consider user namespaces/rootless mode, SELinux/AppArmor, and restricted capabilities.
+- Never blindly add `--privileged` to resolve permission errors.
+- Separate access to storage, secrets, and the Docker daemon.
 
-Một bind mount `readonly` giảm khả năng ghi **qua mount đó**, không chứng minh dữ liệu host an toàn trước mọi container hoặc tác nhân khác có quyền truy cập.
+A `readonly` bind mount limits writing **through that mount**; it does not prove host data is safe from every other container or actor with access.
 
-### 9.2. Tmpfs có thể hỗ trợ bảo vệ dữ liệu tạm nhưng không thay secret manager
+### 9.2. `tmpfs` Can Aid Transient Data Protection Yet Does Not Replace a Secret Manager
 
-Tmpfs phù hợp với dữ liệu trung gian mà ứng dụng không muốn ghi lâu dài vào image/volume. Tuy nhiên:
+Tmpfs suits intermediate data you do not want persisted in images or volumes. However:
 
-- Linux có thể swap trang tmpfs tùy cấu hình; không coi tmpfs là bảo đảm tuyệt đối “secret không bao giờ vào disk”.
-- Nội dung trong tmpfs vẫn có thể bị tiến trình/nhà quản trị có quyền đọc khi container hoạt động.
-- Lệnh `docker inspect`/log hoặc command-line arguments vẫn có thể làm lộ secret nếu bạn truyền giá trị không an toàn.
-- Secret cần cấp qua cơ chế quản lý secrets có ACL, rotation, audit và vòng đời rõ ràng; tmpfs chỉ có thể là một phần của thiết kế.
+- Linux may swap tmpfs pages depending on configuration; do not treat tmpfs as an absolute guarantee that "secrets never hit disk."
+- Contents in tmpfs can still be read by authorized processes or administrators while the container runs.
+- `docker inspect`, logs, or command-line arguments can still leak secrets if values are passed unsafely.
+- Secrets should be delivered via secret management systems with clear ACLs, rotation, auditing, and lifecycles; tmpfs can only be part of the design.
 
-Với BuildKit, `RUN --mount=type=secret` là cơ chế **build-time secret**, khác với mount tmpfs cho container đang chạy. Đừng trộn hai khái niệm.
+With BuildKit, `RUN --mount=type=secret` is a **build-time secret** mechanism, distinct from runtime tmpfs mounts on running containers. Do not conflate the two concepts.
 
-### 9.3. Quyền UID/GID và khác biệt host
+### 9.3. UID/GID Permissions and Host Differences
 
-Dữ liệu trong bind mount/named volume có UID/GID và permission. Một container chạy `USER 10001:10001` có thể không ghi được volume tạo bởi root hoặc thư mục host không cho phép:
+Data in bind mounts and named volumes carries UID/GID and permissions. A container running `USER 10001:10001` may fail to write to a volume created by root or an unpermitted host directory:
 
 ```bash
 docker run --rm \
@@ -465,28 +465,28 @@ docker run --rm \
   alpine:3.20 sh -c 'id; ls -ldn /data'
 ```
 
-Lệnh trên chỉ kiểm tra metadata, giả định volume lab còn tồn tại. Không dùng `chmod -R 777` hoặc tự thay ownership toàn thư mục host như cách chữa mặc định; cần xác định UID/GID của ứng dụng, mapping khi rootless/userns và quyền backend trước khi điều chỉnh có kiểm soát.
+This command checks metadata only, assuming the lab volume still exists. Never use `chmod -R 777` or bulk-change ownership across host directories as a default fix; determine the application's UID/GID, rootless/userns mappings, and backend permissions before making controlled adjustments.
 
-## 10. Khi phải chuyển workload sang host khác
+## 10. When Workloads Must Move to Another Host
 
-Đây là tiêu chí thường bị bỏ sót nhất khi chọn mount.
+This is the criterion most commonly overlooked when selecting mounts.
 
-| Cơ chế ở host A | Đem cùng image/Compose sang host B sẽ ra sao? | Cách xử lý |
+| Mechanism on Host A | What happens if you take the same image/Compose to Host B? | How to handle |
 |---|---|---|
-| Writable layer | Container mới không có lớp ghi cũ | Không để dữ liệu quan trọng ở writable layer |
-| Named volume với driver `local` mặc định | B có thể tạo volume cùng tên **nhưng khác dữ liệu** | Sao lưu/khôi phục, replication, shared/remote driver |
-| Bind mount `/srv/data` | Trỏ tới `/srv/data` **trên B**, có thể thiếu hoặc khác dữ liệu | Chuyển file, chuẩn bị host path và quyền, hoặc chuyển sang storage ngoài host |
-| Tmpfs | B tạo vùng tmpfs mới, rỗng | Thiết kế ứng dụng tạo lại dữ liệu tạm |
-| External/shared storage | B có thể truy cập cùng dataset **nếu** backend, quyền, mount và consistency cho phép | Kiểm tra attach/detach, locking, network, failover và backup |
+| Writable layer | New container lacks the old writable layer | Never store important data in the writable layer |
+| Named volume with default `local` driver | Host B may create a volume with the same name **but different data** | Backup/restore, replication, or shared/remote driver |
+| Bind mount `/srv/data` | Points to `/srv/data` **on B**, which may be missing or hold different data | Migrate files, provision host path and permissions, or switch to off-host storage |
+| Tmpfs | Host B creates a new empty tmpfs | Design app to regenerate temporary data |
+| Properly configured external/shared storage | Host B can access the same dataset **if** backend, permissions, mount, and consistency permit | Check attach/detach, locking, networking, failover, and backups |
 
-**Không nhầm Docker image với dữ liệu mount.** `docker save`/`docker load` hoặc push/pull image qua registry không tự mang theo nội dung của named volume hay bind mount. `docker commit` cũng không lưu các nội dung volume đã mount vào image commit.
+**Do not confuse Docker images with mounted data.** `docker save`/`docker load` or pushing/pulling images via a registry does not carry named volume or bind mount contents along. Nor does `docker commit` save mounted volume contents into the committed image.
 
-### 10.1. Di chuyển named volume bằng bản sao có kiểm soát
+### 10.1. Moving a Named Volume via Controlled Archive Copy
 
-Ví dụ tổng quát cho dữ liệu file **đã ngừng được ghi**, không dùng với database đang hoạt động:
+General example for file data **where writes have stopped**—do not use on a live running database:
 
 ```bash
-# Trên host A, có volume tên app_data và thư mục backup-out đã tạo.
+# On Host A, given volume app_data and a created backup-out directory.
 docker run --rm \
   --mount type=volume,source=app_data,target=/from,readonly \
   --mount "type=bind,source=$(pwd)/backup-out,target=/backup" \
@@ -496,10 +496,10 @@ docker run --rm \
 sha256sum backup-out/app-data.tar
 ```
 
-Sau khi chuyển archive qua kênh đáng tin cậy đến host B và xác minh checksum:
+After transferring the archive over a trusted channel to Host B and verifying its checksum:
 
 ```bash
-# Trên host B: chỉ thực hiện với một volume mới, trống và được phép ghi.
+# On Host B: run only against a new, empty, writable volume.
 docker volume create app_data
 docker run --rm \
   --mount type=volume,source=app_data,target=/to \
@@ -508,80 +508,80 @@ docker run --rm \
   tar -xf /backup/app-data.tar -C /to
 ```
 
-Giả định `backup-out` tồn tại và được chia sẻ đúng với daemon mỗi host; không chạy với volume đã có dữ liệu cần giữ. Archive dạng tar thông thường không mặc nhiên đáp ứng toàn bộ yêu cầu ACL/xattr, ownership mapping hoặc snapshot nhất quán cho database.
+Assumes `backup-out` exists and is properly shared with each host's daemon; never run against a volume that already contains data you must keep. Standard tar archives do not automatically cover all ACLs/xattrs, ownership mappings, or consistent database snapshots.
 
-Với PostgreSQL/MySQL/Redis hay dịch vụ có nhiều file cập nhật đồng thời, ưu tiên **backup/replication native của ứng dụng** và kiểm thử restore. Không chạy tar trực tiếp trên data directory đang ghi rồi mặc định bản sao hợp lệ.
+For PostgreSQL, MySQL, Redis, or services updating multiple files concurrently, prefer **application-native backup/replication** and test restores. Never run `tar` directly against a live database data directory assuming the copy is valid.
 
-### 10.2. Chuyển bind mount
+### 10.2. Migrating a Bind Mount
 
-Bind mount có thể được di chuyển bằng cơ chế quản lý file/host như snapshot, rsync hoặc dịch vụ cấu hình, nhưng phải:
+Bind mounts can be moved using host/file management mechanisms such as snapshots, rsync, or config services, provided you:
 
-1. Xác nhận đúng nguồn `source` trên host A và đường dẫn đích trên host B.
-2. Phân loại file config, artifact bất biến, dữ liệu user và secrets (mỗi loại có quy trình khác).
-3. Chốt ghi hoặc đồng bộ theo ứng dụng; bảo toàn quyền, symlink, metadata cần thiết.
-4. Kiểm tra checksum và nội dung sau chuyển, không chỉ kiểm tra path tồn tại.
-5. Khởi động container B, xác nhận bind mount vào đúng `target` rồi mới chuyển traffic.
+1. Confirm the exact `source` on Host A and target path on Host B.
+2. Classify configs, immutable artifacts, user data, and secrets (each has its own workflow).
+3. Quiesce writes or sync per application semantics; preserve required permissions, symlinks, and metadata.
+4. Verify checksums and contents after transfer, not just path existence.
+5. Start Container B, verify the bind mount targets the right `target`, and only then shift traffic.
 
-Một đường dẫn `/srv/app-data` tồn tại trên cả hai host **không có nghĩa dữ liệu đồng nhất**. Nếu bind mount thực ra trỏ tới NFS hoặc network filesystem, cần hiểu chính xác backend và các giới hạn của nó trước khi lên kế hoạch failover.
+Having `/srv/app-data` exist on both hosts **does not mean the data matches**. If the bind mount actually points to NFS or a network filesystem, understand the exact backend and its constraints before planning failover.
 
-### 10.3. Chia sẻ dữ liệu giữa nhiều writer
+### 10.3. Sharing Data Across Multiple Writers
 
-Nhiều container có thể mount cùng named volume hoặc cùng bind path, nhưng **khả năng truy cập chung không tự tạo consistency**. Hai tiến trình cùng ghi dữ liệu database vào một directory có thể làm hỏng dữ liệu nếu database không hỗ trợ mô hình multi-writer. Storage dùng chung vẫn cần locking, fencing, leader election/replication và chính sách recovery của ứng dụng.
+Multiple containers can mount the same named volume or bind path, yet **shared access does not automatically provide consistency**. Two database processes writing concurrently to one directory can corrupt data if the database does not support a multi-writer model. Shared storage still requires locking, fencing, leader election/replication, and application recovery policies.
 
-## 11. Ma trận lựa chọn theo tình huống thực tế
+## 11. Selection Matrix by Real-World Scenario
 
-| Tình huống | Lựa chọn khởi đầu | Vì sao | Điều phải bổ sung |
+| Scenario | Starting choice | Rationale | What must be added |
 |---|---|---|---|
-| Developer sửa source và muốn hot reload | **Bind mount** source từ host | Editor và container thấy cùng file | Quyền, file watcher, hiệu năng Docker Desktop |
-| Cấu hình read-only do host quản lý | **Bind mount readonly** | Dễ audit/thay cấu hình từ host | Quản lý secret riêng, rollout cấu hình |
-| File tạm nhỏ, xử lý nhiều lần, có thể tạo lại | **Tmpfs** | Tránh ghi disk cho dữ liệu trung gian | Giới hạn tmpfs/RAM, tránh rò secret và OOM |
-| Cache tạm lớn, chấp nhận mất khi xóa container | Writable layer hoặc volume tạm tùy workload | Không cần độ bền dài hạn | Quota, tránh image bloat và disk full |
-| Database trên một host | **Named volume** hoặc storage chuyên dụng | Tách dữ liệu khỏi lifecycle container | Backup nhất quán, giám sát, phục hồi |
-| Database cần failover sang host khác | **DB replication/managed storage** | Local volume không tự chuyển host | RPO/RTO, fencing, consistency, runbook |
-| File upload cần truy cập từ nhiều replica | **Object storage/shared service** nếu ứng dụng hỗ trợ | Giảm phụ thuộc vào host đơn lẻ | IAM, consistency, retention, CDN nếu cần |
-| Bộ test cần scratch riêng mỗi lần chạy | **Tmpfs** hoặc writable layer | Tự hủy cùng test/container | Giới hạn RAM, không dùng cho báo cáo cần lưu |
-| Build artifact cần xuất về workspace host | **Bind mount** hoặc Buildx output exporter | Bàn giao file cho host/CI | Quyền, checksum, path và cache |
-| Dữ liệu cần khôi phục sang host mới nhưng chưa cần HA | **Named volume + backup/restore** | Quản lý local đơn giản | Sao lưu ngoài host, test restore, downtime |
-| Nhiều node cùng đọc dữ liệu bất biến | Shared filesystem hoặc object storage phù hợp | Có một nguồn dữ liệu chung | Caching, permissions, consistency |
+| Developer edits source and wants hot reload | **Bind mount** source from host | Editor and container see the same files | Permissions, file watchers, Docker Desktop performance |
+| Host-managed read-only configuration | **Readonly bind mount** | Easy to audit and update config from host | Separate secret management, config rollout |
+| Small temp files, processed frequently, regenerable | **Tmpfs** | Avoids disk writes for intermediate data | tmpfs/RAM limits, prevent secret leaks and OOMs |
+| Large temporary cache expendable on container removal | Writable layer or temp volume per workload | No long-term durability required | Quotas, prevent image bloat and full disks |
+| Database on a single host | **Named volume** or dedicated storage | Separates data from container lifecycle | Consistent backups, monitoring, recovery |
+| Database needing failover to another host | **DB replication / managed storage** | Local volumes do not move across hosts automatically | RPO/RTO, fencing, consistency, runbooks |
+| Uploads accessed from multiple replicas | **Object storage / shared service** if app supports it | Reduces dependency on a single host | IAM, consistency, retention, CDN if needed |
+| Test suite needing clean scratch space per run | **Tmpfs** or writable layer | Destroyed along with test/container | RAM limits; do not use for reports that must be saved |
+| Build artifacts exported back to host workspace | **Bind mount** or Buildx output exporter | Hands off files to host/CI | Permissions, checksums, paths, and caches |
+| Data needing restore on a new host without HA | **Named volume + backup/restore** | Simple local management | Off-host backups, restore drills, downtime window |
+| Multiple nodes reading immutable data | Suitable shared filesystem or object storage | Single shared source of truth | Caching, permissions, consistency |
 
-Đây là **đề xuất ban đầu**, không phải quyết định đã đo hiệu năng. Chọn phương án cuối bằng cách viết rõ RPO/RTO, throughput, IOPS, số lượng writer, dung lượng và giới hạn bảo mật của chính dịch vụ.
+These are **initial recommendations**, not benchmarked final decisions. Finalize choices by documenting RPO/RTO, throughput, IOPS, writer counts, capacity, and security boundaries for your specific service.
 
-## 12. Cây quyết định theo các câu hỏi của kiến trúc sư
+## 12. Decision Tree from the Architect's Questions
 
-Một checklist ngắn giúp thống nhất giữa developer, DevOps và vận hành:
+A short checklist aligning developers, DevOps, and operations:
 
-1. **Dữ liệu có thể tạo lại hoàn toàn không?** Nếu có và nhỏ, cân nhắc tmpfs; nếu không, tránh tmpfs/writable layer.
-2. **Có cần tồn tại khi container bị recreate không?** Nếu có, dùng volume, bind mount hoặc dịch vụ ngoài host.
-3. **Ai làm chủ dữ liệu?** Docker Engine, cấu hình host, hệ DB hay storage platform? Điều này quyết định backup/permission.
-4. **Cần dùng lại trên host mới không?** Nếu có, phải có một cơ chế di chuyển/replication; tên volume/path không đủ.
-5. **Có nhiều writer đồng thời không?** Nếu có, cần kiểm soát consistency/locking ở tầng ứng dụng/storage.
-6. **Dữ liệu có nhạy cảm không?** Nếu có, xem xét cách mount, quyền, disk encryption, swap, logs và backup.
-7. **Hiệu năng bị giới hạn bởi tài nguyên nào?** RAM, SSD, filesystem, host sharing hay mạng? Đo trên môi trường đích.
-8. **Dữ liệu có được kiểm thử restore không?** Nếu chưa, chưa thể coi là giải pháp bền vững đáng tin cậy.
+1. **Can the data be completely regenerated?** If yes and small, consider tmpfs; if not, avoid tmpfs and the writable layer.
+2. **Must it survive container recreation?** If yes, use a volume, bind mount, or off-host service.
+3. **Who owns the data?** Docker Engine, host config, DB system, or storage platform? That dictates backups and permissions.
+4. **Will it be reused on a new host?** If yes, you need a migration or replication mechanism; a matching volume/path name is not enough.
+5. **Are there multiple concurrent writers?** If yes, enforce consistency/locking at the application or storage layer.
+6. **Is the data sensitive?** If yes, inspect mount mode, permissions, disk encryption, swap, logs, and backups.
+7. **Which resource constrains performance?** RAM, SSD, filesystem, host sharing, or network? Measure in the target environment.
+8. **Has data restoration been tested?** Until tested, a durability plan cannot be considered reliable.
 
-Một phương án tốt có thể kết hợp các cơ chế: **image chứa application code, bind mount read-only chứa cấu hình, named volume chứa state, tmpfs chứa scratch, object store chứa user uploads và DB replication bảo vệ dữ liệu giao dịch**. Không cần buộc mọi loại file vào một cơ chế duy nhất.
+A well-architected system often combines mechanisms: **images hold application code, read-only bind mounts hold config, named volumes hold state, tmpfs holds scratch space, object storage holds user uploads, and DB replication protects transactional data**. You do not need to force every file class into a single mechanism.
 
-## 13. Những lỗi vận hành hay gặp
+## 13. Common Operational Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Xóa container xong mất dữ liệu | Ghi vào writable layer hoặc tmpfs | Xem `docker inspect .Mounts` và đường dẫn ứng dụng ghi |
-| Named volume còn nhưng host mới không thấy dữ liệu | Local volume thuộc Engine A, B có volume khác | `docker context show`, `docker volume inspect` từng Engine; backup/restore |
-| Dùng `-v` nhưng thấy thư mục host trống mới | Gõ sai bind source; Docker tự tạo host directory | Kiểm tra source; dùng `--mount type=bind` để dễ phát hiện thiếu path |
-| Container không thấy file đã có trong image | Bind/tmpfs/volume đang che đường dẫn | Kiểm tra mount target và nội dung source |
-| Cập nhật image nhưng file cấu hình vẫn cũ | Named volume chứa bản cũ và che nội dung image | Thiết kế migration/config rollout, không mong copy-up tự cập nhật |
-| Tmpfs báo `No space left on device` | Vượt `tmpfs-size` | Kiểm tra `df` trong container và workload; không tăng size mù quáng |
-| Container bị OOM khi dùng tmpfs | Dữ liệu tạm chiếm tài nguyên memory/swap | Theo dõi memory, tmpfs usage và cgroup limits |
-| Bind mount chậm trên Docker Desktop | File sharing qua host/VM hoặc nhiều metadata operations | Benchmark, chuyển dependency cache vào volume nếu hợp lý |
-| `Permission denied` trên volume | UID/GID/SELinux/mode/driver sai | Kiểm tra owner, mount mode, namespace và policy |
-| Container vô tình sửa file host | Bind mount writeable rộng quá mức | Thu hẹp path, mount readonly và giảm đặc quyền |
-| `docker volume ls` không thấy dữ liệu bind/tmpfs | Hai loại này không phải named volume | Dùng `docker inspect CONTAINER` và kiểm tra host/runtime |
-| App đa node có state khác nhau | Mỗi node dùng local volume hoặc bind path riêng | Shared backend/replication và cơ chế đồng bộ |
-| Hai instance cùng ghi làm corrupt dữ liệu | Nhầm shared mount với multi-writer safe storage | Thiết kế locking, single-writer/replication theo phần mềm |
-| Sao lưu tar khi database đang chạy rồi restore lỗi | Backup không nhất quán | Dùng database-native backup hoặc snapshot coordination |
-| `docker compose down --volumes` làm mất dữ liệu | Xóa volume project | Khôi phục backup nếu có; phân quyền và rà lệnh trước thao tác |
+| Removing container loses data | Wrote to writable layer or tmpfs | Inspect `docker inspect .Mounts` and where the app writes |
+| Named volume remains, yet new host sees no data | Local volume belongs to Engine A; B has its own volume | `docker context show`, `docker volume inspect` on each Engine; backup/restore |
+| Used `-v`, yet sees a newly created empty host dir | Mistyped bind source; Docker auto-created host directory | Check source; use `--mount type=bind` to catch missing paths |
+| Container misses files baked into the image | Bind/tmpfs/volume obscures the path | Check mount targets and source contents |
+| Updated image, yet config file stays old | Named volume holds old version and obscures image content | Design migrations/config rollouts; do not expect copy-up to refresh existing volumes |
+| Tmpfs reports `No space left on device` | Exceeded `tmpfs-size` | Check `df` in container and workload; do not raise size blindly |
+| Container OOMs when using tmpfs | Temp data consumes memory/swap resources | Monitor memory, tmpfs usage, and cgroup limits |
+| Bind mount slow on Docker Desktop | Host/VM file sharing or heavy metadata operations | Benchmark; move dependency caches into a volume if justified |
+| `Permission denied` on volume | Wrong UID/GID/SELinux/mode/driver | Check owner, mount mode, namespaces, and policies |
+| Container accidentally alters host files | Overly broad writable bind mount | Narrow paths, mount readonly, and drop privileges |
+| `docker volume ls` misses bind/tmpfs data | Those two are not named volumes | Use `docker inspect CONTAINER` and inspect host/runtime |
+| Multi-node app has divergent state | Each node uses local volumes or separate bind paths | Shared backend/replication and synchronization |
+| Two instances writing concurrently corrupt data | Mistook a shared mount for multi-writer-safe storage | Design locking or single-writer/replication per software requirements |
+| Tar backup of running database fails on restore | Inconsistent backup | Use database-native backups or coordinated snapshots |
+| `docker compose down --volumes` wipes data | Deleted project volumes | Restore from backup if available; restrict privileges and review commands before running |
 
-### 13.1. Bộ lệnh quan sát có tính chẩn đoán
+### 13.1. Diagnostic Observation Commands
 
 ```bash
 docker context show
@@ -589,58 +589,58 @@ docker info --format 'Engine={{.Name}} Root={{.DockerRootDir}}'
 docker volume ls
 docker volume inspect storage-lab-volume
 
-# Thay TEN_CONTAINER bằng tên/ID container thật còn tồn tại.
-docker inspect TEN_CONTAINER --format '{{json .Mounts}}'
-docker inspect TEN_CONTAINER --format '{{json .HostConfig}}'
-docker inspect TEN_CONTAINER --format 'Status={{.State.Status}}'
+# Replace CONTAINER_NAME with an existing real container name/ID.
+docker inspect CONTAINER_NAME --format '{{json .Mounts}}'
+docker inspect CONTAINER_NAME --format '{{json .HostConfig}}'
+docker inspect CONTAINER_NAME --format 'Status={{.State.Status}}'
 
 docker system df -v
 ```
 
-Các lệnh được nêu để **quan sát**; không tự sửa dữ liệu. `docker system df -v` có thể không phản ánh đầy đủ mức sử dụng của storage từ xa qua plugin hoặc một số backend đặc biệt. Với tmpfs, cần đo memory/mount; với bind mount, đo filesystem host; với remote storage, dùng công cụ giám sát riêng của nhà cung cấp.
+These commands are for **observation**; they do not alter data. `docker system df -v` may not fully reflect remote storage accessed via plugins or specialized backends. For tmpfs, inspect memory/mounts; for bind mounts, measure the host filesystem; for remote storage, use the provider's dedicated monitoring tools.
 
-## 14. Runbook chọn và chuyển cơ chế lưu trữ
+## 14. Runbook for Selecting and Migrating Storage Mechanisms
 
-Giả sử nhóm chuyển dịch vụ từ một Docker host đơn lẻ sang hai host có cân bằng tải. Trước khi copy file hoặc sửa Compose:
+Suppose a team migrates a service from a single Docker host to two load-balanced hosts. Before copying files or editing Compose:
 
-| Pha | Cần làm | Bằng chứng |
+| Phase | Action required | Evidence |
 |---|---|---|
-| Khảo sát | Liệt kê mount của từng container và nơi ứng dụng ghi dữ liệu | `docker inspect .Mounts`, volume/host path |
-| Phân loại | Đánh dấu persistent, ephemeral, secret, generated, cache | Bảng phân loại data directory |
-| Xác định SLA | RPO/RTO, số writer, throughput, IOPS, target host/platform | Yêu cầu được chủ sở hữu dịch vụ xác nhận |
-| Chọn đích | Volume local + backup, external storage hoặc application replication | Thiết kế mount/backend/consistency |
-| Chuẩn bị | Quyền, dung lượng, image digest, thư mục/mount, network | Kiểm tra khả năng mount và ghi ở môi trường test |
-| Đồng bộ dữ liệu | Backup nhất quán hoặc replication theo ứng dụng | Snapshot/backup ID, checksum, replication lag |
-| Kiểm thử | Startup, đọc/ghi, hiệu năng, phục hồi, logging | Smoke/integration test và bằng chứng restore |
-| Cutover | Chốt writer, chuyển traffic, theo dõi lỗi | Change log, thời điểm cutover, dashboard |
-| Rollback/retention | Có kế hoạch bảo vệ dữ liệu phát sinh sau cutover, chưa xóa nguồn sớm | Runbook rollback và lịch giữ backup |
+| Discovery | List every container's mounts and where the app writes data | `docker inspect .Mounts`, volume/host paths |
+| Classification | Tag persistent, ephemeral, secret, generated, and cache data | Data directory classification table |
+| SLA definition | RPO/RTO, writer count, throughput, IOPS, target host/platform | Requirements signed off by service owner |
+| Target selection | Local volume + backup, external storage, or app replication | Mount/backend/consistency design |
+| Preparation | Permissions, capacity, image digests, dirs/mounts, networking | Verified mount and write tests in staging |
+| Data sync | Consistent backup or application-level replication | Snapshot/backup IDs, checksums, replication lag |
+| Validation | Startup, read/write, performance, recovery, logging | Smoke/integration tests and restore evidence |
+| Cutover | Freeze writers, shift traffic, monitor errors | Change log, cutover timestamp, dashboards |
+| Rollback/retention | Plan to protect post-cutover writes; do not delete source early | Rollback runbook and backup retention schedule |
 
-**Bảo đảm chỉ một nguồn sự thật cho dữ liệu ghi.** Nếu host A và B cùng nhận request ghi vào hai bản dữ liệu local không đồng bộ, hệ thống có thể split-brain; việc chuyển ngược chỉ bằng đổi DNS là không an toàn.
+**Guarantee a single source of truth for writable data.** If Host A and Host B both accept write requests into two unsynchronized local data copies, the system can split-brain; reverting merely via DNS changes is unsafe.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Khi xóa container, dữ liệu trong writable layer, named volume `local`, bind mount và tmpfs khác nhau thế nào?
-2. Vì sao named volume có thể tồn tại sau `docker rm` nhưng không tự xuất hiện trên Docker host khác?
-3. `docker run --mount type=bind` trỏ đến đường dẫn của máy chạy Docker CLI hay máy chạy daemon? Điều gì đổi khi dùng remote context?
-4. Vì sao đặt tên `mydata` cho volume trên hai host không tạo ra shared storage?
-5. Tmpfs có thể dùng swap không? Vì sao nó không phải bằng chứng “secret không thể nằm trên disk”?
-6. Vượt `tmpfs-size` khác gì vượt giới hạn `--memory` của container?
-7. Khi nào bind mount thích hợp hơn named volume trong quá trình phát triển? Điều gì có thể khiến bind mount chậm trên Docker Desktop?
-8. Nếu mount thư mục host trống vào `/app`, các file `/app` vốn có trong image sẽ như thế nào?
-9. Nếu mount named volume đã có dữ liệu vào `/app`, cập nhật image có tự cập nhật các file cũ bên trong volume không?
-10. Một server database cần dữ liệu bền qua host failure: chỉ dùng `local` volume có đủ không? Có những cách thiết kế thay thế nào?
-11. Vì sao nhiều container cùng có quyền ghi một volume không tự bảo đảm consistency?
-12. Khi sao lưu volume bằng tar, vì sao phải chốt ghi hoặc dùng cơ chế backup chuyên dụng nếu dữ liệu thuộc database?
-13. Có thể dùng `docker volume ls` để tìm mọi bind mount và tmpfs của container không? Lệnh nào cho biết cấu hình mount của container?
-14. Trước khi dùng `docker volume prune` hoặc `docker compose down --volumes`, cần xác minh điều gì?
-15. Khi lựa chọn cơ chế lưu cho file uploads, logs, cache, secrets và database, tại sao không nên áp dụng một cơ chế cho tất cả?
+1. When removing a container, how do data in the writable layer, a `local` named volume, a bind mount, and `tmpfs` differ?
+2. Why can a named volume survive `docker rm` yet not automatically appear on another Docker host?
+3. Does `docker run --mount type=bind` point to a path on the Docker CLI machine or the daemon machine? What changes with a remote context?
+4. Why does naming a volume `mydata` on two hosts not create shared storage?
+5. Can `tmpfs` use swap? Why is it not proof that "secrets can never touch disk"?
+6. How does exceeding `tmpfs-size` differ from exceeding a container's `--memory` limit?
+7. When are bind mounts preferable to named volumes during development? What can slow bind mounts down on Docker Desktop?
+8. If you mount an empty host directory onto `/app`, what happens to `/app` files already inside the image?
+9. If you mount a pre-populated named volume onto `/app`, does updating the image automatically update old files inside the volume?
+10. A database server needs data to survive host failure: is a `local` volume alone enough? What design alternatives exist?
+11. Why does letting multiple containers write to the same volume not guarantee consistency?
+12. When backing up a volume with `tar`, why must writes be paused or a dedicated backup tool used if the data belongs to a database?
+13. Can you use `docker volume ls` to find all bind mounts and tmpfs mounts of containers? Which command reveals a container's mount setup?
+14. Before running `docker volume prune` or `docker compose down --volumes`, what must you verify?
+15. When choosing storage for uploads, logs, caches, secrets, and databases, why shouldn't one mechanism be used for all of them?
 
-### Gợi ý đối chiếu
+### Reference Notes
 
-- **Câu 1–4:** Writable layer theo container; named volume/bind giữ dữ liệu trên backend tương ứng; tmpfs tạm. Tên local không tạo replication; host daemon mới quyết định bind path.
-- **Câu 5–7:** Tmpfs dùng tài nguyên memory và có thể swap; giới hạn dung lượng mount khác memory budget. Bind thuận tiện cho source dev, nhưng cần đo file sharing.
-- **Câu 8–9:** Mount có thể che file image; volume mới rỗng có hành vi populate, volume đã có dữ liệu không tự nhận file mới từ image.
-- **Câu 10–12:** Local volume không tự cung cấp HA; cần backup, replication hoặc shared backend đúng semantics. Multi-writer và backup nóng cần consistency.
-- **Câu 13–15:** `docker inspect` cho thấy cấu hình mount, còn `docker volume ls` chỉ liệt kê volume; trước khi xóa cần xác định owner, backup và phạm vi; mỗi loại dữ liệu cần chiến lược riêng.
+- **Q1–4:** Writable layer follows the container; named volumes/binds retain data on their respective backends; tmpfs is temporary. Local names do not replicate; the daemon host determines bind paths.
+- **Q5–7:** Tmpfs uses memory resources and can swap; mount capacity caps differ from overall memory budgets. Binds suit dev source code, yet require measuring file sharing.
+- **Q8–9:** Mounts can obscure image files; new empty volumes populate on first attach, whereas pre-populated volumes do not automatically pull new image files.
+- **Q10–12:** Local volumes do not automatically provide HA; backups, replication, or shared backends with right semantics are required. Multi-writer setups and hot backups require consistency.
+- **Q13–15:** `docker inspect` reveals container mount configuration while `docker volume ls` lists only volumes; before deleting, verify ownership, backups, and scope; each data class warrants its own strategy.
 
-**Kết luận:** Chọn bind mount, tmpfs hay named volume không nên dựa vào cú pháp ngắn nhất. Hãy bắt đầu từ **vòng đời dữ liệu**, đo **hiệu năng của workload thật** và xác định **cách chuyển/khôi phục trên host khác**. Bind mount kết nối trực tiếp với filesystem host, tmpfs dành cho dữ liệu tạm có kiểm soát RAM, named volume tách state khỏi vòng đời container; còn tính sẵn sàng liên host đòi hỏi một giải pháp storage/replication và runbook riêng. Khi phân loại đúng dữ liệu và kiểm chứng backup, quyền cùng semantics truy cập, hệ thống Docker sẽ dễ phát triển, triển khai và vận hành an toàn hơn.
+**Conclusion:** Choosing between bind mounts, tmpfs, and named volumes should not rest on the shortest command syntax. Start from the **data lifecycle**, measure **real workload performance**, and define **cross-host migration and recovery**. Bind mounts connect directly to the host filesystem, tmpfs holds ephemeral data within RAM limits, named volumes decouple state from container lifecycles, and cross-host availability demands dedicated storage/replication solutions and runbooks. Properly classifying data and verifying backups, permissions, and access semantics makes Docker systems easier to develop, deploy, and operate safely.

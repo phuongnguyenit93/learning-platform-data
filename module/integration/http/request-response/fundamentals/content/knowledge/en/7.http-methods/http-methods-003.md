@@ -1,60 +1,60 @@
-# POST: xử lý nội dung gửi đến theo ngữ nghĩa của tài nguyên đích
+# POST: processing submitted content according to the target resource's semantics
 
-Trong HTTP, **`POST` yêu cầu tài nguyên đích xử lý nội dung được gửi kèm request theo ngữ nghĩa riêng của chính tài nguyên đó**. Đây là cách client giao dữ liệu hoặc một yêu cầu xử lý cho server: gửi biểu mẫu, đăng bình luận, tạo đơn hàng, nộp tệp, khởi tạo công việc hoặc gọi một thao tác nghiệp vụ. Server quyết định việc “xử lý” có nghĩa là gì theo hợp đồng của endpoint.
+In HTTP, **`POST` requests that the target resource process the content enclosed in the request according to the resource's own semantics**. It is how a client hands data or a processing request to the server: submitting a form, posting a comment, creating an order, uploading a file, starting a job, or invoking a business operation. The server defines what "processing" means under the endpoint's contract.
 
-Điểm quan trọng nhất: **POST không đồng nghĩa với “tạo tài nguyên mới”**. Tạo mới chỉ là một trường hợp phổ biến. POST cũng có thể yêu cầu xử lý dữ liệu để trả kết quả, ghi thêm thông tin vào một tài nguyên hiện có hoặc khởi tạo quy trình. HTTP không tự quy định cấu trúc JSON, bảng dữ liệu, hay nghiệp vụ ở bên trong POST; những chi tiết đó thuộc hợp đồng API.
+The most important point: **POST is not synonymous with "create a new resource"**. Creating a new resource is just one common case. POST can also request processing input data to return a result, appending information to an existing resource, or initiating a workflow. HTTP itself does not prescribe the JSON structure, database tables, or business logic inside POST; those details belong to the API contract.
 
-Bài thuộc chương **Phương thức HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Để tích hợp client–server đúng ngữ nghĩa, ta sẽ đọc toàn bộ hành trình POST: xác định URL, method và đích request; chọn request header và body; hiểu status code và response; sau đó phân tích phiên bản giao thức, kết nối, cache, redirect, content negotiation và lỗi truyền tải.
+This lesson belongs to the **HTTP Methods** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. For semantically accurate client–server integration, we will walk through the entire POST journey: identifying the URL, method, and request target; choosing request headers and body; understanding status codes and responses; and analyzing protocol versions, connections, caching, redirects, content negotiation, and transport errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích đúng định nghĩa POST: **tài nguyên đích xử lý nội dung request**, và phân biệt POST với GET, PUT, PATCH.
-- Đọc, tạo và chẩn đoán request/response POST với JSON, biểu mẫu và multipart.
-- Diễn giải `200`, `201`, `202`, `204`, `303` và các status lỗi trong ngữ cảnh xử lý dữ liệu.
-- Giải thích tại sao POST **không safe, không mặc định idempotent**, và cách xử lý retry khi kết quả có thể đã được commit.
-- Phân tích chính sách cache của POST, chuyển hướng sau POST, kiểm soát truy cập và những khác biệt giữa lỗi HTTP với lỗi kết nối.
-- Thực hành gửi POST bằng `curl` và Java `HttpClient`.
+- Explain the accurate definition of POST: **the target resource processes the request content**, and distinguish POST from GET, PUT, and PATCH.
+- Read, construct, and diagnose POST requests/responses with JSON, forms, and multipart payloads.
+- Interpret `200`, `201`, `202`, `204`, `303`, and error statuses in the context of data processing.
+- Explain why POST is **not safe and not idempotent by default**, and how to handle retries when the outcome may already have been committed.
+- Analyze POST caching policies, post-POST redirects, access control, and differences between HTTP errors and connection errors.
+- Practice sending POST requests using `curl` and Java `HttpClient`.
 
-## 1. Ngữ nghĩa POST nằm ở tài nguyên đích
+## 1. POST semantics belong to the target resource
 
-Theo RFC 9110, POST yêu cầu **target resource** xử lý representation nằm trong request theo ngữ nghĩa riêng của tài nguyên đó. Trong API, URI thường trỏ đến một bộ xử lý hoặc một tập tài nguyên.
+According to RFC 9110, POST requests that the **target resource** process the representation enclosed in the request according to the resource's own semantics. In APIs, the URI typically points to a processor or a resource collection.
 
-Ví dụ:
+Examples:
 
-| Request | Tài nguyên đích hiểu yêu cầu ra sao? | Kết quả có thể xảy ra |
+| Request | How does the target resource interpret the request? | Possible outcomes |
 |---|---|---|
-| `POST /orders` với chi tiết giỏ hàng | Bộ sưu tập đơn hàng xử lý yêu cầu đặt hàng | Tạo `/orders/123` và trả `201` |
-| `POST /articles/42/comments` với nội dung bình luận | Bộ sưu tập bình luận của bài viết nhận nội dung mới | Tạo bình luận và trả `201` |
-| `POST /reports/render` với tiêu chí báo cáo | Bộ xử lý báo cáo chạy logic nghiệp vụ | Trả kết quả với `200` |
-| `POST /exports` với tùy chọn xuất dữ liệu | Bộ quản lý export tiếp nhận công việc | Trả `202` và URI theo dõi |
-| `POST /sessions` với thông tin đăng nhập | Bộ xử lý phiên làm việc xác thực và tạo phiên | Trả token/cookie hoặc status thích hợp |
-| `POST /forms/contact` với các trường biểu mẫu | Bộ xử lý biểu mẫu nhận dữ liệu, kiểm tra và thực hiện chính sách ứng dụng | Trả xác nhận hoặc redirect |
+| `POST /orders` with cart details | Orders collection processes an order placement request | Creates `/orders/123` and returns `201` |
+| `POST /articles/42/comments` with comment content | Article's comments collection receives new content | Creates comment and returns `201` |
+| `POST /reports/render` with report criteria | Report processor executes business logic | Returns result with `200` |
+| `POST /exports` with export options | Export manager accepts a background job | Returns `202` and tracking URI |
+| `POST /sessions` with login credentials | Session processor authenticates and creates a session | Returns token/cookie or appropriate status |
+| `POST /forms/contact` with form fields | Form processor receives data, validates, and executes application policy | Returns confirmation or redirect |
 
-**POST đích `/orders` khác với PUT đích `/orders/123`.** Trong ví dụ tạo đơn hàng, client gửi yêu cầu đến tập đơn hàng; server chọn định danh `123`, tạo tài nguyên và có thể công bố URI mới qua `Location`. Request body chứa các thông tin phục vụ xử lý, chưa chắc là biểu diễn hoàn chỉnh của đơn hàng được tạo: trường ID, trạng thái, tổng tiền và thời gian có thể do server sinh ra.
+**POST targeting `/orders` differs from PUT targeting `/orders/123`.** In the order creation example, the client sends the request to the orders collection; the server chooses the identifier `123`, creates the resource, and may advertise the new URI via `Location`. The request body holds input data for processing and is not necessarily the complete representation of the created order: fields such as ID, status, total amount, and timestamp may be generated by the server.
 
-Dữ liệu POST cũng không bắt buộc tạo ra tài nguyên tồn tại lâu dài. Ví dụ `POST /reports/render` có thể chỉ nhận tham số, tính toán kết quả và trả lại ngay mà không tạo một mục báo cáo riêng trong cơ sở dữ liệu.
+POST data also does not have to create a persistent resource. For example, `POST /reports/render` might simply take parameters, compute a result, and return it immediately without creating a separate report record in the database.
 
-### Minh họa hành trình POST tạo đơn hàng
+### Illustrating the POST order-creation flow
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as API /orders
     participant D as Data Store
-    C->>A: POST /orders + JSON đơn hàng
-    Note over A: Xác thực, kiểm tra Content-Type, validate dữ liệu
-    A->>D: Tạo đơn hàng theo quy tắc nghiệp vụ
-    D-->>A: ID mới: 123
-    A-->>C: 201 Created + Location: /orders/123 + JSON kết quả
+    C->>A: POST /orders + order JSON
+    Note over A: Authenticate, check Content-Type, validate data
+    A->>D: Create order per business rules
+    D-->>A: New ID: 123
+    A-->>C: 201 Created + Location: /orders/123 + result JSON
     C->>A: GET /orders/123
-    A-->>C: 200 OK + biểu diễn hiện tại
+    A-->>C: 200 OK + current representation
 ```
 
-Từ góc nhìn giao thức, POST mang **ý định xử lý**; yêu cầu GET sau đó mang **ý định đọc** tài nguyên đã tạo. Client không nên giả định rằng gửi JSON gì thì response phải là đúng JSON đó.
+From a protocol perspective, POST carries **processing intent**; the subsequent GET request carries **read intent** for the created resource. Clients should not assume that whatever JSON they send will be echoed back verbatim in the response.
 
-## 2. Đọc một request POST HTTP/1.1 từng trường
+## 2. Reading an HTTP/1.1 POST request field by field
 
-Ví dụ gửi đơn hàng với body JSON ASCII:
+Example submitting an order with an ASCII JSON body:
 
 ```http
 POST /orders HTTP/1.1
@@ -66,7 +66,7 @@ Content-Length: 56
 {"customerId":17,"items":[{"sku":"KB-01","quantity":2}]}
 ```
 
-Giả sử server tạo thành công tài nguyên mới:
+Suppose the server successfully creates a new resource:
 
 ```http
 HTTP/1.1 201 Created
@@ -78,30 +78,30 @@ Cache-Control: no-store
 {"id":123,"status":"PENDING"}
 ```
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-1. **`POST`** là method; **`/orders`** là request target. `Host: api.example.com` hoàn thiện thông tin định tuyến HTTP/1.1.
-2. **`Content-Type: application/json`** mô tả **kiểu nội dung request** mà client gửi đến server. Nếu server không hỗ trợ kiểu này, `415 Unsupported Media Type` là một kết quả phù hợp.
-3. **`Accept: application/json`** mô tả **kiểu response** mà client muốn nhận. `Accept` không thay thế `Content-Type`.
-4. **`Content-Length: 56`** mô tả 56 byte request body của ví dụ ASCII. Với HTTP/1.1, framing của thông điệp cần được xác định đúng bằng cơ chế của phiên bản giao thức; không thể dựa vào việc “đọc đến khi socket đóng” trong mọi request.
-5. **Request body** chứa dữ liệu cần xử lý. JSON chưa tự quy định server sẽ tạo đơn hàng, tính phí hay lưu vào đâu; hành vi do hợp đồng `POST /orders` định nghĩa.
-6. **`201 Created`** nghĩa là request đã dẫn đến việc tạo tài nguyên mới. **`Location: /orders/123`** xác định URI tương đối của tài nguyên chính vừa tạo.
-7. **Response body** chứa kết quả xử lý, ví dụ ID và trạng thái `PENDING`. Nội dung này khác request body là bình thường.
-8. **`Cache-Control: no-store`** được dùng ở ví dụ giao dịch để yêu cầu cache không lưu response theo chính sách cache HTTP.
+1. **`POST`** is the method; **`/orders`** is the request target. `Host: api.example.com` completes HTTP/1.1 routing information.
+2. **`Content-Type: application/json`** describes the **request content type** the client is sending to the server. If the server does not support this type, `415 Unsupported Media Type` is an appropriate outcome.
+3. **`Accept: application/json`** describes the **response type** the client wishes to receive. `Accept` does not replace `Content-Type`.
+4. **`Content-Length: 56`** specifies the 56-byte request body of the ASCII example. In HTTP/1.1, message framing must be properly defined via the protocol version's mechanisms; you cannot rely on "reading until the socket closes" for arbitrary requests.
+5. **The request body** contains the data to be processed. JSON alone does not dictate whether the server will create an order, calculate a fee, or store it anywhere; behavior is defined by the `POST /orders` contract.
+6. **`201 Created`** means the request resulted in the creation of a new resource. **`Location: /orders/123`** identifies the relative URI of the primary newly created resource.
+7. **The response body** contains the processing outcome, such as the ID and `PENDING` status. Having content different from the request body is normal.
+8. **`Cache-Control: no-store`** is used in this transactional example to instruct caches not to store the response per HTTP caching policy.
 
-Giá trị `Content-Length` bên trên đã được tính theo **byte** của đúng body ASCII minh họa; với ký tự Unicode tiếng Việt, số byte UTF-8 có thể lớn hơn số ký tự. Trong ứng dụng thực, HTTP client hoặc server framework nên tự thiết lập framing và `Content-Length` thay vì lập trình viên đếm thủ công.
+The `Content-Length` value above is calculated in **bytes** for the exact illustrative ASCII body; with Vietnamese Unicode characters, the UTF-8 byte count can exceed the character count. In real applications, the HTTP client or server framework should set framing and `Content-Length` automatically instead of the programmer counting manually.
 
-### POST có bắt buộc phải mang body?
+### Must a POST always carry a body?
 
-Không. Có thể có POST với body rỗng nếu ngữ nghĩa tài nguyên đích không cần đầu vào. Ví dụ một ứng dụng có thể định nghĩa `POST /jobs/42/retry` để yêu cầu thử lại công việc số 42 mà không cần body; bản chất vẫn là **một yêu cầu xử lý có thể thay đổi trạng thái**, không phải GET.
+No. A POST can have an empty body if the target resource's semantics require no input. For example, an application might define `POST /jobs/42/retry` to request retrying job 42 without needing a body; its nature is still **a processing request that may change state**, not a GET.
 
-Tuy vậy, với endpoint yêu cầu JSON hoặc form, body rỗng có thể không hợp lệ. Server phải kiểm tra đầu vào theo hợp đồng, không dựa vào giả định rằng POST lúc nào cũng có dữ liệu.
+However, for endpoints requiring JSON or form data, an empty body may be invalid. The server must validate input against the contract rather than assuming POST always carries data.
 
-## 3. Chọn vị trí và định dạng dữ liệu request
+## 3. Choosing request data placement and format
 
-### 3.1. URL, path và query: xác định đích, điều kiện gọi
+### 3.1. URL, path, and query: identifying target and invocation options
 
-Ví dụ:
+Example:
 
 ```http
 POST /orders?notify=true HTTP/1.1
@@ -112,11 +112,11 @@ Content-Length: 56
 {"customerId":17,"items":[{"sku":"KB-01","quantity":2}]}
 ```
 
-Path `/orders` xác định tài nguyên đích; query `notify=true` có thể là một tùy chọn xử lý nếu hợp đồng API định nghĩa như vậy. Server không tự suy ra ý nghĩa từ tên tham số. Dữ liệu nghiệp vụ phức tạp thường được gửi trong body để cấu trúc rõ ràng, nhưng việc đặt dữ liệu ở query, body hay header phải theo hợp đồng endpoint.
+The path `/orders` identifies the target resource; the query `notify=true` can act as a processing option if defined by the API contract. The server does not infer meaning automatically from parameter names. Complex business data is typically sent in the body for clear structure, though placing data in the query, body, or headers must follow the endpoint contract.
 
-Không đặt password, API key, access token hoặc dữ liệu nhạy cảm vào URL nếu có thể tránh, vì URL thường bị ghi trong lịch sử trình duyệt, log, hệ thống giám sát hoặc dữ liệu chia sẻ. **Đưa dữ liệu vào POST body không tự động mã hóa hoặc bảo vệ dữ liệu**; cần HTTPS và chính sách ghi log phù hợp.
+Do not put passwords, API keys, access tokens, or sensitive data into the URL whenever avoidable, because URLs are often recorded in browser history, logs, monitoring systems, or referrer data. **Putting data in a POST body does not automatically encrypt or protect it**; HTTPS and proper logging policies are still required.
 
-### 3.2. JSON: định dạng phổ biến của API
+### 3.2. JSON: the common API format
 
 ```http
 POST /reports/render HTTP/1.1
@@ -128,13 +128,13 @@ Content-Length: 41
 {"query":"find duplicates","dryRun":true}
 ```
 
-Lưu ý: response có thể là PDF dù request là JSON. Server đọc JSON để biết **cần xử lý gì**, sau đó chọn response phù hợp với `Accept` và khả năng server. Nếu muốn JSON đầu ra, client thay bằng `Accept: application/json` khi API hỗ trợ.
+Note: the response can be PDF even though the request is JSON. The server reads JSON to know **what to process**, then chooses a response matching `Accept` and server capabilities. If JSON output is desired, the client uses `Accept: application/json` when supported by the API.
 
-**Không nhầm:** `Content-Type` trên request mô tả body gửi vào; `Content-Type` trên response mô tả body trả ra. Hai trường cùng tên nhưng nằm ở **hai chiều truyền dữ liệu khác nhau**.
+**Do not confuse them:** `Content-Type` on the request describes the outgoing body; `Content-Type` on the response describes the incoming body. Two fields share the same name but apply to **opposite directions of data transfer**.
 
-### 3.3. Biểu mẫu HTML: application/x-www-form-urlencoded
+### 3.3. HTML forms: application/x-www-form-urlencoded
 
-Một trình duyệt có thể gửi biểu mẫu dưới dạng:
+A browser can submit a form as:
 
 ```http
 POST /newsletter/subscribe HTTP/1.1
@@ -144,13 +144,13 @@ Content-Type: application/x-www-form-urlencoded
 email=a%40example.com&frequency=weekly
 ```
 
-Body là các cặp khóa–giá trị đã mã hóa theo quy tắc form, không phải JSON. Ví dụ lược bỏ header dùng để framing HTTP/1.1 để tập trung vào định dạng biểu mẫu; hệ thống thực cần framing hợp lệ. Khi xử lý, server phải dùng bộ giải mã phù hợp với media type thay vì cố parse JSON.
+The body consists of key–value pairs encoded per form rules, not JSON. This example omits HTTP/1.1 framing headers to focus on the form format; real systems require valid framing. When processing, the server must use a decoder matching the media type rather than attempting to parse JSON.
 
-HTML form thường dùng POST để gửi dữ liệu có thể dẫn tới thay đổi trạng thái, nhưng việc hỗ trợ method, kiểm tra CSRF và redirect sau submit là trách nhiệm của ứng dụng.
+HTML forms commonly use POST to submit data that may lead to state changes, while method support, CSRF checks, and post-submission redirects are the application's responsibility.
 
-### 3.4. Tệp và biểu mẫu nhiều phần: multipart/form-data
+### 3.4. Files and multi-part forms: multipart/form-data
 
-Với một biểu mẫu có văn bản và tệp, client có thể gửi `multipart/form-data`. Cấu trúc nội dung minh họa:
+For a form containing both text and files, a client can send `multipart/form-data`. Illustrative body structure:
 
 ```text
 Content-Type: multipart/form-data; boundary=demo-boundary
@@ -167,80 +167,80 @@ Hello from file
 --demo-boundary--
 ```
 
-`boundary` trong `Content-Type` phải khớp các dấu phân tách trong body. Khi upload thực, hãy để thư viện HTTP tạo boundary và header, tránh tự ghép tay (đặc biệt với dữ liệu nhị phân và tệp lớn). Server phải giới hạn kích thước, số lượng tệp, xác thực kiểu dữ liệu và tên tệp an toàn; **không tin tuyệt đối** tên hoặc `Content-Type` do client tự khai báo.
+The `boundary` in `Content-Type` must match the delimiters in the body. In real uploads, let an HTTP library generate boundaries and headers rather than concatenating them by hand (especially with binary data and large files). The server must limit file sizes and counts, validate data types, and sanitize filenames; **never blindly trust** filenames or `Content-Type` declared by the client.
 
-### 3.5. Content negotiation và kiểm tra nội dung
+### 3.5. Content negotiation and content validation
 
-| Header/thuộc tính | Ví dụ | Vai trò |
+| Header/attribute | Example | Role |
 |---|---|---|
-| Request `Content-Type` | `application/json` | Client công bố kiểu body gửi lên |
-| Request `Accept` | `application/json, text/plain;q=0.5` | Client ưu tiên kiểu response |
-| Request `Accept-Language` | `vi, en;q=0.8` | Client muốn ngôn ngữ nào cho response |
-| Request `Accept-Encoding` | `gzip, br` | Client chấp nhận kiểu mã hóa/nén response nào |
-| Response `Content-Type` | `application/json` | Kiểu body mà server thực tế trả |
-| Response `Content-Encoding` | `gzip` | Content coding áp dụng cho response |
-| Response `Vary` | `Accept-Language` | Header nào của request ảnh hưởng đến chọn representation |
+| Request `Content-Type` | `application/json` | Client declares the type of the submitted body |
+| Request `Accept` | `application/json, text/plain;q=0.5` | Client prioritizes response types |
+| Request `Accept-Language` | `vi, en;q=0.8` | Preferred language for the response |
+| Request `Accept-Encoding` | `gzip, br` | Accepted response encodings/compressions |
+| Response `Content-Type` | `application/json` | Actual body type returned by the server |
+| Response `Content-Encoding` | `gzip` | Content coding applied to the response |
+| Response `Vary` | `Accept-Language` | Which request headers influenced representation selection |
 
-`415` liên quan đến **kiểu nội dung request** không được hỗ trợ; `406 Not Acceptable` liên quan đến **representation phản hồi** server không thể chọn theo yêu cầu negotiation. `400` thường dùng cho cú pháp/đầu vào sai ở mức request; `422 Unprocessable Content` có thể phù hợp khi kiểu dữ liệu và cú pháp hợp lệ nhưng các chỉ dẫn bên trong không thể xử lý.
+`415` relates to an unsupported **request content type**; `406 Not Acceptable` relates to a **response representation** the server cannot select under negotiation requirements. `400` is commonly used for syntax or request-level input errors; `422 Unprocessable Content` may apply when the data type and syntax are valid but the instructions inside cannot be processed.
 
-## 4. POST khác gì GET, PUT và PATCH?
+## 4. How does POST differ from GET, PUT, and PATCH?
 
-| Method | Ý định trong HTTP | Safe? | Idempotent theo ngữ nghĩa HTTP? | Ví dụ |
+| Method | Intent in HTTP | Safe? | Idempotent under HTTP semantics? | Example |
 |---|---|---|---|---|
-| **GET** | Lấy representation hiện tại của tài nguyên | Có | Có | `GET /orders/123` |
-| **HEAD** | Lấy thông tin phản hồi tương ứng với GET nhưng không có content | Có | Có | `HEAD /reports/file.pdf` |
-| **POST** | Yêu cầu tài nguyên đích xử lý nội dung theo ngữ nghĩa riêng | Không | **Không mặc định** | `POST /orders` |
-| **PUT** | Tạo hoặc thay thế trạng thái tài nguyên đích bằng representation được gửi | Không | Có | `PUT /users/42/profile` |
-| **PATCH** | Áp dụng các thay đổi một phần theo định dạng patch | Không | Không mặc định | `PATCH /users/42` |
-| **DELETE** | Yêu cầu xóa liên kết tài nguyên đích với chức năng hiện tại | Không | Có | `DELETE /orders/123` |
+| **GET** | Retrieve the resource's current representation | Yes | Yes | `GET /orders/123` |
+| **HEAD** | Retrieve response info corresponding to GET without content | Yes | Yes | `HEAD /reports/file.pdf` |
+| **POST** | Ask target resource to process content per its own semantics | No | **Not by default** | `POST /orders` |
+| **PUT** | Create or replace target resource state with sent representation | No | Yes | `PUT /users/42/profile` |
+| **PATCH** | Apply partial changes per a patch format | No | Not by default | `PATCH /users/42` |
+| **DELETE** | Request removing association between target resource and current functionality | No | Yes | `DELETE /orders/123` |
 
-**Safe** nghĩa là client không yêu cầu thay đổi trạng thái nghiệp vụ. POST được xếp loại **unsafe** vì server có thể thay đổi trạng thái khi xử lý. Dù một API `POST /search` chỉ tính toán dữ liệu mà không ghi cơ sở dữ liệu, method POST vẫn không được HTTP tuyên bố là safe cho mọi tài nguyên.
+**Safe** means the client does not request a business state change. POST is classified as **unsafe** because the server may modify state during processing. Even if a `POST /search` API only computes data without writing to the database, HTTP still does not declare POST safe for all resources.
 
-**Idempotent** nghĩa là thực hiện nhiều request giống nhau có tác động **được yêu cầu** lên server như một request. PUT và DELETE là idempotent theo ngữ nghĩa method; POST **không** được bảo đảm như vậy. Điều này không có nghĩa POST nào cũng tạo bản ghi trùng: ứng dụng có thể chủ động triển khai chống trùng.
+**Idempotent** means executing multiple identical requests has the same **intended effect** on the server as a single request. PUT and DELETE are idempotent by method semantics; POST has **no such guarantee**. That does not mean every POST creates duplicate records: an application can actively implement deduplication.
 
-Một quy tắc chọn method:
+A method-selection guide:
 
-- Nếu chỉ muốn đọc tài nguyên có URI hợp lý, hãy cân nhắc GET.
-- Nếu muốn yêu cầu một tập tài nguyên **tạo mục mới và server chọn URI**, POST thường phù hợp.
-- Nếu muốn client chỉ định URI đích và **thay thế representation** của nó, PUT thường phù hợp.
-- Nếu muốn cập nhật một phần theo quy tắc patch đã thỏa thuận, cân nhắc PATCH.
-- Nếu thao tác là **xử lý lệnh, nộp dữ liệu, chạy một quy trình**, POST có thể là method phù hợp ngay cả khi không tạo resource.
+- To simply read a resource with a sensible URI, consider GET.
+- To ask a resource collection to **create a new item where the server picks the URI**, POST is usually suitable.
+- To let the client specify the target URI and **replace its representation**, PUT is usually suitable.
+- To apply a partial update using an agreed patch rule, consider PATCH.
+- When the operation is **processing a command, submitting data, or running a workflow**, POST can be the right method even when no resource is created.
 
-Không quyết định method chỉ bằng nhãn “đọc/ghi database”. Hãy xét **ngữ nghĩa công khai của tài nguyên đích và tác động client yêu cầu**.
+Do not decide the method solely by a "database read/write" label. Consider **the public semantics of the target resource and the effect the client is requesting**.
 
-## 5. Status code của POST nói điều gì?
+## 5. What do POST status codes tell you?
 
-Status cho biết **kết quả xử lý yêu cầu**, không chỉ biểu thị rằng server đã nhận body.
+Status codes report **the outcome of processing the request**, not merely that the server received the body.
 
-| Status | Ý nghĩa thực tế với POST | Cách client nên hiểu |
+| Status | Practical meaning for POST | How the client should interpret it |
 |---|---|---|
-| `200 OK` | Xử lý thành công, response có thể chứa kết quả | Đọc response body theo `Content-Type` |
-| `201 Created` | Request đã tạo một hoặc nhiều tài nguyên | Kiểm tra `Location` nếu có để biết tài nguyên chính mới tạo |
-| `202 Accepted` | Yêu cầu được chấp nhận nhưng **chưa hoàn thành xử lý** | Theo dõi trạng thái bằng cơ chế ứng dụng cung cấp |
-| `204 No Content` | Xử lý thành công, không có response content | Không cố parse JSON từ body rỗng |
-| `303 See Other` | Kết quả được tham chiếu bởi URI khác | Gửi GET tới `Location` để đọc kết quả |
-| `400 Bad Request` | Request không hợp lệ hoặc sai cú pháp | Kiểm tra URL, header và body |
-| `401 Unauthorized` | Cần xác thực hợp lệ | Xem `WWW-Authenticate` và cách cấp credentials |
-| `403 Forbidden` | Có thể đã xác thực nhưng không được phép thực hiện | Kiểm tra phân quyền và chính sách |
-| `404 Not Found` | Không tìm thấy hoặc không muốn tiết lộ tài nguyên đích | Kiểm tra URI, routing và quyền |
-| `405 Method Not Allowed` | Tài nguyên đích không hỗ trợ POST | Xem header `Allow` |
-| `409 Conflict` | Request xung đột với trạng thái hiện tại của tài nguyên | Xem chi tiết lỗi nghiệp vụ, làm mới dữ liệu |
-| `412 Precondition Failed` | Điều kiện trong request, ví dụ `If-Match`, không đạt | Lấy lại trạng thái/validator rồi quyết định tiếp |
-| `413 Content Too Large` | Nội dung request vượt giới hạn mà server cho phép | Giảm kích thước hoặc đổi quy trình upload |
-| `415 Unsupported Media Type` | Kiểu body hoặc mã hóa nội dung request không được hỗ trợ | Kiểm tra `Content-Type`, `Content-Encoding` |
-| `422 Unprocessable Content` | Content hợp lệ về cú pháp/kiểu nhưng không thể xử lý chỉ dẫn | Kiểm tra quy tắc nghiệp vụ, validation |
-| `429 Too Many Requests` | Vượt giới hạn tần suất | Giảm nhịp gửi, xem `Retry-After` nếu có |
-| `500` / `502` / `503` / `504` | Lỗi xử lý, gateway hoặc upstream | Chẩn đoán máy chủ và xác định an toàn retry trước khi gửi lại |
+| `200 OK` | Processing succeeded, response may contain result | Read response body according to `Content-Type` |
+| `201 Created` | Request created one or more resources | Check `Location` if present to know the primary created resource |
+| `202 Accepted` | Request accepted, **processing not yet complete** | Track status using the mechanism provided by the application |
+| `204 No Content` | Processing succeeded, no response content | Do not try to parse JSON from an empty body |
+| `303 See Other` | Result is referenced by another URI | Send GET to `Location` to read the result |
+| `400 Bad Request` | Invalid request or syntax error | Check URL, headers, and body |
+| `401 Unauthorized` | Valid authentication required | Inspect `WWW-Authenticate` and credential delivery |
+| `403 Forbidden` | Possibly authenticated, but not authorized to execute | Check permissions and policies |
+| `404 Not Found` | Target resource not found or not disclosed | Check URI, routing, and permissions |
+| `405 Method Not Allowed` | Target resource does not support POST | Inspect the `Allow` header |
+| `409 Conflict` | Request conflicts with current resource state | Read business error details, refresh data |
+| `412 Precondition Failed` | Request condition, such as `If-Match`, was not met | Re-fetch state/validator before deciding next step |
+| `413 Content Too Large` | Request content exceeds server-allowed limit | Reduce size or change upload workflow |
+| `415 Unsupported Media Type` | Request body type or content encoding not supported | Check `Content-Type` and `Content-Encoding` |
+| `422 Unprocessable Content` | Content is syntactically/type-valid but instructions cannot be processed | Check business rules and validation |
+| `429 Too Many Requests` | Rate limit exceeded | Slow sending rate, check `Retry-After` if present |
+| `500` / `502` / `503` / `504` | Processing, gateway, or upstream error | Diagnose server and determine retry safety before resending |
 
-### 5.1. Phân biệt 200, 201, 202 và 204 bằng tình huống
+### 5.1. Distinguishing 200, 201, 202, and 204 by scenario
 
-**`201 Created`:** `POST /orders` đã tạo `/orders/123`. Server thường gửi `Location: /orders/123` cùng JSON đơn hàng đã tạo. Nếu kết quả chỉ là thực hiện hành động mà không tạo tài nguyên mới, không nên chọn `201` chỉ vì method là POST.
+**`201 Created`:** `POST /orders` created `/orders/123`. The server typically returns `Location: /orders/123` with the created order JSON. If the outcome is simply executing an action without creating a new resource, do not pick `201` merely because the method is POST.
 
-**`200 OK`:** `POST /reports/render` xử lý thông số và gửi bản báo cáo ngay trong response. Không cần có tài nguyên báo cáo mới.
+**`200 OK`:** `POST /reports/render` processes parameters and returns the rendered report directly in the response. No new report resource is needed.
 
-**`202 Accepted`:** `POST /exports` được hệ thống nhận vào hàng đợi; tác vụ có thể hoàn thành, thất bại hoặc bị hủy sau đó. `202` **không chứng nhận xử lý đã thành công về sau**. Hợp đồng nên cho client biết cách xem trạng thái.
+**`202 Accepted`:** `POST /exports` is queued by the system; the task may later succeed, fail, or be cancelled. `202` **does not certify subsequent processing success**. The contract should tell the client how to check status.
 
-Ví dụ một luồng bất đồng bộ:
+Example of an asynchronous flow:
 
 ```http
 POST /exports HTTP/1.1
@@ -260,46 +260,46 @@ Content-Length: 36
 {"jobId":"job-71","status":"queued"}
 ```
 
-Ứng dụng có thể định nghĩa client gửi `GET /jobs/job-71` để theo dõi tiến độ. `Location` ở `202` là quy ước hữu ích trong ví dụ, không phải cam kết mọi server `202` đều cung cấp một URI theo dõi.
+The application may define `GET /jobs/job-71` for polling progress. `Location` on `202` is a useful convention in this example, not a guarantee that every `202` server provides a tracking URI.
 
-**`204 No Content`:** `POST /notifications/42/ack` đã ghi nhận thao tác và server không gửi thêm response body. Client phải xử lý như thành công mà không ép parse JSON.
+**`204 No Content`:** `POST /notifications/42/ack` recorded the acknowledgment and the server sends no response body. The client must treat it as success without forcing JSON parsing.
 
-### 5.2. Phân biệt 409 và 422
+### 5.2. Distinguishing 409 and 422
 
-- `409 Conflict`: ví dụ một yêu cầu xác nhận chỗ ngồi xung đột vì chỗ đã được đặt, hoặc phiên bản tài nguyên hiện tại không còn tương thích với thao tác.
-- `422 Unprocessable Content`: JSON đúng cấu trúc, server hiểu kiểu nội dung nhưng trường `quantity` không đáp ứng điều kiện nghiệp vụ đã định nghĩa.
+- `409 Conflict`: for example, a seat confirmation request conflicts because the seat is already booked, or the current resource version is incompatible with the operation.
+- `422 Unprocessable Content`: the JSON is well-formed and the server understands the media type, but the `quantity` field fails a defined business constraint.
 
-Đây là hướng diễn giải hợp lý; **hợp đồng API** mới quyết định cách trả lỗi nhất quán, mã lỗi ứng dụng và trường dữ liệu nào kèm theo.
+These are sensible interpretations; the **API contract** ultimately defines consistent error codes, application error codes, and accompanying fields.
 
-## 6. POST không mặc định idempotent: vấn đề retry và kết quả không chắc chắn
+## 6. POST is not idempotent by default: retries and uncertain outcomes
 
-Xét quy trình thanh toán:
+Consider a payment workflow:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     participant D as Database
-    C->>S: POST /payments (thanh toán 500000)
-    S->>D: Ghi giao dịch thành công
+    C->>S: POST /payments (pay 500000)
+    S->>D: Record transaction successfully
     D-->>S: Commit OK
-    Note over S,C: Mất kết nối trước khi response về client
-    C--xS: Không nhận được response
-    Note over C: Không biết giao dịch đã ghi hay chưa
+    Note over S,C: Connection lost before response reaches client
+    C--xS: No response received
+    Note over C: Unclear whether transaction was recorded
 ```
 
-Client **không thể kết luận “server chưa xử lý” chỉ vì timeout**. Nếu lặp lại cùng POST mà server tạo khoản thanh toán mới mỗi lần, người dùng có thể bị tính tiền hai lần. Ngay cả khi lỗi trả về là `502` hoặc `504` từ proxy, upstream cũng có thể đã xử lý rồi nhưng kết quả bị mất trên đường về.
+The client **cannot conclude "the server did not process it" solely because of a timeout**. If repeating the same POST creates a new payment each time, the user could be charged twice. Even if a proxy returns `502` or `504`, the upstream may have already processed the request before the response was lost in transit.
 
-Điểm cần nhớ:
+Points to remember:
 
-1. **POST không idempotent theo mặc định.** Hai request giống nhau có thể tạo hai bản ghi, hai giao dịch hoặc hai email.
-2. **Timeout là kết quả chưa rõ**, không có status HTTP nếu client không nhận được response hợp lệ. Nó không chứng minh server rollback.
-3. **Gửi lại chỉ khi có chiến lược an toàn:** hợp đồng cho phép, đã có khóa chống trùng, hoặc client có thể tra cứu trạng thái operation.
-4. **Retry có giới hạn:** dùng backoff, giới hạn số lần thử, theo dõi deadline và tôn trọng `Retry-After` ở các status phù hợp.
+1. **POST is not idempotent by default.** Two identical requests can create two records, two transactions, or two emails.
+2. **A timeout is an unknown outcome**, with no HTTP status if the client receives no valid response. It does not prove the server rolled back.
+3. **Retry only with a safe strategy:** the contract permits it, a deduplication key is in place, or the client can look up the operation's status.
+4. **Use bounded retries:** apply backoff, limit attempt counts, respect deadlines, and honor `Retry-After` on applicable statuses.
 
-### 6.1. Idempotency key ở tầng ứng dụng
+### 6.1. Application-layer idempotency keys
 
-Nhiều API thanh toán, đặt hàng và tạo tác vụ hỗ trợ khóa duy nhất cho **cùng một ý định nghiệp vụ**. Ví dụ một lần xác nhận đơn hàng có khóa:
+Many payment, ordering, and job-creation APIs support a unique key for **the same business intent**. For example, an order confirmation with a key:
 
 ```http
 POST /orders HTTP/1.1
@@ -311,73 +311,73 @@ Content-Length: 56
 {"customerId":17,"items":[{"sku":"KB-01","quantity":2}]}
 ```
 
-Ý tưởng xử lý phía server:
+Typical server-side processing idea:
 
 ```text
-Nhận POST + idempotency key + danh tính người gọi
-  ├─ Chưa từng thấy key trong phạm vi quy định:
-  │    ghi nhận key, xử lý đúng một lần,
-  │    lưu trạng thái/kết quả theo giao dịch an toàn
-  ├─ Đã thấy key với cùng yêu cầu:
-  │    trả trạng thái/kết quả đã ghi nhận theo hợp đồng
-  └─ Đã thấy key nhưng nội dung khác:
-       từ chối để tránh vô tình gộp hai yêu cầu khác nhau
+Receive POST + idempotency key + caller identity
+  ├─ Key unseen within defined scope:
+  │    record key, process exactly once,
+  │    store status/result transactionally
+  ├─ Key seen with identical request:
+  │    return recorded status/result per contract
+  └─ Key seen with different content:
+       reject to avoid merging two distinct requests
 ```
 
-**`Idempotency-Key` không tự biến POST thành idempotent theo chuẩn ngữ nghĩa method.** Khả năng hỗ trợ, phạm vi khóa, thời gian giữ khóa, trường hợp khóa bị trùng, cách xử lý request đang chạy và phương thức trả lại kết quả đều phải được API quy định. Header này không thay thế xác thực, quyền truy cập hay giao dịch nhất quán trong cơ sở dữ liệu.
+**`Idempotency-Key` does not turn POST into a method that is idempotent under HTTP method semantics.** Support, key scope, retention window, duplicate-key behavior, handling of in-flight concurrent requests, and result replay must all be defined by the API. This header does not replace authentication, authorization, or consistent database transactions.
 
-Với request tạo giao dịch quan trọng, client nên giữ nguyên key khi retry **cùng thao tác**, không tạo key mới cho mỗi lần retry. Server phải ràng buộc khóa với caller/tenant và nội dung liên quan, đồng thời xử lý cạnh tranh (hai request đến cùng lúc) một cách an toàn. Tránh hứa hẹn “exactly once” chỉ dựa vào một header nếu toàn bộ quy trình downstream chưa bảo đảm được.
+For critical transactional requests, the client should reuse the same key when retrying **the same operation**, rather than generating a new key on every retry. The server must bind the key to the caller/tenant and relevant payload, and handle concurrency (two requests arriving simultaneously) safely. Avoid promising "exactly once" based solely on a header if the entire downstream pipeline cannot guarantee it.
 
-### 6.2. Khi nào nên đọc trạng thái trước khi retry?
+### 6.2. When should you read status before retrying?
 
-Nếu server trả `202` và operation ID, client có thể theo dõi bằng GET. Nếu timeout sau khi POST tạo đơn hàng, có thể dùng transaction ID từ phía client hoặc idempotency key để truy vấn kết quả khi API hỗ trợ. Với các thao tác không có cơ chế chống trùng, ưu tiên đối soát trạng thái nghiệp vụ thay vì tự động gửi lại.
+If the server returns `202` and an operation ID, the client can track progress with GET. If a timeout occurs after an order-creation POST, the client can query the outcome using a client-generated transaction ID or idempotency key when supported by the API. For operations lacking deduplication, prioritize reconciling business state rather than automatically resending.
 
-## 7. Redirect sau POST: 303, 307, 308 và chuỗi request thực tế
+## 7. Redirects after POST: 303, 307, 308, and real request chains
 
-Redirect làm phát sinh **một request mới tới URI trong `Location`**. Với POST, phải quan sát cả method của request tiếp theo.
+A redirect triggers **a new request to the URI in `Location`**. With POST, you must watch the method of the subsequent request as well.
 
-### POST/Redirect/GET với 303 See Other
+### POST/Redirect/GET with 303 See Other
 
-Mẫu phổ biến khi gửi biểu mẫu HTML:
+Common pattern for HTML form submissions:
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant S as Server
-    B->>S: POST /checkout (dữ liệu đơn hàng)
+    B->>S: POST /checkout (order data)
     S-->>B: 303 See Other + Location: /orders/123
     B->>S: GET /orders/123
-    S-->>B: 200 OK + trang xác nhận
+    S-->>B: 200 OK + confirmation page
 ```
 
-`303 See Other` cho phép client chuyển sang **GET** tới URI được chỉ ra để đọc kết quả. Đây là mẫu **POST/Redirect/GET (PRG)**, giúp thao tác refresh trang xác nhận không đơn giản là phát lại POST trước đó. PRG cải thiện trải nghiệm trình duyệt nhưng **không tự giải quyết mọi lỗi gửi trùng**: client vẫn cần kiểm soát double submit và idempotency nếu nghiệp vụ yêu cầu.
+`303 See Other` permits the client to switch to **GET** on the specified URI to read the result. This is the **POST/Redirect/GET (PRG)** pattern, preventing a confirmation page refresh from simply replaying the earlier POST. PRG improves browser UX, but **does not automatically prevent all duplicate submissions**: clients still need double-submit controls and idempotency when required by business logic.
 
-### 307/308 giữ nguyên method và nội dung
+### 307/308 preserve method and content
 
-`307 Temporary Redirect` và `308 Permanent Redirect` yêu cầu client giữ nguyên method khi chuyển hướng; với POST, request tiếp theo vẫn là POST, thường cần gửi lại body đến URI đích. Điều này có hệ quả khi body là stream lớn hoặc không thể phát lại, và có rủi ro nếu redirect sang domain không đáng tin cậy.
+`307 Temporary Redirect` and `308 Permanent Redirect` require the client to preserve the method when redirecting; for POST, the next request remains POST, typically resending the body to the target URI. This has implications when the body is a large or non-replayable stream, and carries risks if redirected to an untrusted domain.
 
-Với `301`/`302`, lịch sử tương thích cho phép một số client đổi POST thành GET. **Không phụ thuộc vào hành vi ngầm này** trong hợp đồng API; nếu muốn chuyển sang GET để đọc kết quả, dùng `303`; nếu muốn giữ nguyên POST, dùng `307` hoặc `308`.
+For `301`/`302`, historical compatibility allows some clients to switch POST to GET. **Do not rely on this implicit behavior** in an API contract; to switch to GET to read results, use `303`; to preserve POST, use `307` or `308`.
 
-Khi debug, cần kiểm tra:
+When debugging, check:
 
-- Request đầu có status gì, `Location` là gì và redirect có bị lặp hay không?
-- Client có tự follow redirect, thay đổi method hoặc gửi lại body không?
-- Đích mới có khác origin và có làm lộ `Authorization`, cookie hoặc dữ liệu riêng tư không?
-- POST ban đầu đã tạo tác dụng phụ trước khi redirect chưa?
+- What status did the initial request return, what is `Location`, and is there a redirect loop?
+- Did the client auto-follow the redirect, change the method, or resend the body?
+- Is the new target on a different origin, risking leaking `Authorization`, cookies, or private data?
+- Did the initial POST already produce side effects before redirecting?
 
-## 8. POST và caching: có thể cache nhưng bị giới hạn
+## 8. POST and caching: cacheable but strictly constrained
 
-POST **không tự động được cache như GET**, song HTTP cho phép cache response POST trong trường hợp nhất định.
+POST **is not automatically cached like GET**, though HTTP allows caching POST responses under specific conditions.
 
-Theo RFC 9110, response POST có thể được cache khi:
+Under RFC 9110, a POST response may be cached when:
 
-1. Có **thông tin freshness rõ ràng** theo quy tắc HTTP caching, ví dụ `Cache-Control: max-age=60`.
-2. Có `Content-Location` bằng **URI đích POST**.
-3. Các điều kiện cache khác về status, chính sách, xác thực và các header liên quan đều đáp ứng.
+1. It contains **explicit freshness information** per HTTP caching rules, such as `Cache-Control: max-age=60`.
+2. It includes `Content-Location` equal to the **target URI of the POST**.
+3. Other caching conditions regarding status, policy, authentication, and related headers are satisfied.
 
-Response POST được lưu theo cơ chế này **có thể phục vụ một GET hoặc HEAD sau đó tới cùng URI**, chứ không mặc nhiên được dùng làm kết quả cho một POST mới. Trong thực tế, hỗ trợ cache POST của trình duyệt, CDN và proxy không phổ biến; **không thiết kế ứng dụng dựa trên giả định mọi cache đều hỗ trợ**.
+A POST response stored via this mechanism **may be used to satisfy a subsequent GET or HEAD to the same URI**, not automatically to answer a new POST. In practice, support for POST caching among browsers, CDNs, and proxies is uncommon; **do not design applications assuming every cache supports it**.
 
-Ví dụ minh họa tài nguyên có hành vi xử lý POST rồi công bố representation tại chính URI:
+Illustrative example of a resource that processes POST and publishes the representation at the same URI:
 
 ```http
 HTTP/1.1 200 OK
@@ -388,23 +388,23 @@ Content-Location: /reports/summary
 {"status":"ready","version":4}
 ```
 
-Nếu request POST ban đầu có target `/reports/summary`, response có thể thỏa điều kiện POST caching về freshness và `Content-Location`. Tuy nhiên tính phù hợp còn phụ thuộc hợp đồng GET tại URI đó và những điều kiện cache khác. Không áp dụng máy móc ví dụ này cho dữ liệu phụ thuộc request body hoặc dữ liệu riêng của từng người dùng.
+If the original POST targeted `/reports/summary`, the response may satisfy the POST caching requirements for freshness and `Content-Location`. Suitability still depends on the GET contract at that URI and other caching rules. Do not apply this pattern mechanically to data dependent on the request body or user-specific data.
 
-**Dữ liệu giao dịch hoặc nhạy cảm** thường cần cân nhắc `Cache-Control: no-store` hoặc chính sách cache riêng thích hợp. `no-cache` không có nghĩa cấm lưu: nó yêu cầu xác thực trước khi tái sử dụng. `private` ngăn shared cache lưu response; `Vary` giúp phân biệt representation theo request header, nhưng không thay thế phân quyền hay khóa cache chính xác.
+**Transactional or sensitive data** usually warrants `Cache-Control: no-store` or an appropriate private caching policy. `no-cache` does not forbid storing: it requires revalidation before reuse. `private` prevents shared caches from storing the response; `Vary` distinguishes representations by request headers, but does not replace authorization or proper cache keys.
 
-Một mã `201 Created` và `Location: /orders/123` **không tự làm response POST cacheable**. `Location` xác định tài nguyên mới, còn `Content-Location` liên quan đến representation của response; chúng không phải một trường và không thay thế nhau.
+A `201 Created` with `Location: /orders/123` **does not make the POST response cacheable**. `Location` identifies the newly created resource, whereas `Content-Location` pertains to the response representation; they are distinct fields and not interchangeable.
 
-## 9. Truyền request body qua HTTP/1.1, HTTP/2, HTTP/3
+## 9. Delivering the request body across HTTP/1.1, HTTP/2, and HTTP/3
 
-**Ngữ nghĩa POST không thay đổi theo phiên bản HTTP.** Khác biệt nằm ở cách thông điệp được biểu diễn và truyền trên mạng.
+**POST semantics do not change across HTTP versions.** The differences lie in how messages are represented and transmitted over the network.
 
-| Phiên bản | Cách mang method/headers/body | Lưu ý tích hợp |
+| Version | How method/headers/body are carried | Integration notes |
 |---|---|---|
-| HTTP/1.1 | Request line dạng văn bản, headers và body; framing qua `Content-Length` hoặc `Transfer-Encoding: chunked` theo trường hợp | Không tự suy ranh giới body theo một lần đọc socket |
-| HTTP/2 | Pseudo-header như `:method = POST` và các frame, stream trên kết nối TCP | Nhiều request/response có thể cùng dùng một kết nối |
-| HTTP/3 | Cùng ý nghĩa HTTP, stream/frame qua QUIC | Chi tiết vận chuyển khác TCP nhưng method/status/header vẫn mang ngữ nghĩa HTTP |
+| HTTP/1.1 | Text request line, headers, and body; framed via `Content-Length` or `Transfer-Encoding: chunked` as appropriate | Do not infer body boundaries from a single socket read |
+| HTTP/2 | Pseudo-headers like `:method = POST` and frames/streams over TCP | Multiple requests/responses can share one connection |
+| HTTP/3 | Same HTTP semantics, streams/frames over QUIC | Transport differs from TCP, yet method/status/headers preserve HTTP semantics |
 
-Ví dụ pseudo-header của một POST trong HTTP/2/HTTP/3:
+Example pseudo-headers of a POST in HTTP/2 or HTTP/3:
 
 ```text
 :method = POST
@@ -414,31 +414,31 @@ Ví dụ pseudo-header của một POST trong HTTP/2/HTTP/3:
 content-type = application/json
 ```
 
-Body có thể được truyền thành nhiều frame hoặc nhiều đợt. Một lần đọc dữ liệu từ mạng **không đồng nghĩa nhận được một JSON hoàn chỉnh**. HTTP library/framework cần xử lý framing, giải mã và giới hạn body trước khi chuyển nó cho tầng ứng dụng.
+The body may arrive across multiple frames or reads. A single network read **does not mean you received a complete JSON payload**. The HTTP library/framework must handle framing, decoding, and body limits before passing data to the application layer.
 
-Với HTTP/1.1, ví dụ `Content-Length: 56` là độ dài body theo octet. Khi gửi JSON chứa Unicode, việc tính sai số byte dẫn tới request bị cắt hoặc thành phần kế tiếp bị diễn giải sai. Không tự tạo cùng lúc các thông tin framing mâu thuẫn; nên dùng client chuẩn để sinh request hợp lệ.
+In HTTP/1.1, `Content-Length: 56` is the body length in octets. When sending JSON with Unicode characters, miscalculating byte length truncates the request or causes subsequent elements to be misparsed. Never emit conflicting framing headers simultaneously; use a standard client to build valid requests.
 
-Khi gửi tệp lớn, chọn cơ chế upload và streaming mà server hỗ trợ; cân nhắc giới hạn size, timeout và tài nguyên bộ nhớ. `Content-Encoding` cho request cũng có thể được dùng nếu ứng dụng hỗ trợ, nhưng không nhầm nó với `Content-Type`.
+When sending large files, choose an upload and streaming mechanism supported by the server; account for size limits, timeouts, and memory usage. Request `Content-Encoding` can also be used if supported by the application, but do not confuse it with `Content-Type`.
 
-## 10. Bảo mật và quyền truy cập của POST
+## 10. Security and access control for POST
 
-POST thường xử lý thao tác có tác dụng phụ nên cần kiểm soát đầu vào và quyền. Những vấn đề chính:
+POST often handles side-effecting operations, requiring strict input and permission controls. Key concerns:
 
-1. **HTTPS:** mã hóa trao đổi trên đường truyền. POST body không tự được mã hóa chỉ nhờ sử dụng POST; dữ liệu có thể lộ nếu gửi qua HTTP thuần hoặc bị ghi log không an toàn.
-2. **Authentication và authorization:** server kiểm tra người gọi có quyền thực hiện thao tác với resource đích hay không. Biết URL hoặc gửi POST thành công về mặt giao thức không có nghĩa có quyền nghiệp vụ.
-3. **Validation và giới hạn:** kiểm tra schema, kiểu dữ liệu, độ dài, số lượng phần tử, kích thước tệp, giá trị trường và các ràng buộc nghiệp vụ trước khi commit.
-4. **CSRF:** ứng dụng sử dụng cookie tự động gửi trong trình duyệt cần chống giả mạo yêu cầu giữa các site, ví dụ token CSRF, kiểm tra origin và chính sách cookie phù hợp. POST không tự chống CSRF.
-5. **CORS:** quyết định JavaScript ở origin khác có được gửi/đọc request-response theo cơ chế trình duyệt hay không. CORS **không thay thế** xác thực và chống CSRF. POST với `Content-Type: application/json` tới origin khác thường dẫn tới preflight theo quy tắc Fetch.
-6. **Chống gửi trùng và cạnh tranh:** dùng idempotency key, unique constraint, trạng thái giao dịch và transaction khi phù hợp.
-7. **Quan sát và log:** ghi request ID, trạng thái, thời gian xử lý và các trường cần thiết để chẩn đoán, nhưng tránh log password, token, số thẻ hoặc toàn bộ body nhạy cảm.
+1. **HTTPS:** encrypts traffic in transit. A POST body is not encrypted merely by using POST; data can be exposed if sent over plain HTTP or logged insecurely.
+2. **Authentication and authorization:** the server verifies whether the caller has permission to perform the operation on the target resource. Knowing the URL or getting a protocol-level POST through does not imply business authorization.
+3. **Validation and limits:** validate schema, data types, lengths, element counts, file sizes, field values, and business constraints before committing.
+4. **CSRF:** applications relying on automatically sent browser cookies need cross-site request forgery protection, such as CSRF tokens, origin checks, and appropriate cookie policies. POST alone does not stop CSRF.
+5. **CORS:** controls whether JavaScript from another origin can send/read requests and responses per browser rules. CORS **does not replace** authentication and CSRF defenses. Cross-origin POST with `Content-Type: application/json` typically triggers a preflight under Fetch rules.
+6. **Deduplication and concurrency:** use idempotency keys, unique constraints, transaction states, and database transactions where appropriate.
+7. **Observability and logging:** log request IDs, statuses, latency, and necessary fields for diagnostics, while avoiding logging passwords, tokens, card numbers, or entire sensitive bodies.
 
-Với endpoint xử lý upload, kiểm tra nội dung tệp và giới hạn tài nguyên là bắt buộc theo yêu cầu sản phẩm. Server không nên tin mỗi tên tệp hay MIME type do client cung cấp.
+For upload endpoints, inspecting file contents and enforcing resource limits are mandatory per product requirements. Servers must not rely solely on client-supplied filenames or MIME types.
 
-## 11. Thực hành gửi POST bằng curl
+## 11. Practicing POST with curl
 
-Các URI thuộc `example.com`/`api.example.com` chỉ minh họa cú pháp; không khẳng định những endpoint này đang hoạt động.
+URIs under `example.com`/`api.example.com` are for syntax illustration only; do not assume these endpoints are live.
 
-### POST JSON và xem đầy đủ response
+### POST JSON and inspect the full response
 
 ```bash
 curl -i 'https://api.example.com/orders' \
@@ -447,43 +447,43 @@ curl -i 'https://api.example.com/orders' \
   --data-raw '{"customerId":17,"items":[{"sku":"KB-01","quantity":2}]}'
 ```
 
-Với cURL, `--data-raw` khiến request dùng POST theo mặc định. `-i` hiển thị response header cùng body. `Content-Type` cần khai báo JSON vì nội dung gửi là JSON; không nên hiểu rằng cURL sẽ tự suy ra đúng kiểu media chỉ từ một chuỗi bắt đầu bằng `{`.
+In cURL, `--data-raw` defaults the request method to POST. `-i` prints response headers along with the body. `Content-Type` must explicitly declare JSON since JSON is being sent; do not assume cURL infers the right media type just because a string starts with `{`.
 
-### POST biểu mẫu và upload tệp
+### POST forms and file uploads
 
 ```bash
-# Biểu mẫu x-www-form-urlencoded
+# x-www-form-urlencoded form
 curl -i 'https://example.com/newsletter/subscribe' \
   --data-urlencode 'email=a@example.com' \
   --data-urlencode 'frequency=weekly'
 
-# Tải tệp từ máy client, cURL tự tạo multipart boundary
+# Upload a file from the client machine; cURL generates multipart boundary
 curl -i 'https://api.example.com/uploads' \
   -F 'title=User guide' \
   -F 'file=@guide.txt;type=text/plain'
 ```
 
-`--data-urlencode` thích hợp để mã hóa giá trị form; `-F` tạo multipart form data và cần tệp có thật ở máy chạy lệnh. Nếu endpoint cần bearer token, thêm header xác thực theo hướng dẫn dịch vụ, nhưng không dán token thật vào tài liệu hoặc command history dùng chung.
+`--data-urlencode` is appropriate for encoding form values; `-F` builds multipart form data and requires an actual file on the client machine. If the endpoint requires a bearer token, add the auth header per service instructions, without pasting real tokens into docs or shared command histories.
 
-### Quan sát redirect và lỗi truyền tải
+### Observing redirects and transport errors
 
 ```bash
-# Hiển thị chi tiết trao đổi, không tự theo redirect
+# Show detailed exchange, do not auto-follow redirects
 curl -v -i --max-time 10 'https://api.example.com/orders' \
   -H 'Content-Type: application/json' \
   --data-raw '{"customerId":17,"items":[{"sku":"KB-01","quantity":2}]}'
 
-# Theo redirect có thể phát sinh một request mới.
-# Chỉ dùng khi đã xác định chính sách redirect phù hợp:
+# Following redirects can trigger a new request.
+# Use only when an appropriate redirect policy has been confirmed:
 curl -v -L --max-redirs 5 'https://example.com/checkout' \
   --data-urlencode 'product=KB-01'
 ```
 
-Khi dùng `-L`, kiểm tra từng status và method của các lượt redirect. **Không tự động retry POST** chỉ vì thấy timeout hoặc `5xx` nếu API không có chiến lược chống trùng. Trong PowerShell 5.1, gọi `curl.exe` để dùng cURL thật thay vì alias `curl`; cú pháp nối dòng cũng phụ thuộc shell, có thể viết lệnh trên một dòng.
+When using `-L`, inspect every status and method across redirect hops. **Do not automatically retry POST** simply upon seeing a timeout or `5xx` unless the API provides a deduplication strategy. In PowerShell 5.1, invoke `curl.exe` to run real cURL instead of the `curl` alias; line continuation syntax also depends on the shell, so commands can be written on a single line.
 
-## 12. POST bằng Java HttpClient (Java 11+)
+## 12. POST with Java HttpClient (Java 11+)
 
-Ví dụ minh họa cách gửi JSON và phân biệt một số status thường gặp:
+Example demonstrating sending JSON and distinguishing common statuses:
 
 ```java
 import java.net.URI;
@@ -520,115 +520,115 @@ public class PostExample {
         System.out.println("HTTP status: " + status);
 
         if (status == 201) {
-            System.out.println("Tài nguyên mới: " +
+            System.out.println("New resource: " +
                     response.headers().firstValue("Location").orElse("(unknown)"));
-            System.out.println("Kết quả: " + response.body());
+            System.out.println("Result: " + response.body());
         } else if (status == 202) {
-            System.out.println("Đã tiếp nhận để xử lý: " + response.body());
+            System.out.println("Accepted for processing: " + response.body());
         } else if (status == 200) {
-            System.out.println("Kết quả xử lý: " + response.body());
+            System.out.println("Processing result: " + response.body());
         } else if (status == 204) {
-            System.out.println("Thành công, không có response body.");
+            System.out.println("Succeeded, no response body.");
         } else {
-            System.out.println("Yêu cầu chưa thành công như mong đợi: " +
+            System.out.println("Request did not succeed as expected: " +
                     response.body());
         }
     }
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `POST(BodyPublishers.ofString(...))` đặt method POST và tạo request body UTF-8; `HttpClient` chịu trách nhiệm gửi dữ liệu theo giao thức phù hợp.
-- `Content-Type` mô tả body gửi lên; `Accept` yêu cầu response JSON.
-- `Redirect.NEVER` cho phép quan sát `303`/`307` cùng `Location` trước khi quyết định có tiếp tục request hay không.
-- `statusCode()` là status HTTP khi đã nhận response; `headers()` cho metadata và `body()` cho nội dung response nếu có.
-- Ứng dụng thực cần kiểm tra `Content-Type`, parse JSON với thư viện an toàn và xử lý validation/error schema theo hợp đồng API.
+- `POST(BodyPublishers.ofString(...))` sets the POST method and creates a UTF-8 request body; `HttpClient` handles sending data per the negotiated protocol.
+- `Content-Type` describes the submitted body; `Accept` requests a JSON response.
+- `Redirect.NEVER` allows inspecting `303`/`307` and `Location` before deciding whether to issue a follow-up request.
+- `statusCode()` provides the HTTP status once a response is received; `headers()` provides metadata, and `body()` provides the response content if any.
+- Real applications need to check `Content-Type`, parse JSON with a safe library, and handle validation/error schemas per the API contract.
 
-**Lưu ý về lỗi:** `send(...)` có thể ném `IOException` do timeout, DNS, kết nối hoặc TLS; `InterruptedException` khi luồng bị ngắt. Khi chưa nhận được HTTP response, chương trình không có `statusCode()` hợp lệ để đọc. Với POST có tác dụng phụ, không retry tự động chỉ từ ngoại lệ: phải xét khả năng server đã commit và cơ chế idempotency của dịch vụ.
+**Note on errors:** `send(...)` can throw `IOException` due to timeout, DNS, connection, or TLS issues; and `InterruptedException` if the thread is interrupted. Before an HTTP response is received, the program has no valid `statusCode()` to read. For side-effecting POSTs, never retry automatically on exception alone: account for whether the server may have committed and what idempotency mechanism the service offers.
 
-Đoạn code minh họa cố ý không thêm một idempotency key bất kỳ; chỉ thêm khi server có hợp đồng hỗ trợ và client quản lý khóa ổn định cho từng thao tác nghiệp vụ.
+The sample deliberately omits an arbitrary idempotency key; only add one when the server contract supports it and the client manages stable keys per business operation.
 
-## 13. Chẩn đoán POST trong một hệ thống thực
+## 13. Diagnosing POST in a real system
 
-Khi một request POST thất bại, trả kết quả không mong muốn hoặc có dấu hiệu tạo dữ liệu trùng, kiểm tra có thứ tự:
+When a POST request fails, returns unexpected output, or appears to create duplicate data, check systematically:
 
-1. **URL và method:** client đang gửi `POST` đến đúng resource target chưa? Có bị proxy hoặc redirect đổi method không? Path/query có đúng với hợp đồng không?
-2. **Framing và transport:** DNS, TCP/QUIC, TLS có hoạt động không? Request body có được gửi trọn vẹn, thời hạn request có bị vượt, client đã thực sự nhận HTTP response chưa?
-3. **Request headers:** `Content-Type` có đúng kiểu body gửi lên không? `Accept` có phù hợp với response mong muốn? Header xác thực có hợp lệ không?
-4. **Body và validation:** JSON có parse được không, tên trường và kiểu dữ liệu có đúng không, tệp upload có vượt giới hạn không? `400`, `413`, `415`, `422` gợi ý những hướng kiểm tra khác nhau.
-5. **Status và response:** `201` có `Location` mới không? `202` có URI/trạng thái để theo dõi không? `204` vốn không có body. Nếu `3xx`, xem toàn bộ chuỗi redirect.
-6. **Tác động nghiệp vụ:** giao dịch có đã được ghi hay chưa, có trùng không, có lỗi cạnh tranh hoặc conflict không? Đừng đánh đồng “client timeout” với “server chưa xử lý”.
-7. **Retry và cache:** yêu cầu có idempotency key theo hợp đồng không, có thể đối soát kết quả không? `429`/`503` có `Retry-After` không? Cache/proxy có làm sai ngữ nghĩa endpoint không?
-8. **Bảo mật và quyền:** `401` khác `403`, CORS khác xác thực, CSRF khác content negotiation. Kiểm tra log có request ID mà không lộ dữ liệu nhạy cảm.
+1. **URL and method:** Did the client send `POST` to the right resource target? Did a proxy or redirect alter the method? Do path/query match the contract?
+2. **Framing and transport:** Are DNS, TCP/QUIC, and TLS working? Was the request body transmitted completely, did the request exceed its deadline, and did the client actually receive an HTTP response?
+3. **Request headers:** Does `Content-Type` match the submitted body? Does `Accept` match the expected response? Are authentication headers valid?
+4. **Body and validation:** Is the JSON parseable, are field names and types correct, and do uploaded files stay within limits? `400`, `413`, `415`, and `422` suggest different checks.
+5. **Status and response:** Does `201` have a new `Location`? Does `202` provide a URI/status to poll? `204` inherently has no body. If `3xx`, inspect the entire redirect chain.
+6. **Business effect:** Was the transaction recorded, duplicated, or hit by a race condition/conflict? Never equate "client timeout" with "server never processed it."
+7. **Retry and cache:** Does the request have a contract-defined idempotency key, and can outcomes be reconciled? Do `429`/`503` include `Retry-After`? Did a cache or proxy distort endpoint semantics?
+8. **Security and permissions:** `401` differs from `403`, CORS differs from authentication, and CSRF differs from content negotiation. Ensure logs include request IDs without exposing sensitive data.
 
-Một số sai lầm phổ biến:
+Common pitfalls:
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Handling |
 |---|---|---|
-| Gửi lại POST sau timeout tạo hai đơn hàng | POST có tác dụng phụ, retry không kiểm soát | Dùng khóa chống trùng hoặc đối soát trạng thái |
-| `415 Unsupported Media Type` | Body JSON nhưng header nói form hoặc thiếu khai báo bắt buộc | Gửi `Content-Type` đúng và chọn parser tương ứng |
-| `422 Unprocessable Content` | Cú pháp đúng, dữ liệu vi phạm quy tắc nghiệp vụ | Trả mã lỗi trường rõ ràng, sửa nội dung request |
-| `201` nhưng client không biết URI tài nguyên mới | Không đọc `Location` hoặc server chưa công bố nhất quán | Thống nhất hợp đồng response và địa chỉ tra cứu |
-| `202` nhưng client cho rằng tác vụ đã xong | Nhầm “accepted” với “completed” | Theo dõi job/trạng thái kết thúc |
-| `204` nhưng parser JSON ném lỗi | Client cố parse body rỗng | Dừng parse khi `204` |
-| Browser refresh làm gửi lại form | Không có PRG hoặc chống gửi trùng | `303` tới trang GET kết quả và áp dụng idempotency khi cần |
-| `307` dẫn POST sang domain lạ | Redirect giữ method/body, client tự follow | Kiểm tra redirect và giới hạn host, credentials |
-| Không có status, chỉ timeout | Lỗi ở tầng kết nối hoặc response chưa về | Chẩn đoán mạng và đối soát nghiệp vụ trước khi retry |
-| Chỉ đổi GET thành POST để “bảo mật” dữ liệu | Nhầm method với mã hóa/quyền truy cập | Dùng HTTPS, xác thực, phân quyền và kiểm soát log |
+| Retrying POST after a timeout creates two orders | POST has side effects, uncontrolled retry | Use deduplication keys or reconcile state |
+| `415 Unsupported Media Type` | JSON body sent with form header or missing required declaration | Send accurate `Content-Type` and match parser |
+| `422 Unprocessable Content` | Valid syntax, payload violates business rules | Return clear field error codes, fix request content |
+| `201` yet client does not know new resource URI | Not reading `Location` or server fails to advertise consistently | Align response contract and lookup address |
+| `202` yet client assumes the task is finished | Confusing "accepted" with "completed" | Poll job/terminal status |
+| `204` yet JSON parser throws an error | Client attempts to parse an empty body | Skip body parsing on `204` |
+| Browser refresh resubmits form | Missing PRG or duplicate submission protection | `303` to a GET result page and apply idempotency where needed |
+| `307` sends POST to an unexpected domain | Redirect preserves method/body, client auto-follows | Inspect redirects and restrict hosts/credentials |
+| No status, only timeout | Connection-layer error or response never arrived | Diagnose network and reconcile business state before retrying |
+| Merely switching GET to POST to "secure" data | Confusing HTTP method with encryption/access control | Use HTTPS, authentication, authorization, and log controls |
 
-### Tình huống: “Server báo 500 nhưng đơn đã tạo”
+### Scenario: "Server returned 500 yet the order was created"
 
-Giả sử server commit đơn hàng thành công, nhưng khi tạo response JSON thì gặp lỗi và trả `500`. Client không nên mặc định gửi lại POST với key mới. Phải kiểm tra có đơn hàng đã tạo chưa bằng transaction ID, idempotency key hoặc cơ chế đối soát do API cung cấp. Nếu server thực hiện commit và response không như ý, đó là vấn đề nhất quán cần được giải quyết ở thiết kế giao dịch và xử lý lỗi.
+Suppose the server commits an order successfully, then hits a bug while serializing the JSON response and returns `500`. The client must not blindly resend the POST with a new key. Check whether an order was already created using a transaction ID, idempotency key, or reconciliation endpoint provided by the API. When the server commits and then fails mid-response, that is a consistency gap that must be addressed in transaction design and error handling.
 
-### Tình huống: “POST thành công nhưng trình duyệt báo lỗi CORS”
+### Scenario: "POST succeeded yet the browser reports a CORS error"
 
-Browser có thể ngăn JavaScript đọc response vì header CORS không cho phép origin. Điều đó **không chứng minh server chưa xử lý POST**. Khi thử lại, trước tiên kiểm tra server log, trạng thái nghiệp vụ và idempotency; sau đó sửa cấu hình CORS đúng cách.
+The browser may block JavaScript from reading the response because CORS headers do not permit the origin. That **does not prove the server failed to process the POST**. Before retrying, check server logs, business state, and idempotency; then fix the CORS configuration properly.
 
-## 14. Tình huống tự kiểm tra
+## 14. Self-check scenarios
 
-**Câu 1.** Endpoint `POST /reports/render` nhận JSON tiêu chí và trả PDF ngay, không lưu báo cáo. Có sai ngữ nghĩa POST vì không tạo resource mới không?
+**Question 1.** An endpoint `POST /reports/render` takes JSON criteria and immediately returns a PDF without saving a report. Is this semantically wrong for POST because no new resource is created?
 
-*Đáp án:* Không. POST yêu cầu tài nguyên đích xử lý nội dung theo ngữ nghĩa riêng; tạo resource mới chỉ là một trường hợp. Response `200` với PDF có thể phù hợp nếu hợp đồng định nghĩa như vậy.
+*Answer:* No. POST asks the target resource to process the content according to its own semantics; creating a new resource is just one case. A `200` response with a PDF can be entirely valid if defined by the contract.
 
-**Câu 2.** Client gửi `POST /orders`, thấy `201 Created` và `Location: /orders/123`. Response body có bắt buộc trùng request body không?
+**Question 2.** A client sends `POST /orders` and receives `201 Created` with `Location: /orders/123`. Must the response body match the request body?
 
-*Đáp án:* Không. Request mô tả dữ liệu được gửi để xử lý; response có thể chứa ID mới và trạng thái do server sinh ra. `Location` xác định URI tài nguyên chính được tạo.
+*Answer:* No. The request describes data submitted for processing; the response can contain a server-generated ID and status. `Location` identifies the primary created resource URI.
 
-**Câu 3.** Một POST trả `202 Accepted`. Client có thể thông báo “export hoàn thành” ngay không?
+**Question 3.** A POST returns `202 Accepted`. Can the client immediately announce "export completed"?
 
-*Đáp án:* Không. `202` nghĩa là yêu cầu đã được tiếp nhận để xử lý, nhưng chưa hoàn tất. Client cần theo dõi kết quả theo hợp đồng API.
+*Answer:* No. `202` means the request has been accepted for processing, not yet completed. The client must track the outcome per the API contract.
 
-**Câu 4.** Client thanh toán bằng POST bị timeout. Có thể kết luận giao dịch chưa được xử lý và gửi lại bằng một key mới không?
+**Question 4.** A payment POST times out. Can you conclude the transaction was not processed and resend with a new key?
 
-*Đáp án:* Không. Server có thể đã commit và response bị mất. Cần tra cứu kết quả, dùng idempotency key đúng quy ước hoặc nhờ API cung cấp cơ chế đối soát.
+*Answer:* No. The server may have committed and the response been lost. Look up the outcome, reuse the proper idempotency key per convention, or use an API-provided reconciliation mechanism.
 
-**Câu 5.** Cần gửi JSON đến `POST /orders` và muốn nhận JSON. Hai header `Content-Type` và `Accept` nên mang vai trò gì?
+**Question 5.** You need to send JSON to `POST /orders` and want JSON back. What roles should `Content-Type` and `Accept` play?
 
-*Đáp án:* `Content-Type: application/json` mô tả JSON gửi lên; `Accept: application/json` cho biết client muốn JSON trả về. Chúng phục vụ hai hướng khác nhau của request-response.
+*Answer:* `Content-Type: application/json` describes the outgoing JSON; `Accept: application/json` tells the server the client wants JSON returned. They serve opposite directions of the request-response exchange.
 
-**Câu 6.** Sau POST, server trả `303 See Other` với `Location: /orders/123`. Trình duyệt nên làm gì để đọc trang xác nhận?
+**Question 6.** After POST, the server returns `303 See Other` with `Location: /orders/123`. What should the browser do to view the confirmation page?
 
-*Đáp án:* Gửi GET đến `/orders/123` theo redirect. Đây là mẫu POST/Redirect/GET, giúp trang xác nhận có thể refresh như một GET.
+*Answer:* Send a GET to `/orders/123` following the redirect. This is the POST/Redirect/GET pattern, allowing the confirmation page to be refreshed like a GET.
 
-**Câu 7.** Có thể kỳ vọng một CDN luôn cache POST chỉ vì response trả `200 OK` không?
+**Question 7.** Can you expect a CDN to always cache POST responses simply because the response returns `200 OK`?
 
-*Đáp án:* Không. Caching POST có điều kiện chặt chẽ như thông tin freshness rõ ràng và `Content-Location` khớp URI đích theo RFC 9110, cộng các điều kiện cache khác; thực tế nhiều cache không hỗ trợ rộng rãi.
+*Answer:* No. POST caching has strict conditions such as explicit freshness information and a `Content-Location` matching the target URI per RFC 9110, plus other cache rules; in practice, many caches do not support it widely.
 
-**Câu 8.** Một endpoint GET bị đổi thành POST nhưng không có HTTPS hoặc authentication. Có thể coi dữ liệu đã được bảo vệ tốt hơn chưa?
+**Question 8.** A GET endpoint is switched to POST, but without HTTPS or authentication. Can the data be considered better protected?
 
-*Đáp án:* Không. POST không tự mã hóa body, không thay thế quyền truy cập, và body vẫn có thể bị ghi log. Phải có HTTPS, xác thực, phân quyền và chính sách bảo vệ dữ liệu phù hợp.
+*Answer:* No. POST does not encrypt the body, does not replace access control, and bodies can still be logged. HTTPS, authentication, authorization, and proper data-protection policies are required.
 
-## 15. Ghi nhớ để áp dụng
+## 15. Key takeaways
 
-**POST = đề nghị tài nguyên đích xử lý nội dung request theo ngữ nghĩa của tài nguyên đó.** Kết quả có thể là tài nguyên mới (`201`), một phép xử lý hoàn thành (`200`/`204`), một công việc được nhận để xử lý sau (`202`), hoặc redirect để client đọc kết quả (`303`). Việc server tạo gì, kiểm tra gì và trả loại nội dung nào đều cần một hợp đồng API rõ ràng.
+**POST = asking the target resource to process the request content according to that resource's semantics.** The result may be a new resource (`201`), a completed computation (`200`/`204`), an accepted background job (`202`), or a redirect to read the outcome (`303`). What the server creates, validates, and returns requires a clear API contract.
 
-Hãy đọc **toàn bộ** request-response: URL + method xác định tác vụ; request `Content-Type` và body mô tả dữ liệu gửi đến; `Accept` liên quan đến response mong muốn; status và response header/body giải thích kết quả. Với POST có tác dụng phụ, luôn tính đến timeout, retry, idempotency, quyền truy cập, cache và redirect. Đây là điểm cốt lõi giúp giao tiếp client–server đúng ngữ nghĩa và tránh thao tác nghiệp vụ bị thực hiện nhiều lần ngoài ý muốn.
+Always inspect the **entire** request-response: URL + method define the task; request `Content-Type` and body describe submitted data; `Accept` relates to the desired response; status and response headers/body explain the outcome. For side-effecting POSTs, always account for timeouts, retries, idempotency, access control, caching, and redirects. That is the core foundation for semantically sound client–server communication and avoiding unintended duplicate business operations.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics, mục 9.3.3 POST](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.3): ngữ nghĩa của POST, kết quả và caching.
-- [RFC 9110 — mục 9.2 Safe và Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2): phân biệt thuộc tính method.
-- [RFC 9110 — mục 15 Status Codes](https://www.rfc-editor.org/rfc/rfc9110.html#section-15): cách diễn giải mã trạng thái và redirect.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): tính mới, xác thực và chính sách cache.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): cách truyền cùng ngữ nghĩa HTTP qua các phiên bản giao thức.
+- [RFC 9110 — HTTP Semantics, Section 9.3.3 POST](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.3): POST semantics, outcomes, and caching.
+- [RFC 9110 — Section 9.2 Safe and Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2): distinguishing method properties.
+- [RFC 9110 — Section 15 Status Codes](https://www.rfc-editor.org/rfc/rfc9110.html#section-15): interpreting status codes and redirects.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, validation, and caching policies.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): carrying the same HTTP semantics across protocol versions.

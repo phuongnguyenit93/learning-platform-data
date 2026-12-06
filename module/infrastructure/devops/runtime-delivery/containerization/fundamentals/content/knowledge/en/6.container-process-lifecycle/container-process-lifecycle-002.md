@@ -1,45 +1,45 @@
-# Chạy container và quản lý vòng đời tiến trình
+# Running Containers and Managing the Process Lifecycle
 
-## Quan hệ giữa lệnh khởi chạy, tiến trình chính và trạng thái container
+## Relationship Between Startup Command, Main Process, and Container State
 
-Container được tạo để chạy một tiến trình đã được cấu hình cùng các tài nguyên cần thiết như filesystem, network, namespace và giới hạn tài nguyên. Lệnh khởi chạy xác định chương trình và đối số mà runtime sẽ thực thi. Tiến trình được runtime khởi chạy làm tiến trình chính của container thường được gọi là **PID 1** bên trong PID namespace của container. Vòng đời của tiến trình này quyết định trạng thái chạy của container: khi tiến trình chính kết thúc, container chuyển sang trạng thái đã dừng, kể cả khi ứng dụng từng tạo thêm tiến trình con.
+A container is created to run a configured process alongside necessary resources such as filesystems, networking, namespaces, and resource limits. The startup command determines the program and arguments the runtime executes. The process launched by the runtime as the container's main process is commonly called **PID 1** inside the container's PID namespace. The lifecycle of this process governs the running state of the container: when the main process exits, the container transitions to a stopped state, even if the application had spawned child processes.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách image đóng gói ứng dụng, runtime tạo tiến trình trong môi trường cô lập bằng namespaces và cgroups, đồng thời thực hành chạy image, quản lý tài nguyên, mạng, lưu trữ, bảo mật và vòng đời triển khai. Hiểu quan hệ giữa lệnh khởi chạy, PID 1 và trạng thái container giúp thiết kế Dockerfile đúng, xử lý tín hiệu dừng, chẩn đoán container thoát sớm và xây dựng quy trình restart đáng tin cậy.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how images package applications, how runtimes spawn processes in isolated environments using namespaces and cgroups, and practice running images while managing resources, networking, storage, security, and deployment lifecycles. Understanding the relationship between the startup command, PID 1, and container state helps in writing proper Dockerfiles, handling stop signals, diagnosing early container exits, and building reliable restart workflows.
 
-### 1. Từ lệnh khởi chạy tới tiến trình trong container
+### 1. From Startup Command to Container Process
 
-Khi người dùng chạy `docker run`, Docker CLI gửi yêu cầu tới Docker daemon. Daemon chuẩn bị image, filesystem, network, mount, giới hạn tài nguyên và cấu hình container. Sau đó, daemon phối hợp với runtime cấp thấp để tạo và bắt đầu tiến trình theo cấu hình đã giải quyết từ image và các tham số của lệnh `docker run`.
+When a user executes `docker run`, the Docker CLI sends a request to the Docker daemon. The daemon prepares the image, filesystem, networking, mounts, resource limits, and container configuration. Next, the daemon coordinates with a low-level runtime to create and start the process according to the configuration resolved from the image and `docker run` arguments.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 flowchart TD
-    U[Người dùng: docker run IMAGE ARGS] --> C[Docker CLI]
+    U[User: docker run IMAGE ARGS] --> C[Docker CLI]
     C --> D[Docker daemon]
-    D --> I[Chuẩn bị image, rootfs, network, mounts, limits]
+    D --> I[Prepare image, rootfs, network, mounts, limits]
     I --> R[Container runtime]
-    R --> P[Khởi chạy process.args]
-    P --> M[Tiến trình chính PID 1]
-    M --> S{Tiến trình chính còn chạy?}
-    S -->|Có| RUN[Container running]
-    S -->|Không| EXIT[Container exited]
+    R --> P[Launch process.args]
+    P --> M[Main process PID 1]
+    M --> S{Main process still running?}
+    S -->|Yes| RUN[Container running]
+    S -->|No| EXIT[Container exited]
 ```
 
-Runtime khởi chạy một chương trình trong môi trường container đã được thiết lập. Container không nhất thiết chạy một hệ điều hành khách đầy đủ với init system như máy ảo. Trong mô hình phổ biến, container chạy trực tiếp ứng dụng hoặc một tiến trình init nhỏ làm PID 1.
+The runtime launches a program within the provisioned container environment. A container does not necessarily run a full guest operating system with an init system like a virtual machine. In the common model, a container runs the application directly or a lightweight init process as PID 1.
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-- **Image:** cung cấp filesystem và metadata mặc định như `ENTRYPOINT`, `CMD`, `ENV`, `WORKDIR` và user.
-- **Lệnh `docker run`:** tạo container mới và có thể ghi đè command/arguments, cấu hình môi trường, mount, network hoặc tài nguyên.
-- **Runtime:** thiết lập môi trường cô lập và thực thi chương trình đã cấu hình.
-- **Tiến trình chính (PID 1):** tiến trình đầu tiên được khởi chạy trong PID namespace của container; trạng thái của nó quyết định container còn chạy hay đã kết thúc.
-- **Container state:** trạng thái vòng đời do engine/runtime quản lý, chẳng hạn created, running, paused hoặc exited.
+- **Image:** provides the filesystem and default metadata such as `ENTRYPOINT`, `CMD`, `ENV`, `WORKDIR`, and user.
+- **`docker run` command:** creates a new container and can override command/arguments, environment variables, mounts, networks, or resources.
+- **Runtime:** sets up the isolated environment and executes the configured program.
+- **Main process (PID 1):** the first process launched inside the container's PID namespace; its state determines whether the container remains running or has exited.
+- **Container state:** the lifecycle state managed by the engine/runtime, such as `created`, `running`, `paused`, or `exited`.
 
-### 2. `ENTRYPOINT` và `CMD` quyết định chương trình nào chạy
+### 2. `ENTRYPOINT` and `CMD` Determine Which Program Runs
 
-Trong Dockerfile, `ENTRYPOINT` và `CMD` cùng xác định command và arguments mặc định. Có thể dùng chúng ở dạng exec (mảng JSON) hoặc shell. Dạng exec thường dễ dự đoán hơn vì chương trình được thực thi trực tiếp, không tự thêm shell trung gian.
+In a Dockerfile, `ENTRYPOINT` and `CMD` together specify the default command and arguments. They can be written in exec form (JSON array) or shell form. The exec form is generally more predictable because the program executes directly without automatically inserting an intermediate shell.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM python:3.12-slim
@@ -49,48 +49,48 @@ ENTRYPOINT ["python", "/app/app.py"]
 CMD ["--port", "8080"]
 ```
 
-Với image này:
+With this image:
 
 ```bash
-# Chạy bằng arguments mặc định từ CMD
+# Run with default arguments from CMD
 docker run --name api my-api:1.0
 
-# Ghi đè arguments của CMD
+# Override arguments of CMD
 docker run --name api-test my-api:1.0 --port 9090
 
-# Ghi đè cả ENTRYPOINT
+# Override ENTRYPOINT as well
 docker run --rm --entrypoint python my-api:1.0 --version
 ```
 
-Trong trường hợp `ENTRYPOINT` dạng exec kết hợp `CMD` dạng exec, Docker ghép executable từ `ENTRYPOINT` với arguments từ `CMD`. Các đối số đặt sau tên image trong `docker run` thay thế phần `CMD` mặc định. Tùy chọn `--entrypoint` thay executable được cấu hình trong image.
+When exec-form `ENTRYPOINT` is combined with exec-form `CMD`, Docker combines the executable from `ENTRYPOINT` with the arguments from `CMD`. Arguments placed after the image name in `docker run` replace the default `CMD`. The `--entrypoint` flag replaces the executable configured in the image.
 
-| Cấu hình Dockerfile | Vai trò | Kết quả điển hình |
+| Dockerfile Configuration | Role | Typical Result |
 |---|---|---|
-| Chỉ có `CMD ["app", "--port", "8080"]` | Command và arguments mặc định | Chạy `app --port 8080`; command sau image có thể thay thế CMD |
-| `ENTRYPOINT ["app"]` và `CMD ["--port", "8080"]` | ENTRYPOINT cố định, CMD cung cấp arguments mặc định | Chạy `app --port 8080`; arguments sau image thay CMD |
-| `ENTRYPOINT ["app"]` không có CMD | Executable cố định, không có arguments mặc định | Chạy `app`; arguments sau image được nối vào ENTRYPOINT |
-| `ENTRYPOINT app` dạng shell | Chạy qua shell | Shell trở thành tiến trình đầu; việc nhận arguments và chuyển tín hiệu khác với exec form |
+| Only `CMD ["app", "--port", "8080"]` | Default command and arguments | Runs `app --port 8080`; command after image replaces CMD |
+| `ENTRYPOINT ["app"]` and `CMD ["--port", "8080"]` | Fixed ENTRYPOINT, CMD provides default arguments | Runs `app --port 8080`; arguments after image replace CMD |
+| `ENTRYPOINT ["app"]` without CMD | Fixed executable, no default arguments | Runs `app`; arguments after image are appended to ENTRYPOINT |
+| Shell-form `ENTRYPOINT app` | Executed via a shell | Shell becomes the first process; argument handling and signal forwarding differ from exec form |
 
-Shell form thường được viết như `CMD python /app/app.py` hoặc `ENTRYPOINT python /app/app.py`. Docker chạy shell để diễn giải chuỗi lệnh, thường là `/bin/sh -c` trên Linux. Shell có thể trở thành PID 1 và chạy ứng dụng như tiến trình con. Khi đó, ứng dụng không nhất thiết nhận trực tiếp tín hiệu mà Docker gửi tới PID 1. Với `ENTRYPOINT` shell form, arguments từ `CMD` hoặc dòng lệnh `docker run` cũng không được ghép theo cách giống exec form.
+The shell form is written such as `CMD python /app/app.py` or `ENTRYPOINT python /app/app.py`. Docker runs a shell—typically `/bin/sh -c` on Linux—to interpret the command string. The shell can become PID 1 and launch the application as a child process. In that case, the application does not necessarily receive signals Docker sends to PID 1 directly. With shell-form `ENTRYPOINT`, arguments from `CMD` or the `docker run` CLI are also not appended in the same manner as exec form.
 
-Đối với dịch vụ container, nên ưu tiên exec form khi có thể. Nếu cần shell script để chuẩn bị môi trường, script nên chuyển tiếp quyền điều khiển bằng `exec` khi khởi chạy ứng dụng.
+For containerized services, prefer exec form whenever possible. If a shell script is needed to prepare the environment, the script should hand over control using `exec` when starting the application.
 
-### 3. Tiến trình chính và PID 1
+### 3. Main Process and PID 1
 
-PID là định danh tiến trình trong một PID namespace. Tiến trình đầu tiên của PID namespace có PID 1 trong namespace đó, dù trên host nó có thể mang PID khác. Runtime khởi chạy command của container làm tiến trình đầu tiên; do đó ứng dụng thường trở thành PID 1.
+A PID is a process identifier inside a PID namespace. The first process in a PID namespace has PID 1 within that namespace, even though it holds a different PID on the host. The runtime launches the container command as the first process; thus, the application usually becomes PID 1.
 
-PID 1 có một số hành vi đặc biệt của Linux:
+PID 1 has special Linux behaviors:
 
-- Là tiến trình gốc của cây tiến trình trong PID namespace đó.
-- Có trách nhiệm nhận nuôi các tiến trình mồ côi khi tiến trình cha của chúng kết thúc.
-- Cần thu hồi (reap) các tiến trình con đã kết thúc bằng cách gọi `wait()` hoặc cơ chế tương đương, nếu không có thể tích tụ zombie process.
-- Với các tín hiệu có hành vi mặc định kết thúc tiến trình, PID 1 có quy tắc xử lý đặc biệt; ứng dụng nên cài signal handler rõ ràng thay vì dựa vào hành vi mặc định như một tiến trình thông thường.
+- It is the root of the process tree inside that PID namespace.
+- It is responsible for adopting orphaned processes when their parent processes exit.
+- It must reap terminated child processes using `wait()` or an equivalent mechanism; otherwise, zombie processes can accumulate.
+- For signals whose default action is termination, PID 1 follows special rules; applications should install explicit signal handlers rather than relying on default behavior like an ordinary process.
 
-Khi tiến trình PID 1 kết thúc, PID namespace không còn init process. Kernel sẽ kết thúc các tiến trình còn lại trong namespace và container được xem là đã dừng. Vì vậy, việc chạy một shell script khởi tạo rồi để shell kết thúc trong khi ứng dụng chạy nền có thể khiến container kết thúc ngoài dự kiến.
+When PID 1 exits, the PID namespace no longer has an init process. The kernel terminates all remaining processes in the namespace, and the container is considered stopped. Therefore, running an initialization shell script that starts an application in the background and exits can cause the container to terminate unexpectedly.
 
-#### 3.1. Vì sao không nên chạy ứng dụng nền rồi thoát?
+#### 3.1. Why Should You Not Background an Application and Exit?
 
-Ví dụ không phù hợp cho container:
+An unsuitable pattern for containers:
 
 ```bash
 #!/bin/sh
@@ -99,174 +99,174 @@ echo "server started"
 exit 0
 ```
 
-Script khởi chạy server ở chế độ nền rồi thoát với mã 0. Shell là tiến trình chính, vì vậy container kết thúc khi shell thoát. Kernel kết thúc những tiến trình còn lại trong PID namespace. Trạng thái `exited` của container không có nghĩa server đã chạy ổn định.
+The script launches the server in the background and exits with code 0. Since the shell is the main process, the container stops when the shell exits. The kernel terminates any remaining processes in the PID namespace. A container status of `exited` does not mean the server stayed running cleanly.
 
-Thay vào đó, để ứng dụng chạy foreground:
+Instead, keep the application running in the foreground:
 
 ```bash
 #!/bin/sh
 set -eu
 
-# Có thể chuẩn bị cấu hình hoặc kiểm tra thư mục ở đây
+# Configuration prep or directory checks can go here
 exec python /app/server.py
 ```
 
-Lệnh `exec` thay thế tiến trình shell bằng Python process. Ứng dụng trở thành PID 1 và nhận tín hiệu dừng trực tiếp từ runtime/daemon.
+The `exec` command replaces the shell process with the Python process. The application becomes PID 1 and receives stop signals directly from the runtime/daemon.
 
-#### 3.2. Khi nào cần init process nhỏ?
+#### 3.2. When Is a Lightweight Init Process Needed?
 
-Nếu container phải quản lý nhiều tiến trình con, thu hồi zombie hoặc chạy một tiến trình chính không xử lý tín hiệu/child process đúng cách, có thể dùng một init process nhỏ như `tini`. Init process làm PID 1, chuyển tiếp tín hiệu tới tiến trình ứng dụng và thu hồi tiến trình con đã kết thúc.
+If a container must manage multiple child processes, reap zombies, or run a main process that does not handle signals or child processes properly, a lightweight init process like `tini` can be used. The init process acts as PID 1, forwards signals to the application process, and reaps terminated child processes.
 
-Docker có tùy chọn `--init` để chạy init process nhỏ do Docker cung cấp:
+Docker provides the `--init` option to run a lightweight init process shipped with Docker:
 
 ```bash
 docker run -d --init --name worker my-worker:1.0
 ```
 
-Init process không thay thế việc thiết kế vòng đời ứng dụng. Ứng dụng vẫn cần xử lý shutdown đúng cách, dừng nhận công việc mới, hoàn tất hoặc hủy công việc đang chạy và đóng tài nguyên trước khi kết thúc.
+An init process does not replace proper application lifecycle design. The application still needs to handle shutdown cleanly, stop accepting new work, finish or cancel in-flight work, and close resources before exiting.
 
-### 4. Tiến trình chính quyết định trạng thái container
+### 4. The Main Process Determines Container State
 
-Container engine theo dõi tiến trình chính được runtime khởi chạy. Khi tiến trình đó vẫn hoạt động, container thường ở trạng thái `running`. Khi tiến trình chính kết thúc, engine ghi nhận exit code và chuyển container sang `exited` (trừ khi chính sách restart tự động khởi chạy lại container).
+The container engine monitors the main process launched by the runtime. While that process stays active, the container typically remains in the `running` state. When the main process exits, the engine records its exit code and transitions the container to `exited` (unless a restart policy automatically restarts it).
 
-Các trạng thái thường gặp trong Docker:
+Common Docker states:
 
-| Trạng thái | Ý nghĩa | Điều gì thường xảy ra tiếp theo? |
+| State | Meaning | What Usually Happens Next? |
 |---|---|---|
-| `created` | Container đã được tạo nhưng tiến trình chính chưa được bắt đầu | Có thể gọi `start` |
-| `running` | Tiến trình chính đang chạy | Có thể stop, kill, pause hoặc chờ tiến trình kết thúc |
-| `paused` | Các tiến trình trong container bị đóng băng tạm thời | Có thể unpause để tiếp tục |
-| `restarting` | Engine đang thực hiện chính sách khởi động lại | Có thể quay lại running hoặc kết thúc nếu không khởi động được |
-| `exited` | Tiến trình chính đã kết thúc và container không còn chạy | Có thể xem exit code, logs, rồi start lại hoặc remove |
-| `dead` | Engine không thể hoàn tất việc quản lý container trong một tình huống lỗi | Cần kiểm tra daemon/runtime và log để xử lý |
+| `created` | Container has been created, but the main process has not started | `start` can be called |
+| `running` | Main process is running | Can stop, kill, pause, or wait for the process to finish |
+| `paused` | Processes inside the container are temporarily frozen | Can unpause to resume |
+| `restarting` | Engine is executing a restart policy | Can return to running or stop if startup fails |
+| `exited` | Main process has terminated and the container is no longer running | Can inspect exit code and logs, then restart or remove |
+| `dead` | Engine failed to complete container management in an error scenario | Check daemon/runtime and logs to resolve |
 
-`created`, `running`, `paused`, `restarting`, `exited` và `dead` là các trạng thái thường thấy ở Docker Engine. Chi tiết hiển thị và trạng thái chuyển tiếp có thể thay đổi theo phiên bản engine. Trạng thái container cũng khác với trạng thái health check: một container có thể `running` nhưng `unhealthy`.
+`created`, `running`, `paused`, `restarting`, `exited`, and `dead` are standard states seen in Docker Engine. Exact display details and transitions may vary by engine version. Container state is also distinct from health check status: a container can be `running` yet `unhealthy`.
 
-Ví dụ:
+Example:
 
 ```bash
-# Tạo container nhưng chưa chạy
+# Create container without starting it
 docker create --name one-shot alpine:3.20 echo "hello"
 docker ps -a
 
-# Bắt đầu tiến trình chính
+# Start the main process
 docker start one-shot
 
-# Xem container còn chạy hay đã kết thúc
+# Check whether the container is still running or has exited
 docker ps -a
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' one-shot
 ```
 
-Với `alpine echo "hello"`, tiến trình `echo` thực hiện công việc rồi kết thúc ngay. Container có thể chuyển sang `exited` gần như lập tức, mặc dù việc tạo và khởi chạy đã thành công.
+With `alpine echo "hello"`, the `echo` process executes its task and exits immediately. The container can transition to `exited` almost instantaneously, even though creation and startup succeeded.
 
-### 5. `docker run`, foreground, detached và attached
+### 5. `docker run`, Foreground, Detached, and Attached
 
-`docker run` tạo container mới và bắt đầu tiến trình chính. Ở chế độ attached mặc định, client nhận stdout/stderr; stdin được giữ mở khi dùng `-i`, còn pseudo-terminal được cấp khi dùng `-t`. Client chờ tiến trình kết thúc. Thêm `-d` (detached) làm client trả về sau khi khởi chạy và chạy container ở chế độ nền; nó không biến tiến trình ứng dụng thành daemon và không giữ container sống khi command kết thúc.
+`docker run` creates a new container and starts its main process. In the default attached mode, the client receives stdout/stderr; stdin is kept open when `-i` is used, and a pseudo-terminal is allocated when `-t` is used. The client waits for the process to exit. Adding `-d` (detached) makes the client return after launching and runs the container in the background; it does not turn the application process into a daemon, nor does it keep the container alive once the command exits.
 
 ```bash
-# Chạy lệnh ngắn và chờ kết quả
+# Run a short command and wait for output
 docker run --rm alpine:3.20 echo "done"
 
-# Chạy web server ở chế độ detached
+# Run a web server in detached mode
 docker run -d --name web -p 8080:80 nginx:alpine
 
-# Theo dõi log của tiến trình chính
+# Follow logs of the main process
 docker logs -f web
 
-# Gắn terminal vào stream của container đang chạy
+# Attach terminal to the streams of a running container
 docker attach web
 ```
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Foreground/attached:** client đang kết nối tới stream của container; việc đóng terminal hoặc nhấn phím phụ thuộc TTY và cách client xử lý tín hiệu.
-- **Detached:** client trả về, container tiếp tục chạy nếu tiến trình chính còn sống.
-- **Daemon process trong container:** một tiến trình ứng dụng có thể tự chạy nền, nhưng nếu tiến trình chính PID 1 kết thúc thì container vẫn dừng. Nên chạy dịch vụ foreground.
-- **`docker exec`:** tạo một tiến trình bổ sung bên trong container đang chạy; tiến trình này không thay thế PID 1 và việc nó kết thúc không tự làm container dừng.
+- **Foreground/attached:** the client is connected to the container's streams; closing the terminal or pressing keys depends on TTY settings and how the client handles signals.
+- **Detached:** the client returns, and the container keeps running as long as the main process remains alive.
+- **Daemon process inside a container:** an application process might self-daemonize, but if main process PID 1 exits, the container still stops. Services should run in the foreground.
+- **`docker exec`:** spawns an additional process inside a running container; this process does not replace PID 1, and its termination does not stop the container.
 
-Ví dụ `docker exec`:
+`docker exec` example:
 
 ```bash
-# Mở shell bổ sung bên trong container đang chạy
+# Open an additional shell inside a running container
 docker exec -it web sh
 
-# Chạy một lệnh kiểm tra mà không thay PID 1
+# Run a check command without replacing PID 1
 docker exec web nginx -t
 ```
 
-Nếu tiến trình được tạo bằng `docker exec` thoát, container chính vẫn tiếp tục chạy miễn là tiến trình chính còn sống. Ngược lại, nếu PID 1 kết thúc, container dừng dù có một tiến trình `exec` đang hoạt động.
+If a process created via `docker exec` exits, the main container continues running as long as the main process is alive. Conversely, if PID 1 exits, the container stops even if an `exec` process is active.
 
-### 6. Tín hiệu dừng và thời gian graceful shutdown
+### 6. Stop Signals and Graceful Shutdown Duration
 
-Khi người dùng gọi `docker stop`, Docker gửi tín hiệu dừng (mặc định là `SIGTERM`) tới tiến trình chính của container. Engine chờ một khoảng thời gian grace period để ứng dụng kết thúc có trật tự. Nếu tiến trình chưa dừng khi hết thời gian, engine gửi `SIGKILL` để buộc kết thúc.
+When a user runs `docker stop`, Docker sends a stop signal (default `SIGTERM`) to the container's main process. The engine waits for a grace period so the application can terminate cleanly. If the process has not exited before the timeout expires, the engine sends `SIGKILL` to force termination.
 
 ```bash
-# Yêu cầu dừng và chờ tối đa 20 giây
+# Request stop and wait up to 20 seconds
 docker stop --time 20 web
 
-# Gửi tín hiệu cụ thể tới tiến trình chính
+# Send a specific signal to the main process
 docker kill --signal SIGUSR1 web
 
-# Buộc kết thúc ngay bằng SIGKILL
+# Force immediate termination with SIGKILL
 docker kill --signal SIGKILL web
 ```
 
-`docker stop` phù hợp cho shutdown thông thường. Tín hiệu gửi ban đầu mặc định là `SIGTERM`, nhưng image có thể khai báo tín hiệu khác bằng chỉ thị `STOPSIGNAL`. `docker kill` gửi tín hiệu được chỉ định (mặc định là `SIGKILL` nếu không nêu rõ), vì vậy cần cẩn trọng khi dùng trong production. Nếu ứng dụng cần flush dữ liệu, hoàn tất request hoặc đóng kết nối, hãy dành đủ thời gian cho graceful shutdown.
+`docker stop` is appropriate for routine shutdowns. The initial signal defaults to `SIGTERM`, though an image can specify another signal via the `STOPSIGNAL` instruction. `docker kill` sends the specified signal (defaulting to `SIGKILL` if unspecified), so use it carefully in production. If an application needs to flush data, finish requests, or close connections, allow sufficient time for graceful shutdown.
 
-Ứng dụng cần cài signal handler để xử lý tín hiệu phù hợp:
+Applications should register signal handlers to process shutdown signals cleanly:
 
-1. Ngừng nhận công việc mới.
-2. Hoàn tất hoặc hủy công việc đang chạy theo chính sách.
-3. Flush buffer và ghi dữ liệu cần thiết.
-4. Đóng kết nối mạng, file descriptor và các tài nguyên khác.
-5. Thoát với exit code phản ánh kết quả.
+1. Stop accepting new work.
+2. Complete or cancel in-flight tasks according to policy.
+3. Flush buffers and persist necessary data.
+4. Close network connections, file descriptors, and other resources.
+5. Exit with an exit code reflecting the outcome.
 
-Nếu dùng shell wrapper, hãy dùng `exec` để thay shell bằng ứng dụng hoặc viết logic chuyển tiếp tín hiệu rõ ràng. Nếu shell giữ PID 1 và không chuyển tín hiệu, ứng dụng con có thể không nhận được `SIGTERM` và chỉ bị kết thúc khi timeout dẫn tới `SIGKILL`.
+If using a shell wrapper, use `exec` to replace the shell with the application or implement explicit signal forwarding logic. If the shell remains PID 1 without forwarding signals, the child application may never receive `SIGTERM` and instead be terminated by `SIGKILL` upon timeout.
 
-### 7. Exit code và cách chẩn đoán container kết thúc
+### 7. Exit Codes and Diagnosing Container Termination
 
-Khi tiến trình chính kết thúc, engine lưu exit code. Theo quy ước Unix phổ biến, `0` thường biểu thị thành công, giá trị khác `0` biểu thị lỗi hoặc một tình huống kết thúc đặc biệt. Một số mã có ý nghĩa thường gặp như `137` (thường tương ứng bị kết thúc bởi SIGKILL, tức 128 + 9) hoặc `143` (thường tương ứng SIGTERM, tức 128 + 15), nhưng cần kiểm tra ngữ cảnh để xác định nguyên nhân thực tế.
+When the main process exits, the engine records its exit code. By common Unix convention, `0` indicates success, while non-zero values indicate an error or special termination condition. Common codes include `137` (typically killed by `SIGKILL`, i.e., 128 + 9) or `143` (typically `SIGTERM`, i.e., 128 + 15), though context must be checked to determine the actual cause.
 
-Container có thể thoát do:
+A container may exit because:
 
-- Command chạy xong theo thiết kế, ví dụ `echo`, batch job hoặc migration.
-- Ứng dụng gặp lỗi và trả exit code khác 0.
-- Tiến trình bị gửi tín hiệu từ người vận hành hoặc hệ thống.
-- Container bị OOM kill khi vượt giới hạn bộ nhớ hoặc host thiếu bộ nhớ.
-- Entrypoint script kết thúc sớm, sai đường dẫn executable, thiếu dependency hoặc cấu hình không hợp lệ.
-- PID 1 kết thúc trong khi các tiến trình con vẫn còn chạy.
+- The command completed as designed, such as `echo`, a batch job, or a migration.
+- The application encountered an error and returned a non-zero exit code.
+- The process received a signal from an operator or the system.
+- The container was OOM-killed after exceeding its memory limit or host memory exhaustion.
+- The entrypoint script exited early due to a wrong executable path, missing dependency, or invalid configuration.
+- PID 1 exited while child processes were still running.
 
-Các lệnh kiểm tra:
+Inspection commands:
 
 ```bash
-# Xem container đang chạy và đã dừng
+# List running and stopped containers
 docker ps
 docker ps -a
 
-# Xem trạng thái, exit code, lỗi và OOMKilled
+# Inspect status, exit code, error, and OOMKilled
 docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' web
 
-# Đọc log stdout/stderr
+# Read stdout/stderr logs
 docker logs --timestamps web
 
-# Chờ container kết thúc và lấy exit code
+# Wait for container termination and retrieve exit code
 docker wait web
 ```
 
-`docker logs` chỉ có dữ liệu nếu ứng dụng ghi ra stdout/stderr hoặc logging driver lưu log theo cấu hình. Nếu ứng dụng chỉ ghi vào file bên trong writable layer, cần truy cập file qua công cụ phù hợp và cân nhắc chuyển log sang stdout/stderr hoặc hệ thống thu thập log tập trung.
+`docker logs` only contains output if the application writes to stdout/stderr or the logging driver stores logs as configured. If the application writes solely to files inside the writable layer, those files must be accessed via appropriate tools, and migrating logs to stdout/stderr or a centralized log collector should be considered.
 
-### 8. Restart policy không thay thế tiến trình chính
+### 8. Restart Policies Do Not Replace Main Process Design
 
-Docker có restart policy để tự động khởi động lại container khi tiến trình chính kết thúc. Chính sách này hữu ích cho dịch vụ cần tự phục hồi sau lỗi tiến trình, nhưng không sửa được nguyên nhân khiến ứng dụng thoát.
+Docker provides restart policies to automatically restart a container when its main process exits. These policies are helpful for services needing automatic recovery after process failures, but they do not fix the underlying reason why an application exits.
 
-| Policy | Hành vi tổng quát |
+| Policy | General Behavior |
 |---|---|
-| `no` | Không tự khởi động lại; là mặc định |
-| `on-failure` | Khởi động lại khi tiến trình kết thúc với exit code khác 0; có thể giới hạn số lần thử |
-| `always` | Khởi động lại khi container kết thúc; thao tác stop thủ công có quy tắc riêng và container có thể được khởi động lại khi daemon khởi động lại |
-| `unless-stopped` | Tương tự `always`, nhưng giữ trạng thái dừng nếu container đã được dừng thủ công khi daemon khởi động lại |
+| `no` | Does not automatically restart; this is the default |
+| `on-failure` | Restarts when the process exits with a non-zero exit code; retry count can be capped |
+| `always` | Restarts whenever the container stops; manual stops follow specific rules, and containers can restart on daemon restart |
+| `unless-stopped` | Similar to `always`, but preserves manual stop state across daemon restarts |
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d \
@@ -274,19 +274,19 @@ docker run -d \
   --restart unless-stopped \
   my-api:1.0
 
-# Xem restart policy và số lần restart
+# Inspect restart policy and restart count
 docker inspect --format '{{.HostConfig.RestartPolicy.Name}} {{.RestartCount}}' api
 ```
 
-Restart policy áp dụng cho vòng đời container do daemon quản lý. Nếu command sai, cấu hình thiếu hoặc ứng dụng thoát ngay, container có thể lặp lại trạng thái restart và tạo vòng lặp lỗi. Hãy xem logs, exit code và `RestartCount`; không dùng restart policy để che giấu lỗi khởi chạy.
+Restart policies apply to the container lifecycle managed by the daemon. If the command is wrong, configuration is missing, or the application exits immediately, the container may enter a restart loop. Check logs, exit codes, and `RestartCount`; never use restart policies to mask startup failures.
 
-Restart policy cũng khác health check. Health check đánh giá tình trạng ứng dụng bằng lệnh kiểm tra; container có thể vẫn `running` nhưng health là `unhealthy`. Docker Engine không mặc định tự restart một container chỉ vì health check báo unhealthy. Nền tảng điều phối có thể dùng health/readiness để quyết định hành động riêng.
+Restart policies also differ from health checks. A health check evaluates application health via a test command; a container can remain `running` while its health is `unhealthy`. By default, Docker Engine does not automatically restart a container merely because its health check reports unhealthy. Orchestration platforms can use health/readiness probes to take separate actions.
 
-### 9. Health check và trạng thái tiến trình là hai khái niệm khác nhau
+### 9. Health Checks and Process State Are Distinct Concepts
 
-Trạng thái vòng đời cho biết tiến trình chính còn chạy hay không. Health check cho biết ứng dụng có đáp ứng điều kiện kiểm tra hay không. Một server có thể vẫn giữ PID 1 và trạng thái `running`, nhưng không nhận request do deadlock hoặc mất kết nối cơ sở dữ liệu. Ngược lại, một batch job có thể chạy bình thường mà không cần health check kiểu HTTP.
+Lifecycle state indicates whether the main process is running. Health checks indicate whether the application passes a verification condition. A server can still hold PID 1 and the `running` state while failing to serve requests due to a deadlock or lost database connection. Conversely, a batch job can run normally without needing an HTTP-style health check.
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ```dockerfile
 FROM nginx:alpine
@@ -294,11 +294,11 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1/ || exit 1
 ```
 
-Health check có thể có trạng thái `starting`, `healthy` hoặc `unhealthy`. Nó bổ sung thông tin vận hành nhưng không thay thế tiến trình chính, exit code hoặc restart policy. Nên chọn probe phản ánh khả năng phục vụ thực tế và tránh probe quá nặng hoặc phụ thuộc quá nhiều dịch vụ bên ngoài.
+Health checks can report `starting`, `healthy`, or `unhealthy`. They provide additional operational visibility without replacing main process tracking, exit codes, or restart policies. Choose probes that reflect genuine serving capability and avoid probes that are too heavy or overly dependent on external services.
 
-### 10. Ví dụ: thiết kế entrypoint đúng cách
+### 10. Example: Designing an Entrypoint Correctly
 
-Giả sử một ứng dụng cần tạo thư mục dữ liệu, kiểm tra cấu hình rồi chạy server. Có thể viết entrypoint script:
+Suppose an application needs to create a data directory, validate configuration, and then launch a server. An entrypoint script can be written as:
 
 ```sh
 #!/bin/sh
@@ -329,50 +329,50 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["--port", "8080"]
 ```
 
-Khi chạy image, script thực hiện kiểm tra và sau đó `exec` ứng dụng. `"$@"` chuyển tiếp các arguments mặc định từ `CMD` hoặc arguments do `docker run` cung cấp. Vì `exec` thay thế shell process, app server trở thành PID 1 và nhận tín hiệu dừng trực tiếp.
+When the image runs, the script performs checks and then executes `exec` on the application. `"$@"` forwards default arguments from `CMD` or arguments supplied to `docker run`. Because `exec` replaces the shell process, `app-server` becomes PID 1 and receives stop signals directly.
 
-Nếu ứng dụng cần ghi vào `/var/lib/app`, thư mục này phải có quyền phù hợp hoặc được gắn volume với owner/group đúng. Việc tạo thư mục trong entrypoint không đảm bảo có thể ghi nếu root filesystem ở chế độ chỉ đọc hoặc user không có quyền.
+If the application needs to write to `/var/lib/app`, that directory must have appropriate permissions or be mounted with a volume having matching ownership/group settings. Creating a directory in the entrypoint does not guarantee writability if the root filesystem is read-only or the user lacks permissions.
 
-### 11. Theo dõi quan hệ giữa lệnh, PID 1 và trạng thái
+### 11. Tracing the Relationship Between Command, PID 1, and State
 
-Khi một container kết thúc ngoài dự kiến, hãy kiểm tra theo trình tự:
+When a container exits unexpectedly, inspect in this sequence:
 
-1. **Xác định command thực tế:** dùng `docker inspect` để xem `Config.Entrypoint`, `Config.Cmd`, `Path` và `Args`.
-2. **Kiểm tra tiến trình:** khi container còn chạy, dùng `docker top` hoặc `docker exec` để quan sát cây tiến trình; xác định PID 1 có phải ứng dụng mong muốn hay shell wrapper.
-3. **Xem trạng thái và exit code:** kiểm tra `.State.Status`, `.State.ExitCode`, `.State.Error`, `.State.OOMKilled` và `.RestartCount`.
-4. **Đọc log:** dùng `docker logs` để tìm lỗi cấu hình, thiếu file, lỗi bind port hoặc lỗi khởi tạo dependency.
-5. **Kiểm tra tín hiệu:** xác định container bị stop thủ công, bị timeout rồi SIGKILL, bị OOM kill hay ứng dụng tự thoát.
-6. **Kiểm tra restart policy và health:** phân biệt tiến trình đã thoát, đang restart và ứng dụng đang unhealthy.
+1. **Identify the effective command:** use `docker inspect` to view `Config.Entrypoint`, `Config.Cmd`, `Path`, and `Args`.
+2. **Inspect processes:** while the container is running, use `docker top` or `docker exec` to observe the process tree; determine whether PID 1 is the intended application or a shell wrapper.
+3. **Check state and exit code:** inspect `.State.Status`, `.State.ExitCode`, `.State.Error`, `.State.OOMKilled`, and `.RestartCount`.
+4. **Read logs:** use `docker logs` to look for configuration errors, missing files, port bind failures, or dependency initialization errors.
+5. **Check signals:** determine whether the container was stopped manually, hit timeout and received `SIGKILL`, suffered an OOM kill, or exited on its own.
+6. **Check restart policy and health:** distinguish between an exited process, a restarting container, and an unhealthy application.
 
-Các lệnh hỗ trợ:
+Supporting commands:
 
 ```bash
-# Xem command và arguments thực tế
+# View effective command and arguments
 docker inspect --format 'entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}} path={{.Path}} args={{json .Args}}' api
 
-# Xem tiến trình trong container
+# View processes inside the container
 docker top api
 
-# Xem trạng thái chi tiết
+# View detailed state
 docker inspect --format '{{json .State}}' api
 
-# Xem lịch sử log gần nhất
+# View recent logs
 docker logs --tail 100 api
 ```
 
-Nếu container thoát ngay, `docker exec` không thể chạy vì không còn container ở trạng thái running. Khi đó hãy dùng `docker logs`, `docker inspect`, hoặc tạo container chẩn đoán với command thay thế để kiểm tra filesystem/config mà không làm thay đổi image gốc.
+If a container exits immediately, `docker exec` cannot run because no container is in the `running` state. In that case, use `docker logs`, `docker inspect`, or create a diagnostic container with an alternate command to inspect the filesystem/configuration without modifying the original image.
 
-### 12. Nguyên tắc thiết kế và vận hành
+### 12. Design and Operational Principles
 
-- Xác định rõ executable và arguments mặc định bằng `ENTRYPOINT`/`CMD`; ưu tiên exec form để tiến trình ứng dụng nhận tín hiệu trực tiếp.
-- Giữ ứng dụng chính ở foreground; tránh chạy nền rồi để entrypoint shell kết thúc.
-- Nếu cần shell script, dùng `exec` để thay shell bằng ứng dụng sau bước chuẩn bị.
-- Dùng init process nhỏ khi workload tạo nhiều tiến trình con và cần reaping/signal forwarding.
-- Thiết kế ứng dụng xử lý `SIGTERM`, graceful shutdown và exit code có ý nghĩa.
-- Đặt stop timeout đủ cho ứng dụng đóng kết nối và hoàn tất công việc; chỉ dùng `SIGKILL` khi cần buộc dừng.
-- Phân biệt `docker run`, `docker exec`, `docker attach`, detached mode và trạng thái vòng đời.
-- Dùng restart policy để phục hồi có kiểm soát, đồng thời theo dõi exit code, logs và số lần restart.
-- Phân biệt container state với health status; probe cần phản ánh khả năng phục vụ thực tế.
-- Kiểm tra command thực tế, PID 1 và quyền filesystem khi container thoát sớm hoặc không dừng đúng cách.
+- Clearly define the executable and default arguments using `ENTRYPOINT`/`CMD`; prefer exec form so the application process receives signals directly.
+- Keep the main application in the foreground; avoid backgrounding it and letting the entrypoint shell exit.
+- If a shell script is needed, use `exec` to replace the shell with the application after preparation steps.
+- Use a lightweight init process when a workload spawns multiple child processes and requires reaping/signal forwarding.
+- Design applications to handle `SIGTERM`, graceful shutdown, and meaningful exit codes.
+- Set a stop timeout sufficient for the application to close connections and finish work; use `SIGKILL` only when forced termination is required.
+- Distinguish `docker run`, `docker exec`, `docker attach`, detached mode, and lifecycle states.
+- Use restart policies for controlled recovery while monitoring exit codes, logs, and restart counts.
+- Distinguish container state from health status; probes should reflect actual serving capability.
+- Check the effective command, PID 1, and filesystem permissions when a container exits early or fails to stop cleanly.
 
-Container là đơn vị thực thi được quản lý quanh một tiến trình chính. Image và lệnh khởi chạy xác định chương trình cùng arguments; runtime thiết lập môi trường rồi bắt đầu tiến trình đó. Khi tiến trình chính còn sống, container tiếp tục chạy; khi nó kết thúc, container chuyển sang trạng thái dừng và engine ghi nhận exit code. Nắm vững mối quan hệ này giúp viết entrypoint đúng, xử lý tín hiệu an toàn, phân biệt lỗi ứng dụng với lỗi vòng đời và xây dựng quy trình triển khai có thể quan sát, phục hồi.
+A container is an execution unit managed around a main process. The image and startup command determine the program and arguments; the runtime sets up the environment and launches that process. While the main process stays alive, the container keeps running; when it exits, the container transitions to stopped and the engine records the exit code. Mastering this relationship helps in writing accurate entrypoints, handling signals safely, distinguishing application bugs from lifecycle issues, and building observable, recoverable deployment workflows.

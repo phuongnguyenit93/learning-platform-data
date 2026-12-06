@@ -1,77 +1,77 @@
-# Tách xử lý thiên về CPU với thao tác chờ I/O
+# Separating CPU-bound Processing from I/O-waiting Operations
 
-## 1. Vì sao phải tách hai loại công việc?
+## 1. Why Separate the Two Types of Work?
 
-Trong module **DATA_PROCESSING**, một pipeline thường đọc dữ liệu từ tệp, cơ sở dữ liệu hoặc API; sau đó **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** bằng Java Collections và Stream API. Các bước này không sử dụng tài nguyên máy tính theo cùng một cách:
+In the **DATA_PROCESSING** module, a pipeline typically reads data from files, databases, or APIs; then **normalizes, filters, transforms, joins, groups, and aggregates** it using Java Collections and the Stream API. These steps do not consume machine resources in the same way:
 
-- **Công việc thiên về CPU (CPU-bound):** tốn thời gian tính toán như phân tích cú pháp hàng triệu bản ghi, mã hóa, kiểm tra quy tắc, biến đổi đối tượng, tính tổng hoặc gom nhóm dữ liệu lớn.
-- **Công việc chờ I/O (I/O-bound):** dành phần lớn thời gian đợi kết quả từ tệp, socket, HTTP, cơ sở dữ liệu hoặc hệ thống lưu trữ. Khi gọi I/O đồng bộ, luồng Java có thể bị chặn dù CPU chưa có việc để làm.
+- **CPU-bound work:** spends time computing, such as parsing millions of records, encrypting, validating rules, transforming objects, summing, or grouping large datasets.
+- **I/O-bound work:** spends most of its time waiting for responses from files, sockets, HTTP, databases, or storage systems. When making synchronous I/O calls, a Java thread can be blocked even when the CPU has nothing to compute.
 
-Nếu đưa cả hai loại tác vụ vào cùng một nhóm thread nhỏ, các thread đang đợi I/O có thể chiếm hết chỗ của tác vụ CPU. Ngược lại, nếu mở quá nhiều tác vụ tính toán, hệ thống có thể phải chuyển ngữ cảnh liên tục, giảm hiệu suất và làm chậm các tác vụ khác.
+If both types of tasks are placed into the same small thread pool, threads waiting on I/O can occupy all slots needed by CPU tasks. Conversely, if too many compute tasks are started concurrently, the system may constantly context-switch, reducing efficiency and slowing down other tasks.
 
-**Tách CPU và I/O** nghĩa là đặt ra các giới hạn thực thi và cách quản lý hàng đợi phù hợp cho từng loại công việc. Bất đồng bộ giúp điều phối việc đợi và xử lý kết quả; **không đồng nghĩa một tác vụ CPU sẽ tự chạy nhanh hơn**.
+**Separating CPU and I/O** means establishing execution bounds and queue management policies appropriate for each kind of work. Asynchrony helps coordinate waiting and result processing; **it does not mean a single CPU task will automatically run faster**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thời gian tính toán, thời gian chờ I/O, tác vụ đồng bộ và API bất đồng bộ.
-2. Thiết kế pipeline sử dụng `Executor` riêng cho đọc I/O và xử lý CPU.
-3. Dùng `CompletableFuture` để chuyển công việc giữa các giai đoạn mà không chặn thread tính toán.
-4. Giới hạn số công việc đồng thời, quản lý lỗi, timeout và vòng đời thread pool.
-5. Đo và kiểm chứng hiệu quả trong xử lý batch; nhận ra các vấn đề phát sinh ở streaming hoặc hệ thống phân tán.
+1. Distinguish compute time, I/O wait time, synchronous operations, and asynchronous APIs.
+2. Design a pipeline using separate `Executor` instances for I/O reading and CPU processing.
+3. Use `CompletableFuture` to hand off work between stages without blocking compute threads.
+4. Bound concurrent tasks, manage errors, timeouts, and thread pool lifecycles.
+5. Measure and verify effectiveness in batch processing; recognize issues arising in streaming or distributed systems.
 
-## 2. CPU-bound và I/O-bound: nhìn vào thời gian thực sự tiêu tốn
+## 2. CPU-bound vs. I/O-bound: Looking at Where Time Is Actually Spent
 
-| Tiêu chí | Thiên về CPU | Chờ I/O |
+| Criterion | CPU-bound | I/O-bound |
 | --- | --- | --- |
-| Phần lớn thời gian | Thực thi phép tính trên CPU | Chờ hệ thống ngoài phản hồi |
-| Ví dụ trong pipeline | Parse dữ liệu, tính hash, chuẩn hóa phức tạp, tổng hợp | Đọc file, truy vấn DB, gọi REST API, ghi đối tượng lưu trữ |
-| Tăng số thread | Thường chỉ có lợi tới gần số lõi CPU có thể dùng | Có thể tăng số yêu cầu đang chờ, nếu hệ thống ngoài chịu được |
-| Nguy cơ khi tăng quá mức | Tranh CPU, chuyển ngữ cảnh, áp lực bộ nhớ | Cạn connection, file descriptor, timeout, hàng đợi dài |
-| Thước đo chính | CPU utilization, thời gian chạy tác vụ, throughput | Thời gian chờ, yêu cầu đang xử lý, connection pool, timeout |
+| Most of the time spent | Executing computations on the CPU | Waiting for external systems to respond |
+| Examples in a pipeline | Parsing data, computing hashes, complex normalization, aggregation | Reading files, querying DBs, calling REST APIs, writing to object storage |
+| Increasing thread count | Usually only beneficial up to near the number of usable CPU cores | Can increase concurrent pending requests, if external systems can handle it |
+| Risk when increased excessively | CPU contention, context switching, memory pressure | Connection exhaustion, file descriptor exhaustion, timeouts, long queues |
+| Key metrics | CPU utilization, task execution time, throughput | Wait time, in-flight requests, connection pool, timeouts |
 
-Một tác vụ có thể là **hỗn hợp**: đọc một trang dữ liệu từ DB, phân tích cú pháp, lọc rồi ghi kết quả. Vì vậy, cách phân loại hữu ích nhất là **theo từng giai đoạn**, không gán một nhãn cố định cho toàn bộ pipeline.
+A single task can be **mixed**: reading a page of data from a DB, parsing it, filtering, and then writing the result. Therefore, the most useful way to classify work is **by stage**, rather than assigning a single fixed label to the entire pipeline.
 
-Ví dụ xử lý đơn hàng:
+Order processing example:
 
 ```text
-Đọc file / gọi API          -> chờ I/O
-Parse và chuẩn hóa bản ghi  -> dùng CPU
-Tra cứu dữ liệu bổ sung     -> có thể chờ I/O
-Join, groupingBy, tính tổng -> dùng CPU và bộ nhớ
-Ghi kết quả                 -> chờ I/O
+Read file / call API           -> I/O wait
+Parse and normalize records    -> CPU usage
+Look up supplementary data     -> may wait on I/O
+Join, groupingBy, sum          -> CPU and memory usage
+Write results                  -> I/O wait
 ```
 
-**Đồng bộ/bất đồng bộ** là cách điều phối thời điểm có kết quả; **blocking/non-blocking** là hành vi chờ của một thao tác. Ví dụ `CompletableFuture.supplyAsync(() -> Files.readAllLines(...), ioPool)` cung cấp giao diện bất đồng bộ cho bên gọi, nhưng bản thân `Files.readAllLines` vẫn là thao tác I/O **blocking** trên thread của `ioPool`.
+**Synchronous/asynchronous** describes how the timing of result availability is coordinated; **blocking/non-blocking** describes the waiting behavior of an operation. For example, `CompletableFuture.supplyAsync(() -> Files.readAllLines(...), ioPool)` provides an asynchronous interface to the caller, yet `Files.readAllLines` itself remains a **blocking** I/O operation on a thread from `ioPool`.
 
-## 3. Mô hình kiến trúc: tách hai khu vực thực thi
+## 3. Architecture Model: Separating Two Execution Zones
 
-Một thiết kế đơn giản dùng hai `ExecutorService`:
+A straightforward design uses two `ExecutorService` instances:
 
 ```mermaid
 flowchart LR
-    A["Đầu vào: path / request"] --> I["I/O executor"]
-    I --> B["Đọc file, DB, HTTP blocking"]
-    B --> F["CompletableFuture: dữ liệu sẵn sàng"]
+    A["Input: path / request"] --> I["I/O executor"]
+    I --> B["Read file, DB, blocking HTTP"]
+    B --> F["CompletableFuture: data ready"]
     F --> C["CPU executor"]
-    C --> D["Parse, chuẩn hóa, lọc, tổng hợp"]
-    D --> R["Future kết quả"]
-    R --> E["Gửi phản hồi / ghi đầu ra"]
+    C --> D["Parse, normalize, filter, aggregate"]
+    D --> R["Result Future"]
+    R --> E["Send response / write output"]
 ```
 
-Điểm tách nằm ở nơi dữ liệu từ nguồn bên ngoài đã sẵn sàng cho bước tính toán:
+The separation point lies where data from an external source is ready for the computation step:
 
-- **I/O executor** chịu trách nhiệm các lời gọi có thể chặn. Số tác vụ đồng thời cần tính theo giới hạn máy và dịch vụ bên ngoài.
-- **CPU executor** chịu trách nhiệm biến đổi và tổng hợp. Với tác vụ tính toán nặng, số thread thường bắt đầu ở gần số lõi CPU dành cho tiến trình và được điều chỉnh theo phép đo thực tế.
-- **Hàng đợi và giới hạn in-flight** ngăn đầu vào tăng nhanh hơn khả năng xử lý.
-- **Future** mô tả quan hệ phụ thuộc giữa các giai đoạn: xong I/O rồi mới chạy CPU, không cần thread ngồi chờ bằng `get()` hay `join()` trong lúc chuyển bước.
+- **I/O executor** handles calls that may block. The concurrency level must be calculated based on machine limits and external service capacity.
+- **CPU executor** handles transformation and aggregation. For heavy compute tasks, thread count typically starts near the number of CPU cores allocated to the process and is tuned according to actual measurements.
+- **Queues and in-flight limits** prevent input from arriving faster than it can be processed.
+- **Futures** express dependencies between stages: run CPU only after I/O finishes, without holding a thread waiting on `get()` or `join()` during the handoff.
 
-Trong API bất đồng bộ thực sự, ví dụ HTTP client có cơ chế non-blocking, không nhất thiết cần một thread riêng chỉ để ngồi đợi I/O. Ta vẫn cần giới hạn yêu cầu đồng thời và có thể dùng executor riêng cho bước xử lý CPU khi dữ liệu trả về.
+With truly asynchronous APIs, such as a non-blocking HTTP client, a dedicated thread is not necessarily required just to wait on I/O. You still need to limit concurrent requests and can use a separate executor for CPU processing when data returns.
 
-## 4. Ví dụ Java hoàn chỉnh: đọc CSV trên I/O pool, tổng hợp trên CPU pool
+## 4. Complete Java Example: Reading CSV on the I/O Pool, Aggregating on the CPU Pool
 
-Ví dụ sau dùng **Java 11+**, phù hợp với ứng dụng batch đọc tệp CSV nhỏ hoặc có kích thước đã được kiểm soát. File `sales.csv` có cấu trúc:
+The following example uses **Java 11+**, suitable for batch applications reading small or bounded-size CSV files. The `sales.csv` file has the structure:
 
 ```csv
 region,amount
@@ -81,7 +81,7 @@ HN,250000
 DN,45000
 ```
 
-Chương trình đọc file trên I/O executor, rồi chuẩn hóa khu vực và tổng hợp số tiền trên CPU executor. Nó trả kết quả qua `CompletableFuture<Map<String, Long>>` thay vì chặn tại điểm chuyển giai đoạn.
+The program reads the file on the I/O executor, then normalizes regions and sums amounts on the CPU executor. It returns the result via `CompletableFuture<Map<String, Long>>` instead of blocking at the stage transition.
 
 ```java
 import java.io.IOException;
@@ -103,17 +103,17 @@ public final class SeparateCpuIoDemo {
     private static CompletableFuture<Map<String, Long>> processFile(
             Path path, ExecutorService ioPool, ExecutorService cpuPool) {
 
-        // Giai đoạn 1: có thể chặn vì phải chờ hệ thống tệp.
+        // Stage 1: may block waiting on the filesystem.
         CompletableFuture<List<String>> loaded =
                 CompletableFuture.supplyAsync(() -> {
                     try {
                         return Files.readAllLines(path, StandardCharsets.UTF_8);
                     } catch (IOException ex) {
-                        throw new UncheckedIOException("Không đọc được " + path, ex);
+                        throw new UncheckedIOException("Cannot read " + path, ex);
                     }
                 }, ioPool);
 
-        // Giai đoạn 2: chỉ tính toán trên dữ liệu đã nạp.
+        // Stage 2: pure computation on the loaded data.
         return loaded.thenApplyAsync(SeparateCpuIoDemo::aggregate, cpuPool);
     }
 
@@ -129,13 +129,13 @@ public final class SeparateCpuIoDemo {
 
             String[] parts = normalized.split(",", -1);
             if (parts.length != 2 || parts[0].trim().isEmpty()) {
-                throw new IllegalArgumentException("Dòng CSV không hợp lệ: " + line);
+                throw new IllegalArgumentException("Invalid CSV line: " + line);
             }
 
             String region = parts[0].trim().toUpperCase(Locale.ROOT);
             long amount = Long.parseLong(parts[1].trim());
 
-            // Tích lũy với kiểm tra tràn long.
+            // Accumulate with long overflow check.
             totalByRegion.merge(region, amount, Math::addExact);
         }
         return totalByRegion;
@@ -143,7 +143,7 @@ public final class SeparateCpuIoDemo {
 
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
-            System.out.println("Cách chạy: java SeparateCpuIoDemo sales.csv");
+            System.out.println("Usage: java SeparateCpuIoDemo sales.csv");
             return;
         }
 
@@ -156,10 +156,10 @@ public final class SeparateCpuIoDemo {
             CompletableFuture<Map<String, Long>> report =
                     processFile(Paths.get(args[0]), ioPool, cpuPool);
 
-            // Chỉ chờ ở ranh giới ngoài cùng của ứng dụng batch.
+            // Wait only at the outermost boundary of the batch application.
             Map<String, Long> totals = report.get(30, TimeUnit.SECONDS);
             System.out.println(totals);
-            // Ví dụ: {HCM=80000, DN=45000, HN=370000}
+            // Example: {HCM=80000, DN=45000, HN=370000}
         } finally {
             ioPool.shutdown();
             cpuPool.shutdown();
@@ -174,42 +174,42 @@ public final class SeparateCpuIoDemo {
 }
 ```
 
-Có thể lưu lớp trên thành `SeparateCpuIoDemo.java`, biên dịch với `javac SeparateCpuIoDemo.java` và truyền đường dẫn file CSV khi chạy. Đây là ví dụ minh họa; việc thực hiện ở bước này chỉ là viết tài liệu, không yêu cầu tạo file Java trong dự án.
+The class above can be saved as `SeparateCpuIoDemo.java`, compiled with `javac SeparateCpuIoDemo.java`, and run by passing the CSV file path. This is an illustrative example; the task at this step is solely writing documentation, and creating Java files in the project is not required.
 
-### Phân tích luồng thực thi
+### Execution Flow Analysis
 
-1. `supplyAsync(..., ioPool)` lập lịch cho thao tác đọc file trên `ioPool`. Thread gọi `processFile` nhận lại `CompletableFuture` mà không phải chờ dữ liệu được đọc xong.
-2. `thenApplyAsync(..., cpuPool)` chỉ được kích hoạt sau khi bước đọc hoàn thành thành công. Phần xử lý tính toán sẽ được lập lịch trên `cpuPool`.
-3. Nếu đọc file thất bại, Future trở thành trạng thái hoàn thành với lỗi; giai đoạn tổng hợp sẽ không được thực hiện.
-4. `get(30, TimeUnit.SECONDS)` chờ ở **điểm điều phối bên ngoài** cho ví dụ chạy dòng lệnh. Nó có thể ném `InterruptedException`, `ExecutionException` hoặc `TimeoutException`.
-5. Khối `finally` yêu cầu dừng cả hai executor và chờ hoàn thành có giới hạn. `shutdownNow()` chỉ **cố gắng ngắt** công việc đang chạy; không bảo đảm mọi thao tác I/O sẽ dừng tức thì.
+1. `supplyAsync(..., ioPool)` schedules the file read operation on `ioPool`. The thread calling `processFile` receives a `CompletableFuture` immediately without waiting for the data to finish loading.
+2. `thenApplyAsync(..., cpuPool)` is triggered only after the read step completes successfully. The computation work is then scheduled on `cpuPool`.
+3. If reading the file fails, the Future transitions to completed exceptionally; the aggregation stage will not run.
+4. `get(30, TimeUnit.SECONDS)` waits at the **outer coordination point** for the command-line example. It may throw `InterruptedException`, `ExecutionException`, or `TimeoutException`.
+5. The `finally` block requests shutdown on both executors and awaits termination with a timeout. `shutdownNow()` only **attempts to interrupt** running tasks; it does not guarantee every I/O operation will stop immediately.
 
-**Giới hạn của ví dụ:** `Files.readAllLines` nạp toàn bộ file vào bộ nhớ; không thích hợp với file lớn hoặc nguồn dữ liệu không có điểm kết thúc. Với dữ liệu lớn, nên đọc **từng khối** rồi chuyển khối sang giai đoạn CPU, hoặc dùng cơ chế streaming có quản lý số khối đang chờ xử lý. Mặc dù tách executor, ví dụ này cũng chưa giới hạn kích thước hàng đợi nếu gọi `processFile` liên tục cho rất nhiều tệp.
+**Limitation of the example:** `Files.readAllLines` loads the entire file into memory; it is unsuitable for large files or unbounded data sources. For large datasets, read **in chunks** and pass chunks to the CPU stage, or use a streaming mechanism that bounds the number of pending chunks. Even with separated executors, this example also does not bound queue size if `processFile` is called continuously for a very large number of files.
 
-## 5. Hiểu đúng các phương thức trong CompletableFuture
+## 5. Properly Understanding `CompletableFuture` Methods
 
-| Phương thức | Luồng thực thi và ý nghĩa |
+| Method | Execution Thread and Meaning |
 | --- | --- |
-| `supplyAsync(supplier, executor)` | Lập lịch tác vụ tạo kết quả trên executor chỉ định |
-| `thenApply(fn)` | Biến đổi kết quả khi bước trước hoàn thành; callback có thể chạy ngay trên thread hoàn tất bước trước hoặc thread đang gắn callback |
-| `thenApplyAsync(fn, executor)` | Lập lịch biến đổi trên executor được chỉ định; phù hợp khi muốn chuyển sang CPU pool |
-| `thenCompose(fn)` | Nối một hàm trả về `CompletionStage` thành một chuỗi bất đồng bộ, tránh Future lồng Future |
-| `thenCombine(other, fn)` | Kết hợp kết quả của hai Future khi cả hai đã hoàn thành |
-| `allOf(futures...)` | Tạo mốc hoàn thành khi toàn bộ Future đầu vào đã hoàn tất; tự nó không gom giá trị |
-| `whenComplete((value, error) -> ...)` | Ghi log, đo đạc hoặc giải phóng quyền xử lý; không phải nơi lý tưởng để che giấu lỗi |
-| `exceptionally(fn)` | Khôi phục bằng giá trị dự phòng khi có lỗi; cần thận trọng với dữ liệu báo cáo thiếu |
-| `get()` / `join()` | **Chặn thread gọi** khi kết quả chưa sẵn sàng; thường đặt ở ranh giới đồng bộ cuối cùng |
+| `supplyAsync(supplier, executor)` | Schedules a value-producing task on the specified executor |
+| `thenApply(fn)` | Transforms the result when the previous step completes; the callback may run immediately on the thread that completed the previous step or the thread registering the callback |
+| `thenApplyAsync(fn, executor)` | Schedules the transformation on the specified executor; suitable when switching to a CPU pool |
+| `thenCompose(fn)` | Chains a function returning a `CompletionStage` into a flat asynchronous sequence, avoiding nested Futures |
+| `thenCombine(other, fn)` | Combines the results of two Futures once both have completed |
+| `allOf(futures...)` | Creates a completion barrier when all input Futures have finished; does not collect values by itself |
+| `whenComplete((value, error) -> ...)` | Logs, records metrics, or releases permits; not the right place to mask errors |
+| `exceptionally(fn)` | Recovers with a fallback value on error; use carefully when missing report data is unacceptable |
+| `get()` / `join()` | **Blocks the calling thread** when the result is not yet ready; typically placed at the final synchronization boundary |
 
-**Bẫy phổ biến:** nếu dùng `thenApply(SeparateCpuIoDemo::aggregate)` thay cho `thenApplyAsync(..., cpuPool)`, tác vụ tổng hợp CPU có thể chạy ngay trên **thread I/O** vừa hoàn tất bước đọc. Khi đó I/O pool bị chiếm bởi giai đoạn tính toán, phá vỡ mục tiêu phân tách.
+**Common pitfall:** using `thenApply(SeparateCpuIoDemo::aggregate)` instead of `thenApplyAsync(..., cpuPool)` can cause the CPU aggregation task to run directly on the **I/O thread** that just finished reading. That occupies the I/O pool with compute work, defeating the separation goal.
 
-Tương tự, `CompletableFuture.supplyAsync(task)` không truyền executor thường sử dụng `ForkJoinPool.commonPool()` trong trường hợp thông thường. Không nên mặc định đưa các thao tác I/O blocking kéo dài vào common pool vì chúng có thể cạnh tranh với các tác vụ khác của ứng dụng. Khi có yêu cầu kiểm soát tài nguyên, hãy truyền executor tường minh.
+Similarly, `CompletableFuture.supplyAsync(task)` without an executor argument typically uses `ForkJoinPool.commonPool()` in standard environments. Long-running blocking I/O operations should not be placed onto the common pool by default because they can contend with other application tasks. When resource control is required, pass an explicit executor.
 
-### Fan-out và fan-in: đọc nhiều nguồn rồi gộp
+### Fan-out and Fan-in: Reading Multiple Sources Then Merging
 
-Nếu cần xử lý nhiều file độc lập, có thể tạo một Future cho mỗi file và đợi chúng cùng hoàn thành:
+If you need to process multiple independent files, you can create one Future per file and wait for all of them to finish:
 
 ```java
-// Giả sử files là List<Path>, ioPool và cpuPool đã được tạo.
+// Assume files is a List<Path>, and ioPool and cpuPool are already created.
 List<CompletableFuture<Map<String, Long>>> parts = files.stream()
         .map(path -> processFile(path, ioPool, cpuPool))
         .collect(java.util.stream.Collectors.toList());
@@ -222,7 +222,7 @@ CompletableFuture<Map<String, Long>> combined =
         all.thenApplyAsync(ignored -> {
             Map<String, Long> merged = new HashMap<>();
             for (CompletableFuture<Map<String, Long>> part : parts) {
-                // all đã hoàn thành thành công nên join không phải chờ kết quả.
+                // all completed successfully, so join does not have to wait.
                 part.join().forEach(
                         (region, amount) ->
                                 merged.merge(region, amount, Math::addExact)
@@ -232,24 +232,24 @@ CompletableFuture<Map<String, Long>> combined =
         }, cpuPool);
 ```
 
-Đoạn này phù hợp khi danh sách file **hữu hạn, có kiểm soát**. `allOf` cho phép mô tả phụ thuộc mà không chiếm một thread chỉ để ngồi chờ từng Future. Nếu một Future lỗi, bước `thenApplyAsync` sau `allOf` sẽ không chạy, trừ khi bạn xử lý lỗi rõ ràng trước đó. Trong hệ thống thật, việc tạo hàng nghìn Future cùng lúc vẫn có thể gây quá tải hàng đợi.
+This snippet is suitable when the file list is **finite and controlled**. `allOf` expresses the dependency without tying up a thread just waiting on each Future. If any Future fails, the `thenApplyAsync` step after `allOf` will not run unless errors are explicitly handled beforehand. In real systems, creating thousands of Futures at once can still overload queues.
 
-## 6. Chọn kích thước executor dựa trên đặc tính tác vụ
+## 6. Sizing Executors Based on Task Characteristics
 
-Không có một cấu hình thread pool tối ưu cho mọi ứng dụng. Điểm bắt đầu thường là:
+There is no single thread pool configuration optimal for every application. Typical starting points are:
 
-- **CPU pool:** xấp xỉ số lõi CPU được cấp cho tiến trình, sau đó đo throughput, mức sử dụng CPU, độ trễ và tác động của garbage collection. Nếu máy chạy container, cần chú ý giới hạn CPU thực tế.
-- **I/O pool:** có thể lớn hơn CPU pool khi phần lớn thời gian chờ là I/O blocking, nhưng phải tuân thủ giới hạn số kết nối DB, rate limit của API, băng thông và số file descriptor.
-- **Queue:** kích thước hàng đợi cần hữu hạn để khi nguồn đẩy dữ liệu quá nhanh, ứng dụng có tín hiệu giảm tốc, từ chối hoặc đợi cấp quyền.
-- **Số tác vụ đang chạy (*in-flight*):** giới hạn độc lập với số thread, nhất là khi mỗi tác vụ có thể chứa nhiều Future con hoặc sử dụng nhiều bộ nhớ.
+- **CPU pool:** approximately the number of CPU cores allocated to the process, followed by measuring throughput, CPU utilization, latency, and garbage collection impact. In containerized environments, pay attention to actual CPU limits.
+- **I/O pool:** can be larger than the CPU pool when most wait time is blocking I/O, while respecting DB connection limits, API rate limits, bandwidth, and file descriptor limits.
+- **Queue:** queue capacity should be bounded so that when a source pushes data too fast, the application has signals to slow down, reject, or wait for admission.
+- **In-flight task count:** bounded independently from thread count, especially when each task can spawn multiple child Futures or hold significant memory.
 
-Ví dụ không nên nghĩ “CPU có 8 lõi thì cứ mở 200 thread tính toán để xử lý nhanh hơn”. Nếu mọi thread liên tục dùng CPU, số thread vượt xa số lõi thường khiến tranh CPU và tăng chuyển ngữ cảnh. Ngược lại, chỉ có 8 thread trong một nhóm dành cho I/O blocking mà mỗi yêu cầu đợi hàng trăm mili giây cũng có thể không tận dụng tốt năng lực của hệ thống ngoài.
+For example, do not assume "an 8-core CPU means opening 200 compute threads will process faster." When all threads continuously use CPU, far more threads than cores typically causes CPU contention and excessive context switching. Conversely, having only 8 threads in a pool for blocking I/O where each request waits hundreds of milliseconds may underutilize external system capacity.
 
-### Lưu ý: newFixedThreadPool không tự giới hạn hàng đợi
+### Note: `newFixedThreadPool` Does Not Bound Its Queue
 
-`Executors.newFixedThreadPool(n)` cố định số thread nhưng dùng **hàng đợi không giới hạn thực tế theo API**, nên lượng công việc chờ vẫn có thể tăng và làm cạn bộ nhớ.
+`Executors.newFixedThreadPool(n)` fixes the thread count, but uses a **practically unbounded queue at the API level**, so pending work can still grow and exhaust memory.
 
-Một lựa chọn cho ứng dụng cần chịu tải ổn định là cấu hình `ThreadPoolExecutor` với hàng đợi có sức chứa:
+One option for applications needing stable load handling is configuring `ThreadPoolExecutor` with a bounded queue:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -267,11 +267,11 @@ ThreadPoolExecutor boundedCpuPool = new ThreadPoolExecutor(
 );
 ```
 
-`AbortPolicy` ném `RejectedExecutionException` khi hàng đợi đầy và không còn khả năng nhận việc. Đây là **tín hiệu quá tải cần xử lý**, không phải lỗi có thể bỏ qua. Ví dụ, tầng nhận request có thể trả phản hồi quá tải có kiểm soát; tầng batch có thể tạm ngừng lấy đầu vào rồi thử lại khi phù hợp. Đừng retry liên tục không giới hạn, vì điều đó làm tải nặng thêm.
+`AbortPolicy` throws `RejectedExecutionException` when the queue is full and no more work can be accepted. This is an **overload signal to handle**, not an error to ignore. For example, a request-receiving layer can return a controlled overload response; a batch layer can pause reading input and retry appropriately. Avoid infinite immediate retries, as that worsens the load.
 
-### Giới hạn số pipeline đồng thời với Semaphore
+### Limiting Concurrent Pipelines with a Semaphore
 
-Khi đọc nhiều file, có thể chặn ở **tầng điều phối**, trước khi tạo quá nhiều pipeline:
+When reading many files, you can throttle at the **coordination layer** before creating too many pipelines:
 
 ```java
 import java.util.ArrayList;
@@ -283,35 +283,35 @@ Semaphore slots = new Semaphore(32);
 List<CompletableFuture<Map<String, Long>>> tasks = new ArrayList<>();
 
 for (Path path : files) {
-    slots.acquire(); // Đợi khi đã có 32 pipeline đang hoạt động.
+    slots.acquire(); // Wait when 32 pipelines are already active.
     try {
         CompletableFuture<Map<String, Long>> task =
                 processFile(path, ioPool, cpuPool);
         task.whenComplete((value, error) -> slots.release());
         tasks.add(task);
     } catch (RuntimeException ex) {
-        // Nếu thất bại ngay lúc tạo/lập lịch Future.
+        // If creating/scheduling the Future fails immediately.
         slots.release();
         throw ex;
     }
 }
 ```
 
-Ví dụ này giới hạn khoảng **32 pipeline chưa hoàn thành** tại một thời điểm. Nó giả định `files` là danh sách hữu hạn và việc điều phối được thực hiện bởi một thread chịu trách nhiệm nhận việc; `slots.acquire()` có chủ ý chặn **thread điều phối**, không chặn CPU worker. Trong ứng dụng thực tế vẫn phải hoàn tất các Future đã tạo, quản lý lỗi và đóng executor ở vòng đời bên ngoài. Số `32` chỉ là tham số ví dụ, cần điều chỉnh theo bộ nhớ và năng lực nguồn dữ liệu.
+This example limits the system to **32 incomplete pipelines** at a time. It assumes `files` is a finite list and coordination is performed by a thread responsible for intake; `slots.acquire()` intentionally blocks the **coordinator thread**, not CPU workers. In a real application, you must still await created Futures, manage errors, and shut down executors in the outer lifecycle. The number `32` is only an example parameter and must be tuned based on memory and data source capacity.
 
-## 7. Xử lý lỗi, timeout và hủy tác vụ
+## 7. Error Handling, Timeouts, and Task Cancellation
 
-Tách giai đoạn giúp xác định lỗi đến từ đâu, nhưng không tự bảo đảm một tác vụ sẽ hoàn thành:
+Separating stages helps identify where an error originated, but does not by itself guarantee a task will complete:
 
-| Tình huống | Hành vi cần hiểu | Hướng giải quyết |
+| Scenario | Behavior to Understand | Resolution Approach |
 | --- | --- | --- |
-| File không tồn tại, mất quyền đọc | `Files.readAllLines` ném `IOException` trong I/O worker | Bọc hoặc truyền lỗi có ngữ cảnh nguồn và cho Future hoàn thành với lỗi |
-| Dòng CSV sai cấu trúc | Giai đoạn CPU ném `IllegalArgumentException` hoặc `NumberFormatException` | Có chính sách từ chối, ghi nhận dòng lỗi, hoặc tách vùng dữ liệu hỏng |
-| Chờ nguồn quá lâu | Future có thể không hoàn thành trong thời gian mong muốn | Đặt timeout ở thao tác I/O nếu API hỗ trợ và deadline ở cấp pipeline |
-| CPU pool hoặc I/O pool quá tải | Executor từ chối lập lịch hoặc hàng đợi tăng | Giới hạn in-flight, queue hữu hạn, phản hồi quá tải |
-| Hủy `CompletableFuture` | Future được đánh dấu hủy, nhưng công việc đã gửi vào executor có thể tiếp tục | Thiết kế cơ chế hủy hợp tác, timeout ở client và dọn dẹp tài nguyên |
+| File missing, read permission lost | `Files.readAllLines` throws `IOException` inside the I/O worker | Wrap or propagate the error with source context and let the Future complete exceptionally |
+| Malformed CSV line | CPU stage throws `IllegalArgumentException` or `NumberFormatException` | Apply a rejection policy, record bad lines, or quarantine corrupted data |
+| Waiting too long on source | Future may fail to complete within the expected time | Configure timeouts on I/O operations if supported by the API and set pipeline-level deadlines |
+| CPU pool or I/O pool overloaded | Executor rejects submission or queue grows | Bound in-flight tasks, use bounded queues, return overload feedback |
+| Cancelling `CompletableFuture` | Future is marked cancelled, but work already submitted to the executor may continue | Design cooperative cancellation, client timeouts, and resource cleanup |
 
-Từ Java 9, có thể thêm deadline cho Future:
+Since Java 9, you can add a deadline to a Future:
 
 ```java
 CompletableFuture<Map<String, Long>> timed =
@@ -320,32 +320,32 @@ CompletableFuture<Map<String, Long>> timed =
 
 timed.whenComplete((result, error) -> {
     if (error != null) {
-        System.err.println("Pipeline thất bại hoặc quá hạn: " + error);
+        System.err.println("Pipeline failed or timed out: " + error);
     }
 });
 ```
 
-`orTimeout` khiến Future hoàn thành với lỗi khi vượt hạn; **nó không bảo đảm ngắt hoặc đóng tức thì lời gọi I/O blocking đang chạy**. Đối với HTTP/DB, nên đặt cả timeout của client, query, kết nối và giới hạn ở tầng nguồn. Đối với file, cần quản lý vòng đời stream/reader và cách dừng công việc khi không còn cần kết quả.
+`orTimeout` completes the Future exceptionally when the deadline is exceeded; **it does not guarantee immediate interruption or closing of a running blocking I/O call**. For HTTP/DB, configure client, query, and connection timeouts as well as limits at the source layer. For files, manage stream/reader lifecycles and how work stops when results are no longer needed.
 
-### Không che giấu lỗi bằng dữ liệu mặc định
+### Do Not Mask Errors with Default Data
 
-Đoạn sau có thể khiến báo cáo thiếu dữ liệu mà vẫn nhìn như thành công:
+The following snippet can cause a report to silently miss data while looking successful:
 
 ```java
-// Nguy hiểm nếu dùng cho báo cáo tài chính:
+// Dangerous if used for financial reporting:
 CompletableFuture<Map<String, Long>> unsafe =
         processFile(path, ioPool, cpuPool)
                 .exceptionally(error -> java.util.Collections.emptyMap());
 ```
 
-Một map rỗng do **không có đơn hàng** khác với map rỗng do **không đọc được nguồn**. Khi xử lý dữ liệu quan trọng, hãy truyền lỗi lên tầng điều phối hoặc trả về kiểu kết quả có trường `success`, `errors` và số bản ghi hợp lệ/không hợp lệ. Chỉ fallback khi yêu cầu nghiệp vụ chấp nhận dữ liệu thiếu và có dấu hiệu rõ ràng để kiểm chứng.
+An empty map due to **no orders** is different from an empty map due to **failing to read the source**. When processing critical data, propagate errors to the coordination layer or return a result type containing `success`, `errors`, and valid/invalid record counts. Fall back only when business requirements explicitly accept partial data and provide clear indicators for verification.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-### 8.1. Chặn CPU pool bằng lời gọi I/O
+### 8.1. Blocking the CPU Pool with I/O Calls
 
 ```java
-// Sai mục tiêu phân tách: công việc blocking chạy trên cpuPool.
+// Defeats separation: blocking work runs on cpuPool.
 CompletableFuture<List<String>> lines =
         CompletableFuture.supplyAsync(() -> {
             try {
@@ -356,40 +356,40 @@ CompletableFuture<List<String>> lines =
         }, cpuPool);
 ```
 
-Nếu `readBlockingFile` là hàm đọc I/O đồng bộ, các thread CPU sẽ có thể ngồi chờ file. Hãy đặt phần đọc trên I/O executor và dùng `thenApplyAsync(..., cpuPool)` cho phần tính toán.
+If `readBlockingFile` is a synchronous I/O read function, CPU threads can sit idle waiting on files. Place the read on the I/O executor and use `thenApplyAsync(..., cpuPool)` for computation.
 
-### 8.2. Gọi `join()` bên trong CPU worker để chờ I/O
+### 8.2. Calling `join()` Inside a CPU Worker to Wait on I/O
 
 ```java
-// Không nên: chiếm thread CPU khi Future I/O chưa sẵn sàng.
+// Avoid: ties up a CPU thread while the I/O Future is not ready.
 CompletableFuture<Map<String, Long>> blocked =
         CompletableFuture.supplyAsync(() -> {
             List<String> lines = readFuture.join();
             return aggregate(lines);
         }, cpuPool);
 
-// Nên: biểu diễn phụ thuộc giữa hai giai đoạn.
+// Prefer: express the dependency between the two stages.
 CompletableFuture<Map<String, Long>> composed =
         readFuture.thenApplyAsync(SeparateCpuIoDemo::aggregate, cpuPool);
 ```
 
-Trong đoạn minh họa, `readFuture` là Future đọc đã được tạo trước; cách thứ hai chỉ lập lịch giai đoạn CPU khi dữ liệu sẵn sàng. Với chuỗi phụ thuộc nhiều bước mà mỗi bước trả về một Future, `thenCompose` tránh tạo `CompletableFuture<CompletableFuture<T>>`.
+In this illustration, `readFuture` is an already-created read Future; the second approach schedules the CPU stage only when data is ready. For multi-step dependency chains where each step returns a Future, `thenCompose` avoids creating `CompletableFuture<CompletableFuture<T>>`.
 
-### 8.3. Dùng parallelStream để thay thế bất đồng bộ I/O
+### 8.3. Using `parallelStream` as a Substitute for Async I/O
 
-`parallelStream()` phân chia và xử lý phần tử song song, thường dựa vào fork/join; nó **không biến API I/O blocking thành non-blocking**, không cung cấp sẵn quản lý kết nối, deadline hoặc giới hạn in-flight theo nghiệp vụ. Với bài toán có nhiều lời gọi I/O, cần cơ chế đồng thời và quản lý tài nguyên dành riêng cho I/O; khi dữ liệu đã sẵn sàng, `parallelStream` cũng cần được đo đạc kỹ trước khi sử dụng cho giai đoạn tính toán.
+`parallelStream()` splits and processes elements in parallel, typically backed by fork/join; it **does not turn blocking I/O APIs into non-blocking ones**, nor does it provide connection management, deadlines, or business-level in-flight limits. For workloads with many I/O calls, use concurrency and resource management dedicated to I/O; once data is in memory, `parallelStream` should also be carefully benchmarked before use in compute stages.
 
-### 8.4. Chia executor quá nhiều hoặc đóng sai vòng đời
+### 8.4. Creating Too Many Executors or Mismanaging Lifecycle
 
-Không cần một thread pool mới cho mỗi bản ghi hoặc request: việc tạo, hủy thread liên tục gây tốn tài nguyên. Executor thường thuộc **vòng đời của dịch vụ hoặc tác vụ batch**, được tạo một số lượng nhỏ, tái sử dụng và đóng có kiểm soát khi không còn công việc. Không gọi `shutdown()` ngay sau mỗi lần `submit` nếu còn nhiều giai đoạn cần được lập lịch trên pool đó.
+You do not need a new thread pool per record or per request: continuously creating and destroying threads wastes resources. Executors typically belong to the **service or batch job lifecycle**, created in small numbers, reused, and shut down cleanly when no work remains. Do not call `shutdown()` right after every `submit` if downstream stages still need to be scheduled on that pool.
 
-### 8.5. Bỏ qua độ lớn đối tượng trung gian
+### 8.5. Ignoring the Size of Intermediate Objects
 
-Đọc 100 file cùng lúc rồi giữ `List<String>` của mỗi file để chuyển sang CPU có thể làm heap đầy dù CPU pool chỉ có 4 thread. Giới hạn tổng số pipeline, kích thước batch, queue và bộ nhớ kết quả. Với nguồn vô hạn, cần mô hình streaming hỗ trợ **backpressure** thay vì cứ tiếp tục nạp dữ liệu.
+Reading 100 files simultaneously and holding a `List<String>` for each file to pass to CPU processing can exhaust the heap even if the CPU pool only has 4 threads. Bound total pipelines, batch sizes, queues, and result memory. For unbounded sources, use a streaming model supporting **backpressure** instead of continuously loading data.
 
-## 9. Java 21+: virtual threads giải quyết gì?
+## 9. Java 21+: What Do Virtual Threads Solve?
 
-**Virtual threads** (ổn định từ Java 21) giúp viết lượng lớn tác vụ I/O đồng bộ với cách lập trình gần với thread thông thường mà giảm chi phí duy trì một platform thread cho mỗi tác vụ đang chờ. Ví dụ:
+**Virtual threads** (stabilized in Java 21) allow writing large numbers of synchronous I/O tasks in a style close to regular threads while reducing the cost of maintaining a platform thread per waiting task. For example:
 
 ```java
 // Java 21+
@@ -397,48 +397,48 @@ try (var ioExecutor = java.util.concurrent.Executors.newVirtualThreadPerTaskExec
     var future = ioExecutor.submit(
             () -> Files.readAllLines(path, StandardCharsets.UTF_8));
     var lines = future.get();
-    // Phần tính toán lớn vẫn cần kiểm soát mức song song theo CPU.
+    // Heavy compute work still needs CPU-bounded parallelism control.
 }
 ```
 
-Virtual threads giúp ứng dụng mở rộng **số công việc chờ I/O**, nhưng không làm tăng số lõi CPU; cũng không tự nâng số kết nối DB, loại bỏ rate limit hay tránh cạn bộ nhớ. Chúng không phải cách tăng tốc thuật toán CPU. Với I/O virtual threads, vẫn nên giới hạn số request đồng thời bằng connection pool, semaphore hay cơ chế thích hợp; phần CPU nặng vẫn nên được điều phối với mức song song có giới hạn.
+Virtual threads help scale the **number of I/O-waiting tasks**, but do not increase CPU cores; neither do they increase DB connection limits, remove rate limits, or prevent out-of-memory errors. They are not a way to speed up CPU algorithms. Even with virtual-thread I/O, you should still bound concurrent requests using connection pools, semaphores, or appropriate mechanisms; heavy CPU work should still be scheduled with bounded parallelism.
 
-Không bắt buộc phải dùng virtual threads để áp dụng bài học: ví dụ ở trên dùng `CompletableFuture` và executor truyền thống, hoạt động trên Java 11.
+Virtual threads are not required to apply this lesson: the main example above uses `CompletableFuture` and traditional executors, working on Java 11.
 
-## 10. Đo hiệu năng và kiểm chứng kết quả
+## 10. Measuring Performance and Verifying Results
 
-Không kết luận thiết kế nhanh hơn chỉ vì chuyển sang bất đồng bộ. Cần đo trên khối lượng và đặc tính dữ liệu thực:
+Never conclude a design is faster simply because it switched to async. Measure under realistic data volumes and characteristics:
 
-| Chỉ số | Cần quan sát |
+| Metric | What to Observe |
 | --- | --- |
-| **Throughput** | Số file hoặc bản ghi hoàn tất mỗi giây |
-| **Latency** | Thời gian từ nhận yêu cầu tới có kết quả; chú ý p95/p99 |
-| **CPU utilization** | CPU có bận thực sự không, hay thread chủ yếu đang chờ I/O |
-| **Queue depth / active threads** | Hàng đợi có tăng liên tục hoặc executor bị bão hòa không |
-| **I/O thời gian chờ** | DB/HTTP latency, timeout, thời gian mở/đọc/ghi file |
-| **Heap và GC** | Kích thước dữ liệu trung gian, tăng bộ nhớ khi có nhiều task |
-| **Độ đúng** | Tổng dữ liệu vào/ra, số bản ghi lỗi, nhóm và tổng đối chiếu được |
+| **Throughput** | Files or records completed per second |
+| **Latency** | Time from receiving request to producing result; watch p95/p99 |
+| **CPU utilization** | Is the CPU actually busy, or are threads mostly waiting on I/O? |
+| **Queue depth / active threads** | Is the queue growing continuously or is the executor saturated? |
+| **I/O wait time** | DB/HTTP latency, timeouts, file open/read/write times |
+| **Heap and GC** | Size of intermediate data, memory growth with many tasks |
+| **Correctness** | Input/output totals, error record counts, reconcilable groups and sums |
 
-Một phép thử có ý nghĩa gồm ít nhất ba cấu hình: pipeline đồng bộ tuần tự; pipeline có executor riêng nhưng chạy với số lượng tác vụ nhỏ; pipeline có giới hạn in-flight và queue phù hợp. Giữ nguyên dữ liệu, môi trường và tiêu chí kết quả để so sánh; phân biệt thời gian chờ ở hàng đợi với thời gian xử lý thật.
+A meaningful test compares at least three configurations: a sequential synchronous pipeline; a pipeline with separate executors running a small task load; and a pipeline with properly tuned in-flight and queue bounds. Keep data, environment, and result criteria constant for comparison; distinguish queue wait time from actual processing time.
 
-**Kiểm chứng tính đúng đắn** cũng quan trọng như hiệu năng. Ví dụ CSV mục 4 phải tạo ra `HN=370000`, `HCM=80000`, `DN=45000`. Kết quả không được phụ thuộc vào thứ tự hoàn thành Future hoặc thứ tự duyệt của `HashMap`. Khi gộp các nhóm song song, tránh sửa chung một `HashMap` từ nhiều task; hãy dùng kết quả độc lập theo file rồi gộp ở bước có kiểm soát hoặc chọn cấu trúc đồng thời phù hợp.
+**Correctness verification** is just as important as performance. The CSV example in Section 4 must produce `HN=370000`, `HCM=80000`, `DN=45000`. Results must not depend on Future completion order or `HashMap` iteration order. When merging parallel groups, avoid mutating a shared `HashMap` from multiple tasks; produce independent per-file results and merge in a controlled step or use an appropriate concurrent structure.
 
-## 11. Phân biệt batch, streaming và xử lý phân tán
+## 11. Distinguishing Batch, Streaming, and Distributed Processing
 
-- **Batch:** có tập file hoặc bản ghi hữu hạn. Có thể tạo các tác vụ I/O và CPU theo đợt, chốt kết quả khi tất cả giai đoạn đã hoàn thành, xử lý lỗi rồi ghi báo cáo cuối cùng.
-- **Streaming:** dữ liệu liên tục đến. Tách CPU/I/O vẫn cần thiết, nhưng phải bổ sung giới hạn bộ đệm, **backpressure**, chính sách trạng thái, cửa sổ thời gian (*window*) và cách xử lý sự kiện trễ. `CompletableFuture` tự nó không cung cấp đầy đủ các cơ chế đó.
-- **Phân tán:** một hoặc nhiều máy xử lý các phân vùng dữ liệu. Ngoài phân tách CPU/I/O cục bộ, cần cân nhắc chi phí truyền mạng, phân vùng tải, thứ tự sự kiện, retry, duplicate, tính idempotent và kiểm chứng kết quả giữa các node.
+- **Batch:** has a finite set of files or records. I/O and CPU tasks can be created in waves, results finalized once all stages complete, errors handled, and final reports written.
+- **Streaming:** data arrives continuously. CPU/I/O separation is still needed, along with bounded buffers, **backpressure**, state policies, time *windows*, and late-event handling. `CompletableFuture` alone does not provide all of those mechanisms.
+- **Distributed:** one or more machines process data partitions. Beyond local CPU/I/O separation, consider network transfer cost, load partitioning, event ordering, retries, duplicates, idempotency, and cross-node result verification.
 
-Trong pipeline có bước **join**, dữ liệu từ hai nguồn có thể đến ở các tốc độ khác nhau. Cần xác định join có đợi cả hai nguồn không, có timeout hay không, lưu trạng thái bao lâu và chính sách khi một phía chậm. Việc gán executor khác nhau chỉ giải quyết một phần của bài toán điều phối đó.
+In pipelines with a **join** step, data from two sources may arrive at different rates. You must define whether the join waits for both sources, whether timeouts apply, how long state is retained, and the policy when one side lags. Assigning different executors solves only part of that coordination problem.
 
-## 12. Checklist thiết kế
+## 12. Design Checklist
 
-1. **Phân tách giai đoạn:** bước nào thực thi CPU, bước nào gọi I/O, có bước nào vừa làm cả hai?
-2. **Chọn executor tường minh:** phần đọc blocking dùng I/O executor; phần biến đổi/tổng hợp nặng dùng CPU executor.
-3. **Diễn tả phụ thuộc qua Future:** dùng `thenApplyAsync` và `thenCompose`, hạn chế `get()/join()` ở worker.
-4. **Giới hạn tải:** xác định số thread, queue, request đang xử lý, connection pool và bộ nhớ của dữ liệu trung gian.
-5. **Xử lý lỗi và deadline:** tách lỗi I/O, lỗi dữ liệu, lỗi quá tải; đặt timeout đúng tầng và quy tắc dọn dẹp.
-6. **Quản lý vòng đời:** dùng chung executor đúng phạm vi và đóng khi tác vụ/dịch vụ kết thúc.
-7. **Kiểm chứng:** đo throughput, latency và tài nguyên; so sánh kết quả tổng hợp với dữ liệu gốc ở cả trường hợp bình thường và lỗi.
+1. **Separate stages:** which step executes CPU work, which calls I/O, and does any step do both?
+2. **Choose executors explicitly:** blocking reads use an I/O executor; heavy transforms/aggregations use a CPU executor.
+3. **Express dependencies via Futures:** use `thenApplyAsync` and `thenCompose`, avoiding `get()/join()` inside workers.
+4. **Bound load:** determine thread counts, queues, in-flight requests, connection pools, and intermediate data memory.
+5. **Handle errors and deadlines:** separate I/O errors, data errors, and overload errors; place timeouts at the right layers and define cleanup rules.
+6. **Manage lifecycles:** share executors within the proper scope and shut them down when the job or service terminates.
+7. **Verify:** measure throughput, latency, and resource usage; reconcile aggregated results against source data in both normal and failure cases.
 
-**Ghi nhớ:** tách CPU-bound khỏi I/O-bound là cách **đặt mỗi giai đoạn vào cơ chế thực thi phù hợp**. `CompletableFuture` giúp nối các giai đoạn bất đồng bộ; executor và giới hạn tải giúp ứng dụng sử dụng tài nguyên có kiểm soát. Độ đúng của kết quả, quy tắc xử lý lỗi và đo đạc thực tế quyết định pipeline có đủ tin cậy khi vận hành hay không.
+**Key takeaway:** separating CPU-bound from I/O-bound work is how you **place each stage onto the right execution mechanism**. `CompletableFuture` connects stages asynchronously; executors and load limits keep resource usage under control. Result correctness, error-handling rules, and real-world measurements determine whether a pipeline is reliable in production.

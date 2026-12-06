@@ -1,44 +1,44 @@
-# Hiểu workspace của nền tảng quản lý và khác biệt với CLI workspace
+# Understanding Managed Platform Workspaces vs. CLI Workspaces
 
-Trong HCP Terraform, workspace là đơn vị quản trị một lần triển khai hạ tầng: nó gắn cấu hình Terraform với state, lịch sử runs, biến, quyền truy cập và các thiết lập vận hành. Workspace của nền tảng vì vậy có vai trò rộng hơn một tên state.
+In HCP Terraform, a workspace is the unit for managing an infrastructure deployment: it ties a Terraform configuration to state, run history, variables, access permissions, and operational settings. A platform workspace therefore plays a much broader role than just a state name.
 
-Terraform CLI cũng có khái niệm workspace, nhưng CLI workspace chủ yếu tạo nhiều state độc lập từ cùng một root module và backend. Nó không tự tạo một không gian quản trị riêng với VCS connection, variable sets, run history hay RBAC. Hiểu đúng hai khái niệm giúp chọn đúng cách tổ chức môi trường, phân quyền và điều phối plan/apply.
+Terraform CLI also has a workspace concept, but a CLI workspace primarily creates multiple independent states from the same root module and backend. It does not create a dedicated management space with VCS connections, variable sets, run history, or RBAC. Understanding both concepts accurately helps you choose the right way to organize environments, assign permissions, and orchestrate plan/apply workflows.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích workspace của HCP Terraform là đơn vị quản trị cấu hình, state và quy trình runs.
-- Phân biệt HCP Terraform workspace với Terraform CLI workspace.
-- Hiểu mối quan hệ giữa organization, project và workspace.
-- Nhận diện các cách kích hoạt run qua VCS, CLI và API.
-- Phân biệt remote, agent và local execution mode.
-- Quản lý workspace variables, environment variables và variable sets.
-- Thiết kế quyền truy cập workspace theo team và trách nhiệm.
-- Hiểu state versions, locking, run queue và workspace locking.
-- Chia sẻ dữ liệu giữa các workspace và điều phối thay đổi liên workspace.
-- Chọn mô hình workspace phù hợp với môi trường, ownership và ranh giới bảo mật.
+- Explain how an HCP Terraform workspace serves as the management unit for configurations, state, and run workflows.
+- Distinguish an HCP Terraform workspace from a Terraform CLI workspace.
+- Understand the relationship among organization, project, and workspace.
+- Identify ways to trigger runs via VCS, CLI, and API.
+- Distinguish remote, agent, and local execution modes.
+- Manage workspace variables, environment variables, and variable sets.
+- Design workspace access permissions by team and responsibility.
+- Understand state versions, locking, run queues, and workspace locking.
+- Share data between workspaces and coordinate cross-workspace changes.
+- Select a workspace model suited to environments, ownership, and security boundaries.
 
-## 2. Workspace trong HCP Terraform là gì?
+## 2. What is a workspace in HCP Terraform?
 
-### 2.1. Một đơn vị quản trị triển khai
+### 2.1. A deployment management unit
 
-Một HCP Terraform workspace đại diện cho một phạm vi hạ tầng được quản lý bằng một cấu hình Terraform và state tương ứng. Workspace tập hợp nhiều thông tin vận hành:
+An HCP Terraform workspace represents an infrastructure scope managed by a Terraform configuration and its corresponding state. A workspace brings together multiple operational details:
 
-- Cấu hình nguồn: repository VCS và working directory, hoặc cấu hình được gửi qua CLI/API.
-- State hiện tại và các state versions trước đó.
-- Lịch sử runs: plan, policy checks, apply và kết quả.
-- Terraform version và provider dependency lock file theo workflow.
-- Terraform variables và environment variables.
-- Variable sets được áp dụng cho workspace.
-- Execution mode, agent pool và các thiết lập run.
-- Quyền của team/user và một số policy/settings liên quan.
+- Source configuration: VCS repository and working directory, or configuration uploaded via CLI/API.
+- Current state and previous state versions.
+- Run history: plans, policy checks, applies, and results.
+- Terraform version and provider dependency lock file according to workflow.
+- Terraform variables and environment variables.
+- Variable sets applied to the workspace.
+- Execution mode, agent pool, and run settings.
+- Team/user permissions and related policies/settings.
 
-Workspace giúp nhóm quản lý vòng đời của một phần hạ tầng từ một giao diện và API thống nhất.
+A workspace helps teams manage the lifecycle of a slice of infrastructure from a unified interface and API.
 
-### 2.2. Workspace thường quản lý một state
+### 2.2. A workspace typically manages one state
 
-Ví dụ tổ chức có các workspace:
+For example, an organization has these workspaces:
 
 ```text
 Organization: acme-platform
@@ -52,59 +52,59 @@ Organization: acme-platform
     Workspace: preview-branch-42
 ```
 
-Mỗi workspace có state riêng. `orders-prod` và `orders-dev` có thể dùng cùng một module source nhưng theo dõi các resource instance khác nhau, có variables, credentials và quyền truy cập khác nhau.
+Each workspace has its own state. `orders-prod` and `orders-dev` can use the same module source while tracking different resource instances, with separate variables, credentials, and access permissions.
 
-Project giúp nhóm các workspace có liên quan. Nó không gộp state của chúng thành một state chung.
+Projects help group related workspaces. They do not merge those workspaces' states into a single shared state.
 
-### 2.3. Workspace không phải thư mục source code
+### 2.3. A workspace is not a source code directory
 
-Workspace có thể trỏ đến repository và working directory, nhưng bản thân workspace không phải một bản sao thư mục trên máy developer. Nhiều workspace có thể dùng cùng repository và cùng working directory, chỉ khác variables, credentials, execution settings hoặc state.
+A workspace can point to a repository and working directory, but the workspace itself is not a copy of a folder on a developer's machine. Multiple workspaces can use the same repository and the same working directory, differing only in variables, credentials, execution settings, or state.
 
-Ngược lại, một repository có thể chứa nhiều root module. Các workspace khác nhau có thể trỏ đến các working directory khác nhau nếu thiết kế triển khai yêu cầu.
+Conversely, a single repository can contain multiple root modules. Different workspaces can point to different working directories if the deployment design requires it.
 
-### 2.4. Workspace không phải cloud account
+### 2.4. A workspace is not a cloud account
 
-Tạo workspace `prod` không tự tạo AWS account, Azure subscription hoặc Google Cloud project. Identity và quyền cloud đến từ credentials, workload identity hoặc role được cấu hình cho run.
+Creating a `prod` workspace does not automatically create an AWS account, Azure subscription, or Google Cloud project. Cloud identity and permissions come from credentials, workload identity, or roles configured for the run.
 
-Muốn production có ranh giới bảo mật rõ, phải kết hợp workspace permissions, backend/state access, provider identity, project/team access và approval policy.
+To establish a clear security boundary for production, you must combine workspace permissions, backend/state access, provider identity, project/team access, and approval policies.
 
-## 3. Phân cấp organization, project và workspace
+## 3. Organization, project, and workspace hierarchy
 
 ### 3.1. Organization
 
-Organization là vùng quản trị cấp cao trong HCP Terraform. Nó chứa projects, workspaces, teams, variable sets, policies và các thiết lập dùng chung theo khả năng của gói dịch vụ.
+An organization is the top-level administrative boundary in HCP Terraform. It contains projects, workspaces, teams, variable sets, policies, and shared settings according to the service plan's capabilities.
 
-Organization thường phản ánh một đơn vị doanh nghiệp hoặc ranh giới quản trị. Quyền ở cấp organization có thể ảnh hưởng nhiều workspace nên cần được cấp có chủ đích.
+An organization typically reflects a business unit or governance boundary. Organization-level permissions can affect many workspaces and should be granted deliberately.
 
 ### 3.2. Project
 
-Project nhóm các workspace theo sản phẩm, môi trường, nhóm sở hữu hoặc domain. Ví dụ:
+A project groups workspaces by product, environment, owning team, or domain. For example:
 
-- `network-platform`: các workspace quản lý mạng dùng chung.
-- `commerce`: các workspace của hệ thống thương mại.
-- `sandbox`: workspace thử nghiệm có vòng đời ngắn.
+- `network-platform`: workspaces managing shared networking.
+- `commerce`: workspaces for the commerce system.
+- `sandbox`: short-lived experimental workspaces.
 
-Project giúp tổ chức inventory và áp dụng một số thiết lập hoặc quyền ở phạm vi nhóm. Nó không thay thế state riêng của từng workspace.
+Projects help organize inventory and apply certain settings or permissions at a group level. They do not replace the separate state of each workspace.
 
 ### 3.3. Workspace
 
-Workspace là nơi cấu hình một lần triển khai cụ thể: source, variables, state, run settings, permissions và history. Đây thường là đơn vị để theo dõi ai đã plan/apply hạ tầng nào và run đó sử dụng input nào.
+A workspace is where a specific deployment is configured: source, variables, state, run settings, permissions, and history. It is typically the unit used to track who planned/applied which infrastructure and which inputs that run used.
 
-### 3.4. Bảng phân biệt
+### 3.4. Comparison table
 
-| Thành phần | Vai trò | Phạm vi điển hình |
+| Component | Role | Typical scope |
 |---|---|---|
-| Organization | Ranh giới quản trị cấp cao | Teams, policies, projects, workspaces |
-| Project | Nhóm các workspace liên quan | Domain, sản phẩm hoặc môi trường |
-| Workspace | Đơn vị quản lý một cấu hình triển khai và state | Runs, variables, state, permissions, settings |
-| Root module | Bộ cấu hình Terraform được chạy | HCL, modules, providers, resources |
-| CLI workspace | Một state instance trong root module/backend | State context được chọn bằng Terraform CLI |
+| Organization | Top-level governance boundary | Teams, policies, projects, workspaces |
+| Project | Group of related workspaces | Domain, product, or environment |
+| Workspace | Unit managing one deployment configuration and state | Runs, variables, state, permissions, settings |
+| Root module | The Terraform configuration being executed | HCL, modules, providers, resources |
+| CLI workspace | One state instance within a root module/backend | State context selected via Terraform CLI |
 
-## 4. HCP Terraform workspace khác CLI workspace như thế nào?
+## 4. How does an HCP Terraform workspace differ from a CLI workspace?
 
 ### 4.1. CLI workspace
 
-Terraform CLI workspace tạo nhiều state trong cùng một root module và backend. Các workspace dùng chung source HCL và provider configuration; giá trị input có thể được cấp khác nhau.
+Terraform CLI workspaces create multiple states within the same root module and backend. The workspaces share the HCL source and provider configuration; input values can be supplied differently.
 
 ```bash
 terraform workspace list
@@ -113,46 +113,46 @@ terraform workspace select prod
 terraform workspace show
 ```
 
-CLI workspace chủ yếu giải quyết việc tách state cho các bản sao của cùng cấu hình. Nó không tự cung cấp RBAC độc lập, VCS integration, run queue hoặc variable sets.
+CLI workspaces primarily solve separating state for copies of the same configuration. They do not natively provide independent RBAC, VCS integration, a run queue, or variable sets.
 
 ### 4.2. HCP Terraform workspace
 
-HCP Terraform workspace là một đối tượng trên nền tảng. Ngoài state, nó còn có thể quản lý:
+An HCP Terraform workspace is a platform object. Beyond state, it can manage:
 
-- Kết nối VCS và working directory.
-- Variables và variable sets.
-- Run history, plan logs và apply approvals.
-- Execution mode và agent pool.
+- VCS connection and working directory.
+- Variables and variable sets.
+- Run history, plan logs, and apply approvals.
+- Execution mode and agent pool.
 - Team permissions.
-- Run triggers, auto-apply và các thiết lập workspace khác.
+- Run triggers, auto-apply, and other workspace settings.
 
-Vì vậy, hai HCP workspaces có thể dùng cùng HCL nhưng có quyền, credentials, state và quy trình phê duyệt riêng.
+Therefore, two HCP workspaces can use the same HCL while having separate permissions, credentials, state, and approval workflows.
 
-### 4.3. So sánh trực tiếp
+### 4.3. Direct comparison
 
-| Tiêu chí | Terraform CLI workspace | HCP Terraform workspace |
+| Criterion | Terraform CLI workspace | HCP Terraform workspace |
 |---|---|---|
-| Đối tượng | State context trong một working directory/backend | Đối tượng quản trị trên nền tảng |
-| State | Một state riêng cho mỗi CLI workspace | State và state history riêng của workspace |
-| HCL | Dùng chung root module | Có thể dùng chung repo/working directory hoặc cấu hình riêng |
-| Variables | Cấp qua tfvars, environment hoặc CLI | Workspace variables, variable sets và environment |
-| VCS integration | Không tự quản lý | Có thể kết nối repo và tạo runs theo commit |
-| Run history | Chủ yếu ở terminal/CI bên ngoài | Có lịch sử runs và kết quả trên nền tảng |
-| Permissions | Phụ thuộc filesystem/backend/cloud credentials | Có workspace/project/team permissions |
-| Approval/policy | Tự tổ chức trong CI hoặc quy trình ngoài | Có workflow approvals/policy theo cấu hình và gói dịch vụ |
-| Execution | CLI chạy tại nơi người dùng gọi lệnh | Có remote, agent hoặc local execution mode |
+| Nature | State context within a working directory/backend | Administrative object on the platform |
+| State | One separate state per CLI workspace | Workspace's own state and state history |
+| HCL | Shares root module | Can share repo/working directory or have its own configuration |
+| Variables | Supplied via tfvars, environment, or CLI | Workspace variables, variable sets, and environment |
+| VCS integration | Not self-managed | Can connect to a repo and trigger runs on commits |
+| Run history | Primarily in external terminal/CI | Platform-hosted run history and results |
+| Permissions | Depends on filesystem/backend/cloud credentials | Workspace/project/team permissions |
+| Approval/policy | Self-organized in CI or external processes | Workflow approvals/policies per configuration and service tier |
+| Execution | CLI runs where the user invokes commands | Remote, agent, or local execution modes |
 
-### 4.4. Một HCP workspace không đồng nghĩa một CLI workspace
+### 4.4. An HCP workspace is not synonymous with a CLI workspace
 
-HCP Terraform workspace là đơn vị quản trị. CLI workspace là một khái niệm của Terraform CLI. Khi dùng remote backend/cloud integration, CLI có thể ánh xạ workspace context tới workspace trên HCP Terraform theo cấu hình backend hoặc `cloud` block.
+An HCP Terraform workspace is a management unit. A CLI workspace is a Terraform CLI concept. When using remote backend/cloud integration, the CLI can map a workspace context to a workspace on HCP Terraform according to the backend or `cloud` block configuration.
 
-Việc ánh xạ đó không làm hai khái niệm trở thành một. Quyền truy cập, run history và settings vẫn thuộc HCP workspace; CLI workspace vẫn là cách Terraform CLI chọn state context.
+That mapping does not make the two concepts identical. Access permissions, run history, and settings still belong to the HCP workspace; the CLI workspace remains the way Terraform CLI selects a state context.
 
-## 5. Cấu hình kết nối HCP Terraform
+## 5. Configuring the HCP Terraform connection
 
-### 5.1. Dùng `cloud` block
+### 5.1. Using the `cloud` block
 
-Root module có thể khai báo organization và workspace cụ thể:
+A root module can specify an organization and a specific workspace:
 
 ```hcl
 terraform {
@@ -166,11 +166,11 @@ terraform {
 }
 ```
 
-Trong mô hình này, cấu hình root module được liên kết với workspace `orders-prod` trong organization `acme-platform`.
+In this model, the root module configuration is linked to the `orders-prod` workspace in the `acme-platform` organization.
 
-### 5.2. Ánh xạ bằng workspace prefix
+### 5.2. Mapping with a workspace prefix
 
-Khi muốn dùng cùng một root configuration với nhiều workspace HCP có chung prefix, có thể dùng dạng prefix:
+When using the same root configuration with multiple HCP workspaces sharing a prefix, you can use the prefix form:
 
 ```hcl
 terraform {
@@ -184,38 +184,38 @@ terraform {
 }
 ```
 
-CLI workspace context có thể được ánh xạ sang workspace HCP có tên bắt đầu bằng prefix theo quy tắc của cấu hình cloud integration. Cần xác minh tên workspace đích trước khi chạy; không suy đoán mapping từ tên môi trường.
+The CLI workspace context can be mapped to an HCP workspace whose name starts with the prefix according to the cloud integration rules. Verify the target workspace name before running; do not guess the mapping from environment names.
 
-### 5.3. Không trộn cấu hình backend và cloud block
+### 5.3. Do not mix backend and cloud blocks
 
-`cloud` block là cách cấu hình HCP Terraform integration trong các phiên bản CLI hỗ trợ. `backend "remote"` là một cách cấu hình backend khác. Không khai báo đồng thời hai cấu hình backend cho cùng root module.
+The `cloud` block is the way to configure HCP Terraform integration in supported CLI versions. `backend "remote"` is a different backend configuration method. Do not declare both backend configurations for the same root module.
 
-Khi chuyển từ local backend hoặc backend khác sang HCP Terraform, dùng quy trình `terraform init` và migration được hướng dẫn cho phiên bản CLI hiện hành. Backup state trước khi di chuyển.
+When migrating from a local backend or another backend to HCP Terraform, follow the `terraform init` and migration workflow documented for your CLI version. Back up state before migrating.
 
-### 5.4. HCP workspace được cấu hình trên nền tảng
+### 5.4. HCP workspaces are configured on the platform
 
-Ngoài HCL, workspace còn có các thiết lập được quản lý trên UI/API như VCS repository, working directory, variables, execution mode và permissions. Cần xác định rõ thiết lập nào là source of truth trong Git và thiết lập nào do administrator quản lý trên nền tảng.
+Beyond HCL, a workspace has settings managed via UI/API such as VCS repository, working directory, variables, execution mode, and permissions. Clearly define which settings have Git as the source of truth and which are managed by administrators on the platform.
 
-## 6. Các cách kích hoạt runs
+## 6. Ways to trigger runs
 
 ### 6.1. VCS-driven workflow
 
-Workspace được kết nối với repository. Khi có commit hoặc pull request phù hợp, HCP Terraform có thể tạo run để plan cấu hình tương ứng.
+The workspace is connected to a repository. On matching commits or pull requests, HCP Terraform can create a run to plan the corresponding configuration.
 
-Quy trình thường gồm:
+Typical workflow:
 
-1. Developer mở pull request.
-2. VCS gửi webhook đến HCP Terraform.
-3. Workspace tạo speculative plan hoặc run theo cấu hình.
-4. Team review plan và policy results.
-5. Sau khi merge, workspace tạo run chính thức.
-6. Apply diễn ra theo auto-apply hoặc approval.
+1. Developer opens a pull request.
+2. VCS sends a webhook to HCP Terraform.
+3. Workspace creates a speculative plan or run per configuration.
+4. Team reviews the plan and policy results.
+5. After merging, the workspace creates a confirmed run.
+6. Apply proceeds via auto-apply or approval.
 
-VCS-driven workflow tạo liên kết giữa commit, plan và apply. Nó phù hợp khi Git là nơi quản lý thay đổi HCL chính.
+A VCS-driven workflow links commits, plans, and applies. It fits when Git is the primary place where HCL changes are managed.
 
 ### 6.2. CLI-driven workflow
 
-Developer hoặc CI dùng Terraform CLI để khởi tạo run với workspace HCP được cấu hình:
+Developers or CI use Terraform CLI to trigger runs against a configured HCP workspace:
 
 ```bash
 terraform init
@@ -223,73 +223,73 @@ terraform plan
 terraform apply
 ```
 
-Với remote execution, CLI gửi cấu hình và yêu cầu run lên HCP Terraform; nền tảng thực hiện plan/apply theo execution mode. Cách gọi lệnh trông giống workflow local nhưng run logs, state và policy được quản lý tập trung.
+With remote execution, the CLI sends the configuration and run request to HCP Terraform; the platform performs plan/apply according to the execution mode. Invoking the commands looks like a local workflow, while run logs, state, and policies are managed centrally.
 
 ### 6.3. API-driven workflow
 
-Pipeline hoặc hệ thống tự động có thể gọi HCP Terraform API để tạo configuration version, upload cấu hình và khởi tạo run.
+Pipelines or automation systems can call the HCP Terraform API to create a configuration version, upload configuration, and trigger a run.
 
-API-driven phù hợp khi cấu hình được tạo bởi hệ thống khác hoặc cần tích hợp với release orchestrator. Token API phải được bảo vệ, giới hạn scope và luân chuyển theo policy.
+API-driven fits when configurations are generated by another system or need integration with a release orchestrator. API tokens must be protected, scoped, and rotated according to policy.
 
-### 6.4. Chọn workflow
+### 6.4. Choosing a workflow
 
-| Workflow | Nguồn kích hoạt | Phù hợp khi |
+| Workflow | Trigger source | Suitable when |
 |---|---|---|
-| VCS-driven | Commit, branch hoặc pull request | Git là source of truth của cấu hình |
-| CLI-driven | Người dùng hoặc CI gọi Terraform CLI | Cần trải nghiệm CLI và HCP quản lý run/state |
-| API-driven | Release system hoặc platform API | Cần tích hợp sâu vào hệ thống tự động |
+| VCS-driven | Commit, branch, or pull request | Git is the configuration source of truth |
+| CLI-driven | User or CI invokes Terraform CLI | You want the CLI experience with HCP managing runs/state |
+| API-driven | Release system or platform API | Deep integration with automation systems is required |
 
-Không nên để nhiều workflow cùng có quyền apply lên một workspace mà không có quy tắc ownership và concurrency rõ ràng.
+Avoid allowing multiple workflows to apply to the same workspace without clear ownership and concurrency rules.
 
 ## 7. Execution modes
 
-HCP Terraform hỗ trợ các mô hình thực thi khác nhau. Tên và chi tiết có thể thay đổi theo sản phẩm/phiên bản, nhưng ba mô hình thường gặp là remote, agent và local.
+HCP Terraform supports different execution models. Names and details may vary by product/version, but the three common modes are remote, agent, and local.
 
 ### 7.1. Remote execution
 
-Với remote execution, HCP Terraform chạy Terraform trong môi trường thực thi do nền tảng quản lý.
+With remote execution, HCP Terraform runs Terraform in a platform-managed execution environment.
 
-Ưu điểm:
+Advantages:
 
-- CLI và máy developer không cần giữ toàn bộ môi trường apply.
-- Run logs, state và workflow tập trung.
-- Dễ kết hợp policy, approval và run history.
-- Có thể chuẩn hóa Terraform version và biến theo workspace.
+- The CLI and developer machines do not need to maintain the entire apply environment.
+- Run logs, state, and workflows are centralized.
+- Easy to combine with policies, approvals, and run history.
+- Terraform version and variables can be standardized per workspace.
 
-Cần bảo đảm runner remote có network access đến API của provider và các dịch vụ phụ thuộc.
+Ensure the remote runner has network access to provider APIs and dependent services.
 
 ### 7.2. Agent execution
 
-Agent execution dùng agent do tổ chức vận hành để chạy Terraform trong network riêng. Đây là lựa chọn khi runner cần truy cập private endpoints, private cloud APIs hoặc dịch vụ chỉ có thể truy cập từ mạng nội bộ.
+Agent execution uses an organization-operated agent to run Terraform inside a private network. This is the choice when runners need to access private endpoints, private cloud APIs, or services reachable only from internal networks.
 
-Agent cần được cập nhật, giám sát và cấp quyền tối thiểu. Agent pool nên được gắn với workspace/project phù hợp; không dùng một agent identity toàn quyền cho mọi môi trường nếu không cần.
+Agents must be kept updated, monitored, and granted least-privilege access. Agent pools should be associated with appropriate workspaces/projects; avoid using one all-privileged agent identity for every environment unnecessarily.
 
 ### 7.3. Local execution
 
-Local execution chạy Terraform trên máy hoặc runner do người dùng/CI quản lý. HCP Terraform vẫn có thể quản lý state và workspace metadata, nhưng môi trường chạy, network, binary và credentials phụ thuộc runner local.
+Local execution runs Terraform on a user- or CI-managed machine or runner. HCP Terraform can still manage state and workspace metadata, while the runtime environment, network, binary, and credentials depend on the local runner.
 
-Local execution cần quy trình bảo vệ credentials và log tương tự CI truyền thống. Tránh cho developer laptop có quyền apply production nếu quy trình yêu cầu apply tập trung.
+Local execution requires credential and log protection procedures similar to traditional CI. Avoid giving developer laptops permission to apply production if policy requires centralized applies.
 
-### 7.4. Chọn execution mode theo network và trust
+### 7.4. Choosing an execution mode by network and trust
 
-| Yêu cầu | Mode thường cân nhắc |
+| Requirement | Typical mode to consider |
 |---|---|
-| API public, muốn HCP quản lý runner | Remote |
-| Cần truy cập private network từ môi trường tổ chức | Agent |
-| Có runner CI đặc thù và muốn thực thi tại đó | Local |
+| Public APIs, want HCP to manage runners | Remote |
+| Need private network access from the organization's environment | Agent |
+| Have specialized CI runners and want execution there | Local |
 
-Execution mode không tự quyết định cloud permissions. Provider identity và backend/state access vẫn phải được cấu hình riêng.
+The execution mode does not decide cloud permissions on its own. Provider identity and backend/state access must still be configured separately.
 
-## 8. Workspace variables và variable sets
+## 8. Workspace variables and variable sets
 
 ### 8.1. Terraform variables
 
-Terraform variables là input khai báo trong HCL bằng `variable` block. Giá trị có thể được cấp tại workspace hoặc qua các cơ chế khác.
+Terraform variables are inputs declared in HCL via `variable` blocks. Values can be provided at the workspace level or through other mechanisms.
 
 ```hcl
 variable "environment" {
   type        = string
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
 }
 
 variable "instance_type" {
@@ -298,216 +298,216 @@ variable "instance_type" {
 }
 ```
 
-Workspace có thể lưu giá trị Terraform variables để cung cấp cho runs của workspace đó.
+A workspace can store Terraform variable values to supply to runs in that workspace.
 
 ### 8.2. Environment variables
 
-Environment variables được đặt trong môi trường thực thi của Terraform. Chúng có thể dùng cho provider authentication, Terraform CLI behavior hoặc các công cụ được gọi trong run.
+Environment variables are set in Terraform's execution environment. They can be used for provider authentication, Terraform CLI behavior, or tools invoked during a run.
 
-Ví dụ một provider có thể nhận credentials từ biến môi trường do workload identity hoặc secret integration cung cấp. Không commit credential vào HCL hoặc variable file.
+For example, a provider may receive credentials from environment variables provided by workload identity or secret integration. Never commit credentials into HCL or variable files.
 
 ### 8.3. Sensitive variables
 
-Workspace variables có thể được đánh dấu sensitive để che giá trị trong giao diện và log theo khả năng nền tảng. Sensitive flag không phải cơ chế mã hóa thay thế backend security; cần bảo vệ quyền đọc, state, plan và output.
+Workspace variables can be marked sensitive to mask values in the UI and logs according to platform capabilities. The sensitive flag is not an encryption mechanism that replaces backend security; protect read permissions, state, plans, and outputs.
 
-Không dùng workspace variable để chia sẻ secret giữa nhiều workspace nếu điều đó tạo quyền truy cập rộng hơn nhu cầu. Dùng secret manager hoặc dynamic credentials khi phù hợp.
+Do not use workspace variables to share secrets across multiple workspaces if doing so creates broader access than required. Use a secret manager or dynamic credentials when appropriate.
 
 ### 8.4. Variable sets
 
-Variable set cho phép tái sử dụng một nhóm Terraform variables hoặc environment variables trên nhiều workspace trong phạm vi được chỉ định.
+A variable set allows reusing a group of Terraform variables or environment variables across multiple workspaces within a designated scope.
 
-Ví dụ một variable set có thể chứa region mặc định, naming prefix hoặc thông tin cấu hình chung không nhạy cảm. Variable set khác có thể chứa cấu hình credentials/dynamic identity theo chính sách tổ chức.
+For example, one variable set can hold default regions, naming prefixes, or shared non-sensitive settings. Another variable set can hold credentials/dynamic identity configuration per organizational policy.
 
-Variable set giúp tránh nhập lại cùng một giá trị ở nhiều workspace, nhưng cũng có thể mở rộng phạm vi ảnh hưởng khi cập nhật. Trước khi gắn set cho nhiều workspace, xác định owner, scope và cách xử lý biến trùng tên.
+Variable sets avoid re-entering the same values in every workspace, but they can also widen blast radius when updated. Before attaching a set to multiple workspaces, clarify the owner, scope, and how duplicate variable names are handled.
 
-### 8.5. Quản lý precedence
+### 8.5. Managing precedence
 
-Khi cùng một biến được đặt ở nhiều nơi, giá trị cuối cùng phụ thuộc quy tắc precedence của HCP Terraform và loại variable set/workspace variable được dùng. Không dựa vào giả định thứ tự nếu chưa kiểm tra tài liệu phiên bản hiện hành.
+When the same variable is set in multiple places, the final value depends on HCP Terraform precedence rules and the type of variable set/workspace variable used. Do not rely on assumed ordering without verifying the current version's documentation.
 
-Giữ một nguồn chuẩn cho mỗi biến quan trọng. Tránh khai báo cùng một secret ở organization, project, workspace và CI environment nếu không có lý do rõ ràng.
+Maintain a single authoritative source for each critical variable. Avoid declaring the same secret in the organization, project, workspace, and CI environment without a clear reason.
 
-### 8.6. Biến dùng chung và biến riêng
+### 8.6. Shared vs. dedicated variables
 
-| Loại dữ liệu | Nơi phù hợp |
+| Data type | Appropriate place |
 |---|---|
-| Region hoặc naming convention dùng chung | Variable set có scope phù hợp |
-| Instance size riêng của ứng dụng | Workspace variable hoặc tfvars |
-| Environment name | Workspace variable hoặc input từ pipeline |
-| Secret ngắn hạn | Dynamic credentials/workload identity |
-| Secret tĩnh bắt buộc | Secret integration hoặc sensitive variable được bảo vệ |
+| Shared region or naming convention | Variable set with an appropriate scope |
+| Application-specific instance size | Workspace variable or tfvars |
+| Environment name | Workspace variable or pipeline input |
+| Short-lived secret | Dynamic credentials/workload identity |
+| Mandatory static secret | Secret integration or protected sensitive variable |
 
-## 9. Permissions và RBAC
+## 9. Permissions and RBAC
 
-### 9.1. Quyền cần được thiết kế theo vai trò
+### 9.1. Permissions should be designed by role
 
-Không phải mọi người cần truy cập workspace đều cần quyền apply. Tách vai trò:
+Not everyone who needs access to a workspace needs apply permissions. Separate roles:
 
-- Người xem: đọc workspace metadata, run history hoặc output được phép.
-- Người tạo plan: khởi tạo và xem plan, không nhất thiết có quyền apply.
-- Người apply: có quyền phê duyệt/thực hiện thay đổi theo workflow.
-- Workspace administrator: quản lý variables, settings và permissions.
-- Organization/project administrator: quản lý cấu trúc và quyền ở phạm vi rộng hơn.
+- Viewer: read workspace metadata, run history, or allowed outputs.
+- Planner: initiate and view plans, without necessarily having apply rights.
+- Applier: authorized to approve/execute changes per workflow.
+- Workspace administrator: manage variables, settings, and permissions.
+- Organization/project administrator: manage structure and permissions at a broader scope.
 
-Tên permission cụ thể phụ thuộc loại token, team access và tính năng/gói dịch vụ. Thiết kế theo hành động cần thiết thay vì cấp quyền rộng theo chức danh.
+Exact permission names depend on token type, team access, and features/service tiers. Design around required actions rather than granting broad access by job title.
 
 ### 9.2. Team access
 
-Teams có thể được cấp quyền vào organization, project hoặc workspace theo mô hình quản trị. Ưu tiên gán quyền qua team thay vì thêm user riêng lẻ nếu tổ chức đã quản lý membership tập trung.
+Teams can be granted permissions on an organization, project, or workspace according to the governance model. Prefer assigning permissions via teams rather than adding individual users if the organization manages membership centrally.
 
-Review định kỳ thành viên team, quyền workspace và token tồn tại lâu. Khi một người chuyển nhóm hoặc rời tổ chức, quyền cần được thu hồi đồng bộ.
+Periodically review team members, workspace permissions, and long-lived tokens. When someone changes teams or leaves the organization, revoke permissions in sync.
 
-### 9.3. Tách quyền dev và prod
+### 9.3. Separating dev and prod permissions
 
-Ví dụ:
+Example:
 
-| Team | Workspace dev | Workspace prod |
+| Team | Dev workspace | Prod workspace |
 |---|---|---|
-| Application developers | Plan và quản lý dev theo policy | Read/plan giới hạn hoặc không có quyền |
-| Production operators | Read/plan | Apply theo approval |
-| Platform administrators | Admin theo phạm vi platform | Admin có kiểm soát |
+| Application developers | Plan and manage dev per policy | Limited read/plan or no access |
+| Production operators | Read/plan | Apply with approval |
+| Platform administrators | Admin within platform scope | Controlled admin |
 | Security auditors | Read-only/audit | Read-only/audit |
 
-Production cần protected workflow, approval và provider identity riêng. Đặt tên workspace `prod` không tự bảo đảm các quyền này.
+Production needs protected workflows, approvals, and separate provider identities. Naming a workspace `prod` does not enforce these protections by itself.
 
 ### 9.4. API tokens
 
-User, team và organization tokens có phạm vi và vòng đời khác nhau. Dùng loại token phù hợp với automation, giới hạn quyền, đặt expiration/rotation và lưu trong secret store.
+User, team, and organization tokens have different scopes and lifecycles. Use the right token type for automation, limit permissions, set expiration/rotation, and store in a secret store.
 
-Không đặt token trong repository, command line history hoặc log. Ưu tiên workload identity hoặc cơ chế xác thực không cần token dài hạn nếu môi trường hỗ trợ.
+Never place tokens in repositories, command-line history, or logs. Prefer workload identity or authentication mechanisms that do not require long-lived tokens when supported.
 
-## 10. State, state versions và locking trong HCP Terraform
+## 10. State, state versions, and locking in HCP Terraform
 
 ### 10.1. State versions
 
-HCP Terraform lưu lịch sử state versions cho workspace. Lịch sử giúp theo dõi thay đổi và hỗ trợ recovery theo khả năng nền tảng.
+HCP Terraform stores state version history for a workspace. History helps track changes and supports recovery according to platform capabilities.
 
-State version có thể chứa secret và topology nội bộ. Quyền xem state version cần được giới hạn tương tự quyền đọc backend state.
+State versions can contain secrets and internal topology. Permission to view state versions must be restricted similarly to backend state read access.
 
-### 10.2. State locking và run queue
+### 10.2. State locking and run queue
 
-Workspace điều phối runs để tránh nhiều thao tác đồng thời gây ghi state xung đột. Runs có thể chờ trong queue hoặc bị hủy theo trạng thái/thiết lập workflow.
+The workspace coordinates runs to prevent concurrent operations from causing conflicting state writes. Runs may wait in the queue or be canceled depending on workflow status/settings.
 
-Locking không thay thế phân quyền. Người không có quyền apply vẫn không nên có quyền thay đổi state; người có quyền đọc state vẫn cần được kiểm soát riêng.
+Locking does not replace access control. Users without apply rights should still not be able to modify state; users with state read access still need separate controls.
 
 ### 10.3. Workspace locking
 
-Workspace có thể được khóa để ngăn các run mới trong thời gian bảo trì hoặc migration. Workspace lock là cơ chế vận hành ở cấp workspace, khác với state lock bên trong backend.
+A workspace can be locked to prevent new runs during maintenance or migrations. A workspace lock is an operational mechanism at the workspace level, distinct from backend state locking.
 
-Trước khi khóa, thông báo cho team và xác định run đang hoạt động. Khi mở khóa, kiểm tra trạng thái state và run queue để tránh kích hoạt một loạt thay đổi chưa review.
+Before locking, notify the team and identify active runs. When unlocking, inspect state status and the run queue to avoid triggering a wave of unreviewed changes.
 
-### 10.4. Khôi phục state
+### 10.4. State recovery
 
-Khi cần phục hồi, xác định đúng workspace và state version, đánh giá các apply xảy ra sau version đó và phối hợp owner. Không khôi phục snapshot cũ một cách máy móc nếu remote infrastructure đã thay đổi kể từ thời điểm backup.
+When recovery is needed, identify the exact workspace and state version, evaluate applies that occurred after that version, and coordinate with the owner. Do not mechanically restore an old snapshot if remote infrastructure has changed since the backup.
 
-State recovery cần audit trail và approval theo policy của tổ chức.
+State recovery requires an audit trail and approval per organizational policy.
 
-## 11. Run lifecycle và approvals
+## 11. Run lifecycle and approvals
 
-### 11.1. Run là một lần đánh giá cấu hình
+### 11.1. A run is one configuration evaluation
 
-Một run thường đi qua các giai đoạn như:
+A run typically moves through stages such as:
 
-1. Nhận cấu hình/commit và input variables.
-2. Khởi tạo môi trường Terraform và provider plugins.
-3. Refresh state và tạo plan.
-4. Chạy policy checks hoặc cost estimation nếu được cấu hình.
-5. Chờ review/approval nếu workflow yêu cầu.
-6. Apply plan.
-7. Ghi state version và kết quả run.
+1. Receive configuration/commit and input variables.
+2. Initialize Terraform environment and provider plugins.
+3. Refresh state and generate a plan.
+4. Run policy checks or cost estimation if configured.
+5. Wait for review/approval if the workflow requires it.
+6. Apply the plan.
+7. Record the state version and run result.
 
-Chi tiết stage phụ thuộc execution mode, workspace settings và tính năng được bật.
+Stage details depend on execution mode, workspace settings, and enabled features.
 
 ### 11.2. Speculative plan
 
-Speculative plan thường dùng để xem tác động của thay đổi trước khi merge hoặc apply. Nó giúp reviewer đánh giá resource changes mà không thực hiện apply.
+A speculative plan is commonly used to inspect the impact of a change before merging or applying. It helps reviewers assess resource changes without executing an apply.
 
-Plan có thể chứa sensitive data; không chia sẻ log hoặc plan artifact ra ngoài nhóm có quyền.
+Plans can contain sensitive data; do not share logs or plan artifacts outside authorized groups.
 
 ### 11.3. Auto-apply
 
-Auto-apply cho phép workspace apply sau khi plan và các kiểm tra liên quan đạt điều kiện theo cấu hình. Chỉ bật cho workspace có rủi ro phù hợp, policy và quyền rõ ràng.
+Auto-apply lets a workspace apply after the plan and related checks pass configured conditions. Enable it only for workspaces with appropriate risk profiles, policies, and clear permissions.
 
-Production thường cần approval riêng để người chịu trách nhiệm xem plan, policy results và tác động trước apply.
+Production usually requires explicit approval so responsible owners review the plan, policy results, and impact before applying.
 
 ### 11.4. Policy checks
 
-Organization có thể áp dụng policy để kiểm tra plan, ví dụ region được phép, encryption, public exposure hoặc loại instance. Policy enforcement có thể advisory hoặc mandatory tùy nền tảng/cấu hình.
+An organization can apply policies to evaluate plans—for example, allowed regions, encryption, public exposure, or instance types. Policy enforcement can be advisory or mandatory depending on platform/configuration.
 
-Không coi policy check là thay thế mọi validation trong module. Variable validation và pre/postconditions vẫn cần cho contract của module; policy tập trung cho yêu cầu xuyên nhiều workspace.
+Do not treat policy checks as a replacement for all in-module validation. Variable validation and pre/postconditions are still needed for module contracts; policies focus on cross-workspace requirements.
 
-## 12. Run triggers và phụ thuộc giữa workspace
+## 12. Run triggers and cross-workspace dependencies
 
 ### 12.1. Run trigger
 
-Run trigger có thể khởi tạo run ở workspace consumer sau khi workspace producer có thay đổi được áp dụng, theo cấu hình và khả năng nền tảng.
+A run trigger can start a run in a consumer workspace after a producer workspace has changes applied, depending on configuration and platform capabilities.
 
-Ví dụ `network-prod` apply xong có thể kích hoạt plan ở `orders-prod` để đánh giá thay đổi network output.
+For example, after `network-prod` finishes applying, it can trigger a plan in `orders-prod` to evaluate network output changes.
 
-### 12.2. Run trigger không phải transaction liên workspace
+### 12.2. Run triggers are not cross-workspace transactions
 
-Run trigger không biến nhiều workspace thành một state hoặc một transaction atomic. Producer có thể đã apply trong khi consumer plan thất bại; mỗi workspace vẫn có state và run lifecycle riêng.
+Run triggers do not turn multiple workspaces into a single state or an atomic transaction. The producer may have applied while the consumer plan fails; each workspace still maintains its own state and run lifecycle.
 
-Pipeline cần xử lý thứ tự, retry, approval và compatibility của outputs. Không giả định trigger bảo đảm toàn bộ hệ thống triển khai thành công cùng lúc.
+Pipelines must handle ordering, retries, approvals, and output compatibility. Do not assume triggers guarantee the entire system deploys successfully at once.
 
-### 12.3. Remote state và output sharing
+### 12.3. Remote state and output sharing
 
-Consumer có thể dùng `terraform_remote_state` để đọc root outputs của producer, nếu backend permissions cho phép. Nhưng quyền đọc state có thể rộng hơn output cần thiết.
+Consumers can use `terraform_remote_state` to read a producer's root outputs when backend permissions allow. However, state read permission may be broader than the outputs needed.
 
-Khi cần chia sẻ vài giá trị không nhạy cảm, cân nhắc Parameter Store, DNS, service registry hoặc API contract có quyền đọc hẹp. Không truyền secret value qua state outputs.
+When sharing only a few non-sensitive values, consider Parameter Store, DNS, a service registry, or an API contract with narrower read permissions. Do not pass secret values through state outputs.
 
-### 12.4. Tránh dependency vòng
+### 12.4. Avoiding circular dependencies
 
-Không thiết kế workspace A cần output mới của B trong khi B cần output mới của A để apply. Chia contract theo một hướng, tạo bootstrap layer hoặc dùng một registry độc lập để tránh vòng phụ thuộc.
+Do not design workspace A to require new outputs from B while B requires new outputs from A to apply. Split contracts unidirectionally, create a bootstrap layer, or use an independent registry to avoid dependency cycles.
 
-## 13. Chọn mô hình workspace cho nhiều môi trường
+## 13. Choosing a workspace model for multiple environments
 
-### 13.1. Một HCP workspace cho mỗi môi trường
+### 13.1. One HCP workspace per environment
 
-Mô hình thường dễ kiểm soát khi mỗi môi trường cần:
+This model is typically easier to control when each environment needs:
 
-- State riêng.
-- Variables hoặc credentials riêng.
-- Team permissions và approval khác nhau.
-- Run history và audit độc lập.
-- Vòng đời hoặc lịch triển khai khác nhau.
+- Its own state.
+- Separate variables or credentials.
+- Different team permissions and approvals.
+- Independent run history and auditing.
+- Different lifecycles or deployment schedules.
 
-Ví dụ `orders-dev`, `orders-staging`, `orders-prod` có thể dùng cùng source repository nhưng mỗi workspace có variables, identity và state riêng.
+For example, `orders-dev`, `orders-staging`, and `orders-prod` can share the same source repository while each workspace has its own variables, identity, and state.
 
-### 13.2. Một workspace với CLI workspaces
+### 13.2. One workspace with CLI workspaces
 
-CLI workspaces có thể phù hợp khi nhiều bản sao dùng chung root configuration, cùng mô hình quyền và cùng quy trình vận hành; khác biệt chủ yếu là state và input values.
+CLI workspaces can fit when multiple copies share a root configuration, the same permission model, and the same operational workflow; the main differences are state and input values.
 
-Nếu môi trường cần RBAC, approval, VCS settings hoặc provider identity độc lập, chỉ tách CLI workspace có thể chưa đủ.
+If environments need independent RBAC, approvals, VCS settings, or provider identities, separating only by CLI workspace may be insufficient.
 
-### 13.3. Tách root module và workspace
+### 13.3. Splitting root modules and workspaces
 
-Có thể dùng root module riêng cho network, identity, database và application, mỗi root module được quản lý bởi HCP workspace riêng. Các module reusable vẫn có thể được chia sẻ qua registry hoặc repository.
+You can use separate root modules for networking, identity, databases, and applications, each managed by its own HCP workspace. Reusable modules can still be shared via a registry or repository.
 
-Thiết kế này tạo ranh giới ownership rõ hơn nhưng tăng số workspace, pipeline và contract cần quản lý. Chỉ tách khi lifecycle, quyền hoặc blast radius thực sự khác.
+This design establishes clearer ownership boundaries but increases the number of workspaces, pipelines, and contracts to manage. Only split when lifecycles, permissions, or blast radius truly differ.
 
-### 13.4. Ma trận lựa chọn
+### 13.4. Selection matrix
 
-| Tiêu chí | CLI workspaces | HCP workspaces riêng |
+| Criterion | CLI workspaces | Separate HCP workspaces |
 |---|---|---|
-| Cùng HCL và cùng quyền | Phù hợp | Có thể dùng nhưng nhiều quản trị hơn |
-| Credentials khác nhau | Cần tự cấu hình và bảo vệ | Có thể cấu hình theo workspace |
-| Approval khác nhau | Tự tổ chức ngoài CLI workspace | Có thể cấu hình workflow riêng |
-| Run history riêng trên nền tảng | Không tự có | Có |
-| VCS integration riêng | Không tự có | Có |
-| Team permissions khác nhau | Không tự có | Có |
-| State riêng | Có | Có |
+| Same HCL and same permissions | Suitable | Usable, though more administration |
+| Different credentials | Must configure and protect manually | Configurable per workspace |
+| Different approvals | Organized outside CLI workspaces | Separate workflow configurable |
+| Separate run history on platform | Not built-in | Built-in |
+| Separate VCS integration | Not built-in | Built-in |
+| Different team permissions | Not built-in | Built-in |
+| Separate state | Yes | Yes |
 
-## 14. Quy trình tạo và vận hành workspace
+## 14. Workspace creation and operations workflow
 
-### Bước 1: xác định owner và phạm vi
+### Step 1: define owner and scope
 
-Xác định workspace quản lý resource nào, nhóm nào chịu trách nhiệm, environment nào và provider identity nào sẽ được dùng.
+Identify which resources the workspace manages, which team is responsible, which environment it targets, and which provider identity will be used.
 
-### Bước 2: chọn project và naming
+### Step 2: choose project and naming
 
-Đặt workspace vào project phù hợp. Dùng tên thể hiện domain, environment hoặc service để dễ tìm kiếm và audit.
+Place the workspace in the appropriate project. Use names that reflect domain, environment, or service for easy search and auditing.
 
-Ví dụ:
+Example:
 
 ```text
 network-prod
@@ -516,94 +516,94 @@ orders-staging
 orders-prod
 ```
 
-### Bước 3: cấu hình source
+### Step 3: configure source
 
-Chọn VCS repository và working directory, hoặc chọn CLI/API workflow. Kiểm tra đúng root module và nhánh/commit được phép.
+Select the VCS repository and working directory, or choose the CLI/API workflow. Verify the correct root module and allowed branch/commit.
 
-### Bước 4: cấu hình Terraform version và execution mode
+### Step 4: configure Terraform version and execution mode
 
-Pin Terraform CLI version phù hợp với module. Chọn remote, agent hoặc local mode theo network access và trust requirements.
+Pin a Terraform CLI version compatible with the module. Choose remote, agent, or local mode based on network access and trust requirements.
 
-### Bước 5: cấu hình variables và credentials
+### Step 5: configure variables and credentials
 
-Đặt Terraform variables, environment variables và variable sets. Đưa secret vào secret integration hoặc dynamic credential mechanism; tránh lưu secret trong file `.tf` hoặc repo.
+Set Terraform variables, environment variables, and variable sets. Put secrets into a secret integration or dynamic credential mechanism; avoid storing secrets in `.tf` files or repos.
 
-### Bước 6: cấu hình permissions và approval
+### Step 6: configure permissions and approvals
 
-Chỉ cấp plan/apply/admin permissions cho team cần thiết. Production nên có approval và identity riêng.
+Grant plan/apply/admin permissions only to teams that need them. Production should have separate approvals and identity.
 
-### Bước 7: chạy plan và review
+### Step 7: run plan and review
 
-Kiểm tra workspace name, source commit, working directory, variables, provider account và plan actions. Không apply khi chưa xác nhận đúng state và identity.
+Check workspace name, source commit, working directory, variables, provider account, and plan actions. Do not apply until state and identity are verified.
 
-### Bước 8: apply và theo dõi
+### Step 8: apply and monitor
 
-Apply theo workflow, theo dõi logs, state version và kết quả. Sau apply, xác nhận outputs/contract cần thiết cho consumer.
+Apply following the workflow, monitoring logs, state version, and results. After apply, verify outputs/contracts needed by consumers.
 
-### Bước 9: quản lý lifecycle
+### Step 9: manage lifecycle
 
-Khi ngừng môi trường, xác định resource ownership và destroy policy. Workspace deletion không nên được hiểu là tự động xóa hạ tầng; cần kiểm tra quy trình destroy/state retention theo cấu hình và chính sách.
+When decommissioning an environment, clarify resource ownership and destroy policy. Deleting a workspace should not be assumed to automatically delete infrastructure; check destroy/state retention procedures per configuration and policy.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Check / resolution |
 |---|---|---|
-| Run không khởi tạo | Sai VCS connection, token hoặc configuration version | Kiểm tra source integration và quyền repository |
-| Workspace dùng sai cấu hình | Working directory hoặc branch sai | Xác minh workspace settings và commit |
-| Plan dùng giá trị biến ngoài dự kiến | Variable trùng tên hoặc variable set scope | Kiểm tra nguồn biến và precedence |
-| Provider authentication thất bại | Credential/role không có trong execution environment | Kiểm tra identity, trust và permission policy |
-| Agent không kết nối | Agent pool/network hoặc token | Kiểm tra agent health và network access |
-| Run chờ lâu | Queue, lock, approval hoặc concurrency | Kiểm tra run đang hoạt động và workspace state |
-| Consumer không thấy output mới | Producer chưa apply hoặc contract chưa được publish | Kiểm tra state version, output và run trigger |
-| CLI chọn nhầm workspace | Mapping name/prefix hoặc CLI context sai | Kiểm tra cloud/backend config và workspace name |
-| Không có quyền apply | Team/token chỉ có quyền plan/read | Kiểm tra project/workspace permissions và approval |
+| Run does not trigger | Incorrect VCS connection, token, or configuration version | Check source integration and repository permissions |
+| Workspace uses wrong configuration | Wrong working directory or branch | Verify workspace settings and commit |
+| Plan uses unexpected variable values | Duplicate variable key or variable set scope | Check variable sources and precedence |
+| Provider authentication fails | Credential/role absent in execution environment | Inspect identity, trust, and permission policy |
+| Agent does not connect | Agent pool/network or token issue | Check agent health and network access |
+| Run waits too long | Queue, lock, approval, or concurrency | Check active runs and workspace state |
+| Consumer does not see new output | Producer has not applied or contract not published | Check state version, outputs, and run triggers |
+| CLI selects wrong workspace | Wrong name/prefix mapping or CLI context | Check cloud/backend config and workspace name |
+| No apply permission | Team/token only has plan/read access | Check project/workspace permissions and approvals |
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nhầm HCP workspace với CLI workspace | Thiết kế sai ranh giới state và permissions | Xác định workspace platform và CLI state context riêng |
-| Dùng CLI workspace làm RBAC boundary | Người có quyền backend/provider vẫn có thể tác động môi trường khác | Dùng HCP permissions, backend policy và identity riêng |
-| Dùng chung workspace cho nhiều owner độc lập | Run queue và state ownership xung đột | Tách workspace theo ownership/lifecycle |
-| Tạo workspace riêng cho mọi resource nhỏ | Quá nhiều state và dependency liên workspace | Nhóm theo domain và lifecycle |
-| Cấp admin token cho mọi CI job | Mở rộng quyền vượt nhu cầu | Tách plan/apply identities và token scopes |
-| Lưu secret trong output | Secret lan sang state/consumer | Công bố secret reference và dùng secret manager |
-| Auto-apply production không review | Thay đổi rủi ro cao có thể triển khai ngay | Protected workflow và approval |
-| Dùng run trigger như transaction | Consumer có thể thất bại sau khi producer đã apply | Thiết kế retry, compatibility và rollback |
-| Không pin Terraform version | Plan/apply behavior có thể khác nhau | Pin version và nâng cấp có kiểm soát |
+| Confusing HCP workspace with CLI workspace | Misdesigned state and permission boundaries | Keep platform workspace and CLI state context distinct |
+| Using CLI workspaces as an RBAC boundary | Users with backend/provider rights can still affect other environments | Use HCP permissions, backend policies, and separate identities |
+| Sharing one workspace across independent owners | Run queue and state ownership conflicts | Split workspaces by ownership/lifecycle |
+| Creating a separate workspace for every tiny resource | Excessive states and cross-workspace dependencies | Group by domain and lifecycle |
+| Giving admin tokens to every CI job | Over-privileged access | Separate plan/apply identities and token scopes |
+| Storing secrets in outputs | Secrets leak into state/consumers | Publish secret references and use a secret manager |
+| Auto-applying production without review | High-risk changes deploy immediately | Protected workflow and approval |
+| Treating run triggers as transactions | Consumer can fail after producer already applied | Design retries, compatibility, and rollback |
+| Not pinning Terraform version | Plan/apply behavior can drift | Pin version and upgrade under control |
 
-## 17. Checklist review workspace
+## 17. Workspace review checklist
 
-- [ ] Workspace có owner, purpose và project rõ ràng.
-- [ ] Workspace quản lý đúng root module và working directory.
-- [ ] VCS/CLI/API workflow được chọn có chủ đích.
-- [ ] Terraform CLI version và provider lock file được quản lý.
-- [ ] Execution mode phù hợp với network và trust boundary.
-- [ ] Agent pool chỉ có quyền cần thiết nếu dùng agent execution.
-- [ ] Workspace variables và variable sets có scope/owner rõ.
-- [ ] Secret không nằm trong repository hoặc root outputs.
-- [ ] Team permissions tách plan, apply và administration.
-- [ ] Production có provider identity và approval riêng.
-- [ ] State versions, locking và recovery được hiểu rõ.
-- [ ] Run queue và concurrency được theo dõi.
-- [ ] Run triggers không bị hiểu nhầm là transaction liên workspace.
-- [ ] Consumer chỉ nhận output cần thiết qua contract phù hợp.
-- [ ] Workspace naming phản ánh domain/environment.
-- [ ] Quy trình decommission và state retention được tài liệu hóa.
+- [ ] Workspace has a clear owner, purpose, and project.
+- [ ] Workspace manages the correct root module and working directory.
+- [ ] VCS/CLI/API workflow is chosen deliberately.
+- [ ] Terraform CLI version and provider lock file are managed.
+- [ ] Execution mode matches network and trust boundaries.
+- [ ] Agent pool has only necessary permissions if using agent execution.
+- [ ] Workspace variables and variable sets have clear scopes/owners.
+- [ ] Secrets are not in the repository or root outputs.
+- [ ] Team permissions separate plan, apply, and administration.
+- [ ] Production has its own provider identity and approval.
+- [ ] State versions, locking, and recovery are clearly understood.
+- [ ] Run queue and concurrency are monitored.
+- [ ] Run triggers are not mistaken for cross-workspace transactions.
+- [ ] Consumers receive only needed outputs through an appropriate contract.
+- [ ] Workspace naming reflects domain/environment.
+- [ ] Decommission and state retention procedures are documented.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-assessment questions
 
-1. HCP Terraform workspace quản lý những thành phần nào ngoài state?
-2. CLI workspace khác HCP workspace ở mục đích và khả năng quản trị nào?
-3. Organization, project và workspace có quan hệ phân cấp ra sao?
-4. Một HCP workspace có thể dùng cùng repository với workspace khác không?
-5. VCS-driven, CLI-driven và API-driven workflow khác nhau thế nào?
-6. Khi nào nên dùng remote, agent hoặc local execution mode?
-7. Variable set giải quyết vấn đề gì và có rủi ro precedence nào?
-8. Vì sao workspace name không tự tạo cloud account hoặc security boundary?
-9. Run queue, state locking và workspace locking khác nhau thế nào?
-10. Run trigger có tạo transaction atomic giữa hai workspace không?
-11. Khi nào CLI workspaces đủ dùng và khi nào nên tạo HCP workspaces riêng?
-12. Cần kiểm tra gì trước khi apply một run production?
+1. Which components does an HCP Terraform workspace manage beyond state?
+2. How does a CLI workspace differ from an HCP workspace in purpose and governance capability?
+3. What is the hierarchical relationship between organization, project, and workspace?
+4. Can an HCP workspace use the same repository as another workspace?
+5. How do VCS-driven, CLI-driven, and API-driven workflows differ?
+6. When should you use remote, agent, or local execution mode?
+7. What problem do variable sets solve and what precedence risks exist?
+8. Why does a workspace name not create a cloud account or security boundary by itself?
+9. How do the run queue, state locking, and workspace locking differ?
+10. Does a run trigger create an atomic transaction between two workspaces?
+11. When are CLI workspaces sufficient and when should separate HCP workspaces be created?
+12. What must be verified before applying a production run?
 
-Người học sẵn sàng thiết kế workspace trên HCP Terraform khi có thể phân biệt state context của CLI với đơn vị quản trị trên nền tảng, tổ chức workspace theo ownership và lifecycle, cấp variables/permissions đúng phạm vi và điều phối runs giữa các workspace mà không giả định chúng chia sẻ một state hoặc một transaction.
+Learners are ready to design workspaces in HCP Terraform when they can distinguish the CLI's state context from the platform's management unit, organize workspaces by ownership and lifecycle, scope variables/permissions properly, and coordinate runs across workspaces without assuming they share a single state or transaction.

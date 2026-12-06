@@ -1,22 +1,22 @@
-# `orphanRemoval` khi phần tử không còn thuộc quan hệ
+# `orphanRemoval` When Elements No Longer Belong to a Relationship
 
-Trong Jakarta Persistence và Hibernate, `orphanRemoval = true` mô tả một quy tắc vòng đời rất cụ thể: **khi một entity con không còn thuộc quan hệ `@OneToOne` hoặc `@OneToMany` được đánh dấu orphan removal, thao tác xóa entity con sẽ được áp dụng khi flush**.
+In Jakarta Persistence and Hibernate, `orphanRemoval = true` describes a very specific lifecycle rule: **when a child entity no longer belongs to a `@OneToOne` or `@OneToMany` relationship marked for orphan removal, the remove operation is applied to the child entity upon flush**.
 
-Ví dụ một `PurchaseOrder` sở hữu các `OrderLine`. Nếu người dùng xóa một dòng hàng khỏi đơn, dòng đó không còn ý nghĩa độc lập và phải bị xóa khỏi database:
+For example, a `PurchaseOrder` owns its `OrderLine` instances. If the user deletes a line from the order, that line no longer has independent meaning and must be deleted from the database:
 
 ```java
 order.removeLine(line);
 ```
 
-Với `orphanRemoval = true`, thao tác này có thể khiến Hibernate phát `DELETE` cho chính hàng `order_lines`, không chỉ gỡ khóa ngoại hay xóa một hàng liên kết.
+With `orphanRemoval = true`, this operation can cause Hibernate to issue a `DELETE` for the `order_lines` row itself, rather than merely clearing a foreign key or deleting a link row.
 
-Điều quan trọng là `orphanRemoval` diễn đạt **quyền sở hữu vòng đời** (*private ownership*): entity con phụ thuộc vào entity cha và không được dùng chung hoặc chuyển tùy ý sang quan hệ khác. Nó khác `CascadeType.REMOVE`, khác việc xóa một hàng trong join table, và khác `ON DELETE CASCADE` của database.
+Crucially, `orphanRemoval` expresses **lifecycle ownership** (*private ownership*): the child entity depends on the parent entity and cannot be shared or arbitrarily transferred to another relationship. It differs from `CascadeType.REMOVE`, from deleting a row in a join table, and from database `ON DELETE CASCADE`.
 
-Bài học tập trung vào thời điểm một phần tử trở thành orphan, cách giữ hai phía quan hệ nhất quán, hành vi khi xóa cha, các giới hạn với entity mới/detached/được chuyển owner, và cách kiểm thử để tránh xóa nhầm dữ liệu.
+This lesson focuses on when an element becomes an orphan, how to keep both sides of a relationship consistent, behavior when deleting the parent, limitations with new/detached/reassigned entities, and how to test to avoid accidental data deletion.
 
-## 1. Orphan là gì trong mô hình entity?
+## 1. What Is an Orphan in an Entity Model?
 
-Giả sử một đơn hàng có ba dòng:
+Suppose an order has three lines:
 
 ```text
 PurchaseOrder #500
@@ -25,55 +25,55 @@ PurchaseOrder #500
   └─ OrderLine #3: SKU-C, quantity=4
 ```
 
-Mỗi `OrderLine` là một entity có định danh riêng trong database. Tuy nhiên, trong domain này, một dòng hàng chỉ có ý nghĩa như một phần của đơn hàng chứa nó.
+Each `OrderLine` is an entity with its own database identity. However, in this domain, an order line only has meaning as part of the order containing it.
 
-Nếu người dùng bỏ `OrderLine #2`, trạng thái nghiệp vụ mong muốn là:
-
-```text
-PurchaseOrder #500
-  ├─ OrderLine #1
-  └─ OrderLine #3
-
-OrderLine #2: bị xóa khỏi database
-```
-
-Đây là trường hợp **orphan removal**. Entity con đã bị loại khỏi quan hệ sở hữu và không được giữ lại như một bản ghi độc lập.
-
-Nếu chỉ xóa liên kết mà vẫn giữ entity con, trạng thái có thể là:
+If the user removes `OrderLine #2`, the desired business state is:
 
 ```text
 PurchaseOrder #500
   ├─ OrderLine #1
   └─ OrderLine #3
 
-OrderLine #2: vẫn tồn tại, không còn order_id
+OrderLine #2: deleted from the database
 ```
 
-Hai kết quả này khác nhau về lifecycle. `orphanRemoval` chọn kết quả đầu tiên.
+This is a case of **orphan removal**. The child entity has been removed from the owning relationship and must not be retained as an independent record.
 
-### 1.1. Không phải mọi phần tử bị bỏ khỏi collection đều là orphan
+If only the link were removed while keeping the child entity, the state might be:
 
-Hãy hỏi: **sau khi bị gỡ khỏi quan hệ, entity đó có còn ý nghĩa và có thể được quản lý độc lập không?**
+```text
+PurchaseOrder #500
+  ├─ OrderLine #1
+  └─ OrderLine #3
 
-| Phần tử | Có nên orphan removal? | Lý do |
+OrderLine #2: still exists, no longer has order_id
+```
+
+These two outcomes differ in lifecycle. `orphanRemoval` chooses the first outcome.
+
+### 1.1. Not every element removed from a collection is an orphan
+
+Ask: **after being removed from the relationship, does that entity still have meaning and can it be managed independently?**
+
+| Element | Should orphan removal be used? | Reason |
 | --- | --- | --- |
-| `OrderLine` riêng của một đơn hàng | Thường có | Dòng hàng phụ thuộc vòng đời đơn |
-| `Address` riêng của một `Customer` | Có thể | Địa chỉ có thể là thành phần riêng tư của customer |
-| `User` trong danh sách thành viên của `Team` | Thường không | User tồn tại độc lập và có thể tham gia team khác |
-| `Product` được tham chiếu từ `OrderLine` | Không | Product là dữ liệu dùng chung |
-| `Tag` dùng chung bởi nhiều bài viết | Không | Gỡ tag khỏi một bài không có nghĩa xóa tag |
-| `InvoiceAttachment` chỉ thuộc một invoice | Có thể | Tệp đính kèm có lifecycle phụ thuộc invoice |
+| Private `OrderLine` of an order | Usually yes | Order line depends on order lifecycle |
+| Private `Address` of a `Customer` | Possibly | Address may be a private component of customer |
+| `User` in a `Team` member list | Usually no | User exists independently and can join other teams |
+| `Product` referenced from `OrderLine` | No | Product is shared data |
+| `Tag` shared across many articles | No | Removing tag from one article does not mean deleting tag |
+| `InvoiceAttachment` belonging only to one invoice | Possibly | Attachment lifecycle depends on invoice |
 
-Đừng chọn `orphanRemoval = true` chỉ vì muốn tự động dọn dữ liệu. Trước tiên phải xác định quyền sở hữu và lifecycle của entity con.
+Do not choose `orphanRemoval = true` just to clean up data automatically. First determine ownership and the child entity's lifecycle.
 
-## 2. Khai báo `orphanRemoval`
+## 2. Declaring `orphanRemoval`
 
-Jakarta Persistence cho phép thuộc tính này trên:
+Jakarta Persistence allows this attribute on:
 
 - `@OneToOne`
 - `@OneToMany`
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -84,7 +84,7 @@ Ví dụ:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Hoặc:
+Or:
 
 ```java
 @OneToOne(
@@ -95,24 +95,24 @@ Hoặc:
 private CustomerProfile profile;
 ```
 
-`orphanRemoval` là thuộc tính của association mapping. Không có thuộc tính `orphanRemoval` trên `@ManyToMany` hoặc `@ElementCollection`.
+`orphanRemoval` is an attribute of the association mapping. There is no `orphanRemoval` attribute on `@ManyToMany` or `@ElementCollection`.
 
-### 2.1. Phạm vi ý nghĩa
+### 2.1. Scope of meaning
 
-| Annotation | Có thể khai báo `orphanRemoval`? | Đối tượng bị tác động |
+| Annotation | Can `orphanRemoval` be declared? | Affected target |
 | --- | --- | --- |
-| `@OneToMany` | Có | Entity đích bị loại khỏi quan hệ |
-| `@OneToOne` | Có | Entity đích bị thay thế hoặc tách khỏi quan hệ |
-| `@ManyToMany` | Không | Chỉ gỡ liên kết; entity ở đầu kia thường được dùng chung |
-| `@ElementCollection` | Không | Giá trị trong collection table được thêm/xóa theo collection mapping |
+| `@OneToMany` | Yes | Target entity removed from relationship |
+| `@OneToOne` | Yes | Target entity replaced or detached from relationship |
+| `@ManyToMany` | No | Only unlinks; entity at other end is usually shared |
+| `@ElementCollection` | No | Values in collection table are added/deleted per collection mapping |
 
-`@ElementCollection` không cần orphan removal vì phần tử là basic value hoặc embeddable, không phải entity có lifecycle độc lập. Khi bỏ một giá trị, Hibernate đồng bộ hàng tương ứng trong collection table.
+`@ElementCollection` does not need orphan removal because elements are basic values or embeddables, not entities with independent lifecycles. When removing a value, Hibernate synchronizes the corresponding row in the collection table.
 
-## 3. Ví dụ `@OneToMany` hai chiều với `Order` và `OrderLine`
+## 3. Bidirectional `@OneToMany` Example with `Order` and `OrderLine`
 
-Trong ví dụ này, mỗi `OrderLine` thuộc riêng một `PurchaseOrder`. Entity con không được chuyển sang đơn hàng khác sau khi đã trở thành orphan.
+In this example, each `OrderLine` belongs exclusively to one `PurchaseOrder`. Child entities cannot be moved to another order after becoming orphans.
 
-### 3.1. Entity cha
+### 3.1. Parent entity
 
 ```java
 import jakarta.persistence.CascadeType;
@@ -181,7 +181,7 @@ public class PurchaseOrder {
 }
 ```
 
-### 3.2. Entity con
+### 3.2. Child entity
 
 ```java
 import jakarta.persistence.Column;
@@ -250,46 +250,46 @@ public class OrderLine {
 }
 ```
 
-Các class trên minh họa mapping Jakarta Persistence hiện đại. `PurchaseOrder.lines` là inverse side vì có `mappedBy = "order"`; `OrderLine.order` là owning side của khóa ngoại `order_id`.
+These classes illustrate modern Jakarta Persistence mappings. `PurchaseOrder.lines` is the inverse side because it has `mappedBy = "order"`; `OrderLine.order` is the owning side of the `order_id` foreign key.
 
-### 3.3. Vì sao helper method cập nhật cả hai phía?
+### 3.3. Why do helper methods update both sides?
 
-Trong quan hệ hai chiều, có hai biểu diễn trong bộ nhớ:
+In a bidirectional relationship, there are two in-memory representations:
 
 ```text
 PurchaseOrder.lines  ↔  OrderLine.order
 ```
 
-Khi thêm:
+When adding:
 
 ```java
 order.addLine(line);
 ```
 
-helper phải:
+the helper must:
 
-1. Thêm `line` vào `order.lines`.
-2. Gán `line.order = order`.
+1. Add `line` to `order.lines`.
+2. Assign `line.order = order`.
 
-Khi gỡ:
+When removing:
 
 ```java
 order.removeLine(line);
 ```
 
-helper phải:
+the helper must:
 
-1. Xóa `line` khỏi `order.lines`.
-2. Xóa tham chiếu `line.order` trong object graph.
-3. Để orphan removal xử lý lifecycle xóa entity khi flush.
+1. Remove `line` from `order.lines`.
+2. Clear the `line.order` reference in the object graph.
+3. Let orphan removal handle the entity deletion lifecycle on flush.
 
-**Owning side quyết định cập nhật FK trong quan hệ hai chiều.** Chỉ thay đổi collection inverse mà không đồng bộ `OrderLine.order` có thể làm object graph mâu thuẫn với mapping và khiến SQL không như dự kiến. Hãy giữ hai phía nhất quán qua helper method.
+**The owning side controls FK updates in a bidirectional relationship.** Mutating only the inverse collection without synchronizing `OrderLine.order` can make the object graph conflict with the mapping and cause unexpected SQL. Keep both sides consistent via helper methods.
 
-`detachFromOrder()` trong ví dụ đặt field về `null` trong bộ nhớ. Vì entity đã trở thành orphan, Hibernate cần xóa nó theo `orphanRemoval`; không thiết kế thao tác này như cách giữ một hàng con với FK `NULL`. Schema `order_id NOT NULL` thể hiện rằng một `OrderLine` đã lưu luôn phải thuộc một order.
+`detachFromOrder()` in the example sets the field to `null` in memory. Because the entity has become an orphan, Hibernate must delete it per `orphanRemoval`; do not design this operation as a way to retain a child row with a `NULL` FK. The `order_id NOT NULL` schema expresses that a persisted `OrderLine` must always belong to an order.
 
-## 4. Khi gỡ một phần tử khỏi collection managed
+## 4. Removing an Element from a Managed Collection
 
-Giả sử order đã được load và managed:
+Suppose the order has been loaded and is managed:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -315,7 +315,7 @@ try {
 }
 ```
 
-`findLine()` là helper tìm phần tử trong collection theo ID, ví dụ:
+`findLine()` is a helper locating an element in the collection by ID, for example:
 
 ```java
 private static OrderLine findLine(PurchaseOrder order, Long lineId) {
@@ -326,62 +326,62 @@ private static OrderLine findLine(PurchaseOrder order, Long lineId) {
 }
 ```
 
-Khi `order.removeLine(line)` được gọi, Hibernate ghi nhận thay đổi membership của collection. Đến flush, entity con bị orphan được đưa vào quy trình remove theo semantics của `orphanRemoval`.
+When `order.removeLine(line)` is called, Hibernate records the collection membership change. At flush, the orphaned child entity is put through the remove workflow per `orphanRemoval` semantics.
 
-Kết quả nghiệp vụ mong muốn:
+Desired business result:
 
 ```text
-Trước:
+Before:
   purchase_orders: 500
   order_lines:     1, 2, 3
 
-Sau commit:
+After commit:
   purchase_orders: 500
   order_lines:     1, 3
 ```
 
-Với mapping FK trực tiếp, SQL cuối cùng có thể bao gồm:
+With a direct FK mapping, the final SQL may include:
 
 ```sql
 DELETE FROM order_lines
 WHERE id = 2;
 ```
 
-Không nên dựa vào **chính xác một câu SQL hoặc thứ tự statement cụ thể**. Hibernate có thể phát thêm SQL cho association, collection, callbacks hoặc batching tùy mapping và phiên bản. Điều cần kiểm chứng là hàng `order_lines` đã bị xóa sau commit và các constraint vẫn hợp lệ.
+Do not rely on **an exact single SQL statement or specific statement order**. Hibernate may issue additional SQL for associations, collections, callbacks, or batching depending on mapping and version. What matters to verify is that the `order_lines` row is deleted after commit and constraints remain valid.
 
-### 4.1. Thời điểm xóa là flush
+### 4.1. Deletion occurs at flush time
 
-`removeLine()` chỉ thay đổi object graph và collection managed. Theo semantics JPA, thao tác remove do orphan removal được áp dụng **tại thời điểm flush**.
+`removeLine()` only modifies the object graph and managed collection. Per JPA semantics, the remove operation triggered by orphan removal is applied **at flush time**.
 
-Các thời điểm flush thường gặp:
+Common flush points:
 
-- Gọi `em.flush()` tường minh.
-- Trước commit theo flush mode.
-- Trước query trong một số trường hợp `FlushModeType.AUTO`.
-- Một số thao tác cần SQL sớm do chiến lược sinh ID hoặc mapping.
+- Explicit call to `em.flush()`.
+- Before commit depending on flush mode.
+- Before a query in certain `FlushModeType.AUTO` cases.
+- Certain operations requiring early SQL due to ID generation strategies or mappings.
 
-Vì vậy, ngay sau:
+Therefore, immediately after:
 
 ```java
 order.removeLine(line);
 ```
 
-không nên suy luận rằng SQL `DELETE` đã chạy. Database chỉ được đồng bộ khi flush thích hợp.
+do not infer that SQL `DELETE` has already executed. The database is only synchronized at an appropriate flush.
 
-### 4.2. Flush không phải commit
+### 4.2. Flush is not commit
 
 ```text
 BEGIN
   order.removeLine(line)
-  FLUSH   → DELETE có thể đã chạy trong transaction
+  FLUSH   → DELETE may have executed inside the transaction
   ROLLBACK
 ```
 
-Nếu transaction rollback, database khôi phục hàng đã xóa theo transaction semantics. `orphanRemoval` không biến thao tác xóa thành một hành động ngoài transaction.
+If the transaction rolls back, the database restores the deleted row per transaction semantics. `orphanRemoval` does not turn deletion into an out-of-transaction action.
 
-## 5. Nếu không bật `orphanRemoval` thì sao?
+## 5. What If `orphanRemoval` Is Not Enabled?
 
-Thay mapping bằng:
+Replace the mapping with:
 
 ```java
 @OneToMany(
@@ -391,7 +391,7 @@ Thay mapping bằng:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Giả sử helper vẫn gỡ phần tử và đặt `line.order = null`. Khi flush, với FK nullable, Hibernate có thể phát:
+Suppose the helper still removes the element and sets `line.order = null`. At flush, with a nullable FK, Hibernate may emit:
 
 ```sql
 UPDATE order_lines
@@ -399,45 +399,45 @@ SET order_id = NULL
 WHERE id = 2;
 ```
 
-Hàng `order_lines` vẫn còn trong database, chỉ không còn thuộc order cũ.
+The `order_lines` row remains in the database, just no longer belonging to the old order.
 
-Nếu `order_id NOT NULL`, thao tác unlink như vậy không hợp lệ: database sẽ từ chối việc đặt FK thành `NULL`. Khi entity con cần được giữ độc lập, schema và domain phải cho phép trạng thái không có parent hoặc phải chuyển nó tới owner khác theo một quy trình hợp lệ.
+If `order_id NOT NULL`, such an unlinking operation is invalid: the database will reject setting the FK to `NULL`. When a child entity needs to be kept independently, the schema and domain must permit a parentless state or transfer it to another owner through a valid workflow.
 
-Với mapping unidirectional `@OneToMany` dùng join table, gỡ phần tử thường xóa hàng trong join table; entity con có thể vẫn tồn tại trong bảng entity.
+With a unidirectional `@OneToMany` mapping using a join table, removing an element usually deletes the row in the join table; the child entity can remain in the entity table.
 
-| Hành vi khi gỡ phần tử | `orphanRemoval = true` | `orphanRemoval = false` |
+| Behavior when removing element | `orphanRemoval = true` | `orphanRemoval = false` |
 | --- | --- | --- |
-| Gỡ khỏi collection | Có | Có |
-| Xóa entity con | Có, khi orphan semantics áp dụng và flush | Không tự động |
-| Giữ hàng con trong DB | Không, sau khi remove được thực thi | Có thể |
-| FK nullable có thể được đặt `NULL` | Không phải mục tiêu; con bị xóa | Có thể, tùy mapping |
-| Dùng khi con có lifecycle độc lập | Thường không phù hợp | Có thể phù hợp |
-| Dùng khi con chỉ tồn tại trong owner | Phù hợp | Cần xóa con bằng cách khác nếu không muốn giữ orphan |
+| Removed from collection | Yes | Yes |
+| Child entity deleted | Yes, when orphan semantics apply and flush | Not automatically |
+| Child row kept in DB | No, after remove executes | Possible |
+| Nullable FK set to `NULL` | Not the goal; child is deleted | Possible, depending on mapping |
+| Used when child has independent lifecycle | Usually inappropriate | Can be appropriate |
+| Used when child only exists in owner | Appropriate | Must delete child another way if orphans are unwanted |
 
-Đừng nhầm “không có `orphanRemoval`” với “entity con không thể bị xóa”. Ứng dụng vẫn có thể gọi `em.remove(line)` trực tiếp hoặc cấu hình cascade remove khi xóa cha.
+Do not confuse "no `orphanRemoval`" with "child entity cannot be deleted." The application can still call `em.remove(line)` directly or configure remove cascade when deleting the parent.
 
-## 6. `orphanRemoval` khác `CascadeType.REMOVE`
+## 6. `orphanRemoval` Differs from `CascadeType.REMOVE`
 
-Đây là khác biệt quan trọng nhất khi học cascade và delete.
+This is the most important distinction when studying cascades and deletes.
 
-- `CascadeType.REMOVE` lan truyền thao tác xóa **từ cha sang con khi cha bị remove**.
-- `orphanRemoval = true` xóa entity con **khi con bị loại khỏi quan hệ**, ngoài hành vi xóa con khi cha bị remove.
+- `CascadeType.REMOVE` propagates deletion **from parent to child when the parent is removed**.
+- `orphanRemoval = true` deletes a child entity **when the child is removed from the relationship**, in addition to deleting children when the parent is removed.
 
-Bảng so sánh:
+Comparison table:
 
-| Tình huống | `cascade = REMOVE` | `orphanRemoval = true` |
+| Scenario | `cascade = REMOVE` | `orphanRemoval = true` |
 | --- | --- | --- |
-| Xóa parent | Remove được cascade tới target entity | Remove được cascade tới target entity |
-| Gỡ một child khỏi collection | Không tự xóa child | Xóa child khi flush |
-| Thay child trong OneToOne | Không tự xóa child cũ chỉ vì thay tham chiếu | Child cũ trở thành orphan và bị xóa |
-| Child cần tồn tại độc lập | Có thể phù hợp | Không phù hợp với private ownership |
-| Ý nghĩa | Propagate remove operation | Lifecycle của child gắn với association |
+| Deleting parent | Remove cascades to target entities | Remove cascades to target entities |
+| Removing one child from collection | Does not auto-delete child solely for leaving collection | Deletes child on flush |
+| Replacing child in OneToOne | Does not auto-delete old child just for changing reference | Old child becomes orphan and is deleted |
+| Child needs to exist independently | May fit | Incompatible with private ownership |
+| Meaning | Propagate remove operation | Child lifecycle tied to association |
 
-Theo Jakarta Persistence, khi `orphanRemoval = true` được khai báo trên `@OneToOne` hoặc `@OneToMany`, việc cascade remove khi xóa source entity đã được bao hàm; khai báo thêm `CascadeType.REMOVE` là dư thừa cho riêng hành vi đó.
+Per Jakarta Persistence, when `orphanRemoval = true` is declared on `@OneToOne` or `@OneToMany`, remove cascading when deleting the source entity is already implied; adding `CascadeType.REMOVE` as well is redundant for that specific behavior.
 
-Tuy nhiên, orphan removal **không tự bật mọi cascade khác**. Nếu muốn persist child mới cùng parent, vẫn cần `CascadeType.PERSIST` hoặc gọi `persist(child)` riêng. Nếu muốn merge graph theo cascade, cần cân nhắc `CascadeType.MERGE`.
+However, orphan removal **does not automatically enable all other cascades**. If you want new children persisted together with the parent, you still need `CascadeType.PERSIST` or separate `persist(child)` calls. If you want graph merge cascading, consider `CascadeType.MERGE`.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -448,32 +448,32 @@ Ví dụ:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Mapping này chọn PERSIST/MERGE tường minh và dùng orphan removal cho lifecycle xóa khi gỡ con. Không cần thêm REMOVE chỉ để xóa con khi parent bị xóa, vì orphanRemoval đã bao hàm semantics đó theo đặc tả.
+This mapping explicitly selects PERSIST/MERGE and uses orphan removal for deletion lifecycle when detaching children. Adding REMOVE just to delete children when the parent is deleted is unnecessary because orphanRemoval already encompasses those semantics per the specification.
 
-## 7. Xóa parent cũng xóa các child thuộc quan hệ orphan removal
+## 7. Deleting the Parent Also Deletes Children in an Orphan-Removal Relationship
 
-Khi xóa toàn bộ đơn:
+When deleting the entire order:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 500L);
 em.remove(order);
 ```
 
-Với `orphanRemoval = true`, thao tác remove được cascade tới các entity đích của quan hệ. Các `OrderLine` thuộc order sẽ được remove theo lifecycle của chúng.
+With `orphanRemoval = true`, the remove operation cascades to the relationship's target entities. The `OrderLine`s belonging to the order will be removed according to their lifecycle.
 
-Về mặt dữ liệu:
+In terms of data:
 
 ```text
-Trước:
+Before:
   purchase_orders: 500
   order_lines:     1, 2, 3
 
-Sau commit:
-  purchase_orders: không còn 500
-  order_lines:     không còn 1, 2, 3
+After commit:
+  purchase_orders: 500 gone
+  order_lines:     1, 2, 3 gone
 ```
 
-Hibernate phải thực thi DML tương thích với FK. Một trình tự SQL minh họa:
+Hibernate must execute FK-compatible DML. An illustrative SQL sequence:
 
 ```sql
 DELETE FROM order_lines WHERE id = 1;
@@ -482,24 +482,24 @@ DELETE FROM order_lines WHERE id = 3;
 DELETE FROM purchase_orders WHERE id = 500;
 ```
 
-SQL thực tế có thể batch các DELETE hoặc sử dụng chiến lược khác. Điều quan trọng là database không bị để lại FK tham chiếu tới parent đã xóa.
+Actual SQL may batch DELETEs or use another strategy. What matters is that the database is not left with FKs referencing a deleted parent.
 
-### 7.1. `orphanRemoval` không đồng nghĩa xóa mọi thứ được tham chiếu gián tiếp
+### 7.1. `orphanRemoval` does not mean deleting everything referenced indirectly
 
-Nếu `OrderLine` tham chiếu `Product`:
+If `OrderLine` references `Product`:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Product product;
 ```
 
-xóa `OrderLine` không có nghĩa xóa `Product`. Quan hệ từ line tới product có lifecycle riêng. `Product` là dữ liệu dùng chung và thường không nên nhận cascade REMOVE từ order line.
+deleting `OrderLine` does not mean deleting `Product`. The relationship from line to product has its own lifecycle. `Product` is shared data and should usually not receive REMOVE cascade from order lines.
 
-Cẩn trọng với `CascadeType.ALL` trên những quan hệ hướng tới entity dùng chung. Cascade REMOVE có thể xóa nhầm product, customer hoặc user mà các aggregate khác đang sử dụng.
+Be cautious with `CascadeType.ALL` on relationships pointing to shared entities. REMOVE cascade can accidentally delete products, customers, or users still used by other aggregates.
 
-## 8. `orphanRemoval` trong `@OneToOne`
+## 8. `orphanRemoval` in `@OneToOne`
 
-Một hồ sơ có thể sở hữu một cấu hình riêng:
+An account can own a private profile:
 
 ```java
 @Entity
@@ -533,31 +533,31 @@ public class CustomerAccount {
 }
 ```
 
-Nếu account đang có `CustomerProfile #10` và gán profile mới:
+If the account currently has `CustomerProfile #10` and assigns a new profile:
 
 ```java
 account.replaceProfile(new CustomerProfile(...));
 ```
 
-profile cũ bị loại khỏi association và trở thành orphan. Khi flush, Hibernate áp dụng remove semantics cho profile cũ.
+the old profile is removed from the association and becomes an orphan. At flush, Hibernate applies remove semantics to the old profile.
 
-Nếu đặt:
+If calling:
 
 ```java
 account.removeProfile();
 ```
 
-profile hiện tại cũng trở thành orphan và sẽ bị xóa khi flush.
+the current profile also becomes an orphan and will be deleted at flush.
 
-### 8.1. Không thay thế một profile đang được dùng chung
+### 8.1. Do not replace a shared profile
 
-Nếu `CustomerProfile` là một entity có thể được nhiều account tham chiếu, nó không phải private-owned target thích hợp cho orphan removal. Với quan hệ dùng chung, việc thay tham chiếu của một account chỉ nên gỡ association; không nên xóa entity mà account khác cần.
+If `CustomerProfile` is an entity that multiple accounts can reference, it is not a private-owned target suited for orphan removal. For shared relationships, replacing one account's reference should only unlink the association; it should not delete an entity needed by another account.
 
-Đối với `@OneToOne`, unique FK thường bảo đảm một profile chỉ được liên kết với tối đa một account qua cột đó. Nhưng constraint schema **không thay thế quyết định lifecycle**: cần xác định profile có thật sự thuộc riêng account hay không.
+For `@OneToOne`, a unique FK usually guarantees a profile is linked to at most one account via that column. Yet a schema constraint **does not replace lifecycle decisions**: determine whether the profile genuinely belongs exclusively to the account.
 
-## 9. Vì sao `@ManyToMany` không có orphan removal?
+## 9. Why Does `@ManyToMany` Not Have Orphan Removal?
 
-Giả sử một `Article` có nhiều `Tag`, và một `Tag` được dùng trong nhiều article:
+Suppose an `Article` has many `Tag`s, and a `Tag` is used across many articles:
 
 ```text
 Article A ──┬── Tag: java
@@ -566,7 +566,7 @@ Article A ──┬── Tag: java
 Article B ────── Tag: java
 ```
 
-Khi bỏ tag `java` khỏi Article A, chỉ association A–java cần bị gỡ. `Tag: java` vẫn được Article B sử dụng.
+When removing tag `java` from Article A, only the A–java association needs removal. `Tag: java` is still used by Article B.
 
 Mapping:
 
@@ -580,19 +580,19 @@ Mapping:
 private Set<Tag> tags = new HashSet<>();
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 article.removeTag(javaTag);
 ```
 
-Hibernate xóa hàng tương ứng khỏi `article_tags`; entity `Tag` vẫn tồn tại.
+Hibernate deletes the corresponding row from `article_tags`; the `Tag` entity still exists.
 
-Không có `orphanRemoval` trên `@ManyToMany`, bởi target entity thường có thể được chia sẻ. Nếu bật cascade REMOVE tùy tiện, việc xóa một article có thể xóa tag còn được các article khác sử dụng.
+There is no `orphanRemoval` on `@ManyToMany`, because target entities can usually be shared. Carelessly enabling REMOVE cascade could cause deleting one article to delete tags still used by other articles.
 
-### 9.1. Nếu quan hệ cần thuộc tính riêng thì dùng association entity
+### 9.1. If the relationship needs its own attributes, use an association entity
 
-Nếu bảng liên kết có `addedAt`, `addedBy`, `position` hoặc trạng thái riêng, có thể ánh xạ bảng đó thành entity, ví dụ `ArticleTagAssignment`:
+If the link table has `addedAt`, `addedBy`, `position`, or its own status, map that table as an entity, such as `ArticleTagAssignment`:
 
 ```java
 @Entity
@@ -614,7 +614,7 @@ public class ArticleTagAssignment {
 }
 ```
 
-Sau đó Article sở hữu các assignment:
+Then Article owns the assignments:
 
 ```java
 @OneToMany(
@@ -625,11 +625,11 @@ Sau đó Article sở hữu các assignment:
 private List<ArticleTagAssignment> tagAssignments = new ArrayList<>();
 ```
 
-Khi gỡ assignment, entity `ArticleTagAssignment` bị xóa, còn `Tag` vẫn tồn tại. Đây là cách mô hình hóa đúng khi **bản thân liên kết** có lifecycle riêng.
+When removing an assignment, the `ArticleTagAssignment` entity is deleted while `Tag` remains. This is the right way to model when **the link itself** has its own lifecycle.
 
-## 10. `@ElementCollection` đã có semantics xóa giá trị riêng
+## 10. `@ElementCollection` Has Its Own Value Deletion Semantics
 
-Ví dụ:
+Example:
 
 ```java
 @ElementCollection
@@ -641,56 +641,56 @@ Ví dụ:
 private Set<String> labels = new HashSet<>();
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 order.getLabels().remove("priority");
 ```
 
-Hibernate đồng bộ việc xóa giá trị khỏi collection table. `String` không phải entity đích, không có `@Id` và không có entity lifecycle để gọi remove.
+Hibernate synchronizes deleting the value from the collection table. `String` is not a target entity, has no `@Id`, and has no entity lifecycle on which to invoke remove.
 
-Do đó:
+Therefore:
 
-- Không khai báo `orphanRemoval` trên `@ElementCollection`.
-- Không dùng `CascadeType.REMOVE` cho value.
-- Xóa một value không có nghĩa xóa entity owner.
-- Xóa owner có thể kéo theo dữ liệu collection theo mapping/database behavior.
+- Do not declare `orphanRemoval` on `@ElementCollection`.
+- Do not use `CascadeType.REMOVE` for values.
+- Deleting a value does not mean deleting the owner entity.
+- Deleting the owner can remove collection data per mapping/database behavior.
 
-## 11. Private ownership: quy tắc quan trọng nhất
+## 11. Private Ownership: The Most Important Rule
 
-Jakarta Persistence mô tả orphan removal dành cho entity **được sở hữu riêng bởi parent entity**. Điều này dẫn tới các quy tắc thiết kế:
+Jakarta Persistence describes orphan removal for entities **privately owned by a parent entity**. This leads to design rules:
 
-1. Child không được dùng chung bởi nhiều parent.
-2. Khi child rời parent, nghiệp vụ muốn xóa child.
-3. Child không được chuyển sang association khác sau khi đã trở thành orphan.
-4. Không phụ thuộc vào một thứ tự xóa cụ thể ngoài những semantics được đặc tả.
-5. Nếu child cần tồn tại độc lập, không nên dùng orphan removal.
+1. A child must not be shared across multiple parents.
+2. When a child leaves a parent, business logic intends to delete the child.
+3. A child must not be moved to another association after becoming an orphan.
+4. Do not depend on a specific deletion order outside specified semantics.
+5. If a child needs to exist independently, do not use orphan removal.
 
-Ví dụ hợp lý:
+Reasonable example:
 
 ```text
 PurchaseOrder
   └── OrderLine
 
-OrderLine không có ý nghĩa độc lập sau khi bị bỏ khỏi order.
+OrderLine has no independent meaning after being removed from the order.
 ```
 
-Ví dụ không hợp lý:
+Unreasonable example:
 
 ```text
 Team A ── User #10
 Team B ── User #10
 
-Bỏ User #10 khỏi Team A không được xóa User #10.
+Removing User #10 from Team A must not delete User #10.
 ```
 
-Nếu một entity có thể chuyển owner, hãy thiết kế nó như entity có lifecycle độc lập và thay đổi FK/association theo transaction. Không dùng orphan removal như một cách “tự dọn” rồi cố gán lại cùng entity sang parent mới.
+If an entity can change owners, design it as an entity with an independent lifecycle and update FK/associations transactionally. Do not use orphan removal as an "auto-cleanup" and then try to reassign the same entity to a new parent.
 
-## 12. Không reassign entity đã trở thành orphan
+## 12. Do Not Reassign an Entity That Has Become an Orphan
 
-Đặc tả Jakarta Persistence nêu rõ ứng dụng portable **không được phụ thuộc vào một thứ tự remove cụ thể** và **không được gán lại một entity đã trở thành orphan sang quan hệ khác**.
+The Jakarta Persistence specification explicitly states that portable applications **must not rely on any specific remove order** and **must not reassign an entity that has become an orphan to another relationship**.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ```java
 PurchaseOrder oldOrder = em.find(PurchaseOrder.class, 1L);
@@ -698,15 +698,15 @@ PurchaseOrder newOrder = em.find(PurchaseOrder.class, 2L);
 
 OrderLine line = findLine(oldOrder, 10L);
 
-oldOrder.removeLine(line); // line trở thành orphan.
-newOrder.addLine(line);    // Không nên tái sử dụng orphan này.
+oldOrder.removeLine(line); // line becomes an orphan.
+newOrder.addLine(line);    // Do not reuse this orphan.
 ```
 
-Với `orphanRemoval = true`, Hibernate có thể lên lịch xóa `line` khi flush. Việc thêm lại nó vào parent khác trong cùng unit of work tạo ra xung đột giữa ý định remove và reassignment; kết quả có thể phụ thuộc provider, thứ tự action hoặc mapping.
+With `orphanRemoval = true`, Hibernate can schedule deleting `line` on flush. Adding it back to another parent in the same unit of work creates a conflict between remove intent and reassignment; results may depend on provider, action ordering, or mapping.
 
-### 12.1. Nếu nghiệp vụ là chuyển child từ A sang B
+### 12.1. If business logic moves a child from A to B
 
-Nếu `OrderLine` thật sự được phép chuyển, hãy bỏ orphan removal cho association đó và thiết kế một thao tác transfer có chủ đích:
+If `OrderLine` is genuinely allowed to move, disable orphan removal for that association and design an intentional transfer operation:
 
 ```java
 public void transferLineTo(
@@ -722,17 +722,17 @@ public void transferLineTo(
 }
 ```
 
-Đây chỉ là phác thảo domain method; implementation thực tế phải tránh thêm trùng, đồng bộ hai collection và owning side, kiểm tra quyền/điều kiện nghiệp vụ và chạy trong một transaction.
+This is only a domain method sketch; real implementations must prevent duplicate additions, synchronize both collections and the owning side, check permissions/business conditions, and run inside a transaction.
 
-Schema cần cho phép FK chuyển từ order A sang order B. Nếu `OrderLine` có ID, lịch sử hoặc tham chiếu riêng, nó là entity có lifecycle độc lập; orphan removal thường không phải mapping phù hợp.
+The schema must allow the FK to change from order A to order B. If `OrderLine` has its own ID, history, or references, it is an entity with an independent lifecycle; orphan removal is usually not the right mapping.
 
-Nếu dòng hàng chỉ thuộc riêng một order, khi cần “chuyển” có thể tạo một `OrderLine` mới trong order đích và xóa line cũ, đồng thời ghi nhận lịch sử nghiệp vụ nếu cần.
+If an order line belongs exclusively to one order, when "moving" is needed you can create a new `OrderLine` in the target order and delete the old line, recording business history if required.
 
-## 13. Entity mới, detached và removed: các giới hạn của orphan semantics
+## 13. New, Detached, and Removed Entities: Limits of Orphan Semantics
 
-Đây là chi tiết dễ bị bỏ qua trong Jakarta Persistence: nếu entity bị orphan là **new, detached hoặc removed**, semantics của `orphanRemoval` không áp dụng theo cùng cách như entity managed đã tồn tại.
+This is an easily overlooked detail in Jakarta Persistence: if an orphaned entity is **new, detached, or removed**, `orphanRemoval` semantics do not apply in the same way as for an existing managed entity.
 
-### 13.1. Entity mới chưa từng persist
+### 13.1. New entity never persisted
 
 ```java
 OrderLine line = new OrderLine(
@@ -743,32 +743,32 @@ order.addLine(line);
 order.removeLine(line);
 ```
 
-Nếu `line` chưa từng được persist và chưa có hàng trong database, không có hàng entity cũ để xóa. Không dựa vào orphan removal như cơ chế thay thế việc quản lý object mới trong Java.
+If `line` was never persisted and has no row in the database, there is no existing entity row to delete. Do not rely on orphan removal as a substitute for managing new objects in Java.
 
-### 13.2. Entity detached
+### 13.2. Detached entity
 
 ```java
 em.detach(line);
 order.removeLine(line);
 ```
 
-Một object detached không còn được dirty-check như managed entity trong context đó. Đừng kỳ vọng chỉ thay đổi collection bằng một object detached sẽ tạo ra hành động xóa portable.
+A detached object is no longer dirty-checked as a managed entity in that context. Do not expect merely mutating a collection with a detached object to generate a portable delete action.
 
-Hãy tải entity managed trong transaction rồi thực hiện thao tác remove theo đúng aggregate; hoặc thiết kế merge flow rõ ràng và kiểm thử provider cụ thể.
+Load managed entities within the transaction and perform the remove operation via the aggregate; or design an explicit merge flow and test against the specific provider.
 
-### 13.3. Entity đã removed
+### 13.3. Removed entity
 
-Nếu entity đã được gọi `em.remove(line)`, việc tiếp tục gỡ hoặc tái sử dụng nó trong collection không phải cách quản lý lifecycle hợp lệ. Không thêm một entity đã removed trở lại association rồi mong ORM tự khôi phục trạng thái.
+If `em.remove(line)` has already been called on an entity, continuing to remove or reuse it in a collection is not valid lifecycle management. Do not add a removed entity back to an association expecting the ORM to restore its state.
 
-### 13.4. Vì sao đặc tả giới hạn các trường hợp này?
+### 13.4. Why does the specification limit these cases?
 
-Orphan removal được thiết kế để quản lý entity con **đang được quản lý và thuộc riêng parent**. Nó không phải cơ chế tổng quát quét mọi object graph detached/new và suy luận rằng mọi phần tử vắng mặt đều phải DELETE.
+Orphan removal is designed to manage child entities **that are managed and privately owned by the parent**. It is not a general mechanism scanning arbitrary detached/new object graphs and inferring that every absent element must be DELETED.
 
-## 14. Unidirectional và bidirectional: vị trí FK không làm đổi ý nghĩa orphan
+## 14. Unidirectional and Bidirectional: FK Location Does Not Change Orphan Meaning
 
-`orphanRemoval` có thể được dùng với `@OneToMany` một chiều hoặc hai chiều. Vị trí FK và SQL chi tiết phụ thuộc mapping.
+`orphanRemoval` can be used with unidirectional or bidirectional `@OneToMany`. FK location and SQL details depend on the mapping.
 
-### 14.1. Hai chiều với FK trong bảng con
+### 14.1. Bidirectional with FK in child table
 
 ```java
 @OneToMany(
@@ -779,9 +779,9 @@ Orphan removal được thiết kế để quản lý entity con **đang đượ
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-`OrderLine.order` sở hữu `order_id`. Gỡ một line làm nó thành orphan và Hibernate xóa entity con khi flush.
+`OrderLine.order` owns `order_id`. Removing a line makes it an orphan and Hibernate deletes the child entity at flush.
 
-### 14.2. Một chiều với `@JoinColumn`
+### 14.2. Unidirectional with `@JoinColumn`
 
 ```java
 @OneToMany(
@@ -792,9 +792,9 @@ private List<OrderLine> lines = new ArrayList<>();
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Quan hệ được khai báo ở parent nhưng FK nằm trong bảng entity đích `order_lines`. Khi gỡ phần tử, target entity vẫn là orphan và phải bị xóa theo semantics. Không được hiểu rằng `@JoinColumn` biến thao tác thành “chỉ đặt FK null” khi orphan removal được bật.
+The relationship is declared on the parent, yet the FK resides in the target entity table `order_lines`. When removing an element, the target entity is still an orphan and must be deleted per semantics. Do not assume `@JoinColumn` turns the operation into "just set FK null" when orphan removal is enabled.
 
-### 14.3. Một chiều với join table
+### 14.3. Unidirectional with join table
 
 ```java
 @OneToMany(
@@ -809,60 +809,60 @@ Quan hệ được khai báo ở parent nhưng FK nằm trong bảng entity đí
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Ở đây có bảng liên kết. Khi orphan removal được kích hoạt, Hibernate phải xử lý cả association rows lẫn entity target theo mapping. Cần quan sát SQL thật vì việc đồng bộ collection một chiều qua join table có thể phát nhiều câu DELETE/INSERT hơn số phần tử thực sự đổi.
+Here there is a join table. When orphan removal triggers, Hibernate must handle both association rows and target entities per the mapping. Inspect actual SQL because synchronizing a unidirectional collection via a join table can emit more DELETE/INSERT statements than the number of elements actually changed.
 
-Dù dùng kiểu mapping nào, **orphan removal là lifecycle rule của entity đích**. Vị trí FK chỉ quyết định cách quan hệ được lưu và cập nhật.
+Regardless of mapping style, **orphan removal is a lifecycle rule for the target entity**. FK location only determines how the relationship is stored and updated.
 
-## 15. Orphan removal và thứ tự SQL
+## 15. Orphan Removal and SQL Ordering
 
-Một thao tác gỡ line có thể tạo nhiều việc:
+Removing a line can produce several steps:
 
-1. Đánh dấu thay đổi collection.
-2. Xác định entity con bị orphan.
-3. Lập kế hoạch remove entity.
-4. Xử lý FK/association cần thiết.
-5. Thực thi DELETE khi flush.
+1. Mark the collection modification.
+2. Identify orphaned child entities.
+3. Schedule entity removal.
+4. Handle required FKs/associations.
+5. Execute DELETE at flush.
 
-Hibernate có action riêng cho orphan removal trong ActionQueue. Nhưng không nên lấy một thứ tự nội bộ cụ thể làm cam kết portable cho mọi provider/version.
+Hibernate has a dedicated action for orphan removal in ActionQueue. However, do not take a specific internal order as a portable guarantee across all providers/versions.
 
-Ví dụ SQL minh họa với FK trực tiếp:
+Illustrative SQL with direct FK:
 
 ```sql
 DELETE FROM order_lines
 WHERE id = 2;
 ```
 
-Với join table, có thể thấy thêm:
+With a join table, you may also see:
 
 ```sql
 DELETE FROM purchase_order_lines
 WHERE order_id = 500 AND line_id = 2;
 ```
 
-Tùy mapping, Hibernate có thể batch hoặc đồng bộ collection theo chiến lược riêng. Nếu có FK, unique constraint, trigger hay association phức tạp, database kiểm tra từng statement theo semantics của nó.
+Depending on mapping, Hibernate may batch or synchronize collections via its own strategy. If FKs, unique constraints, triggers, or complex associations exist, the database checks each statement per its semantics.
 
-### 15.1. Không phải DELETE nào cũng là orphan delete
+### 15.1. Not every DELETE is an orphan delete
 
-Phân biệt:
+Distinguish:
 
-| SQL DELETE tác động vào | Ý nghĩa |
+| SQL DELETE affecting | Meaning |
 | --- | --- |
-| Bảng entity `order_lines` | Xóa entity con |
-| Bảng join `purchase_order_lines` | Gỡ association row |
-| Bảng collection `order_labels` | Xóa value row |
-| Bảng entity `purchase_orders` | Xóa parent |
-| Bảng con qua database `ON DELETE CASCADE` | Database tự xóa do FK rule |
+| Entity table `order_lines` | Deletes child entity |
+| Join table `purchase_order_lines` | Removes association row |
+| Collection table `order_labels` | Deletes value row |
+| Entity table `purchase_orders` | Deletes parent |
+| Child table via database `ON DELETE CASCADE` | Database automatically deletes due to FK rule |
 
-Nhìn thấy một câu `DELETE` trong log chưa đủ để kết luận orphan removal đã xóa entity. Hãy xem **tên bảng, khóa điều kiện và trạng thái cuối**.
+Seeing a `DELETE` statement in logs is not enough to conclude orphan removal deleted the entity. Check **table name, condition keys, and final state**.
 
-## 16. `orphanRemoval` không phải `ON DELETE CASCADE`
+## 16. `orphanRemoval` Is Not `ON DELETE CASCADE`
 
-Hai cơ chế có phạm vi khác nhau:
+The two mechanisms have different scopes:
 
-- `orphanRemoval = true` là lifecycle behavior ở ORM khi association bị loại bỏ hoặc source entity bị remove.
-- `ON DELETE CASCADE` là constraint/action của database khi hàng được tham chiếu bị xóa.
+- `orphanRemoval = true` is ORM-level lifecycle behavior when an association is removed or the source entity is removed.
+- `ON DELETE CASCADE` is a database constraint/action when the referenced row is deleted.
 
-Ví dụ:
+Example:
 
 ```sql
 FOREIGN KEY (order_id)
@@ -870,27 +870,27 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-Nếu xóa parent bằng SQL trực tiếp, database có thể xóa các hàng con mà không cần Hibernate quản lý entity graph.
+If the parent is deleted directly via SQL, the database can delete child rows without Hibernate managing the entity graph.
 
-Ngược lại, nếu chỉ gỡ một child khỏi collection mà không xóa parent, `ON DELETE CASCADE` **không được kích hoạt**, vì không có thao tác xóa parent.
+Conversely, if only a child is removed from a collection without deleting the parent, `ON DELETE CASCADE` **is not triggered**, because no parent deletion occurred.
 
-Một hệ thống có thể kết hợp ORM orphan removal và database cascade có chủ đích, nhưng phải hiểu provider có phát DELETE từng child hay dựa vào DB. Không mặc định hai cơ chế tự động đồng bộ trạng thái cache hoặc lifecycle callbacks giống nhau.
+A system can intentionally combine ORM orphan removal and database cascade, but must understand whether the provider emits per-child DELETEs or relies on the DB. Do not assume the two mechanisms automatically synchronize cache state or lifecycle callbacks identically.
 
-## 17. Cascade REMOVE, orphan removal và soft delete
+## 17. Cascade REMOVE, Orphan Removal, and Soft Delete
 
-Orphan removal diễn đạt thao tác remove của entity đích. Nếu ứng dụng dùng soft delete, cần biết cách soft delete được triển khai:
+Orphan removal expresses removing the target entity. If the application uses soft delete, know how soft delete is implemented:
 
-- Nếu Hibernate map thao tác remove thành câu SQL cập nhật cờ/xóa logic theo extension phù hợp, orphan removal có thể đi qua remove path đó.
-- Nếu soft delete chỉ được thực hiện bằng service method tùy chỉnh, orphan removal không tự gọi method nghiệp vụ đó.
-- Nếu database trigger thay DELETE thành một hành động khác, Hibernate vẫn có semantics remove ở ORM nhưng dữ liệu vật lý có thể được giữ lại.
+- If Hibernate maps remove operations to SQL updating a flag/logical deletion via an appropriate extension, orphan removal may travel through that remove path.
+- If soft delete is only performed via a custom service method, orphan removal does not automatically call that business method.
+- If a database trigger replaces DELETE with another action, Hibernate still has ORM remove semantics while physical data may be retained.
 
-Vì vậy, đừng mặc định `orphanRemoval = true` luôn có nghĩa **hard delete vật lý** trong mọi hệ thống. Nó yêu cầu remove lifecycle; SQL cuối cùng chịu ảnh hưởng mapping, Hibernate extension và database.
+Therefore, do not assume `orphanRemoval = true` always means **physical hard delete** in every system. It requests the remove lifecycle; final SQL is influenced by mappings, Hibernate extensions, and the database.
 
-Nếu cần audit ai đã bỏ một order line, phải ghi nhận actor/reason/time bằng lifecycle callback, entity listener, service/domain event hoặc audit system thích hợp. Orphan removal tự nó không cung cấp đầy đủ business audit context.
+If auditing who removed an order line is required, record actor/reason/time using lifecycle callbacks, entity listeners, service/domain events, or an appropriate audit system. Orphan removal alone does not provide full business audit context.
 
-## 18. Cascade PERSIST/MERGE và orphan removal là các lựa chọn riêng
+## 18. PERSIST/MERGE Cascade and Orphan Removal Are Separate Choices
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -901,50 +901,50 @@ Ví dụ:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `PERSIST`: khi persist order, persist các line mới được cascade.
-- `MERGE`: khi merge order, merge các target theo cascade và semantics merge.
-- `orphanRemoval`: xóa entity con khi nó không còn thuộc quan hệ.
-- Không cần `REMOVE` chỉ để có hành vi remove khi xóa parent, vì orphanRemoval đã bao hàm remove cascade cho association đó.
+- `PERSIST`: when persisting order, new lines are persist-cascaded.
+- `MERGE`: when merging order, targets are merged per cascade and merge semantics.
+- `orphanRemoval`: deletes child entity when it no longer belongs to the relationship.
+- `REMOVE` is unnecessary solely for remove behavior when deleting parent, since orphanRemoval already includes remove cascade for that association.
 
-Nếu viết:
+If you write:
 
 ```java
 @OneToMany(orphanRemoval = true)
 private List<OrderLine> lines;
 ```
 
-điều đó **không tự động đồng nghĩa cascade PERSIST/MERGE**. Khi tạo parent với child mới, ứng dụng vẫn phải persist child theo cách hợp lệ hoặc khai báo cascade persist.
+that **does not automatically mean PERSIST/MERGE cascade**. When creating a parent with new children, the application must still persist children validly or declare persist cascade.
 
-### 18.1. Không lạm dụng `CascadeType.ALL`
+### 18.1. Do not overuse `CascadeType.ALL`
 
-`CascadeType.ALL` gồm PERSIST, MERGE, REMOVE, REFRESH và DETACH. Nó có thể phù hợp khi child thực sự hoàn toàn phụ thuộc parent. Nhưng nếu quan hệ chỉ cần persist/merge và orphan deletion, khai báo rõ từng cascade giúp người đọc hiểu lifecycle.
+`CascadeType.ALL` includes PERSIST, MERGE, REMOVE, REFRESH, and DETACH. It can fit when children genuinely depend completely on the parent. However, if the relationship only needs persist/merge and orphan deletion, declaring each cascade explicitly helps readers understand the lifecycle.
 
-Quan trọng hơn, không dùng `ALL` trên quan hệ tới entity dùng chung như `Product`, `User` hoặc `Tag` nếu điều đó có thể lan truyền REMOVE ngoài ý muốn.
+More importantly, do not use `ALL` on relationships to shared entities such as `Product`, `User`, or `Tag` if doing so could propagate REMOVE unintentionally.
 
-## 19. Detached graph, `merge()` và nguy cơ xóa nhầm orphan
+## 19. Detached Graphs, `merge()`, and Risk of Accidental Orphan Deletion
 
-Một lỗi thực tế thường xuất hiện khi API nhận DTO hoặc detached entity có collection.
+A common real-world bug occurs when an API receives a DTO or detached entity with a collection.
 
-Giả sử:
+Suppose:
 
 ```text
-Thời điểm A tải order:
+Time A loads order:
   lines = [1, 2]
 
-Transaction B thêm line 3 và commit:
+Transaction B adds line 3 and commits:
   database lines = [1, 2, 3]
 
-A gửi lại object/DTO cũ:
+A sends back old object/DTO:
   lines = [1, 2]
 ```
 
-Nếu ứng dụng merge một detached graph cũ với cascade MERGE và orphan removal, provider có thể xem những phần tử vắng mặt trong trạng thái được merge là đã bị loại khỏi association, dẫn tới xóa orphan. Chi tiết merge collection và trạng thái loaded/unloaded phụ thuộc mapping/provider; **không coi payload cũ là bản cập nhật an toàn**.
+If the application merges an old detached graph with MERGE cascade and orphan removal, the provider may treat elements absent from the merged state as removed from the association, leading to orphan deletion. Exact collection merge and loaded/unloaded state details depend on mapping/provider; **do not treat a stale payload as a safe update**.
 
-### 19.1. Không biến field bị thiếu trong PATCH thành collection rỗng
+### 19.1. Do not turn a missing PATCH field into an empty collection
 
-Một API có thể nhận:
+An API might receive:
 
 ```json
 {
@@ -953,17 +953,17 @@ Một API có thể nhận:
 }
 ```
 
-Nếu mapper khởi tạo `lines = []` cho field không được gửi, rồi merge toàn bộ object, ứng dụng có thể vô tình diễn giải “không gửi danh sách” thành “xóa hết dòng hàng”.
+If a mapper initializes `lines = []` for the omitted field and merges the whole object, the application may accidentally interpret "list not sent" as "delete all order lines."
 
-Cần phân biệt:
+Distinguish:
 
-- Field không xuất hiện trong request: không yêu cầu thay đổi collection.
-- Collection rỗng rõ ràng: người dùng muốn xóa hết hay chỉ không gửi phần tử?
-- Một command xóa cụ thể: người dùng muốn loại đúng child ID nào?
+- Field absent from request: no collection change requested.
+- Explicitly empty collection: did the user mean delete all or just omit elements?
+- Specific delete command: which exact child ID did the user want removed?
 
-### 19.2. Tải managed aggregate và áp dụng command tường minh
+### 19.2. Load the managed aggregate and apply explicit commands
 
-Một cách an toàn hơn cho API cập nhật từng phần:
+A safer pattern for partial-update APIs:
 
 ```java
 @Transactional
@@ -980,51 +980,51 @@ public void removeOrderLine(long orderId, long lineId) {
 }
 ```
 
-Đây là ví dụ Spring-style; repository và exception là thành phần ứng dụng. Service tải aggregate managed trong transaction, xác định đúng child, rồi gọi hành động domain cụ thể. Hibernate phát orphan removal khi flush/commit.
+This is a Spring-style example; repository and exceptions are application components. The service loads the managed aggregate in a transaction, identifies the exact child, and invokes the specific domain action. Hibernate executes orphan removal upon flush/commit.
 
-Nếu dữ liệu có thể được cập nhật đồng thời, thêm version/locking phù hợp cho aggregate hoặc child và xử lý stale request. Đừng dùng một detached collection snapshot cũ làm nguồn chân lý cho mọi thay đổi.
+If data can be updated concurrently, add appropriate versioning/locking to the aggregate or child and handle stale requests. Do not use an old detached collection snapshot as the source of truth for all changes.
 
-## 20. `@Version` và concurrent orphan removal
+## 20. `@Version` and Concurrent Orphan Removal
 
-Giả sử hai request cùng thao tác trên một order:
+Suppose two requests operate on an order simultaneously:
 
 ```text
 A: load Order#500, lines=[1,2]
 B: load Order#500, lines=[1,2]
 
 A: remove line 1
-B: sửa quantity của line 1
+B: edit quantity of line 1
 ```
 
-Một transaction muốn xóa entity, transaction còn lại muốn cập nhật nó. Kết quả phụ thuộc mapping, versioning, transaction isolation và thứ tự flush. Nếu line có `@Version`, thao tác UPDATE/DELETE phù hợp có thể phát hiện stale version; nếu không, các race có thể dẫn tới update/delete conflict hoặc outcome không như nghiệp vụ mong muốn.
+One transaction wants to delete the entity, while the other wants to update it. The result depends on mapping, versioning, transaction isolation, and flush ordering. If the line has `@Version`, an appropriate UPDATE/DELETE can detect the stale version; otherwise, races can lead to update/delete conflicts or unintended business outcomes.
 
-### 20.1. Version ở child và version ở parent có scope khác nhau
+### 20.1. Child version and parent version have different scopes
 
-- `@Version` trên `OrderLine` bảo vệ optimistic update/delete của **hàng line** khi provider áp dụng version check.
-- `@Version` trên `PurchaseOrder` bảo vệ state/version của **hàng order**.
-- Không mặc định mọi thay đổi trên collection inverse tự động tăng version của parent trong mọi mapping/provider.
-- Nếu aggregate invariant yêu cầu mọi thay đổi line phải xung đột qua root version, có thể thiết kế force increment/lock trên root hoặc một cơ chế cập nhật version tường minh.
+- `@Version` on `OrderLine` protects optimistic updates/deletes of the **line row** when the provider applies version checks.
+- `@Version` on `PurchaseOrder` protects state/version of the **order row**.
+- Do not assume every change on an inverse collection automatically increments the parent's version across all mappings/providers.
+- If aggregate invariants require all line changes to conflict via the root version, design force-increment/locking on the root or an explicit version-update mechanism.
 
-Ví dụ yêu cầu: “Hai request không được đồng thời thay đổi cấu trúc dòng hàng của cùng một order mà không phát hiện conflict.” Cần kiểm thử trên mapping thực tế và chọn version/lock scope phù hợp; chỉ thêm `@Version` vào một entity bất kỳ chưa chắc bảo vệ toàn bộ aggregate.
+For example, requirement: "Two requests must not concurrently modify the line structure of the same order without conflict detection." Test on the real mapping and choose appropriate version/lock scope; merely adding `@Version` to an arbitrary entity may not protect the entire aggregate.
 
-### 20.2. Không retry mù quáng sau delete conflict
+### 20.2. Do not blindly retry after a delete conflict
 
-Nếu transaction bị optimistic lock hoặc deadlock khi xóa orphan:
+If a transaction hits an optimistic lock or deadlock while deleting an orphan:
 
-1. Rollback transaction lỗi.
-2. Bỏ persistence context không còn phù hợp.
-3. Đọc lại aggregate trong transaction mới.
-4. Kiểm tra child còn tồn tại và còn thuộc parent không.
-5. Quyết định hành động nghiệp vụ: đã bị xóa, đã chuyển trạng thái hay cần báo conflict.
-6. Retry có giới hạn chỉ khi command idempotent và vẫn hợp lệ.
+1. Roll back the failed transaction.
+2. Discard the no-longer-valid persistence context.
+3. Re-read the aggregate in a new transaction.
+4. Check whether the child still exists and still belongs to the parent.
+5. Decide business action: already deleted, status changed, or report conflict.
+6. Retry with bounds only if the command is idempotent and still valid.
 
-Nếu child đã bị người khác xóa, retry cùng lệnh có thể được coi là thành công idempotent hoặc trả 404/409 tùy API contract. Đây là quyết định nghiệp vụ, không phải annotation tự chọn thay ứng dụng.
+If the child was already deleted by someone else, retrying the same command might be treated as idempotent success or return 404/409 depending on API contract. That is a business decision, not something an annotation decides for the application.
 
-## 21. Orphan removal và database constraints
+## 21. Orphan Removal and Database Constraints
 
-Mapping JPA không thay thế schema constraints.
+JPA mappings do not replace schema constraints.
 
-Với quan hệ `Order`–`OrderLine`:
+With the `Order`–`OrderLine` relationship:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -1043,49 +1043,49 @@ CREATE TABLE order_lines (
 );
 ```
 
-Các constraint bảo vệ:
+Constraints protect:
 
-- FK: không cho `order_lines.order_id` tham chiếu order không tồn tại.
-- NOT NULL: mỗi line đã lưu phải có order.
-- CHECK: quantity phải dương.
-- UNIQUE nếu domain yêu cầu không trùng SKU trong cùng order, ví dụ `(order_id, sku)`.
+- FK: prevents `order_lines.order_id` from referencing a nonexistent order.
+- NOT NULL: every saved line must have an order.
+- CHECK: quantity must be positive.
+- UNIQUE if the domain forbids duplicate SKUs within the same order, e.g. `(order_id, sku)`.
 
-Orphan removal xử lý lifecycle qua ORM. FK/NOT NULL/CHECK/UNIQUE bảo vệ dữ liệu ở database, kể cả khi có SQL ngoài Hibernate.
+Orphan removal handles lifecycle through the ORM. FK/NOT NULL/CHECK/UNIQUE protect data in the database, even when SQL runs outside Hibernate.
 
-### 21.1. Vì sao FK không tự xóa orphan khi gỡ collection?
+### 21.1. Why doesn't an FK automatically delete orphans when removing from a collection?
 
-FK chỉ biểu diễn tham chiếu. Nếu gọi unlink và đặt FK thành NULL, database không biết đó là “orphan phải xóa” hay “entity được phép tồn tại độc lập”. `orphanRemoval` là quy tắc ORM cung cấp ngữ nghĩa đó.
+An FK only expresses a reference. If you unlink and set FK to NULL, the database does not know whether that means "orphan to delete" or "entity allowed to exist independently." `orphanRemoval` is the ORM rule providing that semantics.
 
-Nếu muốn database tự xóa child khi parent bị xóa, dùng `ON DELETE CASCADE` phù hợp. Nó không tương đương với việc gỡ child khỏi collection.
+If you want the database to delete children when the parent is deleted, use `ON DELETE CASCADE` appropriately. That is not equivalent to removing a child from a collection.
 
-## 22. Tương tác với `@OnDelete`
+## 22. Interaction with `@OnDelete`
 
-Hibernate có extension `@OnDelete` để khai báo hành vi cascade delete ở database cho FK trong những mapping phù hợp:
+Hibernate has the `@OnDelete` extension to declare database cascade delete behavior on an FK in eligible mappings:
 
 ```java
 @OnDelete(action = OnDeleteAction.CASCADE)
 ```
 
-Đây là Hibernate-specific, không phải thuộc tính thay thế trực tiếp cho `orphanRemoval`.
+This is Hibernate-specific, not a direct replacement attribute for `orphanRemoval`.
 
-| Cơ chế | Kích hoạt khi | Nơi thực thi |
+| Mechanism | Triggered when | Execution layer |
 | --- | --- | --- |
-| `orphanRemoval = true` | Entity con bị loại khỏi OneToOne/OneToMany sở hữu riêng | ORM lifecycle |
-| `CascadeType.REMOVE` | Source entity bị remove | ORM cascade |
-| `@OnDelete(CASCADE)` | DDL/FK được cấu hình và hàng được tham chiếu bị xóa | Database |
+| `orphanRemoval = true` | Child entity removed from privately owned OneToOne/OneToMany | ORM lifecycle |
+| `CascadeType.REMOVE` | Source entity removed | ORM cascade |
+| `@OnDelete(CASCADE)` | DDL/FK configured and referenced row deleted | Database |
 | `ON DELETE CASCADE` | DELETE parent row | Database |
 
-Database cascade có thể hữu ích khi xóa lượng lớn child, nhưng nếu database tự xóa mà Hibernate không xử lý từng entity, persistence context hoặc second-level cache có thể cần chiến lược đồng bộ/invalidation phù hợp.
+Database cascade can be useful when deleting large numbers of children, but if the database deletes rows without Hibernate processing each entity, the persistence context or second-level cache may need an appropriate synchronization/invalidation strategy.
 
-Đặc biệt, `@OnDelete` không tự biến việc bỏ một phần tử khỏi collection thành orphan removal. Khi cần xóa child vì nó bị gỡ khỏi association, phải dùng lifecycle mapping phù hợp.
+In particular, `@OnDelete` does not turn removing an element from a collection into orphan removal. When a child must be deleted because it was removed from an association, an appropriate lifecycle mapping must be used.
 
-## 23. Kiểm thử orphan removal bằng integration test
+## 23. Testing Orphan Removal with Integration Tests
 
-Unit test chỉ gọi `removeLine()` có thể xác nhận collection trong Java thay đổi, nhưng **chưa chứng minh hàng con bị xóa khỏi database**. Cần test với Hibernate và database test có mapping thật.
+A unit test merely calling `removeLine()` can verify the Java collection changed, yet **does not prove the child row was deleted from the database**. Test with Hibernate and a test database using real mappings.
 
-### 23.1. Test gỡ child và kiểm tra sau commit
+### 23.1. Testing child removal and verifying after commit
 
-Giả định `EntityManagerFactory emf` đã được tạo, order có ID `500`, line `2` đã được seed:
+Assuming `EntityManagerFactory emf` is created, order ID `500` and line `2` are seeded:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1138,29 +1138,29 @@ class OrphanRemovalTest {
 }
 ```
 
-Đây là test body minh họa; cần fixture JUnit tạo `emf`, seed data, cleanup và import đầy đủ. JUnit 5 không tự inject `EntityManagerFactory` vào constructor nếu không cấu hình extension phù hợp.
+This is an illustrative test body; you need a JUnit fixture creating `emf`, seeding data, cleanup, and complete imports. JUnit 5 does not automatically inject `EntityManagerFactory` into a constructor unless an appropriate extension is configured.
 
-Điểm đáng chú ý: kiểm tra bằng **EntityManager mới** sau commit, tránh đọc lại một managed instance cũ trong first-level cache.
+Notable point: verify with a **new EntityManager** after commit, avoiding reading an old managed instance from the first-level cache.
 
-### 23.2. Test không orphan removal thì child vẫn tồn tại
+### 23.2. Testing that without orphan removal, the child remains
 
-Dùng một mapping test riêng không bật orphan removal và schema cho phép unlink:
+Use a separate test mapping without orphan removal enabled and a schema allowing unlinking:
 
 ```java
-// Mapping minh họa: FK nullable và orphanRemoval=false.
+// Illustrative mapping: nullable FK and orphanRemoval=false.
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Sau khi gỡ child và đồng bộ owning side, kiểm tra:
+After removing the child and synchronizing the owning side, verify:
 
 ```java
 assertNotNull(verifyEm.find(OrderLine.class, lineId));
 ```
 
-Hàng entity vẫn tồn tại, dù association với parent đã bị gỡ. Không dùng cùng một class mapping rồi thay annotation giữa lúc chạy; hãy tạo fixture/entity test riêng hoặc persistence unit riêng.
+The entity row still exists, even though the association with the parent was removed. Do not reuse the same class mapping and swap annotations at runtime; create a separate test entity/fixture or separate persistence unit.
 
-### 23.3. Test rollback
+### 23.3. Testing rollback
 
 ```java
 tx.begin();
@@ -1174,11 +1174,11 @@ em.flush();
 tx.rollback();
 ```
 
-Sau rollback, dùng `EntityManager` mới để kiểm tra `OrderLine#2` vẫn tồn tại và association vẫn đúng. Test này chứng minh orphan delete tham gia transaction, không phải xóa vật lý ngoài transaction.
+After rollback, use a new `EntityManager` to verify `OrderLine#2` still exists and the association remains intact. This test proves orphan deletion participates in the transaction rather than deleting physically outside the transaction.
 
-### 23.4. Test xóa parent
+### 23.4. Testing parent deletion
 
-Xóa `PurchaseOrder#500`, commit, rồi kiểm tra:
+Delete `PurchaseOrder#500`, commit, and verify:
 
 ```java
 assertNull(verifyEm.find(PurchaseOrder.class, 500L));
@@ -1187,189 +1187,189 @@ assertNull(verifyEm.find(OrderLine.class, 2L));
 assertNull(verifyEm.find(OrderLine.class, 3L));
 ```
 
-Đây là kiểm thử semantics parent remove cascade qua orphanRemoval. Nếu có FK từ bảng khác tới order line, phải seed và xử lý đúng các dependency đó.
+This tests parent remove cascade semantics via orphanRemoval. If other tables have FKs to order line, seed and handle those dependencies properly.
 
-### 23.5. Test shared target của ManyToMany
+### 23.5. Testing ManyToMany shared target
 
-Tạo hai article cùng tham chiếu một tag. Gỡ tag khỏi article A, commit, rồi xác nhận:
+Create two articles referencing the same tag. Remove the tag from article A, commit, and confirm:
 
-- Hàng association A–tag đã biến mất.
-- Article B vẫn tham chiếu tag.
-- Hàng entity `Tag` vẫn tồn tại.
+- The A–tag association row is gone.
+- Article B still references the tag.
+- The `Tag` entity row still exists.
 
-Test này bảo vệ ứng dụng khỏi lỗi cấu hình cascade REMOVE trên target dùng chung.
+This test protects the application from misconfiguring REMOVE cascade on shared targets.
 
-## 24. Kiểm tra SQL và trạng thái entity
+## 24. Inspecting SQL and Entity State
 
-Bật SQL logging trong môi trường test:
+Enable SQL logging in the test environment:
 
 ```properties
 hibernate.show_sql=true
 hibernate.format_sql=true
 ```
 
-Hoặc dùng logger phù hợp với Hibernate version:
+Or use a logger matching your Hibernate version:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Khi gỡ child với orphan removal, hãy quan sát:
+When removing a child with orphan removal, observe:
 
-1. SQL nào tác động tới bảng liên kết/collection table?
-2. Có DELETE tới bảng entity con không?
-3. Khi xóa parent, child rows có được xử lý trước khi parent row bị xóa không?
-4. Có FK/NOT NULL/UNIQUE violation không?
-5. Rollback có phục hồi trạng thái database không?
+1. Which SQL touches link/collection tables?
+2. Is there a DELETE on the child entity table?
+3. When deleting the parent, are child rows processed before the parent row is deleted?
+4. Are there any FK/NOT NULL/UNIQUE violations?
+5. Does rollback restore database state?
 
-Không bật bind-parameter logging ở production nếu giá trị có thể chứa dữ liệu nhạy cảm.
+Do not enable bind-parameter logging in production if values may contain sensitive data.
 
-### 24.1. Không assert số SQL cố định một cách portable
+### 24.1. Do not portably assert fixed SQL counts
 
-Một integration test có thể assert **trạng thái database cuối** và các invariant. Không nên yêu cầu mọi provider luôn phát đúng một câu DELETE, vì:
+An integration test can assert **final database state** and invariants. Do not require every provider to always emit exactly one DELETE, because:
 
-- Join table có thể cần xóa association row.
-- Collection mapping có thể tạo nhiều statement.
-- JDBC batching thay đổi cách gửi statement.
-- Hibernate version/dialect có thể thay đổi SQL.
-- Callback, audit, soft-delete hoặc trigger có thể bổ sung thao tác.
+- Join tables may require deleting association rows.
+- Collection mappings can issue multiple statements.
+- JDBC batching changes how statements are sent.
+- Hibernate versions/dialects can change SQL.
+- Callbacks, auditing, soft deletes, or triggers may add operations.
 
-Nếu dự án phụ thuộc vào SQL shape để đạt hiệu năng, viết test/benchmark riêng trên đúng Hibernate version và DBMS production.
+If the project depends on SQL shape for performance, write dedicated tests/benchmarks on the exact production Hibernate version and DBMS.
 
-## 25. Các lỗi thường gặp
+## 25. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Gỡ child khỏi collection nhưng hàng con vẫn còn | `orphanRemoval=false` | Bật orphan removal nếu child thực sự private-owned, hoặc gọi remove tường minh |
-| Gỡ child làm lỗi FK NOT NULL | Mapping không orphan-delete nhưng cố đặt FK NULL | Xác định unlink hay delete; chọn lifecycle/schema phù hợp |
-| Xóa parent làm mất entity dùng chung | Cascade REMOVE/ALL trên association không thuộc quyền sở hữu | Bỏ cascade remove và mô hình hóa shared reference |
-| Thêm lại child đã bị gỡ gây lỗi khó đoán | Đã orphan rồi lại reassign trong cùng unit of work | Không tái sử dụng orphan; thiết kế transfer không dùng orphanRemoval |
-| `removeLine()` không tìm thấy child | `equals()`/`hashCode()` sai hoặc object khác persistence context | Tìm theo ID trong managed collection; kiểm tra equality |
-| Gỡ ở parent nhưng FK không đổi | Chỉ sửa inverse collection, không đồng bộ owning side | Helper cập nhật cả `parent.children` và `child.parent` |
-| DTO PATCH làm xóa tất cả child | Mapper biến field thiếu thành collection rỗng rồi merge graph | Phân biệt absent/null/empty và áp dụng command tường minh |
-| `merge()` của graph cũ gây mất child | Detached collection snapshot stale | Load managed aggregate, áp dụng delta và concurrency check |
-| Entity mới add rồi remove gây kỳ vọng DELETE | Orphan semantics không áp dụng cho new entity | Quản lý transient object trong Java; không giả định có row để xóa |
-| Child detached bị gỡ nhưng không có DELETE | Orphan tracking cần managed lifecycle | Load managed child/aggregate trong transaction |
-| Gỡ ManyToMany xóa target entity | Cascade REMOVE trên entity dùng chung | Chỉ gỡ association; không cascade delete target |
-| `@ElementCollection` không nhận `orphanRemoval` | Annotation không áp dụng cho value collection | Dùng collection mapping semantics |
-| SQL DELETE xuất hiện nhưng target vẫn còn | DELETE chỉ tác động join/collection table | Kiểm tra bảng entity và trạng thái sau commit |
-| Rollback xong object Java vẫn thay đổi | Persistence context/object graph không tự phục hồi mọi field như database | Bỏ context sau rollback, đọc lại bằng context mới |
-| Concurrent update và orphan delete xung đột | Hai transaction sửa/xóa cùng child | Dùng version/lock, rollback và xử lý conflict |
+| Removed child from collection, but child row remains | `orphanRemoval=false` | Enable orphan removal if child is truly private-owned, or call remove explicitly |
+| Removing child causes FK NOT NULL error | Mapping does not orphan-delete, yet sets FK NULL | Decide unlink vs. delete; choose compatible lifecycle/schema |
+| Deleting parent removes shared entity | REMOVE/ALL cascade on non-owned association | Remove cascade remove and model shared reference |
+| Re-adding removed child causes unpredictable errors | Orphaned and reassigned in the same unit of work | Do not reuse orphans; design transfer without orphanRemoval |
+| `removeLine()` cannot find child | Wrong `equals()`/`hashCode()` or object from another persistence context | Find by ID in managed collection; check equality |
+| Removed on parent, but FK unchanged | Modified only inverse collection without syncing owning side | Helper updates both `parent.children` and `child.parent` |
+| DTO PATCH deletes all children | Mapper turns missing field into empty collection and merges graph | Distinguish absent/null/empty and apply explicit commands |
+| `merge()` of old graph loses children | Stale detached collection snapshot | Load managed aggregate, apply delta and concurrency checks |
+| Adding then removing new entity expects DELETE | Orphan semantics do not apply to new entities | Manage transient objects in Java; do not assume a row exists to delete |
+| Detached child removed, but no DELETE | Orphan tracking requires managed lifecycle | Load managed child/aggregate inside transaction |
+| Removing ManyToMany deletes target entity | REMOVE cascade on shared entity | Only remove association; do not cascade delete target |
+| `@ElementCollection` rejects `orphanRemoval` | Annotation does not apply to value collections | Use collection mapping semantics |
+| SQL DELETE appears, yet target remains | DELETE only affected join/collection table | Check entity table and post-commit state |
+| Java object remains modified after rollback | Persistence context/object graph does not auto-revert all fields like DB | Discard context after rollback, reload with new context |
+| Concurrent update and orphan delete conflict | Two transactions edit/delete same child | Use version/lock, roll back, and handle conflict |
 
-## 26. Quy trình quyết định có dùng `orphanRemoval` không
+## 26. Decision Process for Using `orphanRemoval`
 
-Trước khi bật annotation, trả lời các câu hỏi sau:
+Before enabling the annotation, answer these questions:
 
-**1. Child có thuộc riêng parent không?** Nếu child có thể được nhiều parent dùng chung hoặc có lifecycle độc lập, không dùng orphan removal.
+**1. Does the child belong exclusively to the parent?** If the child can be shared by multiple parents or has an independent lifecycle, do not use orphan removal.
 
-**2. Gỡ khỏi quan hệ có nghĩa xóa entity không?** Nếu chỉ muốn unlink, chọn `orphanRemoval=false` và thiết kế FK nullable/association table phù hợp.
+**2. Does removing from the relationship mean deleting the entity?** If you only want to unlink, choose `orphanRemoval=false` and design a nullable FK/association table appropriately.
 
-**3. Có cần chuyển child sang owner khác không?** Nếu có, không orphan child rồi reassign; thiết kế transfer với lifecycle độc lập.
+**3. Does the child need to move to another owner?** If yes, do not orphan and reassign the child; design transfer with an independent lifecycle.
 
-**4. Quan hệ là OneToOne hay OneToMany?** Đây là hai association hỗ trợ orphanRemoval trong Jakarta Persistence. ManyToMany và ElementCollection không có thuộc tính này.
+**4. Is the relationship OneToOne or OneToMany?** These are the two associations supporting orphanRemoval in Jakarta Persistence. ManyToMany and ElementCollection do not have this attribute.
 
-**5. Cascade PERSIST/MERGE có cần riêng không?** Orphan removal không tự thay thế những cascade đó.
+**5. Are PERSIST/MERGE cascades needed separately?** Orphan removal does not automatically replace those cascades.
 
-**6. Hai phía association có được cập nhật đồng bộ không?** Với mapping hai chiều, helper method phải duy trì owning side.
+**6. Are both sides of the association kept synchronized?** In bidirectional mappings, helper methods must maintain the owning side.
 
-**7. Có detached graph hoặc PATCH request không?** Không để một collection snapshot thiếu dữ liệu vô tình bị hiểu là lệnh xóa hàng loạt.
+**7. Are there detached graphs or PATCH requests?** Do not let an incomplete collection snapshot be accidentally interpreted as a bulk delete command.
 
-**8. Có concurrency không?** Kiểm tra version/locking và xử lý stale request khi nhiều transaction cùng sửa cấu trúc collection.
+**8. Is there concurrency?** Check versioning/locking and handle stale requests when multiple transactions edit collection membership concurrently.
 
-**9. Database constraints đã đúng chưa?** PK/FK/UNIQUE/NOT NULL/CHECK phải phản ánh lifecycle mong muốn.
+**9. Are database constraints right?** PK/FK/UNIQUE/NOT NULL/CHECK must reflect the intended lifecycle.
 
-**10. Có cần audit/soft delete không?** `orphanRemoval` yêu cầu remove semantics; nó không tự ghi lý do xóa hoặc quyết định retention.
+**10. Is audit/soft delete required?** `orphanRemoval` requests remove semantics; it does not automatically record deletion reasons or determine retention.
 
-## 27. Bài tập tình huống
+## 27. Scenario Exercises
 
-### Bài 1 — Bỏ một dòng đơn hàng
+### Exercise 1 — Removing an order line
 
-`PurchaseOrder.lines` có `orphanRemoval=true`. Gọi `order.removeLine(line)` trên aggregate managed rồi commit. Kết quả mong muốn ở database là gì?
+`PurchaseOrder.lines` has `orphanRemoval=true`. Call `order.removeLine(line)` on a managed aggregate and commit. What is the expected database result?
 
-**Đáp án:** Entity `OrderLine` bị remove và hàng trong `order_lines` bị xóa khi flush/commit thành công.
+**Answer:** The `OrderLine` entity is removed and the row in `order_lines` is deleted upon successful flush/commit.
 
-### Bài 2 — Chỉ có Cascade REMOVE
+### Exercise 2 — Cascade REMOVE only
 
-Mapping có `cascade=REMOVE` nhưng `orphanRemoval=false`. Gỡ một line khỏi collection, còn giữ parent. Line có tự bị xóa không?
+Mapping has `cascade=REMOVE` but `orphanRemoval=false`. Remove a line from the collection while keeping the parent. Is the line automatically deleted?
 
-**Đáp án:** Không. Cascade REMOVE lan khi source parent bị remove; nó không tự xóa child chỉ vì association bị gỡ.
+**Answer:** No. Cascade REMOVE propagates when the source parent is removed; it does not automatically delete a child merely because the association was removed.
 
-### Bài 3 — Xóa parent
+### Exercise 3 — Deleting the parent
 
-Parent có `orphanRemoval=true`, rồi gọi `em.remove(parent)`. Có cần thêm `CascadeType.REMOVE` chỉ để xóa child không?
+Parent has `orphanRemoval=true`, and `em.remove(parent)` is called. Is `CascadeType.REMOVE` also required just to delete children?
 
-**Đáp án:** Không cần cho riêng semantics remove cascade đó; orphanRemoval trên OneToOne/OneToMany đã bao hàm việc remove target khi source bị remove. Các cascade PERSIST/MERGE vẫn là lựa chọn riêng.
+**Answer:** Not for that specific remove cascade semantics; orphanRemoval on OneToOne/OneToMany already implies removing targets when the source is removed. PERSIST/MERGE cascades remain separate choices.
 
-### Bài 4 — Chuyển child sang parent mới
+### Exercise 4 — Moving a child to a new parent
 
-Một `OrderLine` bị remove khỏi order A rồi add vào order B trong cùng transaction, trong khi A dùng orphanRemoval. Có nên dựa vào provider để xử lý?
+An `OrderLine` is removed from order A and added to order B in the same transaction, while A uses orphanRemoval. Should you rely on the provider to handle it?
 
-**Đáp án:** Không. Đặc tả yêu cầu ứng dụng portable không phụ thuộc thứ tự remove cụ thể và không reassign entity đã trở thành orphan. Nếu cần transfer, dùng mapping/lifecycle không có orphanRemoval và thao tác owning-side FK tường minh.
+**Answer:** No. The specification requires portable applications not to rely on specific remove ordering and not to reassign an orphaned entity. If transfer is needed, use a mapping/lifecycle without orphanRemoval and manipulate the owning-side FK explicitly.
 
-### Bài 5 — User trong nhiều Team
+### Exercise 5 — User in multiple Teams
 
-Một `User` tham gia Team A và Team B. Gỡ User khỏi Team A có nên xóa entity User?
+A `User` belongs to Team A and Team B. Should removing User from Team A delete the User entity?
 
-**Đáp án:** Không. User có lifecycle độc lập và được dùng chung. Gỡ association, không orphan-delete target.
+**Answer:** No. User has an independent lifecycle and is shared. Remove the association, do not orphan-delete the target.
 
-### Bài 6 — Tag của Article
+### Exercise 6 — Tags of an Article
 
-`Article.tags` là ManyToMany. Có thể thêm `orphanRemoval=true` không?
+`Article.tags` is ManyToMany. Can `orphanRemoval=true` be added?
 
-**Đáp án:** Không. ManyToMany không hỗ trợ thuộc tính này; gỡ tag chỉ xóa join row. Nếu cần lifecycle cho quan hệ, tạo association entity và orphan-remove association entity.
+**Answer:** No. ManyToMany does not support this attribute; removing a tag only deletes the join row. If a lifecycle is needed for the relationship, create an association entity and orphan-remove the association entity.
 
-### Bài 7 — Child mới chưa persist
+### Exercise 7 — New unpersisted child
 
-Tạo line mới, add vào order, rồi remove ngay trước lần persist/flush đầu tiên. Có nên kỳ vọng orphan removal phát DELETE?
+Create a new line, add it to the order, then immediately remove it before the first persist/flush. Should you expect orphan removal to issue a DELETE?
 
-**Đáp án:** Không. Orphan semantics không áp dụng cho entity mới; chưa có row persistent để xóa.
+**Answer:** No. Orphan semantics do not apply to new entities; there is no persistent row to delete yet.
 
-### Bài 8 — DTO không gửi collection
+### Exercise 8 — DTO omits collection
 
-API PATCH chỉ gửi status nhưng mapper biến `lines` thành danh sách rỗng rồi merge. Điều gì có thể xảy ra?
+A PATCH API sends only status, yet the mapper turns `lines` into an empty list and merges. What can happen?
 
-**Đáp án:** Ứng dụng có thể vô tình diễn giải trạng thái collection là đã gỡ các line, dẫn tới orphan deletion. Cần phân biệt field absent và collection empty, tải managed aggregate và áp dụng field/command được gửi.
+**Answer:** The application may accidentally interpret the collection state as having removed all lines, leading to orphan deletion. Distinguish absent fields from empty collections, load the managed aggregate, and apply submitted fields/commands.
 
-### Bài 9 — FK NOT NULL
+### Exercise 9 — FK NOT NULL
 
-Mapping không có orphanRemoval nhưng helper đặt `line.order = null`. Database báo NOT NULL. Vì sao?
+Mapping has no orphanRemoval, yet the helper sets `line.order = null`. The database reports NOT NULL. Why?
 
-**Đáp án:** Ứng dụng đang yêu cầu unlink và giữ entity, nhưng schema không cho phép line tồn tại mà không có order. Phải quyết định delete, transfer hoặc đổi schema.
+**Answer:** The application is requesting to unlink and keep the entity, but the schema does not allow a line to exist without an order. You must decide to delete, transfer, or change the schema.
 
-### Bài 10 — Rollback
+### Exercise 10 — Rollback
 
-Sau khi gỡ line và `flush()`, transaction rollback. Hàng database có còn không?
+After removing a line and calling `flush()`, the transaction rolls back. Does the database row still exist?
 
-**Đáp án:** Có, nếu database transaction rollback thành công. Flush không phải commit. Nên xác nhận bằng EntityManager mới vì object trong context đã dùng có thể vẫn phản ánh thao tác Java trước rollback.
+**Answer:** Yes, if the database transaction rolls back successfully. Flush is not commit. Verify with a new EntityManager because objects in the already-used context may still reflect Java operations prior to rollback.
 
-### Bài 11 — Soft delete
+### Exercise 11 — Soft delete
 
-Entity dùng soft delete qua custom SQL. `orphanRemoval=true` có tự ghi actor và lý do xóa không?
+Entity uses soft delete via custom SQL. Does `orphanRemoval=true` automatically record the actor and deletion reason?
 
-**Đáp án:** Không. Orphan removal yêu cầu remove lifecycle; audit context và reason phải do domain/service/listener/audit system thiết kế riêng.
+**Answer:** No. Orphan removal requests remove lifecycle; audit context and reasons must be designed separately by the domain/service/listener/audit system.
 
-### Bài 12 — Cạnh tranh update/delete
+### Exercise 12 — Competing update/delete
 
-Transaction A xóa line, transaction B cập nhật quantity cùng line. Cần xem gì?
+Transaction A deletes a line while transaction B updates the quantity of the same line. What needs checking?
 
-**Đáp án:** Version của child, lock/isolation, thứ tự commit và cách provider phát hiện stale delete/update. Rollback transaction xung đột và xử lý lại nghiệp vụ trong context mới.
+**Answer:** Child version, locking/isolation, commit order, and how the provider detects stale deletes/updates. Roll back the conflicting transaction and re-handle business logic in a new context.
 
-## 28. Tài liệu tham khảo chính thức
+## 28. Official References
 
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): mục relationship mappings và orphan removal; phạm vi OneToOne/OneToMany, private ownership, thời điểm flush và giới hạn reassign.
-- [Jakarta Persistence 3.2 — `@OneToMany`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/OneToMany.html): thuộc tính `orphanRemoval`, `cascade`, `mappedBy` và association semantics.
-- [Jakarta Persistence 3.2 — `@OneToOne`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/OneToOne.html): orphan removal trong quan hệ một-một.
-- [Jakarta Persistence 3.2 — `CascadeType`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/CascadeType.html): ý nghĩa các thao tác cascade PERSIST, MERGE, REMOVE, REFRESH và DETACH.
-- [Hibernate ORM User Guide — One-to-many associations](https://docs.hibernate.org/stable/orm/userguide/html_single/#associations-one-to-many): mapping hai chiều/một chiều, collection lifecycle, orphan removal và SQL.
-- [Hibernate ORM User Guide — One-to-one associations](https://docs.hibernate.org/stable/orm/userguide/html_single/#associations-one-to-one): mapping một-một và lifecycle association.
-- [Hibernate ORM User Guide — Flushing](https://docs.hibernate.org/stable/orm/userguide/html_single/#flushing): thời điểm ORM đồng bộ entity/collection changes và transaction.
-- [Hibernate ORM User Guide — Database-level cascade](https://docs.hibernate.org/stable/orm/userguide/html_single/#associations-on-delete): phân biệt database `ON DELETE CASCADE` với ORM lifecycle.
-- [PostgreSQL Documentation — Foreign Key Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): FK, NOT NULL, UNIQUE và hành vi cascade ở database.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): relationship mappings and orphan removal sections; OneToOne/OneToMany scope, private ownership, flush timing, and reassignment restrictions.
+- [Jakarta Persistence 3.2 — `@OneToMany`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/OneToMany.html): `orphanRemoval`, `cascade`, `mappedBy` attributes and association semantics.
+- [Jakarta Persistence 3.2 — `@OneToOne`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/OneToOne.html): orphan removal in one-to-one relationships.
+- [Jakarta Persistence 3.2 — `CascadeType`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/CascadeType.html): meaning of PERSIST, MERGE, REMOVE, REFRESH, and DETACH cascade operations.
+- [Hibernate ORM User Guide — One-to-many associations](https://docs.hibernate.org/stable/orm/userguide/html_single/#associations-one-to-many): bidirectional/unidirectional mappings, collection lifecycle, orphan removal, and SQL.
+- [Hibernate ORM User Guide — One-to-one associations](https://docs.hibernate.org/stable/orm/userguide/html_single/#associations-one-to-one): one-to-one mapping and association lifecycle.
+- [Hibernate ORM User Guide — Flushing](https://docs.hibernate.org/stable/orm/userguide/html_single/#flushing): when the ORM synchronizes entity/collection changes and transactions.
+- [Hibernate ORM User Guide — Database-level cascade](https://docs.hibernate.org/stable/orm/userguide/html_single/#associations-on-delete): distinguishing database `ON DELETE CASCADE` from ORM lifecycle.
+- [PostgreSQL Documentation — Foreign Key Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): FK, NOT NULL, UNIQUE, and database cascade behaviors.
 
-Các ví dụ dùng namespace `jakarta.persistence.*`. Dự án Hibernate cũ dùng `javax.persistence.*` cần đối chiếu đúng version API/provider. SQL trong bài là minh họa; thứ tự statement, batching, soft-delete SQL và cách xử lý collection phụ thuộc mapping, Hibernate version và DBMS.
+Examples use the `jakarta.persistence.*` namespace. Legacy Hibernate projects using `javax.persistence.*` need to cross-check exact API/provider versions. SQL in the article is illustrative; statement ordering, batching, soft-delete SQL, and collection handling depend on mappings, Hibernate version, and DBMS.
 
-## Kết luận
+## Conclusion
 
-`orphanRemoval = true` dành cho quan hệ `@OneToOne` hoặc `@OneToMany` trong đó entity đích **thuộc riêng parent**. Khi entity con không còn thuộc quan hệ được quản lý, Hibernate/JPA áp dụng remove semantics tại flush; khi parent bị xóa, thao tác remove cũng được cascade tới target. Vì thế `orphanRemoval` khác `CascadeType.REMOVE`: một bên xử lý việc **gỡ con**, bên kia mô tả việc **xóa cha** lan xuống con.
+`orphanRemoval = true` is for `@OneToOne` or `@OneToMany` relationships where the target entity **belongs exclusively to the parent**. When a child entity no longer belongs to the managed relationship, Hibernate/JPA applies remove semantics at flush; when the parent is deleted, the remove operation also cascades to the target. Thus `orphanRemoval` differs from `CascadeType.REMOVE`: one handles **removing a child**, while the other describes **deleting a parent** propagating down to children.
 
-Không bật orphan removal cho entity dùng chung hoặc cần chuyển owner. Với quan hệ hai chiều, giữ collection và owning side đồng bộ; với detached graph, tránh biến field thiếu thành collection rỗng; với entity mới/detached/removed, không giả định orphan semantics giống một child managed đã tồn tại. Kết hợp lifecycle mapping với FK/constraint, transaction, version/locking và integration tests để bảo đảm **một thao tác gỡ phần tử chỉ xóa đúng entity được domain xác định là orphan**.
+Do not enable orphan removal for shared entities or entities that need to change owners. For bidirectional relationships, keep collections and the owning side synchronized; for detached graphs, avoid turning missing fields into empty collections; for new/detached/removed entities, do not assume orphan semantics behave like an existing managed child. Combine lifecycle mappings with FKs/constraints, transactions, versioning/locking, and integration tests to ensure **removing an element deletes only the exact entities defined by the domain as orphans**.

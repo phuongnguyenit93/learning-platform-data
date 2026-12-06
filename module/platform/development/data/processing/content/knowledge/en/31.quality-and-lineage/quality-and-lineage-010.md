@@ -1,54 +1,54 @@
-# Giới hạn lưu dấu vết để tránh lộ dữ liệu hoặc tăng chi phí quá mức
+# Limiting Audit Trail Storage to Prevent Data Leaks and Excessive Costs
 
-Một pipeline xử lý dữ liệu cần trả lời được: dữ liệu đầu ra đến từ nguồn nào, đi qua bước biến đổi nào, phiên bản quy tắc nào đã chạy và chất lượng đầu ra ra sao. Tuy nhiên, nếu lưu toàn bộ bản ghi đầu vào, đầu ra, tham số truy vấn hoặc nội dung lỗi ở mỗi bước, chính hệ thống truy vết có thể trở thành nơi rò rỉ dữ liệu và phát sinh chi phí lưu trữ lớn hơn cả pipeline.
+A data processing pipeline must be able to answer: which source produced an output, which transformation steps it went through, which rule version ran, and what the output quality looked like. However, storing complete input records, output records, query parameters, or raw error contents at every step can turn the tracing system itself into a data-leak vector costing more storage than the pipeline itself.
 
-Trong module **DATA_PROCESSING**, việc chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections hoặc Stream API có thể diễn ra theo batch, streaming hoặc trên nhiều tiến trình phân tán. Các bước này cần **đủ bằng chứng để kiểm chứng kết quả**, đồng thời phải giới hạn **độ chi tiết, số lượng, thời gian lưu và người có quyền xem** dấu vết.
+In the **DATA_PROCESSING** module, normalization, filtering, transformation, grouping, joins, and aggregation with Java Collections or the Stream API may run in batch, streaming, or distributed processes. These steps need **enough evidence to verify outputs**, while bounding **granularity, volume, retention, and authorized visibility** of audit trails.
 
-## 1. Xác định đúng loại dấu vết cần lưu
+## 1. Identify the Right Type of Trail to Store
 
-Các loại thông tin dưới đây phục vụ mục đích khác nhau. Trộn chúng thành một nhật ký chứa mọi thứ sẽ làm mất khả năng kiểm soát dữ liệu.
+The information types below serve distinct purposes. Dumping all of them into one catch-all log destroys data governance.
 
-| Loại thông tin | Câu hỏi cần trả lời | Ví dụ nên giữ | Điều không cần giữ mặc định |
+| Information Type | Question to Answer | Good Examples to Keep | What Should Not Be Kept by Default |
 |---|---|---|---|
-| **Data lineage** (nguồn gốc và đường đi dữ liệu) | Tập dữ liệu nào được tạo từ tập nào, bởi bước và phiên bản nào? | `orders_raw → validate:v3 → orders_valid`, mã lần chạy, thời điểm | Toàn bộ dòng đơn hàng trước/sau biến đổi |
-| **Chỉ số chất lượng** | Bao nhiêu dòng được nhận, loại, trùng hoặc thiếu trường bắt buộc? | `read=10_000`, `rejected=130`, số lỗi theo mã quy tắc | Giá trị email hoặc mã khách hàng bị từ chối |
-| **Log vận hành** | Bước chạy thành công hay lỗi? | `stage=validate`, `status=FAILED`, `error_code=SCHEMA_MISMATCH` | `exception.getMessage()` chưa kiểm duyệt, stack trace chứa tham số nhạy cảm |
-| **Trace hiệu năng** | Độ trễ nằm ở bước nào? | Thời lượng stage, mã trace ngẫu nhiên, loại thao tác | Request/response body, query có giá trị đầu vào |
-| **Audit bảo mật** | Ai đã thay đổi chính sách hoặc truy cập dữ liệu hạn chế? | Chủ thể được xác thực, hành động, kết quả, thời điểm | Mật khẩu, token, nội dung dữ liệu được đọc |
+| **Data lineage** | Which dataset was produced from which dataset, by which step and version? | `orders_raw → validate:v3 → orders_valid`, run ID, timestamp | Every full order row before/after transforms |
+| **Quality metrics** | How many rows were read, excluded, duplicated, or missing required fields? | `read=10_000`, `rejected=130`, counts by rule code | Rejected customer emails or customer IDs |
+| **Operational logs** | Did the step succeed or fail? | `stage=validate`, `status=FAILED`, `error_code=SCHEMA_MISMATCH` | Unsanitized `exception.getMessage()`, stack traces holding sensitive parameters |
+| **Performance traces** | Which step introduced latency? | Stage duration, random trace ID, operation type | Request/response bodies, queries containing input values |
+| **Security audits** | Who changed a policy or accessed restricted data? | Authenticated principal, action, outcome, timestamp | Passwords, tokens, contents of read data |
 
-**Data lineage là quan hệ giữa các tập dữ liệu và phép biến đổi**, không đồng nghĩa với việc chụp lại từng bản ghi. Với đa số pipeline, ghi nhận ở cấp **dataset, job, batch hoặc cửa sổ thời gian** đã đủ để lần ra nơi phát sinh lỗi.
+**Data lineage captures relationships between datasets and transformations**, not full snapshots of every individual record. For most pipelines, recording at the **dataset, job, batch, or time-window** level suffices to pinpoint where bugs originate.
 
-Ví dụ, sau một bước `join` giữa đơn hàng và bảng danh mục sản phẩm, ta có thể ghi nguồn, đích, phiên bản phép join, số dòng đầu vào/đầu ra, số dòng không ghép được và mã lần chạy. Từ đó phát hiện sai lệch số lượng mà không lưu từng đơn hàng hay mã khách hàng trong log.
+For example, after a `join` between orders and a product catalog, record source, target, join version, input/output row counts, unmatched row counts, and run ID. This catches row-count discrepancies without writing individual orders or customer IDs to logs.
 
-## 2. Vì sao lưu dấu vết quá mức tạo rủi ro?
+## 2. Why Over-Logging Trails Creates Risk
 
-### 2.1. Rủi ro lộ dữ liệu
+### 2.1. Data Exposure Risks
 
-Đầu vào của pipeline có thể chứa thông tin định danh cá nhân, dữ liệu tài chính, khóa API, bí mật nghiệp vụ hoặc dữ liệu theo từng khách thuê (tenant). Những trường này dễ lọt vào dấu vết qua các đường tưởng như vô hại:
+Pipeline inputs often include personally identifiable information (PII), financial records, API keys, business secrets, or tenant-specific data. These fields easily leak into audit trails through seemingly harmless paths:
 
-- `logger.debug("order={}", order)` gọi `toString()` của đối tượng có email, địa chỉ hoặc mã khách hàng.
-- Ghi bản ghi bị loại để “tiện debug”, hoặc lưu cả payload vào dead-letter queue mà không có chính sách riêng.
-- Gắn mã khách hàng, địa chỉ email hay nội dung SQL vào `trace_id`, `span_attribute` hoặc nhãn metric.
-- Lưu `Throwable.getMessage()` trực tiếp; thông báo lỗi từ thư viện có thể chứa URL, chuỗi kết nối, câu truy vấn hoặc giá trị tham số.
-- Chuyển log sang hệ thống giám sát bên ngoài, nơi chính sách truy cập và vị trí lưu trữ khác với kho dữ liệu gốc.
+- `logger.debug("order={}", order)` calling `toString()` on objects containing emails, addresses, or customer IDs.
+- Logging rejected records for "easier debugging", or writing raw payloads into dead-letter queues without dedicated policies.
+- Attaching customer IDs, emails, or raw SQL into `trace_id`, `span_attribute`, or metric labels.
+- Storing `Throwable.getMessage()` verbatim; library exceptions often embed URLs, connection strings, SQL statements, or parameter values.
+- Shipping logs to external observability platforms with looser access controls or different storage jurisdictions than the core data warehouse.
 
-Mã băm không muối của email hoặc số điện thoại thường có thể bị dò bằng từ điển. Ngay cả định danh tạo bằng HMAC có khóa bí mật cũng vẫn có thể là **dữ liệu cá nhân đã được giả danh hóa** nếu còn khả năng liên kết ngược; chỉ dùng khi có nhu cầu rõ ràng, quản lý khóa và quyền truy cập tương ứng.
+Unsalted hashes of email addresses or phone numbers are routinely vulnerable to dictionary attacks. Even HMAC-keyed identifiers remain **pseudonymized personal data** when linkable back to individuals; use them only with clear justification, key management, and matching access controls.
 
-### 2.2. Rủi ro chi phí và hiệu năng
+### 2.2. Cost and Performance Risks
 
-Chi phí dấu vết không chỉ là dung lượng file. Nó bao gồm ghi vào hàng đợi, truyền mạng, nén, đánh chỉ mục, bản sao dự phòng, truy vấn, xuất dữ liệu và vận hành. Trong streaming, một bản ghi tạo nhiều log tại các bước `filter`, `map`, `join` và `aggregate` còn có thể gây **backpressure** hoặc kéo dài thời gian xử lý.
+Trail costs extend far beyond raw file size. They include queue writes, network bandwidth, compression, indexing, replicas, querying, exports, and operations. In streaming, emitting multiple logs per record across `filter`, `map`, `join`, and `aggregate` can trigger **backpressure** and inflate processing latency.
 
-Các trường tự do hoặc có **cardinality cao** (ví dụ một nhãn metric cho từng `customerId` hay `runId`) đặc biệt tốn kém khi hệ thống quan sát phải lưu chỉ mục cho từng tổ hợp nhãn.
+Free-form fields or **high-cardinality** dimensions (like putting every `customerId` or `runId` into a metric label) are especially expensive because observability backends must index every unique label combination.
 
-## 3. Thiết kế dấu vết tối thiểu theo mục đích
+## 3. Designing Purpose-Built Minimal Trails
 
-Hãy bắt đầu từ câu hỏi nghiệp vụ cần kiểm chứng, rồi định nghĩa tập trường được phép ghi. Không nên bắt đầu từ việc serialize toàn bộ object và xóa bớt trường ở cuối.
+Start from the business verification question, then define an explicit allowlist of fields permitted in the trail. Never start by serializing entire objects and stripping fields at the end.
 
-Một sự kiện lineage cấp stage có thể có schema như sau:
+A stage-level lineage event schema might look like:
 
 ```text
 occurred_at        : 2026-11-29T03:00:00Z
-run_id             : <UUID ngẫu nhiên, không chứa thông tin nghiệp vụ>
+run_id             : <random UUID containing zero business info>
 pipeline           : order_daily
 stage              : validate_orders
 source_dataset     : orders_raw
@@ -60,38 +60,38 @@ rejected_rows      : 130
 outcome            : SUCCEEDED
 ```
 
-Với một pipeline phân tán, `run_id` và mã stage ổn định giúp liên kết sự kiện từ nhiều tiến trình. Nếu cần xử lý gửi lặp, bổ sung `event_id` duy nhất và khóa khử trùng lặp ở bên nhận. Với streaming liên tục, thay `run_id` theo job bằng `window_start`, `window_end` và định danh checkpoint/window thích hợp.
+In distributed pipelines, `run_id` and stable stage codes correlate events across processes. To handle redeliveries, add a unique `event_id` and deduplicate at the receiver. In continuous streaming, replace job-scoped `run_id` with `window_start`, `window_end`, and appropriate checkpoint/window IDs.
 
-| Trường/thông tin | Chính sách mặc định | Lý do |
+| Field / Category | Default Policy | Rationale |
 |---|---|---|
-| Tên pipeline, stage, phiên bản quy tắc | Cho phép theo danh mục cố định (allowlist) | Phục vụ giải thích biến đổi, kiểm soát cardinality |
-| Mã dataset | Dùng bí danh hoặc mã nội bộ đã duyệt | Tên dataset tự do đôi khi chứa tên tenant hoặc dữ liệu nhạy cảm |
-| `run_id`, `event_id` | UUID sinh độc lập với dữ liệu gốc | Cho phép nối các sự kiện và khử trùng lặp |
-| Số dòng, số lỗi theo mã quy tắc, độ trễ tổng hợp | Cho phép với giới hạn chiều phân nhóm | Đo chất lượng và hiệu năng mà không lộ bản ghi |
-| `customerId`, email, số điện thoại, địa chỉ, payload | Không ghi mặc định | Là dữ liệu cá nhân/nghiệp vụ ngoài mục đích truy vết |
-| Giá trị trước/sau `map`, dòng trượt `join`, các bản ghi bị loại | Không ghi mặc định | Có thể tái tạo dữ liệu gốc và tăng khối lượng theo số dòng |
-| Nội dung exception, SQL bind parameters, token | Chỉ ghi mã lỗi hoặc mẫu thông báo đã kiểm duyệt | Chuỗi tự do rất khó bảo đảm sạch dữ liệu |
+| Pipeline name, stage, rule version | Allow from a fixed catalog (allowlist) | Explains transformations while bounding cardinality |
+| Dataset identifier | Use approved aliases or internal codes | Free-form dataset names sometimes leak tenant names or sensitive tags |
+| `run_id`, `event_id` | UUIDs generated independently of source data | Correlates events and supports deduplication |
+| Row counts, rule-coded error counts, aggregated latencies | Allow with bounded grouping dimensions | Measures quality and performance without exposing records |
+| `customerId`, email, phone, address, raw payloads | Do not record by default | Personal/business data outside trail needs |
+| Pre/post-`map` values, `join` rows, dropped records | Do not record by default | Reconstructs source data and scales with row volume |
+| Exception messages, SQL bind parameters, tokens | Record only error codes or vetted message templates | Free-form strings are nearly impossible to keep sanitized |
 
-**Nguyên tắc quan trọng:** dữ liệu đi qua pipeline có thể chứa thông tin nhạy cảm, nhưng đối tượng sự kiện gửi tới hệ thống lưu dấu vết chỉ chứa trường đã được định nghĩa trước. Phải lọc và phân loại thông tin **trước khi serialize, log hoặc gửi qua mạng**.
+**Core principle:** pipeline data may contain sensitive information, yet events sent to the trail system must contain only pre-approved fields. Filter and classify fields **before serializing, logging, or sending over the network**.
 
-### Chọn mức chi tiết theo tình huống
+### Selecting Granularity by Scenario
 
-| Mức | Trường hợp sử dụng | Cách giới hạn |
+| Level | Use Case | Bounding Strategy |
 |---|---|---|
-| Cấp job/dataset | Lineage cốt lõi, đối soát batch, truy nguyên tác động | Ghi đầy đủ quan hệ nguồn → đích và kết quả theo lần chạy |
-| Cấp stage/cửa sổ | Phân tích chất lượng, tỉ lệ reject, watermark/late event | Một sự kiện tổng hợp mỗi stage hoặc mỗi cửa sổ cố định |
-| Cấp trace hiệu năng | Tìm điểm nghẽn, độ trễ bất thường | Lấy mẫu, trường cố định, TTL ngắn, giới hạn kích thước |
-| Cấp bản ghi | Điều tra sự cố được phê duyệt | Tạm thời, phạm vi hẹp, che dữ liệu, phân quyền riêng và tự hết hạn |
+| Job/dataset level | Core lineage, batch reconciliation, impact tracing | Record complete source → target links and counts per run |
+| Stage/window level | Quality analysis, reject rates, watermarks/late events | One summary event per stage or fixed window |
+| Performance trace level | Hunting bottlenecks, latency spikes | Sampling, fixed fields, short TTL, size caps |
+| Record level | Approved incident investigations | Temporary, narrow scope, masked, access-controlled, auto-expiring |
 
-Trong nhiều bài toán, cấp bản ghi không cần thiết. Nếu một cuộc điều tra thật sự yêu cầu biết **bản ghi nào** thất bại, có thể lưu một tham chiếu đến kho dữ liệu được bảo vệ riêng, với quyền truy cập và thời hạn rõ ràng. Không biến tham chiếu đó thành email, số giấy tờ hay dữ liệu gốc nằm công khai trong log.
+In most workloads, per-record trails are unnecessary. When an investigation genuinely needs to know **which exact record** failed, store a reference pointing into an access-controlled protected store with strict TTLs. Never turn that reference into plaintext emails, ID numbers, or raw data exposed in logs.
 
-## 4. Chiến lược giảm dấu vết mà vẫn đủ kiểm chứng
+## 4. Strategies to Shrink Trails While Preserving Verifiability
 
-### 4.1. Ghi một bản tổng hợp thay vì một log trên từng dòng
+### 4.1. Emit One Summary Instead of One Log Per Row
 
-Với batch `10_000` dòng, thay vì ghi `10_000` sự kiện kiểu “đã kiểm tra dòng X”, hãy xuất một sự kiện stage: tổng số đọc, số hợp lệ, số loại, phiên bản quy tắc. Với streaming, dùng bộ đếm theo **cửa sổ thời gian** hoặc checkpoint; giới hạn số nhóm theo bộ mã lỗi đã quy định trước.
+For a `10,000`-row batch, instead of emitting `10,000` logs saying "checked row X", emit a single stage summary: total read, valid count, rejected count, and rule version. In streaming, maintain counters per **time window** or checkpoint, bounding groups to a pre-defined error-code catalog.
 
-Ví dụ, nếu có 130 dòng không đạt quy tắc, bản thống kê chỉ cần:
+For example, if 130 rows fail validation, the summary only needs:
 
 ```json
 {
@@ -105,28 +105,28 @@ Ví dụ, nếu có 130 dòng không đạt quy tắc, bản thống kê chỉ c
 }
 ```
 
-Không thêm `rejected_examples` chứa dữ liệu thực. Nếu cần thông tin phục vụ làm sạch dữ liệu, tạo tập dữ liệu lỗi chuyên biệt có quy tắc bảo vệ, vòng đời và quyền truy cập tương xứng với dữ liệu nguồn.
+Do not attach a `rejected_examples` array holding live customer data. When data-cleaning teams need bad rows, write a dedicated error dataset carrying protection rules, lifecycles, and permissions matching the source data.
 
-### 4.2. Lấy mẫu đúng loại thông tin
+### 4.2. Sample Only the Right Kind of Information
 
-Lấy mẫu thích hợp cho **trace hiệu năng chi tiết hoặc log chẩn đoán không bắt buộc**, chẳng hạn lấy 5% số lần chạy thành công để đo độ trễ từng stage. Nhưng **không** lấy mẫu ngẫu nhiên các quan hệ lineage cốt lõi nếu mục tiêu là khôi phục đầy đủ đường đi dữ liệu hoặc đối soát từng job.
+Sampling works well for **detailed performance traces or optional diagnostic logs**, such as sampling 5% of successful runs to measure per-stage latency. However, **never** randomly sample core lineage edges if the goal is complete path reconstruction or per-job reconciliation.
 
-Nên tách hai luồng:
+Separate two distinct streams:
 
-1. **Luồng bắt buộc:** lineage nguồn → đích, trạng thái job/checkpoint, số đếm cần đối soát và audit theo chính sách. Bảo đảm gửi đáng tin cậy, phát hiện mất sự kiện và khử trùng lặp.
-2. **Luồng chẩn đoán:** trace, log chi tiết và phép đo hiệu năng. Có ngân sách dung lượng, tỉ lệ lấy mẫu, TTL ngắn và cơ chế giảm tải.
+1. **Mandatory stream:** source → target lineage, job/checkpoint states, reconciliation counts, and policy-mandated audits. Ensure reliable delivery, gap detection, and deduplication.
+2. **Diagnostic stream:** traces, verbose logs, and performance telemetry. Enforce byte budgets, sampling rates, short TTLs, and load shedding.
 
-Có thể tăng tần suất thu thập khi stage lỗi hoặc độ trễ vượt ngưỡng, nhưng mọi nhánh đều phải tuân theo allowlist trường; **không bao giờ tự mở chế độ ghi payload** chỉ vì hệ thống báo lỗi. Thống kê tỉ lệ lỗi phải dựa trên bộ đếm đầy đủ, không suy từ một mẫu trace có thiên lệch.
+You may boost diagnostic collection rates during stage failures or latency spikes, yet every branch must obey the field allowlist; **never automatically flip on raw payload logging** just because an error occurred. Error-rate statistics must come from full counters, never extrapolated from biased trace samples.
 
-### 4.3. Khống chế kích thước, số lượng và cardinality
+### 4.3. Cap Sizes, Volumes, and Cardinality
 
-Thiết lập đồng thời các giới hạn vận hành: số byte tối đa mỗi sự kiện, số sự kiện chẩn đoán mỗi giây, số stage hoặc mã lỗi hợp lệ, số nhóm metric và tổng lưu lượng mỗi ngày. Với lỗi bùng phát, gom thành `FAILED_VALIDATION: 15_240 occurrences / 5 min` thay vì xuất liên tục cùng một thông báo.
+Enforce concurrent operational limits: maximum bytes per event, diagnostic events per second, allowed stages and error codes, metric label combinations, and daily volume budgets. During error storms, aggregate into `FAILED_VALIDATION: 15_240 occurrences / 5 min` rather than repeating identical lines.
 
-Nếu ngân sách chẩn đoán cạn, giảm trace hoặc ghi sự kiện tổng hợp có cờ `diagnostic_dropped`. **Sự kiện bắt buộc** phải theo đường ghi bền vững hoặc báo tình trạng thiếu bằng chứng rõ ràng; không âm thầm đánh dấu pipeline “đã được truy vết đầy đủ” khi lineage hoặc audit bị mất.
+If diagnostic budgets run dry, drop traces or emit a summary tagged `diagnostic_dropped`. **Mandatory events** must take durable paths or explicitly surface missing-evidence status; never silently mark a pipeline "fully traced" when lineage or audit events were dropped.
 
-## 5. Ví dụ Java: giữ thống kê xử lý, không ghi đối tượng nghiệp vụ
+## 5. Java Example: Capturing Processing Stats Without Logging Business Objects
 
-Đoạn mã dưới đây dùng **Java 17+**. Đầu vào chứa `customerId`, nhưng sự kiện được ghi chỉ gồm các enum định danh stage/dataset, mã lần chạy, thời điểm và số đếm. Các enum làm nhiệm vụ allowlist, hạn chế trường tự do.
+This **Java 17+** snippet handles inputs carrying `customerId`, yet emitted events contain only allowlisted enums for stage/dataset, run UUID, timestamp, and counts. Enums enforce a strict field allowlist, preventing arbitrary strings.
 
 ```java
 import java.math.BigDecimal;
@@ -143,7 +143,7 @@ public final class SafeLineageExample {
     enum RuleVersion { V3 }
     enum Outcome { SUCCEEDED }
 
-    // customerId chỉ phục vụ xử lý nghiệp vụ; không đưa vào dấu vết.
+    // customerId is used for business logic only; omitted from trails.
     record Order(String customerId, BigDecimal amount) {}
 
     record StageSummary(
@@ -199,7 +199,7 @@ public final class SafeLineageExample {
                         && order.amount().signum() >= 0)
                 .toList();
 
-        // Lineage cấp batch: ghi đầy đủ, không đính kèm Order.
+        // Batch-level lineage: complete record, without attaching Order.
         lineage.append(new StageSummary(
                 Instant.now(), runId,
                 Dataset.ORDERS_RAW, Dataset.ORDERS_VALID,
@@ -207,8 +207,8 @@ public final class SafeLineageExample {
                 batch.size(), valid.size(), batch.size() - valid.size(),
                 Outcome.SUCCEEDED));
 
-        // Chỉ trace hiệu năng được lấy mẫu ở cấp run (5%).
-        // runId là UUID ngẫu nhiên, không được suy ra từ customerId.
+        // Only performance traces are sampled at run level (5%).
+        // runId is a random UUID, never derived from customerId.
         if (Math.floorMod(runId.hashCode(), 100) < 5) {
             long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
             performance.record(runId, Stage.VALIDATE_ORDERS, elapsedMs);
@@ -218,86 +218,86 @@ public final class SafeLineageExample {
 }
 ```
 
-`StageSummary` bảo vệ schema đầu ra ngay trong kiểu dữ liệu; nếu sau này cần bổ sung trường, phải xem xét lại quyền riêng tư và chi phí của trường đó. `LineageSink` thực tế cần truyền tới kho được phân quyền, có ghi bền vững, sự kiện định danh để chống ghi lặp và cơ chế xử lý lỗi rõ ràng. Ví dụ tập trung vào đường thành công; hệ thống triển khai cần thêm **sự kiện thất bại với mã lỗi cố định** và hành vi khi không ghi được lineage, theo mức quan trọng của pipeline.
+`StageSummary` enforces the output schema at the type level; adding fields later forces an explicit privacy and cost review. A real `LineageSink` writes to an access-controlled, durable store with event IDs for deduplication and explicit error handling. The example shows the success path; production implementations also need **failure events with fixed error codes** and defined behavior when lineage writes fail, scaled to pipeline criticality.
 
-Đoạn mã sử dụng `Stream.toList()` để minh họa batch nhỏ. Với batch lớn hoặc dữ liệu streaming, không gom toàn bộ vào bộ nhớ chỉ để truy vết. Thay bằng các bộ đếm cập nhật trong quá trình xử lý, tổng hợp theo checkpoint/cửa sổ, rồi xuất một sự kiện khi cửa sổ hoàn tất. Tránh dùng `peek(System.out::println)` hoặc log từng object trong các thao tác `map`, `filter`, `groupingBy`.
+The code uses `Stream.toList()` to illustrate a small batch. For large batches or streaming, never collect entire datasets in memory solely to emit trails. Update counters incrementally, aggregate at checkpoints/windows, and emit one summary event upon window completion. Avoid `peek(System.out::println)` or per-object logging inside `map`, `filter`, and `groupingBy`.
 
-## 6. Quản lý thời gian lưu và chi phí
+## 6. Managing Retention and Costs
 
-### 6.1. Tính ngân sách bằng số lượng sự kiện thực tế
+### 6.1. Budgeting by Actual Event Volume
 
-Ước lượng thô dung lượng theo từng nhóm dấu vết:
+Rough storage estimate per trail category:
 
 ```text
-dung_lượng_logical =
-    số_sự_kiện_mỗi_ngày
-    × kích_thước_trung_bình_mỗi_sự_kiện
-    × số_ngày_giữ
+logical_storage =
+    events_per_day
+    × average_bytes_per_event
+    × retention_days
 
-dung_lượng_vật_lý_xấp_xỉ =
-    dung_lượng_logical × hệ_số_index_và_bản_sao
+approx_physical_storage =
+    logical_storage × index_and_replication_factor
 ```
 
-Ví dụ, một luồng trace không tối ưu phát ra **2 triệu sự kiện/ngày**, trung bình **2 KB/sự kiện**. Nếu lưu 30 ngày, dữ liệu gốc cần khoảng **120 GB** (theo đơn vị thập phân); với hệ số giả định **2,5 lần** cho chỉ mục và bản sao, cần khoảng **300 GB**.
+For example, an unoptimized trace stream emitting **2 million events/day** averaging **2 KB/event** over 30 days requires roughly **120 GB** raw (decimal units); with an assumed **2.5×** factor for indexes and replicas, roughly **300 GB**.
 
-Nếu giảm trace chẩn đoán xuống **5% số sự kiện** và chỉ giữ trường thiết yếu để mỗi sự kiện còn **0,5 KB**, 30 ngày cần khoảng **1,5 GB dữ liệu gốc**, tương đương **3,75 GB** với cùng hệ số giả định. Đây chỉ là ví dụ tính toán; chi phí thực tế phụ thuộc nén, cách đánh chỉ mục, giá ghi/truy vấn và cấu hình nhà cung cấp. Luồng lineage bắt buộc được tính **riêng** và không bị loại bỏ bởi phép lấy mẫu này.
+Sampling diagnostic traces down to **5% of events** and trimming to essential fields (**0.5 KB/event**) drops 30-day raw size to **1.5 GB**, or **3.75 GB** physical at the same factor. This is an illustrative calculation; real costs depend on compression, indexing, ingest/query pricing, and vendor configuration. Mandatory lineage streams are budgeted **separately** and never dropped by this sampling.
 
-### 6.2. Chính sách TTL theo loại dấu vết
+### 6.2. Per-Category TTL Policies
 
-| Nhóm | Ví dụ TTL để thiết kế thử nghiệm | Điều kiện trước khi áp dụng |
+| Category | Illustrative Design TTL | Prerequisites Before Applying |
 |---|---|---|
-| Trace hiệu năng chi tiết | 3–7 ngày | Đủ cho khoảng thời gian điều tra sự cố thông thường |
-| Log vận hành đã khử nhạy cảm | 14–30 ngày | Cân nhắc nhu cầu debug, chỉ mục và dung lượng |
-| Lineage cấp dataset/job | 90 ngày hoặc theo vòng đời dữ liệu | Đủ cho đối soát, tái xử lý và phân tích ảnh hưởng |
-| Audit có nghĩa vụ lưu giữ | Theo chính sách và yêu cầu pháp lý liên quan | Xác định thời hạn, bất biến, kiểm soát truy cập, legal hold |
+| Detailed performance traces | 3–7 days | Covers normal incident triage windows |
+| Sanitized operational logs | 14–30 days | Balances debugging needs, indexes, and storage |
+| Dataset/job-level lineage | 90 days or data lifecycle | Covers reconciliation, reprocessing, and impact analysis |
+| Compliance-mandated audits | Per organizational & legal policy | Defines duration, immutability, access control, legal hold |
 
-**Các con số chỉ mang tính minh họa, không phải thời hạn tuân thủ mặc định.** Chọn TTL theo mục đích sử dụng, nghĩa vụ của tổ chức, phân loại dữ liệu và khả năng tái tạo bằng chứng. Nếu có yêu cầu giữ pháp lý (legal hold), cần quy trình ngoại lệ có phê duyệt và ngày rà soát; nếu hết hạn hoặc có yêu cầu xóa hợp lệ, phải xét cả chỉ mục tìm kiếm, bản sao, backup, bản xuất và hệ thống giám sát bên thứ ba.
+**These figures are illustrative only, not default compliance mandates.** Pick TTLs based on operational utility, organizational duties, data classification, and evidence reconstructability. Where legal holds apply, build an approved exception process with review dates; when TTL expires or valid deletion requests arrive, purge across search indexes, replicas, backups, exports, and third-party monitoring tools alike.
 
-Có thể chia tầng lưu trữ: trace chi tiết ở kho tra cứu nhanh có TTL ngắn; thống kê và lineage tổng hợp ở kho rẻ hơn có thời gian lưu dài hơn. Không đồng nhất chính sách lưu cho tất cả vì mỗi loại có giá trị và độ nhạy cảm khác nhau.
+Consider tiered storage: keep short-TTL detailed traces in fast-query stores and longer-TTL summaries/lineage in cheaper storage. Never apply a one-size-fits-all retention window when value and sensitivity vary widely.
 
-## 7. Bảo vệ dấu vết trong suốt vòng đời
+## 7. Protecting Trails Throughout Their Lifecycle
 
-1. **Thu thập:** chỉ cho phép các trường trong schema; gắn nhãn phân loại; chặn hoặc thay thế trường vi phạm ngay tại nguồn. Không ghi payload rồi mới che ở giao diện xem log.
-2. **Truyền và lưu:** dùng kênh truyền mã hóa, mã hóa khi lưu, quyền ghi/đọc tối thiểu và tách quyền quản trị hệ thống quan sát khỏi quyền truy cập dữ liệu nghiệp vụ.
-3. **Truy vấn và chia sẻ:** kiểm soát theo vai trò và tenant, ghi audit truy cập, giới hạn xuất số lượng lớn; không đưa ID cá nhân vào label metric hay bộ lọc công khai.
-4. **Vận hành:** phát hiện event vượt kích thước, schema lạ, trường bị chặn, tăng bất thường số lượng/cardinality và việc mất sự kiện bắt buộc.
-5. **Xóa và kiểm chứng:** áp TTL tự động, kiểm tra vòng đời chỉ mục/backup/bản sao, rà soát quyền định kỳ; thử nghiệm rằng một mẫu dữ liệu nhạy cảm không xuất hiện trong hệ thống log hoặc trace.
+1. **Collection:** permit only schema-approved fields; attach classification tags; block or redact violating fields at the source. Never ingest raw payloads first and mask only in the log-viewer UI.
+2. **Transit and storage:** encrypt in transit and at rest, enforce least-privilege read/write permissions, and separate observability admin roles from business-data access roles.
+3. **Querying and sharing:** enforce role-based and tenant-based access controls, audit queries, and cap bulk exports; never put personal IDs into metric labels or public filters.
+4. **Operations:** alert on oversized events, unknown schemas, blocked fields, sudden volume/cardinality spikes, and dropped mandatory events.
+5. **Deletion and verification:** automate TTL expiration, audit index/backup/replica lifecycles, review permissions regularly, and test that synthetic sensitive payloads never surface in logs or traces.
 
-Trong kiến trúc nhiều tenant, tránh trộn sự kiện vào cùng chỉ mục không có ranh giới truy cập phù hợp. Ngay cả tên dataset, mã phiên xử lý hay mốc thời gian chi tiết cũng có thể tiết lộ hoạt động của khách hàng; cần đánh giá trên toàn bộ tập trường chứ không chỉ tìm email/số điện thoại.
+In multi-tenant architectures, avoid mixing events into shared indexes without strict access boundaries. Even dataset names, processing IDs, or precise timestamps can leak customer activity; evaluate the entire field set rather than scanning solely for emails and phone numbers.
 
-### Xử lý lỗi, retry và backpressure
+### Handling Errors, Retries, and Backpressure
 
-- **Không dùng thông báo exception tự do làm trường lineage.** Ánh xạ sang mã có kiểm soát như `SCHEMA_MISMATCH`, `SOURCE_TIMEOUT`, `VALIDATION_FAILED`; giới hạn số giá trị có thể xuất hiện.
-- **Đường ghi lineage quan trọng cần có bảo đảm giao nhận phù hợp.** Trong hệ thống có retry, gắn `event_id` và khử trùng lặp; giám sát số sự kiện chưa gửi/mất. Mức bảo đảm `at-least-once` cần xử lý trùng khi tổng hợp.
-- **Chặn tăng trưởng không giới hạn:** bộ đệm hữu hạn, điều tiết tốc độ và chính sách khi kho nhận chậm. Với dấu vết chẩn đoán, có thể lấy mẫu hoặc giảm cấp; với bằng chứng bắt buộc, dùng hàng đợi bền vững hoặc làm lộ rõ trạng thái không bảo đảm truy vết để có quyết định xử lý.
-- **Giới hạn cửa sổ:** với event-time và late events, định nghĩa thời điểm khóa/cập nhật thống kê để không tạo vô hạn các bản ghi bổ sung cho cùng một cửa sổ.
+- **Never put raw exception messages into lineage fields.** Map them to controlled codes like `SCHEMA_MISMATCH`, `SOURCE_TIMEOUT`, or `VALIDATION_FAILED` from a bounded vocabulary.
+- **Critical lineage paths need appropriate delivery guarantees.** Under retries, attach `event_id` and deduplicate; monitor queued/dropped events. `At-least-once` delivery requires deduplication during aggregation.
+- **Prevent unbounded growth:** use bounded buffers, rate limiting, and explicit degradation policies when sinks slow down. Diagnostic trails can sample or shed load; mandatory evidence must use durable queues or visibly flag compromised traceability for operator action.
+- **Bound windows:** with event-time and late arrivals, set lock/cutoff rules for summary updates so one window does not spawn endless supplemental records.
 
-Các lựa chọn trên cần kiểm tra cùng các yêu cầu về độ trễ, chất lượng, khả năng replay và chi phí của pipeline, thay vì điều chỉnh riêng logging sau khi vận hành.
+Evaluate these choices alongside pipeline latency, quality, replayability, and cost requirements rather than tuning logging in isolation post-launch.
 
-## 8. Tình huống áp dụng: phát hiện sai lệch sau bước join
+## 8. Applied Scenario: Pinpointing a Post-Join Discrepancy
 
-Giả sử pipeline batch hàng ngày đọc `orders_raw` và `product_catalog`, chuẩn hóa khóa, join rồi tổng hợp doanh thu theo danh mục. Một ngày, doanh thu giảm bất thường.
+Suppose a daily batch pipeline reads `orders_raw` and `product_catalog`, normalizes keys, joins, and aggregates revenue by category. One day, revenue drops unexpectedly.
 
-Không cần mở trace chi tiết cho toàn bộ đơn hàng. Truy vấn sự kiện theo `run_id` cho biết:
+You do not need detailed per-order traces for every order. Querying stage events by `run_id` reveals:
 
-1. Bước chuẩn hóa đọc 1.000.000 dòng, loại 2.000 dòng không hợp lệ.
-2. Bước join đọc 998.000 dòng, chỉ ghép được 910.000 dòng; mã `UNMATCHED_JOIN_KEY` có 88.000 lượt.
-3. Bước tổng hợp vẫn hoàn tất nhưng giá trị kiểm chứng chất lượng vượt ngưỡng cảnh báo.
-4. So sánh phiên bản phép join và phiên bản catalog giữa hai lần chạy giúp khoanh vùng nguyên nhân; nếu cần tìm dòng cụ thể, người có thẩm quyền truy vấn dữ liệu nguồn trong vùng bảo vệ, dựa trên run và rule version.
+1. Normalization read 1,000,000 rows and excluded 2,000 invalid rows.
+2. The join read 998,000 rows yet matched only 910,000 rows; code `UNMATCHED_JOIN_KEY` logged 88,000 occurrences.
+3. Aggregation finished, yet quality checks tripped the warning threshold.
+4. Comparing join logic versions and catalog versions across runs isolates the root cause; if individual rows are needed, authorized personnel query protected source data using the run and rule version.
 
-Hệ thống vẫn lần ra được **stage gây biến động**, có bằng chứng định lượng và khả năng kiểm tra lại mà không đưa bản ghi khách hàng ra kho log.
+The system still isolates **the stage driving the variance** with quantitative evidence and reproducibility, without leaking customer records into log storage.
 
-Với streaming, cách tương tự sử dụng chuỗi window/checkpoint, số sự kiện trễ, watermark và phiên bản quy tắc. Phải xác định rõ thống kê là số cuối cùng hay còn cập nhật sau khi nhận late events.
+In streaming, apply the same method using window/checkpoint sequences, late-event counts, watermarks, and rule versions. Clarify whether metrics reflect final totals or remain open to late-event updates.
 
-## 9. Tiêu chí nghiệm thu
+## 9. Acceptance Criteria
 
-Một thiết kế giới hạn dấu vết được coi là vận hành tốt khi có thể kiểm chứng đồng thời:
+A trail-limiting design works well in production when you can verify all of the following:
 
-- **Khả năng truy nguyên:** từ một dataset đầu ra tìm được nguồn, phép biến đổi, phiên bản, run/window và số liệu đối soát cần thiết.
-- **Giới hạn nội dung:** kiểm thử với object có email, token, địa chỉ và thông báo lỗi chứa tham số; xác nhận chúng không xuất hiện trong log, trace, metric hoặc event lineage.
-- **Tính toàn vẹn:** retry không làm đếm hai lần; mất sự kiện bắt buộc được phát hiện; sample trace không được dùng để suy diễn toàn bộ lineage.
-- **Giới hạn khối lượng:** đo byte/giây, event/giây, cardinality, kích thước sự kiện và dung lượng tồn trữ theo loại; có cảnh báo khi vượt ngân sách.
-- **Vòng đời và quyền truy cập:** TTL tự xóa đúng hạn, các ngoại lệ lưu giữ được quản lý, quyền đọc/ xuất/ chia sẻ phù hợp phân loại dữ liệu.
-- **Ảnh hưởng tới pipeline:** khi hệ thống nhận log chậm, các stage vẫn tuân theo chính sách backpressure và mức bảo đảm dữ liệu đã công bố.
+- **Traceability:** from any output dataset, recover sources, transformations, versions, run/window IDs, and reconciliation counts.
+- **Content boundaries:** test with synthetic records containing emails, tokens, addresses, and parameter-bearing error messages; confirm zero leakage into logs, traces, metrics, or lineage events.
+- **Integrity:** retries never double-count; dropped mandatory events trigger alerts; sampled traces are never used to infer complete lineage.
+- **Volume bounds:** measure bytes/sec, events/sec, cardinality, event sizes, and storage footprint per category; alert when exceeding budget.
+- **Lifecycle and access control:** TTLs purge on schedule, retention exceptions are tracked, and read/export/share permissions match data classification.
+- **Pipeline isolation:** when trail sinks slow down, pipeline stages honor configured backpressure policies and data delivery guarantees.
 
-**Bài tập tự kiểm tra:** thiết kế sự kiện lineage cho pipeline `CSV → normalize → filter → groupBy → report` chạy mỗi giờ. Hãy chỉ ra (a) sáu trường đủ để truy nguyên và đối soát, (b) ba trường không nên lưu vì nhạy cảm hoặc cardinality cao, (c) loại sự kiện nào được phép lấy mẫu, và (d) cách đo chi phí nếu lưu 30 ngày. Sau đó mô phỏng một batch lỗi để xác nhận có thể tìm stage gây lỗi mà không cần đọc bất kỳ payload nào từ kho dấu vết.
+**Self-check exercise:** design lineage events for an hourly `CSV → normalize → filter → groupBy → report` pipeline. Identify (a) six fields sufficient for tracing and reconciliation, (b) three fields to exclude due to sensitivity or high cardinality, (c) which events may be sampled, and (d) how to estimate 30-day storage costs. Then simulate a failing batch and confirm you can pinpoint the failing stage without reading any raw payload from the trail store.

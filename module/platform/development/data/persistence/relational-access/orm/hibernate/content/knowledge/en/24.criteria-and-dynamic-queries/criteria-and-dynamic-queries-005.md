@@ -1,33 +1,33 @@
-# Projection, tổng hợp, nhóm và sắp xếp động với Criteria API trong Hibernate
+# Projection, Aggregation, Grouping, and Dynamic Sorting with the Criteria API in Hibernate
 
-Khi một ứng dụng cần truy vấn linh hoạt, các điều kiện lọc, trường hiển thị và thứ tự sắp xếp thường thay đổi theo lựa chọn của người dùng. Một màn hình quản trị có thể cho phép chọn khoảng thời gian, trạng thái đơn hàng, khách hàng, số lượng đơn tối thiểu, rồi sắp xếp theo doanh thu hoặc tên khách hàng. Nếu viết một chuỗi HQL mới cho mỗi tổ hợp lựa chọn, code dễ trở thành một mê cung nối chuỗi và kiểm tra điều kiện.
+When an application requires flexible queries, filter conditions, displayed fields, and sort orders frequently change based on user choices. An administration screen might let users pick a date range, order status, customer, minimum order count, and then sort by revenue or customer name. Writing a new HQL string for every combination of choices quickly turns code into a maze of string concatenation and conditional checks.
 
-**Jakarta Persistence Criteria API** cung cấp cách xây dựng truy vấn bằng các đối tượng có cấu trúc: `CriteriaBuilder`, `CriteriaQuery`, `Root`, `Join`, `Predicate`, `Expression` và `Order`. Nó cho phép tạo projection, hàm tổng hợp, GROUP BY, HAVING và ORDER BY một cách có chương trình, đồng thời hỗ trợ truyền tham số và xây dựng bộ lọc động.
+The **Jakarta Persistence Criteria API** provides a way to construct queries using structured objects: `CriteriaBuilder`, `CriteriaQuery`, `Root`, `Join`, `Predicate`, `Expression`, and `Order`. It enables building projections, aggregate functions, GROUP BY, HAVING, and ORDER BY programmatically, while supporting parameter binding and dynamic filter construction.
 
-Bài học này đi sâu vào bốn nhóm kỹ năng gắn liền nhau:
+This lesson covers four closely connected skill areas:
 
-1. **Projection:** chỉ chọn những trường cần dùng và trả về scalar, `Object[]`, `Tuple` hoặc DTO/record.
-2. **Tổng hợp:** sử dụng `count`, `countDistinct`, `sum`, `avg`, `min`, `max` và các biểu thức tính toán.
-3. **Nhóm dữ liệu:** sử dụng `groupBy` và `having`, phân biệt điều kiện trước/sau nhóm, xử lý nhóm có số lượng 0.
-4. **Sắp xếp động:** ánh xạ lựa chọn giao diện sang biểu thức Criteria an toàn, có giới hạn, không nối trực tiếp tên trường do client gửi.
+1. **Projection:** selecting only the needed fields and returning scalars, `Object[]`, `Tuple`, or DTOs/records.
+2. **Aggregation:** using `count`, `countDistinct`, `sum`, `avg`, `min`, `max`, and computed expressions.
+3. **Grouping:** using `groupBy` and `having`, distinguishing pre-grouping vs. post-grouping conditions, and handling zero-count groups.
+4. **Dynamic sorting:** mapping UI choices to Criteria expressions safely, with bounds, without concatenating client-sent field names directly.
 
-Ngoài cú pháp, bài học còn giải thích những bẫy làm báo cáo sai: `LEFT JOIN` kết hợp `WHERE`, phép `SUM` bị nhân bởi JOIN nhiều dòng chi tiết, `COUNT(*)` trên nhóm rỗng, pagination tổng hợp và kiểu dữ liệu của hàm aggregate.
+Beyond syntax, this lesson explains pitfalls that cause inaccurate reports: `LEFT JOIN` combined with `WHERE`, `SUM` multiplied by joining detail lines, `COUNT(*)` on empty groups, aggregate pagination, and aggregate return types.
 
-> Các ví dụ dùng `jakarta.persistence` và Java hiện đại. Dự án cũ dùng `javax.persistence` cần đổi package import. Một số phần mở rộng phụ thuộc Hibernate và SQL dialect sẽ được nêu rõ.
+> Examples use `jakarta.persistence` and modern Java. Older projects using `javax.persistence` need to change package imports. Extensions depending on Hibernate and SQL dialects will be explicitly noted.
 
 ---
 
-## 1. Tại sao dùng Criteria thay vì ghép chuỗi HQL?
+## 1. Why Use Criteria Instead of Concatenating HQL Strings?
 
-Giả sử người dùng mở màn hình báo cáo doanh thu và chọn:
+Suppose a user opens a revenue report screen and selects:
 
-- Trạng thái: PAID.
-- Thời gian: từ ngày A đến trước ngày B.
-- Khách hàng: có thể có hoặc không.
-- Tổng doanh thu tối thiểu: có thể có hoặc không.
-- Sắp xếp: doanh thu giảm dần hoặc tên tăng dần.
+- Status: PAID.
+- Time range: from date A to before date B.
+- Customer: optional.
+- Minimum total revenue: optional.
+- Sort: revenue descending or name ascending.
 
-Với cách nối chuỗi, code dễ trở nên như sau:
+With string concatenation, code easily turns into this:
 
 ```java
 String hql = "select ... from SalesOrder o where 1=1";
@@ -45,36 +45,36 @@ if (sortField != null) {
 }
 ```
 
-Các rủi ro gồm:
+The risks include:
 
-- Dễ thiếu khoảng trắng, dấu phẩy, `GROUP BY` hoặc `HAVING` khi ghép nhiều nhánh.
-- Dễ lẫn điều kiện đặt trong `WHERE` với điều kiện sau tổng hợp.
-- Nguy cơ injection nếu ghép trực tiếp tên field hoặc giá trị từ client.
-- Khó dùng lại những biểu thức aggregate đã tạo.
-- Khó duy trì đúng cùng điều kiện ở query dữ liệu và query đếm số nhóm.
+- Easy to miss spaces, commas, `GROUP BY`, or `HAVING` across many branches.
+- Easy to mix up `WHERE` conditions with post-aggregation conditions.
+- Injection risk if concatenating field names or values directly from the client.
+- Difficult to reuse already-constructed aggregate expressions.
+- Difficult to keep identical conditions across the data query and the group-count query.
 
-Criteria xây dựng một **cây biểu thức truy vấn**:
+Criteria builds a **query expression tree**:
 
 ```mermaid
 flowchart TD
-    REQUEST["Yêu cầu báo cáo"] --> FILTER["Tạo Predicate động"]
-    REQUEST --> SELECT["Tạo Selection / Projection"]
-    REQUEST --> SORT["Ánh xạ lựa chọn sort vào whitelist"]
+    REQUEST["Report request"] --> FILTER["Build dynamic Predicates"]
+    REQUEST --> SELECT["Build Selection / Projection"]
+    REQUEST --> SORT["Map sort choice against whitelist"]
     FILTER --> QUERY["CriteriaQuery"]
     SELECT --> QUERY
     SORT --> QUERY
     QUERY --> GROUP["GROUP BY / HAVING"]
-    GROUP --> SQL["Hibernate chuyển thành SQL"]
+    GROUP --> SQL["Hibernate translates to SQL"]
     SQL --> RESULT["Tuple / DTO / Aggregate"]
 ```
 
-Criteria vẫn cần được thiết kế đúng. Nó không tự phát hiện lỗi nghiệp vụ trong cách tính doanh thu hoặc tự tối ưu mọi truy vấn.
+Criteria still requires careful design. It does not automatically detect business logic errors in how revenue is calculated or optimize every query.
 
-## 2. Mô hình dữ liệu dùng xuyên suốt
+## 2. Running Data Model
 
-Giả sử hệ thống bán hàng có Customer, SalesOrder và OrderLine.
+Suppose a sales system has Customer, SalesOrder, and OrderLine.
 
-### Khách hàng
+### Customer
 
 ```java
 import jakarta.persistence.*;
@@ -116,7 +116,7 @@ public class Customer {
 }
 ```
 
-### Trạng thái đơn hàng
+### Order Status
 
 ```java
 public enum OrderStatus {
@@ -126,7 +126,7 @@ public enum OrderStatus {
 }
 ```
 
-### Đơn hàng
+### Sales Order
 
 ```java
 import jakarta.persistence.*;
@@ -186,7 +186,7 @@ public class SalesOrder {
 }
 ```
 
-### Dòng hàng
+### Order Line
 
 ```java
 import jakarta.persistence.*;
@@ -233,36 +233,36 @@ public class OrderLine {
 }
 ```
 
-Các class là mô hình tối giản để học truy vấn; project thực cần constructor/domain methods, migration, validation, cấu hình Hibernate và các imports còn lại.
+These classes are minimal models for learning queries; real projects need constructors/domain methods, migrations, validation, Hibernate configuration, and remaining imports.
 
-### Dữ liệu mẫu
+### Sample Data
 
-| Khách hàng | Khu vực |
+| Customer | Region |
 | --- | --- |
 | 1 — An Phát | NORTH |
 | 2 — Bình Minh | SOUTH |
 | 3 — Cửu Long | NORTH |
 
-| Đơn | Khách | Trạng thái | Tổng tiền |
+| Order | Customer | Status | Total Amount |
 | --- | --- | --- | ---: |
 | 101 | An Phát | PAID | 120 |
 | 102 | An Phát | PAID | 80 |
 | 103 | An Phát | CANCELLED | 30 |
 | 104 | Bình Minh | PAID | 50 |
 
-Cửu Long chưa có đơn. Khi thống kê **đơn PAID** theo khách hàng, kỳ vọng:
+Cửu Long has no orders yet. When summarizing **PAID orders** per customer, the expected result is:
 
-| Khách hàng | Số đơn PAID | Doanh thu PAID |
+| Customer | PAID Order Count | PAID Revenue |
 | --- | ---: | ---: |
 | An Phát | 2 | 200 |
 | Bình Minh | 1 | 50 |
 | Cửu Long | 0 | 0 |
 
-Giá trị tiền trong bảng chỉ để minh họa phép tính, không gắn với đơn vị tiền tệ cụ thể.
+Monetary values in the table only illustrate calculations and are not tied to a specific currency unit.
 
-## 3. Những đối tượng nền tảng của Criteria API
+## 3. Foundational Objects of the Criteria API
 
-Một truy vấn Criteria thường bắt đầu bằng:
+A Criteria query usually begins with:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -279,37 +279,37 @@ List<SalesOrder> orders =
     em.createQuery(cq).getResultList();
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `EntityManager` | Tạo và thực thi query trong Persistence Context |
-| `CriteriaBuilder` | Tạo biểu thức, predicate, aggregate, order |
-| `CriteriaQuery<T>` | Mô tả cấu trúc query và kiểu result |
-| `Root<T>` | Entity gốc trong FROM |
-| `Join<X,Y>` | Quan hệ join giữa entity/association |
-| `Path<T>` | Đường dẫn property |
-| `Expression<T>` | Biểu thức có kiểu, có thể là path, aggregate hoặc phép tính |
-| `Predicate` | Điều kiện logic |
-| `Selection<T>` | Biểu thức chọn ra kết quả |
-| `Order` | Quy tắc sắp xếp |
+| `EntityManager` | Creates and executes queries within a Persistence Context |
+| `CriteriaBuilder` | Creates expressions, predicates, aggregates, ordering |
+| `CriteriaQuery<T>` | Describes query structure and result type |
+| `Root<T>` | Root entity in FROM |
+| `Join<X,Y>` | Join relationship between entities/associations |
+| `Path<T>` | Property path |
+| `Expression<T>` | Typed expression, which can be a path, aggregate, or computation |
+| `Predicate` | Logical condition |
+| `Selection<T>` | Expression selected as output |
+| `Order` | Sorting rule |
 
-Ví dụ SQL/HQL tương đương:
+Equivalent SQL/HQL example:
 
 ```hql
 select o
 from SalesOrder o
 ```
 
-Criteria API không bắt buộc bạn phải dùng Criteria cho mọi query. Khi HQL cố định, HQL có thể ngắn và dễ đọc hơn; khi query shape phụ thuộc nhiều lựa chọn hợp lệ, Criteria phát huy lợi thế.
+The Criteria API does not force you to use Criteria for every query. When HQL is fixed, HQL can be shorter and easier to read; when query shape depends on many valid choices, Criteria shows its strength.
 
-## 4. Projection là gì?
+## 4. What Is Projection?
 
-**Projection** là quyết định truy vấn trả về những thông tin nào, thay vì mặc định trả toàn bộ entity.
+**Projection** is deciding which fields a query returns instead of returning the entire entity by default.
 
-Một danh sách đơn chỉ cần ID, trạng thái và số tiền có thể tránh tải cả Customer, OrderLine và nhiều field không cần dùng.
+An order list that only needs ID, status, and amount can avoid loading Customer, OrderLine, and many unused fields.
 
-Ví dụ chọn một scalar:
+Example selecting a scalar:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -326,23 +326,23 @@ List<Long> ids =
     em.createQuery(cq).getResultList();
 ```
 
-Ở đây `CriteriaQuery<Long>` khai báo kết quả có kiểu `Long`. `order.get("id")` là một path đến thuộc tính entity, không phải cột SQL vật lý.
+Here `CriteriaQuery<Long>` declares a result type of `Long`. `order.get("id")` is a path to an entity attribute, not a physical SQL column.
 
-### So sánh entity query và projection
+### Comparing Entity Queries and Projections
 
-| Cách chọn | Trả về | Quản lý bởi Persistence Context? |
+| Selection Method | Returns | Managed by Persistence Context? |
 | --- | --- | --- |
-| `cq.select(order)` | Entity `SalesOrder` | Có, managed theo context/lifecycle |
-| `cq.select(order.get("id"))` | `Long` | Không phải managed entity |
-| `cq.multiselect(...)` | Tuỳ kiểu CriteriaQuery | Scalar array/Tuple/DTO |
-| `cb.construct(Dto.class, ...)` | DTO/record | DTO không phải managed entity |
-| `cb.count(order)` | Aggregate `Long` | Không phải managed entity |
+| `cq.select(order)` | `SalesOrder` entity | Yes, managed per context/lifecycle |
+| `cq.select(order.get("id"))` | `Long` | Not a managed entity |
+| `cq.multiselect(...)` | Depends on CriteriaQuery type | Scalar array/Tuple/DTO |
+| `cb.construct(Dto.class, ...)` | DTO/record | DTO is not a managed entity |
+| `cb.count(order)` | `Long` aggregate | Not a managed entity |
 
-Projection đặc biệt phù hợp cho read-only API, dashboard, export và truy vấn báo cáo.
+Projection is especially suited for read-only APIs, dashboards, exports, and reporting queries.
 
-## 5. Chọn nhiều cột bằng `CriteriaQuery<Tuple>`
+## 5. Selecting Multiple Columns with `CriteriaQuery<Tuple>`
 
-`Tuple` là lựa chọn tiện lợi khi cần nhiều scalar nhưng chưa muốn tạo DTO riêng.
+`Tuple` is a convenient choice when multiple scalars are needed without creating a separate DTO yet.
 
 ```java
 import jakarta.persistence.Tuple;
@@ -378,36 +378,36 @@ for (Tuple tuple : tuples) {
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- Có thể đọc bằng alias và kiểu dữ liệu mong đợi.
-- Truy vấn chọn đúng property cần dùng.
-- Dễ thêm bớt cột trong quá trình khám phá dữ liệu.
+- Values can be read by alias and expected data type.
+- The query selects only the needed properties.
+- Easy to add or remove columns during data exploration.
 
-Nhược điểm:
+Disadvantages:
 
-- Alias là chuỗi, có thể sai khi refactor.
-- Cấu trúc kết quả còn phụ thuộc vị trí/alias runtime.
-- Không thể hiện hợp đồng API rõ bằng một DTO typed.
+- Aliases are strings, which can break during refactoring.
+- Result structure still depends on runtime positions/aliases.
+- Does not express an explicit API contract like a typed DTO.
 
-### Alias nên duy nhất
+### Aliases Should Be Unique
 
-Trong cùng `multiselect`, mỗi alias nên duy nhất:
+Within the same `multiselect`, every alias should be unique:
 
 ```java
 id.alias("orderId");
 amount.alias("totalAmount");
 ```
 
-Đặt trùng alias có thể gây lỗi Criteria query theo quy tắc selection alias. Đừng dùng lại alias `"id"` cho cả Order ID và Customer ID.
+Reusing duplicate aliases can cause Criteria query errors per selection alias rules. Do not reuse the alias `"id"` for both Order ID and Customer ID.
 
-### `Tuple` không phải entity
+### `Tuple` Is Not an Entity
 
-`tuple.get("amount", BigDecimal.class)` trả scalar. Đổi giá trị trong DTO/map được tạo từ Tuple không làm Hibernate dirty-check entity gốc. Nếu use case cần cập nhật entity, hãy tải managed entity trong transaction ghi phù hợp.
+`tuple.get("amount", BigDecimal.class)` returns a scalar. Changing values in a DTO/map built from a Tuple does not trigger Hibernate dirty checking on the original entity. If a use case needs to update an entity, load the managed entity in an appropriate write transaction.
 
-## 6. Projection bằng `Object[]`
+## 6. Projection Using `Object[]`
 
-Có thể yêu cầu kết quả dạng mảng:
+You can request results as an array:
 
 ```java
 CriteriaQuery<Object[]> cq =
@@ -432,13 +432,13 @@ for (Object[] row : rows) {
 }
 ```
 
-`Object[]` hữu ích khi cần thử nghiệm nhanh, nhưng dễ sai index hoặc cast nếu thứ tự projection thay đổi.
+`Object[]` is helpful for quick experiments, but index or cast mistakes happen easily if the projection order changes.
 
-**Trong code ứng dụng có hợp đồng lâu dài, ưu tiên record/DTO thay vì truyền `Object[]` qua nhiều tầng.**
+**In application code with long-lived contracts, prefer records/DTOs instead of passing `Object[]` across layers.**
 
-## 7. Projection trực tiếp sang DTO bằng `construct`
+## 7. Direct Projection to a DTO with `construct`
 
-Giả sử màn hình chỉ cần:
+Suppose a screen only needs:
 
 ```java
 package com.example.sales.dto;
@@ -476,39 +476,39 @@ List<OrderRow> result =
     em.createQuery(cq).getResultList();
 ```
 
-`cb.construct(Target.class, selections...)` tạo constructor projection. Kiểu và thứ tự các biểu thức phải khớp constructor mà Hibernate/JPA có thể gọi.
+`cb.construct(Target.class, selections...)` creates a constructor projection. The types and order of the expressions must match a constructor that Hibernate/JPA can invoke.
 
-### Vì sao DTO/record phù hợp với báo cáo?
+### Why Are DTOs/Records Well Suited for Reports?
 
-- Dữ liệu ra được xác định bằng kiểu Java.
-- Không phải entity managed, không dirty-check.
-- Tránh vô tình serialize lazy association.
-- Hạn chế truyền object graph lớn qua API.
-- Dễ viết test và thiết kế hợp đồng response.
+- Output data is defined by Java types.
+- Not managed entities, no dirty checking.
+- Avoids accidentally serializing lazy associations.
+- Prevents passing large object graphs across APIs.
+- Easy to test and design response contracts.
 
-Không nhầm DTO constructor projection với `new SalesOrder(...)` thành managed entity. DTO là đối tượng kết quả riêng, không tham gia persistence lifecycle trừ khi bạn chủ động dùng entity API trên nó theo thiết kế khác.
+Do not confuse DTO constructor projection with `new SalesOrder(...)` creating a managed entity. A DTO is a standalone result object and does not participate in the persistence lifecycle unless you intentionally use entity APIs on it under a different design.
 
-## 8. `multiselect` có kết quả khác nhau tùy kiểu `CriteriaQuery`
+## 8. `multiselect` Yields Different Results Depending on `CriteriaQuery` Type
 
-Đây là điểm thường gây nhầm lẫn.
+This is a frequent source of confusion.
 
-Cùng một tập Selection có thể được đóng gói khác nhau:
+The same set of Selections can be packaged differently:
 
-- `CriteriaQuery<Tuple>` → mỗi row là `Tuple`.
-- `CriteriaQuery<Object[]>` → mỗi row là `Object[]`.
-- `CriteriaQuery<SomeDto>` → provider có thể dùng constructor tương ứng trong trường hợp `multiselect` hợp lệ.
-- `CriteriaQuery<Object>` → semantics phụ thuộc số selection, có thể là scalar hoặc mảng.
+- `CriteriaQuery<Tuple>` → each row is a `Tuple`.
+- `CriteriaQuery<Object[]>` → each row is an `Object[]`.
+- `CriteriaQuery<SomeDto>` → the provider can invoke a matching constructor in valid `multiselect` cases.
+- `CriteriaQuery<Object>` → semantics depend on the number of selections, which may yield a scalar or an array.
 
-Để tránh bất ngờ, dùng cách minh bạch:
+To avoid surprises, be explicit:
 
-- `cb.createTupleQuery()` + `multiselect` nếu cần Tuple.
-- `cb.createQuery(Object[].class)` + `multiselect` nếu cần array.
-- `cb.createQuery(Dto.class)` + `select(cb.construct(...))` nếu cần DTO.
-- `cb.createQuery(Long.class)` + `select(cb.count(...))` nếu cần aggregate scalar.
+- `cb.createTupleQuery()` + `multiselect` if you need a Tuple.
+- `cb.createQuery(Object[].class)` + `multiselect` if you need an array.
+- `cb.createQuery(Dto.class)` + `select(cb.construct(...))` if you need a DTO.
+- `cb.createQuery(Long.class)` + `select(cb.count(...))` if you need an aggregate scalar.
 
-### `cb.array` và `cb.tuple`
+### `cb.array` and `cb.tuple`
 
-`CriteriaBuilder` cũng có các hàm tạo compound selection:
+`CriteriaBuilder` also has compound selection builders:
 
 ```java
 cq.select(
@@ -519,15 +519,15 @@ cq.select(
 );
 ```
 
-Ở đây `cq` cần là `CriteriaQuery<Tuple>`. Có thể dùng `cb.array(...)` với query result `Object[]`.
+Here `cq` must be `CriteriaQuery<Tuple>`. Similarly, `cb.array(...)` can be used with an `Object[]` query result.
 
-Khi query có nhiều selection, tránh sử dụng compound selection lồng nhau không được Criteria API cho phép. Giữ mỗi projection phẳng và rõ kiểu.
+When a query has multiple selections, avoid nested compound selections disallowed by the Criteria API. Keep every projection flat and clearly typed.
 
-## 9. Lọc động trước khi chọn projection
+## 9. Dynamic Filtering Before Choosing a Projection
 
-Criteria phù hợp khi có nhiều điều kiện lọc tuỳ chọn.
+Criteria excels when there are multiple optional filter conditions.
 
-Định nghĩa request:
+Define the request:
 
 ```java
 public record OrderFilter(
@@ -539,7 +539,7 @@ public record OrderFilter(
 ) {}
 ```
 
-Tạo query:
+Build the query:
 
 ```java
 public List<OrderRow> searchOrders(OrderFilter filter) {
@@ -614,36 +614,36 @@ public List<OrderRow> searchOrders(OrderFilter filter) {
 }
 ```
 
-Điểm cần nhớ:
+Key takeaways:
 
-- `conditions` ban đầu rỗng nghĩa là không áp đặt điều kiện tuỳ chọn.
-- Chỉ tạo `Predicate` cho tham số đã được cung cấp.
-- `where(Predicate...)` nhận danh sách điều kiện.
-- `cb.greaterThanOrEqualTo` cần kiểu `Comparable` phù hợp như `BigDecimal`, `LocalDateTime`.
-- Giá trị đến từ request được đưa vào API Criteria dưới dạng giá trị, **không ghép chuỗi HQL**.
-- Nên kiểm tra `fromInclusive < toExclusive` ở tầng validation trước khi gọi query.
+- An initially empty `conditions` list means no optional conditions are imposed.
+- Only create `Predicate` objects for provided parameters.
+- `where(Predicate...)` accepts the array of conditions.
+- `cb.greaterThanOrEqualTo` needs an appropriate `Comparable` type such as `BigDecimal` or `LocalDateTime`.
+- Values from the request enter the Criteria API as bound values, **not concatenated into HQL strings**.
+- Validate `fromInclusive < toExclusive` in the validation layer before running the query.
 
-Nếu có một điều kiện quyền truy cập luôn bắt buộc, đừng đặt nó trong nhánh tùy chọn. Thêm tenant/authorization predicate ngay từ đầu để bảo vệ phạm vi dữ liệu.
+If there is an always-mandatory access-control condition, never place it inside an optional branch. Add the tenant/authorization predicate from the very beginning to protect data scope.
 
-## 10. Các hàm tổng hợp trong Criteria API
+## 10. Aggregate Functions in the Criteria API
 
-Các hàm tổng hợp quen thuộc trong HQL có đối ứng trong `CriteriaBuilder`.
+Familiar HQL aggregate functions have counterparts in `CriteriaBuilder`.
 
-| Hàm HQL/SQL | CriteriaBuilder | Kết quả thường gặp |
+| HQL/SQL Function | CriteriaBuilder | Common Return Type |
 | --- | --- | --- |
 | `count(o)` | `cb.count(root)` | `Expression<Long>` |
 | `count(distinct x)` | `cb.countDistinct(path)` | `Expression<Long>` |
-| `sum(x)` | `cb.sum(expression)` | Kiểu số của expression |
+| `sum(x)` | `cb.sum(expression)` | Numeric type of expression |
 | `avg(x)` | `cb.avg(expression)` | `Expression<Double>` |
-| `min(x)` | `cb.min(expression)` | Kiểu số của expression |
-| `max(x)` | `cb.max(expression)` | Kiểu số của expression |
-| MIN/MAX thời gian/chuỗi | `cb.least` / `cb.greatest` | Kiểu Comparable tương ứng |
+| `min(x)` | `cb.min(expression)` | Numeric type of expression |
+| `max(x)` | `cb.max(expression)` | Numeric type of expression |
+| Temporal/string MIN/MAX | `cb.least` / `cb.greatest` | Matching Comparable type |
 
-Các hàm `min/max` của CriteriaBuilder dành cho expression số; với giá trị thời gian hoặc chuỗi, dùng `least/greatest` theo kiểu Comparable và khả năng dialect.
+`min/max` on CriteriaBuilder are for numeric expressions; for temporal or string values, use `least/greatest` according to Comparable types and dialect support.
 
-## 11. `count`: đếm số bản ghi
+## 11. `count`: Counting Records
 
-Đếm tất cả đơn hàng:
+Count all orders:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -660,14 +660,14 @@ Long count =
     em.createQuery(cq).getSingleResult();
 ```
 
-HQL tương đương:
+HQL equivalent:
 
 ```hql
 select count(o)
 from SalesOrder o
 ```
 
-### Đếm theo điều kiện
+### Conditional Counting
 
 ```java
 cq.select(cb.count(order));
@@ -680,11 +680,11 @@ cq.where(
 );
 ```
 
-`COUNT` trả `Long` theo JPA, không nên cast sang `Integer`.
+`COUNT` returns `Long` per JPA and should not be cast to `Integer`.
 
 ### `countDistinct`
 
-Nếu cần số khách hàng có đơn:
+If you need the number of distinct customers who have orders:
 
 ```java
 CriteriaQuery<Long> cq =
@@ -700,15 +700,15 @@ cq.select(
 );
 ```
 
-Trong dữ liệu mẫu, số khách có đơn là 2, mặc dù có 4 đơn. `countDistinct` dùng khi muốn đếm giá trị khác nhau, nhất là sau khi join có thể nhân row.
+In the sample data, the number of customers with orders is 2, even though there are 4 orders. Use `countDistinct` when counting distinct values, especially after joins that can multiply rows.
 
-### COUNT với NULL
+### COUNT with NULL
 
-`cb.count(expression)` bỏ qua các hàng có expression NULL. Với khóa ID không nullable, nó phù hợp để đếm entity phía phải của `LEFT JOIN`. Đây là nền tảng cho báo cáo nhóm có số lượng 0.
+`cb.count(expression)` ignores rows where the expression is NULL. Used with a non-nullable ID key, it is ideal for counting entities on the right side of a `LEFT JOIN`. This is the foundation for grouped reports that preserve zero counts.
 
-## 12. `sum`: tính tổng giá trị số
+## 12. `sum`: Summing Numeric Values
 
-Tổng tiền các đơn PAID:
+Total amount of PAID orders:
 
 ```java
 CriteriaQuery<BigDecimal> cq =
@@ -733,18 +733,18 @@ BigDecimal total =
     em.createQuery(cq).getSingleResult();
 ```
 
-Với dữ liệu mẫu: `120 + 80 + 50 = 250`.
+With the sample data: `120 + 80 + 50 = 250`.
 
-### SUM trên tập rỗng
+### SUM Over an Empty Set
 
-Nếu không có dòng nào thỏa `WHERE`, `SUM` thường trả `null`, không phải 0. Có thể xử lý ở Java:
+If no rows match `WHERE`, `SUM` normally returns `null`, not 0. Handle it in Java:
 
 ```java
 BigDecimal safeTotal =
     total == null ? BigDecimal.ZERO : total;
 ```
 
-Hoặc dùng `coalesce` trong Criteria:
+Or use `coalesce` in Criteria:
 
 ```java
 Expression<BigDecimal> totalExpression =
@@ -754,11 +754,11 @@ Expression<BigDecimal> totalExpression =
     );
 ```
 
-`cb.coalesce` chọn giá trị khác NULL đầu tiên, giúp trả 0 theo policy báo cáo.
+`cb.coalesce` returns the first non-NULL value, returning 0 per reporting policy.
 
-### Tổng số nguyên và nguy cơ tràn
+### Integer Sums and Overflow Risk
 
-CriteriaBuilder có `sumAsLong` và `sumAsDouble` cho một số expression số:
+CriteriaBuilder provides `sumAsLong` and `sumAsDouble` for certain numeric expressions:
 
 ```java
 Expression<Long> totalQuantity =
@@ -767,11 +767,11 @@ Expression<Long> totalQuantity =
     );
 ```
 
-Dùng khi tổng số lượng có thể vượt phạm vi Integer. Với dữ liệu tiền tệ, nên dùng `BigDecimal` có precision/scale phù hợp; không đổi thành Double chỉ để làm phép tính dễ hơn.
+Use this when summed quantities could exceed `Integer` range. For monetary data, use `BigDecimal` with appropriate precision/scale; never switch to Double merely to simplify arithmetic.
 
-## 13. `avg`: tính trung bình
+## 13. `avg`: Calculating Averages
 
-Trung bình giá trị đơn PAID:
+Average value of PAID orders:
 
 ```java
 CriteriaQuery<Double> cq =
@@ -795,25 +795,25 @@ cq.where(
 );
 ```
 
-Theo JPA, `AVG` thường trả `Double`, kể cả khi input là BigDecimal.
+Per JPA, `AVG` generally returns `Double`, even when the input is `BigDecimal`.
 
-### Trung bình tiền tệ cần chính sách riêng
+### Monetary Averages Require a Dedicated Policy
 
-Nếu tính giá trị tiền trung bình với yêu cầu làm tròn chính xác:
+If computing an average monetary amount with exact rounding requirements:
 
-- Lấy `SUM(BigDecimal)` và `COUNT(Long)`.
-- Chia bằng `BigDecimal.divide` với `scale` và `RoundingMode` đã xác định.
-- Hoặc dùng native SQL/biểu thức database với quy tắc decimal chính xác phù hợp DBMS.
+- Fetch `SUM(BigDecimal)` and `COUNT(Long)`.
+- Divide using `BigDecimal.divide` with a defined `scale` and `RoundingMode`.
+- Or use native SQL/database expressions with exact decimal rules suitable for the DBMS.
 
-Không tự động coi Double là kiểu tiền tệ an toàn cho sổ sách kế toán.
+Do not automatically treat Double as a safe monetary type for accounting ledgers.
 
-### Trung bình bỏ qua NULL
+### Averages Ignore NULL
 
-`AVG` bỏ qua các giá trị expression NULL; mẫu số là số giá trị khác NULL. Nếu nghiệp vụ muốn coi NULL là 0, cần dùng `coalesce` trước khi tính AVG, nhưng điều đó thay đổi ý nghĩa của kết quả.
+`AVG` ignores rows where the expression is NULL; the denominator is the count of non-NULL values. If business rules treat NULL as 0, apply `coalesce` before averaging, keeping in mind that doing so changes the meaning of the result.
 
-## 14. `min/max` và `least/greatest`
+## 14. `min/max` and `least/greatest`
 
-Giá trị đơn thấp nhất và cao nhất:
+Lowest and highest order amounts:
 
 ```java
 CriteriaQuery<Tuple> cq =
@@ -834,7 +834,7 @@ cq.multiselect(
 );
 ```
 
-Với thời gian:
+For timestamps:
 
 ```java
 Expression<LocalDateTime> earliest =
@@ -848,15 +848,15 @@ Expression<LocalDateTime> latest =
     );
 ```
 
-Kiểu trả về phù hợp với property đã mapping và chức năng DBMS. Trong ví dụ, LocalDateTime có tính so sánh theo trật tự thời gian đã quy ước.
+Return types match the mapped property and DBMS capabilities. Here `LocalDateTime` is comparable in chronological order.
 
-### MIN/MAX không trả về entity có giá trị nhỏ nhất/lớn nhất
+### MIN/MAX Do Not Return the Entity Holding the Value
 
-`cb.max(order.get("totalAmount"))` trả một giá trị, không tự trả `SalesOrder` chứa giá trị đó. Nếu cần entity, có thể dùng ORDER BY giảm dần và `setMaxResults(1)`, hoặc subquery để lấy các entity đồng hạng.
+`cb.max(order.get("totalAmount"))` returns a scalar value, not the `SalesOrder` containing it. If you need the entity, use descending ORDER BY with `setMaxResults(1)`, or a subquery to retrieve tied entities.
 
-## 15. `groupBy`: tạo nhóm theo một thuộc tính
+## 15. `groupBy`: Grouping by a Single Attribute
 
-Báo cáo số đơn theo trạng thái:
+Report order counts by status:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -892,7 +892,7 @@ for (Tuple row : rows) {
 }
 ```
 
-HQL tương đương:
+HQL equivalent:
 
 ```hql
 select o.status, count(o)
@@ -900,11 +900,11 @@ from SalesOrder o
 group by o.status
 ```
 
-Kết quả một hàng cho mỗi trạng thái **đang có ít nhất một đơn**. Trạng thái không xuất hiện trong dữ liệu không tự tạo thành nhóm có count 0.
+The result has one row per status **that has at least one order**. Statuses absent from the data do not automatically produce a group with count 0.
 
-## 16. `groupBy` nhiều thuộc tính
+## 16. `groupBy` Multiple Attributes
 
-Báo cáo số đơn và tổng tiền theo khách hàng và trạng thái:
+Report order count and total amount by customer and status:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -941,13 +941,13 @@ cq.orderBy(
 );
 ```
 
-Một nhóm được xác định bởi **cặp (customerId, status)**. Nếu khách có đơn PAID và CANCELLED, khách đó xuất hiện thành hai dòng báo cáo.
+A group is defined by the **pair (customerId, status)**. If a customer has both PAID and CANCELLED orders, that customer appears in two report rows.
 
-### Quy tắc nhóm và projection
+### Grouping and Projection Rules
 
-Khi có `GROUP BY`, các scalar expression trong SELECT mà không nằm trong hàm aggregate thường cần có trong group key.
+When `GROUP BY` is used, scalar expressions in SELECT that are not inside aggregate functions generally must appear in the group key.
 
-Ví dụ chọn `customerId` và `customerName`:
+For example, when selecting `customerId` and `customerName`:
 
 ```java
 cq.multiselect(
@@ -962,11 +962,11 @@ cq.groupBy(
 );
 ```
 
-Một số DBMS cho phép rút gọn `GROUP BY customerId` nhờ phụ thuộc hàm, nhưng không nên dựa vào khả năng riêng của dialect nếu muốn code portable.
+Some DBMSs allow shortening to `GROUP BY customerId` via functional dependency, but do not rely on dialect-specific shortcuts if you want portable code.
 
-## 17. `having`: lọc kết quả sau khi nhóm
+## 17. `having`: Filtering Results After Grouping
 
-Giả sử cần khách hàng có ít nhất hai đơn PAID.
+Suppose you need customers with at least two PAID orders.
 
 ```java
 CriteriaQuery<Tuple> cq =
@@ -1000,7 +1000,7 @@ cq.having(
 );
 ```
 
-HQL tương đương:
+HQL equivalent:
 
 ```hql
 select o.customer.id, count(o)
@@ -1010,18 +1010,18 @@ group by o.customer.id
 having count(o) >= 2
 ```
 
-### Phân biệt WHERE và HAVING
+### Distinguishing WHERE and HAVING
 
-| Giai đoạn | Criteria API | Ý nghĩa |
+| Stage | Criteria API | Meaning |
 | --- | --- | --- |
-| Lọc hàng | `cq.where(...)` | Hàng nào tham gia nhóm |
-| Chia nhóm | `cq.groupBy(...)` | Khóa nhóm là gì |
-| Tính aggregate | `cb.count/sum/avg(...)` | Kết quả từng nhóm |
-| Lọc nhóm | `cq.having(...)` | Nhóm nào được trả về |
+| Row filtering | `cq.where(...)` | Which rows enter grouping |
+| Grouping | `cq.groupBy(...)` | What the group key is |
+| Aggregate computation | `cb.count/sum/avg(...)` | Per-group values |
+| Group filtering | `cq.having(...)` | Which groups are returned |
 
-**Không đặt điều kiện tổng doanh thu của một nhóm trong WHERE.** Trước khi nhóm chưa có kết quả SUM để so sánh.
+**Never place a group total-revenue condition in WHERE.** Prior to grouping, no SUM result exists to compare against.
 
-### Nhiều điều kiện HAVING
+### Multiple HAVING Conditions
 
 ```java
 List<Predicate> havingConditions =
@@ -1044,13 +1044,13 @@ cq.having(
 );
 ```
 
-Nếu không có ngưỡng lọc nhóm, có thể không gọi `having`. Nếu điều kiện đã được thiết lập trước đó, gọi `having` lần mới thay thế danh sách HAVING cũ theo Criteria API; nên xây tất cả predicate rồi thiết lập một lần để tránh vô tình ghi đè.
+If there are no group-filtering thresholds, you can skip calling `having`. If conditions were set previously, calling `having` again replaces the old HAVING list per the Criteria API; accumulate all predicates and apply them once to avoid accidental overwrites.
 
-## 18. LEFT JOIN và nhóm có số lượng 0
+## 18. LEFT JOIN and Zero-Count Groups
 
-Một báo cáo doanh thu theo Customer thường phải hiển thị **mọi khách hàng**, kể cả người chưa có đơn PAID.
+A customer revenue report often needs to display **every customer**, including those with no PAID orders yet.
 
-Nếu query bắt đầu từ `SalesOrder` thì Customer chưa có đơn không thể xuất hiện. Hãy bắt đầu từ `Customer` và dùng `LEFT JOIN`:
+If the query starts from `SalesOrder`, customers without orders cannot appear. Start from `Customer` and use `LEFT JOIN`:
 
 ```java
 CriteriaQuery<Tuple> cq =
@@ -1082,28 +1082,28 @@ cq.groupBy(customerId, customerName);
 cq.orderBy(cb.asc(customerId));
 ```
 
-Trong dữ liệu mẫu, kết quả đếm **mọi đơn**:
+With the sample data, counting **all orders** gives:
 
-| Khách | Số đơn |
+| Customer | Order Count |
 | --- | ---: |
 | An Phát | 3 |
 | Bình Minh | 1 |
 | Cửu Long | 0 |
 
-### Vì sao đếm `order.id`?
+### Why Count `order.id`?
 
-Với LEFT JOIN, khách không có Order vẫn tạo một hàng trung gian chứa Customer, còn property phía Order bằng NULL.
+With LEFT JOIN, a customer without Orders still produces an intermediate row containing the Customer, with NULLs on the Order side.
 
-- `cb.count(customer)` sẽ đếm hàng Customer đó, có thể cho 1.
-- `cb.count(order.get("id"))` bỏ qua ID NULL, nên cho 0.
+- `cb.count(customer)` would count that Customer row and return 1.
+- `cb.count(order.get("id"))` ignores NULL IDs and returns 0.
 
-Nếu mục đích là đếm entity ở phía phải tùy chọn, `count(rightJoin.id)` thường rõ nghĩa hơn `count(root)`.
+When the goal is counting entities on the optional right side, `count(rightJoin.id)` is much clearer than `count(root)`.
 
-## 19. Điều kiện lọc ở `Join.on` và `CriteriaQuery.where`
+## 19. Filtering in `Join.on` vs. `CriteriaQuery.where`
 
-Muốn đếm **chỉ đơn PAID** nhưng vẫn giữ khách không có đơn PAID.
+Suppose you want to count **only PAID orders** while still keeping customers who have zero PAID orders.
 
-Cách dễ sai:
+Easy mistake:
 
 ```java
 Join<Customer, SalesOrder> order =
@@ -1114,9 +1114,9 @@ cq.where(
 );
 ```
 
-Điều kiện ở `WHERE` loại hàng mà `order` là NULL. Kết quả Customer 3 biến mất; những khách chỉ có đơn không phải PAID cũng có thể biến mất.
+The `WHERE` condition excludes rows where `order` is NULL. Customer 3 vanishes; customers who only have non-PAID orders can also vanish.
 
-### Cách đúng: đặt điều kiện của phía JOIN vào ON
+### Correct Way: Put the Join-Side Condition in ON
 
 ```java
 Join<Customer, SalesOrder> order =
@@ -1127,7 +1127,7 @@ order.on(
 );
 ```
 
-HQL tương đương:
+HQL equivalent:
 
 ```hql
 select c.id, count(o.id)
@@ -1137,17 +1137,17 @@ left join c.orders o
 group by c.id
 ```
 
-Truy vấn giữ Customer dù không có Order PAID.
+The query preserves Customers even without PAID orders.
 
-| Khách hàng | Số đơn PAID |
+| Customer | PAID Order Count |
 | --- | ---: |
 | An Phát | 2 |
 | Bình Minh | 1 |
 | Cửu Long | 0 |
 
-### Nhiều điều kiện ON
+### Multiple ON Conditions
 
-Giả sử chỉ đếm PAID trong khoảng thời gian:
+Suppose you only count PAID orders within a date range:
 
 ```java
 List<Predicate> joinConditions =
@@ -1180,21 +1180,21 @@ order.on(
 );
 ```
 
-**Cẩn thận:** gọi `order.on(...)` một lần sau khi tổng hợp điều kiện giúp tránh làm mất những ON predicates đã có. Các lời gọi `on` mới có thể thay thế restriction cũ thay vì tự động nối AND như bạn tưởng.
+**Be careful:** calling `order.on(...)` once after collecting all conditions avoids wiping out prior ON predicates. Subsequent `on` calls can replace earlier restrictions instead of automatically combining with AND as you might expect.
 
-### Phân biệt điều kiện trên root và phía join
+### Distinguishing Root Conditions from Join-Side Conditions
 
-Ví dụ:
+For example:
 
-- `customer.region = :region` là điều kiện trên root → thường đặt trong `WHERE`.
-- `order.status = PAID` và `order.createdAt` khi vẫn muốn giữ khách hàng 0 đơn → đặt trong `ON`.
-- `sum(...) >= :minimum` là điều kiện sau tổng hợp → đặt trong `HAVING`.
+- `customer.region = :region` is a root condition → typically goes in `WHERE`.
+- `order.status = PAID` and `order.createdAt` when zero-order customers must be kept → go in `ON`.
+- `sum(...) >= :minimum` is a post-aggregation condition → goes in `HAVING`.
 
-Chọn đúng vị trí của predicate quan trọng ngang với việc dùng đúng phương thức API.
+Placing predicates in the right clause is just as important as calling the right API method.
 
-## 20. Xây báo cáo tổng hợp theo khách hàng với DTO
+## 20. Building a Per-Customer Summary Report with a DTO
 
-Định nghĩa DTO:
+Define the DTO:
 
 ```java
 package com.example.sales.dto;
@@ -1263,17 +1263,17 @@ public List<CustomerSalesSummary> loadPaidSummary() {
 }
 ```
 
-Đây là ví dụ tổng hợp hoàn chỉnh. Các phần chính:
+This is a complete aggregate example. Key pieces:
 
-1. Root là `Customer` để giữ khách không có đơn.
-2. LEFT JOIN `orders`, điều kiện PAID ở ON.
-3. `count(order.id)` cho kết quả 0 ở nhóm không có Order.
-4. `coalesce(sum(totalAmount), ZERO)` chuyển NULL thành 0.
-5. `cb.construct` trả DTO không managed.
-6. `groupBy(id, name)` nhóm theo khách hàng.
-7. `orderBy(desc(revenue), asc(id))` xếp doanh thu giảm dần và tie-break theo ID.
+1. Root is `Customer` so customers without orders are retained.
+2. LEFT JOIN `orders`, with the PAID condition in ON.
+3. `count(order.id)` returns 0 for groups without Orders.
+4. `coalesce(sum(totalAmount), ZERO)` converts NULL to 0.
+5. `cb.construct` returns an unmanaged DTO.
+6. `groupBy(id, name)` groups by customer.
+7. `orderBy(desc(revenue), asc(id))` sorts revenue descending with an ID tie-breaker.
 
-Với dữ liệu mẫu:
+With the sample data:
 
 | Customer | paidOrderCount | paidRevenue |
 | --- | ---: | ---: |
@@ -1281,16 +1281,16 @@ Với dữ liệu mẫu:
 | Bình Minh | 1 | 50 |
 | Cửu Long | 0 | 0 |
 
-## 21. JOIN có thể làm sai phép SUM
+## 21. JOINs Can Corrupt SUM Calculations
 
-Không phải phép tính nào cũng đúng chỉ vì `groupBy` và `sum` không báo lỗi cú pháp.
+A calculation is not guaranteed to be correct merely because `groupBy` and `sum` raise no syntax errors.
 
-Giả sử:
+Suppose:
 
-- Order#101 có tổng tiền 120 và **2** OrderLine.
-- Order#102 có tổng tiền 80 và **1** OrderLine.
+- Order#101 has totalAmount 120 and **2** OrderLines.
+- Order#102 has totalAmount 80 and **1** OrderLine.
 
-Một Criteria query:
+A Criteria query:
 
 ```java
 Root<SalesOrder> order =
@@ -1314,7 +1314,7 @@ cq.groupBy(
 );
 ```
 
-JOIN nhân row Order theo số OrderLine:
+The JOIN multiplies Order rows by the number of OrderLines:
 
 | Order | Line | Order total |
 | --- | --- | ---: |
@@ -1322,30 +1322,30 @@ JOIN nhân row Order theo số OrderLine:
 | 101 | L2 | 120 |
 | 102 | L3 | 80 |
 
-Tổng thành `120 + 120 + 80 = 320`, **sai** nếu doanh thu thực là `120 + 80 = 200`.
+The sum becomes `120 + 120 + 80 = 320`, which is **wrong** when actual revenue is `120 + 80 = 200`.
 
-### `countDistinct` chỉ sửa phép đếm
+### `countDistinct` Only Fixes Counting
 
 ```java
 Expression<Long> uniqueOrders =
     cb.countDistinct(order.get("id"));
 ```
 
-Nếu cần đếm Order, `countDistinct` tránh đếm lặp theo line. Nhưng:
+When counting Orders, `countDistinct` avoids counting lines repeatedly. However:
 
 ```java
 cb.sum(order.<BigDecimal>get("totalAmount"))
 ```
 
-vẫn cộng amount nhiều lần.
+still adds the amount multiple times.
 
-### Đừng dùng SUM(DISTINCT amount) để sửa
+### Do Not Use SUM(DISTINCT amount) as a Fix
 
-Hai Order khác nhau có thể cùng giá trị tiền. DISTINCT theo amount làm hai Order đó chỉ góp một giá trị, vẫn sai.
+Two different Orders can have the exact same monetary amount. DISTINCT on amount would collapse those two Orders into one value, which is still wrong.
 
-### Thiết kế đúng theo nguồn doanh thu
+### Design According to the Revenue Source
 
-Nếu doanh thu đã được lưu ở `SalesOrder.totalAmount`, tổng hợp từ `SalesOrder` và **không join collection lines** khi không cần:
+If revenue is already stored on `SalesOrder.totalAmount`, aggregate from `SalesOrder` and **do not join the lines collection** when unnecessary:
 
 ```java
 Root<SalesOrder> order =
@@ -1357,7 +1357,7 @@ Expression<BigDecimal> revenue =
     );
 ```
 
-Nếu doanh thu thực sự phải được tính từ từng OrderLine, có thể tổng hợp giá trị dòng:
+If revenue must actually be computed from each OrderLine, aggregate line amounts instead:
 
 ```java
 Expression<BigDecimal> lineValue =
@@ -1372,49 +1372,49 @@ Expression<BigDecimal> revenue =
     cb.sum(lineValue);
 ```
 
-Nhưng phép `unitPrice × quantity` chỉ đúng nếu nghiệp vụ không còn chiết khấu, thuế, phí, điều chỉnh giá hoặc currency khác cần tính. Phải xác định **đơn vị dữ liệu gốc hợp lệ** trước khi viết aggregate.
+Note that `unitPrice × quantity` is only accurate if business logic has no discounts, taxes, fees, price adjustments, or currency differences to account for. Always establish the **authoritative source grain** before writing aggregates.
 
-## 22. JOIN nhiều collection gây nhân chéo
+## 22. Joining Multiple Collections Causes Cross Multiplication
 
-Giả sử một Order có:
+Suppose an Order has:
 
-- 3 `OrderLine`.
-- 2 `Payment`.
+- 3 `OrderLine` items.
+- 2 `Payment` records.
 
-Nếu cùng join hai collection, kết quả trung gian có thể thành `3 × 2 = 6` dòng:
+Joining both collections together produces `3 × 2 = 6` intermediate rows:
 
 ```java
 Join<SalesOrder, OrderLine> line =
     order.join("lines", JoinType.LEFT);
 
-// Ví dụ giả định entity có association "payments".
+// Example assuming entity has a "payments" association.
 Join<SalesOrder, Payment> payment =
     order.join("payments", JoinType.LEFT);
 ```
 
-Các phép `count(line.id)`, `count(payment.id)` hay `sum(line.unitPrice)` có thể bị nhân số lần.
+Counts and sums like `count(line.id)`, `count(payment.id)`, or `sum(line.unitPrice)` can be multiplied repeatedly.
 
-`cb.countDistinct(line.get("id"))` và `cb.countDistinct(payment.get("id"))` giúp đếm các entity khác nhau. Nhưng với phép SUM tiền, cần xác định lại cấp tổng hợp. Có thể:
+`cb.countDistinct(line.get("id"))` and `cb.countDistinct(payment.get("id"))` help count distinct entities. For monetary SUMs, however, rethink the aggregation grain. Options include:
 
-- Thực hiện hai query aggregate độc lập.
-- Tổng hợp child trước rồi join kết quả qua derived table/subquery phù hợp dialect/Hibernate version.
-- Dùng native SQL/CTE cho báo cáo nhiều tập con.
-- Thiết kế bảng summary chuyên dụng.
+- Running two independent aggregate queries.
+- Pre-aggregating children and joining results via derived tables/subqueries if supported by your dialect/Hibernate version.
+- Using native SQL/CTEs for multi-child reports.
+- Designing a dedicated summary table.
 
-**Criteria không tự tránh Cartesian multiplication.** Bạn vẫn phải suy luận cardinality của JOIN trước GROUP BY.
+**Criteria does not automatically prevent Cartesian multiplication.** You must still reason about JOIN cardinality prior to GROUP BY.
 
-## 23. Conditional aggregation với Criteria CASE
+## 23. Conditional Aggregation with Criteria CASE
 
-Một màn hình có thể cần cùng lúc:
+A screen might simultaneously need:
 
-- Tổng số đơn.
-- Số đơn PAID.
-- Số đơn CANCELLED.
-- Doanh thu chỉ từ PAID.
+- Total order count.
+- PAID order count.
+- CANCELLED order count.
+- Revenue from PAID orders only.
 
-Nếu đặt `WHERE status = PAID`, các đơn CANCELLED bị loại trước khi tổng hợp và không còn để đếm. Có thể dùng **CASE** bên trong aggregate.
+If you put `WHERE status = PAID`, CANCELLED orders are excluded before aggregation and cannot be counted. You can use **CASE** inside an aggregate.
 
-Ví dụ đếm số đơn PAID:
+Example counting PAID orders:
 
 ```java
 Expression<Long> isPaid =
@@ -1432,7 +1432,7 @@ Expression<Long> paidCount =
     cb.sum(isPaid);
 ```
 
-Ví dụ doanh thu PAID:
+Example PAID revenue:
 
 ```java
 Expression<BigDecimal> paidAmount =
@@ -1450,60 +1450,60 @@ Expression<BigDecimal> paidRevenue =
     cb.sum(paidAmount);
 ```
 
-Đặt các biểu thức trên vào `cq.multiselect(...)` và group theo Customer. Câu SQL có thể chứa `CASE WHEN ... THEN ... ELSE ... END`.
+Place these expressions in `cq.multiselect(...)` and group by Customer. The SQL can contain `CASE WHEN ... THEN ... ELSE ... END`.
 
-### Khi nào CASE hữu ích?
+### When Is CASE Useful?
 
-- Có nhiều chỉ số theo những điều kiện khác nhau trong cùng query.
-- Cần giữ các hàng không phù hợp một chỉ số để chúng vẫn tham gia chỉ số khác.
-- Muốn đếm theo nhiều trạng thái mà không chạy nhiều query riêng.
+- Multiple metrics have different filter conditions in the same query.
+- Rows excluded from one metric must remain available for another metric.
+- Counting across multiple statuses without running multiple separate queries.
 
-### Khi nào dùng ON?
+### When to Use ON?
 
-Nếu toàn bộ báo cáo chỉ xét Order PAID nhưng vẫn cần giữ Customer 0 đơn, `LEFT JOIN ... ON status=PAID` thường đơn giản hơn.
+If the entire report only examines PAID Orders while still keeping 0-order Customers, `LEFT JOIN ... ON status=PAID` is usually simpler.
 
-Nếu muốn **nhiều aggregate khác trạng thái** trong cùng báo cáo, dùng CASE có thể phù hợp hơn.
+If you want **multiple aggregates across different statuses** in one report, CASE is often a better fit.
 
-Hibernate HQL hiện đại hỗ trợ thêm một số cú pháp aggregate `FILTER`, nhưng Criteria API chuẩn không có một hàm `filter` aggregate portable tương đương cho mọi provider. CASE là lựa chọn dễ biểu đạt hơn trong Criteria JPA.
+Modern Hibernate HQL supports some aggregate `FILTER` syntax, but standard Criteria API lacks a portable `filter` aggregate function across all providers. CASE is the more portable choice in JPA Criteria.
 
-## 24. `distinct(true)` khác `countDistinct`
+## 24. `distinct(true)` vs. `countDistinct`
 
-Criteria cung cấp:
+Criteria provides:
 
 ```java
 cq.distinct(true);
 ```
 
-Nó yêu cầu loại duplicate ở **kết quả SELECT** theo semantics query.
+This requests deduplicating the **SELECT result** per query semantics.
 
-Trong khi:
+Meanwhile:
 
 ```java
 cb.countDistinct(order.get("id"));
 ```
 
-là một **biểu thức aggregate đếm giá trị phân biệt**.
+is an **aggregate expression counting distinct values**.
 
-Hai công cụ không hoán đổi được.
+The two are not interchangeable.
 
-### Ví dụ
+### Example
 
-Nếu query SELECT Customer entity từ Customer JOIN orders, một Customer có nhiều Orders có thể xuất hiện nhiều lần ở kết quả quan hệ trung gian. `cq.distinct(true)` có thể giúp diễn đạt ý định trả Customer không trùng.
+If a query selects Customer entities from Customer JOIN orders, a Customer with multiple Orders can appear multiple times in intermediate relationship rows. `cq.distinct(true)` expresses the intent to return unique Customers.
 
-Nhưng khi `SUM(order.totalAmount)` đã bị nhân do join lines, `cq.distinct(true)` trên các hàng tổng hợp **không sửa phép SUM**.
+However, once `SUM(order.totalAmount)` has been inflated by joining lines, `cq.distinct(true)` on the aggregated output **does not fix the SUM**.
 
-Cần chọn đúng cardinality trước khi tổng hợp, không chỉ thêm DISTINCT ở ngoài.
+Fix cardinality before aggregating, rather than adding an outer DISTINCT.
 
-## 25. Sắp xếp tĩnh với `orderBy`
+## 25. Static Sorting with `orderBy`
 
-CriteriaBuilder hỗ trợ:
+CriteriaBuilder supports:
 
 ```java
 cb.asc(expression);
 cb.desc(expression);
 ```
 
-Ví dụ đơn hàng mới nhất trước:
+Example newest orders first:
 
 ```java
 cq.orderBy(
@@ -1512,9 +1512,9 @@ cq.orderBy(
 );
 ```
 
-Có thể dùng nhiều khóa sắp xếp. Khóa phụ ID giúp thứ tự ổn định khi có nhiều đơn cùng timestamp.
+Multiple sort keys are supported. The secondary ID key stabilizes order when multiple orders share the same timestamp.
 
-Với query aggregate:
+With aggregate queries:
 
 ```java
 cq.orderBy(
@@ -1523,15 +1523,15 @@ cq.orderBy(
 );
 ```
 
-Sắp xếp theo kết quả `SUM` hoặc `COUNT` là hợp lệ khi expression aggregate thuộc ngữ cảnh GROUP BY đúng.
+Sorting by `SUM` or `COUNT` results is valid when the aggregate expression is in a proper GROUP BY context.
 
-### Không mặc định database trả nhóm theo thứ tự
+### Never Assume the Database Returns Groups in Order
 
-Truy vấn có GROUP BY nhưng không ORDER BY không đảm bảo thứ tự. Không dựa vào thứ tự tăng dần “tình cờ” của group key trong một DBMS.
+A query with GROUP BY and no ORDER BY does not guarantee ordering. Never depend on "accidental" ascending order of group keys in one DBMS.
 
-## 26. Sắp xếp động: vấn đề bảo mật và tính đúng
+## 26. Dynamic Sorting: Security and Correctness Concerns
 
-Một request từ client có thể chứa:
+A client request might contain:
 
 ```json
 {
@@ -1540,22 +1540,22 @@ Một request từ client có thể chứa:
 }
 ```
 
-Một cách nguy hiểm là nhận mọi chuỗi từ client rồi dùng trực tiếp:
+A dangerous pattern is accepting any client string and passing it straight in:
 
 ```java
 Path<?> field = customer.get(rawSortField);
 cq.orderBy(cb.asc(field));
 ```
 
-Dù Criteria tránh nối chuỗi SQL, lấy path từ **tên property tùy ý** vẫn có thể:
+Even though Criteria avoids raw SQL string concatenation, resolving a path from an **arbitrary property name** can still:
 
-- Ném lỗi runtime do field không tồn tại.
-- Cho phép sắp xếp theo field nội bộ không được công bố.
-- Tạo JOIN implicit không mong muốn.
-- Mở rộng API ngoài hợp đồng và gây truy vấn nặng.
-- Bỏ qua quyền kiểm soát truy cập.
+- Throw runtime errors for nonexistent fields.
+- Permit sorting by internal, unpublished fields.
+- Trigger unintended implicit JOINs.
+- Expand the API beyond its contract and cause heavy queries.
+- Bypass access control.
 
-### Dùng enum/whitelist
+### Using an Enum/Whitelist
 
 ```java
 public enum SalesSortKey {
@@ -1575,11 +1575,11 @@ public record SalesSort(
 ) {}
 ```
 
-Controller/parser chỉ ánh xạ những giá trị đầu vào hợp lệ sang enum. Không dùng client string như Criteria path trực tiếp.
+The controller/parser only maps valid input values into the enum. Never treat client strings as Criteria paths directly.
 
-## 27. Ánh xạ sort key động sang biểu thức Criteria
+## 27. Mapping Dynamic Sort Keys to Criteria Expressions
 
-Đặt sau khi đã tạo `customerName`, `paidCount`, `paidRevenue`:
+Placed after constructing `customerName`, `paidCount`, and `paidRevenue`:
 
 ```java
 Expression<?> sortExpression =
@@ -1600,25 +1600,25 @@ cq.orderBy(
 );
 ```
 
-Điểm mạnh:
+Strengths:
 
-- Mỗi key API tương ứng một biểu thức cố định được code kiểm soát.
-- Có thể sort theo **aggregate** chứ không chỉ entity field.
-- Không tự tạo path tới field do người dùng nhập tùy ý.
-- Có tie-breaker `customerId` giúp thứ tự ổn định.
+- Each API key maps to a fixed expression controlled by code.
+- Can sort by **aggregates**, not just entity fields.
+- Never generates paths to arbitrary user-supplied fields.
+- Includes `customerId` as a tie-breaker for deterministic ordering.
 
-### Tránh nhầm `Order` của Criteria với entity đơn hàng
+### Avoid Confusing Criteria's `Order` with an Order Entity
 
-Trong ví dụ trên, `Order` là `jakarta.persistence.criteria.Order`, tức **quy tắc sắp xếp**, không phải `SalesOrder` entity.
+In the snippet above, `Order` is `jakarta.persistence.criteria.Order`, i.e., a **sorting rule**, not the `SalesOrder` entity.
 
-Nếu class nghiệp vụ cũng tên `Order`, có thể dùng tên đầy đủ:
+If your domain class is also named `Order`, use the fully qualified name:
 
 ```java
 jakarta.persistence.criteria.Order sortOrder =
     cb.desc(paidRevenue);
 ```
 
-### Default khi sort không được cung cấp
+### Default When No Sort Is Provided
 
 ```java
 SalesSort safeSort =
@@ -1630,11 +1630,11 @@ SalesSort safeSort =
         : requestedSort;
 ```
 
-Validate `key` và `direction` không null trước khi switch nếu request có thể gửi giá trị rỗng. Không nên ngầm sắp xếp theo một field bất kỳ khi người dùng gửi key không hợp lệ; nên trả lỗi validation hoặc dùng default rõ ràng theo API contract.
+Validate that `key` and `direction` are non-null before switching if the request can supply empty values. Never silently sort by an arbitrary field when the user sends an invalid key; either return a validation error or apply an explicit default per the API contract.
 
-## 28. Nhiều khóa sắp xếp động
+## 28. Multiple Dynamic Sort Keys
 
-Một API nâng cao có thể nhận danh sách:
+An advanced API can accept a list:
 
 ```json
 {
@@ -1645,16 +1645,16 @@ Một API nâng cao có thể nhận danh sách:
 }
 ```
 
-Khi xử lý:
+When handling this:
 
-1. Giới hạn số sort keys được phép, ví dụ tối đa 3.
-2. Chỉ cho phép key trong whitelist.
-3. Chuyển từng key thành `Expression<?>` tương ứng.
-4. Tạo `cb.asc/desc` theo direction.
-5. Luôn bổ sung tie-breaker unique như Customer ID nếu chưa được chọn.
-6. Không cho client đưa native SQL fragment vào sort.
+1. Cap the maximum number of allowed sort keys, e.g., at most 3.
+2. Allow only whitelisted keys.
+3. Convert each key to its corresponding `Expression<?>`.
+4. Build `cb.asc/desc` according to direction.
+5. Always append a unique tie-breaker like Customer ID if not already included.
+6. Never let clients supply native SQL fragments in sort criteria.
 
-Code khái niệm:
+Conceptual code:
 
 ```java
 List<jakarta.persistence.criteria.Order> orders =
@@ -1681,15 +1681,15 @@ orders.add(cb.asc(customerId));
 cq.orderBy(orders);
 ```
 
-Ở đây `resolveSortExpression` là helper whitelist do ứng dụng định nghĩa, không phải API sẵn có của JPA.
+Here `resolveSortExpression` is an application-defined whitelist helper, not a built-in JPA API.
 
-### Vì sao phải có tie-breaker?
+### Why Is a Tie-Breaker Required?
 
-Nếu hai khách cùng doanh thu 200 và request chỉ sort theo doanh thu, database có quyền trả hai hàng đó theo thứ tự bất kỳ. `customerId` đảm bảo thứ tự nhất quán hơn trong một snapshot dữ liệu, rất quan trọng khi phân trang.
+If two customers both have revenue 200 and the request sorts only by revenue, the database may return those two rows in arbitrary order. `customerId` guarantees consistent ordering within a data snapshot, which is critical for pagination.
 
-## 29. Sắp xếp theo biểu thức tính toán
+## 29. Sorting by Computed Expressions
 
-Criteria cho phép ORDER BY dựa trên biểu thức, ví dụ doanh thu trung bình:
+Criteria allows ORDER BY on computed expressions, such as average revenue:
 
 ```java
 Expression<Double> averageAmount =
@@ -1700,7 +1700,7 @@ Expression<Double> averageAmount =
 cq.orderBy(cb.desc(averageAmount));
 ```
 
-Hoặc nhóm theo khu vực rồi sắp xếp theo số khách:
+Or grouping by region and sorting by customer count:
 
 ```java
 Expression<Long> customerCount =
@@ -1709,9 +1709,9 @@ Expression<Long> customerCount =
 cq.orderBy(cb.desc(customerCount));
 ```
 
-**Điều kiện:** ORDER BY cần phù hợp ngữ nghĩa GROUP BY và SQL dialect. Không lấy một scalar field không được nhóm/aggregate để sort trong aggregate query mà kỳ vọng database tự chọn đại một giá trị.
+**Requirement:** ORDER BY must conform to GROUP BY semantics and the SQL dialect. Never pick an ungrouped, non-aggregated scalar field to sort an aggregate query expecting the database to pick an arbitrary value.
 
-### Sắp xếp theo tên không phân biệt hoa thường
+### Case-Insensitive Name Sorting
 
 ```java
 Expression<String> normalizedName =
@@ -1725,15 +1725,15 @@ cq.orderBy(
 );
 ```
 
-Khi query có GROUP BY, nếu ORDER BY dùng biểu thức `lower(displayName)` thì DB có thể chấp nhận vì `displayName` đã nằm trong group key; để portable, cần kiểm tra SQL/dialect khi sort theo biểu thức không nằm nguyên dạng trong khóa nhóm.
+When a query uses GROUP BY, if ORDER BY uses `lower(displayName)`, a DB might allow it because `displayName` is already in the group key; for portability, check SQL/dialects when sorting by an expression that does not appear verbatim in the group key.
 
-Dùng `lower` có thể ảnh hưởng việc sử dụng index thông thường; DB có thể cần functional index hoặc collation phù hợp nếu báo cáo lớn.
+Using `lower` can affect normal index usage; the DB may need a functional index or suitable collation for large reports.
 
-## 30. Sắp xếp NULL rõ ràng
+## 30. Explicit NULL Ordering
 
-Khi tổng doanh thu là NULL với nhóm không có đơn, thứ tự NULL có thể khác nhau giữa các DBMS.
+When total revenue is NULL for groups without orders, NULL ordering can vary across DBMSs.
 
-Để sort theo số tiền và đặt nhóm rỗng ở mức 0:
+To sort by amount and treat empty groups as 0:
 
 ```java
 Expression<BigDecimal> safeRevenue =
@@ -1750,17 +1750,17 @@ cq.orderBy(
 );
 ```
 
-Việc chuẩn hóa NULL thành 0 có ý nghĩa nếu nghiệp vụ định nghĩa “không phát sinh đơn” là doanh thu 0. Nếu NULL có nghĩa “chưa xác định/thiếu dữ liệu”, không nên tự động đổi thành 0.
+Normalizing NULL to 0 makes sense if the business defines "no orders" as 0 revenue. If NULL means "unknown/missing data", do not convert it to 0 automatically.
 
 ### NULLS FIRST/LAST
 
-HQL/SQL dialect có thể hỗ trợ cú pháp `NULLS FIRST` / `NULLS LAST`, nhưng Criteria API chuẩn không cung cấp một phương thức portable thống nhất cho mọi provider. Có thể:
+HQL/SQL dialects may support `NULLS FIRST` / `NULLS LAST`, while standard Criteria API lacks one uniform portable method across all providers. You can:
 
-- Dùng `coalesce` nếu có default nghiệp vụ hợp lệ.
-- Dùng biểu thức `CASE` tạo sort bucket cho NULL.
-- Dùng API Hibernate-specific hoặc native SQL nếu dự án cần cú pháp NULL ordering đặc thù.
+- Use `coalesce` when a valid business default exists.
+- Use a `CASE` expression to create a NULL sort bucket.
+- Use Hibernate-specific APIs or native SQL if your project needs specific NULL ordering syntax.
 
-Ví dụ bucket:
+Bucket example:
 
 ```java
 Expression<Integer> nullBucket =
@@ -1774,11 +1774,11 @@ cq.orderBy(
 );
 ```
 
-`optionalValue` là expression thuộc ngữ cảnh query. Cách này đặt giá trị NULL ở bucket 1 sau giá trị không null (bucket 0) khi ORDER BY tăng dần.
+`optionalValue` is an expression in the query context. This places NULL values in bucket 1 after non-null values (bucket 0) when sorting ascending.
 
-## 31. Cùng một biểu thức aggregate dùng cho SELECT, HAVING, ORDER BY
+## 31. Using the Same Aggregate Expression in SELECT, HAVING, and ORDER BY
 
-Một lợi thế của Criteria là tạo expression một lần rồi tái sử dụng.
+One advantage of Criteria is constructing an expression once and reusing it within the query.
 
 ```java
 Expression<Long> paidCount =
@@ -1814,11 +1814,11 @@ cq.orderBy(
 );
 ```
 
-Không cần viết ba chuỗi `"sum(o.totalAmount)"` trong HQL rồi lo chúng khác nhau. Tuy nhiên, việc tái sử dụng cùng Expression **không bảo đảm database chỉ tính toán một lần**; optimizer và SQL sinh ra quyết định kế hoạch thực thi.
+There is no need to write `"sum(o.totalAmount)"` three times in HQL and worry about them drifting. However, reusing the same Expression **does not guarantee the database computes it only once**; the optimizer and generated SQL determine the execution plan.
 
-## 32. Bộ lọc nhóm động với `having`
+## 32. Dynamic Group Filters with `having`
 
-Một request báo cáo có thể có:
+A report request may contain:
 
 ```java
 public record SalesReportFilter(
@@ -1830,7 +1830,7 @@ public record SalesReportFilter(
 ) {}
 ```
 
-Trong query:
+In the query:
 
 ```java
 List<Predicate> havingFilters =
@@ -1861,7 +1861,7 @@ if (!havingFilters.isEmpty()) {
 }
 ```
 
-Trong khi đó:
+Meanwhile:
 
 ```java
 if (filter.region() != null) {
@@ -1874,19 +1874,19 @@ if (filter.region() != null) {
 }
 ```
 
-thuộc `WHERE` vì vùng của Customer là điều kiện trên từng hàng root.
+belongs in `WHERE` because the Customer's region is a condition on each root row.
 
-Các điều kiện thời gian của Order nên đặt vào `order.on(...)` nếu báo cáo phải giữ khách 0 đơn trong kỳ.
+Order time-window conditions should go in `order.on(...)` if the report must keep customers with 0 orders in the period.
 
-### Không được thêm vào WHERE chỉ vì dễ code
+### Do Not Put Conditions in WHERE Just Because It Is Easier to Code
 
-Nếu chuyển `order.createdAt >= from` thành predicate của `cq.where`, Customer có Order nhưng không có Order nào trong kỳ báo cáo có thể bị loại hoàn toàn, thay vì xuất hiện với số đơn 0.
+If you move `order.createdAt >= from` into `cq.where`, Customers who have Orders outside the reporting period—but none inside it—may be completely dropped instead of appearing with an order count of 0.
 
-Đây là lỗi **semantics**, không phải chỉ chậm hơn hay nhanh hơn.
+This is a **semantic** bug, not merely a performance issue.
 
-## 33. Ví dụ service xây báo cáo động hoàn chỉnh
+## 33. Complete Dynamic Report Service Example
 
-Định nghĩa kiểu sắp xếp:
+Define sorting types:
 
 ```java
 public enum SalesSortKey {
@@ -1917,7 +1917,7 @@ public record CustomerSalesSummary(
 ) {}
 ```
 
-Method service:
+Service method:
 
 ```java
 @Transactional(readOnly = true)
@@ -1929,7 +1929,7 @@ public List<CustomerSalesSummary> searchSales(
 
     if (offset < 0 || limit <= 0 || limit > 200) {
         throw new IllegalArgumentException(
-            "Pagination không hợp lệ"
+            "Invalid pagination"
         );
     }
 
@@ -1937,7 +1937,7 @@ public List<CustomerSalesSummary> searchSales(
             sort.key() == null ||
             sort.direction() == null) {
         throw new IllegalArgumentException(
-            "Sort không hợp lệ"
+            "Invalid sort"
         );
     }
 
@@ -1952,7 +1952,7 @@ public List<CustomerSalesSummary> searchSales(
     Join<Customer, SalesOrder> order =
         customer.join("orders", JoinType.LEFT);
 
-    // Điều kiện của Order đặt vào ON để giữ Customer 0 đơn.
+    // Put Order conditions in ON to preserve 0-order Customers.
     List<Predicate> orderOn = new ArrayList<>();
     orderOn.add(
         cb.equal(order.get("status"), OrderStatus.PAID)
@@ -2062,35 +2062,35 @@ public List<CustomerSalesSummary> searchSales(
 }
 ```
 
-Method giả định `EntityManager em` được inject trong service, ví dụ `@PersistenceContext`. Các model, DTO, enum và imports đã trình bày cần nằm ở package phù hợp.
+The method assumes `EntityManager em` is injected into the service, e.g. via `@PersistenceContext`. The presented models, DTOs, enums, and imports belong in appropriate packages.
 
-### Những điều service này đảm bảo
+### What This Service Guarantees
 
-- Trả DTO thay vì entity graph.
-- Chỉ thống kê đơn PAID trong khoảng thời gian đã chọn.
-- Giữ Customer không có đơn phù hợp với count 0, revenue 0.
-- Lọc khu vực ở WHERE.
-- Lọc ngưỡng số lượng/doanh thu ở HAVING.
-- Sắp xếp theo whitelist của những expression đã xây.
-- Có giới hạn `limit` tối đa 200 để tránh trả kết quả quá lớn.
-- Có tie-breaker Customer ID.
+- Returns DTOs rather than an entity graph.
+- Aggregates only PAID orders within the selected time window.
+- Retains Customers with no matching orders at count 0 and revenue 0.
+- Filters region in WHERE.
+- Filters count/revenue thresholds in HAVING.
+- Sorts against a whitelist of built expressions.
+- Caps `limit` at 200 to prevent oversized results.
+- Includes a Customer ID tie-breaker.
 
-### Những điều service này chưa giải quyết
+### What This Service Does Not Yet Address
 
-- Chưa kiểm tra `filter` có null hay không; caller cần cung cấp filter hợp lệ hoặc service cần xử lý default.
-- Chưa thêm tenant/authorization predicate; ứng dụng nhiều tenant phải bổ sung.
-- Chưa tính tổng số nhóm cho phân trang kiểu Page.
-- Chưa xử lý timezone khi chuyển khoảng ngày người dùng sang LocalDateTime.
-- Chưa giải quyết consistency giữa nhiều request khi dữ liệu thay đổi.
-- Chưa chứng minh index/query plan tối ưu trên database production.
+- Does not check if `filter` is null; callers must provide a valid filter or the service must handle a default.
+- Does not add tenant/authorization predicates; multi-tenant apps must include them.
+- Does not compute total group count for `Page`-style pagination.
+- Does not handle timezone conversion from user dates to `LocalDateTime`.
+- Does not solve multi-request consistency when data changes.
+- Does not prove optimal indexes/query plans on the production database.
 
-Các điểm đó thuộc thiết kế ứng dụng/báo cáo thực tế, không phải những thứ Criteria tự làm hộ.
+Those concerns belong to real-world application/report design, not things Criteria handles automatically.
 
-## 34. Đếm tổng số nhóm khi phân trang
+## 34. Counting Total Groups When Paginating
 
-Phân trang truy vấn tổng hợp khác phân trang entity thông thường.
+Paginating aggregate queries differs from paginating ordinary entities.
 
-Ví dụ query trả một hàng **cho mỗi Customer**:
+For example, a query returns one row **per Customer**:
 
 ```text
 Customer 1 -> revenue 200
@@ -2098,11 +2098,11 @@ Customer 2 -> revenue 50
 Customer 3 -> revenue 0
 ```
 
-`cb.count(order)` là số Order, **không phải** tổng số Customer groups.
+`cb.count(order)` is the Order count, **not** the total number of Customer groups.
 
-### Khi grouping chỉ theo Customer ID
+### When Grouping Solely by Customer ID
 
-Nếu không có điều kiện HAVING phức tạp, có thể đếm Customer thỏa bộ lọc root:
+Without complex HAVING conditions, you can count Customers matching the root filter:
 
 ```java
 CriteriaQuery<Long> countCq =
@@ -2123,11 +2123,11 @@ Long totalGroups =
     em.createQuery(countCq).getSingleResult();
 ```
 
-Cách này đúng nếu **mỗi Customer tạo một nhóm** và không có HAVING loại nhóm nào. Nếu báo cáo dùng `minimumPaidOrders` hoặc `minimumRevenue`, số nhóm phải được đếm **sau HAVING**.
+This is right when **each Customer forms one group** and no HAVING clause drops any groups. If the report uses `minimumPaidOrders` or `minimumRevenue`, groups must be counted **after HAVING**.
 
-### HAVING khiến count group phức tạp hơn
+### HAVING Makes Group Counting More Complex
 
-Trường hợp chỉ cần số nhóm có ít nhất một Order PAID:
+If you only need the number of groups with at least one PAID Order:
 
 ```java
 CriteriaQuery<Long> countCq =
@@ -2150,17 +2150,17 @@ countCq.where(
 );
 ```
 
-Nhưng điều này **không tương đương** các HAVING tổng doanh thu tối thiểu. Để đếm số nhóm thỏa HAVING, có thể:
+However, this is **not equivalent** to HAVING minimum total revenue. To count groups matching HAVING, you can:
 
-- Dùng một count query riêng có logic tương đương.
-- Dùng subquery/derived table nếu Hibernate version/dialect hỗ trợ.
-- Dùng native SQL từ một grouped subquery khi cần.
-- Với số nhóm ít và được phép, lấy kết quả nhóm rồi đếm trong Java, nhưng tránh cách này khi dữ liệu lớn.
-- Dùng báo cáo snapshot/materialized view nếu query thống kê phức tạp chạy nhiều lần.
+- Use a dedicated count query with equivalent logic.
+- Use a subquery/derived table if supported by your Hibernate version/dialect.
+- Use native SQL over a grouped subquery when needed.
+- When group counts are small and allowed, fetch grouped results and count in Java—but avoid this for large datasets.
+- Use a snapshot/materialized view when complex aggregate queries run frequently.
 
-Không thay `having sum(...) >= ...` bằng `countDistinct(customer.id)` một cách máy móc.
+Never mechanically replace `having sum(...) >= ...` with `countDistinct(customer.id)`.
 
-## 35. Pagination bằng offset trên các nhóm
+## 35. Offset Pagination on Groups
 
 ```java
 TypedQuery<CustomerSalesSummary> query =
@@ -2173,44 +2173,44 @@ List<CustomerSalesSummary> rows =
     query.getResultList();
 ```
 
-Pagination áp dụng lên **kết quả nhóm**, không phải các Order rows gốc. Tuy nhiên, database thường vẫn phải xử lý tập đầu vào, JOIN, GROUP BY và ORDER BY trước khi trả một trang.
+Pagination applies to the **grouped results**, not the raw Order rows. Still, the database normally has to process the input set, JOINs, GROUP BY, and ORDER BY before returning a page.
 
-### Bẫy overflow
+### Overflow Trap
 
-Nếu `pageIndex` và `pageSize` lớn, phép nhân kiểu int có thể overflow:
+If `pageIndex` and `pageSize` are large, integer multiplication can overflow:
 
 ```java
 int offset = pageIndex * pageSize;
 ```
 
-Nên validate giá trị, tính offset bằng kiểu dài rồi bảo đảm nó nằm trong phạm vi API `setFirstResult(int)`:
+Validate values, compute offset using `long`, and ensure it fits within the `setFirstResult(int)` API range:
 
 ```java
 long offsetLong = (long) pageIndex * pageSize;
 
 if (offsetLong > Integer.MAX_VALUE) {
     throw new IllegalArgumentException(
-        "Offset quá lớn"
+        "Offset too large"
     );
 }
 
 query.setFirstResult((int) offsetLong);
 ```
 
-### Keyset pagination
+### Keyset Pagination
 
-Với tập nhóm lớn và sắp xếp ổn định theo `revenue DESC, customerId ASC`, có thể cân nhắc keyset pagination dựa trên cặp (`revenue`, `customerId`). Tuy nhiên:
+For large group sets sorted deterministically by `revenue DESC, customerId ASC`, you can consider keyset pagination on the pair (`revenue`, `customerId`). However:
 
-- Điều kiện tiếp tục trang dựa trên aggregate `SUM` có thể phải được biểu diễn ở HAVING.
-- Dữ liệu thay đổi giữa các trang có thể làm keyset mất snapshot consistency.
-- Truy vấn group rất lớn có thể vẫn phải tính aggregate cho nhiều nhóm.
-- Cần xác định rõ ngữ nghĩa khi nhiều nhóm cùng doanh thu.
+- Continuation predicates based on the `SUM` aggregate may need to be placed in HAVING.
+- Data changing between page fetches can cause keyset pagination to lose snapshot consistency.
+- Very large group queries may still have to compute aggregates for many groups.
+- Tie-handling semantics when multiple groups share the same revenue must be explicitly defined.
 
-Keyset pagination không phải một cải tiến miễn phí; nên chọn khi workload và dữ liệu chứng minh lợi ích.
+Keyset pagination is not a free improvement; adopt it when workload and data demonstrate clear benefit.
 
-## 36. Criteria với Spring Data JPA Specification
+## 36. Criteria with Spring Data JPA Specifications
 
-Spring Data JPA có abstraction `Specification<T>` để xây Predicate động:
+Spring Data JPA has the `Specification<T>` abstraction for building dynamic Predicates:
 
 ```java
 Specification<SalesOrder> spec =
@@ -2221,45 +2221,45 @@ Specification<SalesOrder> spec =
         );
 ```
 
-Có thể kết hợp Specification theo điều kiện. Điều này phù hợp để lọc entity thông thường.
+Specifications can be combined conditionally. This fits ordinary entity filtering well.
 
-### Nhưng Specification không tự tạo projection aggregate
+### Specifications Do Not Automatically Build Aggregate Projections
 
-`JpaSpecificationExecutor.findAll(spec)` thường phục vụ truy vấn entity và pagination dựa trên entity. Nó **không tự động biến mọi Specification thành một báo cáo GROUP BY trả DTO**.
+`JpaSpecificationExecutor.findAll(spec)` primarily serves entity queries and entity-based pagination. It **does not automatically turn any Specification into a GROUP BY report returning a DTO**.
 
-Nếu cần query tổng hợp:
+If you need an aggregate query:
 
-- Dùng custom repository với EntityManager/CriteriaQuery.
-- Tái sử dụng các helper chỉ xây Predicate khi phù hợp.
-- Tạo `CriteriaQuery<Dto>`, `groupBy`, `having`, `orderBy` có chủ đích.
-- Xây count query tương ứng nếu cần metadata phân trang.
+- Use a custom repository with EntityManager/CriteriaQuery.
+- Reuse pure Predicate-building helpers where appropriate.
+- Intentionally construct `CriteriaQuery<Dto>`, `groupBy`, `having`, and `orderBy`.
+- Build a matching count query if pagination metadata is required.
 
-### Không tái sử dụng Specification có side effect lên query một cách mù quáng
+### Do Not Blindly Reuse Specifications with Query Side Effects
 
-Một Specification có thể thay đổi `query.orderBy(...)`, `fetch(...)` hoặc `distinct(...)` ngoài việc trả Predicate. Khi dùng lại trên CriteriaQuery aggregate/count, những thay đổi đó có thể không phù hợp.
+A Specification might mutate `query.orderBy(...)`, `fetch(...)`, or `distinct(...)` in addition to returning a Predicate. Reusing it on an aggregate/count CriteriaQuery can make those mutations invalid or harmful.
 
-Tốt hơn là tách một helper tạo `Predicate` thuần theo root và CriteriaBuilder, còn projection/group/order do query tổng hợp sở hữu.
+It is far cleaner to separate a pure `Predicate`-creating helper taking root and CriteriaBuilder, letting the aggregate query own projection, grouping, and ordering.
 
-## 37. Static metamodel: giảm sai tên property
+## 37. Static Metamodel: Reducing Property-Name Mistakes
 
-Criteria dùng chuỗi:
+String-based Criteria:
 
 ```java
 root.get("createdAt");
 ```
 
-Đây vẫn là string property; nếu đổi tên field mà không cập nhật chuỗi, lỗi có thể xuất hiện lúc runtime.
+still relies on string property names; if a field is renamed without updating the string, errors can surface at runtime.
 
-JPA Static Metamodel có thể giúp:
+JPA Static Metamodel can help:
 
 ```java
 root.get(SalesOrder_.createdAt);
 root.get(SalesOrder_.totalAmount);
 ```
 
-`SalesOrder_` là class metamodel được tạo bởi annotation processor phù hợp với entity model, không phải class JPA tự sinh ở runtime theo cách mọi project đều có sẵn.
+`SalesOrder_` is a metamodel class generated by an annotation processor from the entity model, not a class JPA auto-generates at runtime in every project out of the box.
 
-### Ví dụ
+### Example
 
 ```java
 Path<LocalDateTime> createdAt =
@@ -2275,18 +2275,18 @@ Predicate fromPredicate =
     );
 ```
 
-Lợi ích:
+Benefits:
 
-- Hỗ trợ type inference tốt hơn.
-- Refactor property dễ phát hiện lỗi compile.
-- Giảm typo tên field.
-- IDE autocomplete hỗ trợ code Criteria dài.
+- Better type inference support.
+- Property refactoring catches errors at compile time.
+- Fewer field-name typos.
+- IDE autocomplete helps with verbose Criteria code.
 
-Giới hạn: metamodel chỉ cải thiện tính đúng kiểu/property; nó không tự phát hiện JOIN cardinality, HAVING sai hoặc query quá chậm.
+Limitations: the metamodel only improves type/property safety; it does not catch wrong JOIN cardinality, wrong HAVING clauses, or slow queries.
 
-## 38. Criteria parameter thay vì nối giá trị động
+## 38. Criteria Parameters Instead of Concatenating Dynamic Values
 
-Criteria cho phép dùng parameter expression:
+Criteria allows parameter expressions:
 
 ```java
 ParameterExpression<OrderStatus> statusParam =
@@ -2311,32 +2311,32 @@ query.setParameter(
 );
 ```
 
-Ví dụ này giả định `cq` là `CriteriaQuery<SalesOrder>` được tạo trước và `order` là root tương ứng.
+This example assumes `cq` is a previously created `CriteriaQuery<SalesOrder>` and `order` is its root.
 
-Trong nhiều trường hợp, `cb.equal(path, value)` cũng được provider bind giá trị an toàn; nhưng `ParameterExpression` hữu ích khi cần một parameter có tên và tái sử dụng expression trong query.
+In many cases, `cb.equal(path, value)` is also bound safely by the provider; `ParameterExpression` is useful when you want a named parameter and want to reuse the expression within a query.
 
-### Không thể bind một field name như value
+### You Cannot Bind a Field Name as a Value
 
 ```java
 cb.parameter(String.class, "sortField")
 ```
 
-không thể biến nội dung parameter thành path/column identifier. Dynamic ORDER BY phải chọn biểu thức từ whitelist.
+cannot turn a parameter's contents into a path/column identifier. Dynamic ORDER BY must pick expressions from a whitelist.
 
-### Tránh trộn dữ liệu và cấu trúc
+### Avoid Mixing Data and Structure
 
-- **Giá trị** như status, ngày giờ, minTotal → parameter.
-- **Cấu trúc** như field sort, direction, join type, aggregate function → code lựa chọn từ tập hợp hợp lệ.
+- **Values** such as status, timestamps, minTotal → parameters.
+- **Structure** such as sort fields, direction, join types, aggregate functions → code selecting from a valid set.
 
-Đó là cách giữ query builder vừa an toàn vừa có thể kiểm tra.
+This keeps the query builder both safe and testable.
 
-## 39. Nhóm theo ngày, tháng và hàm database
+## 39. Grouping by Day, Month, and Database Functions
 
-Báo cáo tháng có thể cần nhóm theo năm và tháng của `createdAt`.
+Monthly reports may need grouping by the year and month of `createdAt`.
 
-HQL có các hàm ngày tháng tiện lợi, còn Criteria chuẩn không có một API thống nhất cho mọi hàm trích xuất ngày của DBMS/version.
+HQL has convenient date/time functions, whereas standard Criteria lacks one uniform API for every DBMS/version date-extraction function.
 
-Có thể dùng `CriteriaBuilder.function`:
+You can use `CriteriaBuilder.function`:
 
 ```java
 Expression<Integer> year =
@@ -2363,27 +2363,27 @@ cq.groupBy(year, month);
 cq.orderBy(cb.asc(year), cb.asc(month));
 ```
 
-**Cảnh báo:** tên function, kiểu result và khả năng SQL sinh ra phụ thuộc Hibernate function registry, phiên bản và dialect. Đừng mặc định `year` hoặc `month` hoạt động với mọi provider/database.
+**Warning:** function names, result types, and generated SQL depend on Hibernate's function registry, version, and dialect. Do not assume `year` or `month` works on every provider/database.
 
-### Không group theo tháng mà bỏ năm
+### Do Not Group by Month Without Year
 
-Tháng 1 năm 2025 và tháng 1 năm 2026 phải là hai nhóm khác nhau nếu báo cáo theo kỳ năm-tháng. Chỉ nhóm theo `month` sẽ gộp chúng.
+January 2025 and January 2026 must be two distinct groups when reporting by year-month periods. Grouping only by `month` merges them together.
 
 ### Timezone
 
-Nếu ứng dụng lưu UTC và người dùng xem doanh thu theo ngày địa phương, `year/month(createdAt)` trực tiếp trong database có thể không khớp múi giờ nghiệp vụ. Cần xác định timezone, quy đổi khoảng thời gian và cách tạo bucket nhất quán. Dữ liệu `LocalDateTime` và `Instant` có ngữ nghĩa khác nhau.
+If the application stores UTC and users view revenue by local day, `year/month(createdAt)` directly in the database may not match the business timezone. Define timezone conversion, range boundaries, and bucket construction consistently. `LocalDateTime` and `Instant` have different semantics.
 
-### Tối ưu bằng cột bucket
+### Optimizing with Bucket Columns
 
-Đối với báo cáo rất lớn, có thể lưu thêm reporting day/month key đã chuẩn hóa (nếu nghiệp vụ và schema cho phép) hoặc materialized view. Điều đó giảm phụ thuộc vào hàm tính trên từng row và có thể giúp index. Không thêm denormalized bucket nếu chưa có yêu cầu đo được.
+For very large reports, you can store a normalized reporting day/month key (if business rules and schema permit) or use a materialized view. That reduces per-row function evaluation and can aid indexing. Do not add denormalized buckets without a measured need.
 
-## 40. Nhóm theo CASE và bucket động
+## 40. Grouping by CASE and Dynamic Buckets
 
-Ngoài group theo field có sẵn, Criteria có thể nhóm theo một biểu thức CASE.
+Beyond grouping by existing fields, Criteria can group by a CASE expression.
 
-Ví dụ chia khách thành nhóm theo tổng doanh thu thì cần aggregate ở cấp khách trước; không thể đặt `sum(...)` trực tiếp trong mọi biểu thức CASE dùng ở GROUP BY của cùng cấp query trên mọi SQL dialect.
+For example, bucketing customers by total revenue requires aggregating at the customer level first; you cannot place `sum(...)` directly inside every CASE expression used in GROUP BY at the same query level across all SQL dialects.
 
-Nhưng chia từng Order thành bucket theo amount là bài toán row-level hợp lệ:
+However, bucketing individual Orders by amount is a valid row-level operation:
 
 ```java
 Expression<String> amountBand =
@@ -2412,21 +2412,21 @@ cq.multiselect(
 cq.groupBy(amountBand);
 ```
 
-Đây là cách tạo các nhóm tùy biến bằng expression.
+This creates custom groupings using expressions.
 
-### Thứ tự CASE quan trọng
+### CASE Branch Order Matters
 
-Với amount = 1.500, cả điều kiện ≥ 1.000 và ≥ 100 đều đúng, nhưng nhánh CASE đầu tiên khớp sẽ được chọn. Do đó sắp nhánh theo chính sách phân loại.
+With amount = 1,500, both ≥ 1,000 and ≥ 100 are true, and the first matching CASE branch wins. Order branches carefully according to the classification policy.
 
-### Ngưỡng động
+### Dynamic Thresholds
 
-Ngưỡng 100 và 1.000 có thể đến từ cấu hình hoặc parameter đã validation. Không nhất thiết hardcode giá trị nếu nghiệp vụ cho phép người dùng thay đổi. Nhưng khi bucket structure thay đổi theo request, cần xác định số nhóm tối đa và cách hiển thị để tránh tạo báo cáo khó diễn giải.
+Thresholds 100 and 1,000 can come from configuration or validated parameters. You do not have to hardcode values if users are allowed to adjust them. Still, when bucket structures vary per request, bound the maximum number of groups and presentation format to avoid producing unreadable reports.
 
-## 41. Subquery Criteria cho điều kiện tổng hợp
+## 41. Criteria Subqueries for Aggregate Conditions
 
-Có trường hợp cần **trả entity** thỏa một điều kiện aggregate.
+Sometimes you need to **return entities** that satisfy an aggregate condition.
 
-Ví dụ tìm khách hàng có hơn 2 đơn PAID:
+For example, find customers with more than 2 PAID orders:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -2463,18 +2463,18 @@ cq.where(
 );
 ```
 
-Đây là **correlated aggregate subquery**. Với mỗi Customer trong truy vấn ngoài, subquery đếm những Order PAID của Customer đó.
+This is a **correlated aggregate subquery**. For each Customer in the outer query, the subquery counts that Customer's PAID Orders.
 
-### Khi nào subquery hữu ích?
+### When Are Subqueries Helpful?
 
-- Truy vấn ngoài cần trả entity thay vì DTO nhóm.
-- Aggregate chỉ dùng làm điều kiện lọc entity.
-- Muốn tránh JOIN làm nhân entity kết quả ngoài.
-- Cần so sánh một giá trị với aggregate của một tập liên quan.
+- The outer query needs to return entities rather than grouped DTOs.
+- The aggregate is used solely as a filter on entities.
+- You want to avoid a JOIN multiplying outer result entities.
+- You need to compare a value against an aggregate of a related set.
 
-Không kết luận subquery luôn hiệu quả hơn GROUP BY. Optimizer, index và cardinality quyết định execution plan.
+Do not conclude subqueries are always faster than GROUP BY. The optimizer, indexes, and cardinality decide the execution plan.
 
-## 42. Criteria GROUP BY và SQL thực tế
+## 42. Criteria GROUP BY and Actual SQL
 
 Criteria:
 
@@ -2500,7 +2500,7 @@ cq.multiselect(
 cq.groupBy(customer.get("id"));
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT
@@ -2513,72 +2513,72 @@ LEFT JOIN sales_orders o
 GROUP BY c.id;
 ```
 
-Hibernate sinh SQL dựa trên entity mapping, dialect và query tree. SQL thực tế có thể khác thứ tự field/alias, nhưng semantics phải tương ứng.
+Hibernate generates SQL based on entity mappings, dialect, and the query tree. Actual SQL may differ in field order or aliases, while semantics must correspond.
 
-### Bật SQL logging
+### Enabling SQL Logging
 
-Với Hibernate 6/Spring Boot, trong môi trường development:
+With Hibernate 6/Spring Boot, in development:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Bật logging bind ở TRACE có thể làm lộ PII và dữ liệu nhạy cảm. Chỉ sử dụng trong môi trường kiểm soát, mask khi cần và tắt sau khi chẩn đoán.
+Enabling bind logging at TRACE can expose PII and sensitive data. Use it only in controlled environments, mask where necessary, and turn it off after diagnosing.
 
-### Khi SQL khác dự kiến
+### When SQL Differs from Expectations
 
-Kiểm tra:
+Check:
 
-- `LEFT` có bị chuyển thành hiệu ứng INNER do WHERE không?
-- GROUP BY có chứa đúng các biểu thức không?
-- Có JOIN collection nào nhân hàng trước aggregate không?
-- `SUM` có đang tính trên entity bị nhân row không?
-- `ORDER BY` có dùng biểu thức aggregate hợp lệ không?
-- Query có dùng đúng tenant/authorization predicate không?
+- Was `LEFT` effectively turned into INNER by WHERE?
+- Does GROUP BY contain all expected expressions?
+- Is a collection JOIN multiplying rows before aggregation?
+- Is `SUM` summing over entities multiplied across rows?
+- Does `ORDER BY` use valid aggregate expressions?
+- Does the query include the proper tenant/authorization predicates?
 
-Không đánh giá bằng số dòng Java Criteria; hãy quan sát SQL và kết quả trên dữ liệu test.
+Do not judge by Java Criteria line count; inspect the SQL and results on test data.
 
-## 43. Performance của query Criteria tổng hợp
+## 43. Performance of Aggregate Criteria Queries
 
-Criteria không tự tối ưu SQL hơn HQL. Hai truy vấn tương đương thường tạo execution plan tương tự nếu SQL sinh ra tương tự.
+Criteria does not optimize SQL better than HQL on its own. Two equivalent queries generally produce similar execution plans if the generated SQL is similar.
 
-Các yếu tố ảnh hưởng:
+Contributing factors:
 
-- Số hàng qua WHERE và ON.
-- Số JOIN và cardinality.
-- Số nhóm phân biệt.
-- `COUNT(DISTINCT)`, SUM/AVG phức tạp.
-- GROUP BY trên function/expression.
-- Sắp xếp theo aggregate.
-- Index và statistics của DB.
-- Số trang/offset trả về.
-- Concurrency và snapshot/isolation.
+- Rows passing WHERE and ON.
+- Number of JOINs and their cardinality.
+- Number of distinct groups.
+- `COUNT(DISTINCT)` and complex SUM/AVG expressions.
+- GROUP BY over functions/expressions.
+- Sorting by aggregates.
+- DB indexes and statistics.
+- Page size/offset returned.
+- Concurrency and snapshot/isolation.
 
-### Lọc càng sớm càng đúng
+### Filter as Early as Is Semantically Valid
 
-Với báo cáo PAID trong tháng, điều kiện ở ON/WHERE theo semantics đúng làm giảm hàng Order cần tổng hợp. Tuy nhiên, đừng đẩy điều kiện từ ON sang WHERE chỉ để “lọc sớm” nếu điều đó loại các Customer 0 đơn.
+For a monthly PAID report, conditions in ON/WHERE matching proper semantics reduce the Order rows needing aggregation. However, never push an ON condition into WHERE just to "filter early" if doing so drops 0-order Customers.
 
-### Dùng EXPLAIN
+### Using EXPLAIN
 
-Quy trình:
+Workflow:
 
-1. Ghi SQL Hibernate sinh.
-2. Lấy sample bind values an toàn.
-3. Chạy `EXPLAIN`/`EXPLAIN ANALYZE` trong DBMS tương ứng.
-4. Kiểm tra scan, join, hash/sort aggregate, temporary memory và index.
-5. Thử index hoặc rewrite truy vấn.
-6. So sánh trên workload/volume đại diện.
+1. Capture the SQL Hibernate generates.
+2. Supply safe sample bind values.
+3. Run `EXPLAIN`/`EXPLAIN ANALYZE` in the target DBMS.
+4. Inspect scans, joins, hash/sort aggregates, temporary memory, and indexes.
+5. Test index additions or query rewrites.
+6. Compare on representative workloads/volumes.
 
-Một query Criteria có ít code không đảm bảo ít SQL hoặc ít IO.
+A Criteria query with few lines of code does not guarantee minimal SQL or low IO.
 
-### Projection giúp giảm công việc ORM
+### Projection Reduces ORM Work
 
-DTO projection thường tránh materialize entity đầy đủ và tránh dirty checking; nhưng nếu SQL vẫn join hàng triệu row trước GROUP BY, nút thắt có thể nằm ở database chứ không phải JVM.
+DTO projections typically avoid materializing full entities and dirty checking; still, if SQL joins millions of rows before GROUP BY, the bottleneck is likely in the database rather than the JVM.
 
-## 44. Index và nhóm dữ liệu
+## 44. Indexes and Grouping
 
-Giả sử truy vấn có:
+Suppose a query has:
 
 ```sql
 WHERE o.status = 'PAID'
@@ -2587,48 +2587,48 @@ WHERE o.status = 'PAID'
 GROUP BY o.customer_id
 ```
 
-Một index có thể liên quan `status`, `created_at`, `customer_id`. Thứ tự column tối ưu phụ thuộc:
+An index might involve `status`, `created_at`, and `customer_id`. Optimal column order depends on:
 
-- Độ chọn lọc của status.
-- Độ rộng khoảng thời gian.
-- Số customer.
-- Có cần join sang customers không.
-- Database engine và loại index.
-- Tính phân bố dữ liệu.
+- Selectivity of status.
+- Width of the time range.
+- Number of customers.
+- Whether joining to customers is needed.
+- Database engine and index type.
+- Data distribution.
 
-Không khẳng định một thứ tự index là đúng trên mọi hệ thống. Dùng query plan và benchmark thực tế.
+Never claim one index column order is optimal across all systems. Use query plans and realistic benchmarks.
 
-### Sắp xếp theo SUM có thể đắt
+### Sorting by SUM Can Be Expensive
 
-`ORDER BY SUM(amount) DESC` thường cần tính tổng các nhóm trước khi sắp xếp. Index trên `amount` không nhất thiết khiến query tránh công việc aggregate/sort. Với dashboard cập nhật định kỳ và dữ liệu lớn, có thể dùng bảng summary/materialized view với chiến lược refresh rõ ràng.
+`ORDER BY SUM(amount) DESC` typically requires aggregating all groups before sorting. An index on `amount` will not necessarily let the query avoid aggregation/sorting work. For periodically updated dashboards on large datasets, consider summary tables or materialized views with a clear refresh strategy.
 
-## 45. Pagination và tính nhất quán dữ liệu
+## 45. Pagination and Data Consistency
 
-Nếu dữ liệu thay đổi giữa hai lần lấy trang, nhóm có thể đổi vị trí vì doanh thu thay đổi.
+If data changes between two page fetches, groups can shift positions because revenue changes.
 
-Ví dụ:
+For example:
 
-- Trang 1 lấy top 20 Customer lúc 10:00.
-- Một Order mới được thanh toán lúc 10:01.
-- Trang 2 chạy trên dữ liệu mới, một Customer vượt lên top 20.
+- Page 1 fetches top 20 Customers at 10:00.
+- A new Order is paid at 10:01.
+- Page 2 runs against new data, and a Customer moves into the top 20.
 
-Ngay cả khi ORDER BY có tie-breaker, pagination offset có thể lặp/bỏ sót nhóm do dataset thay đổi.
+Even when ORDER BY has a tie-breaker, offset pagination can duplicate or skip groups when the underlying dataset mutates.
 
-Giải pháp tùy nhu cầu:
+Solutions depend on requirements:
 
-- Chấp nhận dữ liệu live và ghi rõ đặc tính giao diện.
-- Chốt snapshot reporting tại một mốc thời gian.
-- Dùng transaction isolation phù hợp khi cần nhất quán trong nhiều SELECT.
-- Lưu kết quả báo cáo vào bảng snapshot và phân trang trên snapshot.
-- Xem xét keyset pagination với tiêu chí ổn định, nhưng aggregate vẫn có thể đổi theo thời gian.
+- Accept live data and document the UI behavior.
+- Pin reporting to a cutoff timestamp.
+- Use appropriate transaction isolation when consistency across multiple SELECTs is required.
+- Store report results in a snapshot table and paginate over the snapshot.
+- Consider keyset pagination with stable criteria, though aggregates can still change over time.
 
-`@Transactional(readOnly=true)` không tự bảo đảm snapshot giống nhau trên mọi isolation level/database.
+`@Transactional(readOnly=true)` does not automatically guarantee identical snapshots across every isolation level/database.
 
-## 46. Multi-tenancy và authorization trong Criteria report
+## 46. Multi-Tenancy and Authorization in Criteria Reports
 
-Báo cáo tổng hợp vẫn có thể làm lộ dữ liệu.
+Aggregate reports can still leak data.
 
-Giả sử cả Customer và SalesOrder có property `tenantId` trong một mô hình shared-schema. Một query phải có tenant predicate phù hợp:
+Suppose both Customer and SalesOrder have a `tenantId` property in a shared-schema model. A query must carry the appropriate tenant predicate:
 
 ```java
 Predicate tenantFilter =
@@ -2638,9 +2638,9 @@ Predicate tenantFilter =
     );
 ```
 
-`tenantIdFromSecurityContext` phải đến từ context được xác thực, không được tin một tenant ID tùy ý do client gửi.
+`tenantIdFromSecurityContext` must come from an authenticated context—never trust an arbitrary tenant ID sent by the client.
 
-Trong mô hình có Order thuộc tenant, có thể cần enforce tenant trên cả association join:
+In models where Orders belong to tenants, you may also need to enforce tenant on the association join:
 
 ```java
 order.on(
@@ -2655,19 +2655,19 @@ order.on(
 );
 ```
 
-Nhưng predicate chính xác phụ thuộc schema và hệ thống multi-tenancy. Nếu đã dùng database/schema per tenant hoặc Hibernate tenant discriminator, cách lọc có thể khác.
+Exact predicates depend on the schema and multi-tenancy strategy. If using database/schema-per-tenant or Hibernate tenant discriminators, filtering mechanics may differ.
 
-### Không bỏ tenant filter khỏi count query
+### Do Not Omit the Tenant Filter from the Count Query
 
-Nếu query dữ liệu được lọc tenant nhưng query đếm nhóm không áp dụng cùng tenant, metadata phân trang vừa sai vừa có thể làm lộ quy mô dữ liệu tenant khác.
+If the data query is tenant-filtered while the group-count query omits the tenant filter, pagination metadata will be wrong and can leak the scale of another tenant's data.
 
-### Projection không miễn trừ authorization
+### Projections Are Not Exempt from Authorization
 
-Chỉ trả COUNT/SUM mà không trả từng entity không có nghĩa kết quả được phép tiết lộ. Authorization cũng áp dụng cho aggregate và các nhóm có số lượng nhỏ.
+Returning only COUNT/SUM instead of individual entities does not mean the results are safe to expose. Authorization also applies to aggregates and small-count groups.
 
-## 47. Dựng query động mà không làm thay đổi semantic khi reuse
+## 47. Building Dynamic Queries Without Breaking Semantics on Reuse
 
-Một vấn đề dễ gặp khi trích xuất helper:
+A common pitfall when extracting helpers:
 
 ```java
 Predicate buildStatusPredicate(
@@ -2679,11 +2679,11 @@ Predicate buildStatusPredicate(
 }
 ```
 
-Helper này gắn với Root của một query cụ thể. Không được xây `Predicate` từ Root của CriteriaQuery A rồi nhét vào CriteriaQuery B và kỳ vọng provider chấp nhận. Mỗi query cần biểu thức gắn với root/join của chính nó.
+This helper ties its output to a specific query's Root. You must not build a `Predicate` from CriteriaQuery A's Root and insert it into CriteriaQuery B expecting the provider to accept it. Each query needs expressions bound to its own root/joins.
 
-### Tái sử dụng **logic**, không tái sử dụng instance Predicate
+### Reuse **Logic**, Never Predicate Instances
 
-Viết helper nhận Root/Join/CriteriaBuilder hiện tại:
+Write helpers accepting the current Root/Join/CriteriaBuilder:
 
 ```java
 Predicate statusIs(
@@ -2695,186 +2695,186 @@ Predicate statusIs(
 }
 ```
 
-Khi xây query khác, gọi helper với path của query đó.
+When constructing another query, invoke the helper with that query's path.
 
-### Đếm nhóm và data query phải có chung semantics
+### Group Count and Data Query Must Share Semantics
 
-Không chỉ copy vài Predicate từ query dữ liệu. Phải bảo đảm:
+Do not merely copy a few Predicates from the data query. Ensure:
 
-- Cùng phạm vi tenant.
-- Cùng root filter.
-- Cùng ON filter nếu cần nhóm 0.
-- Cùng GROUP BY keys.
-- Cùng HAVING threshold.
-- Cùng chính sách NULL/COALESCE.
+- Same tenant scope.
+- Same root filters.
+- Same ON filters if 0-count groups are preserved.
+- Same GROUP BY keys.
+- Same HAVING thresholds.
+- Same NULL/COALESCE policy.
 
-Một helper có thể đóng gói **quy tắc lọc**, nhưng không nên làm việc copy/patch cây Criteria tùy tiện.
+A helper can encapsulate **filtering rules**, but should not arbitrarily copy/patch Criteria trees across queries.
 
-## 48. Những lỗi thường gặp
+## 48. Common Mistakes
 
-### Lỗi 1: nghĩ Criteria projection luôn trả entity
+### Mistake 1: Assuming Criteria Projections Always Return Entities
 
-`Tuple`, `Object[]`, DTO/record và scalar là những loại kết quả khác entity managed.
+`Tuple`, `Object[]`, DTOs/records, and scalars are distinct result types from managed entities.
 
-**Cách xử lý:** xác định `CriteriaQuery<T>` và `select/construct` theo hợp đồng kết quả.
+**Fix:** align `CriteriaQuery<T>` and `select/construct` with the result contract.
 
-### Lỗi 2: dùng `Object[]` rồi cast nhầm COUNT
+### Mistake 2: Using `Object[]` and Miscasting COUNT
 
-`COUNT` trả `Long` theo JPQL, không phải `Integer`.
+`COUNT` returns `Long` per JPQL, not `Integer`.
 
-**Cách xử lý:** dùng Tuple alias/typed DTO và kiểu `Long`.
+**Fix:** use Tuple aliases or typed DTOs with type `Long`.
 
-### Lỗi 3: DTO constructor không khớp projection
+### Mistake 3: DTO Constructor Mismatches the Projection
 
-Số lượng, thứ tự hoặc kiểu tham số không đúng constructor.
+Parameter count, order, or types do not match the constructor.
 
-**Cách xử lý:** kiểm tra record/class constructor cùng expression types trước khi thực thi.
+**Fix:** verify the record/class constructor matches expression types before execution.
 
-### Lỗi 4: dùng `where(cb.ge(sum,...))`
+### Mistake 4: Using `where(cb.ge(sum, ...))`
 
-SUM là aggregate, thuộc giai đoạn HAVING.
+SUM is an aggregate and belongs in HAVING.
 
-**Cách xử lý:** `cq.groupBy(...); cq.having(cb.ge(sum, threshold));`.
+**Fix:** `cq.groupBy(...); cq.having(cb.ge(sum, threshold));`.
 
-### Lỗi 5: SELECT scalar không có trong GROUP BY
+### Mistake 5: Selecting a Scalar Not in GROUP BY
 
-Query có thể không hợp lệ hoặc phụ thuộc dialect.
+The query may be invalid or dialect-dependent.
 
-**Cách xử lý:** đưa scalar grouping expressions vào `groupBy` hoặc chuyển thành aggregate đúng ý nghĩa.
+**Fix:** include scalar grouping expressions in `groupBy` or aggregate them meaningfully.
 
-### Lỗi 6: bắt đầu từ Order nên mất Customer 0 đơn
+### Mistake 6: Starting from Order and Losing 0-Order Customers
 
-Không có row Order thì Customer đó không thuộc tập FROM.
+Without an Order row, that Customer is absent from the FROM set.
 
-**Cách xử lý:** root Customer, LEFT JOIN orders nếu cần giữ nhóm rỗng.
+**Fix:** root on Customer with LEFT JOIN orders when empty groups must be kept.
 
-### Lỗi 7: lọc status Order trong WHERE sau LEFT JOIN
+### Mistake 7: Filtering Order Status in WHERE After LEFT JOIN
 
-Hàng Order NULL bị loại và nhóm 0 biến mất.
+NULL Order rows are eliminated and 0-count groups vanish.
 
-**Cách xử lý:** đặt predicate Order vào `Join.on`.
+**Fix:** place the Order predicate in `Join.on`.
 
-### Lỗi 8: dùng `count(customer)` để đếm Orders
+### Mistake 8: Using `count(customer)` to Count Orders
 
-LEFT JOIN có thể cho một row Customer ngay cả khi không có Order.
+LEFT JOIN produces one Customer row even when there are no Orders.
 
-**Cách xử lý:** `cb.count(order.get("id"))`.
+**Fix:** `cb.count(order.get("id"))`.
 
-### Lỗi 9: SUM bị nhân do JOIN OrderLine
+### Mistake 9: SUM Inflated by Joining OrderLine
 
-Một Order có nhiều lines nên amount bị lặp.
+An Order with multiple lines repeats its amount.
 
-**Cách xử lý:** tổng hợp ở đúng cấp entity hoặc tính từ line theo nghiệp vụ.
+**Fix:** aggregate at the proper entity grain or compute from lines per business logic.
 
-### Lỗi 10: dùng `sum(distinct amount)` để khử lặp
+### Mistake 10: Using `sum(distinct amount)` to Deduplicate
 
-Hai Order có cùng amount bị tính thành một giá trị.
+Two Orders with identical amounts get counted only once.
 
-**Cách xử lý:** thiết kế aggregate đúng theo ID/nguồn dữ liệu, không DISTINCT mù.
+**Fix:** design aggregates properly by ID/source grain instead of blindly adding DISTINCT.
 
-### Lỗi 11: gọi `cq.having` hoặc `cq.where` nhiều lần rồi mất điều kiện cũ
+### Mistake 11: Calling `cq.having` or `cq.where` Multiple Times and Losing Conditions
 
-Các lời gọi thiết lập lại restrictions, không phải một builder tự động cộng dồn theo ý định.
+Calls replace restrictions rather than automatically accumulating.
 
-**Cách xử lý:** gom danh sách Predicate rồi gọi một lần.
+**Fix:** collect a `List<Predicate>` and apply once.
 
-### Lỗi 12: gọi `join.on` nhiều lần tưởng luôn AND
+### Mistake 12: Calling `join.on` Multiple Times Expecting AND
 
-Các ON restrictions mới có thể thay thế restrictions trước.
+New ON restrictions can replace earlier ones.
 
-**Cách xử lý:** tạo tất cả ON Predicates rồi gọi một lần.
+**Fix:** build all ON Predicates and apply once.
 
-### Lỗi 13: dùng tên field từ client trực tiếp trong `root.get`
+### Mistake 13: Passing Client Field Names Directly to `root.get`
 
-Có thể mở field ngoài hợp đồng hoặc ném lỗi runtime.
+Can expose out-of-contract fields or throw runtime errors.
 
-**Cách xử lý:** enum/whitelist mapping sang Expression đã định nghĩa.
+**Fix:** use an enum/whitelist mapped to defined Expressions.
 
-### Lỗi 14: sort chỉ theo aggregate mà không có tie-breaker
+### Mistake 14: Sorting Only by an Aggregate Without a Tie-Breaker
 
-Các nhóm có cùng SUM/COUNT có thứ tự không xác định.
+Groups with equal SUM/COUNT have nondeterministic ordering.
 
-**Cách xử lý:** thêm `cb.asc(customerId)` hoặc khóa duy nhất.
+**Fix:** add `cb.asc(customerId)` or a unique key.
 
-### Lỗi 15: nhầm `criteria.Order` với entity Order
+### Mistake 15: Confusing `criteria.Order` with an Order Entity
 
-Tên class giống nhau dễ gây import nhầm.
+Identical simple class names cause import collisions.
 
-**Cách xử lý:** dùng `jakarta.persistence.criteria.Order` hoặc alias tên entity khác.
+**Fix:** use `jakarta.persistence.criteria.Order` or name domain entities distinctively.
 
-### Lỗi 16: dùng `distinct(true)` để sửa SUM sai
+### Mistake 16: Using `distinct(true)` to Fix a Broken SUM
 
-DISTINCT ở result không sửa amount bị nhân trong tập join trước GROUP BY.
+Outer result DISTINCT does not fix amounts multiplied in the join before GROUP BY.
 
-**Cách xử lý:** sửa JOIN/cardinality và aggregate source.
+**Fix:** fix JOIN cardinality and aggregate source.
 
-### Lỗi 17: tính totalElements bằng số Order
+### Mistake 17: Computing totalElements Using Order Count
 
-Báo cáo nhóm Customer cần số nhóm Customer, không phải tổng số Order.
+A Customer-grouped report needs the number of Customer groups, not total Orders.
 
-**Cách xử lý:** query đếm nhóm theo cùng GROUP BY/HAVING semantics.
+**Fix:** use a group-counting query matching GROUP BY/HAVING semantics.
 
-### Lỗi 18: áp dụng Specification có fetch/order cho count query
+### Mistake 18: Applying a Specification with Fetch/Order to a Count Query
 
-Fetch join/order hoặc distinct của entity query có thể không hợp lệ cho scalar count query.
+Fetch joins, ordering, or distinct on an entity query can be invalid on a scalar count query.
 
-**Cách xử lý:** reuse helper Predicate thuần, thiết kế query data/count riêng.
+**Fix:** reuse pure Predicate helpers and design data and count queries separately.
 
-### Lỗi 19: dùng function ngày tháng không portable
+### Mistake 19: Using Non-Portable Date Functions
 
-Tên function/kiểu kết quả phụ thuộc dialect và Hibernate version.
+Function names and return types vary by dialect and Hibernate version.
 
-**Cách xử lý:** kiểm tra trên DB thực tế hoặc dùng native SQL/cột reporting bucket.
+**Fix:** verify on the real DB or use native SQL/reporting bucket columns.
 
-### Lỗi 20: nghĩ AVG(BigDecimal) luôn trả BigDecimal
+### Mistake 20: Assuming AVG(BigDecimal) Always Returns BigDecimal
 
-`AVG` theo JPA thường cho Double.
+`AVG` in JPA typically returns `Double`.
 
-**Cách xử lý:** xác định kiểu và policy làm tròn phù hợp nghiệp vụ.
+**Fix:** define types and rounding policies suited to business rules.
 
-### Lỗi 21: quên xử lý SUM rỗng
+### Mistake 21: Forgetting to Handle Empty SUM
 
-`SUM` có thể null, gây NPE hoặc DTO không như UI mong muốn.
+`SUM` can return null, causing NPEs or unexpected DTO values.
 
-**Cách xử lý:** `coalesce` hoặc chuẩn hóa trong application layer.
+**Fix:** use `coalesce` or normalize in the application layer.
 
-### Lỗi 22: phân trang nhóm mà không có ORDER BY ổn định
+### Mistake 22: Paginating Groups Without Deterministic ORDER BY
 
-Page có thể chứa nhóm lặp hoặc mất nhóm khi thứ tự không xác định.
+Pages can show duplicate or missing groups when order is indeterminate.
 
-**Cách xử lý:** ORDER BY và tie-breaker; cân nhắc snapshot nếu dữ liệu biến động.
+**Fix:** use ORDER BY and a tie-breaker; consider snapshots if data changes.
 
-### Lỗi 23: không validate giới hạn pagination
+### Mistake 23: Not Validating Pagination Limits
 
-Client có thể yêu cầu hàng triệu row hoặc offset cực lớn.
+Clients can request millions of rows or huge offsets.
 
-**Cách xử lý:** validate page size/offset và giới hạn theo SLA.
+**Fix:** validate page size/offset and enforce SLA bounds.
 
-### Lỗi 24: bỏ qua tenant filter trong báo cáo tổng hợp
+### Mistake 24: Omitting Tenant Filters in Aggregate Reports
 
-Query scalar vẫn có thể lộ doanh thu hoặc số lượng của tenant khác.
+Scalar queries can still leak another tenant's revenue or counts.
 
-**Cách xử lý:** enforce authorization/tenant ở mọi query dữ liệu và count.
+**Fix:** enforce authorization/tenant scope in every data and count query.
 
-### Lỗi 25: tối ưu bằng cách tải entity rồi Stream trong Java
+### Mistake 25: "Optimizing" by Loading Entities and Streaming in Java
 
-Tải hàng chục nghìn row và object graph không cần thiết.
+Loads tens of thousands of rows and unnecessary object graphs.
 
-**Cách xử lý:** dùng database aggregates/DTO projection khi kết quả cần là thống kê.
+**Fix:** use database aggregates/DTO projections when statistics are needed.
 
-### Lỗi 26: nghĩ Criteria luôn nhanh hơn HQL
+### Mistake 26: Assuming Criteria Is Always Faster Than HQL
 
-Criteria và HQL có thể tạo SQL giống nhau; hiệu năng nằm ở SQL plan và dữ liệu.
+Criteria and HQL can generate identical SQL; performance rests on the SQL plan and data.
 
-**Cách xử lý:** quan sát SQL, chạy EXPLAIN và đo workload.
+**Fix:** inspect SQL, run EXPLAIN, and measure workloads.
 
-## 49. Bài thực hành
+## 49. Practice Exercises
 
-### Bài 1: trả projection đơn giản
+### Exercise 1: Return a Simple Projection
 
-Yêu cầu: trả ID, trạng thái, tổng tiền của mọi Order bằng Tuple.
+Requirement: return ID, status, and total amount of all Orders using Tuple.
 
-Gợi ý:
+Hint:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -2887,13 +2887,13 @@ cq.multiselect(
 );
 ```
 
-Kiểm tra `tuple.get("total", BigDecimal.class)` trả đúng kiểu.
+Verify `tuple.get("total", BigDecimal.class)` returns the expected type.
 
-### Bài 2: trả DTO không managed
+### Exercise 2: Return an Unmanaged DTO
 
-Dùng `cb.construct(OrderRow.class, ...)` thay Tuple. Giải thích vì sao sửa một field trong DTO không làm Hibernate tự flush UPDATE.
+Use `cb.construct(OrderRow.class, ...)` instead of Tuple. Explain why modifying a field on the DTO does not cause Hibernate to flush an UPDATE.
 
-### Bài 3: đếm đơn PAID
+### Exercise 3: Count PAID Orders
 
 ```java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -2906,9 +2906,9 @@ cq.where(
 );
 ```
 
-Đối chiếu với dữ liệu mẫu: 3.
+Compare against sample data: 3.
 
-### Bài 4: tổng tiền PAID
+### Exercise 4: Sum PAID Order Amounts
 
 ```java
 CriteriaQuery<BigDecimal> cq =
@@ -2925,200 +2925,200 @@ cq.where(
 );
 ```
 
-Đối chiếu dữ liệu mẫu: 250.
+Compare against sample data: 250.
 
-### Bài 5: group theo status
+### Exercise 5: Group by Status
 
-Dùng `cb.count` và `cq.groupBy(order.get("status"))`. Giải thích vì sao trạng thái không có Order không tự xuất hiện với count 0.
+Use `cb.count` and `cq.groupBy(order.get("status"))`. Explain why a status with zero Orders does not appear automatically with count 0.
 
-### Bài 6: khách hàng có từ 2 đơn PAID
+### Exercise 6: Customers with 2 or More PAID Orders
 
-Root SalesOrder, WHERE status PAID, GROUP BY customer ID, HAVING count ≥ 2. Kỳ vọng chỉ Customer 1.
+Root `SalesOrder`, WHERE status PAID, GROUP BY customer ID, HAVING count ≥ 2. Expect only Customer 1.
 
-### Bài 7: tất cả Customer kể cả 0 đơn
+### Exercise 7: All Customers Including Zero Orders
 
-Root Customer, LEFT JOIN orders, count(order.id), GROUP BY Customer ID/name. Kỳ vọng có Customer 3 với count 0.
+Root `Customer`, LEFT JOIN orders, `count(order.id)`, GROUP BY Customer ID/name. Expect Customer 3 with count 0.
 
-### Bài 8: chỉ đếm PAID nhưng vẫn giữ Customer 3
+### Exercise 8: Count Only PAID While Retaining Customer 3
 
-Đặt `status = PAID` trong `order.on`, không phải WHERE. So sánh kết quả hai cách.
+Place `status = PAID` in `order.on`, not WHERE. Compare the results of both approaches.
 
-### Bài 9: phân tích sai số do JOIN
+### Exercise 9: Analyze Multiplication Error from JOIN
 
-Thử join SalesOrder với lines và sum(totalAmount), rồi so với sum không join. Giải thích vì sao `countDistinct(order.id)` có thể sửa COUNT mà không sửa SUM.
+Try joining SalesOrder with lines and summing `totalAmount`, then compare with summing without the join. Explain why `countDistinct(order.id)` fixes COUNT but not SUM.
 
-### Bài 10: sort động theo enum
+### Exercise 10: Dynamic Sorting by Enum
 
-Tạo `SalesSortKey` gồm NAME, ORDER_COUNT, REVENUE. Dùng switch chọn Expression, tạo cb.asc/desc rồi tie-break Customer ID.
+Create `SalesSortKey` with NAME, ORDER_COUNT, REVENUE. Use a switch to pick the Expression, build `cb.asc/desc`, and tie-break by Customer ID.
 
-### Bài 11: HAVING động
+### Exercise 11: Dynamic HAVING
 
-Thêm `minimumPaidOrders` và `minimumRevenue` tùy chọn. Gom các Predicate vào list rồi gọi `cq.having(...)` một lần.
+Add optional `minimumPaidOrders` and `minimumRevenue`. Collect Predicates into a list and call `cq.having(...)` once.
 
-### Bài 12: count nhóm để phân trang
+### Exercise 12: Group Counting for Pagination
 
-Với query không HAVING, đếm số Customer theo cùng root filter. Thêm HAVING doanh thu tối thiểu và giải thích vì sao count Customer trực tiếp không còn đủ.
+For a query without HAVING, count Customers using the same root filters. Add a minimum revenue HAVING clause and explain why counting Customers directly is no longer sufficient.
 
-### Bài 13: conditional aggregation
+### Exercise 13: Conditional Aggregation
 
-Tạo cùng một query đếm cả PAID và CANCELLED bằng `cb.selectCase` bên trong `cb.sum`, không lọc status ở WHERE.
+Build a single query counting both PAID and CANCELLED using `cb.selectCase` inside `cb.sum`, without filtering status in WHERE.
 
-### Bài 14: static metamodel
+### Exercise 14: Static Metamodel
 
-Thay `order.get("createdAt")` bằng `order.get(SalesOrder_.createdAt)`. Kiểm tra project có annotation processor sinh metamodel.
+Replace `order.get("createdAt")` with `order.get(SalesOrder_.createdAt)`. Verify the project has an annotation processor generating the metamodel.
 
-### Bài 15: kiểm tra SQL và hiệu năng
+### Exercise 15: Inspect SQL and Performance
 
-Bật SQL logging trên dữ liệu giả lập đủ lớn, quan sát JOIN/GROUP BY/ORDER BY và chạy EXPLAIN. Đối chiếu index và row counts trước khi kết luận query tối ưu.
+Enable SQL logging on sufficiently large test data, inspect JOIN/GROUP BY/ORDER BY, and run EXPLAIN. Check indexes and row counts before concluding a query is optimal.
 
-## 50. Câu hỏi tự kiểm tra
+## 50. Self-Check Questions
 
-**1. Projection khác entity selection ở đâu?**
+**1. How does projection differ from entity selection?**
 
-Projection chọn scalar/field/DTO cần dùng, không nhất thiết materialize entity managed; entity selection trả entity trong Persistence Context.
+Projection selects only needed scalars/fields/DTOs without necessarily materializing managed entities; entity selection returns entities inside the Persistence Context.
 
-**2. Nên dùng `Tuple` hay DTO?**
+**2. Should you use `Tuple` or a DTO?**
 
-Tuple tiện cho kết quả nhiều scalar và thử nghiệm; DTO/record phù hợp hơn cho hợp đồng kiểu ổn định giữa các tầng.
+Tuple is handy for multi-scalar results and prototyping; DTOs/records are better for stable typed contracts across layers.
 
-**3. `cb.construct` yêu cầu gì?**
+**3. What does `cb.construct` require?**
 
-Class đích có constructor phù hợp số lượng, thứ tự và kiểu các biểu thức được chọn.
+The target class must have a constructor matching the count, order, and types of the selected expressions.
 
-**4. `cb.count` trả kiểu nào?**
+**4. What type does `cb.count` return?**
 
-`Expression<Long>` theo JPA; kết quả Java là Long.
+`Expression<Long>` per JPA; the Java result is `Long`.
 
-**5. `cb.avg` thường trả kiểu nào?**
+**5. What type does `cb.avg` normally return?**
 
-`Expression<Double>`, kể cả khi input là BigDecimal.
+`Expression<Double>`, even when the input is `BigDecimal`.
 
-**6. SUM trên tập không có giá trị có thể trả gì?**
+**6. What can SUM return over a set with no values?**
 
-NULL; dùng coalesce hoặc xử lý Java nếu nghiệp vụ muốn mặc định 0.
+NULL; use coalesce or Java handling if business rules default to 0.
 
-**7. `cq.where` khác `cq.having` ở đâu?**
+**7. How does `cq.where` differ from `cq.having`?**
 
-WHERE lọc hàng trước GROUP BY; HAVING lọc nhóm theo kết quả tổng hợp.
+WHERE filters rows before GROUP BY; HAVING filters groups based on aggregate results.
 
-**8. Vì sao scalar được SELECT cần được chú ý trong GROUP BY?**
+**8. Why must scalar expressions in SELECT be accounted for in GROUP BY?**
 
-Một nhóm có thể có nhiều giá trị của scalar không nằm trong group key, khiến query không xác định hoặc không portable.
+A group can have multiple values for a scalar not in the group key, making the query indeterminate or non-portable.
 
-**9. Vì sao root Customer + LEFT JOIN giữ được khách chưa có đơn?**
+**9. Why does Customer root + LEFT JOIN preserve customers without orders?**
 
-LEFT JOIN giữ hàng phía Customer dù không có hàng Order tương ứng.
+LEFT JOIN preserves left-side Customer rows even when no matching Order row exists.
 
-**10. Vì sao `count(order.id)` cho 0 với Customer không có Order?**
+**10. Why does `count(order.id)` give 0 for a Customer with no Orders?**
 
-Phía Order có ID NULL trên hàng LEFT JOIN placeholder; COUNT(expression) bỏ qua NULL.
+The Order side has a NULL ID on the LEFT JOIN placeholder row; `COUNT(expression)` skips NULLs.
 
-**11. Vì sao điều kiện Order ở WHERE có thể phá LEFT JOIN?**
+**11. Why can an Order condition in WHERE break a LEFT JOIN?**
 
-Hàng Order NULL không thỏa điều kiện, nên Customer 0 đơn có thể bị loại.
+NULL Order rows fail the condition, dropping 0-order Customers.
 
-**12. Có nên dùng ON cho điều kiện chỉ tính PAID trong báo cáo vẫn giữ 0 không?**
+**12. Should you use ON for a PAID-only filter in a report that preserves zero counts?**
 
-Có, đặt condition ở `Join.on` hoặc dùng conditional aggregate theo thiết kế.
+Yes, place the condition in `Join.on` or use conditional aggregates per design.
 
-**13. Vì sao SUM(Order.totalAmount) có thể sai sau JOIN OrderLine?**
+**13. Why can SUM(Order.totalAmount) be wrong after JOINing OrderLine?**
 
-Mỗi Order bị lặp theo số lines, làm amount được cộng nhiều lần.
+Each Order is repeated per line, adding its amount multiple times.
 
-**14. `countDistinct(order.id)` có sửa mọi lỗi nhân dòng không?**
+**14. Does `countDistinct(order.id)` fix all row-multiplication bugs?**
 
-Không. Nó sửa phép đếm Order, không tự sửa các phép SUM trên field Order bị nhân.
+No. It fixes Order counts, not SUMs over duplicated Order fields.
 
-**15. `cq.distinct(true)` khác `cb.countDistinct(...)` thế nào?**
+**15. How does `cq.distinct(true)` differ from `cb.countDistinct(...)`?**
 
-Một cái yêu cầu distinct trên kết quả query; cái kia là aggregate đếm giá trị khác nhau.
+One requests distinct rows in the query result; the other is an aggregate counting distinct values.
 
-**16. Sắp xếp động từ client nên thiết kế ra sao?**
+**16. How should client-driven dynamic sorting be designed?**
 
-Whitelist/enum ánh xạ tới Expression cụ thể; không dùng raw property name từ client làm path tùy ý.
+Whitelist/enum mapping to specific Expressions; never pass raw client property names as arbitrary paths.
 
-**17. Vì sao cần tie-breaker khi ORDER BY aggregate?**
+**17. Why do you need a tie-breaker when ordering by an aggregate?**
 
-Nhiều nhóm có cùng tổng/count, nên cần khóa duy nhất để có thứ tự ổn định.
+Multiple groups can share the same sum/count, so a unique key is needed for deterministic ordering.
 
-**18. Có thể sort theo `cb.sum(...)` không?**
+**18. Can you sort by `cb.sum(...)`?**
 
-Có khi query aggregate/GROUP BY hợp lệ; nên tái dùng Expression SUM đã tạo.
+Yes, when valid in an aggregate/GROUP BY query; reuse the constructed SUM Expression.
 
-**19. Query data có HAVING nhưng count query chỉ đếm Customer có đúng không?**
+**19. If the data query has HAVING, is a count query that only counts Customers accurate?**
 
-Không nếu HAVING loại bớt nhóm; count query phải giữ cùng semantics nhóm và ngưỡng.
+No, if HAVING filters out groups; the count query must preserve grouping and threshold semantics.
 
-**20. Static metamodel giải quyết vấn đề gì?**
+**20. What problem does the static metamodel solve?**
 
-Giảm chuỗi property dễ typo và cải thiện type inference/refactoring của Criteria; không tự sửa logic JOIN/GROUP BY.
+Reduces typo-prone property strings and improves type inference/refactoring in Criteria; it does not fix JOIN/GROUP BY logic.
 
-**21. `CriteriaBuilder.function` có portable không?**
+**21. Is `CriteriaBuilder.function` portable?**
 
-Không hoàn toàn; tên hàm, kiểu kết quả và SQL phụ thuộc provider/dialect.
+Not completely; function names, return types, and SQL depend on provider/dialect.
 
-**22. `@Transactional(readOnly=true)` có bảo đảm báo cáo nhiều query dùng cùng snapshot không?**
+**22. Does `@Transactional(readOnly=true)` guarantee multi-query reports share the same snapshot?**
 
-Không tự động; còn phụ thuộc transaction isolation và DBMS.
+Not automatically; it depends on transaction isolation and the DBMS.
 
-**23. DTO aggregate có cần fetch join toàn bộ association không?**
+**23. Does an aggregate DTO need to fetch-join entire associations?**
 
-Không. DTO chọn scalar đủ dùng; fetch join entity graph có thể tạo dữ liệu dư và nhân hàng.
+No. DTOs select the needed scalars; fetch-joining an entity graph loads excess data and multiplies rows.
 
-**24. Criteria có luôn tạo SQL nhanh hơn HQL không?**
+**24. Does Criteria always generate faster SQL than HQL?**
 
-Không. Hai query tương đương có thể sinh SQL giống nhau, cần EXPLAIN/metrics để đánh giá.
+No. Equivalent queries can produce identical SQL; evaluate with EXPLAIN/metrics.
 
-**25. Vì sao phải áp dụng tenant filter trong báo cáo COUNT/SUM?**
+**25. Why must tenant filters be applied in COUNT/SUM reports?**
 
-Vì aggregate vẫn có thể làm lộ dữ liệu của tenant khác và làm sai phạm vi thống kê.
+Because aggregates can still leak another tenant's data and skew summary scope.
 
-**26. Vì sao nên tính toán trong database thay vì tải mọi entity về Java?**
+**26. Why compute aggregates in the database instead of loading all entities into Java?**
 
-Database aggregate thường giảm truyền dữ liệu, object materialization và memory khi chỉ cần thống kê.
+Database aggregation typically reduces data transfer, object materialization, and memory usage when only statistics are needed.
 
-## 51. Tóm tắt thực hành
+## 51. Practical Cheat Sheet
 
-| Yêu cầu | Criteria API |
+| Need | Criteria API |
 | --- | --- |
-| Chọn một scalar | `cq.select(path)` |
-| Chọn nhiều scalar | `cq.multiselect(...)` |
-| Trả Tuple | `cb.createTupleQuery()` |
-| Trả DTO/record | `cb.construct(Dto.class, ...)` |
+| Select one scalar | `cq.select(path)` |
+| Select multiple scalars | `cq.multiselect(...)` |
+| Return Tuple | `cb.createTupleQuery()` |
+| Return DTO/record | `cb.construct(Dto.class, ...)` |
 | COUNT | `cb.count(expr)` |
 | COUNT DISTINCT | `cb.countDistinct(expr)` |
 | SUM | `cb.sum(expr)` |
 | AVG | `cb.avg(expr)` |
-| MIN/MAX số | `cb.min(expr)` / `cb.max(expr)` |
-| MIN/MAX thời gian/chuỗi | `cb.least(expr)` / `cb.greatest(expr)` |
-| Nhóm | `cq.groupBy(exprs...)` |
-| Lọc hàng trước nhóm | `cq.where(predicates...)` |
-| Lọc nhóm | `cq.having(predicates...)` |
+| Numeric MIN/MAX | `cb.min(expr)` / `cb.max(expr)` |
+| Temporal/string MIN/MAX | `cb.least(expr)` / `cb.greatest(expr)` |
+| Group | `cq.groupBy(exprs...)` |
+| Filter rows before grouping | `cq.where(predicates...)` |
+| Filter groups | `cq.having(predicates...)` |
 | LEFT JOIN | `root.join("relation", JoinType.LEFT)` |
-| Điều kiện trên join | `join.on(predicates...)` |
+| Join condition | `join.on(predicates...)` |
 | CASE | `cb.selectCase()` |
-| Giá trị mặc định cho NULL | `cb.coalesce(expr, fallback)` |
-| Sắp xếp tăng/giảm | `cb.asc(expr)` / `cb.desc(expr)` |
-| Sort nhiều điều kiện | `cq.orderBy(orderList)` |
-| Chỉ trả một trang | `setFirstResult` + `setMaxResults` |
-| Tham số có kiểu | `cb.parameter(...)` |
-| Đường dẫn kiểu hóa | Static metamodel `Entity_` |
+| Fallback for NULL | `cb.coalesce(expr, fallback)` |
+| Asc/desc sort | `cb.asc(expr)` / `cb.desc(expr)` |
+| Multi-key sort | `cq.orderBy(orderList)` |
+| Return single page | `setFirstResult` + `setMaxResults` |
+| Typed parameter | `cb.parameter(...)` |
+| Typed path | Static metamodel `Entity_` |
 
-## 52. Những nguyên tắc cần nhớ
+## 52. Key Principles to Remember
 
-- **Projection quyết định dữ liệu trả về:** dùng `Tuple` khi cần linh hoạt, DTO/record khi cần hợp đồng kiểu ổn định.
-- **Aggregate được tạo bằng CriteriaBuilder:** COUNT, SUM, AVG, MIN, MAX, DISTINCT có kiểu kết quả cụ thể và quy tắc NULL riêng.
-- **`WHERE`, `GROUP BY` và `HAVING` là ba giai đoạn khác nhau:** không đặt điều kiện SUM của nhóm vào WHERE.
-- **Bắt đầu từ đúng root:** báo cáo cần giữ Customer không có Order phải bắt đầu từ Customer và LEFT JOIN Order.
-- **Dùng `Join.on` cho điều kiện của phía JOIN** khi muốn giữ nhóm không có dữ liệu khớp ở phía phải.
-- **Đếm entity con bằng ID không NULL**, ví dụ `count(order.id)`, để LEFT JOIN trả 0 cho nhóm không có con.
-- **Kiểm tra cardinality trước khi SUM:** JOIN collection có thể nhân Order và làm số tiền sai.
-- **Sort động phải đi qua enum/whitelist** và ánh xạ đến Expression hợp lệ; không truy cập raw property do client gửi.
-- **Thêm tie-breaker duy nhất** để ORDER BY và pagination ổn định trong cùng snapshot.
-- **Đếm số nhóm khác đếm số row đầu vào;** HAVING khiến count query phải được thiết kế cẩn thận.
-- **Static metamodel cải thiện type safety**, nhưng không thay khả năng suy luận ngữ nghĩa của lập trình viên.
-- **Criteria không tự tối ưu SQL;** phải xem SQL sinh ra, execution plan, index và dữ liệu thực tế.
-- **Tenant, authorization, timezone và consistency** là yêu cầu nghiệp vụ phải được thể hiện trong mọi query/report.
-- **Không tải entity graph lớn nếu chỉ cần thống kê:** projection trực tiếp ở database thường tiết kiệm hơn.
+- **Projection determines returned data:** use `Tuple` when flexibility is needed, DTOs/records when stable typed contracts are needed.
+- **Aggregates are created with CriteriaBuilder:** COUNT, SUM, AVG, MIN, MAX, and DISTINCT have specific result types and NULL rules.
+- **`WHERE`, `GROUP BY`, and `HAVING` are three distinct stages:** never place group SUM conditions in WHERE.
+- **Start from the right root:** reports keeping Customers with 0 Orders must start from Customer and LEFT JOIN Order.
+- **Use `Join.on` for join-side conditions** when groups with no right-side matches must be retained.
+- **Count child entities by non-NULL ID**, e.g., `count(order.id)`, so LEFT JOIN returns 0 for childless groups.
+- **Check cardinality before SUM:** collection JOINs can multiply Orders and inflate monetary totals.
+- **Dynamic sorting must pass through an enum/whitelist** mapping to valid Expressions; never access raw client-supplied properties.
+- **Add a unique tie-breaker** so ORDER BY and pagination are stable within a snapshot.
+- **Counting groups differs from counting input rows;** HAVING requires carefully designed count queries.
+- **Static metamodel improves type safety**, but does not replace the developer's semantic reasoning.
+- **Criteria does not automatically optimize SQL;** inspect generated SQL, execution plans, indexes, and real data.
+- **Tenancy, authorization, timezones, and consistency** are business requirements that must be enforced in every query/report.
+- **Do not load huge entity graphs when only summaries are needed:** database-level projections are usually more economical.
 
-Sức mạnh của Criteria API không nằm ở việc thay mọi chuỗi HQL bằng nhiều dòng Java, mà ở khả năng **xây dựng một truy vấn có cấu trúc từ những lựa chọn hợp lệ**. Khi projection, GROUP BY, HAVING và ORDER BY được thiết kế trên cùng các biểu thức có kiểu, bạn có thể mở rộng bộ lọc và sắp xếp theo yêu cầu sản phẩm mà vẫn kiểm soát được tính đúng đắn, an toàn và chi phí của SQL do Hibernate thực thi.
+The strength of the Criteria API lies not in replacing every HQL string with more lines of Java, but in **building a structured query from valid selections**. When projection, GROUP BY, HAVING, and ORDER BY are built over the same typed expressions, you can expand filters and sorting to match product requirements while maintaining control over correctness, safety, and the cost of the SQL executed by Hibernate.

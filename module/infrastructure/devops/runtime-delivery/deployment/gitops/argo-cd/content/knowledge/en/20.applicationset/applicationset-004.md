@@ -1,47 +1,47 @@
-# Sử dụng Go Template và kiểm tra tham số bị thiếu
+# Using Go Template and Checking Missing Parameters
 
-## Mục tiêu và tình huống mở đầu
+## Objectives and Opening Scenario
 
-Một ApplicationSet có thể sinh nhiều Application từ dữ liệu môi trường, repository hoặc cluster. Khi một dòng dữ liệu thiếu namespace hay revision, người vận hành cần phát hiện lỗi trước khi một Application sai được đưa vào quản lý.
+An ApplicationSet can generate many Applications from environment, repository, or cluster data. When a data row is missing a namespace or revision, operators need to catch the error before a broken Application enters management.
 
-Ví dụ, template dùng `{{.namespace}}` nhưng một phần tử generator chỉ có `namesapce` do gõ nhầm. Nếu thiếu kiểm tra, lỗi có thể xuất hiện muộn dưới dạng giá trị không hợp lệ, destination sai hoặc khác biệt khó giải thích. Go Template cùng `missingkey=error` giúp phát hiện một phần quan trọng của vấn đề này ngay khi render.
+For example, the template uses `{{.namespace}}` but a generator element only has `namesapce` due to a typo. Without checks, the error may surface late as an invalid value, wrong destination, or hard-to-explain discrepancy. Go Template with `missingkey=error` helps catch an important part of this problem right at render time.
 
-Tuy nhiên, bật tùy chọn đó không tự tạo một schema dữ liệu hoàn chỉnh. Key tồn tại nhưng rỗng, sai kiểu hoặc chứa namespace ngoài phạm vi vẫn cần kiểm tra riêng.
+However, enabling that option does not create a complete data schema on its own. A key that exists but is empty, mistyped, or contains an out-of-scope namespace still requires separate checks.
 
-Bài học thuộc phạm vi DEVOPS_ARGO_CD: dùng Git làm nguồn trạng thái mong muốn, Argo CD sinh và đối soát Application để triển khai Kubernetes. Mục tiêu là làm cho hợp đồng giữa generator và template rõ ràng, có thể kiểm chứng và không âm thầm mở rộng quyền khi dữ liệu sai.
+This lesson belongs to the DEVOPS_ARGO_CD scope: using Git as the source of desired state, with Argo CD generating and reconciling Applications for Kubernetes deployments. The goal is to make the contract between generator and template explicit, verifiable, and incapable of silently widening permissions when data is wrong.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Bật Go Template đúng vị trí trong ApplicationSet.
-- Đọc cú pháp dot, pipeline, biến và thao tác map cơ bản.
-- Giải thích chính xác giới hạn của `missingkey=error`.
-- Chọn cách xử lý tham số bắt buộc và tham số tùy chọn.
-- Phân biệt thiếu key với rỗng, null, sai kiểu và giá trị không hợp lệ.
-- Preview Application đầu ra và thiết kế các ca thử âm.
-- Chuyển từ cú pháp template cũ mà không chỉ thêm dấu chấm một cách máy móc.
+- Enable Go Template in the right place inside an ApplicationSet.
+- Read dot syntax, pipelines, variables, and basic map operations.
+- Explain the exact limits of `missingkey=error`.
+- Choose how to handle required parameters versus optional parameters.
+- Distinguish missing keys from empty strings, null, wrong types, and invalid values.
+- Preview output Applications and design negative test cases.
+- Migrate from legacy template syntax without just mechanically adding dots.
 
-Các kết quả lab là kỳ vọng cần kiểm chứng trên phiên bản của môi trường. Bài không khẳng định đã thực thi các lệnh trên một cluster cụ thể.
+Lab results are expectations to be verified on the learner's environment version. This lesson does not claim to have executed commands on a specific cluster.
 
-## 1. Go Template nằm ở đâu trong chuỗi xử lý?
+## 1. Where Does Go Template Sit in the Processing Pipeline?
 
-### 1.1. Generator tạo dữ liệu, template tạo Application
+### 1.1. Generator Produces Data, Template Produces Applications
 
 ~~~mermaid
 flowchart LR
-    A[Dữ liệu generator] --> B[Bộ tham số]
-    B --> C[Go Template trên từng field]
-    C --> D[Application đầu ra]
-    D --> E[Kiểm tra project và cấu hình]
-    E --> F[Argo CD render và sync workload]
+    A[Generator data] --> B[Parameter set]
+    B --> C[Go Template per field]
+    C --> D[Output Application]
+    D --> E[Project and configuration checks]
+    E --> F[Argo CD renders and syncs workload]
 ~~~
 
-Go Template trong bài này nằm ở bước tạo Application. Nó không thay Helm hoặc Kustomize dùng để render workload từ source của Application.
+Go Template in this lesson sits at the Application creation step. It does not replace Helm or Kustomize used to render workloads from the Application's source.
 
-Một ApplicationSet render thành công vẫn có thể trỏ tới repository không đọc được, path không tồn tại hoặc destination bị project từ chối. Ngược lại, thiếu tham số ở template có thể ngăn việc tạo đầu ra trước khi Argo CD đọc source workload.
+An ApplicationSet that renders successfully can still point to an unreadable repository, a non-existent path, or a destination rejected by the project. Conversely, a missing parameter in the template can block output generation before Argo CD ever reads the workload source.
 
-Khi chẩn đoán, cần biết lỗi thuộc bước nào. Không gọi mọi lỗi có ký tự `{{ }}` là lỗi Helm.
+When diagnosing, you must know which step owns the error. Do not call every error containing `{{ }}` a Helm error.
 
-### 1.2. Bật rõ chế độ và tùy chọn
+### 1.2. Explicitly Enable Mode and Options
 
 ~~~yaml
 spec:
@@ -50,15 +50,15 @@ spec:
     - missingkey=error
 ~~~
 
-Hai trường nằm trong `ApplicationSet.spec`. `goTemplate` là boolean YAML thật, không phải chuỗi `"true"`.
+Both fields sit inside `ApplicationSet.spec`. `goTemplate` is a real YAML boolean, not the string `"true"`.
 
-Theo tài liệu, Go Template sử dụng Go Text Template cùng các hàm được ApplicationSet cung cấp; `missingkey=error` là lựa chọn được khuyến nghị để phát hiện lookup tới key chưa có. Nó không phải hành vi mặc định được bảo đảm chỉ vì đã bật Go Template. [Go Template trong ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+According to the documentation, Go Template uses Go `text/template` along with functions provided by ApplicationSet; `missingkey=error` is the recommended option to catch lookups to non-existent keys. It is not guaranteed default behavior just because Go Template is enabled. [Go Template in ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-### 1.3. Mỗi field chuỗi được xử lý độc lập
+### 1.3. Each String Field Is Processed Independently
 
-Template không chạy trên toàn bộ YAML như một chương trình duy nhất. Các field chuỗi được render theo cơ chế của ApplicationSet; biến hoặc khối điều khiển trong field này không tự kéo dài sang field khác.
+The template does not run across the whole YAML as a single program. String fields are rendered per ApplicationSet's mechanism; variables or control blocks in one field do not carry over into another field.
 
-Ví dụ không hợp lệ về ý tưởng:
+Conceptually invalid example:
 
 ~~~yaml
 parameters:
@@ -68,25 +68,25 @@ parameters:
   - name: '{{end}}'
 ~~~
 
-Không thể mở `range` ở một field rồi đóng ở field khác để sinh nhiều phần tử YAML.
+You cannot open a `range` in one field and close it in another to generate multiple YAML elements.
 
-Tương tự, không đặt một chuỗi template vào field boolean hoặc object rồi kỳ vọng nó tự đổi kiểu:
+Similarly, do not put a template string into a boolean or object field expecting it to change type automatically:
 
 ~~~yaml
-# Ví dụ sai: useCredentials là boolean
+# Wrong example: useCredentials is boolean
 useCredentials: '{{.useCredentials}}'
 
-# Ví dụ sai: syncPolicy là object
+# Wrong example: syncPolicy is an object
 syncPolicy: '{{.syncPolicy}}'
 ~~~
 
-Khi cần tạo cấu trúc động, có thể phải dùng cơ chế khác như templatePatch hoặc thiết kế lại dữ liệu. Tính năng đó có giới hạn và yêu cầu kiểm tra riêng; không giải quyết bằng cách bỏ kiểm tra kiểu.
+When dynamic structure is needed, another mechanism such as `templatePatch` or redesigning the data may be required. That feature has its own limits and testing requirements; do not work around it by skipping type checks.
 
-## 2. Cú pháp cần dùng trong thực tế
+## 2. Syntax Used in Practice
 
-### 2.1. Dot là ngữ cảnh hiện tại
+### 2.1. Dot Is the Current Context
 
-Với dữ liệu:
+Given data:
 
 ~~~yaml
 app: settings
@@ -95,7 +95,7 @@ namespace: settings-dev
 revision: main
 ~~~
 
-Các biểu thức:
+Expressions:
 
 ~~~text
 {{.app}}        → settings
@@ -103,20 +103,20 @@ Các biểu thức:
 {{.namespace}}  → settings-dev
 ~~~
 
-Trong một `range` hoặc `with`, dot có thể đổi thành phần tử hoặc object đang được xử lý. Khi cần ngữ cảnh gốc trong cùng field, dùng biến lưu root hoặc biến `$` theo quy tắc Go Template.
+Inside a `range` or `with`, dot can change to the element or object currently being processed. When the root context is needed inside the same field, use a variable storing root or the `$` variable per Go Template rules.
 
-Đừng dùng `.env` bên trong một vòng lặp rồi mặc định nó vẫn là env của bộ tham số gốc.
+Do not use `.env` inside a loop and assume it still refers to `env` from the root parameter set.
 
-### 2.2. Hàm và pipeline
+### 2.2. Functions and Pipelines
 
 ~~~yaml
 metadata:
   name: '{{ printf "%s-%s" .app .env | normalize }}'
 ~~~
 
-`printf` tạo chuỗi từ các tham số, sau đó kết quả đi vào `normalize`. Pipeline đưa kết quả trước đó vào lời gọi hàm sau theo quy tắc Go Template.
+`printf` builds a string from the arguments, and then the result flows into `normalize`. A pipeline passes the preceding result into the next function call per Go Template rules.
 
-Ví dụ một field annotation có biến cục bộ:
+Example of an annotation field with a local variable:
 
 ~~~yaml
 annotations:
@@ -125,26 +125,26 @@ annotations:
     {{- printf "%s in %s" $root.app $root.env -}}
 ~~~
 
-Biến `$root` chỉ có phạm vi trong template của field đó. Nó không tồn tại sẵn ở field `destination.namespace` khác.
+The `$root` variable is scoped only to that field's template. It does not pre-exist in another field like `destination.namespace`.
 
-Dấu `-` cạnh delimiter điều khiển khoảng trắng của output template. Nó có thể hữu ích với YAML block scalar, nhưng dùng quá mức có thể nối các phần chuỗi ngoài ý định. Luôn đọc giá trị đầu ra sau render.
+The `-` next to a delimiter trims whitespace around template output. It can be useful with YAML block scalars, but overusing it can concatenate string parts unintentionally. Always read the rendered output value.
 
-Các quy tắc ngữ cảnh, pipeline, biến và hàm chuẩn được mô tả trong tài liệu Go Text Template. [Tham chiếu text/template](https://pkg.go.dev/text/template).
+Rules for context, pipelines, variables, and standard functions are described in the Go Text Template documentation. [text/template reference](https://pkg.go.dev/text/template).
 
-### 2.3. Map key có dấu gạch hoặc dấu chéo
+### 2.3. Map Keys with Hyphens or Slashes
 
-Với metadata của cluster generator, một key như `team-name` không nên được truy cập bằng cú pháp field thông thường.
+For cluster generator metadata, a key like `team-name` should not be accessed with normal dot field syntax.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 annotations:
   lab.example.com/team: '{{ index .metadata.labels "team-name" }}'
 ~~~
 
-Dùng `index` giúp truy cập key đặc biệt. Tuy nhiên, nó không có nghĩa key đó đã được kiểm tra bắt buộc. Cần hiểu hành vi lookup của hàm, đặc biệt khi muốn thiếu key phải gây lỗi.
+Using `index` accesses special keys. However, it does not mean the key is checked as required. Understand the function's lookup behavior, especially when a missing key must fail.
 
-Một dạng kiểm tra rõ hơn khi `metadata.labels` được kỳ vọng là map:
+A clearer check when `metadata.labels` is expected to be a map:
 
 ~~~yaml
 annotations:
@@ -155,40 +155,40 @@ annotations:
     {{- index .metadata.labels "team-name" -}}
 ~~~
 
-Nếu chính `metadata` hoặc `labels` có thể thiếu hoặc sai kiểu, cần xử lý hợp đồng của những lớp đó nữa. Kiểm tra một key con không tự chứng minh toàn bộ cấu trúc cha hợp lệ.
+If `metadata` or `labels` itself could be missing or mistyped, those layers' contracts must also be handled. Checking a child key does not by itself prove the entire parent structure is valid.
 
-### 2.4. Chuẩn hóa tên không phải validate toàn bộ dữ liệu
+### 2.4. Name Normalization Is Not Full Data Validation
 
-`normalize` giúp biến chuỗi thành tên phù hợp với quy tắc DNS name theo hàm ApplicationSet. Những hàm như `slugify` hoặc hàm chuyển YAML có thể phụ thuộc phiên bản; không giả định mọi bản Argo CD đều có cùng danh sách hàm.
+`normalize` turns strings into names matching DNS name rules per ApplicationSet's function. Functions like `slugify` or YAML conversion functions can be version-dependent; do not assume every Argo CD version has the exact same function list.
 
-Một chuỗi phù hợp làm tên Application chưa chắc phù hợp làm label value. Label có giới hạn và quy tắc riêng; không dùng cùng một hàm rồi mặc định mọi field metadata đều hợp lệ.
+A string valid as an Application name is not necessarily valid as a label value. Labels have their own limits and rules; do not apply the same function and assume every metadata field is valid.
 
-Chuẩn hóa cũng không bảo đảm duy nhất. Hai giá trị nguồn khác nhau có thể thành cùng một tên sau thay thế ký tự hoặc cắt độ dài. Cần kiểm tra tập tên sau render.
+Normalization also does not guarantee uniqueness. Two different source values can become the same name after character substitution or length truncation. Inspect the rendered name set.
 
-## 3. Chính xác missingkey=error kiểm tra điều gì?
+## 3. What Exactly Does missingkey=error Check?
 
-### 3.1. Lỗi xảy ra khi lookup không tìm thấy key
+### 3.1. Error Occurs When Lookup Does Not Find the Key
 
-Ví dụ template:
+Template example:
 
 ~~~yaml
 destination:
   namespace: '{{.namespace}}'
 ~~~
 
-Nếu bộ tham số không có `namespace`, lookup trực tiếp có thể báo lỗi dạng:
+If the parameter set lacks `namespace`, a direct lookup can raise an error like:
 
 ~~~text
 map has no entry for key "namespace"
 ~~~
 
-Thông báo cụ thể có thể gồm tên field, vị trí hoặc template tùy phiên bản. Điều cần kết luận là template đã yêu cầu một key không có trong dữ liệu, không phải cluster từ chối namespace.
+The exact message may include field name, location, or template depending on version. The conclusion to draw is that the template requested a key absent from the data, not that the cluster rejected the namespace.
 
-### 3.2. Nó không validate toàn bộ map
+### 3.2. It Does Not Validate the Entire Map
 
-Nếu dữ liệu có một key sai chính tả nhưng template không dùng tới, tùy chọn này không tự phát hiện “key lạ”.
+If data contains a misspelled key that the template never uses, this option does not automatically detect the "unknown key".
 
-Ví dụ:
+Example:
 
 ~~~yaml
 app: settings
@@ -198,40 +198,40 @@ revision: main
 namesapce: unexpected-extra-key
 ~~~
 
-Template dùng đúng `namespace` vẫn có thể render. Muốn cấm key thừa phải có schema hoặc bộ kiểm tra dữ liệu riêng.
+A template that uses the properly spelled `namespace` can still render. To forbid extra keys, you need a separate schema or data validator.
 
-Tương tự, nếu template không tham chiếu `revision`, thiếu revision trong dữ liệu không nhất thiết tạo lỗi. Tùy chọn kiểm tra lookup thực sự được thực hiện, không đọc một danh sách field bắt buộc do người vận hành nghĩ ra.
+Similarly, if the template does not reference `revision`, lacking `revision` in the data will not necessarily fail. The option checks lookups that are actually executed, rather than reading an operator-imagined list of required fields.
 
-### 3.3. Thiếu, rỗng, null và sai kiểu khác nhau
+### 3.3. Missing, Empty, Null, and Wrong Type Are Different
 
-| Dữ liệu | Ý nghĩa | missingkey=error có đủ không? |
+| Data | Meaning | Is missingkey=error enough? |
 |---|---|---|
-| Không có key `namespace` | Thiếu key | Có thể phát hiện khi lookup trực tiếp |
-| `namespace: ""` | Key có nhưng chuỗi rỗng | Không tự coi là thiếu key |
-| `namespace: "   "` | Có khoảng trắng | Cần trim/kiểm tra giá trị |
-| `namespace: null` | Có giá trị null theo nguồn dữ liệu | Cần kiểm tra kiểu và xử lý rõ |
-| `namespace: 123` | Có thể sai kiểu so với hợp đồng | Tùy parser/hàm/schema; cần kiểm tra kiểu |
-| `namespace: argocd` | Chuỗi hợp lệ nhưng ngoài phạm vi | Cần ràng buộc chính sách |
-| `namespace: settings-dev` | Có thể hợp lệ | Vẫn cần kiểm tra destination/project |
+| No `namespace` key | Missing key | Detectable on direct lookup |
+| `namespace: ""` | Key exists with empty string | Not automatically treated as missing key |
+| `namespace: "   "` | Contains whitespace | Needs trimming/value validation |
+| `namespace: null` | Has null value per data source | Needs type check and explicit handling |
+| `namespace: 123` | May mismatch contract type | Depends on parser/function/schema; needs type check |
+| `namespace: argocd` | Valid string but out of scope | Needs policy constraint |
+| `namespace: settings-dev` | Potentially valid | Still needs destination/project check |
 
-Đừng xử lý mọi trường hợp bằng cách thay thành một default chung. Đối với trường nhạy cảm như project, server hoặc namespace, fallback không phù hợp có thể đưa ứng dụng tới phạm vi ngoài ý định.
+Do not handle every case by falling back to one common default. For sensitive fields like project, server, or namespace, an inappropriate fallback can send an application to an unintended scope.
 
-### 3.4. Không phải mọi hàm lookup đều có cùng hành vi
+### 3.4. Not All Lookup Functions Behave the Same
 
-`missingkey=error` không biến tất cả các hàm nhận map thành phép kiểm tra bắt buộc. Các hàm như `get`, `dig` hoặc `index` có quy tắc riêng.
+`missingkey=error` does not turn every map-accepting function into a required-key check. Functions like `get`, `dig`, or `index` have their own rules.
 
-Vì vậy, quy ước của nhóm nên nêu rõ:
+Therefore, a team's convention should clearly state:
 
-- Field bắt buộc được truy cập và validate theo cách nào.
-- Field tùy chọn dùng lookup an toàn nào.
-- Thiếu và rỗng có được xem là giống nhau không.
-- Lỗi kiểu được phát hiện ở schema hay ở template.
+- How required fields are accessed and validated.
+- Which safe lookup optional fields use.
+- Whether missing and empty are treated identically.
+- Whether type errors are caught in schema or template.
 
-Việc hiểu quy tắc lookup quan trọng hơn việc thêm cờ rồi cho rằng mọi đường đọc dữ liệu đều đã chặt chẽ.
+Understanding lookup rules matters more than adding a flag and assuming all data-reading paths are strict.
 
-## 4. Bẫy default sau lookup bị thiếu
+## 4. The default-After-Missing-Lookup Trap
 
-### 4.1. Biểu thức dễ viết nhưng không đạt ý định
+### 4.1. Easy-to-Write Expression That Fails Its Intent
 
 ~~~yaml
 metadata:
@@ -239,52 +239,52 @@ metadata:
     lab.example.com/suffix: '{{ .nameSuffix | default "" }}'
 ~~~
 
-Người viết thường mong “không có nameSuffix thì dùng chuỗi rỗng”. Nhưng với `missingkey=error`, việc đánh giá `.nameSuffix` có thể lỗi trước khi `default` nhận được giá trị.
+Authors often expect "if there is no nameSuffix, use empty string". But with `missingkey=error`, evaluating `.nameSuffix` can error before `default` ever receives a value.
 
-`default` xử lý giá trị đầu vào rỗng theo định nghĩa của hàm; nó không phải cơ chế bắt exception từ một lookup đã thất bại.
+`default` handles empty input values per its function definition; it is not an exception-catching mechanism for a failed lookup.
 
-### 4.2. Dùng dig cho tham số tùy chọn
+### 4.2. Using dig for Optional Parameters
 
 ~~~yaml
 metadata:
   name: '{{ printf "%s-%s%s" .app .env (dig "nameSuffix" "" .) | normalize }}'
 ~~~
 
-Với key `nameSuffix` không có, `dig` trả default được chỉ định. Nếu key có giá trị, nó trả giá trị đó theo cơ chế của hàm.
+When key `nameSuffix` is absent, `dig` returns the specified default. If the key has a value, it returns that value per the function's behavior.
 
-Ví dụ:
+Examples:
 
-| Dữ liệu | Kết quả phần suffix |
+| Data | Suffix result |
 |---|---|
-| Không có `nameSuffix` | Chuỗi rỗng |
+| No `nameSuffix` | Empty string |
 | `nameSuffix: "-canary"` | `-canary` |
-| `nameSuffix: ""` | Chuỗi rỗng hiện có |
-| `nameSuffix: null` | Không nên coi là tương đương thiếu; cần hợp đồng kiểu |
+| `nameSuffix: ""` | Existing empty string |
+| `nameSuffix: null` | Should not be treated as equivalent to missing; needs type contract |
 
-`dig` có thể duyệt nhiều lớp map:
+`dig` can traverse multiple map levels:
 
 ~~~text
 {{ dig "service" "subPath" "default-path" . }}
 ~~~
 
-Đây không phải cách tự sửa mọi cấu trúc sai. Nếu một lớp cha tồn tại nhưng có kiểu không phù hợp, lời gọi có thể lỗi. [Các hàm dictionary của Sprig](https://masterminds.github.io/sprig/dicts.html).
+This is not a way to auto-fix malformed structures. If an intermediate parent exists with an incompatible type, the call can fail. [Sprig dictionary functions](https://masterminds.github.io/sprig/dicts.html).
 
-### 4.3. Default vẫn hữu ích khi đã lấy giá trị an toàn
+### 4.3. default Is Still Useful After Safe Retrieval
 
-Nếu hợp đồng quy định owner tùy chọn và chuỗi rỗng cũng phải dùng giá trị mặc định:
+If the contract specifies that `owner` is optional and an empty string must also fall back to the default:
 
 ~~~yaml
 annotations:
   lab.example.com/owner: '{{ dig "owner" "" . | default "platform" }}'
 ~~~
 
-Ở đây việc đọc key tùy chọn do `dig` xử lý, sau đó `default` xử lý giá trị rỗng.
+Here reading the optional key is handled by `dig`, and then `default` handles an empty value.
 
-Cần lưu ý `default` coi nhiều kiểu giá trị là empty, gồm chuỗi rỗng, số 0 và boolean false. Không dùng nó để bảo toàn một giá trị false có ý nghĩa nếu chưa thiết kế rõ. [Định nghĩa empty và default của Sprig](https://masterminds.github.io/sprig/defaults.html).
+Note that `default` considers several value types empty, including empty string, `0`, and boolean `false`. Do not use it to preserve a meaningful `false` unless explicitly designed. [Sprig empty and default definitions](https://masterminds.github.io/sprig/defaults.html).
 
-### 4.4. hasKey cho điều kiện dựa vào sự hiện diện
+### 4.4. hasKey for Presence-Based Conditions
 
-Khi “key có tồn tại không?” khác với “giá trị có rỗng không?”, dùng kiểm tra hiện diện:
+When "does the key exist?" differs from "is the value empty?", use a presence check:
 
 ~~~yaml
 annotations:
@@ -296,15 +296,15 @@ annotations:
     {{- end -}}
 ~~~
 
-Trong mẫu này, owner có chuỗi rỗng không giống owner không có. Nếu muốn cấm rỗng, thêm kiểm tra riêng.
+In this pattern, an `owner` with an empty string is not the same as a missing `owner`. If empty should be forbidden, add a separate check.
 
-Không thay bằng `if .owner` rồi cho rằng đã bảo vệ lookup: dưới `missingkey=error`, chính biểu thức điều kiện có thể lỗi khi owner thiếu.
+Do not replace with `if .owner` thinking you protected the lookup: under `missingkey=error`, the conditional expression itself can fail when `owner` is missing.
 
-## 5. Tham số bắt buộc cần được kiểm tra nội dung
+## 5. Required Parameters Must Have Their Content Checked
 
-### 5.1. Dừng render với thông báo rõ
+### 5.1. Stop Rendering with a Clear Message
 
-Ví dụ field namespace bắt buộc, phải là chuỗi và không rỗng:
+Example of a required `namespace` field that must be a non-empty string:
 
 ~~~yaml
 destination:
@@ -319,17 +319,17 @@ destination:
     {{- trim $ns -}}
 ~~~
 
-Ba tình huống được phân biệt:
+Three scenarios are distinguished:
 
-- Key thiếu: lookup trực tiếp `.namespace` báo lỗi.
-- Key có nhưng không phải chuỗi: kiểm tra kiểu báo lỗi có chủ đích.
-- Chuỗi rỗng hoặc chỉ có khoảng trắng: kiểm tra nội dung báo lỗi.
+- Key missing: direct `.namespace` lookup fails.
+- Key present but not a string: type check fails intentionally.
+- Empty or whitespace-only string: content check fails.
 
-`fail` là hàm trả lỗi để dừng render theo điều kiện do người viết định nghĩa. Không cần giả định mọi hàm quen thuộc từ Helm đều tồn tại trong ApplicationSet. [Hàm fail của Sprig](https://masterminds.github.io/sprig/flow_control.html).
+`fail` is a function returning an error to halt rendering based on author-defined conditions. Do not assume every function familiar from Helm exists in ApplicationSet. [Sprig fail function](https://masterminds.github.io/sprig/flow_control.html).
 
-### 5.2. Kiểm tra tập giá trị cho phép
+### 5.2. Check Allowed Value Sets
 
-Với lab chỉ có hai namespace:
+For a lab with only two namespaces:
 
 ~~~yaml
 destination:
@@ -344,57 +344,57 @@ destination:
     {{- $ns -}}
 ~~~
 
-Ví dụ này kiểm tra giá trị gốc, không tự trim để chấp nhận dữ liệu có khoảng trắng ngoài ý định. Có nên trim hay từ chối là một quyết định của hợp đồng dữ liệu; cần thống nhất thay vì để mỗi field xử lý khác nhau.
+This example validates the raw value without auto-trimming to accept unintended whitespace. Whether to trim or reject is a data contract decision; stay consistent instead of handling each field differently.
 
-Kiểm tra trong template giúp báo lỗi sớm, nhưng AppProject và admission vẫn là lớp bảo vệ độc lập. Người sửa được template có thể sửa cả phép kiểm tra của nó.
+Validation in the template catches errors early, but AppProject and admission remain independent layers of defense. Anyone who can edit the template can also edit its checks.
 
-### 5.3. Đừng fallback quyền nhạy cảm một cách rộng rãi
+### 5.3. Do Not Broadly Fall Back Sensitive Permissions
 
-Tránh mẫu:
+Avoid this pattern:
 
 ~~~yaml
-# Ví dụ cần tránh trong một thiết kế tự phục vụ
+# Example to avoid in a self-service design
 project: '{{ dig "project" "default" . }}'
 ~~~
 
-Một record thiếu project có thể rơi vào project mang quyền rộng hơn ý định. Cách phù hợp thường là cố định project, hoặc yêu cầu dữ liệu có giá trị được duyệt và kiểm chứng phạm vi ở các lớp sau.
+A record missing `project` could fall into a project carrying broader permissions than intended. The proper approach is usually fixing the project, or requiring data to contain an approved value and verifying scope at later layers.
 
-Tương tự, fallback server về cluster quản trị hoặc revision về nhánh phát triển có thể thay đổi hành vi triển khai. Default là quyết định sản phẩm/vận hành, không chỉ kỹ thuật tránh lỗi.
+Similarly, falling back `server` to the management cluster or `revision` to a development branch can change deployment behavior. Defaults are product/operational decisions, not just error-avoidance tricks.
 
-## 6. Lab: template chặt với đầu vào tùy chọn rõ ràng
+## 6. Lab: Strict Template with Explicit Optional Inputs
 
-### 6.1. Phạm vi lab
+### 6.1. Lab Scope
 
-Bài lab tập trung vào việc sinh Application. Không bật auto-sync và không cần tạo workload để kiểm tra thiếu tham số.
+The lab focuses on generating Applications. Do not enable auto-sync, and there is no need to create workloads to test missing parameters.
 
-Chuẩn bị:
+Prerequisites:
 
-- Argo CD và CLI tương thích, có ApplicationSet.
-- Context Argo CD `lab` được đăng nhập đúng server.
-- Nếu áp dụng live, Kubernetes context `platform-lab` và namespace `argocd` theo cài đặt lab.
-- Repository thật mà Argo CD có thể đọc khi cần so sánh Application.
-- AppProject `template-lab` cho phép repository và hai destination namespace lab.
+- Compatible Argo CD and CLI, with ApplicationSet.
+- Argo CD context `lab` logged in to the right server.
+- If applying live, Kubernetes context `platform-lab` and namespace `argocd` per lab setup.
+- A real repository Argo CD can read when comparing Applications.
+- AppProject `template-lab` allowing the repository and the two lab destination namespaces.
 
-URL example bên dưới là placeholder. Phải thay bằng nguồn thực tế nếu dùng live. Preview không tự chứng minh repo, project và destination đã sẵn sàng.
+Example URLs below are placeholders. Replace with real sources if running live. Preview does not automatically prove the repo, project, and destinations are ready.
 
-Không đặt token hoặc secret vào generator để xem nó render ra đâu. Annotation và output preview không phải nơi an toàn để kiểm tra giá trị bí mật.
+Do not put tokens or secrets into a generator to see where they render. Annotations and preview outputs are not safe places to inspect secret values.
 
-### 6.2. Hợp đồng dữ liệu
+### 6.2. Data Contract
 
-| Key | Bắt buộc? | Kiểu và ý nghĩa |
+| Key | Required? | Type and meaning |
 |---|---|---|
-| `app` | Có | Chuỗi không rỗng, thành phần của tên |
-| `env` | Có | Chuỗi thuộc tập môi trường đã chọn |
-| `namespace` | Có | Chuỗi thuộc destination lab |
-| `revision` | Có | Chuỗi revision được chấp thuận |
-| `nameSuffix` | Không | Chuỗi suffix, thiếu thì rỗng |
-| `owner` | Không | Chuỗi owner, thiếu/rỗng thì platform |
+| `app` | Yes | Non-empty string, component of name |
+| `env` | Yes | String from selected environment set |
+| `namespace` | Yes | String belonging to lab destinations |
+| `revision` | Yes | Approved revision string |
+| `nameSuffix` | No | Suffix string, empty if missing |
+| `owner` | No | Owner string, `platform` if missing/empty |
 
-Trong mẫu đầu tiên, một số điều kiện được minh họa bằng lookup trực tiếp và một số bằng validation rõ ràng. Phần bài tập sẽ bổ sung kiểm tra env/app theo cùng nguyên tắc.
+In the first sample, some conditions are demonstrated with direct lookups and some with explicit validation. Exercises will add env/app checks using the same principle.
 
-### 6.3. ApplicationSet mẫu
+### 6.3. Sample ApplicationSet
 
-Lưu thành `go-template-lab.yaml`:
+Save as `go-template-lab.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -455,88 +455,88 @@ spec:
           {{- $ns -}}
 ~~~
 
-Mẫu giữ project, repo, path và server cố định. Nó minh họa hai field quan trọng được kiểm tra riêng trong mỗi field chuỗi.
+The sample keeps project, repo, path, and server fixed. It illustrates two important fields checked individually inside each string field.
 
-Chưa có validation toàn diện cho `app`, `env`, suffix hay owner. Điều này được nêu rõ để tránh hiểu rằng một template dài hơn đã tự trở thành schema hoàn chỉnh.
+Comprehensive validation for `app`, `env`, suffix, or owner is not included yet. This is stated explicitly to avoid thinking a longer template automatically becomes a complete schema.
 
-### 6.4. Preview đầu ra
+### 6.4. Preview Output
 
 ~~~bash
 argocd appset generate go-template-lab.yaml --argocd-context lab -o yaml
 ~~~
 
-Kỳ vọng có hai Application:
+Expect two Applications:
 
-| Tên | Destination namespace | Revision | Owner annotation |
+| Name | Destination namespace | Revision | Owner annotation |
 |---|---|---|---|
 | `settings-dev` | `template-dev` | `main` | `platform` |
 | `settings-test-canary` | `template-test` | `main` | `team-a` |
 
-Cần đọc output thực tế, không chỉ nhìn exit code. Kiểm tra không còn biểu thức ngoài ý định, không có tên trùng và project/source/destination đúng phạm vi.
+Read the actual output, not just the exit code. Verify there are no unintended unrendered expressions, no duplicate names, and that project/source/destination are within scope.
 
-Lệnh generate có thể dùng kết nối và quyền phía Argo CD; không xem nó như công cụ offline thuần túy. Lỗi network hoặc authentication khác với lỗi template. [Tham chiếu appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+The generate command may use Argo CD connections and permissions; do not treat it as a purely offline tool. Network or authentication errors differ from template errors. [appset generate reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-### 6.5. Ca thiếu key bắt buộc
+### 6.5. Missing Required Key Cases
 
-Tạo bản sao file để thử, bỏ `revision` ở phần tử test, giữ nguyên field sử dụng `.revision`.
+Create a copy of the file to test, remove `revision` from the test element, and keep the field using `.revision`.
 
-Chạy generate trên bản sao. Kỳ vọng báo lỗi lookup thiếu revision. Không cần áp dụng bản lỗi vào cluster để chứng minh hành vi này.
+Run generate on the copy. Expect a lookup error for the missing revision. You do not need to apply the broken copy to the cluster to prove this behavior.
 
-Tiếp theo đổi `namespace` thành `namesapce` ở một phần tử. Kỳ vọng lookup namespace bị lỗi. Đây là ca thiếu key bắt buộc, không phải Kubernetes nói namespace không tồn tại.
+Next, change `namespace` to `namesapce` on one element. Expect the namespace lookup to fail. This is a missing required key case, not Kubernetes saying the namespace does not exist.
 
-### 6.6. Ca rỗng và ngoài allowlist
+### 6.6. Empty and Outside-Allowlist Cases
 
-Lần lượt thử trên các bản sao riêng:
+Test sequentially on separate copies:
 
 ~~~yaml
 revision: ""
 ~~~
 
-Kỳ vọng lỗi `revision must be non-empty` từ `fail`.
+Expect `revision must be non-empty` error from `fail`.
 
 ~~~yaml
 namespace: argocd
 ~~~
 
-Kỳ vọng lỗi allowlist do template định nghĩa. Một chuỗi namespace có cú pháp hợp lệ vẫn không phù hợp phạm vi lab.
+Expect the allowlist error defined by the template. A syntactically valid namespace string can still violate lab scope.
 
 ~~~yaml
 namespace: " template-dev "
 ~~~
 
-Kỳ vọng bị từ chối vì mẫu namespace chọn đối chiếu chính xác, không trim.
+Expect rejection because the namespace template chooses exact matching without trimming.
 
-Không thay ba trường cùng lúc. Mỗi ca chỉ thay một điều kiện giúp biết kiểm tra nào đang hoạt động.
+Do not change all three fields at once. Changing one condition per test case shows which check is firing.
 
-### 6.7. Ca optional và bẫy default
+### 6.7. Optional Case and the default Trap
 
-Trên bản sao khác, bỏ `nameSuffix` ở phần tử test. Với biểu thức `dig` của mẫu, render vẫn thành công; tên chuyển thành `settings-test`.
+On another copy, remove `nameSuffix` from the test element. With the sample's `dig` expression, rendering succeeds; the name becomes `settings-test`.
 
-Đây cũng là một thay đổi định danh. Nếu áp dụng lên một tập live, cần đánh giá việc Application cũ `settings-test-canary` không còn được sinh và Application tên mới xuất hiện.
+This is also an identity change. If applied to a live set, evaluate the fact that the old Application `settings-test-canary` is no longer generated and a newly named Application appears.
 
-Để thấy bẫy, tạm thay lookup optional bằng:
+To see the trap, temporarily replace the optional lookup with:
 
 ~~~yaml
 name: '{{ printf "%s-%s%s" .app .env (.nameSuffix | default "") | normalize }}'
 ~~~
 
-Khi một phần tử thiếu `nameSuffix`, kỳ vọng lookup trực tiếp lỗi trước khi fallback xử lý. Sau phép thử, quay về bản dùng `dig`.
+When an element lacks `nameSuffix`, expect the direct lookup to fail before fallback runs. After the test, revert to the `dig` version.
 
-Không tắt `missingkey=error` để che lỗi của một field tùy chọn. Chọn cách lookup phù hợp với ý nghĩa optional.
+Do not turn off `missingkey=error` to hide an error on an optional field. Choose a lookup method matching the optional semantics.
 
-### 6.8. Ca sai kiểu và key thừa
+### 6.8. Wrong Type and Extra Key Cases
 
-Thử giá trị số, null hoặc object ở field cần chuỗi trong một bản sao. Tùy nguồn generator và schema phiên bản, dữ liệu có thể bị từ chối trước render hoặc tới kiểm tra kiểu trong template.
+Test a number, null, or object in a field expecting a string on a copy. Depending on the generator source and version schema, the data may be rejected pre-render or hit the type check inside the template.
 
-Ghi đúng giai đoạn lỗi. Không khẳng định mọi generator chuyển kiểu dữ liệu giống nhau.
+Record the exact stage where it fails. Do not claim all generators convert data types the same way.
 
-Thêm key `unusedField` vào một record hợp lệ rồi generate lại. Kỳ vọng nó không tự gây lỗi chỉ vì không được sử dụng. Ca này chứng minh cần schema riêng nếu hợp đồng cấm key thừa.
+Add key `unusedField` to a valid record and re-generate. Expect it not to fail on its own merely because it is unused. This case proves a separate schema is needed if the contract forbids extra keys.
 
-## 7. Kiểm tra live khi cần quan sát controller
+## 7. Live Verification When Controller Observation Is Needed
 
-Chỉ thực hiện trên lab khi nguồn/project đã chuẩn bị và không có Application trùng tên từ bài khác.
+Run in the lab only when sources/project are prepared and there are no conflicting Applications with the same names from another lesson.
 
-Áp dụng bản hợp lệ:
+Apply the valid manifest:
 
 ~~~bash
 kubectl --context platform-lab apply -f go-template-lab.yaml
@@ -546,36 +546,36 @@ kubectl --context platform-lab -n argocd get applicationset go-template-lab -o y
 kubectl --context platform-lab -n argocd get applications -l app.kubernetes.io/part-of=go-template-lab
 ~~~
 
-Kiểm tra từng Application có đúng owner reference, spec và annotation như preview. Không bật auto-sync chỉ để kiểm tra quá trình thay chuỗi.
+Verify each Application has the exact owner reference, spec, and annotations seen in preview. Do not enable auto-sync just to test string substitution.
 
-Nếu có chủ đích thử bản lỗi live, đọc conditions/events và các Application đã có trước đó. Một lỗi render không phải cơ chế rollback giao dịch cho mọi Application đang chạy. Không giả định các ứng dụng cũ đã bị xóa, bị dừng hoặc đã khôi phục chỉ vì parent báo lỗi.
+If intentionally testing a broken manifest live, read conditions/events and pre-existing Applications. A render error is not a transactional rollback mechanism for all running Applications. Do not assume old apps were deleted, stopped, or restored just because the parent reports an error.
 
-Nguồn có lỗi và nguồn trả về tập rỗng cũng là hai tình huống khác nhau. Cơ chế xử lý, policy controller và vòng đời cần được đối chiếu theo phiên bản.
+A failing source and a source returning an empty set are also two distinct situations. Handling mechanisms, controller policies, and lifecycle must be checked per version.
 
-Kết thúc lab, kiểm kê parent, Application con và finalizer trước khi xóa. `preserveResourcesOnDeletion` của mẫu hỗ trợ lựa chọn vòng đời từ lúc tạo mới; nó không thay mọi chính sách xóa hoặc tự loại bỏ mọi finalizer cũ.
+When ending the lab, inventory parent, child Applications, and finalizers before deleting. The sample's `preserveResourcesOnDeletion` supports the lifecycle choice from initial creation; it does not replace all deletion policies or automatically strip old finalizers.
 
-Không xóa namespace dùng chung để dọn ví dụ. Nếu chỉ chạy generate, không có CR live được tạo bởi phép preview đó để dọn.
+Do not delete shared namespaces to clean up an example. If you only ran `generate`, no live CRs were created by that preview step to clean up.
 
-## 8. Map lồng và hợp đồng với generator
+## 8. Nested Maps and Generator Contracts
 
-### 8.1. Không đoán cấu trúc tham số
+### 8.1. Do Not Guess Parameter Structure
 
-Git directory generator, Git file generator và cluster generator cung cấp các dạng dữ liệu khác nhau. Khi bật Go Template, một số giá trị trước kia được biểu diễn bằng cú pháp phẳng trở thành object.
+The Git directory generator, Git file generator, and cluster generator provide different data shapes. When Go Template is enabled, some values previously represented with flat syntax become objects.
 
-Ví dụ thường gặp với Git generator:
+Common examples with the Git generator:
 
-| Cú pháp cũ | Go Template |
+| Legacy syntax | Go Template |
 |---|---|
 | `{{path}}` | `{{.path.path}}` |
 | `{{path.basename}}` | `{{.path.basename}}` |
 | `{{path.basenameNormalized}}` | `{{.path.basenameNormalized}}` |
 | `{{path[n]}}` | `{{index .path.segments n}}` |
 
-Không thay `{{path}}` thành `{{.path}}` rồi mặc định source path vẫn là chuỗi đúng. Cần hiểu object `path` và trường con của nó theo generator. [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
+Do not change `{{path}}` to `{{.path}}` and assume the source path is still a plain string. Understand the `path` object and its subfields per generator. [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
 
-### 8.2. Dig xử lý thiếu, không sửa kiểu sai
+### 8.2. dig Handles Missing Keys, Not Wrong Types
 
-Với dữ liệu map:
+With map data:
 
 ~~~yaml
 service:
@@ -583,164 +583,164 @@ service:
   subPath: services/orders
 ~~~
 
-Có thể dùng:
+You can use:
 
 ~~~text
 {{ dig "service" "subPath" "services/default" . }}
 ~~~
 
-Nhưng nếu `service` thành một chuỗi hoặc null, không nên kỳ vọng dig tự biến nó thành map. Dữ liệu cần có kiểu phù hợp với đường duyệt.
+But if `service` becomes a string or null, do not expect `dig` to turn it into a map automatically. The data must match the type expected by the traversal path.
 
-Nếu field là bắt buộc, fallback mặc định có thể che lỗi nguồn. Chỉ dùng dig với default khi việc thiếu field đã được quy định là hợp lệ.
+If a field is required, a default fallback can mask a source error. Only use `dig` with a default when omitting the field is explicitly permitted.
 
-### 8.3. Haskey không có nghĩa non-empty
+### 8.3. hasKey Does Not Mean Non-Empty
 
-Một map có `owner: ""` vẫn có key owner. Kiểm tra hasKey chỉ chứng minh sự hiện diện, không chứng minh chất lượng nội dung.
+A map with `owner: ""` still has the key `owner`. A `hasKey` check proves presence, not content quality.
 
-Một hợp đồng tốt ghi rõ cả ba:
+A good contract specifies all three:
 
 ~~~text
-Presence: key có bắt buộc tồn tại không?
-Type: giá trị phải thuộc kiểu nào?
-Value: giá trị được phép là gì, có chấp nhận rỗng không?
+Presence: Is the key required to exist?
+Type: Which type must the value have?
+Value: What values are permitted, and is empty accepted?
 ~~~
 
-Các điều kiện này nên được kiểm tra càng gần nguồn dữ liệu càng tốt, rồi được bảo vệ tiếp ở template và lớp policy phù hợp.
+These conditions should be checked as close to the data source as possible, and then defended again at the template and appropriate policy layers.
 
-## 9. Khi cần cấu trúc động
+## 9. When Dynamic Structure Is Needed
 
-### 9.1. Đừng ép boolean thành chuỗi
+### 9.1. Do Not Force Booleans into Strings
 
-Một field như `automated.prune` hoặc `helm.useCredentials` cần giá trị boolean. Việc đặt `'{{.prune}}'` không làm template per-string-field biến nó thành boolean đúng schema.
+A field like `automated.prune` or `helm.useCredentials` requires a boolean value. Putting `'{{.prune}}'` does not make per-string-field templating convert it into a schema-valid boolean.
 
-Có thể chọn template cố định cho các nhóm policy khác nhau, hoặc sử dụng cơ chế patch được hỗ trợ theo phiên bản khi thật sự cần. Quan trọng là kiểm tra kiểu của YAML đầu ra và tác động vận hành, không chỉ xem giá trị nhìn giống true/false.
+You can select fixed templates for different policy groups, or use a version-supported patch mechanism when genuinely needed. What matters is checking the output YAML types and operational impact, not just seeing a value that looks like true/false.
 
-### 9.2. TemplatePatch có bề mặt tác động rộng hơn
+### 9.2. templatePatch Has a Wider Impact Surface
 
-TemplatePatch có thể áp dụng thay đổi cấu trúc theo dữ liệu và Go Template. Nó cần được review như một patch, đặc biệt khi đưa dữ liệu không tin cậy vào YAML.
+`templatePatch` can apply structural changes based on data and Go Template. It must be reviewed like a patch, especially when feeding untrusted data into YAML.
 
-Escaping hoặc `toJson` có thể giúp tránh một số dạng chèn chuỗi, nhưng không tự kiểm tra ý nghĩa bảo mật của giá trị. Một server URL được escape đúng vẫn có thể là destination không được phép.
+Escaping or `toJson` can help prevent some forms of string injection, but does not automatically validate the security meaning of values. A properly escaped server URL can still be an unauthorized destination.
 
-Tài liệu hiện tại nêu giới hạn với `spec.project` trong templatePatch và cảnh báo patch rỗng có thể xóa field ngoài ý định. Đọc đúng phần hỗ trợ của phiên bản trước khi dùng. [ApplicationSet template và templatePatch](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/).
+Current documentation notes limitations regarding `spec.project` in `templatePatch` and warns that empty patches can unintentionally delete fields. Read the exact supported details for your version before using it. [ApplicationSet template and templatePatch](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/).
 
-Bài học này ưu tiên template field chuỗi và hợp đồng dữ liệu rõ ràng; không cần patch để giải quyết một optional string.
+This lesson prioritizes string-field templating and clear data contracts; you do not need a patch to solve an optional string.
 
-## 10. Hai tầng template khi ApplicationSet nằm trong Helm chart
+## 10. Two Template Layers When ApplicationSet Lives in a Helm Chart
 
-Nếu một Helm chart chứa manifest ApplicationSet, có thể có hai lần xử lý `{{ }}`:
+If a Helm chart contains an ApplicationSet manifest, there can be two passes over `{{ }}`:
 
-1. Helm render chart.
-2. ApplicationSet controller render template của nó.
+1. Helm renders the chart.
+2. The ApplicationSet controller renders its template.
 
-Nếu không escape, Helm có thể cố đánh giá biểu thức thuộc ApplicationSet hoặc báo không có hàm tương ứng.
+Without escaping, Helm may try to evaluate expressions meant for ApplicationSet or fail with missing functions.
 
-Một mẫu giữ literal cho tầng sau:
+A pattern keeping a literal for the next layer:
 
 ~~~yaml
 metadata:
   name: '{{`{{ .app }}-{{ .env }}`}}'
 ~~~
 
-Trong mẫu này, delimiter ngoài thuộc Helm, phần chuỗi raw bên trong được giữ lại để ApplicationSet xử lý sau. Đây là ví dụ cho trường hợp **manifest được render bởi Helm trước**, không dùng nguyên văn nó trong ApplicationSet YAML được áp dụng trực tiếp.
+In this pattern, the outer delimiters belong to Helm, and the raw string inside is preserved for ApplicationSet to process later. This is an example for the case where **the manifest is rendered by Helm first**; do not copy it verbatim into an ApplicationSet YAML applied directly.
 
-Cần đọc output của từng tầng:
+Read the output of each layer:
 
 ~~~text
 Chart input
   ↓ Helm render
-ApplicationSet YAML còn biểu thức Go Template đúng ý định
+ApplicationSet YAML still holding intended Go Template expressions
   ↓ ApplicationSet generate
-Application YAML không còn biểu thức ngoài ý định
+Application YAML with no unintended unrendered expressions
 ~~~
 
-Một lần render thành công ở tầng Helm chưa chứng minh template ApplicationSet đúng; ngược lại, file YAML trực tiếp đúng không có nghĩa có thể chép vào chart mà không escape.
+One successful render at the Helm layer does not prove the ApplicationSet template is right; conversely, a working direct YAML file cannot simply be copied into a chart without escaping.
 
-## 11. Chuyển đổi từ template cũ
+## 11. Migrating from Legacy Templates
 
-Một quy trình chuyển đổi có kiểm soát:
+A controlled migration workflow:
 
-1. Chụp tập Application và spec hiện tại.
-2. Xác định generator và cấu trúc dữ liệu thật.
-3. Bật Go Template trong bản đề xuất riêng.
-4. Chuyển cú pháp lookup theo object và map.
-5. Bật `missingkey=error`.
-6. Phân loại field bắt buộc, optional và các giá trị default.
-7. Preview rồi so sánh tên, source, destination, policy trước/sau.
-8. Thử các ca thiếu key, rỗng, sai kiểu và key đặc biệt.
-9. Triển khai lab hoặc phạm vi nhỏ trước khi mở rộng.
+1. Snapshot the current Application set and specs.
+2. Identify the generator and actual data structure.
+3. Enable Go Template in a separate proposed copy.
+4. Convert lookup syntax for objects and maps.
+5. Enable `missingkey=error`.
+6. Classify required fields, optional fields, and defaults.
+7. Preview and compare names, sources, destinations, and policies before/after.
+8. Test missing key, empty, wrong type, and special key cases.
+9. Deploy to a lab or narrow scope before expanding.
 
-Đặc biệt kiểm tra tên. Một chuyển đổi cú pháp vô tình đổi tên đầu ra có thể trở thành tạo Application mới và loại bỏ thành viên cũ, tùy policy.
+Pay special attention to names. An accidental syntax mistake changing output names can turn into creating new Applications and removing old members, depending on policy.
 
-Không giải quyết mọi lỗi chuyển đổi bằng cách đổi option thành `missingkey=invalid`. Cách đó thay cách xử lý missing key mà chưa giải thích dữ liệu nào thực sự optional.
+Do not fix every migration error by changing the option to `missingkey=invalid`. That changes missing-key handling without clarifying which data is truly optional.
 
-Cũng không chuyển mọi lookup sang dig với default rộng. Điều đó có thể làm preview “xanh” trong khi ranh giới quyền hoặc revision đã thay đổi ngoài ý định.
+Likewise, do not switch every lookup to `dig` with broad defaults. That can make preview "green" while permission boundaries or revisions changed unintentionally.
 
-## 12. Chẩn đoán theo loại lỗi
+## 12. Diagnosing by Error Type
 
-| Dạng lỗi | Nguyên nhân thường gặp | Điều cần kiểm tra |
+| Error category | Common causes | What to check |
 |---|---|---|
-| Parse template | Delimiter, cú pháp if/range, hàm không tồn tại | Chuỗi template đúng field và phiên bản hàm |
-| Missing key | Lookup trực tiếp tới key không có | Dữ liệu generator và tên key |
-| Type error | Map/chuỗi/null không theo hợp đồng | Schema nguồn, kiểu trước khi gọi hàm |
-| Fail có chủ đích | Điều kiện validate do người viết đặt | Thông báo lỗi và dữ liệu vi phạm |
-| Kubernetes schema | Template đưa chuỗi vào field boolean/object | Kiểu CRD và phương pháp tạo cấu trúc |
-| Tên trùng hoặc không hợp lệ | Chuẩn hóa/cắt tên, dữ liệu trùng | Toàn bộ tập tên sau render |
-| Source hoặc destination lỗi | Application đã sinh nhưng cấu hình chưa hợp lệ | Project, repository, path, cluster |
-| Network/authentication của generate | CLI chưa truy cập được dịch vụ | Context, endpoint và credential |
-| Biểu thức còn nguyên sau render | Sai engine, escape sai tầng hoặc nguồn không được xử lý như dự kiến | goTemplate và từng tầng render |
+| Template parse | Delimiters, `if`/`range` syntax, missing function | Exact field template string and supported function version |
+| Missing key | Direct lookup to absent key | Generator data and key spelling |
+| Type error | Map/string/null violates contract | Source schema, types before function calls |
+| Intentional fail | Author-defined validation condition | Error message and offending data |
+| Kubernetes schema | Template puts string in boolean/object field | CRD types and structural generation method |
+| Duplicate or invalid names | Normalization/truncation, duplicate data | Entire rendered name set |
+| Source or destination error | Application generated but configuration invalid | Project, repository, path, cluster |
+| Generate network/auth | CLI cannot reach service | Context, endpoint, and credentials |
+| Unrendered expression left behind | Wrong engine, wrong layer escaping, or unprocessed source | `goTemplate` and each rendering layer |
 
-Thông báo lỗi có thể chứa template hoặc dữ liệu field. Không đặt secret vào những field dễ xuất hiện trong log để rồi phải dựa vào redaction.
+Error messages can contain templates or field data. Do not put secrets into fields likely to show up in logs and then rely on redaction.
 
-Khi template nhiều dòng, lỗi có thể nằm ở một field khác field được kiểm tra đầu tiên trong sổ ghi chép. Chọn từng ca thay một điều kiện và ghi cả field bị lỗi để tránh đoán.
+In multi-line templates, an error may sit in a different field from the first one checked in a runbook. Use single-condition test cases and record the failing field to avoid guessing.
 
-Một lỗi render không chứng minh mọi Application đã ngừng tác động. Luôn quan sát trạng thái live của các Application hiện có khi điều tra sự cố.
+A render error does not prove all live Applications have stopped acting. Always observe the live state of existing Applications during an incident.
 
-## 13. Bộ ca kiểm tra nên giữ cùng cấu hình
+## 13. Test Suite to Keep Alongside Configuration
 
-| Ca | Kết quả kỳ vọng |
+| Case | Expected outcome |
 |---|---|
-| Mọi key bắt buộc hợp lệ | Sinh đúng số lượng và spec |
-| Thiếu revision | Lookup báo lỗi |
-| Revision rỗng | Fail nội dung rõ ràng |
-| Namespace ngoài allowlist | Bị từ chối trước khi tạo output hợp lệ |
-| Thiếu optional suffix | Render dùng default đã quy định |
-| Optional có chuỗi rỗng | Hành vi đúng hợp đồng, không đánh đồng với mọi kiểu null |
-| Sai kiểu map/chuỗi | Bị schema hoặc validation chặn đúng giai đoạn |
-| Key có dấu gạch/chéo | Truy cập đúng và kiểm tra thiếu theo thiết kế |
-| Key thừa | Bị schema chặn nếu hợp đồng yêu cầu; không trông chờ missingkey |
-| Hai đầu vào cùng tên sau normalize | Bộ kiểm tra tập phát hiện trùng |
-| Render qua Helm | Hai tầng cho cùng ApplicationSet/Application mong muốn |
-| Đổi cú pháp engine | Không đổi định danh/source/destination ngoài ý định |
+| All required keys valid | Correct count and spec generated |
+| Missing revision | Lookup fails |
+| Empty revision | Fails with clear message |
+| Namespace outside allowlist | Rejected before producing valid output |
+| Missing optional suffix | Renders using specified default |
+| Optional with empty string | Matches contract behavior, not equated with every null type |
+| Wrong map/string type | Blocked at the right stage by schema or validation |
+| Key with hyphen/slash | Accessed properly and checked for absence as designed |
+| Extra key | Blocked by schema if contract requires; do not rely on missingkey |
+| Two inputs with same name after normalize | Set-level check detects duplicate |
+| Rendered via Helm | Both layers produce the desired ApplicationSet/Applications |
+| Engine syntax change | No unintended identity/source/destination changes |
 
-Không cần viết test lặp lại mọi ký tự YAML. Cần kiểm tra các ranh giới và hành vi mà một thay đổi template có thể làm sai.
+You do not need tests repeating every character of YAML. You need tests covering boundaries and behaviors a template change could break.
 
-Một bằng chứng hữu ích gồm version, file/revision nguồn, loại generator, bộ tham số đã làm sạch, kết quả mong đợi, output hoặc lỗi thực tế và trạng thái live nếu đã áp dụng.
+Useful evidence includes version, source file/revision, generator type, sanitized parameter set, expected result, actual output or error, and live state if applied.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `goTemplate: true` có tự bật `missingkey=error` không?
-2. Vì sao một key thừa không được dùng có thể không gây lỗi?
-3. Khác biệt giữa key thiếu và chuỗi rỗng là gì?
-4. Tại sao `.optional | default "x"` có thể vẫn lỗi khi optional không tồn tại?
-5. Dig có tự sửa một object cha sai kiểu không?
-6. Haskey có chứng minh giá trị không rỗng không?
-7. Vì sao không thể mở range ở field này rồi đóng ở field khác?
-8. Khi nào một chuỗi đã normalize vẫn chưa phù hợp làm label value?
-9. Vì sao fallback project về default có thể gây rủi ro?
-10. Chuyển `{{path}}` sang Go Template cần chú ý cấu trúc nào?
-11. Khi ApplicationSet nằm trong Helm chart, cần kiểm tra mấy tầng render?
-12. Một lỗi template có bảo đảm mọi Application live đã rollback không?
+1. Does `goTemplate: true` automatically enable `missingkey=error`?
+2. Why might an unused extra key not cause an error?
+3. What is the difference between a missing key and an empty string?
+4. Why can `.optional | default "x"` still fail when `optional` does not exist?
+5. Does `dig` automatically fix a mistyped parent object?
+6. Does `hasKey` prove a value is non-empty?
+7. Why can't you open a `range` in one field and close it in another?
+8. When is a normalized string still unsuitable as a label value?
+9. Why can falling back project to `default` be risky?
+10. When converting `{{path}}` to Go Template, what structure must be watched?
+11. When an ApplicationSet sits inside a Helm chart, how many render layers must be checked?
+12. Does a template error guarantee all live Applications have rolled back?
 
-Bài thực hành đạt mục tiêu khi người học mô tả được hợp đồng dữ liệu, phân biệt lỗi thiếu với lỗi giá trị và chứng minh cả trường hợp thành công lẫn từ chối trước khi đưa template vào quản lý nhiều Application.
+The hands-on lab achieves its goal when the learner describes the data contract, distinguishes missing-key errors from value errors, and demonstrates both passing and rejection cases before using the template to manage multiple Applications.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-Các hàm và hành vi cần được kiểm tra theo release Argo CD đang dùng. Tài liệu `stable` và thư viện có thể cập nhật; một hàm có trong tài liệu hiện tại chưa chắc có trong bản triển khai cũ.
+Functions and behaviors should be verified against the Argo CD release in use. `stable` docs and libraries evolve; a function in current documentation might not exist in an older deployment.
 
 - [ApplicationSet Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/)
 - [Go Text Template](https://pkg.go.dev/text/template)
-- [Sprig dictionary functions](https://masterminds.github.io/sprig/dicts.html), [default functions](https://masterminds.github.io/sprig/defaults.html) và [flow control](https://masterminds.github.io/sprig/flow_control.html)
+- [Sprig dictionary functions](https://masterminds.github.io/sprig/dicts.html), [default functions](https://masterminds.github.io/sprig/defaults.html), and [flow control](https://masterminds.github.io/sprig/flow_control.html)
 - [ApplicationSet templates](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/)
-- [List generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/) và [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/)
+- [List generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/) and [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/)
 - [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/)
 - [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/)

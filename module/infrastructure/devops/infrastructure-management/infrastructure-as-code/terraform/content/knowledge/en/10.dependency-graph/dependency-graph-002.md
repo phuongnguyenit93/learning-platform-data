@@ -1,30 +1,30 @@
-# Tạo phụ thuộc ngầm thông qua tham chiếu thuộc tính
+# Creating Implicit Dependencies Through Attribute References
 
-## 1. Vì sao Terraform cần biết quan hệ phụ thuộc?
+## 1. Why Does Terraform Need to Know Dependency Relationships?
 
-Một hệ thống hạ tầng thường gồm nhiều tài nguyên có quan hệ với nhau. Máy ảo cần một subnet để gắn mạng; subnet cần một VPC; bộ cân bằng tải cần tham chiếu đến các target; ứng dụng có thể cần một IAM role hoặc một nhóm bảo mật đã được tạo trước. Nếu các tài nguyên được tạo sai thứ tự, thao tác triển khai có thể thất bại vì đối tượng được tham chiếu chưa tồn tại.
+An infrastructure system typically consists of many interrelated resources. A virtual machine needs a subnet to attach networking; a subnet needs a VPC; a load balancer needs to reference targets; an application may require an IAM role or a security group created beforehand. If resources are created in the wrong order, deployment can fail because the referenced object does not yet exist.
 
-Terraform giải quyết vấn đề này bằng **đồ thị phụ thuộc** (dependency graph). Khi đọc cấu hình HCL, Terraform phân tích các tham chiếu giữa resource, data source, module và các giá trị khác để xác định thành phần nào cần sẵn sàng trước thành phần nào. Từ đồ thị đó, Terraform lập kế hoạch và sắp xếp các thao tác tạo, cập nhật hoặc xóa tài nguyên.
+Terraform solves this problem using a **dependency graph**. When reading HCL configuration, Terraform analyzes references among resources, data sources, modules, and other values to determine which component must be ready before which. From that graph, Terraform plans and orders operations to create, update, or delete resources.
 
-Một cách phổ biến để khai báo quan hệ này là **tham chiếu thuộc tính**. Khi một resource sử dụng thuộc tính của resource khác trong expression, Terraform tự suy ra rằng resource đang được tham chiếu phải được xử lý trước. Đây được gọi là phụ thuộc ngầm (implicit dependency).
+A common way to declare this relationship is through **attribute references**. When one resource uses an attribute of another resource in an expression, Terraform automatically infers that the referenced resource must be processed first. This is called an implicit dependency.
 
-Trong module Terraform, cách khai báo này giúp cấu hình thể hiện quan hệ dữ liệu trực tiếp. Người viết mô tả giá trị cần dùng, còn Terraform suy ra thứ tự thực thi từ các tham chiếu đó.
+In a Terraform module, this approach helps configurations express data relationships directly. The author describes the values needed, and Terraform infers the execution order from those references.
 
-## 2. Tham chiếu thuộc tính tạo ra phụ thuộc ngầm như thế nào?
+## 2. How Do Attribute References Create Implicit Dependencies?
 
-Một resource có địa chỉ cơ bản theo dạng:
+A basic resource address has the form:
 
 ```text
 <resource_type>.<local_name>
 ```
 
-Khi cần đọc một thuộc tính của resource, expression thường có dạng:
+When reading an attribute of a resource, the expression typically takes the form:
 
 ```hcl
 <resource_type>.<local_name>.<attribute>
 ```
 
-Ví dụ:
+For example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -37,28 +37,28 @@ resource "aws_subnet" "app" {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `aws_vpc.main` là địa chỉ resource VPC.
-- `aws_vpc.main.id` là expression đọc thuộc tính `id` của VPC.
-- `aws_subnet.app` sử dụng giá trị đó trong argument `vpc_id`.
+- `aws_vpc.main` is the VPC resource address.
+- `aws_vpc.main.id` is an expression reading the `id` attribute of the VPC.
+- `aws_subnet.app` uses that value in its `vpc_id` argument.
 
-Vì subnet cần ID của VPC, Terraform suy ra VPC phải được tạo trước khi tạo subnet. Người viết không cần tự liệt kê thứ tự thao tác.
+Because the subnet needs the VPC's ID, Terraform infers that the VPC must be created before creating the subnet. The author does not need to manually list the order of operations.
 
-Có thể diễn đạt quan hệ tạo tài nguyên như sau:
+This resource creation relationship can be represented as follows:
 
 ```mermaid
 flowchart LR
     VPC["aws_vpc.main"] -->|id| SUBNET["aws_subnet.app"]
 ```
 
-Mũi tên trong sơ đồ biểu thị quan hệ triển khai: VPC cần sẵn sàng trước subnet. Đây là cách nhìn khái niệm về thứ tự phụ thuộc; đồ thị nội bộ của Terraform có thể biểu diễn các cạnh theo chiều từ node phụ thuộc về node mà nó cần.
+The arrow in the diagram indicates the deployment relationship: the VPC must be ready before the subnet. This is a conceptual view of dependency ordering; Terraform's internal graph may represent edges pointing from the dependent node toward the node it requires.
 
-### Phụ thuộc được suy ra từ expression
+### Dependencies Are Inferred from Expressions
 
-Terraform không cần tên thuộc tính phải là `id` mới nhận biết được dependency. Bất kỳ expression hợp lệ nào tham chiếu đến một thuộc tính của resource khác đều có thể tạo quan hệ phụ thuộc.
+Terraform does not require the attribute name to be `id` to recognize a dependency. Any valid expression referencing an attribute of another resource can create a dependency relationship.
 
-Ví dụ:
+For example:
 
 ```hcl
 resource "aws_security_group" "app" {
@@ -67,13 +67,13 @@ resource "aws_security_group" "app" {
 }
 ```
 
-Security group tham chiếu đến `aws_vpc.main.id`, nên Terraform biết VPC phải được xử lý trước security group.
+The security group references `aws_vpc.main.id`, so Terraform knows the VPC must be processed before the security group.
 
-Tương tự, một resource có thể tham chiếu đến thuộc tính như `arn`, `name`, `subnet_id`, `endpoint` hoặc thuộc tính được provider tính toán sau khi tạo. Điều quan trọng là expression có tham chiếu đến đối tượng cần phụ thuộc.
+Similarly, a resource can reference attributes such as `arn`, `name`, `subnet_id`, `endpoint`, or attributes computed by the provider after creation. What matters is that the expression references the object it depends on.
 
-## 3. Chuỗi phụ thuộc trong một hệ thống thực tế
+## 3. Dependency Chains in a Practical System
 
-Giả sử một ứng dụng web cần VPC, subnet, security group và máy ảo. Ta có thể khai báo các resource như sau:
+Suppose a web application needs a VPC, a subnet, a security group, and a virtual machine. We can declare the resources as follows:
 
 ```hcl
 variable "vpc_cidr" {
@@ -137,14 +137,14 @@ resource "aws_instance" "app" {
 }
 ```
 
-Trong cấu hình này, các quan hệ được Terraform suy ra từ tham chiếu:
+In this configuration, the relationships inferred by Terraform from references are:
 
-- Subnet tham chiếu VPC qua `aws_vpc.main.id`.
-- Security group tham chiếu VPC qua `aws_vpc.main.id`.
-- Máy ảo tham chiếu subnet qua `aws_subnet.app.id`.
-- Máy ảo tham chiếu security group qua `aws_security_group.app.id`.
+- The subnet references the VPC via `aws_vpc.main.id`.
+- The security group references the VPC via `aws_vpc.main.id`.
+- The virtual machine references the subnet via `aws_subnet.app.id`.
+- The virtual machine references the security group via `aws_security_group.app.id`.
 
-Đồ thị triển khai rút gọn:
+Simplified deployment graph:
 
 ```mermaid
 flowchart TD
@@ -159,17 +159,17 @@ flowchart TD
     SG -->|security_group_ids| EC2
 ```
 
-Terraform có thể tạo subnet và security group song song sau khi VPC sẵn sàng, vì hai resource này độc lập với nhau trong cấu hình. Máy ảo cần cả subnet và security group, nên chỉ có thể được tạo sau khi cả hai dependency hoàn tất.
+Terraform can create the subnet and security group in parallel once the VPC is ready, because these two resources are independent of each other in the configuration. The virtual machine requires both the subnet and the security group, so it can only be created after both dependencies complete.
 
-Đây là lợi ích quan trọng của đồ thị phụ thuộc: Terraform có thể thực hiện song song những thao tác độc lập, đồng thời vẫn tôn trọng các quan hệ cần thiết.
+This is a key benefit of the dependency graph: Terraform can execute independent operations in parallel while still respecting required relationships.
 
-## 4. Thuộc tính chưa biết trước khi apply
+## 4. Attributes Unknown Before Apply
 
-Nhiều thuộc tính của resource chỉ được provider trả về sau khi tài nguyên được tạo. Ví dụ, ID của VPC, địa chỉ IP công khai hoặc endpoint của một dịch vụ thường chưa biết khi lập kế hoạch lần đầu.
+Many resource attributes are only returned by the provider after the resource is created. For instance, a VPC ID, a public IP address, or a service endpoint is typically unknown during the initial plan.
 
-Terraform biểu diễn các giá trị này dưới dạng **unknown value** trong giai đoạn plan. Dù giá trị cụ thể chưa có, Terraform vẫn biết expression đang tham chiếu đến resource nào và có thể xây dựng dependency.
+Terraform represents these values as **unknown values** during the plan stage. Even though the concrete value is not yet available, Terraform still knows which resource the expression references and can establish the dependency.
 
-Ví dụ:
+For example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -182,27 +182,27 @@ resource "aws_subnet" "private" {
 }
 ```
 
-Trong lần plan đầu tiên, `aws_vpc.main.id` có thể được hiển thị là giá trị chưa biết cho đến khi apply. Tuy nhiên, Terraform vẫn xác định subnet phụ thuộc VPC. Khi VPC được tạo và provider trả ID, Terraform dùng ID đó để tạo subnet.
+On the first plan, `aws_vpc.main.id` may be shown as an unknown value until apply. However, Terraform still determines that the subnet depends on the VPC. Once the VPC is created and the provider returns its ID, Terraform uses that ID to create the subnet.
 
-Điều này giải thích vì sao không cần biết trước mọi ID để viết cấu hình khai báo. Tham chiếu trong HCL cung cấp cả giá trị cần truyền và thông tin dependency cho Terraform.
+This explains why you do not need to know every ID upfront to write declarative configuration. References in HCL provide both the value to pass and the dependency information for Terraform.
 
-### Unknown value không phải lỗi
+### Unknown Values Are Not Errors
 
-Giá trị unknown trong plan là điều bình thường khi phụ thuộc vào kết quả của một thao tác chưa thực hiện. Nó khác với lỗi cú pháp hoặc lỗi cấu hình.
+An unknown value in a plan is normal when depending on the result of an operation that has not yet executed. It differs from a syntax error or configuration error.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Known value:** Terraform có thể xác định giá trị trong lúc plan, ví dụ một chuỗi literal hoặc biến đã được cung cấp.
-- **Unknown value:** giá trị sẽ do provider trả về hoặc được xác định sau khi dependency hoàn tất.
-- **Invalid reference:** cấu hình tham chiếu đến resource, data source hoặc thuộc tính không tồn tại hay không hợp lệ.
+- **Known value:** Terraform can determine the value during planning, such as a literal string or a provided variable.
+- **Unknown value:** a value that will be returned by the provider or determined after a dependency completes.
+- **Invalid reference:** the configuration references a nonexistent or invalid resource, data source, or attribute.
 
-Nếu một thuộc tính unknown được dùng trong resource khác, Terraform vẫn có thể lập kế hoạch dependency. Nếu expression sai tên thuộc tính hoặc không tương thích kiểu, quá trình validate hoặc plan có thể báo lỗi.
+If an unknown attribute is used in another resource, Terraform can still plan the dependency. If an expression has an invalid attribute name or incompatible type, validate or plan may report an error.
 
-## 5. Tham chiếu qua locals vẫn giữ dependency
+## 5. Referencing Through Locals Preserves Dependencies
 
-Local value giúp đặt tên cho expression và tránh lặp lại logic. Việc đưa tham chiếu vào `locals` không làm mất quan hệ phụ thuộc.
+Local values help name expressions and avoid repeating logic. Putting a reference inside `locals` does not break the dependency relationship.
 
-Ví dụ:
+For example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -219,23 +219,23 @@ resource "aws_subnet" "app" {
 }
 ```
 
-Mặc dù subnet tham chiếu đến `local.application_vpc_id`, expression của local lại tham chiếu đến `aws_vpc.main.id`. Terraform phân tích chuỗi tham chiếu này và vẫn suy ra subnet phụ thuộc VPC.
+Even though the subnet references `local.application_vpc_id`, the local's expression in turn references `aws_vpc.main.id`. Terraform analyzes this reference chain and still infers that the subnet depends on the VPC.
 
-Có thể dùng locals để:
+Locals can be used to:
 
-- Chuẩn hóa tên và tag.
-- Tập hợp thuộc tính từ resource khác.
-- Tạo object cấu hình dùng chung.
-- Giảm lặp lại expression trong nhiều resource.
-- Làm rõ ý nghĩa của một giá trị được truyền qua nhiều thành phần.
+- Standardize names and tags.
+- Collect attributes from other resources.
+- Construct shared configuration objects.
+- Reduce repeated expressions across multiple resources.
+- Clarify the meaning of a value passed across multiple components.
 
-Local value không phải một resource độc lập và không tạo ra thao tác cấp phát. Nó là một giá trị được tính từ expression. Dependency của các resource sử dụng local được suy ra từ các tham chiếu trong expression của local.
+A local value is not an independent resource and creates no provisioning operation. It is a value computed from an expression. Dependencies of resources using a local are inferred from the references inside that local's expression.
 
-## 6. Phụ thuộc qua data source
+## 6. Dependencies Through Data Sources
 
-Data source dùng để đọc thông tin từ provider thay vì trực tiếp tạo một resource do Terraform quản lý. Data source cũng có thể tham gia dependency graph.
+Data sources are used to read information from a provider rather than directly creating a Terraform-managed resource. Data sources also participate in the dependency graph.
 
-Ví dụ, một data source cần ID của VPC vừa được tạo:
+For example, a data source needs the ID of a newly created VPC:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -250,27 +250,27 @@ data "aws_subnets" "in_vpc" {
 }
 ```
 
-Data source tham chiếu đến `aws_vpc.main.id`, vì vậy Terraform biết cần VPC trước khi thực hiện truy vấn data source. Nếu ID chỉ có sau khi tạo VPC, việc đọc data source có thể được trì hoãn đến giai đoạn apply.
+The data source references `aws_vpc.main.id`, so Terraform knows the VPC is needed before executing the data source query. If the ID is only available after creating the VPC, reading the data source may be deferred to the apply stage.
 
-Khi các argument của data source đều đã biết và không có dependency chưa hoàn tất, Terraform thường có thể đọc data source trong lúc plan. Nếu đầu vào phụ thuộc vào resource sẽ được tạo hoặc thay đổi, Terraform có thể đánh dấu kết quả data source là unknown trong plan và đọc nó khi apply.
+When all arguments of a data source are already known and there are no pending dependencies, Terraform can typically read the data source during plan. If inputs depend on a resource being created or modified, Terraform may mark the data source result as unknown during plan and read it during apply.
 
-Data source không phải cách thay thế resource. Hãy dùng resource khi muốn Terraform quản lý vòng đời đối tượng; dùng data source khi cần truy vấn một đối tượng hoặc dữ liệu đã tồn tại.
+Data sources are not a replacement for resources. Use a resource when you want Terraform to manage the object's lifecycle; use a data source when you need to query an existing object or external data.
 
-## 7. Phụ thuộc giữa các module thông qua output
+## 7. Dependencies Between Modules via Outputs
 
-Module có thể tạo ra tài nguyên và công bố thuộc tính cần thiết bằng output. Module gọi có thể tham chiếu output đó để truyền giá trị cho module khác.
+A module can create resources and expose needed attributes via outputs. The calling module can reference those outputs to pass values to another module.
 
-Ví dụ, module mạng xuất VPC ID:
+For example, a network module outputs a VPC ID:
 
 ```hcl
 # modules/network/outputs.tf
 output "vpc_id" {
-  description = "ID của VPC được module tạo"
+  description = "ID of the VPC created by the module"
   value       = aws_vpc.main.id
 }
 ```
 
-Root module gọi module mạng và module ứng dụng:
+The root module calls the network module and the application module:
 
 ```hcl
 module "network" {
@@ -284,29 +284,20 @@ module "application" {
 }
 ```
 
-Trong ví dụ, `module.application` nhận giá trị `module.network.vpc_id`. Vì output của module mạng phụ thuộc vào `aws_vpc.main.id`, Terraform suy ra module ứng dụng cần module mạng hoàn tất phần tạo VPC trước khi sử dụng giá trị đó.
+In this example, `module.application` receives the value `module.network.vpc_id`. Because the network module's output depends on `aws_vpc.main.id`, Terraform infers that the application module needs the network module to finish creating the VPC before using that value.
 
-Dependency giữa các module được tạo thông qua dữ liệu truyền qua input và output. Cách này thể hiện rõ giao diện của module và giúp quan hệ giữa các module dễ đọc.
+Dependencies between modules are established through data passed via inputs and outputs. This approach clearly defines the module interface and makes inter-module relationships easy to read.
 
-Một module nên công bố những output thực sự cần thiết cho module gọi. Không nên xuất toàn bộ thuộc tính nội bộ nếu người dùng module chỉ cần một số giá trị ổn định.
+A module should expose the outputs actually required by calling modules. Avoid exposing all internal attributes when module consumers only need a few stable values.
 
-## 8. Phân biệt phụ thuộc ngầm với depends_on
+## 8. Distinguishing Implicit Dependencies from depends_on
 
-Terraform hỗ trợ hai cách khai báo quan hệ phụ thuộc:
+Terraform supports two ways of declaring dependency relationships:
 
-- **Implicit dependency:** Terraform tự suy ra từ tham chiếu trong expression.
-- **Explicit dependency:** người viết khai báo rõ bằng meta-argument `depends_on`.
+- **Implicit dependency:** Terraform automatically infers it from references in expressions.
+- **Explicit dependency:** the author explicitly declares it using the `depends_on` meta-argument.
 
-Khi một resource sử dụng thuộc tính của resource khác, nên ưu tiên tham chiếu trực tiếp:
-
-```hcl
-resource "aws_subnet" "app" {
-  vpc_id     = aws_vpc.main.id
-  cidr_block = "10.60.1.0/24"
-}
-```
-
-Tham chiếu `aws_vpc.main.id` đã đủ để Terraform biết subnet phụ thuộc VPC. Không cần thêm:
+When a resource uses an attribute of another resource, prefer a direct reference:
 
 ```hcl
 resource "aws_subnet" "app" {
@@ -315,11 +306,20 @@ resource "aws_subnet" "app" {
 }
 ```
 
-Nếu chỉ muốn khai báo quan hệ tường minh, `depends_on = [aws_vpc.main]` phải nằm bên trong body của resource. Trong ví dụ này, nó là dư thừa vì `vpc_id` đã tham chiếu trực tiếp đến VPC.
+The reference `aws_vpc.main.id` is already sufficient for Terraform to know the subnet depends on the VPC. There is no need to add:
 
-Ngược lại, có những quan hệ về mặt vận hành không được thể hiện bằng giá trị truyền giữa các resource. Ví dụ, một máy ảo cần được tạo sau khi policy IAM đã được gắn vào role, nhưng cấu hình máy ảo chỉ tham chiếu đến instance profile. Nếu không có tham chiếu nào nối máy ảo với resource policy attachment, Terraform không tự suy ra quan hệ đó.
+```hcl
+resource "aws_subnet" "app" {
+  vpc_id     = aws_vpc.main.id
+  cidr_block = "10.60.1.0/24"
+}
+```
 
-Trong trường hợp dependency thực sự tồn tại nhưng không thể biểu diễn qua một thuộc tính, có thể khai báo rõ. Ví dụ đầy đủ dưới đây tạo role, gắn policy, tạo instance profile và yêu cầu máy ảo chờ policy attachment hoàn tất:
+If you only wanted to declare an explicit relationship, `depends_on = [aws_vpc.main]` would go inside the resource body. In this example, it is redundant because `vpc_id` already directly references the VPC.
+
+Conversely, there are operational relationships not reflected by values passed between resources. For example, a virtual machine needs to be created after an IAM policy has been attached to a role, yet the virtual machine configuration only references the instance profile. If no reference links the virtual machine to the policy attachment resource, Terraform will not automatically infer that relationship.
+
+When a real dependency exists that cannot be expressed via an attribute, you can declare it explicitly. The full example below creates a role, attaches a policy, creates an instance profile, and requires the virtual machine to wait for the policy attachment to complete:
 
 ```hcl
 resource "aws_iam_role" "app" {
@@ -358,31 +358,31 @@ resource "aws_instance" "app" {
 }
 ```
 
-Ví dụ giả định role policy attachment cần hoàn tất trước khi máy ảo được tạo. Tham chiếu đến instance profile tạo dependency giữa máy ảo và profile; `depends_on` bổ sung quan hệ vận hành với policy attachment.
+The example assumes the role policy attachment must complete before the virtual machine is created. The reference to the instance profile creates a dependency between the virtual machine and the profile; `depends_on` adds the operational relationship with the policy attachment.
 
-Nên dùng `depends_on` ở phạm vi hẹp và chỉ khi quan hệ không thể biểu đạt qua tham chiếu dữ liệu. Dependency tường minh quá rộng có thể khiến Terraform phải chờ thêm các thao tác không cần thiết, làm kế hoạch kém song song và khiến một số giá trị data source chỉ được đọc khi apply.
+Keep `depends_on` narrow in scope and only use it when the relationship cannot be expressed through data references. Overly broad explicit dependencies can cause Terraform to wait on unnecessary operations, reduce plan parallelism, and force some data source values to be read only during apply.
 
-## 9. Tham chiếu không đồng nghĩa với bảo đảm ứng dụng đã sẵn sàng
+## 9. A Reference Does Not Guarantee Application Readiness
 
-Dependency graph điều khiển thứ tự các thao tác mà Terraform thực hiện thông qua provider. Nó không tự bảo đảm dịch vụ bên ngoài đã sẵn sàng phục vụ ứng dụng.
+The dependency graph controls the order of operations Terraform executes through providers. It does not by itself guarantee that an external service is ready to serve application traffic.
 
-Ví dụ, Terraform tạo máy ảo xong và provider trả kết quả thành công. Điều đó không nhất thiết có nghĩa:
+For example, Terraform finishes creating a virtual machine and the provider returns success. That does not necessarily mean:
 
-- Hệ điều hành đã khởi động hoàn toàn.
-- Ứng dụng đã cài đặt xong.
-- Tiến trình web đã lắng nghe cổng.
-- DNS đã cập nhật và được truyền đến mọi resolver.
-- Dịch vụ bên ngoài đã hoàn tất đồng bộ.
+- The operating system has finished booting.
+- The application has finished installing.
+- The web process is listening on its port.
+- DNS has updated and propagated to all resolvers.
+- External services have finished synchronizing.
 
-Tham chiếu `aws_instance.app.id` trong một resource khác chỉ thể hiện resource đó cần instance được tạo theo góc nhìn của provider. Nếu cần đợi ứng dụng sẵn sàng, hãy dùng cơ chế health check, readiness probe, deployment orchestration hoặc công cụ kiểm tra trạng thái phù hợp.
+Referencing `aws_instance.app.id` in another resource only indicates that the resource needs the instance created from the provider's perspective. If you need to wait for the application to be ready, use health checks, readiness probes, deployment orchestration, or appropriate status checks.
 
-Không nên tạo một dependency giả chỉ để cố chờ một khoảng thời gian. `depends_on` chỉ sắp xếp thứ tự thao tác giữa các đối tượng Terraform; nó không phải cơ chế xác nhận readiness của ứng dụng.
+Do not create a fake dependency merely to try to wait for a period of time. `depends_on` only orders operations among Terraform objects; it is not an application readiness verification mechanism.
 
-## 10. Khi nào một tham chiếu không tạo ra dependency như mong đợi?
+## 10. When Does a Reference Fail to Create the Expected Dependency?
 
-Terraform chỉ có thể suy ra quan hệ khi cấu hình có expression tham chiếu đến đối tượng liên quan. Một chuỗi văn bản chứa ID trông giống tài nguyên không tự tạo ra dependency.
+Terraform can only infer relationships when the configuration contains an expression referencing the relevant object. A plain text string containing an ID that looks like a resource does not automatically create a dependency.
 
-Ví dụ:
+For example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -390,15 +390,15 @@ resource "aws_vpc" "main" {
 }
 
 resource "aws_subnet" "app" {
-  # Đây là chuỗi cố định, không tham chiếu aws_vpc.main
+  # This is a fixed string, not referencing aws_vpc.main
   vpc_id     = "vpc-0123456789abcdef0"
   cidr_block = "10.70.1.0/24"
 }
 ```
 
-Trong trường hợp này, Terraform không suy ra subnet phụ thuộc vào resource `aws_vpc.main`, vì `vpc_id` là literal string. Việc hai giá trị có thể trỏ đến cùng một VPC trong môi trường thực tế không được thể hiện trong cấu hình.
+In this case, Terraform does not infer that the subnet depends on `aws_vpc.main`, because `vpc_id` is a literal string. The fact that the two values might point to the same VPC in the real environment is not represented in the configuration.
 
-Cách khai báo có dependency rõ ràng:
+How to declare it with a clear dependency:
 
 ```hcl
 resource "aws_subnet" "app" {
@@ -407,23 +407,23 @@ resource "aws_subnet" "app" {
 }
 ```
 
-Một số tình huống khác cũng cần chú ý:
+Several other situations also deserve attention:
 
-- Ghi ID vào comment không tạo dependency.
-- Ghép chuỗi thủ công từ một ID cố định không tạo dependency.
-- Đặt hai resource cạnh nhau trong cùng một tệp không tạo dependency.
-- Đặt tên resource theo cùng một quy ước không tạo dependency.
-- Một biến nhận literal ID không tự cho Terraform biết resource nào đã tạo ra ID đó.
+- Putting an ID in a comment does not create a dependency.
+- Manually concatenating strings from a fixed ID does not create a dependency.
+- Placing two resources next to each other in the same file does not create a dependency.
+- Naming resources according to the same convention does not create a dependency.
+- A variable receiving a literal ID does not tell Terraform which resource created that ID.
 
-Muốn Terraform suy ra quan hệ, hãy truyền thuộc tính qua reference expression hoặc khai báo `depends_on` nếu đây là quan hệ ẩn không thể thể hiện bằng dữ liệu.
+To have Terraform infer the relationship, pass the attribute via a reference expression, or declare `depends_on` if it is a hidden relationship that cannot be expressed with data.
 
-## 11. Vòng phụ thuộc và lỗi cycle
+## 11. Dependency Cycles and Cycle Errors
 
-Đồ thị phụ thuộc của Terraform cần có cấu trúc không chu trình (directed acyclic graph — DAG) để Terraform xác định thứ tự thực thi.
+Terraform's dependency graph must have an acyclic structure (directed acyclic graph — DAG) so Terraform can determine an execution order.
 
-Nếu resource A cần thuộc tính của B, đồng thời B lại cần thuộc tính của A, cấu hình tạo thành vòng phụ thuộc. Terraform không thể tìm thứ tự tạo hợp lệ và sẽ báo lỗi cycle.
+If resource A needs an attribute of B, while B also needs an attribute of A, the configuration forms a dependency cycle. Terraform cannot find a valid creation order and will report a cycle error.
 
-Ví dụ HCL giả lập dưới đây minh họa một quan hệ vòng. `example_service` là tên resource tượng trưng để giải thích dependency cycle, không phải resource có sẵn của AWS provider:
+The hypothetical HCL example below illustrates a cyclic relationship. `example_service` is a representative resource name used to explain a dependency cycle, not an actual AWS provider resource:
 
 ```hcl
 resource "example_service" "a" {
@@ -435,7 +435,7 @@ resource "example_service" "b" {
 }
 ```
 
-Đồ thị:
+Graph:
 
 ```mermaid
 flowchart LR
@@ -443,40 +443,40 @@ flowchart LR
     B --> A
 ```
 
-Hai resource đều cần ID của nhau trước khi tạo. Nếu provider chỉ cấp ID sau khi tạo, Terraform không thể tạo đối tượng nào trước.
+Both resources need each other's ID before creation. If the provider only assigns IDs after creation, Terraform cannot create either object first.
 
-Cách xử lý phụ thuộc vào mô hình tài nguyên:
+How to resolve this depends on the resource model:
 
-- Tách phần tạo đối tượng và phần liên kết thành hai resource riêng nếu provider hỗ trợ.
-- Tạo một đối tượng trước, sau đó cập nhật quan hệ bằng resource liên kết.
-- Thiết kế lại giao diện module để một phía nhận ID đã có.
-- Dùng một resource quản lý quan hệ hai chiều nếu provider cung cấp.
+- Split object creation and association into two separate resources if supported by the provider.
+- Create one object first, then update the relationship using an association resource.
+- Redesign the module interface so one side receives an existing ID.
+- Use a single resource that manages the bidirectional relationship if the provider offers one.
 
-Không nên thêm `depends_on` để xử lý cycle khi các tham chiếu đã tạo thành vòng. Thêm dependency tường minh chỉ làm đồ thị có thêm cạnh và không phá được chu trình.
+Do not add `depends_on` to fix a cycle when references already form a loop. Adding explicit dependencies only adds edges to the graph and will not break the cycle.
 
-## 12. Đọc và kiểm tra đồ thị phụ thuộc
+## 12. Reading and Inspecting the Dependency Graph
 
-Có thể xem đồ thị dependency mà Terraform xây dựng bằng lệnh:
+You can view the dependency graph Terraform constructs with the command:
 
 ```bash
 terraform graph
 ```
 
-Lệnh này xuất biểu diễn DOT của đồ thị. Có thể lưu kết quả vào tệp:
+This command outputs the DOT representation of the graph. You can save the output to a file:
 
 ```bash
 terraform graph > dependency.dot
 ```
 
-Nếu máy đã cài Graphviz, có thể tạo hình ảnh:
+If Graphviz is installed, you can generate an image:
 
 ```bash
 dot -Tpng dependency.dot -o dependency.png
 ```
 
-Đồ thị thực tế có thể chứa nhiều node hơn các resource mà người viết trực tiếp khai báo, ví dụ provider configuration, module, output hoặc các node phục vụ quá trình xử lý nội bộ. Vì vậy, khi xem đồ thị, hãy tập trung vào các cạnh liên quan đến resource hoặc module cần kiểm tra thay vì cố đọc toàn bộ node như một sơ đồ kiến trúc ứng dụng.
+The actual graph may contain more nodes than the resources directly declared by the author, such as provider configurations, modules, outputs, or internal processing nodes. Therefore, when viewing the graph, focus on the edges related to the resources or modules you want to inspect rather than trying to read every node as an application architecture diagram.
 
-Có thể dùng các lệnh sau để kiểm tra cấu hình và kế hoạch:
+You can use the following commands to validate the configuration and plan:
 
 ```bash
 terraform fmt -recursive
@@ -485,42 +485,42 @@ terraform plan
 terraform graph
 ```
 
-- `terraform fmt` chuẩn hóa định dạng HCL.
-- `terraform validate` kiểm tra tính hợp lệ của cấu hình.
-- `terraform plan` cho biết các thay đổi dự kiến và giá trị còn unknown.
-- `terraform graph` giúp quan sát dependency mà Terraform suy ra.
+- `terraform fmt` standardizes HCL formatting.
+- `terraform validate` checks configuration validity.
+- `terraform plan` shows planned changes and any values still unknown.
+- `terraform graph` lets you inspect the dependencies Terraform inferred.
 
-Các lệnh có mục đích khác nhau. Cấu hình hợp lệ về cú pháp vẫn có thể thiếu một dependency về mặt nghiệp vụ; vì vậy cần review cả expression và đồ thị khi thứ tự triển khai quan trọng.
+These commands serve different purposes. A syntactically valid configuration can still miss a business or operational dependency; therefore, review both expressions and the graph when deployment order matters.
 
-## 13. Quy trình thiết kế dependency bằng tham chiếu thuộc tính
+## 13. Workflow for Designing Dependencies with Attribute References
 
-Khi viết cấu hình cho một hệ thống có nhiều resource, có thể làm theo quy trình:
+When writing configurations for a system with multiple resources, you can follow this workflow:
 
-1. Liệt kê các tài nguyên và dữ liệu đầu vào cần thiết.
-2. Xác định thuộc tính nào của tài nguyên trước được tài nguyên sau sử dụng.
-3. Khai báo resource trước theo mô hình mong muốn; thứ tự văn bản không quyết định thứ tự thực thi.
-4. Dùng expression tham chiếu thuộc tính thay vì chép ID cố định.
-5. Dùng locals khi cần đặt tên hoặc tái sử dụng expression, đồng thời giữ nguyên các reference bên trong local.
-6. Dùng output và input để truyền dữ liệu giữa các module.
-7. Xác định những quan hệ vận hành không thể biểu diễn bằng dữ liệu; chỉ bổ sung `depends_on` cho các quan hệ đó.
-8. Chạy validate, plan và kiểm tra đồ thị khi cần.
-9. Xem xét cycle, unknown value và các thao tác có thể thay thế tài nguyên.
-10. Review kế hoạch trước khi apply.
+1. List the required resources and input data.
+2. Identify which attributes of earlier resources are used by later resources.
+3. Declare resources according to the desired model; textual order does not dictate execution order.
+4. Use attribute reference expressions instead of copying fixed IDs.
+5. Use locals when you need to name or reuse expressions, while keeping references intact inside the local.
+6. Use outputs and inputs to pass data between modules.
+7. Identify operational relationships that cannot be represented with data; add `depends_on` only for those relationships.
+8. Run validate, plan, and inspect the graph when necessary.
+9. Review cycles, unknown values, and operations that may replace resources.
+10. Review the plan before applying.
 
-Quy trình này giúp cấu hình thể hiện được luồng dữ liệu và thứ tự triển khai mà không phải quản lý thủ công một danh sách lệnh tạo tài nguyên.
+This workflow helps configurations express data flow and deployment order without having to manually maintain a list of resource creation commands.
 
-## 14. Những hiểu lầm thường gặp
+## 14. Common Misconceptions
 
-- **“Resource viết trước trong tệp sẽ được tạo trước.”** Không đúng. Terraform quyết định thứ tự dựa trên dependency graph, không dựa vào vị trí văn bản.
-- **“Chỉ tham chiếu thuộc tính ID mới tạo dependency.”** Không đúng. Reference đến thuộc tính của resource khác nói chung có thể tạo dependency.
-- **“Dùng locals sẽ làm mất dependency.”** Không đúng. Terraform phân tích các expression bên trong local và giữ quan hệ tham chiếu.
-- **“ID hard-code giống ID resource thì Terraform hiểu quan hệ.”** Không đúng. Literal string không thể hiện nguồn gốc của ID.
-- **“Mọi quan hệ về nghiệp vụ đều được Terraform tự nhận ra.”** Không đúng. Terraform suy ra quan hệ từ các tham chiếu có trong cấu hình; quan hệ ẩn cần được khai báo tường minh khi thực sự cần.
-- **“depends_on bảo đảm ứng dụng đã sẵn sàng.”** Không đúng. Nó chỉ điều khiển thứ tự thao tác Terraform, không kiểm tra readiness của dịch vụ.
-- **“Thêm depends_on sẽ sửa được mọi lỗi cycle.”** Không đúng. Dependency bổ sung có thể làm đồ thị phức tạp hơn; cần thiết kế lại các quan hệ vòng.
+- **“Resources written earlier in a file are created first.”** Incorrect. Terraform determines order based on the dependency graph, not textual position.
+- **“Only referencing an ID attribute creates a dependency.”** Incorrect. Referencing any attribute of another resource generally creates a dependency.
+- **“Using locals loses the dependency.”** Incorrect. Terraform analyzes expressions inside locals and preserves reference relationships.
+- **“Hardcoding an ID that matches a resource ID makes Terraform understand the relationship.”** Incorrect. A literal string does not indicate the origin of the ID.
+- **“Terraform automatically recognizes every business relationship.”** Incorrect. Terraform infers relationships from references present in the configuration; hidden relationships must be explicitly declared when truly needed.
+- **“depends_on guarantees the application is ready.”** Incorrect. It only controls Terraform's operation order, not service readiness.
+- **“Adding depends_on fixes all cycle errors.”** Incorrect. Additional dependencies can make the graph more complex; cyclic relationships must be redesigned.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Tham chiếu thuộc tính là cách tự nhiên để tạo phụ thuộc ngầm trong Terraform. Khi một resource sử dụng expression như `aws_vpc.main.id`, Terraform vừa lấy được giá trị cần truyền vừa biết resource đó phải được xử lý trước. Cơ chế này hoạt động qua resource, data source, locals và output của module.
+Attribute references are the natural way to create implicit dependencies in Terraform. When a resource uses an expression like `aws_vpc.main.id`, Terraform both obtains the value to pass and knows that resource must be processed first. This mechanism works across resources, data sources, locals, and module outputs.
 
-Các giá trị có thể unknown trong lúc plan nhưng dependency vẫn được xác định từ cấu hình. Hãy dùng tham chiếu thay cho ID hard-code, truyền dữ liệu giữa module bằng input/output, và chỉ dùng `depends_on` khi có quan hệ thật sự không thể biểu diễn bằng dữ liệu. Đồ thị phụ thuộc rõ ràng giúp Terraform sắp xếp thao tác, thực hiện song song các phần độc lập và giảm lỗi do triển khai sai thứ tự.
+Values may be unknown during plan while dependencies are still determined from the configuration. Use references instead of hardcoded IDs, pass data between modules via inputs/outputs, and only use `depends_on` when there is a real relationship that cannot be expressed through data. A clear dependency graph helps Terraform order operations, execute independent parts in parallel, and reduce errors caused by out-of-order deployments.

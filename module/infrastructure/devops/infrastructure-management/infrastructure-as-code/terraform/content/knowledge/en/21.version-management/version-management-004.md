@@ -1,37 +1,37 @@
-# Phân biệt khóa provider với cách cố định phiên bản module
+# Distinguishing provider locking from module version pinning
 
-Terraform sử dụng cả provider và module để xây dựng hạ tầng, nhưng hai loại dependency này được quản lý phiên bản theo những cơ chế khác nhau. Provider là plugin thực hiện giao tiếp với nền tảng đích; Terraform ghi nhận phiên bản provider đã chọn và checksum của package trong file `.terraform.lock.hcl`. Module là tập hợp cấu hình có thể tái sử dụng; phiên bản module từ Registry được giới hạn bằng thuộc tính `version` trong module block, còn module lấy từ Git thường được cố định bằng ref hoặc commit.
+Terraform uses both providers and modules to build infrastructure, but these two dependency types are versioned through different mechanisms. A provider is a plugin that communicates with the target platform; Terraform records the selected provider version and package checksums in `.terraform.lock.hcl`. A module is a reusable set of configuration; module versions from a Registry are constrained via the `version` attribute in the `module` block, while modules fetched from Git are typically pinned using a ref or commit.
 
-Điểm quan trọng là `.terraform.lock.hcl` khóa lựa chọn provider, không khóa phiên bản module. Một cấu hình có thể giữ nguyên provider lock file nhưng vẫn tải phiên bản module mới hơn nếu module version constraint cho phép. Ngược lại, cố định module ở một phiên bản không có nghĩa là provider đã được khóa. Muốn lần triển khai có thể tái lập, cần quản lý riêng cả hai lớp dependency.
+The key point is that `.terraform.lock.hcl` locks provider selections, not module versions. A configuration can keep the same provider lock file while still downloading a newer module version if the module version constraint allows it. Conversely, pinning a module to a single version does not mean providers are locked. For reproducible deployments, both dependency layers must be managed separately.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, việc quản lý phiên bản ảnh hưởng trực tiếp tới khả năng tái lập plan, tính tương thích của resource schema và độ an toàn của nâng cấp. Bài thuộc chương **Quản lý phiên bản**, hướng dẫn phân biệt provider lock với module pinning, lựa chọn constraint phù hợp và kiểm soát quá trình cập nhật dependency trong nhóm và CI/CD.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, version management directly affects plan reproducibility, resource schema compatibility, and upgrade safety. This lesson belongs to the **Version Management** chapter and covers distinguishing provider locking from module pinning, choosing appropriate constraints, and controlling dependency updates across teams and CI/CD.
 
-## 1. Provider và module là hai loại dependency khác nhau
+## 1. Providers and modules are two different types of dependencies
 
-Provider và module có vai trò riêng:
+Providers and modules serve distinct roles:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Terraform CLI | Đọc HCL, xây dựng dependency graph, tạo plan và thực thi thay đổi | Terraform 1.x |
-| Provider | Cung cấp resource, data source và giao tiếp API với nền tảng | `hashicorp/aws`, `hashicorp/azurerm` |
-| Module | Đóng gói các resource, input, output và logic cấu hình để tái sử dụng | Module VPC, module database, module web service |
+| Terraform CLI | Parses HCL, builds the dependency graph, creates plans, and executes changes | Terraform 1.x |
+| Provider | Provides resources, data sources, and platform API communication | `hashicorp/aws`, `hashicorp/azurerm` |
+| Module | Packages resources, inputs, outputs, and configuration logic for reuse | VPC module, database module, web service module |
 
-Provider quyết định cách Terraform hiểu schema của resource và giao tiếp với API của nhà cung cấp cloud. Một phiên bản provider mới có thể thêm thuộc tính, thay đổi validation, sửa lỗi hoặc thay đổi hành vi một số resource.
+Providers determine how Terraform understands resource schemas and communicates with cloud provider APIs. A new provider version can add attributes, change validation, fix bugs, or alter behavior for certain resources.
 
-Module cung cấp cấu hình Terraform được gọi từ root module. Nâng cấp module có thể thay đổi resource block, default input, output contract, provider constraints hoặc dependency nội bộ của module.
+Modules supply Terraform configuration called from a root module. Upgrading a module can change resource blocks, default inputs, output contracts, provider constraints, or internal module dependencies.
 
-Vì thế, khi review dependency, cần trả lời hai câu hỏi riêng:
+Therefore, when reviewing dependencies, two separate questions must be answered:
 
-- Provider nào được chọn, phiên bản nào đang được sử dụng và package có đúng checksum không?
-- Module nào được gọi, source ở đâu và phiên bản hoặc revision nào được sử dụng?
+- Which provider was selected, which version is in use, and do the packages have valid checksums?
+- Which module is called, where is its source, and which version or revision is used?
 
-Không thể dùng một cơ chế duy nhất để trả lời cả hai câu hỏi.
+A single mechanism cannot answer both questions.
 
-## 2. Khóa phiên bản provider bằng required_providers và .terraform.lock.hcl
+## 2. Locking provider versions with required_providers and .terraform.lock.hcl
 
-### 2.1. Khai báo provider source và version constraint
+### 2.1. Declaring provider source and version constraints
 
-Root module khai báo provider cần dùng trong block `terraform.required_providers`:
+A root module declares required providers in the `terraform.required_providers` block:
 
 ```hcl
 terraform {
@@ -46,80 +46,80 @@ terraform {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `aws` là local name mà cấu hình dùng để tham chiếu provider.
-- `hashicorp/aws` là source address trên Terraform Registry.
-- `version` là constraint xác định dải phiên bản được chấp nhận.
-- `required_version` giới hạn phiên bản Terraform CLI có thể chạy cấu hình.
+- `aws` is the local name the configuration uses to reference the provider.
+- `hashicorp/aws` is the source address on the Terraform Registry.
+- `version` is the constraint defining the accepted version range.
+- `required_version` restricts which Terraform CLI versions can run the configuration.
 
-Provider source address và version constraint có ý nghĩa khác nhau. Source address xác định provider nào cần tải; constraint giới hạn các phiên bản tương thích mà Terraform được phép chọn.
+Provider source address and version constraint have different meanings. The source address specifies which provider to download; the constraint restricts compatible versions Terraform is allowed to select.
 
-Child module cũng nên khai báo `required_providers` của những provider mà module sử dụng. Các constraint của root module và child module được kết hợp để Terraform chọn một phiên bản đáp ứng tất cả yêu cầu. Do đó, một module yêu cầu provider mới hơn mức root module cho phép có thể làm quá trình khởi tạo thất bại.
+Child modules should also declare `required_providers` for the providers they use. Constraints across the root module and child modules are combined so Terraform picks one version satisfying all requirements. Consequently, a module requiring a newer provider than the root module allows can cause initialization to fail.
 
-### 2.2. Version constraint xác định phạm vi được phép
+### 2.2. Version constraints define the allowed range
 
-Một số dạng constraint thường gặp:
+Common constraint forms:
 
-| Constraint | Ý nghĩa |
+| Constraint | Meaning |
 |---|---|
-| `>= 5.0.0` | Cho phép phiên bản từ 5.0.0 trở lên |
-| `< 6.0.0` | Không cho phép phiên bản từ 6.0.0 trở lên |
-| `>= 5.0.0, < 6.0.0` | Cho phép các phiên bản từ 5.0.0 đến trước 6.0.0 |
-| `= 5.8.1` | Chỉ cho phép đúng phiên bản 5.8.1 |
-| `~> 5.8` | Cho phép từ 5.8.0 đến trước 6.0.0 |
-| `~> 5.8.1` | Cho phép từ 5.8.1 đến trước 5.9.0 |
+| `>= 5.0.0` | Allows versions from 5.0.0 upward |
+| `< 6.0.0` | Disallows versions 6.0.0 and above |
+| `>= 5.0.0, < 6.0.0` | Allows versions from 5.0.0 up to before 6.0.0 |
+| `= 5.8.1` | Allows only version 5.8.1 |
+| `~> 5.8` | Allows from 5.8.0 up to before 6.0.0 |
+| `~> 5.8.1` | Allows from 5.8.1 up to before 5.9.0 |
 
-Toán tử pessimistic constraint `~>` cho phép cập nhật trong một phạm vi xác định. Số thành phần phiên bản ảnh hưởng tới giới hạn trên: `~> 5.8` rộng hơn `~> 5.8.1`.
+The pessimistic constraint operator `~>` allows updates within a defined scope. The number of version components affects the upper bound: `~> 5.8` is broader than `~> 5.8.1`.
 
-Với provider dùng trong production, constraint cần đủ chặt để tránh nâng cấp ngoài dự kiến nhưng vẫn có lối cập nhật bản vá và bản tương thích. Không nên mặc định dùng constraint quá rộng nếu nhóm chưa có quy trình kiểm thử nâng cấp.
+For providers used in production, constraints should be tight enough to prevent unexpected upgrades while still leaving a path for patches and compatible updates. Avoid defaulting to overly wide constraints if the team does not have an upgrade testing workflow.
 
-### 2.3. Vai trò của .terraform.lock.hcl
+### 2.3. Role of .terraform.lock.hcl
 
-Sau khi chạy `terraform init`, Terraform chọn phiên bản provider phù hợp với các constraint và ghi lựa chọn đó vào `.terraform.lock.hcl` tại root module.
+After running `terraform init`, Terraform selects provider versions matching constraints and records those selections in `.terraform.lock.hcl` at the root module.
 
-Lock file lưu thông tin như:
+The lock file stores details such as:
 
 - Provider source address.
-- Phiên bản provider được chọn.
-- Các version constraint được áp dụng khi lựa chọn.
-- Hash/checksum của các package provider đã xác minh.
+- Selected provider version.
+- Version constraints applied during selection.
+- Verified hashes/checksums of provider packages.
 
-Ví dụ cấu hình có thể khai báo dải phiên bản `>= 5.0.0, < 6.0.0`, nhưng lock file ghi lại một phiên bản cụ thể mà Terraform đã chọn. Khi người khác chạy init với cùng lock file, Terraform sử dụng phiên bản đã khóa nếu phiên bản đó vẫn đáp ứng constraint và package có checksum phù hợp.
+For example, a configuration may declare a range `>= 5.0.0, < 6.0.0`, while the lock file records one specific version Terraform picked. When someone else runs `init` with the same lock file, Terraform uses the locked version if it still satisfies constraints and the package has a matching checksum.
 
-Lock file không thay thế version constraint. Constraint mô tả các phiên bản được chấp nhận; lock file ghi lại phiên bản cụ thể đã được lựa chọn trong cấu hình hiện tại.
+The lock file does not replace version constraints. Constraints describe accepted versions; the lock file records the specific version chosen in the current configuration.
 
-### 2.4. Commit lock file vào Git
+### 2.4. Committing the lock file to Git
 
-`.terraform.lock.hcl` nên được commit cùng mã nguồn root module để các máy phát triển và pipeline dùng chung lựa chọn provider.
+`.terraform.lock.hcl` should be committed alongside the root module source code so development machines and pipelines share provider selections.
 
-Không nên:
+Do not:
 
-- Xóa lock file trong mỗi lần chạy CI.
-- Tự sửa version hoặc hash bằng tay.
-- Bỏ lock file khỏi repository chỉ vì Terraform có thể tự tạo lại.
-- Dùng một lock file từ dự án khác mà không review source và constraint.
-- Xem lock file là nơi lưu credential hoặc provider configuration.
+- Delete the lock file on every CI run.
+- Manually edit versions or hashes.
+- Omit the lock file from the repository just because Terraform can regenerate it.
+- Reuse a lock file from another project without reviewing sources and constraints.
+- Treat the lock file as a place to store credentials or provider configuration.
 
-Khi lock file bị xóa, Terraform có thể chọn phiên bản provider khác trong dải constraint ở lần init tiếp theo. Điều này có thể làm kết quả plan khác nhau giữa máy cá nhân và pipeline.
+When the lock file is deleted, Terraform can pick a different provider version within the constraint range on the next `init`. This can make plan results differ between local machines and pipelines.
 
-Lock file không chứa password cloud, access key hoặc nội dung state. Nó là metadata dependency và checksum để kiểm tra tính toàn vẹn package provider.
+The lock file does not contain cloud passwords, access keys, or state contents. It contains dependency metadata and checksums to verify provider package integrity.
 
-## 3. Hash trong provider lock file bảo vệ điều gì?
+## 3. What do hashes in the provider lock file protect against?
 
-Provider được tải dưới dạng package theo hệ điều hành và kiến trúc. Terraform lưu các checksum đã xác minh để bảo đảm package được cài đặt khớp với package đã được chấp nhận.
+Providers are downloaded as OS- and architecture-specific packages. Terraform stores verified checksums to ensure installed packages match accepted packages.
 
-Hash giúp phát hiện trường hợp package tải về không khớp nội dung đã ghi nhận. Đây là một lớp bảo vệ tính toàn vẹn của dependency, không phải chữ ký thay thế cho toàn bộ quy trình kiểm soát nguồn phát hành.
+Hashes detect when a downloaded package does not match the recorded contents. This is an integrity protection layer for dependencies, not a signature replacing the entire release-source control process.
 
-Một số điểm cần hiểu:
+Key points to understand:
 
-- Một provider có thể có nhiều package cho các nền tảng khác nhau.
-- Lock file có thể chứa nhiều checksum tương ứng với các package/platform.
-- Khi nhóm dùng nhiều hệ điều hành hoặc kiến trúc trong phát triển và CI, cần chuẩn bị checksum cho các nền tảng đó.
-- Không tự tạo hoặc đoán hash; để Terraform lấy và xác minh checksum từ nguồn tin cậy.
-- Không chỉnh sửa hash để làm cho một package không xác định được chấp nhận.
+- A provider can have multiple packages for different platforms.
+- The lock file can contain multiple checksums corresponding to packages/platforms.
+- When a team uses multiple operating systems or architectures across development and CI, prepare checksums for those platforms.
+- Do not fabricate or guess hashes; let Terraform fetch and verify checksums from trusted sources.
+- Do not edit hashes to make an unknown package pass.
 
-Có thể chuẩn bị checksum cho nhiều nền tảng bằng lệnh:
+Checksums for multiple platforms can be prepared with:
 
 ```shell
 terraform providers lock \
@@ -128,53 +128,53 @@ terraform providers lock \
   -platform=windows_amd64
 ```
 
-Lệnh này cập nhật lock file với thông tin checksum cho các nền tảng được yêu cầu. Review diff của lock file và commit thay đổi có chủ đích.
+This command updates the lock file with checksum info for the requested platforms. Review the lock file diff and commit changes intentionally.
 
-## 4. Nâng cấp provider có kiểm soát
+## 4. Controlled provider upgrades
 
-### 4.1. Init thông thường
+### 4.1. Normal init
 
-Khi chạy:
+When running:
 
 ```shell
 terraform init
 ```
 
-Terraform đọc lock file và constraint, sau đó cài phiên bản provider đã khóa nếu vẫn phù hợp. Nếu chưa có lock file, Terraform chọn phiên bản phù hợp với constraint và tạo lock file mới.
+Terraform reads the lock file and constraints, then installs the locked provider version if still valid. If no lock file exists yet, Terraform picks a version matching the constraint and creates a new lock file.
 
-Đây là cách khởi tạo thông thường trên máy phát triển và pipeline. Nếu repository đã có lock file, không cần yêu cầu Terraform tự tìm phiên bản mới ở mọi lần chạy.
+This is the standard initialization on development machines and pipelines. If the repository already has a lock file, there is no need to ask Terraform to look for newer versions on every run.
 
-### 4.2. Dùng -upgrade khi chủ động cập nhật
+### 4.2. Using -upgrade for intentional updates
 
-Khi muốn cập nhật provider lên phiên bản mới hơn nhưng vẫn đáp ứng constraint, dùng:
+When you want to update providers to newer versions that still satisfy constraints, use:
 
 ```shell
 terraform init -upgrade
 ```
 
-Tùy chọn `-upgrade` yêu cầu Terraform bỏ qua lựa chọn provider đã khóa khi tìm phiên bản mới nhất phù hợp với constraint hiện tại. Nó có thể cập nhật lock file và cũng có thể cập nhật module dependency theo các constraint/source đang khai báo.
+The `-upgrade` option tells Terraform to ignore locked provider selections when looking for the newest version matching current constraints. It can update the lock file and can also update module dependencies according to declared constraints/sources.
 
-Vì vậy, không dùng `-upgrade` như một bước mặc định của mọi pipeline triển khai. Nên chạy trong nhánh nâng cấp dependency riêng, review lock file diff, kiểm tra thay đổi module và tạo plan để đánh giá tác động.
+Therefore, do not use `-upgrade` as a default step in every deployment pipeline. Run it in a dedicated dependency upgrade branch, review the lock file diff, inspect module changes, and generate a plan to evaluate impact.
 
-Nếu muốn nâng provider lên phiên bản mới nhưng constraint hiện tại không cho phép, cần cập nhật constraint một cách có chủ đích. Không nên mở rộng constraint chỉ để làm cho init thành công mà chưa kiểm tra compatibility.
+If you want to upgrade a provider to a new version that current constraints do not allow, update the constraint intentionally. Do not widen constraints merely to make `init` succeed without checking compatibility.
 
-### 4.3. Dùng lockfile readonly trong CI
+### 4.3. Using lockfile readonly in CI
 
-Pipeline chỉ triển khai dependency đã được review có thể chạy:
+Pipelines that only deploy reviewed dependencies can run:
 
 ```shell
 terraform init -lockfile=readonly
 ```
 
-Tùy chọn `-lockfile=readonly` yêu cầu Terraform không ghi thay đổi vào dependency lock file. Nếu lock file thiếu hoặc không phù hợp với dependency đang khai báo, init có thể thất bại thay vì âm thầm cập nhật lựa chọn.
+The `-lockfile=readonly` option instructs Terraform not to write changes to the dependency lock file. If the lock file is missing or does not match declared dependencies, `init` fails instead of silently updating selections.
 
-Cách này giúp phát hiện repository chưa cập nhật lock file trước khi chạy plan/apply. Nhóm cần chuẩn bị lock file cho các nền tảng chạy CI và duy trì quy trình cập nhật lock file ở pull request riêng.
+This helps catch repositories that forgot to update their lock file before running `plan`/`apply`. Teams should prepare the lock file for CI platforms and maintain a separate pull request workflow for lock file updates.
 
-## 5. Cố định phiên bản module từ Terraform Registry
+## 5. Pinning module versions from the Terraform Registry
 
-Module từ Terraform Registry có thể khai báo phiên bản trong module block bằng thuộc tính `version`.
+Modules from the Terraform Registry can declare versions in the `module` block via the `version` attribute.
 
-Ví dụ:
+Example:
 
 ```hcl
 module "vpc" {
@@ -186,7 +186,7 @@ module "vpc" {
 }
 ```
 
-Trong ví dụ, module được lấy từ Registry và constraint `5.8.1` chọn phiên bản tương ứng theo cú pháp version constraint của Terraform Registry. Để chỉ chấp nhận chính xác một phiên bản, có thể viết rõ:
+In this example, the module is fetched from the Registry and constraint `5.8.1` selects the matching version per Terraform Registry version constraint syntax. To accept strictly one version, you can write explicitly:
 
 ```hcl
 module "vpc" {
@@ -198,7 +198,7 @@ module "vpc" {
 }
 ```
 
-Với Registry module, có thể dùng dải phiên bản như:
+With Registry modules, ranges can be used such as:
 
 ```hcl
 module "vpc" {
@@ -210,23 +210,23 @@ module "vpc" {
 }
 ```
 
-Dải này cho phép các bản tương thích trong phạm vi đã xác định. Khi init, Terraform chọn phiên bản phù hợp với constraint. Nếu nhóm muốn kết quả triển khai ổn định giữa các lần init, có thể cố định chính xác phiên bản module đã kiểm thử.
+This range allows compatible releases within the defined bounds. During `init`, Terraform picks a version matching the constraint. If the team wants stable deployment results across `init` runs, pin the exact tested module version.
 
-### 5.1. Version của module không nằm trong provider lock file
+### 5.1. Module versions are not stored in the provider lock file
 
-Đây là điểm khác biệt cốt lõi:
+This is a core distinction:
 
-- `.terraform.lock.hcl` ghi nhận lựa chọn provider và checksum provider.
-- Thuộc tính `version` trong module block giới hạn phiên bản module từ Registry.
-- Terraform không ghi phiên bản module Registry vào `.terraform.lock.hcl` như cách nó khóa provider.
+- `.terraform.lock.hcl` records provider selections and provider checksums.
+- The `version` attribute in the `module` block constrains Registry module versions.
+- Terraform does not write Registry module versions into `.terraform.lock.hcl` the way it locks providers.
 
-Do đó, commit lock file không có nghĩa tất cả module đã được pin. Nếu module dùng constraint rộng như `~> 5.0`, lần init với `-upgrade` có thể chọn một phiên bản module mới hơn vẫn nằm trong dải cho phép.
+Thus, committing the lock file does not mean all modules are pinned. If a module uses a broad constraint such as `~> 5.0`, running `init` with `-upgrade` can select a newer module version that still falls inside the allowed range.
 
-Muốn quản lý module ổn định, cần ghi rõ version constraint trong module block và review source/version khi thay đổi.
+For stable module management, set explicit version constraints in `module` blocks and review sources/versions whenever they change.
 
-### 5.2. Cập nhật module Registry
+### 5.2. Updating Registry modules
 
-Khi muốn nâng module, thay đổi version constraint trong module block theo phiên bản mục tiêu, ví dụ:
+When you want to upgrade a module, change the version constraint in the `module` block to the target version, for example:
 
 ```hcl
 module "vpc" {
@@ -238,23 +238,23 @@ module "vpc" {
 }
 ```
 
-Sau đó chạy init để tải phiên bản module đã chọn:
+Then run `init` to download the selected module version:
 
 ```shell
 terraform init
 ```
 
-Đọc changelog và tài liệu của module giữa phiên bản cũ và mới. Kiểm tra input đã bị đổi tên hoặc bỏ, output có thay đổi, resource có thay thế hay provider requirement có tăng hay không.
+Read the module's changelog and documentation between the old and new versions. Check whether inputs were renamed or removed, whether outputs changed, whether resources are replaced, or whether provider requirements increased.
 
-Không nâng module chỉ dựa trên số phiên bản. Một bản phát hành mới có thể chứa thay đổi breaking, thay đổi default hoặc yêu cầu phiên bản provider khác.
+Do not upgrade a module based solely on version numbers. A new release can contain breaking changes, changed defaults, or different provider version requirements.
 
-## 6. Cố định module lấy từ Git và source khác
+## 6. Pinning modules from Git and other sources
 
-Không phải mọi module đều lấy từ Registry. Terraform hỗ trợ module source từ Git, HTTP archive, object storage và đường dẫn local. Cách cố định phiên bản phụ thuộc loại source.
+Not all modules come from a Registry. Terraform supports module sources from Git, HTTP archives, object storage, and local paths. How versions are pinned depends on the source type.
 
-### 6.1. Git tag hoặc commit ref
+### 6.1. Git tags or commit refs
 
-Ví dụ module Git:
+Git module example:
 
 ```hcl
 module "network" {
@@ -264,9 +264,9 @@ module "network" {
 }
 ```
 
-Query parameter `ref` chọn branch, tag hoặc commit mà Git source sẽ checkout. Tag có tên phiên bản dễ đọc và thuận tiện quản lý release, nhưng tag có thể bị di chuyển nếu repository cho phép thay đổi tag.
+The `ref` query parameter selects the branch, tag, or commit that the Git source will check out. Version-named tags are readable and convenient for release management, though tags can be moved if the repository permits modifying tags.
 
-Để cố định nội dung chính xác nhất, có thể dùng commit SHA:
+To pin contents as precisely as possible, use a commit SHA:
 
 ```hcl
 module "network" {
@@ -276,11 +276,11 @@ module "network" {
 }
 ```
 
-Commit SHA xác định một revision cụ thể của repository. Khi cần tái lập chặt chẽ, đây là lựa chọn rõ ràng hơn so với branch có thể tiếp tục thay đổi.
+A commit SHA identifies one specific repository revision. When strict reproducibility is required, this is clearer than a branch that can continue changing.
 
-### 6.2. Branch không phải pin ổn định
+### 6.2. Branches are not stable pins
 
-Ví dụ:
+Example:
 
 ```hcl
 module "network" {
@@ -288,13 +288,13 @@ module "network" {
 }
 ```
 
-Branch `main` có thể trỏ tới commit khác theo thời gian. Hai lần init ở hai thời điểm có thể tải nội dung module khác nhau dù mã root module không đổi.
+The `main` branch can point to different commits over time. Two `init` runs at different times can download different module contents even though the root module code did not change.
 
-Branch phù hợp khi nhóm chủ động theo dõi thay đổi liên tục, chẳng hạn phát triển nội bộ. Với triển khai production, nên dùng tag phát hành được quản lý hoặc commit SHA đã review.
+Branches suit active tracking of continuous changes, such as internal development. For production deployments, use managed release tags or reviewed commit SHAs.
 
-### 6.3. Local module source
+### 6.3. Local module sources
 
-Module local thường được gọi bằng đường dẫn:
+Local modules are usually called via a path:
 
 ```hcl
 module "network" {
@@ -302,35 +302,35 @@ module "network" {
 }
 ```
 
-Đường dẫn local không dùng thuộc tính `version`. Nội dung module được lấy từ mã nguồn tại checkout hiện tại. Vì vậy, phiên bản module gắn với commit hoặc revision của repository chứa root module và module local.
+Local paths do not use the `version` attribute. Module contents come from the source tree at the current checkout. Therefore, the module version is tied to the commit or revision of the repository holding both the root module and local module.
 
-Nếu muốn tái lập, cần kiểm soát commit của toàn bộ repository và các thay đổi trong thư mục module. Không thể cố định module local bằng cách thêm thuộc tính `version` vào module block.
+For reproducibility, track commits across the whole repository and changes inside local module directories. You cannot pin a local module by adding a `version` attribute to the `module` block.
 
-## 7. So sánh provider lock và module version pinning
+## 7. Comparing provider locking and module version pinning
 
-| Tiêu chí | Provider | Module Registry | Module Git |
+| Criterion | Provider | Registry Module | Git Module |
 |---|---|---|---|
-| Nguồn dependency | Provider source address | Module source address | Git URL và subdirectory |
-| Khai báo phạm vi phiên bản | `required_providers.version` | `module.version` | Query `ref` |
-| Cơ chế ghi nhận lựa chọn | `.terraform.lock.hcl` | Version constraint trong cấu hình và metadata tải module | Ref trong source URL |
-| Kiểm tra checksum package | Có trong provider lock file | Không được khóa bằng provider lock file | Không được khóa bằng provider lock file |
-| Cách pin chặt | Constraint và lock file | Exact version constraint | Commit SHA hoặc tag phát hành bất biến theo chính sách |
-| Nâng cấp | `terraform init -upgrade` và review lock file | Cập nhật module version constraint và init | Cập nhật ref/commit |
-| Rủi ro thường gặp | Provider đổi schema hoặc behavior | Module đổi resource/default/input/output | Branch hoặc tag di chuyển tới nội dung khác |
+| Dependency source | Provider source address | Module source address | Git URL and subdirectory |
+| Version scope declaration | `required_providers.version` | `module.version` | `ref` query parameter |
+| Selection recording mechanism | `.terraform.lock.hcl` | Version constraint in config and module download metadata | `ref` in source URL |
+| Package checksum verification | Yes, in provider lock file | Not locked by provider lock file | Not locked by provider lock file |
+| Strict pinning approach | Constraints and lock file | Exact version constraint | Commit SHA or immutable release tag by policy |
+| Upgrade | `terraform init -upgrade` and lock file review | Update module version constraint and `init` | Update `ref`/commit |
+| Common risks | Provider changes schema or behavior | Module changes resources/defaults/inputs/outputs | Branch or tag moves to different contents |
 
-Một cấu hình có thể đồng thời có:
+A single configuration can simultaneously have:
 
-- Provider AWS được khóa ở một phiên bản cụ thể trong `.terraform.lock.hcl`.
-- Module VPC từ Registry được pin ở một phiên bản cụ thể trong module block.
-- Module nội bộ từ Git được pin bằng commit SHA.
+- The AWS provider locked to a specific version in `.terraform.lock.hcl`.
+- A VPC module from the Registry pinned to a specific version in its `module` block.
+- An internal module from Git pinned with a commit SHA.
 
-Ba dependency này cần được review riêng, dù chúng cùng tham gia một lần `terraform plan`.
+All three dependencies must be reviewed separately, even though they participate together in a single `terraform plan`.
 
-## 8. Kết hợp version constraints và lock file trong repository
+## 8. Combining version constraints and lock files in a repository
 
-Một repository Terraform nên quản lý dependency theo một quy ước thống nhất.
+A Terraform repository should manage dependencies using a consistent convention.
 
-Ví dụ:
+Example:
 
 ```text
 terraform-project/
@@ -343,9 +343,9 @@ terraform-project/
     └── network/
 ```
 
-Tệp `versions.tf` khai báo phiên bản Terraform và provider constraint. Module block trong `main.tf` khai báo source và version của module Registry hoặc ref của Git source. Lock file được tạo bởi Terraform và commit vào repository.
+`versions.tf` declares Terraform version and provider constraints. `module` blocks in `main.tf` declare sources and versions for Registry modules or refs for Git sources. The lock file is generated by Terraform and committed to the repository.
 
-Ví dụ khai báo:
+Example declaration:
 
 ```hcl
 terraform {
@@ -368,64 +368,64 @@ module "network" {
 }
 ```
 
-Trong ví dụ, provider constraint cho phép một dải phiên bản; lock file quyết định phiên bản cụ thể đang được sử dụng. Module Registry được pin chính xác bằng thuộc tính version. Hai cơ chế cùng giúp tái lập dependency nhưng không thay thế nhau.
+In this example, the provider constraint allows a range of versions; the lock file decides the specific version currently in use. The Registry module is pinned strictly via the `version` attribute. Both mechanisms work together for dependency reproducibility without replacing each other.
 
-### 8.1. Không xóa lock file khi đổi module source
+### 8.1. Do not delete the lock file when changing module sources
 
-Nếu chỉ đổi module source hoặc version, không cần xóa `.terraform.lock.hcl`. Hãy giữ provider lock file và review thay đổi module độc lập.
+If you only change a module source or version, do not delete `.terraform.lock.hcl`. Keep the provider lock file and review module changes independently.
 
-Nếu module mới yêu cầu provider constraint khác, Terraform sẽ kết hợp constraint mới với yêu cầu hiện có. Khi không có phiên bản provider nào đáp ứng tất cả constraint, init sẽ báo xung đột. Khi đó cần xem xét tương thích giữa module và provider rồi cập nhật constraint có chủ đích.
+If a new module requires different provider constraints, Terraform combines the new constraint with existing requirements. When no provider version satisfies all constraints, `init` reports a conflict. At that point, evaluate compatibility between the module and provider and update constraints intentionally.
 
-### 8.2. Không nhầm .terraform với .terraform.lock.hcl
+### 8.2. Do not confuse .terraform with .terraform.lock.hcl
 
-Hai tên này có ý nghĩa khác nhau:
+These two paths have different meanings:
 
-| Đường dẫn | Nội dung | Quản lý trong Git |
+| Path | Contents | Git management |
 |---|---|---|
-| `.terraform/` | Provider package, module đã tải và metadata làm việc cục bộ | Thường không commit |
-| `.terraform.lock.hcl` | Lựa chọn provider và checksum đã khóa | Nên commit |
-| `terraform.tfstate` | State của local backend | Không commit vào repository dùng chung |
-| `*.tfplan` | Saved plan có thể chứa dữ liệu nhạy cảm | Không commit |
+| `.terraform/` | Provider packages, downloaded modules, and local working metadata | Usually not committed |
+| `.terraform.lock.hcl` | Locked provider selections and checksums | Should be committed |
+| `terraform.tfstate` | Local backend state | Do not commit to shared repositories |
+| `*.tfplan` | Saved plans that may contain sensitive data | Do not commit |
 
-Không xóa `.terraform.lock.hcl` khi dọn thư mục làm việc. Nếu cần làm mới provider hoặc module, dùng lệnh init với tùy chọn phù hợp thay vì xóa metadata và lock file một cách tùy tiện.
+Do not delete `.terraform.lock.hcl` when cleaning the working directory. If you need to refresh providers or modules, run `init` with appropriate flags rather than deleting metadata and lock files indiscriminately.
 
-## 9. Quy trình nâng cấp dependency có kiểm soát
+## 9. Controlled dependency upgrade workflow
 
-Nâng cấp provider và module nên là một thay đổi có thể review, không phải tác dụng phụ của mỗi lần triển khai.
+Upgrading providers and modules should be a reviewable change, not a side effect of every deployment.
 
-Một quy trình tham khảo:
+Reference workflow:
 
-1. **Xác định mục tiêu:** cần sửa lỗi provider, cập nhật tính năng module hay đáp ứng compatibility/security requirement.
-2. **Ghi nhận phiên bản hiện tại:** xem provider trong lock file và module version/ref trong cấu hình.
-3. **Đọc release notes:** kiểm tra breaking changes, deprecated input, resource behavior và yêu cầu phiên bản.
-4. **Cập nhật constraint hoặc ref:** chỉ thay đổi dependency cần nâng cấp.
-5. **Chạy init có chủ đích:** dùng `-upgrade` khi cần cập nhật provider hoặc module theo constraint; nếu chỉ đổi module pin chính xác, init thông thường thường đủ.
-6. **Review dependency diff:** kiểm tra `.terraform.lock.hcl`, module source/version và provider requirements.
-7. **Validate và plan:** kiểm tra cấu hình và các hành động create/update/delete/replace.
-8. **Kiểm thử môi trường phù hợp:** thử module/provider mới trên môi trường development hoặc staging trước khi triển khai production.
-9. **Phê duyệt thay đổi:** gắn review với commit và plan artifact tương ứng.
-10. **Triển khai và theo dõi:** kiểm tra output, log và hành vi resource sau apply.
+1. **Define the goal:** whether fixing a provider bug, updating a module feature, or meeting a compatibility/security requirement.
+2. **Record current versions:** inspect providers in the lock file and module versions/refs in configuration.
+3. **Read release notes:** check breaking changes, deprecated inputs, resource behavior, and version requirements.
+4. **Update constraints or refs:** only change the dependencies being upgraded.
+5. **Run init intentionally:** use `-upgrade` when updating providers or modules within constraints; if only changing an exact module pin, a normal `init` usually suffices.
+6. **Review dependency diffs:** inspect `.terraform.lock.hcl`, module sources/versions, and provider requirements.
+7. **Validate and plan:** check configuration and create/update/delete/replace actions.
+8. **Test in an appropriate environment:** try the new module/provider in development or staging before deploying to production.
+9. **Approve changes:** tie the review to the corresponding commit and plan artifact.
+10. **Deploy and monitor:** inspect outputs, logs, and resource behavior after `apply`.
 
-Không nên nâng đồng thời nhiều provider và module lớn nếu không cần thiết. Khi có lỗi sau nâng cấp, thay đổi nhỏ và tách biệt giúp xác định dependency nào gây ra khác biệt.
+Avoid upgrading multiple major providers and modules at once if unnecessary. When an error occurs after an upgrade, small, isolated changes make it clear which dependency caused the difference.
 
-### 9.1. Review những gì trong pull request nâng cấp?
+### 9.1. What to review in an upgrade pull request?
 
-Một pull request dependency nên thể hiện:
+A dependency pull request should show:
 
-- Provider source và version constraint cũ/mới.
-- Phiên bản provider cũ/mới trong lock file.
-- Module source và version/ref cũ/mới.
-- Lý do nâng cấp và release notes liên quan.
-- Thay đổi input/output contract.
-- Thay đổi resource schema, default hoặc lifecycle.
-- Kết quả validate, plan và kiểm thử cần thiết.
-- Tác động tới state, replacement, downtime hoặc migration nếu có.
+- Old and new provider sources and version constraints.
+- Old and new provider versions in the lock file.
+- Old and new module sources and versions/refs.
+- Reason for upgrading and relevant release notes.
+- Input/output contract changes.
+- Resource schema, default, or lifecycle changes.
+- Validation, plan, and required test results.
+- Impact on state, replacements, downtime, or migrations if any.
 
-Đặc biệt, xem plan có đề xuất thay thế resource đang chứa dữ liệu hoặc tài nguyên quan trọng hay không. Một nâng cấp module có thể thay đổi nhiều resource ngay cả khi root module chỉ đổi một dòng version.
+In particular, check whether the plan proposes replacing resources holding data or critical assets. A module upgrade can alter many resources even when the root module only changes a single version line.
 
-## 10. CI/CD và tính tái lập dependency
+## 10. CI/CD and dependency reproducibility
 
-CI/CD nên dùng cùng source revision, provider lock file và module pinning đã được review. Một pipeline triển khai có thể thực hiện:
+CI/CD should use the same reviewed source revision, provider lock file, and module pinning. A deployment pipeline may run:
 
 ```shell
 terraform init -lockfile=readonly
@@ -433,53 +433,53 @@ terraform validate
 terraform plan -out=tfplan
 ```
 
-Trong bước init:
+During the `init` step:
 
-- Terraform dùng provider version đã khóa.
-- Module Registry được tải theo version constraint trong module block.
-- Git module được lấy theo ref đã khai báo.
-- Lock file không bị thay đổi âm thầm do tùy chọn readonly.
+- Terraform uses locked provider versions.
+- Registry modules are downloaded per version constraints in `module` blocks.
+- Git modules are fetched per declared `ref`.
+- The lock file is not silently modified because of the `readonly` option.
 
-Nếu lock file chưa có checksum cho nền tảng chạy CI, hãy cập nhật lock file trước trong pull request bằng lệnh phù hợp, chẳng hạn `terraform providers lock` với platform tương ứng. Không giải quyết bằng cách bỏ lock file khỏi repository.
+If the lock file lacks checksums for the CI runner platform, update the lock file beforehand in a pull request using the appropriate command, such as `terraform providers lock` with the relevant platforms. Do not work around it by removing the lock file from the repository.
 
-Bước apply cần dùng plan artifact đã review theo quy trình triển khai của nhóm. Việc khóa dependency giúp kết quả plan ổn định hơn, nhưng không tự bảo đảm mọi yếu tố bên ngoài đều bất biến. Data source có thể trả về dữ liệu khác theo thời điểm; API cloud, remote state, credential, biến môi trường và cấu hình backend cũng có thể ảnh hưởng kết quả.
+The `apply` step should use the reviewed plan artifact per the team's deployment process. Locking dependencies makes plan results more stable, though it does not by itself guarantee all external factors are immutable. Data sources can return different data over time; cloud APIs, remote state, credentials, environment variables, and backend configurations can also affect outcomes.
 
-Vì vậy, để tái lập một lần triển khai, cần lưu cả commit, lock file, module refs, input variables, Terraform CLI version, backend/workspace và plan artifact theo chính sách bảo mật phù hợp.
+Therefore, to reproduce a deployment, record the commit, lock file, module refs, input variables, Terraform CLI version, backend/workspace, and plan artifact under appropriate security policies.
 
-## 11. Lỗi thường gặp khi quản lý phiên bản
+## 11. Common errors in version management
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Provider được nâng cấp ngoài dự kiến | Lock file bị xóa hoặc chạy init với `-upgrade` | Khôi phục lock file đã review và kiểm soát lần nâng cấp |
-| Init báo không có provider version phù hợp | Constraint từ root và child module xung đột | Kiểm tra toàn bộ required_providers và chọn dải tương thích |
-| Module Registry thay đổi sau lần init | Module dùng constraint rộng và không có lock file module tương ứng | Pin exact version hoặc thu hẹp constraint |
-| Git module thay đổi dù source không đổi | Source dùng branch hoặc tag có thể di chuyển | Pin commit SHA hoặc tag bất biến theo quy trình phát hành |
-| CI báo lock file cần cập nhật | Lock file thiếu platform checksum hoặc không khớp dependency | Cập nhật lock file có chủ đích và commit |
-| CI không được phép ghi lock file | Dùng `-lockfile=readonly` nhưng file chưa được chuẩn bị | Cập nhật lock file trong pull request dependency |
-| Nâng provider làm plan thay đổi lớn | Schema hoặc behavior của provider đã đổi | Đọc release notes, tách nâng cấp và review từng resource diff |
-| Nâng module làm resource replacement | Module đổi resource arguments, defaults hoặc cấu trúc | Kiểm tra changelog, moved block và kế hoạch migration |
-| Nghĩ rằng lock file cố định module | Nhầm phạm vi của `.terraform.lock.hcl` | Pin module bằng version constraint hoặc Git ref |
-| Module local không có version | Local source không hỗ trợ thuộc tính version | Quản lý module local theo commit/revision của repository |
+| Provider upgraded unexpectedly | Lock file was deleted or `init` ran with `-upgrade` | Restore the reviewed lock file and control upgrades |
+| `init` reports no matching provider version | Constraints from root and child modules conflict | Inspect all `required_providers` and pick a compatible range |
+| Registry module changes after `init` | Module uses a broad constraint and lacks an equivalent lock file | Pin exact version or narrow the constraint |
+| Git module changes even though source did not change | Source uses a branch or movable tag | Pin a commit SHA or an immutable tag per release process |
+| CI reports lock file needs updating | Lock file lacks platform checksums or mismatches dependencies | Update the lock file intentionally and commit |
+| CI is not allowed to write lock file | `-lockfile=readonly` is used before the file was prepared | Update the lock file in a dependency pull request |
+| Provider upgrade causes large plan changes | Provider schema or behavior changed | Read release notes, isolate the upgrade, and review each resource diff |
+| Module upgrade causes resource replacement | Module changed resource arguments, defaults, or structure | Check changelog, `moved` blocks, and migration plan |
+| Thinking the lock file pins modules | Misunderstanding the scope of `.terraform.lock.hcl` | Pin modules using version constraints or Git refs |
+| Local module has no version | Local sources do not support the `version` attribute | Manage local modules via repository commits/revisions |
 
 ## Checklist
 
-- [ ] Đã khai báo provider source address và version constraint trong required_providers.
-- [ ] Root và child module có provider constraints tương thích.
-- [ ] Đã commit `.terraform.lock.hcl` vào repository.
-- [ ] Lock file được tạo và cập nhật bằng Terraform, không sửa hash thủ công.
-- [ ] Đã chuẩn bị checksum cho các nền tảng CI/developer cần hỗ trợ.
-- [ ] Đã phân biệt provider lock file với module version constraint.
-- [ ] Module Registry có source và version constraint rõ ràng.
-- [ ] Module Git dùng ref đã review; production ưu tiên commit SHA hoặc tag bất biến.
-- [ ] Module local được quản lý theo commit/revision của repository.
-- [ ] Không dựa vào `.terraform/` để làm dependency lock file dùng chung.
-- [ ] Chỉ dùng `terraform init -upgrade` trong quy trình nâng cấp có chủ đích.
-- [ ] CI dùng lock file readonly khi phù hợp.
-- [ ] Đã review release notes, input/output contract và provider compatibility.
-- [ ] Đã xem plan để phát hiện replacement hoặc thay đổi ngoài ý muốn.
-- [ ] Đã ghi nhận commit, Terraform version, provider lock và module refs cho lần triển khai.
+- [ ] Provider source addresses and version constraints are declared in `required_providers`.
+- [ ] Root and child modules have compatible provider constraints.
+- [ ] `.terraform.lock.hcl` is committed to the repository.
+- [ ] The lock file is generated and updated by Terraform, without manually editing hashes.
+- [ ] Checksums are prepared for all CI/developer platforms that must be supported.
+- [ ] Provider lock files are distinguished from module version constraints.
+- [ ] Registry modules have explicit sources and version constraints.
+- [ ] Git modules use reviewed refs; production prefers commit SHAs or immutable tags.
+- [ ] Local modules are managed via repository commits/revisions.
+- [ ] `.terraform/` is not relied on as a shared dependency lock file.
+- [ ] `terraform init -upgrade` is only used in intentional upgrade workflows.
+- [ ] CI uses read-only lock file mode where appropriate.
+- [ ] Release notes, input/output contracts, and provider compatibility have been reviewed.
+- [ ] Plans have been inspected to catch unexpected replacements or changes.
+- [ ] Commits, Terraform version, provider lock, and module refs are recorded for deployments.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform Dependency Lock File](https://developer.hashicorp.com/terraform/language/files/dependency-lock)
 - [Terraform CLI: init](https://developer.hashicorp.com/terraform/cli/commands/init)

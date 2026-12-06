@@ -1,73 +1,73 @@
-# Phụ thuộc nhị phân, thư viện hệ thống và lỗi exec format error
+# Binary Dependencies, System Libraries, and exec format error
 
-Một image Docker có thể build thành công trên laptop `amd64`, được đẩy lên registry và tải về máy chủ `arm64`, nhưng container vừa khởi động đã lỗi `exec format error`. Một trường hợp khác: file binary có mặt, quyền execute đã được cấp, kiến trúc CPU cũng đúng nhưng runtime báo `no such file or directory`. Có khi ứng dụng Node.js chạy tốt trên Debian nhưng module native lại không nạp được khi chuyển sang Alpine.
+A Docker image can build cleanly on an `amd64` laptop, push to a registry, and pull onto an `arm64` server, yet fail on startup with `exec format error`. Another scenario: the binary exists, execute permission is granted, the CPU architecture even matches, yet the runtime reports `no such file or directory`. Sometimes a Node.js app runs fine on Debian yet its native module fails to load after switching to Alpine.
 
-Những lỗi đó thường liên quan đến **nền tảng đích (OS/architecture/variant)**, **định dạng executable**, **dynamic loader**, **shared library**, hoặc **cách sao chép artifact giữa các stage**. Chạy được `docker build` không bảo đảm artifact cuối chạy được trên mọi máy; cần xác định binary được biên dịch cho nền tảng nào và runtime image có đúng những thành phần binary cần hay không.
+These errors typically relate to the **target platform (OS/architecture/variant)**, **executable format**, **dynamic loader**, **shared libraries**, or **how artifacts are copied between stages**. Running `docker build` cleanly does not guarantee the final artifact runs on every machine; you must determine which platform the binary was compiled for and whether the runtime image holds the exact components the binary requires.
 
-Bài học nằm trong chương **Đa nền tảng** của Docker, kết hợp kiến thức Docker Engine, image/manifest, Dockerfile, BuildKit/Buildx, multi-stage build, network, volume, giới hạn tài nguyên và bảo mật chuỗi cung ứng. Trọng tâm là hiểu nguyên nhân và chẩn đoán được lỗi, không chỉ thử đi thử lại `--platform`.
+This lesson belongs to the **Multi-Platform Builds** chapter of Docker, combining Docker Engine, images/manifests, Dockerfiles, BuildKit/Buildx, multi-stage builds, networking, volumes, resource limits, and supply chain security. The focus is on understanding root causes and diagnosing errors rather than blindly retrying `--platform`.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `linux/amd64`, `linux/arm64`, `linux/arm/v7` và vai trò của OS/architecture/variant.
-- Giải thích khác nhau giữa lỗi `exec format error`, thiếu ELF interpreter, thiếu shared library, sai libc và lỗi permission.
-- Đọc metadata image, multi-platform manifest và thông tin kiến trúc của binary.
-- Dùng Buildx, biến `BUILDPLATFORM`/`TARGETPLATFORM`/`TARGETOS`/`TARGETARCH` và cross-compilation với Go.
-- Hiểu giới hạn của QEMU emulation, native builders và trường hợp native dependency phải được build cho đúng platform.
-- Thiết kế runtime stage có đúng binary, shared libraries, CA certificates, thư mục ghi và quyền thực thi.
-- Kiểm thử từng platform thay vì kết luận chỉ từ việc build/push thành công.
+- Distinguish `linux/amd64`, `linux/arm64`, `linux/arm/v7`, and the roles of OS/architecture/variant.
+- Explain the differences among `exec format error`, missing ELF interpreter, missing shared library, wrong libc, and permission errors.
+- Read image metadata, multi-platform manifests, and binary architecture details.
+- Use Buildx, `BUILDPLATFORM`/`TARGETPLATFORM`/`TARGETOS`/`TARGETARCH`, and Go cross-compilation.
+- Understand QEMU emulation limits, native builders, and when native dependencies must be built for the right platform.
+- Design runtime stages containing the proper binary, shared libraries, CA certificates, writable directories, and execute permissions.
+- Test per platform instead of drawing conclusions solely from a successful build/push.
 
-## 1. Ba lớp tương thích phải khớp nhau
+## 1. Three Compatibility Layers Must Align
 
-Một ứng dụng thực thi trong container phụ thuộc ít nhất ba lớp:
+An application executing inside a container relies on at least three layers:
 
-1. **Image platform:** OS và kiến trúc mà manifest/image config khai báo, ví dụ `linux/amd64`.
-2. **Binary platform:** hệ điều hành, CPU ISA và ABI mà chương trình thực sự được biên dịch cho, ví dụ ELF x86-64 Linux hoặc ELF AArch64 Linux.
-3. **Runtime dependencies:** dynamic loader, libc, các file `.so`, chứng chỉ CA, dữ liệu timezone/locale, interpreter và những file khác mà ứng dụng cần.
+1. **Image platform:** OS and architecture declared by the manifest/image config, e.g., `linux/amd64`.
+2. **Binary platform:** operating system, CPU ISA, and ABI the program was actually compiled for, e.g., ELF x86-64 Linux or ELF AArch64 Linux.
+3. **Runtime dependencies:** dynamic loader, libc, `.so` files, CA certificates, timezone/locale data, interpreters, and other files the app needs.
 
-Ba lớp không phải lúc nào cũng được Docker kiểm tra hoàn chỉnh trong lúc build. Một Dockerfile có thể copy một binary ARM vào image có metadata `linux/amd64`. Manifest trỏ tới image hợp lệ nhưng kernel không chạy được binary trên host x86-64 khi không có tầng emulation tương thích.
+Docker does not always verify all three layers completely at build time. A Dockerfile can copy an ARM binary into an image whose metadata claims `linux/amd64`. The manifest points to a valid image, yet the kernel cannot run the binary on an x86-64 host without a compatible emulation layer.
 
 ~~~mermaid
 flowchart TD
-    A["docker run / Compose"] --> B["Chọn image theo OS/arch/variant"]
-    B --> C["Runtime khởi động ENTRYPOINT/CMD"]
-    C --> D{"Executable đúng CPU/OS/định dạng?"}
-    D -->|Không| E["exec format error hoặc lỗi loader khác"]
-    D -->|Có| F{"Interpreter và shared libs tồn tại?"}
-    F -->|Không| G["No such file, shared-library load error"]
-    F -->|Có| H{"Permission và runtime config hợp lệ?"}
-    H -->|Không| I["Permission denied / lỗi cấu hình"]
-    H -->|Có| J["Ứng dụng bắt đầu chạy"]
+    A["docker run / Compose"] --> B["Select image by OS/arch/variant"]
+    B --> C["Runtime starts ENTRYPOINT/CMD"]
+    C --> D{"Executable matches CPU/OS/format?"}
+    D -->|No| E["exec format error or other loader error"]
+    D -->|Yes| F{"Interpreter and shared libs exist?"}
+    F -->|No| G["No such file, shared-library load error"]
+    F -->|Yes| H{"Permissions and runtime config valid?"}
+    H -->|No| I["Permission denied / config error"]
+    H -->|Yes| J["Application starts running"]
 ~~~
 
-Image nhỏ không phải lúc nào cũng tốt hơn nếu thiếu dependency. Một Dockerfile multi-stage chỉ nên copy **đủ** artifact và dữ liệu runtime, chứ không mặc định chỉ copy một file binary là chạy được.
+A smaller image is not always better if dependencies are missing. A multi-stage Dockerfile should copy **sufficient** artifacts and runtime data rather than assuming copying a single binary file always works.
 
-## 2. OS/architecture/variant là gì?
+## 2. What Is OS/Architecture/Variant?
 
-Trong Docker, platform thường viết theo dạng:
+In Docker, a platform is typically written as:
 
 ~~~text
 os/architecture[/variant]
 ~~~
 
-Ví dụ:
+Examples:
 
-| Platform | Ý nghĩa phổ biến | Lưu ý |
+| Platform | Common Meaning | Notes |
 | --- | --- | --- |
-| `linux/amd64` | Linux, kiến trúc x86-64 | Thường gặp trên máy chủ Intel/AMD |
-| `linux/arm64` | Linux, AArch64 64-bit | Máy chủ ARM, một số máy phát triển ARM |
-| `linux/arm/v7` | Linux, ARM 32-bit variant v7 | **Không** tương đương arm64 |
-| `linux/386` | Linux, x86 32-bit | Phải có image và chương trình tương thích |
-| `windows/amd64` | Windows containers trên x86-64 | Không thể mặc định chạy như Linux container |
+| `linux/amd64` | Linux, x86-64 architecture | Common on Intel/AMD servers |
+| `linux/arm64` | Linux, 64-bit AArch64 | ARM servers, some ARM developer machines |
+| `linux/arm/v7` | Linux, 32-bit ARM variant v7 | **Not** equivalent to arm64 |
+| `linux/386` | Linux, 32-bit x86 | Must have compatible image and program |
+| `windows/amd64` | Windows containers on x86-64 | Cannot run by default as a Linux container |
 
-Tên `amd64` là tên kiến trúc theo quy ước Docker/Go; CPU thực tế có thể do Intel hoặc AMD sản xuất. `arm64` là 64-bit, khác hoàn toàn `arm/v7` 32-bit. Platform không chỉ là loại CPU: `windows/amd64` và `linux/amd64` đều x86-64 nhưng khác hệ điều hành, định dạng executable và API runtime.
+The name `amd64` is an architecture name per Docker/Go convention; the physical CPU can be made by Intel or AMD. `arm64` is 64-bit, completely distinct from 32-bit `arm/v7`. Platform is not merely CPU type: `windows/amd64` and `linux/amd64` are both x86-64 yet differ in operating system, executable format, and runtime API.
 
-**Host platform, build platform và target platform có thể khác nhau.** Ví dụ laptop ARM64 chạy Docker Desktop, builder có thể thực hiện build cho `linux/arm64` tại chỗ, hoặc dùng cross-compiler để tạo binary `linux/amd64`. Khi có QEMU emulation, một phần lệnh build `amd64` còn có thể chạy trên host ARM64 dù không native.
+**Host platform, build platform, and target platform can differ.** For instance, on an ARM64 laptop running Docker Desktop, the builder can build locally for `linux/arm64`, or use a cross-compiler to produce a `linux/amd64` binary. With QEMU emulation, parts of an `amd64` build can even run on an ARM64 host despite not being native.
 
-### 2.1. Docker Engine, Docker Desktop và host
+### 2.1. Docker Engine, Docker Desktop, and host
 
-Docker Desktop trên Windows/macOS chạy Linux containers qua backend Linux/VM. Vì thế `uname -m` trong container hay PID từ `docker inspect` phản ánh môi trường Linux/backend đang thực thi, không nhất thiết là tên CPU hay tiến trình của host Windows theo cách người dùng kỳ vọng.
+Docker Desktop on Windows/macOS runs Linux containers through a Linux/VM backend. Thus `uname -m` inside a container or PIDs from `docker inspect` reflect the executing Linux/backend environment, not necessarily the Windows host's CPU string or processes as a user might expect.
 
-Các lệnh tham khảo:
+Reference commands:
 
 ~~~bash
 docker version
@@ -76,11 +76,11 @@ docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-`docker info` cho biết OS/architecture của Docker Engine. `docker buildx ls` liệt kê builder, driver và các platform được ghi nhận; `docker buildx inspect --bootstrap` khởi tạo/kiểm tra builder đang chọn. Danh sách platform được quảng bá **chưa phải bằng chứng** mọi ứng dụng trên platform đó sẽ chạy đúng, nhất là khi cần emulator hoặc native libraries riêng.
+`docker info` reports the Docker Engine's OS/architecture. `docker buildx ls` lists builders, drivers, and recorded platforms; `docker buildx inspect --bootstrap` initializes/inspects the active builder. An advertised platform list **is not proof** every application on that platform will run cleanly, especially when emulators or custom native libraries are needed.
 
-## 3. Manifest list / OCI image index chọn đúng biến thể như thế nào?
+## 3. How Does a Manifest List / OCI Image Index Pick the Right Variant?
 
-Một tag image đa nền tảng có thể trỏ tới **OCI image index** hoặc Docker manifest list. Index chứa nhiều descriptor tới image manifests cho các platform. Khi pull/run, client và Engine thường chọn biến thể thích hợp với platform được yêu cầu và khả năng runtime.
+A multi-platform image tag can point to an **OCI image index** or Docker manifest list. The index contains multiple descriptors pointing to per-platform image manifests. On pull/run, client and Engine typically select the variant matching the requested platform and runtime capabilities.
 
 ~~~mermaid
 flowchart TD
@@ -88,86 +88,86 @@ flowchart TD
     B --> C["linux/amd64 manifest"]
     B --> D["linux/arm64 manifest"]
     B --> E["linux/arm/v7 manifest"]
-    C --> F["Config + layers x86-64"]
-    D --> G["Config + layers AArch64"]
-    E --> H["Config + layers ARMv7"]
+    C --> F["x86-64 Config + layers"]
+    D --> G["AArch64 Config + layers"]
+    E --> H["ARMv7 Config + layers"]
 ~~~
 
-Một tag **không bắt buộc** là multi-platform. Nó có thể chỉ trỏ tới image một platform. Việc nhiều platform có mặt trong index cũng không chứng minh các binary thực tế bên trong từng image đúng kiến trúc, vì một Dockerfile có thể copy sai artifact.
+A tag **does not have to** be multi-platform. It can point solely to a single-platform image. Having multiple platforms listed in an index also does not prove the actual binaries inside each image match the architecture, because a Dockerfile might copy the wrong artifact.
 
-Các lệnh cần biết:
+Commands to know:
 
 ~~~bash
 docker buildx imagetools inspect alpine:3.21
 docker image inspect --format '{{.Os}}/{{.Architecture}}' alpine:3.21
 ~~~
 
-Lệnh thứ nhất xem manifest/metadata đa nền tảng từ image tham chiếu (thường là registry); lệnh thứ hai xem **biến thể image có trong image store cục bộ**, phụ thuộc image mà bạn đã pull và backend/image store. Chúng không phải hai cách trả về cùng một danh sách.
+The first command inspects multi-platform manifests/metadata from the referenced image (typically a registry); the second inspects **the image variant in the local image store**, depending on what you pulled and the backend/image store. They do not return the exact same list.
 
-Nếu chưa có `alpine:3.21` trong local store, hãy pull image trước; `docker buildx imagetools inspect` cần có khả năng truy cập nguồn registry. Không suy ra image chỉ có một architecture chỉ vì `docker image inspect` hiển thị một giá trị `Architecture`.
+If `alpine:3.21` is not yet in the local store, pull the image first; `docker buildx imagetools inspect` requires access to the registry source. Do not conclude an image supports only one architecture merely because `docker image inspect` displays one `Architecture` value.
 
-### 3.1. --platform làm gì và không làm gì?
+### 3.1. What does `--platform` do and not do?
 
 ~~~bash
 docker pull --platform linux/amd64 alpine:3.21
 docker run --rm --platform linux/amd64 alpine:3.21 uname -m
 ~~~
 
-`--platform` yêu cầu chọn image/variant cho một platform. Nó **không tự biến** CPU ARM thành CPU x86-64, cũng không cross-compile lại ứng dụng bị đóng gói sai. Nếu host không chạy native platform này, cần emulation như QEMU đã được cấu hình, hoặc chạy trên host phù hợp. Trên một số môi trường, pull thành công nhưng `docker run` vẫn thất bại khi bắt đầu thực thi.
+`--platform` requests selecting the image/variant for a platform. It **does not turn** an ARM CPU into an x86-64 CPU, nor recompile a mispackaged application. If the host does not run that platform natively, configured emulation like QEMU is needed, or a matching host must be used. On some setups, pull succeeds yet `docker run` still fails when execution begins.
 
-Không dùng `--platform` để che lỗi đóng gói. Nếu image được gắn tag `linux/arm64` nhưng binary bên trong là x86-64, phải sửa **bản build của image** chứ không chỉ thay cờ runtime.
+Do not use `--platform` to mask packaging bugs. If an image is tagged `linux/arm64` yet contains an x86-64 binary, fix **the image build** rather than just swapping runtime flags.
 
-## 4. exec format error: lỗi xảy ra ở đâu?
+## 4. `exec format error`: Where Does the Error Occur?
 
-Một thông báo thường gặp:
+A common message:
 
 ~~~text
 exec /app/server: exec format error
 ~~~
 
-Trên Linux, lỗi dạng này thường xuất hiện khi kernel/runtime không nhận diện executable phù hợp để chạy: ví dụ binary ELF biên dịch cho CPU khác, executable không đúng định dạng cho môi trường hiện tại, hoặc một script thiếu shebang phù hợp khi được thực thi trực tiếp. Nó cũng có thể xuất hiện khi chạy một chương trình qua emulation chưa được cấu hình.
+On Linux, this kind of error typically appears when the kernel/runtime does not recognize a runnable executable: for example, an ELF binary compiled for another CPU, an executable in the wrong format for the current environment, or a script missing a proper shebang when executed directly. It can also appear when running a program via unconfigured emulation.
 
-Các nhóm nguyên nhân:
+Cause categories:
 
-| Nguyên nhân | Ví dụ | Hướng xác minh |
+| Cause | Example | How to Verify |
 | --- | --- | --- |
-| CPU architecture sai | ELF AArch64 trên Linux x86-64 không có emulator | `file`, `readelf -h` của binary, so với platform chạy |
-| OS/binary format sai | File Mach-O macOS hoặc PE Windows trong Linux container | Kiểm tra file format và cách biên dịch |
-| Image metadata không khớp artifact | Image khai báo `arm64` nhưng `COPY` nhầm binary `amd64` | Kiểm tra cả image config **và** ELF header |
-| Script không có shebang | `ENTRYPOINT ["/app/start.sh"]` nhưng file không bắt đầu `#!` | Kiểm tra dòng đầu script và quyền execute |
-| Emulation chưa sẵn sàng | Chạy ARM64 trên máy x86-64 mà binfmt/QEMU không hỗ trợ | Thử trên native ARM64; kiểm tra builder và binfmt |
-| Script/binary bị hỏng hoặc tải sai | File HTML/response lỗi được lưu với tên executable | Kiểm tra loại file và checksum nguồn |
+| Wrong CPU architecture | AArch64 ELF on Linux x86-64 without emulator | `file`, `readelf -h` on binary vs. runtime platform |
+| Wrong OS/binary format | macOS Mach-O or Windows PE file in a Linux container | Inspect file format and build method |
+| Image metadata mismatches artifact | Image declares `arm64` yet `COPY`ed an `amd64` binary by mistake | Check both image config **and** ELF header |
+| Script without shebang | `ENTRYPOINT ["/app/start.sh"]` yet file does not begin with `#!` | Inspect first line of script and execute bit |
+| Emulation not ready | Running ARM64 on x86-64 without binfmt/QEMU support | Test on native ARM64; inspect builder and binfmt |
+| Corrupted or wrongly downloaded script/binary | HTML/error response saved under executable filename | Check file type and source checksum |
 
-**Không phải mọi lỗi khởi chạy đều là exec format error.** Nếu binary đúng kiến trúc nhưng dynamic loader được ghi trong ELF không tồn tại, Linux thường trả lỗi dạng `no such file or directory`. Nếu loader có nhưng thư viện phụ thuộc bị thiếu, thông báo có thể là `error while loading shared libraries`. Nếu file không có quyền chạy, thông báo là `permission denied`. Cần đọc **nguyên văn lỗi** và theo thứ tự kiểm tra, không sửa tất cả bằng `chmod +x`.
+**Not every startup error is an `exec format error`.** If the binary has the right architecture yet the dynamic loader listed in ELF does not exist, Linux typically returns an error like `no such file or directory`. If the loader exists yet a required library is missing, the message may be `error while loading shared libraries`. If the file lacks execute permission, the message is `permission denied`. Read the **exact error text** and follow an ordered inspection rather than trying to fix everything with `chmod +x`.
 
-### 4.1. Phân biệt một số thông báo phổ biến
+### 4.1. Distinguishing common error messages
 
-| Triệu chứng | Giả thuyết chính | Kiểm tra |
+| Symptom | Primary Hypothesis | Check |
 | --- | --- | --- |
-| `exec format error` | Sai architecture/OS/định dạng; script thiếu shebang | Header ELF, dòng đầu script, platform |
-| `no such file or directory` dù file có | Thiếu interpreter/ELF loader; đường dẫn sai; CRLF trong shebang | `readelf -l`, `file`, ký tự cuối dòng |
-| `error while loading shared libraries: libX.so...` | Thiếu shared library hoặc search path | `ldd`/`readelf -d` trên môi trường tương thích |
-| `Permission denied` | Thiếu execute bit, quyền thư mục, mount `noexec` hoặc policy | `ls -l`, `id`, mount/LSM |
-| `exec user process caused: ...` | Chuỗi lỗi từ runtime, nguyên nhân nằm sau dấu hai chấm | Đọc phần lỗi cụ thể |
-| `Illegal instruction` | Binary dùng CPU instruction không có trên CPU mục tiêu | Cờ compiler, ISA baseline, platform thật |
-| `Cannot find module` hoặc `invalid ELF header` trong Node | Native addon sai ABI/platform hoặc file bị hỏng | `node_modules`, Node ABI, libc, arch |
-| `GLIBC_2.xx not found` | Phiên bản glibc trên runtime quá cũ so với binary | Phiên bản glibc cần và có sẵn |
+| `exec format error` | Wrong architecture/OS/format; script missing shebang | ELF header, script first line, platform |
+| `no such file or directory` even when file exists | Missing interpreter/ELF loader; bad path; CRLF in shebang | `readelf -l`, `file`, line endings |
+| `error while loading shared libraries: libX.so...` | Missing shared library or search path | `ldd`/`readelf -d` in compatible environment |
+| `Permission denied` | Missing execute bit, directory permissions, `noexec` mount, or policy | `ls -l`, `id`, mount/LSM |
+| `exec user process caused: ...` | Runtime error chain; root cause follows the colon | Read the specific trailing error |
+| `Illegal instruction` | Binary uses CPU instructions absent on target CPU | Compiler flags, ISA baseline, real platform |
+| `Cannot find module` or `invalid ELF header` in Node | Native addon has wrong ABI/platform or file is corrupted | `node_modules`, Node ABI, libc, arch |
+| `GLIBC_2.xx not found` | Runtime glibc version is too old for the binary | Required vs. available glibc version |
 
-Đây là gợi ý chẩn đoán, không phải ánh xạ lỗi 1–1 tuyệt đối. Chẳng hạn, script CRLF có thể báo `bad interpreter` hoặc `not found` tùy shell và cách gọi; quyền và chính sách bảo mật có thể cùng ảnh hưởng.
+These are diagnostic hints, not a strict 1-to-1 error mapping. For example, a CRLF script may report `bad interpreter` or `not found` depending on the shell and invocation; permissions and security policies can also interact.
 
-## 5. ELF header và dynamic loader: hai kiểm tra khác nhau
+## 5. ELF Header and Dynamic Loader: Two Different Checks
 
-Binary Linux thường dùng **ELF (Executable and Linkable Format)**. ELF header mô tả loại executable, kiến trúc (`e_machine`), 32/64-bit và các thông tin liên quan. Một binary **dynamically linked** còn có thể chứa đường dẫn chương trình loader (ELF interpreter) như:
+Linux binaries typically use **ELF (Executable and Linkable Format)**. The ELF header describes executable type, architecture (`e_machine`), 32/64-bit, and related fields. A **dynamically linked** binary also specifies the path to a loader program (ELF interpreter) such as:
 
 ~~~text
 /lib64/ld-linux-x86-64.so.2
-/lib/ld-musl-x86_64.so.1
+/lib/ld-musl-x86-64.so.1
 /lib/ld-linux-aarch64.so.1
 ~~~
 
-Đây chỉ là **ví dụ** đường dẫn loader cho một số runtime, không phải danh sách bắt buộc cho mọi distribution. Kernel cần tìm được interpreter tương ứng; interpreter sau đó cần tìm những shared libraries mà chương trình yêu cầu.
+These are **examples** of loader paths for certain runtimes, not an exhaustive mandatory list across all distributions. The kernel must locate the corresponding interpreter; the interpreter must then find every shared library the program needs.
 
-Trong một **môi trường Linux debug có công cụ phù hợp**, có thể kiểm tra:
+In a **Linux debug environment with appropriate tools**, you can inspect:
 
 ~~~bash
 file /path/to/server
@@ -176,9 +176,9 @@ readelf -l /path/to/server
 readelf -d /path/to/server
 ~~~
 
-Các công cụ này không có sẵn trong `scratch` hoặc nhiều image tối giản. Nếu kiểm tra từ build stage, cần cài chúng trong **stage debug được kiểm soát**; không nhất thiết thêm vào image production. `readelf -l` cho biết chương trình có yêu cầu interpreter nào; `readelf -d` có thể cho biết `NEEDED` libraries với ELF dynamic. `file` thường chỉ ra `x86-64` hay `aarch64`.
+These tools are absent in `scratch` and many minimal images. If checking from a build stage, install them in a **controlled debug stage**; there is no need to add them to production images. `readelf -l` shows which interpreter the program requests; `readelf -d` shows `NEEDED` libraries for dynamic ELFs. `file` usually indicates `x86-64` or `aarch64`.
 
-Ví dụ output rút gọn của một ELF x86-64:
+Condensed example output of an x86-64 ELF:
 
 ~~~text
 ELF 64-bit LSB executable, x86-64 ...
@@ -186,40 +186,40 @@ Machine: Advanced Micro Devices X86-64
 Requesting program interpreter: /lib64/ld-linux-x86-64.so.2
 ~~~
 
-Nếu image runtime là Alpine (musl) nhưng binary được biên dịch theo glibc và cần `/lib64/ld-linux-x86-64.so.2`, chỉ `COPY` binary vào Alpine không tự làm xuất hiện glibc loader. Kết quả có thể là lỗi file “không tồn tại” dù binary vẫn ở đó.
+If the runtime image is Alpine (musl) while the binary was compiled against glibc and expects `/lib64/ld-linux-x86-64.so.2`, merely `COPY`ing the binary into Alpine does not make the glibc loader appear. The result can be a "no such file or directory" error even though the binary is right there.
 
-### 5.1. glibc và musl không thay thế nhau tùy tiện
+### 5.1. `glibc` and `musl` are not arbitrarily interchangeable
 
-Debian/Ubuntu thường dùng **glibc**, trong khi Alpine chủ yếu dùng **musl libc**. Các thư viện hệ thống không phải những file có thể chép bừa từ distribution này sang distribution khác.
+Debian/Ubuntu typically use **glibc**, whereas Alpine primarily uses **musl libc**. System libraries cannot simply be copied piecemeal from one distribution to another.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
-# Ý tưởng NGUY CƠ LỖI ABI: build ở Debian rồi copy sang Alpine tùy tiện.
+# ABI-RISK PATTERN: building on Debian then blindly copying to Alpine.
 FROM debian:bookworm AS build
-# Biên dịch một binary phụ thuộc glibc...
+# Compile a binary depending on glibc...
 
 FROM alpine:3.21 AS runtime
 COPY --from=build /out/server /usr/local/bin/server
 CMD ["/usr/local/bin/server"]
 ~~~
 
-Đoạn này minh họa **rủi ro**, không phải một Dockerfile hoàn chỉnh có thể build do không có lệnh tạo `/out/server`. Phải quyết định runtime base dựa trên ABI và shared libraries của artifact thực tế. Với binary glibc, runtime dùng Debian slim hoặc một runtime image glibc phù hợp thường đơn giản hơn cố vá Alpine cho tương thích.
+This snippet illustrates **risk**, not a complete buildable Dockerfile since no command builds `/out/server`. Choose the runtime base according to the actual artifact's ABI and shared libraries. For a glibc binary, using Debian slim or a compatible glibc runtime image is usually much simpler than trying to patch Alpine for compatibility.
 
-### 5.2. Static và dynamic linking
+### 5.2. Static and dynamic linking
 
-| Kiểu | Ưu điểm | Điều cần xác minh |
+| Type | Pros | What to Verify |
 | --- | --- | --- |
-| Static/ít dependency động | Dễ đưa vào `scratch`/distroless, ít file runtime | CPU/OS, CA certificates, timezone, chính sách DNS, filesystem |
-| Dynamic | Có thể tận dụng thư viện được vá bảo mật ở runtime base | Đúng loader, ABI, phiên bản, đường dẫn và architecture của `.so` |
+| Static / few dynamic dependencies | Easy to place in `scratch`/distroless, minimal runtime files | CPU/OS, CA certificates, timezone, DNS policy, filesystem |
+| Dynamic | Can leverage security-patched libraries in the runtime base | Matching loader, ABI, versions, paths, and architecture of `.so` files |
 
-Một binary Go với `CGO_ENABLED=0` và chỉ dùng thư viện chuẩn thường có thể chạy trong `scratch`. Điều đó **không có nghĩa** mọi chương trình Go đều có thể vô hiệu hóa cgo hoặc không cần dữ liệu hệ thống. Go app có SQLite qua cgo, native bindings hay mã phụ thuộc libc có thể yêu cầu toolchain và runtime khác.
+A Go binary with `CGO_ENABLED=0` using only the standard library can usually run in `scratch`. That **does not mean** every Go program can disable cgo or needs no system data. Go apps using SQLite via cgo, native bindings, or libc-dependent code may require a different toolchain and runtime.
 
-## 6. Ví dụ thực hành: tạo đúng binary cho amd64 và arm64
+## 6. Hands-On Example: Building the Right Binary for amd64 and arm64
 
-Thử nghiệm dùng một HTTP server Go tối giản để tránh phụ thuộc dynamic library. Ta build cho `linux/amd64` và `linux/arm64` bằng Buildx với một Dockerfile multi-stage. **Để chạy mỗi biến thể trên host khác kiến trúc**, vẫn cần host native tương ứng hoặc QEMU/emulation.
+This experiment uses a minimal Go HTTP server to avoid dynamic library dependencies. We build for `linux/amd64` and `linux/arm64` via Buildx using a multi-stage Dockerfile. **To run each variant on a different-architecture host**, a matching native host or QEMU/emulation is still required.
 
-Tạo thư mục:
+Create the directory:
 
 ~~~text
 multiarch-lab/
@@ -292,18 +292,18 @@ func main() {
 }
 ~~~
 
-Endpoint `/info` trả về các hằng `runtime.GOOS` và `runtime.GOARCH` được nhúng khi biên dịch. Chúng cho biết **target của binary đang chạy**, không phải lệnh kiểm tra trực tiếp mọi đặc điểm CPU host. Ứng dụng xử lý SIGTERM để hỗ trợ dừng container.
+The `/info` endpoint returns the compile-time constants `runtime.GOOS` and `runtime.GOARCH`. They report **the target of the running binary**, not a direct check of every host CPU feature. The application handles SIGTERM to support clean container shutdown.
 
 `Dockerfile`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 
-# Chạy Go compiler trên platform của builder.
+# Run Go compiler on the builder's platform.
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS build
 WORKDIR /src
 
-# Các ARG tự động của BuildKit phải khai báo trong stage để RUN đọc được.
+# BuildKit's automatic ARGs must be declared in the stage for RUN to read them.
 ARG TARGETOS
 ARG TARGETARCH
 COPY go.mod ./
@@ -313,7 +313,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o /out/server .
 
-# Chỉ đưa binary đích vào image cuối.
+# Put only the target binary into the final image.
 FROM scratch AS runtime
 COPY --from=build /out/server /server
 USER 10001:10001
@@ -321,7 +321,7 @@ EXPOSE 8080
 ENTRYPOINT ["/server"]
 ~~~
 
-Tạo `.dockerignore`:
+Create `.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -334,18 +334,18 @@ dist
 bin
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `FROM --platform=$BUILDPLATFORM` khiến stage Go compiler dùng platform nơi builder hoạt động, tránh phải giả lập cả compiler khi cross-compilation được ngôn ngữ hỗ trợ.
-- `TARGETOS` và `TARGETARCH` do BuildKit cung cấp theo platform đích. Khai báo lại bằng `ARG` trong stage cho phép lệnh shell `RUN` đọc chúng.
-- `GOOS=$TARGETOS GOARCH=$TARGETARCH` biên dịch **binary thực sự cho target**. Nếu chỉ dùng `FROM --platform=$BUILDPLATFORM` mà bỏ hai biến này, bạn có thể vô tình copy binary host vào image target khác.
-- `CGO_ENABLED=0` tạo binary không cần cgo cho chương trình Go thuần của ví dụ; điều này không phù hợp với mọi dự án.
-- Runtime image `scratch` không có shell, package manager hoặc libc. Với ứng dụng này, không cần copy thư viện động; nếu bổ sung HTTPS outbound, timezone hoặc file runtime khác thì phải đánh giá thêm.
-- `USER 10001:10001` áp dụng danh tính không đặc quyền, dù `scratch` không có mục tên tương ứng trong `/etc/passwd`.
+- `FROM --platform=$BUILDPLATFORM` runs the Go compiler stage on the builder's platform, avoiding emulating the compiler when the language supports cross-compilation.
+- `TARGETOS` and `TARGETARCH` are supplied by BuildKit for the target platform. Redeclaring them via `ARG` inside the stage lets `RUN` shell commands read them.
+- `GOOS=$TARGETOS GOARCH=$TARGETARCH` compiles the **actual binary for the target**. Using `FROM --platform=$BUILDPLATFORM` without these two variables can accidentally copy a build-host binary into a different target image.
+- `CGO_ENABLED=0` creates a binary without cgo for the example's pure Go program; this does not fit every project.
+- The `scratch` runtime image has no shell, package manager, or libc. For this app, no dynamic libraries need copying; adding outbound HTTPS, timezones, or other runtime files requires further evaluation.
+- `USER 10001:10001` enforces an unprivileged identity, even though `scratch` has no matching name entry in `/etc/passwd`.
 
-### 6.1. Build và thử một platform native
+### 6.1. Build and test one native platform
 
-Ví dụ build `linux/amd64`:
+Example building `linux/amd64`:
 
 ~~~bash
 docker buildx version
@@ -354,106 +354,106 @@ docker buildx build --platform linux/amd64 --progress=plain --load -t multiarch-
 docker image inspect --format '{{.Os}}/{{.Architecture}}' multiarch-lab:amd64
 ~~~
 
-Nếu đang ở host ARM64, build này vẫn có thể cross-compile Go, nhưng chạy image `amd64` tại chỗ cần môi trường hỗ trợ emulation. Nếu host thật là x86-64 Linux, đây thường là trường hợp native.
+If on an ARM64 host, this build can still cross-compile Go, yet running the `amd64` image locally requires an emulation-capable environment. If the host is actually x86-64 Linux, this is normally the native case.
 
-Chạy trên host hỗ trợ `amd64`:
+Run on an `amd64`-capable host:
 
 ~~~bash
 docker run -d --name multiarch-demo -p 127.0.0.1:8089:8080 multiarch-lab:amd64
 docker logs --tail 20 multiarch-demo
 ~~~
 
-Trong browser hoặc terminal của host:
+In a browser or host terminal:
 
 ~~~bash
 curl http://127.0.0.1:8089/info
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~text
 goos=linux goarch=amd64
 ~~~
 
-Dọn đúng container thử nghiệm:
+Clean up only the test container:
 
 ~~~bash
 docker stop multiarch-demo
 docker rm multiarch-demo
 ~~~
 
-Trên Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`; dùng `curl.exe` khi cần cú pháp curl. Image `scratch` không có `sh` nên không dùng `docker exec -it multiarch-demo sh` để kiểm tra; hãy dựa vào HTTP endpoint, logs và image metadata.
+On Windows PowerShell 5.1, `curl` may alias `Invoke-WebRequest`; use `curl.exe` when curl syntax is needed. A `scratch` image lacks `sh`, so do not use `docker exec -it multiarch-demo sh` to inspect; rely on HTTP endpoints, logs, and image metadata.
 
-### 6.2. Build riêng ARM64, không nhất thiết chạy tại chỗ
+### 6.2. Build ARM64 separately, without necessarily running locally
 
 ~~~bash
 docker buildx build --platform linux/arm64 --progress=plain --load -t multiarch-lab:arm64 .
 docker image inspect --format '{{.Os}}/{{.Architecture}}' multiarch-lab:arm64
 ~~~
 
-Nếu builder hỗ trợ cross-compilation của ví dụ và export single-platform ra image store, build có thể thành công trên host x86-64. Nhưng `docker run multiarch-lab:arm64` trên x86-64 **không chắc chạy được** nếu thiếu QEMU/binfmt. Hãy kiểm thử image ARM64 trên máy ARM64 thật hoặc môi trường emulation được kiểm soát.
+If the builder supports cross-compiling this example and exporting single-platform images to the image store, the build can succeed on an x86-64 host. However, `docker run multiarch-lab:arm64` on x86-64 **may not run** without QEMU/binfmt. Test the ARM64 image on a real ARM64 machine or a controlled emulation environment.
 
-Với một số driver hoặc Docker Engine image store, `--load` chỉ hỗ trợ kết quả single-platform. Hai lệnh trên tạo hai tag riêng để thuận tiện thử nghiệm. Để xuất **một tag multi-platform**, dùng build với nhiều giá trị `--platform` và `--push` tới registry khi được phép, như phần tiếp theo.
+With certain drivers or Docker Engine image stores, `--load` only supports single-platform outputs. The two commands above create two separate tags for convenient testing. To output **one multi-platform tag**, build with multiple `--platform` values and `--push` to a registry when authorized, as shown next.
 
-### 6.3. Phát hành một tag có hai platform
+### 6.3. Publish a single tag with both platforms
 
-Mẫu dành cho pipeline có registry và quyền push:
+Template for pipelines with a registry and push access:
 
 ~~~bash
 docker buildx build --platform linux/amd64,linux/arm64 --progress=plain --push -t registry.example.com/team/multiarch-lab:1 .
 docker buildx imagetools inspect registry.example.com/team/multiarch-lab:1
 ~~~
 
-`registry.example.com` là tên minh họa, không phải registry được cấu hình sẵn. Thay bằng registry được tổ chức cho phép; đăng nhập/ủy quyền trước, áp dụng tag/digest và quy trình scan theo chính sách.
+`registry.example.com` is an illustrative name, not a preconfigured registry. Replace with an organization-approved registry; authenticate/authorize first, and follow policy for tags/digests and scanning workflows.
 
-Khi push thành công, Buildx có thể tạo image index với các biến thể `amd64` và `arm64`. Ở môi trường hỗ trợ provenance/SBOM attestations, index có thể có thêm descriptor phục vụ metadata; không mặc định mọi descriptor đều là một image chạy được. Xem từng manifest theo `platform` và xác minh runtime.
+After pushing cleanly, Buildx can create an image index with `amd64` and `arm64` variants. In environments with provenance/SBOM attestations enabled, the index may contain extra descriptors for metadata; do not assume every descriptor is a runnable image. Inspect each manifest by `platform` and verify runtime execution.
 
-## 7. Ba chiến lược multi-platform: chọn thế nào?
+## 7. Three Multi-Platform Strategies: How to Choose?
 
-Buildx hỗ trợ nhiều cách tổ chức build, với ưu và nhược điểm khác nhau:
+Buildx supports multiple build setups, with distinct pros and cons:
 
-| Chiến lược | Cơ chế | Phù hợp | Điểm cần cảnh giác |
+| Strategy | Mechanism | Best Suited For | Watch Out For |
 | --- | --- | --- | --- |
-| QEMU emulation | Giả lập thực thi chương trình từ architecture khác | Bước build chưa hỗ trợ cross-compile; bài thử nhỏ | CPU-intensive build có thể chậm; emulation phải được cấu hình |
-| Nhiều native nodes | Builder có worker cho từng architecture | CI/CD lớn cần hiệu năng và chạy thử native | Quản trị node, phiên bản toolchain, quyền và độ nhất quán |
-| Cross-compilation | Compiler chạy trên host, xuất binary cho target | Go, Rust/C toolchain có target rõ | Phải chọn đúng target ABI, shared library và link dependencies |
+| QEMU emulation | Emulates execution of programs from another architecture | Build steps lacking cross-compile support; small labs | CPU-intensive builds can be slow; emulation must be configured |
+| Multiple native nodes | Builder has workers for each architecture | Large CI/CD needing speed and native testing | Managing nodes, toolchain versions, permissions, and consistency |
+| Cross-compilation | Compiler runs on host, emits binary for target | Go, Rust/C toolchains with clear target support | Must match target ABI, shared libraries, and link dependencies |
 
-### 7.1. QEMU/binfmt: không phải ma thuật
+### 7.1. QEMU/binfmt: not magic
 
-Trên Linux, QEMU user-mode emulation cùng cơ chế `binfmt_misc` có thể đăng ký trình xử lý binary khác kiến trúc để lệnh chạy được. Docker Desktop thường cung cấp hỗ trợ emulation nhất định, nhưng khả năng và hiệu năng tùy phiên bản và cấu hình. Docker Engine Linux thuần có thể cần chuẩn bị binfmt/QEMU riêng theo quyền quản trị host.
+On Linux, QEMU user-mode emulation paired with `binfmt_misc` can register handlers for cross-architecture binaries so commands run. Docker Desktop typically provides some emulation support, though capability and performance depend on version and configuration. Pure Linux Docker Engine may require host administrators to set up binfmt/QEMU separately.
 
-Không chạy ngẫu nhiên một container `--privileged` từ Internet để cài binfmt trên máy công ty. Nếu cần thay đổi cấu hình host, sử dụng hướng dẫn chính thức và quy trình phê duyệt của đội vận hành.
+Do not blindly run a `--privileged` container from the Internet to install binfmt on a corporate machine. If host configuration changes are needed, follow official documentation and operations team approval processes.
 
-**Nếu thiếu emulation**, `docker pull --platform linux/arm64` vẫn có thể thành công, nhưng chạy `ENTRYPOINT` ARM64 trên CPU x86-64 có thể báo `exec format error`. Ngược lại, nếu QEMU hoạt động, lỗi trong ứng dụng vẫn có thể xuất hiện do thư viện runtime sai hoặc thiếu; emulation chỉ giúp thực thi ISA phù hợp, không tự sửa ABI hay dữ liệu.
+**If emulation is missing**, `docker pull --platform linux/arm64` can still succeed, yet running an ARM64 `ENTRYPOINT` on an x86-64 CPU can fail with `exec format error`. Conversely, even if QEMU works, application errors can still appear from wrong or missing runtime libraries; emulation only executes the right ISA, it does not fix ABI or missing data.
 
-### 7.2. Build native trên nhiều node
+### 7.2. Native builds on multiple nodes
 
-Một builder có nhiều node `amd64` và `arm64` có thể chọn worker phù hợp với platform của từng phần build. Native thường thuận lợi khi có native dependencies hoặc test cần đánh giá hành vi thực. Nhưng để kiểm thử toàn hệ thống, pipeline vẫn phải chạy test thích hợp trên từng node/platform, không chỉ build image.
+A builder with both `amd64` and `arm64` nodes can select the worker matching each build's platform. Native builds are usually advantageous when native dependencies or tests must evaluate real behavior. Yet to verify the entire system, the pipeline must still run appropriate tests on each node/platform, not merely build images.
 
-Trên môi trường nhiều node, quy trình cần kiểm soát quyền builder, cache isolation, nguồn base image và các image digest; tránh để khác biệt package repository hoặc toolchain làm kết quả hai platform lệch nhau.
+In multi-node setups, workflows must control builder permissions, cache isolation, base image sources, and image digests; avoid letting package repository or toolchain differences cause outputs across platforms to diverge.
 
-### 7.3. Cross-compile và các tham số BuildKit
+### 7.3. Cross-compile and BuildKit parameters
 
-Các biến platform BuildKit thường dùng:
+Common BuildKit platform variables:
 
-| Biến | Ý nghĩa | Ví dụ |
+| Variable | Meaning | Example |
 | --- | --- | --- |
-| `BUILDPLATFORM` | Platform đang thực thi stage build | `linux/amd64` |
-| `BUILDOS` / `BUILDARCH` | OS/architecture của build platform | `linux` / `amd64` |
-| `TARGETPLATFORM` | Platform được yêu cầu cho output | `linux/arm64` |
-| `TARGETOS` / `TARGETARCH` | OS/architecture đích | `linux` / `arm64` |
-| `TARGETVARIANT` | Variant của target nếu có | `v7` khi target `linux/arm/v7` |
+| `BUILDPLATFORM` | Platform executing the build stage | `linux/amd64` |
+| `BUILDOS` / `BUILDARCH` | OS/architecture of the build platform | `linux` / `amd64` |
+| `TARGETPLATFORM` | Platform requested for output | `linux/arm64` |
+| `TARGETOS` / `TARGETARCH` | Target OS/architecture | `linux` / `arm64` |
+| `TARGETVARIANT` | Target variant, if any | `v7` when targeting `linux/arm/v7` |
 
-BuildKit cung cấp các automatic platform ARG ở phạm vi toàn cục cho Dockerfile; nếu muốn dùng giá trị trong `RUN` của một stage, hãy khai báo `ARG TARGETOS`, `ARG TARGETARCH` ... trong stage đó. Không tự suy target từ `uname -m`, vì `uname` mô tả môi trường đang thực thi lệnh (có thể là build host hoặc emulated runtime), **không phải** artifact mà compiler đã tạo.
+BuildKit provides automatic platform ARGs in the Dockerfile's global scope; to use values inside a stage's `RUN`, declare `ARG TARGETOS`, `ARG TARGETARCH`, etc. in that stage. Never infer the target from `uname -m`, because `uname` describes the executing environment (possibly the build host or emulated runtime), **not** what the compiler emitted.
 
-Đặc biệt, với `linux/arm/v7`, compiler/toolchain có thể cần thêm giá trị biến variant (ví dụ `GOARM` trong Go) hoặc target triple phù hợp. Không suy rằng `TARGETARCH=arm` đủ để phân biệt mọi thế hệ ARM 32-bit.
+Specifically, for `linux/arm/v7`, compilers/toolchains may also need the variant value (e.g., `GOARM` in Go) or a matching target triple. Do not assume `TARGETARCH=arm` alone distinguishes all 32-bit ARM generations.
 
-## 8. Multi-stage: lỗi sao chép artifact sai kiến trúc
+## 8. Multi-Stage: Copying Wrong-Architecture Artifacts
 
-Đây là lỗi dễ xảy ra khi dùng `COPY --from` để tối ưu image:
+This is an easy mistake when using `COPY --from` to optimize images:
 
 ~~~dockerfile
-# MẪU DỄ SAI — chỉ minh họa.
+# ERROR-PRONE PATTERN — illustrative only.
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS build
 WORKDIR /src
 COPY . .
@@ -464,9 +464,9 @@ COPY --from=build /out/server /server
 ENTRYPOINT ["/server"]
 ~~~
 
-Nếu builder x86-64 tạo `/out/server` mặc định x86-64, nhưng bạn build target `linux/arm64`, final image có thể mang metadata ARM64 và **binary x86-64**. Lỗi chỉ xuất hiện lúc chạy trên ARM64: `exec format error`. Việc Dockerfile có `FROM --platform=$BUILDPLATFORM` **chưa đủ**; bắt buộc compiler phải được cấu hình target.
+If an x86-64 builder builds `/out/server` as x86-64 by default while you build target `linux/arm64`, the final image can carry ARM64 metadata alongside an **x86-64 binary**. The failure surfaces only at runtime on ARM64: `exec format error`. Having `FROM --platform=$BUILDPLATFORM` in the Dockerfile **is not enough**; the compiler must be configured for the target.
 
-Sửa bằng:
+Fix with:
 
 ~~~dockerfile
 ARG TARGETOS
@@ -474,50 +474,50 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /out/server .
 ~~~
 
-Các dòng này đặt **trong stage build**, sau `FROM`. Với cgo hoặc dynamic library, việc cross-compile phức tạp hơn: compiler, sysroot, linker và thư viện đích phải khớp platform, libc và ABI. Không copy một binary đã cross-compile thành công rồi suy luận mọi lib đã sẵn có trong runtime stage.
+Place these lines **inside the build stage**, after `FROM`. With cgo or dynamic libraries, cross-compilation is trickier: compiler, sysroot, linker, and target libraries must match platform, libc, and ABI. Never copy a successfully cross-compiled binary and assume all required libraries exist in the runtime stage.
 
-### 8.1. COPY file khác kiến trúc không làm Docker tự chuyển đổi
+### 8.1. `COPY`ing cross-architecture files does not auto-convert them
 
-Tương tự, `COPY --from=builder /app/node_modules /app/node_modules` chỉ sao chép file, **không** biên dịch lại native addon cho platform runtime. Nếu builder chạy `amd64` nhưng image chạy `arm64`, những file `*.node` có thể gây lỗi khi `require()` hoặc khởi động.
+Similarly, `COPY --from=builder /app/node_modules /app/node_modules` merely copies files; it **does not** recompile native addons for the runtime platform. If the builder runs `amd64` while the image runs `arm64`, `*.node` files can fail on `require()` or startup.
 
-Với Node.js:
+For Node.js:
 
-- Tách dependency thuần JavaScript và native dependencies.
-- Cài/build native modules trong stage có platform/libc tương ứng với runtime, hoặc dùng cơ chế cross-compilation được package hỗ trợ.
-- Kiểm soát Node ABI/version và lockfile.
-- Tránh dùng một thư mục `node_modules` duy nhất cho mọi platform hoặc copy từ host macOS vào Linux image.
+- Separate pure JavaScript dependencies from native dependencies.
+- Install/build native modules in a stage matching the runtime's platform/libc, or use package-supported cross-compilation mechanisms.
+- Control Node ABI/version and lockfiles.
+- Avoid reusing a single `node_modules` directory across all platforms or copying it from a macOS host into a Linux image.
 
-Với Java, bytecode thường có tính portable cao hơn giữa CPU architectures nếu JVM phù hợp, nhưng **JNI/native libraries** vẫn phụ thuộc OS/arch/libc. Với Python, wheel `.whl` có platform tags và có thể chứa C extensions; với Rust/C/C++, artifact phụ thuộc target triple, libc, loader và linker. “Ngôn ngữ đa nền tảng” không đồng nghĩa “mọi file được build là đa nền tảng”.
+For Java, bytecode is usually more portable across CPU architectures given a matching JVM, yet **JNI/native libraries** still depend on OS/arch/libc. For Python, `.whl` wheels carry platform tags and can include C extensions; for Rust/C/C++, artifacts depend on target triple, libc, loader, and linker. "Cross-platform language" does not mean "every built file is cross-platform."
 
-## 9. Thư viện hệ thống và dữ liệu runtime trong image tối giản
+## 9. System Libraries and Runtime Data in Minimal Images
 
-Sau khi giải quyết kiến trúc CPU, cần xác định **những phụ thuộc nào thực sự phải có trong final stage**. Ví dụ một chương trình gọi HTTPS có thể cần CA bundle; ứng dụng xử lý múi giờ theo tên cần zoneinfo; binary dynamic cần đúng loader và shared libraries.
+After resolving CPU architecture, identify **which dependencies must genuinely exist in the final stage**. For example, a program making HTTPS calls may need a CA bundle; an app formatting named timezones needs zoneinfo; a dynamic binary needs the right loader and shared libraries.
 
-| Phụ thuộc | Triệu chứng khi thiếu | Cách thiết kế |
+| Dependency | Symptom When Missing | How to Design |
 | --- | --- | --- |
-| ELF loader | File executable có mặt nhưng chạy báo `no such file or directory` | Chọn runtime base tương thích ABI hoặc static build phù hợp |
-| Shared library `.so` | `error while loading shared libraries` | Đóng gói đúng phiên bản/kiến trúc qua runtime base đáng tin cậy |
-| glibc symbol version | `GLIBC_2.xx not found` | Build với phiên bản baseline phù hợp runtime hoặc cập nhật base |
-| Musl/glibc compatibility | Addon/binary không chạy sau khi đổi Debian ↔ Alpine | Tránh trộn ABI không kiểm chứng, build native deps theo runtime |
-| CA certificates | HTTPS/TLS verification thất bại | Copy/install trust store được quản lý |
-| TZ database / locales | Không nạp được timezone, lỗi format | Bổ sung khi có nhu cầu thực |
-| `/etc/passwd` / `/etc/group` | User lookup lỗi dù UID số hợp lệ | Thêm dữ liệu tài khoản phù hợp hoặc dùng runtime base có sẵn |
-| Thư mục cache/temp | `EACCES` hoặc `ENOENT` khi ghi | Tạo/cấp owner hoặc mount riêng |
-| Script interpreter | Script có shebang nhưng `/bin/sh`/`python` không tồn tại | Chọn image có interpreter hoặc đưa executable đúng loại |
+| ELF loader | Executable file exists yet reports `no such file or directory` | Choose an ABI-compatible runtime base or appropriate static build |
+| Shared library `.so` | `error while loading shared libraries` | Package exact versions/architectures via a trusted runtime base |
+| glibc symbol version | `GLIBC_2.xx not found` | Build against a baseline compatible with runtime or update base |
+| Musl/glibc compatibility | Addon/binary fails after switching Debian ↔ Alpine | Avoid unverified ABI mixing; build native deps for target runtime |
+| CA certificates | HTTPS/TLS verification fails | Copy/install a managed trust store |
+| TZ database / locales | Fails to load timezones, formatting errors | Include when genuinely required |
+| `/etc/passwd` / `/etc/group` | User lookup fails even with valid numeric UID | Add appropriate account data or use a base that provides it |
+| Cache/temp directories | `EACCES` or `ENOENT` on write | Create/set ownership or mount separately |
+| Script interpreter | Script has shebang yet `/bin/sh`/`python` is absent | Choose an image with the interpreter or supply a proper executable |
 
-### 9.1. Không copy toàn bộ libc từ builder một cách máy móc
+### 9.1. Do not blindly copy libc files from the builder
 
-Một số người sửa lỗi `no such file or directory` bằng cách chép vài file `.so` từ builder vào runtime scratch. Cách đó có thể bỏ sót dependency bắc cầu, sai loader, sai symbolic link, thiếu dữ liệu runtime hoặc khiến cập nhật bản vá khó quản lý. Khi một ứng dụng cần dynamic libraries, dùng runtime base tương thích và được duy trì thường an toàn, dễ bảo trì hơn.
+Some people try to fix `no such file or directory` by copying a few `.so` files from the builder into a `scratch` runtime. That risks missing transitive dependencies, wrong loaders, broken symlinks, missing runtime data, or making security patching unmanageable. When an app needs dynamic libraries, using a compatible, maintained runtime base is usually safer and easier to maintain.
 
-Nếu bắt buộc tạo image cực nhỏ, cần kiểm tra **dependency closure** bằng công cụ phù hợp trong stage debug, kiểm thử toàn diện và có chiến lược cập nhật các thư viện đã copy. Security scanning và SBOM cần được thực hiện cho **từng platform**, vì base và binary khác nhau có thể có dependency/CVE khác nhau.
+If an ultra-minimal image is strictly required, inspect the **dependency closure** with proper tools in a debug stage, test thoroughly, and maintain an update strategy for copied libraries. Security scanning and SBOM generation must run **per platform**, as bases and binaries differ and can harbor different dependencies/CVEs.
 
-### 9.2. Alpine không phải luôn là phương án tối ưu
+### 9.2. Alpine is not always optimal
 
-Alpine nhỏ, nhưng native modules yêu cầu glibc hoặc script phụ thuộc GNU utilities có thể không tương thích. Debian slim hay image distroless với đúng runtime dependencies đôi khi cho kết quả đáng tin cậy hơn. Hãy đo kích thước, độ tương thích và chi phí vận hành thực tế, thay vì chọn `alpine` chỉ vì tên tag.
+Alpine is small, yet native modules requiring glibc or scripts relying on GNU utilities may fail. Debian slim or distroless images with matching runtime dependencies often yield more reliable results. Measure actual size, compatibility, and operational cost rather than picking `alpine` by name alone.
 
-## 10. Lỗi script ENTRYPOINT: thiếu shebang, CRLF và quyền chạy
+## 10. ENTRYPOINT Script Errors: Missing Shebang, CRLF, and Permissions
 
-Không phải mọi `exec format error` đều do CPU. Một Dockerfile có thể khai báo:
+Not every `exec format error` is caused by the CPU. A Dockerfile might declare:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -526,7 +526,7 @@ RUN chmod +x /start.sh
 ENTRYPOINT ["/start.sh"]
 ~~~
 
-Nếu `start.sh` không có shebang (ví dụ chỉ chứa `echo hello`), exec-form có thể khiến kernel từ chối định dạng executable. Tạo script đúng:
+If `start.sh` lacks a shebang (e.g., containing only `echo hello`), exec-form can cause the kernel to reject the executable format. Write the script properly:
 
 ~~~sh
 #!/bin/sh
@@ -535,51 +535,51 @@ echo "started"
 exec sleep 60
 ~~~
 
-Đường dẫn `/bin/sh` phải tồn tại trong image. Trong `scratch`, script này **không chạy được** nếu không có shell, dù đã `chmod +x`.
+`/bin/sh` must exist in the image. In `scratch`, this script **cannot run** without a shell, even after `chmod +x`.
 
-Một lỗi khác khi sửa trên Windows là kết thúc dòng `CRLF`: shebang có thể bị kernel diễn giải thành yêu cầu interpreter `/bin/sh\r`, vốn không tồn tại. Vì vậy một thông báo `not found` hoặc `bad interpreter` không có nghĩa script đã bị xóa.
+Another pitfall when editing on Windows is `CRLF` line endings: the kernel may interpret the shebang as requesting interpreter `/bin/sh\r`, which does not exist. Thus `not found` or `bad interpreter` does not mean the script vanished.
 
-**Cách kiểm tra:** xem byte/dòng đầu file trong một môi trường Linux có công cụ, chuẩn hóa LF cho shell script, xác minh shebang và execute bit. Không sử dụng `chmod 777` để sửa lỗi kiến trúc hoặc shebang. Nếu Dockerfile chạy shell một cách chủ đích, có thể khai báo:
+**How to verify:** inspect the first bytes/line in a Linux environment with tools, normalize shell scripts to LF, and verify both shebang and execute bit. Never use `chmod 777` to fix architecture or shebang issues. If the Dockerfile intentionally invokes a shell, you can declare:
 
 ~~~dockerfile
 ENTRYPOINT ["/bin/sh", "/start.sh"]
 ~~~
 
-Lệnh này yêu cầu `/bin/sh` có mặt, không cần kernel thực thi trực tiếp script qua shebang; nó **không** sửa binary sai kiến trúc hay runtime thiếu interpreter.
+This requires `/bin/sh` to be present without needing the kernel to execute the script directly via shebang; it **does not** fix wrong-architecture binaries or runtimes missing interpreters.
 
-### 10.1. Khác biệt giữa shell-form và exec-form
+### 10.1. Difference between shell-form and exec-form
 
 ~~~dockerfile
-# Exec form: PID 1 dự kiến là ứng dụng.
+# Exec form: expected PID 1 is the application.
 ENTRYPOINT ["/app/server"]
 
-# Shell form: thường thông qua /bin/sh -c.
+# Shell form: usually invoked via /bin/sh -c.
 ENTRYPOINT /app/server
 ~~~
 
-Shell form có thể che một số lỗi bằng cách gọi qua shell, nhưng làm tín hiệu SIGTERM không được chuyển tiếp như mong muốn nếu wrapper không sử dụng `exec`. Khi giải quyết lỗi khởi động, cần đồng thời kiểm tra mô hình tín hiệu/PID 1; không thay exec-form bằng shell-form chỉ để “hết báo lỗi” mà không hiểu nguyên nhân.
+Shell form can hide certain errors by invoking via a shell, yet prevents SIGTERM from forwarding properly unless the wrapper uses `exec`. When resolving startup errors, inspect the signal/PID 1 model too; do not swap exec-form for shell-form merely to "make the error go away" without understanding the root cause.
 
-## 11. Quy trình chẩn đoán có bằng chứng
+## 11. Evidence-Based Diagnostic Workflow
 
-Giả sử container lỗi `exec format error` ngay sau khi triển khai trên node ARM64. Thực hiện lần lượt:
+Suppose a container fails with `exec format error` right after deploying to an ARM64 node. Proceed step by step:
 
 ~~~mermaid
 flowchart TD
-    A["Container khởi động lỗi"] --> B["Lấy nguyên văn error và image ID"]
-    B --> C["Xem host/target platform"]
+    A["Container fails on startup"] --> B["Capture exact error text and image ID"]
+    B --> C["Check host/target platform"]
     C --> D["Inspect manifest/image OS + architecture"]
     D --> E["Inspect binary format / ELF Machine"]
-    E --> F{"Binary khớp target?"}
-    F -->|Không| G["Sửa cross-compile/COPY --from; rebuild"]
-    F -->|Có| H{"Có loader và shared libs?"}
-    H -->|Không| I["Chọn runtime base phù hợp hoặc link tĩnh"]
-    H -->|Có| J["Kiểm tra script shebang, quyền, CA, config"]
-    G --> K["Chạy smoke test trên platform đích"]
+    E --> F{"Binary matches target?"}
+    F -->|No| G["Fix cross-compile/COPY --from; rebuild"]
+    F -->|Yes| H{"Loader and shared libs present?"}
+    H -->|No| I["Pick compatible runtime base or static link"]
+    H -->|Yes| J["Check script shebang, permissions, CA, config"]
+    G --> K["Run smoke test on target platform"]
     I --> K
     J --> K
 ~~~
 
-**Bước 1 — Ghi bằng chứng trước khi xóa container:**
+**Step 1 — Capture evidence before removing the container:**
 
 ~~~bash
 docker ps -a
@@ -588,9 +588,9 @@ docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.Error}}'
 docker inspect --format '{{.Image}} {{.Config.Image}}' my-app
 ~~~
 
-Nếu container không được tạo do pull/manifest lỗi, `docker inspect` có thể không tìm thấy nó. Khi đó đọc log của lệnh `docker run`, Compose hoặc hệ thống điều phối. Nếu container đã được xóa bằng `--rm`, đừng suy luận từ lệnh inspect thất bại.
+If the container was never created due to pull/manifest errors, `docker inspect` will not find it. Read the logs of `docker run`, Compose, or the orchestrator instead. If the container was removed by `--rm`, do not guess from a failing inspect command.
 
-**Bước 2 — Xác định platform của Engine và image:**
+**Step 2 — Determine Engine and image platforms:**
 
 ~~~bash
 docker info --format '{{.OSType}}/{{.Architecture}}'
@@ -598,9 +598,9 @@ docker image inspect --format '{{.Os}}/{{.Architecture}}' my-app:1
 docker buildx imagetools inspect registry.example.com/team/my-app:1
 ~~~
 
-Ở đây `my-app:1` và URL registry chỉ là ví dụ; thay bằng image/tag/digest thật. Lệnh `imagetools` đọc manifest/index của image được tham chiếu, còn `docker image inspect` hiển thị metadata image cục bộ. **Image metadata có thể sai với binary bên trong**, nên chưa dừng chẩn đoán tại bước này.
+Here `my-app:1` and the registry URL are examples; replace with real image/tag/digest. `imagetools` reads the referenced image's manifest/index, whereas `docker image inspect` displays local image metadata. **Image metadata can disagree with the binary inside**, so do not stop diagnosing here.
 
-**Bước 3 — Kiểm tra binary từ build stage hoặc image debug được phép:**
+**Step 3 — Inspect the binary from a build stage or authorized debug image:**
 
 ~~~bash
 file /out/server
@@ -609,45 +609,45 @@ readelf -l /out/server
 readelf -d /out/server
 ~~~
 
-Lệnh trên cần chạy trong môi trường có các công cụ `file` và `readelf` (đây **không** phải lệnh Docker host tự có trong mọi OS). Nó giúp kiểm tra ELF format, architecture, interpreter và shared libraries. Với Node native modules, kiểm tra các file `.node` tương ứng, không chỉ executable `node`.
+These commands require an environment with `file` and `readelf` (which are **not** built-in Docker host commands on every OS). They verify ELF format, architecture, interpreter, and shared libraries. For Node native modules, inspect the `.node` files as well, not just the `node` executable.
 
-**Bước 4 — Thử nghiệm trên target thật:** chạy smoke/integration test trên `amd64` và `arm64` tương ứng. Emulation có thể hỗ trợ phát triển, nhưng hiệu năng và một số hành vi vẫn cần được kiểm thử native trong sản xuất.
+**Step 4 — Test on real targets:** run smoke/integration tests on `amd64` and `arm64` respectively. Emulation helps development, yet performance and certain behaviors still require native testing in production.
 
-### 11.1. Bảng xử lý sự cố nhanh
+### 11.1. Quick troubleshooting table
 
-| Dấu hiệu | Nguyên nhân có khả năng | Hướng khắc phục |
+| Symptom | Likely Cause | Fix Direction |
 | --- | --- | --- |
-| `exec format error` chỉ trên ARM64 | COPY nhầm binary amd64 vào runtime arm64 | Khai báo TARGETOS/TARGETARCH; kiểm tra ELF và build cho arm64 |
-| Lỗi khi chạy `docker run --platform linux/arm64` trên x86-64 | Thiếu emulation/binfmt hoặc image chỉ có platform khác | Kiểm tra manifest, chạy native ARM64 hoặc cấu hình QEMU có kiểm soát |
-| `no such file or directory` dù binary tồn tại | Thiếu loader hoặc sai interpreter path | `readelf -l`; dùng runtime base tương thích |
-| `GLIBC_2.xx not found` | Binary cần glibc mới hơn runtime | Đồng bộ version baseline hoặc thay runtime/base |
-| `invalid ELF header` khi load `*.node` | Native addon không phải ELF đúng platform/ABI | Rebuild native module đúng OS/arch/Node ABI/libc |
-| `Cannot find module` ở runtime stage | Copy thiếu production dependencies | Xác minh module closure và cách cài/copy |
-| `permission denied` khi chạy `ENTRYPOINT` | Execute bit hoặc đường dẫn/LSM/mount không cho phép | Kiểm tra chmod, owner, mount noexec và policy |
-| Script chạy được bằng `sh script.sh` nhưng exec-form lỗi | Thiếu shebang, CRLF hoặc không có interpreter | Thêm shebang, chuẩn hóa LF, kiểm tra executable |
-| `exec format error` với file tải từ mạng | Download về HTML/error response thay vì binary | Kiểm tra checksum, content type, nguồn artifact |
-| `exec format error` với image scratch | Binary không phải Linux ELF phù hợp hoặc sai architecture | Kiểm tra output compile, GOOS/GOARCH, stage copy |
-| Buildx build thành công nhưng `docker run` không tìm thấy image | Buildx chưa load/push output theo driver | `--load` single-platform hoặc push rồi pull |
-| Cùng tag chạy khác nhau trên các node | Multi-platform manifest chọn image biến thể khác | Inspect từng platform/digest, kiểm thử mỗi biến thể |
-| Build nhanh nhưng lỗi khi build sạch | Cache giữ binary cũ hoặc cross-platform artifact dùng sai | Kiểm tra cache key/platform, thử cold build và nguồn dependency |
+| `exec format error` only on ARM64 | `amd64` binary mistakenly copied into `arm64` runtime | Declare `TARGETOS`/`TARGETARCH`; check ELF and build for arm64 |
+| Error running `docker run --platform linux/arm64` on x86-64 | Missing emulation/binfmt or image only has another platform | Check manifest, run on native ARM64, or configure controlled QEMU |
+| `no such file or directory` even though binary exists | Missing loader or wrong interpreter path | `readelf -l`; use a compatible runtime base |
+| `GLIBC_2.xx not found` | Binary needs newer glibc than runtime provides | Align baseline version or change runtime/base |
+| `invalid ELF header` when loading `*.node` | Native addon ELF mismatches platform/ABI | Rebuild native module for exact OS/arch/Node ABI/libc |
+| `Cannot find module` in runtime stage | Missing production dependencies copied | Verify module closure and install/copy steps |
+| `permission denied` running `ENTRYPOINT` | Execute bit or path/LSM/mount disallows it | Check chmod, owner, `noexec` mount, and policy |
+| Script works via `sh script.sh` yet exec-form fails | Missing shebang, CRLF, or missing interpreter | Add shebang, normalize to LF, check executable |
+| `exec format error` on downloaded file | Downloaded HTML/error page instead of binary | Check checksum, content type, artifact origin |
+| `exec format error` on `scratch` image | Binary is not a compatible Linux ELF or wrong architecture | Check compile output, `GOOS`/`GOARCH`, stage copy |
+| Buildx build succeeds yet `docker run` cannot find image | Buildx did not load/push output per driver | `--load` single-platform or push then pull |
+| Same tag behaves differently across nodes | Multi-platform manifest picks different image variant | Inspect each platform/digest, test each variant |
+| Fast build passes yet clean build fails | Cache holds stale binary or cross-platform artifact reused wrongly | Check cache key/platform, test cold build and dependency sources |
 
-## 12. CI/CD: xác minh từng image variant trước khi phát hành
+## 12. CI/CD: Verifying Each Image Variant Before Release
 
-Một pipeline build multi-platform nên phân biệt **build thành công** và **chạy thành công**:
+A multi-platform build pipeline must distinguish **build success** from **runtime success**:
 
-1. **Khóa đầu vào:** base image phù hợp, dependency lockfile/checksum, toolchain version và build args.
-2. **Build từng platform:** dùng Buildx và cross-compiler/native nodes; tránh trộn cache chứa artifact phụ thuộc architecture.
-3. **Kiểm tra output:** image config OS/arch, ELF Machine, loader và library requirements cho từng binary.
-4. **Smoke test đúng architecture:** chạy HTTP endpoint/CLI command trên runner native hoặc môi trường emulation được kiểm soát.
-5. **Scan bảo mật cho từng variant:** SBOM/dependency khác nhau có thể dẫn tới kết quả khác; kiểm soát registry, secrets và provenance.
-6. **Push index và ghi digest:** lưu lại digest của image index, cùng các digest theo platform để truy xuất chính xác.
-7. **Triển khai và quan sát:** trên các node khác kiến trúc, xác minh image digest và log container, kiểm tra health/readiness và rollback nếu có lỗi.
+1. **Lock inputs:** appropriate base image, dependency lockfiles/checksums, toolchain version, and build args.
+2. **Build per platform:** use Buildx and cross-compilers/native nodes; avoid mixing caches holding architecture-dependent artifacts.
+3. **Inspect outputs:** image config OS/arch, ELF Machine, loader, and library requirements for every binary.
+4. **Smoke test the exact architecture:** run HTTP endpoints/CLI commands on native runners or controlled emulation environments.
+5. **Security scan per variant:** differing SBOMs/dependencies can yield different findings; control registry, secrets, and provenance.
+6. **Push index and record digests:** store the image index digest along with per-platform digests for accurate traceability.
+7. **Deploy and observe:** on heterogeneous nodes, verify image digests and container logs, monitor health/readiness, and roll back on errors.
 
-### 12.1. Không chỉ test amd64 rồi khẳng định arm64 chạy đúng
+### 12.1. Do not test only amd64 and claim arm64 works
 
-Go cross-compilation với `CGO_ENABLED=0` giảm một lớp rủi ro thư viện động, nhưng không loại bỏ khác biệt phần cứng, endianness trong một số hệ khác, lỗi concurrency, native dependencies hoặc phụ thuộc runtime data. Với Node/Python/C++ có native extension, yêu cầu smoke test trên từng platform còn quan trọng hơn.
+Go cross-compilation with `CGO_ENABLED=0` reduces one class of dynamic library risks, yet does not eliminate hardware differences, endianness in certain other systems, concurrency bugs, native dependencies, or runtime data dependencies. For Node/Python/C++ with native extensions, per-platform smoke testing is even more critical.
 
-Trong Docker Compose, service dùng một image multi-platform:
+In Docker Compose, a service using a multi-platform image:
 
 ~~~yaml
 services:
@@ -658,62 +658,62 @@ services:
     restart: unless-stopped
 ~~~
 
-Thông thường Engine chọn variant theo môi trường. Compose có thể có tùy chọn `platform:` để yêu cầu cụ thể một platform, nhưng **không dùng cờ này để cố chạy architecture không tương thích trên host không có emulation**. Trong production, nên quản lý image bằng digest đã kiểm chứng và triển khai đúng platform hỗ trợ.
+Normally the Engine picks the variant matching the environment. Compose offers `platform:` to request a specific platform, yet **never use this flag to force an incompatible architecture onto a host without emulation**. In production, manage images by verified digests and deploy on supported platforms.
 
-### 12.2. Khả năng tương thích không thay thế bảo mật
+### 12.2. Compatibility does not replace security
 
-Một image chạy được trên cả ARM64 và AMD64 vẫn có thể bị lỗ hổng thư viện hoặc chứa secret từ build. Multi-stage giúp tránh mang compiler/debugger vào runtime nhưng builder cache, log và các image được xuất riêng vẫn cần kiểm soát. Tránh sao chép secret từ stage build vào runtime; dùng BuildKit secret/SSH mount khi cần và bảo vệ các artifact theo quyền tổ chức.
+An image that runs on both ARM64 and AMD64 can still have library vulnerabilities or contain build secrets. Multi-stage builds keep compilers/debuggers out of runtime, yet builder caches, logs, and separately exported images still require control. Never copy secrets from build stages into runtime; use BuildKit secret/SSH mounts when needed and protect artifacts per organizational permissions.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Practical Exercises and Completion Criteria
 
-### Bài A — Nhận diện sai architecture
+### Exercise A — Identifying wrong architecture
 
-1. Chạy `docker info` và `docker buildx ls`, ghi lại platform của Engine và builder.
-2. Dùng `docker buildx imagetools inspect alpine:3.21` để xem các biến thể image mà registry cung cấp.
-3. Giải thích vì sao `docker image inspect` chỉ nhìn metadata image cục bộ không đủ để khẳng định tag không hỗ trợ architecture khác.
-4. Phân biệt `linux/arm/v7` và `linux/arm64`; giải thích vì sao `--platform` chỉ là chọn biến thể, không tự biên dịch lại binary.
+1. Run `docker info` and `docker buildx ls`, recording Engine and builder platforms.
+2. Run `docker buildx imagetools inspect alpine:3.21` to inspect image variants served by the registry.
+3. Explain why checking local metadata alone with `docker image inspect` is insufficient to conclude a tag lacks other architectures.
+4. Distinguish `linux/arm/v7` from `linux/arm64`; explain why `--platform` only selects a variant and does not recompile binaries.
 
-### Bài B — Cross-compile đúng
+### Exercise B — Proper cross-compilation
 
-1. Tạo `go.mod`, `main.go`, `.dockerignore` và `Dockerfile` như phần 6.
-2. Build riêng `multiarch-lab:amd64` và `multiarch-lab:arm64` với `--platform` tương ứng.
-3. Dùng `docker image inspect` kiểm tra OS/arch của hai image; dùng `file`/`readelf` trong build/debug environment để xác minh ELF nếu có thể.
-4. Chạy bản phù hợp host và gọi `/info`; nếu có hai runner native, kiểm thử cả hai.
-5. Giải thích lỗi nếu xóa `GOOS=$TARGETOS GOARCH=$TARGETARCH` khỏi bước build trong khi giữ `FROM --platform=$BUILDPLATFORM` và xuất một target platform khác builder.
+1. Create `go.mod`, `main.go`, `.dockerignore`, and `Dockerfile` as in Section 6.
+2. Build `multiarch-lab:amd64` and `multiarch-lab:arm64` separately with matching `--platform`.
+3. Use `docker image inspect` to check OS/arch of both images; use `file`/`readelf` in a build/debug environment to verify ELF if available.
+4. Run the build matching your host and call `/info`; if two native runners exist, test both.
+5. Explain what breaks if you remove `GOOS=$TARGETOS GOARCH=$TARGETARCH` from the build step while keeping `FROM --platform=$BUILDPLATFORM` and building a target platform different from the builder.
 
-### Bài C — Phân biệt loader, library và script
+### Exercise C — Distinguishing loader, libraries, and scripts
 
-Với ba triệu chứng sau, hãy nêu dữ liệu cần kiểm tra và hướng sửa:
+For the following three symptoms, state the data to inspect and the fix direction:
 
-- `exec format error` khi chạy binary trên ARM64.
-- `no such file or directory` dù `/server` có mặt trong image scratch.
-- Script `/entrypoint.sh` chạy với `sh /entrypoint.sh` nhưng thất bại khi được khai báo trực tiếp làm exec-form ENTRYPOINT.
+- `exec format error` when running a binary on ARM64.
+- `no such file or directory` even though `/server` exists inside a `scratch` image.
+- Script `/entrypoint.sh` runs under `sh /entrypoint.sh` yet fails when declared directly as an exec-form ENTRYPOINT.
 
-Trong câu trả lời, phân biệt ELF Machine, interpreter path, glibc/musl, shebang/CRLF và execute bit. Không dùng `chmod 777` như giải pháp chung.
+In your answer, distinguish ELF Machine, interpreter path, glibc/musl, shebang/CRLF, and execute bit. Never treat `chmod 777` as a general solution.
 
-### Bài D — Đóng gói ứng dụng có native dependency
+### Exercise D — Packaging an app with native dependencies
 
-Chọn một ứng dụng Node.js có native addon, Python có C extension hoặc Go dùng cgo:
+Choose a Node.js app with a native addon, a Python app with a C extension, or Go using cgo:
 
-1. Nêu artifact cần biên dịch cho từng platform và cách tránh copy nhầm từ stage builder.
-2. Chọn runtime base tương thích libc/ABI; xác định shared libraries cần có.
-3. Mô tả cách CI build, smoke test, scan và publish cả `amd64` lẫn `arm64`.
-4. Giải thích vì sao test trên máy build hoặc QEMU chưa đủ thay thế mọi kiểm thử production native.
+1. Identify artifacts that must be compiled per platform and how to avoid copying the wrong one from the builder stage.
+2. Select a libc/ABI-compatible runtime base; identify required shared libraries.
+3. Describe how CI builds, smoke tests, scans, and publishes both `amd64` and `arm64`.
+4. Explain why testing on the build machine or QEMU does not replace all native production testing.
 
-### Dọn môi trường thử nghiệm
+### Cleaning up the lab environment
 
-Chỉ xóa những container/image được bạn tạo cho bài học và đã kiểm tra không còn cần:
+Remove only containers/images you created for this lesson after verifying they are no longer needed:
 
 ~~~bash
 docker ps -a --filter name=multiarch-demo
 docker image ls multiarch-lab
 ~~~
 
-Nếu bạn đã push image lên registry theo ví dụ, xóa tag cục bộ không làm biến mất manifest/index hoặc image blobs ở registry; quản lý việc dọn theo quyền và chính sách retention. Không chạy lệnh prune diện rộng trên môi trường dùng chung.
+If you pushed images to a registry per the examples, removing local tags does not remove manifests/indexes or image blobs in the registry; manage cleanup via permissions and retention policies. Never run broad prune commands on shared environments.
 
-**Tiêu chí đạt:** bạn đọc được platform ở manifest và image config, xác định architecture thật của executable, phân biệt `exec format error` với thiếu loader/shared library, biết cross-compile Go đúng `TARGETOS`/`TARGETARCH`, nhận diện rủi ro glibc/musl và native modules, đồng thời đề xuất được chuỗi kiểm thử theo từng platform. Đây là năng lực thiết yếu để phát hành Docker image đa nền tảng có thể chạy ổn định và được kiểm chứng trên Docker Engine/Buildx/Compose.
+**Completion criteria:** you can read platforms in manifests and image configs, determine the true architecture of an executable, distinguish `exec format error` from missing loaders/shared libraries, cross-compile Go properly with `TARGETOS`/`TARGETARCH`, identify `glibc`/`musl` and native module risks, and design a per-platform testing chain. These are essential capabilities for releasing multi-platform Docker images that run reliably and are verified across Docker Engine/Buildx/Compose.
 
-### Tài liệu tham khảo
+### References
 
 - [Docker: Multi-platform builds](https://docs.docker.com/build/building/multi-platform/)
 - [Docker: Buildx build --platform](https://docs.docker.com/reference/cli/docker/buildx/build/#set-the-target-platforms-for-the-build---platform)

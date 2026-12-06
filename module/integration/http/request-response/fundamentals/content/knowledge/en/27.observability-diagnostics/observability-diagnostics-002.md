@@ -1,25 +1,25 @@
-# Mã yêu cầu (request ID), mã liên kết và truy vết phân tán
+# Request ID, Correlation ID, and Distributed Tracing
 
-Một người dùng bấm **Thanh toán** trên website. Trình duyệt gửi một HTTP `POST` tới API gateway. Gateway chuyển request tới `order-service`; dịch vụ này gọi `payment-service`, truy vấn database, rồi phát sự kiện `OrderCreated` để `notification-service` gửi email. Hai phút sau, khách báo “đơn đã tạo nhưng không nhận được email”. Nếu các bản ghi chỉ có thời gian, đường dẫn và status, làm thế nào biết **những dòng log ở bốn hệ thống khác nhau thuộc cùng một hành trình**?
+A user clicks **Pay** on a website. The browser sends an HTTP `POST` to the API gateway. The gateway forwards the request to `order-service`, which calls `payment-service`, queries a database, and publishes an `OrderCreated` event so `notification-service` sends an email. Two minutes later, the customer reports: "My order was created, but I never received the email." If logs contain only timestamps, paths, and statuses, how can you tell **which log lines across four different systems belong to the same journey**?
 
-Đó là mục đích của **request ID**, **correlation ID** và **distributed tracing**. Request ID giúp tra cứu một request cụ thể; correlation ID giúp nhóm các hoạt động thuộc một quy trình; còn một **distributed trace** biểu diễn các bước và quan hệ nhân quả bằng **trace ID** và **span ID**. Tuy nhiên, ba nhóm ID này **không tự động cùng một giá trị**, cũng không phải token xác thực, và không bảo đảm có đủ logs/traces khi hệ thống áp sampling hoặc xảy ra lỗi trước khi nhận request.
+That is the role of **request ID**, **correlation ID**, and **distributed tracing**. A request ID looks up a specific request; a correlation ID groups activities belonging to a workflow; and a **distributed trace** captures steps and causal relationships via **trace ID** and **span ID**. However, these three ID types **do not automatically hold the same value**, are not authentication tokens, and do not guarantee complete logs/traces when sampling is active or errors happen before request receipt.
 
-Bài thuộc chương **Quan sát và chẩn đoán**, module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Module giúp hiểu hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; đồng thời thực hành phân tích cache, redirect, content negotiation và lỗi truyền tải. Trong phạm vi đó, bài này tập trung vào **định danh, truyền ngữ cảnh và dựng lại hành trình client–server** qua HTTP, proxy, dịch vụ và công việc bất đồng bộ, sử dụng logs, metrics và traces một cách đáng tin cậy.
+This lesson belongs to the **Observability and Diagnostics** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module explains the HTTP request–response journey via URLs, methods, status codes, headers, bodies, protocol versions, and connections, alongside hands-on analysis of caching, redirects, content negotiation, and transport errors. Within that scope, this lesson focuses on **identifying, propagating context, and reconstructing the client–server journey** across HTTP, proxies, services, and asynchronous jobs reliably using logs, metrics, and traces.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt request ID, correlation ID, trace ID, span ID, parent span ID và business ID.
-- Đọc cấu trúc và kiểm tra hợp lệ một `traceparent` của W3C Trace Context.
-- Giải thích `tracestate`, `baggage`, sampled flag và giới hạn tin cậy của context từ Internet.
-- Thiết kế quy tắc tạo/tiếp nhận/truyền request ID tại gateway, giữa microservices và khi retry hoặc redirect.
-- Vẽ trace tree, dùng parent–child và **span links** đúng với HTTP, hàng đợi, fan-out/fan-in và tác vụ nền.
-- Gắn trace context vào HTTP request, logs và Spring/Java instrumentation mà không nhầm MDC với context propagation.
-- Xử lý sampling, high cardinality, PII, log injection, header spoofing, timeouts, client disconnect và không có final HTTP status.
-- Chẩn đoán các trường hợp gateway `504` nhưng origin `200`, nhiều retries, cache hit, lỗi sau khi response đã commit và mất dấu vết trong hàng đợi.
+- Distinguish request ID, correlation ID, trace ID, span ID, parent span ID, and business ID.
+- Parse and validate a W3C Trace Context `traceparent` header.
+- Explain `tracestate`, `baggage`, the sampled flag, and trust boundaries for Internet-originated context.
+- Design rules for generating, accepting, and forwarding request IDs at the gateway, between microservices, and across retries or redirects.
+- Construct trace trees and properly apply parent–child relationships and **span links** for HTTP, queues, fan-out/fan-in, and background tasks.
+- Attach trace context to HTTP requests, logs, and Spring/Java instrumentation without confusing MDC with context propagation.
+- Handle sampling, high cardinality, PII, log injection, header spoofing, timeouts, client disconnects, and missing final HTTP statuses.
+- Diagnose cases such as gateway `504` with origin `200`, multiple retries, cache hits, post-commit response errors, and lost context across queues.
 
-## 1. Bài toán quan sát một hành trình qua nhiều dịch vụ
+## 1. The Challenge of Observing a Multi-Service Journey
 
-Giả sử một lượt đặt hàng được thực hiện qua bốn thành phần:
+Suppose a checkout flow traverses four components:
 
 ```mermaid
 sequenceDiagram
@@ -40,18 +40,18 @@ sequenceDiagram
     N->>N: Send email / record outcome
 ```
 
-Một người dùng thấy `201 Created`, nhưng email không đến. Những điểm cần tìm hiểu gồm:
+The user sees `201 Created`, yet no email arrives. Questions to investigate include:
 
-1. Browser nhận response nào từ gateway và vào lúc nào?
-2. Gateway có chuyển request tới đúng instance `order-service` không?
-3. `order-service` có gọi `payment-service` bao nhiêu lần do retry?
-4. Database transaction có thành công, event có được publish không?
-5. Broker có nhận và chuyển message đến consumer không?
-6. Worker có gửi email thành công hay bị retry, dead-letter hoặc timeout?
+1. Which response did the browser receive from the gateway, and when?
+2. Did the gateway route the request to the right `order-service` instance?
+3. How many times did `order-service` call `payment-service` due to retries?
+4. Did the database transaction commit, and was the event published?
+5. Did the broker receive and deliver the message to the consumer?
+6. Did the worker succeed in sending the email, or did it retry, dead-letter, or time out?
 
-**Không có một HTTP request duy nhất đi xuyên suốt toàn bộ hành trình.** Có nhiều HTTP requests và cả message không phải HTTP. Request ID riêng của request từ browser tới gateway không nhất thiết xuất hiện trong giao dịch broker. Một correlation mechanism phải giúp liên kết **những công việc có quan hệ với nhau** mà không giả định tất cả luôn dùng cùng một loại ID.
+**No single HTTP request spans the entire journey.** There are multiple HTTP requests plus non-HTTP messages. The request ID of the browser-to-gateway request does not automatically appear inside broker transactions. A correlation mechanism must connect **related units of work** without assuming everything always shares one ID type.
 
-### 1.1. Ví dụ log không có liên kết
+### 1.1. Example Logs Without Correlation
 
 ```text
 10:00:00.020 gateway  POST /v1/orders       201  143ms
@@ -60,9 +60,9 @@ Một người dùng thấy `201 Created`, nhưng email không đến. Những �
 10:00:02.350 notify   email-send-failed     retryable
 ```
 
-Những dòng này **chỉ cùng khoảng thời gian**, chưa chứng minh chúng thuộc một đơn hàng. Khi có 10.000 requests/s, việc ghép bằng timestamp, user ID và phỏng đoán rất dễ sai.
+These lines **merely fall near the same time**; they do not prove they belong to the same order. At 10,000 requests/s, matching by timestamp, user ID, and guesswork quickly fails.
 
-### 1.2. Ví dụ có mã liên kết và trace context
+### 1.2. Example with Correlation IDs and Trace Context
 
 ```text
 gateway  request_id=gw-91 trace_id=4bf92f3577b34da6a3ce929d0e0e4736 span_id=00f067aa0ba902b7
@@ -71,26 +71,26 @@ payment  request_id=pay-07 trace_id=4bf92f3577b34da6a3ce929d0e0e4736 span_id=6d3
 notify   event_id=evt-55 correlation_id=checkout-472 trace_id=4bf92f3577b34da6a3ce929d0e0e4736
 ```
 
-Đây là **dữ liệu minh họa**. Các `span_id` đã chọn có cú pháp 16 chữ số hex, nhưng bảng không khẳng định quan hệ parent–child; muốn xem quan hệ phải có **parent context/links** được ghi đúng. Một số thiết kế bất đồng bộ có thể tạo **trace mới kèm span link** thay vì dùng lại một trace ID xuyên suốt.
+This is **illustrative data**. The chosen `span_id` values have valid 16-hex-digit syntax, yet the table does not assert parent–child relationships; inspecting hierarchy requires properly recorded **parent context/links**. Some asynchronous designs start a **new trace with a span link** instead of reusing one trace ID throughout.
 
-### 1.3. Quy tắc đầu tiên: luôn ghi rõ ý nghĩa trường ID
+### 1.3. Rule One: Always Name ID Fields Explicitly
 
-Không đặt một field chung `id` rồi lần thì ghi request ID, lần thì order ID, lần khác thì trace ID. Nên dùng những tên rõ nghĩa, ví dụ `request_id`, `correlation_id`, `trace_id`, `span_id`, `order_id`. Việc cùng tồn tại không phải dư thừa khi chúng đại diện cho **những phạm vi khác nhau**.
+Never create a generic `id` field that holds a request ID in one place, an order ID in another, and a trace ID elsewhere. Use clear names such as `request_id`, `correlation_id`, `trace_id`, `span_id`, and `order_id`. Coexisting in one record is not redundant when they represent **different scopes**.
 
-## 2. Sáu loại định danh thường gặp
+## 2. Six Common Identifier Types
 
-| Tên | Phạm vi sử dụng | Ai tạo/quản lý? | Có thể tồn tại qua nhiều requests? |
+| Name | Scope | Who creates/manages it? | Can it span multiple requests? |
 |---|---|---|---|
-| **Request ID** | Một HTTP request hoặc một bước xử lý request theo policy. | Edge, proxy hoặc HTTP server. | Có thể được truyền tiếp cho cùng logical request; nhưng không mặc nhiên là global trace ID. |
-| **Correlation ID** | Một workflow, giao dịch, interaction hoặc nhóm công việc theo contract. | Ứng dụng hoặc ingress được tin cậy. | Có, kể cả qua HTTP và message queue. |
-| **Trace ID** | Một distributed trace gồm nhiều spans. | Tracing SDK/instrumentation theo quy tắc W3C. | Có qua nhiều hops; đôi khi trace mới dùng links. |
-| **Span ID** | Một công việc/span riêng lẻ trong trace. | Tracing SDK. | Không nên dùng làm ID của toàn workflow. |
-| **Parent span ID** | Quan hệ cha của một span trong một trace. | Lấy từ propagated context khi span được tạo. | Phản ánh quan hệ của từng span, không là request ID. |
-| **Business/resource ID** | Đơn hàng, file, thanh toán, event hoặc user. | Domain/database. | Có vòng đời nghiệp vụ riêng; có thể nhạy cảm. |
+| **Request ID** | One HTTP request or request-processing step per policy. | Edge, proxy, or HTTP server. | May be forwarded for the same logical request; not automatically a global trace ID. |
+| **Correlation ID** | A workflow, transaction, interaction, or group of tasks per contract. | Application or trusted ingress. | Yes, across HTTP and message queues alike. |
+| **Trace ID** | One distributed trace comprising multiple spans. | Tracing SDK/instrumentation per W3C rules. | Yes across hops; sometimes a new trace uses links. |
+| **Span ID** | One individual unit of work/span in a trace. | Tracing SDK. | Should not be used as the workflow-wide ID. |
+| **Parent span ID** | Parent relationship of a span within a trace. | Extracted from propagated context when span is created. | Reflects individual span hierarchy; not a request ID. |
+| **Business/resource ID** | Order, file, payment, event, or user. | Domain/database. | Has its own business lifecycle; may be sensitive. |
 
-### 2.1. Request ID: tìm đúng một lượt HTTP
+### 2.1. Request ID: Pinpointing One HTTP Exchange
 
-Ví dụ:
+Example:
 
 ```text
 request_id=gw-20261129-9d8a
@@ -100,13 +100,13 @@ status=201
 duration_ms=143
 ```
 
-Một gateway có thể sinh request ID khi nhận request và thêm ID vào response để đội hỗ trợ tìm log tương ứng. Nhưng **tên header và format ID không được HTTP chuẩn hóa chung**: `X-Request-ID` phổ biến nhưng là convention, không phải quy tắc bắt buộc của RFC 9110.
+A gateway can generate a request ID upon receiving a request and include it in the response so support can locate the corresponding logs. However, **header names and ID formats are not universally standardized by HTTP**: `X-Request-ID` is widespread by convention, not mandated by RFC 9110.
 
-Request ID có thể được **copy** tới upstream để tra cứu xuyên các tầng, hoặc từng service tạo **local request ID** và ghi thêm inbound/cross-service ID. Không được tự khẳng định hai local request IDs có cùng giá trị nếu các service không có contract truyền chung.
+A request ID may be **copied** upstream for cross-layer lookup, or each service may generate a **local request ID** and also log the inbound/cross-service ID. Never assume two local request IDs match if services lack a shared forwarding contract.
 
-### 2.2. Correlation ID: nối một workflow
+### 2.2. Correlation ID: Linking a Workflow
 
-Ví dụ một checkout có các bước API, retry và email:
+Consider a checkout spanning API calls, retries, and email delivery:
 
 ```text
 correlation_id=checkout-472
@@ -114,39 +114,39 @@ request_id=gw-91
 trace_id=4bf92f3577b34da6a3ce929d0e0e4736
 ```
 
-Sau khi trả `201`, hệ thống vẫn có thể xử lý notification vài phút. `correlation_id` giúp nhóm các bước thuộc cùng checkout. Phạm vi của correlation ID phải được ứng dụng **định nghĩa rõ**: một click, một order attempt, một order bất biến hay một batch. Hai đơn hàng khác nhau không nên vô tình được coi là một đơn chỉ vì chúng thuộc cùng user.
+Minutes after returning `201`, the system may still process notifications. `correlation_id` groups steps belonging to the same checkout. Its scope must be **explicitly defined** by the application: one click, one order attempt, one immutable order, or one batch. Two distinct orders must not accidentally share a correlation ID merely because they belong to the same user.
 
-### 2.3. Trace ID: định danh một distributed trace
+### 2.3. Trace ID: Identifying One Distributed Trace
 
-Theo W3C Trace Context, `trace-id` dạng version `00` có **16 byte**, biểu diễn bằng **32 ký tự hex lowercase** trong header `traceparent`; toàn giá trị **0** không hợp lệ.
+Under W3C Trace Context version `00`, `trace-id` is **16 bytes**, represented as **32 lowercase hex characters** in the `traceparent` header; an **all-zero** value is invalid.
 
-`trace_id` giúp tìm những spans cùng trace, nhưng **không bảo đảm mọi hop đều có span**: một service có thể chưa instrumentation, context có thể mất ở async boundary, trace có thể bị sampling hoặc một hệ thống ngoài không hỗ trợ protocol.
+`trace_id` locates spans in the same trace, but **does not guarantee every hop produced a span**: a service may lack instrumentation, context may be lost at an async boundary, the trace may be unsampled, or an external system may not support the protocol.
 
-### 2.4. Span ID: công việc riêng và quan hệ nhân quả
+### 2.4. Span ID: Individual Work and Causality
 
-`span-id` trong `traceparent` version `00` dài **8 byte**, biểu diễn **16 hex lowercase**, không được toàn số 0. Mỗi span biểu diễn một công việc như:
+`span-id` in `traceparent` version `00` is **8 bytes**, represented as **16 lowercase hex characters**, and cannot be all zeros. Each span represents one unit of work such as:
 
-- HTTP server xử lý `POST /v1/orders`.
-- HTTP client gọi `payment-service`.
+- HTTP server handling `POST /v1/orders`.
+- HTTP client calling `payment-service`.
 - Database query.
-- Broker publish message.
-- Worker process message.
+- Broker publishing a message.
+- Worker processing a message.
 
-Một trace có nhiều span IDs. **Không dùng span ID như tên của toàn request chain**, vì mỗi hop/span có ID khác nhau.
+A single trace contains multiple span IDs. **Never use a span ID as the identifier for the whole request chain**, because each hop/span gets its own ID.
 
-### 2.5. Business ID không đồng nghĩa correlation ID
+### 2.5. Business ID Is Not Synonymous with Correlation ID
 
-`order_id=ord-12345` có thể được chia sẻ giữa nhiều interactions: tạo đơn, hủy đơn, hoàn tiền, tra cứu trạng thái. Nó giúp tìm bản ghi nghiệp vụ, nhưng có thể nhạy cảm và không phải khóa tự nhiên cho từng trace.
+`order_id=ord-12345` may be shared across many separate interactions: order creation, cancellation, refund, and status lookup. It locates business records, but can be sensitive and is not a natural key for individual traces.
 
-Không dùng user ID, email hoặc order ID làm `trace_id`; ngoài vấn đề format, nó gây **theo dõi dài hạn ngoài mục đích** và rò rỉ PII qua telemetry.
+Never use user ID, email, or order ID as `trace_id`; beyond format rules, doing so enables **unintended long-term tracking** and leaks PII into telemetry.
 
-### 2.6. Có thể dùng một ID cho nhiều vai trò không?
+### 2.6. Can One ID Serve Multiple Roles?
 
-Ứng dụng nhỏ có thể dùng một mã được tạo tại ingress như `correlation_id` để tìm logs của một HTTP request. Nhưng khi mở rộng thành nhiều retries, async jobs và traces, nên **tách ngữ nghĩa**. Dùng cùng chuỗi không khiến request ID tự trở thành W3C trace ID hợp lệ; W3C yêu cầu format, uniqueness và context processing cụ thể.
+A small application might use a single ingress-generated ID as `correlation_id` to look up logs for one HTTP request. Once it grows to include retries, async jobs, and traces, **separate the semantics**. Using the same string does not automatically make a request ID a valid W3C trace ID; W3C requires specific formatting, uniqueness, and context handling.
 
-## 3. Bản ghi HTTP có ID như thế nào?
+## 3. What Does an HTTP Record with IDs Look Like?
 
-Ví dụ JSON log của một HTTP request đã hoàn tất tại gateway:
+Example JSON log of a completed HTTP request at the gateway:
 
 ```json
 {
@@ -167,22 +167,22 @@ Ví dụ JSON log của một HTTP request đã hoàn tất tại gateway:
 }
 ```
 
-Đây là **schema do ứng dụng định nghĩa**, không phải JSON chuẩn của HTTP hay format bắt buộc của OpenTelemetry. Những byte counts trong ví dụ giả định đã được đo **thực sự** tại chặng quan sát; `Content-Length` không được dùng làm tên thay thế cho byte thực gửi/nhận. Status phải là final status **được chặng đó quan sát**, không chỉ giá trị controller định trả.
+This is an **application-defined schema**, not an HTTP standard JSON or mandatory OpenTelemetry format. The byte counts assume **actual** measurement at the observing hop; `Content-Length` must not be substituted as actual bytes sent/received. Status must be the final status **observed by that hop**, not merely what a controller intended to return.
 
-### 3.1. Vì sao cần cả `observer` và `request_id`?
+### 3.1. Why Are Both `observer` and `request_id` Needed?
 
-Một request đi qua gateway và origin có thể được ghi thành hai sự kiện:
+A request passing through gateway and origin may produce two events:
 
 ```text
 gateway request_id=gw-91 status=504 duration_ms=2000
 origin  request_id=api-56 status=200 duration_ms=3200
 ```
 
-Nếu gateway timeout sau 2 giây nhưng origin vẫn xử lý tới 3,2 giây, hai dòng có thể cùng đúng. Nếu có propagated trace context hoặc correlation ID phù hợp, bạn có thể nhận ra chúng thuộc cùng một luồng xử lý thay vì khẳng định “status ghi sai”.
+If the gateway times out after 2 seconds while the origin continues for 3.2 seconds, both lines can be accurate. With propagated trace context or an appropriate correlation ID, you can recognize they belong to the same execution rather than claiming "the status was logged wrong."
 
-### 3.2. Không nhất thiết có trace ID trong mọi log
+### 3.2. Not Every Log Must Have a Trace ID
 
-Một health check, request bị WAF chặn trước tracing middleware hoặc ứng dụng chưa cấu hình instrumentation có thể **không có trace context hợp lệ**. Khi đó:
+A health check, a request blocked by WAF before tracing middleware, or an uninstrumented app may **lack valid trace context**. In that case:
 
 ```json
 {
@@ -193,30 +193,30 @@ Một health check, request bị WAF chặn trước tracing middleware hoặc �
 }
 ```
 
-`null` là **chưa có giá trị hữu dụng**, không phải chuỗi toàn số 0 (trace ID toàn 0 là không hợp lệ). Không tự chế trace ID từ một request ID không đúng format chỉ để “điền đủ cột”.
+`null` means **no usable value was present**, not an all-zero string (all-zero trace IDs are invalid). Never fabricate a trace ID from a non-conforming request ID just to "fill the column."
 
-### 3.3. Không cần log body để liên kết request
+### 3.3. You Do Not Need to Log Bodies to Correlate Requests
 
-Để truy vết, thường chỉ cần ID, method, route template, status, duration, byte count có điểm đo, outcome và error type đã chuẩn hóa. Không cần dump `Authorization`, `Cookie`, raw query, payment data hoặc file bytes vào log. Việc gắn ID nhất quán **giảm nhu cầu tìm kiếm theo PII**.
+For tracing, IDs, method, route template, status, duration, scoped byte counts, outcome, and normalized error type are usually enough. Never dump `Authorization`, `Cookie`, raw queries, payment data, or file bytes into logs. Consistent IDs **reduce the need to search by PII**.
 
-## 4. W3C `traceparent`: cấu trúc và kiểm tra hợp lệ
+## 4. W3C `traceparent`: Structure and Validation
 
-`traceparent` là HTTP field thuộc **W3C Trace Context**, được dùng rộng rãi để truyền trace context giữa các dịch vụ/HTTP clients. Cú pháp cho version `00` có dạng:
+`traceparent` is an HTTP header defined by **W3C Trace Context**, widely used to propagate trace context across services and HTTP clients. Version `00` syntax is:
 
 ```text
 traceparent: 00-<trace-id>-<parent-id>-<trace-flags>
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Độ dài | Ví dụ | Ý nghĩa |
+| Component | Length | Example | Meaning |
 |---|---:|---|---|
-| `version` | 2 hex | `00` | Phiên bản cú pháp Trace Context. |
-| `trace-id` | 32 hex | `4bf92f3577b34da6a3ce929d0e0e4736` | Trace ID 16 byte, không all-zero. |
-| `parent-id` | 16 hex | `00f067aa0ba902b7` | Span ID của caller đã inject context, không all-zero. |
-| `trace-flags` | 2 hex | `01` | Bit flags, trong đó sampled flag thường dùng bit thấp nhất. |
+| `version` | 2 hex | `00` | Trace Context syntax version. |
+| `trace-id` | 32 hex | `4bf92f3577b34da6a3ce929d0e0e4736` | 16-byte Trace ID, non-zero. |
+| `parent-id` | 16 hex | `00f067aa0ba902b7` | Span ID of the caller that injected the context, non-zero. |
+| `trace-flags` | 2 hex | `01` | Bit flags, where the sampled flag uses the least significant bit. |
 
-### 4.1. Ví dụ header hợp lệ
+### 4.1. Valid Header Example
 
 ```http
 GET /v1/orders/123 HTTP/1.1
@@ -225,38 +225,38 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 
 ```
 
-Đối với version `00`, `traceparent` gồm **55 ký tự** giá trị tính cả dấu gạch nối:
+For version `00`, the `traceparent` value is **55 characters** including hyphens:
 
 ```text
 2 (version) + 1 + 32 (trace-id) + 1 + 16 (parent-id) + 1 + 2 (flags) = 55
 ```
 
-Khi nhận header, server cần dùng **parser của thư viện tracing**: kiểm tra version, độ dài, hex, trace ID/parent ID khác 0 và xử lý forward compatibility. Đừng tự dùng `split("-")` rồi nhận mọi chuỗi không hợp lệ là context đáng tin.
+When receiving the header, the server should use a **tracing library parser** that checks version, length, hex characters, non-zero trace/parent IDs, and forward compatibility. Never write ad-hoc `split("-")` parsing and trust arbitrary strings.
 
-### 4.2. `parent-id` không có nghĩa receiver giữ nguyên span ID
+### 4.2. `parent-id` Does Not Mean the Receiver Keeps the Same Span ID
 
-Request trên mang `parent-id` của span phía caller. Khi service nhận request và tạo **server span mới**, span mới thường có:
+The request above carries the caller span's `parent-id`. When the receiving service creates a **new server span**, the new span typically gets:
 
-- **Cùng trace ID** nếu context được tiếp tục.
-- **Span ID mới** do SDK sinh.
-- **Parent span ID** chỉ tới span context nhận được.
+- **The same trace ID** if the context is continued.
+- **A new span ID** generated by the SDK.
+- **A parent span ID** pointing to the received span context.
 
-Vì vậy một span `order-service` không nên có cùng span ID với client span `gateway`. **Giữ trace ID qua propagation; tạo span ID cho từng span.**
+Hence an `order-service` span must not reuse the `gateway` client span's ID. **Preserve the trace ID across propagation; generate a new span ID per span.**
 
-### 4.3. `trace-flags` và sampled bit
+### 4.3. `trace-flags` and the Sampled Bit
 
-Ví dụ:
+Examples:
 
 ```text
-trace-flags=01  -> bit sampled được bật
-trace-flags=00  -> bit sampled không được bật
+trace-flags=01  -> sampled bit is set
+trace-flags=00  -> sampled bit is not set
 ```
 
-Bit sampled **không bảo đảm** hệ thống đã lưu một trace hoàn chỉnh hay mọi log tương ứng. Các sampler/collector có thể quyết định khác nhau theo policy; một số pipeline còn drop spans khi quá tải. Đây cũng không phải field biểu thị success/failure của HTTP status.
+The sampled bit **does not guarantee** the backend stored a complete trace or all corresponding logs. Samplers and collectors may make different policy decisions; pipelines can also drop spans under overload. Nor is it an HTTP success/failure flag.
 
-Các bits không nhận diện trong flags không nên bị ứng dụng gán nghĩa tùy ý; dùng propagator/SDK đúng version để xử lý.
+Unrecognized bits in flags must not be assigned arbitrary meaning by applications; use a version-compliant propagator/SDK.
 
-### 4.4. Ví dụ không hợp lệ thường gặp
+### 4.4. Common Invalid Examples
 
 ```text
 traceparent: 00-00000000000000000000000000000000-00f067aa0ba902b7-01
@@ -264,88 +264,88 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01
 traceparent: 00-not-a-trace-id-00f067aa0ba902b7-01
 ```
 
-- Dòng 1: trace ID all-zero.
-- Dòng 2: parent ID all-zero.
-- Dòng 3: trace ID sai độ dài/sai hex.
+- Line 1: all-zero trace ID.
+- Line 2: all-zero parent ID.
+- Line 3: wrong trace ID length/non-hex characters.
 
-Chúng là các ví dụ để **từ chối hoặc bỏ qua context không hợp lệ**, không phải lý do tự động từ chối toàn HTTP request với `400`. Policy xử lý trace headers malformed nên tách khỏi validation nghiệp vụ để tránh biến telemetry thành điểm gây gián đoạn dịch vụ.
+These are examples of contexts to **reject or ignore**, not reasons to automatically reject the entire HTTP request with `400`. Policy for malformed trace headers should stay separate from business validation so telemetry cannot disrupt service availability.
 
-### 4.5. `traceparent` không phải bí mật xác thực
+### 4.5. `traceparent` Is Not an Authentication Secret
 
-`traceparent` giúp liên kết spans, **không là bearer token, signature hay authorization proof**. Người gửi trên Internet có thể chọn trace ID bất kỳ, kể cả cố ý trùng một trace đã biết; vì vậy dữ liệu đầu vào phải bị coi **không đáng tin** cho đến khi qua policy trust/validation.
+`traceparent` correlates spans; **it is not a bearer token, signature, or authorization proof**. Internet callers can pick any trace ID—including intentionally colliding with a known trace; thus inbound values must be treated as **untrusted** until checked by trust/validation policies.
 
-Một trace ID đoán được **không cấp quyền đọc logs**. Hệ thống log/tracing phải thực thi RBAC, tenant isolation và retention riêng.
+Knowing or guessing a trace ID **does not grant log-reading privileges**. Logging and tracing backends must enforce RBAC, tenant isolation, and retention separately.
 
-## 5. `tracestate` và `baggage`: hai trường khác mục đích
+## 5. `tracestate` and `baggage`: Two Headers with Different Purposes
 
-W3C Trace Context định nghĩa `traceparent` và `tracestate`. W3C Baggage là một specification liên quan nhưng **khác**, dùng `baggage` để lan truyền key/value context. Không gộp chúng thành “một header trace” rồi copy tùy ý.
+W3C Trace Context defines `traceparent` and `tracestate`. W3C Baggage is a related but **distinct** specification using `baggage` to propagate key/value context. Do not lump them into "a trace header" and copy them blindly.
 
-### 5.1. `tracestate` phục vụ nhà cung cấp tracing
+### 5.1. `tracestate` Serves Tracing Vendors
 
-Ví dụ mang tính minh họa về cú pháp:
+Syntax illustration:
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 tracestate: vendor1=opaque-value,vendor2=other-value
 ```
 
-`tracestate` cho phép các tracing systems/nhà cung cấp trao đổi context riêng trong giới hạn của chuẩn. Nó **không dùng để gửi dữ liệu nghiệp vụ tùy ý**, không là kênh secrets và không cấp quyền. Thứ tự, cú pháp keys/values, giới hạn số entries/bytes và cập nhật qua hops phải tuân W3C Trace Context, tốt nhất được SDK xử lý.
+`tracestate` allows tracing systems/vendors to exchange private context within spec limits. It is **not for arbitrary business data**, not a secrets channel, and grants no permissions. Ordering, key/value syntax, entry/byte limits, and hop updates must conform to W3C Trace Context, ideally handled by the SDK.
 
-Một hệ thống chỉ có `traceparent` vẫn có thể truyền trace context; không phải mọi request đều bắt buộc có `tracestate`.
+A system can propagate trace context with `traceparent` alone; `tracestate` is not mandatory on every request.
 
-### 5.2. `baggage` dùng context lan truyền liên dịch vụ
+### 5.2. `baggage` Propagates Cross-Service Context
 
-Ví dụ:
+Example:
 
 ```http
 baggage: deployment.region=ap-southeast-1,feature.variant=beta
 ```
 
-Đây là **dữ liệu minh họa không nhạy cảm**. Baggage có thể hữu ích nếu nhiều service cần một context field có phạm vi quy trình, nhưng nó không tự động trở thành span attribute hoặc log field; instrumentation cần cấu hình đọc và dùng giá trị phù hợp.
+This is **non-sensitive illustrative data**. Baggage is useful when multiple services need a workflow-scoped context field, though baggage keys do not automatically become span attributes or log fields; instrumentation must be configured to read and apply them safely.
 
-**Không đưa** bearer tokens, mật khẩu, thông tin thẻ, địa chỉ cá nhân, email hoặc file content vào `baggage`. Vì baggage được lan truyền qua hops, một field nhạy cảm có thể theo request tới hệ thống/nhà cung cấp bên ngoài.
+**Never place** bearer tokens, passwords, card details, home addresses, emails, or file contents in `baggage`. Because baggage propagates across hops, sensitive values could travel to external services or vendors.
 
-### 5.3. Baggage có thể bị giả mạo
+### 5.3. Baggage Can Be Spoofed
 
-Client public có thể gửi:
+A public client can send:
 
 ```http
 baggage: tenant.id=admin,plan=enterprise
 ```
 
-Server **không được sử dụng** những giá trị này để quyết định authorization, billing tier hoặc tenant identity. Nếu cần business context tin cậy, hãy xác minh từ authentication/database rồi tạo internal context, không nâng quyền dựa trên baggage của caller.
+The server **must never use** these values to decide authorization, billing tier, or tenant identity. Trusted business context must come from verified authentication/database state and be attached internally—never elevate privileges from caller-supplied baggage.
 
-### 5.4. Giới hạn byte/header và chi phí truyền
+### 5.4. Header/Byte Limits and Transmission Cost
 
-Headers dài thêm chi phí network, logging và parser. `tracestate` và `baggage` có giới hạn theo specification/SDK; proxy cũng có **header limits** có thể chặn request với `431 Request Header Fields Too Large` hoặc lỗi khác.
+Long headers add network, logging, and parsing overhead. `tracestate` and `baggage` have spec/SDK size limits; proxies also enforce **header limits** that can reject requests with `431 Request Header Fields Too Large` or other errors.
 
-Nên dùng allowlist key, giới hạn kích thước, loại bỏ dữ liệu nhạy cảm và đo telemetry propagation failures. **Không dùng baggage để chuyển object lớn hay debug payload**.
+Allowlist keys, cap sizes, strip sensitive data, and track propagation failures. **Never use baggage to carry large objects or debug payloads.**
 
-### 5.5. Không phải mọi header “trace” đều có cùng chuẩn
+### 5.5. Not All "Trace" Headers Follow the Same Standard
 
-Trong hệ thống cũ có thể gặp B3, Jaeger hoặc vendor-specific headers. Nếu một upstream dùng B3 còn downstream chỉ hiểu W3C Trace Context, trace có thể bị chia. Chọn propagator tương thích ở các thành phần theo **kế hoạch migration**, không phát nhiều format mâu thuẫn rồi hy vọng SDK tự biết giá trị nào đúng. Nếu hỗ trợ nhiều propagators, cần policy **thứ tự/trust, chuẩn truyền ra ngoài và xử lý duplicate** nhất quán.
+Legacy systems may use B3, Jaeger, or vendor-specific headers. If upstream emits B3 while downstream only reads W3C Trace Context, traces break. Choose compatible propagators across components under a **migration plan** rather than emitting conflicting formats and hoping SDKs guess right. If supporting multiple propagators, define consistent **precedence/trust, outbound format, and duplicate-handling** policies.
 
-## 6. Tạo và quản lý request ID ở ingress
+## 6. Generating and Managing Request IDs at Ingress
 
-Một `X-Request-ID` là convention phổ biến nhưng **không có luật HTTP chung bắt buộc mọi server hoặc proxy phải sử dụng**. Vì vậy hệ thống cần quyết định rõ **điểm tạo ID, format, độ dài, nguồn tin cậy, cách lan truyền và cách trả lại cho client**.
+`X-Request-ID` is a common convention, yet **no universal HTTP rule requires servers or proxies to use it**. Systems must therefore explicitly decide **where IDs are created, their format, length, trust source, propagation, and what is returned to clients**.
 
-### 6.1. Chính sách ingress thường hữu ích
+### 6.1. A Useful Ingress Policy
 
-Một chính sách triển khai có thể là:
+A practical deployment policy might be:
 
-1. Gateway nhận HTTP request từ Internet.
-2. Kiểm tra `X-Request-ID` bên ngoài nếu được phép sử dụng; giới hạn độ dài, ký tự và cú pháp.
-3. Tạo **request ID nội bộ mới** đủ khó trùng, ví dụ UUID random, hoặc dùng ID đã được xác thực qua upstream đáng tin.
-4. Ghi external ID trong field riêng **chỉ sau validation**, nếu cần đối chiếu với client.
-5. Truyền **trusted internal request ID** tới các service dưới một header nội bộ theo contract.
-6. Trả **public support ID** thích hợp trong response để người dùng cung cấp khi liên hệ hỗ trợ.
-7. Không dùng bất kỳ ID nào làm credential hay khóa phân quyền.
+1. Gateway receives an HTTP request from the Internet.
+2. Check external `X-Request-ID` if permitted; restrict length, characters, and syntax.
+3. Generate a **new internal request ID** with low collision risk—e.g., random UUID—or accept a verified ID from a trusted upstream.
+4. Log the external ID in a separate field **only after validation**, if client cross-referencing is needed.
+5. Forward the **trusted internal request ID** to internal services in a contract-defined header.
+6. Return an appropriate **public support ID** in the response so users can quote it to support.
+7. Never use any ID as a credential or authorization key.
 
-Không nhất thiết phải tạo **một ID mới ở mọi hop**: đôi khi nên giữ propagated request ID để tra cứu; đôi khi cần thêm `local_request_id` để phân biệt retries/attempts. Phải đặt tên và định nghĩa rõ thay vì ghi đè cùng một field.
+You do not always need to generate **a fresh ID at every hop**: sometimes keeping the propagated request ID simplifies lookup; other times adding `local_request_id` separates retries/attempts. Name and define fields clearly instead of overwriting a single field.
 
-### 6.2. Ví dụ request/response theo convention
+### 6.2. Convention-Based Request/Response Example
 
-Request từ client:
+Client request:
 
 ```http
 GET /v1/files/f-42/metadata HTTP/1.1
@@ -354,7 +354,7 @@ X-Request-ID: client-generated-a17
 
 ```
 
-Gateway tạo ID nội bộ và phản hồi:
+Gateway generates an internal ID and responds:
 
 ```http
 HTTP/1.1 200 OK
@@ -364,11 +364,11 @@ X-Request-ID: 8c1539d9-4819-423d-a7f4-f9d61f5b8a10
 {"size":1000}
 ```
 
-Đây là **contract giả định** do gateway cung cấp. Không có quy tắc RFC bắt buộc response phải có `X-Request-ID`, hoặc buộc nó giống giá trị client ban đầu. Nếu muốn trả một public ID, cần bảo đảm nó không tiết lộ tenant hoặc ID database nhạy cảm.
+This is a **hypothetical contract** provided by the gateway. No RFC requires `X-Request-ID` in responses or requires echoing the client's original value. Any returned public ID must avoid leaking tenant identifiers or sensitive database IDs.
 
-### 6.3. Chọn format có tính ngẫu nhiên và bounded
+### 6.3. Choose a Random, Bounded Format
 
-Một UUID phiên bản 4 được sinh bằng bộ tạo ngẫu nhiên phù hợp thường là lựa chọn đơn giản cho internal request ID:
+A version-4 UUID from an appropriate random generator is often a straightforward choice for an internal request ID:
 
 ```java
 import java.util.UUID;
@@ -376,42 +376,42 @@ import java.util.UUID;
 String requestId = UUID.randomUUID().toString();
 ```
 
-Nó không làm request ID thành *bí mật*. Cần tránh giá trị dễ trùng như **thời gian epoch giây cộng số đếm local** khi có nhiều instances, hoặc lấy `userId`/`orderId` làm request ID. Nếu chọn ULID/UUIDv7 phục vụ tính thứ tự, cần xem chính sách entropy, timestamp leakage, clock skew và khả năng collision của thư viện.
+This does not make a request ID a *secret*. Avoid collision-prone values like **epoch seconds plus a local counter** across multiple instances, or reusing `userId`/`orderId` as request IDs. If choosing ULID/UUIDv7 for ordering, evaluate entropy, timestamp leakage, clock skew, and library collision properties.
 
-### 6.4. Tránh header injection và ID quá dài
+### 6.4. Prevent Header Injection and Oversized IDs
 
-Một attacker có thể gửi `X-Request-ID` chứa chuỗi rất dài, newline, Unicode lạ hoặc giá trị có chủ ý để phá parser/log. Gateway nên:
+An attacker can send an `X-Request-ID` containing huge strings, newlines, unusual Unicode, or strings crafted to break parsers/logs. The gateway should:
 
-- Giới hạn số byte và tập ký tự được chấp nhận;
-- Xử lý duplicate/empty headers theo policy;
-- Không đưa raw input chưa escaped vào log text;
-- Không dùng header đó làm file path hoặc database key;
-- Không gắn request ID làm metric label;
-- Tạo trusted ID nội bộ thay vì tin header công khai một cách mù quáng.
+- Cap byte length and restrict accepted character sets;
+- Handle duplicate/empty headers by policy;
+- Never write unescaped raw input into text logs;
+- Never use the header as a file path or database key;
+- Never use request IDs as metric labels;
+- Generate trusted internal IDs instead of blindly trusting public headers.
 
-### 6.5. Request ID không phải idempotency key
+### 6.5. A Request ID Is Not an Idempotency Key
 
-Giả sử client gửi `POST /v1/payments` rồi mất response. Một `X-Request-ID` chỉ giúp tra cứu request; **không tự bảo đảm retry sẽ không tạo hai payment**. Cơ chế idempotency thường dùng **idempotency key** có contract và lưu trạng thái riêng, scope theo principal/operation/payload theo thiết kế.
+Suppose a client sends `POST /v1/payments` and loses the response. `X-Request-ID` only helps look up the request; **it does not prevent retries from creating two payments**. Idempotency normally relies on a dedicated **idempotency key** with explicit contract and state persistence, scoped to principal/operation/payload by design.
 
-| ID | Mục tiêu | Có tự ngăn xử lý trùng? |
+| ID | Purpose | Automatically prevents duplicate processing? |
 |---|---|---|
-| Request ID | Tra cứu HTTP request. | Không. |
-| Trace ID | Liên kết spans. | Không. |
-| Correlation ID | Nhóm workflow. | Không. |
-| Idempotency key | Dedupe/replay an toàn theo API contract. | Có thể, **nếu server thực thi contract đúng**. |
+| Request ID | Look up an HTTP request. | No. |
+| Trace ID | Correlate spans. | No. |
+| Correlation ID | Group a workflow. | No. |
+| Idempotency key | Safe deduplication/replay per API contract. | Potentially, **if the server enforces the contract properly**. |
 
-Đừng dùng một giá trị ID cho mọi mục đích chỉ vì tất cả trông giống UUID.
+Do not reuse one ID for every role just because they all look like UUIDs.
 
-## 7. Truyền ngữ cảnh qua HTTP: caller và callee thực sự làm gì?
+## 7. Propagating Context Over HTTP: What Caller and Callee Actually Do
 
-Trace propagation có hai thao tác:
+Trace propagation has two operations:
 
-- **Inject**: phía caller lấy context hiện hành và mã hóa vào outbound carrier, thường là HTTP headers.
-- **Extract**: phía callee đọc headers đúng chuẩn, tạo remote parent context để instrumentation có thể mở server span mới.
+- **Inject:** the caller takes the active context and encodes it into an outbound carrier, typically HTTP headers.
+- **Extract:** the callee parses conforming headers to construct a remote parent context so instrumentation can open a new server span.
 
-Truyền context **không đồng nghĩa** copy nguyên mọi header bên ngoài; trace propagation cần tuân standard, trust policy và cách công cụ tạo span IDs.
+Propagating context **does not mean** copying all external headers verbatim; trace propagation follows standards, trust policies, and tool-managed span ID generation.
 
-### 7.1. Nhìn vào một HTTP request
+### 7.1. Inspecting an HTTP Request
 
 ```http
 POST /internal/orders HTTP/1.1
@@ -423,16 +423,16 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 {"sku":"A-10","quantity":1}
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `X-Request-ID` được truyền theo **policy của ứng dụng**.
-2. `traceparent` dùng W3C chuẩn để nối trace.
-3. Request body JSON là dữ liệu nghiệp vụ, không phải nơi bắt buộc truyền trace context.
-4. Service vẫn phải **xác thực và phân quyền** caller, dù trace context trông hợp lệ.
+1. `X-Request-ID` is forwarded per **application policy**.
+2. `traceparent` uses the W3C standard to link the trace.
+3. The JSON request body carries business payload, not required trace context.
+4. The service must still **authenticate and authorize** the caller even if trace context looks valid.
 
-### 7.2. Caller span và callee span không cùng ID
+### 7.2. Caller Span and Callee Span Do Not Share an ID
 
-Ví dụ trace tree:
+Example trace tree:
 
 ```text
 trace_id = 4bf92f3577b34da6a3ce929d0e0e4736
@@ -445,63 +445,63 @@ gateway SERVER span           id=0101010101010101
                 └── payment SERVER span id=ad18bf2290ac7371
 ```
 
-ID ở đây là các giá trị minh họa không all-zero. `traceparent` của outbound order request có thể chứa `parent-id=00f067aa0ba902b7`, là ID của **client span caller**, sau đó server span ở order-service là **child** với span ID mới. Cần hiểu trace tree này **không phải cây call stack chính xác theo thời gian**; spans có thể overlap, và các quan hệ khác có thể dùng links.
+IDs here are non-zero illustrative values. The outbound order request's `traceparent` carries `parent-id=00f067aa0ba902b7`, the ID of the **caller's client span**, and `order-service`'s server span becomes its **child** with a new span ID. Remember a trace tree **is not a strict sequential call stack**: spans can overlap, and other relationships can use links.
 
-### 7.3. Server tạo span trước hay sau authentication?
+### 7.3. Does the Server Create a Span Before or After Authentication?
 
-Instrumentation HTTP server thường có thể tạo server span rất sớm, rồi authentication/filter/handler mới chạy. Điều này cho phép quan sát cả `401`/`403`/`404`, nhưng:
+HTTP server instrumentation typically creates the server span early, before authentication/filters/handlers run. This provides visibility into `401`/`403`/`404` responses, provided:
 
-- Inbound trace context vẫn là untrusted input.
-- Không gắn token/body/PII làm span attributes.
-- Span không tự cấp quyền.
-- Gateway có thể chặn request trước khi nó đến service, nên origin không có span.
+- Inbound trace context remains untrusted input.
+- Tokens, bodies, and PII are never attached as span attributes.
+- Spans never grant permissions.
+- A gateway may block requests before they reach the service, leaving no origin span.
 
-Nếu WAF/nginx từ chối request ngay tại ingress, chỉ edge log/trace mới quan sát được hành vi đó.
+If WAF/nginx rejects a request at ingress, only edge logs/traces observe it.
 
-### 7.4. Truyền qua HTTPS, HTTP/1.1, HTTP/2 và HTTP/3
+### 7.4. Propagating Over HTTPS, HTTP/1.1, HTTP/2, and HTTP/3
 
-Semantics của `traceparent`/`tracestate` là **HTTP fields** và áp dụng qua các phiên bản HTTP. Sự khác nhau:
+`traceparent`/`tracestate` semantics apply as **HTTP fields** across all HTTP versions. Differences include:
 
-| Lớp | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Layer | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Header encoding trên wire | Text header fields. | Header blocks/HPACK. | Header blocks/QPACK. |
-| `traceparent` | HTTP field bình thường. | HTTP field, thường lowercase trên wire. | HTTP field, lowercase theo quy tắc. |
-| Phạm vi span | Logical request/client/server operation. | Tương tự. | Tương tự. |
-| Transport errors | TCP/TLS hoặc framing lỗi. | Stream/connection reset. | QUIC stream/connection errors. |
+| Wire header encoding | Text header fields. | Header blocks/HPACK. | Header blocks/QPACK. |
+| `traceparent` | Normal HTTP field. | HTTP field, lowercase on wire. | HTTP field, lowercase per spec. |
+| Span scope | Logical request/client/server operation. | Same. | Same. |
+| Transport errors | TCP/TLS or framing errors. | Stream/connection resets. | QUIC stream/connection errors. |
 
-**Một HTTP/2 DATA frame hoặc QUIC packet không tạo một trace ID mới.** Tracing quan sát hoạt động ở lớp HTTP/application, không đồng nhất trace spans với từng packet.
+**An HTTP/2 DATA frame or QUIC packet does not create a new trace ID.** Tracing observes operations at the HTTP/application layer, never mapping spans 1:1 to packets.
 
-### 7.5. Khi upstream có deadline/timeouts
+### 7.5. When Upstreams Have Deadlines/Timeouts
 
-Nếu gateway timeout sau 2 giây nhưng origin còn đang xử lý request, trace có thể ghi các spans có durations khác nhau:
+If the gateway times out after 2 seconds while the origin keeps processing, the trace may record spans of different durations:
 
 ```text
 gateway server span: ~2 s, final response 504
 origin server span:  ~3 s, response intended/observed 200
 ```
 
-Không coi gateway và origin mâu thuẫn chỉ vì chúng chia trace ID. Chúng đo các **hops/operations** có deadlines khác nhau. Ngoài correlation, cần log `observer`, `method`, `route`, `status` và duration scope ở mỗi chặng.
+Do not consider gateway and origin contradictory just because they share a trace ID. They measure **hops/operations** with distinct deadlines. Alongside correlation, log `observer`, `method`, `route`, `status`, and duration scope at every hop.
 
-### 7.6. Truyền từ public internet tới private services
+### 7.6. Propagating from Public Internet to Private Services
 
-Một cách tổ chức có thể:
+A sound structure might:
 
-- **Tin request ID nội bộ** do trusted ingress tạo;
-- Chấp nhận hoặc **khởi tạo trace mới** tại ranh giới public theo policy quan sát, chống tracing spam và tenant mixing;
-- Chặn/allowlist baggage không đáng tin;
-- Gắn authenticated tenant context **chỉ sau auth**, không tin key `tenant.id` từ baggage;
-- Inject trace context của spans thực hiện internal calls;
-- Không bao giờ propagate credentials sang host ngoài nếu không có chính sách explicit.
+- **Trust internal request IDs** generated by trusted ingress;
+- Accept or **start a fresh trace** at the public boundary per observability policy, preventing trace spam and tenant mixing;
+- Strip/allowlist untrusted baggage;
+- Attach authenticated tenant context **only after auth**, never trusting `tenant.id` from baggage;
+- Inject trace context from active spans when making internal calls;
+- Never propagate credentials to external hosts without an explicit policy.
 
-**Chấp nhận incoming `traceparent` không có nghĩa tin mọi thông tin trong nó.** Dù tiếp tục trace context bên ngoài, caller vẫn có thể chọn các IDs và flags; cần giới hạn sampling/telemetry cost ở phía server.
+**Accepting an incoming `traceparent` does not mean trusting everything inside it.** Even when continuing an external trace context, callers could craft IDs and flags; control sampling and telemetry cost server-side.
 
-## 8. Retry, redirect, cache và kết nối: khi nào tạo ID mới?
+## 8. Retries, Redirects, Caching, and Connections: When to Mint a New ID?
 
-Các cơ chế HTTP khiến một thao tác người dùng phát sinh **nhiều HTTP messages**. Thiết kế ID cần phù hợp với cả **logical operation** và **mỗi attempt**.
+HTTP mechanisms cause one user action to emit **multiple HTTP messages**. ID design must accommodate both the **logical operation** and **each attempt**.
 
-### 8.1. Retry do client
+### 8.1. Client-Side Retries
 
-Ví dụ:
+Example:
 
 ```text
 User action: checkout-472
@@ -509,11 +509,11 @@ Attempt 1: POST /v1/orders -> connection reset, request_id=req-1
 Attempt 2: POST /v1/orders -> 201 Created, request_id=req-2
 ```
 
-Hai attempts nên **phân biệt request IDs** để biết request nào đã đến server; một `correlation_id=checkout-472` có thể giúp nhóm chúng. Tùy tracing policy, mỗi attempt có thể là span con dưới một logical operation span, hoặc có trace riêng liên kết qua correlation ID.
+Both attempts should have **distinct request IDs** so you know which reached the server; `correlation_id=checkout-472` can group them. Depending on tracing policy, each attempt can be a child span under a logical operation span or its own trace linked by correlation ID.
 
-**Không đồng nhất retry với idempotency**: POST có thể đã commit trước khi response bị mất, nên cần idempotency contract riêng để tránh tạo hai đơn.
+**Do not equate retries with idempotency**: the first POST may have committed before the response dropped, so you need a separate idempotency contract to prevent duplicate orders.
 
-### 8.2. Retry bên trong gateway
+### 8.2. Internal Gateway Retries
 
 ```text
 Browser -> gateway 1 request
@@ -522,45 +522,45 @@ Gateway -> origin B  attempt=2 success
 Gateway -> browser   final 200
 ```
 
-Gateway có thể giữ cùng inbound request ID cho cả interaction nhưng cần `attempt_number`/`upstream_attempt_id` riêng trong logs/traces. Một tracing implementation có thể tạo **mỗi HTTP client attempt một span**; không đặt cả hai attempts vào cùng span ID và ghi đè duration/status.
+The gateway may keep the same inbound request ID for the overall interaction while recording distinct `attempt_number`/`upstream_attempt_id` values in logs/traces. A tracing implementation should create **one span per HTTP client attempt** rather than reusing one span ID and overwriting its duration/status.
 
-Retry trên những phương thức có side effects phải tuân HTTP semantics và API contract. Không tự động retry mọi POST chỉ vì có trace ID.
+Retrying methods with side effects must obey HTTP semantics and API contracts. Never retry every POST automatically just because a trace ID exists.
 
-### 8.3. Redirect tạo HTTP request mới
+### 8.3. Redirects Create New HTTP Requests
 
 ```text
 GET /downloads/latest  -> 302 Location: /downloads/v8
 GET /downloads/v8      -> 200
 ```
 
-Đây là hai requests theo ngữ nghĩa HTTP. Client hoặc proxy có thể tạo request ID mới cho lượt redirect; logical correlation ID có thể duy trì. W3C trace có thể mô hình hóa nhiều client spans hoặc trace mới tùy instrumentation và policy, không thể lấy một `302` làm chứng cứ client đã nhận file cuối.
+These are two HTTP requests in HTTP semantics. Clients or proxies may assign a new request ID to the redirect; a logical correlation ID may persist. W3C tracing may model multiple client spans or separate traces depending on instrumentation and policy; a `302` never proves the client received the final file.
 
-Nếu redirect **sang origin ngoài**, không chuyển `Authorization` hoặc baggage chứa secrets theo mặc định. Trace context cũng cần outbound propagation policy phù hợp để tránh lộ nội bộ hoặc nối trace ngoài ý muốn.
+When redirecting **to an external origin**, do not forward `Authorization` or secret-bearing baggage by default. Outbound trace context must also follow policy to avoid internal leaks or unintended cross-origin trace linking.
 
-### 8.4. Cache hit có thể không tạo origin span
+### 8.4. Cache Hits May Produce No Origin Span
 
 ```text
 client -> CDN -> 200 cache HIT
-origin-service: không nhận request
+origin-service: no request received
 ```
 
-Gateway/CDN vẫn có thể tạo request ID/log, nhưng origin không thể có HTTP server span cho request **không hề tới**. Đừng gọi trace “bị mất” chỉ vì không thấy span origin trong cache hit hợp lệ. Ghi `cache_outcome=hit` ở edge nếu có và xác minh nguồn response.
+The gateway/CDN still creates its request ID/log, while the origin cannot have an HTTP server span for a request it **never received**. Do not call a trace "lost" just because an origin span is absent on a valid cache hit. Record `cache_outcome=hit` at the edge and verify the response source.
 
-### 8.5. Keep-alive connection không đồng nhất với request ID
+### 8.5. Keep-Alive Connections Are Not Request IDs
 
-HTTP/1.1 keep-alive hoặc HTTP/2 multiplexing cho phép nhiều requests dùng chung một TCP/QUIC connection. **Không dùng connection ID làm request ID.** Một HTTP/2 connection có thể có nhiều streams đồng thời và nhiều traces độc lập; một request ID nên gắn với **request**, không gắn với socket.
+HTTP/1.1 keep-alive and HTTP/2 multiplexing allow multiple requests over one TCP/QUIC connection. **Never use connection ID as request ID.** One HTTP/2 connection can carry many concurrent streams and independent traces; request IDs belong to **requests**, not sockets.
 
-### 8.6. Status `100 Continue` không kết thúc request
+### 8.6. `100 Continue` Does Not End a Request
 
-Một upload có thể nhận informational `100 Continue` rồi final `201 Created` hoặc `413 Content Too Large`. Đối với request summary, status chính cần là **final response**, không ghi `100` như kết quả cuối. Một span có thể chứa event cho `100` nếu có nhu cầu, nhưng hãy giữ mô hình status của HTTP chính xác.
+An upload may receive informational `100 Continue` followed by final `201 Created` or `413 Content Too Large`. For request summaries, record the **final response** status, never `100` as the final outcome. A span may record an event for `100` if useful, while preserving accurate HTTP status modeling.
 
-## 9. Bất đồng bộ, message broker, fan-out và span links
+## 9. Async, Message Brokers, Fan-Out, and Span Links
 
-Khi `order-service` phát một sự kiện, nó có thể trả HTTP `201` **trước khi** notification worker xử lý. Request từ browser đã hoàn tất nhưng workflow chưa hoàn tất. Nếu bỏ correlation context ở điểm publish/consume, các logs của worker rất khó liên kết với request ban đầu.
+When `order-service` emits an event, it may return HTTP `201` **before** the notification worker runs. The browser HTTP request has ended while the workflow continues. Dropping correlation context at publish/consume makes worker logs hard to tie back to the originating request.
 
-### 9.1. HTTP request và message không cùng semantics
+### 9.1. HTTP Requests and Messages Have Different Semantics
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -571,22 +571,22 @@ sequenceDiagram
     U->>A: POST /v1/orders
     A->>Q: Publish OrderCreated + context
     A-->>U: 201 Created
-    Note over A,U: HTTP request đã kết thúc
-    Q-->>N: Deliver event sau 2 phút
-    N->>N: Xử lý email, có thể retry
+    Note over A,U: HTTP request has ended
+    Q-->>N: Deliver event 2 minutes later
+    N->>N: Send email, may retry
 ```
 
-Không có HTTP response thứ hai quay lại browser sau hai phút, trừ khi ứng dụng cung cấp polling/WebSocket/notification mechanism riêng. Vì vậy:
+No second HTTP response returns to the browser two minutes later unless the app uses separate polling, WebSocket, or push mechanisms. Therefore:
 
-- `request_id` của HTTP POST gắn với lượt POST.
-- `event_id` gắn với bản ghi message cụ thể.
-- `correlation_id` có thể gắn với checkout/order workflow.
-- Trace context có thể được propagate từ producer sang consumer hoặc liên kết bằng **span link**.
-- `delivery_attempt` cần phân biệt các lần broker redeliver cùng message.
+- HTTP POST `request_id` belongs to the POST request.
+- `event_id` identifies the specific message record.
+- `correlation_id` tracks the checkout/order workflow.
+- Trace context may propagate from producer to consumer or be connected via **span links**.
+- `delivery_attempt` distinguishes broker redeliveries of the same message.
 
-### 9.2. Truyền context qua message headers/properties
+### 9.2. Propagating Context Through Message Headers/Properties
 
-Một producer có thể inject:
+A producer might inject:
 
 ```text
 message topic: orders.created
@@ -597,19 +597,19 @@ properties:
 payload: {...business event...}
 ```
 
-Đây là **contract minh họa**, không phải một định dạng Kafka/RabbitMQ chuẩn duy nhất. Hệ thống nhắn tin khác nhau có cấu trúc headers/properties khác nhau; thư viện tracing cần sử dụng propagator đúng với message carrier. Không đặt token, PII hoặc payload bí mật vào trace headers.
+This is an **illustrative contract**, not a single mandatory Kafka/RabbitMQ format. Messaging systems define different header/property structures; tracing libraries must use propagators matching the message carrier. Never place tokens, PII, or secret payloads into trace headers.
 
-### 9.3. Consumer dùng parent hay link?
+### 9.3. Should Consumers Use a Parent or a Link?
 
-Hai mô hình đều có thể phù hợp tùy tính nhân quả và conventions:
+Both models work depending on causality and conventions:
 
-**Parent–child:** một consumer processing span có remote parent trỏ về propagated producer context. Dùng khi một message processing được xem là bước tiếp theo của cùng một công việc phân tán và context được truyền đầy đủ.
+**Parent–child:** a consumer processing span has a remote parent pointing to the propagated producer context. Suitable when processing one message is treated as a continuation of the same distributed operation and context propagated cleanly.
 
-**Span link:** consumer tạo span/trace riêng, rồi thêm link tới span context của event(s) đã khởi phát. Cách này hữu ích khi **batch**, xử lý delayed/asynchronous hoặc có nhiều nguồn nhân quả không thể biểu diễn bằng một parent duy nhất.
+**Span link:** the consumer starts its own span/trace and adds links to the triggering event span contexts. Useful for **batching**, delayed/asynchronous processing, or multiple causal sources that cannot be modeled with a single parent.
 
-Không nên gắn một consumer span có **nhiều parents trực tiếp**. Mô hình span thông thường có tối đa một parent; nhiều quan hệ khác được biểu diễn qua **links**.
+Never attach **multiple direct parents** to one consumer span. Standard span models permit at most one parent; additional causal relationships use **links**.
 
-### 9.4. Fan-out: một event tạo nhiều consumer operations
+### 9.4. Fan-Out: One Event Triggers Multiple Consumer Operations
 
 ```text
 OrderCreated(evt-55)
@@ -618,11 +618,11 @@ OrderCreated(evt-55)
 └── analytics worker
 ```
 
-Mỗi consumer operation có span riêng và có thể dùng cùng correlation ID. Không chia sẻ **một span ID cho ba workers** chỉ vì chúng nhận cùng event. Nếu ba consumers được xử lý trên các traces khác nhau vì sampling/deadline/ownership, span links và business correlation vẫn giúp nối bối cảnh.
+Each consumer operation gets its own span and can share the correlation ID. Never share **one span ID across three workers** just because they consumed the same event. If the three consumers end up in separate traces due to sampling, deadlines, or ownership, span links and business correlation preserve context.
 
-### 9.5. Fan-in: một job phụ thuộc nhiều messages
+### 9.5. Fan-In: One Job Depends on Multiple Messages
 
-Một aggregation job có thể đợi ba partition results từ ba traces:
+An aggregation job might wait on three partition results from three traces:
 
 ```text
 source message A: trace_id=A
@@ -632,23 +632,23 @@ aggregation operation: trace_id=D
 links: A, B, C
 ```
 
-Các chuỗi A/B/C/D là **nhãn mô hình**, không phải trace IDs W3C hợp lệ. Việc dùng links cho phép diễn đạt **nhiều nguồn** mà không chọn một parent tùy ý rồi làm mất quan hệ còn lại.
+Strings A/B/C/D are **model labels**, not valid W3C trace IDs. Using links expresses **multiple origins** without arbitrarily picking one parent and losing the other two relationships.
 
-### 9.6. Queue delay là một phép đo riêng
+### 9.6. Queue Delay Is a Separate Measurement
 
-Một event publish lúc 10:00:00, consumer bắt đầu xử lý lúc 10:02:00. Nếu consumer span chỉ đo **50 ms xử lý**, người dùng vẫn có thể đợi hơn hai phút. Nên có timestamps/metrics cho:
+An event is published at 10:00:00 and consumed at 10:02:00. Even if the consumer span measures **50 ms of processing**, the user waited over two minutes. Capture timestamps/metrics for:
 
 - Publish/produce time;
 - Broker enqueue/receive time;
 - Queue latency/delay;
 - Consumer processing duration;
-- Delivery attempts, ack/retry/dead-letter outcomes.
+- Delivery attempts and ack/retry/dead-letter outcomes.
 
-Không cộng duration của mọi spans trực tiếp để ra workflow elapsed time: spans có thể overlap và nhiều consumers chạy song song.
+Never sum every span's duration directly to obtain workflow elapsed time: spans can overlap and consumers run in parallel.
 
-### 9.7. Retry và dead-letter queues
+### 9.7. Retries and Dead-Letter Queues
 
-Nếu worker fail và message được redeliver:
+If a worker fails and the message is redelivered:
 
 ```text
 event_id=evt-55
@@ -658,65 +658,65 @@ delivery_attempt=3 outcome=dead_lettered
 correlation_id=checkout-472
 ```
 
-Mỗi processing attempt là công việc khác, cần ID/span riêng để biết retry nào đã xảy ra. `event_id` vẫn có thể không đổi giữa các lần delivery. **Trace context không thay idempotency của consumer**: cùng message có thể được xử lý nhiều lần, phải thiết kế deduplication/transaction semantics theo broker và nghiệp vụ.
+Each processing attempt is distinct work needing its own ID/span to show which retry occurred. `event_id` can remain constant across deliveries. **Trace context does not replace consumer idempotency**: a message can be delivered more than once, so design deduplication/transaction semantics per broker and domain requirements.
 
-### 9.8. Không kéo dài trace vô hạn cho tác vụ nhiều ngày
+### 9.8. Do Not Stretch Traces Indefinitely for Multi-Day Workflows
 
-Một workflow có thể tồn tại nhiều giờ hoặc nhiều ngày. Giữ **một trace khổng lồ** cho mọi hoạt động, retries và manual intervention có thể làm tăng chi phí, giới hạn retention và khó đọc timeline. Một lựa chọn thực tế là nhiều traces theo từng giai đoạn, liên kết bằng `correlation_id`/business metadata đã bảo vệ và span links khi phù hợp.
+A workflow can span hours or days. Keeping **one giant trace** across all activities, retries, and manual interventions inflates cost, hits retention limits, and clutters timelines. A practical alternative is per-stage traces tied together with protected `correlation_id`/business metadata and span links where helpful.
 
-Việc chọn boundary nên dựa vào **mục tiêu chẩn đoán và lifecycle**, không phải quy tắc “mọi event cùng order bắt buộc cùng trace ID”.
+Choose boundaries based on **diagnostic goals and lifecycle**, not a dogma that "every event for an order must share one trace ID."
 
-## 10. Logs, spans, events, attributes và status không thay thế nhau
+## 10. Logs, Spans, Events, Attributes, and Status Do Not Replace Each Other
 
-Một distributed trace có thể gồm nhiều spans; mỗi span có:
+A distributed trace consists of spans; each span has:
 
-- Tên hoạt động, loại/kind, start/end timestamps, span context;
-- Span attributes có kiểm soát;
-- Span events (ví dụ exception);
-- Span status theo tracing API;
-- Parent hoặc links;
-- Resource attributes (service name, version, environment...).
+- Operation name, span kind, start/end timestamps, span context;
+- Controlled span attributes;
+- Span events (e.g., exceptions);
+- Span status per tracing API;
+- Parent or links;
+- Resource attributes (service name, version, environment, etc.).
 
-Logs bổ sung chi tiết của một thời điểm; metrics tóm tắt số lượng/phân phối trên nhiều requests. Dùng cả ba đúng vai trò.
+Logs add point-in-time detail; metrics summarize counts and distributions across requests. Use all three in their proper roles.
 
-### 10.1. Span kind trong HTTP
+### 10.1. Span Kinds in HTTP
 
-| Span kind | Thường dùng cho | Ví dụ |
+| Span kind | Typical use | Example |
 |---|---|---|
-| `SERVER` | Service nhận và xử lý request. | Order API xử lý `POST /v1/orders`. |
-| `CLIENT` | Service gọi remote dependency. | Order gọi payment HTTP API. |
-| `INTERNAL` | Công việc bên trong process. | Validate request, calculate totals. |
-| `PRODUCER` | Publish/send message. | Gửi `OrderCreated` vào broker. |
-| `CONSUMER` | Nhận/xử lý message. | Worker nhận `OrderCreated`. |
+| `SERVER` | Service receiving and handling a request. | Order API handling `POST /v1/orders`. |
+| `CLIENT` | Service calling a remote dependency. | Order calling payment HTTP API. |
+| `INTERNAL` | Work inside the process. | Validating request, calculating totals. |
+| `PRODUCER` | Publishing/sending a message. | Sending `OrderCreated` to broker. |
+| `CONSUMER` | Receiving/processing a message. | Worker receiving `OrderCreated`. |
 
-Một số instrumentation tạo spans khác nhau cho HTTP client/server và framework internals; không nên tự tạo một bản sao span server giống hệt nếu agent đã auto-instrument HTTP route.
+Some instrumentation creates separate spans for HTTP client/server and framework internals; avoid creating duplicate HTTP server spans if an agent already auto-instruments HTTP routes.
 
-### 10.2. Tên span và HTTP route template
+### 10.2. Span Names and HTTP Route Templates
 
-Tốt:
+Good:
 
 ```text
 POST /v1/orders
 GET /v1/files/{id}/download
 ```
 
-Nguy hiểm:
+Dangerous:
 
 ```text
 GET /v1/files/user-573/private-report.pdf?token=SECRET
 ```
 
-Tên span dùng raw URL gây **high cardinality, PII và secrets trong telemetry**. Nên dùng route template/normalized operation name và đặt thông tin có kiểm soát vào attributes. `http.route` có thể vắng mặt nếu request bị chặn trước router hoặc không match; đừng thay bằng raw path vô hạn cho metrics.
+Span names with raw URLs cause **high cardinality and leak PII/secrets into telemetry**. Use route templates or normalized operation names and place bounded metadata in attributes. `http.route` may be absent if a request is rejected before routing or fails to match; never substitute unbounded raw paths in metrics.
 
-### 10.3. Span status khác HTTP response status
+### 10.3. Span Status Differs from HTTP Response Status
 
-HTTP status `404`, `429`, `503` là status code của response. OpenTelemetry span status có các trạng thái như **UNSET/OK/ERROR** theo API và semantic conventions, không phải các số HTTP. Việc mapping một `4xx` hay `5xx` thành span error có quy tắc theo instrumentation/version và ý nghĩa của client/server span.
+HTTP statuses `404`, `429`, and `503` are response codes. OpenTelemetry span status uses **UNSET/OK/ERROR** per API and semantic conventions, not HTTP status integers. Mapping `4xx` or `5xx` to span error follows instrumentation/convention rules and depends on client vs server span semantics.
 
-**Không tự gắn ERROR cho mọi `4xx`** mà không xét context. Ví dụ API phục vụ 404 đúng vì object không tồn tại không nhất thiết là lỗi hạ tầng cần alert với cùng severity như một `503`.
+**Do not blindly mark every `4xx` as ERROR** without context. An API validly serving 404 for a missing object is not necessarily an infrastructure failure warranting the same alert severity as a `503`.
 
-### 10.4. Exception event không phải body log
+### 10.4. Exception Events Are Not Body Logs
 
-Khi một operation lỗi:
+When an operation fails:
 
 ```text
 span.name=payment.authorize
@@ -725,33 +725,33 @@ exception.type=TimeoutException
 error.code=PAYMENT_UPSTREAM_TIMEOUT
 ```
 
-Không đính toàn bộ request body, thẻ thanh toán, Authorization header hay raw SQL chứa PII để làm exception event. Lưu exception type/error code, retry attempt và metadata đã qua allowlist. Exception message đôi khi có URL/token; cần redaction trước khi export.
+Never attach full request bodies, payment cards, Authorization headers, or raw SQL with PII to exception events. Record exception type/error code, retry attempt, and allowlisted metadata. Exception messages themselves sometimes contain URLs or tokens; redact before export.
 
-### 10.5. Đo duration với scope đúng
+### 10.5. Measure Duration with the Right Scope
 
-Span duration là khoảng start/end của **span đó**. Một HTTP server span ở origin có thể kết thúc trước hoặc sau một số hoạt động streaming tùy instrumentation. Một gateway span có thể bao gồm thời gian gửi body cho client, trong khi method handler chỉ chạy 30 ms. Đừng coi một trace waterfall luôn chính là timing browser nhìn thấy.
+Span duration covers **that span's** start and end. An origin HTTP server span might close before or after certain streaming operations depending on instrumentation. A gateway span might include sending the body to the client, while a controller method took only 30 ms. Never treat a trace waterfall as identical to browser-perceived timing.
 
-Để biết **client nhận đủ response**, cần điểm đo có thông tin transfer completion. `Content-Length` và HTTP status `200` chỉ là metadata/status; một client disconnect sau headers vẫn có thể làm download thất bại.
+To confirm **the client received the full response**, you need an observer tracking transfer completion. `Content-Length` and HTTP status `200` are only metadata/status; a client disconnecting after headers still causes a failed download.
 
-### 10.6. Service/resource attributes
+### 10.6. Service/Resource Attributes
 
-Resource attributes như `service.name` và environment/deployment version giúp phân biệt spans của các service. Cần đặt tên service ổn định, không dùng pod UUID làm tên service; pod/instance identity có thể là một attribute được quản lý riêng.
+Resource attributes like `service.name`, environment, and deployment version distinguish spans across services. Choose stable service names rather than pod UUIDs; pod/instance identity can be a separate managed attribute.
 
-Nếu cùng một HTTP path được xử lý bởi hai releases khác nhau, có thể phân tích traces theo deployment version, nhưng phải giới hạn attributes giá trị nhạy cảm và chi phí lưu trữ.
+When two releases serve the same HTTP path, deployment version lets you slice traces by release, while still keeping sensitive attributes and storage costs in check.
 
-### 10.7. Correlation logs với trace IDs
+### 10.7. Correlating Logs with Trace IDs
 
-Khi log trong scope của một active span, nên thêm `trace_id`, `span_id` vào structured log bằng instrumentation/MDC bridge thích hợp. Nhưng chỉ ghi `trace_id` nếu **span context hợp lệ**; `000...` cho mọi log khi chưa có tracer chỉ gây noise.
+When logging inside an active span scope, enrich structured logs with `trace_id` and `span_id` via an appropriate instrumentation/MDC bridge. However, log `trace_id` only when the **span context is valid**; emitting `000...` on every log without a tracer creates noise.
 
-Một log không có trace ID **không nhất thiết bị lỗi nghiệp vụ**. Nó có thể đến từ background thread chưa có context, một request được chặn trước instrumentation hoặc hệ thống chưa cấu hình tracing. Hãy theo dõi tỷ lệ logs có trace context và điểm thiếu thay vì ép gắn ID giả.
+A log lacking a trace ID **is not necessarily a business failure**. It may originate from an un-instrumented background thread, a request blocked before instrumentation, or an unconfigured tracer. Monitor trace-context coverage and gaps rather than injecting synthetic IDs.
 
-## 11. Java + OpenTelemetry: lấy context, tạo span và truyền ra HTTP
+## 11. Java + OpenTelemetry: Reading Context, Creating Spans, and Propagating Over HTTP
 
-OpenTelemetry Java cung cấp API để quản lý span context và propagators. Trong thực tế, **ưu tiên auto-instrumentation/agent hoặc framework integration phù hợp** cho HTTP server/client khi được hỗ trợ; manual tracing chỉ thêm ở những bước nghiệp vụ hoặc transport chưa có instrumentation.
+OpenTelemetry Java provides APIs for managing span context and propagators. In practice, **prefer auto-instrumentation/agents or framework integrations** for HTTP servers and clients where supported; add manual tracing only for custom business steps or uninstrumented transports.
 
-### 11.1. Đọc trace ID/span ID hiện hành
+### 11.1. Reading the Active Trace ID and Span ID
 
-Ví dụ Java 17+ với dependency OpenTelemetry API:
+Example in Java 17+ using OpenTelemetry API:
 
 ```java
 import io.opentelemetry.api.trace.Span;
@@ -776,9 +776,9 @@ public final class TraceAwareLogger {
 }
 ```
 
-Ví dụ chỉ lấy **active SpanContext ở thread/scope đang chạy**. Nếu không có SDK/agent được cấu hình, OpenTelemetry API có thể hoạt động như no-op và `Span.current()` không có valid context. Đừng tự biến all-zero IDs thành trace hợp lệ. Code cũng không tự tạo HTTP server span; muốn active context phải có instrumentation hoặc một span được tạo/makeCurrent.
+This only reads the **active SpanContext in the current thread/scope**. Without a configured SDK/agent, the OpenTelemetry API acts as a no-op and `Span.current()` returns an invalid context. Never turn all-zero IDs into a "valid" trace. This code also does not create an HTTP server span; active context requires instrumentation or an explicit span made current.
 
-### 11.2. Tạo manual span cho thao tác nghiệp vụ
+### 11.2. Creating a Manual Span for a Business Operation
 
 ```java
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -797,7 +797,7 @@ public final class OrderTracing {
                 .setSpanKind(SpanKind.INTERNAL)
                 .startSpan();
         try (Scope scope = span.makeCurrent()) {
-            // Giả định đây là logic validate thật.
+            // Assumed to invoke real validation logic.
             validateBusinessRules();
         } catch (RuntimeException ex) {
             span.recordException(ex);
@@ -809,25 +809,25 @@ public final class OrderTracing {
     }
 
     private static void validateBusinessRules() {
-        // Gọi domain validation service; không log PII vào span.
+        // Call domain validation service; do not log PII into the span.
     }
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `spanBuilder("order.validate")` tạo operation span với tên bounded.
-- `setSpanKind(INTERNAL)` mô tả công việc nội bộ, **không** thay cho HTTP `SERVER` span mà agent/framework thường đã tạo.
-- `makeCurrent()` kích hoạt context trong scope, giúp child operations thuộc parent phù hợp.
-- `try (Scope scope...)` bảo đảm scope được đóng kể cả khi lỗi.
-- `recordException` và `setStatus(ERROR)` mô tả lỗi của span.
-- `span.end()` kết thúc span; nếu quên, timeline có thể thiếu/mở kéo dài.
+- `spanBuilder("order.validate")` creates a bounded operation name.
+- `setSpanKind(INTERNAL)` marks internal work, **not** replacing the HTTP `SERVER` span created by an agent/framework.
+- `makeCurrent()` activates the context in scope so child operations inherit the right parent.
+- `try (Scope scope...)` guarantees the scope closes even on exceptions.
+- `recordException` and `setStatus(ERROR)` capture span failure.
+- `span.end()` closes the span; forgetting it leaves missing or unclosed timelines.
 
-Không chèn raw user ID, tên file private hoặc nội dung payment vào span name. Nếu operation lặp hàng triệu lần, nhiều manual spans cũng có chi phí; chỉ tạo spans cho các ranh giới hữu ích.
+Never put raw user IDs, private filenames, or payment details into span names. At millions of calls, excessive manual spans add overhead; add spans only at meaningful boundaries.
 
-### 11.3. Inject context vào HTTP request thủ công
+### 11.3. Injecting Context into an HTTP Request Manually
 
-Khi HTTP client **chưa được auto-instrument**, một ví dụ dùng `HttpClient` (Java 11+) và OpenTelemetry API:
+When an HTTP client **is not auto-instrumented**, here is an example using `HttpClient` (Java 11+) and the OpenTelemetry API:
 
 ```java
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -873,34 +873,34 @@ public final class ManualHttpPropagation {
 }
 ```
 
-Đây là **ví dụ về cách inject từ current context**. Nó giả định `GlobalOpenTelemetry` đã được cấu hình với **SDK và W3C propagator**; nếu chỉ có no-op API/propagator, sẽ không tự phát `traceparent`. Nó cũng chưa bổ sung timeout, authentication, network retries, exception recording và status mapping.
+This **demonstrates injecting from current context**. It assumes `GlobalOpenTelemetry` is configured with an **SDK and W3C propagator**; with only a no-op API/propagator, no `traceparent` header is emitted. It also omits timeouts, authentication, retries, exception recording, and status mapping.
 
-**Không tự inject thêm nếu Java agent/framework đã auto-instrument HTTP client**: trộn manual và automatic instrumentation có thể tạo spans trùng hoặc headers propagation chồng chéo. Tốt nhất chọn một phương án có kiểm soát, rồi kiểm thử outbound `traceparent` trên traffic thật.
+**Do not inject manually if a Java agent/framework already auto-instruments the HTTP client**: mixing manual and automatic instrumentation produces duplicate spans or conflicting propagation headers. Pick one controlled approach and verify outbound `traceparent` on real traffic.
 
-### 11.4. Extract ở phía server
+### 11.4. Server-Side Extraction
 
-Khi HTTP server được instrumentation đúng, SDK/agent thường:
+When an HTTP server is properly instrumented, the SDK/agent typically:
 
-1. Đọc `traceparent`/`tracestate` qua W3C propagator.
-2. Validate context.
-3. Tạo HTTP `SERVER` span mới với parent remote khi thích hợp.
-4. Đưa span vào current context trong scope xử lý.
-5. Ghi status/duration/attributes theo semantic conventions, kết thúc span đúng lifecycle.
+1. Reads `traceparent`/`tracestate` via the W3C propagator.
+2. Validates the context.
+3. Starts a new HTTP `SERVER` span with the remote parent when appropriate.
+4. Makes the span current within the handling scope.
+5. Records status/duration/attributes per semantic conventions and ends the span at the proper lifecycle point.
 
-Nếu tự viết middleware, phải dùng chính propagator đã cấu hình, quản lý scope và error/async boundaries. **Không** tạo server span bằng cách copy inbound span ID; đó sẽ làm mất cấu trúc parent–child.
+If writing custom middleware, use the configured propagator and manage scopes and error/async boundaries carefully. **Never** create a server span by copying the inbound span ID; that breaks parent–child hierarchy.
 
-### 11.5. Thread pool làm mất ThreadLocal context nếu không propagate
+### 11.5. Thread Pools Lose ThreadLocal Context Without Propagation
 
-Ví dụ nguy hiểm:
+Hazardous example:
 
 ```java
-// Executor thread có thể không mang current trace context của caller.
+// Executor thread may not carry the caller's current trace context.
 executor.submit(() -> {
     TraceAwareLogger.logOperation("async-task");
 });
 ```
 
-Nếu runtime không có context-aware executor hoặc instrumentation tự động, trace ID trong async task có thể vắng mặt. Một cách thủ công:
+Without a context-aware executor or automatic instrumentation, trace IDs can disappear inside async tasks. One manual fix:
 
 ```java
 import io.opentelemetry.context.Context;
@@ -914,22 +914,22 @@ executor.submit(() -> {
 });
 ```
 
-`captured` là context đúng **tại thời điểm submit**. Scope phải đóng để không rò context sang công việc tiếp theo của thread pool. Nếu task đã bắt đầu **sau khi request kết thúc** nhưng cần biểu diễn một workflow mới, cân nhắc span mới hoặc span link theo causal model; không mặc định giữ server span của request sống vô hạn.
+`captured` captures the active context **at submission time**. The scope must close so context never leaks into the next task executed on that pooled thread. If a task runs **after the HTTP request ends** as a distinct workflow step, consider a new span or span link matching the causal model instead of keeping the request's server span open indefinitely.
 
-### 11.6. Reactor, CompletableFuture, virtual threads và context
+### 11.6. Reactor, CompletableFuture, Virtual Threads, and Context
 
-Các mô hình bất đồng bộ có những cách truyền context khác nhau:
+Asynchronous models handle context differently:
 
-- `CompletableFuture` hoặc custom executors cần context propagation phù hợp.
-- Reactor dùng **Reactor Context**; tracing integration có thể bridge với ThreadLocal/MDC, nhưng không được giả định mọi operator tự chuyển context.
-- Java virtual threads không thay thế việc quản lý scope của trace/baggage qua task boundaries.
-- Callback chạy sau khi HTTP response kết thúc có thể không còn active span context của request.
+- `CompletableFuture` and custom executors require explicit or wrapper-based context propagation.
+- Reactor uses **Reactor Context**; tracing integrations bridge it with ThreadLocal/MDC, though you must not assume every operator propagates context automatically.
+- Java virtual threads do not remove the need to manage trace/baggage scopes across task boundaries.
+- Callbacks executing after the HTTP response completes may no longer have the request's active span context.
 
-Chọn integration cho **đúng phiên bản Spring/Reactor/OTel/Micrometer** và test bằng một request gọi downstream trong async pipeline. Không sửa lỗi mất trace context bằng cách đặt một biến static global `currentTraceId` cho toàn service: điều đó sẽ trộn IDs giữa các requests đồng thời.
+Choose integrations matching your **exact Spring/Reactor/OTel/Micrometer versions** and test an async pipeline calling downstream. Never "fix" missing trace context with a global `static String currentTraceId`: concurrent requests will overwrite and mix IDs across users.
 
-### 11.7. Trace ID trong exception log
+### 11.7. Trace IDs in Exception Logs
 
-Khi một exception xảy ra, có thể log:
+When an exception occurs, you might log:
 
 ```text
 level=ERROR service=order-service
@@ -940,15 +940,15 @@ route=/v1/orders
 status=503
 ```
 
-Đừng ghi bearer token hoặc toàn payment request để “dễ debug”. Khi cần liên kết trace và log, giữ **chính xác trace ID/span ID đang active** ở thời điểm lỗi, không sinh một ID mới trong catch block.
+Never log bearer tokens or full payment payloads "for easier debugging." To link traces and logs, record the **exact active trace ID/span ID** at the time of failure instead of generating a new ID in the `catch` block.
 
-## 12. Spring Boot, MDC và request ID trong logs
+## 12. Spring Boot, MDC, and Request IDs in Logs
 
-Trong Java ecosystem, **SLF4J MDC** lưu key/value context cho logging trong phạm vi thread (thực tế tùy logger implementation). Nó rất tiện để gắn `request_id` hoặc trace IDs vào log format, nhưng **MDC không tự truyền W3C trace context giữa HTTP services**.
+In the Java ecosystem, **SLF4J MDC** stores per-thread logging key/value pairs (exact behavior depends on logger implementation). It is handy for injecting `request_id` or trace IDs into log patterns, yet **MDC does not propagate W3C trace context across HTTP services**.
 
-### 12.1. Filter minh họa tạo request ID tại HTTP ingress
+### 12.1. Illustrative Filter Generating a Request ID at HTTP Ingress
 
-Ví dụ Spring Boot 3/Jakarta Servlet:
+Spring Boot 3 / Jakarta Servlet example:
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -969,7 +969,7 @@ public final class RequestIdFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain chain) throws ServletException, IOException {
 
-        // Ví dụ cho ingress trực tiếp: không tin raw X-Request-ID bên ngoài.
+        // Direct ingress example: do not trust raw external X-Request-ID.
         String requestId = UUID.randomUUID().toString();
         response.setHeader("X-Request-ID", requestId);
 
@@ -983,47 +983,47 @@ public final class RequestIdFilter extends OncePerRequestFilter {
 }
 ```
 
-Đây là **ví dụ minimal cho một synchronous servlet dispatch**, chưa phải giải pháp gateway đầy đủ:
+This is a **minimal example for one synchronous servlet dispatch**, not a complete gateway solution:
 
-- Nếu một **trusted gateway** đã cấp request ID, ứng dụng nên có contract để nhận/validate ID tin cậy thay vì tự tạo ID khác không liên kết.
-- `OncePerRequestFilter` và dispatch loại `ASYNC`/`ERROR` cần cấu hình/kiểm thử để ID không thay bất ngờ giữa các lần dispatch.
-- `MDC` trong thread hiện tại không mặc nhiên đi theo `@Async`, `CompletableFuture`, Reactor hoặc thread pool.
-- `response.setHeader` có thể không còn tác dụng nếu response đã commit; đặt ID sớm giúp tăng khả năng header được gửi.
-- Header `X-Request-ID` là convention, không phải một chức năng của tracing SDK.
+- If a **trusted gateway** already assigned a request ID, the app should have a contract to accept/validate that trusted ID rather than generating an unrelated one.
+- `OncePerRequestFilter` and `ASYNC`/`ERROR` dispatches must be configured/tested so IDs do not change unexpectedly across dispatches.
+- Thread-bound `MDC` does not automatically follow `@Async`, `CompletableFuture`, Reactor, or thread pools.
+- `response.setHeader` has no effect if the response is already committed; setting the ID early ensures the header is sent.
+- `X-Request-ID` is an HTTP convention, not a tracing SDK feature.
 
-### 12.2. Dùng MDC ở mức ngắn nhất có thể
+### 12.2. Keep MDC Scope as Short as Possible
 
-`MDC.put` không có `finally remove` có thể làm **rò request_id** sang request kế tiếp khi thread pool tái sử dụng thread. Tạo MDC scope bằng `try/finally` hoặc cơ chế framework được hỗ trợ.
+`MDC.put` without a `finally remove` can **leak `request_id`** into the next request when a thread pool reuses threads. Manage MDC scopes via `try/finally` or supported framework mechanisms.
 
-Không tự copy toàn MDC (có thể chứa secrets) vào job queue hoặc outbound HTTP header. Tracing context propagation và MDC logging enrichment là **hai bước khác nhau**, dù instrumentation có thể kết hợp.
+Never blindly copy the entire MDC (which might contain secrets) into job queues or outbound HTTP headers. Trace context propagation and MDC log enrichment are **two separate concerns**, even when instrumentation bridges them.
 
-### 12.3. Log pattern và structured logging
+### 12.3. Log Patterns and Structured Logging
 
-Một logging pattern minh họa:
+An illustrative log pattern:
 
 ```text
 timestamp level service request_id trace_id span_id message
 ```
 
-Trong Logback/SLF4J, MDC keys có thể được đưa vào pattern hoặc JSON encoder **nếu đã cấu hình**. Với OpenTelemetry/Micrometer tracing bridge, `traceId`/`spanId` có thể được log-enrich tự động; tên key thực tế có thể khác `trace_id`/`span_id` theo integration.
+In Logback/SLF4J, MDC keys appear in patterns or JSON encoders **when configured**. With an OpenTelemetry/Micrometer tracing bridge, `traceId`/`spanId` can be populated automatically; exact key names may differ from `trace_id`/`span_id` depending on the integration.
 
-**Không giả định** cứ thêm `%X{traceId}` vào pattern là có giá trị: phải có tracing instrumentation, active context và bridge/encoder đúng. Và nếu một request không sampled, log có thể vẫn có valid trace ID nhưng backend tracing không lưu spans tương ứng.
+**Do not assume** adding `%X{traceId}` to a pattern guarantees values: you need active tracing instrumentation, a valid active context, and the right bridge/encoder. Also, if a request is unsampled, logs may contain a valid trace ID while the tracing backend stores no spans.
 
-### 12.4. Tracing tự động trong Spring Boot
+### 12.4. Automatic Tracing in Spring Boot
 
-Spring Boot/Micrometer Observation/Tracing và OpenTelemetry Java agent là các phương án phổ biến. Một số có thể tạo HTTP server/client spans, ghi response status, inject/extract context, đưa trace/span IDs vào MDC. Nhưng:
+Spring Boot/Micrometer Observation/Tracing and the OpenTelemetry Java agent are common choices. They can create HTTP server/client spans, capture response statuses, inject/extract context, and populate MDC with trace/span IDs. Keep in mind:
 
-- Dependency và config không tự bật đầy đủ trong mọi ứng dụng.
-- Tên metric/semantic conventions có thể đổi theo phiên bản.
-- Không được chạy hai hệ instrumentation chồng lấp rồi mặc định kết quả đúng.
-- Cần kiểm tra async/reactive context propagation.
-- Cần bảo vệ Actuator/traces exporters và cấu hình sampling/privacy.
+- Dependencies and configurations are not enabled uniformly across all apps.
+- Metric names and semantic conventions evolve across versions.
+- Never run two overlapping instrumentation pipelines expecting accurate results.
+- Verify async and reactive context propagation explicitly.
+- Secure Actuator/trace exporters and configure sampling and privacy rules.
 
-Với Spring MVC, phản hồi `StreamingResponseBody` hoặc `ResponseEntity<Resource>` có thể tiếp tục gửi body sau khi handler method return; **mốc kết thúc span HTTP** và log request completion cần được kiểm tra theo instrumentation cụ thể. Không dùng controller method duration làm bằng chứng client đã nhận đủ file.
+In Spring MVC, `StreamingResponseBody` or `ResponseEntity<Resource>` responses continue sending bytes after the handler method returns; verify **when the HTTP span ends** and when completion logs fire under your specific instrumentation. Never treat controller method duration as proof that the client received the full file.
 
-### 12.5. Đặt `correlation_id` từ authenticated workflow
+### 12.5. Setting `correlation_id` from an Authenticated Workflow
 
-Một API có thể tạo correlation ID khi bắt đầu checkout và lưu trong bản ghi workflow/message metadata:
+An API can create a correlation ID when checkout begins and store it in workflow records and message metadata:
 
 ```json
 {
@@ -1034,15 +1034,15 @@ Một API có thể tạo correlation ID khi bắt đầu checkout và lưu tron
 }
 ```
 
-Đây là **schema nghiệp vụ minh họa**, không phải yêu cầu mọi event phải lưu raw trace ID mãi mãi. Retention, quyền truy cập, mức độ nhạy cảm và khối lượng lưu trữ cần được quyết định theo policy. Một correlation ID không nên được dùng làm session token hoặc khóa truy cập đơn hàng.
+This is an **illustrative business schema**, not a requirement to store raw trace IDs forever on every event. Retention, access control, sensitivity, and storage volume must follow policy. A correlation ID must never act as a session token or order access key.
 
-## 13. Nginx/gateway: request ID và trace propagation không tự giống nhau
+## 13. Nginx/Gateway: Request ID and Trace Propagation Are Not Automatically Identical
 
-Một reverse proxy có thể biết **ID của request tại proxy** nhưng không nhất thiết được cấu hình để tạo distributed tracing spans. Đừng coi có `$request_id` trong Nginx là đã có W3C `traceparent` xuyên toàn hệ thống.
+A reverse proxy may know its **proxy-level request ID** without being configured to produce distributed tracing spans. Having `$request_id` in Nginx does not mean you have W3C `traceparent` across the entire system.
 
-### 13.1. Ví dụ Nginx tự tạo request ID
+### 13.1. Example: Nginx Generating a Request ID
 
-Đoạn cấu hình minh họa, đặt các directives đúng ngữ cảnh `http`, `server` và `location` của Nginx đang chạy:
+Illustrative snippet—place directives in the proper `http`, `server`, and `location` contexts of your running Nginx config:
 
 ```nginx
 http {
@@ -1069,66 +1069,66 @@ http {
 }
 ```
 
-**Đây là mẫu, không phải config chạy nguyên xi**: `application_upstream` cần được định nghĩa phù hợp, proxy trust/TLS, timeouts, cache, redaction và health checks phải theo môi trường thật. Nếu config đã có `http` block, không lồng thêm một block mới. `$request_id` là biến của Nginx trong những phiên bản/build hỗ trợ; cần kiểm tra môi trường.
+**This is a template, not a copy-paste production config**: `application_upstream`, proxy trust/TLS, timeouts, caching, redaction, and health checks must match your real environment. If your config already defines an `http` block, do not nest another. `$request_id` is available in supporting Nginx versions/builds; verify your environment.
 
-Trong ví dụ, Nginx:
+In this example, Nginx:
 
-- Ghi request ID vào access log.
-- Gắn header `X-Request-ID` vào request gửi origin.
-- Gắn ID vào response để client hỗ trợ tìm log, kể cả với response code lỗi khi directive `always` áp dụng.
-- **Chưa hề tạo hoặc truyền W3C tracing spans chỉ bằng ba việc trên**.
+- Writes the request ID to its access log.
+- Sends `X-Request-ID` to the origin.
+- Returns the ID in the response (including error responses via `always`) so clients can report it to support.
+- **Does not create or propagate W3C tracing spans via those three lines alone.**
 
-### 13.2. Proxy có nên forward raw `traceparent` không?
+### 13.2. Should Proxies Forward Raw `traceparent`?
 
-Một proxy có thể chuyển headers HTTP theo cấu hình, nhưng giá trị `traceparent` đến từ caller public **không trở thành trusted** chỉ vì nó đi qua proxy. Nếu muốn gateway tạo span và lan truyền đúng parent context, nên sử dụng **OpenTelemetry integration/module hoặc service instrumentation có propagator rõ ràng**, kiểm tra:
+A proxy can forward HTTP headers by configuration, yet a `traceparent` from a public caller **does not become trusted** merely by passing through a proxy. If you want the gateway to emit spans and propagate proper parent context, use an **OpenTelemetry integration/module or service instrumentation with an explicit propagator**, verifying:
 
-1. Header có được parse/validate hay không?
-2. Inbound context từ Internet được tiếp tục hay tạo trace mới?
-3. Gateway có tạo span/child client span riêng không?
-4. Outbound `traceparent` chứa span ID thực của caller span nào?
-5. `tracestate`/`baggage` có được lọc theo policy không?
-6. Proxy đã gửi logs/metrics/traces với resource identity đúng chưa?
+1. Is the header parsed and validated?
+2. Is inbound context from the Internet continued or replaced with a new root trace?
+3. Does the gateway emit its own server/child client spans?
+4. Does outbound `traceparent` carry the actual span ID of the caller span?
+5. Are `tracestate`/`baggage` filtered per policy?
+6. Does the proxy export logs/metrics/traces with accurate resource identity?
 
-**Không nên** tự sao chép header unvalidated bằng một directive rồi xem như đã hoàn tất phân tán tracing. Forwarding header có thể là một phần của setup, nhưng không thay instrumentation và trust policy.
+**Never** blindly copy an unvalidated header with a forwarding directive and consider distributed tracing done. Header forwarding may be part of a setup, but it does not replace instrumentation and trust policies.
 
-### 13.3. Nginx `$request_id` không phải trace ID chuẩn
+### 13.3. Nginx `$request_id` Is Not a Standard Trace ID
 
-Ngay cả khi `$request_id` là chuỗi hex, không được tự lấy nó làm `trace-id` nếu không đáp ứng format/quality/policy của W3C và không có parent/span context. Một request ID có thể tồn tại cho mọi request ở gateway trong khi trace chỉ được sampled một phần hoặc chưa được instrumented.
+Even when `$request_id` is a hex string, do not automatically treat it as `trace-id` unless it meets W3C format/quality/policy requirements and carries parent/span context. A gateway may assign a request ID to 100% of requests while traces are only sampled or uninstrumented.
 
-### 13.4. Nginx `$uri` không phải Spring route template
+### 13.4. Nginx `$uri` Is Not a Spring Route Template
 
-`$uri=/v1/users/573/orders` là normalized URI path ở proxy, không tự biến thành `/v1/users/{userId}/orders`. Với metrics, ưu tiên template route từ Spring router hoặc mapping bounded được quản lý. Một `request_id` gắn vào metrics labels sẽ tạo cardinality cực lớn; nó phù hợp hơn với logs/traces.
+`$uri=/v1/users/573/orders` is a proxy-normalized URI path, not `/v1/users/{userId}/orders`. For metrics, prefer route templates from the Spring router or managed bounded mappings. Putting `request_id` in metric labels causes extreme cardinality; keep it in logs and traces.
 
-### 13.5. Gateway status và origin status khác nhau
+### 13.5. Gateway Status and Origin Status Can Differ
 
-Ví dụ:
+Example:
 
 ```text
 nginx status=504 request_id=gw-91
 spring status=200 request_id=gw-91
 ```
 
-Nếu có cùng ID mà timings khác, hãy xem `$upstream_response_time`, `$request_time`, proxy timeout/retry và HTTP server spans. **Cùng ID không buộc cùng status**, vì mỗi chặng quan sát response khác nhau.
+When timings differ under the same ID, inspect `$upstream_response_time`, `$request_time`, proxy timeouts/retries, and HTTP server spans. **Sharing an ID does not require sharing a status**, because each hop observes a different response.
 
-### 13.6. Edge có thể trả từ cache hoặc chặn trước Java
+### 13.6. The Edge Can Serve Cache or Block Before Java
 
-Trong cache hit, Spring không có request ID/span vì request không đến Java. Khi WAF chặn `403`/`413` trước origin, chỉ edge quan sát trực tiếp. Đừng bắt origin tạo log cho một request nó chưa từng nhận; dùng edge access logs/traces để lấp chỗ thiếu.
+On a cache hit, Spring has no request ID or span because the request never reached Java. When WAF blocks `403`/`413` before origin, only the edge observes it directly. Never force origin to log requests it never received; use edge access logs/traces to cover that gap.
 
-## 14. Sampling, cardinality, giới hạn tài nguyên của telemetry
+## 14. Sampling, Cardinality, and Telemetry Resource Limits
 
-Distributed tracing mang nhiều thông tin, nhưng lưu spans từ **100% requests ở mọi service** có thể quá đắt ở hệ thống lớn. Sampling quyết định những traces/spans nào được ghi nhận/xuất hoặc giữ lại.
+Distributed tracing is rich, yet storing spans for **100% of requests across every service** can be prohibitively expensive at scale. Sampling determines which traces/spans are recorded, exported, or retained.
 
-### 14.1. Head sampling và tail sampling
+### 14.1. Head Sampling vs. Tail Sampling
 
-| Chiến lược | Khi quyết định | Lợi ích | Hạn chế |
+| Strategy | When decided | Benefits | Limitations |
 |---|---|---|---|
-| **Head sampling** | Sớm, khi nhận/khởi tạo trace. | Giảm chi phí ngay ở SDK/producer; tương đối đơn giản. | Có thể bỏ lỡ lỗi xuất hiện sau đó, do chưa biết outcome. |
-| **Parent-based sampling** | Theo sampled decision của parent kết hợp quy tắc root. | Hữu ích giữ sự nhất quán trong trace chain. | Không bảo đảm mọi service cùng cấu hình hoặc data được backend giữ. |
-| **Tail sampling** | Sau khi collector/processor đã thấy một phần hoặc nhiều spans. | Có thể ưu tiên traces lỗi/chậm/hiếm. | Cần buffer dữ liệu và tính toán ở collector, có nguy cơ không có đủ spans khi traffic/failure cao. |
+| **Head sampling** | Early, when a trace is created or received. | Cuts cost immediately at SDK/producer; relatively simple. | Can miss later errors because outcome is unknown at start. |
+| **Parent-based sampling** | Follows parent's sampled decision plus root rules. | Keeps decisions consistent across a trace chain. | Does not guarantee uniform service config or backend retention. |
+| **Tail sampling** | After the collector/processor sees some or all spans. | Can prioritize error, slow, or rare traces. | Requires collector buffering and compute; risks losing spans under high load/failures. |
 
-Không có chiến lược nào bảo đảm **mọi trace hoàn chỉnh**. Khi collector overload, process crash, network partition hoặc service không có instrumentation, trace có thể thiếu spans dù sampled flag được bật.
+No strategy guarantees **every trace is complete**. Collector overload, process crashes, network partitions, or uninstrumented services can all leave missing spans even when the sampled flag is set.
 
-### 14.2. `trace-flags=01` không phải bảo đảm lưu trace
+### 14.2. `trace-flags=01` Does Not Guarantee Stored Traces
 
 Header:
 
@@ -1136,22 +1136,22 @@ Header:
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-cho biết sampled flag được bật theo context. Nó **không chứng minh** collector đã nhận đủ spans hay backend không drop trace. Khi user cung cấp trace ID nhưng UI không thấy trace, cần xem sampler, exporter queue, collector health và retention, không chỉ kết luận ID giả.
+shows the context's sampled flag is set. It **does not prove** the collector received every span or that the backend retained the trace. When a user provides a trace ID missing from the UI, check samplers, exporter queues, collector health, and retention—do not immediately assume the ID is fake.
 
-### 14.3. Trace sampling và log sampling khác nhau
+### 14.3. Trace Sampling and Log Sampling Are Independent
 
-Một request có thể:
+A single request might:
 
-- Có request ID trong access log;
-- Có valid trace ID ở log;
-- Nhưng trace **không được lưu** vì sampling;
-- Vẫn được tính vào HTTP metrics count/duration nếu metric pipeline không bị sampling.
+- Have a request ID in the access log;
+- Have a valid trace ID in logs;
+- Have **no stored trace** due to sampling;
+- Still be counted in HTTP request/duration metrics if the metric pipeline is unsampled.
 
-Do đó **không dùng số traces đã lưu để tính chính xác request rate hoặc 5xx rate** khi có sampling. Dùng metric counters/histograms phù hợp, và đánh dấu sample rate của logs nếu muốn ước lượng.
+Therefore **never use stored trace counts to compute exact request rates or 5xx rates** under sampling. Use proper metric counters/histograms, and document any log sampling rates if estimating volumes.
 
-### 14.4. Metric labels phải bounded
+### 14.4. Metric Labels Must Be Bounded
 
-Ví dụ đúng hướng:
+Good direction:
 
 ```text
 service.name="order-service"
@@ -1160,7 +1160,7 @@ http.route="/v1/orders"
 http.response.status_code="201"
 ```
 
-Ví dụ không nên dùng làm metric labels:
+Never use as metric labels:
 
 ```text
 request_id="gw-20261129-9d8a"
@@ -1169,48 +1169,48 @@ user_id="573"
 raw_url="/v1/orders/123?token=SECRET"
 ```
 
-Vì gần như mỗi request có ID mới, gắn request/trace ID làm Prometheus label tạo gần như **một time series mới cho mỗi request**. Logs/traces mới là nơi tra cứu ID cá biệt, với giới hạn retention và quyền truy cập.
+Because nearly every request gets a new ID, putting request/trace IDs in Prometheus labels creates nearly **one new time series per request**. Logs and traces are the place to look up individual IDs under retention and access controls.
 
-### 14.5. Span attributes cũng cần giới hạn
+### 14.5. Span Attributes Also Need Bounds
 
-Tracer backend có thể index attributes; nếu thêm raw URL, filename, user email, SQL parameters hoặc event payload vào mọi span, sẽ tăng chi phí và rủi ro rò rỉ. Ưu tiên:
+Tracing backends often index attributes; adding raw URLs, filenames, user emails, SQL parameters, or event payloads to every span increases cost and leak exposure. Prefer:
 
-- `http.route` template;
-- HTTP method/status đã được chuẩn hóa;
-- `error.type`/error code danh sách bounded;
-- Service/component/region được kiểm soát;
-- Các tags nghiệp vụ tổng quát không chứa PII;
-- Truncate/denylist các field có nguy cơ.
+- `http.route` templates;
+- Normalized HTTP method/status;
+- Bounded `error.type`/error codes;
+- Controlled service/component/region tags;
+- Non-PII general business tags;
+- Truncation/denylisting of risky fields.
 
-Đừng xem “vì traces không phải Prometheus” là lý do tự do gắn dữ liệu nhạy cảm.
+Never treat "traces aren't Prometheus" as an excuse to attach arbitrary sensitive data.
 
-### 14.6. Sampling phải phù hợp mục tiêu chẩn đoán
+### 14.6. Align Sampling with Diagnostic Goals
 
-Nếu muốn điều tra `5xx` hiếm, có thể cân nhắc tail sampling ưu tiên errors hoặc head sampling theo policy đủ để lấy mẫu. Nhưng nếu trace context mất tại một broker, tail sampling **không thể tự dựng lại** span relationship chưa từng được propagate; cần sửa propagation trước.
+To investigate rare `5xx` errors, consider tail sampling that favors errors or head sampling at a sufficient rate. However, if trace context is dropped at a broker, tail sampling **cannot reconstruct** a span link that was never propagated; fix propagation first.
 
-Một tập traces bị sampling không thể dùng một mình để chứng minh toàn bộ error rate của service, dù các lỗi được giữ ưu tiên.
+Even when errors are prioritized, a sampled trace set alone cannot prove a service's overall error rate.
 
-### 14.7. Telemetry pipeline cũng có lỗi
+### 14.7. Telemetry Pipelines Fail Too
 
-Theo dõi:
+Monitor:
 
-- Spans/logs dropped vì exporter queue đầy.
+- Spans/logs dropped due to full exporter queues.
 - Collector CPU/RAM/queue latency.
-- Export failures/timeouts.
-- Tỉ lệ request logs có valid trace ID.
-- Tỉ lệ spans thiếu parent, orphan spans.
-- Traces sampled nhưng không thấy downstream spans.
-- Cardinality/ingestion cost và retention.
+- Export failures and timeouts.
+- Share of request logs carrying a valid trace ID.
+- Rate of parentless/orphan spans.
+- Sampled traces missing downstream spans.
+- Cardinality, ingestion cost, and retention.
 
-**Không tạo vòng lặp vô hạn** khi exporter lỗi: telemetry pipeline bị hỏng không nên làm HTTP request processing bị khóa hoặc OOM.
+**Avoid feedback loops** when exporters fail: a broken telemetry pipeline must never block HTTP request processing or trigger OOMs.
 
-## 15. Bảo mật và quyền riêng tư khi truyền identifiers
+## 15. Security and Privacy When Propagating Identifiers
 
-ID dùng để liên kết log có thể trở thành một loại **metadata cho phép theo dõi hành vi**. Một chuỗi ID dù không chứa tên người vẫn có thể giúp liên kết các sự kiện của một khách hàng hoặc lộ hệ thống nội bộ khi xuất ra ngoài không kiểm soát.
+Identifiers used to correlate logs can become **behavioral tracking metadata**. Even without names, an ID can link a customer's actions or expose internal topology if leaked outside controlled bounds.
 
-### 15.1. Không sử dụng ID quan sát để cấp quyền
+### 15.1. Never Use Observability IDs for Authorization
 
-Ví dụ người gọi:
+Suppose a caller sends:
 
 ```http
 GET /v1/files/f-42/download HTTP/1.1
@@ -1220,110 +1220,110 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 
 ```
 
-Server phải xác thực principal và kiểm tra quyền xem file. **Biết request ID/trace ID không làm caller trở thành admin**, không cho phép bypass ACL, quota, rate limiting hoặc đọc file private.
+The server must authenticate the principal and verify file permissions. **Knowing a request ID or trace ID never makes a caller an admin**, nor does it bypass ACLs, quotas, rate limits, or private file access checks.
 
-Không dùng `baggage: tenant.id=admin` làm tenant identity. Tenant phải đến từ thông tin xác thực/authorization đã được xác minh, sau đó mới được gắn vào internal context một cách hạn chế.
+Never treat `baggage: tenant.id=admin` as tenant identity. Tenant identity must come from verified auth/authz credentials and only then be placed into restricted internal context.
 
-### 15.2. Ranh giới trust: public client → gateway → internal services
+### 15.2. Trust Boundaries: Public Client → Gateway → Internal Services
 
-| Ranh giới | Rủi ro | Chính sách hữu ích |
+| Boundary | Risk | Practical policy |
 |---|---|---|
-| Browser/public API | Client tự chọn trace/request IDs, sampled flag, baggage. | Validate format, giới hạn kích thước và sampling cost, quyết định chấp nhận/khởi tạo trace mới. |
-| Gateway → internal API | ID bị thay/thiếu hoặc header conflict. | Trusted header contract, log observer/hop, inject context bằng SDK. |
-| Internal API → third party | Leak trace metadata/baggage/credentials. | Cross-origin propagation policy, allowlist headers, loại bỏ secrets. |
-| API → broker | Context/baggage bị bỏ hoặc chứa data nhạy cảm lâu dài. | Explicit message propagation, TTL/retention, chống giả context từ untrusted event. |
-| Collector → observability backend | Logs/traces chứa PII hoặc quá nhiều dữ liệu. | Redaction trước export, TLS/RBAC/tenant separation/retention. |
+| Browser/public API | Client chooses trace/request IDs, sampled flags, baggage. | Validate format, cap sizes and sampling cost, decide whether to continue or start a new trace. |
+| Gateway → internal API | IDs dropped/mutated or headers conflict. | Trusted header contract, log observer/hop, inject context via SDK. |
+| Internal API → third party | Leaking trace metadata, baggage, or credentials. | Cross-origin propagation policy, header allowlists, strip secrets. |
+| API → broker | Context/baggage dropped or holds long-lived sensitive data. | Explicit message propagation, TTL/retention, prevent spoofing from untrusted events. |
+| Collector → observability backend | Logs/traces contain PII or excessive data. | Pre-export redaction, TLS/RBAC/tenant isolation/retention. |
 
-Một trace đi qua nhiều tenants/khách hàng không nên vô tình được kết hợp vào cùng một UI scope chỉ vì caller có thể đặt lại trace ID. Dùng tenant isolation của backend, attributes nội bộ đã xác thực và access controls; đừng coi trace ID là bảo vệ phân vùng.
+A trace spanning multiple tenants/customers must never accidentally merge into a single UI view simply because callers can pick arbitrary trace IDs. Enforce backend tenant isolation, verified internal attributes, and access controls; never treat trace IDs as partitioning boundaries.
 
-### 15.3. Không log raw secrets
+### 15.3. Never Log Raw Secrets
 
-Các trường cần tránh ở access logs/spans/baggage theo mặc định:
+Fields to omit from access logs, spans, and baggage by default:
 
-- `Authorization` và bearer/access tokens.
-- `Cookie`/`Set-Cookie` hoặc session IDs.
-- Query parameters chứa signed URLs/OAuth code.
-- File names, paths hoặc object IDs private không được redacted.
-- Passwords, payment card details, email, số điện thoại.
-- Full request/response body, kể cả JSON chứa nội dung cá nhân.
-- Exception messages hoặc SQL statements chứa raw input.
+- `Authorization` and bearer/access tokens.
+- `Cookie`/`Set-Cookie` or session IDs.
+- Query parameters containing signed URLs/OAuth codes.
+- Unredacted private filenames, paths, or object IDs.
+- Passwords, payment card details, emails, phone numbers.
+- Full request/response bodies, including JSON with personal data.
+- Exception messages or SQL statements embedding raw input.
 
-Thay bằng **route template, status, bounded error code, bytes, timing, request ID đã kiểm soát**. Redaction phải áp tại nguồn hoặc pipeline được tin cậy, không chỉ trông chờ dashboard che sau khi đã lưu thô.
+Log **route templates, statuses, bounded error codes, bytes, timings, and controlled request IDs** instead. Apply redaction at the source or trusted pipeline rather than hoping a dashboard hides raw stored values.
 
-### 15.4. Log injection và header value sanitation
+### 15.4. Log Injection and Header Value Sanitization
 
-`X-Request-ID` là dữ liệu client có thể kiểm soát. Nếu logger làm:
+`X-Request-ID` can be client-controlled. If a logger writes:
 
 ```text
 request_id=<raw header value> status=200
 ```
 
-thì giá trị chứa newline/control chars có thể làm giả dòng log. Hãy tạo ID nội bộ, validate/truncate external header, dùng structured JSON escaping và không tự nội suy dữ liệu chưa kiểm tra vào log pattern.
+newlines or control characters can forge log entries. Generate internal IDs, validate/truncate external headers, use structured JSON escaping, and never interpolate unvetted data into plain log formats.
 
-W3C propagator giúp parse trace headers theo format, nhưng **không xóa hết dữ liệu nhạy cảm khỏi baggage**. Phải review explicit baggage keys.
+A W3C propagator checks trace header syntax, **but does not automatically scrub sensitive data from baggage**. Review allowed baggage keys explicitly.
 
-### 15.5. Theo dõi một người qua nhiều session là rủi ro quyền riêng tư
+### 15.5. Cross-Session User Tracking Is a Privacy Risk
 
-Một correlation ID quá lâu sống (ví dụ một ID cố định theo user suốt nhiều năm) có thể tạo khả năng theo dõi mọi thao tác của người đó. Nên định nghĩa **scope và TTL** theo interaction/workflow thực sự cần quan sát, không dùng business ID sống lâu làm correlation ID cho mọi hệ thống.
+An overly long-lived correlation ID (e.g., a fixed user ID kept for years) enables tracking every action of that user. Define **scope and TTL** around the actual interaction/workflow under observation instead of reusing long-lived business IDs globally.
 
-### 15.6. Trace IDs không phải khóa database duy nhất
+### 15.6. Trace IDs Are Not Unique Database Primary Keys
 
-Trace ID được tạo để quan sát, có thể đến từ caller hoặc nguồn độc lập. Không dùng trace ID như **primary key của nghiệp vụ**, **idempotency key** hoặc một khóa chống trùng mà không có contract xác minh riêng. Đối với dữ liệu thanh toán, cần transaction IDs và idempotency mechanism theo nghiệp vụ.
+Trace IDs exist for observability and may come from callers or independent generators. Never use a trace ID as a **business primary key**, **idempotency key**, or deduplication key without a dedicated contract. For payments, maintain proper business transaction IDs and idempotency mechanisms.
 
-### 15.7. Quyền truy cập hệ thống observability
+### 15.7. Access Control on Observability Systems
 
-Một người có trace ID không nên truy cập được mọi log liên quan nếu họ không có quyền. Trace/log backends cần:
+Possessing a trace ID must not grant access to all related logs without authorization. Trace and log backends need:
 
-- Authentication, RBAC và multi-tenant isolation.
-- Retention/erasure policy.
-- Encryption in transit/at rest khi phù hợp.
-- Audit việc truy cập logs/traces nhạy cảm.
-- Giới hạn export sang vendors/regions theo chính sách.
-- Cơ chế lọc field và bảo vệ khỏi log/data exfiltration.
+- Authentication, RBAC, and multi-tenant isolation.
+- Retention and erasure policies.
+- Encryption in transit and at rest where appropriate.
+- Auditing of access to sensitive logs/traces.
+- Controls on exporting to external vendors/regions per policy.
+- Field filtering and exfiltration protections.
 
-Nếu response trả `X-Request-ID` cho khách hàng, ID đó nên được thiết kế **chỉ để hỗ trợ tra cứu có kiểm soát**, không như một bearer token mở trang nội bộ chứa PII.
+When returning `X-Request-ID` to customers, treat it **strictly as a controlled support lookup key**, never as a bearer token opening internal PII views.
 
-## 16. Chẩn đoán khi trace bị đứt hoặc logs không khớp
+## 16. Diagnosing Broken Traces or Mismatched Logs
 
-### 16.1. Ma trận triệu chứng và nguyên nhân
+### 16.1. Symptom and Cause Matrix
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible causes | Where to check |
 |---|---|---|
-| Gateway có request ID, origin không | CDN cache hit, WAF chặn, proxy không forward, route khác. | Edge access logs, cache status, proxy config. |
-| Origin có trace ID khác gateway | Tracing ở một hop tạo trace mới, header bị mất hoặc không hợp lệ. | So outbound/inbound `traceparent`, propagator và trust policy. |
-| Trace ID giống nhau nhưng spans không nối | Parent span ID sai, tự copy span ID, context chưa makeCurrent. | Kiểm tra parent context, SDK span tree và inject timing. |
-| Span xuất hiện nhưng không có logs cùng trace ID | Logger không enrich context, MDC bridge chưa cấu hình hoặc logs không sample. | Kiểm tra active SpanContext, logging encoder, sampling. |
-| Logs có trace ID nhưng UI không tìm thấy trace | Trace không sampled, collector/exporter drop, retention, tenant scope khác. | Sampler decision, collector health và search scope. |
-| Async task mất trace ID | Thread pool/CompletableFuture/Reactor không propagate context. | Capture/restore context hoặc integration phù hợp. |
-| Worker có event ID nhưng không có parent trace | Message headers không inject/extract hoặc policy tạo trace mới. | Producer/consumer instrumentation và span links. |
-| Một event tạo nhiều processing spans | Broker redelivery hoặc fan-out. | Event ID, delivery attempt, consumer group. |
-| Hai unrelated requests cùng correlation ID | Client tự chọn không validate hoặc scope ID quá rộng. | Chính sách ingress và lifecycle correlation ID. |
-| Nhiều origin spans cho một client request | Gateway retry/upstream attempts. | Attempt IDs, client-span tree, retry logs. |
-| Gateway `504` còn origin `200` | Deadline/buffering khác nhau. | Cùng trace/correlation, timestamps, durations, proxy status. |
-| Client thấy `200` nhưng tải file bị ngắt | Headers đã commit trước stream reset. | Transfer outcome, bytes thực, client completeness/integrity. |
-| `499` xuất hiện ở Nginx | Client đóng kết nối theo Nginx. | Client cancel, upstream duration, proxy error log. |
-| Origin không có span cho request `403` | WAF chặn trước khi forward. | Edge/ingress telemetry; không phải origin bug mặc định. |
-| Request ID trong response khác log | Gateway ghi đè header, nhiều proxy hops hoặc error response path. | Header injection/overwrite policy, observer. |
-| Correlation ID bị copy sang tenant khác | Untrusted baggage/header hoặc scope quá rộng. | Auth context, tenant isolation và propagation policy. |
-| Metric labels bùng nổ | Gắn trace/request ID hoặc raw path. | Label cardinality, route templates, denylist. |
-| Collector overload | Sampling/queue/cost quá lớn. | Exporter dropped spans, CPU/RAM/backpressure. |
-| Context xuyên redirect mất | Client đổi origin, chặn forward custom headers. | Redirect policy, final URL và instrumentation. |
-| Chỉ nhìn thấy `trace-flags=01` nhưng không có trace | Flags không chứng minh backend đã lưu. | SDK/collector/exporter/retention. |
+| Gateway has request ID, origin does not | CDN cache hit, WAF block, proxy dropped header, different route. | Edge access logs, cache status, proxy config. |
+| Origin has a different trace ID from gateway | A hop started a new trace, header was stripped, or header was invalid. | Compare outbound/inbound `traceparent`, propagators, and trust policy. |
+| Same trace ID, disconnected spans | Wrong parent span ID, copied span ID directly, context not made current. | Inspect parent context, SDK span tree, and injection timing. |
+| Spans appear, but no logs carry trace ID | Logger lacks context enrichment, MDC bridge misconfigured, or unsampled logs. | Inspect active `SpanContext`, logging encoder, and sampling. |
+| Logs carry trace ID, UI shows no trace | Trace unsampled, collector/exporter dropped spans, retention, wrong tenant scope. | Sampler decision, collector health, and search scope. |
+| Async task loses trace ID | Thread pool/`CompletableFuture`/Reactor failed to propagate context. | Capture/restore context or proper framework integration. |
+| Worker has event ID but no parent trace | Message headers lacked inject/extract, or policy started new trace. | Producer/consumer instrumentation and span links. |
+| One event produces multiple processing spans | Broker redelivery or fan-out. | Event ID, delivery attempt, consumer group. |
+| Two unrelated requests share correlation ID | Unvalidated client-supplied ID or overly broad scope. | Ingress policy and correlation ID lifecycle. |
+| Multiple origin spans for one client request | Gateway retries/upstream attempts. | Attempt IDs, client span tree, retry logs. |
+| Gateway `504` while origin `200` | Different deadlines or buffering. | Shared trace/correlation, timestamps, durations, proxy status. |
+| Client sees `200`, file download truncated | Headers committed before stream reset. | Transfer outcome, actual bytes, client completeness/integrity. |
+| Nginx logs `499` | Client closed connection per Nginx. | Client cancellation, upstream duration, proxy error log. |
+| Origin has no span for `403` | WAF blocked before forwarding. | Edge/ingress telemetry; not automatically an origin bug. |
+| Response request ID differs from log | Gateway overwrote header, multiple proxy hops, or error response path. | Header injection/overwrite policy and observer. |
+| Correlation ID leaked to another tenant | Untrusted baggage/header or overly broad scope. | Auth context, tenant isolation, propagation policy. |
+| Metric labels exploded | Attached trace/request ID or raw path. | Label cardinality, route templates, denylists. |
+| Collector overloaded | Excessive sampling, queues, or attribute cost. | Exporter dropped spans, CPU/RAM/backpressure. |
+| Context lost across redirect | Client changed origin, stripped custom headers. | Redirect policy, final URL, instrumentation. |
+| `trace-flags=01` visible, yet no trace | Flag does not guarantee backend storage. | SDK/collector/exporter/retention. |
 
-### 16.2. Quy trình debug trace thiếu qua HTTP
+### 16.2. Step-by-Step Debugging Workflow for Missing HTTP Traces
 
-1. **Chọn một request cụ thể** bằng public request ID hoặc thời gian/route đã redacted.
-2. Xác định chặng **client, CDN/WAF, gateway, origin, downstream** có nhận request không.
-3. Đối chiếu `method`, `route`, `status`, `duration`, `observer`; không đòi mọi hop phải có status giống nhau.
-4. Kiểm tra inbound `traceparent` có **đúng format và không all-zero** ở hop đầu được kiểm soát.
-5. Kiểm tra outbound context injection của caller và inbound extraction của callee.
-6. Xác nhận callee tạo **span ID mới**, parent trỏ về đúng caller context.
-7. Nếu async, kiểm tra capture/restore Context và MDC, queue message metadata, producer/consumer spans hoặc links.
-8. Xem sampled flag, sampler, exporter queue/drop counters, collector health, backend retention.
-9. Kiểm tra request có bị retry, redirect hoặc được phục vụ từ cache không.
-10. Kết luận dựa trên **điểm quan sát thật**, không điền giả IDs hoặc final status không hề tồn tại.
+1. **Pick one specific request** via its public request ID or redacted timestamp/route.
+2. Confirm which hops—**client, CDN/WAF, gateway, origin, downstream**—actually received it.
+3. Compare `method`, `route`, `status`, `duration`, and `observer`; do not expect identical statuses across hops.
+4. Check inbound `traceparent` for **valid format and non-zero IDs** at the first controlled hop.
+5. Verify outbound context injection at the caller and inbound extraction at the callee.
+6. Confirm the callee created a **new span ID** with its parent pointing to the caller context.
+7. If async, inspect Context/MDC capture/restore, queue message metadata, and producer/consumer spans or links.
+8. Inspect the sampled flag, sampler, exporter queue/drop counters, collector health, and backend retention.
+9. Check whether the request was retried, redirected, or served from cache.
+10. Conclude strictly from **real observation points**—never invent fake IDs or nonexistent final statuses.
 
-### 16.3. Tình huống A — `504` ở gateway, `200` ở order-service
+### 16.3. Scenario A — `504` at Gateway, `200` at `order-service`
 
 ```text
 gateway: correlation_id=checkout-472 request_id=gw-91
@@ -1332,11 +1332,11 @@ origin:  correlation_id=checkout-472 request_id=ord-18
          status=200 duration_ms=3100
 ```
 
-Đây là hai phép đo khác nhau. Gateway có thể timeout trước khi origin xong; origin vẫn xử lý và trả `200` tới kết nối upstream vốn đã hết hạn. Trace cho thấy thời gian từng hop; log giúp biết final status **mỗi hop quan sát**. Việc một backend log `200` không bảo đảm browser đã nhận một response `200`.
+These are two distinct measurements. The gateway timed out before the origin finished; the origin continued and returned `200` to an expired upstream connection. Tracing shows per-hop durations; logs show the final status **observed at each hop**. Backend `200` does not mean the browser received `200`.
 
-### 16.4. Tình huống B — tạo đơn thành công, email thất bại sau 10 phút
+### 16.4. Scenario B — Order Created Successfully, Email Fails 10 Minutes Later
 
-Trace của HTTP POST đã hoàn tất. Worker không có trace ID vì message queue không propagate context, nhưng event có:
+The HTTP POST trace has already completed. The worker lacks a trace ID because the queue did not propagate context, yet the event carries:
 
 ```text
 event_id=evt-55
@@ -1344,38 +1344,38 @@ correlation_id=checkout-472
 business_outcome=email_retry_exhausted
 ```
 
-Có thể tìm workflow qua correlation ID, sau đó bổ sung instrumentation producer/consumer và span links để lần sau có trace tốt hơn. Không cố tạo một HTTP server span giả cho hành động email vì email không phải một HTTP request từ user.
+You can trace the workflow via the correlation ID, then add producer/consumer instrumentation and span links for better tracing next time. Never fabricate a fake HTTP server span for email delivery, as sending email is not a user HTTP request.
 
-### 16.5. Tình huống C — trace ID hợp lệ nhưng SDK không xuất spans
+### 16.5. Scenario C — Valid Trace ID, Yet SDK Exports No Spans
 
-Request có:
+The request has:
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00
 ```
 
-Sampled bit không bật. Nếu hệ thống dùng parent-based sampling và không ghi trace cho context này, backend có thể không có spans. Logs vẫn có thể ghi request ID/correlation ID theo policy. Không ép sampled flag thành `01` tùy tiện trong business code để “buộc tìm thấy trace”; cần điều chỉnh sampling policy hợp lệ.
+The sampled bit is off. If the system uses parent-based sampling and drops unsampled contexts, the backend will have no spans. Logs can still include request/correlation IDs per policy. Never hardcode the sampled flag to `01` in business code just to "force traces to show up"; adjust sampling policy properly instead.
 
-### 16.6. Tình huống D — gateway request ID xuất hiện nhưng trace bị chia
+### 16.6. Scenario D — Gateway Request ID Propagates, Yet the Trace Splits
 
 ```text
 gateway trace_id=A request_id=gw-91
 origin  trace_id=B request_id=gw-91
 ```
 
-Những nhãn A/B ở đây **không phải W3C IDs hợp lệ**, chỉ minh họa hai traces khác nhau. Nguyên nhân có thể:
+Labels A/B here **are not valid W3C IDs**, only illustrating two separate traces. Possible causes:
 
-- Gateway chưa inject `traceparent`.
-- Origin chỉ đọc B3 còn gateway chỉ phát W3C.
-- Header bị proxy lọc hoặc overwrite.
-- Inbound context malformed hoặc bị reset theo trust policy.
-- Request qua một asynchronous boundary không có propagation.
+- Gateway did not inject `traceparent`.
+- Origin only parses B3 while gateway only emits W3C.
+- A proxy stripped or overwrote the header.
+- Inbound context was malformed or reset by trust policy.
+- Request crossed an async boundary lacking propagation.
 
-Không đổi `trace_id` của origin bằng tay để “khớp log”: sửa propagator/context lifecycle.
+Never rewrite origin `trace_id` strings manually just to "match logs": fix the propagator and context lifecycle.
 
-### 16.7. Tình huống E — HTTP `206` có request ID nhưng download chưa xong
+### 16.7. Scenario E — HTTP `206` Has a Request ID, Yet Download Is Incomplete
 
-Client muốn tải byte còn thiếu:
+The client requests missing bytes:
 
 ```http
 GET /files/object HTTP/1.1
@@ -1385,60 +1385,60 @@ If-Range: "file-v7"
 
 ```
 
-Server phát `206 Partial Content`, nhưng client reset giữa body. Trace ID giúp liên kết request với proxy/storage spans; **nó không tự xác nhận 600 byte đã được nhận đầy đủ**. Cần `Content-Range`, actual bytes, transfer outcome, checksum/resume metadata để chẩn đoán integrity. Đây là điểm giao giữa tracing và HTTP file-range semantics.
+The server emits `206 Partial Content`, yet the client connection resets mid-body. Trace ID connects the request to proxy/storage spans; **it does not confirm all 600 bytes arrived**. You still need `Content-Range`, actual bytes, transfer outcome, and checksum/resume metadata to verify integrity. This is where tracing meets HTTP file-range semantics.
 
-### 16.8. Tình huống F — `POST` bị retry và thanh toán hai lần
+### 16.8. Scenario F — Retried `POST` Charged Twice
 
-Trace cho thấy hai payment attempts; có thể một HTTP response bị mất sau khi backend đã commit. Trace giúp xác định thời điểm và quan hệ requests, nhưng **không sửa side effect trùng**. Cần idempotency key/transactional business logic. Đừng dùng trace ID làm bằng chứng “đã xử lý duy nhất một lần”.
+The trace shows two payment attempts; an HTTP response may have dropped after the backend committed. Tracing reveals the timing and relationship of the requests, yet **does not prevent duplicate side effects**. You need an idempotency key and transactional business logic. Never cite a trace ID as proof of "exactly-once processing."
 
-### 16.9. Tình huống G — trace quá ít để tính tỉ lệ lỗi
+### 16.9. Scenario G — Too Few Traces to Estimate Error Rate
 
-Một service có 1.000.000 requests, chỉ lưu 1% traces. Tìm được 5 traces `500` không có nghĩa chỉ có 5 errors. Dùng HTTP metrics counters/5xx rate được thu thập đúng; traces sampled hỗ trợ **điều tra nguyên nhân**. Log sampling cũng cần công bố tỷ lệ nếu dùng để ước lượng số lượng.
+A service serves 1,000,000 requests and stores 1% of traces. Finding 5 `500` traces does not mean there were only 5 errors. Use properly collected HTTP metric counters/5xx rates; sampled traces support **root-cause investigation**. Sampled logs likewise require stating the sampling rate before estimating totals.
 
-## 17. Kiểm thử request ID, propagation và truy vết end-to-end
+## 17. Testing Request IDs, Propagation, and End-to-End Tracing
 
-Để bảo đảm “đã bật tracing” thực sự có ích, cần kiểm thử **đường đi HTTP thật qua proxy** và **các boundary bất đồng bộ**, không chỉ unit test một hàm sinh UUID.
+To verify "tracing works," test **real HTTP paths through proxies** and **asynchronous boundaries**, not just a unit test on a UUID generator.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test Matrix
 
-| Test | Đầu vào/tình huống | Kỳ vọng cần kiểm chứng |
+| Test | Input / scenario | Expectation to verify |
 |---|---|---|
-| GET bình thường không có inbound ID | Client không gửi `X-Request-ID`. | Ingress tạo public/internal request ID theo policy, log đúng. |
-| Client gửi request ID hợp lệ | `X-Request-ID: user-generated`. | Gateway validate, quyết định giữ external ID riêng hoặc tạo ID nội bộ; không nhầm nguồn. |
-| Client gửi newline/ID quá dài | Malicious header. | Parser/sanitizer chặn hoặc thay; không log injection. |
-| Client gửi duplicate request ID headers | Hai giá trị khác nhau. | Chính sách canonicalization rõ, không chọn ngẫu nhiên. |
-| Valid W3C `traceparent` | Trace ID/span ID khác 0. | Server tạo child span với **span ID mới**; trace ID theo propagation policy. |
-| Trace ID toàn 0 | Malformed context. | Không chấp nhận làm valid remote context. |
-| Parent ID toàn 0 | Malformed context. | Không dùng làm parent; xử lý an toàn. |
-| Traceparent sai độ dài/hex | Malformed context. | Không crash hoặc biến thành bypass auth. |
-| `traceparent` có sampled=00 | Parent-based sampling. | Quyết định lưu trace phù hợp policy; request vẫn được xử lý bình thường. |
-| `tracestate` từ vendor | Vendor entries. | Parser/propagator xử lý đúng, không leak secrets. |
-| `baggage` có token/PII | Untrusted input. | Bị lọc/không forward sang third party; không dùng để cấp quyền. |
-| Gateway → Spring server | Một HTTP request qua proxy. | Same trace context nếu được tiếp tục; server span ID mới. |
-| Spring → downstream HttpClient | Outbound HTTP call. | Client span/inject đúng, remote server span nối parent đúng. |
-| Auto + manual instrumentation | Bật cả hai ngoài ý muốn. | Không duplicate spans/traces hoặc headers. |
-| Thread pool không propagation | `CompletableFuture`/executor. | Test phát hiện context thiếu; sửa bằng context-aware mechanism. |
-| Thread pool có propagation | Capture/restore Context. | Child task thấy đúng trace; scope cleanup tránh rò sang task kế. |
-| Reactor pipeline async | Nhiều operators/schedulers. | Context không mất ở boundary, MDC logs đúng khi bridge. |
-| Broker publish/consume | Event có trace context trong properties. | Producer/consumer parent hoặc span links đúng mô hình. |
-| Fan-out 3 consumers | Một event tới ba workers. | Ba processing spans riêng, correlation ID nhất quán. |
-| Batch nhiều messages | Consumer xử lý nhóm events. | Span links tới nhiều nguồn khi phù hợp, không giả nhiều parents. |
-| Broker retry/DLQ | Một event nhiều delivery attempts. | Event ID ổn định, attempt IDs/spans khác, outcome rõ. |
-| Gateway retry upstream | Một client request → hai attempts. | Phân biệt upstream attempts, không đếm nhầm users. |
-| HTTP redirect | `302` rồi `200`. | Nhận diện hai HTTP requests, outbound credential/tracing policy. |
-| CDN hit | Origin không nhận request. | Edge log/trace có ID; origin không cần span cho request cache-hit. |
-| WAF `403` | Chặn trước application. | Edge status/request ID, không kỳ vọng origin log. |
-| Gateway `504` / origin `200` | Deadline chặng khác nhau. | Cùng correlation nhưng status/latency khác được diễn giải. |
-| Client disconnect giữa download | Headers `200`/`206` đã commit. | Tracing phân biệt transfer incomplete khi đo được. |
-| Exporter down | Collector không nhận data. | HTTP request vẫn xử lý; dropped data metrics/telemetry health báo lỗi. |
-| Head sampling 10% | Nhiều requests. | Không dùng số sampled traces làm exact request count. |
-| Route raw ID tăng liên tục | `/users/1`, `/users/2`, ... | Metric labels dùng route template, không tăng series theo user IDs. |
-| Logs có trace context nhưng backend không có spans | Sampling/exporter. | Không kết luận log giả chỉ từ việc UI không tìm thấy trace. |
-| Response chứa public request ID | `X-Request-ID`. | ID không tiết lộ bí mật/tenant data và support lookup có RBAC. |
+| Normal GET without inbound ID | Client omits `X-Request-ID`. | Ingress generates public/internal request ID per policy and logs accurately. |
+| Client sends valid request ID | `X-Request-ID: user-generated`. | Gateway validates and either keeps external ID separately or creates an internal ID without confusing sources. |
+| Client sends newline/oversized ID | Malicious header. | Parser/sanitizer rejects or replaces; no log injection. |
+| Client sends duplicate request ID headers | Two distinct values. | Clear canonicalization policy, no arbitrary pick. |
+| Valid W3C `traceparent` | Non-zero trace/span IDs. | Server starts child span with a **new span ID**; trace ID follows propagation policy. |
+| All-zero trace ID | Malformed context. | Rejected as a valid remote context. |
+| All-zero parent ID | Malformed context. | Not used as parent; handled safely. |
+| Wrong length/non-hex `traceparent` | Malformed context. | No crash and no auth bypass. |
+| `traceparent` with `sampled=00` | Parent-based sampling. | Recording decision follows policy; request executes normally. |
+| Vendor `tracestate` | Vendor entries. | Parser/propagator handles cleanly without leaking secrets. |
+| `baggage` with token/PII | Untrusted input. | Filtered/not forwarded to third parties; never used for auth. |
+| Gateway → Spring server | HTTP request via proxy. | Same trace context when continued; new server span ID. |
+| Spring → downstream `HttpClient` | Outbound HTTP call. | Client span/inject works; remote server span links parent cleanly. |
+| Auto + manual instrumentation | Both accidentally enabled. | No duplicate spans/traces or duplicate headers. |
+| Thread pool without propagation | `CompletableFuture`/executor. | Test detects missing context; fixed with context-aware mechanism. |
+| Thread pool with propagation | Capture/restore Context. | Child task sees right trace; scope cleanup prevents leaks to subsequent tasks. |
+| Async Reactor pipeline | Multiple operators/schedulers. | Context survives boundaries; MDC logs stay accurate via bridge. |
+| Broker publish/consume | Event carries trace context in properties. | Producer/consumer parent or span links match model. |
+| Fan-out to 3 consumers | One event to three workers. | Three separate processing spans, consistent correlation ID. |
+| Batch of multiple messages | Consumer handles batch of events. | Span links to multiple sources where appropriate; no fake multi-parent. |
+| Broker retry/DLQ | One event, multiple delivery attempts. | Stable event ID, distinct attempt IDs/spans, clear outcome. |
+| Gateway upstream retry | One client request → two attempts. | Upstream attempts distinguished; users not double-counted. |
+| HTTP redirect | `302` then `200`. | Two HTTP requests recognized; outbound credential/tracing policy enforced. |
+| CDN cache hit | Origin never receives request. | Edge log/trace records ID; origin needs no span for cache hit. |
+| WAF `403` | Blocked before application. | Edge status/request ID present; do not expect origin log. |
+| Gateway `504` / origin `200` | Differing hop deadlines. | Same correlation, distinct status/latency properly interpreted. |
+| Client disconnect mid-download | `200`/`206` headers committed. | Tracing distinguishes incomplete transfer where measurable. |
+| Exporter down | Collector unreachable. | HTTP requests still succeed; dropped-data metrics/telemetry health alert. |
+| 10% head sampling | High request volume. | Sampled trace count not used as exact request count. |
+| Route with rising raw IDs | `/users/1`, `/users/2`, ... | Metric labels use route templates, not growing series per user ID. |
+| Logs have trace context, backend lacks spans | Sampling/exporter drop. | Do not assume fake log solely because UI lacks trace. |
+| Response exposes public request ID | `X-Request-ID`. | ID leaks no secrets/tenant data; support lookup enforces RBAC. |
 
-### 17.2. Dùng `curl` kiểm tra header và status
+### 17.2. Testing Headers and Status with `curl`
 
-Endpoint sau là **ví dụ dành cho môi trường thử nghiệm do bạn quản lý**:
+The endpoint below is an **example for a test environment you control**:
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -1449,17 +1449,17 @@ curl --http1.1 --silent --show-error \
   'https://api.example.test/v1/orders/123'
 ```
 
-Quan sát:
+Inspect:
 
-1. Final HTTP status (`200`/`401`/`404` tùy endpoint và auth).
-2. Response `X-Request-ID` có xuất hiện theo contract không.
-3. Gateway access log ghi ID nào và external/internal policy.
-4. Origin logs có trace ID, span ID và route template không.
-5. Downstream spans có **parent relationship** đúng không.
+1. Final HTTP status (`200`/`401`/`404` per endpoint and auth).
+2. Whether response `X-Request-ID` matches contract.
+3. Which ID the gateway access log recorded and its external/internal policy.
+4. Whether origin logs carry trace ID, span ID, and route template.
+5. Whether downstream spans show the right **parent relationship**.
 
-Ví dụ `traceparent` đã được cố ý giữ cố định cho bài thử cú pháp; **không dùng một trace ID cố định cho mọi request production**, vì nó sẽ khiến nhiều hoạt động không liên quan bị gộp.
+The `traceparent` above is kept fixed intentionally for syntax testing; **never reuse one fixed trace ID across production requests**, or unrelated operations will merge.
 
-### 17.3. Test một inbound traceparent malformed
+### 17.3. Testing a Malformed Inbound `traceparent`
 
 ```bash
 curl --http1.1 \
@@ -1468,49 +1468,49 @@ curl --http1.1 \
   'https://api.example.test/health'
 ```
 
-Theo quy tắc W3C, trace ID toàn 0 là invalid. Hệ thống nên bỏ qua/khởi tạo context mới theo policy, **không tự cấp quyền**, không crash, không bị log injection. Response HTTP của `/health` là vấn đề riêng của endpoint, không nên khẳng định nó phải trả `400` chỉ vì trace header malformed.
+Per W3C rules, an all-zero trace ID is invalid. The system should ignore it or start a fresh context per policy—**never grant privileges**, never crash, and never allow log injection. `/health`'s HTTP response belongs to the endpoint itself; do not expect `400` purely because a trace header was malformed.
 
-### 17.4. Test không truyền MDC sang request kế tiếp
+### 17.4. Testing Against MDC Leakage Across Requests
 
-Trong môi trường test với thread pool có thể tái sử dụng:
+In a test environment with a reusable thread pool:
 
-1. Gửi request A và log `request_id=A`.
-2. Kết thúc A.
-3. Gửi request B và log `request_id=B` trên cùng worker thread nếu có thể.
-4. Kiểm tra không xuất hiện dòng log request B mang `request_id=A`.
+1. Send request A and verify logs show `request_id=A`.
+2. Finish A.
+3. Send request B and log `request_id=B` on the same worker thread if possible.
+4. Verify no log line for request B ever carries `request_id=A`.
 
-Với Spring `@Async`/Reactor, thêm test context propagation riêng; ThreadLocal/MDC scope phải đóng hoặc được bridge theo integration đúng.
+For Spring `@Async`/Reactor, add separate context-propagation tests; ThreadLocal/MDC scopes must close or be bridged via proper integration.
 
-### 17.5. Test chuỗi HTTP → broker → worker
+### 17.5. Testing the HTTP → Broker → Worker Chain
 
-Một integration test phù hợp:
+A solid integration test:
 
-1. POST tạo order với một correlation ID được server quản lý.
-2. Capture trace context ở producer span.
-3. Publish event với context headers/properties theo contract.
-4. Consumer extract parent/link context.
-5. Consumer tạo span mới khi xử lý và log event ID, correlation ID, outcome.
-6. Cố ý retry message; xác nhận attempt spans khác nhau.
-7. Kiểm tra không lộ token/PII trong baggage, spans hoặc logs.
-8. Kiểm tra workflow vẫn hoạt động khi tracing exporter tạm thời không sẵn sàng.
+1. POST to create an order with a server-managed correlation ID.
+2. Capture trace context at the producer span.
+3. Publish the event with context headers/properties per contract.
+4. Have the consumer extract parent/link context.
+5. Have the consumer start a new span and log event ID, correlation ID, and outcome.
+6. Intentionally retry the message; verify distinct attempt spans.
+7. Verify no tokens/PII leak into baggage, spans, or logs.
+8. Verify the workflow still succeeds when the tracing exporter is temporarily unavailable.
 
-**Không kiểm tra chỉ bằng việc grep cùng một chuỗi trace ID**; cần kiểm tra span relationship, điểm tạo context và các trạng thái async/retry.
+**Do not test merely by grepping one trace ID string**; verify span relationships, context creation points, and async/retry states.
 
-### 17.6. Kiểm thử trace completeness và sampling
+### 17.6. Testing Trace Completeness and Sampling
 
-Với service được auto-instrument, có thể giả lập:
+With an auto-instrumented service, simulate:
 
-- Request thành công qua 3 services.
-- Request lỗi ở downstream thứ ba.
-- Request bị client cancel.
-- Một service không propagate context.
-- Collector bị drop spans.
+- A successful request across 3 services.
+- A request failing at the third downstream hop.
+- A request canceled by the client.
+- One service failing to propagate context.
+- Collector dropping spans.
 
-Quan sát **traces có spans nào, thiếu từ hop nào và vì sao**, đồng thời kiểm tra HTTP metrics count/error rate vẫn hợp lý. Việc sampled trace UI có dữ liệu ít hơn tổng số requests không mặc nhiên là bug.
+Inspect **which spans appear, which hops are missing and why**, while confirming HTTP metric counts and error rates stay accurate. Fewer traces in the UI than total requests under sampling is not automatically a bug.
 
-### 17.7. Test privacy và metric cost
+### 17.7. Testing Privacy and Metric Cost
 
-Gửi nhiều raw URLs chứa ID khác nhau và query values giả định nhạy cảm:
+Send multiple raw URLs with varying IDs and hypothetical sensitive query values:
 
 ```text
 /v1/files/1/download?sig=secret-a
@@ -1518,269 +1518,269 @@ Gửi nhiều raw URLs chứa ID khác nhau và query values giả định nhạ
 /v1/files/3/download?sig=secret-c
 ```
 
-Xác minh:
+Verify:
 
-- Metric labels **không** chứa `sig`/file ID.
-- Span name sử dụng route template hoặc operation name bounded.
-- Logs đã redacted raw query.
-- `baggage` không truyền secrets xuống service ngoài.
-- Telemetry cardinality/ingestion cost không tăng vô hạn theo số ID.
+- Metric labels **do not** include `sig` or file ID.
+- Span names use route templates or bounded operation names.
+- Logs redact raw query values.
+- `baggage` does not carry secrets to external services.
+- Telemetry cardinality and ingestion cost stay flat rather than scaling with IDs.
 
-### 17.8. Test xử lý status ở proxy và origin
+### 17.8. Testing Proxy vs. Origin Status Handling
 
-Tạo một origin handler chạy 3 giây, gateway timeout 2 giây trong môi trường thử nghiệm. Có thể thấy gateway `504` trong khi origin sau đó ghi `200` hoặc connection error tùy triển khai. Mục tiêu là **nối được request/trace và hiểu từng observer**, không ép hai status phải giống nhau.
+Create a 3-second origin handler behind a 2-second gateway timeout in a test environment. You may observe gateway `504` while the origin later logs `200` or a connection error depending on implementation. The goal is to **correlate the request/trace and understand each observer**, not force the two statuses to match.
 
-## 18. Bài tập tình huống có đáp án
+## 18. Practice Scenarios with Answers
 
-### Bài 1 — Request ID trả lời câu hỏi nào?
+### Exercise 1 — What Question Does a Request ID Answer?
 
-Một khách cung cấp `X-Request-ID: gw-91` sau khi gặp `503`. ID này hữu ích nhất để tìm điều gì?
+A customer provides `X-Request-ID: gw-91` after encountering `503`. What is this ID best used to find?
 
-**Đáp án:** Các log/sự kiện của request mà gateway đã gắn ID theo contract. ID không tự chứng minh lỗi do service nào, không là token xác thực và không bắt buộc là trace ID.
+**Answer:** Logs and events for the request to which the gateway attached that ID per contract. It does not by itself prove which service failed, is not an authentication token, and is not necessarily a trace ID.
 
-### Bài 2 — Correlation ID khác request ID
+### Exercise 2 — Correlation ID vs. Request ID
 
-Một checkout có POST HTTP, publish event và gửi email sau 5 phút. Nên dùng một request ID duy nhất thay cho mọi định danh không?
+A checkout involves an HTTP POST, publishing an event, and sending an email 5 minutes later. Should one request ID replace all other identifiers?
 
-**Đáp án:** Không. Có thể giữ một **correlation ID có scope checkout** để nối workflow, request IDs cho các HTTP attempts và event/delivery IDs cho các message.
+**Answer:** No. Keep a **checkout-scoped correlation ID** to link the workflow, request IDs for HTTP attempts, and event/delivery IDs for messages.
 
-### Bài 3 — Trace ID dài bao nhiêu?
+### Exercise 3 — How Long Is a Trace ID?
 
-Ở W3C `traceparent` version `00`, trace ID có bao nhiêu byte và ký tự hex?
+In W3C `traceparent` version `00`, how many bytes and hex characters does a trace ID have?
 
-**Đáp án:** **16 byte = 128 bit = 32 ký tự hex lowercase**. All-zero là không hợp lệ.
+**Answer:** **16 bytes = 128 bits = 32 lowercase hex characters**. All-zero is invalid.
 
-### Bài 4 — Span ID dài bao nhiêu?
+### Exercise 4 — How Long Is a Span ID?
 
-Ở cùng version, parent/span ID có bao nhiêu byte và ký tự hex?
+In the same version, how many bytes and hex characters does a parent/span ID have?
 
-**Đáp án:** **8 byte = 64 bit = 16 ký tự hex lowercase**. All-zero là không hợp lệ.
+**Answer:** **8 bytes = 64 bits = 16 lowercase hex characters**. All-zero is invalid.
 
-### Bài 5 — Cấu trúc `traceparent`
+### Exercise 5 — Parsing `traceparent`
 
-Phân tích:
+Analyze:
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-**Đáp án:** `00` là version, phần 32 hex là trace ID, phần 16 hex là parent span ID, `01` là flags có sampled bit bật. Đây không phải credential hoặc business ID.
+**Answer:** `00` is version, the 32-hex part is trace ID, the 16-hex part is parent span ID, and `01` is flags with the sampled bit set. It is neither a credential nor a business ID.
 
-### Bài 6 — Độ dài traceparent version 00
+### Exercise 6 — Length of Version `00` `traceparent`
 
-Giá trị `traceparent` version `00` trong ví dụ chuẩn có bao nhiêu ký tự?
+How many characters is a standard version `00` `traceparent` value, excluding the header name and colon?
 
-**Đáp án:** **55 ký tự**: `2+1+32+1+16+1+2 = 55`, chưa tính tên header hoặc dấu hai chấm.
+**Answer:** **55 characters**: `2+1+32+1+16+1+2 = 55`.
 
-### Bài 7 — Trace ID toàn 0
+### Exercise 7 — All-Zero Trace ID
 
-Request có:
+A request carries:
 
 ```http
 traceparent: 00-00000000000000000000000000000000-00f067aa0ba902b7-01
 ```
 
-Context có hợp lệ không?
+Is the context valid?
 
-**Đáp án:** **Không**, vì trace ID all-zero. Tracing middleware phải xử lý context không hợp lệ theo chuẩn/policy, không coi đây là một trace hợp lệ.
+**Answer:** **No**, because the trace ID is all zeros. Tracing middleware must reject/ignore invalid contexts per spec/policy rather than treating this as a valid trace.
 
-### Bài 8 — Parent ID toàn 0
+### Exercise 8 — All-Zero Parent ID
 
-Trace ID hợp lệ nhưng parent-id gồm 16 số `0`. Có được dùng làm remote parent span ID không?
+The trace ID is valid, yet `parent-id` consists of 16 `0`s. Can it be used as a remote parent span ID?
 
-**Đáp án:** **Không** theo version 00; parent-id all-zero không hợp lệ. SDK/propagator nên bỏ context invalid hoặc áp fallback phù hợp.
+**Answer:** **No** under version `00`; an all-zero parent ID is invalid. The SDK/propagator should discard the invalid context or apply an appropriate fallback.
 
-### Bài 9 — Caller và callee có cùng span ID?
+### Exercise 9 — Do Caller and Callee Share a Span ID?
 
-Gateway gửi `traceparent` với parent-id `00f067aa0ba902b7`, order-service tạo server span. Server span nên có ID nào?
+Gateway sends `traceparent` with parent-id `00f067aa0ba902b7`, and `order-service` creates a server span. Which ID should the server span use?
 
-**Đáp án:** **Một span ID mới**; parent liên kết tới `00f067aa0ba902b7`. Nếu tiếp tục trace, trace ID giữ nguyên theo propagation policy.
+**Answer:** **A new span ID**, with its parent linking to `00f067aa0ba902b7`. If continuing the trace, the trace ID remains the same per propagation policy.
 
-### Bài 10 — `sampled=01` có bảo đảm trace được lưu?
+### Exercise 10 — Does `sampled=01` Guarantee the Trace Was Saved?
 
-Header có trace-flags `01`. UI tracing không tìm được trace. Có thể chắc chắn server đã không xử lý request không?
+The header has trace-flags `01`, yet the tracing UI finds no trace. Can we be sure the server never processed the request?
 
-**Đáp án:** Không. Sampling flags không bảo đảm collector/exporter/backend đã lưu dữ liệu; request vẫn có thể được xử lý. Cần kiểm tra telemetry pipeline, retention và search scope.
+**Answer:** No. Sampling flags do not guarantee the collector/exporter/backend retained the data; the request may still have been processed. Check the telemetry pipeline, retention, and search scope.
 
-### Bài 11 — `sampled=00` có nghĩa request thất bại?
+### Exercise 11 — Does `sampled=00` Mean the Request Failed?
 
-Một GET với trace-flags `00` trả `200`. Có mâu thuẫn không?
+A GET with trace-flags `00` returns `200`. Is that contradictory?
 
-**Đáp án:** Không. `00` không bật sampled bit; nó **không mang HTTP success/failure semantics**.
+**Answer:** No. `00` simply leaves the sampled bit unset; it **carries no HTTP success/failure semantics**.
 
-### Bài 12 — `tracestate` là gì?
+### Exercise 12 — What Is `tracestate`?
 
-Có nên đặt bearer token vào `tracestate` để downstream dễ dùng không?
+Should we put a bearer token in `tracestate` so downstream services can read it easily?
 
-**Đáp án:** Không. `tracestate` dành cho tracing vendor/context theo spec, không phải kênh bí mật hoặc auth.
+**Answer:** No. `tracestate` is for tracing vendor/system context per spec, never a channel for secrets or authentication.
 
-### Bài 13 — `baggage` có cấp quyền không?
+### Exercise 13 — Does `baggage` Grant Permissions?
 
-Client gửi `baggage: tenant.id=admin`. Có thể cho phép tải file của tenant admin không?
+A client sends `baggage: tenant.id=admin`. Should the server allow downloading files of tenant `admin`?
 
-**Đáp án:** Không. Baggage là context không đáng tin; tenant phải đến từ authenticated/authorized identity.
+**Answer:** No. Baggage is untrusted context; tenant identity must come from verified authentication/authorization.
 
-### Bài 14 — Request ID vs idempotency key
+### Exercise 14 — Request ID vs. Idempotency Key
 
-Client retry POST payment với cùng `X-Request-ID`. Có đủ bảo đảm chỉ tạo một payment không?
+A client retries a POST payment using the same `X-Request-ID`. Is that enough to guarantee only one payment is created?
 
-**Đáp án:** Không. Request ID chỉ giúp tra cứu; cần **idempotency contract** và server deduplication/transaction logic.
+**Answer:** No. A request ID only aids lookup; you need an **idempotency contract** and server deduplication/transaction logic.
 
-### Bài 15 — Một HTTP request, hai upstream attempts
+### Exercise 15 — One HTTP Request, Two Upstream Attempts
 
-Gateway retry tới hai origin instances. Nên tạo hai client spans hay dùng cùng một span ID rồi ghi đè status?
+A gateway retries across two origin instances. Should it create two client spans or reuse one span ID and overwrite its status?
 
-**Đáp án:** Nên biểu diễn **mỗi upstream attempt là operation/span riêng** với attempt metadata thích hợp. Không dùng chung một span ID cho hai attempts độc lập.
+**Answer:** Model **each upstream attempt as its own operation/span** with appropriate attempt metadata. Never share one span ID across two independent attempts.
 
-### Bài 16 — Gateway `504`, origin `200`
+### Exercise 16 — Gateway `504`, Origin `200`
 
-Gateway hết hạn 2 giây, origin chạy 3 giây rồi trả `200`. Hai access logs khác status có phải lỗi telemetry?
+Gateway times out at 2 seconds; origin runs for 3 seconds and returns `200`. Are differing statuses in the two access logs a telemetry bug?
 
-**Đáp án:** Chưa chắc. Mỗi hop đo response/timeout riêng; trace/correlation giúp liên kết và giải thích.
+**Answer:** Not necessarily. Each hop records its own response/timeout; traces and correlation IDs connect and explain them.
 
-### Bài 17 — Nginx `$request_id` có phải W3C trace ID?
+### Exercise 17 — Is Nginx `$request_id` a W3C Trace ID?
 
-Nginx tạo một `$request_id` và forward `X-Request-ID`. Hệ thống đã tự có distributed tracing chưa?
+Nginx generates `$request_id` and forwards `X-Request-ID`. Does the system now automatically have distributed tracing?
 
-**Đáp án:** Chưa. Cần W3C propagator/instrumentation tạo spans, parent relationships và exporter; request ID một mình không đủ.
+**Answer:** Not yet. You also need W3C propagators/instrumentation creating spans, parent relationships, and exporters; a request ID alone is not enough.
 
-### Bài 18 — Cache hit không có origin span
+### Exercise 18 — Cache Hit Without an Origin Span
 
-CDN phục vụ `GET /assets/logo.png` từ cache. Origin không có trace/span. Có chắc trace bị mất không?
+The CDN serves `GET /assets/logo.png` from cache, and the origin has no trace/span. Was the trace definitely lost?
 
-**Đáp án:** Không. Origin chưa nhận request; edge log/trace mới là điểm quan sát có ý nghĩa.
+**Answer:** No. The origin never received the request; edge logs/traces are the meaningful observation point.
 
-### Bài 19 — Redirect tạo mấy request?
+### Exercise 19 — How Many Requests Does a Redirect Create?
 
-Client GET `/latest` nhận `302`, rồi GET `/v8` nhận `200`. Có bao nhiêu HTTP requests?
+A client calls GET `/latest`, gets `302`, and then calls GET `/v8`, getting `200`. How many HTTP requests occurred?
 
-**Đáp án:** **Hai requests**. Có thể có hai request IDs; correlation/tracing nối chúng theo policy. Response `302` không phải body file cuối.
+**Answer:** **Two requests**. Each can have its own request ID; correlation/tracing links them per policy. The `302` response is not the final file body.
 
-### Bài 20 — Keep-alive và ID
+### Exercise 20 — Keep-Alive and IDs
 
-Mười HTTP/2 requests cùng dùng một connection. Có nên dùng connection ID làm request ID cho cả mười?
+Ten HTTP/2 requests share one connection. Should the connection ID serve as the request ID for all ten?
 
-**Đáp án:** Không. Connection có thể multiplex nhiều streams/requests; request ID cần định danh request hoặc attempt, không phải socket.
+**Answer:** No. A connection multiplexes multiple streams/requests; request IDs must identify requests or attempts, not sockets.
 
-### Bài 21 — Fan-out ba workers
+### Exercise 21 — Fan-Out to Three Workers
 
-Một event kích hoạt email, analytics và inventory consumers. Có nên cho cả ba dùng chung span ID?
+One event triggers email, analytics, and inventory consumers. Should all three share the same span ID?
 
-**Đáp án:** Không. Mỗi processing operation có span riêng; có thể dùng chung correlation ID/event ID và parent/link phù hợp.
+**Answer:** No. Each processing operation gets its own span; they may share correlation ID/event ID and appropriate parent/links.
 
-### Bài 22 — Fan-in nhiều nguồn
+### Exercise 22 — Fan-In from Multiple Sources
 
-Một worker tổng hợp kết quả từ ba messages có parent contexts khác nhau. Có nên khai báo ba parent span IDs cho một span?
+A worker aggregates results from three messages with different parent contexts. Should it declare three parent span IDs on one span?
 
-**Đáp án:** Không. Một span thông thường có tối đa một parent; dùng **span links** để biểu diễn nhiều nguồn quan hệ, theo messaging conventions phù hợp.
+**Answer:** No. A span normally has at most one parent; use **span links** to represent multiple causal sources under appropriate messaging conventions.
 
-### Bài 23 — Message retry
+### Exercise 23 — Message Retries
 
-Broker redeliver một message ba lần. Event ID có cần đổi cho từng lần retry để truy tìm không?
+The broker redelivers a message three times. Must the event ID change on every retry to trace them?
 
-**Đáp án:** Event/message identity có thể giữ nguyên; cần **delivery attempt ID/counter** và processing spans riêng để phân biệt mỗi lần xử lý. Không nhầm event ID với attempt ID.
+**Answer:** The event/message identity can stay unchanged; use a **delivery attempt ID/counter** and distinct processing spans to separate each attempt. Do not confuse event ID with attempt ID.
 
-### Bài 24 — Worker chạy sau mười phút
+### Exercise 24 — Worker Runs Ten Minutes Later
 
-Notification job bắt đầu mười phút sau HTTP `201`. Có nên giữ server span của POST mở mười phút chỉ để ghi email outcome không?
+A notification job starts ten minutes after HTTP `201`. Should the POST server span stay open for ten minutes just to capture the email outcome?
 
-**Đáp án:** Không mặc định. HTTP request đã kết thúc; có thể dùng trace/span liên kết hoặc workflow correlation ID cho giai đoạn async. Tránh trace kéo dài vô hạn vì chi phí/lifecycle.
+**Answer:** Not by default. The HTTP request already finished; use linked traces/spans or a workflow correlation ID for the async stage. Avoid unbounded trace lifetimes due to cost and lifecycle issues.
 
-### Bài 25 — MDC và `CompletableFuture`
+### Exercise 25 — MDC and `CompletableFuture`
 
-MDC có `request_id=gw-91` trong servlet thread; task `CompletableFuture` chạy trên worker thread khác không thấy ID. Vì sao?
+MDC has `request_id=gw-91` on the servlet thread; a `CompletableFuture` task on another worker thread does not see it. Why?
 
-**Đáp án:** MDC thường gắn với thread; nó không tự propagate. Cần context-aware executor/logging integration và quản lý scope đúng.
+**Answer:** MDC is typically thread-bound and does not propagate automatically. Use a context-aware executor/logging integration and proper scope management.
 
-### Bài 26 — Quên `MDC.remove`
+### Exercise 26 — Forgetting `MDC.remove`
 
-Servlet filter đặt request ID A vào MDC, không xóa sau khi request xong. Sau đó thread xử lý request B. Rủi ro?
+A servlet filter puts request ID A into MDC and forgets to clear it after the request finishes. The thread then handles request B. What is the risk?
 
-**Đáp án:** **Context leakage**: log của B có thể mang ID A. Dùng `try/finally` hoặc cơ chế quản lý scope đúng.
+**Answer:** **Context leakage**: logs for B may carry A's ID. Use `try/finally` or proper scope-management mechanisms.
 
-### Bài 27 — Global static trace ID
+### Exercise 27 — Global Static Trace ID
 
-Để “không mất trace”, developer tạo `static String currentTraceId`. Có phù hợp với service xử lý request đồng thời không?
+To "avoid losing traces," a developer creates `static String currentTraceId`. Is this safe for a service handling concurrent requests?
 
-**Đáp án:** Không. Static shared variable có thể bị requests ghi đè, gây trộn trace giữa người dùng/tenants. Sử dụng Context propagation qua scopes/threads.
+**Answer:** No. A shared static variable will be overwritten across concurrent requests, mixing traces across users/tenants. Use scoped Context propagation across scopes and threads.
 
-### Bài 28 — Manual tracing với auto-instrumentation
+### Exercise 28 — Manual Tracing Alongside Auto-Instrumentation
 
-Java agent đã instrument `HttpClient`, nhưng developer cũng tự tạo manual HTTP client span và inject headers. Vấn đề có thể xảy ra?
+A Java agent already instruments `HttpClient`, yet a developer adds manual HTTP client spans and header injection. What can go wrong?
 
-**Đáp án:** Duplicate spans hoặc context injection chồng chéo. Chọn chiến lược instrumentation nhất quán và kiểm thử parent relationships.
+**Answer:** Duplicate spans or overlapping context injection. Choose one consistent instrumentation strategy and test parent relationships.
 
-### Bài 29 — Hợp lệ nhưng không có SDK
+### Exercise 29 — Valid Code, Yet No SDK
 
-Ứng dụng import OpenTelemetry API, không cấu hình SDK/agent. `Span.current().getSpanContext()` không hợp lệ. Vì sao?
+An app imports OpenTelemetry API without configuring an SDK/agent. `Span.current().getSpanContext()` is invalid. Why?
 
-**Đáp án:** API có thể hoạt động no-op khi không có configured tracing provider. Chỉ import thư viện không tự tạo/export traces.
+**Answer:** The API acts as a no-op without a configured tracing provider. Importing the API alone does not generate or export traces.
 
-### Bài 30 — Span status và HTTP status
+### Exercise 30 — Span Status vs. HTTP Status
 
-HTTP trả `404`. Có cần lưu span status numeric `404` không?
+HTTP returns `404`. Should span status store the numeric `404`?
 
-**Đáp án:** Không. OpenTelemetry span status là các trạng thái như UNSET/OK/ERROR theo API; HTTP status nằm ở attribute phù hợp. Việc coi `404` là error phụ thuộc semantic conventions và ngữ cảnh.
+**Answer:** No. OpenTelemetry span status uses UNSET/OK/ERROR per API; HTTP status belongs in its dedicated attribute. Whether `404` counts as ERROR depends on semantic conventions and context.
 
-### Bài 31 — Log có trace ID nhưng trace UI rỗng
+### Exercise 31 — Log Has Trace ID, Trace UI Is Empty
 
-Một log chứa valid trace ID, nhưng UI không có trace. Có thể tự xóa log vì “không hợp lệ” không?
+A log entry contains a valid trace ID, yet the UI shows no trace. Should the log be discarded as "invalid"?
 
-**Đáp án:** Không. Span có thể không sampled, exporter bị lỗi/drop, retention hết hạn hoặc scope tìm kiếm sai. Cần kiểm tra pipeline.
+**Answer:** No. The span may be unsampled, dropped by an exporter, expired from retention, or outside the current search scope. Check the pipeline.
 
-### Bài 32 — Tỉ lệ lỗi từ sampled traces
+### Exercise 32 — Error Rate from Sampled Traces
 
-Một service lưu 1% traces và có 5 traces lỗi. Có thể suy chính xác tổng số lỗi `5xx` là 500 không?
+A service keeps 1% of traces and finds 5 error traces. Can we deduce the exact `5xx` count is 500?
 
-**Đáp án:** Không. Sampling không nhất thiết ngẫu nhiên đồng đều hoặc giữ đúng từng loại lỗi, và 5 traces không đủ để suy exact total. Dùng HTTP request metrics counters đáng tin.
+**Answer:** No. Sampling is not guaranteed uniformly random or error-proportional, and 5 traces cannot yield exact totals. Use reliable HTTP request metric counters.
 
-### Bài 33 — Trace ID làm Prometheus label
+### Exercise 33 — Trace ID as a Prometheus Label
 
-Hệ thống có một triệu requests, mỗi request một trace ID mới. Có nên dùng `trace_id` làm label của latency histogram?
+A system serves one million requests, each with a new trace ID. Should `trace_id` be a label on a latency histogram?
 
-**Đáp án:** Không. Nó tạo cardinality gần theo số requests nhân histogram buckets. Dùng route template/method/status bounded; tra ID qua logs/traces.
+**Answer:** No. That creates cardinality proportional to requests times histogram buckets. Keep labels bounded to route template/method/status; look up IDs in logs/traces.
 
-### Bài 34 — Raw path làm span name
+### Exercise 34 — Raw Path as Span Name
 
-Một span tên `GET /v1/users/alice@example.test/orders?token=SECRET`. Có vấn đề gì?
+A span is named `GET /v1/users/alice@example.test/orders?token=SECRET`. What is wrong?
 
-**Đáp án:** High cardinality và lộ PII/token. Nên dùng `GET /v1/users/{userId}/orders` hoặc route template tương ứng, không raw query.
+**Answer:** High cardinality and PII/token exposure. Use `GET /v1/users/{userId}/orders` or the matching route template, never raw queries.
 
-### Bài 35 — Traceparent malformed có buộc trả HTTP 400?
+### Exercise 35 — Must Malformed `traceparent` Return HTTP 400?
 
-Client gửi `traceparent` sai độ dài nhưng request GET vẫn hợp lệ về nghiệp vụ. Có bắt buộc trả `400 Bad Request` chỉ vì trace context invalid không?
+A client sends a wrong-length `traceparent` on an otherwise valid business GET request. Must the API return `400 Bad Request` solely for the invalid trace context?
 
-**Đáp án:** Không. Tracing middleware có thể bỏ context không hợp lệ/khởi tạo trace mới theo policy; không đồng nhất lỗi telemetry với lỗi HTTP request payload.
+**Answer:** No. Tracing middleware can ignore invalid context or start a fresh trace per policy; do not conflate telemetry parsing issues with business payload errors.
 
-### Bài 36 — X-Request-ID có xuống dòng
+### Exercise 36 — `X-Request-ID` with Newlines
 
-Client gửi ID chứa ký tự newline và logger nội suy nguyên văn vào log. Rủi ro gì?
+A client sends an ID containing newline characters and the logger interpolates it verbatim into logs. What is the risk?
 
-**Đáp án:** Log injection/giả dòng, thậm chí làm hỏng parser. Generate/validate bounded IDs, structured JSON escaping và redaction.
+**Answer:** Log injection/forged log lines, or even breaking parsers. Generate/validate bounded IDs and apply structured JSON escaping and redaction.
 
-### Bài 37 — Browser nhận `206` rồi ngắt tải
+### Exercise 37 — Browser Receives `206`, Then Aborts Download
 
-Trace cho thấy server span `206`, nhưng file client thiếu 20 MiB. Trace ID có tự bảo đảm integrity của file không?
+The trace shows a `206` server span, yet the client's file is missing 20 MiB. Does the trace ID guarantee file integrity?
 
-**Đáp án:** Không. Cần `Content-Range`, actual bytes, stream outcome, strong validator và checksum theo contract; tracing chỉ giúp nối các hoạt động.
+**Answer:** No. You need `Content-Range`, actual bytes, stream outcome, strong validators, and contract checksums; tracing only links operations.
 
-### Bài 38 — Client gửi tenant bằng baggage
+### Exercise 38 — Client Sends Tenant via Baggage
 
-Caller chưa đăng nhập gửi `baggage: tenant.id=t-1`, sau đó request tới `/v1/tenants/t-1/files`. Có thể sử dụng baggage để bỏ qua object-level authorization?
+An unauthenticated caller sends `baggage: tenant.id=t-1` and requests `/v1/tenants/t-1/files`. Can baggage bypass object-level authorization?
 
-**Đáp án:** Không. Tenant identity và quyền phải được xác minh bằng authentication/authorization; baggage là untrusted context.
+**Answer:** No. Tenant identity and permissions must be verified through authentication/authorization; baggage is untrusted context.
 
-### Bài 39 — Thời gian của các span có cộng lại được không?
+### Exercise 39 — Can Span Durations Always Be Added?
 
-Trace gồm hai worker spans chạy song song 2 giây mỗi worker. Có thể kết luận user đợi 4 giây chỉ bằng cách cộng 2+2 không?
+A trace shows two parallel worker spans taking 2 seconds each. Can we conclude the user waited 4 seconds by adding 2+2?
 
-**Đáp án:** Không. Spans có thể **overlap**. Workflow elapsed time cần điểm đầu/cuối rõ, queue delay và trạng thái completion.
+**Answer:** No. Spans can **overlap**. Workflow elapsed time requires clear start/end milestones, queue delay, and completion status.
 
-### Bài 40 — Thiết kế log của một yêu cầu có trace
+### Exercise 40 — Designing a Log Entry for a Traced Request
 
-Một GET `/v1/files/f-42` tại origin trả `206` sau 150 ms; request ID nội bộ `req-42`, cùng trace ID ví dụ chuẩn. Hãy nêu cấu trúc log phù hợp.
+At origin, `GET /v1/files/f-42` returns `206` after 150 ms; internal request ID is `req-42`, with the standard example trace ID. Show an appropriate log structure.
 
-**Đáp án minh họa:**
+**Illustrative answer:**
 
 ```json
 {
@@ -1798,74 +1798,65 @@ Một GET `/v1/files/f-42` tại origin trả `206` sau 150 ms; request ID nội
 }
 ```
 
-`response_body_bytes_sent=null` nghĩa là **chưa có số đo đáng tin ở ứng dụng**, khác 0 byte. Nếu origin instrumentation thực sự đo byte, có thể thay bằng giá trị đo. Không ghi raw file ID/query/token vào metric labels; `outcome=complete` chỉ hợp lệ nếu điểm đo thật sự biết request/stream đã hoàn thành.
+`response_body_bytes_sent=null` indicates **no reliable byte measurement in the app**, distinct from 0 bytes. If origin instrumentation actually measures bytes, plug in the measured value. Never put raw file IDs, queries, or tokens in metric labels; `outcome=complete` is only valid if the measuring point genuinely knows the request/stream completed.
 
-## 19. Checklist triển khai request ID và distributed tracing
+## 19. Checklist for Implementing Request IDs and Distributed Tracing
 
-| Kiểm tra | Yêu cầu nên đạt |
+| Check | Target requirement |
 |---|---|
-| Có phân biệt request ID, correlation ID và trace ID? | Mỗi field có scope, lifecycle và owner rõ. |
-| Có định nghĩa “một HTTP request” vs “một workflow”? | Retry/redirect/async không bị đếm thành một cách mơ hồ. |
-| Có strong ID generation cho request ID nội bộ? | Độ dài/entropy/collision policy phù hợp, không dùng user ID làm ID. |
-| `X-Request-ID` có phải chuẩn bắt buộc không? | Biết đây là convention, không mặc định mọi proxy hỗ trợ. |
-| Ingress có xử lý untrusted external ID? | Validate/replace, giới hạn byte và ký tự, xử lý duplicate. |
-| Có public support ID trong response nếu cần? | Không tiết lộ secrets, tra cứu logs cần RBAC. |
-| Có bảo vệ log injection? | Structured escaping, length limit, sanitize raw header values. |
-| Trace context dùng chuẩn nào? | W3C `traceparent`/`tracestate` hoặc migration contract rõ. |
-| Trace ID version 00 hợp lệ? | 32 hex lowercase, không all-zero. |
-| Parent/span ID hợp lệ? | 16 hex lowercase, không all-zero. |
-| Sampled flag có được xử lý đúng? | Không coi nó là auth/success hoặc bảo đảm export. |
-| Inbound traceparent invalid được xử lý an toàn? | Không crash, không bỏ auth, không chế context giả. |
-| Callee tạo span ID mới? | Không copy incoming parent ID thành ID của own server span. |
-| Outbound HTTP có context injection? | Dùng SDK/agent/propagator phù hợp, không duplicate headers. |
-| Spring MVC/server instrumentation có đúng lifecycle? | HTTP spans không bị duplicate, status/duration đúng scope. |
-| Async/WebFlux có propagate context? | Không mất qua executor/scheduler, có cleanup scope. |
-| MDC có được clear/restore? | Không rò ID giữa các requests dùng chung thread. |
-| Có biết MDC khác W3C propagation? | MDC chỉ phục vụ logging enrichment, không là carrier HTTP chuẩn. |
-| Broker có headers/properties propagation? | Producer/consumer theo messaging semantics, không nhét context vào PII payload. |
-| Fan-out có spans riêng? | Mỗi consumer operation/attempt có span ID riêng. |
-| Fan-in/batch có dùng links khi cần? | Không cố tạo nhiều direct parents cho một span. |
-| Event ID và delivery attempts được phân biệt? | Broker retry/DLQ logs rõ ràng và idempotent processing. |
-| Workflow nhiều giờ có trace boundaries hợp lý? | Có correlation IDs/span links, không trace vô hạn. |
-| Tracing có bị dùng thay idempotency key? | Không; transaction/dedupe contract độc lập. |
-| Gateway retry có attempt metadata? | Không đếm nhiều origin attempts thành nhiều user requests. |
-| Redirect có outbound context/credential policy? | Không lộ token/baggage khi đổi origin. |
-| Cache hit có được quan sát ở edge? | Không đòi origin span khi không có origin request. |
-| WAF/ingress rejection được log? | 403/413/431 trước origin có edge IDs/outcome. |
-| HTTP status ở từng hop được phân biệt? | Gateway `504` không bị ép giống origin `200`. |
-| Transport failure không có final status được ghi riêng? | Không điền HTTP status giả. |
-| Stream status `200`/`206` không bị coi là chắc hoàn tất? | Có outcome/bytes/integrity khi cần. |
-| Có resource/service identity ổn định? | `service.name`, environment/version theo policy. |
-| Span names dùng bounded route? | Không raw URL, user ID, filename, query token. |
-| Span status được tách HTTP status code? | Mapping theo instrumentation conventions, không tự gán số. |
-| `tracestate` được dùng đúng mục đích? | Không secrets hoặc business payload. |
-| `baggage` có allowlist và trust policy? | Không dùng untrusted values cho ACL/tenant. |
-| Trace backend có tenant isolation/RBAC? | Trace ID không trao quyền đọc logs. |
-| Có chính sách retention và redaction? | Bảo vệ PII/tokens trước export. |
-| Có đo sampling/collector dropped spans? | Không tuyên bố trace đầy đủ chỉ vì sampled bit. |
-| Metrics có cardinality thấp? | Không gắn request_id/trace_id/raw_path làm labels. |
-| HTTP metrics đếm request/errors độc lập sampling? | Không dùng trace count làm chính xác số requests. |
-| Có integration test gateway → service → broker? | Parent/links, attempt IDs, logs và errors được kiểm chứng. |
-| Có test malformed headers và async leaks? | Không crash, không log injection, không lẫn IDs. |
-| Có xử lý telemetry exporter failure? | HTTP service vẫn phục vụ, pipeline có error metrics/alerts. |
+| Are request ID, correlation ID, and trace ID distinguished? | Each field has clear scope, lifecycle, and owner. |
+| Is "one HTTP request" vs "one workflow" defined? | Retries, redirects, and async steps are not ambiguously conflated. |
+| Is internal request ID generation strong? | Appropriate length/entropy/collision policy; never use user IDs. |
+| Is `X-Request-ID` understood as non-mandatory? | Recognized as a convention, not assumed universal across proxies. |
+| Does ingress handle untrusted external IDs? | Validates/replaces, caps bytes/chars, handles duplicates. |
+| Is a public support ID returned in responses when needed? | Leaks no secrets; log lookups enforce RBAC. |
+| Is log injection prevented? | Structured escaping, length limits, sanitized raw header values. |
+| Which standard does trace context follow? | W3C `traceparent`/`tracestate` or explicit migration contract. |
+| Is version `00` Trace ID valid? | 32 lowercase hex chars, non-zero. |
+| Is Parent/Span ID valid? | 16 lowercase hex chars, non-zero. |
+| Is the sampled flag handled properly? | Never treated as auth, success, or export guarantee. |
+| Are malformed inbound `traceparent` headers handled safely? | No crashes, no auth bypass, no fabricated contexts. |
+| Does the callee generate a new span ID? | Never copies incoming parent ID as its own server span ID. |
+| Does outbound HTTP inject context? | Uses appropriate SDK/agent/propagator without duplicate headers. |
+| Does Spring MVC/server instrumentation match lifecycle? | No duplicate HTTP spans; status/duration have clear scope. |
+| Do async/WebFlux paths propagate context? | Preserved across executors/schedulers with scope cleanup. |
+| Is MDC cleared/restored? | No ID leaks across requests reusing pooled threads. |
+| Is MDC distinguished from W3C propagation? | MDC enriches logs only; not a standard HTTP carrier. |
+| Does broker messaging propagate via headers/properties? | Follows messaging semantics; no context stuffed into PII payloads. |
+| Does fan-out create distinct processing spans? | Multiple workers never share a single span ID. |
+| Do fan-in/batches use links where appropriate? | Never fabricate multiple direct parents for one span. |
+| Are event IDs and delivery attempts distinguished? | Clear broker retry/DLQ logs and idempotent handling. |
+| Do multi-hour workflows have sensible trace boundaries? | Correlation IDs/span links used instead of infinite traces. |
+| Is tracing kept separate from idempotency keys? | Yes; transaction/dedupe contracts remain independent. |
+| Do gateway retries include attempt metadata? | Multiple origin attempts are not counted as multiple user requests. |
+| Do redirects enforce outbound context/credential policies? | No tokens or baggage leaked across origins. |
+| Are CDN cache hits observed at the edge? | No origin span expected when origin was never called. |
+| Are WAF/ingress rejections logged? | Pre-origin 403/413/431 carry edge IDs/outcomes. |
+| Are per-hop HTTP statuses kept distinct? | Gateway `504` is not forced to match origin `200`. |
+| Are transport failures without final status logged separately? | Never fill in fake HTTP statuses. |
+| Are streaming `200`/`206` statuses not mistaken for full transfer? | Track outcome/bytes/integrity where required. |
+| Is resource/service identity stable? | `service.name`, environment/version set per policy. |
+| Do span names use bounded routes? | No raw URLs, user IDs, filenames, or query tokens. |
+| Is span status separated from HTTP status code? | Mapped per instrumentation conventions, not raw numbers. |
+| Is `tracestate` used properly? | No secrets or business payloads. |
+| Does `baggage` enforce an allowlist and trust policy? | Untrusted values never used for ACLs/tenants. |
+| Does the tracing backend enforce RBAC/tenant isolation? | Trace IDs never grant log access on their own. |
+| Are retention and redaction policies enforced? | Protects PII/tokens prior to export. |
+| Are sampling and collector dropped spans monitored? | Do not claim full traces solely from the sampled bit. |
+| Do metrics maintain low cardinality? | Never attach `request_id`/`trace_id`/raw path as labels. |
+| Do HTTP metrics count requests/errors independently of sampling? | Never use sampled trace counts as total requests. |
+| Are gateway → service → broker integration tests in place? | Parent/links, attempt IDs, logs, and errors verified. |
+| Are malformed headers and async leaks tested? | No crashes, no log injection, no mixed IDs. |
+| Are telemetry exporter failures handled gracefully? | HTTP services stay up; drop metrics/alerts fire. |
 
-## Ghi nhớ
+## Key Takeaways
 
-**Request ID tìm một lượt HTTP; correlation ID nối một workflow; trace ID liên kết các spans của một trace; span ID định danh từng operation.** Chúng có thể cùng xuất hiện trong một log nhưng **không tự động thay thế nhau**, và tất cả đều **không phải thông tin xác thực**. Correlation ID có thể tồn tại sau khi HTTP request kết thúc; trace mới kèm span links có thể thích hợp hơn việc kéo dài một trace qua hàng đợi trong nhiều ngày.
+**Request IDs locate a single HTTP hop; correlation IDs connect a workflow; trace IDs link a trace's spans; span IDs identify individual operations.** They can appear together in one log yet **do not automatically substitute for one another**, and none of them are **authentication credentials**. Correlation IDs can outlive HTTP requests; starting a new trace with span links is often better than stretching one trace across queues for days.
 
-**W3C `traceparent` truyền trace context bằng một trace ID, parent ID và flags**, giúp caller/callee dựng parent–child spans. Phía caller inject context hiện hành; phía callee extract và tạo **span ID mới**. `tracestate` hỗ trợ tracing vendor state; `baggage` là dữ liệu lan truyền khác và phải được kiểm soát, không chứa secrets hoặc cấp quyền theo dữ liệu caller gửi.
+**W3C `traceparent` carries trace context via a trace ID, parent ID, and flags**, allowing callers and callees to build parent–child spans. Callers inject active context; callees extract it and start a **new span ID**. `tracestate` carries tracing vendor state; `baggage` propagates separate key/value data and must be tightly controlled—never carrying secrets or granting privileges from caller-supplied values.
 
-**Một trace hữu ích còn cần instrument đúng lifecycle HTTP/async:** gateway retries, redirect, cache hit, proxy timeout, thread pool, Reactor, broker fan-out/fan-in và stream bị ngắt đều có thể khiến logs, statuses hoặc span trees khác nhau. Không ép gateway `504` phải giống origin `200` hay cho rằng trace ID hợp lệ bảo đảm file đã tải đủ. Sử dụng **logs để tìm request**, **metrics để thấy rate/latency/error distributions**, **traces để thấy quan hệ giữa các operations**; phân biệt observer và scope của từng phép đo.
+**Useful tracing also depends on instrumenting HTTP and async lifecycles properly:** gateway retries, redirects, cache hits, proxy timeouts, thread pools, Reactor, broker fan-out/fan-in, and interrupted streams all affect logs, statuses, and span trees. Never force a gateway `504` to match an origin `200` or assume a valid trace ID proves a file downloaded completely. Use **logs to inspect requests**, **metrics for rate/latency/error distributions**, and **traces for cross-operation causality**, always clarifying each measurement's observer and scope.
 
-**Về an toàn**, hãy tạo/validate IDs ở ranh giới tin cậy, không đặt trace/request ID làm metric label, không log query/tokens/PII, bảo vệ tracing backend bằng RBAC/tenant isolation, giới hạn baggage/header size và kiểm tra sampling/exporter health. Tracing có thể hỗ trợ điều tra sự cố nhưng **không thay idempotency, authorization, checksum hay chính sách lưu trữ**.
+**For safety,** generate/validate IDs at trusted boundaries, keep trace/request IDs out of metric labels, never log queries/tokens/PII, secure tracing backends with RBAC/tenant isolation, cap baggage/header sizes, and monitor sampling and exporter health. Tracing aids incident investigation, **yet never replaces idempotency, authorization, checksums, or retention policies**.
 
-**Tài liệu tham khảo:** W3C *Trace Context* (cấu trúc `traceparent`, `tracestate` và propagation); W3C *Baggage*; OpenTelemetry *Context*, *Traces*, *Semantic Conventions*, *Java API/SDK/Instrumentation* và *Collector*; RFC 9110 (*HTTP Semantics*, methods/status/headers); RFC 9111 (*HTTP Caching*); RFC 9112 (*HTTP/1.1*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); tài liệu Spring Boot/Micrometer Tracing, Java `HttpClient`, Servlet async lifecycle và Nginx `$request_id`/access logging. Khi triển khai hãy đối chiếu **đúng phiên bản SDK, framework, gateway, propagator, sampling policy và ranh giới tin cậy thực tế**.
-
-
-
-
-
-
-
-
-
+**References:** W3C *Trace Context* (`traceparent`, `tracestate`, propagation); W3C *Baggage*; OpenTelemetry *Context*, *Traces*, *Semantic Conventions*, *Java API/SDK/Instrumentation*, and *Collector*; RFC 9110 (*HTTP Semantics*: methods/statuses/headers); RFC 9111 (*HTTP Caching*); RFC 9112 (*HTTP/1.1*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); Spring Boot/Micrometer Tracing docs, Java `HttpClient`, Servlet async lifecycle, and Nginx `$request_id`/access logging. When implementing, verify against your **exact SDK, framework, gateway, propagator, sampling policy, and trust boundaries**.

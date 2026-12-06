@@ -1,60 +1,60 @@
-# 406, 412, 416 và 428: điều kiện hoặc khả năng đáp ứng không phù hợp
+# 406, 412, 416, and 428: Mismatched Conditions or Capabilities
 
-Không phải request HTTP bị từ chối đều có lỗi cú pháp hoặc sai dữ liệu nghiệp vụ. Đôi khi request **hoàn toàn hợp lệ**, nhưng server **không thể cung cấp biểu diễn mà client muốn**, **tiền điều kiện client đặt ra không thỏa mãn**, **phạm vi byte không đáp ứng được**, hoặc **server yêu cầu client bổ sung tiền điều kiện** trước khi thực hiện thao tác.
+Not every rejected HTTP request suffers from syntax errors or invalid business fields. Sometimes a request is **completely valid**, yet the server **cannot provide the representation the client wants**, **a client-supplied precondition fails**, **a byte range cannot be satisfied**, or **the server requires the client to supply a precondition** before executing the operation.
 
-Bốn mã trạng thái phản ánh các tình huống này là:
+The four status codes reflecting these scenarios are:
 
-- **`406 Not Acceptable`:** Không có biểu diễn hiện tại phù hợp với các tiêu chí *proactive content negotiation* trong request, và server không muốn cung cấp một biểu diễn mặc định.
-- **`412 Precondition Failed`:** Ít nhất một **tiền điều kiện HTTP** được client gửi trong request đã được đánh giá là **sai**.
-- **`416 Range Not Satisfiable`:** Server không thể đáp ứng tập byte ranges được yêu cầu, hoặc từ chối tập ranges bất hợp lý.
-- **`428 Precondition Required`:** Origin server yêu cầu request phải **có điều kiện**, thường nhằm tránh ghi đè dữ liệu trong một cập nhật đồng thời.
+- **`406 Not Acceptable`:** No current representation matches the *proactive content negotiation* criteria in the request, and the server is unwilling to supply a default representation.
+- **`412 Precondition Failed`:** At least one **HTTP precondition** sent by the client in the request evaluated to **false**.
+- **`416 Range Not Satisfiable`:** The server cannot satisfy the requested set of byte ranges, or rejects an unreasonable range set.
+- **`428 Precondition Required`:** The origin server requires the request to be **conditional**, typically to prevent overwriting data during concurrent updates.
 
-Chủ đề thuộc chương **Mã trạng thái** của mô-đun HTTP request–response. Để đọc đúng bốn mã, hãy xét toàn bộ hành trình gồm **URL, method, request headers, response headers, body, phiên bản HTTP, cache và kết nối**; cùng một status code chỉ có ý nghĩa đầy đủ khi biết request đã gửi những header nào.
+This topic belongs to the **Status Codes** chapter of the HTTP request–response module. To read these four codes accurately, examine the full journey comprising **URL, method, request headers, response headers, body, HTTP version, caching, and connection**; the exact same status code is only fully meaningful once you know which headers the request sent.
 
-> **Ghi nhớ:** `406` là vấn đề **biểu diễn muốn nhận**; `412` là **đã gửi điều kiện nhưng điều kiện sai**; `416` là **phạm vi dữ liệu không thể cấp**; `428` là **thiếu điều kiện mà server bắt buộc yêu cầu**.
+> **Remember:** `406` is about the **desired response representation**; `412` is **a precondition was sent and evaluated false**; `416` is **requested data range cannot be supplied**; `428` is **missing a precondition required by the server**.
 
-## 1. Bảng đối chiếu nhanh
+## 1. Quick Comparison Table
 
-| HTTP status | Vấn đề chính | Header request đáng kiểm tra | Việc client nên cân nhắc |
+| HTTP Status | Core Issue | Request Headers Worth Checking | Client Action to Consider |
 |---|---|---|---|
-| **`406 Not Acceptable`** | Server không có biểu diễn đáp ứng tiêu chí lựa chọn và không muốn trả mặc định | `Accept`, `Accept-Language`, `Accept-Encoding` | Nới hoặc sửa tiêu chí biểu diễn muốn nhận |
-| **`412 Precondition Failed`** | Một điều kiện HTTP đã gửi **không thỏa** | `If-Match`, `If-None-Match`, `If-Unmodified-Since`, `If-Modified-Since` | Lấy lại metadata/tài nguyên mới nhất và quyết định cách xử lý xung đột |
-| **`416 Range Not Satisfiable`** | Range không thỏa mãn hoặc tập range bị từ chối | `Range`, đôi khi `If-Range` | Đọc `Content-Range`, kiểm tra kích thước và điều chỉnh yêu cầu byte |
-| **`428 Precondition Required`** | Request **chưa có tiền điều kiện** mà server yêu cầu | Thiếu `If-Match` hoặc điều kiện tương ứng theo API | Lấy validator, sau đó gửi lại request có điều kiện |
+| **`406 Not Acceptable`** | Server lacks a representation matching selection criteria and declines to return a default | `Accept`, `Accept-Language`, `Accept-Encoding` | Relax or adjust desired representation criteria |
+| **`412 Precondition Failed`** | A sent HTTP precondition **evaluated false** | `If-Match`, `If-None-Match`, `If-Unmodified-Since`, `If-Modified-Since` | Fetch latest metadata/resource and decide how to resolve the conflict |
+| **`416 Range Not Satisfiable`** | Range cannot be satisfied or range set was rejected | `Range`, sometimes `If-Range` | Read `Content-Range`, verify size, and adjust byte requests |
+| **`428 Precondition Required`** | Request **lacks a precondition** required by the server | Missing `If-Match` or equivalent API condition | Fetch validator, then resend a conditional request |
 
-Những mã này đều thuộc nhóm **`4xx Client Error`**. Tuy nhiên, không được hiểu là lỗi chắc chắn nằm ở code của client: ví dụ `406` có thể xuất hiện vì server chưa hỗ trợ một định dạng cần thiết; `428` có thể do chính sách an toàn khi nhiều người cùng sửa tài nguyên.
+All four belong to **`4xx Client Error`**. Still, do not assume the bug is necessarily in client code: for example, `406` can happen because the server does not yet support a required format; `428` reflects a safety policy when multiple users edit the same resource.
 
-### Một endpoint, nhiều loại vấn đề
+### One Endpoint, Four Different Issues
 
-Giả sử API hỗ trợ tài nguyên `/api/documents/42`. Các request khác nhau có thể tạo ra:
+Suppose an API supports resource `/api/documents/42`. Different requests can yield:
 
 ```text
 GET /api/documents/42
 Accept: application/xml
-  -> 406, nếu server chỉ có JSON và không muốn trả mặc định
+  -> 406, if the server only serves JSON and declines to return a default
 
 PUT /api/documents/42
 If-Match: "doc-v3"
-  -> 412, nếu tài nguyên hiện tại có ETag "doc-v4"
+  -> 412, if the current resource has ETag "doc-v4"
 
 GET /api/documents/42/file
 Range: bytes=1000000-
-  -> 416, nếu tệp có đúng 800000 byte và không có range nào thỏa mãn
+  -> 416, if the file is 800,000 bytes long and no range is satisfiable
 
 PUT /api/documents/42
-(không có If-Match hoặc điều kiện được API yêu cầu)
-  -> 428, nếu server bắt buộc cập nhật có điều kiện
+(no If-Match or API-required precondition)
+  -> 428, if the server mandates conditional updates
 ```
 
-Các mũi tên là **tình huống minh họa**, không có nghĩa server phải kiểm tra điều kiện theo thứ tự như trên. Một request còn có thể thất bại do xác thực, phân quyền, URI không tồn tại hoặc media type không được hỗ trợ trước khi những kiểm tra này được áp dụng.
+These arrows are **illustrative scenarios**, not an assertion that servers must evaluate checks in this order. A request can also fail authentication, authorization, missing URI, or unsupported media type before these checks apply.
 
-## 2. `406 Not Acceptable`: không có biểu diễn phù hợp để trả
+## 2. `406 Not Acceptable`: No Matching Representation to Return
 
-**Content negotiation** là quá trình chọn biểu diễn phù hợp cho response. Một tài nguyên có thể có phiên bản JSON, HTML, XML, nhiều ngôn ngữ hoặc nhiều content codings. Client mô tả điều nó **muốn nhận** qua các request headers như `Accept`, `Accept-Language` và `Accept-Encoding`.
+**Content negotiation** is the process of choosing an appropriate representation for a response. A resource may have JSON, HTML, or XML versions, multiple languages, or multiple content codings. Clients state what they **want to receive** via request headers such as `Accept`, `Accept-Language`, and `Accept-Encoding`.
 
-`406 Not Acceptable` chỉ ra rằng origin server không có **biểu diễn hiện tại** phù hợp với tiêu chí lựa chọn chủ động (*proactive negotiation*) đã nhận, **và không sẵn sàng gửi một biểu diễn mặc định** thay thế. Server có thể chọn trả một biểu diễn mặc định thay vì `406` nếu chính sách cho phép; chỉ gửi một giá trị `Accept` hẹp không tự động buộc mọi server phải trả `406`.
+`406 Not Acceptable` indicates that the origin server does not have a **current representation** matching the received *proactive negotiation* criteria, **and is unwilling to send a default representation** instead. A server may choose to return a default representation rather than `406` if policy permits; sending a narrow `Accept` value alone does not automatically force every server to return `406`.
 
-### Ví dụ: Client chỉ muốn XML, server chỉ hỗ trợ JSON
+### Example: Client Wants Only XML, Server Supports Only JSON
 
 Client:
 
@@ -65,7 +65,7 @@ Accept: application/xml
 
 ```
 
-Server chỉ có cách biểu diễn tài nguyên này dưới dạng `application/json` và không muốn trả JSON như một phương án mặc định:
+The server only represents this resource as `application/json` and refuses to return JSON as a fallback default:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -76,14 +76,14 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/representation-unavailable",
   "title": "Requested representation is not available",
   "status": 406,
-  "detail": "Tài nguyên này hiện chỉ cung cấp application/json.",
+  "detail": "This resource currently only provides application/json.",
   "availableMediaTypes": ["application/json"]
 }
 ```
 
-Body JSON ở ví dụ này mô tả **lỗi**, không phải biểu diễn `application/xml` của sản phẩm. `availableMediaTypes` là **field mở rộng do API minh họa định nghĩa**, không phải trường bắt buộc trong HTTP. Một response `406` có thể có body giải thích hoặc liệt kê các biểu diễn có sẵn. Việc chọn định dạng của chính response lỗi cũng thuộc hợp đồng API và chính sách content negotiation.
+The JSON body in this example describes the **error**, not an `application/xml` representation of the product. `availableMediaTypes` is an **extension field defined by this illustrative API**, not a mandatory HTTP field. A `406` response can include a body explaining the error or listing available representations. Selecting the format of the error response itself also follows the API contract and content negotiation policy.
 
-Nếu client có thể nhận JSON, nó gửi request mới:
+If the client can accept JSON, it sends a new request:
 
 ```http
 GET /api/products/42 HTTP/1.1
@@ -92,7 +92,7 @@ Accept: application/json
 
 ```
 
-Và server có thể trả:
+And the server can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -103,28 +103,28 @@ Cache-Control: public, max-age=60
 {"id":42,"name":"HTTP Guide"}
 ```
 
-Header `Vary: Accept` cho biết lựa chọn biểu diễn phụ thuộc `Accept`; cache cần xét giá trị request header này khi tìm bản response có thể dùng lại.
+`Vary: Accept` signals that representation selection depended on `Accept`; caches must factor in this request header when looking up reusable stored responses.
 
-### Cú pháp `Accept` và hệ số ưu tiên `q`
+### `Accept` Syntax and Quality Factor `q`
 
-Client có thể khai báo nhiều loại biểu diễn chấp nhận được:
+Clients can declare multiple acceptable representations:
 
 ```http
 Accept: application/json, text/html;q=0.8, */*;q=0.1
 ```
 
-Trong ví dụ:
+In this example:
 
-- `application/json` có độ ưu tiên mặc định `q=1`.
-- `text/html;q=0.8` có mức ưu tiên thấp hơn.
-- `*/*;q=0.1` cho phép các media types khác với mức ưu tiên thấp.
-- `q=0` biểu thị lựa chọn tương ứng **không được chấp nhận** theo quy tắc phù hợp của header.
+- `application/json` has the default priority `q=1`.
+- `text/html;q=0.8` has a lower priority.
+- `*/*;q=0.1` permits other media types at low priority.
+- `q=0` indicates that the corresponding choice **is not acceptable** per header matching rules.
 
-Server xét các tiêu chí, tính cụ thể và mức ưu tiên theo quy tắc của `Accept` khi quyết định chọn representation. Không được tự suy ra rằng “header xuất hiện trước thì luôn thắng”; cách so sánh còn phụ thuộc độ cụ thể, thông số của media range và `q`.
+The server evaluates criteria, specificity, and `q` weights per `Accept` rules when choosing a representation. Never assume "whichever appears first wins"; matching also depends on specificity, media range parameters, and `q`.
 
-### `Accept-Language` và `Accept-Encoding`
+### `Accept-Language` and `Accept-Encoding`
 
-Ví dụ:
+Example:
 
 ```http
 GET /help HTTP/1.1
@@ -134,30 +134,30 @@ Accept-Encoding: gzip, identity;q=0.5
 
 ```
 
-Client ưu tiên tiếng Việt hơn tiếng Anh và chấp nhận các content codings được nêu. Nếu server chỉ cung cấp ngôn ngữ khác, **không phải mọi hệ thống bắt buộc trả `406`**: một số server chọn ngôn ngữ mặc định để bảo đảm nội dung vẫn truy cập được. Chính sách này cần được mô tả rõ trong API và thể hiện đúng `Content-Language`/`Vary` khi áp dụng.
+The client prefers Vietnamese over English and accepts the listed content codings. If the server only offers another language, **not every system is forced to return `406`**: some servers fall back to a default language to keep content accessible. That policy should be documented clearly and reflected accurately via `Content-Language`/`Vary` when used.
 
-`Accept-Encoding` nói client chấp nhận **encoding của response**; khác với `Content-Encoding` trên **request**, là encoding client đã dùng để gửi body. Việc không thể chấp nhận request content coding thường liên quan tới `415 Unsupported Media Type` chứ không phải `406`.
+`Accept-Encoding` states which **response encodings** the client accepts; unlike `Content-Encoding` on a **request**, which declares how the client encoded the outbound body. Rejecting a request's content coding usually relates to `415 Unsupported Media Type`, not `406`.
 
-### `406` khác `415 Unsupported Media Type`
+### `406` vs. `415 Unsupported Media Type`
 
-| Thành phần | Client đang mô tả điều gì? | Lỗi chuyên biệt |
+| Element | What Is the Client Describing? | Dedicated Error |
 |---|---|---|
-| `Accept: application/xml` | Muốn **nhận response** XML | **`406`** có thể phù hợp nếu server không đáp ứng và không trả mặc định |
-| `Content-Type: application/xml` | Body client **đang gửi** là XML | **`415`** nếu endpoint không hỗ trợ XML request |
-| `Accept-Encoding: gzip` | Client chấp nhận response được mã hóa gzip | Thuộc đàm phán nội dung cho response; không tự tạo `415` |
-| `Content-Encoding: br` | Body request được mã hóa Brotli | **`415`** có thể phù hợp nếu server không giải mã được request coding |
+| `Accept: application/xml` | Wants to **receive an XML response** | **`406`** may fit if server cannot satisfy and returns no default |
+| `Content-Type: application/xml` | Body the client **is sending** is XML | **`415`** if endpoint does not accept XML requests |
+| `Accept-Encoding: gzip` | Client accepts gzip-encoded response | Part of response content negotiation; does not itself cause `415` |
+| `Content-Encoding: br` | Request body is Brotli-compressed | **`415`** may fit if server cannot decode that request coding |
 
-Đừng sửa `406` bằng cách tùy tiện đổi `Content-Type` của request nếu lỗi nằm ở tiêu chí **response**. Với `GET` không có body, `Content-Type` của request thậm chí thường không cần thiết.
+Never try to fix `406` by blindly changing request `Content-Type` when the mismatch is in **response** selection criteria. On bodyless `GET` requests, request `Content-Type` is usually unnecessary anyway.
 
-## 3. `412 Precondition Failed`: điều kiện đã gửi nhưng đánh giá sai
+## 3. `412 Precondition Failed`: Precondition Sent and Evaluated False
 
-HTTP cho phép client gửi **conditional request** để server chỉ thực hiện hành động khi một điều kiện về tài nguyên đúng. Mục đích là tránh xử lý dựa trên dữ liệu đã cũ, bảo vệ cập nhật đồng thời và tái sử dụng cache.
+HTTP lets clients send a **conditional request** so the server executes the action only if a resource condition holds. The goal is to avoid acting on stale data, protect concurrent updates, and reuse caches.
 
-`412 Precondition Failed` cho biết **một hoặc nhiều điều kiện trong các request header fields được đánh giá là sai**. Điểm khác biệt cốt lõi so với `428` là **request đã có điều kiện, nhưng điều kiện không thỏa**.
+`412 Precondition Failed` indicates that **one or more conditions given in the request header fields evaluated to false**. The core difference from `428` is that **the request included a precondition, yet the precondition failed**.
 
-### Một ví dụ đầy đủ: cập nhật dựa trên ETag
+### Complete Example: Updating Based on ETag
 
-Bước 1, client đọc tài nguyên:
+Step 1, client reads the resource:
 
 ```http
 GET /api/documents/42 HTTP/1.1
@@ -172,10 +172,10 @@ Content-Type: application/json
 ETag: "doc-42-v5"
 Cache-Control: private, no-store
 
-{"id":42,"title":"Tài liệu HTTP","content":"Bản 5"}
+{"id":42,"title":"HTTP Document","content":"Version 5"}
 ```
 
-Client giữ **ETag `"doc-42-v5"`** của biểu diễn vừa đọc. Trong lúc client chỉnh sửa, một người khác cập nhật tài liệu lên **v6**. Client đầu tiên gửi bản sửa dựa trên v5:
+The client saves **ETag `"doc-42-v5"`** of the representation it just read. While the client is editing, someone else updates the document to **v6**. The first client submits its edit based on v5:
 
 ```http
 PUT /api/documents/42 HTTP/1.1
@@ -183,10 +183,10 @@ Host: api.example.test
 Content-Type: application/json
 If-Match: "doc-42-v5"
 
-{"id":42,"title":"Tài liệu HTTP","content":"Bản sửa của người A"}
+{"id":42,"title":"HTTP Document","content":"Edit by User A"}
 ```
 
-Server nhận thấy biểu diễn hiện tại có ETag `"doc-42-v6"`, không khớp với `If-Match` được gửi. Nó có thể trả:
+The server sees that the current representation has ETag `"doc-42-v6"`, which does not match the sent `If-Match`. It can return:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -197,26 +197,26 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/stale-document",
   "title": "Document version no longer matches",
   "status": 412,
-  "detail": "Tài liệu đã thay đổi kể từ lần bạn đọc trước.",
-  "action": "Tải lại phiên bản mới nhất và kiểm tra trước khi lưu."
+  "detail": "The document has changed since you last read it.",
+  "action": "Reload the latest version and review before saving."
 }
 ```
 
-`action` là trường tùy chọn theo hợp đồng API minh họa, không phải field chuẩn bắt buộc. **Không nên cứ thấy `412` là tự gửi lại request với ETag mới**: nội dung bản sửa có thể ghi đè thay đổi của người khác. Client cần lấy phiên bản hiện tại, so sánh/merge hoặc yêu cầu người dùng giải quyết xung đột.
+`action` is an optional field under this illustrative API contract, not a mandatory standard field. **Do not simply overwrite with the new ETag upon seeing `412`**: your payload may clobber someone else's changes. The client should fetch the current version, compare/merge, or prompt the user to resolve the conflict.
 
-### `If-Match` dùng so sánh ETag mạnh
+### `If-Match` Uses Strong ETag Comparison
 
-`If-Match` dùng **strong comparison**. Vì cần bảo đảm tính tương đương phù hợp cho cập nhật, một **weak ETag** như `W/"doc-42-v5"` không đáp ứng phép so sánh mạnh với một strong ETag, kể cả khi phần chuỗi nhìn giống nhau.
+`If-Match` uses **strong comparison**. Because updates require reliable equivalence guarantees, a **weak ETag** like `W/"doc-42-v5"` fails strong comparison against a strong ETag, even if the quoted string looks identical.
 
 ```http
 If-Match: "doc-42-v5"
 ```
 
-Giá trị `If-Match: *` nghĩa là điều kiện chỉ thỏa khi **đã có một biểu diễn hiện tại** của tài nguyên. Nó có thể giúp tránh thay thế một tài nguyên không tồn tại, nhưng **không bảo vệ đầy đủ khỏi lost update** khi nhiều người sửa một tài nguyên đã tồn tại. Để ngăn ghi đè phiên bản đã đọc, nên dùng **strong ETag cụ thể**.
+The value `If-Match: *` means the condition holds only if **any current representation exists** for the resource. It helps avoid replacing a nonexistent resource, yet **does not fully prevent lost updates** when multiple users edit an existing resource. To avoid overwriting a version you read, use a **specific strong ETag**.
 
 ### `If-Unmodified-Since`
 
-Khi không có ETag phù hợp, client có thể dùng thời điểm sửa cuối:
+When no suitable ETag exists, a client can use the last-modified timestamp:
 
 ```http
 PUT /api/documents/42 HTTP/1.1
@@ -224,16 +224,16 @@ Host: api.example.test
 Content-Type: application/json
 If-Unmodified-Since: Sun, 29 Nov 2026 08:40:00 GMT
 
-{"id":42,"title":"Bản mới"}
+{"id":42,"title":"New version"}
 ```
 
-Nếu tài nguyên đã sửa **sau thời điểm** client nêu, tiền điều kiện có thể thất bại và server trả `412`. Validator dựa trên thời gian có giới hạn về độ phân giải/đồng hồ, vì vậy **strong ETag thường phù hợp hơn** để kiểm soát cạnh tranh chính xác. Khi request có `If-Match`, server phải **bỏ qua `If-Unmodified-Since`** theo quy tắc ưu tiên tiền điều kiện.
+If the resource was modified **after the stated time**, the precondition can fail and the server returns `412`. Time-based validators have resolution and clock limitations, so **strong ETags are usually preferable** for precise concurrency control. When a request includes `If-Match`, the server must **ignore `If-Unmodified-Since`** per precondition precedence rules.
 
-### `If-None-Match`: `304` cho `GET`, `412` cho ghi
+### `If-None-Match`: `304` for `GET`, `412` for Writes
 
-`If-None-Match` dùng phép so sánh **yếu** (*weak comparison*) để hỏi biểu diễn hiện tại có **không khớp** các ETag đã biết hay không.
+`If-None-Match` uses **weak comparison** to ask whether the current representation **does not match** any known ETags.
 
-Ví dụ client muốn đọc lại khi nội dung đã thay đổi:
+For example, a client wants to re-read only if content changed:
 
 ```http
 GET /api/documents/42 HTTP/1.1
@@ -242,9 +242,9 @@ If-None-Match: "doc-42-v5"
 
 ```
 
-Nếu biểu diễn hiện tại vẫn khớp và các điều kiện khác phù hợp, server trả **`304 Not Modified`**, cho phép dùng lại bản cache.
+If the current representation still matches and other conditions hold, the server returns **`304 Not Modified`**, allowing reuse of the cached entry.
 
-Ngược lại, nếu client dùng:
+Conversely, if the client sends:
 
 ```http
 PUT /api/documents/42 HTTP/1.1
@@ -252,44 +252,44 @@ Host: api.example.test
 If-None-Match: *
 Content-Type: application/json
 
-{"id":42,"title":"Chỉ tạo nếu chưa tồn tại"}
+{"id":42,"title":"Create only if absent"}
 ```
 
-... thì khi tài nguyên **đã tồn tại**, điều kiện `If-None-Match: *` thất bại và thường dẫn đến **`412 Precondition Failed`**, không phải `304`. Đây là mẫu kiểm soát **create-if-absent** khi API cho phép `PUT` tạo tài nguyên tại URI chỉ định.
+... then if the resource **already exists**, `If-None-Match: *` fails and typically yields **`412 Precondition Failed`**, not `304`. This is the **create-if-absent** control pattern when an API allows `PUT` to create resources at client-specified URIs.
 
-| Precondition | Mục đích thường gặp | Khi không thỏa |
+| Precondition | Common Purpose | When Unsatisfied |
 |---|---|---|
-| `If-Match: "v5"` | Chỉ cập nhật khi đúng phiên bản đã đọc | **`412`** |
-| `If-Match: *` | Chỉ thao tác khi tồn tại biểu diễn hiện tại | **`412`** nếu không tồn tại |
-| `If-Unmodified-Since: <HTTP-date>` | Chỉ thao tác nếu chưa sửa sau thời điểm đã biết | **`412`** |
-| `If-None-Match: "v5"` trên `GET`/`HEAD` | Chỉ tải representation nếu khác bản đã lưu | **`304`** nếu khớp |
-| `If-None-Match: *` trên `PUT` | Chỉ tạo khi chưa tồn tại | **`412`** nếu đã tồn tại |
-| `If-Modified-Since: <HTTP-date>` trên `GET`/`HEAD` | Tải nếu được sửa sau thời điểm đã biết | **`304`** nếu không đổi |
+| `If-Match: "v5"` | Update only if still at the exact read version | **`412`** |
+| `If-Match: *` | Act only if a current representation exists | **`412`** if absent |
+| `If-Unmodified-Since: <HTTP-date>` | Act only if unmodified since known time | **`412`** |
+| `If-None-Match: "v5"` on `GET`/`HEAD` | Fetch representation only if different from stored copy | **`304`** if matched |
+| `If-None-Match: *` on `PUT` | Create only if resource does not yet exist | **`412`** if already exists |
+| `If-Modified-Since: <HTTP-date>` on `GET`/`HEAD` | Fetch if modified since known time | **`304`** if unchanged |
 
-**Không phải mọi conditional request sai đều trả `412`.** Ngữ nghĩa method và thứ tự kiểm tra quyết định liệu dùng `304` hay `412`. Server chỉ đánh giá các preconditions khi request đủ điều kiện được xét theo HTTP Semantics; một request vốn đã bị từ chối bởi lý do khác có thể trả mã khác mà không đánh giá điều kiện.
+**Not every failing conditional request returns `412`.** Method semantics and evaluation order determine whether `304` or `412` applies. Servers only evaluate preconditions when the request otherwise qualifies under HTTP Semantics; a request already rejected for another reason may return another code without evaluating preconditions.
 
-### Thứ tự điều kiện: không tự gộp thành phép `AND` bất kỳ
+### Precondition Precedence: Never Combine Arbitrarily with `AND`
 
-RFC 9110 quy định **thứ tự đánh giá preconditions**. Một số điểm quan trọng:
+RFC 9110 defines the **evaluation order for preconditions**. Key points:
 
-1. `If-Match` được ưu tiên khi hiện diện; khi đó `If-Unmodified-Since` bị bỏ qua.
-2. `If-None-Match` được đánh giá trước `If-Modified-Since`; khi có `If-None-Match` thì bỏ qua `If-Modified-Since`.
-3. `If-Range` không phải precondition gây `412`; nó quyết định có áp dụng `Range` hay gửi biểu diễn đầy đủ.
+1. `If-Match` takes priority when present; `If-Unmodified-Since` is then ignored.
+2. `If-None-Match` is evaluated before `If-Modified-Since`; when `If-None-Match` is present, `If-Modified-Since` is ignored.
+3. `If-Range` is not a precondition that triggers `412`; it decides whether to serve a `Range` or the full representation.
 
-Đừng dùng `412` để diễn đạt lỗi JSON sai cú pháp, thiếu quyền hay nội dung quá lớn. Các vấn đề đó có mã HTTP khác phù hợp hơn.
+Never use `412` to report malformed JSON syntax, missing permissions, or oversized payloads. Other HTTP codes describe those issues much better.
 
-## 4. `428 Precondition Required`: server yêu cầu cập nhật có điều kiện
+## 4. `428 Precondition Required`: Server Demands Conditional Updates
 
-`428 Precondition Required` (được định nghĩa trong **RFC 6585**) nghĩa là origin server **yêu cầu request phải có điều kiện**. Nó thường được dùng để ngăn **lost update** — trường hợp một người lưu dữ liệu dựa trên phiên bản cũ và vô tình ghi đè thay đổi của người khác.
+`428 Precondition Required` (defined in **RFC 6585**) means the origin server **requires the request to be conditional**. It is commonly used to prevent **lost updates** — where someone saves edits based on an old version and accidentally overwrites another user's changes.
 
-Điểm mấu chốt:
+Key distinction:
 
-- **`428`:** Chưa có điều kiện mà server yêu cầu, hoặc request chưa đáp ứng yêu cầu về tính có điều kiện theo hợp đồng.
-- **`412`:** Đã có điều kiện HTTP, nhưng **điều kiện đã được đánh giá là sai**.
+- **`428`:** The required precondition is missing, or the request fails to meet the contract's conditionality requirement.
+- **`412`:** An HTTP precondition was supplied, yet **evaluated to false**.
 
-### Lost update xảy ra thế nào?
+### How Does a Lost Update Happen?
 
-Giả sử tài liệu đang ở phiên bản `v5`:
+Suppose a document is at version `v5`:
 
 ```mermaid
 sequenceDiagram
@@ -301,27 +301,27 @@ sequenceDiagram
     B->>S: GET /documents/42
     S-->>B: 200 + ETag "v5"
     B->>S: PUT + If-Match "v5"
-    S-->>B: 204 (đã lưu phiên bản mới v6)
+    S-->>B: 204 (saved new version v6)
     A->>S: PUT + If-Match "v5"
     S-->>A: 412 Precondition Failed
-    Note over A,S: Không ghi đè thay đổi của B
+    Note over A,S: Does not overwrite B's edit
 ```
 
-Nếu server không yêu cầu precondition và không kiểm tra ETag, client A có thể ghi bản sửa dựa trên v5 lên v6, làm **mất cập nhật của client B**. Chính sách yêu cầu `If-Match` từ đầu giúp giảm rủi ro này.
+If the server did not require a precondition and check ETag, Client A could save edits built on v5 right over v6, causing **Client B's update to be lost**. Requiring `If-Match` upfront mitigates this risk.
 
-### Ví dụ: PUT thiếu `If-Match` nhận `428`
+### Example: `PUT` Missing `If-Match` Receives `428`
 
-Client gửi:
+Client sends:
 
 ```http
 PUT /api/documents/42 HTTP/1.1
 Host: api.example.test
 Content-Type: application/json
 
-{"id":42,"title":"Phiên bản do client sửa"}
+{"id":42,"title":"Client-edited version"}
 ```
 
-API yêu cầu các bản cập nhật `PUT` phải mang strong ETag trong `If-Match`. Vì request không có điều kiện, server trả:
+The API mandates that `PUT` updates carry a strong ETag in `If-Match`. Because the request has no precondition, the server returns:
 
 ```http
 HTTP/1.1 428 Precondition Required
@@ -332,45 +332,45 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/precondition-required",
   "title": "Precondition required",
   "status": 428,
-  "detail": "Cập nhật tài liệu phải gửi header If-Match với ETag hiện tại."
+  "detail": "Updating a document requires sending the If-Match header with the current ETag."
 }
 ```
 
-`428` **không tự chứa phiên bản hiện tại** và không yêu cầu server phải cung cấp ETag trong body lỗi. Client có thể `GET` tài nguyên để nhận bản mới và strong ETag, rồi quyết định gửi cập nhật có điều kiện.
+`428` **does not itself carry the current version** and does not obligate the server to put the ETag inside the error body. The client can `GET` the resource to acquire the latest copy and strong ETag, then decide to submit a conditional update.
 
-### Chuỗi đúng: `428` → GET ETag → PUT có điều kiện
+### Proper Sequence: `428` → GET ETag → Conditional PUT
 
 ```text
-PUT /api/documents/42 không có If-Match
+PUT /api/documents/42 without If-Match
     -> 428 Precondition Required
 
 GET /api/documents/42
     -> 200 OK, ETag: "doc-42-v5"
 
 PUT /api/documents/42, If-Match: "doc-42-v5"
-    -> 204 No Content (nếu điều kiện vẫn đúng và cập nhật thành công)
-    -> 412 Precondition Failed (nếu tài nguyên đã đổi trước lúc lưu)
+    -> 204 No Content (if condition still holds and update succeeds)
+    -> 412 Precondition Failed (if resource changed before saving)
 ```
 
-Việc có một ETag từ `GET` **không bảo đảm** `PUT` sau đó sẽ thành công: tài nguyên có thể đổi giữa hai request. Đó chính là lý do server cần so sánh validator **ngay trước khi áp dụng cập nhật**, theo cơ chế đồng bộ nguyên tử phù hợp với lưu trữ backend.
+Getting an ETag from `GET` **does not guarantee** the subsequent `PUT` will succeed: the resource can change between those two requests. That is exactly why the server must compare the validator **atomically right before applying the update**, using appropriate backend concurrency primitives.
 
-### `428` không phải một tính năng mặc định của mọi server
+### `428` Is Not a Default Behavior on Every Server
 
-HTTP không bắt mọi endpoint ghi dữ liệu phải trả `428` khi thiếu `If-Match`. Đây là **chính sách của origin server/API**; một endpoint có thể cho phép cập nhật không điều kiện, dùng version field trong body hoặc áp dụng cơ chế đồng bộ khác. Nếu chọn `428`, response **nên giải thích cách gửi lại request hợp lệ**, và tài liệu API cần nói rõ điều kiện/validator được chấp nhận.
+HTTP does not force every write endpoint to return `428` when `If-Match` is absent. This is an **origin server/API policy**; an endpoint may allow unconditional writes, use a version field in the body, or apply another concurrency scheme. If using `428`, the response **should explain how to resubmit a valid request**, and the API docs must clarify accepted preconditions/validators.
 
-**Quy tắc cache đặc biệt:** Theo RFC 6585, response với status **`428 MUST NOT be stored by a cache`**. Đây là quy tắc riêng của `428`; header `Cache-Control: no-store` trong ví dụ chỉ làm rõ chủ ý, không phải điều kiện để lệnh cấm lưu có hiệu lực.
+**Special caching rule:** Under RFC 6585, a response with status **`428 MUST NOT be stored by a cache`**. This rule is intrinsic to `428`; `Cache-Control: no-store` in the example merely reinforces intent and is not required for the storage prohibition to apply.
 
-## 5. `416 Range Not Satisfiable`: không đáp ứng được phần byte yêu cầu
+## 5. `416 Range Not Satisfiable`: Requested Byte Slice Cannot Be Served
 
-HTTP hỗ trợ **byte range requests** để client chỉ tải một phần của biểu diễn: tải lại đoạn cuối tệp, tua video hoặc đọc các block trong tệp lớn. Client gửi `Range`, và server có thể trả:
+HTTP supports **byte range requests** so clients fetch only part of a representation: resuming the tail of a file, seeking video, or reading blocks of a large binary. The client sends `Range`, and the server can return:
 
-- **`206 Partial Content`** nếu đáp ứng được một hoặc nhiều phạm vi.
-- **`200 OK`** nếu bỏ qua `Range` hoặc cần gửi biểu diễn đầy đủ (ví dụ `If-Range` không khớp).
-- **`416 Range Not Satisfiable`** khi tập range không thể đáp ứng theo ngữ nghĩa giao thức.
+- **`206 Partial Content`** if it satisfies one or more ranges.
+- **`200 OK`** if it ignores `Range` or must send the full representation (e.g., `If-Range` mismatch).
+- **`416 Range Not Satisfiable`** when the range set cannot be satisfied per protocol semantics.
 
-### Ví dụ: Tệp 1.000 byte, client xin từ byte 1.000
+### Example: 1,000-Byte File, Client Asks From Byte 1,000
 
-Giả sử `/files/report.bin` dài **1.000 byte**, nên chỉ số byte hợp lệ là **0 đến 999**. Request:
+Suppose `/files/report.bin` is **1,000 bytes** long, so valid byte indices run from **0 through 999**. Request:
 
 ```http
 GET /files/report.bin HTTP/1.1
@@ -379,7 +379,7 @@ Range: bytes=1000-
 
 ```
 
-Yêu cầu không có byte nào giao với biểu diễn hiện tại. Server có thể trả:
+The request has zero bytes overlapping the current representation. The server can return:
 
 ```http
 HTTP/1.1 416 Range Not Satisfiable
@@ -388,48 +388,48 @@ Content-Length: 0
 
 ```
 
-Trong `Content-Range: bytes */1000`:
+In `Content-Range: bytes */1000`:
 
-- **`*`** trước dấu `/` nghĩa là **không có byte range nào được gửi**.
-- **`1000`** là **độ dài đầy đủ của biểu diễn hiện tại** theo đơn vị bytes.
-- Không được đọc `*/1000` như “byte 0 đến 1000” hoặc “đã nhận 1000 byte”.
+- **`*`** before `/` means **no byte range is being returned**.
+- **`1000`** is the **complete length of the current representation** in bytes.
+- Never read `*/1000` as "bytes 0 to 1000" or "received 1000 bytes."
 
-RFC 9110 khuyến nghị server phát `416` cho byte-range request nên gửi `Content-Range` với độ dài biểu diễn hiện tại, nếu biết. Header này giúp client điều chỉnh offset. `416` có thể có body giải thích, nhưng **không bắt buộc**; ví dụ dùng `Content-Length: 0` để thể hiện body rỗng.
+RFC 9110 recommends that a server generating `416` for a byte-range request send `Content-Range` with the current complete length, if known. This header helps the client adjust offsets. `416` can have an explanatory body, though it is **optional**; the example uses `Content-Length: 0` for an empty body.
 
-### Byte ranges tính từ 0 và bao gồm cả điểm cuối
+### Byte Ranges Are Zero-Based and Inclusive
 
-Với tệp có 1.000 byte:
+For a 1,000-byte file:
 
-| `Range` trong request | Diễn giải | Kết quả nếu server đáp ứng một range |
+| `Range` in Request | Interpretation | Result When Server Satisfies Single Range |
 |---|---|---|
-| `bytes=0-99` | 100 byte đầu | `206`, `Content-Range: bytes 0-99/1000` |
-| `bytes=900-999` | 100 byte cuối | `206`, `Content-Range: bytes 900-999/1000` |
-| `bytes=500-` | Từ byte 500 đến hết | `206`, `Content-Range: bytes 500-999/1000` |
-| `bytes=-100` | 100 byte cuối | `206`, `Content-Range: bytes 900-999/1000` |
-| `bytes=999-999` | Byte cuối duy nhất | `206`, `Content-Range: bytes 999-999/1000` |
-| `bytes=1000-` | Bắt đầu sau byte cuối | Có thể **`416`**, `Content-Range: bytes */1000` |
+| `bytes=0-99` | First 100 bytes | `206`, `Content-Range: bytes 0-99/1000` |
+| `bytes=900-999` | Last 100 bytes | `206`, `Content-Range: bytes 900-999/1000` |
+| `bytes=500-` | From byte 500 to end | `206`, `Content-Range: bytes 500-999/1000` |
+| `bytes=-100` | Last 100 bytes | `206`, `Content-Range: bytes 900-999/1000` |
+| `bytes=999-999` | Final single byte | `206`, `Content-Range: bytes 999-999/1000` |
+| `bytes=1000-` | Starts past the final byte | May return **`416`**, `Content-Range: bytes */1000` |
 
-Ký hiệu `bytes=-100` là **suffix range** gồm 100 byte cuối, **không phải byte mang chỉ số âm**. Nếu độ dài suffix lớn hơn tệp, phần đáp ứng có thể là toàn bộ tệp. Với `first-last`, cả hai biên đều được tính; số byte thực tế là `last - first + 1` khi phạm vi nằm trọn trong biểu diễn.
+`bytes=-100` is a **suffix range** of the last 100 bytes, **not a negative byte index**. If the suffix length exceeds the file size, the served portion can be the entire file. With `first-last`, both bounds are inclusive; actual bytes equal `last - first + 1` when fully inside the representation.
 
-### Nhiều ranges, range chồng lấp và bảo vệ tài nguyên
+### Multiple Ranges, Overlapping Ranges, and Resource Protection
 
-Request có thể chứa:
+A request can contain:
 
 ```http
 Range: bytes=0-99,400-499
 ```
 
-Nếu một hoặc nhiều range thỏa mãn và server chọn đáp ứng, response có thể là `206` với **`multipart/byteranges`** cho nhiều đoạn. Không được tự trả `416` chỉ vì **một** phần của danh sách nằm ngoài tệp trong khi vẫn có range thỏa mãn; server còn có thể gộp hoặc xử lý ranges theo quy tắc HTTP.
+If one or more ranges are satisfiable and the server chooses to serve them, the response can be `206` with **`multipart/byteranges`** for multiple parts. Do not return `416` simply because **one** element in the list falls out of bounds while another range is satisfiable; the server can also coalesce or adjust ranges per HTTP rules.
 
-Server có thể từ chối tập range có quá nhiều đoạn nhỏ, chồng lấp hoặc bất hợp lý để giảm rủi ro tiêu tốn tài nguyên. Vì thế `416` **không nhất thiết chứng minh tệp không có byte nào phù hợp**; đôi khi server từ chối **một bộ range không hợp lý**.
+Servers can reject range sets containing too many tiny, overlapping, or abusive ranges to mitigate resource exhaustion. Hence `416` **does not strictly prove the file has zero matching bytes**; sometimes the server rejected an **unreasonable range set**.
 
-### `Range` chỉ áp dụng cho `GET`
+### `Range` Only Applies to `GET`
 
-Theo HTTP Semantics, **server phải bỏ qua `Range` trên method khác `GET`**. Đừng kỳ vọng `PUT` với `Range` sẽ tự thực hiện một “partial update” hay trả `416`; cập nhật từng phần của tài nguyên cần một hợp đồng riêng, chẳng hạn `PATCH` với media type phù hợp.
+Under HTTP Semantics, **servers must ignore `Range` on methods other than `GET`**. Do not expect `PUT` with `Range` to perform a "partial update" or return `416`; partial resource updates need their own contract, such as `PATCH` with an appropriate media type.
 
-### `If-Range` không khớp không dẫn đến `412`
+### `If-Range` Mismatch Does Not Trigger `412`
 
-Khi tiếp tục tải một tệp, client nên dùng validator để tránh ghép các phần từ những phiên bản khác nhau:
+When resuming a download, clients should use a validator to avoid splicing slices from different versions:
 
 ```http
 GET /files/report.bin HTTP/1.1
@@ -439,97 +439,97 @@ If-Range: "report-v3"
 
 ```
 
-Nếu ETag hiện tại vẫn là `"report-v3"` và range được đáp ứng, có thể nhận **`206`**. Nếu biểu diễn đã đổi thành `"report-v4"`, `If-Range` không khớp và server **bỏ qua `Range`**, trả **`200 OK` với biểu diễn đầy đủ** nếu request thành công. **Không dùng `412` chỉ vì `If-Range` không khớp**.
+If the current ETag is still `"report-v3"` and the range is satisfied, **`206`** can be returned. If the representation changed to `"report-v4"`, `If-Range` fails to match and the server **ignores `Range`**, returning **`200 OK` with the full representation** if the request succeeds. **Never return `412` just because `If-Range` did not match**.
 
-`If-Range` khác với `If-Match`: một header kiểm soát có nhận **phần byte** hay bản đầy đủ, header kia là **tiền điều kiện** để thực hiện request. Với `If-Range` dựa vào ETag, dùng **strong validator**, không dùng weak ETag như `W/"report-v3"` để ghép byte.
+`If-Range` differs from `If-Match`: one controls whether to receive a **byte slice** or the full copy, while the other is a **precondition** for executing the request. For ETag-based `If-Range`, use a **strong validator**, never a weak ETag like `W/"report-v3"`, to splice bytes safely.
 
-### Content coding làm thay đổi byte offset
+### Content Coding Changes Byte Offsets
 
-Nếu biểu diễn được mã hóa bằng `gzip` qua `Content-Encoding`, byte ranges tính trên **dãy byte của biểu diễn được chọn**, tức có thể là dữ liệu đã nén, chứ không phải thứ tự ký tự của văn bản sau giải nén. Thư viện HTTP đôi khi tự giải nén response trước khi chuyển body cho ứng dụng, khiến số byte code nhận khác số byte được khai báo trên đường truyền.
+If a representation is encoded with `gzip` via `Content-Encoding`, byte ranges count over the **byte stream of the selected representation**—that is, potentially the compressed bytes, not character offsets of the decompressed text. HTTP libraries sometimes decompress responses automatically before passing the body to application code, causing received byte lengths to differ from wire-level ranges.
 
-Khi xây dựng tính năng resume/download, cần đối chiếu `Content-Range`, `ETag`, `Content-Encoding`, `Vary` và byte offset của **cùng một biểu diễn**. Không nối mù quáng các response của những biến thể khác nhau.
+When implementing resume/download logic, match `Content-Range`, `ETag`, `Content-Encoding`, `Vary`, and byte offsets for the **exact same representation**. Never blindly concatenate responses from different variants.
 
-## 6. Phân biệt bốn mã bằng một sơ đồ quyết định
+## 6. Separating the Four Codes with a Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A[Request hợp lệ đã tới server] --> B{Vấn đề liên quan tiêu chí response Accept?}
-    B -->|Có, không có biểu diễn phù hợp và không trả mặc định| C[406 Not Acceptable]
-    B -->|Không| D{GET có yêu cầu Range không đáp ứng được?}
-    D -->|Có hoặc bộ ranges bị từ chối| E[416 Range Not Satisfiable]
-    D -->|Không| F{Server yêu cầu request phải có precondition?}
-    F -->|Có, nhưng thiếu precondition cần thiết| G[428 Precondition Required]
-    F -->|Không hoặc đã có| H{Precondition HTTP được đánh giá sai?}
-    H -->|Có| I[412 Precondition Failed]
-    H -->|Không| J[Xét tiếp method, auth, dữ liệu và kết quả]
+    A[Valid request reaches server] --> B{Issue with response Accept criteria?}
+    B -->|Yes, no matching representation and no default returned| C[406 Not Acceptable]
+    B -->|No| D{GET requested an unsatisfiable Range?}
+    D -->|Yes or range set rejected| E[416 Range Not Satisfiable]
+    D -->|No| F{Server requires request to carry a precondition?}
+    F -->|Yes, yet required precondition is missing| G[428 Precondition Required]
+    F -->|No or present| H{HTTP precondition evaluated false?}
+    H -->|Yes| I[412 Precondition Failed]
+    H -->|No| J[Evaluate method, auth, data, and outcome]
 ```
 
-Sơ đồ là **công cụ học cách phân loại**, **không** mô tả thứ tự bắt buộc mà server thực hiện kiểm tra. Theo HTTP, đánh giá preconditions có thứ tự chuẩn và còn phụ thuộc kết quả của những kiểm tra thông thường, trước khi xử lý `Range`; một request đồng thời gặp nhiều vấn đề có thể nhận status tương ứng với bước server từ chối sớm.
+This diagram is a **learning tool for classification**, **not** a mandatory check order enforced on servers. Under HTTP, precondition evaluation has a standard ordering and also depends on the outcome of normal checks before `Range` is processed; a request with multiple issues may receive whichever status corresponds to the step where the server rejected it early.
 
-### Đặt bốn request cạnh nhau
+### Comparing Four Requests Side by Side
 
-| Request | Tình trạng server | Mã phản ánh đúng vấn đề |
+| Request | Server State | Code Reflecting the Exact Issue |
 |---|---|---|
-| `GET /products/42`, `Accept: application/xml` | Chỉ có JSON và server không trả mặc định | **`406`** |
-| `PUT /documents/42`, `If-Match: "v3"` | Tài nguyên đang ở `"v4"` | **`412`** |
-| `GET /files/a.bin`, `Range: bytes=2000-` | Tệp có 1.000 byte | **`416`** |
-| `PUT /documents/42` không có `If-Match` | Server bắt buộc cập nhật có điều kiện | **`428`** |
+| `GET /products/42`, `Accept: application/xml` | JSON only and server refuses default | **`406`** |
+| `PUT /documents/42`, `If-Match: "v3"` | Resource is currently at `"v4"` | **`412`** |
+| `GET /files/a.bin`, `Range: bytes=2000-` | File is 1,000 bytes | **`416`** |
+| `PUT /documents/42` with no `If-Match` | Server mandates conditional updates | **`428`** |
 
-Đổi một chi tiết có thể thay đổi mã: nếu `PUT` có `If-Match` **đúng**, request có thể thành công; nếu `GET` có `If-None-Match` khớp, server có thể trả `304`; nếu `Range` hợp lệ, server có thể trả `206`.
+Changing a single detail changes the code: if `PUT` sends the **right** `If-Match`, the request can succeed; if `GET` has a matching `If-None-Match`, the server can return `304`; if `Range` is valid, the server can return `206`.
 
-## 7. Những mã thường bị nhầm với `406`/`412`/`416`/`428`
+## 7. Codes Easily Confused with `406`/`412`/`416`/`428`
 
-| Mã | Vì sao dễ nhầm? | Phân biệt nhanh |
+| Code | Why Easily Confused? | Quick Distinction |
 |---|---|---|
-| **`400 Bad Request`** | Request đầu vào sai | Cú pháp/framing/request không hợp lệ; không chuyên biệt cho content negotiation hay precondition |
-| **`401 Unauthorized`** | Server từ chối thực hiện | Thiếu credential xác thực hợp lệ; có `WWW-Authenticate` theo HTTP |
-| **`403 Forbidden`** | Request hợp lệ nhưng bị từ chối | Quyền/chính sách, không nhất thiết do một header điều kiện không khớp |
-| **`404 Not Found`** | Không lấy được tài nguyên | Không tìm thấy hoặc che giấu biểu diễn hiện tại |
-| **`406 Not Acceptable`** | Không có biểu diễn theo sở thích client | Đàm phán **response** qua `Accept`... |
-| **`409 Conflict`** | Xung đột khi cập nhật | Xung đột trạng thái hiện tại; không nhất thiết có tiền điều kiện HTTP sai |
-| **`412 Precondition Failed`** | Cập nhật từ dữ liệu cũ | Một **precondition đã gửi** không thỏa |
-| **`415 Unsupported Media Type`** | Media type không phù hợp | Định dạng hoặc coding của **request content** không được hỗ trợ |
-| **`416 Range Not Satisfiable`** | Không lấy được dữ liệu | Đoạn byte muốn lấy không thể đáp ứng |
-| **`428 Precondition Required`** | Server đòi làm gì đó trước khi ghi | **Thiếu precondition** mà server yêu cầu |
-| **`304 Not Modified`** | Liên quan điều kiện và ETag | Conditional `GET`/`HEAD` khớp bản cache: dùng lại body đã lưu |
-| **`206 Partial Content`** | Liên quan Range | Server đã **cung cấp phần byte** được yêu cầu |
+| **`400 Bad Request`** | Bad request input | Syntax/framing/malformed request; not specialized for content negotiation or preconditions |
+| **`401 Unauthorized`** | Server refuses execution | Lacks valid auth credentials; includes `WWW-Authenticate` per HTTP |
+| **`403 Forbidden`** | Valid request rejected | Permissions/policy refusal, not necessarily a mismatched condition header |
+| **`404 Not Found`** | Unable to fetch resource | Current representation not found or concealed |
+| **`406 Not Acceptable`** | No representation matching client preference | Negotiating **response** via `Accept`, etc. |
+| **`409 Conflict`** | Conflict during update | Conflicts with current resource state; not necessarily a failed HTTP precondition header |
+| **`412 Precondition Failed`** | Updating from stale data | A **supplied precondition** failed |
+| **`415 Unsupported Media Type`** | Incompatible media type | Format or coding of **request content** is unsupported |
+| **`416 Range Not Satisfiable`** | Unable to fetch data | Requested byte slice cannot be satisfied |
+| **`428 Precondition Required`** | Server demands something before write | **Missing precondition** required by server |
+| **`304 Not Modified`** | Involves conditions and ETag | Conditional `GET`/`HEAD` matched cached entry: reuse stored body |
+| **`206 Partial Content`** | Involves Range | Server **delivered the requested byte slice** |
 
-### `409`, `412` và `428` trong cập nhật đồng thời
+### `409`, `412`, and `428` in Concurrent Updates
 
-Giả sử hai người chỉnh cùng tài liệu:
+Suppose two people edit the same document:
 
-- Request không có điều kiện, server **bắt buộc** dùng `If-Match`: **`428`**.
-- Request có `If-Match` nhưng phiên bản đã đổi: **`412`**.
-- Request hợp lệ về điều kiện nhưng xung đột với **trạng thái nghiệp vụ**, ví dụ không thể chuyển đơn hàng `shipped` thành `draft`: **`409`** có thể phù hợp.
+- Request lacks a precondition, and server **requires** `If-Match`: **`428`**.
+- Request includes `If-Match`, yet the version changed: **`412`**.
+- Request passes preconditions yet conflicts with **business state**, such as moving a `shipped` order back to `draft`: **`409`** may fit.
 
-Không nên ép mọi xung đột vào `412` nếu request **không hề có precondition HTTP sai**. Ngược lại, khi `If-Match` không khớp, `412` mô tả chính xác nguyên nhân hơn một thông báo `409` chung trong nhiều API.
+Do not force every conflict into `412` when the request **never had a failing HTTP precondition**. Conversely, when `If-Match` mismatches, `412` explains the cause more precisely than a generic `409` in many APIs.
 
-## 8. Đọc request/response headers đúng vai trò
+## 8. Reading Request/Response Headers in Their Proper Roles
 
-| Header | Chiều truyền | Liên quan đến | Cách đọc |
+| Header | Direction | Related To | How to Read |
 |---|---|---|---|
-| `Accept` | Request | **`406`** | Media types client muốn nhận |
-| `Accept-Language` | Request | **`406`** | Ngôn ngữ biểu diễn client ưu tiên |
-| `Accept-Encoding` | Request | Content negotiation | Content codings client chấp nhận cho response |
-| `Content-Type` | Request/response | **`415`** hoặc mô tả body | Media type của **body được gửi ở chính chiều đó** |
-| `If-Match` | Request | **`412`**, **`428`** | Yêu cầu điều kiện khớp strong ETag |
-| `If-Unmodified-Since` | Request | **`412`** | Chỉ thực hiện nếu chưa sửa sau thời điểm đã biết |
-| `If-None-Match` | Request | **`304`/`412`** | Xác thực cache hoặc tạo nếu tài nguyên chưa tồn tại |
-| `ETag` | Response | **`412`/`428`**, cache | Validator của biểu diễn do server xác định |
-| `Range` | Request | **`206`/`416`** | Các byte ranges client muốn lấy |
-| `If-Range` | Request | **`206`/`200`** | Chỉ áp dụng Range nếu validator phù hợp |
-| `Content-Range` | Response | **`206`/`416`** | Mô tả đoạn byte hoặc độ dài đầy đủ khi không đáp ứng |
-| `Accept-Ranges` | Response | Byte ranges | Server công bố hỗ trợ byte ranges, thường `bytes` |
-| `Vary` | Response | **`406`** và cache | Headers tham gia chọn biểu diễn |
-| `Cache-Control` | Response/request | Cache | Quy tắc lưu và dùng lại response |
+| `Accept` | Request | **`406`** | Media types client wants to receive |
+| `Accept-Language` | Request | **`406`** | Languages client prefers for the representation |
+| `Accept-Encoding` | Request | Content negotiation | Response content codings client accepts |
+| `Content-Type` | Request/response | **`415`** or body description | Media type of the **body sent in that same direction** |
+| `If-Match` | Request | **`412`**, **`428`** | Precondition requiring matching strong ETag |
+| `If-Unmodified-Since` | Request | **`412`** | Execute only if unmodified after stated time |
+| `If-None-Match` | Request | **`304`/`412`** | Cache revalidation or create only if absent |
+| `ETag` | Response | **`412`/`428`**, caching | Representation validator assigned by server |
+| `Range` | Request | **`206`/`416`** | Byte ranges client wants to fetch |
+| `If-Range` | Request | **`206`/`200`** | Apply Range only if validator matches |
+| `Content-Range` | Response | **`206`/`416`** | Byte slice delivered or complete length when unsatisfiable |
+| `Accept-Ranges` | Response | Byte ranges | Server advertises byte range support, usually `bytes` |
+| `Vary` | Response | **`406`** and caching | Request headers participating in representation selection |
+| `Cache-Control` | Response/request | Caching | Rules for storing and reusing responses |
 
-### Status không thay thế thông tin trong headers
+### Status Codes Do Not Replace Header Information
 
-Không thể suy ra một `416` đang nói về tệp dài bao nhiêu nếu **không có `Content-Range` thích hợp**. Không thể biết `406` thiếu XML hay tiếng Việt chỉ từ số `406`. Không thể biết `412` do `If-Match` hay `If-Unmodified-Since` sai nếu không xem request. Và `428` không có nghĩa server bắt buộc phải chấp nhận một loại precondition cụ thể nếu API chưa công bố hợp đồng.
+You cannot tell how long a file is from `416` **without an appropriate `Content-Range`**. You cannot tell from `406` alone whether XML or Vietnamese was missing. You cannot tell whether `412` failed on `If-Match` or `If-Unmodified-Since` without reading the request. And `428` does not obligate a server to accept a specific precondition type if the API contract does not document it.
 
-### Response body là lựa chọn thiết kế
+### Response Bodies Are a Design Choice
 
-Các mã `406`, `412`, `416`, `428` **có thể có response body**. Một API có thể dùng **`application/problem+json`** theo RFC 9457, ví dụ:
+`406`, `412`, `416`, and `428` **may carry response bodies**. An API can use **`application/problem+json`** per RFC 9457, for example:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -540,18 +540,18 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/precondition-failed",
   "title": "Precondition Failed",
   "status": 412,
-  "detail": "ETag của tài nguyên hiện tại không khớp.",
+  "detail": "ETag of the current resource does not match.",
   "requestId": "req-c42"
 }
 ```
 
-`requestId` là **field mở rộng theo API**, không phải field bắt buộc của Problem Details. Thông điệp lỗi không được làm lộ dữ liệu riêng tư, phiên bản tài nguyên mà người dùng không có quyền biết hoặc thông tin hệ thống nhạy cảm.
+`requestId` is an **API-specific extension field**, not a mandatory Problem Details field. Error messages must never leak private data, resource versions the caller lacks permission to see, or sensitive internal system details.
 
-## 9. Cache và content negotiation: tránh dùng sai bản đã lưu
+## 9. Caching and Content Negotiation: Avoiding Stale or Wrong Cached Entries
 
-### `406` và các biến thể
+### `406` and Variants
 
-Một tài nguyên có thể có biểu diễn JSON và HTML:
+A resource can have JSON and HTML representations:
 
 ```http
 GET /help HTTP/1.1
@@ -569,65 +569,65 @@ Cache-Control: public, max-age=120
 <h1>Help</h1>
 ```
 
-Một client khác gửi `Accept: application/json` cần được cache/server chọn **biểu diễn tương ứng**, không lấy bừa bản HTML đã lưu. `Vary: Accept` giúp cache phân biệt response theo request header đã ảnh hưởng cách chọn biểu diễn. Tương tự, nếu chọn theo ngôn ngữ hay content coding, có thể cần `Vary: Accept-Language` hoặc `Vary: Accept-Encoding`.
+Another client sending `Accept: application/json` must receive the **corresponding representation** from cache/server, rather than erroneously getting the stored HTML copy. `Vary: Accept` tells caches to key responses by the request header that drove selection. Similarly, selecting by language or content coding may require `Vary: Accept-Language` or `Vary: Accept-Encoding`.
 
-Một `406` không tự chứng minh toàn bộ URL không có tài nguyên; nó chỉ mô tả **khả năng đáp ứng tiêu chí biểu diễn của request hiện tại**. Việc có thể cache một error response phải xét method, `Cache-Control`, các quy tắc của RFC 9111 và chính sách ứng dụng; đừng mặc định mọi `4xx` luôn không được cache hoặc luôn cache được.
+A `406` does not prove the URL has no resource at all; it only describes **ability to satisfy the current request's representation criteria**. Whether an error response is cacheable depends on method, `Cache-Control`, RFC 9111 rules, and application policy; never assume every `4xx` is always uncacheable or always cacheable.
 
-### `412` và validator
+### `412` and Validators
 
-`ETag` thường được cache giữ cùng representation để tạo conditional requests. Nhưng một response `412` sau `PUT` **không cho phép client tự coi nội dung sửa là đã lưu thành công**. Nếu cần nội dung hiện tại, hãy `GET` lại và kiểm tra quyền truy cập, ETag và body trả về; không dựa vào một bản stale để xác nhận cập nhật đã hoàn tất.
+`ETag` is typically stored by caches alongside representations for conditional requests. Yet a `412` response after `PUT` **must never let the client treat its edited payload as saved**. When current content is needed, send `GET` again and verify access rights, ETag, and returned body; never rely on a stale copy to confirm an update succeeded.
 
-### `428` là ngoại lệ rõ ràng
+### `428` Has an Explicit Storage Prohibition
 
-Theo RFC 6585, response **`428 Precondition Required` không được lưu trong cache**. Nếu có một cache trung gian, nó phải tuân thủ lệnh cấm này. Cần phân biệt với `Cache-Control: no-cache`: chỉ thị `no-cache` **không đồng nghĩa cấm lưu**, mà yêu cầu xác thực trước khi dùng lại; `428` có quy tắc cấm lưu riêng của status code.
+Per RFC 6585, a **`428 Precondition Required` response MUST NOT be stored in a cache**. Any intermediary cache must honor that prohibition. Distinguish this from `Cache-Control: no-cache`: `no-cache` **does not forbid storage**, instead requiring revalidation before reuse; `428` has its own status-specific storage ban.
 
-### `416` và dữ liệu từ nhiều phiên bản
+### `416` and Data Across Versions
 
-Nếu client đã tải 1.000 byte đầu của tệp phiên bản A, rồi server thay bằng phiên bản B ngắn hơn, request `Range: bytes=1000-` có thể dẫn đến `416`. Client **không được kết luận** rằng tệp đã tải hoàn chỉnh chỉ vì tổng độ dài trong `Content-Range` bằng số byte đã tải trước đó: cần bảo đảm **validator và biểu diễn** vẫn tương thích.
+If a client already downloaded the first 1,000 bytes of version A, and the server swaps in a shorter version B, `Range: bytes=1000-` may return `416`. The client **must not conclude** the download is complete merely because total length in `Content-Range` equals previously downloaded bytes: verify that **validator and representation** still match.
 
-## 10. Thực hành với `curl`
+## 10. Hands-On Practice with `curl`
 
-Các URL `example.test` bên dưới chỉ để minh họa; cần thay bằng API/tài nguyên thực tế. Mã trả về phụ thuộc cấu hình server và chính sách endpoint.
+The `example.test` URLs below are illustrative only; replace them with real APIs/resources. Exact returned codes depend on server configuration and endpoint policies.
 
 ```bash
-# 406: đề nghị XML, dù API thử nghiệm có thể chỉ trả JSON.
+# 406: request XML even though test API may only return JSON.
 curl -i \
   -H 'Accept: application/xml' \
   https://api.example.test/api/products/42
 
-# Đổi Accept để cho phép JSON.
+# Change Accept to permit JSON.
 curl -i \
   -H 'Accept: application/json' \
   https://api.example.test/api/products/42
 
-# Lấy tài nguyên và xem ETag hiện tại.
+# Fetch the resource and inspect the current ETag.
 curl -i \
   https://api.example.test/api/documents/42
 
-# 428: gửi PUT không có If-Match khi API yêu cầu cập nhật có điều kiện.
+# 428: send PUT without If-Match when the API requires conditional updates.
 curl -i -X PUT \
   -H 'Content-Type: application/json' \
-  --data '{"title":"Bản sửa mới"}' \
+  --data '{"title":"New revision"}' \
   https://api.example.test/api/documents/42
 
-# 412: dùng ETag cũ để minh họa precondition không thỏa.
+# 412: send an old ETag to demonstrate a failed precondition.
 curl -i -X PUT \
   -H 'Content-Type: application/json' \
   -H 'If-Match: "doc-42-old"' \
-  --data '{"title":"Bản sửa mới"}' \
+  --data '{"title":"New revision"}' \
   https://api.example.test/api/documents/42
 
-# 416: yêu cầu byte vượt quá kích thước tệp minh họa.
+# 416: request bytes past the illustrative file size.
 curl -i \
   -H 'Range: bytes=1000000-' \
   https://static.example.test/files/small.bin
 ```
 
-**Cảnh báo thực hành:** `PUT` có thể làm thay đổi dữ liệu thật nếu ETag được chấp nhận hoặc server cho phép cập nhật không điều kiện. Chỉ chạy các lệnh ghi trên **môi trường thử nghiệm/tài nguyên được phép sửa**, và thay thông số theo API thực tế. Đừng giả định header `If-Match: "doc-42-old"` chắc chắn sai nếu server thật có ETag đó.
+**Practice warning:** `PUT` can mutate live data if the ETag matches or the server permits unconditional updates. Only run write commands against **test environments/resources you are authorized to modify**, and adapt values to the real API. Never assume `If-Match: "doc-42-old"` is guaranteed to fail if the test server happens to hold that ETag.
 
-`curl -i` in response headers và body; `curl -v` giúp thấy method, request headers, giao thức và kết nối. Khi dùng `curl -I`, bạn đang gửi **`HEAD`**, không phải `GET`. `Range` chỉ áp dụng cho `GET` nên `HEAD` không phải cách kiểm tra `206`/`416` của việc tải từng phần.
+`curl -i` prints response headers and body; `curl -v` reveals method, request headers, protocol, and connection details. When using `curl -I`, you are sending **`HEAD`**, not `GET`. `Range` applies only to `GET`, so `HEAD` is not the way to test `206`/`416` partial downloads.
 
-### Ba phản hồi cần nhận biết trong log
+### Four Responses to Recognize in Logs
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -650,42 +650,42 @@ Content-Length: 0
 
 ```
 
-Với `428`, response nên hướng dẫn client bổ sung precondition:
+With `428`, the response should guide the client to add the precondition:
 
 ```http
 HTTP/1.1 428 Precondition Required
 Content-Type: application/problem+json
 Cache-Control: no-store
 
-{"title":"Precondition required","status":428,"detail":"Gửi If-Match."}
+{"title":"Precondition required","status":428,"detail":"Send If-Match."}
 ```
 
-## 11. JavaScript Fetch: xử lý status trước khi đọc body
+## 11. JavaScript Fetch: Inspecting Status Before Reading Body
 
-Trong browser, `fetch()` **không tự reject Promise chỉ vì HTTP status là `4xx` hoặc `5xx`**. Cần kiểm tra `response.status`, `response.ok` và `Content-Type` trước khi parse JSON. Lỗi DNS, TLS, CORS hoặc ngắt kết nối có thể khiến Promise bị reject và **không có HTTP response mà JavaScript đọc được**.
+In browsers, `fetch()` **does not reject its Promise just because HTTP status is `4xx` or `5xx`**. Check `response.status`, `response.ok`, and `Content-Type` before parsing JSON. DNS, TLS, CORS, or connection drops can reject the Promise and leave **no HTTP response readable by JavaScript**.
 
-### Ví dụ: request cập nhật có điều kiện
+### Example: Conditional Update Request
 
 ```js
 async function updateDocument(id, newDocument) {
   const url = '/api/documents/' + encodeURIComponent(id);
 
-  // Đọc phiên bản hiện tại và validator.
+  // Read current version and validator.
   const current = await fetch(url, {
     headers: { Accept: 'application/json' },
     cache: 'no-store'
   });
   if (!current.ok) {
-    throw new Error('Không đọc được tài liệu: HTTP ' + current.status);
+    throw new Error('Unable to read document: HTTP ' + current.status);
   }
 
   const etag = current.headers.get('ETag');
   if (!etag || etag.startsWith('W/')) {
-    throw new Error('API không cung cấp strong ETag để cập nhật an toàn');
+    throw new Error('API did not provide a strong ETag for safe updates');
   }
 
-  // Ứng dụng thật cần cho người dùng so sánh/biên tập nội dung hiện tại
-  // trước khi tạo newDocument và gửi PUT.
+  // Real apps must let the user compare/edit the current version
+  // before constructing newDocument and sending PUT.
   const response = await fetch(url, {
     method: 'PUT',
     headers: {
@@ -700,23 +700,23 @@ async function updateDocument(id, newDocument) {
     return { kind: 'missing_required_precondition' };
   }
   if (response.status === 412) {
-    // Không tự thay ETag và phát lại body cũ.
+    // Do not silently swap ETag and replay the stale body.
     return { kind: 'version_conflict', action: 'reload_and_review' };
   }
   if (!response.ok) {
-    throw new Error('Lỗi cập nhật: HTTP ' + response.status);
+    throw new Error('Update error: HTTP ' + response.status);
   }
 
-  // 204 không có response body.
+  // 204 has no response body.
   return { kind: 'saved', status: response.status };
 }
 ```
 
-Đoạn mã minh họa việc **lấy ETag rồi gửi `If-Match`**, không phải một trình soạn thảo hoàn chỉnh: `newDocument` cần được tạo từ quá trình người dùng biên tập một phiên bản đã đọc và kiểm tra lại khi có xung đột. Nếu `PUT` thành công và server trả `200` với JSON body, ứng dụng có thể đọc body theo hợp đồng; ví dụ này chỉ trả metadata kết quả. Một request `PUT` có thể được xử lý trước khi client bị mất kết nối, vì vậy retry khi **không nhận response** cần cân nhắc idempotency và chính sách API.
+This snippet demonstrates **fetching ETag then sending `If-Match`**, not a full editor: `newDocument` must come from editing a version the user read and reviewing conflicts if any arise. If `PUT` succeeds and returns `200` with a JSON body, the app can read it per contract; this example only returns result metadata. A `PUT` request may be processed before the client loses connectivity, so retrying when **no response was received** requires idempotency and API policy checks.
 
-Nếu API khác origin, browser có thể cần `Access-Control-Expose-Headers: ETag` để JavaScript đọc ETag. Header `If-Match` trong request cross-origin có thể làm phát sinh **CORS preflight**, server phải cấu hình CORS đúng. CORS **không** thay thế authentication/authorization.
+If the API is cross-origin, browsers may need `Access-Control-Expose-Headers: ETag` for JavaScript to read `ETag`. Sending `If-Match` cross-origin can also trigger a **CORS preflight**, which the server must handle properly. CORS **never** replaces authentication/authorization.
 
-### Ví dụ: phân biệt `406` và `416` khi đọc dữ liệu
+### Example: Distinguishing `406` and `416` When Reading Data
 
 ```js
 async function requestPart(url) {
@@ -744,18 +744,18 @@ async function requestPart(url) {
     };
   }
   if (response.status === 200) {
-    // Server có thể bỏ qua Range và trả toàn bộ biểu diễn.
+    // Server may ignore Range and return the full representation.
     return { kind: 'full_content', bytes: await response.arrayBuffer() };
   }
   throw new Error('HTTP ' + response.status);
 }
 ```
 
-Ví dụ này chỉ phân nhánh phản hồi, **chưa phải thư viện ghép tệp**: không tự nối bytes từ nhiều response nếu chưa kiểm tra strong validator, encoding, tổng độ dài, vị trí byte và rủi ro browser tự giải nén. Với response khác origin, đọc `Content-Range` trong JavaScript có thể cần `Access-Control-Expose-Headers: Content-Range`.
+This example only branches on outcomes and **is not a file-assembly library**: never concatenate bytes across responses without verifying strong validators, encoding, total length, byte offsets, and browser auto-decompression risks. On cross-origin responses, reading `Content-Range` in JavaScript may require `Access-Control-Expose-Headers: Content-Range`.
 
-## 12. Java `HttpClient`: precondition và response headers
+## 12. Java `HttpClient`: Preconditions and Response Headers
 
-Trong Java 11+, `java.net.http.HttpClient` cho phép gửi `If-Match` và đọc status/headers trực tiếp. Ví dụ dưới đây sử dụng một ETag được cung cấp trong code để minh họa; ứng dụng thật cần lấy validator từ một `GET` hợp lệ trước đó:
+In Java 11+, `java.net.http.HttpClient` supports sending `If-Match` and inspecting statuses/headers directly. The example below uses a hardcoded ETag to illustrate; production applications must fetch the validator from a prior valid `GET`:
 
 ```java
 import java.net.URI;
@@ -768,8 +768,8 @@ public class ConditionalUpdateExample {
         HttpClient client = HttpClient.newHttpClient();
         URI uri = URI.create("https://api.example.test/api/documents/42");
 
-        String etag = "\"doc-42-v5\""; // Lấy từ response GET trước đó.
-        String json = "{\"title\":\"Cập nhật tài liệu\"}";
+        String etag = "\"doc-42-v5\""; // Obtained from a prior GET response.
+        String json = "{\"title\":\"Update document\"}";
 
         HttpRequest request = HttpRequest.newBuilder(uri)
             .header("Content-Type", "application/json")
@@ -782,14 +782,14 @@ public class ConditionalUpdateExample {
 
         switch (response.statusCode()) {
             case 412:
-                System.out.println("ETag đã cũ: tải lại và xử lý xung đột");
+                System.out.println("Stale ETag: reload and resolve conflict");
                 break;
             case 428:
-                System.out.println("Server đòi thêm precondition theo hợp đồng");
+                System.out.println("Server requires an additional precondition per contract");
                 break;
             case 200:
             case 204:
-                System.out.println("Cập nhật thành công");
+                System.out.println("Update succeeded");
                 break;
             default:
                 System.out.println("HTTP " + response.statusCode());
@@ -798,121 +798,121 @@ public class ConditionalUpdateExample {
 }
 ```
 
-Đây là ví dụ **chỉ chạy trên môi trường thử nghiệm** vì `PUT` có thể sửa dữ liệu. `HttpClient` có thể ném ngoại lệ khi lỗi kết nối hoặc timeout, khi đó **không có `HttpResponse` để đọc status**; không được tự quy lỗi truyền tải thành `412` hoặc `428`.
+Run this example **only in test environments**, as `PUT` can modify data. `HttpClient` can throw exceptions on connection errors or timeouts, leaving **no `HttpResponse` to inspect**; never misclassify transport exceptions as `412` or `428`.
 
-## 13. Chẩn đoán lỗi trong browser, proxy và hệ thống thực tế
+## 13. Diagnosing Issues in Browsers, Proxies, and Production Systems
 
-Một request HTTP có thể đi qua **trình duyệt → CDN → gateway → origin server → database**. Vì vậy cùng một vấn đề có thể xuất hiện ở tầng khác nhau:
+An HTTP request can traverse **browser → CDN → gateway → origin server → database**. Thus, issues can surface at different layers:
 
-| Quan sát | Khả năng liên quan | Cách kiểm tra |
+| Observation | Likely Cause | How to Verify |
 |---|---|---|
-| Client nhận `406` khi `Accept: application/xml` | Origin không có hoặc không cho biểu diễn XML | So sánh `Accept` với các media types endpoint công bố |
-| Client nhận `412` khi cập nhật | Validator không khớp | Kiểm tra `If-Match`, ETag từ `GET` trước và trạng thái tài nguyên hiện tại |
-| Client nhận `428` dù đã gửi `If-Match` | API cần điều kiện khác, hoặc gateway không chuyển header theo dự kiến | Xem request thật ở gateway/origin, tài liệu endpoint |
-| Client nhận `416` khi resume | Offset nằm ngoài tệp hoặc tài nguyên đã đổi kích thước | Đọc `Content-Range: bytes */N`, validator và Content-Encoding |
-| Mã lỗi không trùng với log ứng dụng | Gateway/CDN có thể tự từ chối | Đối chiếu correlation ID và response headers qua các hop |
-| Browser chỉ báo lỗi CORS | JavaScript có thể không đọc được response hoặc preflight bị chặn | Kiểm tra `OPTIONS`, CORS headers, request chính có được gửi không |
-| Browser vẫn nhận nội dung cũ | Cache/revalidation hoặc service worker | Xem `Cache-Control`, `Vary`, ETag, tab Network và cache source |
-| `fetch()` reject do mất mạng | Có thể không có HTTP response | Xem DNS/TLS/TCP/HTTP stream và thời điểm lỗi |
+| Client gets `406` with `Accept: application/xml` | Origin lacks or disallows XML representation | Compare `Accept` against endpoint's published media types |
+| Client gets `412` when updating | Validator mismatch | Inspect `If-Match`, ETag from prior `GET`, and current resource state |
+| Client gets `428` despite sending `If-Match` | API expects another condition, or gateway stripped the header | Inspect actual request at gateway/origin and endpoint docs |
+| Client gets `416` when resuming | Offset past EOF or resource changed size | Read `Content-Range: bytes */N`, validator, and Content-Encoding |
+| Status code disagrees with app logs | Gateway/CDN rejected early | Match correlation ID and response headers across hops |
+| Browser reports only CORS error | JavaScript blocked from reading response or preflight failed | Check `OPTIONS`, CORS headers, and whether main request went out |
+| Browser still receives stale content | Cache/revalidation or service worker | Inspect `Cache-Control`, `Vary`, ETag, Network tab, and cache source |
+| `fetch()` rejects on network drop | Likely no HTTP response | Inspect DNS/TLS/TCP/HTTP stream and timing of failure |
 
-Trong HTTP/1.1, status nằm trên status line, ví dụ `HTTP/1.1 412 Precondition Failed`. Trong **HTTP/2/HTTP/3**, status được truyền qua pseudo-header `:status` (ví dụ `412`), không dùng status line dạng văn bản. Ý nghĩa `406`/`412`/`416`/`428` vẫn như nhau; những lỗi framing hoặc stream/connection không nhất thiết tạo thành một HTTP response.
+In HTTP/1.1, status appears on the status line, e.g., `HTTP/1.1 412 Precondition Failed`. In **HTTP/2/HTTP/3**, status is conveyed via the `:status` pseudo-header (e.g., `412`), with no text status line. Semantics of `406`/`412`/`416`/`428` remain identical; framing or stream/connection errors do not necessarily yield an HTTP response.
 
-### Cách nhìn logs hiệu quả
+### Reading Logs Effectively
 
-Với `406`, log **Accept và biểu diễn được server chọn** mà không lộ dữ liệu nhạy cảm. Với `412`/`428`, log **có/không có precondition, outcome và correlation ID**, tránh ghi toàn bộ body nhạy cảm. Với `416`, log range hợp lệ ở mức cần thiết, độ dài biểu diễn và validator; giới hạn kích thước log để tránh bị lợi dụng bằng những header rất dài.
+For `406`, log **`Accept` and the server's chosen representation** without leaking sensitive data. For `412`/`428`, log **precondition presence/absence, outcome, and correlation ID**, avoiding logging sensitive full bodies. For `416`, log valid range info as needed, representation length, and validator; bound log sizes to prevent abuse from huge headers.
 
-**Không dựa vào nội dung response body để định danh lỗi** nếu server đã cung cấp status code chuẩn. Body Problem Details cung cấp ngữ cảnh; status code và headers mới là cơ sở xử lý ở tầng HTTP.
+**Never rely on response body text to identify error classes** when the server provides standard status codes. Problem Details bodies add context; status codes and headers govern HTTP-level handling.
 
-## 14. Những hiểu nhầm phổ biến
+## 14. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “`406` nghĩa là JSON request sai.” | `406` liên quan đến **response client muốn nhận**; JSON request sai có thể là `400`/`415`. |
-| “Gửi `Accept: application/xml` buộc mọi server phải trả `406` nếu không có XML.” | Server có thể chọn representation mặc định theo chính sách; `406` khi không có representation phù hợp và không muốn trả mặc định. |
-| “`412` và `428` là cùng một lỗi.” | **`412`: điều kiện đã gửi sai**; **`428`: thiếu điều kiện cần có**. |
-| “`If-Match: *` giúp ngăn mọi lost update.” | Nó kiểm tra sự tồn tại; strong ETag cụ thể mới phân biệt các phiên bản đã đọc. |
-| “ETag yếu `W/"v1"` vẫn phù hợp để `If-Match`.” | `If-Match` dùng **strong comparison**; weak ETag không đáp ứng yêu cầu khớp mạnh. |
-| “`If-None-Match` khớp luôn trả `412`.” | Với `GET`/`HEAD`, có thể trả **`304`**; với method khác có thể là **`412`**. |
-| “`428` có thể cache như mọi `4xx`.” | RFC 6585 quy định response `428` **không được lưu trong cache**. |
-| “`416` nghĩa là tệp không tồn tại.” | `416` liên quan **Range không đáp ứng được**; tệp không tồn tại thường là `404`. |
-| “`bytes=500-999` có 499 byte.” | Khoảng gồm **500 byte**, vì tính cả hai đầu. |
-| “`Content-Range: bytes */1000` nghĩa là đã tải 1.000 byte.” | Nó mô tả **tổng độ dài biểu diễn**, không có range body. |
-| “`If-Range` không khớp sẽ trả `412`.” | Khi không khớp, server bỏ qua range và có thể trả **`200` toàn bộ**. |
-| “Cứ có `416` là phần đã tải trước chắc đã đầy đủ.” | Phải kiểm tra **cùng phiên bản biểu diễn** và validator, không dựa vào offset một mình. |
-| “`fetch()` reject khi API trả `412`.” | HTTP `412` là response bình thường; reject thường do lỗi mạng/CORS/hủy request. |
-| “CORS cho phép thì cập nhật sẽ không bị `428`.” | CORS không thay thế kiểm tra precondition hoặc phân quyền. |
+| "`406` means the request JSON is invalid." | `406` relates to the **response the client wants to receive**; invalid request JSON may be `400`/`415`. |
+| "Sending `Accept: application/xml` forces every server to return `406` if XML is absent." | Servers may return a default representation per policy; `406` applies when no matching representation exists and no default is returned. |
+| "`412` and `428` are the same error." | **`412`: sent precondition failed**; **`428`: required precondition missing**. |
+| "`If-Match: *` prevents every lost update." | It only checks existence; specific strong ETags distinguish read versions. |
+| "Weak ETag `W/"v1"` works for `If-Match`." | `If-Match` uses **strong comparison**; weak ETags fail strong matching. |
+| "A matching `If-None-Match` always returns `412`." | On `GET`/`HEAD`, it can return **`304`**; on other methods it can yield **`412`**. |
+| "`428` can be cached like any `4xx`." | RFC 6585 forbids storing `428` responses in caches. |
+| "`416` means the file does not exist." | `416` relates to **unsatisfiable Range**; missing files typically return `404`. |
+| "`bytes=500-999` has 499 bytes." | The range spans **500 bytes**, since both bounds are inclusive. |
+| "`Content-Range: bytes */1000` means 1,000 bytes were transferred." | It reports **total representation length**, with no range body. |
+| "`If-Range` mismatch returns `412`." | On mismatch, the server ignores Range and can return **full `200`**. |
+| "Seeing `416` proves prior downloaded chunks are complete." | Must verify **same representation version** and validator, not offset alone. |
+| "`fetch()` rejects when the API returns `412`." | HTTP `412` is a normal response; rejections stem from network/CORS/aborted requests. |
+| "If CORS allows it, updates won't hit `428`." | CORS does not substitute for precondition checks or authorization. |
 
-## 15. Tình huống tự luyện và đáp án
+## 15. Practice Scenarios and Answers
 
-**Tình huống 1 — Client chỉ chấp nhận XML.** API có JSON, request `GET` gửi `Accept: application/xml`; server không cung cấp bản mặc định. Nên cân nhắc mã nào?
+**Scenario 1 — Client only accepts XML.** API serves JSON; `GET` sends `Accept: application/xml`; server serves no default. Which code fits?
 
-**Đáp án:** **`406 Not Acceptable`**. Client cần yêu cầu một biểu diễn API hỗ trợ, ví dụ `Accept: application/json`.
+**Answer:** **`406 Not Acceptable`**. The client must request a supported representation such as `Accept: application/json`.
 
-**Tình huống 2 — Request JSON đúng, Accept không tương thích.** `POST` mang `Content-Type: application/json` hợp lệ và `Accept: application/xml`, server xử lý JSON được nhưng không cung cấp XML response. Đây là `415` hay `406`?
+**Scenario 2 — Valid JSON request, incompatible Accept.** `POST` carries valid `Content-Type: application/json` and `Accept: application/xml`; server handles JSON input yet offers no XML response. Is this `415` or `406`?
 
-**Đáp án:** **`406`** có thể phù hợp nếu server không trả mặc định; `415` nói về **request content media type**, không phải định dạng response mong muốn.
+**Answer:** **`406`** may fit if the server refuses a default; `415` addresses **request content media type**, not desired response format.
 
-**Tình huống 3 — ETag cũ.** Client có tài liệu `"v3"`, gửi `PUT` kèm `If-Match: "v3"`, server đang lưu `"v4"`. Mã nào?
+**Scenario 3 — Stale ETag.** Client holds document `"v3"`, sends `PUT` with `If-Match: "v3"`, while server stores `"v4"`. Which code?
 
-**Đáp án:** **`412 Precondition Failed`**. Đã gửi điều kiện, nhưng strong ETag không khớp. Cần lấy lại và xem xét bản mới.
+**Answer:** **`412 Precondition Failed`**. A precondition was sent, yet the strong ETag mismatched. Reload and review the new version.
 
-**Tình huống 4 — Thiếu điều kiện.** Server bắt buộc `If-Match` cho mọi cập nhật `PUT`; client gửi `PUT` mà không có header đó. Mã nào?
+**Scenario 4 — Missing precondition.** Server mandates `If-Match` for all `PUT` updates; client sends `PUT` without that header. Which code?
 
-**Đáp án:** **`428 Precondition Required`** theo chính sách của server. Response nên giải thích cần gửi điều kiện gì.
+**Answer:** **`428 Precondition Required`** per server policy. The response should explain which precondition is required.
 
-**Tình huống 5 — Cập nhật có `If-Match: *`.** Client gửi `PUT` với `If-Match: *` khi tài nguyên đã tồn tại nhưng vừa thay đổi. Có đảm bảo không ghi đè thay đổi của người khác không?
+**Scenario 5 — Updating with `If-Match: *`.** Client sends `PUT` with `If-Match: *` on an existing resource that just changed. Does this prevent overwriting another person's edit?
 
-**Đáp án:** **Không.** `*` kiểm tra có biểu diễn hiện tại, không kiểm tra **đúng phiên bản đã đọc**. Cần strong ETag cụ thể nếu muốn chống lost update.
+**Answer:** **No.** `*` checks whether a current representation exists, not whether it is the **exact version read**. A specific strong ETag is required to guard against lost updates.
 
-**Tình huống 6 — Tệp dài 2.000 byte.** Client gửi `Range: bytes=2000-`. Nếu server trả `416` thì nên thấy `Content-Range` gì?
+**Scenario 6 — 2,000-byte file.** Client sends `Range: bytes=2000-`. If the server returns `416`, what `Content-Range` should appear?
 
-**Đáp án:** **`Content-Range: bytes */2000`** nếu server biết độ dài. Byte cuối hợp lệ có chỉ số `1999`.
+**Answer:** **`Content-Range: bytes */2000`** if the server knows the length. The last valid byte has index `1999`.
 
-**Tình huống 7 — Tệp dài 2.000 byte, lấy 200 byte cuối.** Client dùng `Range: bytes=-200`. Đây có phải lỗi `416` không?
+**Scenario 7 — 2,000-byte file, fetching last 200 bytes.** Client uses `Range: bytes=-200`. Is this a `416` error?
 
-**Đáp án:** **Không** chỉ vì dấu `-`. Đây là suffix range hợp lệ; nếu được đáp ứng, `206` có thể chứa `Content-Range: bytes 1800-1999/2000`.
+**Answer:** **Not** merely because of the `-`. That is a valid suffix range; if satisfied, `206` can carry `Content-Range: bytes 1800-1999/2000`.
 
-**Tình huống 8 — Resume với validator đã đổi.** Client dùng `Range: bytes=1000-` và `If-Range: "file-v1"`, tệp hiện tại là `"file-v2"`. Có nên chờ `412` không?
+**Scenario 8 — Resuming with changed validator.** Client uses `Range: bytes=1000-` and `If-Range: "file-v1"`, while the current file is `"file-v2"`. Should it expect `412`?
 
-**Đáp án:** **Không.** Server bỏ qua `Range` do `If-Range` không khớp; response thông thường là **`200 OK` với biểu diễn đầy đủ**, nếu request được thực hiện thành công.
+**Answer:** **No.** Server ignores `Range` because `If-Range` mismatched; normal response is **`200 OK` with the full representation**, assuming the request succeeds.
 
-**Tình huống 9 — Conditional GET không đổi.** Client gửi `If-None-Match: "v5"` và server vẫn có ETag `"v5"`. Có phải `412` không?
+**Scenario 9 — Conditional GET unchanged.** Client sends `If-None-Match: "v5"` and server still holds ETag `"v5"`. Is this `412`?
 
-**Đáp án:** Với `GET`/`HEAD`, trường hợp phù hợp thường là **`304 Not Modified`** để sử dụng lại bản lưu; không phải `412` của thao tác ghi.
+**Answer:** For `GET`/`HEAD`, the proper outcome is usually **`304 Not Modified`** to reuse the stored copy; not the `412` used on write operations.
 
-**Tình huống 10 — Client nhận `428` nhưng không thấy `Cache-Control`.** Cache dùng chung có được lưu response `428` không?
+**Scenario 10 — Client receives `428` with no `Cache-Control`.** May a shared cache store the `428` response?
 
-**Đáp án:** **Không.** RFC 6585 cấm lưu `428`, độc lập với việc response có `Cache-Control: no-store` hay không.
+**Answer:** **No.** RFC 6585 forbids caching `428`, regardless of whether `Cache-Control: no-store` is present.
 
-**Tình huống 11 — Multiple ranges.** Một tệp 1.000 byte, client xin `bytes=0-99,5000-6000`. Có bắt buộc server phải trả `416` vì một range quá giới hạn?
+**Scenario 11 — Multiple ranges.** On a 1,000-byte file, client asks for `bytes=0-99,5000-6000`. Must the server return `416` because one range is out of bounds?
 
-**Đáp án:** **Không.** Vẫn có range `0-99` thỏa mãn. Server có thể xử lý ranges theo quy tắc HTTP; `416` cũng có thể dùng khi **tập ranges bị từ chối vì bất hợp lý**, không đơn giản do một đoạn ngoài giới hạn.
+**Answer:** **No.** Range `0-99` is still satisfiable. The server can process ranges per HTTP rules; `416` can also occur when a **range set is rejected as abusive**, not solely when a single slice exceeds length.
 
-**Tình huống 12 — Browser không đọc được status.** `fetch()` bị reject vì lỗi TLS trước khi nhận response. Có thể kết luận server trả `406` không?
+**Scenario 12 — Browser cannot read status.** `fetch()` rejects due to TLS failure before receiving a response. Can we conclude the server returned `406`?
 
-**Đáp án:** **Không.** Có thể không hề có HTTP response; cần điều tra lỗi truyền tải trước.
+**Answer:** **No.** No HTTP response may exist at all; investigate the transport error first.
 
-## 16. Checklist triển khai và gỡ lỗi
+## 16. Implementation and Debugging Checklist
 
-Khi gặp một trong bốn mã, lần lượt:
+When encountering any of these four codes, proceed step by step:
 
-1. **Xác định request-target và method.** Request đang hỏi biểu diễn `GET`, cập nhật `PUT`/`PATCH` hay tải một đoạn file?
-2. **Đọc đúng headers của request.** `Accept` và `Accept-Language` liên quan lựa chọn response; `If-Match` liên quan cập nhật có điều kiện; `Range` liên quan byte ranges.
-3. **Xác định mã cụ thể.** `406`: không đáp ứng tiêu chí; `412`: điều kiện sai; `416`: range không đáp ứng; `428`: thiếu điều kiện.
-4. **Đọc headers của response.** `Content-Type` giải thích body; `Content-Range` giúp điều chỉnh offset; `ETag` có thể giúp quản lý phiên bản theo hợp đồng; `Vary` và `Cache-Control` ảnh hưởng cache.
-5. **Không retry nguyên request một cách mù quáng.** Nới `Accept` khi phù hợp; lấy lại tài nguyên để xử lý `412`; bổ sung strong ETag cho `428`; điều chỉnh `Range` và kiểm tra phiên bản với `416`.
-6. **Phân biệt lỗi HTTP với lỗi kết nối.** DNS/TLS/reset/CORS có thể không cung cấp status để client đọc.
-7. **Giữ đúng quyền truy cập và độ tin cậy.** Conditional request không thay thế authentication/authorization; ETag không phải token bảo mật. Với request ghi dữ liệu, backend phải áp dụng kiểm tra điều kiện nhất quán, tránh tình huống *check-then-write* không nguyên tử.
-8. **Kiểm tra browser cache, CDN và gateway.** Mã được tạo ở tầng nào, `Vary` có đúng không, có chính sách cấm lưu `428` và kiểm soát các response nhạy cảm không?
+1. **Identify request-target and method.** Is it asking for a representation (`GET`), updating (`PUT`/`PATCH`), or fetching a file slice?
+2. **Read the right request headers.** `Accept` and `Accept-Language` govern response selection; `If-Match` governs conditional updates; `Range` governs byte ranges.
+3. **Identify the specific code.** `406`: criteria unmet; `412`: precondition false; `416`: range unsatisfiable; `428`: precondition missing.
+4. **Read response headers.** `Content-Type` explains the body; `Content-Range` helps adjust offsets; `ETag` supports versioning per contract; `Vary` and `Cache-Control` affect caching.
+5. **Do not blindly retry the identical request.** Broaden `Accept` when appropriate; reload resource to resolve `412`; supply strong ETag for `428`; adjust `Range` and check versions for `416`.
+6. **Separate HTTP errors from connection failures.** DNS/TLS/reset/CORS may leave no readable status for clients.
+7. **Maintain access controls and reliability.** Conditional requests do not replace authentication/authorization; ETags are not security tokens. For write requests, backends must enforce preconditions consistently, avoiding non-atomic *check-then-write* races.
+8. **Check browser caches, CDNs, and gateways.** Which tier emitted the code, is `Vary` right, is the `428` no-store rule honored, and are sensitive responses protected?
 
-**Kết luận:** `406` nói client và server **chưa thống nhất biểu diễn trả về**; `412` nói **điều kiện client đã cung cấp không thỏa**; `416` nói **phạm vi byte không thể đáp ứng**; `428` nói **server yêu cầu có tiền điều kiện trước khi xử lý**. Phân biệt đúng các tình huống giúp API chọn status rõ nghĩa, client xử lý có kiểm soát và tránh lỗi ghi đè, cache sai hoặc ghép dữ liệu sai phiên bản.
+**Conclusion:** `406` says client and server **could not agree on a returned representation**; `412` says a **client-supplied precondition failed**; `416` says the **requested byte range cannot be served**; `428` says the **server requires a precondition before processing**. Distinguishing these accurately gives APIs clear statuses, lets clients react safely, and prevents lost updates, bad caching, or corrupted multi-version downloads.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — `406 Not Acceptable](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.7): proactive content negotiation và trường hợp server không có representation phù hợp.
-- [RFC 9110 — `412 Precondition Failed](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.13): request precondition không thỏa.
-- [RFC 9110 — `416 Range Not Satisfiable](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.17): phạm vi byte, lý do từ chối và `Content-Range`.
-- [RFC 6585 — `428 Precondition Required](https://www.rfc-editor.org/rfc/rfc6585.html#section-3): bắt buộc request có điều kiện, hạn chế lost update và cấm cache response `428`.
-- [RFC 9110 — Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-13), [Range Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-14) và [Content Negotiation](https://www.rfc-editor.org/rfc/rfc9110.html#section-12): cú pháp và thứ tự xử lý các headers.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): lựa chọn biểu diễn đã lưu, freshness, validators và yêu cầu khi tái sử dụng.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): định dạng lỗi có cấu trúc `application/problem+json`.
+- [RFC 9110 — `406 Not Acceptable`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.7): proactive content negotiation and lack of matching representation.
+- [RFC 9110 — `412 Precondition Failed`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.13): failed request precondition.
+- [RFC 9110 — `416 Range Not Satisfiable`](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.17): byte ranges, rejection reasons, and `Content-Range`.
+- [RFC 6585 — `428 Precondition Required`](https://www.rfc-editor.org/rfc/rfc6585.html#section-3): requiring conditional requests, preventing lost updates, and banning caching of `428`.
+- [RFC 9110 — Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-13), [Range Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-14), and [Content Negotiation](https://www.rfc-editor.org/rfc/rfc9110.html#section-12): header syntax and evaluation order.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): selecting stored representations, freshness, validators, and reuse conditions.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): structured error format `application/problem+json`.

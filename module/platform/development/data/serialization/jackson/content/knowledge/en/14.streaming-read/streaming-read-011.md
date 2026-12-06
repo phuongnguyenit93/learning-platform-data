@@ -1,19 +1,19 @@
-# Quản lý parser và vòng đời nguồn dữ liệu
+# Managing Parser and Data Source Lifecycles
 
-Jackson Streaming API đọc JSON theo từng token thông qua JsonParser. Cách này phù hợp khi file lớn, luồng dữ liệu liên tục hoặc ứng dụng chỉ cần xử lý một phần payload mà không muốn tạo toàn bộ cây JsonNode hay object graph trong bộ nhớ.
+The Jackson Streaming API reads JSON token by token via JsonParser. This fits large files, continuous data streams, or cases where the application only needs to process part of a payload without constructing an entire JsonNode tree or object graph in memory.
 
-Khi làm việc theo luồng, cần quản lý hai vòng đời riêng biệt:
+When streaming, two separate lifecycles must be managed:
 
-- **Vòng đời parser:** parser được tạo khi bắt đầu đọc, giữ trạng thái token trong lúc xử lý và phải được đóng khi hoàn tất hoặc khi có lỗi.
-- **Vòng đời nguồn dữ liệu:** InputStream, Reader, file hoặc HTTP body có chủ sở hữu riêng. Đóng parser có thể đồng thời đóng nguồn bên dưới tùy cấu hình và cách tạo parser.
+- **Parser lifecycle:** the parser is created when reading begins, maintains token state during processing, and must be closed when finished or upon error.
+- **Data source lifecycle:** InputStream, Reader, file, or HTTP body has its own owner. Closing the parser may simultaneously close the underlying source depending on configuration and how the parser was created.
 
-Hiểu đúng mối quan hệ này giúp tránh rò rỉ file/socket, đóng nhầm HTTP body, giữ tài nguyên quá lâu hoặc vô tình dừng một pipeline vẫn cần sử dụng nguồn dữ liệu.
+Understanding this relationship helps avoid file/socket leaks, prematurely closing HTTP bodies, holding resources too long, or accidentally halting a pipeline that still needs the data source.
 
-## 1. JsonParser nằm ở đâu trong luồng đọc JSON?
+## 1. Where Does JsonParser Fit in the JSON Reading Flow?
 
-JsonParser là API cấp thấp của Jackson Core. Nó đọc dữ liệu và phát ra các token theo thứ tự xuất hiện trong JSON. ObjectMapper/Databind có thể sử dụng parser để ánh xạ token thành Java object.
+JsonParser is Jackson Core's low-level API. It reads data and emits tokens in the order they appear in JSON. ObjectMapper/Databind can use a parser to map tokens into Java objects.
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -24,7 +24,7 @@ Ví dụ JSON:
 }
 ~~~
 
-Parser sẽ lần lượt cung cấp các token tương ứng:
+The parser sequentially supplies the corresponding tokens:
 
 ~~~text
 START_OBJECT
@@ -42,7 +42,7 @@ END_ARRAY
 END_OBJECT
 ~~~
 
-Luồng tổng quát:
+General flow:
 
 ~~~text
 File / InputStream / Reader
@@ -55,52 +55,52 @@ File / InputStream / Reader
             |
             +---- nextToken()
             |
-            +---- đọc field/value
+            +---- read field/value
             |
             +---- skipChildren()
             |
             v
-      xử lý từng record
+      process each record
             |
             v
-        đóng parser
+        close parser
             |
             v
-      giải phóng nguồn theo policy
+     release source per policy
 ~~~
 
-JsonFactory tạo parser và có thể được tái sử dụng. JsonParser gắn với một nguồn dữ liệu cụ thể, chứa trạng thái đọc và không nên được dùng đồng thời cho nhiều request.
+JsonFactory creates parsers and can be reused. JsonParser is bound to a specific data source, holds reading state, and should not be used concurrently across multiple requests.
 
-## 2. Tạo parser từ các loại nguồn khác nhau
+## 2. Creating Parsers from Different Source Types
 
-Thông thường lấy JsonFactory từ ObjectMapper đang được ứng dụng sử dụng:
+Typically, retrieve JsonFactory from the ObjectMapper used by the application:
 
 ~~~java
 JsonFactory factory = mapper.getFactory();
 ~~~
 
-Cách này giúp parser dùng chung cấu hình factory của mapper, chẳng hạn các feature ở cấp streaming, symbol table và cấu hình liên quan.
+This lets parsers share the mapper's factory configuration, such as streaming-level features, symbol tables, and related settings.
 
-### 2.1. Đọc trực tiếp từ File
+### 2.1. Reading Directly from File
 
-Nếu Jackson có thể mở và quản lý file, tạo parser từ File:
+If Jackson can open and manage the file, create the parser from File:
 
 ~~~java
 Path path = Path.of("data/orders.json");
 
 try (JsonParser parser = mapper.getFactory()
         .createParser(path.toFile())) {
-    // Đọc token và xử lý dữ liệu.
+    // Read tokens and process data.
 }
 ~~~
 
-Parser được tạo cho file này và được đóng khi khối try kết thúc. Nguồn file do Jackson mở được quản lý cùng vòng đời parser.
+The parser is created for this file and closed when the try block ends. The file source opened by Jackson is managed alongside the parser's lifecycle.
 
-Đây là lựa chọn gọn khi toàn bộ thao tác đọc thuộc về parser. Không cần tự mở thêm FileInputStream nếu không có lý do cần kiểm soát stream riêng.
+This is a clean choice when the entire read operation belongs to the parser. There is no need to open a separate FileInputStream unless you specifically need stream-level control.
 
-### 2.2. Đọc từ InputStream do ứng dụng mở
+### 2.2. Reading from an Application-Opened InputStream
 
-Khi ứng dụng mở stream, ứng dụng thường là chủ sở hữu nguồn:
+When the application opens a stream, the application is usually the source owner:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path);
@@ -108,22 +108,22 @@ try (InputStream input = Files.newInputStream(path);
 
     parser.disable(JsonParser.Feature.AUTO_CLOSE_SOURCE);
 
-    // Đọc và xử lý dữ liệu.
+    // Read and process data.
 }
 ~~~
 
-Thứ tự đóng tài nguyên của try-with-resources là ngược với thứ tự khai báo:
+Try-with-resources closes resources in reverse declaration order:
 
-1. Parser được đóng trước.
-2. InputStream được đóng sau.
+1. Parser is closed first.
+2. InputStream is closed second.
 
-AUTO_CLOSE_SOURCE được tắt để parser không tự đóng stream. Ứng dụng vẫn đóng stream trong khối try bên ngoài.
+AUTO_CLOSE_SOURCE is disabled so the parser does not close the stream automatically. The application still closes the stream via the outer try-with-resources block.
 
-Cách này hữu ích khi stream còn được quản lý bởi một thành phần khác hoặc cần bảo đảm chính lớp mở stream chịu trách nhiệm đóng nó.
+This pattern is useful when the stream is also managed by another component or to ensure the exact layer that opened the stream is responsible for closing it.
 
-### 2.3. Đọc từ Reader
+### 2.3. Reading from Reader
 
-Nếu nguồn đã là ký tự, có thể tạo parser từ Reader:
+If the source is already character-based, create a parser from Reader:
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(
@@ -132,75 +132,75 @@ try (Reader reader = Files.newBufferedReader(
 
     parser.disable(JsonParser.Feature.AUTO_CLOSE_SOURCE);
 
-    // Đọc token.
+    // Read tokens.
 }
 ~~~
 
-Reader cần dùng encoding đúng với dữ liệu. JSON thường được truyền dưới dạng UTF-8; nếu tự tạo Reader, hãy xác định charset rõ ràng thay vì phụ thuộc encoding mặc định của máy.
+The Reader must use the encoding matching the data. JSON is usually transferred as UTF-8; when creating a Reader manually, specify the charset explicitly instead of relying on the machine's default encoding.
 
-### 2.4. Đọc từ String
+### 2.4. Reading from String
 
-Với JSON nhỏ đã có trong bộ nhớ, có thể tạo parser từ String:
+For small JSON already in memory, create a parser from String:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(json)) {
-    // Đọc token.
+    // Read tokens.
 }
 ~~~
 
-Không có InputStream bên ngoài để caller đóng, nhưng parser vẫn cần được đóng để kết thúc vòng đời xử lý và giải phóng tài nguyên nội bộ.
+There is no external InputStream for the caller to close, yet the parser must still be closed to complete its lifecycle and free internal resources.
 
-Nếu mục tiêu chỉ là ánh xạ một JSON document nhỏ thành DTO, mapper.readValue(String, Type.class) hoặc readTree(String) thường đơn giản hơn việc tự quản lý parser.
+If the goal is simply mapping a small JSON document into a DTO, mapper.readValue(String, Type.class) or readTree(String) is usually simpler than managing a parser manually.
 
-## 3. Vòng đời parser: tạo, đọc, kết thúc và đóng
+## 3. Parser Lifecycle: Create, Read, Finish, and Close
 
-Một parser thường đi qua các bước:
+A parser typically goes through these steps:
 
-1. Tạo parser từ JsonFactory và nguồn dữ liệu.
-2. Đọc token đầu tiên bằng nextToken().
-3. Xác định cấu trúc JSON và xử lý token.
-4. Đọc tiếp cho đến khi hoàn tất document hoặc phần dữ liệu cần thiết.
-5. Đóng parser trong mọi đường đi, kể cả khi có exception.
+1. Create the parser from JsonFactory and a data source.
+2. Read the first token via nextToken().
+3. Determine the JSON structure and process tokens.
+4. Continue reading until the document or needed data is finished.
+5. Close the parser on every execution path, including exceptions.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(file)) {
     JsonToken token;
 
     while ((token = parser.nextToken()) != null) {
-        // Xử lý token hiện tại.
+        // Process the current token.
     }
 }
 ~~~
 
-nextToken() trả token tiếp theo hoặc null khi hết nội dung. Không nên giả định file luôn có một JSON object; token đầu tiên có thể là START_ARRAY, START_OBJECT hoặc một scalar tùy hợp đồng.
+nextToken() returns the next token or null at the end of content. Never assume a file always starts with a JSON object; the first token can be START_ARRAY, START_OBJECT, or a scalar depending on the contract.
 
-### 3.1. Parser có trạng thái
+### 3.1. The Parser Is Stateful
 
-JsonParser giữ vị trí hiện tại trong nguồn dữ liệu. Một số phương thức quan trọng:
+JsonParser maintains the current position in the data source. Key methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| nextToken() | Chuyển đến token tiếp theo |
-| currentToken() | Lấy token hiện tại |
-| currentName() | Lấy tên field hiện tại nếu đang ở ngữ cảnh field |
-| getText() | Lấy nội dung dạng text của token hiện tại |
-| getIntValue()/getLongValue() | Đọc giá trị số nguyên |
-| getDecimalValue() | Đọc số dưới dạng BigDecimal |
-| getBooleanValue() | Đọc boolean |
-| skipChildren() | Bỏ qua toàn bộ nội dung object/array con |
-| getCurrentLocation() | Lấy vị trí hiện tại trong nguồn |
-| isClosed() | Kiểm tra parser đã đóng hay chưa |
-| close() | Đóng parser và áp dụng chính sách đóng nguồn |
+| nextToken() | Advances to the next token |
+| currentToken() | Gets the current token |
+| currentName() | Gets the current field name when in field context |
+| getText() | Gets the textual content of the current token |
+| getIntValue()/getLongValue() | Reads integer values |
+| getDecimalValue() | Reads numbers as BigDecimal |
+| getBooleanValue() | Reads booleans |
+| skipChildren() | Skips all content of a child object/array |
+| getCurrentLocation() | Gets current position in the source |
+| isClosed() | Checks whether the parser is already closed |
+| close() | Closes the parser and applies the source-closing policy |
 
-Các phương thức lấy value phải được gọi ở token phù hợp. Ví dụ getIntValue() cần token số nguyên hoặc dạng mà parser hỗ trợ chuyển đổi; gọi trên FIELD_NAME hoặc START_OBJECT sẽ gây lỗi.
+Value-retrieval methods must be called on appropriate tokens. For example, getIntValue() expects an integer token or a form the parser supports converting; calling it on FIELD_NAME or START_OBJECT raises an error.
 
-### 3.2. Không gọi nextToken() tùy tiện
+### 3.2. Do Not Call nextToken() Arbitrarily
 
-Mỗi lần gọi nextToken() sẽ làm parser tiến lên. Nếu code helper tự gọi thêm một lần mà caller cũng gọi tiếp, có thể bỏ qua token hoặc record.
+Every call to nextToken() advances the parser. If helper code calls it an extra time while the caller also advances, tokens or records can be skipped.
 
-Ví dụ cấu trúc array:
+Array structure example:
 
 ~~~java
 if (parser.nextToken() != JsonToken.START_ARRAY) {
@@ -208,18 +208,18 @@ if (parser.nextToken() != JsonToken.START_ARRAY) {
 }
 
 while (parser.nextToken() != JsonToken.END_ARRAY) {
-    // Parser đang ở đầu một phần tử.
-    // Xử lý phần tử hiện tại.
+    // Parser is at the start of an element.
+    // Process the current element.
 }
 ~~~
 
-Nếu phần tử là object, parser đang ở START_OBJECT. Nếu phần tử là scalar, parser đang ở token scalar tương ứng.
+If the element is an object, the parser is at START_OBJECT. If the element is a scalar, the parser is at the corresponding scalar token.
 
-Hãy quy định rõ method nào chịu trách nhiệm tiến parser đến token tiếp theo. Điều này đặc biệt quan trọng khi tách code đọc thành nhiều helper.
+Define explicitly which method is responsible for advancing the parser to the next token. This is particularly important when splitting reading code into multiple helpers.
 
-## 4. Đọc từng object trong JSON array
+## 4. Reading Individual Objects in a JSON Array
 
-Một ứng dụng thường nhận file chứa danh sách record:
+Applications often receive files containing a list of records:
 
 ~~~json
 [
@@ -229,7 +229,7 @@ Một ứng dụng thường nhận file chứa danh sách record:
 ]
 ~~~
 
-Có thể dùng JsonParser để đọc từng object và nhờ ObjectMapper ánh xạ object hiện tại thành DTO:
+You can use JsonParser to read each object and have ObjectMapper map the current object to a DTO:
 
 ~~~java
 public void processUsers(
@@ -253,22 +253,22 @@ public void processUsers(
 }
 ~~~
 
-Ở vòng lặp, nextToken() đưa parser đến token bắt đầu của phần tử kế tiếp. mapper.readValue(parser, User.class) đọc phần tử hiện tại thành User. Khi phần tử là object, databind tiêu thụ cấu trúc object đó; vòng lặp tiếp tục với token tiếp theo.
+In the loop, nextToken() advances the parser to the start token of the next element. mapper.readValue(parser, User.class) reads the current element into a User. When the element is an object, databind consumes that object's structure; the loop then continues with the next token.
 
-Lợi ích:
+Benefits:
 
-- Không cần tạo List<User> chứa toàn bộ file.
-- Có thể ghi từng record vào database hoặc xử lý ngay.
-- Bộ nhớ chủ yếu phụ thuộc vào một record và phần buffer parser.
-- Dễ dừng sớm nếu đã tìm thấy dữ liệu cần thiết.
+- No need to build a List<User> holding the entire file.
+- Each record can be written to a database or processed immediately.
+- Memory mainly depends on a single record and the parser buffers.
+- Easy to stop early once needed data is found.
 
-Nếu handler ghi database, hãy thiết kế batch/transaction phù hợp. Streaming giúp giảm bộ nhớ nhưng không tự quyết định cách commit, retry hoặc xử lý lỗi từng record.
+If the handler writes to a database, design appropriate batching/transactions. Streaming reduces memory, yet does not dictate commit, retry, or per-record error-handling strategies.
 
-## 5. Dùng skipChildren() để bỏ qua phần không cần thiết
+## 5. Using skipChildren() to Skip Unneeded Parts
 
-Khi chỉ cần một số field, không cần ánh xạ toàn bộ object. Parser có thể bỏ qua một object hoặc array lồng nhau bằng skipChildren().
+When only some fields are needed, you do not need to map the entire object. The parser can skip a nested object or array via skipChildren().
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -280,7 +280,7 @@ Ví dụ:
 }
 ~~~
 
-Nếu không cần debugPayload:
+If debugPayload is not needed:
 
 ~~~java
 while (parser.nextToken() != JsonToken.END_OBJECT) {
@@ -301,36 +301,36 @@ while (parser.nextToken() != JsonToken.END_OBJECT) {
 }
 ~~~
 
-skipChildren() hữu ích khi value hiện tại là START_OBJECT hoặc START_ARRAY. Với scalar, không có subtree cần bỏ qua.
+skipChildren() is useful when the current value is START_OBJECT or START_ARRAY. For scalars, there is no subtree to skip.
 
-Khi viết parser thủ công, cần giữ đúng trạng thái token. Nếu bỏ qua một field, skipChildren() đưa parser đến token kết thúc của subtree; vòng lặp bên ngoài sẽ gọi nextToken() để tiếp tục.
+When writing a manual parser, keep token state aligned. When skipping a field, skipChildren() moves the parser to the subtree's closing token; the outer loop calls nextToken() to continue.
 
-## 6. Ai sở hữu parser và ai sở hữu nguồn dữ liệu?
+## 6. Who Owns the Parser and Who Owns the Data Source?
 
-Có hai tài nguyên khác nhau:
+There are two separate resources:
 
-- JsonParser được tạo bởi code nào thì code đó cần có trách nhiệm đóng parser.
-- InputStream/Reader được mở bởi ai hoặc được chuyển giao theo hợp đồng nào thì chủ sở hữu đó chịu trách nhiệm đóng nguồn.
+- Whichever code creates JsonParser is responsible for closing the parser.
+- Whichever component opens InputStream/Reader or receives ownership by contract is responsible for closing the source.
 
-Có thể chọn một trong hai mô hình chính:
+You can choose one of two main models:
 
-### 6.1. Parser sở hữu nguồn
+### 6.1. Parser Owns the Source
 
-Dùng khi parser được tạo từ File hoặc khi caller chuyển giao quyền đóng stream cho parser.
+Used when the parser is created from a File or when the caller transfers stream-closing ownership to the parser.
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(file)) {
-    // Parser đọc file.
+    // Parser reads the file.
 }
 ~~~
 
-Khi parser đóng, nguồn do Jackson quản lý được đóng theo vòng đời parser.
+When the parser closes, the source managed by Jackson closes along with the parser lifecycle.
 
-Với InputStream do caller cung cấp, AUTO_CLOSE_SOURCE mặc định bật trong Jackson 2.x. Do đó, khi parser được đóng, stream bên dưới thường cũng được đóng. Nếu chọn mô hình chuyển giao này, caller không được tiếp tục dùng stream sau khi parser kết thúc.
+For a caller-supplied InputStream, AUTO_CLOSE_SOURCE is enabled by default in Jackson 2.x. Consequently, closing the parser usually also closes the underlying stream. When adopting this ownership transfer model, the caller must not use the stream after the parser finishes.
 
-### 6.2. Caller sở hữu nguồn
+### 6.2. Caller Owns the Source
 
-Dùng khi ứng dụng cần kiểm soát stream:
+Used when the application needs control over the stream:
 
 ~~~java
 try (InputStream input = openInput();
@@ -341,21 +341,21 @@ try (InputStream input = openInput();
 }
 ~~~
 
-Parser được đóng trước, nhưng không đóng input. Caller đóng input sau đó.
+The parser closes first without closing input. The caller closes input afterward.
 
-Đây là mô hình phù hợp khi nguồn thuộc về một pipeline lớn hơn, một wrapper hoặc một thành phần quản lý tài nguyên bên ngoài.
+This fits when the source belongs to a larger pipeline, a wrapper, or an external resource-management component.
 
-### 6.3. Không bỏ đóng parser khi giữ nguồn mở
+### 6.3. Do Not Skip Closing the Parser When Keeping the Source Open
 
-Tắt AUTO_CLOSE_SOURCE chỉ thay đổi việc đóng nguồn bên dưới. Nó không loại bỏ trách nhiệm đóng parser.
+Disabling AUTO_CLOSE_SOURCE only changes whether the underlying source is closed. It does not remove the responsibility to close the parser.
 
-Parser có thể giữ buffer, trạng thái đọc và tài nguyên nội bộ. Hãy đóng parser khi hoàn tất dù stream vẫn được caller giữ mở.
+The parser may hold buffers, reading state, and internal resources. Close the parser when finished even if the stream stays open for the caller.
 
-Tương tự, không nên để parser sống lâu hơn nguồn dữ liệu. Nếu caller đóng stream trước khi parser kết thúc, lần đọc tiếp theo có thể thất bại.
+Likewise, do not let the parser outlive its data source. If the caller closes the stream before the parser finishes, subsequent reads will fail.
 
-## 7. AUTO_CLOSE_SOURCE và cấu hình đóng nguồn
+## 7. AUTO_CLOSE_SOURCE and Source-Closing Configuration
 
-Jackson 2.x có JsonParser.Feature.AUTO_CLOSE_SOURCE. Feature này bật việc đóng InputStream hoặc Reader bên dưới khi parser được đóng.
+Jackson 2.x provides JsonParser.Feature.AUTO_CLOSE_SOURCE. This feature enables closing the underlying InputStream or Reader when the parser closes.
 
 ~~~java
 JsonParser parser = mapper.getFactory().createParser(input);
@@ -363,7 +363,7 @@ JsonParser parser = mapper.getFactory().createParser(input);
 parser.disable(JsonParser.Feature.AUTO_CLOSE_SOURCE);
 ~~~
 
-Có thể cấu hình ở cấp JsonFactory trong các phiên bản hỗ trợ StreamReadFeature:
+You can configure it at the JsonFactory level in versions supporting StreamReadFeature:
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -371,25 +371,25 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ~~~
 
-Sau đó tạo mapper hoặc parser dùng factory đó:
+Then create the mapper or parser using that factory:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Một số điểm cần lưu ý:
+Points to keep in mind:
 
-- Feature trên parser/factory quyết định hành vi khi parser đóng.
-- Việc tạo parser từ File có thể đánh dấu nguồn do Jackson quản lý; Jackson sẽ đóng tài nguyên mà nó tự mở.
-- InputStream/Reader truyền từ bên ngoài có thể được đóng theo AUTO_CLOSE_SOURCE mặc định.
-- Tắt feature không làm parser tự động đóng nguồn sau khi đọc xong; caller phải đóng nguồn.
-- Không thay đổi cấu hình factory dùng chung theo từng request. Nếu cần policy khác, tạo factory/mapper có cấu hình riêng hoặc cấu hình parser cụ thể trước khi sử dụng.
+- The feature on the parser/factory determines behavior when the parser closes.
+- Creating a parser from File may mark the source as Jackson-managed; Jackson closes resources it opened itself.
+- Externally supplied InputStream/Reader instances may be closed by default under AUTO_CLOSE_SOURCE.
+- Disabling the feature does not make the parser close the source after reading; the caller must close the source.
+- Do not mutate a shared factory's settings per request. If a different policy is needed, create a separately configured factory/mapper or configure the specific parser instance before use.
 
-StreamReadFeature là API cấu hình mới hơn so với JsonParser.Feature trong một số dòng Jackson 2. Hãy dùng API phù hợp với phiên bản dependency của dự án và tránh trộn ví dụ giữa các phiên bản mà chưa kiểm tra compile.
+StreamReadFeature is a newer configuration API than JsonParser.Feature in certain Jackson 2 releases. Use the API matching your project's dependency version and avoid mixing examples across versions without checking compilation.
 
-## 8. Đọc một phần dữ liệu rồi dừng
+## 8. Reading Part of the Data and Stopping Early
 
-Có thể dừng parser khi đã tìm thấy record cần thiết:
+You can stop the parser once the target record is found:
 
 ~~~java
 public Optional<User> findUser(Path path, long targetId)
@@ -415,25 +415,25 @@ public Optional<User> findUser(Path path, long targetId)
 }
 ~~~
 
-Khi return bên trong try-with-resources, parser vẫn được đóng. Nguồn file do parser quản lý cũng được kết thúc theo chính sách đóng.
+When returning from inside try-with-resources, the parser is still closed. The file source managed by the parser is also terminated per the closing policy.
 
-Dừng sớm giúp tiết kiệm thời gian và I/O, nhưng không kiểm tra phần còn lại của JSON. Nếu ứng dụng phải xác nhận toàn bộ document hợp lệ, cần đọc đến cuối hoặc có bước validation riêng.
+Stopping early saves time and I/O, though it does not validate the remainder of the JSON. If the application must ensure the whole document is valid, read to the end or perform a separate validation step.
 
-Nếu dừng giữa một record hoặc giữa một subtree, không tái sử dụng parser như thể nó đang ở ranh giới record. Muốn tiếp tục, phải biết chính xác trạng thái token hiện tại và cấu trúc còn lại.
+If stopping in the middle of a record or subtree, do not reuse the parser as if it stood on a record boundary. To continue, you must know the exact current token state and remaining structure.
 
-## 9. Xử lý lỗi trong quá trình đọc
+## 9. Handling Errors During Reading
 
-Lỗi có thể xuất hiện khi:
+Errors can occur when:
 
-- File không tồn tại hoặc không đọc được.
-- Stream bị đóng từ bên ngoài.
-- JSON sai cú pháp hoặc bị cắt giữa chừng.
-- Token có kiểu không đúng với code đang đọc.
-- Deserializer của DTO ném lỗi.
-- Consumer/handler xử lý record thất bại.
-- Nguồn dữ liệu bị ngắt hoặc network timeout.
+- The file does not exist or cannot be read.
+- The stream is closed externally.
+- JSON has syntax errors or is cut off mid-way.
+- A token's type does not match what the reading code expects.
+- A DTO deserializer throws an error.
+- The record consumer/handler fails.
+- The data source drops or hits a network timeout.
 
-Try-with-resources bảo đảm parser được đóng khi có exception:
+Try-with-resources ensures the parser is closed when exceptions occur:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
@@ -451,28 +451,28 @@ try (JsonParser parser = mapper.getFactory().createParser(input)) {
 }
 ~~~
 
-JsonProcessingException là nhánh lỗi xử lý JSON, còn IOException có thể đại diện lỗi I/O. Tùy API và phiên bản, các exception này có quan hệ kế thừa; hãy đặt catch theo thứ tự cụ thể trước tổng quát nếu cần xử lý riêng.
+JsonProcessingException represents JSON processing failures, while IOException can represent I/O errors. Depending on API and version, these exceptions have inheritance relationships; order catch blocks from specific to general when separate handling is needed.
 
-Không nên bắt Exception rồi bỏ qua. Nếu một record lỗi, quyết định rõ:
+Do not catch Exception and silently ignore it. If a record fails, decide explicitly:
 
-- Dừng toàn bộ import.
-- Ghi nhận lỗi record và tiếp tục record sau nếu parser còn ở trạng thái có thể phục hồi.
-- Đưa payload lỗi vào vùng cách ly để xử lý lại.
-- Rollback batch/transaction đã xử lý.
+- Abort the entire import.
+- Log the record error and continue with subsequent records if the parser remains in a recoverable state.
+- Route the faulty payload to quarantine for reprocessing.
+- Roll back processed batches/transactions.
 
-Không phải mọi lỗi parse đều có thể phục hồi. JSON sai cú pháp giữa một object có thể khiến parser không thể tìm ranh giới record an toàn. Không nên tự dò chuỗi tiếp theo bằng cách bỏ qua byte ngẫu nhiên.
+Not all parse errors are recoverable. Malformed JSON in the middle of an object can prevent the parser from safely finding the next record boundary. Do not try to hunt for the next string by discarding random bytes.
 
-## 10. Nguồn dữ liệu do framework quản lý
+## 10. Framework-Managed Data Sources
 
-Không phải stream nào cũng do code ứng dụng mở. Với HTTP, framework thường kiểm soát vòng đời body.
+Not every stream is opened by application code. In HTTP, frameworks commonly control the body's lifecycle.
 
-### 10.1. Spring MVC và Servlet InputStream
+### 10.1. Spring MVC and Servlet InputStream
 
-Trong Spring MVC, HttpMessageConverter thường đọc request body và đóng/hoàn tất vòng đời chuyển đổi theo cơ chế của framework. Controller thông thường nên nhận DTO qua @RequestBody.
+In Spring MVC, HttpMessageConverter usually reads the request body and closes/completes the conversion lifecycle according to framework mechanics. Standard controllers should accept DTOs via @RequestBody.
 
-Nếu filter hoặc adapter cần đọc raw body, cần tuân theo hợp đồng của Servlet API và wrapper được sử dụng. Khi truyền HttpServletRequest.getInputStream() vào JsonParser, cần quyết định parser có được phép đóng stream hay không.
+If a filter or adapter needs to read the raw body, adhere to the Servlet API contract and any wrapper in use. When passing HttpServletRequest.getInputStream() into JsonParser, decide whether the parser is permitted to close the stream.
 
-Ví dụ parser không đóng stream container-managed:
+Example where the parser does not close a container-managed stream:
 
 ~~~java
 JsonParser parser = mapper.getFactory()
@@ -481,23 +481,23 @@ JsonParser parser = mapper.getFactory()
 parser.disable(JsonParser.Feature.AUTO_CLOSE_SOURCE);
 
 try (parser) {
-    // Đọc dữ liệu theo hợp đồng của filter/adapter.
+    // Read data according to the filter/adapter contract.
 }
 ~~~
 
-Không nên tự đóng request stream trong controller nếu framework còn cần xử lý request. Với request body đã bị tiêu thụ, cũng không thể mặc định rằng controller hoặc converter khác có thể đọc lại từ đầu.
+Do not close the request stream inside a controller if the framework still needs to process the request. Once a request body has been consumed, you also cannot assume another controller or converter can re-read it from the start.
 
-### 10.2. Spring WebFlux và DataBuffer
+### 10.2. Spring WebFlux and DataBuffer
 
-WebFlux dùng DataBuffer và codec trong pipeline reactive. Buffer có thể được quản lý theo reference counting và cần được release đúng thời điểm.
+WebFlux uses DataBuffer and codecs inside a reactive pipeline. Buffers may be reference-counted and must be released at the right moment.
 
-Không chuyển DataBuffer thành InputStream rồi đóng tùy tiện nếu pipeline vẫn còn dùng buffer. Khi viết custom decoder, hãy tuân thủ hợp đồng cấp phát/release của DataBuffer và xử lý cả lỗi lẫn cancellation.
+Do not convert a DataBuffer to an InputStream and close it arbitrarily if the pipeline still uses the buffer. When writing a custom decoder, adhere to DataBuffer allocation/release contracts and handle both errors and cancellation.
 
-Với luồng thông thường, để Jackson decoder do Spring quản lý là lựa chọn đơn giản nhất.
+For normal flows, letting Spring-managed Jackson decoders handle it is the simplest option.
 
-### 10.3. WebClient response body
+### 10.3. WebClient Response Body
 
-Khi dùng WebClient, nên để codec chuyển JSON thành DTO:
+When using WebClient, prefer letting codecs convert JSON to DTOs:
 
 ~~~java
 Mono<OrderResponse> result = webClient.get()
@@ -506,30 +506,30 @@ Mono<OrderResponse> result = webClient.get()
     .bodyToMono(OrderResponse.class);
 ~~~
 
-Nếu truy cập raw response hoặc body stream, cần tiêu thụ hoặc release body theo API WebClient. Bỏ qua body có thể làm giữ connection hoặc buffer. Đừng tự đóng tài nguyên bên dưới khi reactive pipeline còn đang sử dụng.
+If accessing raw responses or body streams, consume or release the body per WebClient API rules. Ignoring the body can leak connections or buffers. Never close underlying resources while the reactive pipeline is still using them.
 
-## 11. Nhiều document hoặc nhiều record trong cùng một nguồn
+## 11. Multiple Documents or Records in the Same Source
 
-Một JSON document chuẩn có một root value. Một số định dạng streaming có thể chứa nhiều root value liên tiếp, nhưng đó phải là giao thức được producer và consumer thống nhất.
+A standard JSON document has one root value. Some streaming formats can contain consecutive root values, provided producer and consumer agree on that protocol.
 
-Các dạng framing thường gặp:
+Common framing formats:
 
-- Một JSON array chứa nhiều record.
-- JSON Lines: mỗi dòng là một JSON document riêng.
-- Nhiều root JSON value liên tiếp theo quy ước riêng.
-- Một định dạng bao ngoài có length prefix hoặc delimiter.
+- A single JSON array containing multiple records.
+- JSON Lines: each line is a separate JSON document.
+- Multiple consecutive JSON root values under a custom convention.
+- An outer format with length prefixes or delimiters.
 
-Nếu nguồn là một JSON array, đọc START_ARRAY, từng phần tử và END_ARRAY như ví dụ trước.
+If the source is a JSON array, read START_ARRAY, each element, and END_ARRAY as shown earlier.
 
-Nếu nguồn là JSON Lines, có thể đọc từng dòng bằng BufferedReader rồi tạo parser/mapper cho từng dòng, hoặc dùng cơ chế streaming phù hợp. Khi đọc từng dòng, cần giới hạn độ dài dòng và xử lý dòng rỗng theo hợp đồng.
+If the source is JSON Lines, read line by line with a BufferedReader and create a parser/mapper per line, or use an appropriate streaming mechanism. When reading line by line, bound line lengths and handle blank lines per contract.
 
-Không nên giả định nhiều object nối tiếp không có delimiter là một JSON document hợp lệ. Parser có thể hỗ trợ đọc multiple root values trong một số cấu hình, nhưng consumer vẫn cần biết ranh giới record và cách xử lý lỗi.
+Do not assume multiple concatenated objects without delimiters form a single valid JSON document. Parsers can support reading multiple root values under certain configurations, yet the consumer still needs to know record boundaries and error-handling rules.
 
-## 12. MappingIterator và vòng đời parser
+## 12. MappingIterator and Parser Lifecycle
 
-ObjectMapper/ObjectReader có thể đọc nhiều value từ một JsonParser thông qua MappingIterator. Cách này hữu ích khi nguồn chứa nhiều root value theo giao thức đã xác định.
+ObjectMapper/ObjectReader can read multiple values from one JsonParser via MappingIterator. This is useful when a source contains multiple root values under a defined protocol.
 
-Ví dụ khung:
+Skeleton example:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(input);
@@ -543,30 +543,30 @@ try (JsonParser parser = mapper.getFactory().createParser(input);
 }
 ~~~
 
-Khi dùng MappingIterator, cần hiểu rõ ai sở hữu parser. Một số cách tạo iterator có thể được cấu hình để đóng parser khi iterator đóng; nếu parser cũng được khai báo riêng trong try-with-resources, cần kiểm soát việc đóng lặp và ownership theo API cụ thể của phiên bản đang dùng.
+When using MappingIterator, understand who owns the parser. Some ways of creating an iterator can be configured to close the parser when the iterator closes; if the parser is also declared separately in try-with-resources, manage double-closing and ownership according to the exact API of your version.
 
-Cách đơn giản là chọn một chủ sở hữu duy nhất cho parser và để iterator tuân theo hợp đồng đó. Nếu cần caller giữ nguồn mở, tắt AUTO_CLOSE_SOURCE trên parser trước khi tạo iterator và vẫn đóng parser/iterator theo đúng API.
+The simplest approach is assigning a single clear owner for the parser and making the iterator follow that contract. If the caller must keep the source open, disable AUTO_CLOSE_SOURCE on the parser before creating the iterator, while still closing the parser/iterator per API rules.
 
-Đối với một JSON array thông thường, vòng lặp token thủ công hoặc đọc một List<T> có thể rõ ràng hơn MappingIterator. Chọn API theo framing của dữ liệu.
+For a normal JSON array, a manual token loop or reading a List<T> can be clearer than MappingIterator. Choose the API matching the data's framing.
 
-## 13. Giới hạn tài nguyên khi đọc nguồn không tin cậy
+## 13. Resource Limits When Reading Untrusted Sources
 
-Streaming giúp giảm nhu cầu giữ toàn bộ document trong RAM, nhưng không tự động bảo vệ ứng dụng khỏi payload quá lớn hoặc độc hại.
+Streaming reduces the need to hold an entire document in RAM, yet does not automatically shield the application from oversized or malicious payloads.
 
-Cần xem xét:
+Consider:
 
-- Giới hạn tổng kích thước request/file.
-- Giới hạn số record và số phần tử trong array.
-- Giới hạn độ sâu lồng nhau.
-- Giới hạn kích thước string hoặc binary field.
-- Timeout khi đọc từ network.
-- Chính sách xử lý token không mong đợi.
-- Giới hạn thời gian xử lý từng record.
-- Hành vi khi handler chậm hơn tốc độ nguồn dữ liệu.
+- Limiting total request/file size.
+- Limiting record count and array element count.
+- Limiting nesting depth.
+- Limiting string or binary field sizes.
+- Timeouts when reading over networks.
+- Policy for handling unexpected tokens.
+- Per-record processing time limits.
+- Behavior when handlers are slower than source throughput.
 
-Jackson có các giới hạn stream read constraints trong những phiên bản hỗ trợ, có thể cấu hình qua StreamReadConstraints, chẳng hạn độ sâu lồng nhau và độ dài chuỗi/number. Ngoài giới hạn parser, ứng dụng vẫn cần giới hạn request ở HTTP server, gateway hoặc tầng upload.
+Jackson offers stream read constraints in supported versions, configurable via StreamReadConstraints for limits such as nesting depth and string/number lengths. Alongside parser limits, applications still need request limits at the HTTP server, gateway, or upload layer.
 
-Ví dụ cấu hình giới hạn đọc trong các phiên bản Jackson 2 có hỗ trợ:
+Example configuring read limits in supported Jackson 2 versions:
 
 ~~~java
 StreamReadConstraints constraints =
@@ -581,33 +581,33 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ~~~
 
-Các con số trên chỉ là ví dụ minh họa. Chọn giới hạn theo payload thực tế và phiên bản Jackson; không sao chép máy móc vào production.
+The numbers above are purely illustrative. Choose limits according to actual payloads and Jackson version; do not copy them blindly into production.
 
-## 14. Không chia sẻ parser giữa nhiều luồng
+## 14. Do Not Share a Parser Across Threads
 
-ObjectMapper và JsonFactory thường được cấu hình xong rồi tái sử dụng. JsonParser thì khác: nó có vị trí đọc, token hiện tại và trạng thái gắn với một nguồn cụ thể.
+ObjectMapper and JsonFactory are normally configured once and reused. JsonParser is different: it holds read position, current token, and state tied to a single specific source.
 
-Không làm:
+Do not do this:
 
 ~~~java
 static JsonParser sharedParser;
 ~~~
 
-Hai request dùng chung parser có thể làm vị trí đọc của nhau bị thay đổi, gây mất token, dữ liệu lẫn lộn hoặc lỗi khó tái hiện.
+Two requests sharing a parser can overwrite each other's read position, causing dropped tokens, mixed data, or hard-to-reproduce bugs.
 
-Quy tắc:
+Rules:
 
-- Một nguồn đọc có parser riêng.
-- Một parser chỉ được một luồng xử lý điều khiển tại một thời điểm.
-- Không giữ parser trong singleton để phục vụ nhiều request.
-- Đóng parser ngay khi thao tác đọc kết thúc.
-- Có thể tái sử dụng mapper/factory đã cấu hình, không tái sử dụng parser đã đóng.
+- Each read source gets its own parser.
+- A parser is controlled by only one execution thread at a time.
+- Never keep a parser in a singleton to serve multiple requests.
+- Close the parser as soon as reading finishes.
+- Configured mappers/factories may be reused; closed parsers may not.
 
-## 15. Kiểm thử vòng đời parser và nguồn
+## 15. Testing Parser and Source Lifecycles
 
-Không chỉ test dữ liệu trả về. Nên test xem nguồn có được đóng đúng theo policy hay không.
+Do not test only the returned data. Test whether sources are closed properly according to policy.
 
-Có thể tạo InputStream ghi nhận trạng thái close:
+You can create an InputStream that records close status:
 
 ~~~java
 class TrackingInputStream extends ByteArrayInputStream {
@@ -630,7 +630,7 @@ class TrackingInputStream extends ByteArrayInputStream {
 }
 ~~~
 
-Test caller giữ quyền sở hữu nguồn:
+Testing caller-owned source:
 
 ~~~java
 @Test
@@ -641,7 +641,7 @@ void parserCanCloseWithoutClosingCallerOwnedSource() throws Exception {
     try (JsonParser parser = mapper.getFactory().createParser(input)) {
         parser.disable(JsonParser.Feature.AUTO_CLOSE_SOURCE);
         while (parser.nextToken() != null) {
-            // Đọc hết document.
+            // Read the entire document.
         }
     }
 
@@ -652,7 +652,7 @@ void parserCanCloseWithoutClosingCallerOwnedSource() throws Exception {
 }
 ~~~
 
-Test parser đóng nguồn theo policy mặc định:
+Testing parser closing the source under default policy:
 
 ~~~java
 @Test
@@ -663,7 +663,7 @@ void parserClosesSourceWhenAutoCloseSourceIsEnabled() throws Exception {
     try (JsonParser parser = mapper.getFactory().createParser(input)) {
         assertTrue(parser.isEnabled(JsonParser.Feature.AUTO_CLOSE_SOURCE));
         while (parser.nextToken() != null) {
-            // Đọc hết document.
+            // Read the entire document.
         }
     }
 
@@ -671,88 +671,87 @@ void parserClosesSourceWhenAutoCloseSourceIsEnabled() throws Exception {
 }
 ~~~
 
-Ngoài test close, cần test:
+Beyond close checks, also test:
 
-- Parser được đóng khi deserialize ném exception.
-- Parser được đóng khi handler ném exception.
-- Đọc hết file và dừng sớm đều giải phóng tài nguyên.
-- Stream bị đóng từ bên ngoài tạo lỗi có thể xử lý.
-- Nguồn bị cắt giữa document không được coi là thành công.
-- Framework-managed stream không bị đóng sớm.
-- Cancellation/timeout của pipeline reactive giải phóng buffer đúng hợp đồng.
+- Parser is closed when deserialization throws an exception.
+- Parser is closed when the handler throws an exception.
+- Both reading to completion and stopping early release resources.
+- Externally closed streams produce handleable errors.
+- Sources truncated mid-document are not treated as successful.
+- Framework-managed streams are not closed prematurely.
+- Reactive pipeline cancellation/timeout releases buffers per contract.
 
-Test vòng đời nên kiểm tra đúng chủ sở hữu. Không nên chỉ kiểm tra close() được gọi một lần nếu API cho phép wrapper đóng lặp; quan trọng là tài nguyên không bị rò rỉ và không bị đóng trước khi consumer hoàn tất.
+Lifecycle tests should verify proper ownership. Do not merely assert that close() was called once if wrappers permit idempotent closes; what matters is that resources neither leak nor close before the consumer finishes.
 
-## 16. Các lỗi quản lý parser thường gặp
+## 16. Common Parser Management Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Không đóng parser | Buffer/tài nguyên giữ lâu, nguồn không được giải phóng | Dùng try-with-resources |
-| Đóng stream trước parser | Lần đọc tiếp theo thất bại | Đóng parser trước, stream sau |
-| Parser tự đóng stream của framework | Request/response pipeline bị kết thúc sớm | Tắt AUTO_CLOSE_SOURCE khi caller/framework sở hữu nguồn |
-| Tắt auto-close nhưng quên đóng stream | Rò rỉ file/socket | Ghi rõ caller là chủ sở hữu và đóng ở lớp mở nguồn |
-| Chia sẻ parser giữa request | Trạng thái token bị tranh chấp | Tạo parser riêng cho mỗi nguồn |
-| Gọi nextToken() dư | Bỏ qua field hoặc record | Quy định rõ helper nào tiến parser |
-| Dừng sớm rồi tái sử dụng parser sai trạng thái | Đọc nhầm phần còn lại | Chỉ tiếp tục khi biết ranh giới token |
-| Bắt lỗi rồi tiếp tục trên parser hỏng | Dữ liệu sai hoặc mất đồng bộ | Dừng/đưa record vào quarantine theo framing |
-| Dùng mapper mới cho mỗi record | Tốn chi phí và cấu hình không nhất quán | Tái sử dụng mapper, tạo parser riêng |
-| Đọc file lớn thành String trước khi parse | Tốn bộ nhớ và mất lợi ích streaming | Tạo parser trực tiếp từ File/InputStream |
+| Not closing the parser | Buffers/resources held too long, source not released | Use try-with-resources |
+| Closing stream before parser | Subsequent reads fail | Close parser first, stream second |
+| Parser auto-closing a framework-owned stream | Request/response pipeline terminates prematurely | Disable AUTO_CLOSE_SOURCE when caller/framework owns source |
+| Disabling auto-close and forgetting to close stream | File/socket leaks | Explicitly document caller ownership and close at the opening layer |
+| Sharing a parser across requests | Contended token state | Create a dedicated parser per source |
+| Extra nextToken() calls | Skipped fields or records | Clearly specify which helper advances the parser |
+| Stopping early then reusing parser in wrong state | Misreads remaining content | Continue only when token boundaries are known |
+| Catching errors and continuing on a broken parser | Corrupted data or desynchronization | Abort or quarantine records according to framing |
+| Creating a new mapper per record | High overhead and inconsistent config | Reuse mapper, create separate parsers |
+| Reading a large file into a String before parsing | High memory usage and loses streaming benefits | Create parser directly from File/InputStream |
 
-## 17. Quy trình thiết kế một luồng đọc
+## 17. Workflow for Designing a Reading Stream
 
 ~~~text
-Xác định nguồn và chủ sở hữu
+Identify source and owner
              |
              v
-Chọn File / InputStream / Reader
+Choose File / InputStream / Reader
              |
              v
-Tạo JsonParser từ JsonFactory
+Create JsonParser from JsonFactory
              |
              v
-Chọn AUTO_CLOSE_SOURCE phù hợp
+Choose appropriate AUTO_CLOSE_SOURCE setting
              |
              v
-Đọc token theo cấu trúc JSON
+Read tokens according to JSON structure
              |
              v
-Xử lý từng record hoặc subtree
+Process each record or subtree
              |
              v
-Đọc đến hết hoặc dừng có chủ đích
+Read to end or stop intentionally
              |
              v
-Đóng parser
+Close parser
              |
              v
-Đóng nguồn bởi đúng chủ sở hữu
+Close source by proper owner
 ~~~
 
-Trước khi triển khai, cần trả lời:
+Before implementing, answer:
 
-- Nguồn do ứng dụng, Jackson hay framework mở?
-- Parser có được phép đóng nguồn không?
-- Parser được tạo ở đâu và ai đóng?
-- Dữ liệu là một document, array, JSON Lines hay nhiều root value?
-- Có thể dừng sớm không, và phần còn lại có cần kiểm tra không?
-- Nếu lỗi giữa chừng, có thể tiếp tục hay phải hủy toàn bộ import?
-- Có giới hạn kích thước, độ sâu, số record và timeout không?
+- Who opens the source: application, Jackson, or framework?
+- Is the parser permitted to close the source?
+- Where is the parser created and who closes it?
+- Is the data a single document, array, JSON Lines, or multiple root values?
+- Is early stopping allowed, and must the remainder still be validated?
+- If an error occurs mid-stream, can processing continue or must the entire import abort?
+- Are size, depth, record count, and timeout limits configured?
 
-## 18. Nguyên tắc nên giữ
+## 18. Principles to Maintain
 
-1. Tạo một JsonParser riêng cho mỗi nguồn đọc.
-2. Dùng try-with-resources để parser luôn được đóng.
-3. Xác định rõ ai sở hữu InputStream/Reader.
-4. Dùng AUTO_CLOSE_SOURCE theo ownership; không để parser đóng nguồn do framework quản lý.
-5. Nếu tắt auto-close, caller phải đóng nguồn sau khi parser kết thúc.
-6. Không đóng ObjectMapper sau mỗi thao tác; mapper/factory có thể được tái sử dụng.
-7. Không chia sẻ parser giữa các request hoặc thread.
-8. Giữ quy ước rõ ràng về token hiện tại và việc gọi nextToken().
-9. Dùng skipChildren() khi cần bỏ qua subtree lớn.
-10. Kiểm tra framing và ranh giới record trước khi đọc nhiều document.
-11. Xử lý exception, timeout và cancellation để tài nguyên luôn được giải phóng.
-12. Đặt giới hạn kích thước, độ sâu và số record cho nguồn không tin cậy.
-13. Viết test xác nhận parser và nguồn được đóng đúng thời điểm.
+1. Create a dedicated JsonParser for each read source.
+2. Use try-with-resources so the parser is always closed.
+3. Explicitly clarify who owns the InputStream/Reader.
+4. Configure AUTO_CLOSE_SOURCE according to ownership; never let the parser close framework-managed sources.
+5. When auto-close is disabled, the caller must close the source after the parser finishes.
+6. Do not close ObjectMapper after every operation; mappers/factories are reusable.
+7. Never share a parser across requests or threads.
+8. Maintain clear conventions around current tokens and calling nextToken().
+9. Use skipChildren() to skip large subtrees.
+10. Verify framing and record boundaries before reading multiple documents.
+11. Handle exceptions, timeouts, and cancellation so resources are always freed.
+12. Enforce size, depth, and record-count limits for untrusted sources.
+13. Write tests verifying that parsers and sources close at the right time.
 
-Quản lý parser là quản lý cả trạng thái đọc lẫn quyền sở hữu nguồn dữ liệu. JsonParser phải được đóng sau khi hoàn tất, còn InputStream/Reader được đóng bởi thành phần có trách nhiệm theo hợp đồng. Khi dùng File do Jackson mở, parser thường có thể quản lý toàn bộ vòng đời; khi dùng stream do caller hoặc framework sở hữu, hãy cấu hình AUTO_CLOSE_SOURCE phù hợp và đóng nguồn ở đúng lớp. Một ownership rõ ràng giúp streaming vừa tiết kiệm bộ nhớ vừa an toàn trong ứng dụng chạy lâu dài.
-
+Managing a parser means managing both reading state and data-source ownership. JsonParser must be closed upon completion, while InputStream/Reader is closed by whichever component holds responsibility under the contract. When using a File opened by Jackson, the parser can normally manage the full lifecycle; when using a stream owned by a caller or framework, configure AUTO_CLOSE_SOURCE accordingly and close the source at the proper layer. Clear ownership keeps streaming both memory-efficient and safe in long-running applications.

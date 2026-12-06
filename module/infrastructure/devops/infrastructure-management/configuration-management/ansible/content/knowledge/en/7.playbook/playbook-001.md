@@ -1,81 +1,81 @@
-# Cấu trúc YAML của playbook, play và danh sách task trong Ansible
+# YAML Structure of Playbooks, Plays, and Task Lists in Ansible
 
-Ansible tự động hóa cấu hình hạ tầng thông qua các **playbook**: tệp YAML mô tả máy nào cần quản lý và những tác vụ nào cần thực hiện trên các máy đó. Thay vì đăng nhập từng máy để cài phần mềm, sửa tệp hay khởi động dịch vụ, người vận hành khai báo trạng thái mong muốn trong playbook, sau đó dùng Ansible để áp dụng cho nhóm máy được chọn từ inventory.
+Ansible automates infrastructure configuration through **playbooks**: YAML files that describe which machines need to be managed and which tasks should be executed on them. Instead of logging into each machine to install software, edit files, or start services, operators declare the desired state in a playbook and use Ansible to apply it to a group of hosts selected from the inventory.
 
-Để đọc, viết và kiểm tra playbook đúng, trước hết cần phân biệt ba cấp cấu trúc: **playbook → play → task**. Đây là nền tảng để tiếp tục học module, biến Jinja2, inventory, roles, collections, handlers và các cơ chế kiểm tra thay đổi trước khi chạy.
+To read, write, and validate playbooks properly, you first need to distinguish three structural levels: **playbook → play → task**. This is the foundation for learning modules, Jinja2 variables, inventory, roles, collections, handlers, and change-checking mechanisms before execution.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích playbook, play và task khác nhau thế nào và quan hệ giữa chúng.
-- Đọc đúng cấu trúc YAML gồm danh sách (sequence), đối tượng ánh xạ (mapping), lồng cấp và thụt dòng.
-- Viết một playbook có `hosts`, `gather_facts`, `vars` và `tasks`.
-- Nhận biết tác vụ gọi module Ansible qua tên đầy đủ của collection (FQCN).
-- Hiểu khi nào cần nhiều play, và vị trí của `handlers`, `pre_tasks`, `post_tasks` cùng các điều kiện ở cấp task.
-- Dùng `ansible-playbook --syntax-check`, `--list-hosts` và `--list-tasks` để kiểm tra trước khi thực thi.
+- Explain how a playbook, play, and task differ and how they relate to each other.
+- Correctly read YAML structures including lists (sequences), mappings, nesting, and indentation.
+- Write a playbook with `hosts`, `gather_facts`, `vars`, and `tasks`.
+- Recognize tasks that call Ansible modules via Fully Qualified Collection Names (FQCN).
+- Understand when multiple plays are needed, as well as the placement of `handlers`, `pre_tasks`, `post_tasks`, and task-level conditions.
+- Use `ansible-playbook --syntax-check`, `--list-hosts`, and `--list-tasks` to verify before execution.
 
-## 1. Ba cấp cấu trúc: playbook, play và task
+## 1. Three Structural Levels: Playbook, Play, and Task
 
-Một playbook là **tài liệu YAML có phần tử gốc là một danh sách các play**. Mỗi play chỉ ra tập host mục tiêu và những công việc cần chạy trên tập host đó. Trong một play, `tasks` là danh sách tác vụ theo trình tự khai báo.
+A playbook is a **YAML document whose root element is a list of plays**. Each play specifies a target host set and the work to run on those hosts. Within a play, `tasks` is a list of tasks in declared order.
 
 ```text
-playbook.yml                     # Một tệp playbook
+playbook.yml                     # A playbook file
 |
-+-- Play 1                      # Một phần tử của danh sách YAML gốc
++-- Play 1                      # An element of the root YAML list
 |   +-- name
-|   +-- hosts                   # Nhóm/host được chọn từ inventory
+|   +-- hosts                   # Groups/hosts selected from inventory
 |   +-- gather_facts, vars, ...
-|   +-- tasks                   # Danh sách các task
-|       +-- Task 1             # Gọi một module/action
+|   +-- tasks                   # List of tasks
+|       +-- Task 1             # Calls a module/action
 |       +-- Task 2
 |       +-- Task 3
 |
-+-- Play 2                      # Có thể chọn nhóm host khác
++-- Play 2                      # Can select a different host group
     +-- hosts
     +-- tasks
         +-- Task 1
         +-- Task 2
 ```
 
-| Cấp | Hình dạng dữ liệu YAML | Trách nhiệm |
+| Level | YAML Data Shape | Responsibility |
 | --- | --- | --- |
-| **Playbook** | Danh sách (`- ...`) ở cấp gốc. | Gom một hay nhiều play thành quy trình tự động hóa. |
-| **Play** | Một mapping nằm trong danh sách playbook. | Khai báo tập host và ngữ cảnh thực thi: quyền, biến, facts, tasks, handlers... |
-| **Task** | Một mapping nằm trong danh sách `tasks`. | Gọi một module/action với tham số, có thể có điều kiện, vòng lặp, đăng ký kết quả... |
+| **Playbook** | List (`- ...`) at the root level. | Groups one or more plays into an automation workflow. |
+| **Play** | A mapping inside the playbook list. | Declares the host set and execution context: privileges, variables, facts, tasks, handlers, etc. |
+| **Task** | A mapping inside the `tasks` list. | Calls a module/action with parameters; may include conditions, loops, registered results, etc. |
 
-Ví dụ tối giản:
+Minimal example:
 
 ```yaml
 ---
-- name: Kiem tra web servers
+- name: Check web servers
   hosts: web
   gather_facts: false
   tasks:
-    - name: Hien thi ten host hien tai
+    - name: Display current host name
       ansible.builtin.debug:
-        msg: "Dang xu ly {{ inventory_hostname }}"
+        msg: "Processing {{ inventory_hostname }}"
 ```
 
-Hãy đọc ví dụ **từ ngoài vào trong**:
+Let's read the example **from outside in**:
 
-1. `---` đánh dấu bắt đầu tài liệu YAML; có thể bỏ trong nhiều trường hợp, nhưng thường nên giữ để dễ đọc.
-2. Dấu `-` ở trước `name: Kiem tra web servers` bắt đầu **play thứ nhất** của playbook.
-3. `hosts: web` yêu cầu Ansible chọn các máy thuộc nhóm `web` từ inventory.
-4. `gather_facts: false` tắt bước thu thập thông tin máy đích tự động cho play này.
-5. `tasks:` mở ra **một danh sách**; dấu `-` ở dưới nó mở đầu một task.
-6. `ansible.builtin.debug` là tên module; `msg` là tham số của module.
-7. `{{ inventory_hostname }}` là biểu thức Jinja2 tham chiếu tên host hiện tại trong inventory.
+1. `---` marks the start of a YAML document; it can be omitted in many cases, though it is generally good practice to keep it for readability.
+2. The `-` before `name: Check web servers` starts the **first play** of the playbook.
+3. `hosts: web` instructs Ansible to select machines belonging to the `web` group from the inventory.
+4. `gather_facts: false` disables the automatic target host information gathering step for this play.
+5. `tasks:` opens **a list**; the `-` underneath it starts a task.
+6. `ansible.builtin.debug` is the module name; `msg` is a parameter of the module.
+7. `{{ inventory_hostname }}` is a Jinja2 expression referencing the current host name in the inventory.
 
-Lệnh `debug` trong ví dụ chỉ in thông báo. Playbook này không cần SSH để chạy module trên máy đích cho tác vụ `debug` đơn thuần, nhưng Ansible vẫn cần phân giải host từ inventory và có thể cần kết nối đối với các module khác hoặc bước thu thập facts nếu được bật.
+The `debug` command in the example only prints a message. This playbook does not need SSH to run the module on target machines for a simple `debug` task, though Ansible still needs to resolve hosts from the inventory and may require a connection for other modules or the fact-gathering step if enabled.
 
-## 2. Những quy tắc YAML quyết định cấu trúc
+## 2. YAML Rules That Govern Structure
 
-Ansible đọc playbook theo quy tắc YAML. **Thụt dòng là cú pháp**, không phải trang trí. Đặt sai một cấp có thể khiến task trở thành thuộc tính của play, khiến biến được hiểu sai hoặc làm parser báo lỗi.
+Ansible parses playbooks according to YAML rules. **Indentation is syntax**, not decoration. Misplacing a level by one indent can turn a task into a play attribute, cause variables to be misinterpreted, or trigger a parser error.
 
-### 2.1. Mapping và sequence
+### 2.1. Mappings and Sequences
 
-**Mapping** dùng các cặp khóa và giá trị `key: value`, chẳng hạn:
+A **mapping** uses `key: value` pairs, for example:
 
 ```yaml
 hosts: web
@@ -83,7 +83,7 @@ gather_facts: false
 become: true
 ```
 
-**Sequence** dùng các dấu `-` ở cùng cấp:
+A **sequence** uses `-` markers at the same indentation level:
 
 ```yaml
 - nginx
@@ -91,11 +91,11 @@ become: true
 - git
 ```
 
-Một playbook kết hợp cả hai: phần gốc là sequence của play; mỗi play là mapping; trường `tasks` chứa sequence các mapping task.
+A playbook combines both: the root is a sequence of plays; each play is a mapping; the `tasks` field contains a sequence of task mappings.
 
 ```yaml
 ---
-- name: Play dau tien
+- name: First play
   hosts: web
   tasks:
     - name: Task A
@@ -106,92 +106,92 @@ Một playbook kết hợp cả hai: phần gốc là sequence của play; mỗi
         msg: B
 ```
 
-Trong ví dụ trên có **một play và hai task**, vì chỉ có một dấu `-` ở cấp gốc, nhưng có hai dấu `-` nằm dưới `tasks:`.
+The example above contains **one play and two tasks**, because there is only one `-` at the root level, while there are two `-` markers under `tasks:`.
 
-### 2.2. Thụt dòng và dấu hai chấm
+### 2.2. Indentation and Colons
 
-Nên dùng **hai dấu cách cho mỗi cấp**, giữ nhất quán trong cả tệp. Không dùng tab để thụt dòng YAML.
+You should use **two spaces per level**, consistently throughout the entire file. Never use tabs for YAML indentation.
 
 ```yaml
 ---
-- name: Vi du thut dong dung
+- name: Proper indentation example
   hosts: all
   tasks:
-    - name: In thong bao
+    - name: Print message
       ansible.builtin.debug:
-        msg: "Xin chao"
+        msg: "Hello"
 ```
 
-Quan hệ cấp bậc ở đây là:
+The hierarchy here is:
 
-- `name`, `hosts`, `tasks` cùng cấp bên trong play.
-- `- name: In thong bao` nằm trong danh sách `tasks`.
-- `ansible.builtin.debug` là một khóa của task, ngang cấp với `name`.
-- `msg` là tham số bên trong module `ansible.builtin.debug`.
+- `name`, `hosts`, and `tasks` are at the same level inside the play.
+- `- name: Print message` is an item in the `tasks` list.
+- `ansible.builtin.debug` is a key of the task, at the same level as `name`.
+- `msg` is a parameter inside the `ansible.builtin.debug` module.
 
-Với mapping, thông thường cần dấu cách sau `:`. Dùng dấu nháy khi một chuỗi có ký tự đặc biệt dễ gây hiểu nhầm (như `:` theo sau bởi dấu cách hoặc `#`), hoặc khi muốn biểu diễn rõ một giá trị là chuỗi. Giá trị `true`/`false` dạng boolean phải được phân biệt với chuỗi `"true"`/`"false"`.
+For mappings, a space after `:` is normally required. Use quotes when a string contains special characters that can be misparsed (such as `:` followed by a space or `#`), or when you want to explicitly represent a value as a string. Boolean `true`/`false` values must be distinguished from the strings `"true"`/`"false"`.
 
-### 2.3. Comment, chuỗi và biểu thức Jinja2
+### 2.3. Comments, Strings, and Jinja2 Expressions
 
 ```yaml
 ---
-- name: Vi du YAML va Jinja2
+- name: YAML and Jinja2 example
   hosts: all
-  gather_facts: false  # Khong thu thap facts o dau play
+  gather_facts: false  # Do not gather facts at the start of the play
   vars:
     app_name: "website"
     app_port: 8080
   tasks:
-    - name: In cau hinh ung dung
+    - name: Print application configuration
       ansible.builtin.debug:
-        msg: "{{ app_name }} su dung cong {{ app_port }}"
+        msg: "{{ app_name }} uses port {{ app_port }}"
 ```
 
-Ở đây, `vars` là **mapping** đặt tên biến; `tasks` là **sequence** các tác vụ. `{{ ... }}` được Ansible dựng thành giá trị bằng Jinja2 tại thời điểm thích hợp. Khi một giá trị YAML bắt đầu trực tiếp bằng `{{`, nên đặt toàn bộ giá trị trong dấu nháy như ví dụ để YAML parser không hiểu nhầm dấu ngoặc nhọn.
+Here, `vars` is a **mapping** defining variable names; `tasks` is a **sequence** of tasks. `{{ ... }}` is evaluated into a value by Jinja2 at the appropriate time. When a YAML value starts directly with `{{`, wrap the entire value in quotes as shown in the example so the YAML parser does not misinterpret the curly braces.
 
-Không nên đặt mật khẩu, token hoặc khóa bí mật dạng văn bản rõ trong `vars` của playbook được lưu vào Git. Có thể quản lý thông tin nhạy cảm qua Ansible Vault hoặc cơ chế bí mật phù hợp của tổ chức.
+Avoid placing plaintext passwords, tokens, or secret keys in playbook `vars` committed to Git. Sensitive information should be managed via Ansible Vault or your organization's approved secrets mechanism.
 
-## 3. Cấu trúc đầy đủ của một play
+## 3. Complete Structure of a Play
 
-Trong một play, `hosts` là từ khóa trung tâm xác định tập máy. Các khóa khác điều chỉnh cách Ansible xử lý những máy đó.
+Within a play, `hosts` is the central keyword that identifies the host set. Other keywords control how Ansible handles those machines.
 
 ```yaml
 ---
-- name: Quan ly cac may chu web
+- name: Manage web servers
   hosts: web
   become: true
   gather_facts: true
   vars:
     package_name: nginx
   tasks:
-    - name: Dam bao goi web server da duoc cai
+    - name: Ensure the web server package is installed
       ansible.builtin.package:
         name: "{{ package_name }}"
         state: present
 ```
 
-Đây là ví dụ có thể **thay đổi hệ thống** khi chạy trên máy thật: `package` cài gói nếu còn thiếu và `become` yêu cầu nâng quyền. Không sử dụng ví dụ này trên production nếu chưa xác định inventory, quyền thực thi và quy trình triển khai.
+This is an example that can **modify the system** when run against real machines: `package` installs the package if missing, and `become` requests privilege escalation. Do not run this example in production without confirming the inventory, execution privileges, and deployment procedure.
 
-| Từ khóa trong play | Vai trò | Giá trị minh họa |
+| Play Keyword | Role | Example Value |
 | --- | --- | --- |
-| `name` | Tên mô tả play trong log. Khuyến nghị đặt rõ ý định. | `Quan ly cac may chu web` |
-| `hosts` | Host pattern chọn đối tượng từ inventory. | `web`, `all`, `web:&production` |
-| `gather_facts` | Có tự chạy bước lấy facts đầu play hay không. | `true`/`false` |
-| `remote_user` | Tên tài khoản kết nối khi không bị biến có ưu tiên cao hơn ghi đè. | `deploy` |
-| `become` | Bật cơ chế đổi/nâng quyền cho các task thuộc play. | `true` |
-| `become_user` | Danh tính đích khi nâng quyền. | `root` |
-| `vars` | Khai báo biến trong phạm vi play. | `package_name: nginx` |
-| `tasks` | Danh sách tác vụ chính của play. | `- name: ...` |
-| `handlers` | Danh sách tác vụ nhận thông báo từ `notify`. | `- name: Restart nginx` |
-| `pre_tasks`, `post_tasks` | Danh sách tác vụ chạy trước/sau các tác vụ chính theo quy tắc của Ansible. | `- name: ...` |
-| `roles` | Danh sách role được áp dụng trong play. | `- company.webserver` |
-| `serial` | Giới hạn số lượng hoặc tỷ lệ host được xử lý theo từng đợt. | `serial: 2` |
+| `name` | Descriptive name of the play in logs. Recommended to clearly state intent. | `Manage web servers` |
+| `hosts` | Host pattern selecting targets from inventory. | `web`, `all`, `web:&production` |
+| `gather_facts` | Whether to automatically run fact gathering at the start of the play. | `true`/`false` |
+| `remote_user` | Connection account name when not overridden by a higher-precedence variable. | `deploy` |
+| `become` | Enables privilege switching/escalation for tasks in the play. | `true` |
+| `become_user` | Target identity when escalating privileges. | `root` |
+| `vars` | Declares variables scoped to the play. | `package_name: nginx` |
+| `tasks` | Main task list of the play. | `- name: ...` |
+| `handlers` | List of tasks notified by `notify`. | `- name: Restart nginx` |
+| `pre_tasks`, `post_tasks` | Lists of tasks running before/after main tasks per Ansible execution rules. | `- name: ...` |
+| `roles` | List of roles applied in the play. | `- company.webserver` |
+| `serial` | Limits the number or percentage of hosts processed per batch. | `serial: 2` |
 
-Không phải mọi play đều cần khai báo tất cả từ khóa. Một play đơn giản có `hosts` và `tasks` có thể đã đủ. `name` không bắt buộc trong mọi trường hợp nhưng **nên có** ở cả play và task vì log dễ theo dõi hơn.
+Not every play needs to declare all keywords. A simple play with `hosts` and `tasks` can be sufficient. `name` is not strictly mandatory in all cases, but **should be included** on both plays and tasks to make logs easier to follow.
 
-### 3.1. `hosts` và inventory phối hợp thế nào?
+### 3.1. How Do `hosts` and Inventory Work Together?
 
-Một play không tự tạo danh sách máy. Nó dùng `hosts:` để chọn các tên host và nhóm từ inventory được Ansible nạp.
+A play does not invent a list of machines on its own. It uses `hosts:` to select host names and groups from the inventory loaded by Ansible.
 
 ```ini
 # inventory/hosts.ini
@@ -203,69 +203,69 @@ web02 ansible_host=192.0.2.12
 db01 ansible_host=192.0.2.21
 ```
 
-Với `hosts: web`, play chỉ nhắm tới `web01` và `web02`. `db01` có trong inventory nhưng không được chọn cho play đó. Nếu chạy thêm `--limit web01`, tập host được thu hẹp còn `web01`.
+With `hosts: web`, the play targets only `web01` and `web02`. `db01` is in the inventory but is not selected for that play. If you also pass `--limit web01`, the host set narrows down to `web01`.
 
-Việc được chọn **không đảm bảo kết nối sẽ thành công**: Ansible vẫn cần đúng giao thức, thông tin xác thực và các điều kiện thực thi module. Những IP trên thuộc dải tài liệu; hãy thay bằng địa chỉ thật khi dựng phòng lab.
+Being selected **does not guarantee the connection will succeed**: Ansible still requires the right protocol, credentials, and module execution prerequisites. The IPs above belong to a documentation range; replace them with real addresses when building a lab.
 
-### 3.2. Thu thập facts khi bắt đầu play
+### 3.2. Gathering Facts at the Start of a Play
 
-Mặc định, Ansible có thể thu thập facts về các host mục tiêu trước khi xử lý danh sách `tasks`. Facts cung cấp thông tin về hệ điều hành, mạng và một số thuộc tính khác cho điều kiện hoặc template.
+By default, Ansible can gather facts about target hosts before processing the `tasks` list. Facts provide information about the operating system, networking, and other attributes for conditionals or templates.
 
 ```yaml
-- name: Lay thong tin he thong
+- name: Gather system information
   hosts: web
   gather_facts: true
   tasks:
-    - name: Hien thi he dieu hanh
+    - name: Display operating system family
       ansible.builtin.debug:
         msg: "OS family: {{ ansible_facts['os_family'] }}"
 ```
 
-Khi chỉ cần thao tác độc lập với facts hoặc muốn làm ví dụ trên controller nhanh gọn, có thể đặt `gather_facts: false`. Nếu tắt thu thập facts, không nên tự giả định `ansible_facts['os_family']` đã tồn tại: một số facts có thể chỉ xuất hiện khi được thu thập riêng hoặc nạp từ cache.
+When operations do not depend on target host info or when running quick examples on the controller, you can set `gather_facts: false`. If fact gathering is disabled, do not assume `ansible_facts['os_family']` already exists: some facts may only appear if gathered explicitly or loaded from cache.
 
-### 3.3. Ngữ cảnh play áp dụng cho nhiều task
+### 3.3. Play Context Applies Across Multiple Tasks
 
-Các từ khóa như `become`, `remote_user` hoặc `vars` ở cấp play thường xác lập ngữ cảnh chung. Có thể ghi đè các **từ khóa** tương ứng tại cấp task:
+Keywords such as `become`, `remote_user`, or `vars` at the play level establish a shared context. You can override the corresponding **keywords** at the task level:
 
 ```yaml
-- name: Vi du quyen thuc thi
+- name: Execution privilege example
   hosts: web
   become: true
   tasks:
-    - name: Doc ten tai khoan khong nang quyen
+    - name: Read account name without privilege escalation
       ansible.builtin.command: id -un
       become: false
       changed_when: false
 
-    - name: Doc ten tai khoan nang quyen
+    - name: Read account name with privilege escalation
       ansible.builtin.command: id -un
       become: true
       changed_when: false
 ```
 
-**Giới hạn cần nhớ:** Biến Ansible có tên như `ansible_become` có thể có ưu tiên cao hơn từ khóa `become` trong task. Do đó, khi cần chắc chắn task chạy với quyền nào, phải xét cả inventory/host vars và biến được truyền lúc chạy.
+**Important limit to remember:** Ansible variables named like `ansible_become` can take higher precedence than the `become` keyword in a task. Therefore, when you need to be certain which privilege a task runs with, check both inventory/host vars and variables passed at runtime.
 
-## 4. Một task được viết như thế nào?
+## 4. How Is a Task Written?
 
-Một task thường gồm `name` và **một hành động Ansible chính** (module hoặc action plugin), kèm tham số và các từ khóa điều khiển tùy chọn.
+A task typically consists of `name` and **one primary Ansible action** (module or action plugin), along with parameters and optional control keywords.
 
 ```yaml
 tasks:
-  - name: Kiem tra tep cau hinh
+  - name: Check configuration file
     ansible.builtin.stat:
       path: /etc/hosts
     register: hosts_file
 
-  - name: In ket qua kiem tra
+  - name: Print check result
     ansible.builtin.debug:
-      msg: "Ton tai: {{ hosts_file.stat.exists }}"
+      msg: "Exists: {{ hosts_file.stat.exists }}"
 ```
 
-`ansible.builtin.stat` đọc thông tin tệp và lưu kết quả vào biến `hosts_file` qua `register`. Task thứ hai sử dụng biến đã đăng ký để in trạng thái. Cả hai đều nằm trong danh sách `tasks`, nhưng mỗi task gọi một module chính khác nhau.
+`ansible.builtin.stat` reads file metadata and stores the result in the `hosts_file` variable via `register`. The second task uses the registered variable to print the status. Both are in the `tasks` list, but each task invokes a different primary module.
 
-### 4.1. Ưu tiên tên module đầy đủ (FQCN)
+### 4.1. Prefer Fully Qualified Collection Names (FQCN)
 
-Tên `ansible.builtin.stat` có dạng:
+The name `ansible.builtin.stat` has the form:
 
 ```text
 ansible.builtin.stat
@@ -273,154 +273,154 @@ ansible.builtin.stat
  namespace collection  module
 ```
 
-FQCN (*Fully Qualified Collection Name*) chỉ rõ module thuộc collection nào. Với module có trong Ansible builtins, dùng tiền tố `ansible.builtin`; với module trong collections khác, tên có thể có dạng `vendor.collection.module`. Cách viết này giúp mã dễ đọc, dễ tra tài liệu và giảm nhầm lẫn khi các collection có module trùng tên.
+An FQCN (*Fully Qualified Collection Name*) specifies exactly which collection a module belongs to. For modules built into Ansible, use the `ansible.builtin` prefix; for modules in other collections, names take the form `vendor.collection.module`. This convention makes code easier to read, easier to look up in documentation, and reduces ambiguity when multiple collections have modules with the same name.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Bao dam thu muc ung dung ton tai
+- name: Ensure application directory exists
   ansible.builtin.file:
     path: /opt/example-app
     state: directory
     mode: "0755"
 ```
 
-Trong ví dụ này, `name`, `ansible.builtin.file` cùng là **các khóa của task**; còn `path`, `state`, `mode` là tham số của module `file`. Đặt `mode` trong nháy để giữ định dạng số quyền Unix; module trên có thể tạo hoặc sửa quyền thư mục khi chạy thật.
+In this example, `name` and `ansible.builtin.file` are **task keys**, while `path`, `state`, and `mode` are parameters of the `file` module. Quote `mode` to preserve the Unix permission numeric format; when executed for real, this module can create or modify the directory's permissions.
 
-### 4.2. Các từ khóa điều khiển thường gặp ở cấp task
+### 4.2. Common Task-Level Control Keywords
 
-| Từ khóa | Dùng khi | Ví dụ |
+| Keyword | Used When | Example |
 | --- | --- | --- |
-| `when` | Chạy task khi biểu thức điều kiện đúng. | `when: enable_service` |
-| `loop` | Lặp task trên danh sách phần tử. | `loop: ["nginx", "curl"]` |
-| `register` | Giữ kết quả task cho task sau. | `register: command_result` |
-| `changed_when` | Điều chỉnh cách Ansible kết luận trạng thái changed. | `changed_when: false` |
-| `failed_when` | Xác định điều kiện báo task thất bại. | `failed_when: result.rc != 0` |
-| `notify` | Phát thông báo tới một handler khi task báo changed. | `notify: Restart nginx` |
-| `tags` | Gắn nhãn task để chọn hoặc bỏ qua bằng CLI. | `tags: [config]` |
-| `become` | Điều chỉnh nâng quyền cho task. | `become: true` |
+| `when` | Run the task only when a conditional expression evaluates to true. | `when: enable_service` |
+| `loop` | Iterate the task over a list of items. | `loop: ["nginx", "curl"]` |
+| `register` | Save task output for subsequent tasks. | `register: command_result` |
+| `changed_when` | Customize how Ansible determines the `changed` state. | `changed_when: false` |
+| `failed_when` | Define the condition under which a task reports failure. | `failed_when: result.rc != 0` |
+| `notify` | Send a notification to a handler when the task reports `changed`. | `notify: Restart nginx` |
+| `tags` | Tag a task to select or skip via the CLI. | `tags: [config]` |
+| `become` | Adjust privilege escalation for the task. | `become: true` |
 
-Ví dụ vòng lặp chỉ in thông báo, không thay đổi máy:
+Loop example that only prints messages without modifying the machine:
 
 ```yaml
 tasks:
-  - name: In ten tung dich vu
+  - name: Print each service name
     ansible.builtin.debug:
-      msg: "Dich vu: {{ item }}"
+      msg: "Service: {{ item }}"
     loop:
       - nginx
       - ssh
 ```
 
-Ví dụ điều kiện:
+Conditional example:
 
 ```yaml
 vars:
   enable_report: true
 tasks:
-  - name: Bao cao khi duoc bat
+  - name: Report when enabled
     ansible.builtin.debug:
-      msg: "Da bat bao cao"
+      msg: "Reporting enabled"
     when: enable_report | bool
 ```
 
-`when` được viết bằng **biểu thức điều kiện trực tiếp**, thông thường không bọc toàn bộ trong `{{ ... }}`. Ngược lại, khi chèn giá trị của biến vào chuỗi `msg`, dùng `{{ ... }}` như các ví dụ trên.
+`when` is written as a **direct conditional expression**, normally without wrapping the entire expression in `{{ ... }}`. Conversely, when interpolating a variable's value into the `msg` string, use `{{ ... }}` as in the examples above.
 
-### 4.3. Task và idempotency
+### 4.3. Tasks and Idempotency
 
-Một yêu cầu quan trọng trong quản lý cấu hình là **idempotency**: chạy lại thao tác khai báo trạng thái mong muốn thường không nên tạo thêm thay đổi nếu trạng thái đã đúng.
+A key requirement in configuration management is **idempotency**: re-running an operation that declares a desired state should normally make no further changes if the state is already correct.
 
 ```yaml
-- name: Dam bao goi nginx co mat
+- name: Ensure nginx package is present
   ansible.builtin.package:
     name: nginx
     state: present
 ```
 
-Module `package` kiểm tra trạng thái gói và chỉ cài khi cần. Trong khi đó, `ansible.builtin.command` chạy một lệnh cụ thể và không tự biết lệnh ấy có làm thay đổi hệ thống hay không; vì vậy task `command` mặc định thường được báo `changed` nếu thực thi thành công, trừ khi có điều kiện hoặc hành vi điều chỉnh tương ứng.
+The `package` module checks the package state and installs it only when needed. Meanwhile, `ansible.builtin.command` executes an arbitrary command and cannot automatically know whether that command modified the system; thus a `command` task defaults to reporting `changed` upon successful execution unless adjusted by appropriate conditions or settings.
 
-Ví dụ, một lệnh chỉ đọc có thể khai báo:
+For example, a read-only command can be declared as:
 
 ```yaml
-- name: Xem tai khoan hien tai
+- name: Check current account
   ansible.builtin.command: id -un
   register: effective_user
   changed_when: false
 ```
 
-Trạng thái `ok`/`changed`/`failed` trong kết quả task là một phần quan trọng khi xác định playbook có thay đổi tài nguyên hay không; tuy nhiên nó còn phụ thuộc vào cách module và task báo trạng thái.
+The `ok`/`changed`/`failed` status in task results is an important indicator of whether a playbook modified resources, though it also depends on how the module and task report status.
 
-## 5. Khi playbook có nhiều play
+## 5. When a Playbook Has Multiple Plays
 
-Một playbook có thể điều phối **nhiều nhóm máy theo từng giai đoạn**. Ví dụ play thứ nhất kiểm tra máy web, play thứ hai kiểm tra máy database:
+A playbook can orchestrate **multiple machine groups in stages**. For example, the first play checks web servers, and the second play checks database servers:
 
 ```yaml
 ---
-- name: Kiem tra web servers
+- name: Check web servers
   hosts: web
   gather_facts: false
   tasks:
-    - name: In host web
+    - name: Print web host
       ansible.builtin.debug:
         msg: "WEB: {{ inventory_hostname }}"
 
-- name: Kiem tra database servers
+- name: Check database servers
   hosts: db
   gather_facts: false
   tasks:
-    - name: In host database
+    - name: Print database host
       ansible.builtin.debug:
         msg: "DB: {{ inventory_hostname }}"
 ```
 
-Dấu `-` ở trước `name: Kiem tra database servers` **cùng cấp** với dấu `-` của play đầu, nên chúng là hai play độc lập. Mỗi play có `hosts` và danh sách `tasks` riêng.
+The `-` before `name: Check database servers` is at the **same indentation level** as the `-` of the first play, making them two independent plays. Each play has its own `hosts` and `tasks` list.
 
-Ansible xử lý các play theo **thứ tự khai báo**. Trong từng play, Ansible thường chạy các task theo thứ tự trên từng host, nhưng có thể xử lý nhiều host song song tùy strategy, số `forks`, `serial` và cấu hình khác. Đừng suy diễn rằng Ansible luôn chạy hết mọi task trên `web01` rồi mới chuyển sang `web02`.
+Ansible processes plays in **declared order**. Within each play, Ansible typically runs tasks in order across hosts, though it can process multiple hosts in parallel depending on strategy, `forks`, `serial`, and other settings. Never assume Ansible always completes every task on `web01` before moving on to `web02`.
 
-Nếu một host xuất hiện trong nhiều nhóm, nó có thể tham gia nhiều play nếu khớp với `hosts` của từng play. Vì vậy, tên nhóm và pattern cần được kiểm tra rõ ràng, nhất là khi cùng playbook được dùng cho production và staging.
+If a host appears in multiple groups, it may participate in multiple plays if it matches each play's `hosts` pattern. Therefore, group names and patterns should be verified carefully, especially when the same playbook targets both production and staging.
 
-**Phân biệt:** một file YAML playbook chứa danh sách play; không thể biểu diễn nhiều play bằng cách viết nhiều khóa `hosts:` ở cùng một mapping rồi mong Ansible tự chạy từng phần. Muốn có nhiều play thì cần các phần tử `-` riêng ở cấp gốc.
+**Distinction:** a YAML playbook file contains a list of plays; you cannot represent multiple plays by writing multiple `hosts:` keys inside the same mapping and expecting Ansible to run each section separately. To have multiple plays, you need separate `-` elements at the root level.
 
-## 6. Những danh sách khác liên quan đến `tasks`
+## 6. Other Lists Related to `tasks`
 
-Khi playbook lớn hơn, cấu trúc play có thể có nhiều danh sách tác vụ với mục đích riêng.
+As playbooks grow, a play structure can include several task lists serving distinct purposes.
 
-### 6.1. `pre_tasks` và `post_tasks`
+### 6.1. `pre_tasks` and `post_tasks`
 
-`pre_tasks` khai báo các tác vụ chuẩn bị, `tasks` chứa phần xử lý chính, `post_tasks` chứa phần việc sau cùng theo trình tự play. Khi kết hợp với roles, thứ tự thực thi được Ansible quy định cụ thể; handlers có thể được kích hoạt tại các mốc trong play.
+`pre_tasks` declares preparatory tasks, `tasks` holds the main processing, and `post_tasks` holds final steps in the play sequence. When combined with roles, execution order is governed by Ansible's specific rules; handlers can be flushed at defined checkpoints in the play.
 
 ```yaml
-- name: Quy trinh quan ly may web
+- name: Web server management workflow
   hosts: web
   gather_facts: false
   pre_tasks:
-    - name: Kiem tra truoc khi xu ly
+    - name: Check before processing
       ansible.builtin.debug:
-        msg: "Bat dau {{ inventory_hostname }}"
+        msg: "Starting {{ inventory_hostname }}"
 
   tasks:
-    - name: Xu ly chinh
+    - name: Main processing
       ansible.builtin.debug:
-        msg: "Dang ap dung cong viec chinh"
+        msg: "Applying main work"
 
   post_tasks:
-    - name: Thong bao sau khi xu ly
+    - name: Notify after processing
       ansible.builtin.debug:
-        msg: "Hoan tat {{ inventory_hostname }}"
+        msg: "Completed {{ inventory_hostname }}"
 ```
 
-Ví dụ chỉ in thông báo để tập trung quan sát cấu trúc.
+The example only prints messages so you can focus on observing the structure.
 
-### 6.2. `handlers` và `notify`
+### 6.2. `handlers` and `notify`
 
-Handler là task đặc biệt được **thông báo** bởi một task khác và thường chỉ chạy khi task thông báo có trạng thái `changed`. Mẫu điển hình: khi file cấu hình dịch vụ thay đổi thì khởi động lại dịch vụ.
+A handler is a special task **notified** by another task and normally runs only when the notifying task reports `changed`. Classic pattern: when a service configuration file changes, restart the service.
 
 ```yaml
-- name: Cap nhat cau hinh web
+- name: Update web configuration
   hosts: web
   become: true
   tasks:
-    - name: Cap nhat file nginx
+    - name: Update nginx file
       ansible.builtin.template:
         src: templates/nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -434,59 +434,59 @@ Handler là task đặc biệt được **thông báo** bởi một task khác v
         state: restarted
 ```
 
-Đây là ví dụ triển khai **có thay đổi hệ thống**, cần sẵn template `templates/nginx.conf.j2`, quyền phù hợp và dịch vụ nginx trên máy đích. Trình tự `tasks` và `handlers` là hai danh sách riêng: handler thường được thực thi ở các điểm Ansible xử lý thông báo, không chạy ngay tại vị trí `notify` giống một task thông thường. Nhiều thông báo tới cùng handler trong một chu kỳ sẽ được gộp theo cơ chế handler.
+This is a deployment example that **modifies the system**, requiring the `templates/nginx.conf.j2` template, appropriate privileges, and the nginx service on the target host. `tasks` and `handlers` are two separate lists: handlers normally execute at Ansible's notification flush checkpoints rather than immediately at the `notify` line like a regular task. Multiple notifications to the same handler within one cycle are deduplicated by the handler mechanism.
 
-### 6.3. `block`, `rescue`, `always`
+### 6.3. `block`, `rescue`, and `always`
 
-Ở cấp task, `block` có thể chứa **một danh sách task con** để nhóm điều kiện, nâng quyền và cách xử lý lỗi. `rescue` và `always` cũng chứa danh sách task:
+At the task level, `block` can contain **a nested list of tasks** to group conditions, privilege escalation, and error handling. `rescue` and `always` also contain task lists:
 
 ```yaml
 tasks:
-  - name: Vi du nhom task
+  - name: Task group example
     block:
-      - name: Cong viec chinh
+      - name: Main work
         ansible.builtin.debug:
-          msg: "Xu ly"
+          msg: "Processing"
     rescue:
-      - name: Bao cao neu task trong block that bai
+      - name: Report if a task in the block failed
         ansible.builtin.debug:
-          msg: "Can dieu tra loi"
+          msg: "Error investigation required"
     always:
-      - name: Bao cao sau khoi
+      - name: Report after block
         ansible.builtin.debug:
-          msg: "Ket thuc khoi"
+          msg: "Block finished"
 ```
 
-`rescue` xử lý các task thất bại theo cơ chế block của Ansible, không thay thế mọi loại lỗi như host không thể kết nối hoặc sai cú pháp YAML. Ví dụ trên không tạo lỗi nên sẽ không chạy nhánh `rescue`.
+`rescue` handles failed tasks according to Ansible's block mechanism, and does not catch every error class such as unreachable hosts or YAML syntax errors. The example above produces no errors, so the `rescue` branch will not run.
 
-## 7. Thực hành: viết và chạy playbook đầu tiên trên localhost
+## 7. Hands-On Lab: Writing and Running Your First Playbook on Localhost
 
-Phần thực hành này **không cần SSH tới máy khác** và không chỉnh sửa hệ thống. Điều kiện: máy điều khiển Linux/macOS hoặc môi trường hỗ trợ có `ansible-core`, Python phù hợp và terminal Bash/Zsh.
+This lab **does not require SSH to another machine** and does not modify the system. Prerequisites: a Linux/macOS control machine or compatible environment with `ansible-core`, an appropriate Python version, and a Bash/Zsh terminal.
 
-### Bước 1 — Tạo thư mục thực hành
+### Step 1 — Create the lab directory
 
 ```bash
 mkdir -p ~/ansible-playbook-lab
 cd ~/ansible-playbook-lab
 ```
 
-### Bước 2 — Tạo tệp `intro.yml`
+### Step 2 — Create `intro.yml`
 
 ```bash
 cat > intro.yml <<'EOF'
 ---
-- name: Lam quen voi play, task va YAML
+- name: Get familiar with plays, tasks, and YAML
   hosts: localhost
   connection: local
   gather_facts: false
   vars:
-    greeting: "Xin chao Ansible"
+    greeting: "Hello Ansible"
   tasks:
-    - name: In ten host va thong diep
+    - name: Print host name and message
       ansible.builtin.debug:
-        msg: "{{ greeting }} tu {{ inventory_hostname }}"
+        msg: "{{ greeting }} from {{ inventory_hostname }}"
 
-    - name: Xem tai khoan thuc thi
+    - name: Check execution account
       ansible.builtin.command:
         argv:
           - id
@@ -494,73 +494,73 @@ cat > intro.yml <<'EOF'
       register: active_account
       changed_when: false
 
-    - name: In ten tai khoan vua kiem tra
+    - name: Print the checked account name
       ansible.builtin.debug:
-        msg: "Tai khoan: {{ active_account.stdout }}"
+        msg: "Account: {{ active_account.stdout }}"
 EOF
 ```
 
-Ba task có vai trò khác nhau: task đầu in biến Jinja2; task thứ hai chạy lệnh `id -un` trên localhost rồi ghi kết quả vào `active_account`; task cuối dùng kết quả để in tên tài khoản. `changed_when: false` phù hợp với lệnh kiểm tra chỉ đọc. Vì `hosts: localhost`, `connection: local` và `gather_facts: false`, bài thực hành không yêu cầu máy đích bên ngoài.
+The three tasks have different roles: the first prints a Jinja2 variable; the second runs `id -un` on localhost and records the output in `active_account`; the final task uses that result to print the account name. `changed_when: false` is appropriate for a read-only check command. Because of `hosts: localhost`, `connection: local`, and `gather_facts: false`, the lab requires no external target hosts.
 
-### Bước 3 — Kiểm tra cú pháp và đối tượng trước khi chạy
+### Step 3 — Check syntax and targets before running
 
 ```bash
-# Dấu phẩy ở 'localhost,' tạo danh sách inventory inline gồm một host.
+# The comma in 'localhost,' creates an inline inventory list with one host.
 ansible-playbook -i 'localhost,' intro.yml --syntax-check
 
-# Xem play sẽ chọn host nào.
+# See which hosts the play will select.
 ansible-playbook -i 'localhost,' intro.yml --list-hosts
 
-# Xem danh sách task có thể liệt kê tĩnh.
+# View the statically listable tasks.
 ansible-playbook -i 'localhost,' intro.yml --list-tasks
 ```
 
-`--syntax-check` giúp phát hiện một số lỗi cấu trúc, YAML và khai báo Ansible trước khi thực thi, nhưng **không chứng minh** kết nối, quyền, module hoặc trạng thái hạ tầng sẽ hợp lệ lúc chạy. `--list-hosts` giúp kiểm tra phạm vi. `--list-tasks` liệt kê các task có thể xác định khi phân tích; các task được nạp động bằng `include_tasks` có thể chưa hiện đầy đủ trong danh sách tĩnh.
+`--syntax-check` helps detect certain structural, YAML, and Ansible declaration errors before execution, but **does not prove** that connectivity, privileges, modules, or infrastructure state will be valid at runtime. `--list-hosts` verifies scope. `--list-tasks` lists tasks identifiable during parsing; tasks loaded dynamically via `include_tasks` may not appear completely in the static list.
 
-### Bước 4 — Chạy playbook
+### Step 4 — Run the playbook
 
 ```bash
 ansible-playbook -i 'localhost,' intro.yml
 ```
 
-Kỳ vọng đầu ra hiển thị tên localhost và tài khoản hệ điều hành của quá trình Ansible. Cuối lần chạy, phần `PLAY RECAP` thông thường cho biết các bộ đếm như `ok`, `changed`, `unreachable`, `failed` và `skipped`. Với ví dụ này, ba task đều là thao tác quan sát, nên dự kiến `changed=0` nếu chạy thành công.
+Expected output displays `localhost` and the OS account running the Ansible process. At the end of the run, `PLAY RECAP` normally reports counters such as `ok`, `changed`, `unreachable`, `failed`, and `skipped`. For this example, all three tasks are observational, so `changed=0` is expected upon success.
 
-### Bước 5 — Thay đổi cấu trúc có kiểm soát
+### Step 5 — Controlled structural variations
 
-Lần lượt thực hiện ba biến thể và quan sát kết quả trước khi sửa trở lại:
+Perform these three variations one at a time and observe the output before reverting:
 
-1. Đổi `greeting` thành `"Hoc cau truc playbook"`; chạy lại để xem Jinja2 lấy giá trị mới mà không cần thay đổi task.
-2. Thêm task `ansible.builtin.debug` ngay sau task đầu, giữ cùng cấp thụt dòng với các task khác; so sánh `--list-tasks` và `PLAY RECAP`.
-3. Thêm **play thứ hai** ở cuối file với `- name:` ở cấp gốc, `hosts: localhost`, `connection: local` và một task `debug`. Chạy `--list-hosts` để thấy hai play độc lập.
+1. Change `greeting` to `"Learning playbook structure"`; run again to see Jinja2 pick up the new value without modifying the task.
+2. Add an `ansible.builtin.debug` task right after the first task, keeping the same indentation level as the other tasks; compare `--list-tasks` and `PLAY RECAP`.
+3. Add a **second play** at the end of the file with `- name:` at the root level, `hosts: localhost`, `connection: local`, and one `debug` task. Run `--list-hosts` to see two independent plays.
 
-## 8. Những lỗi thường gặp khi viết playbook
+## 8. Common Errors When Writing Playbooks
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| `ERROR! Syntax Error while loading YAML` | Sai thụt dòng, dùng tab, thiếu dấu `:`, chuỗi có `:` chưa được nháy đúng. | Kiểm tra YAML theo cấp play → tasks → module → tham số, chạy `--syntax-check`. |
-| `A playbook must be a list of plays` hoặc thông báo tương đương | File có mapping gốc thay cho danh sách play. | Thêm dấu `-` trước mapping của play đầu tiên. |
-| `conflicting action statements` | Một task khai báo hai hành động/module chính không phù hợp. | Tách thành hai task độc lập trong danh sách `tasks`. |
-| Task bị coi là khóa của play | Dấu `-` của task thụt dòng sai hoặc thiếu `tasks:`. | Đưa task vào dưới `tasks:` và cùng cấp với các task còn lại. |
-| `couldn't resolve module/action` | Sai FQCN, thiếu collection, phiên bản không phù hợp hoặc tên module viết sai. | Kiểm tra `ansible-doc`, `ansible-galaxy collection list` và đường dẫn collection. |
-| `Could not match supplied host pattern` | `hosts` không khớp tên host/group hoặc inventory sai. | Kiểm tra `-i`, `ansible-inventory --graph` và `--list-hosts`. |
-| Biến chưa định nghĩa | Sai tên biến, sai scope hoặc dùng facts khi `gather_facts: false`. | Khai báo đúng biến hoặc chủ động thu thập facts cần thiết. |
-| Task `command` luôn báo `changed` | Module không tự suy ra thay đổi từ lệnh tùy ý. | Ưu tiên module mô tả trạng thái; dùng `changed_when` đúng ý nghĩa nếu chỉ đọc. |
-| Play chạy trên nhiều máy hơn dự kiến | `hosts: all`, nhóm quá rộng hoặc quên `--limit`. | Xác minh phạm vi bằng `--list-hosts` trước thao tác thay đổi. |
-| Handler không chạy | Không có task nào `notify` handler với trạng thái `changed`, hoặc sai tên thông báo. | Kiểm tra quan hệ `notify`–`handlers` và trạng thái task. |
+| `ERROR! Syntax Error while loading YAML` | Bad indentation, tabs used, missing `:`, unquoted string containing `:`. | Inspect YAML level by level (play → tasks → module → parameters) and run `--syntax-check`. |
+| `A playbook must be a list of plays` or equivalent | Root of file is a mapping instead of a list of plays. | Add `-` before the first play's mapping. |
+| `conflicting action statements` | A task declares two incompatible primary actions/modules. | Split into two independent tasks in the `tasks` list. |
+| Task treated as a play key | Task `-` is misindented or `tasks:` is missing. | Move the task under `tasks:` at the same level as the other tasks. |
+| `couldn't resolve module/action` | Wrong FQCN, missing collection, incompatible version, or misspelled module name. | Check `ansible-doc`, `ansible-galaxy collection list`, and collection paths. |
+| `Could not match supplied host pattern` | `hosts` does not match any host/group name or wrong inventory. | Check `-i`, `ansible-inventory --graph`, and `--list-hosts`. |
+| Undefined variable | Misspelled variable name, wrong scope, or using facts when `gather_facts: false`. | Declare the variable properly or explicitly gather required facts. |
+| `command` task always reports `changed` | Module does not infer state changes from arbitrary commands. | Prefer state-declarative modules; use `changed_when` appropriately for read-only commands. |
+| Play runs on more hosts than expected | `hosts: all`, overly broad group, or forgot `--limit`. | Verify scope with `--list-hosts` before making changes. |
+| Handler does not run | No task notified the handler with `changed` status, or mismatched notification name. | Check `notify`–`handlers` mapping and task status. |
 
-Một lỗi cấu trúc điển hình là viết:
+A classic structural mistake is writing:
 
 ```yaml
-# SAI: tasks la mapping, khong phai danh sach task.
+# WRONG: tasks is a mapping, not a list of tasks.
 ---
 - hosts: localhost
   tasks:
-    name: In thong bao
+    name: Print message
     ansible.builtin.debug:
-      msg: "Xin chao"
+      msg: "Hello"
 ```
 
-Phiên bản đúng:
+Correct version:
 
 ```yaml
 ---
@@ -568,41 +568,41 @@ Phiên bản đúng:
   connection: local
   gather_facts: false
   tasks:
-    - name: In thong bao
+    - name: Print message
       ansible.builtin.debug:
-        msg: "Xin chao"
+        msg: "Hello"
 ```
 
-Khác biệt nằm ở dấu `-` trước `name` của task. Danh sách task là yêu cầu cấu trúc quan trọng; sửa giá trị `msg` không giúp khắc phục lỗi thiếu dấu `-`.
+The difference lies in the `-` before `name` of the task. A task list is a strict structural requirement; editing the `msg` value will not fix a missing `-`.
 
-## 9. Kiểm tra playbook trước khi vận hành nhiều máy
+## 9. Checking Playbooks Before Operating on Multiple Hosts
 
-Khi chuyển từ ví dụ localhost sang quản lý nhiều host, nên kiểm tra theo thứ tự từ cấu trúc đến tác động:
+When moving from localhost examples to managing multiple hosts, validate in order from structure to impact:
 
-1. **Cú pháp và khả năng phân tích:** `ansible-playbook -i inventory/hosts.ini site.yml --syntax-check`.
-2. **Phạm vi máy:** `ansible-playbook -i inventory/hosts.ini site.yml --limit staging --list-hosts`.
-3. **Danh sách task:** `ansible-playbook -i inventory/hosts.ini site.yml --limit staging --list-tasks`.
-4. **Mô phỏng thay đổi khi module hỗ trợ:** `ansible-playbook -i inventory/hosts.ini site.yml --limit staging --check --diff`.
-5. **Thực thi trong môi trường thử nghiệm được phép:** chạy playbook thật, kiểm tra `PLAY RECAP` và kết quả dịch vụ.
+1. **Syntax and parseability:** `ansible-playbook -i inventory/hosts.ini site.yml --syntax-check`.
+2. **Host scope:** `ansible-playbook -i inventory/hosts.ini site.yml --limit staging --list-hosts`.
+3. **Task list:** `ansible-playbook -i inventory/hosts.ini site.yml --limit staging --list-tasks`.
+4. **Change simulation where modules support it:** `ansible-playbook -i inventory/hosts.ini site.yml --limit staging --check --diff`.
+5. **Execution in an authorized test environment:** run the real playbook, verify `PLAY RECAP` and service outcomes.
 
-`--check` là chế độ kiểm tra thay đổi dự kiến nhưng mức hỗ trợ phụ thuộc module; `--diff` có thể hiển thị nội dung cấu hình nhạy cảm. Một số task vẫn cần kết nối tới host, có thể phụ thuộc trạng thái hệ thống hoặc không hoạt động giống lần chạy thật. Do đó, cần kiểm tra module cụ thể và bảo vệ log. Nếu playbook dùng Ansible Vault hoặc secret manager, chỉ cung cấp bí mật thông qua cơ chế đã được phê duyệt.
+`--check` simulates expected changes, though support depends on each module; `--diff` can display sensitive configuration contents. Some tasks still require connecting to hosts, may depend on existing system state, or may behave differently from a real run. Therefore, verify specific module behavior and protect logs. If a playbook uses Ansible Vault or a secrets manager, supply secrets only through approved mechanisms.
 
-Các bước trên giúp phát hiện nhầm inventory hoặc nhầm play/task sớm. Với triển khai production, còn cần cơ chế kiểm soát quyền SSH/`become`, giới hạn đợt triển khai bằng `serial` khi phù hợp, quy trình phê duyệt và phương án khôi phục.
+These steps help catch inventory mistakes or misconfigured plays/tasks early. For production deployments, you also need SSH/`become` access controls, batch limits via `serial` where appropriate, an approval process, and a rollback plan.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-1. Vì sao phần tử gốc của một playbook là danh sách, dù file chỉ có một play?
-2. Trong một play, `hosts` khác `tasks` ở điểm nào?
-3. Dấu `-` trước `name` của play và dấu `-` trước `name` của task khác nhau thế nào về độ thụt dòng?
-4. Trong `ansible.builtin.copy:`, các khóa `src` và `dest` thuộc module hay thuộc play?
-5. Nếu cùng một playbook cần chạy riêng trên `web` và `db`, có thể thiết kế YAML ra sao?
-6. `gather_facts: false` ảnh hưởng gì tới biểu thức dùng `ansible_facts`?
-7. Vì sao `--syntax-check` thành công chưa bảo đảm playbook có thể chạy trên production?
-8. Khi nào `notify` thường khiến handler được chạy?
+1. Why is the root element of a playbook a list even if the file contains only one play?
+2. Within a play, how does `hosts` differ from `tasks`?
+3. How do the `-` before a play's `name` and the `-` before a task's `name` differ in indentation?
+4. In `ansible.builtin.copy:`, do the `src` and `dest` keys belong to the module or to the play?
+5. If a single playbook needs to run separately on `web` and `db`, how can the YAML be structured?
+6. How does `gather_facts: false` affect expressions referencing `ansible_facts`?
+7. Why does a passing `--syntax-check` not guarantee a playbook will succeed in production?
+8. When does `notify` typically cause a handler to run?
 
-**Gợi ý trả lời:** (1) Vì playbook được Ansible mô hình hóa là một sequence các play; (2) `hosts` chọn phạm vi, `tasks` liệt kê công việc; (3) play ở cấp gốc, task lồng dưới `tasks:`; (4) là tham số module; (5) hai play riêng hoặc pattern phù hợp tùy mục đích; (6) facts có thể chưa được thu thập; (7) còn kết nối, quyền và trạng thái hạ tầng; (8) khi task thông báo có trạng thái `changed` và đến điểm xử lý handler.
+**Suggested Answers:** (1) Because Ansible models a playbook as a sequence of plays; (2) `hosts` selects scope while `tasks` lists operations; (3) the play is at root level while tasks are nested under `tasks:`; (4) they are module parameters; (5) two separate plays or an appropriate pattern depending on the goal; (6) facts may not have been gathered yet; (7) connectivity, privileges, and infrastructure state still matter; (8) when the notifying task reports `changed` and execution reaches a handler flush point.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Intro to playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_intro.html)
 - [Ansible — Playbook syntax](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html)

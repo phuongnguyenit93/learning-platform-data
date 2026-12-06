@@ -1,52 +1,52 @@
-# Kiểm tra commit, hủy và xung đột khóa lạc quan
+# Testing Commit, Cancellation, and Optimistic Locking Conflicts
 
-Trong **Spring Web Flow**, một quy trình nhiều bước có thể giữ entity JPA trong persistence context qua nhiều request. Người dùng có thể chỉnh sửa thông tin, xem lại, quay về sửa tiếp rồi mới xác nhận. Khi flow kết thúc, ứng dụng phải bảo đảm thay đổi được lưu đúng lúc; nếu người dùng hủy, thay đổi chưa xác nhận không được ghi xuống database; nếu một người khác đã sửa cùng bản ghi, hệ thống phải phát hiện xung đột và bảo vệ dữ liệu mới hơn.
+In **Spring Web Flow**, a multi-step workflow can hold a JPA entity inside a persistence context across multiple requests. Users can edit fields, review them, go back to make adjustments, and only then confirm. When the flow ends, the application must ensure changes persist at the right time; if the user cancels, uncommitted changes must not be written to the database; if someone else modified the same record in the meantime, the system must detect the conflict and protect the newer data.
 
-Với mô hình **Flow-Managed Persistence Context (FMPC)**, `JpaFlowExecutionListener` giữ một `EntityManager` gắn với flow execution và commit khi flow đi đến end-state có `commit="true"`. Cơ chế này thường kết hợp với optimistic locking bằng `@Version`. Vì vậy, kiểm thử cần chứng minh được ba hành vi độc lập:
+Under the **Flow-Managed Persistence Context (FMPC)** model, `JpaFlowExecutionListener` keeps an `EntityManager` attached to the flow execution and commits when the flow reaches an end-state marked `commit="true"`. This mechanism is commonly paired with optimistic locking via `@Version`. Accordingly, tests must prove three independent behaviors:
 
-1. **Commit:** thay đổi chỉ xuất hiện trong database sau khi flow kết thúc ở commit end-state.
-2. **Cancel:** thay đổi chưa commit bị loại bỏ khi flow kết thúc ở end-state không commit.
-3. **Conflict:** hai flow cùng sửa một entity từ một version cũ; flow commit sau phải nhận xung đột thay vì ghi đè thay đổi đã commit trước.
+1. **Commit:** changes appear in the database only after the flow finishes at a committing end-state.
+2. **Cancel:** uncommitted changes are discarded when the flow ends at a non-committing end-state.
+3. **Conflict:** two flows edit the same entity from an older version; the later-committing flow receives a conflict rather than overwriting the earlier committed changes.
 
-Bài học thuộc chương **Kiểm thử tích hợp**, tập trung vào thiết kế fixture, gắn `JpaFlowExecutionListener` vào flow test, kiểm tra dữ liệu bằng persistence context mới, mô phỏng hai execution đồng thời, xác minh rollback và xây dựng đường xử lý cho người dùng khi dữ liệu đã thay đổi.
+This lesson belongs to the **Integration Testing** chapter and focuses on fixture design, attaching `JpaFlowExecutionListener` to flow tests, inspecting data via a fresh persistence context, simulating two concurrent executions, verifying rollbacks, and building a recovery path for users when data has changed.
 
-## 1. Hành vi cần kiểm thử của flow-managed persistence
+## 1. Behavior of Flow-Managed Persistence That Must Be Tested
 
-FMPC tạo persistence context khi flow bắt đầu, giữ context đó trong `flowScope`, bind context vào thread khi xử lý một request và unbind khi flow tạm dừng. Khi flow kết thúc:
+FMPC creates a persistence context when the flow starts, stores it in `flowScope`, binds it to the thread while processing a request, and unbinds it when the flow pauses. When the flow ends:
 
-- End-state có `commit="true"` yêu cầu listener commit các thay đổi trong transaction.
-- End-state không có `commit="true"` kết thúc flow mà không yêu cầu listener commit.
-- Sau khi kết thúc, listener unbind và đóng persistence context.
+- An end-state with `commit="true"` tells the listener to commit changes inside a transaction.
+- An end-state without `commit="true"` ends the flow without asking the listener to commit.
+- After completion, the listener unbinds and closes the persistence context.
 
-Các thao tác dữ liệu trung gian nên chạy non-transactional hoặc trong read-only transaction phù hợp với JPA transaction manager/provider. Một transaction read-write riêng được commit ở giữa flow có thể làm thay đổi database ngay cả khi người dùng chọn Hủy sau đó.
+Intermediate data operations should run non-transactionally or inside read-only transactions compatible with the JPA transaction manager/provider. A separate read-write transaction committed mid-flow can mutate the database even if the user later clicks Cancel.
 
 ```mermaid
 flowchart TD
-    A["Flow bắt đầu"] --> B["JpaFlowExecutionListener tạo EntityManager"]
-    B --> C["Tải entity và chỉnh sửa qua nhiều request"]
+    A["Flow starts"] --> B["JpaFlowExecutionListener creates EntityManager"]
+    B --> C["Load entity and edit across multiple requests"]
     C --> D{"End-state"}
     D -->|"commit=true"| E["Transaction + flush + commit"]
-    D -->|"không commit"| F["Đóng context, bỏ thay đổi chưa commit"]
-    E --> G["Đóng EntityManager"]
-    F --> H["Database giữ dữ liệu đã commit trước đó"]
-    G --> I["Flow kết thúc"]
+    D -->|"no commit"| F["Close context, discard uncommitted changes"]
+    E --> G["Close EntityManager"]
+    F --> H["Database retains previously committed data"]
+    G --> I["Flow ends"]
     H --> I
 ```
 
-**Một test chỉ kiểm tra flow tới đúng end-state là chưa đủ.** Cần đọc lại database sau khi execution kết thúc để xác nhận kết quả persistence.
+**A test checking only that the flow reached the right end-state is insufficient.** You must re-read the database after the execution finishes to verify the persistence outcome.
 
-## 2. Chuẩn bị đúng cấu hình trước khi viết test
+## 2. Preparing the Right Configuration Before Writing Tests
 
-Flow cần khai báo persistence context:
+The flow must declare a persistence context:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
     <persistence-context />
-    <!-- states, transitions và end-states -->
+    <!-- states, transitions, and end-states -->
 </flow>
 ```
 
-`FlowExecutor` của test phải gắn `JpaFlowExecutionListener` với đúng `EntityManagerFactory` và `PlatformTransactionManager`:
+The test's `FlowExecutor` must attach `JpaFlowExecutionListener` with the exact `EntityManagerFactory` and `PlatformTransactionManager`:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -63,13 +63,13 @@ Flow cần khai báo persistence context:
 </bean>
 ```
 
-Trong test, điều quan trọng là listener thật phải chạy. Nếu test chỉ dùng mock service trả về entity giả mà không gắn listener, nó không kiểm tra được commit/cancel lifecycle của FMPC.
+In tests, the real listener must execute. If a test only uses a mock service returning fake entities without attaching the listener, it fails to test FMPC's commit/cancel lifecycle.
 
-Các service/repository được flow gọi phải dùng cùng persistence unit. DAO Spring-managed với `@PersistenceContext` có thể sử dụng `EntityManager` hiện hành đã được listener bind. Không tạo một `EntityManager` độc lập trong service rồi kỳ vọng thay đổi đó tự thuộc FMPC.
+Services/repositories invoked by the flow must share the same persistence unit. A Spring-managed DAO using `@PersistenceContext` can use the active `EntityManager` bound by the listener. Do not create an independent `EntityManager` in a service and expect its changes to belong to FMPC.
 
-## 3. Entity mẫu có optimistic version
+## 3. Sample Entity with Optimistic Version
 
-Dùng một entity nhỏ để kiểm tra kết quả có thể quan sát rõ:
+Use a small entity so outcomes can be clearly observed:
 
 ```java
 package com.example.booking;
@@ -129,13 +129,13 @@ public class Booking {
 }
 ```
 
-Ví dụ dùng `javax.persistence` để phù hợp với Spring Web Flow 2.5.x và thế hệ JPA tương ứng. `@Version` có thể dùng một trong các kiểu số nguyên được JPA hỗ trợ; `Long` phù hợp cho ví dụ này. Mỗi entity chỉ nên có một version attribute, được khai báo ở entity root hoặc mapped superclass. Persistence provider tự tăng version khi ghi entity; ứng dụng không được tự gán version như một field form thông thường.
+The example uses `javax.persistence` to match Spring Web Flow 2.5.x and its corresponding JPA generation. `@Version` can use any numeric type supported by JPA; `Long` fits this example well. Each entity should have only one version attribute, declared on the root entity or mapped superclass. The persistence provider increments the version automatically when writing the entity; the application must never assign `version` like an ordinary form field.
 
-Không bind `version` trực tiếp từ HTTP request. Version là dữ liệu kiểm soát đồng thời do persistence provider quản lý.
+Never bind `version` directly from an HTTP request. Version is concurrency-control metadata managed by the persistence provider.
 
-## 4. Flow mẫu có nhánh xác nhận và hủy
+## 4. Sample Flow with Confirm and Cancel Branches
 
-Flow đặt phòng dưới đây tải entity managed, áp dụng các field được phép sửa rồi cho người dùng xem lại:
+The booking flow below loads a managed entity, applies permitted edits, and lets the user review:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -184,7 +184,7 @@ Flow đặt phòng dưới đây tải entity managed, áp dụng các field đ�
 </flow>
 ```
 
-`bookingAction.apply` chỉ chép các field hợp lệ từ DTO vào entity đang managed. Ví dụ action kế thừa `MultiAction` để dùng helper `success()`:
+`bookingAction.apply` simply copies valid fields from the DTO onto the managed entity. An action extending `MultiAction` to use the `success()` helper:
 
 ```java
 import org.springframework.webflow.action.MultiAction;
@@ -207,26 +207,26 @@ public class BookingAction extends MultiAction {
 }
 ```
 
-Action này không mở transaction read-write riêng. Listener vẫn sở hữu persistence context và quyết định commit ở end-state. Nếu service/action được gắn `@Transactional` mặc định ở cấp class, cần xem lại transaction boundary để tránh commit sớm.
+This action does not open its own read-write transaction. The listener still owns the persistence context and decides when to commit at the end-state. If a service/action is annotated with class-level default `@Transactional`, review transaction boundaries to avoid premature commits.
 
-## 5. Tách test flow, test persistence và test HTTP
+## 5. Separating Flow Tests, Persistence Tests, and HTTP Tests
 
-Một bộ test tốt kiểm tra đúng tầng:
+A good test suite tests each layer appropriately:
 
-| Tầng | Mục tiêu | Công cụ thường dùng |
+| Layer | Objective | Common Tools |
 | --- | --- | --- |
-| Unit test action/service | Field được áp dụng đúng, rule nghiệp vụ đúng | JUnit, mock |
-| Flow execution test | Event dẫn tới đúng state/end-state, nhánh confirm/cancel đúng | `AbstractXmlFlowExecutionTests`, `MockExternalContext` |
-| JPA integration test | Commit, rollback và version check tác động lên database thật | JPA provider, transaction manager, test database |
-| MVC/HTTP integration test | Request đi qua adapter, redirect và thông báo conflict được hiển thị | MockMvc hoặc servlet container |
+| Action/service unit test | Fields are applied properly, business rules hold | JUnit, mocks |
+| Flow execution test | Events lead to right states/end-states, confirm/cancel branches work | `AbstractXmlFlowExecutionTests`, `MockExternalContext` |
+| JPA integration test | Commit, rollback, and version checks affect the real database | JPA provider, transaction manager, test database |
+| MVC/HTTP integration test | Requests go through adapter, redirects, and conflict messages render | MockMvc or servlet container |
 
-Không thay test persistence bằng mock `EntityManager` nếu mục tiêu là xác nhận optimistic locking. Cần có JPA provider và database thực hiện câu lệnh update với điều kiện version.
+Do not replace persistence tests with a mocked `EntityManager` when the goal is verifying optimistic locking. You need a real JPA provider and database executing version-checked updates.
 
-## 6. Gắn JpaFlowExecutionListener vào flow execution test
+## 6. Attaching `JpaFlowExecutionListener` to Flow Execution Tests
 
-Spring Web Flow cung cấp `AbstractXmlFlowExecutionTests` để kiểm tra flow XML. Test base này có `setFlowExecutionListener(...)` và `setFlowExecutionListeners(...)` để gắn listener vào execution do test tạo.
+Spring Web Flow provides `AbstractXmlFlowExecutionTests` to test XML flows. This base class offers `setFlowExecutionListener(...)` and `setFlowExecutionListeners(...)` to attach listeners to test-created executions.
 
-Ví dụ khung test:
+Skeleton test example:
 
 ```java
 public class BookingFlowPersistenceTests
@@ -264,13 +264,13 @@ public class BookingFlowPersistenceTests
 }
 ```
 
-Đây là khung tích hợp: các field `EntityManagerFactory`, transaction manager và bean nghiệp vụ phải được khởi tạo từ test fixture thật hoặc inject từ Spring test context. Cấu hình listener phải dùng đúng cặp factory/transaction manager mà repository dùng.
+This is an integration skeleton: `EntityManagerFactory`, the transaction manager, and business beans must be initialized from a real test fixture or injected from a Spring test context. The listener configuration must use the exact factory/transaction manager pair used by the repository.
 
-Nếu chỉ kiểm tra flow path mà chưa cần JPA, có thể đăng ký stub service. Nhưng các test trong bài này phải dùng listener và persistence provider thật để kiểm chứng database.
+When testing only flow paths without JPA, stub services work fine. However, the tests in this lesson require the real listener and persistence provider to verify database effects.
 
-## 7. Seed dữ liệu và đọc lại bằng persistence context mới
+## 7. Seeding Data and Re-Reading with a Fresh Persistence Context
 
-Tạo dữ liệu ban đầu trong một transaction độc lập. Ví dụ dưới đây giả định test persistence unit dùng resource-local transaction; nếu dự án dùng JTA, hãy tạo fixture bằng transaction manager của test thay cho `EntityTransaction` trực tiếp:
+Seed initial data in an independent transaction. The example below assumes a resource-local test persistence unit; if using JTA, seed fixtures via the test's transaction manager rather than `EntityTransaction` directly:
 
 ```java
 private void seedBooking(Long id, String guestName, int guestCount) {
@@ -294,7 +294,7 @@ private void seedBooking(Long id, String guestName, int guestCount) {
 }
 ```
 
-Khi xác minh kết quả, hãy mở persistence context mới và trả về snapshot đơn giản:
+When verifying results, open a fresh persistence context and return a simple snapshot:
 
 ```java
 private BookingSnapshot readBooking(Long id) {
@@ -322,9 +322,9 @@ private BookingSnapshot readBooking(Long id) {
 }
 ```
 
-`BookingSnapshot` chỉ chứa giá trị cần assert, không giữ entity managed; đây là DTO bất biến nhỏ với constructor và getter cho `guestName`, `guestCount`, `version`. Đọc bằng context mới tránh trường hợp first-level cache trả lại object cũ trong bộ nhớ và khiến test tưởng database đã được cập nhật.
+`BookingSnapshot` holds only values needed for assertions, not a managed entity; it is a small immutable DTO with a constructor and getters for `guestName`, `guestCount`, and `version`. Reading via a fresh context avoids first-level cache hits returning stale in-memory objects and misleading tests into thinking the database updated.
 
-Ví dụ cấu trúc DTO:
+DTO structure example:
 
 ```java
 public final class BookingSnapshot {
@@ -344,18 +344,18 @@ public final class BookingSnapshot {
 }
 ```
 
-## 8. Test xác nhận: chỉ commit khi tới commit end-state
+## 8. Confirm Test: Commit Only When Reaching a Committing End-State
 
-Kịch bản:
+Scenario:
 
-1. Seed booking có `guestCount = 2`.
-2. Khởi động flow với `bookingId`.
-3. Thay đổi form thành `guestCount = 4`.
-4. Gửi event `review`, flow áp dụng thay đổi lên entity managed và dừng ở `reviewBooking`.
-5. Gửi event `confirm`, flow kết thúc tại `confirmed` có `commit="true"`.
-6. Đọc booking bằng persistence context mới.
+1. Seed booking with `guestCount = 2`.
+2. Start flow with `bookingId`.
+3. Update form to `guestCount = 4`.
+4. Send `review` event; flow applies edits to the managed entity and pauses at `reviewBooking`.
+5. Send `confirm` event; flow ends at `confirmed` with `commit="true"`.
+6. Read booking using a fresh persistence context.
 
-Ví dụ điều khiển flow:
+Flow driving example:
 
 ```java
 public void testConfirmCommitsManagedChanges() {
@@ -392,21 +392,21 @@ public void testConfirmCommitsManagedChanges() {
 }
 ```
 
-Test cần xác nhận cả outcome và database. Việc flow tới `confirmed` chỉ chứng minh điều hướng; giá trị `guestCount` và version đọc từ context mới mới chứng minh commit đã xảy ra.
+Tests must assert both outcome and database state. Reaching `confirmed` only proves navigation; reading `guestCount` and `version` from a fresh context proves the commit actually took place.
 
-Nếu muốn kiểm tra rõ ranh giới trước commit, có thể đọc database ở thời điểm flow đang dừng tại `reviewBooking` và xác nhận giá trị vẫn là `2`. Sau đó mới gửi event `confirm` và xác nhận giá trị chuyển thành `4`.
+To inspect the pre-commit boundary clearly, query the database while the flow is paused at `reviewBooking` and assert the value is still `2`. Only after sending `confirm` should it change to `4`.
 
-## 9. Test hủy: thay đổi chưa commit không được lưu
+## 9. Cancel Test: Uncommitted Changes Are Not Saved
 
-Nhánh hủy phải kết thúc tại end-state không có `commit="true"`. Test:
+The cancel branch must terminate at an end-state without `commit="true"`. Test:
 
-1. Seed booking có `guestCount = 2`.
-2. Khởi động flow và tải entity managed.
-3. Đổi form thành `guestCount = 5`.
-4. Gửi event `review` để action áp dụng thay đổi lên entity managed và dừng ở `reviewBooking`.
-5. Đọc database bằng context mới; giá trị vẫn phải là 2 vì flow chưa commit.
-6. Gửi event `cancel` để đi tới `cancelled`.
-7. Xác nhận flow đã kết thúc và đọc booking bằng persistence context mới.
+1. Seed booking with `guestCount = 2`.
+2. Start flow and load managed entity.
+3. Update form to `guestCount = 5`.
+4. Send `review` event so the action applies changes onto the managed entity and pauses at `reviewBooking`.
+5. Read database with a fresh context; value must still be 2 since the flow has not committed.
+6. Send `cancel` event to reach `cancelled`.
+7. Confirm flow ended and read booking using a fresh persistence context.
 
 ```java
 public void testCancelDiscardsUncommittedChanges() {
@@ -441,52 +441,52 @@ public void testCancelDiscardsUncommittedChanges() {
 }
 ```
 
-Giá trị database vẫn là `2` chứng minh thay đổi chỉ tồn tại trong persistence context của flow và đã bị loại bỏ khi flow kết thúc không commit.
+The database value remaining `2` proves edits lived only inside the flow's persistence context and were discarded when the flow ended without committing.
 
-### Hủy không thể hoàn tác transaction đã commit trước đó
+### Cancellation Cannot Undo a Previously Committed Transaction
 
-Nếu một action trung gian gọi service có transaction read-write và service đó commit thay đổi, việc đi tới `cancelled` không thể tự rollback transaction đã hoàn tất. Test nên có thêm một trường hợp kiểm tra cấu hình service:
+If an intermediate action calls a service with a read-write transaction and that service commits changes, transitioning to `cancelled` cannot automatically roll back the already completed transaction. Tests should include a check on service wiring:
 
-- Đường đi bình thường không tạo transaction read-write trung gian.
-- Không có thao tác repository nào ghi dữ liệu trước end-state xác nhận.
-- Các truy vấn bổ sung nếu cần transaction phải dùng read-only transaction tương thích với transaction manager/provider.
+- Normal path creates no intermediate read-write transactions.
+- No repository operation writes data before the confirming end-state.
+- Additional queries needing transactions must use read-only transactions compatible with the transaction manager/provider.
 
-Không dùng `cancelled` như một cơ chế bù trừ cho side effect đã commit ở service khác, email đã gửi hoặc API bên ngoài đã gọi.
+Never use `cancelled` as an automatic compensation mechanism for side effects already committed in another service, sent emails, or external API calls.
 
-## 10. Vì sao phải đọc bằng EntityManager mới?
+## 10. Why Must You Read with a Fresh `EntityManager`?
 
-JPA persistence context có first-level cache. Nếu test giữ entity hoặc đọc lại bằng cùng `EntityManager`, kết quả có thể phản ánh object đang nằm trong bộ nhớ thay vì trạng thái database sau commit/rollback.
+A JPA persistence context maintains a first-level cache. If a test holds onto an entity or reads again using the same `EntityManager`, results may reflect the in-memory object rather than database state after commit/rollback.
 
-Quy trình kiểm chứng nên là:
+The verification sequence should be:
 
 ```text
-EntityManager của flow
-  → tải Booking
-  → chỉnh guestCount
-  → commit hoặc cancel
-  → listener đóng EntityManager
+Flow's EntityManager
+  → load Booking
+  → edit guestCount
+  → commit or cancel
+  → listener closes EntityManager
 
-EntityManager kiểm chứng mới
-  → mở transaction mới
-  → SELECT Booking theo ID
-  → assert guestCount và version
-  → đóng EntityManager
+Fresh verification EntityManager
+  → open new transaction
+  → SELECT Booking by ID
+  → assert guestCount and version
+  → close EntityManager
 ```
 
-Không chỉ gọi `entityManager.clear()` trên cùng context của flow rồi coi đó là test độc lập. Tạo context mới giúp xác minh dữ liệu thực sự đã được transaction ghi vào database.
+Do not just call `entityManager.clear()` on the flow's context and treat it as an independent check. Creating a brand-new context proves data was truly committed to the database by the transaction.
 
-## 11. Optimistic locking bảo vệ dữ liệu như thế nào?
+## 11. How Does Optimistic Locking Protect Data?
 
-Optimistic locking giả định xung đột không xảy ra thường xuyên, nên không khóa bản ghi trong toàn bộ thời gian người dùng mở form. Persistence provider đọc version cùng entity và kiểm tra version đó khi cập nhật hoặc xóa.
+Optimistic locking assumes conflicts are rare, so it avoids locking rows for the entire time a user keeps a form open. The persistence provider loads the version alongside the entity and checks that version during updates or deletes.
 
-Ví dụ:
+Example:
 
-1. Flow A đọc booking ở version `7`.
-2. Flow B cũng đọc booking ở version `7`.
-3. Flow A thay đổi số khách và commit; provider cập nhật version lên `8`.
-4. Flow B vẫn giữ entity ở version `7`.
-5. Flow B commit; provider phát hiện version trong database là `8`, không còn bằng version `7` mà B đã đọc.
-6. Provider ném `OptimisticLockException` và transaction hiện hành bị đánh dấu rollback.
+1. Flow A loads booking at version `7`.
+2. Flow B also loads booking at version `7`.
+3. Flow A changes guest count and commits; provider updates version to `8`.
+4. Flow B still holds the entity at version `7`.
+5. Flow B commits; provider detects the database version is `8`, no longer matching version `7` read by B.
+6. Provider throws `OptimisticLockException` and marks the active transaction for rollback.
 
 ```mermaid
 sequenceDiagram
@@ -495,36 +495,36 @@ sequenceDiagram
     participant DB as Database
     A->>DB: SELECT Booking, version=7
     B->>DB: SELECT Booking, version=7
-    A->>A: Sửa guestCount=3
-    B->>B: Sửa guestCount=4
+    A->>A: Edit guestCount=3
+    B->>B: Edit guestCount=4
     A->>DB: UPDATE ... WHERE id=42 AND version=7
-    DB-->>A: 1 row, version thành 8
+    DB-->>A: 1 row, version becomes 8
     A->>DB: COMMIT
     B->>DB: UPDATE ... WHERE id=42 AND version=7
-    DB-->>B: 0 row, version không khớp
+    DB-->>B: 0 rows, version mismatch
     B-->>B: OptimisticLockException
-    Note over B,DB: Transaction B rollback
+    Note over B,DB: Transaction B rolls back
 ```
 
-Hai flow không cần chạy trên hai thread cùng một thời điểm để tái hiện xung đột. Chỉ cần cả hai giữ một bản entity đã đọc từ cùng version, sau đó commit lần lượt.
+Two flows do not need to run concurrently on two threads at the exact same instant to reproduce a conflict. Both simply need to hold entities read from the same version and then commit one after the other.
 
-## 12. Test hai flow execution cùng sửa một booking
+## 12. Testing Two Flow Executions Editing the Same Booking
 
-Để kiểm tra xung đột thực tế, cần tạo **hai flow execution độc lập**, mỗi execution có một persistence context riêng. Có thể dùng cùng một `SharedAttributeMap` làm session map cho hai `MockExternalContext` khi test repository mặc định dựa trên HTTP session; API mock cung cấp `setSessionMap(SharedAttributeMap)`. Như vậy hai execution cùng thuộc một test session nhưng vẫn có execution key và `EntityManager` riêng.
+To test a real conflict, create **two independent flow executions**, each with its own persistence context. You can share the same `SharedAttributeMap` as the session map for two `MockExternalContext` instances when testing the default HTTP-session-backed repository; the mock API provides `setSessionMap(SharedAttributeMap)`. That way both executions belong to the same test session while keeping distinct execution keys and `EntityManager` instances.
 
-| Bước | Flow A | Flow B |
+| Step | Flow A | Flow B |
 | --- | --- | --- |
-| 1 | Tải booking version 7 | |
-| 2 | | Tải cùng booking version 7 |
-| 3 | Sửa số khách thành 3 | Sửa số khách thành 4 |
-| 4 | Tạm dừng ở màn hình review | Tạm dừng ở màn hình review |
-| 5 | Xác nhận và commit thành công, version thành 8 | |
-| 6 | | Xác nhận và thử commit version 7 |
-| 7 | | Nhận optimistic locking conflict và rollback |
+| 1 | Load booking version 7 | |
+| 2 | | Load same booking version 7 |
+| 3 | Edit guest count to 3 | Edit guest count to 4 |
+| 4 | Pause at review screen | Pause at review screen |
+| 5 | Confirm and commit successfully, version becomes 8 | |
+| 6 | | Confirm and attempt committing version 7 |
+| 7 | | Receives optimistic locking conflict and rolls back |
 
-Với session-based execution repository, hai request test cần dùng cùng test session nếu repository lưu các execution dưới session đó. Mỗi execution vẫn phải có execution key riêng. Nếu test dùng repository khác, cấu hình hai execution theo cách repository đó yêu cầu.
+With a session-based execution repository, both test requests should share the same test session if the repository stores executions under that session. Each execution must still have its own execution key. If the test uses another repository, configure the two executions as required by that repository.
 
-Có thể điều khiển hai execution qua `FlowExecutor`:
+You can drive both executions via `FlowExecutor`:
 
 ```java
 import org.springframework.webflow.core.collection.LocalAttributeMap;
@@ -574,8 +574,8 @@ public void testTwoExecutionsWithSameInitialVersion() {
     String keyA = a.getPausedKey();
     String keyB = b.getPausedKey();
 
-    // Cả hai execution đang dừng sau khi đã tải cùng version.
-    // Bind giá trị khác nhau vào form của từng execution.
+    // Both executions are paused after loading the same version.
+    // Bind different values onto each execution's form.
     FlowExecutionResult reviewA =
         flowExecutor.resumeExecution(
             keyA, reviewEvent(3, externalContextA.getSessionMap()));
@@ -586,7 +586,7 @@ public void testTwoExecutionsWithSameInitialVersion() {
             event("confirm", externalContextA.getSessionMap()));
     assertTrue(confirmA.isEnded());
 
-    // Sau đó tiếp tục B từ snapshot cũ.
+    // Then resume B from the older snapshot.
     FlowExecutionResult reviewB =
         flowExecutor.resumeExecution(
             keyB, reviewEvent(4, externalContextB.getSessionMap()));
@@ -603,23 +603,23 @@ public void testTwoExecutionsWithSameInitialVersion() {
 }
 ```
 
-Đây là khung điều khiển execution; `event(...)` tạo `MockExternalContext` có event ID tương ứng và test fixture phải cung cấp cùng session/repository context cho hai execution khi dùng session-backed storage. Cần bảo đảm form của A và B chứa giá trị khác nhau trước khi gửi event `review`.
+This is an execution-driving skeleton; `event(...)` creates a `MockExternalContext` with the right event ID, and the test fixture must provide the shared session/repository context for both executions when using session-backed storage. Ensure A and B's forms hold different values before firing `review`.
 
-Một cách khác là chạy hai instance test harness độc lập với cùng database fixture. Điều quan trọng là không dùng chung `EntityManager` giữa A và B, vì dùng chung context sẽ không mô phỏng được hai người dùng đọc hai revision riêng.
+Another option is running two independent test harness instances against the same database fixture. What matters is never sharing an `EntityManager` between A and B, since sharing contexts fails to simulate two users reading separate revisions.
 
-## 13. Assert xung đột mà không phụ thuộc exception wrapper
+## 13. Asserting Conflicts Without Coupling to Exception Wrappers
 
-JPA provider có thể phát hiện version mismatch trong một API call, khi `flush()` hoặc khi transaction commit. Khi đi qua Spring transaction manager và Web Flow, exception có thể được bọc trong `FlowException`, transaction exception hoặc exception dịch của Spring.
+The JPA provider can detect version mismatches during an API call, upon `flush()`, or at transaction commit. Passing through the Spring transaction manager and Web Flow, exceptions may be wrapped in a `FlowException`, a transaction exception, or a Spring-translated exception.
 
-Do đó, test tích hợp không nên khẳng định mọi cấu hình đều ném đúng một exception wrapper ở cùng một dòng code. Hãy:
+Therefore, integration tests should not assert that every setup throws one exact wrapper class on one exact line. Instead:
 
-1. Xác nhận thao tác commit thất bại.
-2. Duyệt cause chain để tìm `javax.persistence.OptimisticLockException` hoặc exception optimistic-lock tương ứng do Spring dịch.
-3. Xác nhận transaction bị rollback.
-4. Đọc database bằng persistence context mới và xác nhận dữ liệu của flow A vẫn được giữ.
-5. Xác nhận thay đổi của flow B không ghi đè dữ liệu của A.
+1. Verify the commit operation failed.
+2. Walk the cause chain looking for `javax.persistence.OptimisticLockException` or Spring's corresponding translated optimistic-lock exception.
+3. Confirm the transaction rolled back.
+4. Read the database via a fresh persistence context and confirm flow A's data remains intact.
+5. Confirm flow B's edits did not overwrite A's data.
 
-Ví dụ helper kiểm tra cause chain:
+Example helper inspecting the cause chain:
 
 ```java
 private boolean hasOptimisticLockCause(Throwable error) {
@@ -636,127 +636,127 @@ private boolean hasOptimisticLockCause(Throwable error) {
 }
 ```
 
-Nếu dự án dùng exception translation khác, bổ sung đúng loại exception của stack đó. Không chỉ kiểm tra thông báo lỗi dạng text vì nội dung phụ thuộc provider, database và ngôn ngữ.
+If your project uses another exception translation hierarchy, include that stack's exception type. Do not assert solely on text messages, as wording depends on provider, database, and locale.
 
-## 14. Kiểm tra transaction rollback sau lỗi commit
+## 14. Verifying Transaction Rollback After Commit Errors
 
-JPA yêu cầu persistence provider ném `OptimisticLockException` khi version kiểm tra không khớp; transaction đang hoạt động được đánh dấu rollback. Test nên xác minh kết quả database sau lỗi:
+JPA requires the persistence provider to throw `OptimisticLockException` when a version check fails; the active transaction is marked for rollback. Tests should check database state after the failure:
 
-| Dữ liệu | Trước test | Sau A commit | Sau B conflict |
+| Data | Before Test | After A Commits | After B Conflicts |
 | --- | --- | --- | --- |
 | `guestCount` | 2 | 3 | 3 |
 | `version` | 7 | 8 | 8 |
 
-Flow B không được ghi `guestCount = 4` hoặc tăng version thêm một lần. Đây là bằng chứng transaction B không để lại cập nhật một phần.
+Flow B must not write `guestCount = 4` or increment the version again. This proves transaction B left no partial updates behind.
 
-Nếu commit thất bại do constraint khác, áp dụng cùng nguyên tắc: kiểm tra transaction rollback và dữ liệu còn nguyên theo trạng thái trước transaction lỗi. Có thể bổ sung test vi phạm unique constraint hoặc not-null constraint để kiểm tra nhánh commit failure tổng quát.
+If commit fails due to another constraint, apply the same rule: verify transaction rollback and that data matches its pre-failure state. You can add unique-constraint or not-null-constraint violation tests to cover general commit failure paths.
 
-## 15. Không bọc toàn bộ test trong transaction rollback-only
+## 15. Do Not Wrap the Entire Test in a Rollback-Only Transaction
 
-Một lỗi phổ biến là đặt `@Transactional` trên toàn bộ test rồi mong `JpaFlowExecutionListener` commit như production. Transaction test có thể tạo một transaction ngoài, khiến transaction của listener tham gia hoặc bị ràng buộc vào transaction test tùy propagation/configuration. Kết quả quan sát sau test có thể không phản ánh ranh giới commit thật.
+A common mistake is putting `@Transactional` on the whole test and expecting `JpaFlowExecutionListener` to commit like in production. The test transaction may start an outer transaction, causing the listener's transaction to join or bind to it depending on propagation/config. Post-test observations may then fail to reflect real commit boundaries.
 
-Với test commit/cancel/conflict:
+For commit/cancel/conflict tests:
 
-- Tạo fixture ban đầu trong transaction riêng và commit fixture trước khi flow bắt đầu.
-- Để listener mở transaction commit cuối như trong ứng dụng.
-- Đọc kết quả bằng transaction/persistence context mới sau khi flow kết thúc.
-- Tránh transaction test bao trùm toàn bộ vòng đời flow nếu mục tiêu là xác minh commit thật.
-- Nếu framework test bắt buộc dùng transaction quản lý, cấu hình propagation và điểm commit rõ ràng; không suy luận từ một test rollback-only.
+- Create initial fixtures in a separate transaction and commit them before starting the flow.
+- Let the listener open the final commit transaction just as in the real app.
+- Read results using a new transaction/persistence context after the flow finishes.
+- Avoid outer test transactions spanning the whole flow lifecycle when verifying real commits.
+- If the test framework forces managed transactions, configure propagation and commit points explicitly; never draw conclusions from a rollback-only test.
 
-Điều này đặc biệt quan trọng với optimistic locking: flow A phải thật sự commit version mới xuống database trước khi flow B thử commit.
+This is especially vital for optimistic locking: flow A must genuinely commit the new version to the database before flow B tries to commit.
 
-## 16. Test nhánh subflow và quyết định commit của flow cha
+## 16. Testing Subflow Branches and Parent Commit Decisions
 
-Nếu subflow khai báo `<persistence-context />` và dùng lại context do parent tạo, listener bỏ qua commit flag ở end-state của subflow. Flow cha giữ quyền quyết định cuối cùng.
+If a subflow declares `<persistence-context />` and reuses the context created by the parent, the listener ignores the commit flag on the subflow's end-state. The parent flow retains final commit authority.
 
-Nên có hai test:
+Write two tests:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Subflow sửa booking, kết thúc; parent tiếp tục rồi confirm | Database chỉ thay đổi khi parent tới end-state commit |
-| Subflow sửa booking, kết thúc; parent chọn cancel | Thay đổi chưa commit không được lưu |
+| Subflow edits booking and ends; parent continues and confirms | Database updates only when parent reaches committing end-state |
+| Subflow edits booking and ends; parent chooses cancel | Uncommitted changes are not saved |
 
-Nếu subflow được chạy độc lập như root flow, nó có thể sở hữu persistence context riêng và end-state của chính nó có thể quyết định commit. Test cần phân biệt hai cách khởi chạy đó.
+If the subflow runs standalone as a root flow, it owns its own persistence context and its own end-state decides commits. Tests should distinguish those two invocation modes.
 
-## 17. Xử lý conflict trong ứng dụng
+## 17. Handling Conflicts in the Application
 
-Khi commit thất bại do optimistic locking, dữ liệu trong persistence context của flow đã cũ. Không nên tự động thử commit lại cùng entity vì transaction đã rollback và version không còn khớp.
+When commit fails due to optimistic locking, data in the flow's persistence context is stale. Never automatically retry committing the same entity, because the transaction rolled back and the version still mismatches.
 
-Một đường xử lý phù hợp:
+A sound handling path:
 
-1. Ghi nhận conflict ở ranh giới flow/service và log ID nghiệp vụ cùng correlation ID, tránh log dữ liệu cá nhân.
-2. Thông báo rằng bản ghi đã được người khác cập nhật.
-3. Đọc lại phiên bản mới trong persistence context/transaction mới.
-4. Hiển thị giá trị mới nhất cùng những field người dùng đã nhập nếu có thể giữ an toàn dưới dạng DTO.
-5. Cho người dùng so sánh, chọn lại hoặc áp dụng lại thay đổi có chủ đích.
-6. Tạo flow execution mới hoặc một thao tác service mới dựa trên version mới nhất.
+1. Record the conflict at the flow/service boundary and log the business ID plus correlation ID, avoiding personal data logs.
+2. Inform the user that the record was updated by someone else.
+3. Re-read the latest revision in a fresh persistence context/transaction.
+4. Show the latest values alongside the user's submitted fields if safely held as a DTO.
+5. Let the user compare, re-select, or deliberately reapply edits.
+6. Launch a new flow execution or a new service operation based on the latest version.
 
-Không coi việc reload rồi ghi đè tự động là cách xử lý conflict. Làm như vậy có thể xóa mất thay đổi của người khác, chính là vấn đề optimistic locking cần ngăn chặn.
+Never treat "reload and silently overwrite" as conflict handling. Doing so can wipe out another user's changes—the exact problem optimistic locking exists to prevent.
 
-Commit diễn ra trong lifecycle listener khi root flow kết thúc ở commit state. Vì thế exception có thể xuất hiện ở ranh giới kết thúc execution, không nhất thiết trong action đã sửa entity. Kiểm thử cần bao phủ cả exception từ thao tác xác nhận cuối và phản hồi HTTP/flow phù hợp. Chi tiết wrapper và exception handler có thể khác theo transaction manager, provider và cách cấu hình `FlowExecutor`.
+Commit runs inside the lifecycle listener when the root flow reaches a committing state. Thus exceptions can surface at execution-end boundaries rather than inside the action that mutated the entity. Tests must cover exceptions from the final confirm step and the corresponding HTTP/flow response. Wrapper details and exception handlers vary by transaction manager, provider, and `FlowExecutor` setup.
 
-## 18. Ma trận kiểm thử tổng hợp
+## 18. Comprehensive Test Matrix
 
-| Nhóm | Kịch bản | Assertion bắt buộc |
+| Group | Scenario | Mandatory Assertion |
 | --- | --- | --- |
-| Commit | Confirm tới end-state `commit="true"` | Database có thay đổi sau khi flow kết thúc |
-| Commit | Flow đang ở review trước confirm | Database chưa có thay đổi trung gian |
-| Cancel | Hủy từ màn hình edit | Database giữ nguyên giá trị ban đầu |
-| Cancel | Hủy sau khi đã qua subflow | Parent không commit context dùng chung |
-| Transaction boundary | Service trung gian được gọi | Không có read-write transaction commit sớm |
-| Optimistic lock | Hai flow tải cùng version | Cả hai có version ban đầu giống nhau |
-| Optimistic lock | Flow A commit trước | Version tăng và dữ liệu A được lưu |
-| Optimistic lock | Flow B commit sau | Nhận optimistic lock exception, transaction rollback |
-| Rollback | Đọc sau conflict bằng context mới | Dữ liệu A vẫn nguyên, dữ liệu B không xuất hiện |
-| Commit failure | Vi phạm constraint khi commit | Transaction rollback, không có ghi một phần |
-| Subflow | Child kết thúc, parent tiếp tục | Child không tự commit context của parent |
-| Test isolation | Fixture được seed trước flow | Test không dùng chung persistence context để assert |
-| MVC integration | Commit conflict đi qua HTTP | Người dùng nhận phản hồi conflict phù hợp |
+| Commit | Confirm reaches `commit="true"` end-state | Database reflects changes after flow ends |
+| Commit | Flow paused at review before confirm | Database shows no intermediate changes yet |
+| Cancel | Cancel from edit screen | Database retains original values |
+| Cancel | Cancel after returning from subflow | Parent does not commit shared context |
+| Transaction boundary | Intermediate service invoked | No premature read-write transaction commit |
+| Optimistic lock | Two flows load same version | Both hold identical initial version |
+| Optimistic lock | Flow A commits first | Version increments and A's data is saved |
+| Optimistic lock | Flow B commits second | Optimistic lock exception raised, transaction rolled back |
+| Rollback | Read after conflict via fresh context | A's data intact, B's data absent |
+| Commit failure | Constraint violated on commit | Transaction rolls back, no partial writes |
+| Subflow | Child ends, parent continues | Child does not prematurely commit parent's context |
+| Test isolation | Fixtures seeded prior to flow | Tests do not share persistence contexts for assertions |
+| MVC integration | Commit conflict over HTTP | User receives actionable conflict feedback |
 
-## 19. Lỗi thường gặp khi viết test
+## 19. Common Mistakes When Writing Tests
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Test cancel vẫn thấy dữ liệu đổi | Service trung gian đã commit transaction read-write | Kiểm tra `@Transactional`, flush và transaction boundary |
-| Test commit không ghi database | Flow thiếu persistence context, listener không được gắn hoặc end-state thiếu `commit="true"` | Kiểm tra XML, FlowExecutor và listener |
-| Test báo dữ liệu đã lưu trước confirm | Test đọc cùng persistence context hoặc service đã commit sớm | Đọc bằng context mới và kiểm tra service |
-| Hai flow không phát sinh conflict | Dùng chung EntityManager hoặc flow thứ hai tải entity sau khi A commit | Bảo đảm cả hai load cùng version trước commit đầu tiên |
-| Conflict chỉ xuất hiện khi commit, không ở action | Version check được thực hiện tại flush/commit | Assert ở ranh giới kết thúc flow và kiểm tra cause chain |
-| Test A commit nhưng B không resume được | Execution key/session context không được giữ đúng trong test repository | Dùng repository/session fixture đúng và lưu paused key mới |
-| Test optimistic lock bị rollback toàn bộ fixture | Test-managed transaction bao trùm cả hai flow | Commit fixture độc lập, bỏ transaction ngoài |
-| Version không tăng như mong đợi | Entity không có `@Version`, field bị gán thủ công hoặc update không diễn ra | Kiểm tra mapping và để provider quản lý version |
-| Test chỉ pass với mock database | Mock không thực hiện version predicate/transaction thật | Chạy JPA integration test với provider và database |
-| Hủy parent nhưng dữ liệu child vẫn lưu | Subflow dùng transaction read-write riêng hoặc context không được propagate | Kiểm tra persistence-context ở parent/child và service boundary |
+| Cancel test still shows changed data | Intermediate service committed a read-write transaction | Inspect `@Transactional`, flushes, and transaction boundaries |
+| Commit test writes nothing to database | Flow lacks persistence context, listener missing, or end-state lacks `commit="true"` | Inspect XML, `FlowExecutor`, and listener |
+| Test reports data saved before confirm | Test reads same persistence context or service committed early | Read with a fresh context and inspect service |
+| Two flows fail to conflict | Shared `EntityManager` or second flow loaded entity after A committed | Ensure both load the same version before the first commit |
+| Conflict appears only at commit, not in action | Version check executes at flush/commit | Assert at flow completion boundary and inspect cause chain |
+| Flow A commits yet B fails to resume | Execution key/session context not preserved in test repository | Use proper repository/session fixture and track paused keys |
+| Optimistic lock test rolls back entire fixture | Test-managed transaction wraps both flows | Commit fixtures independently, remove outer transaction |
+| Version fails to increment as expected | Entity lacks `@Version`, field set manually, or no update occurred | Check mapping and let provider manage version |
+| Tests only pass with mock database | Mocks do not run real version predicates/transactions | Run JPA integration tests with real provider and DB |
+| Parent cancels yet child data persists | Subflow opens separate read-write transaction or context not propagated | Check `<persistence-context>` in parent/child and service boundaries |
 
-## 20. Bài thực hành: kiểm tra đủ ba kết quả commit, cancel và conflict
+## 20. Practice Exercise: Verifying Commit, Cancel, and Conflict
 
-Xây dựng flow `booking` dùng `JpaFlowExecutionListener` và entity `Booking` có `@Version`.
+Build a `booking` flow using `JpaFlowExecutionListener` and a `Booking` entity with `@Version`.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo fixture booking với `guestCount = 2`.
-2. Viết flow có `editBooking`, `reviewBooking`, end-state `confirmed` với `commit="true"` và end-state `cancelled` không commit.
-3. Gắn `JpaFlowExecutionListener` vào test execution hoặc `FlowExecutor` thật.
-4. Viết test confirm thay đổi thành 4 và kiểm tra bằng EntityManager mới.
-5. Viết test cancel thay đổi thành 5 nhưng database vẫn là 2.
-6. Đọc database ở màn hình review để chứng minh thay đổi trung gian chưa commit.
-7. Tạo hai flow execution độc lập, cùng tải booking ở một version.
-8. Cho flow A sửa thành 3 và commit; cho flow B sửa thành 4 rồi commit sau.
-9. Assert flow B nhận optimistic locking conflict, transaction rollback và database vẫn giữ giá trị 3.
-10. Thêm test cho subflow dùng chung persistence context và để parent quyết định commit/cancel.
-11. Thêm test commit failure do constraint và xác nhận không có dữ liệu ghi một phần.
-12. Nếu ứng dụng chạy qua MVC, thêm integration test xác nhận conflict được hiển thị thành thông báo có thể hành động cho người dùng.
+1. Seed a booking fixture with `guestCount = 2`.
+2. Write the flow with `editBooking`, `reviewBooking`, a `confirmed` end-state with `commit="true"`, and a non-committing `cancelled` end-state.
+3. Attach `JpaFlowExecutionListener` to the test execution or real `FlowExecutor`.
+4. Write a confirm test changing count to 4 and verify using a fresh `EntityManager`.
+5. Write a cancel test changing count to 5 while verifying the database remains 2.
+6. Read the database at the review screen to prove intermediate edits are uncommitted.
+7. Launch two independent flow executions loading the booking at the same version.
+8. Have flow A change to 3 and commit; have flow B change to 4 and commit afterward.
+9. Assert flow B hits an optimistic locking conflict, rolls back its transaction, and the database keeps 3.
+10. Add a test for a subflow sharing the persistence context where the parent decides commit/cancel.
+11. Add a commit-failure test triggered by a constraint violation and confirm no partial writes occur.
+12. If exposed via MVC, add an integration test confirming conflicts render as actionable user messages.
 
-Hoàn thành khi test chứng minh được cả ba hành vi trên database thật: xác nhận lưu thay đổi, hủy loại bỏ thay đổi chưa commit và flow dùng version cũ không thể ghi đè dữ liệu mới. Mỗi assertion về persistence phải đọc bằng transaction/persistence context độc lập sau khi flow đã đi qua đúng end-state.
+Done when tests prove all three behaviors against a real database: confirmation saves changes, cancellation discards uncommitted edits, and a flow holding a stale version cannot overwrite newer data. Every persistence assertion must read from an independent transaction/persistence context after the flow completes the right end-state.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Spring Web Flow 2.5.1 Reference Guide — Flow Managed Persistence](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): flow-scoped persistence context, `commit="true"`, transaction trung gian và propagation sang subflow.
-- [JpaFlowExecutionListener API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/persistence/JpaFlowExecutionListener.html): vòng đời EntityManager, bind/unbind theo request, commit và close khi flow kết thúc.
-- [Spring Web Flow 2.5.1 Reference Guide — Testing flows](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): `AbstractXmlFlowExecutionTests`, mock external context, flow startup và event handling.
-- [AbstractXmlFlowExecutionTests API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html): test base cho flow XML.
-- [AbstractExternalizedFlowExecutionTests API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/test/execution/AbstractExternalizedFlowExecutionTests.html): `setFlowExecutionListener` và `setFlowExecutionListeners`.
-- [Java EE 8 JPA — @Version](https://jakarta.ee/specifications/platform/8/apidocs/javax/persistence/Version.html): kiểu version hợp lệ và quy tắc kiểm tra version khi ghi entity, phù hợp namespace `javax.persistence`.
-- [Java EE 8 JPA — OptimisticLockException](https://jakarta.ee/specifications/platform/8/apidocs/javax/persistence/OptimisticLockException.html): exception có thể phát sinh ở API call, flush hoặc commit; transaction active bị đánh dấu rollback.
+- [Spring Web Flow 2.5.1 Reference Guide — Flow Managed Persistence](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): flow-scoped persistence context, `commit="true"`, intermediate transactions, and propagation to subflows.
+- [JpaFlowExecutionListener API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/persistence/JpaFlowExecutionListener.html): EntityManager lifecycle, per-request bind/unbind, commit, and close when the flow finishes.
+- [Spring Web Flow 2.5.1 Reference Guide — Testing flows](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): `AbstractXmlFlowExecutionTests`, mock external context, flow startup, and event handling.
+- [AbstractXmlFlowExecutionTests API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html): test base for XML flows.
+- [AbstractExternalizedFlowExecutionTests API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/test/execution/AbstractExternalizedFlowExecutionTests.html): `setFlowExecutionListener` and `setFlowExecutionListeners`.
+- [Java EE 8 JPA — @Version](https://jakarta.ee/specifications/platform/8/apidocs/javax/persistence/Version.html): valid version types and version checking rules when persisting entities, matching the `javax.persistence` namespace.
+- [Java EE 8 JPA — OptimisticLockException](https://jakarta.ee/specifications/platform/8/apidocs/javax/persistence/OptimisticLockException.html): exception that may arise on API calls, flush, or commit; active transaction marked for rollback.
 
-Kiểm thử FMPC phải đi xa hơn việc xác nhận flow đến đúng state. Hãy gắn listener thật, quan sát dữ liệu bằng persistence context mới, giữ transaction trung gian không commit ngoài ý muốn và mô phỏng hai flow cùng đọc một version. Khi đó test sẽ xác minh được điều quan trọng nhất của quy trình nhiều bước: chỉ lưu khi người dùng xác nhận và không ghi đè thay đổi mà người khác đã commit.
+Testing FMPC must go beyond verifying the flow hits the right state. Attach the real listener, observe data through a fresh persistence context, keep intermediate transactions from committing prematurely, and simulate two flows reading the same version. Doing so verifies the core guarantees of multi-step workflows: saving only on user confirmation and never overwriting changes committed by someone else.

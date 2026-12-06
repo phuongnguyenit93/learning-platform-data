@@ -1,23 +1,23 @@
-# Đo throughput, error rate, saturation và latency p95, p99
+# Measuring Throughput, Error Rate, Saturation, and p95/p99 Latency
 
-## 1. Quan sát REST API phải trả lời được câu hỏi gì?
+## 1. What Questions Must REST API Observability Answer?
 
-Một API `GET /api/orders/{id}` vẫn trả lời được phần lớn request nhưng người dùng than phiền “thỉnh thoảng rất chậm”. Dashboard chỉ hiện **latency trung bình 95 ms** và CPU khoảng 35%, nên nhóm vận hành kết luận dịch vụ khỏe. Trên thực tế, 1% request có thể mất vài giây vì phải chờ connection từ database pool; hệ thống đang gần ngưỡng chịu tải vào giờ cao điểm.
+A `GET /api/orders/{id}` endpoint still answers most requests, yet users complain it is "occasionally very slow." The dashboard shows **95 ms average latency** and ~35% CPU, so the ops team concludes the service is healthy. In reality, 1% of requests may stall for seconds waiting on a database pool connection—the system is approaching saturation during peak hours.
 
-Để phát hiện và giải thích vấn đề đó, cần quan sát ít nhất bốn tín hiệu:
+To spot and explain this behavior, observe at least four signals:
 
-1. **Throughput**: bao nhiêu request/giây được hệ thống phục vụ?
-2. **Error rate**: tỷ lệ request thất bại theo định nghĩa hợp đồng và mục tiêu dịch vụ là bao nhiêu?
-3. **Saturation**: tài nguyên nào sắp hoặc đang cạn, khiến request phải chờ hay bị từ chối?
-4. **Latency p95/p99**: phần đuôi phân phối thời gian phản hồi có chậm bất thường hay không?
+1. **Throughput**: how many requests/second is the system serving?
+2. **Error rate**: what share of requests fail against the API contract and service objectives?
+3. **Saturation**: which resource is full or nearing exhaustion, forcing requests to queue or fail?
+4. **Latency p95/p99**: is the tail of the response-time distribution unusually slow?
 
-Đây là cách vận dụng *four golden signals* (latency, traffic, errors, saturation), có liên hệ với **RED** (*Rate, Errors, Duration*) ở tầng request và **USE** (*Utilization, Saturation, Errors*) ở tầng tài nguyên. Không có một con số nào đủ chứng minh API đang khỏe: throughput cao có thể nhờ lượng traffic tăng nhưng error rate cũng cao; error rate thấp có thể vì circuit breaker từ chối request trước khi đến dependency; CPU thấp vẫn có thể đi cùng DB connection pool cạn.
+This applies the *four golden signals* (latency, traffic, errors, saturation), closely aligned with **RED** (*Rate, Errors, Duration*) at the request layer and **USE** (*Utilization, Saturation, Errors*) at the resource layer. No single number proves an API is healthy: high throughput can coincide with surging errors; low error rates can mask a circuit breaker shedding traffic early; low CPU can accompany an exhausted DB connection pool.
 
-Bài thuộc chương **Quan sát hệ thống** trong module **INTEGRATION_API_REST**: học thiết kế REST API dựa trên resource, URI, HTTP method/status, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương. Mục tiêu của quan sát là **chứng minh trải nghiệm HTTP và sức khỏe hệ thống**, không sửa lỗi bằng cách thay đổi semantics REST tùy tiện.
+This lesson belongs to the **Observability** chapter of module **INTEGRATION_API_REST**: designing REST APIs around resources, URIs, HTTP methods/status codes, data contracts, pagination, caching, idempotency, OpenAPI, authN/authZ, error handling, and Java/Spring testing. Observability exists to **verify user HTTP experience and system health**, never to "fix" metrics by arbitrarily changing REST semantics.
 
-**Sau bài học, bạn có thể:** phân biệt định nghĩa và mẫu số của từng metric; thiết kế nhãn/cardinality; đo histogram và tính p95/p99; triển khai Micrometer + Spring Boot Actuator/Prometheus; viết truy vấn PromQL, alert theo SLO và saturation; kiểm thử instrumentation, bảo mật endpoint metrics và phân tích một sự cố dưới tải.
+**After this lesson, you can:** distinguish definitions and denominators across signals; design tags and control cardinality; record histograms and compute p95/p99; implement Micrometer + Spring Boot Actuator/Prometheus; write PromQL queries and SLO/saturation alerts; test instrumentation, secure metrics endpoints, and diagnose incidents under load.
 
-### 1.1. Một request đi qua những điểm có thể chậm
+### 1.1. Where a Request Can Stall Along Its Path
 
 ```mermaid
 flowchart LR
@@ -31,106 +31,106 @@ flowchart LR
     R --> U
 ```
 
-Một request có thể chờ ở gateway, chờ thread, chờ connection, chạy SQL, gọi upstream, serialize JSON rồi mới gửi body. Vì vậy **latency tại server**, **latency của một lời gọi outbound** và **latency người dùng quan sát** là các phép đo khác nhau. Không cộng bừa p99 của từng bước để suy ra p99 tổng, vì các percentile không cộng tuyến tính.
+A request can queue at the gateway, wait for a worker thread, wait for a DB connection, execute SQL, call an upstream service, serialize JSON, and stream the body. Consequently, **server-side latency**, **outbound-call latency**, and **user-perceived latency** are distinct measurements. Never add per-step p99s linearly to estimate end-to-end p99, because percentiles do not add linearly.
 
-## 2. Bốn tín hiệu: định nghĩa, đơn vị và giới hạn
+## 2. The Four Signals: Definitions, Units, and Limits
 
-| Tín hiệu | Ví dụ metric hoặc phép đo | Câu hỏi trực tiếp |
+| Signal | Example Metric or Measurement | Direct Question |
 | --- | --- | --- |
-| **Throughput / traffic** | Requests/s trên `GET /api/orders/{id}` | API đang nhận/xử lý lưu lượng thế nào, theo route nào? |
-| **Error rate** | Failed requests / all eligible requests | Bao nhiêu request không đáp ứng cam kết của API? |
-| **Saturation** | Active connections / max, pending requests, rejected calls | Tài nguyên có đang đầy hoặc tạo hàng đợi? |
-| **Latency** | Duration histogram, p50/p95/p99, SLO buckets | Bao nhiêu phần trăm request hoàn tất trong ngưỡng thời gian? |
+| **Throughput / traffic** | Requests/s on `GET /api/orders/{id}` | How much traffic is the API receiving/handling, and on which routes? |
+| **Error rate** | Failed requests / all eligible requests | How many requests failed the API's commitments? |
+| **Saturation** | Active connections / max, pending requests, rejected calls | Is a resource full or forming a queue? |
+| **Latency** | Duration histogram, p50/p95/p99, SLO buckets | What share of requests finish within target thresholds? |
 
-**Quy ước trước khi mở dashboard:** ghi rõ nguồn đo, đơn vị, khoảng thời gian, các route nằm trong mẫu, phương thức HTTP, loại traffic có loại trừ, status nào được coi là lỗi, và cách xử lý request bị cancel/timeout. Hai dashboard cùng ghi “error rate” nhưng một cái tính mọi `4xx`, cái khác chỉ tính `5xx`, không thể dùng để so sánh trực tiếp.
+**Align conventions before reading dashboards:** specify measurement point, units, time window, included routes, HTTP methods, excluded traffic, which status codes count as errors, and how canceled/timed-out requests are handled. Two dashboards labeled "error rate"—one counting all `4xx` and one counting only `5xx`—cannot be compared directly.
 
-### 2.1. Throughput: tốc độ hoàn tất không phải tổng số request
+### 2.1. Throughput: Completion Rate Is Not Total Demand
 
-Một **counter** tăng khi một request HTTP được ghi nhận. Throughput thường được tính là **độ tăng của counter trong một khoảng thời gian**, ví dụ:
+A **counter** increments whenever an HTTP request is recorded. Throughput is usually calculated as the **rate of change of that counter over time**:
 
 \[
 \text{request rate (req/s)} \approx \frac{\Delta \text{completed requests}}{\Delta t}.
 \]
 
-Ví dụ 12.000 request được ghi nhận trong 5 phút thì thông lượng trung bình là `12000 / 300 = 40 req/s`. Con số này **không nói** có bao nhiêu request đang chờ hay bao nhiêu client đã bỏ cuộc. Nếu đo ở server, request có thể đã thất bại tại gateway trước khi tới service; đo ở ingress và ứng dụng giúp thấy sự khác biệt.
+For instance, 12,000 requests recorded over 5 minutes equals `12000 / 300 = 40 req/s` average throughput. That figure **does not reveal** how many requests are queued or how many clients timed out and gave up. Measuring only at the app misses requests rejected earlier at the gateway; tracking both ingress and app exposes the gap.
 
-Counter là **đơn điệu trong vòng đời một process**, có thể về 0 sau restart. Với hệ thống Prometheus, dùng `rate()`/`increase()` thay vì trừ hai lần `sum(counter)` thủ công qua các lần restart. Nên xem cả biến động theo route/operation, không chỉ tổng RPS; một route nặng tăng đột biến thường quan trọng hơn trung bình toàn cụm.
+Counters are **monotonic within a process lifetime** and reset to 0 on restarts. In Prometheus, use `rate()` or `increase()` rather than subtracting `sum(counter)` manually across restarts. Slice throughput by route/operation as well as cluster total; a surge on one expensive route matters far more than a flat cluster average.
 
-### 2.2. Error rate: “lỗi” phải là một quyết định có chủ ý
+### 2.2. Error Rate: "Error" Must Be a Deliberate Definition
 
-Một định nghĩa vận hành phổ biến là:
+A common operational formula is:
 
 \[
 \text{5xx rate}=\frac{\text{HTTP responses 5xx}}{\text{all eligible HTTP responses}}.
 \]
 
-Nhưng **5xx rate không luôn bằng tỷ lệ thất bại nghiệp vụ**. Với `GET /api/orders/{id}`, `404` có thể là kết quả hợp lệ cho một ID không tồn tại; với POST tạo đơn, `409 Conflict` có thể là trạng thái cạnh tranh đúng. Ngược lại, API trả `200` kèm `{"success":false}` do lỗi hệ thống sẽ khiến metric 5xx trông xanh nhưng người dùng vẫn thất bại — contract cũng cần được sửa cho rõ.
+However, **5xx rate does not always equal business failure rate**. On `GET /api/orders/{id}`, `404` can be valid for a nonexistent ID; on order creation, `409 Conflict` can reflect legitimate concurrency. Conversely, returning `200` with `{"success":false}` on a system error keeps 5xx metrics green while users fail—fix that contract too.
 
-Nên theo dõi riêng:
+Track separately:
 
-- **HTTP 5xx**: thất bại phía service/gateway theo vai trò đo.
-- **HTTP 429**: throttling theo quota; không phải mặc định là “server hỏng”, nhưng có thể làm giảm thành công của client và phản ánh saturation.
-- **HTTP 401/403**: xác thực/phân quyền bị từ chối; thường loại khỏi availability SLI nếu traffic không hợp lệ, nhưng phải quan sát riêng để phát hiện bất thường bảo mật.
-- **Business outcome**: thanh toán thất bại, giữ hàng bị từ chối, lệnh đã nhận nhưng cuối cùng thất bại; cần metric theo **ý định nghiệp vụ** nếu SLO là operation success, không chỉ một HTTP response.
+- **HTTP 5xx**: server- or gateway-side failures within the measured boundary.
+- **HTTP 429**: quota throttling; not automatically "broken server," yet degrades client success and signals saturation.
+- **HTTP 401/403**: authN/authZ rejections; typically excluded from availability SLIs for invalid traffic, yet monitored separately for security anomalies.
+- **Business outcomes**: failed payments, rejected reservations, or accepted orders that later fail; measure per **business intent** when SLOs govern operation success beyond one HTTP hop.
 
-Quyết định **mẫu số** rất quan trọng: nếu `404` hợp lệ nhưng loại nó khỏi mẫu số trong khi vẫn giữ 5xx ở tử số, metric đã đổi ý nghĩa; phải ghi lại trong SLI spec. Đặc biệt đừng tự tính `100% - 5xx rate` rồi tuyên bố đó là availability của người dùng nếu gateway timeouts, canceled requests và async operations không nằm trong bộ đo.
+Your choice of **denominator** is critical: excluding valid `404`s from the denominator while keeping `5xx` in the numerator changes the metric's meaning—document it in the SLI spec. Above all, never compute `100% - 5xx rate` and call it user availability if gateway timeouts, client cancellations, and async jobs are outside what you measure.
 
-### 2.3. Saturation: tín hiệu xếp hàng và bị từ chối
+### 2.3. Saturation: Signals of Queueing and Rejection
 
-**Utilization** cho biết tài nguyên đang được dùng bao nhiêu phần trăm; **saturation** cho biết nó **không theo kịp nhu cầu**, ví dụ xuất hiện backlog, chờ acquire pool hay rejected work. CPU 40% không loại trừ saturation ở **DB pool 100%**, outbound connection pool, executor queue, file descriptors hoặc rate limiter.
+**Utilization** measures what percentage of a resource is busy; **saturation** indicates **demand exceeds capacity**, manifesting as backlogs, pool acquisition waits, or rejected work. 40% CPU does not rule out **100% DB pool saturation**, outbound client pool exhaustion, full executor queues, file descriptor limits, or rate-limiter saturation.
 
-Các cặp đo nên đi cùng nhau:
+Useful paired signals:
 
-| Tài nguyên | Utilization | Saturation / hậu quả |
+| Resource | Utilization | Saturation / Consequence |
 | --- | --- | --- |
-| HikariCP | Active connections / max connections | Pending connections, acquire latency, timeout |
+| HikariCP | Active connections / max connections | Pending connections, acquire latency, timeouts |
 | Servlet executor | Busy threads / max threads | Pending queue, rejected tasks, request wait |
-| HTTP client pool | Leased connections / limit | Pending acquire, timeout và retries |
-| Circuit breaker/bulkhead | In-flight calls / permits | Rejected calls, not-permitted calls |
-| Database | CPU/IO, active sessions | Lock waits, slow queries, deadlocks |
-| Streaming/SSE | Active subscriptions | Pending send buffers, disconnects, exhaustion |
+| HTTP client pool | Leased connections / limit | Pending acquire, timeouts, retries |
+| Circuit breaker / bulkhead | In-flight calls / permits | Rejected calls, not-permitted calls |
+| Database | CPU/I/O, active sessions | Lock waits, slow queries, deadlocks |
+| Streaming / SSE | Active subscriptions | Pending send buffers, disconnects, exhaustion |
 
-**Không có một mức 80% dùng được cho mọi hệ thống.** Một pool đạt 90% mà không có hàng đợi và latency vẫn ổn có thể còn xử lý được; một dependency 50% busy nhưng single-threaded lock đang kẹt vẫn có saturation thực tế. Kết hợp utilization, queue/rejection và tail latency trước khi quyết định tăng capacity.
+**No universal 80% threshold fits every system.** A pool at 90% with zero queueing and stable latency may still have headroom; a dependency at 50% busy behind a single-threaded lock can already be severely saturated. Combine utilization, queue/rejection counts, and tail latency before changing capacity.
 
-### 2.4. Latency: đo tại đâu, bắt đầu và kết thúc khi nào?
+### 2.4. Latency: Measured Where, Starting and Ending When?
 
-Một HTTP server timer thường đo thời gian xử lý request từ lúc instrumentation bắt đầu đến khi response được hoàn tất theo phạm vi framework. Hãy xác nhận behavior thực tế của **servlet async, streaming, exception và client disconnect** theo stack/version. Metrics của proxy/CDN, server request và database **không** có cùng ranh giới đo.
+An HTTP server timer typically measures from when instrumentation starts handling the request until the framework considers the response complete. Verify exact behavior for **Servlet async, streaming, exceptions, and client disconnects** on your stack and version. Proxy/CDN, server request, and database metrics do **not** share identical boundaries.
 
-Với REST API, cần ít nhất:
+For REST APIs, track at least:
 
-- **Inbound**: latency người gọi quan sát ở gateway hoặc API layer.
-- **Outbound**: latency của `RestClient`/`WebClient` tới dependency.
-- **Internal**: DB acquire/query/transaction, executor queue và serialization nếu có thể đo.
+- **Inbound**: caller-facing latency at the gateway or API layer.
+- **Outbound**: `RestClient`/`WebClient` latency to dependencies.
+- **Internal**: DB acquire/query/transaction time, executor queueing, and serialization when observable.
 
-Không tạo thêm timer thủ công cho mọi HTTP request nếu Spring Boot đã tự đo `http.server.requests`: dễ tạo **hai nguồn dữ liệu không cùng định nghĩa**. Custom timers phù hợp cho **đoạn nghiệp vụ hoặc dependency riêng**, có tên và tài liệu rõ.
+Do not add a manual timer around every HTTP endpoint if Spring Boot already records `http.server.requests`: you risk creating **two conflicting definitions**. Reserve custom timers for **specific business segments or dependencies** with clear names and documentation.
 
-## 3. Latency p95, p99: nhìn phân phối thay vì chỉ trung bình
+## 3. p95 and p99 Latency: Seeing the Distribution, Not Just the Mean
 
-### 3.1. Đọc một percentile đúng nghĩa
+### 3.1. Reading a Percentile Properly
 
-Sắp xếp 100 thời gian request từ nhỏ đến lớn:
+Sort 100 request durations from fastest to slowest:
 
-- 95 request hoàn tất trong **100 ms hoặc ít hơn**.
-- 4 request tiếp theo mất **700 ms**.
-- 1 request cuối mất **3.000 ms**.
+- 95 requests complete in **100 ms or less**.
+- 4 requests take **700 ms**.
+- 1 request takes **3,000 ms**.
 
-Theo quy ước *nearest-rank* cho tập 100 mẫu, **p95 là thời gian ở vị trí 95** (không quá 100 ms), **p99 là vị trí 99** (700 ms), còn **max là 3.000 ms**. Trung bình có thể thấp trong khi người dùng ở đuôi phân phối phải chờ rất lâu.
+Under *nearest-rank* on 100 samples, **p95 is the 95th value** (≤100 ms), **p99 is the 99th value** (700 ms), and **max is 3,000 ms**. The mean can look comfortable while users in the tail suffer multi-second waits.
 
-Một số thư viện dùng nội suy hoặc thuật toán ước lượng nên giá trị hiển thị không khớp đúng vị trí trong ví dụ. Điều cốt lõi: p95 là một ngưỡng mà khoảng 95% observation không vượt qua; p99 là ngưỡng cho khoảng 99% observation. **p99 không phải tốc độ của 99% request chậm nhất**, và p99 không phải giá trị lớn nhất.
+Libraries may use interpolation or estimation algorithms, so exact numbers can differ slightly from raw ranks. The essence: p95 is the threshold roughly 95% of observations do not exceed; p99 is the threshold for roughly 99%. **p99 is not the speed of the slowest 99% of requests**, nor is it the maximum.
 
-| Metric | Cách diễn giải | Hạn chế |
+| Metric | Interpretation | Limitation |
 | --- | --- | --- |
-| Mean | Tổng thời gian / số request | Bị các outlier kéo lệch, che phân phối |
-| p50 | Một nửa request không chậm hơn ngưỡng này | Không thấy tail latency |
-| p95 | Khoảng 5% request chậm hơn ngưỡng | Cần đủ mẫu và phạm vi rõ |
-| p99 | Khoảng 1% request chậm hơn ngưỡng | Rất nhiễu nếu mỗi cửa sổ có ít request |
-| Max | Lời gọi chậm nhất đã quan sát | Không phản ánh tần suất |
+| Mean | Total duration / request count | Skewed by outliers; hides distribution shape |
+| p50 | Half of requests are no slower than this | Conceals tail latency |
+| p95 | Roughly 5% of requests are slower | Requires sufficient samples and clear scope |
+| p99 | Roughly 1% of requests are slower | Very noisy when a window has few requests |
+| Max | Slowest single observed call | Does not reflect frequency |
 
-Nếu một route chỉ có **20 request trong 5 phút**, p99 của nó gần như phản ánh phần tử chậm nhất và có sai số lớn; đừng đặt alert p99 cứng nhắc mà không xét **sample count**, lưu lượng và khoảng thời gian. Ngược lại, nếu 10.000 req/s thì 1% tail vẫn tương đương khoảng 100 req/s — quan trọng về tác động người dùng.
+If a route sees only **20 requests in 5 minutes**, p99 effectively tracks the slowest single request with huge variance; never wire rigid p99 alerts without considering **sample count**, volume, and window length. Conversely, at 10,000 req/s, the slowest 1% still affects ~100 req/s—huge user impact.
 
-### 3.2. Histogram, bucket và cách tổng hợp
+### 3.2. Histograms, Buckets, and Aggregation
 
-**Timer** trong Micrometer ghi số lần (`count`), tổng thời gian (`totalTime`) và có thể xuất histogram nếu được bật. Với Prometheus **classic histogram**, có các dãy tích lũy `_bucket{le="..."}`, `_sum` và `_count`. Ví dụ:
+A Micrometer **Timer** tracks `count`, `totalTime`, and optionally exports histograms. In Prometheus **classic histograms**, cumulative series appear as `_bucket{le="..."}`, `_sum`, and `_count`:
 
 ```text
 http_server_requests_seconds_bucket{uri="/api/orders/{id}",le="0.1"}  8500
@@ -140,27 +140,27 @@ http_server_requests_seconds_bucket{uri="/api/orders/{id}",le="+Inf"} 10000
 http_server_requests_seconds_count{uri="/api/orders/{id}"}           10000
 ```
 
-Đây là **số liệu minh họa** cho một snapshot/cửa sổ tương thích, không phải ví dụ đầy đủ nhãn Prometheus. Bucket `le="0.3"` chứa **tất cả** observation có latency không quá 0,3 giây; các bucket là tích lũy, không được cộng chúng thành tổng số request. `+Inf` chứa mọi observation và thường bằng `_count`.
+These numbers are **illustrative** for a compatible snapshot/window, not a full Prometheus label set. Bucket `le="0.3"` counts **every** observation ≤ 0.3 seconds; buckets are cumulative, so never sum them to get total requests. `+Inf` covers all observations and normally equals `_count`.
 
-Prometheus tính p95/p99 gần đúng bằng `histogram_quantile(...)` trên **tốc độ tăng các bucket**. Giá trị trả về có đơn vị **giây**. Kết quả bị ảnh hưởng bởi ranh giới bucket và phép nội suy, nên cần đặt bucket/SLO phù hợp với latency thực tế.
+Prometheus estimates p95/p99 using `histogram_quantile(...)` over **bucket increase rates**, returning values in **seconds**. Accuracy depends on bucket placement and linear interpolation, so choose SLO/histogram buckets suited to your real latency profile.
 
-**Sai lầm lớn:** lấy p99 trên từng pod rồi tính trung bình. Quantile **không cộng/trung bình tuyến tính**: pod A có 100.000 request, pod B có 20 request, p99 của chúng không thể cho trọng số bằng nhau. Muốn p99 toàn dịch vụ, phải **cộng histogram buckets theo `le`** trước, rồi mới tính quantile. Prometheus Summary quantiles từ từng instance không có tính chất tổng hợp đó; histogram có thể tổng hợp theo request counts.
+**Major mistake:** computing p99 per pod and averaging across pods. Quantiles **do not add or average linearly**: if Pod A serves 100,000 requests and Pod B serves 20, weighting their p99s equally is meaningless. To compute service-wide p99, **sum histogram buckets by `le` first**, then compute the quantile. Client-side Prometheus Summary quantiles lack that aggregatability; histograms aggregate cleanly across request counts.
 
-### 3.3. Thành công nhanh không được che lỗi chậm
+### 3.3. Fast Successes Must Not Mask Slow Errors—Or Fast Failures
 
-Nên tách p95/p99 theo **route template, method, status/outcome nhóm** khi lưu lượng đủ lớn. Nếu 98% request `200` nhanh nhưng 2% `503` fail fast, p99 toàn bộ có thể **giảm** sau khi circuit breaker mở — dashboard latency đẹp hơn nhưng availability tệ hơn. Đọc tail latency **cùng error rate, throughput và rejected calls**.
+Slice p95/p99 by **route template, method, and status/outcome group** once traffic is sufficient. If 98% of `200` requests are fast while 2% fail fast with `503` after a circuit breaker opens, aggregate p99 can actually **drop**—latency looks better while availability gets worse. Always read tail latency **alongside error rate, throughput, and rejected calls**.
 
-Không dùng dynamic URI `/api/orders/ord-123` làm label. Dùng route template `/api/orders/{id}` để nhóm mẫu vào một phân phối có ý nghĩa. Các route rất khác nhau (`GET` tra cứu và `POST` export) nên có SLO riêng, không bắt mọi thứ dùng chung một p99.
+Never use dynamic URIs like `/api/orders/ord-123` as labels; group by route template `/api/orders/{id}`. Distinct routes (`GET` lookup vs. `POST` export) need separate SLOs rather than one global p99.
 
-## 4. Dựng đường đo Spring Boot Actuator + Micrometer + Prometheus
+## 4. Building the Pipeline with Spring Boot Actuator + Micrometer + Prometheus
 
-Với **Java 17+, Spring Boot 3.x**, có thể dùng `spring-boot-starter-actuator` và `micrometer-registry-prometheus` để quan sát HTTP server. Đối với Spring MVC, instrumentation tiêu chuẩn ghi metric/timer tên logic thường là **`http.server.requests`**, các nhãn phổ biến gồm `method`, `uri` (route template), `status`, `outcome`, `exception`. Với Prometheus registry, tên có thể được chuẩn hóa thành `http_server_requests_seconds_count`, `_sum` và, khi bật histogram, `_bucket`.
+With **Java 17+ and Spring Boot 3.x**, `spring-boot-starter-actuator` and `micrometer-registry-prometheus` instrument HTTP server traffic. In Spring MVC, standard instrumentation typically records a timer logically named **`http.server.requests`** with labels such as `method`, `uri` (route template), `status`, `outcome`, and `exception`. In the Prometheus registry, names commonly normalize to `http_server_requests_seconds_count`, `_sum`, and `_bucket` when histograms are enabled.
 
-**Không hardcode assumption theo phiên bản:** Spring Framework/Boot, Micrometer, Prometheus registry và OpenTelemetry bridge có thể thay đổi naming, attribute hoặc export format. Hãy xem output thực của `/actuator/metrics` và `/actuator/prometheus` trong đúng build đang chạy trước khi viết alert lâu dài.
+**Never hardcode version assumptions:** Spring Framework/Boot, Micrometer, Prometheus registry, and OpenTelemetry bridges can alter naming, attributes, or export formats. Inspect `/actuator/metrics` and `/actuator/prometheus` in your actual running build before writing durable alerts.
 
-### 4.1. Dependencies và cấu hình
+### 4.1. Dependencies and Configuration
 
-Ví dụ với Maven, thêm dependencies vào project có Spring Web MVC và Spring Security:
+Maven example for a project using Spring Web MVC and Spring Security:
 
 ```xml
 <dependencies>
@@ -175,7 +175,7 @@ Ví dụ với Maven, thêm dependencies vào project có Spring Web MVC và Spr
 </dependencies>
 ```
 
-Dùng BOM/dependency management của Spring Boot để thống nhất phiên bản. Ví dụ `application.yml`:
+Use Spring Boot's BOM/dependency management to align versions. Example `application.yml`:
 
 ```yaml
 management:
@@ -196,13 +196,13 @@ management:
         http.server.requests: 100ms,300ms,1s,3s
 ```
 
-Cấu hình này chọn histogram và các ranh giới phục vụ mục tiêu latency, **không** buộc server “luôn xử lý trong 300 ms”. Bật histogram cho nhiều metric/labels có thể tăng số time series và chi phí lưu trữ; nên đo cardinality và retention. Một số phiên bản/kiểu export có native histograms hoặc thay đổi cách expose buckets; truy vấn ở mục 5 giả định **classic `_bucket`** thực sự tồn tại.
+This enables histograms and defines target latency boundaries; it **does not** force the server to "always finish in 300 ms." Enabling histograms across many metrics and labels expands time series and storage, so monitor cardinality and retention. Some versions/exporters use native histograms or expose buckets differently; the queries in Section 5 assume **classic `_bucket` series** exist.
 
-`health`/`prometheus` được expose về mặt web **không đồng nghĩa được phép mở Internet**. Phải giới hạn network, xác thực và phân quyền theo thiết kế bảo mật ở mục 8. Cấu hình này là **mảnh cấu hình minh họa**: cần kết hợp với management port, security filter, ServiceMonitor/scrape config phù hợp hạ tầng.
+Exposing `health` and `prometheus` over web **does not mean opening them to the Internet**. Restrict network access, authentication, and authorization as designed in Section 8. This snippet is an **illustrative fragment** to combine with management ports, security filters, and your infrastructure's ServiceMonitor/scrape config.
 
-### 4.2. Kiểm tra HTTP và raw metrics
+### 4.2. Checking HTTP and Raw Metrics
 
-Ví dụ gọi endpoint nghiệp vụ:
+Sample business call:
 
 ```http
 GET /api/orders/ord-42 HTTP/1.1
@@ -211,7 +211,7 @@ Authorization: Bearer <synthetic-valid-token>
 Accept: application/json
 ```
 
-Kết quả hợp lệ:
+Valid response:
 
 ```http
 HTTP/1.1 200 OK
@@ -221,14 +221,14 @@ Cache-Control: private, no-store
 {"id":"ord-42","status":"CREATED"}
 ```
 
-Sau các lời gọi, scrape endpoint monitoring qua **kênh/identity được cấp quyền**, chẳng hạn:
+After traffic runs, scrape the monitoring endpoint using an **authorized channel/identity**:
 
 ```bash
 curl --fail --header "Authorization: Bearer ${METRICS_TEST_TOKEN}" \
   https://orders-metrics.example.test/actuator/prometheus
 ```
 
-`METRICS_TEST_TOKEN` là test token của monitoring identity; không dùng bearer token của khách hàng để scrape. URL trên chỉ là ví dụ. Output cần quan sát (không cam kết đúng số liệu):
+`METRICS_TEST_TOKEN` belongs to a monitoring test identity—never reuse a customer bearer token to scrape metrics. The URL is illustrative. Expected output shape (exact counts will vary):
 
 ```text
 # HELP http_server_requests_seconds ...
@@ -238,19 +238,19 @@ http_server_requests_seconds_count{application="orders-api",
   method="GET",uri="/api/orders/{id}",status="200"} 44
 ```
 
-Các dòng trên được **ngắt để dễ đọc**, trong output Prometheus thật một mẫu metric thường nằm trên **một dòng** với đầy đủ nhãn. Nội dung thực còn có các labels khác và histogram buckets khác.
+Lines above are **wrapped for readability**; real Prometheus exposition places each metric sample on **one line** with all its labels, alongside additional labels and buckets.
 
-### 4.3. Inbound, outbound và tracing không phải một loại metric
+### 4.3. Inbound, Outbound, and Tracing Are Distinct
 
-Khi server trả chậm, xem thêm số đo của client HTTP tới Inventory/Payment, DB connection acquire và query duration. Spring Boot/Micrometer Observation có thể instrument một phần các client như `RestClient`/`WebClient` nếu sử dụng **builder đã được auto-configure**; client tự `new` không được bảo đảm có observation, tracing và headers propagation tương tự.
+When the server slows down, inspect outbound HTTP client timings to Inventory/Payment plus DB connection acquire and query durations. Spring Boot/Micrometer Observation instruments `RestClient`/`WebClient` when built from **auto-configured builders**; manually instantiated clients (`new`) are not guaranteed to carry observations, tracing, or context propagation.
 
-Trace (`traceparent`, span tree) giúp tìm **request cụ thể** nào chậm ở đâu; metrics giúp biết **bao nhiêu request** bị ảnh hưởng. Log có correlation ID giúp diễn giải lỗi. Không dùng span traces lấy mẫu như nguồn duy nhất để tính chính xác request rate/SLO nếu sampling không được hiệu chỉnh; timer/counter đo đầy đủ phù hợp hơn.
+Traces (`traceparent`, span trees) show where **one specific request** spent time; metrics quantify **how many requests** are affected; logs with correlation IDs explain failures. Never use sampled traces alone to compute exact request rates or SLOs without sampling correction; full-coverage counters/timers are suited for that.
 
-## 5. PromQL: từ metric thô thành câu hỏi vận hành
+## 5. PromQL: Turning Raw Metrics into Operational Answers
 
-Ví dụ bên dưới giả định **classic Prometheus histogram** và nhãn `application="orders-api"`, `uri="/api/orders/{id}"`, `method="GET"` đúng như output đo được. Cửa sổ `[5m]` phù hợp cho dashboard ngắn hạn, nhưng phải chọn cửa sổ phù hợp scrape interval, traffic và thời gian mong muốn để phát hiện sự cố; 5 phút không phải lựa chọn bắt buộc.
+Examples below assume **classic Prometheus histograms** and exact labels `application="orders-api"`, `uri="/api/orders/{id}"`, `method="GET"` verified in your output. A `[5m]` window suits short-term dashboards, though you must tune windows to scrape interval, traffic rate, and desired detection speed—5 minutes is not mandatory.
 
-### 5.1. Throughput theo endpoint
+### 5.1. Throughput by Endpoint
 
 ```promql
 sum(
@@ -262,9 +262,9 @@ sum(
 )
 ```
 
-Kết quả có đơn vị **request/giây**, cộng trên các pod/instance và status. Nếu tính throughput toàn API bằng cách loại bỏ nhãn `uri` thì nên **phân tách health/metrics endpoints** để không vô tình đếm traffic scrape thành business requests.
+Result units are **requests/second**, summed across pods/instances and statuses. When computing total API throughput without filtering `uri`, **exclude health and metrics endpoints** so scrape probes aren't counted as business requests.
 
-Để so request của nhiều route theo biểu đồ, có thể giữ nhãn route template:
+To compare multiple routes on one chart, preserve the route template label:
 
 ```promql
 sum by (uri, method) (
@@ -275,9 +275,9 @@ sum by (uri, method) (
 )
 ```
 
-Đếm ở tầng Spring server chỉ thấy request đã đi tới ứng dụng và được observation ghi nhận. Khi gateway trả `429/502/504` **trước khi forward**, request ấy có thể không hiện trong `http.server.requests` của Orders; cần thêm metric tại ingress/gateway nếu muốn SLI người dùng cuối.
+Spring server counts reflect only requests reaching the app and observed by instrumentation. When a gateway returns `429/502/504` **before forwarding**, those requests never enter Orders' `http.server.requests`; include ingress/gateway metrics for end-user SLIs.
 
-### 5.2. Error rate 5xx
+### 5.2. 5xx Error Rate
 
 ```promql
 sum(
@@ -299,9 +299,9 @@ clamp_min(
 )
 ```
 
-Kết quả là **tỷ lệ từ 0 đến 1**; dashboard muốn phần trăm thì nhân 100. Tử số và mẫu số phải dùng **cùng bộ lọc route, method, environment và population**. `clamp_min` tránh chia cho 0 trong công thức nhưng **không có traffic không có nghĩa chất lượng bằng 100%**; nên hiển thị riêng `no traffic` hoặc có điều kiện về tổng số mẫu để không tạo alert sai.
+This yields a **ratio between 0 and 1** (multiply by 100 for percentage on dashboards). Numerator and denominator must share **the exact same route, method, environment, and population filters**. `clamp_min` prevents division by zero, yet **no traffic does not mean 100% quality**; explicitly display `no traffic` or require a minimum sample rate so alerts don't misfire.
 
-Kiểm tra `429` riêng:
+Track `429` separately:
 
 ```promql
 sum by (uri) (
@@ -312,9 +312,9 @@ sum by (uri) (
 )
 ```
 
-Nếu policy định nghĩa error SLI theo *good events / eligible events*, hãy đưa logic của SLI vào **recording rules** và dùng một định nghĩa thống nhất giữa dashboard, alert và báo cáo SLO. Không tự gán mọi `404/409` là lỗi hệ thống mà không xét REST contract.
+If policy defines an error SLI as *good events / eligible events*, encode that exact logic in **recording rules** shared across dashboards, alerts, and SLO reports. Never label every `404/409` a system outage without consulting your REST contract.
 
-### 5.3. P95/P99 trên nhiều instance
+### 5.3. Multi-Instance p95/p99
 
 ```promql
 histogram_quantile(
@@ -342,13 +342,13 @@ histogram_quantile(
 )
 ```
 
-Kết quả là **giây**, ví dụ `0.42` nghĩa là 420 ms. `sum by (le)` giữ ranh giới bucket nhưng cộng các instances/status của cùng route và method. Để so nhiều routes cùng lúc, có thể dùng `sum by (le, uri, method)` rồi tính histogram quantile cho từng nhóm; với SLO của một status cụ thể, thêm filter theo status **cả lúc chọn bucket**.
+Results are in **seconds** (e.g., `0.42` means 420 ms). `sum by (le)` preserves bucket boundaries while summing across instances and statuses for that route and method. To compare multiple routes simultaneously, use `sum by (le, uri, method)`; for a status-specific SLO, filter status **on the bucket selector too**.
 
-Đừng truy vấn `_bucket` nếu metrics chưa được cấu hình xuất histogram; cũng không dùng `avg(http_server_requests_seconds{quantile="0.99"})` giữa pods. Nếu dùng **Prometheus native histogram**, cú pháp và biểu diễn dữ liệu khác classic buckets, phải chọn truy vấn phù hợp registry/server đang triển khai.
+Never query `_bucket` unless histograms are actually enabled, and never compute `avg(http_server_requests_seconds{quantile="0.99"})` across pods. For **Prometheus native histograms**, syntax and storage differ from classic buckets; adjust queries to your deployed registry and server.
 
-### 5.4. Tỷ lệ request dưới ngưỡng 300 ms: thường ổn định hơn p99
+### 5.4. Ratio Under the 300 ms Threshold: Often More Stable Than p99
 
-Nếu histogram có bucket `le="0.3"`:
+Provided the histogram emits `le="0.3"`:
 
 ```promql
 sum(rate(http_server_requests_seconds_bucket{
@@ -368,11 +368,11 @@ clamp_min(
 )
 ```
 
-Ví dụ kết quả `0.98` nghĩa là khoảng **98% request được đo hoàn tất trong 300 ms**, bao gồm các status chưa bị filter. Nếu yêu cầu là “98% **request thành công** dưới 300 ms”, phải định nghĩa `good` gắn **cả status và duration** trong cùng numerator và chọn denominator phù hợp, không chỉ thay tên dashboard. Bucket SLO ở 300 ms cần **thực sự được xuất**; nếu chỉ có `le="0.25"` và `le="0.5"`, không thể suy chính xác tỷ lệ dưới 300 ms bằng truy vấn ở trên.
+A result of `0.98` means roughly **98% of measured requests finished within 300 ms** across unfiltered statuses. If the objective specifies "98% of **successful** requests under 300 ms," enforce **both status and duration** in the numerator and align the denominator rather than just relabeling the chart. An exact 300 ms SLO bucket must **actually be exported**; if only `le="0.25"` and `le="0.5"` exist, this query cannot directly measure ≤300 ms.
 
-### 5.5. Saturation của HikariCP và tín hiệu chờ
+### 5.5. HikariCP Saturation and Waiting Signals
 
-Nếu service dùng HikariCP và Micrometer đã export gauges:
+When using HikariCP with Micrometer gauges enabled:
 
 ```promql
 hikaricp_connections_active{pool="HikariPool-1"}
@@ -384,15 +384,15 @@ clamp_min(hikaricp_connections_max{pool="HikariPool-1"}, 1)
 hikaricp_connections_pending{pool="HikariPool-1"}
 ```
 
-Hai truy vấn là **cho từng instance/pool**, không tự cộng gauge active của nhiều pods rồi chia cho max một pod. Tên pool thực có thể khác và có thêm nhãn `application`, `instance`. Active/max cao cộng với pending tăng và SQL latency cao là dấu hiệu nghẽn kết nối. Có thể đo thêm `hikaricp_connections_timeout_total` nếu phiên bản registry xuất metric tương ứng; **luôn kiểm chứng tên và labels từ output thực**.
+Both queries are **per instance/pool**—never sum `active` across pods and divide by a single pod's `max`. Actual pool names vary and include labels like `application` and `instance`. High `active/max` combined with rising `pending` and elevated SQL latency signals connection exhaustion. You can also track `hikaricp_connections_timeout_total` if exported by your registry version; **always verify real metric names and labels**.
 
-Một alert tốt hiếm khi chỉ viết `active/max > 0.8`; ví dụ cân nhắc **pending > 0 trong vài phút**, **p95 latency tăng** và **5xx/timeout tăng**, có điều kiện minimum traffic. Cần xem Hikari pool và database cùng lúc: tăng max pool trong ứng dụng có thể làm database nghẽn hơn.
+Good alerts rarely fire on `active/max > 0.8` alone; combine **pending > 0 sustained over minutes**, **rising p95 latency**, and **5xx/timeouts** with a minimum-traffic floor. Evaluate Hikari pools alongside the database itself: raising max pool size in the app can worsen DB contention.
 
-## 6. Java/Spring: đo dependency và mức sử dụng bulkhead mà không sinh nhãn vô hạn
+## 6. Java/Spring: Measuring Dependencies and Bulkhead Usage Safely
 
-Spring Boot đã đo inbound HTTP; khi một endpoint chậm do `Inventory API`, muốn quan sát **đúng lời gọi Inventory** và **in-flight/rejection**, có thể thêm một lớp instrumentation nhỏ tại integration boundary. Ví dụ dùng Java 17, Micrometer, Spring Framework 6.1+/Boot 3.2+; code không giả lập kết quả thành công khi downstream lỗi.
+Spring Boot already tracks inbound HTTP; when an endpoint stalls on `Inventory API` and you want visibility into **outbound calls** and **in-flight/rejection counts**, add a small instrumentation wrapper at the integration boundary. The example uses Java 17, Micrometer, and Spring Framework 6.1+/Boot 3.2+ without faking success when downstreams fail.
 
-### 6.1. Một component đo duration, in-flight và rejection
+### 6.1. A Component Tracking Duration, In-Flight Calls, and Rejections
 
 ```java
 package example.orders.observability;
@@ -458,7 +458,7 @@ public final class InventoryCallMeter {
             outcome = "ok";
             return result;
         } catch (RestClientResponseException e) {
-            // 4xx chưa chắc là thất bại nghiệp vụ của API public.
+            // 4xx from downstream is not necessarily a public API business failure.
             outcome = e.getStatusCode().is5xxServerError()
                 ? "upstream_5xx" : "upstream_4xx";
             throw e;
@@ -477,16 +477,16 @@ public final class InventoryCallMeter {
 }
 ```
 
-Phép đo ở đây có một **phạm vi rõ**:
+These measurements have a **clear scope**:
 
-- `integration.inventory.inflight`: **gauge**, số lời gọi được chấp nhận và đang chạy; gần với saturation nhưng chưa phải toàn bộ queue của HTTP client.
-- `integration.inventory.capacity`: **gauge**, số permit được cấu hình; có thể so in-flight/capacity, đồng thời đọc rejected counter.
-- `integration.inventory.rejected`: **counter**, số request không có permit, không gửi downstream. Nó **không** nằm trong timer của các lời gọi đã được chấp nhận.
-- `integration.inventory.duration`: **timer** cho những lời gọi thực sự được chấp nhận, gắn `outcome` thuộc một tập hữu hạn (`ok`, `upstream_4xx`, `upstream_5xx`, `network_error`, `internal_error`).
+- `integration.inventory.inflight`: **gauge** of currently executing accepted calls; tracks saturation closely though not HTTP client socket queues.
+- `integration.inventory.capacity`: **gauge** of configured permits for comparing in-flight vs. capacity alongside rejections.
+- `integration.inventory.rejected`: **counter** of calls shed before outbound I/O; **excluded** from the accepted-call duration timer.
+- `integration.inventory.duration`: **timer** for accepted calls tagged with a bounded `outcome` (`ok`, `upstream_4xx`, `upstream_5xx`, `network_error`, `internal_error`).
 
-`Semaphore.tryAcquire()` là bulkhead fail-fast minh họa. Chính sách HTTP có thể chuyển `InventoryCapacityExceeded` thành `503 Service Unavailable` và `application/problem+json`, nhưng **không** coi đây mặc định là quota của user (`429`). Nếu tồn tại Resilience4j bulkhead sẵn, nên **dùng metrics của chính bulkhead đó** thay vì đặt thêm một lớp semaphore độc lập. Đừng thêm một bộ đếm thủ công trùng với meter mà framework đã ghi.
+`Semaphore.tryAcquire()` illustrates a fail-fast bulkhead. HTTP policy can map `InventoryCapacityExceeded` to `503 Service Unavailable` with `application/problem+json`—do **not** default to user-quota `429`. If Resilience4j bulkheads are already used, **prefer the bulkhead's built-in metrics** instead of wrapping another semaphore around it or duplicating framework meters.
 
-Ví dụ ánh xạ lỗi quá tải nội bộ thành HTTP mà **không lộ tên pool hoặc stack trace**:
+Example mapping internal overload to HTTP **without exposing pool names or stack traces**:
 
 ```java
 @RestControllerAdvice
@@ -504,11 +504,11 @@ class InventoryCapacityAdvice {
 }
 ```
 
-Đây là method/class minh họa với các imports Spring Web (`@RestControllerAdvice`, `@ExceptionHandler`, `ResponseEntity`, `ProblemDetail`). `Retry-After` là gợi ý theo chính sách, không phải bảo đảm retry sẽ thành công. Lỗi đã được ghi vào counter `integration.inventory.rejected` **và** HTTP `503` ở server nếu request đến từ endpoint công khai; đó là **hai góc nhìn khác nhau của cùng một sự kiện**, không cộng chúng thành hai lần thất bại của người dùng.
+This snippet assumes Spring Web imports (`@RestControllerAdvice`, `@ExceptionHandler`, `ResponseEntity`, `ProblemDetail`). `Retry-After` is a policy hint, not a guarantee that a retry will succeed. The failure increments both `integration.inventory.rejected` **and** server HTTP `503` when triggered by a public request; those are **two views of one incident**, not two separate user failures to add together.
 
-Mỗi call làm thay đổi trạng thái gauge đúng một lần. `finally` đảm bảo in-flight giảm và permit được trả cả khi `RestClient` ném exception. Với streaming hoặc async `Mono`/`CompletableFuture`, **không** copy nguyên pattern này: timer và permit phải sống cho đến tín hiệu *complete/error/cancel*, không được giải phóng ngay lúc tạo publisher/future.
+Every accepted call updates the gauge symmetrically, and `finally` decrements in-flight and releases the permit even on exception. For streaming or async `Mono`/`CompletableFuture`, **do not** copy this synchronous pattern directly: timers and permits must remain active until *complete/error/cancel* signals rather than releasing when the publisher/future is constructed.
 
-### 6.2. Dùng lớp đo trong một HTTP gateway Spring
+### 6.2. Using the Meter in a Spring HTTP Gateway
 
 ```java
 package example.orders.integration;
@@ -546,71 +546,71 @@ public class InventoryGateway {
 }
 ```
 
-Sử dụng `RestClient.Builder` do Spring Boot quản lý giúp các customizers/observations có cơ hội được áp dụng; base URL phải đến từ **cấu hình đáng tin**, không nhận URL do người dùng điều khiển. Đặt **connect/read/total timeout** trên transport và workflow; timer không tự áp deadline. Cần xác thực service-to-service (OAuth scope/mTLS) theo integration policy, không forward bearer token của người dùng sang host không được phép.
+Injecting Spring Boot's `RestClient.Builder` allows customizers and observations to apply; `baseUrl` must come from **trusted configuration**, never user-controlled URLs. Configure **connect/read/total timeouts** on the transport and workflow—timers do not enforce deadlines. Enforce service-to-service auth (OAuth scopes/mTLS) per integration policy rather than blindly forwarding user bearer tokens to unauthorized hosts.
 
-**Giới hạn của ví dụ:** `InventoryCallMeter` đo **công việc outbound đã được gọi**, không tự đếm HTTP requests inbound. Nếu endpoint cũng được instrument bởi Spring Actuator, hai meter có ý nghĩa khác nhau, **không cộng số lần của chúng** như cùng một traffic counter. Không gắn `sku`, `orderId`, raw URL, exception message hoặc bearer token làm metric tags. Với các trạng thái retry, quyết định đo từng **attempt** hay một **logical operation** và đặt tên metric khác nhau; tổng attempt rate có thể lớn hơn request rate do retry.
+**Example boundary:** `InventoryCallMeter` measures **outbound work invoked**, not inbound HTTP requests. If the endpoint is also instrumented by Spring Actuator, the two meters have distinct meanings—**never add their counts** into one traffic total. Never put `sku`, `orderId`, raw URLs, exception messages, or bearer tokens in metric tags. With retries, distinguish per-**attempt** metrics from **logical operation** metrics with separate names; attempt rates can exceed request rates due to retries.
 
-## 7. Từ dashboard đến SLI, SLO và cảnh báo có thể hành động
+## 7. From Dashboards to SLIs, SLOs, and Actionable Alerts
 
-### 7.1. SLI là phép đo; SLO là mục tiêu được cam kết
+### 7.1. SLI Is the Measurement; SLO Is the Committed Target
 
-Một SLI (*service level indicator*) phải định nghĩa **rõ population và good event**. Ví dụ:
+An SLI (*service level indicator*) must define its **population and good events** clearly. Example:
 
-> Trong 30 ngày, ít nhất **99,9%** request hợp lệ tới `GET /api/orders/{id}` không nhận lỗi 5xx do service/gateway; đồng thời ít nhất **99% request thành công** được hoàn tất trong 300 ms đo tại ingress.
+> Over 30 days, at least **99.9%** of valid requests to `GET /api/orders/{id}` do not suffer a service/gateway 5xx; and at least **99% of successful requests** finish within 300 ms measured at ingress.
 
-Đây là **một ví dụ**, không phải SLO mặc định cho mọi API. Nó gồm hai chỉ tiêu khác nhau: availability và latency. Mỗi chỉ tiêu cần:
+This is **one illustrative example**, not a default SLO for every API. It pairs two separate targets—availability and latency—each requiring:
 
-- **Điểm đo:** ingress hay application? Có tính lỗi gateway trả trước khi gọi app không?
-- **Tập request:** chỉ traffic hợp lệ? Có tính `401/403`, endpoint health, batch jobs, probe, retry không?
-- **Good event:** `2xx`, `3xx`, `404` hợp lệ, hay tập business outcomes được phê duyệt?
-- **Cửa sổ đo:** rolling 30 ngày, theo tháng lịch hay thời gian bảo trì loại trừ theo policy?
-- **Dữ liệu đầu vào:** counter/histogram từ toàn bộ instances, scrape gap và reset có được xử lý?
+- **Measurement point:** ingress or application? Are gateway errors before the app included?
+- **Population:** valid traffic only? Are `401/403`, health endpoints, batch jobs, probes, or retries included?
+- **Good event:** `2xx`, `3xx`, valid `404`, or approved business outcomes?
+- **Window:** rolling 30 days, calendar month, or policy-excluded maintenance?
+- **Input integrity:** counters/histograms across all instances, handling scrape gaps and resets?
 
-Nếu availability SLO là **99,9% request good**, error budget là **0,1% số request đủ điều kiện** trong cửa sổ đo. Không đổi ngay thành “43,2 phút downtime/tháng”: quy đổi ra phút chỉ đúng với cách định nghĩa uptime theo thời gian hoặc lưu lượng đều và giả định bổ sung.
+With a **99.9% good-request** availability SLO, the error budget is **0.1% of eligible requests** in the window. Do not blindly translate that to "43.2 minutes of downtime/month": converting to minutes holds only under time-based uptime definitions or uniform traffic assumptions.
 
-Đặt **burn rate** là:
+Define **burn rate** as:
 
 \[
 \text{burn rate} =
-\frac{\text{tỷ lệ bad events quan sát được}}{\text{tỷ lệ bad events được phép theo SLO}}.
+\frac{\text{observed bad-event rate}}{\text{SLO-allowed bad-event rate}}.
 \]
 
-Ví dụ cho SLO 99,9%, nếu 2% request hiện đang thất bại, burn rate là `0.02 / 0.001 = 20`: đang tiêu thụ error budget nhanh gấp **20 lần** tốc độ cho phép nếu mức này kéo dài. Alert tốt có thể dùng **nhiều cửa sổ** (ngắn để nhận biết sự cố nhanh, dài để tránh nhiễu), có điều kiện số mẫu đủ lớn và tách cảnh báo “không có traffic/không scrape được”.
+For a 99.9% SLO, if 2% of current requests fail, burn rate is `0.02 / 0.001 = 20`: error budget is draining **20 times** faster than sustainable if sustained. Effective alerts use **multiple windows** (short for fast detection, longer to suppress noise), minimum sample floors, and separate alerts for "no traffic / scrape failure."
 
-### 7.2. P95/p99 là chỉ báo phân tích, không phải lúc nào cũng là SLO trực tiếp
+### 7.2. p95/p99 Are Diagnostic Indicators, Not Always Direct SLOs
 
-Một SLO kiểu “99% thành công dưới 300 ms” thích hợp dùng **tỷ lệ good requests** từ buckets/counters đã định nghĩa. P99 vẫn rất hữu ích để phát hiện phần đuôi bị xấu đi nhưng không nên thay trực tiếp numerator/denominator của SLO bằng một giá trị p99 không rõ mẫu. Khi traffic thấp, cảnh báo p99 đơn lẻ dễ nhiễu; khi có 5xx fail-fast, p99 có thể giảm dù availability đang xấu đi.
+An SLO like "99% successful under 300 ms" maps cleanly to a **good-request ratio** from defined buckets/counters. p99 remains vital for spotting tail degradation, yet you should not swap a clearly defined numerator/denominator for an un-sampled p99 number. At low traffic, single-window p99 alerts are noisy; under fail-fast 5xx outages, p99 can drop while availability collapses.
 
-Một bộ alert thực tiễn:
+A practical alert suite:
 
-| Alert | Kết hợp tín hiệu | Hành động điều tra |
+| Alert | Combined Signals | Investigation Action |
 | --- | --- | --- |
-| **High error-budget burn** | Tỷ lệ bad events tăng trên hai cửa sổ, có đủ mẫu | Kiểm tra ingress, status, deploy và dependency |
-| **Tail latency regression** | p95/p99 tăng, RPS đủ, slow-event ratio tăng | Phân tách DB/query, HTTP client và queue |
-| **Pool saturation** | Active gần capacity, pending/timeout tăng | Kiểm tra SQL chậm, connection leak, transaction duration |
-| **Overload shed** | `429/503` và rejected calls tăng | So per-tenant quota, bulkhead/circuit state |
-| **Telemetry gap** | Target scrape down, counter ngừng tăng khi có ingress traffic | Sửa monitoring trước khi kết luận hệ thống khỏe |
+| **High error-budget burn** | Elevated bad-event ratio across two windows with sufficient volume | Inspect ingress, status codes, recent deploys, dependencies |
+| **Tail latency regression** | p95/p99 up, sufficient RPS, slow-event ratio rising | Isolate DB/queries, HTTP clients, queues |
+| **Pool saturation** | Active near capacity, pending/timeouts rising | Check slow SQL, connection leaks, long transactions |
+| **Overload shedding** | Rising `429/503` and rejected calls | Check per-tenant quotas, bulkheads, circuit breakers |
+| **Telemetry gap** | Scrape target down, counters frozen despite ingress traffic | Repair monitoring before declaring the service healthy |
 
-Không lập alert kiểu “p99 vượt 500 ms một lần là page trực đêm” mà không xét nguyên nhân, thời gian kéo dài và số người dùng bị tác động. Gắn **runbook** với owner, route, dashboards, traces và cách rollback/cắt tải an toàn; ưu tiên triệu chứng người dùng trước metric nội bộ ít ảnh hưởng.
+Never create alerts like "page on-call immediately whenever p99 > 500 ms once" without checking cause, duration, and user impact. Attach a **runbook** with owner, route, dashboards, traces, and safe rollback/shedding steps, prioritizing user-facing symptoms over noisy internal metrics.
 
-### 7.3. Throughput thay đổi có thể che lỗi lan truyền
+### 7.3. Throughput Shifts Can Mask Cascading Failures
 
-Quan sát bốn trạng thái khác nhau:
+Distinguish four operational patterns:
 
-1. **RPS tăng, error tăng, saturation tăng:** traffic surge hoặc dependency quá tải.
-2. **RPS giảm, pending tăng:** server không còn hoàn tất request nhanh dù ingress vẫn nhận nhiều.
-3. **RPS ổn, p99 tăng, CPU thấp:** cần kiểm tra DB locks/pool, DNS, downstream I/O và các hàng đợi ngoài CPU.
-4. **p99 giảm, 503/rejection tăng:** fail-fast do circuit breaker/bulkhead có thể đã bảo vệ worker threads nhưng trải nghiệm/API availability vẫn bị suy giảm.
+1. **RPS up, errors up, saturation up:** traffic surge or overloaded dependency.
+2. **RPS down, pending up:** server is stalling and failing to complete requests even as ingress keeps accepting them.
+3. **RPS flat, p99 up, CPU low:** inspect DB locks/pools, DNS, downstream I/O, and non-CPU queues.
+4. **p99 down, 503/rejections up:** fail-fast circuit breakers or bulkheads are protecting worker threads while API availability degrades.
 
-Muốn phân biệt, hãy đặt trên cùng timeline: ingress attempted RPS, application completed RPS, status distribution, in-flight, pending/active pool, outbound durations, 429/503, deployment và tỷ lệ retry. Không suy nguyên nhân chỉ từ sự trùng thời gian; dùng traces/logs và fault tests để xác minh.
+Align these on a single timeline: ingress attempted RPS, app completed RPS, status breakdown, in-flight calls, pending/active pools, outbound durations, `429/503`, deployments, and retry rates. Never infer causality from mere coincidence; verify with traces, logs, and fault tests.
 
-## 8. Bảo mật, cardinality và chất lượng telemetry
+## 8. Security, Cardinality, and Telemetry Quality
 
-### 8.1. Metrics endpoint là tài sản nội bộ
+### 8.1. Metrics Endpoints Are Internal Assets
 
-`/actuator/prometheus` có thể lộ tên route, tên service, lỗi, library và mẫu tải; một số actuator endpoints khác nhạy cảm hơn nhiều. Không mở cả `/actuator/**` công khai chỉ để Prometheus scrape. Giới hạn qua network policy, TLS/mTLS hoặc bearer scope của monitoring identity; chỉ expose những endpoint thật sự cần.
+`/actuator/prometheus` reveals route names, service names, error profiles, library stacks, and load patterns; other Actuator endpoints are even more sensitive. Never expose `/actuator/**` publicly just so Prometheus can scrape. Restrict via network policies, TLS/mTLS, or scoped bearer auth for a monitoring identity, exposing only strictly required endpoints.
 
-Ví dụ một Spring Security chain **riêng cho Prometheus**, giả định ứng dụng có OAuth2 Resource Server và một chain khác bảo vệ business API:
+Illustrative Spring Security chain **dedicated to Prometheus**, assuming OAuth2 Resource Server and another chain guarding business APIs:
 
 ```java
 package example.orders.security;
@@ -639,36 +639,36 @@ class MetricsSecurityConfiguration {
 }
 ```
 
-Đây **không** phải toàn bộ security configuration. Những routes còn lại phải có `SecurityFilterChain` riêng với mặc định **deny by default**; nếu management chạy trên port/context độc lập, cần bảo đảm chain/network policy thực sự được áp trên management listener. Hạn chế quyền của monitoring principal và bảo vệ token/credentials trong secret store; với Prometheus scrape qua mTLS/sidecar có thể dùng cách xác thực khác nhưng vẫn phải kiểm soát quyền.
+This is **not** a complete security configuration. Remaining routes need their own **deny-by-default** `SecurityFilterChain`; if management runs on a separate port or context, confirm the security chain and network policy genuinely apply to the management listener. Restrict the monitoring principal's scopes and store its credentials securely; mTLS or sidecar scraping uses different auth mechanisms yet still requires access control.
 
-Test an toàn: anonymous không lấy được raw metrics (`401/403` theo cấu hình), monitoring identity có scope hợp lệ đọc được, caller thông thường không lấy được, và endpoint không bị expose qua gateway public. Không dựa vào “đường dẫn khó đoán” để bảo vệ actuator.
+Security tests to run: anonymous callers cannot read raw metrics (`401/403` per config), a monitoring identity with the proper scope succeeds, ordinary API callers fail, and the public gateway never exposes the endpoint. Never rely on "obscure URLs" to protect Actuator.
 
-### 8.2. Nhãn metric: hữu ích nhưng không được chứa định danh nhạy cảm
+### 8.2. Metric Labels: Useful Yet Must Exclude Sensitive Identifiers
 
-**Nhãn tốt, cardinality hữu hạn:** `application`, `environment`, `route template`, `method`, `status`, `outcome`, `dependency`, `region`, `version` theo tập giá trị kiểm soát.
+**Good low-cardinality labels:** `application`, `environment`, `route template`, `method`, `status`, `outcome`, `dependency`, `region`, and `version` from controlled value sets.
 
-**Nhãn nguy hiểm:** raw URI `/orders/ord-<unique>`, `userId`, `tenantId` tự do, email, IP người dùng, `Authorization`, JWT claim, `Idempotency-Key`, trace ID, request ID, SQL text, exception message. Chỉ 1.000 users × 100 routes × 5 statuses đã có thể tạo rất nhiều time series, chưa kể pods/methods/histogram buckets; chi phí và memory có thể tăng không kiểm soát.
+**Dangerous labels:** raw URIs `/orders/ord-<unique>`, `userId`, arbitrary `tenantId`, emails, user IPs, `Authorization`, JWT claims, `Idempotency-Key`, trace IDs, request IDs, SQL text, and exception messages. Even 1,000 users × 100 routes × 5 statuses generates huge series counts before multiplying by pods, methods, and histogram buckets—memory and cost can spiral out of control.
 
-Nếu cần điều tra một request, dùng **trace ID trong log/trace** có policy retention/redaction; không đưa trace ID vào Prometheus labels. Dữ liệu đa tenant phải được phân quyền ở dashboard/query datasource, tránh cho người không có quyền xem dữ liệu/traffic của tenant khác. Tên route chung và tổng counts vẫn có thể nhạy cảm trong hệ thống tài chính/y tế; phân loại và giới hạn truy cập theo chính sách tổ chức.
+To debug a specific request, use **trace IDs inside traces/logs** with retention and redaction policies; never add trace IDs to Prometheus labels. Multi-tenant telemetry requires datasource-level authorization so unauthorized viewers cannot inspect another tenant's data or traffic. Even generic route names and aggregate counts can be sensitive in financial or healthcare systems; classify and restrict access per organizational policy.
 
-### 8.3. Metrics phải có ranh giới đo và dữ liệu đáng tin
+### 8.3. Metrics Need Clear Boundaries and Trustworthy Data
 
-Những tình huống cần ghi vào dashboard annotation/quality checks:
+Document these edge conditions in dashboard notes and quality checks:
 
-- **Process restart/pod replacement:** counter reset; dùng `rate()`/`increase()` trên time series phù hợp.
-- **Scrape failure:** metric bị thiếu, không được hiểu thành “0 lỗi”.
-- **High-cardinality cardinality cap:** có thể khiến series bị drop/coalesce; dashboard route “UNKNOWN” cần được điều tra.
-- **Client canceled/streaming request:** chỉ đo complete events có thể bỏ qua in-flight đang kéo dài; thêm gauge/long-task timer nếu phù hợp.
-- **Retry/fan-out:** mỗi request inbound có thể phát nhiều downstream attempts; không so hai counter như cùng một tập.
-- **Clock/sampling mismatch:** traces có thể được lấy mẫu, histogram buckets có xấp xỉ; tránh kết luận bằng số đo không cùng phạm vi.
+- **Process restarts / pod replacements:** counters reset; use `rate()`/`increase()` over appropriate time series.
+- **Scrape failures:** missing data must never be interpreted as "0 errors."
+- **High-cardinality caps:** dropping/coalescing labels can inflate `UNKNOWN` routes—investigate immediately.
+- **Client-canceled / streaming requests:** completion-only metrics miss long-running in-flight streams; add gauges or long-task timers where needed.
+- **Retries / fan-out:** one inbound request can trigger many downstream attempts; do not treat both counters as the same population.
+- **Clock / sampling mismatches:** traces may be sampled and histogram buckets approximate quantiles; avoid comparing figures with incompatible scopes.
 
-`traceparent` theo chuẩn W3C là **tín hiệu tương quan**, không phải credential. Không tin các trường `traceId`/baggage do caller gửi như nguồn tenant/role; không đưa dữ liệu cá nhân nhạy cảm vào baggage được truyền qua dịch vụ.
+W3C `traceparent` is a **correlation signal**, not a credential. Never trust caller-supplied `traceId` or `baggage` for tenant or role identity, and never place sensitive personal data in propagated baggage.
 
-## 9. Kiểm thử số đo: không chỉ xác nhận API trả 200
+## 9. Testing Measurements: Don't Just Assert HTTP 200
 
-### 9.1. JUnit 5 + SimpleMeterRegistry: success, error và in-flight
+### 9.1. JUnit 5 + `SimpleMeterRegistry`: Success, Error, and In-Flight
 
-Unit test instrumentation dễ làm **không cần Prometheus server**. `SimpleMeterRegistry` ghi counters, gauges và timers trong memory, phù hợp kiểm tra rằng code tăng/giảm số đo ở những đường quan trọng:
+Unit-testing instrumentation is easy **without a Prometheus server**. `SimpleMeterRegistry` records counters, gauges, and timers in memory, letting tests assert increments, decrements, and tags across critical paths:
 
 ```java
 package example.orders.observability;
@@ -745,95 +745,95 @@ class InventoryCallMeterTest {
 }
 ```
 
-Test dùng `CountDownLatch` để kiểm soát trạng thái **một lời gọi đang giữ permit**, không dựa vào `Thread.sleep(...)` gây flaky. Nó chứng minh gauge và rejection counter phản ánh flow của component này; **không** chứng minh HTTP transport, timer histogram bucket Prometheus hoặc Spring instrumentation inbound đã xuất đúng.
+The test uses `CountDownLatch` to deterministically hold **one call inside the bulkhead** instead of flaky `Thread.sleep(...)` calls. It verifies the gauge and rejection counter behavior of this component; it does **not** verify HTTP transport, Prometheus histogram buckets, or Spring inbound instrumentation.
 
-### 9.2. Test HTTP metrics ở đúng tầng
+### 9.2. Testing HTTP Metrics at the Right Layer
 
-Một bài kiểm thử end-to-end nên:
+An end-to-end test should:
 
-1. Khởi động Spring Boot qua **real HTTP port** (ví dụ `@SpringBootTest(webEnvironment = RANDOM_PORT)`), cấu hình test resource server và metrics exporter riêng; không phải mọi cấu hình `MockMvc` đều tạo ra chính xác lifecycle metrics như request qua socket.
-2. Gửi `GET /api/orders/{id}` với test principal hợp lệ để tạo `200`, `404` và một lỗi kiểm soát `503`; bảo đảm HTTP status/body đúng REST contract.
-3. Truy cập `GET /actuator/prometheus` bằng **monitoring identity** đã được cho phép; xác minh counter/bucket có `uri` template, `method`, `status` phù hợp và **không có user ID/ID của đơn** trong labels.
-4. Gửi nhiều request qua đủ các latency buckets và kiểm tra bucket **tích lũy, monotonic** cùng `_count`; không assert exact p99 từ vài mẫu vì percentile/Prometheus interpolation có sai số và thay đổi theo registry.
-5. Kiểm tra anonymous không đọc được `/actuator/prometheus`, endpoint khác (ví dụ `/actuator/env`) không được expose ngoài policy.
+1. Start Spring Boot on a **real HTTP port** (e.g., `@SpringBootTest(webEnvironment = RANDOM_PORT)`) with test resource-server and metrics exporter config; `MockMvc` does not always exercise the exact same socket lifecycle as a real HTTP server.
+2. Send `GET /api/orders/{id}` with a valid test principal to produce `200`, `404`, and a controlled `503`, asserting REST contract status and bodies.
+3. Scrape `GET /actuator/prometheus` using the authorized **monitoring identity**; assert counters/buckets carry the route template `uri`, `method`, and `status`, with **no user IDs or order IDs** in labels.
+4. Send requests spanning multiple latency buckets and verify buckets are **cumulative, monotonic**, and match `_count`; avoid asserting exact p99 from small samples because quantile interpolation varies by registry.
+5. Verify anonymous callers cannot read `/actuator/prometheus` and sensitive endpoints like `/actuator/env` remain unexposed per policy.
 
-Chú ý: metrics registry trong test có thể có **traffic từ framework, management requests, health probes hoặc lần test khác**. Dùng context isolation, metric filters theo `method/uri/status`, hoặc kiểm tra **chênh lệch** count thay vì `count == 1` tuyệt đối nếu không kiểm soát toàn bộ traffic.
+Note: a test `MeterRegistry` may already include **framework, management, health-probe, or earlier test traffic**. Isolate contexts, filter by `method`/`uri`/`status`, or assert **count deltas** rather than assuming `count == 1` when traffic is shared.
 
-### 9.3. Load/fault test để liên kết bốn tín hiệu
+### 9.3. Load and Fault Tests Linking the Four Signals
 
-Dùng WireMock/MockWebServer hoặc một dependency stub có delay/timeout điều khiển được:
+Use WireMock/MockWebServer or a dependency stub with controllable delays and timeouts:
 
-| Thử nghiệm | Kiểm chứng bắt buộc |
+| Experiment | Mandatory Verification |
 | --- | --- |
-| Tăng RPS từng bậc | Throughput, p95/p99, in-flight và pending thay đổi có thể giải thích |
-| Stub Inventory chậm hơn timeout | Outbound duration/error rate tăng; HTTP public trả lỗi theo policy |
-| Hikari pool thấp/SQL giữ lock | Pending connection tăng dù CPU chưa cao; p99 tăng |
-| Đẩy đồng thời vượt bulkhead | `integration.inventory.rejected` tăng, không gửi thêm outbound |
-| 1% request bị delay 2 giây | Tail latency/histogram phản ánh tail, không chỉ mean |
-| Gateway trả 429 trước service | Ingress counter tăng nhưng server count có thể không tăng |
-| Dependency trả 503 rồi circuit breaker OPEN | HTTP public có thể fail fast; latency giảm không đồng nghĩa thành công tăng |
-| Restart pod giữa tải | PromQL `rate()` vẫn xử lý counter reset; targets và instances có thể quan sát |
-| Response streaming bị hủy | In-flight/long-task metrics được cleanup theo thiết kế async |
+| Step up RPS | Throughput, p95/p99, in-flight, and pending gauges move explainably |
+| Stub Inventory slower than timeout | Outbound duration/error rate rise; public HTTP returns policy error |
+| Small Hikari pool / slow SQL locks | Pending connections rise before CPU saturates; p99 spikes |
+| Concurrency exceeds bulkhead | `integration.inventory.rejected` climbs without extra outbound calls |
+| 1% of requests delayed by 2 s | Tail latency/histograms expose the tail rather than hiding behind the mean |
+| Gateway returns 429 before service | Ingress counter increases while app server count stays flat |
+| Dependency 503 trips circuit breaker OPEN | Public HTTP fails fast; falling latency does not mean rising success |
+| Pod restarts under load | PromQL `rate()` handles counter resets; targets/instances stay visible |
+| Canceled streaming responses | In-flight/long-task gauges clean up per async design |
 
-Không kiểm thử quá tải trên production trái chính sách. Dùng dữ liệu tổng hợp và workload được cho phép, giới hạn thời gian/traffic của fault injection, có rollback. Một load test tốt kiểm tra **request status, business side effects và saturation** đồng thời; phép đo đẹp không được che việc trả sai số tồn kho hoặc bỏ qua phân quyền.
+Never run unauthorized overload tests in production. Use synthetic data, approved workloads, bounded fault durations/traffic, and rollback controls. Good load tests validate **HTTP status, business side effects, and saturation** together—clean metrics must never mask wrong inventory counts or bypassed authorization.
 
-## 10. Phân tích sự cố: p99 tăng nhưng CPU không cao
+## 10. Incident Analysis: Rising p99 with Low CPU
 
-Tình huống trong 5 phút:
+5-minute incident snapshot:
 
-| Metric | Trước thay đổi | Trong sự cố |
+| Metric | Baseline | During Incident |
 | --- | ---: | ---: |
 | Ingress traffic | 180 req/s | 320 req/s |
 | Orders completed throughput | 178 req/s | 240 req/s |
-| HTTP 5xx | 0,2% | 3% |
+| HTTP 5xx | 0.2% | 3% |
 | GET order p95 | 130 ms | 650 ms |
-| GET order p99 | 300 ms | 2.500 ms |
+| GET order p99 | 300 ms | 2,500 ms |
 | JVM CPU | 32% | 39% |
 | Hikari active / max | 10 / 30 | 30 / 30 |
 | Hikari pending | 0 | 85 |
 | Inventory call p95 | 90 ms | 100 ms |
 
-**Nhận định ban đầu:** chênh lệch giữa ingress và completed throughput tăng, Hikari đã chạm max và pending tăng, trong khi Inventory p95 ít đổi. DB connection acquire/transaction duration là hướng điều tra ưu tiên hơn CPU hoặc Inventory. **Chưa thể khẳng định root cause** chỉ bằng bảng này: có thể SQL chậm, transaction giữ connection quá lâu, lock contention, connection leak hoặc một thay đổi cấu hình pool.
+**Initial assessment:** the gap between ingress and completed throughput widened, Hikari maxed out with 85 pending waiters, while Inventory p95 barely budged. DB connection acquisition and transaction duration are much stronger suspects than CPU or Inventory. **You cannot confirm the root cause from this table alone**: it could be slow SQL, transactions holding connections too long, lock contention, connection leaks, or a pool config change.
 
-Quy trình kiểm chứng:
+Verification workflow:
 
-1. **Khoanh vùng:** xem p99 và error theo route/method/status, phân biệt một route nặng với cả ứng dụng; so thời gian deploy và traffic spike.
-2. **Tìm điểm chờ:** đối chiếu Hikari pending/acquire time, active/max, DB sessions/locks/slow query logs, trace spans của những request chậm.
-3. **Đánh giá side effects:** xác minh request ghi có idempotency/transaction đúng; đừng retry POST vô hạn khi timeout sau commit.
-4. **Giảm tác động:** giới hạn concurrency, cắt workload không thiết yếu, rollback thay đổi xấu hoặc tối ưu SQL; tăng pool **chỉ khi DB còn năng lực** và đã thử tải.
-5. **Kiểm chứng phục hồi:** pending tiến về 0, p95/p99 và 5xx về mức SLO, ingress/completed throughput hội tụ; tiếp tục quan sát sau rollout.
+1. **Isolate scope:** inspect p99 and errors by route/method/status to distinguish one heavy route from the whole app; correlate against deploy times and traffic spikes.
+2. **Find the wait point:** check Hikari pending/acquire times, active/max, DB sessions/locks/slow-query logs, and trace spans of slow requests.
+3. **Assess side effects:** confirm write endpoints enforce idempotency and proper transactions; avoid unbounded POST retries when timeouts happen after commit.
+4. **Mitigate impact:** cap concurrency, shed non-essential work, roll back regressions, or optimize SQL; raise pool size **only if the DB has spare capacity** and load testing confirms it.
+5. **Verify recovery:** pending returns toward 0, p95/p99 and 5xx return within SLO, ingress and completed throughput converge, and keep monitoring post-rollout.
 
-**Không** giảm mức cảnh báo chỉ vì response p99 đã hạ khi server bắt đầu từ chối request. Nếu tỷ lệ 503 tăng, hãy tiếp tục báo cáo số bad events và error-budget burn.
+**Never** downgrade an incident merely because response p99 dropped once the server began shedding requests. If 503s climb, keep reporting bad-event counts and error-budget burn.
 
-## 11. Bài tập tự thực hành và đáp án gợi ý
+## 11. Practice Exercises and Suggested Solutions
 
-### 11.1. Bài tập 1 — tính bốn tín hiệu từ dữ liệu thô
+### 11.1. Exercise 1 — Computing the Four Signals from Raw Data
 
-Trong một cửa sổ đúng **5 phút**, API hoàn tất 24.000 request hợp lệ tới route `GET /api/orders/{id}`. Có 600 response `5xx`; 120 response `429` được theo dõi riêng. Histogram latency (giây) của **cùng population** có:
+Over an exact **5-minute** window, an API completes 24,000 valid requests on `GET /api/orders/{id}`. There are 600 `5xx` responses; 120 `429` responses are tracked separately. The latency histogram (seconds) for the **same population** shows:
 
-| Bucket `le` | Số request tích lũy |
+| Bucket `le` | Cumulative Request Count |
 | --- | ---: |
-| `0.1` | 5.800 |
-| `0.3` | 22.800 |
-| `1.0` | 23.760 |
-| `+Inf` | 24.000 |
+| `0.1` | 5,800 |
+| `0.3` | 22,800 |
+| `1.0` | 23,760 |
+| `+Inf` | 24,000 |
 
-Hikari connection pool có `active=20`, `max=20`, `pending=45` trong một khoảng đáng kể. SLO availability đặt ở **99,9% request không bị 5xx**.
+The Hikari pool shows `active=20`, `max=20`, `pending=45` for a significant period. The availability SLO is **99.9% non-5xx requests**.
 
-Hãy tính: throughput req/s, tỷ lệ 5xx, tỷ lệ request có latency không quá 300 ms, tỷ lệ vượt 1 giây, error-budget burn rate nếu tỷ lệ lỗi giữ nguyên, và mô tả vì sao không thể đọc chính xác p99 từ bảng bucket thô khi không biết phân phối bên trong mỗi bucket.
+Calculate: throughput (req/s), 5xx rate, share of requests ≤ 300 ms, share > 1 second, error-budget burn rate at this error rate, and explain why exact p99 cannot be read from the coarse bucket table without knowing the intra-bucket distribution.
 
-**Đáp án gợi ý:**
+**Suggested solution:**
 
-- Throughput = `24.000 / 300 = 80 req/s` trung bình trên cửa sổ.
-- 5xx rate = `600 / 24.000 = 2,5%`; `429` có tỷ lệ `0,5%` và không tự động được cộng vào 5xx SLI.
-- Tỷ lệ hoàn tất trong 300 ms = `22.800 / 24.000 = 95%`.
-- Tỷ lệ vượt 1 giây = `(24.000 - 23.760) / 24.000 = 1%`.
-- Error budget fraction của SLO 99,9% là `0,1%`; burn rate hiện tại = `2,5 / 0,1 = 25 lần`.
-- Bucket cho biết p95 nằm gần ranh giới **300 ms**, p99 gần ranh giới **1 giây** theo histogram interpolation, nhưng không xác nhận từng latency chính xác; cần bucket đủ dày ở vùng mục tiêu và đủ mẫu. Hikari active/max `100%` **kèm pending** báo saturation cần điều tra.
+- Throughput = `24,000 / 300 = 80 req/s` average over the window.
+- 5xx rate = `600 / 24,000 = 2.5%`; `429` is `0.5%` and is not automatically added to the 5xx SLI.
+- Completion within 300 ms = `22,800 / 24,000 = 95%`.
+- Share over 1 second = `(24,000 - 23,760) / 24,000 = 1%`.
+- Error-budget fraction for 99.9% SLO is `0.1%`; current burn rate = `2.5 / 0.1 = 25×`.
+- The buckets indicate p95 lies near **300 ms** and p99 near **1 second** under histogram interpolation, yet cannot confirm exact per-request latencies; configure denser buckets near targets and ensure sufficient samples. Hikari `active/max` at `100%` **plus `pending`** signals saturation needing investigation.
 
-### 11.2. Bài tập 2 — thiết kế dashboard và alert cho ba REST operations
+### 11.2. Exercise 2 — Designing Dashboards and Alerts for Three REST Operations
 
-Thiết kế một dashboard cho:
+Design a dashboard for:
 
 ```text
 GET  /api/orders/{id}
@@ -841,41 +841,40 @@ POST /api/orders
 POST /api/orders/{id}/approve
 ```
 
-Trong đó `GET` có SLO latency p95 300 ms theo quy ước đo của nhóm; POST tạo đơn có tính idempotent nhờ key; POST approve yêu cầu quyền chức năng và precondition `If-Match`. Hãy quyết định:
+Here `GET` has a 300 ms p95 latency SLO per team convention; order creation POST is idempotent via key; `POST approve` requires functional permissions and an `If-Match` precondition. Decide:
 
-1. Mỗi route cần **throughput/error/latency/saturation** nào? Có nên so p99 của tất cả routes trong một biểu đồ gộp?
-2. `404`, `409`, `412`, `428`, `429`, `503` nên được tính vào SLI nào; mã nào là tín hiệu abuse, conflict, outage?
-3. Khi POST timeout sau commit rồi client retry cùng key, đo **attempts** và **logical operations** bằng metric nào để không thổi phồng business throughput?
-4. Nhãn nào an toàn, nhãn nào khiến cardinality tăng vô hạn hoặc làm lộ dữ liệu? Bạn sẽ bảo vệ `/actuator/prometheus` ra sao?
-5. Viết một PromQL cho p99 của GET trên tất cả pods và một PromQL cho Hikari pending; giải thích vì sao phải kiểm tra `_bucket` có tồn tại trước khi áp query.
+1. Which **throughput/error/latency/saturation** charts does each route need? Should all routes share one combined p99 chart?
+2. Which SLIs should include `404`, `409`, `412`, `428`, `429`, `503`; which indicate abuse, conflicts, or outages?
+3. When a POST times out after commit and the client retries with the same key, which metrics measure **attempts** vs. **logical operations** without inflating business throughput?
+4. Which labels are safe vs. unbounded or leaky? How will you protect `/actuator/prometheus`?
+5. Write a PromQL query for GET p99 across all pods and one for Hikari pending; explain why you must verify `_bucket` exists first.
 
-**Hướng giải:** tách route và method, không trộn latency đọc/ghi. Theo dõi HTTP status distribution riêng và quyết định success/bad events dựa trên hợp đồng; `409/412` có thể là conflict hợp lệ, `428` thiếu precondition, `429` là quota, `503` là unavailable. Dùng `orders.operations.created_total` cho logical commits và `http.server.requests` cho attempts, không suy rằng mọi POST là một order mới. Labels là route template, method, status, bounded outcome; không có raw ID/token/key. Protect metrics qua monitoring identity/network. PromQL p99 dùng `histogram_quantile(0.99, sum by (le)(rate(..._bucket[5m])))`; saturation dùng `hikaricp_connections_pending` theo pool và instance.
+**Solution guidance:** split by route and method rather than mixing read and write latencies. Track HTTP status distributions separately and classify good/bad events per contract: `409/412` can be valid conflicts, `428` missing precondition, `429` quota, `503` unavailable. Use `orders.operations.created_total` for logical commits and `http.server.requests` for attempts instead of assuming every POST creates an order. Labels stay bounded to route template, method, status, and bounded outcome—zero raw IDs, tokens, or keys. Protect metrics via monitoring identity/network policies. p99 uses `histogram_quantile(0.99, sum by (le)(rate(..._bucket[5m])))`; saturation uses `hikaricp_connections_pending` by pool and instance.
 
-### 11.3. Bài tập 3 — kiểm thử một sự cố không báo 5xx
+### 11.3. Exercise 3 — Testing an Outage Without 5xx Errors
 
-Một phiên bản API mới nhận 200 req/s, `5xx=0%`, nhưng trả `200` với body `{"status":"PENDING"}` cho mọi lệnh thanh toán dù 30% mãi không hoàn tất. Hãy giải thích vì sao HTTP 5xx rate vẫn xanh; thiết kế một **business SLI** dựa trên `payment operation` đã đạt trạng thái cuối trong thời hạn cam kết, kèm metric outbox backlog/reconciliation lag. SLI này đo trên **operation IDs duy nhất**, không đếm lại các retry. Thêm alert khi tỷ lệ `PENDING` vượt deadline hoặc số pending lâu ngày tăng.
+A new release receives 200 req/s with `5xx=0%`, yet returns `200` with `{"status":"PENDING"}` on every payment call while 30% never complete. Explain why HTTP 5xx stays green; design a **business SLI** tracking unique `payment operation` intents reaching terminal states within deadline, paired with outbox backlog and reconciliation lag metrics. Measure over **unique operation IDs** without double-counting retries, and add alerts when `PENDING` past deadline or aged pending counts rise.
 
-## 12. Checklist triển khai và kết luận
+## 12. Implementation Checklist and Conclusion
 
-**Checklist thực hành trước release:**
+**Pre-release practice checklist:**
 
-- [ ] Tài liệu hóa vị trí đo, đơn vị, route population, outcome, mẫu số và cửa sổ thời gian của bốn tín hiệu.
-- [ ] `http.server.requests`/HTTP client metrics có nhãn hữu hạn và không lộ secrets/PII.
-- [ ] Histogram/buckets được cấu hình; p95/p99 tính bằng cách **cộng buckets trước**, không trung bình percentiles các pod.
-- [ ] Quan sát latency cùng throughput, 5xx/429, in-flight và pending/rejected resources.
-- [ ] Error SLI phân biệt trạng thái HTTP hợp lệ với lỗi hệ thống; với async operation có thêm business SLI.
-- [ ] SLO/burn-rate alerts xét traffic tối thiểu, multi-window và scrape gaps; có owner/runbook.
-- [ ] `/actuator/prometheus` chỉ được scrape qua identity/kênh được cấp quyền.
-- [ ] Unit/integration/load/fault tests chứng minh metrics tăng, hạ và gắn nhãn đúng trong các ca success, error, timeout, reject.
-- [ ] Khi metrics báo tốt mà khách hàng vẫn gặp lỗi, kiểm tra gateway, traces, trạng thái nghiệp vụ và nguồn dữ liệu bị bỏ sót.
+- [ ] Measurement point, units, route population, outcomes, denominators, and time windows are documented for all four signals.
+- [ ] `http.server.requests` and HTTP client metrics use bounded tags and leak no secrets or PII.
+- [ ] Histograms/buckets are configured; p95/p99 **sum buckets before computing quantiles**, never averaging per-pod percentiles.
+- [ ] Latency is read alongside throughput, 5xx/429, in-flight calls, and pending/rejected resources.
+- [ ] Error SLIs distinguish valid HTTP client/conflict statuses from system failures; async operations add business SLIs.
+- [ ] SLO/burn-rate alerts account for minimum traffic, multi-window confirmation, and scrape gaps, with owners and runbooks.
+- [ ] `/actuator/prometheus` is scraped only via authorized identities and networks.
+- [ ] Unit, integration, load, and fault tests prove metrics increment, decrement, and label properly across success, error, timeout, and rejection paths.
+- [ ] Whenever metrics look green while users report errors, inspect gateways, traces, business state, and uninstrumented gaps.
 
-**Kết luận:** throughput cho biết lưu lượng, error rate cho biết mức thất bại theo **định nghĩa rõ ràng**, saturation chỉ ra điểm nghẽn tài nguyên, còn p95/p99 phơi bày phần đuôi trải nghiệm mà số trung bình thường che giấu. Trong REST API Java/Spring, đo chúng bằng instrumentation có ranh giới rõ, histogram tổng hợp đúng, nhãn an toàn và test đáng tin; sau đó liên kết với SLO và bất biến nghiệp vụ để ưu tiên xử lý đúng sự cố.
+**Conclusion:** throughput shows volume, error rate tracks failures against **explicit definitions**, saturation reveals resource bottlenecks, and p95/p99 expose tail experiences hidden by averages. In Java/Spring REST APIs, measure them with clearly scoped instrumentation, properly aggregated histograms, safe labels, and reliable tests—then tie them to SLOs and business invariants so teams prioritize the right incidents.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot Actuator – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) – các meter HTTP, cấu hình distribution và management endpoints.
-- [Micrometer – Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) và [Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) – timer, buckets và phép ước lượng.
-- [Prometheus – Histograms and Summaries](https://prometheus.io/docs/practices/histograms/) và [PromQL Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/) – `rate()`, `histogram_quantile()` và cách tổng hợp.
-- [Google SRE Book – Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/) – traffic, errors, saturation và latency.
-- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) và [RFC 9457 – Problem Details](https://www.rfc-editor.org/rfc/rfc9457) – mã HTTP và representation lỗi.
-
+- [Spring Boot Actuator – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) – HTTP meters, distribution config, and management endpoints.
+- [Micrometer – Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) and [Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) – timers, buckets, and quantile estimation.
+- [Prometheus – Histograms and Summaries](https://prometheus.io/docs/practices/histograms/) and [PromQL Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/) – `rate()`, `histogram_quantile()`, and aggregation.
+- [Google SRE Book – Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/) – traffic, errors, saturation, and latency.
+- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) and [RFC 9457 – Problem Details](https://www.rfc-editor.org/rfc/rfc9457) – HTTP statuses and error representations.

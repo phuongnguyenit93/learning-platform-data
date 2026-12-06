@@ -1,90 +1,90 @@
-# Kiểm thử null, thiếu, rỗng và giá trị mặc định
+# Testing Null, Missing, Empty, and Default Values
 
-Khi Jackson deserialize JSON thành Java object, một property có thể ở nhiều trạng thái khác nhau: không xuất hiện, xuất hiện với giá trị null, xuất hiện với chuỗi rỗng, collection rỗng, object rỗng hoặc một giá trị cụ thể. Các trạng thái này có thể tạo ra kết quả Java khác nhau, nhưng đôi khi lại hội tụ về cùng một giá trị sau binding. Nếu chỉ kiểm tra getter cuối cùng, test có thể bỏ sót lỗi trong contract của API.
+When Jackson deserializes JSON into a Java object, a property can be in several distinct states: absent, present with `null`, present with an empty string, an empty collection, an empty object, or a concrete value. These states can produce different Java results, yet sometimes converge to the same value after binding. If a test checks only the final getter, it can miss bugs in the API contract.
 
-Kiểm thử đúng cần xác định rõ ý nghĩa của từng trạng thái và quan sát cả giá trị lẫn cách Jackson tạo object. Ví dụ, property bị thiếu trong mutable bean thường không gọi setter và giữ giá trị khởi tạo; explicit null có thể gọi setter với null; chuỗi rỗng được gán thành chuỗi rỗng; array rỗng tạo collection không có phần tử. Với creator-based binding, missing và null có thể được xử lý theo feature hoặc logic constructor. Với PATCH, missing thường có nghĩa giữ giá trị hiện tại, còn null có thể có nghĩa xóa.
+Proper testing requires defining the meaning of each state and observing both the resulting value and how Jackson constructs the object. For instance, a missing property in a mutable bean normally skips the setter and preserves the initializer; an explicit null may invoke the setter with `null`; an empty string assigns an empty string; an empty array creates a collection with zero elements. With creator-based binding, missing and null may be handled according to features or constructor logic. With PATCH, missing usually means keeping the current value, whereas null may mean clearing it.
 
-## 1. Phân biệt các trạng thái đầu vào
+## 1. Distinguishing Input States
 
-Với một property tên nickname, các JSON sau có ý nghĩa khác nhau:
+For a property named `nickname`, the following JSON payloads have different meanings:
 
 `````````json
 {}
 `````````
 
-Property nickname bị thiếu. Không có token cho property này.
+The `nickname` property is missing. There is no token for this property.
 
 `````````json
 {"nickname": null}
 `````````
 
-Property xuất hiện và có explicit null.
+The property is present and has an explicit `null`.
 
 `````````json
 {"nickname": ""}
 `````````
 
-Property xuất hiện với chuỗi rỗng.
+The property is present with an empty string.
 
 `````````json
 {"nickname": "An"}
 `````````
 
-Property xuất hiện với một giá trị cụ thể.
+The property is present with a concrete value.
 
-Với collection và object, còn có những trường hợp riêng:
+For collections and objects, there are additional distinct cases:
 
 `````````json
 {"tags": []}
 `````````
 
-Collection có mặt nhưng không có phần tử.
+The collection is present with zero elements.
 
 `````````json
 {"tags": null}
 `````````
 
-Collection có mặt và có giá trị null.
+The collection is present and has a `null` value.
 
 `````````json
 {"address": {}}
 `````````
 
-Object con có mặt nhưng không có property nào.
+The nested object is present with no properties.
 
 `````````json
 {"address": null}
 `````````
 
-Object con có mặt và có giá trị null.
+The nested object is present and has a `null` value.
 
-Không được gộp các trường hợp trên chỉ vì một số trường hợp cho ra Java null hoặc collection rỗng. Contract phải quy định rõ trạng thái nào được chấp nhận và chúng có ý nghĩa gì.
+Do not conflate these cases simply because several of them yield Java `null` or an empty collection. The contract must specify which states are accepted and what they mean.
 
-### 1.1. Bảng trạng thái cần kiểm thử
+### 1.1. Matrix of States to Test
 
-| JSON input | Ý nghĩa | Kết quả có thể mong đợi |
+| JSON input | Meaning | Possible expected outcome |
 |---|---|---|
-| Property không xuất hiện | Missing | Giữ initializer/default hoặc báo lỗi |
-| Property là null | Explicit null | Gán null, bỏ qua, dùng empty hoặc báo lỗi theo policy |
-| String là chuỗi rỗng | Empty string | Gán chuỗi rỗng hoặc báo lỗi validation |
-| String là whitespace | Text có nội dung whitespace | Giữ nguyên, trim hoặc từ chối theo contract |
-| Array là [] | Empty collection | Collection rỗng |
-| Array là null | Null collection | Null, giữ giá trị cũ hoặc lỗi |
-| Array có phần tử null | Null content | Giữ, bỏ qua, thay bằng empty hoặc lỗi |
-| Object là {} | Empty object | Tạo object con với default của nó |
-| Object là null | Null nested object | Null hoặc xử lý theo null policy |
+| Property absent | Missing | Keep initializer/default or fail |
+| Property is `null` | Explicit null | Assign null, skip, use empty, or fail per policy |
+| String is empty | Empty string | Assign empty string or fail validation |
+| String is whitespace | Text containing whitespace | Preserve, trim, or reject per contract |
+| Array is `[]` | Empty collection | Empty collection |
+| Array is `null` | Null collection | Null, keep old value, or fail |
+| Array contains `null` elements | Null content | Keep, skip, replace with empty, or fail |
+| Object is `{}` | Empty object | Instantiate nested object with its defaults |
+| Object is `null` | Null nested object | Null or handle per null policy |
 
-## 2. Chuẩn bị ObjectMapper dùng trong test
+## 2. Preparing the ObjectMapper Used in Tests
 
-Nên tạo mapper giống cấu hình production hoặc dùng factory method chung của ứng dụng. Không cấu hình một mapper khác biệt trong test rồi kết luận hành vi production cũng giống vậy.
+Create a mapper matching the production configuration or use the application's shared factory method. Do not configure a different mapper in tests and assume production behaves the same way.
 
-Ví dụ cơ bản:
+Basic example:
 
 `````````java
 private final ObjectMapper mapper = new ObjectMapper();
 `````````
 
-Nếu ứng dụng có module Java Time, custom serializer/deserializer hoặc naming strategy, test mapper cần đăng ký cùng những module cần thiết:
+If the application uses the Java Time module, custom serializers/deserializers, or a naming strategy, the test mapper must register the required modules:
 
 `````````java
 ObjectMapper mapper = JsonMapper.builder()
@@ -92,13 +92,13 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 `````````
 
-Trong dự án Spring Boot, có thể inject ObjectMapper mà application context đang dùng vào test. Với test cần kiểm tra một feature riêng, tạo mapper riêng trong test đó để thể hiện rõ cấu hình đang được thử.
+In a Spring Boot project, you can inject the `ObjectMapper` used by the application context into tests. For tests targeting an isolated feature, create a dedicated mapper inside that test to make the tested configuration explicit.
 
-Không thay đổi cấu hình của mapper dùng chung sau khi nó đã được sử dụng. Tạo mapper hoàn chỉnh trước khi test chạy giúp tránh ảnh hưởng giữa các test.
+Do not mutate a shared mapper's configuration after it has been used. Fully configure mappers before tests execute to prevent cross-test interference.
 
-## 3. Kiểm thử missing và explicit null trong mutable bean
+## 3. Testing Missing and Explicit Null in Mutable Beans
 
-Một bean có constructor mặc định và setter là trường hợp dễ quan sát nhất:
+A bean with a default constructor and setters is the easiest case to observe:
 
 `````````java
 public class ProfileRequest {
@@ -120,7 +120,7 @@ public class ProfileRequest {
 }
 `````````
 
-Test:
+Tests:
 
 `````````java
 class ProfileRequestTest {
@@ -159,13 +159,13 @@ class ProfileRequestTest {
 }
 `````````
 
-Ở đây, cờ nicknameSetterCalled chỉ dùng để quan sát hành vi binding trong test. Không đưa side effect thật như ghi database hoặc gửi message vào setter chỉ để kiểm tra setter có được gọi hay không.
+Here, the `nicknameSetterCalled` flag is used purely to observe binding behavior in tests. Do not put real side effects like database writes or message publishing inside a setter just to check whether the setter was called.
 
-Nếu field không có initializer, cả missing và explicit null đều có thể làm getter trả null. Cờ presence mới cho biết property có xuất hiện và setter có chạy hay không. Trong model production, chỉ thêm presence flag khi contract thực sự cần phân biệt trạng thái đó.
+If a field has no initializer, both missing and explicit null cause the getter to return `null`. Only a presence flag shows whether the property appeared and the setter ran. In production models, add presence flags only when the contract actually needs to distinguish those states.
 
-## 4. Kiểm thử giá trị khởi tạo và default
+## 4. Testing Initializers and Default Values
 
-Với mutable bean, field initializer thường được giữ khi property bị thiếu:
+In mutable beans, field initializers are typically preserved when properties are missing:
 
 `````````java
 public class SearchRequest {
@@ -186,7 +186,7 @@ public class SearchRequest {
 }
 `````````
 
-Test missing giữ initializer:
+Test that missing preserves initializers:
 
 `````````java
 @Test
@@ -200,7 +200,7 @@ void missingPropertiesKeepFieldInitializers() throws Exception {
 }
 `````````
 
-Explicit null có thể ghi đè initializer tùy kiểu và null policy:
+Explicit null can overwrite an initializer depending on type and null policy:
 
 `````````java
 @Test
@@ -214,11 +214,11 @@ void explicitNullCanReplaceReferenceDefault() throws Exception {
 }
 `````````
 
-Trong khi đó, nếu setter dùng Nulls.SKIP, explicit null sẽ bị bỏ qua và initializer vẫn được giữ. Vì vậy, test default cần bao gồm cả missing và explicit null; chỉ test JSON rỗng không đủ để xác nhận null policy.
+Meanwhile, if the setter uses `Nulls.SKIP`, explicit null is ignored and the initializer stays intact. Therefore, default tests must cover both missing and explicit null; testing an empty JSON object alone is not enough to verify the null policy.
 
-### 4.1. Default của primitive
+### 4.1. Primitive Defaults
 
-Java primitive không thể chứa null. Ví dụ:
+Java primitives cannot hold `null`. Example:
 
 `````````java
 public class CounterRequest {
@@ -235,7 +235,7 @@ public class CounterRequest {
 }
 `````````
 
-Khi property bị thiếu, initializer có thể được giữ. Khi explicit null được bind vào primitive, hành vi mặc định của Jackson có thể chuyển về giá trị mặc định primitive như 0 hoặc false. Để tránh nhận dữ liệu null âm thầm, bật:
+When a property is missing, the initializer may be preserved. When explicit null is bound to a primitive, Jackson's default behavior may convert it to the primitive default such as `0` or `false`. To avoid silently accepting null values, enable:
 
 `````````java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -261,17 +261,17 @@ void explicitNullForPrimitiveFailsWhenConfigured() {
 }
 `````````
 
-Nếu contract cần phân biệt null với 0 hoặc false, dùng wrapper type Integer/Boolean thay vì primitive. Wrapper type có thể giữ null; primitive không thể.
+If the contract needs to distinguish `null` from `0` or `false`, use wrapper types `Integer`/`Boolean` instead of primitives. Wrapper types can hold `null`; primitives cannot.
 
-### 4.2. Không nhầm default của Java với default trong contract
+### 4.2. Do Not Confuse Java Defaults with Contract Defaults
 
-Giá trị 0, false và null có thể chỉ là giá trị mặc định của Java, không nhất thiết là default nghiệp vụ. Ví dụ page mặc định là 1, số lần retry mặc định là 3, còn account balance mặc định bằng 0 có thể cần được khởi tạo bởi domain factory.
+`0`, `false`, and `null` may merely be Java's zero-initialization defaults, not necessarily business defaults. For example, default `page` might be `1`, default retry count `3`, while a default `accountBalance` of `0` may need to be initialized by a domain factory.
 
-Hãy viết test xác nhận default nghiệp vụ rõ ràng. Không dựa vào Java zero initialization để ngầm diễn tả quy tắc của API.
+Write tests that verify business defaults explicitly. Do not rely on Java zero initialization to implicitly represent API rules.
 
-## 5. JsonSetter và các chính sách xử lý null
+## 5. JsonSetter and Null Handling Policies
 
-Jackson hỗ trợ null policy cho property qua JsonSetter:
+Jackson supports per-property null policies via `@JsonSetter`:
 
 `````````java
 public class ProfileWithNullPolicies {
@@ -300,17 +300,17 @@ public class ProfileWithNullPolicies {
 }
 `````````
 
-Các policy:
+Policies:
 
-| Policy | Hành vi khi JSON có explicit null |
+| Policy | Behavior when JSON contains explicit null |
 |---|---|
-| Nulls.SET | Gán null cho property |
-| Nulls.SKIP | Bỏ qua việc gán, giữ giá trị hiện có |
-| Nulls.FAIL | Ném lỗi mapping |
-| Nulls.AS_EMPTY | Dùng empty value do deserializer của kiểu đích cung cấp |
-| Nulls.DEFAULT | Dùng policy mặc định của Jackson |
+| `Nulls.SET` | Assigns `null` to the property |
+| `Nulls.SKIP` | Skips assignment, preserving the existing value |
+| `Nulls.FAIL` | Throws a mapping error |
+| `Nulls.AS_EMPTY` | Uses the empty value provided by the target type's deserializer |
+| `Nulls.DEFAULT` | Uses Jackson's default policy |
 
-Test từng policy:
+Test each policy:
 
 `````````java
 @Test
@@ -344,20 +344,20 @@ void nullAsEmptyUsesStringDeserializerEmptyValue() throws Exception {
 }
 `````````
 
-Nulls.AS_EMPTY phụ thuộc empty value mà deserializer của kiểu đích cung cấp. Với String, empty value thường là chuỗi rỗng; với collection, thường là collection rỗng. Không giả định mọi kiểu custom đều có cùng empty value. Nếu cần behavior cụ thể, viết custom deserializer hoặc kiểm tra trong factory/domain constructor.
+`Nulls.AS_EMPTY` depends on the empty value provided by the target type's deserializer. For `String`, the empty value is typically an empty string; for collections, typically an empty collection. Do not assume every custom type shares the same empty value. If specific behavior is needed, write a custom deserializer or handle it in a factory/domain constructor.
 
-### 5.1. Nulls.SKIP không phân biệt missing với null
+### 5.1. Nulls.SKIP Does Not Distinguish Missing from Null
 
-Với property preserve trong ví dụ trên:
+For the `preserve` property in the example above:
 
-- Missing: setter không được gọi, giá trị initializer giữ nguyên.
-- Explicit null: policy SKIP bỏ qua setter, giá trị initializer cũng giữ nguyên.
+- Missing: setter is not called; the initializer value remains intact.
+- Explicit null: the `SKIP` policy skips the setter; the initializer value also remains intact.
 
-Kết quả getter giống nhau. Nếu use case cần biết client có gửi property hay không, phải theo dõi presence riêng. Nulls.SKIP chỉ quyết định việc gán; nó không cung cấp một cờ cho biết null đã xuất hiện.
+The getter produces the same result. If a use case needs to know whether the client sent the property, track presence separately. `Nulls.SKIP` only controls assignment; it does not provide a flag indicating that `null` appeared.
 
-### 5.2. Nulls content cho collection
+### 5.2. Content Nulls for Collections
 
-Null policy của property và policy của phần tử trong collection là hai điều khác nhau:
+A property's null policy and the null policy for elements inside a collection are two separate settings:
 
 `````````java
 public class TagRequest {
@@ -378,7 +378,7 @@ public class TagRequest {
 }
 `````````
 
-Với cấu hình trên, property tags có thể nhận null, còn phần tử null bên trong list bị bỏ qua khi Jackson xử lý content null. Test:
+With this configuration, the `tags` property itself can receive `null`, while `null` elements inside the list are skipped when Jackson processes content nulls. Test:
 
 `````````java
 @Test
@@ -392,7 +392,7 @@ void contentNullSkipRemovesNullElements() throws Exception {
 }
 `````````
 
-Nếu muốn từ chối phần tử null:
+To reject `null` elements:
 
 `````````java
 @JsonSetter(contentNulls = Nulls.FAIL)
@@ -401,11 +401,11 @@ public void setTags(List<String> tags) {
 }
 `````````
 
-Test riêng array chứa null và xác nhận lỗi. Đừng chỉ test tags: null; đó là null của cả collection, không phải null content.
+Test arrays containing `null` separately and assert the failure. Do not test only `tags: null`; that tests null for the entire collection, not content nulls.
 
-## 6. Kiểm thử empty string, whitespace và empty collection
+## 6. Testing Empty Strings, Whitespace, and Empty Collections
 
-Empty không phải null:
+Empty is not null:
 
 `````````java
 @Test
@@ -419,7 +419,7 @@ void emptyStringIsPreserved() throws Exception {
 }
 `````````
 
-Whitespace cũng không tự động là empty:
+Whitespace is also not automatically empty:
 
 `````````java
 @Test
@@ -433,7 +433,7 @@ void whitespaceStringIsPreservedByDefaultBinding() throws Exception {
 }
 `````````
 
-Nếu domain yêu cầu trim hoặc từ chối whitespace-only, test rule đó ở validation/domain layer thay vì giả định Jackson tự chuẩn hóa mọi String.
+If the domain requires trimming or rejecting whitespace-only strings, test that rule in the validation/domain layer instead of assuming Jackson normalizes every `String`.
 
 Empty collection:
 
@@ -465,26 +465,26 @@ void emptyNestedObjectCreatesObjectWithItsDefaults() throws Exception {
 }
 `````````
 
-Test empty object cần model con có default rõ ràng. Một object {} không có nghĩa nested object là null; Jackson vẫn có thể tạo instance và để các property con ở trạng thái default.
+Empty-object tests require the nested model to have clear defaults. An object `{}` does not mean the nested object is `null`; Jackson can still instantiate it and leave its child properties in their default states.
 
-### 6.1. Phân biệt các dạng collection
+### 6.1. Distinguishing Collection Variants
 
-| Input | Test nên xác nhận |
+| Input | What the test should verify |
 |---|---|
-| Không có tags | Default/initializer có được giữ không? |
-| tags: null | Null policy của cả property là gì? |
-| tags: [] | Có tạo list rỗng không? |
-| tags: [null] | Content null được giữ, bỏ hay từ chối? |
-| tags: [""] | Empty string có hợp lệ không? |
-| tags: [" "] | Whitespace có được giữ hay validation từ chối? |
+| `tags` absent | Are defaults/initializers preserved? |
+| `tags: null` | What is the property-level null policy? |
+| `tags: []` | Is an empty list created? |
+| `tags: [null]` | Are content nulls kept, skipped, or rejected? |
+| `tags: [""]` | Are empty strings valid? |
+| `tags: [" "]` | Is whitespace preserved or rejected by validation? |
 
-Đối với Map, kiểm tra tương tự: property missing, null, map rỗng, entry có value null và key/value rỗng theo contract.
+For `Map`, test similarly: missing property, null, empty map, entries with null values, and empty keys/values per contract.
 
-## 7. Kiểm thử creator-based binding
+## 7. Testing Creator-Based Binding
 
-Với constructor hoặc factory dùng JsonCreator, Jackson thu thập property rồi gọi creator. Missing và explicit null có thể đi vào creator dưới dạng null nếu không bật feature từ chối.
+With constructors or factories annotated with `@JsonCreator`, Jackson collects properties and then invokes the creator. Missing and explicit null can both enter the creator as `null` unless rejection features are enabled.
 
-Ví dụ:
+Example:
 
 `````````java
 public final class PageRequest {
@@ -504,9 +504,9 @@ public final class PageRequest {
 }
 `````````
 
-Trong ví dụ này, cả missing page và explicit null page đều được chuẩn hóa thành 1. Đó là quyết định của constructor; nếu cần phân biệt hai trạng thái, constructor với tham số Integer đơn thuần không đủ thông tin.
+In this example, both a missing `page` and an explicit `null` `page` normalize to `1`. That is a constructor decision; if distinguishing the two states is necessary, a constructor taking a plain `Integer` parameter does not carry enough information.
 
-Test default:
+Test defaults:
 
 `````````java
 @Test
@@ -525,9 +525,9 @@ void creatorAppliesPageDefaultForMissingAndNull() throws Exception {
 }
 `````````
 
-### 7.1. Từ chối creator property bị thiếu
+### 7.1. Rejecting Missing Creator Properties
 
-Có thể bật:
+You can enable:
 
 `````````java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -535,7 +535,7 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 `````````
 
-Feature này áp dụng cho creator properties và có thể từ chối cả parameter vốn được xem là optional. Nếu chỉ một property cần bắt buộc, có thể dùng required metadata/creator logic và test behavior trên Jackson version đang dùng. Không bật global feature mà chưa kiểm tra mọi creator DTO.
+This feature applies to creator properties and can reject parameters otherwise considered optional. If only specific properties must be required, use required metadata/creator logic and test the behavior on your Jackson version. Do not enable global features without checking all creator DTOs.
 
 Test:
 
@@ -552,9 +552,9 @@ void missingRequiredCreatorPropertyFails() {
 }
 `````````
 
-### 7.2. Từ chối creator property null
+### 7.2. Rejecting Null Creator Properties
 
-Feature tương ứng:
+Corresponding feature:
 
 `````````java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -562,22 +562,22 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 `````````
 
-Nó từ chối creator property được cấp explicit null. Nếu cần phân biệt missing và null, test riêng cả hai vì chúng có thể phát sinh hai exception path khác nhau.
+It rejects creator properties given an explicit `null`. If missing and null need to be distinguished, test both separately since they can trigger two different exception paths.
 
-### 7.3. JsonProperty.defaultValue không tự gán default trong mọi trường hợp
+### 7.3. JsonProperty.defaultValue Does Not Automatically Assign Defaults in All Cases
 
-Thuộc tính defaultValue của JsonProperty chủ yếu là metadata cho introspection/schema hoặc framework tích hợp. Không nên giả định chỉ cần khai báo:
+The `defaultValue` attribute on `@JsonProperty` is primarily metadata for introspection/schemas or framework integration. Do not assume simply declaring:
 
 `````````java
 @JsonProperty(defaultValue = "1")
 private int page;
 `````````
 
-là Jackson Databind sẽ tự gán 1 khi property bị thiếu. Hãy đặt default trong field initializer, creator, builder hoặc custom deserializer và viết test cho behavior đó.
+causes Jackson Databind to assign `1` when the property is missing. Put defaults in field initializers, creators, builders, or custom deserializers, and write tests for that behavior.
 
-## 8. Kiểm thử presence bằng JsonNode
+## 8. Testing Presence with JsonNode
 
-Nếu cần xác định property có xuất hiện trong JSON hay không, JsonNode cung cấp cách kiểm tra rõ:
+When you need to determine whether a property appeared in JSON, `JsonNode` offers explicit checks:
 
 `````````java
 JsonNode root = mapper.readTree(json);
@@ -585,14 +585,14 @@ JsonNode root = mapper.readTree(json);
 JsonNode nickname = root.get("nickname");
 `````````
 
-Các trường hợp:
+Cases:
 
-| JSON | root.get("nickname") | has("nickname") | hasNonNull("nickname") |
+| JSON | `root.get("nickname")` | `has("nickname")` | `hasNonNull("nickname")` |
 |---|---|---:|---:|
-| {} | Java null reference | false | false |
-| {"nickname":null} | NullNode | true | false |
-| {"nickname":""} | TextNode rỗng | true | true |
-| {"nickname":"An"} | TextNode có nội dung | true | true |
+| `{}` | Java `null` reference | `false` | `false` |
+| `{"nickname":null}` | `NullNode` | `true` | `false` |
+| `{"nickname":""}` | Empty `TextNode` | `true` | `true` |
+| `{"nickname":"An"}` | `TextNode` with content | `true` | `true` |
 
 Test:
 
@@ -615,9 +615,9 @@ void treeModelDistinguishesMissingNullAndEmpty() throws Exception {
 }
 `````````
 
-hasNonNull trả false cho cả missing và explicit null, vì vậy không dùng riêng method đó nếu cần phân biệt hai trạng thái. path("nickname") trả MissingNode khi property không tồn tại, còn get trả Java null reference; đây là hai API khác nhau.
+`hasNonNull` returns `false` for both missing and explicit null, so do not rely on that method alone to distinguish the two states. `path("nickname")` returns `MissingNode` when a property does not exist, whereas `get` returns a Java `null` reference; these are two distinct APIs.
 
-### 8.1. Kiểm tra empty object và empty array trong tree
+### 8.1. Checking Empty Objects and Empty Arrays in the Tree
 
 `````````java
 JsonNode objectNode = mapper.readTree("{\"address\":{}}");
@@ -630,13 +630,13 @@ assertTrue(arrayNode.get("tags").isArray());
 assertEquals(0, arrayNode.get("tags").size());
 `````````
 
-Empty object và empty array đều có size bằng 0 nhưng khác node type. Test cả isObject() và isArray() để không vô tình chấp nhận sai cấu trúc.
+Empty objects and empty arrays both have size 0, yet have different node types. Assert both `isObject()` and `isArray()` to avoid silently accepting the wrong structure.
 
-## 9. Kiểm thử update semantics với readerForUpdating
+## 9. Testing Update Semantics with readerForUpdating
 
-Khi cập nhật một object hiện có, missing thường có nghĩa giữ giá trị cũ; explicit null có thể ghi đè hoặc bị skip theo policy; empty string/list có thể thay thế giá trị cũ bằng empty.
+When updating an existing object, missing normally means keeping the old value; explicit null may overwrite or be skipped per policy; empty strings/lists may replace old values with empty ones.
 
-Ví dụ:
+Example:
 
 `````````java
 public class UserProfile {
@@ -695,21 +695,21 @@ void updatingWithEmptyValuesReplacesWithEmptyValues() throws Exception {
 }
 `````````
 
-Các ví dụ trên minh họa update cho bean/setter đơn giản. Collection update behavior có thể phụ thuộc property type, setter/field access và merge configuration. readerForUpdating không phải một deep merge tổng quát. Nếu cần append, merge theo ID hoặc giữ phần tử cũ khi thiếu, viết logic update domain tường minh và test semantics riêng.
+These examples illustrate updates for simple beans/setters. Collection update behavior can depend on property type, setter/field access, and merge configuration. `readerForUpdating` is not a general-purpose deep merge. If you need to append, merge by ID, or keep old elements when missing, write explicit domain update logic and test its semantics separately.
 
-### 9.1. Nulls.SKIP khi update
+### 9.1. Nulls.SKIP During Updates
 
-Nếu setter có JsonSetter(nulls = Nulls.SKIP), explicit null có thể giữ giá trị cũ khi dùng readerForUpdating. Test phải tạo một instance đã có giá trị và xác nhận:
+If a setter has `@JsonSetter(nulls = Nulls.SKIP)`, explicit null can preserve the old value when using `readerForUpdating`. Tests must instantiate an object with existing values and verify:
 
-- Missing giữ giá trị.
-- Explicit null cũng giữ giá trị vì SKIP.
-- Empty string thay bằng chuỗi rỗng.
+- Missing preserves the value.
+- Explicit null also preserves the value because of `SKIP`.
+- Empty string replaces with an empty string.
 
-Ba input này có thể tạo cùng kết quả cho hai trường hợp đầu nhưng nguyên nhân khác nhau. Nếu cần audit xem client đã gửi field nào, phải lưu presence metadata.
+These three inputs can produce identical outcomes for the first two cases for different reasons. If auditing which fields the client sent is required, store presence metadata explicitly.
 
-## 10. Kiểm thử serialize và JsonInclude
+## 10. Testing Serialization and JsonInclude
 
-JsonInclude kiểm soát property khi serialize. Nó không tự đặt default khi deserialize:
+`@JsonInclude` controls properties during serialization. It does not set defaults during deserialization:
 
 `````````java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -737,7 +737,7 @@ void nonNullOmitsNullPropertiesDuringSerialization() throws Exception {
 }
 `````````
 
-Với NON_EMPTY, empty string và empty collection cũng có thể bị bỏ khỏi output theo kiểu property:
+With `NON_EMPTY`, empty strings and empty collections may also be omitted from output depending on property type:
 
 `````````java
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
@@ -749,24 +749,24 @@ public class SearchResponse {
 }
 `````````
 
-Test cần xác nhận output không có message/results khi empty theo policy. Không kết luận rằng input thiếu hai field này sẽ được gán default bởi NON_EMPTY; inclusion chỉ điều khiển serialization.
+Tests should verify that output omits `message`/`results` when empty according to policy. Do not conclude that missing fields in input will receive defaults from `NON_EMPTY`; inclusion only governs serialization.
 
-### 10.1. Round-trip không nhất thiết giữ nguyên trạng thái ban đầu
+### 10.1. Round-Trip Does Not Necessarily Preserve Initial State
 
-Ví dụ:
+Example:
 
-1. Object có nickname null.
-2. Serializer dùng NON_NULL nên bỏ property.
-3. Deserialize JSON đó vào bean có initializer nickname = "Guest".
-4. Kết quả có nickname "Guest", không còn là null.
+1. An object has `nickname = null`.
+2. The serializer uses `NON_NULL`, so it omits the property.
+3. Deserializing that JSON into a bean with initializer `nickname = "Guest"`.
+4. The result has `nickname = "Guest"`, no longer `null`.
 
-Điều này không phải lỗi parser; serializer đã chủ động loại thông tin null khỏi representation. Nếu round-trip phải giữ null, không dùng inclusion policy loại null cho contract đó, hoặc dùng representation khác để biểu diễn trạng thái.
+This is not a parser bug; the serializer intentionally stripped null information from the representation. If round-tripping must preserve `null`, do not use a null-omitting inclusion policy for that contract, or use another representation to express the state.
 
-Test round-trip nên kiểm tra semantics cần giữ, không chỉ gọi serialize rồi deserialize và so sánh equals một cách máy móc.
+Round-trip tests should check the semantics that must be preserved, rather than mechanically serializing, deserializing, and calling `equals`.
 
-## 11. Kiểm thử default cho nested object
+## 11. Testing Defaults for Nested Objects
 
-Nested object có thể thiếu, null hoặc empty:
+A nested object can be missing, null, or empty:
 
 `````````java
 public class AddressRequest {
@@ -786,25 +786,25 @@ public class CustomerRequest {
 }
 `````````
 
-Các input:
+Inputs:
 
 `````````json
 {}
 `````````
 
-Giữ AddressRequest initializer đã tạo.
+Preserves the initialized `AddressRequest`.
 
 `````````json
 {"address":null}
 `````````
 
-Explicit null có thể thay nested object bằng null theo policy mặc định.
+Explicit null can replace the nested object with `null` under default policy.
 
 `````````json
 {"address":{}}
 `````````
 
-Jackson tạo AddressRequest mới; city có thể nhận initializer "unknown".
+Jackson creates a new `AddressRequest`; `city` may keep its `"unknown"` initializer.
 
 Test:
 
@@ -828,11 +828,11 @@ void nestedMissingNullAndEmptyObjectAreDifferent() throws Exception {
 }
 `````````
 
-Missing giữ instance initializer; empty object tạo instance khác nhưng có cùng default field. Nếu identity của nested object quan trọng, test thêm assertNotSame hoặc assertSame theo contract.
+Missing preserves the initializer instance; empty object creates a different instance with the same default fields. If nested object identity matters, add `assertNotSame` or `assertSame` assertions per contract.
 
-## 12. Kiểm thử với JUnit 5 parameterized tests
+## 12. Testing with JUnit 5 Parameterized Tests
 
-Khi nhiều input có cùng dạng kiểm tra, parameterized test giúp gom các case mà vẫn thể hiện rõ từng trạng thái:
+When multiple inputs share the same test structure, parameterized tests group cases cleanly while keeping each state explicit:
 
 `````````java
 @ParameterizedTest
@@ -846,7 +846,7 @@ void readsStringValues(String json, String expected) throws Exception {
 }
 `````````
 
-Với case missing/null/empty có kết quả khác nhau, có thể dùng MethodSource để truyền cả JSON và expected behavior:
+For missing/null/empty cases with differing outcomes, use `MethodSource` to supply both JSON and expected behavior:
 
 `````````java
 static Stream<Arguments> nicknameCases() {
@@ -872,29 +872,29 @@ void checksNicknameBinding(
 }
 `````````
 
-Parameterized tests phù hợp cho ma trận input, nhưng không nên nhồi nhiều semantics khác nhau vào một test khó đọc. Giữ tên method mô tả điều đang được xác nhận.
+Parameterized tests fit input matrices well, but avoid cramming unrelated semantics into one hard-to-read test. Keep method names descriptive of what is being verified.
 
-## 13. Kiểm thử lỗi mapping và validation
+## 13. Testing Mapping Errors and Validation Errors
 
-Jackson mapping error và Bean Validation error là hai loại lỗi khác nhau.
+Jackson mapping errors and Bean Validation errors are two distinct kinds of errors.
 
-Ví dụ JSON có kiểu sai:
+Example JSON with wrong type:
 
 `````````json
 {"page":"first"}
 `````````
 
-Nếu page là Integer và coercion không chấp nhận input đó, Jackson báo lỗi binding trước khi DTO được tạo đầy đủ.
+If `page` is an `Integer` and coercion does not accept that input, Jackson reports a binding error before the DTO is constructed.
 
-Ngược lại:
+Conversely:
 
 `````````json
 {"page":-1}
 `````````
 
-Có thể bind thành Integer thành công, sau đó Bean Validation hoặc domain validation mới từ chối giá trị âm.
+may bind to `Integer` successfully, after which Bean Validation or domain validation rejects the negative value.
 
-Test mapping:
+Mapping test:
 
 `````````java
 assertThrows(JsonMappingException.class, () ->
@@ -902,7 +902,7 @@ assertThrows(JsonMappingException.class, () ->
 );
 `````````
 
-Test Bean Validation:
+Bean Validation test:
 
 `````````java
 Set<ConstraintViolation<SearchRequest>> violations =
@@ -912,9 +912,9 @@ assertTrue(violations.stream()
     .anyMatch(v -> v.getPropertyPath().toString().equals("page")));
 `````````
 
-Không bắt mọi exception rồi chỉ assert rằng có lỗi. Nếu test cần kiểm tra mapping, assert loại exception Jackson phù hợp; nếu test validation, assert constraint/property cụ thể.
+Do not catch every exception and only assert that an error occurred. Assert the appropriate Jackson exception type for mapping tests, and specific constraints/properties for validation tests.
 
-## 14. Kiểm thử unknown property và duplicate property
+## 14. Testing Unknown Properties and Duplicate Properties
 
 Unknown property:
 
@@ -931,7 +931,7 @@ assertThrows(JsonMappingException.class, () ->
 );
 `````````
 
-Nếu DTO được đánh dấu ignore unknown, viết test xác nhận field lạ bị bỏ qua theo contract. Không để behavior phụ thuộc một cấu hình mapper không được kiểm soát.
+If a DTO is configured to ignore unknown properties, write a test confirming unexpected fields are ignored per contract. Do not leave behavior dependent on an uncontrolled mapper configuration.
 
 Duplicate property:
 
@@ -949,11 +949,11 @@ assertThrows(JsonProcessingException.class, () ->
 );
 `````````
 
-Test này xác nhận parser từ chối property lặp trước khi giá trị thứ hai âm thầm ghi đè giá trị đầu. Nếu contract cho phép duplicate (thường không nên cho command API), phải định nghĩa chính sách rõ ràng.
+This test confirms the parser rejects repeated properties before the second value silently overwrites the first. If the contract allows duplicates (usually undesirable for command APIs), define the policy explicitly.
 
-## 15. Kiểm thử null cho array, map và phần tử lồng
+## 15. Testing Nulls in Arrays, Maps, and Nested Elements
 
-Null có thể xuất hiện ở nhiều cấp:
+Nulls can appear at multiple levels:
 
 `````````json
 {
@@ -969,22 +969,22 @@ Null có thể xuất hiện ở nhiều cấp:
 }
 `````````
 
-Test riêng:
+Test separately:
 
-- Property collection là null.
-- Collection rỗng.
-- Phần tử null trong collection.
-- Map rỗng.
-- Map entry có value null.
-- Nested object null.
-- Nested object rỗng.
-- Nested property null.
+- Collection property is `null`.
+- Empty collection.
+- `null` elements inside a collection.
+- Empty map.
+- Map entries with `null` values.
+- `null` nested object.
+- Empty nested object.
+- `null` nested property.
 
-Nếu chỉ test property null ở root, các lỗi content null hoặc nested null có thể không được phát hiện. Dùng contentNulls khi cần policy cho phần tử; dùng validation/domain constructor để kiểm tra collection rỗng hoặc quan hệ giữa các phần tử.
+Testing only root-level property nulls can miss content-null or nested-null bugs. Use `contentNulls` when an element-level policy is needed; use validation or domain constructors to check empty collections or cross-element invariants.
 
-## 16. Test helper để giảm lặp
+## 16. Test Helpers to Reduce Duplication
 
-Một helper nhỏ có thể giúp test đọc JSON gọn hơn:
+Small helpers can make JSON reading tests cleaner:
 
 `````````java
 private <T> T read(String json, Class<T> type) throws IOException {
@@ -992,7 +992,7 @@ private <T> T read(String json, Class<T> type) throws IOException {
 }
 `````````
 
-Hoặc helper kiểm tra lỗi:
+Or an error-checking helper:
 
 `````````java
 private void assertMappingFailure(String json, Class<?> type) {
@@ -1002,55 +1002,55 @@ private void assertMappingFailure(String json, Class<?> type) {
 }
 `````````
 
-Không tạo helper quá tổng quát che giấu input và expected result. Với test về null/missing, chính chuỗi JSON là một phần quan trọng của contract; nên giữ nó nhìn thấy được trong test.
+Do not build overly generic helpers that hide inputs and expected results. In null/missing tests, the JSON string itself is a crucial part of the contract; keep it visible in the test.
 
-## 17. Các lỗi thường gặp khi viết test
+## 17. Common Mistakes When Writing Tests
 
-| Triệu chứng | Nguyên nhân | Cách kiểm tra đúng |
+| Symptom | Cause | Correct Verification |
 |---|---|---|
-| Test missing và null cùng pass nhưng contract sai | Chỉ assert getter cuối cùng | Theo dõi setter/presence hoặc kiểm tra JsonNode. |
-| Default không được kiểm tra | Chỉ test JSON có đủ mọi field | Test {} và từng property bị thiếu. |
-| Primitive null biến thành 0/false ngoài ý muốn | Không bật FAIL_ON_NULL_FOR_PRIMITIVES | Dùng wrapper hoặc bật feature và test explicit null. |
-| JsonInclude bị hiểu là default input | Nhầm serialize policy với deserialize policy | Test serialization và deserialization độc lập. |
-| Nulls.SKIP được xem như missing detection | SKIP chỉ bỏ qua gán null | Dùng presence flag nếu cần biết field đã gửi. |
-| Empty string bị xem là null | Coercion/custom deserializer/validation chuẩn hóa | Test empty, whitespace và null riêng. |
-| Array null và array có null item bị gộp | Chỉ test null ở property level | Test nulls và contentNulls riêng. |
-| Empty object bị xem như null | Chỉ assert nested field thay vì nested instance | Assert object có mặt và default field. |
-| Creator default không hoạt động như mong muốn | Dựa vào JsonProperty.defaultValue | Đặt default trong constructor/factory và test. |
-| Update vô tình xóa field | Dùng null/missing không đúng semantics | Test readerForUpdating với cả missing, null và empty. |
-| Round-trip làm mất null | NON_NULL hoặc NON_EMPTY loại property khi ghi | Kiểm tra JSON trung gian và inclusion policy. |
-| Test phụ thuộc mapper khác production | Tạo mapper test với cấu hình không tương ứng | Dùng production mapper hoặc factory chung. |
+| Missing and null tests both pass, yet contract is broken | Only asserting the final getter | Track setter/presence or inspect `JsonNode` |
+| Defaults go untested | Testing only JSON with all fields present | Test `{}` and each property omitted individually |
+| Primitive null silently becomes `0`/`false` | `FAIL_ON_NULL_FOR_PRIMITIVES` not enabled | Use wrapper types or enable feature and test explicit null |
+| `@JsonInclude` mistaken for input defaults | Confusing serialization policy with deserialization policy | Test serialization and deserialization independently |
+| `Nulls.SKIP` treated as missing detection | `SKIP` only skips assigning `null` | Use a presence flag if knowing field presence is needed |
+| Empty string treated as `null` | Coercion/custom deserializer/validation normalizing it | Test empty, whitespace, and null separately |
+| Null array and array with null items conflated | Only testing property-level null | Test `nulls` and `contentNulls` separately |
+| Empty object treated as `null` | Asserting nested field instead of nested instance | Assert object presence and default fields |
+| Creator defaults fail to behave as expected | Relying on `@JsonProperty.defaultValue` | Put defaults in constructor/factory and test them |
+| Updates accidentally clear fields | Incorrect null/missing semantics | Test `readerForUpdating` with missing, null, and empty |
+| Round-trip loses `null` | `NON_NULL` or `NON_EMPTY` omits properties when writing | Check intermediate JSON and inclusion policy |
+| Tests diverge from production mapper | Creating test mapper with mismatched configuration | Use production mapper or shared factory |
 
-## 18. Ma trận test tối thiểu cho một DTO
+## 18. Minimum Test Matrix for a DTO
 
-Với mỗi property, lập ma trận theo kiểu dữ liệu và contract:
+For each property, build a matrix by data type and contract:
 
-| Kiểu property | Missing | Null | Empty | Giá trị hợp lệ | Giá trị sai |
+| Property type | Missing | Null | Empty | Valid value | Invalid value |
 |---|---|---|---|---|---|
-| String | Default/required | SET/SKIP/FAIL | Chuỗi rỗng hoặc validation error | Text | Sai token type/length |
-| Integer | Default/required | Null/FAIL | Không áp dụng | Trong range | String, decimal, overflow |
-| Boolean | Default/required | Null/FAIL | Không áp dụng | true/false | Sai token type |
-| List | Default/null | Null policy | [] | Có phần tử | Null content/quá nhiều phần tử |
-| Map | Default/null | Null policy | {} | Entry hợp lệ | Value sai type/duplicate theo contract |
-| Nested object | Default/null | Null policy | {} | Object hợp lệ | Sai structure |
+| `String` | Default/required | `SET`/`SKIP`/`FAIL` | Empty string or validation error | Text | Wrong token type/length |
+| `Integer` | Default/required | Null/`FAIL` | Not applicable | In range | String, decimal, overflow |
+| `Boolean` | Default/required | Null/`FAIL` | Not applicable | `true`/`false` | Wrong token type |
+| `List` | Default/null | Null policy | `[]` | Elements present | Null content/too many elements |
+| `Map` | Default/null | Null policy | `{}` | Valid entries | Wrong value type/duplicates per contract |
+| Nested object | Default/null | Null policy | `{}` | Valid object | Wrong structure |
 
-Không cần mọi ô đều là một test độc lập nếu nhiều case có cùng semantics, nhưng phải có test chứng minh mỗi trạng thái quan trọng. Với DTO dùng cho PATCH, presence và null thường cần được kiểm tra kỹ hơn DTO chỉ dùng cho create request.
+Every cell does not need its own standalone test method if multiple cases share identical semantics, but there must be tests proving every important state. For DTOs used in PATCH requests, presence and null usually require closer verification than DTOs used solely for create requests.
 
-## 19. Checklist thiết kế test
+## 19. Test Design Checklist
 
-1. Liệt kê từng property và các trạng thái missing, null, empty, value.
-2. Xác định default đến từ field initializer, constructor, builder hay application layer.
-3. Test missing trên mutable bean để xác nhận setter không được gọi và initializer được giữ.
-4. Test explicit null theo Nulls.SET, SKIP, FAIL hoặc AS_EMPTY.
-5. Test primitive null với FAIL_ON_NULL_FOR_PRIMITIVES hoặc chuyển sang wrapper type nếu cần giữ null.
-6. Test empty string, whitespace, empty array, empty map và empty object riêng.
-7. Test content null trong collection/map, không chỉ null của property.
-8. Test creator missing/null features và constructor defaults.
-9. Dùng JsonNode để kiểm tra presence khi getter cuối không giữ được khác biệt.
-10. Test readerForUpdating nếu DTO được dùng cho PATCH/partial update.
-11. Test serialization inclusion riêng với deserialization default.
-12. Test round-trip nếu contract yêu cầu giữ semantics qua cả hai chiều.
-13. Test mapping error và Bean Validation error như hai tầng riêng.
-14. Dùng đúng ObjectMapper production hoặc cấu hình test tương ứng.
+1. List each property and its missing, null, empty, and value states.
+2. Identify whether defaults come from field initializers, constructors, builders, or the application layer.
+3. Test missing on mutable beans to verify setters are not invoked and initializers are preserved.
+4. Test explicit null against `Nulls.SET`, `SKIP`, `FAIL`, or `AS_EMPTY`.
+5. Test primitive nulls with `FAIL_ON_NULL_FOR_PRIMITIVES` or switch to wrapper types if null must be retained.
+6. Test empty strings, whitespace, empty arrays, empty maps, and empty objects separately.
+7. Test content nulls in collections/maps, not just property-level null.
+8. Test creator missing/null features and constructor defaults.
+9. Use `JsonNode` to check presence when the final getter does not preserve the distinction.
+10. Test `readerForUpdating` if the DTO is used for PATCH/partial updates.
+11. Test serialization inclusion separately from deserialization defaults.
+12. Test round-trip if the contract requires preserving semantics across both directions.
+13. Test mapping errors and Bean Validation errors as two separate layers.
+14. Use the exact production `ObjectMapper` or matching test configuration.
 
-Kiểm thử null, thiếu, rỗng và default là kiểm thử hợp đồng dữ liệu. Missing cho biết producer không cung cấp property; null là một giá trị được gửi; empty là một giá trị có mặt nhưng không chứa phần tử hoặc nội dung; default là quyết định của model hoặc ứng dụng khi dữ liệu không cung cấp giá trị. Khi test từng trạng thái bằng input riêng, quan sát cả giá trị lẫn presence và dùng đúng mapper production, các lỗi cập nhật, mất dữ liệu và default ngoài ý muốn sẽ dễ được phát hiện trước khi đi vào service hoặc database.
+Testing null, missing, empty, and default values is testing the data contract. Missing indicates the producer did not supply the property; `null` is a transmitted value; empty is a present value containing no elements or content; default is a model or application decision when the data supplies no value. By testing each state with dedicated inputs, observing both values and presence, and using the exact production mapper, update bugs, data loss, and unintended defaults are caught easily before reaching services or databases.

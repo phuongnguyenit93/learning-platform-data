@@ -1,77 +1,77 @@
-# Giải phóng kết nối, phản hồi lỗi và tái sử dụng kết nối
+# Connection Release, Error Responses, and Connection Reuse
 
-Trong một ứng dụng Spring Web Services (Spring-WS), việc nhận được SOAP response không có nghĩa mọi tài nguyên của lượt gọi đã được giải phóng. Ngược lại, **đóng một kết nối logic sau mỗi request không nhất thiết là đóng socket TCP vật lý**: khi dùng HTTP keep-alive và connection pool, thư viện có thể trả kết nối đủ điều kiện vào pool để request tiếp theo sử dụng. Hai việc tưởng như mâu thuẫn — **giải phóng đúng lúc** và **tái sử dụng hiệu quả** — thực chất bổ sung cho nhau.
+In a Spring Web Services (Spring-WS) application, receiving a SOAP response does not automatically mean every resource from that call has been freed. Conversely, **closing a logical connection after each request does not necessarily close the physical TCP socket**: with HTTP keep-alive and a connection pool, the library can return eligible connections to the pool for the next request to reuse. These two seemingly conflicting goals—**timely release** and **efficient reuse**—actually reinforce each other.
 
-Sai lầm phổ biến ở SOAP client là giữ `InputStream`/`Source` của response để đọc sau, bỏ qua SOAP Fault khi HTTP trả 500, tự retry mọi lỗi kết nối, hoặc cấu hình pool nhưng không có timeout lấy connection. Những sai lầm đó có thể gây **connection leak**, cạn pool, lỗi “stream closed”, thông điệp XML bị đọc dở, request bị thực hiện hai lần và dữ liệu nhạy cảm lọt vào log.
+Common mistakes in SOAP clients include returning a response `InputStream`/`Source` to read later, ignoring SOAP Faults when HTTP returns 500, auto-retrying every connection failure, or configuring a pool without a connection-acquisition timeout. Those mistakes cause **connection leaks**, pool exhaustion, "stream closed" failures, half-read XML, duplicate business executions, and sensitive data leaking into logs.
 
-Bài thuộc chương **HTTP và kết nối** của module **SPRING_WEB_SERVICES**. Chúng ta đặt vòng đời transport cạnh kiến trúc **contract-first**: XSD/WSDL quy định payload request/response và SOAP Fault; JAXB/OXM chuyển đổi XML; `WebServiceTemplate` điều phối client; SOAP message sender quản lý HTTP; interceptor, TLS/mTLS, WS-Security, certificate và kiểm thử tương thích bảo vệ việc tích hợp doanh nghiệp.
+This lesson belongs to the **HTTP and Connections** chapter of the **SPRING_WEB_SERVICES** module. We situate the transport lifecycle alongside **contract-first** architecture: XSD/WSDL defines request/response payloads and SOAP Faults; JAXB/OXM maps XML; `WebServiceTemplate` coordinates the client; SOAP message senders manage HTTP; and interceptors, TLS/mTLS, WS-Security, certificates, and compatibility tests protect enterprise integrations.
 
-> **Nguyên tắc:** để `WebServiceTemplate` sở hữu vòng đời connection/response; đọc và chuyển dữ liệu cần thiết thành một kết quả độc lập **trong callback/extractor**; cấu hình keep-alive, pool, timeout, Fault handling và retry theo chính sách có đo lường.
+> **Principle:** let `WebServiceTemplate` own the connection/response lifecycle; read and transform required data into a detached result **inside the callback/extractor**; and configure keep-alive, pooling, timeouts, Fault handling, and retries under measured policies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **SOAP message**, **HTTP request/response**, **kết nối logic**, **TCP/TLS connection**, **connection lease**, **pool** và **business transaction**.
-2. Mô tả cách `WebServiceTemplate` tạo/gửi request, đọc response, phân loại lỗi, gọi extractor và dọn kết nối.
-3. Giải thích vì sao `WebServiceConnection.close()` hoặc đóng HTTP response **không luôn đồng nghĩa** hủy socket đang có thể dùng lại.
-4. Nhận diện dấu hiệu connection leak, stale pooled connection, response stream chưa được xử lý xong, cạn pool và timeout chờ lease.
-5. Thiết kế client đọc SOAP Body/attachment đúng vòng đời bằng JAXB/OXM hoặc `WebServiceMessageExtractor<T>`.
-6. Phân biệt SOAP Fault hợp lệ với HTTP error không phải SOAP, lỗi parsing, TLS, timeout và lỗi nghiệp vụ.
-7. Cấu hình nguyên tắc **pool size**, connect timeout, connection-request timeout, response/read timeout, keep-alive, TTL và idle eviction.
-8. Quyết định retry dựa trên **idempotency**, Fault code, giai đoạn thất bại và khả năng server đã commit nghiệp vụ.
-9. Kiểm thử mock và integration thật để chứng minh kết nối được trả pool, response Fault được xử lý đúng và dữ liệu không lẫn giữa các request.
+1. Distinguish **SOAP message**, **HTTP request/response**, **logical connection**, **TCP/TLS connection**, **connection lease**, **pool**, and **business transaction**.
+2. Describe how `WebServiceTemplate` builds/sends requests, reads responses, classifies errors, invokes extractors, and cleans up connections.
+3. Explain why `WebServiceConnection.close()` or closing an HTTP response **does not always mean** destroying a reusable socket.
+4. Spot signs of connection leaks, stale pooled connections, unconsumed response streams, pool exhaustion, and lease timeouts.
+5. Design clients that read SOAP Bodies and attachments cleanly within lifecycle boundaries using JAXB/OXM or `WebServiceMessageExtractor<T>`.
+6. Distinguish valid SOAP Faults from non-SOAP HTTP errors, parsing failures, TLS errors, timeouts, and business errors.
+7. Configure **pool size**, connect timeouts, connection-request timeouts, response/read timeouts, keep-alive, TTL, and idle eviction.
+8. Base retry decisions on **idempotency**, Fault codes, failure stage, and whether the server may have already committed business state.
+9. Write mock and real integration tests proving connections return to the pool, Fault responses are handled properly, and data never bleeds across requests.
 
-## 2. Năm vòng đời không được đánh đồng
+## 2. Five Lifecycles You Must Not Conflate
 
 ```mermaid
 flowchart LR
-    A["Lời gọi nghiệp vụ"] --> B["SOAP exchange"]
+    A["Business call"] --> B["SOAP exchange"]
     B --> C["HTTP request/response"]
-    C --> D["Lease từ pool"]
+    C --> D["Pool lease"]
     D --> E["TCP/TLS connection"]
-    E --> F["Socket có thể tái sử dụng"]
+    E --> F["Reusable socket"]
     B --> G["XSD/WSDL + Fault policy"]
 ```
 
-Trong một lời gọi đồng bộ, ứng dụng có thể nhận một SOAP result và trả về Java DTO. Nhưng các phạm vi tài nguyên bên dưới có đời sống khác:
+In a synchronous call, an application receives a SOAP result and returns a Java DTO. Underneath, resource scopes have very different lifetimes:
 
-| Phạm vi | Bắt đầu/kết thúc | Điều quan trọng |
+| Scope | Start / end | What matters |
 |---|---|---|
-| **Business operation** | Khi service client bắt đầu đến khi biết kết quả hoặc timeout | Có thể tiếp tục tại server ngay cả sau client timeout. |
-| **SOAP exchange** | Tạo request → nhận response/Fault hoặc gặp lỗi | Phải tuân WSDL/SOAP version và message semantics. |
-| **HTTP exchange** | Gửi request HTTP → xử lý HTTP status, headers, entity | Một HTTP response có thể chứa SOAP Fault hoặc HTML lỗi từ proxy. |
-| **Connection lease** | Pool cấp connection cho một request → được release | Phải trả lease đúng để request khác không bị kẹt. |
-| **TCP/TLS connection** | Thiết lập socket/handshake → idle/reuse/close | Có thể phục vụ nhiều HTTP exchanges nếu điều kiện cho phép. |
+| **Business operation** | Client service starts until outcome or timeout | Can continue on the server even after a client timeout. |
+| **SOAP exchange** | Build request → receive response/Fault or fail | Must honor WSDL/SOAP version and message semantics. |
+| **HTTP exchange** | Send HTTP request → process HTTP status, headers, entity | An HTTP response can hold a SOAP Fault or proxy HTML error. |
+| **Connection lease** | Pool grants connection for one request → released | Must return the lease cleanly so other requests do not stall. |
+| **TCP/TLS connection** | Socket/handshake setup → idle/reuse/close | May serve multiple HTTP exchanges when conditions permit. |
 
-**Kết nối logic được giải phóng** nghĩa là ứng dụng không còn chiếm tài nguyên của exchange đó. **Socket vật lý được giữ lại** nghĩa là pool đã xác nhận đủ điều kiện để tái sử dụng. Nếu response bị hỏng hoặc chưa được đọc/đóng theo API, pool có thể phải **loại bỏ socket** thay vì tái sử dụng. Đây là hành vi an toàn, không phải “connection leak”.
+**Releasing the logical connection** means the application no longer occupies that exchange's resources. **Retaining the physical socket** means the pool verified it is eligible for reuse. If a response was corrupted or not consumed/closed per API rules, the pool may have to **discard the socket** instead of reusing it—that is safe behavior, not a "connection leak."
 
-### Những lầm tưởng phổ biến
+### Common Misconceptions
 
-- “Gọi `close()` là HTTP keep-alive sẽ không còn hoạt động” — **không nhất thiết**; API close của response/exchange thường release quyền sử dụng, còn pool quyết định reuse.
-- “Có pool rồi thì không bao giờ phải nghĩ tới response body” — **sai**; entity/stream và lease vẫn cần được xử lý đúng.
-- “HTTP 200 nghĩa là business operation thành công” — **sai**; SOAP Body vẫn cần được parse/validate.
-- “HTTP 500 chắc chắn là lỗi Java server” — **sai**; SOAP 1.1 Fault thường được gửi với HTTP 500 theo HTTP binding.
-- “Timeout nghĩa là server chưa ghi DB” — **sai**; có thể server đã commit nhưng response thất lạc.
-- “Một singleton `WebServiceTemplate` tương đương với một TCP connection” — **sai**; sender/pool có thể quản lý nhiều connection.
+- "Calling `close()` kills HTTP keep-alive"—**not necessarily**; response/exchange `close()` usually releases usage rights while the pool decides reuse.
+- "Once we have a pool, we never need to worry about the response body"—**false**; entity streams and leases still require clean handling.
+- "HTTP 200 means the business operation succeeded"—**false**; the SOAP Body still needs parsing and validation.
+- "HTTP 500 is always a Java server crash"—**false**; SOAP 1.1 Faults normally arrive with HTTP 500 per the HTTP binding.
+- "A timeout means the server never wrote to the DB"—**false**; the server may have committed while the response got lost.
+- "One singleton `WebServiceTemplate` equals one TCP connection"—**false**; the sender/pool manages multiple connections.
 
-## 3. Spring-WS: ai sở hữu những tài nguyên nào?
+## 3. Spring-WS: Who Owns Which Resources?
 
-Đối với SOAP client, các vai trò chính là:
+Key roles on the SOAP client:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `WebServiceTemplate` | Điều phối gửi/nhận, callback, extractor, client interceptors, fault/error handling và cleanup của lần gọi. |
-| `WebServiceMessageSender` | Tạo kết nối tới URI/transport; lựa chọn HTTP stack và cấu hình. |
-| `WebServiceConnection` | Biểu diễn một lượt trao đổi với địa chỉ đích; cung cấp send/receive và close. |
-| HTTP client/connection manager | Quản lý socket, keep-alive, pooling, stale/idle eviction và TLS theo cấu hình cụ thể. |
-| `WebServiceMessageFactory` | Tạo/đọc thông điệp SOAP hoặc loại message tương ứng. |
-| `WebServiceMessageCallback` | Ghi Body/Header/SOAPAction vào request trong vòng đời lời gọi. |
-| `WebServiceMessageExtractor<T>` | Đọc response, trả kết quả độc lập khỏi message/stream. |
-| `FaultMessageResolver` | Xử lý SOAP Fault thay vì đưa cho luồng response nghiệp vụ bình thường. |
-| JAXB/OXM | Marshal/unmarshal payload theo XSD binding, có thể kèm schema validation. |
+| `WebServiceTemplate` | Coordinates send/receive, callbacks, extractors, client interceptors, fault/error handling, and per-call cleanup. |
+| `WebServiceMessageSender` | Creates connections for a URI/transport; selects HTTP stack and transport settings. |
+| `WebServiceConnection` | Represents a single exchange with a destination; provides send/receive and close. |
+| HTTP client / connection manager | Manages sockets, keep-alive, pooling, stale/idle eviction, and TLS as configured. |
+| `WebServiceMessageFactory` | Creates/reads SOAP or corresponding message types. |
+| `WebServiceMessageCallback` | Writes Body/Headers/`SOAPAction` onto the request within call scope. |
+| `WebServiceMessageExtractor<T>` | Reads the response and returns a result detached from the message/stream. |
+| `FaultMessageResolver` | Processes SOAP Faults instead of handing them to the normal business response path. |
+| JAXB/OXM | Marshals/unmarshals payloads per XSD binding, optionally with schema validation. |
 
-Một stack điển hình:
+Typical stack:
 
 ```text
 OrderServiceClient
@@ -84,28 +84,28 @@ OrderServiceClient
                    -> TCP socket + TLS
          <- HTTP response entity / SOAP message
          -> SOAP Fault/error classification
-         -> JAXB unmarshaller hoặc extractor
+         -> JAXB unmarshaller or extractor
          -> return detached domain result
     -> business code
 ```
 
-**Không gọi trực tiếp `getOutputStream()` hay `connection.close()` ở code nghiệp vụ** khi đã dùng `WebServiceTemplate`. Template điều phối chúng; việc tự can thiệp thường làm mơ hồ ownership và dễ đóng response trước khi unmarshal.
+**Never call `getOutputStream()` or `connection.close()` directly in business code** when using `WebServiceTemplate`. The template orchestrates them; manual interference muddies ownership and easily closes responses before unmarshalling.
 
-### Chỉ một owner cho mỗi tài nguyên
+### One Owner per Resource
 
-Nếu ứng dụng **tự tạo** `CloseableHttpClient` làm singleton pool, ứng dụng chịu trách nhiệm **đóng HTTP client khi Spring context dừng**, không đóng sau mỗi SOAP request. Ngược lại, từng response/connection lease được giải phóng theo **lượt gọi**.
+If an application **creates its own** `CloseableHttpClient` as a singleton pool, the application is responsible for **closing the HTTP client when the Spring context shuts down**, never after each SOAP request. Conversely, each response/connection lease is released **per call**.
 
-Nếu một helper mở stream/file tạm riêng để lưu attachment, helper chịu trách nhiệm đóng stream/file đó. Không hiểu nhầm việc template đóng HTTP connection là nó sẽ tự đóng mọi file do bạn đã tự tạo.
+If a helper opens a separate stream or temp file to save an attachment, that helper owns closing its stream/file. Never assume the template closing an HTTP connection also closes files you opened yourself.
 
-## 4. Hợp đồng XSD/WSDL làm nền cho HTTP response
+## 4. XSD/WSDL Contract Underpinning the HTTP Response
 
-Chúng ta dùng SOAP service tra cứu trạng thái đơn hàng. Namespace nghiệp vụ:
+Consider an order-status lookup SOAP service. Business namespace:
 
 ```text
 urn:example:orders:v1
 ```
 
-XSD ví dụ `orders-v1.xsd`:
+Example XSD `orders-v1.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -145,7 +145,7 @@ XSD ví dụ `orders-v1.xsd`:
 </xs:schema>
 ```
 
-Trong WSDL 1.1 document/literal, input message part tham chiếu `ord:GetOrderStatusRequest`, output part tham chiếu `ord:GetOrderStatusResponse`; một declared fault có thể tham chiếu `ord:OrderNotFoundFault` ở `wsdl:fault` và `soap:fault` thuộc binding.
+In document/literal WSDL 1.1, the input message part references `ord:GetOrderStatusRequest`, the output part references `ord:GetOrderStatusResponse`, and a declared fault can reference `ord:OrderNotFoundFault` in `wsdl:fault` and `soap:fault` on the binding.
 
 ```text
 Body request QName:
@@ -154,13 +154,13 @@ Body request QName:
 Body response QName:
   {urn:example:orders:v1}GetOrderStatusResponse
 
-Fault detail QName (nếu được công bố):
+Fault detail QName (when declared):
   {urn:example:orders:v1}OrderNotFoundFault
 ```
 
-Đây là điều client phải đối chiếu **sau khi** transport đã nhận HTTP entity. Pool được cấu hình tốt không giúp một response có root QName sai trở thành hợp lệ.
+The client must validate these **after** transport receives the HTTP entity. A well-tuned pool never turns a response with the wrong root QName into a valid reply.
 
-### SOAP 1.1 request qua HTTP
+### SOAP 1.1 Request over HTTP
 
 ```http
 POST /soap/orders HTTP/1.1
@@ -169,34 +169,34 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:GetOrderStatus"
 Connection: keep-alive
 
-[SOAP 1.1 Envelope chứa GetOrderStatusRequest]
+[SOAP 1.1 Envelope containing GetOrderStatusRequest]
 ```
 
-`Connection: keep-alive` là ví dụ biểu diễn HTTP/1.1. Không nên tự gắn header này để **ép** tái sử dụng: client/server/proxy và version HTTP thực tế quyết định kết nối có được giữ. Phải làm đúng cleanup và cấu hình connection manager trước.
+`Connection: keep-alive` illustrates HTTP/1.1 semantics. Do not inject this header manually to **force** reuse: client, server, proxies, and HTTP version determine whether a connection stays open. Clean up properly and configure the connection manager first.
 
-### SOAP 1.1 response thành công
+### Successful SOAP 1.1 Response
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/xml; charset=utf-8
 
-[SOAP 1.1 Envelope chứa GetOrderStatusResponse]
+[SOAP 1.1 Envelope containing GetOrderStatusResponse]
 ```
 
-`HTTP 200` thể hiện thành công ở HTTP transport, nhưng client vẫn phải kiểm SOAP version, XML/QName, JAXB mapping và các quy tắc XSD/business khi dùng dữ liệu.
+`HTTP 200` indicates HTTP transport success, yet the client must still validate SOAP version, XML/QNames, JAXB mappings, and XSD/business rules before trusting the data.
 
-## 5. Trường hợp HTTP 500 vẫn là SOAP response hợp lệ
+## 5. When HTTP 500 Is Still a Valid SOAP Response
 
-Một SOAP service có thể gửi SOAP Fault khi không tìm thấy đơn hàng. Với SOAP 1.1 HTTP binding, HTTP status **500** thường là cách thể hiện một SOAP Fault hợp lệ về mặt giao thức:
+A SOAP service may return a SOAP Fault when an order does not exist. Under the SOAP 1.1 HTTP binding, HTTP status **500** is the standard way to carry a protocol-valid SOAP Fault:
 
 ```http
 HTTP/1.1 500 Internal Server Error
 Content-Type: text/xml; charset=utf-8
 
-[SOAP 1.1 Envelope chứa soap:Fault]
+[SOAP 1.1 Envelope containing soap:Fault]
 ```
 
-SOAP Body ví dụ:
+Example SOAP Body:
 
 ```xml
 <soap:Envelope
@@ -217,41 +217,41 @@ SOAP Body ví dụ:
 </soap:Envelope>
 ```
 
-**HTTP 500 với SOAP Fault** khác **HTTP 500 chứa HTML lỗi reverse proxy**. Chúng có thể cần các nhánh xử lý khác nhau:
+**HTTP 500 with a SOAP Fault** differs from **HTTP 500 with a reverse-proxy HTML error page**. They require separate branches:
 
-- SOAP Fault đã parse được → xử lý qua `FaultMessageResolver` và contract fault detail.
-- Body HTML/plain text/empty → phân loại HTTP transport/proxy error, **không cố unmarshal thành `GetOrderStatusResponse`**.
-- HTTP 401/403 từ gateway → authentication/authorization ở HTTP; có thể không có SOAP Envelope.
-- TLS handshake thất bại → chưa có HTTP response; không thể kỳ vọng một SOAP Fault XML.
+- Parsed SOAP Fault → process via `FaultMessageResolver` and contract fault detail.
+- HTML/plain-text/empty body → classify as HTTP transport/proxy error; **never try to unmarshal into `GetOrderStatusResponse`**.
+- HTTP 401/403 from a gateway → HTTP-level authentication/authorization failure; likely has no SOAP Envelope.
+- TLS handshake failure → no HTTP response arrived; never expect a SOAP Fault XML.
 
-**Không dùng** `if (status >= 400) retry();` làm toàn bộ chính sách SOAP client. Một Fault phía gửi như `ORDER_NOT_FOUND` thường không nên retry mù; một 503 từ gateway có thể cân nhắc retry nếu operation an toàn và có budget; timeout là trường hợp kết quả nghiệp vụ có thể không rõ.
+**Never write `if (status >= 400) retry();` as a blanket SOAP client policy.** A sender-side Fault like `ORDER_NOT_FOUND` should rarely retry blindly; a gateway 503 may retry if the operation is safe and budget remains; timeouts carry unknown business outcomes.
 
-## 6. SOAP 1.1, SOAP 1.2 và trạng thái HTTP
+## 6. SOAP 1.1, SOAP 1.2, and HTTP Statuses
 
-SOAP version được xác định bởi **namespace Envelope và binding** chứ không phải tên prefix `soap` hay `env`.
+The SOAP version is determined by the **Envelope namespace and binding**, not by prefix names like `soap` or `env`.
 
-| Khía cạnh | SOAP 1.1 qua HTTP | SOAP 1.2 qua HTTP |
+| Aspect | SOAP 1.1 over HTTP | SOAP 1.2 over HTTP |
 |---|---|---|
 | Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| Content-Type thường dùng | `text/xml` | `application/soap+xml` |
-| Action | Header HTTP `SOAPAction` theo binding | Action parameter của media type và/hoặc addressing policy |
-| Lỗi bên gửi | `soap:Client` | `env:Sender` |
-| Lỗi bên nhận | `soap:Server` | `env:Receiver` |
+| Common `Content-Type` | `text/xml` | `application/soap+xml` |
+| Action | HTTP `SOAPAction` header per binding | Media-type `action` parameter and/or addressing policy |
+| Sender-side fault | `soap:Client` | `env:Sender` |
+| Receiver-side fault | `soap:Server` | `env:Receiver` |
 | Fault text | `faultstring` | `Reason/Text` |
 | Fault detail | `detail` | `Detail` |
-| HTTP status khi Fault | SOAP 1.1 HTTP binding thường dùng 500 | Theo SOAP 1.2 HTTP binding và lớp lỗi; không ép mọi Fault là 500 |
+| HTTP status on Fault | SOAP 1.1 HTTP binding normally uses 500 | Per SOAP 1.2 HTTP binding and fault class; do not force all Faults to 500 |
 
-Trong SOAP 1.2, mapping HTTP status có các quy tắc khác, chẳng hạn lỗi Sender, Receiver, VersionMismatch; một số tình huống có thể cho 400 hoặc 500 theo binding. **Không thiết kế một bảng status tự nghĩ ra** rồi áp cho mọi gateway/SOAP version mà không kiểm WSDL, binding và response thực.
+In SOAP 1.2, HTTP status mapping follows different rules for Sender, Receiver, and VersionMismatch faults—some map to 400 or 500 per binding. **Never invent a custom status table** and apply it across gateways and SOAP versions without checking the WSDL, binding, and live responses.
 
-### HTTP 202 Accepted và operation một chiều
+### HTTP 202 Accepted and One-Way Operations
 
-Một HTTP 202 có thể liên quan one-way/accepted processing, nhưng **không đồng nghĩa business transaction đã hoàn tất**. Với operation có WSDL output bắt buộc, response không có SOAP Body phải được xem xét như **contract mismatch**.
+HTTP 202 may relate to one-way or accepted processing, yet **never guarantees the business transaction finished**. On operations with a mandatory WSDL output, a response lacking a SOAP Body must be treated as a **contract mismatch**.
 
-Nếu một SOAP service nhận yêu cầu tạo job rồi trả `jobId`, đó vẫn có thể là request–response business contract. Nếu thực sự one-way, client không nên đòi `GetOrderStatusResponse` để chứng minh server đã xử lý xong; cần cơ chế tra cứu/callback/reconciliation khác.
+If a SOAP service accepts a job request and returns a `jobId`, that is still a request–response business contract. If truly one-way, the client must not demand a `GetOrderStatusResponse` as completion proof; use a separate query, callback, or reconciliation flow.
 
-## 7. `WebServiceTemplate` thực hiện cleanup ở đâu?
+## 7. Where Does `WebServiceTemplate` Perform Cleanup?
 
-`WebServiceTemplate` điều phối một lượt gọi đồng bộ: tạo request, gọi callback, gửi qua message sender, nhận message, kiểm lỗi/Fault, chạy response extractor, rồi dọn connection qua cơ chế nội bộ.
+`WebServiceTemplate` coordinates a synchronous call: builds the request, runs callbacks, sends via the message sender, receives the message, checks errors/Faults, runs the response extractor, and cleans up the connection internally.
 
 ```mermaid
 sequenceDiagram
@@ -261,81 +261,81 @@ sequenceDiagram
     participant R as SOAP remote service
     participant X as Response extractor
     B->>T: sendAndReceive(...)
-    T->>P: Thuê connection/transport
+    T->>P: Lease connection/transport
     P-->>T: Lease
     T->>R: SOAP HTTP request
     R-->>T: HTTP status + SOAP response/Fault
-    alt Response nghiệp vụ
+    alt Business response
         T->>X: extractData(message)
         X-->>T: Detached DTO
     else SOAP Fault
         T->>T: FaultMessageResolver
     else Transport / parse error
-        T->>T: Chuyển exception phù hợp
+        T->>T: Propagate classified exception
     end
-    T->>P: Giải phóng lease trong cleanup
-    P-->>T: Reuse socket hoặc discard
-    T-->>B: Kết quả hoặc exception
+    T->>P: Release lease in cleanup
+    P-->>T: Reuse socket or discard
+    T-->>B: Result or exception
 ```
 
-Đây là mô hình khái niệm; **thứ tự chi tiết** của các callback, interceptor và fault/error checks phụ thuộc Spring-WS version và sender. Điểm ứng dụng cần tin cậy là **API ownership**: template chịu trách nhiệm dọn connection do chính template tạo, kể cả khi extractor hoặc Fault handler báo lỗi.
+This is a conceptual model; the **exact order** of callbacks, interceptors, and fault/error checks depends on Spring-WS version and sender. What the application relies on is **API ownership**: the template cleans up connections it created, even when an extractor or Fault handler throws.
 
-### Không đóng connection bên trong extractor
+### Never Close the Connection Inside an Extractor
 
 ```java
 WebServiceMessageExtractor<OrderResult> extractor = message -> {
-    // Đúng: đọc response khi WebServiceTemplate còn quản lý message.
+    // Right: read the response while WebServiceTemplate still owns the message.
     Object bound = marshaller.unmarshal(message.getPayloadSource());
     return toDetachedResult(bound);
 };
 ```
 
-`toDetachedResult` là helper miền ứng dụng phải được triển khai. Extractor **không** nên:
+`toDetachedResult` is an application helper you implement. An extractor **must never**:
 
-- Tự gọi close trên connection mà template đang dùng.
-- Trả về một `InputStream` đang bám vào HTTP response.
-- Đưa `WebServiceMessage` vào cache để phân tích sau.
-- Gọi `CompletableFuture.supplyAsync` để đọc `Source` sau khi extractor trả về.
-- Đóng một `CloseableHttpClient` singleton sau mỗi request.
-- Tự retry cùng request ở bên trong callback/extractor.
+- Call `close()` on the connection owned by the template.
+- Return an `InputStream` tied to the HTTP response.
+- Cache the `WebServiceMessage` for deferred parsing.
+- Spawn `CompletableFuture.supplyAsync` to read `Source` after the extractor returns.
+- Close a singleton `CloseableHttpClient` after each request.
+- Retry the same request inside the callback or extractor.
 
-Nếu có tài nguyên **do extractor tự tạo** (ví dụ output stream/file tạm để copy attachment), cần đóng tài nguyên của mình bằng `try-with-resources`/`finally`, đồng thời không nhầm chúng với transport do template sở hữu.
+If the extractor opens its own resources (e.g., an output stream or temp file to copy an attachment), close your own resources with `try-with-resources`/`finally` without confusing them with the template-owned transport.
 
-## 8. Đóng exchange khác với đóng socket vật lý
+## 8. Closing an Exchange Differs from Closing the Physical Socket
 
-Một số giao diện sử dụng phương thức `close()` cho nhiều thứ khác nhau:
+Several APIs overload `close()` for distinct lifecycles:
 
 ```text
-close logic của HTTP response / WebServiceConnection
-    -> hoàn tất việc sử dụng response body
-    -> release tài nguyên cho connection manager
-    -> pool có thể tái sử dụng physical connection
-       hoặc chủ động đóng nếu không còn đủ điều kiện
+Logical close of HTTP response / WebServiceConnection
+    -> completes consumption of the response body
+    -> releases resources back to the connection manager
+    -> pool may reuse the physical connection
+       or proactively close it if no longer eligible
 
-close HTTP client / PoolingConnectionManager khi ứng dụng shutdown
-    -> đóng pool và các connection do pool sở hữu
-    -> không còn phục vụ các SOAP calls mới
+Close HTTP client / PoolingConnectionManager on application shutdown
+    -> shuts down the pool and all pool-owned connections
+    -> stops serving new SOAP calls
 ```
 
-Tái sử dụng có thể không xảy ra nếu:
+Reuse may not happen when:
 
-- Response body không được tiêu thụ/dọn theo quy tắc transport.
-- Server gửi `Connection: close` hoặc proxy đóng socket.
-- HTTP connection đã quá **time-to-live** hoặc keep-alive timeout.
-- Socket bị reset, gặp lỗi I/O hoặc TLS đã không còn hợp lệ.
-- Pool đã vượt giới hạn idle connections.
-- Server/load balancer đã đóng connection idle.
-- Chính sách HTTP version/proxy làm connection reuse khác HTTP/1.1 keep-alive.
+- The response body is not consumed/drained per transport rules.
+- The server sends `Connection: close` or a proxy closes the socket.
+- The HTTP connection exceeded its **time-to-live** or keep-alive timeout.
+- The socket reset, hit an I/O error, or TLS state became invalid.
+- The pool exceeded its idle connection limit.
+- The server/load balancer dropped idle connections.
+- HTTP version or proxy policy handles connection reuse differently from HTTP/1.1 keep-alive.
 
-**Tái sử dụng** là tối ưu hiệu năng có điều kiện, không phải quyền bảo đảm rằng hai request sẽ luôn dùng đúng một socket. Khi xảy ra I/O error, **discard connection** có thể là kết quả đúng.
+**Reuse** is a conditional performance optimization, never a guarantee that two requests always share one socket. After an I/O error, **discarding the connection** is the right outcome.
 
-### Vì sao cạn pool dù không có “leak” trên heap?
+### Why Can a Pool Exhaust Without Any Heap "Leak"?
 
-Một thread đang chờ đọc SOAP response rất chậm **vẫn giữ lease hợp lệ**. Nếu số request đồng thời bằng max connections và tất cả đợi remote, các request tiếp theo có thể hết **connection-request timeout**. Đó là **pool exhaustion do tải/remote latency**, khác với leak do quên release. Cần metrics để phân biệt.
+A thread waiting on a very slow SOAP response **still holds a valid lease**. When concurrent calls hit max connections and all wait on the remote, subsequent calls hit **connection-request timeout**. That is **load/remote-latency pool exhaustion**, distinct from leaks caused by missing releases. Use metrics to tell them apart.
 
-## 9. Đừng trả `Source`/stream vượt vòng đời phản hồi
+## 9. Never Return a `Source` or Stream Beyond Response Scope
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 import javax.xml.transform.Source;
@@ -346,13 +346,13 @@ Source unsafe = webServiceTemplate.sendAndReceive(
     response -> response.getPayloadSource()
 );
 
-// Đọc Source sau khi template đã hoàn tất là nguy hiểm:
+// Reading Source after the template finished is dangerous:
 transformer.transform(unsafe, someResult);
 ```
 
-Nó có thể “tình cờ” chạy được khi response đã được buffer thành `DOMSource`, nhưng **không phải lời hứa về vòng đời** của Spring-WS. Với `StreamSource` hoặc message factory streaming, nguồn dữ liệu có thể phụ thuộc stream/socket đã đóng hoặc được chuyển sang request khác.
+This might "accidentally" work when buffered as a `DOMSource`, yet **Spring-WS makes no lifecycle promise here**. With a `StreamSource` or streaming message factory, the source can point to a closed socket/stream or one reassigned to another request.
 
-Cách đúng là chuyển sang object độc lập **trong extractor**:
+The right way is extracting into a detached object **inside the extractor**:
 
 ```java
 import java.io.IOException;
@@ -390,21 +390,21 @@ WebServiceMessageExtractor<OrderResult> extractor = message -> {
 };
 ```
 
-Giả định `GetOrderStatusResponse` được XJC sinh theo XSD, `marshaller` là `Jaxb2Marshaller` đã cấu hình, các import/bean context còn lại nằm trong ứng dụng. Đây là **đoạn minh họa đặt trong một method/config**, không phải Java file độc lập.
+Assumes `GetOrderStatusResponse` was generated by XJC from XSD, `marshaller` is a configured `Jaxb2Marshaller`, and remaining imports/beans live in the app. This is an **illustrative snippet inside a method/config**, not a standalone Java file.
 
-Lúc `extractData(...)` trả về, record chỉ giữ các `String` đã materialize, không còn giữ `Source` hoặc `WebServiceMessage`.
+By the time `extractData(...)` returns, the record holds materialized `String` values with zero references to `Source` or `WebServiceMessage`.
 
-### Attachment/MTOM còn rủi ro hơn
+### Attachments/MTOM Are Even Riskier
 
-Nếu SOAP Body có `xop:Include`, dữ liệu thực có thể nằm trong MIME attachment. Trả `DataHandler` hay stream thuộc message ra ngoài có thể bị lỗi tương tự. Với file nhỏ, **copy có giới hạn** trong lượt gọi; với file lớn, stream trực tiếp tới storage do ứng dụng sở hữu, trả **ID/path/metadata** sau khi copy hoàn tất. Cần đóng stream **do bạn tự mở**, tính checksum và dọn file tạm khi lỗi.
+When a SOAP Body uses `xop:Include`, real bytes live in MIME attachments. Returning a message-backed `DataHandler` or stream fails the same way. For small files, perform a **bounded copy** inside the call; for large files, stream directly into application-owned storage and return an **ID/path/metadata** only once copying completes. Close streams **you opened**, compute checksums, and clean up temp files on error.
 
-## 10. Tự quản lý connection ở API thấp: chỉ dùng khi cần
+## 10. Low-Level Connection Management: Use Only When Needed
 
-Đa số dự án nên sử dụng `WebServiceTemplate`. Nếu cần viết transport helper ở tầng thấp, hãy hiểu nguyên tắc `try/finally`:
+Most projects should stick to `WebServiceTemplate`. If writing a low-level transport helper, enforce `try/finally`:
 
 ```java
-// Sơ đồ Java mức API thấp: các biến sender, uri,
-// requestMessage, factory được khởi tạo trong ứng dụng.
+// Low-level Java API sketch: sender, uri,
+// requestMessage, and factory are initialized by the app.
 WebServiceConnection connection =
     sender.createConnection(uri);
 
@@ -412,39 +412,39 @@ try {
     connection.send(requestMessage);
 
     if (connection.hasError()) {
-        // Đọc/phân loại lỗi theo SOAP/HTTP policy.
+        // Read/classify error per SOAP/HTTP policy.
     }
 
     WebServiceMessage response = connection.receive(factory);
 
     if (response != null) {
-        // Parse response/Fault tại đây,
-        // không trả Source phụ thuộc vào connection.
+        // Parse response/Fault right here;
+        // never return a Source tied to the connection.
     }
 } finally {
     connection.close();
 }
 ```
 
-Các API `WebServiceConnection` thuộc `org.springframework.ws.transport`; đoạn này là **sườn minh họa**, chưa đầy đủ về `hasFault`, HTTP status, Fault resolver, security interceptor, timeout và exception handling. Vì vậy **không sao chép nguyên rồi tự thay `WebServiceTemplate` trong production**.
+`WebServiceConnection` belongs to `org.springframework.ws.transport`; this is an **illustrative skeleton**, omitting `hasFault`, HTTP status checks, Fault resolvers, security interceptors, timeouts, and exception handling. Therefore **never copy it verbatim to replace `WebServiceTemplate` in production**.
 
-Trong chương trình xử lý tài nguyên, `finally` quan trọng vì exception có thể xảy ra ở:
+In resource-handling code, `finally` is vital because exceptions occur during:
 
-- Tạo/gửi SOAP request.
-- TLS handshake/HTTP write.
-- Nhận header/status hoặc body response.
-- XML parsing, XSD/JAXB unmarshalling.
+- Building/sending the SOAP request.
+- TLS handshake / HTTP write.
+- Receiving headers/status or response body.
+- XML parsing and XSD/JAXB unmarshalling.
 - SOAP Fault parsing.
-- Logic trong extractor hoặc client interceptor.
-- Timeout, remote reset, interrupted I/O.
+- Extractor or client interceptor logic.
+- Timeouts, remote resets, or interrupted I/O.
 
-Nếu không release khi lỗi, mỗi lần fail có thể giữ một lease; sau một đợt lỗi hàng loạt, pool cạn hẳn dù server remote đã phục hồi.
+Failing to release on error leaks a lease per failure; after a burst of errors, the pool starves completely even after the remote server recovers.
 
-### Dừng ứng dụng: lifecycle khác per-call cleanup
+### Application Shutdown: Lifecycle Differs from Per-Call Cleanup
 
-Nếu ứng dụng sở hữu HTTP client/connection manager singleton, hãy đóng chúng **khi Spring application context dừng**, sau khi ngừng nhận công việc mới và cho inflight calls hoàn tất trong giới hạn shutdown policy. Đóng pool ngay sau mỗi lời gọi sẽ triệt tiêu keep-alive; không đóng pool lúc shutdown có thể giữ thread/socket và làm quá trình tắt ứng dụng không sạch.
+When the application owns a singleton HTTP client/connection manager, close it **on Spring application context shutdown**, after stopping new traffic and letting in-flight calls drain within shutdown limits. Closing the pool after each call kills keep-alive; skipping shutdown cleanup leaves threads and sockets dangling.
 
-## 11. Ví dụ Spring-WS client JAXB tối thiểu, không tự giữ connection
+## 11. Minimal Spring-WS JAXB Client Without Manual Connection Holding
 
 ```java
 package org.example.orders.client;
@@ -479,9 +479,9 @@ public class OrdersSoapClientConfiguration {
 }
 ```
 
-`contextPath` giả định có JAXB `ObjectFactory`/`jaxb.index` hoặc metadata thích hợp, sử dụng `jakarta.xml.bind` trên stack Spring Boot 3/Spring-WS 4. Với Java 17, `javax.xml.namespace.QName` vẫn là Java XML API đúng. Ngoài bean mẫu cần dependency/transport sender được chọn phù hợp và cấu hình TLS/timeouts.
+`contextPath` assumes JAXB `ObjectFactory`/`jaxb.index` metadata using `jakarta.xml.bind` on Spring Boot 3/Spring-WS 4. On Java 17, `javax.xml.namespace.QName` remains the standard XML API. Alongside these sample beans, wire your chosen transport sender, TLS, and timeout configs.
 
-Gọi client:
+Invoking the client:
 
 ```java
 public GetOrderStatusResponse getStatus(
@@ -512,15 +512,15 @@ public GetOrderStatusResponse getStatus(
 }
 ```
 
-Đây là method trong một client class giả định đã inject `ordersTemplate` và các loại JAXB/`SoapMessage`. Đừng khai báo `ordersTemplate` mutable rồi tự thay default URI giữa hai request; nếu cần gọi nhiều endpoint, dùng overload nhận URI hoặc các client bean đã cấu hình rõ.
+This method lives inside a client class injected with `ordersTemplate` and JAXB/`SoapMessage` imports. Never mutate `defaultUri` on a shared `ordersTemplate` between requests; to call multiple endpoints, use URI overloads or dedicated preconfigured client beans.
 
-`WebServiceTemplate` dọn connection per-call; code client không cần bao `marshalSendAndReceive` bằng `try (WebServiceConnection ...)` do connection không được caller trực tiếp sở hữu.
+`WebServiceTemplate` handles per-call connection cleanup; client code should never wrap `marshalSendAndReceive` in `try (WebServiceConnection ...)` because the caller does not own the connection directly.
 
-## 12. Connection pooling: cấu hình có giới hạn rõ ràng
+## 12. Connection Pooling: Explicit Bounds Required
 
-Một HTTP client/connection pool dùng chung giúp giảm chi phí TCP handshake và TLS handshake khi hệ thống gọi SOAP nhiều lần. Nhưng pool phải được cấu hình theo **mức tải thực, độ trễ và giới hạn của đối tác**, không chỉ “càng nhiều connection càng tốt”.
+A shared HTTP client/connection pool reduces TCP and TLS handshake overhead across repeated SOAP calls. Still, size the pool from **actual traffic, latency, and partner limits**, not "more connections is always better."
 
-Khái niệm:
+Concept:
 
 ```text
 Application threads
@@ -535,25 +535,25 @@ Application threads
                  └── pending/waiting
 ```
 
-Các tham số cần thiết:
+Essential parameters:
 
-| Tham số | Ý nghĩa | Rủi ro khi thiếu |
+| Parameter | Meaning | Risk when missing |
 |---|---|---|
-| `maxTotal` | Số connection tối đa trong pool | Quá nhiều socket/FD/CPU ở cả hai phía |
-| `maxPerRoute` | Giới hạn tới một đích/route | Một đối tác có thể chiếm toàn pool hoặc bị nghẽn |
-| Connection-request timeout | Thời gian chờ **mượn connection từ pool** | Thread đợi vô hạn khi pool bận |
-| Connect timeout | Thời gian chờ thiết lập kết nối | Call bị giữ khi đích không reachable |
-| Read/response timeout | Thời gian chờ nhận response/data | Remote chậm giữ lease lâu |
-| Connection TTL | Thời gian sống tối đa của connection | Tái dùng socket quá lâu trong môi trường mạng thay đổi |
-| Idle eviction | Loại connection rỗi quá lâu | Tái sử dụng socket đã bị proxy/server đóng |
-| Keep-alive policy | Thời gian giữ connection đủ điều kiện | Reuse sai giả định về idle timeout |
-| Shutdown close | Đóng pool đúng thời điểm | Rò socket/threads khi app tắt |
+| `maxTotal` | Maximum connections across the pool | Excessive sockets, file descriptors, and CPU on both sides |
+| `maxPerRoute` | Limit to a single destination/route | One partner monopolizes the pool or gets overwhelmed |
+| Connection-request timeout | Time waiting to **borrow a connection from the pool** | Threads wait forever when the pool is busy |
+| Connect timeout | Time waiting to establish a connection | Calls hang when a target is unreachable |
+| Read/response timeout | Time waiting for response/data | Slow remotes pin leases indefinitely |
+| Connection TTL | Maximum lifetime of a connection | Reusing sockets too long in changing networks |
+| Idle eviction | Purges sockets idle too long | Reusing sockets closed by proxies/servers |
+| Keep-alive policy | How long eligible connections remain idle | Reusing based on wrong idle-timeout assumptions |
+| Shutdown close | Closes the pool on shutdown | Leaking sockets/threads on app exit |
 
-**Ba timeout khác nhau:** chờ lấy lease, tạo TCP/TLS connection và chờ phản hồi. Nếu chỉ đặt connect timeout, request vẫn có thể bị treo chờ connection trong pool hoặc chờ SOAP response.
+**Three distinct timeouts:** waiting for a lease, establishing TCP/TLS, and waiting for a response. Setting only a connect timeout leaves calls vulnerable to hanging on pool leases or slow SOAP responses.
 
-### Minh họa cấu hình Apache HttpClient 5
+### Apache HttpClient 5 Configuration Example
 
-Với một stack Spring-WS **có hỗ trợ `HttpComponents5MessageSender`**, ý tưởng dùng Apache HttpClient 5 pool:
+On a Spring-WS stack **supporting `HttpComponents5MessageSender`**, pooling with Apache HttpClient 5 looks like:
 
 ```java
 import org.apache.hc.client5.http.config.RequestConfig;
@@ -626,40 +626,40 @@ public class PooledSoapTransportConfiguration {
 }
 ```
 
-**Giới hạn của ví dụ:** đây là cấu hình minh họa cho **Apache HttpClient 5 + Spring-WS sender tương thích**; class, constructor và timeout API cần được đối chiếu với phiên bản Spring-WS/HttpClient 5 đã được Maven/Gradle resolve. Không trộn `HttpComponentsMessageSender` dùng stack HttpClient cũ với `HttpComponents5MessageSender` mà không kiểm adapter.
+**Scope note:** this illustrates **Apache HttpClient 5 + compatible Spring-WS sender**; verify class names, constructors (e.g., `SimpleHttpComponents5MessageSender` + `RemoveSoapHeadersInterceptor` in Spring-WS 4.1+), and timeout APIs against your Maven/Gradle-resolved versions. Never mix legacy `HttpComponentsMessageSender` with `HttpComponents5MessageSender`.
 
-Các số 100/20/2s/3s/10s/30s là **giá trị minh họa**, không phải khuyến nghị mặc định cho production. Đặc biệt:
+Values `100`/`20`/`2s`/`3s`/`10s`/`30s` are **illustrative**, not default production recommendations. Specifically:
 
-- Nếu ứng dụng chỉ được đối tác cấp 10 kết nối, `maxPerRoute=20` có thể quá cao.
-- Response timeout 10 giây có thể không phù hợp operation xử lý lâu.
-- `evictIdleConnections` cần hiểu idle timeout của load balancer; nó không bảo đảm socket không bao giờ stale.
-- Khi app sở hữu `CloseableHttpClient` qua bean, `destroyMethod="close"` đóng pool khi context shutdown; **không** đóng client trong `getStatus(...)`.
-- Việc cấu hình custom TLS/mTLS hoặc proxy/connection reuse policy phải được áp dụng trên HTTP client tương ứng, không vô hiệu hóa SSL verification.
-- Cần giám sát pool và test dưới tải trước khi chọn cấu hình thật.
+- If a partner grants your app only 10 connections, `maxPerRoute=20` is too high.
+- A 10-second response timeout may fail legitimately long-running operations.
+- `evictIdleConnections` should reflect the load balancer's idle timeout; it still does not guarantee sockets never go stale.
+- When the app owns `CloseableHttpClient` as a bean, `destroyMethod="close"` closes the pool on context shutdown—**never** close the client inside `getStatus(...)`.
+- Apply custom TLS/mTLS, proxy, and reuse settings on the HTTP client cleanly without disabling SSL verification.
+- Monitor the pool and load-test before finalizing production values.
 
-Nếu không sử dụng Apache HttpClient, ví dụ API sẽ khác. **Nguyên tắc pool/lease/timeout/cleanup vẫn giữ nguyên**, còn tên class/setter phải theo sender bạn chọn.
+If using a different HTTP client, exact APIs differ. **The principles of pool/lease/timeout/cleanup stay identical**, while class and setter names follow your chosen sender.
 
-## 13. Phân loại lỗi: HTTP transport error khác SOAP Fault
+## 13. Classifying Errors: HTTP Transport Errors Differ from SOAP Faults
 
-Khi response về, client phải phân loại đúng **điểm thất bại**. Một thông điệp có SOAP Fault XML hợp lệ theo version cần được xử lý bởi **fault handling**, trong khi HTTP error không có Envelope cần đi theo **transport/error handling**.
+When a response returns, classify the **exact failure layer**. A version-valid SOAP Fault XML belongs to **fault handling**, whereas an HTTP error lacking an Envelope belongs to **transport/error handling**.
 
-| Tình huống | Có SOAP message hợp lệ? | Lỗi ứng dụng nên thấy | Retry tự động? |
+| Scenario | Valid SOAP message? | Error the app should see | Auto-retry? |
 |---|---|---|---|
-| HTTP 200, SOAP Body hợp lệ | Có | Không, trả JAXB/DTO | Không cần |
-| HTTP 500, SOAP 1.1 Fault | Có | `SoapFaultClientException`/typed fault theo cấu hình | Dựa vào Fault code và domain |
-| HTTP 401/403 từ gateway | Không chắc | Authentication/authorization transport error | Thường **không** retry không đổi credential |
-| HTTP 404 vì URL sai | Thường không | Sai URI/routing transport | Không retry mù |
-| HTTP 429/503 từ proxy | Có thể không | Rate limit/service unavailable | Chỉ có budget/backoff/policy |
-| HTTP 200 nhưng Body XML sai QName | Có thể parse SOAP, sai contract | Schema/unmarshal error | Không mặc định |
-| HTTP 500, HTML error page | Không phải SOAP | Transport/invalid response | Cân nhắc sau phân loại |
-| TLS handshake/certificate lỗi | Không có HTTP response | TLS/security transport exception | Không bỏ verification để retry |
-| Connect timeout | Chưa biết có gửi request không | Network/timeout error | Theo operation và idempotency |
-| Read timeout sau khi đã gửi | Chưa biết kết quả nghiệp vụ | Outcome **không xác định** | Chỉ an toàn theo dedup contract |
-| SOAP Header WS-Security sai | Có thể có SOAP Fault | Security fault hoặc client exception | Không retry mù |
+| HTTP 200, valid SOAP Body | Yes | None; returns JAXB/DTO | Not needed |
+| HTTP 500, SOAP 1.1 Fault | Yes | `SoapFaultClientException` / typed fault per config | Depends on Fault code and domain |
+| HTTP 401/403 from gateway | Unlikely | Transport auth/authorization error | Usually **no** without changing credentials |
+| HTTP 404 due to wrong URL | Usually no | Transport URI/routing error | Never retry blindly |
+| HTTP 429/503 from proxy | Possibly no | Rate limit / service unavailable | Only with budget, backoff, and policy |
+| HTTP 200, Body XML has wrong QName | SOAP parses, contract fails | Schema/unmarshal error | Not by default |
+| HTTP 500, HTML error page | Not SOAP | Transport/invalid response error | Reconsider after classification |
+| TLS handshake/certificate error | No HTTP response | TLS/security transport exception | Never disable verification to retry |
+| Connect timeout | Unknown if request transmitted | Network/timeout error | Per operation and idempotency |
+| Read timeout after sending | Business outcome unknown | **Indeterminate** outcome | Safe only with dedup contract |
+| Invalid WS-Security SOAP Header | Possibly SOAP Fault | Security fault or client exception | Never retry blindly |
 
-Một `WebServiceTemplate` thường phân biệt SOAP Fault qua message factory và `FaultMessageResolver`. Nếu service tuân SOAP binding, người sử dụng client có thể nhận `SoapFaultClientException` thay vì phản hồi nghiệp vụ từ unmarshaller.
+`WebServiceTemplate` normally detects SOAP Faults via the message factory and `FaultMessageResolver`. When a service follows the SOAP binding, callers see `SoapFaultClientException` rather than an unmarshalled business reply.
 
-### 13.1. Ví dụ bắt và phân loại exception ở biên ứng dụng
+### 13.1. Catching and Classifying Exceptions at the Application Boundary
 
 ```java
 import org.springframework.ws.client.WebServiceIOException;
@@ -673,26 +673,26 @@ public OrderResult callPartner(GetOrderStatusRequest request) {
             webServiceTemplate.marshalSendAndReceive(request)
         );
     } catch (SoapFaultClientException fault) {
-        // SOAP Fault có ý nghĩa theo contract.
-        // Map fault code + QName detail, không parse faultstring mù.
+        // SOAP Fault carrying contract meaning.
+        // Map fault code + detail QName; do not blindly parse faultstring.
         throw mapSoapFault(fault);
     } catch (WebServiceTransportException transport) {
-        // HTTP status/transport response không xử lý được như SOAP.
+        // HTTP status/transport reply that cannot be handled as SOAP.
         throw mapTransportFailure(transport);
     } catch (WebServiceIOException io) {
-        // Kết nối hoặc I/O lỗi; outcome có thể chưa xác định.
+        // Connection or I/O error; outcome may be unknown.
         throw mapNetworkFailure(io);
     }
 }
 ```
 
-Đây là **khung kiến trúc**, không phải Java class standalone: `parseOrderResult`, `mapSoapFault`, `mapTransportFailure` và `mapNetworkFailure` do ứng dụng triển khai; các API/loại exception phải kiểm với Spring-WS version thực tế. Một số lỗi JAXB/XML có thể được bọc vào loại runtime exception khác, vì vậy cần test toàn bộ error taxonomy chứ không dựa vào chỉ ba catch block.
+This is an **architectural skeleton**, not a standalone Java class: `parseOrderResult`, `mapSoapFault`, `mapTransportFailure`, and `mapNetworkFailure` are application-implemented; check exact exception types against your Spring-WS version. Some JAXB/XML errors wrap in other runtime exceptions, so test your full error taxonomy rather than relying only on three catch blocks.
 
-Thứ tự catch nêu ý nghĩa riêng của các nhánh; thực tế phải kiểm class hierarchy/ngoại lệ mà transport sender tạo trong phiên bản ứng dụng.
+The catch ordering highlights distinct branches; verify the exact exception hierarchy emitted by your transport sender in your runtime version.
 
-### 13.2. Không nuốt exception rồi trả một response giả
+### 13.2. Never Swallow Exceptions and Return a Fake Response
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 try {
@@ -702,101 +702,101 @@ try {
 }
 ```
 
-Nếu timeout xảy ra sau khi server đã ghi đơn hàng, cách trả thành công giả khiến hệ thống mất khả năng đối soát. Ngược lại, trả thất bại khẳng định “chưa xử lý” cũng có thể sai. Hãy có **trạng thái kết quả không xác định** và reconciliation khi nghiệp vụ cho phép.
+If a timeout happens after the server persisted the order, returning fake success destroys reconciliation. Equally, asserting "definitely not processed" can be wrong. Model an **indeterminate outcome state** and run reconciliation when business rules permit.
 
-## 14. Hai cờ kiểm HTTP của `WebServiceTemplate` cần hiểu trước khi chỉnh
+## 14. Two `WebServiceTemplate` HTTP Check Flags to Understand Before Touching
 
-Các phiên bản Spring-WS có các cơ chế như:
+Spring-WS provides settings such as:
 
-- `setCheckConnectionForError(...)`: ảnh hưởng việc kiểm lỗi ở transport connection.
-- `setCheckConnectionForFault(...)`: ảnh hưởng việc dùng dấu hiệu Fault từ transport connection.
+- `setCheckConnectionForError(...)`: controls checking transport connection error flags.
+- `setCheckConnectionForFault(...)`: controls checking transport connection Fault flags.
 
-**Không được hiểu chúng là công tắc “tự sửa HTTP 500”.** Khi đối tác gửi SOAP Fault hợp lệ với HTTP status khác quy ước của binding, đôi khi ứng dụng phải điều chỉnh fault/error classification cho tương thích. Nhưng việc tắt kiểm tra không có test có thể làm **HTML lỗi proxy bị đưa vào JAXB unmarshaller** hoặc bỏ sót một Fault.
+**Never treat these as a magic switch to "fix HTTP 500."** When a partner returns a valid SOAP Fault with a non-standard HTTP status, apps occasionally tune fault/error checks for compatibility. Yet disabling checks without thorough tests can pass **proxy HTML error pages into the JAXB unmarshaller** or silently drop Faults.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Lưu **response HTTP status, Content-Type và SOAP Envelope** thật trong test synthetic.
-2. Xác minh WSDL SOAP version và quy tắc HTTP binding.
-3. Quan sát Spring-WS version hiện tại phân loại response bằng sender nào.
-4. Chỉ điều chỉnh các cờ trên nếu đã chứng minh chính xác hiện tượng không tương thích.
-5. Đảm bảo `FaultMessageResolver` vẫn nhận các SOAP Fault mong đợi.
-6. Kiểm HTTP 401/403, 404, 500 HTML và timeout không bị hiểu nhầm thành success.
-7. Không tắt xác thực XML Signature/TLS để “làm fault handler hoạt động”.
+1. Capture real **HTTP status, `Content-Type`, and SOAP Envelope** in synthetic tests.
+2. Verify the WSDL SOAP version and HTTP binding rules.
+3. Observe how your active Spring-WS version and sender classify the response.
+4. Adjust these flags only after proving the exact incompatibility.
+5. Verify `FaultMessageResolver` still receives expected SOAP Faults.
+6. Verify HTTP 401/403, 404, 500 HTML, and timeouts are never mistaken for success.
+7. Never disable XML Signature or TLS checks just to "make the fault handler run."
 
-Không viết:
+Never write:
 
 ```java
 template.setCheckConnectionForError(false);
 template.setCheckConnectionForFault(false);
 ```
 
-rồi dùng như “cấu hình mặc định cho mọi đối tác”. Mã chỉ minh họa **những cờ không nên thay đổi tùy tiện**. Luôn có integration test riêng nếu một đối tác có HTTP/SOAP behavior khác chuẩn.
+as a "default template for all partners." That snippet shows **flags you must not flip casually**. Always back deviations with dedicated integration tests.
 
-## 15. HTTP keep-alive, connection reuse và socket stale
+## 15. HTTP Keep-Alive, Connection Reuse, and Stale Sockets
 
-HTTP/1.1 hỗ trợ persistent connections; một HTTP client có connection pool có thể dùng socket cũ cho SOAP request mới. Nhưng giữa hai lần gọi có thể có:
+HTTP/1.1 supports persistent connections; a pooled HTTP client can reuse an existing socket for a new SOAP request. Between calls, however:
 
-- Server SOAP đóng idle connection sau một khoảng thời gian.
-- Load balancer/proxy NAT cắt connection không gửi traffic.
-- Hết hạn idle keep-alive, connection TTL hoặc SSL session.
-- Dịch vụ đổi IP/điểm cân bằng tải.
-- Lỗi TCP reset hoặc đóng từ xa mà client chưa phát hiện.
+- The SOAP server may close idle connections after a timeout.
+- Load balancers or NAT proxies may drop silent connections.
+- Idle keep-alive, connection TTL, or TLS sessions may expire.
+- The service may rotate IPs or backend targets.
+- Unnoticed TCP resets or remote closes may occur.
 
 ```mermaid
 sequenceDiagram
     participant A as SOAP client
     participant P as Pool
     participant G as Gateway
-    A->>P: Lease connection đã idle
-    P-->>A: Socket cũ
-    Note over G: Gateway đã đóng socket khi idle
+    A->>P: Lease idle connection
+    P-->>A: Old socket
+    Note over G: Gateway closed socket while idle
     A->>G: SOAP HTTP request
     G--xA: Connection reset / EOF
-    A->>P: Discard socket lỗi, release lease
-    Note over P: Connection mới chỉ tạo khi cần
-    A->>P: Retry nếu policy cho phép
-    P-->>A: Socket mới
+    A->>P: Discard broken socket, release lease
+    Note over P: New connection opened only when needed
+    A->>P: Retry if policy permits
+    P-->>A: Fresh socket
 ```
 
-Lỗi kiểu “connection reset”, “unexpected EOF”, “NoHttpResponseException” hoặc tương tự **có thể** liên quan stale pooled connection, nhưng không nên chẩn đoán chỉ từ một exception string: chúng cũng có thể do remote crash, proxy, mạng hoặc TLS.
+Errors like "connection reset," "unexpected EOF," or `NoHttpResponseException` **can** stem from stale pooled connections, yet never diagnose from the exception string alone: remote crashes, proxies, network drops, or TLS failures look similar.
 
-### Biện pháp giảm stale reuse
+### Ways to Reduce Stale Reuse
 
-- Cấu hình connection TTL/idle eviction hợp lý so với idle timeout của server/proxy.
-- Cân nhắc validate connection sau thời gian idle nếu HTTP client/manager hỗ trợ.
-- Tránh keep-alive vô hạn nếu load balancer đóng sau khoảng ngắn.
-- Giám sát reset/EOF, connection created/closed và tỷ lệ retry.
-- Retry **chỉ** khi có căn cứ operation idempotent hoặc server dedup.
-- Không giữ một connection duy nhất “vĩnh viễn” để né handshake.
+- Tune connection TTL and idle eviction below server/proxy idle timeouts.
+- Enable validate-after-inactivity where supported by your HTTP client/manager.
+- Avoid infinite keep-alive when load balancers reap idle sockets quickly.
+- Track reset/EOF rates, connection create/close counts, and retry rates.
+- Retry **only** when the operation is idempotent or the server deduplicates safely.
+- Never pin one connection "forever" trying to dodge handshakes.
 
-### Vì sao không dùng `Connection: close` cho mọi request?
+### Why Not Send `Connection: close` on Every Request?
 
-Điều đó có thể tránh một số lỗi stale socket nhưng đổi lại phải liên tục TCP/TLS handshake, tăng latency, CPU và khả năng cạn cổng/connection trên hệ thống khi tải cao. Chỉ dùng như biện pháp **chẩn đoán tạm thời** hoặc khi chính sách đối tác yêu cầu; giải pháp bền vững là cấu hình pool/idle validation phù hợp.
+Doing so avoids some stale-socket errors at the cost of constant TCP/TLS handshakes, higher latency, higher CPU, and ephemeral port exhaustion under load. Use it only as a **temporary diagnostic measure** or if mandated by partner policy; the lasting solution is proper pool/idle validation settings.
 
-## 16. Pool sizing cần dựa trên đo lường và giới hạn đối tác
+## 16. Pool Sizing Must Be Grounded in Measurements and Partner Limits
 
-Một ước lượng sơ bộ theo quan hệ throughput/concurrency:
+A rough estimate using throughput and concurrency:
 
 ```text
 Concurrent in-flight SOAP calls
     ≈ request rate (calls/sec) × average response time (sec)
 ```
 
-Ví dụ: nếu một service gửi 40 SOAP calls/giây và một lời gọi giữ connection trung bình 0,25 giây, mức in-flight trung bình xấp xỉ 10. Nhưng **không** được chọn `maxPerRoute=10` ngay lập tức; cần tính P95/P99 latency, burst, timeout, headroom và quota của partner.
+For instance, 40 SOAP calls/second at 0.25 seconds mean response time gives ~10 average in-flight calls. Yet **never** pick `maxPerRoute=10` straight away: account for P95/P99 tail latency, bursts, timeouts, headroom, and partner quotas.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Leased connections | Số connection đang có request sử dụng |
-| Available/idle | Có thể tái sử dụng nếu còn đủ điều kiện |
-| Pending lease requests | Số thread/call đang chờ lấy connection |
-| Pool max | Giới hạn được cấu hình |
-| Connection creation rate | Mức tạo socket mới thay vì reuse |
-| Stale/reset/EOF rate | Dấu hiệu mạng hoặc idle timeout không phù hợp |
-| SOAP call duration P50/P95/P99 | Độ trễ end-to-end |
-| Lease wait duration | Phân biệt remote chậm với pool quá nhỏ |
-| Fault rate theo category | Phân biệt business Fault, validation, security, transport |
+| Leased connections | Connections currently in use by requests |
+| Available/idle | Connections eligible for reuse |
+| Pending lease requests | Threads/calls waiting for a connection |
+| Pool max | Configured ceiling |
+| Connection creation rate | New sockets opened instead of reused |
+| Stale/reset/EOF rate | Indicator of network drops or mismatched idle timeouts |
+| SOAP call duration P50/P95/P99 | End-to-end latency |
+| Lease wait duration | Separates slow remotes from undersized pools |
+| Fault rate by category | Separates business Faults, validation, security, and transport |
 
-**Ví dụ đọc số liệu từ Apache HttpClient 5 pool manager** (nếu ứng dụng quản lý bean manager):
+**Example reading stats from Apache HttpClient 5's pool manager** (when the app manages the bean):
 
 ```java
 import org.apache.hc.core5.pool.PoolStats;
@@ -809,42 +809,42 @@ int pending = stats.getPending();
 int max = stats.getMax();
 ```
 
-`poolManager` là biến/bean được inject riêng của ứng dụng. Đoạn này dùng API pool stats để giải thích các chỉ số, không phải một exporter metrics hoàn chỉnh. Nếu cần metrics cho một route cụ thể, dùng API tương ứng trong HTTP client và giới hạn cardinality của endpoint tags.
+`poolManager` is an injected application bean. This snippet illustrates pool-stats APIs, not a complete metrics exporter. For per-route metrics, use the corresponding route-stats API while bounding endpoint label cardinality.
 
-### Hai hiện tượng khác nhau cần phân biệt
+### Two Distinct Phenomena to Separate
 
-**Pool quá nhỏ nhưng không leak:** leased thường đụng max, pending tăng khi remote P99 latency cao, và giảm khi response hoàn tất. Giải pháp có thể là tăng quota pool có kiểm soát, giảm timeout, tối ưu remote/giảm concurrency.
+**Undersized pool without leaks:** `leased` hits max, `pending` climbs during remote P99 spikes, and both recover once responses finish. Fixes include controlled pool sizing, tighter timeouts, faster remotes, or throttling concurrency.
 
-**Connection leak hoặc stream bị giữ:** leased/pending tăng và không hồi phục sau khi traffic dừng, có dấu hiệu response/stream không được release trên một code path, nhất là custom HTTP client ngoài `WebServiceTemplate`. Cần rà lifecycle và test faults/timeouts, không đơn giản tăng max để che.
+**Connection leaks or held streams:** `leased`/`pending` climb and never recover even after traffic stops, indicating responses or streams went unclosed along a code path—especially in custom HTTP clients outside `WebServiceTemplate`. Audit lifecycles and test faults/timeouts rather than raising `max` to hide the leak.
 
-## 17. Retry, idempotency và kết quả không xác định
+## 17. Retries, Idempotency, and Indeterminate Outcomes
 
-Khi SOAP client timeout, có ít nhất ba khả năng:
+When a SOAP client times out, at least three things could have happened:
 
-1. Request **chưa tới server**.
-2. Request đã tới server nhưng **chưa commit** nghiệp vụ.
-3. Server đã **commit**, nhưng response bị mất hoặc client hết thời gian chờ đọc.
+1. The request **never reached the server**.
+2. The request reached the server, which **did not commit** business state.
+3. The server **committed**, yet the response dropped or the client timed out reading it.
 
-Client **không thể chỉ dựa vào read timeout** để biết chính xác khả năng nào xảy ra. Vì vậy retry cần gắn với semantics operation.
+The client **cannot tell from a read timeout alone** which occurred. Retries must align with operation semantics.
 
-### Ma trận quyết định retry
+### Retry Decision Matrix
 
-| Operation/lỗi | Có thể retry? | Điều kiện |
+| Operation / failure | Eligible to retry? | Conditions |
 |---|---|---|
-| `GetOrderStatus` đọc dữ liệu, network transient | Có thể | Không gây side effect, giới hạn số lần, backoff/jitter |
-| `CreateOrder` khi read timeout | Chỉ khi có bảo đảm | Giữ idempotency key, dedup atomic ở server, reconciliation |
-| `CancelOrder` khi timeout | Phụ thuộc contract | State transition idempotent hoặc key chống lặp |
-| SOAP Fault `OrderNotFoundFault` | Thường không | Chỉ thử lại nếu domain state có thể thay đổi và policy cho phép |
-| SOAP Fault `env:Sender` do request sai XSD | Không | Sửa request/contract trước |
-| SOAP Fault `env:Receiver` do transient server error | Có thể cân nhắc | Mã lỗi, retryability và idempotency phù hợp |
-| HTTP 401/403 | Không retry mù | Sửa credential/authorization, có cơ chế refresh token tin cậy |
-| HTTP 429/503 có hướng dẫn retry | Có thể | Tôn trọng retry policy, rate limit và idempotency |
-| TLS certificate invalid | Không | Sửa trust/certificate/hostname, không tắt verification |
-| Connection reset khi gửi | Không mặc định | Không suy ra server chưa nhận; xét semantics request |
+| `GetOrderStatus` read query, transient network error | Yes | No side effects; bounded attempts; backoff/jitter |
+| `CreateOrder` on read timeout | Only with guarantees | Reuse idempotency key; atomic server dedup; reconciliation |
+| `CancelOrder` on timeout | Contract-dependent | Idempotent state transition or dedup key |
+| SOAP Fault `OrderNotFoundFault` | Usually no | Retry only if domain state can change and policy permits |
+| SOAP Fault `env:Sender` from invalid XSD | No | Fix request/contract first |
+| SOAP Fault `env:Receiver` from transient error | Consider conditionally | Match fault code, retryability, and idempotency |
+| HTTP 401/403 | Never retry blindly | Fix credentials/auth; use reliable token refresh |
+| HTTP 429/503 with retry guidance | Yes | Honor retry policy, rate limits, and idempotency |
+| Invalid TLS certificate | No | Fix trust/cert/hostname; never disable verification |
+| Connection reset during send | Not by default | Do not assume server never saw it; check request semantics |
 
-### Idempotency key phải đi qua contract
+### Idempotency Keys Must Belong to the Contract
 
-Với operation ghi dữ liệu, có thể có trường `requestId`/`idempotencyKey` trong SOAP Body hoặc SOAP Header đã được công bố trong XSD/WSDL/policy.
+For mutating operations, include a `requestId`/`idempotencyKey` in the SOAP Body or Header published in XSD/WSDL/policy:
 
 ```xml
 <ord:CreateOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -853,24 +853,24 @@ Với operation ghi dữ liệu, có thể có trường `requestId`/`idempotenc
 </ord:CreateOrderRequest>
 ```
 
-Server phải bảo đảm **atomic deduplication** theo khóa phù hợp, thường có namespace tenant và constraint/giao dịch tại database. Chỉ kiểm `if (!exists(key)) insert(...)` mà không đồng bộ ở DB có thể tạo bản ghi trùng khi hai retry đến đồng thời hoặc qua nhiều replica.
+The server must enforce **atomic deduplication** keyed appropriately—typically scoped by tenant namespace with database constraints/transactions. Checking `if (!exists(key)) insert(...)` without DB-level synchronization allows duplicates under concurrent retries or multiple replicas.
 
-Retry nên:
+Retries should:
 
-1. Giữ cùng idempotency key cho **cùng một thao tác logic**.
-2. Có upper bound cho attempts, tổng deadline và exponential backoff với jitter.
-3. Không retry khi lỗi do schema/permission đã xác định.
-4. Tôn trọng quota partner và circuit breaker/rate limiting.
-5. Có đường **query status hoặc reconciliation** khi outcome không xác định.
-6. Ghi event an toàn với correlation ID, attempt number và error category, không log raw SOAP request.
+1. Reuse the same idempotency key for **one logical operation**.
+2. Enforce upper bounds on attempts, total deadline, and exponential backoff with jitter.
+3. Never retry confirmed schema or permission errors.
+4. Respect partner quotas, circuit breakers, and rate limits.
+5. Support **status query or reconciliation** when outcomes are unknown.
+6. Log events safely with correlation ID, attempt number, and error category—never raw SOAP requests.
 
-**Không xử lý retry bên trong `WebServiceMessageExtractor`.** Extractor chỉ đọc response đang được sở hữu trong lượt gọi đó; orchestration/retry thuộc tầng service client phía ngoài.
+**Never implement retries inside `WebServiceMessageExtractor`.** An extractor only reads the single response owned by that call; retry orchestration lives in the outer service client.
 
-## 18. Phía server cũng phải giải phóng tài nguyên đúng cách
+## 18. The Server Must Release Resources Properly Too
 
-Ở server Spring-WS, `MessageDispatcherServlet` và servlet container chịu trách nhiệm xử lý HTTP lifecycle; endpoint chủ yếu xử lý SOAP payload. Một `@Endpoint` stateless không nên tự quản lý socket HTTP hoặc giữ servlet output stream trong instance field.
+On a Spring-WS server, `MessageDispatcherServlet` and the servlet container own the HTTP lifecycle; endpoints focus on SOAP payloads. A stateless `@Endpoint` must never manage HTTP sockets directly or store servlet streams in instance fields.
 
-Ví dụ:
+Example:
 
 ```java
 @Endpoint
@@ -896,7 +896,7 @@ public final class OrderEndpoint {
 }
 ```
 
-Mã là khung endpoint; service, generated JAXB types và imports do project cung cấp. Không đặt:
+This is an endpoint skeleton; service, generated JAXB types, and imports are project-supplied. Never store:
 
 ```java
 private InputStream currentRequestBody;
@@ -904,24 +904,24 @@ private OutputStream currentResponseStream;
 private SoapMessage lastResponse;
 ```
 
-trong singleton endpoint để “tái sử dụng bộ nhớ”. Đó là dữ liệu của từng request, gây race condition và giữ resource quá vòng đời.
+on a singleton endpoint to "save memory." Those are per-request state, causing race conditions and leaking resources past request lifetime.
 
-### Response lỗi ở server
+### Server-Side Error Responses
 
-Khi business service ném `OrderNotFoundException`, một `EndpointExceptionResolver` có thể tạo SOAP Fault. Khi XSD validation lỗi, `PayloadValidatingInterceptor` có thể xử lý trước method endpoint. Lỗi TLS/HTTP authentication có thể bị chặn trước servlet và **không tạo SOAP Fault**.
+When a business service throws `OrderNotFoundException`, an `EndpointExceptionResolver` generates a SOAP Fault. When XSD validation fails, `PayloadValidatingInterceptor` can reject before the endpoint method runs. TLS/HTTP authentication errors stop before the servlet and **emit no SOAP Fault**.
 
-Hãy bảo đảm:
+Ensure:
 
-- SOAP Fault đúng version và các part theo contract.
-- Không để interceptor chỉ log lỗi rồi làm mất response body.
-- Không ghi response thứ hai sau khi servlet container đã commit HTTP response.
-- Không mở database cursor/stream rồi trả một object lazy mà SOAP marshaller sẽ đọc sau khi transaction/resource đã đóng.
-- Không tự close servlet response stream trước khi message factory kết thúc serialization.
-- Không để một exception handler tùy biến nuốt lỗi khiến HTTP status và SOAP Body mâu thuẫn.
+- SOAP Faults match the contract version and declared parts.
+- Interceptors never swallow or drain response bodies while logging errors.
+- No second response is written after the servlet container commits the HTTP response.
+- Endpoints never open DB cursors/streams and return lazy objects read by the SOAP marshaller after transactions/resources close.
+- Code never closes the servlet response stream before the message factory finishes serializing.
+- Custom exception handlers never swallow errors leaving HTTP status and SOAP Body in conflict.
 
-## 19. Lỗi khi đang ghi hoặc đọc response: phải xử lý partial output
+## 19. Errors Mid-Write or Mid-Read: Handling Partial Output
 
-Một trường hợp khó là server hoặc proxy **đã gửi HTTP headers**, rồi mất kết nối ở giữa SOAP XML:
+A tricky case occurs when a server or proxy **sends HTTP headers** and drops the connection mid-XML:
 
 ```text
 HTTP/1.1 200 OK
@@ -931,38 +931,38 @@ Content-Type: text/xml; charset=utf-8
   <soap:Body>
     <ord:GetOrderStatusResponse>
       <ord:requestId>REQ-2026-0007</ord:requestId>
-      <!-- connection bị cắt tại đây -->
+      <!-- connection dropped here -->
 ```
 
-Dù status là 200, Body **không well-formed** và không có SOAP result hợp lệ. Client phải:
+Even with status 200, the Body is **not well-formed** and holds no valid SOAP result. The client must:
 
-- Báo **transport/read/XML parse failure**, không trả response đã parse một phần như thành công.
-- Dọn connection/lease; socket có response bị cắt không được tái sử dụng một cách thiếu an toàn.
-- Ghi đúng error category và request correlation, không log raw payload chứa PII.
-- Với operation ghi dữ liệu, coi outcome **không xác định**, dùng reconciliation/idempotency khi retry.
-- Kiểm response Content-Length/transfer-encoding, thời gian chờ và proxy behavior qua integration test.
+- Report a **transport/read/XML parse failure**, never returning partial data as success.
+- Release the connection/lease; a socket with a truncated response must not be casually reused.
+- Record the error category and correlation ID without logging raw payloads containing PII.
+- For mutating operations, treat the outcome as **unknown**, using reconciliation/idempotency on retry.
+- Verify response `Content-Length`/`Transfer-Encoding`, timeouts, and proxy behavior via integration tests.
 
-Một lỗi ngược lại: HTTP response là 500 kèm HTML từ gateway nhưng client cố cast sang `SoapMessage`. Khi đó cần phân loại lỗi ở transport/error-handling, không bỏ qua parse exception rồi tưởng đó là Fault nghiệp vụ.
+The reverse bug: HTTP 500 arrives with gateway HTML and a client blindly casts to `SoapMessage`. Handle at transport/error-classification layers instead of ignoring parse exceptions or mistaking them for business Faults.
 
-### Khi connection bị lỗi, không “trả lại như socket tốt”
+### When a Connection Errors, Never "Return It as a Good Socket"
 
-Connection manager hiện đại thường đánh dấu lỗi I/O/TLS để loại bỏ kết nối không còn dùng được. Không tự giữ một socket raw rồi đẩy vào pool tùy ý. Release lease là cần thiết; **tái sử dụng physical connection chỉ khi HTTP stack xác định an toàn**.
+Modern connection managers flag I/O/TLS failures to discard broken connections. Never hold raw sockets manually or push them back into pools arbitrarily. Releasing the lease is mandatory; **reusing the physical connection happens only when the HTTP stack confirms it is safe**.
 
-## 20. MTOM, attachment lớn và thời gian giữ lease
+## 20. MTOM, Large Attachments, and Lease Hold Duration
 
-SOAP với MTOM/XOP có thể trả attachment PDF/XML/binary lớn. Một client đọc toàn bộ attachment 500 MB trong `WebServiceMessageExtractor` sẽ giữ lease khá lâu; nhưng cố giữ attachment stream ra ngoài extractor có thể phá lifecycle.
+SOAP with MTOM/XOP can return huge PDF/XML/binary attachments. Reading a 500 MB attachment inside `WebServiceMessageExtractor` holds the lease for a long time, yet passing an attachment stream out of the extractor breaks lifecycle safety.
 
-Hai lựa chọn:
+Two options:
 
-| Dữ liệu | Cách xử lý | Điều kiện |
+| Data | Handling | Conditions |
 |---|---|---|
-| Payload nhỏ | JAXB unmarshal/DTO trong extractor | Kiểm XSD/QName và size |
-| Attachment nhỏ | Copy có giới hạn thành `byte[]` | Không chứa dữ liệu nhạy cảm vượt policy |
-| Attachment lớn | Stream trực tiếp vào storage/file an toàn trong extractor | Kiểm max size, checksum, disk quota, cleanup |
-| Cần xử lý nền | Trong extractor tạo snapshot hoặc lưu file đã hoàn tất | Worker chỉ nhận ID/path, không nhận response stream |
-| Không rõ content length | Đếm bytes thực khi copy, dừng khi vượt trần | Không tin Content-Length đơn độc |
+| Small payload | JAXB unmarshal/DTO inside extractor | Validate XSD/QName and size |
+| Small attachment | Bounded copy into `byte[]` | Ensure sensitive data stays within policy |
+| Large attachment | Stream directly into safe storage/file inside extractor | Enforce max size, checksums, disk quotas, cleanup |
+| Background processing needed | Save snapshot/completed file inside extractor | Worker receives ID/path only, never the response stream |
+| Unknown content length | Count actual bytes while copying; abort over cap | Never trust `Content-Length` blindly |
 
-Sơ đồ luồng file lớn:
+Large-file flow diagram:
 
 ```mermaid
 sequenceDiagram
@@ -971,32 +971,32 @@ sequenceDiagram
     participant F as Application storage
     participant B as Business worker
     T->>E: WebServiceMessage + attachment stream
-    E->>F: Copy streaming, giới hạn và checksum
-    F-->>E: Storage ID khi copy hoàn tất
+    E->>F: Stream copy with size cap and checksum
+    F-->>E: Storage ID once copy completes
     E-->>T: DetachedAttachment(storageId, size)
-    Note over T: Cleanup response, release lease
+    Note over T: Clean up response, release lease
     T-->>B: DetachedAttachment
-    B->>F: Đọc nội dung theo storage ID
+    B->>F: Read content by storage ID
 ```
 
-**Không** lấy `Source`/`DataHandler`/stream đang phụ thuộc response rồi đưa thẳng vào hàng đợi để worker đọc sau. Với tài nguyên tạm do ứng dụng sở hữu, phải có TTL/xóa sau lỗi và bảo mật at-rest.
+**Never** place a response-backed `Source`/`DataHandler`/stream onto a queue for a worker to read later. For application-owned temp files, enforce TTLs, error cleanup, and encryption at rest.
 
-## 21. TLS/mTLS, proxy và WS-Security tác động đến pooling ra sao?
+## 21. How TLS/mTLS, Proxies, and WS-Security Affect Pooling
 
-Connection pool tái sử dụng **socket/TLS connection** tới những route đủ điều kiện. Nó không được phép biến một kết nối đã xác thực với server A thành đường truyền tùy ý tới server B hoặc vô hiệu kiểm hostname khi kết nối tới partner.
+A connection pool reuses **sockets/TLS connections** for eligible routes. It must never turn an authenticated connection to Server A into a shortcut to Server B or bypass hostname verification when contacting partners.
 
-Phải kiểm riêng:
+Verify independently:
 
-- **Truststore**: CA/certificate nào được tin; quản lý rotation và expiry.
-- **Hostname verification**: tên host từ URI khớp certificate theo quy tắc TLS; không tắt vì lỗi handshake.
-- **mTLS client certificate**: keystore/key alias đúng chính sách, rotation không làm các connection trong pool giữ trạng thái cũ quá lâu.
-- **Proxy**: tunnel TLS, routing, HTTP 407, idle timeout của proxy/load balancer.
-- **Connection TTL**: giới hạn socket quá lâu để hỗ trợ rotation/network changes; không bảo đảm mọi chứng chỉ mới có hiệu lực tức thì khi socket cũ còn sống.
-- **WS-Security**: ký/xác minh XML message ở **mỗi SOAP exchange**, không phải một lần cho toàn bộ pool.
+- **Truststore:** which CAs/certificates are trusted; manage rotation and expiry.
+- **Hostname verification:** URL host matches the certificate per TLS rules; never disable over handshake errors.
+- **mTLS client certificate:** keystore/key alias matches policy; rotation does not leave old pooled connections holding stale identity forever.
+- **Proxies:** TLS tunneling, routing, HTTP 407, and proxy/load-balancer idle timeouts.
+- **Connection TTL:** caps socket age to aid rotation and network changes; still does not guarantee instant certificate cutover while active sockets live.
+- **WS-Security:** signs/verifies XML messages **per SOAP exchange**, never once for an entire pool.
 
-### Cấu hình bảo mật không được giữ token per-request trong bean dùng chung
+### Security Config Must Never Store Per-Request Tokens on Shared Beans
 
-Một `WebServiceTemplate` singleton và HTTP pool dùng chung không có nghĩa có thể lưu:
+Sharing a singleton `WebServiceTemplate` and HTTP pool does not permit storing:
 
 ```java
 private String currentUsernameToken;
@@ -1004,15 +1004,15 @@ private String lastTenant;
 private SoapMessage currentRequest;
 ```
 
-vào một interceptor singleton. Nhiều SOAP calls đồng thời có thể khiến token/tenant của A bị dùng cho B. Callback và SOAP message được xây dựng **cho từng request**; security context cần rõ ràng, đã xác minh và không lẫn vòng đời.
+inside a singleton interceptor. Concurrent SOAP calls will bleed A's token/tenant into B's request. Build callbacks and SOAP messages **per request**, keeping security contexts explicit, verified, and lifecycle-isolated.
 
-SOAP Header, `SOAPAction` và WS-Addressing `wsa:Action` không tự điều khiển TCP keep-alive. Chúng thuộc các tầng hợp đồng/message khác HTTP connection manager. Không dùng `wsa:MessageID` của từng message để đánh giá một socket có được reuse.
+SOAP Headers, `SOAPAction`, and WS-Addressing `wsa:Action` do not control TCP keep-alive. They belong to message/contract layers above the HTTP connection manager. Never inspect per-message `wsa:MessageID` to infer whether a socket was reused.
 
-## 22. Observability: chứng minh release/reuse mà không log raw SOAP
+## 22. Observability: Proving Release and Reuse Without Logging Raw SOAP
 
-Để biết hệ thống có dùng pool hiệu quả hay không, cần metrics tại **transport/pool** và event an toàn tại SOAP client.
+To know whether pooling works effectively, combine **transport/pool metrics** with safe SOAP client events.
 
-Một event log mẫu:
+Sample log event:
 
 ```text
 event=soap_client_completed
@@ -1027,28 +1027,28 @@ durationMs=186
 correlationId=corr-903
 ```
 
-Đây là format gợi ý, không phải output mặc định. Không log raw `faultstring`, toàn `soap:Envelope`, token, private key, certificate, khách hàng hoặc XML Body nếu không có chính sách phù hợp.
+This is a suggested format, not default framework output. Never log raw `faultstring`, full `soap:Envelope`, tokens, private keys, certificates, customer PII, or XML Bodies without explicit policy approval.
 
-### Cặp metric nên quan sát cùng nhau
+### Metric Pairs to Watch Together
 
-| SOAP layer | HTTP/pool layer | Cách diễn giải |
+| SOAP layer | HTTP/pool layer | Interpretation |
 |---|---|---|
-| P99 latency tăng | Pending leases tăng, max leased | Pool thiếu capacity hoặc remote chậm giữ lease |
-| SOAP Fault tăng | Pool healthy | Lỗi nghiệp vụ/schema/security, không nhất thiết lỗi kết nối |
-| Transport errors tăng | Connection resets tăng | Nghi vấn mạng/stale pool/proxy |
-| Client timeout tăng | Leased giữ lâu | Remote chậm, read timeout/deadline |
-| Throughput giảm | Connection creation tăng | Reuse kém/TLS handshake overhead |
-| 401/403 tăng | TLS connection có thể ổn | Lỗi HTTP auth/authorization, không phải pool leak |
-| 500 HTML tăng | SOAP Fault count không tăng | Gateway/proxy/app lỗi ngoài SOAP |
-| Lỗi chỉ ở tải đồng thời | Pending/leased bất thường | Rà pool sizing, thread safety, stream ownership |
+| Rising P99 latency | Rising pending leases, max leased | Pool lacks capacity or slow remote pins leases |
+| Rising SOAP Faults | Healthy pool | Business/schema/security issue, not connectivity |
+| Rising transport errors | Rising connection resets | Suspect network, stale pool, or proxy |
+| Rising client timeouts | Leases held long | Slow remote, read timeout, or deadline breach |
+| Dropping throughput | Rising connection creation | Poor reuse / TLS handshake overhead |
+| Rising 401/403 | TLS connections stable | HTTP auth/authorization failure, not a pool leak |
+| Rising 500 HTML | SOAP Fault count flat | Gateway/proxy/app failing outside SOAP |
+| Fails only under concurrency | Abnormal pending/leased | Audit pool sizing, thread safety, stream ownership |
 
-**Số liệu pool** không tự cho biết SOAP request nào đã commit. Business reconciliation cần transaction ID/idempotency key ở tầng domain.
+**Pool numbers** alone never reveal which SOAP requests committed. Business reconciliation requires domain-level transaction IDs and idempotency keys.
 
-## 23. Kiểm thử SOAP client bằng `MockWebServiceServer`
+## 23. Testing SOAP Clients with `MockWebServiceServer`
 
-`MockWebServiceServer` giúp kiểm SOAP payload và Fault handling của `WebServiceTemplate` trong bộ test unit/integration nhẹ, không cần HTTP server thật. Nó **không chứng minh** keep-alive/pooling vì transport được mock.
+`MockWebServiceServer` verifies `WebServiceTemplate` SOAP payloads and Fault handling in fast unit/integration tests with no real HTTP server. It **does not prove** keep-alive or pooling because transport is mocked.
 
-Ví dụ test một response thành công:
+Example test for a success response:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1094,193 +1094,193 @@ class OrdersClientTest {
 }
 ```
 
-Đây là **mẫu test lõi**, cần khai báo/inject `webServiceTemplate`, `client`, `OrderResult` và JAXB classes trong fixture; không phải class standalone. Việc client dùng prefix `x` trong response thay `ord` không đổi QName, nên kết quả phải như nhau.
+This is a **core test snippet** requiring `webServiceTemplate`, `client`, `OrderResult`, and JAXB classes wired in test fixtures; it is not a standalone class. Using prefix `x` instead of `ord` in the response preserves identical QNames, so the result matches cleanly.
 
-### Test Fault và hành vi xử lý lỗi
+### Testing Faults and Error Behavior
 
-Mock thêm SOAP Fault cho `ORD-404`, assert client phân loại là business error thay vì “response rỗng”. Tuy nhiên, khi muốn test **HTTP status 500 kèm SOAP Fault** hoặc HTML gateway, cần integration test qua HTTP thật; mock message-only có thể không mô phỏng chính xác transport headers/status/stream và cleanup.
+Mock a SOAP Fault for `ORD-404` and assert the client maps it as a business error instead of an "empty response." Still, testing **HTTP 500 with a SOAP Fault** versus gateway HTML requires real HTTP integration tests; message-only mocks cannot accurately reproduce transport headers, statuses, streams, and cleanup.
 
-Các unit tests nên xác nhận:
+Unit tests should confirm:
 
-1. Callback marshal đúng XSD root QName, SOAPAction.
-2. Response unmarshal đủ dữ liệu, không giữ `Source` ra ngoài.
-3. SOAP Fault có typed `detail` được map theo contract.
-4. Server trả response khác namespace/version → lỗi contract.
-5. Không raw log dữ liệu nhạy cảm.
-6. Idempotency key không đổi giữa các retry của một thao tác logic.
-7. Không thay đổi mutable shared fields khi gọi đồng thời.
+1. Callbacks marshal the right XSD root QName and `SOAPAction`.
+2. Responses unmarshal completely without leaking `Source` outside.
+3. SOAP Faults with typed `detail` map cleanly per contract.
+4. Responses with mismatched namespaces/versions fail as contract errors.
+5. Sensitive data is never logged raw.
+6. Idempotency keys stay identical across retries of one logical operation.
+7. Concurrent calls never mutate shared fields.
 
-## 24. Integration test thật: mới đo được pool và cleanup
+## 24. Real Integration Tests: Measuring Pooling and Cleanup
 
-Một bộ test HTTP thật nên chạy với test SOAP server có thể điều khiển status, body, độ trễ và việc đóng connection. Không cần dùng certificate production; dùng truststore/keystore test được kiểm soát.
+A real HTTP test suite runs against a controllable test SOAP server governing status codes, bodies, delays, and socket closures. Never use production certificates; use controlled test truststores and keystores.
 
-### Ma trận kiểm thử khuyến nghị
+### Recommended Test Matrix
 
-| ID | Bối cảnh | Kết quả cần khẳng định |
+| ID | Scenario | Outcome to assert |
 |---|---|---|
-| C01 | 100 request SOAP 1.1 hợp lệ nối tiếp | Đúng response, pool reuse nếu server cho phép, không tăng sockets vô hạn |
-| C02 | 30 request đồng thời, per-route max 10 | Leased ≤ max; pending phù hợp; không leak |
-| C03 | SOAP 1.1 HTTP 500 chứa `soap:Fault` | Client nhận SOAP Fault, không coi là HTML transport |
-| C04 | HTTP 500 chứa HTML trang lỗi | Transport/invalid response, không unmarshalling thành JAXB DTO |
-| C05 | HTTP 401/403 | Lỗi auth đúng; không retry vô hạn |
-| C06 | SOAP 1.2 Fault theo binding | Code/Reason/Detail được xử lý đúng nếu client hỗ trợ SOAP 1.2 |
-| C07 | Server đóng socket sau response | Pool discard hoặc reconnect an toàn |
-| C08 | Gateway đóng idle socket | Client xử lý reset/stale, áp retry theo policy |
-| C09 | Connect timeout | Thất bại trong giới hạn, không treo lâu |
-| C10 | Pool lease timeout | Pending call fail đúng giới hạn, không chặn thread vô hạn |
-| C11 | Read timeout giữa body | Báo I/O/XML error; release/discard connection |
-| C12 | Client extractor ném exception | Template cleanup; pool không bị kẹt |
-| C13 | Server trả response cực lớn | Size/timeout/heap limit hoạt động; không raw log |
-| C14 | MTOM attachment bị cắt giữa chừng | File tạm dọn, không báo hoàn thành |
-| C15 | TLS certificate không tin cậy | Handshake fail; không tắt verify |
-| C16 | mTLS cert không đúng | Authentication fail; không có SOAP success giả |
-| C17 | WS-Security Signature invalid | Từ chối trước khi tin business data |
-| C18 | Timeout sau server commit `CreateOrder` | Retry không tạo đơn trùng khi có dedup |
-| C19 | Deployment nhiều replica client | Pool từng process độc lập; quota partner được chia hợp lý |
-| C20 | Graceful shutdown | Không còn pooled sockets/threads treo, inflight calls xử lý đúng chính sách |
+| C01 | 100 sequential valid SOAP 1.1 requests | Right responses; pool reuses when server permits; sockets stay bounded |
+| C02 | 30 concurrent requests, per-route max 10 | `leased <= max`; `pending` behaves cleanly; zero leaks |
+| C03 | SOAP 1.1 HTTP 500 carrying `soap:Fault` | Client receives SOAP Fault, not HTML transport error |
+| C04 | HTTP 500 carrying HTML error page | Transport/invalid response; never unmarshalled into JAXB DTO |
+| C05 | HTTP 401/403 | Proper auth failure; never retries indefinitely |
+| C06 | SOAP 1.2 Fault per binding | Code/Reason/Detail handled cleanly if client supports 1.2 |
+| C07 | Server closes socket after response | Pool discards or reconnects safely |
+| C08 | Gateway closes idle socket | Client handles reset/stale and retries only per policy |
+| C09 | Connect timeout | Fails within bounds; never hangs |
+| C10 | Pool lease timeout | Pending call fails on schedule; never blocks threads forever |
+| C11 | Read timeout mid-body | Reports I/O/XML error; releases/discards connection |
+| C12 | Client extractor throws exception | Template cleans up; pool never locks up |
+| C13 | Server sends huge response | Size/timeout/heap caps hold; no raw body logging |
+| C14 | MTOM attachment truncated mid-stream | Temp files deleted; never reports completion |
+| C15 | Untrusted TLS certificate | Handshake fails; verification never disabled |
+| C16 | Invalid mTLS client cert | Auth fails; no fake SOAP success |
+| C17 | Invalid WS-Security Signature | Rejected before trusting business data |
+| C18 | Timeout after server commits `CreateOrder` | Retries create no duplicates when deduped |
+| C19 | Multi-replica client deployment | Each process pools independently; partner quota respected across fleet |
+| C20 | Graceful shutdown | No dangling pooled sockets/threads; in-flight calls obey shutdown policy |
 
-### Tiêu chí cụ thể cho C12
+### Specific Criteria for C12
 
-Để kiểm lỗi “extractor throws” có release lease:
+To prove "extractor throws" still releases the lease:
 
-1. Khởi tạo HTTP client/pool với max connections thấp (ví dụ 2) trong **môi trường test**.
-2. Gửi nhiều SOAP responses hợp lệ về HTTP nhưng extractor chủ động ném exception.
-3. Sau mỗi exception, ghi metrics leased/available/pending.
-4. Gửi một request thành công mới và kiểm không hết connection-request timeout.
-5. Sau khi traffic ngừng, leased phải giảm về mức phù hợp (thường 0).
-6. Kiểm pool không giữ raw stream hoặc attachment cũ.
-7. Không đánh giá “reuse success” chỉ bằng việc JVM không OutOfMemoryError.
+1. Configure a test HTTP client/pool with a tiny cap (e.g., max 2 connections) in the **test environment**.
+2. Send several HTTP-valid SOAP responses where the extractor intentionally throws an exception.
+3. After each exception, inspect `leased`/`available`/`pending` metrics.
+4. Send a fresh successful request and assert it does not hit connection-request timeout.
+5. Once traffic stops, assert `leased` drops back to baseline (usually 0).
+6. Verify the pool holds onto no raw streams or stale attachments.
+7. Never equate "no JVM `OutOfMemoryError`" with "reuse works."
 
-### Tiêu chí cụ thể cho C03/C04
+### Specific Criteria for C03/C04
 
-C03 và C04 có cùng HTTP 500, nhưng **Body khác nhau**. Test cần khẳng định:
+C03 and C04 share HTTP 500 yet **differ in Body**. Tests must verify:
 
-- C03: message là SOAP Envelope đúng version và có Fault; Fault resolver nhận/code/detail đúng.
-- C04: body là HTML hoặc plain text; client không cố ép sang Java response; phân loại là lỗi transport/invalid SOAP response.
-- Cả hai đều **release connection lease** hoặc discard socket không thể reuse.
-- Không thay đổi `checkConnectionForError`/`checkConnectionForFault` chỉ để một ca pass mà làm ca còn lại fail.
+- C03: message is a version-valid SOAP Envelope with Fault; Fault resolver extracts code/detail cleanly.
+- C04: body is HTML or plain text; client refuses to force-map to a Java response and classifies as transport/invalid SOAP response.
+- Both **release the connection lease** or discard non-reusable sockets.
+- Never flip `checkConnectionForError`/`checkConnectionForFault` just to make one case pass while breaking the other.
 
-## 25. Chẩn đoán hiện tượng cạn pool và kết nối không ổn định
+## 25. Diagnosing Pool Exhaustion and Unstable Connections
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Remediation direction |
 |---|---|---|
-| “Connection request timeout” | Pool hết available, nhiều leased hoặc leak | Đo leased/pending, latency, xem response cleanup |
-| “Read timed out” | Server chậm, body lớn, mạng/proxy | Kiểm response timeout, deadline, remote P99 |
-| “Connection reset” sau thời gian idle | Socket stale, LB idle timeout | TTL/idle eviction/validation, test retry |
-| “Stream closed” sau `sendAndReceive` | Trả `Source`/attachment stream khỏi extractor | Đọc/copy trong extractor, trả detached DTO |
-| SOAP Fault bị hiểu là transport error | HTTP/SOAP binding khác dự kiến, Fault resolver | Kiểm response status, Envelope và policy |
-| HTTP 500 HTML bị coi là JAXB error | Client cố parse mọi 500 như SOAP | Phân loại transport/error response |
-| Reuse giảm, nhiều TLS handshakes | Pool không dùng, keep-alive tắt, idle TTL thấp | Kiểm HTTP sender, proxy, metrics |
-| 100 connection vẫn timeout | Pending lớn, remote xử lý lâu hoặc quota thấp | Giảm concurrency/circuit breaker, tối ưu remote |
-| Lỗi khi bật nhiều thread | Mutable callback/extractor hoặc shared JAXB object | Đưa request state vào biến cục bộ |
-| 401/403 sau certificate rotation | Credential, mTLS/truststore khác policy | Rà certificate deployment, pool TTL/rotation |
-| Server xử lý xong nhưng client báo timeout | Response thất lạc, read deadline | Query status/idempotency, không retry mù |
-| Response bị cắt nhưng status 200 | Proxy/server đóng stream giữa chừng | Không dùng dữ liệu bán phần; release socket lỗi |
-| Không thấy request trong SOAP interceptor | TLS/HTTP/parser/mapping chặn trước | Quan sát ở tầng transport/gateway |
-| Heap tăng khi response lớn | JAXB materialize nhiều, copy XML/MTOM | Streaming/size limit, không log raw payload |
-| Shutdown treo | HTTP client/pool threads còn sống, inflight calls | Bean destroyMethod close, graceful shutdown |
+| "Connection request timeout" | Pool out of available slots, high leased, or leak | Measure leased/pending, latency, and response cleanup |
+| "Read timed out" | Slow server, large body, network/proxy stall | Check response timeout, deadline, remote P99 |
+| "Connection reset" after idle | Stale socket, LB idle timeout | Tune TTL/idle eviction/validation; verify retry rules |
+| "Stream closed" after `sendAndReceive` | Returned `Source`/attachment stream from extractor | Read/copy inside extractor; return detached DTO |
+| SOAP Fault mistaken for transport error | Unexpected HTTP/SOAP binding or Fault resolver | Inspect response status, Envelope, and policy |
+| HTTP 500 HTML treated as JAXB error | Client tries parsing every 500 as SOAP | Classify transport/error responses separately |
+| Low reuse, frequent TLS handshakes | Pooling bypassed, keep-alive off, tiny idle TTL | Check HTTP sender, proxy, metrics |
+| Still timing out at 100 connections | High pending, slow remote, or low partner quota | Lower concurrency / circuit-break / optimize remote |
+| Fails under multithreading | Mutable callback/extractor or shared JAXB object | Keep request state in local variables |
+| 401/403 after certificate rotation | Stale credentials, mTLS/truststore policy mismatch | Audit cert rollout, pool TTL/rotation |
+| Server finished yet client timed out | Lost response or tight read deadline | Query status / idempotency; never retry blindly |
+| Body truncated despite status 200 | Proxy/server closed stream mid-response | Discard partial data; drop broken socket |
+| Request never hits SOAP interceptor | Blocked earlier by TLS/HTTP/parser/mapping | Inspect transport/gateway layer |
+| Heap spikes on large responses | Heavy JAXB materialization, XML/MTOM copies | Bound streaming/size; never log raw payloads |
+| Shutdown hangs | Live HTTP client/pool threads, in-flight calls | Bean `destroyMethod="close"`, graceful shutdown |
 
-### Checklist điều tra từng sự cố
+### Step-by-Step Incident Investigation Checklist
 
-1. Xác định **SOAP operation và partner URI**, không suy từ error string.
-2. Phân biệt **HTTP status**, **SOAP Fault**, **I/O exception** và **business outcome**.
-3. Xem metrics **leased/available/pending/max** của pool đúng route.
-4. Kiểm timeout thuộc **lease**, **connect**, **read** hay **business deadline**.
-5. Nếu response có XML, kiểm SOAP version và **QName/XSD** của Body hoặc Fault detail.
-6. Nếu lỗi sau idle, đo khoảng idle/TTL/keep-alive của proxy và server.
-7. Nếu lỗi đồng thời, tìm shared mutable fields/stream/cache trên client/interceptor.
-8. Nếu extractor lỗi, kiểm `Source`/InputStream có bị trả ra ngoài không.
-9. Nếu lỗi bảo mật, kiểm TLS/mTLS và WS-Security theo policy; không tắt verify.
-10. Chạy test C03/C04/C12 và test retry/idempotency trước khi sửa production.
-11. Chỉ thay pool size hoặc status flags sau khi có bằng chứng; giám sát lại sau thay đổi.
-12. Chốt sự cố bằng **root cause** và regression test, không chỉ bằng “restart thì chạy”.
+1. Identify the **SOAP operation and partner URI** rather than guessing from an error string.
+2. Separate **HTTP status**, **SOAP Fault**, **I/O exception**, and **business outcome**.
+3. Check pool **`leased`/`available`/`pending`/`max`** metrics for the exact route.
+4. Classify timeouts into **lease**, **connect**, **read**, or **business deadline**.
+5. When XML is present, check SOAP version and Body/Fault detail **QName/XSD**.
+6. If errors follow idle gaps, compare proxy and server idle/TTL/keep-alive windows.
+7. If errors occur under concurrency, hunt for shared mutable fields, streams, or caches on clients/interceptors.
+8. If extractors fail, verify no `Source`/`InputStream` escaped the extractor.
+9. For security errors, check TLS/mTLS and WS-Security per policy; never disable verification.
+10. Run C03/C04/C12 and retry/idempotency tests before shipping production fixes.
+11. Adjust pool sizes or status flags only with evidence; monitor closely afterward.
+12. Close incidents with a **root cause** and regression test, never just "restarting fixed it."
 
-## 26. Bài thực hành: thiết kế SOAP client chịu tải và lỗi
+## 26. Hands-On Exercise: Designing a Load- and Fault-Resilient SOAP Client
 
-**Bối cảnh:** hệ thống gọi SOAP `GetOrderStatus` 30 lần/giây, thường phản hồi dưới 300 ms, nhưng P99 có thể lên tới 3 giây; đôi lúc proxy đóng socket idle. Một operation khác `CreateOrder` có side effect và hỗ trợ `requestId` làm idempotency key. Hệ thống yêu cầu TLS/mTLS, xác minh WS-Security Signature của response và không lưu raw SOAP Body.
+**Context:** A system calls `GetOrderStatus` via SOAP 30 times/second, typically replying under 300 ms with P99 up to 3 seconds; proxies occasionally close idle sockets. Another operation, `CreateOrder`, is side-effecting and supports `requestId` as an idempotency key. The system mandates TLS/mTLS, WS-Security Signature verification on responses, and zero raw SOAP Body logging.
 
-### Nhiệm vụ thực hành
+### Tasks
 
-1. Đọc WSDL/XSD và xác định input/output/Fault QNames cho mỗi operation.
-2. Cấu hình `WebServiceTemplate` với `Jaxb2Marshaller` và một message sender phù hợp.
-3. Tạo connection pool dùng chung, giới hạn `maxTotal` và `maxPerRoute` theo quota partner.
-4. Đặt riêng connection-request, connect và response/read timeout; định nghĩa business deadline.
-5. Thiết kế lifecycle: template per-call cleanup, pool đóng khi context dừng.
-6. Viết `WebServiceMessageExtractor<OrderStatusResult>` chỉ trả DTO detached.
-7. Khi XML có attachment, stream có giới hạn vào storage an toàn trong extractor.
-8. Phân biệt SOAP Fault với HTTP 500 HTML và TLS/I/O exception.
-9. Với `GetOrderStatus`, cấu hình retry có ngân sách, backoff và jitter.
-10. Với `CreateOrder`, dùng một idempotency key ổn định cho retry; server dedup atomic và có query status.
-11. Test pooled reuse qua HTTP thật khi server cho phép keep-alive.
-12. Test server đóng socket idle, response bị cắt, extractor ném exception và lỗi 401/403.
-13. Test SOAP 1.1/1.2 riêng nếu hợp đồng hỗ trợ cả hai.
-14. Test mTLS/truststore và WS-Security signature với certificate/key dành cho test.
-15. Theo dõi pool metrics, Fault category, latency và retry count mà không log raw payload.
-16. Đảm bảo shutdown dọn HTTP client/pool sau khi các cuộc gọi đã kết thúc trong giới hạn policy.
+1. Inspect WSDL/XSD and document input/output/Fault QNames for each operation.
+2. Configure `WebServiceTemplate` with `Jaxb2Marshaller` and an appropriate message sender.
+3. Configure a shared connection pool capping `maxTotal` and `maxPerRoute` within partner quotas.
+4. Set distinct connection-request, connect, and response/read timeouts plus a business deadline.
+5. Design lifecycles: per-call cleanup via template, pool shutdown on context close.
+6. Write `WebServiceMessageExtractor<OrderStatusResult>` returning only detached DTOs.
+7. When XML carries an attachment, stream with bounds into safe storage inside the extractor.
+8. Separate SOAP Faults from HTTP 500 HTML and TLS/I/O exceptions.
+9. For `GetOrderStatus`, configure budgeted retries with backoff and jitter.
+10. For `CreateOrder`, keep a stable idempotency key across retries, enforce atomic server dedup, and support status lookup.
+11. Test pooled reuse over real HTTP when the server permits keep-alive.
+12. Test server-closed idle sockets, truncated responses, extractor exceptions, and 401/403 responses.
+13. Test SOAP 1.1 and 1.2 separately if the contract supports both.
+14. Test mTLS/truststores and WS-Security signatures using test-only certificates and keys.
+15. Emit pool metrics, Fault categories, latency, and retry counts without logging raw payloads.
+16. Verify shutdown cleanly closes the HTTP client/pool after in-flight calls complete within policy bounds.
 
-### Câu hỏi tự đánh giá
+### Self-Check Questions
 
-1. Vì sao gọi close trên một HTTP exchange có thể **giúp** connection reuse?
-2. Phân biệt giải phóng lease và đóng TCP/TLS socket vật lý?
-3. Khi `WebServiceTemplate` được dùng đúng, ứng dụng có cần tự gọi `WebServiceConnection.close()` sau mỗi request không?
-4. Vì sao response HTTP 500 có thể là SOAP Fault hợp lệ ở SOAP 1.1?
-5. Nếu HTTP 500 trả HTML từ proxy, có nên unmarshal như `GetOrderStatusResponse` không?
-6. Vì sao trả `StreamSource` ra khỏi extractor có thể qua test nhưng fail production?
-7. Ba timeout nào cần được cấu hình riêng cho pooled HTTP client?
-8. Vì sao pool cạn có thể là hệ quả của remote P99 latency, không phải leak?
-9. Nếu gateway đóng idle socket, làm thế nào cải thiện reuse mà không tắt keep-alive trên mọi request?
-10. Read timeout sau `CreateOrder` có chứng minh server chưa commit không?
-11. Có thể retry mọi SOAP Fault `soap:Client`/`env:Sender` không?
-12. Vì sao TLS connection reuse không thay WS-Security Signature trên từng message?
-13. Có nên lưu `currentTenant` trong client interceptor singleton không?
-14. Tại sao mock SOAP server chưa chứng minh pool reuse?
-15. Khi extractor ném exception, metric nào cho thấy lease có bị giữ lại?
-16. `@PayloadRoot` của server và `SOAPAction` của HTTP có làm pool tự đóng/mở connection không?
+1. Why can calling `close()` on an HTTP exchange actually **help** connection reuse?
+2. What is the difference between releasing a lease and closing a physical TCP/TLS socket?
+3. When `WebServiceTemplate` is used properly, does application code need to call `WebServiceConnection.close()` after every request?
+4. Why can an HTTP 500 response be a valid SOAP Fault in SOAP 1.1?
+5. If HTTP 500 returns proxy HTML, should you try unmarshalling it as `GetOrderStatusResponse`?
+6. Why can returning a `StreamSource` out of an extractor pass unit tests yet fail in production?
+7. Which three timeouts must be configured separately on a pooled HTTP client?
+8. Why can pool exhaustion be caused by remote P99 latency rather than a leak?
+9. If a gateway closes idle sockets, how do you improve reuse without forcing `Connection: close` on every request?
+10. Does a read timeout after `CreateOrder` prove the server never committed?
+11. Should you retry every `soap:Client`/`env:Sender` SOAP Fault?
+12. Why does TLS connection reuse not replace per-message WS-Security Signatures?
+13. Should you store `currentTenant` inside a singleton client interceptor?
+14. Why does a mocked SOAP server fail to prove pool reuse?
+15. When an extractor throws an exception, which metric reveals whether the lease stayed pinned?
+16. Do server `@PayloadRoot` and HTTP `SOAPAction` control how the pool opens or closes connections?
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. Release đúng response/lease để pool lấy lại connection còn sử dụng được.
-2. Lease là quyền sử dụng trong một exchange; physical socket có thể được giữ idle sau release hoặc bị discard.
-3. Không; template là owner per-call.
-4. HTTP binding của SOAP 1.1 thường biểu diễn Fault với HTTP 500.
-5. Không; đó là lỗi transport/invalid SOAP response.
-6. Vì mock/buffer DOM có vòng đời khác nguồn streaming/connection thật.
-7. Lease timeout, connect timeout, response/read timeout; còn cần business deadline.
-8. Các call chậm giữ lease hợp lệ cho đến khi kết thúc hoặc timeout.
-9. Điều chỉnh TTL/idle eviction/validation theo LB và giám sát reset.
-10. Không; có thể server đã commit nhưng response bị mất.
-11. Không; lỗi request/schema/permission thường cần sửa dữ liệu hoặc quyền.
-12. TLS bảo vệ transport; chữ ký message và signed parts được kiểm cho từng SOAP message theo policy.
-13. Không; state per-request có thể bị lẫn giữa threads.
-14. Mock không sử dụng HTTP pool/socket thật.
-15. Leased giảm sau lỗi, pending không tăng mãi, request tiếp theo lấy được connection.
-16. Không; đó là routing/message semantics khác connection manager.
+1. Closing/consuming the response cleanly returns the lease so the pool can reclaim usable connections.
+2. A lease is per-exchange usage permission; the physical socket stays idle for reuse or is discarded afterward.
+3. No; the template owns per-call cleanup.
+4. SOAP 1.1's HTTP binding uses HTTP 500 to deliver Faults.
+5. No; classify it as a transport/invalid SOAP response error.
+6. Mocks/buffered DOMs have different lifetimes than real streaming connections.
+7. Lease timeout, connect timeout, and response/read timeout—plus an overall business deadline.
+8. Slow calls legitimately hold leases until completion or timeout.
+9. Tune TTL, idle eviction, and validation below the load balancer's timeout and monitor resets.
+10. No; the server may have committed while the response dropped.
+11. No; input/schema/permission errors usually require fixing data or access rights.
+12. TLS secures the channel; message signatures and signed parts are verified per SOAP message per policy.
+13. No; per-request state will collide across concurrent threads.
+14. Mocks bypass real HTTP pools and sockets.
+15. `leased` drops back after failure, `pending` does not grow unboundedly, and the next request acquires a connection cleanly.
+16. No; routing/message semantics are separate from the connection manager.
 
-## 27. Checklist trước khi đưa SOAP client vào production
+## 27. Pre-Production Checklist for SOAP Clients
 
-- [ ] **XSD/WSDL** được version rõ; response và Fault detail QNames đã có test tương thích.
-- [ ] SOAP version, HTTP Content-Type và SOAPAction/action tuân binding đối tác.
-- [ ] `WebServiceTemplate`/sender được cấu hình một lần; không mutate giữa các request đồng thời.
-- [ ] Connection pool có maxTotal/maxPerRoute theo quota đối tác.
-- [ ] Có connection-request timeout, connect timeout và response/read timeout.
-- [ ] Có business deadline, rate limiting và backpressure khi remote chậm.
-- [ ] HTTP client/pool được đóng theo application lifecycle, không đóng per-call.
-- [ ] Callback/extractor không trả `Source`, `WebServiceMessage` hay stream phụ thuộc response ra ngoài.
-- [ ] Response/attachment lớn có size limit, storage quota, checksum và cleanup sau lỗi.
-- [ ] SOAP Fault, HTTP transport error, TLS failure và contract mismatch được phân loại riêng.
-- [ ] Retry không áp đại trà; operation ghi dữ liệu có idempotency/reconciliation.
-- [ ] TLS hostname verification/truststore/mTLS được kiểm tra; key rotation có kế hoạch.
-- [ ] WS-Security token/timestamp/signature/signed parts được xác minh theo policy.
-- [ ] XML parser/transformer hardening và XSD validation không phụ thuộc schema bên gửi tùy ý.
-- [ ] Log chỉ ghi metadata an toàn; không thu raw XML chứa PII/token.
-- [ ] Metrics pool (leased/pending/available), SOAP Fault và P95/P99 latency có dashboard/cảnh báo.
-- [ ] Có integration tests cho HTTP 500 SOAP Fault vs HTML, timeout, truncated body và stale socket.
-- [ ] Graceful shutdown và kiểm thử nhiều thread/multiple replicas đạt yêu cầu.
+- [ ] **XSD/WSDL** explicitly versioned; response and Fault detail QNames covered by compatibility tests.
+- [ ] SOAP version, HTTP `Content-Type`, and `SOAPAction`/action match the partner binding.
+- [ ] `WebServiceTemplate`/sender configured once; never mutated across concurrent requests.
+- [ ] Connection pool sets `maxTotal` and `maxPerRoute` within partner quotas.
+- [ ] Connection-request, connect, and response/read timeouts all explicitly configured.
+- [ ] Business deadlines, rate limits, and backpressure protect against slow remotes.
+- [ ] HTTP client/pool closed on application lifecycle shutdown, never per call.
+- [ ] Callbacks/extractors never leak `Source`, `WebServiceMessage`, or response streams outside.
+- [ ] Large responses/attachments enforce size caps, storage quotas, checksums, and error cleanup.
+- [ ] SOAP Faults, HTTP transport errors, TLS failures, and contract mismatches classified distinctly.
+- [ ] Retries never applied blanket-wide; mutating operations enforce idempotency/reconciliation.
+- [ ] TLS hostname verification, truststores, and mTLS tested; key rotation planned.
+- [ ] WS-Security tokens, timestamps, signatures, and signed parts verified per policy.
+- [ ] XML parsers/transformers hardened and XSD validation independent of arbitrary sender schemas.
+- [ ] Logs capture safe metadata only; raw XML with PII/tokens never logged.
+- [ ] Pool (`leased`/`pending`/`available`), SOAP Fault, and P95/P99 latency metrics have dashboards/alerts.
+- [ ] Integration tests cover HTTP 500 SOAP Fault vs. HTML, timeouts, truncated bodies, and stale sockets.
+- [ ] Graceful shutdown, multithreading, and multi-replica behavior verified.
 
-## 28. Tổng kết
+## 28. Summary
 
-**Giải phóng kết nối không đối lập với tái sử dụng kết nối.** Trong Spring-WS, `WebServiceTemplate` quản lý một lượt gửi–nhận SOAP và phải hoàn tất cleanup dù thành công hay lỗi. Khi dùng connection pool, việc trả lease đúng lúc giúp HTTP stack **có cơ hội** giữ và tái sử dụng socket TCP/TLS nếu response và connection còn an toàn; nếu lỗi hoặc socket stale, discard là hành vi phù hợp.
+**Releasing a connection does not conflict with reusing a connection.** In Spring-WS, `WebServiceTemplate` manages a SOAP send–receive exchange and completes cleanup whether the call succeeds or throws. With a connection pool, returning the lease promptly gives the HTTP stack the **opportunity** to retain and reuse safe TCP/TLS sockets; when errors or stale sockets occur, discarding them is the right behavior.
 
-SOAP client cần xử lý lỗi theo nhiều tầng: **HTTP transport**, **SOAP version/Fault**, **XSD/WSDL contract**, **JAXB/OXM**, **TLS/WS-Security** và **business outcome**. Một HTTP 500 có thể mang SOAP Fault hợp lệ; một HTTP 200 có thể chứa XML hỏng; một read timeout không chứng minh server chưa commit. Vì vậy, đừng retry mù, đừng giữ stream qua vòng đời extractor, đừng vô hiệu bảo mật hay tắt error checks để né triệu chứng.
+SOAP clients must handle failures across layers: **HTTP transport**, **SOAP version/Fault**, **XSD/WSDL contract**, **JAXB/OXM**, **TLS/WS-Security**, and **business outcome**. An HTTP 500 can hold a valid SOAP Fault; an HTTP 200 can carry broken XML; a read timeout never proves the server did not commit. Therefore, never retry blindly, never leak streams past extractor scope, and never disable security or error checks to hide symptoms.
 
-Bằng cách kết hợp **pooling có giới hạn**, **timeout/lease/cleanup rõ ràng**, **Fault handling đúng contract**, **idempotency**, **SOAP client stateless** và **kiểm thử tích hợp qua HTTP/TLS thực**, hệ thống Spring Web Services có thể phục vụ tải cao, thu hồi tài nguyên ổn định và xử lý lỗi an toàn khi tích hợp giữa các hệ thống doanh nghiệp.
+By combining **bounded pooling**, **explicit timeouts, leases, and cleanup**, **contract-accurate Fault handling**, **idempotency**, **stateless SOAP clients**, and **real HTTP/TLS integration tests**, Spring Web Services integrations handle high concurrency, reclaim resources reliably, and recover safely across enterprise boundaries.

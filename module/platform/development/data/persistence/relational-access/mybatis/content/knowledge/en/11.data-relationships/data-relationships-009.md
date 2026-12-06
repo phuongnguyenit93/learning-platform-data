@@ -1,48 +1,48 @@
-# Nhận diện truy vấn N+1 do nested select
+# Detecting N+1 Queries Caused by Nested Select
 
-Một phương thức mapper đọc danh sách đơn hàng chỉ được gọi một lần, nhưng cơ sở dữ liệu lại nhận hàng chục câu truy vấn. Nguyên nhân có thể nằm trong resultMap: mỗi đơn hàng kéo theo một nested select để lấy các dòng hàng của riêng đơn đó.
+A mapper method that reads a list of orders is called only once, yet the database receives dozens of queries. The cause may lie inside `resultMap`: each order triggers a nested select to fetch its own line items.
 
-Trong chương **Quan hệ dữ liệu** của MYBATIS, nhận diện N+1 cần nhìn xuyên qua lời gọi mapper đến những câu SQL thực sự chạy. MyBatis giúp ứng dụng Java chủ động viết SQL và ánh xạ kết quả về đối tượng, nhưng một khai báo `collection select="..."` cũng là một quyết định về số lần truy cập dữ liệu.
+In the **Data Relationships** chapter of MYBATIS, detecting N+1 requires looking past the mapper call down to the SQL statements actually executed. MyBatis lets Java applications stay in control of writing SQL and mapping results to objects, but a `collection select="..."` declaration is also a decision about data-access round trips.
 
-Bài học xây dựng một ví dụ đơn hàng–dòng hàng, quan sát dấu vết eager và lazy, sau đó xác định những yếu tố có thể che hoặc làm tăng số truy vấn. Ví dụ SQL dùng PostgreSQL; các đoạn XML sử dụng executor thông thường `SIMPLE` để dễ đối chiếu log.
+This lesson builds an order–line-item example, observes eager and lazy traces, and identifies factors that can mask or amplify query counts. SQL examples use PostgreSQL; XML snippets assume the standard `SIMPLE` executor for straightforward log inspection.
 
-## 1. N+1 nghĩa là gì?
+## 1. What Does N+1 Mean?
 
-Mẫu cơ bản là:
+The basic pattern is:
 
 ```text
-1 truy vấn đọc N bản ghi cha
-    + 1 truy vấn lấy con cho cha thứ nhất
-    + 1 truy vấn lấy con cho cha thứ hai
+1 query reading N parent records
+    + 1 query fetching children for the 1st parent
+    + 1 query fetching children for the 2nd parent
     ...
-    + 1 truy vấn lấy con cho cha thứ N
+    + 1 query fetching children for the Nth parent
 ```
 
-Với một quan hệ cần được tải cho mọi cha và không được đáp ứng từ cache:
+For a relationship that must be loaded for every parent and is not served from cache:
 
 ```text
 Q = 1 + N
 ```
 
-Trong đó:
+Where:
 
-- `N` là số cha thực sự được trả về và có quan hệ cần tải, không phải số dòng con.
-- `Q` là số câu truy vấn của luồng đọc đang xét.
-- Các truy vấn khác như đếm tổng để phân trang chưa được tính trong công thức này.
+- `N` is the number of parents actually returned whose relationship needs loading, not the number of child rows.
+- `Q` is the query count for the read flow under examination.
+- Other queries such as a total count for pagination are not included in this formula.
 
-Nếu trang có 50 đơn, mỗi đơn cần một truy vấn riêng lấy dòng hàng, luồng có thể thực hiện 51 câu SQL. Một đơn không có dòng hàng vẫn có thể cần một câu truy vấn để xác định collection rỗng.
+If a page has 50 orders and each order requires a separate query for line items, the flow can execute 51 SQL statements. An order with zero line items may still require a query to determine the empty collection.
 
-N+1 không yêu cầu số truy vấn phải luôn khớp đúng một công thức trong mọi lần chạy. Cache, số quan hệ, khóa lặp và việc chỉ truy cập một phần dữ liệu có thể làm tổng thay đổi. Dấu hiệu cốt lõi là công việc truy vấn quan hệ lặp lại theo số lượng bản ghi hoặc khóa được xử lý.
+N+1 does not require the query count to match an exact formula on every run. Caching, number of relationships, repeated keys, and partial data access can change the total. The core symptom is relationship-query work repeating proportionally to the number of records or keys processed.
 
-## 2. Dấu hiệu không nằm ở số phương thức mapper trong mã gọi
+## 2. The Symptom Is Not in the Number of Mapper Calls in Caller Code
 
-Đoạn mã:
+This snippet:
 
 ```java
 List<OrderView> orders = mapper.findPageEager(20, 0);
 ```
 
-chỉ có một lời gọi trực tiếp. Nhưng resultMap của `findPageEager` có thể chứa:
+has only one direct call. Yet the `resultMap` of `findPageEager` may contain:
 
 ```xml
 <collection property="items"
@@ -51,21 +51,21 @@ chỉ có một lời gọi trực tiếp. Nhưng resultMap của `findPageEager
             fetchType="eager"/>
 ```
 
-Khi đó MyBatis tự thực hiện statement phụ cho các hàng cha. Không cần một vòng lặp Java hiện rõ trong tầng dịch vụ để N+1 xuất hiện.
+Here MyBatis executes the secondary statement on its own for parent rows. No explicit Java loop in the service layer is required for N+1 to happen.
 
-Ngược lại, một câu SQL có subquery tương quan không tự có nghĩa ứng dụng đã gửi N+1 câu qua JDBC. Cơ sở dữ liệu có thể thực hiện nhiều bước bên trong một kế hoạch của một câu SQL. Đó là vấn đề cần xem ở execution plan, khác với số lần ứng dụng gửi truy vấn quan hệ riêng biệt.
+Conversely, a SQL statement containing a correlated subquery does not automatically mean the application sent N+1 queries over JDBC. The database may execute multiple steps inside a single query's plan. That belongs to the execution plan, distinct from how many separate relationship queries the application sends.
 
-Cần phân biệt:
+Distinguish between:
 
-| Đại lượng | Có chứng minh trực tiếp số SQL vật lý không? |
+| Metric | Directly proves physical SQL count? |
 |---|---|
-| Số lời gọi mapper từ tầng dịch vụ | Không, một lời gọi có thể kéo theo nested select |
-| Số phương thức có chữ SELECT trong interface | Không, điều quan trọng là số lần thực thi |
-| Số hàng trả về | Không, một truy vấn có thể trả nhiều hàng |
-| Số lần vào một API MyBatis | Không luôn, cache có thể tránh JDBC |
-| Số lần thực thi JDBC được gắn đúng với yêu cầu | Là dữ liệu quan trọng để xác định số truy vấn thực tế |
+| Mapper calls from service layer | No, a single call can trigger nested selects |
+| Methods containing SELECT in the interface | No, what matters is execution count |
+| Returned row count | No, one query can return many rows |
+| Entries into a MyBatis API | Not always, caching may bypass JDBC |
+| JDBC executions correlated to the request | Essential data for determining actual query count |
 
-## 3. Schema có cả cha có con và cha không có con
+## 3. Schema Including Parents With and Without Children
 
 ```sql
 CREATE TABLE purchase_order (
@@ -96,17 +96,17 @@ VALUES
     (5003, 1002, 'SKU-C', 1);
 ```
 
-Trang có ba đơn:
+The page has three orders:
 
 ```text
-1001 → dòng 5001, 5002
-1002 → dòng 5003
-1003 → không có dòng hàng
+1001 → lines 5001, 5002
+1002 → line 5003
+1003 → no line items
 ```
 
-Dù tổng số dòng con là ba, N trong công thức của ví dụ là số đơn được tải, cũng là ba ở trang đầy đủ. Hai con số tình cờ bằng nhau không làm chúng trở thành cùng một đại lượng.
+Although total child rows are three, N in this example's formula is the number of loaded orders, which also happens to be three on a full page. Two numbers coinciding does not make them the same quantity.
 
-## 4. Mô hình Java
+## 4. Java Model
 
 ### OrderItemView
 
@@ -192,9 +192,9 @@ public class OrderView {
 }
 ```
 
-Bean cha có collection phù hợp cho cả dữ liệu đã tải và ví dụ lazy phía dưới. Với lazy, không xem trực tiếp giá trị khởi tạo của field như bằng chứng truy vấn quan hệ đã hoàn tất; getter được proxy can thiệp mới là đường truy cập cần quan sát.
+The parent bean has a collection suited for both eager data and the lazy example below. With lazy loading, do not treat the field's initialized value directly as proof the relationship query finished; proxy-intercepted getters are the access path to observe.
 
-## 5. Mapper tạo mẫu N+1 ở chế độ eager
+## 5. Mapper Producing N+1 in Eager Mode
 
 ### 5.1. Interface
 
@@ -221,7 +221,7 @@ public interface OrderMapper {
 }
 ```
 
-### 5.2. Các resultMap và truy vấn phụ
+### 5.2. resultMaps and Secondary Query
 
 ```xml
 <resultMap id="orderBaseMap"
@@ -259,9 +259,9 @@ public interface OrderMapper {
 </select>
 ```
 
-`useCache="false"` ở đây không sử dụng cache cấp hai cho statement. Nó không tắt cache cục bộ của SqlSession. Để quan sát lượt đọc đầu, ví dụ còn cần session chưa có kết quả tương ứng và không có những truy cập trước làm thay đổi trạng thái.
+`useCache="false"` here disables second-level caching for the statement. It does not disable the `SqlSession`'s local cache. To observe the initial read, the example also needs a session without matching prior results or earlier state-altering reads.
 
-### 5.3. Truy vấn trang cha
+### 5.3. Parent Page Query
 
 ```xml
 <sql id="orderPageSql">
@@ -276,21 +276,21 @@ public interface OrderMapper {
 </select>
 ```
 
-Các phần tử XML của bài đặt trong:
+All XML elements of the lesson are placed inside:
 
 ```xml
 <mapper namespace="example.orders.OrderMapper">
-    <!-- Các resultMap, SQL fragment và statement đặt ở đây. -->
+    <!-- resultMaps, SQL fragments, and statements go here. -->
 </mapper>
 ```
 
-Khi gọi `findPageEager(3, 0)`, SQL chính trả ba đơn. MyBatis dùng từng `order_id` làm tham số gọi `findItemsByOrderId`.
+When calling `findPageEager(3, 0)`, the main SQL returns three orders. MyBatis uses each `order_id` as a parameter to call `findItemsByOrderId`.
 
-Câu SQL con có chỉ mục hỗ trợ tra theo `order_id`, nhưng vẫn có ba lượt thực thi riêng. Chỉ mục làm mỗi lượt đọc có thể nhanh hơn; nó không thay đổi cấu trúc gọi thành một truy vấn theo lô.
+The child SQL has an index supporting lookups by `order_id`, yet there are still three separate executions. An index can make each read faster; it does not turn the call pattern into a batch query.
 
-## 6. Nhận diện mẫu trong dấu vết SQL
+## 6. Recognizing the Pattern in SQL Traces
 
-Với executor `SIMPLE`, lượt đọc chưa có dữ liệu cache và không có truy cập ngoài ý muốn, log có thể có dạng rút gọn:
+With the `SIMPLE` executor, a cold-cache read, and no unintended accesses, the log can have this condensed shape:
 
 ```text
 Preparing: SELECT order_id, order_code
@@ -314,47 +314,47 @@ Parameters: 1003(Long)
 Total: 0
 ```
 
-Bốn dấu hiệu cùng xuất hiện:
+Four signs appear together:
 
-1. Một truy vấn đầu lấy tập cha.
-2. Cùng một mẫu SQL lấy con được thực hiện lặp lại.
-3. Tham số thay đổi theo khóa trong tập cha vừa đọc.
-4. Số lần gọi mẫu SQL con tăng khi số cha cần quan hệ tăng.
+1. An initial query fetches the parent set.
+2. The same child-fetching SQL template executes repeatedly.
+3. Parameters vary across the keys in the parent set just read.
+4. Call count of the child SQL template grows as the number of parents needing the relationship grows.
 
-`Total: 0` ở câu cuối không có nghĩa không phát sinh truy vấn. Cơ sở dữ liệu vẫn nhận và xử lý câu SQL để xác định không có dòng hàng.
+`Total: 0` on the last statement does not mean no query occurred. The database still received and processed the SQL to determine there are no line items.
 
-Nhãn log và thứ tự xuất hiện cụ thể tùy bộ ghi log, executor và cách framework xuất thông tin. Cần đếm việc thực thi, không chỉ tìm một chuỗi văn bản bất kỳ.
+Exact log labels and output order depend on the logger, executor, and how the framework prints information. Count executions, not just occurrences of an arbitrary text string.
 
-Với executor tái sử dụng statement, số lần chuẩn bị statement không nhất thiết bằng số lần thực thi. Khi cần đo chính xác, dữ liệu từ JDBC hoặc một lớp quan sát data source phải phân biệt prepare và execute.
+With an executor that reuses statements, the number of statement preparations does not necessarily equal the number of executions. When accurate counts are needed, data from JDBC or a data-source instrumentation layer must distinguish prepare from execute.
 
-## 7. Thay đổi kích thước trang để xác nhận sự tăng trưởng
+## 7. Varying Page Size to Confirm Growth
 
-Đo nhiều kích thước trang giúp phân biệt một truy vấn phụ cố định với một truy vấn phụ theo từng cha.
+Measuring multiple page sizes helps distinguish a fixed auxiliary query from a per-parent auxiliary query.
 
-Với dữ liệu mẫu, eager loading và mỗi lượt bắt đầu bằng session phù hợp chưa có kết quả cache:
+With the sample data, eager loading, and each run starting in a clean session with no cached results:
 
-| Số đơn thực sự trả về N | Truy vấn cha | Truy vấn dòng hàng | Tổng Q |
+| Actually returned orders N | Parent queries | Line-item queries | Total Q |
 |---|---|---|---|
 | 0 | 1 | 0 | 1 |
 | 1 | 1 | 1 | 2 |
 | 2 | 1 | 2 | 3 |
 | 3 | 1 | 3 | 4 |
 
-Dòng N bằng 0 có thể quan sát ở một trang không còn dữ liệu. Nó không yêu cầu hệ thống phải cho phép kích thước trang bằng 0.
+The N=0 row can be observed on a page past the end of data. It does not require the system to allow a page size of 0.
 
-Nếu ứng dụng còn có một câu `COUNT` lấy tổng số đơn, tổng của API có thể là:
+If the application also runs a `COUNT` query for total orders, the API's total can be:
 
 ```text
-Q = 1 truy vấn COUNT + 1 truy vấn trang + N truy vấn con
+Q = 1 COUNT query + 1 page query + N child queries
 ```
 
-Cần ghi rõ phạm vi trước khi so sánh. Một số truy vấn cố định khác cho phân quyền hoặc metadata cũng không nên bị nhầm thành quan hệ N+1 của dòng hàng.
+Define the scope explicitly before comparing. A couple of fixed queries for authorization or metadata must also not be mistaken for line-item N+1 relationships.
 
-Đừng chỉ thử với một đơn. Hai truy vấn cho một trang một đơn trông có thể hoàn toàn hợp lý và chưa thể hiện rõ tác động khi trang tăng lên 20 hoặc 50 đơn.
+Do not test only with a single order. Two queries for a one-order page can look completely reasonable and hide the impact when page size grows to 20 or 50 orders.
 
-## 8. Lazy loading có thể chuyển N+1 sang thời điểm khác
+## 8. Lazy Loading Can Shift N+1 to Another Time
 
-Thêm mapping và statement sau vào cùng mapper:
+Add the following mapping and statement to the same mapper:
 
 ```xml
 <resultMap id="orderLazyMap"
@@ -373,7 +373,7 @@ Thêm mapping và statement sau vào cùng mapper:
 </select>
 ```
 
-Có thể dùng cấu hình:
+You can use this configuration:
 
 ```xml
 <settings>
@@ -382,9 +382,9 @@ Có thể dùng cấu hình:
 </settings>
 ```
 
-`fetchType="lazy"` thể hiện lựa chọn riêng của quan hệ và có thể ghi đè mặc định toàn cục. Khả năng proxy của các bean cũng phải phù hợp với cơ chế tải lười.
+`fetchType="lazy"` expresses the relationship's specific preference and can override the global default. Bean proxy compatibility must also match the lazy-loading mechanism.
 
-Nếu mới đọc danh sách rồi chỉ dùng `id`, `code`, số SQL con có thể vẫn bằng 0. Nhưng đoạn:
+If you only read the list and access `id` and `code`, the child SQL count may remain 0. However, this snippet:
 
 ```java
 for (OrderView order : orders) {
@@ -393,71 +393,71 @@ for (OrderView order : orders) {
 }
 ```
 
-có thể kích hoạt một truy vấn con cho từng đơn. Với lượt đọc đầu của ví dụ, sau khi duyệt hết, tổng vẫn là `1 + N`.
+can trigger one child query per order. On this example's initial read, after iterating through all items, the total is still `1 + N`.
 
-### Đo đến hết hành trình sử dụng dữ liệu
+### Measure Through the Entire Data-Usage Lifecycle
 
-Một phép đo chỉ bao quanh lời gọi mapper có thể kết thúc trước các truy vấn lazy. Cần quan sát cả:
+A measurement wrapping only the mapper call can stop before lazy queries execute. Observe all of:
 
-- Quá trình tạo DTO trong dịch vụ.
-- Vòng lặp tính toán dựa trên collection.
-- Chuyển đối tượng thành JSON hoặc dạng phản hồi khác.
-- Những getter bị gọi bởi mapper dữ liệu khác.
+- DTO construction in the service.
+- Loops computing over collections.
+- Converting objects to JSON or another response format.
+- Getters called by other object mappers.
 
-Logger hoặc debugger cũng có thể gọi getter hay các phương thức kích hoạt tải như `toString()`. Khi đang xác định thời điểm SQL, chính công cụ quan sát có thể thay đổi hành vi.
+Loggers or debuggers can also call getters or trigger methods like `toString()`. While pinpointing SQL timing, the observation tool itself can change behavior.
 
-Lazy giúp tránh lấy quan hệ thật sự không dùng. Nó không tự biến các lần tải quan hệ riêng lẻ thành một lần tải theo tập.
+Lazy loading avoids fetching relationships that are genuinely unused. It does not turn individual relationship loads into a set-based load.
 
-## 9. Cache và số khóa khác nhau làm công thức thay đổi
+## 9. Caching and Distinct Key Counts Change the Formula
 
-### 9.1. Quan hệ một–nhiều theo từng khóa cha
+### 9.1. One-to-Many by Individual Parent Key
 
-Mỗi đơn có một `order_id` khác nhau, nên truy vấn dòng hàng của đơn `1001` không thay thế được truy vấn cho đơn `1002`. Lần đọc đầu vẫn có thể cần một kết quả riêng cho mỗi khóa.
+Each order has a different `order_id`, so the line-item query for order `1001` cannot substitute for order `1002`. An initial read can still need a separate result per key.
 
-Trong cùng session, gọi lại cùng một statement với cùng tham số có thể được đáp ứng từ cache cục bộ. Khi đo N+1, việc tái sử dụng session đã đọc dữ liệu trước đó có thể làm số SQL thấp hơn lượt đọc đầu.
+Within the same session, calling the same statement with the same parameters can be served from the local cache. When measuring N+1, reusing a session that already read data earlier can yield fewer SQL executions than the initial read.
 
-### 9.2. Quan hệ nhiều–một có khóa lặp
+### 9.2. Many-to-One with Repeated Keys
 
-Giả sử 50 đơn cùng tham chiếu 5 khách hàng. Một nested select lấy khách hàng có thể được đáp ứng lại từ cache cho các khóa đã có, nên không nhất thiết tạo 50 câu SQL khách hàng.
+Suppose 50 orders reference 5 customers. A nested select fetching customers may be served from cache for already-seen keys, so it does not necessarily emit 50 customer SQL statements.
 
-Trong một phạm vi đơn giản, có thể nghĩ tới:
+In a simple scope, you can think of:
 
 ```text
-Q ≈ 1 truy vấn đơn + D lượt lấy khách hàng chưa có kết quả phù hợp
+Q ≈ 1 order query + D customer fetches without matching cached results
 ```
 
-`D` gắn với các khóa và cache miss thực tế, không chỉ số đơn. Cần tránh biến công thức này thành một bảo đảm chung: phạm vi session, cache key, statement, tham số, cache invalidation và cấu hình còn ảnh hưởng kết quả.
+`D` depends on distinct keys and actual cache misses, not simply the number of orders. Avoid turning this formula into a universal guarantee: session scope, cache keys, statements, parameters, cache invalidation, and configuration also affect outcomes.
 
-Dữ liệu thực tế có thể chuyển từ ít khách hàng dùng chung sang nhiều khách hàng khác nhau. Một phép đo với toàn đơn của cùng một khách hàng có thể che chi phí khi số khóa phân biệt tăng.
+Production data can shift from few shared customers to many distinct customers. A benchmark where every order belongs to the same customer can hide costs when distinct keys grow.
 
-### 9.3. useCache=false chưa có nghĩa là không có mọi cache
+### 9.3. useCache=false Does Not Mean Zero Caching Everywhere
 
-Thuộc tính này trên select kiểm soát việc dùng cache cấp hai cho statement. Cache cục bộ có phạm vi và thiết lập riêng.
+This attribute on `select` controls second-level caching for the statement. The local cache has its own scope and settings.
 
-Không thay đổi toàn bộ chiến lược cache như một phản ứng đầu tiên chỉ để nhìn thấy N+1. Có thể thiết kế lượt quan sát bằng session mới, dữ liệu chưa được đọc và cấu hình rõ ràng, sau đó đối chiếu thêm luồng có cache theo nhu cầu vận hành.
+Do not overhaul the entire caching strategy as a knee-jerk reaction just to observe N+1. Design an observation run using a fresh session, unread data, and explicit configuration, then separately compare cached flows per operational needs.
 
-## 10. Nhiều quan hệ và nhiều tầng có thể làm số truy vấn lớn hơn
+## 10. Multiple Relationships and Multiple Levels Can Amplify Query Counts
 
-Nếu mỗi đơn cần cả một truy vấn items và một truy vấn lịch sử xử lý, một lượt không được cache có thể có dạng:
+If each order needs both an `items` query and a processing-history query, an uncached run can follow:
 
 ```text
 1 + N + N = 1 + 2N
 ```
 
-Nếu mỗi dòng hàng còn nested select lấy dữ liệu sản phẩm, số truy vấn có thể tăng theo tổng số dòng hàng và các khóa sản phẩm chưa có kết quả phù hợp.
+If each line item also has a nested select fetching product data, query count can grow with total line items and uncached product keys.
 
-Ví dụ tổng quát:
+General view:
 
 ```text
-Q = truy vấn cha
-    + các lần tải quan hệ cấp một
-    + các lần tải quan hệ cấp hai
-    + các truy vấn khác thuộc hành trình đang đo
+Q = parent query
+    + level-1 relationship loads
+    + level-2 relationship loads
+    + other queries belonging to the measured journey
 ```
 
-Không dừng kiểm tra khi đã tìm được một collection select. Association ở cấp con cũng có thể là nguồn truy vấn lặp.
+Do not stop checking once you find a single collection select. An association at a child level can also be a source of repeated queries.
 
-Khi đọc cấu hình, hãy vẽ đường phụ thuộc đơn giản:
+When reading configuration, sketch a simple dependency tree:
 
 ```text
 findPage
@@ -466,99 +466,99 @@ findPage
     → findHistoryByOrderId
 ```
 
-Mỗi mũi tên là nơi cần xác định số lần kích hoạt, tập khóa, chính sách eager/lazy và khả năng được đáp ứng từ cache.
+Each arrow is a point where you must determine trigger count, key set, eager/lazy policy, and cache-hit potential.
 
-## 11. Một quy trình nhận diện có thể thực hành
+## 11. A Practical Detection Workflow
 
-### 11.1. Xác định hành vi người dùng cần dữ liệu
+### 11.1. Identify the User Action Needing Data
 
-Ghi rõ yêu cầu như “trả trang 20 đơn kèm toàn bộ dòng hàng” thay vì chỉ tên phương thức mapper. Nếu phản hồi không cần items, việc tải chúng eager đã là dữ liệu thừa; nếu cần mọi items, lazy chỉ trì hoãn thời điểm.
+State the requirement like "return a page of 20 orders with all line items" rather than just a mapper method name. If the response does not need items, eager loading is wasted work; if all items are needed, lazy loading merely shifts timing.
 
-### 11.2. Gắn SQL với đúng một yêu cầu hoặc tác vụ
+### 11.2. Correlate SQL to a Single Request or Task
 
-Trong ứng dụng có nhiều request đồng thời, log của những người dùng khác nhau có thể xen kẽ. Cần một cách liên kết statement với cùng yêu cầu, luồng xử lý hoặc tác vụ đang quan sát.
+In applications handling concurrent requests, logs from different users interleave. You need a way to correlate statements to the same request, thread, or task being observed.
 
-Nếu chỉ đếm toàn bộ SQL của ứng dụng trong một khoảng thời gian, các health check, tác vụ nền hoặc retry có thể làm kết luận sai.
+Counting all SQL across the whole application over a time window lets health checks, background jobs, or retries skew conclusions.
 
-### 11.3. Nhóm theo mẫu SQL và đối chiếu tham số
+### 11.3. Group by SQL Template and Compare Parameters
 
-Một dấu vết có nhiều câu:
+A trace containing many statements of:
 
 ```sql
 SELECT ... FROM order_item WHERE order_id = ?
 ```
 
-với tham số trùng tập `order_id` của trang là bằng chứng tốt để lần về collection nested select tương ứng.
+with parameters matching the page's `order_id` set is strong evidence leading back to the corresponding nested select collection.
 
-Đừng chỉ tìm các chuỗi SQL giống hoàn toàn sau khi đã ghép literal. Mẫu truy vấn là một, còn tham số thay đổi theo bản ghi.
+Do not search only for identical SQL strings after literal substitution. The query template is one, while parameters vary per record.
 
-### 11.4. Đọc mapper để tìm nguồn kích hoạt
+### 11.4. Read Mappers to Find Trigger Sources
 
-Tìm các quan hệ có `select="..."` rồi xác định:
+Locate relationships with `select="..."` and identify:
 
-- Cột cha nào trở thành tham số.
-- Statement nào được gọi.
-- Quan hệ tải ngay hay tải lười.
-- Những thao tác Java nào đã truy cập nó.
-- Có quan hệ sâu hơn tiếp tục gọi truy vấn không.
+- Which parent column becomes the parameter.
+- Which statement is invoked.
+- Whether the relationship loads eagerly or lazily.
+- Which Java operations access it.
+- Whether deeper relationships trigger further queries.
 
-Không coi số lượng file XML hoặc số dòng mapping là số lượng SQL. Tần suất thực thi mới quyết định chi phí.
+Do not equate XML file counts or mapping line counts with SQL counts. Execution frequency governs cost.
 
-### 11.5. Thử nhiều kích thước và mẫu khóa
+### 11.5. Test Multiple Sizes and Key Patterns
 
-Đối chiếu trang nhỏ, trang lớn, cha không có con và trường hợp khóa quan hệ dùng chung hoặc phân biệt. Nếu số lượt cùng mẫu truy vấn con tăng theo số cha hoặc khóa cần tải, mẫu truy vấn đã được nhận diện rõ hơn.
+Compare small pages, large pages, parents without children, and shared vs. distinct relationship keys. If executions of the same child query template scale with parents or keys needing loading, the pattern is clearly identified.
 
-## 12. Vì sao N+1 có thể chậm dù mỗi truy vấn rất nhanh?
+## 12. Why N+1 Can Be Slow Even When Every Query Is Very Fast
 
-Chi phí không chỉ là thời gian cơ sở dữ liệu tìm hàng. Mỗi lượt còn có thể gồm xử lý JDBC, gửi/nhận qua mạng, lập lịch và chuyển dữ liệu.
+Cost is not only the time the database spends finding rows. Each round trip can also include JDBC handling, network send/receive, scheduling, and data marshaling.
 
-Một mô hình đơn giản:
-
-```text
-Thời gian đọc ≈ tổng thời gian thực thi và trao đổi của các truy vấn
-               + thời gian ánh xạ và xử lý dữ liệu
-```
-
-Nếu mỗi lượt có một phần độ trễ cố định khoảng 3 ms, 101 lượt đã có thể tích lũy khoảng 303 ms cho riêng phần giả định đó. Đây là ví dụ tính toán để hiểu sự tích lũy, không phải số đo của hệ thống cụ thể.
-
-Chỉ mục hỗ trợ câu con có thể giảm chi phí tìm kiếm. Tăng pool có thể thay đổi cách nhiều yêu cầu cùng sử dụng connection. Hai việc đó không tự loại bỏ số lượt đọc theo từng cha trong một chuỗi nested select.
-
-Cũng không nên chỉ tối ưu theo số câu SQL. Một JOIN duy nhất có thể trả rất nhiều dữ liệu lặp, nhất là khi join nhiều collection độc lập. Cần xem cả số lượt, tổng số hàng, kích thước dữ liệu và kết quả nghiệp vụ.
-
-## 13. Hướng xử lý sau khi xác định đúng nguồn
-
-### 13.1. Chỉ chọn dữ liệu mà màn hình cần
-
-Nếu trang chỉ hiển thị mã đơn và số dòng, có thể dùng một truy vấn tổng hợp phù hợp thay vì đọc toàn bộ từng dòng hàng. DTO cho danh sách không nhất thiết phải chứa cùng đồ thị quan hệ với màn hình chi tiết.
-
-Khi tổng hợp sau LEFT JOIN, cần phân biệt đếm hàng join với đếm khóa con. Không để một cách giảm SQL lại tạo số liệu sai cho cha không có con.
-
-### 13.2. Dùng nested result từ JOIN
-
-Nếu cần đầy đủ cha–con trong một tập nhỏ phù hợp, có thể join rồi dựng collection bằng resultMap. Cần giữ:
-
-- Alias không mơ hồ giữa cha và con.
-- Mapping `<id>` phù hợp ở mỗi cấp.
-- Điều kiện tồn tại con, như `notNullColumn` khi cần.
-- Tập cha của trang được chọn đúng trước khi dữ liệu con mở rộng thành nhiều hàng.
-
-LIMIT trực tiếp trên hàng join có thể cắt collection hoặc làm số cha của trang khác kỳ vọng. Giảm N+1 không được đánh đổi bằng thiếu dữ liệu.
-
-### 13.3. Tải con theo tập khóa của trang
-
-Một hướng khác là hai truy vấn có chủ đích:
+A simple model:
 
 ```text
-1. Lấy trang đơn thuần.
-2. Lấy toàn bộ dòng hàng thuộc các ID trong trang.
-3. Nhóm theo orderId và gán cho từng đơn.
+Read time ≈ sum of execution and round-trip times across queries
+          + mapping and data-processing time
 ```
 
-Đây là một thiết kế tải theo lô riêng. MyBatis không tự chuyển collection nested select thành cách này chỉ vì các truy vấn con có cùng văn bản SQL.
+If each round trip carries a fixed overhead of around 3 ms, 101 round trips can accumulate roughly 303 ms for that hypothetical portion alone. This is an arithmetic example to illustrate accumulation, not a measurement of a specific system.
 
-## 14. Ví dụ tải theo lô để đối chiếu số lượt
+Indexing the child query can reduce lookup cost. Sizing the pool can change how multiple requests share connections. Neither eliminates per-parent round trips in a nested select sequence.
 
-Giữ `orderBaseMap`, `itemMap` và fragment trang của ví dụ. Thêm vào interface:
+Nor should you optimize solely by SQL statement count. A single JOIN can return massive repeated data, especially when joining multiple independent collections. Evaluate round trips, total row count, payload size, and business correctness together.
+
+## 13. Remediation Paths After Pinpointing the Source
+
+### 13.1. Select Only Data the Screen Needs
+
+If a page only displays order code and line count, an appropriate aggregate query can be used instead of reading every individual line item. A list DTO does not have to share the same relationship graph as a detail screen.
+
+When aggregating after a LEFT JOIN, distinguish counting joined rows from counting child keys. Do not let a SQL-reduction rewrite produce wrong numbers for parents with no children.
+
+### 13.2. Use Nested Result from a JOIN
+
+If full parent–child graphs are needed over a moderate set, you can join and build collections via `resultMap`. Maintain:
+
+- Unambiguous aliases between parent and child.
+- Accurate `<id>` mappings at every level.
+- Child presence checks such as `notNullColumn` where needed.
+- Parent page selection before child rows expand row count.
+
+Direct `LIMIT` on joined rows can truncate collections or yield a different parent count than expected. Reducing N+1 must not come at the cost of missing data.
+
+### 13.3. Batch-Load Children by the Page's Key Set
+
+Another path is two intentional queries:
+
+```text
+1. Fetch the plain order page.
+2. Fetch all line items belonging to IDs in that page.
+3. Group by orderId and assign to each order.
+```
+
+This is an explicit batch-loading design. MyBatis does not automatically convert nested select collections into this pattern just because child queries share the same SQL text.
+
+## 14. Batch-Loading Example to Compare Round-Trip Counts
+
+Keep `orderBaseMap`, `itemMap`, and the page fragment from the example. Add to the interface:
 
 ```java
 List<OrderView> findPagePlain(
@@ -571,7 +571,7 @@ List<OrderItemView> findItemsByOrderIds(
 );
 ```
 
-Các statement:
+Statements:
 
 ```xml
 <select id="findPagePlain" resultMap="orderBaseMap" useCache="false">
@@ -591,9 +591,9 @@ Các statement:
 </select>
 ```
 
-`findPagePlain` không có collection nested select, nên không âm thầm giữ lại các truy vấn từng đơn trước khi chạy truy vấn theo lô.
+`findPagePlain` has no nested select collection, so it does not silently retain per-order queries before running the batch query.
 
-Mã ghép dữ liệu bên trong một luồng đã có mapper và ranh giới session/giao dịch phù hợp:
+Data-merging code inside a flow with a mapper and proper session/transaction boundaries:
 
 ```java
 List<OrderView> orders = mapper.findPagePlain(20, 0);
@@ -619,39 +619,39 @@ if (!orders.isEmpty()) {
 }
 ```
 
-Đoạn mã sử dụng các lớp trong package ví dụ và `java.util.List`. Không gọi câu IN với danh sách rỗng; trang không có đơn chỉ cần truy vấn cha.
+This snippet uses classes in the example package and `java.util.List`. Never run an `IN` query with an empty list; a page with zero orders needs only the parent query.
 
-Với trang không rỗng và danh sách khóa nằm trong giới hạn phù hợp của môi trường, luồng này có hai truy vấn dữ liệu. Với danh sách khóa lớn cần chia nhóm, số truy vấn còn phụ thuộc số nhóm; không coi hai là một hằng số cho mọi kích thước.
+For a non-empty page whose key list fits within environment limits, this flow uses two data queries. For large key lists that need chunking, query count depends on chunk count; do not treat two as a constant across every size.
 
-Đơn không có dòng vẫn nhận collection rỗng. Kiểu `orderId` trong kết quả con là thông tin để nhóm; nếu quên ánh xạ nó, việc giảm số SQL vẫn có thể làm dữ liệu bị gán sai hoặc thiếu.
+Orders without lines still receive an empty collection. `orderId` in the child result serves as the grouping key; forgetting to map it can still cause data to be misassigned or dropped despite reducing SQL count.
 
-Các bộ lọc nghiệp vụ, tenant và quyền đọc của câu con cũng phải được giữ nhất quán khi thay cách tải. Một câu IN không tự bổ sung những điều kiện bị bỏ quên.
+Business filters, tenant filters, and read permissions on the child query must also stay consistent when switching loading approaches. An `IN` clause does not supply omitted predicates.
 
-## 15. Đối chiếu cả chi phí lẫn tính đúng đắn
+## 15. Verify Both Cost and Correctness
 
-Sau một thay đổi chiến lược, cần trả lời hai nhóm câu hỏi:
+After changing strategy, answer two groups of questions:
 
-| Nhóm | Cần quan sát |
+| Group | What to observe |
 |---|---|
-| Hình dạng dữ liệu | Đủ cha, đủ ID con, không trùng ngoài ý muốn, collection rỗng đúng, thứ tự đúng yêu cầu |
-| Chi phí đọc | Số lần thực thi, mẫu SQL lặp, kích thước trang, cache, tổng hàng và thời gian trọn luồng |
+| Data shape | All parents, all child IDs, no unintended duplicates, empty collections accurate, ordering per spec |
+| Read cost | Execution count, repeated SQL templates, page size, caching, total rows, and end-to-end duration |
 
-Một cách giảm số truy vấn nhưng làm mất đơn `1003` do đổi LEFT JOIN thành INNER JOIN là sai với hợp đồng ban đầu. Một cách dùng JOIN và LIMIT cắt mất dòng `5002` cũng không phải kết quả tối ưu hợp lệ.
+A rewrite that cuts query count yet drops order `1003` by changing LEFT JOIN to INNER JOIN violates the original contract. A JOIN with LIMIT that slices off line `5002` is also not a valid optimization.
 
-Ngược lại, cache làm tổng số câu thấp ở lượt thứ hai chưa chứng minh lượt đầu hoặc trường hợp nhiều khóa phân biệt đã được cải thiện.
+Conversely, caching lowering query count on the second run does not prove the first run or the many-distinct-keys case improved.
 
-Nếu luồng dùng nhiều statement, cần giữ rõ ranh giới giao dịch và mức cô lập. Tải theo lô giúp giảm lượt đọc nhưng không tự bảo đảm hai statement luôn quan sát cùng snapshot ở mọi hệ quản trị và cấu hình.
+When a flow uses multiple statements, keep transaction boundaries and isolation levels clear. Batch loading reduces round trips, but does not automatically guarantee two statements observe the same snapshot on every DBMS and configuration.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-Với schema và mapper của bài, thực hiện các lượt quan sát riêng:
+Using the lesson's schema and mapper, perform separate observation runs:
 
-1. Đọc trang ba đơn bằng eager và đối chiếu bốn lần thực thi dự kiến với từng khóa cha.
-2. Xác định vì sao truy vấn cho đơn `1003` vẫn được tính dù trả không có dòng hàng.
-3. Đọc trang một, hai và ba đơn trong điều kiện cache đã được kiểm soát; so sánh mức tăng của số truy vấn con.
-4. Đọc bằng lazy nhưng chưa truy cập items, rồi đọc lại trong lượt mới và duyệt items của mọi đơn; xác định thời điểm N+1 xuất hiện.
-5. Phân tích một mapper có thêm nested select lấy sản phẩm cho từng dòng hàng; vẽ đường phụ thuộc và xác định đại lượng làm số lượt tăng.
-6. Dùng cách tải theo lô để trả cùng tập cha–con, đối chiếu đủ các ID cùng số truy vấn dữ liệu.
-7. Thiết kế một projection cho màn hình chỉ cần mã đơn và số dòng, rồi chỉ ra dữ liệu chi tiết nào không cần đọc.
+1. Read a three-order page eagerly and match the four expected executions to each parent key.
+2. Explain why the query for order `1003` is still counted even though it returns zero line items.
+3. Read pages of one, two, and three orders under controlled cache conditions; compare the growth in child queries.
+4. Read lazily without accessing items, then read again in a new run and iterate items for every order; identify when N+1 appears.
+5. Analyze a mapper with an added nested select fetching products per order line; sketch the dependency path and identify what drives round-trip growth.
+6. Use the batch-loading approach to return the same parent–child dataset, verifying all IDs and data-query counts.
+7. Design a projection for a screen needing only order code and line count, pointing out which detail data no longer needs to be read.
 
-Nhận diện N+1 cần liên kết SQL lặp với tập khóa cha, quan sát toàn bộ hành trình sử dụng dữ liệu và kiểm soát ảnh hưởng của cache. Khi nguồn kích hoạt đã rõ, có thể chọn projection, JOIN hoặc tải theo lô phù hợp mà vẫn giữ nguyên ý nghĩa của kết quả Java.
+Detecting N+1 requires linking repeated SQL to parent key sets, observing the full data-usage journey, and controlling cache effects. Once the trigger source is clear, you can choose an appropriate projection, JOIN, or batch load while preserving the exact semantics of the Java output.

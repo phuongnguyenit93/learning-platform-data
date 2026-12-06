@@ -1,124 +1,124 @@
-# Phân quyền tối thiểu cho thao tác triển khai, chuyển lưu lượng và đổi cờ
+# Least Privilege for Deployment, Traffic Shifting, and Feature Flag Operations
 
-> **Chương: Bảo mật và kiểm soát.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này thiết kế quyền tối thiểu cho ba nhóm thao tác có ảnh hưởng trực tiếp tới production: thay đổi workload, điều chỉnh traffic và bật/tắt feature flag.
+> **Chapter: Security and Controls.** In the DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resource usage, and risk levels; practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or cloud platforms. This lesson designs least-privilege permissions for three groups of operations that directly impact production: modifying workloads, adjusting traffic, and toggling feature flags.
 
-## 1. Vì sao phải giới hạn quyền triển khai?
+## 1. Why Must Deployment Permissions Be Restricted?
 
-Một pipeline có thể triển khai code đúng nhưng vẫn gây sự cố nếu identity của nó có quyền quá rộng. Ví dụ, một deploy token có quyền quản trị cluster có thể vô tình xóa namespace, đọc Secret của dịch vụ khác, sửa RBAC hoặc mở traffic tới backend chưa được kiểm thử.
+A pipeline may deploy valid code yet still cause an incident if its identity holds overly broad permissions. For example, a deploy token with cluster administrator privileges could accidentally delete a namespace, read Secrets belonging to another service, modify RBAC, or route traffic to an untested backend.
 
-Ba nhóm thao tác cần kiểm soát riêng:
+Three groups of operations require separate controls:
 
-- **Deploy workload:** thay image, Pod template, replica, config reference hoặc rollout strategy.
-- **Traffic routing:** chuyển backend stable/candidate, thay tỷ lệ Canary, sửa route hoặc load balancer target.
-- **Feature flag:** bật/tắt tính năng, thay cohort, percentage rollout hoặc policy theo tenant/region.
+- **Deploy workload:** changing the image, Pod template, replicas, config references, or rollout strategy.
+- **Traffic routing:** switching between stable/candidate backends, changing Canary weights, or modifying routes or load balancer targets.
+- **Feature flag:** enabling/disabling features, changing cohorts, percentage rollouts, or policies by tenant/region.
 
-Các thao tác này có thể cùng nằm trong một release nhưng không nhất thiết cần cùng một quyền. Một người hoặc một automation có thể được phép triển khai image đã duyệt nhưng không được phép tăng Canary lên 100%; có thể chuyển traffic giữa hai backend được allowlist nhưng không được sửa hostname hoặc tạo route mới; có thể đọc trạng thái flag nhưng không được bật flag thanh toán trên production.
+These operations may belong to the same release, yet they do not necessarily require the same permissions. A person or automation may be allowed to deploy an approved image without being permitted to raise Canary traffic to 100%; may shift traffic between two allowlisted backends without being permitted to edit hostnames or create new routes; or may read flag states without being permitted to enable a payment flag in production.
 
-**Least privilege** nghĩa là mỗi identity chỉ nhận đúng action, resource, environment và thời hạn cần thiết để hoàn thành nhiệm vụ. Quyền cần được giới hạn theo mục tiêu cụ thể, kiểm tra lại ở thời điểm thực thi và có audit.
+**Least privilege** means each identity receives only the exact actions, resources, environments, and duration needed to complete its task. Permissions must be scoped to a specific objective, re-checked at execution time, and audited.
 
-## 2. Mô hình rủi ro và ranh giới tin cậy
+## 2. Threat Model and Trust Boundaries
 
-Trước khi cấp quyền, xác định những gì có thể bị lạm dụng:
+Before granting permissions, identify what can be abused:
 
-| Nguồn rủi ro | Ví dụ | Hậu quả |
+| Risk Source | Example | Consequence |
 | --- | --- | --- |
-| Pull request không tin cậy | Workflow từ fork chạy script tùy ý | Lộ deploy credential hoặc lấy quyền production |
-| Build runner bị xâm nhập | Dependency/build script độc hại | Thay artifact hoặc đánh cắp token |
-| Deploy token quá rộng | Có cluster-admin hoặc quyền đọc mọi Secret | Leo thang quyền và truy cập dữ liệu ngoài phạm vi |
-| Route mutation không giới hạn | Có thể sửa hostname/backend bất kỳ | Chuyển traffic sang backend sai hoặc không an toàn |
-| Flag admin quá rộng | Có thể bật mọi flag ở mọi môi trường | Kích hoạt tính năng chưa sẵn sàng hoặc thay đổi nghiệp vụ |
-| Approval không gắn release | Duyệt digest A nhưng triển khai digest B | Triển khai nội dung chưa được xem xét |
-| Audit không độc lập | Runner có quyền xóa log | Không thể truy vết sự cố |
+| Untrusted pull request | Workflow from a fork running arbitrary scripts | Exposure of deploy credentials or gaining production access |
+| Compromised build runner | Malicious dependency/build script | Artifact tampering or token theft |
+| Overly broad deploy token | Holds cluster-admin or permission to read all Secrets | Privilege escalation and out-of-scope data access |
+| Unrestricted route mutation | Can modify any hostname/backend | Routing traffic to the wrong or unsafe backend |
+| Overly broad flag admin | Can toggle any flag in any environment | Activating unready features or altering business logic |
+| Unbound approval | Approving digest A while deploying digest B | Deploying unreviewed content |
+| Non-independent audit | Runner has permission to delete logs | Inability to trace incidents |
 
-Các ranh giới nên tách:
+Boundaries that should be separated:
 
-1. **Source/build trust:** mã nguồn, dependency, build runner và artifact registry.
-2. **Release approval:** người review và người phê duyệt release.
-3. **Deployment control plane:** controller có quyền thay đổi workload.
-4. **Traffic control plane:** controller hoặc API chuyên trách thay đổi route/weight.
-5. **Feature flag control plane:** dịch vụ quản lý flag và policy.
-6. **Runtime identity:** ứng dụng đọc config/secret và gọi dependency khi chạy.
+1. **Source/build trust:** source code, dependencies, build runners, and artifact registry.
+2. **Release approval:** reviewers and release approvers.
+3. **Deployment control plane:** controllers authorized to modify workloads.
+4. **Traffic control plane:** dedicated controllers or APIs that modify routes/weights.
+5. **Feature flag control plane:** service managing flags and policies.
+6. **Runtime identity:** the application reading config/secrets and calling dependencies at runtime.
 
-Không dùng một credential chung cho tất cả các ranh giới này. Nếu một runner bị xâm nhập, phạm vi ảnh hưởng cần bị giới hạn trong đúng nhiệm vụ của runner.
+Do not share a single credential across all of these boundaries. If a runner is compromised, the blast radius must be confined to that runner's exact responsibilities.
 
-## 3. Phân biệt người dùng, pipeline và runtime identity
+## 3. Distinguishing Users, Pipelines, and Runtime Identities
 
-Mỗi danh tính có mục đích khác nhau:
+Each identity serves a different purpose:
 
-| Identity | Nhiệm vụ | Quyền nên có |
+| Identity | Responsibility | Recommended Permissions |
 | --- | --- | --- |
-| Developer | Tạo thay đổi source/manifests | Push branch, mở pull request |
-| Reviewer | Đánh giá code và cấu hình | Review/approve theo policy |
-| Release approver | Cho phép release tới môi trường cụ thể | Approve release manifest có digest |
-| Build runner | Build, test, scan và publish artifact | Đọc source, ghi đúng registry/project |
-| Release orchestrator | Kiểm tra approval và điều phối bước phát hành | Đọc metadata, gọi action đã allowlist |
-| Deploy controller | Cập nhật workload được quản lý | Patch đúng workload trong namespace được cấp |
-| Traffic controller | Thay đổi route/weight được duyệt | Sửa đúng route hoặc custom resource được quản lý |
-| Flag administrator | Thay đổi flag/policy trong phạm vi | Write đúng project, environment và flag |
-| Runtime service account | Chạy ứng dụng và gọi dependency | Chỉ đọc secret/cấu hình và gọi API cần thiết |
-| Auditor | Xem lịch sử thay đổi | Read-only audit, không có quyền sửa |
+| Developer | Author source/manifest changes | Push branches, open pull requests |
+| Reviewer | Evaluate code and configuration | Review/approve according to policy |
+| Release approver | Authorize a release to a specific environment | Approve release manifests with a digest |
+| Build runner | Build, test, scan, and publish artifacts | Read source, write to the designated registry/project |
+| Release orchestrator | Verify approvals and coordinate release steps | Read metadata, invoke allowlisted actions |
+| Deploy controller | Update managed workloads | Patch only designated workloads in the granted namespace |
+| Traffic controller | Apply approved route/weight changes | Modify only designated routes or managed custom resources |
+| Flag administrator | Modify flags/policies within scope | Write only to the designated project, environment, and flags |
+| Runtime service account | Run the application and call dependencies | Read only required secrets/configs and call required APIs |
+| Auditor | Inspect change history | Read-only audit access, no modification rights |
 
-Build runner không cần quyền deploy production. Runtime service account không cần quyền patch Deployment. Traffic controller không cần quyền đọc database password. Flag SDK trong ứng dụng thường chỉ cần đọc flag evaluation result; nó không cần quyền quản trị flag.
+A build runner does not need production deploy permissions. A runtime service account does not need permission to patch Deployments. A traffic controller does not need permission to read database passwords. The Flag SDK inside an application typically only needs to read flag evaluation results; it does not need flag administration rights.
 
-### 3.1. Tách người tạo thay đổi và người phê duyệt
+### 3.1. Separating Change Authors and Approvers
 
-Với production, áp dụng separation of duties theo mức rủi ro:
+For production, apply separation of duties according to risk level:
 
-- Người tạo pull request không tự phê duyệt cuối nếu policy yêu cầu reviewer độc lập.
-- Người thay đổi RBAC không tự cấp và tự phê duyệt quyền vừa tạo.
-- Người phê duyệt xác nhận đúng release ID, artifact digest, environment và phạm vi traffic.
-- Automation chỉ thực thi khi approval còn hiệu lực và input không thay đổi.
+- Pull request authors do not perform final self-approval when policy requires an independent reviewer.
+- People who modify RBAC do not self-grant and self-approve the permissions they just created.
+- Approvers confirm the exact release ID, artifact digest, environment, and traffic scope.
+- Automation executes only while the approval remains valid and inputs have not changed.
 
-Approval là một điều kiện của release gate; nó không tự cấp quyền API. Một action chỉ được thực hiện khi cả approval hợp lệ và identity thực thi có authorization tương ứng.
+Approval is a condition of the release gate; it does not grant API permissions by itself. An action is executed only when both a valid approval exists and the executing identity holds the corresponding authorization.
 
-## 4. Mô hình quyền theo action, resource, environment và thời gian
+## 4. Permission Model by Action, Resource, Environment, and Time
 
-Một permission nên được mô tả bằng nhiều chiều thay vì chỉ nói “được deploy”:
+A permission should be described across multiple dimensions rather than merely saying "allowed to deploy":
 
-| Chiều | Câu hỏi cần giới hạn | Ví dụ |
+| Dimension | Question to Constrain | Example |
 | --- | --- | --- |
-| Action | Được làm gì? | Deploy digest, pause rollout, set traffic weight, update flag |
-| Resource | Được thay đổi đối tượng nào? | Deployment orders-api, HTTPRoute orders-api, flag checkout-v2 |
-| Environment | Ở đâu? | Development, staging, production |
-| Target | Được chuyển tới đâu? | Backend stable/candidate đã allowlist |
-| Range | Được thay đổi trong giới hạn nào? | Canary tối đa 25%, replicas 3–12 |
-| Condition | Khi nào được phép? | Approval hợp lệ, scan pass, health gate pass |
-| Time | Quyền tồn tại bao lâu? | Token chỉ có hiệu lực trong thời gian job |
-| Identity | Ai thực hiện? | OIDC subject của workflow production đã bảo vệ |
+| Action | What can be done? | Deploy digest, pause rollout, set traffic weight, update flag |
+| Resource | Which object can be modified? | Deployment orders-api, HTTPRoute orders-api, flag checkout-v2 |
+| Environment | Where? | Development, staging, production |
+| Target | Where can traffic be routed? | Allowlisted stable/candidate backends |
+| Range | Within what limits can it change? | Canary max 25%, replicas 3–12 |
+| Condition | When is it permitted? | Valid approval, scan passed, health gate passed |
+| Time | How long does the permission last? | Token valid only for the duration of the job |
+| Identity | Who is executing? | OIDC subject of a protected production workflow |
 
-Ví dụ một quyền đủ cụ thể:
+Example of a sufficiently specific permission:
 
-> Release orchestrator được phép yêu cầu deploy image digest đã duyệt cho Deployment orders-api trong namespace production; traffic controller được phép tăng route orders-api theo các mức 5%, 10%, 25% khi release gate đạt; flag administrator được phép bật checkout-v2 cho cohort đã duyệt trong production. Các quyền hết hạn theo release và không bao gồm quyền đọc Secret hoặc sửa RBAC.
+> The release orchestrator is permitted to request deployment of an approved image digest for Deployment `orders-api` in the `production` namespace; the traffic controller is permitted to increment the `orders-api` route through 5%, 10%, and 25% when release gates pass; the flag administrator is permitted to enable `checkout-v2` for an approved cohort in production. Permissions expire with the release and do not include reading Secrets or modifying RBAC.
 
-## 5. Quyền triển khai workload
+## 5. Workload Deployment Permissions
 
-Thay đổi Pod template có thể làm thay đổi nhiều thứ hơn image:
+Modifying a Pod template can alter far more than just the image:
 
-- Container image, command và arguments.
+- Container image, command, and arguments.
 - Environment variables, ConfigMap/Secret references.
-- ServiceAccount và quyền runtime.
-- Security context, capabilities và volume mounts.
-- Network behavior, ports và probes.
-- Replica count, resources và scheduling constraints.
+- ServiceAccount and runtime permissions.
+- Security context, capabilities, and volume mounts.
+- Network behavior, ports, and probes.
+- Replica count, resources, and scheduling constraints.
 
-Vì vậy, quyền patch Deployment là quyền mạnh. Một actor có thể patch Pod template để gắn ServiceAccount có quyền cao hoặc mount dữ liệu mà nó không được phép đọc nếu không có policy bổ sung.
+Therefore, permission to patch a Deployment is powerful. Without additional policies, an actor could patch the Pod template to attach a privileged ServiceAccount or mount data it is not authorized to read.
 
-### 5.1. Phân chia quyền deploy
+### 5.1. Splitting Deploy Permissions
 
-Một mô hình an toàn hơn:
+A safer model:
 
-1. CI build và publish artifact bất biến.
-2. Release orchestrator xác minh digest, provenance, scan và approval.
-3. Orchestrator gửi một yêu cầu deploy có schema rõ ràng tới deployment controller.
-4. Controller xác thực release manifest, target và policy.
-5. Controller chỉ thay đổi workload được quản lý.
-6. Health gate và business gate xác minh kết quả.
+1. CI builds and publishes an immutable artifact.
+2. The release orchestrator verifies the digest, provenance, scan results, and approval.
+3. The orchestrator sends a well-structured deploy request with a clear schema to the deployment controller.
+4. The controller validates the release manifest, target, and policies.
+5. The controller modifies only the managed workload.
+6. Health gates and business gates verify the outcome.
 
-CI runner không nhận quyền cluster-admin. Nó không gửi shell command tùy ý hoặc manifest tùy ý lên production.
+The CI runner does not receive `cluster-admin`. It does not send arbitrary shell commands or arbitrary manifests to production.
 
-### 5.2. Kubernetes RBAC: giới hạn theo namespace và resource name
+### 5.2. Kubernetes RBAC: Restricting by Namespace and Resource Name
 
-Ví dụ Role cho một controller chuyên triển khai orders-api:
+Example Role for a controller dedicated to deploying `orders-api`:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -142,7 +142,7 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-RoleBinding gắn quyền với một service account chuyên dụng:
+RoleBinding binds the permissions to a dedicated service account:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -160,22 +160,22 @@ roleRef:
   name: orders-deployment-controller
 ~~~
 
-Ví dụ này giới hạn API resource và namespace. resourceNames giúp giới hạn các thao tác được hỗ trợ tới object có tên cụ thể; các verb như list/watch có quy tắc lọc theo field selector và không phải mọi request đều được giới hạn theo cùng cách. Kiểm tra hành vi thực tế bằng authorization test của cluster.
+This example restricts the API resources and namespace. `resourceNames` helps restrict supported operations to a specifically named object; verbs such as `list`/`watch` follow field-selector filtering rules, and not all requests are constrained in the same way. Verify actual behavior using the cluster's authorization test.
 
-**Giới hạn quan trọng:** Kubernetes RBAC không giới hạn field-level. Quyền patch Deployment orders-api vẫn có thể cho phép sửa các trường khác trong object đó, bao gồm Pod template. RBAC cũng không tự xác minh image digest đã được phê duyệt hoặc cấm thay serviceAccountName.
+**Important limitation:** Kubernetes RBAC does not restrict at the field level. Permission to patch Deployment `orders-api` still allows modifying other fields in that object, including the Pod template. RBAC also does not independently verify that an image digest is approved or prohibit changing `serviceAccountName`.
 
-Vì vậy, Role trên nên thuộc về controller đáng tin cậy, không cấp trực tiếp cho mọi CI job. Kết hợp admission policy hoặc controller validation để giới hạn:
+Therefore, the Role above should belong to a trusted controller rather than being granted directly to every CI job. Combine it with admission policies or controller validation to constrain:
 
-- Image registry và digest được phép.
-- ServiceAccount runtime được phép gắn.
-- Security context và volume mount.
-- Config/Secret reference nằm trong allowlist.
-- Replica min/max và resource requests/limits.
+- Allowed image registries and digests.
+- Allowed runtime ServiceAccounts.
+- Security context and volume mounts.
+- Config/Secret references on the allowlist.
+- Min/max replicas and resource requests/limits.
 - Release ID/approval metadata.
 
-### 5.3. ServiceAccount riêng và token ngắn hạn
+### 5.3. Dedicated ServiceAccounts and Short-Lived Tokens
 
-Tạo service account riêng cho từng controller. Không dùng default service account cho pipeline.
+Create a dedicated service account for each controller. Do not use the `default` service account for pipelines.
 
 ~~~yaml
 apiVersion: v1
@@ -186,41 +186,41 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Nếu controller cần gọi Kubernetes API, cấp token theo cơ chế workload identity/token projection mà nền tảng hỗ trợ và mount đúng vào controller. Không tự động mount token vào mọi Pod chỉ vì namespace có service account.
+If a controller needs to call the Kubernetes API, issue tokens using the platform-supported workload identity/token projection mechanism and mount them only into that controller. Do not automatically mount tokens into every Pod simply because a service account exists in the namespace.
 
-Không dùng token dài hạn nhúng trong CI secret. Với cloud IAM, ưu tiên OIDC federation hoặc workload identity có thời hạn ngắn và trust condition giới hạn.
+Do not embed long-lived tokens in CI secrets. For cloud IAM, prefer OIDC federation or workload identity with short lifetimes and strict trust conditions.
 
-## 6. Kiểm soát quyền chuyển traffic
+## 6. Controlling Traffic-Shifting Permissions
 
-Chuyển traffic có thể ảnh hưởng toàn bộ người dùng dù code không đổi. Một quyền “sửa Ingress” hoặc “patch HTTPRoute” quá rộng có thể cho phép:
+Shifting traffic can affect all users even when code does not change. Overly broad "edit Ingress" or "patch HTTPRoute" permissions can allow someone to:
 
-- Đổi hostname hoặc path.
-- Chuyển backend sang service không được duyệt.
-- Bỏ TLS hoặc thay parent Gateway.
-- Đưa traffic sang namespace khác.
-- Tăng Canary từ 5% lên 100%.
-- Xóa route hoặc tạo đường truy cập ngoài dự kiến.
+- Change the hostname or path.
+- Route a backend to an unapproved service.
+- Remove TLS or change the parent Gateway.
+- Send traffic to another namespace.
+- Raise Canary traffic from 5% to 100%.
+- Delete routes or create unintended access paths.
 
-Tách quyền traffic khỏi quyền deploy. Deployment controller có thể triển khai candidate; traffic controller mới có quyền chuyển route sau khi gate đạt.
+Separate traffic permissions from deploy permissions. The deployment controller can deploy the candidate; only the traffic controller is allowed to shift routes after gates pass.
 
-### 6.1. Mô tả action routing rõ ràng
+### 6.1. Defining Explicit Routing Actions
 
-Thay vì cấp quyền sửa route tổng quát, expose các action giới hạn:
+Instead of granting generic route-editing permissions, expose constrained actions:
 
-| Action | Input được phép | Giới hạn |
+| Action | Allowed Inputs | Constraints |
 | --- | --- | --- |
-| Preview candidate | Release ID và backend candidate | Chỉ nội bộ, không mở public route |
-| Set Canary weight | 5, 10 hoặc 25 | Không vượt maximum weight đã duyệt |
-| Promote stable | Candidate đã đạt gate | Chỉ service và route được chỉ định |
-| Pause rollout | Release ID | Giữ nguyên route hiện tại |
-| Route back | Stable backend đã xác minh | Chỉ khi compatibility gate cho phép |
-| End rollback window | Release ID và approval | Không xóa pool cũ trước điều kiện cleanup |
+| Preview candidate | Release ID and candidate backend | Internal only, do not open a public route |
+| Set Canary weight | 5, 10, or 25 | Must not exceed approved maximum weight |
+| Promote stable | Candidate that passed gates | Only the designated service and route |
+| Pause rollout | Release ID | Keep the current route unchanged |
+| Route back | Verified stable backend | Only when compatibility gates allow |
+| End rollback window | Release ID and approval | Do not delete old pool before cleanup conditions are met |
 
-Controller phải kiểm tra backend name, namespace, port, hostname, weight range và approval scope trước khi sửa route.
+The controller must validate the backend name, namespace, port, hostname, weight range, and approval scope before modifying a route.
 
-### 6.2. Ví dụ Role giới hạn HTTPRoute
+### 6.2. Example Role Scoped to an HTTPRoute
 
-Ví dụ sau chỉ cho traffic controller đọc và patch một HTTPRoute:
+The following example allows the traffic controller only to read and patch a single HTTPRoute:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -235,252 +235,252 @@ rules:
     verbs: ["get", "patch", "update"]
 ~~~
 
-RoleBinding phải gắn với service account riêng của traffic controller. Không cấp quyền sửa Gateway, GatewayClass, ReferenceGrant hoặc mọi HTTPRoute nếu workflow chỉ cần đổi weight của route orders-api.
+The RoleBinding must bind to the traffic controller's dedicated service account. Do not grant permissions to modify `Gateway`, `GatewayClass`, `ReferenceGrant`, or all `HTTPRoute` objects if the workflow only needs to adjust weights on the `orders-api` route.
 
-Tuy vậy, patch một HTTPRoute vẫn có thể thay nhiều field của route. Cần admission policy hoặc controller chuyên trách để enforce:
+Even so, patching an HTTPRoute can still change many route fields. An admission policy or dedicated controller is needed to enforce:
 
-- Hostname và parentRefs không thay đổi ngoài allowlist.
-- Backend chỉ là Service stable/candidate được đăng ký.
-- Port và namespace đúng.
-- Tổng weight hợp lệ.
-- Maximum candidate weight không vượt release approval.
-- Không cho thêm backend tùy ý hoặc redirect ra ngoài.
+- Hostnames and `parentRefs` do not change outside the allowlist.
+- Backends are strictly registered stable/candidate Services.
+- Ports and namespaces are correct.
+- Total weights are valid.
+- Maximum candidate weight does not exceed the release approval.
+- No arbitrary backends or external redirects are added.
 
-### 6.3. Kiểm soát tỷ lệ Canary
+### 6.3. Controlling Canary Percentages
 
-Giả sử release được duyệt với maximum weight 25%. Traffic controller không được phép tăng lên 50% chỉ vì operator gửi request hợp lệ về mặt API.
+Suppose a release is approved with a maximum weight of 25%. The traffic controller must not be permitted to raise it to 50% merely because an operator sends an API-valid request.
 
-Policy cần xác minh:
+Policy must verify:
 
-1. Release ID đúng với route.
-2. Artifact digest candidate khớp release manifest.
-3. Approval chưa hết hạn.
-4. Weight nằm trong danh sách được duyệt.
-5. Technical/business gate của bước trước đã pass.
-6. Stable backend vẫn healthy.
-7. Không có hard guardrail hoặc incident đang mở.
+1. Release ID matches the route.
+2. Candidate artifact digest matches the release manifest.
+3. Approval has not expired.
+4. Weight is within the approved list.
+5. Technical/business gates from the previous step have passed.
+6. Stable backend remains healthy.
+7. No hard guardrail violation or active incident is open.
 
-Nếu metric thiếu hoặc stale, pause promotion. Không diễn giải “không có alert” thành “gate đã đạt”.
+If metrics are missing or stale, pause promotion. Do not interpret "no alerts" as "gates passed."
 
-## 7. Kiểm soát quyền đổi feature flag
+## 7. Controlling Feature Flag Modification Permissions
 
-Feature flag là một control plane có thể thay đổi hành vi ứng dụng mà không cần deploy code. Vì vậy, quyền ghi flag có thể tương đương quyền thay đổi logic production.
+A feature flag is a control plane capable of changing application behavior without deploying code. Therefore, write access to flags can be equivalent to permission to change production logic.
 
-Ví dụ flag có thể:
+For example, a flag can:
 
-- Bật checkout v2.
-- Thay payment provider.
-- Bật migration đọc/ghi song song.
-- Cho phép một nhóm tenant dùng API mới.
-- Tắt kill switch của một dependency.
-- Thay đổi giới hạn hoặc policy nghiệp vụ.
+- Enable checkout v2.
+- Switch the payment provider.
+- Enable dual-read/dual-write migration.
+- Allow a group of tenants to use a new API.
+- Disable a dependency kill switch.
+- Alter business limits or policies.
 
-Một lỗi phân quyền có thể làm tính năng chưa sẵn sàng được bật cho toàn bộ người dùng, hoặc mở một luồng thanh toán/giao dịch ngoài kế hoạch.
+An authorization flaw could enable an unready feature for all users or open an unplanned payment/transaction path.
 
-### 7.1. Tách quyền đọc và quyền ghi
+### 7.1. Separating Read and Write Permissions
 
-| Actor | Quyền phù hợp |
+| Actor | Appropriate Permissions |
 | --- | --- |
-| Runtime SDK | Đọc/evaluate flag theo environment và context |
-| Developer | Tạo đề xuất thay đổi flag qua pull request hoặc change request |
-| Flag operator | Thay đổi flag cụ thể trong môi trường được cấp |
-| Release approver | Duyệt flag, cohort, percentage và thời hạn |
-| Auditor | Xem lịch sử, targeting và người thay đổi |
+| Runtime SDK | Read/evaluate flags by environment and context |
+| Developer | Propose flag changes via pull request or change request |
+| Flag operator | Modify specific flags in granted environments |
+| Release approver | Approve flags, cohorts, percentages, and durations |
+| Auditor | View history, targeting, and change authors |
 
-Không nhúng admin API key của flag service vào ứng dụng. SDK runtime thường chỉ cần client key hoặc credential read-only theo cơ chế của nhà cung cấp. Quyền admin chỉ dùng ở control plane.
+Do not embed a flag service's admin API key into the application. Runtime SDKs typically only need a client key or read-only credential per the provider's mechanism. Admin permissions belong strictly in the control plane.
 
-### 7.2. Scope flag permission
+### 7.2. Scoping Flag Permissions
 
-Giới hạn quyền theo:
+Restrict permissions by:
 
-- Project hoặc workspace.
+- Project or workspace.
 - Environment (development, staging, production).
-- Flag key cụ thể.
+- Specific flag key.
 - Action (read, update value, change targeting, archive).
 - Cohort/tenant/region allowlist.
 - Maximum rollout percentage.
-- Approval và change window.
+- Approval and change window.
 
-Một operator có thể được phép đổi flag checkout-v2 ở staging nhưng không có quyền thay payment-live-mode ở production.
+An operator may be allowed to toggle the `checkout-v2` flag in staging while lacking permission to change `payment-live-mode` in production.
 
-### 7.3. Không coi feature flag là authorization
+### 7.3. Do Not Treat Feature Flags as Authorization
 
-Feature flag điều khiển khả năng hiển thị hoặc hành vi tính năng; nó không thay thế kiểm tra quyền truy cập. API vẫn phải kiểm tra authorization phía server cho từng request. Không dùng flag để cấp quyền admin hoặc bỏ qua tenant isolation.
+Feature flags control feature visibility or behavior; they do not replace access control checks. APIs must still enforce server-side authorization on every request. Never use a flag to grant admin privileges or bypass tenant isolation.
 
-### 7.4. Flag có thể tạo side effect không thể rollback
+### 7.4. Flags Can Cause Non-Rollbackable Side Effects
 
-Tắt flag không xóa dữ liệu đã được ghi, không đảo payment, không thu hồi email đã gửi và không khôi phục schema. Trước khi bật flag:
+Turning off a flag does not delete written data, reverse payments, recall sent emails, or restore schemas. Before enabling a flag:
 
-- Xác định hành vi và side effect.
-- Xác định dữ liệu có tương thích với code cũ không.
-- Có kill switch và owner.
-- Đặt cohort/percentage/expiry.
-- Xác minh metric và audit.
-- Chuẩn bị data repair hoặc roll-forward nếu flag đã tạo state mới.
+- Identify the behavior and side effects.
+- Determine whether the data remains compatible with old code.
+- Establish a kill switch and owner.
+- Set cohort/percentage/expiry.
+- Verify metrics and auditing.
+- Prepare data repair or roll-forward procedures if the flag creates new state.
 
-## 8. OIDC và credential ngắn hạn cho CI/CD
+## 8. OIDC and Short-Lived Credentials for CI/CD
 
-CI runner có thể dùng OIDC federation để nhận credential tạm thời từ cloud IAM thay vì lưu access key dài hạn trong repository secret.
+CI runners can use OIDC federation to obtain temporary credentials from cloud IAM instead of storing long-lived access keys in repository secrets.
 
-Luồng tổng quát:
+General flow:
 
-1. Workflow đã được tin cậy yêu cầu OIDC token.
-2. IAM kiểm tra issuer, audience, subject và claims.
-3. Trust policy chỉ cho phép repository, protected branch, workflow và environment được chỉ định.
-4. IAM cấp credential ngắn hạn gắn với role hẹp.
-5. Job thực hiện action được duyệt.
-6. Credential hết hạn sau thời gian ngắn.
+1. A trusted workflow requests an OIDC token.
+2. IAM validates the issuer, audience, subject, and claims.
+3. The trust policy permits only the designated repository, protected branch, workflow, and environment.
+4. IAM issues short-lived credentials bound to a narrow role.
+5. The job executes the approved action.
+6. The credentials expire after a short period.
 
-Claims nên giới hạn:
+Claims to restrict:
 
-- Repository/project cụ thể.
-- Protected branch hoặc protected environment.
-- Workflow/job cụ thể nếu nền tảng hỗ trợ.
-- Audience đúng với cloud provider.
-- Cloud account/project và environment đích.
+- Specific repository/project.
+- Protected branch or protected environment.
+- Specific workflow/job if supported by the platform.
+- Audience matching the cloud provider.
+- Target cloud account/project and environment.
 
-Không cấp production role cho mọi branch hoặc pull request từ fork. Workflow không tin cậy không được phép đổi token thành deploy credential.
+Do not grant production roles to all branches or pull requests from forks. Untrusted workflows must never be allowed to exchange tokens for deploy credentials.
 
-### 8.1. Tách role theo chức năng
+### 8.1. Separating Roles by Function
 
-Có thể tạo các role riêng:
+Separate roles can be created for:
 
-- Artifact publisher: ghi đúng repository trong registry.
-- Deployment role: yêu cầu deploy cho một service/namespace.
-- Traffic role: thay weight cho một route được chỉ định.
-- Flag role: thay đổi một nhóm flag trong một environment.
-- Audit role: đọc release/audit record.
+- Artifact publisher: write only to the designated repository in the registry.
+- Deployment role: request deployments for a specific service/namespace.
+- Traffic role: adjust weights for a designated route.
+- Flag role: modify a group of flags in a single environment.
+- Audit role: read release/audit records.
 
-Không tạo một role release-admin có toàn bộ quyền trên chỉ để giảm cấu hình. Nếu orchestrator cần gọi nhiều controller, hãy dùng API trung gian và xác thực từng action.
+Do not create a single `release-admin` role with all of the above permissions simply to reduce configuration effort. If an orchestrator needs to invoke multiple controllers, use an intermediary API and authorize each action individually.
 
-## 9. Secret và runtime permission không thuộc quyền deploy
+## 9. Secrets and Runtime Permissions Do Not Belong to Deploy Permissions
 
-Quyền triển khai không nên tự động bao gồm quyền đọc secret value. Người deploy thường chỉ cần biết Secret reference hoặc secret version metadata.
+Deployment permissions should not automatically include permission to read secret values. Deployers usually only need to know a Secret reference or secret version metadata.
 
-Tách:
+Separate:
 
-- CI/deploy identity: cập nhật workload template với reference đã được duyệt.
-- Runtime identity: đọc credential cần cho ứng dụng.
-- Secret manager admin: tạo, rotate, revoke và phân quyền secret.
+- CI/deploy identity: updates workload templates with approved references.
+- Runtime identity: reads credentials needed by the application.
+- Secret manager admin: creates, rotates, revokes, and grants permissions on secrets.
 
-Không cấp quyền đọc tất cả Kubernetes Secrets cho deployer. Tránh đưa password/token vào manifest, annotation, release record hoặc log. Nếu deploy controller cần kiểm tra secret reference, chỉ cung cấp metadata trạng thái/version từ một API an toàn.
+Do not grant permission to read all Kubernetes Secrets to the deployer. Avoid placing passwords/tokens in manifests, annotations, release records, or logs. If a deploy controller needs to verify a secret reference, provide only status/version metadata via a secure API.
 
-Tương tự, traffic controller không cần quyền đọc database password; feature flag controller không cần quyền patch Deployment. Quyền nên theo nhiệm vụ, không theo sự tiện lợi.
+Similarly, a traffic controller does not need permission to read database passwords; a feature flag controller does not need permission to patch Deployments. Permissions should follow duties, not convenience.
 
-## 10. Admission policy và policy-as-code
+## 10. Admission Policies and Policy-as-Code
 
-RBAC quyết định identity có thể gọi API action nào trên resource. Nó không luôn kiểm soát được nội dung field-level của object. Admission policy hoặc controller validation có thể kiểm tra nội dung trước khi chấp nhận thay đổi.
+RBAC determines which API actions an identity may call on a resource. It does not always control the field-level contents of an object. Admission policies or controller validation can inspect contents before accepting a change.
 
-### Deployment policy
+### Deployment Policy
 
-- Chỉ image từ registry allowlist và pin digest.
-- Chỉ service account runtime đã duyệt.
-- Cấm privileged container và hostPath ngoài policy.
-- Giới hạn replica/resources.
-- Chỉ dùng ConfigMap/Secret reference đã allowlist.
-- Yêu cầu release ID, config revision và artifact metadata.
+- Only images from allowlisted registries, pinned by digest.
+- Only approved runtime service accounts.
+- Prohibit privileged containers and `hostPath` outside policy.
+- Bound replicas/resources.
+- Allow only allowlisted ConfigMap/Secret references.
+- Require release ID, config revision, and artifact metadata.
 
-### Traffic policy
+### Traffic Policy
 
-- Chỉ sửa route có owner và release ID hợp lệ.
-- Chỉ chọn backend stable/candidate đã đăng ký.
-- Không thay hostname, TLS hoặc parent Gateway ngoài quyền.
-- Candidate weight không vượt mức đã duyệt.
-- Không cho route tới namespace hoặc service ngoài allowlist.
+- Only modify routes with a valid owner and release ID.
+- Only select registered stable/candidate backends.
+- Disallow unauthorized hostname, TLS, or parent Gateway changes.
+- Candidate weight must not exceed the approved level.
+- Disallow routing to namespaces or services outside the allowlist.
 
-### Feature flag policy
+### Feature Flag Policy
 
-- Flag nhạy cảm cần approval độc lập.
-- Production percentage có giới hạn.
-- Cohort/tenant phải nằm trong allowlist.
-- Flag có owner và expiry/cleanup date.
-- Thay đổi flag được ghi audit.
-- Không cho flag bypass authorization hoặc security control.
+- Sensitive flags require independent approval.
+- Production percentages have upper bounds.
+- Cohorts/tenants must be on the allowlist.
+- Flags have an owner and an expiry/cleanup date.
+- Flag changes are audited.
+- Disallow flags that bypass authorization or security controls.
 
-Policy-as-code phải được enforce ở control plane. Một file YAML mô tả policy nhưng không có admission/controller thực thi thì chưa tạo ra ranh giới bảo vệ.
+Policy-as-code must be enforced at the control plane. A YAML file describing a policy without an admission controller or validator enforcing it does not establish a protective boundary.
 
-## 11. Approval scope phải khớp với action
+## 11. Approval Scope Must Match the Action
 
-Approval không nên chỉ ghi “đã duyệt release”. Nó cần xác định:
+An approval should not simply state "release approved." It must specify:
 
-- Release ID và artifact digest.
-- Service, environment, cluster và namespace.
+- Release ID and artifact digest.
+- Service, environment, cluster, and namespace.
 - Config revision/secret reference metadata.
-- Traffic route và maximum weight.
-- Feature flag key, cohort và percentage.
-- Thời gian hiệu lực.
-- Health/business gate bắt buộc.
-- Rollback target và data compatibility.
+- Traffic route and maximum weight.
+- Feature flag key, cohort, and percentage.
+- Validity window.
+- Required health/business gates.
+- Rollback target and data compatibility.
 
-Nếu approver duyệt Canary 10% nhưng controller được phép tăng 100%, approval scope và execution permission không khớp. Cần giới hạn cả hai phía: approval không cấp vượt quyền, và controller không thể thực hiện vượt phạm vi approval.
+If an approver approves 10% Canary while the controller is permitted to raise it to 100%, the approval scope and execution permissions do not match. Constrain both sides: approvals must not grant beyond permissions, and controllers must not execute beyond the approval scope.
 
-### 11.1. Chống thay đổi sau approval
+### 11.1. Preventing Post-Approval Changes
 
-Trước khi thực thi:
+Before executing:
 
-1. Đọc release manifest bất biến.
-2. Xác minh artifact digest và config revision.
-3. Xác minh approval còn hiệu lực.
-4. Xác minh target environment và resource scope.
-5. Kiểm tra policy version và guardrail hiện tại.
-6. Thực thi đúng action đã được duyệt.
-7. Ghi actual state và kết quả.
+1. Read the immutable release manifest.
+2. Verify the artifact digest and config revision.
+3. Verify the approval has not expired.
+4. Verify the target environment and resource scope.
+5. Check the current policy version and guardrails.
+6. Execute only the exact approved action.
+7. Record the actual state and outcome.
 
-Nếu digest, target, route, flag percentage hoặc policy thay đổi, yêu cầu revalidation hoặc approval mới theo policy.
+If the digest, target, route, flag percentage, or policy changes, require revalidation or a new approval according to policy.
 
-## 12. Break-glass và quyền khẩn cấp
+## 12. Break-Glass and Emergency Permissions
 
-Break-glass dành cho incident khi quy trình bình thường không đáp ứng thời gian xử lý. Không dùng nó như một tài khoản admin dự phòng thường trực.
+Break-glass is intended for incidents when normal processes cannot meet response time requirements. Do not use it as a permanent backup admin account.
 
-Một quy trình break-glass cần:
+A break-glass process requires:
 
-- Identity cá nhân có thể truy vết.
+- Traceable individual identity.
 - MFA/strong authentication.
-- Incident ID và lý do.
-- Scope/resource/action cụ thể.
-- Thời hạn ngắn, tự hết hạn.
-- Audit log được lưu ngoài phạm vi quyền của người thao tác.
-- Thông báo cho incident commander/security owner.
-- Hậu kiểm độc lập.
-- Thu hồi credential/quyền ngay sau incident.
+- Incident ID and justification.
+- Specific scope/resource/action.
+- Short lifetime with automatic expiration.
+- Audit logs stored outside the operator's control.
+- Notification to the incident commander/security owner.
+- Independent post-incident review.
+- Immediate revocation of credentials/permissions after the incident.
 
-Ví dụ, operator có thể cần route traffic về stable trong một incident. Cấp quyền route-back tới backend đã biết, không cấp quyền sửa mọi route, IAM hoặc feature flag toàn tổ chức.
+For example, an operator may need to route traffic back to stable during an incident. Grant route-back permission to a known backend rather than permission to edit all routes, IAM, or organization-wide feature flags.
 
-## 13. Audit trail và quan sát quyền
+## 13. Audit Trails and Permission Observability
 
-Mỗi action quan trọng cần ghi:
+Every critical action must record:
 
-- Actor (user hoặc workload identity).
-- Action và resource.
+- Actor (user or workload identity).
+- Action and resource.
 - Environment, cluster, namespace/project.
-- Release ID và artifact digest.
-- Config revision, route weight hoặc flag revision.
-- Approval ID, approver và expiry.
-- Policy version và kết quả authorization.
-- Timestamp, request ID và execution result.
-- Lý do pause, abort, override hoặc break-glass.
+- Release ID and artifact digest.
+- Config revision, route weight, or flag revision.
+- Approval ID, approver, and expiry.
+- Policy version and authorization decision.
+- Timestamp, request ID, and execution result.
+- Reason for pause, abort, override, or break-glass.
 
-Không ghi secret value, token hoặc payload nhạy cảm. Audit log nên append-only hoặc được lưu ở hệ thống mà deploy identity không có quyền sửa/xóa.
+Do not log secret values, tokens, or sensitive payloads. Audit logs should be append-only or stored in a system where the deploy identity cannot modify or delete them.
 
-### 13.1. Alert về quyền bất thường
+### 13.1. Alerts for Anomalous Permissions
 
-Thiết lập cảnh báo cho:
+Configure alerts for:
 
-- Role/RoleBinding/ClusterRoleBinding mới hoặc thay đổi.
-- Service account được cấp quyền rộng bất thường.
-- Deployment đổi serviceAccountName hoặc security context.
-- Image ngoài registry allowlist.
-- HTTPRoute đổi hostname/backend/parentRef ngoài kế hoạch.
-- Canary weight vượt maximum.
-- Flag production nhạy cảm bật ngoài change window.
-- OIDC token từ branch/workflow không tin cậy.
-- Thao tác break-glass hoặc audit logging bị gián đoạn.
+- New or modified Role/RoleBinding/ClusterRoleBinding objects.
+- Service accounts granted unusually broad permissions.
+- Deployments changing `serviceAccountName` or security context.
+- Images from outside the allowlisted registry.
+- HTTPRoute changing hostname/backend/parentRef unexpectedly.
+- Canary weight exceeding the maximum.
+- Sensitive production flags enabled outside change windows.
+- OIDC tokens from untrusted branches/workflows.
+- Break-glass actions or interrupted audit logging.
 
-## 14. Kiểm tra quyền trước và sau khi triển khai
+## 14. Pre- and Post-Deployment Permission Verification
 
-### 14.1. Kubernetes authorization test
+### 14.1. Kubernetes Authorization Tests
 
-Có thể dùng kubectl auth can-i để xác minh một identity được phép thực hiện action:
+You can use `kubectl auth can-i` to verify whether an identity is permitted to perform an action:
 
 ~~~bash
 kubectl auth can-i patch deployments/orders-api \
@@ -496,129 +496,129 @@ kubectl auth can-i patch httproutes.gateway.networking.k8s.io/orders-api \
   --as system:serviceaccount:production:orders-traffic-controller
 ~~~
 
-Kết quả mong muốn theo thiết kế:
+Expected results by design:
 
-- Deployment controller có thể patch đúng Deployment được giao.
-- Deployment controller không đọc Secret nếu không có nhu cầu.
-- Traffic controller có thể patch đúng HTTPRoute được giao.
-- Cả hai identity không có quyền quản trị cluster hoặc sửa RBAC.
+- The deployment controller can patch only its assigned Deployment.
+- The deployment controller cannot read Secrets if it has no need to.
+- The traffic controller can patch only its assigned HTTPRoute.
+- Neither identity has cluster-admin permissions or permission to modify RBAC.
 
-Lưu ý: lệnh can-i kiểm tra authorization ở lớp RBAC/authorizer; nó không chứng minh admission policy sẽ chấp nhận object, không kiểm tra field-level business rule và không xác nhận release approval. Cần test cả positive và negative path ở môi trường staging.
+Note: `can-i` checks authorization at the RBAC/authorizer layer; it does not prove an admission policy will accept the object, does not check field-level business rules, and does not validate release approvals. Both positive and negative paths must be tested in staging.
 
-### 14.2. Negative test quan trọng
+### 14.2. Key Negative Tests
 
-- Thử patch Deployment service khác.
-- Thử đổi image sang registry ngoài allowlist.
-- Thử gắn ServiceAccount quyền cao.
-- Thử đọc Secret không thuộc service.
-- Thử đổi hostname/parent Gateway của HTTPRoute.
-- Thử tăng Canary weight vượt maximum.
-- Thử bật flag nhạy cảm không có approval.
-- Thử dùng token hết hạn hoặc từ workflow fork.
-- Thử thực thi khi approval đã hết hạn.
+- Attempt to patch another service's Deployment.
+- Attempt to change the image to a registry outside the allowlist.
+- Attempt to attach a high-privilege ServiceAccount.
+- Attempt to read a Secret not belonging to the service.
+- Attempt to change the hostname/parent Gateway of an HTTPRoute.
+- Attempt to increase Canary weight beyond the maximum.
+- Attempt to enable a sensitive flag without approval.
+- Attempt to use an expired token or one from a forked workflow.
+- Attempt to execute after an approval has expired.
 
-Một policy tốt phải từ chối rõ ràng các thao tác vượt phạm vi, đồng thời ghi lại lý do từ chối.
+A sound policy must explicitly reject out-of-scope operations while recording the reason for rejection.
 
-## 15. Áp dụng quyền tối thiểu theo deployment strategy
+## 15. Applying Least Privilege by Deployment Strategy
 
-| Chiến lược | Quyền deploy | Quyền traffic | Quyền feature flag | Gate cần có |
+| Strategy | Deploy Permissions | Traffic Permissions | Feature Flag Permissions | Required Gates |
 | --- | --- | --- | --- | --- |
-| Recreate | Thay workload đúng service; quyền dừng/khởi động theo scope | Có thể cần drain/enable endpoint | Chỉ flag nằm trong release plan | Maintenance window, readiness và recovery |
-| Rolling Update | Patch đúng Deployment và theo dõi rollout | Giữ route stable; chỉ controller được phép thay endpoint nếu cần | Giữ flag tương thích giữa Pod cũ/mới | maxSurge/maxUnavailable, health và compatibility |
-| Blue-Green | Tạo/cập nhật pool candidate đã allowlist | Preview nội bộ, sau đó cutover stable route | Có thể giới hạn flag cho Green/candidate cohort | Candidate health, data compatibility, cutover approval |
-| Canary | Deploy candidate và scale trong range | Tăng weight theo mức đã duyệt | Bật flag theo cohort/percentage đã duyệt | Min sample, observation window và hard guardrail |
+| Recreate | Replace workload for the designated service; scoped stop/start permissions | May need endpoint drain/enable | Only flags in the release plan | Maintenance window, readiness, and recovery |
+| Rolling Update | Patch designated Deployment and monitor rollout | Keep route stable; only controller updates endpoints if needed | Keep flags compatible across old/new Pods | maxSurge/maxUnavailable, health, and compatibility |
+| Blue-Green | Create/update allowlisted candidate pool | Internal preview, then cut over stable route | Can scope flags to Green/candidate cohort | Candidate health, data compatibility, cutover approval |
+| Canary | Deploy candidate and scale within range | Increase weight according to approved steps | Enable flags for approved cohorts/percentages | Min sample, observation window, and hard guardrails |
 
 ### 15.1. Recreate
 
-Quyền dừng và khởi động workload có thể gây downtime. Hạn chế action theo service và maintenance window. Không để pipeline tự thay network policy hoặc database migration ngoài release scope.
+Stopping and starting workloads can cause downtime. Restrict actions by service and maintenance window. Do not allow pipelines to modify network policies or run out-of-scope database migrations.
 
 ### 15.2. Rolling Update
 
-Controller có thể patch Pod template và quan sát rollout. Giới hạn maxSurge/maxUnavailable bằng policy hoặc controller validation; không cho một job tăng đồng thời nhiều workload ngoài kế hoạch.
+The controller can patch the Pod template and observe the rollout. Constrain `maxSurge`/`maxUnavailable` via policy or controller validation; prevent a single job from scaling multiple workloads simultaneously outside the plan.
 
 ### 15.3. Blue-Green
 
-Deploy controller quản lý pool candidate; traffic controller chỉ được preview và cutover giữa hai backend đã đăng ký. Không cấp quyền xóa Blue ngay sau cutover nếu rollback window chưa kết thúc.
+The deploy controller manages the candidate pool; the traffic controller may only preview and cut over between two registered backends. Do not grant permission to delete Blue immediately after cutover while the rollback window is still open.
 
 ### 15.4. Canary
 
-Tách quyền deploy candidate, set route weight và đổi feature flag. Một release có thể được phép deploy candidate nhưng chỉ được route tối đa 10%; muốn tăng thêm cần gate/approval tương ứng. Không dùng flag để mở rộng quyền truy cập dữ liệu hoặc bỏ qua server-side authorization.
+Separate permissions for deploying the candidate, setting route weights, and toggling feature flags. A release may be authorized to deploy a candidate while permitted to route at most 10%; increasing further requires the corresponding gate/approval. Do not use flags to expand data access or bypass server-side authorization.
 
-## 16. Bài thực hành: phân quyền cho một release Canary
+## 16. Hands-On Exercise: Designing Permissions for a Canary Release
 
-### Bối cảnh
+### Scenario
 
-Nhóm phát hành orders-api v3.2.0 lên production:
+The team is releasing `orders-api` v3.2.0 to production:
 
-- Candidate được triển khai trong namespace production.
-- Canary bắt đầu ở 5%, tối đa 25%.
-- Release có flag checkout-v2, chỉ bật cho một cohort test đã duyệt.
-- CI chạy từ fork được phép chạy unit test.
-- GitOps controller đồng bộ desired state.
-- Traffic controller quản lý HTTPRoute orders-api.
+- The candidate is deployed in the `production` namespace.
+- Canary starts at 5%, capped at 25%.
+- The release includes the `checkout-v2` flag, enabled only for an approved test cohort.
+- CI from forks is allowed to run unit tests.
+- A GitOps controller synchronizes desired state.
+- A traffic controller manages the `orders-api` HTTPRoute.
 
-### Nhiệm vụ
+### Tasks
 
-1. Chọn identity cho build, deploy, traffic và flag.
-2. Xác định quyền mỗi identity cần và không cần.
-3. Thiết kế approval scope cho image digest, route weight và flag cohort.
-4. Xác định policy chặn route tới backend không được duyệt.
-5. Xác định vì sao CI từ fork không được nhận production credential.
-6. Viết negative test cho quyền đọc Secret và tăng weight vượt 25%.
+1. Choose identities for build, deploy, traffic, and flags.
+2. Specify what permissions each identity needs and does not need.
+3. Design the approval scope for image digest, route weight, and flag cohort.
+4. Define policies blocking routes to unapproved backends.
+5. Explain why CI from forks must not receive production credentials.
+6. Write negative tests for Secret read access and raising weight above 25%.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-Build runner chỉ đọc source, chạy test và publish artifact vào repository được phép. Release orchestrator xác minh digest và approval. Deployment controller patch đúng Deployment orders-api và không đọc Secret. Traffic controller chỉ patch HTTPRoute orders-api, chỉ chọn stable/candidate Service đã allowlist và không vượt weight 25%. Flag administrator chỉ được thay checkout-v2 trong production và cohort đã duyệt; runtime SDK chỉ đọc/evaluate flag.
+The build runner only reads source, runs tests, and publishes artifacts to an authorized repository. The release orchestrator verifies the digest and approval. The deployment controller patches only Deployment `orders-api` and does not read Secrets. The traffic controller patches only HTTPRoute `orders-api`, selects only allowlisted stable/candidate Services, and cannot exceed a weight of 25%. The flag administrator can modify only `checkout-v2` in production for the approved cohort; the runtime SDK only reads/evaluates flags.
 
-Approval gắn với release ID, digest, namespace, route, maximum weight 25%, flag key, cohort và thời hạn. Admission/controller validation từ chối backend ngoài allowlist, weight 50%, hostname mới hoặc flag nhạy cảm không có approval. Workflow từ fork không thỏa OIDC trust condition nên không nhận production role. Negative test xác minh deployer không đọc Secret và traffic controller không thể vượt maximum weight.
+Approval is bound to the release ID, digest, namespace, route, 25% maximum weight, flag key, cohort, and expiration. Admission/controller validation rejects unallowlisted backends, 50% weight, new hostnames, or sensitive flags lacking approval. Workflows from forks fail OIDC trust conditions and therefore do not receive production roles. Negative tests verify the deployer cannot read Secrets and the traffic controller cannot exceed the maximum weight.
 
-## 17. Checklist least privilege cho release
+## 17. Least-Privilege Release Checklist
 
-### Identity và approval
+### Identity and Approval
 
-- [ ] Build, deploy, traffic, flag và runtime identity được tách.
-- [ ] Người tạo, reviewer và approver có trách nhiệm rõ.
-- [ ] Approval gắn release ID, digest, environment và action scope.
-- [ ] Approval có expiry và bị vô hiệu khi target/digest thay đổi.
-- [ ] Workflow từ fork/branch không tin cậy không nhận production credential.
+- [ ] Build, deploy, traffic, flag, and runtime identities are separated.
+- [ ] Authors, reviewers, and approvers have clear responsibilities.
+- [ ] Approval is bound to release ID, digest, environment, and action scope.
+- [ ] Approval has an expiry and is invalidated if the target/digest changes.
+- [ ] Workflows from untrusted forks/branches do not receive production credentials.
 
-### Workload deployment
+### Workload Deployment
 
-- [ ] Deployer chỉ thao tác đúng namespace và resource.
-- [ ] Không cấp cluster-admin hoặc wildcard.
-- [ ] Image registry/digest và runtime ServiceAccount được allowlist.
-- [ ] Admission/controller validation giới hạn field nhạy cảm.
-- [ ] Deployer không đọc Secret nếu chỉ cần tham chiếu.
-- [ ] Token/credential ngắn hạn và được audit.
+- [ ] The deployer operates only within the designated namespace and resources.
+- [ ] `cluster-admin` or wildcard permissions are not granted.
+- [ ] Image registries/digests and runtime ServiceAccounts are allowlisted.
+- [ ] Admission/controller validation constrains sensitive fields.
+- [ ] The deployer does not read Secrets when only references are needed.
+- [ ] Tokens/credentials are short-lived and audited.
 
-### Traffic routing
+### Traffic Routing
 
-- [ ] Traffic controller tách khỏi deploy controller.
-- [ ] Chỉ route được quản lý mới có thể thay đổi.
-- [ ] Backend, hostname, port và namespace được allowlist.
-- [ ] Canary maximum weight được enforce.
-- [ ] Pause/abort/route-back có điều kiện và audit.
-- [ ] Không xóa stable pool trước khi hết rollback window.
+- [ ] The traffic controller is separated from the deploy controller.
+- [ ] Only managed routes can be modified.
+- [ ] Backends, hostnames, ports, and namespaces are allowlisted.
+- [ ] Maximum Canary weight is enforced.
+- [ ] Pause/abort/route-back have conditions and audit logging.
+- [ ] The stable pool is not deleted before the rollback window ends.
 
-### Feature flag
+### Feature Flags
 
-- [ ] Runtime SDK chỉ có quyền đọc/evaluate.
-- [ ] Admin write được giới hạn theo project/environment/flag.
-- [ ] Flag nhạy cảm cần approval độc lập.
-- [ ] Cohort/percentage/expiry được xác định.
-- [ ] Flag không thay thế authorization.
-- [ ] Có owner, audit và kế hoạch dọn flag.
+- [ ] The runtime SDK has read/evaluate permissions only.
+- [ ] Admin writes are scoped by project/environment/flag.
+- [ ] Sensitive flags require independent approval.
+- [ ] Cohort/percentage/expiry are defined.
+- [ ] Flags do not replace authorization.
+- [ ] Ownership, audit, and a flag cleanup plan exist.
 
-### Kiểm tra và audit
+### Testing and Auditing
 
-- [ ] Có positive và negative authorization test.
-- [ ] RBAC, admission policy và controller validation được kiểm thử.
-- [ ] Audit log nằm ngoài quyền sửa/xóa của deploy identity.
-- [ ] Alert cho quyền bất thường và break-glass.
-- [ ] Đã diễn tập permission denied, approval expiry và route-back.
+- [ ] Positive and negative authorization tests exist.
+- [ ] RBAC, admission policies, and controller validation are tested.
+- [ ] Audit logs are outside the deploy identity's modify/delete permissions.
+- [ ] Alerts exist for anomalous permissions and break-glass usage.
+- [ ] Permission denied, approval expiry, and route-back scenarios have been rehearsed.
 
-## Ghi nhớ
+## Key Takeaways
 
-Triển khai workload, chuyển traffic và đổi feature flag là ba quyền độc lập. Tách identity cho build, deploy, traffic, flag và runtime; giới hạn theo action, resource, environment, target, range, approval và thời hạn. CI runner không cần cluster-admin, deployer không cần đọc mọi Secret, traffic controller không cần sửa RBAC và runtime SDK không cần quyền ghi flag.
+Deploying workloads, shifting traffic, and toggling feature flags are three independent permissions. Separate identities for build, deploy, traffic, flags, and runtime; restrict them by action, resource, environment, target, range, approval, and lifetime. A CI runner does not need `cluster-admin`, a deployer does not need to read every Secret, a traffic controller does not need to modify RBAC, and a runtime SDK does not need flag write access.
 
-Kubernetes RBAC giới hạn API resource và namespace nhưng không tự giới hạn field-level; kết hợp admission policy hoặc controller validation để chặn image, ServiceAccount, backend, hostname và traffic weight ngoài allowlist. Feature flag admin cần scope theo project/environment/key/cohort; flag không thay authorization. Dùng OIDC/credential ngắn hạn, approval gắn release digest, negative tests và audit độc lập. Chỉ cho phép automation thực hiện đúng action đã duyệt và dừng khi policy hoặc health gate không đạt.
+Kubernetes RBAC restricts API resources and namespaces but does not natively enforce field-level constraints; combine it with admission policies or controller validation to block unallowlisted images, ServiceAccounts, backends, hostnames, and traffic weights. Feature flag admins must be scoped by project/environment/key/cohort; flags never replace authorization. Use OIDC/short-lived credentials, approvals bound to release digests, negative tests, and independent audits. Allow automation to execute only approved actions and halt whenever policy or health gates fail.

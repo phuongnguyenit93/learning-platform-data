@@ -1,23 +1,23 @@
-# ClientOptions, cấu hình TLS và HTTP transport
+# ClientOptions, TLS Configuration, and HTTP Transport
 
-Với Spring Vault, một ứng dụng Java có thể đọc KV secrets, gọi Transit encryption hoặc cấp chứng chỉ PKI qua `VaultTemplate`. Tuy nhiên, mọi lời gọi đó vẫn đi qua mạng và phụ thuộc vào **HTTP transport**: kết nối tới Vault có mở được hay không, có tin cậy chứng chỉ máy chủ không, chờ phản hồi trong bao lâu và xử lý thế nào khi mạng bị lỗi.
+With Spring Vault, a Java application can read KV secrets, invoke Transit encryption, or issue PKI certificates through `VaultTemplate`. Every call, however, still traverses the network and depends on the **HTTP transport**: whether a connection to Vault can be opened, whether the server certificate is trusted, how long to wait for a response, and how network failures are handled.
 
-Trong chương **Kiến trúc client** của module **SPRING_VAULT**, ba khái niệm trung tâm là:
+In the **Client Architecture** chapter of **SPRING_VAULT**, three core concepts stand out:
 
-- **`ClientOptions`**: các tham số kết nối cơ bản, đặc biệt connection timeout và read timeout.
-- **`SslConfiguration`**: cấu hình truststore để kiểm tra chứng chỉ TLS của Vault, và keystore nếu client phải trình certificate/private key.
-- **HTTP transport**: thành phần thực thi request thực tế, tích hợp qua `ClientHttpRequestFactory` và API client phù hợp với phiên bản Spring Vault.
+- **`ClientOptions`**: basic connection settings, specifically connection timeout and read timeout.
+- **`SslConfiguration`**: truststore configuration to verify Vault's TLS certificate, and keystore configuration when the client must present a certificate/private key.
+- **HTTP transport**: the component that executes requests, integrated via `ClientHttpRequestFactory` and the client API appropriate for your Spring Vault version.
 
-Mục tiêu bài này là biết cấu hình một client đồng bộ an toàn, hiểu giới hạn timeout/retry, chọn đúng HTTP library, kiểm thử lỗi TLS, và liên hệ phần transport với xác thực workload, token/lease lifecycle, policy của KV, Transit, PKI.
+This lesson aims to teach how to configure a secure synchronous client, understand timeout/retry boundaries, choose the right HTTP library, test TLS failures, and connect transport setup to workload authentication, token/lease lifecycles, and KV, Transit, and PKI policies.
 
-## 1. Phân lớp khi Java gọi Vault
+## 1. Layering when Java calls Vault
 
-`VaultOperations` là interface thao tác Vault; `VaultTemplate` là hiện thực đồng bộ thông dụng. Phía dưới là client HTTP, cấu hình endpoint/TLS/timeout. `ClientAuthentication` và `SessionManager` cung cấp token cho request, trong khi Vault server kiểm tra token và policy.
+`VaultOperations` is the Vault operations interface; `VaultTemplate` is the standard synchronous implementation. Beneath it sits the HTTP client with endpoint, TLS, and timeout configuration. `ClientAuthentication` and `SessionManager` provide tokens for requests, while the Vault server validates tokens and policies.
 
 ```mermaid
 flowchart TB
-    APP["Service Java: KV, Transit, PKI"] --> OPS["VaultOperations / VaultTemplate"]
-    OPS --> CLIENT["VaultClient hoặc RestClient/RestTemplate"]
+    APP["Java Service: KV, Transit, PKI"] --> OPS["VaultOperations / VaultTemplate"]
+    OPS --> CLIENT["VaultClient or RestClient/RestTemplate"]
     CLIENT --> FACTORY["HTTP request factory / HTTP transport"]
     FACTORY --> OPT["ClientOptions: timeout"]
     FACTORY --> SSL["SslConfiguration: truststore/keystore"]
@@ -27,20 +27,20 @@ flowchart TB
     VAULT --> POLICY["Token policy + secrets engines"]
 ```
 
-| Thành phần | Phạm vi trách nhiệm | Không tự thực hiện |
+| Component | Scope of responsibility | Does not handle on its own |
 |---|---|---|
-| `VaultEndpoint` | Scheme, host, port của Vault | Cấu hình CA, quyền hoặc TTL token |
-| `ClientOptions` | Connection/read timeout | Giới hạn tổng thời gian của mọi retry, pool size |
-| `SslConfiguration` | Truststore, keystore và một số tham số TLS | Cấp Vault token hoặc xác định policy |
-| HTTP client / request factory | Kết nối, gửi request, đọc response, quản lý pool/proxy tùy thư viện | Tự làm mới mọi credential hay lease |
-| `SessionManager` | Cung cấp token phiên | Khắc phục lỗi DNS/TLS |
-| `VaultTemplate` | Gọi API Vault và xử lý response | Cấp thêm quyền ngoài Vault policy |
+| `VaultEndpoint` | Vault scheme, host, port | CA configuration, permissions, or token TTL |
+| `ClientOptions` | Connection/read timeouts | Total budget across retries, pool size |
+| `SslConfiguration` | Truststore, keystore, and certain TLS parameters | Supplying Vault tokens or defining policies |
+| HTTP client / request factory | Connecting, sending requests, reading responses, managing pools/proxies per library | Renewing every credential or lease |
+| `SessionManager` | Supplying session tokens | Fixing DNS/TLS failures |
+| `VaultTemplate` | Calling Vault APIs and handling responses | Granting permissions beyond Vault policies |
 
-Một request có thể thất bại trước khi Vault nhận được token (ví dụ lỗi DNS/TLS), hoặc Vault nhận token nhưng từ chối vì policy (`403`). Nhận diện **lỗi thuộc tầng nào** là kỹ năng quan trọng khi vận hành.
+A request can fail before Vault ever receives a token (for example, DNS or TLS errors), or Vault can receive the token and deny it due to policy (`403`). Identifying **which layer failed** is an essential operational skill.
 
-## 2. ClientOptions: connect timeout và read timeout
+## 2. ClientOptions: connect timeout and read timeout
 
-`org.springframework.vault.support.ClientOptions` là lớp cấu hình tham số kết nối. Spring Vault 3.2 và 4.1 đều hỗ trợ hai `Duration`:
+`org.springframework.vault.support.ClientOptions` configures connection parameters. Both Spring Vault 3.2 and 4.1 accept two `Duration` values:
 
 ```java
 import java.time.Duration;
@@ -52,45 +52,45 @@ ClientOptions options = new ClientOptions(
 );
 ```
 
-Theo Javadoc của `ClientOptions`, constructor không tham số dùng mặc định **5 giây cho kết nối** và **15 giây cho đọc**. Đây là mặc định của lớp, không phải SLA của một thao tác Vault đầy đủ; HTTP client bên dưới quyết định việc áp tham số ở từng giai đoạn.
+According to the `ClientOptions` Javadoc, the no-arg constructor defaults to **5 seconds for connect** and **15 seconds for read**. These are class defaults, not an SLA for a full Vault operation; the underlying HTTP client controls how these values apply at each phase.
 
-| Cấu hình | Mục đích | Ví dụ cần quan sát |
+| Setting | Purpose | Examples to observe |
 |---|---|---|
-| `connectionTimeout` | Giới hạn chờ thiết lập kết nối theo cơ chế client | Node không mở TCP, mạng lỗi, port không trả lời |
-| `readTimeout` | Giới hạn chờ đọc response theo cơ chế client | Vault đã nhận request nhưng trả kết quả quá chậm |
-| Pool acquisition timeout | Thời gian chờ mượn một connection từ pool | Pool hết chỗ do nhiều request đồng thời |
-| Deadline tổng của tác vụ | Tổng thời gian cho DNS, login, request, backoff và retry | Request người dùng vượt SLA |
+| `connectionTimeout` | Wait limit for establishing a connection per client mechanism | Node refuses TCP, network drop, unresponsive port |
+| `readTimeout` | Wait limit for reading a response per client mechanism | Vault accepted the request but responds too slowly |
+| Pool acquisition timeout | Time waiting to borrow a connection from a pool | Pool exhausted by high concurrency |
+| Overall task deadline | Total time for DNS, login, request, backoff, and retries | User request exceeds SLA |
 
-**Hai hàng cuối không phải thuộc tính của `ClientOptions`.** Chúng cần được cấu hình ở HTTP client, tầng retry hoặc tầng nghiệp vụ. `readTimeout` cũng không nhất thiết là “thời gian tối đa từ lúc gọi method đến lúc hoàn tất” vì nó có thể áp theo từng lần chờ đọc, tùy transport.
+**The last two rows are not properties of `ClientOptions`.** They must be configured on the HTTP client, retry layer, or business layer. `readTimeout` also is not necessarily “the maximum time from method invocation to completion”, as it may apply per read operation depending on the transport.
 
-### Một lượt gọi gồm những giai đoạn nào?
+### Which stages make up a single call?
 
 ```mermaid
 flowchart LR
     DNS["DNS / endpoint"] --> CON["TCP connect"]
     CON --> TLS["TLS handshake"]
-    TLS --> SEND["Gửi HTTP request"]
-    SEND --> RESP["Chờ / đọc response"]
-    RESP --> MAP["Ánh xạ JSON"]
+    TLS --> SEND["Send HTTP request"]
+    SEND --> RESP["Wait / read response"]
+    RESP --> MAP["Map JSON"]
 ```
 
-Kết nối keep-alive có thể bỏ qua một số bước khi request tiếp theo tái sử dụng socket. Một request có `SessionManager` cũng có thể cần **đăng nhập Vault** trước khi gọi engine; login là thêm một HTTP round trip. Vì vậy, đừng chỉ cộng `connectionTimeout + readTimeout` để dự đoán chắc chắn tổng độ trễ.
+Keep-alive connections can skip several steps when subsequent requests reuse sockets. A request backed by `SessionManager` might also need to **log into Vault** before calling the engine; login adds another HTTP round trip. Therefore, never simply add `connectionTimeout + readTimeout` to predict total latency reliably.
 
-Thời gian chờ nên được quyết định dựa trên mục tiêu độ trễ, vị trí mạng và số đo p95/p99 thực tế. KV read ở startup, Transit encrypt trên đường xử lý giao dịch, PKI issue và thao tác quản trị có thể cần các budget khác nhau.
+Timeout budgets should reflect latency targets, network placement, and real p95/p99 measurements. KV reads at startup, Transit encryption on transaction paths, PKI issuance, and admin operations may warrant different budgets.
 
-## 3. HTTP transport: thư viện nào thực hiện request?
+## 3. HTTP transport: which library executes the request?
 
-Tùy phiên bản, Spring Vault có cách chọn và cấu hình HTTP client khác nhau:
+Depending on the version, Spring Vault selects and configures HTTP clients differently:
 
-| Dòng Spring Vault | Kiến trúc HTTP thường gặp | Điểm mở rộng |
+| Spring Vault line | Common HTTP architecture | Extension point |
 |---|---|---|
-| 3.x | `RestTemplate` với JDK `HttpURLConnection` hoặc Apache Http Components/transport được hỗ trợ theo bản cụ thể | `ClientHttpRequestFactory` |
-| 4.0 | Chuyển dần sang cơ chế `RestClient` | Cần đối chiếu Javadoc đúng bản |
-| 4.1 | `VaultClient` là giao diện Vault HTTP, hỗ trợ JDK `HttpClient`, Apache Http Components, Reactor Netty và Jetty tùy classpath | `VaultClient.Builder`, request factory |
+| 3.x | `RestTemplate` with JDK `HttpURLConnection` or Apache Http Components/supported transports per version | `ClientHttpRequestFactory` |
+| 4.0 | Transitioning toward `RestClient` | Check exact version Javadoc |
+| 4.1 | `VaultClient` as the Vault HTTP interface, supporting JDK `HttpClient`, Apache Http Components, Reactor Netty, and Jetty per classpath | `VaultClient.Builder`, request factory |
 
-**Chọn transport có ý thức.** Việc thêm dependency HTTP client có thể làm thay đổi factory được chọn. Pooling, redirect, proxy, xử lý timeout và TLS context là những tính năng **phụ thuộc transport**.
+**Choose your transport intentionally.** Adding an HTTP client dependency can change which factory is selected. Pooling, redirects, proxies, timeout handling, and TLS contexts are **transport-dependent features**.
 
-Với Maven, nếu cần Apache Http Components 5 để dùng cấu hình SSL chuyên biệt của Spring Vault, thêm dependency:
+With Maven, if Apache Http Components 5 is needed for Spring Vault's specialized SSL configuration, add the dependency:
 
 ```xml
 <dependency>
@@ -99,11 +99,11 @@ Với Maven, nếu cần Apache Http Components 5 để dùng cấu hình SSL ch
 </dependency>
 ```
 
-Để BOM phù hợp với Spring Vault quản lý phiên bản dependency. Không tùy ý thêm hàng loạt thư viện HTTP để dự phòng. **Theo tài liệu Spring Vault 4.1, `SslConfiguration` chỉ được áp dụng qua cơ chế client hỗ trợ khi Apache Http Components hiện diện**; nếu không, hãy kiểm tra rõ transport và SSL context mà client thực sự sử dụng.
+Let the BOM aligned with Spring Vault manage dependency versions. Do not pile on multiple HTTP libraries “just in case”. **Per Spring Vault 4.1 documentation, `SslConfiguration` is applied via supported client wiring only when Apache Http Components is present**; otherwise, explicitly verify the transport and SSL context actually used by the client.
 
-### Lắp ghép transport bằng request factory
+### Wiring the transport with a request factory
 
-Ví dụ sử dụng API Spring Vault 3.x:
+Example using Spring Vault 3.x APIs:
 
 ```java
 import java.time.Duration;
@@ -124,7 +124,7 @@ public final class VaultTransportFactory {
         ClientOptions options = new ClientOptions(
             Duration.ofSeconds(3), Duration.ofSeconds(10));
 
-        // Dùng CA được JVM tin cậy; với CA nội bộ xem phần 4.
+        // Uses JVM-trusted CAs; for internal CAs see section 4.
         SslConfiguration ssl = SslConfiguration.unconfigured();
         ClientHttpRequestFactory factory =
             ClientHttpRequestFactoryFactory.create(options, ssl);
@@ -134,7 +134,7 @@ public final class VaultTransportFactory {
         endpoint.setScheme("https");
 
         String token = Objects.requireNonNull(
-            System.getenv("VAULT_TOKEN"), "Thiếu token của bài lab");
+            System.getenv("VAULT_TOKEN"), "Missing lab token");
         SessionManager sessions = new SimpleSessionManager(
             new TokenAuthentication(token));
 
@@ -143,9 +143,9 @@ public final class VaultTransportFactory {
 }
 ```
 
-Đây là **ví dụ học cách ghép thành phần**, dùng token tĩnh chỉ cho môi trường lab; workload production nên xác thực bằng danh tính Kubernetes, AppRole hoặc auth method phù hợp. Ở Spring Vault 4.1, constructor `VaultTemplate(endpoint, factory, sessions)` đã được đánh dấu deprecated để chuyển sang `VaultClient`.
+This is a **component-wiring learning example**, using a static token strictly for lab environments; production workloads should authenticate via Kubernetes identity, AppRole, or an appropriate auth method. In Spring Vault 4.1, the `VaultTemplate(endpoint, factory, sessions)` constructor is deprecated in favor of `VaultClient`.
 
-Ví dụ kiểu API trong Spring Vault 4.1, giả định ba biến `endpoint`, `factory`, `sessions` đã tạo:
+Spring Vault 4.1 API style example, assuming `endpoint`, `factory`, and `sessions` are already created:
 
 ```java
 import org.springframework.vault.client.VaultClient;
@@ -159,15 +159,15 @@ VaultClient client = VaultClient.builder()
 VaultTemplate template = new VaultTemplate(client, sessions);
 ```
 
-Những adapter KV, Transit, PKI phía trên chỉ cần `VaultOperations`. Chúng không phải biết transport đang là Apache, JDK hay thư viện khác, miễn client được cấu hình đúng.
+KV, Transit, and PKI adapters above only need `VaultOperations`. They do not need to know whether the transport is Apache, JDK, or another library, as long as the client is configured correctly.
 
-## 4. TLS: truststore, keystore và danh tính workload
+## 4. TLS: truststore, keystore, and workload identity
 
-Mọi request Vault mang token hoặc dữ liệu bí mật phải được bảo vệ trên đường truyền. Trong môi trường thật, dùng **HTTPS**, kiểm tra chuỗi chứng chỉ và tên máy chủ. Đừng bỏ qua xác minh certificate chỉ để hết lỗi kết nối.
+Every Vault request carrying tokens or secret data must be protected in transit. In real environments, use **HTTPS**, verify certificate chains, and check hostnames. Never skip certificate verification just to make connection errors go away.
 
-### 4.1. Truststore để tin cậy Vault server
+### 4.1. Truststore to trust the Vault server
 
-**Truststore** chứa CA/chứng chỉ mà Java client tin cậy khi Vault hoặc reverse proxy trình server certificate. Nếu Vault dùng CA công khai có trong JDK truststore, bạn có thể không cần file riêng. Với CA nội bộ, hãy cung cấp CA bundle/truststore phù hợp.
+The **truststore** holds CAs/certificates that the Java client trusts when Vault or a reverse proxy presents its server certificate. If Vault uses a public CA already in the JDK truststore, a separate file may not be needed. For internal CAs, provide an appropriate CA bundle or truststore.
 
 ```text
 Java client                                  Vault / LB
@@ -175,15 +175,15 @@ Java client                                  Vault / LB
     | ---------- TLS ClientHello -------------> |
     | <--------- Server certificate chain ----- |
     |                                            |
-    | Kiểm tra CA chain, thời hạn, hostname/SAN |
+    | Verify CA chain, validity, hostname/SAN    |
     |                                            |
-    | ====== Kết nối HTTPS sau xác minh ======= |
+    | ====== HTTPS connection verified ========= |
     | ------- X-Vault-Token + HTTP request ----> |
 ```
 
-Nếu client gọi `https://vault.service.internal:8200`, certificate phải hợp lệ cho hostname `vault.service.internal` (thông thường qua Subject Alternative Name). Không vô hiệu hóa hostname verification, không trust-all certificate và không ép client đi HTTPS qua một proxy không thuộc trust boundary.
+If the client calls `https://vault.service.internal:8200`, the certificate must be valid for `vault.service.internal` (typically via Subject Alternative Name). Never disable hostname verification, trust all certificates, or route HTTPS through an untrusted proxy.
 
-Ví dụ cấu hình truststore:
+Example truststore configuration:
 
 ```java
 import java.util.Objects;
@@ -193,7 +193,7 @@ import org.springframework.vault.support.SslConfiguration;
 
 String trustStorePassword = Objects.requireNonNull(
     System.getenv("VAULT_TRUSTSTORE_PASSWORD"),
-    "Thiếu password truststore"
+    "Missing truststore password"
 );
 
 SslConfiguration ssl = SslConfiguration.forTrustStore(
@@ -202,9 +202,9 @@ SslConfiguration ssl = SslConfiguration.forTrustStore(
 );
 ```
 
-Ví dụ giả định file đã tồn tại và keystore type tương thích với runtime; trong ứng dụng thực tế, cần xác minh PKCS12/JKS, quyền truy cập file, rotation và cách Apache HTTP client nạp `SslConfiguration`. Thay đổi một file truststore trên đĩa **không bảo đảm** connection pool/SSL context đang dùng tự nạp lại.
+This assumes the file exists and the keystore type matches the runtime; in production applications, verify PKCS12/JKS format, file permissions, rotation, and how the Apache HTTP client loads `SslConfiguration`. Replacing a truststore file on disk **does not guarantee** an active connection pool or SSL context reloads automatically.
 
-Nếu hệ thống phân phối CA dưới định dạng PEM, Spring Vault hỗ trợ cấu hình truststore từ PEM:
+If your platform distributes the CA in PEM format, Spring Vault supports configuring a truststore from PEM:
 
 ```java
 import org.springframework.core.io.FileSystemResource;
@@ -218,20 +218,20 @@ KeyStoreConfiguration ca = KeyStoreConfiguration
 SslConfiguration pemTls = SslConfiguration.forTrustStore(ca);
 ```
 
-CA bundle này cần sẵn sàng **trước lần kết nối Vault đầu tiên**; không thể phụ thuộc vào việc tải CA từ chính một request HTTPS mà nó cần xác minh.
+This CA bundle must be available **before the first connection to Vault**; it cannot depend on fetching the CA over the very HTTPS connection it is supposed to verify.
 
-### 4.2. Keystore khi client có certificate
+### 4.2. Keystore when the client presents a certificate
 
-**Keystore** có thể chứa private key và client certificate để đáp ứng **mutual TLS (mTLS)**. Nó khác truststore:
+A **keystore** can hold a private key and client certificate for **mutual TLS (mTLS)**. It differs from a truststore:
 
-| Kho TLS | Chứa gì? | Dùng để làm gì? |
+| TLS store | Contains | Used for |
 |---|---|---|
-| Truststore | CA hoặc certificate tin cậy | Kiểm tra server certificate |
-| Keystore | Client certificate và private key (khi có) | Trình chứng chỉ client trong TLS handshake |
+| Truststore | Trusted CAs or certificates | Verifying the server certificate |
+| Keystore | Client certificate and private key (when applicable) | Presenting a client certificate during TLS handshake |
 
-Môi trường dùng **Kubernetes/AppRole authentication** thường chỉ cần kiểm tra server TLS và dùng credential của workload để đăng nhập Vault, không nhất thiết phải có client certificate. Nếu bật Vault `cert` auth method, certificate của client có thể là bằng chứng đăng nhập để Vault cấp token. **TLS client identity và Vault token/policy vẫn là các lớp riêng.**
+Environments using **Kubernetes/AppRole authentication** typically only verify server TLS and use workload credentials to log into Vault, without requiring a client TLS certificate. If Vault's `cert` auth method is enabled, the client certificate can serve as login proof for Vault to issue a token. **TLS client identity and Vault token/policy remain separate layers.**
 
-Ví dụ cấu hình hai kho:
+Example configuring both stores:
 
 ```java
 import org.springframework.core.io.FileSystemResource;
@@ -245,25 +245,25 @@ SslConfiguration mtls = SslConfiguration.create(
 );
 ```
 
-Trong môi trường thật, kiểm tra biến môi trường/password không rỗng, giữ private key ngoài log/repository, giới hạn quyền file và làm rõ cơ chế cập nhật TLS context sau rotation. Với Spring Vault 4.1, hãy kiểm tra Apache Http Components có trên classpath nếu dựa vào `SslConfiguration` của Spring Vault.
+In production, verify environment variables/passwords are non-empty, keep private keys out of logs and repositories, restrict file permissions, and clarify how the TLS context refreshes after rotation. With Spring Vault 4.1, verify Apache Http Components is on the classpath when relying on Spring Vault's `SslConfiguration`.
 
-### 4.3. Cấu hình toàn JVM hay chỉ cho Vault?
+### 4.3. JVM-wide configuration or Vault-specific?
 
-Java cho phép cấu hình hệ thống qua `javax.net.ssl.trustStore` hoặc truststore của JVM. Cách này có thể tác động tới nhiều HTTP client khác trong cùng tiến trình. `SslConfiguration` giúp mô tả TLS **riêng cho Vault client**, khi transport áp dụng nó đúng cách. Không nên thay truststore toàn cục mà không xét các kết nối khác của ứng dụng.
+Java allows process-wide configuration via `javax.net.ssl.trustStore` or the JVM truststore. That affects other HTTP clients in the same process. `SslConfiguration` defines TLS **specifically for the Vault client**, when applied properly by the transport. Avoid altering the global truststore without evaluating the impact on the application's other connections.
 
-Các giao thức TLS/cipher suites có thể được giới hạn thông qua `SslConfiguration` hoặc API HTTP client tương ứng, nhưng nên dựa trên chính sách bảo mật và khả năng hỗ trợ hai phía. Đừng chọn giao thức yếu hoặc tắt certificate verification chỉ để qua được một bài test.
+TLS protocols and cipher suites can be constrained via `SslConfiguration` or the HTTP client API, guided by security policy and mutual compatibility. Never enable weak protocols or disable certificate verification just to pass a test.
 
-## 5. Cấu hình bằng Spring Cloud Vault
+## 5. Configuring with Spring Cloud Vault
 
-Nếu dùng Spring Cloud Vault auto-configuration, ưu tiên properties tương ứng phiên bản đang chạy. Ví dụ kết nối Vault qua DNS nội bộ, xác thực Kubernetes và truststore PKCS12:
+When using Spring Cloud Vault auto-configuration, prefer the properties matching your running version. Example connecting to Vault via internal DNS, Kubernetes auth, and a PKCS12 truststore:
 
 ```yaml
 spring:
   cloud:
     vault:
       uri: https://vault.service.internal:8200
-      connection-timeout: 3000    # mili giây
-      read-timeout: 10000         # mili giây
+      connection-timeout: 3000    # milliseconds
+      read-timeout: 10000         # milliseconds
       authentication: KUBERNETES
       kubernetes:
         role: payments-api
@@ -273,15 +273,15 @@ spring:
         trust-store-password: ${VAULT_TRUSTSTORE_PASSWORD}
 ```
 
-Giá trị `${VAULT_TRUSTSTORE_PASSWORD}` được Spring giải quyết từ biến môi trường hoặc nguồn cấu hình tương ứng; không commit mật khẩu truststore hay Vault token thật vào Git.
+`${VAULT_TRUSTSTORE_PASSWORD}` is resolved by Spring from an environment variable or configuration source; never commit real truststore passwords or Vault tokens to Git.
 
-Các property `connection-timeout` và `read-timeout` trong Spring Cloud Vault là **mili giây**. Tên `uri` quyết định địa chỉ, còn `authentication` và nhóm `kubernetes` quyết định cách có token. Những thông số này không được thay thế cho Vault policy.
+`connection-timeout` and `read-timeout` in Spring Cloud Vault are in **milliseconds**. `uri` determines the address, while `authentication` and `kubernetes` determine how tokens are obtained. None of these replace Vault policies.
 
-Ví dụ giả định role Kubernetes, Vault auth method và CA nội bộ đã được cấu hình đúng. Nếu ứng dụng muốn nạp properties từ Vault qua Spring Boot Config Data, còn cần `spring.config.import` phù hợp; đó là vấn đề khác với việc khởi tạo `VaultOperations` cho service.
+The example assumes the Kubernetes role, Vault auth method, and internal CA are configured properly. If the application also loads properties from Vault via Spring Boot Config Data, `spring.config.import` is needed as well; that is separate from initializing `VaultOperations` for services.
 
-## 6. Pooling, proxy và Vault HA
+## 6. Pooling, proxies, and Vault HA
 
-Một `VaultEndpoint` có thể trỏ tới một DNS/load balancer ổn định, phía sau là nhiều node Vault. HTTP client sẽ kết nối thông qua DNS, proxy, service mesh hoặc LB theo topology thực tế.
+A single `VaultEndpoint` can point to a stable DNS name or load balancer backed by multiple Vault nodes. The HTTP client connects through DNS, proxies, service meshes, or LBs according to the real topology.
 
 ```mermaid
 flowchart LR
@@ -293,104 +293,104 @@ flowchart LR
     B --> HA
 ```
 
-| Chủ đề | Nơi cấu hình | Rủi ro |
+| Topic | Where configured | Risk |
 |---|---|---|
-| Pool tối đa, idle/TTL | HTTP client (Apache/JDK/Netty/Jetty tùy bản) | Cạn socket, chờ connection quá lâu |
-| DNS cache, health check | Hạ tầng, JVM, LB | Gửi request tới node lỗi quá lâu |
-| Redirect khi HA đổi active | Vault, proxy và HTTP client | Gửi token sang host không tin cậy hoặc sai semantics |
-| Keep-alive | HTTP client và LB | Dùng lại socket đã hỏng khi chuyển node |
-| TLS termination | Vault/proxy/service mesh | Plaintext thoát trust boundary hoặc header bị ghi log |
+| Max pool size, idle/TTL | HTTP client (Apache/JDK/Netty/Jetty per version) | Socket exhaustion, long connection waits |
+| DNS cache, health checks | Infrastructure, JVM, LB | Sending requests to a failed node for too long |
+| Redirects when HA changes active node | Vault, proxy, and HTTP client | Forwarding tokens to untrusted hosts or wrong semantics |
+| Keep-alive | HTTP client and LB | Reusing broken sockets across node switches |
+| TLS termination | Vault/proxy/service mesh | Plaintext leaving the trust boundary or logged headers |
 
-**`ClientOptions` không cấu hình pool size hay proxy đầy đủ**. Khi dùng Apache Http Components hay transport khác, cần cấu hình pooling và vòng đời connection bằng API riêng của thư viện ấy. Đừng suy đoán rằng thêm một dependency tự động tạo pool tối ưu cho production.
+**`ClientOptions` does not configure pool sizes or full proxy settings.** When using Apache Http Components or another transport, configure pooling and connection lifecycles using that library's native API. Never assume adding a dependency automatically produces an optimal production pool.
 
-Nếu Vault HA yêu cầu chuyển hướng/forwarding, cần xác minh client xử lý redirect tới host khác như thế nào, nhất là header `X-Vault-Token`. Không mở tự động redirect ngoài các endpoint Vault được phép; không dùng HTTP plaintext cho đường đi qua các mạng không tin cậy.
+If Vault HA requires redirects or forwarding, verify how the client handles redirects to another host, especially the `X-Vault-Token` header. Never allow unrestricted automatic redirects outside authorized Vault endpoints, and never send plaintext HTTP over untrusted networks.
 
-Ngoài ra, **Apache HTTP wire logging có thể lộ token, secret và plaintext trong body request**. Không bật wire logging trên production; với chẩn đoán phải có redaction, phạm vi quyền và thời gian lưu log phù hợp.
+Additionally, **Apache HTTP wire logging can expose tokens, secrets, and plaintext in request bodies**. Never enable wire logging in production; diagnostics must enforce redaction, restricted access, and bounded log retention.
 
-## 7. Timeout và retry phải tuân theo ngữ nghĩa Vault
+## 7. Timeouts and retries must follow Vault semantics
 
-Khi client timeout, không thể luôn khẳng định request chưa tới Vault. Đối với thao tác có side effect, server có thể đã thực thi nhưng response bị mất trên mạng:
+When a client times out, you cannot always assume the request never reached Vault. For operations with side effects, the server may have executed the request while the response was lost in transit:
 
-| API Vault | Cách nghĩ về retry |
+| Vault API | Retry perspective |
 |---|---|
-| KV read hoặc list metadata | Có thể thử lại ngắn khi lỗi tạm thời, với deadline tổng và backoff |
-| KV write | Xem CAS/versioning, tính idempotent và nguy cơ ghi đè |
-| Transit decrypt | Cần giới hạn retry và giữ plaintext khỏi log/trace |
-| Transit encrypt | Xem xét số request, payload và semantics cụ thể trước retry |
-| PKI issue certificate | Timeout có thể xảy ra sau khi chứng chỉ đã được cấp |
-| Create token / dynamic credentials | Retry mù có thể sinh token/lease thứ hai |
+| KV read or metadata list | Can retry briefly on transient errors with an overall deadline and backoff |
+| KV write | Check CAS/versioning, idempotency, and overwrite risk |
+| Transit decrypt | Bound retries and keep plaintext out of logs/traces |
+| Transit encrypt | Consider request volume, payloads, and specific semantics before retrying |
+| PKI issue certificate | Timeout may occur after the certificate has already been issued |
+| Create token / dynamic credentials | Blind retries may generate a second token or lease |
 
-Thiết kế tối thiểu:
+Minimal resilient design:
 
-1. Đặt **connect/read timeout hữu hạn**.
-2. Đo latency thực, số lần retry, pool saturation và lỗi theo loại operation.
-3. Chỉ retry lỗi tạm thời có khả năng phục hồi, với giới hạn số lần và exponential backoff/jitter.
-4. Giữ **deadline của request nghiệp vụ** tách khỏi từng HTTP attempt.
-5. Không retry vô hạn khi bị `403`, sai CA, sai hostname, sai auth role hoặc policy.
-6. Nếu request ghi timeout sau khi đã gửi, xác định được trạng thái phía Vault trước khi phát lại nếu nghiệp vụ cần tính chính xác.
+1. Set **bounded connect/read timeouts**.
+2. Measure actual latency, retry counts, pool saturation, and errors by operation type.
+3. Retry only recoverable transient errors with bounded attempts and exponential backoff/jitter.
+4. Keep the **business request deadline** separate from individual HTTP attempts.
+5. Never retry indefinitely on `403`, bad CA, hostname mismatch, wrong auth role, or policy errors.
+6. If a write request times out after sending, verify server-side state before replaying when correctness matters.
 
-Gia hạn Vault token do `SessionManager` quản lý không phải công việc của HTTP transport. Lease của dynamic credentials và thời hạn chứng chỉ PKI cũng có vòng đời riêng; sửa timeout mạng không tự giải quyết TTL của các tài nguyên này.
+Vault token renewal managed by `SessionManager` is not the HTTP transport's job. Dynamic credential leases and PKI certificate lifetimes also have independent lifecycles; adjusting network timeouts does not address TTLs of those resources.
 
-## 8. Chẩn đoán lỗi theo tầng
+## 8. Diagnosing errors by layer
 
-| Triệu chứng | Giai đoạn | Cách xử lý phù hợp |
+| Symptom | Stage | Appropriate action |
 |---|---|---|
-| DNS không phân giải được Vault | DNS | Kiểm tra `VaultEndpoint` và service discovery |
-| `ConnectException`, connect timeout | TCP | Kiểm tra route, port Vault, network policy và LB |
-| `SSLHandshakeException` / `PKIX path building failed` | TLS trust | Kiểm tra CA chain, truststore, SSL context đang dùng |
-| Hostname/SAN mismatch | TLS verification | Cấp chứng chỉ khớp tên DNS; không tắt hostname check |
-| HTTP `401/403` | Vault auth/authorization | Kiểm tra token TTL, namespace, role, policy và path |
-| HTTP `404` | Vault API | Kiểm tra mount, KV v1/v2, `data/` và namespace |
-| HTTP `429/5xx` | Server/proxy | Backoff/retry có kiểm soát và theo dõi health |
-| Read timeout | Network/Vault latency | Kiểm tra độ trễ, timeout, pool và kết quả side effect |
+| Cannot resolve Vault DNS | DNS | Check `VaultEndpoint` and service discovery |
+| `ConnectException`, connect timeout | TCP | Check routing, Vault port, network policies, and LB |
+| `SSLHandshakeException` / `PKIX path building failed` | TLS trust | Check CA chain, truststore, and active SSL context |
+| Hostname/SAN mismatch | TLS verification | Issue a certificate matching the DNS name; never disable hostname checks |
+| HTTP `401/403` | Vault auth/authorization | Check token TTL, namespace, role, policy, and path |
+| HTTP `404` | Vault API | Check mount, KV v1/v2, `data/`, and namespace |
+| HTTP `429/5xx` | Server/proxy | Controlled backoff/retry and health monitoring |
+| Read timeout | Network/Vault latency | Inspect latency, timeouts, pool, and side-effect outcomes |
 
-**Không biến mọi lỗi thành “không tìm thấy secret”.** Ví dụ `opsForKeyValue("secret", KV_2).get("payments/db")` có thể trả `null` khi path không có dữ liệu theo hợp đồng API, nhưng `403` và lỗi TLS/timeout phải được xử lý riêng.
+**Do not turn every error into “secret not found”.** For instance, `opsForKeyValue("secret", KV_2).get("payments/db")` may return `null` when the path has no data per the API contract, whereas `403` and TLS/timeout failures must be handled separately.
 
-Khi giám sát, nên có metrics của request count, p95/p99 latency, timeout, TLS handshake failures, số kết nối/pool wait và retry count. Tag metrics theo operation có cardinality phù hợp; tránh đặt token, secret path nhạy cảm, plaintext Transit hoặc private key PKI làm label. Không ghi `X-Vault-Token` hay body auth response vào log.
+For monitoring, collect metrics on request counts, p95/p99 latency, timeouts, TLS handshake failures, active/waiting pool connections, and retry counts. Tag metrics by operation with bounded cardinality; avoid placing tokens, sensitive secret paths, Transit plaintext, or PKI private keys in labels. Never log `X-Vault-Token` or full auth response bodies.
 
-## 9. Kiểm thử tích hợp cho TLS và HTTP transport
+## 9. Integration testing for TLS and HTTP transport
 
-Unit test có thể kiểm tra `ClientOptions` giữ đúng `Duration`, nhưng **không chứng minh** HTTP client thực sự timeout hoặc áp truststore. Cần kiểm thử trên Vault dev/test và endpoint giả lập sự cố:
+Unit tests can verify that `ClientOptions` preserves `Duration` values, yet **cannot prove** that the HTTP client actually enforces timeouts or applies the truststore. Test against a dev/test Vault and fault-injecting endpoints:
 
-1. **HTTPS thành công:** Vault test trả certificate được truststore tin cậy, SAN khớp host, token test đọc được KV v2.
-2. **CA không hợp lệ:** thay certificate chain, xác nhận client từ chối trước khi gửi request Vault.
-3. **Sai hostname:** dùng certificate không chứa DNS đang kết nối; xác nhận lỗi xác minh tên.
-4. **Connect timeout:** dùng endpoint test không phản hồi kết nối, đo thời gian lỗi.
-5. **Read timeout:** endpoint chấp nhận request nhưng giữ response, quan sát timeout thực của transport.
-6. **Thiếu quyền:** TLS thành công nhưng token không có `read` trả `403`.
-7. **Pool dưới tải:** chạy nhiều request đồng thời, đo số connection đang dùng/chờ.
-8. **HA failover:** đổi node sau LB, kiểm tra request sau phục hồi đúng; không tự retry lệnh phát hành certificate.
-9. **Rotation truststore:** thay CA/certificate, xác nhận cơ chế reload SSL context và đóng connection cũ theo thiết kế.
-10. **Bảo vệ log:** khẳng định không có Vault token, secret KV, plaintext Transit và private key PKI trong output test.
+1. **Successful HTTPS:** test Vault serves a certificate trusted by the truststore with matching SAN; test token reads KV v2.
+2. **Invalid CA:** swap the certificate chain and verify the client rejects the handshake before sending a Vault request.
+3. **Hostname mismatch:** serve a certificate omitting the target DNS name; confirm hostname verification fails.
+4. **Connect timeout:** point to an unresponsive test endpoint and measure failure time.
+5. **Read timeout:** accept the request at the endpoint and hold the response; verify actual transport timeout.
+6. **Insufficient permissions:** TLS succeeds, but a token lacking `read` receives `403`.
+7. **Pool under load:** send concurrent requests and measure active/waiting connections.
+8. **HA failover:** switch active nodes behind the LB and verify subsequent recovery; never auto-retry certificate issuance blindly.
+9. **Truststore rotation:** replace CA/certificates and verify SSL context reload and stale connection eviction per design.
+10. **Log protection:** assert that Vault tokens, KV secrets, Transit plaintext, and PKI private keys never appear in test output.
 
-Không dùng root token để kiểm tra policy; chuẩn bị danh tính workload và policy tối thiểu riêng cho test. Các test TLS/timeout cần tách với bài test lease của database credentials và token renewal để biết nguyên nhân khi thất bại.
+Never use a root token to test policies; provision dedicated test workload identities and least-privilege policies. Keep TLS/timeout tests separate from database lease and token-renewal tests so failure causes stay unambiguous.
 
-## 10. Bài thực hành: cấu hình payments-api
+## 10. Practice exercise: configuring payments-api
 
-**Bối cảnh:** `payments-api` chạy trên Kubernetes; Vault HA công bố tại `https://vault.service.internal:8200` bằng CA nội bộ. Ứng dụng cần đọc `secret/data/payments/db` và gọi `transit/encrypt/payments`, yêu cầu bảo vệ toàn bộ dữ liệu trên đường truyền.
+**Scenario:** `payments-api` runs on Kubernetes; HA Vault is exposed at `https://vault.service.internal:8200` using an internal CA. The app needs to read `secret/data/payments/db` and call `transit/encrypt/payments`, requiring full in-transit protection.
 
-**Các bước:**
+**Steps:**
 
-1. Cấu hình `ClientOptions` với connect timeout 3 giây và read timeout 10 giây ban đầu; sau đó đo p95/p99 để điều chỉnh.
-2. Tạo truststore chứa CA nội bộ và lắp vào transport có hỗ trợ custom `SslConfiguration`; xác minh hostname.
-3. Cấu hình Kubernetes authentication với service account/role được Vault chấp nhận, dùng `SessionManager` phù hợp TTL.
-4. Cấp policy tối thiểu: `read` ở `secret/data/payments/db` và `update` ở `transit/encrypt/payments`.
-5. Dùng `VaultTemplate` đọc cấu hình và mã hóa dữ liệu thử nghiệm. Không log token hoặc plaintext.
-6. Gây lỗi CA, hostname, mạng, timeout và policy riêng biệt; quan sát cách client phân loại lỗi.
-7. Mô phỏng failover, đo tác động của keep-alive, pool và retry budget trước khi dùng trong production.
+1. Configure `ClientOptions` with an initial 3-second connect timeout and 10-second read timeout; tune later based on p95/p99 measurements.
+2. Build a truststore containing the internal CA and wire it into a transport supporting custom `SslConfiguration`; keep hostname verification enabled.
+3. Configure Kubernetes authentication with a Vault-accepted service account/role and a TTL-appropriate `SessionManager`.
+4. Grant least-privilege policy: `read` on `secret/data/payments/db` and `update` on `transit/encrypt/payments`.
+5. Use `VaultTemplate` to read config and encrypt test data. Never log tokens or plaintext.
+6. Induce CA, hostname, network, timeout, and policy errors separately; observe how the client classifies each failure.
+7. Simulate failover and measure keep-alive, pool, and retry budget behavior before deploying to production.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `ClientOptions` không bảo đảm tổng thời gian gọi Vault bằng tổng connect/read timeout?
-2. Truststore và keystore khác nhau thế nào? Workload dùng Kubernetes auth có bắt buộc phải có client private key TLS không?
-3. Vì sao cần kiểm tra **HTTP transport thực tế** khi cấu hình `SslConfiguration`?
-4. Tại sao lỗi `SSLHandshakeException` không sửa được bằng cách cấp thêm quyền trong Vault policy?
-5. Nếu `VaultTemplate.write(...)` timeout sau khi gửi body, ta có thể khẳng định Vault chưa ghi không?
-6. Vì sao connection pool, proxy và retry cần cấu hình riêng với `ClientOptions`?
+1. Why does `ClientOptions` not guarantee that total Vault call duration equals connect timeout plus read timeout?
+2. How do a truststore and keystore differ? Does a workload using Kubernetes auth necessarily need a client TLS private key?
+3. Why must you test the **actual HTTP transport** when configuring `SslConfiguration`?
+4. Why cannot an `SSLHandshakeException` be fixed by adding permissions to a Vault policy?
+5. If `VaultTemplate.write(...)` times out after sending the body, can you conclude Vault did not perform the write?
+6. Why must connection pools, proxies, and retries be configured separately from `ClientOptions`?
 
-**Ghi nhớ:** `ClientOptions` mô tả timeout cơ bản; `SslConfiguration` mô tả chứng chỉ được tin cậy và danh tính TLS của client; HTTP transport thực thi kết nối. Một client Spring Vault đáng tin cậy cần phối hợp ba phần này với endpoint, authentication theo workload, policy tối thiểu và vòng đời token/lease, đồng thời quan sát rõ lỗi mạng và thao tác có side effect.
+**Key takeaway:** `ClientOptions` describes basic timeouts; `SslConfiguration` describes trusted certificates and client TLS identity; the HTTP transport executes the connection. A reliable Spring Vault client coordinates these three with endpoint routing, workload authentication, least-privilege policies, and token/lease lifecycles, while observing network failures and side-effecting calls carefully.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Vault 4.1 — HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html).
 - [Spring Vault 3.2 — Client Support](https://docs.spring.io/spring-vault/reference/3.2-SNAPSHOT/vault/client-support.html).

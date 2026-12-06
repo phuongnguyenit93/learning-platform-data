@@ -1,23 +1,23 @@
-# Ánh xạ OneToMany đơn hướng qua cột khóa ngoại hoặc bảng liên kết
+# Unidirectional OneToMany Mapping via Foreign Key Column or Join Table
 
-## 1. OneToMany đơn hướng là quan hệ gì?
+## 1. What Is a Unidirectional OneToMany Relationship?
 
-Trong Jakarta Persistence (JPA), `@OneToMany` biểu diễn mối quan hệ **một entity nguồn tham chiếu tới nhiều entity đích**. Khi quan hệ **đơn hướng (unidirectional)**, chỉ lớp nguồn giữ thuộc tính collection; lớp đích không có thuộc tính Java tham chiếu ngược về lớp nguồn.
+In Jakarta Persistence (JPA), `@OneToMany` represents a relationship where **one source entity references many target entities**. When the relationship is **unidirectional**, only the source class holds a collection attribute; the target class has no Java attribute referencing back to the source class.
 
-Ví dụ, một `PurchaseOrder` chứa nhiều `OrderLine`:
+For example, a `PurchaseOrder` contains multiple `OrderLine`s:
 
 ```text
-Mô hình đối tượng Java
+Java Object Model
 
 PurchaseOrder
   id = 42
   lines ─────────────┬─────> OrderLine(id=501, sku="KEYBOARD")
                      └─────> OrderLine(id=502, sku="MOUSE")
 
-OrderLine không khai báo field PurchaseOrder order.
+OrderLine does not declare a field PurchaseOrder order.
 ```
 
-Ở phía Java, ta có:
+On the Java side, we have:
 
 ```java
 @Entity
@@ -31,7 +31,7 @@ public class PurchaseOrder {
 }
 ```
 
-và:
+and:
 
 ```java
 @Entity
@@ -44,18 +44,18 @@ public class OrderLine {
 }
 ```
 
-Quan hệ này là **đơn hướng** vì chỉ có đường truy cập `order.getLines()`. Không thể gọi `line.getOrder()` nếu lớp `OrderLine` không tự khai báo quan hệ ngược.
+This relationship is **unidirectional** because only the `order.getLines()` access path exists. You cannot call `line.getOrder()` if the `OrderLine` class does not declare the reverse relationship.
 
-Điểm dễ nhầm là **đơn hướng chỉ mô tả mô hình Java, chưa quyết định cấu trúc SQL**. Cùng một collection `@OneToMany` có thể được lưu bằng:
+A common point of confusion is that **unidirectional only describes the Java model; it does not determine the SQL structure**. The same `@OneToMany` collection can be persisted using:
 
-1. **Khóa ngoại tại bảng đích**: bảng `order_lines` có cột `purchase_order_id`.
-2. **Bảng liên kết riêng**: bảng `purchase_order_line_links` giữ cặp `(purchase_order_id, order_line_id)`, còn bảng `order_lines` không cần cột FK về đơn hàng.
+1. **A foreign key in the target table**: the `order_lines` table has a `purchase_order_id` column.
+2. **A separate link (join) table**: the `purchase_order_line_links` table holds `(purchase_order_id, order_line_id)` pairs, while `order_lines` needs no FK column pointing to the order.
 
-Hai cách có cùng hướng điều hướng trong Java nhưng khác **schema, SQL ghi liên kết, ràng buộc và chi phí vận hành**.
+Both approaches share the same navigation direction in Java, but differ in **schema, SQL for writing links, constraints, and operational cost**.
 
-## 2. Hai mô hình quan hệ trong cơ sở dữ liệu
+## 2. Two Relationship Models in the Database
 
-### 2.1. Phương án A: khóa ngoại nằm ở bảng con
+### 2.1. Option A: Foreign Key in the Child Table
 
 ```text
 purchase_orders                  order_lines
@@ -68,7 +68,7 @@ purchase_orders                  order_lines
        PK                                       FK -> purchase_orders.id
 ```
 
-Ví dụ DDL PostgreSQL:
+PostgreSQL DDL example:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -90,9 +90,9 @@ CREATE INDEX ix_order_lines_purchase_order_id
     ON order_lines(purchase_order_id);
 ```
 
-Với mô hình này, mỗi `OrderLine` chỉ liên kết tới **tối đa một** `PurchaseOrder` vì trên mỗi hàng con chỉ có một giá trị `purchase_order_id`. Nếu cột là `NOT NULL`, mỗi dòng hàng phải thuộc về một đơn hàng hợp lệ sau khi transaction hoàn tất.
+With this model, each `OrderLine` links to **at most one** `PurchaseOrder` because each child row holds a single `purchase_order_id` value. If the column is `NOT NULL`, every order line must belong to a valid order once the transaction completes.
 
-Khi ứng dụng cần đọc tất cả dòng hàng của đơn 42, SQL có thể là:
+When the application needs to read all lines of order 42, the SQL can be:
 
 ```sql
 SELECT id, purchase_order_id, sku, quantity
@@ -100,9 +100,9 @@ FROM order_lines
 WHERE purchase_order_id = 42;
 ```
 
-**Ưu điểm:** không cần bảng liên kết bổ sung; truy vấn theo FK đơn giản và index dễ dự đoán. **Đánh đổi:** mọi lần gỡ hoặc chuyển liên kết phải sửa cột FK trên chính hàng con; ràng buộc `NOT NULL` có thể làm thao tác “gỡ nhưng vẫn giữ con” không hợp lệ.
+**Pros:** no extra link table needed; querying by FK is simple and indexing is predictable. **Trade-offs:** every unlink or transfer updates the FK column on the child row itself; a `NOT NULL` constraint can make "unlink while keeping child" invalid.
 
-### 2.2. Phương án B: dùng bảng liên kết riêng
+### 2.2. Option B: Using a Separate Link Table
 
 ```text
 purchase_orders         purchase_order_line_links          order_lines
@@ -114,7 +114,7 @@ purchase_orders         purchase_order_line_links          order_lines
 +----+----------+       +-------------------+--------------+ +-----+----------+
 ```
 
-Ví dụ DDL:
+DDL example:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -144,9 +144,9 @@ CREATE TABLE purchase_order_line_links (
 );
 ```
 
-Điểm quan trọng là ràng buộc **`UNIQUE(order_line_id)`**: một dòng hàng không thể được gán cho hai đơn khác nhau qua bảng nối. Nếu bỏ ràng buộc này, schema có thể cho phép nhiều đơn cùng liên kết một dòng, mang ý nghĩa gần với nhiều-nhiều dù phía Java dùng `@OneToMany`. Một số provider có thể tạo unique constraint theo metadata; với schema quản lý bằng migration, phải xác nhận constraint thực tồn tại.
+The key element is the **`UNIQUE(order_line_id)`** constraint: a line cannot be assigned to two different orders through the join table. If you omit this constraint, the schema allows multiple orders to link to the same line, giving many-to-many semantics even though Java uses `@OneToMany`. Some providers may generate a unique constraint from metadata; for migration-managed schemas, verify that the constraint actually exists.
 
-Khi đọc các dòng của đơn 42, truy vấn phải đi qua bảng nối:
+When reading the lines of order 42, the query must go through the join table:
 
 ```sql
 SELECT l.id, l.sku, l.quantity
@@ -156,7 +156,7 @@ JOIN purchase_order_line_links link
 WHERE link.purchase_order_id = 42;
 ```
 
-Gỡ một dòng ra khỏi đơn có thể chỉ xóa **hàng liên kết**:
+Removing a line from the order can delete only the **link row**:
 
 ```sql
 DELETE FROM purchase_order_line_links
@@ -164,30 +164,30 @@ WHERE purchase_order_id = 42
   AND order_line_id = 501;
 ```
 
-Lúc này `order_lines.id = 501` vẫn có thể tồn tại, trừ khi ứng dụng còn yêu cầu xóa entity đích, chẳng hạn qua `orphanRemoval` hoặc thao tác `remove`.
+At this point `order_lines.id = 501` can still exist, unless the application also requests deleting the target entity, such as through `orphanRemoval` or a `remove` operation.
 
-### 2.3. Đối chiếu ý nghĩa
+### 2.3. Comparison of Meaning
 
-| Tiêu chí | FK trong bảng con | Bảng liên kết |
+| Criterion | FK in Child Table | Join Table |
 |---|---|---|
-| Vị trí lưu quan hệ | `order_lines.purchase_order_id` | `purchase_order_line_links(order_id, line_id)` |
-| Số bảng cho một entity cha và một entity con | 2 | 3 |
-| Đọc các con theo cha | Lọc FK trên bảng con | JOIN bảng nối và bảng con |
-| Gỡ con nhưng vẫn giữ hàng con | `UPDATE child SET parent_id=NULL` nếu cho phép | `DELETE` hàng nối |
-| Chuyển con sang cha khác | `UPDATE` FK trên hàng con | Thay cặp liên kết trong bảng nối |
-| Child không có cha | FK `NULL` nếu schema cho phép | Không có hàng liên kết |
-| Ràng buộc child tối đa một cha | Tự nhiên từ một cột FK đơn | Cần bảo đảm unique theo `child_id` |
-| Chi phí SQL/DDL | Ít bảng, cấu trúc trực tiếp | Thêm JOIN, bảng/index và ghi hàng liên kết |
-| Có thể giữ bảng child độc lập khỏi association | Khó hơn nếu child schema thuộc quyền một quan hệ | Có, association nằm ở bảng riêng |
-| Khai báo JPA tiêu biểu | `@OneToMany` + `@JoinColumn` | `@OneToMany` + `@JoinTable` hoặc mapping mặc định |
+| Where relationship is stored | `order_lines.purchase_order_id` | `purchase_order_line_links(order_id, line_id)` |
+| Number of tables for one parent and one child entity | 2 | 3 |
+| Reading children by parent | Filter FK on child table | JOIN join table and child table |
+| Unlinking child while keeping child row | `UPDATE child SET parent_id=NULL` if allowed | `DELETE` link row |
+| Moving child to another parent | `UPDATE` FK on child row | Replace link pair in join table |
+| Child without parent | `NULL` FK if schema allows | No link row |
+| Enforcing at most one parent per child | Natural from single FK column | Requires ensuring uniqueness on `child_id` |
+| SQL/DDL cost | Fewer tables, direct structure | Extra JOIN, table/indexes, and link row writes |
+| Keeping child table independent of association | Harder if child schema is tied to the relationship | Yes, association lives in a separate table |
+| Typical JPA declaration | `@OneToMany` + `@JoinColumn` | `@OneToMany` + `@JoinTable` or default mapping |
 
-**Không nên chọn một phương án chỉ theo số annotation.** Cần xét quyền sở hữu dữ liệu, thao tác gỡ/chuyển liên kết, yêu cầu FK, cấu trúc schema đang tồn tại và mô hình nghiệp vụ.
+**Do not choose an approach merely by counting annotations.** Consider data ownership, unlink/transfer operations, FK requirements, existing schema structure, and the domain model.
 
-## 3. Ánh xạ OneToMany đơn hướng qua cột khóa ngoại
+## 3. Unidirectional OneToMany Mapping via Foreign Key Column
 
-### 3.1. Hai entity và một collection
+### 3.1. Two Entities and One Collection
 
-Ví dụ Java dùng Jakarta Persistence và field access, với một `PurchaseOrder` là nguồn và `OrderLine` là đích.
+Java example using Jakarta Persistence and field access, with `PurchaseOrder` as the source and `OrderLine` as the target.
 
 **`OrderLine.java`**
 
@@ -216,12 +216,12 @@ public class OrderLine {
     private int quantity;
 
     protected OrderLine() {
-        // JPA sử dụng constructor không tham số.
+        // JPA uses the no-arg constructor.
     }
 
     public OrderLine(String sku, int quantity) {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("SKU và số lượng không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU and quantity");
         }
         this.sku = sku;
         this.quantity = quantity;
@@ -241,14 +241,14 @@ public class OrderLine {
 
     public void changeQuantity(int newQuantity) {
         if (newQuantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
         this.quantity = newQuantity;
     }
 }
 ```
 
-Lưu ý rằng **`OrderLine` không có field `PurchaseOrder order`** và cũng không có `@ManyToOne`: đây là yêu cầu quan trọng của ví dụ đơn hướng.
+Note that **`OrderLine` has no `PurchaseOrder order` field** and no `@ManyToOne`: this is a key requirement of the unidirectional example.
 
 **`PurchaseOrder.java`**
 
@@ -292,7 +292,7 @@ public class PurchaseOrder {
 
     public void addLine(OrderLine line) {
         if (line == null) {
-            throw new IllegalArgumentException("Dòng hàng không được null");
+            throw new IllegalArgumentException("Order line must not be null");
         }
         lines.add(line);
     }
@@ -311,20 +311,20 @@ public class PurchaseOrder {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@OneToMany` cho JPA biết `lines` là collection những **entity `OrderLine`**, không phải tập hợp giá trị basic.
-- **Không có `mappedBy`**. Đây là quan hệ đơn hướng; `PurchaseOrder.lines` là phía sở hữu liên kết theo mô hình mapping này.
-- `@JoinColumn(name = "purchase_order_id")` đặt FK **ở bảng `order_lines`**, dù `@JoinColumn` được viết trên field của `PurchaseOrder`.
-- `cascade = PERSIST` lan truyền thao tác persist từ đơn hàng tới những line mới khi phù hợp, giúp tạo cha cùng con trong một đơn vị công việc.
-- `orphanRemoval = true` biểu diễn yêu cầu nghiệp vụ rằng dòng bị gỡ khỏi order thì **không tồn tại độc lập**. Việc gỡ khỏi list có thể dẫn tới xóa entity con tại flush.
-- `getLines()` trả về view chỉ đọc để người gọi thực hiện thay đổi qua `addLine`/`removeLine`. Bản thân JPA vẫn quản lý field collection.
+- `@OneToMany` tells JPA that `lines` is a collection of **`OrderLine` entities**, not a collection of basic values.
+- **There is no `mappedBy`**. This is a unidirectional relationship; `PurchaseOrder.lines` is the side owning the link under this mapping model.
+- `@JoinColumn(name = "purchase_order_id")` places the FK **in the `order_lines` table**, even though `@JoinColumn` is written on a field of `PurchaseOrder`.
+- `cascade = PERSIST` propagates persist operations from the order to new lines when appropriate, helping create parent and children in one unit of work.
+- `orphanRemoval = true` expresses the business rule that a line removed from an order **does not exist independently**. Removing it from the list can result in deleting the child entity upon flush.
+- `getLines()` returns an unmodifiable view so callers perform changes through `addLine`/`removeLine`. JPA itself still manages the collection field.
 
-Trong trường hợp **chỉ muốn cập nhật liên kết và giữ nguyên line sau khi gỡ**, cần bỏ `orphanRemoval = true` và bảo đảm schema có thể cho phép line không có order, hoặc sử dụng mô hình bảng liên kết. Không nên sao chép cấu hình orphanRemoval nếu domain có nhu cầu chuyển line giữa các đơn hàng.
+If you **only want to update the link and keep the line after removal**, remove `orphanRemoval = true` and ensure the schema permits a line without an order, or use a join table model. Do not copy the `orphanRemoval` configuration if the domain needs to move lines between orders.
 
-### 3.2. Vì sao `@JoinColumn` đặt trên cha nhưng FK nằm ở con?
+### 3.2. Why Is `@JoinColumn` Placed on the Parent While the FK Resides on the Child?
 
-`@JoinColumn` mô tả cột SQL dùng để nối hai bảng. Với **unidirectional OneToMany có FK**, cột đó nằm trong **target table** vì một hàng con lưu khóa của hàng cha.
+`@JoinColumn` describes the SQL column used to join the two tables. For a **unidirectional OneToMany with FK**, that column lives in the **target table** because a child row stores the parent row's key.
 
 ```text
 PurchaseOrder.java
@@ -332,18 +332,18 @@ PurchaseOrder.java
     @JoinColumn(name="purchase_order_id")
     List<OrderLine> lines;
                |
-               | ánh xạ
+               | maps
                v
 order_lines.purchase_order_id
                |
                +---- FOREIGN KEY --> purchase_orders.id
 ```
 
-Không cần thêm field `Long purchaseOrderId` vào `OrderLine` chỉ để JPA biết FK. Nếu ứng dụng tự khai báo cả field scalar và quan hệ tới cùng một cột mà không thiết kế rõ writable mapping, có thể gặp lỗi “repeated column” hoặc trạng thái hai thuộc tính không đồng bộ. Đối với ví dụ này, **JPA quản lý FK thông qua collection**.
+You do not need to add a `Long purchaseOrderId` field to `OrderLine` just so JPA knows the FK. If the application declares both a scalar field and a relationship to the same column without designing writable mappings carefully, you may hit a "repeated column" error or out-of-sync states between the two attributes. In this example, **JPA manages the FK through the collection**.
 
-### 3.3. Có thể dùng `nullable=false` không?
+### 3.3. Can `nullable=false` Be Used?
 
-Nếu schema yêu cầu mọi line luôn thuộc một order, ta muốn FK `NOT NULL`:
+If the schema requires every line to always belong to an order, you want a `NOT NULL` FK:
 
 ```java
 @OneToMany(cascade = CascadeType.PERSIST, orphanRemoval = true)
@@ -351,17 +351,17 @@ Nếu schema yêu cầu mọi line luôn thuộc một order, ta muốn FK `NOT 
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Tuy nhiên, với **unidirectional OneToMany qua FK**, cách provider phát SQL khi tạo cha và con có thể gồm `INSERT` line rồi `UPDATE` FK, hoặc một chuỗi lệnh tối ưu khác. Nếu schema `NOT NULL` mà provider thực hiện INSERT line lúc FK chưa có, thao tác có thể thất bại; các provider và phiên bản không bắt buộc phải tạo cùng chuỗi SQL.
+However, with **unidirectional OneToMany via FK**, how the provider emits SQL when creating parent and children may involve an `INSERT` of the line followed by an `UPDATE` of the FK, or another optimized sequence. If the schema is `NOT NULL` and the provider inserts the line while the FK is not yet set, the operation can fail; different providers and versions are not obligated to produce the same SQL sequence.
 
-Điều cần đánh giá là **tính tương thích thực tế giữa chiến lược sinh khóa, thứ tự INSERT/UPDATE, trạng thái nullability và SQL do provider sinh ra**. Trong một số trường hợp, chuyển sang mô hình **hai chiều với `@ManyToOne` sở hữu FK** hoặc đổi thiết kế nguồn lưu trữ sẽ làm thao tác ghi dễ kiểm soát hơn.
+What must be evaluated is **actual compatibility among key generation strategy, INSERT/UPDATE ordering, nullability state, and provider-generated SQL**. In some cases, switching to a **bidirectional model with `@ManyToOne` owning the FK** or changing the persistence design makes write operations easier to control.
 
-Không nên chỉ bỏ ràng buộc `NOT NULL` ở production để “cho ORM chạy” nếu nghiệp vụ thực sự yêu cầu line phải có order. Khi đó phải chọn mapping và kế hoạch ghi dữ liệu thực thi được ràng buộc.
+Do not simply drop the `NOT NULL` constraint in production to "make the ORM run" if business rules truly require a line to have an order. Instead, pick a mapping and write plan that can enforce the constraint.
 
-## 4. Ánh xạ OneToMany đơn hướng qua bảng liên kết
+## 4. Unidirectional OneToMany Mapping via Join Table
 
-### 4.1. Khai báo `@JoinTable` tường minh
+### 4.1. Explicit `@JoinTable` Declaration
 
-Giữ nguyên lớp `OrderLine` ở trên, nhưng dùng một **phương án mapping thay thế** cho collection của `PurchaseOrder`:
+Keeping the `OrderLine` class above unchanged, use an **alternative mapping option** for `PurchaseOrder`'s collection:
 
 ```java
 @OneToMany(
@@ -383,7 +383,7 @@ Giữ nguyên lớp `OrderLine` ở trên, nhưng dùng một **phương án map
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Các import liên quan:
+Relevant imports:
 
 ```java
 import jakarta.persistence.CascadeType;
@@ -392,62 +392,62 @@ import jakarta.persistence.JoinTable;
 import jakarta.persistence.OneToMany;
 ```
 
-Cách đọc:
+How to read it:
 
-- `@JoinTable(name = ...)` chỉ định **bảng chứa các cặp liên kết**, không phải bảng entity `OrderLine`.
-- `joinColumns` chỉ cột FK trong bảng nối **trỏ về nguồn** `PurchaseOrder`.
-- `inverseJoinColumns` chỉ cột FK trong bảng nối **trỏ tới đích** `OrderLine`.
-- `unique = true` ở FK của đích mô tả yêu cầu một line chỉ liên kết một order qua bảng này. Trong môi trường migration, đặt unique constraint thực trong schema để bảo đảm.
-- `orphanRemoval = false` cho phép minh họa rõ ý nghĩa **gỡ một liên kết nhưng không tự xóa entity line**.
+- `@JoinTable(name = ...)` specifies **the table holding link pairs**, not the `OrderLine` entity table.
+- `joinColumns` specifies the FK column in the join table **pointing back to the source** `PurchaseOrder`.
+- `inverseJoinColumns` specifies the FK column in the join table **pointing to the target** `OrderLine`.
+- `unique = true` on the target FK expresses that one line links to at most one order through this table. In migration-managed environments, place the real unique constraint in the schema to enforce it.
+- `orphanRemoval = false` clearly illustrates **removing a link without automatically deleting the line entity**.
 
-Các annotation ở hai phương án **không phải dùng chung trên cùng một field**. Chọn `@JoinColumn` cho FK trực tiếp **hoặc** `@JoinTable` cho bảng nối; đừng lắp cả hai để thử “ưu tiên cách nào” mà không có lý do cụ thể.
+The annotations of the two options **are not meant to be combined on the same field**. Choose `@JoinColumn` for a direct FK **or** `@JoinTable` for a join table; do not attach both to test "which takes precedence" without a specific reason.
 
-### 4.2. Mặc định JPA khi không khai báo `@JoinColumn` hoặc `@JoinTable`
+### 4.2. JPA Default When Neither `@JoinColumn` Nor `@JoinTable` Is Declared
 
-Với một `@OneToMany` **đơn hướng** và không khai báo cách lưu association bằng FK, mô hình JPA mặc định thường dùng **join table**, với tên bảng và tên cột được suy ra theo quy tắc mặc định của provider/spec:
+For a **unidirectional** `@OneToMany` with no declaration specifying FK storage, the default JPA model typically uses a **join table**, with table and column names derived by default provider/spec rules:
 
 ```java
 @OneToMany
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Nhưng **không nên dựa vào tên bảng/cột suy ra** khi đã có schema legacy, migration hoặc yêu cầu naming ổn định. Khai báo `@JoinTable` với tên rõ ràng giúp SQL và DDL dễ đối chiếu. Nếu dự án dùng một naming strategy riêng (ví dụ Hibernate/Spring Boot), tên vật lý có thể chịu ảnh hưởng của strategy đó.
+However, **do not rely on inferred table/column names** when you already have a legacy schema, migrations, or stable naming requirements. Declaring `@JoinTable` with explicit names makes SQL and DDL easy to correlate. If a project uses a custom naming strategy (e.g., Hibernate/Spring Boot), physical names may be affected by that strategy.
 
-Điểm cần nhớ: **`@OneToMany` không mặc nhiên đặt FK trong bảng đích**. Nếu muốn dùng FK trực tiếp trong quan hệ đơn hướng, phải thể hiện cấu hình phù hợp, điển hình `@JoinColumn`.
+Key takeaway: **`@OneToMany` does not place an FK in the target table by default**. If you want a direct FK in a unidirectional relationship, you must supply the corresponding configuration, typically `@JoinColumn`.
 
-### 4.3. Vì sao vẫn là OneToMany dù có join table?
+### 4.3. Why Is It Still OneToMany Despite Having a Join Table?
 
-Sự có mặt của bảng nối **không tự biến quan hệ thành `@ManyToMany`**. Khác biệt nằm ở cardinality và constraint:
+The presence of a join table **does not automatically turn the relationship into `@ManyToMany`**. The difference lies in cardinality and constraints:
 
 ```text
-ONE-TO-MANY qua join table
+ONE-TO-MANY via join table
 
 purchase_order_id    order_line_id
          42                 501
          42                 502
          43                 503
 
-UNIQUE(order_line_id) => line 501 chỉ thuộc tối đa một order.
+UNIQUE(order_line_id) => line 501 belongs to at most one order.
 
 
-MANY-TO-MANY qua join table
+MANY-TO-MANY via join table
 
 student_id           course_id
     1                   10
-    2                   10     (cùng course 10 có nhiều student)
+    2                   10     (same course 10 has multiple students)
     2                   11
 
-UNIQUE(student_id, course_id) ngăn trùng cặp,
-nhưng course_id riêng lẻ không unique.
+UNIQUE(student_id, course_id) prevents duplicate pairs,
+but course_id alone is not unique.
 ```
 
-Với one-to-many, một parent có nhiều child, một child thuộc tối đa một parent thông qua association đó. Với many-to-many, một child có thể được chia sẻ bởi nhiều parent. Khi nhìn vào schema, hãy kiểm tra **unique trên FK của child ở bảng nối** và các quy tắc liên quan, không chỉ nhìn số lượng bảng.
+With one-to-many, one parent has many children, and one child belongs to at most one parent through that association. With many-to-many, one child can be shared by multiple parents. When inspecting a schema, check **uniqueness on the child's FK in the join table** and related rules, not just the number of tables.
 
-## 5. Thêm và đọc entity trong hai mô hình
+## 5. Adding and Reading Entities in Both Models
 
-### 5.1. Tạo order cùng các line
+### 5.1. Creating an Order with Lines
 
-Giả sử `PurchaseOrder` và `OrderLine` đều là entity mới, `PurchaseOrder.lines` có `cascade=PERSIST`:
+Assuming `PurchaseOrder` and `OrderLine` are new entities and `PurchaseOrder.lines` has `cascade=PERSIST`:
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
@@ -467,11 +467,11 @@ try {
 }
 ```
 
-Đoạn mã minh họa Java SE với `EntityManager` mở và transaction `RESOURCE_LOCAL`. Trong Jakarta EE hoặc Spring, giao dịch có thể do runtime quản lý.
+The snippet illustrates Java SE with an open `EntityManager` and a `RESOURCE_LOCAL` transaction. In Jakarta EE or Spring, transactions may be runtime-managed.
 
-Cùng một đoạn Java có thể sinh những dạng SQL khác nhau:
+The same Java code can produce different SQL shapes:
 
-**FK trong bảng con:**
+**FK in the child table:**
 
 ```sql
 INSERT INTO purchase_orders (status) VALUES ('DRAFT');
@@ -481,9 +481,9 @@ INSERT INTO order_lines (sku, quantity, purchase_order_id)
 VALUES ('MOUSE', 2, 42);
 ```
 
-Provider cũng có thể phát `INSERT` con rồi `UPDATE` FK; các câu trên là **SQL diễn giải kết quả mong muốn**, không phải cam kết câu lệnh đúng thứ tự từ mọi JPA provider.
+A provider might also emit child `INSERT`s followed by FK `UPDATE`s; the statements above are **SQL illustrating the intended outcome**, not a guarantee of exact statement ordering across every JPA provider.
 
-**Bảng liên kết:**
+**Join table:**
 
 ```sql
 INSERT INTO purchase_orders (status) VALUES ('DRAFT');
@@ -502,22 +502,22 @@ INSERT INTO purchase_order_line_links (
 ) VALUES (42, 502);
 ```
 
-Các ID `42`, `501` và `502` chỉ là minh họa. Mã Java dùng `@GeneratedValue` nên giá trị thật do database/provider cấp. Bảng liên kết làm tăng số thao tác ghi nhưng tách riêng việc **tạo entity con** khỏi việc **gắn association**.
+The IDs `42`, `501`, and `502` are illustrative only. Because the Java code uses `@GeneratedValue`, real values are supplied by the database/provider. A join table increases write operations but separates **creating child entities** from **attaching the association**.
 
-### 5.2. Đọc collection và lazy loading
+### 5.2. Reading the Collection and Lazy Loading
 
-Đối với `@OneToMany`, fetch mặc định là **`LAZY`** theo JPA. Khi truy vấn `PurchaseOrder`, collection có thể chưa được nạp:
+For `@OneToMany`, the default fetch type is **`LAZY`** per JPA. When querying `PurchaseOrder`, the collection may not be loaded yet:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 42L);
 
-// Việc dùng collection có thể phát SQL để tải các line.
+// Using the collection may emit SQL to load the lines.
 int count = order.getLines().size();
 ```
 
-Tùy provider, đường truy vấn có thể là:
+Depending on the provider, the query path can be:
 
-**FK trực tiếp:**
+**Direct FK:**
 
 ```sql
 SELECT *
@@ -534,13 +534,13 @@ JOIN order_lines l ON l.id = link.order_line_id
 WHERE link.purchase_order_id = 42;
 ```
 
-Cần hiểu rằng `LAZY` là **gợi ý/hợp đồng fetch** của JPA theo semantics tương ứng, không phải bảo đảm rằng mọi thao tác đọc kích thước collection luôn tạo đúng một câu SQL cụ thể. Hành vi còn tùy provider, cache và fetch plan.
+Understand that `LAZY` is a **fetch hint/contract** in JPA with corresponding semantics, not a guarantee that every collection size read executes a single fixed SQL statement. Behavior also depends on provider, caching, and fetch plan.
 
-Nếu service nạp hàng trăm order rồi lần lượt đọc `getLines()`, cả hai mô hình có thể gặp **N+1**. Sự tồn tại của một join table hay FK trực tiếp không tự giải quyết vấn đề fetch. Nên chọn truy vấn theo use case: projection, batch fetching, entity graph, join fetch có kiểm soát và phân trang phù hợp.
+If a service loads hundreds of orders and iterates `getLines()` for each, both models can suffer **N+1**. Having a join table or a direct FK does not by itself solve fetch issues. Choose queries according to use case: projections, batch fetching, entity graphs, controlled join fetches, and appropriate pagination.
 
-### 5.3. Tìm OrderLine không có đường truy cập ngược
+### 5.3. Finding OrderLines Without a Reverse Access Path
 
-Vì entity con không có field `order`, không thể viết JPQL chuẩn dưới dạng:
+Because the child entity has no `order` field, you cannot write standard JPQL such as:
 
 ```jpql
 select l
@@ -548,7 +548,7 @@ from OrderLine l
 where l.order.id = :orderId
 ```
 
-`l.order` không tồn tại trong mô hình Java. Có thể truy cập collection từ entity cha:
+`l.order` does not exist in the Java model. You can access the collection from the parent entity:
 
 ```jpql
 select l
@@ -556,66 +556,66 @@ from PurchaseOrder o join o.lines l
 where o.id = :orderId
 ```
 
-Hoặc viết SQL trực tiếp khi cần lọc theo FK hoặc join table. **Một cột FK nằm trong database không tự tạo thuộc tính Java tương ứng trong lớp đích.**
+Or write SQL directly when filtering by FK or join table. **An FK column existing in the database does not automatically create a corresponding Java property on the target class.**
 
-Đây là một đánh đổi quan trọng: đơn hướng đơn giản khi chỉ cần điều hướng **cha → các con**, nhưng nếu nghiệp vụ thường cần **con → cha**, quan hệ hai chiều có `@ManyToOne` ở con có thể biểu diễn domain thuận tiện hơn.
+This is a key trade-off: unidirectional is simple when you only need **parent → children** navigation, but if business logic frequently needs **child → parent**, a bidirectional relationship with `@ManyToOne` on the child can express the domain more conveniently.
 
-## 6. Thay đổi collection: thêm, gỡ và chuyển liên kết
+## 6. Mutating the Collection: Adding, Removing, and Transferring Links
 
-### 6.1. Thêm một con đã tồn tại
+### 6.1. Adding an Existing Child
 
-Nếu một `OrderLine` đã được lưu và chưa thuộc order nào theo schema, ta có thể thêm vào collection của order đã managed:
+If an `OrderLine` is already persisted and belongs to no order according to the schema, you can add it to the collection of a managed order:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 OrderLine line = em.find(OrderLine.class, lineId);
 
 if (order == null || line == null) {
-    throw new IllegalArgumentException("Không tìm thấy dữ liệu");
+    throw new IllegalArgumentException("Data not found");
 }
 order.addLine(line);
 ```
 
-Khi flush:
+On flush:
 
-- **FK trực tiếp:** JPA có thể cập nhật `order_lines.purchase_order_id`.
-- **Join table:** JPA có thể chèn một row vào bảng liên kết.
+- **Direct FK:** JPA can update `order_lines.purchase_order_id`.
+- **Join table:** JPA can insert a row into the link table.
 
-Nếu line đã thuộc order khác, unique constraint/semantics “một con tối đa một cha” phải được giữ. Với FK trực tiếp, chuyển chủ là đổi giá trị FK; với join table, cần đảm bảo hàng nối cũ được gỡ trước hoặc đồng thời với hàng mới theo cách không vi phạm unique constraint.
+If the line already belongs to another order, the unique constraint / "at most one parent per child" semantics must be preserved. With a direct FK, transferring ownership updates the FK value; with a join table, the old link row must be removed before or alongside inserting the new one without violating the unique constraint.
 
-### 6.2. Gỡ con mà vẫn muốn giữ con
+### 6.2. Removing a Child While Keeping the Child
 
-Giả sử nghiệp vụ chỉ muốn bỏ line khỏi danh sách nhưng giữ bản ghi line để phục hồi hoặc chuyển chủ:
+Suppose business logic only wants to remove a line from the list while keeping the line record for restoration or transfer:
 
 ```java
 order.removeLine(line);
 ```
 
-Điều kiện để thao tác có ý nghĩa “chỉ gỡ liên kết”:
+Conditions for the operation to mean "unlink only":
 
-- **Không bật `orphanRemoval=true`** trên association đó.
-- Nếu dùng FK trực tiếp, cột `purchase_order_id` phải **cho phép null**, hoặc phải gán một owner khác phù hợp thay vì để orphan.
-- Nếu dùng join table, xóa hàng nối vẫn có thể giữ row con nguyên vẹn.
+- **Do not enable `orphanRemoval=true`** on that association.
+- If using a direct FK, the `purchase_order_id` column must **be nullable**, or another valid owner must be assigned rather than leaving it orphaned.
+- If using a join table, deleting the link row can keep the child row intact.
 
-Mô tả SQL:
+SQL depiction:
 
 ```sql
--- FK trực tiếp, khi cột cho phép null:
+-- Direct FK, when column allows null:
 UPDATE order_lines
 SET purchase_order_id = NULL
 WHERE id = 501;
 
--- Bảng liên kết:
+-- Join table:
 DELETE FROM purchase_order_line_links
 WHERE purchase_order_id = 42
   AND order_line_id = 501;
 ```
 
-Đừng nhầm rằng lệnh `List.remove` luôn xóa dòng hàng. Nó chỉ thay đổi collection Java; tác động đến database phụ thuộc association mapping, trạng thái managed, orphan removal, cascade và transaction.
+Do not assume `List.remove` always deletes the line row. It only mutates the Java collection; database impact depends on association mapping, managed state, orphan removal, cascade, and transaction.
 
-### 6.3. Gỡ con và xóa luôn con
+### 6.3. Removing a Child and Deleting the Child Too
 
-Nếu line chỉ có ý nghĩa khi còn thuộc order, cấu hình `orphanRemoval=true` là một cách thể hiện lifecycle ownership:
+If a line only has meaning while belonging to an order, configuring `orphanRemoval=true` is a way to express lifecycle ownership:
 
 ```java
 @OneToMany(orphanRemoval = true)
@@ -623,13 +623,13 @@ Nếu line chỉ có ý nghĩa khi còn thuộc order, cấu hình `orphanRemova
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi gỡ một line được quản lý khỏi collection, JPA có thể đánh dấu line đó để xóa vào thời điểm flush. Với bảng liên kết, provider phải xử lý cả row liên kết lẫn row entity con sao cho tôn trọng FK.
+When removing a managed line from the collection, JPA can mark that line for deletion at flush time. With a join table, the provider must handle both the link row and the child entity row while respecting FKs.
 
-Đây không chỉ là thay đổi association: nó **gắn thay đổi liên kết với việc xóa entity đích**. Chỉ dùng khi domain thật sự muốn xóa line, và lưu ý semantics của orphan removal không dành cho thao tác tự do “gỡ ở cha A rồi gắn ngay sang cha B”. Nếu cần chuyển owner thường xuyên, không nên dựa vào cách đó.
+This is not just an association change: it **couples link removal with deleting the target entity**. Use it only when the domain truly wants to delete the line, and note that orphan removal semantics are not designed for freely "removing from parent A and immediately attaching to parent B." If frequent owner transfers are required, do not rely on that pattern.
 
-### 6.4. Chuyển con từ cha A sang cha B
+### 6.4. Moving a Child from Parent A to Parent B
 
-**FK trực tiếp, không orphan removal:** thường về mặt dữ liệu chỉ cần:
+**Direct FK, without orphan removal:** at the data level, normally all that is needed is:
 
 ```sql
 UPDATE order_lines
@@ -637,43 +637,43 @@ SET purchase_order_id = :newOrderId
 WHERE id = :lineId;
 ```
 
-Nhưng ở Java, hai collection `oldOrder.lines` và `newOrder.lines` có thể đều đang được quản lý. Cần cập nhật một cách nhất quán, tránh để cùng line nằm trong cả hai collection. Khi flush, provider có thể phát SQL riêng cho việc remove và add; **thứ tự và số lần UPDATE không phải bất biến của JPA**. Nếu có yêu cầu chuyển owner thường xuyên và FK `NOT NULL`, quan hệ hai chiều với owning `@ManyToOne` ở child thường có thể biểu đạt một thay đổi FK trực tiếp và rõ ràng hơn.
+In Java, however, both `oldOrder.lines` and `newOrder.lines` collections may currently be managed. Update them consistently to avoid having the same line in both collections. On flush, the provider may emit separate SQL for the removal and addition; **the order and number of UPDATEs are not JPA invariants**. If frequent owner transfers are needed with a `NOT NULL` FK, a bidirectional relationship with an owning `@ManyToOne` on the child can usually express a direct FK change more clearly.
 
-**Join table:** phải xóa liên kết cũ và tạo liên kết mới; constraint `UNIQUE(order_line_id)` giữ quy tắc một owner. Thứ tự SQL có thể quan trọng nếu constraint không deferrable; cần chọn thao tác/service tương thích provider hoặc thực hiện thay đổi join table bằng cơ chế được kiểm soát.
+**Join table:** the old link must be deleted and the new link inserted; the `UNIQUE(order_line_id)` constraint enforces the single-owner rule. SQL ordering can matter if constraints are not deferrable; choose provider-compatible operations/services or perform join-table changes through a controlled mechanism.
 
-**Khi có `orphanRemoval=true`:** không được giả định thao tác chuyển owner là an toàn. Việc gỡ ở parent cũ có thể kích hoạt DELETE child. Hãy chọn mô hình có lifecycle đúng với nghiệp vụ.
+**When `orphanRemoval=true` is enabled:** do not assume an owner transfer is safe. Removing from the old parent may trigger a child DELETE. Pick a model whose lifecycle matches the business rules.
 
-## 7. Cascade và orphanRemoval: hai trách nhiệm khác nhau
+## 7. Cascade and `orphanRemoval`: Two Distinct Responsibilities
 
-`@OneToMany` có hai nhóm cấu hình thường được đặt cạnh nhau nhưng phục vụ mục tiêu riêng.
+`@OneToMany` has two configuration groups that often appear side by side yet serve different goals.
 
-| Cấu hình | Khi nào có tác dụng? | Ảnh hưởng chính |
+| Configuration | When Does It Take Effect? | Primary Impact |
 |---|---|---|
-| `cascade=PERSIST` | Gọi `persist` trên parent có các child mới phù hợp | Lan truyền trạng thái new → managed cho child |
-| `cascade=MERGE` | Gọi `merge` trên parent với graph detached | Sao chép/hợp nhất trạng thái child theo ngữ nghĩa merge |
-| `cascade=REMOVE` | Gọi `remove` trên parent | Lan truyền remove sang child |
-| `cascade=REFRESH` | Gọi `refresh` trên parent | Làm mới trạng thái child |
-| `cascade=DETACH` | Gọi `detach` trên parent | Tách child khỏi persistence context |
-| `cascade=ALL` | Tập hợp các thao tác trên | Lan truyền toàn bộ các loại cascade |
-| `orphanRemoval=true` | Một child bị gỡ khỏi quan hệ sở hữu lifecycle | Child có thể bị xóa dù parent vẫn tồn tại |
+| `cascade=PERSIST` | Calling `persist` on parent with eligible new children | Propagates new → managed state to child |
+| `cascade=MERGE` | Calling `merge` on parent with detached graph | Copies/merges child state per merge semantics |
+| `cascade=REMOVE` | Calling `remove` on parent | Propagates remove to children |
+| `cascade=REFRESH` | Calling `refresh` on parent | Refreshes child state |
+| `cascade=DETACH` | Calling `detach` on parent | Detaches child from persistence context |
+| `cascade=ALL` | Combination of the operations above | Propagates all cascade types |
+| `orphanRemoval=true` | A child is removed from a lifecycle-owning association | Child can be deleted even while parent remains |
 
-Lưu ý ba khác biệt:
+Note three distinctions:
 
-1. **Cascade không quyết định chỗ đặt FK**. Dùng `@JoinColumn` hay `@JoinTable` là quyết định cấu trúc association.
-2. **`cascade=REMOVE` không tự xóa child chỉ vì gọi `collection.remove(child)`**. Nó lan truyền thao tác `remove(parent)`.
-3. **`orphanRemoval` có thể xóa child khi collection bị thay đổi**. Quy tắc này khác với xóa một hàng join table đơn thuần.
+1. **Cascade does not determine where the FK lives.** Choosing `@JoinColumn` vs `@JoinTable` is an association structure decision.
+2. **`cascade=REMOVE` does not automatically delete a child simply by calling `collection.remove(child)`.** It propagates `remove(parent)`.
+3. **`orphanRemoval` can delete a child when the collection is modified.** This rule differs from merely deleting a join-table row.
 
-Ví dụ nghiệp vụ:
+Business examples:
 
-- Xóa một đơn hàng nháp cùng các dòng hàng thuộc sở hữu của nó: `cascade=REMOVE` hoặc `orphanRemoval` có thể phù hợp, tùy thiết kế.
-- Gỡ một ảnh dùng chung giữa các album: không nên xóa entity ảnh nếu nó còn có giá trị độc lập; thậm chí quan hệ thực sự có thể là `ManyToMany`.
-- Quản lý danh sách các line chỉ tồn tại cùng đơn: `orphanRemoval` có thể phù hợp, nhưng phải cân nhắc thao tác gỡ/sửa/chuyển line.
+- Deleting a draft order along with its owned lines: `cascade=REMOVE` or `orphanRemoval` may be suitable, depending on design.
+- Removing a photo shared across albums: do not delete the photo entity if it retains independent value; in fact, the true relationship may be `ManyToMany`.
+- Managing a list of lines that exist only with an order: `orphanRemoval` may be suitable, but line removal, editing, and transfer operations must be considered.
 
-Cấu hình `cascade=ALL` không nên được thêm mặc định chỉ để “dễ lưu”. Nó bao gồm `REMOVE`, có thể xóa các entity đích ngoài mong đợi khi parent bị xóa.
+`cascade=ALL` should not be added by default just to make saving "easier." It includes `REMOVE`, which can unexpectedly delete target entities when the parent is deleted.
 
-## 8. Owning side, `mappedBy` và khác biệt với quan hệ hai chiều
+## 8. Owning Side, `mappedBy`, and Differences from Bidirectional Relationships
 
-### 8.1. OneToMany đơn hướng
+### 8.1. Unidirectional OneToMany
 
 ```java
 @Entity
@@ -685,13 +685,13 @@ public class PurchaseOrder {
 
 @Entity
 public class OrderLine {
-    // Không có thuộc tính PurchaseOrder order.
+    // No PurchaseOrder order attribute.
 }
 ```
 
-Ở đây **collection `PurchaseOrder.lines` sở hữu association**. Do không có quan hệ ngược ở entity con, không có field nào để `mappedBy` tham chiếu.
+Here **the `PurchaseOrder.lines` collection owns the association**. Because there is no reverse relationship on the child entity, there is no field for `mappedBy` to reference.
 
-### 8.2. OneToMany hai chiều
+### 8.2. Bidirectional OneToMany
 
 ```java
 @Entity
@@ -710,57 +710,57 @@ public class OrderLine {
 }
 ```
 
-Ở mô hình hai chiều này:
+In this bidirectional model:
 
-- `OrderLine.order` là **owning side**, ghi FK trên bảng con.
-- `PurchaseOrder.lines` là **inverse side**, được đánh dấu bằng `mappedBy="order"`.
-- Khi thay liên kết, thường phải gọi `line.setOrder(order)` và đồng bộ collection ở cả hai phía.
+- `OrderLine.order` is the **owning side**, writing the FK on the child table.
+- `PurchaseOrder.lines` is the **inverse side**, marked by `mappedBy="order"`.
+- When changing a link, you generally must call `line.setOrder(order)` and synchronize collections on both sides.
 
-Cùng lưu FK trong bảng con, nhưng **vị trí sở hữu ORM association khác nhau**. Đây là lý do không thể sao chép `mappedBy` từ ví dụ hai chiều vào một `@OneToMany` đơn hướng chỉ có collection ở parent.
+Both store the FK in the child table, yet **the ORM association ownership sits in different places**. This is why you cannot copy `mappedBy` from a bidirectional example into a unidirectional `@OneToMany` that only has a collection on the parent.
 
-### 8.3. Khi nào nên chuyển sang hai chiều?
+### 8.3. When Should You Switch to Bidirectional?
 
-Một số tín hiệu:
+Some signals:
 
-- Nhiều use case truy vấn “dòng hàng này thuộc đơn nào?”.
-- Việc chuyển chủ và giữ FK `NOT NULL` xảy ra thường xuyên.
-- Cần kiểm soát rõ SQL gán FK ngay khi persist line.
-- Nghiệp vụ của child cần sử dụng parent trực tiếp.
+- Many use cases ask "which order does this line belong to?".
+- Transferring owners while keeping a `NOT NULL` FK happens frequently.
+- Clear control over SQL setting the FK immediately upon line persistence is needed.
+- Child business logic needs direct access to the parent.
 
-Nếu chỉ duyệt parent → children, không cần truy cập ngược và dữ liệu có vòng đời giản dị, đơn hướng có thể dễ hiểu hơn. Đừng thêm association ngược chỉ để đúng một “mẫu chuẩn” thiếu lý do.
+If you only traverse parent → children, need no reverse access, and data has a simple lifecycle, unidirectional can be easier to understand. Do not add a reverse association just to follow a "standard template" without justification.
 
-## 9. So sánh chi phí SQL và hiệu năng
+## 9. Comparing SQL Cost and Performance
 
-### 9.1. Số bảng và lượt ghi
+### 9.1. Number of Tables and Writes
 
-Trong FK trực tiếp, một hàng `OrderLine` chứa cột owner FK. Khi thay owner, thông thường cần update một hàng con. Với join table, thêm/gỡ association tác động vào bảng liên kết, thường thêm thao tác write và có thể thêm JOIN khi đọc.
+With a direct FK, an `OrderLine` row holds the owner FK column. Changing owner typically updates one child row. With a join table, adding/removing an association touches the link table, generally adding write operations and potentially adding a JOIN on reads.
 
-| Thao tác | FK trực tiếp | Bảng liên kết |
+| Operation | Direct FK | Join Table |
 |---|---|---|
-| Tạo parent | INSERT parent | INSERT parent |
-| Tạo child và liên kết | INSERT child chứa FK hoặc INSERT rồi UPDATE FK | INSERT child, sau đó INSERT link |
-| Đọc children của một parent | SELECT theo FK | SELECT qua link và child |
-| Gỡ liên kết, giữ child | UPDATE FK về NULL/chủ mới | DELETE link |
-| Xóa child | DELETE child (và xử lý quan hệ FK) | DELETE link rồi DELETE child, tùy constraint/SQL |
-| Đổi owner | UPDATE FK | Xóa link cũ, thêm link mới |
-| Index thường cần | FK của child | FK parent, unique/index trên child FK trong link |
+| Create parent | INSERT parent | INSERT parent |
+| Create child and link | INSERT child with FK, or INSERT then UPDATE FK | INSERT child, then INSERT link |
+| Read children of a parent | SELECT by FK | SELECT via link and child |
+| Unlink, keep child | UPDATE FK to NULL/new owner | DELETE link |
+| Delete child | DELETE child (and handle FK links) | DELETE link then DELETE child, depending on constraints/SQL |
+| Change owner | UPDATE FK | Delete old link, insert new link |
+| Indexes usually needed | Child's FK | Parent FK, unique/index on child FK in link |
 
-Đây là hình dạng SQL **thường gặp**, không phải số câu SQL cố định. JPA provider có thể phải recreate một phần join table khi thao tác trên một số kiểu collection (đặc biệt khi không có định danh/cách theo dõi thứ tự phù hợp), hoặc tối ưu batch khác nhau.
+These are **typical** SQL shapes, not a fixed SQL statement count. A JPA provider may need to recreate part of a join table when manipulating certain collection types (especially without suitable identifiers or order tracking), or apply different batch optimizations.
 
-### 9.2. N+1 không phụ thuộc riêng cấu trúc bảng
+### 9.2. N+1 Does Not Depend Solely on Table Structure
 
-Giả sử tải 100 order và duyệt `getLines()` của từng order. Cả hai kiểu ánh xạ đều có thể gây 1 truy vấn order + nhiều truy vấn lấy lines. Tối ưu có thể gồm:
+Suppose you load 100 orders and iterate `getLines()` for each. Both mapping styles can trigger 1 query for orders + many queries for lines. Optimizations can include:
 
-- Truy vấn theo projection nếu chỉ cần aggregate như số line hoặc tổng số lượng.
-- `JOIN FETCH`/entity graph khi kích thước kết quả phù hợp.
-- Batch fetching (tùy provider), hoặc hai bước tải tập ID rồi tải collection cần thiết.
-- Giới hạn lượng order và kích thước collection trước khi render API.
+- Querying via projection if you only need aggregates like line count or total quantity.
+- `JOIN FETCH`/entity graph when result size is suitable.
+- Batch fetching (provider-dependent), or two-step loading of the ID set followed by needed collections.
+- Limiting order count and collection size before rendering API responses.
 
-Không nên dùng `FetchType.EAGER` cho mọi collection với mục tiêu tránh N+1: eager có thể tạo dữ liệu trùng lặp từ JOIN, tăng bộ nhớ và tác động phân trang. **Fetch plan phải gắn với use case**.
+Do not set `FetchType.EAGER` on every collection to avoid N+1: eager loading can produce duplicate row data from JOINs, increase memory usage, and break pagination. **Fetch plans must align with use cases.**
 
-### 9.3. Phân trang với collection
+### 9.3. Pagination with Collections
 
-Ví dụ:
+Example:
 
 ```jpql
 select distinct o
@@ -769,28 +769,28 @@ left join fetch o.lines
 order by o.id
 ```
 
-Nếu áp dụng `setMaxResults(20)` trực tiếp cùng fetch join collection, tùy provider có thể phải phân trang trong bộ nhớ hoặc tạo hiệu năng kém do một order xuất hiện nhiều dòng SQL. Đây không phải điểm khác biệt quyết định giữa FK và join table; nguyên nhân nằm ở **multiplicity của collection JOIN**.
+If you apply `setMaxResults(20)` directly alongside a collection fetch join, depending on the provider, it may paginate in memory or yield poor performance because one order spans multiple SQL rows. This is not a deciding difference between FK and join table; the root cause is the **multiplicity of the collection JOIN**.
 
-Với danh sách lớn, thường nên phân trang parent trước, sau đó lấy các collection cần thiết theo lô, hoặc dùng DTO projection.
+For large lists, usually paginate the parent first, then fetch needed collections in batches, or use DTO projections.
 
-### 9.4. Quan sát SQL thật
+### 9.4. Observing Real SQL
 
-Khi đánh giá phương án, theo dõi:
+When evaluating options, monitor:
 
-1. Bao nhiêu `INSERT/UPDATE/DELETE` phát sinh khi thêm, gỡ, sắp xếp lại collection?
-2. Đọc một parent và 100 child dùng bao nhiêu SQL và row transfer?
-3. Index nào được dùng để lọc theo parent/child? Cơ sở dữ liệu có thực sự dùng index trong execution plan?
-4. Có transaction bị kéo dài vì collection lớn hay provider phải tải toàn bộ để xóa một phần tử?
-5. Có constraint nào khiến một bước cập nhật FK trung gian không hợp lệ?
-6. Khi thay đổi từ 1.000 thành 10.000 children, độ trễ và bộ nhớ tăng như thế nào?
+1. How many `INSERT`/`UPDATE`/`DELETE` statements are emitted when adding, removing, or reordering the collection?
+2. How many SQL queries and row transfers are used to read one parent and 100 children?
+3. Which indexes are used to filter by parent/child? Does the database actually use the index in its execution plan?
+4. Are transactions prolonged because a large collection or provider loads the entire list just to remove one item?
+5. Do constraints make an intermediate FK update step invalid?
+6. How do latency and memory scale from 1,000 to 10,000 children?
 
-Một mô hình có nhiều bảng hơn không mặc định chậm trong mọi trường hợp. Ví dụ nếu “gỡ liên kết nhưng giữ child” là thao tác chính, xóa một hàng join table có thể phù hợp hơn việc đặt FK null trên một hàng child với ràng buộc phức tạp.
+A model with more tables is not slower in every scenario by default. For example, if "unlink while keeping child" is the main operation, deleting a join-table row may fit better than setting an FK null on a child row with complex constraints.
 
-## 10. Collection type, thứ tự và dữ liệu trùng lặp
+## 10. Collection Type, Ordering, and Duplicates
 
-### 10.1. `List` không tự lưu thứ tự bền vững
+### 10.1. `List` Does Not Persist Durable Order by Itself
 
-Một `List<OrderLine>` trong Java có thứ tự ở bộ nhớ, nhưng database không bảo đảm cùng thứ tự khi truy vấn nếu không có cách lưu/sắp xếp:
+A `List<OrderLine>` in Java has an in-memory order, but the database does not guarantee the same order upon query without a mechanism to store or sort it:
 
 ```java
 @OneToMany
@@ -798,7 +798,7 @@ Một `List<OrderLine>` trong Java có thứ tự ở bộ nhớ, nhưng databas
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Nếu thứ tự line là một phần nghiệp vụ, có thể dùng `@OrderColumn`:
+If line order is part of the business rules, `@OrderColumn` can be used:
 
 ```java
 @OneToMany
@@ -811,13 +811,13 @@ Nếu thứ tự line là một phần nghiệp vụ, có thể dùng `@OrderCol
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Với join table, `line_position` thường nằm trong **bảng liên kết**. Với FK trực tiếp, cột thứ tự có thể được đặt ở **bảng child**. Cần đồng bộ DDL với mapping và chú ý chi phí update lại thứ tự khi chèn/xóa ở đầu danh sách lớn.
+With a join table, `line_position` typically resides in the **link table**. With a direct FK, the order column can be placed in the **child table**. Keep DDL synchronized with the mapping and mind the cost of updating positions when inserting/deleting near the beginning of a large list.
 
-`@OrderBy("sku ASC")` khác `@OrderColumn`: `@OrderBy` yêu cầu sắp xếp theo thuộc tính lúc truy vấn, không ghi vị trí độc lập cho thao tác reorder. Không nên chọn annotation dựa trên tên mà bỏ qua ý nghĩa thứ tự.
+`@OrderBy("sku ASC")` differs from `@OrderColumn`: `@OrderBy` requests sorting by a property at query time without persisting an independent position for reordering. Do not pick annotations based on name while ignoring ordering semantics.
 
-### 10.2. `Set` dùng `equals`/`hashCode`
+### 10.2. `Set` Uses `equals`/`hashCode`
 
-Nếu dùng:
+If using:
 
 ```java
 @OneToMany
@@ -825,13 +825,13 @@ Nếu dùng:
 private Set<OrderLine> lines = new HashSet<>();
 ```
 
-thì `add`/`remove` phụ thuộc vào tính bằng nhau và hash của entity. Với ID được sinh sau persist, một `hashCode` dựa trực tiếp trên ID có thể thay đổi khi entity nằm trong `HashSet`, khiến thao tác remove thất bại ngay tại Java.
+then `add`/`remove` depends on entity equality and hashing. With post-persist generated IDs, a `hashCode` based directly on the ID can change while the entity sits in a `HashSet`, causing `remove` to fail right in Java.
 
-Việc dùng `Set` có thể ngăn một số phần tử trùng theo Java equality nhưng **không thay thế unique constraint ở database**. Với join table, ràng buộc unique(child FK) còn có nhiệm vụ bảo đảm cardinality một-nhiều. Khi ID và semantics entity thay đổi theo vòng đời, cần chọn một chính sách equals/hash ổn định hoặc tổ chức code phù hợp.
+Using `Set` can prevent certain duplicates per Java equality, but **does not replace database unique constraints**. With a join table, the `unique(child FK)` constraint also enforces one-to-many cardinality. When IDs and entity semantics change across the lifecycle, choose a stable equals/hash strategy or organize code appropriately.
 
-### 10.3. Không đồng nhất `@ElementCollection` với `@OneToMany`
+### 10.3. Do Not Confuse `@ElementCollection` with `@OneToMany`
 
-`@ElementCollection` dùng cho các **giá trị** như `String` hoặc `@Embeddable`, thường cũng dùng bảng phụ:
+`@ElementCollection` is for **values** such as `String` or `@Embeddable`, which often also use an auxiliary table:
 
 ```java
 @ElementCollection
@@ -843,73 +843,73 @@ Việc dùng `Set` có thể ngăn một số phần tử trùng theo Java equal
 private Set<String> tags = new HashSet<>();
 ```
 
-Nhưng `OrderLine` là **entity có `@Id` và vòng đời riêng**, nên association của nó dùng `@OneToMany`. Không thay `@OneToMany` bằng `@ElementCollection` chỉ để tránh bảng join hoặc vì cả hai đều là collection.
+However, `OrderLine` is an **entity with `@Id` and its own lifecycle**, so its association uses `@OneToMany`. Do not replace `@OneToMany` with `@ElementCollection` just to avoid a join table or because both are collections.
 
-## 11. Ràng buộc dữ liệu và các trường hợp cần cân nhắc
+## 11. Data Constraints and Cases to Consider
 
-### 11.1. Một child có thể bị tham chiếu bởi nhiều parent không?
+### 11.1. Can One Child Be Referenced by Multiple Parents?
 
-Nếu một product catalog được đưa vào nhiều đơn hàng, quan hệ thực tế **không phải `PurchaseOrder → Product` một-nhiều độc quyền**. Một sản phẩm có thể xuất hiện trong nhiều đơn; nên có entity `OrderLine` riêng chứa số lượng, giá chụp tại thời điểm đặt và tham chiếu tới `Product`.
+If a product catalog item is included in multiple orders, the real relationship **is not an exclusive `PurchaseOrder → Product` one-to-many**. One product can appear in many orders; there should be a dedicated `OrderLine` entity storing quantity, price snapshot at order time, and a reference to `Product`.
 
 ```text
 PurchaseOrder 1 ----> OrderLine A ----> Product #10
 PurchaseOrder 2 ----> OrderLine B ----> Product #10
 ```
 
-Mỗi `OrderLine` thuộc một order, nhưng `Product` được chia sẻ. Nếu đặt `@OneToMany` trực tiếp từ `PurchaseOrder` tới `Product` và thêm unique(product_id) trong bảng nối, hệ thống sẽ không thể thêm cùng một sản phẩm vào nhiều đơn. Nếu bỏ unique, cardinality thực tế thành nhiều-nhiều.
+Each `OrderLine` belongs to one order, while `Product` is shared. If you place `@OneToMany` directly from `PurchaseOrder` to `Product` and add `unique(product_id)` in the join table, the system will be unable to add the same product to multiple orders. If you drop unique, the actual cardinality becomes many-to-many.
 
-**Chọn target entity đúng ngữ nghĩa trước khi chọn FK hay join table.**
+**Choose the semantically right target entity before choosing FK vs join table.**
 
-### 11.2. Child có được tồn tại độc lập không?
+### 11.2. Is the Child Allowed to Exist Independently?
 
-- Nếu `OrderLine` chỉ tồn tại cùng `PurchaseOrder`: FK `NOT NULL`, lifecycle ownership và orphan removal có thể phù hợp, cần xem xét SQL khi persist.
-- Nếu `Attachment` có thể được tải lên trước rồi gán vào hồ sơ sau: join table hoặc FK nullable có thể phù hợp.
-- Nếu `Document` được nhiều folder chia sẻ: quan hệ nhiều-nhiều hoặc entity liên kết có thể đúng hơn one-to-many.
-- Nếu association có metadata như `addedAt`, `sortOrder`, `role` và `addedBy`: bảng nối có thể cần trở thành **entity liên kết** thay vì chỉ `@JoinTable`.
+- If `OrderLine` exists only with `PurchaseOrder`: `NOT NULL` FK, lifecycle ownership, and orphan removal may fit, taking care to inspect SQL on persist.
+- If `Attachment` can be uploaded first and attached to a record later: a join table or nullable FK may fit.
+- If `Document` is shared by multiple folders: a many-to-many relationship or an association entity may be more accurate than one-to-many.
+- If the association has metadata like `addedAt`, `sortOrder`, `role`, and `addedBy`: the join table may need to become an **association entity** rather than just `@JoinTable`.
 
-Ví dụ `Folder → Document` chỉ nên là unidirectional OneToMany nếu mỗi document thuộc tối đa một folder trong phạm vi mapping; nếu một document được phép nằm ở nhiều folder, hãy xét `@ManyToMany` hoặc entity `FolderDocument` có định danh và thuộc tính riêng.
+For example, `Folder → Document` should only be a unidirectional OneToMany if each document belongs to at most one folder within the mapping scope; if a document is allowed in multiple folders, consider `@ManyToMany` or a `FolderDocument` entity with its own identity and attributes.
 
-### 11.3. Index và khóa ngoại
+### 11.3. Indexes and Foreign Keys
 
-Đối với FK trực tiếp, index trên `order_lines.purchase_order_id` thường hữu ích khi tìm con theo cha. Đối với join table, khóa chính `(purchase_order_id, order_line_id)` hỗ trợ tìm link theo parent; ràng buộc `UNIQUE(order_line_id)` vừa bảo vệ one-to-many vừa hỗ trợ tìm link theo child.
+For a direct FK, an index on `order_lines.purchase_order_id` is usually helpful when searching children by parent. For a join table, the primary key `(purchase_order_id, order_line_id)` supports finding links by parent; the `UNIQUE(order_line_id)` constraint both enforces one-to-many and supports finding links by child.
 
-Không nên tạo index trùng hoàn toàn với những index đã được database tạo cho primary/unique constraint. Cần kiểm tra execution plan và workload thực tế.
+Do not create redundant indexes duplicating indexes already created by the database for primary/unique constraints. Inspect execution plans and real workloads.
 
-### 11.4. Đổi schema cần migration, không chỉ đổi annotation
+### 11.4. Changing the Schema Requires Migration, Not Just Changing Annotations
 
-Nếu ban đầu lưu FK tại bảng child nhưng chuyển sang join table, các bước dữ liệu có thể gồm:
+If you initially stored the FK in the child table and migrate to a join table, data steps may include:
 
-1. Tạo bảng liên kết và các constraint cần thiết.
-2. Sao chép từng cặp `(purchase_order_id, order_line_id)` từ child sang join table.
-3. Kiểm tra số lượng, trùng, null và ràng buộc one-to-many.
-4. Triển khai mapping có khả năng tương thích theo kế hoạch release.
-5. Sau khi xác nhận dữ liệu được chuyển đúng, mới xem xét bỏ cột FK cũ.
-6. Lập kế hoạch rollback và xử lý các phiên bản ứng dụng còn chạy trên schema cũ.
+1. Create the link table and necessary constraints.
+2. Copy each `(purchase_order_id, order_line_id)` pair from child to join table.
+3. Verify row counts, duplicates, nulls, and one-to-many constraints.
+4. Deploy compatible mappings according to your release plan.
+5. Only after confirming data was transferred accurately, consider dropping the old FK column.
+6. Plan rollback and handle application versions still running against the old schema.
 
-Đổi `@JoinColumn` sang `@JoinTable` trong Java **không tự chuyển dữ liệu hiện hữu**. Với production, nên quản lý schema bằng migration và thử trên bản sao dữ liệu thực tế.
+Switching `@JoinColumn` to `@JoinTable` in Java **does not automatically migrate existing data**. In production, manage schemas via migrations and test on a realistic copy of data.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 |---|---|---|
-| JPA sinh bảng nối dù muốn FK trong child | `@OneToMany` đơn hướng không có `@JoinColumn` và đang dùng join-table default | Khai báo `@JoinColumn(name="...")` ở collection, đồng bộ migration |
-| Child không có trường parent trong Java | Đây là thiết kế đơn hướng, không nhất thiết là lỗi | Chỉ thêm `@ManyToOne` nếu cần quan hệ ngược và điều chỉnh ownership |
-| Đặt `mappedBy` nhưng child không có field được tham chiếu | `mappedBy` dành cho inverse side của quan hệ hai chiều | Bỏ `mappedBy` với unidirectional mapping |
-| Đặt `@JoinColumn` ở parent rồi tưởng FK nằm trong parent | Với unidirectional OneToMany, FK được đặt tại bảng target | Kiểm tra DDL và tên cột trên child |
-| Không thể gỡ child khi FK là NOT NULL | Gỡ liên kết dẫn tới FK null không hợp lệ nếu child vẫn tồn tại | Xóa child bằng orphan removal/remove, chuyển chủ hoặc chọn mô hình bảng nối |
-| INSERT child thất bại vì FK null | Provider tạo SQL theo nhiều bước, schema cấm bước trung gian | Đối chiếu generated SQL, nullability và cân nhắc bidirectional FK owning side |
-| Gỡ item nhưng entity vẫn còn | `orphanRemoval=false` nghĩa là gỡ association không tự xóa child | Quyết định rõ muốn unlink hay delete entity |
-| Gỡ item rồi child bị xóa | `orphanRemoval=true` đang gắn lifecycle với association | Bỏ orphan removal nếu child cần tồn tại độc lập |
-| Xóa parent làm xóa child ngoài ý muốn | `cascade=REMOVE/ALL` trên quan hệ không phù hợp | Xem lại ownership vòng đời; tránh cascade xóa entity chia sẻ |
-| Join table cho một child xuất hiện ở nhiều parent | Thiếu unique trên child FK hoặc mô hình thật là nhiều-nhiều | Bổ sung ràng buộc phù hợp hoặc đổi cardinality |
-| Reorder `List` không tồn tại sau khi load lại | Không có mapping thứ tự bền vững | Dùng `@OrderColumn` nếu thứ tự theo vị trí mang ý nghĩa |
-| Đọc nhiều parent gây N+1 | Lazy collection được tải lần lượt | Thiết kế fetch plan/batch/projection theo use case |
-| JPQL `line.order.id` không hợp lệ | `OrderLine` đơn hướng không có property `order` | Join từ parent qua `o.lines` hoặc thêm mapping ngược có chủ đích |
-| SQL xóa/reinsert nhiều link hơn dự kiến | Provider và kiểu collection quyết định cách đồng bộ bảng nối | Theo dõi SQL; chọn collection, mapping, provider và thao tác phù hợp |
-| Hai phiên làm việc đổi cùng collection gây mất thay đổi | Không có kiểm soát đồng thời phù hợp | Dùng transaction, version/locking và xác định semantics cập nhật |
-| Sau bulk DELETE vẫn thấy entity cũ trong context | Bulk operation bỏ qua quản lý vòng đời từng entity | Clear/refresh hoặc tách transaction theo thiết kế |
+| JPA generates a join table despite wanting FK in child | Unidirectional `@OneToMany` without `@JoinColumn` using join-table default | Declare `@JoinColumn(name="...")` on collection and sync migrations |
+| Child has no parent field in Java | This is a unidirectional design, not necessarily a bug | Add `@ManyToOne` only if reverse relation is needed, and adjust ownership |
+| Declared `mappedBy` but child lacks referenced field | `mappedBy` is for the inverse side of a bidirectional relationship | Remove `mappedBy` for unidirectional mappings |
+| Placed `@JoinColumn` on parent thinking FK lives in parent | For unidirectional OneToMany, FK is placed on target table | Check DDL and column names on child |
+| Cannot unlink child when FK is NOT NULL | Unlinking leads to invalid null FK if child remains | Delete child via orphan removal/remove, transfer owner, or use join table |
+| Child INSERT fails with null FK | Provider emits multi-step SQL; schema forbids intermediate null | Compare generated SQL, nullability, and consider bidirectional FK owning side |
+| Removed item yet entity still exists | `orphanRemoval=false` means removing association does not delete child | Decide clearly between unlinking vs deleting entity |
+| Removed item and child got deleted | `orphanRemoval=true` ties lifecycle to association | Remove orphan removal if child must exist independently |
+| Deleting parent unexpectedly deletes child | `cascade=REMOVE`/`ALL` on inappropriate relationship | Review lifecycle ownership; avoid cascading delete to shared entities |
+| Join table allows one child under multiple parents | Missing unique on child FK or true model is many-to-many | Add appropriate constraint or change cardinality |
+| Reordering `List` does not persist across reloads | No durable ordering mapping | Use `@OrderColumn` if positional order matters |
+| Reading many parents causes N+1 | Lazy collections loaded one by one | Design fetch plan/batch/projection per use case |
+| JPQL `line.order.id` is invalid | Unidirectional `OrderLine` has no `order` property | Join from parent via `o.lines` or intentionally add reverse mapping |
+| SQL deletes/reinserts more links than expected | Provider and collection type determine join-table synchronization | Monitor SQL; choose appropriate collection, mapping, provider, and operations |
+| Two sessions modify same collection causing lost updates | Missing concurrency control | Use transactions, versioning/locking, and defined update semantics |
+| Stale entities still visible in context after bulk DELETE | Bulk operations bypass entity lifecycle management | Clear/refresh or separate transactions per design |
 
-### 12.1. Ví dụ sai: ép thành hai chiều nhưng thiếu owning side
+### 12.1. Wrong Example: Forcing Bidirectional Without an Owning Side
 
 ```java
 @Entity
@@ -920,58 +920,58 @@ class PurchaseOrder {
 
 @Entity
 class OrderLine {
-    // Không có field purchaseOrder.
+    // No purchaseOrder field.
 }
 ```
 
-Provider không thể tìm thuộc tính `purchaseOrder` trong `OrderLine` để xác định owning side; cấu hình không hợp lệ. Nếu muốn đơn hướng, dùng `@OneToMany` cùng `@JoinColumn` hoặc `@JoinTable` mà không có `mappedBy`.
+The provider cannot find a `purchaseOrder` attribute in `OrderLine` to identify the owning side; the configuration is invalid. If you want unidirectional, use `@OneToMany` with `@JoinColumn` or `@JoinTable` without `mappedBy`.
 
-### 12.2. Ví dụ sai: dùng cascade để thay thế mapping
+### 12.2. Wrong Example: Using Cascade as a Substitute for Mapping
 
 ```java
 @OneToMany(cascade = CascadeType.ALL)
 private List<OrderLine> lines;
 ```
 
-`CascadeType.ALL` **không nói** phải dùng FK trong bảng con. Nếu không chỉ định cách lưu, provider vẫn có thể dùng join table. Cascade và cấu trúc liên kết là hai trục thiết kế khác nhau.
+`CascadeType.ALL` **does not specify** storing an FK in the child table. Without specifying storage, the provider may still use a join table. Cascade and link structure are two separate design axes.
 
-### 12.3. Ví dụ sai: unique parent FK trong bảng con
+### 12.3. Wrong Example: Unique Parent FK in the Child Table
 
 ```sql
--- Không đúng nếu muốn một order có nhiều lines:
+-- Incorrect if one order is meant to have many lines:
 ALTER TABLE order_lines
 ADD CONSTRAINT uq_order_line_parent UNIQUE (purchase_order_id);
 ```
 
-Constraint trên khiến mỗi `purchase_order_id` xuất hiện tối đa một lần, mang ý nghĩa một-một thay vì một-nhiều. Với FK trực tiếp, **không unique parent_id**. Với join table, cần unique **child_id** để giữ một child tối đa một parent; parent_id phải được phép lặp.
+This constraint lets each `purchase_order_id` appear at most once, meaning one-to-one instead of one-to-many. With a direct FK, **do not make `parent_id` unique**. With a join table, make **`child_id`** unique to enforce at most one parent per child; `parent_id` must be allowed to repeat.
 
-## 13. Quyết định theo use case
+## 13. Decisions by Use Case
 
-| Nhu cầu | Phương án thường hợp lý | Lý do |
+| Need | Usually Sensible Option | Reason |
 |---|---|---|
-| Child thuộc đúng một parent, thường cần truy vấn qua FK, số lượng lớn | Unidirectional OneToMany với `@JoinColumn` hoặc bidirectional OneToMany/ManyToOne | Bớt join table, lọc FK trực tiếp |
-| Child không được tồn tại thiếu parent, FK NOT NULL rất quan trọng | Cân nhắc bidirectional `@ManyToOne` ở child hoặc xác nhận provider hỗ trợ ghi FK trực tiếp | Kiểm soát INSERT/FK và integrity rõ |
-| Child có thể tồn tại trước khi được gắn, cần gỡ mà không sửa row child | Unidirectional OneToMany với `@JoinTable` | Association lưu riêng |
-| Cần tách bảng child khỏi cấu trúc quản lý quan hệ | `@JoinTable` | Không thêm FK cột owner vào bảng child |
-| Quan hệ được chuyển chủ thường xuyên | FK trực tiếp với owning side rõ, hoặc service kiểm soát join table | Tránh trạng thái trung gian vi phạm unique/orphan removal |
-| Child dùng chung bởi nhiều parent | `@ManyToMany` hoặc entity liên kết | Đây không còn là OneToMany độc quyền |
-| Link có metadata riêng | Entity liên kết (association entity) | Có identity, thuộc tính và vòng đời riêng |
-| Parent chỉ cần hiển thị số lượng child | Projection/count query thay vì luôn load collection | Tránh truyền và quản lý cả object graph |
-| Child bị gỡ là phải bị xóa hẳn | `orphanRemoval=true` khi lifecycle ownership đúng | Gỡ association cũng xóa entity đích |
+| Child belongs to one parent, frequently queried via FK, high volume | Unidirectional OneToMany with `@JoinColumn` or bidirectional OneToMany/ManyToOne | Avoids join table, filters FK directly |
+| Child cannot exist without parent; `NOT NULL` FK is critical | Consider bidirectional `@ManyToOne` on child or verify provider writes FK directly | Clear control over INSERT/FK and integrity |
+| Child can exist before being linked, needs unlinking without modifying child row | Unidirectional OneToMany with `@JoinTable` | Association stored separately |
+| Need to decouple child table from relationship management | `@JoinTable` | Does not add an owner FK column to child table |
+| Relationship changes owners frequently | Direct FK with clear owning side, or service controlling join table | Avoids intermediate states violating unique/orphan removal |
+| Child shared by multiple parents | `@ManyToMany` or association entity | No longer exclusive OneToMany |
+| Link carries its own metadata | Association entity | Has its own identity, attributes, and lifecycle |
+| Parent only needs to display child count | Projection/count query instead of always loading collection | Avoids transferring and managing entire object graph |
+| Removing child must permanently delete it | `orphanRemoval=true` when lifecycle ownership fits | Removing association also deletes target entity |
 
-Một câu hỏi hữu ích là: **khi người dùng bỏ một phần tử khỏi danh sách của parent, hàng child có còn là dữ liệu hợp lệ cần giữ không?**
+A helpful question is: **when a user removes an item from the parent's list, is the child row still valid data worth keeping?**
 
-- Nếu **không**, hãy biểu diễn ownership vòng đời rõ ràng và cân nhắc orphan removal.
-- Nếu **có**, cần mô hình cho phép unlink không xóa child: FK nullable, đổi owner hoặc bảng liên kết.
-- Nếu child có thể thuộc **nhiều parent cùng lúc**, hãy đánh giá lại cardinality vì `@OneToMany` không phản ánh quan hệ thật.
+- If **no**, express lifecycle ownership clearly and consider orphan removal.
+- If **yes**, choose a model allowing unlinking without deleting the child: nullable FK, owner transfer, or join table.
+- If a child can belong to **multiple parents simultaneously**, re-evaluate cardinality because `@OneToMany` does not reflect the true relationship.
 
-## 14. Thực hành theo hai phương án
+## 14. Practice with Both Options
 
-### Bài 1: FK trong bảng con
+### Exercise 1: FK in the Child Table
 
-Tạo `PurchaseOrder` và `OrderLine` theo mục 3. Dùng `@OneToMany` + `@JoinColumn(name="purchase_order_id")`. Tạo đơn cùng hai line trong transaction.
+Create `PurchaseOrder` and `OrderLine` per Section 3. Use `@OneToMany` + `@JoinColumn(name="purchase_order_id")`. Create an order with two lines in a transaction.
 
-Quan sát kết quả logic:
+Inspect the logical result:
 
 ```sql
 SELECT id, purchase_order_id, sku
@@ -979,54 +979,54 @@ FROM order_lines
 ORDER BY id;
 ```
 
-Hãy xác định:
+Identify:
 
-1. Cột nào giữ foreign key?
-2. Có bảng nối hay không?
-3. Entity `OrderLine` có cần field `PurchaseOrder` không?
-4. Thêm dòng hàng mới làm thay đổi những hàng nào?
-5. Thứ tự `INSERT/UPDATE` nào do provider thực tế tạo ra?
+1. Which column holds the foreign key?
+2. Is there a join table?
+3. Does the `OrderLine` entity need a `PurchaseOrder` field?
+4. Which rows are modified when adding a new line?
+5. What `INSERT`/`UPDATE` order does your actual provider generate?
 
-### Bài 2: Chuyển sang `@JoinTable`
+### Exercise 2: Switch to `@JoinTable`
 
-Thay mapping của collection bằng `@JoinTable` như mục 4, chuẩn bị migration/schema phù hợp. Tạo một order có hai line.
+Replace the collection mapping with `@JoinTable` per Section 4, preparing matching migration/schema. Create an order with two lines.
 
-Kiểm tra hai truy vấn:
+Check two queries:
 
 ```sql
 SELECT * FROM order_lines;
 SELECT * FROM purchase_order_line_links;
 ```
 
-Sau đó gỡ một line với `orphanRemoval=false` và kiểm tra hàng `order_lines` còn tồn tại, trong khi row link bị xóa. Giải thích vì sao đây là **gỡ liên kết**.
+Then remove a line with `orphanRemoval=false` and verify the `order_lines` row still exists while the link row is deleted. Explain why this is **unlinking**.
 
-### Bài 3: So sánh orphan removal
+### Exercise 3: Compare Orphan Removal
 
-Tạo order với hai line, bật `orphanRemoval=true`; gỡ một line và flush. Quan sát câu SQL và trạng thái hai bảng trong trường hợp join table, hoặc bảng child trong trường hợp FK trực tiếp.
+Create an order with two lines, enable `orphanRemoval=true`; remove one line and flush. Observe SQL and both tables' state in the join-table case, or the child table in the direct-FK case.
 
-Tiếp tục với `orphanRemoval=false`. Giải thích vì sao kết quả vòng đời child khác nhau dù mã `order.removeLine(line)` giống nhau.
+Repeat with `orphanRemoval=false`. Explain why child lifecycle outcomes differ despite identical `order.removeLine(line)` calls.
 
-### Bài 4: Ràng buộc và cardinality
+### Exercise 4: Constraints and Cardinality
 
-Với join table, thử thêm cùng một `OrderLine` vào hai order khác nhau khi đã có constraint `UNIQUE(order_line_id)`. Dự đoán lỗi hoặc yêu cầu gỡ liên kết cũ.
+With a join table, try adding the same `OrderLine` to two different orders while `UNIQUE(order_line_id)` is present. Predict the error or requirement to remove the old link.
 
-Sau đó bỏ unique chỉ trong môi trường thử nghiệm. Đối chiếu dữ liệu và nhận xét liệu schema mới còn bảo đảm quan hệ one-to-many không.
+Then drop the unique constraint in a test environment only. Compare the data and comment on whether the new schema still enforces a one-to-many relationship.
 
-### Bài 5: Gỡ liên kết khi FK là `NOT NULL`
+### Exercise 5: Unlinking When the FK Is `NOT NULL`
 
-Trong FK trực tiếp, đặt `purchase_order_id NOT NULL`, dùng `orphanRemoval=false` rồi cố gỡ line nhưng vẫn giữ entity con. Dự đoán lỗi constraint hoặc hành vi ORM. Đánh giá ba hướng: xóa child, đổi owner, hoặc đổi mô hình/schema.
+With a direct FK, set `purchase_order_id NOT NULL`, use `orphanRemoval=false`, and attempt to remove a line while keeping the child entity. Predict the constraint error or ORM behavior. Evaluate three options: deleting the child, changing owner, or changing the model/schema.
 
-### Bài 6: Đánh giá một trang danh sách lớn
+### Exercise 6: Evaluating a Large List Page
 
-Tải 100 `PurchaseOrder` rồi duyệt số `lines` của từng order. Quan sát query count. Thử dùng truy vấn `COUNT` theo parent, batch fetch hoặc projection phù hợp, so sánh số SQL và hàng truyền về. Thực hiện với cả FK trực tiếp và join table.
+Load 100 `PurchaseOrder`s and inspect `lines` size for each order. Observe the query count. Try a `COUNT` query grouped by parent, batch fetching, or suitable projections, and compare SQL count and transferred rows. Perform this with both direct FK and join table.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core Takeaways
 
-**OneToMany đơn hướng nghĩa là chỉ entity cha có collection trỏ tới các entity con.** Lớp con không cần thuộc tính quan hệ ngược. JPA có hai cách phổ biến để lưu association:
+**Unidirectional OneToMany means only the parent entity has a collection pointing to child entities.** The child class does not need a reverse relationship attribute. JPA has two common ways to store the association:
 
-- **`@OneToMany` + `@JoinColumn`**: khóa ngoại nằm trong **bảng con**. Ít bảng hơn, đọc theo FK trực tiếp; nhưng cần chú ý nullability, thứ tự SQL khi insert và thao tác gỡ/chuyển con.
-- **`@OneToMany` + `@JoinTable`**: khóa ngoại của cha và con nằm trong **bảng liên kết**. Dễ tách link khỏi row child, nhưng thêm JOIN và thao tác ghi; cần unique theo FK con để giữ cardinality một-nhiều.
+- **`@OneToMany` + `@JoinColumn`**: the foreign key resides in the **child table**. Fewer tables and direct FK reads; however, watch nullability, SQL order during inserts, and child unlink/transfer operations.
+- **`@OneToMany` + `@JoinTable`**: parent and child foreign keys reside in a **link table**. Easy to separate links from child rows, at the cost of extra JOINs and writes; requires uniqueness on the child FK to preserve one-to-many cardinality.
 
-Trong cả hai cách, **collection ở parent là owning side**; `mappedBy` chỉ xuất hiện nếu thiết kế quan hệ hai chiều có thuộc tính sở hữu ở bên kia. `cascade` quyết định lan truyền thao tác vòng đời, còn `orphanRemoval` quyết định liệu một child bị gỡ khỏi association sở hữu có bị xóa. Chúng **không thay thế** lựa chọn FK hay join table.
+In both approaches, **the parent's collection is the owning side**; `mappedBy` appears only when designing a bidirectional relationship with an owning attribute on the other side. `cascade` governs propagating lifecycle operations, while `orphanRemoval` determines whether a child removed from an owning association is deleted. They **do not replace** choosing between FK and join table.
 
-Khi đánh giá một mapping, hãy xác định ba điều: **có cần đường truy cập ngược từ child không, child có được tồn tại độc lập không, và database cần bảo vệ những ràng buộc nào?** Từ đó chọn cấu trúc SQL, annotation và chính sách transaction thích hợp, rồi quan sát SQL của JPA provider trong môi trường thực tế.
+When evaluating a mapping, determine three things: **do we need reverse navigation from the child, is the child allowed to exist independently, and which constraints must the database enforce?** From there, select the right SQL structure, annotations, and transaction policy, then inspect the JPA provider's actual SQL in a realistic environment.

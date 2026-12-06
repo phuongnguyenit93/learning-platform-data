@@ -1,73 +1,73 @@
-# Dọn tài nguyên cả khi kiểm thử lỗi hoặc job bị hủy
+# Cleaning Up Resources Even When Tests Fail or Jobs Are Cancelled
 
-> **Chương:** Kiểm thử và CI  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck. Thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+> **Chapter:** Testing and CI  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Using Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks. Practicing reproducible development or integration test stacks, handling dependencies, secrets, persistent data, and runtime incidents.
 
-Một pipeline integration test có thể tạo PostgreSQL, Redis, message broker, API, worker và một test runner bằng Docker Compose. Khi tất cả bài kiểm thử thành công, dọn môi trường có vẻ đơn giản: chạy `docker compose down`. Nhưng điều gì xảy ra khi `pytest` hoặc `psql` trả mã lỗi, developer **Cancel workflow**, runner bị ngắt mạng, hoặc máy CI bị kill giữa chừng?
+An integration test pipeline can spin up PostgreSQL, Redis, a message broker, an API, a worker, and a test runner with Docker Compose. When every check passes, cleaning up looks simple: run `docker compose down`. But what happens when `pytest` or `psql` exits with an error, a developer clicks **Cancel workflow**, a runner loses network connectivity, or the CI host is killed mid-run?
 
-Nếu cleanup chỉ được viết ở **dòng cuối của chuỗi lệnh thành công**, nó rất dễ bị bỏ qua. Hậu quả có thể là container mồ côi, named volume đầy đĩa, network rác, host port xung đột, dữ liệu thử nghiệm rò sang job sau, và các lần chạy CI thất bại không ổn định. Tệ hơn, một lệnh dọn thiếu giới hạn có thể xóa nhầm database của job khác.
+If cleanup sits only on the **final line after the happy path**, it is easily skipped. Consequences include orphan containers, named volumes filling disks, leftover networks, host port collisions, test data leaking into later jobs, and flaky CI runs. Worse, an unscoped cleanup command can accidentally wipe another job's database.
 
-Giải pháp phải đồng thời đáp ứng **bốn hợp đồng**:
+The solution must satisfy **four contracts simultaneously**:
 
-1. **Trả đúng kết quả test:** test fail thì pipeline phải fail, không được bị `down` thành công che mất exit code.
-2. **Dọn có chủ đích:** tài nguyên của job phải được đánh dấu bằng Compose project name riêng; chỉ xóa những gì job sở hữu.
-3. **Thu bằng chứng trước khi dọn:** giữ logs, trạng thái và báo cáo test để có thể chẩn đoán lỗi sau khi container biến mất.
-4. **Chấp nhận giới hạn của cleanup:** `trap`, `finally` hoặc CI cleanup step là **best effort**; khi máy chết hoặc tiến trình bị `SIGKILL`, cần TTL và quy trình thu gom tài nguyên tồn đọng.
+1. **Return the true test result:** when tests fail, the pipeline must fail—never masked by a successful `down` exit code.
+2. **Clean up intentionally:** label job resources with a unique Compose project name; delete only what the job owns.
+3. **Capture evidence before deleting:** save logs, statuses, and test reports so errors can be diagnosed after containers vanish.
+4. **Accept cleanup limits:** `trap`, `finally`, or CI cleanup steps are **best effort**; when machines die or processes receive `SIGKILL`, you need TTLs and leftover-resource reclamation.
 
-Bài này kết hợp lý thuyết, ma trận lệnh, lab **PostgreSQL + test one-shot** có thể cố ý trả `exit 23`, script Bash bảo toàn exit code, ví dụ GitHub Actions/GitLab CI và runbook xử lý job bị hủy.
+This lesson combines theory, a command matrix, a **PostgreSQL + one-shot test** lab capable of intentionally returning `exit 23`, an exit-code-preserving Bash script, GitHub Actions/GitLab CI examples, and a runbook for cancelled jobs.
 
-## 1. Mục tiêu học tập và phạm vi
+## 1. Learning Objectives and Scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **test container exit**, **Compose command exit**, **CI step/job exit** và **cleanup exit**.
-2. Dùng `docker compose up --exit-code-from tests` để nhận kết quả của service kiểm thử hữu hạn.
-3. Viết Bash `trap ... EXIT` cùng xử lý `SIGINT`/`SIGTERM` để thu log và gọi cleanup ngay cả khi test trả khác 0.
-4. Hiểu vì sao `set -e`, `|| true` hoặc một lệnh `down` cuối script có thể làm mất kết quả test nếu sử dụng sai.
-5. Chọn `down`, `down --volumes`, `--remove-orphans` và `run --rm` theo ownership, tránh xóa dữ liệu chia sẻ.
-6. Tạo **Compose project name riêng cho mỗi CI job**, không dùng cùng một tên project cố định cho các job song song.
-7. Đặt bước cleanup với điều kiện kiểu `if: always()` trong CI, đồng thời mô tả trường hợp nó vẫn không thể chạy.
-8. Phân biệt **hủy job mềm**, **process bị SIGKILL**, **runner mất máy** và cách thu gom tài nguyên tồn tại lâu hơn job.
-9. Kiểm tra log/test report mà không vô tình thu thập secrets hoặc dữ liệu nhạy cảm vào artifact.
-10. Thực hành hai nhánh pass/fail và xác minh sau đó không còn container, network hay volume **thuộc project lab**.
+1. Distinguish **test container exit**, **Compose command exit**, **CI step/job exit**, and **cleanup exit**.
+2. Use `docker compose up --exit-code-from tests` to capture the finite test service's result.
+3. Write Bash `trap ... EXIT` alongside `SIGINT`/`SIGTERM` handling to save logs and run cleanup even when tests exit non-zero.
+4. Explain how `set -e`, `|| true`, or a trailing `down` command can lose test results if misused.
+5. Choose among `down`, `down --volumes`, `--remove-orphans`, and `run --rm` by ownership without deleting shared data.
+6. Generate a **unique Compose project name per CI job**, never sharing one static project name across parallel jobs.
+7. Configure CI cleanup steps with conditions like `if: always()`, while recognizing when they still cannot run.
+8. Distinguish **graceful job cancellation**, **`SIGKILL` process termination**, and **runner loss**, plus how to reclaim long-lived orphan resources.
+9. Collect logs and test reports without leaking secrets or sensitive data into artifacts.
+10. Practice both pass and fail paths and verify afterward that no containers, networks, or volumes **from the lab project** remain.
 
-**Chuẩn bị:** Docker Engine/Docker Desktop và Docker Compose V2:
+**Prerequisites:** Docker Engine/Docker Desktop and Docker Compose V2:
 
 ```bash
 docker compose version
 docker version
 ```
 
-Lab dùng image `postgres:16-alpine` và shell Bash trên Linux/macOS/WSL/Git Bash. Ví dụ GitHub Actions dùng runner Ubuntu có Docker CLI; các hệ CI khác phải có Docker Engine và Compose được cấu hình sẵn. Không chạy lab trên project/database có dữ liệu thật.
+The lab uses `postgres:16-alpine` and Bash on Linux/macOS/WSL/Git Bash. The GitHub Actions example uses an Ubuntu runner with the Docker CLI; other CI systems require preconfigured Docker Engine and Compose. Never run this lab on projects or databases holding real data.
 
-## 2. Tại sao cleanup là một phần của kết quả kiểm thử?
+## 2. Why Is Cleanup Part of the Test Outcome?
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ```text
-Checkout mã nguồn
+Checkout source code
       |
       v
 docker compose up -d db cache broker
       |
       v
-Chờ healthy / chạy migration
+Wait for healthy / run migrations
       |
       v
-Chạy integration tests
+Run integration tests
       |
       +---- PASS --------+
       |                  |
-      +---- FAIL --------+----> Thu logs/report
+      +---- FAIL --------+----> Collect logs/reports
       |                  |            |
       +---- CANCEL ------+            v
-                                  Dọn resources
+                                  Clean up resources
                                        |
                                        v
-                                Trả đúng exit code
+                                Return exact exit code
 ```
 
-Nếu viết:
+If written as:
 
 ```bash
 set -e
@@ -76,184 +76,184 @@ docker compose run --rm tests
 docker compose down
 ```
 
-thì `set -e` có thể làm script thoát ngay khi `tests` trả khác 0, khiến dòng `docker compose down` không bao giờ chạy. Bỏ `set -e` cũng không tự giải quyết: nếu cleanup trở thành **lệnh cuối** và trả 0, một shell script có thể báo thành công dù test đã thất bại.
+then `set -e` exits the script immediately if `tests` returns non-zero, so `docker compose down` never runs. Simply removing `set -e` does not fix it either: if cleanup is the **last command** and returns 0, the shell script reports success even though tests failed.
 
-### 2.1. Bốn loại kết quả cần giữ tách biệt
+### 2.1. Four Distinct Outcomes to Keep Separate
 
-| Kết quả | Ví dụ | Ý nghĩa |
+| Outcome | Example | Meaning |
 |---|---|---|
-| **Test exit code** | `tests` exit `23` | Có assertion/SQL lỗi được test runner báo |
-| **Compose exit code** | `docker compose up --exit-code-from tests` trả khác 0 | CLI truyền/điều phối kết quả chạy test theo tùy chọn |
-| **Cleanup exit code** | `down` trả 0 hoặc khác 0 | Việc xóa tài nguyên có thành công hay không |
-| **CI job status** | success/failure/cancelled/timed out | Nền tảng CI tổng hợp tình trạng thực thi, có thể bao gồm tín hiệu hủy/timeout |
+| **Test exit code** | `tests` exits `23` | Test runner reported assertion/SQL failure |
+| **Compose exit code** | `docker compose up --exit-code-from tests` returns non-zero | CLI propagated/orchestrated the test result per flags |
+| **Cleanup exit code** | `down` returns 0 or non-zero | Whether resource removal succeeded |
+| **CI job status** | success/failure/cancelled/timed out | CI platform's overall status, potentially reflecting cancellation or timeout |
 
-Một chiến lược đúng là **lưu exit code test trước**, dọn tài nguyên, rồi trả lại kết quả test. Nếu test pass nhưng cleanup fail, job thường cũng cần fail hoặc phát cảnh báo để tránh leak tài nguyên trên runner dùng chung.
+A sound strategy **saves the test exit code first**, cleans up resources, and then returns the test result. If tests passed yet cleanup failed, the job should usually fail or alert to prevent resource leaks on shared runners.
 
-### 2.2. Các tình huống dễ bỏ sót
+### 2.2. Scenarios Easily Missed
 
-| Kịch bản | Dòng cleanup nằm cuối script có đáng tin? | Điều cần làm |
+| Scenario | Is trailing cleanup reliable? | What to do |
 |---|---|---|
-| Test thành công | Thường chạy tới cuối | Vẫn kiểm tra cleanup exit |
-| Test lỗi và `set -e` bật | **Không** | `EXIT trap` hoặc `finally` |
-| Container test exit khác 0 nhưng Compose chạy detached | Dễ bị che bởi lệnh `up -d` | Thu đúng exit code service test |
-| Người dùng nhấn Ctrl+C | Có thể gián đoạn script | Trap `SIGINT` + `EXIT`, để thời gian dọn |
-| CI gửi `SIGTERM` | Có thể chạy trap **nếu process còn cơ hội** | Trap `TERM`, cleanup step CI riêng |
-| CI job bị hủy cứng, `SIGKILL` | **Không** | Runner-level teardown và job quét tài nguyên tồn đọng |
-| Runner/máy mất nguồn | **Không** | TTL, isolated runner, scheduled janitor |
-| CI upload artifact lỗi | Không nên chặn cleanup | Cleanup step độc lập và `always`/tương đương |
-| Hai job dùng cùng Compose project | Một cleanup có thể xóa resource của job kia | Project name duy nhất, tránh shared volumes/networks |
+| Tests pass | Usually reaches the end | Still check cleanup exit code |
+| Tests fail with `set -e` enabled | **No** | `EXIT trap` or `finally` |
+| Test container exits non-zero while Compose runs detached | Masked by `up -d` | Capture exact test service exit code |
+| User presses Ctrl+C | Can interrupt the script | Trap `SIGINT` + `EXIT`, allow time to clean up |
+| CI sends `SIGTERM` | Can run trap **if process still has a window** | Trap `TERM`, dedicated CI cleanup step |
+| CI job hard-killed with `SIGKILL` | **No** | Runner-level teardown and orphan-scanning janitor |
+| Runner/host loses power | **No** | TTLs, isolated runners, scheduled janitor |
+| CI artifact upload fails | Must not block cleanup | Independent cleanup step with `always`/equivalent |
+| Two jobs share one Compose project | One cleanup wipes the other's resources | Unique project names, avoid shared volumes/networks |
 
-## 3. Dùng đúng Compose project làm ranh giới sở hữu
+## 3. Using the Compose Project as the Ownership Boundary
 
-### 3.1. Mỗi job nên có project name riêng
+### 3.1. Each Job Needs Its Own Project Name
 
-Compose gom tài nguyên theo project. Khi chạy:
+Compose groups resources by project. Running:
 
 ```bash
 docker compose -p ci-job-123 up -d
 ```
 
-Compose đặt nhãn quản lý project lên container, network và named volume do nó tạo. Tên service `db` không cần đổi, nhưng tên tài nguyên thực tế thường mang tiền tố project. Điều này giúp các CI job có thể chạy cùng một Compose model mà không cùng xóa container/network của nhau.
+applies project management labels to containers, networks, and named volumes created by Compose. Service name `db` stays unchanged while actual resource names get the project prefix. Multiple CI jobs can run the exact same Compose model without deleting each other's containers or networks.
 
-Tương đương, có thể cấp:
+Equivalently, export:
 
 ```bash
 export COMPOSE_PROJECT_NAME=ci-job-123
 docker compose up -d
 ```
 
-**Tuyệt đối không giả định rằng chỉ đổi profile, branch name hoặc working directory là đủ cách ly.** Hãy thiết kế một tên project riêng, **hợp lệ và ổn định trong toàn bộ các step của cùng job**.
+**Never assume that changing profiles, branch names, or working directories alone provides isolation.** Design a project name that is **unique, valid, and constant across every step of the same job**.
 
-### 3.2. Tên phải đủ duy nhất và nhất quán
+### 3.2. Names Must Be Unique and Consistent
 
-Gợi ý khi ở CI:
+Suggested CI naming:
 
 ```text
 ci-<run-id>-<attempt>-<job-key>
 ```
 
-Ví dụ `ci-981234567-2-integration`. Nếu pipeline chạy matrix song song, cần thêm matrix shard/job identifier khác nhau. Hạn chế dùng tên branch trực tiếp vì có thể chứa `/`, khoảng trắng, chữ hoa hoặc ký tự không được phép trong Compose project name.
+For example `ci-981234567-2-integration`. For parallel matrix pipelines, append distinct matrix shard/job identifiers. Avoid raw branch names because they can contain `/`, spaces, uppercase letters, or disallowed Compose project characters.
 
-**Không tạo project name ngẫu nhiên ở mỗi step**: bước test tạo project A nhưng cleanup lại dọn project B thì A vẫn tồn tại. Tốt nhất cấp qua **environment ở mức job** hoặc xuất giá trị chung rõ ràng.
+**Never generate a new random project name in each step**: if the test step creates project A while cleanup targets project B, A leaks. Set it via **job-level environment** or pass one explicit shared value.
 
-### 3.3. Project name không cách ly mọi thứ
+### 3.3. Project Names Do Not Isolate Everything
 
-| Resource | Tự project-scoped thông thường? | Cạm bẫy |
+| Resource | Normally project-scoped? | Pitfall |
 |---|---|---|
-| Container Compose quản lý | Có, dựa trên project | `container_name` cố định có thể xung đột |
-| Network mặc định/được Compose tạo | Thường có | Network `external` dùng chung không cách ly |
-| Named volume do Compose tạo | Thường có prefix project | `name: fixed_shared`/`external` có thể dùng chung |
-| Host port publish cố định | **Không** | Hai project cùng bind `127.0.0.1:5432` sẽ xung đột |
-| Bind mount host path | **Không** | Hai job cùng ghi vào một thư mục host có thể phá dữ liệu |
-| Docker image/build cache | **Không hoàn toàn** | Cùng tag/cache có thể dùng chung giữa jobs |
-| Secret từ host/CI | Tùy cấu hình | Không tự tách quyền chỉ nhờ project name |
+| Compose-managed containers | Yes, by project | Fixed `container_name` can collide |
+| Default / Compose-created networks | Usually yes | Shared `external` network is not isolated |
+| Compose-managed named volumes | Usually project-prefixed | `name: fixed_shared`/`external` causes sharing |
+| Fixed published host ports | **No** | Two projects binding `127.0.0.1:5432` collide |
+| Host-path bind mounts | **No** | Two jobs writing one host directory corrupt data |
+| Docker images/build cache | **Not completely** | Same tag/cache can be shared across jobs |
+| Host/CI secrets | Depends on config | Project names alone do not isolate permissions |
 
-Trong lab, database **không publish cổng** ra host và dùng named volume không đặt `name:` tùy chỉnh. Điều này giảm xung đột khi hai job chạy song song.
+In the lab, the database **publishes no host ports** and uses a named volume without a custom `name:`, avoiding collisions during concurrent runs.
 
-## 4. Lệnh cleanup nào xóa những gì?
+## 4. Which Cleanup Command Deletes What?
 
-| Lệnh | Container | Network Compose | Named volume | Image/build cache |
+| Command | Containers | Compose networks | Named volumes | Images/build cache |
 |---|---|---|---|---|
-| `docker compose stop` | Dừng, **không xóa** | Giữ | Giữ | Giữ |
-| `docker compose rm -f` | Xóa service container **đã dừng** theo phạm vi lệnh | Thường giữ | Giữ trừ tùy chọn riêng | Giữ |
-| `docker compose down` | Dừng và xóa container thuộc project | Xóa network Compose quản lý khi phù hợp | **Giữ mặc định** | Giữ mặc định |
-| `docker compose down --remove-orphans` | Như `down`, thêm container Compose mồ côi của project | Theo project | Giữ mặc định | Giữ |
-| `docker compose down --volumes` | Như `down` | Theo project | **Xóa named volumes thuộc Compose model và anonymous volumes liên quan**, ngoại trừ external volume theo quy tắc quản lý | Giữ mặc định |
-| `docker compose down --volumes --remove-orphans` | Kết hợp hai tùy chọn | Theo project | Xóa volumes thuộc phạm vi lệnh | Giữ mặc định |
-| `docker compose run --rm tests` | Xóa **one-off test container** khi lệnh hoàn tất bình thường | Không tự hủy toàn project | Không tự xóa mọi volume | Giữ |
-| `docker compose build` | Không cleanup | Không cleanup | Không cleanup | Tạo/cập nhật image và cache |
+| `docker compose stop` | Stops, **does not remove** | Kept | Kept | Kept |
+| `docker compose rm -f` | Removes **stopped** service containers in scope | Usually kept | Kept unless option specified | Kept |
+| `docker compose down` | Stops and removes project containers | Removes Compose-managed project networks as appropriate | **Kept by default** | Kept by default |
+| `docker compose down --remove-orphans` | Like `down`, plus project-labeled orphan Compose containers | Project-scoped | Kept by default | Kept |
+| `docker compose down --volumes` | Like `down` | Project-scoped | **Removes Compose-model named volumes and associated anonymous volumes**, excluding `external` volumes per management rules | Kept by default |
+| `docker compose down --volumes --remove-orphans` | Combines both flags | Project-scoped | Removes scoped volumes | Kept by default |
+| `docker compose run --rm tests` | Removes the **one-off test container** on normal completion | Does not tear down whole project | Does not wipe all volumes | Kept |
+| `docker compose build` | No cleanup | No cleanup | No cleanup | Creates/updates images and cache |
 
-**Lưu ý ownership:**
+**Ownership notes:**
 
-- `--remove-orphans` nghĩa là xóa các container được Compose gắn nhãn project nhưng service **không còn** trong mô hình hiện tại. Nếu dùng chung project name, nó có thể xóa thứ không thuộc job hiện tại theo ý định con người.
-- `--volumes` chỉ dùng khi bạn biết volume chứa **dữ liệu test có thể bỏ**, không phải PostgreSQL production hoặc dữ liệu được nhiều job chia sẻ.
-- Volume khai báo `external: true` không bị Compose `down -v` quản lý/xóa theo thông thường. Tuy nhiên, điều đó không biến nó thành vùng dữ liệu an toàn trước các lệnh Docker thủ công khác.
-- `down` không tự xóa toàn bộ build cache, image, bind source host hay mọi resource được tạo thủ công. Không dùng `docker system prune -a --volumes` trên runner dùng chung chỉ để “dọn sạch một job”.
+- `--remove-orphans` deletes containers labeled with this Compose project whose service **no longer exists** in the current model. Sharing a project name can make it delete containers belonging to another person's workflow.
+- `--volumes` must be used only when you know volumes hold **disposable test data**, never production PostgreSQL or shared multi-job data.
+- Volumes declared `external: true` are not managed/deleted by Compose `down -v`. However, that does not protect them from manual Docker CLI commands.
+- `down` does not wipe all build cache, images, host bind sources, or manually created objects. Never run `docker system prune -a --volumes` on a shared runner just to "clean up one job."
 
-### 4.1. Thứ tự cleanup: giữ bằng chứng trước
+### 4.1. Cleanup Order: Save Evidence First
 
-Thông thường:
+Typically:
 
 ```text
-Test kết thúc (pass/fail)
+Tests finish (pass/fail)
        |
        v
-Ghi exit status test/CI
+Record test/CI exit status
        |
        v
-Thu docker compose ps -a
+Capture docker compose ps -a
        |
        v
-Thu docker compose logs --no-color --timestamps
+Capture docker compose logs --no-color --timestamps
        |
        v
-Thu test report (JUnit/coverage) nếu có
+Collect test reports (JUnit/coverage) if present
        |
        v
-docker compose down [chỉ cờ được phép]
+docker compose down [permitted flags only]
        |
        v
-Trả status gốc / ghi nhận cleanup failure
+Return original status / report cleanup failure
 ```
 
-Khi container đã bị xóa, logs qua Compose có thể không còn truy cập được. Nếu cần giữ logs phục vụ điều tra, phải thu **trước** khi gọi `down`, hoặc sử dụng logging backend bên ngoài theo chính sách.
+Once containers are removed, logs via Compose may no longer be accessible. To keep logs for investigation, capture them **before** running `down`, or ship them to an external logging backend per policy.
 
-## 5. Nhận exit code đúng từ container kiểm thử
+## 5. Receiving the Accurate Exit Code from Test Containers
 
-### 5.1. Vì sao `up -d` chưa phải tín hiệu test pass?
+### 5.1. Why Isn't `up -d` a Pass Signal?
 
 ```bash
 docker compose up -d
 ```
 
-Lệnh detached chủ yếu thao tác tạo/start service rồi trả về. Một service `tests` có thể bắt đầu, chạy vài giây và `exited (23)` **sau khi** lệnh `up -d` đã trả 0. CI không nên coi kết quả của `up -d` là kết luận các assertion đã pass.
+Detached commands mainly create/start services and return. A `tests` service can start, run for a few seconds, and hit `exited (23)` **after** `up -d` already returned 0. CI must never interpret `up -d`'s status as passing assertions.
 
-### 5.2. Foreground mode với `--exit-code-from`
+### 5.2. Foreground Mode with `--exit-code-from`
 
-Với service one-shot `tests`:
+For a one-shot `tests` service:
 
 ```bash
 docker compose up --abort-on-container-exit --exit-code-from tests
 ```
 
-`--exit-code-from tests` yêu cầu Compose dùng **mã thoát của service `tests`** làm kết quả của lệnh, đồng thời hàm ý hành vi dừng stack khi container kết thúc (`--abort-on-container-exit`). Đừng ghép `-d` với `--abort-on-container-exit`: detached mode không phù hợp kiểu điều phối này.
+`--exit-code-from tests` tells Compose to return **`tests`'s exit code** as the command's exit status, while implying stopping the stack when any container exits (`--abort-on-container-exit`). Never combine `-d` with `--abort-on-container-exit`: detached mode conflicts with this orchestration.
 
-Trong một bài kiểm thử mà dependency vô tình kết thúc trước test runner, hành vi điều phối và mã thoát có thể khác trường hợp bình thường; hãy đọc logs và trạng thái từng container, **không chỉ** nhìn mã cuối.
+In runs where a dependency unexpectedly exits before the test runner, orchestration behavior and exit codes can differ from normal runs; read logs and per-container states rather than trusting the final code alone.
 
-### 5.3. `docker compose run --rm` là lựa chọn khác
+### 5.3. `docker compose run --rm` as an Alternative
 
 ```bash
 docker compose up -d db
 docker compose run --rm tests
 ```
 
-`run --rm` thường truyền exit code của command trong one-off container và xóa container test khi lệnh kết thúc bình thường. Nhưng `db`, network, volume và các service hỗ trợ vẫn cần `down` riêng. Nếu runner bị kill trước khi `--rm` hoàn thành, one-off container có thể vẫn cần được thu gom.
+`run --rm` forwards the command's exit code from the one-off container and deletes the test container on normal completion. However, `db`, networks, volumes, and supporting services still need a separate `down`. If the runner is killed before `--rm` finishes, the one-off container may still require reclamation.
 
-Chọn `run --rm` khi muốn chạy riêng command test trên một stack đang hoạt động; chọn `up --exit-code-from tests` nếu muốn Compose điều phối vòng đời startup/teardown của một bài integration test one-shot.
+Choose `run --rm` to run isolated test commands against a live stack; choose `up --exit-code-from tests` when you want Compose to manage startup and teardown around a single one-shot integration test.
 
-## 6. Lab: PostgreSQL và test job có thể cố ý thất bại
+## 6. Lab: PostgreSQL and a Test Job That Can Intentionally Fail
 
-Lab này **không cần code app ngoài**, chỉ sử dụng image PostgreSQL và client `psql` có sẵn trong image. Mục đích là tái tạo **một test pass**, **một test exit 23**, và quan sát cleanup giữ đúng exit code. Mọi database/credential đều là dữ liệu giả; không publish port.
+This lab requires **no external app code**, using only the PostgreSQL image and its bundled `psql` client. The goal is reproducing **a passing test**, **a test exiting 23**, and observing cleanup preserve the exact exit code. All databases/credentials are dummy data; no ports are published.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 compose-ci-cleanup-lab/
   compose.yaml
   run-ci.sh
-  artifacts/   # script sẽ tự tạo, không commit logs
+  artifacts/   # created by script; do not commit logs
 ```
 
-Trên Bash hoặc WSL:
+In Bash or WSL:
 
 ```bash
 mkdir -p compose-ci-cleanup-lab
 cd compose-ci-cleanup-lab
 ```
 
-Trên Windows PowerShell có thể tạo thư mục tương đương rồi dùng **WSL/Git Bash** để chạy script `run-ci.sh`. Shell script trong phần 8 sử dụng cú pháp Bash, không chạy trực tiếp như file `.ps1`.
+On Windows PowerShell you can create the directory and use **WSL/Git Bash** to execute `run-ci.sh`. The shell script in Section 8 uses Bash syntax and cannot run directly as a `.ps1` file.
 
-### 6.2. File `compose.yaml` hoàn chỉnh
+### 6.2. Complete `compose.yaml`
 
 ```yaml
 services:
@@ -302,31 +302,31 @@ volumes:
   db_data: {}
 ```
 
-**Giải thích chi tiết:**
+**Detailed explanation:**
 
-- `db` có healthcheck TCP để Compose chờ server PostgreSQL nhận kết nối trước khi start `tests`.
-- `tests` dùng `postgres:16-alpine` để có `psql`, kết nối với database bằng hostname **`db`** và cổng mặc định 5432 trong network Compose.
-- `LAB_FAIL` được nội suy từ **môi trường của lệnh Compose**: `${LAB_FAIL:-0}` mặc định bằng `0`, khi bằng `1` test cố ý trả **23**.
-- Trong `command`, phải viết `$$LAB_FAIL` thay vì `$LAB_FAIL` vì Compose cần chuyển **dấu dollar literal** cho shell chạy trong container. Nếu viết một dấu dollar, Compose có thể nội suy biến từ host quá sớm.
-- `ON_ERROR_STOP=1` bảo đảm câu SQL có lỗi sẽ khiến `psql` báo mã khác 0. `/bin/sh -e` cũng kết thúc khi command thất bại ngoài các ngoại lệ của shell.
-- `ci_marker` và câu `ON CONFLICT DO NOTHING` giúp thấy job đã ghi dữ liệu lên named volume, nhưng không tạo nhiều dòng khi lặp test trên cùng database.
-- `restart: "no"` bảo đảm job hữu hạn không bị tự chạy lại vô hạn khi lỗi hoặc kết thúc thành công.
-- Không có `container_name`, `ports` hoặc `volumes: name: fixed`; việc cách ly các lần chạy dựa vào **Compose project name**.
+- `db` uses a TCP healthcheck so Compose waits until PostgreSQL accepts connections before starting `tests`.
+- `tests` reuses `postgres:16-alpine` for `psql`, reaching the database via hostname **`db`** and default port 5432 on the Compose network.
+- `LAB_FAIL` is interpolated from **Compose's invocation environment**: `${LAB_FAIL:-0}` defaults to `0`, and when `1` the test intentionally exits **23**.
+- Inside `command`, write `$$LAB_FAIL` instead of `$LAB_FAIL` so Compose passes a **literal dollar sign** to the shell inside the container. Writing a single dollar makes Compose interpolate from the host prematurely.
+- `ON_ERROR_STOP=1` ensures SQL errors cause `psql` to exit non-zero. `/bin/sh -e` also aborts on failed commands outside standard shell exceptions.
+- `ci_marker` and `ON CONFLICT DO NOTHING` show the job wrote to the named volume without duplicating rows across repeated runs on the same database.
+- `restart: "no"` ensures finite jobs do not restart infinitely on failure or success.
+- No `container_name`, `ports`, or `volumes: name: fixed` are used; run isolation relies on **Compose project name**.
 
-Lưu ý: password demo được viết trực tiếp trong YAML chỉ vì bài lab cần chạy độc lập và không có dữ liệu nhạy cảm. Production phải cấp credential qua secrets/identity an toàn hơn, không sao chép cách này.
+Note: the demo password is written directly in YAML solely so the lab runs self-contained with zero sensitive data. Production must supply credentials via secure secrets or identity mechanisms; never copy this pattern.
 
-### 6.3. Kiểm tra model trước khi chạy
+### 6.3. Validate the Model Before Running
 
 ```bash
 docker compose config --quiet
 docker compose config --services
 ```
 
-Kỳ vọng hai service `db` và `tests`. Khi dự án thật có secrets, không upload nguyên `docker compose config` hoặc `docker inspect` vì output có thể chứa credential.
+Expect `db` and `tests`. In real projects with secrets, never upload full `docker compose config` or `docker inspect` output because it can expose credentials.
 
-### 6.4. Chạy thủ công khi chưa viết trap
+### 6.4. Manual Run Without a Trap
 
-Để hiểu exit status, **chỉ dùng project lab tạm riêng**, ví dụ:
+To observe exit codes manually, **use only a temporary dedicated lab project**, e.g.:
 
 ```bash
 export COMPOSE_PROJECT_NAME=ci-lab-manual-demo
@@ -336,9 +336,9 @@ docker compose ps -a
 docker compose down --volumes --remove-orphans
 ```
 
-Kỳ vọng `tests` ghi `TEST_PASSED` và Compose trả mã 0. Vì đây là **bước thủ công** chưa có trap, bạn phải gọi `down` ngay cả khi thấy lỗi. Không dùng ví dụ thủ công làm workflow CI chính.
+Expect `tests` to print `TEST_PASSED` and Compose to exit 0. Because this is a **manual step** without a trap, you must call `down` explicitly even on errors. Never use manual steps as a main CI workflow.
 
-Nếu muốn xem failure theo cách thủ công:
+To observe a manual failure:
 
 ```bash
 export COMPOSE_PROJECT_NAME=ci-lab-manual-fail
@@ -349,37 +349,37 @@ docker compose logs --no-color tests
 docker compose down --volumes --remove-orphans
 ```
 
-Trong trường hợp bình thường, mã lệnh Compose phản ánh **exit 23** từ test runner. Nhưng để bảo đảm cleanup dù câu lệnh trả khác 0 trong môi trường `set -e`, ta cần phần tiếp theo.
+Normally Compose reflects **exit 23** from the test runner. To guarantee cleanup even when a command fails under `set -e`, use the pattern in the next section.
 
-## 7. Mẫu Bash an toàn: ghi lại exit status trước khi cleanup
+## 7. Safe Bash Pattern: Capture Exit Status Before Cleanup
 
-### 7.1. Tại sao cần `trap ... EXIT`?
+### 7.1. Why Use `trap ... EXIT`?
 
-Shell có thể thoát vì:
+A shell exits when:
 
-- Đã đi tới cuối script.
-- Một command trả khác 0 và `set -e` có hiệu lực.
-- Script gọi `exit`.
-- Handler của một signal gọi `exit`.
+- It reaches the end of the script.
+- A command returns non-zero while `set -e` is active.
+- The script calls `exit`.
+- A signal handler calls `exit`.
 
-`trap ... EXIT` giúp chạy hàm cleanup trước khi Bash thoát trong những trường hợp **shell còn sống và thực thi được trap**. Đây là cách tốt để bao phủ nhánh test fail thông thường, nhưng **không bắt được SIGKILL**, không tự xử lý host mất điện và không thể cam kết sẽ chạy kịp nếu runner sắp hết timeout.
+`trap ... EXIT` runs cleanup before Bash terminates whenever **the shell is still alive and able to execute traps**. This handles ordinary test failures well, though it **cannot catch `SIGKILL`**, power loss, or hard runner timeouts.
 
-### 7.2. Quy tắc bảo toàn exit code
+### 7.2. Exit Code Preservation Rule
 
 ```bash
 cleanup() {
   result=$?
-  # Thu log, docker compose down ...
+  # Collect logs, docker compose down ...
   exit "$result"
 }
 trap cleanup EXIT
 ```
 
-Biến `result` **phải được gán ngay đầu handler** để giữ status của command dẫn tới việc thoát. Nếu bạn gọi `docker compose down` rồi mới đọc `$?`, bạn sẽ lấy mã thoát của cleanup, có thể vô tình báo pass dù test fail.
+`result` **must be assigned at the very start of the handler** to capture the status of the command that triggered exit. Running `docker compose down` before reading `$?` captures cleanup's exit code, risking a false pass when tests fail.
 
-Để tránh trap tự gọi lại khi `exit` trong cleanup, xóa handler `EXIT` trước khi rời hàm.
+Reset the `EXIT` trap before leaving the handler so `exit` inside cleanup does not re-trigger it.
 
-### 7.3. Signal handlers không thay được hệ thống thu gom bên ngoài
+### 7.3. Signal Handlers Do Not Replace External Reclamation
 
 ```bash
 trap 'exit 130' INT
@@ -387,22 +387,22 @@ trap 'exit 143' TERM
 trap cleanup EXIT
 ```
 
-`130` thường biểu diễn việc kết thúc do `SIGINT` (128+2); `143` thường biểu diễn `SIGTERM` (128+15). Đây là quy ước exit status của shell; CI provider có thể ghi job là **cancelled** thay vì failure 130/143.
+`130` conventionally represents `SIGINT` (128+2); `143` represents `SIGTERM` (128+15). CI providers often display cancelled jobs as **cancelled** rather than exit 130/143 failures.
 
-Khi Bash đang chờ một foreground child như `docker compose up`, việc xử lý trap có thể bị trì hoãn cho tới khi child thay đổi trạng thái. Nếu runner kết thúc cả process tree ngay lập tức, handler có thể không có đủ thời gian. Vì vậy **cần thêm cleanup step ở cấp CI** và cơ chế dọn tài nguyên tồn đọng trên runner bền vững.
+While Bash waits on a foreground child like `docker compose up`, trap handling can be delayed until the child changes state. If the runner kills the whole process tree immediately, handlers may lack time to finish. Thus **CI-level cleanup steps** and orphan reclamation on persistent runners remain essential.
 
-## 8. File `run-ci.sh` hoàn chỉnh: pass/fail đều thu log và dọn
+## 8. Complete `run-ci.sh`: Both Pass and Fail Capture Logs and Clean Up
 
-Tạo file `run-ci.sh` trong cùng thư mục với `compose.yaml`:
+Create `run-ci.sh` alongside `compose.yaml`:
 
 ```bash
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Chỉ dùng cho lab. Ở CI, project name nên do job-level env cấp.
+# For lab use only. In CI, project names should come from job-level env.
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ci-lab-$(date +%s)-$$}"
 
-# Thu log theo project để tránh ghi đè giữa các lần chạy.
+# Store logs per project to avoid overwriting across runs.
 ARTIFACT_DIR="${ARTIFACT_DIR:-./artifacts/${COMPOSE_PROJECT_NAME}}"
 mkdir -p "$ARTIFACT_DIR"
 
@@ -424,7 +424,7 @@ cleanup() {
 
   if [ "$cleanup_result" -ne 0 ]; then
     echo "CLEANUP_FAILED code=$cleanup_result" >&2
-    # Test pass mà cleanup fail: không báo job pass.
+    # Tests passed yet cleanup failed: do not report job passing.
     if [ "$result" -eq 0 ]; then
       result=$cleanup_result
     fi
@@ -442,35 +442,35 @@ docker compose config --quiet
 docker compose up --abort-on-container-exit --exit-code-from tests
 ```
 
-**Ý nghĩa các điểm then chốt:**
+**Key points:**
 
-1. `COMPOSE_PROJECT_NAME` được tạo một lần nếu chưa có, với timestamp và PID Bash để giảm khả năng trùng trong lab. Trong CI thực, dùng một **job identifier ổn định** cho cả bước chạy và bước cleanup; không phụ thuộc vào PID khi các bước được thực thi trong shell khác.
-2. `set -Eeuo pipefail` yêu cầu Bash xử lý lỗi chặt chẽ; không phải cú pháp PowerShell.
-3. Trước khi cleanup, script thu `ps -a` và logs của project; không thu toàn bộ Docker daemon.
-4. `docker compose down --volumes --remove-orphans` **chỉ hợp lý vì project lab là cô lập** và named volume `db_data` chỉ chứa dữ liệu test có thể bỏ.
-5. Khi test exit 23, `result=23` được giữ; `down` thành công không biến mã test thành 0.
-6. Nếu test pass nhưng `down` fail, script trả mã cleanup khác 0 để phát hiện rò rỉ tài nguyên.
-7. Trong script này, lỗi thu logs được ghi lại bằng output file nhưng không làm ngừng bước `down`; logs là bằng chứng quan trọng, nhưng không nên chặn cleanup khi đang dọn cuối cùng.
-8. Không gọi `docker compose down` trên project có shared/external volume nhạy cảm mà không kiểm tra ownership. Dù có project name riêng, volume/host path cố định vẫn có thể được chia sẻ.
+1. `COMPOSE_PROJECT_NAME` is generated once if unset using a timestamp and Bash PID to reduce lab collisions. In real CI, use one **stable job identifier** across both execution and cleanup; never rely on PIDs across separate shells.
+2. `set -Eeuo pipefail` enforces strict Bash error handling; this is not PowerShell syntax.
+3. Before cleanup, the script collects `ps -a` and project logs, not the entire Docker daemon.
+4. `docker compose down --volumes --remove-orphans` is **valid solely because the lab project is isolated** and named volume `db_data` holds disposable test data.
+5. When tests exit 23, `result=23` is preserved; `down` succeeding does not turn the test code into 0.
+6. If tests pass yet `down` fails, the script returns cleanup's non-zero code to surface leaked resources.
+7. Here, log-collection errors are recorded in output files without blocking `down`; logs are vital evidence, yet should not prevent final resource teardown.
+8. Never run `docker compose down` on projects with shared/external sensitive volumes without verifying ownership. Even with unique project names, fixed volumes or host paths can still be shared.
 
-### 8.1. Vì sao không dùng `docker compose down || true`?
+### 8.1. Why Not Use `docker compose down || true`?
 
-Trong cleanup best effort, đôi khi bạn **không muốn** lỗi cleanup thay thế test failure. Nhưng thêm `|| true` vô điều kiện sẽ che luôn việc `down` không thành công khi test pass, dẫn đến báo xanh trong khi runner bị leak resource. Mẫu trên giữ exit code và nâng cleanup failure thành lỗi khi test vốn đã pass.
+In best-effort cleanup, you **do not want** a cleanup error to overwrite a test failure. Yet appending `|| true` unconditionally masks a failed `down` even when tests pass, leaving a green job that leaked resources on the runner. The pattern above preserves test failure codes while promoting cleanup failure when tests passed.
 
-Nếu hệ CI muốn luôn giữ **test result** là failure chính và báo **cleanup failure** qua monitoring riêng, có thể chọn policy khác. Điều quan trọng là **quyết định minh bạch**, không để vô tình bị quyết định bởi thứ tự câu lệnh.
+If CI policy prefers always keeping the **test result** primary and alerting **cleanup failures** via separate monitoring, choose that explicitly. What matters is an **intentional policy**, not accidental command ordering.
 
-## 9. Chạy lab: so sánh nhánh pass và fail
+## 9. Running the Lab: Comparing Pass and Fail Branches
 
-### 9.1. Nhánh PASS
+### 9.1. PASS Branch
 
-Trên Bash, từ thư mục lab:
+In Bash from the lab directory:
 
 ```bash
 LAB_FAIL=0 bash ./run-ci.sh
 echo "script exit: $?"
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 TEST_STARTED
@@ -482,42 +482,42 @@ Final status: 0
 script exit: 0
 ```
 
-Sau khi script kết thúc, hai file chẩn đoán tồn tại trong thư mục `artifacts/<project>/`:
+Once finished, two diagnostic files exist under `artifacts/<project>/`:
 
 ```text
 compose-ps.txt
 compose-logs.txt
 ```
 
-`compose-logs.txt` có thể chứa log từ cả `db` và `tests`; hãy xem file bằng editor thích hợp. **Không đưa các file này lên public artifact khi dữ liệu thật có credential, token hoặc thông tin người dùng.**
+`compose-logs.txt` holds logs from both `db` and `tests`; inspect them with a text editor. **Never upload these files as public artifacts when real workloads contain credentials, tokens, or user data.**
 
-### 9.2. Nhánh FAIL cố ý
+### 9.2. Intentional FAIL Branch
 
 ```bash
 LAB_FAIL=1 bash ./run-ci.sh
 echo "script exit: $?"
 ```
 
-Kỳ vọng log service `tests` chứa:
+Expect the `tests` logs to contain:
 
 ```text
 TEST_FAILED_INTENTIONALLY_EXIT_23
 ```
 
-và script in:
+and the script to print:
 
 ```text
 Final status: 23
 script exit: 23
 ```
 
-Mã 23 là **mã lỗi giả do bài lab chủ động tạo**. Quan trọng hơn, cleanup vẫn được thực thi, logs đã thu trước đó và mã lỗi **không bị lệnh `down` trả 0 che mất**.
+Exit code 23 is a **synthetic failure code intentionally triggered by the lab**. Crucially, cleanup still ran, logs were captured beforehand, and the failure code **was not overwritten by `down` returning 0**.
 
-Không thực thi script trong một shell đã bật `set -e` rồi kỳ vọng luôn tới câu `echo "script exit: ..."` sau khi script trả 23; nếu shell bên ngoài cũng có `set -e`, lệnh `echo` đó có thể không chạy. CI nên tự nhận exit code khác 0 làm thất bại, còn log của script vẫn ghi `Final status: 23`.
+Do not run the script inside an outer shell with `set -e` enabled and expect `echo "script exit: ..."` to run after the script returns 23; an outer `set -e` stops immediately. CI detects the non-zero exit code as job failure while script logs still show `Final status: 23`.
 
-### 9.3. Xác minh không còn container/volume của project vừa chạy
+### 9.3. Verifying No Containers/Volumes of the Project Remain
 
-Tên project được script in và đặt trong tên thư mục artifact. Giả sử project vừa chạy có tên `ci-lab-123-456`, kiểm tra **sau khi script kết thúc**:
+The script prints the project name and embeds it in the artifact folder name. Assuming the run used `ci-lab-123-456`, verify **after the script finishes**:
 
 ```bash
 docker compose -p ci-lab-123-456 ps -a
@@ -525,60 +525,60 @@ docker volume ls --filter "label=com.docker.compose.project=ci-lab-123-456"
 docker network ls --filter "label=com.docker.compose.project=ci-lab-123-456"
 ```
 
-Thay tên ví dụ bằng tên thật mà script in. Thông thường không còn container/network/volume do lab tạo. Kết quả label filtering có thể phụ thuộc cách volume/network được tạo và phiên bản Compose/Engine; đối chiếu thêm output `down`, không giả định một filter duy nhất chứng minh sạch tuyệt đối.
+Replace the example name with the actual printed name. Normally no lab containers, networks, or volumes remain. Label filtering can vary depending on how volumes/networks were created and Compose/Engine versions; cross-check `down` output rather than assuming one filter proves everything is clean.
 
-Đừng xóa toàn bộ các volume xuất hiện trong `docker volume ls`. Nếu resource còn tồn tại, phải kiểm tra **project label, creator và owner** trước khi xóa thủ công.
+Never delete every volume shown by `docker volume ls`. If any resource remains, verify its **project label, creator, and owner** before removing manually.
 
-### 9.4. Nếu muốn chạy từ Windows PowerShell
+### 9.4. Running from Windows PowerShell
 
-Bạn vẫn có thể chạy `run-ci.sh` bằng WSL hoặc Git Bash. Để truyền biến khi dùng WSL/Git Bash riêng:
+You can run `run-ci.sh` via WSL or Git Bash. Passing variables when invoking WSL/Git Bash:
 
 ```powershell
-# Ví dụ khi bash có sẵn trong PATH và dùng chung Docker context.
+# Example when bash is on PATH and shares the Docker context.
 $env:LAB_FAIL = "1"
 bash ./run-ci.sh
 $LASTEXITCODE
 Remove-Item Env:LAB_FAIL
 ```
 
-Không nhập nguyên cú pháp Bash `LAB_FAIL=1 bash ...` vào PowerShell 5.1 rồi coi đó là tương đương. `trap EXIT` của Bash cũng không phải `finally` của PowerShell; hãy sử dụng đúng shell khi áp dụng script.
+Do not paste Bash syntax `LAB_FAIL=1 bash ...` into PowerShell 5.1 expecting it to work. Bash's `trap EXIT` is also different from PowerShell's `finally`; use the matching shell for the script.
 
-## 10. Hủy job: SIGINT, SIGTERM, SIGKILL và runner crash
+## 10. Job Cancellation: `SIGINT`, `SIGTERM`, `SIGKILL`, and Runner Crashes
 
-### 10.1. Hủy mềm và hủy cứng không giống nhau
+### 10.1. Soft Cancellation vs. Hard Termination
 
-| Tình huống | Có cơ hội cleanup trong process? | Có chắc không? |
+| Scenario | Chance for in-process cleanup? | Guaranteed? |
 |---|---|---|
-| Test assertion lỗi, shell còn chạy | **Có**, bằng `EXIT trap`/`finally` | Cao nếu script/runner hoạt động |
-| Người dùng nhấn Ctrl+C | Có thể, qua `SIGINT` | Không tuyệt đối, tùy process group/terminal |
-| Runner gửi SIGTERM và chờ grace period | Có thể, qua `SIGTERM` | Phụ thuộc giới hạn thời gian và child process |
-| Runner gửi SIGKILL | **Không** | Trap không chạy |
-| Host mất nguồn / daemon crash / disk đầy | Không đáng tin | Cần recovery/cleanup từ hệ thống khác |
-| CI job bị cancel nhưng runner vẫn sống | CI có thể chạy cleanup step | Phụ thuộc CI provider, timeout và trạng thái runner |
+| Test assertion fails, shell stays alive | **Yes**, via `EXIT trap`/`finally` | High if script/runner behave normally |
+| User presses Ctrl+C | Possible, via `SIGINT` | Not absolute; depends on process group/terminal |
+| Runner sends `SIGTERM` with grace period | Possible, via `SIGTERM` | Depends on grace window and child processes |
+| Runner sends `SIGKILL` | **No** | Traps never run |
+| Host loses power / daemon crashes / disk full | Unreliable | Requires external recovery/reclamation |
+| CI job cancelled while runner stays alive | CI may run cleanup step | Depends on CI provider, timeouts, and runner state |
 
-Một signal handler chỉ chạy nếu process **nhận tín hiệu, còn có CPU và được phép hoàn tất**. Không có lệnh Bash nào đảm bảo cleanup 100% sau `SIGKILL`.
+A signal handler runs only if the process **receives the signal, gets CPU time, and is allowed to finish**. No Bash command guarantees 100% cleanup after `SIGKILL`.
 
-### 10.2. Đừng thử kill Docker daemon dùng chung để kiểm tra
+### 10.2. Never Kill a Shared Docker Daemon to Test Traps
 
-Nếu cần kiểm thử việc cancel, hãy chạy lab trên runner/VM dùng riêng và mô phỏng **cancel workflow** qua UI CI, sau đó xác minh container/volume còn không. Không reboot hoặc kill Docker daemon trên máy có nhiều team/project chỉ để “test trap”.
+To test cancellation, run the lab on a dedicated runner/VM and trigger **cancel workflow** in the CI UI, then inspect leftover containers/volumes. Never reboot or kill a Docker daemon shared across teams/projects just to "test trap."
 
-### 10.3. Bảo vệ khỏi runner crash bằng nhiều lớp
+### 10.3. Multi-Layer Protection Against Runner Crashes
 
-Thiết kế tốt thường có:
+Strong setups layer defenses:
 
-1. **Project name duy nhất** để không xóa nhầm job khác.
-2. **EXIT trap/finally** trong script khi còn thực thi được.
-3. **Cleanup step cấp CI** chạy ngay cả khi bước test fail/cancel, theo khả năng của nền tảng.
-4. **Timeout** cho job và cho cleanup để không treo vô hạn.
-5. **Runner ephemeral** khi có thể: VM/host được hủy toàn bộ sau job, giảm nguy cơ leak tài nguyên.
-6. **Janitor định kỳ** trên runner bền vững, chỉ chọn project có nhãn/ownership/TTL được xác minh và không còn active.
-7. **Giám sát dung lượng/ports/volume** và cảnh báo nếu số project CI tồn đọng tăng.
+1. **Unique project names** so cleanup never deletes another job's resources.
+2. **`EXIT trap`/`finally`** inside scripts when execution can still run.
+3. **CI-level cleanup steps** running even on test failure/cancellation per platform support.
+4. **Timeouts** for both jobs and cleanup so nothing hangs indefinitely.
+5. **Ephemeral runners** where feasible: the entire VM/host is destroyed post-job, preventing resource accumulation.
+6. **Scheduled janitor** on persistent runners, targeting only projects with verified labels, ownership, TTLs, and inactive job status.
+7. **Disk/port/volume monitoring** and alerts when leftover CI projects climb.
 
-Layer cuối không phải là “cron chạy `docker system prune`”: đó là một công việc thu gom có phạm vi và điều kiện được xác định, tránh đụng môi trường người khác.
+That final layer is never "cron running `docker system prune`": it is a strictly scoped, conditional reclamation job that protects other environments.
 
-## 11. GitHub Actions: cleanup step dù test thất bại
+## 11. GitHub Actions: Cleanup Step Even When Tests Fail
 
-Ví dụ workflow cho repository chứa `compose.yaml` lab ở **root repository** (nếu file nằm trong subfolder, thêm `working-directory` cho các bước liên quan):
+Example workflow when the lab `compose.yaml` sits at the **repository root** (if in a subfolder, set `working-directory` on relevant steps):
 
 ```yaml
 name: Compose integration test
@@ -624,37 +624,37 @@ jobs:
         run: docker compose down --volumes --remove-orphans
 ```
 
-**Tại sao workflow này được tổ chức như vậy?**
+**Why is this workflow structured this way?**
 
-- `COMPOSE_PROJECT_NAME` là **job-level env**; các bước tạo, ghi log và cleanup cùng trỏ đến một project.
-- `github.run_id` và `github.run_attempt` giảm nguy cơ trùng khi workflow được rerun; một job integration độc lập có hậu tố `integration`. Với matrix jobs, thêm shard identifier khác nhau.
-- Bước test không có `continue-on-error: true`, vì làm vậy dễ khiến kết quả job không phản ánh lỗi.
-- Bước `Collect diagnostics` nằm **trước** bước cleanup để tránh mất logs.
-- `if: always()` yêu cầu GitHub Actions xét chạy những bước này kể cả khi bước trước thất bại hoặc workflow bị cancel, **miễn runner/job còn cơ hội thực thi bước**.
-- Bước `Cleanup` là bước riêng; nếu upload artifact thất bại, việc cố dọn tài nguyên không bị phụ thuộc trực tiếp vào thành công của upload.
-- `--volumes` ở đây **chỉ dành cho database lab có dữ liệu bỏ được và project cô lập**.
+- `COMPOSE_PROJECT_NAME` is a **job-level env**; creation, logging, and cleanup all target one project.
+- `github.run_id` and `github.run_attempt` prevent collisions across workflow reruns; an independent integration job adds `-integration`. For matrix jobs, include distinct shard identifiers.
+- The test step omits `continue-on-error: true`, which would hide job errors.
+- `Collect diagnostics` runs **before** cleanup so logs are not lost.
+- `if: always()` tells GitHub Actions to run these steps even when earlier steps fail or the workflow is cancelled, **as long as the runner/job can still execute steps**.
+- `Cleanup` is its own step; if artifact upload fails, resource cleanup does not depend on upload succeeding.
+- `--volumes` here is **strictly for disposable lab databases and isolated projects**.
 
-### 11.1. Giới hạn của `always()`
+### 11.1. Limits of `always()`
 
-Không nên viết trong tài liệu vận hành rằng `if: always()` “bảo đảm cleanup kể cả khi runner chết”. Khi máy mất nguồn, runner bị kill cưỡng bức, workflow hết hard timeout, hoặc tổ chức chặn job/runner từ trước, các step có thể **không được thực thi**. Cần nguồn cleanup bên ngoài hoặc runner ephemeral.
+Never write in operational docs that `if: always()` "guarantees cleanup even if the runner dies." On power loss, forced runner termination, hard workflow timeout, or org-level job blocks, steps may **never run**. You still need external reclamation or ephemeral runners.
 
-`always()` trong một số cấu hình còn có thể khiến cleanup/hành động dài tiếp tục sau khi cancel và bị giới hạn bởi thời gian nền tảng cho phép. Với các job có điều kiện phụ thuộc phức tạp, cần đánh giá tương tác giữa `success()`, `failure()`, `cancelled()` và `always()` theo tài liệu nền tảng CI.
+In some configs, `always()` can also let long cleanup actions keep running after cancellation up to platform grace limits. In workflows with complex job dependencies, check how `success()`, `failure()`, `cancelled()`, and `always()` interact per CI documentation.
 
-### 11.2. Bảo vệ artifacts chứa logs
+### 11.2. Protecting Log Artifacts
 
-Workflow trên minh họa kỹ thuật thu logs. Trên dự án thật, logs có thể chứa PII, token, connection strings hoặc truy vấn với dữ liệu khách hàng. Trước khi upload:
+The workflow above illustrates log collection. In real projects, logs can carry PII, tokens, connection strings, or customer-data queries. Before uploading:
 
-- Giới hạn nội dung và số ngày retention của artifacts.
-- Chặn in secrets ngay từ ứng dụng/test.
-- Redact thông tin nhạy cảm; không chỉ dựa vào masking của CI khi nội dung log phức tạp.
-- Kiểm soát ai có quyền tải artifact và chia sẻ trong issue/public PR.
-- Có thể bỏ hẳn bước upload logs nếu policy bảo mật không cho phép.
+- Restrict artifact contents and retention days.
+- Prevent logging secrets at source in apps and tests.
+- Redact sensitive patterns; do not rely solely on CI secret masking for complex logs.
+- Control who can download artifacts and share them in issues/public PRs.
+- Omit uploading logs altogether if security policy prohibits it.
 
-Không nên thêm `docker compose config` đầy đủ vào artifact khi Compose đã nội suy secrets.
+Never attach full `docker compose config` to artifacts when Compose interpolates secrets.
 
-## 12. GitLab CI và nguyên tắc `after_script`
+## 12. GitLab CI and `after_script` Principles
 
-Trên một GitLab runner **đã được cấu hình sẵn** Docker Engine và Docker Compose (ví dụ runner chuyên dụng, không cần mở Docker socket công khai), có thể dùng:
+On a GitLab runner **preconfigured** with Docker Engine and Docker Compose (e.g., a dedicated runner without exposing an unauthenticated public Docker socket):
 
 ```yaml
 integration:
@@ -670,20 +670,20 @@ integration:
     - docker compose down --volumes --remove-orphans
 ```
 
-**Chú ý:**
+**Notes:**
 
-- `after_script` là pha riêng của GitLab Runner và không nên giả định nó giữ nguyên mọi biến tạm hoặc thay đổi working directory do `script` thực hiện. Vì vậy project name được khai báo **ở mức job**, không chỉ `export` trong script.
-- Hành vi `after_script` khi **cancel** phụ thuộc phiên bản runner/GitLab, job state và giới hạn timeout; khi runner bị hard-kill hoặc host chết, bước này vẫn có thể không chạy.
-- Status của `after_script` và việc cleanup thất bại không nhất thiết thay đổi job exit code theo cách bạn mong muốn. Nếu cleanup failure cần làm job fail, hãy kiểm tra quy tắc GitLab và thiết kế bước kiểm chứng hoặc giám sát riêng.
-- Ví dụ không tự cài Docker-in-Docker và không mở Docker daemon qua TCP không TLS; việc cấp quyền Docker phải tuân thủ chính sách runner của tổ chức.
+- `after_script` runs in a separate GitLab Runner phase and should not be assumed to preserve temporary variables or `cd` directory changes from `script`. Hence the project name is set **at the job level**, not only via `export` inside `script`.
+- `after_script` behavior on **cancellation** depends on GitLab/runner version, job state, and timeout limits; if the runner is hard-killed or the host dies, it may still not execute.
+- `after_script`'s exit status and failed cleanup do not automatically alter the job exit code as you might assume. If cleanup failures must fail jobs, check GitLab rules and add explicit checks or monitoring.
+- This example does not set up Docker-in-Docker or expose a Docker daemon over unencrypted TCP; Docker permissions must follow organizational runner security policy.
 
-Tương tự GitHub Actions, phải xem `after_script` là **lớp cleanup bổ sung**, không phải cơ chế bảo đảm thu gom khi runner không còn hoạt động.
+Like GitHub Actions, treat `after_script` as an **additional cleanup layer**, not a guarantee when the runner ceases functioning.
 
-## 13. Đừng để cleanup của job A phá job B
+## 13. Do Not Let Job A's Cleanup Break Job B
 
-### 13.1. Anti-pattern: project name cố định
+### 13.1. Anti-Pattern: Static Project Name
 
-Hai job chạy song song:
+Two concurrent jobs:
 
 ```text
 Job A: COMPOSE_PROJECT_NAME=integration
@@ -695,102 +695,102 @@ Job A: docker compose down --volumes
 Job B: test suddenly fails: database disconnected / volume removed
 ```
 
-Docker Compose xem hai job cùng project `integration` là **một nhóm resource**, dù chúng đến từ hai pipeline khác nhau. Lỗi sẽ rất khó tái tạo: mỗi job riêng có thể pass, nhưng chạy song song thì xung đột.
+Docker Compose treats both jobs sharing `integration` as **one resource group**, even across separate pipelines. The failure is hard to reproduce: each job passes alone, yet collides concurrently.
 
-### 13.2. Thiết kế chống phá chéo
+### 13.2. Preventing Cross-Job Interference
 
-| Rủi ro | Biện pháp |
+| Risk | Safeguard |
 |---|---|
-| Cùng project name | Job-unique `COMPOSE_PROJECT_NAME` |
-| Cùng host port | Không publish port nếu không cần; cấp port động hoặc runner cô lập |
-| `container_name` cố định | Bỏ `container_name` nếu không có yêu cầu đặc biệt |
-| Volume `name: shared_data` | Dùng volume project-scoped hoặc external volume có ownership rõ |
-| Bind `/tmp/test-data` dùng chung | Dùng thư mục riêng cho từng job hoặc test container chỉ dùng named volume |
-| Shared Docker socket trên runner | Giới hạn quyền/trust; runner ephemeral cho workload không tin cậy |
-| Cùng DB external | Tạo database/schema/user riêng theo job và có cleanup cấp DB, không chỉ Compose down |
-| Hai job cùng build/push một image tag | Dùng tag/digest theo commit/build ID, không ghi đè tùy tiện |
+| Same project name | Job-unique `COMPOSE_PROJECT_NAME` |
+| Same host port | Omit port publishing if unneeded; allocate dynamic ports or isolated runners |
+| Fixed `container_name` | Omit `container_name` unless strictly required |
+| Volume `name: shared_data` | Use project-scoped volumes or external volumes with explicit ownership |
+| Shared bind `/tmp/test-data` | Use per-job directories or keep test containers on named volumes only |
+| Shared Docker socket on runner | Restrict permissions/trust; use ephemeral runners for untrusted workloads |
+| Shared external DB | Create per-job databases/schemas/users and DB-level cleanup beyond Compose `down` |
+| Two jobs building/pushing one image tag | Tag/digest by commit/build ID; avoid arbitrary overwrites |
 
-**Project isolation** chỉ là một lớp. Nếu một service dùng database cloud chung, Compose cleanup **không tự xóa dữ liệu thử nghiệm trên database cloud**. Cần thao tác rollback/teardown qua API hoặc job riêng của hệ thống đó.
+**Project isolation** is just one layer. If a service uses a shared cloud database, Compose cleanup **never deletes test rows inside that cloud database**. Roll back or tear down via that system's own APIs or dedicated jobs.
 
-### 13.3. `--remove-orphans` không có nghĩa “xóa mọi container Docker”
+### 13.3. `--remove-orphans` Does Not Mean "Delete Every Docker Container"
 
-Orphan ở đây là container Compose được gắn với **project đang chọn** nhưng service không có trong mô hình Compose hiện tại. Đừng dùng tên project trùng với một stack của nhóm khác và nghĩ `--remove-orphans` chỉ xóa container do job này tạo.
+Orphans here are Compose containers tagged with the **selected project** whose service is absent from the current Compose model. Never reuse another team's project name assuming `--remove-orphans` deletes only containers this job created.
 
-Ngược lại, Docker container được tạo thủ công không có nhãn project phù hợp **không tự được dọn** bởi `down --remove-orphans`. Nếu test tạo thêm container bằng lệnh Docker thủ công, phải có kế hoạch cleanup riêng theo nhãn/ownership của job.
+Conversely, Docker containers created manually without matching project labels **are not cleaned up** by `down --remove-orphans`. If tests spawn extra containers via raw Docker commands, track and clean them up separately by job ownership labels.
 
-## 14. Dữ liệu test, volume và giới hạn của `down --volumes`
+## 14. Test Data, Volumes, and Limits of `down --volumes`
 
-### 14.1. Khi nào nên dùng `down --volumes`?
+### 14.1. When Is `down --volumes` Appropriate?
 
-**Hợp lý** khi:
+**Appropriate** when:
 
-- Project/runner là **môi trường test tạm thời** và tên project duy nhất.
-- Named volume do Compose tạo chỉ chứa dữ liệu test **có thể bỏ**.
-- Không có external/bind resource đang được ứng dụng khác sử dụng.
-- Mỗi lần test được yêu cầu bắt đầu từ trạng thái sạch, không phụ thuộc database của job trước.
+- The project/runner is an **ephemeral test environment** with a unique project name.
+- Compose-created named volumes contain **disposable** test data only.
+- No external or bind-mounted resources are shared with other apps.
+- Every test run must start from clean state without depending on a prior job's database.
 
-**Không phù hợp** khi:
+**Inappropriate** when:
 
-- Đang vận hành PostgreSQL, broker hoặc volume có dữ liệu cần giữ.
-- Các job chia sẻ volume hay network bên ngoài.
-- Cần giữ data forensics sau failure mà chưa có snapshot/backup phù hợp.
-- Không biết chắc đang kết nối tới Docker context hoặc Compose project nào.
+- Operating PostgreSQL, brokers, or volumes holding data worth keeping.
+- Jobs share external volumes or networks.
+- Post-failure forensic data must be preserved before taking snapshots/backups.
+- You are unsure which Docker context or Compose project is currently targeted.
 
-Nếu chỉ cần giữ DB test sau failure để debug trong môi trường tách biệt, có thể **không dùng `--volumes` ngay** và thay bằng TTL/manual cleanup đã quản lý; phải giới hạn retention, quyền truy cập và chi phí.
+When keeping a failed test database briefly for debugging in an isolated environment, **omit `--volumes` immediately** and use managed TTL/manual cleanup with strict retention, access control, and cost limits.
 
-### 14.2. Một lần `down` có chắc xóa mọi tài nguyên không?
+### 14.2. Does One `down` Clean Up Every Resource?
 
-Không. Những loại tài nguyên có vòng đời khác nhau:
+No. Different resources have different lifecycles:
 
-- **Compose container/network**: phần lớn được `down` xử lý trong project.
-- **Named/anonymous volumes**: cần `--volumes` nếu được phép xóa.
-- **External volumes/networks**: Compose không được coi là owner; cần quy trình riêng.
-- **Bind mount host directories**: `down` không xóa source host; dữ liệu đã ghi vào host vẫn tồn tại.
-- **Images/build cache**: `down` không tự dọn tất cả; tránh global prune trên shared runner.
-- **Cloud resources**: database/queue/bucket được tạo qua API không có quan hệ cleanup tự động với Compose.
-- **Test artifacts**: thư mục artifact trên runner có chính sách retention riêng.
+- **Compose containers/networks**: mostly handled by project-scoped `down`.
+- **Named/anonymous volumes**: require `--volumes` where deletion is permitted.
+- **External volumes/networks**: Compose does not own them; require separate procedures.
+- **Bind-mounted host directories**: `down` leaves host sources intact; written host data persists.
+- **Images/build cache**: `down` does not prune all of them; avoid global `prune` on shared runners.
+- **Cloud resources**: API-created databases/queues/buckets have no automatic link to Compose cleanup.
+- **Test artifacts**: runner artifact folders have their own retention policies.
 
-Như vậy, “job xong đã chạy `down`” mới là **một phần** của cleanup. Thiết kế teardown theo tài nguyên thực sự được tạo.
+Thus "the job ran `down`" is only **part** of cleanup. Design teardown for every resource actually provisioned.
 
-### 14.3. Đừng dọn project sai khi đổi thư mục/file Compose
+### 14.3. Do Not Clean Up the Wrong Project When Directories/Files Change
 
-Trong CI, có thể có nhiều file `-f compose.yaml -f compose.ci.yaml` hoặc thư mục con. Nếu bước cleanup chạy từ đường dẫn khác, Compose có thể load **mô hình khác** hoặc project name khác và không tìm được resource.
+In CI, runs may use multiple files `-f compose.yaml -f compose.ci.yaml` or subdirectories. If the cleanup step runs from a different path, Compose can load a **different model** or project name and miss the resources.
 
-Một cách phòng tránh:
+Prevention:
 
 ```bash
 docker compose -f compose.yaml -f compose.ci.yaml -p ci-123 up -d
 docker compose -f compose.yaml -f compose.ci.yaml -p ci-123 down
 ```
 
-Đây chỉ là ví dụ về **tính nhất quán của CLI arguments**; file `compose.ci.yaml` không thuộc lab. Trong pipeline thật, lưu file path và project name ở môi trường/job config, tránh mỗi step tự suy lại.
+This illustrates **CLI argument consistency**; `compose.ci.yaml` is not part of the lab. In real pipelines, store file paths and project names in job/env config rather than letting each step re-derive them.
 
-## 15. Cleanup khi runner biến mất: janitor, TTL và bằng chứng ownership
+## 15. Cleanup When Runners Vanish: Janitors, TTLs, and Ownership Evidence
 
-### 15.1. Vì sao cần janitor?
+### 15.1. Why Is a Janitor Needed?
 
-Nếu một job bị kill đột ngột, nó có thể để lại:
+If a job is killed abruptly, it can leave behind:
 
-- Container đang chạy, tiêu tốn CPU/RAM.
-- Network và volume chứa dữ liệu test.
-- Host port đang bị giữ.
-- Dữ liệu trong bind source hoặc cache.
+- Running containers consuming CPU/RAM.
+- Networks and volumes holding test data.
+- Occupied host ports.
+- Data in bind sources or caches.
 
-Trên **ephemeral runner**, toàn bộ VM có thể được hủy sau job, giảm nguy cơ tích tụ. Trên **persistent runner**, cần một cơ chế có thể phát hiện và dọn resource đã quá hạn **mà không ảnh hưởng job đang chạy**.
+On **ephemeral runners**, the entire VM is discarded post-job, minimizing accumulation. On **persistent runners**, you need a mechanism to find and delete expired resources **without disrupting active jobs**.
 
-### 15.2. Chiến lược đánh dấu và thu gom
+### 15.2. Tagging and Reclamation Strategy
 
-Nguyên tắc cho janitor:
+Janitor rules:
 
-1. Chỉ xem xét tài nguyên có nhãn/tiền tố **thuộc nhóm CI được ủy quyền**.
-2. Lưu **job ID, owner, timestamp hoặc TTL** trong metadata đáng tin cậy.
-3. Tra CI provider để xác định job đã **kết thúc/hủy/không còn chạy**; không chỉ dựa vào việc “container lâu rồi”.
-4. Có grace period vì CI cancel/runner mất kết nối có thể khiến trạng thái cập nhật chậm.
-5. Liệt kê (dry run) candidate trước khi xóa, ghi audit log.
-6. Dùng quyền hẹp và kiểm tra Docker context/host, tránh gọi global `prune`.
-7. Nếu cần dọn volume, kiểm tra rõ volume đó do test job sở hữu, không có owner khác.
+1. Inspect only resources carrying labels/prefixes **owned by authorized CI groups**.
+2. Store **job ID, owner, timestamp, or TTL** in trustworthy metadata.
+3. Query the CI provider to confirm the job **finished/cancelled/is inactive**; never rely solely on "container looks old."
+4. Enforce a grace period because CI cancellations/disconnects can lag status updates.
+5. Dry-run and list candidates before deleting, writing an audit log.
+6. Run with narrow permissions and verify Docker context/host; avoid global `prune`.
+7. Before deleting volumes, confirm the volume is job-owned with no other owner.
 
-Ví dụ quan sát read-only:
+Read-only inspection example:
 
 ```bash
 docker ps -a --filter "label=com.docker.compose.project"
@@ -798,31 +798,31 @@ docker volume ls --filter "label=com.docker.compose.project"
 docker network ls --filter "label=com.docker.compose.project"
 ```
 
-Đây là **lệnh liệt kê**, chưa phải thuật toán xác định resource nào có thể xóa. Không tự động parse toàn bộ kết quả rồi chạy `docker rm -f`/`docker volume rm`, vì Compose labels có thể thuộc cả các project thật.
+This is a **listing command**, not an algorithm deciding what is safe to delete. Never pipe all results directly into `docker rm -f`/`docker volume rm`, because Compose labels also exist on real projects.
 
-### 15.3. Không xóa chỉ dựa vào pattern tên
+### 15.3. Never Delete Based Solely on Name Patterns
 
-Một tên `ci-2024-old` chưa đủ chứng minh job đã kết thúc hoặc dữ liệu không cần giữ. Nếu một human đang debug hoặc job đã được giữ lại theo quy trình retention, janitor phải tôn trọng trạng thái đó.
+A name like `ci-2024-old` does not prove a job ended or its data is unwanted. If an engineer is debugging or a retention hold exists, the janitor must respect it.
 
-Khi phát hiện resource tồn đọng mà chưa xác định owner, **báo cáo cảnh báo** thay vì xóa. An toàn của cleanup quan trọng ngang với việc trả lại tài nguyên.
+When encountering leftover resources of unclear ownership, **alert instead of deleting**. Cleanup safety is just as important as reclaiming capacity.
 
-## 16. Thu logs và báo cáo test mà không rò rỉ thông tin
+## 16. Collecting Logs and Test Reports Without Leaking Information
 
-### 16.1. Những artifact thường có ích
+### 16.1. Typically Useful Artifacts
 
-| Artifact | Giá trị điều tra | Nguy cơ |
+| Artifact | Diagnostic value | Risk |
 |---|---|---|
-| `docker compose ps -a` trước cleanup | Biết container nào exited/restarting/unhealthy | Tên project/service có thể tiết lộ nội bộ |
-| `docker compose logs --timestamps` | Lỗi startup, SQL, healthcheck, timing | Có thể chứa credential, token, payload, PII |
-| JUnit XML/pytest report | Test nào fail và stack trace | Có thể chứa fixture nhạy cảm |
-| Metrics/health status | Nhận diện timeout/OOM/restart loop | Có thể chứa hostname/ID nội bộ |
-| Manifest image digest/Compose version | Tái tạo điều kiện chạy | Không nên chứa secret nội suy |
+| `docker compose ps -a` before cleanup | Reveals exited/restarting/unhealthy containers | Project/service names can leak internal details |
+| `docker compose logs --timestamps` | Startup, SQL, healthcheck, timing errors | May contain credentials, tokens, payloads, PII |
+| JUnit XML / pytest reports | Exact failing test and stack trace | May embed sensitive fixtures |
+| Metrics / health status | Detects timeouts, OOM, restart loops | May contain internal hostnames/IDs |
+| Image digest / Compose version manifests | Reproduces execution conditions | Must not include interpolated secrets |
 
-Ưu tiên ghi logs ra file rồi upload bằng chức năng artifact của CI với retention và ACL hợp lý. Tránh dump `docker inspect` toàn bộ, `env` hoặc `docker compose config --environment` ra log công khai.
+Prefer writing logs to files and uploading via CI artifacts with tight retention and ACLs. Avoid dumping full `docker inspect`, `env`, or `docker compose config --environment` into public logs.
 
-### 16.2. Bảo toàn kết quả test khi thu logs thất bại
+### 16.2. Preserving Test Outcomes When Log Collection Fails
 
-Đừng viết:
+Never write:
 
 ```bash
 docker compose up --exit-code-from tests
@@ -830,7 +830,7 @@ docker compose logs
 docker compose down
 ```
 
-rồi lấy exit code **của lệnh cuối** làm kết quả test. Nếu lệnh test báo 23 nhưng `down` thành công, pipeline có thể báo xanh. Hãy dùng:
+and let the **last command's** exit code stand for the test result. If tests return 23 while `down` succeeds, the pipeline reports green. Instead use:
 
 ```bash
 set +e
@@ -841,120 +841,120 @@ docker compose down
 exit "$test_rc"
 ```
 
-Đoạn ngắn này minh họa việc **lưu exit code**, nhưng **chưa xử lý signal/cancel** và chưa phân biệt cleanup failure. Dùng `run-ci.sh` ở phần 8 hoặc cleanup step CI độc lập cho workflow thực tế.
+This short snippet shows **saving the exit code**, though it **does not handle signals/cancellation** or distinguish cleanup failures. Use `run-ci.sh` from Section 8 or an independent CI cleanup step in real workflows.
 
-### 16.3. Giới hạn thời gian thu log
+### 16.3. Bounding Log Collection Time
 
-Trên một job sắp hết timeout, thao tác thu logs không nên chạy vô hạn rồi làm mất cơ hội cleanup. Giới hạn lượng log bằng `--tail` hoặc công cụ timeout **có sẵn trên runner**; có thể tăng retention cho job lỗi được cho phép, nhưng không hy sinh việc dọn tài nguyên quan trọng.
+On a job nearing timeout, log collection must not run forever and forfeit cleanup. Cap log volume with `--tail` or a **runner-available** timeout tool; increase retention for permitted failed jobs without sacrificing critical resource teardown.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose logs --no-color --timestamps --tail=500
 ```
 
-Với service nhiều log, cân nhắc giới hạn theo service/size và thu báo cáo test trực tiếp từ framework thay vì toàn bộ stdout.
+For noisy services, cap per-service lines/sizes and collect structured test reports directly from the framework rather than full stdout.
 
-## 17. Troubleshooting: cleanup không chạy hoặc dọn chưa sạch
+## 17. Troubleshooting: Cleanup Skipped or Incomplete
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra/sửa |
+| Symptom | Common cause | How to check/fix |
 |---|---|---|
-| Test fail nhưng `down` không chạy | `set -e` thoát trước dòng cleanup | Đặt `EXIT trap` hoặc `finally` |
-| Test fail nhưng CI báo success | `|| true` che lỗi, cleanup là command cuối | Lưu test rc và trả lại; bỏ `continue-on-error` không cần thiết |
-| `up -d` trả 0 nhưng test service `exited (23)` | Detached không chờ test kết thúc | Dùng `--exit-code-from tests` hoặc kiểm tra test exit riêng |
-| Job cancel xong container vẫn chạy | Runner hard-kill, không đủ grace period hoặc cleanup step không chạy | CI cleanup layer, ephemeral runner, janitor |
-| Job A bị mất DB khi job B dọn | Chung project name/volume | Project name riêng theo job; audit shared resources |
-| `down -v` xóa dữ liệu cần giữ | Nhầm test volume với shared data | Chỉ xóa volume job-owned, xem mounts/labels trước |
-| `down` xong volume vẫn còn | Không dùng `--volumes` | Với lab tạm: `down --volumes` có kiểm soát |
-| `down` xong image/cache vẫn còn | `down` không tự prune build cache/image | Dùng cache retention riêng; tránh global prune |
-| `docker compose ps` không thấy container | Cleanup chạy với project name/cwd/file khác | Giữ `COMPOSE_PROJECT_NAME` và `-f` nhất quán |
-| `--remove-orphans` xóa container không mong muốn | Nhiều workflow dùng chung Compose project | Không chia sẻ project name |
-| Lệnh `down` báo resource in use | Volume/network đang được container khác sử dụng | Xác định owner, không buộc xóa dữ liệu đang dùng |
-| Healthcheck DB không healthy | DB init chậm/permission/volume lỗi | Xem DB logs và probe, không xóa volume ngay |
-| Test không biết DB ở đâu | Dùng `localhost` từ test container | Kết nối bằng hostname service `db` |
-| `LAB_FAIL=1` không có tác dụng | Biến không tới Compose hoặc shell bị nội suy sai | Kiểm tra `environment` và `$$LAB_FAIL` trong command |
-| Artifact log trống | Thu sau `down` hoặc sai project | Thu logs trước cleanup, cùng project |
-| Sau retry CI vẫn có dữ liệu lần trước | Project/volume dùng chung, cleanup trước thất bại | Project name theo run/attempt, test volume mới |
-| GitLab `after_script` dọn sai project | Env tạm trong `script` không tồn tại ở `after_script` | Cấp tên project ở job-level variables |
-| GitHub `always()` không chạy sau runner crash | Runner không còn cơ hội chạy steps | Sử dụng ephemeral runner và janitor |
+| Tests fail yet `down` never runs | `set -e` exited before cleanup line | Use `EXIT trap` or `finally` |
+| Tests fail yet CI reports success | `\|\| true` masked failure, or cleanup ran last | Save `test_rc` and return it; remove unneeded `continue-on-error` |
+| `up -d` exits 0 while `tests` is `exited (23)` | Detached mode did not wait for test completion | Use `--exit-code-from tests` or check test exit separately |
+| Cancelled job leaves containers running | Hard-kill, insufficient grace period, or skipped cleanup step | CI cleanup layer, ephemeral runners, janitor |
+| Job A loses DB when job B cleans up | Shared project name/volume | Job-unique project name; audit shared resources |
+| `down -v` deletes data to keep | Confused test volume with shared data | Delete only job-owned volumes; check mounts/labels first |
+| Volume remains after `down` | `--volumes` omitted | For temporary labs: scoped `down --volumes` |
+| Images/cache remain after `down` | `down` does not prune build cache/images | Use separate cache retention; avoid global prune |
+| `docker compose ps` shows no containers | Cleanup ran with different project name, cwd, or files | Keep `COMPOSE_PROJECT_NAME` and `-f` consistent |
+| `--remove-orphans` removes unexpected containers | Multiple workflows shared one Compose project | Never share project names |
+| `down` fails: resource in use | Volume/network still attached to another container | Identify owner; never force-delete active data |
+| DB healthcheck stays unhealthy | Slow DB init, permissions, or volume error | Read DB logs and probe; do not wipe volume immediately |
+| Tests cannot find DB | Used `localhost` inside test container | Connect to service hostname `db` |
+| `LAB_FAIL=1` has no effect | Variable did not reach Compose or shell interpolated wrong | Check `environment` and `$$LAB_FAIL` in command |
+| Artifact log is empty | Collected after `down` or wrong project | Collect logs before cleanup under same project |
+| CI retry still sees previous data | Shared project/volume after failed cleanup | Name project by run/attempt with fresh test volumes |
+| GitLab `after_script` cleans wrong project | Temporary `export` in `script` lost in `after_script` | Set project name in job-level `variables` |
+| GitHub `always()` skipped after runner crash | Runner had no execution window left | Use ephemeral runners and a janitor |
 
-### 17.1. Quy trình điều tra rò rỉ tài nguyên
+### 17.1. Resource-Leak Investigation Workflow
 
 ```text
-CI job đã kết thúc, nghi còn resource?
+CI job ended; suspected leftover resources?
     |
-    +-- Job thực sự dùng Compose project nào?
+    +-- Which Compose project did the job actually use?
     |      project env/-p, host/context, -f files
     |
-    +-- Resource có project label đúng không?
+    +-- Do resources carry the exact project label?
     |      docker ps / network ls / volume ls --filter label
     |
-    +-- Job đó chắc chắn không còn active?
-    |      kiểm tra CI provider, cancel timestamp, grace period
+    +-- Is that job definitely no longer active?
+    |      check CI provider, cancel timestamp, grace period
     |
-    +-- Có external/shared volume/network/bind không?
-    |      nếu có: KHÔNG xóa mặc định
+    +-- Are there external/shared volumes, networks, or binds?
+    |      if yes: DO NOT delete by default
     |
-    +-- Có logs/evidence cần giữ không?
-    |      thu theo data policy trước cleanup
+    +-- Are logs/evidence needed?
+    |      collect per data policy before cleanup
     |
-    +-- Được phép dọn?
-           |-- Có --> docker compose -p <project> down ... đúng scope
-           |-- Chưa --> báo owner/điều tra
+    +-- Authorized to clean up?
+           |-- Yes --> docker compose -p <project> down ... exact scope
+           |-- No  --> alert owner / investigate
 ```
 
-### 17.2. Những hành động cần tránh trên runner chung
+### 17.2. Actions to Avoid on Shared Runners
 
-- Không chạy `docker system prune -a --volumes` để xử lý một job.
-- Không xóa mọi container có chữ `test` hoặc `ci` trong tên.
-- Không chạy `down -v` với project name không chắc chắn hoặc external resource chưa kiểm tra.
-- Không in toàn bộ `docker inspect`, `env` hay credential trong artifacts.
-- Không dùng cùng `COMPOSE_PROJECT_NAME` cho nhiều pipeline đồng thời.
-- Không khẳng định job cancel luôn chạy `trap`/`finally`/`after_script`.
-- Không coi container đã `exited` là tự biến mất: container, network và volume có vòng đời riêng.
+- Never run `docker system prune -a --volumes` to clean up a single job.
+- Never delete every container whose name contains `test` or `ci`.
+- Never run `down -v` with an uncertain project name or unverified external resources.
+- Never dump full `docker inspect`, `env`, or credentials into artifacts.
+- Never share `COMPOSE_PROJECT_NAME` across concurrent pipelines.
+- Never claim cancelled jobs always execute `trap`/`finally`/`after_script`.
+- Never assume an `exited` container vanishes on its own: containers, networks, and volumes have separate lifecycles.
 
-## 18. Checklist bàn giao pipeline Compose an toàn
+## 18. Safe Compose Pipeline Handoff Checklist
 
-- [ ] Tôi đã xác định đúng **resource scope** của mỗi CI job và Docker context/runner.
-- [ ] Mỗi job/matrix shard có Compose project name duy nhất; mọi step dùng cùng giá trị.
-- [ ] Không dùng `container_name`, host port, bind path hoặc named volume cố định gây xung đột ngoài ý muốn.
-- [ ] Test service hữu hạn có `restart: "no"` và trả exit code đúng (không nuốt lỗi).
-- [ ] CI lấy exit code thực từ test bằng `--exit-code-from tests` hoặc `run --rm`/cơ chế tương đương.
-- [ ] Không dùng `up -d` thành công làm bằng chứng integration test đã pass.
-- [ ] Có `EXIT trap`/`finally` hoặc CI cleanup step chạy khi test fail.
-- [ ] Handler signal được thử ở runner phù hợp; không hứa xử lý được SIGKILL/host crash.
-- [ ] Logs, trạng thái container và report được thu **trước** khi xóa container.
-- [ ] Secret/PII được redact; artifact có quyền truy cập, retention và chính sách phù hợp.
-- [ ] Tôi giữ nguyên test exit code; nếu cleanup fail khi test pass, có cảnh báo/failure rõ.
-- [ ] `down --volumes` chỉ dùng cho **volume test có thể bỏ** thuộc job.
-- [ ] `--remove-orphans` chỉ dùng khi project name là của riêng job.
-- [ ] Không dùng global `prune` trên Docker Engine được nhiều nhóm sử dụng.
-- [ ] Có timeout cho pipeline và đủ thời gian dành cho cleanup, logs và graceful stop.
-- [ ] Có biện pháp fallback khi runner bị hard-kill: ephemeral runner hoặc TTL janitor có ownership check.
-- [ ] Tôi đã thử cả `LAB_FAIL=0` lẫn `LAB_FAIL=1` và quan sát không còn resource project tương ứng.
-- [ ] CI job bị cancel/timeout có quy trình kiểm tra tài nguyên tồn đọng riêng.
-- [ ] Với database/broker dùng trong test, đã xác định named volume, backup/retention và tránh xóa dữ liệu thật.
-- [ ] Những tài nguyên bên ngoài Compose (cloud DB, test buckets, ephemeral accounts) có teardown độc lập.
+- [ ] I identified the exact **resource scope** for each CI job and Docker context/runner.
+- [ ] Every job/matrix shard uses a unique Compose project name consistent across all steps.
+- [ ] No `container_name`, host port, bind path, or fixed named volume causes unintended collisions.
+- [ ] Finite test services set `restart: "no"` and return accurate exit codes (no error swallowing).
+- [ ] CI captures the real test exit code via `--exit-code-from tests`, `run --rm`, or equivalent.
+- [ ] A successful `up -d` is never treated as proof integration tests passed.
+- [ ] An `EXIT trap`/`finally` or CI cleanup step runs when tests fail.
+- [ ] Signal handlers are tested on target runners without promising resilience to `SIGKILL`/host crashes.
+- [ ] Logs, container states, and reports are collected **before** deleting containers.
+- [ ] Secrets/PII are redacted; artifacts have controlled access, retention, and policy compliance.
+- [ ] Test exit codes are preserved; cleanup failures on passing tests surface clearly.
+- [ ] `down --volumes` targets only job-owned **disposable test volumes**.
+- [ ] `--remove-orphans` runs only when the project name belongs exclusively to the job.
+- [ ] Global `prune` is never run on multi-team Docker Engines.
+- [ ] Pipeline timeouts leave budget for cleanup, logs, and graceful stops.
+- [ ] Fallbacks handle hard-killed runners: ephemeral runners or ownership-verified TTL janitors.
+- [ ] Both `LAB_FAIL=0` and `LAB_FAIL=1` were tested, confirming zero leftover project resources.
+- [ ] Cancelled/timed-out jobs have a dedicated leftover-resource check procedure.
+- [ ] Databases/brokers used in tests have verified named-volume, backup/retention, and real-data safeguards.
+- [ ] Out-of-Compose resources (cloud DBs, test buckets, ephemeral accounts) have independent teardown.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao `set -e` có thể khiến `docker compose down` ở cuối script không chạy sau khi test fail?
-2. Nếu lệnh test trả 23 nhưng `down` trả 0, script nên trả mã nào để CI không báo xanh giả?
-3. `docker compose up -d` khác `up --exit-code-from tests` thế nào về kết quả test?
-4. Vì sao mỗi matrix job cần `COMPOSE_PROJECT_NAME` riêng?
-5. `--remove-orphans` dọn resource theo khái niệm nào và có thể nguy hiểm khi nào?
-6. `down` và `down --volumes` khác nhau về named volume?
-7. Vì sao không nên dùng `docker system prune -a --volumes` trên shared runner?
-8. Khi test fail, nên thu `docker compose logs` trước hay sau `down`?
-9. `trap ... EXIT` có chạy khi Linux gửi SIGKILL không? Vì sao?
-10. `if: always()` trong GitHub Actions có bảo đảm cleanup khi runner mất điện không?
-11. Vì sao `after_script` của GitLab nên nhận project name từ job-level variable thay vì `export` tạm trong `script`?
-12. Nếu CI job để lại volume nhưng không còn container, bạn xác định volume đó thuộc ai trước khi xóa bằng cách nào?
-13. Vì sao lệnh `docker compose run --rm tests` không thay thế cleanup của database/network?
-14. Trong lab, tại sao phải viết `$$LAB_FAIL` trong command của `compose.yaml`?
-15. Nếu một workflow đã pass nhưng cleanup thất bại, nên báo job pass hay fail? Những dữ kiện nào quyết định policy?
+1. Why can `set -e` stop `docker compose down` at the end of a script from running when tests fail?
+2. If tests return 23 while `down` returns 0, which exit code must the script return so CI does not falsely go green?
+3. How does `docker compose up -d` differ from `up --exit-code-from tests` regarding test outcomes?
+4. Why does each matrix job need its own `COMPOSE_PROJECT_NAME`?
+5. Which resources does `--remove-orphans` target, and when can it be dangerous?
+6. How do `down` and `down --volumes` differ on named volumes?
+7. Why shouldn't `docker system prune -a --volumes` be used on shared runners?
+8. When tests fail, should `docker compose logs` run before or after `down`?
+9. Does `trap ... EXIT` execute when Linux sends `SIGKILL`? Why or why not?
+10. Does `if: always()` in GitHub Actions guarantee cleanup if a runner loses power?
+11. Why should GitLab's `after_script` read the project name from job-level `variables` rather than a temporary `export` in `script`?
+12. If a CI job left behind a volume with no remaining container, how do you verify ownership before deleting it?
+13. Why does `docker compose run --rm tests` not replace database/network cleanup?
+14. In the lab, why must `$$LAB_FAIL` appear in `compose.yaml`'s `command`?
+15. If a workflow's tests passed yet cleanup failed, should the job pass or fail? Which factors decide that policy?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Docker Compose CLI — up](https://docs.docker.com/reference/cli/docker/compose/up/)
 - [Docker Compose CLI — down](https://docs.docker.com/reference/cli/docker/compose/down/)
@@ -973,4 +973,4 @@ CI job đã kết thúc, nghi còn resource?
 - [GitLab CI — after_script](https://docs.gitlab.com/ci/yaml/#after_script)
 - [GitLab Runner — Executor and job lifecycle](https://docs.gitlab.com/runner/executors/)
 
-**Ghi nhớ:** Một pipeline Compose đáng tin phải **giữ nguyên kết quả test**, **thu logs trước khi dọn**, **xóa chỉ resource mà job sở hữu** và **có phương án cho runner bị kill**. `EXIT trap`, `finally`, `if: always()` hay `after_script` xử lý nhiều nhánh fail/cancel thông thường, nhưng **không phải bảo đảm tuyệt đối khi host hoặc runner ngừng hoạt động**. Hãy dùng Compose project name riêng cho mỗi job, `down --volumes` chỉ với dữ liệu test bỏ được, và có cơ chế thu gom quá hạn được kiểm soát.
+**Takeaway:** A reliable Compose pipeline must **preserve test results**, **collect logs before teardown**, **delete only job-owned resources**, and **account for killed runners**. `EXIT trap`, `finally`, `if: always()`, and `after_script` cover ordinary failures and soft cancellations, yet are **no absolute guarantee when hosts or runners die**. Always assign unique Compose project names per job, reserve `down --volumes` for disposable test data, and run controlled orphan reclamation.

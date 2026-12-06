@@ -1,14 +1,14 @@
-# Phân biệt dữ liệu mở rộng được giữ lại và thuộc tính bị bỏ qua
+# Distinguishing Retained Extension Data from Ignored Properties
 
-Trong một API có cấu trúc mở, client có thể gửi thêm thuộc tính mà phiên bản server hiện tại chưa biết. Jackson cần một chính sách rõ ràng cho những thuộc tính này: từ chối payload, bỏ qua chúng hay giữ lại để ứng dụng có thể đọc và phát ra lần nữa.
+In an API with an open structure, a client may send additional properties that the current server version does not yet know. Jackson needs a clear policy for these properties: reject the payload, ignore them, or retain them so the application can read and emit them again.
 
-Ba cách xử lý này có ý nghĩa khác nhau. Mặc định, Jackson thường báo lỗi khi gặp property không được ánh xạ. Annotation **@JsonIgnoreProperties(ignoreUnknown = true)** cho phép bỏ qua property không biết, nhưng dữ liệu đó sẽ mất khỏi object Java. Annotation **@JsonAnySetter** có thể thu thập các property chưa biết vào một Map; kết hợp với **@JsonAnyGetter**, ứng dụng có thể ghi chúng trở lại JSON ở cùng cấp với các property thông thường.
+These three approaches have different semantics. By default, Jackson usually raises an error when encountering an unmapped property. The **@JsonIgnoreProperties(ignoreUnknown = true)** annotation allows ignoring unknown properties, but that data is lost from the Java object. The **@JsonAnySetter** annotation can collect unknown properties into a Map; combined with **@JsonAnyGetter**, the application can write them back to JSON at the same level as regular properties.
 
-Chọn đúng chính sách giúp cân bằng giữa tương thích phiên bản, khả năng bảo toàn dữ liệu và kiểm soát schema.
+Choosing the right policy balances version compatibility, data preservation, and schema control.
 
-## 1. Property đã biết và property chưa biết
+## 1. Known Properties and Unknown Properties
 
-Giả sử server đang có DTO:
+Suppose the server currently has a DTO:
 
 ~~~java
 public class EventRequest {
@@ -33,7 +33,7 @@ public class EventRequest {
 }
 ~~~
 
-Server biết hai property eventId và eventType. Client mới có thể gửi thêm:
+The server knows two properties: eventId and eventType. A newer client may send additional ones:
 
 ~~~json
 {
@@ -44,22 +44,22 @@ Server biết hai property eventId và eventType. Client mới có thể gửi t
 }
 ~~~
 
-Hai trường đầu được ánh xạ vào DTO. Hai trường sau chưa có thuộc tính tương ứng trong lớp Java hiện tại.
+The first two fields are mapped into the DTO. The latter two do not yet have corresponding properties in the current Java class.
 
-Một property chưa biết không nhất thiết là dữ liệu sai. Nó có thể là:
+An unknown property is not necessarily invalid data. It might be:
 
-- Trường mới được thêm trong phiên bản API mới hơn.
-- Metadata do một hệ thống trung gian đính kèm.
-- Thuộc tính mở rộng theo từng đối tác.
-- Dữ liệu mà dịch vụ hiện tại chỉ cần chuyển tiếp mà không diễn giải.
+- A new field added in a newer API version.
+- Metadata attached by an intermediary system.
+- Partner-specific extension properties.
+- Data that the current service only needs to forward without interpreting.
 
-Tuy nhiên, cũng có thể đó là lỗi chính tả hoặc một trường không được phép gửi. Vì vậy, không nên mặc định rằng mọi property lạ đều cần được chấp nhận.
+However, it could also be a typo or an unpermitted field. Therefore, you should not assume by default that every unfamiliar property should be accepted.
 
-## 2. Hành vi mặc định: từ chối property không biết
+## 2. Default Behavior: Rejecting Unknown Properties
 
-Trong cấu hình Jackson Databind thông thường, **DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES** được bật mặc định. Nếu JSON có một key mà Jackson không thể ánh xạ vào property nào và không có cơ chế xử lý unknown property khác, quá trình deserialize sẽ thất bại.
+In a typical Jackson Databind configuration, **DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES** is enabled by default. If JSON contains a key that Jackson cannot map to any property and there is no other mechanism to handle unknown properties, deserialization will fail.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -76,20 +76,20 @@ EventRequest request = mapper.readValue(
 );
 ~~~
 
-Nếu EventRequest không khai báo priority, Jackson có thể ném UnrecognizedPropertyException, một subtype của JsonMappingException.
+If EventRequest does not declare priority, Jackson may throw UnrecognizedPropertyException, a subtype of JsonMappingException.
 
-Chế độ nghiêm ngặt phù hợp khi:
+Strict mode is suitable when:
 
-- Hợp đồng API đóng và mọi field đều phải được khai báo.
-- Muốn phát hiện typo như eventTye thay vì âm thầm bỏ qua.
-- Payload cần được kiểm tra chặt trước khi vào domain.
-- Việc nhận thêm field có thể gây ảnh hưởng đến bảo mật hoặc logic nghiệp vụ.
+- The API contract is closed and every field must be declared.
+- You want to catch typos such as eventTye instead of silently ignoring them.
+- The payload must be strictly validated before entering the domain.
+- Accepting extra fields could impact security or business logic.
 
-Nếu server cần tương thích với client mới hơn, có thể chọn một trong các chiến lược bên dưới.
+If the server needs to stay compatible with newer clients, you can choose one of the strategies below.
 
-## 3. Bỏ qua property không biết bằng @JsonIgnoreProperties
+## 3. Ignoring Unknown Properties with @JsonIgnoreProperties
 
-Nếu server chỉ cần các field đã biết và không cần giữ lại phần mở rộng, có thể dùng:
+If the server only needs known fields and does not need to retain extensions, you can use:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -117,27 +117,27 @@ public class EventRequest {
 }
 ~~~
 
-Khi đọc payload có thêm priority và sourceRegion, Jackson gán hai property đã biết rồi bỏ qua các property còn lại.
+When reading a payload with additional priority and sourceRegion fields, Jackson assigns the two known properties and discards the remaining ones.
 
-Kết quả object chỉ chứa:
+The resulting object only contains:
 
 ~~~text
 eventId   = "evt-42"
 eventType = "USER_CREATED"
 ~~~
 
-Nếu serialize object này trở lại JSON, hai field không biết ban đầu không xuất hiện vì chúng chưa từng được lưu vào object.
+If this object is serialized back to JSON, the two originally unknown fields do not appear because they were never stored in the object.
 
-### 3.1. Bỏ qua là mất dữ liệu
+### 3.1. Ignoring Means Losing Data
 
-Giả sử một gateway đọc message của client mới, sau đó ghi lại message để chuyển đến dịch vụ tiếp theo. Nếu gateway dùng ignoreUnknown = true, các trường mở rộng bị loại bỏ ngay khi deserialize.
+Suppose a gateway reads a message from a new client, then writes the message out again to forward it to the next service. If the gateway uses ignoreUnknown = true, extension fields are discarded as soon as deserialization occurs.
 
 ~~~text
-JSON đầu vào
+Input JSON
   eventId
   eventType
-  priority       <--- chưa biết
-  sourceRegion   <--- chưa biết
+  priority       <--- unknown
+  sourceRegion   <--- unknown
        |
        v
 EventRequest
@@ -145,29 +145,29 @@ EventRequest
   eventType
        |
        v
-JSON đầu ra
+Output JSON
   eventId
   eventType
 ~~~
 
-Đây có thể là hành vi đúng với một endpoint chỉ quan tâm đến hai trường. Nhưng nó không phù hợp với một proxy hoặc gateway có nhiệm vụ chuyển tiếp dữ liệu mà không làm mất metadata.
+This may be the right behavior for an endpoint that only cares about those two fields. However, it is unsuitable for a proxy or gateway responsible for forwarding data without losing metadata.
 
-### 3.2. Bỏ qua unknown property ở cấp ObjectMapper
+### 3.2. Ignoring Unknown Properties at the ObjectMapper Level
 
-Có thể tắt feature trên mapper:
+You can disable the feature on the mapper:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper()
     .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Cách này ảnh hưởng rộng đến các lớp được đọc bằng mapper đó. Một typo trong bất kỳ DTO nào cũng có thể bị bỏ qua mà không báo lỗi.
+This approach broadly affects all classes read using that mapper. A typo in any DTO may also be ignored without raising an error.
 
-Nếu chỉ một DTO có schema mở, annotation trên lớp thường giới hạn chính sách rõ ràng hơn cấu hình global.
+If only one DTO has an open schema, a class-level annotation scopes the policy much more clearly than a global setting.
 
-### 3.3. Đừng nhầm với @JsonIgnoreProperties(value = ...)
+### 3.3. Do Not Confuse with @JsonIgnoreProperties(value = ...)
 
-Annotation cũng có thể chỉ định các tên property cụ thể cần bỏ qua:
+The annotation can also specify concrete property names to ignore:
 
 ~~~java
 @JsonIgnoreProperties({"internalNote", "legacySecret"})
@@ -176,13 +176,13 @@ public class EventRequest {
 }
 ~~~
 
-Đây là danh sách property đã biết hoặc tên cụ thể muốn bỏ qua. Nó khác với ignoreUnknown = true, vốn cho phép bỏ qua mọi property chưa được nhận diện.
+This is a list of known properties or specific names to ignore. It differs from ignoreUnknown = true, which allows ignoring any unrecognized property.
 
-Bỏ qua property có chủ đích có thể cần thiết khi DTO không nên nhận hoặc phát ra một trường nhất định. Hãy xác định rõ đó là chính sách loại bỏ field cụ thể hay chính sách chấp nhận schema mở.
+Intentionally ignoring properties can be necessary when a DTO must neither accept nor emit a particular field. Be clear about whether you need a policy to exclude specific fields or a policy to accept an open schema.
 
-## 4. Giữ lại property mở rộng bằng @JsonAnySetter
+## 4. Retaining Extension Properties with @JsonAnySetter
 
-Khi muốn thu thập property không biết thay vì bỏ chúng, dùng **@JsonAnySetter**. Annotation này đánh dấu một method nhận tên property và giá trị của nó.
+When you want to collect unknown properties instead of discarding them, use **@JsonAnySetter**. This annotation marks a method that accepts a property name and its value.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonAnySetter;
@@ -222,42 +222,42 @@ public class EventRequest {
 }
 ~~~
 
-Khi Jackson gặp priority hoặc sourceRegion, nó không tìm thấy property đã biết nên gọi:
+When Jackson encounters priority or sourceRegion, it finds no known property and therefore invokes:
 
 ~~~java
 addExtension("priority", 3);
 addExtension("sourceRegion", "ap-southeast-1");
 ~~~
 
-Object Java giữ được các giá trị mở rộng trong Map. Các property thông thường vẫn được ánh xạ theo getter/setter hoặc annotation như trước.
+The Java object retains the extension values in the Map. Regular properties are still mapped via getters/setters or annotations as before.
 
-### 4.1. @JsonAnySetter không tạo property Java riêng cho mỗi key
+### 4.1. @JsonAnySetter Does Not Create Separate Java Properties per Key
 
-Các key động được lưu chung trong Map. Ứng dụng có thể truy cập:
+Dynamic keys are stored together in the Map. The application can access them:
 
 ~~~java
 Object priority = request.getExtensions().get("priority");
 Object sourceRegion = request.getExtensions().get("sourceRegion");
 ~~~
 
-Điều này phù hợp khi số lượng hoặc tên field mở rộng không cố định theo phiên bản.
+This works well when the number or names of extension fields are not fixed across versions.
 
-Có thể viết method xử lý riêng để lấy kiểu mong đợi và xác thực:
+You can write dedicated handling methods to extract the expected type and validate it:
 
 ~~~java
 Object rawPriority = request.getExtensions().get("priority");
 
 if (rawPriority instanceof Number number) {
     int priority = number.intValue();
-    // Kiểm tra giới hạn priority theo nghiệp vụ
+    // Validate priority limits according to business rules
 }
 ~~~
 
-Không nên ép kiểu trực tiếp nếu không biết dữ liệu do client gửi. Giá trị trong Map có thể là String, Number, Boolean, Map, List hoặc null tùy cấu trúc JSON và cấu hình Databind.
+Do not cast directly without knowing what data clients send. Values in the Map can be String, Number, Boolean, Map, List, or null depending on JSON structure and Databind configuration.
 
-## 5. Ghi lại property mở rộng bằng @JsonAnyGetter
+## 5. Re-emitting Extension Properties with @JsonAnyGetter
 
-**@JsonAnySetter** giải quyết chiều đọc. Để các key trong Map được phát ra như những property ngang hàng trong JSON, dùng **@JsonAnyGetter**:
+**@JsonAnySetter** handles the read direction. To emit keys in the Map as sibling properties in JSON, use **@JsonAnyGetter**:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
@@ -271,7 +271,7 @@ public class EventRequest {
 
     private final Map<String, Object> extensions = new LinkedHashMap<>();
 
-    // Getter/setter cho eventId và eventType
+    // Getters/setters for eventId and eventType
 
     @JsonAnySetter
     public void addExtension(String name, Object value) {
@@ -285,7 +285,7 @@ public class EventRequest {
 }
 ~~~
 
-Với payload:
+With the payload:
 
 ~~~json
 {
@@ -296,7 +296,7 @@ Với payload:
 }
 ~~~
 
-Jackson đọc hai field đã biết vào thuộc tính riêng và lưu hai field còn lại trong extensions. Khi serialize, @JsonAnyGetter đưa các entry trong Map trở lại cùng cấp:
+Jackson reads the two known fields into dedicated properties and stores the remaining two fields in extensions. When serializing, @JsonAnyGetter places the Map entries back at the same level:
 
 ~~~json
 {
@@ -307,11 +307,11 @@ Jackson đọc hai field đã biết vào thuộc tính riêng và lưu hai fiel
 }
 ~~~
 
-Nếu chỉ có @JsonAnySetter mà không có @JsonAnyGetter, dữ liệu vẫn nằm trong object Java nhưng không tự động được trải phẳng ra JSON theo cách trên. Nếu Map có getter thông thường không bị bỏ qua, nó có thể được serialize thành một property riêng như extensions; đó là cấu trúc khác với yêu cầu giữ key mở rộng ở cấp ngoài.
+If you have only @JsonAnySetter without @JsonAnyGetter, the data stays in the Java object but is not automatically flattened back to JSON as shown above. If the Map has an unignored regular getter, it may be serialized as a separate property like extensions; that is a different structure from keeping extension keys at the outer level.
 
-## 6. Lưu giá trị mở rộng bằng Object hay JsonNode?
+## 6. Storing Extension Values as Object or JsonNode?
 
-Có hai lựa chọn phổ biến cho kiểu giá trị của Map.
+There are two common choices for the Map's value type.
 
 ### 6.1. Map<String, Object>
 
@@ -324,25 +324,25 @@ public void addExtension(String name, Object value) {
 }
 ~~~
 
-Jackson Databind ánh xạ JSON vào các kiểu Java tổng quát. Một số kết quả thường gặp:
+Jackson Databind maps JSON into generic Java types. Common results include:
 
-| JSON value | Kiểu Java tổng quát thường nhận |
+| JSON value | Common Generic Java Type |
 |---|---|
 | "text" | String |
 | true / false | Boolean |
-| 123 | Kiểu số nguyên phù hợp với giá trị/cấu hình |
-| 12.5 | Kiểu số thập phân theo cấu hình |
+| 123 | Integer type suited to value/configuration |
+| 12.5 | Decimal type per configuration |
 | null | null |
 | {"a":1} | Map |
 | [1,2] | List |
 
-Ưu điểm là dễ thao tác bằng Java collections và có thể chuyển trực tiếp sang logic ứng dụng. Nhược điểm là cấu trúc JSON lồng nhau trở thành Map/List không có schema cụ thể; kiểu số có thể phụ thuộc feature và cấu hình mapper.
+The advantage is ease of manipulation with Java collections and direct handoff to application logic. The disadvantage is that nested JSON structures become schema-less Maps/Lists; numeric types may depend on mapper features and settings.
 
-Nếu cần giữ số thập phân chính xác hơn trong các untyped value, có thể xem xét **DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS**. Với số nguyên lớn, cân nhắc **USE_BIG_INTEGER_FOR_INTS**. Cấu hình này ảnh hưởng cách Jackson tạo kiểu số Java khi không có kiểu đích cụ thể.
+If you need to preserve decimal precision in untyped values, consider **DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS**. For large integers, consider **USE_BIG_INTEGER_FOR_INTS**. These settings control how Jackson produces Java numeric types when there is no concrete target type.
 
 ### 6.2. Map<String, JsonNode>
 
-Nếu cần giữ cấu trúc JSON mở dưới dạng node, có thể dùng JsonNode:
+If you need to preserve open JSON structure as nodes, you can use JsonNode:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -360,7 +360,7 @@ public Map<String, JsonNode> extensionProperties() {
 }
 ~~~
 
-Cách này cho phép phân biệt rõ:
+This approach lets you clearly distinguish:
 
 - isTextual()
 - isNumber()
@@ -369,7 +369,7 @@ Cách này cho phép phân biệt rõ:
 - isArray()
 - isNull()
 
-Ví dụ đọc extension lồng nhau:
+Example reading a nested extension:
 
 ~~~java
 JsonNode metadata = request.extensionProperties().get("metadata");
@@ -380,22 +380,22 @@ if (metadata != null && metadata.isObject()) {
 }
 ~~~
 
-JsonNode phù hợp khi server cần giữ hoặc kiểm tra cấu trúc mở mà chưa muốn ánh xạ vào class cụ thể. Tuy vậy, nó không bảo toàn nguyên văn byte, khoảng trắng, thứ tự escape hay cách viết số ban đầu; nó giữ cấu trúc và giá trị JSON ở dạng cây.
+JsonNode fits when the server needs to retain or inspect an open structure without mapping it to a concrete class yet. However, it does not preserve exact original bytes, whitespace, escape sequences, or original numeric formatting; it preserves the JSON structure and values as a tree.
 
-### 6.3. Chọn kiểu nào?
+### 6.3. Which Type Should You Choose?
 
-| Nhu cầu | Kiểu phù hợp |
+| Need | Appropriate Type |
 |---|---|
-| Ứng dụng cần thao tác như Java values | Map<String, Object> |
-| Cần kiểm tra loại node và cấu trúc JSON lồng nhau | Map<String, JsonNode> |
-| Schema extension đã biết và ổn định | Map có kiểu value cụ thể hoặc DTO riêng |
-| Cần giữ byte/text gốc chính xác | Lưu raw payload riêng, không chỉ dùng Map/JsonNode |
+| Application needs to operate on Java values | Map<String, Object> |
+| Need to inspect node types and nested JSON structures | Map<String, JsonNode> |
+| Extension schema is known and stable | Map with concrete value type or dedicated DTO |
+| Need to preserve exact original bytes/text | Store raw payload separately, not just Map/JsonNode |
 
-Không có một kiểu Map phù hợp cho mọi tình huống. Hãy chọn theo cách ứng dụng sẽ đọc, xác thực và chuyển tiếp extension data.
+No single Map type fits every situation. Choose based on how the application will read, validate, and forward extension data.
 
-## 7. Ví dụ hoàn chỉnh giữ lại extension data
+## 7. Complete Example Retaining Extension Data
 
-Ví dụ dưới đây dùng JsonNode để bảo toàn kiểu cấu trúc của giá trị mở rộng:
+The example below uses JsonNode to preserve the structural types of extension values:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
@@ -453,7 +453,7 @@ public class PartnerEvent {
 }
 ~~~
 
-Đọc JSON:
+Reading JSON:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -474,7 +474,7 @@ PartnerEvent event = mapper.readValue(
 );
 ~~~
 
-Đọc extension:
+Reading extensions:
 
 ~~~java
 JsonNode priority = event.extensionProperties().get("priority");
@@ -484,72 +484,72 @@ int priorityValue = priority.intValue();
 String region = metadata.path("region").asText();
 ~~~
 
-Ghi lại:
+Writing back:
 
 ~~~java
 String output = mapper.writeValueAsString(event);
 ~~~
 
-Các extension sẽ xuất hiện lại ở cấp ngoài của object JSON. Thứ tự và cách định dạng văn bản có thể khác nguồn ban đầu; mục tiêu ở đây là giữ cấu trúc và giá trị, không giữ nguyên từng byte.
+Extensions will reappear at the outer level of the JSON object. Ordering and text formatting may differ from the original source; the goal here is to preserve structure and values, not byte-for-byte identity.
 
-## 8. Giới hạn tên property và tránh xung đột
+## 8. Constraining Property Names and Avoiding Collisions
 
-@JsonAnyGetter trải Map ra cùng cấp với các property thông thường. Vì vậy, key trong Map không nên trùng tên với property đã khai báo.
+@JsonAnyGetter flattens the Map to the same level as regular properties. Therefore, keys in the Map should not collide with declared property names.
 
-Ví dụ nếu object có property eventId, nhưng Map cũng chứa key eventId, serialization có thể tạo ra hai key cùng tên hoặc kết quả phụ thuộc cấu hình/thứ tự xử lý. Điều đó làm payload khó hiểu và có thể bị các consumer diễn giải khác nhau.
+For example, if the object has a property eventId, and the Map also contains the key eventId, serialization could emit two keys with the same name or produce output dependent on configuration/processing order. That makes the payload confusing and can be interpreted inconsistently by consumers.
 
-Nên dành một tập tên riêng cho extension và từ chối tên bị chiếm dụng:
+Reserve a set of names for extensions and reject occupied names:
 
 ~~~java
 private static final Set<String> RESERVED_NAMES =
     Set.of("eventId", "eventType");
 ~~~
 
-Trong ứng dụng lớn, có thể quản lý reserved names tập trung hoặc đặt extension trong một namespace riêng như extensions nếu hợp đồng API cho phép. Cách lồng namespace tránh va chạm với property mới được bổ sung trong các phiên bản tương lai, nhưng cấu trúc JSON sẽ khác với kiểu any-getter trải phẳng.
+In large applications, reserved names can be managed centrally, or extensions can be placed inside a dedicated namespace like extensions if the API contract permits. A nested namespace avoids colliding with new properties added in future versions, though the JSON structure differs from the flattened any-getter approach.
 
-Cũng cần xác định chính sách khi JSON đầu vào chứa cùng một key nhiều lần. Map thông thường chỉ giữ một entry cho mỗi key; giá trị trước có thể bị ghi đè. Nếu duplicate key là vấn đề bảo mật hoặc tính toàn vẹn, cần phát hiện và từ chối ngay trong quá trình đọc thay vì dựa vào Map để giữ lịch sử.
+You also need a policy for when incoming JSON contains the same key multiple times. A standard Map holds only one entry per key; earlier values may be overwritten. If duplicate keys pose a security or integrity issue, detect and reject them during reading instead of relying on a Map to retain history.
 
-## 9. Unknown property và tương thích phiên bản API
+## 9. Unknown Properties and API Version Compatibility
 
-Giữ extension data là một cách hỗ trợ forward compatibility: server phiên bản cũ có thể đọc payload của client phiên bản mới mà vẫn giữ các field mà nó chưa hiểu.
+Retaining extension data is one way to support forward compatibility: an older server version can read payloads from newer clients while keeping fields it does not yet understand.
 
-Ví dụ:
+For example:
 
-- Client v1 gửi eventId, eventType.
-- Client v2 bổ sung priority.
-- Client v3 bổ sung metadata.
+- Client v1 sends eventId, eventType.
+- Client v2 adds priority.
+- Client v3 adds metadata.
 
-Server v1 dùng @JsonAnySetter có thể giữ priority và metadata dù chưa có logic nghiệp vụ cho chúng. Khi chuyển tiếp, @JsonAnyGetter phát lại các field đó.
+Server v1 using @JsonAnySetter can retain priority and metadata even without business logic for them. When forwarding, @JsonAnyGetter re-emits those fields.
 
-Tuy nhiên, giữ lại không đồng nghĩa với hiểu hoặc hỗ trợ chúng. Server vẫn cần:
+However, retaining them is not synonymous with understanding or supporting them. The server still needs to:
 
-- Không dùng extension field chưa được xác thực cho quyết định bảo mật hoặc quyền truy cập.
-- Kiểm soát kích thước và độ sâu dữ liệu mở rộng.
-- Có chính sách versioning và allowlist cho các field mà nghiệp vụ thật sự sử dụng.
-- Tránh phát lại dữ liệu nhạy cảm hoặc metadata nội bộ cho consumer không được phép nhận.
-- Xác định extension nào chỉ được giữ để forward, extension nào được xử lý và extension nào phải từ chối.
+- Never use unvalidated extension fields for security or access-control decisions.
+- Control the size and depth of extension data.
+- Maintain versioning and allowlist policies for fields that business logic actually consumes.
+- Avoid re-emitting sensitive data or internal metadata to unauthorized consumers.
+- Define which extensions are retained only for forwarding, which are processed, and which must be rejected.
 
-Với API public, việc chấp nhận mọi field lạ có thể làm client tin rằng server đã hiểu field đó. Tài liệu API nên nói rõ field mở rộng được giữ, bỏ qua hay bị từ chối.
+For public APIs, accepting every unfamiliar field may lead clients to assume the server already understands that field. API documentation should state clearly whether extension fields are retained, ignored, or rejected.
 
-## 10. Bảo mật khi giữ dữ liệu mở rộng
+## 10. Security When Retaining Extension Data
 
-Một Map nhận mọi key chưa biết tạo ra một vùng dữ liệu linh hoạt, nhưng cũng mở rộng bề mặt đầu vào.
+A Map accepting every unknown key creates a flexible data area, yet it also expands the input surface.
 
-Một số nguyên tắc:
+Key principles:
 
-1. Giới hạn kích thước request và kích thước extension data.
-2. Giới hạn độ sâu object/array lồng nhau.
-3. Không tự động bind extension vào class tùy ý dựa trên tên class do client gửi.
-4. Không dùng extension chưa xác thực để quyết định quyền, vai trò hoặc chính sách truy cập.
-5. Lọc các key nội bộ hoặc key có thể làm xung đột với property chuẩn.
-6. Xác thực kiểu và miền giá trị trước khi dùng extension trong nghiệp vụ.
-7. Khi forward payload, xác định consumer nào được phép nhận từng nhóm metadata.
+1. Limit request size and extension data size.
+2. Limit nested object/array depth.
+3. Never automatically bind extensions into arbitrary classes based on client-supplied class names.
+4. Never use unvalidated extensions to decide permissions, roles, or access policies.
+5. Filter internal keys or keys that could collide with standard properties.
+6. Validate types and value ranges before using extensions in business logic.
+7. When forwarding payloads, determine which consumers are permitted to receive each metadata group.
 
-Đặc biệt, không bật polymorphic default typing rộng rãi chỉ để xử lý dữ liệu mở. Extension data nên được giữ dưới dạng JSON value thông thường (JsonNode, Map/List hoặc scalar), sau đó chuyển đổi sang kiểu cụ thể bằng quy tắc allowlist khi cần.
+In particular, do not enable broad polymorphic default typing just to handle open data. Extension data should be held as ordinary JSON values (JsonNode, Map/List, or scalar) and then converted to concrete types via allowlist rules when needed.
 
-## 11. Kiểm thử giữ lại và bỏ qua property
+## 11. Testing Retained and Ignored Properties
 
-Nên kiểm thử rõ chính sách đã chọn. Ví dụ với lớp có @JsonAnySetter và @JsonAnyGetter:
+Explicitly test the chosen policy. For example, with a class using @JsonAnySetter and @JsonAnyGetter:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -596,31 +596,31 @@ class PartnerEventTest {
 }
 ~~~
 
-Với DTO dùng @JsonIgnoreProperties(ignoreUnknown = true), test nên xác nhận field lạ không làm deserialize thất bại và không xuất hiện trong JSON serialize lại. Với cấu hình mặc định, test nên xác nhận payload có field không được khai báo bị từ chối.
+For a DTO using @JsonIgnoreProperties(ignoreUnknown = true), tests should verify that unfamiliar fields do not fail deserialization and do not appear in re-serialized JSON. For the default configuration, tests should verify that payloads with undeclared fields are rejected.
 
-Những test này làm rõ sự khác biệt giữa ba chính sách: fail, ignore và retain.
+These tests clarify the difference among the three policies: fail, ignore, and retain.
 
-## 12. So sánh các cơ chế xử lý property không biết
+## 12. Comparing Mechanisms for Handling Unknown Properties
 
-| Cơ chế | Deserialize property lạ | Có giữ dữ liệu trong object? | Serialize lại |
+| Mechanism | Deserialize Unknown Property | Retained in Object? | Re-serialization |
 |---|---|---|---|
-| Mặc định FAIL_ON_UNKNOWN_PROPERTIES | Báo lỗi | Không | Không có object hoàn chỉnh từ payload lỗi |
-| @JsonIgnoreProperties(ignoreUnknown = true) | Bỏ qua | Không | Field lạ không xuất hiện |
-| Tắt FAIL_ON_UNKNOWN_PROPERTIES toàn mapper | Bỏ qua | Không | Field lạ không xuất hiện |
-| @JsonAnySetter | Thu thập vào Map | Có | Chỉ khi có cơ chế serialize tương ứng |
-| @JsonAnySetter + @JsonAnyGetter | Thu thập vào Map | Có | Trải Map thành property cùng cấp |
+| Default FAIL_ON_UNKNOWN_PROPERTIES | Fails with error | No | No complete object from invalid payload |
+| @JsonIgnoreProperties(ignoreUnknown = true) | Ignored | No | Unknown fields do not appear |
+| Disable FAIL_ON_UNKNOWN_PROPERTIES mapper-wide | Ignored | No | Unknown fields do not appear |
+| @JsonAnySetter | Collected into Map | Yes | Only if a matching serialization mechanism exists |
+| @JsonAnySetter + @JsonAnyGetter | Collected into Map | Yes | Flattens Map into sibling properties |
 
-Hãy chọn theo ý nghĩa của ứng dụng:
+Choose according to your application's intent:
 
-- **Fail:** hợp đồng đóng, muốn phát hiện dữ liệu ngoài schema.
-- **Ignore:** chỉ cần các field đã biết, không cần chuyển tiếp dữ liệu lạ.
-- **Retain:** cần gateway, proxy, adapter hoặc hệ thống có schema mở giữ lại dữ liệu chưa hiểu.
+- **Fail:** closed contract, want to detect out-of-schema data.
+- **Ignore:** only known fields are needed, no need to forward unfamiliar data.
+- **Retain:** gateway, proxy, adapter, or open-schema system needs to preserve data it does not understand.
 
-## 13. Lựa chọn cấu trúc extension trong API
+## 13. Choosing the Extension Structure in an API
 
-Có hai kiểu hợp đồng thường gặp.
+There are two common contract styles.
 
-### 13.1. Extension được trải phẳng bằng any-getter
+### 13.1. Extensions Flattened via Any-Getter
 
 ~~~json
 {
@@ -631,9 +631,9 @@ Có hai kiểu hợp đồng thường gặp.
 }
 ~~~
 
-Ưu điểm là payload gọn và tương thích với API đã có. Nhược điểm là extension key có thể va chạm với property chuẩn trong tương lai.
+The advantage is a compact payload and compatibility with existing APIs. The disadvantage is that extension keys can collide with standard properties in the future.
 
-### 13.2. Extension nằm trong một object riêng
+### 13.2. Extensions Nested Inside a Dedicated Object
 
 ~~~json
 {
@@ -646,23 +646,22 @@ Có hai kiểu hợp đồng thường gặp.
 }
 ~~~
 
-Ưu điểm là namespace rõ ràng, giảm nguy cơ xung đột. DTO có thể khai báo:
+The advantage is a clear namespace, reducing collision risk. The DTO can declare:
 
 ~~~java
 private Map<String, JsonNode> extensions;
 ~~~
 
-Cấu trúc này không cần @JsonAnyGetter nếu muốn Map xuất hiện dưới key extensions như một property bình thường. Chọn một cấu trúc và công bố rõ trong schema API; không nên để server lúc thì trải phẳng, lúc thì lồng object tùy payload.
+This structure does not require @JsonAnyGetter if you want the Map to appear under the extensions key as a regular property. Pick one structure and publish it clearly in the API schema; do not let the server flatten in some payloads and nest in others depending on the input.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- Property không biết có thể bị từ chối, bỏ qua hoặc giữ lại; ba lựa chọn có hệ quả khác nhau.
-- Mặc định Jackson thường bật FAIL_ON_UNKNOWN_PROPERTIES, nên property không ánh xạ được có thể gây UnrecognizedPropertyException.
-- @JsonIgnoreProperties(ignoreUnknown = true) bỏ qua field lạ nhưng không giữ chúng trong object.
-- @JsonAnySetter nhận tên và giá trị property chưa biết, thường lưu vào Map.
-- @JsonAnyGetter trải các entry trong Map thành property ở cùng cấp khi serialize.
-- Map<String, Object> thuận tiện cho Java values; Map<String, JsonNode> giữ cấu trúc JSON rõ ràng hơn.
-- Giữ extension data không có nghĩa server hiểu hoặc tin cậy dữ liệu đó; vẫn phải xác thực, giới hạn kích thước và kiểm soát việc forward.
-- Tránh key extension trùng property chuẩn và xác định chính sách cho duplicate key.
-- Dùng fail cho schema đóng, ignore khi không cần dữ liệu lạ, retain khi cần chuyển tiếp hoặc bảo toàn extension.
-
+- Unknown properties can be rejected, ignored, or retained; the three choices have different consequences.
+- By default, Jackson typically enables FAIL_ON_UNKNOWN_PROPERTIES, so unmapped properties can cause UnrecognizedPropertyException.
+- @JsonIgnoreProperties(ignoreUnknown = true) discards unfamiliar fields without keeping them in the object.
+- @JsonAnySetter accepts unknown property names and values, typically storing them in a Map.
+- @JsonAnyGetter flattens Map entries into sibling properties during serialization.
+- Map<String, Object> is convenient for Java values; Map<String, JsonNode> preserves JSON structure more explicitly.
+- Retaining extension data does not mean the server understands or trusts it; you still must validate, limit size, and control forwarding.
+- Avoid extension keys colliding with standard properties and define a policy for duplicate keys.
+- Use fail for closed schemas, ignore when unfamiliar data is unneeded, and retain when forwarding or preserving extensions is required.

@@ -1,45 +1,45 @@
-# Accept-Encoding và lựa chọn cách nén nội dung
+# Accept-Encoding and Selecting Content Compression
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích tại sao HTTP cần thương lượng **content coding** khi gửi cùng một biểu diễn với cách nén khác nhau.
-2. Phân biệt `Accept-Encoding` trong request với `Content-Encoding` của biểu diễn thực tế, cũng như phân biệt chúng với `Content-Type` và `Transfer-Encoding`.
-3. Đọc `gzip`, `br`, `deflate`, `zstd`, `identity`, wildcard `*` và trọng số `q`; giải thích các trường hợp **thiếu header**, **header rỗng** và **`q=0`**.
-4. Phân tích cách server chọn cách nén theo khả năng client, biến thể có sẵn, kích thước, CPU và chính sách ứng dụng.
-5. Hiểu cách client giải nén, cách cache dùng `Vary: Accept-Encoding`, ý nghĩa của `Content-Length`, `ETag` và những trường hợp lỗi đáng chú ý.
-6. Thực hành đọc request–response và thử nghiệm các lựa chọn nén với `curl`.
+1. Explain why HTTP needs **content coding** negotiation when sending the same representation with different compressions.
+2. Distinguish `Accept-Encoding` in a request from `Content-Encoding` on the actual representation, as well as distinguish them from `Content-Type` and `Transfer-Encoding`.
+3. Read `gzip`, `br`, `deflate`, `zstd`, `identity`, the wildcard `*`, and `q` weights; explain **missing header**, **empty header**, and **`q=0`** cases.
+4. Analyze how the server selects compression based on client capabilities, available variants, size, CPU, and application policy.
+5. Understand how clients decompress, how caches use `Vary: Accept-Encoding`, the meanings of `Content-Length` and `ETag`, and notable error cases.
+6. Practice reading request–response pairs and testing compression options with `curl`.
 
-Bài viết thuộc chương **Thương lượng nội dung** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình HTTP request–response, URI và method xác định tương tác với tài nguyên; các header thương lượng cho server biết client sẵn sàng tiếp nhận biểu diễn nào; response status, header và body cho biết điều server đã gửi. Ở đây, chúng ta tập trung vào **cách mã hóa/nén dữ liệu biểu diễn** khi client và server giao tiếp.
+This article belongs to the **Content Negotiation** chapter of module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. In the HTTP request–response journey, URI and method identify the interaction with the resource; negotiation headers tell the server which representations the client is ready to receive; response status, headers, and body reveal what the server sent. Here, we focus on **how representation data is encoded/compressed** when client and server communicate.
 
-## 1. Vì sao cần nén response?
+## 1. Why Compress Responses?
 
-Giả sử API trả danh sách 1.000 bài học ở `GET /lessons`. Dữ liệu JSON có thể chứa nhiều chuỗi lặp lại như tên trường `id`, `title`, `description`. Nén dữ liệu có thể giảm số byte truyền trên đường mạng, nhất là khi phản hồi lớn và nội dung có nhiều mẫu lặp.
+Suppose an API returns a list of 1,000 lessons at `GET /lessons`. The JSON data may contain many repeated strings like the field names `id`, `title`, and `description`. Compressing data can reduce the number of bytes transmitted over the network, especially when responses are large and content has repetitive patterns.
 
-Server có ít nhất hai lựa chọn cho cùng dữ liệu logic:
+The server has at least two options for the same logical data:
 
-| Biến thể | Media type | Content coding | Dữ liệu truyền trên mạng |
+| Variant | Media type | Content coding | Data Transmitted Over Network |
 | --- | --- | --- | --- |
-| A | `application/json` | Không nén (`identity`) | Byte JSON gốc |
-| B | `application/json` | `gzip` | Byte của JSON đã nén gzip |
+| A | `application/json` | Uncompressed (`identity`) | Original JSON bytes |
+| B | `application/json` | `gzip` | Gzip-compressed JSON bytes |
 
-Hai lựa chọn có thể mang **cùng dữ liệu JSON sau khi giải mã**, nhưng các byte truyền đi khác nhau. Client phải biết **mình hỗ trợ giải mã gì**, còn server phải cho biết **đã mã hóa response ra sao**.
+Both options carry the **same JSON data after decoding**, yet the transmitted bytes differ. The client must state **what it supports decoding**, and the server must announce **how it encoded the response**.
 
-Nén không phải lúc nào cũng có lợi:
+Compression is not always beneficial:
 
-- Nội dung văn bản lớn, HTML, JSON, CSS hoặc JavaScript thường có thể giảm kích thước đáng kể.
-- JPEG, PNG, MP4 và nhiều dữ liệu vốn đã nén có thể giảm rất ít, thậm chí tăng kích thước khi nén tiếp.
-- Response quá nhỏ có thể tốn nhiều chi phí CPU, khởi tạo bộ nén hoặc thời gian hơn lượng byte tiết kiệm được.
-- Kết quả tùy dữ liệu, thuật toán, mức nén, phần mềm và điều kiện mạng; không có tỷ lệ giảm dung lượng cố định cho mọi response.
+- Large text content, HTML, JSON, CSS, or JavaScript can often shrink significantly.
+- JPEG, PNG, MP4, and much already-compressed data may shrink very little, or even grow when compressed further.
+- Very small responses can spend more CPU, compressor initialization, or time than the bytes saved.
+- Results depend on data, algorithm, compression level, software, and network conditions; there is no fixed size reduction ratio for every response.
 
-Vì vậy, server cần một cơ chế **chọn cách truyền phù hợp** thay vì mặc định mọi client đều nhận được mọi định dạng nén.
+Therefore, servers need a mechanism to **pick an appropriate delivery method** instead of assuming every client can receive every compression format.
 
-## 2. Hai header trọng tâm: `Accept-Encoding` và `Content-Encoding`
+## 2. Two Core Headers: `Accept-Encoding` and `Content-Encoding`
 
-### `Accept-Encoding`: phía nhận cho biết khả năng và sở thích
+### `Accept-Encoding`: Receiver Indicates Capabilities and Preferences
 
-Thông thường client gửi header này trong **request**:
+Typically, the client sends this header in the **request**:
 
 ```http
 GET /lessons HTTP/1.1
@@ -48,11 +48,11 @@ Accept: application/json
 Accept-Encoding: br, gzip;q=0.8
 ```
 
-Cách đọc: client khai báo `br` và `gzip` là các content coding có thể nhận; `br` có trọng số mặc định `q=1`, còn `gzip` là `q=0.8`. Client vẫn có thể chấp nhận response không nén theo quy tắc `identity`, nếu chưa bị loại trừ rõ ràng.
+How to read: the client declares `br` and `gzip` as acceptable content codings; `br` has default weight `q=1`, and `gzip` has `q=0.8`. The client can still accept an uncompressed response under the `identity` rule, unless explicitly excluded.
 
-### `Content-Encoding`: phía gửi mô tả cách dữ liệu được mã hóa
+### `Content-Encoding`: Sender Describes How Data Was Encoded
 
-Nếu server chọn gzip, response minh họa:
+If the server picks gzip, an illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -60,133 +60,133 @@ Content-Type: application/json
 Content-Encoding: gzip
 Vary: Accept-Encoding
 
-[body là các byte gzip, không phải JSON thuần đọc trực tiếp]
+[body is gzip bytes, not directly readable plain JSON]
 ```
 
-Client sẽ:
+The client will:
 
-1. Đọc `Content-Encoding: gzip` để biết cách giải mã.
-2. Giải nén các byte nhận được bằng gzip.
-3. Dùng `Content-Type: application/json` để phân tích dữ liệu JSON thu được.
+1. Read `Content-Encoding: gzip` to know how to decode.
+2. Decompress the received bytes using gzip.
+3. Use `Content-Type: application/json` to parse the resulting JSON data.
 
-**`Accept-Encoding` mô tả điều phía nhận chấp nhận. `Content-Encoding` mô tả điều phía gửi thực sự đã dùng.** Không suy chắc server đã nén chỉ vì client gửi `Accept-Encoding: gzip`.
+**`Accept-Encoding` describes what the receiver accepts. `Content-Encoding` describes what the sender actually used.** Do not assume the server compressed just because the client sent `Accept-Encoding: gzip`.
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `Accept-Encoding` | Danh sách content coding bên nhận chấp nhận, có thể kèm trọng số | `gzip, br;q=0.8` |
-| `Content-Encoding` | Một hoặc nhiều content coding đã áp dụng lên biểu diễn | `gzip` |
-| `Content-Type` | Media type của dữ liệu biểu diễn | `application/json` |
-| `Content-Length` | Độ dài body **đã mã hóa như truyền đi**, nếu field được gửi hợp lệ | `Content-Length: 3240` |
-| `Vary` | Những request header ảnh hưởng đến lựa chọn biến thể và điều kiện dùng lại cache | `Vary: Accept-Encoding` |
+| `Accept-Encoding` | List of content codings accepted by the receiver, optionally with weights | `gzip, br;q=0.8` |
+| `Content-Encoding` | One or more content codings applied to the representation | `gzip` |
+| `Content-Type` | Media type of the representation data | `application/json` |
+| `Content-Length` | Length of the **encoded body as transmitted**, if the field is validly sent | `Content-Length: 3240` |
+| `Vary` | Request headers affecting variant selection and cache reuse conditions | `Vary: Accept-Encoding` |
 
-Lưu ý: `Content-Encoding` là metadata của **biểu diễn** và có thể xuất hiện trong **request có body** nếu client gửi dữ liệu đã nén lên server. `Accept-Encoding` cũng có trường hợp được server gửi trong một response lỗi `415` để thông báo các content coding mà server chấp nhận cho request body. Đây là những cách dùng bổ sung; bài học tập trung vào cách dùng phổ biến: **request chọn khả năng, response công bố cách nén**.
+Note: `Content-Encoding` is **representation** metadata and can appear in a **request with a body** if the client sends compressed data to the server. `Accept-Encoding` can also be sent by the server in a `415` error response to advertise which content codings the server accepts for a request body. These are additional uses; this lesson focuses on the common pattern: **request states capability, response announces compression**.
 
-## 3. Những content coding thường gặp
+## 3. Common Content Codings
 
-| Token | Ý nghĩa | Ghi chú |
+| Token | Meaning | Notes |
 | --- | --- | --- |
-| `gzip` | Nén theo định dạng gzip | Được hỗ trợ rộng rãi trong HTTP client/server |
-| `br` | Brotli | Thường được dùng cho nội dung văn bản trên web; khả năng hỗ trợ tùy client và server |
-| `deflate` | Content coding dựa trên zlib/deflate theo chuẩn HTTP | Từng có khác biệt triển khai lịch sử; kiểm tra thư viện |
-| `zstd` | Zstandard | Có hỗ trợ trong các triển khai mới hơn; không mặc định mọi hệ thống đều hiểu |
-| `identity` | Không dùng content coding | Chủ yếu dùng trong `Accept-Encoding` để chỉ lựa chọn không nén |
-| `*` | Wildcard cho các coding không liệt kê đích danh | Chỉ có ý nghĩa trong danh sách thương lượng, không phải tên thuật toán nén |
+| `gzip` | Gzip format compression | Widely supported across HTTP clients/servers |
+| `br` | Brotli | Often used for web text content; support depends on client and server |
+| `deflate` | zlib/deflate-based content coding per HTTP spec | Had historical implementation differences; check libraries |
+| `zstd` | Zstandard | Supported in newer implementations; do not assume every system understands it |
+| `identity` | No content coding used | Mainly used in `Accept-Encoding` to indicate the uncompressed option |
+| `*` | Wildcard for codings not explicitly listed | Only meaningful in negotiation lists, not a compression algorithm name |
 
-Không phải tất cả thuật toán trên được hỗ trợ ở mọi browser, proxy, CDN hoặc HTTP library. Việc triển khai nên dựa vào danh sách đã kiểm thử và phù hợp với môi trường.
+Not all of the algorithms above are supported across every browser, proxy, CDN, or HTTP library. Implementations should rely on a tested list suited to the environment.
 
-**`Content-Encoding: gzip` không thay đổi `Content-Type` thành “gzip”.** Ví dụ JSON vẫn có `Content-Type: application/json`; sau khi bỏ lớp gzip, body là JSON.
+**`Content-Encoding: gzip` does not change `Content-Type` to "gzip."** For instance, JSON still has `Content-Type: application/json`; after stripping the gzip layer, the body is JSON.
 
-### Khi có nhiều lớp content coding
+### When Multiple Content Coding Layers Exist
 
-HTTP cho phép nhiều content coding được khai báo theo **thứ tự áp dụng**:
+HTTP allows multiple content codings to be declared in **order of application**:
 
 ```http
 Content-Encoding: gzip, br
 ```
 
-Đây là ví dụ lý thuyết: dữ liệu được nén gzip **trước**, sau đó nén tiếp bằng Brotli. Khi nhận, client phải **giải mã theo thứ tự ngược lại**: giải Brotli trước, rồi gzip. Nén chồng nhiều lớp thường không cần thiết cho nội dung phổ biến; server chỉ nên làm vậy nếu client thực sự hỗ trợ và hệ thống có lý do cụ thể.
+This is a theoretical example: data was compressed with gzip **first**, then compressed again with Brotli. Upon receipt, the client must **decode in reverse order**: decode Brotli first, then gzip. Stacking multiple compression layers is usually unnecessary for common content; a server should only do so if the client truly supports it and the system has a specific reason.
 
-Không trộn danh sách content coding này với danh sách **sở thích** của `Accept-Encoding`: trong `Content-Encoding`, thứ tự là thứ tự lớp mã hóa, không phải thứ tự ưu tiên.
+Do not mix up this list of content codings with the **preference** list of `Accept-Encoding`: in `Content-Encoding`, order is the encoding layer order, not priority order.
 
-## 4. Đọc trọng số `q` trong `Accept-Encoding`
+## 4. Reading `q` Weights in `Accept-Encoding`
 
-Một ví dụ:
+An example:
 
 ```http
 Accept-Encoding: br;q=1.0, gzip;q=0.8, identity;q=0.3
 ```
 
-Client cho biết:
+The client indicates:
 
-- `br`: chấp nhận với trọng số cao nhất (`q=1`).
-- `gzip`: chấp nhận với mức thấp hơn (`q=0.8`).
-- `identity`: không nén vẫn được chấp nhận (`q=0.3`).
+- `br`: accepted with highest weight (`q=1`).
+- `gzip`: accepted at a lower level (`q=0.8`).
+- `identity`: uncompressed is still accepted (`q=0.3`).
 
-Trong HTTP, quality value có giá trị từ `0` đến `1`, tối đa **ba chữ số thập phân**. Mục không ghi `;q=...` có trọng số mặc định `1`.
+In HTTP, quality values range from `0` to `1`, with at most **three decimal digits**. An item without `;q=...` has a default weight of `1`.
 
-| Giá trị | Cách hiểu |
+| Value | Interpretation |
 | --- | --- |
-| `gzip` | Tương đương `gzip;q=1` về trọng số |
-| `gzip;q=0.7` | Cho phép gzip với mức ưu tiên `0.7` |
-| `gzip;q=0` | Không chấp nhận gzip |
-| `br;q=1, gzip;q=0.5` | Ưu tiên Brotli hơn gzip nếu cả hai khả dụng và các yếu tố khác tương đương |
-| `gzip;q=1.5` | Giá trị `q` không hợp lệ |
-| `br;q=0.1234` | Không đúng cú pháp chuẩn vì có hơn ba chữ số thập phân |
+| `gzip` | Equivalent to `gzip;q=1` in weight |
+| `gzip;q=0.7` | Allows gzip with priority `0.7` |
+| `gzip;q=0` | Does not accept gzip |
+| `br;q=1, gzip;q=0.5` | Prefers Brotli over gzip if both are available and other factors are equal |
+| `gzip;q=1.5` | Invalid `q` value |
+| `br;q=0.1234` | Non-standard syntax because it has more than three decimal digits |
 
-**Trọng số không phải xác suất.** `gzip;q=0.8` không có nghĩa 80% response sẽ nén gzip, hoặc gzip nén được còn 80% dung lượng ban đầu.
+**Weight is not probability.** `gzip;q=0.8` does not mean 80% of responses will be gzipped, or that gzip compresses to 80% of original size.
 
-HTTP mô tả cách xác định các coding chấp nhận được và mức ưu tiên tương đối. Server vẫn có thể xét thời gian CPU, kích thước body, loại dữ liệu, chính sách ứng dụng và cấu hình hạ tầng khi chọn coding. Mục **`q=0`** cần được coi là lựa chọn bị từ chối theo quy tắc đối sánh của header.
+HTTP describes how to determine acceptable codings and relative priorities. The server can still weigh CPU time, body size, data type, application policy, and infrastructure configuration when selecting a coding. An entry with **`q=0`** must be treated as a rejected choice under the header's matching rules.
 
-### Wildcard `*` và các coding chưa liệt kê
+### Wildcard `*` and Unlisted Codings
 
 ```http
 Accept-Encoding: gzip;q=1, *;q=0.4
 ```
 
-Client ưu tiên gzip, và khai báo trọng số `0.4` cho các content coding khác không được liệt kê đích danh. Nếu server có một coding khác mà client thực sự có khả năng xử lý, wildcard cho phép chọn nó theo ngữ nghĩa header; trên thực tế ứng dụng nên bảo đảm bộ giải mã có sẵn trước khi quảng cáo wildcard quá rộng.
+The client prefers gzip, and declares weight `0.4` for other content codings not explicitly listed. If the server has another coding the client can actually handle, the wildcard allows choosing it under header semantics; in practice, applications should ensure a decoder is available before advertising an overly broad wildcard.
 
-Ví dụ khác:
+Another example:
 
 ```http
 Accept-Encoding: gzip;q=0, *;q=0.5
 ```
 
-Gzip **bị loại** dù wildcard cho phép các coding khác. Mục ghi đích danh `gzip;q=0` không được wildcard ghi đè.
+Gzip **is excluded** even though the wildcard allows other codings. The explicitly listed `gzip;q=0` is not overridden by the wildcard.
 
-Wildcard dùng để thương lượng coding không được liệt kê rõ. **`identity` có quy tắc mặc định đặc biệt**, nên cần đọc riêng ở mục tiếp theo.
+The wildcard is used to negotiate unlisted codings. **`identity` has special default rules**, so read the next section separately.
 
-## 5. `identity`: lựa chọn không nén và các trường hợp đặc biệt
+## 5. `identity`: The Uncompressed Choice and Special Cases
 
-`identity` biểu thị không áp dụng content coding. Response không nén thường **không gửi `Content-Encoding`**; không cần viết `Content-Encoding: identity` để mô tả JSON thuần.
+`identity` represents applying no content coding. An uncompressed response usually **does not send `Content-Encoding`**; there is no need to write `Content-Encoding: identity` to describe plain JSON.
 
-Đây là phần dễ đọc nhầm nhất của `Accept-Encoding`.
+This is the most easily misread part of `Accept-Encoding`.
 
-| Header request | Cách hiểu cần nhớ |
+| Request Header | Rule to Remember |
 | --- | --- |
-| Không có `Accept-Encoding` | Theo ngữ nghĩa HTTP, **bất kỳ content coding** đều được coi là chấp nhận được; không mặc định “chỉ nhận không nén” |
-| `Accept-Encoding:` với giá trị rỗng | Client **không muốn content coding** trong response |
-| `Accept-Encoding: gzip` | Gzip được chấp nhận; `identity` thông thường vẫn được chấp nhận |
-| `Accept-Encoding: gzip;q=0` | Không chọn gzip; biểu diễn không nén vẫn được chấp nhận nếu không bị loại rõ |
-| `Accept-Encoding: identity;q=0, gzip;q=1` | Client loại trừ không nén và chấp nhận gzip |
-| `Accept-Encoding: *;q=0` | Các coding chưa được liệt kê bị loại; `identity` cũng bị loại nếu không có mục `identity` cụ thể cho phép |
-| `Accept-Encoding: *;q=0, identity;q=1` | Không nén được chấp nhận; các content coding khác bị loại nếu không có mục cụ thể khác cho phép |
+| No `Accept-Encoding` | Under HTTP semantics, **any content coding** is considered acceptable; do not default to "only accepts uncompressed" |
+| `Accept-Encoding:` with empty value | Client **does not want content coding** in the response |
+| `Accept-Encoding: gzip` | Gzip is accepted; `identity` is normally still accepted |
+| `Accept-Encoding: gzip;q=0` | Do not pick gzip; uncompressed representation is still accepted if not explicitly excluded |
+| `Accept-Encoding: identity;q=0, gzip;q=1` | Client excludes uncompressed and accepts gzip |
+| `Accept-Encoding: *;q=0` | Unlisted codings are excluded; `identity` is also excluded if there is no specific `identity` entry allowing it |
+| `Accept-Encoding: *;q=0, identity;q=1` | Uncompressed is accepted; other content codings are excluded unless specifically allowed by another entry |
 
-Theo quy tắc `identity`, dữ liệu không nén được chấp nhận mặc định **trừ khi** bị loại rõ bằng `identity;q=0`, hoặc bằng `*;q=0` khi không có mục `identity` riêng ghi mức chấp nhận khác.
+Under `identity` rules, uncompressed data is accepted by default **unless** explicitly excluded via `identity;q=0`, or via `*;q=0` when no separate `identity` item states another acceptance level.
 
-### Thiếu header không giống header rỗng
+### Missing Header Is Not the Same as Empty Header
 
-Hai request dưới đây mang ý nghĩa khác nhau:
+The two requests below carry different meanings:
 
-**Request A: không có header `Accept-Encoding`**
+**Request A: no `Accept-Encoding` header**
 
 ```http
 GET /lessons HTTP/1.1
 Host: learn.example.test
 ```
 
-Client không áp giới hạn content coding qua header này.
+The client imposes no content coding restriction via this header.
 
-**Request B: header `Accept-Encoding` có giá trị rỗng**
+**Request B: `Accept-Encoding` header with an empty value**
 
 ```http
 GET /lessons HTTP/1.1
@@ -194,31 +194,31 @@ Host: learn.example.test
 Accept-Encoding:
 ```
 
-Client nêu mong muốn nhận body không dùng content coding.
+The client states a desire to receive a body without content coding.
 
-Cần phân biệt hai tình huống khi tạo hoặc phân tích request trong công cụ: một số thư viện tự sinh `Accept-Encoding`, một số lệnh gỡ header hoàn toàn, và một số lệnh gửi field rỗng thật sự. Không dựa vào chuỗi cấu hình trong code mà hãy kiểm tra **request thực tế**.
+Distinguish between these two situations when building or analyzing requests in tools: some libraries auto-generate `Accept-Encoding`, some commands strip the header completely, and some commands send a genuinely empty field. Do not rely on configuration strings in code; inspect the **actual request**.
 
-### Muốn “bắt buộc nén” có đủ không?
+### Is Attempting to "Force Compression" Enough?
 
 ```http
 Accept-Encoding: gzip;q=1, identity;q=0, *;q=0
 ```
 
-Client chỉ chấp nhận gzip theo ví dụ này. Nếu server có thể nén gzip thì có thể trả response gzip; nếu server không có biểu diễn nào chấp nhận được, nó có thể phản hồi `406 Not Acceptable`. Tuy nhiên, việc dùng `identity;q=0` để ép mọi response phải nén thường không cần thiết; nhiều ứng dụng để `identity` làm phương án an toàn khi nén không có lợi.
+The client only accepts gzip in this example. If the server can gzip-compress, it can return a gzip response; if the server has no acceptable representation, it can respond with `406 Not Acceptable`. However, using `identity;q=0` to force every response to be compressed is usually unnecessary; many applications leave `identity` as a safe fallback when compression has no benefit.
 
-## 6. Server lựa chọn cách nén như thế nào?
+## 6. How Does the Server Select Compression?
 
-Không có một thuật toán duy nhất buộc mọi server phải luôn chọn coding có `q` cao nhất trong mọi hoàn cảnh. Một quy trình triển khai có thể gồm:
+There is no single algorithm forcing every server to always pick the coding with the highest `q` in all circumstances. An implementation flow may include:
 
-1. **Xác định tài nguyên và định dạng biểu diễn**: ví dụ `GET /lessons` trả JSON.
-2. **Xem request `Accept-Encoding`** và xác định những coding client chấp nhận, các mục `q=0` và `identity`.
-3. **Lấy danh sách coding server có thể thực hiện**: ví dụ gzip và Brotli, hoặc chỉ gzip.
-4. **Đánh giá hiệu quả nén**: loại dữ liệu, kích thước response, nội dung đã nén sẵn, CPU, độ trễ và khả năng phát trực tiếp.
-5. **Chọn một biểu diễn tương thích**, có thể là không nén nếu client chấp nhận và nén không đáng giá.
-6. **Gửi metadata khớp body**: `Content-Encoding` nếu nén, `Content-Type` cho media type, `Vary` khi phụ thuộc `Accept-Encoding`, `Content-Length` nếu biết và được phép gửi.
-7. **Kiểm tra kết quả trên client và cache**: giải mã thành công, parse body đúng, không trả nhầm biến thể.
+1. **Identify the resource and representation format**: e.g., `GET /lessons` returns JSON.
+2. **Inspect request `Accept-Encoding`** and identify client-accepted codings, `q=0` entries, and `identity`.
+3. **Obtain the list of codings the server can perform**: e.g., gzip and Brotli, or only gzip.
+4. **Evaluate compression effectiveness**: data type, response size, already-compressed content, CPU, latency, and streaming capability.
+5. **Select a compatible representation**, which may be uncompressed if the client accepts it and compression is not worthwhile.
+6. **Send metadata matching the body**: `Content-Encoding` if compressed, `Content-Type` for media type, `Vary` when dependent on `Accept-Encoding`, `Content-Length` if known and allowed to be sent.
+7. **Verify the result on client and cache**: successful decoding, proper body parsing, no wrong variants served.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /lessons HTTP/1.1
@@ -227,7 +227,7 @@ Accept: application/json
 Accept-Encoding: br;q=1, gzip;q=0.7, identity;q=0.5
 ```
 
-Server có khả năng phục vụ Brotli và gzip. Khi nội dung JSON lớn, chọn Brotli là hợp lý:
+The server is capable of serving Brotli and gzip. When the JSON content is large, choosing Brotli is reasonable:
 
 ```http
 HTTP/1.1 200 OK
@@ -235,10 +235,10 @@ Content-Type: application/json
 Content-Encoding: br
 Vary: Accept-Encoding
 
-[body JSON đã được nén Brotli]
+[Brotli-compressed JSON body]
 ```
 
-Nếu JSON quá nhỏ và server đánh giá chi phí nén lớn hơn lợi ích, nó có thể chọn **không nén** vì `identity;q=0.5` vẫn được chấp nhận:
+If the JSON is too small and the server judges compression cost exceeds benefit, it can choose **not to compress** since `identity;q=0.5` is still acceptable:
 
 ```http
 HTTP/1.1 200 OK
@@ -248,77 +248,77 @@ Vary: Accept-Encoding
 {"items":[{"id":1,"title":"HTTP"}]}
 ```
 
-Trong ví dụ này, `Vary: Accept-Encoding` vẫn hợp lý nếu server có thể trả biến thể đã nén khi nhận giá trị header khác. `Vary` mô tả **tiêu chí lựa chọn biến thể**, không phải bằng chứng response hiện tại đã nén.
+In this example, `Vary: Accept-Encoding` is still appropriate if the server could return a compressed variant when given a different header value. `Vary` describes the **variant selection criterion**, not proof that the current response is compressed.
 
-### So sánh các lựa chọn triển khai
+### Comparing Implementation Choices
 
-| Nội dung | Chọn nén thường hợp lý khi | Không nén thường hợp lý khi |
+| Content | Compression Usually Makes Sense When | No Compression Usually Makes Sense When |
 | --- | --- | --- |
-| JSON/HTML lớn | Nhiều văn bản, nhiều mẫu lặp | Ít dữ liệu, phản hồi rất nhỏ |
-| Ảnh/video | Có dữ liệu chưa được nén và thuật toán phù hợp | JPEG/PNG/MP4 vốn đã nén hiệu quả |
-| Truyền trên mạng chậm | Tiết kiệm byte quan trọng | CPU/nén gây độ trễ lớn hơn lợi ích |
-| Streaming | Có bộ nén stream phù hợp | Cần độ trễ thấp, flush thường xuyên gây chi phí |
-| Dữ liệu bí mật | Đã đánh giá rủi ro và cấu hình an toàn | Có nguy cơ rò rỉ thông tin qua kích thước response nén |
+| Large JSON/HTML | Lots of text, many repeated patterns | Little data, very small response |
+| Images/video | Uncompressed data and suitable algorithm exist | JPEG/PNG/MP4 are already efficiently compressed |
+| Slow network transmission | Byte savings matter | CPU/compression adds more latency than benefit |
+| Streaming | Suitable stream compressor available | Low latency needed, frequent flushing adds overhead |
+| Secret data | Risks evaluated and safely configured | Risk of leaking information via compressed response size |
 
-Một CDN hoặc reverse proxy có thể thực hiện nén thay cho ứng dụng. Khi đó phải xem **response cuối cùng tới client**, vì tầng trung gian có thể thêm/xóa `Content-Encoding`, thay body, điều chỉnh `Content-Length`, `ETag` và `Vary`.
+A CDN or reverse proxy may perform compression on behalf of the application. In that case, look at the **final response reaching the client**, because intermediaries can add/remove `Content-Encoding`, alter the body, and adjust `Content-Length`, `ETag`, and `Vary`.
 
-## 7. Hành trình của body: mã hóa, truyền và giải mã
+## 7. Journey of the Body: Encoding, Transmission, and Decoding
 
-Quy trình tổng quát:
+General flow:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: GET /lessons + Accept-Encoding: gzip
-    Note over S: Tạo biểu diễn JSON
-    Note over S: Áp dụng gzip lên byte biểu diễn
+    Note over S: Generate JSON representation
+    Note over S: Apply gzip to representation bytes
     S-->>C: 200 + Content-Type: application/json + Content-Encoding: gzip
-    Note over C: Giải mã gzip
-    Note over C: Parse JSON sau khi giải nén
+    Note over C: Decode gzip
+    Note over C: Parse JSON after decompression
 ```
 
-Giả sử JSON gốc là:
+Suppose the original JSON is:
 
 ```json
 {"id":42,"title":"Hành trình HTTP"}
 ```
 
-Server áp dụng gzip lên **các byte** của JSON; kết quả là byte nhị phân. Không thể lấy nội dung JSON gốc làm body của response nhưng lại khai báo `Content-Encoding: gzip`: client sẽ cố giải nén và gặp lỗi.
+The server applies gzip to **the bytes** of JSON; the result is binary bytes. You cannot use original JSON content as the response body while declaring `Content-Encoding: gzip`: the client will try to decompress it and fail.
 
-Khi nhận, client có thể phải trải qua hai bước riêng:
+Upon receipt, the client may go through two separate steps:
 
-1. **Giải mã content coding** để lấy dữ liệu biểu diễn (ví dụ giải gzip).
-2. **Giải mã media type** để lấy cấu trúc ứng dụng (ví dụ parse JSON thành object).
+1. **Decode content coding** to obtain representation data (e.g., decode gzip).
+2. **Decode media type** to obtain application structure (e.g., parse JSON into an object).
 
-Các HTTP library thường tự giải nén, có thể trả về body đã giải mã trong API của thư viện. Vì thế đừng tự giải nén lần hai nếu library đã xử lý; kiểm tra API và response ở mức raw khi cần.
+HTTP libraries often decompress automatically and may return the decoded body in the library's API. Therefore, do not decompress a second time if the library already handled it; check the library API and raw-level response when needed.
 
-### Thứ tự xử lý khi có nhiều lớp
+### Processing Order with Multiple Layers
 
-Ví dụ server tuyên bố:
+For example, the server declares:
 
 ```http
 Content-Type: application/json
 Content-Encoding: gzip, br
 ```
 
-Thứ tự tạo:
+Creation order:
 
 ```text
-JSON gốc -> gzip -> Brotli -> byte truyền đi
+Original JSON -> gzip -> Brotli -> transmitted bytes
 ```
 
-Thứ tự nhận:
+Receiving order:
 
 ```text
-Byte truyền về -> giải Brotli -> giải gzip -> JSON gốc -> parse
+Received bytes -> decode Brotli -> decode gzip -> original JSON -> parse
 ```
 
-Hệ thống không nên tự ý đổi thứ tự trong `Content-Encoding`: metadata phản ánh chính xác thứ tự mã hóa đã thực hiện.
+Systems should not arbitrarily reorder `Content-Encoding`: metadata accurately reflects the exact encoding order applied.
 
-## 8. Phân biệt `Content-Encoding`, `Transfer-Encoding` và nén header
+## 8. Distinguishing `Content-Encoding`, `Transfer-Encoding`, and Header Compression
 
-Nhìn cùng một ví dụ HTTP/1.1:
+Look at one HTTP/1.1 example:
 
 ```http
 HTTP/1.1 200 OK
@@ -326,22 +326,22 @@ Content-Type: application/json
 Content-Encoding: gzip
 Transfer-Encoding: chunked
 
-[các chunk chứa byte biểu diễn đã nén gzip]
+[chunks containing gzip-compressed representation bytes]
 ```
 
-- `Content-Type: application/json`: dữ liệu **sau khi bỏ content coding** là JSON.
-- `Content-Encoding: gzip`: representation data đã nén gzip.
-- `Transfer-Encoding: chunked` trong HTTP/1.1: cách **đóng gói và xác định ranh giới thông điệp** khi truyền; không thay thế gzip.
+- `Content-Type: application/json`: data **after removing content coding** is JSON.
+- `Content-Encoding: gzip`: representation data is gzip-compressed.
+- `Transfer-Encoding: chunked` in HTTP/1.1: how the message is **framed and delimited** during transport; does not replace gzip.
 
-Client HTTP/1.1 xử lý framing theo `chunked`, rồi xử lý content coding (nếu chưa được library thực hiện). HTTP/2 và HTTP/3 dùng cơ chế framing riêng, không dùng HTTP/1.1 `chunked` theo cùng cách. Tuy nhiên, `Accept-Encoding` và `Content-Encoding` vẫn dùng để thương lượng/mô tả nén **body** ở các phiên bản này.
+An HTTP/1.1 client handles framing per `chunked`, then handles content coding (if not already done by the library). HTTP/2 and HTTP/3 use their own framing mechanisms and do not use HTTP/1.1 `chunked` in the same way. However, `Accept-Encoding` and `Content-Encoding` are still used to negotiate/describe **body** compression in these versions.
 
-Đừng nhầm với nén header của HTTP/2 (**HPACK**) và HTTP/3 (**QPACK**). HPACK/QPACK tiết kiệm byte của **header**, không phải là giá trị `Content-Encoding` và không thay thế Brotli/gzip cho body.
+Do not confuse this with header compression in HTTP/2 (**HPACK**) and HTTP/3 (**QPACK**). HPACK/QPACK save bytes on **headers**, are not `Content-Encoding` values, and do not replace Brotli/gzip for bodies.
 
-### `Content-Length` đo gì?
+### What Does `Content-Length` Measure?
 
-Khi response có body đã nén và có `Content-Length` hợp lệ, giá trị này tính số byte của **representation data đã nén**, không phải số byte JSON/HTML sau giải nén.
+When a response has a compressed body and a valid `Content-Length`, this value counts the bytes of the **compressed representation data**, not the JSON/HTML byte count after decompression.
 
-Ví dụ giả định: JSON gốc dài 8.000 byte, sau gzip dài 2.700 byte. Server có thể gửi:
+Hypothetical example: original JSON is 8,000 bytes, after gzip it is 2,700 bytes. The server can send:
 
 ```http
 HTTP/1.1 200 OK
@@ -350,14 +350,14 @@ Content-Encoding: gzip
 Content-Length: 2700
 Vary: Accept-Encoding
 
-[2.700 byte gzip]
+[2,700 gzip bytes]
 ```
 
-Con số chỉ minh họa; kích thước thực phụ thuộc nội dung và cấu hình nén. Khi HTTP/1.1 dùng `Transfer-Encoding: chunked`, không gửi đồng thời `Content-Length` để xác định framing. Trong HTTP/2 và HTTP/3, việc kết thúc stream có quy tắc riêng.
+Numbers are illustrative; actual size depends on content and compression configuration. When HTTP/1.1 uses `Transfer-Encoding: chunked`, `Content-Length` is not sent simultaneously to define framing. In HTTP/2 and HTTP/3, stream termination follows separate rules.
 
-## 9. `Vary: Accept-Encoding`: cache phải nhận diện các biến thể
+## 9. `Vary: Accept-Encoding`: Caches Must Recognize Variants
 
-Giả sử cache đã lưu response gzip cho client A:
+Suppose a cache stored a gzip response for client A:
 
 ```http
 GET /lessons HTTP/1.1
@@ -365,7 +365,7 @@ Host: learn.example.test
 Accept-Encoding: gzip
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -374,10 +374,10 @@ Content-Encoding: gzip
 Cache-Control: public, max-age=300
 Vary: Accept-Encoding
 
-[body gzip]
+[gzip body]
 ```
 
-Client B gọi **cùng URI**, nhưng không chấp nhận gzip:
+Client B calls the **same URI**, but does not accept gzip:
 
 ```http
 GET /lessons HTTP/1.1
@@ -385,7 +385,7 @@ Host: learn.example.test
 Accept-Encoding: identity
 ```
 
-Nếu cache bỏ qua `Accept-Encoding`, B có thể nhận nhầm body gzip và không giải mã được. `Vary: Accept-Encoding` báo rằng cache phải xét giá trị header request khi tái sử dụng response đã lưu.
+If the cache ignores `Accept-Encoding`, B could mistakenly receive the gzip body and fail to decode it. `Vary: Accept-Encoding` signals that the cache must examine the request header value when reusing a stored response.
 
 ```mermaid
 sequenceDiagram
@@ -394,39 +394,39 @@ sequenceDiagram
     participant S as Server
     participant B as Client B
     A->>K: GET /lessons; Accept-Encoding: gzip
-    K->>S: Chưa có response phù hợp
+    K->>S: No matching response yet
     S-->>K: Content-Encoding: gzip; Vary: Accept-Encoding
-    K-->>A: Response gzip
+    K-->>A: Gzip response
     B->>K: GET /lessons; Accept-Encoding: identity
-    Note over K: Response gzip không khớp Vary
-    K->>S: Tìm/nhận biến thể phù hợp
-    S-->>K: Không nén; Vary: Accept-Encoding
-    K-->>B: Response không nén
+    Note over K: Gzip response does not match Vary
+    K->>S: Fetch/receive matching variant
+    S-->>K: Uncompressed; Vary: Accept-Encoding
+    K-->>B: Uncompressed response
 ```
 
-**`Vary` không tự cho phép lưu response**: cache còn tuân theo `Cache-Control`, status, method và quy tắc HTTP caching khác. Khi server chọn biến thể theo `Accept-Encoding`, nên khai báo `Vary: Accept-Encoding` phù hợp trên cả phản hồi nén và không nén; nếu cố định một cách mã hóa bất kể header, cần xét kỹ hợp đồng tương thích với client.
+**`Vary` does not by itself permit storing responses**: caches also follow `Cache-Control`, status, method, and other HTTP caching rules. When a server selects variants based on `Accept-Encoding`, appropriate `Vary: Accept-Encoding` should be declared on both compressed and uncompressed responses; if one encoding is fixed regardless of headers, carefully consider the client compatibility contract.
 
-### `ETag` của biến thể nén và không nén
+### `ETag` of Compressed and Uncompressed Variants
 
-Cùng nội dung logic nhưng JSON gốc và byte gzip là **hai biểu diễn có byte khác nhau**. Nếu server phát hành **strong ETag**, không nên dùng cùng một strong validator cho hai biểu diễn có dữ liệu byte khác nhau.
+Same logical content, yet original JSON and gzip bytes are **two representations with different bytes**. If the server issues a **strong ETag**, the same strong validator should not be used for two representations having different byte data.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```http
-# Biến thể không nén
+# Uncompressed variant
 ETag: "lessons-v5-identity"
 
-# Biến thể gzip
+# Gzip variant
 ETag: "lessons-v5-gzip"
 ```
 
-Có thể dùng **weak validator** trong những tình huống phù hợp, ví dụ `W/"lessons-v5"`, để biểu thị tương đương theo nghĩa yếu. Chính sách validator cần nhất quán với conditional request, caching và range request. `ETag` không phải cơ chế chính chọn nén; nó hỗ trợ xác thực tính mới và tính đồng nhất của biểu diễn được cache.
+A **weak validator** can be used in appropriate situations, e.g., `W/"lessons-v5"`, to express weak equivalence. Validator policy must stay consistent with conditional requests, caching, and range requests. `ETag` is not the primary mechanism to choose compression; it supports validating freshness and consistency of cached representations.
 
-## 10. Đặc điểm của các lỗi liên quan
+## 10. Characteristics of Related Errors
 
-### 10.1. Không có cách gửi nào client chấp nhận
+### 10.1. No Delivery Form Accepted by the Client
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```http
 GET /lessons HTTP/1.1
@@ -434,7 +434,7 @@ Host: learn.example.test
 Accept-Encoding: br;q=1, identity;q=0, *;q=0
 ```
 
-Client chỉ cho phép Brotli. Nếu server không có khả năng tạo phản hồi Brotli và lựa chọn không nén cũng bị loại, không có cách mã hóa nào đáp ứng sở thích này. Server **có thể trả `406 Not Acceptable`** để chỉ không có biểu diễn response phù hợp.
+The client only allows Brotli. If the server cannot produce a Brotli response and the uncompressed choice is also excluded, no encoding satisfies these preferences. The server **can return `406 Not Acceptable`** to indicate no suitable response representation exists.
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -443,11 +443,11 @@ Content-Type: text/plain; charset=utf-8
 No acceptable content coding is available.
 ```
 
-Lưu ý body lỗi ví dụ có thể được gửi để thông báo lý do không thể chọn biểu diễn; API cần có chính sách xử lý lỗi rõ. Không phải mọi yêu cầu `Accept-Encoding: br` đều dẫn đến `406`: do `identity` mặc định vẫn chấp nhận nếu không bị loại, server thường có thể gửi không nén.
+Note that an example error body can be sent to explain why a representation could not be chosen; the API needs a clear error-handling policy. Not every `Accept-Encoding: br` request leads to `406`: because `identity` remains accepted by default if not excluded, the server can usually send uncompressed data.
 
-### 10.2. Request body đã nén nhưng server không hỗ trợ
+### 10.2. Compressed Request Body Unsupported by the Server
 
-`Content-Encoding` cũng mô tả **body client gửi lên**:
+`Content-Encoding` also describes the **body the client sends up**:
 
 ```http
 POST /documents HTTP/1.1
@@ -456,10 +456,10 @@ Content-Type: application/json
 Content-Encoding: br
 Accept: application/json
 
-[JSON đã nén Brotli]
+[Brotli-compressed JSON]
 ```
 
-Nếu server không hỗ trợ `br` cho request body, nó có thể trả **`415 Unsupported Media Type`**. Mã `415` có thể liên quan đến **media type hoặc content coding của request**, tùy nguyên nhân. Nếu vấn đề là coding, server có thể gửi `Accept-Encoding` trong response `415` để gợi ý những coding được hỗ trợ cho request body:
+If the server does not support `br` for request bodies, it may return **`415 Unsupported Media Type`**. Status `415` can relate to the **request's media type or content coding**, depending on the cause. If the issue is coding, the server can send `Accept-Encoding` in the `415` response to hint which codings are supported for request bodies:
 
 ```http
 HTTP/1.1 415 Unsupported Media Type
@@ -469,37 +469,37 @@ Content-Type: text/plain; charset=utf-8
 Unsupported request content coding.
 ```
 
-Đây là một cách sử dụng hợp lệ khác của `Accept-Encoding`; **không nhầm** nó với response `Content-Encoding: gzip`. Trong response lỗi minh họa, `Accept-Encoding: gzip` là khả năng nhận **request body** do server công bố, còn `Content-Type` mô tả **body của response lỗi**.
+This is another valid use of `Accept-Encoding`; **do not confuse** it with a response's `Content-Encoding: gzip`. In the illustrative error response, `Accept-Encoding: gzip` is the **request body** capability advertised by the server, while `Content-Type` describes the **error response body**.
 
-### 10.3. Nén khai báo sai, giải nén lỗi
+### 10.3. Compression Declared Wrongly, Decompression Error
 
-Nếu response có `Content-Encoding: gzip` nhưng body không đúng định dạng gzip, client có thể gặp lỗi giải nén, đọc body thất bại hoặc coi phản hồi hỏng. Lỗi này khác `406` hay `415`: server có thể đã trả status `200` nhưng **dữ liệu và metadata không khớp**.
+If a response has `Content-Encoding: gzip` yet the body is not valid gzip format, the client may hit decompression errors, fail to read the body, or treat the response as corrupted. This error differs from `406` or `415`: the server may have returned status `200`, yet **data and metadata mismatch**.
 
-Khi debug, cần kiểm tra lớp CDN/proxy có nén lại, giải nén rồi quên sửa header, hoặc có lỗi cắt cụt byte trên đường truyền hay không. Không sửa bằng cách bỏ qua `Content-Encoding` nếu dữ liệu thực tế vẫn cần giải mã.
+When debugging, check whether a CDN/proxy layer recompressed, decompressed and forgot to update headers, or whether byte truncation occurred in transit. Do not fix it by ignoring `Content-Encoding` if the actual data still requires decoding.
 
-## 11. Một vài quyết định hiệu năng và an toàn
+## 11. Some Performance and Security Decisions
 
-Nén có lợi khi giảm số byte đáng kể, nhưng cần đo **tổng chi phí**:
+Compression pays off when it reduces bytes substantially, but **total cost** must be measured:
 
-| Yếu tố | Câu hỏi kỹ thuật |
+| Factor | Technical Question |
 | --- | --- |
-| Kích thước | Body đủ lớn để nén có ích không? |
-| Dạng dữ liệu | Đã nén sẵn chưa; mức độ lặp của văn bản ra sao? |
-| CPU | Mức nén và số request đồng thời có làm tăng tải server không? |
-| Độ trễ | Nén từng phần ảnh hưởng thời gian trả byte đầu tiên và streaming thế nào? |
-| Cache/CDN | CDN có thể lưu/biến đổi biến thể gzip, br và identity nhất quán không? |
-| Khả năng giải mã | Client/proxy thực tế hỗ trợ các coding nào? |
-| Bảo mật | Có nén chung dữ liệu bí mật với nội dung do bên không tin cậy điều khiển không? |
+| Size | Is the body large enough for compression to be worthwhile? |
+| Data type | Is it already compressed; how repetitive is the text? |
+| CPU | Do compression level and concurrent requests raise server load? |
+| Latency | How does chunked/partial compression affect time-to-first-byte and streaming? |
+| Cache/CDN | Can the CDN store/transform gzip, br, and identity variants consistently? |
+| Decoding capability | Which codings do actual clients/proxies support? |
+| Security | Is secret data being compressed together with content controlled by an untrusted party? |
 
-Một số tấn công dựa trên **độ dài response đã nén** có thể làm lộ thông tin về bí mật khi dữ liệu bí mật được nén cùng dữ liệu có thể bị kẻ tấn công thao túng. Khi ứng dụng phản hồi thông tin nhạy cảm, cần đánh giá thiết kế nén, mức cô lập dữ liệu và cache. Điều này không có nghĩa phải tắt nén cho mọi dữ liệu; cần áp dụng cấu hình phù hợp với mô hình rủi ro.
+Certain attacks based on **compressed response length** can leak information about secrets when secret data is compressed alongside attacker-controllable data. When an application responds with sensitive information, evaluate compression design, data isolation, and caching. This does not mean disabling compression for all data; apply configuration appropriate to the risk model.
 
-Với ứng dụng nhiều tầng, nên biết chính xác **tầng nào thực hiện nén**. Nén cả ở backend lẫn proxy mà không kiểm soát có thể gây nén chồng, metadata sai hoặc tiêu hao CPU không cần thiết.
+In multi-tier applications, know precisely **which tier performs compression**. Compressing at both backend and proxy without coordination can cause double compression, wrong metadata, or wasted CPU.
 
-## 12. Thực hành đọc thông điệp và kiểm tra với `curl`
+## 12. Practice Reading Messages and Testing with `curl`
 
-Các lệnh sau giả sử bạn có server chạy tại `http://localhost:8080` và endpoint `/lessons`. Chúng là **mẫu thử**, không khẳng định endpoint thực tế đã tồn tại.
+The following commands assume you have a server running at `http://localhost:8080` and endpoint `/lessons`. They are **test templates** and do not assert that an actual endpoint already exists.
 
-### 12.1. Yêu cầu gzip
+### 12.1. Requesting gzip
 
 ```bash
 curl -i --compressed \
@@ -507,9 +507,9 @@ curl -i --compressed \
   http://localhost:8080/lessons
 ```
 
-`--compressed` yêu cầu curl xử lý nội dung được nén bằng các coding mà bản build curl hỗ trợ. Khi có `-H 'Accept-Encoding: gzip'`, request nêu cụ thể gzip. Tùy bản build và phản hồi, curl có thể **hiển thị body đã giải nén** trong khi header `Content-Encoding` vẫn mô tả nội dung gốc nhận trên đường truyền.
+`--compressed` instructs curl to handle content compressed with codings supported by the curl build. With `-H 'Accept-Encoding: gzip'`, the request explicitly states gzip. Depending on build and response, curl may **display the decompressed body** while the `Content-Encoding` header still describes the original content received on the wire.
 
-### 12.2. Yêu cầu không nén
+### 12.2. Requesting Uncompressed
 
 ```bash
 curl -i \
@@ -517,9 +517,9 @@ curl -i \
   http://localhost:8080/lessons
 ```
 
-Server phù hợp sẽ không chọn một coding bị client loại trừ. Với `identity`, kết quả dự kiến là body không nén. Cần kiểm tra server có tuân theo sở thích và `Content-Encoding` có vắng mặt hay không.
+A compliant server will not choose a coding excluded by the client. With `identity`, the expected result is an uncompressed body. Check whether the server respects the preference and whether `Content-Encoding` is absent.
 
-### 12.3. Thử trọng số và wildcard
+### 12.3. Testing Weights and Wildcards
 
 ```bash
 curl -i --compressed \
@@ -531,85 +531,85 @@ curl -i \
   http://localhost:8080/lessons
 ```
 
-Lệnh thứ hai dùng để xem server xử lý tình huống client đã loại trừ các coding như thế nào. Hành vi có thể là lỗi thương lượng do `identity` cũng bị loại, tùy những biến thể và chính sách thực tế. Tránh tự động nhận định tất cả server đều trả cùng status.
+The second command checks how the server handles a situation where the client has excluded codings. Behavior may be a negotiation error because `identity` is also excluded, depending on actual variants and policy. Avoid automatically assuming every server returns the same status.
 
-### 12.4. Header rỗng và header vắng mặt
+### 12.4. Empty Header and Absent Header
 
-Một số phiên bản curl cho phép dùng dấu chấm phẩy cuối tên header để **gửi field rỗng**, khác với cú pháp có dấu hai chấm dùng để loại bỏ field:
+Some versions of curl allow a trailing semicolon on a header name to **send an empty field**, unlike colon syntax used to remove a field:
 
 ```bash
-# Gửi Accept-Encoding với giá trị rỗng
+# Send Accept-Encoding with an empty value
 curl -i -H 'Accept-Encoding;' http://localhost:8080/lessons
 
-# Gỡ header Accept-Encoding do curl hoặc cấu hình khác có thể thêm
+# Remove Accept-Encoding header that curl or other configuration might add
 curl -i -H 'Accept-Encoding:' http://localhost:8080/lessons
 ```
 
-Để so sánh chính xác, sử dụng chế độ verbose (`-v`) hoặc nhật ký server nhằm xác nhận header đã được gửi. Một số client/lớp trung gian có thể chuẩn hóa hoặc thay đổi header trước khi request đến ứng dụng.
+To compare accurately, use verbose mode (`-v`) or server logs to confirm which headers were sent. Some clients/intermediaries may normalize or alter headers before the request reaches the application.
 
-### Bảng kiểm thử
+### Test Table
 
-| Kịch bản | Kỳ vọng cần quan sát |
+| Scenario | Expectation to Observe |
 | --- | --- |
-| `Accept-Encoding: gzip` | Nếu server chọn gzip, có `Content-Encoding: gzip` và body giải nén được |
-| `Accept-Encoding: identity` | Không dùng coding khác khi không được chấp nhận; body đọc được không cần giải nén |
-| `Accept-Encoding: gzip;q=0` | Server không chọn gzip cho request đó |
-| `Accept-Encoding: br;q=1, gzip;q=0.5` | Server chọn trong các coding hỗ trợ và tương thích, có thể là br/gzip/identity |
-| Client loại trừ `identity` và mọi coding server có | Cần kiểm thử hành vi lỗi thương lượng, có thể `406` |
-| Response có `Vary: Accept-Encoding` | Cache không lấy nhầm biến thể khi request header khác |
-| Response có `Content-Length` | Độ dài khớp số byte body đã mã hóa trên đường truyền |
-| JSON có `Content-Encoding: gzip` | Sau giải nén, parser JSON hoạt động đúng |
+| `Accept-Encoding: gzip` | If server picks gzip, `Content-Encoding: gzip` is present and body is decompressible |
+| `Accept-Encoding: identity` | No other coding used when unaccepted; body readable without decompression |
+| `Accept-Encoding: gzip;q=0` | Server does not pick gzip for that request |
+| `Accept-Encoding: br;q=1, gzip;q=0.5` | Server picks among supported and compatible codings, possibly br/gzip/identity |
+| Client excludes `identity` and all server codings | Test negotiation failure behavior, possibly `406` |
+| Response has `Vary: Accept-Encoding` | Cache does not grab wrong variant when request header differs |
+| Response has `Content-Length` | Length matches encoded body bytes on the wire |
+| JSON with `Content-Encoding: gzip` | After decompression, JSON parser works properly |
 
-**Gợi ý debug:** quan sát cùng lúc request thực tế, status, `Content-Type`, `Content-Encoding`, `Content-Length`, `Vary` và byte body. Khi curl hoặc thư viện tự giải nén, phân biệt rõ **byte trên mạng** với **body đã xử lý hiển thị trong chương trình**.
+**Debugging tip:** observe actual request, status, `Content-Type`, `Content-Encoding`, `Content-Length`, `Vary`, and body bytes simultaneously. When curl or a library auto-decompresses, clearly distinguish **bytes on the network** from the **processed body shown in the program**.
 
-## 13. Các hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Có `Accept-Encoding: gzip` là server bắt buộc gửi gzip” | Client cho biết gzip được chấp nhận; `identity` thường vẫn hợp lệ nếu không bị loại |
-| “Thiếu `Accept-Encoding` nghĩa là chỉ nhận được uncompressed” | Theo ngữ nghĩa HTTP, header vắng mặt không hạn chế coding |
-| “`Accept-Encoding:` rỗng giống không có header” | Rỗng nói client không muốn content coding; vắng mặt không nêu hạn chế |
-| “`q=0.5` nghĩa là server sẽ chọn 50% số lần” | `q` là trọng số sở thích, không phải xác suất |
-| “`gzip;q=0` vẫn được phép nhờ `*;q=1`” | Mục ghi đích danh loại gzip; wildcard không ghi đè nó |
-| “`Content-Type: application/json` nghĩa body trên mạng luôn là JSON thuần” | Body có thể là gzip/br; cần giải nén theo `Content-Encoding` trước |
-| “`Content-Encoding` và `Transfer-Encoding` giống nhau” | Một cái là coding của representation, một cái là framing/truyền thông điệp |
-| “HTTP/2/3 không cần content coding” | Framing HTTP/2/3 không thay thế nén body |
-| “Response không nén thì không cần `Vary`” | Nếu server chọn biến thể theo `Accept-Encoding`, response không nén cũng cần `Vary` phù hợp |
-| “Có `Vary` là response tự động được cache” | Khả năng lưu trữ còn chịu `Cache-Control` và quy tắc cache |
-| “Content-Length của gzip là số byte JSON sau giải nén” | Nó đo body đã mã hóa khi được gửi hợp lệ |
-| “Tắt mọi nén luôn là cách an toàn nhất” | Cần đánh giá rủi ro theo loại dữ liệu và thiết kế ứng dụng; tránh kết luận cực đoan |
+| "Having `Accept-Encoding: gzip` forces the server to send gzip" | Client states gzip is accepted; `identity` usually remains valid unless excluded |
+| "Missing `Accept-Encoding` means only uncompressed is accepted" | Under HTTP semantics, an absent header does not restrict coding |
+| "Empty `Accept-Encoding:` is the same as no header" | Empty says client wants no content coding; absent states no restriction |
+| "`q=0.5` means the server will pick it 50% of the time" | `q` is a preference weight, not a probability |
+| "`gzip;q=0` is still allowed thanks to `*;q=1`" | The explicit entry excludes gzip; wildcard does not override it |
+| "`Content-Type: application/json` means the wire body is always plain JSON" | The body may be gzip/br; decompress per `Content-Encoding` first |
+| "`Content-Encoding` and `Transfer-Encoding` are the same" | One is representation coding, the other is message framing/transport |
+| "HTTP/2/3 does not need content coding" | HTTP/2/3 framing does not replace body compression |
+| "Uncompressed responses do not need `Vary`" | If the server picks variants by `Accept-Encoding`, uncompressed responses also need appropriate `Vary` |
+| "Having `Vary` makes a response automatically cacheable" | Storability is still governed by `Cache-Control` and caching rules |
+| "`Content-Length` of gzip is the decompressed JSON byte count" | It measures the encoded body when validly sent |
+| "Turning off all compression is always safest" | Evaluate risk by data type and app design; avoid extreme conclusions |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Với `Accept-Encoding: gzip`, server có thể trả dữ liệu không nén không? Nêu điều kiện.
-2. `Accept-Encoding` và `Content-Encoding` khác nhau về vai trò như thế nào?
-3. Vì sao `Accept-Encoding:` rỗng không đồng nghĩa với việc không gửi header này?
-4. Giải thích `identity` và tình huống `Accept-Encoding: gzip;q=1, identity;q=0, *;q=0`.
-5. Nếu response có `Content-Type: application/json` và `Content-Encoding: gzip`, client cần làm gì trước khi parse JSON?
-6. Vì sao server nén theo `Accept-Encoding` phải suy nghĩ về `Vary` trên response **không nén**?
-7. `Transfer-Encoding: chunked` trong HTTP/1.1 và `Content-Encoding: gzip` phục vụ hai nhiệm vụ gì?
-8. Vì sao strong `ETag` có thể cần khác nhau giữa hai biến thể gzip và identity?
-9. Tình huống nào có thể trả `406`? Tình huống gửi request body với coding không hỗ trợ có thể trả mã nào?
-10. Khi một client library tự giải nén, cần tránh thao tác gì trên body đã được giải mã?
+1. With `Accept-Encoding: gzip`, can a server return uncompressed data? State the condition.
+2. How do `Accept-Encoding` and `Content-Encoding` differ in role?
+3. Why is an empty `Accept-Encoding:` not equivalent to omitting the header?
+4. Explain `identity` and the scenario `Accept-Encoding: gzip;q=1, identity;q=0, *;q=0`.
+5. If a response has `Content-Type: application/json` and `Content-Encoding: gzip`, what must the client do before parsing JSON?
+6. Why must a server compressing based on `Accept-Encoding` think about `Vary` on **uncompressed** responses?
+7. What two duties do `Transfer-Encoding: chunked` in HTTP/1.1 and `Content-Encoding: gzip` serve?
+8. Why might strong `ETag`s need to differ between gzip and identity variants?
+9. Which scenario can return `406`? Which status can sending a request body with an unsupported coding return?
+10. When a client library automatically decompresses, what operation must be avoided on the already-decoded body?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. Có, vì `identity` được chấp nhận mặc định nếu không bị loại rõ; server còn xét tính phù hợp của nén.
-2. `Accept-Encoding` là khả năng và sở thích bên nhận; `Content-Encoding` mô tả coding thực sự áp dụng lên biểu diễn.
-3. Header rỗng tuyên bố không muốn content coding, còn header vắng mặt không đưa ra giới hạn qua trường đó.
-4. `identity` là không nén; trong ví dụ, client loại trừ không nén và mọi coding khác gzip.
-5. Giải gzip để lấy byte JSON, rồi parse theo media type.
-6. Cache phải phân biệt response tạo từ các request với `Accept-Encoding` khác nhau dù biến thể hiện tại không nén.
-7. `chunked` xác định cách truyền thông điệp HTTP/1.1; gzip nén byte biểu diễn.
-8. Strong validator không nên tuyên bố hai representation data khác byte là cùng biểu diễn mạnh.
-9. `406` khi không có cách mã hóa response chấp nhận được; `415` có thể xuất hiện khi server không hỗ trợ content coding của request body.
-10. Tránh giải nén lại cùng một body; kiểm tra thư viện đã xử lý và metadata có còn phản ánh byte gốc không.
+1. Yes, because `identity` is accepted by default unless explicitly excluded; the server also evaluates compression suitability.
+2. `Accept-Encoding` is receiver capability and preference; `Content-Encoding` describes the coding actually applied to the representation.
+3. An empty header declares not wanting content coding, whereas an absent header places no restriction through that field.
+4. `identity` is uncompressed; in the example, the client excludes uncompressed and all codings other than gzip.
+5. Decode gzip to obtain JSON bytes, then parse according to media type.
+6. Caches must distinguish responses generated from requests with different `Accept-Encoding` values even when the current variant is uncompressed.
+7. `chunked` defines HTTP/1.1 message transmission framing; gzip compresses representation bytes.
+8. A strong validator must not claim two representation data sets with different bytes are the same strong representation.
+9. `406` when no acceptable response encoding exists; `415` can occur when the server does not support the request body's content coding.
+10. Avoid decompressing the same body again; check whether the library already processed it and whether metadata still reflects the original bytes.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`Accept-Encoding`** cho server biết client có thể nhận **content coding** nào và ưu tiên ra sao.
-- **`Content-Encoding`** cho biết **body thực tế** đã được mã hóa như thế nào; giải mã nó trước khi đọc theo `Content-Type`.
-- **`identity`** là trường hợp không nén; các giá trị **header vắng mặt**, **header rỗng**, **`q=0`** và wildcard có ngữ nghĩa khác nhau.
-- **Nén là lựa chọn của hệ thống** trong số các biến thể tương thích; dữ liệu đã nén sẵn, response nhỏ, CPU và độ trễ có thể khiến không nén hợp lý hơn.
-- Khi lựa chọn phụ thuộc `Accept-Encoding`, **`Vary: Accept-Encoding`** giúp cache tránh trả nhầm biến thể; các metadata như `Content-Length` và `ETag` cũng cần khớp với biểu diễn thực tế.
-- Hãy đọc **URI/method → request header → lựa chọn server → status/response header → body → cache** như một hành trình HTTP request–response thống nhất.
+- **`Accept-Encoding`** tells the server which **content codings** the client can receive and in what priority.
+- **`Content-Encoding`** indicates how the **actual body** was encoded; decode it before reading according to `Content-Type`.
+- **`identity`** is the uncompressed case; **absent header**, **empty header**, **`q=0`**, and wildcards have distinct semantics.
+- **Compression is a system choice** among compatible variants; pre-compressed data, small responses, CPU, and latency can make leaving it uncompressed more reasonable.
+- When selection depends on `Accept-Encoding`, **`Vary: Accept-Encoding`** helps caches avoid returning the wrong variant; metadata such as `Content-Length` and `ETag` must also match the actual representation.
+- Read **URI/method → request headers → server choice → status/response headers → body → cache** as one unified HTTP request–response journey.

@@ -1,174 +1,174 @@
-# Thiết kế cách ly và xử lý artifact bị nghi ngờ mà vẫn giữ khả năng điều tra
+# Designing Quarantine and Handling for Suspected Artifacts While Preserving Investigability
 
-## 1. Mục tiêu: ngăn sử dụng artifact nhưng giữ lại bằng chứng
+## 1. Objective: Block Artifact Usage While Preserving Evidence
 
-Một artifact bị nghi ngờ có thể là package upstream chứa mã độc, image container bị thay thế, binary nội bộ bị phát hành nhầm, hoặc file được phát hiện có checksum/provenance không khớp. Phản ứng vội vàng bằng cách xóa ngay có thể làm mất bằng chứng về nguồn gốc, người publish, thời điểm, nội dung và các hệ thống đã tải artifact đó.
+A suspected artifact may be an upstream package containing malware, a substituted container image, an accidentally released internal binary, or a file flagged for a checksum/provenance mismatch. Reacting hastily by deleting it immediately can destroy evidence of origin, publisher, timestamps, content, and systems that already downloaded the artifact.
 
-Bài học thuộc chương **Chuỗi cung ứng** của module vận hành Sonatype Nexus Repository. Mục tiêu là xây dựng quy trình xử lý để:
+This lesson belongs to the **Supply Chain** chapter of the Sonatype Nexus Repository operations module. The objective is to establish a handling procedure to:
 
-- Ngăn CI/CD, developer và môi trường triển khai tiếp tục tải hoặc sử dụng artifact đáng ngờ.
-- Giữ lại bytes, metadata, checksum, audit log và dấu vết build để điều tra.
-- Xác định artifact đến từ proxy upstream hay được publish vào hosted repository.
-- Truy tìm pipeline, image, release và hệ thống có thể đã tiêu thụ artifact.
-- Chỉ giải phóng, thay thế hoặc xóa artifact sau khi có quyết định của security/incident owner.
-- Khôi phục luồng phát hành an toàn và lưu lại quyết định xử lý.
+- Prevent CI/CD, developers, and deployment environments from continuing to download or use suspected artifacts.
+- Preserve bytes, metadata, checksums, audit logs, and build traces for investigation.
+- Determine whether the artifact came from an upstream proxy or was published to a hosted repository.
+- Trace pipelines, images, releases, and systems that may have consumed the artifact.
+- Release, replace, or delete the artifact only after authorization from the security/incident owner.
+- Restore safe release flows and document handling decisions.
 
-**Cách xử lý phụ thuộc nơi artifact đang nằm.** Repository Firewall quarantine bảo vệ luồng tải từ proxy khi policy được cấu hình ở proxy stage. Artifact nội bộ đã publish vào hosted cần quy trình cô lập riêng bằng quyền, endpoint, group membership và kiểm soát pipeline. Không giả định bật Firewall quarantine cho một proxy sẽ tự cách ly artifact đã được publish ở hosted.
+**Handling depends on where the artifact resides.** Repository Firewall quarantine protects proxy download flows when policies are configured at the proxy stage. Internal artifacts published to hosted repositories require dedicated isolation using permissions, endpoints, group membership, and pipeline controls. Never assume enabling Firewall quarantine on a proxy automatically isolates artifacts already published to hosted repositories.
 
-> **Nguyên tắc ứng phó:** Contain trước, preserve evidence, investigate, decide, rồi mới remediate. Mỗi lần thay đổi trạng thái artifact phải có người chịu trách nhiệm, thời gian, lý do và bằng chứng trước/sau.
+> **Response Principle:** Contain first, preserve evidence, investigate, decide, and only then remediate. Every artifact state transition must record an accountable owner, timestamp, rationale, and before/after evidence.
 
-## 2. Phân loại sự cố trước khi hành động
+## 2. Classify the Incident Before Acting
 
-Không phải mọi cảnh báo đều có cùng mức độ. Trước tiên cần ghi nhận điều gì khiến artifact bị nghi ngờ và loại nguồn dữ liệu liên quan.
+Not every alert carries the same severity. First record what triggered suspicion and the type of data source involved.
 
-| Tình huống | Ví dụ | Rủi ro cần đánh giá |
+| Scenario | Example | Risk to Evaluate |
 |---|---|---|
-| Malware hoặc hành vi nguy hiểm | Repository Firewall đánh dấu Security-Malicious | Thực thi mã độc trong build/runtime |
-| Integrity mismatch | SHA-256/digest khác release manifest | Artifact bị thay thế hoặc publish sai |
-| Provenance không rõ | Không có commit/build attestation, publisher lạ | Không xác định được nguồn tạo |
-| Vulnerability nghiêm trọng | Package có CVE khai thác được | Khai thác qua dependency/runtime |
-| License/policy violation | Component không được tổ chức phê duyệt | Rủi ro pháp lý/chính sách |
-| Package typosquatting/confusion | Tên gần giống package hợp lệ | Developer tải nhầm dependency |
-| Secret bị đóng gói | Token/private key trong archive hoặc image layer | Lộ credential và lateral movement |
-| Publish nhầm môi trường | Snapshot/dev artifact xuất hiện trong release | Không kiểm soát chất lượng/phát hành |
+| Malware or malicious behavior | Repository Firewall flags `Security-Malicious` | Malicious code execution in build/runtime |
+| Integrity mismatch | SHA-256/digest differs from release manifest | Artifact substituted or mispublished |
+| Unknown provenance | Missing commit/build attestation, unfamiliar publisher | Origin cannot be established |
+| Critical vulnerability | Package has an exploitable CVE | Exploitation via dependency/runtime |
+| License/policy violation | Component unapproved by organization | Legal/policy risk |
+| Package typosquatting/confusion | Name resembles a legitimate package | Developers pull the wrong dependency |
+| Bundled secret | Token/private key inside archive or image layer | Credential exposure and lateral movement |
+| Wrong-environment publish | Snapshot/dev artifact appears in release | Uncontrolled quality/release governance |
 
-Phân loại sơ bộ:
+Preliminary classification:
 
-- **Confirmed malicious:** có bằng chứng đáng tin cậy về mã độc hoặc hành vi độc hại.
-- **Suspected:** dấu hiệu bất thường, chưa kết luận.
-- **Policy blocked:** vi phạm policy nhưng có thể không phải malware.
-- **Integrity/provenance failure:** không chứng minh được artifact đúng với bản đã build/phê duyệt.
-- **False positive/accepted risk:** đã review và có quyết định chấp nhận có điều kiện.
+- **Confirmed malicious:** credible evidence of malware or malicious behavior.
+- **Suspected:** anomalous indicators, not yet concluded.
+- **Policy blocked:** violates policy, though not necessarily malware.
+- **Integrity/provenance failure:** cannot prove the artifact matches the built/approved release.
+- **False positive/accepted risk:** reviewed with a conditional acceptance decision.
 
-Không tự hạ mức cảnh báo chỉ vì component tải được hoặc checksum hiện tại khớp với checksum do cùng một nguồn không đáng tin cung cấp.
+Never downgrade an alert simply because the component downloads cleanly or its current checksum matches a checksum provided by the same untrusted source.
 
-## 3. Hiểu nơi artifact tồn tại trong Nexus
+## 3. Understanding Where Artifacts Live in Nexus
 
-### 3.1. Proxy repository
+### 3.1. Proxy Repository
 
-Proxy lấy component từ remote repository và cache nội dung theo request. Repository Firewall có thể audit component khi developer/build yêu cầu; nếu policy action ở proxy stage là **FAIL**, component vi phạm có thể bị quarantine và không được download qua proxy đó.
+Proxies retrieve components from remote repositories and cache content on demand. Repository Firewall can audit components when requested by developers/builds; if the policy action at the proxy stage is **FAIL**, violating components can be quarantined and blocked from download through that proxy.
 
-Đây là đường kiểm soát trước khi dependency đi vào build. Tuy nhiên, quarantine trong proxy không xóa bản sao đã được tải vào:
+This is a control point before dependencies enter builds. However, proxy quarantine does not purge copies already downloaded into:
 
-- CI workspace hoặc dependency cache.
-- Maven local repository, npm cache, Gradle cache hoặc package-manager cache.
-- Docker daemon/containerd image store.
-- Build artifact hoặc release bundle đã đóng gói.
-- Developer workstation, test environment hoặc runtime deployment.
+- CI workspaces or dependency caches.
+- Local Maven repositories, npm caches, Gradle caches, or package-manager caches.
+- Docker daemon/containerd image stores.
+- Packaged build artifacts or release bundles.
+- Developer workstations, test environments, or runtime deployments.
 
-Nếu component đã từng được tải trước khi bị phát hiện, cần xử lý cả các bản sao đã phân phối.
+If a component was downloaded before detection, distributed copies must also be addressed.
 
-### 3.2. Hosted repository
+### 3.2. Hosted Repository
 
-Hosted repository chứa component/image/file do tổ chức publish. Các cách cô lập có thể gồm:
+Hosted repositories store components/images/files published by the organization. Isolation measures may include:
 
-- Gỡ repository khỏi group endpoint mà consumer đang dùng.
-- Thu hồi quyền read/download của các role không thuộc incident response.
-- Tạm dừng publisher credentials hoặc pipeline đang tạo thêm bản phát hành.
-- Dùng endpoint/hosted riêng có quyền truy cập giới hạn để bảo toàn evidence.
-- Cấm promotion/copy sang release repository cho tới khi có quyết định.
+- Removing the repository from group endpoints used by consumers.
+- Revoking read/download permissions for roles outside incident response.
+- Suspending publisher credentials or pipelines producing further releases.
+- Using a restricted-access hosted/evidence endpoint to preserve evidence.
+- Blocking promotion/copying into release repositories until a decision is made.
 
-Không nên coi Repository Firewall proxy quarantine là cơ chế tự động chặn artifact trong hosted. Kiểm tra quyền truy cập trực tiếp vào hosted và mọi group chứa repository đó.
+Do not rely on Repository Firewall proxy quarantine to automatically block artifacts in hosted repositories. Check direct access to the hosted repository and every group containing it.
 
-### 3.3. Group repository
+### 3.3. Group Repository
 
-Group cung cấp endpoint tổng hợp. Một artifact có thể vẫn truy cập được qua group ngay cả khi người vận hành đã điều chỉnh một URL member khác. Khi contain:
+Groups expose unified endpoints. An artifact may remain accessible through a group even after operators adjust a different member URL. During containment:
 
-1. Tìm tất cả group có hosted/proxy member liên quan.
-2. Kiểm tra member order và endpoint consumer đang sử dụng.
-3. Gỡ hoặc thay đổi route/group membership theo change process.
-4. Kiểm tra direct repository URL và group URL bằng consumer account.
-5. Xác minh endpoint cũ, mirror, reverse proxy và cache không còn cung cấp nội dung.
+1. Find all groups containing the relevant hosted/proxy member.
+2. Inspect member order and endpoints used by consumers.
+3. Remove or alter routes/group membership per change process.
+4. Test both direct repository URLs and group URLs using a consumer account.
+5. Verify legacy endpoints, mirrors, reverse proxies, and caches no longer serve the content.
 
-Không chỉ gỡ artifact khỏi một group rồi kết luận đã chặn mọi đường truy cập.
+Never remove an artifact from one group and conclude all access paths are blocked.
 
-## 4. Quy trình ứng phó tổng thể
+## 4. End-to-End Response Workflow
 
 ~~~mermaid
 flowchart TD
-  A["Alert / report artifact đáng ngờ"] --> B["Ghi nhận incident và xác định owner"]
-  B --> C["Xác định format, repository, path, digest"]
-  C --> D["Preserve evidence trước thay đổi"]
-  D --> E["Contain: chặn publish và download"]
-  E --> F["Hunt các consumer/build/deployment đã dùng"]
-  F --> G["Phân tích nguồn gốc, hash, logs và provenance"]
-  G --> H{"Security owner quyết định"}
-  H -->|False positive / approved| I["Release có kiểm soát, ghi rationale"]
-  H -->|Artifact hợp lệ nhưng sai bản| J["Thay bằng release đã xác minh"]
-  H -->|Malicious / không tin cậy| K["Giữ evidence, rồi remove theo incident plan"]
-  I --> L["Theo dõi và đóng incident"]
+  A["Alert / suspected artifact report"] --> B["Log incident and assign owner"]
+  B --> C["Identify format, repository, path, digest"]
+  C --> D["Preserve evidence before making changes"]
+  D --> E["Contain: block publishing and downloads"]
+  E --> F["Hunt consumers/builds/deployments that used it"]
+  F --> G["Analyze origin, hashes, logs, and provenance"]
+  G --> H{"Security owner decision"}
+  H -->|False positive / approved| I["Controlled release, record rationale"]
+  H -->|Valid artifact but wrong build| J["Replace with verified release"]
+  H -->|Malicious / untrusted| K["Retain evidence, then remove per incident plan"]
+  I --> L["Monitor and close incident"]
   J --> L
   K --> L
 ~~~
 
-Các pha không nhất thiết hoàn thành trong một lượt. Với sự cố nghiêm trọng, incident commander có thể yêu cầu containment ngay cả khi evidence collection chưa đầy đủ; khi đó cần ghi rõ bằng chứng nào có nguy cơ mất và lý do thay đổi khẩn cấp.
+Phases do not always complete in a single pass. In severe incidents, the incident commander may order containment before evidence collection finishes; in that case, document which evidence faces loss and why an emergency change was made.
 
-## 5. Bước 1 — Mở incident và xác định phạm vi
+## 5. Step 1 — Open Incident and Scope Impact
 
-Tạo incident record trước khi sửa repository, trừ trường hợp cần hành động khẩn cấp để giảm thiệt hại.
+Create an incident record before modifying repositories, unless emergency action is necessary to limit damage.
 
-Ghi lại tối thiểu:
+Record at minimum:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Incident ID | Mã sự cố nội bộ |
-| Detected time | Thời gian phát hiện kèm timezone |
-| Reporter/source | Người, hệ thống hoặc dashboard phát cảnh báo |
-| Severity/status | Mức nghiêm trọng và trạng thái |
-| Artifact identity | Format, name, version, path, tag hoặc digest |
-| Repository | Hosted/proxy/group, tên repository và endpoint |
-| Indicator | Malware name, CVE, hash mismatch, secret fingerprint hoặc policy |
-| First known time | Thời điểm sớm nhất biết artifact tồn tại/tải về |
-| Incident owner | Người quyết định containment/remediation |
-| Evidence location | Nơi lưu evidence đã giới hạn quyền |
+| Incident ID | Internal incident identifier |
+| Detected time | Detection timestamp with timezone |
+| Reporter/source | Person, system, or dashboard raising the alert |
+| Severity/status | Severity level and current state |
+| Artifact identity | Format, name, version, path, tag, or digest |
+| Repository | Hosted/proxy/group, repository name, and endpoint |
+| Indicator | Malware name, CVE, hash mismatch, secret fingerprint, or policy |
+| First known time | Earliest known existence/download timestamp |
+| Incident owner | Decision maker for containment/remediation |
+| Evidence location | Access-restricted evidence storage location |
 
-Xác định phạm vi không chỉ bằng tên và version. Hai artifact có cùng tên/version có thể có bytes khác nhau. Với container, ghi cả manifest digest, platform-specific manifest digest và image tag. Với file archive, ghi SHA-256 của đúng bytes đã tải. Với Maven/npm, ghi tọa độ package/version và hash từng asset khi có thể.
+Do not scope solely by name and version. Two artifacts sharing a name/version can hold different bytes. For containers, record the manifest digest, platform-specific manifest digests, and image tag. For archives, record the SHA-256 of the exact downloaded bytes. For Maven/npm, record package/version coordinates and hashes per asset where possible.
 
-## 6. Bước 2 — Preserve evidence trước khi thay đổi
+## 6. Step 2 — Preserve Evidence Before Making Changes
 
-### 6.1. Bộ evidence tối thiểu
+### 6.1. Minimum Evidence Package
 
-Trước khi xóa, move, redeploy, invalidate cache hoặc đổi group configuration, lưu:
+Before deleting, moving, redeploying, invalidating caches, or changing group configurations, retain:
 
-- Artifact bytes hoặc bản evidence được bảo toàn theo quy trình pháp chứng.
-- SHA-256/SHA-512 tính trực tiếp từ bytes thu được.
-- Component coordinate, repository/path, version, tag và digest.
-- Nexus Browse/API metadata và asset identifiers.
-- Publisher identity, CI job/run ID, source commit và build timestamp.
-- Request/audit logs, reverse proxy logs và firewall/quarantine event.
-- Repository configuration snapshot: type, remote URL, group members, policy và permissions.
-- Thời điểm capture, người thực hiện, công cụ và phiên bản công cụ.
-- Các quyết định/changes đã thực hiện trước khi incident được mở.
+- Artifact bytes or forensically preserved evidence copies.
+- SHA-256/SHA-512 computed directly from captured bytes.
+- Component coordinates, repository/path, version, tag, and digest.
+- Nexus Browse/API metadata and asset identifiers.
+- Publisher identity, CI job/run ID, source commit, and build timestamp.
+- Request/audit logs, reverse proxy logs, and firewall/quarantine events.
+- Repository configuration snapshot: type, remote URL, group members, policies, and permissions.
+- Capture timestamp, operator, tools, and tool versions.
+- Decisions/changes executed prior to opening the incident.
 
-Nếu cần bảo toàn chain of custody, ghi hash cho cả file evidence bundle và lưu bản sao read-only trong evidence store được security quản lý.
+When chain of custody is required, hash the evidence bundle itself and keep a read-only copy in a security-managed evidence store.
 
-### 6.2. Audit log của Nexus
+### 6.2. Nexus Audit Logs
 
-Nexus Audit capability ghi sự kiện khi user hoặc internal process thay đổi cấu hình, thêm hoặc xóa asset/component. Tài liệu Sonatype mô tả audit log tại:
+Nexus Audit capability records events when users or internal processes alter configurations or add/delete assets/components. Sonatype documentation places the audit log at:
 
 ~~~text
 <data-dir>/log/audit/audit.log
 ~~~
 
-Log được rotate hằng ngày và giữ tối đa 90 ngày theo tài liệu Auditing hiện hành. Vì retention có giới hạn, hãy export log liên quan sớm tới SIEM/evidence store theo quy trình tổ chức. Không giả định log còn đủ nếu incident chỉ được phát hiện sau nhiều tháng.
+Logs rotate daily and are retained up to 90 days per current Auditing documentation. Because retention is bounded, export relevant logs promptly to a SIEM/evidence store per organizational procedures. Never assume logs remain intact if an incident is discovered months later.
 
-Tìm các event liên quan:
+Look for relevant events:
 
-- User/service account đã upload hoặc xóa component.
-- Thay đổi repository configuration, group members hoặc privilege.
-- Thay đổi capability/quarantine setting.
-- Thời điểm artifact xuất hiện hoặc bị thay thế.
-- IP/host initiator và nodeId nếu triển khai nhiều node.
+- Users/service accounts that uploaded or deleted components.
+- Changes to repository configurations, group members, or privileges.
+- Changes to capability/quarantine settings.
+- When the artifact appeared or was replaced.
+- Initiator IP/host and `nodeId` in multi-node deployments.
 
-Không chỉnh sửa file audit log gốc. Nếu cần trích xuất, giữ bản gốc và tạo bản phân tích riêng.
+Never edit original audit log files. If extracting subsets, preserve originals untouched and analyze copies.
 
-### 6.3. Bảo toàn artifact mà không phá metadata
+### 6.3. Preserving Artifacts Without Corrupting Metadata
 
-Không xóa trực tiếp blob bằng filesystem hoặc chỉnh sửa database. Blob storage và metadata của Nexus có quan hệ; thay đổi thủ công có thể gây inconsistency và phá bằng chứng.
+Never delete blobs directly via the filesystem or edit the database. Nexus blob storage and metadata are coupled; manual edits risk inconsistency and destroy evidence.
 
-Dùng phương pháp backup/snapshot được Sonatype hỗ trợ cho version/deployment. Nếu cần export file để phân tích, tải bằng endpoint được phép, ghi lại response/time/identity và hash ngay sau khi capture. Giữ bản evidence read-only riêng với bản làm việc của analyst.
+Use Sonatype-supported backup/snapshot methods for your version/deployment. If exporting files for analysis, download via an authorized endpoint, record response/timestamp/identity, and hash immediately upon capture. Keep read-only evidence copies separate from analyst working copies.
 
-### 6.4. Mẫu evidence manifest
+### 6.4. Evidence Manifest Example
 
 ~~~yaml
 incidentEvidence:
@@ -197,96 +197,96 @@ incidentEvidence:
     readOnly: true
 ~~~
 
-Đây là mẫu record nội bộ, không phải Nexus API schema. Không đưa secret, token hoặc private key vào evidence manifest. Digest container manifest và SHA-256 của file export là hai loại hash ở hai lớp khác nhau; ghi nhãn chính xác cho từng giá trị.
+This is an internal record template, not a Nexus API schema. Never put secrets, tokens, or private keys inside evidence manifests. Container manifest digests and SHA-256 hashes of exported files are hashes at different layers; label each value accurately.
 
-## 7. Bước 3 — Containment cho proxy và Repository Firewall
+## 7. Step 3 — Containment for Proxies and Repository Firewall
 
-### 7.1. Repository Firewall quarantine
+### 7.1. Repository Firewall Quarantine
 
-Repository Firewall có thể quarantine component khi policy violation action được đặt là **FAIL tại PROXY stage**. Component bị quarantine không được download thông qua proxy repository; build nhận lỗi cùng thông tin chi tiết và link tới component/quarantine view.
+Repository Firewall can quarantine components when a policy violation action is set to **FAIL at the PROXY stage**. Quarantined components cannot be downloaded through the proxy repository; builds receive errors with details and links to the component/quarantine view.
 
-Quy trình cấu hình/kiểm tra:
+Configuration/verification workflow:
 
-1. Xác định IQ Server/Repository Firewall integration đang gắn với proxy repository nào.
-2. Kiểm tra policy áp dụng và action tại Proxy stage.
-3. Xác nhận policy có action FAIL cho loại vi phạm cần chặn.
-4. Xác nhận capability Audit and Quarantine đang enabled cho repository.
-5. Kiểm tra dashboard/repository results để biết component hiện đang quarantined hay chỉ có violation.
-6. Test bằng component lab vi phạm policy trong môi trường an toàn.
-7. Xác nhận consumer không tải được component trong trạng thái quarantine.
+1. Identify which proxy repositories are bound to IQ Server/Repository Firewall integration.
+2. Check applied policies and actions at the Proxy stage.
+3. Confirm policies have action `FAIL` for the violation types to block.
+4. Confirm the `Audit and Quarantine` capability is enabled on the repository.
+5. Check the dashboard/repository results to see whether the component is currently quarantined or only flagged with a violation.
+6. Test with a policy-violating lab component in a safe environment.
+7. Confirm consumers cannot download the component while quarantined.
 
-Quarantine là quyết định policy theo repository/proxy stage. Một component vi phạm nhưng action chỉ là WARN hoặc NO ACTION có thể vẫn được tải.
+Quarantine is a policy decision per repository/proxy stage. A violating component whose action is only `WARN` or `NO ACTION` can still be downloaded.
 
-### 7.2. Không tắt quarantine để “sửa” build
+### 7.2. Never Disable Quarantine to "Fix" a Build
 
-Sonatype cảnh báo khi disable quarantine, các component đang bị quarantine có thể được giải phóng và trở nên tải được qua proxy. Bật lại quarantine sau đó không tự động quarantine lại những component đã được giải phóng; chỉ component mới được đánh giá theo lần bật lại.
+Sonatype warns that disabling quarantine can release currently quarantined components, making them downloadable through the proxy. Re-enabling quarantine afterward does not automatically re-quarantine previously released components; only new components are evaluated after re-enabling.
 
-Do đó:
+Therefore:
 
-- Không disable toàn bộ capability chỉ để một pipeline chạy qua.
-- Không bỏ action FAIL khi chưa có quyết định risk acceptance.
-- Nếu cần workaround, dùng dependency/version đã được security approve hoặc repository riêng được kiểm soát.
-- Nếu lỡ disable, lập tức kiểm tra component đã được release và đánh giá lại từng component liên quan.
-- Ghi rõ ai đổi setting, thời gian, lý do và các component chịu ảnh hưởng.
+- Never disable the entire capability just to push one pipeline through.
+- Never remove the `FAIL` action without a formal risk acceptance decision.
+- If a workaround is needed, use a security-approved dependency/version or a separate controlled repository.
+- If accidentally disabled, immediately check which components were released and re-evaluate each affected component.
+- Log who changed settings, when, why, and which components were impacted.
 
-### 7.3. Component đã được tải trước khi quarantine
+### 7.3. Components Downloaded Before Quarantine
 
-Quarantine ngăn download qua proxy trong trạng thái quarantine; nó không tự xóa bản đã có ở local cache hoặc build output. Nếu artifact có thể đã được tải:
+Quarantine blocks proxy downloads while active; it does not automatically purge copies already sitting in local caches or build outputs. If an artifact may have been downloaded:
 
-1. Xác định lần tải đầu tiên và các request logs liên quan.
-2. Tìm CI jobs/builds dùng component name/version/digest.
-3. Kiểm tra package manager cache và runner images.
-4. Xác định image/archive đã được publish tiếp vào hosted/release repository.
-5. Xác định deployment/runtime đã nhận artifact.
-6. Chuyển sự cố sang incident response nếu có khả năng thực thi hoặc compromise.
+1. Identify the first download and related request logs.
+2. Locate CI jobs/builds referencing the component name/version/digest.
+3. Inspect package manager caches and runner images.
+4. Determine whether derived images/archives were subsequently published to hosted/release repositories.
+5. Identify deployments/runtimes that received the artifact.
+6. Escalate to incident response if code execution or compromise is possible.
 
-Tài liệu Sonatype về malware removal nhấn mạnh nếu malware đã xuất hiện trong repository mà chưa được quarantine, component có thể đã được tải vào môi trường phát triển; cần báo InfoSec để xử lý forensic ở môi trường đó.
+Sonatype's malware removal documentation emphasizes that if malware existed in a repository unquarantined, the component may already have been downloaded into development environments; notify InfoSec to perform forensics on those environments.
 
-## 8. Bước 4 — Containment cho hosted repository
+## 8. Step 4 — Containment for Hosted Repositories
 
-Artifact nội bộ bị nghi ngờ cần xử lý theo luồng publish và quyền hiện hành.
+Suspected internal artifacts must be handled according to active publish flows and permissions.
 
-### 8.1. Chặn đường publish trước
+### 8.1. Cut Off Publishing Paths First
 
-Nếu nghi ngờ pipeline hoặc publisher account đang tạo thêm artifact:
+If a pipeline or publisher account is suspected of producing additional artifacts:
 
-- Tạm dừng release job liên quan.
-- Disable/revoke token của publisher nếu có dấu hiệu credential compromise.
-- Tạm ngừng quyền add/edit trên repository hoặc namespace bị ảnh hưởng.
-- Kiểm tra service account, role và các pipeline có dùng chung credential.
-- Không xóa account/log trước khi giữ thông tin cần thiết cho điều tra.
+- Pause affected release jobs.
+- Disable/revoke publisher tokens if credential compromise is suspected.
+- Suspend add/edit permissions on affected repositories or namespaces.
+- Check service accounts, roles, and other pipelines sharing credentials.
+- Do not delete accounts/logs before preserving investigative data.
 
-Nếu publisher token bị lộ, thu hồi credential tại Nexus/identity system; chỉ xóa biến CI không làm token cũ mất hiệu lực.
+If a publisher token is exposed, revoke the credential in Nexus/your identity provider; simply deleting a CI variable does not invalidate an existing token.
 
-### 8.2. Chặn consumer download
+### 8.2. Block Consumer Downloads
 
-Chọn biện pháp theo kiến trúc:
+Choose measures fitting your architecture:
 
-1. Gỡ hosted repository khỏi group consumer đang dùng nếu việc đó không làm lộ đường vòng khác.
-2. Thu hồi quyền read/browse của consumer role trên repository/namespace liên quan.
-3. Thay đổi reverse proxy/routing theo change/incident process nếu có endpoint public.
-4. Chặn deploy/promotion và mọi job mirror/copy tiếp artifact.
-5. Với sự cố nghiêm trọng, cân nhắc tạm khóa endpoint/repository theo quy trình đã phê duyệt.
+1. Remove the hosted repository from consumer groups if doing so does not expose bypass paths.
+2. Revoke read/browse permissions for consumer roles on affected repositories/namespaces.
+3. Update reverse proxies/routing per change/incident process if public endpoints exist.
+4. Block deployments/promotions and any jobs mirroring/copying the artifact further.
+5. For severe incidents, consider temporarily locking endpoints/repositories per approved procedures.
 
-Sau thay đổi, test bằng consumer account thật qua:
-- Hosted URL trực tiếp.
-- Tất cả group URL chứa repository.
-- Reverse proxy/registry hostname.
-- Cache mirror và endpoint triển khai.
+After changes, test using a real consumer account across:
+- Direct hosted URLs.
+- All group URLs containing the repository.
+- Reverse proxy/registry hostnames.
+- Cache mirrors and deployment endpoints.
 
-Không sử dụng account admin để chứng minh đã chặn; admin có thể vẫn có quyền đọc.
+Never use an admin account to prove access is blocked; admins may retain read access.
 
-### 8.3. Cách ly vật lý/logical trong Nexus
+### 8.3. Physical/Logical Isolation in Nexus
 
-Có thể thiết kế một hosted repository riêng dành cho evidence/quarantine với tên rõ ràng, blob store và role riêng. Chỉ incident response/security được đọc; consumer và CI thông thường không có quyền. Tuy nhiên, **không tự move/redeploy artifact nghi ngờ vào repository đó trước khi bảo toàn bytes, metadata và logs**.
+You can design a dedicated hosted repository for evidence/quarantine with a clear name, separate blob store, and restricted roles. Only incident response/security can read it; ordinary consumers and CI lack access. However, **never manually move/redeploy a suspected artifact into that repository before preserving bytes, metadata, and logs**.
 
-Nếu cần sao chép để phân tích, tạo bản evidence có hash, lưu trong nơi read-only và ghi rõ đây là bản sao. Giữ artifact gốc ở vị trí có kiểm soát cho tới khi incident owner quyết định xử lý. Không đưa quarantine repository vào group consumer.
+If copies are needed for analysis, create hashed evidence copies, store them read-only, and label them explicitly as copies. Keep the original artifact in a controlled location until the incident owner decides disposition. Never add a quarantine repository to consumer groups.
 
-## 9. Staging và promotion: ngăn artifact chưa được duyệt đi tiếp
+## 9. Staging and Promotion: Stopping Unapproved Artifacts from Advancing
 
-Nexus Staging trong các entitlement được cấp phép hỗ trợ luồng hosted repository theo các giai đoạn. CI có thể upload component vào staging repository, áp kiểm tra, rồi promote/move sang release repository. Staging hỗ trợ build tags, trạng thái, rule và promotion/discard; tài liệu Sonatype mô tả việc move giữa hosted repositories không tạo bản sao artifact.
+Nexus Staging (under licensed entitlements) supports staged hosted repository workflows. CI can upload components into a staging repository, apply checks, and then promote/move them to a release repository. Staging supports build tags, states, rules, and promotion/discard; Sonatype documentation notes moving between hosted repositories does not duplicate artifacts.
 
-Mô hình tham khảo:
+Reference model:
 
 ~~~text
 maven-dev-hosted
@@ -300,127 +300,127 @@ maven-staging
 maven-releases
 ~~~
 
-Với image/container, topology phải theo format và khả năng Staging thực tế; không giả định mọi registry/group hỗ trợ promotion giống Maven. Đặc biệt, Docker writable repositories là member của Docker group có giới hạn Staging moves theo tài liệu Docker group.
+For containers/images, topology must match format and actual Staging capabilities; do not assume all registries/groups support Maven-like promotion. Notably, Docker writable repositories that are members of a Docker group have Staging move restrictions per Docker group documentation.
 
-Khi phát hiện artifact staging đáng ngờ:
+When a suspicious staging artifact is discovered:
 
-- Đóng băng build tag/release candidate tương ứng.
-- Chặn promotion/move sang release.
-- Giữ build metadata và danh sách component của staging build.
-- Không discard staging trước khi capture evidence.
-- Nếu artifact đã promote, truy vết release repository và downstream consumers.
+- Freeze the corresponding build tag/release candidate.
+- Block promotion/moves into release.
+- Preserve build metadata and the staging build's component list.
+- Never discard staging before capturing evidence.
+- If the artifact was already promoted, trace release repositories and downstream consumers.
 
-Staging không thay thế incident containment. Artifact đã ở release repository cần bị chặn trên endpoint thực tế và được điều tra.
+Staging does not replace incident containment. Artifacts already in release repositories must be blocked at actual endpoints and investigated.
 
-## 10. Bước 5 — Điều tra nguồn gốc và blast radius
+## 10. Step 5 — Investigate Origin and Blast Radius
 
-### 10.1. Xác định artifact identity
+### 10.1. Establish Artifact Identity
 
-Với từng artifact, ghi:
+For each artifact, record:
 
 - Format, name, version, repository, path, tag/digest.
-- Asset/component identifiers do Nexus hiển thị.
-- Hash của bytes thực tế.
-- Publish/download timestamps nếu có.
-- Upstream URL hoặc source commit.
-- Publisher/service account và pipeline run.
-- Policy/Firewall violations, CVE hoặc threat intelligence indicator.
+- Asset/component identifiers shown by Nexus.
+- Hash of the actual bytes.
+- Publish/download timestamps if available.
+- Upstream URL or source commit.
+- Publisher/service account and pipeline run.
+- Policy/Firewall violations, CVEs, or threat intelligence indicators.
 
-Tên và version là khóa tìm kiếm ban đầu, không phải bằng chứng duy nhất về identity. Với Docker, pin và so sánh digest; với archive, hash bytes; với package format, capture tất cả asset liên quan như POM, tarball, wheel, manifest.
+Name and version are initial search keys, not sole proof of identity. For Docker, pin and compare digests; for archives, hash bytes; for package formats, capture all related assets such as POMs, tarballs, wheels, and manifests.
 
-### 10.2. Truy tìm ai đã tải
+### 10.2. Trace Who Downloaded It
 
-Tìm access/request logs của Nexus, reverse proxy, gateway và CI. Liên kết request với:
+Search Nexus, reverse proxy, gateway, and CI access/request logs. Correlate requests with:
 
 - Principal/token identity.
-- Source IP, runner/host hoặc cluster node.
-- Timestamp và timezone.
+- Source IP, runner/host, or cluster node.
+- Timestamp and timezone.
 - HTTP method/path/status.
-- User-Agent/package-manager version nếu có.
-- Build job/run ID và repository URL.
-- Artifact name/version/digest nếu log có.
+- User-Agent/package-manager version if present.
+- Build job/run ID and repository URL.
+- Artifact name/version/digest if logged.
 
-Không phải mọi log mặc định đều ghi đủ component identity hoặc user-agent. Nếu thiếu, cần tương quan thời gian, request path, proxy logs và build dependency graph. Thiết lập log/audit bổ sung sau incident để giảm khoảng trống trong tương lai.
+Default logs do not always record full component identities or user agents. When missing, correlate timestamps, request paths, proxy logs, and build dependency graphs. Add supplemental logging/auditing post-incident to close future blind spots.
 
-### 10.3. Tìm downstream copies
+### 10.3. Locate Downstream Copies
 
-Kiểm tra:
+Check:
 
-| Nơi có thể đã nhận artifact | Ví dụ cần tra |
+| Potential Downstream Recipient | Examples to Trace |
 |---|---|
-| CI cache | Maven/Gradle/npm/Pip cache, Docker layer cache |
-| Build output | JAR, ZIP, installer, SBOM, generated image |
-| Container registry | Image tag/digest đã push tới hosted |
-| Deployment | Kubernetes workload, VM, server, edge device |
-| Release distribution | Raw download, package mirror, object storage |
-| Developer workstation | Local package cache, Docker images |
-| External consumer | Mirror, customer environment hoặc partner pipeline |
+| CI caches | Maven/Gradle/npm/pip caches, Docker layer caches |
+| Build outputs | JARs, ZIPs, installers, SBOMs, generated images |
+| Container registries | Image tags/digests pushed to hosted |
+| Deployments | Kubernetes workloads, VMs, servers, edge devices |
+| Release distribution | Raw downloads, package mirrors, object storage |
+| Developer workstations | Local package caches, Docker images |
+| External consumers | Mirrors, customer environments, or partner pipelines |
 
-Nếu artifact có thể thực thi, đánh giá process execution, network activity, secret access và credential exposure ở các môi trường đã nhận nó. Nexus giúp truy vết repository activity nhưng không thay thế endpoint forensics.
+If the artifact is executable, assess process execution, network activity, secret access, and credential exposure across receiving environments. Nexus helps trace repository activity, not replace endpoint forensics.
 
-## 11. Bước 6 — Phân tích và quyết định xử lý
+## 11. Step 6 — Analyze and Decide Disposition
 
-Security/incident owner xem evidence và chọn một trong các hướng:
+Security/incident owners review evidence and select a path:
 
-| Kết quả đánh giá | Quyết định |
+| Assessment Outcome | Decision |
 |---|---|
-| False positive, artifact đúng và được phép | Release khỏi quarantine hoặc mở lại quyền có kiểm soát |
-| Vi phạm policy nhưng được exception có thời hạn | Ghi risk acceptance, owner, scope và expiry |
-| Artifact đúng bytes nhưng thiếu provenance | Giữ blocked cho tới khi xác minh nguồn tạo |
-| Artifact sai version/bytes nhưng không có malware | Thay bằng build đã xác minh; giữ evidence của bản cũ |
-| Malicious/compromised | Giữ evidence, thu hồi phân phối và remove theo incident plan |
-| Không thể kết luận | Duy trì cách ly, bổ sung phân tích và không tự động release |
+| False positive, artifact valid and permitted | Release from quarantine or reopen access under control |
+| Policy violation granted time-bounded exception | Record risk acceptance, owner, scope, and expiry |
+| Valid bytes but missing provenance | Keep blocked until build origin is verified |
+| Wrong version/bytes without malware | Replace with verified build; preserve evidence of prior copy |
+| Malicious/compromised | Preserve evidence, revoke distribution, and remove per incident plan |
+| Inconclusive | Maintain isolation, expand analysis, never auto-release |
 
-Mọi exception cần có owner, lý do, component/digest cụ thể, repository, thời hạn và điều kiện review. Không dùng waiver cho một component version để vô tình chấp nhận mọi version cùng tên.
+Every exception requires an owner, rationale, exact component/digest, repository, expiration, and review criteria. Never use a waiver for one component version to inadvertently approve all versions sharing that name.
 
-### 11.1. Giải phóng khỏi Repository Firewall quarantine
+### 11.1. Releasing from Repository Firewall Quarantine
 
-Repository Firewall hỗ trợ review violation và release component sau khi vấn đề được giải quyết hoặc policy violation được waiver theo quyết định. Automatic Quarantine Release có thể được cấu hình để release component khi không còn failing violations; phạm vi và entitlement của tính năng phụ thuộc sản phẩm.
+Repository Firewall supports reviewing violations and releasing components once issues are resolved or policy violations are waived by decision. Automatic Quarantine Release can be configured to release components once no failing violations remain; scope and feature entitlement depend on the product.
 
-Trước khi release:
+Before releasing:
 
-1. Xác nhận component identity và digest.
-2. Kiểm tra violation đã được resolve/waive đúng scope.
-3. Xác nhận security owner chấp thuận.
-4. Kiểm tra component không còn policy FAIL khác.
-5. Release component theo giao diện Firewall.
-6. Kiểm tra consumer pull qua proxy và ghi lại kết quả.
-7. Theo dõi policy re-evaluation và audit trail.
+1. Confirm component identity and digest.
+2. Verify violations were resolved/waived under the exact scope.
+3. Confirm security owner approval.
+4. Check that no other `FAIL` policies remain on the component.
+5. Release the component via the Firewall UI.
+6. Test a consumer proxy pull and record the outcome.
+7. Monitor policy re-evaluation and audit trails.
 
-Không release chỉ vì build đang bị chặn hoặc vì developer cần dependency gấp.
+Never release merely because a build is blocked or a developer urgently needs a dependency.
 
-### 11.2. Loại bỏ component độc hại
+### 11.2. Removing Malicious Components
 
-Sonatype hướng dẫn tìm malware trong Repository Firewall dashboard, xác định name/version trong Nexus, sau đó xóa component khỏi proxy repository. Khi incident yêu cầu điều tra, phải giữ evidence trước bước delete.
+Sonatype instructs locating malware in the Repository Firewall dashboard, identifying name/version in Nexus, and deleting the component from the proxy repository. When an incident requires investigation, preserve evidence before the delete step.
 
-Sau khi security owner cho phép xóa:
+After security owner authorization to delete:
 
-1. Capture artifact bytes/metadata/logs theo chain of custody.
-2. Xác định tất cả repositories chứa component.
-3. Xóa component bằng UI/API được hỗ trợ; không xóa blob trực tiếp.
-4. Kiểm tra group và proxy endpoint không còn cung cấp component.
-5. Theo dõi dashboard/Repository Health Check cập nhật.
-6. Kiểm tra các bản sao downstream và thực hiện containment tương ứng.
+1. Capture artifact bytes/metadata/logs per chain of custody.
+2. Identify all repositories holding the component.
+3. Delete the component via supported UI/API; never delete blobs directly.
+4. Verify group and proxy endpoints no longer serve the component.
+5. Monitor dashboard/Repository Health Check updates.
+6. Check downstream copies and execute corresponding containment.
 
-Tài liệu Sonatype lưu ý malware banner có thể cần tới 24 giờ để cập nhật sau khi component bị xóa khỏi proxy repositories. Không lấy banner chưa biến mất làm bằng chứng việc xóa thất bại nếu API/Browse đã xác nhận; cũng không coi banner đã biến mất là bằng chứng các bản sao downstream đã an toàn.
+Sonatype documentation notes the malware banner may take up to 24 hours to update after components are deleted from proxy repositories. Do not treat a lingering banner as proof that deletion failed if API/Browse confirms removal; conversely, do not treat a cleared banner as proof that downstream copies are safe.
 
-## 12. Khôi phục release an toàn
+## 12. Safely Restoring Releases
 
-Sau khi xử lý artifact:
+After handling the artifact:
 
-1. Xác định artifact thay thế từ source commit/build đã được phê duyệt.
-2. Build lại trong môi trường sạch nếu cần.
-3. Chạy test, scan, policy evaluation và tạo SBOM/provenance.
-4. So sánh bytes/digest với release manifest.
-5. Publish thành version/tag mới hoặc release candidate mới theo policy.
-6. Promote qua staging/security gate nếu workflow hỗ trợ.
-7. Cập nhật deployment manifest/lockfile để pin version/digest đã xác minh.
-8. Xác nhận consumer tải đúng artifact mới.
-9. Theo dõi error rate và pipeline trong giai đoạn hậu sự cố.
+1. Identify a replacement artifact from an approved source commit/build.
+2. Rebuild in a clean environment if needed.
+3. Run tests, scans, policy evaluations, and generate SBOM/provenance.
+4. Compare bytes/digests against the release manifest.
+5. Publish under a new version/tag or new release candidate per policy.
+6. Promote through staging/security gates if supported by workflow.
+7. Update deployment manifests/lockfiles to pin verified versions/digests.
+8. Confirm consumers fetch the exact new artifact.
+9. Monitor error rates and pipelines post-incident.
 
-Không tái sử dụng cùng version/tag mutable cho artifact thay thế nếu tổ chức cần traceability. Với container, deploy theo digest; với package, phát hành version mới hoặc quy trình yank/replace chính thức được ecosystem hỗ trợ.
+Never reuse the same mutable version/tag for a replacement artifact if the organization requires traceability. For containers, deploy by digest; for packages, publish a new version or use formal ecosystem-supported yank/replace procedures.
 
-## 13. Mẫu runbook containment
+## 13. Containment Runbook Template
 
 ~~~text
 INCIDENT: SEC-YYYY-NNNN
@@ -452,142 +452,142 @@ EVIDENCE_LOCATION:
 [ ] Record closure and prevention actions
 ~~~
 
-Mẫu trên là checklist vận hành, không phải Nexus command/API. Ghi người thực hiện và timestamp cho từng thao tác. Không lưu token hoặc private key trong incident ticket.
+The template above is an operational checklist, not a Nexus command/API. Record the operator and timestamp for each step. Never store tokens or private keys in incident tickets.
 
-## 14. Kiểm soát phòng ngừa sau sự cố
+## 14. Post-Incident Preventive Controls
 
-| Kiểm soát | Mục đích | Bằng chứng |
+| Control | Purpose | Evidence |
 |---|---|---|
-| Repository Firewall quarantine | Chặn component vi phạm policy tại proxy | Policy action FAIL, capability status và test |
-| Private hosted repositories | Giới hạn read của artifact nhạy cảm | RBAC và direct/group URL tests |
-| Staging/promotion | Không đưa candidate chưa duyệt vào release | Build tag, gate results, promotion log |
-| Immutable release policy | Tránh thay đổi bytes dưới cùng version/path | Redeploy policy và digest records |
-| Least-privilege publisher | Giảm khả năng publish sai/độc hại | Role review, token ownership |
-| CI provenance/SBOM | Truy vết source/build/dependency | Attestation, SBOM, commit/run IDs |
-| Audit log export | Giữ bằng chứng lâu hơn local retention | SIEM/evidence ingestion |
-| Artifact access monitoring | Tìm request bất thường | Logs, dashboards, alerts |
-| Consumer cache inventory | Biết artifact đã lan tới đâu | Cache/runner/node inventory |
-| Restore/incident drill | Đảm bảo có thể điều tra và khôi phục | Drill record, RTO/RPO |
+| Repository Firewall quarantine | Block policy-violating components at proxy | `FAIL` policy action, capability status, and tests |
+| Private hosted repositories | Restrict read access to sensitive artifacts | RBAC and direct/group URL tests |
+| Staging/promotion | Keep unapproved candidates out of release | Build tags, gate results, promotion logs |
+| Immutable release policy | Prevent byte changes under the same version/path | Redeploy policy and digest records |
+| Least-privilege publisher | Reduce accidental/malicious publishing blast radius | Role reviews, token ownership |
+| CI provenance/SBOM | Trace source/build/dependencies | Attestations, SBOMs, commit/run IDs |
+| Audit log export | Retain evidence beyond local retention | SIEM/evidence ingestion |
+| Artifact access monitoring | Detect anomalous requests | Logs, dashboards, alerts |
+| Consumer cache inventory | Know where artifacts propagated | Cache/runner/node inventory |
+| Restore/incident drills | Ensure investigability and recovery | Drill records, RTO/RPO |
 
-### 14.1. Cấu hình alert
+### 14.1. Alert Configuration
 
-Tối thiểu theo dõi:
+Monitor at minimum:
 
-- Security-Malicious hoặc quarantine event mới.
-- Publisher đăng nhập từ host/IP không thường lệ.
-- Upload component ngoài namespace hoặc giờ phát hành.
-- Redeploy cùng path/version.
-- Thay đổi group membership, repository privileges hoặc Firewall capability.
-- Xóa component/repository hoặc đổi blob store.
-- Tăng đột biến tải xuống artifact nhạy cảm.
-- Audit log gần đạt retention hoặc không được ingest.
+- New `Security-Malicious` or quarantine events.
+- Publisher logins from unusual hosts/IPs.
+- Component uploads outside assigned namespaces or release windows.
+- Redeploys to identical paths/versions.
+- Changes to group memberships, repository privileges, or Firewall capabilities.
+- Component/repository deletions or blob store changes.
+- Sudden download spikes for sensitive artifacts.
+- Audit logs approaching retention or failing ingestion.
 
-## 15. Những thao tác không được làm trong lúc điều tra
+## 15. Actions Prohibited During an Investigation
 
-- Không xóa trực tiếp file blob hoặc sửa database Nexus.
-- Không disable quarantine để làm pipeline xanh trở lại.
-- Không xóa artifact trước khi capture evidence, trừ khi incident commander quyết định containment khẩn cấp và ghi rõ rủi ro mất evidence.
-- Không chỉ xóa khỏi group mà bỏ quên hosted/proxy direct endpoint.
-- Không cho rằng xóa từ Nexus thu hồi bản đã tải vào cache hoặc triển khai.
-- Không dùng admin token để test consumer access.
-- Không ghi token/secret vào incident evidence.
-- Không release/waive violation chỉ vì version cần cho build.
-- Không coi checksum do cùng nguồn đáng ngờ phát hành là bằng chứng provenance.
-- Không chỉnh sửa audit logs gốc.
+- Never delete blob files directly or edit the Nexus database.
+- Never disable quarantine to turn a pipeline green again.
+- Never delete artifacts before capturing evidence, unless the incident commander authorizes emergency containment and records the risk of evidence loss.
+- Never remove from a group alone while forgetting direct hosted/proxy endpoints.
+- Never assume deleting from Nexus recalls copies already downloaded into caches or deployments.
+- Never use an admin token to test consumer access.
+- Never store tokens/secrets inside incident evidence.
+- Never release/waive a violation solely because a version is needed for a build.
+- Never treat checksums issued by the same suspect source as proof of provenance.
+- Never alter original audit logs.
 
-## 16. Bài thực hành: cách ly artifact nhưng bảo toàn điều tra
+## 16. Hands-On Exercise: Isolating Artifacts While Preserving Investigability
 
-### Bài A — Component bị quarantine ở proxy
+### Exercise A — Component Quarantined at Proxy
 
-1. Tạo proxy lab gắn Repository Firewall capability.
-2. Dùng policy test với action FAIL tại Proxy stage.
-3. Yêu cầu component vi phạm trong môi trường lab.
-4. Kiểm tra build nhận response và quarantine details.
-5. Xác nhận component không tải được qua proxy.
-6. Export Repository Results và ghi evidence.
-7. Kiểm tra nếu component đã được tải trước đó thì cần hunt cache nào.
+1. Create a lab proxy attached to the Repository Firewall capability.
+2. Use a test policy with action `FAIL` at the Proxy stage.
+3. Request a violating component inside the lab environment.
+4. Inspect the response and quarantine details received by the build.
+5. Confirm the component cannot be downloaded through the proxy.
+6. Export Repository Results and record evidence.
+7. Identify which caches must be hunted if the component was previously downloaded.
 
-**Kết quả:** phân biệt component đang quarantined với component đã từng vào build cache.
+**Outcome:** distinguish quarantined components from components that already entered build caches.
 
-### Bài B — Artifact nội bộ đáng ngờ trong hosted
+### Exercise B — Suspected Internal Artifact in Hosted
 
-1. Publish một file lab vào Raw hosted hoặc image vào Docker hosted.
-2. Ghi hash, publisher identity và request/audit evidence.
-3. Dùng endpoint consumer/group để chứng minh file có thể được truy cập.
-4. Gỡ hosted khỏi group consumer hoặc thu hồi quyền read theo kịch bản lab.
-5. Thử lại bằng consumer account qua direct URL và group URL.
-6. Giữ artifact/evidence read-only, không xóa blob.
-7. Kiểm tra publisher role đã bị chặn nếu pipeline được đánh dấu compromised.
+1. Publish a lab file to Raw hosted or an image to Docker hosted.
+2. Record hash, publisher identity, and request/audit evidence.
+3. Use consumer/group endpoints to prove the file is accessible.
+4. Remove hosted from the consumer group or revoke read permissions per the lab scenario.
+5. Retry using a consumer account via direct URL and group URL.
+6. Keep artifacts/evidence read-only; do not delete blobs.
+7. Verify the publisher role is blocked if the pipeline was marked compromised.
 
-**Kết quả:** consumer không còn tải được artifact qua các endpoint đã xác định nhưng evidence vẫn được bảo toàn.
+**Outcome:** consumers can no longer download the artifact across identified endpoints, yet evidence remains preserved.
 
-### Bài C — Kiểm tra hậu quả khi disable quarantine
+### Exercise C — Testing Consequences of Disabling Quarantine
 
-Chỉ mô phỏng trong môi trường lab:
+Simulate only in a lab environment:
 
-1. Đưa một component test vào quarantine.
-2. Ghi trạng thái và kết quả pull.
-3. Disable quarantine theo kịch bản thử nghiệm.
-4. Quan sát component cũ có thể được giải phóng.
-5. Enable lại và kiểm tra component cũ có tự bị quarantine lại không.
-6. Ghi quy tắc vận hành ngăn việc disable trong production.
+1. Place a test component into quarantine.
+2. Record status and pull results.
+3. Disable quarantine per the test scenario.
+4. Observe that previously quarantined components may become released.
+5. Re-enable and check whether old components automatically re-quarantine.
+6. Document operational rules prohibiting disabling in production.
 
-**Kết quả:** hiểu vì sao disable/enable không phải cách pause/resume an toàn.
+**Outcome:** understand why disable/enable is not a safe pause/resume mechanism.
 
-### Bài D — Điều tra và khôi phục
+### Exercise D — Investigate and Recover
 
-1. Tạo incident record với artifact identity và digest.
-2. Export audit/request logs và repository configuration.
-3. Tìm CI job/build dùng artifact.
-4. Tạo artifact thay thế từ source commit sạch.
-5. Scan, tạo manifest/SBOM và verify digest.
-6. Publish version mới vào staging/hosted phù hợp.
-7. Chạy consumer pull và deployment smoke test.
-8. Ghi quyết định release/removal và đóng incident.
+1. Create an incident record with artifact identity and digest.
+2. Export audit/request logs and repository configuration.
+3. Locate CI jobs/builds using the artifact.
+4. Build a replacement artifact from a clean source commit.
+5. Scan, generate manifest/SBOM, and verify digest.
+6. Publish the new version to the appropriate staging/hosted repository.
+7. Run consumer pulls and deployment smoke tests.
+8. Record release/removal decisions and close the incident.
 
-### Tiêu chí PASS
+### PASS Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Classification | Xác định loại cảnh báo và phạm vi |
-| Identity | Có format/name/version/repository/digest |
-| Evidence | Giữ bytes, hash, metadata, audit và request logs |
-| Containment | Chặn publish/download qua direct và group routes |
-| Firewall | Hiểu policy FAIL, quarantine và hậu quả disable |
-| Hosted | Cô lập bằng RBAC/endpoint và giữ evidence |
-| Blast radius | Tìm CI cache, build output, image và runtime |
-| Decision | Có security owner và rationale |
-| Remediation | Replace/release/delete có approval |
-| Recovery | Artifact mới được xác minh bằng digest/provenance |
+| Classification | Alert type and scope identified |
+| Identity | Format/name/version/repository/digest recorded |
+| Evidence | Bytes, hashes, metadata, audit and request logs retained |
+| Containment | Publishing/downloads blocked across direct and group routes |
+| Firewall | Understands `FAIL` policy, quarantine, and disable impact |
+| Hosted | Isolated via RBAC/endpoints with evidence preserved |
+| Blast radius | CI caches, build outputs, images, and runtimes traced |
+| Decision | Security owner and rationale documented |
+| Remediation | Replace/release/delete performed with approval |
+| Recovery | New artifact verified by digest/provenance |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **Repository Firewall quarantine bảo vệ luồng nào?** Component vi phạm khi được yêu cầu qua proxy repository đã cấu hình.
-2. **Hosted artifact có tự được quarantine bởi proxy capability không?** Không; cần quy trình containment hosted riêng.
-3. **Policy action nào đưa component vào quarantine ở proxy stage?** FAIL.
-4. **Tắt quarantine có thể gây hậu quả gì?** Component đang quarantined có thể được release và không tự quarantine lại khi bật lại.
-5. **Vì sao phải giữ hash trước khi xóa?** Để nhận diện đúng bytes và chứng minh evidence không bị thay đổi.
-6. **Audit log Nexus ghi gì?** Thay đổi cấu hình và thao tác thêm/xóa asset/component do user hoặc internal process thực hiện.
-7. **Audit log local được giữ bao lâu theo tài liệu?** Tối đa 90 ngày; cần export sớm theo retention incident.
-8. **Gỡ artifact khỏi group có đủ không?** Không; phải kiểm tra hosted/proxy direct URL và mọi group route.
-9. **Artifact đã tải trước quarantine thì sao?** Hunt local cache, CI workspace, build output và deployment.
-10. **Có nên xóa blob trực tiếp để chặn tải?** Không; dùng UI/API được hỗ trợ và giữ metadata nhất quán.
-11. **Staging giúp gì?** Tách candidate, áp gate và promote/move giữa hosted repositories trong entitlement hỗ trợ.
-12. **Ai quyết định release khỏi quarantine?** Security/policy owner theo quy trình waiver/approval.
-13. **Checksum có chứng minh nguồn tạo không?** Không; cần provenance/attestation đáng tin.
-14. **Khi nào xóa artifact?** Sau khi evidence đã bảo toàn và incident owner phê duyệt remediation.
-15. **Làm sao xác nhận containment thành công?** Test bằng consumer account qua mọi direct/group/registry endpoint và kiểm tra downstream routes.
+1. **Which flow does Repository Firewall quarantine protect?** Violating components when requested through a configured proxy repository.
+2. **Are hosted artifacts automatically quarantined by the proxy capability?** No; dedicated hosted containment procedures are required.
+3. **Which policy action places a component into quarantine at the proxy stage?** `FAIL`.
+4. **What consequence can disabling quarantine cause?** Currently quarantined components may be released and will not automatically re-quarantine when re-enabled.
+5. **Why must hashes be captured before deletion?** To accurately identify bytes and prove evidence was not altered.
+6. **What do Nexus audit logs record?** Configuration changes and asset/component add/delete actions performed by users or internal processes.
+7. **How long are local audit logs retained per documentation?** Up to 90 days; export promptly per incident retention policies.
+8. **Is removing an artifact from a group sufficient?** No; check direct hosted/proxy URLs and all group routes.
+9. **What about artifacts downloaded prior to quarantine?** Hunt local caches, CI workspaces, build outputs, and deployments.
+10. **Should blobs be deleted directly to block downloads?** No; use supported UI/API methods and keep metadata consistent.
+11. **What does Staging help with?** Isolating candidates, applying gates, and promoting/moving between hosted repositories under supported entitlements.
+12. **Who decides releases from quarantine?** Security/policy owners via waiver/approval workflows.
+13. **Does a checksum prove creation origin?** No; trusted provenance/attestations are required.
+14. **When should an artifact be deleted?** After evidence is preserved and the incident owner approves remediation.
+15. **How do you confirm containment succeeded?** Test with a consumer account across all direct/group/registry endpoints and check downstream routes.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype – Firewall Audit and Quarantine Capability](https://help.sonatype.com/en/firewall-audit-and-quarantine-capability.html): cấu hình audit/quarantine theo repository và tác động khi disable.
-- [Sonatype – Firewall Quarantine](https://help.sonatype.com/en/firewall-quarantine.html): policy FAIL ở proxy stage và behavior component trong quarantine.
-- [Sonatype – Guide to Removing Malware](https://help.sonatype.com/en/guide-to-removing-malware.html): tìm malware, xóa component proxy và báo InfoSec khi có khả năng đã tải vào môi trường phát triển.
-- [Sonatype – Malware Risk](https://help.sonatype.com/en/malware-risk.html): Security-Malicious, Automatic Malware Management và remediation.
-- [Sonatype – Auditing](https://help.sonatype.com/en/auditing.html): audit log, event attributes, rotation và retention.
-- [Sonatype – Staging](https://help.sonatype.com/en/staging.html): hosted repositories, component tags, build và REST promotion/move.
-- [Sonatype – Staging Concepts](https://help.sonatype.com/en/staging-concepts.html): pipeline gates, promotion và không duplicate artifact.
-- [Sonatype – Repository Results View](https://help.sonatype.com/en/repository-results-view.html): trạng thái component, violation và quarantine time.
-- [Sonatype – Automatic Quarantine Release](https://help.sonatype.com/en/automatic-quarantine-release.html): điều kiện auto-release sau khi violation không còn fail.
+- [Sonatype – Firewall Audit and Quarantine Capability](https://help.sonatype.com/en/firewall-audit-and-quarantine-capability.html): per-repository audit/quarantine configuration and impact of disabling.
+- [Sonatype – Firewall Quarantine](https://help.sonatype.com/en/firewall-quarantine.html): `FAIL` policy at proxy stage and component behavior in quarantine.
+- [Sonatype – Guide to Removing Malware](https://help.sonatype.com/en/guide-to-removing-malware.html): locating malware, removing proxy components, and notifying InfoSec if likely downloaded into development environments.
+- [Sonatype – Malware Risk](https://help.sonatype.com/en/malware-risk.html): `Security-Malicious`, Automatic Malware Management, and remediation.
+- [Sonatype – Auditing](https://help.sonatype.com/en/auditing.html): audit logs, event attributes, rotation, and retention.
+- [Sonatype – Staging](https://help.sonatype.com/en/staging.html): hosted repositories, component tags, builds, and REST promotion/move.
+- [Sonatype – Staging Concepts](https://help.sonatype.com/en/staging-concepts.html): pipeline gates, promotion, and zero artifact duplication.
+- [Sonatype – Repository Results View](https://help.sonatype.com/en/repository-results-view.html): component status, violations, and quarantine timestamps.
+- [Sonatype – Automatic Quarantine Release](https://help.sonatype.com/en/automatic-quarantine-release.html): conditions for auto-releasing once violations no longer fail.
 
-*Tên repository, host, incident ID, artifact và digest trong ví dụ là giả định. Quarantine, Firewall, Staging và audit capability phụ thuộc Nexus version, edition/license và cấu hình IQ Server. Trong sự cố production, tuân theo incident response policy của tổ chức; giữ evidence trước thao tác xóa và kiểm chứng containment qua tất cả endpoint mà consumer thực sự dùng.*
+*Repository names, hosts, incident IDs, artifacts, and digests in examples are illustrative. Quarantine, Firewall, Staging, and audit capabilities depend on Nexus version, edition/license, and IQ Server configuration. In production incidents, follow your organization's incident response policy; preserve evidence prior to deletion and verify containment across every endpoint consumers actually use.*

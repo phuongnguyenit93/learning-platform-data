@@ -1,14 +1,14 @@
-# Đọc tệp và kết xuất mẫu bằng file cùng templatefile
+# Reading Files and Rendering Templates with file and templatefile
 
-Terraform có thể sử dụng nội dung tệp đã tồn tại trong thư mục cấu hình để tạo giá trị cho resource, output hoặc các biểu thức khác. Hàm `file()` đọc nguyên văn một tệp văn bản UTF-8; hàm `templatefile()` đọc một tệp mẫu, thay các biến được truyền vào và trả về chuỗi đã kết xuất. Hai hàm này giúp tách dữ liệu tĩnh và nội dung mẫu khỏi mã HCL, từ đó cấu hình dễ đọc, tái sử dụng và bảo trì hơn.
+Terraform can use the contents of existing files in the configuration directory to produce values for resources, outputs, or other expressions. The `file()` function reads a UTF-8 text file verbatim; the `templatefile()` function reads a template file, substitutes passed variables, and returns the rendered string. These two functions help separate static data and template content from HCL code, making configurations easier to read, reuse, and maintain.
 
-Trong quy trình Infrastructure as Code, các tệp được đọc thường là cấu hình ứng dụng, script khởi tạo, cloud-init, chính sách hoặc mẫu cấu hình dịch vụ. Cần hiểu rõ cách Terraform tìm đường dẫn, cách template nhận dữ liệu, cách xử lý ký tự đặc biệt và giới hạn thời điểm đọc tệp để tránh tạo phụ thuộc không được Terraform quản lý.
+In Infrastructure as Code workflows, files read this way are typically application configurations, startup scripts, cloud-init data, policies, or service config templates. Understanding how Terraform resolves paths, how templates receive data, how special characters are handled, and the timing limits of file reading prevents creating dependencies that Terraform cannot manage.
 
-## 1. Hàm `file()` dùng để làm gì?
+## 1. What Is the `file()` Function Used For?
 
-`file(path)` đọc nội dung của tệp tại đường dẫn `path` và trả về một chuỗi. Hàm này phù hợp với tệp văn bản đã tồn tại trước khi Terraform bắt đầu chạy, chẳng hạn banner, script, cấu hình mẫu hoặc nội dung chính sách.
+`file(path)` reads the contents of the file at `path` and returns a string. This function suits text files that already exist before Terraform starts running, such as banners, scripts, sample configs, or policy documents.
 
-Ví dụ, dự án có cấu trúc:
+For example, a project has the structure:
 
 ```text
 terraform-project/
@@ -17,14 +17,14 @@ terraform-project/
     └── application.conf
 ```
 
-Nội dung `assets/application.conf`:
+Contents of `assets/application.conf`:
 
 ```text
 server_name = app.internal
 log_level = info
 ```
 
-Có thể đọc tệp trong HCL:
+You can read the file in HCL:
 
 ```hcl
 locals {
@@ -32,26 +32,26 @@ locals {
 }
 
 output "application_config" {
-  description = "Nội dung cấu hình ứng dụng đã đọc"
+  description = "Read application configuration contents"
   value       = local.application_config
 }
 ```
 
-`local.application_config` chứa toàn bộ nội dung văn bản của tệp, bao gồm các dòng mới. Hàm không phân tích nội dung thành object HCL, JSON hoặc YAML; nó chỉ trả về chuỗi. Nếu cần chuyển đổi chuỗi JSON hoặc YAML thành cấu trúc dữ liệu, cần dùng các hàm giải mã tương ứng như `jsondecode()` hoặc `yamldecode()`.
+`local.application_config` contains the entire text content of the file, including newlines. The function does not parse the content into an HCL object, JSON, or YAML; it only returns a string. If you need to convert JSON or YAML strings into data structures, use the corresponding decoding functions such as `jsondecode()` or `yamldecode()`.
 
-`file()` yêu cầu nội dung là UTF-8 hợp lệ. Với dữ liệu nhị phân, dùng `filebase64()` để đọc nội dung và biểu diễn dưới dạng Base64 thay vì cố đọc bằng `file()`.
+`file()` requires valid UTF-8 content. For binary data, use `filebase64()` to read the content and represent it in Base64 instead of trying to read it with `file()`.
 
-## 2. Xác định đường dẫn bằng `path.module` và `path.root`
+## 2. Resolving Paths with `path.module` and `path.root`
 
-Đường dẫn tương đối trong Terraform cần được xây dựng có chủ đích để cấu hình hoạt động ổn định khi chạy từ nhiều thư mục hoặc khi module được gọi lại ở dự án khác.
+Relative paths in Terraform should be constructed intentionally so configurations work reliably when run from different directories or when a module is reused in another project.
 
-| Biểu thức | Ý nghĩa | Trường hợp sử dụng |
+| Expression | Meaning | Use Case |
 |---|---|---|
-| `path.module` | Đường dẫn thư mục của module hiện tại | Đọc tệp được đóng gói cùng module |
-| `path.root` | Đường dẫn thư mục của root module | Đọc tệp thuộc cấu hình gốc của dự án |
-| `path.cwd` | Thư mục làm việc hiện tại của tiến trình Terraform | Chỉ dùng khi thực sự cần phụ thuộc vào thư mục chạy lệnh |
+| `path.module` | Filesystem path of the current module directory | Reading files packaged with the module |
+| `path.root` | Filesystem path of the root module directory | Reading files belonging to the project's root configuration |
+| `path.cwd` | Current working directory of the Terraform process | Only use when behavior truly depends on the directory where the command is invoked |
 
-Với một module có thư mục `templates/` hoặc `assets/` riêng, nên dùng `path.module`:
+For a module with its own `templates/` or `assets/` directory, use `path.module`:
 
 ```hcl
 locals {
@@ -59,9 +59,9 @@ locals {
 }
 ```
 
-Nếu module nằm trong `modules/network/`, biểu thức trên vẫn trỏ tới thư mục `modules/network/` của module đó, bất kể root module gọi nó từ đâu. Đây là cách đóng gói tệp đi kèm module để người dùng có thể tái sử dụng module mà không phải sửa đường dẫn.
+If the module lives under `modules/network/`, the expression above still points to that module's `modules/network/` directory regardless of where the root module invokes it from. This is how files bundled with a module are packaged so consumers can reuse the module without editing paths.
 
-`path.root` hữu ích khi tệp thuộc riêng dự án gốc, ví dụ:
+`path.root` is useful when a file belongs specifically to the root project, for example:
 
 ```hcl
 locals {
@@ -69,23 +69,23 @@ locals {
 }
 ```
 
-Không nên mặc định dùng `path.cwd` cho tệp đi kèm module vì thư mục làm việc có thể khác nhau giữa máy cá nhân, pipeline và cách gọi Terraform. Đường dẫn nên phản ánh vị trí thực của tài nguyên cấu hình mà nó thuộc về.
+Do not default to `path.cwd` for files bundled with a module because the working directory can differ across local machines, pipelines, and Terraform invocations. Paths should reflect the actual location of the configuration asset they belong to.
 
-## 3. Hàm `templatefile()` và dữ liệu đầu vào
+## 3. The `templatefile()` Function and Input Data
 
-`templatefile(path, vars)` đọc một tệp mẫu UTF-8, kết xuất các biểu thức template bằng dữ liệu trong đối tượng `vars` và trả về chuỗi. Đối số thứ nhất là đường dẫn tệp mẫu; đối số thứ hai là một object chứa các giá trị mà template được phép sử dụng.
+`templatefile(path, vars)` reads a UTF-8 template file, renders template expressions using data in the `vars` object, and returns a string. The first argument is the path to the template file; the second argument is an object containing the values the template is allowed to use.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "application_name" {
   type        = string
-  description = "Tên ứng dụng"
+  description = "Application name"
 }
 
 variable "listen_port" {
   type        = number
-  description = "Cổng ứng dụng lắng nghe"
+  description = "Port the application listens on"
   default     = 8080
 }
 
@@ -97,32 +97,32 @@ locals {
 }
 ```
 
-Tệp `templates/application.conf.tftpl`:
+File `templates/application.conf.tftpl`:
 
 ```text
 application = ${app_name}
 listen_port = ${port}
 ```
 
-Nếu `application_name` là `catalog-api` và `listen_port` là `8080`, kết quả sẽ là:
+If `application_name` is `catalog-api` and `listen_port` is `8080`, the result will be:
 
 ```text
 application = catalog-api
 listen_port = 8080
 ```
 
-Trong template, `app_name` và `port` là các tên thuộc tính được truyền vào object `vars`. Template không tự động nhận mọi biến trong module. Nếu template cần một giá trị, hãy truyền giá trị đó rõ ràng trong lời gọi `templatefile()`; cách này giúp nhìn thấy giao diện dữ liệu giữa HCL và tệp mẫu.
+Inside the template, `app_name` and `port` are the attribute names passed in the `vars` object. Templates do not automatically receive all variables in the module. If a template needs a value, pass that value explicitly in the `templatefile()` call; this makes the data interface between HCL and the template file visible.
 
-Tên phần mở rộng `.tftpl` là quy ước phổ biến để nhận diện tệp template Terraform. Terraform không bắt buộc phần mở rộng này, nhưng dùng quy ước nhất quán giúp editor, reviewer và pipeline dễ nhận biết tệp nào được kết xuất.
+The `.tftpl` extension is a common convention for identifying Terraform template files. Terraform does not require this extension, but using a consistent convention helps editors, reviewers, and pipelines recognize which files are rendered.
 
-## 4. Cú pháp nội suy và chỉ thị trong template
+## 4. Interpolation and Directive Syntax in Templates
 
-Template của Terraform sử dụng cú pháp string template. Có hai nhóm cấu trúc chính:
+Terraform templates use string template syntax. There are two main construct groups:
 
-- Nội suy `${...}` đánh giá một biểu thức và chèn kết quả vào chuỗi.
-- Chỉ thị `%{...}` điều khiển cách tạo nội dung, ví dụ điều kiện `if`, vòng lặp `for` và nhánh `else`.
+- Interpolation `${...}` evaluates an expression and inserts the result into the string.
+- Directives `%{...}` control how content is generated, such as `if` conditionals, `for` loops, and `else` branches.
 
-Ví dụ template có điều kiện:
+Example template with a conditional:
 
 ```text
 application = ${app_name}
@@ -134,9 +134,9 @@ metrics = disabled
 %{ endif }
 ```
 
-Nếu `enable_metrics` là `true`, kết quả chứa `metrics = enabled`; nếu là `false`, kết quả chứa `metrics = disabled`.
+If `enable_metrics` is `true`, the output contains `metrics = enabled`; if `false`, it contains `metrics = disabled`.
 
-Ví dụ vòng lặp:
+Example loop:
 
 ```text
 packages:
@@ -145,15 +145,15 @@ packages:
 %{ endfor }
 ```
 
-Với `packages = ["nginx", "curl"]`, template tạo danh sách hai dòng tương ứng. Có thể dùng tên biến vòng lặp tùy ý; tên đó chỉ tồn tại trong phạm vi vòng lặp.
+With `packages = ["nginx", "curl"]`, the template generates the corresponding two-line list. You can use any loop variable name; that name only exists within the scope of the loop.
 
-Các chỉ thị có thể lồng nhau để kết xuất cấu hình phức tạp, nhưng nên giữ template đơn giản và dễ đọc. Nếu có nhiều logic lựa chọn hoặc tính toán dữ liệu, hãy xử lý phần lớn logic trong HCL rồi truyền kết quả đã chuẩn bị vào template.
+Directives can be nested to render complex configurations, but keep templates simple and readable. If there is substantial selection logic or data computation, handle most of the logic in HCL and pass the prepared results into the template.
 
-## 5. Kết xuất YAML hoặc JSON an toàn
+## 5. Safely Rendering YAML or JSON
 
-Khi template tạo YAML hoặc JSON, cần chú ý dấu nháy, ký tự xuống dòng và ký tự đặc biệt. Ghép chuỗi thủ công có thể làm tài liệu đầu ra sai cú pháp nếu dữ liệu đầu vào chứa dấu nháy hoặc dấu xuống dòng.
+When a template generates YAML or JSON, pay attention to quotes, newlines, and special characters. Manual string concatenation can produce syntactically invalid output if input data contains quotes or newlines.
 
-Đối với giá trị scalar cần được biểu diễn như chuỗi, có thể dùng `jsonencode()` để tạo cách escape chuỗi an toàn. Chuỗi JSON được trích dẫn hợp lệ cũng là scalar hợp lệ trong YAML:
+For scalar values that must be represented as strings, you can use `jsonencode()` for safe string escaping. A properly quoted JSON string is also a valid scalar in YAML:
 
 ```text
 application:
@@ -161,7 +161,7 @@ application:
   port: ${port}
 ```
 
-Nếu `app_name` chứa dấu nháy hoặc ký tự đặc biệt, `jsonencode()` xử lý việc escape thay vì chèn chuỗi thô. Với cấu trúc JSON hoàn chỉnh, thường nên tạo object HCL rồi gọi `jsonencode()` trực tiếp thay vì viết toàn bộ dấu ngoặc và dấu phẩy trong template:
+If `app_name` contains quotes or special characters, `jsonencode()` handles escaping instead of inserting a raw string. For complete JSON structures, it is usually better to build an HCL object and call `jsonencode()` directly instead of writing all braces and commas in a template:
 
 ```hcl
 locals {
@@ -173,7 +173,7 @@ locals {
 }
 ```
 
-Tương tự, `yamlencode()` có thể chuyển object hoặc collection HCL thành YAML:
+Similarly, `yamlencode()` can convert an HCL object or collection to YAML:
 
 ```hcl
 locals {
@@ -185,11 +185,11 @@ locals {
 }
 ```
 
-Nếu không cần bố cục văn bản tùy biến, `jsonencode()` hoặc `yamlencode()` thường dễ kiểm tra và ít lỗi escaping hơn. `templatefile()` phù hợp khi cần một mẫu có cấu trúc, chú thích, định dạng hoặc các đoạn văn bản được kiểm soát thủ công.
+If custom text layout is not needed, `jsonencode()` or `yamlencode()` is usually easier to verify and less prone to escaping bugs. `templatefile()` is appropriate when you need a template with custom structure, comments, formatting, or manually controlled text blocks.
 
-## 6. Ví dụ hoàn chỉnh: tạo cloud-config từ template
+## 6. Complete Example: Generating cloud-config from a Template
 
-Giả sử module triển khai một máy chủ cần nhận cấu hình cloud-init. Thư mục module:
+Suppose a module deploys a server that needs a cloud-init configuration. Module directory:
 
 ```text
 modules/application-server/
@@ -204,24 +204,24 @@ File `variables.tf`:
 ```hcl
 variable "application_name" {
   type        = string
-  description = "Tên ứng dụng được cấu hình trên máy chủ"
+  description = "Application name configured on the server"
 }
 
 variable "listen_port" {
   type        = number
-  description = "Cổng lắng nghe của ứng dụng"
+  description = "Listening port of the application"
   default     = 8080
 }
 
 variable "packages" {
   type        = list(string)
-  description = "Danh sách gói cần cài đặt"
+  description = "List of packages to install"
   default     = ["nginx", "curl"]
 }
 
 variable "enable_metrics" {
   type        = bool
-  description = "Có bật cấu hình metrics hay không"
+  description = "Whether to enable metrics configuration"
   default     = false
 }
 ```
@@ -262,18 +262,18 @@ locals {
 }
 
 output "rendered_cloud_config" {
-  description = "Cloud-config được kết xuất cho máy chủ"
+  description = "Rendered cloud-config for the server"
   value       = local.cloud_config
 }
 ```
 
-Khi gọi module với `application_name = "catalog-api"`, cổng `8080`, danh sách gói mặc định và `enable_metrics = true`, Terraform tạo chuỗi cloud-config với hostname, các gói cần cài và phần cấu hình metrics được bật. Trong dự án thật, chuỗi này có thể được truyền vào thuộc tính khởi tạo của resource máy chủ mà provider hỗ trợ, chẳng hạn `user_data` của một số resource AWS.
+When calling the module with `application_name = "catalog-api"`, port `8080`, the default package list, and `enable_metrics = true`, Terraform generates the cloud-config string with the hostname, packages to install, and enabled metrics section. In a real project, this string can be passed to a server resource's initialization attribute supported by the provider, such as `user_data` on certain AWS resources.
 
-Ví dụ này cũng cho thấy template chỉ nhận những dữ liệu đã truyền trong object: `app_name`, `listen_port`, `packages` và `enable_metrics`. Khi thêm một biến mới vào template, cần bổ sung thuộc tính tương ứng trong lời gọi `templatefile()`.
+This example also shows that the template only receives the data passed in the object: `app_name`, `listen_port`, `packages`, and `enable_metrics`. When adding a new variable to the template, add the corresponding attribute to the `templatefile()` call.
 
-## 7. Đọc tệp tĩnh và kết xuất template trong cùng module
+## 7. Reading Static Files and Rendering Templates in the Same Module
 
-Một module có thể kết hợp cả hai hàm: đọc một tệp tĩnh bằng `file()` và tạo nội dung có biến bằng `templatefile()`.
+A module can combine both functions: reading a static file with `file()` and rendering variable-driven content with `templatefile()`.
 
 ```hcl
 locals {
@@ -286,32 +286,32 @@ locals {
 }
 ```
 
-Tệp `legal-notice.txt` được đọc nguyên văn; `service.conf.tftpl` được kết xuất theo dữ liệu đầu vào. Có thể sử dụng từng local ở nơi phù hợp, ví dụ truyền `service_config` vào thuộc tính cấu hình của resource và `legal_notice` vào một output hoặc tệp nội dung khác.
+`legal-notice.txt` is read verbatim; `service.conf.tftpl` is rendered according to input data. Each local can be used where appropriate, such as passing `service_config` to a resource configuration attribute and `legal_notice` to an output or another content file.
 
-Việc tách tệp tĩnh, template và logic HCL giúp các thành phần có trách nhiệm rõ ràng. Tệp văn bản thuần không cần cú pháp template; tệp `.tftpl` chỉ nên dùng khi thực sự cần nội suy hoặc điều khiển nội dung.
+Separating static files, templates, and HCL logic keeps component responsibilities clear. Plain text files do not need template syntax; `.tftpl` files should only be used when interpolation or content control is actually needed.
 
-## 8. Giới hạn quan trọng: tệp phải tồn tại trước khi Terraform chạy
+## 8. Important Limitation: Files Must Exist Before Terraform Runs
 
-`file()` và `templatefile()` là các hàm xử lý tệp có sẵn, không phải resource. Chúng không tham gia vào đồ thị phụ thuộc Terraform. Vì vậy, Terraform chỉ có thể đọc tệp đã tồn tại khi quá trình chạy bắt đầu; việc tạo tệp bởi một resource trong cùng lượt `apply` không tạo ra quan hệ phụ thuộc để các hàm này chờ tệp xuất hiện.
+`file()` and `templatefile()` are functions operating on existing files, not resources. They do not participate in the Terraform dependency graph. Therefore, Terraform can only read files that already exist when execution begins; creating a file via a resource during the same `apply` does not create a dependency edge for these functions to wait for the file to appear.
 
-Ví dụ thiết kế không phù hợp là tạo một tệp bằng `local_file` rồi kỳ vọng `file()` đọc được tệp đó trong cùng lần apply. Terraform có thể đánh giá hàm đọc trước khi resource tạo tệp, dẫn tới lỗi tệp không tồn tại. Thêm `depends_on` cho resource không khắc phục được giới hạn này vì lời gọi hàm không phải một node trong đồ thị resource.
+An unsuitable design is creating a file with `local_file` and expecting `file()` to read that file during the same apply. Terraform may evaluate the reading function before the resource creates the file, resulting in a file-not-found error. Adding `depends_on` to a resource does not overcome this limitation because a function call is not a node in the resource graph.
 
-Nếu dữ liệu được tạo bởi resource khác, hãy truyền trực tiếp thuộc tính đầu ra của resource đó vào nơi tiêu thụ. Ví dụ, dùng `local_file.generated.content` hoặc thuộc tính tương ứng do resource cung cấp thay vì gọi `file(local_file.generated.filename)` để đọc lại tệp vừa tạo. Nếu template cần dữ liệu động, hãy truyền dữ liệu đó qua object `vars` của `templatefile()`.
+If data is generated by another resource, pass that resource's output attribute directly to the consumer. For example, use `local_file.generated.content` or the corresponding attribute provided by the resource instead of calling `file(local_file.generated.filename)` to re-read the newly created file. If a template needs dynamic data, pass that data through the `vars` object of `templatefile()`.
 
-Tương tự, thay đổi nội dung một tệp template trên đĩa không tự biến nó thành một tài nguyên được quản lý. Khi chạy lại Terraform, hàm sẽ đọc nội dung hiện có tại thời điểm đánh giá; các thay đổi ảnh hưởng tới resource được quyết định bởi plan và cách provider xử lý thuộc tính đó.
+Similarly, changing a template file's content on disk does not by itself make it a managed resource. On the next Terraform run, the function reads the current content at evaluation time; resulting resource changes are determined by the plan and how the provider handles that attribute.
 
-## 9. Escape ký tự template và xử lý nội dung cần giữ nguyên
+## 9. Escaping Template Characters and Preserving Literal Content
 
-Trong một số tệp, nội dung cần kết xuất có thể chứa ký hiệu giống cú pháp template. Ví dụ, script shell có `${HOME}` hoặc một cấu hình khác có `%{ if ... }`. Nếu để nguyên, Terraform có thể hiểu nhầm đây là biểu thức hoặc chỉ thị template.
+In some files, the content to render may contain symbols resembling template syntax. For example, a shell script has `${HOME}` or another config has `%{ if ... }`. Left as-is, Terraform will misinterpret these as template expressions or directives.
 
-Terraform cung cấp hai cách escape:
+Terraform provides two ways to escape:
 
-| Viết trong template | Kết quả trong chuỗi được kết xuất |
+| Written in Template | Result in Rendered String |
 |---|---|
-| `$${` | `${` nguyên văn |
-| `%%{` | `%{` nguyên văn |
+| `$${` | Literal `${` |
+| `%%{` | Literal `%{` |
 
-Ví dụ, template shell:
+Example shell template:
 
 ```bash
 #!/bin/sh
@@ -319,7 +319,7 @@ echo "Deploying ${app_name}"
 echo "Home directory: $${HOME}"
 ```
 
-Nếu `app_name` là `catalog-api`, kết quả:
+If `app_name` is `catalog-api`, the result is:
 
 ```bash
 #!/bin/sh
@@ -327,46 +327,46 @@ echo "Deploying catalog-api"
 echo "Home directory: ${HOME}"
 ```
 
-Terraform thay `${app_name}` bằng giá trị được truyền vào, còn `$${HOME}` trở thành `${HOME}` để shell xử lý khi script chạy. Nếu muốn giữ nguyên chỉ thị `%{` trong nội dung kết quả, dùng `%%{` trong tệp mẫu.
+Terraform replaces `${app_name}` with the passed value, while `$${HOME}` becomes `${HOME}` for the shell to process when the script runs. If you want to preserve a literal `%{` directive in the output content, use `%%{` in the template file.
 
-## 10. Bảo mật khi đọc và kết xuất tệp
+## 10. Security When Reading and Rendering Files
 
-Tệp được đọc bằng `file()` hoặc nội dung sinh ra từ `templatefile()` có thể chứa cấu hình nhạy cảm. Nếu chuỗi đó được gán vào thuộc tính resource, output hoặc dữ liệu khác được Terraform quản lý, nội dung có thể xuất hiện trong state hoặc plan tùy theo cách sử dụng và schema provider.
+Files read with `file()` or content generated by `templatefile()` may contain sensitive configurations. If that string is assigned to a resource attribute, output, or other Terraform-managed data, the content can appear in state or plans depending on usage and provider schema.
 
-Một số nguyên tắc cần áp dụng:
+Several principles to apply:
 
-- Không commit file chứa mật khẩu, token, private key hoặc thông tin xác thực.
-- Chỉ đóng gói các tệp thực sự cần thiết cùng module; kiểm soát quyền đọc và quyền truy cập repository.
-- Dùng hệ thống quản lý secret hoặc cơ chế danh tính của môi trường triển khai để cấp bí mật.
-- Đánh dấu biến và output nhạy cảm bằng `sensitive` khi phù hợp để hạn chế hiển thị thông thường, nhưng vẫn bảo vệ state và plan vì cờ này không mã hóa dữ liệu.
-- Không in toàn bộ nội dung file hoặc template chứa bí mật ra log CI/CD.
-- Kiểm tra plan để hiểu dữ liệu nào được đưa vào thuộc tính resource trước khi apply.
+- Do not commit files containing passwords, tokens, private keys, or credentials.
+- Bundle only the files actually needed with the module; control read and repository access permissions.
+- Use a secret management system or the deployment environment's identity mechanism to supply secrets.
+- Mark sensitive variables and outputs with `sensitive` where appropriate to limit casual display, while still protecting state and plans because this flag does not encrypt data.
+- Do not print entire file contents or templates containing secrets to CI/CD logs.
+- Review the plan to understand what data goes into resource attributes before applying.
 
-Không nên xem `file()` là một kho bí mật. Hàm này chỉ đọc tệp từ filesystem; nó không tự mã hóa, phân quyền hoặc che giấu nội dung.
+Do not treat `file()` as a secret store. This function only reads files from the filesystem; it does not encrypt, authorize, or conceal content.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and How to Handle Them
 
-| Lỗi hoặc tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Error or Situation | Common Cause | How to Handle |
 |---|---|---|
-| Tệp không tồn tại | Đường dẫn sai hoặc file chưa có ở đầu lượt chạy | Kiểm tra vị trí file và dùng `path.module` hoặc `path.root` đúng ngữ cảnh |
-| Nội dung không phải UTF-8 | Dùng `file()` hoặc `templatefile()` để đọc dữ liệu nhị phân hay encoding khác | Chuyển đổi tệp sang UTF-8 hoặc dùng `filebase64()` cho dữ liệu nhị phân |
-| Template báo thiếu biến | Tên dùng trong `${...}` hoặc `%{ for ... }` không có trong object `vars` | Bổ sung thuộc tính vào lời gọi `templatefile()` hoặc sửa tên biến |
-| Template tạo YAML/JSON không hợp lệ | Ghép chuỗi thủ công, thiếu escape hoặc sai thụt lề | Dùng `jsonencode()`/`yamlencode()` cho dữ liệu có cấu trúc và kiểm tra đầu ra |
-| `${...}` trong script bị Terraform nội suy | Nội dung cần giữ nguyên nhưng chưa escape | Dùng `$${` để tạo `${` nguyên văn |
-| `%{` bị hiểu là chỉ thị | Template có nội dung literal trùng cú pháp điều khiển | Dùng `%%{` để tạo `%{` nguyên văn |
-| Đọc file do resource tạo trong cùng apply thất bại | Hàm file không tham gia dependency graph | Truyền trực tiếp output của resource hoặc dữ liệu vào template |
-| Nội dung nhạy cảm xuất hiện trong state hoặc log | Đọc secret như tệp thường và đưa vào thuộc tính được lưu | Dùng secret manager, giới hạn quyền và bảo vệ state, plan cùng log |
+| File does not exist | Wrong path or file absent at run start | Check file location and use `path.module` or `path.root` appropriately |
+| Content is not UTF-8 | Using `file()` or `templatefile()` to read binary data or another encoding | Convert the file to UTF-8 or use `filebase64()` for binary data |
+| Template reports missing variable | Name used in `${...}` or `%{ for ... }` is missing from `vars` object | Add the attribute to the `templatefile()` call or fix the variable name |
+| Template produces invalid YAML/JSON | Manual string concatenation, missing escapes, or bad indentation | Use `jsonencode()`/`yamlencode()` for structured data and inspect output |
+| `${...}` in script is interpolated by Terraform | Content meant to stay literal was not escaped | Use `$${` to produce literal `${` |
+| `%{` is interpreted as a directive | Template has literal content matching control syntax | Use `%%{` to produce literal `%{` |
+| Reading file created by resource in same apply fails | File functions do not participate in the dependency graph | Pass the resource output or data directly into the template |
+| Sensitive content appears in state or logs | Reading secrets as regular files and passing into stored attributes | Use a secret manager, restrict permissions, and protect state, plans, and logs |
 
-## 12. Quy trình thực hành và kiểm tra
+## 12. Practice and Verification Workflow
 
-Khi đưa `file()` hoặc `templatefile()` vào một module, có thể làm theo trình tự:
+When introducing `file()` or `templatefile()` into a module, follow this sequence:
 
-1. Xác định tệp là nội dung tĩnh hay template có biến; chọn `file()` hoặc `templatefile()` tương ứng.
-2. Đặt tệp trong thư mục module phù hợp, ví dụ `assets/` hoặc `templates/`, rồi tham chiếu bằng `path.module`.
-3. Với template, liệt kê rõ các giá trị cần dùng và truyền tất cả qua object `vars`.
-4. Kiểm tra encoding UTF-8, đường dẫn, thụt lề YAML/JSON và escape các ký hiệu `${` hoặc `%{` cần giữ nguyên.
-5. Chạy `terraform fmt` và `terraform validate` để kiểm tra cấu hình HCL.
-6. Tạo plan, kiểm tra nội dung và tác động dự kiến; bảo vệ plan nếu có dữ liệu nhạy cảm.
-7. Apply theo quy trình review của nhóm và kiểm tra ứng dụng hoặc dịch vụ nhận cấu hình sau triển khai.
+1. Determine whether the file is static content or a variable-driven template; choose `file()` or `templatefile()` accordingly.
+2. Place files in an appropriate module directory, such as `assets/` or `templates/`, and reference them with `path.module`.
+3. For templates, explicitly list required values and pass all of them through the `vars` object.
+4. Check UTF-8 encoding, paths, YAML/JSON indentation, and escaping for literal `${` or `%{` symbols.
+5. Run `terraform fmt` and `terraform validate` to check HCL configuration.
+6. Generate a plan, inspect content and expected impact; protect the plan if sensitive data is present.
+7. Apply according to the team's review workflow and verify the application or service receiving the configuration after deployment.
 
-Trong module Terraform, `file()` phù hợp để đọc dữ liệu văn bản đã tồn tại; `templatefile()` phù hợp để kết xuất nội dung dựa trên đầu vào có cấu trúc. Kết hợp đường dẫn rõ ràng, object biến tường minh, hàm encode cho dữ liệu có cấu trúc và hiểu giới hạn dependency graph sẽ giúp cấu hình dễ tái sử dụng, dự đoán và kiểm soát hơn.
+In Terraform modules, `file()` is suitable for reading existing text data; `templatefile()` is suitable for rendering content from structured inputs. Combining clear paths, explicit variable objects, encoding functions for structured data, and understanding dependency graph limits makes configurations easier to reuse, predict, and control.

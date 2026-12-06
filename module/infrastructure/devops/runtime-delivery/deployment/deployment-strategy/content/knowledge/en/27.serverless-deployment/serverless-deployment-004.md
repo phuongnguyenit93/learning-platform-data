@@ -1,30 +1,30 @@
-# Kiểm tra tương thích giữa phiên bản hàm, cấu hình và nguồn sự kiện
+# Verifying Compatibility Between Function Versions, Configurations, and Event Sources
 
-> **Chương: Triển khai Serverless.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này tập trung vào triển khai serverless: kiểm tra phiên bản function, runtime configuration và event source có thể phối hợp an toàn trong cùng một release hay không.
+> **Chapter: Serverless Deployment.** In module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk level; practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or the cloud. This lesson focuses on serverless deployment: verifying whether a function version, runtime configuration, and event source can safely work together within the same release.
 
-## 1. Vì sao phải kiểm tra cả ba thành phần?
+## 1. Why Must All Three Components Be Checked?
 
-Một serverless function không hoạt động độc lập. Kết quả xử lý phụ thuộc ít nhất ba phần:
+A serverless function does not operate in isolation. Processing outcomes depend on at least three parts:
 
-- **Function version:** code, runtime, dependency, handler, memory, timeout và logic xử lý.
-- **Configuration:** environment variables, secret references, feature flags, IAM permissions, concurrency và các tham số vận hành.
-- **Event source:** loại trigger, event schema, delivery semantics, batch size, retry, filtering, ordering, concurrency và destination khi xử lý thất bại.
+- **Function version:** code, runtime, dependencies, handler, memory, timeout, and processing logic.
+- **Configuration:** environment variables, secret references, feature flags, IAM permissions, concurrency, and operational parameters.
+- **Event source:** trigger type, event schema, delivery semantics, batch size, retries, filtering, ordering, concurrency, and failure destination.
 
-Một function mới có thể chạy tốt khi gọi trực tiếp nhưng lỗi khi nhận event thật vì producer đã đổi schema, trigger gửi batch lớn hơn, IAM không còn quyền đọc object hoặc retry tạo side effect trùng. Ngược lại, event source có thể gửi đúng dữ liệu nhưng function mới đọc nhầm config, dùng secret đã hết hạn hoặc giả định sai thứ tự event.
+A new function may run fine when invoked directly yet fail under real events because the producer changed the schema, the trigger sends larger batches, IAM no longer permits reading objects, or retries create duplicate side effects. Conversely, the event source may deliver valid data yet the new function misreads config, uses an expired secret, or assumes the wrong event order.
 
-Ví dụ:
+Example:
 
-1. Function v1 nhận event đơn có trường \`customerId\`.
-2. Producer bắt đầu phát event v2 với \`customer.id\` và thêm trường \`currency\`.
-3. Function v2 đã được triển khai nhưng event source mapping vẫn trỏ tới v1.
-4. Nếu v1 không hiểu schema mới, message bắt đầu retry hoặc bị đưa vào DLQ.
-5. Khi rollback alias về v1, các event v2 vẫn còn trong queue và tiếp tục được giao cho function cũ.
+1. Function v1 receives an order event with a `customerId` field.
+2. The producer begins emitting v2 events with `customer.id` and adds a `currency` field.
+3. Function v2 is deployed, yet the event source mapping still points to v1.
+4. If v1 does not understand the new schema, messages start retrying or land in the DLQ.
+5. When rolling the alias back to v1, v2 events still sitting in the queue continue being delivered to the old function.
 
-Vì vậy, release serverless phải xác minh **tổ hợp function + config + event contract + trigger settings**, không chỉ kiểm tra code đã deploy thành công.
+Therefore, a serverless release must verify the **combination of function + config + event contract + trigger settings**, not merely check that code deployed successfully.
 
-## 2. Mô hình tương thích tổng thể
+## 2. Overall Compatibility Model
 
-Một luồng event điển hình:
+A typical event flow:
 
 ~~~text
 Producer / upstream service
@@ -54,61 +54,61 @@ Producer / upstream service
           +----> Retry / DLQ / failure destination
 ~~~
 
-Trước khi phát hành, kiểm tra từng mối nối:
+Before releasing, check every boundary:
 
-| Mối nối | Câu hỏi tương thích |
+| Boundary | Compatibility Question |
 | --- | --- |
-| Producer → Event source | Producer có gửi đúng envelope, schema và content type không? |
-| Event source → Trigger | Trigger có hỗ trợ loại event, batch, filter và delivery mode này không? |
-| Trigger → Function | Payload thực tế có đúng định dạng function mong đợi không? |
-| Function → Config | Tất cả key bắt buộc, kiểu dữ liệu và default có hợp lệ không? |
-| Function → Secret/IAM | Function có quyền và credential hợp lệ để truy cập dependency không? |
-| Function → Downstream | Request/API contract, timeout và idempotency có tương thích không? |
-| Function → Retry/DLQ | Lỗi được retry, ack, checkpoint hoặc chuyển DLQ đúng semantics không? |
+| Producer → Event source | Does the producer send the right envelope, schema, and content type? |
+| Event source → Trigger | Does the trigger support this event type, batching, filter, and delivery mode? |
+| Trigger → Function | Does the actual payload match the format the function expects? |
+| Function → Config | Are all required keys, data types, and defaults valid? |
+| Function → Secret/IAM | Does the function have valid permissions and credentials to reach dependencies? |
+| Function → Downstream | Are request/API contracts, timeouts, and idempotency compatible? |
+| Function → Retry/DLQ | Are errors retried, acked, checkpointed, or sent to the DLQ with the right semantics? |
 
-## 3. Phân biệt function version, alias và event source configuration
+## 3. Distinguishing Function Version, Alias, and Event Source Configuration
 
-Nhiều nền tảng serverless hỗ trợ version bất biến hoặc deployment slot. Tên gọi và semantics khác nhau theo nhà cung cấp; cần kiểm tra tài liệu của nền tảng đang dùng.
+Many serverless platforms support immutable versions or deployment slots. Terminology and semantics differ across providers; consult documentation for the platform in use.
 
-| Thành phần | Vai trò | Thay đổi thường gặp |
+| Component | Role | Common Changes |
 | --- | --- | --- |
-| Function version | Định danh một bản code/runtime đã publish | Handler, dependency, runtime, memory, timeout |
-| Alias/slot/stage | Tên ổn định trỏ tới version hoặc deployment target | Chuyển traffic, promotion, rollback |
-| Runtime configuration | Giá trị ứng dụng đọc khi chạy | Environment variables, feature flags, secret references |
-| Event source mapping/trigger | Kết nối nguồn sự kiện với function | Batch size, polling, filter, retry, concurrency |
-| Event schema/contract | Định nghĩa payload và semantics | Field, type, enum, event version, required/optional |
-| Execution identity | Quyền function dùng khi xử lý | Role, policy, workload identity, resource permission |
+| Function version | Identifies a published code/runtime build | Handler, dependencies, runtime, memory, timeout |
+| Alias/slot/stage | Stable name pointing to a version or deployment target | Traffic shifting, promotion, rollback |
+| Runtime configuration | Values read by the application at runtime | Environment variables, feature flags, secret references |
+| Event source mapping/trigger | Connects an event source to a function | Batch size, polling, filters, retries, concurrency |
+| Event schema/contract | Defines payload and semantics | Fields, types, enums, event version, required/optional |
+| Execution identity | Permissions used by the function while processing | Roles, policies, workload identity, resource permissions |
 
-Không nên gom tất cả vào một “function version”. Một số nền tảng snapshot một phần cấu hình vào published version; các tham số trigger, alias routing hoặc secret resolution có thể được quản lý riêng. Release record cần ghi nhận đúng những gì nền tảng thực sự version hóa.
+Do not lump everything into a single "function version." Some platforms snapshot part of configuration into a published version; trigger parameters, alias routing, or secret resolution may be managed separately. Release records should accurately capture what the platform actually versions.
 
-### 3.1. Version bất biến giúp rollback có kiểm soát
+### 3.1. Immutable Versions Enable Controlled Rollback
 
-Một function version bất biến giúp xác định chính xác code đã chạy. Alias hoặc stage có thể là điểm gọi ổn định để:
+An immutable function version helps pinpoint the exact code that ran. An alias or stage can serve as a stable invocation point to:
 
-- Chuyển dần traffic sang version mới.
-- Giữ nguyên endpoint/trigger reference.
-- Chuyển lại version trước nếu gate thất bại.
-- Tách tên logic của function khỏi version cụ thể.
+- Gradually shift traffic to the new version.
+- Keep endpoint/trigger references unchanged.
+- Switch back to the previous version if gates fail.
+- Decouple the function's logical name from a specific version.
 
-Tuy nhiên, chuyển alias không làm event đã xử lý biến mất, không đảo side effect và không tự thay đổi schema trong queue/stream. Các event đang chờ vẫn phải tương thích với version mà alias trỏ tới sau rollback.
+However, switching an alias does not make already processed events vanish, reverse side effects, or alter schemas inside queues/streams. Queued events must still be compatible with whichever version the alias points to after rollback.
 
-## 4. Event contract: payload và ý nghĩa nghiệp vụ
+## 4. Event Contracts: Payloads and Business Meaning
 
-Event contract không chỉ là cấu trúc JSON. Nó bao gồm:
+An event contract is more than JSON structure. It includes:
 
-- Tên event và phiên bản schema.
-- Ý nghĩa của từng field.
-- Required, optional, nullable và default.
-- Kiểu dữ liệu, đơn vị đo, timezone và format.
-- Enum và state transition hợp lệ.
-- Event ID, aggregate/entity ID và correlation ID.
-- Thời điểm xảy ra so với thời điểm phát/nhận.
-- Quy tắc ordering, duplicate và replay.
-- Chính sách tương thích khi thêm/bỏ field.
+- Event name and schema version.
+- Meaning of each field.
+- Required, optional, nullable, and default rules.
+- Data types, units of measure, timezones, and formats.
+- Valid enums and state transitions.
+- Event ID, aggregate/entity ID, and correlation ID.
+- Occurrence time versus emission/receipt time.
+- Ordering, duplicate, and replay rules.
+- Compatibility policies when adding/removing fields.
 
-Hai payload có cùng tên field nhưng khác semantics vẫn không tương thích. Ví dụ \`amount\` trước đây tính theo đồng, phiên bản mới đổi sang đơn vị nhỏ nhất của tiền tệ mà không đổi tên hoặc schema version. Function vẫn parse được nhưng có thể tạo giao dịch sai.
+Two payloads with identical field names but different semantics are still incompatible. For instance, if `amount` was previously denominated in major currency units and a new version switches to minor units without changing the name or schema version, the function still parses it yet may record wrong transactions.
 
-### 4.1. Event envelope minh họa
+### 4.1. Illustrative Event Envelope
 
 ~~~json
 {
@@ -129,359 +129,359 @@ Hai payload có cùng tên field nhưng khác semantics vẫn không tương th�
 }
 ~~~
 
-Đây là event mẫu. Hệ thống thực tế cần định nghĩa rõ \`amount\` dùng đơn vị nào, \`occurredAt\` có timezone nào, \`id\` có ổn định khi retry hay không và schema version được quản lý ở đâu.
+This is a sample event. Real systems must explicitly define what unit `amount` uses, what timezone `occurredAt` uses, whether `id` remains stable across retries, and where schema versions are managed.
 
-### 4.2. Thêm field và bỏ field
+### 4.2. Adding and Removing Fields
 
-| Thay đổi schema | Rủi ro | Cách triển khai thường dùng |
+| Schema Change | Risk | Common Rollout Approach |
 | --- | --- | --- |
-| Thêm field optional | Consumer cũ có thể bỏ qua nếu tolerant reader | Thêm trước, xác minh consumer, sau đó producer mới gửi |
-| Thêm field required | Consumer cũ không có giá trị để xử lý | Default có semantics rõ hoặc versioned event |
-| Đổi tên field | Consumer cũ có thể không tìm thấy field | Giai đoạn dual-write/dual-read, sau đó deprecate field cũ |
-| Đổi kiểu dữ liệu | Parse/runtime error hoặc sai giá trị | Tạo field mới hoặc schema version mới |
-| Xóa field | Consumer cũ có thể phụ thuộc field | Ngừng phát, đo usage, đợi hết retention/replay window rồi mới xóa |
-| Thêm enum value | Consumer exhaustive switch có thể fail | Consumer phải xử lý unknown value hoặc version event |
-| Đổi semantics | Lỗi nghiệp vụ dù parse thành công | Contract version mới và kiểm thử consumer |
+| Adding an optional field | Old consumers can ignore it if tolerant readers | Add first, verify consumers, then have producers emit it |
+| Adding a required field | Old consumers lack a value to process | Clear semantic default or versioned event |
+| Renaming a field | Old consumers may not find the field | Dual-write/dual-read phase, then deprecate the old field |
+| Changing a data type | Parse/runtime error or wrong values | Create a new field or a new schema version |
+| Removing a field | Old consumers may depend on it | Stop emitting, measure usage, wait out retention/replay window before removal |
+| Adding an enum value | Exhaustive switches in old consumers may fail | Consumers must handle unknown values or version the event |
+| Changing semantics | Business errors despite successful parsing | New contract version and consumer testing |
 
-### 4.3. Tolerant reader có giới hạn
+### 4.3. Tolerant Readers Have Limits
 
-Consumer có thể bỏ qua field không biết, nhưng không nên bỏ qua field ảnh hưởng tới tiền, quyền, trạng thái hoặc tính toàn vẹn. Với enum chưa biết, cần chọn hành vi an toàn: từ chối có kiểm soát, quarantine hoặc route tới handler tương thích; không tự đoán trạng thái.
+Consumers may ignore unknown fields, but must not ignore fields affecting money, permissions, state, or integrity. For unknown enums, choose safe behavior: controlled rejection, quarantine, or routing to a compatible handler; never guess state.
 
-## 5. Delivery semantics của từng loại event source
+## 5. Delivery Semantics by Event Source Type
 
-Không thể dùng một chính sách retry/ordering chung cho mọi trigger. Phải xác định nguồn sự kiện thực tế và semantics mà nền tảng cam kết.
+A single retry/ordering policy cannot be used across every trigger. You must identify the actual event source and the semantics guaranteed by the platform.
 
-| Nguồn | Cách giao event thường gặp | Điều cần xác minh |
+| Source | Typical Event Delivery | What to Verify |
 | --- | --- | --- |
-| Queue | Thường có thể giao ít nhất một lần | Duplicate, visibility/lease timeout, ack/delete, retry và DLQ |
-| Stream | Theo partition/shard hoặc sequence | Ordering, checkpoint/offset, retry blocking, replay và retention |
-| HTTP/API | Invocation đồng bộ hoặc bất đồng bộ tùy cấu hình | Status/response contract, timeout, retry của caller/gateway |
-| Object storage | Event thông báo object create/update/delete | Duplicate, version ID, object key encoding, event ordering |
-| Scheduler/cron | Event theo lịch | Missed run, duplicate invocation, timezone, overlap và idempotency |
-| Pub/Sub/event bus | Theo subscription/filter/delivery policy | Retry, ack deadline, ordering key, dead-letter và fan-out |
-| Database change stream | Thay đổi row/document hoặc transaction log | Resume token, schema evolution, ordering và snapshot boundary |
+| Queue | Commonly at-least-once delivery | Duplicates, visibility/lease timeout, ack/delete, retries, and DLQ |
+| Stream | By partition/shard or sequence | Ordering, checkpoint/offset, retry blocking, replay, and retention |
+| HTTP/API | Synchronous or asynchronous invocation depending on config | Status/response contract, timeouts, caller/gateway retries |
+| Object storage | Object create/update/delete notifications | Duplicates, version ID, object key encoding, event ordering |
+| Scheduler/cron | Scheduled events | Missed runs, duplicate invocations, timezone, overlap, and idempotency |
+| Pub/Sub/event bus | By subscription/filter/delivery policy | Retries, ack deadline, ordering key, dead-letter, and fan-out |
+| Database change stream | Row/document or transaction log changes | Resume tokens, schema evolution, ordering, and snapshot boundaries |
 
-Một nền tảng có thể cung cấp semantics khác nhau tùy dịch vụ và cấu hình. Ví dụ queue, stream và event bus không nhất thiết có cùng cơ chế ack, retry hoặc checkpoint. Đọc contract của trigger cụ thể thay vì suy ra từ tên “event-driven”.
+A platform can offer different semantics depending on service and configuration. For instance, queues, streams, and event buses do not necessarily share the same ack, retry, or checkpoint mechanisms. Read the contract for the specific trigger instead of inferring from the label "event-driven."
 
-## 6. Queue trigger: batch, retry và visibility timeout
+## 6. Queue Triggers: Batching, Retries, and Visibility Timeouts
 
-Với queue, function có thể nhận nhiều message trong một invocation. Một lỗi ở một message có thể khiến cả batch được retry nếu trigger không hỗ trợ hoặc chưa cấu hình partial batch response.
+With queues, a function may receive multiple messages in one invocation. A failure on one message can cause the entire batch to be retried if the trigger does not support or has not configured partial batch responses.
 
-Kiểm tra:
+Check:
 
-- Batch size và maximum batching window.
-- Thời gian function timeout so với visibility/lease timeout.
-- Số lần receive/retry tối đa.
+- Batch size and maximum batching window.
+- Function timeout relative to visibility/lease timeout.
+- Maximum receive/retry count.
 - Partial batch failure semantics.
 - Dead-letter queue/redrive policy.
-- Message retention và replay window.
-- Message group/order key nếu queue hỗ trợ ordering.
-- Idempotency key cho mỗi business operation.
+- Message retention and replay window.
+- Message group/ordering key if the queue supports ordering.
+- Idempotency key for each business operation.
 
-### 6.1. Partial batch failure
+### 6.1. Partial Batch Failure
 
-Giả sử một batch có 10 message và message thứ 7 lỗi:
+Suppose a batch has 10 messages and the 7th message fails:
 
-- Nếu function báo invocation thất bại cho cả batch, nhiều message đã xử lý thành công có thể được giao lại.
-- Nếu trigger hỗ trợ partial batch response, function có thể báo cụ thể message chưa xử lý thành công.
-- Nếu message được ack/delete quá sớm trước khi side effect commit, có thể mất công việc.
+- If the function reports the entire batch failed, already succeeded messages may be redelivered.
+- If the trigger supports partial batch responses, the function can report specifically which messages failed.
+- If messages are acked/deleted too early before side effects commit, work can be lost.
 
-Function phải chỉ xác nhận message thành công sau khi xử lý và lưu state cần thiết theo contract. Với partial failure, cần kiểm thử chính xác định dạng response và hành vi của event source mapping.
+Functions must acknowledge messages as successful only after processing and persisting required state per the contract. For partial failures, verify the exact response format and behavior of the event source mapping.
 
-### 6.2. Timeout và retry
+### 6.2. Timeouts and Retries
 
-Một nguyên tắc cần kiểm tra là thời gian function xử lý batch phải nằm trong giới hạn timeout của invocation và phù hợp với visibility/lease của queue. Nếu visibility timeout hết trước khi xử lý xong, message có thể được giao lại khi invocation trước vẫn đang chạy.
+A key rule to verify is that the time a function takes to process a batch fits within the invocation timeout and aligns with the queue's visibility/lease timeout. If the visibility timeout expires before processing finishes, messages can be redelivered while the earlier invocation is still running.
 
-Không đặt timeout bằng cách đoán. Dùng thời gian xử lý p95/p99, batch size, cold start, downstream latency và retry margin; xác minh giới hạn theo dịch vụ queue cụ thể.
+Do not guess timeouts. Base them on p95/p99 processing time, batch size, cold starts, downstream latency, and retry margins; verify limits for the specific queue service.
 
-### 6.3. DLQ không phải nơi bỏ quên message
+### 6.3. A DLQ Is Not a Dumping Ground
 
-DLQ cần có:
+A DLQ needs:
 
-- Owner và cảnh báo theo tuổi/số lượng message.
-- Quy trình phân loại lỗi dữ liệu, code, permission và dependency.
-- Công cụ inspect payload an toàn.
-- Quy tắc redrive/replay và kiểm tra idempotency.
-- Retention phù hợp.
-- Schema compatibility khi redrive message cũ vào function mới.
+- An owner and alerts on message age/count.
+- A triage workflow for data, code, permission, and dependency errors.
+- Safe payload inspection tooling.
+- Redrive/replay rules and idempotency checks.
+- Appropriate retention.
+- Schema compatibility when redriving old messages into a new function.
 
-Một message trong DLQ có thể mang schema cũ hoặc chứa dữ liệu nhạy cảm. Không replay hàng loạt trước khi kiểm tra consumer version và downstream side effect.
+A message in the DLQ may carry an old schema or sensitive data. Do not replay in bulk before checking the consumer version and downstream side effects.
 
-## 7. Stream trigger: ordering, checkpoint và replay
+## 7. Stream Triggers: Ordering, Checkpoints, and Replay
 
-Với stream, function thường đọc theo shard/partition và lưu checkpoint hoặc offset. Cách xử lý lỗi có thể ảnh hưởng đến các event sau trong cùng shard/partition.
+With streams, a function typically reads per shard/partition and persists checkpoints or offsets. Error handling can affect subsequent events in the same shard/partition.
 
-Kiểm tra:
+Check:
 
-- Partition/shard key và ordering guarantee.
-- Checkpoint/offset được commit khi nào.
-- Function có dừng shard khi một record lỗi không?
-- Retry có thể block record tiếp theo bao lâu?
-- Có hỗ trợ bisect batch hoặc giới hạn retry không?
-- Có thể khởi động lại từ timestamp/sequence nào?
-- Retention có đủ dài cho quá trình rollback/repair không?
-- Parallelization factor hoặc concurrency có làm thay đổi thứ tự xử lý không?
+- Partition/shard key and ordering guarantees.
+- When checkpoints/offsets are committed.
+- Whether the function halts a shard when a record fails.
+- How long retries can block subsequent records.
+- Whether batch bisection or retry caps are supported.
+- Which timestamp/sequence can be restarted from.
+- Whether retention is long enough for rollback/repair.
+- Whether parallelization factor or concurrency alters processing order.
 
-### 7.1. Event cũ có thể được replay sau rollback
+### 7.1. Old Events Can Be Replayed After Rollback
 
-Nếu version mới đã xử lý một phần stream rồi thất bại, khi chuyển về version cũ:
+If the new version processed part of a stream and then failed, upon switching back to the old version:
 
-- Checkpoint có thể đã tiến qua một số record.
-- Record lỗi có thể được retry hoặc replay.
-- Record cũ có thể còn trong retention.
-- Downstream có thể đã nhận side effect từ version mới.
+- Checkpoints may have advanced past some records.
+- Failed records may be retried or replayed.
+- Old records may still remain within retention.
+- Downstream systems may have received side effects from the new version.
 
-Vì vậy, version cũ phải hiểu các event có thể được giao lại trong khoảng retention. Nếu không, giữ checkpoint/replay plan và roll-forward consumer tương thích thay vì rollback mù.
+Thus, the old version must understand events that can be redelivered within the retention window. Otherwise, preserve the checkpoint/replay plan and roll forward a compatible consumer instead of rolling back blindly.
 
-## 8. HTTP/API trigger và synchronous invocation
+## 8. HTTP/API Triggers and Synchronous Invocations
 
-HTTP trigger thường có client chờ response. Tương thích cần xem cả request lẫn response:
+HTTP triggers usually have clients waiting for responses. Compatibility must examine both requests and responses:
 
-- Method, path, header, content type.
-- Required/optional field và validation error.
-- Status code và response body.
+- Method, path, headers, content type.
+- Required/optional fields and validation errors.
+- Status codes and response bodies.
 - Authentication/authorization.
-- Timeout ở client, gateway và function.
-- CORS, payload size và streaming response nếu có.
-- Retry của client/gateway và idempotency.
-- Rate limit và concurrency.
+- Timeouts at client, gateway, and function.
+- CORS, payload size, and streaming responses if applicable.
+- Client/gateway retries and idempotency.
+- Rate limits and concurrency.
 
-Nếu function mới đổi response từ 200 sang 202 hoặc thay cấu trúc body, client hiện tại có thể lỗi dù function health endpoint vẫn đạt.
+If a new function changes the response from 200 to 202 or alters the body structure, existing clients may fail even though the function health endpoint passes.
 
-### 8.1. Đồng bộ và bất đồng bộ
+### 8.1. Synchronous and Asynchronous
 
-Invocation đồng bộ trả kết quả cho caller. Invocation bất đồng bộ có thể chỉ xác nhận đã nhận event, sau đó function xử lý nền. Hai chế độ có semantics lỗi khác nhau:
+Synchronous invocations return results to the caller. Asynchronous invocations may only confirm receipt of the event, while the function processes in the background. Both modes have different error semantics:
 
-- Với sync, caller có thể retry khi timeout hoặc 5xx.
-- Với async, nền tảng có thể retry và gửi failure destination sau một số lần.
-- Một timeout không chứng minh function chưa tạo side effect.
+- With sync, callers may retry on timeout or 5xx.
+- With async, the platform may retry and send to a failure destination after several attempts.
+- A timeout does not prove the function did not create side effects.
 
-Không retry một request tạo payment/order nếu chưa có idempotency key hoặc cách query trạng thái giao dịch.
+Do not retry a request that creates a payment/order without an idempotency key or a way to query transaction status.
 
-## 9. Object storage, scheduler và event bus
+## 9. Object Storage, Schedulers, and Event Buses
 
-### 9.1. Object storage trigger
+### 9.1. Object Storage Triggers
 
-Function xử lý object cần kiểm tra:
+Functions processing objects should check:
 
-- Bucket/container và prefix/suffix filter.
-- Object key encoding và ký tự đặc biệt.
-- Object version ID và overwrite semantics.
-- Event có thể duplicate hoặc đến không theo thứ tự.
-- Object có còn tồn tại khi function xử lý không?
-- Quyền đọc object và metadata.
-- Kích thước file, multipart upload và format.
+- Bucket/container and prefix/suffix filters.
+- Object key encoding and special characters.
+- Object version IDs and overwrite semantics.
+- Whether events can duplicate or arrive out of order.
+- Whether the object still exists when the function processes it.
+- Permissions to read objects and metadata.
+- File size, multipart uploads, and formats.
 
-Nếu event chỉ chứa key, function có thể đọc object đã bị overwrite sau lúc event phát. Nếu nghiệp vụ cần đúng nội dung tại thời điểm event, dùng version ID hoặc immutable object key.
+If an event carries only the key, the function may read an object overwritten after the event was emitted. If business logic needs the exact content at event time, use version IDs or immutable object keys.
 
-### 9.2. Scheduler trigger
+### 9.2. Scheduler Triggers
 
-Kiểm tra:
+Check:
 
-- Timezone và daylight saving behavior nếu áp dụng.
-- Lịch có thể chạy trùng hoặc chạy muộn không?
-- Có missed invocation khi platform outage không?
-- Hai invocation có thể overlap không?
-- Job có cần lock/lease hoặc idempotency key theo kỳ không?
-- Thay đổi lịch có làm chạy lại kỳ cũ không?
+- Timezone and daylight saving behavior if applicable.
+- Whether schedules can fire twice or late.
+- Whether missed invocations happen during platform outages.
+- Whether two invocations can overlap.
+- Whether jobs need locks/leases or per-period idempotency keys.
+- Whether changing the schedule re-runs past periods.
 
-Không giả định mỗi lịch chỉ tạo đúng một invocation. Job cần nhận biết business period và chống xử lý trùng.
+Do not assume each scheduled tick produces exactly one invocation. Jobs must be aware of the business period and prevent duplicate processing.
 
-### 9.3. Event bus và fan-out
+### 9.3. Event Buses and Fan-Out
 
-Một event có thể được gửi tới nhiều subscription. Thay schema producer có thể ảnh hưởng consumer mà nhóm phát hành không trực tiếp quản lý.
+An event can be delivered to multiple subscriptions. Changing producer schemas can affect consumers that the releasing team does not directly manage.
 
-Trước khi thay đổi:
+Before making changes:
 
-- Kiểm tra registry/schema contract.
-- Liệt kê consumer/subscription đang active.
-- Xác định consumer cũ còn trong retention/replay window.
-- Dùng versioned event type hoặc additive change.
-- Có test contract cho các consumer quan trọng.
-- Theo dõi delivery failure theo subscription.
+- Check the schema registry/contract.
+- List active consumers/subscriptions.
+- Identify old consumers still within retention/replay windows.
+- Use versioned event types or additive changes.
+- Maintain contract tests for critical consumers.
+- Monitor delivery failures per subscription.
 
-## 10. Runtime configuration phải tương thích với function version
+## 10. Runtime Configuration Must Be Compatible with the Function Version
 
-Function version mới có thể yêu cầu key cấu hình mới, kiểu dữ liệu mới hoặc secret mới. Cấu hình thiếu có thể làm function fail ngay khi khởi chạy hoặc chỉ lỗi khi một nhánh event hiếm được gọi.
+A new function version may require new config keys, new data types, or new secrets. Missing config can cause the function to fail immediately on startup or only fail when a rare event branch runs.
 
-Mỗi config key nên có:
+Each config key should specify:
 
-- Tên, kiểu dữ liệu, đơn vị và range.
-- Bắt buộc hay optional.
-- Default có semantics rõ.
-- Phiên bản function bắt đầu yêu cầu.
-- Môi trường/region được phép dùng.
-- Nguồn config và revision.
-- Có cần restart/redeploy hay hỗ trợ reload.
+- Name, data type, unit, and range.
+- Required vs. optional.
+- Default with clear semantics.
+- Function version that starts requiring it.
+- Allowed environments/regions.
+- Config source and revision.
+- Whether restart/redeploy is needed or reload is supported.
 
-### 10.1. Compatibility matrix cho config
+### 10.1. Config Compatibility Matrix
 
-| Function | Config cũ | Config mới | Kết quả cần xác minh |
+| Function | Old Config | New Config | Outcome to Verify |
 | --- | --- | --- | --- |
-| v1 | Supported | Supported nếu giữ key cũ | Có thể rollback v1 khi config mới được promote |
-| v2 | Supported trong giai đoạn migration | Supported | Candidate chính |
-| v1 | Thiếu key v1 cần | Không hỗ trợ | Rollback có thể fail |
-| v2 | Thiếu key mới bắt buộc | Không hỗ trợ | Không được promote |
+| v1 | Supported | Supported if old keys are retained | Can roll back to v1 when new config is promoted |
+| v2 | Supported during migration | Supported | Main candidate |
+| v1 | Missing keys v1 requires | Unsupported | Rollback may fail |
+| v2 | Missing new required keys | Unsupported | Must not promote |
 
-Không xóa config key cũ trong cùng release đầu tiên cần key mới nếu alias/trigger vẫn có thể gọi function cũ.
+Do not remove old config keys in the same first release that introduces new keys if aliases/triggers can still invoke the old function.
 
-### 10.2. Expand-migrate-contract cho config
+### 10.2. Expand–Migrate–Contract for Configuration
 
-1. Thêm key mới, giữ key cũ.
-2. Deploy function có thể đọc cả hai.
-3. Chuyển config source sang key mới.
-4. Xác minh mọi version đang được gọi đều hoạt động.
-5. Chờ hết rollback window và event retention/replay window cần thiết.
-6. Xóa key cũ trong một release sau.
+1. Add new keys while retaining old keys.
+2. Deploy a function capable of reading both.
+3. Switch config sources to the new keys.
+4. Verify all actively invoked versions work.
+5. Wait out the rollback window and required event retention/replay windows.
+6. Remove old keys in a subsequent release.
 
-Nếu config là environment variable được snapshot vào function version, hãy publish version mới sau khi cập nhật config và ghi rõ revision thực tế.
+If configuration consists of environment variables snapshotted into the function version, publish a new version after updating config and record the exact revision.
 
-## 11. Secret, IAM và quyền của event source
+## 11. Secrets, IAM, and Event Source Permissions
 
-Function version có thể chạy với execution role hoặc workload identity. Event source mapping có thể cần quyền poll/consume; function có thể cần quyền đọc object, ghi database hoặc publish event.
+A function version may run under an execution role or workload identity. Event source mappings may need permissions to poll/consume; the function may need permissions to read objects, write to databases, or publish events.
 
-Phân biệt hai phía:
+Distinguish both sides:
 
-- **Trigger/source permission:** nền tảng hoặc mapping được phép đọc event từ queue/stream/bucket.
-- **Function execution permission:** code được phép gọi downstream và đọc secret.
+- **Trigger/source permissions:** the platform or mapping is allowed to read events from a queue/stream/bucket.
+- **Function execution permissions:** code is allowed to call downstream services and read secrets.
 
-Kiểm tra:
+Check:
 
-- Role/identity đúng môi trường.
-- Trust policy cho phép đúng service/trigger.
-- Resource ARN/namespace/bucket/topic đúng phạm vi.
-- Secret reference đang active và còn hạn.
-- KMS/key policy cho phép decrypt nếu cần.
-- Quyền mới đã có hiệu lực ở thời điểm function bắt đầu xử lý.
-- Permission cũ không bị xóa trước khi version cũ ngừng chạy.
+- Role/identity matches the environment.
+- Trust policy allows the right service/trigger.
+- Resource ARNs/namespaces/buckets/topics are properly scoped.
+- Secret references are active and unexpired.
+- KMS/key policies allow decryption if needed.
+- New permissions are active by the time the function starts processing.
+- Old permissions are not removed before the old version stops running.
 
-Một release có thể pass unit test nhưng fail production vì IAM policy chưa được cập nhật. Test quyền bằng identity thật trong staging hoặc môi trường kiểm thử tương đương; không nhúng credential dài hạn vào payload event.
+A release can pass unit tests yet fail in production because IAM policies were not updated. Test permissions using real identities in staging or an equivalent test environment; never embed long-lived credentials in event payloads.
 
-## 12. Trigger configuration cũng là một phần của release
+## 12. Trigger Configuration Is Also Part of the Release
 
-Ngoài code và config, các thuộc tính event source mapping có thể làm thay đổi đáng kể hành vi:
+Beyond code and config, event source mapping attributes can dramatically alter behavior:
 
-- Batch size và batching window.
+- Batch size and batching window.
 - Maximum concurrency/reserved concurrency.
 - Polling/scaling configuration.
 - Filter criteria.
-- Retry limit và event age limit.
-- DLQ hoặc on-failure destination.
-- Bisect batch và partial batch response.
+- Retry limit and event age limit.
+- DLQ or on-failure destination.
+- Bisect batch and partial batch response.
 - Starting position/checkpoint.
-- Enable/disable state của mapping.
+- Mapping enabled/disabled state.
 
-Thay đổi batch size từ 1 lên 100 có thể làm function chạm memory/timeout dù code không đổi. Tăng concurrency có thể vượt database connection limit. Thay filter có thể khiến một loại event không còn được xử lý.
+Changing batch size from 1 to 100 can push a function into memory/timeout limits without a single code change. Raising concurrency can exceed database connection limits. Changing filters can cause an event type to stop being processed.
 
-### 12.1. Kiểm tra capacity end-to-end
+### 12.1. End-to-End Capacity Verification
 
-Đánh giá:
+Evaluate:
 
-- Function concurrency tối đa.
-- Queue/stream throughput và backlog.
-- Downstream connection pool/rate limit.
+- Maximum function concurrency.
+- Queue/stream throughput and backlog.
+- Downstream connection pools/rate limits.
 - Batch processing duration.
-- Memory và ephemeral storage.
-- Cold start và runtime initialization.
-- Thời gian retry và backlog recovery.
+- Memory and ephemeral storage.
+- Cold starts and runtime initialization.
+- Retry duration and backlog recovery time.
 
-Không tăng trigger concurrency chỉ để xóa backlog nếu downstream chưa đủ capacity. Điều đó có thể biến một backlog có thể kiểm soát thành sự cố database hoặc API.
+Do not raise trigger concurrency solely to drain a backlog if downstream systems lack capacity. That can turn a manageable backlog into a database or API outage.
 
-## 13. Version routing, alias và progressive delivery
+## 13. Version Routing, Aliases, and Progressive Delivery
 
-Với nền tảng hỗ trợ version/alias hoặc deployment stage, có thể triển khai:
+On platforms supporting versions/aliases or deployment stages, you can deploy as follows:
 
-1. Publish function version mới bất biến.
-2. Gắn config và permission phù hợp.
-3. Chạy test trực tiếp candidate bằng payload đại diện.
-4. Chuyển một phần invocation sang candidate nếu nền tảng hỗ trợ weighted routing.
-5. Quan sát error, latency, throttling và business outcome.
-6. Promotion alias/trigger sang version mới khi gate đạt.
+1. Publish an immutable new function version.
+2. Attach appropriate config and permissions.
+3. Run direct tests on the candidate with representative payloads.
+4. Shift a portion of invocations to the candidate if the platform supports weighted routing.
+5. Observe errors, latency, throttling, and business outcomes.
+6. Promote the alias/trigger to the new version when gates pass.
 
-### 13.1. Canary cho invocation đồng bộ
+### 13.1. Canary for Synchronous Invocations
 
-Với HTTP/API hoặc invocation sync có routing layer hỗ trợ:
+For HTTP/APIs or sync invocations with a supporting routing layer:
 
-- Chọn cohort theo user/tenant/region/header.
-- Gắn version vào log/trace.
-- Giữ stable control group.
-- So business outcome và error/latency.
-- Tăng traffic theo bước có giới hạn.
+- Select cohorts by user/tenant/region/header.
+- Attach version to logs/traces.
+- Keep a stable control group.
+- Compare business outcomes and errors/latency.
+- Increase traffic in bounded steps.
 
-Không giả định mọi serverless platform đều hỗ trợ chia traffic theo alias cho mọi loại trigger. Xác minh trigger có gọi alias/stage hay gọi version/function ARN trực tiếp.
+Do not assume every serverless platform supports alias-based traffic splitting for every trigger type. Verify whether triggers invoke the alias/stage or call a version/function ARN directly.
 
-### 13.2. Canary cho queue/stream
+### 13.2. Canary for Queues/Streams
 
-Queue và stream có semantics khác HTTP. Không tự ý gắn hai consumer độc lập vào cùng nguồn chỉ để chia 10/90, vì có thể tạo:
+Queues and streams have different semantics than HTTP. Do not arbitrarily attach two independent consumers to the same source just to split 10/90, as this can cause:
 
-- Mỗi consumer nhận cùng message (nếu dùng subscription/group khác).
-- Cạnh tranh hoặc thay đổi partition ownership.
-- Ordering bị phá vỡ.
-- Side effect trùng.
-- Checkpoint/offset không nhất quán.
+- Each consumer receiving the same messages (if using different subscriptions/groups).
+- Contention or altered partition ownership.
+- Broken ordering.
+- Duplicate side effects.
+- Inconsistent checkpoints/offsets.
 
-Các cách kiểm soát candidate có thể gồm:
+Controlled ways to validate a candidate can include:
 
-- Shadow copy/test topic nếu event có thể sao chép an toàn.
-- Filter cohort theo key/tenant.
-- Versioned queue/topic và controlled producer routing.
-- Weighted alias nếu nền tảng hỗ trợ và semantics đã được xác minh.
-- Replay một tập event đã ẩn danh hoặc synthetic trong môi trường cô lập.
+- Shadow copy/test topic if events can be safely copied.
+- Cohort filtering by key/tenant.
+- Versioned queues/topics and controlled producer routing.
+- Weighted aliases if supported by the platform with verified semantics.
+- Replaying a set of anonymized or synthetic events in an isolated environment.
 
-Chọn cách phù hợp với queue/stream cụ thể và không để shadow consumer tạo side effect production.
+Pick an approach suited to the specific queue/stream and prevent shadow consumers from generating production side effects.
 
-## 14. Rollback serverless không hoàn tác event đã xử lý
+## 14. Serverless Rollback Does Not Undo Processed Events
 
-Khi rollback alias hoặc stage về version cũ:
+When rolling back an alias or stage to the old version:
 
-- Invocation mới có thể đi tới version cũ.
-- Invocation đang chạy có thể vẫn hoàn tất ở version mới.
-- Message retry có thể được giao lại cho version cũ.
-- Event đang chờ trong queue/stream không tự đổi schema.
-- Side effect mà version mới đã tạo vẫn tồn tại.
-- Checkpoint/offset có thể đã tiến lên.
+- New invocations may go to the old version.
+- In-flight invocations may still complete on the new version.
+- Retried messages may be redelivered to the old version.
+- Events waiting in queues/streams do not automatically change schema.
+- Side effects already created by the new version persist.
+- Checkpoints/offsets may already have advanced.
 
-Do đó rollback function version cần kiểm tra:
+Therefore, rolling back a function version requires checking:
 
-1. Version cũ có hiểu event mới đang chờ không?
-2. Config cũ có còn hợp lệ và secret còn active không?
-3. IAM permission của version cũ có đủ không?
-4. Trigger retry/timeout/batch có tương thích không?
-5. Event đã xử lý một phần có thể bị giao lại không?
-6. Side effect có idempotency hoặc reconciliation không?
-7. Checkpoint/offset có thể tiếp tục an toàn không?
+1. Does the old version understand waiting new events?
+2. Is the old config still valid and are secrets still active?
+3. Are the old version's IAM permissions sufficient?
+4. Are trigger retry/timeout/batch settings compatible?
+5. Could partially processed events be redelivered?
+6. Do side effects have idempotency or reconciliation?
+7. Can checkpoints/offsets resume safely?
 
-Nếu câu trả lời chưa rõ, pause trigger/promotion theo runbook, bảo toàn event và điều tra trước khi chuyển alias.
+If answers are unclear, pause triggers/promotion per the runbook, preserve events, and investigate before switching the alias.
 
-### 14.1. In-flight invocation
+### 14.1. In-Flight Invocations
 
-Chuyển alias không nhất thiết dừng invocation đang chạy. Một invocation dài có thể tiếp tục dùng version/config đã resolve lúc bắt đầu. Hãy kiểm tra platform semantics, timeout tối đa và thời gian drain trước khi thu hồi permission hoặc secret mà invocation đó cần.
+Switching an alias does not necessarily halt running invocations. A long-running invocation may continue using the version/config resolved when it began. Check platform semantics, maximum timeout, and drain duration before revoking permissions or secrets that invocation needs.
 
-### 14.2. Queue backlog sau rollback
+### 14.2. Queue Backlogs After Rollback
 
-Backlog có thể chứa event được tạo trong lúc version mới đã phát hành. Nếu producer đã chuyển schema, function cũ có thể không xử lý được backlog. Có ba lựa chọn:
+Backlogs may contain events created while the new version was live. If producers already switched schemas, the old function may be unable to process the backlog. Three options exist:
 
-- Duy trì consumer tương thích với cả schema cũ và mới.
-- Transform/re-enqueue event qua bước migration có audit.
-- Roll-forward consumer để xử lý schema mới.
+- Maintain a consumer compatible with both old and new schemas.
+- Transform/re-enqueue events through an audited migration step.
+- Roll forward a consumer capable of processing the new schema.
 
-Không xóa backlog hoặc replay toàn bộ mà không xác minh duplicate và side effect.
+Do not purge backlogs or replay everything without verifying duplicates and side effects.
 
-## 15. Idempotency và side effect
+## 15. Idempotency and Side Effects
 
-Event source có thể giao lại event. Function phải được thiết kế để cùng một business event không tạo side effect trùng.
+Event sources can redeliver events. Functions must be designed so the same business event does not generate duplicate side effects.
 
-Các kỹ thuật:
+Techniques:
 
-- Event ID ổn định.
-- Idempotency key theo business operation.
-- Conditional write/unique constraint.
+- Stable event IDs.
+- Idempotency keys per business operation.
+- Conditional writes/unique constraints.
 - Inbox/outbox pattern.
-- Deduplication store có retention phù hợp.
-- State machine kiểm soát chuyển trạng thái.
-- Reconciliation với external provider.
+- Deduplication store with appropriate retention.
+- State machines governing state transitions.
+- Reconciliation with external providers.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~typescript
 async function handleOrderPaid(event) {
@@ -508,138 +508,138 @@ async function handleOrderPaid(event) {
 }
 ~~~
 
-Đây là pseudocode. Việc claim, commit ledger và đánh dấu complete phải được thiết kế để tránh khoảng hở gây mất event hoặc duplicate side effect. Nếu không thể dùng transaction chung, cần state machine/inbox pattern và recovery cho trạng thái pending.
+This is pseudocode. Claiming, committing to the ledger, and marking completion must be designed to avoid gaps that lose events or duplicate side effects. If a shared transaction is not possible, use a state machine/inbox pattern and recovery for pending states.
 
-## 16. Compatibility test matrix
+## 16. Compatibility Test Matrix
 
-Trước release, kiểm tra nhiều tổ hợp thay vì chỉ test version mới với event mới.
+Before release, test multiple combinations rather than only testing the new version with new events.
 
-| Function | Event schema cũ | Event schema mới | Config cũ | Config mới |
+| Function | Old Event Schema | New Event Schema | Old Config | New Config |
 | --- | --- | --- | --- | --- |
-| v1 | Phải đạt | Phải đạt nếu v1 còn nhận event mới | Phải đạt | Phải đạt nếu rollback target dùng config mới |
-| v2 | Phải đạt trong migration window | Phải đạt | Phải đạt nếu cần rollback config | Phải đạt |
+| v1 | Must pass | Must pass if v1 still receives new events | Must pass | Must pass if rollback target uses new config |
+| v2 | Must pass during migration window | Must pass | Must pass if config rollback is needed | Must pass |
 
-Không phải mọi ô đều cần được hỗ trợ vô thời hạn. Ghi rõ compatibility window và điều kiện loại bỏ:
+Not every cell needs indefinite support. Document the compatibility window and deprecation criteria:
 
-- v1 nhận schema v1/v2 trong giai đoạn producer migration.
-- v2 nhận schema v1/v2 trong giai đoạn consumer migration.
-- Config cũ/new có key tương thích cho version đang được gọi.
-- Trigger cũ/new có retry, batch và permission hợp lệ.
+- v1 accepts v1/v2 schemas during producer migration.
+- v2 accepts v1/v2 schemas during consumer migration.
+- Old/new configs retain compatible keys for actively invoked versions.
+- Old/new triggers have valid retries, batching, and permissions.
 
-### 16.1. Test các tình huống biên
+### 16.1. Edge-Case Testing
 
-- Field optional bị thiếu.
-- Field mới có giá trị null.
-- Enum không nhận diện.
-- Timestamp ngoài thứ tự.
-- Event trùng ID.
-- Event đến muộn hoặc replay.
-- Payload sai schema/oversized.
-- Batch có một record lỗi.
-- Downstream timeout sau khi side effect có thể đã commit.
-- Secret hết hạn hoặc permission bị từ chối.
-- Config key mới thiếu hoặc sai kiểu.
+- Optional field missing.
+- New field set to null.
+- Unrecognized enum value.
+- Out-of-order timestamps.
+- Duplicate event IDs.
+- Late-arriving or replayed events.
+- Malformed/oversized payloads.
+- Batch containing one failing record.
+- Downstream timeout after side effects may have committed.
+- Expired secret or denied permission.
+- New config key missing or wrong type.
 - Function timeout/throttling/cold start.
 
-### 16.2. Contract test producer-consumer
+### 16.2. Producer–Consumer Contract Testing
 
-Producer cần kiểm tra event được phát đúng schema/version. Consumer cần kiểm tra có thể đọc các schema được cam kết hỗ trợ. Với nhiều consumer, dùng schema registry hoặc consumer-driven contract để biết consumer nào còn phụ thuộc field sắp bỏ.
+Producers must verify events are emitted with the right schema/version. Consumers must verify they can read promised schemas. With multiple consumers, use a schema registry or consumer-driven contracts to see which consumers still depend on a field slated for removal.
 
-Test không chỉ xác nhận JSON parse được. Cần xác minh business semantics, state transition, unit, authorization và side effect.
+Tests must not merely confirm JSON parses. Verify business semantics, state transitions, units, authorization, and side effects.
 
-## 17. Observability theo function version, config và event source
+## 17. Observability by Function Version, Config, and Event Source
 
-Dashboard release nên phân tách:
+Release dashboards should separate:
 
-| Lớp | Chỉ báo |
+| Layer | Indicators |
 | --- | --- |
 | Function | Invocations, errors, duration p50/p95/p99, throttles, concurrent executions, cold starts |
-| Runtime/config | Init error, config validation failure, secret access error, config revision |
-| Event source | Queue age/backlog, iterator age/lag, delivery failure, batch size, retry count |
+| Runtime/config | Init errors, config validation failures, secret access errors, config revision |
+| Event source | Queue age/backlog, iterator age/lag, delivery failures, batch size, retry count |
 | Retry/DLQ | Retry attempts, DLQ depth/age, redrive count, partial batch failures |
-| Business | Order/payment/job completion, duplicate side effect, data mismatch |
-| Downstream | DB latency/connections, API error, rate limit, timeout |
+| Business | Order/payment/job completions, duplicate side effects, data mismatches |
+| Downstream | DB latency/connections, API errors, rate limits, timeouts |
 | Release | Function version, alias/stage, config revision, trigger mapping revision |
 
-Gắn version/config revision/event schema version vào log hoặc trace để xác định tổ hợp gây lỗi. Tránh đưa event payload nhạy cảm hoặc customer identifiers dạng rõ vào metric label.
+Attach version/config revision/event schema version to logs or traces to pinpoint failing combinations. Avoid putting sensitive event payloads or plaintext customer identifiers in metric labels.
 
-### 17.1. Các dấu hiệu cần pause hoặc rollback
+### 17.1. Signals Requiring Pause or Rollback
 
-- Error/throttle tăng sau khi alias chuyển.
-- Queue age hoặc stream lag tăng liên tục.
-- DLQ tăng với cùng một schema/exception.
-- Batch failure lặp lại ở cùng record.
-- Business completion giảm hoặc duplicate tăng.
-- Config/secret/IAM initialization failure.
-- Consumer cũ không đọc được event mới.
-- Downstream saturation do concurrency/batch thay đổi.
+- Errors/throttles rise after alias switch.
+- Queue age or stream lag climbs continuously.
+- DLQ grows with the same schema/exception.
+- Repeated batch failures on the same record.
+- Business completions drop or duplicates rise.
+- Config/secret/IAM initialization failures.
+- Old consumer fails to read new events.
+- Downstream saturation due to concurrency/batch changes.
 
-Metric thiếu hoặc ingestion lag không được coi là pass. Pause promotion khi không đủ dữ liệu để đánh giá gate quan trọng.
+Missing metrics or ingestion lag must not be treated as a pass. Pause promotion when data is insufficient to evaluate critical gates.
 
-## 18. Quy trình phát hành an toàn
+## 18. Safe Release Workflow
 
-### Giai đoạn A — Chuẩn bị contract
+### Phase A — Contract Preparation
 
-1. Ghi schema/event version và consumer inventory.
-2. Xác định delivery semantics của trigger.
-3. Kiểm tra version function cũ/mới với event cũ/mới.
-4. Xác minh config key, secret reference và IAM permissions.
-5. Kiểm tra retry, batch, checkpoint, DLQ và idempotency.
+1. Record schema/event versions and consumer inventory.
+2. Identify trigger delivery semantics.
+3. Verify old/new function versions against old/new events.
+4. Verify config keys, secret references, and IAM permissions.
+5. Check retries, batching, checkpoints, DLQ, and idempotency.
 
-### Giai đoạn B — Phát hành candidate
+### Phase B — Candidate Release
 
-1. Build và publish function artifact bất biến.
-2. Publish function version hoặc deployment slot.
-3. Tạo config revision tương thích.
-4. Kiểm tra execution role và trigger/source permissions.
-5. Test bằng synthetic event hoặc bản sao an toàn.
-6. Không để test tạo side effect production ngoài ý muốn.
+1. Build and publish an immutable function artifact.
+2. Publish the function version or deployment slot.
+3. Create a compatible config revision.
+4. Check execution role and trigger/source permissions.
+5. Test with synthetic events or safe copies.
+6. Prevent tests from creating unintended production side effects.
 
-### Giai đoạn C — Chuyển traffic/trigger
+### Phase C — Shifting Traffic/Triggers
 
-1. Cập nhật alias, stage hoặc trigger target theo cơ chế nền tảng.
-2. Bắt đầu với cohort/weight nhỏ nếu loại trigger hỗ trợ.
-3. Giữ producer/event contract tương thích trong migration window.
-4. Theo dõi function, trigger, retry, DLQ và business metric.
-5. Chỉ tăng exposure khi đủ mẫu và gate đạt.
+1. Update the alias, stage, or trigger target using the platform's mechanism.
+2. Start with a small cohort/weight if the trigger type supports it.
+3. Keep producer/event contracts compatible throughout the migration window.
+4. Monitor function, trigger, retry, DLQ, and business metrics.
+5. Increase exposure only when sample counts and gates pass.
 
-### Giai đoạn D — Hoàn tất
+### Phase D — Completion
 
-1. Xác nhận consumer mới xử lý backlog và replay window.
-2. Xác nhận không còn invocation/consumer dùng version cũ nếu chuẩn bị loại bỏ.
-3. Chỉ sau đó deprecate schema/config key cũ.
-4. Lưu release record, compatibility evidence và rollback boundary.
+1. Confirm the new consumer handles backlogs and replay windows.
+2. Confirm no invocations/consumers still use the old version if preparing to retire it.
+3. Only then deprecate old schemas/config keys.
+4. Save release records, compatibility evidence, and rollback boundaries.
 
-## 19. Áp dụng Recreate, Rolling, Blue-Green và Canary cho serverless
+## 19. Applying Recreate, Rolling, Blue-Green, and Canary to Serverless
 
-| Chiến lược | Cách áp dụng | Điều cần lưu ý |
+| Strategy | How to Apply | Considerations |
 | --- | --- | --- |
-| Recreate | Thay target function/config/trigger trong một bước hoặc dừng rồi chuyển | Có thể tạo khoảng gián đoạn khi trigger disabled hoặc version mới chưa sẵn sàng; backlog/retry vẫn tồn tại |
-| Rolling Update | Cập nhật từng function/consumer/region hoặc từng mapping theo thứ tự | Có thể có mixed versions; mọi version phải tương thích với event/config trong giai đoạn chuyển |
-| Blue-Green | Giữ hai function version/slot, test Green riêng rồi chuyển alias/trigger | Cần kiểm soát side effect, trigger ownership, duplicate processing và backlog |
-| Canary | Chuyển một phần invocation/cohort sang candidate rồi tăng dần | Phụ thuộc trigger hỗ trợ routing; queue/stream không được chia consumer tùy tiện |
+| Recreate | Replace function/config/trigger target in one step or stop then switch | Can create a processing gap while trigger is disabled or new version initializes; backlogs/retries persist |
+| Rolling Update | Update functions/consumers/regions or mappings sequentially | Mixed versions can exist; every version must be event/config compatible during transition |
+| Blue-Green | Keep two function versions/slots, test Green separately, then switch alias/trigger | Requires controlling side effects, trigger ownership, duplicate processing, and backlogs |
+| Canary | Shift a portion of invocations/cohorts to candidate and increase gradually | Depends on trigger routing support; queues/streams cannot arbitrarily split consumers |
 
 ### 19.1. Recreate
 
-Recreate phù hợp với function ít traffic hoặc có thể chấp nhận khoảng dừng ngắn. Trước khi disable trigger, xác định event có được giữ lại, mất, retry hay hết hạn. Với queue, backlog có thể tăng; với scheduler, invocation theo lịch có thể bị bỏ lỡ tùy nền tảng.
+Recreate fits low-traffic functions or cases where a brief pause is acceptable. Before disabling a trigger, determine whether events are retained, dropped, retried, or expired. For queues, backlogs may grow; for schedulers, scheduled invocations may be missed depending on the platform.
 
 ### 19.2. Rolling Update
 
-Có thể cập nhật các function/region/consumer group theo thứ tự. Trong giai đoạn mixed-version, producer phải phát event mà mọi consumer đang active đều hiểu. Không xóa config key hoặc quyền của version cũ quá sớm.
+Functions/regions/consumer groups can be updated sequentially. During the mixed-version window, producers must emit events understood by every active consumer. Do not delete config keys or permissions used by the old version prematurely.
 
 ### 19.3. Blue-Green
 
-Giữ function version cũ và mới. Dùng alias/stage hoặc trigger mapping riêng để kiểm tra candidate. Tránh để hai consumer cùng xử lý một queue production nếu không có cơ chế phân phối/ownership rõ và idempotency.
+Keep old and new function versions. Use aliases/stages or separate trigger mappings to validate the candidate. Avoid having two consumers simultaneously process one production queue without clear distribution/ownership and idempotency.
 
 ### 19.4. Canary
 
-Phù hợp nhất với HTTP invocation hoặc nền tảng hỗ trợ weighted alias. Với queue/stream, dùng cohort/filter/topic copy hoặc replay an toàn thay vì mặc định nhân đôi consumer. Tăng traffic chỉ khi business outcome và trigger health đạt.
+Best suited for HTTP invocations or platforms supporting weighted aliases. For queues/streams, use cohorts/filters/topic copies or safe replay instead of blindly duplicating consumers. Increase traffic only when business outcomes and trigger health pass.
 
-## 20. Bài thực hành: nâng cấp consumer xử lý order event
+## 20. Hands-On Exercise: Upgrading an Order Event Consumer
 
-### Bối cảnh
+### Context
 
-Một function \`order-processor\` v1 nhận event:
+An `order-processor` v1 function receives events:
 
 ~~~json
 {
@@ -649,7 +649,7 @@ Một function \`order-processor\` v1 nhận event:
 }
 ~~~
 
-Producer chuẩn bị phát schema v2:
+The producer is preparing to emit schema v2:
 
 ~~~json
 {
@@ -664,85 +664,85 @@ Producer chuẩn bị phát schema v2:
 }
 ~~~
 
-Function v2 yêu cầu config key \`LEDGER_API_URL\` và quyền ghi ledger. Trigger hiện đọc queue theo batch 10, retry tối đa 5 lần và gửi message lỗi sang DLQ. Release dự kiến rollback alias về v1 nếu business gate fail.
+Function v2 requires config key `LEDGER_API_URL` and ledger write permissions. The trigger currently reads the queue in batches of 10, retries up to 5 times, and sends failed messages to a DLQ. The release plans to roll the alias back to v1 if business gates fail.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định các điểm không tương thích giữa event v1 và v2.
-2. Thiết kế giai đoạn để v1 và v2 cùng nhận event trong migration window.
-3. Xác minh config, secret và IAM của function v2.
-4. Xác định batch/retry/visibility timeout và DLQ cần test.
-5. Thiết kế idempotency để tránh ghi ledger trùng khi retry.
-6. Xác định điều kiện rollback alias về v1.
-7. Giải thích phải làm gì nếu queue còn event schema v2 sau rollback.
+1. Identify incompatibilities between event v1 and v2.
+2. Design phases so v1 and v2 safely handle events during the migration window.
+3. Verify config, secrets, and IAM for function v2.
+4. Identify batch/retry/visibility timeout and DLQ behaviors to test.
+5. Design idempotency to avoid duplicate ledger writes on retries.
+6. Define conditions for rolling the alias back to v1.
+7. Explain what to do if v2 schema events remain in the queue after rollback.
 
-### Gợi ý lời giải
+### Solution Hints
 
-Schema v2 đổi envelope từ \`eventType\` và \`orderId\` ở root sang \`type\`, \`schemaVersion\` và \`data.orderId\`; v1 không thể giả định đọc được v2. Có thể triển khai v1 tương thích trước bằng adapter đọc cả hai schema, sau đó triển khai v2 consumer; hoặc dùng event versioned topic/queue và chuyển producer theo giai đoạn. Không phát schema v2 trước khi mọi consumer nhận event trên queue có thể đọc nó.
+Schema v2 changes the envelope from top-level `eventType` and `orderId` to `type`, `schemaVersion`, and `data.orderId`; v1 cannot be assumed able to read v2. You can first deploy a compatible v1 with an adapter reading both schemas, then deploy the v2 consumer; or use versioned event topics/queues and migrate producers in phases. Never emit schema v2 before every consumer reading that queue can parse it.
 
-Kiểm tra config \`LEDGER_API_URL\`, secret reference và execution role có quyền gọi ledger đúng môi trường. Kiểm thử batch có record lỗi, partial failure semantics, timeout và visibility/lease. Idempotency key nên gắn với event ID hoặc business payment/order operation, lưu trạng thái xử lý bền vững trước khi xác nhận message thành công.
+Verify `LEDGER_API_URL`, secret references, and execution role permissions to call the ledger in the right environment. Test batches with failing records, partial failure semantics, timeouts, and visibility/lease settings. Idempotency keys should bind to the event ID or business payment/order operation, persisting processing state durably before acknowledging message success.
 
-Chỉ rollback alias về v1 khi v1 hiểu tất cả event có thể còn trong queue hoặc queue đã được drain/transform an toàn. Nếu backlog có schema v2, tiếp tục dùng consumer tương thích hoặc roll-forward; không chuyển về v1 rồi để message retry vô hạn. Đối soát ledger để xác định event nào đã tạo side effect trước khi replay.
+Roll the alias back to v1 only when v1 understands all events that could still be in the queue or the queue has been safely drained/transformed. If the backlog contains schema v2, keep a compatible consumer or roll forward; never revert to v1 and let messages retry infinitely. Reconcile the ledger to determine which events already generated side effects before replaying.
 
-## 21. Bài thực hành: stream consumer có checkpoint
+## 21. Hands-On Exercise: Checkpointed Stream Consumer
 
-### Bối cảnh
+### Context
 
-Một function đọc stream theo shard. Version v2 cải thiện xử lý nhưng có một record schema mới gây exception. Một phần shard đã checkpoint qua record trước đó, shard khác đang retry batch. Nhóm muốn chuyển alias về v1.
+A function reads a stream by shard. Version v2 improves processing, yet a record with a new schema throws an exception. Some shards have already checkpointed past earlier records, while other shards are retrying batches. The team wants to switch the alias back to v1.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định checkpoint/sequence nào đã commit.
-2. Kiểm tra v1 có hiểu record schema mới không.
-3. Xác định retry có block các record tiếp theo trong shard không.
-4. Đánh giá side effect của các record v2 đã xử lý.
-5. Chọn rollback, transform record hay roll-forward.
+1. Identify which checkpoints/sequences have been committed.
+2. Check whether v1 understands the new record schema.
+3. Determine whether retries are blocking subsequent records in the shards.
+4. Assess side effects of records already processed by v2.
+5. Choose rollback, record transformation, or roll-forward.
 
-### Gợi ý lời giải
+### Solution Hints
 
-Không đổi alias trước khi xác định checkpoint và replay behavior của trigger. Kiểm tra record lỗi, schema version và các record sau nó. Nếu v1 không hiểu schema mới, alias rollback không giải quyết được poison record. Có thể roll-forward với parser tương thích, sửa producer contract hoặc transform record trong một bước có audit. Đối soát side effect của record đã xử lý để tránh duplicate khi replay. Chỉ mở lại processing khi checkpoint/retry state và data integrity đã rõ.
+Do not switch the alias before verifying checkpoints and the trigger's replay behavior. Inspect the failing record, its schema version, and subsequent records. If v1 cannot understand the new schema, an alias rollback will not resolve the poison record. You can roll forward with a compatible parser, fix the producer contract, or transform records in an audited step. Reconcile side effects of already processed records to prevent duplicates during replay. Resume processing only once checkpoint/retry state and data integrity are clear.
 
-## 22. Checklist tương thích function, config và event source
+## 22. Compatibility Checklist for Functions, Config, and Event Sources
 
-### Function version
+### Function Version
 
-- [ ] Artifact/runtime/dependency có version và digest xác định.
-- [ ] Handler và input/output contract được kiểm tra.
-- [ ] Function version cũ/mới có compatibility window rõ.
-- [ ] Memory, timeout, concurrency và ephemeral storage phù hợp.
-- [ ] Cold start và initialization behavior đã đo.
+- [ ] Artifacts/runtime/dependencies have defined versions and digests.
+- [ ] Handlers and input/output contracts are verified.
+- [ ] Old/new function versions have a clear compatibility window.
+- [ ] Memory, timeout, concurrency, and ephemeral storage are appropriate.
+- [ ] Cold start and initialization behavior have been measured.
 
-### Configuration và security
+### Configuration and Security
 
-- [ ] Config key có schema, type, range và default.
-- [ ] Config revision gắn với function release.
-- [ ] Secret reference active, đúng môi trường và còn hạn.
-- [ ] Execution role có least privilege.
-- [ ] Trigger/source permissions và function permissions được phân biệt.
-- [ ] Config cũ không bị xóa khi version cũ còn có thể chạy.
+- [ ] Config keys have schemas, types, ranges, and defaults.
+- [ ] Config revisions are tied to function releases.
+- [ ] Secret references are active, environment-matched, and unexpired.
+- [ ] Execution roles follow least privilege.
+- [ ] Trigger/source permissions and function permissions are distinct.
+- [ ] Old configs are not deleted while old versions can still run.
 
-### Event source và contract
+### Event Source and Contract
 
-- [ ] Event schema/version và semantics được tài liệu hóa.
-- [ ] Producer/consumer contract test đạt.
-- [ ] Delivery semantics, ordering và duplicate behavior đã xác định.
-- [ ] Batch size/window, timeout và concurrency đã kiểm tra.
-- [ ] Retry, ack/checkpoint, partial failure và DLQ được kiểm thử.
-- [ ] Retention/replay window tương thích với consumer cũ/mới.
-- [ ] Scheduler/object/HTTP trigger edge cases đã được kiểm tra nếu áp dụng.
+- [ ] Event schemas/versions and semantics are documented.
+- [ ] Producer/consumer contract tests pass.
+- [ ] Delivery semantics, ordering, and duplicate behavior are defined.
+- [ ] Batch size/window, timeouts, and concurrency are verified.
+- [ ] Retries, ack/checkpoints, partial failures, and DLQs are tested.
+- [ ] Retention/replay windows are compatible with old/new consumers.
+- [ ] Scheduler/object/HTTP trigger edge cases are verified if applicable.
 
-### Release và recovery
+### Release and Recovery
 
-- [ ] Trigger target trỏ đúng function version/alias/stage.
-- [ ] Canary routing được trigger/platform hỗ trợ.
-- [ ] Candidate test không tạo side effect production ngoài ý muốn.
-- [ ] Dashboard tách function version, config revision và event schema.
-- [ ] Rollback target xử lý được event backlog và in-flight invocation.
-- [ ] Idempotency/reconciliation bảo vệ side effect.
-- [ ] Chỉ loại bỏ schema/config cũ sau khi hết compatibility và replay window.
+- [ ] Trigger targets point to the correct function version/alias/stage.
+- [ ] Canary routing is supported by the trigger/platform.
+- [ ] Candidate tests create no unintended production side effects.
+- [ ] Dashboards separate function version, config revision, and event schema.
+- [ ] Rollback targets can handle event backlogs and in-flight invocations.
+- [ ] Idempotency/reconciliation protects side effects.
+- [ ] Old schemas/configs are removed only after compatibility and replay windows expire.
 
-## Ghi nhớ
+## Remember
 
-Trong serverless, function version chỉ là một phần của release. Runtime configuration, secret, IAM permission, event schema và trigger settings cùng quyết định function có thể xử lý event thật hay không. Xác định delivery semantics của từng nguồn, kiểm tra compatibility giữa event cũ/mới và function cũ/mới, đồng thời version hóa config và trigger mapping.
+In serverless, a function version is only one part of a release. Runtime configuration, secrets, IAM permissions, event schemas, and trigger settings together determine whether a function can process real events safely. Identify each source's delivery semantics, test compatibility between old/new events and old/new functions, and version both configs and trigger mappings.
 
-Queue và stream có thể retry, replay, batch hoặc giữ backlog sau rollback; alias switch không đảo invocation đang chạy, checkpoint hay side effect. Thiết kế idempotency, DLQ và reconciliation trước khi phát hành. Với HTTP có thể dùng weighted routing nếu platform hỗ trợ; với queue/stream phải kiểm soát ownership, ordering và duplicate trước khi chạy consumer song song. Chỉ promotion hoặc rollback khi function, config, secret, trigger và event contract đều tương thích với trạng thái dữ liệu hiện tại.
+Queues and streams can retry, replay, batch, or retain backlogs after rollback; switching an alias does not reverse running invocations, checkpoints, or side effects. Design idempotency, DLQs, and reconciliation before releasing. Use weighted routing for HTTP if supported by the platform; for queues/streams, control ownership, ordering, and duplicates before running parallel consumers. Promote or roll back only when the function, config, secrets, trigger, and event contract are all compatible with the current data state.

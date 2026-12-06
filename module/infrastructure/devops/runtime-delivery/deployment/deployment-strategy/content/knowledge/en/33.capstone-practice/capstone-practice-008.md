@@ -1,16 +1,16 @@
-# Thực hiện thay đổi schema theo expand-migrate-contract
+# Executing Schema Changes Using Expand-Migrate-Contract
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, thay đổi database schema thường diễn ra cùng lúc với thay đổi ứng dụng. Nếu deploy binary mới trước khi schema sẵn sàng, ứng dụng có thể lỗi; nếu đổi schema trước khi mọi binary cũ ngừng sử dụng schema cũ, phiên bản đang phục vụ có thể lỗi hoặc ghi sai dữ liệu. Một lần đổi tên/xóa column đơn giản trên migration file vì vậy có thể biến thành downtime hoặc incident production.
+In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, database schema changes frequently occur alongside application changes. Deploying a new binary before the schema is ready breaks the app; changing the schema before all old binaries stop using the old schema breaks the serving version or corrupts writes. A seemingly simple column rename or drop in a migration file can therefore turn into production downtime or an outage.
 
-Mô hình **expand-migrate-contract** chia thay đổi thành các bước tương thích có thể triển khai độc lập. Trước tiên mở rộng schema để old và new code cùng tồn tại; tiếp theo chuyển đổi/backfill dữ liệu và chuyển ứng dụng sang cấu trúc mới; cuối cùng chỉ loại bỏ cấu trúc cũ khi không còn binary, worker, consumer, job hay quy trình rollback nào cần nó. Mục tiêu là tạo một khoảng thời gian mà các phiên bản có thể chạy đồng thời, từ đó dùng Rolling Update, Blue-Green hoặc Canary với rủi ro thấp hơn.
+The **expand-migrate-contract** pattern breaks changes into independently deployable compatible steps. First, expand the schema so old and new code coexist; next, backfill/migrate data and transition the application to the new structure; finally, drop the old structure only once no binary, worker, consumer, job, or rollback path requires it. The goal is creating a window where versions run concurrently, enabling Rolling Update, Blue-Green, or Canary with lower risk.
 
-Bài capstone này xây dựng một release end-to-end cho Orders API: đổi tên cột `orders.total_cents` thành `orders.amount_minor` nhưng giữ nguyên ý nghĩa “đơn vị tiền nhỏ nhất”. Người học thiết kế compatibility matrix, thêm schema mới, phát hành bridge version dual-write, backfill theo batch, xác minh dữ liệu, chuyển read path, ngừng ghi cột cũ, contract schema, theo dõi rollout trên Kubernetes và chuẩn bị rollback ở từng checkpoint.
+This capstone builds an end-to-end release for Orders API: renaming `orders.total_cents` to `orders.amount_minor` while preserving the meaning "minor currency units." Learners design a compatibility matrix, add the new schema, deploy a dual-writing bridge version, run batched backfills, verify data, switch the read path, stop writing the old column, contract the schema, monitor the Kubernetes rollout, and prepare rollback at every checkpoint.
 
-## 1. Bài toán và mục tiêu capstone
+## 1. Capstone Problem and Objectives
 
-### 1.1. Trạng thái ban đầu
+### 1.1. Initial State
 
-Orders API hiện có schema:
+Orders API currently has the schema:
 
 ```sql
 CREATE TABLE orders (
@@ -24,88 +24,88 @@ CREATE TABLE orders (
 );
 ```
 
-Phiên bản `orders-api:v1` đọc và ghi `total_cents`. Phiên bản mới cần dùng tên `amount_minor` để diễn đạt rằng giá trị là đơn vị tiền nhỏ nhất của currency, không nhất thiết là cent đối với mọi loại tiền. Trong capstone này, giá trị số và semantics không đổi; chỉ đổi tên column và tên field trong code/API nội bộ.
+Version `orders-api:v1` reads and writes `total_cents`. The new version should use `amount_minor` to express that values represent each currency's smallest minor unit rather than cents for all currencies. In this capstone, numeric values and semantics remain identical; only the column name and internal code/API field names change.
 
-Giả định vận hành:
+Operational assumptions:
 
-- API và background worker có thể chạy nhiều replica.
-- Kubernetes Deployment dùng Rolling Update.
-- Database là PostgreSQL hoặc hệ quản trị có transaction/DDL semantics tương đương; câu lệnh cụ thể phải điều chỉnh theo engine.
-- Bảng orders có thể lớn, vì vậy backfill cần chia batch và có thể resume.
-- Có một khoảng thời gian old và new application version cùng chạy trong quá trình rollout.
-- Không được làm mất hoặc thay đổi giá trị tiền.
+- API and background workers can run multiple replicas.
+- Kubernetes Deployment uses Rolling Update.
+- The database is PostgreSQL or an engine with equivalent transaction/DDL semantics; exact SQL must adapt to the engine.
+- The `orders` table may be large, so backfill must be batched and resumable.
+- Old and new application versions coexist for a period during rollout.
+- Monetary values must never be lost or altered.
 
-### 1.2. Kết quả cần đạt
+### 1.2. Required Outcomes
 
-Sau capstone, người học có thể:
+After this capstone, learners can:
 
-1. Giải thích vì sao rename/drop column trực tiếp không tương thích với rolling deployment.
-2. Thiết kế schema mở rộng để old/new code cùng hoạt động.
-3. Viết bridge version đọc cấu trúc cũ và dual-write hai column.
-4. Chạy backfill idempotent theo batch, có checkpoint và rate limit.
-5. Đo và xác minh dữ liệu cũ/mới nhất quán trước khi đổi read path.
-6. Chuyển read path sang column mới mà vẫn giữ khả năng rollback ứng dụng.
-7. Chỉ contract khi mọi consumer cũ đã ngừng sử dụng column cũ.
-8. Kết hợp health check, observability, traffic rollout và rollback trên Kubernetes/cloud.
+1. Explain why direct column renames or drops are incompatible with rolling deployments.
+2. Design an expanded schema allowing old and new code to work together.
+3. Write a bridge version that reads the old structure and dual-writes both columns.
+4. Execute idempotent, batched, checkpointed, and rate-limited backfills.
+5. Measure and verify consistency between old and new data before switching reads.
+6. Switch the read path to the new column while preserving application rollback capability.
+7. Contract only once all old consumers stop using the old column.
+8. Integrate health checks, observability, traffic rollout, and rollback on Kubernetes/cloud.
 
-## 2. Vì sao đổi schema trực tiếp nguy hiểm?
+## 2. Why Direct Schema Changes Are Dangerous
 
-Giả sử chạy ngay:
+Suppose you immediately run:
 
 ```sql
 ALTER TABLE orders RENAME COLUMN total_cents TO amount_minor;
 ```
 
-Sau câu lệnh này, `orders-api:v1` vẫn truy vấn `total_cents` và sẽ lỗi. Nếu rollout còn Pod v1, một phần traffic có thể thất bại. Nếu đổi binary v2 trước, v2 lại lỗi khi column mới chưa tồn tại. Với Rolling Update, cả hai thứ tự đều tạo ra một thời điểm có một phiên bản không tương thích với schema.
+After this statement, `orders-api:v1` still queries `total_cents` and fails. While v1 Pods remain during rollout, a slice of traffic fails. If you deploy binary v2 first, v2 fails before the new column exists. Under Rolling Update, either order creates a window where one active version is incompatible with the schema.
 
-Một migration destructive tương tự là:
+A similarly destructive migration is:
 
 ```sql
 ALTER TABLE orders DROP COLUMN total_cents;
 ```
 
-Khi column bị xóa, rollback binary về v1 không khôi phục column hay dữ liệu đã xóa. `kubectl rollout undo` chỉ phục hồi Pod template, không hoàn tác database migration.
+Once dropped, rolling back the binary to v1 does not restore the column or deleted data. `kubectl rollout undo` only reverts the Pod template; it does not undo database migrations.
 
-### 2.1. Compatibility matrix
+### 2.1. Compatibility Matrix
 
-Trước khi triển khai, lập ma trận giữa application version và schema version:
+Before deploying, build a matrix pairing application versions with schema states:
 
-| Application | Schema cũ chỉ có `total_cents` | Schema mở rộng có cả hai | Schema contract chỉ có `amount_minor` |
+| Application | Old schema (`total_cents` only) | Expanded schema (both columns) | Contracted schema (`amount_minor` only) |
 |---|---:|---:|---:|
-| v1: chỉ đọc/ghi `total_cents` | Pass | Pass | Fail |
-| v2: bridge dual-write, đọc `total_cents` | Fail vì column mới chưa tồn tại để ghi | Pass | Fail vì vẫn ghi cột cũ |
-| v3: đọc `amount_minor`, vẫn dual-write cột cũ | Fail vì column mới chưa tồn tại | Pass | Fail vì vẫn ghi cột cũ |
-| v4: chỉ đọc/ghi `amount_minor` | Fail vì column mới chưa tồn tại | Pass | Pass |
+| v1: reads/writes `total_cents` only | Pass | Pass | Fail |
+| v2: bridge dual-write, reads `total_cents` | Fail (new column missing for writes) | Pass | Fail (still writes old column) |
+| v3: reads `amount_minor`, still dual-writes old column | Fail (new column missing) | Pass | Fail (still writes old column) |
+| v4: reads/writes `amount_minor` only | Fail (new column missing) | Pass | Pass |
 
-Ma trận là hợp đồng triển khai. Mỗi lần đổi schema hoặc binary phải xác định rõ tổ hợp nào được phép tồn tại đồng thời. Nếu không có giai đoạn schema tương thích, không được giả định Rolling Update/Canary sẽ an toàn.
+The matrix serves as a deployment contract. Every schema or binary change must declare which combinations are permitted to coexist. Without a compatible transitional state, never assume Rolling Update or Canary will be safe.
 
-## 3. Ba pha expand-migrate-contract
+## 3. Three Phases: Expand-Migrate-Contract
 
 ```mermaid
 flowchart TD
-    A[Schema cũ: total_cents] --> B[EXPAND: thêm amount_minor nullable]
-    B --> C[Deploy bridge: dual-write, đọc tương thích]
-    C --> D[MIGRATE: backfill theo batch]
-    D --> E[Validate: null, mismatch, aggregate, sample]
-    E --> F[Switch read path sang amount_minor]
-    F --> G[Stop old writers, theo dõi rollback window]
-    G --> H[CONTRACT: bỏ code cũ và drop total_cents]
-    H --> I[Schema mới: amount_minor]
+    A[Old schema: total_cents] --> B[EXPAND: add nullable amount_minor]
+    B --> C[Deploy bridge: dual-write, compatible reads]
+    C --> D[MIGRATE: batched backfill]
+    D --> E[Validate: nulls, mismatches, aggregates, samples]
+    E --> F[Switch read path to amount_minor]
+    F --> G[Stop old writers, observe rollback window]
+    G --> H[CONTRACT: remove old code and drop total_cents]
+    H --> I[New schema: amount_minor]
 ```
 
-| Pha | Schema | Ứng dụng | Điều kiện kết thúc |
+| Phase | Schema | Application | Exit Criteria |
 |---|---|---|---|
-| Expand | Thêm cấu trúc mới, giữ nguyên cấu trúc cũ | Deploy code tương thích old/new | Old và bridge version cùng chạy không lỗi |
-| Migrate | Hai cấu trúc cùng tồn tại | Dual-write, backfill, validate, chuyển read path | Dữ liệu mới đầy đủ và không còn consumer phụ thuộc cũ sau cutover |
-| Contract | Loại cấu trúc cũ sau khi hết phụ thuộc | Chỉ code mới còn hoạt động | Không còn binary/query/job cần schema cũ; rollback plan đã chuyển sang forward recovery |
+| Expand | Add new structure, preserve old structure | Deploy old/new-compatible code | Old and bridge versions run concurrently without error |
+| Migrate | Both structures coexist | Dual-write, backfill, validate, switch reads | New data complete; zero consumers depend on old structure after cutover |
+| Contract | Drop old structure once dependencies end | Only new code active | Zero binaries/queries/jobs need old schema; rollback plan shifts to forward recovery |
 
-Ba pha có thể trải qua nhiều release. Không nhất thiết phải thêm column, backfill, switch read và drop column trong cùng một deployment. Tách chúng giúp mỗi bước có thể quan sát, dừng và phục hồi độc lập.
+The three phases can span multiple releases. Adding the column, backfilling, switching reads, and dropping the column do not belong in a single deployment. Separating them allows each step to be observed, paused, and recovered independently.
 
-## 4. Pha Expand: mở rộng schema nhưng giữ tương thích
+## 4. Expand Phase: Extending Schema While Preserving Compatibility
 
-### 4.1. Thêm column mới trước khi deploy code mới
+### 4.1. Adding the New Column Before Deploying New Code
 
-Với PostgreSQL, thêm nullable column không có default thường là thao tác metadata nhanh trên các phiên bản hiện đại, nhưng vẫn cần lock để cập nhật catalog và có thể chờ transaction dài. Luôn kiểm tra phiên bản database, lock timeout và hành vi của managed service.
+In PostgreSQL, adding a nullable column without a default is typically a fast metadata operation on modern versions, yet still requires catalog locks and can queue behind long-running transactions. Always verify database version, lock timeouts, and managed-service behavior.
 
 ```sql
 -- Migration E001: expand
@@ -115,9 +115,9 @@ ALTER TABLE orders
     ADD COLUMN amount_minor BIGINT NULL;
 ```
 
-Không xóa hoặc rename `total_cents` ở pha này. Old version vẫn đọc/ghi column cũ. Column mới nullable để row cũ chưa backfill vẫn hợp lệ.
+Do not drop or rename `total_cents` in this phase. Old versions continue reading and writing the old column. Making the new column nullable keeps existing unbackfilled rows valid.
 
-Nếu cần index cho query mới, tạo index theo khả năng online của database. Với PostgreSQL, `CREATE INDEX CONCURRENTLY` không được chạy bên trong transaction block thông thường; migration tool phải hỗ trợ cách chạy riêng và xử lý trạng thái index invalid khi thất bại.
+If an index is needed for new queries, create it using the database's online indexing mechanism. In PostgreSQL, `CREATE INDEX CONCURRENTLY` cannot run inside a standard transaction block; migration tooling must handle standalone execution and invalid-index cleanup on failure.
 
 ```sql
 CREATE INDEX CONCURRENTLY IF NOT EXISTS
@@ -125,9 +125,9 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS
 ON orders (amount_minor);
 ```
 
-Không thêm `NOT NULL` ngay khi column mới còn trống. Ràng buộc này chỉ được áp dụng sau backfill và validation.
+Do not apply `NOT NULL` immediately while the new column is still empty. Enforce that constraint only after backfill and validation.
 
-### 4.2. Kiểm tra schema sau Expand
+### 4.2. Verifying Schema After Expand
 
 ```sql
 SELECT column_name, data_type, is_nullable
@@ -137,33 +137,33 @@ WHERE table_name = 'orders'
 ORDER BY column_name;
 ```
 
-Gate Expand chỉ pass khi:
+Expand gate passes only when:
 
-- Cả hai column tồn tại với kiểu dữ liệu dự kiến.
-- `total_cents` và constraint cũ chưa bị thay đổi.
-- Old application version vẫn chạy được.
-- DDL không gây lock kéo dài hoặc latency spike ngoài ngưỡng.
-- Backup/restore và migration record được lưu.
+- Both columns exist with expected data types.
+- `total_cents` and legacy constraints are unaltered.
+- The old application version continues running cleanly.
+- DDL caused no extended locks or out-of-threshold latency spikes.
+- Backup/restore and migration records are saved.
 
-### 4.3. Không để schema mới xuất hiện trước code có thể xử lý nó?
+### 4.3. Could New Columns Break Existing Code?
 
-Schema additive thường an toàn với old code nếu old code không dùng `SELECT *` để deserialize vào cấu trúc cứng, không phụ thuộc số cột cố định và không có trigger/view gây thay đổi semantics. Kiểm tra ORM mapping, stored procedure, view, ETL, report, admin tool và query raw trước khi coi việc thêm column là tương thích.
+Additive schemas are usually safe for old code provided old code does not use `SELECT *` into rigid structs, rely on fixed column counts, or have triggers/views that shift semantics. Audit ORM mappings, stored procedures, views, ETLs, reports, admin tools, and raw queries before assuming column addition is harmless.
 
-## 5. Deploy bridge version: tương thích hai schema
+## 5. Deploying the Bridge Version: Dual-Schema Compatibility
 
-Bridge version là phiên bản trung gian cho phép chuyển đổi an toàn. Nó phải chạy được khi column mới chưa có dữ liệu và duy trì tính nhất quán giữa hai column.
+The bridge version enables safe transition. It must operate when the new column lacks historical data and maintain consistency across both columns.
 
-### 5.1. Quy tắc read/write của bridge
+### 5.1. Bridge Read/Write Rules
 
-Trong giai đoạn đầu:
+During the initial stage:
 
-- Read path vẫn lấy `total_cents` làm nguồn chính.
-- Mỗi write transaction cập nhật đồng thời `total_cents` và `amount_minor`.
-- Nếu đọc `amount_minor` để so sánh, không được coi giá trị NULL là 0.
-- Không để hai giá trị được tính độc lập từ hai nguồn khác nhau.
-- Dual-write phải nằm trong cùng transaction database nếu cả hai column cùng database.
+- Read path continues using `total_cents` as the primary source.
+- Every write transaction updates `total_cents` and `amount_minor` together.
+- When reading `amount_minor` for comparison, never coerce `NULL` to `0`.
+- Never compute the two values independently from separate sources.
+- Dual-write must occur within the same database transaction when both columns reside in the same database.
 
-Ví dụ SQL:
+SQL examples:
 
 ```sql
 INSERT INTO orders (
@@ -180,9 +180,9 @@ SET total_cents = :amount_minor,
 WHERE id = :id;
 ```
 
-Không triển khai dual-write bằng hai transaction độc lập hoặc hai lời gọi service không có atomicity. Nếu ghi column cũ thành công nhưng ghi column mới thất bại, dữ liệu sẽ lệch. Với hai database khác nhau, cần outbox/CDC hoặc một quy trình đồng bộ có khả năng retry và reconciliation; không giả định distributed transaction tự tồn tại.
+Never implement dual-write as two separate transactions or two non-atomic service calls. If updating the old column succeeds while the new column fails, data diverges. Across separate databases, use outbox/CDC or a retryable reconciliation workflow; never assume distributed transactions exist automatically.
 
-### 5.2. Pseudocode bridge application
+### 5.2. Bridge Application Pseudocode
 
 ```typescript
 type OrderRow = {
@@ -206,46 +206,46 @@ async function createOrder(input: CreateOrderInput) {
 }
 
 function readAmount(row: OrderRow): bigint {
-  // Trong bridge release, column cũ vẫn là nguồn authoritative.
+  // During the bridge release, the old column remains authoritative.
   return row.total_cents;
 }
 ```
 
-Đoạn code minh họa semantics. Cần dùng transaction API, bigint serialization và error handling đúng với ngôn ngữ/framework của dịch vụ. Tránh chuyển số tiền qua JavaScript `number` nếu giá trị có thể vượt giới hạn integer chính xác; dùng integer/bigint hoặc decimal type phù hợp.
+This snippet illustrates semantics. Use transaction APIs, bigint serialization, and error handling suited to your service's language/framework. Avoid passing monetary amounts through JavaScript `number` if values can exceed exact integer bounds; use integer/bigint or decimal types.
 
-### 5.3. Rolling Update bridge version
+### 5.3. Rolling Update of the Bridge Version
 
-Trong lúc v1 và bridge v2 cùng tồn tại, v1 chỉ ghi `total_cents`, bridge v2 ghi cả hai. Vì vậy **chưa được chạy backfill cuối cùng** trong khi còn v1 writer hoạt động: v1 có thể cập nhật `total_cents` sau khi row đã được backfill, làm `amount_minor` cũ hơn.
+While v1 and bridge v2 coexist, v1 writes only `total_cents` whereas bridge v2 writes both. Therefore, **never run the final backfill** while any v1 writer remains active: v1 could update `total_cents` after a row was backfilled, leaving `amount_minor` stale.
 
-Trình tự an toàn:
+Safe sequence:
 
 1. Expand schema.
-2. Deploy bridge v2 bằng Rolling Update.
-3. Chờ tất cả API Pod v1 biến mất và v2 Available.
-4. Kiểm tra worker, CronJob, admin tool và consumer cũng đã chuyển sang code dual-write.
-5. Xác minh không còn writer chỉ ghi column cũ.
-6. Sau đó mới bắt đầu backfill.
+2. Deploy bridge v2 via Rolling Update.
+3. Wait for all v1 API Pods to terminate and v2 to become Available.
+4. Confirm workers, CronJobs, admin tools, and consumers also shifted to dual-write code.
+5. Verify zero writers remain that update only the old column.
+6. Only then start the backfill.
 
-Nếu không thể loại bỏ old writer ngay, cần cơ chế đồng bộ trong database như trigger/CDC hoặc một reconciliation liên tục được thiết kế rõ ràng. Không chạy backfill một lần rồi giả định dữ liệu sẽ không bị ghi lệch.
+If old writers cannot be eliminated immediately, use database-level synchronization such as triggers/CDC or an explicit continuous reconciliation process. Never run a one-shot backfill and assume data cannot drift afterward.
 
-## 6. Pha Migrate: backfill dữ liệu an toàn theo batch
+## 6. Migrate Phase: Safe Batched Backfill
 
-### 6.1. Nguyên tắc backfill
+### 6.1. Backfill Principles
 
-Backfill phải:
+Backfill must be:
 
-- Idempotent: chạy lại không làm thay đổi kết quả đúng.
-- Có batch size giới hạn để tránh transaction/lock quá lớn.
-- Có checkpoint để resume sau restart.
-- Có rate limit/throttle để không làm cạn I/O hoặc ảnh hưởng traffic.
-- Có metric tiến độ, số row xử lý, số row lỗi và thời gian mỗi batch.
-- Không ghi đè dữ liệu mới hơn do application dual-write tạo ra.
-- Có thể pause/resume mà không cần reset toàn bộ migration.
+- Idempotent: rerunning does not corrupt valid results.
+- Bounded in batch size to avoid large transactions/locks.
+- Checkpointed to resume cleanly after restarts.
+- Rate-limited/throttled to avoid exhausting I/O or impacting live traffic.
+- Instrumented with progress, processed rows, error counts, and batch duration.
+- Non-destructive toward fresher data written by application dual-writes.
+- Pausable and resumable without restarting from scratch.
 
-Với capstone, `amount_minor` là bản sao cùng giá trị của `total_cents`. Câu lệnh backfill chỉ cập nhật row mới chưa có giá trị:
+In this capstone, `amount_minor` mirrors `total_cents` identically. The backfill statement updates only rows missing the new value:
 
 ```sql
--- Ví dụ một batch theo khoảng primary key
+-- Example batch over a primary key range
 UPDATE orders
 SET amount_minor = total_cents
 WHERE id > :last_id
@@ -253,13 +253,13 @@ WHERE id > :last_id
   AND amount_minor IS NULL;
 ```
 
-Điều kiện `amount_minor IS NULL` giúp không ghi đè giá trị đã được bridge application dual-write. Mỗi batch commit riêng. Checkpoint `last_id` chỉ được cập nhật sau khi batch commit thành công.
+The `amount_minor IS NULL` predicate avoids overwriting values already dual-written by the bridge application. Commit each batch separately. Update checkpoint `last_id` only after the batch transaction commits.
 
-### 6.2. Tránh OFFSET cho bảng lớn
+### 6.2. Avoid `OFFSET` on Large Tables
 
-Phân trang bằng `OFFSET` có thể ngày càng tốn kém khi offset tăng và dễ bỏ sót/đếm lặp nếu tập dữ liệu thay đổi. Ưu tiên keyset/range theo primary key ổn định hoặc chiến lược partition phù hợp.
+`OFFSET` pagination grows slower as offsets increase and can skip or double-count rows under concurrent mutations. Prefer keyset/range pagination on a stable primary key or an appropriate partitioning scheme.
 
-Ví dụ chọn batch tiếp theo:
+Example next-batch selection:
 
 ```sql
 SELECT id
@@ -269,9 +269,9 @@ ORDER BY id
 LIMIT :batch_size;
 ```
 
-Sau khi lấy được `batch_end_id`, chạy update trong transaction riêng. Nếu có nhiều migration worker, cần lock/lease để tránh cùng xử lý một range; hoặc chia range tường minh cho từng worker.
+After obtaining `batch_end_id`, run the update in a separate transaction. With multiple migration workers, use locks/leases to avoid overlapping ranges, or partition key ranges explicitly per worker.
 
-### 6.3. Pseudocode backfill worker
+### 6.3. Backfill Worker Pseudocode
 
 ```python
 while True:
@@ -311,9 +311,9 @@ while True:
     rate_limiter.wait_if_needed()
 ```
 
-Đây là pseudocode; truy vấn `SELECT` cần trả về `MAX(id)` của batch thực tế, không chỉ một row đầu tiên. Checkpoint và update phải commit atomically hoặc có cơ chế resume an toàn. Nếu process chết sau update nhưng trước checkpoint, chạy lại batch phải an toàn nhờ điều kiện idempotent. Nếu checkpoint commit trước update, có thể bỏ sót dữ liệu; không được sắp thứ tự như vậy.
+This is pseudocode; the `SELECT` query may return `MAX(id)` directly rather than fetching every ID. Checkpoint saves and updates should commit atomically or support safe recovery. If the process crashes after the update but before saving the checkpoint, rerunning the batch remains safe due to idempotency. Committing the checkpoint before the update risks skipping rows—never invert that order.
 
-Một cách SQL đầy đủ hơn để lấy biên batch:
+A tighter SQL pattern to fetch the batch boundary:
 
 ```sql
 SELECT MAX(id) AS batch_end_id
@@ -326,26 +326,26 @@ FROM (
 ) AS next_batch;
 ```
 
-Nếu `batch_end_id` là NULL, không còn row trong phạm vi scan. Worker cần ghi trạng thái `BACKFILL_COMPLETE` nhưng vẫn phải chạy validation và reconciliation trước khi coi pha Migrate hoàn tất.
+When `batch_end_id` is NULL, no rows remain in the scan range. The worker records `BACKFILL_COMPLETE` yet still requires validation and reconciliation before considering the Migrate phase done.
 
-### 6.4. Kiểm soát tải trong backfill
+### 6.4. Load Control During Backfill
 
-Theo dõi:
+Monitor:
 
-- Batch duration và rows/second.
-- Database CPU, IOPS, buffer/cache hit và replication lag.
-- Lock wait, deadlock, long-running transaction.
-- API p95/p99 latency và error rate.
-- Connection pool usage và queue depth.
-- WAL generation/replica apply lag nếu dùng replication.
+- Batch duration and rows/second.
+- Database CPU, IOPS, buffer/cache hits, and replication lag.
+- Lock waits, deadlocks, and long-running transactions.
+- API p95/p99 latency and error rate.
+- Connection pool usage and queue depth.
+- WAL generation/replica apply lag if replication is active.
 
-Giảm batch size hoặc tốc độ khi database saturation hoặc API latency vượt ngưỡng. Pause backfill khi replication lag, lock wait hoặc error budget chạm hard threshold. Không tăng worker song song chỉ để hoàn tất nhanh nếu database đã bão hòa.
+Shrink batch size or throttle speed if database saturation or API latency breaches thresholds. Pause backfill if replication lag, lock waits, or error budgets cross hard thresholds. Never add parallel workers just to finish faster when the database is already saturated.
 
-## 7. Validation: chứng minh dữ liệu mới đúng
+## 7. Validation: Proving the New Data Is Accurate
 
-Không chuyển read path chỉ vì backfill job báo hoàn tất. Cần kiểm tra tính đầy đủ và tính đúng.
+Never switch the read path simply because the backfill job exited cleanly. Verify both completeness and correctness.
 
-### 7.1. Kiểm tra NULL và mismatch
+### 7.1. Checking Nulls and Mismatches
 
 ```sql
 SELECT
@@ -357,9 +357,9 @@ SELECT
 FROM orders;
 ```
 
-Kết quả kỳ vọng: `missing_new_value = 0`, `mismatched_values = 0`. Với bảng rất lớn, truy vấn full scan có thể nặng; chạy trên replica phù hợp, theo partition hoặc theo range, đồng thời đo tác động. Có thể dùng sampled validation trong lúc chạy nhưng cần phép kiểm tra đầy đủ hoặc bằng chứng tương đương trước contract.
+Expected result: `missing_new_value = 0`, `mismatched_values = 0`. On very large tables, full scans are heavy; run on an appropriate replica, partition, or range while measuring impact. Sampled validation may be used mid-run, yet full verification or equivalent proof is needed before contract.
 
-### 7.2. Kiểm tra aggregate và business invariant
+### 7.2. Checking Aggregates and Business Invariants
 
 ```sql
 SELECT
@@ -372,11 +372,11 @@ GROUP BY currency
 ORDER BY currency;
 ```
 
-So sánh aggregate theo currency, trạng thái, ngày hoặc partition. Kiểm tra các invariant như tổng đơn hàng, số lượng đơn, giá trị âm/ngoài miền, null và duplicate. Vì capstone giữ nguyên đơn vị tiền nhỏ nhất, `old_total` và `new_total` phải bằng nhau theo từng currency.
+Compare aggregates by currency, status, date, or partition. Check invariants such as order totals, counts, out-of-range/negative values, nulls, and duplicates. Because the capstone keeps minor units unchanged, `old_total` and `new_total` must match for every currency.
 
-### 7.3. Shadow read và mismatch telemetry
+### 7.3. Shadow Reads and Mismatch Telemetry
 
-Trước khi đổi read path, bridge version có thể đọc cả hai column và tiếp tục trả kết quả từ column cũ, đồng thời ghi metric khi hai giá trị khác nhau:
+Before switching the read path, the bridge version can read both columns, continue returning the old column, and emit a metric whenever values diverge:
 
 ```typescript
 const legacyValue = row.total_cents;
@@ -389,26 +389,26 @@ if (newValue === null || newValue !== legacyValue) {
   });
 }
 
-return legacyValue; // Chưa switch source of truth ở bước này.
+return legacyValue; // Do not switch source of truth at this step.
 ```
 
-Không log toàn bộ record hoặc thông tin khách hàng khi mismatch. Ghi order ID đã hash/tokenize hoặc partition/range và trace ID theo chính sách dữ liệu để điều tra. Đặt alert khi mismatch count lớn hơn 0 sau khi backfill được đánh dấu hoàn tất.
+Never log full records or customer data on mismatch. Log hashed/tokenized order IDs or partition/range plus trace IDs per data policy for investigation. Alert whenever mismatch count exceeds 0 after backfill completion.
 
-### 7.4. Gate validation
+### 7.4. Validation Gate
 
-Chỉ chuyển sang read path mới khi:
+Switch to the new read path only when:
 
-- Backfill đã quét toàn bộ phạm vi dữ liệu mục tiêu.
-- Không còn row thiếu `amount_minor`.
-- Không có mismatch chưa được giải thích.
-- Aggregate và business invariant khớp.
-- Replication lag ở mức cho phép.
-- Shadow read chạy đủ thời gian và đủ mẫu.
-- Không còn old writer chỉ ghi `total_cents`.
+- Backfill scanned the entire target data scope.
+- Zero rows lack `amount_minor`.
+- Zero unexplained mismatches exist.
+- Aggregates and business invariants match.
+- Replication lag stays within bounds.
+- Shadow reads ran long enough with sufficient samples.
+- Zero legacy writers write solely to `total_cents`.
 
-## 8. Chuyển read path sang schema mới
+## 8. Switching the Read Path to the New Schema
 
-Sau validation, phát hành version v3 đọc `amount_minor` làm nguồn chính. Trong giai đoạn giữ khả năng rollback ứng dụng, v3 vẫn dual-write cả hai column:
+After validation, release v3 reading `amount_minor` as the primary source. While retaining application rollback capability, v3 continues dual-writing both columns:
 
 ```typescript
 function readAmount(row: OrderRow): bigint {
@@ -429,41 +429,41 @@ async function updateOrderAmount(id: bigint, amountMinor: bigint) {
 }
 ```
 
-Ở đây column mới trở thành read source of truth, nhưng old column vẫn được cập nhật để binary cũ có thể chạy lại trong rollback window. Giữ dual-write thêm một thời gian có chủ đích; đừng bỏ old column ngay sau khi lần đầu switch read.
+Here the new column becomes the read source of truth, while the old column remains updated so old binaries can still run during the rollback window. Maintain dual-writes deliberately for a stabilization window; never drop the old column immediately after the first read switch.
 
-### 8.1. Canary hoặc Rolling Update cho read switch
+### 8.1. Canary or Rolling Update for Read Switch
 
-Vì schema đã mở rộng và cả hai column cùng tồn tại, có thể dùng Canary để mở dần v3 hoặc Rolling Update nếu các điều kiện tương thích đã được chứng minh. Theo dõi:
+Because the schema is expanded and both columns coexist, you can use Canary to ramp v3 gradually or Rolling Update once compatibility is proven. Monitor:
 
-- Error rate/timeout theo executed version.
-- p95/p99 latency và database query plan.
-- Mismatch giữa read result mới và shadow result cũ.
-- Tỷ lệ row thiếu giá trị mới.
-- Transaction rollback, deadlock và connection pool.
-- Business outcome: order total, invoice, refund và reconciliation.
+- Error rate/timeouts by executing version.
+- p95/p99 latency and database query plans.
+- Mismatches between new reads and legacy shadow values.
+- Rate of rows missing the new value.
+- Transaction rollbacks, deadlocks, and connection pools.
+- Business outcomes: order totals, invoices, refunds, and reconciliation.
 
-Không dùng một metric toàn service để promote nếu một route hoặc caller group quan trọng đang có mismatch. Khi Canary gặp lỗi, giảm weight/rollback binary về bridge v2; schema mở rộng vẫn được giữ nên không cần drop column hay restore database chỉ để quay lại ứng dụng bridge.
+Never promote on a single service-wide metric if a critical route or caller group exhibits mismatches. If Canary fails, drop weight or roll back to bridge v2; the expanded schema stays intact, avoiding column drops or database restores just to revert to the bridge app.
 
-## 9. Pha Contract: loại bỏ cấu trúc cũ đúng thời điểm
+## 9. Contract Phase: Removing Old Structures at the Right Time
 
-Contract là bước phá vỡ tương thích có chủ đích. Chỉ thực hiện khi không còn thành phần nào cần `total_cents`.
+Contract is an intentional compatibility-breaking step. Execute it only when nothing depends on `total_cents`.
 
-### 9.1. Điều kiện trước Contract
+### 9.1. Pre-Contract Prerequisites
 
-- Mọi API Pod, worker, CronJob, consumer và admin tool đã dùng `amount_minor`.
-- Không còn query, view, stored procedure, report, ETL hoặc dashboard tham chiếu `total_cents`.
-- Không còn binary cần rollback về version chỉ đọc/ghi `total_cents`.
-- Dual-write đã được tắt theo release riêng và đã quan sát ổn định.
-- Database audit/query telemetry không còn truy cập column cũ trong cửa sổ quan sát đủ dài.
-- Backup/PITR và restore plan được xác nhận.
-- Consumer/event schema đã được chuyển nếu tên field được phát ra ngoài database.
-- Owner chấp nhận rằng rollback sau contract cần forward migration/restore, không chỉ đổi image.
+- All API Pods, workers, CronJobs, consumers, and admin tools use `amount_minor`.
+- Zero queries, views, stored procedures, reports, ETLs, or dashboards reference `total_cents`.
+- No binary needs rollback to a version reading/writing `total_cents` exclusively.
+- Dual-write was disabled in a separate release and observed stably.
+- Database audit/query telemetry shows zero accesses to the old column over a sufficiently long window.
+- Backup/PITR and restore plans are verified.
+- Consumer/event schemas migrated if the field name is emitted outside the database.
+- Owner accepts that post-contract rollback requires forward migration/restore rather than a simple image revert.
 
-### 9.2. Ngừng dual-write trước khi drop column
+### 9.2. Stopping Dual-Write Before Dropping the Column
 
-Phát hành v4 chỉ đọc/ghi `amount_minor`. Trong giai đoạn này, `total_cents` vẫn tồn tại nhưng không còn được ứng dụng cập nhật. Quan sát thêm một rollback window. Nếu v4 có lỗi, có thể quay về v3 vì v3 đọc `amount_minor`; không quay trực tiếp về bridge v2/v1 đọc `total_cents` sau khi v4 đã ghi dữ liệu mới, trừ khi đã chạy và xác minh reverse-sync từ `amount_minor` sang `total_cents`.
+Release v4 reading/writing `amount_minor` exclusively. During this period, `total_cents` still exists in the table without application updates. Observe an additional rollback window. If v4 fails, you can revert to v3 because v3 reads `amount_minor`; do not revert directly to bridge v2 or v1 (which read `total_cents`) after v4 has written new data unless you first run and verify a reverse-sync from `amount_minor` to `total_cents`.
 
-Khi đã hết rollback window và xác nhận không còn phụ thuộc, chạy migration Contract:
+Once the rollback window ends and zero dependencies are confirmed, run the Contract migration:
 
 ```sql
 -- Migration C001: contract
@@ -473,27 +473,27 @@ ALTER TABLE orders
     DROP COLUMN total_cents;
 ```
 
-DDL có thể cần lock và tác động đến table phụ thuộc; kiểm tra view, trigger, generated column, index, stored procedure và query trước khi chạy. Với PostgreSQL, `DROP COLUMN` thường thay đổi metadata nhưng có thể chờ lock; không coi là luôn tức thời trong mọi tình huống.
+DDL may acquire locks and affect dependent objects; audit views, triggers, generated columns, indexes, stored procedures, and queries first. In PostgreSQL, `DROP COLUMN` mainly updates metadata yet can still wait on locks; never assume it is universally instantaneous.
 
-Nếu cần đặt `amount_minor NOT NULL`, làm sau khi đã xác minh không còn NULL và theo cách phù hợp engine. Với PostgreSQL có thể dùng constraint `CHECK (amount_minor IS NOT NULL) NOT VALID`, validate constraint rồi set `NOT NULL` tùy phiên bản và kế hoạch lock; phải rehearsal trên schema gần production.
+If `amount_minor` requires `NOT NULL`, apply it only after confirming zero NULLs and using engine-safe steps. In PostgreSQL, you can add `CHECK (amount_minor IS NOT NULL) NOT VALID`, validate the constraint, and then set `NOT NULL` depending on engine version and lock plan; rehearse on a production-like schema first.
 
-### 9.3. Contract là ranh giới rollback
+### 9.3. Contract Is the Rollback Boundary
 
-Sau khi drop `total_cents`, v1/v2/v3 không còn tương thích. Không dùng `kubectl rollout undo` về các image cũ. Rollback lúc này cần một trong các phương án:
+After dropping `total_cents`, v1/v2/v3 are no longer compatible. Never run `kubectl rollout undo` to those old images. Rollback now requires one of:
 
-- Roll-forward hotfix tương thích schema mới.
-- Khôi phục column cũ và backfill ngược từ `amount_minor` nếu semantics còn tương đương.
-- Restore snapshot/PITR nếu dữ liệu/schema bị hỏng và RPO cho phép.
+- Rolling forward a hotfix compatible with the new schema.
+- Recreating the old column and reverse-backfilling from `amount_minor` if semantics remain equivalent.
+- Restoring a snapshot/PITR if data/schema is corrupted and RPO permits.
 
-Với thay đổi chỉ đổi tên và giữ nguyên semantics như capstone, có thể tái tạo `total_cents` từ `amount_minor`; nhưng nếu migration thực tế thay đổi precision, currency semantics hoặc làm mất thông tin, phép chuyển ngược có thể không an toàn.
+For a pure rename preserving semantics like this capstone, `total_cents` can be reconstructed from `amount_minor`; however, if a real migration altered precision, currency semantics, or dropped information, reverse conversion may be unsafe.
 
-## 10. API và event schema cũng cần expand-migrate-contract
+## 10. API and Event Schemas Also Require Expand-Migrate-Contract
 
-Database không phải ranh giới duy nhất. Nếu API response hoặc event message đổi `totalCents` thành `amountMinor`, consumer cũ có thể lỗi dù database migration đúng.
+The database is not the only boundary. If an API response or event message renames `totalCents` to `amountMinor`, old consumers fail even when database migrations succeed.
 
-### 10.1. API response
+### 10.1. API Responses
 
-Một cách tương thích là thêm field mới trong khi giữ field cũ:
+A compatible approach adds the new field while retaining the old field:
 
 ```json
 {
@@ -504,25 +504,25 @@ Một cách tương thích là thêm field mới trong khi giữ field cũ:
 }
 ```
 
-Trong giai đoạn migrate, consumer mới đọc `amountMinor` nhưng server vẫn phát cả hai field. Theo dõi consumer version/usage nếu gateway hoặc client telemetry hỗ trợ. Contract field cũ sau khi client đã chuyển và hết deprecation window.
+During migration, new consumers read `amountMinor` while the server emits both fields. Track consumer versions/usage if gateway or client telemetry supports it. Contract the old field only after clients migrate and the deprecation window expires.
 
-### 10.2. Event/message
+### 10.2. Events/Messages
 
-Với event, thêm field mới và giữ field cũ trong schema version tương thích. Nếu consumer cũ không bỏ qua unknown field hoặc producer mới đổi semantics, dùng versioned topic/schema hoặc consumer-first rollout. Có thể cần:
+For events, add the new field while preserving the old field within a compatible schema version. If old consumers fail on unknown fields or new producers alter semantics, use versioned topics/schemas or a consumer-first rollout:
 
-1. Deploy consumer hiểu cả schema cũ và mới.
-2. Bật producer phát cả field cũ/mới hoặc publish schema version mới.
-3. Migrate consumer group và replay test.
-4. Xác nhận không còn consumer cũ.
-5. Ngừng field/topic cũ trong contract release.
+1. Deploy consumers understanding both old and new schemas.
+2. Enable producers emitting both fields or publishing the new schema version.
+3. Migrate consumer groups and test replays.
+4. Confirm zero old consumers remain.
+5. Retire the old field/topic in a contract release.
 
-Không xóa message cũ khỏi queue chỉ để hoàn tất migration. Message tồn đọng có thể được replay sau cutover; consumer mới phải xử lý được hoặc có kế hoạch transform.
+Never purge old messages from queues just to finish a migration. Backlogged messages may replay after cutover; new consumers must handle them or have a transformation plan.
 
-## 11. Kubernetes rollout và migration orchestration
+## 11. Kubernetes Rollout and Migration Orchestration
 
-### 11.1. Deployment bridge version
+### 11.1. Bridge Version Deployment
 
-Ví dụ Rolling Update cho bridge v2:
+Example Rolling Update for bridge v2:
 
 ```yaml
 apiVersion: apps/v1
@@ -581,11 +581,11 @@ spec:
               memory: 512Mi
 ```
 
-`maxUnavailable: 0` yêu cầu giữ đủ số Pod Available trong rollout; `maxSurge: 1` cho phép thêm một Pod tạm thời. Cần capacity headroom cho surge và kiểm tra scheduler/quota. Readiness phải đại diện khả năng phục vụ request; startup probe bảo vệ ứng dụng khởi động chậm. Không dùng liveness để kiểm tra mọi dependency bên ngoài.
+`maxUnavailable: 0` keeps full Available Pod count during rollout; `maxSurge: 1` permits one temporary extra Pod. Ensure capacity headroom for surge and verify scheduler/quotas. Readiness must reflect request-serving capability; startup probes protect slow-starting apps. Do not put every external dependency into liveness probes.
 
-### 11.2. Backfill chạy bằng Job riêng
+### 11.2. Running Backfill in a Separate Job
 
-Không chạy backfill lớn trong init container của mọi API Pod. Tạo Job hoặc workflow riêng để kiểm soát concurrency, checkpoint, retry, resource limit và quyền database. Ví dụ khái niệm:
+Never run large backfills inside init containers of every API Pod. Use a dedicated Job or workflow to control concurrency, checkpoints, retries, resource limits, and database privileges. Conceptual example:
 
 ```yaml
 apiVersion: batch/v1
@@ -618,40 +618,40 @@ spec:
               memory: 1Gi
 ```
 
-Job minh họa cần bổ sung Secret/Workload Identity, database lock, structured logging, metric, retry policy và quyền chỉ trên database/schema cần thiết. Job phải idempotent và có thể resume từ checkpoint; `backoffLimit` không thay thế logic retry an toàn.
+This illustrative Job needs Secrets/Workload Identity, database locks, structured logging, metrics, retry policy, and least-privilege grants limited to the required database/schema. The Job must be idempotent and resumable from checkpoints; `backoffLimit` does not replace safe retry logic.
 
-### 11.3. Thứ tự trong pipeline/GitOps
+### 11.3. Pipeline/GitOps Ordering
 
-Một release pipeline có thể chia stage:
+A release pipeline can split stages as follows:
 
-| Stage | Artifact/action | Gate |
+| Stage | Artifact/Action | Gate |
 |---|---|---|
-| E1 Expand | Apply additive DDL | Cả hai column tồn tại; old app smoke pass |
-| E2 Bridge | Deploy bridge v2 | Không còn old writer; v2 dual-write thành công |
-| M1 Backfill | Start migration Job | Batch progress, DB load và error trong ngưỡng |
-| M2 Validate | Run reconciliation queries | Null/mismatch = 0; aggregate/invariant pass |
-| M3 Switch read | Canary/rollout v3 đọc column mới | Error/latency/mismatch/business gates pass |
-| M4 Stop old write | Deploy v4 chỉ ghi column mới | Rollback window được chấp nhận; không còn consumer cũ |
-| C1 Contract | Drop old column | Owner approval, dependency scan và backup gate pass |
+| E1 Expand | Apply additive DDL | Both columns exist; old app smoke passes |
+| E2 Bridge | Deploy bridge v2 | Zero old writers; v2 dual-write succeeds |
+| M1 Backfill | Start migration Job | Batch progress, DB load, and errors within thresholds |
+| M2 Validate | Run reconciliation queries | Nulls/mismatches = 0; aggregates/invariants pass |
+| M3 Switch read | Canary/rollout v3 reading new column | Error/latency/mismatch/business gates pass |
+| M4 Stop old write | Deploy v4 writing new column only | Rollback window accepted; zero old consumers remain |
+| C1 Contract | Drop old column | Owner approval, dependency scan, and backup gate pass |
 
-Không để GitOps tự động apply C1 ngay sau M2. Contract phải là release có approval riêng vì đây là bước phá vỡ khả năng chạy binary cũ.
+Never let GitOps auto-apply C1 right after M2. Contract must be a separately approved release because it breaks compatibility with older binaries.
 
-## 12. Observability và quality gates
+## 12. Observability and Quality Gates
 
-### 12.1. Metric theo từng pha
+### 12.1. Per-Phase Metrics
 
-| Nhóm | Metric/tín hiệu | Mục đích |
+| Category | Metrics/Signals | Purpose |
 |---|---|---|
-| Schema | Current schema version, migration state, DDL duration | Biết database đang ở pha nào |
-| Backfill | Rows scanned/updated, rows/sec, checkpoint, remaining rows | Theo dõi tiến độ và resume |
-| Correctness | Null count, mismatch count, checksum/aggregate delta | Chứng minh dữ liệu mới đúng |
-| Database health | CPU, IOPS, lock wait, deadlock, replication lag | Bảo vệ database trong backfill |
-| Application | Error rate, timeout, p95/p99 theo version | Phát hiện regression khi rollout |
-| Dual-write | Write failure, transaction rollback, old/new mismatch | Phát hiện dữ liệu lệch |
-| Business | Order total, invoice, refund, reconciliation | Bảo đảm semantics nghiệp vụ |
-| Compatibility | Query/consumer usage của field cũ | Xác định thời điểm contract |
+| Schema | Current schema version, migration state, DDL duration | Know which phase the database is in |
+| Backfill | Rows scanned/updated, rows/sec, checkpoint, remaining rows | Track progress and resume capability |
+| Correctness | Null count, mismatch count, checksum/aggregate delta | Prove new data accuracy |
+| Database health | CPU, IOPS, lock wait, deadlock, replication lag | Protect database during backfill |
+| Application | Error rate, timeouts, p95/p99 by version | Catch regressions during rollout |
+| Dual-write | Write failures, transaction rollbacks, old/new mismatches | Catch data drift |
+| Business | Order totals, invoices, refunds, reconciliation | Guarantee business semantics |
+| Compatibility | Query/consumer usage of old field | Determine contract timing |
 
-### 12.2. Query mẫu kiểm tra mismatch
+### 12.2. Sample Mismatch Query
 
 ```sql
 SELECT COUNT(*) AS mismatch_count
@@ -660,124 +660,124 @@ WHERE amount_minor IS NULL
    OR amount_minor IS DISTINCT FROM total_cents;
 ```
 
-Nếu bảng quá lớn, chia theo primary key hoặc partition và ghi tiến độ từng range. Không chạy query scan liên tục mỗi vài giây trên production nếu nó gây tải đáng kể.
+For very large tables, chunk by primary key or partition and record per-range progress. Do not run full table scans every few seconds on production if they add substantial load.
 
-### 12.3. Gate cho mỗi pha
+### 12.3. Gates for Each Phase
 
-| Pha | GO | HOLD | ABORT |
+| Phase | GO | HOLD | ABORT |
 |---|---|---|---|
-| Expand | DDL hoàn tất, lock trong budget, old app vẫn khỏe | Lock wait hoặc schema propagation chưa xác minh | DDL gây ảnh hưởng vượt ngưỡng hoặc schema sai |
-| Bridge | Tất cả writer dual-write; old/new cùng chạy ổn | Còn old writer hoặc mismatch tăng | Dual-write làm lỗi transaction/data corruption |
-| Migrate | Backfill tiến triển, DB health ổn | Lag/lock/latency vượt soft threshold | Mismatch bất thường, data corruption hoặc DB saturation nghiêm trọng |
-| Switch read | Null/mismatch = 0, shadow-read và business checks pass | Sample chưa đủ hoặc telemetry thiếu | Candidate tạo sai giá trị/transaction lỗi vượt hard gate |
-| Contract | Không còn dependency cũ; owner approve | Còn query/consumer cũ hoặc rollback window chưa hết | Không thể chứng minh an toàn khi drop column |
+| Expand | DDL complete, locks within budget, old app healthy | Lock waits or schema propagation unverified | DDL causes threshold-breaching impact or wrong schema |
+| Bridge | All writers dual-writing; old/new coexist cleanly | Legacy writers remain or mismatches rise | Dual-write causes transaction errors or data corruption |
+| Migrate | Backfill progressing, DB health stable | Lag/locks/latency exceed soft threshold | Abnormal mismatches, corruption, or severe DB saturation |
+| Switch read | Nulls/mismatches = 0, shadow reads and business checks pass | Insufficient samples or missing telemetry | Candidate computes wrong values or fails transactions past hard gate |
+| Contract | Zero old dependencies; owner approves | Old queries/consumers remain or rollback window open | Unable to prove dropping the column is safe |
 
-`No data` hoặc metric stale không phải Pass. Nếu không biết còn consumer cũ hay không, chưa được contract.
+`No data` or stale metrics are never a Pass. If you cannot verify whether old consumers remain, do not contract.
 
-## 13. Rollback và recovery theo checkpoint
+## 13. Checkpoint-Based Rollback and Recovery
 
-Rollback của expand-migrate-contract thay đổi theo pha. Không có một lệnh undo chung cho cả application và database.
+Rollback in expand-migrate-contract varies by phase. There is no universal undo command covering both application and database.
 
-| Điểm đang ở | Có thể làm gì? | Điều cần tránh |
+| Current Checkpoint | Available Actions | What to Avoid |
 |---|---|---|
-| Sau Expand | Dừng release; giữ column mới nullable; chạy old app tiếp | Drop column ngay nếu chưa đánh giá dependency |
-| Bridge rollout chưa hoàn tất | Rollback app về v1 nếu schema additive và không có code phụ thuộc column mới | Chạy backfill trong lúc old writer vẫn hoạt động mà không có sync mechanism |
-| Bridge đã dual-write, trước backfill | Rollback về bridge/old theo compatibility matrix; giữ schema mở rộng | Xóa dữ liệu mới hoặc drop column vội vàng |
-| Backfill đang chạy | Pause Job; checkpoint và kiểm tra batch; resume hoặc giữ schema | Reset checkpoint hoặc chạy migration không idempotent |
-| Backfill xong, trước switch read | Giữ read path cũ; điều tra mismatch và chạy reconciliation | Chuyển read path chỉ vì Job exit 0 |
-| Switch read v3, vẫn dual-write | Canary rollback về bridge v2 nếu schema mới/cũ còn đồng bộ | Rollback về v1 sau khi đã ngừng đảm bảo old writer compatibility mà chưa kiểm tra |
-| v4 chỉ ghi mới, old column còn tồn tại | Có thể rollback về v3 vì v3 đọc column mới; rollback về v2/v1 chỉ sau khi đồng bộ ngược `amount_minor` sang `total_cents` | Giả định old column vẫn nhất quán dù v4 đã ngừng dual-write |
-| Sau Contract/drop old column | Roll-forward, recreate/backfill column cũ nếu semantics cho phép hoặc restore backup/PITR | `kubectl rollout undo` về binary tham chiếu column đã drop |
+| After Expand | Halt release; keep nullable new column; keep old app running | Dropping the column immediately without dependency checks |
+| Bridge rollout incomplete | Roll back app to v1 if schema is additive and no code depends on new column | Running backfill while old writers are still active without sync |
+| Bridge dual-writing, pre-backfill | Roll back to bridge/old per compatibility matrix; keep expanded schema | Deleting new data or hastily dropping the column |
+| Backfill running | Pause Job; save checkpoint and inspect batches; resume or hold schema | Resetting checkpoints or running non-idempotent migrations |
+| Backfill complete, pre-read switch | Keep legacy read path; investigate mismatches and reconcile | Switching read path just because the Job exited 0 |
+| Read switch v3, still dual-writing | Canary roll back to bridge v2 while columns remain synced | Rolling back to v1 once old-writer compatibility is no longer assured |
+| v4 new-write only, old column still present | Can roll back to v3 (reads new column); roll back to v2/v1 only after reverse-syncing `amount_minor` to `total_cents` | Assuming the old column stayed consistent after v4 stopped dual-writes |
+| After Contract / old column dropped | Roll forward, recreate/backfill old column if semantics allow, or restore backup/PITR | Running `kubectl rollout undo` to binaries referencing the dropped column |
 
-### 13.1. Vì sao dual-write giữ rollback window?
+### 13.1. Why Dual-Write Preserves the Rollback Window
 
-Trong thời gian v3 đọc `amount_minor` nhưng vẫn ghi cả `amount_minor` và `total_cents`, old schema tiếp tục được cập nhật. Nếu v3 gặp regression trong giai đoạn này, có thể quay về bridge version hoặc version đọc cột cũ mà không phải khôi phục snapshot. Sau khi v4 ngừng dual-write, old column trở nên stale: v3 vẫn có thể đọc `amount_minor`, nhưng bridge v2/v1 đọc `total_cents` không còn an toàn cho đến khi dữ liệu được đồng bộ ngược và xác minh lại.
+While v3 reads `amount_minor` yet still writes both `amount_minor` and `total_cents`, the old schema stays up to date. If v3 regresses in this phase, you can revert to the bridge version or old-column reader without restoring snapshots. Once v4 stops dual-writing, the old column goes stale: v3 can still read `amount_minor`, yet rolling back to bridge v2/v1 (which read `total_cents`) is unsafe until data is reverse-synced and re-verified.
 
-### 13.2. Rollback database cần quyết định riêng
+### 13.2. Database Rollback Requires Separate Decisions
 
-Trước mỗi destructive contract, ghi rõ:
+Before any destructive contract, record:
 
-- Schema/data checkpoint và backup ID.
-- Binary version cuối cùng còn tương thích.
-- Migration ngược có thể chạy hay không.
-- Dữ liệu phát sinh sau cutover có thể chuyển ngược không.
-- RPO/RTO nếu phải restore.
-- Người có quyền quyết định restore hoặc roll-forward.
+- Schema/data checkpoint and backup ID.
+- Last compatible binary version.
+- Whether reverse migration is feasible.
+- Whether post-cutover data can be reverse-converted.
+- RPO/RTO if restore is required.
+- Decision authority for restore vs. roll-forward.
 
-Nếu migration thay đổi semantics hoặc mất thông tin, roll-forward thường an toàn hơn migration ngược. Không tuyên bố rollback thành công chỉ vì Pod cũ đã Ready.
+When migrations alter semantics or lose information, roll-forward is usually safer than reverse migrations. Never declare rollback successful simply because old Pods became Ready.
 
-## 14. Thực hành capstone theo từng bước
+## 14. Step-by-Step Capstone Execution
 
-### Bước 0 — Chuẩn bị và baseline
+### Step 0 — Preparation and Baseline
 
-1. Chọn staging database có cấu trúc gần production và dữ liệu synthetic/masked.
-2. Ghi current schema version, row count, aggregate theo currency và baseline API latency/error rate.
-3. Liệt kê mọi reader/writer: API, worker, CronJob, admin, ETL và consumer.
-4. Ghi artifact digest của v1, v2, v3 và v4; không dùng tag mutable làm bằng chứng binary.
-5. Xác định owner, approver, maintenance/rollback policy và thời gian quan sát.
+1. Select a staging database with production-like structure and synthetic/masked data.
+2. Record current schema version, row counts, aggregates by currency, and baseline API latency/error rates.
+3. Inventory all readers/writers: APIs, workers, CronJobs, admin tools, ETLs, and consumers.
+4. Record artifact digests for v1, v2, v3, and v4; never rely on mutable tags as binary proof.
+5. Assign owner, approver, maintenance/rollback policy, and observation windows.
 
-**Gate 0:** Có baseline, compatibility matrix, backup/restore evidence và dependency inventory.
+**Gate 0:** baseline, compatibility matrix, backup/restore evidence, and dependency inventory complete.
 
-### Bước 1 — Expand schema
+### Step 1 — Expand Schema
 
-1. Thêm `amount_minor BIGINT NULL`.
-2. Xác minh `total_cents` không đổi.
-3. Kiểm tra old v1 vẫn chạy query/read/write.
-4. Quan sát DDL lock và database latency.
+1. Add `amount_minor BIGINT NULL`.
+2. Verify `total_cents` is unchanged.
+3. Verify old v1 continues querying/reading/writing.
+4. Watch DDL locks and database latency.
 
-**Gate 1:** Old version hoạt động với schema mở rộng; chưa có dữ liệu nào bị drop/rename.
+**Gate 1:** old version works against expanded schema; zero data dropped or renamed.
 
-### Bước 2 — Deploy bridge v2
+### Step 2 — Deploy Bridge v2
 
-1. Deploy bridge v2 với Rolling Update, `maxUnavailable: 0` và `maxSurge` phù hợp capacity.
-2. Bridge đọc `total_cents`, ghi đồng thời hai column trong cùng transaction.
-3. Chờ API, worker và mọi writer hoàn tất rollout.
-4. Kiểm tra không còn old writer; xác minh dual-write bằng metric và query.
+1. Deploy bridge v2 via Rolling Update with `maxUnavailable: 0` and capacity-aligned `maxSurge`.
+2. Bridge reads `total_cents` and dual-writes both columns in the same transaction.
+3. Wait for API, workers, and all writers to finish rolling out.
+4. Verify zero old writers remain; verify dual-writes via metrics and queries.
 
-**Gate 2:** Mọi writer đang hoạt động đều dual-write; error/latency trong SLO; không có transaction mismatch.
+**Gate 2:** all active writers dual-write; errors/latency within SLO; zero transaction mismatches.
 
-### Bước 3 — Backfill
+### Step 3 — Backfill
 
-1. Chạy Job theo batch 1.000 row (điều chỉnh theo database).
-2. Ghi checkpoint sau mỗi batch commit.
-3. Theo dõi rows/sec, DB CPU/IOPS, lock wait và replication lag.
-4. Pause khi chạm soft/hard threshold; resume từ checkpoint sau khi database ổn định.
-5. Chạy lại range đã xử lý để chứng minh idempotency.
+1. Run the Job in 1,000-row batches (tune per database).
+2. Save checkpoints after each batch commit.
+3. Monitor rows/sec, DB CPU/IOPS, lock waits, and replication lag.
+4. Pause on soft/hard thresholds; resume from checkpoint once database stabilizes.
+5. Rerun an already-processed range to prove idempotency.
 
-**Gate 3:** Toàn bộ range đã scan; không còn row NULL; mismatch query và aggregate pass.
+**Gate 3:** full range scanned; zero NULL rows remain; mismatch queries and aggregates pass.
 
-### Bước 4 — Shadow read và switch read
+### Step 4 — Shadow Read and Read Switch
 
-1. Bridge đọc cột cũ nhưng so sánh cột mới.
-2. Theo dõi mismatch theo route/version và đủ thời gian để quan sát traffic thực tế.
-3. Deploy v3 đọc `amount_minor`, vẫn dual-write hai column.
-4. Canary theo bước nhỏ hoặc Rolling Update theo release policy.
-5. Theo dõi order totals, invoice, refund và reconciliation.
+1. Bridge reads old column while comparing new column.
+2. Monitor mismatches by route/version over sufficient time and live traffic.
+3. Deploy v3 reading `amount_minor` while still dual-writing both columns.
+4. Canary in small steps or Rolling Update per release policy.
+5. Watch order totals, invoices, refunds, and reconciliation.
 
-**Gate 4:** Read path mới ổn định; mismatch = 0; business invariant pass; có thể rollback về bridge.
+**Gate 4:** new read path stable; mismatches = 0; business invariants pass; rollback to bridge remains viable.
 
-### Bước 5 — Stop old write và quan sát rollback window
+### Step 5 — Stop Old Writes and Observe Rollback Window
 
-1. Xác nhận không còn binary/consumer cần `total_cents`.
-2. Deploy v4 chỉ đọc/ghi `amount_minor`.
-3. Giữ `total_cents` trong database trong rollback window đã định.
-4. Theo dõi query/audit và xác minh không có truy cập column cũ.
+1. Confirm zero binaries/consumers need `total_cents`.
+2. Deploy v4 reading/writing `amount_minor` only.
+3. Retain `total_cents` in the database during the defined rollback window.
+4. Monitor query/audit logs and verify zero accesses to the old column.
 
-**Gate 5:** Không còn old writer/reader; rollback window kết thúc; backup/restore và owner approval đạt.
+**Gate 5:** zero old writers/readers; rollback window closed; backup/restore and owner approval satisfied.
 
-### Bước 6 — Contract
+### Step 6 — Contract
 
-1. Chạy dependency scan lần cuối trên code, SQL, view, report, job và consumer.
-2. Tạo backup/checkpoint.
-3. Chạy migration drop `total_cents` trong maintenance/DDL window phù hợp.
-4. Xác minh schema mới, application v4, query plan và business outcome.
-5. Thu hồi migration-only permission và cập nhật schema catalog/runbook.
+1. Run a final dependency scan across code, SQL, views, reports, jobs, and consumers.
+2. Create a backup/checkpoint.
+3. Run the migration dropping `total_cents` in an appropriate maintenance/DDL window.
+4. Verify new schema, application v4, query plans, and business outcomes.
+5. Revoke migration-only permissions and update the schema catalog/runbook.
 
-**Gate 6:** Chỉ schema mới còn tồn tại; v4 hoạt động; không có lỗi truy cập column cũ; recovery path sau contract được ghi rõ.
+**Gate 6:** only new schema remains; v4 operates cleanly; zero errors accessing dropped column; post-contract recovery path documented.
 
-## 15. Lệnh quan sát và chẩn đoán
+## 15. Observation and Diagnostic Commands
 
-### 15.1. Kubernetes rollout
+### 15.1. Kubernetes Rollout
 
 ```bash
 kubectl rollout status deployment/orders-api -n production --timeout=10m
@@ -797,89 +797,89 @@ kubectl logs job/orders-amount-minor-backfill -n production --all-containers=tru
 kubectl get pods -n production -l job-name=orders-amount-minor-backfill
 ```
 
-`kubectl rollout undo` chỉ phục hồi Pod template. Nó không dừng/hoàn tác backfill Job hoặc schema migration. Khi incident xảy ra, pause Job theo cơ chế được thiết kế (ví dụ suspend Job/CronJob hoặc stop worker qua signal/control flag), lưu checkpoint và đánh giá trạng thái dữ liệu trước khi rollback application.
+`kubectl rollout undo` only reverts the Pod template. It does not stop or revert backfill Jobs or schema migrations. During an incident, pause the Job via its designed control (e.g., suspend Job/CronJob or stop worker via signal/control flag), save checkpoints, and assess data state before rolling back the application.
 
-## 16. Bàn giao và tiêu chí nghiệm thu capstone
+## 16. Capstone Deliverables and Acceptance Criteria
 
-Người học cần nộp một release packet gồm:
+Learners must submit a release packet containing:
 
-1. Compatibility matrix cho v1/v2/v3/v4 với schema ở từng pha.
-2. Migration scripts E001 (Expand), M001 (Backfill/validation) và C001 (Contract).
-3. Bridge application pseudocode hoặc implementation thể hiện atomic dual-write.
-4. Backfill worker có batch, checkpoint, idempotency, rate limit và resume.
-5. Kubernetes manifests cho Deployment và Job, có probes/resource policy.
-6. Dashboard/metric evidence cho backfill progress, mismatch, error, latency và business invariant.
-7. Rollback matrix và recovery decision cho từng checkpoint.
-8. Timeline diễn tập với downtime, database load, queue lag và thời gian phục hồi.
-9. Approval record trước Contract và xác nhận không còn dependency cũ.
+1. Compatibility matrix across v1/v2/v3/v4 and schema phases.
+2. Migration scripts E001 (Expand), M001 (Backfill/validation), and C001 (Contract).
+3. Bridge application pseudocode or implementation showing atomic dual-writes.
+4. Backfill worker with batching, checkpointing, idempotency, rate limiting, and resume.
+5. Kubernetes manifests for Deployment and Job with probes and resource policies.
+6. Dashboard/metric evidence for backfill progress, mismatches, errors, latency, and business invariants.
+7. Rollback matrix and recovery decisions per checkpoint.
+8. Rehearsal timeline with downtime, database load, queue lag, and recovery duration.
+9. Pre-Contract approval record and confirmation that zero old dependencies remain.
 
-### Tiêu chí đạt
+### Passing Criteria
 
-| Hạng mục | Tiêu chí nghiệm thu |
+| Item | Acceptance Criterion |
 |---|---|
-| Compatibility | Old và bridge/new version chạy được trong schema mở rộng theo ma trận |
-| Expand | Thêm cấu trúc mới mà không phá code cũ; DDL lock nằm trong budget |
-| Dual-write | Hai giá trị được ghi atomically; lỗi một phần không tạo trạng thái lệch |
-| Backfill | Idempotent, có checkpoint/resume, không ghi đè dữ liệu mới hơn |
-| Validation | NULL/mismatch bằng 0; aggregate và business invariant khớp |
-| Read switch | Candidate/new version đọc field mới ổn định; có telemetry theo version |
-| Contract | Chỉ drop field cũ khi không còn reader/writer/rollback dependency |
-| Recovery | Phân biệt rollback binary, rollback schema, restore và roll-forward |
-| Operations | Có dashboard, gate, runbook, owner và approval evidence |
+| Compatibility | Old and bridge/new versions run on expanded schema per matrix |
+| Expand | New structure added without breaking old code; DDL locks within budget |
+| Dual-write | Both values written atomically; partial failures never diverge state |
+| Backfill | Idempotent, checkpointed/resumable, never overwrites fresher data |
+| Validation | Zero NULLs/mismatches; aggregates and business invariants match |
+| Read switch | Candidate/new version reads new field stably; per-version telemetry active |
+| Contract | Old field dropped only when zero reader/writer/rollback dependencies remain |
+| Recovery | Distinguishes binary rollback, schema rollback, restore, and roll-forward |
+| Operations | Includes dashboards, gates, runbooks, owners, and approval evidence |
 
-Không đạt nếu chỉ có migration SQL mà không chứng minh compatibility của ứng dụng, không có cách resume backfill, không xác minh dữ liệu hoặc drop column khi còn binary cũ có thể được rollback.
+The capstone fails if it submits SQL migrations without proving app compatibility, lacks backfill resume capability, skips data validation, or drops columns while old binaries remain rollback targets.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-- **Rename column trực tiếp:** old Pod vẫn truy cập tên cũ trong Rolling Update.
-- **Thêm column `NOT NULL` ngay:** row cũ chưa được backfill nên DDL hoặc write mới thất bại.
-- **Backfill khi old writer còn chạy:** old code có thể cập nhật column cũ sau khi row đã được copy.
-- **Dual-write không atomic:** một column thành công, column còn lại thất bại.
-- **Backfill một transaction toàn bảng:** tạo lock, WAL, replication lag và rollback quá lớn.
-- **Checkpoint sai thứ tự:** lưu cursor trước commit update khiến row bị bỏ sót.
-- **Dùng OFFSET trên bảng lớn:** scan ngày càng chậm và khó ổn định khi dữ liệu thay đổi.
-- **Coi Job exit 0 là validation:** process hoàn tất không chứng minh dữ liệu đúng.
-- **Switch read ngay sau backfill:** chưa có shadow comparison và business check.
-- **Ngừng dual-write quá sớm:** old column stale, binary rollback không còn an toàn.
-- **Contract cùng release với read switch:** không có rollback window để phát hiện lỗi.
-- **Chỉ rollback image:** database schema, queue message và side effect vẫn ở trạng thái mới.
-- **Không rà soát consumer ngoài API:** report, ETL, worker hoặc admin tool còn truy cập field cũ.
-- **Không có owner cho Contract:** một thao tác destructive bị tự động hóa mà không có approval.
+- **Direct column rename:** old Pods still query the old name during Rolling Update.
+- **Adding `NOT NULL` immediately:** existing unbackfilled rows fail DDL or new writes.
+- **Backfilling while old writers run:** old code overwrites the old column after rows were copied.
+- **Non-atomic dual-writes:** one column succeeds while the other fails.
+- **Single-transaction full-table backfill:** huge locks, WAL growth, replication lag, and giant rollbacks.
+- **Wrong checkpoint order:** saving cursor before commit risks skipping rows.
+- **Using `OFFSET` on large tables:** progressively slower scans and drift under concurrent mutations.
+- **Treating Job exit 0 as validation:** process exit does not prove data accuracy.
+- **Switching reads right after backfill:** skips shadow comparisons and business checks.
+- **Stopping dual-writes too early:** old column drifts stale, breaking binary rollback.
+- **Contracting in the same release as read switch:** leaves no rollback window to catch bugs.
+- **Rolling back only the image:** leaves database schema, queue messages, and side effects in the new state.
+- **Missing non-API consumers:** reports, ETLs, workers, or admin tools still read the old field.
+- **No owner on Contract:** automating a destructive drop without approval.
 
-## 18. Checklist tổng hợp
+## 18. Comprehensive Checklist
 
 ### Expand
 
-- [ ] Có compatibility matrix và danh sách toàn bộ reader/writer.
-- [ ] Thêm column/field mới theo cách additive, giữ nguyên cấu trúc cũ.
-- [ ] Kiểm tra DDL lock, index và database version.
-- [ ] Xác minh old application vẫn hoạt động.
+- [ ] Compatibility matrix and complete reader/writer inventory created.
+- [ ] New column/field added additively while preserving old structure.
+- [ ] DDL locks, indexes, and database version verified.
+- [ ] Old application confirmed still functioning.
 
 ### Migrate
 
-- [ ] Bridge version đọc/ghi tương thích và dual-write atomic.
-- [ ] Không còn old writer trước khi backfill, hoặc có sync mechanism đã kiểm thử.
-- [ ] Backfill theo batch, idempotent, checkpoint và rate limit.
-- [ ] Có pause/resume, progress metric và error handling.
-- [ ] NULL/mismatch/aggregate/business invariant được xác minh.
-- [ ] Shadow read đủ thời gian và sample.
-- [ ] Read switch có canary/rolling gate và telemetry theo version.
+- [ ] Bridge version reads/writes compatibly with atomic dual-writes.
+- [ ] Zero old writers remain before backfill, or a tested sync mechanism exists.
+- [ ] Backfill is batched, idempotent, checkpointed, and rate-limited.
+- [ ] Pause/resume, progress metrics, and error handling implemented.
+- [ ] NULLs/mismatches/aggregates/business invariants verified.
+- [ ] Shadow reads run for sufficient time and samples.
+- [ ] Read switch uses canary/rolling gates and per-version telemetry.
 
 ### Contract
 
-- [ ] Không còn binary, worker, consumer, job, report hoặc query phụ thuộc field cũ.
-- [ ] New-only writer đã ổn định qua rollback window.
-- [ ] Backup/PITR và recovery path đã được kiểm tra.
-- [ ] Contract migration có approval và maintenance/lock plan.
-- [ ] Không dùng rollout undo làm giả định rollback database.
-- [ ] Schema catalog, API/event contract và runbook được cập nhật.
+- [ ] Zero binaries, workers, consumers, jobs, reports, or queries depend on the old field.
+- [ ] New-only writer stable across the rollback window.
+- [ ] Backup/PITR and recovery paths tested.
+- [ ] Contract migration has approval and a maintenance/lock plan.
+- [ ] `rollout undo` is not assumed to roll back the database.
+- [ ] Schema catalog, API/event contracts, and runbooks updated.
 
-### Release operations
+### Release Operations
 
-- [ ] Artifact digest và config revision được ghi nhận.
-- [ ] HPA/GitOps/migration Job ownership không xung đột.
-- [ ] Health probe và capacity đủ cho Rolling Update/Canary.
-- [ ] Dashboard theo dõi schema state, backfill, mismatch, latency và business outcome.
-- [ ] Có Go/Hold/Abort criteria, owner, approver và incident path.
+- [ ] Artifact digests and config revisions recorded.
+- [ ] HPA/GitOps/migration Job ownership free of conflicts.
+- [ ] Health probes and capacity suffice for Rolling Update/Canary.
+- [ ] Dashboards track schema state, backfill, mismatches, latency, and business outcomes.
+- [ ] Go/Hold/Abort criteria, owner, approver, and incident paths defined.
 
-Expand-migrate-contract biến một thay đổi schema có nguy cơ downtime thành chuỗi release nhỏ, tương thích và có thể kiểm chứng. Mở rộng schema trước, deploy bridge version để duy trì dữ liệu cũ/mới, backfill theo batch có checkpoint, xác minh bằng mismatch và business invariant, rồi chuyển read/write path. Chỉ contract khi mọi reader/writer cũ đã được loại bỏ và rollback window đã kết thúc. Cách làm này cho phép Rolling Update, Blue-Green hoặc Canary hoạt động an toàn hơn; nếu không thể tạo giai đoạn tương thích, phải lập kế hoạch Recreate/downtime thay vì giả định rollout nhiều phiên bản sẽ tự an toàn.
+Expand-migrate-contract turns a downtime-prone schema change into a sequence of small, compatible, verifiable releases. Expand the schema first, deploy a bridge version maintaining both old and new data, backfill in checkpointed batches, validate via mismatches and business invariants, and then transition read/write paths. Contract only once all old readers/writers are gone and the rollback window has closed. This lets Rolling Update, Blue-Green, or Canary run safely; if a compatible phase cannot be built, plan Recreate/downtime rather than assuming multi-version rollouts are automatically safe.

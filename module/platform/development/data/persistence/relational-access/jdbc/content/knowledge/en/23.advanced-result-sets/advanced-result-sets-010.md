@@ -1,82 +1,82 @@
-# Quản lý tập kết quả khi commit qua holdability
+# Managing Result Sets Across Commits via Holdability
 
-## 1. Vấn đề: đang đọc `ResultSet` thì transaction kết thúc
+## 1. Problem: A Transaction Ends While Reading a `ResultSet`
 
-Trong ứng dụng Java sử dụng **JDBC**, một câu `SELECT` có thể trả hàng nghìn bản ghi để xuất báo cáo, thống kê hoặc xử lý theo lô. Lập trình viên thường giữ `ResultSet` mở và gọi `next()` để đọc từng hàng. Vậy nếu chương trình gọi `Connection.commit()` **trước khi duyệt hết** tập kết quả thì điều gì xảy ra?
+In a Java application using **JDBC**, a `SELECT` query may return thousands of rows for report generation, analytics, or batch processing. Developers typically keep a `ResultSet` open and call `next()` to read row by row. What happens if the program calls `Connection.commit()` **before finishing iterating** through the result set?
 
-Không thể kết luận chỉ dựa vào `ResultSet.next()` hay `setFetchSize()`. Hành vi còn liên quan đến **holdability** (*khả năng giữ tập kết quả qua commit*), một thuộc tính JDBC quy định tập kết quả có được tiếp tục sử dụng sau khi transaction chứa nó commit hay không.
+You cannot determine the answer from `ResultSet.next()` or `setFetchSize()` alone. The behavior also depends on **holdability** (the ability to hold a result set open across a commit), a JDBC property governing whether a result set remains usable after the transaction that created it commits.
 
-Ví dụ nghiệp vụ:
+Business example:
 
-1. Chạy `SELECT` danh sách đơn hàng cần xuất.
-2. Đọc 100 hàng đầu tiên.
-3. Gọi `commit()` để kết thúc transaction hiện tại.
-4. Muốn tiếp tục gọi `rs.next()` với các hàng còn lại.
+1. Run `SELECT` for a list of orders to export.
+2. Read the first 100 rows.
+3. Call `commit()` to finish the current transaction.
+4. Want to continue calling `rs.next()` for the remaining rows.
 
-Ở bước 4, có hai chính sách:
+At step 4, there are two policies:
 
-- **Đóng cursor/tập kết quả khi commit:** tiếp tục đọc là không hợp lệ vì `ResultSet` đã bị đóng.
-- **Giữ cursor/tập kết quả qua commit:** ứng dụng có thể tiếp tục đọc, nếu DBMS và driver thực sự hỗ trợ chế độ đó cho câu lệnh cụ thể.
+- **Close the cursor/result set at commit:** continuing to read is invalid because the `ResultSet` has been closed.
+- **Hold the cursor/result set over commit:** the application can keep reading, provided the DBMS and driver genuinely support that mode for the given statement.
 
-Điều quan trọng là **holdability chỉ nói về vòng đời `ResultSet` khi commit**, không bảo đảm tính nhất quán dữ liệu theo một snapshot hay khẳng định toàn bộ dữ liệu đang được stream trực tiếp từ server.
+Crucially, **holdability governs only the lifecycle of the `ResultSet` at commit**, not snapshot data consistency or a guarantee that all data is streaming live from the server.
 
-## 2. Hai hằng số holdability chuẩn JDBC
+## 2. Two Standard JDBC Holdability Constants
 
-JDBC định nghĩa hai hằng `int` trong `java.sql.ResultSet`:
+JDBC defines two `int` constants on `java.sql.ResultSet`:
 
-| Hằng | Ngữ nghĩa |
+| Constant | Semantics |
 | --- | --- |
-| `ResultSet.CLOSE_CURSORS_AT_COMMIT` | Các tập kết quả thuộc chế độ này được đóng khi transaction commit |
-| `ResultSet.HOLD_CURSORS_OVER_COMMIT` | Các tập kết quả thuộc chế độ này được giữ mở qua commit để có thể tiếp tục sử dụng |
+| `ResultSet.CLOSE_CURSORS_AT_COMMIT` | Result sets with this mode are closed when the transaction commits |
+| `ResultSet.HOLD_CURSORS_OVER_COMMIT` | Result sets with this mode are kept open across commit so they can continue to be used |
 
-Ví dụ timeline:
+Timeline example:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu transaction, autoCommit=false"] --> B["Execute SELECT, mở ResultSet"]
-    B --> C["Đọc một số hàng"]
+    A["Start transaction, autoCommit=false"] --> B["Execute SELECT, open ResultSet"]
+    B --> C["Read some rows"]
     C --> D["Connection.commit()"]
-    D --> E{"Holdability của ResultSet?"}
-    E -- "CLOSE_CURSORS_AT_COMMIT" --> F["ResultSet bị đóng"]
-    F --> G["Không được tiếp tục next()"]
-    E -- "HOLD_CURSORS_OVER_COMMIT" --> H["ResultSet được giữ mở nếu được hỗ trợ"]
-    H --> I["Có thể tiếp tục next(), rồi close()"]
+    D --> E{"ResultSet holdability?"}
+    E -- "CLOSE_CURSORS_AT_COMMIT" --> F["ResultSet is closed"]
+    F --> G["Cannot continue calling next()"]
+    E -- "HOLD_CURSORS_OVER_COMMIT" --> H["ResultSet remains open if supported"]
+    H --> I["Can continue next(), then close()"]
 ```
 
-**Không nên nhầm ba kiểu đóng:**
+**Do not confuse three ways of closing:**
 
-- `ResultSet.close()`: ứng dụng chủ động giải phóng tập kết quả.
-- `Statement.close()`: thông thường đóng các `ResultSet` mà statement đó đang giữ; holdability không làm chúng sống lâu hơn statement.
-- `Connection.commit()`: có thể đóng hoặc giữ `ResultSet` theo holdability đã cấu hình và khả năng của driver.
+- `ResultSet.close()`: the application explicitly releases the result set.
+- `Statement.close()`: generally closes the `ResultSet`s held by that statement; holdability does not keep them alive past the statement.
+- `Connection.commit()`: may close or keep the `ResultSet` depending on configured holdability and driver capabilities.
 
-Nếu `Connection` bị đóng, `Statement` đóng hoặc driver có lỗi nghiêm trọng, `HOLD_CURSORS_OVER_COMMIT` **không** giữ cho `ResultSet` tồn tại độc lập. Tương tự, holdability **không cam kết giữ cursor qua `rollback()`**; hai hằng trên chỉ mô tả hành vi ở ranh giới **commit**.
+If `Connection` is closed, `Statement` is closed, or the driver encounters a fatal error, `HOLD_CURSORS_OVER_COMMIT` **does not** keep the `ResultSet` alive independently. Likewise, holdability **does not promise keeping cursors across `rollback()`**; both constants describe behavior specifically at **commit** boundaries.
 
-## 3. Holdability nằm ở đâu trong API JDBC?
+## 3. Where Does Holdability Appear in the JDBC API?
 
-JDBC cho phép kiểm tra và chỉ định holdability ở nhiều cấp:
+JDBC lets you inspect and specify holdability at several levels:
 
-| Cấp API | Phương thức | Vai trò |
+| API level | Method | Role |
 | --- | --- | --- |
-| `DatabaseMetaData` | `supportsResultSetHoldability(int)` | Driver/DBMS có công bố hỗ trợ chế độ mong muốn hay không |
-| `DatabaseMetaData` | `getResultSetHoldability()` | Kiểm tra holdability mặc định mà metadata báo |
-| `Connection` | `getHoldability()` | Đọc giá trị holdability đang cấu hình trên kết nối |
-| `Connection` | `setHoldability(int)` | Đặt giá trị mặc định cho `ResultSet` được tạo về sau trên kết nối |
-| `Connection` | `createStatement(type, concurrency, holdability)` | Yêu cầu holdability riêng khi tạo `Statement` |
-| `Connection` | `prepareStatement(sql, type, concurrency, holdability)` | Yêu cầu holdability riêng cho `PreparedStatement` |
-| `Connection` | `prepareCall(sql, type, concurrency, holdability)` | Yêu cầu holdability riêng cho `CallableStatement` |
-| `Statement` | `getResultSetHoldability()` | Kiểm tra holdability của `ResultSet` được statement tạo |
-| `ResultSet` | `getHoldability()` | Kiểm tra holdability của tập kết quả hiện hành |
+| `DatabaseMetaData` | `supportsResultSetHoldability(int)` | Whether the driver/DBMS advertises support for the desired mode |
+| `DatabaseMetaData` | `getResultSetHoldability()` | Inspects the default holdability reported by metadata |
+| `Connection` | `getHoldability()` | Reads the current holdability configured on the connection |
+| `Connection` | `setHoldability(int)` | Sets the default for `ResultSet`s subsequently created on the connection |
+| `Connection` | `createStatement(type, concurrency, holdability)` | Requests specific holdability when creating a `Statement` |
+| `Connection` | `prepareStatement(sql, type, concurrency, holdability)` | Requests specific holdability for a `PreparedStatement` |
+| `Connection` | `prepareCall(sql, type, concurrency, holdability)` | Requests specific holdability for a `CallableStatement` |
+| `Statement` | `getResultSetHoldability()` | Inspects the holdability of `ResultSet`s created by the statement |
+| `ResultSet` | `getHoldability()` | Inspects the holdability of the current result set |
 
-Tham số `type` và `concurrency` là những thuộc tính **khác**:
+`type` and `concurrency` are **separate** parameters:
 
-- `ResultSet.TYPE_FORWARD_ONLY`: thường duyệt tiến bằng `next()`.
-- `ResultSet.TYPE_SCROLL_INSENSITIVE`: hỗ trợ di chuyển cursor và mức nhạy với thay đổi dữ liệu riêng, nếu driver có hỗ trợ.
-- `ResultSet.CONCUR_READ_ONLY`: chỉ đọc.
-- `ResultSet.CONCUR_UPDATABLE`: có thể cập nhật qua ResultSet trong điều kiện DBMS/driver cho phép.
+- `ResultSet.TYPE_FORWARD_ONLY`: typically iterates forward with `next()`.
+- `ResultSet.TYPE_SCROLL_INSENSITIVE`: supports cursor movement and its own data-change sensitivity, if supported by the driver.
+- `ResultSet.CONCUR_READ_ONLY`: read-only.
+- `ResultSet.CONCUR_UPDATABLE`: updatable through the ResultSet under conditions allowed by the DBMS/driver.
 
-**Holdability không phải là scrollability và cũng không phải concurrency.** Một `ResultSet` có thể forward-only, read-only nhưng được giữ qua commit. Không được giả định hỗ trợ riêng lẻ từng tính năng đồng nghĩa mọi tổ hợp `type + concurrency + holdability` đều hỗ trợ.
+**Holdability is neither scrollability nor concurrency.** A `ResultSet` can be forward-only and read-only yet held across commit. Do not assume that individual support for each feature guarantees every combination `type + concurrency + holdability` is supported.
 
-### 3.1. Kiểm tra trước khi yêu cầu
+### 3.1. Checking Before Requesting
 
 ```java
 import java.sql.Connection;
@@ -84,7 +84,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
-// Giả định connection đã mở.
+// Assumes connection is already open.
 DatabaseMetaData metadata = connection.getMetaData();
 
 int driverDefault = metadata.getResultSetHoldability();
@@ -100,40 +100,40 @@ System.out.printf(
         driverDefault, connectionDefault, canHold, canClose);
 ```
 
-Trong nhiều hệ thống, driver báo ít nhất một chế độ hỗ trợ, nhưng không nên đoán chế độ mặc định là `HOLD_CURSORS_OVER_COMMIT` hay `CLOSE_CURSORS_AT_COMMIT`. Hãy kiểm tra **kết nối thực**.
+In many systems, drivers report at least one supported mode, yet you should not guess whether the default is `HOLD_CURSORS_OVER_COMMIT` or `CLOSE_CURSORS_AT_COMMIT`. Inspect the **actual connection**.
 
-`supportsResultSetHoldability(...) == true` là bước kiểm tra hợp lý trước khi thiết lập; tuy nhiên câu `prepareStatement(...)` với tổ hợp type/concurrency nhất định vẫn có thể thất bại, bị driver điều chỉnh hoặc có giới hạn riêng. Kiểm tra holdability thực tế trên `Statement`/`ResultSet` và chạy kiểm thử tích hợp.
+`supportsResultSetHoldability(...) == true` is a sensible pre-check before configuring; however, calling `prepareStatement(...)` with a given type/concurrency combination can still fail, be adjusted by the driver, or have specific restrictions. Check actual holdability on `Statement`/`ResultSet` and run integration tests.
 
-## 4. Cấu hình trên `Connection` hoặc trên từng statement?
+## 4. Configuring on `Connection` vs. Per Statement?
 
-### 4.1. Chọn mặc định ở cấp kết nối
+### 4.1. Setting the Default at the Connection Level
 
 ```java
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
-// Chỉ thay đổi cấu hình trên connection do ứng dụng đang sở hữu.
+// Only modify settings on a connection owned by the application.
 int previousHoldability = connection.getHoldability();
 try {
     connection.setHoldability(ResultSet.HOLD_CURSORS_OVER_COMMIT);
 
-    // Statement được tạo sau đó có thể dùng holdability mặc định này.
-    // Thực hiện các thao tác JDBC cần thiết...
+    // Statements created afterward can use this default holdability.
+    // Perform necessary JDBC operations...
 } finally {
     connection.setHoldability(previousHoldability);
 }
 ```
 
-Việc đổi holdability trên kết nối **không phải cách đáng tin cậy để sửa đổi hồi tố** chế độ của những `ResultSet` đã mở trước đó. Nên thiết lập trước khi tạo statement/cursor.
+Changing holdability on the connection **is not a reliable way to retroactively alter** the mode of already open `ResultSet`s. Set it before creating the statement/cursor.
 
-Khi dùng `DataSource` và pool, cần đặc biệt cẩn thận: `setHoldability` thay đổi **trạng thái của connection đang mượn**. Nếu trả connection về pool mà không khôi phục, yêu cầu khác có thể nhận holdability không mong đợi. Một số pool có thể tự reset các thuộc tính kết nối, nhưng ứng dụng không được phụ thuộc vào điều đó khi chưa biết hợp đồng pool.
+When using `DataSource` and a connection pool, be extra careful: `setHoldability` mutates the **state of the borrowed connection**. Returning a connection to the pool without restoring it can leave subsequent callers with unexpected holdability. Some pools reset connection attributes automatically, yet an application must not rely on that without knowing the pool's contract.
 
-Nếu `setHoldability(...)` hoặc thao tác khôi phục trong `finally` ném `SQLException`, cần xử lý để không che mất lỗi nghiệp vụ gốc và không tiếp tục sử dụng kết nối có trạng thái không rõ.
+If `setHoldability(...)` or the restoration in `finally` throws `SQLException`, handle it so it does not mask the original business exception and avoid continuing to use a connection in an unknown state.
 
-### 4.2. Chỉ định khi chuẩn bị câu lệnh
+### 4.2. Specifying When Preparing the Statement
 
-Để hạn chế thay đổi trạng thái kết nối, thường nên chọn trực tiếp trên statement:
+To minimize mutating connection state, specifying directly on the statement is usually preferable:
 
 ```java
 import java.sql.PreparedStatement;
@@ -146,15 +146,15 @@ try (PreparedStatement ps = connection.prepareStatement(
         ResultSet.HOLD_CURSORS_OVER_COMMIT)) {
 
     System.out.println(ps.getResultSetHoldability());
-    // Gọi executeQuery() rồi đọc ResultSet trong phạm vi statement.
+    // Call executeQuery() and read ResultSet within the statement scope.
 }
 ```
 
-Cách này phù hợp hơn khi chỉ **một truy vấn** phải sống qua commit, còn các truy vấn khác tiếp tục dùng mặc định của kết nối. Tuy vậy, vẫn cần xác minh driver thực sự hỗ trợ overload bốn tham số và kiểu cursor đã yêu cầu.
+This approach fits better when only **one query** must survive commit while other queries keep using the connection's default. Even so, verify that the driver truly supports the four-argument overload and the requested cursor type.
 
-## 5. Dữ liệu mẫu cho ví dụ kiểm chứng
+## 5. Sample Data for Verification Examples
 
-Ví dụ SQL tạo bảng theo cú pháp quan hệ thông dụng; tùy DBMS có thể điều chỉnh kiểu `DECIMAL`, `VARCHAR` hoặc cách chèn dữ liệu:
+Sample SQL creating a table using common relational syntax; depending on your DBMS, `DECIMAL`, `VARCHAR`, or insert syntax may need adjustments:
 
 ```sql
 CREATE TABLE sales_orders (
@@ -176,13 +176,13 @@ INSERT INTO sales_orders (order_id, order_status, amount)
 VALUES (104, 'PAID', 250.00);
 ```
 
-Ta muốn đọc lần lượt các hàng theo `order_id` và **commit sau khi đọc hai hàng đầu tiên**. Kỳ vọng với `HOLD_CURSORS_OVER_COMMIT` được hỗ trợ là vẫn đọc tiếp được các hàng `103`, `104` từ cùng `ResultSet`.
+We want to read rows sequentially by `order_id` and **commit after reading the first two rows**. When `HOLD_CURSORS_OVER_COMMIT` is supported, the expectation is to continue reading rows `103` and `104` from the same `ResultSet`.
 
-Lưu ý: ví dụ này dùng một giao dịch **chỉ đọc** để làm nổi bật vòng đời cursor. Trong ứng dụng thực tế, cần có lý do nghiệp vụ cụ thể trước khi chủ động commit giữa quá trình đọc.
+Note: this example uses a **read-only** transaction to highlight cursor lifecycle. In real applications, there should be a concrete business reason before deliberately committing mid-read.
 
-## 6. Ví dụ JDBC hoàn chỉnh: commit rồi tiếp tục duyệt `ResultSet`
+## 6. Complete JDBC Example: Committing and Continuing to Iterate `ResultSet`
 
-Ví dụ Java 17+ dưới đây dùng `DataSource` đã cấu hình với một DBMS và driver **được xác minh có hỗ trợ `HOLD_CURSORS_OVER_COMMIT`**. Nó không mặc định rằng mọi driver sẽ chạy giống nhau.
+The Java 17+ example below uses a configured `DataSource` with a DBMS and driver **verified to support `HOLD_CURSORS_OVER_COMMIT`**. It does not assume every driver behaves identically.
 
 ```java
 import java.math.BigDecimal;
@@ -208,13 +208,13 @@ public final class HoldabilityExample {
 
             if (!metadata.supportsResultSetHoldability(hold)) {
                 throw new SQLFeatureNotSupportedException(
-                        "Driver/DBMS không hỗ trợ giữ ResultSet qua commit");
+                        "Driver/DBMS does not support holding ResultSet over commit");
             }
 
             boolean originalAutoCommit = connection.getAutoCommit();
             if (!originalAutoCommit) {
                 throw new SQLException(
-                        "Ví dụ yêu cầu Connection chưa có transaction");
+                        "Example expects a Connection without an active transaction");
             }
 
             boolean manualTransaction = false;
@@ -241,26 +241,26 @@ public final class HoldabilityExample {
 
                     if (statement.getResultSetHoldability() != hold) {
                         throw new SQLFeatureNotSupportedException(
-                                "Statement không có holdability mong muốn");
+                                "Statement does not have desired holdability");
                     }
 
                     try (ResultSet rs = statement.executeQuery()) {
                         if (rs.getHoldability() != hold) {
                             throw new SQLFeatureNotSupportedException(
-                                    "ResultSet không có holdability mong muốn");
+                                    "ResultSet does not have desired holdability");
                         }
 
-                        // Đọc tối đa hai hàng khi transaction còn mở.
+                        // Read at most two rows while transaction is open.
                         for (int i = 0; i < 2 && rs.next(); i++) {
                             printOrder(rs);
                         }
 
-                        // Đây là điểm kiểm chứng holdability.
+                        // This is the holdability verification point.
                         commitInvoked = true;
                         connection.commit();
                         transactionEnded = true;
 
-                        // Vẫn cùng ResultSet, không executeQuery() lại.
+                        // Still the same ResultSet, no re-running executeQuery().
                         while (rs.next()) {
                             printOrder(rs);
                         }
@@ -269,7 +269,7 @@ public final class HoldabilityExample {
             } catch (SQLException | RuntimeException failure) {
                 primaryFailure = failure;
 
-                // Chỉ rollback tự động khi chưa bước vào pha commit.
+                // Only roll back automatically if we have not entered the commit phase.
                 if (manualTransaction
                         && !transactionEnded
                         && !commitInvoked) {
@@ -282,8 +282,8 @@ public final class HoldabilityExample {
                 }
                 throw failure;
             } finally {
-                // Nếu commit() báo lỗi, kết quả có thể chưa rõ.
-                // Không bật autoCommit=true khi transaction chưa kết thúc.
+                // If commit() threw an error, the outcome may be uncertain.
+                // Do not set autoCommit=true when the transaction has not ended.
                 if (manualTransaction && transactionEnded) {
                     try {
                         connection.setAutoCommit(originalAutoCommit);
@@ -311,40 +311,40 @@ public final class HoldabilityExample {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 HoldabilityExample example = new HoldabilityExample(dataSource);
 example.readAcrossCommit();
 ```
 
-Với dữ liệu mẫu và một driver thực thi đúng hợp đồng giữ cursor, phần xuất có dạng:
+With the sample data and a driver properly honoring the cursor-holding contract, the output looks like:
 
 ```text
 id=101, status=PAID, amount=125.00
 id=102, status=PAID, amount=75.50
--- connection.commit() diễn ra ở đây --
+-- connection.commit() happens here --
 id=103, status=PENDING, amount=19.99
 id=104, status=PAID, amount=250.00
 ```
 
-Dòng chú thích về `commit` chỉ mô tả vị trí xảy ra trong chương trình, không phải dòng thực tế được phương thức `printOrder` in ra.
+The comment line about `commit` only marks where it happens in the program, not an actual line printed by `printOrder`.
 
-**Các điểm thiết kế cần chú ý:**
+**Design points to note:**
 
-1. `DataSource.getConnection()` chỉ được gọi một lần; `PreparedStatement` và `ResultSet` nằm trong cùng vòng đời kết nối.
-2. `setAutoCommit(false)` đặt transaction thủ công; nhờ đó `commit` giữa quá trình duyệt là một ranh giới có chủ đích thay vì mỗi câu lệnh tự commit.
-3. Dùng `TYPE_FORWARD_ONLY + CONCUR_READ_ONLY + HOLD_CURSORS_OVER_COMMIT` cho truy vấn thuần đọc. Cả `Statement` và `ResultSet` đều được kiểm tra holdability.
-4. Code đọc hai hàng trước `commit`, rồi đọc tiếp **cùng `ResultSet`**. Chính bước này phân biệt holdable cursor với việc chạy lại câu SELECT.
-5. `try-with-resources` vẫn **phải đóng** `ResultSet` và `PreparedStatement`, ngay cả khi ResultSet được giữ qua commit.
-6. Nếu lỗi xảy ra **trước pha commit**, ví dụ `executeQuery()` ném ngoại lệ, mẫu sẽ rollback giao dịch đã mở.
-7. Nếu `commit()` được gọi mà ném lỗi kết nối, **không được giả định nó chưa commit**. Mẫu giữ trạng thái chưa xác định và không tự bật lại `autoCommit` trong trường hợp đó.
+1. `DataSource.getConnection()` is called once; `PreparedStatement` and `ResultSet` live within the same connection lifecycle.
+2. `setAutoCommit(false)` starts manual transactions so `commit` mid-iteration is an intentional boundary rather than auto-committing per statement.
+3. Uses `TYPE_FORWARD_ONLY + CONCUR_READ_ONLY + HOLD_CURSORS_OVER_COMMIT` for a pure read query. Both `Statement` and `ResultSet` have their holdability verified.
+4. The code reads two rows before `commit`, then continues reading the **same `ResultSet`**. This step is what distinguishes a holdable cursor from re-running the SELECT.
+5. `try-with-resources` still **must close** `ResultSet` and `PreparedStatement`, even when the ResultSet is held across commit.
+6. If an error occurs **before the commit phase**, such as `executeQuery()` throwing, the pattern rolls back the open transaction.
+7. If `commit()` is called and throws a connection error, **do not assume it did not commit**. The pattern treats state as indeterminate and does not restore `autoCommit` in that case.
 
-Nếu `rs.next()` ném lỗi **sau khi commit đã thành công**, các thay đổi của transaction cũ đã hoàn tất; không thể dùng `rollback` để “hủy” commit trước đó. Khi đó cần đóng các tài nguyên còn lại, log lỗi theo ngữ cảnh và quyết định có thực hiện lại nghiệp vụ hay không bằng cơ chế riêng. Ví dụ chỉ đọc ở đây không có thay đổi dữ liệu cần lũy đẳng hóa.
+If `rs.next()` throws **after commit has succeeded**, the old transaction's changes are already complete; `rollback` cannot "undo" the prior commit. Close remaining resources, log the contextual error, and decide via a separate mechanism whether to retry the workflow. This read-only example has no data mutations needing idempotency.
 
-## 7. Nếu yêu cầu `CLOSE_CURSORS_AT_COMMIT` thì điều gì xảy ra?
+## 7. What Happens If `CLOSE_CURSORS_AT_COMMIT` Is Requested?
 
-Thay đối số thứ tư lúc tạo statement:
+Change the fourth argument when creating the statement:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -360,26 +360,26 @@ try (PreparedStatement statement = connection.prepareStatement(
 
     connection.commit();
 
-    // Không được tiếp tục rs.next() trên ResultSet đã đóng khi commit.
-    // Muốn đọc tiếp, cần một truy vấn mới và cách xác định vị trí tiếp theo.
+    // Must not continue calling rs.next() on a ResultSet closed at commit.
+    // To continue reading, use a new query and a way to identify the next position.
 }
 ```
 
-Đoạn mã giả định `connection` đã ở chế độ `autoCommit=false` và chế độ CLOSE được driver hỗ trợ. `ResultSet` phải bị đóng ở ranh giới commit theo ngữ nghĩa holdability này. Không nên xem `ResultSet.isClosed()` là giải pháp “giữ lại cursor”: nó chỉ cho biết trạng thái đóng, không phục hồi dữ liệu hoặc vị trí đã đọc.
+This snippet assumes `connection` is in `autoCommit=false` mode and the CLOSE mode is supported by the driver. The `ResultSet` must close at the commit boundary per this holdability semantics. Do not treat `ResultSet.isClosed()` as a way to "preserve the cursor": it only reports closed status, not recovering unread data or position.
 
-Với ứng dụng không cần đọc qua commit, `CLOSE_CURSORS_AT_COMMIT` có thể làm vòng đời tài nguyên dễ hiểu hơn, đồng thời giảm nguy cơ quên đóng cursor sau một transaction đã hoàn tất. Tuy nhiên, không được dựa vào chính sách này thay cho `try-with-resources`.
+For applications that do not need to read across commits, `CLOSE_CURSORS_AT_COMMIT` can make resource lifetimes clearer and reduce the risk of forgetting to close cursors after a completed transaction. However, do not rely on this policy as a replacement for `try-with-resources`.
 
-## 8. Holdability khác `fetchSize`, streaming và scrollability
+## 8. Holdability Is Distinct from `fetchSize`, Streaming, and Scrollability
 
-Ba thuộc tính thường bị nhầm:
+Three commonly confused attributes:
 
-| Thuộc tính | Trả lời câu hỏi | API ví dụ |
+| Attribute | Question answered | Example API |
 | --- | --- | --- |
-| **Holdability** | Cursor có tồn tại sau `commit` không? | `HOLD_CURSORS_OVER_COMMIT`, `CLOSE_CURSORS_AT_COMMIT` |
-| **Fetch size** | Driver được gợi ý lấy bao nhiêu hàng trong mỗi lần fetch? | `Statement.setFetchSize(int)` |
-| **ResultSet type** | Cursor có thể tiến một chiều hay cuộn tới/lùi? | `TYPE_FORWARD_ONLY`, `TYPE_SCROLL_INSENSITIVE`, `TYPE_SCROLL_SENSITIVE` |
+| **Holdability** | Does the cursor survive after `commit`? | `HOLD_CURSORS_OVER_COMMIT`, `CLOSE_CURSORS_AT_COMMIT` |
+| **Fetch size** | How many rows is the driver hinted to fetch per round-trip? | `Statement.setFetchSize(int)` |
+| **ResultSet type** | Can the cursor only move forward or scroll forward/backward? | `TYPE_FORWARD_ONLY`, `TYPE_SCROLL_INSENSITIVE`, `TYPE_SCROLL_SENSITIVE` |
 
-Ví dụ:
+Example:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -389,87 +389,87 @@ try (PreparedStatement statement = connection.prepareStatement(
         ResultSet.HOLD_CURSORS_OVER_COMMIT)) {
 
     statement.setFetchSize(100);
-    // 100 là gợi ý số HÀNG mỗi lần fetch, không phải "giữ 100 hàng qua commit".
+    // 100 is a hint for number of ROWS per fetch, not "hold 100 rows across commit".
     try (ResultSet rs = statement.executeQuery()) {
         // ...
     }
 }
 ```
 
-Một driver có thể hỗ trợ holdability bằng cách **materialize** phần kết quả còn lại trước hoặc khi commit, thay vì giữ một cursor server sống nguyên trạng. Điều đó ảnh hưởng bộ nhớ, lưu trữ tạm và độ trễ. Mặt khác, driver thực thi streaming theo con trỏ server có thể có giới hạn riêng khi commit. **Không dùng `setFetchSize(100)` như bảo đảm streaming** và cũng không suy ra chi phí bộ nhớ thấp chỉ từ `HOLD_CURSORS_OVER_COMMIT`.
+A driver may support holdability by **materializing** the remaining results before or at commit rather than keeping a live server-side cursor intact. That impacts memory, temporary storage, and latency. Conversely, a driver streaming via server-side cursors may have specific restrictions at commit. **Do not use `setFetchSize(100)` as a streaming guarantee** and do not infer low memory cost solely from `HOLD_CURSORS_OVER_COMMIT`.
 
-Một `TYPE_SCROLL_INSENSITIVE` có thể dùng bộ đệm phía client để cuộn, nhưng không tự động đồng nghĩa nó giữ được qua commit; ngược lại, `TYPE_FORWARD_ONLY` vẫn có thể holdable nếu driver hỗ trợ. Cần kiểm tra từng tổ hợp thực tế.
+A `TYPE_SCROLL_INSENSITIVE` cursor may use client-side buffering to scroll, yet that does not automatically mean it survives commit; conversely, `TYPE_FORWARD_ONLY` can still be holdable if supported by the driver. Test each actual combination.
 
-## 9. Holdability không giữ nguyên transaction isolation
+## 9. Holdability Does Not Preserve Transaction Isolation
 
-Đây là điểm dễ nhầm khi phát triển báo cáo dài. **Sau khi `commit()` thành công, transaction cũ đã kết thúc.** Ngay cả khi `ResultSet` vẫn đọc được, không có nghĩa các hàng tiếp theo đang được bảo vệ bởi cùng khóa, snapshot hoặc isolation của transaction trước.
+This is a common pitfall when building long-running reports. **Once `commit()` succeeds, the old transaction has ended.** Even if the `ResultSet` remains readable, subsequent rows are not necessarily protected by the locks, snapshot, or isolation of the prior transaction.
 
-Ví dụ hai transaction:
+Two-transaction example:
 
 ```text
-Transaction A: SELECT các đơn hàng và mở holdable ResultSet.
-Transaction A: đọc order_id 101, 102.
-Transaction A: COMMIT. ResultSet vẫn mở.
+Transaction A: SELECT orders and open a holdable ResultSet.
+Transaction A: read order_id 101, 102.
+Transaction A: COMMIT. ResultSet remains open.
 
-Transaction B: UPDATE trạng thái đơn 103 rồi COMMIT.
+Transaction B: UPDATE status of order 103 then COMMIT.
 
-Transaction A: tiếp tục next() đến đơn 103.
+Transaction A: continue next() to order 103.
 ```
 
-Trạng thái `order_status` mà A thấy tại đơn 103 phụ thuộc cách **driver/DBMS triển khai held result set** và lúc dữ liệu đã được fetch/materialize. Không nên hứa A chắc chắn thấy giá trị trước hoặc sau transaction B.
+Which `order_status` A sees for order 103 depends on how the **driver/DBMS implements held result sets** and when data was fetched/materialized. You must not promise A definitely sees the value before or after transaction B.
 
-Tương tự, dữ liệu bên trong một held cursor **không mặc định phản ánh các hàng mới được chèn sau commit**. Nếu nghiệp vụ cần xem dữ liệu mới nhất, hãy chạy truy vấn mới với isolation phù hợp.
+Likewise, data inside a held cursor **does not automatically reflect new rows inserted after commit**. If business logic needs to view the latest data, execute a fresh query under an appropriate isolation level.
 
-Nếu cần một **snapshot nhất quán xuyên suốt nhiều trang** hoặc muốn bảo đảm đúng một bộ hàng bất biến, holdability một mình không đủ. Các hướng khác có thể là:
+If you need a **consistent snapshot across multiple pages** or want to guarantee an immutable set of rows, holdability alone is not enough. Other options include:
 
-- Giữ transaction read-only với mức cô lập/snapshot phù hợp **trong khoảng thời gian được chấp nhận** (đổi lại phải trả chi phí tài nguyên).
-- Chốt một mốc dữ liệu hoặc tập ID ổn định trong bảng xuất báo cáo, rồi xử lý theo nhiều transaction.
-- Phân trang theo khóa có thứ tự (*keyset pagination*) và chấp nhận mô hình nhất quán được xác định rõ.
+- Holding a read-only transaction with an appropriate isolation/snapshot level **for an acceptable duration** (at the cost of holding resources).
+- Freezing a data watermark or stable ID list in a report-export table, then processing across multiple transactions.
+- Keyset pagination on ordered keys while accepting a well-defined consistency model.
 
-Holdability cũng không phải cơ chế **khóa hàng** để đảm bảo transaction khác không cập nhật được dữ liệu. Việc commit sẽ kết thúc các khóa transaction trước; đừng dùng held ResultSet như một `SELECT ... FOR UPDATE` tiếp tục bảo vệ hàng qua commit.
+Holdability is also not a **row-locking** mechanism to prevent other transactions from updating data. Committing releases the prior transaction's locks; do not use a held ResultSet as if it were a `SELECT ... FOR UPDATE` protecting rows past commit.
 
-## 10. Hạn chế theo driver và hệ quản trị
+## 10. Driver and DBMS Limitations
 
-JDBC cung cấp API chuẩn, nhưng driver/DBMS quyết định cách triển khai cursor:
+JDBC supplies a standard API, while the driver/DBMS decides how cursors are implemented:
 
-| Hệ quản trị / driver | Điều cần xác minh |
+| DBMS / driver | What to verify |
 | --- | --- |
-| **PostgreSQL / pgJDBC** | Server cursor, chế độ transaction, `fetchSize`, khả năng hold cursor; không suy hỗ trợ chỉ từ cú pháp SQL `DECLARE CURSOR WITH HOLD` của PostgreSQL |
-| **MySQL / Connector/J** | Driver có thể đệm `ResultSet` hoặc dùng phương thức streaming đặc thù; kiểm tra holdability hỗ trợ theo chế độ tải dữ liệu |
-| **Oracle JDBC** | Loại result set, cursor server, tài nguyên statement và hành vi commit; thử trên đúng driver và version |
-| **SQL Server JDBC** | Cursor server/client, result buffering, concurrency và holdability; kiểm tra metadata thay vì giả định |
-| **SQLite JDBC** | Cơ chế ResultSet, transaction và hỗ trợ holdability của driver cụ thể; không giả định có server cursor tồn tại qua commit |
+| **PostgreSQL / pgJDBC** | Server cursors, transaction mode, `fetchSize`, cursor holding support; do not infer support solely from PostgreSQL's `DECLARE CURSOR WITH HOLD` SQL syntax |
+| **MySQL / Connector/J** | Driver may buffer `ResultSet` or use special streaming modes; check holdability support per fetch mode |
+| **Oracle JDBC** | Result set types, server cursors, statement resources, and commit behavior; test on the exact driver and version |
+| **SQL Server JDBC** | Server/client cursors, result buffering, concurrency, and holdability; inspect metadata instead of assuming |
+| **SQLite JDBC** | ResultSet mechanics, transactions, and holdability support of the specific driver; do not assume a server cursor survives commit |
 
-**Quan trọng:** Một DBMS có tính năng SQL tương đương “cursor WITH HOLD” không chứng minh JDBC driver của nó hỗ trợ `ResultSet.HOLD_CURSORS_OVER_COMMIT` cho mọi truy vấn. Ngược lại, driver có thể duy trì khả năng duyệt qua commit bằng cách đệm dữ liệu ở phía client.
+**Important:** A DBMS having a SQL feature akin to "cursor WITH HOLD" does not prove its JDBC driver supports `ResultSet.HOLD_CURSORS_OVER_COMMIT` for every query. Conversely, a driver might maintain iteration across commit by buffering data on the client.
 
-Quy trình đúng là **khảo sát bằng `DatabaseMetaData` → yêu cầu holdability khi tạo statement → đọc lại holdability → kiểm thử qua commit**. Trong production, không nên dùng việc thử gọi `rs.next()` sau commit để phát hiện khả năng driver theo kiểu “được thì chạy”, rồi bỏ qua một `SQLException` giữa chừng.
+The proper workflow is **inspect `DatabaseMetaData` → request holdability when creating the statement → read back actual holdability → test across commit**. In production, do not call `rs.next()` after commit to discover driver capability by trial and error and then ignore an `SQLException` mid-stream.
 
-## 11. Quản lý tài nguyên khi cursor sống qua commit
+## 11. Resource Management When Cursors Survive Commit
 
-Một `ResultSet` holdable không có nghĩa được giữ mãi mãi mà không tốn chi phí:
+A holdable `ResultSet` does not mean it can be kept forever at zero cost:
 
-1. **Vẫn phải đóng `ResultSet`:** dùng `try-with-resources`, nhất là khi dừng duyệt sớm vì điều kiện nghiệp vụ.
-2. **Giữ `Statement` mở:** nếu statement sở hữu cursor bị đóng, cursor cũng có thể đóng theo; không trả `ResultSet` từ repository rồi đóng `Statement` ngay.
-3. **Giữ `Connection` mở:** holdability không cho phép mang đối tượng `ResultSet` dùng sau khi đã trả connection về pool.
-4. **Lưu ý resource server:** cursor có thể giữ handle, bộ đệm, file tạm hoặc tài nguyên phiên DBMS, ngay cả khi transaction trước đã commit.
-5. **Không chia sẻ một `ResultSet` cho nhiều luồng:** việc tương tác đồng thời qua một cursor/connection thường không được bảo đảm thread-safe.
-6. **Không trộn cập nhật qua `ResultSet` một cách tùy tiện:** holdability của `CONCUR_UPDATABLE` có thể bị hạn chế, còn hành vi cập nhật sau commit cần được kiểm chứng riêng.
+1. **Must still close `ResultSet`:** use `try-with-resources`, especially when exiting iteration early due to business conditions.
+2. **Keep `Statement` open:** if the statement owning the cursor is closed, the cursor may close with it; do not return a `ResultSet` from a repository and immediately close the `Statement`.
+3. **Keep `Connection` open:** holdability does not allow passing a `ResultSet` around after returning the connection to the pool.
+4. **Watch server resources:** cursors may hold handles, buffers, temporary files, or DBMS session resources even after the prior transaction commits.
+5. **Do not share a `ResultSet` across threads:** concurrent interaction on a single cursor/connection is generally not thread-safe.
+6. **Do not mix updates via `ResultSet` carelessly:** holdability with `CONCUR_UPDATABLE` may be restricted, and post-commit update behavior must be verified separately.
 
-Với JDBC connection pool, thời gian giữ kết nối trong quá trình đọc một báo cáo dài có thể làm giảm số connection sẵn có cho các request khác. Thực tế, giữ cursor qua commit **không** giải phóng được connection; nó chỉ thay đổi vòng đời của `ResultSet`.
+With a JDBC connection pool, holding a connection open while reading a long report can reduce available connections for other requests. In practice, holding a cursor across commit **does not** release the connection; it only alters the lifecycle of the `ResultSet`.
 
-### Lưu ý khi xử lý nhiều kết quả
+### Note When Processing Multiple Results
 
-Một `CallableStatement` có thể trả nhiều `ResultSet` hoặc update count. Các lần `getMoreResults()` có thể đóng các kết quả trước theo chế độ của API, trừ khi sử dụng overload với chính sách giữ kết quả và driver hỗ trợ. Đây là vấn đề vòng đời **khác** với holdability qua commit.
+A `CallableStatement` can return multiple `ResultSet`s or update counts. Calls to `getMoreResults()` may close previous results per API mode, unless using the overload specifying a result-keeping policy supported by the driver. That is a **different** lifecycle issue from holdability across commit.
 
-Tương tự, `Statement.closeOnCompletion()` có thể tự động đóng statement khi mọi dependent ResultSet đóng; không nên dựa vào khả năng giữ cursor qua commit để ngăn đóng statement theo cơ chế đó.
+Similarly, `Statement.closeOnCompletion()` can automatically close a statement when all dependent ResultSets close; do not rely on holding a cursor across commit to keep a statement from closing under that mechanism.
 
-## 12. Khi không hỗ trợ holdability: phân trang theo khóa
+## 12. When Holdability Is Unsupported: Keyset Pagination
 
-Nếu driver không hỗ trợ `HOLD_CURSORS_OVER_COMMIT`, đừng cố bắt một `ResultSet` đã bị đóng tiếp tục `next()`. Thay vào đó, có thể chia xử lý thành **nhiều truy vấn nhỏ**. Một chiến lược phổ biến là *keyset pagination*:
+If the driver does not support `HOLD_CURSORS_OVER_COMMIT`, do not try to force a closed `ResultSet` to keep calling `next()`. Instead, split processing into **multiple small queries**. A common strategy is *keyset pagination*:
 
 ```sql
--- Ví dụ dialect PostgreSQL/MySQL: LIMIT ?.
--- order_id là khóa duy nhất có thứ tự.
+-- PostgreSQL/MySQL dialect example: LIMIT ?.
+-- order_id is a unique ordered key.
 SELECT order_id, order_status, amount
 FROM sales_orders
 WHERE order_id > ?
@@ -477,9 +477,9 @@ ORDER BY order_id
 LIMIT ?;
 ```
 
-Mỗi lần gọi, tham số thứ nhất là `lastSeenOrderId`, tham số thứ hai là kích thước trang. Đọc hết trang, đóng `ResultSet` và statement, rồi mở truy vấn mới. **Không giữ cursor JDBC sống qua commit**.
+On each call, the first parameter is `lastSeenOrderId` and the second is the page size. Read the whole page, close `ResultSet` and statement, and open a new query. **Do not hold a JDBC cursor alive across commits.**
 
-Ví dụ repository (Java 17+):
+Repository example (Java 17+):
 
 ```java
 import java.math.BigDecimal;
@@ -503,7 +503,7 @@ public final class OrderPageReader {
     public List<Order> readNext(long lastSeenId, int pageSize)
             throws SQLException {
         if (pageSize <= 0 || pageSize > 1000) {
-            throw new IllegalArgumentException("pageSize phải từ 1 đến 1000");
+            throw new IllegalArgumentException("pageSize must be between 1 and 1000");
         }
 
         String sql = """
@@ -534,45 +534,45 @@ public final class OrderPageReader {
 }
 ```
 
-Gọi lặp: lấy trang đầu với `lastSeenId=0`, xử lý xong, đặt `lastSeenId` bằng ID hàng cuối rồi lấy trang kế tiếp, dừng khi trang rỗng. Mỗi trang có thể dùng connection riêng; truy vấn `LIMIT ?` cần kiểm tra tương thích dialect/driver nếu dùng hệ quản trị khác.
+Loop invocation: fetch the first page with `lastSeenId=0`, finish processing, set `lastSeenId` to the last row's ID to fetch the next page, and stop when a page is empty. Each page can use its own connection; check dialect/driver compatibility for `LIMIT ?` if targeting another DBMS.
 
-**Đánh đổi quan trọng:** phân trang nhiều transaction có thể thấy những thay đổi dữ liệu xảy ra giữa các trang. Khóa `order_id` tăng dần và bộ lọc `> lastSeenId` giúp giảm đọc trùng khi dữ liệu mới được thêm, nhưng không tạo một snapshot tuyệt đối. Nếu báo cáo cần tập dữ liệu cố định, hãy giới hạn đến một *high-water mark* ổn định hoặc lưu danh sách ID cần xử lý ngay khi bắt đầu.
+**Important trade-off:** multi-transaction pagination can observe data changes occurring between pages. An increasing `order_id` key and `> lastSeenId` filter reduce duplicate reads when new records are appended, yet do not create an absolute snapshot. If a report needs a fixed dataset, bound it to a stable *high-water mark* or persist the list of IDs to process at the start.
 
-## 13. Kiểm thử holdability bằng hai ranh giới commit
+## 13. Testing Holdability Across Two Commit Boundaries
 
-Kiểm thử tích hợp phải dùng **driver/DBMS thật**, không chỉ mock `ResultSet`, vì một số driver đệm kết quả hoặc không hỗ trợ tổ hợp result set được yêu cầu.
+Integration tests must use a **real driver/DBMS**, not merely a mocked `ResultSet`, because some drivers buffer results or fail to support the requested result set combination.
 
-| Ca kiểm thử | Thao tác | Kỳ vọng |
+| Test case | Action | Expectation |
 | --- | --- | --- |
-| Hỗ trợ HOLD | `supportsResultSetHoldability(HOLD...)` | `true` trước khi yêu cầu; vẫn phải kiểm tra thực tế |
-| HOLD qua commit | Đọc hai hàng, `commit()`, gọi `next()` | Đọc tiếp cùng ResultSet nếu driver hỗ trợ đúng |
-| CLOSE qua commit | Tạo `CLOSE_CURSORS_AT_COMMIT`, đọc hai hàng, commit | ResultSet không còn hợp lệ để duyệt |
-| Không hỗ trợ HOLD | Driver báo không hỗ trợ hoặc từ chối tạo statement | Ứng dụng từ chối rõ hoặc chuyển sang phân trang |
-| Statement đóng sớm | Đóng `PreparedStatement` trước khi đọc tiếp | Không được tiếp tục sử dụng ResultSet phụ thuộc |
-| Connection đóng sớm | Đóng/trả `Connection` về pool | Không được tiếp tục sử dụng ResultSet |
-| Rollback | Mở ResultSet, `rollback()`, kiểm tra trạng thái | Không dựa vào HOLD để giả định cursor còn tồn tại |
-| Đọc khi dữ liệu đổi | Transaction khác cập nhật sau commit | Xác nhận ngữ nghĩa dữ liệu của driver, không mặc định nhất quán snapshot |
-| ResultSet cuộn / cập nhật | Thử thêm `TYPE_SCROLL_INSENSITIVE` hay `CONCUR_UPDATABLE` | Kiểm tra từng tổ hợp hỗ trợ |
-| Dữ liệu nhiều hàng | Đọc tới cuối sau commit | Kiểm tra đúng thứ tự, tài nguyên và chi phí bộ nhớ |
-| Lỗi trong lúc đọc | Driver ném lỗi I/O/SQL giữa luồng | Tài nguyên được đóng; kết quả không bị báo thành công nhầm |
+| HOLD supported | `supportsResultSetHoldability(HOLD...)` | `true` before requesting; still must test actual behavior |
+| HOLD across commit | Read two rows, `commit()`, call `next()` | Continues reading the same ResultSet if driver honors it |
+| CLOSE at commit | Create `CLOSE_CURSORS_AT_COMMIT`, read two rows, commit | ResultSet is no longer valid for iteration |
+| HOLD unsupported | Driver reports unsupported or rejects statement creation | Application fails clearly or falls back to pagination |
+| Statement closed early | Close `PreparedStatement` before reading further | Must not continue using the dependent ResultSet |
+| Connection closed early | Close/return `Connection` to pool | Must not continue using the ResultSet |
+| Rollback | Open ResultSet, `rollback()`, check state | Do not rely on HOLD to assume the cursor stays alive |
+| Reading while data changes | Another transaction updates after commit | Verify driver data semantics; do not assume snapshot consistency |
+| Scrollable / updatable ResultSet | Add `TYPE_SCROLL_INSENSITIVE` or `CONCUR_UPDATABLE` | Test each combination's support |
+| Many rows | Read to end after commit | Verify correct order, resources, and memory cost |
+| Error mid-read | Driver throws I/O/SQL error mid-stream | Resources are closed; partial results not falsely reported as success |
 
-Một phép kiểm chứng cụ thể: thiết lập bảng có bốn hàng như mục 5, tạo holdable cursor, đọc hai hàng, `commit()`, đọc hai hàng còn lại, so sánh danh sách ID `[101, 102, 103, 104]`. Chạy bài kiểm tra tương tự với `CLOSE_CURSORS_AT_COMMIT` để xác nhận chiều ngược lại. Không chỉ nhìn `Statement.getResultSetHoldability()` mà bỏ qua hành vi sau commit.
+A concrete verification test: set up the four-row table from Section 5, create a holdable cursor, read two rows, `commit()`, read the remaining two rows, and compare the ID list `[101, 102, 103, 104]`. Run the same test with `CLOSE_CURSORS_AT_COMMIT` to verify the opposite behavior. Do not look only at `Statement.getResultSetHoldability()` and skip testing post-commit behavior.
 
-Trong kiểm thử đồng thời, sử dụng hai kết nối: A mở cursor và commit, B sửa dữ liệu, A đọc tiếp. Phần dữ liệu A quan sát được là đặc tính của driver/DBMS tại mức cô lập và cấu hình đang kiểm thử, không phải kết luận phổ quát về mọi held cursor.
+In concurrency tests, use two connections: A opens a cursor and commits, B edits data, and A continues reading. What A observes reflects the driver/DBMS behavior at the tested isolation level and configuration, not a universal property of all held cursors.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-Trước khi dùng holdability trong ứng dụng JDBC:
+Before introducing holdability into a JDBC application:
 
-1. **Xác định có thật sự cần đọc qua commit không.** Nếu xử lý xong toàn bộ ResultSet trước commit, chế độ HOLD thường không mang lợi ích.
-2. **Kiểm tra hỗ trợ:** `DatabaseMetaData.supportsResultSetHoldability(...)` và mặc định bằng `getResultSetHoldability/getHoldability`.
-3. **Chọn đúng loại cursor:** `TYPE_FORWARD_ONLY`, `CONCUR_READ_ONLY` khi chỉ đọc tuần tự; chỉ yêu cầu scroll/updatable khi có nhu cầu thực.
-4. **Đặt holdability trước khi thực thi:** dùng overload `prepareStatement(..., holdability)` hoặc cấu hình mặc định `Connection.setHoldability(...)` có quản lý khôi phục.
-5. **Kiểm tra giá trị thực:** `Statement.getResultSetHoldability()` và `ResultSet.getHoldability()`; kiểm thử đọc sau `commit`.
-6. **Không hiểu nhầm tính nhất quán:** holdability không giữ transaction snapshot, khóa, isolation hay ngữ nghĩa dữ liệu mới.
-7. **Đóng tài nguyên đúng thứ tự:** `ResultSet`, `Statement` và `Connection`; đừng trả cursor ra khỏi phạm vi kết nối.
-8. **Cân nhắc hiệu năng:** `fetchSize` chỉ là gợi ý, driver có thể đệm/materialize dữ liệu để giữ cursor qua commit.
-9. **Có fallback:** phân trang theo khóa hoặc chia thành các đơn vị đọc độc lập nếu driver không hỗ trợ HOLD.
-10. **Đo trên driver thật:** thử commit, rollback, nhiều hàng, connection pool và tình huống lỗi.
+1. **Determine whether reading across commit is genuinely needed.** If the entire ResultSet is processed before commit, HOLD mode usually brings no benefit.
+2. **Check support:** `DatabaseMetaData.supportsResultSetHoldability(...)` and defaults via `getResultSetHoldability/getHoldability`.
+3. **Choose the right cursor type:** `TYPE_FORWARD_ONLY`, `CONCUR_READ_ONLY` when reading sequentially; request scroll/updatable only when genuinely needed.
+4. **Set holdability before execution:** use the `prepareStatement(..., holdability)` overload or `Connection.setHoldability(...)` defaults with proper restoration.
+5. **Check actual values:** `Statement.getResultSetHoldability()` and `ResultSet.getHoldability()`; test reading after `commit`.
+6. **Do not misunderstand consistency:** holdability does not preserve transaction snapshots, locks, isolation, or fresh-data semantics.
+7. **Close resources in order:** `ResultSet`, `Statement`, and `Connection`; do not return a cursor beyond connection scope.
+8. **Consider performance:** `fetchSize` is only a hint, and the driver may buffer/materialize data to hold a cursor across commit.
+9. **Have a fallback:** keyset pagination or splitting into independent read units if the driver does not support HOLD.
+10. **Measure on the real driver:** test commit, rollback, large row counts, connection pool behavior, and error scenarios.
 
-**Ghi nhớ:** `HOLD_CURSORS_OVER_COMMIT` và `CLOSE_CURSORS_AT_COMMIT` quyết định vòng đời của `ResultSet` tại thời điểm `Connection.commit()`. Chúng không thay thế quản lý transaction, tính nhất quán dữ liệu hay đóng tài nguyên. Hãy yêu cầu holdability qua API JDBC đúng cấp, kiểm tra hỗ trợ trên DBMS/driver đang sử dụng và chủ động chuyển sang phân trang nếu không thể giữ cursor an toàn qua commit.
+**Key takeaway:** `HOLD_CURSORS_OVER_COMMIT` and `CLOSE_CURSORS_AT_COMMIT` determine the lifecycle of a `ResultSet` at `Connection.commit()` time. They do not replace transaction management, data consistency, or closing resources. Request holdability at the proper JDBC API level, verify support on your DBMS/driver, and proactively switch to pagination if cursors cannot be held safely across commits.

@@ -1,59 +1,59 @@
-# Phối hợp transaction cơ sở dữ liệu với việc gửi thông điệp
+# Coordinating Database Transactions with Message Sending
 
-Một thao tác nghiệp vụ thường cần vừa cập nhật cơ sở dữ liệu vừa thông báo cho hệ thống khác. Ví dụ, khi tạo đơn hàng, dịch vụ phải lưu đơn hàng và phát sự kiện <code>OrderCreated</code> để kho, thanh toán hoặc thông báo tiếp tục xử lý.
+A business operation often needs to both update a database and notify another system. For example, when creating an order, a service must persist the order and emit an <code>OrderCreated</code> event so inventory, payments, or notifications can continue processing.
 
-Hai thao tác này thuộc hai hệ thống độc lập: database và kênh truyền thông điệp. Transaction ACID của database không tự bao trùm một lần gửi RSocket, Kafka hay message broker. Nếu gọi gửi thông điệp ngay trong hoặc ngay sau transaction, một lỗi tiến trình hoặc lỗi mạng có thể làm trạng thái dữ liệu và thông điệp không khớp nhau.
+These two operations belong to two independent systems: the database and the messaging channel. A database ACID transaction does not automatically span an RSocket, Kafka, or message broker send. If message sending is invoked directly inside or immediately after the transaction, a process crash or network fault can leave data state and emitted messages out of sync.
 
-Transactional Outbox giải quyết vấn đề đó bằng cách ghi sự kiện cần gửi vào cùng transaction với dữ liệu nghiệp vụ. Một relay riêng đọc các bản ghi đã commit rồi gửi thông điệp. Ở phía nhận, Inbox và idempotency giúp xử lý an toàn khi thông điệp được gửi lại. Đây là cách phối hợp thực tế cho hệ thống Spring Boot, Reactor và RSocket.
+Transactional Outbox solves this problem by writing the event to be sent in the same transaction as the business data. A separate relay reads committed records and sends the messages. On the receiving side, Inbox and idempotency handle safe processing when messages are redelivered. This is a practical coordination approach for Spring Boot, Reactor, and RSocket systems.
 
-## 1. Vấn đề dual-write
+## 1. The Dual-Write Problem
 
-Giả sử dịch vụ Order cần lưu đơn hàng vào database rồi gửi sự kiện sang dịch vụ Inventory. Nếu thực hiện hai thao tác độc lập, có hai thứ tự thường gặp:
+Suppose the Order service must save an order to the database and send an event to the Inventory service. If the two operations run independently, there are two common orderings:
 
-**Gửi thông điệp trước, commit database sau**
+**Send message first, commit database second**
 
-1. Dịch vụ gửi <code>OrderCreated</code>.
-2. Inventory nhận sự kiện và giữ hàng.
-3. Transaction lưu đơn hàng bị rollback hoặc database không commit được.
-4. Inventory đã thay đổi trạng thái nhưng đơn hàng nguồn không tồn tại.
+1. Service sends <code>OrderCreated</code>.
+2. Inventory receives the event and reserves stock.
+3. The transaction saving the order rolls back or fails to commit.
+4. Inventory changed state while the source order does not exist.
 
-**Commit database trước, gửi thông điệp sau**
+**Commit database first, send message second**
 
-1. Database commit đơn hàng thành công.
-2. Process dừng đột ngột trước khi gửi <code>OrderCreated</code>.
-3. Đơn hàng tồn tại nhưng Inventory không biết để giữ hàng.
+1. Database commits the order successfully.
+2. Process terminates abruptly before sending <code>OrderCreated</code>.
+3. The order exists, yet Inventory never learns to reserve stock.
 
-| Thứ tự | Lỗi xảy ra | Hậu quả |
+| Ordering | Failure that occurs | Consequence |
 | --- | --- | --- |
-| Gửi rồi mới commit | Database rollback | Hệ thống nhận thông điệp về một thay đổi chưa được commit. |
-| Commit rồi mới gửi | Process crash hoặc mất kết nối trước khi gửi | Dữ liệu đã đổi nhưng không có thông điệp tương ứng. |
-| Gửi và chờ phản hồi trong transaction DB | Network timeout hoặc peer chậm | Transaction DB bị giữ lâu; phản hồi có thể không cho biết chắc chắn peer đã commit hay chưa. |
+| Send then commit | Database rolls back | Receiving system gets notified of an uncommitted change. |
+| Commit then send | Process crashes or connection drops before sending | Data changed without a corresponding message. |
+| Send and await reply inside DB transaction | Network timeout or slow peer | DB transaction stays open long; reply may still leave peer commit state uncertain. |
 
-Đây là dual-write problem: ứng dụng phải cập nhật hai hệ thống nhưng không có một transaction nguyên tử chung bao trùm cả hai.
+This is the dual-write problem: the application must update two systems without a shared atomic transaction spanning both.
 
-Không nên giữ transaction database mở trong lúc gọi mạng để cố tạo cảm giác nguyên tử. Việc đó kéo dài thời gian giữ lock và connection, làm tăng deadlock, timeout và tải database. RSocket cũng không cung cấp transaction phân tán ACID giữa database và peer.
+Do not hold a database transaction open across network calls to simulate atomicity. Doing so prolongs lock and connection retention, increasing deadlocks, timeouts, and database load. Nor does RSocket provide distributed ACID transactions between a database and a peer.
 
-## 2. Vì sao @TransactionalEventListener(AFTER_COMMIT) chưa đủ?
+## 2. Why `@TransactionalEventListener(AFTER_COMMIT)` Is Not Enough
 
-Spring có <code>@TransactionalEventListener(phase = AFTER_COMMIT)</code> để chạy listener sau khi transaction commit. Cơ chế này hữu ích khi cần phản ứng sau commit trong cùng ứng dụng, nhưng tự nó không bảo đảm thông điệp được phát bền vững.
+Spring offers <code>@TransactionalEventListener(phase = AFTER_COMMIT)</code> to run listeners after a transaction commits. This is useful for reacting post-commit within the same application, but by itself it does not guarantee durable message emission.
 
-Ví dụ:
+For example:
 
-1. Transaction commit thành công.
-2. Process dừng trước khi listener gửi thông điệp.
-3. Khi process khởi động lại, event trong bộ nhớ không tự xuất hiện lại.
+1. Transaction commits successfully.
+2. Process stops before the listener sends the message.
+3. When the process restarts, in-memory events do not automatically reappear.
 
-Listener cũng có thể gặp lỗi gửi sau commit, lúc đó transaction database đã hoàn tất và không thể rollback để khôi phục tính nhất quán. Có thể dùng AFTER_COMMIT để đánh thức một outbox relay nhằm giảm độ trễ, nhưng bản ghi outbox trong database mới là nguồn sự thật bền vững.
+The listener can also fail to send after commit, at which point the database transaction has already finished and cannot be rolled back to restore consistency. `AFTER_COMMIT` can be used to wake up an outbox relay to reduce latency, while the outbox record in the database remains the durable source of truth.
 
-## 3. Transactional Outbox hoạt động như thế nào?
+## 3. How Transactional Outbox Works
 
-Trong một transaction database duy nhất, ứng dụng:
+Within a single database transaction, the application:
 
-1. Ghi hoặc cập nhật dữ liệu nghiệp vụ.
-2. Tạo một bản ghi outbox chứa sự kiện cần phát.
-3. Commit cả hai thay đổi cùng nhau.
+1. Writes or updates business data.
+2. Creates an outbox record containing the event to emit.
+3. Commits both changes together.
 
-Sau commit, một relay độc lập đọc outbox và gửi sự kiện tới đích. Nếu transaction rollback, cả dữ liệu nghiệp vụ và outbox đều không tồn tại. Nếu transaction commit, sự kiện vẫn còn trong outbox kể cả khi process dừng trước khi gửi.
+After commit, an independent relay reads the outbox and delivers events to destinations. If the transaction rolls back, neither business data nor outbox record exists. If the transaction commits, the event remains in the outbox even if the process stops before sending.
 
 ~~~text
 Client
@@ -70,7 +70,7 @@ Order Service
   |--- COMMIT -------------------------------------------+
   |
   v
-Outbox Relay (polling hoặc CDC)
+Outbox Relay (polling or CDC)
   |
   | REQUEST_RESPONSE + eventId + payload
   v
@@ -83,14 +83,14 @@ Inventory Service
   |
   | application acknowledgement
   v
-Outbox Relay đánh dấu event đã được xác nhận
+Outbox Relay marks event confirmed
 ~~~
 
-Outbox không cần distributed transaction hoặc two-phase commit giữa database và message transport. Nó bảo đảm việc ghi nhận ý định phát sự kiện nguyên tử với thay đổi dữ liệu nguồn; relay sẽ thử gửi cho tới khi thành công hoặc chuyển sang trạng thái cần xử lý.
+Outbox requires no distributed transactions or two-phase commit between the database and message transport. It guarantees that recording the intent to emit an event is atomic with the source data change; the relay retries delivery until it succeeds or moves to a failure-handling state.
 
-## 4. Thiết kế bảng outbox
+## 4. Designing the Outbox Table
 
-Một bảng outbox quan hệ thường lưu định danh sự kiện, aggregate nguồn, loại sự kiện, payload và trạng thái gửi. Ví dụ PostgreSQL:
+A relational outbox table typically stores the event identifier, source aggregate, event type, payload, and delivery status. PostgreSQL example:
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -118,30 +118,30 @@ CREATE UNIQUE INDEX uq_outbox_aggregate_sequence
     ON outbox_event (aggregate_type, aggregate_id, aggregate_sequence);
 ~~~
 
-Các trường có ý nghĩa:
+Field meanings:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| <code>event_id</code> | ID duy nhất, được dùng làm idempotency key ở consumer. |
-| <code>aggregate_type</code>, <code>aggregate_id</code> | Xác định đối tượng nghiệp vụ phát sinh sự kiện. |
-| <code>aggregate_sequence</code> | Số thứ tự sự kiện trong một aggregate để phát hiện hoặc giữ thứ tự. |
-| <code>event_type</code> | Tên loại sự kiện, ví dụ <code>OrderCreated</code>. |
-| <code>payload</code> | Nội dung sự kiện đã serialize. |
-| <code>status</code> | Trạng thái như PENDING, IN_PROGRESS, RETRY, PUBLISHED hoặc DEAD. |
-| <code>attempts</code>, <code>next_attempt_at</code> | Điều khiển retry và backoff. |
-| <code>lease_owner</code>, <code>lease_until</code> | Claim bản ghi khi nhiều relay chạy song song. |
-| <code>published_at</code> | Thời điểm relay nhận application acknowledgement. |
-| <code>last_error</code> | Lỗi gần nhất, đã được làm sạch thông tin nhạy cảm. |
+| <code>event_id</code> | Unique ID, used as the consumer's idempotency key. |
+| <code>aggregate_type</code>, <code>aggregate_id</code> | Identifies the business entity generating the event. |
+| <code>aggregate_sequence</code> | Event sequence within an aggregate to detect or preserve ordering. |
+| <code>event_type</code> | Event type name, e.g., <code>OrderCreated</code>. |
+| <code>payload</code> | Serialized event body. |
+| <code>status</code> | Status such as PENDING, IN_PROGRESS, RETRY, PUBLISHED, or DEAD. |
+| <code>attempts</code>, <code>next_attempt_at</code> | Controls retry attempts and backoff. |
+| <code>lease_owner</code>, <code>lease_until</code> | Claims records when multiple relays run concurrently. |
+| <code>published_at</code> | Timestamp when the relay received application acknowledgement. |
+| <code>last_error</code> | Most recent error, scrubbed of sensitive information. |
 
-Unique index theo aggregate sequence phù hợp khi mỗi version aggregate chỉ tạo một event. Nếu một transaction phát nhiều event cho cùng version, hãy dùng sequence riêng cho từng event hoặc thêm ordinal vào khóa duy nhất.
+A unique index on aggregate sequence fits when each aggregate version produces one event. If a single transaction emits multiple events for the same version, use a distinct per-event sequence or add an ordinal to the unique key.
 
-Không lưu toàn bộ entity JPA vào outbox. Hãy tạo event payload có schema rõ ràng, chỉ chứa dữ liệu cần cho consumer. Thêm event version hoặc schema version để hỗ trợ thay đổi hợp đồng theo thời gian.
+Do not serialize entire JPA entities into the outbox. Create an event payload with an explicit schema containing only what consumers need. Include an event version or schema version to support contract evolution over time.
 
-## 5. Ghi dữ liệu nghiệp vụ và outbox trong cùng transaction
+## 5. Writing Business Data and Outbox in the Same Transaction
 
-Ví dụ dưới đây dùng Spring transaction imperative với JDBC/JPA. Repository của đơn hàng và outbox phải cùng tham gia một transaction manager và cùng database transaction.
+The example below uses imperative Spring transactions with JDBC/JPA. Both the order repository and outbox repository must share the same transaction manager and database transaction.
 
-Định nghĩa event:
+Event definition:
 
 ~~~java
 public record OrderCreated(
@@ -153,7 +153,7 @@ public record OrderCreated(
 ) {}
 ~~~
 
-Service tạo đơn hàng:
+Order creation service:
 
 ~~~java
 @Service
@@ -205,15 +205,15 @@ public class OrderApplicationService {
 }
 ~~~
 
-<code>orders.save(...)</code> và <code>outbox.insert(...)</code> cùng commit hoặc cùng rollback. Nếu serialize event hoặc insert outbox thất bại, exception làm transaction rollback; đơn hàng không bị lưu một mình.
+<code>orders.save(...)</code> and <code>outbox.insert(...)</code> commit together or roll back together. If serializing the event or inserting into the outbox fails, the exception rolls back the transaction; the order is not persisted alone.
 
-Trong ứng dụng thực tế, repository outbox có thể dùng <code>JdbcTemplate</code>, Spring Data JDBC hoặc JPA. Điều quan trọng là hai thao tác tham gia cùng một transaction vật lý. Nếu chúng dùng hai datasource hoặc hai transaction manager độc lập, annotation <code>@Transactional</code> thông thường không tự tạo ra tính nguyên tử giữa chúng.
+In real applications, the outbox repository can use <code>JdbcTemplate</code>, Spring Data JDBC, or JPA. What matters is that both operations participate in the same physical transaction. If they use two separate datasources or independent transaction managers, a standard <code>@Transactional</code> annotation does not provide atomicity between them.
 
-Không gửi RSocket trực tiếp trong method <code>createOrder</code>. Method chỉ ghi dữ liệu và ý định phát sự kiện. Relay xử lý việc gửi sau khi transaction đã commit.
+Do not send over RSocket directly inside <code>createOrder</code>. The method only persists the data and the intent to emit the event. The relay handles sending after the transaction commits.
 
-## 6. Relay gửi sự kiện qua RSocket
+## 6. Relay Sending Events Over RSocket
 
-Relay đọc các outbox row đã commit, tạo event envelope và gửi tới consumer. Với RSocket, có thể dùng request-response để nhận acknowledgement nghiệp vụ:
+The relay reads committed outbox rows, builds an event envelope, and sends it to the consumer. With RSocket, request-response can be used to receive a business acknowledgement:
 
 ~~~java
 public record EventEnvelope(
@@ -232,7 +232,7 @@ public record DeliveryAck(
 ) {}
 ~~~
 
-Gửi một sự kiện:
+Sending an event:
 
 ~~~java
 Mono<DeliveryAck> send(EventEnvelope event) {
@@ -243,41 +243,41 @@ Mono<DeliveryAck> send(EventEnvelope event) {
 }
 ~~~
 
-Route <code>events.consume</code> là route do ứng dụng định nghĩa ở consumer. Response <code>DeliveryAck</code> cũng là hợp đồng do ứng dụng định nghĩa. Consumer chỉ nên trả ACK thành công sau khi transaction ghi inbox và cập nhật dữ liệu nghiệp vụ đã commit.
+The <code>events.consume</code> route is an application-defined route on the consumer. The <code>DeliveryAck</code> response is also an application-defined contract. The consumer should return a successful ACK only after the transaction writing its inbox and updating business data has committed.
 
-Hai phía cần có encoder/decoder tương thích cho <code>EventEnvelope</code> và <code>DeliveryAck</code>, ví dụ JSON với cùng schema version. Có thể dùng Composite Metadata để mang route, tracing và authentication; không đưa credential vào event payload.
+Both sides need compatible encoders/decoders for <code>EventEnvelope</code> and <code>DeliveryAck</code>, such as JSON with matching schema versions. Composite Metadata can carry routing, tracing, and authentication; never put credentials inside the event payload.
 
-Không coi việc Mono phía client hoàn tất hoặc socket còn mở là bằng chứng dữ liệu đã được lưu ở consumer. Chỉ application acknowledgement theo hợp đồng mới xác nhận consumer đã xử lý ở mức nghiệp vụ mà hệ thống mong muốn.
+Do not treat completion of the client-side `Mono` or an open socket as proof that the consumer saved the data. Only an application acknowledgement per contract confirms the consumer processed to the expected business level.
 
-### Vì sao không dùng Fire-and-Forget cho outbox quan trọng?
+### Why not use Fire-and-Forget for critical outbox events?
 
-RSocket Fire-and-Forget dùng frame REQUEST_FNF và không có response. Theo protocol, FNF là best-effort; responder có thể không xử lý được message nếu SETUP bị từ chối, frame sai định dạng hoặc có vấn đề khác. Sender không nhận được application acknowledgement để biết consumer đã commit dữ liệu hay chưa.
+RSocket Fire-and-Forget uses `REQUEST_FNF` frames and produces no response. By protocol, FNF is best-effort; the responder might fail to process the message if SETUP is rejected, a frame is malformed, or another issue occurs. The sender receives no application acknowledgement indicating whether the consumer committed data.
 
-Vì vậy:
+Therefore:
 
-- Dùng request-response nếu relay cần xác nhận consumer đã xử lý và commit.
-- Có thể dùng FNF cho telemetry hoặc thông báo có thể mất, khi ứng dụng chấp nhận best-effort.
-- Nếu cần phát một luồng sự kiện, có thể dùng request-stream/channel nhưng vẫn phải thiết kế ACK, cursor, retry và persistence ở tầng ứng dụng.
+- Use request-response if the relay needs confirmation that the consumer processed and committed.
+- FNF can be used for telemetry or droppable notifications when best-effort is acceptable.
+- If streaming events, request-stream/channel can be used, still requiring application-layer ACKs, cursors, retries, and persistence.
 
-Ngay cả request-response cũng không tạo ra exactly-once. Nếu consumer commit xong nhưng response bị mất trên mạng, relay không biết chắc transaction đã hoàn tất và có thể gửi lại. Consumer phải idempotent.
+Even request-response does not create exactly-once. If the consumer commits and the response is lost on the network, the relay does not know for sure whether the transaction completed and may resend. The consumer must be idempotent.
 
-## 7. Claim outbox row và retry an toàn
+## 7. Claiming Outbox Rows and Safe Retries
 
-Polling relay thường chạy theo batch. Khi có nhiều instance relay, chúng phải claim row để tránh cùng xử lý một bản ghi đồng thời. Với PostgreSQL, có thể dùng <code>FOR UPDATE SKIP LOCKED</code> để chọn row chưa được instance khác claim.
+Polling relays typically run in batches. With multiple relay instances, they must claim rows to avoid processing the same record concurrently. With PostgreSQL, <code>FOR UPDATE SKIP LOCKED</code> can select rows not yet claimed by another instance.
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. Mở transaction ngắn để chọn batch row đến hạn.
-2. Đặt trạng thái IN_PROGRESS, lease owner và lease expiry.
-3. Commit transaction claim.
-4. Gửi thông điệp qua RSocket ở ngoài transaction database.
-5. Nếu nhận ACK đúng event ID, cập nhật trạng thái PUBLISHED và published_at.
-6. Nếu timeout hoặc lỗi, tăng attempts và đặt next_attempt_at theo backoff.
-7. Nếu process dừng, lease hết hạn để instance khác có thể claim lại.
+1. Open a short transaction to select a batch of due rows.
+2. Set status to `IN_PROGRESS`, lease owner, and lease expiry.
+3. Commit the claim transaction.
+4. Send messages over RSocket outside the database transaction.
+5. Upon receiving an ACK with matching event ID, update status to `PUBLISHED` and `published_at`.
+6. On timeout or error, increment `attempts` and set `next_attempt_at` with backoff.
+7. If the process stops, the lease expires so another instance can reclaim the row.
 
-Không giữ database lock trong lúc chờ response mạng. Lease giúp phục hồi khi relay crash; nó không ngăn được duplicate nếu relay đã gửi thành công nhưng chết trước khi ghi PUBLISHED.
+Do not hold database locks while awaiting network responses. Leases enable recovery when a relay crashes; they do not prevent duplicates if the relay sent successfully and died before recording `PUBLISHED`.
 
-Pseudo-code cho phần gửi:
+Pseudocode for the send step:
 
 ~~~java
 void publishClaimed(OutboxEvent event) {
@@ -305,27 +305,27 @@ void publishClaimed(OutboxEvent event) {
 }
 ~~~
 
-Đây là phác thảo luồng relay; trong production, việc cập nhật trạng thái và giới hạn concurrency cần được quản lý bằng worker lifecycle có kiểm soát. Không tạo subscription không giới hạn cho từng row. Hãy dùng batch size, concurrency cap, timeout, retry policy và shutdown hook để chờ hoặc nhường lại lease khi dừng.
+This is an outline of the relay flow; in production, status updates and concurrency limits must be managed by a controlled worker lifecycle. Never spawn unbounded subscriptions per row. Use batch sizes, concurrency caps, timeouts, retry policies, and shutdown hooks to drain or yield leases cleanly when stopping.
 
-### Backoff và trạng thái lỗi
+### Backoff and failure states
 
-Retry nên dùng exponential backoff có jitter, ví dụ tăng dần 1 giây, 2 giây, 4 giây, 8 giây và giới hạn ở một mức tối đa. Jitter tránh nhiều relay cùng retry vào một thời điểm sau khi peer phục hồi.
+Retries should use exponential backoff with jitter—for example, stepping 1s, 2s, 4s, 8s up to a cap. Jitter prevents many relays from retrying simultaneously when a peer recovers.
 
-Khi vượt số lần thử:
+When retry attempts are exhausted:
 
-- Đưa row vào trạng thái DEAD hoặc chuyển sang dead-letter workflow.
-- Ghi mã lỗi và thông tin chẩn đoán đã loại bỏ credential.
-- Tạo metric và cảnh báo.
-- Cho phép operator replay sau khi xử lý nguyên nhân.
-- Không xóa row chỉ vì gửi thất bại.
+- Move the row to `DEAD` or route to a dead-letter workflow.
+- Record error codes and diagnostics with credentials stripped.
+- Emit metrics and alerts.
+- Allow operators to replay once the root cause is resolved.
+- Never delete rows merely because sending failed.
 
-Phân biệt lỗi tạm thời như timeout, connection reset, peer unavailable với lỗi vĩnh viễn như schema không hỗ trợ hoặc event không hợp lệ. Retry lỗi vĩnh viễn vô hạn chỉ làm tăng tải và che khuất vấn đề dữ liệu.
+Distinguish transient errors—such as timeouts, connection resets, and peer unavailable—from permanent errors like unsupported schemas or invalid events. Infinitely retrying permanent errors wastes load and hides data issues.
 
-## 8. Inbox và idempotency ở consumer
+## 8. Inbox and Consumer Idempotency
 
-Outbox relay có thể gửi cùng một event nhiều lần. Điều này xảy ra khi consumer đã commit nhưng ACK bị mất, relay timeout rồi retry, hoặc relay crash trước khi đánh dấu row đã gửi.
+The outbox relay may send the same event multiple times. This happens when the consumer committed but the ACK was lost, the relay timed out and retried, or the relay crashed before marking the row sent.
 
-Consumer cần lưu message ID đã xử lý. Bảng inbox có unique key theo consumer và event ID:
+The consumer must store processed message IDs. An inbox table has a unique key on consumer and event ID:
 
 ~~~sql
 CREATE TABLE inbox_message (
@@ -336,15 +336,15 @@ CREATE TABLE inbox_message (
 );
 ~~~
 
-Khi nhận event, consumer thực hiện trong cùng transaction:
+When receiving an event, the consumer executes within one transaction:
 
-1. Insert <code>(consumer_name, message_id)</code> vào inbox.
-2. Nếu insert không tạo row vì khóa đã tồn tại, event đã được xử lý trước đó; trả ACK duplicate.
-3. Nếu insert thành công, cập nhật dữ liệu nghiệp vụ.
-4. Commit cả inbox và business update.
-5. Chỉ sau khi commit, trả ACK cho relay.
+1. Insert <code>(consumer_name, message_id)</code> into inbox.
+2. If the insert produces no row because the key already exists, the event was already processed; return a duplicate ACK.
+3. If the insert succeeds, update business data.
+4. Commit both inbox and business update.
+5. Only after commit, return ACK to the relay.
 
-Ví dụ với PostgreSQL và JDBC:
+PostgreSQL and JDBC example:
 
 ~~~java
 @Service
@@ -376,7 +376,7 @@ public class InventoryEventService {
 }
 ~~~
 
-Handler RSocket gọi service transaction:
+RSocket handler calling the transactional service:
 
 ~~~java
 @Controller
@@ -397,23 +397,23 @@ public class InventoryRSocketController {
 }
 ~~~
 
-Ví dụ controller chuyển thao tác JDBC blocking sang bounded elastic. Service transaction là bean riêng, được gọi qua Spring proxy; khi method đồng bộ trả về, interceptor đã hoàn tất commit trước khi controller phát ACK. Nếu commit lỗi, exception được truyền thành lỗi RSocket thay vì ACK thành công.
+The example controller offloads blocking JDBC work to `boundedElastic`. The transactional service is a separate bean invoked through a Spring proxy; when the synchronous method returns, the interceptor has finished committing before the controller emits the ACK. If commit fails, the exception propagates as an RSocket error instead of a success ACK.
 
-Nếu consumer dùng R2DBC, hãy dùng reactive repository/DatabaseClient và reactive transaction manager trong cùng Reactor pipeline. Không trộn JDBC blocking và R2DBC transaction rồi kỳ vọng chúng tự tham gia cùng một transaction.
+If the consumer uses R2DBC, use a reactive repository/`DatabaseClient` and reactive transaction manager within the same Reactor pipeline. Never mix blocking JDBC and R2DBC transactions expecting them to join the same transaction automatically.
 
-## 9. ACK bị mất sau khi consumer commit
+## 9. Lost ACK After Consumer Commit
 
-Một tình huống quan trọng:
+An important scenario:
 
-1. Relay gửi event ID E-100.
-2. Consumer insert inbox, cập nhật tồn kho và commit.
-3. Consumer gửi ACK.
-4. Kết nối bị đứt trước khi relay nhận ACK.
-5. Relay không thể phân biệt ACK bị mất với consumer chưa xử lý, nên retry E-100.
-6. Consumer insert inbox gặp unique conflict, bỏ qua business update và trả ACK DUPLICATE.
-7. Relay đánh dấu outbox row đã được xác nhận.
+1. Relay sends event ID `E-100`.
+2. Consumer inserts into inbox, updates inventory, and commits.
+3. Consumer sends ACK.
+4. Connection drops before the relay receives the ACK.
+5. Relay cannot distinguish a lost ACK from an unprocessed consumer, so it retries `E-100`.
+6. Consumer hits the inbox unique conflict, skips the business update, and returns ACK `DUPLICATE`.
+7. Relay marks the outbox row confirmed.
 
-Kết quả là message có thể được truyền nhiều lần nhưng hiệu ứng nghiệp vụ chỉ được áp dụng một lần trong transaction của consumer.
+The result is that a message may be transmitted multiple times while the business effect is applied only once within the consumer's transaction.
 
 ~~~text
 Relay                         Consumer
@@ -423,50 +423,50 @@ Relay                         Consumer
   |                               | INSERT inbox E-100
   |                               | UPDATE inventory
   |                               | COMMIT
-  |<--- ACK COMMITTED -------------|
-  X ACK bị mất trên mạng            |
+  |<--- ACK COMMITTED ------------|
+  X ACK lost on network           |
   |                               |
   |---- retry E-100 ------------->|
   |                               | INSERT inbox -> duplicate
-  |<--- ACK DUPLICATE -------------|
+  |<--- ACK DUPLICATE ------------|
   |                               |
-  | mark outbox PUBLISHED          |
+  | mark outbox PUBLISHED         |
 ~~~
 
-Đây là at-least-once delivery kết hợp idempotent processing. Có thể đạt hiệu ứng nghiệp vụ effectively-once trong phạm vi transaction và khóa idempotency được thiết kế đúng, nhưng không nên quảng cáo là exactly-once end-to-end giữa nhiều hệ thống độc lập.
+This is at-least-once delivery combined with idempotent processing. You can achieve an effectively-once business effect within properly designed transactions and idempotency keys, but you should not advertise end-to-end exactly-once across multiple independent systems.
 
-## 10. Giữ thứ tự sự kiện
+## 10. Preserving Event Ordering
 
-Nhiều nghiệp vụ cần xử lý sự kiện theo thứ tự. Ví dụ <code>OrderCreated</code> phải tới trước <code>OrderCancelled</code>. Thứ tự gửi có thể bị đảo nếu nhiều relay xử lý song song các row cùng aggregate.
+Many business workflows require ordered event processing. For example, <code>OrderCreated</code> must arrive before <code>OrderCancelled</code>. Sending order can become scrambled if multiple relays process rows for the same aggregate concurrently.
 
-Một số cách giữ thứ tự:
+Ways to preserve ordering:
 
-- Gắn aggregate ID và sequence tăng dần vào mỗi event.
-- Claim và gửi tuần tự theo từng aggregate.
-- Chỉ gửi sequence kế tiếp sau khi sequence trước đã được xác nhận.
-- Nếu dùng broker có partition, chọn aggregate ID làm message key để các event của aggregate đi cùng partition.
-- Consumer lưu sequence cuối đã áp dụng và phát hiện event đến sai thứ tự.
+- Attach `aggregateId` and monotonically increasing `sequence` to each event.
+- Claim and send sequentially per aggregate.
+- Send the next sequence only after the previous sequence has been acknowledged.
+- If using a partitioned broker, choose `aggregateId` as the message key so events of an aggregate land in the same partition.
+- Consumer stores the last applied sequence and detects out-of-order arrivals.
 
-Không nên ép toàn hệ thống chạy một luồng gửi duy nhất chỉ để giữ thứ tự toàn cục. Thường chỉ cần bảo đảm thứ tự trong một aggregate hoặc một partition để vẫn tận dụng được concurrency.
+Do not force the entire system onto a single sending thread just to maintain global ordering. Usually ordering is only needed within an aggregate or partition so concurrency remains available across aggregates.
 
-Nếu consumer nhận sequence 12 trước sequence 11, có thể giữ event 12 ở trạng thái chờ, yêu cầu replay 11 hoặc phát hiện gap để xử lý theo chính sách. Không âm thầm áp dụng event sai thứ tự nếu phép biến đổi nghiệp vụ không giao hoán.
+If a consumer receives sequence 12 before sequence 11, it can buffer event 12 as pending, request replay of 11, or detect a gap and handle per policy. Never silently apply out-of-order events if business transformations are non-commutative.
 
-## 11. Polling publisher hay CDC?
+## 11. Polling Publisher or CDC?
 
-Outbox có hai cách phổ biến để relay đọc sự kiện:
+There are two common ways for a relay to read events from an outbox:
 
-| Cách | Hoạt động | Khi phù hợp |
+| Approach | How it works | When suitable |
 | --- | --- | --- |
-| Polling publisher | Worker truy vấn bảng outbox theo batch và trạng thái. | Hệ thống nhỏ hoặc vừa, cần triển khai đơn giản và kiểm soát trực tiếp. |
-| Change Data Capture (CDC) | Connector đọc transaction log của database và phát thay đổi outbox. | Lưu lượng lớn, cần giảm polling và đã có nền tảng CDC/broker. |
+| Polling publisher | Worker queries the outbox table in batches by status. | Small or medium systems needing simple deployment and direct control. |
+| Change Data Capture (CDC) | Connector reads the database transaction log and emits outbox changes. | High throughput, needing reduced polling load with existing CDC/broker infrastructure. |
 
-Với CDC, Debezium Outbox Event Router có thể đọc thay đổi từ bảng outbox và biến chúng thành message. Các trường như event ID, aggregate type, aggregate ID và payload được ánh xạ thành message key, header hoặc value tùy cấu hình.
+With CDC, the Debezium Outbox Event Router can read changes from the outbox table and transform them into messages. Fields such as event ID, aggregate type, aggregate ID, and payload map to message key, headers, or value depending on configuration.
 
-Schema ví dụ ở phần 4 dùng tên cột <code>event_id</code>, <code>aggregate_type</code> và <code>aggregate_id</code>. Debezium có tên cột mặc định riêng cho outbox table; nếu giữ schema tùy chỉnh này, cần cấu hình mapping của Outbox Event Router cho đúng tên cột. Có thể chọn cách khác là dùng trực tiếp cấu trúc cột mặc định mà connector mong đợi.
+The schema example in Section 4 uses column names <code>event_id</code>, <code>aggregate_type</code>, and <code>aggregate_id</code>. Debezium has its own default column names for outbox tables; if keeping this custom schema, configure the Outbox Event Router mappings to match your column names. Alternatively, adopt the default column structure expected by the connector directly.
 
-CDC không loại bỏ idempotency ở consumer. Connector, broker hoặc downstream relay vẫn có thể phát lại khi phục hồi offset hay gặp lỗi. Consumer vẫn phải xử lý duplicate.
+CDC does not eliminate consumer idempotency. Connectors, brokers, or downstream relays can still redeliver during offset recovery or errors. Consumers must still handle duplicates.
 
-Nếu muốn đưa sự kiện tới RSocket service, một kiến trúc thường gặp là:
+To route events into an RSocket service, a common architecture is:
 
 ~~~text
 Database outbox
@@ -478,7 +478,7 @@ Debezium CDC
 Message broker / durable log
       |
       v
-RSocket gateway hoặc consumer relay
+RSocket gateway or consumer relay
       |
       v
 RSocket request-response
@@ -487,13 +487,13 @@ RSocket request-response
 Consumer service
 ~~~
 
-CDC và polling là hai lựa chọn cho vai trò relay từ outbox. Tránh để cả hai cùng phát toàn bộ một bảng outbox nếu chưa thiết kế ownership và deduplication rõ ràng, vì sẽ tạo hai luồng thông điệp trùng nhau.
+CDC and polling are two alternative implementations of the outbox relay role. Avoid letting both publish from the exact same outbox table without explicit ownership and deduplication, as that creates two duplicate message streams.
 
-## 12. Transaction reactive với R2DBC
+## 12. Reactive Transactions with R2DBC
 
-Nếu ứng dụng dùng R2DBC thay vì JDBC/JPA, có thể ghi business row và outbox row trong một reactive transaction. Spring dùng <code>ReactiveTransactionManager</code> và Reactor Context để gắn connection database với pipeline.
+If the application uses R2DBC instead of JDBC/JPA, both the business row and outbox row can be written inside one reactive transaction. Spring uses <code>ReactiveTransactionManager</code> and Reactor Context to bind the database connection to the pipeline.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -521,102 +521,102 @@ public class ReactiveOrderService {
 }
 ~~~
 
-Đoạn code chỉ an toàn khi cả hai repository dùng cùng R2DBC ConnectionFactory và cùng reactive transaction manager. Các thao tác database phải nằm trong cùng reactive pipeline và Reactor Context.
+This code is safe only when both repositories share the same R2DBC `ConnectionFactory` and reactive transaction manager. Database operations must reside within the same reactive pipeline and Reactor Context.
 
-Không gọi RSocket peer hoặc message broker bên trong reactive database transaction. Transaction nên chỉ bao gồm các thao tác local database cần commit nguyên tử. Sau khi pipeline transaction hoàn tất, relay riêng mới gửi sự kiện.
+Never call an RSocket peer or message broker inside a reactive database transaction. The transaction should enclose only the local database operations that must commit atomically. Only after the transaction pipeline completes does the separate relay send the event.
 
-Không trộn kiểu transaction imperative và reactive:
+Never mix imperative and reactive transaction models:
 
-- JDBC/JPA thường dùng <code>PlatformTransactionManager</code> và transaction gắn với thread.
-- R2DBC dùng <code>ReactiveTransactionManager</code> và transaction gắn với Reactor Context.
-- Một method reactive <code>@Transactional</code> cần trả về Publisher như Mono hoặc Flux.
-- Không gọi blocking JDBC trong reactive transaction rồi giả định JDBC tự tham gia transaction R2DBC.
+- JDBC/JPA typically uses <code>PlatformTransactionManager</code> with thread-bound transactions.
+- R2DBC uses <code>ReactiveTransactionManager</code> with Reactor Context-bound transactions.
+- A reactive <code>@Transactional</code> method must return a Publisher such as `Mono` or `Flux`.
+- Never call blocking JDBC inside a reactive transaction expecting JDBC to join the R2DBC transaction automatically.
 
-Có thể dùng <code>TransactionalOperator</code> để xác định rõ phạm vi một reactive transaction khi không muốn dùng annotation.
+<code>TransactionalOperator</code> can be used to explicitly scope a reactive transaction when annotations are undesirable.
 
-## 13. Những việc outbox không giải quyết thay bạn
+## 13. What Outbox Does Not Solve for You
 
-Transactional Outbox bảo đảm dữ liệu nguồn và ý định phát sự kiện được commit cùng nhau. Nó không tự giải quyết toàn bộ quy trình phân tán:
+Transactional Outbox guarantees that source data and the intent to emit an event commit together. It does not automatically solve every distributed workflow challenge:
 
-- Consumer vẫn cần idempotency và inbox.
-- Sự kiện có thể đến trễ hoặc trùng.
-- Thứ tự cần được thiết kế theo aggregate/partition.
-- Schema event cần versioning và chính sách tương thích.
-- Sự cố vĩnh viễn cần dead-letter và quy trình replay.
-- Nghiệp vụ gồm nhiều service và nhiều database cần Saga hoặc workflow bù trừ.
-- Outbox cần retention, archive và cleanup để tránh tăng dung lượng vô hạn.
-- Payload nhạy cảm cần kiểm soát quyền truy cập, mã hóa và retention.
+- Consumers still need idempotency and an inbox.
+- Events can still arrive late or duplicated.
+- Ordering still needs to be designed per aggregate/partition.
+- Event schemas require versioning and compatibility rules.
+- Permanent failures need dead-letter handling and replay procedures.
+- Workflows spanning multiple services and databases require Sagas or compensating workflows.
+- The outbox needs retention, archiving, and cleanup to avoid unbounded table growth.
+- Sensitive payloads require access controls, encryption, and retention policies.
 
-Outbox không làm một chuỗi transaction trên nhiều service trở thành transaction ACID toàn cục. Mỗi service vẫn commit dữ liệu của mình và phát sự kiện tiếp theo; Saga điều phối các bước và hành động bù trừ khi một bước thất bại.
+Outbox does not turn a chain of transactions across multiple services into a single global ACID transaction. Each service still commits its own data and emits subsequent events; a Saga coordinates steps and compensating actions when a step fails.
 
-## 14. Quan sát và vận hành
+## 14. Observability and Operations
 
-Nên theo dõi các chỉ số sau:
+Track the following metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Outbox pending count | Số event đang chờ gửi. |
-| Oldest pending age | Tuổi của event chờ lâu nhất; giúp phát hiện relay bị nghẽn. |
-| Publish attempts | Số lần gửi lại theo event hoặc theo khoảng thời gian. |
-| Publish/ACK latency | Thời gian từ lúc claim tới khi nhận application ACK. |
-| Duplicate inbox count | Số lần consumer nhận event đã xử lý. |
-| Dead event count | Số event cần can thiệp thủ công. |
-| Sequence gap count | Số aggregate bị thiếu hoặc đảo thứ tự event. |
-| Lease expiry count | Số row phải claim lại sau khi worker dừng. |
+| Outbox pending count | Number of events waiting to be sent. |
+| Oldest pending age | Age of the oldest waiting event; helps detect stalled relays. |
+| Publish attempts | Retry counts per event or time interval. |
+| Publish/ACK latency | Time from claiming to receiving application ACK. |
+| Duplicate inbox count | Number of times consumers received already-processed events. |
+| Dead event count | Number of events needing manual intervention. |
+| Sequence gap count | Number of aggregates with missing or out-of-order events. |
+| Lease expiry count | Number of rows reclaimed after a worker stopped. |
 
-Log nên chứa event ID, aggregate ID, event type, sequence, relay instance và correlation ID. Không ghi credential RSocket, access token hoặc payload chứa dữ liệu nhạy cảm nguyên vẹn.
+Logs should include event ID, aggregate ID, event type, sequence, relay instance, and correlation ID. Never log RSocket credentials, access tokens, or raw payloads containing sensitive data.
 
-Đặt cảnh báo khi pending age vượt ngưỡng nghiệp vụ, số DEAD tăng hoặc ACK latency kéo dài. Định nghĩa runbook để kiểm tra consumer, kết nối, schema, retry và replay một event cụ thể.
+Set alerts when pending age exceeds business thresholds, `DEAD` counts rise, or ACK latency stretches out. Define runbooks for checking consumers, connections, schemas, retries, and replaying specific events.
 
-## 15. Kiểm thử các điểm lỗi
+## 15. Testing Failure Points
 
-Kiểm thử happy path là chưa đủ. Hãy chủ động tạo lỗi ở ranh giới giữa commit, send và acknowledgement:
+Happy-path testing is insufficient. Actively inject failures at boundaries between commit, send, and acknowledgement:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected verification |
 | --- | --- |
-| Business insert thành công, outbox insert lỗi | Cả hai rollback. |
-| Transaction rollback | Không có outbox row để relay phát. |
-| Transaction commit, process dừng trước khi relay gửi | Event vẫn còn và được gửi sau khi relay phục hồi. |
-| Consumer unavailable | Outbox vẫn pending/retry; không đánh dấu published. |
-| Consumer commit nhưng ACK bị mất | Relay gửi lại; inbox loại duplicate; business effect không lặp. |
-| Relay crash sau ACK trước khi mark published | Event có thể được gửi lại; consumer xử lý idempotent. |
-| Nhiều relay cùng chạy | Không claim cùng row đồng thời trong lease hợp lệ. |
-| Event đến sai thứ tự | Sequence gap được phát hiện và xử lý theo chính sách. |
-| Event schema không hỗ trợ | Không retry vô hạn; chuyển DEAD và phát cảnh báo. |
-| Consumer transaction rollback | Không có inbox marker đã commit và không có business update một phần. |
+| Business insert succeeds, outbox insert fails | Both roll back. |
+| Transaction rolls back | No outbox row exists for the relay to publish. |
+| Transaction commits, process stops before relay sends | Event remains and is sent after relay recovers. |
+| Consumer unavailable | Outbox stays pending/retry; not marked published. |
+| Consumer commits, ACK lost | Relay resends; inbox rejects duplicate; business effect runs once. |
+| Relay crashes after ACK before marking published | Event may be resent; consumer handles idempotently. |
+| Multiple relays running | Do not claim the same row concurrently within a valid lease. |
+| Out-of-order event arrives | Sequence gap detected and handled per policy. |
+| Unsupported event schema | Does not retry infinitely; moves to DEAD and alerts. |
+| Consumer transaction rolls back | No committed inbox marker and no partial business update. |
 
-Với integration test, có thể dùng database test thật hoặc Testcontainers để kiểm tra unique constraint, transaction rollback, row claiming và hành vi khi process bị dừng. Kiểm thử RSocket request-response với timeout để mô phỏng trường hợp consumer commit nhưng ACK không tới relay.
+In integration tests, use a real test database or Testcontainers to verify unique constraints, transaction rollbacks, row claiming, and crash behavior. Test RSocket request-response with timeouts to simulate cases where the consumer commits yet the ACK does not reach the relay.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Ghi business state và outbox row trong cùng một database transaction.
-- [ ] Tạo event ID ổn định và aggregate sequence.
-- [ ] Không gọi mạng khi transaction database còn mở.
-- [ ] Chọn polling relay hoặc CDC và xác định rõ ownership.
-- [ ] Claim row bằng lease để hỗ trợ nhiều relay.
-- [ ] Gửi qua RSocket request-response nếu cần application ACK.
-- [ ] Chỉ đánh dấu PUBLISHED khi ACK có event ID khớp và trạng thái hợp lệ.
-- [ ] Dùng retry có backoff, jitter, timeout và dead-letter.
-- [ ] Tạo inbox unique key và cập nhật business state trong cùng transaction ở consumer.
-- [ ] Giữ thứ tự theo aggregate nếu nghiệp vụ yêu cầu.
-- [ ] Theo dõi outbox lag, duplicate, retry, ACK latency và dead event.
-- [ ] Kiểm thử rollback, crash, timeout, duplicate và replay.
+- [ ] Write business state and outbox row in the same database transaction.
+- [ ] Generate stable event IDs and aggregate sequences.
+- [ ] Never make network calls while a database transaction is open.
+- [ ] Choose polling relay or CDC and define clear ownership.
+- [ ] Claim rows with leases to support multiple relays.
+- [ ] Send via RSocket request-response if application ACK is needed.
+- [ ] Mark `PUBLISHED` only when ACK has matching event ID and valid status.
+- [ ] Use retries with backoff, jitter, timeout, and dead-letter handling.
+- [ ] Create inbox unique key and update business state in the same transaction on the consumer.
+- [ ] Preserve ordering per aggregate if business logic requires it.
+- [ ] Monitor outbox lag, duplicates, retries, ACK latency, and dead events.
+- [ ] Test rollbacks, crashes, timeouts, duplicates, and replays.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Dual-write xảy ra khi một thao tác phải cập nhật database và gửi thông điệp tới một hệ thống khác.
-- Gửi trước commit có thể phát sự kiện cho dữ liệu rollback; gửi sau commit có thể mất sự kiện nếu process dừng trước khi gửi.
-- Transactional Outbox ghi business state và event vào cùng transaction, sau đó relay gửi event đã commit.
-- RSocket Fire-and-Forget là best-effort và không có application response; dùng request-response khi cần ACK nghiệp vụ.
-- Request-response không bảo đảm exactly-once: ACK có thể mất sau khi consumer đã commit.
-- Inbox với unique message ID và business update trong cùng transaction giúp consumer xử lý duplicate an toàn.
-- Outbox relay thường có at-least-once delivery; idempotency tạo hiệu ứng nghiệp vụ effectively-once trong phạm vi được thiết kế.
-- Dùng aggregate sequence và partition key để giữ thứ tự khi cần.
-- Polling publisher và CDC/Debezium là hai cách phổ biến để relay outbox.
-- Với R2DBC, dùng reactive transaction manager và giữ mọi thao tác database trong cùng Reactor Context.
-- Outbox không thay thế Saga khi nghiệp vụ cần phối hợp nhiều transaction trên nhiều service.
+- Dual-write occurs when one operation must update a database and send a message to another system.
+- Sending before commit can emit events for rolled-back data; sending after commit can lose events if the process stops before sending.
+- Transactional Outbox writes business state and events in the same transaction, then a relay sends committed events.
+- RSocket Fire-and-Forget is best-effort with no application response; use request-response when business ACK is needed.
+- Request-response does not guarantee exactly-once: ACKs can be lost after the consumer commits.
+- An inbox with unique message ID and business updates in one transaction lets consumers handle duplicates safely.
+- Outbox relays typically provide at-least-once delivery; idempotency creates an effectively-once business effect within the designed scope.
+- Use aggregate sequences and partition keys to preserve ordering when needed.
+- Polling publishers and CDC/Debezium are two common ways to relay an outbox.
+- With R2DBC, use a reactive transaction manager and keep all database operations in the same Reactor Context.
+- Outbox does not replace Sagas when business workflows coordinate multiple transactions across multiple services.
 
-## Tài liệu tham khảo
+## References
 
 - [Pattern: Transactional Outbox — microservices.io](https://microservices.io/patterns/data/transactional-outbox.html)
 - [Transactional outbox pattern — AWS Prescriptive Guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)

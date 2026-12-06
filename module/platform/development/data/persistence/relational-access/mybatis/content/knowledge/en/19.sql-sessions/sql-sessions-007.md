@@ -1,18 +1,18 @@
-# Phân biệt DefaultSqlSession với SqlSessionTemplate
+# Distinguishing DefaultSqlSession from SqlSessionTemplate
 
-`DefaultSqlSession` là implementation thông thường của API `SqlSession` trong MyBatis core. Nó đại diện cho một phiên cụ thể với executor, local cache và transaction tương ứng. `SqlSessionTemplate` thuộc MyBatis-Spring, cũng cung cấp API `SqlSession` nhưng điều phối việc lấy và giải phóng phiên thật theo ngữ cảnh Spring.
+`DefaultSqlSession` is the standard implementation of the `SqlSession` API in MyBatis core. It represents a concrete session with its corresponding executor, local cache, and transaction. `SqlSessionTemplate` belongs to MyBatis-Spring, also exposes the `SqlSession` API, but coordinates acquiring and releasing real sessions according to the Spring context.
 
-Khác biệt quan trọng nằm ở quyền sở hữu vòng đời và giao dịch. Một raw session thường được ứng dụng mở, dùng trong một đơn vị công việc rồi đóng. Một template có thể là bean dùng chung; mỗi lời gọi được chuyển tới session thích hợp, thay vì tất cả request cùng dùng một raw session cố định.
+The key difference lies in lifecycle and transaction ownership. A raw session is typically opened by the application, used within one unit of work, and closed. A template can be a shared bean; each call is routed to the appropriate session rather than having all requests share a single fixed raw session.
 
-## 1. Hai lớp ở hai tầng khác nhau
+## 1. Two classes at two different layers
 
-| Thành phần | Thư viện | Vai trò |
+| Component | Library | Role |
 | --- | --- | --- |
-| `SqlSession` | MyBatis core | Interface thao tác với statement, mapper, giao dịch và tài nguyên phiên |
-| `DefaultSqlSession` | MyBatis core | Implementation giữ trạng thái của một phiên thực tế |
-| `SqlSessionTemplate` | MyBatis-Spring | Implementation/delegator phối hợp phiên với Spring, an toàn để dùng chung giữa các luồng theo hợp đồng của nó |
+| `SqlSession` | MyBatis core | Interface for working with statements, mappers, transactions, and session resources |
+| `DefaultSqlSession` | MyBatis core | Implementation holding the state of an actual session |
+| `SqlSessionTemplate` | MyBatis-Spring | Implementation/delegator coordinating sessions with Spring, thread-safe for sharing under its contract |
 
-Các package tương ứng:
+Corresponding packages:
 
 ```java
 org.apache.ibatis.session.SqlSession
@@ -20,32 +20,32 @@ org.apache.ibatis.session.defaults.DefaultSqlSession
 org.mybatis.spring.SqlSessionTemplate
 ```
 
-Ứng dụng thường lập trình theo `SqlSession` hoặc Mapper interface, không cần tự gọi constructor của `DefaultSqlSession`. `SqlSessionFactory.openSession(...)` tạo raw session theo cấu hình.
+Applications typically program against `SqlSession` or Mapper interfaces, without calling `DefaultSqlSession`'s constructor directly. `SqlSessionFactory.openSession(...)` creates a raw session per configuration.
 
-Trong ứng dụng Spring, mapper được đăng ký bằng cơ chế MyBatis-Spring thường làm việc thông qua template. Bên gọi chỉ thấy một interface Java, nhưng phía sau có lớp điều phối session và giao dịch.
+In a Spring application, mappers registered through MyBatis-Spring mechanisms typically operate via the template. The caller only sees a Java interface, while underneath there is a layer coordinating sessions and transactions.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng MyBatis thuần] --> B[Factory mở raw session]
-    B --> C[DefaultSqlSession cụ thể]
-    D[Service Spring] --> E[Mapper hoặc SqlSessionTemplate]
-    E --> F[Lấy session phù hợp ngữ cảnh]
-    F --> G[Phiên thực tế và executor]
+    A[Plain MyBatis Application] --> B[Factory opens raw session]
+    B --> C[Concrete DefaultSqlSession]
+    D[Spring Service] --> E[Mapper or SqlSessionTemplate]
+    E --> F[Acquire session matching context]
+    F --> G[Actual session and executor]
 ```
 
-## 2. DefaultSqlSession giữ trạng thái của một đơn vị công việc
+## 2. DefaultSqlSession holds the state of a unit of work
 
-Một phiên thực tế có các trạng thái liên quan với nhau:
+An actual session holds interconnected states:
 
-- Executor đang sử dụng, chẳng hạn SIMPLE hoặc BATCH.
-- Transaction và connection được lấy theo cấu hình.
-- Local cache của phiên.
-- Statement batch hoặc tài nguyên đang chờ xử lý.
-- Trạng thái đóng và các thông tin quản lý thực thi.
+- The active executor, such as SIMPLE or BATCH.
+- The transaction and connection acquired per configuration.
+- The session's local cache.
+- Pending batch statements or resources.
+- Closed state and execution management metadata.
 
-Vì vậy, `DefaultSqlSession` không phải object dùng chung cho mọi request. Hai luồng cùng dùng một phiên có thể tác động lẫn nhau về cache, transaction, batch hoặc thời điểm đóng connection.
+Therefore, `DefaultSqlSession` is not an object to share across all requests. Two threads using the same session can interfere with each other's cache, transaction, batch, or connection closing time.
 
-Mẫu MyBatis thuần với `JdbcTransactionFactory`:
+Plain MyBatis pattern with `JdbcTransactionFactory`:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(false)) {
@@ -60,39 +60,39 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 }
 ```
 
-Caller chịu trách nhiệm phạm vi phiên và hoàn thành giao dịch theo cấu hình đang dùng. Khi đóng phiên, transaction factory quyết định cách giải phóng connection; với pool thường là trả handle về pool.
+The caller is responsible for session scope and completing the transaction per the configuration in use. When closing the session, the transaction factory decides how to release the connection; with a pool, it usually returns the handle to the pool.
 
-Các kết luận về commit và rollback trong ví dụ dựa trên MyBatis thuần quản lý JDBC transaction. Nếu factory dùng một transaction factory giao cho coordinator bên ngoài, hành vi của raw session phải được hiểu theo cơ chế đó.
+Conclusions about commit and rollback in the example are based on plain MyBatis managing JDBC transactions. If the factory uses a transaction factory delegating to an external coordinator, raw session behavior must be interpreted under that mechanism.
 
-## 3. SqlSessionTemplate không phải một raw session sống mãi
+## 3. SqlSessionTemplate is not an immortal raw session
 
-Có thể tạo template từ một factory đã được cấu hình tích hợp Spring:
+A template can be created from a factory configured for Spring integration:
 
 ```java
 SqlSessionTemplate template = new SqlSessionTemplate(sqlSessionFactory);
 ```
 
-Template thường được quản lý như singleton bean. Việc dùng chung template không đồng nghĩa dùng chung một connection hoặc một local cache giữa tất cả request.
+The template is normally managed as a singleton bean. Sharing the template does not mean sharing a single connection or a single local cache across all requests.
 
-Về khái niệm, mỗi lời gọi diễn ra như sau:
+Conceptually, each call proceeds as follows:
 
-1. Tìm session đã được gắn với transaction Spring hiện tại cho factory tương ứng.
-2. Nếu chưa có session thích hợp, mở một phiên theo cấu hình.
-3. Chuyển lời gọi sang phiên thật.
-4. Phối hợp kết thúc lời gọi hoặc vòng đời transaction.
-5. Giải phóng session khi không còn thuộc phạm vi cần giữ.
+1. Look up the session already bound to the current Spring transaction for the corresponding factory.
+2. If no suitable session exists yet, open a session per configuration.
+3. Delegate the call to the actual session.
+4. Coordinate ending the call or the transaction lifecycle.
+5. Release the session when it no longer belongs to a retained scope.
 
-Cơ chế này được thực hiện qua hạ tầng MyBatis-Spring, không phải ứng dụng tự lưu `DefaultSqlSession` trong một biến static hoặc ThreadLocal riêng.
+This mechanism is carried out by MyBatis-Spring infrastructure, not by the application storing `DefaultSqlSession` in a static variable or custom ThreadLocal.
 
-Trong Spring Boot, cấu hình tích hợp thường đã cung cấp factory, template và mapper proxy phù hợp. Không tạo thêm một template mỗi request hoặc khai báo bean trùng chỉ vì thấy ví dụ constructor.
+In Spring Boot, auto-configuration usually already provides the appropriate factory, template, and mapper proxies. Do not create an extra template per request or declare duplicate beans just because you saw a constructor example.
 
-## 4. Khi có transaction Spring và khi không có
+## 4. When there is a Spring transaction and when there is not
 
-### 4.1. Có transaction đang hoạt động
+### 4.1. With an active transaction
 
-Với cấu hình tích hợp đúng, các lời gọi mapper hoặc template tham gia cùng transaction sử dụng session thích hợp được gắn với phạm vi giao dịch. Session được quản lý và giải phóng cùng chu kỳ đó.
+With proper integration configuration, mapper or template calls joining the same transaction use the appropriate session bound to that transaction scope. The session is managed and released along that same lifecycle.
 
-Ví dụ hai lần ghi phải thành công cùng nhau:
+Example of two writes that must succeed together:
 
 ```java
 @Service
@@ -117,42 +117,42 @@ public class AccountService {
 }
 ```
 
-Giả sử chính sách rollback của giao dịch áp dụng cho exception được ném ra, lỗi ở lần ghi thứ hai khiến đơn vị công việc rollback thay vì giữ riêng thay đổi thứ nhất.
+Assuming the transaction's rollback policy applies to the thrown exception, an error on the second write causes the unit of work to roll back instead of keeping only the first change.
 
-Service không gọi `commit()` hoặc `close()`. Transaction manager và hạ tầng MyBatis-Spring quản lý phần đó.
+The service does not call `commit()` or `close()`. The transaction manager and MyBatis-Spring infrastructure handle that part.
 
-### 4.2. Không có transaction bao quanh
+### 4.2. Without an enclosing transaction
 
-Nếu không có transaction Spring phù hợp, template quản lý session cho từng lời gọi. Trong cơ chế thông thường, lời gọi được hoàn tất và session được giải phóng sau thao tác đó.
+If there is no matching Spring transaction, the template manages a session per call. In the normal mechanism, the call completes and the session is released after that operation.
 
-Hai lệnh mapper liên tiếp trong cùng một phương thức Java không tự tạo thành một transaction chung:
+Two consecutive mapper calls in the same Java method do not automatically form a shared transaction:
 
 ```java
 accountMapper.rename(10L, "An Nguyễn");
 accountMapper.rename(20L, "Bình Trần");
 ```
 
-Nếu không có transaction bao quanh, không được mặc định lỗi ở lệnh thứ hai sẽ rollback lệnh thứ nhất. Muốn một đơn vị công việc gồm nhiều statement, đặt ranh giới giao dịch ở service được gọi đúng qua cơ chế Spring.
+Without an enclosing transaction, do not assume a failure on the second call will roll back the first call. To form a unit of work across multiple statements, place the transaction boundary on a service invoked properly through Spring's mechanism.
 
-Template an toàn để dùng chung giữa các luồng không có nghĩa nó tự suy ra ranh giới nghiệp vụ.
+That the template is thread-safe for sharing does not mean it infers business boundaries automatically.
 
-## 5. So sánh quyền sở hữu vòng đời
+## 5. Comparing lifecycle ownership
 
-| Khía cạnh | Raw DefaultSqlSession | SqlSessionTemplate |
+| Aspect | Raw DefaultSqlSession | SqlSessionTemplate |
 | --- | --- | --- |
-| Phạm vi điển hình | Một đơn vị công việc ngắn | Bean dùng chung, điều phối các session ngắn hơn |
-| Ai mở session thật? | Caller thông qua factory | Hạ tầng template khi cần |
-| Ai đóng session? | Caller hoặc coordinator theo cấu hình raw session | MyBatis-Spring theo ngữ cảnh |
-| Chia sẻ object giữa các luồng | Không chia sẻ raw session | Template được thiết kế để dùng chung |
-| Commit và rollback | Caller điều phối trong MyBatis JDBC thuần | Transaction manager hoặc cơ chế template quản lý |
-| Local cache | Thuộc chính session cụ thể | Thuộc session thật mà lời gọi đang sử dụng |
-| Exception SQL | Theo hệ thống exception MyBatis | Thường được dịch sang hệ thống exception Spring phù hợp |
+| Typical scope | A short unit of work | Shared bean coordinating shorter-lived sessions |
+| Who opens the real session? | Caller via factory | Template infrastructure when needed |
+| Who closes the session? | Caller or coordinator per raw session config | MyBatis-Spring according to context |
+| Sharing the object across threads | Do not share a raw session | Template is designed to be shared |
+| Commit and rollback | Caller coordinates in plain MyBatis JDBC | Managed by transaction manager or template mechanism |
+| Local cache | Belongs to the specific session | Belongs to the actual session the call is using |
+| SQL exceptions | Per MyBatis exception hierarchy | Typically translated to Spring's appropriate exception hierarchy |
 
-Đây là so sánh mô hình sử dụng thông thường. Raw session có thể dùng transaction factory do framework quản lý, nhưng việc tự mở nó không cung cấp tự động toàn bộ vòng đời mà template điều phối.
+This compares typical usage models. A raw session can use a framework-managed transaction factory, but opening it manually does not automatically provide the full lifecycle coordinated by the template.
 
-## 6. Không commit, rollback hoặc close template bằng tay
+## 6. Do not manually commit, rollback, or close the template
 
-Các lời gọi quản lý thủ công như sau không thuộc hợp đồng sử dụng `SqlSessionTemplate`:
+Manual management calls like these are not part of the `SqlSessionTemplate` usage contract:
 
 ```java
 template.commit();
@@ -160,28 +160,28 @@ template.rollback();
 template.close();
 ```
 
-Template không cho phép caller thực hiện các thao tác đó như trên một raw session; chúng có thể ném `UnsupportedOperationException` theo API của template.
+The template does not allow callers to invoke those operations as on a raw session; they can throw `UnsupportedOperationException` per the template API.
 
-Vì vậy, không bọc template trong `try-with-resources` chỉ vì nó triển khai interface `SqlSession`. Thao tác đóng của resource sẽ đi vào một phương thức mà caller không được dùng theo cách đó.
+Therefore, do not wrap the template in `try-with-resources` just because it implements the `SqlSession` interface. Resource closing would invoke a method callers are not permitted to use that way.
 
-Ngược lại, một raw session do ứng dụng mở cần được đóng rõ ràng. Việc raw session và template cùng có kiểu interface `SqlSession` không làm quyền sở hữu tài nguyên trở nên giống nhau.
+Conversely, an application-opened raw session must be closed explicitly. That raw session and template share the `SqlSession` interface type does not make resource ownership identical.
 
-Nếu code muốn dùng cả hai mô hình, hãy thể hiện ranh giới ở cách khởi tạo và injection, không truyền tùy ý một `SqlSession` vào nơi luôn tự commit rồi hy vọng object thực tế có cùng hợp đồng quản lý.
+If code wants to support both models, express the boundary at initialization and injection time—do not arbitrarily pass a `SqlSession` into code that always commits manually and hope the actual object shares the same management contract.
 
-## 7. Mapper lấy từ raw session khác mapper do Spring quản lý
+## 7. Mappers from a raw session differ from Spring-managed mappers
 
-### Mapper gắn với raw session
+### Mapper bound to a raw session
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
     AccountMapper mapper = session.getMapper(AccountMapper.class);
-    // Dùng mapper trong phạm vi session này.
+    // Use mapper within this session scope.
 }
 ```
 
-Proxy `mapper` gắn với phiên được dùng để tạo nó. Không giữ nó vào singleton service rồi gọi sau khi session đã đóng, và không dùng nó đồng thời từ nhiều luồng như một cách chia sẻ session.
+The `mapper` proxy is tied to the session used to create it. Do not store it in a singleton service and call it after the session closes, and do not use it concurrently from multiple threads as a way of sharing a session.
 
-### Mapper được inject qua MyBatis-Spring
+### Mapper injected via MyBatis-Spring
 
 ```java
 public AccountService(AccountMapper accountMapper) {
@@ -189,131 +189,131 @@ public AccountService(AccountMapper accountMapper) {
 }
 ```
 
-Mapper proxy được Spring đăng ký thường làm việc qua template. Nó có thể được inject vào singleton service vì mỗi lời gọi được điều phối tới session phù hợp.
+A Mapper proxy registered by Spring usually works through the template. It can be injected into a singleton service because each call is routed to the appropriate session.
 
-Độ an toàn này không làm các object tham số mutable trở nên an toàn khi bị nhiều luồng cùng sửa. Phạm vi session và dữ liệu do ứng dụng chia sẻ vẫn là hai vấn đề khác nhau.
+This safety does not make mutable parameter objects safe when modified concurrently by multiple threads. Session scope and application-shared data remain two separate concerns.
 
-## 8. Điều kiện để transaction Spring hoạt động đúng
+## 8. Conditions for Spring transactions to work properly
 
-Cần đồng bộ các thành phần:
+These components must align:
 
-- Mapper hoặc template dùng đúng `SqlSessionFactory`.
-- Factory được cấu hình cho tích hợp Spring, thường qua `SqlSessionFactoryBean` và transaction factory phù hợp.
-- Transaction manager quản lý đúng DataSource liên quan.
-- Lời gọi `@Transactional` đi qua cơ chế áp dụng transaction của Spring.
-- Chính sách rollback phù hợp loại exception mà nghiệp vụ ném ra.
+- Mappers or template use the right `SqlSessionFactory`.
+- The factory is configured for Spring integration, typically via `SqlSessionFactoryBean` and a suitable transaction factory.
+- The transaction manager manages the right corresponding `DataSource`.
+- `@Transactional` calls go through Spring's transaction-applying proxy mechanism.
+- The rollback policy matches the exception types the business logic throws.
 
-Một phương thức có `@Transactional` nhưng được gọi nội bộ từ chính object đó có thể không đi qua transaction proxy trong chế độ proxy thông thường. Phương thức private hoặc cách tạo object ngoài Spring cũng có thể không tạo giao dịch như người viết dự tính.
+A `@Transactional` method called internally from the same object may bypass the transaction proxy in standard proxy mode. Private methods or objects instantiated outside Spring may also fail to create transactions as the author intended.
 
-Khi có nhiều DataSource hoặc transaction manager, chỉ có cùng tên bean trong suy nghĩ của caller là chưa đủ. Cấu hình thực tế phải chỉ đúng factory, datasource và transaction manager cho nghiệp vụ.
+When there are multiple DataSources or transaction managers, having matching bean names in the caller's mind is not enough. Actual configuration must wire the right factory, datasource, and transaction manager for the operation.
 
-### Không dùng raw openSession như đường vòng tùy tiện
+### Do not use raw openSession as an arbitrary workaround
 
-Tự gọi `sqlSessionFactory.openSession()` trong một service Spring bỏ qua cách template quản lý session. Tùy transaction factory, raw session vẫn có thể lấy connection liên quan đến Spring, nhưng điều đó không làm nó được đồng bộ đầy đủ về session lifecycle, cache và exception translation như đường template.
+Manually calling `sqlSessionFactory.openSession()` inside a Spring service bypasses how the template manages sessions. Depending on the transaction factory, a raw session might still obtain a Spring-related connection, but that does not give it full synchronization on session lifecycle, cache, and exception translation like the template path.
 
-Nếu không có yêu cầu tích hợp đặc biệt đã được thiết kế, giữ một đường truy cập nhất quán qua mapper được quản lý hoặc template sẽ dễ kiểm thử hơn.
+Unless there is a specifically designed integration requirement, keeping a consistent access path through managed mappers or the template is easier to test.
 
-## 9. Khác biệt về xử lý exception
+## 9. Differences in exception handling
 
-Trong MyBatis thuần, lỗi thường đi qua các exception của MyBatis, chẳng hạn `PersistenceException` bao bọc nguyên nhân bên dưới.
+In plain MyBatis, errors usually pass through MyBatis exceptions, such as `PersistenceException` wrapping the underlying cause.
 
-`SqlSessionTemplate` sử dụng cơ chế dịch exception của MyBatis-Spring khi được cấu hình phù hợp. Một số lỗi truy cập dữ liệu được chuyển sang các loại `DataAccessException` của Spring, giúp ứng dụng xử lý thống nhất với những thành phần truy cập dữ liệu khác.
+`SqlSessionTemplate` uses MyBatis-Spring's exception translator when properly configured. Certain data access errors are translated into Spring's `DataAccessException` types, helping the application handle them uniformly alongside other data access components.
 
-Không suy ra rằng mọi `RuntimeException` đều bị dịch thành một loại lỗi JDBC. Exception nghiệp vụ do code ứng dụng tạo vẫn có ý nghĩa riêng.
+Do not infer that every `RuntimeException` gets translated into a JDBC error type. Business exceptions raised by application code retain their own meaning.
 
-Khi viết service, xử lý theo hợp đồng của lớp truy cập dữ liệu đang sử dụng. Đừng phụ thuộc vào việc phải bóc một chuỗi cause cố định nếu cơ chế tích hợp có thể đã dịch exception tại ranh giới.
+When writing services, handle exceptions according to the contract of the data access layer in use. Do not rely on unwrapping a fixed cause chain if the integration mechanism may have translated the exception at the boundary.
 
-Việc catch rồi bỏ qua exception cũng có thể làm giao dịch không kết thúc theo kỳ vọng. Phải xem cả trạng thái rollback-only và quy tắc transaction, không chỉ sự có mặt của `@Transactional`.
+Catching and swallowing an exception can also prevent a transaction from ending as expected. Consider both rollback-only state and transaction rules, not merely the presence of `@Transactional`.
 
-## 10. Local cache, session scope và nhiều lời gọi
+## 10. Local cache, session scope, and multiple calls
 
-Local cache thuộc session thật. Với raw session, caller nhìn thấy phạm vi đó trực tiếp: các lần đọc trong cùng session có thể dùng local cache theo cấu hình.
+The local cache belongs to the actual session. With a raw session, the caller sees that scope directly: reads within the same session can use the local cache per configuration.
 
-Với template:
+With a template:
 
-| Ngữ cảnh | Điều cần hình dung |
+| Context | What to expect |
 | --- | --- |
-| Nhiều lời gọi trong cùng transaction phù hợp | Có thể dùng session gắn với transaction đó |
-| Các lời gọi không có transaction chung | Thường là các phạm vi session riêng theo lời gọi |
-| Hai request đồng thời | Không dùng chung một local cache chỉ vì cùng template bean |
-| Nhiều factory | Session và cache local thuộc factory cùng phạm vi tương ứng |
+| Multiple calls within the same matching transaction | Can share the session bound to that transaction |
+| Calls without a shared transaction | Typically separate session scopes per call |
+| Two concurrent requests | Do not share a local cache just because they share the template bean |
+| Multiple factories | Sessions and local caches belong to their respective factories and scopes |
 
-Template không phải cache kết quả toàn cục. Second-level cache có cơ chế và cấu hình riêng; không được suy ra chỉ từ việc session là raw hay do template điều phối.
+The template is not a global result cache. Second-level cache has its own mechanism and configuration; it cannot be deduced merely from whether the session is raw or template-coordinated.
 
-Nếu kết quả đọc có vẻ cũ, kiểm tra SQL thực sự được gửi, local cache, second-level cache và isolation của giao dịch. Không mặc định thay `DefaultSqlSession` bằng `SqlSessionTemplate` sẽ tự giải quyết mọi vấn đề nhất quán.
+If read results appear stale, inspect the SQL actually sent, local cache, second-level cache, and transaction isolation. Do not assume replacing `DefaultSqlSession` with `SqlSessionTemplate` automatically solves every consistency issue.
 
-## 11. Cursor và lazy loading vẫn cần phạm vi tài nguyên
+## 11. Cursor and lazy loading still require resource scope
 
-Một mapper trả `Cursor<T>` có thể chưa đọc hết kết quả khi phương thức Java trả về. Nếu session được giải phóng trước khi caller duyệt cursor, tài nguyên có thể đã đóng.
+A mapper returning `Cursor<T>` may not have finished reading all results when the Java method returns. If the session is released before the caller iterates the cursor, resources may already be closed.
 
-Trong ứng dụng Spring, cần tiêu thụ cursor khi phạm vi transaction và session phù hợp còn hoạt động. Chỉ gắn `@Transactional` lên một phương thức trả cursor rồi duyệt ở bên ngoài không đảm bảo đúng, vì transaction của phương thức có thể đã kết thúc khi caller bắt đầu duyệt.
+In a Spring application, consume the cursor while the appropriate transaction and session scope remain active. Simply putting `@Transactional` on a method returning a cursor and iterating outside it does not guarantee correctness, because the method's transaction may already have ended when the caller starts iterating.
 
-Một mẫu ranh giới phù hợp là phương thức transaction tự duyệt và xử lý dữ liệu trước khi trả về. Với lazy loading, cũng cần hiểu dữ liệu con được tải vào thời điểm nào và liệu caller còn ở trong phạm vi cho phép hay không.
+A suitable boundary pattern is having the transactional method iterate and process data before returning. With lazy loading as well, understand when child data is loaded and whether the caller is still within an allowed scope.
 
-Template quản lý tài nguyên giúp ứng dụng ít phải đóng thủ công, nhưng không kéo dài tài nguyên vô hạn cho các object được trả ra ngoài.
+Template resource management spares the application from manual closing, but it does not extend resources indefinitely for objects returned outward.
 
-## 12. ExecutorType và batch khi dùng template
+## 12. ExecutorType and batch when using a template
 
-Có thể tạo template với executor type cụ thể:
+You can create a template with a specific executor type:
 
 ```java
 SqlSessionTemplate batchTemplate = new SqlSessionTemplate(
         sqlSessionFactory, ExecutorType.BATCH);
 ```
 
-Trong một transaction đã có session gắn với factory, không nên đổi executor type tùy tiện giữa các lời gọi. MyBatis-Spring kiểm soát tính nhất quán của session đã gắn và có thể từ chối việc đổi executor type giữa phạm vi đó.
+Within a transaction that already has a session bound to a factory, do not arbitrarily switch executor types between calls. MyBatis-Spring checks consistency of the bound session and can reject changing executor type mid-scope.
 
-Nếu nghiệp vụ cần batch, thiết kế một phạm vi sử dụng executor nhất quán. Khi cần tách đơn vị công việc, phải chọn ranh giới giao dịch có ý nghĩa, không chỉ tạo thêm một template bean để né lỗi.
+If business logic needs batching, design a consistent scope for using that executor. When separate units of work are needed, choose meaningful transaction boundaries rather than simply creating another template bean to bypass errors.
 
-Batch vẫn có các đặc điểm của MyBatis:
+Batch mode retains MyBatis's batch characteristics:
 
-- Lời gọi ghi có thể chỉ xếp statement vào hàng chờ.
-- Giá trị đếm ngay không phải kết quả thực thi cuối cùng.
-- Lỗi có thể xuất hiện khi flush hoặc commit.
-- `flushStatements()` không đồng nghĩa commit transaction.
+- Write calls may only queue statements.
+- Immediate counts are not final execution results.
+- Errors can surface at flush or commit time.
+- `flushStatements()` does not mean committing the transaction.
 
-Template có thể cung cấp API flush để xử lý batch theo thiết kế; điều đó không trao quyền gọi `commit()` hoặc `rollback()` thủ công trên template.
+The template can expose flush APIs to handle batching by design; that does not grant permission to call `commit()` or `rollback()` manually on the template.
 
-## 13. Luồng bất đồng bộ không tự mang theo transaction
+## 13. Asynchronous threads do not automatically carry transactions
 
-Với mô hình transaction imperative thông thường của Spring, ngữ cảnh transaction gắn với luồng thực thi. Dùng chung một `SqlSessionTemplate` trong một `CompletableFuture` hoặc một tác vụ khác không tự làm tác vụ đó tham gia transaction của luồng gọi.
+With Spring's standard imperative transaction model, transaction context is bound to the executing thread. Sharing a `SqlSessionTemplate` inside a `CompletableFuture` or another background task does not automatically make that task join the calling thread's transaction.
 
-Template vẫn có thể được gọi an toàn theo hợp đồng dùng chung của nó, nhưng sẽ lấy session theo ngữ cảnh của luồng đang chạy. Nếu công việc nền cần một transaction riêng, đặt ranh giới transaction phù hợp cho công việc đó.
+The template can still be called safely per its shared contract, but it will obtain a session according to the running thread's context. If background work needs its own transaction, place an appropriate transaction boundary on that work.
 
-Không truyền raw session hoặc mapper gắn với raw session sang luồng khác để cố giữ transaction. Đó là chia sẻ trạng thái phiên không an toàn, không phải một cơ chế truyền transaction.
+Do not pass a raw session or a mapper bound to a raw session to another thread to try to preserve a transaction. That is unsafe session-state sharing, not a transaction propagation mechanism.
 
-## 14. Kiểm thử cần xác nhận hành vi, không chỉ kiểu lớp
+## 14. Testing must verify behavior, not just class types
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Raw session JDBC ghi rồi commit | Dữ liệu được công bố sau commit |
-| Raw session JDBC gặp lỗi | Rollback và đóng tài nguyên đúng |
-| Template trong `@Transactional` | Nhiều mapper call cùng thuộc đơn vị công việc mong đợi |
-| Lần ghi thứ hai thất bại | Lần ghi thứ nhất không bị giữ lại ngoài hợp đồng |
-| Template không có transaction bao quanh | Không mặc định hai lời gọi được rollback cùng nhau |
-| Mapper inject vào singleton service | Không giữ một raw session cố định cho mọi request |
-| Batch template | Executor nhất quán và lỗi được xử lý tại flush/commit |
-| Cursor | Dữ liệu được tiêu thụ trước khi session cần thiết bị giải phóng |
-| Công việc ở luồng khác | Có ranh giới giao dịch riêng hoặc thiết kế điều phối rõ |
+| Raw JDBC session writes then commits | Data is published after commit |
+| Raw JDBC session encounters error | Rollback and proper resource release |
+| Template inside `@Transactional` | Multiple mapper calls belong to the expected unit of work |
+| Second write fails | First write is not persisted outside the contract |
+| Template without an enclosing transaction | Do not assume two calls roll back together |
+| Mapper injected into singleton service | Does not retain a fixed raw session across all requests |
+| Batch template | Consistent executor and errors handled at flush/commit |
+| Cursor | Data consumed before the required session is released |
+| Work on another thread | Has its own transaction boundary or clear coordination design |
 
-Để kiểm thử commit hoặc rollback, quan sát dữ liệu từ một kết nối hay transaction có phạm vi phù hợp. Các bài test tự động được bao trong transaction của test framework có thể che việc service thực tế không tạo transaction như dự định; cần chọn cấu hình test phản ánh câu hỏi đang kiểm chứng.
+To test commit or rollback, observe data from an appropriately scoped connection or transaction. Automated tests wrapped in a test framework's transaction can mask the fact that the actual service does not create a transaction as intended; choose test configuration that reflects the question under test.
 
-Với pool, theo dõi handle được mượn và trả, không chỉ số connection vật lý còn mở. Một pool giữ connection vật lý sau khi session kết thúc là hành vi tái sử dụng bình thường.
+With pools, track borrowed and returned handles, not just open physical connection counts. A pool keeping physical connections after a session ends is normal reuse behavior.
 
-## 15. Lựa chọn theo môi trường quản lý
+## 15. Choosing according to the management environment
 
-| Môi trường | Cách sử dụng thường phù hợp |
+| Environment | Typical suitable approach |
 | --- | --- |
-| Chương trình MyBatis thuần hoặc công cụ dòng lệnh | Mở raw session trong phạm vi ngắn, tự hoàn thành transaction và đóng |
-| Ứng dụng MyBatis-Spring | Mapper được quản lý hoặc SqlSessionTemplate |
-| Service Spring gồm nhiều statement | Transaction ở tầng service, mapper tham gia qua tích hợp |
-| Tác vụ batch | Chọn executor cùng transaction rõ ràng theo cơ chế đang dùng |
-| Tích hợp đặc thù với coordinator bên ngoài | Thiết kế transaction factory và ownership trước, kiểm thử vòng đời đầy đủ |
+| Plain MyBatis program or CLI tool | Open raw session in a short scope, complete transaction manually, and close |
+| MyBatis-Spring application | Managed mappers or `SqlSessionTemplate` |
+| Spring service with multiple statements | Transaction at service layer, mappers participate via integration |
+| Batch job | Choose executor and clear transaction per the mechanism in use |
+| Special integration with external coordinator | Design transaction factory and ownership upfront, test full lifecycle |
 
-Không cần thay mọi chỗ dùng API session bằng Mapper interface để có giao dịch Spring; template cũng hỗ trợ các thao tác statement trực tiếp. Điều cần nhất quán là bên sở hữu session và transaction.
+You do not need to replace every session API call with Mapper interfaces to get Spring transactions; the template also supports direct statement operations. What must stay consistent is who owns the session and transaction.
 
-## 16. Những điểm cần nhớ
+## 16. Key takeaways
 
-`DefaultSqlSession` là một phiên thực tế có trạng thái và không dùng chung giữa nhiều luồng. `SqlSessionTemplate` là lớp điều phối của MyBatis-Spring, có thể dùng chung để lấy session phù hợp với ngữ cảnh.
+`DefaultSqlSession` is a concrete stateful session and is not shared across multiple threads. `SqlSessionTemplate` is MyBatis-Spring's coordinator class, which can be shared to acquire sessions suited to the current context.
 
-Với raw session, caller quản lý phạm vi tài nguyên theo transaction factory đang dùng. Với template, để Spring và MyBatis-Spring quản lý commit, rollback và đóng phiên. Ranh giới `@Transactional`, cấu hình DataSource/factory và cách gọi qua proxy mới quyết định các statement có cùng một đơn vị công việc hay không.
+With a raw session, the caller manages resource scope according to the transaction factory in use. With a template, let Spring and MyBatis-Spring manage commit, rollback, and session closing. `@Transactional` boundaries, DataSource/factory configuration, and proxy invocation decide whether statements belong to the same unit of work.

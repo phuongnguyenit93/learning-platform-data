@@ -1,43 +1,43 @@
-# Dựng điều kiện, phép JOIN và các thao tác ghi bằng DSL
+# Building Conditions, JOINs, and Write Operations with the DSL
 
-Trong bài này, DSL là API của thư viện **MyBatis Dynamic SQL**: bảng, cột, điều kiện và statement được biểu diễn bằng các đối tượng Java. Thư viện này khác lớp builder chuỗi `org.apache.ibatis.jdbc.SQL` trong MyBatis core. Dự án cần khai báo dependency MyBatis Dynamic SQL và chọn phiên bản tương thích với JDK cùng MyBatis đang dùng.
+In this lesson, DSL refers to the **MyBatis Dynamic SQL** library API: tables, columns, conditions, and statements are represented as Java objects. This library differs from the `org.apache.ibatis.jdbc.SQL` string builder in MyBatis core. Projects must declare the MyBatis Dynamic SQL dependency and pick a version compatible with their JDK and MyBatis versions.
 
-DSL giúp ghép truy vấn bằng những thành phần có cấu trúc, rồi render thành SQL cùng tham số phù hợp với MyBatis. Nó không tự thực thi truy vấn, không tạo bảng và không thay thế việc thiết kế khóa, index, giao dịch hoặc mapping kết quả. Bài học đi từ mô hình bảng/cột đến điều kiện, JOIN và các thao tác `INSERT`, `UPDATE`, `DELETE`.
+The DSL helps assemble queries from structured components and renders them into SQL with MyBatis-compatible parameters. It does not execute queries automatically, create tables, or replace designing keys, indexes, transactions, or result mappings. This lesson progresses from table/column modeling to conditions, JOINs, and `INSERT`, `UPDATE`, and `DELETE` operations.
 
-## 1. Luồng từ DSL tới Mapper
+## 1. Flow from DSL to Mapper
 
 ```text
-Đối tượng bảng/cột + giá trị nghiệp vụ
-    -> DSL tạo mô hình statement
+Table/column objects + business values
+    -> DSL builds statement model
     -> build()
     -> render(RenderingStrategies.MYBATIS3)
-    -> StatementProvider chứa SQL và dữ liệu cần bind
-    -> Mapper dùng SqlProviderAdapter
-    -> MyBatis thực thi và ánh xạ kết quả
+    -> StatementProvider containing SQL and bind data
+    -> Mapper using SqlProviderAdapter
+    -> MyBatis executes and maps results
 ```
 
-Các kiểu kết quả thường gặp:
+Common statement output types:
 
-| Thao tác | Kiểu statement đã render |
+| Operation | Rendered Statement Type |
 |---|---|
 | SELECT | `SelectStatementProvider` |
-| INSERT một dòng | `InsertStatementProvider<T>` |
+| Single-row INSERT | `InsertStatementProvider<T>` |
 | UPDATE | `UpdateStatementProvider` |
 | DELETE | `DeleteStatementProvider` |
 
-Đừng chỉ lấy chuỗi SQL từ statement rồi bỏ phần đối tượng tham số. Những placeholder được render cần dữ liệu đi cùng để MyBatis bind đúng.
+Do not extract only the SQL string from the statement and discard the parameter object. Rendered placeholders require the accompanying data for MyBatis to bind correctly.
 
-Các hàm DSL trong ví dụ được import từ:
+DSL functions in the examples are imported via:
 
 ```java
 import static org.mybatis.dynamic.sql.SqlBuilder.*;
 ```
 
-Các ví dụ chọn cú pháp Java rõ ràng và không dùng các tiện ích CRUD được sinh sẵn, để người học quan sát trực tiếp các thành phần của truy vấn.
+The examples choose explicit Java syntax and avoid pre-generated CRUD helpers so readers can directly observe each query component.
 
-## 2. Mô hình hóa bảng và cột
+## 2. Modeling Tables and Columns
 
-Giả sử có hai bảng:
+Suppose there are two tables:
 
 ```text
 purchase_order
@@ -47,7 +47,7 @@ customer
   tenant_id, id, name
 ```
 
-Định danh đơn hàng và khách hàng được phân biệt trong phạm vi tenant. Khi join cần giữ cả tenant lẫn customer ID.
+Order and customer identifiers are scoped within a tenant. Joining them requires keeping both tenant and customer IDs.
 
 ```java
 package com.example.orders;
@@ -89,11 +89,11 @@ public final class OrderSqlSupport {
 }
 ```
 
-`SqlColumn<Long>` mang kiểu Java của cột, tên cột SQL và thông tin JDBC. Những đối tượng này giúp tránh lặp tên cột ở mọi truy vấn, nhưng không tự kiểm tra database thật đã có cột tương ứng hay chưa. Khai báo sai tên hoặc kiểu vẫn cần được phát hiện qua kiểm chứng tích hợp.
+`SqlColumn<Long>` carries the column's Java type, SQL column name, and JDBC metadata. These objects avoid repeating column names in every query, but do not check whether the real database already has the matching columns. Mistyped names or types still need to be caught by integration testing.
 
-Cách mô hình hóa này dựa trên [tài liệu bảng và cột của MyBatis Dynamic SQL](https://mybatis.org/mybatis-dynamic-sql/docs/databaseObjects.html).
+This modeling style follows the [MyBatis Dynamic SQL database objects documentation](https://mybatis.org/mybatis-dynamic-sql/docs/databaseObjects.html).
 
-Ở các đoạn DSL sau, dùng thêm:
+Subsequent DSL snippets also use:
 
 ```java
 import static com.example.orders.OrderSqlSupport.orders;
@@ -101,9 +101,9 @@ import static com.example.orders.OrderSqlSupport.customers;
 import org.mybatis.dynamic.sql.render.RenderingStrategies;
 ```
 
-## 3. Điều kiện có cấu trúc và điều kiện tùy chọn
+## 3. Structured Conditions and Optional Conditions
 
-Một truy vấn theo tenant và trạng thái:
+A query by tenant and status:
 
 ```java
 SelectStatementProvider statement = select(orders.id, orders.status, orders.total)
@@ -114,21 +114,21 @@ SelectStatementProvider statement = select(orders.id, orders.status, orders.tota
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-Trong đoạn này, `tenantId` là giá trị đã được kiểm tra khác null và hợp lệ. DSL phân biệt đối tượng cột `orders.tenantId` với giá trị `tenantId`, rồi renderer tạo placeholder.
+Here `tenantId` is a value already validated as non-null and valid. The DSL distinguishes the column object `orders.tenantId` from the value `tenantId`, and the renderer generates placeholders.
 
-Một số điều kiện phổ biến:
+Common conditions:
 
-| Nhu cầu | Cách biểu đạt |
+| Requirement | Expression |
 |---|---|
-| Bằng một giá trị | `isEqualTo(value)` |
-| Lớn hơn hoặc bằng | `isGreaterThanOrEqualTo(value)` |
-| Nằm trong khoảng | `isBetween(from).and(to)` |
-| Nằm trong tập | `isIn(values)` |
-| Tìm theo mẫu | `isLike(pattern)` |
-| Cột là null | `isNull()` |
-| Cột khác null | `isNotNull()` |
+| Equal to a value | `isEqualTo(value)` |
+| Greater than or equal to | `isGreaterThanOrEqualTo(value)` |
+| Within a range | `isBetween(from).and(to)` |
+| In a set | `isIn(values)` |
+| Pattern match | `isLike(pattern)` |
+| Column is null | `isNull()` |
+| Column is not null | `isNotNull()` |
 
-Với bộ lọc tùy chọn, dùng các hàm `WhenPresent` theo đúng hợp đồng:
+For optional filters, use `WhenPresent` functions matching the contract:
 
 ```java
 SelectStatementProvider statement = select(orders.id, orders.status, orders.total)
@@ -140,22 +140,22 @@ SelectStatementProvider statement = select(orders.id, orders.status, orders.tota
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-Nếu `statusFilter` null, điều kiện trạng thái không render. Điều đó khác với yêu cầu tìm các dòng có `status IS NULL`. Điều kiện tenant không được dùng `WhenPresent`, vì nó là phạm vi bắt buộc.
+If `statusFilter` is null, the status condition does not render. That differs from finding rows with `status IS NULL`. The tenant condition must not use `WhenPresent`, because it is a mandatory scope.
 
-`isLike` không tự thêm `%` theo ý định tìm kiếm. Có thể truyền pattern đã chuẩn bị hoặc dùng phép `map` của điều kiện để tạo pattern theo chính sách tìm kiếm. Nếu muốn `%` và `_` được hiểu như ký tự thường, cần xử lý escape wildcard phù hợp.
+`isLike` does not automatically add `%` according to search intent. You can pass a prepared pattern or use the condition's `map` operation to build the pattern per your search policy. If `%` and `_` need to be treated as literal characters, handle wildcard escaping appropriately.
 
-Chi tiết các điều kiện và optionality được mô tả trong [tài liệu Where Conditions](https://mybatis.org/mybatis-dynamic-sql/docs/conditions.html).
+Details on conditions and optionality are described in the [Where Conditions documentation](https://mybatis.org/mybatis-dynamic-sql/docs/conditions.html).
 
-## 4. Nhóm AND/OR để không làm rộng phạm vi truy vấn
+## 4. Grouping AND/OR to Avoid Widening Query Scope
 
-Yêu cầu tìm đơn hàng của tenant có trạng thái `NEW` hoặc `PAID` cần nhóm:
+Finding a tenant's orders with status `NEW` or `PAID` requires grouping:
 
 ```sql
 WHERE tenant_id = ?
   AND (status = ? OR status = ?)
 ```
 
-DSL có thể biểu đạt nhóm đó bằng điều kiện con:
+The DSL can express that grouping using sub-criteria:
 
 ```java
 SelectStatementProvider statement = select(orders.id, orders.status)
@@ -167,15 +167,15 @@ SelectStatementProvider statement = select(orders.id, orders.status)
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-Không biến nó thành một nhánh `OR` cấp ngoài khiến trạng thái `PAID` của tenant khác cũng được nhận. DSL giúp mô tả cấu trúc nhóm, nhưng người viết vẫn chịu trách nhiệm về logic Boolean.
+Do not turn this into an outer `OR` branch that lets `PAID` orders from other tenants match as well. The DSL helps describe grouping structure, while the author remains responsible for Boolean logic.
 
-Khi kiểm chứng, cần dữ liệu tenant khác có trạng thái trùng để phát hiện việc nhóm sai. Một bộ dữ liệu chỉ có một tenant không bộc lộ được lỗi này.
+When verifying, include data from another tenant with matching statuses to catch improper grouping. A single-tenant test dataset will not expose this bug.
 
-Các cấu trúc điều kiện kết hợp được trình bày trong [tài liệu WHERE clause](https://mybatis.org/mybatis-dynamic-sql/docs/whereClauses.html).
+Combined condition structures are covered in the [WHERE clause documentation](https://mybatis.org/mybatis-dynamic-sql/docs/whereClauses.html).
 
-## 5. JOIN: so sánh cột với cột và giữ khóa ghép
+## 5. JOIN: Comparing Column to Column and Preserving Composite Keys
 
-Truy vấn lấy đơn hàng cùng tên khách hàng:
+Querying orders along with customer names:
 
 ```java
 SelectStatementProvider statement = select(
@@ -194,24 +194,24 @@ SelectStatementProvider statement = select(
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-Có hai loại so sánh trong một truy vấn:
+There are two kinds of comparisons in one query:
 
 ```text
-ON    : cột customer_id = cột id
-WHERE : cột tenant_id = giá trị tenantId
+ON    : column customer_id = column id
+WHERE : column tenant_id = value tenantId
 ```
 
-Cột dùng trong JOIN không trở thành một giá trị bind. Giá trị nghiệp vụ trong WHERE vẫn được bind. Renderer dùng alias `o`, `c` theo bảng mà từng cột thuộc về.
+Columns used in `JOIN` do not become bound values. Business values in `WHERE` are still bound. The renderer applies aliases `o` and `c` according to each column's owning table.
 
-`leftJoin` giữ đơn hàng dù không có khách hàng khớp. Nếu chỉ muốn giữ đơn hàng có khách hàng, dùng `join`, tức INNER JOIN. Còn nếu thêm điều kiện trên tên khách hàng vào WHERE, những dòng không có khách hàng phù hợp có thể bị loại; vị trí ON/WHERE vẫn có ý nghĩa SQL thông thường.
+`leftJoin` retains orders even without a matching customer. If you only want orders with a customer, use `join` (i.e., `INNER JOIN`). Adding a condition on customer name inside `WHERE` can exclude orders without a matching customer; `ON`/`WHERE` placement retains standard SQL semantics.
 
-Alias `order_id` được dùng khi sắp xếp để tránh mơ hồ vì cả hai bảng đều có cột `id`. Với các cách sắp xếp khác, hãy chọn từ các cột/alias được mã nguồn kiểm soát, không nhận nguyên fragment từ request.
+The alias `order_id` is used for sorting to avoid ambiguity because both tables have an `id` column. For other sort options, choose from source-controlled columns/aliases rather than accepting raw fragments from a request.
 
-DSL sinh JOIN không tự gom nhiều dòng SQL thành một đồ thị Java. Join với bảng con một-nhiều có thể nhân dòng cha; muốn có collection cần mapping hoặc quy trình nhóm dữ liệu phù hợp. Xem [tài liệu SELECT và JOIN](https://mybatis.org/mybatis-dynamic-sql/docs/select.html).
+DSL-generated JOINs do not automatically group multiple SQL rows into a Java graph. Joining a one-to-many child table can multiply parent rows; obtaining collections requires an appropriate result mapping or grouping step. See the [SELECT and JOIN documentation](https://mybatis.org/mybatis-dynamic-sql/docs/select.html).
 
-## 6. Kết nối statement đã render với MyBatis Mapper
+## 6. Connecting Rendered Statements to a MyBatis Mapper
 
-Một DTO đọc đơn giản:
+A simple read DTO:
 
 ```java
 package com.example.orders;
@@ -237,7 +237,7 @@ public class OrderSummary {
 }
 ```
 
-Mapper đọc và ghi:
+Read and write Mapper:
 
 ```java
 package com.example.orders;
@@ -276,15 +276,15 @@ public interface OrderDslMapper {
 }
 ```
 
-`SqlProviderAdapter` là adapter của thư viện để đưa SQL đã render vào MyBatis. Các phương thức nhận nguyên statement provider, không nhận một chuỗi SQL tùy ý do người gọi gửi từ ngoài ứng dụng.
+`SqlProviderAdapter` is the library's adapter for feeding rendered SQL into MyBatis. Methods receive statement providers directly, not arbitrary SQL strings sent by callers outside the application.
 
-Không thêm tiền tố `@Param` tùy ý vào các chữ ký này nếu chưa điều chỉnh cơ chế tương ứng. Các statement provider đã có hợp đồng tham số của thư viện; việc bọc chúng khác đi có thể làm các placeholder không còn trỏ đúng.
+Do not add `@Param` prefixes arbitrarily to these signatures without adjusting the corresponding mechanism. Statement providers already carry the library's parameter contract; wrapping them differently can cause placeholders to stop resolving.
 
-Phần result mapping vẫn là trách nhiệm riêng. Với đồ thị phức tạp, có thể tham chiếu result map XML bằng `@ResultMap`; việc chọn DSL để sinh SQL không bắt buộc mọi cấu trúc kết quả đều nằm trong annotation.
+Result mapping remains a separate responsibility. For complex object graphs, you can reference an XML result map via `@ResultMap`; choosing the DSL to generate SQL does not require placing every result structure in annotations.
 
-## 7. INSERT: ánh xạ cột sang thuộc tính của bản ghi
+## 7. INSERT: Mapping Columns to Record Properties
 
-Ví dụ dùng Java 17 và một record bất biến cho đầu vào đã có khóa:
+Example using Java 17 and an immutable record for input that already includes its key:
 
 ```java
 package com.example.orders;
@@ -302,7 +302,7 @@ public record OrderRecord(
 }
 ```
 
-Tạo statement chèn một dòng:
+Building a single-row insert statement:
 
 ```java
 OrderRecord row = new OrderRecord(
@@ -324,15 +324,15 @@ InsertStatementProvider<OrderRecord> statement = insert(row)
 int rows = mapper.insert(statement);
 ```
 
-Ở đây khóa do ứng dụng cung cấp, không kỳ vọng framework sửa record để gán khóa mới. Nếu schema dùng khóa tự sinh và cần ghi lại vào đầu vào, phải chọn mô hình có thể nhận khóa cùng cấu hình generated keys phù hợp, thường có đường dẫn dạng `row.id` đối với single-row insert provider.
+Here the key is supplied by the application; do not expect the framework to mutate the record to assign a new key. If the schema uses auto-generated keys and needs to populate the input back, choose a model capable of receiving the key along with appropriate generated-key configuration, typically with a path like `row.id` on a single-row insert provider.
 
-`toProperty("note")` bind giá trị của thuộc tính, kể cả null nếu schema cho phép. Nếu muốn bỏ cột khi giá trị null để database dùng default, có thể dùng mapping khi có giá trị như `toPropertyWhenPresent("note", row::note)`. Hai cách đó không có cùng ý nghĩa.
+`toProperty("note")` binds the property's value, including null if the schema allows it. If you want to omit the column when null so the database applies its default, use conditional mapping such as `toPropertyWhenPresent("note", row::note)`. Those two approaches do not have the same meaning.
 
-Các tên thuộc tính trong `toProperty` vẫn là chuỗi cần khớp mô hình bản ghi. DSL giảm lặp tên cột, không loại bỏ mọi lỗi tên Java. Xem [tài liệu INSERT](https://mybatis.org/mybatis-dynamic-sql/docs/insert.html).
+Property names in `toProperty` are still strings that must match the record model. The DSL reduces repeated column names, not all Java naming mistakes. See the [INSERT documentation](https://mybatis.org/mybatis-dynamic-sql/docs/insert.html).
 
-## 8. UPDATE: đặt giá trị có bind và giữ điều kiện định danh
+## 8. UPDATE: Setting Bound Values and Preserving Identifying Conditions
 
-Giả sử đã kiểm tra các đầu vào sau: `tenantId`, `orderId` khác null và hợp lệ; `expectedVersion` không âm; `nextStatus` là trạng thái được nghiệp vụ chấp nhận.
+Suppose the following inputs have been validated: `tenantId` and `orderId` are non-null and valid; `expectedVersion` is non-negative; `nextStatus` is a business-accepted status.
 
 ```java
 UpdateStatementProvider statement = update(orders)
@@ -347,9 +347,9 @@ UpdateStatementProvider statement = update(orders)
 int rows = mapper.update(statement);
 ```
 
-`equalTo(nextStatus)` bind dữ liệu. `equalToConstant("version + 1")` chèn một biểu thức SQL cố định do mã nguồn định nghĩa. Không thay biểu thức cố định bằng chuỗi tùy ý từ request, vì phương thức constant không phải cơ chế bind giá trị.
+`equalTo(nextStatus)` binds data. `equalToConstant("version + 1")` inserts a fixed SQL expression defined in source code. Do not replace a constant expression with an arbitrary string from a request, because constant methods are not a value-binding mechanism.
 
-SQL có ý nghĩa:
+SQL meaning:
 
 ```sql
 UPDATE purchase_order
@@ -357,24 +357,24 @@ SET status = ?, version = version + 1
 WHERE tenant_id = ? AND id = ? AND version = ?
 ```
 
-Với cập nhật thực thi thông thường, `rows == 1` cho biết một dòng phù hợp được sửa. `rows == 0` có thể do bản ghi không tồn tại, khác tenant hoặc version đã thay đổi; service cần chọn cách phản hồi theo nghiệp vụ.
+Under standard execution, `rows == 1` indicates one matching row was updated. `rows == 0` may mean the record does not exist, belongs to a different tenant, or the version changed; the service must choose how to respond per business rules.
 
-Một số lựa chọn SET khác nhau:
+Different `SET` options:
 
-| Cách đặt giá trị | Ý nghĩa |
+| Value-Setting Method | Meaning |
 |---|---|
-| `equalTo(value)` | Gán giá trị bằng tham số bind |
-| `equalToWhenPresent(value)` | Chỉ thêm phép gán khi giá trị khác null |
-| `equalToNull()` | Chủ động ghi SQL NULL |
-| `equalToConstant(fragment)` | Chèn fragment SQL cố định |
+| `equalTo(value)` | Assigns value via a bound parameter |
+| `equalToWhenPresent(value)` | Only adds assignment when value is non-null |
+| `equalToNull()` | Explicitly writes SQL NULL |
+| `equalToConstant(fragment)` | Inserts a fixed SQL fragment |
 
-`equalToWhenPresent(null)` không xóa giá trị của cột. Với PATCH có ba trạng thái, cần phân biệt trường vắng mặt, trường có giá trị và trường chủ động được xóa. Cũng cần từ chối yêu cầu cập nhật rỗng nếu hợp đồng không cho phép, kể cả khi statement còn một phép tăng version.
+`equalToWhenPresent(null)` does not clear the column's value. For a three-state PATCH, distinguish absent field, valued field, and explicitly cleared field. Also reject empty update requests if the contract disallows them, even when the statement still has a version increment.
 
-Chi tiết UPDATE được trình bày trong [tài liệu Update Statements](https://mybatis.org/mybatis-dynamic-sql/docs/update.html).
+Update details are covered in the [Update Statements documentation](https://mybatis.org/mybatis-dynamic-sql/docs/update.html).
 
-## 9. DELETE: luôn nêu phạm vi tác động của thao tác
+## 9. DELETE: Always Specify the Operation's Scope of Impact
 
-Ví dụ xóa một đơn hàng còn DRAFT tại đúng phiên bản:
+Example deleting an order still in `DRAFT` at the exact version:
 
 ```java
 DeleteStatementProvider statement = deleteFrom(orders)
@@ -388,83 +388,83 @@ DeleteStatementProvider statement = deleteFrom(orders)
 int rows = mapper.delete(statement);
 ```
 
-Định danh bắt buộc phải được kiểm tra trước. Không thay `isEqualTo(orderId)` bằng `isEqualToWhenPresent(orderId)` chỉ để tránh xử lý đầu vào null: nếu điều kiện id bị bỏ nhưng tenant vẫn còn, statement có thể tác động mọi bản ghi còn phù hợp trong tenant đó.
+Mandatory identifiers must be validated beforehand. Do not replace `isEqualTo(orderId)` with `isEqualToWhenPresent(orderId)` just to avoid handling null input: if the ID condition is omitted while tenant remains, the statement could affect every eligible record in that tenant.
 
-Thư viện có cơ chế phát hiện một WHERE đã được khai báo nhưng toàn bộ điều kiện không render, thường báo `NonRenderingWhereClauseException` theo cấu hình mặc định. Tuy nhiên, nó không chứng minh những điều kiện còn lại đủ giới hạn nghiệp vụ. Nếu chỉ mất điều kiện id mà WHERE tenant vẫn tồn tại, không nên kỳ vọng cơ chế này chặn thay cho ứng dụng.
+The library has a mechanism that detects when a `WHERE` clause was declared yet none of its conditions rendered, typically throwing `NonRenderingWhereClauseException` under default configuration. However, that does not prove the remaining conditions narrow the scope enough for business rules. If only the ID condition is dropped while the tenant `WHERE` remains, do not expect this mechanism to block it for you.
 
-Một statement không khai báo WHERE ngay từ đầu còn có thể là thao tác trên toàn bảng có chủ đích. Vì thế, không coi DSL là bộ bảo vệ tự động cho mọi thao tác ghi. Xem [tài liệu ngoại lệ của thư viện](https://mybatis.org/mybatis-dynamic-sql/docs/exceptions.html) và [DELETE](https://mybatis.org/mybatis-dynamic-sql/docs/delete.html).
+A statement that declares no `WHERE` clause at all can also be an intentional full-table operation. Therefore, do not treat the DSL as an automatic guard for all write operations. See the library's [exceptions documentation](https://mybatis.org/mybatis-dynamic-sql/docs/exceptions.html) and [DELETE](https://mybatis.org/mybatis-dynamic-sql/docs/delete.html).
 
-Constraint, cascade và quyền truy cập vẫn do schema cùng quy trình nghiệp vụ quyết định. Gọi `delete` không tự lần theo đồ thị Java để xóa các đối tượng con.
+Constraints, cascades, and permissions are still governed by the schema and business workflows. Calling `delete` does not traverse a Java object graph to delete child objects automatically.
 
-## 10. Danh sách rỗng, null và điều kiện không render
+## 10. Empty Lists, Nulls, and Non-Rendering Conditions
 
-Với điều kiện IN, cần phân biệt rõ hợp đồng:
+For `IN` conditions, distinguish the contract clearly:
 
 ```java
 .where(orders.id, isIn(orderIds))
 ```
 
-khác với:
+versus:
 
 ```java
 .where(orders.id, isInWhenPresent(orderIds))
 ```
 
-Ở các phiên bản hiện đại, một tập rỗng truyền cho điều kiện IN cơ sở bị từ chối thay vì tự tạo `IN ()`. Điều kiện `WhenPresent` có thể không render khi đầu vào null hoặc rỗng. Việc bỏ điều kiện có thể phù hợp với bộ lọc tìm kiếm tùy chọn nhưng sai với tập bản ghi mục tiêu của một thao tác ghi.
+In modern versions, an empty collection passed to a standard `IN` condition is rejected rather than generating `IN ()`. A `WhenPresent` condition can skip rendering when input is null or empty. Skipping the condition may fit optional search filters, whereas it is wrong for the target record set of a write operation.
 
-Nếu một danh sách rỗng có nghĩa “không có bản ghi nào cần xử lý”, có thể trả kết quả rỗng hoặc không gọi Mapper tại tầng ứng dụng. Không tự đổi ý nghĩa thành “không lọc theo id”.
+If an empty list means "no records to process", return an empty result or skip calling the Mapper in the application layer. Do not silently reinterpret it as "do not filter by id".
 
-Với null, chọn rõ một trong các ý nghĩa:
+For null, choose explicitly one of these meanings:
 
-- Null là đầu vào không hợp lệ: từ chối trước khi dựng statement.
-- Null là không yêu cầu bộ lọc: dùng điều kiện `WhenPresent`.
-- Null là giá trị cần tìm: dùng `isNull()`.
-- Null là giá trị cần ghi: dùng phép gán null phù hợp.
+- Null is invalid input: reject before building the statement.
+- Null means no filter requested: use a `WhenPresent` condition.
+- Null is the value to search for: use `isNull()`.
+- Null is the value to write: use an appropriate null assignment.
 
-Các quyết định này thuộc hợp đồng dữ liệu, không thể suy ra chỉ từ kiểu cột hoặc tên phương thức DSL.
+These decisions belong to the data contract and cannot be inferred solely from column types or DSL method names.
 
-## 11. Giữ quyền kiểm soát SQL, giao dịch và kết quả
+## 11. Retaining Control Over SQL, Transactions, and Results
 
-DSL cung cấp mô hình có kiểu cho nhiều thao tác, nhưng vẫn có các ranh giới:
+The DSL provides a typed model for many operations, yet still has boundaries:
 
-- Nó không chứng minh một JOIN có cardinality đúng với mô hình trả về.
-- Nó không tự thêm điều kiện tenant, version hoặc quyền người gọi.
-- Nó không tự sinh index hay chọn execution plan.
-- Nó không tự bảo đảm mọi cú pháp được render đều được database đích hỗ trợ.
-- Nó không thay transaction manager của Spring hoặc vòng đời `SqlSession`.
+- It does not prove a `JOIN` has the right cardinality for the return model.
+- It does not automatically inject tenant, version, or caller-permission conditions.
+- It does not create indexes or choose execution plans.
+- It does not guarantee every rendered syntax is supported by the target database.
+- It does not replace Spring's transaction manager or the `SqlSession` lifecycle.
 
-Các statement ghi thuộc cùng một ca sử dụng cần được điều phối trong giao dịch thích hợp. Với `ExecutorType.BATCH`, thời điểm thực thi và nhận kết quả có thể chuyển đến flush; không áp dụng trực tiếp logic kiểm tra số dòng ngay sau từng lời gọi như executor thông thường.
+Write statements belonging to the same use case must be coordinated within an appropriate transaction. With `ExecutorType.BATCH`, execution and result retrieval timing may shift to flush; do not apply single-row count checks immediately after each call as with the normal executor.
 
-Khi truy vấn join một-nhiều, phân trang theo số dòng SQL có thể khác phân trang theo số đối tượng cha. Nếu cần một đồ thị kết quả, thiết kế result map hoặc cách đọc theo tập khóa phải được xem cùng SQL.
+When querying a one-to-many join, paginating by SQL rows can differ from paginating by parent objects. If an object graph is needed, result maps or key-set fetching strategies must be designed alongside the SQL.
 
-## 12. Kiểm chứng statement DSL trước và sau khi thực thi
+## 12. Verifying DSL Statements Before and After Execution
 
-Nên kiểm tra hai lớp:
+Check at two layers:
 
 ```text
-Statement đã render
-  -> Cấu trúc SQL, tham số, tập cột và điều kiện đúng ý định.
+Rendered statement
+  -> SQL structure, parameters, column set, and conditions match intent.
 
-Thực thi Mapper thật
-  -> Database chấp nhận cú pháp, bind đúng kiểu, trả/ghi đúng dữ liệu.
+Real Mapper execution
+  -> Database accepts syntax, binds right types, returns/writes right data.
 ```
 
-Các tình huống có ý nghĩa:
+Meaningful test scenarios:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to Verify |
 |---|---|
-| Bộ lọc tùy chọn null | Điều kiện tương ứng được bỏ, tenant vẫn còn |
-| Nhóm NEW hoặc PAID | Không lấy đơn hàng tenant khác |
-| Hai tenant có customer cùng id | JOIN chỉ ghép đúng tenant |
-| Không có customer khớp | LEFT JOIN giữ đơn hàng và tên khách hàng null |
-| INSERT note null | Phân biệt bind null với bỏ cột để dùng default |
-| UPDATE đúng version | Sửa đúng dòng, version tăng |
-| UPDATE version cũ | Không ghi đè dữ liệu mới |
-| DELETE thiếu id | Bị từ chối trước khi dựng thao tác có phạm vi rộng hơn |
-| IN rỗng | Hành vi đúng chính sách của ca sử dụng |
-| Giá trị chứa dấu nháy | Vẫn là dữ liệu bind |
-| Giao dịch bị rollback | Không có thay đổi đã commit ngoài ý muốn |
+| Optional filter null | Matching condition omitted, tenant remains |
+| NEW or PAID group | Does not fetch orders from another tenant |
+| Two tenants with customers sharing an ID | JOIN only matches within the same tenant |
+| No matching customer | LEFT JOIN keeps the order with null customer name |
+| INSERT with null note | Distinguishes binding null vs omitting column for default |
+| UPDATE with matching version | Updates the right row, version increments |
+| UPDATE with stale version | Newer data is not overwritten |
+| DELETE missing id | Rejected before building a broader operation |
+| Empty IN list | Behavior follows use-case policy |
+| Value containing quotes | Remains bound data |
+| Rolled-back transaction | No unintended committed changes |
 
-Không phụ thuộc vào tên tham số tự sinh như `p1`, `p2` ở một ví dụ cụ thể. Hãy kiểm tra tương ứng giữa giá trị và placeholder của statement provider, đồng thời xác nhận hành vi trên database thật. Chỉ nhìn chuỗi SQL có vẻ đúng không bảo đảm binding và result mapping cũng đúng.
+Do not depend on auto-generated parameter names like `p1` or `p2` from a specific example. Verify the correspondence between values and placeholders in the statement provider, and verify behavior on a real database. Simply seeing plausible-looking SQL text does not guarantee binding and result mapping are right.
 
-DSL có ích khi bảng, cột và các phép ghép được biểu đạt thành những thành phần Java dễ tái sử dụng. Giá trị thực tế đến từ việc giữ đúng ý nghĩa của điều kiện, khóa JOIN và phạm vi ghi, rồi kết nối statement đã render với cơ chế tham số, giao dịch và mapping nhất quán của MyBatis.
+The DSL is valuable when tables, columns, and joins can be expressed as reusable Java components. Practical value comes from preserving the exact meaning of conditions, join keys, and write scopes, then connecting rendered statements with MyBatis's consistent parameter, transaction, and mapping mechanisms.

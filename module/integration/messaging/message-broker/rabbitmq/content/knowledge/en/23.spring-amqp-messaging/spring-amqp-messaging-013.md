@@ -1,34 +1,34 @@
-# Điều khiển khởi động, tạm dừng và dừng listener container
+# Controlling Startup, Pausing, and Stopping Listener Containers
 
-Một hệ thống đặt hàng dùng Spring Boot và RabbitMQ có thể cần **tạm ngừng tiếp nhận các thông điệp mới** trong khi cơ sở dữ liệu đang bảo trì, **chỉ bắt đầu consumer** sau khi kiểm tra dependency hoặc **dừng các listener có trật tự** trước khi pod Kubernetes bị thu hồi. Nếu chỉ gọi `Thread.sleep()` trong `@RabbitListener`, khóa một thread worker hoặc xóa queue để “tạm dừng”, ứng dụng có thể tiếp tục giữ hàng trăm message chưa ACK, khiến backlog tăng, gây duplicate khi restart hoặc làm mất công việc nghiệp vụ.
+An ordering system built with Spring Boot and RabbitMQ may need to **pause receiving new messages** during database maintenance, **start consumers only after** verifying dependencies, or **stop listeners cleanly** before a Kubernetes pod is terminated. Simply calling `Thread.sleep()` inside `@RabbitListener`, blocking a worker thread, or deleting a queue to "pause" can leave hundreds of unacknowledged messages held, grow backlogs, cause duplicates on restart, or lose business work.
 
-Spring AMQP cung cấp **listener container** để quản lý kết nối/channel, đăng ký consumer, dispatch messages, ACK/NACK, concurrency, retry và lifecycle. Thay vì điều khiển vòng lặp `basicConsume` bằng tay, ứng dụng có thể truy cập `RabbitListenerEndpointRegistry`, dùng `start()` và `stop()` đúng mức listener, điều phối qua `SmartLifecycle` và lựa chọn graceful/force stop phù hợp.
+Spring AMQP provides **listener containers** to manage connections/channels, consumer registrations, message dispatching, ACK/NACK, concurrency, retries, and lifecycle. Instead of manually managing `basicConsume` loops, an application can access `RabbitListenerEndpointRegistry`, call `start()` and `stop()` at the right listener scope, coordinate via `SmartLifecycle`, and choose between graceful and forced stops.
 
-Ví dụ: service `order-projection` xử lý các sự kiện `OrderPaid` từ quorum queue. Khi đội vận hành deploy migration DB, service phải ngừng nhận **delivery mới**, chờ công việc đang chạy commit/ACK, lưu dấu trạng thái đã dừng và chỉ tiếp tục consume sau khi schema mới sẵn sàng. Producer vẫn có thể publish vào queue; **pause listener không phải pause publisher hay pause RabbitMQ broker**. Đối với consumer xử lý theo cơ chế at-least-once, restart có thể khiến message được giao lại; cần idempotency theo `eventId`.
+Example: service `order-projection` processes `OrderPaid` events from a quorum queue. When operations deploy a DB migration, the service must stop accepting **new deliveries**, wait for in-flight work to commit and ACK, record its stopped status, and resume consuming only once the new schema is ready. Producers can keep publishing to the queue; **pausing a listener does not pause publishers or pause the RabbitMQ broker**. Because consumers operate under at-least-once semantics, restarts can trigger redeliveries; idempotency by `eventId` is required.
 
-Bài thuộc chương **Gửi nhận với Spring AMQP** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Trong bức tranh xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding và routing, Java/Spring AMQP, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm, bài này tập trung vào **điều khiển thời điểm bắt đầu/tiếp nhận/dừng thông điệp bằng vòng đời listener container**.
+This lesson belongs to the **Messaging with Spring AMQP** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. Within the broader picture of asynchronous messaging using exchanges, queues, bindings and routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations, this lesson focuses on **controlling when message consumption starts, pauses, and stops via listener container lifecycles**.
 
-> **Phạm vi:** ví dụ dựa trên **Spring AMQP với RabbitMQ AMQP 0-9-1** và Spring Boot, không phải Spring Kafka `pause()/resume()`, không phải native RabbitMQ Stream Protocol hay hành vi của queue trên broker. Các kiểu container và cấu hình thay đổi giữa Spring AMQP releases; khi áp dụng phải chốt phiên bản dự án và kiểm tra [Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html) cùng [Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html) của phiên bản đó. Không thực hiện stop/start trên production nếu chưa có quyền và runbook.
+> **Scope:** examples target **Spring AMQP with RabbitMQ AMQP 0-9-1** and Spring Boot—not Spring Kafka `pause()/resume()`, not native RabbitMQ Stream Protocol, and not broker-side queue behavior. Container types and properties vary across Spring AMQP releases; pin your project version and verify [Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html) and [Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html) for that exact release. Never execute stop/start commands in production without authorization and an approved runbook.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả vai trò của `@RabbitListener`, `RabbitListenerContainerFactory`, `MessageListenerContainer`, `RabbitListenerEndpointRegistry` và `SmartLifecycle`.
-2. Phân biệt **tạo bean**, **khởi tạo listener endpoint**, **start consumer** và **broker giao message**.
-3. Điều khiển `autoStartup` ở ba cấp: cấu hình Spring Boot, container factory và `@RabbitListener(autoStartup=...)`.
-4. Tìm container theo **listener ID**, start/stop **một listener**, nhiều listeners cùng group hoặc toàn registry.
-5. Xây quy trình “**pause nhận công việc mới**” dựa trên `stop()` rồi `start()`, không giả định native pause API vốn không được bảo đảm trong Spring AMQP.
-6. Hiểu `stop()` mặc định xử lý các messages đã prefetch, `forceStop` requeue những messages chưa xử lý và `shutdownTimeout`/`forceCloseChannel` khi timeout.
-7. So sánh hành vi của `SimpleMessageListenerContainer` (SMLC) và `DirectMessageListenerContainer` (DMLC).
-8. Tách **listener stopped**, **application readiness**, **broker queue depth**, **unacked messages** và **business processing completion**.
-9. Tổ chức startup theo dependency readiness, manual ACK sau commit, retry/idempotency và graceful shutdown trên Kubernetes.
-10. Thiết kế một API vận hành có xác thực/phân quyền, ghi audit, idempotent commands và chống race giữa start/stop.
-11. Viết integration tests kiểm tra không nhận deliveries mới khi stopped, redelivery an toàn, không mất business event và có thể resume sau sự cố.
+1. Describe the roles of `@RabbitListener`, `RabbitListenerContainerFactory`, `MessageListenerContainer`, `RabbitListenerEndpointRegistry`, and `SmartLifecycle`.
+2. Distinguish **bean creation**, **listener endpoint initialization**, **starting consumers**, and **broker message delivery**.
+3. Control `autoStartup` at three levels: Spring Boot configuration, container factory, and `@RabbitListener(autoStartup=...)`.
+4. Look up containers by **listener ID**, and start/stop **a single listener**, a group of listeners, or the entire registry.
+5. Build a "**pause new work**" workflow based on `stop()` and `start()`, without assuming a native pause API not guaranteed in Spring AMQP.
+6. Understand how default `stop()` processes prefetched messages, how `forceStop` requeues unprocessed ones, and how `shutdownTimeout`/`forceCloseChannel` behave on timeout.
+7. Compare `SimpleMessageListenerContainer` (SMLC) and `DirectMessageListenerContainer` (DMLC) behavior.
+8. Separate **listener stopped**, **application readiness**, **broker queue depth**, **unacked messages**, and **business processing completion**.
+9. Structure startup around dependency readiness, manual ACK after commit, retries/idempotency, and Kubernetes graceful shutdown.
+10. Design an operational API with authentication/authorization, auditing, idempotent commands, and start/stop race protection.
+11. Write integration tests verifying zero new deliveries when stopped, safe redelivery, zero lost business events, and clean recovery after incidents.
 
-## 2. Listener container làm những việc gì?
+## 2. What Does a Listener Container Do?
 
-Khi viết:
+When you write:
 
 ```java
 @RabbitListener(queues = "orders.events.main")
@@ -37,7 +37,7 @@ public void onOrderPaid(String json) {
 }
 ```
 
-Ứng dụng không tự gọi `Channel.basicConsume` trong method này. Spring AMQP tạo listener endpoint, dùng **container factory** để xây `MessageListenerContainer` và đăng ký với registry. Container chịu trách nhiệm kết nối tới RabbitMQ, khởi tạo consumers, nhận deliveries, dispatch đến method, xử lý ACK/reject và recovery theo cấu hình.
+Your application does not call `Channel.basicConsume` directly inside this method. Spring AMQP creates a listener endpoint, uses a **container factory** to construct a `MessageListenerContainer`, and registers it with the registry. The container connects to RabbitMQ, opens consumers, receives deliveries, dispatches to the method, and handles ACK/reject and recovery per config.
 
 ```mermaid
 flowchart LR
@@ -50,22 +50,22 @@ flowchart LR
     Q --> HANDLER["Business handler: DB commit then ACK"]
 ```
 
-### Thuật ngữ quan trọng
+### Key Terminology
 
-| Thành phần | Vai trò | Không đồng nghĩa |
+| Component | Role | Not Equivalent To |
 | --- | --- | --- |
-| `@RabbitListener` | Khai báo listener endpoint; `id` định danh container | Không phải một worker thread |
-| `RabbitListenerContainerFactory` | Tạo container và cấu hình mặc định | Không phải instance đang consume |
-| `SimpleMessageListenerContainer` | Container xử lý thông qua listener consumer threads / work queue nội bộ | Không phải RabbitMQ queue |
-| `DirectMessageListenerContainer` | Container gọi listener trực tiếp hơn trên client consumer threads | Không giống SMLC về concurrency/cấu hình |
-| `RabbitListenerEndpointRegistry` | Quản lý containers tạo từ annotation; tra ID, start/stop nhóm | Không phải broker-side registry |
-| `SmartLifecycle` | Spring lifecycle contract: `isAutoStartup`, `getPhase`, `start/stop` | Không phải “message ACK” |
-| `Consumer tag` | Broker nhận biết một basic.consume subscription | Không phải listener ID trong Java |
-| `Delivery tag` | Định danh delivery theo AMQP channel để ACK/NACK | Không hợp lệ khi mang sang channel mới |
+| `@RabbitListener` | Declares a listener endpoint; `id` identifies the container | Not a worker thread |
+| `RabbitListenerContainerFactory` | Creates containers with default settings | Not a running consumer instance |
+| `SimpleMessageListenerContainer` | Container dispatching through internal work queue / container consumer threads | Not a RabbitMQ queue |
+| `DirectMessageListenerContainer` | Container invoking listeners more directly on client consumer threads | Not identical to SMLC in concurrency/config |
+| `RabbitListenerEndpointRegistry` | Manages annotation-created containers; lookup by ID, group start/stop | Not a broker-side registry |
+| `SmartLifecycle` | Spring lifecycle contract: `isAutoStartup`, `getPhase`, `start/stop` | Not "message ACK" |
+| `Consumer tag` | Broker identifier for a `basic.consume` subscription | Not the Java listener ID |
+| `Delivery tag` | Per-AMQP-channel delivery identifier for ACK/NACK | Invalid across new channels |
 
-Một container có thể tạo **nhiều consumers** theo `concurrency`, và một pod có **nhiều listener containers**. Khi nói “dừng listener X”, cần biết bạn đang dừng **một endpoint ID trong một JVM**, không phải mọi consumers ở mọi replicas/pods.
+One container can spawn **multiple consumers** based on `concurrency`, and one pod can host **multiple listener containers**. When saying "stop listener X," remember you are stopping **one endpoint ID inside one JVM**, not all consumers across every pod/replica.
 
-### Vòng đời logic
+### Logical Lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -82,43 +82,43 @@ stateDiagram-v2
     STOPPED --> [*]: ApplicationContext closes
 ```
 
-Sơ đồ là **mô hình suy luận**, không phải enum `State` chính thức của Spring AMQP. `isRunning()` biểu thị container đã được start ở mức lifecycle, **không chứng minh consumer đã subscribe được queue hoặc broker đang sẵn sàng**. Có thể container ở trạng thái running nhưng vẫn đang thử recovery hoặc queue bị thiếu.
+This diagram is a **conceptual mental model**, not an official Spring AMQP `State` enum. `isRunning()` indicates the container has been started at the lifecycle level—it **does not prove a consumer successfully subscribed to the queue or that the broker is healthy**. A container can report running while actively attempting recovery or facing a missing queue.
 
-## 3. Hai thao tác “tạm dừng” dễ nhầm
+## 3. Two Easily Confused "Pause" Operations
 
-Trong bối cảnh Spring Kafka, nhiều người quen gọi `container.pause()` và `container.resume()`. **Không sao chép trực tiếp hai method đó vào ví dụ Spring AMQP** khi không có API tương ứng trên `MessageListenerContainer` của release sử dụng.
+In Spring Kafka, developers are accustomed to calling `container.pause()` and `container.resume()`. **Do not copy those two method names straight into Spring AMQP** without checking whether your release provides corresponding APIs on `MessageListenerContainer`.
 
-Với RabbitMQ AMQP 0-9-1, cách **chung và có tài liệu** để ngưng nhận công việc mới ở một listener:
+For RabbitMQ AMQP 0-9-1, the **portable, documented** way to pause receiving new work on a listener is:
 
-1. Xác định container ID đúng.
-2. Gọi `container.stop()`; container hủy consumer subscription (`basic.cancel`), đợi xử lý in-flight theo policy.
-3. Giữ application process vẫn sống, producer/broker vẫn hoạt động.
-4. Khi điều kiện phục hồi đạt, gọi `container.start()` để đăng ký consumer mới.
+1. Identify the exact container ID.
+2. Call `container.stop()`; the container cancels consumer subscriptions (`basic.cancel`) and drains in-flight work per policy.
+3. Keep the application process alive while producers and the broker continue running.
+4. Once recovery criteria are met, call `container.start()` to register fresh consumers.
 
-| Cách nói | Thao tác kỹ thuật | Còn nhận deliveries mới? | Còn data trong queue? |
+| Term | Technical Action | Receives New Deliveries? | Data Remaining in Queue? |
 | --- | --- | --- | --- |
-| **Pause consumption** trong runbook này | `stop()` một container, sau đó `start()` khi cần | Không khi stop hoàn tất; có thể còn in-flight trong lúc stop | Có, theo queue retention/TTL/overflow |
-| **Graceful shutdown** | Dừng listener, chờ drain, sau đó đóng app | Không sau khi container ngừng | Có, trừ TTL/overflow/DLX hoặc các consumers khác |
-| **Publisher backpressure** | Điều tiết producer/giới hạn inflight | Consumer có thể vẫn nhận | Tùy broker/producer |
-| **Broker pause/maintenance** | Thao tác node/cluster theo RabbitMQ | Có thể ảnh hưởng nhiều apps | Tùy queue/quorum |
-| **Application busy-wait** | Handler sleep lâu | Consumer vẫn giữ messages/unacked | Không phải pause thực sự |
-| **Readiness DOWN** | Load balancer ngừng route HTTP đến pod | Listener **vẫn có thể consume** | Không đụng queue |
+| **Pause consumption** in this runbook | `stop()` a container, then `start()` when ready | No once stop completes; in-flight may continue during stop | Yes, subject to queue retention/TTL/overflow |
+| **Graceful shutdown** | Stop listeners, drain, then shut down app | No after containers stop | Yes, unless TTL/overflow/DLX or other consumers act |
+| **Publisher backpressure** | Throttle producer / limit in-flight | Consumers may continue receiving | Depends on broker/producer |
+| **Broker pause/maintenance** | RabbitMQ node/cluster maintenance | Can affect multiple apps | Depends on queue/quorum state |
+| **Application busy-wait** | Sleeping inside handler | Consumer still holds unacked messages | Not a true pause |
+| **Readiness DOWN** | Load balancer stops sending HTTP traffic to pod | Listeners **may still consume** | Does not touch queue |
 
-**Pause listener ≠ drain hết queue.** Producer tiếp tục ghi vào queue khi listener stopped; `messages_ready` có thể tăng. Nếu queue có TTL, max-length/overflow hay delivery limit, backlog tăng đủ lâu có thể **hết hạn/được dead-letter/drop**. Cần monitor và capacity plan cho khoảng pause.
+**Pausing a listener ≠ draining or freezing the queue.** Producers continue writing to the queue while listeners are stopped, so `messages_ready` grows. If the queue enforces TTL, max-length/overflow, or delivery limits, prolonged pauses can **expire, dead-letter, or drop messages**. Monitor and capacity-plan for pause windows.
 
-## 4. `SmartLifecycle` và thứ tự khởi động/dừng
+## 4. `SmartLifecycle` and Startup/Shutdown Ordering
 
-`MessageListenerContainer` là một thành phần lifecycle có `start()`, `stop()`, `isRunning()`, `isAutoStartup()` và `getPhase()`. Spring gọi các hook này theo vòng đời `ApplicationContext`:
+`MessageListenerContainer` implements `SmartLifecycle` with `start()`, `stop()`, `isRunning()`, `isAutoStartup()`, and `getPhase()`. Spring invokes these hooks during `ApplicationContext` lifecycle transitions:
 
-- Khi context được refresh, **auto-startup containers** thường được start theo thứ tự phase.
-- `autoStartup=false` giữ consumer **không tự start** tại bootstrap; ứng dụng có thể gọi `start()` sau khi đủ dependency.
-- Spring shutdown theo **thứ tự phase ngược** so với startup: phase thấp start sớm hơn và stop muộn hơn.
-- `stop(Runnable callback)` của `SmartLifecycle` cho phép Spring biết khi stop hoàn tất, thay vì giả định mọi xử lý dừng là tức thời.
-- Gọi `registry.start()`/`registry.stop()` tác động tới **những containers do registry quản lý**, không phải tự động toàn bộ background jobs trong app.
+- When the context refreshes, **auto-startup containers** typically start in ascending phase order.
+- `autoStartup=false` keeps consumers **from starting automatically** at boot; the app can call `start()` later once dependencies are verified.
+- Spring shuts down in **reverse phase order** relative to startup: lower phases start earlier and stop later.
+- `SmartLifecycle.stop(Runnable callback)` lets Spring know when async shutdown finishes rather than assuming stops are instantaneous.
+- Calling `registry.start()`/`registry.stop()` affects **containers managed by the registry**, not arbitrarily all background threads in the app.
 
-### Phase và phụ thuộc tài nguyên
+### Phases and Resource Dependencies
 
-Giả sử consumer phải có DB sẵn sàng trước khi chạy, và cần dừng nhận messages **trước** khi DB connection pool bị đóng. Vì phase lớn start **sau**, stop **trước**, thường đặt listener phase **lớn hơn** phase của resource mà nó cần. Nhưng DB pool thường là bean không implement `SmartLifecycle` nên cần kiểm tra thứ tự shutdown thực tế, không coi phase của listener là ràng buộc toàn bộ DB lifecycle.
+Suppose a consumer needs the DB ready before running and must stop accepting messages **before** the DB connection pool closes. Because higher phases start **later** and stop **earlier**, listeners typically take a **higher** phase than resources they depend on. Still, DB pools often do not implement `SmartLifecycle` directly, so verify actual shutdown ordering rather than treating listener phase as a guarantee over the entire DB lifecycle.
 
 ```text
 Startup:
@@ -135,11 +135,11 @@ Shutdown:
     -> DB and connection resources close
 ```
 
-**Không dùng `@PostConstruct` để ép start mọi listener trước khi application context đã hoàn tất**. Để tránh các race initialization/connection, dùng lifecycle/ready events và readiness predicate có kiểm soát.
+**Never use `@PostConstruct` to force-start listeners before the application context finishes initializing.** Use lifecycle/ready events and controlled readiness predicates to avoid initialization and connection races.
 
-## 5. Điều khiển auto-startup ở mức Spring Boot properties
+## 5. Controlling Auto-Startup via Spring Boot Properties
 
-Spring Boot AMQP 0-9-1 auto-configure listener factory và cung cấp các thuộc tính:
+Spring Boot AMQP 0-9-1 auto-configures listener factories and exposes these properties:
 
 ```yaml
 spring:
@@ -154,9 +154,9 @@ spring:
         max-concurrency: 4
 ```
 
-Với cấu hình trên, **các listeners sử dụng auto-configured SimpleRabbitListenerContainerFactory** thường **không tự start khi ứng dụng boot**, trừ khi bị override bởi annotation hoặc custom factory. Container vẫn được tạo/đăng ký; có thể gọi `start()` về sau.
+With this setup, **listeners using the auto-configured `SimpleRabbitListenerContainerFactory`** typically **do not start automatically on boot**, unless overridden by an annotation or custom factory. Containers are still created and registered so `start()` can be called later.
 
-Nếu chọn direct listener container:
+If choosing the direct listener container:
 
 ```yaml
 spring:
@@ -170,9 +170,9 @@ spring:
         consumers-per-queue: 2
 ```
 
-Đây là **hai nhóm properties khác nhau**. Đặt `spring.rabbitmq.listener.simple.auto-startup=false` trong khi app đang dùng factory `direct` **không phải bằng chứng** mọi DMLC đã dừng. Đối chiếu [Spring Boot Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/) của major version đang dùng.
+These are **two separate property groups**. Setting `spring.rabbitmq.listener.simple.auto-startup=false` while the app uses a `direct` factory **does not stop DMLCs**. Check [Spring Boot Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/) for your exact major version.
 
-### Global default khác override trên từng listener
+### Global Default vs. Per-Listener Override
 
 ```java
 @RabbitListener(
@@ -180,14 +180,14 @@ spring:
     queues = "orders.events.main",
     autoStartup = "false")
 public void onOrderEvent(String body) {
-    // Listener này yêu cầu manual startup,
-    // không phụ thuộc auto-startup default của factory.
+    // This listener requires manual startup,
+    // regardless of the factory's default auto-startup.
 }
 ```
 
-Tham số `autoStartup` của annotation là **String**, hỗ trợ literal/property placeholders; phải dùng `"false"`, **không** là boolean Java `false`. Có thể để `autoStartup = "${app.messaging.listeners.orders.auto-start:false}"` để deployment quyết định.
+The annotation's `autoStartup` parameter is a **String** supporting literals and property placeholders; pass `"false"`, **not** the Java boolean `false`. You can write `autoStartup = "${app.messaging.listeners.orders.auto-start:false}"` so deployments control startup behavior.
 
-### Lưu ý đặc biệt với multi-profile
+### Special Note on Multi-Profile Config
 
 ```yaml
 # application.yml
@@ -197,7 +197,7 @@ app:
       orders:
         auto-start: false
 
-# application-local.yml (mẫu trong file riêng)
+# application-local.yml (sample in separate profile file)
 app:
   messaging:
     listeners:
@@ -205,11 +205,11 @@ app:
         auto-start: true
 ```
 
-Thuộc tính `app.messaging.*` là custom configuration của ứng dụng, **không tự cấu hình Spring listener** nếu không có `@RabbitListener(autoStartup="${...}")` hoặc factory tương ứng. Đồng thời profile active/OS environment có thể override các giá trị YAML; kiểm tra effective configuration trước khi kết luận.
+`app.messaging.*` is custom application configuration—it **does not configure Spring listeners automatically** unless wired via `@RabbitListener(autoStartup="${...}")` or a custom factory. Active profiles and OS environment variables can override YAML values; always inspect effective configuration before drawing conclusions.
 
-## 6. Dùng listener ID ổn định để điều khiển đúng container
+## 6. Using Stable Listener IDs to Target the Right Container
 
-Nên đặt `id` một cách có chủ ý:
+Assign `id` deliberately:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -226,7 +226,7 @@ public class OrderListeners {
             org.springframework.amqp.core.Message message,
             com.rabbitmq.client.Channel channel)
             throws java.io.IOException {
-        // Business logic + ACK after commit, xem mục sau.
+        // Business logic + ACK after commit, see later section.
     }
 
     @RabbitListener(
@@ -239,36 +239,36 @@ public class OrderListeners {
 }
 ```
 
-Lúc này có thể start riêng `orders-projection` mà **không tác động `orders-notification`**. ID này là **định danh container trong một JVM**, không phải RabbitMQ queue name, consumer tag hay cluster-wide ID. Nếu một deployment chạy 5 pods thì có thể có **5 containers cùng ID ở 5 JVM độc lập**.
+Now you can start `orders-projection` independently **without affecting `orders-notification`**. This ID identifies a **container within one JVM**—it is not a RabbitMQ queue name, consumer tag, or cluster-wide ID. Across a 5-pod deployment, there are **5 independent containers with the same ID across 5 JVMs**.
 
-### Vì sao không để ID tự sinh?
+### Why Avoid Auto-Generated IDs?
 
-Spring có thể tạo ID khi annotation không khai báo. ID tự sinh không tốt cho runbook vì khó biết nó có ổn định qua refactor/redeploy không. Hãy đặt `id` rõ ràng, có convention và dùng `registry.getListenerContainerIds()` để inspect.
+Spring generates an ID if omitted from the annotation. Auto-generated IDs are poor choices for runbooks because stability across refactors or redeploys is hard to guarantee. Specify explicit, convention-driven IDs and inspect them using `registry.getListenerContainerIds()`.
 
-### Registry khác bean do bạn tự tạo
+### Registry vs. Manually Declared Beans
 
-Các containers được tạo từ `@RabbitListener` **thường không là Spring beans độc lập để `@Autowired SimpleMessageListenerContainer` trực tiếp**. Chúng do `RabbitListenerEndpointRegistry` quản lý. Ngược lại, nếu bạn tự khai báo `@Bean SimpleMessageListenerContainer`, nó là bean và có lifecycle riêng. Phải chọn đúng đường quản lý; **không gọi `registry.getListenerContainer(id)` rồi coi null là broker lỗi** nếu listener thực tế là một standalone bean.
+Containers created from `@RabbitListener` **are generally not standalone Spring beans you can `@Autowired SimpleMessageListenerContainer` directly**. They are managed by `RabbitListenerEndpointRegistry`. Conversely, if you declare a `@Bean SimpleMessageListenerContainer` yourself, it is a Spring bean with its own bean lifecycle. Use the right management path; **never call `registry.getListenerContainer(id)` and treat `null` as a broker outage** if the listener was actually defined as a standalone bean.
 
-## 7. `RabbitListenerEndpointRegistry`: tìm, start và stop theo ID
+## 7. `RabbitListenerEndpointRegistry`: Finding, Starting, and Stopping by ID
 
-Đây là API trung tâm để quản lý các containers được tạo bởi annotation. Các phương thức tiêu biểu:
+This is the central API for managing annotation-created containers. Common methods:
 
-| API | Tác dụng | Lưu ý |
+| API | Effect | Notes |
 | --- | --- | --- |
-| `getListenerContainer(String id)` | Lấy container hoặc `null` | ID là `@RabbitListener.id`; null có thể do cấu hình/annotation khác |
-| `getListenerContainerIds()` | Liệt kê những IDs đã đăng ký | Dùng trong startup diagnostics và allowlist |
-| `getListenerContainers()` | Collection containers do registry quản lý | Không chứa tất cả manually declared `@Bean` containers |
-| `registry.start()` | Start những containers do registry quản lý theo lifecycle | Có thể mở nhiều consumers, tránh gọi bừa ở production |
-| `registry.stop()` | Stop những containers do registry quản lý | Tác động rộng; có thể làm nhiều queues cùng backlog |
-| `registry.stop(Runnable)` | Stop toàn registry và callback khi complete | Dùng trong shutdown orchestration có timeout |
-| `container.start()` | Start một container | Không phải publish/resume queue trên broker |
-| `container.stop()` | Yêu cầu stop một container | Có thể cần đợi in-flight/drain |
-| `container.stop(Runnable)` | Stop rồi báo callback | Không dùng callback để bỏ qua kiểm tra business |
-| `container.isRunning()` | Trạng thái lifecycle container | Không thay được broker health/consumer count |
+| `getListenerContainer(String id)` | Returns container or `null` | ID is `@RabbitListener.id`; `null` may indicate different config/annotation |
+| `getListenerContainerIds()` | Lists registered IDs | Useful for startup diagnostics and allowlists |
+| `getListenerContainers()` | Collection of registry-managed containers | Excludes manually declared standalone `@Bean` containers |
+| `registry.start()` | Starts all registry-managed containers per lifecycle | Can open many consumers; avoid calling carelessly in production |
+| `registry.stop()` | Stops all registry-managed containers | Broad impact; can stall multiple queues simultaneously |
+| `registry.stop(Runnable)` | Stops entire registry and invokes callback on completion | Used in bounded shutdown orchestration |
+| `container.start()` | Starts one container | Does not publish or resume queues on the broker |
+| `container.stop()` | Requests stopping one container | May wait for in-flight/drain |
+| `container.stop(Runnable)` | Stops and notifies callback | Do not skip business checks just because callback fired |
+| `container.isRunning()` | Container lifecycle running flag | Does not replace broker health or consumer counts |
 
-**Không dùng `ApplicationContext.getBean("orders-projection")` để tìm container annotation.** Bean annotation handler có thể có tên khác; container được registry quản lý bằng listener ID.
+**Do not call `ApplicationContext.getBean("orders-projection")` to locate an annotated container.** Handler beans have their own names; containers are indexed by listener ID inside the registry.
 
-### Java: service điều khiển với allowlist
+### Java: Control Service with an Allowlist
 
 ```java
 package example.messaging;
@@ -338,110 +338,110 @@ public final class ListenerLifecycleService {
 }
 ```
 
-**Phạm vi của mã này:** giải thích cách dùng API, có allowlist và xử lý callback. Đây **chưa phải bộ điều phối production hoàn chỉnh**: nếu hai luồng đồng thời gọi `stop` rồi `start`, vẫn có race giữa STOPPING và STARTING; `isRunning()` không đủ làm distributed lock. Production cần serialize commands **theo listener ID**, duy trì desired state có owner, timeout/status `STOPPING` và audit. Mẫu điều phối trạng thái được trình bày ở phần sau.
+**Scope of this code:** demonstrates API usage, allowlisting, and callback wrapping. This is **not yet a complete production coordinator**: concurrent `stop` and `start` calls still race between STOPPING and STARTING, and `isRunning()` is no distributed lock. Production needs command serialization **per listener ID**, owned desired state, `STOPPING` timeouts/statuses, and auditing. A state coordinator pattern appears later.
 
-### Không đợi `stop()` trên thread đang xử lý message
+### Never Await `stop()` on a Message-Processing Thread
 
-Nếu trong `@RabbitListener` phát hiện dependency lỗi rồi trực tiếp gọi `registry.getListenerContainer(...).stop()` trên chính consumer thread, bạn có thể tự đợi việc xử lý mà thread hiện tại chưa kết thúc, sinh delay/deadlock/timeout. Với `ListenerContainerIdleEvent`, tài liệu Spring AMQP cũng khuyến nghị **không gọi `stop()` ngay trên event/listener thread**; hãy chuyển yêu cầu sang executor/supervisor quản lý lifecycle.
+If inside `@RabbitListener` you detect a failing dependency and call `registry.getListenerContainer(...).stop()` synchronously on that consumer thread, you risk waiting for the very handler thread that has not exited yet—causing delays, deadlocks, or timeouts. Even for `ListenerContainerIdleEvent`, Spring AMQP recommends **not calling `stop()` directly on the event/listener thread**; delegate the request to a lifecycle executor/supervisor.
 
 ```java
-// Phác thảo ý tưởng — từ listener chỉ gửi tín hiệu:
+// Conceptual sketch — signal only from the listener:
 if (databaseCircuitBreaker.isOpen()) {
     lifecycleSupervisor.requestPause("orders-projection");
-    // Supervisor thực thi stop ngoài callback thread.
+    // Supervisor executes stop off the callback thread.
 }
 ```
 
-Hai tên `databaseCircuitBreaker` và `lifecycleSupervisor` là **thành phần ứng dụng cần triển khai**, không phải Spring AMQP built-ins. Không sao chép snippet này như một class compile độc lập.
+`databaseCircuitBreaker` and `lifecycleSupervisor` are **application components you must implement**, not Spring AMQP built-ins. Do not copy this snippet as a standalone compilable class.
 
-## 8. Khi `start()` được gọi, thực tế xảy ra điều gì?
+## 8. What Actually Happens When `start()` Is Called?
 
-Một `container.start()` thường dẫn tới:
+Calling `container.start()` typically performs:
 
-1. Container kiểm tra lifecycle state/queue configuration.
-2. Mượn hoặc tạo AMQP connection/channel qua `CachingConnectionFactory`.
-3. Khai báo/kiểm tra queue theo cách container/RabbitAdmin được cấu hình.
-4. Gửi `basic.qos` nếu có prefetch và đăng ký `basic.consume`.
-5. Broker bắt đầu dispatch deliveries cho active consumers (tuân theo prefetch và những consumers khác).
-6. Container chuyển message tới listener callback.
+1. Container checks lifecycle state and queue configuration.
+2. Borrows or opens an AMQP connection/channel via `CachingConnectionFactory`.
+3. Declares/validates queues according to container and `RabbitAdmin` config.
+4. Sends `basic.qos` if prefetch applies and registers `basic.consume`.
+5. Broker begins dispatching deliveries to active consumers (subject to prefetch and competing consumers).
+6. Container routes messages to the listener callback.
 
-Những bước trên **không bảo đảm thành công ngay** nếu broker down, credentials sai, queue chưa tạo, queue mất quorum hoặc network partition. Spring AMQP có recovery/consumer restart logic cho một số lỗi; nếu thiếu queue hoặc mismatch declaration, có thể fail/retry/stop tùy flags như `missingQueuesFatal` và release.
+These steps **do not guarantee instant success** if the broker is down, credentials fail, queues are missing, quorum is lost, or a network partition occurs. Spring AMQP applies recovery/consumer restart logic for certain errors; missing queues or declaration mismatches may fail/retry/stop depending on flags like `missingQueuesFatal` and release version.
 
-### Ba trạng thái cần đo riêng
+### Three Separate States to Measure
 
 ```text
 Container.isRunning():  true
 RabbitMQ queue consumers:  0
 Business records processed:  0
 
-=> Container "running" nhưng chưa chắc có consumer active.
-   Kiểm tra broker connection/auth/queue availability và logs.
+=> Container is "running" yet may have zero active consumers.
+   Check broker connectivity/auth/queue availability and logs.
 ```
 
-Để xác nhận listener **thực sự sẵn sàng**, cần quan sát container lifecycle, số consumer active trên RabbitMQ, health của queue/vhost và một synthetic event nếu business cho phép. Đừng dùng `isRunning()` là duy nhất một readiness predicate.
+To confirm a listener is **truly ready**, inspect container lifecycle, active broker consumer count, queue/vhost health, and (where business allows) a synthetic event. Never rely on `isRunning()` as the sole readiness predicate.
 
-### Start trong cùng JVM hay cả deployment?
+### Starting in One JVM vs. Across the Entire Deployment
 
-Nếu có bốn pods A/B/C/D dùng cùng `@RabbitListener(id="orders-projection")`:
+With four pods A/B/C/D all running `@RabbitListener(id="orders-projection")`:
 
-- Gọi `start("orders-projection")` trên pod A **chỉ start container của A**.
-- Pods B/C/D có trạng thái độc lập.
-- Kubernetes Service không chuyển lifecycle command đến mọi replicas.
-- Broker vẫn có thể giao message cho consumers B/C/D khi A đang stopped.
+- Calling `start("orders-projection")` on pod A **starts only pod A's container**.
+- Pods B/C/D maintain independent state.
+- A Kubernetes Service does not fan out lifecycle commands to every replica.
+- The broker continues delivering messages to consumers B/C/D while A is stopped.
 
-Muốn **pause cả fleet**, cần điều phối tập trung: một desired-state flag trong control plane/DB/config có version, broadcast/event hoặc rollout toàn deployment, sau đó **xác nhận từng pod** đã dừng consumers trước khi chạy migration. Với Single Active Consumer, dừng active consumer ở một pod có thể khiến consumer khác trong fleet nhận quyền; **không coi stop một SAC pod là pause toàn queue**.
+To **pause an entire fleet**, use centralized coordination: a versioned desired-state flag in a control plane/DB/config, broadcast/events, or deployment-wide rollout, followed by **verifying every pod** stopped its consumers prior to migration. With Single Active Consumer, stopping the active consumer on one pod simply promotes another consumer in the fleet; **never mistake stopping one SAC pod for pausing the whole queue**.
 
-## 9. `stop()` mặc định: cancel consumer rồi xử lý prefetched messages
+## 9. Default `stop()`: Cancel Consumer, Then Process Prefetched Messages
 
-Theo Spring AMQP Container Management, mặc định khi stop một container, Spring hủy consumer và **xử lý các messages đã prefetch trước khi dừng hẳn** (trong giới hạn shutdown logic/timeout). Điều đó khác với hành động “stop tức thời, không xử lý thêm message nào”.
+Per Spring AMQP Container Management, by default when stopping a container, Spring cancels the consumer and **processes already-prefetched messages before fully stopping** (bounded by shutdown timeouts). That differs from an "instant halt processing zero more messages."
 
-Giả sử:
+Suppose:
 
 ```text
 Listener: orders-projection
 prefetch = 10
 concurrency = 2
-broker đã gửi tới pod:
-  Consumer #1 giữ 6 deliveries (1 đang xử lý)
-  Consumer #2 giữ 8 deliveries (1 đang xử lý)
+broker already pushed to pod:
+  Consumer #1 holds 6 deliveries (1 processing)
+  Consumer #2 holds 8 deliveries (1 processing)
 
-Operator gọi stop():
-  -> yêu cầu hủy subscription
-  -> không nhận thêm deliveries sau cancel hoàn tất
-  -> những deliveries đã prefetched có thể tiếp tục chạy
-  -> callback hoàn tất khi container đã dừng
+Operator calls stop():
+  -> requests subscription cancel
+  -> stops receiving new deliveries once cancel completes
+  -> already-prefetched deliveries may keep executing
+  -> callback fires once container stops
 ```
 
-Với `prefetch=10` và 2 consumers, một pod có thể đã nhận đến khoảng **20 deliveries** chưa ACK. Nếu mỗi message cần 5 giây để commit, shutdown có thể chờ lâu; Spring container có `shutdownTimeout` và policy đóng channel nếu quá hạn.
+With `prefetch=10` and 2 consumers, one pod can already hold up to roughly **20 unacked deliveries**. If each message takes 5 seconds to commit, shutdown can wait a long time; Spring containers enforce `shutdownTimeout` and close-channel policies if exceeded.
 
-**Điểm cốt lõi:** `stop()` **không phải** một ACK gộp cho tất cả deliveries, không purge queue và không tự commit database. Với MANUAL ACK, listener vẫn phải `basicAck` **sau khi DB commit**; nếu channel đóng khi ACK chưa đến broker, message có thể được redeliver.
+**Key takeaway:** `stop()` is **not** a bulk ACK of all deliveries, does not purge the queue, and does not auto-commit the database. With MANUAL ACK, the listener still must call `basicAck` **after DB commit**; if the channel closes before the ACK reaches the broker, messages can redeliver.
 
-### Khi không có consumers khác
+### When No Other Consumers Exist
 
-Sau stop complete:
+After stop completes:
 
-- Queue vẫn tồn tại (nếu durable/quorum và không có chính sách auto-delete khác).
-- Producer vẫn publish được nếu exchange/broker/queue hoạt động.
-- `messages_ready` có thể tăng vì không còn active consumer.
-- TTL, max-length/overflow, dead-letter policy vẫn chạy ở broker; **pause không đóng băng thời gian tồn tại của messages**.
+- The queue remains intact (if durable/quorum and not auto-delete).
+- Producers continue publishing if the exchange/broker/queue remain healthy.
+- `messages_ready` rises since no active consumers are draining it.
+- TTL, max-length/overflow, and dead-letter policies keep running on the broker; **pausing does not freeze message lifetimes**.
 
-### Nếu có consumers khác
+### When Other Consumers Exist
 
-Stop một container không dừng broker routing. Broker có thể chuyển công việc mới cho consumers khác của cùng queue. Điều này **thường tốt cho rolling deployments**, nhưng trái mục tiêu “tạm dừng mọi ghi business DB” nếu còn nhiều consumers sống.
+Stopping one container does not halt broker routing. The broker immediately shifts new deliveries to remaining consumers on the same queue. This is **ideal for rolling deployments**, yet defeats "stop all business DB writes" if other consumers remain alive.
 
-## 10. `forceStop`: dừng nhanh hơn, ưu tiên handoff
+## 10. `forceStop`: Stopping Faster, Prioritizing Handoff
 
-Trong Spring AMQP từ các bản 2.4.14/3.0.6 trở đi, `forceStop=true` cho phép container stop **sau khi message đang xử lý hiện tại hoàn thành**, các messages đã prefetch nhưng chưa xử lý được **requeue** thay vì bắt container drain tất cả. Nó hữu ích với **Single Active Consumer** và consumer exclusive để chuyển quyền nhanh hơn.
+In Spring AMQP 2.4.14/3.0.6 and later, `forceStop=true` lets a container stop **right after finishing the currently executing message**, **requeuing** unprocessed prefetched messages instead of draining them all. This helps **Single Active Consumer** and exclusive consumers transfer ownership faster.
 
-| Chế độ | Hành vi chính | Khi nên cân nhắc |
+| Mode | Core Behavior | When to Consider |
 | --- | --- | --- |
-| `forceStop=false` (mặc định) | Cancel rồi tiếp tục xử lý prefetched deliveries | Muốn xử lý nốt công việc đã nhận trong giới hạn shutdown |
-| `forceStop=true` | Stop sau record hiện hành, requeue prefetched chưa xử lý | Cần bàn giao consumer nhanh; SAC/exclusive, rolling restart |
-| `shutdownTimeout` hết hạn | Tùy `forceCloseChannel`: có thể đóng channel khiến unacked requeue | Bắt buộc ghi nhận timeout/duplicate risk |
+| `forceStop=false` (default) | Cancels then continues processing prefetched deliveries | Want to finish already-received work within shutdown budget |
+| `forceStop=true` | Stops after current record, requeuing unprocessed prefetched messages | Need rapid consumer handoff; SAC/exclusive, rolling restarts |
+| `shutdownTimeout` expires | Depending on `forceCloseChannel`, may close channel forcing unacked requeue | Must account for timeout/duplicate risks |
 
-**Không hiểu `forceStop=true` là “abort DB transaction hiện tại”.** Message đang xử lý có thể vẫn cần kết thúc; nếu handler không cooperative hoặc mất thời gian quá lâu, shutdown timeout/force channel close có thể tạo redelivery và **business side effect bị lặp** nếu thiếu idempotency.
+**Do not interpret `forceStop=true` as "abort the active DB transaction."** The in-flight message may still run to completion; if the handler ignores cancellation or runs too long, shutdown timeout / forced channel close can cause redeliveries and **duplicate business side effects** without idempotency.
 
-### Config container factory để bật forceStop có kiểm soát
+### Configuring a Container Factory for Controlled `forceStop`
 
 ```java
 package example.messaging;
@@ -475,7 +475,7 @@ public class OrderListenerFactoryConfig {
 }
 ```
 
-Áp dụng cho listener chỉ định:
+Applying to a specific listener:
 
 ```java
 @RabbitListener(
@@ -492,17 +492,17 @@ public void exclusiveOrderHandler(
 }
 ```
 
-Giá trị `15_000L` là thời gian mẫu, **không phải default hoặc khuyến nghị chung**. Khi ứng dụng có transactions kéo dài 2 phút, timeout 15 giây rất có thể đóng channel trước khi worker commit/ACK. Phải đặt theo SLO, chiến lược cancellation, DB transaction timeout và Kubernetes termination grace.
+`15_000L` is a sample duration, **not a universal default or recommendation**. If your transactions run for 2 minutes, a 15-second timeout will likely close the channel before workers commit/ACK. Size timeouts to SLOs, cancellation strategy, DB transaction timeouts, and Kubernetes termination grace periods.
 
-### Kiểm tra đúng phiên bản
+### Verify Your Exact Version
 
-`setForceStop(...)` là API của các container Spring AMQP có hỗ trợ tính năng; verify từ Spring AMQP release đang chạy. Đừng đưa `spring.rabbitmq.listener.simple.force-stop=true` vào YAML rồi cho rằng Boot chắc chắn bind (không phải mọi container property đều có khóa auto-config tương ứng).
+`setForceStop(...)` exists on Spring AMQP container releases that support the feature; verify against your running Spring AMQP version. Do not assume adding `spring.rabbitmq.listener.simple.force-stop=true` to YAML automatically binds in Boot (not every container property has a corresponding Boot auto-config key).
 
-## 11. `shutdownTimeout` và `forceCloseChannel`: điểm kết thúc thực sự
+## 11. `shutdownTimeout` and `forceCloseChannel`: The Real Hard Stop
 
-`shutdownTimeout` quyết định **thời gian chờ các consumers/workers xử lý trước khi quá trình stop hết hạn**. Tài liệu Spring AMQP thường nêu mặc định 5 giây (kiểm tra release chính xác). Nếu consumer không hoàn tất trong timeout và `forceCloseChannel=true`, container có thể đóng channel; AMQP broker **requeue deliveries chưa ACK** khi channel/connection đóng.
+`shutdownTimeout` defines **how long to wait for consumers/workers before stopping times out**. Spring AMQP docs commonly cite a 5-second default (verify your exact release). If consumers fail to finish within the timeout and `forceCloseChannel=true`, the container can close the channel; AMQP brokers **requeue unacknowledged deliveries** when channels/connections close.
 
-### Timeline có ACK sau commit
+### Timeline with ACK After Commit
 
 ```mermaid
 sequenceDiagram
@@ -520,41 +520,41 @@ sequenceDiagram
     LC-->>OP: Stop callback after completion
 ```
 
-Nếu DB commit thành công nhưng ACK bị mất khi channel đóng:
+If the DB commits cleanly yet the ACK is lost when the channel closes:
 
 ```text
-T1: E99 được deliver
-T2: Handler COMMIT vào DB
-T3: Container stop timeout/connection đóng
-T4: basicAck chưa được broker ghi nhận (UNKNOWN)
-T5: E99 có thể được redeliver tới consumer khác
-T6: Consumer mới check processed_events(E99) → no-op → ACK
+T1: E99 delivered
+T2: Handler COMMITs to DB
+T3: Container stop times out / connection closes
+T4: basicAck not confirmed by broker (UNKNOWN)
+T5: E99 may redeliver to another consumer
+T6: New consumer checks processed_events(E99) → no-op → ACK
 ```
 
-**At-least-once delivery** nghĩa là stop/start không nên được dùng như cơ chế “exactly-once”. Một consumer có unique `eventId` trong DB cùng business effect transaction sẽ làm duplicate deliveries **không tạo duplicate effects**.
+**At-least-once delivery** means stop/start must never be relied upon for "exactly-once." Consumers writing a unique `eventId` atomically inside the business transaction ensure duplicate deliveries **never produce duplicate effects**.
 
-### Cửa sổ không thể chứng minh đã drain bằng mỗi `isRunning=false`
+### Why `isRunning=false` Alone Doesn't Prove Draining Finished
 
-Ngay cả khi container đã STOPPED, một task async mà listener đã submit rồi return có thể **vẫn chạy ngoài container**. Nếu listener ACK tự động khi method return, bạn có thể có message ACK xong nhưng công việc DB chưa commit. **Không sử dụng `CompletableFuture.runAsync(...)` fire-and-forget trong listener** trừ khi đã có hợp đồng async return/ack và một durable work handoff.
+Even after a container reaches STOPPED, an async task submitted by a listener before returning may **still be running outside the container**. Under auto ACK on method return, you can end up with an ACKed message whose DB work never committed. **Never use fire-and-forget `CompletableFuture.runAsync(...)` inside a listener** unless you use a supported async return/ack contract and durable work handoff.
 
-## 12. SMLC và DMLC: lifecycle cùng mục tiêu, cơ chế khác
+## 12. SMLC and DMLC: Same Lifecycle Goal, Different Mechanics
 
-Spring AMQP có ít nhất hai container AMQP 0-9-1 thông dụng:
+Spring AMQP offers two common AMQP 0-9-1 containers:
 
-| Đặc điểm | SMLC | DMLC |
+| Feature | SMLC | DMLC |
 | --- | --- | --- |
-| Kiểu lớp | `SimpleMessageListenerContainer` | `DirectMessageListenerContainer` |
-| Dispatch | Client thread nhận rồi consumer/invoker threads của container | Listener được gọi trực tiếp hơn từ Rabbit Java Client dispatch threads |
-| Concurrency | `concurrentConsumers`/`maxConcurrentConsumers`, có adaptive scale | `consumersPerQueue`, không cùng cơ chế auto-scale SMLC |
-| Đổi queues lúc runtime | Thường restart các consumers của container | Có thể thêm/bớt queue hiệu quả hơn, unaffected consumers ít bị gián đoạn |
-| stop/start | Qua `MessageListenerContainer`/`SmartLifecycle` | Cùng lifecycle contract |
-| Shutdown handling | `shutdownTimeout`, `forceStop` nếu release hỗ trợ | Các cờ tương ứng cần kiểm tra release |
-| Consumer threads | Cần task executor đủ threads | Cần Rabbit client executor đủ năng lực |
-| Runtime tradeoff | Phù hợp nhiều ứng dụng Spring Boot phổ biến | Phù hợp kiểm soát queue dynamic và latency path |
+| Class | `SimpleMessageListenerContainer` | `DirectMessageListenerContainer` |
+| Dispatch | Client thread receives, hands off to container consumer/invoker threads | Listener invoked more directly from Rabbit Java Client dispatch threads |
+| Concurrency | `concurrentConsumers`/`maxConcurrentConsumers`, adaptive scaling | `consumersPerQueue`, lacks SMLC's adaptive auto-scale |
+| Runtime queue changes | Often restarts container consumers | Adds/removes per-queue consumers with less impact on unaffected queues |
+| stop/start | Via `MessageListenerContainer`/`SmartLifecycle` | Same lifecycle contract |
+| Shutdown handling | `shutdownTimeout`, `forceStop` where supported | Check release for corresponding flags |
+| Consumer threads | Requires sufficiently sized task executor | Requires sufficiently sized Rabbit client executor |
+| Runtime trade-off | Fits most standard Spring Boot apps | Fits dynamic queue lists and direct latency paths |
 
-Đối với cả hai, **không chạy blocking stop trên consumer callback/idle event thread**. Với DMLC, điều này càng dễ ảnh hưởng Rabbit Java Client dispatch threads và consumers khác dùng chung connection.
+For both containers, **never execute blocking stops on a consumer callback or idle-event thread**. With DMLC, doing so is even more likely to stall Rabbit Java Client dispatch threads and other consumers sharing the connection.
 
-### Chọn qua Spring Boot
+### Selecting via Spring Boot
 
 ```yaml
 spring:
@@ -568,7 +568,7 @@ spring:
         max-concurrency: 4
 ```
 
-Hoặc:
+Or:
 
 ```yaml
 spring:
@@ -581,21 +581,21 @@ spring:
         consumers-per-queue: 2
 ```
 
-**Đừng cấu hình đồng thời `simple.concurrency` và mong nó thay `direct.consumers-per-queue`.** Những properties nào được bind phụ thuộc container factory được tạo/tham chiếu thực tế và Spring Boot major version.
+**Do not configure `simple.concurrency` expecting it to affect `direct.consumers-per-queue`.** Which properties bind depends on the container factory actually instantiated/referenced and the Spring Boot major version.
 
-## 13. Start có điều kiện khi dependency thực sự sẵn sàng
+## 13. Conditional Startup When Dependencies Are Truly Ready
 
-Một trường hợp hợp lệ của `autoStartup=false` là consumer chỉ được start sau khi:
+A valid reason for `autoStartup=false` is starting consumers only after:
 
-- DB migration mới đã hoàn tất.
-- Consumer đã có quyền vào đúng vhost/queue.
-- Đọc được schema/config version cần thiết.
-- Idempotency ledger và downstream dependencies sẵn sàng.
-- Ứng dụng không đang ở maintenance mode, circuit breaker được phép nhận work.
+- New DB migrations have finished.
+- The consumer holds valid permissions for the target vhost/queue.
+- Required schema/config versions are readable.
+- Idempotency ledgers and downstream dependencies are ready.
+- The application is not in maintenance mode and circuit breakers allow work.
 
-**Tránh start listener trong `@PostConstruct`** khi nhiều beans/connection chưa dựng xong. Có thể điều phối từ `ApplicationReadyEvent` hoặc một startup supervisor có thể được gọi sau khi đã qua health checks.
+**Avoid starting listeners in `@PostConstruct`** before beans and connections finish wiring. Coordinate from `ApplicationReadyEvent` or a startup supervisor invoked after real health checks pass.
 
-### Ví dụ start một listener sau `ApplicationReadyEvent`
+### Example Starting a Listener After `ApplicationReadyEvent`
 
 ```java
 package example.messaging;
@@ -619,9 +619,9 @@ public final class OrderListenerStartupGate {
 
     @EventListener(ApplicationReadyEvent.class)
     public void afterApplicationReady() {
-        // Đọc DB/schema & dependencies, không phải "sleep(30000)".
+        // Check DB/schema & dependencies, not "sleep(30000)".
         if (!prerequisites.safeToConsumeOrders()) {
-            // Giữ STOPPED và đánh dấu business readiness phù hợp.
+            // Stay STOPPED and update business readiness appropriately.
             return;
         }
         lifecycle.start("orders-projection");
@@ -633,42 +633,42 @@ public final class OrderListenerStartupGate {
 }
 ```
 
-`ConsumerPrerequisites` là interface ứng dụng cần implement; giá trị `true` phải dựa trên checks có thật. Mẫu trên **chỉ kiểm tra một lần**, vì vậy nếu DB chưa ready tại thời điểm event, listener có thể đứng yên mãi; production cần **supervisor retry có backoff/jitter hoặc một lệnh start có kiểm soát**. Nếu start có thể chặn lâu, không chạy việc blocking trên startup event thread; dùng executor được quản lý và theo dõi status.
+`ConsumerPrerequisites` is an application-implemented interface; `true` must reflect real checks. This pattern **checks only once**, so if the DB isn't ready when the event fires, the listener stays stopped forever; production needs a **supervisor retrying with backoff/jitter or an explicit start trigger**. If starting can block, never block the startup event thread; use a managed executor and track status.
 
-### Một bẫy: startup check qua connection không kiểm chứng business
+### Pitfall: Connection Health Checks Don't Prove Business Readiness
 
-Thấy `rabbitHealth=UP` không chứng minh DB migration đã xong hay queue có đúng schema version. Readiness nên kết hợp queue topology, target DB và business invariants. Không nên dùng một lệnh `getListenerContainer(id).isRunning()` như bằng chứng consumer đã sẵn sàng cho mọi message versions.
+Seeing `rabbitHealth=UP` does not prove DB migrations finished or queues match expected schemas. Readiness should verify queue topology, target DB, and business invariants. Never treat `getListenerContainer(id).isRunning()` alone as proof consumers handle all message versions safely.
 
-### Không tự restart listener khi operator đang pause
+### Never Auto-Restart a Listener Intentionally Paused by an Operator
 
-Nếu supervisor định kỳ thấy `isRunning()==false` rồi gọi `start()` vô điều kiện, nó sẽ **vô hiệu hóa lệnh pause của operator**. Duy trì **desired state**:
+If a periodic supervisor sees `isRunning()==false` and unconditionally calls `start()`, it will **undo an operator's pause command**. Maintain **desired state**:
 
 ```text
 desiredState(orders-projection) = PAUSED
 actualState                    = STOPPED
-=> Không tự start.
+=> Do NOT auto-start.
 
 desiredState(orders-projection) = RUNNING
 actualState                    = STOPPED
 prerequisites                 = READY
-=> Supervisor có thể start.
+=> Supervisor may start.
 ```
 
-Desired state phải có owner, audit và persistence phù hợp để tránh pod restart khôi phục sai hành vi. Local variable volatile chỉ giúp **một JVM**, không đủ cho fleet multi-pod.
+Desired state needs clear ownership, auditing, and durable persistence so pod restarts don't revert behavior. A local `volatile` field covers only **one JVM**, not a multi-pod fleet.
 
-## 14. Dừng toàn registry, một group hay một ID?
+## 14. Stop the Whole Registry, a Group, or One ID?
 
-`RabbitListenerEndpointRegistry` có thể dừng toàn bộ annotation listeners:
+`RabbitListenerEndpointRegistry` can stop all annotation listeners at once:
 
 ```java
-// Gọi từ orchestration layer đã được phép, KHÔNG từ callback.
-registry.stop();   // ảnh hưởng tất cả containers thuộc registry này
-registry.start();  // gọi lại lifecycle start theo semantics registry
+// Call from an authorized orchestration layer, NOT from callbacks.
+registry.stop();   // affects all containers in this registry
+registry.start();  // invokes lifecycle start per registry semantics
 ```
 
-Nhưng trong microservice có nhiều queue, dừng tất cả có thể làm cả notification, audit và order processing ngừng cùng lúc. Ưu tiên **chọn một ID**, hoặc một group đã xác định.
+In microservices handling multiple queues, stopping everything halts notifications, auditing, and order processing together. Prefer **targeting a single ID** or a well-defined group.
 
-### Group trong `@RabbitListener`
+### Groups on `@RabbitListener`
 
 ```java
 @RabbitListener(
@@ -690,7 +690,7 @@ public void onPaid(String body) {
 }
 ```
 
-Với `group="ordersListeners"`, Spring AMQP tạo một bean kiểu `Collection<MessageListenerContainer>` cho nhóm đó trong `ApplicationContext` (theo tài liệu registry):
+With `group="ordersListeners"`, Spring AMQP creates a `Collection<MessageListenerContainer>` bean for that group in `ApplicationContext` (per registry docs):
 
 ```java
 import org.springframework.amqp.rabbit.listener.MessageListenerContainer;
@@ -719,15 +719,15 @@ public class OrdersGroupLifecycle {
 }
 ```
 
-Điều này **không phải lệnh atomic**: một container có thể stop trước container khác. Khi mục tiêu là migration đòi tất cả dừng, sau mỗi `stop` phải **xác nhận completion và số active consumers**, không chỉ gọi vòng `forEach` rồi bắt đầu migration ngay. Group bean thuộc **một JVM**; không điều phối tất cả pods.
+This is **not atomic**: one container may finish stopping before another. When pausing for migrations that require everything stopped, **verify stop completion and active consumer counts** rather than calling `forEach` and immediately migrating. Group beans live in **one JVM**; they do not coordinate across pods.
 
-### Group có thể ảnh hưởng thứ tự xử lý nghiệp vụ
+### Groups Can Affect Business Ordering
 
-Nếu queue created và queue paid được xử lý bởi hai listeners độc lập, stop nhóm rồi resume không tạo một thứ tự toàn cục. Các messages đã prefetched/được ACK hoặc bị requeue có thể đến lại theo thứ tự khác. Business code cần version/sequence gate khi đòi strict per-order ordering.
+If `created` and `paid` queues feed two separate listeners, stopping and resuming the group does not create global ordering. Prefetched, acked, or requeued messages may arrive in a shifted order. Business logic needs version/sequence gates whenever strict per-order ordering is required.
 
-## 15. Container tạo thủ công là `@Bean`: quản lý qua Bean Lifecycle
+## 15. Manually Declared `@Bean` Containers: Managed via Bean Lifecycle
 
-Không phải mọi listener đều dùng `@RabbitListener`. Bạn có thể tạo SMLC thủ công:
+Not every listener uses `@RabbitListener`. You can declare an SMLC manually:
 
 ```java
 package example.messaging;
@@ -772,11 +772,11 @@ public class ManualContainerConfig {
 }
 ```
 
-Trong cách này, `invoiceListenerContainer` là **Spring Bean**. Có thể inject chính bean để `start()`/`stop()`; **không mặc nhiên xuất hiện trong `RabbitListenerEndpointRegistry`**. Nếu hệ thống có cả hai loại container, runbook phải ghi cụ thể owner/lookup path. Đừng đăng ký container bean thủ công lại với registry bằng cùng listener ID để tránh double consume.
+Here `invoiceListenerContainer` is a **Spring Bean**. Inject the bean directly to call `start()`/`stop()`; it **does not automatically appear in `RabbitListenerEndpointRegistry`**. If your system mixes both container styles, runbooks must document exact ownership and lookup paths. Never double-register a manual container bean with the registry under the same listener ID, or you risk double consumption.
 
-### Vì sao `@Bean` cũng là lifecycle component?
+### Why Is a `@Bean` Also a Lifecycle Component?
 
-Spring context gọi `SmartLifecycle` callbacks trên beans hỗ trợ lifecycle. `setAutoStartup(false)` giữ container ở trạng thái stopped sau init; nếu muốn start thủ công:
+The Spring context invokes `SmartLifecycle` callbacks on lifecycle-aware beans. `setAutoStartup(false)` keeps the container stopped after initialization; to start manually:
 
 ```java
 @Service
@@ -800,24 +800,24 @@ public class InvoiceLifecycle {
 }
 ```
 
-**Cần giới hạn quyền gọi các method này**: chúng thay đổi năng lực xử lý nghiệp vụ và có thể khiến queue backlog tăng. Dừng container đã running trong production không phải một thao tác đọc dữ liệu vô hại.
+**Restrict access to these methods**: they change processing capacity and build queue backlogs. Stopping a running production container is not a harmless read operation.
 
-## 16. Thiết kế một “pause” nghiệp vụ có thể kiểm tra được
+## 16. Designing a Verifiable Business "Pause"
 
-Giả sử DB cần schema migration 2 phút và queue có retention đủ dài. Quy trình:
+Suppose the DB needs a 2-minute schema migration and queue retention can hold the backlog. Procedure:
 
-1. **Đóng cổng nhận thêm work** ở tất cả pods bằng desired state `PAUSED`.
-2. Supervisor gửi `stop()` tới đúng listener IDs trên từng pod.
-3. Đợi callback/stop complete và kiểm tra RabbitMQ consumer count của queue.
-4. Đợi các transactions và async tasks còn lại commit hoặc chuyển sang durable handoff.
-5. Kiểm tra queue `messages_unacknowledged` không còn work do fleet đang dừng giữ, theo contract.
-6. Thực hiện migration/maintenance.
-7. Xác minh new schema, DB health, compatibility và không có poison messages.
-8. Đổi desired state sang `RUNNING` và start listeners lần lượt hoặc theo rollout.
-9. Theo dõi backlog drain, p95/p99 processing, DB pool và DLQ.
-10. Kết thúc khi business outcomes đã đối soát.
+1. **Close the intake gate** across all pods by setting desired state to `PAUSED`.
+2. Supervisors call `stop()` on the target listener IDs in every pod.
+3. Wait for stop callbacks and verify RabbitMQ consumer count on the queue.
+4. Wait for remaining transactions and async tasks to commit or enter durable handoff.
+5. Verify queue `messages_unacknowledged` holds zero work owned by the paused fleet per contract.
+6. Perform the migration/maintenance.
+7. Verify the new schema, DB health, compatibility, and absence of poison messages.
+8. Switch desired state to `RUNNING` and start listeners incrementally or via rollout.
+9. Monitor backlog drain, p95/p99 latency, DB pools, and DLQs.
+10. Conclude once business outcomes are reconciled.
 
-### Sơ đồ từ pause tới resume
+### Diagram from Pause to Resume
 
 ```mermaid
 sequenceDiagram
@@ -844,34 +844,34 @@ sequenceDiagram
     Q-->>B: new delivery
 ```
 
-Trong các hệ thống có đồng thời **producer ghi trực tiếp DB** hoặc jobs không thông qua RabbitMQ, chỉ pause listener chưa đủ để khóa schema changes. Cần xem **toàn bộ write paths** và chiến lược backward-compatible migration, không dùng listener pause để giả định mọi service đã ngừng sử dụng DB.
+In systems where **producers also write directly to the DB** or non-RabbitMQ jobs run, pausing listeners alone is not enough to lock down schema changes. Audit **all write paths** and use backward-compatible migrations instead of assuming listener pause halts all DB activity.
 
-### Khi không thể stop nhanh
+### When Stopping Takes Too Long
 
-Nếu handler đang gửi external payment API hoặc chạy transaction dài:
+If handlers are calling external payment APIs or running long transactions:
 
-- Không kill thread sau vài giây rồi coi như rollback side effect.
-- Đặt DB/HTTP timeout, cancellation hoặc durable handoff policy rõ ràng.
-- Cho đủ `shutdownTimeout` và Kubernetes termination grace phù hợp.
-- Nếu broker phải requeue, yêu cầu **idempotency token** ở external side effect.
-- Ghi các IDs còn UNKNOWN vào audit/reconciliation để kiểm tra sau resume.
+- Never kill threads after a few seconds and assume side effects rolled back.
+- Define clear DB/HTTP timeouts, cancellation rules, or durable handoff policies.
+- Allocate adequate `shutdownTimeout` and Kubernetes termination grace periods.
+- If the broker must requeue, require **idempotency tokens** on external side effects.
+- Record any `UNKNOWN`-state IDs in an audit/reconciliation log for post-resume verification.
 
-**Pause không phải một distributed transaction hay global barrier tự nhiên.** Bằng chứng có thể cần **stop acknowledgements từ mọi pods + no-active-consumer broker metrics + business in-flight ledger**.
+**Pausing is not a natural distributed transaction or global barrier.** Proof often requires **stop acknowledgements from every pod + zero-active-consumer broker metrics + business in-flight ledgers**.
 
-## 17. Security: không phơi API start/stop ra Internet
+## 17. Security: Never Expose Start/Stop APIs to the Public Internet
 
-Điều khiển consumer lifecycle là thao tác có tác động vận hành tương đương “tạm dừng xử lý đơn hàng”. Cần:
+Controlling consumer lifecycles has operational impact akin to "halting order processing." Enforce:
 
-- Authentication + authorization dựa trên role/scope `MESSAGING_OPERATOR`.
-- Kênh quản trị riêng (internal management plane), TLS/mTLS và network policy.
-- Allowlist listener IDs, không cho client tùy ý truyền queue name rồi điều khiển tất cả.
-- Audit actor, reason, request ID, old/new desired state, pod/cluster ID, timestamp.
-- Chống lệnh start/stop đồng thời bằng serializing per ID hoặc versioned desired state.
-- Rate limit thao tác, tránh request storm gây churn consumers/channels.
-- Phân biệt **action accepted** với **stop completed**.
-- Idempotency: repeated pause khi đã PAUSED là no-op; repeated resume phải an toàn.
+- Authentication + authorization scoped to `MESSAGING_OPERATOR`.
+- Dedicated internal management channel, TLS/mTLS, and network policies.
+- Allowlisted listener IDs—never let callers pass arbitrary queue names or control everything.
+- Audit actor, reason, request ID, old/new desired state, pod/cluster ID, and timestamp.
+- Protect against concurrent start/stop commands by serializing per ID or using versioned desired state.
+- Rate-limit commands to prevent request storms churning consumers and channels.
+- Distinguish **action accepted** from **stop completed**.
+- Idempotency: repeated pause while already PAUSED is a no-op; repeated resume is safe.
 
-### HTTP management interface: chỉ minh họa contract
+### HTTP Management Interface: Contract Illustration Only
 
 ```text
 POST /internal/operations/listeners/orders-projection/pause
@@ -886,9 +886,9 @@ POST /internal/operations/listeners/orders-projection/resume
   -> 202 Accepted + operationId
 ```
 
-Đây là **đề xuất contract**, không phải API mà Spring Boot tự tạo. Nếu cần implement bằng `@RestController`, phải dùng Spring Security, `@PreAuthorize` hoặc security filters thực sự; **không gửi endpoint quản trị vào public ingress** rồi chỉ dựa vào tên URL `/internal` để bảo vệ.
+This is a **proposed contract**, not an API generated automatically by Spring Boot. If implemented via `@RestController`, enforce real Spring Security, `@PreAuthorize`, or security filters; **never expose management endpoints on public ingress** relying solely on `/internal` in the path.
 
-### Mẫu tối giản của coordinator bảo vệ race trong một JVM
+### Minimal Single-JVM Race-Guarding Coordinator
 
 ```java
 package example.messaging;
@@ -939,13 +939,13 @@ public final class OnePodOrdersControl {
 }
 ```
 
-**Giới hạn:** đồng bộ hóa Java `synchronized` chỉ có tác dụng trong **một JVM**, desired state chưa được persist và lỗi stop/start cần được quan sát/khôi phục. Không lấy `desiredRunning=true` từ đoạn code này để tự công bố “listener active” khi broker có thể đang down. Với fleet cần control plane/distributed desired-state reconciliation và operational fencing.
+**Limitations:** Java `synchronized` coordinates only within **one JVM**, desired state is unpersisted, and stop/start errors require observation/recovery. Never declare "listener active" solely from `desiredRunning=true` when the broker may be down. Across a fleet, use a control plane/distributed desired-state reconciler with operational fencing.
 
-## 18. Graceful shutdown Spring Boot và Kubernetes
+## 18. Graceful Shutdown in Spring Boot and Kubernetes
 
-Một pod bị xóa trong rolling deployment thường nhận **SIGTERM** trước, rồi **SIGKILL** nếu hết `terminationGracePeriodSeconds`. Spring Boot có thể graceful-shutdown HTTP server và dừng Spring lifecycle beans; Rabbit listener containers cũng cần thời gian để hủy consumers và xử lý/ACK những messages in-flight.
+A pod evicted during a rolling deployment typically receives **SIGTERM** first, then **SIGKILL** once `terminationGracePeriodSeconds` expires. Spring Boot gracefully shuts down HTTP servers and stops Spring lifecycle beans; Rabbit listener containers also need time to cancel consumers and finish/ACK in-flight messages.
 
-### Cấu hình ví dụ (chỉ mẫu, cần benchmark)
+### Sample Config (Illustrative Only — Benchmark for Your Workload)
 
 ```yaml
 # application-prod.yml
@@ -965,9 +965,9 @@ spring:
         concurrency: 2
 ```
 
-`server.shutdown=graceful` chủ yếu nói về **HTTP server** trong Spring Boot; nó **không tự hứa** listener đã drain xong. `spring.lifecycle.timeout-per-shutdown-phase` là khoảng thời gian cho mỗi Spring shutdown phase, cần đối chiếu với `shutdownTimeout` nội bộ của container, DB timeout, external API timeout và termination grace của orchestrator.
+`server.shutdown=graceful` primarily governs Spring Boot's **HTTP server**; it **does not promise** listeners finished draining. `spring.lifecycle.timeout-per-shutdown-phase` bounds each Spring shutdown phase and must align with container `shutdownTimeout`, DB timeouts, external API timeouts, and orchestrator termination grace.
 
-Fragment Kubernetes:
+Kubernetes fragment:
 
 ```yaml
 spec:
@@ -993,26 +993,26 @@ spec:
             failureThreshold: 3
 ```
 
-Đây là **fragment**, không phải Deployment đầy đủ. Các giá trị `35s/60s` cần tính theo SLO và thời gian xử lý thực tế; không cứng hóa thành defaults chung.
+This is a **fragment**, not a complete Deployment. Values like `35s/60s` must fit actual SLOs and execution times; never hardcode them as universal defaults.
 
-### Cách tính ngân sách tắt pod
+### Calculating the Pod Termination Budget
 
-Đặt:
+Let:
 
-- `T_route`: thời gian hệ thống điều phối ngừng gửi HTTP traffic vào pod (nếu liên quan).
-- `T_cancel`: thời gian container hủy các consumer subscriptions.
-- `T_work`: thời gian tối đa xử lý/commit những deliveries đã nhận, theo stop policy.
-- `T_close`: thời gian đóng channels, connection và other resources.
-- `T_margin`: buffer cho GC/network jitter.
+- `T_route`: time for orchestrator/ingress to stop routing HTTP traffic to the pod (if applicable).
+- `T_cancel`: time for containers to cancel consumer subscriptions.
+- `T_work`: worst-case time to finish/commit already-received deliveries per stop policy.
+- `T_close`: time to close channels, connections, and other resources.
+- `T_margin`: buffer for GC and network jitter.
 
 \[
 T_{\text{terminationGrace}}
 \;>\; T_{\text{route}}+T_{\text{cancel}}+T_{\text{work}}+T_{\text{close}}+T_{\text{margin}}
 \]
 
-Đây là **ngân sách worst-case gần đúng**; một số giai đoạn có thể diễn ra đồng thời. Nếu `T_work` là 2 phút mà pod chỉ có 30 giây grace, **không có flag cấu hình nào bảo đảm mọi ACK kịp tới broker**. Cần idempotency, bounded processing hoặc durable handoff; kéo dài grace khi được phép.
+This is an **approximate worst-case budget**; some phases overlap. If `T_work` takes 2 minutes while the pod gets only 30 seconds of grace, **no config flag can guarantee every ACK reaches the broker in time**. You need idempotency, bounded work, or durable handoffs—and longer grace periods where permitted.
 
-### Thứ tự shutdown khuyến nghị
+### Recommended Shutdown Sequence
 
 ```mermaid
 flowchart TD
@@ -1025,33 +1025,33 @@ flowchart TD
     CLOSE --> EXIT["Process exits before SIGKILL"]
 ```
 
-**Readiness=false không dừng Rabbit listeners.** HTTP readiness chỉ giúp Service/Ingress giảm routing HTTP traffic; những `@RabbitListener` vẫn nhận AMQP deliveries cho tới khi container thực sự stop. Ngược lại, listener stop không nhất thiết khiến HTTP service phải readiness=false nếu API có thể ghi durable outbox.
+**Readiness=false does not stop Rabbit listeners.** HTTP readiness merely stops Service/Ingress HTTP routing; `@RabbitListener`s continue pulling AMQP deliveries until the container actually stops. Conversely, stopping a listener does not require marking HTTP readiness=false if the HTTP API writes cleanly to a durable outbox.
 
-### PreStop và startup race
+### PreStop and Startup Races
 
-Kubernetes `preStop` hook có thể hữu ích để báo “draining” trước SIGTERM, nhưng:
+A Kubernetes `preStop` hook can signal "draining" prior to SIGTERM, but:
 
-- Hook **cũng dùng chung termination grace budget**.
-- Không dùng `sleep 30` để thay thế graceful listener drain.
-- Một số abnormal failures/force kill không cho hook cơ hội chạy.
-- Nên duy trì **application-level graceful shutdown** ngay cả khi có preStop.
-- Với readiness check, phân biệt desired PAUSE do operator với temporary DRAIN trong rollout.
+- The hook **shares the termination grace budget**.
+- Never use `sleep 30` as a substitute for graceful listener draining.
+- Abnormal crashes/force kills skip preStop hooks.
+- Always maintain **application-level graceful shutdown** alongside preStop.
+- In readiness checks, distinguish operator-requested PAUSE from temporary rollout DRAIN.
 
-### Khi Spring context shutdown
+### When the Spring Context Shuts Down
 
-Containers auto-managed bởi Spring sẽ nhận stop theo `SmartLifecycle`. Nếu bạn tự tạo lifecycle supervisor ngoài context hoặc dùng threads unmanaged, phải đảm bảo chúng được dừng và join; không giữ DB transaction chạy sau khi pool đã close.
+Spring-managed containers stop via `SmartLifecycle`. If you instantiate external lifecycle supervisors or unmanaged thread pools, ensure they shut down and join cleanly; never leave DB transactions running after the connection pool closes.
 
-## 19. Manual ACK sau business commit: chìa khóa an toàn khi stop
+## 19. Manual ACK After Business Commit: The Safety Key During Stops
 
-Để STOP/START an toàn trong hệ thống xử lý đơn hàng, business method phải có:
+To keep STOP/START safe in an order-processing system, business handlers need:
 
-1. `eventId` duy nhất và payload immutable.
-2. Transaction cập nhật business state và bảng `processed_events` **nguyên tử**.
-3. Listener chỉ `basicAck` sau khi transaction đã commit.
-4. Nếu ACK thất lạc do stop/reconnect, redelivery sẽ **no-op về business side effect**.
-5. Với errors, có retry/backoff/quarantine policy riêng, không requeue nóng vô hạn.
+1. Unique `eventId` and immutable payloads.
+2. **Atomic** transaction updating business state and a `processed_events` table.
+3. Listener calling `basicAck` only after the transaction commits.
+4. When an ACK is lost on stop/reconnect, redelivery is a **business side-effect no-op**.
+5. Dedicated bounded retry/backoff/quarantine policies on errors instead of hot infinite requeues.
 
-### Ví dụ listener MANUAL
+### MANUAL Listener Example
 
 ```java
 package example.messaging;
@@ -1082,12 +1082,12 @@ public final class ManagedOrderProjectionListener {
         long tag = message.getMessageProperties().getDeliveryTag();
         String eventId = message.getMessageProperties().getMessageId();
 
-        // Store phải validate eventId, commit transaction rồi return.
-        // Bất kỳ duplicate eventId cùng hash sẽ no-op.
+        // Store must validate eventId, commit transaction, then return.
+        // Duplicate eventIds with matching hash must no-op.
         store.applyCommitted(eventId, message.getBody());
 
-        // ACK riêng ngoài business try/catch:
-        // lỗi ACK sau commit => outcome UNKNOWN, không NACK mù.
+        // ACK outside business try/catch:
+        // ACK failure post-commit => outcome UNKNOWN, never blindly NACK.
         channel.basicAck(tag, false);
     }
 
@@ -1097,11 +1097,11 @@ public final class ManagedOrderProjectionListener {
 }
 ```
 
-**Đoạn code chưa phải listener production đầy đủ**: `IdempotentOrderStore` cần triển khai, validate schema, phân loại exception và có container error handler phù hợp. Khi store throw, method chưa ACK; container ACK mode/manual error policy và RabbitMQ DLX cần kiểm chứng. Không giả định throw ở MANUAL mode tự đưa message vào DLQ. Code trên minh họa **đường thành công sau commit**, không thay thế bounded retry/poison handling.
+**This snippet is not a complete production listener**: `IdempotentOrderStore` needs full implementation, schema validation, exception classification, and a proper container error handler. When `store` throws, the method has not ACKed; verify container manual-ACK error policies and RabbitMQ DLX routing. Never assume throwing in MANUAL mode automatically moves messages to a DLQ. This code illustrates the **post-commit happy path**, not bounded retries or poison-message handling.
 
-### Vì sao `basicAck` không nằm trong `try/catch` của DB?
+### Why Shouldn't `basicAck` Sit Inside the DB `try/catch`?
 
-Sai lầm:
+Mistake:
 
 ```java
 try {
@@ -1112,29 +1112,29 @@ try {
 }
 ```
 
-Nếu DB đã commit và `basicAck` ném exception vì channel đóng, `catch` sẽ cố gửi `basicNack` trên channel đã hỏng hoặc gửi lại vào loop, khiến outcome khó hiểu hơn. Trên thực tế **cứ để redelivery + idempotency xử lý** và ghi rõ ACK UNKNOWN; không hứa từ callback client có thể xác định chắc broker đã nhận ACK hay chưa.
+If the DB committed and `basicAck` threw because the channel closed, the `catch` tries to call `basicNack` on an already-broken channel or triggers an unintended requeue loop, muddying the outcome. Instead **let redelivery + idempotency handle it** and log ACK UNKNOWN; never assume client callbacks can tell for certain whether the broker received the ACK.
 
-### Manual ACK và `AcknowledgeMode.AUTO`
+### Manual ACK vs. `AcknowledgeMode.AUTO`
 
-| Mode | ACK ai gửi? | Khi listener xử lý xong |
+| Mode | Who Sends ACK? | When Listener Finishes |
 | --- | --- | --- |
-| `AUTO` (Spring listener) | Container | Listener method thành công → ACK; lỗi → theo error/requeue policy |
-| `MANUAL` | Listener/application | Phải tự ACK/NACK đúng delivery tag |
-| `NONE` | AMQP auto-ack | Broker coi delivery đã được xử lý khi dispatch; dễ mất work khi process crash |
+| `AUTO` (Spring listener) | Container | Method succeeds → ACK; throws → error/requeue policy |
+| `MANUAL` | Listener / application | Must explicitly ACK/NACK with the right delivery tag |
+| `NONE` | AMQP auto-ack | Broker treats delivery as processed on dispatch; easy to lose work on crash |
 
-`AcknowledgeMode.AUTO` của Spring **không đồng nghĩa** `autoAck=true` ở AMQP 0-9-1. Trong nhiều use cases synchronous, AUTO với transactional handler **có thể phù hợp**, miễn transaction commit trước method return và error handler được kiểm chứng. Với async fire-and-forget, AUTO có thể ACK quá sớm nếu method return ngay.
+Spring's `AcknowledgeMode.AUTO` is **not** AMQP 0-9-1 `autoAck=true`. For many synchronous use cases, AUTO with transactional handlers **works well**, provided transactions commit before method return and error handlers are verified. For fire-and-forget async work, AUTO can ACK prematurely when the method returns early.
 
-## 20. Poison message, DLX và nguy cơ pause che lỗi
+## 20. Poison Messages, DLXs, and the Risk of Pausing Masking Bugs
 
-Giả sử consumer xử lý E42 lỗi vĩnh viễn vì schema không hợp lệ:
+Suppose a consumer permanently fails on E42 due to an invalid schema:
 
-- Gọi `stop()` sau lỗi có thể ngăn message mới, nhưng **không sửa E42**.
-- Nếu `defaultRequeueRejected=true`, E42 có thể bị requeue và giao lại liên tục khi resume.
-- Nếu `basicNack(requeue=false)` mà **không có DLX**, E42 có thể bị drop khỏi source queue.
-- Nếu có DLX nhưng routing không đúng/target unavailable, dead-letter transfer có thể mất tùy queue type/strategy.
-- Nếu queue là quorum, delivery limit hoặc poison handling theo release có thể dead-letter/drop sau nhiều lần.
+- Calling `stop()` after the error stops new deliveries, yet **does not fix E42**.
+- With `defaultRequeueRejected=true`, E42 requeues and loops again upon resume.
+- Calling `basicNack(requeue=false)` **without a DLX** can drop E42 from the source queue.
+- With a DLX whose routing fails or target is unavailable, dead-letter transfers can fail depending on queue type/strategy.
+- On quorum queues, release-specific delivery limits or poison handling may dead-letter or drop after repeated attempts.
 
-### Pipeline an toàn hơn
+### Safer Pipeline
 
 ```mermaid
 flowchart LR
@@ -1146,61 +1146,61 @@ flowchart LR
     DLX --> OPS["Alert + inspect + replay with same eventId"]
 ```
 
-**Pause không phải retry policy.** Khi pause để sửa DB outage, phải biết message đang in-flight sẽ được ACK, requeue hoặc quarantined như thế nào, đặc biệt khi container bị forceCloseChannel vì timeout.
+**Pausing is not a retry policy.** When pausing for a DB outage, define how in-flight messages will ACK, requeue, or quarantine—especially when `forceCloseChannel` triggers on timeout.
 
-### Thời gian dừng listener và TTL
+### Pause Duration and TTL
 
-Queue vẫn áp dụng TTL/expiry trong lúc consumer stopped. Nếu dự kiến pause 2 giờ, queue max TTL chỉ 30 phút, messages có thể expire và chuyển DLX hoặc bị loại. Đánh giá:
+Queues keep applying TTL/expiration rules while consumers are stopped. If a planned pause lasts 2 hours while the queue max TTL is 30 minutes, messages can expire and move to the DLX or be dropped. Evaluate:
 
-- Message TTL/queue TTL và dead-letter policy.
-- Queue max-length/overflow, quorum delivery limit.
-- Expected producer rate × pause duration → backlog/bytes.
-- Disk/memory alarms và replication headroom.
-- Retention/replay source outbox hoặc producer-side backpressure.
+- Message TTL / queue TTL and dead-letter policies.
+- Queue max-length/overflow and quorum delivery limits.
+- Expected producer rate × pause duration → backlog count/bytes.
+- Disk/memory alarms and replication headroom.
+- Source outbox retention/replay or producer-side backpressure.
 
-Ví dụ producer 2.000 messages/s và pause 10 phút sẽ tạo tối đa khoảng **1,2 triệu messages mới**, nếu producer giữ nguyên tốc độ và không có consumer khác. Đó là công việc cần budget, không phải một phép “pause miễn phí”.
+For example, 2,000 messages/s over a 10-minute pause accumulates up to **1.2 million new messages** if producers keep pace with no other consumers. That capacity must be budgeted—pausing is never free.
 
-## 21. Scale concurrency không thay cho stop/resume
+## 21. Scaling Concurrency Is Not a Substitute for Stop/Resume
 
-SMLC có các cấu hình `concurrentConsumers`, `maxConcurrentConsumers`; DMLC có `consumersPerQueue`. Tăng/giảm chúng là **điều tiết công suất tiêu thụ**, khác với `start/stop`.
+SMLC exposes `concurrentConsumers`/`maxConcurrentConsumers`; DMLC exposes `consumersPerQueue`. Adjusting them **throttles consumption capacity**, which differs from `start/stop`.
 
-| Mục tiêu | Công cụ phù hợp |
+| Goal | Appropriate Tool |
 | --- | --- |
-| Không nhận bất kỳ delivery mới nào sau drain | `container.stop()` theo toàn bộ fleet |
-| Giảm tải DB nhưng vẫn tiêu thụ | Giảm concurrency/prefetch hoặc rate-limit worker |
-| Tạm dừng xử lý khi dependency unavailable | Pause desired state + stop, có watchdog/backoff |
-| Một queue cần ordering nghiêm | SAC/partition + sequence gate, không đơn giản concurrency=1 ở mỗi pod |
-| Nhanh chóng nhường exclusive/SAC consumer | `forceStop=true` có điều kiện, monitor redelivery |
-| Chờ xử lý nốt prefetched work | Graceful stop + đủ timeout |
+| Receive zero new deliveries after draining | `container.stop()` across the entire fleet |
+| Reduce DB load while still consuming | Lower concurrency/prefetch or rate-limit workers |
+| Pause processing while dependency is down | Desired state PAUSED + stop, with watchdog/backoff |
+| Strict per-queue ordering | SAC/partitioning + sequence gates, not merely concurrency=1 per pod |
+| Quickly yield exclusive/SAC consumer | Conditional `forceStop=true`, monitor redelivery |
+| Finish processing prefetched work | Graceful stop + adequate timeout |
 
-### Tính giới hạn in-flight khi drain
+### Bounding In-Flight Work During Drain
 
-Với `prefetch=10`, `concurrency=4` mỗi pod, 6 pods:
+With `prefetch=10`, `concurrency=4` per pod, and 6 pods:
 
 \[
 \operatorname{maxUnackedApprox}
 \lesssim10\times4\times6=240
 \]
 
-Nếu bật max concurrency=8, bound có thể đến khoảng `10 × 8 × 6 = 480` deliveries. Số thật còn phụ thuộc consumer count và queue activity. Thời gian drain của những deliveries này **không chỉ là một message processing time**, nhất là khi mỗi consumer có một chuỗi prefetched công việc cần xử lý.
+If `max-concurrency=8`, the upper bound reaches around `10 × 8 × 6 = 480` deliveries. Actual counts depend on active consumers and queue traffic. Total drain time **is not a single message's latency**, especially when each consumer holds a chain of prefetched work.
 
-### Reduce to zero concurrency có được không?
+### Can You Reduce Concurrency to Zero?
 
-Đừng giả định `container.setConcurrentConsumers(0)` hoặc `setConsumersPerQueue(0)` là API “pause” được hỗ trợ/đáng tin trên mọi release. Các phương thức có ràng buộc giá trị và cơ chế cập nhật khác nhau. Với yêu cầu **tạm dừng hoàn toàn**, dùng `stop()/start()` theo tài liệu và đo consumer count, không tùy tiện gửi concurrency=0.
+Do not assume `container.setConcurrentConsumers(0)` or `setConsumersPerQueue(0)` is a universally supported or reliable "pause" API across releases. Methods impose minimum bounds and update mechanics vary. For **complete pausing**, use documented `stop()/start()` and measure broker consumer counts rather than passing concurrency=0.
 
-## 22. Readiness, liveness và trạng thái listener
+## 22. Readiness, Liveness, and Listener State
 
-Ứng dụng có thể có ba nhóm trạng thái:
+Applications often distinguish three health dimensions:
 
-| Trạng thái | Câu hỏi | Không được suy ra |
+| State | Question | Do Not Infer |
 | --- | --- | --- |
-| **Process liveness** | JVM/service còn hoạt động và có thể phục hồi? | RabbitMQ outage phải restart tất cả pods |
-| **HTTP/business readiness** | Pod có nên nhận HTTP requests mới? | Consumer chắc chắn đang stopped/running |
-| **Listener readiness** | Container đã start, broker có consumers/queue healthy, DB handler có thể commit? | `container.isRunning()` một mình là đủ |
+| **Process liveness** | Is the JVM/service alive and capable of recovering? | That a RabbitMQ outage should restart all pods |
+| **HTTP/business readiness** | Should this pod receive new HTTP requests? | That consumers are definitely stopped or running |
+| **Listener readiness** | Has the container started, does the broker have healthy consumers/queues, and can the DB commit? | That `container.isRunning()` alone suffices |
 
-Khi pause listener cho maintenance DB, có thể chọn `readiness=OUT_OF_SERVICE` nếu HTTP requests phụ thuộc việc consumer xử lý ngay. Nhưng nếu HTTP API vẫn có thể **ghi transactional outbox bền vững** và trả kết quả đúng, không nhất thiết loại pod khỏi HTTP traffic vì consumer đang paused. Đây là **quyết định business contract**.
+When pausing listeners for DB maintenance, you might report `readiness=OUT_OF_SERVICE` if HTTP requests depend on immediate consumer execution. Yet if HTTP APIs write reliably to a **durable transactional outbox**, you need not pull pods out of HTTP rotation merely because consumers are paused. That is a **business contract decision**.
 
-### Spring Boot Actuator probe mẫu
+### Sample Spring Boot Actuator Probe
 
 ```yaml
 management:
@@ -1217,9 +1217,9 @@ management:
         include: health,info
 ```
 
-Muốn dùng `ordersConsumerReadiness`, phải **định nghĩa một HealthIndicator bean có tên đó**. Nếu không, health group có thể báo lỗi khi khởi động. Đừng thêm `rabbit` vào liveness của tất cả pods rồi tạo restart storm trong sự cố broker-wide.
+To reference `ordersConsumerReadiness`, you must **define a `HealthIndicator` bean with that name**. Otherwise, the health group can fail at startup. Never include `rabbit` inside liveness probes across all pods and trigger restart storms during broker-wide outages.
 
-### Custom indicator minh họa
+### Sample Custom Indicator
 
 ```java
 package example.messaging;
@@ -1246,7 +1246,7 @@ public final class OrdersConsumerReadiness
                     .withDetail("status", "not-running")
                     .build();
         }
-        // Chỉ một tín hiệu local: health cuối cần broker/DB checks.
+        // Local signal only: final health requires broker/DB checks.
         return Health.up()
                 .withDetail("listener", "orders-projection")
                 .build();
@@ -1254,80 +1254,80 @@ public final class OrdersConsumerReadiness
 }
 ```
 
-**Đây là minimal example**. Khi broker down, `container.isRunning()==true` có thể vẫn xuất hiện trong quá trình recovery; nên thêm broker consumer count, DB/inbox readiness hoặc heartbeat/event metrics nếu hợp đồng yêu cầu. Không đưa credentials hoặc raw queue payload vào health details. Endpoint health thường cần chặn public thông tin chi tiết.
+**This is a minimal example.** When the broker is down, `container.isRunning()==true` can still appear during recovery; add broker consumer counts, DB/inbox checks, or heartbeat metrics where contracts require. Never expose credentials or raw queue payloads in health details, and restrict public access to detailed health endpoints.
 
-### Trạng thái “intentionally paused”
+### The "Intentionally Paused" State
 
-Không coi một listener bị pause có chủ đích là một incident ngoài kế hoạch. Monitoring nên phân biệt:
+Do not page on-call engineers for an intentionally paused listener as an unplanned outage. Monitoring should distinguish:
 
 ```text
 desiredState = PAUSED, actualState = STOPPED
-  => trạng thái phù hợp kế hoạch, phải kiểm soát backlog/TTL.
+  => planned state; monitor backlog and time budget.
 
 desiredState = RUNNING, actualState = STOPPED
-  => cần alert/restart hoặc điều tra broker.
+  => alert/restart or investigate broker.
 
 desiredState = RUNNING, actualState = RUNNING, activeConsumers = 0
-  => container lifecycle có thể up nhưng AMQP subscription thất bại.
+  => container lifecycle is up, yet AMQP subscription failed.
 ```
 
-Nếu có listener consumer trên nhiều pods, health một pod không bảo đảm toàn fleet có đủ capacity.
+Across multi-pod consumers, one pod's health never proves the whole fleet has enough capacity.
 
-## 23. Quan sát listener lifecycle và queue backlog
+## 23. Observing Listener Lifecycle and Queue Backlog
 
-| Tín hiệu | Nguồn | Câu hỏi |
+| Signal | Source | Question |
 | --- | --- | --- |
-| Registered listener IDs | `RabbitListenerEndpointRegistry` | Annotation endpoints nào có mặt? |
-| `isAutoStartup`, `isRunning` | Container API | Start policy và lifecycle state là gì? |
-| Desired state/version | Control plane / database | Người vận hành muốn chạy hay pause? |
-| Active consumer count | RabbitMQ Management/CLI | Broker còn consumer thực sự cho queue không? |
-| Consumer tags/channels | RabbitMQ CLI | Khi stop đã cancel subscription chưa? |
-| `messages_ready` | Broker queue | Backlog đang chờ phát có tăng không? |
-| `messages_unacknowledged` | Broker queue | Có in-flight work đang giữ không? |
-| Redelivery/requeue rate | Broker + app metrics | Stop/restart có phát sinh duplicate deliveries không? |
-| Business commit rate | App/DB | Các events thực sự hoàn tất ra sao? |
-| Oldest pending age | DB/outbox hoặc event timestamp | Pause quá lâu có đe dọa SLO/TTL không? |
-| DLQ queue depth/oldest age | RabbitMQ | Có poison messages bị đẩy đi không? |
-| Stop duration, timeout count | App lifecycle supervisor | Graceful stop có hoàn tất trong grace không? |
-| Listener start/recovery attempts | App logs/metrics | Có retry storm hoặc queue missing? |
-| Processing p95/p99 | Micrometer/Observation | Dừng cần bao lâu cho in-flight work? |
+| Registered listener IDs | `RabbitListenerEndpointRegistry` | Which annotation endpoints exist? |
+| `isAutoStartup`, `isRunning` | Container API | What are the start policy and lifecycle state? |
+| Desired state/version | Control plane / database | Do operators want it running or paused? |
+| Active consumer count | RabbitMQ Management/CLI | Does the broker still see live consumers on the queue? |
+| Consumer tags/channels | RabbitMQ CLI | Were subscriptions canceled on stop? |
+| `messages_ready` | Broker queue | Is the undelivered backlog growing? |
+| `messages_unacknowledged` | Broker queue | Is in-flight work still held? |
+| Redelivery/requeue rate | Broker + app metrics | Did stop/restart trigger duplicate deliveries? |
+| Business commit rate | App/DB | How fast are events actually completing? |
+| Oldest pending age | DB/outbox or event timestamp | Is pause duration threatening SLOs or TTLs? |
+| DLQ depth/oldest age | RabbitMQ | Are poison messages piling up? |
+| Stop duration, timeout count | App lifecycle supervisor | Do graceful stops finish within grace limits? |
+| Listener start/recovery attempts | App logs/metrics | Is there a retry storm or missing queue? |
+| Processing p95/p99 | Micrometer/Observation | How long must shutdown wait for in-flight work? |
 
-### RabbitMQ CLI — chỉ đọc trên môi trường được phép
+### RabbitMQ CLI — Read-Only in Authorized Environments
 
 ```bash
-# Đọc số consumers/ready/unacked của queue cụ thể.
+# Read consumers/ready/unacked for queues in a vhost.
 rabbitmqctl list_queues -p /orders-staging \
   name consumers messages_ready messages_unacknowledged
 
-# Kiểm tra active consumer tags/channels khi cần:
+# Inspect active consumer tags/channels when needed:
 rabbitmqctl list_consumers -p /orders-staging
 
-# Trạng thái toàn node/cluster khi có sự cố:
+# Cluster-wide status during incidents:
 rabbitmqctl cluster_status
 ```
 
-Các lệnh trên cần chạy trên RabbitMQ nodes/vhost đúng môi trường và CLI syntax hỗ trợ theo release. Với broker managed/Kubernetes Operator, dùng Management HTTP API hoặc Prometheus exporter nếu CLI không được expose; không mở broker admin cho application user chỉ vì muốn biết consumer count.
+Run these on authorized RabbitMQ nodes/vhosts using CLI syntax matching your release. For managed brokers or Kubernetes Operators, use the Management HTTP API or Prometheus exporter when CLI access isn't exposed; never grant broker admin privileges to application users just to read consumer counts.
 
-### Ví dụ metric/alert
+### Sample Metrics and Alerts
 
 ```text
 listener_desired_running{listener="orders-projection"} = 1
 listener_actual_running{listener="orders-projection"}  = 0
-=> alert nếu lệch quá ngưỡng và không có maintenance window.
+=> alert if mismatched past threshold outside maintenance windows.
 
 rabbitmq_queue_consumers{queue="orders.events.main"} = 0
 queue_ready > 0
-=> consumer stopped/unavailable; kiểm tra rollout/desired state.
+=> consumers stopped/unavailable; inspect rollout and desired state.
 
 listener_stop_duration_seconds p99 > termination budget
-=> tăng grace hoặc giảm prefetched work / cải thiện handler.
+=> raise grace period or lower prefetched work / optimize handler.
 ```
 
-Đây là **metric names minh họa cho ứng dụng**; đừng giả định mọi tên có sẵn từ RabbitMQ Prometheus exporter. Với multi-pod phải dùng namespace/cluster/vhost labels có cardinality hợp lý và đối soát không nhầm prod/staging.
+These are **illustrative application metric names**; do not assume RabbitMQ's Prometheus exporter ships these exact names. Across multi-pod fleets, keep label cardinality bounded across namespace/cluster/vhost labels and never confuse prod with staging.
 
-## 24. `ListenerContainerIdleEvent` khác stop/pause
+## 24. `ListenerContainerIdleEvent` vs. Stop/Pause
 
-Spring AMQP có sự kiện **`ListenerContainerIdleEvent`** khi container không nhận delivery trong khoảng `idleEventInterval` được cấu hình.
+Spring AMQP emits **`ListenerContainerIdleEvent`** when a container receives no deliveries over the configured `idleEventInterval`.
 
 ```java
 import org.springframework.amqp.rabbit.listener.ListenerContainerIdleEvent;
@@ -1339,16 +1339,16 @@ public final class OrderListenerIdleObserver {
     @EventListener
     public void idle(ListenerContainerIdleEvent event) {
         if ("orders-projection".equals(event.getListenerId())) {
-            // Chỉ ghi metric/log ít thông tin; không stop trực tiếp
-            // trên event/listener thread.
+            // Log/record minimal metrics; do NOT call stop directly
+            // on the event/listener thread.
         }
     }
 }
 ```
 
-`idleEventInterval` là **khoảng không có message delivered**, không có nghĩa queue trống trong mọi trường hợp: một listener có thể mất subscription, queue bị partition hoặc routing chưa tới queue. Cũng không có nghĩa listener đã được pause.
+`idleEventInterval` measures **time with no delivered messages**, which does not always mean the queue is empty: a listener could have lost its subscription, the queue could be partitioned, or routing may not be reaching the queue. Nor does it mean the listener is paused.
 
-### Tạo factory với idle event interval
+### Factory Configured with Idle Event Interval
 
 ```java
 @Bean
@@ -1364,25 +1364,25 @@ idleAwareListenerFactory(
 }
 ```
 
-Trong production, đừng stop listener chỉ vì idle 60 giây: ứng dụng ít traffic có thể hoàn toàn khỏe. Nếu muốn autoscale về zero hoặc pause khi idle, cần control plane và logic đảm bảo không bỏ miss những messages đầu tiên sau idle.
+In production, never stop a listener merely because it was idle for 60 seconds: low-traffic applications are completely healthy. If implementing scale-to-zero or idle pausing, build a control plane ensuring initial messages arriving right after idle are never missed.
 
-## 25. Race conditions khi stop/start nhanh hoặc có nhiều operators
+## 25. Race Conditions Under Rapid Stop/Start or Multiple Operators
 
-### Những race phổ biến
+### Common Races
 
-| Tình huống | Rủi ro | Biện pháp |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| `start` đến khi `stop` chưa callback | Containers/consumers churn, trạng thái khó đo | Serialize per ID, đợi STOPPED |
-| Operator A pause, operator B resume | Lệnh sau vô hiệu hóa maintenance | Versioned desired state + approval/audit |
-| Pod restart trong khi fleet paused | Annotation autoStartup=true → tự consume trở lại | Source-of-truth desired state, startup gate |
-| Supervisor auto-restart thấy stopped | Phá lệnh pause chủ đích | So sánh desired/actual thay vì isRunning đơn lẻ |
-| Consumer cùng queue ở pod khác | Một pod stop nhưng queue vẫn nhận ACK | Fleet-wide coordination |
-| SAC active pod stop | Quyền active chuyển sang pod khác | Stop tất cả contenders nếu mục tiêu là pause toàn queue |
-| Grace timeout + channel close | Redelivery khi business side effect đã commit | Event ID idempotency, replay audit |
-| Multiple stop callbacks | Duplicate completion/audit status | Idempotent operation ID / once semantics |
-| Queue deleted/redeclared giữa stop và resume | Start fail/consume sai topology | Topology validator và migration plan |
+| `start` arrives before `stop` callback finishes | Container/consumer churn, ambiguous state | Serialize per ID; await STOPPED |
+| Operator A pauses, Operator B resumes | Later command breaks maintenance | Versioned desired state + approvals/audit |
+| Pod restarts while fleet is paused | `autoStartup=true` resumes consuming prematurely | Durable source-of-truth desired state + startup gate |
+| Auto-restart supervisor sees stopped | Overrides intentional pause | Compare desired vs. actual rather than `isRunning` alone |
+| Consumers for same queue on other pods | One pod stops yet queue keeps ACKing | Fleet-wide coordination |
+| Active SAC pod stops | Active role shifts to another pod | Stop all contenders if pausing the whole queue |
+| Grace timeout + channel close | Redelivery after business commit | `eventId` idempotency, replay audit |
+| Multiple stop callbacks | Duplicate completion/audit status | Idempotent operation IDs / once semantics |
+| Queue deleted/redeclared between stop and resume | Start fails or consumes wrong topology | Topology validator and migration plan |
 
-### State machine quản trị khuyến nghị
+### Recommended Management State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -1399,39 +1399,39 @@ stateDiagram-v2
     RUNNING --> DEGRADED: connection lost / no consumers
 ```
 
-Đây là **state machine do ứng dụng xây dựng**, không phải enum/lifecycle status mặc định của Spring AMQP. `STARTING` và `STOPPING` cần operation ID, timestamps và watchdog; `DEGRADED` không đồng nghĩa container đã stopped.
+This is an **application-built state machine**, not a built-in Spring AMQP enum or lifecycle status. `STARTING` and `STOPPING` require operation IDs, timestamps, and watchdogs; `DEGRADED` does not mean the container is stopped.
 
-### Khi nào cần một điều khiển tập trung?
+### When Do You Need Centralized Control?
 
-- Nhiều pods đồng thời consume cùng một queue và cần **global pause**.
-- Có rolling upgrades/failover dẫn tới nhiều instances khởi động lại không cùng lúc.
-- Phải chứng minh trước migration rằng tất cả consumers đã ngừng nhận mới.
-- Có compliance/audit yêu cầu biết ai đã dừng/xử lý lại business processing.
+- Multiple pods consume the same queue and require a **global pause**.
+- Rolling upgrades or failovers restart instances asynchronously.
+- Compliance or migration requires proving all consumers stopped accepting new work beforehand.
+- Auditing requires knowing who halted and resumed business processing.
 
-Một cấu hình `ConfigMap` hoặc DB row `desired_state` có thể là nguồn sự thật, nhưng **thay đổi ConfigMap không tự gọi `container.stop()` trong những JVM đã chạy**; cần một controller/reconciliation process theo dõi và apply. Có thể dùng Kubernetes rollout để đạt fleet-wide pause nhưng vẫn phải kiểm tra rollout state và broker consumers.
+A `ConfigMap` or `desired_state` DB row can serve as the source of truth, yet **updating a ConfigMap does not automatically call `container.stop()` inside running JVMs**; a controller/reconciler must watch and apply changes. Alternatively, Kubernetes rollouts can achieve fleet-wide pauses, though rollout completion and broker consumers still require verification.
 
-## 26. Single Active Consumer, exclusive consumer và ownership handoff
+## 26. Single Active Consumer, Exclusive Consumers, and Ownership Handoff
 
-**Single Active Consumer (SAC)** là chức năng broker chọn một consumer active trong những consumers subscribe cùng queue. Dừng active container:
+**Single Active Consumer (SAC)** lets the broker select one active consumer among multiple consumers subscribed to the same queue. Stopping the active container:
 
-1. Broker phát hiện consumer cũ cancel/disconnect.
-2. Một consumer standby khác có thể trở thành active.
-3. Message đang in-flight ở consumer cũ có thể được ACK hoặc requeue/redeliver theo shutdown.
-4. Business side effects có thể overlap nếu handler cũ vẫn đang commit trong khi active mới bắt đầu.
+1. Broker detects the old consumer canceled/disconnected.
+2. A standby consumer can be promoted to active.
+3. In-flight messages on the old consumer may finish ACKing or requeue/redeliver on shutdown.
+4. Business side effects can overlap if the old handler is still committing while the new active consumer begins.
 
-Vì vậy **SAC không tự là distributed lock cho DB/HTTP side effects**. Khi chuyển ownership cần event ID idempotency và đôi khi fencing token/sequence gate nếu hai handlers có thể ghi cùng aggregate.
+Therefore **SAC is not a distributed lock for DB/HTTP side effects**. Ownership handoffs still demand `eventId` idempotency and sometimes fencing tokens or sequence gates when two handlers might mutate the same aggregate.
 
-### `forceStop` hữu ích khi nào?
+### When Does `forceStop` Help?
 
-Nếu có nhiều prefetch messages nhưng muốn nhường active role sớm, `forceStop=true` cho phép requeue prefetched chưa xử lý và dừng sau record hiện tại. Tuy nhiên operator phải chấp nhận **redelivery**. Với strict ordering, prefetch thấp, xử lý tuần tự và per-key sequence checks có thể quan trọng hơn việc chuyển rất nhanh.
+When holding prefetched messages and needing fast handoff of the active role, `forceStop=true` stops after the current record and requeues unprocessed prefetched deliveries. Operators must accept **redeliveries**. Where strict ordering matters, low prefetch, sequential processing, and per-key sequence checks outweigh rapid failover.
 
-### Exclusive consumer
+### Exclusive Consumers
 
-Exclusive consumer loại trừ consumers khác nhận cùng queue. Khi dừng một exclusive container, broker sẽ giải phóng subscription, consumer khác được phép đăng ký nếu không còn exclusive lock. Không nhầm với **exclusive queue** có lifecycle phụ thuộc connection và có thể bị xóa khi connection cũ đóng. Stop/start đối với một queue auto-delete/exclusive **có thể ảnh hưởng tồn tại của topology**, không chỉ delivery flow.
+An exclusive consumer blocks other consumers from subscribing to the same queue. Stopping an exclusive container frees the subscription so another consumer can register if the exclusive lock drops. Do not confuse this with an **exclusive queue**, whose lifecycle is tied to the connection and is deleted when that connection closes. Stopping/starting on auto-delete/exclusive queues **can affect topology existence**, not just message flow.
 
-## 27. Event-driven stop: dùng supervisor thay vì callback thread
+## 27. Event-Driven Stop: Using a Supervisor Instead of Callback Threads
 
-Nếu database circuit breaker báo unhealthy, handler có thể yêu cầu pause nhưng **không chờ stop trên chính thread đang xử lý**.
+When a database circuit breaker turns unhealthy, a handler can request a pause without **waiting for stop on the processing thread itself**.
 
 ```java
 package example.messaging;
@@ -1457,8 +1457,8 @@ public final class ListenerPauseSupervisor
     }
 
     public void requestPause(String id) {
-        // Bounded orchestration: production phải thêm coalescing,
-        // auth/audit, dedup và desired-state reconciliation.
+        // Bounded orchestration: production must add coalescing,
+        // auth/audit, dedup, and desired-state reconciliation.
         operations.submit(() ->
                 lifecycle.stop(id).whenComplete((ok, error) -> {
                     if (error != null) {
@@ -1475,19 +1475,19 @@ public final class ListenerPauseSupervisor
 }
 ```
 
-Mẫu trên **chưa giới hạn số lượng request queue nội bộ** của `newSingleThreadExecutor` (work queue mặc định có thể lớn); production nên **coalesce repeated stop requests và dùng bounded executor**, đồng thời giữ các lệnh start/stop theo ID tuần tự tới khi callback hoàn tất. Không để event source không đáng tin gửi 10.000 yêu cầu pause mỗi giây.
+This sketch **does not bound the internal work queue** of `newSingleThreadExecutor` (the default queue is unbounded); production code should **coalesce repeated stop requests and use a bounded executor**, executing start/stop commands sequentially per ID until callbacks finish. Never let untrusted event sources submit 10,000 pause requests per second.
 
-**Cảnh báo về shutdown:** `destroy()` được gọi sau khi context đóng/bean bị destroy; nếu task đang pending hoặc listener vẫn đang processing, cần phối hợp lifecycle rõ ràng, không chỉ `shutdown()` rồi xem như operation hoàn tất.
+**Shutdown warning:** `destroy()` runs as the context/bean tears down; if tasks remain queued or listeners are still processing, coordinate lifecycles explicitly rather than assuming `shutdown()` means all operations finished.
 
-## 28. Integration test: start, stop, nhận lại messages
+## 28. Integration Test: Start, Stop, and Redelivering Messages
 
-Để chứng minh vòng đời listener thực sự đúng, một **unit test mock registry** chưa đủ. Cần ít nhất một integration test chạy RabbitMQ thật trong Testcontainers hoặc cluster lab cô lập.
+To prove listener lifecycles actually work, a **unit test mocking the registry** is insufficient. Run at least one integration test against real RabbitMQ via Testcontainers or an isolated lab cluster.
 
-### Phụ thuộc thử nghiệm
+### Test Dependencies
 
-Ứng dụng Spring Boot dùng module AMQP 0-9-1 tương thích version (Boot 3.x thường `spring-boot-starter-amqp`, Boot 4.x dùng starter RabbitMQ theo release docs), cùng `spring-boot-starter-test`, Testcontainers RabbitMQ/JUnit. Không cần chạy broker production hoặc test với customer messages.
+Use the Spring Boot AMQP 0-9-1 module matching your version (Boot 3.x typically `spring-boot-starter-amqp`, Boot 4.x the RabbitMQ starter per release docs), plus `spring-boot-starter-test` and Testcontainers RabbitMQ/JUnit. Never run tests against production brokers or real customer messages.
 
-### Fixture listener với autoStartup=false
+### Listener Fixture with `autoStartup=false`
 
 ```java
 package example.messaging;
@@ -1515,7 +1515,7 @@ public final class LifecycleProbeListener {
 }
 ```
 
-Chỉ dùng một listener và một queue test mới; nếu còn consumer khác trên cùng queue, message có thể được phân phối sang consumer đó và làm test sai. Dùng basic String conversion cho fixture này để tập trung lifecycle; bài production dùng MANUAL ACK/idempotent DB ở mục 19.
+Use a single dedicated listener and fresh test queue; extra consumers on the same queue will steal deliveries and break assertions. This fixture uses basic String conversion to isolate lifecycle mechanics; production apps use MANUAL ACK and idempotent DB persistence as in Section 19.
 
 ### JUnit + Testcontainers
 
@@ -1617,36 +1617,36 @@ class LifecycleContainerIT {
 }
 ```
 
-**Giới hạn tích hợp:** đây là test synthetic, không chứng minh no-duplicate side effects vì handler chỉ ghi vào queue RAM và sử dụng Spring AUTO ACK. Trong CI:
+**Integration test limitations:** this synthetic test does not prove duplicate-free side effects since the handler pushes into an in-memory queue under Spring AUTO ACK. In CI:
 
-- Assert không có `spring.rabbitmq.addresses` do môi trường ngoài override host/port, hoặc inject addresses từ container theo policy.
-- Chỉ một test fixture sở hữu queue `lab.lifecycle.orders` trong cùng container.
-- Dùng container image/version được pin và dependency versions tương thích.
-- Đảm bảo `@RabbitListener` annotation processing được bật (Spring Boot Rabbit AMQP auto-config hoặc `@EnableRabbit` theo setup).
-- Chờ `stop(callback)`; `stop()` đơn thuần và test immediately publish có thể bị race.
-- Với test cần chắc chắn có `0 active consumers`, đọc thêm broker Management/CLI consumer count sau stop.
-- Giới hạn timeout để test không treo CI vô thời hạn.
+- Ensure `spring.rabbitmq.addresses` is not overridden by external environment variables, or inject addresses from the container per policy.
+- Only one test fixture should own `lab.lifecycle.orders` per container.
+- Pin container image versions and compatible dependency versions.
+- Ensure `@RabbitListener` processing is active (Spring Boot Rabbit AMQP auto-config or `@EnableRabbit` per setup).
+- Wait for `stop(callback)`; calling plain `stop()` and immediately publishing can race.
+- Where `0 active consumers` must be proven, query broker Management/CLI consumer counts after stopping.
+- Bound timeouts so CI cannot hang indefinitely.
 
-### Vì sao test chờ 300 ms không đủ một mình?
+### Why Isn't a 300 ms Poll Alone Proof of Stop?
 
-Một consumer bị chậm do CPU/GC cũng có thể chưa nhận message trong 300 ms dù **chưa stopped**. Vì thế kết luận “stop thành công” phải dựa trên **callback hoàn tất + broker consumer count + không có side effect mới**, không chỉ `assertNull(poll(...))`. Test này là điểm bắt đầu, cần thêm kiểm tra topology/multi-pod nếu triển khai production.
+A consumer slowed by CPU or GC can also fail to deliver within 300 ms even when **still running**. Therefore "stop succeeded" must rely on **stop callback completion + broker consumer count + zero new side effects**, not merely `assertNull(poll(...))`. This test is a baseline; add topology and multi-pod tests before production rollouts.
 
-## 29. Integration test: force stop và redelivery
+## 29. Integration Test: Force Stop and Redelivery
 
-Một test khác kiểm tra ranh giới at-least-once:
+Another test validates the at-least-once boundary:
 
-1. Khai báo queue durable trong broker lab, manual ACK listener, prefetch=5.
-2. Publish 10 messages với `eventId` duy nhất, có sổ source IDs.
-3. Giữ message E1 xử lý trong một DB transaction test/đồng bộ latch, để E2..E5 được broker prefetch.
-4. Gọi `stop()` với `forceStop=true` từ supervisor thread.
-5. Cho E1 commit/ACK; các prefetched messages chưa xử lý được **requeue**.
-6. Start consumer mới cùng queue (có thể cùng pod hoặc pod khác).
-7. Đối chiếu E1..E10 đã xử lý một lần về **business effect**, dù deliveries có thể >10.
-8. Kiểm tra RabbitMQ `messages_unacknowledged` trở về 0 và queue không bị purge.
+1. Declare a durable queue in a lab broker, manual ACK listener, prefetch=5.
+2. Publish 10 messages with unique `eventId`s and a ledger of source IDs.
+3. Hold message E1 inside a test DB transaction using a latch while E2..E5 are prefetched by the broker.
+4. Invoke `stop()` with `forceStop=true` from a supervisor thread.
+5. Release E1 to commit/ACK; unprocessed prefetched messages are **requeued**.
+6. Start a replacement consumer on the queue (same or different pod).
+7. Reconcile E1..E10 as applied exactly once for **business effects**, even if physical deliveries exceed 10.
+8. Verify RabbitMQ `messages_unacknowledged` returns to 0 and the queue was not purged.
 
-**Không dùng `Thread.sleep` để đồng bộ test quan trọng**: dùng `CountDownLatch`, barrier/event signal và deadline rõ ràng. Vì việc requeue/ordering phụ thuộc broker/consumer timing, đừng assert một **thứ tự delivery cố định** sau failover; assert event IDs/terminal business outcomes.
+**Never use `Thread.sleep` for critical test synchronization**: use `CountDownLatch`, barriers/signals, and explicit deadlines. Because requeue ordering depends on broker/consumer timing, never assert a **fixed delivery sequence** post-failover; assert event IDs and terminal business outcomes.
 
-### Test DB commit rồi ACK bị mất
+### Testing DB Commit Followed by Lost ACK
 
 ```text
 E42 delivered, tag=7 on channel A
@@ -1654,194 +1654,194 @@ Consumer transaction commits processed_event(E42)
 Channel A closes before ACK arrives
 E42 redelivered on channel B, tag=1
 Consumer sees E42 already committed => no-op
-Consumer ACK tag=1 on channel B
+Consumer ACKs tag=1 on channel B
 
 Business effect E42 = exactly one
 Physical deliveries of E42 >= one (possibly two)
 ```
 
-**Không thử ACK tag=7 trên channel B**. AMQP delivery tags scoped per channel; idempotency key phải là event ID do producer/business cung cấp.
+**Never attempt to ACK tag=7 on channel B.** AMQP delivery tags are scoped per channel; the idempotency key must be the producer/business `eventId`.
 
-## 30. Test startup gating, readiness và multi-pod
+## 30. Testing Startup Gating, Readiness, and Multi-Pod Fleets
 
-| Test | Setup | PASS criteria |
+| Test | Setup | PASS Criteria |
 | --- | --- | --- |
-| `autoStartup=false` | App context start, queue có messages | Container registered nhưng chưa tạo active consumer |
-| Manual `start()` | DB/schema prerequisites ready | Consumer subscribe, xử lý messages |
-| Missing prerequisites | DB migration pending | Desired RUNNING chưa làm listener consume |
-| Bad broker credentials | Sai user/vhost trong lab | Start không tạo consumer healthy; alert đúng |
-| Listener ID sai | Registry lookup ID không tồn tại | Error có kiểm soát, không stop nhầm listener |
-| Stop đúng ID | Hai listeners khác queues | Listener A stopped, B vẫn running |
-| Registry/group stop | Nhiều listener IDs | Chỉ phạm vi chỉ định được ảnh hưởng |
-| Stop timeout | Handler bị chặn quá grace | Cảnh báo, unacked có thể redeliver an toàn |
-| Force stop SAC | Active + standby consumers | Handoff và idempotency, không double effect |
-| K8s rolling restart | 2–3 pods cùng queue | Không mất source business obligation |
-| Global pause | Desired PAUSED gửi mọi pods | Broker consumers=0 trong scope, business in-flight complete |
-| Auto-recovery | Broker connection down/up | RUNNING desired có thể phục hồi theo policy |
-| Resume after maintenance | Migration hoàn tất | Backlog drain, no poison loop, DB khỏe |
-| Restart while paused | Pod mới khởi động | Không tự consume khi control plane desired PAUSED |
+| `autoStartup=false` | App context starts, queue holds messages | Container registered yet zero active consumers created |
+| Manual `start()` | DB/schema prerequisites ready | Consumers subscribe and process messages |
+| Missing prerequisites | DB migration pending | Desired RUNNING does not make listener consume |
+| Bad broker credentials | Invalid user/vhost in lab | Start creates no healthy consumers; proper alert emitted |
+| Invalid listener ID | Registry lookup for non-existent ID | Controlled error; no unrelated listener stopped |
+| Stop specific ID | Two listeners on different queues | Listener A stops, B continues running |
+| Registry/group stop | Multiple listener IDs | Only specified scope affected |
+| Stop timeout | Handler blocks past grace | Warning logged; unacked redelivers safely |
+| Force stop SAC | Active + standby consumers | Clean handoff and idempotency; zero duplicate effects |
+| K8s rolling restart | 2–3 pods sharing queue | Zero lost business obligations |
+| Global pause | Desired PAUSED pushed to all pods | Broker consumers=0 in scope, in-flight commits finish |
+| Auto-recovery | Broker connection drops/recovers | Desired RUNNING recovers per policy |
+| Resume after maintenance | Migration finishes | Backlog drains, no poison loop, DB healthy |
+| Restart while paused | New pod boots | Does not start consuming while control plane says PAUSED |
 
-### Bài test production giống thật
+### Realistic Production-Like Staging Test
 
-Nếu mục tiêu là pause cả deployment, test từng pod không đủ. Cần một staging cluster riêng, có **ít nhất hai pods**, operator gửi desired PAUSED, nhận acknowledgements từ từng pod, xác minh broker consumer count toàn queue giảm về **0** (trừ service khác được phép consume) và queue backlog vẫn trong retention/capacity budget. Sau đó restart một pod trong lúc PAUSED và xác minh nó **không tự start**. Cuối cùng resume, kiểm tra recovery và business IDs.
+To prove fleet-wide pausing, single-pod tests are insufficient. Use an isolated staging cluster with **at least two pods**: the operator sets desired PAUSED, receives acknowledgements from every pod, confirms broker consumer count for the queue drops to **0** (excluding explicitly allowed other services), and checks queue backlog stays within retention/capacity budgets. Then restart a pod while PAUSED and confirm it **does not auto-start**. Finally resume and reconcile recovery and business IDs.
 
-### Không chạy fault injection trên production để chứng minh lý thuyết
+### Never Run Fault Injection in Production Just to Prove Theory
 
-Mô phỏng pod kill, broker outage, slow DB và mất quorum chỉ trên **lab/staging được phép**, với synthetic data, rollback path và alert owners. Kiểm thử start/stop của ứng dụng không yêu cầu dừng RabbitMQ cluster thật.
+Simulate pod kills, broker outages, slow DBs, and lost quorums only in **authorized lab/staging environments** using synthetic data, rollback paths, and designated alert owners. Testing application start/stop does not require shutting down a live RabbitMQ cluster.
 
-## 31. Runbook: chuẩn bị pause listener trước bảo trì
+## 31. Runbook: Preparing to Pause Listeners Before Maintenance
 
-Mỗi lệnh lifecycle trong production cần **scope rõ ràng**, người phê duyệt, dữ liệu quan sát và tiêu chí hoàn tất.
+Every production lifecycle command needs **clear scope**, an approver, telemetry, and exit criteria.
 
-### Trước khi pause
+### Before Pausing
 
-1. Xác nhận cluster, vhost, queue, listener ID, tên deployment/pod và mục đích maintenance.
-2. Xác nhận ai đang consume cùng queue (có các services, pods, batch jobs khác không?).
-3. Đo `messages_ready`, `messages_unacknowledged`, consumer count, rate publish và processing p95/p99.
-4. Kiểm tra queue TTL, max-length, overflow và DLX: backlog có chịu được thời gian pause không?
-5. Kiểm tra transactional idempotency, xử lý ACK UNKNOWN, DB transaction/HTTP timeouts.
-6. Xác minh control plane có desired state `PAUSED` và **không tự start lại khi pod restart**.
-7. Tính thời gian drain tối đa và thời gian hỗ trợ của Kubernetes.
-8. Chốt backout/rollback: nếu maintenance kéo dài hoặc lỗi migration thì resume từ schema tương thích nào?
+1. Confirm cluster, vhost, queue, listener ID, deployment/pod names, and maintenance goal.
+2. Identify every consumer on that queue (are other services, pods, or batch jobs reading it?).
+3. Measure `messages_ready`, `messages_unacknowledged`, consumer count, publish rate, and p95/p99 latency.
+4. Check queue TTL, max-length, overflow, and DLX: can the backlog survive the pause duration?
+5. Verify transactional idempotency, ACK UNKNOWN handling, and DB/HTTP timeouts.
+6. Confirm the control plane persists desired state `PAUSED` and **will not auto-start on pod restart**.
+7. Compute worst-case drain duration against Kubernetes termination grace.
+8. Agree on backout/rollback: if maintenance runs long or migration fails, which compatible schema do we resume on?
 
-### Trong khi pause
+### During the Pause
 
-1. Chuyển desired state về `PAUSED` (kèm actor, reason, operation ID).
-2. Đẩy lệnh đến supervisor trên từng pod.
-3. Đợi callback/stop completion; **không chỉ log “stop requested”**.
-4. Xác minh broker consumer count về mức dự kiến, in-flight work/ACKs đã xử lý đủ.
-5. Kiểm tra queue depth/TTL và alerts trong suốt maintenance.
-6. Không purge queue/DLQ hoặc đổi queue type để giảm backlog.
+1. Transition desired state to `PAUSED` (with actor, reason, operation ID).
+2. Dispatch command to each pod's supervisor.
+3. Wait for stop completion callbacks; **never stop at logging "stop requested."**
+4. Verify broker consumer count drops to target and in-flight work/ACKs settle.
+5. Monitor queue depth/TTL and alerts throughout maintenance.
+6. Never purge queues/DLQs or change queue types just to shrink backlogs.
 
-### Resume
+### Resuming
 
-1. Kiểm tra migration/DB schema sẵn sàng, connector credentials/TLS/queue topology đúng.
-2. Chuyển desired state sang `RUNNING` theo operation ID/version mới.
-3. Start các listeners theo thứ tự/canary nếu cần; không bật 100 pods một lần nếu backlog rất lớn.
-4. Theo dõi consumer count, DB pool, p99 commit, redelivery, DLQ và queue backlog age.
-5. Đối soát source events với processed-events ledger; không khẳng định hoàn tất chỉ vì queue ready=0.
+1. Verify migration/DB schema readiness, credentials/TLS, and queue topology.
+2. Transition desired state to `RUNNING` under a new operation ID/version.
+3. Start listeners incrementally/canary if needed; avoid unleashing 100 pods at once onto a massive backlog.
+4. Watch consumer count, DB pool, p99 commits, redeliveries, DLQs, and queue backlog age.
+5. Reconcile source events against the processed-events ledger; never declare completion just because `ready=0`.
 
-### Kết luận PAUSE thành công
+### Criteria for a Successful PAUSE
 
-- Mọi pod trong scope báo actual state STOPPED.
-- Broker không còn active consumers **thuộc scope**.
-- Công việc in-flight đã commit/ACK hoặc có retry/recovery ledger rõ ràng.
-- Backlog không mất do TTL/overflow ngoài business contract.
-- Có thể resume và business completion trở lại bình thường.
+- Every pod in scope reports actual state STOPPED.
+- Broker shows zero active consumers **within scope**.
+- In-flight work has committed/ACKed or sits cleanly in a recovery ledger.
+- Backlog did not expire/drop via TTL/overflow outside business policy.
+- Resume succeeds and business completion returns to normal.
 
-## 32. Runbook: listener không start khi operator yêu cầu
+## 32. Runbook: Listener Fails to Start When Requested
 
-| Triệu chứng | Khả năng | Cách xác minh |
+| Symptom | Likely Cause | How to Verify |
 | --- | --- | --- |
-| `getListenerContainer(id)==null` | Sai ID/annotation không được scan, là `@Bean` standalone | `getListenerContainerIds()`, bean scan, factory config |
-| `isRunning=false` sau start | Startup exception, container stopped, desired PAUSED | Container logs và operation ID |
-| `isRunning=true`, broker consumers=0 | Auth/connection/queue missing, ongoing recovery | Broker CLI, vhost/permissions/TLS, listener logs |
-| `ACCESS_REFUSED` | Wrong credentials/permissions/vhost | Secret rotation/ACL và queue read permission |
-| `NOT_FOUND - no queue` | Queue chưa provision hoặc sai vhost | IaC/topology check; không auto-create mù |
-| `PRECONDITION_FAILED` | Redeclare queue type/durable/arguments khác | Migration, không sửa bằng drop/redeclare |
+| `getListenerContainer(id)==null` | Wrong ID, unscanned annotation, or standalone `@Bean` | `getListenerContainerIds()`, component scan, factory config |
+| `isRunning=false` after start | Startup exception, stopped container, desired PAUSED | Container logs and operation ID |
+| `isRunning=true`, broker consumers=0 | Auth/connection/missing queue, ongoing recovery | Broker CLI, vhost/permissions/TLS, listener logs |
+| `ACCESS_REFUSED` | Bad credentials/permissions/vhost | Secret rotation/ACL and queue read permissions |
+| `NOT_FOUND - no queue` | Queue not provisioned or wrong vhost | IaC/topology check; never blindly auto-create |
+| `PRECONDITION_FAILED` | Redeclaring queue with different type/durable/arguments | Proper migration; never drop/redeclare blindly |
 | Broker down | Retry/recovery state | Heartbeat/network/cluster health |
-| Queue quorum thiếu majority | Node còn sống nhưng queue không available | Quorum member/leader status |
-| Listener luôn tự start lại | Supervisor desired state sai | Startup gate, reconciliation, config flags |
-| Start đúng listener nhưng không có message | Queue rỗng hoặc routing sai | Exchange/binding, producer confirm/returns |
-| Consumer nhận nhưng không ACK | Manual ACK code thiếu hoặc DB treo | Unacked, delivery tags, transaction/handler logs |
+| Quorum queue lacks majority | Nodes alive yet queue unavailable | Quorum member/leader status |
+| Listener keeps auto-restarting | Supervisor desired state mismatch | Startup gate, reconciliation, config flags |
+| Correct listener starts yet receives nothing | Empty queue or broken routing | Exchange/binding, producer confirms/returns |
+| Consumer receives yet never ACKs | Missing manual ACK branch or hung DB | Unacked count, delivery tags, transaction/handler logs |
 
-### Hành động an toàn
+### Safe Actions
 
-1. Không gọi `registry.start()` hàng trăm lần để “đánh thức” hệ thống.
-2. Không thay credentials/SSL verification một cách tùy tiện.
-3. Kiểm tra dependencies/broker trước khi retry có backoff.
-4. Khi start thất bại vì topology, sửa provisioning trước; không bỏ qua bằng cách khai báo một queue mới cùng tên ở vhost khác.
-5. Nếu thiếu quorum, phục hồi quorum theo runbook RabbitMQ đúng release, không force reset.
-6. Ghi `desiredState=RUNNING`, `actualState=DEGRADED` và alert để operator biết đây **không phải pause chủ đích**.
+1. Never spam `registry.start()` hundreds of times to "wake up" the system.
+2. Never relax credentials or SSL verification casually.
+3. Verify dependencies and broker health before retrying with backoff.
+4. When start fails on topology, fix provisioning first; never bypass by declaring another queue of the same name in a different vhost.
+5. On lost quorum, restore quorum via release-specific RabbitMQ runbooks rather than force-resetting.
+6. Emit `desiredState=RUNNING`, `actualState=DEGRADED` and alert so operators know this is **not an intentional pause**.
 
-## 33. Runbook: stop bị kẹt hoặc vượt deadline
+## 33. Runbook: Stop Hangs or Exceeds Deadline
 
-### Dấu hiệu
+### Symptoms
 
-- Operation `PAUSE` ở trạng thái `STOPPING` lâu.
-- `container.stop(callback)` chưa gọi callback.
-- `messages_unacknowledged` không giảm.
-- In-flight DB transactions hoặc HTTP calls treo.
-- K8s SIGKILL xảy ra trước khi application shutdown hoàn tất.
+- `PAUSE` operation remains in `STOPPING` too long.
+- `container.stop(callback)` has not fired its callback.
+- `messages_unacknowledged` stays flat.
+- In-flight DB transactions or HTTP calls are hung.
+- K8s sends SIGKILL before application shutdown finishes.
 
-### Điều tra theo thứ tự
+### Ordered Investigation
 
-1. Ghi lại start/stop timestamps, consumer tags, thread dumps và event IDs đang xử lý.
-2. Xác minh `shutdownTimeout`, `forceStop`, `forceCloseChannel` và Kubernetes grace được đặt ra sao.
-3. Đo handler DB transaction duration, connection pool exhaustion, downstream API timeout.
-4. Kiểm tra prefetch và concurrency: mỗi consumer có bao nhiêu messages đã nhận?
-5. Xác minh có `CompletableFuture`/worker task chạy ngoài container nhưng callback trả về quá sớm không.
-6. Nếu phải force close do deadline, ghi các events có ACK UNKNOWN vào reconciliation, dự kiến redelivery.
-7. Đánh giá cần giảm prefetch, cải thiện handler, nâng timeout hợp lý hoặc dùng durable handoff.
-8. Không mark operation PAUSED chỉ vì Java method `stop()` đã return; cần callback/actual/consumer count.
+1. Capture start/stop timestamps, consumer tags, thread dumps, and in-flight event IDs.
+2. Verify configured `shutdownTimeout`, `forceStop`, `forceCloseChannel`, and Kubernetes grace period.
+3. Measure handler DB transaction times, connection pool exhaustion, and downstream API timeouts.
+4. Inspect prefetch and concurrency: how many messages did each consumer buffer?
+5. Check whether unmanaged `CompletableFuture`/worker tasks outlived the container while callbacks returned prematurely.
+6. If forced close triggers at deadline, log events with ACK UNKNOWN into reconciliation and anticipate redelivery.
+7. Evaluate lowering prefetch, speeding up handlers, tuning timeouts, or adopting durable handoffs.
+8. Never mark an operation PAUSED simply because Java's `stop()` returned; wait for callback/actual/consumer counts.
 
-### Stop timeout không bằng data loss
+### Stop Timeout Does Not Equal Data Loss
 
-Khi channel đóng, unacked messages thường được RabbitMQ **requeue và redeliver** (nếu queue vẫn giữ chúng theo policies). Vì vậy test có thể cho thấy số deliveries tăng. Điều cần chứng minh là **business effect không bị nhân đôi** và source event có terminal outcome. Trong khi đó với `AcknowledgeMode.NONE`/AMQP autoack, broker có thể đã loại message khi dispatch, khiến abrupt shutdown mất công việc.
+When channels close, RabbitMQ normally **requeues and redelivers** unacked messages (if retained by queue policies). Thus tests may observe delivery counts rising. What matters is proving **zero duplicated business effects** and ensuring source events reach terminal states. By contrast, under `AcknowledgeMode.NONE`/AMQP autoack, the broker removes messages on dispatch, so abrupt shutdowns can drop in-flight work.
 
-## 34. Runbook: listener vẫn consume sau khi đã “pause”
+## 34. Runbook: Listener Still Consuming After "Pause"
 
-### Nguyên nhân hay gặp
+### Common Causes
 
-| Nguyên nhân | Phát hiện |
+| Cause | How to Detect |
 | --- | --- |
-| Chỉ stop một pod | Broker còn consumers ở pods khác |
-| Một application khác cùng queue | Consumer tags/connection names khác |
-| Group chưa bao trùm tất cả listener IDs | Registry IDs đối chiếu nhóm |
-| Pod mới autoStartup=true | Startup logs/config active profile |
-| Supervisor tự resume | Desired-state reconciliation sai |
-| `isRunning=false` nhưng async worker đang commit | DB active transactions/worker queue |
-| SAC standby được promote | Broker SAC status/consumer tags |
-| Operator gọi stop rồi không đợi callback | State vẫn STOPPING |
-| Stop nhầm `@Bean` container vs registry | Bean identity/listener registry IDs |
-| Queue có auto-delete/exclusive semantics | Container reconnect tạo/xóa topology |
+| Stopped only one pod | Broker shows consumers on other pods |
+| Another application reads the same queue | Different consumer tags / connection names |
+| Group missed some listener IDs | Compare registry IDs against group members |
+| New pod booted with `autoStartup=true` | Startup logs / active profile config |
+| Supervisor auto-resumed | Broken desired-state reconciliation |
+| `isRunning=false` yet async worker still committing | Active DB transactions / worker queue |
+| Standby SAC promoted | Broker SAC status / consumer tags |
+| Operator called `stop` without awaiting callback | State still `STOPPING` |
+| Stopped wrong `@Bean` container vs. registry | Bean identity / listener registry IDs |
+| Queue has auto-delete/exclusive semantics | Reconnect creates/destroys topology |
 
-**Không dùng cách “chặn bằng firewall toàn broker” để pause một listener**: nó làm các ứng dụng khác mất connections và tăng publisher UNKNOWN. Hãy điều khiển đúng container scope rồi xác minh fleet.
+**Never try to "firewall off the entire broker" to pause one listener**: that breaks unrelated apps' connections and spikes publisher UNKNOWN states. Target the exact container scope and verify across the fleet.
 
-### Ngăn restart storm khi DB xuống
+### Preventing Restart Storms During DB Outages
 
-Nếu handler DB lỗi, mọi listener có thể retry/requeue liên tục. Có thể:
+If handlers hit DB failures, every listener may retry/requeue rapidly. Instead:
 
-- Chuyển desired state sang PAUSED với reason và thời gian hữu hạn.
-- Stop/await đúng consumers; giữ source message trong queue/outbox theo retention.
-- Alert downstream DB và giới hạn publisher ingress khi storage gần đầy.
-- Khi DB hồi phục, start canary một listener rồi tăng dần concurrency/replicas.
-- Dùng idempotency để xử lý events đã commit trước khi connection bị dừng.
+- Transition desired state to PAUSED with a reason and bounded window.
+- Stop and await target consumers; retain source messages in queues/outboxes per retention.
+- Alert downstream DB owners and throttle publisher ingress if storage approaches limits.
+- Once DB recovers, canary-start one listener before gradually scaling concurrency/replicas.
+- Rely on idempotency for events committed just before connections stopped.
 
-Đừng “pause” chỉ bằng việc khiến `@RabbitListener` ném exception ngay tức thì; container có thể requeue message nóng, tăng tải broker và logs.
+Never "pause" by making `@RabbitListener` immediately throw exceptions: containers can hot-requeue messages, overloading the broker and logs.
 
-## 35. Các mục tiêu vận hành cần đo
+## 35. Operational KPIs to Measure
 
-| KPI | Cách đo | Điểm cần phân biệt |
+| KPI | How to Measure | Nuance to Separate |
 | --- | --- | --- |
-| **Pause request latency** | Khi nhận yêu cầu → khi bắt đầu stop | Không phải stop duration |
-| **Listener stop duration** | Stop requested → callback completed | Phụ thuộc prefetched work và timeout |
-| **Consumer drain duration** | Stop requested → in-flight business commits/ACKs hoàn tất | Có thể khác callback nếu async work unmanaged |
-| **Resume latency** | Start requested → broker consumer active | `isRunning()==true` chưa chắc queue healthy |
-| **First business completion latency** | Start requested → transaction committed | Có thể lâu vì DB/downstream |
-| **Backlog growth while paused** | Ingress - effective consume rate | TTL/overflow có thể làm ready giảm giả |
-| **Redeliveries per restart** | Broker redelivered + event ID audit | Không đồng nghĩa duplicate business effects |
-| **Duplicate side effects** | DB/external idempotency ledger | Mục tiêu 0 |
-| **Listener desired/actual mismatch age** | Control plane vs pod & broker | Phát hiện failed start/stop |
-| **Graceful shutdown deadline breach** | SIGTERM → callback/exit vs grace | Có thể gây channel close/requeue |
+| **Pause request latency** | Request received → stop initiated | Distinct from total stop duration |
+| **Listener stop duration** | Stop requested → callback completed | Depends on prefetched work and timeouts |
+| **Consumer drain duration** | Stop requested → in-flight business commits/ACKs finished | Can differ from callback if async work is unmanaged |
+| **Resume latency** | Start requested → broker consumer active | `isRunning()==true` does not prove healthy queue |
+| **First business completion latency** | Start requested → transaction committed | Can lag due to DB/downstream warm-up |
+| **Backlog growth while paused** | Ingress - effective consume rate | TTL/overflow can make `ready` drop misleadingly |
+| **Redeliveries per restart** | Broker redelivered + event ID audit | Does not mean duplicate business effects |
+| **Duplicate side effects** | DB/external idempotency ledger | Target is 0 |
+| **Desired/actual mismatch age** | Control plane vs. pod & broker | Catches stuck starts/stops |
+| **Graceful shutdown deadline breach** | SIGTERM → callback/exit vs. grace | Can trigger channel closes and requeues |
 
-### Công thức dự kiến backlog trong lúc pause
+### Estimating Backlog Growth During a Pause
 
-Với production rate `λ` events/s và consumer effective rate bằng 0 trong thời gian `t`:
+With production rate `λ` events/s and zero consumer throughput over duration `t`:
 
 \[
 \operatorname{newReadyMessages}\approx \lambda t
 \]
 
-Ví dụ: 1.500 messages/s và 15 phút pause:
+Example: 1,500 messages/s over a 15-minute pause:
 
 \[
 1\,500\times(15\times60)=1\,350\,000\ \text{messages}
 \]
 
-Con số này là **ước lượng nếu không có consumers khác, không TTL/overflow, producer giữ tốc độ đều**. Với payload trung bình 2 KiB, dữ liệu logic mới khoảng 2,57 GiB (chưa kể index/replication/overhead); quorum queue có nhiều replicas có thể cần nhiều lần storage/replication traffic. Vì vậy pause dài phải có **queue/disk/retention budget** và đôi khi cần rate-limit publishers.
+This estimate assumes **no other consumers, no TTL/overflow, and steady publish rate**. With 2 KiB average payload, that is ~2.57 GiB of logical data (excluding indexes/replication/overhead); replicated quorum queues multiply storage and replication traffic. Long pauses therefore require a **queue/disk/retention budget** and sometimes publisher rate limiting.
 
-### Alert theo ý định, không chỉ theo metrics
+### Alert on Intent, Not Metrics Alone
 
 ```text
 IF desired=PAUSED AND actual=STOPPED:
@@ -1857,202 +1857,202 @@ IF outbox/queue oldest age > business SLA:
     alert even if pause was intentional.
 ```
 
-## 36. Bộ bài thực hành: điều khiển và kiểm chứng vòng đời listener
+## 36. Hands-On Lab Suite: Controlling and Verifying Listener Lifecycles
 
-**Môi trường:** broker RabbitMQ lab độc lập hoặc Testcontainers, vhost/queue synthetic, một Spring Boot application có `@RabbitListener` và ít nhất một listener `autoStartup=false`. Không triển khai management API thử nghiệm ra public Internet. Khi fault injection/pod kill, chỉ dùng môi trường có chủ đích và có quyền khôi phục.
+**Environment:** isolated lab RabbitMQ or Testcontainers, synthetic vhost/queues, a Spring Boot app with `@RabbitListener`, and at least one listener with `autoStartup=false`. Never expose experimental management APIs to the public Internet. Perform fault injection/pod kills only in authorized environments with recovery plans.
 
-### Lab A — Nhìn thấy registry và ID
+### Lab A — Inspecting Registry and IDs
 
-1. Tạo hai listeners `orders-projection` và `orders-notification` với IDs tường minh.
-2. Inject `RabbitListenerEndpointRegistry` và in `getListenerContainerIds()`.
-3. Dùng `getListenerContainer(id)`, `isRunning()`, `isAutoStartup()` và kiểm tra broker consumer count.
-4. Thử ID không tồn tại và xử lý `null` bằng một lỗi có kiểm soát.
-5. **PASS:** phân biệt annotation endpoint ID với broker consumer tag/queue name.
+1. Define two listeners `orders-projection` and `orders-notification` with explicit IDs.
+2. Inject `RabbitListenerEndpointRegistry` and print `getListenerContainerIds()`.
+3. Inspect `getListenerContainer(id)`, `isRunning()`, `isAutoStartup()`, and broker consumer counts.
+4. Test looking up a non-existent ID and handle `null` cleanly with a controlled error.
+5. **PASS:** distinguish annotation endpoint IDs from broker consumer tags and queue names.
 
 ### Lab B — Global `auto-startup=false`
 
-1. Trong `application-test.yml` đặt `spring.rabbitmq.listener.simple.auto-startup=false`.
-2. Boot app, publish vài synthetic events vào queue durable.
-3. Xác minh listener đã đăng ký nhưng không consume tự động.
-4. Gọi container `start()` và chờ xử lý/ACK.
-5. **PASS:** messages được giữ đúng scope và xử lý sau khi start.
+1. Set `spring.rabbitmq.listener.simple.auto-startup=false` in `application-test.yml`.
+2. Boot the app and publish synthetic events to a durable queue.
+3. Verify the listener is registered without consuming automatically.
+4. Call container `start()` and wait for processing/ACKs.
+5. **PASS:** messages stay safely queued until started.
 
-### Lab C — Per-listener override `autoStartup`
+### Lab C — Per-Listener `autoStartup` Override
 
-1. Global factory autoStartup=true.
-2. Listener A khai báo `autoStartup="false"`, B để default.
-3. Boot app, ghi trạng thái A/B và broker consumers.
-4. Chỉ start A khi prerequisite test trả true.
-5. **PASS:** A không tự consume, B vẫn consume khi được phép.
+1. Global factory `autoStartup=true`.
+2. Listener A sets `autoStartup="false"`, B uses default.
+3. Boot the app and log A/B states and broker consumers.
+4. Start A only when the test prerequisite returns true.
+5. **PASS:** A does not auto-consume while B consumes as permitted.
 
-### Lab D — Start bị chặn bởi DB migration chưa hoàn tất
+### Lab D — Startup Blocked by Pending DB Migration
 
-1. Dùng `ConsumerPrerequisites` giả lập schema chưa sẵn sàng.
-2. Gửi `ApplicationReadyEvent` trong test hoặc start app với event tương ứng.
-3. Xác minh desired START/actual STOPPED hoặc trạng thái chờ, không nhận event.
-4. Chuyển schema ready rồi cho supervisor có backoff start.
-5. **PASS:** không cần `Thread.sleep` để ước lượng migration duration.
+1. Mock an unready schema via `ConsumerPrerequisites`.
+2. Trigger `ApplicationReadyEvent` in a test or boot with it.
+3. Verify desired START / actual STOPPED or waiting state with zero consumed events.
+4. Flip schema to ready and let a backoff supervisor start the listener.
+5. **PASS:** zero reliance on `Thread.sleep` to guess migration time.
 
-### Lab E — Stop một ID, listener khác không bị ảnh hưởng
+### Lab E — Stop One ID Without Disrupting Others
 
-1. Hai listeners xử lý hai queues độc lập.
-2. Gọi `lifecycle.stop("orders-projection")`, đợi callback.
-3. Publish vào cả hai queues.
-4. Xác minh notification listener B vẫn xử lý, projection A chưa xử lý.
-5. Resume A, đối soát cả hai event sets.
-6. **PASS:** không dùng `registry.stop()` khi chỉ cần dừng một consumer.
+1. Two listeners on two independent queues.
+2. Call `lifecycle.stop("orders-projection")` and await the callback.
+3. Publish to both queues.
+4. Verify notification listener B keeps processing while projection A stays idle.
+5. Resume A and reconcile both event sets.
+6. **PASS:** never use `registry.stop()` when only one consumer needs stopping.
 
-### Lab F — Group stop
+### Lab F — Group Stop
 
-1. Đặt `group="ordersListeners"` trên hai listeners.
-2. Inject nhóm `Collection<MessageListenerContainer>`.
-3. Start group rồi stop group với callback/consumer count verification riêng.
-4. Kiểm tra một listener không nằm nhóm không bị ảnh hưởng.
-5. **PASS:** giải thích group scope chỉ trong JVM.
+1. Assign `group="ordersListeners"` to two listeners.
+2. Inject the `Collection<MessageListenerContainer>` group.
+3. Start and stop the group with callback and consumer-count verification.
+4. Verify a listener outside the group remains unaffected.
+5. **PASS:** explain why group scope applies only per JVM.
 
-### Lab G — Container tạo thủ công
+### Lab G — Manually Declared `@Bean` Container
 
-1. Tạo `@Bean SimpleMessageListenerContainer` có `setAutoStartup(false)`.
-2. Kiểm tra `ApplicationContext.getBean("invoiceListenerContainer")`.
-3. Kiểm tra registry annotation ID không chứa Bean container đó.
-4. Start/stop trực tiếp bean và quan sát broker.
-5. **PASS:** không nhầm quản lý `@Bean` với registry.
+1. Define `@Bean SimpleMessageListenerContainer` with `setAutoStartup(false)`.
+2. Look up `ApplicationContext.getBean("invoiceListenerContainer")`.
+3. Verify the annotation registry IDs do not include that bean container.
+4. Start/stop the bean directly and observe the broker.
+5. **PASS:** never confuse managing a `@Bean` container with the registry.
 
-### Lab H — Graceful stop với prefetch=5
+### Lab H — Graceful Stop with `prefetch=5`
 
-1. Publish 10 synthetic events với thời gian xử lý có latch.
-2. Start consumer MANUAL ACK, prefetch 5.
-3. Gọi `stop(callback)` khi một message đang xử lý và others prefetched.
-4. Cho handler commit, đợi callback, ghi business effect IDs.
-5. **PASS:** stop không nhận delivery mới sau completion, work đã nhận được xử lý/ACK hoặc recovery policy rõ.
+1. Publish 10 synthetic events gated by a processing latch.
+2. Start a MANUAL ACK consumer with prefetch 5.
+3. Call `stop(callback)` while one message is running and others are prefetched.
+4. Release the handler to commit, await callback, and record applied business IDs.
+5. **PASS:** no new deliveries after stop completes; in-flight work settles cleanly per policy.
 
-### Lab I — `forceStop=true` và requeue
+### Lab I — `forceStop=true` and Requeue
 
-1. Bật `setForceStop(true)` ở lab container.
-2. Có một message đang xử lý và một số messages prefetched chưa xử lý.
-3. Stop container, cho message đang xử lý finish.
-4. Start consumer dự phòng và quan sát prefetched messages bị requeue/redeliver.
-5. **PASS:** không double business side effects, hiểu khác graceful drain mặc định.
+1. Enable `setForceStop(true)` on a lab container.
+2. Have one message processing and several prefetched unprocessed.
+3. Stop the container and let the active message finish.
+4. Start a standby consumer and observe unprocessed prefetched messages requeue/redeliver.
+5. **PASS:** zero duplicate business side effects; understand contrast with default drain.
 
-### Lab J — Stop timeout và channel close
+### Lab J — Stop Timeout and Channel Close
 
-1. Dùng manual ACK listener với transaction synthetic chậm hơn `shutdownTimeout`.
-2. Đặt `forceCloseChannel=true` trong môi trường thử nghiệm.
-3. Gọi stop và ghi unacked/requeue/timeout.
-4. Khởi động consumer khác, xử lý redelivery bằng event ID.
-5. **PASS:** không khẳng định ACK chắc chắn đã đến nếu channel đóng.
+1. Use a manual ACK listener with a synthetic transaction slower than `shutdownTimeout`.
+2. Enable `forceCloseChannel=true` in the test environment.
+3. Trigger stop and log unacked/requeue/timeout behavior.
+4. Start another consumer and handle redeliveries idempotently by event ID.
+5. **PASS:** never assume an ACK arrived once a channel forcibly closes.
 
-### Lab K — ACK thất lạc sau DB commit
+### Lab K — Lost ACK After DB Commit
 
-1. Consumer ghi processed-event record và business effect cùng transaction.
-2. Sau commit, đóng connection/channel trước hoặc đúng lúc ACK.
-3. Cho event redeliver, đối chiếu unique ID và payload hash.
-4. ACK delivery mới, không lặp side effect.
-5. **PASS:** effectCount mỗi event là 1 dù delivery count có thể lớn hơn.
+1. Consumer writes processed-event record and business effect in one transaction.
+2. Immediately after commit, close the connection/channel before or during ACK.
+3. Let the event redeliver and verify matching unique ID and payload hash.
+4. ACK the new delivery without repeating side effects.
+5. **PASS:** business effect count per event is 1 even when delivery count > 1.
 
-### Lab L — AUTO, MANUAL và NONE ACK
+### Lab L — AUTO, MANUAL, and NONE ACK
 
-1. Thử ba listener factory/queues riêng biệt trong lab.
-2. Đưa một event vào mỗi queue.
-3. Mô phỏng handler exception/process crash theo từng mode.
-4. Kiểm tra broker redelivery/ACK/DLX cùng error handler.
-5. **PASS:** phân biệt Spring AUTO với AMQP autoack/NONE, không dùng NONE cho critical work.
+1. Run three separate lab factories/queues.
+2. Send one event to each queue.
+3. Simulate handler exceptions/process crashes in each mode.
+4. Inspect broker redelivery/ACK/DLX behavior alongside error handlers.
+5. **PASS:** distinguish Spring AUTO from AMQP autoack/NONE; never use NONE for critical data.
 
-### Lab M — Stop từ idle event không block consumer thread
+### Lab M — Stopping from Idle Event Without Blocking Consumer Threads
 
-1. Cấu hình `idleEventInterval`, listener nhận `ListenerContainerIdleEvent`.
-2. Trong event handler chỉ đẩy request pause tới supervisor executor.
-3. Xác nhận stop callback và không có deadlock/timeout do gọi stop trên callback thread.
-4. **PASS:** idle event là tín hiệu không có delivery, không tự là bằng chứng queue rỗng.
+1. Configure `idleEventInterval` and listen for `ListenerContainerIdleEvent`.
+2. From the event listener, only dispatch pause requests to a supervisor executor.
+3. Confirm stop callback completes with zero deadlocks/timeouts on callback threads.
+4. **PASS:** idle events reflect delivery inactivity, not proof of an empty queue.
 
-### Lab N — Lệnh start và stop đến gần nhau
+### Lab N — Back-to-Back Start and Stop Commands
 
-1. Start listener, làm handler xử lý một event trong 2–5 giây bằng latch.
-2. Gửi `pause` rồi ngay lập tức `resume`.
-3. Controller phải từ chối hoặc queue lệnh resume chờ STOPPED, không chạy đồng thời.
-4. Ghi operation IDs, desired/actual state timeline.
-5. **PASS:** không có trạng thái STOPPING→RUNNING không kiểm soát.
+1. Start listener and hold a handler for 2–5 seconds via latch.
+2. Issue `pause` followed immediately by `resume`.
+3. Controller must reject or queue resume until STOPPED, never executing concurrently.
+4. Log operation IDs and desired/actual timelines.
+5. **PASS:** no uncontrolled STOPPING→RUNNING transition.
 
-### Lab O — Pause cả fleet hai pods
+### Lab O — Fleet-Wide Pause Across Two Pods
 
-1. Deploy hai pods nhận cùng queue synthetic.
-2. Gửi desired `PAUSED` tới cả hai; đợi stop completion từ từng pod.
-3. Kiểm tra RabbitMQ queue consumers giảm về 0 (nếu không còn service khác).
-4. Publish thêm synthetic events, đo backlog tăng.
-5. Resume từng pod, đếm business terminal IDs.
-6. **PASS:** pause là global thật, không chỉ pod được gọi REST endpoint.
+1. Deploy two pods consuming the same synthetic queue.
+2. Push desired `PAUSED` to both and await stop completion from each.
+3. Confirm RabbitMQ queue consumers drop to 0 (no other services consuming).
+4. Publish more synthetic events and watch backlog grow.
+5. Resume each pod and verify terminal business IDs match source events.
+6. **PASS:** true global pause across the fleet, not just whichever pod handled the REST call.
 
-### Lab P — Pod mới không phá lệnh pause
+### Lab P — New Pod Booting Does Not Break Pause
 
-1. Giữ desired state trong control plane là PAUSED.
-2. Scale deployment từ 2 lên 3 pods hoặc restart một pod.
-3. Đảm bảo startup gate nhận desired state trước khi listener được start.
-4. Kiểm tra broker không có consumer mới từ pod vừa khởi động.
-5. **PASS:** auto-startup không phá maintenance window.
+1. Keep control plane desired state at PAUSED.
+2. Scale deployment from 2 to 3 pods or restart a pod.
+3. Ensure the startup gate reads desired state before starting listeners.
+4. Confirm the broker sees zero new consumers from the newly booted pod.
+5. **PASS:** auto-startup never violates a maintenance window.
 
-### Lab Q — Single Active Consumer handoff
+### Lab Q — Single Active Consumer Handoff
 
-1. Tạo queue SAC đúng broker policy/arguments trong lab.
-2. Start hai consumer containers, quan sát active/standby.
-3. Dừng active container có `forceStop=true`.
-4. Quan sát standby nhận quyền và events có thể redeliver.
-5. **PASS:** không coi SAC là mutex cho side effects, có dedup/ordering guard.
+1. Create an SAC queue with proper broker policy/arguments in the lab.
+2. Start two consumer containers and observe active vs. standby.
+3. Stop the active container with `forceStop=true`.
+4. Observe standby promotion and potential redeliveries.
+5. **PASS:** never treat SAC as a mutex for side effects; enforce dedup/ordering guards.
 
-### Lab R — Quorum queue thiếu majority
+### Lab R — Quorum Queue Losing Majority
 
-1. Dùng cluster RabbitMQ lab ba members và quorum queue synthetic.
-2. Dừng một node trên lab theo runbook, quan sát queue/consumer recovery.
-3. Kiểm tra listener có thể `isRunning()` mà broker queue đang unavailable/recovering.
-4. Khôi phục quorum, xác minh consumer đăng ký lại và backlog được xử lý.
-5. **PASS:** không gán `isRunning=true` là chứng cứ quorum healthy.
+1. Use a 3-node lab RabbitMQ cluster and a synthetic quorum queue.
+2. Stop one node per lab runbook and watch queue/consumer recovery.
+3. Observe that listeners can still report `isRunning()` while the queue is unavailable/recovering.
+4. Restore quorum and confirm consumers re-register and drain backlog.
+5. **PASS:** never treat `isRunning=true` as proof of quorum health.
 
-### Lab S — Rolling deployment trên Kubernetes
+### Lab S — Rolling Deployment on Kubernetes
 
-1. Deploy nhiều pods, queue durable, producer synthetic và DB ledger.
-2. Pin `terminationGracePeriodSeconds`, Spring lifecycle timeout và container `shutdownTimeout` phù hợp.
-3. Roll từng pod và ghi SIGTERM, stop callback, broker consumer tags/connection changes.
-4. Đối soát events/side effects sau rollout.
-5. **PASS:** không có lost business obligation, có thể có redelivery nhưng no duplicate effects.
+1. Deploy multiple pods with durable queues, synthetic producer, and DB ledger.
+2. Align `terminationGracePeriodSeconds`, Spring lifecycle timeout, and container `shutdownTimeout`.
+3. Roll pods one by one and record SIGTERM, stop callbacks, and broker consumer/connection churn.
+4. Reconcile events and side effects post-rollout.
+5. **PASS:** zero lost business obligations; redeliveries possible yet zero duplicate effects.
 
-### Lab T — TTL/overflow trong maintenance dài
+### Lab T — TTL/Overflow During Prolonged Maintenance
 
-1. Tạo queue synthetic có TTL/overflow policy trong lab và DLX.
-2. Pause toàn bộ consumers trong khoảng được phép để tạo backlog.
-3. Quan sát ready, expired/dead-lettered, disk usage và DLQ.
-4. Resume, đối soát event IDs nguồn với business/DLQ outcomes.
-5. **PASS:** không kết luận “pause là giữ mãi message” khi broker retention khác.
+1. Create a synthetic queue with TTL/overflow policy and DLX in the lab.
+2. Pause all consumers long enough to trigger backlog expiration/overflow.
+3. Observe ready counts, expired/dead-lettered counts, disk usage, and DLQ.
+4. Resume and reconcile source event IDs against business and DLQ outcomes.
+5. **PASS:** never assume "pause holds messages forever" when broker retention says otherwise.
 
-### Lab U — Poison message + circuit breaker pause
+### Lab U — Poison Message + Circuit Breaker Pause
 
-1. Tạo một event invalid schema và một batch valid.
-2. Thiết kế policy permanent error → DLQ, transient DB failure → bounded retry/pause.
-3. Quan sát không có vòng lặp requeue nóng.
-4. Resume khi DB healthy và xử lý valid events.
-5. **PASS:** không dùng `stop()` thay cho DLX/retry classification.
+1. Inject one schema-invalid event and one valid batch.
+2. Enforce permanent errors → DLQ, transient DB failures → bounded retry/pause.
+3. Confirm zero hot requeue loops.
+4. Resume when DB recovers and process valid events.
+5. **PASS:** never use `stop()` as a replacement for DLX/retry classification.
 
-### Lab V — Endpoint quản trị có auth và audit
+### Lab V — Authenticated and Audited Management Endpoint
 
-1. Tạo management API chỉ trong môi trường thử, yêu cầu operator role/scope.
-2. Kiểm tra anonymous request → 401, user không có quyền → 403.
-3. User hợp lệ gửi pause với reason/operation ID; API trả 202 khi nhận.
-4. Poll status đến STOPPED, ghi audit và broker consumer count.
-5. **PASS:** không public endpoint, không trả “completed” trước khi stop thật.
+1. Build a test-only management API requiring an operator role/scope.
+2. Verify anonymous requests → 401, unauthorized users → 403.
+3. Authorized user sends pause with reason/operation ID; API returns 202 on acceptance.
+4. Poll status until STOPPED, logging audit trails and broker consumer counts.
+5. **PASS:** non-public endpoint; never report "completed" before stop actually finishes.
 
-### Lab W — Readiness khác listener state
+### Lab W — Readiness Separate from Listener State
 
-1. App có HTTP API ghi outbox bền vững và một consumer projection.
-2. Pause consumer, vẫn cho HTTP request commit outbox.
-3. Thử readiness policy có và không phụ thuộc consumer state.
-4. Đánh giá business SLO, không thiết kế Kubernetes liveness theo RabbitMQ availability.
-5. **PASS:** readiness biểu diễn đúng khả năng phục vụ của ứng dụng.
+1. App exposes an HTTP API writing a durable outbox alongside a projection consumer.
+2. Pause the consumer while allowing HTTP requests to continue committing outbox rows.
+3. Test readiness policies both coupled to and decoupled from consumer state.
+4. Evaluate business SLOs; never tie Kubernetes liveness to RabbitMQ availability.
+5. **PASS:** readiness accurately reflects the application's service contract.
 
-### Lab X — Tổng hợp một runbook
+### Lab X — Assembling a Complete Runbook
 
-Tạo tài liệu chạy thử gồm: `listenerId`, deployment/cluster/vhost, desired/actual states, event IDs, prefetch/concurrency, stop duration, redelivery, DLQ, backlog age, timeout, người phê duyệt và rollback. Trình diễn một lượt pause/resume có ít nhất hai pods, đợi broker consumer count đúng và reconcile business ledger.
+Produce a test runbook covering: `listenerId`, deployment/cluster/vhost, desired/actual states, event IDs, prefetch/concurrency, stop duration, redeliveries, DLQ, backlog age, timeouts, approver, and rollback. Execute a pause/resume cycle across at least two pods, confirm broker consumer counts match, and reconcile the business ledger.
 
-**PASS:** đội khác có thể lặp lại theo hướng dẫn mà **không cần dừng RabbitMQ broker hoặc xóa queue**, và phân biệt “đã nhận lệnh” với “listener dừng thật”.
+**PASS:** another team can repeat the procedure **without stopping the RabbitMQ broker or deleting queues**, clearly separating "command accepted" from "listeners actually stopped."
 
-## 37. Mẫu báo cáo kết quả start/pause/stop
+## 37. Start/Pause/Stop Result Report Template
 
 ```text
 RUN_ID:                   <uuid>
@@ -2087,116 +2087,116 @@ RESULT:                   PASS | FAIL | INCONCLUSIVE
 EVIDENCE:                 <logs, DB, broker metrics, operation IDs>
 ```
 
-Các giá trị trong ví dụ chỉ là **template đo lường**, không phải số liệu của một cluster đã chạy. Một run chỉ PASS khi event source/outcome có thể đối soát, listener scope thực sự dừng, data safety được duy trì và trở lại hoạt động theo SLO. Nếu không biết còn consumer nào ở pod khác, hãy ghi **INCONCLUSIVE** thay vì suy đoán toàn queue đã pause.
+Values above are a **measurement template**, not data from an actual run. A run earns PASS only when source/outcome events reconcile, the target listener scope actually stopped, data safety held, and recovery met SLOs. If you cannot verify whether consumers exist on other pods, record **INCONCLUSIVE** instead of guessing the whole queue paused.
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-Check Questions
 
-1. `@RabbitListener` là listener container hay chỉ khai báo một listener endpoint?
-2. Vì sao Spring AMQP không yêu cầu viết vòng `basicConsume` thủ công cho mỗi method listener?
-3. `RabbitListenerContainerFactory` có phải listener container đang chạy không?
-4. `RabbitListenerEndpointRegistry` quản lý loại containers nào?
-5. Vì sao `@RabbitListener(id="orders-projection")` nên có ID rõ ràng thay vì để Spring tự sinh?
-6. Listener ID và broker consumer tag khác nhau ở điểm nào?
-7. `getListenerContainer(id)` trả `null` có chắc RabbitMQ broker down không?
-8. Container `@Bean SimpleMessageListenerContainer` có tự xuất hiện trong registry như annotation listener không?
-9. `spring.rabbitmq.listener.simple.auto-startup=false` có áp dụng cho DirectRabbitListenerContainerFactory không?
-10. `@RabbitListener(autoStartup="false")` có nhận Java boolean `false` hay String?
-11. `@RabbitListener(autoStartup="${app.listeners.orders.enabled:false}")` lấy giá trị ở đâu?
-12. Khi container registered nhưng autoStartup=false, queue có thể giữ messages đã publish không?
-13. `SmartLifecycle` quyết định start/stop theo phase ra sao?
-14. Phase nhỏ start sớm hay muộn; stop sớm hay muộn?
-15. Tại sao không nên dùng `@PostConstruct` gọi trực tiếp mọi listener.start()?
-16. `ApplicationReadyEvent` có thay thế được DB/schema prerequisite checks không?
-17. Khi prerequisite false ở một lần check, cần cơ chế nào để listener có thể start sau này?
-18. `registry.start()` khác `registry.getListenerContainer(id).start()` thế nào?
-19. `registry.stop()` sẽ dừng tất cả consumers của cả cluster RabbitMQ không?
-20. `group` trong `@RabbitListener` giúp điều phối phạm vi nào?
-21. Stop một pod trong deployment có bốn pods có thể xem như pause toàn queue không?
-22. Vì sao cần xác minh broker consumer count sau `stop(callback)`?
-23. `isRunning()==true` chứng minh có active consumer thực sự trên broker chưa?
-24. Nếu `desired=PAUSED` mà supervisor thấy `isRunning()==false`, có nên gọi start không?
-25. Vì sao lệnh pause phải lưu desired state đủ bền cho pod restart?
-26. “Pause” trong runbook này dùng API nào của Spring AMQP?
-27. Có nên copy `container.pause()/resume()` của Spring Kafka vào Spring RabbitMQ không?
-28. Container stop có tự pause publisher và ngăn message vào queue không?
-29. `stop()` mặc định làm gì với prefetched messages?
-30. Tại sao `stop()` không có nghĩa mọi message đang unacked đã được ACK?
-31. `forceStop=true` thay đổi hành vi prefetched messages thế nào?
-32. Vì sao `forceStop` có thể hữu ích với Single Active Consumer?
-33. `forceStop` có tự rollback DB transaction của record đang xử lý không?
-34. `shutdownTimeout` khác `spring.rabbitmq.connection-timeout` thế nào?
-35. Nếu `shutdownTimeout` hết và `forceCloseChannel=true`, broker có thể làm gì với unacked deliveries?
-36. Vì sao message có thể redeliver sau khi consumer đã commit DB?
-37. Trong MANUAL ACK, nên gọi `basicAck` trước hay sau DB commit?
-38. Vì sao không nên đặt `basicAck` vào cùng catch với DB rồi gửi `basicNack` khi ACK lỗi?
-39. `AcknowledgeMode.AUTO` của Spring có giống AMQP `autoAck=true` không?
-40. `AcknowledgeMode.NONE` nguy hiểm thế nào với critical messages khi app crash?
-41. Vì sao phải có processed-event ledger với unique eventId?
-42. Stop trong consumer callback thread có thể gây vấn đề gì?
-43. `ListenerContainerIdleEvent` có chứng minh queue không còn messages không?
-44. Event idle nên gọi `stop()` trực tiếp trên event thread hay chuyển cho supervisor?
-45. SMLC và DMLC khác nhau về concurrency và dispatcher ở đâu?
-46. `spring.rabbitmq.listener.direct.consumers-per-queue` có giống `simple.max-concurrency` không?
-47. Với prefetch=10, concurrency=4 và 6 pods, có thể có khoảng bao nhiêu unacked deliveries?
-48. Nếu giảm concurrency về 0 được phép trong một release, có nên dùng thay `stop()` như quy tắc phổ quát không?
-49. K8s readiness=false có tự stop `@RabbitListener` không?
-50. `server.shutdown=graceful` có tự chứng minh Spring AMQP listeners đã drain không?
-51. `spring.lifecycle.timeout-per-shutdown-phase` cần được cân đối với các timeout nào?
-52. Vì sao `terminationGracePeriodSeconds` phải lớn hơn thời gian worst-case commit/ACK?
-53. `preStop sleep` có thể thay thế quy trình stop container không?
-54. Nếu RabbitMQ broker outage, tại sao không nên buộc liveness probe của mọi pod phụ thuộc rabbit health?
-55. SAC chỉ có một active consumer có tạo distributed lock cho external payment side effects không?
-56. Khi active SAC dừng, standby consumer có thể nhận quyền ngay cả khi operator muốn “pause” không?
-57. Tại sao một operator API cần allowlist ID, xác thực, audit và operation ID?
-58. Khi API trả 202 Accepted cho pause, liệu đã có thể bắt đầu DB migration ngay không?
-59. Nếu operator A gửi pause còn B gửi resume, cần giải quyết race ra sao?
-60. Một container STOPPED có bảo đảm các async tasks do handler tự tạo đã hoàn tất không?
-61. Điều gì xảy ra với message TTL/max-length khi listener paused lâu?
-62. Nếu 1.500 events/s và pause 15 phút, có khoảng bao nhiêu events mới chờ xử lý?
-63. Vì sao có thể `messages_ready=0` nhưng còn business work chưa hoàn tất?
-64. Trong Testcontainers start-stop-resume, tại sao cần chờ stop callback và không chỉ sleep?
-65. Một integration test một pod có đủ chứng minh global pause trên fleet nhiều pods không?
-66. Tại sao `getListenerContainerIds()` giúp phát hiện lỗi khi refactor annotations?
-67. Queue bị delete/redeclare giữa pause/resume ảnh hưởng start như thế nào?
-68. `defaultRequeueRejected=false` có tự tạo DLX/DLQ không?
-69. Khi consumer lỗi DB tạm, tại sao ném exception/requeue nóng không phải retry policy tốt?
-70. Khi nào một runbook nên kết luận **INCONCLUSIVE** thay vì PASS?
+1. Is `@RabbitListener` itself a listener container, or does it declare a listener endpoint?
+2. Why doesn't Spring AMQP require writing manual `basicConsume` loops for every listener method?
+3. Is `RabbitListenerContainerFactory` an actively running listener container?
+4. Which kind of containers does `RabbitListenerEndpointRegistry` manage?
+5. Why should `@RabbitListener(id="orders-projection")` use an explicit ID rather than relying on Spring auto-generation?
+6. How do a listener ID and a broker consumer tag differ?
+7. If `getListenerContainer(id)` returns `null`, does that mean the RabbitMQ broker is down?
+8. Does a `@Bean SimpleMessageListenerContainer` automatically appear in the registry like an annotated listener?
+9. Does `spring.rabbitmq.listener.simple.auto-startup=false` apply to `DirectRabbitListenerContainerFactory`?
+10. Does `@RabbitListener(autoStartup="false")` accept a Java boolean `false` or a String?
+11. Where does `@RabbitListener(autoStartup="${app.listeners.orders.enabled:false}")` resolve its value from?
+12. When a container is registered with `autoStartup=false`, can the queue still hold published messages?
+13. How does `SmartLifecycle` sequence start and stop operations by phase?
+14. Does a lower phase start earlier or later; does it stop earlier or later?
+15. Why shouldn't you use `@PostConstruct` to directly invoke `listener.start()` on all listeners?
+16. Can `ApplicationReadyEvent` replace DB/schema prerequisite checks?
+17. When a prerequisite returns false on the initial check, what mechanism allows starting later?
+18. How does `registry.start()` differ from `registry.getListenerContainer(id).start()`?
+19. Does `registry.stop()` stop every consumer across the entire RabbitMQ cluster?
+20. What scope does `group` on `@RabbitListener` coordinate?
+21. Does stopping one pod in a four-pod deployment pause the whole queue?
+22. Why must you verify broker consumer counts after `stop(callback)`?
+23. Does `isRunning()==true` prove an active consumer exists on the broker?
+24. If `desired=PAUSED` and a supervisor sees `isRunning()==false`, should it call start?
+25. Why must pause commands persist desired state durably across pod restarts?
+26. Which Spring AMQP API implements "pause" in this runbook?
+27. Should you copy Spring Kafka's `container.pause()/resume()` into Spring RabbitMQ?
+28. Does stopping a container automatically pause publishers or stop messages from entering the queue?
+29. What does default `stop()` do with prefetched messages?
+30. Why doesn't `stop()` mean every unacked message has already been ACKed?
+31. How does `forceStop=true` alter handling of prefetched messages?
+32. Why can `forceStop` be helpful with Single Active Consumer?
+33. Does `forceStop` automatically roll back the DB transaction of the currently executing record?
+34. How does `shutdownTimeout` differ from `spring.rabbitmq.connection-timeout`?
+35. If `shutdownTimeout` expires and `forceCloseChannel=true`, what can the broker do with unacked deliveries?
+36. Why can a message redeliver after the consumer already committed to the DB?
+37. In MANUAL ACK, should `basicAck` run before or after the DB commit?
+38. Why shouldn't `basicAck` sit inside the DB `try/catch` paired with `basicNack` if ACK fails?
+39. Is Spring's `AcknowledgeMode.AUTO` equivalent to AMQP `autoAck=true`?
+40. How is `AcknowledgeMode.NONE` dangerous for critical messages on app crashes?
+41. Why is a processed-event ledger with a unique `eventId` required?
+42. What problem can calling stop on a consumer callback thread cause?
+43. Does `ListenerContainerIdleEvent` prove a queue has zero messages?
+44. Should an idle event handler call `stop()` directly on the event thread or hand off to a supervisor?
+45. How do SMLC and DMLC differ in concurrency and dispatching?
+46. Is `spring.rabbitmq.listener.direct.consumers-per-queue` the same as `simple.max-concurrency`?
+47. With prefetch=10, concurrency=4, and 6 pods, roughly how many unacked deliveries can exist?
+48. Even if setting concurrency to 0 were permitted in a release, should it replace `stop()` as a general rule?
+49. Does Kubernetes `readiness=false` automatically stop `@RabbitListener`s?
+50. Does `server.shutdown=graceful` guarantee Spring AMQP listeners finished draining?
+51. Which timeouts must `spring.lifecycle.timeout-per-shutdown-phase` be balanced against?
+52. Why must `terminationGracePeriodSeconds` exceed worst-case commit/ACK time?
+53. Can a `preStop sleep` replace container stop procedures?
+54. During a RabbitMQ outage, why shouldn't every pod's liveness probe depend on rabbit health?
+55. Does SAC having one active consumer act as a distributed lock for external payment side effects?
+56. When the active SAC stops, can a standby consumer take over even if an operator wanted a "pause"?
+57. Why does an operator API require an ID allowlist, auth, auditing, and operation IDs?
+58. Once an API returns 202 Accepted for pause, is it safe to start the DB migration immediately?
+59. If operator A sends pause and B sends resume, how should the race be resolved?
+60. Does a STOPPED container guarantee async tasks spawned by the handler have completed?
+61. What happens to message TTL/max-length during a long listener pause?
+62. At 1,500 events/s paused for 15 minutes, roughly how many new events await processing?
+63. Why can `messages_ready=0` occur while business work is still unfinished?
+64. In Testcontainers start-stop-resume tests, why wait on stop callbacks instead of sleeping?
+65. Is a single-pod integration test enough to prove global pause across a multi-pod fleet?
+66. How does `getListenerContainerIds()` help catch annotation refactoring mistakes?
+67. How does deleting/redeclaring a queue between pause and resume affect starting?
+68. Does `defaultRequeueRejected=false` create a DLX/DLQ automatically?
+69. When consumers hit transient DB errors, why is throwing/hot-requeuing a poor retry policy?
+70. When should a runbook conclude **INCONCLUSIVE** instead of PASS?
 
-## 39. Tài liệu tham khảo chính thức
+## 39. Official References
 
-- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): registry, lấy container theo ID, quản lý nhóm, semantics dừng mặc định và `forceStop`.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `autoStartup`, `phase`, `shutdownTimeout`, `forceCloseChannel`, `forceStop`, prefetch, concurrency và recovery.
-- [Spring AMQP — Asynchronous Consumer / Message Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): SMLC/DMLC, connection, channel, lifecycle của các async consumers.
-- [Spring AMQP — Enabling Annotation-Driven Listeners](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@RabbitListener.id`, `autoStartup`, `ackMode`, `concurrency`, container factories.
-- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): tradeoffs giữa `SimpleMessageListenerContainer` và `DirectMessageListenerContainer`.
-- [Spring AMQP — Using Container Factories](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/using-container-factories.html): container factories, programmatic endpoints và standalone containers.
-- [Spring AMQP — Detecting Idle Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/idle-containers.html): `ListenerContainerIdleEvent`, `idleEventInterval` và vì sao không stop trên listener thread.
-- [Spring AMQP — Asynchronous Listener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): async listener completion/ACK semantics, tránh fire-and-forget.
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): SMLC adaptive concurrency vs DMLC consumersPerQueue.
+- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): registry, lookup by ID, group management, default stop semantics, and `forceStop`.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `autoStartup`, `phase`, `shutdownTimeout`, `forceCloseChannel`, `forceStop`, prefetch, concurrency, and recovery.
+- [Spring AMQP — Asynchronous Consumer / Message Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): SMLC/DMLC, connections, channels, and async consumer lifecycles.
+- [Spring AMQP — Enabling Annotation-Driven Listeners](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@RabbitListener.id`, `autoStartup`, `ackMode`, `concurrency`, and container factories.
+- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): trade-offs between `SimpleMessageListenerContainer` and `DirectMessageListenerContainer`.
+- [Spring AMQP — Using Container Factories](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/using-container-factories.html): container factories, programmatic endpoints, and standalone containers.
+- [Spring AMQP — Detecting Idle Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/idle-containers.html): `ListenerContainerIdleEvent`, `idleEventInterval`, and why not to stop on the listener thread.
+- [Spring AMQP — Asynchronous Listener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): async listener completion/ACK semantics, avoiding fire-and-forget.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): SMLC adaptive concurrency vs. DMLC `consumersPerQueue`.
 - [Spring AMQP — RabbitTemplate and Message Consumers](https://docs.spring.io/spring-amqp/reference/amqp/template.html): AMQP client and sending/receiving contexts.
-- [Spring Boot — AMQP Support](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): Boot listener auto-configuration, `RabbitListenerContainerFactory` và properties.
+- [Spring Boot — AMQP Support](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): Boot listener auto-configuration, `RabbitListenerContainerFactory`, and properties.
 - [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.listener.simple.auto-startup`, `direct.auto-startup`, prefetch/concurrency.
-- [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): `server.shutdown` và `spring.lifecycle.timeout-per-shutdown-phase`.
-- [Spring Boot — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes): liveness/readiness, business-specific health.
+- [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): `server.shutdown` and `spring.lifecycle.timeout-per-shutdown-phase`.
+- [Spring Boot — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes): liveness/readiness and business-specific health.
 - [Spring Framework — SmartLifecycle API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/SmartLifecycle.html): auto startup, phase order, `stop(Runnable)`.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): scope delivery tags, ACK/NACK, redelivery và channel close.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer registration, cancel, priorities và single active consumers.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tag scope, ACK/NACK, redelivery, and channel close.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer registration, cancel, priorities, and single active consumers.
 - [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable/exclusive/auto-delete queues, queue lifecycle, ready/unacked.
 - [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): availability, membership, delivery limit, dead-lettering.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): TTL/poison/retry route và dead-letter risk.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): TTL/poison/retry routes and dead-letter risks.
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): consumers, ready/unacked, alerts, Management/Prometheus.
-- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): ephemeral RabbitMQ container cho integration tests.
+- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): ephemeral RabbitMQ containers for integration tests.
 
-Các tài liệu trên có thể cập nhật theo Spring AMQP/Spring Boot release. Khi copy ví dụ, ghi lại exact dependency versions và **kiểm tra API thực tế** trước khi triển khai. Bài này giải thích Spring AMQP **AMQP 0-9-1 container lifecycle**; không suy những API đặc thù của Kafka/Streams/AMQP 1.0 cũng tồn tại ở đây.
+These references may evolve across Spring AMQP and Spring Boot releases. When copying examples, pin exact dependency versions and **verify real APIs** before deployment. This lesson explains Spring AMQP **AMQP 0-9-1 container lifecycles**; do not assume Kafka, Streams, or AMQP 1.0 APIs carry over unchanged.
 
-## 40. Ghi nhớ
+## 40. Takeaway
 
-**Listener container là đơn vị lifecycle để quản lý việc nhận RabbitMQ messages trong Spring AMQP.** `@RabbitListener` tạo endpoint; `RabbitListenerContainerFactory` tạo container, `RabbitListenerEndpointRegistry` cho phép lấy container theo `id`; `SmartLifecycle` quyết định tự start, thứ tự phase và start/stop. Muốn khởi động có điều kiện, đặt `autoStartup=false` ở đúng factory/annotation và gọi `start()` sau khi các dependency đã thực sự sẵn sàng.
+**A listener container is the lifecycle unit managing RabbitMQ message consumption in Spring AMQP.** `@RabbitListener` declares endpoints, `RabbitListenerContainerFactory` builds containers, `RabbitListenerEndpointRegistry` looks up containers by `id`, and `SmartLifecycle` governs auto-startup, phase order, and start/stop. For conditional startup, set `autoStartup=false` on the appropriate factory/annotation and call `start()` once dependencies are genuinely ready.
 
-**Tạm dừng tiêu thụ an toàn thường là `stop()` rồi `start()`**, không phải sleep trong handler, giảm concurrency về 0 hay copy `pause()/resume()` từ Spring Kafka. Dừng mặc định có thể xử lý các messages prefetched; `forceStop=true` ưu tiên handoff/requeue prefetched chưa xử lý. `shutdownTimeout` và `forceCloseChannel` xác định chuyện gì xảy ra khi handler không thể hoàn tất trong thời gian shutdown. Dù dừng “gracefully”, ACK vẫn có thể thất lạc và message được giao lại.
+**Safe consumption pausing typically uses `stop()` followed by `start()`**—never sleeping in handlers, setting concurrency to 0, or copying `pause()/resume()` from Spring Kafka. Default stopping processes prefetched messages; `forceStop=true` prioritizes handoff by requeuing unprocessed prefetched messages. `shutdownTimeout` and `forceCloseChannel` govern what happens when handlers cannot finish within shutdown windows. Even during a "graceful" stop, ACKs can be lost and messages redelivered.
 
-**Độ tin cậy nghiệp vụ nằm ở ranh giới DB commit → ACK.** Listener MANUAL ACK cần commit transaction/idempotent no-op trước khi ACK delivery tag hiện tại; khi ACK mất, consumer mới phải an toàn trước redelivery. Không coi `isRunning()` là broker consumer health, không coi queue depth là số business effects còn thiếu, không nhầm stop một pod với pause toàn fleet. TTL/overflow, DLX/retry và backlog capacity vẫn hoạt động khi consumer stopped.
+**Business reliability lives at the DB commit → ACK boundary.** MANUAL ACK listeners must commit transactions/idempotent no-ops before ACKing the current delivery tag; when ACKs are lost, fresh consumers must safely absorb redeliveries. Never treat `isRunning()` as broker consumer health, never equate queue depth with pending business effects, and never confuse stopping one pod with pausing an entire fleet. TTL/overflow, DLX/retries, and backlog capacity keep operating while consumers are stopped.
 
-**Vận hành production đòi điều phối theo desired state, phạm vi và bằng chứng.** Cho phép pause/resume qua control plane có auth/audit, tránh race start khi STOPPING, đồng bộ nhiều pods, quan sát broker consumer count, in-flight commits và stop callbacks. Khi Kubernetes shutdown, cân đối Spring lifecycle timeout, container drain và SIGTERM grace; khi resume, kiểm tra dependencies, tăng consumers từng bước và đối soát event IDs.
+**Production operations require coordination across desired state, scope, and evidence.** Expose pause/resume only through authenticated/audited control planes, serialize races between start and STOPPING, synchronize across pods, and monitor broker consumer counts, in-flight commits, and stop callbacks. During Kubernetes shutdowns, align Spring lifecycle timeouts, container drains, and SIGTERM grace periods; on resume, verify dependencies, ramp consumers incrementally, and reconcile event IDs.
 
-Chỉ kết luận listener lifecycle **an toàn** khi đã chứng minh cả bốn điều: **stop đúng scope**, **không có work đã commit nguồn bị mất ngoài khả năng khôi phục**, **không có duplicate business side effects**, và **resume xử lý backlog trong SLO**. Một lệnh `stop()` trả về hay một metric `isRunning=false` riêng lẻ chưa đủ để tuyên bố các điều đó.
+Declare a listener lifecycle **safe** only after proving all four conditions: **the right scope stopped**, **no committed source work was lost beyond recovery**, **zero duplicate business side effects occurred**, and **resuming drained backlog within SLOs**. A returning `stop()` call or a lone `isRunning=false` metric is never sufficient proof on its own.

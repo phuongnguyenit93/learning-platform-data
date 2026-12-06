@@ -1,26 +1,26 @@
-# Kết xuất nội dung khởi tạo bằng templatefile có kiểm soát
+# Rendering Initialization Content with Controlled `templatefile`
 
-## Vì sao nên tách nội dung khởi tạo khỏi HCL?
+## Why Separate Initialization Content from HCL?
 
-Khi tạo máy ảo hoặc node ứng dụng, Terraform thường phải truyền thêm dữ liệu khởi tạo như cloud-init, shell script, cấu hình dịch vụ hoặc PowerShell cho Windows. Nếu nhúng toàn bộ nội dung nhiều dòng vào thuộc tính `user_data` hoặc một biểu thức HCL dài, cấu hình sẽ khó đọc, khó review và khó tái sử dụng. Ký tự nội suy của Terraform cũng dễ xung đột với cú pháp shell, YAML hoặc file cấu hình đích.
+When creating virtual machines or application nodes, Terraform often needs to pass initialization data such as cloud-init, shell scripts, service configurations, or PowerShell scripts for Windows. Embedding all multi-line content directly inside a `user_data` attribute or a long HCL expression makes configurations hard to read, review, and reuse. Terraform's interpolation characters also easily conflict with shell, YAML, or target configuration file syntax.
 
-Hàm `templatefile` cho phép giữ nội dung mẫu trong file riêng, truyền vào một object chứa các biến cần thiết rồi kết xuất thành chuỗi. Cách làm này tách phần điều khiển hạ tầng khỏi nội dung bootstrap của máy, giúp review thay đổi rõ hơn và kiểm tra đầu ra trước khi apply.
+The `templatefile` function lets you keep template content in a separate file, pass in an object containing the required variables, and render it into a string. This approach separates infrastructure control logic from machine bootstrap content, making changes clearer to review and allowing outputs to be inspected before applying.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, việc khởi tạo máy cần có hợp đồng input rõ ràng, đường dẫn template ổn định, cách escape đúng ngôn ngữ đích và kiểm soát dữ liệu nhạy cảm. Một template có thể render thành cú pháp hợp lệ nhưng vẫn tạo lệnh nguy hiểm hoặc cấu hình sai nếu dữ liệu đầu vào không được xác thực và encode phù hợp.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, machine initialization requires a clear input contract, stable template paths, proper escaping for the target language, and control over sensitive data. A template can render to syntactically valid output and still produce dangerous commands or misconfigurations if inputs are not properly validated and encoded.
 
-## Cách hoạt động của templatefile
+## How `templatefile` Works
 
-Cú pháp tổng quát:
+General syntax:
 
 ```hcl
 templatefile(path, vars)
 ```
 
-- `path` là đường dẫn tới file template UTF-8 có sẵn trong filesystem tại thời điểm Terraform bắt đầu chạy.
-- `vars` là object/map chứa các giá trị được truyền cho template. Mỗi key trở thành tên biến có thể tham chiếu trong nội dung template.
-- Kết quả trả về là một chuỗi đã được render; Terraform có thể truyền chuỗi này vào `user_data`, `local_file` hoặc thuộc tính resource phù hợp.
+- `path` is the path to a UTF-8 template file present on the filesystem when Terraform starts running.
+- `vars` is an object/map containing values passed to the template. Each key becomes a variable name referenceable inside the template.
+- The return value is a rendered string; Terraform can pass this string into `user_data`, `local_file`, or an appropriate resource attribute.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -32,11 +32,11 @@ locals {
 }
 ```
 
-File `templates/startup.sh.tftpl` có thể dùng `${app_name}`, `${environment}` và `${listen_port}`. Những tên này chỉ tồn tại trong phạm vi template vì đã được truyền qua object `vars`; template không tự truy cập trực tiếp `var.*`, `local.*` hoặc biến bên ngoài object đó.
+The file `templates/startup.sh.tftpl` can reference `${app_name}`, `${environment}`, and `${listen_port}`. These names exist only within the template scope because they were passed through the `vars` object; templates cannot directly access `var.*`, `local.*`, or variables outside that object.
 
-### Đường dẫn và thời điểm đọc template
+### Template Path and Read Timing
 
-Với template nằm cùng module, ưu tiên `${path.module}`:
+For templates located alongside the module, prefer `${path.module}`:
 
 ```hcl
 templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
@@ -44,11 +44,11 @@ templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
 })
 ```
 
-`path.module` trỏ tới thư mục của module chứa biểu thức. Điều này giúp module hoạt động khi được gọi từ root module hoặc tái sử dụng ở nhiều vị trí. Tránh phụ thuộc vào thư mục làm việc của runner bằng đường dẫn tương đối như `templates/cloud-init.yaml.tftpl` nếu pipeline có thể chạy Terraform từ thư mục khác.
+`path.module` points to the directory of the module containing the expression. This allows the module to work when called from a root module or reused across multiple locations. Avoid relying on the runner's working directory with relative paths like `templates/cloud-init.yaml.tftpl` if pipelines may execute Terraform from a different directory.
 
-`templatefile` đọc file đã tồn tại trước khi Terraform thực hiện graph apply. Hàm đọc file không tạo dependency edge tới resource tạo file đó. Vì vậy, không tạo template trong cùng lượt apply rồi kỳ vọng `templatefile` chờ resource hoàn tất để đọc. Nếu cần dữ liệu được tạo trong apply, hãy truyền trực tiếp thuộc tính resource qua expression hoặc thiết kế một bước riêng có dependency rõ ràng.
+`templatefile` reads an existing file before Terraform executes the apply graph. Reading a file does not create a dependency edge to a resource that creates that file. Therefore, do not generate a template during the same apply run and expect `templatefile` to wait for that resource to finish before reading it. If you need data generated during apply, pass resource attributes directly via expressions or design a separate step with explicit dependencies.
 
-Terraform không bắt buộc phần mở rộng `.tftpl`, nhưng đây là quy ước phổ biến để phân biệt template với file cấu hình đầu ra. Giữ template gần module sử dụng nó, đưa vào version control và review cùng HCL; không lưu file chứa secret hoặc dữ liệu môi trường thật trong thư mục template.
+Terraform does not require the `.tftpl` extension, though it is a common convention to distinguish templates from final configuration files. Keep templates close to the module that uses them, commit them to version control, and review them alongside HCL; never store files containing secrets or real environment data inside the template directory.
 
 ```text
 modules/
@@ -61,20 +61,20 @@ modules/
       windows-bootstrap.ps1.tftpl
 ```
 
-## Cú pháp nội suy và điều khiển
+## Interpolation and Control Syntax
 
-Template của Terraform hỗ trợ nội suy biểu thức và directive điều khiển.
+Terraform templates support expression interpolation and control directives.
 
-### Nội suy giá trị
+### Value Interpolation
 
 ```text
 hostname: ${hostname}
 environment: ${environment}
 ```
 
-`${...}` được Terraform đánh giá khi gọi `templatefile`. Giá trị được chuyển sang dạng chuỗi theo quy tắc Terraform; điều đó không tự bảo đảm chuỗi phù hợp với cú pháp YAML, JSON hay shell. Cần dùng hàm encode đúng với định dạng đích.
+`${...}` is evaluated by Terraform when `templatefile` is called. Values are converted to strings per Terraform rules; this does not automatically guarantee the string is valid for YAML, JSON, or shell syntax. Use the appropriate encoding function for the target format.
 
-### Vòng lặp
+### Loops
 
 ```text
 packages:
@@ -83,9 +83,9 @@ packages:
 %{ endfor ~}
 ```
 
-Directive `for` lặp qua danh sách `packages`. Dấu `~` điều khiển loại bỏ whitespace liền kề để tránh dòng trống ngoài ý muốn. Khi tạo YAML, dùng `yamlencode` cho từng giá trị giúp escape chuỗi theo cú pháp YAML thay vì chèn trực tiếp tên package có thể chứa ký tự đặc biệt.
+The `for` directive iterates over the `packages` list. The `~` marker trims adjacent whitespace to avoid unintended blank lines. When generating YAML, using `yamlencode` on each value escapes strings according to YAML syntax rather than inserting package names verbatim when they might contain special characters.
 
-### Điều kiện
+### Conditionals
 
 ```text
 %{ if enable_monitoring ~}
@@ -95,18 +95,18 @@ Directive `for` lặp qua danh sách `packages`. Dấu `~` điều khiển loạ
 %{ endif ~}
 ```
 
-Điều kiện trong template nên dựa trên input boolean rõ ràng. Tránh dùng chuỗi `"yes"` hoặc `"no"` rồi dựa vào truthiness, vì người gọi có thể truyền giá trị không nhất quán.
+Conditionals in templates should rely on explicit boolean inputs. Avoid using strings like `"yes"` or `"no"` and relying on truthiness, as callers may pass inconsistent values.
 
-### Escape cú pháp cần xuất nguyên văn
+### Escaping Literal Syntax
 
-Trong template, `${` và `%{` có ý nghĩa đặc biệt với Terraform. Nếu cần tạo ra chính các ký tự này để shell hoặc công cụ khác xử lý sau khi bootstrap, dùng escape:
+Inside templates, `${` and `%{` have special meaning to Terraform. If you need to emit these exact sequences for a shell or another tool to process after bootstrapping, escape them:
 
-| Muốn xuất ra | Viết trong template |
+| Desired Output | Write in Template |
 |---|---|
 | `${` | `$${` |
 | `%{` | `%%{` |
 
-Ví dụ file shell template:
+Shell template example:
 
 ```bash
 #!/usr/bin/env bash
@@ -117,20 +117,20 @@ echo "Home directory is $${HOME}"
 echo "Hostname at runtime is $$(hostname)"
 ```
 
-Sau khi render, shell nhận `${HOME}` và `$(hostname)` để đánh giá khi script chạy. Nếu quên escape, Terraform sẽ cố đánh giá `${HOME}` ngay lúc plan và có thể báo thiếu biến.
+After rendering, the shell receives `${HOME}` and `$(hostname)` to evaluate when the script runs. If you forget to escape them, Terraform will attempt to evaluate `${HOME}` during plan and report a missing variable error.
 
-## Thiết kế object vars có kiểu rõ ràng
+## Designing a Strongly Typed `vars` Object
 
-Không nên truyền hàng chục biến rời rạc hoặc một object không có hợp đồng. Hãy xác định rõ các giá trị template cần dùng, validate đầu vào ở module và chỉ truyền dữ liệu thực sự cần thiết.
+Do not pass dozens of loose variables or an uncontracted object. Explicitly define the values the template needs, validate inputs at the module boundary, and pass only the data actually required.
 
 ```hcl
 variable "hostname" {
-  description = "Tên host được cấu hình trong máy."
+  description = "Hostname configured inside the machine."
   type        = string
 
   validation {
     condition     = can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.hostname))
-    error_message = "hostname phải dùng chữ thường, số và dấu gạch nối; độ dài tối đa 63 ký tự."
+    error_message = "hostname must use lowercase letters, numbers, and hyphens; maximum length is 63 characters."
   }
 }
 
@@ -139,7 +139,7 @@ variable "app_name" {
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{1,30}$", var.app_name))
-    error_message = "app_name phải bắt đầu bằng chữ thường và chỉ chứa chữ thường, số hoặc dấu gạch nối."
+    error_message = "app_name must start with a lowercase letter and contain only lowercase letters, numbers, or hyphens."
   }
 }
 
@@ -148,7 +148,7 @@ variable "environment" {
 
   validation {
     condition     = contains(["dev", "staging", "production"], var.environment)
-    error_message = "environment phải là dev, staging hoặc production."
+    error_message = "environment must be dev, staging, or production."
   }
 }
 
@@ -157,31 +157,31 @@ variable "listen_port" {
 
   validation {
     condition     = var.listen_port >= 1 && var.listen_port <= 65535
-    error_message = "listen_port phải nằm trong khoảng 1 đến 65535."
+    error_message = "listen_port must be between 1 and 65535."
   }
 }
 
 variable "packages" {
-  description = "Danh sách package cần cài đặt."
+  description = "List of packages to install."
   type        = list(string)
   default     = ["ca-certificates", "curl"]
 
   validation {
     condition     = alltrue([for package in var.packages : can(regex("^[a-z0-9.+-]+$", package))])
-    error_message = "packages chỉ được chứa tên package theo dạng chữ thường, số, dấu chấm, cộng hoặc gạch nối."
+    error_message = "packages may only contain package names with lowercase letters, numbers, dots, plus signs, or hyphens."
   }
 }
 
 variable "enable_monitoring" {
-  description = "Có cài và bật monitoring agent trong bootstrap hay không."
+  description = "Whether to install and enable the monitoring agent during bootstrap."
   type        = bool
   default     = true
 }
 ```
 
-Các validation trên kiểm tra format đầu vào, không chứng minh package tồn tại trong repository của hệ điều hành hoặc có thể cài đặt trong region hiện tại. Nếu cần kiểm tra sâu hơn, hãy xử lý ở integration test hoặc trong bước provisioning có diagnostic rõ ràng.
+These validations check input format; they do not prove that a package exists in the operating system's repository or is installable in the current region. Deeper verification should be handled in integration tests or provisioning steps with clear diagnostics.
 
-Khi gọi `templatefile`, tạo object chỉ chứa các giá trị cần thiết:
+When calling `templatefile`, construct an object containing only the required values:
 
 ```hcl
 locals {
@@ -202,9 +202,9 @@ locals {
 }
 ```
 
-Object `app_config` gom dữ liệu cấu hình liên quan thành một cấu trúc; template có thể serialize nó thành JSON. Giữ object nhỏ giúp reviewer thấy rõ những gì được đưa vào máy và giảm nguy cơ truyền nhầm dữ liệu nhạy cảm.
+The `app_config` object groups related configuration data into a structure; the template can serialize it to JSON. Keeping the object small helps reviewers clearly see what is placed onto the machine and reduces the risk of passing sensitive data by mistake.
 
-## Ví dụ cloud-init YAML có kiểm soát
+## Controlled cloud-init YAML Example
 
 File `templates/cloud-init.yaml.tftpl`:
 
@@ -229,20 +229,20 @@ runcmd:
   - [ systemctl, enable, --now, ${yamlencode(service_name)} ]
 ```
 
-Ở đây:
+Here:
 
-- `yamlencode(package)` bảo vệ chuỗi package khi đưa vào YAML list.
-- `jsonencode(app_config)` tạo JSON hợp lệ cho file cấu hình ứng dụng.
-- `indent(6, ...)` giữ nội dung JSON nằm đúng cấp thụt lề của YAML block scalar.
-- `runcmd` dùng dạng list argument thay vì ghép một chuỗi shell dài, giúp tránh một số lỗi quoting.
+- `yamlencode(package)` protects package strings when inserted into a YAML list.
+- `jsonencode(app_config)` generates valid JSON for the application configuration file.
+- `indent(6, ...)` keeps the JSON content aligned at the proper indentation level of the YAML block scalar.
+- `runcmd` uses a list-of-arguments form rather than concatenating a long shell string, avoiding several quoting errors.
 
-Tên `app_name` đã được validate theo quy tắc ký tự trước khi dùng trong đường dẫn. Nếu input có thể chứa dấu `/`, dấu cách hoặc ký tự điều khiển, cần validate chặt hơn hoặc dùng một giá trị path được module cố định.
+`app_name` was validated against character rules before being used in the path. If an input could contain `/`, spaces, or control characters, stricter validation or a module-fixed path value is required.
 
-Với cấu hình YAML/JSON phức tạp, cân nhắc dựng object trong HCL rồi dùng `yamlencode`/`jsonencode` cho toàn bộ tài liệu thay vì tự ghép nhiều đoạn YAML. `templatefile` phù hợp khi cần file mẫu có bố cục rõ ràng hoặc chứa nội dung bootstrap nhiều dòng; encoder phù hợp khi dữ liệu có cấu trúc và cần bảo đảm cú pháp.
+For complex YAML/JSON configurations, consider constructing the entire object in HCL and calling `yamlencode`/`jsonencode` on the whole document instead of assembling YAML fragments manually. `templatefile` works well when a file layout is fixed or contains multi-line bootstrap scripts; encoders work best when data is structured and syntax correctness must be guaranteed.
 
-## Gắn nội dung đã render vào máy ảo
+## Attaching Rendered Content to a Virtual Machine
 
-Ví dụ với AWS provider và `aws_instance`:
+Example with the AWS provider and `aws_instance`:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -260,7 +260,7 @@ resource "aws_instance" "application" {
 }
 ```
 
-Với `aws_instance.user_data`, AWS provider nhận nội dung dạng chuỗi và xử lý encoding theo schema của resource. Không tự `base64encode` lần nữa nếu thuộc tính đang dùng mong đợi plaintext. Với một số resource khác, chẳng hạn launch template, thuộc tính `user_data` có thể yêu cầu dữ liệu đã base64 encode:
+With `aws_instance.user_data`, the AWS provider takes string content and handles encoding according to the resource schema. Do not call `base64encode` again if the attribute expects plaintext. On certain other resources, such as a launch template, the `user_data` attribute may require Base64-encoded data:
 
 ```hcl
 resource "aws_launch_template" "application" {
@@ -271,19 +271,19 @@ resource "aws_launch_template" "application" {
 }
 ```
 
-Luôn kiểm tra schema của resource và phiên bản provider đang pin. Không áp dụng quy tắc encoding của `aws_instance` cho `aws_launch_template` hoặc provider khác.
+Always check the resource schema and pinned provider version. Do not apply `aws_instance` encoding rules to `aws_launch_template` or other providers.
 
-### Thay đổi user_data có thể ảnh hưởng vòng đời instance
+### Changing `user_data` Can Affect Instance Lifecycle
 
-Thay đổi `user_data` có thể dẫn đến hành vi khác nhau tùy resource/provider và thuộc tính lifecycle. Với AWS `aws_instance`, `user_data_replace_on_change` điều khiển việc thay đổi user data có yêu cầu replacement hay không theo hành vi provider. Khi để `false`, provider có thể cập nhật user data bằng thao tác stop/start theo API; khi đặt `true`, thay đổi có thể thay instance. Cần đọc plan và tài liệu provider version cụ thể trước khi apply.
+Changing `user_data` can trigger different behaviors depending on the resource, provider, and lifecycle attributes. With AWS `aws_instance`, `user_data_replace_on_change` controls whether changing user data requires instance replacement according to provider behavior. When set to `false`, the provider may update user data via a stop/start API operation; when set to `true`, changes may replace the instance. Read the plan and specific provider version documentation before applying.
 
-Ngoài ra, cập nhật metadata user data trên cloud không bảo đảm cloud-init chạy lại toàn bộ bootstrap trên máy đã tồn tại. Cloud-init thường có cơ chế frequency riêng cho từng module; script cần idempotent và có cơ chế rerun có chủ đích nếu vận hành yêu cầu. Không giả định thay đổi template sẽ tự cài lại package hoặc khởi động lại dịch vụ trên mọi máy đang chạy.
+Furthermore, updating user data metadata on the cloud does not guarantee cloud-init will re-run the entire bootstrap on an existing machine. Cloud-init usually enforces per-module frequency rules; scripts must be idempotent and have an intentional re-run mechanism if operations require it. Do not assume template edits will automatically reinstall packages or restart services on every running machine.
 
-## Template shell script và PowerShell
+## Shell Script and PowerShell Templates
 
-Với bootstrap script, tách template thành file riêng để kiểm tra syntax và review dễ hơn.
+For bootstrap scripts, separate templates into standalone files to simplify syntax checking and review.
 
-### Shell template
+### Shell Template
 
 File `templates/startup.sh.tftpl`:
 
@@ -308,11 +308,11 @@ echo "Monitoring disabled for $${APP_NAME}"
 %{ endif ~}
 ```
 
-Template dùng `jsonencode` để tạo literal chuỗi có quoting rõ ràng cho các giá trị đầu vào và escape `${...}` của shell thành `$${...}` để shell đánh giá lúc runtime. Tuy nhiên, `jsonencode` không phải bộ escape tổng quát cho mọi ngữ cảnh shell: không đưa chuỗi tùy ý vào cú pháp lệnh, URL hoặc file format mà không hiểu quy tắc của ngữ cảnh đó. Với dữ liệu tự do, ưu tiên ghi ra file bằng encoder phù hợp rồi đọc lại theo cách an toàn.
+The template uses `jsonencode` to produce clearly quoted string literals for inputs and escapes shell `${...}` as `$${...}` so the shell evaluates them at runtime. However, `jsonencode` is not a general-purpose escaper for every shell context: do not inject arbitrary strings into command syntax, URLs, or file formats without understanding that context's rules. For free-form data, prefer writing it out to a file using an appropriate encoder and reading it back safely.
 
-Ví dụ trên cũng minh họa directive `if`. Giá trị `enable_monitoring` phải được truyền trong object `vars` dưới dạng boolean; không được lấy từ biến ngầm không khai báo.
+The example above also illustrates the `if` directive. `enable_monitoring` must be passed in the `vars` object as a boolean; it cannot come from an undeclared implicit variable.
 
-### PowerShell template
+### PowerShell Template
 
 File `templates/windows-bootstrap.ps1.tftpl`:
 
@@ -326,22 +326,22 @@ Set-Content -Path "C:\ProgramData\$AppName\environment.txt" -Value "ENVIRONMENT=
 Set-Content -Path "C:\ProgramData\$AppName\environment.txt" -Value "LISTEN_PORT=$ListenPort" -Append
 ```
 
-PowerShell có cú pháp `$variable` riêng, còn Terraform bắt đầu nội suy ở `${...}` hoặc directive `%{...}`. Dùng `jsonencode` để tạo chuỗi literal trong ví dụ, nhưng vẫn cần kiểm tra đầu ra bằng PowerShell parser và tránh ghép dữ liệu không tin cậy vào biểu thức lệnh.
+PowerShell has its own `$variable` syntax, while Terraform starts interpolation at `${...}` or directives at `%{...}`. This example uses `jsonencode` to create string literals, though rendered output should still be checked with a PowerShell parser and untrusted data must never be concatenated into command expressions.
 
-## Dùng yamlencode và jsonencode thay vì tự nối chuỗi
+## Using `yamlencode` and `jsonencode` Instead of String Concatenation
 
-`templatefile` không tự hiểu nội dung đích là YAML, JSON hay shell. Nếu chèn một chuỗi chứa dấu nháy, dấu hai chấm hoặc xuống dòng trực tiếp vào file, đầu ra có thể sai cú pháp hoặc thay đổi ý nghĩa.
+`templatefile` does not inherently understand whether target content is YAML, JSON, or shell. If you insert a string containing quotes, colons, or newlines directly into a file, the output can break syntax or alter meaning.
 
-Ví dụ không nên tự ghép JSON:
+Example of avoiding manual JSON assembly:
 
 ```hcl
 locals {
-  # Dễ hỏng khi app_name chứa dấu nháy hoặc ký tự đặc biệt.
+  # Fragile when app_name contains quotes or special characters.
   config_json = "{\"app_name\": \"${var.app_name}\", \"port\": ${var.listen_port}}"
 }
 ```
 
-Nên dùng encoder:
+Use an encoder instead:
 
 ```hcl
 locals {
@@ -357,15 +357,15 @@ locals {
 }
 ```
 
-Encoder đảm nhiệm quoting và escaping theo format. Nếu file đích là YAML cloud-init có các trường đặc thù, có thể dựng toàn bộ object YAML trong HCL rồi dùng `yamlencode`, hoặc dùng template cho bố cục cố định và encode từng giá trị động.
+Encoders handle quoting and escaping per format. If the target file is cloud-init YAML with specialized fields, you can build the entire YAML object in HCL and pass it to `yamlencode`, or use a template for fixed layout while encoding each dynamic value.
 
-Không dùng `yamlencode` để tạo shell command line hoặc `jsonencode` để tạo PowerShell expression nếu chưa xác định chính xác cách parser đích diễn giải chuỗi. Encoding phải phù hợp với định dạng mà consumer thực sự đọc.
+Do not use `yamlencode` to construct shell command lines or `jsonencode` to build PowerShell expressions unless you have verified exactly how the target parser interprets strings. Encoding must match the format the consumer actually reads.
 
-## Quản lý secret trong nội dung bootstrap
+## Managing Secrets in Bootstrap Content
 
-User data và bootstrap template thường được lưu hoặc hiển thị qua nhiều lớp: Terraform plan/state, API của cloud, instance metadata, log khởi tạo, cloud-init output và hệ thống quản trị máy. Vì vậy, không nên nhúng password, access key, private key hoặc token dài hạn trực tiếp vào template.
+User data and bootstrap templates are often stored or exposed across multiple layers: Terraform plans/state, cloud APIs, instance metadata, initialization logs, cloud-init output, and machine management systems. Consequently, you should not embed passwords, access keys, private keys, or long-lived tokens directly into templates.
 
-Không an toàn:
+Unsafe:
 
 ```hcl
 locals {
@@ -375,9 +375,9 @@ locals {
 }
 ```
 
-Ngay cả khi biến được đánh dấu `sensitive`, giá trị vẫn có thể được lưu trong state hoặc xuất hiện ở nơi khác nếu được truyền vào resource. `sensitive = true` chủ yếu kiểm soát cách Terraform hiển thị giá trị; nó không mã hóa state và không ngăn provider gửi user data tới API.
+Even when a variable is marked `sensitive`, the value can still be stored in state or appear elsewhere when passed to a resource. `sensitive = true` primarily controls how Terraform displays the value; it does not encrypt state and does not prevent the provider from sending user data to the API.
 
-Thiết kế tốt hơn là truyền danh tính hoặc tên secret, sau đó để máy lấy secret lúc runtime bằng identity có quyền tối thiểu:
+A better design is to pass the secret's identifier or name, then have the machine retrieve the secret at runtime using a least-privilege identity:
 
 ```hcl
 locals {
@@ -387,26 +387,26 @@ locals {
 }
 ```
 
-Máy có thể dùng instance role/managed identity để đọc secret từ secret manager sau khi khởi tạo. ID secret không nên chứa thông tin bí mật; quyền truy cập phải giới hạn theo workload, môi trường và đường dẫn secret. Bootstrap log không được in secret ra stdout/stderr.
+The machine can use an instance role or managed identity to read the secret from a secret manager after initialization. The secret ID itself should not contain confidential information; access permissions should be scoped by workload, environment, and secret path. Bootstrap logs must never print secrets to stdout/stderr.
 
-Nếu bắt buộc phải truyền dữ liệu nhạy cảm lúc tạo máy, cần đánh giá khả năng hiển thị qua cloud API, state, plan, metadata và log; dùng cơ chế bảo vệ của nền tảng và có kế hoạch rotation. Không coi việc đánh dấu biến `sensitive` là giải pháp bảo mật hoàn chỉnh.
+If passing sensitive data at machine creation time is unavoidable, evaluate its visibility across cloud APIs, state, plans, metadata, and logs; use platform protection mechanisms and have a rotation plan. Do not treat marking a variable `sensitive` as a complete security solution.
 
-## Kiểm tra template và nội dung render
+## Testing Templates and Rendered Content
 
-Template nên được kiểm tra như một phần của module, trước khi triển khai máy thật.
+Templates should be tested as part of the module before deploying real machines.
 
-### Kiểm tra cấu trúc và biểu thức
+### Checking Structure and Expressions
 
 ```bash
 terraform fmt -check
 terraform validate
 ```
 
-`terraform validate` kiểm tra cấu hình và nhiều lỗi biểu thức/template có thể được phát hiện khi đánh giá. Tuy nhiên, không thay thế việc kiểm tra nội dung đầu ra theo schema cloud-init, YAML, JSON, shell hoặc PowerShell.
+`terraform validate` checks configuration and can catch many expression/template errors during evaluation. However, it does not replace validating rendered output against cloud-init, YAML, JSON, shell, or PowerShell schemas.
 
-### Kiểm tra plan và rendered output
+### Checking Plan and Rendered Output
 
-Có thể tạo output tạm trong môi trường test để kiểm tra các thuộc tính không nhạy cảm của chuỗi đã render:
+You can create temporary outputs in a test environment to verify non-sensitive properties of the rendered string:
 
 ```hcl
 output "rendered_cloud_init" {
@@ -415,7 +415,7 @@ output "rendered_cloud_init" {
 }
 ```
 
-Không công bố output này trong root module production nếu nó chứa dữ liệu riêng tư hoặc cấu hình nội bộ. Trong test fixture, có thể assert các dòng cần thiết:
+Do not expose this output in a production root module if it contains private data or internal configuration. In a test fixture, you can assert required lines:
 
 ```hcl
 run "renders_cloud_init" {
@@ -423,70 +423,70 @@ run "renders_cloud_init" {
 
   assert {
     condition     = strcontains(output.rendered_cloud_init, "hostname: orders-api")
-    error_message = "Cloud-init phải chứa hostname orders-api sau khi render template."
+    error_message = "Cloud-init must contain hostname orders-api after rendering the template."
   }
 
   assert {
     condition     = strcontains(output.rendered_cloud_init, "listen_port")
-    error_message = "Cloud-init phải ghi file cấu hình có thuộc tính listen_port."
+    error_message = "Cloud-init must write a configuration file containing the listen_port attribute."
   }
 }
 ```
 
-Test này minh họa việc kiểm tra nội dung render qua output của module. Trong dự án thật, nên kiểm tra cả trường hợp input tùy chọn bật/tắt, danh sách rỗng/nhiều phần tử, ký tự đặc biệt và các giá trị biên; tránh assert trên output chứa secret.
+This test illustrates checking rendered content via module output. In real projects, test optional toggles enabled/disabled, empty vs. multi-element lists, special characters, and boundary values; avoid asserting on outputs that contain secrets.
 
-### Kiểm tra định dạng đích
+### Validating Target Formats
 
-Sau khi render trong môi trường test:
+After rendering in a test environment:
 
-- Parse YAML bằng parser phù hợp để xác minh cấu trúc cloud-init.
-- Parse JSON bằng `jq` hoặc thư viện JSON để xác nhận file cấu hình hợp lệ.
-- Chạy shellcheck trên shell script đã render nếu pipeline có công cụ này.
-- Dùng PowerShell parser để kiểm tra cú pháp script Windows.
-- Kiểm tra newline, encoding và quyền file nếu template tạo file cấu hình trên máy.
+- Parse YAML with an appropriate parser to verify cloud-init structure.
+- Parse JSON with `jq` or a JSON library to verify valid config files.
+- Run `shellcheck` on rendered shell scripts if available in your pipeline.
+- Use a PowerShell parser to verify Windows script syntax.
+- Check newlines, encoding, and file permissions if the template writes config files onto the machine.
 
-Các bước này là kiểm thử nội dung đầu ra; chúng không thay thế plan review về vòng đời resource. Một template hợp lệ vẫn có thể làm `user_data` thay đổi và gây stop/start hoặc replacement tùy provider.
+These steps test rendered output; they do not replace reviewing the plan for resource lifecycle impact. A syntactically valid template can still cause `user_data` to change and trigger a stop/start or replacement depending on the provider.
 
-## Những lỗi thường gặp khi dùng templatefile
+## Common Mistakes When Using `templatefile`
 
-**Dùng sai đường dẫn.** Đường dẫn phụ thuộc working directory khiến local chạy được nhưng CI thất bại. Dùng `${path.module}` cho file thuộc module và kiểm tra file được đóng gói trong source module.
+**Using the wrong path.** Paths tied to the working directory succeed locally but fail in CI. Use `${path.module}` for module-owned files and ensure files are packaged with the module source.
 
-**Template không tồn tại trước khi Terraform chạy.** `templatefile` không chờ resource tạo file trong cùng apply. Đưa template vào repository hoặc truyền giá trị động qua expression/resource dependency phù hợp.
+**Template does not exist before Terraform runs.** `templatefile` does not wait for a resource to create a file in the same apply. Store templates in the repository or pass dynamic values via appropriate expressions/resource dependencies.
 
-**Quên escape cú pháp shell.** `${HOME}` trong template bị Terraform coi là interpolation. Dùng `$${HOME}` để xuất literal `${HOME}` cho shell.
+**Forgetting to escape shell syntax.** `${HOME}` in a template is treated as interpolation by Terraform. Use `$${HOME}` to emit a literal `${HOME}` for the shell.
 
-**Chèn chuỗi trực tiếp vào YAML/JSON.** Dấu nháy hoặc newline có thể làm hỏng cấu trúc. Dùng `yamlencode` hoặc `jsonencode` cho giá trị động.
+**Inserting raw strings directly into YAML/JSON.** Quotes or newlines can break structure. Use `yamlencode` or `jsonencode` for dynamic values.
 
-**Ghép input không tin cậy vào shell command.** Một chuỗi có ký tự điều khiển có thể thay đổi ý nghĩa lệnh. Validate input, tránh shell interpolation tự do và ưu tiên truyền argument dạng list hoặc ghi file có encode.
+**Concatenating untrusted input into shell commands.** A string containing control characters can alter command meaning. Validate inputs, avoid free-form shell interpolation, and prefer list-form arguments or encoded configuration files.
 
-**Truyền quá nhiều biến vào template.** Object `vars` lớn và không có contract làm template khó review. Chỉ truyền giá trị cần thiết và gom cấu hình liên quan thành object có kiểu.
+**Passing too many variables into a template.** A large, uncontracted `vars` object makes templates hard to review. Pass only needed values and group related settings into typed objects.
 
-**Nhúng secret vào user data.** User data có thể xuất hiện trong state, API hoặc log. Dùng secret manager và instance identity để lấy secret lúc runtime.
+**Embedding secrets in user data.** User data can appear in state, APIs, or logs. Use a secret manager and instance identity to fetch secrets at runtime.
 
-**Cho rằng user data thay đổi sẽ tự chạy lại bootstrap.** Cloud-init có frequency riêng và provider có hành vi update/replacement riêng. Thiết kế script idempotent, xác minh lifecycle và plan.
+**Assuming user data changes automatically re-run bootstrap.** Cloud-init has per-module run frequencies and providers have specific update/replacement behaviors. Design idempotent scripts and verify lifecycle and plans.
 
-**Encode sai thuộc tính provider.** Một resource nhận plaintext, resource khác yêu cầu base64. Kiểm tra schema provider và chỉ encode đúng một lần.
+**Encoding the wrong way for a provider attribute.** One resource expects plaintext while another requires Base64. Check the provider schema and encode only once when required.
 
-**Chỉ kiểm tra HCL mà không kiểm tra output.** Template có thể render ra YAML/JSON/shell sai cú pháp. Kiểm tra nội dung sau render bằng parser hoặc test phù hợp.
+**Checking only HCL without checking rendered output.** A template can render invalid YAML/JSON/shell syntax. Validate rendered output with appropriate parsers or tests.
 
-## Checklist review template khởi tạo máy
+## Machine Initialization Template Review Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Passing Criteria |
 |---|---|
-| File template | UTF-8, tồn tại trước plan, được version control và đặt trong module phù hợp |
-| Path | Dùng `path.module` hoặc đường dẫn đã xác định rõ |
-| Vars contract | Object chỉ chứa input cần thiết, type/validation rõ |
-| Template syntax | Interpolation, `for`, `if` và whitespace trim được kiểm tra |
-| Escaping | `${`/`%{` literal được escape bằng `$${`/`%%{` |
-| Output encoding | Dùng YAML/JSON encoder đúng định dạng; không nối chuỗi tùy tiện |
-| Shell safety | Input được validate; tránh command injection và quoting sai |
-| Cloud-init | YAML parse được và script có thể chạy idempotent |
-| Provider field | Xác minh plaintext/base64 và hành vi thay đổi user data |
-| Lifecycle | Plan không có replacement/stop-start ngoài dự kiến |
-| Secrets | Không nhúng secret vào user data hoặc log; runtime identity có quyền tối thiểu |
-| Tests | Có test cho output render, input biên và tùy chọn bật/tắt |
-| Operations | Có log bootstrap, health check và quy trình xử lý khi cloud-init thất bại |
+| Template file | UTF-8, exists before plan, version-controlled, placed in the appropriate module |
+| Path | Uses `path.module` or a well-defined path |
+| Vars contract | Object contains only necessary inputs, with explicit types/validation |
+| Template syntax | Interpolation, `for`, `if`, and whitespace trimming verified |
+| Escaping | Literal `${`/`%{` escaped as `$${`/`%%{` |
+| Output encoding | Uses format-appropriate YAML/JSON encoders; no arbitrary concatenation |
+| Shell safety | Inputs validated; command injection and bad quoting avoided |
+| Cloud-init | Valid YAML and script runs idempotently |
+| Provider field | Plaintext/Base64 requirement and user data change behavior verified |
+| Lifecycle | Plan has no unexpected replacements or stop/starts |
+| Secrets | No secrets in user data or logs; runtime identity uses least privilege |
+| Tests | Tests exist for rendered output, boundary inputs, and toggle options |
+| Operations | Bootstrap logs, health checks, and cloud-init failure handling in place |
 
-## Kết luận
+## Conclusion
 
-`templatefile` giúp tách nội dung bootstrap khỏi HCL và kết xuất file khởi tạo máy từ một object input có kiểm soát. Hãy lưu template UTF-8 trong module, dùng `path.module`, truyền đúng các biến cần thiết, validate input và escape cú pháp Terraform khi muốn shell hoặc công cụ khác xử lý ở runtime. Với YAML/JSON, ưu tiên `yamlencode`/`jsonencode`; với user data, kiểm tra encoding và lifecycle theo từng resource/provider. Không nhúng secret trực tiếp vào bootstrap; để máy lấy secret lúc runtime bằng identity có quyền tối thiểu. Cuối cùng, kiểm tra cả nội dung đã render lẫn plan resource để bảo đảm template đúng cú pháp, đúng dữ liệu và không tạo ra thay đổi vòng đời máy ngoài dự kiến.
+`templatefile` separates bootstrap content from HCL and renders machine initialization files from a controlled input object. Store UTF-8 templates inside the module, use `path.module`, pass only necessary variables, validate inputs, and escape Terraform syntax when shells or other tools need to evaluate variables at runtime. For YAML/JSON, prefer `yamlencode`/`jsonencode`; for user data, verify encoding and lifecycle per resource/provider. Never embed secrets directly into bootstrap content; let the machine retrieve secrets at runtime via a least-privilege identity. Finally, test both the rendered content and the resource plan to ensure templates are syntactically valid, carry accurate data, and do not introduce unintended machine lifecycle changes.

@@ -1,40 +1,40 @@
-# Chọn đơn vị xử lý theo bản ghi, nhóm, lô hoặc cửa sổ
+# Choosing the Processing Unit: Record, Group, Batch, or Window
 
-Trong một pipeline dữ liệu, câu hỏi đầu tiên không chỉ là **xử lý bằng phép biến đổi nào** mà còn là **một lần xử lý cần nhìn thấy bao nhiêu dữ liệu để tạo ra kết quả đúng**. Đơn vị xử lý là phạm vi dữ liệu mà một bước coi như đầu vào có ý nghĩa: một bản ghi, các bản ghi cùng khóa, một lô có giới hạn hoặc các sự kiện thuộc một cửa sổ. Đây là quyết định thuộc **hợp đồng xử lý** vì nó ảnh hưởng trực tiếp đến thời điểm có thể kết luận kết quả, trạng thái phải giữ, cách thử lại khi lỗi và mức độ đầy đủ của đầu ra.
+In a data pipeline, the first question is not only **which transformation to apply** but also **how much data a step needs to see at once to produce a correct result**. The processing unit is the scope of data a step treats as a meaningful input: a single record, records sharing a key, a bounded batch, or events within a window. This is a **processing contract** decision because it directly affects when results can be finalized, what state must be kept, how failures are retried, and how complete the output is.
 
-Trong module **DATA_PROCESSING**, lựa chọn này xuất hiện xuyên suốt các bước chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp. Java Collections và Stream API hỗ trợ tốt việc thao tác trên **tập dữ liệu hữu hạn**. Khi nguồn liên tục phát sinh sự kiện, cần thêm cơ chế quản lý trạng thái, thời gian sự kiện, cửa sổ, checkpoint và điều tiết tải; `java.util.stream.Stream` tự nó không phải một hệ thống streaming có watermark hoặc bảo đảm khôi phục trạng thái.
+In the **DATA_PROCESSING** module, this choice appears across normalization, filtering, transformation, grouping, joining, and aggregation. Java Collections and the Stream API work well for **bounded datasets**. When sources continuously emit events, you also need state management, event time, windows, checkpoints, and backpressure; `java.util.stream.Stream` on its own is not a streaming engine with watermarks or state-recovery guarantees.
 
-## 1. Bốn đơn vị xử lý và ranh giới của chúng
+## 1. The Four Processing Units and Their Boundaries
 
-| Đơn vị | Ranh giới xác định phạm vi | Kết quả thường gặp | Khi nào phát ra kết quả? | Trạng thái/tài nguyên cần chú ý |
+| Unit | Scope boundary | Typical outcomes | When is output emitted? | State/resource considerations |
 |---|---|---|---|---|
-| **Bản ghi** (record) | Mỗi phần tử độc lập | Làm sạch, chuẩn hóa, lọc, ánh xạ | Ngay khi xử lý xong bản ghi | Ít trạng thái; chú ý lỗi từng bản ghi và khả năng giữ thứ tự |
-| **Nhóm** (group) | Các phần tử có cùng khóa nghiệp vụ | Tổng tiền theo khách, đối chiếu theo mã đơn, join theo khóa | Khi biết nhóm đã đủ, hoặc khi cập nhật kết quả tạm | Số khóa, kích thước nhóm, dữ liệu lệch khóa, sự đầy đủ của nhóm |
-| **Lô** (batch) | Một lượng phần tử hữu hạn theo số lượng, dung lượng hoặc nhịp flush | Ghi DB theo lô, gửi request hàng loạt, tính trên tập snapshot | Khi đầy lô, hết nguồn hoặc đến hạn flush | Kích thước lô, độ trễ, bộ nhớ, retry và ghi trùng khi lỗi một phần |
-| **Cửa sổ** (window) | Khoảng thời gian hoặc số sự kiện theo quy tắc xác định | Doanh thu mỗi 5 phút, số lỗi mỗi phút, chỉ số trượt | Khi cửa sổ có thể được công bố theo hợp đồng | Thời gian sự kiện, sự kiện đến muộn, trạng thái và chính sách cập nhật kết quả |
+| **Record** | Each element independently | Cleaning, normalization, filtering, mapping | As soon as the record is processed | Minimal state; watch per-record errors and ordering preservation |
+| **Group** | Elements sharing a business key | Total spend per customer, order reconciliation, keyed joins | When the group is known complete, or as provisional updates | Number of keys, group size, key skew, group completeness |
+| **Batch** | A finite number of elements by count, size, or flush cadence | Bulk DB writes, bulk API requests, snapshot calculations | When the batch fills, source ends, or flush timer fires | Batch size, latency, memory, retries, and partial-failure duplicates |
+| **Window** | A time span or event count defined by rules | Revenue every 5 minutes, error count per minute, sliding metrics | When the window can be published per the contract | Event time, late events, state, and result update policy |
 
-**Nhóm** trả lời *những bản ghi nào thuộc cùng một đối tượng?*; **lô** trả lời *bao nhiêu bản ghi được xử lý/chuyển đi trong một lần?*; **cửa sổ** trả lời *những bản ghi nào thuộc cùng phạm vi thời gian hoặc vị trí?* Các tiêu chí này **không loại trừ nhau**. Ví dụ, có thể chuẩn hóa từng bản ghi, tính tổng **theo khách hàng trong từng cửa sổ 5 phút**, rồi ghi những kết quả đã chốt **thành lô 500 dòng**.
+**Group** answers *which records belong to the same entity?*; **batch** answers *how many records are processed/shipped in one go?*; **window** answers *which records fall into the same time or count scope?* These criteria are **not mutually exclusive**. For instance, you can normalize per record, sum **by customer within each 5-minute window**, and then write finalized results **in batches of 500 rows**.
 
-Một trường hợp dễ nhầm: gom 1.000 sự kiện thành lô để ghi nhanh **không đồng nghĩa** tính tổng doanh thu của 1.000 sự kiện đó có ý nghĩa nghiệp vụ. Khi đổi kích thước lô từ 1.000 lên 2.000, tổng sẽ đổi; còn tổng theo ngày hoặc theo khách hàng phải giữ nguyên với cùng dữ liệu đầu vào hợp lệ.
+A common confusion: batching 1,000 events together for faster writes **does not mean** summing the revenue of those 1,000 events has business meaning. Changing batch size from 1,000 to 2,000 changes that sum; whereas totals by day or by customer must remain identical for the same valid input data.
 
-## 2. Xác định hợp đồng trước khi chọn đơn vị
+## 2. Defining the Contract Before Choosing the Unit
 
-Trước khi cài đặt `map`, `groupingBy`, buffer hoặc window, hãy ghi rõ:
+Before implementing `map`, `groupingBy`, buffers, or windows, document:
 
-1. **Đầu vào và bản sắc:** schema, khóa định danh bản ghi (`eventId`, `orderId`), khóa nhóm, trường thời gian, đơn vị đo, quy tắc hợp lệ.
-2. **Đầu ra:** một đầu vào tạo 0, 1 hay nhiều đầu ra? Đầu ra là bản ghi cuối cùng, kết quả tích lũy hay một bản cập nhật có thể thay thế?
-3. **Điều kiện đủ dữ liệu:** biết kết quả đúng chỉ từ một dòng, cần tất cả dòng của một khóa, chờ kết thúc snapshot, hay chờ qua ranh giới thời gian?
-4. **Thứ tự và trùng lặp:** bước xử lý có phụ thuộc thứ tự không? Cần khóa idempotency nào để replay không làm tăng kết quả?
-5. **Độ trễ và tài nguyên:** thời gian chờ lớn nhất, mức bộ nhớ cho mỗi khóa/cửa sổ, kích thước lô, giới hạn lưu trạng thái.
-6. **Lỗi và khôi phục:** bản ghi sai đi đâu, xử lý lô lỗi một phần ra sao, khi nào xác nhận offset hoặc checkpoint, sự kiện muộn được sửa kết quả hay bị loại?
+1. **Input and identity:** schema, record identity keys (`eventId`, `orderId`), group keys, timestamp field, measurement units, validation rules.
+2. **Output:** does one input yield 0, 1, or many outputs? Is the output a final record, a cumulative result, or a replaceable update?
+3. **Data sufficiency condition:** is a single row enough to decide, do we need all rows for a key, do we wait for snapshot end, or wait past a time boundary?
+4. **Ordering and duplicates:** is the step order-dependent? Which idempotency key prevents replays from inflating results?
+5. **Latency and resources:** maximum wait time, memory per key/window, batch size, state retention limits.
+6. **Errors and recovery:** where invalid records go, how partially failed batches are handled, when offsets or checkpoints commit, and whether late events update or get dropped.
 
-Ví dụ: yêu cầu “doanh thu theo khách hàng mỗi 5 phút dựa trên thời điểm đặt hàng” xác định **khóa khách hàng + cửa sổ event-time**, không chỉ `groupingBy(customerId)` và cũng không thể thay bằng lô 5.000 đơn. Yêu cầu “ghi tối đa 500 đơn mỗi lần gọi API” xác định **lô** để tối ưu thao tác I/O; không yêu cầu chờ đủ tất cả đơn của một khách hàng.
+For example: “revenue per customer every 5 minutes based on order placement time” specifies **customer key + event-time window**, not just `groupingBy(customerId)`, and certainly cannot be replaced by a 5,000-order batch. “Write at most 500 orders per API call” specifies a **batch** to optimize I/O; it does not require waiting for every order of a customer.
 
-## 3. Theo bản ghi: xử lý độc lập, phản hồi sớm
+## 3. Per Record: Independent Processing, Early Response
 
-Chọn bản ghi khi việc quyết định kết quả cho một phần tử **không cần xem các phần tử khác**. Các phép phổ biến là chuẩn hóa chuỗi, kiểm tra schema, chuyển đơn vị, tính trường dẫn xuất, lọc theo điều kiện độc lập. Hợp đồng cần nói rõ phép lọc có thể biến một đầu vào thành **0 hoặc 1 đầu ra**, còn `flatMap` có thể biến thành **0..n đầu ra**.
+Choose record-level processing when deciding the output for an element **requires no inspection of other elements**. Common operations include string normalization, schema validation, unit conversion, derived field computation, and stateless filtering. The contract must clarify whether filtering turns one input into **0 or 1 output**, while `flatMap` can turn it into **0..n outputs**.
 
-Ví dụ Java 17 với tiền biểu diễn bằng số nguyên xu (`long`) để tránh sai số do `double`:
+Java 17 example representing money as integer cents (`long`) to avoid `double` precision errors:
 
 ```java
 import java.time.Instant;
@@ -65,15 +65,15 @@ class RecordProcessing {
 }
 ```
 
-Đây là minh họa phép biến đổi **không giữ trạng thái giữa các bản ghi**. Trong hệ thống thật, các bản ghi bị lọc vì không hợp lệ cần được đếm, ghi nhận lý do và chuyển vào kênh lỗi nếu hợp đồng yêu cầu điều tra; không nên mặc định âm thầm làm mất dữ liệu. Nếu cần phát hiện `orderId` xuất hiện nhiều lần, bước đó **không còn độc lập theo bản ghi** vì phải tham chiếu trạng thái hoặc tra cứu dữ liệu đã thấy.
+This illustrates a **stateless transformation across records**. In real systems, filtered-out invalid records should be counted, tagged with reasons, and routed to an error channel if the contract requires investigation; never silently lose data by default. If you need to detect duplicate `orderId` occurrences, that step is **no longer record-independent** because it must consult state or previously seen data.
 
-**Điều cần kiểm tra:** cùng một bản ghi hợp lệ luôn cho cùng đầu ra; quy tắc chuẩn hóa có tính xác định; đầu ra giữ định danh cần thiết để truy vết; thứ tự chỉ được cam kết nếu nguồn và cách thực thi cho phép. `parallelStream()` có thể tăng throughput nhưng không làm một phép toán phụ thuộc thứ tự trở thành an toàn.
+**What to verify:** the same valid record always produces the same output; normalization rules are deterministic; outputs preserve trace identifiers; ordering is promised only if the source and execution mode support it. `parallelStream()` may boost throughput, but it does not make an order-dependent operation safe.
 
-## 4. Theo nhóm: toàn bộ dữ liệu của một khóa có quan hệ với nhau
+## 4. By Group: All Data for a Key Is Related
 
-Chọn nhóm khi kết quả phụ thuộc các bản ghi có **cùng khóa nghiệp vụ**: tổng tiền theo khách hàng, lấy bản ghi mới nhất theo tài khoản, nối header với line item của cùng đơn, hoặc đối chiếu số lượng khai báo với số dòng thực tế. Khóa nhóm phải ổn định, được chuẩn hóa trước và có quy tắc xử lý `null`/thiếu khóa.
+Choose group-level processing when the result depends on records sharing the **same business key**: total spend per customer, latest record per account, joining order headers with line items, or reconciling declared counts against actual line counts. Group keys must be stable, normalized beforehand, and have explicit rules for `null`/missing keys.
 
-Với tập đầu vào **hữu hạn**, `Collectors.groupingBy` có thể tổng hợp theo khóa:
+For **bounded** inputs, `Collectors.groupingBy` can aggregate by key:
 
 ```java
 import java.util.List;
@@ -90,19 +90,19 @@ class GroupProcessing {
 }
 ```
 
-Giả sử đầu vào có `(KH01, 12_000)`, `(KH02, 5_000)`, `(KH01, 8_000)` thì đầu ra là `KH01 → 20_000`, `KH02 → 5_000` (đơn vị xu). `Math.addExact` chủ động báo lỗi nếu vượt giới hạn `long`; với tổng tiền rất lớn có thể dùng `BigDecimal` hoặc kiểu số đủ miền giá trị.
+Given `(KH01, 12_000)`, `(KH02, 5_000)`, `(KH01, 8_000)`, the output is `KH01 → 20_000`, `KH02 → 5_000` (in cents). `Math.addExact` explicitly throws on `long` overflow; for very large sums, use `BigDecimal` or a numeric type with sufficient range.
 
-**Chọn nhóm không tự giải quyết câu hỏi “nhóm đã đủ chưa?”** Trong một file đã đọc hết, có thể kết luận sau cuối file **nếu** file đại diện cho đầy đủ tập dữ liệu được cam kết. Trong luồng liên tục, một khóa có thể xuất hiện mãi; nếu chỉ tích lũy bằng `Map<key, aggregate>` không giới hạn thì trạng thái có thể tăng không kiểm soát. Cần thêm mốc đóng nhóm, cửa sổ, TTL, thông báo kết thúc hoặc quy định phát kết quả cập nhật định kỳ.
+**Choosing grouping does not automatically answer “is the group complete?”** In a fully read file, you can conclude completeness at EOF **if** the file represents the committed complete dataset. In an unbounded stream, a key may recur indefinitely; accumulating in an unbounded `Map<key, aggregate>` causes state to grow without limit. You need group-closing boundaries, windows, TTLs, end markers, or periodic update emission rules.
 
-Khi dùng `groupingBy` cho dữ liệu lớn, lượng bộ nhớ có thể tăng theo số khóa và giá trị lưu cho mỗi khóa. Nếu chỉ cần tổng, hãy dùng *reduce* như trên thay vì lưu `List` mọi phần tử. Với hệ thống phân tán, các bản ghi cùng khóa cần được phân vùng tương thích và phép gộp giữa các phần phải bảo đảm cùng kết quả; các khóa quá “nóng” có thể gây mất cân bằng tải.
+When using `groupingBy` on large datasets, memory grows with the number of keys and per-key stored values. If you only need totals, use *reduce* as above rather than collecting a `List` of all elements. In distributed systems, records sharing a key must be partitioned compatibly, and partial merges must yield the exact same result; very “hot” keys can cause load imbalance.
 
-**Riêng với join**, nhóm theo khóa chỉ là bước tổ chức dữ liệu. Còn phải xác định quan hệ 1–1, 1–n hay n–n và cách xử lý dòng không ghép được. Nếu hai phía cùng chứa nhiều bản ghi cho một khóa, join kiểu tích Descartes theo khóa có thể nhân số dòng; không được mặc định “mỗi khóa một dòng”.
+**Specifically for joins**, grouping by key only organizes data. You must also specify 1–1, 1–n, or n–n cardinality and how unmatched rows are handled. If both sides contain multiple records per key, a Cartesian join per key multiplies rows; never assume “one row per key”.
 
-## 5. Theo lô: ranh giới vận hành và hiệu năng
+## 5. By Batch: Operational and Performance Boundaries
 
-Lô là một tập hữu hạn được gửi hoặc xử lý cùng lần, thường để giảm chi phí gọi DB/API và điều khiển tốc độ. Một chính sách thường dùng gồm: **flush khi đủ N bản ghi, sau tối đa T thời gian, hoặc khi kết thúc nguồn**. Kích thước N là giới hạn tài nguyên, không nhất thiết phản ánh ranh giới nghiệp vụ.
+A batch is a finite set shipped or processed together, typically to amortize DB/API call overhead and control pacing. A common policy is: **flush when N records accumulate, after at most T time, or at end of source**. Batch size N is a resource limit, not necessarily a business boundary.
 
-Hàm sau minh họa chia nguồn hữu hạn thành các lô tối đa `maxBatchSize`. `List.copyOf` tạo ảnh chụp không sửa được trước khi buffer được tái sử dụng:
+The function below illustrates splitting a bounded source into batches of at most `maxBatchSize`. `List.copyOf` takes an immutable snapshot before reusing the buffer:
 
 ```java
 import java.util.ArrayList;
@@ -131,32 +131,32 @@ class BatchProcessing {
 }
 ```
 
-Ví dụ `forEachBatch(orders, 500, dao::upsertOrders)` có ý nghĩa **nếu** `upsertOrders` nhận danh sách và hỗ trợ ghi lặp an toàn. Với 1.050 bản ghi, ba lô có kích thước 500, 500, 50; lô cuối không bị bỏ quên. Đây là ví dụ *batching trên tập hữu hạn*, chưa bao gồm flush theo thời gian, retry hay kiểm soát nguồn vô hạn.
+For example, `forEachBatch(orders, 500, dao::upsertOrders)` makes sense **if** `upsertOrders` accepts a list and supports idempotent rewrites. With 1,050 records, the three batches have sizes 500, 500, and 50; the trailing batch is not forgotten. This illustrates *batching over a bounded dataset*, without time-based flushing, retries, or unbounded-source control.
 
-Trong một pipeline streaming, phải nêu giới hạn chờ cho lô chưa đầy; nếu chỉ flush khi đủ 500 sự kiện thì nguồn thưa có thể khiến một bản ghi chờ vô hạn. Khi sink xử lý chậm hơn nguồn, cần buffer có giới hạn và **backpressure**, hoặc giới hạn nhận thêm từ upstream. Buffer vô hạn chuyển vấn đề chậm thành nguy cơ tràn bộ nhớ.
+In a streaming pipeline, you must define a max wait time for partial batches; flushing only at 500 events can stall a record indefinitely on sparse streams. When the sink is slower than the source, use bounded buffers and **backpressure**, or throttle upstream consumption. An unbounded buffer turns slowness into an out-of-memory crash.
 
-Khi lô ghi lỗi sau khi một phần thành công, gọi lại cả lô có thể ghi trùng. Hợp đồng phải chọn cách xử lý: transaction nguyên tử, `upsert` theo khóa cố định, idempotency key, hoặc đánh dấu trạng thái từng phần tử. Chỉ xác nhận offset/checkpoint tương ứng sau khi trạng thái xử lý đã được lưu an toàn theo bảo đảm của hệ thống. **Lô 500 bản ghi** không tự động đồng nghĩa **transaction 500 bản ghi**.
+When a batch write fails after partial success, retrying the entire batch can cause duplicate writes. The contract must specify how to handle this: atomic transactions, `upsert` by stable key, idempotency keys, or per-element status tracking. Commit source offsets/checkpoints only after processing state is safely persisted per system guarantees. **A 500-record batch** does not automatically mean **a 500-record atomic transaction**.
 
-## 6. Theo cửa sổ: gom dữ liệu trong một phạm vi có quy tắc
+## 6. By Window: Grouping Data Within a Rule-Defined Scope
 
-Cửa sổ dùng khi kết quả có phạm vi xác định bằng **thời gian** hoặc **số sự kiện**. Ba kiểu thời gian thường gặp:
+Windows are used when results have boundaries defined by **time** or **event count**. Three common time-window types:
 
-| Kiểu cửa sổ | Quy tắc | Ví dụ | Điểm cần rõ trong hợp đồng |
+| Window type | Rule | Example | Contract details to specify |
 |---|---|---|---|
-| **Tumbling** (không chồng lấn) | Mỗi sự kiện thuộc đúng một khoảng cố định | `[10:00, 10:05)`, `[10:05, 10:10)` | Kích thước, mốc căn chỉnh, múi giờ |
-| **Sliding** (trượt, có thể chồng lấn) | Mở cửa sổ dài W sau mỗi bước S | W = 10 phút, S = 1 phút | Một sự kiện có thể đóng góp nhiều cửa sổ |
-| **Session** (phiên) | Gom chuỗi sự kiện cùng khóa nếu khoảng im lặng không vượt ngưỡng | Phiên hoạt động kết thúc sau 30 phút không có sự kiện | Khóa phiên, khoảng trống, việc hợp nhất phiên khi có sự kiện muộn |
+| **Tumbling** (non-overlapping) | Each event belongs to exactly one fixed interval | `[10:00, 10:05)`, `[10:05, 10:10)` | Size, alignment offset, time zone |
+| **Sliding** (overlapping) | Opens a window of length W every slide S | W = 10 minutes, S = 1 minute | One event can contribute to multiple windows |
+| **Session** | Groups consecutive events per key while inactivity stays below a gap threshold | Session closes after 30 minutes of inactivity | Session key, gap threshold, merging sessions on late events |
 
-Còn **count window** dựa vào số lượng sự kiện, ví dụ cứ 100 giao dịch tính một kết quả; phải nói rõ thứ tự và phạm vi đếm (toàn hệ thống hay từng khóa). Count window không tương đương cửa sổ “mỗi 5 phút”.
+A **count window** depends on event count, such as computing a result every 100 transactions; it must specify ordering and counting scope (global vs. per key). A count window is not equivalent to an “every 5 minutes” window.
 
-### Event-time và processing-time
+### Event-Time vs. Processing-Time
 
-- **Event-time** là thời điểm sự kiện thực sự xảy ra trong dữ liệu (`eventTime`). Thích hợp cho báo cáo nghiệp vụ cần đúng giai đoạn xảy ra, nhưng phải tính đến sự kiện đến muộn và dữ liệu sai timestamp.
-- **Processing-time** là lúc hệ thống xử lý được sự kiện. Dễ phát kết quả nhanh nhưng khi mạng chậm hoặc replay, cùng một sự kiện có thể rơi vào cửa sổ khác.
+- **Event-time** is when the event actually occurred in the data (`eventTime`). Suitable for business reporting that must reflect actual occurrence periods, though it must account for late events and bad timestamps.
+- **Processing-time** is when the system processes the event. Easy to emit quickly, but network delays or replays can place the same event into a different window.
 
-Ví dụ khách `KH01` phát sinh đơn 150 xu lúc `10:01`, 200 xu lúc `10:03` và 300 xu lúc `10:07`. Với tumbling window 5 phút theo event-time: `[10:00, 10:05)` có tổng 350 xu; `[10:05, 10:10)` có tổng 300 xu. Dùng khoảng **nửa mở** `[start, end)` giúp sự kiện đúng `10:05:00` chỉ thuộc cửa sổ thứ hai.
+For example, customer `KH01` generates orders of 150 cents at `10:01`, 200 cents at `10:03`, and 300 cents at `10:07`. With 5-minute event-time tumbling windows: `[10:00, 10:05)` totals 350 cents; `[10:05, 10:10)` totals 300 cents. Using **half-open** intervals `[start, end)` ensures an event at exactly `10:05:00` belongs only to the second window.
 
-Với **dữ liệu đã có đủ trong bộ nhớ**, ta có thể tự phân cửa sổ theo timestamp bằng Java Collections/Stream API:
+When **all data is already in memory**, you can bucket by timestamp using Java Collections/Stream API:
 
 ```java
 import java.time.Duration;
@@ -184,92 +184,92 @@ class WindowProcessing {
 }
 ```
 
-Hàm trên tạo khóa kết hợp `(customerId, windowStart)` và tính tổng theo từng khóa. Mốc căn chỉnh là epoch UTC; `floorDiv` cũng xử lý đúng timestamp âm trước epoch. **Giới hạn:** hàm chỉ xử lý dữ liệu hữu hạn đã tập hợp sẵn. Nó không tự nhận biết sự kiện đến muộn, phát kết quả theo watermark, dọn trạng thái hay phục hồi sau lỗi. Những việc đó cần hợp đồng và runtime xử lý luồng phù hợp.
+This builds composite keys `(customerId, windowStart)` and sums per key. Alignment is UTC epoch; `floorDiv` also handles pre-epoch negative timestamps properly. **Limitation:** the function only processes a pre-collected bounded dataset. It does not detect late events, emit by watermark, evict state, or recover from failures. Those require a streaming contract and runtime.
 
-### Đóng cửa sổ, watermark và dữ liệu đến muộn
+### Window Closing, Watermarks, and Late Data
 
-Trong nguồn không kết thúc, đi qua `10:05` theo đồng hồ xử lý **chưa chứng minh** rằng mọi sự kiện có event-time trước `10:05` đã đến. Một cơ chế *watermark* ước lượng mức tiến triển của event-time, chẳng hạn watermark đã vượt mốc đóng cửa sổ thì hệ thống có thể phát kết quả theo chính sách đã chọn. Watermark không bảo đảm tuyệt đối rằng sẽ không còn sự kiện cũ.
+In an unbounded stream, passing `10:05` on the processing clock **does not prove** all events with event-time before `10:05` have arrived. A *watermark* estimates event-time progress; once the watermark passes the window end, the system can emit results per the chosen policy. Watermarks do not strictly guarantee no older event will still arrive.
 
-Cần phân biệt ba tình huống:
+Distinguish three cases:
 
-1. **Kết quả sơ bộ:** cửa sổ đang mở được cập nhật mỗi khi có sự kiện mới; downstream phải hiểu đây là giá trị có thể thay đổi.
-2. **Kết quả khi đóng cửa sổ:** phát theo watermark/chính sách hoàn tất; nếu cho phép cập nhật muộn, phải có định danh cửa sổ và version hoặc thao tác upsert/retraction.
-3. **Sự kiện quá muộn:** sau giới hạn lateness đã cấu hình, đẩy vào kênh xử lý riêng, bỏ theo chính sách đã phê duyệt hoặc chạy đối soát lại; phải đo lường số lượng và ảnh hưởng.
+1. **Provisional results:** an open window updates as new events arrive; downstream consumers must know the value can change.
+2. **Window-close results:** emitted per watermark/completion policy; if late updates are allowed, include window identity and version or upsert/retraction semantics.
+3. **Excessively late events:** beyond configured allowed lateness, route to a side channel, drop per approved policy, or trigger batch reconciliation; measure counts and impact.
 
-Trạng thái mỗi cửa sổ cần được giới hạn và thu hồi khi không còn cần cập nhật. Với sliding window hoặc session window, số cửa sổ đang hoạt động và yêu cầu gộp trạng thái có thể lớn hơn tumbling window. Chọn `processing-time` để giảm phức tạp là một thay đổi **ý nghĩa kết quả** cần được người dùng dữ liệu chấp thuận.
+Per-window state must be bounded and evicted once updates are no longer needed. For sliding or session windows, active window counts and state merging overhead can exceed tumbling windows. Switching to `processing-time` to reduce complexity changes **result semantics** and must be approved by data consumers.
 
-## 7. Phối hợp các đơn vị trong một pipeline
+## 7. Combining Units in a Pipeline
 
-Một hệ thống nhận sự kiện thanh toán có thể đi theo chuỗi:
+A payment event ingestion system might follow this flow:
 
 ```text
 Raw payment events
-  -> [BẢN GHI] kiểm tra schema, chuẩn hóa customerId/amount/eventTime
-  -> [BẢN GHI + TRẠNG THÁI] loại eventId đã xử lý (nếu hợp đồng yêu cầu)
-  -> [NHÓM + CỬA SỔ] tổng amount theo (customerId, 5 phút event-time)
-  -> [LÔ] gom tối đa 500 kết quả hoàn tất để upsert xuống kho dữ liệu
-  -> [KẾT QUẢ] báo cáo có windowStart, windowEnd và phiên bản cập nhật
+  -> [RECORD] validate schema, normalize customerId/amount/eventTime
+  -> [RECORD + STATE] deduplicate seen eventIds (if contract requires)
+  -> [GROUP + WINDOW] sum amount by (customerId, 5-min event-time)
+  -> [BATCH] group up to 500 finalized results to upsert into data warehouse
+  -> [OUTPUT] report with windowStart, windowEnd, and revision version
 ```
 
-Ba câu hỏi tương ứng là: **dòng nào hợp lệ**, **các dòng nào góp vào cùng kết quả**, **mỗi lần chuyển kết quả đi chứa bao nhiêu dòng**. Ví dụ trên có cả nhóm lẫn cửa sổ: nếu chỉ nhóm theo khách hàng thì đánh mất ranh giới 5 phút; nếu chỉ chia theo 5 phút mà không có khóa khách hàng thì trộn doanh thu nhiều khách; nếu biến lô ghi 500 dòng thành đơn vị tính tổng thì kết quả phụ thuộc cấu hình hiệu năng.
+The three corresponding questions are: **which rows are valid**, **which rows contribute to the same result**, and **how many rows are shipped per write**. The example uses both groups and windows: grouping only by customer loses the 5-minute boundary; windowing only by 5 minutes without customer keys mixes revenues across customers; turning the 500-row write batch into the summation unit makes results depend on performance tuning.
 
-Trong pipeline phân tán, có thể phân vùng theo `(customerId, window)` để các phần kết quả gộp được về đúng khóa. Với phép tổng, cộng các tổng con là hợp lệ nếu không làm mất/trùng sự kiện và kiểm soát tràn số; với phép chọn phần tử “đầu tiên”, thứ tự và quy tắc tie-break phải xác định rõ. Cần truyền một định danh kết quả ổn định như `(customerId, windowStart, windowEnd)` để sink có thể upsert và khôi phục an toàn.
+In distributed pipelines, partition by `(customerId, window)` so partial results combine under the right key. For sums, adding partial sums is valid if no events are lost or duplicated and overflow is guarded; for “first element” operations, ordering and tie-breaking rules must be explicit. Pass a stable result identity like `(customerId, windowStart, windowEnd)` so the sink can upsert and recover safely.
 
-## 8. Chọn nhanh qua tình huống thực tế
+## 8. Quick Selection by Practical Scenario
 
-| Yêu cầu | Đơn vị chính | Vì sao | Sai lầm cần tránh |
+| Requirement | Primary unit | Why | Mistake to avoid |
 |---|---|---|---|
-| Chuyển `customerId` thành chữ hoa và loại dòng thiếu mã | Bản ghi | Mỗi dòng có thể quyết định độc lập | Giấu lỗi dữ liệu nếu cần truy vết |
-| Đối chiếu tổng các dòng chi tiết của **một đơn** | Nhóm theo `orderId` | Cần các dòng liên quan tới cùng đơn | Kết luận sớm khi đơn chưa nhận đủ chi tiết |
-| Ghi 20.000 dòng sang DB, tối đa 500 dòng/request | Lô | Giới hạn thao tác I/O | Quên flush lô cuối hoặc retry gây ghi trùng |
-| Cảnh báo khi số lỗi tăng bất thường trong 10 phút gần nhất | Cửa sổ trượt | Cần lượng lỗi theo phạm vi thời gian | Đánh đồng thời gian nhận với thời gian xảy ra |
-| Tính doanh thu mỗi ngày cho từng cửa hàng từ sự kiện liên tục | Nhóm + cửa sổ event-time | Cần cả khóa cửa hàng và ngày nghiệp vụ | Không định nghĩa múi giờ, sự kiện muộn, thời điểm chốt |
-| Tính tổng tập giao dịch chốt sổ cuối tháng | Nhóm trên lô snapshot hữu hạn | Có ranh giới chốt dữ liệu và khóa cần tổng hợp | Cho rằng file đã đầy đủ khi snapshot chưa được xác nhận |
+| Uppercase `customerId` and drop rows missing ID | Record | Each row can be decided independently | Hiding data errors when traceability is needed |
+| Reconcile sum of line items for **one order** | Group by `orderId` | Needs all rows belonging to the same order | Concluding early before all order line items arrive |
+| Write 20,000 rows to DB, max 500 rows/request | Batch | Bounds I/O operations | Forgetting to flush the final batch or duplicating on retry |
+| Alert when errors spike in the last 10 minutes | Sliding window | Needs error count over a time span | Equating ingestion time with occurrence time |
+| Compute daily revenue per store from continuous events | Group + event-time window | Needs both store key and business day | Omitting time zone, late events, and cutoff rules |
+| Sum month-end closed transaction set | Group over finite snapshot batch | Bounded snapshot and keys to aggregate | Assuming a file is complete before snapshot confirmation |
 
-**Quy tắc chọn:** nếu bản ghi đủ thông tin để ra kết quả, ưu tiên xử lý theo bản ghi. Nếu nhiều bản ghi thuộc một đối tượng quyết định kết quả, dùng nhóm theo khóa. Nếu mục tiêu là giới hạn lượng công việc/I/O trong một lần, dùng lô. Nếu kết quả có nghĩa trong một phạm vi thời gian/sự kiện, dùng cửa sổ và xác định phương pháp đóng. Khi yêu cầu có nhiều tiêu chí, **phối hợp** các đơn vị thay vì chọn một tên duy nhất.
+**Rule of thumb:** if one record contains enough information to produce its output, prefer record-level processing. If multiple records of one entity determine the result, group by key. If the goal is bounding I/O or work per call, use batches. If results belong to a time or count scope, use windows and define closing rules. When requirements span multiple criteria, **combine** units rather than forcing a single label.
 
-## 9. Mẫu hợp đồng cho một phép tổng hợp theo cửa sổ
+## 9. Contract Template for a Windowed Aggregation
 
-Ví dụ mô tả hợp đồng trước khi chọn framework:
+Example contract specification before selecting a framework:
 
-| Thuộc tính | Quy định ví dụ |
+| Property | Example specification |
 |---|---|
 | Input | `eventId`, `customerId`, `amountCents > 0`, `eventTime` ISO-8601 UTC |
-| Đơn vị biến đổi | Mỗi sự kiện hợp lệ, chuẩn hóa `customerId` |
-| Khóa tổng hợp | `(customerId, windowStart)` |
-| Cửa sổ | Tumbling 5 phút, ranh giới `[start, end)`, theo event-time UTC |
+| Transformation unit | Each valid event, normalized `customerId` |
+| Aggregation key | `(customerId, windowStart)` |
+| Window | 5-minute tumbling, boundaries `[start, end)`, UTC event-time |
 | Output | `customerId`, `windowStart`, `windowEnd`, `totalCents`, `revision` |
-| Trùng sự kiện | Deduplicate theo `eventId` trong phạm vi lưu trạng thái được định nghĩa |
-| Đóng/cập nhật | Phát kết quả theo watermark; nếu sửa kết quả muộn thì tăng `revision` và upsert theo khóa output |
-| Dữ liệu quá muộn | Chuyển sang kênh đối soát, có số đếm giám sát |
-| Ghi đích | Lô tối đa 500 kết quả hoặc flush định kỳ; ghi idempotent |
-| Khôi phục | Checkpoint trạng thái cùng tiến độ nguồn; replay không làm cộng trùng |
+| Duplicate events | Deduplicate by `eventId` within the defined state retention scope |
+| Closing/updating | Emit per watermark; if revising late results, increment `revision` and upsert by output key |
+| Excessively late data | Route to reconciliation channel with monitoring counters |
+| Sink writes | Batch up to 500 results or periodic flush; idempotent writes |
+| Recovery | Checkpoint state alongside source progress; replay does not double count |
 
-Các giá trị như *5 phút*, *500 bản ghi* và độ trễ chấp nhận là **quyết định của hợp đồng minh họa**, phải được xác nhận với nghiệp vụ và năng lực hạ tầng; không có một cấu hình áp dụng cho mọi bài toán. `revision` chỉ cần khi đầu ra có thể cập nhật; nếu chỉ phát một kết quả cuối cùng, có thể chọn hợp đồng bất biến khác.
+Values like *5 minutes*, *500 records*, and allowed lateness are **illustrative contract choices** that must be confirmed with business owners and infrastructure capacity; no single configuration fits all problems. `revision` is needed only if outputs can update; if only one final result is emitted, choose an immutable output contract instead.
 
-## 10. Kiểm chứng đơn vị đã chọn
+## 10. Verifying the Chosen Processing Unit
 
-Thiết kế kiểm thử theo những đặc tính mà ranh giới xử lý phải bảo toàn:
+Design tests around the properties the processing boundaries must preserve:
 
-| Kiểm thử | Dữ liệu đưa vào | Điều phải quan sát |
+| Test | Input data | What to observe |
 |---|---|---|
-| **Bất biến theo thứ tự** | Đảo thứ tự các đơn độc lập hoặc các phần tử của phép tổng giao hoán | Kết quả tương đương nếu hợp đồng không phụ thuộc thứ tự |
-| **Bất biến theo chia lô** | Chạy cùng dữ liệu với lô 1, 100, 500 | Kết quả nghiệp vụ không đổi; không mất lô cuối |
-| **Đúng nhóm** | Hai khóa xen kẽ, khóa xuất hiện nhiều lần | Không trộn kết quả giữa khóa; biết cách xử lý khóa thiếu |
-| **Biên cửa sổ** | Sự kiện ở `10:04:59.999` và `10:05:00.000` | Vào hai cửa sổ kề nhau theo quy tắc `[start, end)` |
-| **Đến muộn/trễ quá mức** | Sự kiện event-time cũ đến sau watermark | Cập nhật hoặc chuyển kênh riêng đúng chính sách |
-| **Replay/trùng lặp** | Gửi lại cùng `eventId` và thực thi lại lô sau lỗi | Không nhân đôi số tiền nếu cam kết kết quả idempotent |
-| **Tải lớn** | Nhiều khóa, một khóa rất nóng, sink chậm | Bộ nhớ/trạng thái được giới hạn; backpressure hoạt động; độ trễ được đo |
-| **Lỗi dữ liệu** | `null`, amount âm, timestamp sai, tổng vượt giới hạn | Kênh lỗi và cách xử lý số học nhất quán với hợp đồng |
+| **Order invariance** | Reorder independent orders or commutative sum elements | Equivalent results when the contract is order-independent |
+| **Batch-size invariance** | Run same data with batch size 1, 100, 500 | Business result unchanged; trailing batch not lost |
+| **Correct grouping** | Two interleaved keys, repeated keys | No cross-key mixing; missing keys handled per rule |
+| **Window boundaries** | Events at `10:04:59.999` and `10:05:00.000` | Land in adjacent windows per `[start, end)` |
+| **Late / too-late events** | Old event-time record arriving after watermark | Updated or routed to side channel per policy |
+| **Replay / duplicates** | Resend same `eventId` and rerun batch after failure | No doubled amounts when idempotency is promised |
+| **High load** | Many keys, one very hot key, slow sink | Memory/state bounded; backpressure engages; latency measured |
+| **Bad data** | `null`, negative amount, invalid timestamp, sum overflow | Error channel and arithmetic handling match contract |
 
-Đặc biệt, thử tính **bất biến khi chia lô** giúp phân biệt lỗi thiết kế nghiệp vụ với điều chỉnh hiệu năng: thay đổi kích thước lô có thể thay đổi số lượt gọi DB và độ trễ, nhưng **không được đổi doanh thu cuối cùng**. Với cửa sổ, thử replay cùng tập sự kiện theo **thứ tự đến khác nhau** để xác minh kết quả cuối và chính sách cập nhật khi đến muộn.
+Specifically, testing **batch-size invariance** separates business logic errors from performance tuning: changing batch size may alter DB call counts and latency, but **must never change final revenue**. For windows, replay the same event set in **different arrival orders** to verify final outputs and late-update behavior.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `groupingBy(customerId)` trên một luồng vô hạn có thể không bao giờ tạo được kết quả “cuối cùng”?
-2. Cùng 10.000 sự kiện được ghi theo lô 100 và lô 1.000. Những đại lượng nghiệp vụ nào phải giữ nguyên, những chỉ số vận hành nào có thể khác?
-3. Tại sao cửa sổ event-time `[10:00, 10:05)` có thể cần nhận thêm sự kiện sau 10:05 theo đồng hồ máy?
-4. Nếu cần doanh thu theo **mỗi khách hàng trong từng ngày**, khóa kết quả cần những thành phần nào? Ngày được xác định theo múi giờ nào?
-5. Khi ghi một lô thất bại sau khi sink đã lưu một phần, điều kiện nào giúp chạy lại mà không ghi trùng?
+1. Why might `groupingBy(customerId)` on an unbounded stream never produce a “final” result?
+2. The same 10,000 events are written in batches of 100 and 1,000. Which business quantities must remain identical, and which operational metrics may differ?
+3. Why might an event-time window `[10:00, 10:05)` need to accept events after 10:05 wall-clock time?
+4. If you need revenue per **customer per day**, what components must the output key contain? Which time zone determines the day?
+5. When writing a batch fails after the sink persisted part of it, what condition allows retrying without creating duplicates?
 
-Một thiết kế tốt định nghĩa được **dữ liệu nào thuộc cùng kết quả**, **khi nào kết quả đủ điều kiện phát ra** và **điều gì xảy ra khi dữ liệu đến muộn, trùng hoặc gặp lỗi**. Từ hợp đồng ấy mới chọn được bản ghi, nhóm, lô, cửa sổ hoặc sự kết hợp phù hợp.
+A good design defines **which data belongs to the same result**, **when a result is eligible for emission**, and **what happens when data arrives late, duplicated, or fails**. Only from that contract can you properly choose record, group, batch, window, or their right combination.

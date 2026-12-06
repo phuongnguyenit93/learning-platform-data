@@ -1,47 +1,47 @@
-# PUT: tạo hoặc thay thế trạng thái biểu diễn tại tài nguyên đích
+# PUT: creating or replacing representation state at the target resource
 
-**PUT** là phương thức HTTP yêu cầu server **tạo trạng thái của tài nguyên đích nếu được phép, hoặc thay thế trạng thái hiện có bằng trạng thái được xác định bởi biểu diễn trong nội dung request**. Khác với POST, nơi tài nguyên đích tự quyết định cách xử lý dữ liệu được gửi đến, PUT diễn đạt một ý định cụ thể: *hãy làm cho tài nguyên ở URI này có trạng thái tương ứng với representation mà tôi gửi*.
+**PUT** is an HTTP method asking the server to **create the state of the target resource if permitted, or replace its existing state with the state defined by the representation enclosed in the request content**. Unlike POST, where the target resource decides how to process submitted data, PUT expresses a specific intent: *make the resource at this URI have the state corresponding to the representation I am sending*.
 
-Ví dụ, ứng dụng cấu hình hồ sơ có thể gửi `PUT /profiles/u42` kèm JSON chứa toàn bộ trạng thái hồ sơ có thể chỉnh sửa. Nếu tài nguyên đã tồn tại và server chấp nhận yêu cầu, nội dung mới được áp dụng tại **chính URI đích**. Nếu chưa tồn tại và server cho phép client tạo tài nguyên tại URI đó, server có thể tạo mới. HTTP không mặc định cấp quyền tạo mới hay áp dụng bất kỳ JSON schema nào; hợp đồng API và chính sách của tài nguyên quyết định chi tiết.
+For example, a profile configuration app can send `PUT /profiles/u42` with JSON containing the full editable profile state. If the resource already exists and the server accepts the request, the new content is applied at **that exact target URI**. If it does not yet exist and the server allows the client to create resources at that URI, the server can create it. HTTP does not grant creation permission or enforce any JSON schema by default; the API contract and resource policy determine the details.
 
-Bài thuộc chương **Phương thức HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Để hiểu PUT đầy đủ, ta theo dõi toàn bộ hành trình HTTP request-response: URI, method, request header và body, status và response header, phiên bản giao thức, kết nối, cache, redirect, content negotiation và lỗi truyền tải.
+This lesson belongs to the **HTTP Methods** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. To understand PUT thoroughly, we trace the full HTTP request-response journey: URI, method, request headers and body, status and response headers, protocol versions, connections, caching, redirects, content negotiation, and transport failures.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích PUT là **tạo hoặc thay thế trạng thái tại URI đích** và so sánh đúng với POST, PATCH, GET.
-- Đọc và tạo PUT request/response, diễn giải `201 Created`, `200 OK`, `204 No Content` và các status lỗi.
-- Hiểu **idempotent** không đồng nghĩa mọi lần PUT có cùng status, không đổi ETag hay an toàn gửi lại mọi lúc.
-- Dùng `If-Match`, `ETag` và `If-None-Match: *` để tránh ghi đè ngoài ý muốn hoặc chỉ tạo khi chưa tồn tại.
-- Phân tích cache invalidation, validator sau biến đổi dữ liệu, redirect, negotiation và tác động của HTTP/1.1–HTTP/3.
-- Thực hành PUT bằng `curl` và Java `HttpClient`, đồng thời chẩn đoán các lỗi kết nối hoặc cập nhật cạnh tranh.
+- Explain PUT as **creating or replacing state at the target URI** and compare it accurately with POST, PATCH, and GET.
+- Read and build PUT requests/responses, and interpret `201 Created`, `200 OK`, `204 No Content`, and error statuses.
+- Understand why **idempotent** does not mean every PUT yields the same status, leaves ETag unchanged, or is unconditionally safe to retry.
+- Use `If-Match`, `ETag`, and `If-None-Match: *` to prevent unintended overwrites or enforce create-only semantics.
+- Analyze cache invalidation, validators after data transformation, redirects, negotiation, and HTTP/1.1–HTTP/3 implications.
+- Practice PUT using `curl` and Java `HttpClient`, while diagnosing connection failures or concurrent updates.
 
-## 1. Hiểu tài nguyên đích, biểu diễn và trạng thái sau PUT
+## 1. Understanding the target resource, representation, and post-PUT state
 
-Xét URI:
+Consider the URI:
 
 ```text
 https://api.example.com/profiles/u42
 ```
 
-Trong request `PUT /profiles/u42`:
+In a `PUT /profiles/u42` request:
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Component | Question it answers | Example |
 |---|---|---|
-| Scheme và host | Gửi đến hệ thống nào, qua giao thức nào? | `https://api.example.com` |
-| Path | Tài nguyên đích nào được tạo/thay thế? | `/profiles/u42` |
-| Method | Client muốn server làm gì với tài nguyên đích? | `PUT` |
-| Request `Content-Type` | Biểu diễn được gửi có định dạng gì? | `application/json` |
-| Request body | Trạng thái mong muốn được mô tả bằng dữ liệu nào? | `{"displayName":"Lan",...}` |
-| `If-Match` (nếu dùng) | Chỉ thực hiện khi tài nguyên vẫn ở phiên bản dự kiến? | `"profile-v7"` |
-| Response status | Server đã làm gì và kết quả ra sao? | `204 No Content` |
+| Scheme and host | Which system, over which protocol? | `https://api.example.com` |
+| Path | Which target resource is being created/replaced? | `/profiles/u42` |
+| Method | What does the client want the server to do with the target resource? | `PUT` |
+| Request `Content-Type` | What format is the submitted representation? | `application/json` |
+| Request body | What data describes the desired state? | `{"displayName":"Lan",...}` |
+| `If-Match` (if used) | Proceed only if the resource is still at the expected version? | `"profile-v7"` |
+| Response status | What did the server do and what is the outcome? | `204 No Content` |
 
-**Tài nguyên** là đối tượng được URI định danh; **representation** là nội dung truyền qua HTTP để mô tả một trạng thái của đối tượng đó. PUT yêu cầu trạng thái tài nguyên đích tương ứng với representation gửi lên. Điều này **không có nghĩa server bắt buộc lưu từng byte body nguyên xi vào đĩa**: hệ thống có thể xác thực, chuyển thành mô hình dữ liệu, cập nhật database hoặc kiểm tra ràng buộc.
+**A resource** is the object identified by the URI; **a representation** is the content transmitted over HTTP to describe a state of that object. PUT asks that the target resource's state correspond to the submitted representation. This **does not mean the server must store the raw body byte-for-byte on disk**: the system can validate it, map it into a data model, update a database, and enforce constraints.
 
-Cũng không nên hiểu PUT là “cập nhật một vài trường bất kỳ” chỉ vì body có JSON. **Mặc định về ngữ nghĩa, PUT là thay thế trạng thái biểu diễn tại URI đích**, theo hợp đồng của tài nguyên. Nếu gửi thiếu các trường bắt buộc, server có thể từ chối hoặc áp dụng quy tắc thay thế được API định nghĩa; client không được mặc nhiên cho rằng các trường vắng mặt sẽ được giữ nguyên.
+Nor should PUT be interpreted as "update a few arbitrary fields" merely because the body is JSON. **Semantically by default, PUT replaces the representation state at the target URI**, per the resource's contract. If required fields are omitted, the server may reject the request or apply replacement rules defined by the API; the client must not assume omitted fields will be preserved.
 
-Trong API có phân quyền theo trường, server có thể quản lý những dữ liệu như ID, ngày tạo hoặc audit metadata ngoài representation client được phép thay thế. Hợp đồng phải nói rõ phần trạng thái nào thuộc trách nhiệm client; không tự suy diễn rằng PUT sẽ ghi đè mọi cột dữ liệu trong database.
+In APIs with field-level permissions, the server may manage data such as IDs, creation dates, or audit metadata outside the representation the client is allowed to replace. The contract must specify which parts of state fall under client responsibility; never assume PUT overwrites every database column.
 
-### Luồng PUT thay thế tài nguyên hiện có
+### Flow for PUT replacing an existing resource
 
 ```mermaid
 sequenceDiagram
@@ -49,19 +49,19 @@ sequenceDiagram
     participant S as API /profiles/u42
     participant D as Storage
     C->>S: PUT /profiles/u42 + JSON + If-Match
-    Note over S: Xác thực, phân quyền, kiểm tra kiểu nội dung và phiên bản
-    S->>D: Ghi trạng thái biểu diễn mới tại URI đích
-    D-->>S: Commit thành công
-    S-->>C: 204 No Content (+ ETag nếu hợp lệ)
+    Note over S: Authenticate, authorize, validate content type and version
+    S->>D: Write new representation state at target URI
+    D-->>S: Commit succeeded
+    S-->>C: 204 No Content (+ ETag if valid)
     C->>S: GET /profiles/u42
-    S-->>C: 200 OK + trạng thái hiện tại
+    S-->>C: 200 OK + current state
 ```
 
-PUT và GET kết nối với nhau theo cách này: PUT yêu cầu **thiết lập trạng thái**, còn GET yêu cầu **đọc biểu diễn hiện tại**. Response của PUT có thể không mang body; client có thể GET tiếp nếu cần kiểm tra representation sau xử lý.
+PUT and GET connect this way: PUT requests **setting state**, while GET requests **reading the current representation**. A PUT response may carry no body; the client can follow up with GET if it needs to inspect the post-processing representation.
 
-## 2. Đọc request và response PUT trong HTTP/1.1
+## 2. Reading a PUT request and response in HTTP/1.1
 
-Giả sử client đã đọc tài nguyên và nhận validator mạnh `ETag: "profile-v7"` từ GET. Client muốn thay thế hồ sơ bằng JSON UTF-8:
+Suppose the client already read the resource and received strong validator `ETag: "profile-v7"` from GET. The client wants to replace the profile using UTF-8 JSON:
 
 ```http
 PUT /profiles/u42 HTTP/1.1
@@ -74,7 +74,7 @@ Content-Length: 51
 {"displayName":"Lan","timezone":"Asia/Ho_Chi_Minh"}
 ```
 
-Server xác nhận điều kiện khớp, chấp nhận và lưu **nguyên dạng request representation**; một response hợp lệ có thể là:
+The server verifies the matching precondition, accepts, and stores the **request representation unmodified**; a valid response may be:
 
 ```http
 HTTP/1.1 204 No Content
@@ -83,26 +83,26 @@ Cache-Control: no-store
 
 ```
 
-Giải thích từng phần:
+Part-by-part explanation:
 
-1. **`PUT`** là method; **`/profiles/u42`** là resource target, không phải thao tác tùy ý có tên "update".
-2. **`Content-Type: application/json`** mô tả media type của body được gửi lên. Server có thể từ chối kiểu không hỗ trợ bằng `415 Unsupported Media Type`.
-3. **`Accept: application/json`** nói client muốn loại biểu diễn phản hồi nào *nếu response có nội dung*. `204` thành công vẫn không có content.
-4. **`If-Match: "profile-v7"`** yêu cầu điều kiện phiên bản hiện tại khớp validator được client biết. Khi không khớp, server thông thường trả `412 Precondition Failed`.
-5. **`Content-Length: 51`** là số byte body thực tế của JSON ASCII minh họa. HTTP/1.1 cần framing hợp lệ; thư viện HTTP nên chịu trách nhiệm tính độ dài thay vì code ứng dụng tự đoán.
-6. **`204 No Content`** nghĩa là cập nhật thành công và response không có body. Không cố parse JSON từ response rỗng.
-7. **`ETag: "profile-v8"`** trong ví dụ hợp lệ với giả thiết server lưu request representation **không biến đổi** và validator phản ánh representation mới. Điều kiện này rất quan trọng với PUT (phần 8).
-8. **`Cache-Control: no-store`** là chính sách tránh lưu response; riêng response PUT vốn không phải response cacheable theo HTTP Semantics.
+1. **`PUT`** is the method; **`/profiles/u42`** is the resource target, not an arbitrary operation named "update".
+2. **`Content-Type: application/json`** describes the media type of the submitted body. The server can reject unsupported types with `415 Unsupported Media Type`.
+3. **`Accept: application/json`** tells the server what response representation type the client wants *if the response has content*. A successful `204` still carries no content.
+4. **`If-Match: "profile-v7"`** requires the current version to match the validator known to the client. On mismatch, the server typically returns `412 Precondition Failed`.
+5. **`Content-Length: 51`** is the actual byte length of the illustrative ASCII JSON. HTTP/1.1 requires proper framing; the HTTP library should compute lengths instead of application code guessing.
+6. **`204 No Content`** means the update succeeded and the response has no body. Do not attempt to parse JSON from an empty response.
+7. **`ETag: "profile-v8"`** in this example is valid assuming the server stored the request representation **without transformation** and the validator reflects the new representation. This condition is critical for PUT (Section 8).
+8. **`Cache-Control: no-store`** is a policy to avoid storing the response; PUT responses themselves are not cacheable under HTTP Semantics anyway.
 
-Dòng trống tách phần header với phần nội dung thông điệp. Request có body JSON; response `204` không có body. Nếu phần thân chứa ký tự có dấu, `Content-Length` phải tính bằng octet UTF-8, không phải số ký tự Unicode.
+The blank line separates headers from message content. The request has a JSON body; the `204` response has no body. If the body contains accented/non-ASCII characters, `Content-Length` must be measured in UTF-8 octets, not Unicode character count.
 
-### PUT không bắt buộc lúc nào cũng gửi body?
+### Must PUT always send a body?
 
-Về mặt HTTP, request PUT có thể có nội dung rỗng nếu tài nguyên đích định nghĩa một biểu diễn rỗng có ý nghĩa. Nhưng **API cụ thể thường yêu cầu representation hợp lệ**. Không có body hoặc body rỗng có thể bị từ chối vì sai media type, thiếu schema hay vi phạm ràng buộc. Không dùng PUT rỗng như một cách thay thế cho DELETE nếu hợp đồng API không định nghĩa rõ.
+At the HTTP level, a PUT request can have empty content if the target resource defines a meaningful empty representation. However, **specific APIs typically require a valid representation**. Missing or empty bodies may be rejected for invalid media type, missing schema fields, or violated constraints. Do not use an empty PUT as a substitute for DELETE unless the API contract explicitly defines it.
 
-## 3. Tạo mới bằng PUT: client chọn URI đích
+## 3. Creating resources with PUT: the client chooses the target URI
 
-PUT còn có thể tạo tài nguyên tại URI được yêu cầu, **nếu server cho phép**. Ví dụ client chọn một slug ổn định:
+PUT can also create a resource at the requested URI **if the server allows it**. For example, the client chooses a stable slug:
 
 ```http
 PUT /documents/team-guide HTTP/1.1
@@ -114,7 +114,7 @@ Content-Length: 45
 {"title":"Team guide","summary":"HTTP notes"}
 ```
 
-Nếu chưa có representation hiện tại ở URI đó và server cho phép tạo mới:
+If no current representation exists at that URI and the server allows creation:
 
 ```http
 HTTP/1.1 201 Created
@@ -124,48 +124,48 @@ Content-Type: application/json
 {"id":"team-guide","title":"Team guide","createdAt":"2026-11-29T09:00:00Z"}
 ```
 
-Ở đây **`201 Created` là status chuẩn khi PUT đã tạo tài nguyên đích chưa tồn tại**. `Location` có thể giúp client xác nhận URI tài nguyên, dù với PUT thông thường URI đó đã nằm ngay trong request target. Response body có thể bổ sung thông tin do server sinh ra như thời gian tạo; không bắt buộc giống request body.
+Here **`201 Created` is the standard status when PUT has created a previously nonexistent target resource**. `Location` can help the client confirm the resource URI, even though with PUT that URI was already in the request target. The response body may include server-generated fields such as creation time; it does not have to mirror the request body.
 
-**`If-None-Match: *`** là điều kiện “chỉ tạo khi chưa có representation hiện tại”. Nếu tài nguyên đã tồn tại, server thường trả `412 Precondition Failed`, tránh vô tình thay thế trạng thái của người khác. Khi client đã biết URI cần tạo, mẫu này hữu ích hơn việc gửi PUT vô điều kiện để làm “upsert”.
+**`If-None-Match: *`** expresses the condition "create only if no current representation exists." If the resource already exists, the server typically returns `412 Precondition Failed`, preventing accidental overwrites of someone else's state. When the client already knows the URI to create, this pattern is safer than sending an unconditional PUT as an "upsert."
 
-Không phải mọi endpoint đều hỗ trợ tạo mới bằng PUT. API có thể chỉ cho cập nhật resource hiện có, từ chối URI không hợp lệ, kiểm tra quyền ghi hoặc yêu cầu tạo mới qua POST để server chọn ID. Nếu tài nguyên đích có ràng buộc không cho phép representation mới, server có thể trả `409 Conflict` hoặc lỗi phù hợp khác.
+Not every endpoint supports creation via PUT. An API may restrict PUT to updating existing resources, reject invalid URIs, enforce write permissions, or require creation via POST so the server selects the ID. If the target resource has constraints forbidding the new representation, the server can return `409 Conflict` or another appropriate error.
 
-### Chọn POST hay PUT khi tạo tài nguyên?
+### Choosing POST or PUT when creating resources?
 
-| Nhu cầu | Method thường phù hợp | Ví dụ |
+| Need | Usually appropriate method | Example |
 |---|---|---|
-| Server tự cấp ID, client yêu cầu bộ sưu tập xử lý dữ liệu tạo mục mới | **POST** vào bộ sưu tập | `POST /orders` → `Location: /orders/123` |
-| Client đã chọn một URI xác định và yêu cầu thiết lập trạng thái tại đó | **PUT** vào URI ấy | `PUT /documents/team-guide` |
-| Chỉ đọc nội dung tài nguyên hiện tại | **GET** | `GET /documents/team-guide` |
-| Chỉ sửa một phần trạng thái với patch document phù hợp | **PATCH** | `PATCH /documents/team-guide` |
+| Server assigns the ID; client asks a collection to process data to create a new item | **POST** to the collection | `POST /orders` → `Location: /orders/123` |
+| Client already chose a specific URI and asks to establish state there | **PUT** to that URI | `PUT /documents/team-guide` |
+| Only read current resource content | **GET** | `GET /documents/team-guide` |
+| Only modify part of state with a suitable patch document | **PATCH** | `PATCH /documents/team-guide` |
 
-**PUT không tạo ngẫu nhiên một URI khác theo ý server.** Nếu server muốn nội dung đặt tại URI khác, HTTP cung cấp cơ chế phản hồi redirect phù hợp để client quyết định gửi yêu cầu đến đích mới. Điều này khác POST, khi server thường xử lý trên URI bộ sưu tập và cấp URI tài nguyên mới như một kết quả.
+**PUT does not randomly create a different URI at the server's discretion.** If the server wants content placed at another URI, HTTP provides appropriate redirect response mechanisms so the client can decide whether to send a request to the new target. This differs from POST, where the server typically processes a request on a collection URI and assigns a new resource URI as a result.
 
-## 4. PUT, POST, PATCH, GET và DELETE khác nhau thế nào?
+## 4. How do PUT, POST, PATCH, GET, and DELETE differ?
 
-| Method | Ý định cốt lõi | Safe? | Idempotent theo ngữ nghĩa method? |
+| Method | Core intent | Safe? | Idempotent per method semantics? |
 |---|---|---|---|
-| **GET** | Yêu cầu lấy biểu diễn tài nguyên | Có | Có |
-| **HEAD** | Lấy thông tin phản hồi của GET mà không có content | Có | Có |
-| **POST** | Yêu cầu tài nguyên đích xử lý nội dung theo ngữ nghĩa riêng | Không | Không mặc định |
-| **PUT** | Tạo hoặc thay thế trạng thái tài nguyên đích theo representation gửi lên | Không | **Có** |
-| **PATCH** | Áp dụng một tập thay đổi theo ngữ nghĩa patch document | Không | Không mặc định |
-| **DELETE** | Yêu cầu xóa liên kết giữa tài nguyên và chức năng hiện tại | Không | Có |
+| **GET** | Request to retrieve a resource representation | Yes | Yes |
+| **HEAD** | Retrieve GET response info without content | Yes | Yes |
+| **POST** | Ask target resource to process content per its own semantics | No | Not by default |
+| **PUT** | Create or replace target resource state per submitted representation | No | **Yes** |
+| **PATCH** | Apply a set of changes per patch document semantics | No | Not by default |
+| **DELETE** | Request removing association between resource and current functionality | No | Yes |
 
-**PUT không safe:** client chủ động yêu cầu thay đổi trạng thái tài nguyên đích, nên trình duyệt, bộ preview link hoặc crawler không nên tự động phát PUT như phát GET.
+**PUT is not safe:** the client actively requests modifying the target resource's state, so browsers, link previewers, or crawlers must never issue PUT automatically the way they issue GET.
 
-**PUT idempotent:** lặp lại *cùng một yêu cầu PUT* trong cùng điều kiện có tác động được yêu cầu lên trạng thái đích tương đương với một lần PUT. Ví dụ gửi cùng representation đầy đủ đến `/settings/u42` không có nghĩa “tăng thêm một đơn vị” mỗi lần, mà là “thiết lập cài đặt thành giá trị này”.
+**PUT is idempotent:** repeating the *same PUT request* under the same conditions has an intended effect on the target state equivalent to a single PUT. For example, sending the same full representation to `/settings/u42` does not mean "increment by one" each time, but "set settings to this value."
 
-Tuy vậy:
+However:
 
-- Idempotent **không yêu cầu response giống hệt nhau**. Lần đầu tạo mới có thể trả `201`; lần tiếp theo cùng URI và body (nếu server cho phép thay thế) có thể trả `200` hoặc `204`.
-- Idempotent **không có nghĩa tuyệt đối không có tác dụng phụ**. Server có thể ghi log, thống kê, kiểm tra quyền và audit, hoặc tạo phiên bản lịch sử theo quy tắc ứng dụng.
-- Idempotent **không bảo đảm cùng giá trị mãi mãi** trước thay đổi cạnh tranh từ request khác. Client cần điều kiện phiên bản nếu muốn tránh ghi đè.
-- Một PUT không được thiết kế theo ngữ nghĩa “tăng số dư mỗi lần gọi”; thao tác như vậy giống lệnh xử lý, thường thích hợp với POST hơn.
+- Idempotent **does not require identical responses**. The first creation may return `201`; a subsequent request with the same URI and body (if the server permits replacement) may return `200` or `204`.
+- Idempotent **does not mean zero side effects**. The server may record logs, metrics, permission checks, audits, or history versions per application rules.
+- Idempotent **does not guarantee the value stays the same forever** against concurrent changes from other requests. Clients need version preconditions to prevent overwrites.
+- A PUT must not be designed with "increment balance on every call" semantics; such command-like behavior fits POST better.
 
-## 5. Vì sao PUT đại diện cho thay thế, không phải vá một phần?
+## 5. Why PUT represents replacement, not partial patching
 
-Giả sử representation hiện tại của `/profiles/u42`:
+Suppose the current representation of `/profiles/u42` is:
 
 ```json
 {
@@ -175,7 +175,7 @@ Giả sử representation hiện tại của `/profiles/u42`:
 }
 ```
 
-Client gửi:
+The client sends:
 
 ```http
 PUT /profiles/u42 HTTP/1.1
@@ -185,9 +185,9 @@ Content-Type: application/json
 {"displayName":"Lan"}
 ```
 
-**Không được tự kết luận rằng hai trường còn lại sẽ giữ nguyên.** Với ngữ nghĩa thay thế, server cần hiểu representation được gửi là trạng thái mới ở phạm vi tài nguyên mà PUT quản lý. Nếu hợp đồng đòi đủ các trường, request thiếu có thể bị từ chối. Nếu API quy định giá trị mặc định cho trường vắng mặt, chúng có thể thay đổi. Một số API dùng PUT để cập nhật một vài trường, nhưng hành vi đó phải được **tài liệu hóa cụ thể**, tránh client suy từ chữ PUT.
+**Do not assume the remaining two fields will be preserved.** Under replacement semantics, the server should treat the submitted representation as the new state within the scope managed by PUT. If the contract requires all fields, an incomplete request may be rejected. If the API defines defaults for missing fields, those values may change. Some APIs use PUT to update a few fields, but such behavior must be **explicitly documented**, rather than inferred by the client from the word PUT.
 
-Nếu nhu cầu chỉ là thay đổi một trường mà vẫn giữ nguyên các trường khác, PATCH với định dạng và quy tắc patch đã thỏa thuận thường phù hợp hơn:
+If the requirement is simply to change one field while preserving the rest, PATCH with an agreed patch format and rules is usually more appropriate:
 
 ```http
 PATCH /profiles/u42 HTTP/1.1
@@ -197,49 +197,49 @@ Content-Type: application/merge-patch+json
 {"displayName":"Lan"}
 ```
 
-`application/merge-patch+json` có ngữ nghĩa riêng theo JSON Merge Patch (RFC 7396). Không được tùy tiện coi mọi body JSON của PATCH là merge patch; API cần khai báo media type và quy tắc cập nhật.
+`application/merge-patch+json` has its own semantics under JSON Merge Patch (RFC 7396). Never arbitrarily treat every PATCH JSON body as a merge patch; the API must declare the media type and update rules.
 
-### Content-Range và PUT
+### Content-Range and PUT
 
-Một số client nghĩ rằng gửi `Content-Range: bytes=0-1023/4096` trong PUT sẽ thay một đoạn của tài nguyên lớn. **Đó không phải cách làm PUT từng phần theo chuẩn.** RFC 9110 yêu cầu origin server **từ chối PUT chứa header `Content-Range` với `400 Bad Request`**, vì dữ liệu nhiều khả năng là một phần bị gửi nhầm như biểu diễn đầy đủ.
+Some clients think sending `Content-Range: bytes=0-1023/4096` in PUT will replace one segment of a large resource. **That is not standard partial PUT.** RFC 9110 requires an origin server to **reject a PUT containing a `Content-Range` header with `400 Bad Request`**, because the data is likely a partial slice mistakenly sent as a full representation.
 
-Nếu cần thay một phần tệp, hãy dùng hợp đồng upload theo phần riêng hoặc PATCH khi server hỗ trợ định dạng phù hợp. GET có `Range` là một cơ chế **đọc từng phần**, không phải cách ghi từng phần bằng PUT.
+If you need to replace part of a file, use a dedicated chunked upload contract or PATCH when the server supports an appropriate format. GET with `Range` is a **partial read** mechanism, not a partial write mechanism via PUT.
 
-## 6. Kết quả PUT: 201, 200, 204 và các status lỗi
+## 6. PUT outcomes: 201, 200, 204, and error statuses
 
-| Status | Ý nghĩa khi dùng PUT | Phản ứng phù hợp |
+| Status | Meaning when using PUT | Appropriate action |
 |---|---|---|
-| `201 Created` | PUT thành công và tạo tài nguyên đích mới | Đọc `Location`/metadata, cân nhắc GET để lấy trạng thái |
-| `200 OK` | Thay thế thành công tài nguyên đã có, response có representation/trạng thái kết quả | Đọc response body theo `Content-Type` |
-| `204 No Content` | Thay thế thành công, không gửi nội dung response | Xử lý thành công mà không parse body |
-| `301` / `308` | URI đích cần chuyển sang URI mới theo chỉ dẫn chuyển hướng lâu dài | Kiểm tra `Location` và việc gửi lại PUT |
-| `307` | Tạm thời chuyển hướng nhưng giữ method khi theo redirect | Kiểm tra URI đích và khả năng replay body |
-| `400 Bad Request` | Request không hợp lệ, kể cả PUT có `Content-Range` | Sửa request/framing |
-| `401 Unauthorized` | Cần thông tin xác thực hợp lệ | Kiểm tra credentials và `WWW-Authenticate` |
-| `403 Forbidden` | Server hiểu yêu cầu nhưng từ chối | Kiểm tra quyền ghi trên tài nguyên |
-| `404 Not Found` | Không tìm thấy hoặc không tiết lộ resource, việc tạo không được hỗ trợ tại URI | Kiểm tra URI và hợp đồng tạo mới |
-| `405 Method Not Allowed` | Resource đích không hỗ trợ PUT | Xem `Allow` |
-| `409 Conflict` | Representation xung đột với trạng thái hoặc ràng buộc của resource đích | Kiểm tra dữ liệu hiện tại/quy tắc nghiệp vụ |
-| `412 Precondition Failed` | `If-Match`, `If-None-Match` hoặc điều kiện tương ứng không đạt | Đọc lại tài nguyên, giải quyết xung đột |
-| `413 Content Too Large` | Body vượt giới hạn server chấp nhận | Giảm kích thước hoặc đổi cơ chế upload |
-| `415 Unsupported Media Type` | Media type/content coding request không hỗ trợ | Kiểm tra `Content-Type`, `Content-Encoding` |
-| `422 Unprocessable Content` | Nội dung có thể đọc cú pháp nhưng không xử lý được chỉ dẫn bên trong | Sửa dữ liệu theo hợp đồng API |
-| `428 Precondition Required` | Server yêu cầu request cập nhật phải kèm điều kiện | Lấy validator rồi gửi `If-Match` |
-| `429 Too Many Requests` | Quá giới hạn tần suất | Giảm nhịp gửi, tôn trọng `Retry-After` nếu có |
-| `500` / `502` / `503` / `504` | Lỗi server, gateway hoặc dịch vụ phụ thuộc | Kiểm tra kết quả thực tế và retry phù hợp |
+| `201 Created` | PUT succeeded and created a new target resource | Read `Location`/metadata, consider GET for state |
+| `200 OK` | Replaced existing resource successfully; response includes result representation/status | Read response body per `Content-Type` |
+| `204 No Content` | Replaced successfully, no response content sent | Handle as success without parsing body |
+| `301` / `308` | Target URI should permanently move to a new URI per redirect directive | Check `Location` and re-sending PUT |
+| `307` | Temporary redirect preserving method when following | Verify target URI and body replayability |
+| `400 Bad Request` | Invalid request, including PUT with `Content-Range` | Fix request/framing |
+| `401 Unauthorized` | Valid authentication credentials required | Check credentials and `WWW-Authenticate` |
+| `403 Forbidden` | Server understood request but refuses it | Check write permissions on the resource |
+| `404 Not Found` | Resource not found or not disclosed, and creation not supported at this URI | Check URI and creation contract |
+| `405 Method Not Allowed` | Target resource does not support PUT | Check `Allow` |
+| `409 Conflict` | Representation conflicts with state or constraints of target resource | Check current data/business rules |
+| `412 Precondition Failed` | `If-Match`, `If-None-Match`, or equivalent precondition failed | Re-read resource, resolve conflict |
+| `413 Content Too Large` | Body exceeds server-accepted limit | Reduce size or switch upload mechanism |
+| `415 Unsupported Media Type` | Request media type or content coding unsupported | Check `Content-Type` and `Content-Encoding` |
+| `422 Unprocessable Content` | Content is syntactically parseable but instructions inside cannot be processed | Fix data per API contract |
+| `428 Precondition Required` | Server requires update requests to include a precondition | Fetch validator then send `If-Match` |
+| `429 Too Many Requests` | Rate limit exceeded | Slow sending rate, honor `Retry-After` if present |
+| `500` / `502` / `503` / `504` | Server, gateway, or dependency error | Verify actual outcome and retry appropriately |
 
-Theo RFC 9110, khi PUT **tạo tài nguyên mới**, origin server phải thông báo `201 Created` nếu hoàn thành thành công. Khi PUT **sửa representation hiện có** thành công, server phải gửi `200 OK` hoặc `204 No Content`. Quy tắc này giúp client phân biệt thao tác tạo mới với thay thế, nhưng status **không đủ để nói nội dung trong database khác trước bao nhiêu**.
+Per RFC 9110, when PUT **creates a new resource**, the origin server must indicate `201 Created` upon successful completion. When PUT **modifies an existing representation** successfully, the server must send `200 OK` or `204 No Content`. This rule helps clients distinguish creation from replacement, though status alone **is not enough to indicate how much the database contents changed**.
 
-`409` và `412` dễ nhầm:
+`409` and `412` are easily confused:
 
-- `409 Conflict` cho thấy nội dung hoặc hành động xung đột với trạng thái/ràng buộc tài nguyên, ví dụ URI chỉ dành cho file ảnh nhưng client gửi dữ liệu không phù hợp.
-- `412 Precondition Failed` nghĩa là **điều kiện client yêu cầu trong header không thỏa**, thường gặp khi `If-Match` chứa ETag cũ.
+- `409 Conflict` indicates the content or action conflicts with resource state/constraints, e.g., the URI is reserved for image files yet the client sends incompatible data.
+- `412 Precondition Failed` means **a client-requested header precondition was not satisfied**, commonly when `If-Match` contains a stale ETag.
 
-Các mã lỗi cần đi cùng cấu trúc lỗi ứng dụng rõ ràng nếu có body; không dựa duy nhất vào chữ mô tả của status để xác định mọi nguyên nhân nghiệp vụ.
+Error codes should carry a clear application error schema if a body is present; do not rely solely on the status reason phrase to identify every business cause.
 
-### Ví dụ response 200 và 204
+### Examples of 200 and 204 responses
 
-Thành công với kết quả:
+Success with result:
 
 ```http
 HTTP/1.1 200 OK
@@ -248,7 +248,7 @@ Content-Type: application/json
 {"displayName":"Lan","timezone":"Asia/Ho_Chi_Minh"}
 ```
 
-Thành công không gửi nội dung:
+Success without sending content:
 
 ```http
 HTTP/1.1 204 No Content
@@ -256,11 +256,11 @@ ETag: "profile-v8"
 
 ```
 
-Cả hai đều có thể đúng cho PUT cập nhật hiện có. Với `204`, không có body JSON ngay cả khi request khai báo `Accept: application/json`.
+Both can be valid for a PUT updating an existing resource. With `204`, there is no JSON body even if the request declared `Accept: application/json`.
 
-## 7. Conditional PUT với ETag: tránh ghi đè cập nhật của người khác
+## 7. Conditional PUT with ETag: avoiding overwriting someone else's update
 
-Hai client cùng đọc hồ sơ rồi sửa là một bài toán **lost update**:
+Two clients reading a profile and then editing it creates a **lost update** problem:
 
 ```mermaid
 sequenceDiagram
@@ -268,99 +268,99 @@ sequenceDiagram
     participant B as Client B
     participant S as Server
     A->>S: GET /profiles/u42
-    S-->>A: 200 + ETag "v7" + trạng thái S7
+    S-->>A: 200 + ETag "v7" + state S7
     B->>S: GET /profiles/u42
-    S-->>B: 200 + ETag "v7" + trạng thái S7
+    S-->>B: 200 + ETag "v7" + state S7
     A->>S: PUT /profiles/u42 + If-Match "v7" + SA
     S-->>A: 204 + ETag "v8"
     B->>S: PUT /profiles/u42 + If-Match "v7" + SB
     S-->>B: 412 Precondition Failed
-    Note over B: GET lại và giải quyết xung đột
+    Note over B: Re-GET and resolve conflict
 ```
 
-Nếu B gửi PUT **không có `If-Match`**, trạng thái từ A có thể bị ghi đè bởi bản cũ của B. PUT vẫn idempotent nhưng **không ngăn lost update**. Đây là lý do quan trọng để dùng conditional request khi nhiều người hoặc nhiều service có thể sửa cùng tài nguyên.
+If B sends PUT **without `If-Match`**, state from A can be overwritten by B's stale version. PUT remains idempotent, yet **does not prevent lost updates**. That is a critical reason to use conditional requests when multiple users or services can edit the same resource.
 
-Quy trình cập nhật an toàn:
+Safe update workflow:
 
-1. Gửi `GET /profiles/u42` để nhận biểu diễn hiện tại và `ETag: "profile-v7"`.
-2. Cho người dùng sửa trạng thái từ phiên bản đó.
-3. Gửi `PUT /profiles/u42` với representation mới và `If-Match: "profile-v7"`.
-4. Nếu trả `200`/`204`, cập nhật thành công; nếu trả `412`, **GET lại** và cho phép client xác định nên giữ thay đổi nào.
-5. Nếu `428 Precondition Required`, server yêu cầu dùng điều kiện để ngăn cập nhật vô điều kiện.
+1. Send `GET /profiles/u42` to receive the current representation and `ETag: "profile-v7"`.
+2. Let the user edit state starting from that version.
+3. Send `PUT /profiles/u42` with the new representation and `If-Match: "profile-v7"`.
+4. On `200`/`204`, the update succeeded; on `412`, **re-GET** and let the client decide which changes to keep.
+5. On `428 Precondition Required`, the server enforces preconditions to block unconditional updates.
 
-**`If-Match` dùng phép so khớp ETag mạnh (strong comparison)**; validator yếu như `W/"profile-v7"` không phù hợp cho trường hợp cần phát hiện thay đổi byte chính xác. Có thể dùng `If-Unmodified-Since` với `Last-Modified` trong một số hệ thống, nhưng độ chính xác theo thời gian thường kém hơn ETag.
+**`If-Match` uses strong ETag comparison**; weak validators like `W/"profile-v7"` are unsuitable when exact byte-level change detection is needed. `If-Unmodified-Since` with `Last-Modified` can be used in some systems, though timestamp precision is usually lower than ETag.
 
-Để **chỉ tạo khi chưa tồn tại**, dùng `If-None-Match: *`. Để **chỉ thay thế khi đã tồn tại**, `If-Match: *` kiểm tra sự hiện diện của representation hiện tại, nhưng **không bảo vệ khỏi lost update do phiên bản thay đổi**; muốn biết đúng phiên bản, phải dùng ETag cụ thể.
+To **create only when absent**, use `If-None-Match: *`. To **replace only when already present**, `If-Match: *` checks for the presence of a current representation, yet **does not protect against lost updates from version changes**; to ensure the exact version, use a specific ETag.
 
-## 8. Server biến đổi representation và quy tắc ETag đặc biệt của PUT
+## 8. Server representation transformation and PUT's special ETag rule
 
-Một hệ thống có thể chấp nhận JSON rồi bổ sung thông tin server quản lý:
+A system might accept JSON and enrich it with server-managed information:
 
 ```json
-// Client gửi
+// Client sends
 {"displayName":"Lan"}
 
-// Server chuẩn hóa hoặc lưu dạng khác
+// Server normalizes or stores in another form
 {"id":"u42","displayName":"Lan","updatedAt":"2026-11-29T09:00:00Z"}
 ```
 
-Hoặc server tự chuẩn hóa whitespace, chuyển đổi định dạng, sinh trường dẫn xuất. **Biểu diễn server lưu có thể khác body client gửi.**
+Or the server may normalize whitespace, convert formats, or compute derived fields. **The representation stored by the server may differ from the body sent by the client.**
 
-Điều này liên quan trực tiếp đến `ETag`/`Last-Modified` trong **response thành công của PUT**:
+This directly governs `ETag`/`Last-Modified` in a **successful PUT response**:
 
-> RFC 9110 quy định origin server **không được gửi trường validator** như `ETag` hoặc `Last-Modified` trong successful PUT response, **trừ khi** representation được lưu không bị biến đổi từ request content và validator đó phản ánh representation mới.
+> RFC 9110 specifies that an origin server **must not send a validator field** such as `ETag` or `Last-Modified` in a successful PUT response **unless** the stored representation is untransformed from the request content and that validator reflects the new representation.
 
-Quy tắc này ngăn client nghĩ body vừa gửi có thể dùng như bản đã xác thực của tài nguyên, trong khi server thực sự đã thay đổi dữ liệu khi lưu. Nếu server biến đổi representation, client có thể GET lại để lấy representation thực và validator mới.
+This rule prevents the client from treating the body it just sent as a validated copy of the resource when the server actually altered the data during storage. If the server transforms the representation, the client can re-GET to retrieve the actual representation and new validator.
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ```mermaid
 flowchart TD
-    A[Server chấp nhận PUT] --> B{Representation có được lưu nguyên dạng?}
-    B -->|Có| C[Validator hợp lệ có thể được gửi nếu phản ánh representation mới]
-    B -->|Không| D[Không gửi validator trong successful PUT response]
-    C --> E[Client dùng kết quả theo hợp đồng]
-    D --> F[Client GET để đọc trạng thái và validator mới]
+    A[Server accepts PUT] --> B{Is representation stored untransformed?}
+    B -->|Yes| C[Valid validator may be sent if it reflects the new representation]
+    B -->|No| D[Do not send validator in successful PUT response]
+    C --> E[Client uses result per contract]
+    D --> F[Client runs GET to read new state and validator]
 ```
 
-**Không nhầm validator với transaction ID.** `ETag` nhận diện representation để sử dụng trong HTTP conditional requests và cache; ID nghiệp vụ hoặc phiên bản database có thể được biểu diễn thành ETag nhưng phải tuân theo ngữ nghĩa HTTP.
+**Do not confuse a validator with a transaction ID.** `ETag` identifies a representation for HTTP conditional requests and caching; a business ID or database version may be mapped into an ETag, but must obey HTTP semantics.
 
-### Ràng buộc representation của tài nguyên đích
+### Representation constraints on the target resource
 
-Server có thể giới hạn tài nguyên `/images/logo` chỉ lưu `image/png`. Nếu client gửi `image/jpeg`, server có thể chuyển sang định dạng hợp lệ theo chính sách, đổi cấu hình tài nguyên nếu được phép, hoặc từ chối với `415 Unsupported Media Type`/`409 Conflict` tùy tình huống và hợp đồng. Tránh trả thành công nếu việc “thay thế” thực tế không thể được thực hiện theo ràng buộc đã công bố.
+A server can restrict `/images/logo` to storing only `image/png`. If a client sends `image/jpeg`, the server can convert it to a valid format per policy, change the resource configuration if allowed, or reject it with `415 Unsupported Media Type`/`409 Conflict` depending on the situation and contract. Avoid returning success if the "replacement" could not actually be honored under advertised constraints.
 
-## 9. PUT idempotent, nhưng retry vẫn cần hiểu kết quả không chắc chắn
+## 9. PUT is idempotent, yet retries still face uncertain outcomes
 
-Giả sử client gửi PUT, server đã commit, nhưng response bị mất vì sự cố mạng:
+Suppose a client sends PUT, the server commits, and the response is lost due to a network failure:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     participant D as Storage
-    C->>S: PUT /settings/u42 + trạng thái mới
-    S->>D: Ghi trạng thái mới
-    D-->>S: Commit thành công
-    Note over S,C: Đường truyền lỗi trước khi client nhận status
-    C--xS: Không có HTTP response ở phía client
-    Note over C: Không biết PUT đã thành công hay chưa
+    C->>S: PUT /settings/u42 + new state
+    S->>D: Write new state
+    D-->>S: Commit succeeded
+    Note over S,C: Link fails before client receives status
+    C--xS: No HTTP response on client side
+    Note over C: Unclear whether PUT succeeded
 ```
 
-Vì PUT là idempotent, nếu request **không có điều kiện phiên bản hay tác động phi chuẩn phức tạp**, gửi lại cùng representation thường là cách hợp lý để đạt trạng thái mong muốn khi kết quả chưa rõ. Tuy nhiên **không đồng nhất "idempotent" với "an toàn retry vô hạn"**:
+Because PUT is idempotent, if the request **has no version precondition or complex non-standard side effects**, resending the same representation is often a reasonable way to achieve the desired state when the outcome is unknown. However, **do not equate "idempotent" with "unconditionally safe to retry forever"**:
 
-- Nếu GET/PUT giữa hai lần đã có cập nhật của client khác, PUT lại không có điều kiện có thể **ghi đè thay đổi mới**. Dùng `If-Match` để kiểm soát cạnh tranh.
-- Nếu lần đầu PUT có `If-Match: "v7"` đã thành công, lần retry giữ điều kiện đó có thể nhận `412` vì trạng thái hiện tại đã là `"v8"`. **`412` lúc này không chứng minh lần đầu thất bại**; client cần GET và đối chiếu trạng thái.
-- Server có thể tạo log/audit hoặc kích hoạt workflow đi kèm khi mỗi PUT tới, dù trạng thái đích cuối cùng giống nhau. Những tác dụng phụ này không tự động được HTTP loại bỏ.
-- Nếu lỗi do quyền, media type, validation hoặc xung đột rõ ràng, retry y nguyên không giải quyết nguyên nhân.
-- Nếu timeout, lỗi TLS hoặc gateway `502`/`504`, client có thể chưa biết liệu server đã áp dụng thay đổi; cần đối soát trước khi tiếp tục thao tác nhạy cảm.
+- If another client updated the resource via GET/PUT in between, retrying an unconditional PUT can **overwrite newer changes**. Use `If-Match` for concurrency control.
+- If the initial PUT with `If-Match: "v7"` succeeded, a retry keeping that precondition may receive `412` because the current state is already `"v8"`. **`412` here does not prove the first attempt failed**; the client must GET and reconcile state.
+- The server may create logs/audits or trigger associated workflows on every arriving PUT, even if the final target state is identical. HTTP does not automatically eliminate such side effects.
+- If an error stems from permissions, media type, validation, or a clear conflict, retrying verbatim will not fix the cause.
+- On timeouts, TLS failures, or gateway `502`/`504`, the client may not know whether the server applied the change; reconcile before proceeding with sensitive operations.
 
-Một retry policy tốt đặt timeout, backoff, giới hạn số lần gửi, tôn trọng `429`/`503` và `Retry-After` khi có, đồng thời theo dõi request ID hoặc trạng thái tài nguyên. Với thao tác có tác động phi chuẩn ngoài thay thế tài nguyên, API nên công bố cơ chế chống trùng hoặc xác nhận riêng phù hợp.
+A good retry policy sets timeouts, backoff, max attempt counts, honors `429`/`503` and `Retry-After` when present, and tracks request IDs or resource state. For operations with non-standard side effects beyond replacing resource state, the API should expose appropriate deduplication or confirmation mechanisms.
 
-## 10. PUT và caching: làm mất hiệu lực representation cũ
+## 10. PUT and caching: invalidating stale representations
 
-**Response của PUT không cacheable theo HTTP Semantics.** Nhưng một PUT thành công có thể khiến **response GET/HEAD của cùng tài nguyên đang được cache không còn hợp lệ**.
+**PUT responses are not cacheable under HTTP Semantics.** However, a successful PUT can render **cached GET/HEAD responses for the same resource stale/invalid**.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -369,48 +369,48 @@ sequenceDiagram
     participant S as Origin
     C->>K: GET /profiles/u42
     K->>S: GET /profiles/u42
-    S-->>K: 200 + ETag "v7" + body cũ
-    K-->>C: 200 + body cũ
-    C->>K: PUT /profiles/u42 + body mới
-    K->>S: PUT /profiles/u42 + body mới
+    S-->>K: 200 + ETag "v7" + old body
+    K-->>C: 200 + old body
+    C->>K: PUT /profiles/u42 + new body
+    K->>S: PUT /profiles/u42 + new body
     S-->>K: 204 No Content
-    Note over K: Invalidate GET/HEAD cache của URI đích
+    Note over K: Invalidate GET/HEAD cache of target URI
     K-->>C: 204 No Content
     C->>K: GET /profiles/u42
-    K->>S: GET /profiles/u42 vì bản cũ đã bị invalidated
-    S-->>K: 200 + ETag "v8" + body mới
-    K-->>C: 200 + body mới
+    K->>S: GET /profiles/u42 because old entry was invalidated
+    S-->>K: 200 + ETag "v8" + new body
+    K-->>C: 200 + new body
 ```
 
-Theo RFC 9111, cache **phải vô hiệu hóa những response lưu cho URI đích** khi nhận non-error response đối với một request phương thức unsafe như PUT, theo quy tắc invalidation. Cache có thể phải vô hiệu hóa một số URI được chỉ ra bởi `Location` hoặc `Content-Location` khi đủ điều kiện và cùng origin. Việc cache có thể nhìn thấy PUT hay không, các tầng CDN khác nhau hoặc cấu hình cache bên ngoài cũng ảnh hưởng đến hiệu quả của cơ chế này.
+Per RFC 9111, a cache **must invalidate stored responses for the target URI** upon receiving a non-error response to an unsafe method like PUT, according to invalidation rules. The cache may also need to invalidate certain URIs indicated by `Location` or `Content-Location` when conditions are met and they share the same origin. Whether the cache observes the PUT, multiple CDN tiers, or external cache configurations also affects how effective this mechanism is.
 
-Đừng kỳ vọng `Cache-Control: max-age=60` trên **response PUT** sẽ làm response đó trở thành một representation GET cacheable. POST có một số ngoại lệ cache riêng, còn response PUT **không phải cơ sở để tái sử dụng như GET**. Sau PUT, nếu client muốn đọc bản mới, dùng GET hoặc lấy representation từ response theo hợp đồng; nếu cần cache, dựa vào response GET/HEAD với `ETag`, `Cache-Control` và `Vary` thích hợp.
+Do not expect `Cache-Control: max-age=60` on a **PUT response** to make that response a cacheable GET representation. POST has specific caching exceptions, whereas a PUT response **is not eligible for reuse like GET**. After PUT, if the client wants to read the new version, use GET or read the response representation per contract; for caching, rely on GET/HEAD responses with appropriate `ETag`, `Cache-Control`, and `Vary`.
 
-Mặt khác, ứng dụng vẫn có thể gặp **stale data** nếu request PUT không đi qua cache đang giữ dữ liệu, nếu có nhiều tầng cache không phối hợp hoặc cache khóa URI sai. Khi chẩn đoán, kiểm tra đường đi request, header cache và cơ chế purge/invalidation của hệ thống triển khai.
+On the other hand, applications can still encounter **stale data** if PUT requests bypass the cache holding the data, if multiple cache tiers are uncoordinated, or if cache keys misidentify URIs. When diagnosing, trace request paths, cache headers, and purge/invalidation mechanisms in the deployed system.
 
-## 11. Content negotiation: body gửi lên khác representation nhận về
+## 11. Content negotiation: submitted body differs from returned representation
 
-PUT thường mang request body, nên cần phân biệt hai chiều truyền dữ liệu:
+PUT typically carries a request body, so distinguish the two transfer directions:
 
-| Trường | Chiều áp dụng | Ví dụ | Ý nghĩa |
+| Field | Direction | Example | Meaning |
 |---|---|---|---|
-| `Content-Type` trong request | Client → server | `application/json` | Kiểu media của representation muốn đặt tại URI đích |
-| `Content-Encoding` trong request | Client → server | `gzip` | Cách content của request được mã hóa/nén |
-| `Accept` trong request | Client → server, yêu cầu cho response | `application/json` | Kiểu representation client muốn server trả về |
-| `Accept-Language` | Client → server, yêu cầu cho response | `vi, en;q=0.8` | Ngôn ngữ ưu tiên của response |
-| `Content-Type` trong response | Server → client | `application/json` | Kiểu nội dung thực sự được trả nếu có body |
-| `ETag` trong response | Server → client | `"profile-v8"` | Validator khi đủ điều kiện sử dụng |
-| `Vary` trong response | Server → client | `Accept-Language` | Request header ảnh hưởng đến chọn representation |
+| Request `Content-Type` | Client → server | `application/json` | Media type of the representation to place at the target URI |
+| Request `Content-Encoding` | Client → server | `gzip` | How request content is encoded/compressed |
+| Request `Accept` | Client → server, for response | `application/json` | Representation type the client wants returned |
+| `Accept-Language` | Client → server, for response | `vi, en;q=0.8` | Preferred language of the response |
+| Response `Content-Type` | Server → client | `application/json` | Actual content type returned if a body is present |
+| Response `ETag` | Server → client | `"profile-v8"` | Validator when valid to send |
+| Response `Vary` | Server → client | `Accept-Language` | Request headers influencing representation selection |
 
-**`415 Unsupported Media Type`** thường liên quan đến request representation mà server không hỗ trợ. **`406 Not Acceptable`** thường liên quan đến khả năng tạo response representation đáp ứng `Accept`. **`409 Conflict`** liên quan đến trạng thái/ràng buộc tài nguyên hơn là chỉ riêng cú pháp media type.
+**`415 Unsupported Media Type`** typically relates to an unsupported request representation. **`406 Not Acceptable`** typically relates to inability to produce a response representation satisfying `Accept`. **`409 Conflict`** relates to resource state/constraints rather than media type syntax alone.
 
-Ví dụ client có thể gửi JSON để thay thế trạng thái cấu hình, nhưng server trả HTML mô tả kết quả nếu API hỗ trợ và client yêu cầu bằng `Accept: text/html`. Điều đó không biến PUT thành POST; method nói về ý định thay thế trạng thái tài nguyên đích, còn negotiation nói về hình thức biểu diễn.
+For example, a client can send JSON to replace configuration state, yet receive an HTML summary of the result if the API supports it and the client asks with `Accept: text/html`. That does not turn PUT into POST; the method conveys intent to replace target resource state, while negotiation governs representation format.
 
-Đối với upload file, client phải chọn `Content-Type` thực tế, ví dụ `image/png` hoặc `application/pdf`, và không tin MIME type từ tên đuôi file. Nếu nén request, server phải thật sự hỗ trợ `Content-Encoding` tương ứng. Trong JSON, độ dài byte sau UTF-8 có thể khác số ký tự; khi nén, độ dài byte của dữ liệu truyền còn thay đổi.
+For file uploads, the client must send the actual `Content-Type`, e.g., `image/png` or `application/pdf`, rather than trusting MIME types from filename extensions. If compressing the request, the server must genuinely support the corresponding `Content-Encoding`. In JSON, UTF-8 byte length may differ from character count; with compression, transmitted byte length changes further.
 
-## 12. Redirect của PUT: chú ý việc gửi lại method và body
+## 12. PUT redirects: watch method and body preservation
 
-Server có thể trả redirect nếu tài nguyên phải được truy cập tại URI khác:
+A server may return a redirect if the resource must be accessed at another URI:
 
 ```http
 PUT /users/42/preferences HTTP/1.1
@@ -426,28 +426,28 @@ Location: /profiles/u42/preferences
 
 ```
 
-Nếu client theo `308`, request tiếp theo vẫn phải là **PUT** và cần chuyển nội dung request đến URI mới. `307 Temporary Redirect` cũng giữ method khi chuyển hướng. Với upload lớn hoặc body streaming không thể phát lại, client có thể không tự follow được; nên thiết kế URI ổn định và xử lý redirect có chủ đích.
+If the client follows `308`, the next request must still be **PUT** and must transmit the request content to the new URI. `307 Temporary Redirect` also preserves the method when redirecting. With large uploads or non-replayable streaming bodies, clients may be unable to auto-follow; design stable URIs and handle redirects deliberately.
 
-`301`/`302` có một số hành vi tương thích lịch sử khiến client đổi POST thành GET; với PUT không nên suy diễn “redirect sẽ chuyển thành GET”. `303 See Other` định hướng client thực hiện thao tác truy xuất URI khác, thường dùng GET để đọc kết quả sau thao tác.
+`301`/`302` have historical compatibility behaviors causing some clients to convert POST to GET; with PUT, never assume "a redirect turns it into GET." `303 See Other` directs the client to retrieve another URI, typically using GET to read the result after an operation.
 
-Đặc biệt:
+Specifically:
 
-- Không tự động theo redirect sang host lạ rồi phát lại body có dữ liệu nhạy cảm.
-- Kiểm tra URI đích, method sau redirect, chính sách `Authorization` và cookie trước khi gửi tiếp.
-- Redirect không có nghĩa thao tác trước đó đã commit thành công, trừ khi hợp đồng và status cụ thể xác nhận điều đó.
-- Nếu server không cho phép PUT ở URI đích, có thể trả `405` với `Allow` thay vì âm thầm tạo một tài nguyên khác.
+- Never automatically follow redirects to unfamiliar hosts and replay bodies containing sensitive data.
+- Verify target URI, post-redirect method, and `Authorization`/cookie policies before proceeding.
+- A redirect does not mean the prior operation committed successfully, unless confirmed by the contract and specific status.
+- If the server disallows PUT on the target URI, it can return `405` with `Allow` rather than silently creating a different resource.
 
-## 13. HTTP/1.1, HTTP/2, HTTP/3 và lỗi truyền tải của PUT
+## 13. HTTP/1.1, HTTP/2, HTTP/3, and PUT transport errors
 
-Ngữ nghĩa PUT không đổi giữa các phiên bản giao thức, nhưng hình thức truyền request khác nhau:
+PUT semantics remain identical across protocol versions, though how requests travel on the wire differs:
 
-| Phiên bản | Cách truyền | Điểm cần chú ý khi gửi PUT |
+| Version | Transport mechanism | Points to note when sending PUT |
 |---|---|---|
-| HTTP/1.1 | Request line, headers và body; framing qua `Content-Length` hoặc `Transfer-Encoding: chunked` theo quy tắc | Body có thể gửi qua nhiều lần ghi socket; phải xác định đúng ranh giới thông điệp |
-| HTTP/2 | Pseudo-headers và frame trên nhiều stream cùng kết nối TCP | `:method = PUT` và `:path` mang cùng ý nghĩa với HTTP/1.1 |
-| HTTP/3 | Stream HTTP chạy trên QUIC | Khác tầng truyền tải, không làm PUT trở thành method mới |
+| HTTP/1.1 | Request line, headers, and body; framed via `Content-Length` or `Transfer-Encoding: chunked` per rules | Body may be written across multiple socket writes; message boundaries must be accurately framed |
+| HTTP/2 | Pseudo-headers and frames over multiplexed streams on one TCP connection | `:method = PUT` and `:path` carry the same meaning as HTTP/1.1 |
+| HTTP/3 | HTTP streams running over QUIC | Different transport layer, does not make PUT a new method |
 
-Ví dụ metadata của PUT trong HTTP/2 hoặc HTTP/3:
+Example PUT metadata in HTTP/2 or HTTP/3:
 
 ```text
 :method = PUT
@@ -457,35 +457,35 @@ Ví dụ metadata của PUT trong HTTP/2 hoặc HTTP/3:
 content-type = application/json
 ```
 
-Body của PUT có thể rất lớn, ví dụ upload nguyên tệp. Server và client cần giới hạn kích thước, thời gian, tốc độ và bộ nhớ phù hợp. HTTP/1.1 có thể dùng `Expect: 100-continue` để client chờ server phản hồi sơ bộ trước khi gửi body lớn; `100 Continue` là **interim response**, không phải status cuối cùng của PUT. Server vẫn có thể từ chối khi xác thực, kiểm tra quyền hoặc validation thất bại.
+A PUT body can be very large, such as uploading a complete file. Server and client must enforce appropriate size, time, rate, and memory limits. HTTP/1.1 can use `Expect: 100-continue` so the client waits for preliminary server approval before sending a large body; `100 Continue` is an **interim response**, not the final PUT status. The server can still reject the request if authentication, authorization, or validation fails.
 
-Phân biệt ba tình huống:
+Distinguish three scenarios:
 
-1. **Đã nhận response HTTP**, ví dụ `412`, `413`, `500`: có status code thật; xử lý theo ý nghĩa của status.
-2. **DNS/TCP/QUIC/TLS/timeout trước khi có response**: client không nhận status HTTP; không được gán tùy tiện là `500`.
-3. **Mất kết nối sau khi server nhận request và có thể commit**: trạng thái cập nhật **chưa rõ đối với client**; cần GET, validator hoặc cơ chế đối soát để xác minh trước khi quyết định retry.
+1. **HTTP response received**, e.g., `412`, `413`, `500`: a real status code exists; handle per the status's meaning.
+2. **DNS/TCP/QUIC/TLS/timeout before a response**: the client received no HTTP status; never arbitrarily label it `500`.
+3. **Connection lost after server received the request and possibly committed**: update state is **unknown to the client**; use GET, validators, or reconciliation mechanisms to verify before deciding to retry.
 
-HTTP không đồng nhất một lần ghi TCP với một request hoàn chỉnh. Để tự triển khai framing, đặc biệt khi có `Content-Length`, `Transfer-Encoding`, frame HTTP/2/3, compression và chunked upload, rất dễ mắc lỗi; nên để thư viện HTTP xử lý.
+HTTP does not equate one TCP write with one complete request. Manually implementing framing—especially across `Content-Length`, `Transfer-Encoding`, HTTP/2/3 frames, compression, and chunked uploads—is error-prone; let an HTTP library handle it.
 
-## 14. Xác thực, phân quyền và bảo vệ dữ liệu khi dùng PUT
+## 14. Authentication, authorization, and data protection with PUT
 
-PUT có thể thay đổi thông tin nhạy cảm hoặc cấu hình tài nguyên, do đó server cần:
+PUT can modify sensitive information or resource configuration, so the server needs:
 
-- **HTTPS** để bảo vệ body và headers trên đường truyền; PUT không tự mã hóa dữ liệu.
-- **Authentication** để xác định caller, **authorization** để kiểm tra quyền thay thế trạng thái tại đúng URI, đúng tenant và đúng trường.
-- **Validation** về schema, loại dữ liệu, trường bắt buộc, kích thước body, media type và ràng buộc nghiệp vụ.
-- **Kiểm tra điều kiện phiên bản** bằng `If-Match` hoặc cách tương đương để tránh lost update khi cần.
-- **Chính sách CORS và CSRF** phù hợp với web app dùng cookie. PUT cross-origin qua trình duyệt thường yêu cầu preflight; CORS không thay thế xác thực và CSRF.
-- **Giới hạn và ghi log an toàn**, tránh ghi mật khẩu, token hoặc toàn bộ JSON chứa dữ liệu cá nhân; dùng request ID để theo dõi lỗi.
-- **Kiểm soát mass assignment**: chỉ cho phép cập nhật trường được phép, không gán toàn bộ input vào model chứa các trường như `role`, `ownerId` hoặc `isAdmin` nếu không có kiểm tra.
+- **HTTPS** to protect body and headers in transit; PUT does not encrypt data by itself.
+- **Authentication** to identify the caller, and **authorization** to verify permission to replace state at the specific URI, tenant, and fields.
+- **Validation** of schema, data types, required fields, body size, media type, and business constraints.
+- **Version precondition checks** via `If-Match` or equivalent to avoid lost updates where needed.
+- **Appropriate CORS and CSRF policies** for cookie-based web apps. Cross-origin browser PUTs typically require preflight; CORS does not replace authentication and CSRF protections.
+- **Rate limits and safe logging**, avoiding logging passwords, tokens, or entire JSON payloads with personal data; use request IDs to trace errors.
+- **Mass assignment control**: allow updating only permitted fields, never binding raw input directly into domain models containing fields like `role`, `ownerId`, or `isAdmin` without checks.
 
-Ngay cả khi method idempotent, server phải xác thực **mỗi** request. Không dùng PUT để bỏ qua xác thực với lý do “gọi lại không làm thay đổi gì”.
+Even though the method is idempotent, the server must authenticate **every** request. Never skip authentication on PUT under the rationale that "calling it again changes nothing."
 
-## 15. Thực hành PUT bằng curl
+## 15. Practicing PUT with curl
 
-Các domain `example.com` dưới đây chỉ để minh họa cú pháp, không được giả định là API có thật.
+The `example.com` domains below are solely for syntax illustration and must not be assumed to be real APIs.
 
-### 15.1. Thay thế JSON bằng PUT
+### 15.1. Replacing JSON with PUT
 
 ```bash
 curl -i -X PUT 'https://api.example.com/profiles/u42' \
@@ -495,16 +495,16 @@ curl -i -X PUT 'https://api.example.com/profiles/u42' \
   --data-binary '{"displayName":"Lan","timezone":"Asia/Ho_Chi_Minh"}'
 ```
 
-Ở đây:
+Here:
 
-- `-X PUT` yêu cầu cURL dùng method PUT.
-- `--data-binary` gửi nguyên nội dung body, hữu ích khi cần giữ byte; `Content-Type` khai báo kiểu JSON.
-- `If-Match` chỉ hoạt động như mong đợi nếu validator `"profile-v7"` thực sự được server cấp cho representation hiện tại. Header trong ví dụ không được mặc định dùng trong ứng dụng khi chưa đọc ETag.
-- `-i` in status và response headers, giúp phân biệt `200`, `204` và `412`.
+- `-X PUT` tells cURL to use the PUT method.
+- `--data-binary` sends the body verbatim, useful when preserving exact bytes; `Content-Type` declares JSON.
+- `If-Match` only behaves as expected if validator `"profile-v7"` was genuinely issued by the server for the current representation. Hardcoded example headers must not be used in applications without reading the ETag first.
+- `-i` prints status and response headers, helping distinguish `200`, `204`, and `412`.
 
-Trước khi sửa hồ sơ thật, có thể dùng GET để lấy body và ETag hiện tại. Sau PUT, nếu response `204`, muốn có biểu diễn mới thì gửi GET. Không khẳng định thành công chỉ vì cURL có exit code 0: cURL có thể nhận một HTTP `4xx`/`5xx` nhưng kết nối vẫn hoạt động; phải kiểm tra status.
+Before editing an actual profile, use GET to obtain the current body and ETag. After PUT, if the response is `204`, send GET if you need the new representation. Do not assume success merely because cURL exits with code 0: cURL can receive HTTP `4xx`/`5xx` while the connection succeeds; always inspect the status.
 
-### 15.2. Chỉ tạo nếu chưa tồn tại
+### 15.2. Create only if it does not exist
 
 ```bash
 curl -i -X PUT 'https://api.example.com/documents/team-guide' \
@@ -513,22 +513,22 @@ curl -i -X PUT 'https://api.example.com/documents/team-guide' \
   --data-binary '{"title":"Team guide","summary":"HTTP notes"}'
 ```
 
-Nếu tài nguyên chưa tồn tại và API hỗ trợ tạo bằng PUT, kết quả có thể là `201`. Nếu đã tồn tại, `412` là dấu hiệu điều kiện create-only không đạt. Không bỏ `If-None-Match: *` rồi gửi lại vô điều kiện nếu việc ghi đè không được phép.
+If the resource does not yet exist and the API supports creation via PUT, the outcome may be `201`. If it already exists, `412` signals the create-only condition was not met. Never strip `If-None-Match: *` and resend unconditionally if overwriting is disallowed.
 
-### 15.3. Upload một biểu diễn tệp đầy đủ
+### 15.3. Uploading a full file representation
 
 ```bash
-# -T (hay --upload-file) gửi file với HTTP PUT theo cách dùng thông thường
+# -T (or --upload-file) uploads a file using HTTP PUT by convention
 curl -i -T './guide.pdf' \
   -H 'Content-Type: application/pdf' \
   'https://storage.example.com/documents/guide.pdf'
 ```
 
-`-T` đọc file từ máy client. Đây là upload **toàn bộ representation** vào URI đích, không phải tự động upload theo phần. Nếu cần chunk/resumable upload, dùng protocol do dịch vụ storage quy định; không tự gắn `Content-Range` vào PUT thông thường.
+`-T` reads a file from the client machine. This uploads the **entire representation** to the target URI, not an automatic partial upload. If chunked/resumable uploads are needed, use the protocol specified by the storage service; never attach `Content-Range` to an ordinary PUT.
 
-Trong Windows PowerShell 5.1, dùng `curl.exe` để gọi đúng cURL thay vì alias `curl`. Ký tự `\` dùng nối dòng ở ví dụ phù hợp shell Unix; với PowerShell, có thể viết cả lệnh trên một dòng hoặc dùng cú pháp nối dòng tương ứng.
+In Windows PowerShell 5.1, use `curl.exe` to run real cURL instead of the `curl` alias. Backslash `\` line continuations in examples suit Unix shells; in PowerShell, write the command on one line or use PowerShell's continuation syntax.
 
-### 15.4. Quan sát redirect và lỗi
+### 15.4. Observing redirects and errors
 
 ```bash
 curl -v -i --max-time 10 -X PUT \
@@ -537,11 +537,11 @@ curl -v -i --max-time 10 -X PUT \
   --data-binary '{"displayName":"Lan","timezone":"Asia/Ho_Chi_Minh"}'
 ```
 
-Khi phân tích redirect, xem `Location` và method được gửi ở **mỗi lượt**. Không tự thêm `-L` trước khi biết host đích có đáng tin cậy và body có thể phát lại hay không.
+When analyzing redirects, inspect `Location` and the method sent on **each hop**. Do not blindly add `-L` before confirming the target host is trusted and the body is replayable.
 
-## 16. PUT với Java HttpClient (Java 11+)
+## 16. PUT with Java HttpClient (Java 11+)
 
-Java cung cấp API gửi PUT và response handling:
+Java provides APIs for sending PUT and handling responses:
 
 ```java
 import java.net.URI;
@@ -580,18 +580,18 @@ public class PutExample {
         System.out.println("Status: " + status);
 
         if (status == 201) {
-            System.out.println("Đã tạo mới: " +
+            System.out.println("Created: " +
                     response.headers().firstValue("Location").orElse("(same URI)"));
         } else if (status == 200) {
-            System.out.println("Đã thay thế: " + response.body());
+            System.out.println("Replaced: " + response.body());
         } else if (status == 204) {
-            System.out.println("Đã thay thế, không có response body.");
+            System.out.println("Replaced, no response body.");
         } else if (status == 412) {
-            System.out.println("Phiên bản không còn khớp; GET để xử lý xung đột.");
+            System.out.println("Version no longer matches; GET to resolve conflict.");
         } else if (status == 428) {
-            System.out.println("Server yêu cầu điều kiện cập nhật.");
+            System.out.println("Server requires an update precondition.");
         } else {
-            System.out.println("Cần xử lý status: " + status);
+            System.out.println("Need to handle status: " + status);
         }
 
         response.headers().firstValue("ETag")
@@ -600,96 +600,96 @@ public class PutExample {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `PUT(BodyPublishers.ofString(...))` đặt method PUT và truyền request body UTF-8. `HttpClient` tự lo framing cần thiết.
-- `header("If-Match", "\"profile-v7\"")` là ví dụ kiểm soát phiên bản; trong ứng dụng thật phải lấy giá trị ETag từ response GET của chính tài nguyên.
-- `Redirect.NEVER` cho phép quan sát response `3xx` và `Location`. Nếu bật theo redirect, cần kiểm tra quy tắc gửi lại method/body.
-- `statusCode()` chỉ hợp lệ khi `client.send(...)` trả về response; khi có `IOException` hoặc `InterruptedException` vì lỗi kết nối/ngắt luồng, chưa chắc client đã nhận status HTTP.
-- Với response `204`, body rỗng; với `200`, kiểm tra `Content-Type` trước khi deserialize.
-- Nếu PUT thành công mà server biến đổi representation, đừng kỳ vọng `ETag` trong PUT response: theo RFC 9110 server không được gửi validator trừ khi representation được lưu nguyên dạng.
+- `PUT(BodyPublishers.ofString(...))` sets the PUT method and sends the UTF-8 request body. `HttpClient` handles necessary framing.
+- `header("If-Match", "\"profile-v7\"")` demonstrates version control; in a real application you must obtain the ETag from the resource's GET response.
+- `Redirect.NEVER` allows inspecting `3xx` responses and `Location`. If redirect-following is enabled, check method/body replay rules.
+- `statusCode()` is only valid when `client.send(...)` returns a response; when `IOException` or `InterruptedException` occurs due to connection error or thread interruption, the client may not have received an HTTP status.
+- With `204`, the body is empty; with `200`, check `Content-Type` before deserializing.
+- If PUT succeeds yet the server transforms the representation, do not expect an `ETag` in the PUT response: per RFC 9110, servers must not send validators unless the representation was stored untransformed.
 
-Ví dụ dùng endpoint minh họa nên không thể chạy thành công nếu không có server thực sự hỗ trợ URI đó. Khi triển khai, tách việc build request, parse JSON, xử lý lỗi nghiệp vụ và retry thành các thành phần rõ ràng.
+The example uses an illustrative endpoint and cannot succeed without a live server supporting that URI. In real implementations, cleanly separate request building, JSON parsing, business error handling, and retry logic.
 
-## 17. Chẩn đoán một PUT trả kết quả bất ngờ
+## 17. Diagnosing a PUT returning unexpected results
 
-Một quy trình kiểm tra từ request đến trạng thái cuối:
+An inspection workflow from request to final state:
 
-1. **URI và method:** đúng `PUT`, scheme, host, path, query chưa? Có vô tình gọi POST vào bộ sưu tập hoặc gửi PUT đến resource không hỗ trợ?
-2. **Body và media type:** JSON đầy đủ theo hợp đồng chưa? Có gửi body rỗng, thiếu trường, sai `Content-Type`, `Content-Encoding` hoặc cỡ nội dung quá lớn?
-3. **Framing/transport:** request đã truyền xong qua TLS/TCP/QUIC chưa? Có timeout hay lỗi trước khi nhận response không? Không tự gán lỗi socket là `500`.
-4. **Status:** `201` là tạo mới, `200`/`204` là thay thế thành công, `409` là conflict, `412` do precondition, `428` yêu cầu precondition; `415` và `422` liên quan kiểu nội dung/xử lý dữ liệu.
-5. **Điều kiện phiên bản:** `If-Match` có khớp ETag mạnh hiện tại? Có client khác đã ghi trong khi mình sửa? `If-None-Match: *` có khiến thao tác create-only bị từ chối?
-6. **Representation và validator:** server có transform input không? Nếu có, không dùng validator từ successful PUT response trái quy tắc; GET lại để đọc trạng thái mới.
-7. **Cache và redirect:** GET sau PUT có còn nhận cache cũ? PUT đã đi qua cache nào? Client có tự theo `307`/`308` và replay body đến URI khác?
-8. **Quyền và tác động nghiệp vụ:** authentication/authorization đã đúng? Có ghi đè trường cấm, dùng sai resource ID hoặc gặp cạnh tranh trong database?
-9. **Retry:** response bị mất sau khi commit? Nếu retry `If-Match` cũ trả `412`, cần đối chiếu trạng thái thay vì kết luận PUT ban đầu lỗi.
+1. **URI and method:** Are `PUT`, scheme, host, path, and query accurate? Did you accidentally call POST on a collection or send PUT to a resource that does not support it?
+2. **Body and media type:** Is the JSON complete per contract? Did you send an empty body, missing fields, wrong `Content-Type`, wrong `Content-Encoding`, or oversized content?
+3. **Framing/transport:** Did the request finish transmitting over TLS/TCP/QUIC? Was there a timeout or failure before receiving a response? Never label socket errors as `500`.
+4. **Status:** `201` means newly created, `200`/`204` mean replaced successfully, `409` is conflict, `412` is precondition, `428` requires precondition; `415` and `422` relate to content type/processing.
+5. **Version conditions:** Does `If-Match` match the current strong ETag? Did another client write while you were editing? Did `If-None-Match: *` reject a create-only attempt?
+6. **Representation and validator:** Does the server transform input? If so, do not use a validator from a successful PUT response contrary to rules; re-GET to read the new state.
+7. **Cache and redirects:** Does GET after PUT still return stale cache? Which caches did PUT pass through? Did the client auto-follow `307`/`308` and replay the body to another URI?
+8. **Permissions and business effects:** Are authentication/authorization correct? Were restricted fields overwritten, was the wrong resource ID used, or did database concurrency occur?
+9. **Retry:** Was the response lost after commit? If retrying with the old `If-Match` returns `412`, reconcile state rather than concluding the initial PUT failed.
 
-Các lỗi thiết kế phổ biến:
+Common design mistakes:
 
-| Triệu chứng | Sai lầm có thể xảy ra | Hướng xử lý |
+| Symptom | Possible mistake | Resolution |
 |---|---|---|
-| `PUT 204` nhưng client báo lỗi parse JSON | Giả định mọi thành công đều có response body | Không parse body với `204` |
-| Gửi JSON chỉ có `displayName` làm mất các trường khác | Nhầm PUT với patch từng trường | Gửi representation đầy đủ hoặc dùng PATCH theo hợp đồng |
-| User A ghi đè thay đổi của User B | Cập nhật vô điều kiện bằng PUT | Dùng `If-Match` và quản lý `412` |
-| Cố upload một phần bằng `Content-Range` trong PUT | Nhầm GET Range với cơ chế ghi từng phần | Dùng giao thức upload riêng/PATCH khi hỗ trợ |
-| PUT đã commit nhưng retry nhận `412` | Validator từ trước lần ghi đầu tiên giờ đã cũ | GET đối chiếu trạng thái và xác minh kết quả lần đầu |
-| GET sau PUT vẫn trả dữ liệu cũ | Cache không invalidated hoặc client đọc từ tầng lưu trữ trễ | Kiểm tra cache, đồng bộ và đường đi request |
-| `ETag` sau PUT không có | Server biến đổi dữ liệu hoặc không phát validator | GET lại lấy biểu diễn/validator hiện tại |
-| `415` khi PUT ảnh | Media type hoặc encoding không được hỗ trợ | Gửi đúng `Content-Type` và representation |
-| `308` làm client gửi PUT sang host khác | Redirect tự động phát lại body | Kiểm tra URL đích, quyền và chính sách follow |
-| PUT thành công nhưng dữ liệu role bị sửa ngoài ý muốn | Bind tất cả trường JSON không kiểm soát | Whitelist trường và kiểm tra quyền ở server |
+| `PUT 204` yet client reports JSON parse error | Assuming every success has a response body | Skip body parsing on `204` |
+| Sending JSON with only `displayName` wipes other fields | Confusing PUT with per-field patching | Send full representation or use PATCH per contract |
+| User A overwrites User B's changes | Unconditional PUT updates | Use `If-Match` and handle `412` |
+| Trying partial upload using `Content-Range` in PUT | Confusing GET Range with partial writes | Use a dedicated upload protocol or PATCH if supported |
+| PUT committed yet retry receives `412` | Validator from before the first write is now stale | GET to reconcile state and verify initial outcome |
+| GET after PUT still returns old data | Uninvalidated cache or stale read replica | Check cache, replication lag, and request path |
+| No `ETag` after PUT | Server transformed data or omits validators | Re-GET to fetch current representation/validator |
+| `415` when PUTting an image | Unsupported media type or encoding | Send proper `Content-Type` and representation |
+| `308` causes client to send PUT to another host | Automatic redirect replaying body | Check target URL, permissions, and follow policy |
+| PUT succeeds yet `role` gets altered unexpectedly | Uncontrolled binding of all JSON fields | Whitelist fields and enforce server-side authorization |
 
-### Tình huống đặc biệt: response lỗi nhưng tài nguyên đã thay đổi
+### Special scenario: error response yet resource changed
 
-Server có thể commit cập nhật rồi lỗi khi tạo response hoặc khi proxy trả kết quả về client, khiến client thấy `500` hoặc chỉ timeout. Với một PUT vô điều kiện, cùng representation có thể được gửi lại theo chính sách retry có giới hạn, nhưng cần quan tâm thay đổi cạnh tranh. Với PUT có `If-Match`, đừng bỏ precondition chỉ để retry: hãy GET lại để xác nhận trạng thái và quyết định tiếp.
+A server can commit an update and then fail while generating the response or when a proxy relays the result back to the client, leaving the client with `500` or just a timeout. For an unconditional PUT, the same representation can be resent under a bounded retry policy, while mindful of concurrent modifications. For a PUT with `If-Match`, never drop the precondition just to retry: re-GET to verify state and decide next steps.
 
-## 18. Câu hỏi thực hành tự kiểm tra
+## 18. Practical self-check questions
 
-**Tình huống 1.** Client biết trước URI `/documents/guide-v2` và muốn tạo tài nguyên đúng tại URI này nếu chưa có. Method và điều kiện nào phù hợp?
+**Scenario 1.** A client knows the URI `/documents/guide-v2` in advance and wants to create the resource at that exact URI if it does not yet exist. Which method and condition are appropriate?
 
-*Đáp án:* Có thể dùng `PUT /documents/guide-v2` cùng `If-None-Match: *` nếu server hỗ trợ tạo mới bằng PUT. Nếu thành công tạo mới, server trả `201 Created`. Nếu đã tồn tại, thường nhận `412`.
+*Answer:* `PUT /documents/guide-v2` with `If-None-Match: *` if the server supports creation via PUT. If created successfully, the server returns `201 Created`. If it already exists, `412` is typically returned.
 
-**Tình huống 2.** Gửi cùng PUT đến cùng URI hai lần; lần đầu `201`, lần sau `204`. Điều này có làm PUT mất tính idempotent?
+**Scenario 2.** Sending the same PUT to the same URI twice returns `201` the first time and `204` the second time. Does this break PUT's idempotency?
 
-*Đáp án:* Không. Idempotent nói đến tác động được yêu cầu lên trạng thái tài nguyên, không đòi hỏi status giống nhau. Lần đầu tạo mới, lần sau có thể thay thế bằng cùng representation.
+*Answer:* No. Idempotency refers to the intended effect on resource state, not requiring identical statuses. The first call creates the resource, and the second can replace it with the same representation.
 
-**Tình huống 3.** Dùng PUT với body chỉ gồm `{"displayName":"Lan"}` để đổi tên hồ sơ có 5 trường. Có chắc 4 trường còn lại vẫn giữ nguyên?
+**Scenario 3.** Using PUT with a body of only `{"displayName":"Lan"}` to rename a 5-field profile. Are the remaining 4 fields guaranteed to be preserved?
 
-*Đáp án:* Không. PUT diễn đạt thay thế trạng thái biểu diễn. Cần kiểm tra hợp đồng về representation đầy đủ và trường vắng mặt, hoặc dùng PATCH thích hợp cho cập nhật từng phần.
+*Answer:* No. PUT expresses replacing representation state. Check the contract regarding full representations and omitted fields, or use PATCH when appropriate for partial updates.
 
-**Tình huống 4.** Hai client cùng GET nhận `ETag: "v7"`. Client A PUT thành công rồi client B gửi `If-Match: "v7"` và nhận `412`. Nên xử lý ra sao?
+**Scenario 4.** Two clients both GET and receive `ETag: "v7"`. Client A's PUT succeeds, then Client B sends `If-Match: "v7"` and receives `412`. How should B proceed?
 
-*Đáp án:* Client B cần GET lại trạng thái mới, giải quyết xung đột và thử cập nhật với validator mới nếu cần; không bỏ `If-Match` để ghi đè mù.
+*Answer:* Client B must re-GET the new state, resolve conflicts, and attempt an update with the new validator if needed; do not drop `If-Match` to blindly overwrite.
 
-**Tình huống 5.** PUT thành công nhưng server tự chuẩn hóa JSON, thêm `updatedAt`. Có thể phát `ETag` trong successful PUT response chỉ để thuận tiện cho client không?
+**Scenario 5.** PUT succeeds, but the server normalizes the JSON and adds `updatedAt`. Can it emit an `ETag` in the successful PUT response purely for the client's convenience?
 
-*Đáp án:* Không. Theo RFC 9110, validator trong successful PUT response chỉ được phát nếu representation được lưu không biến đổi so với request content và validator phản ánh bản mới. Client có thể GET lại.
+*Answer:* No. Under RFC 9110, a validator in a successful PUT response may only be emitted if the stored representation was not transformed relative to the request content and the validator reflects the new version. The client can re-GET instead.
 
-**Tình huống 6.** Người dùng gửi `PUT /files/video.mp4` với `Content-Range: bytes=0-1023/4096` để ghi byte đầu. Server nên làm gì theo chuẩn?
+**Scenario 6.** A user sends `PUT /files/video.mp4` with `Content-Range: bytes=0-1023/4096` to write the initial bytes. What should the server do per the standard?
 
-*Đáp án:* Origin server phải từ chối PUT chứa `Content-Range` bằng `400 Bad Request`. Cần dùng cơ chế cập nhật từng phần mà server thực sự hỗ trợ.
+*Answer:* The origin server must reject a PUT containing `Content-Range` with `400 Bad Request`. Use a partial update mechanism that the server actually supports.
 
-**Tình huống 7.** Client gửi PUT rồi nhận timeout. Có chắc update không xảy ra? Và có được bỏ điều kiện phiên bản khi retry không?
+**Scenario 7.** A client sends PUT and times out. Is it certain the update did not happen? And can the version precondition be dropped on retry?
 
-*Đáp án:* Không chắc update chưa xảy ra; response có thể đã mất sau commit. Nếu trước đó dùng `If-Match`, cần giữ quy tắc kiểm soát cạnh tranh, GET lại để đối chiếu và quyết định, không bỏ điều kiện vô tội vạ.
+*Answer:* It is not certain the update failed to happen; the response may have been lost after commit. If `If-Match` was used earlier, keep concurrency-control rules, re-GET to reconcile, and decide—never drop preconditions recklessly.
 
-**Tình huống 8.** Cache đã lưu GET của `/profiles/u42`, rồi quan sát PUT thành công tới cùng URI. Cache nên làm gì?
+**Scenario 8.** A cache already stored a GET of `/profiles/u42`, then observes a successful PUT to the same URI. What should the cache do?
 
-*Đáp án:* Theo quy tắc RFC 9111 cho request unsafe có non-error response, cache phải vô hiệu hóa response đã lưu cho URI đích theo phạm vi áp dụng. Không dùng response PUT như bản GET cacheable.
+*Answer:* Per RFC 9111 rules for unsafe requests receiving non-error responses, the cache must invalidate stored responses for the target URI within its scope. Do not treat the PUT response as a cacheable GET copy.
 
-## 19. Ghi nhớ để áp dụng
+## 19. Key takeaways
 
-**PUT = tạo hoặc thay thế trạng thái tài nguyên được chỉ ra bởi URI đích theo representation của request.** Khác với POST, PUT hướng vào **đúng tài nguyên đích**. Khác với PATCH, PUT mang ngữ nghĩa **thay thế**, không mặc định “chỉ sửa các trường có mặt”. PUT là idempotent nhưng không safe; idempotency không thay thế kiểm soát phiên bản, xác thực hay xử lý kết quả mơ hồ khi mạng lỗi.
+**PUT = create or replace the state of the resource pointed to by the target URI according to the request representation.** Unlike POST, PUT targets **that exact resource**. Unlike PATCH, PUT carries **replacement** semantics, not "modify only the included fields" by default. PUT is idempotent but not safe; idempotency does not replace version control, authentication, or handling ambiguous outcomes on network errors.
 
-Hãy đọc đầy đủ request-response: URI xác định resource, method diễn đạt tác động, `Content-Type` mô tả body gửi lên, `If-Match`/`If-None-Match` bảo vệ thao tác, status cho biết tạo mới hay cập nhật, response header và body mô tả kết quả. Kiểm tra `ETag`, cache invalidation, redirect, content negotiation và lỗi truyền tải trước khi khẳng định client-server đã đồng bộ trạng thái đúng.
+Read the complete request-response: URI identifies the resource, method expresses effect, `Content-Type` describes the submitted body, `If-Match`/`If-None-Match` guard the operation, status reports creation vs. update, and response headers/body describe the outcome. Check `ETag`, cache invalidation, redirects, content negotiation, and transport errors before concluding client and server state are properly synchronized.
 
-### Tài liệu chuẩn và tham khảo
+### Standards and references
 
-- [RFC 9110 — HTTP Semantics, mục 9.3.4 PUT](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.4): định nghĩa PUT, tạo/thay thế, validator trong successful PUT response và `Content-Range`.
-- [RFC 9110 — mục 9.2 Method Properties](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2): safe và idempotent.
-- [RFC 9110 — mục 13 Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-13): `If-Match`, `If-None-Match` và validator.
-- [RFC 9110 — mục 15 Status Codes](https://www.rfc-editor.org/rfc/rfc9110.html#section-15): `200`, `201`, `204`, `409`, `412`, `428` và các mã khác.
-- [RFC 9111 — HTTP Caching, mục 4.4 Invalidation](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.4): vô hiệu hóa cache sau method unsafe.
-- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html) và [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396.html): khi cần cập nhật từng phần.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): cách truyền cùng ngữ nghĩa HTTP trên các phiên bản giao thức.
+- [RFC 9110 — HTTP Semantics, Section 9.3.4 PUT](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.4): PUT definition, create/replace, validators in successful PUT responses, and `Content-Range`.
+- [RFC 9110 — Section 9.2 Method Properties](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2): safe and idempotent.
+- [RFC 9110 — Section 13 Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-13): `If-Match`, `If-None-Match`, and validators.
+- [RFC 9110 — Section 15 Status Codes](https://www.rfc-editor.org/rfc/rfc9110.html#section-15): `200`, `201`, `204`, `409`, `412`, `428`, and other codes.
+- [RFC 9111 — HTTP Caching, Section 4.4 Invalidation](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.4): cache invalidation after unsafe methods.
+- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html) and [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396.html): when partial updates are needed.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): carrying the same HTTP semantics across protocol versions.

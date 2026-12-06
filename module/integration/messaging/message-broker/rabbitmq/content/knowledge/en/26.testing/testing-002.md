@@ -1,24 +1,24 @@
-# Kiểm thử mã chuyển đổi dữ liệu và tính tương thích của thông điệp RabbitMQ
+# Testing Data Converters and Message Compatibility in RabbitMQ
 
-Trong một hệ thống nhắn tin bất đồng bộ, `order-service` có thể gửi sự kiện `orders.created` cho `billing-service` thông qua RabbitMQ. Cả hai ứng dụng đều chạy đúng, exchange và queue đều tồn tại, nhưng consumer vẫn lỗi nếu producer đổi `amountMinor` thành `amount`, gửi sai `contentType` hoặc thay một trường từ số nguyên sang chuỗi. Một thay đổi DTO tưởng như nhỏ có thể khiến **message đã lưu trong queue và DLQ không còn đọc được** sau khi triển khai phiên bản mới.
+In an asynchronous messaging system, `order-service` might send an `orders.created` event to `billing-service` via RabbitMQ. Both applications run fine, and the exchange and queue exist, yet the consumer still fails if the producer renames `amountMinor` to `amount`, sends the wrong `contentType`, or changes a field from an integer to a string. A seemingly small DTO change can render **messages already sitting in queues and DLQs unreadable** after deploying a new version.
 
-Vì vậy, kiểm thử RabbitMQ không chỉ là kiểm tra `basicPublish` hoặc `RabbitTemplate.convertAndSend` không ném lỗi. Cần kiểm tra **bytes được gửi, metadata AMQP, chuyển đổi JSON ↔ Java, hợp đồng dữ liệu và khả năng đọc message của nhiều phiên bản**. Bài này thuộc chương **Kiểm thử** của module RabbitMQ, sử dụng Java, Spring Boot/Spring AMQP và những kỹ thuật có thể áp dụng cho producer/consumer khác ngôn ngữ.
+Therefore, RabbitMQ testing is not just verifying that `basicPublish` or `RabbitTemplate.convertAndSend` does not throw an exception. You must verify **the bytes sent, AMQP metadata, JSON ↔ Java conversion, data contracts, and multi-version message readability**. This lesson belongs to the **Testing** chapter of the RabbitMQ module, using Java, Spring Boot/Spring AMQP, and techniques applicable to producers/consumers in other languages.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm thử **converter**, **schema/contract**, **tương thích phiên bản** và **tích hợp với broker**.
-- Kiểm tra chính xác JSON body, `contentType`, `contentEncoding`, `messageId` và application headers.
-- Viết JUnit 5 test cho `Jackson2JsonMessageConverter` và một message JSON **không có** header Java `__TypeId__`.
-- Thiết kế golden fixtures và ma trận **backward/forward compatibility** cho sự kiện `orders.created`.
-- Kiểm thử dữ liệu sai: malformed JSON, thiếu trường bắt buộc, sai kiểu, sai version và metadata không hợp lệ.
-- Sử dụng Testcontainers để kiểm tra đường đi thực tế qua RabbitMQ, không phụ thuộc broker đang chạy trên máy phát triển.
-- Đưa contract test vào CI, tránh rollout phá vỡ consumer cũ và hạn chế khả năng mất hoặc xử lý trùng message.
+- Distinguish between testing **converters**, **schemas/contracts**, **version compatibility**, and **broker integration**.
+- Accurately inspect the JSON body, `contentType`, `contentEncoding`, `messageId`, and application headers.
+- Write JUnit 5 tests for `Jackson2JsonMessageConverter` and JSON messages **without** a Java `__TypeId__` header.
+- Design golden fixtures and a **backward/forward compatibility** matrix for the `orders.created` event.
+- Test invalid data: malformed JSON, missing required fields, wrong types, wrong versions, and invalid metadata.
+- Use Testcontainers to verify the actual path through RabbitMQ without depending on a broker running on a developer's machine.
+- Integrate contract tests into CI to avoid rollouts that break old consumers and to reduce the risk of lost or duplicate message processing.
 
-## 2. Những lớp kiểm thử cần có
+## 2. Required Testing Layers
 
-`MessageConverter` của Spring AMQP chuyển Java object thành `org.springframework.amqp.core.Message`, gồm **body bytes** và **MessageProperties**. RabbitMQ route các bytes đó theo exchange, routing key và binding; broker **không đọc JSON để xác thực DTO**.
+Spring AMQP's `MessageConverter` converts a Java object into `org.springframework.amqp.core.Message`, consisting of **body bytes** and **MessageProperties**. RabbitMQ routes those bytes by exchange, routing key, and binding; the broker **does not parse JSON to validate DTOs**.
 
 ```mermaid
 flowchart LR
@@ -35,20 +35,20 @@ flowchart LR
     C["Compatibility tests"] -.-> CC
 ```
 
-| Lớp kiểm thử | Cần chứng minh | Có cần RabbitMQ thật? | Ví dụ thất bại |
+| Testing layer | Needs to prove | Real RabbitMQ needed? | Failure example |
 | --- | --- | :---: | --- |
-| **Unit converter** | Object ↔ JSON bytes đúng; metadata được đặt đúng | Không | Serialize số tiền thành string ngoài ý muốn |
-| **Contract/schema** | Message tuân thủ quy tắc trường, kiểu, version, giá trị | Không | `orderId` trống, `currency` sai định dạng |
-| **Compatibility** | Producer/consumer phiên bản cũ và mới đọc được nhau theo cam kết | Không (có thể chạy thêm integration) | Consumer cũ không biết trường bắt buộc mới |
-| **Cross-language** | JSON/AMQP metadata đọc được từ Java, Python, Node.js... | Có thể test codec trực tiếp hoặc qua broker | Phụ thuộc `__TypeId__` của Java |
-| **Integration với broker** | Exchange, binding, queue, publisher và receiver phối hợp đúng | **Có** | Routing key sai, message không đến queue |
-| **Resilience/end-to-end** | Retry, DLQ, confirm, acknowledgement, redelivery an toàn | **Có** | Message hỏng bị requeue vô hạn |
+| **Unit converter** | Object ↔ JSON bytes are accurate; metadata is set correctly | No | Amount accidentally serialized as a string |
+| **Contract/schema** | Message complies with field, type, version, and value rules | No | Blank `orderId`, invalid `currency` format |
+| **Compatibility** | Old and new producer/consumer versions can read each other as promised | No (integration may also be run) | Old consumer does not recognize a new required field |
+| **Cross-language** | JSON/AMQP metadata readable from Java, Python, Node.js, etc. | Can test codec directly or via broker | Coupling to Java's `__TypeId__` |
+| **Broker integration** | Exchange, binding, queue, publisher, and receiver work together properly | **Yes** | Wrong routing key, message never reaches queue |
+| **Resilience/end-to-end** | Retry, DLQ, confirm, acknowledgement, safe redelivery | **Yes** | Corrupt message requeued infinitely |
 
-Không có một test duy nhất chứng minh toàn bộ bảng. Unit test converter có thể xanh trong khi broker không có binding; integration test publish thành công có thể xanh dù consumer mới không còn đọc message cũ.
+No single test proves the entire table. A converter unit test can pass while the broker lacks a binding; a successful publish integration test can pass even if the new consumer can no longer read old messages.
 
-## 3. Đặt hợp đồng message trước khi viết test
+## 3. Define the Message Contract Before Writing Tests
 
-Ví dụ, `orders.created` có format JSON UTF-8 như sau:
+For example, `orders.created` has the following UTF-8 JSON format:
 
 ```json
 {
@@ -64,30 +64,30 @@ Ví dụ, `orders.created` có format JSON UTF-8 như sau:
 }
 ```
 
-Hợp đồng công khai phải nêu rõ những yếu tố sau:
+The public contract must explicitly specify these elements:
 
-| Yếu tố | Quy ước của ví dụ | Điều cần test |
+| Element | Example convention | What to test |
 | --- | --- | --- |
-| Exchange/routing key | `orders.events` / `orders.created` | Có binding dẫn đến queue cần nhận |
-| Body | UTF-8 JSON object | Parse được; không có Java serialization |
-| `contentType` | `application/json` | Producer đặt đúng khi publish |
-| `eventId` | UUID/string không rỗng | Giữ **nguyên** khi retry cùng sự kiện |
-| `eventType` | `orders.created` | Consumer reject tên sự kiện khác |
-| `schemaVersion` | `1` | Không âm thầm chấp nhận version không hỗ trợ |
-| `occurredAt` | ISO 8601 UTC với timezone | Parse được, không phụ thuộc timezone máy |
-| `data.orderId` | String không rỗng | Định danh đơn hàng không biến mất |
-| `data.amountMinor` | Số nguyên không âm | Không sử dụng float cho số tiền |
-| `data.currency` | ISO 4217, ví dụ `VND` | Đúng dạng và đơn vị đã quy ước |
-| `messageId` | Trùng `eventId` hoặc có mapping rõ ràng | Dễ truy vết và idempotency |
-| Headers | Không bắt buộc Java `__TypeId__` cho giao tiếp liên ngôn ngữ | Consumer có thể đọc raw JSON bên ngoài Spring |
+| Exchange/routing key | `orders.events` / `orders.created` | Binding exists leading to the target queue |
+| Body | UTF-8 JSON object | Parseable; no Java serialization |
+| `contentType` | `application/json` | Producer sets it correctly when publishing |
+| `eventId` | Non-empty UUID/string | Kept **unchanged** when retrying the same event |
+| `eventType` | `orders.created` | Consumer rejects other event names |
+| `schemaVersion` | `1` | Do not silently accept unsupported versions |
+| `occurredAt` | ISO 8601 UTC with timezone | Parseable, independent of machine timezone |
+| `data.orderId` | Non-empty string | Order identifier never missing |
+| `data.amountMinor` | Non-negative integer | Do not use floats for monetary amounts |
+| `data.currency` | ISO 4217, e.g., `VND` | Matches agreed format and unit |
+| `messageId` | Matches `eventId` or has clear mapping | Easy tracing and idempotency |
+| Headers | Java `__TypeId__` not required for cross-language communication | Consumer can read raw JSON outside Spring |
 
-Ví dụ `129900` với `currency=VND` là 129.900 VND theo quy ước VND có 0 chữ số thập phân. Với USD, `amountMinor=1299` sẽ là 12,99 USD. **Đơn vị tiền phải là quy tắc của contract**, không suy ra từ kiểu `long` hay tên trường một cách mơ hồ.
+For example, `129900` with `currency=VND` is 129,900 VND since VND has 0 decimal places by convention. With USD, `amountMinor=1299` is 12.99 USD. **Currency units must be a contract rule**, not ambiguously inferred from the `long` type or field name.
 
-Trong thực tế, hợp đồng nên có một **golden fixture** JSON chuẩn, một schema version hóa (ví dụ JSON Schema) và mô tả hành vi khi message có trường không nhận diện hoặc version mới. Không coi tên Java package/class là API liên dịch vụ.
+In practice, a contract should have a canonical JSON **golden fixture**, a versioned schema (such as JSON Schema), and a description of behavior when a message has unrecognized fields or a new version. Do not treat Java package/class names as a cross-service API.
 
-## 4. Mẫu DTO dùng cho các bài kiểm thử
+## 4. Sample DTOs Used in the Tests
 
-Ví dụ sau sử dụng Java 17+ với `record` và **Spring AMQP 3.x** (`Jackson2JsonMessageConverter` / Jackson 2) để có một bộ test nhất quán. Với **Spring AMQP 4.x**, thay bằng `JacksonJsonMessageConverter` dựa trên Jackson 3 và điều chỉnh import Jackson tương ứng; không dùng lẫn hai thế hệ API trong một project.
+The following examples use Java 17+ with `record` and **Spring AMQP 3.x** (`Jackson2JsonMessageConverter` / Jackson 2) for a consistent test suite. With **Spring AMQP 4.x**, replace with `JacksonJsonMessageConverter` based on Jackson 3 and adjust Jackson imports accordingly; do not mix both API generations in one project.
 
 **`OrderDataV1.java`**
 
@@ -121,7 +121,7 @@ public record OrderCreatedV1(
 }
 ```
 
-`@JsonIgnoreProperties(ignoreUnknown = true)` trong ví dụ là một **quyết định tương thích có chủ đích**: consumer v1 có thể bỏ qua trường JSON tùy chọn được thêm sau này. Không dùng annotation này để bỏ qua thiếu trường bắt buộc hoặc lờ đi version không hỗ trợ.
+`@JsonIgnoreProperties(ignoreUnknown = true)` in the example is an **intentional compatibility decision**: consumer v1 can ignore optional JSON fields added later. Do not use this annotation to ignore missing required fields or ignore unsupported versions.
 
 **`OrderEventValidator.java`**
 
@@ -148,20 +148,20 @@ public final class OrderEventValidator {
                 || event.data().currency() == null) {
             throw new IllegalArgumentException("Invalid orders.created v1");
         }
-        // Date-time và mã tiền không được coi là hợp lệ chỉ vì là String.
+        // Date-time and currency code must not be treated as valid just for being Strings.
         Instant.parse(event.occurredAt());
         Currency.getInstance(event.data().currency());
     }
 }
 ```
 
-Đây là validator minh họa, chưa kiểm tra mọi ràng buộc nghiệp vụ (chẳng hạn độ dài, giới hạn số tiền hoặc sự tồn tại của đơn hàng). `Currency.getInstance` có thể nhận một số mã ISO không được hệ thống kinh doanh hỗ trợ; nếu chỉ chấp nhận `VND` và `USD`, cần kiểm tra allowlist riêng.
+This is an illustrative validator and does not check all business constraints (such as length, amount limits, or order existence). `Currency.getInstance` may accept some ISO codes not supported by the business system; if only `VND` and `USD` are allowed, check a separate allowlist.
 
-**Chú ý:** Khi Jackson deserialize số nguyên bị thiếu vào Java primitive `int` hoặc `long`, giá trị có thể trở thành `0` theo cấu hình mapper. Vì vậy, `long amountMinor` không tự chứng minh trường JSON `amountMinor` đã hiện diện. Một kiểm thử **required fields** phải thực hiện trên JSON Schema/JSON tree hoặc dùng DTO nullable/validation nghiêm ngặt phù hợp.
+**Attention:** When Jackson deserializes a missing integer into a Java primitive `int` or `long`, the value may become `0` depending on mapper configuration. Therefore, `long amountMinor` does not by itself prove the JSON field `amountMinor` was present. A **required fields** check must be performed on JSON Schema/JSON tree or use nullable DTOs/strict validation as appropriate.
 
-## 5. Unit test: dữ liệu Java chuyển sang JSON bytes và metadata
+## 5. Unit Tests: Java Data to JSON Bytes and Metadata
 
-Đầu tiên kiểm tra converter **không cần broker**. Trong dự án dùng Spring Boot 3.x, thêm `spring-boot-starter-amqp` và `spring-boot-starter-test`; test sử dụng JUnit Jupiter và Jackson 2 do BOM quản lý.
+First, test the converter **without a broker**. In a project using Spring Boot 3.x, add `spring-boot-starter-amqp` and `spring-boot-starter-test`; tests use JUnit Jupiter and Jackson 2 managed by the BOM.
 
 **`OrderConverterTest.java`**
 
@@ -236,20 +236,20 @@ class OrderConverterTest {
 }
 ```
 
-Những assertion có chủ đích:
+Intentional assertions:
 
-1. So sánh **JSON tree** thay vì raw string, vì thứ tự key/format whitespace không phải ngữ nghĩa của JSON object.
-2. Kiểm tra `amountMinor` thực sự là JSON integer; `"129900"` không giống `129900`.
-3. Xác nhận `contentType` được converter thiết lập; `messageId` do producer/test quyết định, không nhất thiết do converter tạo.
-4. Round-trip là kiểm thử hữu ích nhưng **chưa đủ**: hai phía cùng dùng một converter sai giống nhau vẫn có thể pass. Cần fixture độc lập từ contract.
+1. Compare the **JSON tree** rather than raw strings, because key order and whitespace formatting are not semantic parts of a JSON object.
+2. Verify `amountMinor` is actually a JSON integer; `"129900"` is not the same as `129900`.
+3. Confirm `contentType` is set by the converter; `messageId` is decided by the producer/test, not necessarily generated by the converter.
+4. Round-trip is a useful test but **not enough**: both sides using the same buggy converter can still pass. Independent fixtures from the contract are needed.
 
-Nếu trong hệ thống có custom `ObjectMapper`, phải dùng **đúng mapper production** trong test. Tạo mapper mặc định riêng trong test có thể bỏ qua naming strategy, custom serializer, module datetime hoặc các tùy chọn deserialization thực tế.
+If the system uses a custom `ObjectMapper`, you must use **the exact production mapper** in tests. Creating a separate default mapper in tests can miss naming strategies, custom serializers, datetime modules, or actual deserialization options.
 
-## 6. Kiểm tra raw JSON từ producer không dùng Spring
+## 6. Testing Raw JSON from Non-Spring Producers
 
-Một service Python/Node.js thường gửi JSON cùng `contentType=application/json`, nhưng **không gửi header Java `__TypeId__`**. Consumer có method `@RabbitListener(OrderCreatedV1 event)` có thể suy ra kiểu từ chữ ký listener, miễn là converter được cấu hình phù hợp.
+A Python/Node.js service typically sends JSON with `contentType=application/json`, but **does not send the Java `__TypeId__` header**. A consumer with `@RabbitListener(OrderCreatedV1 event)` can infer the type from the listener signature, provided the converter is configured appropriately.
 
-Để kiểm thử cơ chế tương đương ở lớp converter, thiết lập **inferred argument type** trên `MessageProperties` của message test:
+To test the equivalent mechanism at the converter layer, set the **inferred argument type** on the test message's `MessageProperties`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -284,7 +284,7 @@ class ExternalProducerContractTest {
         properties.setContentType(MessageProperties.CONTENT_TYPE_JSON);
         properties.setContentEncoding(StandardCharsets.UTF_8.name());
         properties.setInferredArgumentType(OrderCreatedV1.class);
-        // Cố ý KHÔNG thêm __TypeId__.
+        // Intentionally do NOT add __TypeId__.
 
         Message message = new Message(
                 rawJson.getBytes(StandardCharsets.UTF_8), properties);
@@ -298,23 +298,23 @@ class ExternalProducerContractTest {
 }
 ```
 
-`setInferredArgumentType(...)` mô phỏng thông tin kiểu mà listener method cụ thể có thể cung cấp cho converter, **không phải thuộc tính cần producer ngoài Spring gửi**. Trong các listener class-level với nhiều `@RabbitHandler` hoặc kiểu abstract/interface, cơ chế suy luận khác; có thể phải thiết lập type mapping/alias ổn định và contract test riêng.
+`setInferredArgumentType(...)` simulates the type metadata a concrete listener method provides to the converter, **not a property that non-Spring producers need to send**. In class-level listeners with multiple `@RabbitHandler` methods or abstract/interface types, inference behaves differently; you may need stable type mappings/aliases and dedicated contract tests.
 
-Đừng để converter tùy tiện khởi tạo class chỉ vì message có header `__TypeId__` chứa tên class do publisher không đáng tin tự điền. Khi thật sự dùng type headers, giới hạn trusted packages hoặc mapping alias, đồng thời kiểm tra authorization ở vhost/producer. JSON hợp lệ vẫn có thể mang dữ liệu gây hại nếu business handler tin hoàn toàn vào payload.
+Do not let the converter arbitrarily instantiate classes just because a message carries a `__TypeId__` header containing a class name supplied by an untrusted publisher. When actually using type headers, restrict trusted packages or alias mappings, and verify authorization at the vhost/producer level. Valid JSON can still carry malicious data if the business handler blindly trusts the payload.
 
-## 7. Golden fixtures và kiểm thử tương thích phiên bản
+## 7. Golden Fixtures and Version Compatibility Testing
 
-Lưu các mẫu JSON **độc lập với mã converter** (ví dụ trong `src/test/resources/contracts/orders-created/` của dự án thực tế). Các fixture nên dùng ID, thời gian và giá trị **cố định** để test tái lập; không sinh ngẫu nhiên nội dung kỳ vọng trong mỗi lần chạy.
+Store JSON samples **independently of converter code** (for example in `src/test/resources/contracts/orders-created/` in a real project). Fixtures should use **fixed** IDs, timestamps, and values so tests are reproducible; do not randomly generate expected content on every run.
 
-Giả sử có ba mẫu:
+Suppose there are three samples:
 
-| Fixture | Ý nghĩa | Dùng để kiểm tra |
+| Fixture | Meaning | Used to test |
 | --- | --- | --- |
-| `orders-created-v1.json` | Hợp đồng gốc gồm các trường bắt buộc | Consumer mới đọc message cũ |
-| `orders-created-v1-optional.json` | Cùng contract v1, thêm `data.couponCode` **tùy chọn** | Consumer cũ vẫn đọc được message mới |
-| `orders-created-v2-breaking.json` | Một schema **mới**, ví dụ đổi cấu trúc `amountMinor` | Đảm bảo không âm thầm đọc sai như v1 |
+| `orders-created-v1.json` | Original contract with required fields | New consumer reads old message |
+| `orders-created-v1-optional.json` | Same v1 contract, adding **optional** `data.couponCode` | Old consumer still reads new message |
+| `orders-created-v2-breaking.json` | A **new** schema, e.g., changing `amountMinor` structure | Ensures it is not silently misread as v1 |
 
-Ví dụ JSON v1 với field tùy chọn mới nhưng **không phá contract**:
+Example v1 JSON with a new optional field that **does not break the contract**:
 
 ```json
 {
@@ -331,7 +331,7 @@ Ví dụ JSON v1 với field tùy chọn mới nhưng **không phá contract**:
 }
 ```
 
-Để consumer phiên bản mới đọc được cả v1 cũ và v1 có field tùy chọn, tạo DTO mở rộng:
+So the new consumer version can read both old v1 and v1 with the optional field, create an extended DTO:
 
 **`OrderDataExtended.java`**
 
@@ -360,27 +360,27 @@ public record OrderCreatedExtended(
 }
 ```
 
-Ở đây `schemaVersion=1` vẫn có thể giữ nguyên nếu team cam kết **thêm trường tùy chọn** là thay đổi tương thích trong một dòng schema; khi thay đổi phá vỡ, phải công bố version mới và test handler version riêng. Cách đánh số v1/v1.1/v2 là quyết định của contract, không tự suy ra từ tên Java class.
+Here `schemaVersion=1` can still be kept if the team commits that **adding optional fields** is a compatible change within a schema line; when a breaking change occurs, a new version must be published and separate version handlers tested. Numbering v1/v1.1/v2 is a contract decision, not automatically inferred from Java class names.
 
-### Backward và forward compatibility
+### Backward and Forward Compatibility
 
-| Hướng kiểm thử | Định nghĩa | Kỳ vọng với `couponCode` tùy chọn |
+| Test direction | Definition | Expectation with optional `couponCode` |
 | --- | --- | --- |
-| **Backward**: consumer **mới** + message **cũ** | Consumer mới đọc được dữ liệu đã được producer phiên bản trước gửi | `couponCode == null`, các trường cũ còn đúng |
-| **Forward**: consumer **cũ** + message **mới** | Consumer chưa nâng cấp vẫn đọc được dữ liệu producer mới gửi | Consumer bỏ qua `couponCode` có chủ đích |
+| **Backward**: **new** consumer + **old** message | New consumer can read data sent by previous producer version | `couponCode == null`, old fields remain accurate |
+| **Forward**: **old** consumer + **new** message | Unupgraded consumer can still read data sent by new producer | Consumer intentionally ignores `couponCode` |
 
-**Thận trọng:** Forward compatibility không tự có chỉ nhờ JSON. Nếu consumer cũ cấu hình Jackson `FAIL_ON_UNKNOWN_PROPERTIES=true` và không có annotation bỏ qua field, việc thêm `couponCode` cũng có thể làm consumer cũ lỗi. Vì thế hai chiều phải được test với **cấu hình mapper của đúng phiên bản đang chạy**, không kiểm tra bằng mapper mới rồi suy diễn cho dịch vụ cũ.
+**Caution:** Forward compatibility does not come for free just from JSON. If the old consumer configures Jackson `FAIL_ON_UNKNOWN_PROPERTIES=true` and lacks an ignore-unknown annotation, adding `couponCode` can still break the old consumer. Therefore both directions must be tested with **the mapper configuration of the exact version actually running**, not tested with the new mapper and extrapolated to the old service.
 
-### 7.1. Unit test tự động cho hai hướng tương thích
+### 7.1. Automated Unit Tests for Both Compatibility Directions
 
-Đặt hai JSON ở phần trên vào:
+Place the two JSONs above at:
 
 ```text
 src/test/resources/contracts/orders-created-v1.json
 src/test/resources/contracts/orders-created-v1-optional.json
 ```
 
-Trong `orders-created-v1.json` dùng message mẫu ở phần 3; trong `orders-created-v1-optional.json` dùng message có `couponCode` ở phần 7.
+In `orders-created-v1.json`, use the sample message from section 3; in `orders-created-v1-optional.json`, use the message with `couponCode` from section 7.
 
 ```java
 package com.example.contract;
@@ -429,27 +429,27 @@ class OrderCompatibilityTest {
 }
 ```
 
-Khi một producer phát ra **schemaVersion=2** có thay đổi phá vỡ, đừng chỉ kiểm tra Jackson vẫn parse được rồi kết luận tương thích. Consumer v1 trong ví dụ gọi `OrderEventValidator.validate(...)` sẽ **từ chối version khác 1**. Consumer có khả năng đọc nhiều version cần chọn decoder và handler phù hợp theo hợp đồng, không lặng lẽ ánh xạ field v2 sang semantics của v1.
+When a producer emits **schemaVersion=2** with a breaking change, do not merely check that Jackson can still parse it and conclude compatibility. The v1 consumer in the example calls `OrderEventValidator.validate(...)`, which will **reject versions other than 1**. Consumers capable of reading multiple versions need to select the appropriate decoder and handler per the contract, rather than silently mapping v2 fields into v1 semantics.
 
-### 7.2. Ma trận kiểm thử phát hành
+### 7.2. Release Test Matrix
 
-| Producer | Consumer | Loại dữ liệu | Kỳ vọng |
+| Producer | Consumer | Data type | Expectation |
 | --- | --- | --- | --- |
-| v1 | v1 | Hợp đồng v1 | Đọc và xử lý đúng |
-| v1 | Bản mở rộng | Hợp đồng v1 không có `couponCode` | Đọc được; `couponCode=null` |
-| Bản mở rộng | v1 | Thêm `couponCode` tùy chọn | Đọc được nếu old consumer cho phép unknown field |
-| v2 breaking | v1 | Rename `amountMinor` → `amount` | **Không được** âm thầm xử lý sai |
-| v2 breaking | v2 | Schema version mới hợp lệ | Đọc và validate theo v2 |
-| Producer Python | Consumer Java | UTF-8 JSON, không `__TypeId__` | Đọc được bằng contract/target type cụ thể |
-| Producer Java | Consumer ngoài Spring | JSON + metadata chuẩn | Đọc được, không cần biết Java FQCN |
+| v1 | v1 | v1 contract | Reads and processes correctly |
+| v1 | Extended | v1 contract without `couponCode` | Readable; `couponCode=null` |
+| Extended | v1 | Adds optional `couponCode` | Readable if old consumer allows unknown fields |
+| v2 breaking | v1 | Renames `amountMinor` → `amount` | **Must not** silently misprocess |
+| v2 breaking | v2 | Valid new schema version | Reads and validates per v2 |
+| Python producer | Java consumer | UTF-8 JSON, no `__TypeId__` | Readable via contract/explicit target type |
+| Java producer | Non-Spring consumer | JSON + standard metadata | Readable without knowing Java FQCN |
 
-Test phải chạy **trước khi** producer mới phát sự kiện mà consumer cũ chưa thể đọc. Với hệ thống nhiều replica, hãy tính cả giai đoạn **rolling deployment**, khi producer/consumer cũ và mới chạy cùng lúc, và các message cũ còn nằm trong queue hoặc DLQ.
+Tests must run **before** the new producer emits events that old consumers cannot read. In multi-replica systems, account for the **rolling deployment** window when old and new producers/consumers run concurrently and old messages still sit in queues or DLQs.
 
-## 8. Kiểm tra contract bằng JSON Schema
+## 8. Verifying Contracts with JSON Schema
 
-Jackson có thể tự ép kiểu hoặc gán giá trị mặc định trong một số cấu hình, vì vậy chỉ deserialize thành công **chưa phải** kiểm tra đầy đủ schema. Có thể dùng JSON Schema (ví dụ draft 2020-12) làm tài liệu máy đọc được và chạy validator độc lập trước hoặc cùng lúc với unit test.
+Jackson may coerce types or assign default values under some configurations, so successful deserialization alone is **not** a complete schema check. You can use JSON Schema (e.g., draft 2020-12) as a machine-readable specification and run an independent validator before or alongside unit tests.
 
-Ví dụ một phần schema cho `orders.created` v1:
+Example partial schema for `orders.created` v1:
 
 ```json
 {
@@ -500,37 +500,37 @@ Ví dụ một phần schema cho `orders.created` v1:
 }
 ```
 
-Hai chỗ `additionalProperties: true` là quyết định **cho phép mở rộng tương thích**. Nếu hợp đồng chọn strict unknown-field policy, có thể đặt `false` nhưng phải đánh giá tác động forward compatibility khi thêm field. `format: date-time` đòi validator hỗ trợ/bật kiểm tra format theo cấu hình; không phải mọi JSON Schema implementation đều assert format mặc định.
+Both `additionalProperties: true` entries represent a decision to **allow compatible extensions**. If a contract adopts a strict unknown-field policy, it can set `false`, but the impact on forward compatibility when adding fields must be evaluated. `format: date-time` requires the validator to support/enable format checking per configuration; not all JSON Schema implementations assert formats by default.
 
-Tự động hóa schema test cần một thư viện JSON Schema validator tương thích draft đã chọn. **RabbitMQ và `Jackson2JsonMessageConverter` không tự thực thi JSON Schema này**. Thực tế nên:
+Automating schema tests requires a JSON Schema validator library compatible with the chosen draft. **RabbitMQ and `Jackson2JsonMessageConverter` do not automatically enforce this JSON Schema**. In practice, you should:
 
-1. Đọc fixture JSON và validate theo version tương ứng.
-2. Lấy JSON **do producer hiện tại thực sự serialize** và validate theo schema công khai.
-3. Kiểm tra missing required property dù DTO primitive nhận giá trị mặc định.
-4. Kiểm tra không phát sinh field nhạy cảm ngoài hợp đồng, chẳng hạn `internalPassword`.
-5. Chạy contract test với cả các bộ JSON của producer/consumer cũ được hỗ trợ.
+1. Read JSON fixtures and validate against the corresponding version.
+2. Take JSON **actually serialized by the current producer** and validate against the public schema.
+3. Check for missing required properties even if primitive DTO fields receive default values.
+4. Ensure no out-of-contract sensitive fields are emitted, such as `internalPassword`.
+5. Run contract tests against JSON sets of supported older producers/consumers as well.
 
-Ví dụ một message có `"amountMinor": "129900"` có thể được Jackson mặc định ép từ string sang số tùy cấu hình, nhưng JSON Schema `type: integer` sẽ **không chấp nhận**. Điều này rất quan trọng để bảo đảm consumer ngoài Java không phải đoán ý nghĩa dữ liệu.
+For example, a message with `"amountMinor": "129900"` may be coerced by default Jackson from string to number depending on configuration, whereas JSON Schema `type: integer` will **reject it**. This is crucial to ensure non-Java consumers do not have to guess data semantics.
 
-## 9. Negative tests: converter phải thất bại đúng chỗ
+## 9. Negative Tests: The Converter Must Fail in the Right Place
 
-Không chỉ kiểm thử input tốt. Một bộ test đáng tin cậy cần có input cố ý hỏng và xác định ứng dụng nên làm gì với mỗi trường hợp.
+Do not test only happy inputs. A reliable test suite needs intentionally malformed inputs and must define what the application should do in each case.
 
-| Dữ liệu test | Lỗi cần phát hiện | Kỳ vọng |
+| Test data | Error to detect | Expectation |
 | --- | --- | --- |
-| `{"eventId":` | Malformed JSON | Conversion fail, không gọi business listener |
-| JSON hợp lệ nhưng `contentType=text/plain` | Metadata sai, converter có thể trả raw bytes | Không âm thầm coi như DTO đúng |
-| Thiếu `data.orderId` | Required-field violation | Reject/contract error |
-| `"amountMinor":"129900"` | Wrong JSON type | Schema validator báo lỗi dù Jackson có thể coerce |
-| `"amountMinor":-1` | Giá trị nghiệp vụ không hợp lệ | Validation fail |
-| `schemaVersion=99` | Version không hỗ trợ | Không xử lý như v1 |
-| `eventType=orders.cancelled` | Sai loại sự kiện | Reject hoặc route sang handler khác |
-| `data.currency=null` | Trường bắt buộc `null` | Reject/validation error |
-| UTF-8 chứa tiếng Việt | Lỗi charset/Unicode tiềm ẩn | Round-trip không mất ký tự |
-| Header `__TypeId__` trỏ Java class lạ | Type spoofing | Không khởi tạo class không được phép |
-| Message rất lớn | Giới hạn payload/bộ nhớ | Từ chối/giới hạn có kiểm soát |
+| `{"eventId":` | Malformed JSON | Conversion fails, business listener not invoked |
+| Valid JSON but `contentType=text/plain` | Wrong metadata, converter may return raw bytes | Do not silently treat as a valid DTO |
+| Missing `data.orderId` | Required-field violation | Reject/contract error |
+| `"amountMinor":"129900"` | Wrong JSON type | Schema validator fails even if Jackson might coerce |
+| `"amountMinor":-1` | Invalid business value | Validation fails |
+| `schemaVersion=99` | Unsupported version | Do not process as v1 |
+| `eventType=orders.cancelled` | Wrong event type | Reject or route to another handler |
+| `data.currency=null` | Required field is `null` | Reject/validation error |
+| UTF-8 containing Vietnamese text | Potential charset/Unicode bug | Round-trip preserves characters |
+| `__TypeId__` header pointing to unknown Java class | Type spoofing | Do not instantiate disallowed classes |
+| Very large message | Payload/memory limit | Controlled rejection/limit |
 
-### JUnit: malformed JSON phải bị báo lỗi
+### JUnit: Malformed JSON Must Raise an Error
 
 ```java
 package com.example.contract;
@@ -586,11 +586,11 @@ class InvalidMessageTest {
 }
 ```
 
-Đoạn test nêu hành vi thường gặp của `Jackson2JsonMessageConverter` ở Spring AMQP 3.x khi content type **không** được nhận diện là JSON: trả payload thô thay vì parse như DTO. Tùy cấu hình và phiên bản, ứng dụng có thể áp dụng converter khác hoặc tùy chọn `assumeSupportedContentType`. Vì vậy test phải được chạy với **converter thực tế** đang dùng và kỳ vọng được định nghĩa rõ từ contract.
+This test illustrates typical behavior of `Jackson2JsonMessageConverter` in Spring AMQP 3.x when the content type is **not** recognized as JSON: returning the raw payload instead of parsing as a DTO. Depending on configuration and version, an application may apply a different converter or the `assumeSupportedContentType` option. Therefore, tests must run against **the actual converter in use** with expectations clearly defined by the contract.
 
-**Phân biệt hai dạng lỗi:** JSON không parse được thường ném `MessageConversionException`; trường hợp JSON body được đọc thành object nhưng argument của `@RabbitListener` không ánh xạ được có thể lỗi ở **Spring Messaging method argument conversion**. Cả hai đều có thể xảy ra **trước khi listener method được gọi**.
+**Distinguish two error types:** unparseable JSON typically throws `MessageConversionException`; when a JSON body is read into an object/payload but the `@RabbitListener` argument cannot be mapped, it may fail during **Spring Messaging method argument conversion**. Both can occur **before the listener method is invoked**.
 
-### Validation test cho dữ liệu sai nghiệp vụ
+### Validation Tests for Business-Invalid Data
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -621,20 +621,20 @@ class OrderContractValidationTest {
 }
 ```
 
-Test này không thay thế JSON Schema required-field test. Đặc biệt, **một giá trị bằng 0 có thể hợp lệ**, nhưng JSON thiếu `amountMinor` cũng có thể bị map về 0 nếu dùng `long`; cần kiểm tra sự **hiện diện** của trường tại tầng JSON hoặc thay DTO/mapper sang kiểu nullable và bật strict validation.
+This test does not replace JSON Schema required-field checks. In particular, **a value of 0 may be valid**, whereas JSON missing `amountMinor` can also map to 0 when using `long`; you must check field **presence** at the JSON layer or switch DTO/mapper fields to nullable types and enable strict validation.
 
-## 10. Integration test với RabbitMQ thật bằng Testcontainers
+## 10. Integration Tests with Real RabbitMQ Using Testcontainers
 
-Unit test không phát hiện được exchange sai loại, binding thiếu hoặc message không đến queue. Một bài integration test dùng **RabbitMQ container độc lập** cho phép kiểm tra định tuyến và metadata trên **AMQP thật**, không phụ thuộc localhost có broker hay không.
+Unit tests cannot detect a wrong exchange type, a missing binding, or a message not reaching a queue. An integration test using an **isolated RabbitMQ container** verifies routing and metadata over **real AMQP**, independent of whether localhost has a broker running.
 
-Điều kiện môi trường:
+Environment prerequisites:
 
-- JUnit 5, `spring-amqp`, Jackson converter đúng version.
-- Testcontainers với module RabbitMQ và JUnit Jupiter, Docker/Podman phù hợp.
-- Một Docker image RabbitMQ được pin/kiểm soát theo version trong CI (ví dụ nhánh 4.x).
-- Mỗi test có queue riêng để tránh dữ liệu tồn lưu từ lần chạy khác.
+- JUnit 5, `spring-amqp`, matching version of Jackson converter.
+- Testcontainers with the RabbitMQ and JUnit Jupiter modules, compatible Docker/Podman runtime.
+- A RabbitMQ Docker image pinned/controlled by version in CI (e.g., 4.x line).
+- A dedicated queue per test to avoid leftover data from other runs.
 
-Ví dụ sau dùng **Spring AMQP 3.x**, `org.testcontainers.containers.RabbitMQContainer` và `CachingConnectionFactory`. Nó không yêu cầu khởi động toàn bộ Spring Boot application context:
+The following example uses **Spring AMQP 3.x**, `org.testcontainers.containers.RabbitMQContainer`, and `CachingConnectionFactory`. It does not require booting a full Spring Boot application context:
 
 ```java
 package com.example.contract;
@@ -725,49 +725,49 @@ class OrderRabbitIntegrationTest {
 }
 ```
 
-**Giới hạn của ví dụ:** `receive(...)` lấy message trực tiếp bằng `basic.get` thay vì chạy `@RabbitListener`. Nó kiểm tra **publish → exchange → binding → queue → receive** và metadata; nó **không chứng minh** listener container được cấu hình đúng, lỗi conversion xảy ra trước invocation hay manual ack xử lý chính xác. Cần thêm các bài test listener với container thật nếu các đặc tính đó là yêu cầu.
+**Limitation of the example:** `receive(...)` fetches the message directly via `basic.get` rather than running `@RabbitListener`. It tests **publish → exchange → binding → queue → receive** and metadata; it **does not prove** the listener container is configured properly, that conversion errors happen prior to invocation, or that manual ACKs work properly. Additional listener tests against a real container are required if those properties are needed.
 
-Với Testcontainers, không dùng `Thread.sleep(3000)` để đoán thời điểm message đã đến. `RabbitTemplate.receive(queueName, timeout)` hoặc cơ chế chờ có deadline giúp test rõ điều kiện dừng. Nếu cần kiểm tra một `@RabbitListener` bất đồng bộ, dùng `CountDownLatch` hoặc Awaitility với **timeout hữu hạn**, không dùng sleep cố định.
+With Testcontainers, do not use `Thread.sleep(3000)` to guess when a message has arrived. `RabbitTemplate.receive(queueName, timeout)` or a deadline-bounded wait gives tests a clear stopping condition. If testing an asynchronous `@RabbitListener`, use `CountDownLatch` or Awaitility with a **bounded timeout**, not fixed sleeps.
 
-Trong CI nên **pin image bằng version/digest cụ thể** thay vì dùng tag chuyển động `rabbitmq:4-management` như ví dụ minh họa, để kết quả tái lập và nâng cấp broker có kiểm soát.
+In CI, **pin the image by specific version/digest** instead of using a moving tag like `rabbitmq:4-management` shown in the illustration, so results are reproducible and broker upgrades are controlled.
 
-## 11. Kiểm thử message lỗi, DLQ và semantics giao nhận
+## 11. Testing Faulty Messages, DLQ, and Delivery Semantics
 
-Đối với một `@RabbitListener(OrderCreatedV1 event)`, message JSON hỏng có thể gây lỗi converter **trước khi method chạy**. `ConditionalRejectingErrorHandler` mặc định của Spring AMQP thường xem `MessageConversionException` là lỗi fatal và reject với `requeue=false`. Nếu queue có DLX hợp lệ, broker có thể chuyển message sang DLQ.
+For a `@RabbitListener(OrderCreatedV1 event)`, a malformed JSON message can cause a converter error **before the method runs**. Spring AMQP's default `ConditionalRejectingErrorHandler` usually treats `MessageConversionException` as a fatal error and rejects with `requeue=false`. If the queue has a valid DLX, the broker can move the message to the DLQ.
 
-Hãy tạo những kịch bản integration test riêng:
+Create dedicated integration test scenarios:
 
-| Trường hợp | Dữ liệu/điều kiện | Assertion phải có |
+| Case | Data/condition | Required assertion |
 | --- | --- | --- |
-| Message hợp lệ | JSON/metadata đúng | Listener chạy; kết quả nghiệp vụ đúng; ack đúng thời điểm |
-| JSON hỏng | Body không parse được, `application/json` | Business method **không** được gọi; message vào DLQ nếu đã cấu hình |
-| Sai version | `schemaVersion=99` | Consumer không ghi nghiệp vụ; được cách ly theo chính sách |
-| Database tạm lỗi | Handler ném exception tạm thời | Retry có giới hạn; không mất/không nhân đôi kết quả |
-| Consumer crash trước ack | Đã nhận nhưng chưa ack | Broker có thể redeliver; idempotency ngăn ghi trùng |
-| Publisher confirm bị mất | Broker có thể đã nhận message | Producer retry có thể tạo duplicate; `eventId` không đổi |
-| Message không route | Exchange tồn tại, binding không khớp | `mandatory=true` gây return; không chỉ kiểm tra publisher confirm |
-| DLQ thiếu binding | Reject không requeue | Test phát hiện đường dead-letter bị lỗi thay vì ngộ nhận đã lưu |
+| Valid message | Correct JSON/metadata | Listener runs; business outcome correct; ACK at proper time |
+| Malformed JSON | Unparseable body, `application/json` | Business method **not** invoked; message enters DLQ if configured |
+| Wrong version | `schemaVersion=99` | Consumer does not write business state; isolated per policy |
+| Transient DB error | Handler throws temporary exception | Bounded retries; no lost/duplicated result |
+| Consumer crash before ACK | Received but not yet ACKed | Broker may redeliver; idempotency prevents duplicate write |
+| Lost publisher confirm | Broker may have received message | Producer retry may create duplicate; `eventId` unchanged |
+| Unroutable message | Exchange exists, no matching binding | `mandatory=true` causes return; do not check only publisher confirm |
+| DLQ missing binding | Reject without requeue | Test catches broken dead-letter path instead of assuming saved |
 
-Một số lưu ý quan trọng:
+Important notes:
 
-- **DLQ không được tạo tự động bởi MessageConverter.** Bạn phải khai báo/policy dead-letter exchange, queue và binding đúng.
-- **Reject không requeue** không bảo đảm message đã tới DLQ nếu topology/broker không hỗ trợ route cần thiết.
-- **Publisher confirm** không chứng minh consumer đã xử lý thành công hoặc message đã đến đúng queue nghiệp vụ.
-- **Consumer ack** sau xử lý không tạo exactly-once nếu broker đã có khả năng giao lại message khi connection lỗi.
-- Kiểm thử idempotency phải đặt **cùng một `eventId`** trong hai lần delivery và xác nhận chỉ có một bản ghi nghiệp vụ.
+- **DLQ is not created automatically by `MessageConverter`.** You must declare/configure policies for the dead-letter exchange, queue, and proper binding.
+- **Reject without requeue** does not guarantee the message reached the DLQ if the topology/broker does not support the required route.
+- **Publisher confirm** does not prove the consumer processed successfully or that the message reached the right business queue.
+- **Consumer ACK** after processing does not provide exactly-once semantics if the broker could redeliver on connection loss.
+- Idempotency tests must put **the same `eventId`** in two deliveries and verify only one business record is created.
 
-Nếu có quorum queue, có thể test thêm broker delivery limit, nhưng đừng nhầm `x-delivery-count` với số lần retry nội bộ của Spring interceptor. Với thử nghiệm xử lý message độc hại, dùng vhost/queue test riêng; không đưa malformed payload vào hệ thống production.
+If using quorum queues, you can also test broker delivery limits, but do not confuse `x-delivery-count` with the retry count of an internal Spring interceptor. For testing malicious/bad messages, use a dedicated test vhost/queue; do not send malformed payloads into production systems.
 
-## 12. Kiểm thử hai phía khi có nhiều ngôn ngữ hoặc nhiều team
+## 12. Two-Sided Testing Across Multiple Languages or Teams
 
-Để một service Python có thể giao tiếp với consumer Java:
+For a Python service to communicate with a Java consumer:
 
-1. Producer **không** cần biết tên class `com.example.contract.OrderCreatedV1`.
-2. Hai bên cùng biết JSON Schema, `eventType`, `schemaVersion`, encoding và quy ước metadata.
-3. Java consumer có DTO concrete hoặc mapper alias ổn định, không tin cậy header type tùy ý.
-4. Mỗi bên kiểm thử **golden JSON do bên còn lại công bố**, ngoài test encode/decode của chính mình.
+1. The producer **does not** need to know the class name `com.example.contract.OrderCreatedV1`.
+2. Both sides share knowledge of the JSON Schema, `eventType`, `schemaVersion`, encoding, and metadata conventions.
+3. The Java consumer has concrete DTOs or stable mapper aliases, without trusting arbitrary type headers.
+4. Each side tests **golden JSON published by the other side**, in addition to its own encode/decode tests.
 
-Một cách tổ chức contract suite là lưu:
+One way to organize a contract suite is to store:
 
 ```text
 contracts/
@@ -787,143 +787,143 @@ contracts/
         order-created-v2-basic.json
 ```
 
-Đây là **minh họa cấu trúc hợp đồng**, không phải một yêu cầu phải tạo tất cả file khi mới bắt đầu. Ở dự án nhiều service, package contract có thể nằm trong repository chung, artifact được version hóa hoặc schema registry; tránh để mỗi service tự sửa một bản JSON Schema riêng mà không có kiểm tra chéo.
+This is **an illustration of contract layout**, not a requirement to create every file upfront. In multi-service projects, the contract package can live in a shared repository, a versioned artifact, or a schema registry; avoid letting each service modify its own private JSON Schema copy without cross-checks.
 
-### So sánh byte-level và semantic-level
+### Comparing Byte-Level vs. Semantic-Level
 
-| Mục đích | Cách so sánh | Lý do |
+| Purpose | Comparison approach | Reason |
 | --- | --- | --- |
-| Kiểm tra ký tự và charset | Decode raw bytes bằng UTF-8; assert nội dung unicode | Phát hiện mojibake, sai encoding |
-| Kiểm tra JSON object | Parse thành JSON tree, so field và kiểu | Thứ tự key/whitespace không quan trọng |
-| Kiểm tra `BigDecimal`/số tiền | Assert JSON number/scale và quy ước đơn vị | Tránh drift do float hoặc đổi sang string |
-| Kiểm tra `occurredAt` | Parse ISO 8601 và so instant | Tránh phụ thuộc timezone JVM |
-| Kiểm tra chữ ký/hashing body | So bytes **canonicalized** hoặc bytes thực tế theo thỏa thuận | Khi chữ ký phụ thuộc bytes, key order/whitespace lại quan trọng |
-| Kiểm tra application headers | So key, type, value | Headers exchange có thể match khác nếu sai kiểu |
+| Verify characters and charset | Decode raw bytes as UTF-8; assert Unicode content | Detect mojibake, wrong encoding |
+| Verify JSON object | Parse into JSON tree, compare fields and types | Key order/whitespace does not matter |
+| Verify `BigDecimal`/amounts | Assert JSON number/scale and unit convention | Avoid drift from floats or conversion to strings |
+| Verify `occurredAt` | Parse ISO 8601 and compare `Instant` | Avoid JVM timezone dependency |
+| Verify body signature/hashing | Compare **canonicalized** bytes or exact bytes per agreement | When signatures depend on bytes, key order/whitespace matters |
+| Verify application headers | Compare key, type, value | Headers exchanges may match differently if types are wrong |
 
-Nếu giao thức sử dụng ký số hoặc hash trên body, không được tự chuẩn hóa lại JSON theo ý riêng ở consumer: hai cách serialize hợp lệ về mặt JSON có thể khác bytes. Phải thống nhất quy trình canonicalization hoặc dùng nguyên bytes được ký.
+If the protocol uses digital signatures or hashing over the body, the consumer must not re-normalize JSON on its own: two valid JSON serializations may differ in bytes. You must agree on a canonicalization process or use the exact signed bytes.
 
-### Những thay đổi rất dễ làm hỏng tích hợp
+### Changes That Easily Break Integration
 
-- Đổi tên field `orderId` thành `order_id` sau khi bật naming strategy mới.
-- Thay `long` bằng `double`/`float` rồi làm tròn số tiền.
-- Đổi từ thời gian UTC `2026-11-28T07:00:00Z` sang local time không timezone.
-- Đổi từ `contentType=application/json` sang `text/plain`.
-- Bỏ các header do một consumer khác đang dùng để route qua headers exchange.
-- Thêm một Java `__TypeId__` mới rồi tưởng consumer cũ không cần cập nhật.
-- Dùng `null` thay cho trường vắng mặt trong khi hợp đồng phân biệt hai trạng thái.
-- Deploy producer mới trước khi consumer cũ đã hỗ trợ schema mới, trong lúc queue/DLQ vẫn còn message phiên bản trước.
+- Renaming `orderId` to `order_id` after enabling a new naming strategy.
+- Replacing `long` with `double`/`float` and rounding monetary amounts.
+- Changing from UTC `2026-11-28T07:00:00Z` to local time without timezone.
+- Changing from `contentType=application/json` to `text/plain`.
+- Dropping headers that another consumer relies on for routing via a headers exchange.
+- Adding a new Java `__TypeId__` assuming old consumers need no update.
+- Using `null` instead of an omitted field when the contract distinguishes the two states.
+- Deploying a new producer before old consumers support the new schema, while queues/DLQs still contain messages from the previous version.
 
-## 13. Đưa kiểm thử contract vào CI/CD
+## 13. Integrating Contract Testing into CI/CD
 
-Một pipeline kiểm tra message có thể chia theo độ nhanh và mức phụ thuộc môi trường:
+A message verification pipeline can be divided by speed and environment dependency:
 
-| Thứ tự | Bước CI | Điều kiện pass |
+| Order | CI step | Pass criteria |
 | --- | --- | --- |
-| 1 | Unit test JSON converter | Body, metadata, byte encoding đúng |
-| 2 | JSON Schema validation | Các fixture valid pass; invalid bị từ chối |
-| 3 | Compatibility matrix | Old producer/new consumer và new producer/old consumer đúng cam kết |
-| 4 | Cross-language fixture tests | Java/Python/Node.js đọc cùng JSON chuẩn |
-| 5 | Testcontainers integration | Broker route tới queue, contentType/properties đúng |
-| 6 | Negative integration | Malformed message không gọi business handler; DLQ có message |
-| 7 | Reliability/rollout test | Retry/redelivery không nhân đôi nghiệp vụ, xử lý message cũ sau nâng cấp |
+| 1 | JSON converter unit tests | Body, metadata, byte encoding accurate |
+| 2 | JSON Schema validation | Valid fixtures pass; invalid rejected |
+| 3 | Compatibility matrix | Old producer/new consumer and new producer/old consumer meet commitments |
+| 4 | Cross-language fixture tests | Java/Python/Node.js read the same canonical JSON |
+| 5 | Testcontainers integration | Broker routes to queue, `contentType`/properties correct |
+| 6 | Negative integration | Malformed message does not invoke business handler; DLQ has message |
+| 7 | Reliability/rollout tests | Retry/redelivery does not duplicate business effects, handles old messages post-upgrade |
 
-Đừng chỉ chạy integration test trong môi trường staging sau khi đã merge: **compatibility unit/contract tests nên chặn thay đổi phá hợp đồng ngay ở pull request**. Những test khởi động broker thật nên chạy trong CI có hỗ trợ container, với version RabbitMQ được quản lý.
+Do not wait until integration tests run in staging after merge: **compatibility unit/contract tests should block contract-breaking changes right at the pull request**. Tests that start a real broker should run in CI with container support and a managed RabbitMQ version.
 
-### Thử nghiệm rolling upgrade
+### Testing Rolling Upgrades
 
-Đối với hệ thống cần hoạt động liên tục:
+For systems requiring continuous availability:
 
-1. Giữ consumer phiên bản cũ chạy và đẩy vào queue những fixture từ producer mới.
-2. Chạy consumer phiên bản mới với fixture producer cũ, bao gồm message tồn kho/DLQ.
-3. Kiểm tra khi một phần replica đã nâng cấp còn phần khác chưa nâng cấp.
-4. Kiểm tra rollback: producer mới đã gửi message; consumer được rollback về bản cũ có xử lý đúng không?
-5. Giữ chính sách replay cho message lỗi và bảng tương thích trong thời gian hỗ trợ version.
+1. Keep the old consumer version running and push fixtures from the new producer into the queue.
+2. Run the new consumer version against old producer fixtures, including backlog/DLQ messages.
+3. Test when some replicas are upgraded while others are not.
+4. Test rollback: the new producer already sent messages; can a consumer rolled back to the old version handle them properly?
+5. Maintain a replay policy for failed messages and a compatibility matrix during the version support window.
 
-Nếu producer mới thêm một field **bắt buộc** mà consumer cũ không hiểu, triển khai **consumer đọc được cả hai định dạng trước** rồi mới phát message mới là một chiến lược giảm rủi ro. Với thay đổi phá vỡ lớn, cân nhắc routing key/event type hoặc queue riêng cho `v2` thay vì thay đổi âm thầm body của `v1`.
+If a new producer adds a **required** field that old consumers do not understand, deploying **consumers able to read both formats first** before emitting new messages is one risk-reduction strategy. For major breaking changes, consider a separate routing key/event type or queue for `v2` rather than silently altering the body of `v1`.
 
-## 14. Bài thực hành: xây dựng một bộ kiểm thử có thể tin cậy
+## 14. Hands-On Lab: Building a Trustworthy Test Suite
 
-**Chuẩn bị:** Java 17+, JUnit 5, Spring AMQP 3.x hoặc 4.x theo BOM dự án, Jackson converter tương ứng và RabbitMQ Testcontainers nếu chạy tích hợp. Các ví dụ Java trong bài dùng **Spring AMQP 3.x/Jackson 2**. Không dùng broker, queue hoặc DLQ production để gửi input lỗi.
+**Setup:** Java 17+, JUnit 5, Spring AMQP 3.x or 4.x per project BOM, matching Jackson converter, and RabbitMQ Testcontainers if running integration tests. Java examples in this lesson use **Spring AMQP 3.x/Jackson 2**. Do not use production brokers, queues, or DLQs to send invalid inputs.
 
-### Thực hành A — Kiểm thử converter hoàn toàn offline
+### Practice A — Fully Offline Converter Tests
 
-1. Tạo các `record` `OrderDataV1`, `OrderCreatedV1` và validator như phần 4.
-2. Tạo `OrderConverterTest`, kiểm tra `contentType`, `messageId`, JSON tree và round-trip.
-3. Thay `amountMinor` từ `long` sang `String` trong DTO phiên bản thử nghiệm; quan sát test JSON number có phát hiện thay đổi không.
-4. Thử chuỗi Unicode như `"Đơn hàng số 01"` trong một field được bổ sung vào contract thử nghiệm; xác nhận UTF-8 round-trip.
-5. Gửi raw JSON không có `__TypeId__` theo phần 6; xác nhận converter vẫn deserialize được khi target type đã biết.
+1. Create `OrderDataV1`, `OrderCreatedV1` records and validator as in section 4.
+2. Create `OrderConverterTest`, checking `contentType`, `messageId`, JSON tree, and round-trip.
+3. Change `amountMinor` from `long` to `String` in an experimental DTO; observe whether the JSON number test catches the change.
+4. Test a Unicode string like `"Đơn hàng số 01"` in a field added to the experimental contract; verify UTF-8 round-trip.
+5. Send raw JSON without `__TypeId__` as in section 6; confirm the converter still deserializes when the target type is known.
 
-### Thực hành B — Ma trận tương thích
+### Practice B — Compatibility Matrix
 
-1. Tạo hai fixture v1 và v1 có `couponCode` tùy chọn.
-2. Chạy hai hướng `OrderCompatibilityTest`; ghi lại kết quả.
-3. Tạm bỏ `@JsonIgnoreProperties(ignoreUnknown=true)` ở DTO v1 và bật strict unknown-field handling. Quan sát vì sao old consumer có thể fail khi gặp field mới.
-4. Tạo v2 **phá hợp đồng** (đổi `amountMinor` thành `amount`). Xác nhận validator/schema từ chối việc cố đọc v2 như v1.
-5. Thiết kế một kế hoạch triển khai không khiến consumer cũ nhận nhầm message v2.
+1. Create two fixtures: v1 and v1 with optional `couponCode`.
+2. Run both directions of `OrderCompatibilityTest`; record results.
+3. Temporarily remove `@JsonIgnoreProperties(ignoreUnknown=true)` on DTO v1 and enable strict unknown-field handling. Observe why old consumers can fail when encountering new fields.
+4. Create a **breaking** v2 (rename `amountMinor` to `amount`). Confirm the validator/schema rejects trying to read v2 as v1.
+5. Design a rollout plan that does not cause old consumers to misread v2 messages.
 
-### Thực hành C — Negative cases
+### Practice C — Negative Cases
 
-1. Dùng `InvalidMessageTest` với JSON sai syntax.
-2. Thử `contentType=text/plain` và kiểm tra khác biệt giữa lỗi converter và lỗi method argument.
-3. Test thiếu `data.orderId`, `amountMinor` là string, `schemaVersion=99`, `occurredAt` sai format.
-4. Kiểm tra **sự hiện diện** của required field bằng schema/tree; không dựa duy nhất vào primitive Java nhận giá trị mặc định.
-5. Đưa vào một header `__TypeId__` không hợp lệ trên vhost test và xác minh consumer không tin tùy ý vào class name của publisher.
+1. Run `InvalidMessageTest` with syntactically invalid JSON.
+2. Test `contentType=text/plain` and inspect the difference between converter errors and method argument errors.
+3. Test missing `data.orderId`, `amountMinor` as string, `schemaVersion=99`, and malformed `occurredAt`.
+4. Check required-field **presence** using schema/tree; do not rely solely on Java primitives receiving default values.
+5. Inject an invalid `__TypeId__` header on a test vhost and verify the consumer does not blindly trust publisher class names.
 
-### Thực hành D — RabbitMQ integration và xử lý lỗi
+### Practice D — RabbitMQ Integration and Error Handling
 
-1. Chạy `OrderRabbitIntegrationTest` với Testcontainers; xác nhận raw message từ queue đúng schema/metadata.
-2. Viết một `@RabbitListener` cùng converter, có `CountDownLatch` để kiểm chứng invocation.
-3. Khai báo DLX/DLQ trên queue test. Gửi malformed JSON, xác nhận method nghiệp vụ **không** được gọi và message đến DLQ.
-4. Gửi cùng `eventId` hai lần và xác nhận một unique constraint/idempotency guard ngăn tạo hai bản ghi.
-5. Tắt consumer hoặc broker khi chưa ack, sau đó cho chạy lại và kiểm tra behavior của redelivery.
-6. Nếu ứng dụng dùng quorum queue và retries, kiểm tra broker delivery limit **riêng** với retry interceptor của Spring.
+1. Run `OrderRabbitIntegrationTest` with Testcontainers; verify the raw message from the queue matches schema/metadata.
+2. Write a `@RabbitListener` with the converter, using a `CountDownLatch` to verify invocation.
+3. Declare DLX/DLQ on the test queue. Send malformed JSON, confirm the business method is **not** called and the message reaches the DLQ.
+4. Send the same `eventId` twice and verify a unique constraint/idempotency guard prevents creating two records.
+5. Stop the consumer or broker before ACK, then restart and check redelivery behavior.
+6. If the application uses quorum queues and retries, test broker delivery limits **separately** from Spring's retry interceptor.
 
-**Tiêu chí hoàn thành:** Một thay đổi phá hợp đồng phải làm ít nhất một test thất bại với thông báo rõ ràng; test thành công phải chứng minh đúng bytes/metadata/semantics và integration phải dùng vhost hoặc queue test cô lập.
+**Completion criteria:** A contract-breaking change must fail at least one test with a clear message; passing tests must prove exact bytes/metadata/semantics, and integration tests must use an isolated test vhost or queue.
 
-## 15. Checklist kiểm thử trước khi phát hành
+## 15. Pre-Release Testing Checklist
 
-| Câu hỏi kiểm tra | Đạt khi |
+| Check question | Passes when |
 | --- | --- |
-| Producer thực sự gửi JSON bytes đúng hợp đồng? | JSON tree/Schema test pass |
-| `contentType` và UTF-8 có nhất quán? | Assertion trên `MessageProperties` và raw bytes pass |
-| DTO Jackson có phụ thuộc type header Java không? | Fixture ngoài Spring không có `__TypeId__` vẫn được consumer hỗ trợ đọc |
-| Message v1 cũ còn đọc được sau khi nâng consumer? | Backward compatibility tests pass |
-| Message mới tương thích có làm consumer cũ hỏng không? | Forward compatibility tests pass theo cam kết |
-| Version phá vỡ có bị xử lý nhầm thành version cũ không? | Validator/handler từ chối hoặc chọn decoder đúng |
-| Trường bắt buộc thiếu có bị phát hiện không? | Schema validation fail đúng |
-| JSON lỗi có gây requeue vô hạn không? | Pre-listener failure được xử lý và DLQ có xác minh |
-| Exchange/queue/binding đúng? | Testcontainers route tới queue đích |
-| Publisher confirm có bị hiểu nhầm là consumer ack không? | Test tách publish/routing/consume thành các assertion riêng |
-| Redelivery có tạo tác động nghiệp vụ trùng không? | Idempotency test pass |
-| Test có chạy ổn định trong CI? | Fixtures cố định, timeout hữu hạn, broker/container version được quản lý |
+| Does the producer really send JSON bytes matching the contract? | JSON tree/Schema tests pass |
+| Are `contentType` and UTF-8 consistent? | Assertions on `MessageProperties` and raw bytes pass |
+| Do Jackson DTOs depend on Java type headers? | Non-Spring fixtures without `__TypeId__` are still read by supported consumers |
+| Are old v1 messages still readable after upgrading the consumer? | Backward compatibility tests pass |
+| Do compatible new messages break old consumers? | Forward compatibility tests pass as committed |
+| Are breaking versions accidentally processed as old versions? | Validator/handler rejects or picks the proper decoder |
+| Are missing required fields detected? | Schema validation fails appropriately |
+| Does invalid JSON cause infinite requeue? | Pre-listener failure handled and DLQ verified |
+| Are exchange/queue/binding correct? | Testcontainers routes to target queue |
+| Is publisher confirm mistaken for consumer ACK? | Tests separate publish/routing/consume into distinct assertions |
+| Does redelivery cause duplicate business effects? | Idempotency test passes |
+| Do tests run stably in CI? | Fixed fixtures, bounded timeouts, managed broker/container versions |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao round-trip `toMessage` → `fromMessage` pass vẫn chưa chứng minh giao tiếp giữa Java và Python tương thích?
-2. Nêu sự khác nhau giữa unit test converter và integration test với RabbitMQ thật.
-3. `contentType`, `messageId`, `__TypeId__`, exchange và routing key nằm ở những phần nào của message/publish?
-4. Vì sao so sánh JSON tree đáng tin cậy hơn so sánh raw JSON string trong phần lớn contract tests?
-5. `"amountMinor":129900` có cùng kiểu dữ liệu JSON với `"amountMinor":"129900"` không?
-6. Thêm `couponCode` tùy chọn có luôn tương thích với mọi consumer cũ không? Điều gì quyết định?
-7. Backward compatibility và forward compatibility khác nhau ở phiên bản producer/consumer nào?
-8. Vì sao dùng `long amountMinor` có thể che việc thiếu trường JSON `amountMinor`?
-9. Một producer ngoài Spring có cần gửi `__TypeId__=com.example.OrderCreatedV1` không?
-10. Khi JSON sai syntax, tại sao `try/catch` bên trong `@RabbitListener` không bắt được lỗi?
-11. Reject không requeue có bảo đảm message tồn tại trong DLQ không?
-12. Sau khi consumer ack bị mất do connection đứt, điều gì ngăn ghi nghiệp vụ trùng?
-13. Nếu Testcontainers test xanh nhưng consumer production không đọc được message cũ, bạn cần bổ sung loại test nào?
-14. Khi triển khai schema v2 phá hợp đồng, vì sao phải kiểm tra cả queue hiện tại, DLQ và rollback?
+1. Why does a passing `toMessage` → `fromMessage` round-trip not prove compatibility between Java and Python?
+2. State the difference between converter unit tests and integration tests with a real RabbitMQ broker.
+3. In which parts of a message/publish do `contentType`, `messageId`, `__TypeId__`, exchange, and routing key reside?
+4. Why is comparing a JSON tree more reliable than comparing raw JSON strings in most contract tests?
+5. Does `"amountMinor":129900` have the same JSON data type as `"amountMinor":"129900"`?
+6. Is adding an optional `couponCode` always compatible with all old consumers? What determines this?
+7. How do backward compatibility and forward compatibility differ in terms of producer/consumer versions?
+8. Why can using `long amountMinor` hide a missing `amountMinor` JSON field?
+9. Does a non-Spring producer need to send `__TypeId__=com.example.OrderCreatedV1`?
+10. When JSON has invalid syntax, why can't a `try/catch` inside `@RabbitListener` catch the error?
+11. Does rejecting without requeue guarantee the message exists in the DLQ?
+12. After a consumer ACK is lost due to a dropped connection, what prevents duplicate business writes?
+13. If Testcontainers tests pass but production consumers fail to read old messages, what kind of test should you add?
+14. When deploying a breaking v2 schema, why must you check existing queues, DLQs, and rollback?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): converter, `contentType`, Jackson/type mapping và xử lý charset.
-- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): inferred argument type và hai giai đoạn chuyển đổi của `@RabbitListener`.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): lỗi chuyển đổi trước listener, fatal exception và reject/requeue.
-- [Spring Boot — Testing With Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): cách tổ chức integration test với container.
-- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): `RabbitMQContainer` để test trên broker cô lập.
-- [JSON Schema — Draft 2020-12](https://json-schema.org/draft/2020-12): schema/validation và version hóa hợp đồng dữ liệu.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): routing, publisher confirms và returned messages.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): semantics giao nhận và giới hạn của acknowledgements.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): cách ly message bị từ chối, DLX policy và routing đến DLQ.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): converters, `contentType`, Jackson/type mapping, and charset handling.
+- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): inferred argument types and two-stage conversion for `@RabbitListener`.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): pre-listener conversion errors, fatal exceptions, and reject/requeue.
+- [Spring Boot — Testing With Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): organizing integration tests with containers.
+- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): `RabbitMQContainer` for testing on an isolated broker.
+- [JSON Schema — Draft 2020-12](https://json-schema.org/draft/2020-12): schema/validation and data contract versioning.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): routing, publisher confirms, and returned messages.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery semantics and limits of acknowledgements.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): isolating rejected messages, DLX policies, and routing to DLQ.
 
-**Ghi nhớ:** Kiểm thử mã chuyển đổi phải chứng minh **đúng bytes và metadata**, còn kiểm thử tương thích phải chứng minh **các phiên bản producer/consumer hiểu cùng một hợp đồng dữ liệu**. Dùng fixture và schema độc lập, unit test cả input hợp lệ và hỏng, integration test với RabbitMQ thật, kiểm tra DLQ/idempotency và chạy compatibility matrix trong CI **trước khi triển khai thay đổi**.
+**Takeaway:** Testing converter code must prove **exact bytes and metadata**, while compatibility testing must prove **producer and consumer versions understand the same data contract**. Use independent fixtures and schemas, unit-test both valid and malformed inputs, integration-test with real RabbitMQ, verify DLQ/idempotency, and run the compatibility matrix in CI **before deploying changes**.

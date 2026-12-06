@@ -1,23 +1,23 @@
-# Giữ danh tính của đối tượng cha khi nhiều hàng cùng tham chiếu
+# Preserving Parent Object Identity Across Multiple Rows
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách ánh xạ kết quả về Java. Khi một đối tượng cha có nhiều đối tượng con, truy vấn join thường lặp lại dữ liệu cha trên nhiều hàng. Kết quả Java cần giữ được danh tính của cha: các hàng cùng mô tả một phòng ban phải đóng góp vào cùng một đối tượng phòng ban trong đồ thị kết quả, còn hai phòng ban khác nhau phải được phân biệt dù tên hiển thị giống nhau.
+In MYBATIS, the application takes full control of writing SQL and declaring how results are mapped to Java. When a parent object has multiple child objects, a join query usually repeats parent data across multiple rows. The Java result must preserve the parent's identity: rows describing the same department must contribute to the same department object in the result graph, while two distinct departments must remain distinct even if their display names match.
 
-Bài học thuộc chương **Quan hệ dữ liệu**, tập trung vào định danh cha, cách ghép các hàng qua `resultMap` và giới hạn của khái niệm “cùng đối tượng”. Nội dung liên quan đến Mapper, SqlSession, collection, khóa ghép, thứ tự kết quả và kiểm thử, đồng thời giúp tránh nhầm lẫn với cache hoặc quy tắc bằng nhau của Java.
+This lesson belongs to the **Data Relationships** chapter and focuses on parent identity, grouping rows via `resultMap`, and the boundaries of the "same object" concept. The content connects to Mappers, `SqlSession`, collections, composite keys, result ordering, and testing, while helping avoid confusion with caching or Java equality rules.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt một hàng SQL với một đối tượng cha trong kết quả Java.
-- Chọn bộ thuộc tính nhận diện cha ổn định và đủ duy nhất.
-- Dùng `<id>` và `collection` để ghép nhiều hàng vào một cha.
-- Giữ hai cha khác nhau khi có dữ liệu mô tả giống nhau.
-- Nhận biết khóa quá hẹp, khóa thay đổi theo hàng và thiếu cột định danh.
-- Phân biệt danh tính trong một đồ thị kết quả với tham chiếu Java và cache của session.
+- Distinguish a SQL row from a parent object in Java results.
+- Choose a stable and sufficiently unique set of attributes to identify a parent.
+- Use `<id>` and `collection` to group multiple rows into a single parent.
+- Keep two different parents separate when they share identical descriptive data.
+- Recognize keys that are too narrow, keys that vary by row, and missing identity columns.
+- Distinguish identity within a result graph from Java reference identity and session caching.
 
-## 2. Vấn đề xuất hiện từ quan hệ một–nhiều
+## 2. The Problem Arising from One-to-Many Relationships
 
-Giả sử một phòng ban có hai nhân viên:
+Suppose one department has two employees:
 
 ```text
 Department 10
@@ -25,61 +25,61 @@ Department 10
     Employee 102
 ```
 
-SQL join có thể trả:
+A SQL join may return:
 
 ```text
 department_id    department_name    employee_id
-10               Khối kỹ thuật      101
-10               Khối kỹ thuật      102
+10               Engineering        101
+10               Engineering        102
 ```
 
-Nếu tạo một `DepartmentView` mới cho mọi hàng, kết quả sẽ thành:
+If you create a new `DepartmentView` for every row, the result becomes:
 
 ```text
 Department 10 → [Employee 101]
 Department 10 → [Employee 102]
 ```
 
-Trong khi hợp đồng đọc mong muốn:
+Whereas the desired read contract is:
 
 ```text
 Department 10 → [Employee 101, Employee 102]
 ```
 
-Hai hàng không đại diện cho hai phòng ban. Chúng là hai lần xuất hiện của cùng danh tính phòng ban trong một kết quả join.
+The two rows do not represent two departments. They are two occurrences of the same department identity within a join result.
 
-Cũng cần xử lý chiều ngược lại: hai phòng ban có cùng tên không phải cùng một phòng ban. Không được dùng tên để gộp chỉ vì dữ liệu nhìn giống nhau.
+You must also handle the reverse case: two departments with the same name are not the same department. You must not merge them by name just because the data looks similar.
 
-## 3. Danh tính khác với dữ liệu mô tả
+## 3. Identity vs. Descriptive Data
 
-Một đối tượng thường có:
+An object typically has:
 
-| Nhóm thuộc tính | Ví dụ | Vai trò |
+| Attribute group | Example | Role |
 | --- | --- | --- |
-| Định danh | `departmentId` | Phân biệt phòng ban này với phòng ban khác |
-| Mô tả | `name`, `code` theo mô hình cụ thể | Cung cấp thông tin về phòng ban |
-| Quan hệ | `employees` | Chứa những đối tượng liên quan |
+| Identity | `departmentId` | Distinguishes this department from another |
+| Descriptive | `name`, `code` per specific model | Provides information about the department |
+| Relationship | `employees` | Holds related objects |
 
-Một thuộc tính mô tả có thể có ràng buộc duy nhất trong schema và được chọn làm định danh trong một thiết kế phù hợp. Tuy nhiên, không suy ra tính định danh chỉ từ việc một field hiện đang không trùng trong bộ dữ liệu thử.
+A descriptive attribute may have a unique constraint in the schema and be chosen as an identifier in an appropriate design. However, do not infer identity merely because a field happens not to collide in a test dataset.
 
-Với bảng có khóa chính số ổn định, cột khóa chính thường là lựa chọn rõ ràng để nhận diện đối tượng đọc.
+For tables with stable numeric primary keys, the primary key column is usually the clearest choice for identifying read objects.
 
-Trong `resultMap`:
+In `resultMap`:
 
 ```xml
 <id property="id" column="department_id" />
 ```
 
-vừa gán giá trị vào thuộc tính, vừa công bố thành phần nhận diện đối tượng cho quá trình xử lý kết quả lồng nhau.
+both assigns the value to the property and declares the object-identifying component for nested result processing.
 
-Các trường mô tả dùng `<result>`:
+Descriptive fields use `<result>`:
 
 ```xml
 <result property="code" column="department_code" />
 <result property="name" column="department_name" />
 ```
 
-## 4. Schema và bộ dữ liệu minh họa
+## 4. Schema and Illustrative Dataset
 
 ```sql
 CREATE TABLE department (
@@ -97,17 +97,17 @@ CREATE TABLE employee (
 );
 ```
 
-Dữ liệu:
+Data:
 
 ```sql
 INSERT INTO department (id, department_code, department_name)
-VALUES (10, 'DEV', 'Khối kỹ thuật');
+VALUES (10, 'DEV', 'Engineering');
 
 INSERT INTO department (id, department_code, department_name)
-VALUES (20, 'QA', 'Khối kỹ thuật');
+VALUES (20, 'QA', 'Engineering');
 
 INSERT INTO department (id, department_code, department_name)
-VALUES (30, 'RND', 'Nghiên cứu');
+VALUES (30, 'RND', 'Research');
 
 INSERT INTO employee (id, department_id, full_name, job_title)
 VALUES (101, 10, 'Nguyễn An', 'Engineer');
@@ -119,17 +119,17 @@ INSERT INTO employee (id, department_id, full_name, job_title)
 VALUES (201, 20, 'Trần Bình', 'Tester');
 ```
 
-Bộ dữ liệu này có ba đặc điểm quan trọng:
+This dataset has three important characteristics:
 
-1. Hai phòng ban khác id nhưng cùng tên.
-2. Hai nhân viên khác id nhưng cùng tên trong một phòng ban.
-3. Một phòng ban không có nhân viên.
+1. Two departments with different IDs but the same name.
+2. Two employees with different IDs but the same name inside one department.
+3. One department with no employees.
 
-Các tình huống này làm lộ những giả định sai mà một bộ dữ liệu “mỗi cha một con, tên đều khác nhau” khó phát hiện.
+These scenarios expose wrong assumptions that a "one child per parent, all names distinct" dataset fails to catch.
 
-## 5. Mô hình Java cho một đồ thị phòng ban
+## 5. Java Model for a Department Graph
 
-### 5.1. Nhân viên
+### 5.1. Employee
 
 ```java
 package com.example.department;
@@ -165,7 +165,7 @@ public class EmployeeView {
 }
 ```
 
-### 5.2. Phòng ban
+### 5.2. Department
 
 ```java
 package com.example.department;
@@ -213,9 +213,9 @@ public class DepartmentView {
 }
 ```
 
-Collection rỗng thể hiện một phòng ban có tồn tại nhưng chưa có nhân viên trong kết quả. Điều này khác với không tìm thấy phòng ban.
+An empty collection represents a department that exists but has no employees in the result. This differs from the department not being found.
 
-## 6. Mapper giữ một đối tượng cha cho cùng định danh
+## 6. Mapper Preserving One Parent Object per Identifier
 
 ### 6.1. Interface
 
@@ -229,7 +229,7 @@ public interface DepartmentMapper {
 }
 ```
 
-### 6.2. XML đầy đủ
+### 6.2. Complete XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -275,9 +275,9 @@ public interface DepartmentMapper {
 </mapper>
 ```
 
-### 6.3. Theo dõi từng hàng
+### 6.3. Tracing Row by Row
 
-SQL trả:
+SQL returns:
 
 ```text
 department_id  employee_id
@@ -287,54 +287,54 @@ department_id  employee_id
 30             NULL
 ```
 
-Quá trình ghép về mặt ý nghĩa:
+Conceptual grouping process:
 
-| Hàng | Cha | Xử lý mong đợi |
+| Row | Parent | Expected handling |
 | --- | --- | --- |
-| 1 | 10 | Tạo phòng ban 10, thêm nhân viên 101 |
-| 2 | 10 | Nhận diện lại phòng ban 10, thêm nhân viên 102 vào collection của nó |
-| 3 | 20 | Tạo phòng ban 20 dù tên giống phòng ban 10 |
-| 4 | 30 | Tạo phòng ban 30, không thêm nhân viên giả từ các cột NULL |
+| 1 | 10 | Create department 10, add employee 101 |
+| 2 | 10 | Recognize department 10 again, add employee 102 to its collection |
+| 3 | 20 | Create department 20 despite having the same name as department 10 |
+| 4 | 30 | Create department 30, do not add a phantom employee from NULL columns |
 
-Kết quả có ba cha, không phải bốn cha theo số hàng SQL và cũng không phải hai cha theo số tên khác nhau.
+The result has three parents, not four parents matching the SQL row count and not two parents matching the distinct name count.
 
-`notNullColumn="employee_id"` công bố điều kiện hiện diện của phần tử con. `<id>` bên trong collection giúp nhận diện nhân viên, độc lập với định danh của phòng ban.
+`notNullColumn="employee_id"` declares the child element's presence condition. `<id>` inside the collection identifies employees independently from the department identifier.
 
-## 7. Những điều cần ổn định trên các hàng cùng cha
+## 7. What Must Stay Stable Across Rows of the Same Parent
 
-### 7.1. Bộ giá trị định danh không được thay đổi
+### 7.1. The Identifying Value Set Must Not Change
 
-Hai hàng của phòng ban `10` phải mang cùng khóa nhận diện cha. Không dùng số thứ tự hàng, id nhân viên hoặc một biểu thức thay đổi theo nhân viên làm thành phần định danh phòng ban.
+Both rows of department `10` must carry the same parent-identifying key. Do not use a row number, employee ID, or an expression that varies per employee as part of the department identifier.
 
-Nếu đưa giá trị thay đổi theo hàng con vào khóa cha, một phòng ban có thể bị tách thành nhiều đối tượng.
+If a value that varies by child row is placed in the parent key, a single department can be split into multiple objects.
 
-### 7.2. Dữ liệu đơn trị của cha phải nhất quán
+### 7.2. Single-Valued Parent Data Must Be Consistent
 
-Các hàng cùng `department_id` cần thống nhất về `department_code`, `department_name` theo mô hình đọc này.
+Rows with the same `department_id` must agree on `department_code` and `department_name` under this read model.
 
-Nếu một cột được đặt vào thuộc tính scalar của cha nhưng thay đổi theo từng nhân viên, hợp đồng chưa nói rõ cha nên mang giá trị nào. Không dựa vào việc hàng đầu tiên hoặc hàng cuối được xử lý để quyết định nghiệp vụ.
+If a column mapped to a scalar parent property varies per employee, the contract does not define which value the parent should hold. Do not rely on whichever row happens to be processed first or last to make business decisions.
 
-Hãy đưa dữ liệu thay đổi theo nhân viên vào `EmployeeView`, hoặc tính một giá trị tổng hợp có ý nghĩa cho cả phòng ban.
+Place per-employee data in `EmployeeView`, or compute a meaningful aggregate value for the entire department.
 
-### 7.3. Cột nhận diện phải được trả về
+### 7.3. The Identifying Column Must Be Returned
 
-Một `<id column="department_id">` trong XML không tự thêm `department_id` vào câu `SELECT`. Nếu bỏ cột hoặc đổi alias mà không cập nhật ánh xạ, thông tin ghép cha sẽ không còn đúng hợp đồng.
+An `<id column="department_id">` in XML does not automatically add `department_id` to the `SELECT` clause. If the column is omitted or its alias is renamed without updating the mapping, parent grouping will no longer match the contract.
 
-Cần kiểm tra đồng thời SQL, nhãn kết quả và resultMap. Chỉ nhìn thấy một thẻ `<id>` chưa đủ để kết luận danh tính đã được bảo toàn.
+Verify SQL, result labels, and `resultMap` simultaneously. Seeing an `<id>` tag alone is not enough to conclude identity is preserved.
 
-## 8. Khóa quá hẹp và khóa quá rộng
+## 8. Keys That Are Too Narrow vs. Keys That Are Too Wide
 
-### 8.1. Quá hẹp: dùng tên phòng ban
+### 8.1. Too Narrow: Using Department Name
 
-Nếu chỉ nhận diện cha bằng `department_name`, hai phòng ban `10`, `20` cùng tên có thể bị gộp sai trong ánh xạ lồng nhau.
+If parents are identified only by `department_name`, departments `10` and `20` with the same name can be wrongly merged during nested mapping.
 
-Một kiểm thử chỉ có các tên khác nhau sẽ không phát hiện vấn đề này.
+A test with only distinct names will never catch this bug.
 
-### 8.2. Quá hẹp: thiếu tenant
+### 8.2. Too Narrow: Missing Tenant
 
-Nếu hệ thống dùng định danh `(tenant_id, department_id)`, `department_id` một mình không đủ khi nhiều tenant có thể dùng cùng giá trị.
+If the system uses identifier `(tenant_id, department_id)`, `department_id` alone is insufficient when multiple tenants can share the same value.
 
-Khai báo cần thể hiện đầy đủ:
+The declaration must express all components:
 
 ```xml
 <resultMap id="tenantDepartmentMap"
@@ -346,23 +346,23 @@ Khai báo cần thể hiện đầy đủ:
 </resultMap>
 ```
 
-Ví dụ mở rộng giả định lớp Java và SQL có những thành phần tương ứng. Bộ dữ liệu thử nên có hai tenant cùng dùng một `department_id`.
+This extended example assumes the Java class and SQL contain the corresponding components. The test dataset should include two tenants using the same `department_id`.
 
-### 8.3. Quá rộng: thêm thông tin của con vào danh tính cha
+### 8.3. Too Wide: Adding Child Information to Parent Identity
 
-Một phòng ban có hai nhân viên. Nếu định danh cha phụ thuộc cả `employee_id`, hai hàng cùng phòng ban sẽ có hai khóa khác nhau và không còn được nhận diện là cùng cha theo hợp đồng đã khai báo.
+A department has two employees. If the parent identifier also depends on `employee_id`, two rows of the same department will have two different keys and will no longer be recognized as the same parent under the declared contract.
 
-Chọn bộ giá trị đủ phân biệt phòng ban, không phải bộ giá trị phân biệt mọi hàng SQL.
+Choose a value set sufficient to distinguish departments, not one that distinguishes every SQL row.
 
-### 8.4. Đánh dấu mọi thuộc tính là id
+### 8.4. Marking Every Property as an id
 
-Điều này không tạo thêm bảo đảm một cách tự động. Nó có thể làm danh tính phụ thuộc vào các trường mô tả không cần thiết hoặc các biểu thức thay đổi theo hàng.
+This does not automatically add extra safety. It can tie identity to unnecessary descriptive fields or expressions that vary per row.
 
-Với mô hình trong bài, `department_id` là đủ. `code`, `name` tiếp tục được ánh xạ như dữ liệu mô tả.
+For this lesson's model, `department_id` is sufficient. `code` and `name` continue to be mapped as descriptive data.
 
-## 9. Khi con cũng lặp do những join khác
+## 9. When Children Also Repeat Due to Other Joins
 
-Giả sử truy vấn còn join kỹ năng nhân viên:
+Suppose the query also joins employee skills:
 
 ```text
 department_id  employee_id  skill_id
@@ -371,27 +371,27 @@ department_id  employee_id  skill_id
 10             102          9
 ```
 
-Dữ liệu phòng ban và nhân viên đều có thể lặp. Nếu đồ thị chỉ cần một collection nhân viên, `<id column="employee_id">` giúp nhận biết hai hàng đầu cùng mô tả nhân viên `101` trong phòng ban `10`.
+Both department and employee data can repeat. If the graph only needs an employee collection, `<id column="employee_id">` helps recognize that the first two rows both describe employee `101` in department `10`.
 
-Nếu cần cả kỹ năng, hãy thiết kế thêm collection ở đúng tầng và định danh cho từng kỹ năng. Không dùng `skill_id` làm khóa nhân viên, vì điều đó biến một nhân viên có hai kỹ năng thành hai phần tử nhân viên.
+If skills are also needed, design an additional collection at the right level with identifiers for each skill. Do not use `skill_id` as the employee key, because that turns one employee with two skills into two employee elements.
 
-Kết quả lồng nhau có nhiều phạm vi nhận diện:
+Nested results have multiple identification scopes:
 
 ```text
-Phòng ban
-    → Nhân viên trong ngữ cảnh phòng ban
-        → Kỹ năng trong ngữ cảnh nhân viên
+Department
+    → Employee within department context
+        → Skill within employee context
 ```
 
-Khóa đúng ở cha chưa thay cho khóa đúng ở con. Ngược lại, định danh con đúng không sửa được việc hai phòng ban bị gộp thành một cha.
+A right parent key does not substitute for a right child key. Conversely, a right child identifier cannot fix two departments being merged into one parent.
 
-## 10. Thứ tự hàng và resultOrdered
+## 10. Row Ordering and resultOrdered
 
-Một `ORDER BY d.id, e.id` làm các hàng cùng cha nằm liên tiếp và giúp thứ tự collection dễ hiểu.
+An `ORDER BY d.id, e.id` keeps rows of the same parent contiguous and makes collection order predictable.
 
-MyBatis có thể xử lý nested results theo cơ chế nhận diện của nó, nhưng nếu bật `resultOrdered="true"`, người viết cung cấp thêm một cam kết: khi chuyển sang cha mới, sẽ không còn hàng của cha trước đó xuất hiện ở phía sau.
+MyBatis can handle nested results through its identification mechanism, but if `resultOrdered="true"` is enabled, the author makes an extra promise: once moving to a new parent, no rows belonging to an earlier parent will appear later.
 
-Dữ liệu sau vi phạm cam kết đó:
+The following data violates that promise:
 
 ```text
 department_id  employee_id
@@ -400,37 +400,37 @@ department_id  employee_id
 10             102
 ```
 
-Không bật `resultOrdered` chỉ để hy vọng MyBatis tự sắp xếp. Thuộc tính này không thêm `ORDER BY`, không sửa khóa sai và không tạo một thứ tự bảo đảm ở cơ sở dữ liệu.
+Do not enable `resultOrdered` hoping MyBatis will sort rows on its own. This attribute does not add `ORDER BY`, does not fix wrong keys, and does not enforce ordering in the database.
 
-Nếu định danh cha có nhiều thành phần, thứ tự phải giữ đúng nhóm theo toàn bộ khóa. Với dữ liệu trang hoặc nguồn truy vấn thay đổi, cần bảo vệ cam kết này trong SQL và kiểm thử tương ứng.
+If the parent identifier has multiple components, ordering must group by the entire key. When page sizes or query sources change, safeguard this promise in SQL and corresponding tests.
 
-## 11. Phân biệt danh tính trong kết quả, tham chiếu Java và cache
+## 11. Distinguishing Result Identity, Java Reference, and Cache
 
-Có ba khái niệm dễ bị trộn:
+Three concepts are easily conflated:
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 | --- | --- |
-| Danh tính dữ liệu | Đây có phải cùng một phòng ban theo khóa nghiệp vụ/schema không? |
-| Tham chiếu Java | Hai biến có trỏ đến cùng instance không? |
-| Kết quả được cache | Một lần gọi có tái sử dụng kết quả đã có theo cơ chế session/cache không? |
+| Data identity | Is this the same department according to business/schema keys? |
+| Java reference | Do two variables point to the same instance? |
+| Cached result | Does a call reuse an existing result via session/cache mechanisms? |
 
-ResultMap lồng nhau dùng nhận diện để dựng đúng đồ thị trong quá trình xử lý kết quả. Điều đó không tạo cam kết rằng mọi truy vấn trong toàn ứng dụng trả cùng một instance Java cho cùng `department_id`.
+Nested `resultMap` uses identification to build the right graph while processing results. That does not promise that every query across the entire application returns the exact same Java instance for the same `department_id`.
 
-Hai phương thức khác nhau có thể trả hai DTO khác nhau cho cùng phòng ban. Hai SqlSession khác nhau cũng không có một identity map toàn cục chỉ nhờ khai báo `<id>`.
+Two different methods may return two different DTO instances for the same department. Two different `SqlSession`s also do not share a global identity map merely because `<id>` is declared.
 
-Cache cấp session có thể làm một số lần gọi tái sử dụng kết quả trong điều kiện phù hợp, nhưng không nên dùng điều đó làm nền tảng để giải thích cách ghép các hàng join. Hợp đồng định danh của resultMap và khóa cache truy vấn giải quyết những vấn đề khác nhau.
+Session-level caching may cause certain calls to reuse results under the right conditions, but you should not rely on that to explain how join rows are grouped. ResultMap identity contracts and query cache keys solve different problems.
 
-### 11.1. equals và hashCode vẫn thuộc mô hình Java
+### 11.1. equals and hashCode Still Belong to the Java Model
 
-Một JavaBean không tự có `equals`/`hashCode` theo id chỉ vì XML khai báo `<id>`. Đổi collection kết quả sang Set cũng không tự áp dụng quy tắc nhận diện của MyBatis cho Java Set.
+A JavaBean does not automatically get ID-based `equals`/`hashCode` just because XML declares `<id>`. Changing the result collection to a `Set` also does not apply MyBatis's identification rules to a Java `Set`.
 
-Nếu ứng dụng cần so sánh hai đối tượng theo định danh, hãy thiết kế phép so sánh phù hợp. Nếu chỉ kiểm tra dữ liệu trả về, so sánh id và các thuộc tính cần thiết thường rõ hơn việc đòi các truy vấn khác nhau luôn trả cùng tham chiếu.
+If the application needs to compare two objects by identity, implement appropriate comparison logic. If only verifying returned data, asserting IDs and relevant properties is usually clearer than requiring separate queries to always return the same object reference.
 
-## 12. Khi chọn tự ghép ở lớp Java
+## 12. When Choosing Manual Assembly in the Java Layer
 
-Một thiết kế khác có thể trả DTO phẳng rồi tự dựng đồ thị. Khi đó, lớp ghép cần một cấu trúc tìm cha theo khóa ổn định, thay vì tạo cha mới ở mọi hàng.
+Another design returns flat DTOs and builds the graph manually. In that case, the assembly layer needs a structure to look up parents by a stable key rather than creating a new parent on every row.
 
-Ví dụ khái quát dưới đây giả định `DepartmentEmployeeRow` là DTO phẳng đã được ánh xạ với các getter tương ứng:
+The illustrative snippet below assumes `DepartmentEmployeeRow` is an already-mapped flat DTO with corresponding getters:
 
 ```java
 java.util.Map<Long, DepartmentView> parents =
@@ -471,47 +471,47 @@ java.util.List<DepartmentView> result =
     new java.util.ArrayList<>(parents.values());
 ```
 
-Đây là phương án kiến trúc thay thế, không phải bước bắt buộc phải chạy thêm sau resultMap đã dựng đầy đủ đồ thị.
+This is an alternative architectural approach, not an extra step you must run after `resultMap` has already built the complete graph.
 
-Các trách nhiệm giống với bài toán nested results:
+The responsibilities match those of nested results:
 
-- Khóa cha đủ duy nhất và ổn định.
-- Phần tử con không bị thêm lặp do nhiều hàng.
-- `NULL` phía con không tạo đối tượng giả.
-- Dữ liệu mô tả cùng cha phải nhất quán.
+- Parent key is sufficiently unique and stable.
+- Child elements are not added multiple times across rows.
+- Child `NULL`s do not create phantom objects.
+- Descriptive data for the same parent is consistent.
 
-Nếu dùng khóa ghép, nên có một kiểu khóa ổn định biểu diễn đầy đủ các thành phần. Tránh dùng toàn bộ DTO có các thuộc tính biến đổi làm khóa Map.
+If using composite keys, have a stable key type representing all components. Avoid using an entire DTO with mutable fields as a Map key.
 
-Đừng vừa ghép bằng resultMap vừa ghép lại một lần nữa theo tên ở lớp dịch vụ. Điều đó có thể phá ranh giới danh tính mà tầng ánh xạ đã dựng đúng.
+Do not group once via `resultMap` and then regroup again by name in the service layer. Doing so can break the identity boundaries properly established by the mapping layer.
 
-## 13. Danh tính đúng không khôi phục dữ liệu bị SQL bỏ qua
+## 13. Right Identity Does Not Recover Data Dropped by SQL
 
-### 13.1. Phân trang hàng join
+### 13.1. Paginating Joined Rows
 
-Giới hạn hai hàng SQL có thể chỉ lấy hai nhân viên của phòng ban `10`, chưa tạo được một trang gồm hai phòng ban. Một cha ở ranh giới còn có thể thiếu phần tử con.
+Limiting to two SQL rows may fetch only two employees of department `10`, failing to form a page of two departments. A parent at a boundary can also end up missing child elements.
 
-Nếu mục tiêu là phân trang phòng ban, cần chọn tập cha của trang ở đúng tầng rồi lấy đủ dữ liệu con cho những cha đó. Khóa nhận diện không tự đọc bổ sung những hàng bị cắt.
+If the goal is paginating departments, select the page's parent set at the right level and then fetch full child data for those parents. Identifying keys cannot fetch back rows that SQL already cut off.
 
-### 13.2. Lọc nhân viên nhưng kỳ vọng toàn bộ nhân viên
+### 13.2. Filtering Employees While Expecting All Employees
 
-Nếu điều kiện `WHERE` trên nhân viên chỉ giữ `job_title = 'Engineer'`, collection kết quả có thể chỉ còn những người phù hợp. Phòng ban vẫn được nhận diện đúng nhưng tập con đã bị lọc theo SQL.
+If a `WHERE` condition on employees keeps only `job_title = 'Engineer'`, the resulting collection only contains matching individuals. The department is still identified accurately, but the child set has been filtered by SQL.
 
-Phân biệt:
+Distinguish between:
 
 ```text
-Chọn phòng ban có nhân viên Engineer, lấy toàn bộ nhân viên
-Chọn phòng ban và chỉ trả các nhân viên Engineer
+Select departments having an Engineer, fetch all their employees
+Select departments and return only their Engineer employees
 ```
 
-Hợp đồng thứ nhất có thể cần tách điều kiện chọn cha, chẳng hạn bằng `EXISTS`, khỏi nhánh lấy toàn bộ con.
+The first contract may require separating the parent-selection condition, such as via `EXISTS`, from the branch fetching all children.
 
-### 13.3. Chi phí join vẫn tồn tại
+### 13.3. Join Cost Still Exists
 
-Dù kết quả cuối chỉ có một cha cho mỗi id, cơ sở dữ liệu vẫn phải xử lý các hàng join. Khi nhiều collection làm số hàng tăng lớn, cần đánh giá cách truy vấn, không chỉ nhìn số đối tượng Java cuối cùng.
+Even when the final result has only one parent per ID, the database still has to process the joined rows. When multiple collections cause row counts to grow large, evaluate the query strategy rather than looking only at the final Java object count.
 
-## 14. Kiểm chứng danh tính cha bằng dữ liệu phân biệt được
+## 14. Verifying Parent Identity with Distinguishable Data
 
-Các đoạn mã dưới đây là hướng dẫn thực hành, giả định dữ liệu và framework kiểm thử đã được chuẩn bị. SQL có thứ tự theo id.
+The snippets below serve as practical guidance, assuming data and test framework are prepared. The SQL is ordered by ID.
 
 ```java
 List<DepartmentView> departments = mapper.findAllWithEmployees();
@@ -521,7 +521,7 @@ assertEquals(3, departments.size());
 DepartmentView development = departments.get(0);
 assertEquals(Long.valueOf(10L), development.getId());
 assertEquals("DEV", development.getCode());
-assertEquals("Khối kỹ thuật", development.getName());
+assertEquals("Engineering", development.getName());
 assertEquals(2, development.getEmployees().size());
 assertEquals(Long.valueOf(101L), development.getEmployees().get(0).getId());
 assertEquals(Long.valueOf(102L), development.getEmployees().get(1).getId());
@@ -531,7 +531,7 @@ assertEquals("Tech Lead", development.getEmployees().get(1).getJobTitle());
 DepartmentView quality = departments.get(1);
 assertEquals(Long.valueOf(20L), quality.getId());
 assertEquals("QA", quality.getCode());
-assertEquals("Khối kỹ thuật", quality.getName());
+assertEquals("Engineering", quality.getName());
 assertEquals(1, quality.getEmployees().size());
 assertEquals(Long.valueOf(201L), quality.getEmployees().get(0).getId());
 
@@ -541,7 +541,7 @@ assertNotNull(research.getEmployees());
 assertTrue(research.getEmployees().isEmpty());
 ```
 
-Kiểm tra tính duy nhất của cha có thể bổ sung bằng tập id:
+Checking parent uniqueness can be supplemented with an ID set:
 
 ```java
 java.util.Set<Long> ids = departments.stream()
@@ -552,47 +552,47 @@ assertEquals(java.util.Set.of(10L, 20L, 30L), ids);
 assertEquals(ids.size(), departments.size());
 ```
 
-Hai phép kiểm tra cuối cùng có mục đích riêng: tập id xác nhận đúng danh tính, còn kích thước danh sách so với tập giúp phát hiện cùng một id bị trả thành nhiều phần tử cha.
+These last two checks have distinct purposes: the ID set verifies exact identities, while comparing list size against set size catches the same ID being returned as multiple parent elements.
 
-Không chỉ chuyển kết quả sang Set rồi kiểm tra Set đúng ba phần tử; thao tác đó có thể che một danh sách cha bị lặp nếu quy tắc bằng nhau ở Java đã loại chúng.
+Do not simply convert the result to a `Set` and assert the `Set` has three elements; that can mask a duplicated parent list if Java equality rules already deduplicated them.
 
-## 15. Quy trình chẩn đoán khi cha bị tách hoặc gộp
+## 15. Diagnostic Workflow When Parents Are Split or Merged
 
-1. Quan sát SQL thực sự trả những hàng nào, chưa kết luận từ DTO cuối.
-2. Kiểm tra nhãn định danh có duy nhất giữa cha và con không.
-3. Viết bộ giá trị `<id>` của cha cho từng hàng.
-4. Tìm cùng cha nhưng khóa thay đổi, hoặc khác cha nhưng khóa giống nhau.
-5. Đối chiếu các thuộc tính scalar của cha qua những hàng cùng khóa.
-6. Kiểm tra định danh con, `NULL` và `notNullColumn`.
-7. Nếu dùng `resultOrdered`, xác nhận các hàng thực sự nằm đúng nhóm.
-8. Kiểm tra lọc và phân trang có làm thiếu hàng hay không.
+1. Inspect what rows SQL actually returns before drawing conclusions from the final DTO.
+2. Check whether identity labels are distinct between parent and child.
+3. Write down the parent `<id>` value tuple for each row.
+4. Look for the same parent whose key changes, or different parents whose keys match.
+5. Compare parent scalar properties across rows sharing the same key.
+6. Check child identity, `NULL` handling, and `notNullColumn`.
+7. If using `resultOrdered`, verify rows are truly grouped contiguously.
+8. Check whether filtering and pagination are dropping rows.
 
-Cách kiểm tra này giúp xác định đúng tầng cần sửa. Không thêm `DISTINCT`, đổi sang Set hoặc bật cache như phản xạ đầu tiên khi chưa hiểu lỗi đến từ SQL hay nhận diện đối tượng.
+This checklist helps pinpoint the exact layer to fix. Do not reach for `DISTINCT`, switching to a `Set`, or turning on caching as a knee-jerk reaction before knowing whether the bug comes from SQL or object identification.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1: theo dõi danh tính qua hàng SQL
+### Exercise 1: Tracing Identity Across SQL Rows
 
-Vẽ đồ thị sau từng hàng của bộ dữ liệu trong bài. Xác định bước nào tạo cha mới và bước nào chỉ thêm con vào cha đã có.
+Sketch the graph after each row of the lesson's dataset. Identify which step creates a new parent and which step only adds a child to an existing parent.
 
-### Bài tập 2: cùng tên, khác cha
+### Exercise 2: Same Name, Different Parents
 
-Dùng hai phòng ban có cùng tên. So sánh một map nhận diện theo `department_id` với một map nhận diện theo tên. Chọn các kỳ vọng giúp phát hiện việc gộp sai mà không phụ thuộc vào thông báo lỗi của framework.
+Use two departments with the same name. Compare a map identifying by `department_id` with one identifying by name. Choose assertions that detect erroneous merging without relying on framework error messages.
 
-### Bài tập 3: khóa theo tenant
+### Exercise 3: Tenant-Scoped Key
 
-Thiết kế một khóa `(tenantId, departmentId)`. Viết các `<id>` tương ứng và một bộ dữ liệu có cùng `departmentId` ở hai tenant. Giải thích vì sao chọn một thành phần sẽ làm hợp đồng thiếu thông tin.
+Design a `(tenantId, departmentId)` key. Write the corresponding `<id>` elements and a dataset having the same `departmentId` across two tenants. Explain why picking a single component leaves the contract incomplete.
 
-### Bài tập 4: kết quả không theo nhóm
+### Exercise 4: Unordered Results
 
-Với thứ tự cha `10, 20, 10`, phân tích vì sao không thể bật `resultOrdered="true"` dựa trên dữ liệu này. Viết một `ORDER BY` phù hợp với khóa cha đã chọn.
+Given parent order `10, 20, 10`, analyze why `resultOrdered="true"` cannot be enabled on this data. Write an `ORDER BY` matching the chosen parent key.
 
-### Bài tập 5: phân biệt phạm vi danh tính
+### Exercise 5: Distinguishing Identity Scopes
 
-Hai Mapper khác nhau đọc cùng phòng ban `10` bằng hai SqlSession. Hãy giải thích vì sao việc cả hai có `id = 10` không bắt buộc chúng phải là cùng instance Java, và nên kiểm tra hợp đồng dữ liệu như thế nào.
+Two different Mappers read the same department `10` using two `SqlSession`s. Explain why having `id = 10` in both does not require them to be the same Java instance, and how the data contract should be tested.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Giữ danh tính cha nghĩa là các hàng cùng mô tả một cha được ghép vào cùng một nút trong đồ thị kết quả, còn những cha khác nhau vẫn được phân biệt. Hãy khai báo định danh đủ, ổn định và có dữ liệu thật trong ResultSet.
+Preserving parent identity means rows describing the same parent are merged into the same node in the result graph, while different parents remain distinct. Declare identifiers that are sufficient, stable, and backed by real data in the ResultSet.
 
-Kiểm tra cả số cha, tập id, các thuộc tính và collection của từng cha. Danh tính trong ánh xạ không thay thế SQL đúng, quy tắc bằng nhau của Java hay thiết kế cache của ứng dụng.
+Verify parent counts, ID sets, properties, and collections for each parent. Identity in mapping does not replace correct SQL, Java equality rules, or application cache design.

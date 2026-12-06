@@ -1,22 +1,22 @@
-# Vòng đời KafkaProducer và cấu hình tối thiểu
+# KafkaProducer Lifecycle and Minimal Configuration
 
-`KafkaProducer` là client Java dùng để ghi record vào topic của Apache Kafka. Một producer thường được tạo một lần và tái sử dụng trong suốt vòng đời ứng dụng hoặc service. Khi gửi record, producer chọn partition, gom record thành batch, gửi request bất đồng bộ đến broker và nhận kết quả qua callback hoặc Future.
+`KafkaProducer` is the Java client used to write records to Apache Kafka topics. A producer is typically created once and reused throughout the lifecycle of an application or service. When sending records, the producer chooses a partition, batches records, sends asynchronous requests to brokers, and receives results via callbacks or Futures.
 
-Hiểu vòng đời này giúp tránh các lỗi phổ biến như tạo producer cho từng message, đóng producer quá sớm, gọi `flush()` sau mỗi record làm mất lợi ích batching, hoặc chỉ kiểm tra lỗi lúc gọi `send()` mà bỏ qua lỗi trả về sau đó.
+Understanding this lifecycle helps avoid common mistakes such as creating a producer per message, closing the producer too early, calling `flush()` after every record (losing batching benefits), or checking errors only at the `send()` call while ignoring errors returned later.
 
-## 1. KafkaProducer làm những việc gì?
+## 1. What does KafkaProducer do?
 
-Producer Java đảm nhiệm nhiều công việc trước khi record được ghi vào Kafka:
+The Java producer performs several tasks before a record is written to Kafka:
 
-1. Nhận cấu hình bootstrap broker, serializer và các chính sách gửi.
-2. Khởi tạo metadata client để tìm broker và partition leader.
-3. Serialize key và value thành byte.
-4. Chọn partition dựa trên partition chỉ định, key và partitioner.
-5. Đưa record vào bộ đệm theo partition.
-6. Gom record thành batch và gửi request đến broker leader.
-7. Xử lý retry, nhận acknowledgement và hoàn tất Future/callback.
+1. Accepts bootstrap broker configuration, serializers, and sending policies.
+2. Initializes the metadata client to discover brokers and partition leaders.
+3. Serializes the key and value into bytes.
+4. Selects the partition based on the specified partition, key, and partitioner.
+5. Buffers the record by partition.
+6. Batches records and sends requests to the leader broker.
+7. Handles retries, receives acknowledgements, and completes the Future/callback.
 
-Sơ đồ đơn giản:
+Simplified diagram:
 
 ~~~mermaid
 flowchart TD
@@ -30,15 +30,15 @@ flowchart TD
     H --> I["Complete Future / callback"]
 ~~~
 
-`KafkaProducer` có thể được nhiều thread trong ứng dụng sử dụng đồng thời. Client quản lý việc gom batch và gửi request bằng thread nền. Ứng dụng không cần tự tạo một thread gửi riêng cho mỗi record.
+`KafkaProducer` can be used concurrently by multiple threads in an application. The client manages batching and request sending using a background thread. The application does not need to create a separate sender thread for each record.
 
-## 2. Vòng đời của một producer
+## 2. Lifecycle of a producer
 
-### 2.1. Khởi tạo và nạp cấu hình
+### 2.1. Initialization and loading configuration
 
-Ứng dụng tạo một đối tượng `Properties` hoặc cấu hình tương đương, khai báo địa chỉ Kafka, serializer và các thuộc tính gửi. Sau đó tạo `KafkaProducer`.
+The application creates a `Properties` object or equivalent configuration, declaring the Kafka addresses, serializers, and sending properties, then creates a `KafkaProducer`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Properties props = new Properties();
@@ -60,11 +60,11 @@ KafkaProducer<String, String> producer =
     new KafkaProducer<>(props);
 ~~~
 
-Constructor khởi tạo tài nguyên nội bộ và các thành phần cần thiết cho việc gửi. Không nên giả định constructor đã kiểm tra xong mọi broker hoặc mọi topic; việc lấy metadata và thiết lập kết nối có thể tiếp tục diễn ra khi producer bắt đầu gửi.
+The constructor initializes internal resources and the components required for sending. Do not assume the constructor has verified all brokers or all topics; fetching metadata and establishing connections may continue when the producer begins sending.
 
-### 2.2. Tạo ProducerRecord
+### 2.2. Creating a ProducerRecord
 
-Mỗi lần gửi, ứng dụng tạo `ProducerRecord` gồm topic, key và value. Có thể chỉ định partition hoặc timestamp nếu nghiệp vụ cần.
+For each send, the application creates a `ProducerRecord` containing the topic, key, and value. A partition or timestamp can be specified if required by business logic.
 
 ~~~java
 ProducerRecord<String, String> record =
@@ -75,22 +75,22 @@ ProducerRecord<String, String> record =
     );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `orders` là topic đích.
-- `order-123` là key.
-- JSON là value.
+- `orders` is the target topic.
+- `order-123` is the key.
+- JSON is the value.
 
-Nếu dùng key, partitioner có thể định tuyến các record cùng key vào cùng partition để giữ thứ tự trong phạm vi partition đó. Nếu không có key, producer áp dụng chính sách phân phối record không key của client.
+When a key is used, the partitioner can route records with the same key to the same partition to preserve ordering within that partition. When there is no key, the producer applies the client's distribution policy for keyless records.
 
-### 2.3. Gửi record bất đồng bộ
+### 2.3. Sending records asynchronously
 
-Phương thức `send()` trả về `Future<RecordMetadata>`. Ứng dụng có thể tiếp tục làm công việc khác trong khi producer gửi record. Khi broker phản hồi, callback được gọi hoặc Future hoàn tất.
+The `send()` method returns a `Future<RecordMetadata>`. The application can continue doing other work while the producer sends the record. When the broker responds, the callback is invoked or the Future completes.
 
 ~~~java
 producer.send(record, (metadata, exception) -> {
     if (exception != null) {
-        // Ghi log và xử lý lỗi gửi.
+        // Log and handle the send failure.
         System.err.println("Send failed: " + exception.getMessage());
         return;
     }
@@ -104,15 +104,15 @@ producer.send(record, (metadata, exception) -> {
 });
 ~~~
 
-Callback cho biết kết quả của lần gửi: lỗi hoặc metadata của record đã được broker xác nhận theo cấu hình `acks`. Callback thường được gọi trên thread I/O nền của producer; tránh thực hiện công việc nặng, chờ đồng bộ lâu hoặc gọi các thao tác blocking trong callback. Nếu cần xử lý hậu kỳ nặng, hãy chuyển kết quả sang executor riêng.
+The callback reports the result of the send: either an error or the metadata of the record acknowledged by the broker according to the `acks` configuration. Callbacks typically run on the producer's background I/O thread; avoid performing heavy work, long synchronous waits, or blocking operations inside a callback. If heavy post-processing is needed, offload the result to a separate executor.
 
-### 2.4. Flush và đóng producer
+### 2.4. Flushing and closing the producer
 
-`flush()` chờ các record đã được gửi trước thời điểm gọi hoàn tất. Nó hữu ích khi ứng dụng cần chắc chắn các lần gửi đang chờ đã có kết quả trước một mốc cụ thể.
+`flush()` waits for records sent prior to the call to complete. It is useful when the application needs to ensure pending sends have results before a specific checkpoint.
 
-`close()` đóng producer, giải phóng tài nguyên và chờ xử lý các lần gửi còn tồn đọng theo hành vi đóng của client. Ứng dụng cần đóng producer khi service dừng, không đóng sau từng record.
+`close()` shuts down the producer, releases resources, and waits for remaining in-flight sends according to the client's close behavior. The application should close the producer when the service stops, not after every record.
 
-Với ứng dụng Java, try-with-resources là cách đơn giản để bảo đảm producer được đóng:
+In Java applications, try-with-resources is a simple way to ensure the producer is closed:
 
 ~~~java
 try (KafkaProducer<String, String> producer =
@@ -123,11 +123,11 @@ try (KafkaProducer<String, String> producer =
 }
 ~~~
 
-Trong service chạy lâu dài, thường tạo producer khi khởi động ứng dụng, tái sử dụng cho các request và đóng trong lifecycle shutdown. Không tạo rồi đóng một producer cho mỗi HTTP request hoặc mỗi message, vì thao tác này làm tăng chi phí kết nối, metadata và mất hiệu quả batching.
+In a long-running service, you typically create the producer at application startup, reuse it across requests, and close it during lifecycle shutdown. Do not create and close a producer for every HTTP request or every message, because doing so increases connection and metadata overhead and loses batching efficiency.
 
-## 3. Cấu hình tối thiểu cho producer
+## 3. Minimal producer configuration
 
-Một producer cần biết broker để bootstrap và cách chuyển đổi key/value thành bytes. Với ứng dụng Java dùng chuỗi:
+A producer needs to know which brokers to bootstrap from and how to convert keys/values into bytes. For a Java application using strings:
 
 ~~~properties
 bootstrap.servers=localhost:9092
@@ -138,20 +138,20 @@ acks=all
 enable.idempotence=true
 ~~~
 
-Các thuộc tính quan trọng:
+Key properties:
 
-| Thuộc tính | Mục đích | Gợi ý |
+| Property | Purpose | Recommendation |
 |---|---|---|
-| `bootstrap.servers` | Danh sách địa chỉ broker ban đầu | Khai báo nhiều broker có thể truy cập |
-| `key.serializer` | Serialize key | Chọn theo kiểu key của ứng dụng |
-| `value.serializer` | Serialize value | Chọn theo định dạng event |
-| `client.id` | Nhận diện producer trong log/metric | Dùng tên service dễ tìm |
-| `acks` | Mức acknowledgement producer chờ | `all` khi cần độ bền ghi cao |
-| `enable.idempotence` | Hạn chế duplicate do retry của producer | Bật cho luồng ghi cần độ tin cậy |
-| `delivery.timeout.ms` | Giới hạn tổng thời gian giao record, gồm retry | Đặt theo SLA và thời gian chịu lỗi |
-| `max.block.ms` | Giới hạn thời gian một số thao tác gửi chờ metadata/buffer | Theo dõi timeout khi cluster nghẽn |
+| `bootstrap.servers` | Initial list of broker addresses | Specify multiple reachable brokers |
+| `key.serializer` | Serializes the key | Choose based on the application's key type |
+| `value.serializer` | Serializes the value | Choose based on the event format |
+| `client.id` | Identifies the producer in logs/metrics | Use an easily searchable service name |
+| `acks` | Acknowledgement level the producer waits for | `all` when high write durability is needed |
+| `enable.idempotence` | Reduces duplicates caused by producer retries | Enable for write flows requiring reliability |
+| `delivery.timeout.ms` | Upper bound on total record delivery time, including retries | Set according to SLA and fault-tolerance window |
+| `max.block.ms` | Time limit for certain send operations waiting on metadata/buffer | Monitor timeouts when the cluster is congested |
 
-Có thể khai báo bằng Java:
+These can be declared in Java:
 
 ~~~java
 Properties props = new Properties();
@@ -170,54 +170,54 @@ props.put(ProducerConfig.ACKS_CONFIG, "all");
 props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
 ~~~
 
-Với Kafka client hiện đại, idempotence thường được bật mặc định khi các cấu hình liên quan tương thích. Khai báo rõ giúp người đọc cấu hình hiểu chủ đích của ứng dụng. Nếu thay đổi `acks`, retry hoặc số request đang chờ trên một kết nối, hãy bảo đảm cấu hình vẫn tương thích với điều kiện idempotence của phiên bản client.
+With modern Kafka clients, idempotence is often enabled by default when related settings are compatible. Declaring it explicitly makes the application's intent clear to anyone reading the configuration. If you change `acks`, retries, or the number of in-flight requests per connection, ensure the configuration remains compatible with your client version's idempotence requirements.
 
-### 3.1. Chọn bootstrap.servers
+### 3.1. Choosing bootstrap.servers
 
-`bootstrap.servers` là các điểm bắt đầu để producer kết nối và lấy metadata. Không cần liệt kê mọi broker, nhưng nên cung cấp nhiều broker có thể truy cập để client vẫn bootstrap được khi một địa chỉ gặp sự cố.
+`bootstrap.servers` provides the entry points for the producer to connect and fetch metadata. You do not need to list every broker, but you should provide multiple reachable brokers so the client can still bootstrap if one address fails.
 
-Ví dụ:
+Example:
 
 ~~~properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
 ~~~
 
-Địa chỉ phải phù hợp với môi trường chạy ứng dụng. Container trong cùng Docker network có thể dùng service name như `kafka-1`; ứng dụng chạy trên host hoặc máy khác cần listener và địa chỉ được broker quảng bá tương ứng.
+Addresses must match the application's runtime environment. Containers on the same Docker network can use service names such as `kafka-1`; applications running on the host or another machine need the corresponding listener and broker-advertised addresses.
 
-### 3.2. Chọn serializer
+### 3.2. Choosing serializers
 
-Serializer chuyển kiểu dữ liệu Java thành byte để broker lưu trữ. Key và value có serializer độc lập.
+Serializers convert Java data types into bytes for broker storage. Key and value have independent serializers.
 
-| Kiểu dữ liệu Java | Serializer thường dùng |
+| Java Data Type | Common Serializer |
 |---|---|
 | `String` | `StringSerializer` |
 | `byte[]` | `ByteArraySerializer` |
 | `Integer` | `IntegerSerializer` |
 | `Long` | `LongSerializer` |
 
-Với JSON, Avro hoặc Protobuf, ứng dụng có thể dùng serializer tương ứng từ thư viện đang chọn. Producer và consumer phải thống nhất schema/format, encoding và cách quản lý version. Không nên dùng `toString()` tùy tiện làm định dạng event vì kết quả có thể không ổn định giữa các phiên bản code.
+For JSON, Avro, or Protobuf, the application can use the corresponding serializer from its chosen library. Producer and consumer must agree on the schema/format, encoding, and versioning strategy. Do not arbitrarily use `toString()` as an event format because its output may be unstable across code versions.
 
-Nếu serializer ném lỗi, record không thể được gửi thành công. Lỗi serialize có thể xuất hiện ngay trong quá trình gọi `send()`, trước khi có callback hoàn tất.
+If a serializer throws an error, the record cannot be sent successfully. Serialization errors can surface immediately during the `send()` call, before any completion callback runs.
 
-## 4. send() bất đồng bộ nhưng không có nghĩa luôn không chờ
+## 4. send() is asynchronous, but that does not mean it never blocks
 
-`send()` chủ yếu bất đồng bộ đối với thao tác truyền dữ liệu và chờ broker. Tuy nhiên, lời gọi có thể chờ trong một số trường hợp:
+`send()` is primarily asynchronous with respect to data transmission and waiting on the broker. However, the call itself can block in several cases:
 
-- Producer cần metadata của topic/partition nhưng metadata chưa sẵn sàng.
-- Bộ đệm gửi đầy và cần chờ chỗ trống.
-- Serializer thực hiện công việc đồng bộ.
-- Ứng dụng đã chờ quá thời gian `max.block.ms`.
+- The producer needs topic/partition metadata that is not yet available.
+- The send buffer is full and must wait for space to free up.
+- The serializer performs synchronous work.
+- The application has waited up to `max.block.ms`.
 
-Do đó, `send()` có thể ném exception ngay tại thread gọi. Sau khi record được nhận vào luồng gửi, lỗi xảy ra trong quá trình gửi đến broker sẽ được báo qua callback hoặc Future.
+Therefore, `send()` can throw an exception directly on the calling thread. Once the record is accepted into the send pipeline, errors occurring while sending to the broker are reported through the callback or Future.
 
-Phân biệt hai nhóm lỗi:
+Distinguishing the two error groups:
 
-| Thời điểm | Ví dụ | Nơi xử lý |
+| Timing | Examples | Where to handle |
 |---|---|---|
-| Trước khi record được chấp nhận vào luồng gửi | Serializer lỗi, metadata không lấy được, buffer hết thời gian chờ | try/catch quanh `send()` |
-| Trong quá trình broker xử lý/gửi request | Timeout, authorization failure, topic lỗi, replica không đủ | Callback hoặc Future |
+| Before the record is accepted into the send pipeline | Serializer failure, metadata unavailable, buffer wait timeout | `try/catch` around `send()` |
+| While the broker processes/sends the request | Timeout, authorization failure, invalid topic, insufficient replicas | Callback or Future |
 
-Ví dụ bắt cả lỗi đồng bộ và bất đồng bộ:
+Example catching both synchronous and asynchronous errors:
 
 ~~~java
 try {
@@ -229,27 +229,27 @@ try {
         }
     });
 } catch (KafkaException exception) {
-    // send() chưa chấp nhận record vào luồng gửi.
+    // send() did not accept the record into the send pipeline.
     logSendFailure(record, exception);
 }
 ~~~
 
-Các hàm `logSendFailure` và `logSendSuccess` trong ví dụ đại diện cho logger/telemetry của ứng dụng.
+`logSendFailure` and `logSendSuccess` in the example represent the application's logger/telemetry functions.
 
-## 5. Batching và thread gửi nền
+## 5. Batching and the background sender thread
 
-Producer không nhất thiết gửi từng record thành một request riêng. Các record của cùng partition có thể được gom vào batch trong `RecordAccumulator`. Thread nền `Sender` lấy batch đã sẵn sàng và gửi đến broker leader.
+The producer does not necessarily send each record as a separate request. Records for the same partition can be grouped into batches in `RecordAccumulator`. The background `Sender` thread drains ready batches and sends them to the leader broker.
 
-Các cấu hình ảnh hưởng đến batching:
+Settings affecting batching:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `batch.size` | Kích thước mục tiêu của batch cho một partition |
-| `linger.ms` | Thời gian producer chờ thêm record để gom batch trước khi gửi |
-| `buffer.memory` | Bộ nhớ dành cho các record đang chờ gửi |
-| `compression.type` | Thuật toán nén batch, ví dụ gzip, lz4, snappy hoặc zstd nếu client hỗ trợ |
+| `batch.size` | Target batch size for a single partition |
+| `linger.ms` | Time the producer waits for additional records to form a batch before sending |
+| `buffer.memory` | Memory allocated for records waiting to be sent |
+| `compression.type` | Batch compression algorithm, e.g., gzip, lz4, snappy, or zstd if supported by the client |
 
-Ví dụ:
+Example:
 
 ~~~properties
 batch.size=32768
@@ -258,48 +258,48 @@ buffer.memory=67108864
 compression.type=lz4
 ~~~
 
-Đây là giá trị minh họa, không phải cấu hình tối ưu cho mọi workload.
+These are illustrative values, not an optimal configuration for every workload.
 
-- Tăng `batch.size` có thể cải thiện hiệu quả khi mỗi partition có đủ lưu lượng, nhưng có thể làm tăng bộ nhớ sử dụng.
-- Tăng `linger.ms` có thể tạo batch lớn hơn và tăng throughput, đổi lại độ trễ chờ gửi có thể tăng.
-- Tăng `buffer.memory` giúp giữ nhiều record đang chờ hơn, nhưng không sửa được tình trạng broker hoặc network nghẽn kéo dài.
-- Nén giảm lượng byte truyền và lưu trữ, nhưng tiêu tốn CPU. Hãy benchmark với dữ liệu thực tế.
+- Increasing `batch.size` can improve efficiency when each partition has sufficient traffic, but may increase memory usage.
+- Increasing `linger.ms` can produce larger batches and higher throughput at the cost of higher send latency.
+- Increasing `buffer.memory` allows holding more pending records, but does not fix prolonged broker or network congestion.
+- Compression reduces bytes transmitted and stored, at the cost of CPU usage. Benchmark with realistic data.
 
-Không gọi `flush()` sau mỗi record nếu không có yêu cầu đặc biệt về thời điểm hoàn tất. Flush liên tục làm giảm khả năng gom batch và thường khiến throughput kém hơn.
+Do not call `flush()` after every record unless there is a specific requirement for immediate completion. Frequent flushing reduces batching opportunities and typically degrades throughput.
 
-## 6. Acknowledgement, retry và idempotence
+## 6. Acknowledgements, retries, and idempotence
 
 ### 6.1. acks
 
-Producer chọn mức xác nhận qua `acks`:
+The producer selects the acknowledgement level via `acks`:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `0` | Không chờ broker acknowledgement |
-| `1` | Chờ leader xác nhận sau khi append vào log cục bộ |
-| `all` | Chờ các replica hiện thuộc ISR xác nhận theo semantics Kafka |
+| `0` | Do not wait for broker acknowledgement |
+| `1` | Wait for the leader to acknowledge after appending to its local log |
+| `all` | Wait for current ISR replicas to acknowledge according to Kafka semantics |
 
-`acks=all` thường được kết hợp với `min.insync.replicas` ở broker hoặc topic. Ví dụ RF = 3 và min ISR = 2 cho phép ghi khi còn ít nhất hai replica trong ISR. Khi ISR giảm xuống một, broker từ chối ghi thay vì hạ thấp mức replication yêu cầu.
+`acks=all` is commonly paired with `min.insync.replicas` on the broker or topic. For example, RF = 3 and min ISR = 2 allows writes when at least two replicas remain in the ISR. When ISR drops to one, the broker rejects writes instead of weakening the required replication guarantee.
 
-### 6.2. Retry và delivery timeout
+### 6.2. Retries and delivery timeout
 
-Producer có thể retry những lỗi tạm thời, ví dụ leader đang chuyển hoặc broker tạm thời không sẵn sàng. `delivery.timeout.ms` giới hạn tổng thời gian producer cố giao một record, gồm thời gian chờ batch, request và retry.
+The producer can retry transient errors, such as a leader election in progress or a broker temporarily unavailable. `delivery.timeout.ms` bounds the total time the producer spends trying to deliver a record, including batch waiting, requests, and retries.
 
-Nếu hết thời gian này, callback/Future nhận lỗi. Ứng dụng cần xác định hành vi tiếp theo: ghi log, retry ở tầng nghiệp vụ, đưa event vào outbox hoặc báo lỗi cho caller. Tránh retry vô hạn ở nhiều tầng cùng lúc vì có thể tạo tải dồn lên cluster.
+If this timeout expires, the callback/Future receives an error. The application must decide the next step: log, retry at the business layer, write the event to an outbox, or report the error to the caller. Avoid unbounded retries across multiple layers simultaneously, as this can overload the cluster.
 
 ### 6.3. Idempotent producer
 
-Khi bật `enable.idempotence=true`, producer dùng producer ID và sequence number để broker nhận diện request retry, giúp tránh ghi trùng do retry trong phạm vi producer session và giữ thứ tự theo các điều kiện cấu hình được hỗ trợ.
+When `enable.idempotence=true` is enabled, the producer uses a producer ID and sequence numbers so the broker can detect retried requests, avoiding duplicate writes caused by retries within a producer session and preserving ordering under supported configuration conditions.
 
-Idempotence không bảo đảm một event chỉ được xử lý đúng một lần ở mọi hệ thống bên ngoài Kafka. Nếu consumer ghi database rồi chết trước khi commit offset, nghiệp vụ vẫn có thể được thực hiện lại. Cần idempotent consumer, idempotency key hoặc transactional/outbox design ở ranh giới tương ứng.
+Idempotence does not guarantee that an event is processed only once across all systems outside Kafka. If a consumer writes to a database and crashes before committing its offset, business logic may still be executed again. An idempotent consumer, idempotency keys, or a transactional/outbox design is still needed at those boundaries.
 
-Không nên tự ý tắt idempotence trong luồng ghi cần reliability chỉ để ép throughput tăng. Hãy đo batch size, compression, partition distribution và network trước khi thay đổi semantics.
+Do not arbitrarily disable idempotence on write paths requiring reliability just to force higher throughput. Measure batch size, compression, partition distribution, and network performance before changing delivery semantics.
 
-## 7. Gửi đồng bộ hay bất đồng bộ?
+## 7. Synchronous or asynchronous sending?
 
-Hai cách thường gặp:
+Two common approaches:
 
-**Bất đồng bộ với callback** phù hợp khi ứng dụng cần throughput và có thể xử lý kết quả sau:
+**Asynchronous with a callback** fits when the application needs throughput and can handle outcomes later:
 
 ~~~java
 producer.send(record, (metadata, exception) -> {
@@ -312,7 +312,7 @@ producer.send(record, (metadata, exception) -> {
 });
 ~~~
 
-**Đồng bộ bằng Future.get()** phù hợp với tác vụ ít record hoặc khi bước hiện tại cần biết kết quả trước khi đi tiếp:
+**Synchronous via Future.get()** fits low-volume tasks or when the current step must know the result before proceeding:
 
 ~~~java
 RecordMetadata metadata =
@@ -325,11 +325,11 @@ System.out.printf(
 );
 ~~~
 
-Cách đồng bộ sẽ chặn thread gọi cho đến khi gửi xong hoặc phát sinh lỗi. Nếu gọi `get()` cho từng record trong một vòng lặp, ứng dụng giảm khả năng tận dụng batching và gửi song song. Với workload nhiều record, thường nên dùng async và quản lý callback/giới hạn outstanding request phù hợp.
+The synchronous approach blocks the calling thread until the send finishes or fails. Calling `get()` for every record in a loop reduces the application's ability to leverage batching and pipelined sends. For high-volume workloads, asynchronous sending with callbacks and an appropriate cap on outstanding requests is usually preferred.
 
-## 8. Ví dụ hoàn chỉnh: producer Java tối thiểu
+## 8. Complete example: minimal Java producer
 
-Ví dụ dưới đây dùng String key/value, gửi một event vào topic `orders`, nhận callback và đóng producer đúng cách.
+The example below uses String keys/values, sends an event to the `orders` topic, handles the callback, and closes the producer properly.
 
 ~~~java
 import java.util.Properties;
@@ -392,20 +392,20 @@ public class OrderProducer {
                     );
                 });
             } catch (KafkaException exception) {
-                // Lỗi xảy ra ngay khi send() chưa chấp nhận record.
+                // Error occurred immediately when send() did not accept the record.
                 System.err.println(
                     "Cannot enqueue event: " + exception.getMessage()
                 );
             }
 
-            // Chờ các record đã gửi hoàn tất trước khi đóng producer.
+            // Wait for sent records to complete before closing the producer.
             producer.flush();
         }
     }
 }
 ~~~
 
-Để chạy ví dụ, project cần dependency `kafka-clients` tương thích với phiên bản Kafka cluster. Ví dụ Maven, đặt phiên bản trong property quản lý dependency của project:
+To run this example, the project needs a `kafka-clients` dependency compatible with the Kafka cluster version. For Maven, set the version in the project's dependency management property:
 
 ~~~xml
 <dependency>
@@ -415,13 +415,13 @@ public class OrderProducer {
 </dependency>
 ~~~
 
-Trong ứng dụng thực tế, thay `localhost:9092` bằng bootstrap endpoint truy cập được từ môi trường triển khai, đưa cấu hình ra environment/config service và dùng logger thay cho `System.out`.
+In real applications, replace `localhost:9092` with a bootstrap endpoint reachable from the deployment environment, externalize configuration to environment/config services, and use a logger instead of `System.out`.
 
-## 9. Quản lý producer trong ứng dụng Spring
+## 9. Managing producers in Spring applications
 
-Trong Spring Boot, không nên tự tạo một `KafkaProducer` mới trong mỗi lần gọi service. Spring Kafka cung cấp `KafkaTemplate`, thường được cấu hình từ producer factory và quản lý lifecycle phù hợp với ứng dụng.
+In Spring Boot, do not manually create a new `KafkaProducer` on every service call. Spring Kafka provides `KafkaTemplate`, typically configured from a producer factory and lifecycle-managed appropriately for the application.
 
-Ví dụ gửi message bằng `KafkaTemplate`:
+Example sending a message with `KafkaTemplate`:
 
 ~~~java
 @Service
@@ -438,53 +438,53 @@ public class OrderEventPublisher {
         kafkaTemplate.send("orders", orderId, eventJson)
             .whenComplete((result, exception) -> {
                 if (exception != null) {
-                    // Ghi log hoặc chuyển sang xử lý lỗi phù hợp.
+                    // Log or delegate to appropriate error handling.
                     return;
                 }
 
                 RecordMetadata metadata =
                     result.getRecordMetadata();
 
-                // Ghi nhận topic, partition và offset.
+                // Record topic, partition, and offset.
             });
     }
 }
 ~~~
 
-Cấu hình Spring Boot thường nằm trong `spring.kafka.bootstrap-servers` và các thuộc tính producer serializer/acks/idempotence. Cách khai báo cụ thể tùy phiên bản Spring Boot và Spring Kafka. `KafkaTemplate` là abstraction của Spring; không trộn lifecycle của nó với việc tự đóng KafkaProducer do producer factory quản lý.
+Spring Boot configuration typically lives under `spring.kafka.bootstrap-servers` and the producer serializer/acks/idempotence properties. Exact property names depend on the Spring Boot and Spring Kafka versions. `KafkaTemplate` is a Spring abstraction; do not mix its lifecycle with manually closing the underlying KafkaProducer managed by the producer factory.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Không serialize được record | Serializer không tương thích kiểu dữ liệu hoặc schema | Kiểm tra key/value type, serializer và schema |
-| Timeout khi gọi send | Không lấy được metadata, buffer đầy hoặc broker không phản hồi | Kiểm tra bootstrap, advertised listener, buffer và network |
-| Callback nhận lỗi | Broker từ chối, timeout, authorization hoặc ISR không đủ | Đọc exception đầy đủ, kiểm tra ACL, topic, leader và ISR |
-| Producer gửi chậm | Batch nhỏ, linger thấp, nén tốn CPU hoặc broker/network nghẽn | Đo throughput, batch size, compression và latency |
-| Dữ liệu bị trùng sau retry ở tầng ứng dụng | Retry nghiệp vụ không có idempotency key | Dùng event ID và xử lý idempotent |
-| Ứng dụng mất record khi shutdown | Producer bị kết thúc trước khi gửi tồn đọng hoàn tất | Flush/close đúng lifecycle và theo dõi callback |
-| Producer kết nối được bootstrap nhưng gửi thất bại | Broker quảng bá địa chỉ client không truy cập được | Kiểm tra metadata và advertised.listeners |
+| Cannot serialize record | Serializer incompatible with data type or schema | Check key/value types, serializer, and schema |
+| Timeout when calling send | Cannot fetch metadata, buffer full, or broker unresponsive | Check bootstrap servers, advertised listeners, buffer, and network |
+| Callback receives error | Broker rejection, timeout, authorization failure, or insufficient ISR | Read full exception; check ACLs, topic, leader, and ISR |
+| Slow producer throughput | Small batches, low linger, CPU-heavy compression, or broker/network bottleneck | Measure throughput, batch size, compression, and latency |
+| Duplicate data after application-level retries | Business retries without an idempotency key | Use an event ID and idempotent processing |
+| Records lost during shutdown | Producer terminated before pending sends finished | Flush/close in proper lifecycle order and monitor callbacks |
+| Producer connects to bootstrap but send fails | Broker advertises an unreachable client address | Check metadata and `advertised.listeners` |
 
-Một số lưu ý vận hành:
+Operational notes:
 
-- Theo dõi tỷ lệ record gửi thành công/thất bại, request latency, retry rate và buffer availability.
-- Dùng `client.id` riêng cho từng service hoặc nhóm producer để dễ truy vết.
-- Không log toàn bộ payload nếu event có dữ liệu nhạy cảm.
-- Đặt timeout theo SLA và thời gian outage mà ứng dụng có thể chịu.
-- Khi shutdown, ngừng nhận công việc mới trước, sau đó flush/close producer và chờ hoàn tất trong giới hạn thời gian của nền tảng.
+- Monitor send success/failure rates, request latency, retry rate, and buffer availability.
+- Use a distinct `client.id` per service or producer group for easier tracing.
+- Do not log full payloads if events contain sensitive data.
+- Set timeouts according to your SLA and the outage duration the application can tolerate.
+- On shutdown, stop accepting new work first, then flush/close the producer and wait for completion within the platform's grace period.
 
-## 11. Checklist trước khi dùng KafkaProducer
+## 11. Pre-use checklist for KafkaProducer
 
-- [ ] Producer được tạo một lần và tái sử dụng, không tạo theo từng record.
-- [ ] `bootstrap.servers` truy cập được từ môi trường ứng dụng.
-- [ ] Key/value serializer khớp kiểu dữ liệu và hợp đồng event.
-- [ ] Key được chọn đúng phạm vi cần giữ thứ tự.
-- [ ] `acks`, idempotence và min ISR phù hợp với yêu cầu độ bền.
-- [ ] Có xử lý cả lỗi đồng bộ khi gọi `send()` và lỗi trong callback/Future.
-- [ ] Callback không thực hiện công việc blocking hoặc quá nặng.
-- [ ] Batch, linger, buffer và compression được điều chỉnh dựa trên số liệu.
-- [ ] Không flush sau từng record nếu không có lý do nghiệp vụ.
-- [ ] Producer được flush/close trong lifecycle shutdown.
-- [ ] Có metric và log đủ để theo dõi lỗi, latency và retry.
+- [ ] Producer is created once and reused, not created per record.
+- [ ] `bootstrap.servers` is reachable from the application environment.
+- [ ] Key/value serializers match the data types and event contract.
+- [ ] Key is chosen for the exact scope requiring ordering.
+- [ ] `acks`, idempotence, and min ISR match durability requirements.
+- [ ] Both synchronous `send()` errors and callback/Future errors are handled.
+- [ ] Callbacks do not perform blocking or overly heavy work.
+- [ ] Batch size, linger, buffer, and compression are tuned based on metrics.
+- [ ] `flush()` is not called after every record without a business reason.
+- [ ] Producer is flushed/closed during lifecycle shutdown.
+- [ ] Metrics and logs are sufficient to track errors, latency, and retries.
 
-KafkaProducer là một thành phần có trạng thái và tài nguyên nền, được thiết kế để tái sử dụng và gửi bất đồng bộ. Một cấu hình khởi đầu tốt cần xác định đúng broker, serializer, acknowledgement và idempotence; sau đó mới điều chỉnh batching, nén và buffer theo workload thực tế. Việc xử lý callback/Future và đóng producer đúng thời điểm quan trọng không kém lời gọi `send()` để bảo đảm ứng dụng biết record đã được giao hay chưa.
+KafkaProducer is a stateful component with background resources, designed for reuse and asynchronous sending. A solid initial configuration specifies the right brokers, serializers, acknowledgement level, and idempotence; only then should batching, compression, and buffer settings be tuned against real workloads. Proper callback/Future handling and timely producer shutdown are just as critical as the `send()` call itself to ensure the application knows whether records were delivered.

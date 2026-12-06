@@ -1,47 +1,47 @@
-# Tên role chứng thư và auth mount tùy chỉnh trong Spring Vault
+# Certificate Role Names and Custom Auth Mounts in Spring Vault
 
-## 1. Bối cảnh: vì sao phải chỉ rõ role và mount?
+## 1. Context: Why Must You Specify Both the Role and the Mount?
 
-Trong module **SPRING_VAULT**, ứng dụng Java dùng `VaultTemplate` để truy cập HashiCorp Vault: đọc KV secrets, gọi Transit encryption, xin chứng thư qua PKI và thực hiện các API khác dựa trên Vault policy. Ở chương **Chứng thư và tài khoản**, một phương thức xác thực quan trọng là **TLS client certificate authentication** (thường gọi là `cert` auth).
+In the **SPRING_VAULT** module, Java applications use `VaultTemplate` to access HashiCorp Vault: reading KV secrets, invoking Transit encryption, requesting certificates via PKI, and calling other APIs based on Vault policies. In the **Certificates and Accounts** chapter, an important authentication method is **TLS client certificate authentication** (commonly called `cert` auth).
 
-Giả sử ứng dụng `orders-service` có chứng thư X.509 riêng, muốn đăng nhập Vault và nhận token với quyền chỉ đọc `secret/data/orders`. Tổ chức có nhiều môi trường và chọn mount xác thực `cert-apps` thay vì mount mặc định `cert`. Khi đó có ba cái tên phải thống nhất:
+Suppose the `orders-service` application has its own X.509 certificate and wants to log in to Vault to obtain a token with read-only access to `secret/data/orders`. The organization operates multiple environments and chooses the authentication mount `cert-apps` instead of the default `cert` mount. Three names must then align:
 
-- **Loại auth method**: `cert`, chỉ định plugin xác thực bằng client certificate.
-- **Auth mount path**: `cert-apps`, đường dẫn thực tế của một instance auth method trong Vault.
-- **Tên certificate role**: `orders-service`, bản ghi trusted certificate/CA và chính sách token thuộc **đúng mount đó**.
+- **Auth method type**: `cert`, specifying the plugin that authenticates via client certificates.
+- **Auth mount path**: `cert-apps`, the actual path of an auth method instance in Vault.
+- **Certificate role name**: `orders-service`, the trusted certificate/CA entry and token policy belonging to **that exact mount**.
 
-Yêu cầu đăng nhập nằm tại `POST /v1/auth/cert-apps/login`, kèm certificate trong phiên TLS và có thể gửi tên role `orders-service` trong JSON body. Kết quả đăng nhập là **Vault token**, dùng cho những lần gọi `VaultTemplate` sau đó.
+The login request goes to `POST /v1/auth/cert-apps/login`, carrying the certificate in the TLS session and optionally sending the role name `orders-service` in the JSON body. The login outcome is a **Vault token**, used for subsequent `VaultTemplate` calls.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-1. Phân biệt **certificate auth role**, **auth mount**, **Vault policy**, **PKI issuance role** và **chứng thư X.509**.
-2. Đăng ký role dưới custom auth mount và gọi đúng endpoint đăng nhập.
-3. Cấu hình `ClientCertificateAuthentication` của Spring Vault với `.path(...)` và `.role(...)`, đồng thời cấu hình key store/trust store.
-4. Phân biệt lỗi TLS, role mismatch, mount sai, token thiếu policy và chứng thư hết hạn/bị thu hồi.
-5. Kiểm thử cấu hình với quyền tối thiểu, không làm lộ private key, certificate bundle hoặc Vault token.
+1. Distinguish **certificate auth role**, **auth mount**, **Vault policy**, **PKI issuance role**, and **X.509 certificate**.
+2. Register a role under a custom auth mount and call the correct login endpoint.
+3. Configure Spring Vault's `ClientCertificateAuthentication` with `.path(...)` and `.role(...)`, along with key store/trust store setup.
+4. Distinguish TLS errors, role mismatches, wrong mounts, tokens missing policies, and expired/revoked certificates.
+5. Test configurations with least privilege, without exposing private keys, certificate bundles, or Vault tokens.
 
-**Lưu ý phạm vi:** bài tập trung vào **certificate auth method** và việc đặt tên role/mount. PKI secrets engine được giải thích để tránh nhầm với quá trình phát hành chứng thư; nó không tự thay thế bước xác thực của workload.
+**Scope note:** this lesson focuses on the **certificate auth method** and role/mount naming. The PKI secrets engine is explained so it is not confused with the certificate issuance process; it does not replace workload authentication.
 
-## 2. Các thuật ngữ dễ nhầm
+## 2. Commonly Confused Terms
 
-| Khái niệm | Ví dụ | Thuộc đâu? | Chức năng |
+| Concept | Example | Where Does It Live? | Purpose |
 | --- | --- | --- | --- |
-| Auth method type | `cert` | Hệ thống Vault | Loại plugin kiểm tra TLS client certificate |
-| Auth mount path | `cert-apps` | Mount xác thực cụ thể | Tiền tố endpoint `auth/cert-apps/...` |
-| Certificate auth role | `orders-service` | `auth/cert-apps/certs/orders-service` | Chứng thư/CA tin cậy, điều kiện match và policy cho token được cấp |
-| Vault ACL policy | `orders-kv-read` | Policy store Vault | Cho phép hành động trên path như `secret/data/orders` |
-| Certificate/CA | Client certificate, private key, issuer CA | TLS/X.509 | Chứng minh quyền sở hữu khóa riêng và chuỗi tin cậy |
-| PKI secrets engine mount | `pki-workloads` | Secrets engine | Phát hành/ký/thu hồi chứng thư qua `pki-workloads/...` |
-| PKI issuance role | `orders-client` | `pki-workloads/roles/orders-client` | Quy định CN/SAN, TTL, key usages của chứng thư được phát hành |
+| Auth method type | `cert` | Vault system | Plugin type that verifies TLS client certificates |
+| Auth mount path | `cert-apps` | Specific authentication mount | Endpoint prefix `auth/cert-apps/...` |
+| Certificate auth role | `orders-service` | `auth/cert-apps/certs/orders-service` | Trusted cert/CA, matching constraints, and policies for issued tokens |
+| Vault ACL policy | `orders-kv-read` | Vault policy store | Permits actions on paths such as `secret/data/orders` |
+| Certificate/CA | Client certificate, private key, issuer CA | TLS/X.509 | Proves possession of the private key and trust chain |
+| PKI secrets engine mount | `pki-workloads` | Secrets engine | Issues/signs/revokes certificates via `pki-workloads/...` |
+| PKI issuance role | `orders-client` | `pki-workloads/roles/orders-client` | Defines CN/SAN, TTL, and key usages of issued certificates |
 
-Hai role **hoàn toàn khác chức năng**:
+The two roles serve **completely different functions**:
 
-- `auth/cert-apps/certs/orders-service`: quyết định một **client certificate đã được trình bày** có được **đăng nhập Vault** và nhận token hay không.
-- `pki-workloads/roles/orders-client`: quyết định một **request cấp hoặc ký chứng thư** có thỏa chính sách cấp phát PKI hay không.
+- `auth/cert-apps/certs/orders-service`: decides whether a **presented client certificate** is allowed to **log in to Vault** and receive a token.
+- `pki-workloads/roles/orders-client`: decides whether a **certificate issuance or signing request** satisfies PKI issuance policies.
 
-Cùng từ "role" xuất hiện ở nhiều auth methods (AppRole, Kubernetes, JWT, Azure, AWS...), nhưng **không thể** lấy tên role của một backend đem dùng ở backend khác nếu chưa cấu hình tương ứng.
+The same word "role" appears across many auth methods (AppRole, Kubernetes, JWT, Azure, AWS...), but you **cannot** take a role name from one backend and use it on another without configuring it there.
 
-### Ví dụ đầy đủ về định danh
+### Complete Identifier Example
 
 ```text
 Auth method type          = cert
@@ -58,85 +58,85 @@ KV v2 mount               = secret
 KV read URL               = /v1/secret/data/orders
 ```
 
-**Custom mount không thay đổi loại plugin**: `vault auth enable -path=cert-apps cert` tạo một mount **type `cert`**, có tên đường dẫn **`cert-apps`**. Nó không tạo auth method mới có type `cert-apps`.
+**Custom mounts do not change the plugin type**: `vault auth enable -path=cert-apps cert` creates a mount of **type `cert`** at path **`cert-apps`**. It does not create a new auth method of type `cert-apps`.
 
-## 3. Luồng xác thực và đường đi của chứng thư
+## 3. Authentication Flow and Certificate Path
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Java as orders-service
-    participant TLS as TLS listener của Vault
-    participant Cert as Vault cert auth tại cert-apps
+    participant TLS as Vault TLS listener
+    participant Cert as Vault cert auth at cert-apps
     participant Token as SessionManager
     participant KV as Vault KV v2
 
-    Java->>TLS: Kết nối HTTPS, trình client certificate
-    TLS->>TLS: TLS negotiation và xác minh theo cấu hình
+    Java->>TLS: Connect over HTTPS, present client certificate
+    TLS->>TLS: TLS negotiation and verification per configuration
     Java->>Cert: POST /v1/auth/cert-apps/login {"name":"orders-service"}
-    Cert->>Cert: Kiểm tra certificate/CA, role và constraints
+    Cert->>Cert: Check certificate/CA, role, and constraints
     Cert-->>Token: Vault client token + policies + TTL
-    Token-->>Java: Cung cấp Vault token
+    Token-->>Java: Provide Vault token
     Java->>KV: GET /v1/secret/data/orders + X-Vault-Token
-    KV-->>Java: Secret hoặc lỗi ACL
-    opt Token cần gia hạn/đăng nhập lại
-        Token->>Cert: Renew Vault token hoặc login lại tùy vòng đời
+    KV-->>Java: Secret or ACL error
+    opt Token needs renewal/re-login
+        Token->>Cert: Renew Vault token or re-login depending on lifecycle
     end
 ```
 
-Có **hai lớp kiểm tra độc lập**:
+There are **two independent verification layers**:
 
-1. **TLS/X.509 và cert auth**: server có tin cậy và nhận được client certificate? Cert auth role có chấp nhận chứng thư đó, các constraint như SAN/EKU/CRL/OCSP có đạt không?
-2. **Vault ACL**: Vault token vừa được cấp có policy phù hợp để đọc `secret/data/orders`, dùng Transit hoặc xin chứng thư PKI không?
+1. **TLS/X.509 and cert auth**: Does the server trust and receive the client certificate? Does the cert auth role accept that certificate, and do constraints such as SAN/EKU/CRL/OCSP pass?
+2. **Vault ACL**: Does the newly issued Vault token have a suitable policy to read `secret/data/orders`, use Transit, or request a PKI certificate?
 
-Trình client certificate khi thiết lập TLS không có nghĩa client đã được cấp Vault token. Bước `auth/cert-apps/login` mới phát hành token Vault. Đối với các request Vault sau đó, cấu hình HTTP client vẫn có thể tiếp tục trình client certificate ở lớp TLS; tại tầng Vault API, quyền truy cập được đánh giá theo Vault token.
+Presenting a client certificate during TLS setup does not mean the client has already been granted a Vault token. The `auth/cert-apps/login` step is what issues the Vault token. For subsequent Vault requests, the HTTP client configuration may continue presenting the client certificate at the TLS layer; at the Vault API layer, access is evaluated by the Vault token.
 
-## 4. Đặt tên auth mount tùy chỉnh trong Vault
+## 4. Naming Custom Auth Mounts in Vault
 
-### 4.1. Mount mặc định và mount tùy chỉnh
+### 4.1. Default Mount and Custom Mount
 
-Nếu operator chạy:
+If an operator runs:
 
 ```bash
 vault auth enable cert
 ```
 
-Auth method được mount tại `auth/cert/`. Để cô lập phạm vi của ứng dụng hoặc môi trường:
+The auth method is mounted at `auth/cert/`. To isolate application or environment scopes:
 
 ```bash
-# Chạy bởi operator có quyền quản trị auth method.
+# Run by an operator with auth method admin permissions.
 vault auth enable -path=cert-apps cert
 
-# Kiểm tra mount type và path thực tế.
+# Verify the actual mount type and path.
 vault auth list
 ```
 
-Khi đã tồn tại mount `cert-apps/`, các đường dẫn sau mới có ý nghĩa:
+Once the `cert-apps/` mount exists, the following paths are valid:
 
-| Thao tác | Đường dẫn API tại mount `cert-apps` |
+| Operation | API Path at Mount `cert-apps` |
 | --- | --- |
-| Đăng ký CA/leaf certificate và role | `POST /v1/auth/cert-apps/certs/orders-service` |
-| Đọc lại role | `GET /v1/auth/cert-apps/certs/orders-service` |
-| Liệt kê certificate roles | `LIST /v1/auth/cert-apps/certs` |
-| Đăng nhập bằng client certificate | `POST /v1/auth/cert-apps/login` |
+| Register CA/leaf certificate and role | `POST /v1/auth/cert-apps/certs/orders-service` |
+| Read back role | `GET /v1/auth/cert-apps/certs/orders-service` |
+| List certificate roles | `LIST /v1/auth/cert-apps/certs` |
+| Log in with client certificate | `POST /v1/auth/cert-apps/login` |
 
-Trong Vault, cùng type `cert` có thể được mount nhiều lần (ví dụ `cert-apps`, `cert-ops`). Các mount có cấu hình trusted CA, role và policy riêng. Một role tên `orders-service` trong `cert-apps` không mặc nhiên tồn tại trong `cert-ops`.
+In Vault, the same `cert` type can be mounted multiple times (for example, `cert-apps`, `cert-ops`). Each mount has its own trusted CAs, roles, and policies. A role named `orders-service` in `cert-apps` does not automatically exist in `cert-ops`.
 
-**Không** tạo đường dẫn bằng cách lặp tiền tố: nếu path là `cert-apps` thì request đến `auth/cert-apps/login`, không phải `auth/auth/cert-apps/login` hoặc `auth/cert-apps/certs/orders-service/login`.
+**Do not** construct paths by duplicating prefixes: if the path is `cert-apps`, requests go to `auth/cert-apps/login`, not `auth/auth/cert-apps/login` or `auth/cert-apps/certs/orders-service/login`.
 
-### 4.2. Những quy tắc đặt tên hữu ích
+### 4.2. Helpful Naming Conventions
 
-- Đặt mount theo **nhóm quản lý và phạm vi xác thực**, chẳng hạn `cert-apps`, `cert-partners` hoặc `cert-admins`. Tránh tên quá chung khi Vault có nhiều nhóm workload.
-- Đặt role theo workload và tập certificate được tin cậy, như `orders-service` hoặc `billing-client`. Tên role cert thường được chuẩn hóa thành chữ thường; nên dùng chữ thường/kebab-case nhất quán.
-- Viết rõ mount trong tài liệu vận hành, secret deployment, Helm values, Spring config, alert và runbook; thay mount path là **thay endpoint**.
-- Chỉ tạo mount mới khi có lý do quản trị (tách trust anchors, revocation policy, ownership, auth role rules); không tạo một mount cho mỗi pod vì sẽ tăng chi phí quản lý.
-- Với Vault Enterprise namespaces, path được giải quyết trong **đúng namespace**; dùng namespace và auth path đúng bên server/client, không giả định mọi môi trường cùng namespace.
+- Name mounts by **management group and authentication scope**, such as `cert-apps`, `cert-partners`, or `cert-admins`. Avoid overly generic names when Vault serves many workload groups.
+- Name roles after the workload and trusted certificate set, such as `orders-service` or `billing-client`. Cert role names are often normalized to lowercase; use consistent lowercase/kebab-case.
+- Document the mount explicitly in operations docs, secret deployments, Helm values, Spring configs, alerts, and runbooks; changing a mount path means **changing an endpoint**.
+- Only create a new mount when there is an administrative reason (separating trust anchors, revocation policies, ownership, or auth role rules); do not create a mount per pod as that increases operational overhead.
+- With Vault Enterprise namespaces, paths are resolved within the **exact namespace**; configure matching namespace and auth paths on server and client, without assuming every environment shares the same namespace.
 
-## 5. Cấu hình certificate role dưới mount đó
+## 5. Configuring a Certificate Role Under That Mount
 
-### 5.1. Policy mẫu cho workload
+### 5.1. Sample Policy for the Workload
 
-Giả sử mount `secret` là **KV v2**, ứng dụng `orders-service` chỉ cần đọc key `orders`:
+Suppose the `secret` mount is **KV v2** and the `orders-service` application only needs to read the `orders` key:
 
 ```hcl
 # orders-kv-read.hcl
@@ -145,21 +145,21 @@ path "secret/data/orders" {
 }
 ```
 
-Operator cài policy vào Vault:
+An operator writes the policy into Vault:
 
 ```bash
 vault policy write orders-kv-read orders-kv-read.hcl
 ```
 
-Role xác thực chỉ **gắn tên policy**; quyền thực tế được Vault kiểm tra khi từng API path được truy cập. Nếu sau này dịch vụ gọi `transit/encrypt/orders` hay `pki-workloads/issue/orders-client`, phải có policy với capabilities phù hợp riêng cho path đó.
+The auth role only **attaches policy names**; actual permissions are checked by Vault when each API path is accessed. If the service later calls `transit/encrypt/orders` or `pki-workloads/issue/orders-client`, it must have a policy with appropriate capabilities specifically for that path.
 
-### 5.2. Đăng ký trusted certificate hoặc CA
+### 5.2. Registering a Trusted Certificate or CA
 
-Role `orders-service` nằm dưới `auth/cert-apps/certs/orders-service`. Ví dụ role tin cậy một CA chuyên cấp certificate cho workload `orders-service`:
+The `orders-service` role lives under `auth/cert-apps/certs/orders-service`. Example role trusting a dedicated CA that issues certificates for the `orders-service` workload:
 
 ```bash
-# client-issuing-ca.pem là CA xác thực chứng thư phía CLIENT.
-# Nó không phải private key và không phải CA dùng để kiểm tra Vault server TLS.
+# client-issuing-ca.pem is the CA that verifies CLIENT certificates.
+# It is not a private key and not the CA used to verify Vault server TLS.
 vault write auth/cert-apps/certs/orders-service \
   certificate=@client-issuing-ca.pem \
   allowed_dns_sans="orders.internal.example" \
@@ -168,60 +168,60 @@ vault write auth/cert-apps/certs/orders-service \
   token_max_ttl="4h"
 ```
 
-**Giả định của ví dụ:** certificate thực được trình cho Vault có DNS SAN `orders.internal.example` và được CA trên ký hợp lệ; client certificate dùng cho TLS client authentication (Extended Key Usage `ClientAuth` hoặc `Any`) và chưa hết hạn/bị thu hồi.
+**Example assumptions:** the actual certificate presented to Vault has DNS SAN `orders.internal.example` and is validly signed by the CA above; the client certificate is intended for TLS client authentication (Extended Key Usage `ClientAuth` or `Any`) and is neither expired nor revoked.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `certificate` | PEM certificate của trusted CA hoặc certificate cụ thể dùng để match client |
-| `allowed_dns_sans` | Ràng buộc DNS SAN hợp lệ, giảm nguy cơ các certificate khác cùng CA đăng nhập vào role |
-| `allowed_common_names` | Tùy chọn ràng buộc Common Name; nên ưu tiên SAN thích hợp cho nhận dạng DNS |
-| `required_extensions` | Có thể ràng buộc extension OID phục vụ thiết kế identity chuyên biệt |
-| `token_policies` | Danh sách policy cấp cho Vault token khi role match |
-| `token_ttl` và `token_max_ttl` | Giới hạn thời gian token theo auth role, còn chịu giới hạn Vault/mount hệ thống |
+| `certificate` | PEM certificate of the trusted CA or specific certificate used to match clients |
+| `allowed_dns_sans` | Constrains valid DNS SANs, reducing the risk of other certs from the same CA logging into this role |
+| `allowed_common_names` | Optional Common Name constraint; prefer appropriate SANs for DNS identification |
+| `required_extensions` | Can constrain extension OIDs for specialized identity designs |
+| `token_policies` | List of policies assigned to Vault tokens when the role matches |
+| `token_ttl` and `token_max_ttl` | Token lifetime limits at the auth role level, still bounded by Vault/system mount limits |
 
-Nếu chỉ tin cậy CA mà không hạn chế CN/SAN/extension, một certificate khác cùng CA có thể match role. Khi các chứng thư cùng được cấp bởi một CA dùng chung, hãy thiết kế thêm constraint hoặc tách CA/mount theo mức độ tin cậy. Không đặt `allowed_dns_sans=*` hay policy wildcard cho môi trường thật chỉ để tránh lỗi đăng nhập.
+If you only trust a CA without constraining CN/SAN/extensions, another certificate issued by the same CA can match the role. When certificates share a common CA, design additional constraints or separate CAs/mounts by trust boundary. Never set `allowed_dns_sans=*` or wildcard policies in real environments just to bypass login errors.
 
-**Xác minh sau ghi:**
+**Verify after writing:**
 
 ```bash
 vault read auth/cert-apps/certs/orders-service
 vault list auth/cert-apps/certs
 ```
 
-Đọc lại để xác nhận chứng thư/CA, allowed SAN, policy và TTL đúng dự định; đừng chỉ tin rằng lệnh `vault write` trả exit code 0 là toàn bộ cấu hình phù hợp.
+Read back the configuration to confirm the certificate/CA, allowed SANs, policies, and TTL match your intent; do not assume a `vault write` exit code of 0 means the configuration is semantically right.
 
-### 5.3. Certificate của client, trust store và certificate của Vault server
+### 5.3. Client Certificate, Trust Store, and Vault Server Certificate
 
-Ba loại tài liệu TLS thường bị nhầm:
+Three TLS artifacts are frequently confused:
 
-| Thành phần | Ai giữ? | Vai trò |
+| Artifact | Who Holds It? | Role |
 | --- | --- | --- |
-| **Client certificate + private key** | Ứng dụng Java, trong keystore hoặc secret mount an toàn | Java chứng minh mình sở hữu private key tương ứng với certificate trình trong TLS |
-| **Trusted client CA/certificate** | Vault cert auth role (hoặc cấu hình TLS listener liên quan) | Vault xác minh client certificate khi thực hiện cert authentication |
-| **Vault server CA certificate** | Java truststore | Java xác minh endpoint HTTPS của Vault, ngăn giả mạo server |
+| **Client certificate + private key** | Java application, in a keystore or secure secret mount | Java proves it possesses the private key matching the certificate presented in TLS |
+| **Trusted client CA/certificate** | Vault cert auth role (or relevant TLS listener configuration) | Vault verifies the client certificate when performing cert authentication |
+| **Vault server CA certificate** | Java truststore | Java verifies Vault's HTTPS endpoint, preventing server spoofing |
 
-Keystore phải chứa **private key** và chuỗi chứng thư cần thiết; một file `.crt` thuần không đủ để Java thực hiện client-auth TLS. Không gửi private key lên `auth/cert-apps/certs/orders-service`: role tin cậy certificate/CA công khai chứ không lưu private key của ứng dụng.
+The keystore must contain the **private key** and required certificate chain; a plain `.crt` file is not enough for Java to perform client-auth TLS. Never upload a private key to `auth/cert-apps/certs/orders-service`: the role trusts a public certificate/CA and does not store the application's private key.
 
-Vault listener phải hỗ trợ HTTPS và client certificates (ví dụ `tls_disable=false` và `tls_disable_client_certs=false`). Cấu hình `tls_require_and_verify_client_cert` hoặc reverse proxy phải được thiết kế theo mức độ bắt buộc mTLS cho các loại request đến listener.
+The Vault listener must support HTTPS and client certificates (for example `tls_disable=false` and `tls_disable_client_certs=false`). Settings like `tls_require_and_verify_client_cert` or reverse proxy forwarding must be designed around how strictly mTLS is enforced across request types hitting the listener.
 
-### 5.4. Kiểm tra chứng thư bằng OpenSSL (không xuất private key)
+### 5.4. Inspecting Certificates with OpenSSL (Without Printing Private Keys)
 
 ```bash
-# Xác minh thời hạn, Subject, SAN, EKU của client certificate:
+# Verify validity dates, Subject, SAN, and EKU of the client certificate:
 openssl x509 -in orders-client.pem -noout \
   -subject -issuer -dates -ext subjectAltName -ext extendedKeyUsage
 
-# Kiểm tra certificate được CA tin cậy ký:
+# Check that the certificate is signed by the trusted CA:
 openssl verify -CAfile client-issuing-ca.pem orders-client.pem
 ```
 
-`openssl verify` là bước kiểm tra chuỗi và chữ ký; nó **không thay thế** role constraint, revocation hay quy tắc policy của Vault. Với nhiều intermediate CAs, cần kiểm tra đủ chain thực tế và cấu hình phù hợp trên Vault.
+`openssl verify` validates the signature and chain; it **does not replace** Vault's role constraints, revocation checks, or policy rules. With multiple intermediate CAs, verify the full real-world chain and configure Vault accordingly.
 
-## 6. Đăng nhập với tên role rõ ràng
+## 6. Logging In with an Explicit Role Name
 
-### 6.1. CLI với custom auth mount
+### 6.1. CLI with a Custom Auth Mount
 
-Ví dụ workload có certificate thử nghiệm `orders-client.pem` và private key `orders-client.key`:
+Example where the workload has test certificate `orders-client.pem` and private key `orders-client.key`:
 
 ```bash
 vault login \
@@ -234,16 +234,16 @@ vault login \
   name=orders-service
 ```
 
-Cần hiểu từng tham số:
+Understand each parameter:
 
-- `-method=cert`: loại phương thức xác thực.
-- `-path=cert-apps`: mount của phương thức trong Vault.
-- `name=orders-service`: **tên certificate role**, không phải CN bắt buộc của X.509; role vẫn phải match certificate thực.
-- `-ca-cert=vault-server-ca.pem`: CA để **client xác minh server Vault**.
-- `-client-cert` và `-client-key`: chứng thư và khóa riêng dùng trong phiên TLS.
-- `-no-print` tránh CLI in token; token helper theo cấu hình có thể vẫn lưu token sau login, vì vậy dùng máy thử nghiệm được kiểm soát và cleanup sau thực hành.
+- `-method=cert`: authentication method type.
+- `-path=cert-apps`: mount of that method in Vault.
+- `name=orders-service`: **certificate role name**, not necessarily the X.509 CN; the role must still match the actual certificate.
+- `-ca-cert=vault-server-ca.pem`: CA for the **client to verify the Vault server**.
+- `-client-cert` and `-client-key`: certificate and private key used in the TLS session.
+- `-no-print` prevents the CLI from printing the token; a configured token helper may still save the token after login, so use a controlled test machine and clean up afterward.
 
-Để xác nhận login endpoint chính xác và chỉ xem metadata phi nhạy cảm:
+To confirm the exact login endpoint and inspect only non-sensitive metadata:
 
 ```bash
 curl --silent --show-error --fail \
@@ -257,27 +257,27 @@ curl --silent --show-error --fail \
   | jq '{policies: .auth.policies, ttl: .auth.lease_duration, renewable: .auth.renewable}'
 ```
 
-Ví dụ không xuất `.auth.client_token`. Khi thực hành, các công cụ proxy/trace và HTTP debug cũng cần tránh ghi response chứa token.
+The example avoids printing `.auth.client_token`. During practice, proxies/tracers and HTTP debugging tools must also avoid recording responses containing tokens.
 
-### 6.2. Nếu bỏ tên role thì sao?
+### 6.2. What Happens If You Omit the Role Name?
 
-Vault cert auth có thể đăng nhập **không** gửi `name`. Khi đó method thử tìm role phù hợp trong các cấu hình certificate tin cậy của **mount đang được gọi**. Cách này có thể hữu ích khi vai trò và certificate đơn giản, nhưng **không nên dựa vào việc Vault chọn đúng role mong muốn** nếu nhiều role có CA/certificate chồng lấn và policy khác nhau.
+Vault cert auth can log in **without** sending `name`. In that case, the method tries to find a matching role among the trusted certificate configurations of the **invoked mount**. This can work when roles and certificates are simple, but **you should not rely on Vault picking the intended role** if multiple roles have overlapping CAs/certificates and different policies.
 
-Chỉ rõ `name=orders-service` giúp request xác thực được đánh giá dưới một role đã chọn, giảm tình huống khó debug. Tuy nhiên, tên role **không thay thế** việc trình certificate hợp lệ; kẻ tấn công biết role name nhưng không có private key/certificate được tin cậy vẫn không thể đăng nhập thành công.
+Specifying `name=orders-service` ensures the authentication request is evaluated under one chosen role, avoiding hard-to-debug behavior. However, a role name **does not replace** presenting a valid certificate; an attacker who knows the role name without possessing the trusted private key/certificate still cannot log in.
 
-## 7. Cấu hình Spring Vault core với role và auth mount tùy chỉnh
+## 7. Configuring Spring Vault Core with a Custom Role and Auth Mount
 
 ### 7.1. `ClientCertificateAuthenticationOptions`
 
-Spring Vault cung cấp:
+Spring Vault provides:
 
-- `ClientCertificateAuthentication`: thực hiện login bằng TLS client certificate và trả Vault token.
-- `ClientCertificateAuthenticationOptions.builder().path(...)`: chọn auth mount.
-- `ClientCertificateAuthenticationOptions.builder().role(...)`: chọn certificate role; role là **tùy chọn**, nhưng nên chỉ rõ ở workload sản xuất.
-- `SslConfiguration`: cung cấp keystore/truststore cho HTTP client thực hiện TLS.
-- `SessionManager`: quản lý Vault token sau login để `VaultTemplate` tái sử dụng.
+- `ClientCertificateAuthentication`: performs login using a TLS client certificate and returns a Vault token.
+- `ClientCertificateAuthenticationOptions.builder().path(...)`: selects the auth mount.
+- `ClientCertificateAuthenticationOptions.builder().role(...)`: selects the certificate role; `role` is **optional**, but should be explicitly set for production workloads.
+- `SslConfiguration`: supplies the keystore/truststore to the HTTP client performing TLS.
+- `SessionManager`: manages the Vault token after login so `VaultTemplate` can reuse it.
 
-Hai dòng quyết định đúng bài học:
+Two lines capture the core of this lesson:
 
 ```java
 ClientCertificateAuthenticationOptions options =
@@ -287,11 +287,11 @@ ClientCertificateAuthenticationOptions options =
         .build();
 ```
 
-Đường dẫn truyền vào `path(...)` là **tên mount `cert-apps`**, không phải `auth/cert-apps` và không kèm `/login`. Không truyền đường dẫn role `auth/cert-apps/certs/orders-service` vào `path(...)`.
+The path passed to `path(...)` is the **mount name `cert-apps`**, not `auth/cert-apps` and without `/login`. Do not pass the role path `auth/cert-apps/certs/orders-service` into `path(...)`.
 
-### 7.2. Ví dụ JavaConfig tự chứa
+### 7.2. Self-Contained JavaConfig Example
 
-Ví dụ sau dùng API **Spring Vault 4.1.x** (constructor nhận `VaultClient`). Ứng dụng có hai file JKS trên filesystem riêng, và mật khẩu do hệ thống cấp an toàn qua biến môi trường. Khi dùng Spring Vault phiên bản cũ, kiểm tra constructor tương ứng (`RestOperations`/`RestClient`) trong Javadoc đúng version của dự án.
+The following example uses **Spring Vault 4.1.x** APIs (constructor taking `VaultClient`). The application has two JKS files on a dedicated filesystem, and passwords are provided securely via environment variables. When using older Spring Vault versions, check the corresponding constructor (`RestOperations`/`RestClient`) in the Javadoc for your project's exact version.
 
 ```java
 import java.net.URI;
@@ -316,8 +316,8 @@ public class OrdersVaultConfiguration extends AbstractVaultConfiguration {
 
     @Override
     public SslConfiguration sslConfiguration() {
-        // client.jks: private key + certificate chain của orders-service
-        // vault-truststore.jks: CA kiểm tra server Vault
+        // client.jks: private key + certificate chain of orders-service
+        // vault-truststore.jks: CA for verifying the Vault server
         return SslConfiguration.create(
             new FileSystemResource("/run/secrets/vault/client.jks"),
             requiredEnv("VAULT_KEYSTORE_PASSWORD").toCharArray(),
@@ -334,7 +334,7 @@ public class OrdersVaultConfiguration extends AbstractVaultConfiguration {
                 .role("orders-service")
                 .build();
 
-        // Spring Vault 4.1+: dùng VaultClient
+        // Spring Vault 4.1+: uses VaultClient
         return new ClientCertificateAuthentication(options, vaultClient());
     }
 
@@ -348,19 +348,19 @@ public class OrdersVaultConfiguration extends AbstractVaultConfiguration {
 }
 ```
 
-**Điều kiện để ví dụ hoạt động:**
+**Conditions for the example to work:**
 
-1. File JKS tồn tại và JVM có quyền đọc; key entry khớp certificate thật và password đúng. Nếu private key có password/alias riêng, cấu hình `KeyConfiguration` phù hợp.
-2. Spring Vault HTTP client thực sự áp dụng `SslConfiguration`. Với các bản hướng dẫn dùng `Apache Http Components` cho SSL tùy chỉnh, thêm HTTP client dependency đúng version tương thích/BOM (ví dụ Apache HttpClient 5 cho Spring Vault 4.x). Không chỉ cấu hình keystore rồi giả định mọi client backend đều dùng nó.
-3. Server Vault dùng TLS certificate khớp hostname `vault.example.internal` và được tin cậy bởi `vault-truststore.jks`.
-4. Vault có auth mount `cert-apps` và certificate role `orders-service`, certificate khớp constraints.
-5. Auth role cấp policy phù hợp cho các API mà `VaultTemplate` thực sự gọi.
+1. The JKS files exist and the JVM has read permissions; the key entry matches the real certificate and the password is correct. If the private key has a separate password/alias, configure `KeyConfiguration` appropriately.
+2. The Spring Vault HTTP client actually applies `SslConfiguration`. For setups using `Apache Http Components` for custom SSL, include the compatible HTTP client dependency/BOM version (e.g. Apache HttpClient 5 for Spring Vault 4.x). Do not simply configure a keystore and assume every client backend uses it.
+3. The Vault server uses a TLS certificate matching hostname `vault.example.internal` and is trusted by `vault-truststore.jks`.
+4. Vault has auth mount `cert-apps` and certificate role `orders-service`, and the certificate matches its constraints.
+5. The auth role grants appropriate policies for the APIs `VaultTemplate` actually calls.
 
-Các đường dẫn file và biến môi trường chỉ là ví dụ. Đối với production, nên dùng secret mount bảo vệ chặt quyền truy cập và cơ chế rotation thay vì đưa keystore/private key vào classpath hoặc commit vào Git.
+File paths and environment variables are illustrative only. For production, use tightly permissioned secret mounts and rotation mechanisms rather than putting keystores/private keys on the classpath or committing them to Git.
 
-### 7.3. Chứng minh `VaultTemplate` dùng token đã cấp
+### 7.3. Proving `VaultTemplate` Uses the Issued Token
 
-Sau khi xác thực xong, code nghiệp vụ chỉ cần `VaultOperations`:
+Once authenticated, business code only needs `VaultOperations`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -377,27 +377,27 @@ public class OrdersSecrets {
     }
 
     public void verifyOrdersSecret() {
-        // Giả sử secret là KV v2, mount 'secret', key 'orders'
+        // Assumes KV v2 secret, mount 'secret', key 'orders'
         VaultResponse response = vault.read("secret/data/orders");
 
         if (response == null) {
             throw new IllegalStateException("Secret not found");
         }
-        // Không ghi response hoặc Vault token vào log.
+        // Do not log the response or Vault token.
     }
 }
 ```
 
-- `ClientCertificateAuthentication.login()` phát hành Vault token qua `auth/cert-apps/login`.
-- `SessionManager` tái sử dụng token và, nếu thích hợp, quản lý renew/re-login.
-- `VaultTemplate` gọi `secret/data/orders` và được Vault kiểm tra dựa trên ACL policy.
-- Mỗi lần đọc KV không có nghĩa phải có một lần cert login mới; song kết nối TLS riêng vẫn có thể thực hiện bắt tay TLS tương ứng với cấu hình client.
+- `ClientCertificateAuthentication.login()` issues a Vault token via `auth/cert-apps/login`.
+- `SessionManager` reuses the token and, where applicable, manages renewal/re-login.
+- `VaultTemplate` calls `secret/data/orders` and Vault evaluates access against ACL policies.
+- Each KV read does not require a new cert login; however, separate TLS connections may still perform TLS handshakes according to client configuration.
 
-**Không dùng certificate role name để tự động lựa chọn PKI issue role**. Hai hệ thống cấp quyền độc lập với nhau.
+**Do not use a certificate auth role name to automatically choose a PKI issuance role**. The two authorization systems are independent.
 
-### 7.4. Spring Cloud Vault dùng properties khác Spring Vault core
+### 7.4. Spring Cloud Vault Uses Different Properties from Spring Vault Core
 
-Nếu dự án dùng **Spring Cloud Vault** để lấy ConfigData hoặc bootstrap property sources, có thể cấu hình certificate auth bằng properties. Ví dụ cho dòng **Spring Cloud Vault 5.x** hỗ trợ `spring.cloud.vault.ssl.role`:
+If your project uses **Spring Cloud Vault** for ConfigData or bootstrap property sources, you can configure certificate auth via properties. Example for the **Spring Cloud Vault 5.x** line supporting `spring.cloud.vault.ssl.role`:
 
 ```yaml
 spring:
@@ -416,21 +416,21 @@ spring:
         role: orders-service
 ```
 
-**Version gate:** tài liệu Spring Cloud Vault liệt kê `spring.cloud.vault.ssl.role` từ **5.0**. Ở các release cũ không có property này, đừng giả định chỉ thêm `role` vào YAML là sẽ được sử dụng; cần nâng version phù hợp hoặc cấu hình xác thực bằng extension Java tương thích. `cert-auth-path` thuộc nhóm `ssl`, không phải `spring.cloud.vault.authentication.path`.
+**Version gate:** Spring Cloud Vault documentation lists `spring.cloud.vault.ssl.role` starting from **5.0**. In older releases lacking this property, do not assume adding `role` to YAML will be honored; either upgrade to a compatible version or configure authentication using a compatible Java extension. `cert-auth-path` belongs under `ssl`, not `spring.cloud.vault.authentication.path`.
 
-Spring Cloud Vault có thể cần đăng nhập **rất sớm trong lúc ứng dụng khởi động**. Khi sử dụng certificate ngắn hạn, đảm bảo keystore đã được mount và đọc được trước thời điểm bootstrap.
+Spring Cloud Vault may need to log in **very early during application startup**. When using short-lived certificates, ensure the keystore is mounted and readable before bootstrap runs.
 
-## 8. Phân biệt certificate auth role với PKI role
+## 8. Distinguishing Certificate Auth Roles from PKI Roles
 
-### 8.1. PKI issuance role là đối tượng khác
+### 8.1. A PKI Issuance Role Is a Different Object
 
-Vault PKI secrets engine có thể cấp certificate X.509 động theo chính sách của role. Ví dụ operator đã thiết lập CA/issuer tại secrets mount `pki-workloads` và tạo role:
+The Vault PKI secrets engine can dynamically issue X.509 certificates according to role policies. For example, an operator has set up a CA/issuer at secrets mount `pki-workloads` and created a role:
 
 ```bash
 vault secrets enable -path=pki-workloads pki
 
-# Chỉ minh họa role; PKI engine cần issuer/CA được cấu hình
-# trước khi có thể cấp chứng thư hợp lệ.
+# Role illustration only; the PKI engine needs a configured issuer/CA
+# before it can issue valid certificates.
 vault write pki-workloads/roles/orders-client \
   allowed_domains="internal.example" \
   allow_subdomains=true \
@@ -439,7 +439,7 @@ vault write pki-workloads/roles/orders-client \
   max_ttl="24h"
 ```
 
-Bây giờ workload **đã đăng nhập Vault bằng một auth method nào đó** và có policy ghi vào `pki-workloads/issue/orders-client` mới được phép xin certificate:
+Now a workload that has **already logged in to Vault via some auth method** and has a policy allowing writes to `pki-workloads/issue/orders-client` can request a certificate:
 
 ```bash
 vault write pki-workloads/issue/orders-client \
@@ -447,18 +447,18 @@ vault write pki-workloads/issue/orders-client \
   ttl="1h"
 ```
 
-Response từ `issue` có thể chứa **private key** cùng certificate bundle; phải bảo vệ nó như secret có độ nhạy cao. Nếu muốn Vault chỉ ký CSR và private key ở lại phía client, sử dụng `sign` endpoint và quy trình CSR tương ứng.
+The response from `issue` may contain a **private key** alongside the certificate bundle; protect it as a high-sensitivity secret. If you want Vault to only sign a CSR while keeping the private key on the client, use the `sign` endpoint and corresponding CSR workflow.
 
-### 8.2. Từ Spring Vault gọi đúng PKI mount
+### 8.2. Calling the Right PKI Mount from Spring Vault
 
-Giả sử ứng dụng đã có Vault token với policy phù hợp, Spring Vault có thể gọi:
+Assuming the application already holds a Vault token with an appropriate policy, Spring Vault can call:
 
 ```java
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.support.VaultCertificateRequest;
 import org.springframework.vault.support.VaultCertificateResponse;
 
-// Dùng cho service đã được xác thực và cấp quyền issue PKI.
+// Used by a service already authenticated and authorized for PKI issuance.
 VaultCertificateRequest request =
     VaultCertificateRequest.create("orders.internal.example");
 
@@ -466,173 +466,173 @@ VaultCertificateResponse certificate =
     vaultOperations.opsForPki("pki-workloads")
         .issueCertificate("orders-client", request);
 
-// Không log certificate bundle vì có thể chứa private key.
+// Do not log the certificate bundle as it may contain a private key.
 ```
 
-Ở đây:
+Here:
 
-- `"pki-workloads"` là **secrets engine mount** của `opsForPki(...)`.
-- `"orders-client"` là **PKI issuance role** trong `issueCertificate(...)`.
-- Không có giá trị nào là `cert-apps` hay `orders-service` của **certificate auth**.
+- `"pki-workloads"` is the **secrets engine mount** passed to `opsForPki(...)`.
+- `"orders-client"` is the **PKI issuance role** passed to `issueCertificate(...)`.
+- Neither value is `cert-apps` or `orders-service` from **certificate auth**.
 
-Đây cũng là một bài toán bootstrap: nếu ứng dụng **chỉ** được đăng nhập Vault bằng một certificate mà nó chưa có, nó không thể tự gọi Vault PKI để xin certificate đầu tiên bằng cùng phương thức. Cần một đường cấp chứng thư ban đầu tin cậy (provisioning, Vault Agent, identity khác, control plane riêng...) rồi mới cấu hình keystore/cert auth. Về sau có thể tự động hóa rotation và cập nhật TLS client.
+This also highlights a bootstrap problem: if an application can **only** log in to Vault using a certificate it does not yet have, it cannot call Vault PKI to request its first certificate via that same method. You need a trusted initial provisioning path (bootstrap provisioner, Vault Agent, another identity, separate control plane, etc.) before configuring the keystore/cert auth. Afterward, rotation and TLS client updates can be automated.
 
-### 8.3. Bảng nhắc nhanh
+### 8.3. Quick Reference Table
 
-| Tình huống | API/Vault path đúng | Java Spring Vault |
+| Scenario | Correct API/Vault Path | Java Spring Vault |
 | --- | --- | --- |
-| Dùng certificate hiện có để xin Vault token | `auth/cert-apps/login` | `ClientCertificateAuthenticationOptions.path("cert-apps").role("orders-service")` |
-| Đọc cấu hình certificate auth role | `auth/cert-apps/certs/orders-service` | Gọi API quản trị, thường ngoài business app |
-| Xin certificate mới từ PKI engine | `pki-workloads/issue/orders-client` | `vault.opsForPki("pki-workloads").issueCertificate("orders-client", request)` |
-| Đọc secret KV v2 | `secret/data/orders` | `vault.read("secret/data/orders")` hoặc KV API |
-| Gọi Transit encrypt | `transit/encrypt/orders` | `vault.opsForTransit()` khi có policy |
+| Use existing certificate to get a Vault token | `auth/cert-apps/login` | `ClientCertificateAuthenticationOptions.path("cert-apps").role("orders-service")` |
+| Read certificate auth role configuration | `auth/cert-apps/certs/orders-service` | Admin API call, normally outside business apps |
+| Request a new certificate from PKI engine | `pki-workloads/issue/orders-client` | `vault.opsForPki("pki-workloads").issueCertificate("orders-client", request)` |
+| Read a KV v2 secret | `secret/data/orders` | `vault.read("secret/data/orders")` or KV API |
+| Call Transit encrypt | `transit/encrypt/orders` | `vault.opsForTransit()` when authorized by policy |
 
-## 9. Một số tình huống role và mount không khớp
+## 9. Common Role and Mount Mismatch Scenarios
 
-### 9.1. Chọn sai mount
+### 9.1. Choosing the Wrong Mount
 
-Vault đang cấu hình `auth/cert-apps` nhưng Spring dùng `path("cert")`. Lúc này client có thể:
+Vault is configured with `auth/cert-apps`, but Spring uses `path("cert")`. The client may then:
 
-- Gặp lỗi `404` vì `auth/cert/login` không tồn tại.
-- Hoặc đăng nhập **vào mount cert khác** nếu Vault đồng thời bật mount `auth/cert`, dẫn đến role/policy khác ngoài mong muốn.
+- Receive a `404` error because `auth/cert/login` does not exist.
+- Or log in **to a different cert mount** if Vault also happens to have `auth/cert` enabled, resulting in unexpected roles and policies.
 
-Cần kiểm tra `vault auth list`, định danh namespace và đường dẫn trong request audit log. Không dựa vào suy luận "plugin type cert thì mount phải là cert".
+Check `vault auth list`, the namespace identifier, and the path recorded in request audit logs. Do not assume "plugin type `cert` means the mount must be `cert`."
 
-### 9.2. Role name không khớp
+### 9.2. Role Name Mismatch
 
-Spring gửi `role("orders-service")` nhưng Vault chỉ có `auth/cert-apps/certs/orders-prod`, hoặc certificate match role khác. Vault sẽ không chấp nhận đăng nhập theo role được chỉ định.
+Spring sends `role("orders-service")`, but Vault only has `auth/cert-apps/certs/orders-prod`, or the certificate matches another role. Vault will reject login for the requested role.
 
-Phương án xử lý: đọc lại `auth/cert-apps/certs` và role cụ thể; xác nhận tên, SAN/subject/issuer và credential TLS. **Đừng xóa tùy chọn role để lách lỗi** nếu mục đích là buộc service vào đúng identity/policy.
+Resolution: read `auth/cert-apps/certs` and the specific role; verify the name, SAN/subject/issuer, and TLS credentials. **Do not remove the `role` option as a workaround** if the intent is to bind the service to a specific identity/policy.
 
-### 9.3. TLS thành công nhưng Vault login bị từ chối
+### 9.3. TLS Succeeds but Vault Login Is Rejected
 
-TLS handshake thành công chỉ chứng minh hai bên thiết lập kết nối theo cấu hình TLS. Vault cert auth có thể từ chối vì:
+A successful TLS handshake only proves both sides established a connection under TLS rules. Vault cert auth may still reject the login because:
 
-- Certificate không được tin cậy trong **auth mount cụ thể**.
-- Certificate thiếu hoặc sai EKU `ClientAuth` / `Any`.
-- CN/SAN/extension không khớp role.
-- Certificate hoặc issuer hết hạn, bị revoke, CRL/OCSP từ chối.
-- Proxy/LB đã terminate TLS nhưng không chuyển thông tin client certificate qua cơ chế được Vault trust và cấu hình chính xác.
+- The certificate is not trusted under that **specific auth mount**.
+- The certificate lacks or has the wrong EKU (`ClientAuth` / `Any`).
+- CN/SAN/extensions do not match the role.
+- The certificate or issuer is expired, revoked, or rejected by CRL/OCSP.
+- A proxy/LB terminated TLS without forwarding client certificate info through a mechanism trusted and properly configured in Vault.
 
-Cần phân biệt HTTP error từ `auth/cert-apps/login` với handshake error ở Java/SSL.
+Distinguish HTTP errors from `auth/cert-apps/login` from Java/SSL handshake errors.
 
-### 9.4. Login thành công nhưng KV/Transit/PKI trả 403
+### 9.4. Login Succeeds but KV/Transit/PKI Returns 403
 
-Khi đã nhận Vault token nhưng `VaultTemplate.read("secret/data/orders")` bị `403 permission denied`, hãy kiểm tra:
+When a Vault token is issued but `VaultTemplate.read("secret/data/orders")` fails with `403 permission denied`, check:
 
-1. Role `orders-service` gắn đúng `token_policies` chưa.
-2. Vault token hiện hành mang policy nào; phiên có dùng token stale hay không.
-3. KV mount có thực sự là KV v2? Với KV v2, policy path thường là `secret/data/orders`, không phải `secret/orders`.
-4. Policy có `read` trên đúng path hay không; Transit/PKI cần capability/path khác.
-5. Request đang ở đúng Vault namespace và mount tương ứng không.
+1. Whether the `orders-service` role attaches the right `token_policies`.
+2. Which policies the active Vault token carries; whether the session is holding a stale token.
+3. Whether the KV mount is actually KV v2. For KV v2, the policy path is typically `secret/data/orders`, not `secret/orders`.
+4. Whether the policy grants `read` on the exact path; Transit/PKI require different capabilities/paths.
+5. Whether the request targets the right Vault namespace and mount.
 
-Tạo lại chứng thư client hoặc đổi role name **không tự tăng quyền của Vault token** nếu policy chưa được cấu hình đúng.
+Regenerating a client certificate or renaming a role **does not elevate a Vault token's permissions** if the policy is misconfigured.
 
-## 10. Token, chứng thư và thời hạn là các vòng đời riêng
+## 10. Tokens, Certificates, and Expirations Have Separate Lifecycles
 
-| Đối tượng | Ví dụ thời gian | Vận hành |
+| Object | Example Duration | Operations |
 | --- | --- | --- |
-| Client X.509 certificate | Hiệu lực vài giờ/ngày/tháng tùy PKI | Phải gia hạn/cấp lại certificate trước `notAfter`, cập nhật TLS key material |
-| Vault login token | TTL 30 phút, max TTL 4 giờ | Spring Vault có thể renew hoặc đăng nhập lại tùy `SessionManager`, renewability và auth role |
-| TLS connection | Theo pool/keep-alive | Connection mới có thể trình certificate theo cấu hình TLS hiện tại |
-| Secret động/PKI certificate lease | Theo engine và cấu hình | Quản lý vòng đời riêng; không tự được gia hạn chỉ vì Vault token được renew |
+| Client X.509 certificate | Valid for hours/days/months depending on PKI | Must be renewed/reissued before `notAfter`, updating TLS key material |
+| Vault login token | TTL 30 minutes, max TTL 4 hours | Spring Vault may renew or re-login depending on `SessionManager`, renewability, and auth role |
+| TLS connection | Per pool/keep-alive | New connections present the certificate per the current TLS configuration |
+| Dynamic secret / PKI certificate lease | Per engine and configuration | Managed with its own lifecycle; not automatically renewed just because the Vault token renews |
 
-Ví dụ certificate có hiệu lực tới 18:00, Vault token cấp lúc 17:50 với TTL 30 phút:
+For example, suppose the certificate is valid until 18:00 and a Vault token is issued at 17:50 with a 30-minute TTL:
 
-- Các request dùng Vault token vẫn phụ thuộc TTL/revoke của token và ACL policy.
-- Khi Spring Vault phải **đăng nhập lại** sau 18:00, certificate hết hạn có thể làm cert login thất bại.
-- Để xoay vòng certificate đang nằm trong keystore, cần đảm bảo **HTTP client/SSL context sẽ nạp lại** key material mới. Thay file trên disk không đồng nghĩa mọi connection pool/SSL context tự động reload.
-- Nếu CA hoặc cert role được rotate, lên kế hoạch giai đoạn overlap tin cậy và thu hồi bản cũ; không xóa CA cũ trước khi tất cả workload nhận certificate mới.
-- Vault hỗ trợ kiểm tra thu hồi bằng CRL/OCSP theo cấu hình của cert auth method. Cần kiểm soát nguồn cập nhật và hành vi khi hệ thống revocation không sẵn sàng.
+- Requests using the Vault token still depend on token TTL/revocation and ACL policies.
+- When Spring Vault has to **re-authenticate** after 18:00, the expired certificate can cause cert login to fail.
+- To rotate a certificate inside a keystore, ensure the **HTTP client/SSL context reloads** the new key material. Replacing a file on disk does not guarantee every connection pool or SSL context reloads automatically.
+- If a CA or cert role is rotated, plan a trust overlap period and revoke old artifacts cleanly; do not remove the old CA before all workloads receive new certificates.
+- Vault supports CRL/OCSP revocation checks as configured on the cert auth method. Monitor revocation update sources and behavior when revocation infrastructure is unavailable.
 
-Quản lý certificate khác với quản lý **account/password** trong `userpass`: userpass dùng username/password để nhận token; cert auth dựa trên private key và trust chain. Cả hai đều tạo Vault token, nhưng nội dung credential và mount khác nhau (`auth/userpass/login/<username>` so với `auth/cert-apps/login`). Không lấy "username" trong userpass để gán vào `role(...)` của client certificate auth.
+Managing certificates differs from managing **accounts/passwords** in `userpass`: userpass uses username/password to obtain a token; cert auth relies on a private key and trust chain. Both produce a Vault token, but their credential payloads and mounts differ (`auth/userpass/login/<username>` vs `auth/cert-apps/login`). Never take a `userpass` "username" and pass it to `role(...)` in client certificate auth.
 
-## 11. Checklist chẩn đoán theo tầng
+## 11. Layered Diagnostic Checklist
 
-| Triệu chứng | Tầng nghi vấn | Hướng xác minh |
+| Symptom | Suspected Layer | Verification Steps |
 | --- | --- | --- |
-| `javax.net.ssl.SSLHandshakeException` | TLS client/server | Hostname/CA của Vault server, client key/cert, EKU, cấu hình listener, truststore |
-| `keyStore password was incorrect` hoặc thiếu key entry | Java keystore | Kiểm tra path, type (JKS/PKCS12), password, alias, private key và quyền đọc |
-| `POST /auth/cert-apps/login` trả 404 | Vault routing | `vault auth list`, namespace, `.path("cert-apps")` |
-| Login 400/403 với role được chỉ định | Vault cert auth | `auth/cert-apps/certs/orders-service`, CA/leaf, SAN/CN, EKU, CRL/OCSP |
-| Login được nhưng policy không đúng | Auth role/token | Kiểm tra `token_policies`, identity alias/mount, token lookup an toàn |
-| Đọc KV 403 sau login | Vault ACL | `secret/data/orders` path và capabilities phù hợp với KV v2 |
-| Ban đầu chạy được, sau rotation lỗi | Certificate/SSL context | Certificate mới có được nạp, CA/role có đổi, token có còn hiệu lực |
-| Một môi trường chạy, môi trường khác lỗi | Cấu hình mount/namespace | So sánh `vault auth list`, tên role, truststore, Vault URL ở hai môi trường |
+| `javax.net.ssl.SSLHandshakeException` | TLS client/server | Vault server hostname/CA, client key/cert, EKU, listener config, truststore |
+| `keyStore password was incorrect` or missing key entry | Java keystore | Check path, type (JKS/PKCS12), password, alias, private key, and read permissions |
+| `POST /auth/cert-apps/login` returns 404 | Vault routing | `vault auth list`, namespace, `.path("cert-apps")` |
+| Login 400/403 with specified role | Vault cert auth | `auth/cert-apps/certs/orders-service`, CA/leaf, SAN/CN, EKU, CRL/OCSP |
+| Login succeeds but wrong policies | Auth role/token | Check `token_policies`, identity alias/mount, safe token lookup |
+| KV read 403 after login | Vault ACL | `secret/data/orders` path and capabilities matching KV v2 |
+| Works initially, fails after rotation | Certificate/SSL context | Whether new cert was loaded, CA/role changed, or token is still valid |
+| Works in one environment, fails in another | Mount/namespace config | Compare `vault auth list`, role names, truststores, and Vault URLs across environments |
 
-**Giám sát nên có:** số lần cert login và lỗi theo mount/role, token renewal failures, certificate expiry, TLS handshake errors, policy denials theo API path, CRL/OCSP status và biến động auth mount. Vault audit logging giúp phân biệt `auth/cert-apps/login` với `secret/data/orders`, nhưng không đưa private key, Vault token hoặc nội dung secrets vào metrics/log.
+**Recommended monitoring:** cert login counts and failures by mount/role, token renewal failures, certificate expiry, TLS handshake errors, policy denials by API path, CRL/OCSP status, and auth mount changes. Vault audit logging helps distinguish `auth/cert-apps/login` from `secret/data/orders`, but never put private keys, Vault tokens, or secret contents into metrics or logs.
 
-## 12. Thực hành có thể kiểm chứng
+## 12. Verifiable Hands-On Labs
 
-### Bài A — Thử đúng và sai mount
+### Lab A — Testing Correct and Incorrect Mounts
 
-1. Tạo một Vault test cô lập và certificate client test do CA tin cậy ký.
-2. Mount `cert` tại `cert-apps`, tạo role `orders-service` và policy `orders-kv-read` như ví dụ.
-3. Login CLI với `-method=cert -path=cert-apps name=orders-service`, kiểm tra policy/TTL qua công cụ đã che token.
-4. Đổi thành `-path=cert` và ghi nhận lỗi/role khác; khôi phục `cert-apps`.
-5. Xác nhận auth type vẫn là `cert`, còn endpoint phụ thuộc mount.
+1. Set up an isolated test Vault and a test client certificate signed by a trusted CA.
+2. Mount `cert` at `cert-apps`, create role `orders-service`, and write policy `orders-kv-read` as shown in the examples.
+3. Log in via CLI with `-method=cert -path=cert-apps name=orders-service`, inspecting policy/TTL with a token-redacting tool.
+4. Switch to `-path=cert` and record the error/different role; restore `cert-apps`.
+5. Confirm the auth type remains `cert`, while the endpoint depends on the mount.
 
-**Kết quả mong đợi:** xác định được ba danh tính không thể hoán đổi: **type**, **mount**, **role**.
+**Expected result:** identify three non-interchangeable identities: **type**, **mount**, and **role**.
 
-### Bài B — Thử role và policy
+### Lab B — Testing Roles and Policies
 
-1. Dùng certificate có DNS SAN đúng với `allowed_dns_sans`: login role `orders-service` thành công.
-2. Thử `name` khác không tồn tại hoặc certificate có SAN không khớp: login bị từ chối.
-3. Khôi phục certificate/role hợp lệ và bỏ quyền đọc KV trong policy test: login vẫn có thể thành công nhưng KV bị `403`.
-4. Khôi phục policy; bảo đảm không dùng root token để đánh giá quyền của workload.
+1. Use a certificate whose DNS SAN matches `allowed_dns_sans`: login to role `orders-service` succeeds.
+2. Try a nonexistent `name` or a certificate with a mismatched SAN: login is rejected.
+3. Restore the valid certificate/role and remove KV read permission in the test policy: login may still succeed while KV returns `403`.
+4. Restore the policy; ensure you never use a root token to evaluate workload permissions.
 
-**Kết quả mong đợi:** phân biệt **trust/role failure** và **Vault ACL failure**.
+**Expected result:** distinguish **trust/role failures** from **Vault ACL failures**.
 
-### Bài C — Thử Spring Vault và keystore
+### Lab C — Testing Spring Vault and Keystores
 
-1. Đóng gói client key/certificate chain vào JKS hoặc PKCS12 đúng format, đặt keystore và truststore ở thư mục test an toàn.
-2. Cấu hình Spring Vault với `.path("cert-apps")`, `.role("orders-service")` và `SslConfiguration`.
-3. Gọi một phép đọc KV bằng `VaultOperations`. Quan sát audit log thấy cert login và API KV riêng.
-4. Gọi nhiều lần bằng một bean `VaultTemplate` chung; so sánh số lần login với số lần KV read.
-5. Thử key store không có private key, truststore không tin Vault server và auth path sai; ghi nhận lỗi thuộc tầng nào.
-6. Thu hồi/cập nhật certificate test hoặc giả lập certificate hết hạn; quan sát thao tác re-login, không tác động certificate production.
+1. Package the client key/certificate chain into a properly formatted JKS or PKCS12, placing keystore and truststore in a secure test directory.
+2. Configure Spring Vault with `.path("cert-apps")`, `.role("orders-service")`, and `SslConfiguration`.
+3. Perform a KV read with `VaultOperations`. Observe in audit logs that cert login and the KV API appear separately.
+4. Perform multiple reads using a single shared `VaultTemplate` bean; compare login count against KV read count.
+5. Test a keystore missing the private key, a truststore that does not trust the Vault server, and an incorrect auth path; record which layer fails.
+6. Revoke/update the test certificate or simulate certificate expiration; observe re-login behavior without affecting production certificates.
 
-**Kết quả mong đợi:** kiểm chứng Spring Vault gắn đúng custom auth mount/role, dùng lại token và có thông báo lỗi chẩn đoán được.
+**Expected result:** verify Spring Vault binds to the right custom auth mount/role, reuses tokens, and produces diagnosable errors.
 
-### Bài D — PKI role khác certificate auth role
+### Lab D — PKI Role vs Certificate Auth Role
 
-1. Trên Vault test **đã cấu hình CA/issuer**, tạo PKI secrets mount `pki-workloads`, role `orders-client`.
-2. Dùng Vault token có policy issue phù hợp, thực hiện `pki-workloads/issue/orders-client`.
-3. Quan sát certificate bundle phát hành, bảo vệ private key; không in raw response.
-4. So sánh với `auth/cert-apps/login`: endpoint, mục tiêu và dạng dữ liệu trả về khác nhau.
-5. Nếu muốn dùng certificate mới để đăng nhập Vault, phải cấu hình cert role tin cậy CA/leaf tương ứng và nạp certificate/key vào TLS client.
+1. On a test Vault **with a configured CA/issuer**, create PKI secrets mount `pki-workloads` and role `orders-client`.
+2. Using a Vault token with an appropriate issue policy, execute `pki-workloads/issue/orders-client`.
+3. Inspect the issued certificate bundle while protecting the private key; do not print the raw response.
+4. Compare with `auth/cert-apps/login`: endpoints, goals, and returned data differ.
+5. If you want to use the new certificate to log in to Vault, configure a cert role trusting the corresponding CA/leaf and load the certificate/key into the TLS client.
 
-**Kết quả mong đợi:** hiểu được vì sao **PKI role cấp chứng thư** và **cert auth role xác thực chứng thư** không thể thay nhau.
+**Expected result:** understand why a **PKI role that issues certificates** and a **cert auth role that verifies certificates** are not interchangeable.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. Type `cert`, mount `cert-apps` và role `orders-service` khác nhau như thế nào?
-2. Tại sao `POST /auth/cert-apps/login` không chứa tên role trong URL?
-3. Khi bỏ `role(...)` trong Spring Vault, Vault cert auth sẽ xử lý như thế nào? Rủi ro nào tồn tại khi nhiều role cùng match certificate?
-4. `.path("cert-apps")` và `.path("auth/cert-apps")` có cùng ý nghĩa không?
-5. Vault server truststore, client keystore và trusted CA trong cert role có mục đích khác nhau ra sao?
-6. Nếu TLS handshake thành công nhưng cert login trả 403, cần kiểm tra những constraint gì?
-7. Nếu cert login thành công nhưng `secret/data/orders` trả 403, nên kiểm tra cert hay Vault policy trước?
-8. `pki-workloads/issue/orders-client` có thể được gọi khi ứng dụng chưa có Vault token không?
-9. Khi certificate trên disk được rotate, tại sao đôi khi phải nạp lại TLS client/connection pool?
-10. Vì sao role gắn CA chung cần SAN/CN/extension constraints và quản lý thu hồi chứng thư?
+1. How do type `cert`, mount `cert-apps`, and role `orders-service` differ?
+2. Why does `POST /auth/cert-apps/login` not include the role name in the URL?
+3. If `role(...)` is omitted in Spring Vault, how does Vault cert auth handle the request? What risk arises if multiple roles match the certificate?
+4. Do `.path("cert-apps")` and `.path("auth/cert-apps")` mean the same thing?
+5. How do the Vault server truststore, client keystore, and trusted CA in a cert role differ in purpose?
+6. If the TLS handshake succeeds but cert login returns 403, which constraints should you inspect?
+7. If cert login succeeds but `secret/data/orders` returns 403, should you check the certificate or the Vault policy first?
+8. Can `pki-workloads/issue/orders-client` be called when the application does not yet have a Vault token?
+9. When a certificate on disk is rotated, why is it sometimes necessary to reload the TLS client/connection pool?
+10. Why does a role bound to a shared CA need SAN/CN/extension constraints and certificate revocation management?
 
-## 14. Ghi nhớ và nguồn tham khảo
+## 14. Key Takeaways and References
 
-- **Role cert auth** là một cấu hình tin cậy certificate/CA dưới một **auth mount cụ thể**. **Mount path** xác định URL login; **role name** lựa chọn bản ghi cấu hình trong mount.
-- `ClientCertificateAuthenticationOptions.path("cert-apps").role("orders-service")` liên kết Spring Vault với đúng role/mount. Keystore/truststore phải được áp dụng cho HTTP client thực hiện TLS.
-- Sau login, `VaultTemplate` dùng Vault token theo ACL policy; không nhầm certificate auth với cấp chứng thư PKI hay với credential tài khoản `userpass`.
-- PKI role điều khiển **phát hành chứng thư** tại secrets mount; cert auth role điều khiển **đăng nhập bằng chứng thư đã có** tại auth mount.
-- Bảo vệ private key, đặt TTL và policy tối thiểu, giới hạn certificate subject/SAN, giám sát renew/rotation và lỗi xác thực theo từng tầng.
+- A **cert auth role** is a certificate/CA trust configuration under a **specific auth mount**. The **mount path** determines the login URL; the **role name** selects the configuration record within that mount.
+- `ClientCertificateAuthenticationOptions.path("cert-apps").role("orders-service")` binds Spring Vault to the right role/mount. The keystore/truststore must be applied to the HTTP client performing TLS.
+- After login, `VaultTemplate` uses a Vault token governed by ACL policies; do not confuse certificate auth with PKI certificate issuance or `userpass` account credentials.
+- A PKI role governs **certificate issuance** at a secrets mount; a cert auth role governs **logging in with an existing certificate** at an auth mount.
+- Protect private keys, configure minimal TTLs and policies, constrain certificate subjects/SANs, and monitor renewal/rotation and layered authentication errors.
 
-Tài liệu chính thức để kiểm tra API theo phiên bản:
+Official documentation to verify APIs by version:
 
 - [Spring Vault — Authentication Methods: TLS Certificate](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
-- [Spring Vault — HTTP Client Support và SSL Configuration](https://docs.spring.io/spring-vault/reference/vault/client-support.html)
+- [Spring Vault — HTTP Client Support and SSL Configuration](https://docs.spring.io/spring-vault/reference/vault/client-support.html)
 - [Spring Vault 4.1 — ClientCertificateAuthentication](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/ClientCertificateAuthentication.html)
 - [Spring Vault 4.1 — ClientCertificateAuthenticationOptions](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/ClientCertificateAuthenticationOptions.html)
-- [Spring Cloud Vault — Authentication và cert-auth-path/role](https://docs.spring.io/spring-cloud-vault/reference/authentication.html)
+- [Spring Cloud Vault — Authentication and cert-auth-path/role](https://docs.spring.io/spring-cloud-vault/reference/authentication.html)
 - [HashiCorp Vault — TLS Certificates Auth Method](https://developer.hashicorp.com/vault/docs/auth/cert)
-- [HashiCorp Vault — Cert Auth API: role và login](https://developer.hashicorp.com/vault/api-docs/auth/cert)
-- [HashiCorp Vault — Authentication Concept và custom mounts](https://developer.hashicorp.com/vault/docs/concepts/auth)
+- [HashiCorp Vault — Cert Auth API: role and login](https://developer.hashicorp.com/vault/api-docs/auth/cert)
+- [HashiCorp Vault — Authentication Concept and custom mounts](https://developer.hashicorp.com/vault/docs/concepts/auth)
 - [HashiCorp Vault — PKI Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/pki/setup)

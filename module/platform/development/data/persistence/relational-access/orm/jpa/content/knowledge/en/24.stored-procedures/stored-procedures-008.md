@@ -1,68 +1,68 @@
-# Phối hợp thủ tục lưu trữ với giao dịch đang có trong JPA
+# Coordinating Stored Procedures with Active Transactions in JPA
 
-Một ứng dụng JPA thường lưu entity bằng `persist()`, dirty checking hoặc JPQL. Tuy nhiên, nhiều hệ thống vẫn sử dụng **stored procedure** để thực hiện nghiệp vụ đã được tối ưu bằng SQL/PLSQL/T-SQL, thao tác trên dữ liệu lớn, cập nhật tồn kho, ghi sổ kế toán hoặc tích hợp một hệ thống cơ sở dữ liệu lâu đời.
+A JPA application normally persists entities using `persist()`, dirty checking, or JPQL. However, many systems still use **stored procedures** to run business logic optimized in SQL/PLSQL/T-SQL, operate on large datasets, update inventory, post accounting ledgers, or integrate legacy database systems.
 
-Vấn đề quan trọng không chỉ là gọi được procedure. **Nếu ứng dụng đang ở giữa một giao dịch, procedure sẽ tham gia giao dịch đó như thế nào?** Những thay đổi JPA chưa flush có được procedure nhìn thấy không? Một lệnh `CALL` thất bại có làm rollback các entity đã lưu trước đó không? Sau khi procedure cập nhật bảng, entity đã managed trong persistence context có tự đổi theo không? Nếu procedure tự `COMMIT` thì bên nào còn kiểm soát transaction?
+The critical challenge is not merely invoking the procedure. **If the application is already inside a transaction, how does the procedure participate in that transaction?** Will the procedure see unflushed JPA changes? Does a failed `CALL` roll back previously saved entities? After the procedure updates a table, do managed entities in the persistence context update automatically? If the procedure executes `COMMIT` itself, who controls the transaction?
 
-Đây là các câu hỏi quyết định **tính nguyên tử, nhất quán và khả năng phục hồi** của một luồng nghiệp vụ. Ví dụ:
+These questions determine the **atomicity, consistency, and recoverability** of a business workflow. Example:
 
 ~~~text
-Service tạo đơn hàng
+Order creation service
     |
     v
 BEGIN TRANSACTION
     |
     +--> JPA persist(PurchaseOrder)
     |
-    +--> JPA flush() để SQL INSERT được gửi
+    +--> JPA flush() so SQL INSERT is sent
     |
-    +--> CALL reserve_stock(...) trong cùng transaction
+    +--> CALL reserve_stock(...) inside the same transaction
     |
-    +--> Kiểm tra kết quả, tiếp tục cập nhật entity
+    +--> Check result, continue updating entity
     |
     v
-COMMIT nếu toàn bộ thành công
-ROLLBACK nếu có lỗi
+COMMIT if everything succeeds
+ROLLBACK if an error occurs
 ~~~
 
-**Mục tiêu:** đơn hàng và tồn kho hoặc **cùng được commit**, hoặc **cùng bị rollback**. Điều này chỉ đúng nếu lời gọi procedure và các lệnh JPA thực sự dùng **cùng phạm vi giao dịch trên resource phù hợp** và procedure không tự tạo một ranh giới commit độc lập.
+**Goal:** the order and inventory must either **commit together** or **roll back together**. This holds true only if the procedure call and JPA operations actually share the **same transaction scope on the right resource**, and the procedure does not establish an independent commit boundary.
 
-Bài học trình bày cách phối hợp `StoredProcedureQuery` với transaction `RESOURCE_LOCAL`, JTA và Spring; tương tác flush/commit; IN/OUT parameters và nhiều kết quả; persistence context stale; optimistic/pessimistic locking; lỗi, rollback, retry; các trường hợp database-specific và phương pháp kiểm thử bằng hai transaction thật.
+This lesson covers coordinating `StoredProcedureQuery` with `RESOURCE_LOCAL`, JTA, and Spring transactions; flush/commit interactions; IN/OUT parameters and multiple results; stale persistence contexts; optimistic/pessimistic locking; errors, rollbacks, and retries; database-specific cases; and testing using two real transactions.
 
-## 1. Phân biệt lời gọi procedure với ranh giới transaction
+## 1. Distinguishing a procedure call from a transaction boundary
 
-Một stored procedure là chương trình lưu ở DBMS, có thể chứa nhiều câu SQL và control flow:
+A stored procedure is a program stored in the DBMS that can contain multiple SQL statements and control flow:
 
 ~~~sql
--- Dạng minh họa, cú pháp procedure thực tế phụ thuộc DBMS
+-- Illustrative form; actual procedure syntax depends on DBMS
 PROCEDURE reserve_stock(item_id, quantity)
     UPDATE inventory_items ...
     INSERT inventory_events ...
 END
 ~~~
 
-Trong khi đó, **transaction** xác định phạm vi nguyên tử và cô lập cho những câu SQL được thực hiện.
+Meanwhile, a **transaction** defines the atomicity and isolation boundary for the SQL statements executed.
 
-Hai khái niệm không đồng nghĩa:
+The two concepts are not synonymous:
 
-| Khái niệm | Câu hỏi nó trả lời |
+| Concept | Question it answers |
 | --- | --- |
-| Stored procedure | Những thao tác SQL/logic database nào sẽ được chạy? |
-| Transaction | Những thao tác nào sẽ commit hoặc rollback cùng nhau? |
-| `EntityManager` | Entity nào đang managed và khi nào pending state được đồng bộ? |
-| `StoredProcedureQuery` | JPA đăng ký parameter và gọi routine như thế nào? |
-| Transaction manager | Ai bắt đầu, tham gia, commit và rollback transaction? |
-| DB isolation/locking | Transaction khác thấy dữ liệu gì và tranh chấp được xử lý ra sao? |
+| Stored procedure | Which SQL operations / database logic will run? |
+| Transaction | Which operations will commit or roll back together? |
+| `EntityManager` | Which entities are managed and when is pending state synchronized? |
+| `StoredProcedureQuery` | How does JPA register parameters and invoke the routine? |
+| Transaction manager | Who begins, joins, commits, and rolls back the transaction? |
+| DB isolation/locking | What data do other transactions see and how is contention handled? |
 
-Một procedure chỉ có một lệnh UPDATE vẫn có thể cần được gọi trong transaction của service. Ngược lại, một procedure chứa mười UPDATE **không tự chứng minh** rằng nó sẽ rollback cùng transaction ngoài nếu bên trong tự commit hoặc dùng connection/resource khác.
+A procedure with only a single `UPDATE` may still need to run inside the service's transaction. Conversely, a procedure containing ten `UPDATE`s **does not prove** it will roll back with the outer transaction if it self-commits or uses another connection/resource.
 
-## 2. Bản đồ các tầng khi JPA gọi stored procedure
+## 2. Layer map when JPA calls a stored procedure
 
 ~~~text
 ┌────────────────────────────────────────────────────────────┐
 │ Application Service                                        │
-│ - Quyết định unit of work                                  │
-│ - Kiểm tra nghiệp vụ, phân quyền, xử lý retry               │
+│ - Decides the unit of work                                 │
+│ - Business validation, authorization, retry handling       │
 └───────────────────────────┬────────────────────────────────┘
                             │
                             ▼
@@ -83,97 +83,97 @@ Một procedure chỉ có một lệnh UPDATE vẫn có thể cần được g�
                             ▼
 ┌────────────────────────────────────────────────────────────┐
 │ Database                                                   │
-│ - Procedure body chạy SQL                                  │
-│ - Lock, MVCC, constraints, error state                     │
-│ - Commit/rollback theo phạm vi transaction thực            │
+│ - Procedure body runs SQL                                  │
+│ - Locks, MVCC, constraints, error state                    │
+│ - Commit/rollback per actual transaction scope             │
 └────────────────────────────────────────────────────────────┘
 ~~~
 
-Trong một cấu hình đúng, EntityManager gắn với transaction hiện tại sử dụng database resource đã được transaction manager điều phối. SQL từ `em.flush()` và SQL của procedure được thực hiện trong **cùng giao dịch cơ sở dữ liệu**, đối với một database/resource tương ứng.
+In a proper setup, the `EntityManager` bound to the current transaction uses the database resource coordinated by the transaction manager. SQL from `em.flush()` and SQL from the procedure execute inside the **same database transaction**, against the corresponding database/resource.
 
-Điểm cần kiểm tra trong ứng dụng thực:
+Checks needed in a real application:
 
-- EntityManager có tham gia transaction thực sự không?
-- Procedure được gọi qua **EntityManager/connection đang tham gia transaction** hay qua một datasource/connection khác?
-- Hệ thống có `read replica`, multi-datasource hoặc JTA/XA không?
-- Stored procedure có tự commit, tự rollback, dùng autonomous transaction hoặc gọi resource khác không?
-- Người gọi có chờ kết quả procedure trước khi quyết định commit không?
+- Is the `EntityManager` actually enlisted in a real transaction?
+- Is the procedure invoked through the **transaction-enrolled `EntityManager`/connection** or through a separate datasource/connection?
+- Does the system use a `read replica`, multiple datasources, or JTA/XA?
+- Does the stored procedure self-commit, self-rollback, use an autonomous transaction, or call another resource?
+- Does the caller wait for the procedure outcome before deciding to commit?
 
-**Chỉ đặt annotation `@Transactional` trên method mà không xác minh các điều kiện trên là chưa đủ.**
+**Simply placing `@Transactional` on a method without verifying those conditions is not enough.**
 
-## 3. Quy tắc cốt lõi: procedure tham gia transaction đang hoạt động
+## 3. Core rule: the procedure joins the active transaction
 
-Trong cách sử dụng điển hình, nếu có một transaction hợp lệ đang hoạt động, `EntityManager` tham gia transaction ấy và `StoredProcedureQuery.execute()` thực hiện procedure trên resource được quản lý, những thao tác SQL transactional của procedure sẽ là **một phần của unit of work hiện tại**.
+In typical usage, when a valid active transaction exists, the `EntityManager` participates in that transaction, and `StoredProcedureQuery.execute()` runs the procedure on the managed resource, the procedure's transactional SQL statements become **part of the current unit of work**.
 
-Ví dụ trình tự:
+Example sequence:
 
 ~~~text
 T1: BEGIN
-T2: INSERT purchase_order từ JPA
-T3: CALL reserve_stock từ StoredProcedureQuery
-T4: UPDATE purchase_order.status từ JPA
+T2: INSERT purchase_order from JPA
+T3: CALL reserve_stock from StoredProcedureQuery
+T4: UPDATE purchase_order.status from JPA
 T5: COMMIT
 ~~~
 
-Khi T5 commit thành công, thay đổi trên purchase_order và inventory cùng được xác nhận. Nếu tại T3 procedure báo lỗi rồi transaction bị rollback:
+When T5 commits successfully, changes to `purchase_order` and `inventory` are confirmed together. If the procedure raises an error at T3 and the transaction rolls back:
 
 ~~~text
 T1: BEGIN
-T2: INSERT purchase_order từ JPA
+T2: INSERT purchase_order from JPA
 T3: CALL reserve_stock -> ERROR
 T4: ROLLBACK
 ~~~
 
-thì INSERT chưa commit ở T2 cũng bị hủy, **với điều kiện nó thuộc cùng một transaction/resource và không có cơ chế commit độc lập**.
+then the uncommitted INSERT at T2 is also discarded, **provided it belongs to the same transaction/resource and has no independent commit mechanism**.
 
-### Procedure return không có nghĩa commit
+### Returning from the procedure does not mean committed
 
-Khi Java gọi:
+When Java calls:
 
 ~~~java
 storedProcedure.execute();
 ~~~
 
-và method trả về bình thường, điều đó có nghĩa lần thực thi procedure đã đến điểm mà provider/JDBC trả quyền điều khiển về ứng dụng. **Không suy ra transaction đã commit.**
+and the method returns normally, it means the procedure execution reached the point where the provider/JDBC returned control to the application. **Do not infer that the transaction committed.**
 
-Lock của các UPDATE trong procedure thường còn được giữ theo quy tắc của DBMS cho đến khi transaction hiện tại kết thúc, không nhất thiết được giải phóng ngay khi procedure return.
+Locks held by UPDATEs inside the procedure normally remain held per DBMS rules until the current transaction ends, not necessarily released the instant the procedure returns.
 
-### Không xem stored procedure là “transaction lồng nhau” mặc định
+### Do not treat a stored procedure as a default "nested transaction"
 
-Một lời gọi procedure bên trong transaction không tự tạo một transaction con độc lập có thể commit riêng và rollback riêng. Cơ chế nested transactions, savepoint, autonomous transactions khác nhau giữa DBMS; phải kiểm tra cụ thể nếu muốn sử dụng.
+Calling a procedure inside a transaction does not automatically create an independent child transaction that can commit or roll back on its own. Nested transactions, savepoints, and autonomous transactions differ across DBMSs; check specifics before relying on them.
 
-## 4. Phân biệt hai kiểu quản lý transaction trong JPA
+## 4. Distinguishing two transaction management styles in JPA
 
-JPA ứng dụng thường gặp hai mô hình:
+JPA applications commonly encounter two models:
 
-| Mô hình | Ai kiểm soát ranh giới? | API/cách dùng chính |
+| Model | Who controls the boundary? | Primary API / usage |
 | --- | --- | --- |
-| `RESOURCE_LOCAL` | Ứng dụng qua EntityManager | `EntityTransaction.begin()/commit()/rollback()` |
-| JTA-managed | Container/JTA transaction manager | `@Transactional`, `UserTransaction` hoặc API hạ tầng phù hợp |
+| `RESOURCE_LOCAL` | Application via `EntityManager` | `EntityTransaction.begin()/commit()/rollback()` |
+| JTA-managed | Container / JTA transaction manager | `@Transactional`, `UserTransaction`, or platform APIs |
 
-Spring Data JPA/Spring Transaction cũng có thể quản lý transaction ứng dụng thông qua `@org.springframework.transaction.annotation.Transactional`, sử dụng một `EntityManager` transaction-bound ở bên dưới.
+Spring Data JPA / Spring Transaction can also manage application transactions via `@org.springframework.transaction.annotation.Transactional`, backed by a transaction-bound `EntityManager` underneath.
 
-**Không sử dụng `em.getTransaction().begin()` trên một JTA-managed EntityManager**; `getTransaction()` chỉ thích hợp cho resource-local EntityManager.
+**Never call `em.getTransaction().begin()` on a JTA-managed `EntityManager`**; `getTransaction()` is only for resource-local `EntityManager`s.
 
-### Ai là người sở hữu commit?
+### Who owns the commit?
 
-Một service có transaction đang mở thường phải là nơi quyết định **thành công toàn bộ unit of work**. Repository/procedure adapter không nên tự ý commit, bởi nó không biết còn bao nhiêu bước nghiệp vụ của caller cần được thực hiện trước commit.
+The service with the open transaction should usually decide the **success of the entire unit of work**. A repository/procedure adapter should not commit on its own, because it does not know how many more caller business steps remain before commit.
 
-Một sơ đồ tốt:
+Good diagram:
 
 ~~~text
 Service / Transaction boundary
       |
-      +-- Repository JPA: persist Order
+      +-- JPA Repository: persist Order
       |
       +-- Procedure adapter: CALL reserve_stock
       |
-      +-- Repository JPA: cập nhật trạng thái Order
+      +-- JPA Repository: update Order status
       |
-      +-- COMMIT hoặc ROLLBACK toàn bộ
+      +-- COMMIT or ROLLBACK everything
 ~~~
 
-Sơ đồ dễ gây lỗi:
+Error-prone diagram:
 
 ~~~text
 Service transaction
@@ -181,19 +181,19 @@ Service transaction
       +-- Repository: persist Order
       |
       +-- Procedure adapter:
-      |     - mở connection thứ hai
+      |     - opens a second connection
       |     - CALL
-      |     - COMMIT riêng
+      |     - separate COMMIT
       |
-      +-- Service sau đó ROLLBACK
-            -> Inventory vẫn đã thay đổi!
+      +-- Service later ROLLBACKs
+            -> Inventory still changed!
 ~~~
 
-Đây là lỗi **tách transaction ngoài ý định**, không phải lỗi ánh xạ entity.
+This is an **unintended transaction split** bug, not an entity mapping bug.
 
-## 5. Mô hình ví dụ: tạo đơn và giữ tồn kho
+## 5. Example model: creating an order and reserving stock
 
-Để giải thích cụ thể, giả sử hệ thống có:
+To illustrate concretely, suppose the system has:
 
 ~~~text
 inventory_items
@@ -205,9 +205,9 @@ purchase_orders
 id (PK) | tenant_id | item_id (FK) | quantity | status
 ~~~
 
-Một đơn hàng yêu cầu đặt trước N sản phẩm. Service lưu đơn, sau đó gọi procedure giảm số lượng `available`. Nếu hết hàng hoặc gặp lỗi, **toàn bộ transaction phải rollback**, không để tồn tại đơn không có tồn kho tương ứng.
+An order requests reserving N units of a product. The service persists the order, then calls a procedure to decrease `available`. If stock runs out or an error happens, **the entire transaction must roll back**, never leaving an order without matching inventory.
 
-### 5.1. DDL PostgreSQL minh họa
+### 5.1. Illustrative PostgreSQL DDL
 
 ~~~sql
 CREATE TABLE inventory_items (
@@ -235,9 +235,9 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Đây là schema **tối giản để học transaction**, không phải hệ thống đặt hàng production đầy đủ. Một hệ thống thực còn cần đơn nhiều dòng, kiểm soát idempotency, giá tại thời điểm mua, thanh toán, ledger, audit, trạng thái giữ chỗ và ràng buộc tenant đối với khóa ngoại.
+This schema is **minimal for studying transactions**, not a complete production ordering system. A real system also needs multi-line orders, idempotency controls, price at purchase time, payments, ledgers, audits, reservation states, and tenant enforcement on foreign keys.
 
-### 5.2. Enum trạng thái đơn
+### 5.2. Order status enum
 
 ~~~java
 package com.example.inventory;
@@ -249,7 +249,7 @@ public enum OrderStatus {
 }
 ~~~
 
-### 5.3. Entity InventoryItem
+### 5.3. `InventoryItem` entity
 
 ~~~java
 package com.example.inventory;
@@ -303,7 +303,7 @@ public class InventoryItem {
 }
 ~~~
 
-### 5.4. Entity PurchaseOrder
+### 5.4. `PurchaseOrder` entity
 
 ~~~java
 package com.example.inventory;
@@ -352,7 +352,7 @@ public class PurchaseOrder {
 
         if (quantity <= 0) {
             throw new IllegalArgumentException(
-                "quantity phải dương");
+                "quantity must be positive");
         }
         this.tenantId = tenantId;
         this.item = java.util.Objects.requireNonNull(item);
@@ -371,18 +371,18 @@ public class PurchaseOrder {
     public void markReserved() {
         if (status != OrderStatus.PENDING) {
             throw new IllegalStateException(
-                "Order không ở trạng thái PENDING");
+                "Order is not in PENDING status");
         }
         status = OrderStatus.RESERVED;
     }
 }
 ~~~
 
-Quan hệ `@ManyToOne` cho phép PurchaseOrder tham chiếu InventoryItem; `@Version` ở InventoryItem sẽ có ý nghĩa khi cả JPA và procedure cùng tuân thủ cơ chế version. Entity và schema ở đây cố tình đơn giản để thấy các ranh giới flush/call/commit.
+The `@ManyToOne` association lets `PurchaseOrder` reference `InventoryItem`; `@Version` on `InventoryItem` comes into play when both JPA and the procedure obey the versioning protocol. The entity and schema here are kept simple on purpose to highlight flush/call/commit boundaries.
 
-## 6. Viết procedure thực hiện UPDATE tồn kho nguyên tử
+## 6. Writing a procedure performing atomic stock UPDATE
 
-Đối với PostgreSQL, ta có thể tạo procedure bằng PL/pgSQL:
+For PostgreSQL, we can create a procedure with PL/pgSQL:
 
 ~~~sql
 CREATE OR REPLACE PROCEDURE reserve_stock(
@@ -413,11 +413,11 @@ END;
 $$;
 ~~~
 
-Đây là **cú pháp PostgreSQL**, không phải SQL portable cho Oracle, MySQL hay SQL Server. Procedure không chứa `COMMIT` hoặc `ROLLBACK`, nên khi được gọi trong transaction hợp lệ, UPDATE thuộc transaction của caller.
+This is **PostgreSQL syntax**, not portable SQL for Oracle, MySQL, or SQL Server. The procedure contains no `COMMIT` or `ROLLBACK`, so when invoked inside a valid transaction, the UPDATE belongs to the caller's transaction.
 
-### Vì sao kiểm tra available ngay trong UPDATE?
+### Why check `available` directly inside the UPDATE?
 
-Không nên viết:
+Do not write:
 
 ~~~text
 SELECT available
@@ -425,9 +425,9 @@ if available >= quantity:
     UPDATE available = previouslyReadValue - quantity
 ~~~
 
-mà không có biện pháp bảo vệ cạnh tranh, vì hai transaction có thể cùng đọc tồn kho cũ rồi ghi đè.
+without concurrency protection, because two transactions can both read the old stock and overwrite each other.
 
-Procedure dùng:
+The procedure uses:
 
 ~~~sql
 UPDATE inventory_items
@@ -436,21 +436,21 @@ WHERE id = p_item_id
   AND available >= p_quantity;
 ~~~
 
-Đây là thao tác cập nhật có điều kiện trên **chính row tồn kho**. Database điều phối khóa ghi/xung đột theo isolation và DBMS, tránh nhiều lỗi check-then-act đơn giản. Constraint `CHECK (available >= 0)` bổ sung lớp bảo vệ tại database.
+This is a conditional update on the **inventory row itself**. The database coordinates write locks/conflicts per isolation and DBMS rules, preventing simple check-then-act races. The `CHECK (available >= 0)` constraint adds another layer of database protection.
 
-### Vì sao tăng version?
+### Why increment `version`?
 
-`InventoryItem` có `@Version`. Procedure làm thay đổi row bên ngoài cơ chế dirty checking JPA; việc tăng `version` theo giao thức thống nhất giúp các transaction JPA giữ phiên bản cũ phát hiện xung đột khi cập nhật sau đó.
+`InventoryItem` has `@Version`. The procedure modifies the row outside JPA dirty checking; incrementing `version` consistently helps other JPA transactions holding an older version detect conflicts on subsequent updates.
 
-Nếu quy ước version của hệ thống khác (trigger hoặc DB-managed version), procedure và provider phải được thiết kế nhất quán. **Không giả định mọi native UPDATE tự tăng version của JPA**.
+If your system's version convention differs (e.g., triggers or DB-managed versions), design the procedure and provider consistently. **Do not assume every native UPDATE automatically increments JPA's version.**
 
-### Điều gì còn chưa được giải quyết?
+### What remains unsolved?
 
-Procedure không ghi idempotency key hay reservation history. Nếu client gửi cùng request hai lần trong **hai transaction thành công khác nhau**, tồn kho vẫn có thể bị trừ hai lần. Production cần khóa yêu cầu và tính idempotent nếu nghiệp vụ yêu cầu.
+The procedure records no idempotency key or reservation history. If a client sends the same request twice across **two distinct successful transactions**, stock can still be deducted twice. Production requires a request key and idempotency if business rules demand it.
 
-## 7. Gọi procedure bằng StoredProcedureQuery
+## 7. Calling the procedure with `StoredProcedureQuery`
 
-`StoredProcedureQuery` thuộc `jakarta.persistence`. Để gọi procedure ba tham số IN:
+`StoredProcedureQuery` belongs to `jakarta.persistence`. To call the three-IN-parameter procedure:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -481,36 +481,36 @@ public void reserveStock(
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- `createStoredProcedureQuery("reserve_stock")` nhận **tên procedure của database**, không phải chuỗi `"CALL reserve_stock(...)"`.
-- `registerStoredProcedureParameter(...)` khai báo vị trí, Java type và parameter mode.
-- `setParameter(...)` truyền giá trị IN trước khi thực thi.
-- `execute()` gọi routine; nó **không tự commit transaction**.
-- `StoredProcedureQuery` được tạo từ `EntityManager` đang tham gia unit of work.
+- `createStoredProcedureQuery("reserve_stock")` takes the **database procedure name**, not a `"CALL reserve_stock(...)"` string.
+- `registerStoredProcedureParameter(...)` declares position, Java type, and parameter mode.
+- `setParameter(...)` passes IN values before execution.
+- `execute()` invokes the routine; it **does not commit the transaction**.
+- `StoredProcedureQuery` is created from the `EntityManager` participating in the unit of work.
 
-Khả năng gọi PostgreSQL procedure bằng JDBC `CallableStatement`, cách driver diễn dịch `CALL` và cách provider hỗ trợ `StoredProcedureQuery` có thể khác theo phiên bản. Khi chạy thực tế, cần xác nhận **JPA provider, PostgreSQL JDBC driver và routine kind (procedure hay function)** tương thích; ví dụ PL/pgSQL này không bảo đảm chạy nguyên vẹn trên mọi stack JPA.
+Calling a PostgreSQL procedure via JDBC `CallableStatement`, how the driver interprets `CALL`, and how the provider supports `StoredProcedureQuery` can vary by version. In practice, confirm that the **JPA provider, PostgreSQL JDBC driver, and routine kind (procedure vs function)** are compatible; this PL/pgSQL example is not guaranteed to run unchanged on every JPA stack.
 
-### execute() trả boolean có nghĩa gì?
+### What does the boolean returned by `execute()` mean?
 
-Chữ ký:
+Signature:
 
 ~~~java
 boolean hasResultSet = call.execute();
 ~~~
 
-Giá trị boolean thể hiện **loại kết quả đầu tiên**:
+The boolean indicates the **type of the first result**:
 
-- `true`: kết quả đầu tiên là result set.
-- `false`: kết quả đầu tiên không phải result set, có thể là update count hoặc không có result.
+- `true`: the first result is a result set.
+- `false`: the first result is not a result set (it may be an update count or no result).
 
-**Không viết `if (!call.execute()) throw ...` để suy ra procedure thất bại.** Với procedure chỉ UPDATE, `execute()` trả `false` vẫn hoàn toàn có thể là thực thi thành công.
+**Never write `if (!call.execute()) throw ...` to conclude the procedure failed.** For an UPDATE-only procedure, `execute()` returning `false` can still be a completely successful execution.
 
-Lỗi thực thi thường được biểu diễn bằng exception thích hợp của JPA/provider/JDBC, không bằng boolean thành công/thất bại.
+Execution failures are signaled via appropriate JPA/provider/JDBC exceptions, not via a boolean success/failure flag.
 
-## 8. Resource-local: gọi procedure trong transaction đang mở
+## 8. Resource-local: calling a procedure inside an open transaction
 
-Ví dụ đầy đủ với `EntityManagerFactory` RESOURCE_LOCAL:
+Complete example with a `RESOURCE_LOCAL` `EntityManagerFactory`:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -536,19 +536,19 @@ public Long createOrderAndReserve(
                 || !java.util.Objects.equals(
                     item.getTenantId(), tenantId)) {
             throw new IllegalArgumentException(
-                "Không tìm thấy item trong tenant");
+                "Item not found in tenant");
         }
 
         PurchaseOrder order =
             new PurchaseOrder(tenantId, item, quantity);
         em.persist(order);
 
-        // INSERT order trước khi procedure xử lý tiếp.
+        // INSERT order before the procedure continues.
         em.flush();
 
         reserveStock(em, tenantId, itemId, quantity);
 
-        // Procedure UPDATE row mà item managed đã nạp.
+        // Procedure updated the row of the managed item.
         em.refresh(item);
 
         order.markReserved();
@@ -567,33 +567,33 @@ public Long createOrderAndReserve(
 }
 ~~~
 
-Method `reserveStock(...)` là helper ở mục 7. Ví dụ giả sử helper được gọi trong cùng class hoặc được truy cập qua dependency thích hợp.
+`reserveStock(...)` is the helper from section 7. The example assumes the helper is in the same class or accessed through an injected dependency.
 
-### Phân tích từng mốc
+### Step-by-step analysis
 
-| Mốc | JPA/DB trạng thái |
+| Step | JPA / DB state |
 | --- | --- |
-| `tx.begin()` | Transaction bắt đầu |
-| `em.find(item)` | Item trở thành managed trong context |
-| `em.persist(order)` | Order được quản lý, INSERT có thể pending |
-| `em.flush()` | SQL pending được đồng bộ trong transaction |
-| `reserveStock(...)` | Procedure UPDATE tồn kho trong cùng transaction |
-| `em.refresh(item)` | Nạp lại tồn kho và version vào item managed |
-| `order.markReserved()` | Order dirty; SQL UPDATE có thể được phát tại commit flush |
-| `tx.commit()` | Đồng bộ pending state và commit transaction |
-| `tx.rollback()` khi lỗi | Hủy các thay đổi transactional chưa commit |
+| `tx.begin()` | Transaction starts |
+| `em.find(item)` | `item` becomes managed in the context |
+| `em.persist(order)` | `order` is managed; INSERT may be pending |
+| `em.flush()` | Pending SQL is synchronized inside the transaction |
+| `reserveStock(...)` | Procedure UPDATEs stock inside the same transaction |
+| `em.refresh(item)` | Reloads stock and version into managed `item` |
+| `order.markReserved()` | `order` is dirty; SQL UPDATE may emit at commit flush |
+| `tx.commit()` | Synchronizes pending state and commits transaction |
+| `tx.rollback()` on error | Discards uncommitted transactional changes |
 
-### Tại sao không begin/commit bên trong reserveStock?
+### Why not begin/commit inside `reserveStock`?
 
-Vì service đang sở hữu transaction. Nếu helper tự bắt đầu/commit một transaction khác, đơn và tồn kho không còn thuộc cùng unit of work. Helper nên chỉ làm việc với `EntityManager` của caller và giả định transaction hiện tại đã được thiết lập đúng.
+Because the service owns the transaction. If the helper began/committed a separate transaction, the order and inventory would no longer belong to the same unit of work. The helper should work only with the caller's `EntityManager` and assume the current transaction is already set up.
 
-### Vì sao có flush rồi mới call?
+### Why flush before calling?
 
-Service cần database nhìn được INSERT Order trước khi procedure chạy, nếu procedure có thể đọc/đối chiếu Order hoặc thao tác khác phụ thuộc pending JPA state. Trong procedure ví dụ, UPDATE inventory không trực tiếp đọc Order, nên `flush()` được đặt để minh họa **điểm đồng bộ tường minh**. Không phải mọi procedure bắt buộc phải flush toàn bộ context trước khi chạy; quyết định dựa trên phụ thuộc dữ liệu.
+The service needs the database to see the Order INSERT before the procedure runs if the procedure reads/validates the Order or depends on pending JPA state. In this example procedure, updating inventory does not read `Order` directly, so `flush()` is shown to illustrate an **explicit synchronization point**. Not every procedure must flush the entire context before running; decide based on actual data dependencies.
 
-## 9. Pending changes của JPA và dữ liệu procedure nhìn thấy
+## 9. Pending JPA changes and what the procedure sees
 
-Giả sử:
+Suppose:
 
 ~~~java
 PurchaseOrder order = new PurchaseOrder(...);
@@ -604,9 +604,9 @@ StoredProcedureQuery sp =
 sp.execute();
 ~~~
 
-Một entity mới managed có thể **chưa được INSERT xuống database** tại thời điểm gọi procedure. Việc provider tự flush trước native/procedure call phụ thuộc flush mode, synchronization rules và provider.
+A newly managed entity may **not have been INSERTed into the database yet** when the procedure is called. Whether the provider auto-flushes before a native/procedure call depends on flush mode, synchronization rules, and the provider.
 
-Nếu procedure phải thấy dữ liệu mới:
+If the procedure must see the new data:
 
 ~~~java
 em.persist(order);
@@ -614,34 +614,34 @@ em.flush();
 sp.execute();
 ~~~
 
-Sau `flush()`, những lệnh SQL pending đã được JPA gửi theo quy tắc đồng bộ. Procedure trên **cùng transaction/resource** có thể đọc những thay đổi đã thực thi của transaction chính nó theo semantics của database.
+After `flush()`, pending SQL statements have been sent by JPA per synchronization rules. A procedure on the **same transaction/resource** can read changes executed by its own transaction per database semantics.
 
-### Flush khác commit
+### Flush is not commit
 
 ~~~text
 T1: BEGIN
-T2: persist(Order)       -> state trong RAM
-T3: flush                -> INSERT trong DB transaction
-T4: CALL                 -> procedure nhìn dữ liệu của T1
-T5: ROLLBACK             -> Order INSERT và stock UPDATE bị hủy
+T2: persist(Order)       -> state in RAM
+T3: flush                -> INSERT inside DB transaction
+T4: CALL                 -> procedure sees T1's data
+T5: ROLLBACK             -> Order INSERT and stock UPDATE cancelled
 ~~~
 
-Ngay sau T3/T4, transaction khác **không mặc nhiên thấy Order chưa commit**, vì visibility của dữ liệu phụ thuộc isolation và DBMS. **Flush chỉ là đồng bộ trong transaction, không phải xác nhận giao dịch.**
+Right after T3/T4, another transaction **does not automatically see the uncommitted Order**, because data visibility depends on isolation and the DBMS. **Flush only synchronizes within the transaction; it does not confirm the transaction.**
 
-### Không cần flush lặp lại vô tội vạ
+### Do not flush indiscriminately everywhere
 
-Flush có thể gây:
+Flushing can:
 
-- Kiểm tra constraint và phát exception sớm.
-- Gửi SQL sớm, giữ lock lâu hơn.
-- Phá cơ hội batching nếu chèn điểm flush không cần thiết.
-- Đồng bộ **toàn bộ pending state trong context**, không chỉ Order đang quan tâm.
+- Trigger constraint checks and raise exceptions earlier.
+- Send SQL earlier and hold locks longer.
+- Break batching opportunities if unnecessary flushes are inserted.
+- Synchronize **all pending state in the context**, not just the `Order` of interest.
 
-Đặt flush ở **ranh giới phụ thuộc dữ liệu thật** là chiến lược phù hợp hơn gọi flush trước mọi stored procedure.
+Placing `flush` at **genuine data-dependency boundaries** is a better strategy than flushing before every stored procedure call.
 
-## 10. Procedure UPDATE nhưng entity managed vẫn đang giữ state cũ
+## 10. Procedure UPDATEs while managed entities keep stale state
 
-Một lỗi phổ biến:
+A common mistake:
 
 ~~~java
 InventoryItem item =
@@ -652,79 +652,79 @@ int before = item.getAvailable();  // 20
 reserveStock(em, tenantId, itemId, 5);
 
 System.out.println(item.getAvailable());
-// Có thể vẫn là 20 thay vì 15.
+// May still print 20 instead of 15.
 ~~~
 
-Lý do: stored procedure thay đổi **database row trực tiếp**, không gọi setter trên Java object `item` và không thực hiện dirty checking thông qua JPA entity-state transitions.
+Reason: the stored procedure modifies the **database row directly**, without calling setters on the Java `item` object or going through JPA dirty-checking transitions.
 
-### Persistence context là identity map, không phải live view
+### Persistence context is an identity map, not a live view
 
 ~~~text
 JPA persistence context
   InventoryItem#10: available=20, version=3
 
-Stored procedure trên DB row
+Stored procedure on DB row
   UPDATE inventory_items
      available=15, version=4
 
-Sau CALL, trước refresh:
-  Java item có thể vẫn available=20, version=3
-  DB transaction có row available=15, version=4
+After CALL, before refresh:
+  Java item may still have available=20, version=3
+  DB transaction has row available=15, version=4
 ~~~
 
-SQL đúng, transaction đúng, nhưng Java object vẫn **stale**. Điều này khác với vấn đề transaction khác không nhìn thấy write chưa commit.
+The SQL is right and the transaction is right, yet the Java object is **stale**. This differs from another transaction not seeing uncommitted writes.
 
-## 11. Dùng refresh() để đồng bộ một entity sau procedure
+## 11. Using `refresh()` to synchronize an entity after a procedure
 
-Khi procedure đã cập nhật InventoryItem, ta có thể yêu cầu:
+Once the procedure updates `InventoryItem`, we can call:
 
 ~~~java
 em.refresh(item);
 ~~~
 
-`refresh()` nạp lại persistent state của entity managed từ database theo transaction hiện tại. Trong ví dụ:
+`refresh()` reloads the persistent state of a managed entity from the database within the current transaction. In the example:
 
 ~~~text
-Trước CALL:    item.available = 20, version = 3
-Sau CALL DB:   row.available = 15, version = 4
-Sau refresh:   item.available = 15, version = 4
+Before CALL:   item.available = 20, version = 3
+After DB CALL: row.available = 15, version = 4
+After refresh: item.available = 15, version = 4
 ~~~
 
-### Khi nào refresh có ích?
+### When is `refresh` useful?
 
-- Procedure cập nhật một entity mà service sẽ **tiếp tục đọc hoặc sửa**.
-- Procedure cập nhật `@Version` và service cần state version mới.
-- Cần bảo đảm object managed phản ánh thay đổi đã thực thi qua SQL trực tiếp.
+- The procedure updates an entity that the service will **continue reading or modifying**.
+- The procedure updates `@Version` and the service needs the new version state.
+- You need to guarantee the managed object reflects changes made by direct SQL.
 
-### Cảnh báo về refresh
+### Warnings about `refresh`
 
-- `refresh()` dùng trên **managed entity**, không phải DTO hoặc entity detached tùy tiện.
-- Nó có thể **ghi đè thay đổi chưa flush của chính entity**.
-- Nó vẫn chịu transaction isolation/snapshot và provider/database semantics.
-- Nó không tự refresh **mọi entity khác** bị procedure cập nhật.
-- Nếu SQL xóa row, refresh có thể thất bại vì entity không còn tồn tại.
+- `refresh()` applies to a **managed entity**, not a DTO or arbitrary detached entity.
+- It can **overwrite unflushed changes on that entity itself**.
+- It remains subject to transaction isolation/snapshots and provider/database semantics.
+- It does not automatically refresh **every other entity** updated by the procedure.
+- If SQL deleted the row, `refresh` can fail because the entity no longer exists.
 
-Ví dụ rủi ro:
+Risky example:
 
 ~~~java
-item.changeDisplayName("Tên mới"); // Giả sử field và method này tồn tại
+item.changeDisplayName("New Name"); // Assuming this field and method exist
 reserveStock(em, tenantId, itemId, quantity);
-em.refresh(item); // Thay đổi displayName pending có thể bị mất!
+em.refresh(item); // Pending displayName change may be lost!
 ~~~
 
-Vì vậy nếu phải refresh:
+So if you must refresh:
 
-1. Xác định entity nào có pending changes.
-2. Flush những thay đổi cần giữ trước khi procedure thay row.
-3. Thực thi procedure.
-4. Refresh đúng các entity cần tiếp tục sử dụng.
-5. Tránh cả JPA và procedure cùng sửa một field mà không có quy ước rõ.
+1. Identify which entities have pending changes.
+2. Flush changes to preserve before the procedure modifies the row.
+3. Execute the procedure.
+4. Refresh the exact entities you need to keep using.
+5. Avoid having both JPA and a procedure mutate the same field without clear rules.
 
-## 12. Dùng clear() khi procedure ảnh hưởng nhiều entity
+## 12. Using `clear()` when a procedure affects many entities
 
-Nếu procedure cập nhật hàng nghìn Product/InventoryItem, `refresh()` từng entity đang managed có thể tốn nhiều query.
+If a procedure updates thousands of `Product`/`InventoryItem` rows, `refresh()`ing each managed entity one by one can issue many queries.
 
-Một chiến lược:
+One strategy:
 
 ~~~java
 em.flush();
@@ -732,80 +732,80 @@ callProcedure(em);
 em.clear();
 ~~~
 
-`em.clear()` detach **toàn bộ managed entities** khỏi context. Những lần `find()` sau có thể nạp object mới theo isolation/cache semantics.
+`em.clear()` detaches **all managed entities** from the context. Subsequent `find()` calls can load fresh objects per isolation/cache semantics.
 
-### Hệ quả quan trọng
+### Important consequences
 
-Sau:
+After:
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, id);
 em.clear();
 ~~~
 
-`item` là detached. Sửa field của `item` rồi mong JPA tự dirty-check trong transaction là **sai**.
+`item` is detached. Modifying fields on `item` and expecting JPA to dirty-check them in the transaction is **wrong**.
 
-Nếu cần tiếp tục:
+If you need to continue:
 
 ~~~java
 InventoryItem fresh = em.find(InventoryItem.class, id);
-// Dùng fresh là managed reference mới.
+// Use fresh as the new managed reference.
 ~~~
 
-### Clear không phải rollback
+### Clear is not rollback
 
-`em.clear()` không đảo ngược SQL đã flush. Những thay đổi đã ghi trong transaction vẫn thuộc DB transaction và sẽ commit/rollback theo ranh giới thực.
+`em.clear()` does not reverse already-flushed SQL. Changes written in the transaction remain in the DB transaction and commit or roll back at the actual boundary.
 
-### Clear không đảm bảo đọc “mới nhất tuyệt đối”
+### Clear does not guarantee reading "the absolute latest"
 
-Một SELECT mới có thể đọc theo snapshot/isolation đã bắt đầu trước đó, hoặc bị ảnh hưởng cache/replica. Clear chỉ xử lý **trạng thái managed trong RAM**.
+A new `SELECT` may still read per an earlier snapshot/isolation level, or be affected by caches/replicas. `clear` only handles **managed state in RAM**.
 
-## 13. Tránh JPA dirty checking ghi đè kết quả procedure
+## 13. Preventing JPA dirty checking from overwriting procedure results
 
-Giả sử:
+Suppose:
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, id);
 // available = 20, version = 3
 
 reserveStock(em, tenantId, id, 5);
-// Trong DB: available=15, version=4
+// In DB: available=15, version=4
 
-// item vẫn stale; service tiếp tục sửa một field khác:
+// item is still stale; service modifies another field:
 item.changeSomeProperty(...);
 
 tx.commit();
 ~~~
 
-Khi commit, provider flush entity đang dirty. Nếu không đồng bộ state/version sau procedure:
+At commit, the provider flushes dirty entities. Without synchronizing state/version after the procedure:
 
-- Với `@Version`, UPDATE dựa trên version cũ có thể bị từ chối bằng optimistic lock conflict.
-- Nếu không có version hoặc chiến lược kiểm tra phù hợp, một UPDATE từ entity stale có thể **ghi đè một phần state procedure vừa đổi**, tùy SQL do provider sinh.
-- Nếu provider chỉ cập nhật các field dirty hoặc có cơ chế riêng, outcome có thể khác, nhưng **không được thiết kế dựa trên giả định “JPA luôn chỉ update đúng một cột”**.
+- With `@Version`, an UPDATE using the old version can be rejected with an optimistic lock conflict.
+- Without a version or proper check strategy, an UPDATE from a stale entity may **partially overwrite state the procedure just changed**, depending on the SQL generated by the provider.
+- Even if a provider updates only dirty columns or uses a custom mechanism, **never design around the assumption that "JPA always updates only one column."**
 
-### Quy tắc thiết kế
+### Design rule
 
-Với một row được cả JPA và procedure cập nhật trong cùng transaction, cần **một giao thức phối hợp rõ**:
+For a row updated by both JPA and a procedure in one transaction, establish **an explicit coordination protocol**:
 
-1. JPA flush pending changes trước CALL nếu chúng cần được bảo toàn và procedure cần nhìn.
-2. Procedure cập nhật row, version và mọi constraint theo domain.
-3. Refresh entity trước khi tiếp tục sửa nó qua JPA.
-4. Commit ở transaction boundary ngoài.
+1. JPA flushes pending changes before CALL if they must be kept and seen by the procedure.
+2. The procedure updates the row, version, and all domain invariants.
+3. Refresh the entity before continuing to modify it via JPA.
+4. Commit at the outer transaction boundary.
 
-Hoặc tốt hơn, tách quyền sở hữu cập nhật: một operation cụ thể giao row/field đó cho **JPA hoặc procedure**, tránh hai cơ chế ghi lẫn nhau khi không cần.
+Or better, separate update ownership: assign that row/field for a given operation to **either JPA or the procedure**, avoiding unnecessary overlapping writes.
 
-## 14. @Version và optimistic locking qua ranh giới CALL
+## 14. `@Version` and optimistic locking across the CALL boundary
 
-Trong JPA:
+In JPA:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-cho phép provider kiểm tra cập nhật cạnh tranh của managed entity, ví dụ SQL có điều kiện version.
+lets the provider check for concurrent updates on managed entities, e.g., via a version condition in SQL.
 
-Procedure đang làm:
+The procedure does:
 
 ~~~sql
 UPDATE inventory_items
@@ -816,11 +816,11 @@ WHERE id = p_item_id
   AND available >= p_quantity;
 ~~~
 
-Điều này giúp những EntityManager khác đang giữ version cũ phát hiện row đã thay đổi khi chúng UPDATE tiếp bằng JPA.
+This lets other `EntityManager`s holding an older version detect that the row changed when they later UPDATE via JPA.
 
-### Không nên gọi procedure bỏ qua version mà lại trông chờ @Version
+### Do not invoke a version-ignoring procedure while relying on `@Version`
 
-Sai về quy ước:
+Wrong convention:
 
 ~~~sql
 UPDATE inventory_items
@@ -828,17 +828,17 @@ SET available = available - 1
 WHERE id = ?;
 ~~~
 
-Nếu procedure cập nhật row mà **không tăng version**, transaction JPA khác có thể có version không đổi và không phát hiện conflict như kỳ vọng. Muốn đồng bộ chiến lược optimistic locking, hãy đưa tăng/check version vào các đường ghi native phù hợp.
+If a procedure updates a row **without incrementing `version`**, another JPA transaction may see an unchanged version and fail to detect the conflict as expected. To align optimistic locking, include version increments/checks in appropriate native write paths.
 
-### Transaction nội bộ không thay thế optimistic checking đa transaction
+### An internal transaction does not replace multi-transaction optimistic checks
 
-Cho dù JPA và procedure chạy cùng transaction, hai request khác nhau vẫn có thể cạnh tranh. `@Version`, row lock, atomic conditional UPDATE, isolation và constraint phối hợp để giải quyết lớp concurrency tương ứng.
+Even when JPA and the procedure run in the same transaction, two separate requests can still contend. `@Version`, row locks, atomic conditional UPDATEs, isolation, and constraints work together to handle concurrency.
 
-Một procedure cập nhật nhiều hàng có thể phá invariant đa hàng nếu isolation không đủ mạnh; `@Version` trên từng hàng không bảo vệ tất cả hiện tượng write skew.
+A procedure updating multiple rows can break a multi-row invariant if isolation is too weak; per-row `@Version` does not prevent every write-skew anomaly.
 
-## 15. Atomic UPDATE của procedure và hai giao dịch cạnh tranh
+## 15. Procedure atomic UPDATE and two competing transactions
 
-Giả sử tồn kho ban đầu bằng 5; T1 muốn giữ 4, T2 cũng muốn giữ 4.
+Suppose initial stock is 5; T1 wants to reserve 4, and T2 also wants to reserve 4.
 
 ~~~text
 T1                                 T2
@@ -846,41 +846,41 @@ T1                                 T2
 BEGIN                              BEGIN
 CALL reserve_stock(..., 4)
   -> UPDATE available 5 -> 1
-  -> giữ write lock             CALL reserve_stock(..., 4)
-                                  -> có thể chờ row lock
+  -> holds write lock              CALL reserve_stock(..., 4)
+                                     -> may wait for row lock
 COMMIT
-                                Sau khi có thể thực thi UPDATE:
-                                  available >= 4 không còn đúng
-                                  UPDATE 0 rows, procedure báo lỗi
-                                ROLLBACK
+                                   Once able to execute UPDATE:
+                                     available >= 4 is no longer true
+                                     UPDATE 0 rows, procedure raises error
+                                   ROLLBACK
 ~~~
 
-Kết quả mong muốn:
+Expected result:
 
 ~~~text
 available = 1
-chỉ một giao dịch giữ được 4 đơn vị
+only one transaction reserved 4 units
 ~~~
 
-Thao tác điều kiện trên cùng row và khóa/serialization do database thực thi giúp tránh việc cả hai transaction cùng dựa trên giá trị 5 cũ để trừ.
+Conditional updates on the same row combined with database locking/serialization prevent both transactions from subtracting from the stale value 5.
 
-### Không suy luận từ ví dụ rằng mọi isolation cho mọi business rule đều an toàn
+### Do not extrapolate from this example that every isolation level is safe for every rule
 
-Với invariant liên quan nhiều row, ví dụ “tổng số hàng được đặt không vượt một hạn mức nhóm”, hai procedure có thể sửa các row khác nhau mà vẫn phá tổng. Lúc đó có thể cần lock một tài nguyên chung, constraint DB, SERIALIZABLE isolation hoặc thiết kế dữ liệu khác.
+For multi-row invariants, such as "total reserved items across a group must not exceed a group quota," two procedures can edit different rows and break the total. That may require locking a shared resource, DB constraints, `SERIALIZABLE` isolation, or a different data model.
 
-### Lỗi concurrency phát sinh ở đâu?
+### Where can concurrency errors occur?
 
-Có thể xảy ra:
+They can arise:
 
-- Ngay trong `call.execute()` do procedure `RAISE EXCEPTION`, deadlock, lock timeout.
-- Trong bước flush sau đó do optimistic conflict hoặc constraint.
-- Khi commit transaction do DB kiểm tra xung đột/deferred constraint.
+- Immediately inside `call.execute()` due to procedure `RAISE EXCEPTION`, deadlock, or lock timeout.
+- During a subsequent flush due to optimistic conflict or constraint violation.
+- At transaction commit due to DB conflict checks or deferred constraints.
 
-Không chỉ try/catch quanh `execute()` rồi giả định commit chắc chắn thành công.
+Never wrap only `execute()` in try/catch and assume commit is guaranteed to succeed.
 
-## 16. Spring @Transactional: procedure tham gia giao dịch caller
+## 16. Spring `@Transactional`: the procedure joins the caller's transaction
 
-Trong ứng dụng Spring Data JPA, một service có thể mở hoặc tham gia transaction:
+In a Spring Data JPA application, a service can open or join a transaction:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -909,14 +909,14 @@ public class OrderApplicationService {
                 || !java.util.Objects.equals(
                     item.getTenantId(), tenantId)) {
             throw new IllegalArgumentException(
-                "Item không thuộc tenant");
+                "Item does not belong to tenant");
         }
 
         PurchaseOrder order =
             new PurchaseOrder(tenantId, item, quantity);
         em.persist(order);
 
-        // Nếu procedure cần nhìn INSERT/UPDATE pending:
+        // If the procedure needs to see pending INSERT/UPDATE:
         em.flush();
 
         StoredProcedureQuery sp =
@@ -940,28 +940,28 @@ public class OrderApplicationService {
 }
 ~~~
 
-Ở đây `@Transactional` là **annotation của Spring**, không phải annotation mặc định của JPA. Khi method được gọi qua transaction proxy phù hợp:
+Here `@Transactional` is **Spring's annotation**, not JPA's default annotation. When the method is called through the appropriate transaction proxy:
 
-1. Spring bắt đầu transaction mới hoặc tham gia transaction hiện có theo propagation.
-2. EntityManager transaction-bound tham gia transaction.
-3. JPA INSERT, CALL và UPDATE thuộc cùng unit of work/resource.
-4. Spring quyết định commit/rollback khi method kết thúc.
+1. Spring starts a new transaction or joins an existing one per propagation.
+2. The transaction-bound `EntityManager` participates in the transaction.
+3. JPA INSERT, CALL, and UPDATE share the same unit of work/resource.
+4. Spring decides commit/rollback when the method exits.
 
-### Service không nên tự commit
+### Services should not commit manually
 
-Không gọi:
+Do not call:
 
 ~~~java
 em.getTransaction().commit();
 ~~~
 
-trong method này, bởi EntityManager do Spring quản lý và transaction boundary thuộc transaction manager. Tương tự, repository adapter chỉ gọi procedure, không tạo transaction mới nếu nghiệp vụ yêu cầu tham gia outer transaction.
+inside this method, because the `EntityManager` is managed by Spring and the transaction boundary belongs to the transaction manager. Similarly, repository adapters only call the procedure and do not start new transactions when business logic requires joining the outer transaction.
 
-### Default rollback rule
+### Default rollback rules
 
-Với Spring `@Transactional` mặc định, unchecked `RuntimeException`/`Error` thường kích hoạt rollback; checked exceptions cần cấu hình `rollbackFor` khi muốn rollback. Đối với procedure, provider thường ném một dạng unchecked `PersistenceException` hoặc exception do Spring chuyển đổi, nhưng ứng dụng **không nên dựa vào việc mọi lỗi procedure luôn có cùng loại exception**.
+With Spring `@Transactional` defaults, unchecked `RuntimeException`/`Error` normally triggers rollback; checked exceptions require configuring `rollbackFor` to roll back. For procedures, providers normally throw an unchecked `PersistenceException` or Spring-translated exception, though applications **should not assume every procedure error has the exact same exception class**.
 
-Ví dụ nếu service có checked exception nghiệp vụ:
+For example, if a service throws a checked business exception:
 
 ~~~java
 @Transactional(rollbackFor = ReservationFailedException.class)
@@ -970,53 +970,53 @@ public void reserve(...) throws ReservationFailedException {
 }
 ~~~
 
-Đây là ví dụ Spring-specific; `ReservationFailedException` là class checked exception do ứng dụng định nghĩa. Cần xác định rule rollback thực sự và không che giấu lỗi bằng catch rồi return thành công.
+This is a Spring-specific example; `ReservationFailedException` is an application-defined checked exception class. Define explicit rollback rules and never mask failures by catching and returning success.
 
-## 17. Propagation.REQUIRED: tham gia transaction đã tồn tại
+## 17. `Propagation.REQUIRED`: joining an existing transaction
 
-Spring `@Transactional` mặc định dùng propagation `REQUIRED`:
+Spring `@Transactional` defaults to `REQUIRED` propagation:
 
 ~~~text
-CheckoutService.checkout()       -- đã có transaction
+CheckoutService.checkout()       -- transaction already open
     |
     +-- OrderService.createOrder()
     |
     +-- InventoryService.reserveStock()
     |     @Transactional(REQUIRED)
-    |     -> tham gia transaction hiện tại
+    |     -> joins current transaction
     |
     +-- PaymentRecordService.persist()
     |
     v
-CheckoutService trả về
-    -> transaction ngoài commit hoặc rollback
+CheckoutService returns
+    -> outer transaction commits or rolls back
 ~~~
 
-Điều quan trọng: method reserveStock có annotation `@Transactional` **không có nghĩa nó tự commit khi method return**, nếu nó đang tham gia outer transaction.
+Importantly, having `@Transactional` on `reserveStock` **does not mean it commits when that method returns**, if it joined an outer transaction.
 
-### Khi outer transaction rollback
+### When the outer transaction rolls back
 
-Nếu tất cả thao tác sử dụng cùng transaction, một lỗi xảy ra **sau** procedure cũng có thể khiến UPDATE stock bị rollback.
+When all operations share the same transaction, an error occurring **after** the procedure still rolls back the stock UPDATE.
 
 ~~~text
 BEGIN outer transaction
   persist Order
-  CALL reserve_stock  -> thành công
+  CALL reserve_stock  -> succeeds
   persist PaymentRecord
   validation fails
 ROLLBACK
-=> Order, stock, PaymentRecord cùng bị hủy
+=> Order, stock, PaymentRecord are all cancelled together
 ~~~
 
-Đây chính là ý nghĩa “phối hợp thủ tục với giao dịch đang có”.
+This is the essence of "coordinating a procedure with an active transaction."
 
-### Cẩn trọng với self-invocation
+### Watch out for self-invocation
 
-Trong Spring proxy-based AOP phổ biến:
+In standard proxy-based Spring AOP:
 
 ~~~java
 public void checkout() {
-    this.reserveStock(); // Gọi nội bộ cùng object
+    this.reserveStock(); // Internal call on the same object
 }
 
 @Transactional
@@ -1025,11 +1025,11 @@ public void reserveStock() {
 }
 ~~~
 
-lời gọi `this.reserveStock()` có thể không đi qua transaction proxy, khiến annotation không được áp dụng như kỳ vọng. Cần xác định transaction được tạo ở method entrypoint thực sự, không chỉ nhìn annotation trong source.
+calling `this.reserveStock()` may bypass the transaction proxy, so the annotation is not applied as expected. Verify transactions at the true entry-point method rather than just looking at annotations in source.
 
-## 18. Propagation.REQUIRES_NEW: khác “tham gia transaction đang có”
+## 18. `Propagation.REQUIRES_NEW`: different from "joining an existing transaction"
 
-Một anti-pattern nguy hiểm nếu mục tiêu là nguyên tử toàn bộ:
+A dangerous anti-pattern when full atomicity is the goal:
 
 ~~~java
 @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -1038,63 +1038,63 @@ public void reserveStock(...) {
 }
 ~~~
 
-Với Spring transaction manager hỗ trợ, `REQUIRES_NEW` thường **tạm ngưng transaction ngoài và mở một transaction vật lý mới**:
+With supporting Spring transaction managers, `REQUIRES_NEW` normally **suspends the outer transaction and opens a new physical transaction**:
 
 ~~~text
 Outer Transaction A
-  persist(Order) chưa commit
+  persist(Order) uncommitted
   |
   +-- Inner Transaction B (REQUIRES_NEW)
         CALL reserve_stock
         COMMIT B
   |
-  Outer service gặp lỗi
+  Outer service encounters error
   ROLLBACK A
 
-Kết quả:
-  stock đã trừ (B commit)
-  Order bị rollback (A rollback)
+Result:
+  stock was deducted (B committed)
+  Order rolled back (A rolled back)
 ~~~
 
-Nếu muốn Order và stock cùng nguyên tử, đây là cấu hình **sai mục tiêu**.
+If Order and stock must be atomic together, this configuration **defeats the goal**.
 
-### Khi REQUIRES_NEW có thể được dùng?
+### When might `REQUIRES_NEW` be used?
 
-Ví dụ ghi một audit record được thiết kế có thể tồn tại kể cả khi outer transaction rollback — nhưng đây là **quyết định nghiệp vụ khác**, cần cân nhắc dữ liệu audit có thể không tương ứng một Order đã commit.
+For example, writing an audit record designed to survive even if the outer transaction rolls back—but that is a **different business decision**, considering that the audit record might not correspond to a committed Order.
 
-Thêm nữa, Inner transaction riêng có thể **không đọc được các INSERT chưa commit** của Outer transaction A theo isolation thông thường, và có thể phải chờ lock do A nắm. Không mở REQUIRES_NEW chỉ để “ép CALL chạy ngay” nếu procedure phụ thuộc pending data của A.
+Moreover, a separate inner transaction may **not see uncommitted INSERTs** from outer transaction A under normal isolation, and may block on locks held by A. Never open `REQUIRES_NEW` just to "force CALL to run right away" if the procedure depends on A's pending data.
 
-## 19. Propagation.NESTED và savepoint không phải portable JPA
+## 19. `Propagation.NESTED` and savepoints are not portable JPA
 
-Một câu hỏi phổ biến:
+A common question:
 
-> Nếu procedure thất bại, có thể rollback riêng phần procedure nhưng vẫn giữ phần JPA đã lưu trước đó không?
+> If the procedure fails, can only the procedure part roll back while keeping earlier JPA saves?
 
-Ở một số database có **savepoint**, có thể rollback tới một điểm trong transaction:
+In some databases with **savepoints**, you can roll back to a point within a transaction:
 
 ~~~text
 BEGIN
   INSERT order
   SAVEPOINT before_procedure
   CALL some_optional_procedure
-  -- Nếu lỗi có thể phục hồi bằng savepoint:
+  -- If error is recoverable via savepoint:
   ROLLBACK TO SAVEPOINT before_procedure
-  -- Tiếp tục transaction ngoài trong điều kiện DB cho phép
+  -- Continue outer transaction if DB permits
 COMMIT
 ~~~
 
-Nhưng:
+However:
 
-- JPA `EntityTransaction` không cung cấp API savepoint portable theo cách JDBC `Connection.setSavepoint()`.
-- Spring `Propagation.NESTED` phụ thuộc transaction manager và database; không thể giả định `JpaTransactionManager` hỗ trợ đầy đủ nested semantics cho mọi thay đổi EntityManager.
-- Rollback savepoint tại database không tự làm **persistence context Java quay lại trạng thái trước savepoint**.
-- Một lỗi DB có thể làm transaction không còn dùng được nếu không có savepoint hợp lệ được thiết lập đúng trước đó.
+- JPA `EntityTransaction` does not provide a portable savepoint API like JDBC `Connection.setSavepoint()`.
+- Spring `Propagation.NESTED` depends on the transaction manager and database; do not assume `JpaTransactionManager` supports full nested semantics for all `EntityManager` changes.
+- Rolling back a database savepoint does not automatically **revert the Java persistence context to its pre-savepoint state**.
+- A DB error can render the transaction unusable if a valid savepoint was not established properly beforehand.
 
-Vì vậy, **không tự coi CALL là một nested transaction có rollback riêng**. Nếu use case yêu cầu recovery một phần, hãy thiết kế và kiểm thử cụ thể trên DBMS/transaction manager đang sử dụng.
+Therefore, **do not assume CALL is a nested transaction with independent rollback**. If a use case requires partial recovery, design and test it explicitly on the target DBMS and transaction manager.
 
-## 20. JTA: đồng bộ procedure với transaction do container quản lý
+## 20. JTA: synchronizing procedures with container-managed transactions
 
-Trong Jakarta EE, có thể sử dụng:
+In Jakarta EE, you can use:
 
 ~~~java
 import jakarta.inject.Inject;
@@ -1113,36 +1113,36 @@ public class CheckoutService {
     @Transactional
     public void checkout(...) {
         // persist Order
-        // inventory.reserveStock(...) gọi qua cùng transaction context
-        // persist các entity liên quan
+        // inventory.reserveStock(...) called in same transaction context
+        // persist related entities
     }
 }
 ~~~
 
-Annotation ở đây là `jakarta.transaction.Transactional`. JTA/container điều phối transaction; JPA EntityManager phải tham gia transaction theo cấu hình persistence unit.
+The annotation here is `jakarta.transaction.Transactional`. JTA/the container coordinates the transaction; the JPA `EntityManager` must join the transaction per persistence unit configuration.
 
-### Không dùng resource-local API ở JTA
+### Do not use resource-local APIs under JTA
 
-Sai:
+Wrong:
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
-tx.begin(); // Không phù hợp với JTA-managed EntityManager.
+tx.begin(); // Inappropriate for a JTA-managed EntityManager.
 ~~~
 
-Cách đúng là để container, `UserTransaction` (khi phù hợp) hoặc transaction manager quản lý ranh giới, rồi gọi procedure qua EntityManager được enlist.
+The right approach is letting the container, `UserTransaction` (where appropriate), or transaction manager own the boundary, and calling the procedure through the enlisted `EntityManager`.
 
-### Nếu EntityManager không tự tham gia?
+### What if the `EntityManager` is not auto-joined?
 
-Một số mô hình như unsynchronized persistence context có quy tắc tham gia transaction riêng. JPA cung cấp `joinTransaction()` trong những tình huống phù hợp. Nhưng không gọi `joinTransaction()` bừa bãi như một cách chữa mọi lỗi: phải biết **EntityManager có loại synchronization nào, transaction nào đang active và datasource có được enlist không**.
+Some models like unsynchronized persistence contexts have specific transaction-joining rules. JPA provides `joinTransaction()` for suitable scenarios. Do not call `joinTransaction()` blindly as a cure-all: know **what synchronization type the `EntityManager` uses, which transaction is active, and whether the datasource is enlisted**.
 
-### JTA có nghĩa mọi resource cùng serializable?
+### Does JTA make every resource serializable?
 
-Không. JTA điều phối unit of work và khả năng tham gia của các resources, nhưng **isolation level của database** vẫn do DBMS, datasource và môi trường quyết định. Nếu có nhiều database dùng XA, cần cấu hình transaction manager và driver/resource hỗ trợ thực sự; một `@Transactional` không tự biến HTTP request hoặc email thành XA participant.
+No. JTA coordinates the unit of work and resource enlistment, while **database isolation levels** are still determined by the DBMS, datasource, and environment. With multiple XA databases, transaction managers, drivers, and resources must genuinely support XA; `@Transactional` does not turn an HTTP request or email into an XA participant.
 
-## 21. Procedure gọi qua DataSource/JdbcTemplate khác có cùng transaction không?
+## 21. Does a procedure called via another `DataSource`/`JdbcTemplate` share the transaction?
 
-Giả sử:
+Suppose:
 
 ~~~java
 @Transactional
@@ -1152,50 +1152,50 @@ public void checkout() {
 }
 ~~~
 
-Liệu JPA và JdbcTemplate có dùng cùng transaction?
+Do JPA and `JdbcTemplate` share the same transaction?
 
-**Câu trả lời phụ thuộc cấu hình.**
+**It depends on configuration.**
 
-Trong Spring, một số tổ hợp `JpaTransactionManager`, DataSource, JdbcTemplate và transaction-aware connection có thể cùng tham gia transaction của resource tương ứng, **nếu được cấu hình và sử dụng đúng cách**. Nhưng không được suy luận từ tên method `execute`:
+In Spring, certain combinations of `JpaTransactionManager`, `DataSource`, `JdbcTemplate`, and transaction-aware connections can participate in the same resource transaction **when configured and used properly**. Do not infer that from the method name `execute`:
 
-- JDBC đang lấy connection từ DataSource nào?
-- EntityManager được cấu hình trên DataSource nào?
-- JDBC connection có được transaction manager ràng buộc/enlist không?
-- Có gọi `DriverManager.getConnection()` tạo connection ngoài pool/manager không?
-- Có nhiều transaction managers với qualifiers khác nhau không?
+- Which `DataSource` does JDBC obtain connections from?
+- Which `DataSource` is the `EntityManager` configured on?
+- Is the JDBC connection bound/enlisted by the transaction manager?
+- Does anything call `DriverManager.getConnection()` bypassing the pool/manager?
+- Are there multiple transaction managers with different qualifiers?
 
-### Anti-pattern: mở connection riêng
+### Anti-pattern: opening a separate connection
 
 ~~~java
 Connection c = DriverManager.getConnection(url, user, pwd);
 c.setAutoCommit(true);
-// CALL reserve_stock bằng c
+// CALL reserve_stock using c
 ~~~
 
-Nếu đây là connection **khác transaction của JPA**, procedure có thể auto-commit ngay, trong khi `em.persist(order)` ở transaction ngoài chưa commit. Lỗi sau đó sẽ không rollback cả hai như mong muốn.
+If this connection is **outside JPA's transaction**, the procedure can auto-commit immediately while `em.persist(order)` in the outer transaction remains uncommitted. A later failure will not roll back both as intended.
 
-### Khuyến nghị
+### Recommendation
 
-Nếu yêu cầu phối hợp chặt với entity trong cùng unit of work, ưu tiên **StoredProcedureQuery tạo từ chính transaction-bound EntityManager**. Nếu phải dùng JDBC trực tiếp để khai thác tính năng provider/driver không hỗ trợ, cần kiểm chứng cùng transaction resource và transaction manager bằng integration test.
+When tight coordination with entities in one unit of work is required, prefer **`StoredProcedureQuery` created from the transaction-bound `EntityManager`**. If direct JDBC is needed for features unsupported by the provider/driver, verify shared transaction resource and transaction manager behavior via integration tests.
 
-## 22. Procedure có tự COMMIT hay ROLLBACK không?
+## 22. Does the procedure COMMIT or ROLLBACK on its own?
 
-Đây là một điểm **phụ thuộc DBMS** rất lớn.
+This is a heavily **DBMS-dependent** area.
 
-### Trường hợp lý tưởng
+### Ideal case
 
-Procedure chỉ thực hiện DML và để **caller làm chủ commit**:
+The procedure executes only DML and lets **the caller own the commit**:
 
 ~~~text
-BEGIN bởi service
+BEGIN by service
   CALL procedure: UPDATE + INSERT
   JPA: UPDATE entity
-COMMIT bởi service
+COMMIT by service
 ~~~
 
-### Trường hợp nguy hiểm
+### Dangerous case
 
-Procedure tự quyết định:
+The procedure decides on its own:
 
 ~~~text
 PROCEDURE:
@@ -1203,74 +1203,74 @@ PROCEDURE:
    COMMIT
 ~~~
 
-Tùy DBMS, cấu trúc gọi và cơ chế transaction, `COMMIT` trong procedure có thể:
+Depending on the DBMS, call structure, and transaction mechanism, `COMMIT` inside a procedure can:
 
-- Không được phép trong transaction block hiện có.
-- Commit transaction/session hiện tại và làm hỏng giả định của transaction manager.
-- Tạo kết quả độc lập khi procedure dùng autonomous transaction.
-- Có semantics đặc thù của engine.
+- Be forbidden inside an active transaction block.
+- Commit the current transaction/session and break transaction manager assumptions.
+- Produce independent results if the procedure uses an autonomous transaction.
+- Have engine-specific semantics.
 
-**Không thể có quy tắc JPA chung rằng mọi COMMIT trong procedure luôn bị bỏ qua hoặc luôn thành nested commit.**
+**There is no universal JPA rule that every `COMMIT` inside a procedure is ignored or acts as a nested commit.**
 
 ### PostgreSQL
 
-PostgreSQL hỗ trợ transaction control trong một số thủ tục được gọi trong những điều kiện nhất định, nhưng **CALL procedure chứa COMMIT/ROLLBACK không thể tự điều khiển transaction khi đang nằm trong một explicit transaction block do caller mở theo cách thông thường**. Vì mục tiêu của bài là tham gia transaction JPA, procedure mẫu **không chứa COMMIT/ROLLBACK**.
+PostgreSQL supports transaction control inside certain procedures under specific conditions, yet **CALLing a procedure containing `COMMIT`/`ROLLBACK` cannot control transactions when inside an ordinary caller-opened explicit transaction block**. Because this lesson's goal is joining a JPA transaction, the example procedure **contains no `COMMIT`/`ROLLBACK`**.
 
 ### Oracle
 
-PL/SQL routine thông thường có thể chạy trong transaction của caller; nhưng Oracle có `PRAGMA AUTONOMOUS_TRANSACTION` cho phép một khối thực hiện transaction riêng. Nếu khối autonomous commit, outer JPA rollback không tự đảo ngược kết quả đó.
+Ordinary PL/SQL routines run inside the caller's transaction; however, Oracle provides `PRAGMA AUTONOMOUS_TRANSACTION` allowing a block to run its own transaction. If an autonomous block commits, an outer JPA rollback will not undo that work.
 
 ### SQL Server
 
-Transact-SQL procedure có thể có các lệnh `BEGIN TRAN`/`COMMIT`/`ROLLBACK` với ngữ nghĩa transaction count và savepoint riêng. “COMMIT bên trong” không đồng nghĩa nested transaction độc lập; một ROLLBACK có thể ảnh hưởng transaction ngoài. Kiểm tra `@@TRANCOUNT`, error handling và transaction manager thay vì suy luận từ tên lệnh.
+Transact-SQL procedures can contain `BEGIN TRAN`/`COMMIT`/`ROLLBACK` with specific transaction-count and savepoint semantics. An "inner COMMIT" does not equal an independent nested transaction; a `ROLLBACK` can affect the outer transaction. Check `@@TRANCOUNT`, error handling, and the transaction manager rather than guessing from command names.
 
 ### MySQL
 
-Quy tắc transaction control của stored procedure, implicit commit của một số câu DDL, autocommit/session state và storage engine ảnh hưởng kết quả. Một CALL có thể tương tác với transaction của connection theo cách làm thay đổi boundary nếu routine chứa commit. Không đem một procedure tự commit sang service JPA đang quản lý transaction mà không sửa contract.
+Stored procedure transaction-control rules, implicit commits on certain DDL statements, autocommit/session state, and storage engines all affect outcomes. A `CALL` can interact with the connection's transaction in ways that shift boundaries if the routine contains commits. Do not bring a self-committing procedure into a transaction-managed JPA service without revising its contract.
 
-**Quy ước nên áp dụng cho nghiệp vụ cần nguyên tử:** procedure do JPA gọi trong transaction phải *transaction-neutral*: thực hiện DML cần thiết, trả kết quả/lỗi và **để caller quyết định commit/rollback**.
+**Convention for atomic operations:** procedures called by JPA inside a transaction must be *transaction-neutral*: execute required DML, return results/errors, and **let the caller decide commit/rollback**.
 
-## 23. Autonomous transaction và ghi log riêng
+## 23. Autonomous transactions and separate logging
 
-Một số hệ thống có procedure ghi audit bằng autonomous transaction:
+Some systems have procedures writing audit logs via autonomous transactions:
 
 ~~~text
 Outer transaction:
     INSERT order
     CALL procedure
         -> autonomous INSERT audit
-        -> COMMIT audit riêng
+        -> separate COMMIT audit
     ROLLBACK outer
 
-Kết quả:
-    Order không tồn tại
-    Audit vẫn tồn tại
+Result:
+    Order does not exist
+    Audit still exists
 ~~~
 
-Điều này có thể là chủ đích để lưu dấu những lần thao tác thất bại, nhưng **không phải là một phần của nguyên tử outer transaction**.
+This can be intentional to record failed attempts, but **it is not part of the outer transaction's atomicity**.
 
-Nếu audit record ghi “Order thành công” trước khi outer commit, nội dung audit có thể sai sự thật. Nên phân biệt:
+If the audit record logs "Order succeeded" before the outer commit, the audit content can be inaccurate. Distinguish:
 
-- Audit thao tác đã *thử thực hiện*.
-- Audit thay đổi đã *commit thành công*.
-- Audit bảo mật/tuân thủ cần được lưu ngay cả khi nghiệp vụ rollback.
+- Auditing an *attempted* operation.
+- Auditing a *successfully committed* change.
+- Security/compliance auditing that must persist even when business operations roll back.
 
-Đây là ba yêu cầu khác nhau và có thể cần transaction strategy khác nhau.
+These are three different requirements and may need different transaction strategies.
 
-## 24. IN, OUT, INOUT và REF_CURSOR trong một transaction
+## 24. `IN`, `OUT`, `INOUT`, and `REF_CURSOR` inside a transaction
 
-Stored procedures có thể có các tham số:
+Stored procedures can have parameters:
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 | --- | --- |
-| `ParameterMode.IN` | Ứng dụng truyền giá trị vào |
-| `ParameterMode.OUT` | Procedure đặt giá trị để ứng dụng đọc ra |
-| `ParameterMode.INOUT` | Ứng dụng truyền vào và nhận lại một giá trị |
-| `ParameterMode.REF_CURSOR` | Truy cập dữ liệu dạng cursor theo khả năng hỗ trợ của DBMS/provider |
+| `ParameterMode.IN` | Application passes value in |
+| `ParameterMode.OUT` | Procedure sets value for application to read out |
+| `ParameterMode.INOUT` | Application passes in and receives a value back |
+| `ParameterMode.REF_CURSOR` | Cursor-based data access per DBMS/provider support |
 
-### Ví dụ OUT parameter về mặt cấu trúc
+### Structural OUT parameter example
 
-Giả sử database có procedure `count_orders_for_tenant`:
+Suppose the database has a procedure `count_orders_for_tenant`:
 
 ~~~text
 IN  p_tenant_id
@@ -1295,17 +1295,17 @@ Object value = sp.getOutputParameterValue("p_total");
 long total = ((Number) value).longValue();
 ~~~
 
-Đây là ví dụ **minh họa API theo routine contract giả định**, không phải cam kết mọi database hỗ trợ cùng một procedure signature hoặc cùng cách bind OUT theo tên. Có môi trường hỗ trợ tốt positional parameter hơn named parameter; một số dialect có cách đăng ký OUT khác.
+This example **illustrates the API against a hypothetical routine contract**, not a guarantee that every database supports the same procedure signature or named OUT binding. Some environments handle positional parameters better than named parameters; some dialects register OUT differently.
 
-### Kiểu OUT và NULL
+### OUT types and NULL
 
-Nếu OUT có thể NULL, không viết ngay:
+If OUT can be NULL, do not immediately write:
 
 ~~~java
 ((Number) value).longValue()
 ~~~
 
-mà không kiểm tra. Dùng:
+without checking. Use:
 
 ~~~java
 Long total = value == null
@@ -1313,11 +1313,11 @@ Long total = value == null
     : ((Number) value).longValue();
 ~~~
 
-Kiểu Number trả về có thể khác theo driver/provider, nhất là với SQL NUMERIC; `type=Long.class` không thay thế việc hiểu kiểu OUT thật sự của DBMS.
+Returned `Number` types can vary by driver/provider, especially with SQL `NUMERIC`; `type=Long.class` does not replace understanding the DBMS's actual OUT type.
 
-### REF_CURSOR
+### `REF_CURSOR`
 
-Một số database/provider hỗ trợ:
+Some databases/providers support:
 
 ~~~java
 sp.registerStoredProcedureParameter(
@@ -1326,11 +1326,11 @@ sp.registerStoredProcedureParameter(
     ParameterMode.REF_CURSOR);
 ~~~
 
-Nhưng **cách khai báo cursor type và cách đọc result set** khác theo provider/driver. Một số stack cần class hoặc JDBC type riêng và cơ chế transaction phải giữ connection/cursor còn hoạt động. Vì vậy chỉ dùng đoạn này làm sơ đồ API; khi triển khai PostgreSQL/Oracle cụ thể phải theo hướng dẫn provider đang sử dụng.
+However, **how cursor types are declared and how result sets are read** differs across providers/drivers. Some stacks require a specific class or JDBC type, and the transaction mechanism must keep the connection/cursor alive. Use this snippet only as an API diagram; when implementing for PostgreSQL/Oracle, follow your provider's documentation.
 
-## 25. Thứ tự lấy result sets, update counts và OUT parameters
+## 25. Order of reading result sets, update counts, and OUT parameters
 
-Một procedure có thể trả **nhiều loại kết quả**:
+A procedure can return **multiple result types**:
 
 ~~~text
 CALL procedure
@@ -1342,17 +1342,17 @@ CALL procedure
   +-- OUT parameters
 ~~~
 
-JPA cung cấp:
+JPA provides:
 
-- `execute()`: thực thi và cho biết kết quả đầu tiên có phải result set.
-- `getResultList()`: đọc result set hiện tại khi phù hợp.
-- `getUpdateCount()`: đọc update count hiện tại, có thể trả -1 khi không phải update count.
-- `hasMoreResults()`: chuyển sang kết quả tiếp theo và báo có phải result set.
-- `getOutputParameterValue(...)`: đọc OUT/INOUT parameters.
+- `execute()`: execute and indicate whether the first result is a result set.
+- `getResultList()`: read the current result set when applicable.
+- `getUpdateCount()`: read the current update count, or `-1` when not an update count.
+- `hasMoreResults()`: advance to the next result and report whether it is a result set.
+- `getOutputParameterValue(...)`: read OUT/INOUT parameters.
 
-### Nguyên tắc portability
+### Portability principle
 
-Đối với `StoredProcedureQuery` trả cả result sets/update counts lẫn OUT parameters, **nên tiêu thụ hết các result sets và update counts trước khi đọc OUT parameters** theo yêu cầu portability của JPA. Một số driver/procedure có ràng buộc riêng về đóng/duyệt kết quả.
+For a `StoredProcedureQuery` returning both result sets/update counts and OUT parameters, **consume all result sets and update counts before reading OUT parameters** per JPA portability guidelines. Some drivers/procedures enforce restrictions on closing/traversing results.
 
 Pseudo-flow:
 
@@ -1371,23 +1371,23 @@ after all results:
     read OUT parameters
 ~~~
 
-Lưu ý: các provider có thể khác ở cách báo “không còn kết quả” hoặc hỗ trợ nhiều result sets. **Không viết vòng lặp vô hạn chỉ dựa vào `hasMoreResults()==false`**, vì false còn có thể nghĩa “kết quả tiếp theo là update count”.
+Note: providers can differ in how they signal "no more results" or support multiple result sets. **Do not write an infinite loop relying solely on `hasMoreResults()==false`**, since `false` can also mean "the next result is an update count."
 
-### Nếu procedure không trả result set
+### If the procedure returns no result set
 
-Với `reserve_stock` chỉ UPDATE và báo exception khi thất bại, service đơn giản có thể gọi:
+For `reserve_stock`, which only updates and raises an exception on failure, a simple service can just call:
 
 ~~~java
 sp.execute();
 ~~~
 
-không cần phức tạp hóa bằng một vòng lặp đọc multiple results. Tuy nhiên, nếu provider yêu cầu giải phóng/consume update counts, tuân thủ hướng dẫn stack đang chạy.
+without complicating it with a multi-result loop. Still, if your provider requires draining/consuming update counts, follow the stack's guidance.
 
-## 26. JPA StoredProcedureQuery và JDBC CallableStatement
+## 26. JPA `StoredProcedureQuery` vs JDBC `CallableStatement`
 
-Về bản chất JPA provider thường sử dụng JDBC/driver để thực thi lời gọi procedure, nhưng API JPA và API JDBC có mức trừu tượng khác nhau.
+Under the hood, JPA providers typically use JDBC/drivers to execute procedure calls, yet JPA and JDBC APIs operate at different abstraction levels.
 
-Ví dụ JDBC:
+JDBC example:
 
 ~~~java
 try (CallableStatement stmt =
@@ -1399,26 +1399,26 @@ try (CallableStatement stmt =
 }
 ~~~
 
-Đây là ví dụ về **CallableStatement API**, không cam kết escape syntax `{call ...}` được driver đang dùng diễn dịch giống nhau với mọi loại PostgreSQL procedure/function.
+This illustrates the **`CallableStatement` API**, without promising the `{call ...}` escape syntax is interpreted identically by the active driver for every PostgreSQL procedure/function kind.
 
-### Vì sao ưu tiên StoredProcedureQuery khi đang ở JPA?
+### Why prefer `StoredProcedureQuery` when already in JPA?
 
-- Giữ lời gọi ở tầng `EntityManager` đang được transaction manager điều phối.
-- Sử dụng chuẩn API `jakarta.persistence.StoredProcedureQuery`.
-- Có thể khai báo result mapping từ JPA metadata.
-- Giảm rủi ro vô ý mở connection ngoài transaction.
+- Keeps the call at the `EntityManager` layer coordinated by the transaction manager.
+- Uses the standard `jakarta.persistence.StoredProcedureQuery` API.
+- Allows declaring result mappings from JPA metadata.
+- Reduces the risk of accidentally opening a connection outside the transaction.
 
-### Khi nào cần JDBC trực tiếp?
+### When is direct JDBC needed?
 
-- Driver/provider có hạn chế với cursor, OUT params hoặc multiple result sets.
-- Cần vendor-specific callable operations không được JPA hỗ trợ.
-- Muốn truy cập JDBC advanced streaming/result handling.
+- Driver/provider has limitations with cursors, OUT params, or multiple result sets.
+- Vendor-specific callable operations unsupported by JPA are needed.
+- Direct access to advanced JDBC streaming/result handling is desired.
 
-Nếu dùng JDBC trong cùng unit of work, phải chứng minh **connection được enlist vào transaction đang có**, không đơn thuần lấy một connection mới cùng URL.
+If using JDBC in the same unit of work, prove **the connection is enlisted in the active transaction**, rather than merely opening a fresh connection with the same URL.
 
-## 27. @NamedStoredProcedureQuery cho lời gọi tái sử dụng
+## 27. `@NamedStoredProcedureQuery` for reusable calls
 
-Thay vì mỗi lần gọi đều đăng ký parameters, JPA hỗ trợ khai báo named stored procedure query trên metadata entity:
+Instead of registering parameters on every call, JPA supports declaring named stored procedure queries on entity metadata:
 
 ~~~java
 import jakarta.persistence.NamedStoredProcedureQuery;
@@ -1445,13 +1445,13 @@ import jakarta.persistence.StoredProcedureParameter;
 )
 @Entity
 public class InventoryItem {
-    // Các persistent fields đã trình bày.
+    // Persistent fields already presented.
 }
 ~~~
 
-Đây là **phần annotation bổ sung** vào class InventoryItem ở mục 5, không phải tạo class InventoryItem thứ hai trong dự án.
+This is an **annotation addition** to the `InventoryItem` class in section 5, not creating a second `InventoryItem` class in the project.
 
-Thực thi:
+Execution:
 
 ~~~java
 StoredProcedureQuery sp =
@@ -1464,31 +1464,31 @@ sp.setParameter(3, quantity);
 sp.execute();
 ~~~
 
-### Phân biệt hai tên
+### Distinguishing the two names
 
-- `"InventoryItem.reserveStock"` là tên **JPA named stored procedure query**.
-- `"reserve_stock"` là tên routine vật lý ở database.
+- `"InventoryItem.reserveStock"` is the **JPA named stored procedure query** name.
+- `"reserve_stock"` is the physical routine name in the database.
 
-Đừng nhầm:
+Do not confuse:
 
 ~~~java
 em.createNamedStoredProcedureQuery(
     "InventoryItem.reserveStock");
 ~~~
 
-với:
+with:
 
 ~~~java
 em.createStoredProcedureQuery("reserve_stock");
 ~~~
 
-### Kết quả trả về
+### Returned results
 
-Named stored procedure query có thể liên hệ tới entity result classes hoặc SqlResultSetMapping tùy metadata JPA và provider hỗ trợ. Nhưng việc gắn mapping không đổi transaction boundary: procedure vẫn phải tham gia transaction caller theo cấu hình resource phù hợp.
+Named stored procedure queries can reference entity result classes or `SqlResultSetMapping` per JPA metadata and provider support. Attaching mappings does not alter transaction boundaries: the procedure must still join the caller's transaction on the right resource.
 
-## 28. Spring Data JPA @Procedure và transaction caller
+## 28. Spring Data JPA `@Procedure` and caller transactions
 
-Spring Data JPA có hỗ trợ khai báo stored procedure ở repository, ví dụ dạng:
+Spring Data JPA supports declaring stored procedures on repositories, e.g.:
 
 ~~~java
 public interface InventoryRepository
@@ -1502,11 +1502,11 @@ public interface InventoryRepository
 }
 ~~~
 
-Đây là **ví dụ Spring Data-specific**, cần import `org.springframework.data.jpa.repository.query.Procedure` và `org.springframework.data.jpa.repository.JpaRepository`. Cách bind tên/vị trí tham số, routine kind và khả năng hoạt động có thể cần `@Param` hoặc named metadata tùy cấu hình và phiên bản; vì thế không xem đoạn trên là portable JPA.
+This is a **Spring Data-specific example**, requiring imports `org.springframework.data.jpa.repository.query.Procedure` and `org.springframework.data.jpa.repository.JpaRepository`. Parameter name/position binding, routine kind, and behavior may require `@Param` or named metadata depending on configuration and version; do not treat this snippet as portable JPA.
 
-### Điểm quan trọng không nằm ở annotation @Procedure
+### The key point is not the `@Procedure` annotation
 
-Nếu service:
+If a service:
 
 ~~~java
 @Transactional
@@ -1516,13 +1516,13 @@ public void placeOrder(...) {
 }
 ~~~
 
-và hai repository cùng dùng EntityManager/resource trong transaction của service, procedure có thể tham gia transaction đó.
+uses two repositories sharing the same `EntityManager`/resource in the service transaction, the procedure can join that transaction.
 
-Nhưng nếu method repository được cấu hình `REQUIRES_NEW` hoặc DataSource/transaction manager khác, nguyên tử có thể bị phá. **`@Procedure` chỉ là cơ chế gọi routine, không tự đặt đúng transaction propagation cho nghiệp vụ.**
+However, if the repository method is configured with `REQUIRES_NEW` or uses a different `DataSource`/transaction manager, atomicity can break. **`@Procedure` is only a routine-calling mechanism; it does not automatically choose the right transaction propagation for the business logic.**
 
-## 29. Read-only transaction không phải môi trường phù hợp để ghi bằng procedure
+## 29. Read-only transactions are not suitable for writing via procedures
 
-Một method:
+A method:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1531,149 +1531,149 @@ public void report(...) {
 }
 ~~~
 
-trong Spring có thể ảnh hưởng flush mode, JDBC connection/read-only hint và tùy DBMS có thể ngăn ghi. Không nên gọi một procedure chứa UPDATE từ đây rồi hy vọng database cho phép vì “procedure tự chạy”.
+in Spring can affect flush mode, JDBC connection read-only hints, and depending on the DBMS may block writes. Do not invoke an UPDATE-performing procedure from here hoping the database will allow it because "the procedure runs itself."
 
-### Nguyên tắc
+### Principles
 
-- Procedure chỉ đọc: có thể hoạt động dưới transaction read-only, nhưng cần kiểm tra cursor/result handling và isolation.
-- Procedure có DML: dùng transaction được phép ghi.
-- Read-only annotation **không phải một bảo đảm JPA chuẩn rằng mọi write luôn bị DB từ chối**.
-- Read-only cũng không đồng nghĩa REPEATABLE READ hoặc SERIALIZABLE.
+- Read-only procedures: can run under a read-only transaction, while checking cursor/result handling and isolation.
+- DML procedures: use a writable transaction.
+- A read-only annotation **is not a standard JPA guarantee that all writes are rejected by the DB**.
+- Nor does read-only mean `REPEATABLE READ` or `SERIALIZABLE`.
 
-Tách rõ contract: routine có side effect không? Nếu có, caller phải cho phép side effect và quản lý rollback tương ứng.
+Separate the contract clearly: does the routine have side effects? If yes, the caller must allow side effects and manage rollback accordingly.
 
-## 30. Lỗi procedure ảnh hưởng transaction như thế nào?
+## 30. How do procedure errors affect transactions?
 
-Ví dụ procedure PostgreSQL:
+PostgreSQL procedure example:
 
 ~~~sql
 RAISE EXCEPTION 'Item unavailable or insufficient stock';
 ~~~
 
-Khi JPA gọi:
+When JPA calls:
 
 ~~~java
 sp.execute();
 ~~~
 
-provider có thể chuyển lỗi DB thành `PersistenceException` hoặc exception cụ thể hơn, rồi framework có thể bọc/chuyển tiếp.
+the provider may translate the DB error into `PersistenceException` or a more specific exception, which frameworks may wrap/forward.
 
-### Không bắt exception rồi giả vờ thành công
+### Never catch an exception and pretend success
 
-Sai:
+Wrong:
 
 ~~~java
 try {
     sp.execute();
 } catch (RuntimeException ex) {
-    log.warn("Procedure lỗi, bỏ qua");
+    log.warn("Procedure failed, ignoring");
 }
 
 return "SUCCESS";
 ~~~
 
-Sau lỗi SQL, transaction có thể đã bị DB đánh dấu thất bại hoặc transaction manager đánh dấu rollback-only; dù code Java tiếp tục, commit có thể thất bại.
+After an SQL error, the transaction may already be marked failed by the DB or rollback-only by the transaction manager; even if Java proceeds, commit can fail.
 
 ### PostgreSQL: transaction-aborted state
 
-Trong PostgreSQL, một lỗi SQL chưa được xử lý bằng cơ chế transaction/savepoint phù hợp thường khiến transaction hiện tại ở trạng thái aborted. Những câu SQL tiếp theo có thể nhận thông báo rằng transaction đang lỗi và phải rollback.
+In PostgreSQL, an SQL error not handled via an appropriate transaction/savepoint mechanism puts the current transaction into an aborted state. Subsequent SQL statements receive errors stating the transaction is aborted and must roll back.
 
-**Không sửa bằng cách gọi lại `em.flush()` trong cùng transaction đã lỗi.** Phải rollback và mở transaction mới nếu nghiệp vụ cho phép retry.
+**Do not try to fix it by calling `em.flush()` again inside the failed transaction.** Roll back and open a new transaction if business rules allow retrying.
 
-### Một số lỗi có thể xuất hiện khi commit
+### Errors that can surface at commit time
 
 - Optimistic lock conflict.
 - Deferred constraint violation.
 - Serialization failure.
-- Deadlock hoặc transaction timeout.
+- Deadlock or transaction timeout.
 - JTA resource/transaction coordination failure.
 
-Vì vậy không nên tuyên bố operation thành công trước khi transaction boundary báo commit thành công.
+Therefore, never declare an operation successful before the transaction boundary reports commit succeeded.
 
-## 31. Rollback-only và UnexpectedRollbackException
+## 31. Rollback-only and `UnexpectedRollbackException`
 
-Trong Spring, một inner method tham gia transaction hiện có có thể gặp lỗi và khiến transaction bị đánh dấu rollback-only:
+In Spring, an inner method participating in an existing transaction can fail and mark the transaction rollback-only:
 
 ~~~text
 Outer @Transactional
     |
-    +-- Inner REQUIRED gọi procedure
+    +-- Inner REQUIRED calls procedure
     |       -> exception
-    |       -> transaction bị đánh dấu rollback-only
+    |       -> transaction marked rollback-only
     |
-    +-- Outer catch exception rồi return bình thường
+    +-- Outer catches exception and returns normally
     |
     v
-Outer cố commit
-    -> rollback và có thể ném UnexpectedRollbackException
+Outer attempts commit
+    -> rolls back and may throw UnexpectedRollbackException
 ~~~
 
-Đây là một cơ chế bảo vệ: outer caller không được lầm tưởng đã commit khi inner operation trước đó đã yêu cầu rollback.
+This is a safeguard: the outer caller must not mistakenly think it committed when an inner operation already demanded rollback.
 
-### Cách xử lý đúng
+### Proper handling
 
-- Nếu procedure thất bại khiến unit of work không hợp lệ, hãy **để lỗi lan ra** và rollback toàn bộ.
-- Nếu cần chuyển thành business error, chuyển đổi exception theo cách vẫn bảo đảm rollback (ví dụ ném unchecked domain exception hoặc cấu hình rollback rule).
-- Nếu phải tiếp tục sau lỗi, cần thiết kế savepoint/recovery chính thức được DB/transaction manager hỗ trợ, không chỉ catch rồi bỏ qua.
+- If a procedure failure invalidates the unit of work, **let the error propagate** and roll back everything.
+- If translating to a business error is required, translate the exception in a way that still triggers rollback (e.g., throw an unchecked domain exception or configure rollback rules).
+- If continuing after an error is required, use formal savepoint/recovery supported by the DB/transaction manager rather than just catching and ignoring.
 
-Trong JTA, cũng có tình huống transaction được đánh dấu rollback-only; phải kiểm tra transaction status bằng API/container phù hợp trước khi làm thêm việc.
+In JTA, transactions can also be marked rollback-only; check transaction status via the appropriate API/container before doing more work.
 
-## 32. Lock, deadlock và thời gian thực thi procedure
+## 32. Locks, deadlocks, and procedure execution duration
 
-Procedure có thể thực hiện nhiều UPDATE/SELECT FOR UPDATE liên tiếp. Dù Java chỉ có **một lời gọi `execute()`**, database vẫn có thể giữ nhiều locks, thực hiện nhiều câu SQL và chờ các transaction khác.
+A procedure can run multiple `UPDATE`/`SELECT FOR UPDATE` statements sequentially. Even though Java has **one `execute()` call**, the database can acquire multiple locks, execute many SQL statements, and wait on other transactions.
 
 ~~~text
 T1: CALL reserve_stock(item A)
-    -> khóa A
-    -> tiếp tục cần khóa B
+    -> locks A
+    -> next needs lock on B
 
 T2: CALL reserve_stock(item B)
-    -> khóa B
-    -> tiếp tục cần khóa A
+    -> locks B
+    -> next needs lock on A
 
-=> Có thể xảy ra deadlock.
+=> Deadlock can occur.
 ~~~
 
-### Giảm rủi ro
+### Reducing risk
 
-- Giữ transaction ngắn, tránh network call trong khi giữ locks.
-- Khi cập nhật nhiều item, dùng thứ tự khóa ổn định (ví dụ theo ID tăng).
-- Index các cột dùng trong WHERE/JOIN để giảm phạm vi quét và lock.
-- Thiết kế timeout hợp lý ở transaction manager, database và driver.
-- Phân biệt deadlock/serialization failure có thể retry với lỗi nghiệp vụ như thiếu tồn kho.
-- Giới hạn số lần retry và dùng backoff/jitter khi cần.
+- Keep transactions short; avoid network calls while holding locks.
+- When updating multiple items, lock in a consistent order (e.g., ascending ID).
+- Index columns used in `WHERE`/`JOIN` to shrink scan and lock ranges.
+- Configure reasonable timeouts on the transaction manager, database, and driver.
+- Distinguish retryable deadlocks/serialization failures from business errors like insufficient stock.
+- Cap retry attempts and use backoff/jitter when appropriate.
 
-### Query timeout không bảo đảm chính xác từng mili giây
+### Query timeout is not millisecond-accurate
 
-JPA có hint:
+JPA provides the hint:
 
 ~~~java
 sp.setHint("jakarta.persistence.query.timeout", 3000);
 ~~~
 
-Nhiều provider/DBMS không thực thi mọi timeout hint giống nhau. Timeout có thể không cắt được một routine dài đúng sau 3 giây do cách JDBC/DBMS xử lý. Nếu timeout cần mang tính hợp đồng, phải kiểm chứng trên stack thực, có giám sát và kế hoạch rollback.
+Many providers/DBMSs do not enforce every timeout hint identically. A timeout might not cut off a long routine at exactly 3 seconds due to JDBC/DBMS handling. If a timeout is contractual, verify on the real stack with monitoring and rollback plans.
 
-## 33. Isolation level vẫn do database quyết định
+## 33. Isolation levels are still determined by the database
 
-Một CALL trong transaction không tự làm transaction thành SERIALIZABLE:
+A `CALL` inside a transaction does not make the transaction `SERIALIZABLE`:
 
-| Mức cô lập | Khía cạnh cần cân nhắc |
+| Isolation level | Considerations |
 | --- | --- |
-| READ COMMITTED | Các statement có thể nhìn phiên bản committed mới theo cơ chế DBMS |
-| REPEATABLE READ | Snapshot/locking đọc lặp lại thay đổi theo DBMS; không mặc nhiên giải quyết mọi write skew |
-| SERIALIZABLE | Các transaction commit phải tương đương lịch tuần tự; có thể có serialization failure cần retry |
+| `READ COMMITTED` | Statements can see newer committed versions per DBMS mechanics |
+| `REPEATABLE READ` | Repeatable-read snapshots/locking vary by DBMS; does not prevent every write skew |
+| `SERIALIZABLE` | Committed transactions must match a serial schedule; serialization failures may need retries |
 
-JPA **không định nghĩa một isolation mặc định thống nhất** cho mọi DBMS. Spring có thuộc tính isolation trong `@Transactional`, nhưng nó là tính năng framework, chỉ có thể được áp dụng trong điều kiện transaction manager tạo/điều khiển transaction thích hợp.
+JPA **does not define a uniform default isolation** across all DBMSs. Spring provides an `isolation` attribute on `@Transactional`, which is a framework feature applied only when the transaction manager creates/controls the transaction appropriately.
 
-### Tại sao nhiều UPDATE trong một procedure vẫn có thể phá invariant?
+### Why can multiple UPDATEs in one procedure still break invariants?
 
-Giả sử mỗi transaction đọc tổng số reservation của một nhóm, rồi tăng reservation ở một row khác nhau. Hai transaction có thể cùng thấy tổng cũ và cùng commit dưới một số mô hình isolation, làm vượt hạn mức.
+Suppose each transaction reads the total reservations of a group and then increments a reservation on a different row. Two transactions can both observe the old total and commit under certain isolation models, exceeding the cap.
 
-Procedure không làm kiểm tra tổng trở nên nguyên tử chỉ vì nó nằm trong database. Cần bảo vệ invariant bằng một lock chung, constraint, SERIALIZABLE hoặc mô hình dữ liệu/thao tác SQL phù hợp.
+Putting a check in a procedure does not make a multi-row total check atomic just because it lives in the database. Protect the invariant with a shared lock, constraint, `SERIALIZABLE`, or an appropriate data/SQL design.
 
-## 34. Retry phải bao trùm toàn bộ unit of work
+## 34. Retries must wrap the entire unit of work
 
-Khi transaction thất bại do deadlock hoặc serialization conflict, ứng dụng có thể muốn retry:
+When a transaction fails due to a deadlock or serialization conflict, the application may want to retry:
 
 ~~~text
 Attempt 1:
@@ -1684,47 +1684,47 @@ Attempt 1:
     ROLLBACK
 
 Attempt 2:
-    BEGIN transaction MỚI
-    đọc lại item và dữ liệu nghiệp vụ
-    persist Order mới theo idempotency policy
+    BEGIN NEW transaction
+    re-read item and business data
+    persist Order under idempotency policy
     CALL reserve_stock
     COMMIT
 ~~~
 
-**Không retry riêng `sp.execute()` trong transaction cũ đã rollback-only.** Bất biến nghiệp vụ phụ thuộc cả Order và stock, nên retry phải bắt đầu từ đơn vị công việc có thể lặp lại an toàn.
+**Never retry only `sp.execute()` inside the old rollback-only transaction.** Business invariants depend on both Order and stock, so retries must restart a safely repeatable unit of work.
 
-### Phân loại lỗi
+### Classifying errors
 
-| Lỗi | Nên tự động retry? |
+| Error | Auto-retry? |
 | --- | --- |
-| Hết tồn kho thực sự | Thường **không**, trả business conflict |
-| Không tìm thấy item/tenant sai | Không; xử lý validation/authorization |
-| Deadlock | Có thể retry toàn transaction có giới hạn |
-| Serialization failure | Có thể retry toàn transaction có giới hạn |
-| Mất kết nối khi commit không rõ kết quả | Cần xác minh trạng thái/idempotency, không retry mù |
-| Syntax SQL/procedure không tồn tại | Không; đây là lỗi triển khai |
-| Vi phạm unique idempotency key | Có thể truy vấn trạng thái request trước để trả kết quả cũ |
+| Actual out of stock | Usually **no**; return business conflict |
+| Item missing / wrong tenant | No; handle validation/authorization |
+| Deadlock | May retry entire transaction with bounded attempts |
+| Serialization failure | May retry entire transaction with bounded attempts |
+| Connection lost during commit with unknown outcome | Must verify status/idempotency; do not retry blindly |
+| SQL syntax / missing procedure | No; deployment bug |
+| Unique idempotency key violation | Can query prior request status to return previous result |
 
-### Backoff và giới hạn
+### Backoff and limits
 
-Retry vô hạn dưới tải cao có thể làm tình trạng contention tệ hơn. Thiết kế số attempt tối đa, backoff/jitter và quan sát tần suất conflict.
+Unbounded retries under high load can worsen contention. Configure maximum attempts, backoff/jitter, and monitor conflict rates.
 
-## 35. Idempotency: chống trừ tồn kho hai lần
+## 35. Idempotency: preventing double stock deduction
 
-Transaction bảo vệ **một lần chạy**, nhưng không tự bảo vệ hai request có cùng ý định:
+A transaction protects **one execution**, not two requests with the same intent:
 
 ~~~text
 Client POST /orders
-  -> transaction commit thành công
-  -> response bị mất do network
-Client retry POST /orders
-  -> transaction thứ hai cũng commit
-  -> stock trừ lần nữa
+  -> transaction commits successfully
+  -> response lost on network
+Client retries POST /orders
+  -> second transaction also commits
+  -> stock deducted again
 ~~~
 
-Đây là vấn đề **idempotency**, khác rollback.
+This is an **idempotency** problem, separate from rollback.
 
-Một giải pháp là request key duy nhất trong phạm vi tenant:
+One solution is a unique request key scoped per tenant:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -1735,44 +1735,44 @@ ADD CONSTRAINT uq_order_tenant_request
 UNIQUE (tenant_id, request_key);
 ~~~
 
-Trong production, trường request_key nên bắt buộc và có chính sách lifecycle phù hợp, thay vì tùy tiện nullable như lệnh ALTER minh họa.
+In production, `request_key` should be required with a defined lifecycle policy rather than arbitrarily nullable as in the illustrative `ALTER`.
 
-### Luồng idempotent có chủ đích
+### Intentional idempotent flow
 
-1. Client gửi idempotency key ổn định cho **cùng một yêu cầu**.
-2. Service kiểm tra/ghi nhận key trong transaction với unique constraint.
-3. Nếu đây là request mới, tạo Order rồi CALL reserve_stock.
-4. Commit cả Order, trạng thái xử lý key và stock cùng nhau.
-5. Nếu request lặp, tra trạng thái và trả cùng kết quả phù hợp thay vì CALL lại.
+1. Client sends a stable idempotency key for **the same request**.
+2. Service checks/records the key in the transaction guarded by a unique constraint.
+3. If it is a new request, create the Order and CALL `reserve_stock`.
+4. Commit Order, key processing state, and stock together.
+5. If it is a duplicate request, look up state and return the matching previous outcome instead of calling again.
 
-Không chỉ làm:
+Do not merely write:
 
 ~~~text
 SELECT COUNT(*) WHERE request_key=...
 if count=0 then INSERT
 ~~~
 
-và tưởng đã an toàn trước hai transaction concurrent. Database UNIQUE constraint là lớp bảo vệ quan trọng; ứng dụng phải xử lý conflict cùng ngữ nghĩa trả kết quả.
+thinking it is safe against two concurrent transactions. The database `UNIQUE` constraint is the critical safeguard; the application must handle conflicts and return consistent semantics.
 
-## 36. Không gọi HTTP/email trong procedure hoặc khi đang giữ transaction lâu
+## 36. Do not invoke HTTP/email inside procedures or long transactions
 
-Một số procedure có khả năng gọi extension, network service hoặc ghi ra hệ thống ngoài database. Nhưng một database transaction **không tự rollback được email/HTTP request đã hoàn thành**.
+Some procedures can invoke extensions, network services, or external systems outside the database. Yet a database transaction **cannot roll back an already-sent email or HTTP request**.
 
-Ví dụ lỗi:
+Bug example:
 
 ~~~text
 BEGIN
   persist Order
   CALL reserve_stock
-  sendEmail("Đã xác nhận đơn")
-  COMMIT -> thất bại
+  sendEmail("Order confirmed")
+  COMMIT -> fails
 
-Email đã gửi nhưng đơn chưa commit.
+Email was sent, yet Order did not commit.
 ~~~
 
 ### Transactional outbox
 
-Một lựa chọn phổ biến:
+A common option:
 
 ~~~text
 BEGIN
@@ -1781,52 +1781,52 @@ BEGIN
   INSERT outbox_event(OrderReserved)
 COMMIT
 
-Worker khác:
-  đọc outbox đã commit
-  publish message
-  retry nếu cần
+Separate worker:
+  reads committed outbox
+  publishes message
+  retries if needed
 ~~~
 
-Order, stock và **ý định phát event** cùng commit trong database; việc publish ra broker được thực hiện sau, cần idempotent consumer và cơ chế retry.
+Order, stock, and **the intent to emit an event** commit together in the database; broker publishing happens afterward with idempotent consumers and retry logic.
 
-Nếu procedure tự gọi HTTP bên trong hoặc sử dụng autonomous transaction để log event, phải đánh giá lại ranh giới atomicity. **Không gán bảo đảm ACID của database cho những side effects bên ngoài**.
+If a procedure makes HTTP calls internally or uses an autonomous transaction to log events, re-evaluate atomicity boundaries. **Never ascribe database ACID guarantees to external side effects.**
 
-## 37. Có nhiều database thì cùng @Transactional đã đủ chưa?
+## 37. With multiple databases, is `@Transactional` alone enough?
 
-Giả sử:
+Suppose:
 
 ~~~text
 JPA Order -> Database A
-Procedure stock -> Database B
+Stock procedure -> Database B
 ~~~
 
-Nếu dùng hai transaction managers hoặc hai connection không được XA-coordinated:
+If using two transaction managers or two connections without XA coordination:
 
 ~~~text
-Commit A thành công
-Commit B thất bại
-=> trạng thái hai hệ thống không nhất quán
+Commit A succeeds
+Commit B fails
+=> inconsistent state across the two systems
 ~~~
 
-JTA/XA có thể phối hợp một số loại transactional resources khi driver, datasource và transaction manager được cấu hình hỗ trợ, nhưng có chi phí và giới hạn thực tế.
+JTA/XA can coordinate certain transactional resources when drivers, datasources, and transaction managers are configured for it, though with real overhead and practical limits.
 
-Nếu không dùng distributed transaction, cần thiết kế các mô hình như saga, outbox, reservation state, compensation và idempotency thay vì khẳng định một `@Transactional` có thể commit atomically qua mọi hệ thống.
+Without distributed transactions, design patterns such as sagas, outbox, reservation states, compensation, and idempotency instead of claiming one `@Transactional` commits atomically across arbitrary systems.
 
-### Chọn theo yêu cầu
+### Choosing by requirement
 
-| Kiến trúc | Cơ chế thường cần |
+| Architecture | Mechanism typically needed |
 | --- | --- |
-| JPA + procedure trong **cùng một DB** | Một transaction manager, một enlisted DB resource |
-| JPA + JDBC cùng DB | Xác minh cùng transaction-bound connection/resource |
-| Hai DB có XA support | JTA/XA khi yêu cầu atomicity và hạ tầng đáp ứng |
-| Hai microservices qua HTTP | Saga/outbox, idempotency, compensation |
-| Database + message broker | Outbox hoặc transaction coordination phù hợp |
+| JPA + procedure in **one DB** | One transaction manager, one enlisted DB resource |
+| JPA + JDBC on same DB | Verify same transaction-bound connection/resource |
+| Two DBs with XA support | JTA/XA when atomicity is required and infrastructure supports it |
+| Two microservices over HTTP | Saga/outbox, idempotency, compensation |
+| Database + message broker | Outbox or proper transaction coordination |
 
-Không có một API `StoredProcedureQuery` nào tự biến một hệ thống phân tán thành một transaction duy nhất.
+No `StoredProcedureQuery` API turns a distributed system into a single ACID transaction.
 
-## 38. Stored procedure và quyền truy cập dữ liệu
+## 38. Stored procedures and data access rights
 
-Trong ví dụ `reserve_stock`:
+In the `reserve_stock` example:
 
 ~~~sql
 WHERE id = p_item_id
@@ -1834,78 +1834,78 @@ WHERE id = p_item_id
   AND available >= p_quantity
 ~~~
 
-Điều kiện tenant phải đến từ nguồn đáng tin trong application. Không nên dựa hoàn toàn vào ID item do client truyền.
+The tenant condition must come from a trusted source in the application. Do not rely solely on a client-supplied item ID.
 
 ### Procedure privileges
 
-DBMS có cơ chế cấp quyền EXECUTE và đôi khi procedure chạy theo quyền chủ sở hữu/definer hoặc người gọi/invoker. Điều này có thể tạo khác biệt lớn:
+DBMSs manage `EXECUTE` grants, and sometimes procedures execute under owner/definer or caller/invoker privileges. This creates major security differences:
 
-- Procedure có thể truy cập bảng mà caller không thể SELECT trực tiếp.
-- Procedure có thể vô tình vượt chính sách row-level security nếu cấu hình quyền sai.
-- Một routine có `SECURITY DEFINER` hoặc cơ chế tương đương phải validate input chặt chẽ.
-- Native SQL, procedure và JPQL provider filters không mặc nhiên có cùng tenant policy.
+- A procedure may access tables the caller cannot `SELECT` directly.
+- A procedure may bypass row-level security policies if privileges are misconfigured.
+- A routine with `SECURITY DEFINER` or equivalent must strictly validate inputs.
+- Native SQL, procedures, and JPQL provider filters do not automatically share the same tenant policy.
 
-Không cho client truyền raw SQL, tên procedure hay tên schema tùy ý để ứng dụng gọi mà không whitelist.
+Never allow clients to pass arbitrary raw SQL, procedure names, or schema names without a strict whitelist.
 
-### Phân quyền phải được đảm bảo ở đúng tầng
+### Enforce authorization at the proper layers
 
-Ứng dụng kiểm tra user/tenant, procedure kiểm tra điều kiện nghiệp vụ và database dùng constraints/RLS phù hợp. Những lớp bảo vệ này bổ sung nhau.
+The application checks user/tenant, the procedure enforces business preconditions, and the database applies constraints/RLS as appropriate. These layers reinforce one another.
 
-## 39. Quan sát SQL và log transaction
+## 39. Observing SQL and transaction logs
 
-Khi lỗi “procedure chạy nhưng không thấy dữ liệu” hoặc “rollback không hủy update”, việc quan sát đúng sẽ giúp khoanh vùng:
+When debugging "procedure ran but data isn't visible" or "rollback didn't undo the update," inspecting the right signals isolates the issue:
 
-- Transaction ID hoặc correlation ID của request.
-- Ranh giới begin/commit/rollback từ transaction manager.
-- SQL INSERT/UPDATE JPA phát ra trước/sau flush.
-- Thời điểm CALL và danh sách parameters đã được mask nếu nhạy cảm.
-- Connection/resource nào được dùng cho JPA và procedure.
-- SQLSTATE/error code từ DBMS (không chỉ message chung của framework).
-- Row locks, deadlocks, timeout hoặc wait events.
-- State entity sau CALL và sau refresh.
-- DB state nhìn bằng transaction mới **sau commit/rollback**.
+- Request transaction ID or correlation ID.
+- Begin/commit/rollback boundaries from the transaction manager.
+- SQL INSERT/UPDATE emitted by JPA before/after flush.
+- Timestamp of CALL and parameter list (masked if sensitive).
+- Which connection/resource was used by JPA vs the procedure.
+- `SQLSTATE`/error code from the DBMS (not just a generic framework message).
+- Row locks, deadlocks, timeouts, or wait events.
+- Entity state after CALL and after refresh.
+- DB state observed in a fresh transaction **after commit/rollback**.
 
-### Tránh kết luận sai từ log
+### Avoiding false conclusions from logs
 
-1. Thấy `CALL reserve_stock` trong log không chứng minh commit thành công.
-2. Thấy `UPDATE inventory_items` bên trong procedure không chứng minh transaction khác đã thấy dữ liệu.
-3. Thấy entity Java giữ `available=20` sau CALL không chứng minh DB vẫn là 20.
-4. Thấy exception ở commit không nhất thiết lỗi bắt nguồn ở câu SQL cuối cùng.
-5. Truy vấn kiểm tra qua một tool SQL trên connection khác có thể đọc snapshot khác.
+1. Seeing `CALL reserve_stock` in logs does not prove commit succeeded.
+2. Seeing `UPDATE inventory_items` inside a procedure does not prove other transactions can see the data yet.
+3. Seeing a Java entity still hold `available=20` after CALL does not prove the DB still has 20.
+4. Seeing an exception at commit does not necessarily mean the bug originated in the last SQL statement.
+5. Querying with an SQL tool on a separate connection may read a different snapshot.
 
-## 40. Integration test: rollback của JPA phải hủy tác động procedure
+## 40. Integration test: JPA rollback must undo procedure effects
 
-Đây là kiểm thử quan trọng nhất của bài.
+This is the most important test in this lesson.
 
-### Kịch bản
+### Scenario
 
-Tồn kho ban đầu:
+Initial stock:
 
 ~~~text
 InventoryItem#10:
   available = 20
   version = 0
 
-purchase_orders: chưa có đơn test
+purchase_orders: no test orders yet
 ~~~
 
-Trong transaction:
+Inside a transaction:
 
-1. Persist một PurchaseOrder quantity=5.
-2. Flush để INSERT xảy ra.
-3. CALL reserve_stock(tenant, item=10, quantity=5).
-4. **Cố ý tạo lỗi** sau CALL trước commit.
-5. Rollback.
+1. Persist a `PurchaseOrder` with `quantity=5`.
+2. Flush so INSERT runs.
+3. `CALL reserve_stock(tenant, item=10, quantity=5)`.
+4. **Intentionally throw an error** after CALL before commit.
+5. Roll back.
 
-Sau đó dùng **EntityManager/transaction mới** để kiểm tra:
+Then use a **new `EntityManager`/transaction** to verify:
 
 ~~~text
 InventoryItem#10.available = 20
-Không có PurchaseOrder mới
-Version chưa được commit tăng
+No new PurchaseOrder exists
+Version was not committed incremented
 ~~~
 
-### Pseudocode integration test
+### Integration test pseudocode
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -1925,7 +1925,7 @@ try {
     reserveStock(em, tenantId, 10L, 5);
 
     throw new IllegalStateException(
-        "Test rollback sau CALL");
+        "Test rollback after CALL");
 } catch (IllegalStateException expected) {
     if (tx.isActive()) {
         tx.rollback();
@@ -1934,7 +1934,7 @@ try {
     em.close();
 }
 
-// Mở EntityManager mới để đọc committed state.
+// Open a new EntityManager to read committed state.
 EntityManager verify = emf.createEntityManager();
 try {
     InventoryItem fresh =
@@ -1942,25 +1942,25 @@ try {
 
     if (fresh.getAvailable() != 20) {
         throw new AssertionError(
-            "Procedure đã commit ngoài transaction?");
+            "Did the procedure commit outside the transaction?");
     }
 
-    // Dùng một query COUNT cho Order test theo request key/ID
-    // đã biết để xác nhận Order insert cũng bị rollback.
+    // Use a COUNT query for the test Order by known request key/ID
+    // to confirm the Order insert was also rolled back.
 } finally {
     verify.close();
 }
 ~~~
 
-Đây là test phác họa; trong dự án thực, dùng JUnit/assertions, dữ liệu fixture độc lập và không bắt tất cả IllegalStateException từ bất kỳ nguồn nào như thể đều là exception cố ý. Một test nghiêm túc phải phân biệt lỗi test chủ động với lỗi của CALL và kiểm tra cả số Order theo định danh request.
+This is a sketch; in a real project, use JUnit/assertions, isolated test fixtures, and do not catch every `IllegalStateException` from any source as if it were the intentional test exception. A thorough test distinguishes the deliberate test exception from CALL failures and also verifies Order count by request identifier.
 
-### Vì sao dùng EntityManager mới?
+### Why use a new `EntityManager`?
 
-Để tránh đọc state stale đang managed trong context vừa rollback. Rollback database **không tự đảo ngược tất cả Java field setters** trong object đã thay đổi. Context mới giúp kiểm tra committed database state đáng tin hơn.
+To avoid reading stale managed state in the rolled-back context. Database rollback **does not revert Java field setters** on modified objects. A fresh context verifies committed database state reliably.
 
-## 41. Integration test: commit thành công
+## 41. Integration test: successful commit
 
-Kịch bản ngược:
+Opposite scenario:
 
 ~~~text
 BEGIN
@@ -1972,103 +1972,103 @@ BEGIN
 COMMIT
 ~~~
 
-Kiểm tra bằng context mới:
+Verify in a fresh context:
 
-- Order tồn tại với trạng thái RESERVED.
-- Tồn kho giảm từ 20 xuống 15.
-- Version tăng đúng theo giao thức đã định nghĩa.
-- Không có hai Order trùng idempotency key nếu constraint được thiết kế.
-- Một operation ở tenant khác không truy cập hoặc sửa item tenant hiện hành.
+- Order exists with status `RESERVED`.
+- Stock decreased from 20 to 15.
+- Version incremented per the defined protocol.
+- No two Orders share the same idempotency key if the constraint is configured.
+- An operation for another tenant cannot access or alter the current tenant's item.
 
-Nếu dùng read replica bất đồng bộ để verify ngay, có thể quan sát dữ liệu cũ dù commit trên primary đã thành công. Integration test cần đọc từ database/resource phù hợp với mục tiêu kiểm tra.
+If reading immediately from an asynchronous read replica to verify, you might see stale data even though the primary commit succeeded. Integration tests should read from the appropriate database/resource for the verification goal.
 
-## 42. Integration test: thiếu tồn kho và hai transaction cạnh tranh
+## 42. Integration test: insufficient stock and two competing transactions
 
-### Thiếu tồn kho
+### Insufficient stock
 
-Tồn kho có 3, gọi reserve quantity=5:
+Stock is 3; call reserve `quantity=5`:
 
 ~~~text
 BEGIN
   persist Order
-  CALL reserve_stock(5) -> procedure báo lỗi
+  CALL reserve_stock(5) -> procedure raises error
 ROLLBACK
 
-Kỳ vọng:
+Expected:
   available = 3
-  không có Order đã commit
+  no committed Order
 ~~~
 
-### Hai request cùng giữ hàng
+### Two concurrent requests reserving stock
 
-Tồn kho 5:
+Stock is 5:
 
 ~~~text
 T1: BEGIN; CALL reserve_stock(4)
 T2: BEGIN; CALL reserve_stock(4)
 T1: COMMIT
-T2: conflict / insufficient stock / retry theo DBMS
+T2: conflict / insufficient stock / retry per DBMS
 ~~~
 
-Kỳ vọng **không có kết quả hai giao dịch cùng giữ 4 khiến available âm**.
+Expected: **two transactions never both reserve 4 leaving `available` negative**.
 
-Khi kiểm thử concurrency:
+When testing concurrency:
 
-- Dùng **hai EntityManager, hai transaction, hai connection**.
-- Đồng bộ các mốc bằng barrier/latch trong test harness, không dựa vào sleep tùy ý.
-- Đảm bảo pool đủ connection cho hai transaction.
-- Đặt timeout tránh test treo do lock.
-- Assert bất biến cuối cùng và exception/rollback behavior.
+- Use **two `EntityManager`s, two transactions, two connections**.
+- Synchronize milestones with barriers/latches in the test harness rather than arbitrary `sleep` calls.
+- Ensure the pool has enough connections for both transactions.
+- Set timeouts so tests cannot hang indefinitely on locks.
+- Assert final invariants and exception/rollback behavior.
 
-Không chia sẻ một EntityManager instance giữa hai threads; JPA EntityManager không được thiết kế cho concurrent access.
+Never share one `EntityManager` instance across two threads; JPA `EntityManager` is not designed for concurrent access.
 
-## 43. Các lỗi thường gặp khi phối hợp procedure với transaction
+## 43. Common errors when coordinating procedures with transactions
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Order rollback nhưng stock đã trừ | Procedure dùng connection/transaction khác hoặc tự commit | Gọi trên cùng resource, loại bỏ commit độc lập |
-| Procedure không thấy Order vừa persist | Entity còn pending trong context | Flush trước CALL khi có phụ thuộc dữ liệu |
-| CALL thành công nhưng Java item.available chưa đổi | Managed entity stale | Refresh đúng entity hoặc clear/nạp lại |
-| Sau CALL, commit báo optimistic lock conflict | Procedure tăng version nhưng entity giữ version cũ | Refresh sau CALL, thống nhất write ownership |
-| Procedure bỏ qua @Version | Native UPDATE không tự tăng/check version | Áp quy ước version nhất quán |
-| execute() trả false và code báo thất bại | Hiểu sai boolean thành result set indicator | Không dùng execute() làm success flag |
-| Spring @Transactional không có hiệu lực | Self-invocation hoặc gọi ngoài proxy | Xác minh boundary thực, cấu hình proxy |
-| Outer rollback nhưng inner vẫn commit | REQUIRES_NEW hoặc resource riêng | Dùng REQUIRED/cùng transaction khi cần atomicity |
-| CALL không chạy trong read-only TX | Transaction/datasource read-only | Dùng transaction writable cho DML |
-| Postgres báo transaction aborted sau lỗi | Tiếp tục dùng TX đã lỗi | Rollback, transaction mới; savepoint khi được hỗ trợ |
-| OUT parameter đọc sai hoặc không đọc được | Chưa consume result sets/update counts, driver limitation | Đọc theo contract, kiểm tra provider |
-| REF_CURSOR lỗi khi TX kết thúc | Cursor/connection lifecycle | Tiêu thụ cursor khi transaction còn phù hợp |
-| Lỗi JPA EntityTransaction trên JTA | Dùng sai transaction API | Container/JTA manager làm chủ |
-| JdbcTemplate procedure không rollback theo JPA | Không cùng transaction-bound DataSource/connection | Kiểm chứng enlistment/transaction manager |
-| Nhiều tenant cùng sửa item | Thiếu tenant check trong service/procedure | Scope theo tenant ở mọi lớp |
-| Retry làm trừ stock hai lần | Retry mù sau commit không rõ kết quả | Idempotency key và kiểm tra outcome |
-| Procedure gây deadlock khi nhiều item | Thứ tự khóa khác nhau giữa requests | Lock theo thứ tự nhất quán, retry có giới hạn |
-| EntityManager.clear() làm mất pending changes | Clear trước flush | Flush/đồng bộ có chủ đích, không clear máy móc |
-| SQL UPDATE thấy trong log nhưng API đọc state cũ | Chưa commit, context stale, snapshot hoặc replica | Phân biệt các tầng visibility |
-| Database rollback nhưng email đã gửi | Side effect ngoài DB | Outbox/idempotency/compensation |
-| Procedure cập nhật nhưng row count sai | Procedure/SQL aggregate hoặc OUT param sai | Kiểm tra SQL và result handling, không chỉ mapping |
-| Stored procedure báo success dù business operation không thực hiện | Routine nuốt lỗi hoặc trả code nhưng Java không kiểm tra | Xác định contract OUT/status và validation |
+| Order rolls back yet stock was deducted | Procedure used another connection/transaction or self-committed | Run on same resource; remove independent commit |
+| Procedure does not see newly persisted Order | Entity still pending in context | Flush before CALL when data dependency exists |
+| CALL succeeds yet Java `item.available` unchanged | Managed entity is stale | Refresh right entity or clear/reload |
+| After CALL, commit reports optimistic lock conflict | Procedure bumped version while entity kept old version | Refresh after CALL; align write ownership |
+| Procedure ignores `@Version` | Native UPDATE does not auto-increment/check version | Apply consistent versioning convention |
+| `execute()` returns false and code reports failure | Confused boolean with success flag | Never use `execute()` as a success flag |
+| Spring `@Transactional` has no effect | Self-invocation or non-proxied call | Verify real boundary and proxy setup |
+| Outer rolls back yet inner still commits | `REQUIRES_NEW` or separate resource | Use `REQUIRED`/same transaction for atomicity |
+| CALL fails in read-only TX | Read-only transaction/datasource | Use writable transaction for DML |
+| Postgres reports transaction aborted after error | Kept using failed TX | Roll back, fresh transaction; savepoints where supported |
+| OUT parameter read wrong or unreadable | Result sets/update counts unconsumed, driver limit | Read per contract; verify provider |
+| `REF_CURSOR` fails when TX ends | Cursor/connection lifecycle | Consume cursor while transaction is valid |
+| JPA `EntityTransaction` error on JTA | Wrong transaction API | Let container/JTA manager own boundary |
+| `JdbcTemplate` procedure fails to roll back with JPA | Not sharing transaction-bound `DataSource`/connection | Verify enlistment/transaction manager |
+| Multiple tenants edit same item | Missing tenant check in service/procedure | Scope by tenant at every layer |
+| Retry deducts stock twice | Blind retry after ambiguous commit outcome | Idempotency key and outcome check |
+| Procedure deadlocks across multiple items | Inconsistent lock ordering across requests | Lock in consistent order; bounded retries |
+| `EntityManager.clear()` discards pending changes | Cleared before flushing | Intentional flush/sync; avoid mechanical `clear` |
+| SQL UPDATE seen in logs yet API returns stale state | Uncommitted, stale context, snapshot, or replica | Distinguish visibility layers |
+| Database rolls back yet email was sent | External non-DB side effect | Outbox/idempotency/compensation |
+| Procedure updates yet row count is wrong | Wrong SQL aggregate or OUT param | Check SQL and result handling, not just mapping |
+| Stored procedure reports success even though business work skipped | Routine swallowed error or returned status code Java ignored | Define OUT/status contract and validation |
 
-## 44. Thiết kế contract procedure để phối hợp transaction dễ hiểu
+## 44. Designing a procedure contract for clear transaction coordination
 
-Một procedure dùng trong JPA service nên có **contract tường minh**:
+A procedure used in a JPA service should have an **explicit contract**:
 
-1. **Tên và schema:** procedure nào, có overload theo signature không?
-2. **Loại routine:** procedure hay function, DBMS hỗ trợ CallableStatement như thế nào?
-3. **Input types:** thứ tự/tên tham số, nullable hay không, enum/date/money mapping?
-4. **Output types:** OUT/INOUT, result sets, update counts, mã lỗi?
-5. **Side effects:** bảng nào được INSERT/UPDATE/DELETE?
-6. **Transaction semantics:** có tự COMMIT/ROLLBACK không, có autonomous transaction không?
-7. **Concurrency:** lock row nào, thứ tự lock, retryable errors?
-8. **Versioning:** có tăng/chạm optimistic version không?
-9. **Idempotency:** gọi lặp cùng request có an toàn không?
-10. **Security:** execute privileges, tenant/ACL, RLS/definer rights?
-11. **Performance:** thời gian chạy, index, batch size, timeout.
-12. **Persistence context:** entity nào stale sau CALL, adapter cần refresh/clear?
-13. **Observability:** correlation ID, audit, SQLSTATE, error mapping.
-14. **Testing:** rollback test, concurrent test, null/OUT/result-set test trên DBMS thật.
+1. **Name and schema:** which procedure, are there signature overloads?
+2. **Routine kind:** procedure vs function, how does the DBMS support `CallableStatement`?
+3. **Input types:** parameter order/names, nullability, enum/date/money mapping?
+4. **Output types:** OUT/INOUT, result sets, update counts, error codes?
+5. **Side effects:** which tables receive INSERT/UPDATE/DELETE?
+6. **Transaction semantics:** does it self-COMMIT/ROLLBACK or use autonomous transactions?
+7. **Concurrency:** which rows are locked, lock order, retryable errors?
+8. **Versioning:** does it increment/check optimistic version?
+9. **Idempotency:** is repeating the same request safe?
+10. **Security:** `EXECUTE` privileges, tenant/ACL, RLS/definer rights?
+11. **Performance:** runtime, indexes, batch size, timeout.
+12. **Persistence context:** which entities become stale after CALL; should adapter refresh/clear?
+13. **Observability:** correlation ID, audits, `SQLSTATE`, error mapping.
+14. **Testing:** rollback tests, concurrency tests, null/OUT/result-set tests on real DBMS.
 
-### Một contract đề xuất cho reserve_stock
+### Proposed contract for `reserve_stock`
 
 ~~~text
 Routine: reserve_stock(tenant_id, item_id, quantity)
@@ -2095,217 +2095,217 @@ Caller:
   refreshes affected managed InventoryItem before reuse
 ~~~
 
-Một hợp đồng như vậy giúp code review biết rõ **trách nhiệm của service, JPA adapter và procedure**, thay vì phải suy đoán từ nội dung SQL.
+Such a contract lets code reviewers immediately see **the responsibilities of the service, JPA adapter, and procedure** instead of guessing from raw SQL.
 
-## 45. Quy trình kiểm tra khi một luồng JPA + procedure bị lỗi
+## 45. Investigation workflow when a JPA + procedure flow fails
 
-Thứ tự điều tra:
+Order of investigation:
 
-1. Kiểm tra transaction boundary: ai bắt đầu và commit/rollback?
-2. Kiểm tra EntityManager và procedure call có cùng resource/transaction không.
-3. Kiểm tra `@Transactional` có thực sự được kích hoạt (proxy, propagation, manager).
-4. Kiểm tra procedure có lệnh commit/rollback, autonomous transaction hoặc side effect ngoài DB không.
-5. Kiểm tra JPA state đã flush trước CALL nếu procedure cần đọc nó.
-6. Kiểm tra routine SQL dùng tenant/PK và điều kiện nghiệp vụ đúng.
-7. Kiểm tra exception có bị nuốt hoặc chuyển thành “success” không.
-8. Kiểm tra transaction có rollback-only/aborted sau lỗi không.
-9. Kiểm tra managed entity có stale sau procedure không.
-10. Kiểm tra version/locking và concurrency với giao dịch khác.
-11. Kiểm tra dữ liệu **sau commit/rollback bằng transaction mới**.
-12. Kiểm tra connection/session thật qua log/metrics được phép, không suy luận từ tên DataSource.
+1. Check transaction boundaries: who begins and commits/rolls back?
+2. Check whether `EntityManager` and the procedure call share the same resource/transaction.
+3. Check whether `@Transactional` actually activated (proxy, propagation, manager).
+4. Check whether the procedure has internal commit/rollback, autonomous transactions, or external side effects.
+5. Check whether JPA state was flushed before CALL if the procedure needed to read it.
+6. Check whether routine SQL uses the right tenant/PK and business conditions.
+7. Check whether an exception was swallowed or converted into "success."
+8. Check whether the transaction became rollback-only/aborted after an error.
+9. Check whether managed entities are stale after the procedure.
+10. Check versioning/locking and concurrency against other transactions.
+11. Inspect data **after commit/rollback using a fresh transaction**.
+12. Verify the actual connection/session via authorized logs/metrics rather than assuming from `DataSource` names.
 
-### Sơ đồ quyết định
+### Decision diagram
 
 ~~~text
-Procedure chạy cùng unit of work JPA?
+Procedure runs with a JPA unit of work?
               |
               v
-Có transaction active đúng resource?
+Active transaction on the right resource?
        |                  |
-      Không               Có
+      No                 Yes
        |                  |
        v                  v
-Sửa transaction      JPA có pending state
-boundary/enlistment   procedure cần đọc?
+Fix transaction      Does JPA have pending state
+boundary/enlistment   procedure must read?
                          |          |
-                        Có         Không
+                        Yes        No
                          |          |
                          v          |
-                    Flush có chủ đích|
+                   Intentional flush|
                          +----------+
                          |
                          v
-             Procedure có commit độc lập?
+             Does procedure self-commit?
                     |          |
-                   Có          Không
+                   Yes        No
                     |          |
                     v          v
-            Đổi contract   CALL trong TX
+             Change contract CALL in TX
                     |          |
                     +----------+
                          |
                          v
-              Procedure cập nhật entity managed?
+             Procedure updates managed entity?
                     |          |
-                   Có          Không
+                   Yes        No
                     |          |
                     v          |
-            Refresh/clear đúng |
+             Proper refresh/clear
                     +----------+
                          |
                          v
-              Commit hoặc rollback tại caller
+             Commit or roll back at caller
 ~~~
 
-## 46. Bài tập thực hành
+## 46. Practice exercises
 
-### Bài 1 — Có cần transaction cho CALL?
+### Exercise 1 — Does CALL need a transaction?
 
-Một service cần persist Order và CALL reserve_stock, bảo đảm cả hai cùng commit hoặc rollback. Nên để repository gọi CALL tự commit hay đặt transaction boundary ở service?
+A service needs to persist an `Order` and CALL `reserve_stock`, ensuring both commit or roll back together. Should the repository commit the CALL on its own, or should the transaction boundary sit at the service?
 
-**Gợi ý:** service/transaction manager nên sở hữu một transaction bao trùm cả hai thao tác.
+**Hint:** the service/transaction manager should own one transaction spanning both operations.
 
-### Bài 2 — Flush trước procedure
+### Exercise 2 — Flush before procedure
 
-Service gọi `em.persist(order)` rồi CALL procedure kiểm tra Order vừa tạo. Vì sao procedure có thể chưa thấy Order?
+A service calls `em.persist(order)` and immediately CALLs a procedure that inspects the newly created `Order`. Why might the procedure not see the `Order` yet?
 
-**Gợi ý:** Order có thể còn pending trong persistence context. Flush trong cùng transaction khi procedure phụ thuộc dữ liệu.
+**Hint:** `Order` may still be pending in the persistence context. Flush inside the same transaction when the procedure depends on that data.
 
-### Bài 3 — Flush khác commit
+### Exercise 3 — Flush differs from commit
 
-Sau `em.flush()`, transaction A chưa commit. Transaction B có bắt buộc thấy Order mới không?
+After `em.flush()`, transaction A has not committed yet. Must transaction B see the new `Order`?
 
-**Gợi ý:** không. Visibility do DB isolation và commit quyết định.
+**Hint:** no. Visibility is determined by DB isolation and commit.
 
-### Bài 4 — Boolean của execute
+### Exercise 4 — Boolean from `execute`
 
-`StoredProcedureQuery.execute()` trả `false` đối với một procedure chỉ UPDATE. Có chứng minh procedure thất bại không?
+`StoredProcedureQuery.execute()` returns `false` for an UPDATE-only procedure. Does that prove the procedure failed?
 
-**Gợi ý:** không. Boolean mô tả kết quả đầu tiên có phải result set, không phải success flag.
+**Hint:** no. The boolean indicates whether the first result is a result set, not a success flag.
 
-### Bài 5 — Entity stale
+### Exercise 5 — Stale entity
 
-InventoryItem managed có available=20. CALL procedure giảm xuống 15. Vì sao getter trên managed entity có thể vẫn là 20?
+Managed `InventoryItem` has `available=20`. CALLing the procedure reduces it to 15. Why might the getter on the managed entity still return 20?
 
-**Gợi ý:** procedure sửa DB trực tiếp, không cập nhật field Java trong persistence context. Cân nhắc refresh.
+**Hint:** the procedure modified the DB directly without updating Java fields in the persistence context. Consider `refresh`.
 
-### Bài 6 — Refresh mất pending state
+### Exercise 6 — Refresh losing pending state
 
-Trước CALL, service vừa đổi một field managed chưa flush; sau CALL gọi `em.refresh(item)`. Rủi ro gì?
+Before CALL, the service edited an unflushed managed field; after CALL, it calls `em.refresh(item)`. What is the risk?
 
-**Gợi ý:** refresh có thể ghi đè pending state của entity. Flush/điều phối field ownership có chủ đích.
+**Hint:** `refresh` can overwrite the entity's pending state. Flush/coordinate field ownership intentionally.
 
-### Bài 7 — Version
+### Exercise 7 — Version
 
-Procedure cập nhật available nhưng không tăng `version`. Điều này ảnh hưởng optimistic locking của các JPA transactions khác như thế nào?
+A procedure updates `available` without incrementing `version`. How does this affect optimistic locking in other JPA transactions?
 
-**Gợi ý:** chúng có thể không phát hiện write native như kỳ vọng. Thống nhất giao thức version.
+**Hint:** they may fail to detect the native write as expected. Standardize the versioning protocol.
 
-### Bài 8 — REQUIRED và REQUIRES_NEW
+### Exercise 8 — `REQUIRED` vs `REQUIRES_NEW`
 
-Tại sao một procedure được gọi qua method `REQUIRES_NEW` có thể commit stock dù outer Order transaction rollback?
+Why can a procedure invoked via a `REQUIRES_NEW` method commit stock even when the outer Order transaction rolls back?
 
-**Gợi ý:** inner physical transaction độc lập commit trước outer.
+**Hint:** the independent inner physical transaction commits before the outer transaction.
 
-### Bài 9 — Self-invocation
+### Exercise 9 — Self-invocation
 
-Trong Spring, `this.reserveStock()` gọi một method có `@Transactional`. Có luôn tạo transaction mới theo annotation không?
+In Spring, `this.reserveStock()` calls a `@Transactional` method. Does it always create a transaction per the annotation?
 
-**Gợi ý:** không ở mô hình proxy thông thường; lời gọi không đi qua proxy.
+**Hint:** not in the standard proxy model; the call bypasses the proxy.
 
-### Bài 10 — JTA
+### Exercise 10 — JTA
 
-Một EntityManager JTA-managed đang tham gia transaction container. Có nên gọi `em.getTransaction().begin()` trước procedure?
+A JTA-managed `EntityManager` is participating in a container transaction. Should you call `em.getTransaction().begin()` before the procedure?
 
-**Gợi ý:** không. Container/JTA manager sở hữu transaction boundary.
+**Hint:** no. The container/JTA manager owns the transaction boundary.
 
-### Bài 11 — Connection khác
+### Exercise 11 — Separate connection
 
-JPA dùng connection A đang trong transaction; helper mở `DriverManager.getConnection()` mới autoCommit=true để CALL. Khi outer rollback, UPDATE procedure có chắc bị hủy?
+JPA uses connection A inside a transaction; a helper opens a new `DriverManager.getConnection()` with `autoCommit=true` to run CALL. When the outer transaction rolls back, is the procedure UPDATE guaranteed to undo?
 
-**Gợi ý:** không. Đây có thể là transaction riêng.
+**Hint:** no. It can be a completely separate transaction.
 
-### Bài 12 — Procedure tự commit
+### Exercise 12 — Self-committing procedure
 
-Một PostgreSQL procedure có `COMMIT` được CALL trong explicit transaction block của ứng dụng. Có được mặc định nó sẽ commit riêng một “nested transaction” không?
+A PostgreSQL procedure containing `COMMIT` is CALLed inside an application's explicit transaction block. Can you assume it commits only a "nested transaction"?
 
-**Gợi ý:** không. PostgreSQL có các hạn chế transaction control ở CALL trong explicit transaction block; cần điều chỉnh procedure contract.
+**Hint:** no. PostgreSQL restricts transaction control inside `CALL` within an explicit transaction block; adjust the procedure contract.
 
-### Bài 13 — Oracle autonomous transaction
+### Exercise 13 — Oracle autonomous transaction
 
-Procedure sử dụng autonomous transaction để ghi log và commit riêng. Outer rollback có xóa log đó không?
+A procedure uses an autonomous transaction to write a log and commits separately. Does an outer rollback delete that log?
 
-**Gợi ý:** không. Đây là transaction độc lập; phải xác định log là “attempt” hay “success”.
+**Hint:** no. It is an independent transaction; clarify whether the log records an "attempt" or a "success."
 
-### Bài 14 — OUT parameter
+### Exercise 14 — OUT parameter
 
-Procedure trả result sets/update counts và OUT parameter. Thứ tự đọc nào giúp tăng tính portable?
+A procedure returns result sets/update counts and an OUT parameter. Which reading order improves portability?
 
-**Gợi ý:** đọc/consume result sets và update counts trước, sau đó lấy OUT parameters.
+**Hint:** read/consume result sets and update counts first, then retrieve OUT parameters.
 
-### Bài 15 — Ref cursor
+### Exercise 15 — Ref cursor
 
-Procedure trả REF_CURSOR, service đóng transaction/connection trước khi duyệt cursor. Vì sao có thể lỗi?
+A procedure returns a `REF_CURSOR`, and the service closes the transaction/connection before iterating the cursor. Why can this fail?
 
-**Gợi ý:** cursor có thể phụ thuộc lifetime của transaction/connection/provider.
+**Hint:** the cursor can depend on transaction/connection/provider lifetimes.
 
-### Bài 16 — Retry
+### Exercise 16 — Retry
 
-Transaction thất bại tại commit do serialization failure sau CALL. Có nên retry riêng câu CALL trong EntityManager cũ?
+A transaction fails at commit due to a serialization failure after CALL. Should you retry just the CALL on the old `EntityManager`?
 
-**Gợi ý:** không. Rollback, context/transaction mới, thực thi lại toàn bộ logic đọc–kiểm tra–ghi nếu retry an toàn.
+**Hint:** no. Roll back, open a fresh context/transaction, and re-execute the full read–validate–write flow if retry is safe.
 
-### Bài 17 — Idempotency
+### Exercise 17 — Idempotency
 
-Client không nhận được response dù Order transaction đã commit, rồi gửi lại request. Một database transaction có tự ngăn việc trừ stock lần hai không?
+A client misses the response even though the Order transaction committed, and resends the request. Does one database transaction automatically prevent deducting stock twice?
 
-**Gợi ý:** không. Cần idempotency key và unique constraint/record status.
+**Hint:** no. You need an idempotency key and a unique constraint/status record.
 
-### Bài 18 — Hai resource
+### Exercise 18 — Two resources
 
-Order ở DB A, procedure ở DB B. Cùng một method `@Transactional` có chắc commit atomically cả hai không?
+Orders live in DB A; the procedure lives in DB B. Does a single `@Transactional` method guarantee committing both atomically?
 
-**Gợi ý:** không. Cần transaction manager/resources coordinated (ví dụ XA/JTA khi phù hợp) hoặc thiết kế saga/outbox.
+**Hint:** no. You need coordinated transaction managers/resources (e.g., XA/JTA where appropriate) or saga/outbox patterns.
 
-### Bài 19 — Kiểm thử rollback
+### Exercise 19 — Testing rollback
 
-Viết test: persist Order, CALL reserve_stock, cố tình throw exception rồi rollback. Sau đó kiểm tra những dữ liệu nào bằng EntityManager mới?
+Write a test: persist Order, CALL `reserve_stock`, intentionally throw an exception, then roll back. Afterward, what data should be checked with a fresh `EntityManager`?
 
-**Gợi ý:** Order không tồn tại, available/version không đổi sau committed rollback.
+**Hint:** verify the Order does not exist and `available`/`version` are unchanged after the committed rollback.
 
-### Bài 20 — Query result versus transaction success
+### Exercise 20 — Query result vs transaction success
 
-Một procedure trả OUT status = “OK” nhưng transaction commit sau đó thất bại. API có nên trả thành công chỉ vì OUT status không?
+A procedure returns OUT `status = "OK"` yet the transaction commit fails afterward. Should the API return success solely based on the OUT status?
 
-**Gợi ý:** không. OUT mô tả execution của procedure; outcome của unit of work phụ thuộc commit.
+**Hint:** no. OUT describes procedure execution; the unit of work's outcome depends on commit.
 
-## 47. Bảng ghi nhớ nhanh
+## 47. Quick reference table
 
-| Câu hỏi | Quy tắc thực hành |
+| Question | Practical rule |
 | --- | --- |
-| Ai commit khi procedure được gọi từ service? | Transaction boundary ngoài |
-| Procedure có nên tự COMMIT? | Không nếu cần atomicity với JPA, trừ contract đặc biệt đã thiết kế |
-| JPA pending state phải được procedure đọc? | Flush trước CALL khi có phụ thuộc |
-| Procedure đổi row có managed entity tương ứng? | Refresh entity hoặc clear/nạp lại có chủ đích |
-| `execute() == false` có nghĩa lỗi? | Không; có thể chỉ là không có result set đầu tiên |
-| Dùng `REQUIRED` để tham gia outer TX? | Có trong Spring khi proxy và manager cấu hình đúng |
-| Dùng `REQUIRES_NEW` cho atomic Order + Stock? | Thường không; có thể commit độc lập |
-| JTA-managed EntityManager gọi `getTransaction()`? | Không; dùng container/transaction manager |
-| Procedure dùng connection khác autoCommit? | Có rủi ro không rollback cùng JPA |
-| Oracle autonomous transaction? | Commit độc lập với outer |
-| Procedure đổi @Version row? | Cần cập nhật/versioning theo giao thức nhất quán |
-| Procedure lỗi SQL, tiếp tục transaction cũ? | Không mặc định; rollback hoặc savepoint/recovery được hỗ trợ |
-| OUT parameter có bảo đảm commit? | Không |
-| Deadlock/serialization failure có retry? | Có thể retry **toàn bộ transaction mới**, có giới hạn |
-| Client retry sau response mất? | Dùng idempotency, không dựa riêng vào transaction |
-| DB + email/message cùng transaction? | Không mặc định; dùng outbox/coordination |
-| StoredProcedureQuery nhiều result sets? | Duyệt kết quả/update counts và OUT theo contract |
-| Kiểm chứng atomicity thế nào? | Integration test commit, rollback, concurrency trên DBMS thật |
+| Who commits when a procedure is called from a service? | The outer transaction boundary |
+| Should a procedure self-`COMMIT`? | No if atomicity with JPA is needed, unless by specialized design |
+| Must JPA pending state be read by the procedure? | Flush before CALL when dependency exists |
+| Did the procedure alter a row with a managed entity? | Refresh the entity or clear/reload intentionally |
+| Does `execute() == false` mean failure? | No; it may simply mean no initial result set |
+| Use `REQUIRED` to join outer TX? | Yes in Spring when proxy and manager are properly configured |
+| Use `REQUIRES_NEW` for atomic Order + Stock? | Usually no; it can commit independently |
+| Call `getTransaction()` on a JTA `EntityManager`? | No; use the container/transaction manager |
+| Procedure uses another autoCommit connection? | Risks failing to roll back with JPA |
+| Oracle autonomous transaction? | Commits independently from outer TX |
+| Procedure updates a `@Version` row? | Must update/check version per consistent protocol |
+| SQL error in procedure—keep using old TX? | Not by default; roll back or use supported savepoint/recovery |
+| Does an OUT parameter guarantee commit? | No |
+| Retry deadlock/serialization failure? | May retry **an entire new transaction**, bounded |
+| Client retries after lost response? | Use idempotency, not transactions alone |
+| DB + email/message in one transaction? | Not by default; use outbox/coordination |
+| `StoredProcedureQuery` with multiple result sets? | Traverse results/update counts and OUT per contract |
+| How to verify atomicity? | Integration tests for commit, rollback, concurrency on real DBMS |
 
-## Kết luận
+## Conclusion
 
-**Phối hợp stored procedure với giao dịch đang có** không đơn thuần là tạo `StoredProcedureQuery` rồi gọi `execute()`. Trọng tâm là **ai sở hữu transaction**, procedure có tham gia đúng resource hay không, các thay đổi JPA đã được flush khi procedure cần đọc chưa, và managed entities có được đồng bộ lại sau SQL trực tiếp hay không.
+**Coordinating stored procedures with an active transaction** is not merely creating a `StoredProcedureQuery` and calling `execute()`. The core concerns are **who owns the transaction**, whether the procedure joins the right resource, whether JPA changes were flushed when the procedure needs to read them, and whether managed entities are resynchronized after direct SQL.
 
-Với một luồng nghiệp vụ nguyên tử, service hoặc transaction manager nên **bắt đầu/tiếp nhận transaction, gọi các thao tác JPA và procedure trong cùng phạm vi, rồi commit hoặc rollback toàn bộ**. Procedure không nên tự commit nếu kết quả của nó phải rollback cùng caller. `em.flush()` giúp gửi pending SQL nhưng chưa commit; `em.refresh()` hoặc `em.clear()` xử lý state stale sau procedure nhưng không tự đổi isolation hay làm rollback. `@Version`, lock, constraint, retry và idempotency cần được thiết kế thống nhất vì procedure có thể cập nhật dữ liệu ngoài cơ chế dirty checking.
+For an atomic business flow, the service or transaction manager should **begin/join a transaction, execute both JPA operations and procedures in the same scope, and then commit or roll back everything together**. A procedure should not self-commit when its work must roll back with the caller. `em.flush()` sends pending SQL without committing; `em.refresh()` or `em.clear()` resolves stale state after a procedure without changing isolation or performing rollback. `@Version`, locks, constraints, retries, and idempotency must be designed consistently because procedures can update data outside dirty checking.
 
-Hãy luôn phân biệt **transaction tham gia** với **transaction độc lập**, **procedure thực thi thành công** với **transaction commit thành công**, và **dữ liệu trong managed entity** với **dữ liệu đã thay đổi trong database**. Khi các ranh giới này được xác định rõ trong contract, code và integration test, JPA và stored procedure có thể phối hợp an toàn trong cùng một unit of work mà không tạo ra những lần commit hoặc rollback bất ngờ.
+Always distinguish **participating transactions** from **independent transactions**, **successful procedure execution** from **successful transaction commit**, and **state inside managed entities** from **modified data in the database**. When these boundaries are explicit in contracts, code, and integration tests, JPA and stored procedures can work together safely inside the same unit of work without unexpected commits or rollbacks.

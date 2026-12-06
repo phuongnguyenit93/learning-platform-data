@@ -1,28 +1,28 @@
-# Admin client và mô hình bất đồng bộ của kết quả quản trị
+# Admin Client and the Asynchronous Model of Administrative Results
 
-Ứng dụng Kafka đôi khi cần tạo topic, xem partition và replica, kiểm tra cấu hình broker, thay đổi cấu hình topic hoặc quản lý consumer group. Những thao tác này thuộc nhóm quản trị cluster, khác với việc gửi và nhận record thông thường. Kafka cung cấp Admin API để ứng dụng Java thực hiện các thao tác đó thông qua `AdminClient`.
+Kafka applications sometimes need to create topics, inspect partitions and replicas, check broker configurations, modify topic configurations, or manage consumer groups. These operations belong to cluster administration, which differs from sending and receiving regular records. Kafka provides the Admin API so Java applications can perform those operations through `AdminClient`.
 
-Điểm quan trọng khi dùng Admin API là lời gọi quản trị thường có mô hình bất đồng bộ. Phương thức như `createTopics()` trả về một đối tượng kết quả ngay sau khi client khởi tạo request; kết quả thực tế được biểu diễn bằng một hoặc nhiều `KafkaFuture`. Ứng dụng cần quyết định khi nào chờ, chờ bao lâu, xử lý lỗi theo từng resource ra sao và đóng client khi hoàn tất.
+An important point when using the Admin API is that administrative calls typically follow an asynchronous model. A method such as `createTopics()` returns a result object immediately after the client initiates the request; the actual results are represented by one or more `KafkaFuture` instances. The application must decide when to wait, how long to wait, how to handle per-resource errors, and when to close the client upon completion.
 
-## 1. AdminClient làm gì?
+## 1. What does AdminClient do?
 
-`AdminClient` là client quản trị Kafka. Nó kết nối tới cluster thông qua `bootstrap.servers`, lấy metadata cần thiết và gửi các request quản trị đến broker phù hợp. Một số nhóm API thường dùng:
+`AdminClient` is the Kafka administrative client. It connects to the cluster via `bootstrap.servers`, retrieves the necessary metadata, and sends administrative requests to the appropriate broker. Some commonly used API groups include:
 
-| Nhóm thao tác | API tiêu biểu | Mục đích |
+| Operation group | Typical APIs | Purpose |
 |---|---|---|
-| Topic | `createTopics`, `deleteTopics`, `describeTopics`, `listTopics`, `createPartitions` | Tạo, xóa, liệt kê và xem thông tin topic, partition |
-| Cấu hình | `describeConfigs`, `alterConfigs`, `incrementalAlterConfigs` | Đọc hoặc thay đổi cấu hình broker/topic |
-| Cluster | `describeCluster` | Xem cluster ID, broker nodes và controller |
-| Consumer group | `listConsumerGroups`, `describeConsumerGroups`, `deleteConsumerGroups`, `listConsumerGroupOffsets` | Kiểm tra group, thành viên và offset đã commit |
-| ACL | `describeAcls`, `createAcls`, `deleteAcls` | Quản lý quyền truy cập khi cluster bật authorization |
+| Topic | `createTopics`, `deleteTopics`, `describeTopics`, `listTopics`, `createPartitions` | Create, delete, list, and inspect topic and partition information |
+| Configuration | `describeConfigs`, `alterConfigs`, `incrementalAlterConfigs` | Read or modify broker/topic configurations |
+| Cluster | `describeCluster` | Inspect cluster ID, broker nodes, and controller |
+| Consumer group | `listConsumerGroups`, `describeConsumerGroups`, `deleteConsumerGroups`, `listConsumerGroupOffsets` | Inspect groups, members, and committed offsets |
+| ACL | `describeAcls`, `createAcls`, `deleteAcls` | Manage access permissions when the cluster has authorization enabled |
 
-Admin API cần quyền phù hợp trên cluster. Ví dụ, ứng dụng có thể được phép `describe` topic nhưng không được `create` hoặc `delete` topic. Không nên cấp quyền quản trị toàn cluster cho mọi service chỉ vì service cần kiểm tra metadata.
+The Admin API requires appropriate permissions on the cluster. For example, an application may be allowed to `describe` topics but not `create` or `delete` topics. You should not grant cluster-wide administrative permissions to every service simply because a service needs to inspect metadata.
 
-`AdminClient` không thay thế `KafkaProducer`, `KafkaConsumer` hay `KafkaTemplate`. Nó phục vụ control plane: quản lý tài nguyên và đọc trạng thái cluster. Producer/consumer phục vụ data plane: truyền và xử lý record.
+`AdminClient` does not replace `KafkaProducer`, `KafkaConsumer`, or `KafkaTemplate`. It serves the control plane: managing resources and reading cluster state. Producers/consumers serve the data plane: transmitting and processing records.
 
-## 2. Tạo và tái sử dụng AdminClient
+## 2. Creating and reusing AdminClient
 
-Có thể tạo client từ `Properties` hoặc `Map` cấu hình. Ví dụ:
+You can create the client from a `Properties` or `Map` configuration. For example:
 
 ```java
 Properties props = new Properties();
@@ -33,34 +33,34 @@ props.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "30000");
 AdminClient admin = AdminClient.create(props);
 ```
 
-Các cấu hình thường cần chú ý:
+Configurations that usually require attention:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `bootstrap.servers` | Danh sách broker để client khởi tạo kết nối và lấy metadata |
-| `client.id` | Tên nhận diện client trong log và metric phía broker |
-| `default.api.timeout.ms` | Thời hạn mặc định cho một thao tác Admin API |
-| `request.timeout.ms` | Thời gian chờ phản hồi cho một request mạng |
-| `retry.backoff.ms` | Khoảng nghỉ giữa các lần retry nội bộ khi gặp lỗi có thể thử lại |
-| `security.protocol` và cấu hình SASL/TLS | Cách xác thực và mã hóa kết nối tới cluster |
+| `bootstrap.servers` | List of brokers for the client to establish initial connections and fetch metadata |
+| `client.id` | Client identifier in broker-side logs and metrics |
+| `default.api.timeout.ms` | Default deadline for an Admin API operation |
+| `request.timeout.ms` | Wait time for a response to a single network request |
+| `retry.backoff.ms` | Pause interval between internal retries on retriable errors |
+| `security.protocol` and SASL/TLS configs | Authentication and encryption settings for the connection to the cluster |
 
-`request.timeout.ms` và `default.api.timeout.ms` phục vụ hai mức khác nhau. Một thao tác Admin có thể gồm nhiều request hoặc cần retry; thời hạn API là ngân sách tổng cho thao tác, trong khi request timeout giới hạn một request mạng. Nếu đặt API timeout quá ngắn so với thời gian broker thực hiện thao tác, ứng dụng dễ nhận timeout dù cluster đang bận xử lý.
+`request.timeout.ms` and `default.api.timeout.ms` serve two different levels. An Admin operation may consist of multiple requests or require retries; the API timeout is the total time budget for the operation, whereas the request timeout bounds a single network request. If you set the API timeout too short compared to the time the broker takes to execute the operation, the application can easily hit timeouts even while the cluster is busy processing it.
 
-Trong ứng dụng chạy lâu dài, nên tạo một `AdminClient` dùng chung và tái sử dụng. Client có các luồng nền và tài nguyên kết nối; tạo mới cho từng HTTP request hoặc từng record Kafka sẽ gây overhead và làm khó quản lý kết nối. Đóng client khi ứng dụng dừng hoặc khi phạm vi sử dụng kết thúc.
+In long-running applications, you should create a shared `AdminClient` and reuse it. The client maintains background threads and connection resources; creating a new one per HTTP request or per Kafka record causes overhead and makes connection management difficult. Close the client when the application shuts down or when its usage scope ends.
 
 ```java
 try (AdminClient admin = AdminClient.create(props)) {
-    // Thực hiện các thao tác quản trị cần thiết.
+    // Perform the required administrative operations.
 }
 ```
 
-Trong service Spring, thường khai báo `AdminClient` như một bean và đóng bean khi application context shutdown. Không đóng client dùng chung sau mỗi lần gọi API.
+In a Spring service, `AdminClient` is typically declared as a bean and closed when the application context shuts down. Do not close a shared client after every API call.
 
-## 3. Vì sao kết quả Admin API là bất đồng bộ?
+## 3. Why are Admin API results asynchronous?
 
-Khi gọi một phương thức như `createTopics()`, client chuẩn bị và gửi request đến cluster. Việc broker xử lý request diễn ra độc lập với luồng gọi của ứng dụng. Thay vì bắt luồng gọi phải chờ ngay, Kafka trả về một result object chứa các future.
+When you call a method such as `createTopics()`, the client prepares and sends the request to the cluster. The broker processes the request independently of the application's calling thread. Instead of forcing the calling thread to block immediately, Kafka returns a result object containing futures.
 
-Ví dụ:
+For example:
 
 ```java
 CreateTopicsResult result = admin.createTopics(List.of(
@@ -70,37 +70,37 @@ CreateTopicsResult result = admin.createTopics(List.of(
 KafkaFuture<Void> topicCreated = result.values().get("orders");
 ```
 
-Ở đây có hai lớp:
+There are two layers here:
 
-- `CreateTopicsResult` là đối tượng kết quả của toàn bộ lệnh tạo topic.
-- `KafkaFuture<Void>` trong `values()` đại diện cho kết quả tạo topic cụ thể.
+- `CreateTopicsResult` is the result object for the entire topic-creation command.
+- `KafkaFuture<Void>` inside `values()` represents the result of creating a specific topic.
 
-Lời gọi `createTopics()` trả về không đồng nghĩa topic đã sẵn sàng. Future chỉ hoàn tất khi client nhận được kết quả của thao tác tương ứng hoặc xác định thao tác thất bại/hết thời hạn.
+Returning from `createTopics()` does not mean the topic is ready. The future only completes when the client receives the result of the corresponding operation or determines that the operation failed or timed out.
 
-### Chờ kết quả bằng get()
+### Waiting for results with get()
 
-Nếu chương trình cần kết quả ngay tại bước tiếp theo, có thể chờ future:
+If the program needs the result immediately at the next step, it can wait on the future:
 
 ```java
 try {
     topicCreated.get(35, TimeUnit.SECONDS);
-    System.out.println("Topic orders đã được tạo");
+    System.out.println("Topic orders has been created");
 } catch (ExecutionException e) {
     Throwable cause = e.getCause();
-    System.err.println("Không tạo được topic: " + cause);
+    System.err.println("Cannot create topic: " + cause);
 } catch (TimeoutException e) {
-    System.err.println("Đã hết thời gian chờ kết quả tạo topic");
+    System.err.println("Timed out waiting for topic creation result");
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    throw new IllegalStateException("Luồng bị interrupt khi chờ Admin API", e);
+    throw new IllegalStateException("Thread interrupted while waiting for Admin API", e);
 }
 ```
 
-`get()` không có tham số sẽ chờ vô hạn cho đến khi future hoàn tất. Dùng `get(timeout, unit)` giúp giới hạn thời gian chờ của luồng gọi. Trong ứng dụng server, không nên chờ vô hạn vì có thể giữ thread xử lý request hoặc làm nghẽn worker.
+Calling `get()` without arguments waits indefinitely until the future completes. Using `get(timeout, unit)` bounds how long the calling thread waits. In server applications, avoid waiting indefinitely because it can tie up request-handling threads or stall workers.
 
-### Xử lý callback khi không muốn chặn luồng gọi
+### Handling callbacks when you do not want to block the calling thread
 
-`KafkaFuture` hỗ trợ callback qua `whenComplete`. Cách này phù hợp khi ứng dụng có thể tiếp tục công việc khác trong lúc broker xử lý:
+`KafkaFuture` supports callbacks via `whenComplete`. This approach fits when the application can continue doing other work while the broker processes the request:
 
 ```java
 CreateTopicsResult result = admin.createTopics(topics);
@@ -116,11 +116,11 @@ result.values().forEach((topicName, future) ->
 );
 ```
 
-Callback được gọi khi future hoàn tất. Nên giữ callback ngắn; nếu cần xử lý lâu như gọi HTTP, ghi database hoặc chạy quy trình tiếp theo, hãy chuyển công việc sang executor phù hợp. Không dùng callback để thực hiện tác vụ nặng trên luồng hoàn tất của client.
+The callback is invoked when the future completes. Keep callbacks short; if you need to perform long-running work such as calling HTTP services, writing to a database, or running subsequent workflows, offload the work to an appropriate executor. Do not run heavy tasks inside callbacks on the client's completion thread.
 
-## 4. Một lệnh có thể có nhiều future
+## 4. A single command can have multiple futures
 
-Admin API thường nhận danh sách resource. Ví dụ `createTopics()` có thể tạo nhiều topic trong một lần gọi và trả về map future theo tên topic. Các topic không nhất thiết thành công hoặc thất bại cùng nhau.
+Admin APIs often accept a list of resources. For example, `createTopics()` can create multiple topics in a single call and return a map of futures keyed by topic name. Topics do not necessarily succeed or fail together.
 
 ```java
 List<NewTopic> topics = List.of(
@@ -141,13 +141,13 @@ result.values().forEach((name, future) -> {
 });
 ```
 
-Có thể dùng `result.all()` để chờ tất cả kết quả như một thao tác tổng hợp. Tuy nhiên, nếu chỉ chờ future tổng hợp, khi một resource lỗi ứng dụng có thể cần quay lại các future riêng để biết topic nào thành công và topic nào thất bại. Với quy trình quản trị nhiều resource, xử lý từng future giúp log, retry và báo cáo chính xác hơn.
+You can use `result.all()` to wait for all results as an aggregate operation. However, if you only wait on the aggregate future, when one resource fails the application may need to fall back to the individual futures to see which topics succeeded and which failed. For workflows managing multiple resources, handling each future individually makes logging, retrying, and reporting more accurate.
 
-Không nên giả định batch API là một transaction nguyên tử. Nếu tạo 3 topic và topic thứ hai lỗi, các topic khác vẫn có thể đã được tạo. Admin API không tự rollback các thay đổi đã thành công.
+Do not assume a batch API is an atomic transaction. If you create 3 topics and the second topic fails, the other topics may still have been created. The Admin API does not automatically roll back changes that already succeeded.
 
-## 5. Ví dụ tạo topic và kiểm tra kết quả
+## 5. Example of creating a topic and verifying the result
 
-`NewTopic` mô tả tên topic, số partition, replication factor và các cấu hình tùy chọn. Ví dụ:
+`NewTopic` describes the topic name, partition count, replication factor, and optional configurations. For example:
 
 ```java
 NewTopic orders = new NewTopic("orders", 6, (short) 3)
@@ -171,13 +171,13 @@ logger.info("Topic {} has {} partitions",
         description.name(), description.partitions().size());
 ```
 
-Replication factor là số replica cho mỗi partition. Ví dụ replication factor 3 yêu cầu cluster có đủ broker phù hợp để đặt ba replica; nếu cluster không đáp ứng, thao tác có thể thất bại với lỗi replication factor. Số partition ảnh hưởng mức song song, ordering theo key và chi phí quản trị. Không nên tạo topic với giá trị tùy tiện chỉ vì API cho phép.
+The replication factor is the number of replicas per partition. For example, a replication factor of 3 requires the cluster to have enough eligible brokers to place three replicas; if the cluster cannot satisfy this, the operation may fail with a replication factor error. Partition count affects parallelism, key-based ordering, and administrative overhead. Do not create topics with arbitrary values just because the API allows them.
 
-Sau khi topic được tạo, metadata có thể cần một khoảng ngắn để các client khác nhìn thấy qua quá trình refresh metadata. Nếu producer/consumer khác vừa khởi chạy và chưa nhận metadata mới, hãy xử lý lỗi metadata theo timeout/retry phù hợp thay vì coi mọi độ trễ ngắn là topic creation thất bại.
+After a topic is created, metadata may take a short moment to become visible to other clients through metadata refresh. If another producer or consumer just started and has not yet received the new metadata, handle metadata errors with appropriate timeouts/retries rather than treating every brief delay as a topic creation failure.
 
-## 6. Đọc thông tin cluster và consumer group
+## 6. Reading cluster and consumer group information
 
-AdminClient có thể truy vấn thông tin cluster:
+`AdminClient` can query cluster information:
 
 ```java
 DescribeClusterResult clusterResult = admin.describeCluster();
@@ -190,9 +190,9 @@ logger.info("Cluster {} has {} brokers; controller={}",
         clusterId, brokers.size(), controller);
 ```
 
-Các kết quả cluster cũng là future. Một request có thể cung cấp nhiều future độc lập cho cluster ID, controller và broker list. Nếu chỉ cần một trường, chờ đúng future đó thay vì chờ toàn bộ dữ liệu không cần thiết.
+Cluster results are also futures. A single request can provide multiple independent futures for the cluster ID, controller, and broker list. If you only need one field, wait on that specific future instead of waiting on all unnecessary data.
 
-Có thể liệt kê consumer group rồi mô tả group cụ thể:
+You can list consumer groups and then describe a specific group:
 
 ```java
 Collection<ConsumerGroupListing> groups = admin
@@ -210,20 +210,20 @@ ConsumerGroupDescription group = groupResult
         .get(10, TimeUnit.SECONDS);
 ```
 
-Thông tin group giúp điều tra thành viên, trạng thái và coordinator. Offset đã commit có thể đọc qua `listConsumerGroupOffsets()`. Đây là dữ liệu quan sát tại thời điểm truy vấn; group có thể rebalance ngay sau đó. Không dùng kết quả describe như một khóa đồng bộ để điều khiển consumer đang chạy.
+Group information helps investigate members, state, and the coordinator. Committed offsets can be read via `listConsumerGroupOffsets()`. This is point-in-time observational data at the moment of the query; the group can rebalance immediately afterward. Do not use describe results as a synchronization lock to control running consumers.
 
-## 7. Timeout: phân biệt hết thời gian chờ và thao tác thất bại
+## 7. Timeouts: distinguishing caller wait expiration from operation failure
 
-Timeout là một trong những điểm dễ xử lý sai nhất khi dùng Admin API. Có ít nhất hai trường hợp cần phân biệt:
+Timeouts are one of the easiest things to mishandle when using the Admin API. At least two cases need to be distinguished:
 
-1. **Luồng ứng dụng chờ quá thời gian:** `future.get(5, TimeUnit.SECONDS)` ném `TimeoutException` vì caller chỉ cho phép chờ 5 giây.
-2. **Admin API hết thời hạn:** thao tác không hoàn tất trong `default.api.timeout.ms` hoặc timeout được đặt trong options của API; future có thể hoàn tất exceptionally với lỗi timeout.
+1. **The application thread waited past its limit:** `future.get(5, TimeUnit.SECONDS)` throws `TimeoutException` because the caller only allowed waiting 5 seconds.
+2. **The Admin API exceeded its deadline:** the operation did not complete within `default.api.timeout.ms` or the timeout set in the API options; the future may complete exceptionally with a timeout error.
 
-Trong trường hợp thứ nhất, việc caller ngừng chờ không chứng minh broker đã hủy thao tác. Request có thể vẫn đang được xử lý và future có thể hoàn tất sau đó. Trong cả hai trường hợp, timeout không luôn chứng minh thay đổi chưa xảy ra ở cluster: broker có thể đã thực hiện thao tác nhưng phản hồi bị mất hoặc đến muộn.
+In the first case, the caller stopping its wait does not prove the broker canceled the operation. The request may still be in progress and the future may complete later. In both cases, a timeout does not always prove that the change did not occur on the cluster: the broker may have executed the operation, while the response was lost or arrived late.
 
-Vì vậy, với thao tác có thể lặp lại nhưng không hoàn toàn idempotent theo kết quả mong muốn, hãy đọc lại trạng thái trước khi quyết định retry. Ví dụ, nếu `createTopics()` timeout, dùng `describeTopics()` để xác minh topic đã tồn tại chưa và kiểm tra số partition/cấu hình cần thiết. Không chỉ dựa vào exception để kết luận trạng thái cuối cùng.
+Therefore, for operations that can be repeated but are not strictly idempotent with respect to the desired outcome, read the state back before deciding to retry. For example, if `createTopics()` times out, use `describeTopics()` to verify whether the topic already exists and check the required partition count/configurations. Do not rely solely on the exception to infer the final state.
 
-Các API options thường cho phép đặt timeout riêng, ví dụ:
+API options typically allow setting a per-call timeout, for example:
 
 ```java
 CreateTopicsOptions options = new CreateTopicsOptions()
@@ -235,43 +235,43 @@ CreateTopicsResult result = admin.createTopics(
 );
 ```
 
-Timeout cần được thiết kế theo thời gian broker thực hiện thao tác, thời gian retry nội bộ, độ trễ mạng và SLA của ứng dụng. `get(timeout)` là giới hạn chờ ở phía caller; `timeoutMs()`/`default.api.timeout.ms` điều khiển ngân sách thời gian của thao tác Admin API.
+Timeouts should be designed around broker execution time, internal retry time, network latency, and application SLAs. `get(timeout)` is the wait limit on the caller side; `timeoutMs()`/`default.api.timeout.ms` controls the time budget of the Admin API operation.
 
-## 8. Xử lý lỗi theo từng resource
+## 8. Handling errors per resource
 
-Các lỗi quản trị nên được phân loại theo nguyên nhân:
+Administrative errors should be categorized by cause:
 
-| Lỗi | Ý nghĩa thường gặp | Hướng xử lý |
+| Error | Common meaning | Handling approach |
 |---|---|---|
-| `TopicExistsException` | Topic đã tồn tại khi gọi create | Describe topic và xác minh partitions/config; chỉ coi là trạng thái mong muốn nếu khớp yêu cầu |
-| `UnknownTopicOrPartitionException` | Topic/partition không tồn tại hoặc metadata chưa ổn định | Kiểm tra tên, trạng thái tạo/xóa và thử lại có giới hạn khi phù hợp |
-| `InvalidReplicationFactorException` | Replication factor không thể đáp ứng với cluster | Kiểm tra broker khả dụng và cấu hình yêu cầu |
-| `ClusterAuthorizationException` hoặc `TopicAuthorizationException` | Principal không có quyền thao tác | Sửa ACL/role; retry không giải quyết được quyền thiếu |
-| `TimeoutException` | Thao tác hoặc caller chờ quá hạn | Đọc lại trạng thái resource trước khi retry |
-| `NotControllerException` hoặc lỗi retriable tương tự | Broker xử lý request không còn là controller hoặc cluster đang chuyển trạng thái | Kafka client thường tự retry lỗi retriable trong giới hạn API timeout; theo dõi nếu kéo dài |
+| `TopicExistsException` | Topic already exists when calling create | Describe the topic and verify partitions/config; only treat as desired state if it matches requirements |
+| `UnknownTopicOrPartitionException` | Topic/partition does not exist or metadata has not stabilized | Check the name, creation/deletion state, and retry with limits where appropriate |
+| `InvalidReplicationFactorException` | Replication factor cannot be satisfied by the cluster | Check available brokers and the requested configuration |
+| `ClusterAuthorizationException` or `TopicAuthorizationException` | Principal lacks permission for the operation | Fix ACL/role; retrying will not resolve missing permissions |
+| `TimeoutException` | Operation or caller wait timed out | Read back resource state before retrying |
+| `NotControllerException` or similar retriable errors | The broker handling the request is no longer the controller or the cluster is transitioning state | Kafka clients usually retry retriable errors within the API timeout budget; monitor if persistent |
 
-`ExecutionException` bọc exception gốc từ future. Khi log, nên ghi `getCause()` để thấy loại lỗi Kafka cụ thể. Đừng bắt mọi exception rồi chỉ ghi “admin operation failed”; thông tin topic, operation, client ID và cause giúp phân biệt lỗi cấu hình, quyền, trạng thái resource và lỗi hạ tầng.
+`ExecutionException` wraps the underlying exception from the future. When logging, log `getCause()` to surface the specific Kafka error type. Do not catch all exceptions and only log "admin operation failed"; including the topic, operation, client ID, and cause helps distinguish configuration errors, permission errors, resource state issues, and infrastructure failures.
 
-Đối với lệnh tạo topic, `TopicExistsException` không tự động có nghĩa hệ thống đã ở trạng thái mong muốn. Topic tồn tại có thể có số partition, replication hoặc retention khác với yêu cầu. Một quy trình reconcile nên describe và so sánh cấu hình trước khi báo thành công.
+For topic creation commands, `TopicExistsException` does not automatically mean the system is already in the desired state. The existing topic might have a different partition count, replication factor, or retention from what is required. A reconciliation workflow should describe and compare configurations before reporting success.
 
-## 9. Không chặn luồng xử lý quan trọng
+## 9. Do not block critical processing threads
 
-`KafkaFuture.get()` là thao tác blocking đối với thread gọi. Chờ kết quả có thể hợp lý trong startup, migration hoặc command-line tool, nơi bước tiếp theo thật sự phụ thuộc kết quả quản trị. Nhưng nếu gọi `get()` trong HTTP request thread hoặc Kafka listener, thời gian chờ sẽ giữ thread đó.
+`KafkaFuture.get()` is a blocking operation for the calling thread. Waiting for results may make sense during startup, migrations, or in command-line tools where the next step truly depends on the administrative outcome. However, calling `get()` on an HTTP request thread or inside a Kafka listener holds that thread for the wait duration.
 
-Trong Kafka listener, chờ Admin API quá lâu có thể làm listener xử lý chậm, tăng consumer lag và thậm chí ảnh hưởng `max.poll.interval.ms` nếu thread không poll đủ thường xuyên. Trong web server, nhiều request cùng chờ Admin API có thể chiếm hết worker pool.
+In a Kafka listener, waiting too long on the Admin API can slow down listener processing, increase consumer lag, and even affect `max.poll.interval.ms` if the thread does not poll frequently enough. In a web server, many concurrent requests waiting on the Admin API can exhaust the worker pool.
 
-Một số nguyên tắc:
+A few principles:
 
-- Dùng callback hoặc chuyển future sang executor khi có thể xử lý tiếp bất đồng bộ.
-- Nếu phải chờ, đặt timeout hữu hạn và giới hạn số thao tác quản trị đồng thời.
-- Không tạo `AdminClient` mới cho mỗi record hoặc mỗi request.
-- Không chạy tác vụ nặng trong callback; dispatch sang executor của ứng dụng.
-- Tránh gọi Admin API liên tục để kiểm tra điều kiện có thể theo dõi bằng metric hoặc cache metadata.
-- Tách quyền quản trị khỏi service xử lý nghiệp vụ nếu service không cần thay đổi cluster.
+- Use callbacks or bridge futures onto an executor when follow-up work can proceed asynchronously.
+- If you must wait, set a bounded timeout and limit concurrent administrative operations.
+- Do not create a new `AdminClient` per record or per request.
+- Do not run heavy tasks inside callbacks; dispatch them to an application executor.
+- Avoid repeatedly calling the Admin API to poll conditions that can be observed via metrics or cached metadata.
+- Separate administrative permissions from business-processing services if a service does not need to modify the cluster.
 
-## 10. Tích hợp với Spring Kafka
+## 10. Integrating with Spring Kafka
 
-Spring Kafka cung cấp `KafkaAdmin` để khai báo tài nguyên Kafka theo kiểu Spring bean. Khi application context khởi động, `KafkaAdmin` có thể dùng AdminClient bên dưới để kiểm tra và tạo các `NewTopic` bean.
+Spring Kafka provides `KafkaAdmin` to declare Kafka resources as Spring beans. When the application context starts up, `KafkaAdmin` can use an underlying `AdminClient` to inspect and create `NewTopic` beans.
 
 ```java
 @Configuration
@@ -296,23 +296,23 @@ public class KafkaTopicsConfig {
 }
 ```
 
-Đây là cách khai báo topic phù hợp với cấu hình ứng dụng. Spring Kafka có thể tự tạo topic nếu broker cho phép và tài khoản có quyền. Nếu topic đã tồn tại, hành vi mặc định không có nghĩa mọi cấu hình hiện tại sẽ được sửa để khớp với `NewTopic`; việc thay đổi cấu hình cần dùng cơ chế quản trị tương ứng.
+This is a suitable way to declare topics alongside application configuration. Spring Kafka can automatically create topics if the broker allows it and the account has permission. If a topic already exists, the default behavior does not mean all existing configurations will be altered to match `NewTopic`; changing configurations requires the corresponding administrative mechanism.
 
-Khi cần luồng quản trị động, xử lý nhiều resource, đọc trạng thái chi tiết hoặc phối hợp nhiều bước, có thể inject `AdminClient`/`Admin` trực tiếp như bean. `KafkaAdmin` thuận tiện cho khai báo tài nguyên khi startup; `AdminClient` phù hợp cho logic quản trị chủ động trong ứng dụng hoặc công cụ vận hành.
+When you need dynamic administrative flows, multi-resource handling, detailed state inspection, or multi-step coordination, you can inject `AdminClient`/`Admin` directly as a bean. `KafkaAdmin` is convenient for declaring resources at startup; `AdminClient` is suitable for active administrative logic in applications or operational tools.
 
-## 11. Mô hình vận hành và checklist
+## 11. Operational model and checklist
 
-Một thao tác quản trị an toàn nên có đủ các bước: xác định resource mong muốn, gửi lệnh, quan sát future, xử lý từng kết quả, rồi đọc lại trạng thái nếu thao tác có thể timeout hoặc có kết quả không chắc chắn.
+A safe administrative operation should cover all steps: define the desired resource state, send the command, observe the futures, handle each result individually, and read back state if the operation may time out or yield an uncertain outcome.
 
-- Tạo và tái sử dụng AdminClient; đóng client khi ứng dụng dừng.
-- Cấu hình bootstrap servers, client ID, security và timeout phù hợp.
-- Hiểu result wrapper và future theo từng resource; không giả định batch API là transaction nguyên tử.
-- Dùng `get(timeout)` khi cần chờ; dùng callback/executor khi cần giữ luồng gọi không bị block.
-- Phân biệt timeout ở caller với timeout của Admin API; đọc lại trạng thái trước khi retry thao tác có kết quả chưa rõ.
-- Xử lý `ExecutionException` bằng cách kiểm tra cause; log operation, resource và lỗi gốc.
-- Kiểm tra quyền tối thiểu cần thiết cho create, describe, alter, delete và ACL.
-- Với topic đã tồn tại, describe và so sánh partition/config thay vì chỉ coi `TopicExistsException` là thành công.
-- Theo dõi latency, timeout, lỗi theo operation và số lần retry quản trị.
-- Không gọi Admin API đồng bộ trong listener hoặc request path nhạy cảm nếu không cần thiết.
+- Create and reuse `AdminClient`; close the client when the application shuts down.
+- Configure `bootstrap.servers`, `client.id`, security, and appropriate timeouts.
+- Understand result wrappers and per-resource futures; do not assume batch APIs are atomic transactions.
+- Use `get(timeout)` when you need to wait; use callbacks/executors when you need to keep the calling thread non-blocking.
+- Distinguish caller timeouts from Admin API timeouts; read back state before retrying an operation with an unknown outcome.
+- Handle `ExecutionException` by inspecting the cause; log the operation, resource, and root error.
+- Verify the minimum required permissions for create, describe, alter, delete, and ACLs.
+- For an existing topic, describe and compare partitions/configs rather than treating `TopicExistsException` alone as success.
+- Monitor latency, timeouts, per-operation errors, and administrative retry counts.
+- Avoid synchronous Admin API calls on listeners or latency-sensitive request paths unless necessary.
 
-AdminClient giúp ứng dụng tự động hóa quản trị Kafka bằng các API có kết quả bất đồng bộ. Hiểu `KafkaFuture`, phạm vi từng resource, timeout và lỗi từng phần giúp ứng dụng biết chính xác thao tác nào đã hoàn thành, thao tác nào cần kiểm tra lại và khi nào nên retry. Đây là nền tảng để xây dựng công cụ provisioning, health check và vận hành Kafka an toàn trong Java/Spring.
+`AdminClient` helps applications automate Kafka administration with APIs that return asynchronous results. Understanding `KafkaFuture`, per-resource scope, timeouts, and partial failures enables applications to know accurately which operations completed, which need re-checking, and when to retry. This forms the foundation for building safe Kafka provisioning, health-check, and operational tools in Java/Spring.

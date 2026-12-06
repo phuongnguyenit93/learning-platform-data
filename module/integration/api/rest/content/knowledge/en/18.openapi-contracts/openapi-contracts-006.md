@@ -1,41 +1,41 @@
-# Schema cho object, array, enum, null và trường bắt buộc
+# Schemas for Objects, Arrays, Enums, Null, and Required Fields
 
-## 1. Mục tiêu và tình huống
+## 1. Objective and Scenario
 
-Trong module **INTEGRATION_API_REST**, thiết kế REST API không dừng ở resource, URI, phương thức HTTP và status. Client còn phải biết **body có cấu trúc thế nào, trường nào bắt buộc, kiểu giá trị được phép, lúc nào được gửi null và khi schema thay đổi thì phiên bản cũ có còn hoạt động hay không**. Chương **Hợp đồng OpenAPI** diễn đạt những điều này thành contract có thể đọc, sinh SDK và kiểm thử.
+In the **INTEGRATION_API_REST** module, designing a REST API does not stop at resources, URIs, HTTP methods, and status codes. Clients also need to know **how the body is structured, which fields are required, what value types are allowed, when null may be sent, and whether older versions keep working when the schema changes**. The **OpenAPI Contracts** chapter expresses these details as contracts that can be read, used to generate SDKs, and tested.
 
-Bài này dùng **OpenAPI 3.1** (Schema Object dựa trên JSON Schema 2020-12) để thiết kế:
+This lesson uses **OpenAPI 3.1** (Schema Object based on JSON Schema 2020-12) to design:
 
-- **object:** thuộc tính, object lồng nhau và chính sách field ngoài dự kiến;
-- **array:** kiểu item, số lượng và tính duy nhất;
-- **enum:** tập giá trị chấp nhận, rủi ro mở rộng enum;
-- **null:** một giá trị JSON riêng, khác với vắng mặt;
-- **required:** yêu cầu tên field hiện diện, **không đồng nghĩa** giá trị không null.
+- **object:** properties, nested objects, and policies for unexpected fields;
+- **array:** item types, element counts, and uniqueness;
+- **enum:** accepted value sets and risks of extending enums;
+- **null:** a distinct JSON value, different from absence;
+- **required:** requiring a field name to be present, **not synonymous** with a non-null value.
 
-Tình huống xuyên suốt: endpoint **POST /api/v1/orders** nhận mã khách hàng, các dòng sản phẩm, độ ưu tiên và ghi chú giao hàng. Server sinh ID, trạng thái và thời điểm tạo; client không được tự đặt các trường do server sở hữu.
+Running scenario: endpoint **POST /api/v1/orders** accepts a customer ID, order line items, priority, and a delivery note. The server generates the ID, status, and creation timestamp; clients must not set server-owned fields.
 
-**Sau bài học**, bạn có thể viết schema OpenAPI 3.1 đầy đủ, ánh xạ sang DTO Java/Spring/Bean Validation, phân biệt nullable/optional/missing, tránh mass assignment và kiểm thử contract cả ở request lẫn response.
+**After this lesson**, you can write complete OpenAPI 3.1 schemas, map them to Java/Spring/Bean Validation DTOs, distinguish nullable/optional/missing, prevent mass assignment, and test contracts for both requests and responses.
 
-## 2. OpenAPI 3.1 không dùng nullable như OpenAPI 3.0
+## 2. OpenAPI 3.1 Does Not Use `nullable` Like OpenAPI 3.0
 
-OpenAPI mô tả **paths, operations, security, requestBody, responses** và các schema dữ liệu. Trong **3.1**, Schema Object có nền tảng **JSON Schema Draft 2020-12**.
+OpenAPI describes **paths, operations, security, requestBody, responses**, and data schemas. In **3.1**, the Schema Object is grounded in **JSON Schema Draft 2020-12**.
 
-| Chủ đề | OpenAPI 3.0 | OpenAPI 3.1 |
+| Topic | OpenAPI 3.0 | OpenAPI 3.1 |
 | --- | --- | --- |
-| String chấp nhận null | **type: string** cùng **nullable: true** | **type: [string, 'null']** |
-| JSON Schema | Biến thể/tập con riêng | Tương thích JSON Schema 2020-12 với phần mở rộng OAS |
-| Union kiểu | Thường dùng oneOf/anyOf | Có thể dùng **type** là mảng |
-| Tham chiếu schema | **$ref** | **$ref**, cần hiểu quy tắc sibling của 3.1 |
-| Tooling | Nhiều công cụ cũ hỗ trợ | Phải kiểm chứng phiên bản generator và validator |
+| String allowing null | **type: string** with **nullable: true** | **type: [string, 'null']** |
+| JSON Schema | Custom variant/subset | Compatible with JSON Schema 2020-12 plus OAS extensions |
+| Type unions | Commonly uses `oneOf`/`anyOf` | Can use **type** as an array |
+| Schema references | **$ref** | **$ref**, requires understanding 3.1 sibling rules |
+| Tooling | Many legacy tools support it | Must verify generator and validator versions |
 
-Cú pháp 3.1:
+3.1 syntax:
 
 ~~~yaml
 type: [string, 'null']
 maxLength: 500
 ~~~
 
-Cú pháp 3.0:
+3.0 syntax:
 
 ~~~yaml
 type: string
@@ -43,11 +43,11 @@ nullable: true
 maxLength: 500
 ~~~
 
-**Không copy nullable: true vào tài liệu 3.1 và cho rằng validator phải chấp nhận null.** Cần kiểm tra phiên bản OpenAPI trước khi diễn giải từ khóa.
+**Do not copy `nullable: true` into a 3.1 document and expect validators to accept null.** Check the OpenAPI version before interpreting keywords.
 
-Một điểm nữa: **format: uuid**, **format: email**, **format: date-time** giúp mô tả định dạng, nhưng việc validator có thực thi kiểm tra format hay không phụ thuộc thư viện/cấu hình. Schema trong OpenAPI **không thay thế kiểm tra dữ liệu trên server**.
+One more point: **format: uuid**, **format: email**, **format: date-time** document formats, but whether a validator enforces format checks depends on the library/configuration. OpenAPI schemas **do not replace server-side input validation**.
 
-## 3. Object: properties, required và additionalProperties
+## 3. Object: `properties`, `required`, and `additionalProperties`
 
 JSON object:
 
@@ -55,7 +55,7 @@ JSON object:
 {
   "customerId": "11111111-1111-4111-8111-111111111111",
   "priority": "NORMAL",
-  "deliveryNote": "Giao buổi tối"
+  "deliveryNote": "Evening delivery"
 }
 ~~~
 
@@ -77,13 +77,13 @@ properties:
     maxLength: 500
 ~~~
 
-- **type: object** yêu cầu giá trị ở cấp này là một object.
-- **properties** mô tả các field được nhận diện, nhưng **không tự làm chúng bắt buộc**.
-- **required** nằm ở **schema object cha**, liệt kê tên field phải xuất hiện trong object.
-- **additionalProperties: false** từ chối field ngoài danh sách đã công bố (trong ngữ cảnh schema đơn giản trên); JSON Schema mặc định không cấm field khác nếu không đặt hạn chế.
-- **deliveryNote** vắng mặt thì hợp lệ. Nhưng **deliveryNote: null** không hợp lệ với **type: string**.
+- **type: object** requires the value at this level to be an object.
+- **properties** describes recognized fields, but **does not automatically make them required**.
+- **required** sits on the **parent object schema**, listing field names that must appear in the object.
+- **additionalProperties: false** rejects fields outside the declared list (in this simple schema context); by default JSON Schema does not forbid extra fields unless restricted.
+- Omitting **deliveryNote** is valid. However, **deliveryNote: null** is invalid for **type: string**.
 
-### 3.1. Object lồng nhau
+### 3.1. Nested Objects
 
 ~~~yaml
 type: object
@@ -104,11 +104,11 @@ properties:
     additionalProperties: false
 ~~~
 
-Schema ngoài yêu cầu có **recipient**; schema **bên trong** yêu cầu **name, countryCode**. Không đặt name vào required của object ngoài vì required chỉ tác động tới các property trực tiếp ở cấp đó.
+The outer schema requires **recipient**; the **inner** schema requires **name, countryCode**. Do not put `name` into the outer object's `required` list because `required` only applies to direct properties at that level.
 
-### 3.2. Object dạng map
+### 3.2. Map-Shaped Objects
 
-Khi client được phép đặt key tùy ý, dùng schema cho **additionalProperties**:
+When clients are allowed to supply arbitrary keys, apply a schema to **additionalProperties**:
 
 ~~~yaml
 type: object
@@ -118,13 +118,13 @@ additionalProperties:
   maxLength: 80
 ~~~
 
-Ví dụ **{"channel":"web","campaign":"spring"}** hợp lệ. Tuy nhiên, key tùy ý có thể bị lợi dụng để lưu dữ liệu nhạy cảm hoặc tạo payload quá lớn; giới hạn key/value, quota và chính sách dữ liệu.
+For example, **{"channel":"web","campaign":"spring"}** is valid. However, arbitrary keys can be abused to store sensitive data or create oversized payloads; enforce key/value limits, quotas, and data policies.
 
-Nếu ứng dụng cần **closed request model**, additionalProperties: false giúp phát hiện lỗi gõ sai field. Nhưng biến một API từng cho phép extension fields thành closed schema có thể gây breaking change.
+If an application needs a **closed request model**, `additionalProperties: false` helps catch misspelled fields. However, turning an API that previously allowed extension fields into a closed schema can be a breaking change.
 
-## 4. Required không đồng nghĩa non-null; optional không đồng nghĩa nullable
+## 4. `required` Does Not Mean Non-Null; Optional Does Not Mean Nullable
 
-Hãy phân biệt ba body:
+Distinguish these three bodies:
 
 ~~~json
 {}
@@ -138,16 +138,16 @@ Hãy phân biệt ba body:
 {"deliveryNote":""}
 ~~~
 
-Tương ứng: **field không có mặt**, field có mặt với **giá trị null**, field có mặt với **string rỗng**. Đây là ba trạng thái có thể được nghiệp vụ hiểu khác nhau.
+Respectively: **field absent**, field present with **value null**, and field present with **empty string**. These are three states that business logic can interpret differently.
 
-| Schema của field | Không có key | null | String rỗng | String hợp lệ |
+| Field Schema | Key Absent | `null` | Empty String | Valid String |
 | --- | --- | --- | --- | --- |
-| optional, **type: string** | Có | Không | Có nếu không có minLength | Có |
-| required, **type: string** | Không | Không | Có nếu không có minLength | Có |
-| optional, **type: [string, 'null']** | Có | Có | Có nếu không có minLength | Có |
-| required, **type: [string, 'null']** | Không | Có | Có nếu không có minLength | Có |
+| optional, **type: string** | Yes | No | Yes if no `minLength` | Yes |
+| required, **type: string** | No | No | Yes if no `minLength` | Yes |
+| optional, **type: [string, 'null']** | Yes | Yes | Yes if no `minLength` | Yes |
+| required, **type: [string, 'null']** | No | Yes | Yes if no `minLength` | Yes |
 
-Ví dụ field **bắt buộc hiện diện nhưng được null**:
+Example of a field **required to be present yet allowed to be null**:
 
 ~~~yaml
 type: object
@@ -158,9 +158,9 @@ properties:
     format: date-time
 ~~~
 
-Nếu approvedAt chưa có, client **vẫn phải gửi** **approvedAt: null**. Nếu bỏ key hoàn toàn, schema không hợp lệ.
+If `approvedAt` does not exist yet, the client **must still send** **approvedAt: null**. Omitting the key altogether fails the schema.
 
-Ngược lại, field **có thể bỏ nhưng khi gửi không được null**:
+Conversely, a field **that may be omitted, but when sent cannot be null**:
 
 ~~~yaml
 type: object
@@ -170,7 +170,7 @@ properties:
     minLength: 1
 ~~~
 
-### 4.1. Default không tự sửa JSON request
+### 4.1. `default` Does Not Automatically Patch JSON Requests
 
 ~~~yaml
 priority:
@@ -179,15 +179,15 @@ priority:
   default: NORMAL
 ~~~
 
-**default** trong JSON Schema là thông tin cho công cụ/người đọc, **không tự buộc một validator bổ sung field** vào JSON. Nếu server thực tế áp NORMAL khi priority vắng mặt, phải cài đặt hành vi đó và kiểm thử. Không để YAML công bố default mà backend lại xử lý null/thiếu field khác nhau ngoài dự kiến.
+**default** in JSON Schema is informational for tools/readers and **does not force a validator to inject a field** into JSON. If the server actually applies `NORMAL` when `priority` is absent, implement and test that behavior. Never let YAML declare a default while the backend handles null and missing fields inconsistently.
 
-### 4.2. Giá trị null phải có ý nghĩa trong domain
+### 4.2. Null Values Must Have Domain Meaning
 
-Null có thể mang nghĩa **chưa được phê duyệt**, **không áp dụng**, hoặc **chủ động xóa giá trị**. Khi null và missing không cần phân biệt trong response, chọn một quy tắc serializer nhất quán. Khi PATCH, phải phân biệt theo **media type** vì null có thể là một chỉ thị thay đổi dữ liệu.
+Null can mean **not yet approved**, **not applicable**, or **explicitly cleared**. When null and missing do not need to be distinguished in responses, pick a consistent serializer rule. In PATCH, distinguish them per **media type** because null can be an explicit mutation instruction.
 
-## 5. Array: items, minItems/maxItems và ràng buộc phần tử
+## 5. Array: `items`, `minItems`/`maxItems`, and Element Constraints
 
-Một đơn hàng có nhiều dòng:
+An order has multiple line items:
 
 ~~~json
 {"items":[{"sku":"SKU-001","quantity":2},{"sku":"SKU-002","quantity":1}]}
@@ -218,24 +218,24 @@ properties:
           maximum: 999
 ~~~
 
-- **required: [items]** bắt buộc có key items.
-- **type: array** bắt buộc giá trị là mảng, không phải object hoặc null.
-- **minItems: 1** cấm mảng rỗng; chỉ required thì vẫn cho **[]**.
-- **items** là schema áp cho **từng phần tử**.
-- **required: [sku, quantity]** là điều kiện cho **mỗi object dòng hàng**.
-- **maxItems: 100** giới hạn chi phí xử lý; request body size và quota vẫn cần kiểm soát riêng.
+- **required: [items]** forces the `items` key to be present.
+- **type: array** requires the value to be an array, not an object or null.
+- **minItems: 1** forbids an empty array; `required` alone still allows **[]**.
+- **items** is the schema applied to **each element**.
+- **required: [sku, quantity]** applies to **each line-item object**.
+- **maxItems: 100** bounds processing cost; request body size and quotas must still be controlled separately.
 
-| Giá trị items | Kết quả |
+| Value of `items` | Result |
 | --- | --- |
-| Vắng mặt | Sai vì required |
-| null | Sai vì không phải array |
-| [] | Sai vì minItems |
-| [null] | Sai vì item phải là object |
-| [{}] | Sai vì thiếu sku và quantity |
-| [{"sku":"A","quantity":1}] | Hợp lệ |
-| 101 phần tử | Sai vì maxItems |
+| Absent | Invalid (`required`) |
+| `null` | Invalid (not an array) |
+| `[]` | Invalid (`minItems`) |
+| `[null]` | Invalid (item must be an object) |
+| `[{}]` | Invalid (missing `sku` and `quantity`) |
+| `[{"sku":"A","quantity":1}]` | Valid |
+| 101 elements | Invalid (`maxItems`) |
 
-### 5.1. uniqueItems và giới hạn của nó
+### 5.1. `uniqueItems` and Its Limits
 
 ~~~yaml
 type: array
@@ -244,11 +244,11 @@ items:
   type: string
 ~~~
 
-**uniqueItems: true** loại phần tử JSON trùng theo quan hệ equality của JSON Schema. Với array object, hai dòng cùng SKU nhưng khác quantity là **hai object khác nhau**; uniqueItems không thực thi quy tắc “SKU không được lặp”. Hãy kiểm tra quy tắc này tại service hoặc chọn mô hình data phù hợp.
+**uniqueItems: true** rejects duplicate JSON elements under JSON Schema equality. For an array of objects, two lines with the same SKU but different quantities are **two distinct objects**; `uniqueItems` does not enforce "SKUs must not repeat". Enforce that rule in the service or choose an appropriate data model.
 
-Trong JSON Schema 2020-12 còn có **prefixItems** cho tuple, nhưng danh sách line item đồng nhất nên dùng **items**. Với array lớn, unique check có chi phí; luôn chọn maxItems hợp lý.
+JSON Schema 2020-12 also offers **prefixItems** for tuples, though homogeneous line-item lists should use **items**. On large arrays, uniqueness checks have a cost; always choose a sensible `maxItems`.
 
-## 6. Enum: kiểu, null và tiến hóa
+## 6. Enum: Types, Null, and Evolution
 
 ~~~yaml
 priority:
@@ -260,16 +260,16 @@ status:
   enum: [DRAFT, CONFIRMED, CANCELLED]
 ~~~
 
-**Enum phân biệt chữ hoa/chữ thường và kiểu dữ liệu.** NORMAL không bằng normal, số 1 không bằng string "1".
+**Enums are case-sensitive and type-sensitive.** `NORMAL` does not equal `normal`, and integer `1` does not equal string `"1"`.
 
-Nếu muốn cho enum **nhận null**:
+To allow an enum **to accept null**:
 
 ~~~yaml
 type: [string, 'null']
 enum: [NORMAL, EXPRESS, null]
 ~~~
 
-Chỉ ghi **type: [string, 'null']** nhưng giữ **enum: [NORMAL, EXPRESS]** thì **null vẫn sai**, vì giá trị phải thỏa **cả type và enum**.
+Writing **type: [string, 'null']** while keeping **enum: [NORMAL, EXPRESS]** still **rejects null**, because a value must satisfy **both `type` and `enum`**.
 
 Java:
 
@@ -279,11 +279,11 @@ public enum Priority {
 }
 ~~~
 
-Nếu server thêm giá trị **OVERNIGHT** vào response, client Java đã codegen thành enum đóng có thể **deserialize thất bại**. Vì vậy “thêm giá trị enum” không đương nhiên tương thích với mọi SDK. Cần công bố tính mở rộng, thiết kế UNKNOWN fallback khi công cụ hỗ trợ, hoặc quản lý qua version/migration.
+If the server adds **OVERNIGHT** to a response, a Java client generated with a closed enum may **fail deserialization**. Therefore, "adding an enum value" is not automatically compatible with all SDKs. Document extensibility, design an `UNKNOWN` fallback where tooling supports it, or manage via versioning/migration.
 
-## 7. $ref, allOf, oneOf và anyOf khi tái sử dụng
+## 7. `$ref`, `allOf`, `oneOf`, and `anyOf` for Reuse
 
-Để dùng lại schema:
+To reuse a schema:
 
 ~~~yaml
 items:
@@ -292,14 +292,14 @@ items:
     $ref: '#/components/schemas/OrderLine'
 ~~~
 
-| Từ khóa | Điều kiện |
+| Keyword | Condition |
 | --- | --- |
-| **$ref** | Tham chiếu định nghĩa schema khác |
-| **allOf** | Dữ liệu thỏa **mọi** schema con |
-| **anyOf** | Dữ liệu thỏa **ít nhất một** schema con |
-| **oneOf** | Dữ liệu thỏa **chính xác một** schema con |
+| **$ref** | References another schema definition |
+| **allOf** | Data satisfies **all** subschemas |
+| **anyOf** | Data satisfies **at least one** subschema |
+| **oneOf** | Data satisfies **exactly one** subschema |
 
-Ví dụ hai hình thức giao hàng:
+Example with two delivery methods:
 
 ~~~yaml
 oneOf:
@@ -323,25 +323,25 @@ oneOf:
     additionalProperties: false
 ~~~
 
-Ở đây const giúp hai nhánh khác nhau. Nếu một giá trị cùng thỏa hai nhánh thì **oneOf thất bại**, trong khi **anyOf** chỉ yêu cầu ít nhất một nhánh. Đừng dùng oneOf như cú pháp đẹp hơn của anyOf.
+Here `const` keeps the two branches mutually exclusive. If a value satisfies both branches, **oneOf fails**, whereas **anyOf** only requires at least one branch. Never use `oneOf` as a prettier way to write `anyOf`.
 
-Với allOf và additionalProperties: false, việc “đóng” object ở từng nhánh có thể vô tình cấm field của nhánh khác. JSON Schema 2020-12 có **unevaluatedProperties** nhưng cần công cụ hỗ trợ đúng; với DTO đơn giản nên ưu tiên schema rõ, ít tổ hợp.
+With `allOf` and `additionalProperties: false`, "closing" objects inside each branch can accidentally forbid fields from another branch. JSON Schema 2020-12 provides **unevaluatedProperties**, though tooling support must be checked; for simple DTOs, prefer clear schemas with minimal composition.
 
-## 8. Request và response cần quyền sở hữu field khác nhau
+## 8. Requests and Responses Need Distinct Field Ownership
 
-Một **create request** không nên cho client tự đặt id, status, totalPrice hoặc createdAt nếu server quản lý các giá trị đó.
+A **create request** should not let clients set `id`, `status`, `totalPrice`, or `createdAt` when the server manages those values.
 
-| Trường | CreateOrderRequest | OrderResponse |
+| Field | `CreateOrderRequest` | `OrderResponse` |
 | --- | --- | --- |
-| customerId | Required | Có thể có, tùy contract |
-| items | Required, không rỗng | Required |
-| priority | Optional, server default | Required |
-| deliveryNote | Optional + nullable | Nullable |
-| id | Không cho gửi | Required |
-| status | Không cho gửi | Required |
-| createdAt | Không cho gửi | Required |
+| `customerId` | Required | Optional, depending on contract |
+| `items` | Required, non-empty | Required |
+| `priority` | Optional, server default | Required |
+| `deliveryNote` | Optional + nullable | Nullable |
+| `id` | Disallowed in input | Required |
+| `status` | Disallowed in input | Required |
+| `createdAt` | Disallowed in input | Required |
 
-Dùng **CreateOrderRequest** và **OrderResponse** riêng thường dễ hiểu và an toàn. OpenAPI còn có **readOnly** và **writeOnly** để mô tả ngữ nghĩa theo hướng request/response:
+Using separate **CreateOrderRequest** and **OrderResponse** schemas is usually clearer and safer. OpenAPI also offers **readOnly** and **writeOnly** to indicate directional semantics across request/response:
 
 ~~~yaml
 id:
@@ -353,9 +353,9 @@ secret:
   writeOnly: true
 ~~~
 
-Các cờ này **không tự chặn mass assignment** trong controller, không tự ngăn serializer ghi secret vào log. Kiểm soát bằng DTO, service authorization và response mapping.
+These flags **do not automatically prevent mass assignment** in controllers or stop serializers from logging secrets. Enforce controls with separate DTOs, service authorization, and response mapping.
 
-## 9. Một OpenAPI 3.1 hoàn chỉnh cho API tạo đơn
+## 9. Complete OpenAPI 3.1 Example for an Order Creation API
 
 ~~~yaml
 openapi: 3.1.0
@@ -366,7 +366,7 @@ paths:
   /api/v1/orders:
     post:
       operationId: createOrder
-      summary: Tạo đơn hàng
+      summary: Create an order
       security:
         - bearerAuth: []
       requestBody:
@@ -384,7 +384,7 @@ paths:
               deliveryNote: null
       responses:
         '201':
-          description: Đã tạo đơn
+          description: Order created
           headers:
             Location:
               schema:
@@ -394,17 +394,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/OrderResponse'
         '400':
-          description: Request không hợp lệ
+          description: Invalid request
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
         '401':
-          description: Chưa xác thực hợp lệ
+          description: Missing or invalid authentication
         '403':
-          description: Không có quyền
+          description: Forbidden
         '409':
-          description: Xung đột nghiệp vụ
+          description: Business conflict
 components:
   securitySchemes:
     bearerAuth:
@@ -495,9 +495,9 @@ components:
                 type: string
 ~~~
 
-**Đọc hợp đồng:** CreateOrderRequest yêu cầu customerId và items; priority có default ở mức mô tả; deliveryNote có thể bỏ hoặc gửi null; response có id/status/createdAt do server sinh. **additionalProperties: false** chặn một client tự gửi trường server-managed như id trong create request, miễn là runtime cũng thực thi chính sách.
+**Reading the contract:** `CreateOrderRequest` requires `customerId` and `items`; `priority` has a documented default; `deliveryNote` may be omitted or sent as null; the response includes server-generated `id`/`status`/`createdAt`. **additionalProperties: false** blocks clients from sending server-managed fields like `id` on create, provided runtime also enforces the policy.
 
-### 9.1. Ví dụ HTTP tương ứng
+### 9.1. Corresponding HTTP Example
 
 ~~~http
 POST /api/v1/orders HTTP/1.1
@@ -526,11 +526,11 @@ Content-Type: application/json
 }
 ~~~
 
-Server **phải tự áp dụng NORMAL** trong code; JSON Schema không tự bổ sung field này. Response mẫu không có customerId vì OrderResponse ở ví dụ không quy định trường đó.
+The server **must apply `NORMAL` in code**; JSON Schema does not fill in the field automatically. The sample response omits `customerId` because `OrderResponse` in the example does not include that field.
 
-## 10. Java/Spring: kiểm tra đúng lúc deserialize và validate
+## 10. Java/Spring: Validating at Deserialization and Bean Validation Time
 
-Ví dụ Java 17+, Spring Boot 3 / Spring Web và Jakarta Bean Validation:
+Example using Java 17+, Spring Boot 3 / Spring Web, and Jakarta Bean Validation:
 
 ~~~java
 public enum Priority {
@@ -551,16 +551,16 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-- **@NotNull** yêu cầu giá trị không null sau Jackson binding.
-- **@NotEmpty** cấm mảng null/rỗng; tương ứng required + minItems.
-- **@NotNull** trên mỗi phần tử cấm **items: [null]**; **@Valid** kiểm tra thuộc tính của từng dòng con.
-- Dùng **Integer** thay cho int để dễ kiểm tra null; @Min cấm 0.
-- **@Size** cho phép null, nhưng kiểm tra độ dài khi có string.
-- **@JsonSetter(nulls = Nulls.FAIL)** minh họa cách yêu cầu Jackson từ chối **priority: null** dù cho phép bỏ key; phải kiểm thử hành vi này với ObjectMapper/version thực tế.
-- **Java String null không phân biệt missing với explicit null** sau binding thông thường. Với **deliveryNote** điều này được phép; nếu nghiệp vụ cần phân biệt, phải dùng representation tri-state.
-- Enum sai tên thường gây deserialization error, cần ánh xạ thành phản hồi HTTP 400 phù hợp.
+- **@NotNull** requires a non-null value after Jackson binding.
+- **@NotEmpty** forbids null/empty arrays; corresponds to `required` + `minItems`.
+- **@NotNull** on each element forbids **items: [null]**; **@Valid** validates each nested line item's properties.
+- Using **Integer** instead of `int` makes missing/null checks explicit; `@Min` forbids 0.
+- **@Size** allows null, while checking length when a string is present.
+- **@JsonSetter(nulls = Nulls.FAIL)** illustrates instructing Jackson to reject **priority: null** while still allowing the key to be omitted; test this behavior with your actual `ObjectMapper`/library version.
+- **A Java `String` being null does not distinguish missing from explicit `null`** after standard binding. For **deliveryNote**, both are allowed; if business logic must distinguish them, use a tri-state representation.
+- Invalid enum names typically raise deserialization errors, which should map to an appropriate HTTP 400 response.
 
-Controller minh họa:
+Illustrative controller:
 
 ~~~java
 @RestController
@@ -591,22 +591,22 @@ public class OrderController {
 }
 ~~~
 
-**Đây là mã giảng giải**, cần import, DTO response, service, security và exception handler để chạy thành ứng dụng. Service phải kiểm tra customerId có thuộc phạm vi được phép, SKU tồn tại, giá và tồn kho hợp lệ. Một UUID đúng format **không chứng minh** người gọi có quyền với khách hàng đó.
+**This is pedagogical code**, requiring imports, response DTO, service, security, and exception handlers to run as an application. The service must verify that `customerId` is within the caller's permitted scope, SKUs exist, and prices and inventory are valid. A properly formatted UUID **does not prove** the caller is authorized for that customer.
 
-### 10.1. Hợp đồng và runtime phải được đối chiếu
+### 10.1. Contract and Runtime Must Be Cross-Checked
 
-Jackson có thể bỏ unknown fields tùy cấu hình. Nếu OpenAPI quy định **additionalProperties: false** nhưng ObjectMapper bỏ qua unknown properties, implementation không thực thi strict contract. Chọn cấu hình ObjectMapper/DTO phù hợp, hoặc validation bằng JSON Schema trước binding khi cần.
+Jackson may ignore unknown fields depending on configuration. If OpenAPI specifies **additionalProperties: false** while `ObjectMapper` ignores unknown properties, the implementation does not enforce the strict contract. Choose appropriate `ObjectMapper`/DTO configuration or run JSON Schema validation before binding when needed.
 
-Công cụ code-first có thể sinh OpenAPI từ DTO, nhưng không phải mọi annotation đều cho kết quả mong muốn: optional/nullable, default, unknown fields và readOnly cần kiểm tra spec xuất ra. **Không coi annotation là bằng chứng runtime và spec đã khớp.**
+Code-first tools can generate OpenAPI from DTOs, yet not every annotation produces what you expect: optional/nullable, defaults, unknown fields, and `readOnly` must be verified in the exported spec. **Never treat annotations as proof that runtime and spec match.**
 
-## 11. Missing vs null khi PUT/PATCH: lỗi có thể phá dữ liệu
+## 11. Missing vs. Null in PUT/PATCH: Bugs That Corrupt Data
 
-**PUT** diễn đạt tạo/thay thế trạng thái tài nguyên theo hợp đồng. Nếu trường bắt buộc bị bỏ, server cần xử lý như lỗi request, không âm thầm coi missing là “giữ nguyên” như PATCH.
+**PUT** expresses creating or replacing resource state per contract. If a required field is omitted, the server must treat it as an invalid request rather than silently keeping the old value as in PATCH.
 
-**PATCH** phải có media type định nghĩa ngữ nghĩa:
+**PATCH** must use a media type that defines its semantics:
 
-- **application/merge-patch+json (RFC 7396):** field **vắng mặt** là không đụng tới; field **có null** có tác dụng **loại bỏ thành viên** khỏi object đích.
-- **application/json-patch+json (RFC 6902):** request là danh sách thao tác add/remove/replace; null có thể là giá trị của replace, còn remove là thao tác xóa rõ ràng.
+- **application/merge-patch+json (RFC 7396):** an **absent** field leaves the target untouched; a field **with `null`** **removes the member** from the target object.
+- **application/json-patch+json (RFC 6902):** the request is an array of `add`/`remove`/`replace` operations; `null` can be a `replace` value, while `remove` explicitly deletes.
 
 ~~~http
 PATCH /api/v1/orders/22222222-2222-4222-8222-222222222222 HTTP/1.1
@@ -616,25 +616,25 @@ If-Match: "order-v5"
 {"deliveryNote": null}
 ~~~
 
-Với JSON Merge Patch, ví dụ trên có ý nghĩa **xóa thuộc tính deliveryNote**, không đơn giản là gán string null theo logic của một DTO Java.
+With JSON Merge Patch, the request above means **remove the `deliveryNote` property**, not simply assign a Java null string under DTO logic.
 
-Nếu server cần phân biệt ba trạng thái **absent / explicit null / non-null**, dùng **JsonNode**, wrapper có dấu hiệu field hiện diện, hoặc giải pháp tri-state (ví dụ JsonNullable khi phù hợp). Không mong một String Java nullable tự giữ thông tin này. PATCH nên có **If-Match** nếu thao tác cần chống lost update.
+If the server needs to distinguish three states (**absent / explicit null / non-null**), use **JsonNode**, a wrapper indicating field presence, or a tri-state solution (such as `JsonNullable` where appropriate). Do not expect a plain nullable Java `String` to retain this distinction. PATCH should include **If-Match** when lost updates must be prevented.
 
-## 12. Security và API errors: schema không cấp quyền
+## 12. Security and API Errors: Schemas Do Not Grant Permissions
 
-Một request có thể thỏa toàn bộ JSON Schema mà vẫn bị từ chối bởi security hoặc nghiệp vụ.
+A request can satisfy the entire JSON Schema and still be rejected by security or business rules.
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Mass assignment: gửi id/tenantId/role/totalPrice | DTO request chỉ nhận field được phép; server sinh trường do server quản lý |
-| IDOR/BOLA: customerId của tenant khác | Kiểm tra quyền và tenant tại service/query |
-| Thông tin riêng qua field trả về | Response DTO và field-level authorization |
-| Request quá lớn hoặc array rất dài | maxItems/maxLength, max body size, quota, timeout |
-| Giá trị không hợp lệ | Validation sau deserialize và domain validation |
-| Lộ thông tin qua lỗi | Problem Details an toàn, không trả SQL/stack trace/rejected secret |
-| Null/unknown fields xử lý sai | Contract test với ObjectMapper cấu hình thực |
+| Mass assignment: sending `id`/`tenantId`/`role`/`totalPrice` | Request DTOs accept only allowed fields; server generates server-managed fields |
+| IDOR/BOLA: `customerId` from another tenant | Check permissions and tenant in service/query |
+| Private data leaked via returned fields | Response DTOs and field-level authorization |
+| Oversized requests or huge arrays | `maxItems`/`maxLength`, max body size, quotas, timeouts |
+| Invalid business values | Validation after deserialization plus domain validation |
+| Information disclosure via errors | Safe Problem Details; never return SQL/stack traces/rejected secrets |
+| Wrong null/unknown field handling | Contract tests with the real `ObjectMapper` configuration |
 
-Ví dụ response validation theo **RFC 9457**:
+Example validation error response per **RFC 9457**:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -644,58 +644,58 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/validation-failed",
   "title": "Request validation failed",
   "status": 400,
-  "detail": "Một hoặc nhiều trường dữ liệu không hợp lệ.",
+  "detail": "One or more input fields are invalid.",
   "code": "VALIDATION_FAILED",
   "violations": [
-    {"field":"items[0].quantity","message":"Phải từ 1 đến 999"}
+    {"field":"items[0].quantity","message":"Must be between 1 and 999"}
   ]
 }
 ~~~
 
-Một số API chọn **422 Unprocessable Content** cho validation ngữ nghĩa; ví dụ này dùng 400. **Quan trọng là nhất quán** về status, code và cấu trúc lỗi. **401** dùng cho xác thực chưa hợp lệ, **403/404** cho quyền và phạm vi công bố, **409** cho xung đột nghiệp vụ; không ép mọi lỗi thành 400.
+Some APIs choose **422 Unprocessable Content** for semantic validation; this example uses 400. **Consistency matters** for status, error code, and error structure. Use **401** for invalid/missing authentication, **403/404** for authorization and visibility policy, and **409** for business conflicts; never force every error into 400.
 
-## 13. Tiến hóa schema và backward compatibility
+## 13. Schema Evolution and Backward Compatibility
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Thêm field required vào request | Breaking: client cũ không gửi |
+| Adding a required request field | Breaking: old clients do not send it |
 | Optional → required | Breaking |
-| Request từ nullable → non-null | Client cũ gửi null có thể lỗi |
-| Response từ non-null → nullable | Client cũ có thể gặp null ngoài dự kiến |
-| Thêm enum value ở response | SDK enum đóng có thể không parse được |
-| Đổi integer thành string | Breaking cho serializer và validator |
-| Thêm optional field vào response | Thường an toàn với client linh hoạt, không chắc với strict parser |
-| Bật additionalProperties: false sau khi từng cho extension | Có thể chặn request cũ |
-| Giảm maxItems/maxLength | Một số request trước đây hợp lệ thành lỗi |
+| Request nullable → non-null | Old clients sending null may fail |
+| Response non-null → nullable | Old clients may encounter unexpected null |
+| Adding an enum value in response | Closed-enum SDKs may fail to parse |
+| Changing integer to string | Breaking for serializers and validators |
+| Adding an optional field to response | Usually safe for lenient clients, uncertain for strict parsers |
+| Enabling `additionalProperties: false` after allowing extensions | May reject legacy requests |
+| Lowering `maxItems`/`maxLength` | Previously valid requests become errors |
 
-**Hướng request và response không đối xứng.** Server cho phép thêm một input optional có thể ít rủi ro; server trả thêm giá trị enum có thể làm client đã sinh SDK bị lỗi.
+**Request and response directions are asymmetric.** Allowing an additional optional input on the server carries lower risk; returning a new enum value from the server can break generated SDKs.
 
-Khi thay đổi, chạy **OpenAPI diff**, thử với SDK thực tế, kiểm tra client cũ, canary và theo dõi 400/422 do schema. Không chỉ nhìn YAML có vẻ tương thích rồi phát hành.
+When making changes, run **OpenAPI diff**, test with actual SDKs, check legacy clients, canary-deploy, and monitor schema-related 400/422 rates. Never release solely because YAML looks compatible.
 
-## 14. Kiểm thử: JSON Schema và Java/Spring runtime
+## 14. Testing: JSON Schema and Java/Spring Runtime
 
-| ID | Request hoặc tình huống | Kỳ vọng |
+| ID | Request or Scenario | Expectation |
 | --- | --- | --- |
-| S01 | Body hợp lệ, thiếu priority | 201 và server dùng NORMAL |
-| S02 | Thiếu customerId | 400 |
-| S03 | customerId=null hoặc sai UUID | 400 |
-| S04 | Thiếu items | 400 |
-| S05 | items=[] | 400 do minItems |
-| S06 | items=[null] | 400 do item type |
-| S07 | quantity=0 hoặc 1000 | 400 |
-| S08 | sku="" hoặc quá 64 ký tự | 400 |
-| S09 | priority=normal hoặc UNKNOWN | 400 |
-| S10 | deliveryNote bị bỏ | Hợp lệ |
-| S11 | deliveryNote=null | Hợp lệ |
-| S12 | deliveryNote=7 | 400 |
-| S13 | Unknown top-level property | 400 nếu strict contract |
-| S14 | 101 items | 400 và không xử lý quá mức |
-| S15 | customerId thuộc tenant khác | 403/404, không tạo đơn |
-| S16 | Response 201 | Validate OrderResponse và Location |
-| S17 | JSON Merge Patch null vs missing | Không cùng nghĩa |
-| S18 | SDK codegen | Enum/null/default tương thích |
+| S01 | Valid body, `priority` omitted | 201 and server applies `NORMAL` |
+| S02 | Missing `customerId` | 400 |
+| S03 | `customerId=null` or invalid UUID | 400 |
+| S04 | Missing `items` | 400 |
+| S05 | `items=[]` | 400 due to `minItems` |
+| S06 | `items=[null]` | 400 due to item type |
+| S07 | `quantity=0` or `1000` | 400 |
+| S08 | `sku=""` or over 64 chars | 400 |
+| S09 | `priority=normal` or `UNKNOWN` | 400 |
+| S10 | `deliveryNote` omitted | Valid |
+| S11 | `deliveryNote=null` | Valid |
+| S12 | `deliveryNote=7` | 400 |
+| S13 | Unknown top-level property | 400 under strict contract |
+| S14 | 101 items | 400 without excessive processing |
+| S15 | `customerId` belongs to another tenant | 403/404, no order created |
+| S16 | 201 response | Validate `OrderResponse` and `Location` |
+| S17 | JSON Merge Patch null vs. missing | Different semantics |
+| S18 | SDK codegen | Enums/nulls/defaults compatible |
 
-Mẫu **MockMvc**:
+**MockMvc** sample:
 
 ~~~java
 @Test
@@ -716,25 +716,25 @@ void rejectEmptyItems() throws Exception {
 }
 ~~~
 
-Đoạn này cần fixture, security, advice và bộ test thực tế. **Mock service trả lỗi theo kịch bản** không đủ chứng minh Bean Validation và Jackson đã thực thi đúng. Kết hợp:
+This snippet needs fixtures, security, controller advice, and a full test suite. **Mocking a service to return canned errors** does not prove Bean Validation and Jackson actually enforce constraints. Combine:
 
-- **Schema validation:** các JSON request/response có đúng cấu trúc không?
-- **Integration test:** Jackson binding, Bean Validation, default và unknown field behavior đúng không?
-- **Authorization test:** payload hợp schema nhưng không có quyền có bị từ chối không?
-- **Contract test:** response thật được SDK cũ parse; nếu code-first, spec xuất ra phải so với baseline.
+- **Schema validation:** do JSON requests/responses conform structurally?
+- **Integration tests:** do Jackson binding, Bean Validation, defaults, and unknown-field behavior work?
+- **Authorization tests:** are schema-valid payloads without permissions rejected?
+- **Contract tests:** do legacy SDKs parse live responses? If code-first, diff the exported spec against the baseline.
 
-## 15. Bài thực hành: API đăng ký khóa học
+## 15. Practice Exercise: Course Enrollment API
 
-**Bối cảnh:** **POST /api/v1/enrollments** nhận **studentId**, mảng **courses**, enum **plan** (BASIC/PRO) và **referralCode** có thể null. Response thêm **enrollmentId**, **state** (PENDING/ACTIVE/CANCELLED) và **createdAt**. Mỗi lần tối đa tám khóa; một course có code và quantity từ 1 đến 3. Nếu không gửi plan, server dùng BASIC.
+**Context:** **POST /api/v1/enrollments** accepts **studentId**, an array of **courses**, enum **plan** (`BASIC`/`PRO`), and nullable **referralCode**. The response adds **enrollmentId**, **state** (`PENDING`/`ACTIVE`/`CANCELLED`), and **createdAt**. Up to eight courses per request; each course has `code` and `quantity` from 1 to 3. If `plan` is omitted, the server defaults to `BASIC`.
 
-**Yêu cầu (100 điểm):**
+**Requirements (100 points):**
 
-1. **Schema – 40 điểm:** viết OpenAPI 3.1 object/array/enum/null/required, giới hạn số phần tử; tách request và response; cấm client tự gửi enrollmentId/state.
-2. **Java/Spring – 25 điểm:** thiết kế DTO record và Bean Validation, POST trả 201/Location; thực thi default BASIC; giải thích null so với missing.
-3. **Bảo mật và tương thích – 15 điểm:** xác minh studentId thuộc quyền caller; phân tích khi thêm plan=ENTERPRISE hoặc biến referralCode thành required.
-4. **Kiểm thử – 20 điểm:** ít nhất tám ca gồm thiếu studentId, mảng rỗng, quá tám khóa, quantity=0, plan lạ, null referralCode, field lạ, khác tenant và response 201.
+1. **Schema – 40 points:** write OpenAPI 3.1 object/array/enum/null/required schemas and item limits; separate request and response; prevent clients from sending `enrollmentId`/`state`.
+2. **Java/Spring – 25 points:** design DTO records and Bean Validation, POST returning `201/Location`; enforce `BASIC` default; explain null vs. missing.
+3. **Security and compatibility – 15 points:** verify `studentId` belongs to the caller's scope; analyze adding `plan=ENTERPRISE` or making `referralCode` required.
+4. **Testing – 20 points:** at least eight test cases covering missing `studentId`, empty array, more than eight courses, `quantity=0`, unknown `plan`, null `referralCode`, extra field, cross-tenant access, and 201 response.
 
-**Hướng giải schema rút gọn:**
+**Abbreviated schema solution:**
 
 ~~~yaml
 EnrollmentRequest:
@@ -769,29 +769,29 @@ EnrollmentRequest:
       type: [string, 'null']
 ~~~
 
-Server thật phải áp default, kiểm tra quyền và chỉ sinh state/ID. Một bài làm đạt yêu cầu cần giải thích **required khác non-null, optional khác nullable** chứ không chỉ tạo YAML đúng cú pháp.
+The real server must apply the default, check authorization, and generate `state` and `id` exclusively. A complete answer must explain **why `required` differs from non-null and optional differs from nullable**, rather than just writing syntactically valid YAML.
 
-## 16. Checklist và tài liệu tham khảo
+## 16. Checklist and References
 
-- [ ] Tôi phân biệt cú pháp null ở OAS **3.1** và **3.0**.
-- [ ] Tôi đặt **required** tại object cha, không nhầm với **properties**.
-- [ ] Tôi phân biệt missing, null, string rỗng và default.
-- [ ] Tôi dùng **items**, minItems/maxItems và giới hạn array phù hợp.
-- [ ] Tôi biết enum cùng type; null chỉ hợp lệ nếu enum cũng cho phép.
-- [ ] Tôi hiểu $ref, allOf, oneOf, anyOf và nguy cơ schema kết hợp.
-- [ ] Tôi không cho client tự ghi các trường server-managed.
-- [ ] Java/Spring/Bean Validation/Jackson được kiểm thử khớp schema.
-- [ ] Tôi biết PATCH Merge Patch null có ý nghĩa xóa member.
-- [ ] Tôi kiểm tra tenant/authorization ngoài JSON Schema.
-- [ ] Tôi có schema diff, contract test, SDK test và kế hoạch migration.
+- [ ] I distinguish null syntax between OAS **3.1** and **3.0**.
+- [ ] I place **required** on the parent object schema, not inside **properties**.
+- [ ] I distinguish missing, null, empty string, and `default`.
+- [ ] I use **items**, `minItems`/`maxItems`, and appropriate array bounds.
+- [ ] I know `enum` works alongside `type`; null is only valid if `enum` allows it too.
+- [ ] I understand `$ref`, `allOf`, `oneOf`, `anyOf`, and schema-composition pitfalls.
+- [ ] I prevent clients from writing server-managed fields.
+- [ ] Java/Spring/Bean Validation/Jackson are tested against the schema.
+- [ ] I know PATCH Merge Patch `null` removes a member.
+- [ ] I enforce tenant/authorization checks outside JSON Schema.
+- [ ] I have schema diffs, contract tests, SDK tests, and a migration plan.
 
-**Ghi nhớ:** Schema không chỉ nói **“dữ liệu có kiểu gì?”** mà còn định nghĩa **“field có phải xuất hiện không, có thể mang null không, có giới hạn gì và client được phép kiểm soát gì?”**. OpenAPI chỉ đáng tin khi được triển khai và kiểm thử nhất quán qua **HTTP, Java/Spring, hệ thống phân quyền và SDK**.
+**Takeaway:** A schema does not merely answer **"what type is this field?"**—it defines **"must the field appear, can it be null, what bounds apply, and what is the client permitted to control?"**. OpenAPI is only trustworthy when implemented and tested consistently across **HTTP, Java/Spring, authorization, and SDKs**.
 
-### Tài liệu chuẩn
+### Standards & References
 
-- **OpenAPI Specification 3.1:** Schema Object, Request Body, Responses và Security.
-- **JSON Schema Draft 2020-12:** object, array, enum, type, required và validation.
-- **RFC 7396 – JSON Merge Patch:** vắng mặt/null trong PATCH.
+- **OpenAPI Specification 3.1:** Schema Object, Request Body, Responses, and Security.
+- **JSON Schema Draft 2020-12:** object, array, enum, type, required, and validation.
+- **RFC 7396 – JSON Merge Patch:** absent vs. null in PATCH.
 - **RFC 6902 – JSON Patch:** add/remove/replace.
-- **RFC 9457 – Problem Details for HTTP APIs:** lỗi API.
-- **Spring Web, Jackson, Jakarta Bean Validation:** binding/validation ở runtime.
+- **RFC 9457 – Problem Details for HTTP APIs:** API error payloads.
+- **Spring Web, Jackson, Jakarta Bean Validation:** runtime binding and validation.

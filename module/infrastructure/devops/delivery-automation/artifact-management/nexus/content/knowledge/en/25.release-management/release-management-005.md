@@ -1,401 +1,401 @@
-# Kiểm tra nội dung, phụ thuộc và chính sách trước khi công bố
+# Verifying Contents, Dependencies, and Policies Before Publication
 
-> **Chương:** Quản lý phát hành
-> **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
-> **Phạm vi:** Thiết lập release readiness gate cho artifact trên Sonatype Nexus Repository: xác minh nội dung, dependency graph, version, checksum, SBOM, license/security policy, staging, promotion và bằng chứng phát hành.
+> **Chapter:** Release Management
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
+> **Scope:** Establishing release readiness gates for artifacts in Sonatype Nexus Repository: verifying contents, dependency graphs, versions, checksums, SBOMs, license/security policies, staging, promotion, and release evidence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Xác định release candidate gồm những component, asset và dependency nào.
-2. Kiểm tra metadata, version, repository, checksum, signature và provenance trước khi công bố.
-3. Đánh giá dependency graph, lockfile, transitive dependency, SNAPSHOT và nguồn upstream.
-4. Áp dụng security, license, vulnerability và policy gates.
-5. Tổ chức staging repository, build tagging, approval và promotion.
-6. Phân biệt publish, stage, promote, release và rollback.
-7. Bảo vệ tính bất biến của release và ngăn redeploy ngoài policy.
-8. Tạo release manifest/evidence để truy nguyên từ source commit đến artifact digest.
-9. Thiết kế quy trình reject, waiver, cleanup và recovery sau khi phát hiện lỗi.
+After this lesson, you will be able to:
+1. Identify which components, assets, and dependencies comprise a release candidate.
+2. Verify metadata, versions, repositories, checksums, signatures, and provenance before publication.
+3. Evaluate dependency graphs, lockfiles, transitive dependencies, SNAPSHOTs, and upstream sources.
+4. Enforce security, license, vulnerability, and policy gates.
+5. Organize staging repositories, build tagging, approvals, and promotion.
+6. Distinguish publish, stage, promote, release, and rollback.
+7. Protect release immutability and prevent unauthorized redeployments.
+8. Generate release manifests/evidence for traceability from source commit to artifact digest.
+9. Design rejection, waiver, cleanup, and recovery procedures after detecting defects.
 
-**Nguyên tắc:** chỉ công bố đúng candidate đã được kiểm tra, có danh sách dependency và bằng chứng toàn vẹn rõ ràng. Một lần upload thành công lên Nexus không chứng minh artifact đủ điều kiện phát hành.
+**Principle:** publish only verified candidates with a clear dependency list and integrity evidence. A successful upload to Nexus does not prove an artifact is eligible for release.
 
-## 2. Release readiness là gì?
+## 2. What Is Release Readiness?
 
-Release readiness là tập hợp điều kiện phải đạt trước khi artifact được đưa tới nhóm consumer rộng hơn hoặc production. Nexus quản lý artifact và luồng repository; CI/CD thực hiện build/test; hệ thống security/license analysis đánh giá rủi ro; release owner quyết định promotion theo policy.
+Release readiness is the set of conditions that must be met before an artifact is delivered to broader consumers or production. Nexus manages artifacts and repository flows; CI/CD executes builds/tests; security/license analysis systems assess risk; and release owners decide promotion per policy.
 
-### 2.1. Các lớp kiểm tra
+### 2.1. Verification Layers
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ evidence |
+| Layer | Question to answer | Evidence example |
 | --- | --- | --- |
-| Identity | Artifact thuộc project/build nào? | Commit, tag, pipeline ID, build ID |
-| Content | Đúng file, component, manifest và metadata? | Coordinate, asset list, package manifest |
-| Version | Version có đúng release convention? | Maven GAV, npm semver, Docker tag/digest |
-| Dependency | Dependency graph có được khóa và duyệt? | Lockfile, SBOM, dependency report |
-| Integrity | Bytes có khớp checksum/signature? | SHA-256, signature verification |
-| Provenance | Có thể truy nguyên cách build? | Build attestation, source, toolchain |
-| Security | Có vulnerability/malware/policy violation? | SCA/IQ report, scan status |
-| License | License có được phép phân phối/sử dụng? | License inventory và approval |
-| Quality | Tests và quality gates đạt? | Unit/integration/test reports |
-| Publication | Đã vào đúng repository và có readback? | Nexus component/asset reference |
+| Identity | Which project/build does the artifact belong to? | Commit, tag, pipeline ID, build ID |
+| Content | Are the files, components, manifest, and metadata accurate? | Coordinates, asset list, package manifest |
+| Version | Does the version follow release conventions? | Maven GAV, npm semver, Docker tag/digest |
+| Dependency | Is the dependency graph locked and approved? | Lockfile, SBOM, dependency report |
+| Integrity | Do bytes match checksums/signatures? | SHA-256, signature verification |
+| Provenance | Can how it was built be traced? | Build attestation, source, toolchain |
+| Security | Are there vulnerabilities/malware/policy violations? | SCA/IQ report, scan status |
+| License | Are licenses permitted for distribution/use? | License inventory and approval |
+| Quality | Did tests and quality gates pass? | Unit/integration/test reports |
+| Publication | Is it in the right repository with verified readback? | Nexus component/asset reference |
 
-Không dùng một kết quả scan thay thế tất cả lớp. Ví dụ SCA không chứng minh file publish giống file đã scan nếu pipeline build lại giữa hai bước; checksum không chứng minh license được phê duyệt.
+Do not use a single scan result to substitute for all layers. For example, SCA does not prove the published file matches the scanned file if the pipeline rebuilds between those two steps; a checksum does not prove licenses are approved.
 
-### 2.2. Release candidate và release
+### 2.2. Release Candidate and Release
 
-- **Candidate:** output cụ thể từ một CI run, chưa được công bố rộng hoặc chưa có quyết định release.
-- **Staging:** vùng hosted cô lập để tập hợp candidate và chạy validation/approval.
-- **Promotion:** chuyển component/build đã được duyệt sang hosted repository hoặc stage tiếp theo.
-- **Release:** version đã được chấp nhận và cung cấp cho consumer/production theo quy trình.
-- **Rejected/dropped:** candidate không đạt tiêu chí hoặc bị hủy; cần ghi nguyên nhân và bằng chứng.
+- **Candidate:** concrete output from a CI run, not yet broadly published or decided for release.
+- **Staging:** an isolated hosted area to assemble candidates and run validation/approval.
+- **Promotion:** moving an approved component/build to the next hosted repository or stage.
+- **Release:** an accepted version delivered to consumers/production per procedure.
+- **Rejected/dropped:** a candidate that failed criteria or was cancelled; reason and evidence must be recorded.
 
-Đừng gọi snapshot hoặc build tạm là release chỉ vì nó nằm trong hosted repository.
+Do not call a snapshot or temporary build a release simply because it resides in a hosted repository.
 
-## 3. Thiết kế repository cho release lifecycle
+## 3. Designing Repositories for the Release Lifecycle
 
-### 3.1. Tách nguồn tải dependency và nơi công bố
+### 3.1. Separating Dependency Sources from Publication Targets
 
-Ví dụ Maven:
+Maven example:
 
 ```text
 maven-public
-  group: consumer endpoint gồm proxy + hosted phù hợp
+  group: consumer endpoint combining appropriate proxy + hosted repos
 
 maven-incoming
-  hosted: CI upload candidate
+  hosted: CI uploads candidates
 
 maven-staging
-  hosted: candidate đã tập hợp để kiểm tra
+  hosted: candidates assembled for verification
 
 maven-releases
-  hosted: artifact đã được phê duyệt
+  hosted: approved artifacts
 
 maven-snapshots
-  hosted: snapshot phục vụ phát triển
+  hosted: snapshots for development
 ```
 
-Đây là mô hình minh họa; Nexus Staging/build promotion capability và cách đặt repository phụ thuộc edition/license, format và kiến trúc tổ chức.
+This is an illustrative model; Nexus Staging/build promotion capabilities and repository layout depend on edition/license, format, and organizational architecture.
 
-### 3.2. Vai trò từng repository
+### 3.2. Role of Each Repository
 
-| Repository | Ai ghi? | Ai đọc? | Mục đích |
+| Repository | Who writes? | Who reads? | Purpose |
 | --- | --- | --- | --- |
-| Proxy | Nexus fetch upstream | Developer/CI qua group hoặc trực tiếp theo policy | Cache dependency ngoài |
-| Group | Thường không phải đích publish | Consumer được cấp quyền | Hợp nhất nguồn đọc |
-| Incoming hosted | CI publisher | Release automation/reviewer | Nhận candidate chưa được chứng nhận |
-| Staging hosted | Release automation có quyền | QA/security/release owner | Kiểm tra candidate trong phạm vi kiểm soát |
-| Release hosted | Promotion/release identity | Consumer/deploy | Phân phối version đã duyệt |
-| Snapshot hosted | CI snapshot publisher | Developer/test | Dependency chưa phải release bất biến |
+| Proxy | Nexus fetches upstream | Developers/CI via group or directly per policy | Cache external dependencies |
+| Group | Usually not a publish target | Authorized consumers | Aggregate read sources |
+| Incoming hosted | CI publisher | Release automation/reviewers | Receive uncertified candidates |
+| Staging hosted | Authorized release automation | QA/security/release owners | Inspect candidates under controlled scope |
+| Release hosted | Promotion/release identity | Consumers/deployments | Distribute approved versions |
+| Snapshot hosted | CI snapshot publisher | Developers/tests | Dependencies that are not immutable releases |
 
-Không để developer hoặc CI tùy ý publish thẳng vào release hosted nếu quy trình yêu cầu approval/promotion.
+Do not allow developers or CI to publish directly into release hosted if the workflow requires approval/promotion.
 
-### 3.3. Group và promotion
+### 3.3. Groups and Promotion
 
-Consumer có thể dùng group đọc dependency từ proxy và hosted repository. Group membership quyết định nguồn có thể được resolve; thay đổi member có thể ảnh hưởng version được chọn.
+Consumers can use groups to read dependencies from proxy and hosted repositories. Group membership determines which sources can be resolved; changing members can alter which version gets selected.
 
-Promotion thường di chuyển/công bố component từ hosted này sang hosted khác theo staging workflow. Không nên mô phỏng promotion bằng cách tải file rồi upload thủ công nếu điều đó làm mất tag, metadata, checksum hoặc provenance.
+Promotion typically moves/publishes components from one hosted repository to another per the staging workflow. Do not simulate promotion by manually downloading and re-uploading files if doing so loses tags, metadata, checksums, or provenance.
 
-### 3.4. Entitlement và format support
+### 3.4. Entitlement and Format Support
 
-Nexus Repository Pro/Pro+ có Staging và Build Promotion theo entitlement/tài liệu Sonatype. Xác minh edition, license, version và repository format trước khi thiết kế workflow dựa trên staging endpoints. Không giả định Community Edition có cùng feature hoặc mọi format hỗ trợ các thao tác giống nhau.
+Nexus Repository Pro/Pro+ includes Staging and Build Promotion per Sonatype entitlements/documentation. Verify edition, license, version, and repository format before designing workflows reliant on staging endpoints. Do not assume Community Edition has the same features or that every format supports identical operations.
 
-## 4. Định nghĩa release policy trước khi build
+## 4. Defining Release Policy Before Building
 
-Release policy cần được thống nhất trước khi pipeline chạy. Mỗi điều kiện phải có owner, nguồn dữ liệu, ngưỡng và cách xử lý khi fail.
+Release policy must be agreed upon before the pipeline runs. Each condition must have an owner, data source, threshold, and failure handling.
 
-| Policy area | Ví dụ điều kiện | Owner |
+| Policy area | Condition example | Owner |
 | --- | --- | --- |
-| Branch/tag | Chỉ tag được bảo vệ mới được release | SCM/release owner |
-| Version | Không dùng SNAPSHOT cho release | Build/release owner |
-| Dependency | Không có dependency chưa khóa hoặc từ nguồn ngoài allowlist | Team lead/AppSec |
-| Vulnerability | Không có critical/high chưa được chấp nhận | AppSec |
-| License | Không có license cấm hoặc obligation chưa xử lý | Legal/compliance |
-| Integrity | Checksum/signature hợp lệ | Release engineering |
-| Test | Unit/integration/security tests đạt | Engineering/QA |
-| Provenance | Có source commit, build ID, toolchain | CI/platform team |
-| Repository | Candidate ở incoming/staging; target release đúng | Repository owner |
-| Approval | Reviewer được ủy quyền approve | Release manager |
+| Branch/tag | Only protected tags may release | SCM/release owner |
+| Version | No SNAPSHOTs used for releases | Build/release owner |
+| Dependency | No unlocked dependencies or sources outside allowlist | Team lead/AppSec |
+| Vulnerability | No unaccepted critical/high vulnerabilities | AppSec |
+| License | No prohibited licenses or unhandled obligations | Legal/compliance |
+| Integrity | Valid checksums/signatures | Release engineering |
+| Test | Unit/integration/security tests pass | Engineering/QA |
+| Provenance | Source commit, build ID, toolchain present | CI/platform team |
+| Repository | Candidate in incoming/staging; correct release target | Repository owner |
+| Approval | Authorized reviewer approves | Release manager |
 
-Policy cần nêu rõ kết quả nào là FAIL, WARN, WAIVER hoặc NOT APPLICABLE. Không diễn giải “scan không thấy finding” thành “đã scan đầy đủ” nếu scanner chưa xử lý được format/dependency.
+Policy must clearly specify which outcomes are FAIL, WARN, WAIVER, or NOT APPLICABLE. Never interpret "scan found no issues" as "fully scanned" if the scanner could not process the format/dependencies.
 
-## 5. Kiểm tra metadata và nội dung artifact
+## 5. Verifying Artifact Metadata and Contents
 
-### 5.1. Xác nhận coordinate và asset
+### 5.1. Confirming Coordinates and Assets
 
-Với mỗi component, ghi các trường nhận diện phù hợp format:
+For each component, record format-appropriate identifying fields:
 
-| Format | Nhận diện | Nội dung cần kiểm tra |
+| Format | Identification | Contents to inspect |
 | --- | --- | --- |
 | Maven | groupId, artifactId, version, classifier, extension | POM, JAR/WAR, sources/javadoc, metadata |
 | npm | scope/name, version, dist tag | package.json, tarball, integrity, dependency metadata |
 | Docker | registry, namespace, image, tag, manifest digest | Manifest, config, layers, platform variants |
 | PyPI | project name, version, wheel/sdist | METADATA, wheel tags, dependency declarations |
 | NuGet | package ID, version | nuspec, package content, dependency groups |
-| Raw | Repository/path, filename, release manifest | File inventory, checksum, owner, provenance |
+| Raw | Repository/path, filename, release manifest | File inventory, checksums, owner, provenance |
 
-Không chỉ kiểm tra component xuất hiện trong Browse UI. So sánh danh sách assets trong candidate với build manifest đã tạo ra.
+Do not merely check that a component appears in the Browse UI. Compare the asset list in the candidate against the generated build manifest.
 
-### 5.2. Kiểm tra file ngoài dự kiến
+### 5.2. Checking for Unexpected Files
 
-Xác minh:
+Verify:
 
-- Không có file debug/test/config nội bộ ngoài gói;
-- Không có `.env`, private key, token, credential hoặc source map nhạy cảm;
-- Không có dependency archive không được khai báo;
-- Không có executable/script ngoài scope;
-- Không có artifact cho sai architecture/platform;
-- Không có metadata chứa repository URL nội bộ hoặc thông tin nhạy cảm không cần công bố;
-- License/NOTICE/source offer được đóng gói đúng yêu cầu.
+- No stray debug/test/internal config files inside the package;
+- No `.env`, private keys, tokens, credentials, or sensitive source maps;
+- No undeclared dependency archives;
+- No out-of-scope executables/scripts;
+- No artifacts for the wrong architecture/platform;
+- No metadata exposing internal repository URLs or sensitive details unintended for publication;
+- Required License/NOTICE/source offers are properly packaged.
 
-Quét secret trên candidate archive sau khi build và trước publish. Không chỉ quét source repository vì credential có thể bị nhúng ở bước packaging.
+Scan candidate archives for secrets after building and before publishing. Do not scan only the source repository, since credentials can be embedded during packaging.
 
-### 5.3. Kiểm tra metadata Maven
+### 5.3. Checking Maven Metadata
 
-Đối với Maven:
+For Maven:
 
-- POM có đúng GAV và packaging;
-- Parent/BOM versions đã khóa;
-- Dependency scope và optional dependency đúng;
-- Không publish SNAPSHOT hoặc version range vào release nếu policy cấm;
-- Sources/javadoc/signature/checksum có theo release requirements;
-- POM không trỏ tới repository không được phép;
-- Classifier/platform artifacts khớp release manifest.
+- POM has accurate GAV and packaging;
+- Parent/BOM versions are locked;
+- Dependency scopes and optional dependencies are accurate;
+- No SNAPSHOTs or version ranges published to releases if prohibited by policy;
+- Sources/javadoc/signatures/checksums meet release requirements;
+- POM does not point to unauthorized repositories;
+- Classifiers/platform artifacts match the release manifest.
 
-Chạy `mvn help:effective-pom` trong môi trường CI nếu cần review inherited configuration; không xem effective POM là bằng chứng duy nhất về dependency graph thực tế.
+Run `mvn help:effective-pom` in CI if inherited configuration needs review; do not treat the effective POM as sole evidence of the actual resolved dependency graph.
 
-### 5.4. Kiểm tra npm metadata
+### 5.4. Checking npm Metadata
 
-Đối với npm:
+For npm:
 
-- `name` và `version` đúng namespace/release;
-- `dependencies`, `optionalDependencies`, `peerDependencies` phù hợp;
-- Lockfile được cập nhật và commit;
-- `dist.tarball` trỏ đúng registry/URL sau publish;
-- `integrity` khớp tarball tải lại;
-- Không đóng gói file phát triển hoặc secret;
-- Dist-tag `latest` chỉ được cập nhật sau approval.
+- `name` and `version` match the release namespace/version;
+- `dependencies`, `optionalDependencies`, `peerDependencies` are appropriate;
+- Lockfile is updated and committed;
+- `dist.tarball` points to the right registry/URL after publish;
+- `integrity` matches the re-downloaded tarball;
+- No development files or secrets packaged;
+- The `latest` dist-tag is updated only after approval.
 
-Đừng dùng `npm publish` để ghi đè version đã phát hành nếu registry/policy không cho phép. Tạo version mới khi có sửa đổi.
+Never use `npm publish` to overwrite an already published version when registry/policy disallows it. Create a new version for any modification.
 
-### 5.5. Kiểm tra Docker image
+### 5.5. Checking Docker Images
 
-Đối với container image:
+For container images:
 
-- Image tag có version rõ ràng;
-- Lưu manifest digest bất biến;
-- Base image được pin bằng digest theo policy;
-- Không có secret trong layer/history;
-- Scan OS packages và application dependencies;
-- Kiểm tra SBOM theo platform của multi-arch manifest;
-- Xác minh entrypoint, user non-root, ports và runtime configuration;
-- Xác nhận image labels/source revision/build metadata.
+- Image tag has an explicit version;
+- Record the immutable manifest digest;
+- Base image is pinned by digest per policy;
+- No secrets in layers/history;
+- Scan OS packages and application dependencies;
+- Check SBOM per platform for multi-arch manifests;
+- Verify entrypoint, non-root user, ports, and runtime configuration;
+- Confirm image labels/source revision/build metadata.
 
-Tag có thể bị di chuyển theo quyền registry; digest là định danh nội dung tốt hơn để deploy/release evidence.
+Tags can be moved depending on registry permissions; digests are a far better content identifier for deploy/release evidence.
 
-## 6. Kiểm tra dependency và nguồn cung
+## 6. Checking Dependencies and Supply Sources
 
-### 6.1. Dependency graph
+### 6.1. Dependency Graph
 
-Đánh giá dependency trực tiếp và transitive:
+Evaluate direct and transitive dependencies:
 
-1. Có lockfile hoặc dependency resolution snapshot phù hợp ecosystem?
-2. Có version range mở rộng không kiểm soát?
-3. Có dependency SNAPSHOT/dev/alpha/RC chưa được phép?
-4. Có package từ registry ngoài allowlist?
-5. Có package nội bộ trùng tên với public package?
-6. Có dependency chưa được duy trì hoặc đã bị thu hồi?
-7. Có binary/platform variant không đúng?
-8. Có dependency/license thay đổi so với release trước?
+1. Is there an ecosystem-appropriate lockfile or dependency resolution snapshot?
+2. Are there uncontrolled open version ranges?
+3. Are there unauthorized SNAPSHOT/dev/alpha/RC dependencies?
+4. Are there packages from registries outside the allowlist?
+5. Are there internal packages sharing names with public packages?
+6. Are there unmaintained or yanked/revoked dependencies?
+7. Are there incorrect binary/platform variants?
+8. Have dependencies/licenses changed compared to the previous release?
 
-Dependency graph cần gắn với chính artifact được phát hành. Kết quả từ branch khác hoặc build trước đó không đủ.
+The dependency graph must bind to the exact artifact being released. Results from another branch or an earlier build are insufficient.
 
-### 6.2. Lockfile và reproducibility
+### 6.2. Lockfiles and Reproducibility
 
-| Ecosystem | Evidence thường dùng | Kiểm tra |
+| Ecosystem | Typical evidence | Checks |
 | --- | --- | --- |
-| Maven | Effective POM, dependency tree, versions/plugin config | Parent/BOM, ranges, snapshots, repository source |
-| npm | package-lock.json/npm-shrinkwrap.json | Resolved version, integrity, registry URL |
+| Maven | Effective POM, dependency tree, versions/plugin config | Parent/BOM, ranges, snapshots, repository sources |
+| npm | package-lock.json/npm-shrinkwrap.json | Resolved versions, integrity, registry URLs |
 | Gradle | Dependency lockfiles, verification metadata | Version locking, dependency verification, repository configuration |
 | Python | requirements lock/constraints/lock format | Version/hash pinning, wheel/sdist, index source |
-| Docker | Image digest và build metadata | Base image digest, platforms, manifest |
+| Docker | Image digest and build metadata | Base image digest, platforms, manifest |
 
-Không phải mọi hệ sinh thái đều dùng một lockfile chuẩn duy nhất. Xác định toolchain và cơ chế reproducibility được project áp dụng.
+Not every ecosystem uses a single standard lockfile. Identify the toolchain and reproducibility mechanisms adopted by the project.
 
-### 6.3. Kiểm soát nguồn
+### 6.3. Source Control
 
-- Developer/CI resolve qua Nexus group/proxy được phê duyệt;
-- Chặn direct public registry access nếu policy yêu cầu egress tập trung;
-- Kiểm tra URL nguồn trong lockfile/metadata;
-- Phát hiện dependency confusion và namespace collision;
-- Tách package nội bộ/private khỏi namespace public có rủi ro;
-- Lưu nguồn upstream và timestamp khi dependency lần đầu được lấy;
-- Không tự động thay dependency bằng bản cùng tên từ registry khác.
+- Developers/CI resolve through approved Nexus groups/proxies;
+- Block direct public registry access if policy mandates centralized egress;
+- Check source URLs in lockfiles/metadata;
+- Detect dependency confusion and namespace collisions;
+- Isolate internal/private packages from risky public namespaces;
+- Record upstream source and timestamp when a dependency is first fetched;
+- Never silently swap a dependency for a same-named package from another registry.
 
-### 6.4. Xác minh dependency mới
+### 6.4. Vetting New Dependencies
 
-Khi dependency mới xuất hiện:
+When a new dependency appears:
 
-1. Tìm owner và mục đích sử dụng.
-2. Kiểm tra project/source, maintainer, release history.
-3. Đánh giá CVE, malware, typosquatting và namespace confusion.
-4. Đánh giá license và obligations.
-5. Kiểm tra integrity/signature/provenance nếu upstream cung cấp.
-6. Ghi exception/approval nếu rủi ro được chấp nhận.
+1. Identify owner and intended usage.
+2. Inspect project/source, maintainers, and release history.
+3. Assess CVEs, malware, typosquatting, and namespace confusion.
+4. Assess licenses and obligations.
+5. Check integrity/signatures/provenance if provided upstream.
+6. Record exception/approval if risk is accepted.
 
-## 7. Security, vulnerability và license gates
+## 7. Security, Vulnerability, and License Gates
 
-### 7.1. SCA và vulnerability
+### 7.1. SCA and Vulnerabilities
 
-Policy release nên phân biệt:
+Release policy should distinguish:
 
-- Critical/high vulnerabilities theo severity và reachability nếu công cụ hỗ trợ;
+- Critical/high vulnerabilities by severity and reachability if tooling supports it;
 - Exploitable/known exploited vulnerabilities;
-- Component có malware hoặc integrity warning;
-- Component end-of-life/unsupported;
-- License bị cấm hoặc có obligation chưa đáp ứng;
-- Component không có thông tin đầy đủ/không được scanner nhận diện.
+- Components with malware or integrity warnings;
+- End-of-life/unsupported components;
+- Prohibited licenses or unmet obligations;
+- Components lacking sufficient metadata/unrecognized by scanners.
 
-Severity threshold phải theo risk model của tổ chức. Không copy ngưỡng từ project khác mà không xem context, exposure, exploitability và runtime use.
+Severity thresholds must follow the organization's risk model. Do not copy thresholds from another project without reviewing context, exposure, exploitability, and runtime usage.
 
-### 7.2. Lifecycle evaluation
+### 7.2. Lifecycle Evaluation
 
-Sonatype Lifecycle có thể đánh giá dependency/application ở CI stage và trả policy result. Khi tích hợp:
+Sonatype Lifecycle can evaluate dependencies/applications at CI stages and return policy results. When integrating:
 
-1. Xác định application ID và stage.
-2. Gửi đúng project/build artifact hoặc dependency data theo integration hỗ trợ.
-3. Kiểm tra policy result, violation, component và version.
-4. Áp dụng quality gate theo policy đã duyệt.
-5. Lưu report/evaluation ID cùng commit/build.
-6. Xử lý waiver có scope, owner, rationale và expiry.
+1. Identify application ID and stage.
+2. Submit the exact project/build artifact or dependency data per supported integration.
+3. Inspect policy results, violations, components, and versions.
+4. Enforce quality gates per approved policy.
+5. Store the report/evaluation ID alongside commit/build.
+6. Manage waivers with explicit scope, owner, rationale, and expiry.
 
-Lifecycle evaluation là policy gate cấp application. Nó khác Repository Firewall, vốn kiểm soát component đi qua proxy repository.
+Lifecycle evaluation is an application-level policy gate. It differs from Repository Firewall, which controls components passing through proxy repositories.
 
 ### 7.3. Repository Firewall
 
-Repository Firewall có thể audit/quarantine component mới khi client tải qua proxy được bảo vệ. Kiểm tra trước release:
+Repository Firewall can audit/quarantine new components when clients download through protected proxies. Check before release:
 
-- Dependency có được lấy qua proxy đang được bảo vệ không;
-- Component có bị quarantine hoặc đang chờ review không;
-- Waiver có áp dụng đúng component/version/scope và còn hạn không;
-- Không có đường vòng trực tiếp tới upstream;
-- Các component cũ đã cache có được xử lý theo rollout policy không.
+- Were dependencies pulled through protected proxies?
+- Are any components quarantined or awaiting review?
+- Do waivers apply to the exact component/version/scope and remain unexpired?
+- Are there no direct bypass paths to upstream?
+- Are previously cached components handled per rollout policy?
 
-Firewall không thay thế scan candidate cuối cùng; candidate vẫn cần dependency/application evaluation phù hợp.
+Firewall does not replace final candidate scanning; the candidate still requires appropriate dependency/application evaluation.
 
-### 7.4. License compliance
+### 7.4. License Compliance
 
-License review cần ghi:
+License review should record:
 
-- License identifier/SPDX nếu có;
-- Dependency trực tiếp và transitive liên quan;
+- License identifier/SPDX where available;
+- Relevant direct and transitive dependencies;
 - Copyleft/notice/source offer/attribution obligations;
-- License exception được duyệt;
-- Owner và evidence legal/compliance;
-- Điều kiện phân phối binary/source.
+- Approved license exceptions;
+- Legal/compliance owner and evidence;
+- Binary/source distribution conditions.
 
-Không kết luận chỉ dựa trên tên package hoặc SPDX field nếu scanner/source chưa xác nhận license.
+Do not conclude compliance solely from package names or SPDX fields if scanners/sources have not confirmed the license.
 
-### 7.5. Waiver và exception
+### 7.5. Waivers and Exceptions
 
-Waiver cần:
+A waiver needs:
 
-- Component/version hoặc policy scope cụ thể;
-- Risk rationale và impact;
-- Người yêu cầu và approver có thẩm quyền;
-- Biện pháp giảm thiểu;
-- Expiry date và review owner;
-- Evidence liên quan.
+- Specific component/version or policy scope;
+- Risk rationale and impact;
+- Requestor and authorized approver;
+- Mitigating controls;
+- Expiry date and review owner;
+- Supporting evidence.
 
-Không tạo waiver vô thời hạn chỉ để pipeline pass. Khi version/component thay đổi, kiểm tra waiver có còn hợp lệ không.
+Do not create permanent waivers merely to make pipelines pass. Whenever versions/components change, re-verify whether the waiver remains valid.
 
-## 8. Integrity, signature, provenance và SBOM
+## 8. Integrity, Signatures, Provenance, and SBOMs
 
-### 8.1. Checksum
+### 8.1. Checksums
 
-Checksum giúp xác định bytes:
+Checksums identify exact bytes:
 
 ```bash
 sha256sum target/*.jar
 sha256sum release-bundle.tar.gz
 ```
 
-Trên Windows runner hoặc client khác, dùng công cụ hash tương ứng. Lưu digest trong release manifest độc lập với artifact repository.
+On Windows runners or other clients, use equivalent hashing tools. Store digests in a release manifest independent of the artifact repository.
 
-Checksum tải cùng một repository endpoint không tự chứng minh nguồn publisher đáng tin nếu cả artifact và checksum có thể bị thay đổi bởi cùng credential.
+A checksum downloaded from the same repository endpoint does not independently prove a trusted publisher if both artifact and checksum could be altered using the same credentials.
 
-### 8.2. Signature
+### 8.2. Signatures
 
-Nếu tổ chức yêu cầu ký:
+If the organization requires signing:
 
-- Ký artifact hoặc release manifest bằng key trong signing service/HSM/secure runner;
-- Không lưu private key trong repository source hoặc image;
-- Xác minh certificate/key trust và revocation policy;
-- Gắn signature với đúng digest/version;
-- Giữ signature metadata cùng evidence sau promotion;
-- Phân tách signer identity khỏi publisher nếu threat model yêu cầu.
+- Sign artifacts or release manifests using keys in a signing service/HSM/secure runner;
+- Never store private keys in source repositories or images;
+- Verify certificate/key trust and revocation policies;
+- Bind signatures to exact digests/versions;
+- Preserve signature metadata with evidence across promotion;
+- Separate signer identity from publisher if required by the threat model.
 
-Việc Nexus có lưu được signature file không tự chứng minh client consumer đã verify signature.
+The fact that Nexus can store signature files does not prove consumer clients actually verify signatures.
 
-### 8.3. SBOM
+### 8.3. SBOMs
 
-SBOM mô tả component có trong artifact/release. Có thể dùng SPDX hoặc CycloneDX theo policy. SBOM phải gắn với:
+An SBOM describes components contained in an artifact/release. SPDX or CycloneDX may be used per policy. An SBOM must bind to:
 
-- Artifact digest hoặc immutable release identity;
+- Artifact digest or immutable release identity;
 - Source commit/build ID;
-- Toolchain và generation tool version;
-- Dependency graph/version;
-- Platform/architecture nếu artifact đa nền tảng.
+- Toolchain and generator tool version;
+- Dependency graph/versions;
+- Platform/architecture if the artifact is multi-platform.
 
-Kiểm tra SBOM có đủ direct/transitive dependencies và có khớp package đã publish. Không đính SBOM của build khác hoặc chỉ dựa trên source manifest nếu build có dependency resolution động.
+Verify the SBOM covers direct/transitive dependencies and matches the published package. Do not attach an SBOM from another build or rely solely on a source manifest if the build performs dynamic dependency resolution.
 
 ### 8.4. Provenance
 
-Provenance giúp truy nguyên artifact được tạo từ source, builder và process nào. Một release record tốt có source URL/commit, protected tag, pipeline/job ID, builder identity, dependency snapshot, test/scan result, artifact digest, signer và approval.
+Provenance traces which source, builder, and process produced an artifact. A sound release record includes source URL/commit, protected tag, pipeline/job ID, builder identity, dependency snapshot, test/scan results, artifact digest, signer, and approval.
 
-Không nhầm CI log với cryptographic attestation. Nếu yêu cầu provenance có chữ ký, dùng chuẩn/tooling được tổ chức phê duyệt và verify signature/identity.
+Do not confuse CI logs with cryptographic attestations. If signed provenance is required, use organization-approved standards/tooling and verify signatures/identities.
 
-## 9. Version, immutability và redeploy policy
+## 9. Versions, Immutability, and Redeploy Policies
 
-### 9.1. Deployment policy của hosted repository
+### 9.1. Hosted Repository Deployment Policies
 
-Nexus hosted repository có deployment policy kiểm soát việc deploy lại component. Theo tài liệu Sonatype, các lựa chọn phổ biến gồm:
+Nexus hosted repositories have a deployment policy controlling component redeployment. Per Sonatype documentation, common options include:
 
-| Policy | Hành vi | Dùng khi |
+| Policy | Behavior | When to use |
 | --- | --- | --- |
-| Disable redeploy | Client chỉ deploy một lần cho component; deploy lại cùng coordinate bị từ chối; đây là default được tài liệu nêu | Release bất biến |
-| Allow redeploy | Cho phép deploy lại và overwrite cùng component | Snapshot/dev hoặc workflow đặc biệt được kiểm soát |
-| Read-only | Không cho deployment | Repository đã đóng băng/consumer-only |
+| Disable redeploy | Clients can deploy a component only once; redeploying the same coordinates is rejected; documented as default | Immutable releases |
+| Allow redeploy | Allows redeploying and overwriting the same component | Snapshots/dev or specially controlled workflows |
+| Read-only | Disallows deployments | Frozen/consumer-only repositories |
 
-### 9.2. Vì sao release nên immutable?
+### 9.2. Why Should Releases Be Immutable?
 
-Giả sử `com.acme:payments-api:2.4.0` đã được test và deploy production. Nếu cùng GAV có thể bị overwrite bằng bytes khác, coordinate không còn nhận diện được artifact đã kiểm thử. Điều đó làm mất reproducibility và có thể phá incident investigation.
+Suppose `com.acme:payments-api:2.4.0` was tested and deployed to production. If the same GAV could be overwritten with different bytes, the coordinates would no longer identify the tested artifact. This destroys reproducibility and undermines incident investigation.
 
-Với release:
+For releases:
 
-- Dùng version mới khi có sửa đổi;
-- Chặn redeploy nếu format/repository policy hỗ trợ;
-- Dùng digest để nhận diện bytes;
-- Hạn chế delete/edit trên release repository;
-- Ghi audit khi có hành động đặc biệt;
-- Promotion chỉ chuyển candidate đã qua gate.
+- Use a new version for any change;
+- Block redeploys where format/repository policies support it;
+- Use digests to identify bytes;
+- Restrict delete/edit on release repositories;
+- Log audits for any exceptional action;
+- Promote only candidates that passed gates.
 
-Snapshot có thể cho phép redeploy theo nhu cầu phát triển; vẫn cần retention và naming policy để không phá build.
+Snapshots may allow redeploys for development needs, but still require retention and naming policies to avoid breaking builds.
 
-## 10. Staging và build promotion
+## 10. Staging and Build Promotion
 
-### 10.1. Staging giải quyết vấn đề gì?
+### 10.1. What Does Staging Solve?
 
-Staging cho phép tập hợp release candidate trong hosted repository cô lập, kiểm tra và sau đó promote hoặc drop. Tài liệu Sonatype mô tả các capability gồm:
+Staging allows assembling release candidates in an isolated hosted repository, inspecting them, and then promoting or dropping them. Sonatype documentation describes capabilities including:
 
-- Tập hợp component/assets thành một logical build;
-- Gắn tag cho component để nhận diện batch;
-- Theo dõi build status qua các repository stages;
-- Áp dụng rules cho build, ví dụ không cho SNAPSHOT dependency;
-- Giới hạn khả năng hiển thị theo status;
-- Promote/move component giữa các hosted repositories hoặc drop candidate không đạt.
+- Grouping components/assets into a logical build;
+- Tagging components to identify batches;
+- Tracking build status across repository stages;
+- Enforcing rules on builds, such as disallowing SNAPSHOT dependencies;
+- Limiting visibility by status;
+- Promoting/moving components between hosted repositories or dropping failed candidates.
 
-Staging/build promotion là capability theo Nexus Repository entitlement; kiểm tra edition/license và supported format trước khi thiết kế.
+Staging/build promotion is an entitled capability in Nexus Repository; check edition/license and supported formats before designing.
 
-### 10.2. Luồng staging điển hình
+### 10.2. Typical Staging Flow
 
 ```mermaid
 flowchart LR
@@ -409,55 +409,55 @@ flowchart LR
     REL --> CONSUME[Consumer group/deployment]
 ```
 
-Build ID nên duy nhất, có thể liên hệ pipeline run và commit. Ví dụ `payments-api-build-1842`.
+Build IDs should be unique and traceable to pipeline runs and commits, e.g., `payments-api-build-1842`.
 
-### 10.3. Build phase
+### 10.3. Build Phase
 
-1. CI checkout protected source commit/tag.
-2. Resolve dependency qua approved Nexus group.
-3. Build và chạy tests.
-4. Tạo release manifest, checksum, SBOM và provenance nếu policy yêu cầu.
-5. Publish tất cả components/assets vào incoming hosted.
-6. Tag chúng bằng build ID hoặc metadata tương đương.
-7. Đối chiếu số lượng/coordinates của candidate với manifest.
+1. CI checks out a protected source commit/tag.
+2. Resolves dependencies via an approved Nexus group.
+3. Builds and runs tests.
+4. Generates release manifest, checksums, SBOM, and provenance if required by policy.
+5. Publishes all components/assets to incoming hosted.
+6. Tags them with the build ID or equivalent metadata.
+7. Reconciles candidate counts/coordinates against the manifest.
 
-Không publish thiếu một asset bắt buộc rồi đánh dấu build complete.
+Do not publish missing a mandatory asset and still mark the build complete.
 
-### 10.4. Test và validation phase
+### 10.4. Test and Validation Phase
 
-1. Promote build từ incoming sang staging/UAT theo workflow Nexus được hỗ trợ.
-2. QA chạy smoke/integration/acceptance tests.
-3. Security kiểm tra Lifecycle/Firewall/SCA result.
-4. License owner review exception/obligation.
-5. Release manager xác minh manifest, digest, tag và approval.
-6. Ghi quyết định pass/fail.
+1. Promote the build from incoming to staging/UAT using a supported Nexus workflow.
+2. QA runs smoke/integration/acceptance tests.
+3. Security checks Lifecycle/Firewall/SCA results.
+4. License owners review exceptions/obligations.
+5. Release manager verifies manifest, digests, tags, and approvals.
+6. Record the pass/fail decision.
 
-### 10.5. Release phase
+### 10.5. Release Phase
 
-Khi được phê duyệt:
+When approved:
 
-1. Promote đúng build ID đã qua validation.
-2. Xác nhận toàn bộ component đến release hosted.
-3. Đọc lại bằng consumer identity từ endpoint dự kiến.
-4. So checksum/digest với candidate manifest.
-5. Công bố release notes/version/coordinates.
-6. Lưu promotion record, approver và timestamp.
+1. Promote the exact validated build ID.
+2. Confirm all components arrived in release hosted.
+3. Read back using a consumer identity from the expected endpoint.
+4. Compare checksums/digests against the candidate manifest.
+5. Publish release notes/versions/coordinates.
+6. Save promotion record, approver, and timestamp.
 
-Nếu candidate fail, drop build theo workflow thay vì để một phần component xuất hiện như release chính thức.
+If a candidate fails, drop the build per workflow rather than leaving partial components exposed as an official release.
 
-### 10.6. Promotion không phải build lại
+### 10.6. Promotion Is Not Rebuilding
 
-Artifact được promote phải là cùng artifact đã kiểm thử. Không chạy build lần hai trong release stage rồi upload bytes mới với version cũ. Nếu bắt buộc rebuild, lặp lại validation và so digest/provenance.
+The promoted artifact must be the exact artifact that was tested. Do not run a second build in the release stage and upload new bytes under the old version. If a rebuild is unavoidable, repeat validation and compare digests/provenance.
 
-## 11. Tìm kiếm và xác minh component trên Nexus
+## 11. Searching and Verifying Components in Nexus
 
-Nexus Search UI/API hỗ trợ tìm component và assets. Search API có pagination; cần xử lý toàn bộ pages thay vì giả định response đầu là đầy đủ.
+Nexus Search UI/API supports finding components and assets. Search APIs are paginated; process all pages rather than assuming the first response is complete.
 
-### 11.1. Tìm theo coordinate
+### 11.1. Searching by Coordinates
 
-Với mỗi candidate, tìm theo repository, format, name/group/version hoặc thuộc tính đặc thù format. Search API hiện có endpoints cho component/assets và download asset; schema/permission cần lấy từ OpenAPI của instance.
+For each candidate, search by repository, format, name/group/version, or format-specific attributes. Search APIs provide endpoints for components/assets and asset downloads; check your instance's OpenAPI for exact schemas and permissions.
 
-Ví dụ tải spec:
+Example downloading the spec:
 
 ```bash
 curl --fail --silent --show-error \
@@ -465,74 +465,74 @@ curl --fail --silent --show-error \
   -o nexus-openapi.json
 ```
 
-Không hard-code schema từ version khác. Từ Nexus 3.88, Search chuyển hoàn toàn sang SQL và một số wildcard patterns cũ không còn hoạt động; kiểm tra search behavior của version đang dùng.
+Do not hard-code schemas from another version. Starting in Nexus 3.88, Search moved completely to SQL and some legacy wildcard patterns no longer work; check search behavior on your active version.
 
-### 11.2. Asset inventory
+### 11.2. Asset Inventory
 
-Đối chiếu:
+Cross-check:
 
-- Component count và asset count;
-- Asset names/extensions/classifier;
-- Repository chứa component;
-- Version và build metadata;
-- Blob/checksum/hash nếu API/UI expose;
-- Tag/build ID nếu staging workflow dùng;
-- Trạng thái quarantine hoặc availability nếu có integration.
+- Component count and asset count;
+- Asset names/extensions/classifiers;
+- Repository containing the component;
+- Version and build metadata;
+- Blob/checksum/hashes if exposed by API/UI;
+- Tag/build ID if using a staging workflow;
+- Quarantine or availability status if integrations exist.
 
-### 11.3. Readback sau publish
+### 11.3. Post-Publish Readback
 
-Đọc lại component bằng consumer identity hoặc client sạch. Nếu artifact chỉ tải được bằng publisher/admin credential, có thể quyền consumer hoặc endpoint group chưa đúng.
+Read back the component using a consumer identity or clean client. If the artifact is only downloadable with publisher/admin credentials, consumer permissions or group endpoints may be misconfigured.
 
-Không lấy HTTP 201/204 upload thành bằng chứng duy nhất. Cần verify asset thực tồn tại, metadata đúng và client cài/pull được.
+Do not treat an HTTP 201/204 upload response as sole proof. Verify the asset actually exists, metadata is valid, and clients can install/pull it.
 
-## 12. Quản lý cleanup và retention sau phát hành
+## 12. Managing Post-Release Cleanup and Retention
 
-Cleanup là kiểm soát vòng đời storage, không phải bước thay thế release validation.
+Cleanup governs storage lifecycles and is not a substitute for release validation.
 
-### 12.1. Cleanup policy
+### 12.1. Cleanup Policies
 
-Nexus Cleanup Policies có thể áp dụng cho hosted và proxy repositories. Các criteria được kết hợp theo điều kiện policy; candidate chỉ bị đánh dấu khi đáp ứng các điều kiện được cấu hình.
+Nexus Cleanup Policies apply to hosted and proxy repositories. Criteria are combined per policy logic; candidates are flagged only when meeting all configured conditions.
 
-Ví dụ tiêu chí có thể gồm component age, last usage, release type hoặc số version cần giữ nếu format/version/edition hỗ trợ. Kiểm tra cleanup criteria theo format; không giả định cùng tiêu chí có cho mọi repository.
+Criteria examples may include component age, last usage, release type, or number of versions to retain if supported by format/version/edition. Verify cleanup criteria per format; do not assume identical criteria exist for all repositories.
 
-### 12.2. Preview trước khi chạy
+### 12.2. Preview Before Running
 
-Trước khi áp dụng policy lên production:
+Before applying a policy to production:
 
-1. Xem repository sẽ áp dụng.
-2. Chọn criteria đủ hẹp.
-3. Preview cleanup results hoặc export CSV nếu UI/version hỗ trợ.
-4. Review sample components với owner.
-5. Backup theo policy và xác minh restore path.
-6. Áp dụng ở một repository thử nghiệm hoặc scope nhỏ.
-7. Theo dõi task logs và audit sau execution.
+1. Inspect the target repository.
+2. Select sufficiently narrow criteria.
+3. Preview cleanup results or export CSV if supported by UI/version.
+4. Review sample components with owners.
+5. Back up per policy and verify restore paths.
+6. Apply first to a test repository or narrow scope.
+7. Monitor task logs and audits after execution.
 
-Sonatype lưu ý preview không phải audit guarantee: kết quả preview có thể khác execution thực tế.
+Sonatype notes that preview is not an audit guarantee: preview results may differ from actual execution.
 
-### 12.3. Soft delete và blob cleanup
+### 12.3. Soft Delete and Blob Cleanup
 
-Cleanup Policies soft-delete component metadata trước. Một task riêng dọn unused asset blobs và các task/compact operations khác mới có thể thu hồi storage thực tế. Vì vậy số component biến mất khỏi browse/search không đồng nghĩa disk space ngay lập tức giảm.
+Cleanup Policies soft-delete component metadata first. A separate task cleans up unused asset blobs, and additional compaction tasks may be needed to reclaim actual disk storage. Therefore, components disappearing from browse/search does not mean disk space immediately decreases.
 
-Không trực tiếp xóa blob files trong filesystem để dọn storage; thao tác ngoài Nexus có thể làm hỏng database/blob consistency.
+Never manually delete blob files from the filesystem to free space; operating outside Nexus can corrupt database/blob consistency.
 
-### 12.4. Release retention
+### 12.4. Release Retention
 
-Release repository nên có retention riêng:
+Release repositories should have dedicated retention:
 
-- Giữ version đang được production sử dụng;
-- Giữ version cần cho rollback/support window;
-- Giữ legal hold/compliance artifacts;
-- Không cleanup release chỉ dựa trên tuổi nếu vẫn có consumer;
-- Giữ SBOM/signature/provenance và release manifest theo policy;
-- Định kỳ kiểm tra restore/readback.
+- Retain versions actively used in production;
+- Retain versions required for rollback/support windows;
+- Retain legal hold/compliance artifacts;
+- Do not clean up releases purely by age if consumers remain;
+- Retain SBOMs/signatures/provenance and release manifests per policy;
+- Periodically verify restore/readback.
 
-### 12.5. Retain selected versions
+### 12.5. Retain Selected Versions
 
-Tài liệu Sonatype hiện nêu khả năng retain số version mới nhất có điều kiện về format, UI/version, Nexus Pro và PostgreSQL. Không bật policy dựa vào ví dụ format khác; kiểm tra supported list và version-specific behavior.
+Current Sonatype documentation notes retaining a number of latest versions is subject to conditions on format, UI/version, Nexus Pro, and PostgreSQL. Do not enable policies based on another format's example; verify supported lists and version-specific behavior.
 
-## 13. Automation của release gate
+## 13. Automating Release Gates
 
-### 13.1. Pipeline phases
+### 13.1. Pipeline Phases
 
 ```text
 1. Checkout protected source
@@ -552,150 +552,150 @@ Tài liệu Sonatype hiện nêu khả năng retain số version mới nhất c�
 
 ### 13.2. Idempotency
 
-Release automation cần tránh:
+Release automation must avoid:
 
-- Publish cùng version nhiều lần;
-- Promote nhầm build tag;
-- Bỏ qua component khi pagination chưa hết;
-- Retry delete/promote khi response timeout mà chưa kiểm tra side effect;
-- Dùng release coordinate chung cho nhiều branch;
-- Đánh dấu release pass trước khi readback.
+- Publishing the same version multiple times;
+- Promoting the wrong build tag;
+- Missing components when pagination is incomplete;
+- Retrying delete/promote on response timeout without checking side effects;
+- Sharing release coordinates across multiple branches;
+- Marking a release as passed before readback.
 
-Trước khi retry một write operation, query lại trạng thái component/build để biết operation có được thực hiện hay chưa.
+Before retrying a write operation, query component/build state to determine whether the previous operation succeeded.
 
-### 13.3. Approval và separation of duties
+### 13.3. Approval and Separation of Duties
 
-Phân tách người tạo candidate, người review security/license và người approve release khi risk/compliance yêu cầu. CI service account có thể upload incoming nhưng không tự cấp waiver hoặc thay policy.
+Separate who creates candidates, who reviews security/licenses, and who approves releases when risk/compliance requires. CI service accounts may upload to incoming but must not self-grant waivers or modify policies.
 
-Approval record phải liên hệ build ID, commit, digest và repository đích. Một nút approve chung không có thông tin candidate không đủ để audit.
+Approval records must reference build ID, commit, digest, and target repository. A generic approve button without candidate details is insufficient for auditing.
 
-## 14. Xử lý trường hợp release fail hoặc phát hiện vấn đề sau công bố
+## 14. Handling Failed Releases or Post-Publication Issues
 
-### 14.1. Candidate fail trước release
+### 14.1. Candidate Fails Before Release
 
-1. Dừng promotion.
-2. Ghi violation/test failure và candidate build ID.
-3. Giữ evidence/report để điều tra.
-4. Sửa source/dependency/policy exception có kiểm soát.
-5. Build candidate mới với version/ID riêng.
-6. Lặp lại toàn bộ release gates.
-7. Drop candidate cũ khi chắc chắn không còn cần evidence.
+1. Stop promotion.
+2. Record violations/test failures and candidate build ID.
+3. Preserve evidence/reports for investigation.
+4. Fix source/dependencies/policy exceptions under control.
+5. Build a new candidate with a distinct version/ID.
+6. Re-run all release gates.
+7. Drop the old candidate once confident evidence is no longer needed.
 
-### 14.2. Phát hiện artifact sai sau release
+### 14.2. Faulty Artifact Discovered After Release
 
-1. Xác định coordinate/tag/digest bị ảnh hưởng.
-2. Ngừng promotion/deployment tiếp theo.
-3. Tìm consumer/build/deployment đã dùng artifact đó.
-4. Thu hồi credential nếu nghi ngờ publish trái phép.
-5. Không overwrite release coordinate để che lỗi; phát hành version thay thế theo incident policy.
-6. Xem xét quarantine/block distribution bằng biện pháp được hỗ trợ.
-7. Thông báo downstream owner và hướng dẫn pin/upgrade/rollback.
-8. Lưu incident timeline, digest, audit và remediation evidence.
+1. Identify affected coordinates/tags/digests.
+2. Halt further promotions/deployments.
+3. Identify consumers/builds/deployments using that artifact.
+4. Revoke credentials if unauthorized publication is suspected.
+5. Never overwrite release coordinates to hide defects; release a replacement version per incident policy.
+6. Consider quarantining/blocking distribution using supported mechanisms.
+7. Notify downstream owners with instructions to pin/upgrade/rollback.
+8. Save incident timeline, digests, audits, and remediation evidence.
 
 ### 14.3. Rollback
 
-Rollback phần mềm thường là deploy lại version trước đó đã biết tốt, không nhất thiết delete artifact mới. Giữ artifact cũ trong retention window và đảm bảo version/digest có thể tải lại.
+Software rollback typically means redeploying a known-good previous version, not necessarily deleting the new artifact. Keep older artifacts within the retention window and ensure versions/digests remain downloadable.
 
-### 14.4. Compromised artifact
+### 14.4. Compromised Artifact
 
-Nếu nghi artifact bị thay đổi hoặc signing credential bị lộ:
+If artifact tampering or signing credential exposure is suspected:
 
-- Dừng pipeline và promotion;
-- Bảo toàn logs, digest và build provenance;
+- Halt pipelines and promotions;
+- Preserve logs, digests, and build provenance;
 - Revoke/rotate publishing/signing credentials;
-- Xác minh các release khác cùng identity/time window;
-- Đánh giá malware/vulnerability và downstream exposure;
-- Phát hành bản thay thế với version/digest mới;
-- Thực hiện incident response theo policy tổ chức.
+- Audit other releases from the same identity/time window;
+- Assess malware/vulnerability and downstream exposure;
+- Release a replacement with a new version/digest;
+- Execute incident response per organizational policy.
 
-## 15. Bài thực hành: kiểm tra và promote một release candidate
+## 15. Lab Exercise: Verifying and Promoting a Release Candidate
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Nexus Repository lab có incoming, staging và release hosted repositories;
-- Staging/Build Promotion capability và license nếu bài lab cần dùng feature này;
-- Maven project nhỏ với dependency graph có thể tái lập;
-- CI pipeline tạo build ID duy nhất;
-- Consumer, publisher và release approver identities riêng;
-- Test artifact không chứa dữ liệu thật.
+- Lab Nexus Repository with incoming, staging, and release hosted repositories;
+- Staging/Build Promotion capability and license if the lab requires this feature;
+- Small Maven project with a reproducible dependency graph;
+- CI pipeline generating unique build IDs;
+- Separate consumer, publisher, and release approver identities;
+- Test artifacts containing no real/sensitive data.
 
-Không thực hiện promotion, delete hoặc redeploy trên production trong bài lab.
+Do not run promotions, deletes, or redeploys on production during the lab.
 
-### Bước A — Xác định release policy
+### Step A — Define Release Policy
 
-Điền các điều kiện:
+Fill in conditions:
 
-| Policy | Giá trị lab |
+| Policy | Lab value |
 | --- | --- |
 | Source branch/tag | Protected tag |
-| Release version | Không chứa SNAPSHOT |
-| Dependency source | Nexus group được duyệt |
-| Vulnerability threshold | Theo policy lab |
-| License | Không có license bị cấm |
+| Release version | Must not contain SNAPSHOT |
+| Dependency source | Approved Nexus group |
+| Vulnerability threshold | Per lab policy |
+| License | No prohibited licenses |
 | Tests | Unit + integration pass |
-| Integrity | SHA-256 được ghi |
-| Approval | Release approver riêng |
+| Integrity | SHA-256 recorded |
+| Approval | Separate release approver |
 | Target repository | maven-releases-lab |
 
-### Bước B — Build candidate
+### Step B — Build Candidate
 
-1. Checkout commit/tag.
-2. Resolve dependency qua group lab.
-3. Chạy clean verify.
-4. Tạo release manifest chứa coordinate, build ID, commit và dependency snapshot.
-5. Tính checksum và tạo SBOM nếu lab đã cấu hình.
-6. Publish candidate vào incoming hosted.
-7. Tag component theo build ID.
+1. Check out commit/tag.
+2. Resolve dependencies through the lab group.
+3. Run `clean verify`.
+4. Create a release manifest with coordinates, build ID, commit, and dependency snapshot.
+5. Compute checksums and generate an SBOM if configured in the lab.
+6. Publish the candidate to incoming hosted.
+7. Tag components by build ID.
 
-### Bước C — Kiểm tra candidate
+### Step C — Verify Candidate
 
-1. Tìm component/assets trong Nexus.
-2. So asset inventory với release manifest.
-3. Kiểm tra version, POM và dependency snapshot.
-4. Xác minh checksum/signature.
-5. Review test/SCA/license result.
-6. Đảm bảo không có SNAPSHOT/secret/file ngoài scope.
-7. Ghi PASS/FAIL từng gate.
+1. Search components/assets in Nexus.
+2. Compare asset inventory against the release manifest.
+3. Inspect version, POM, and dependency snapshot.
+4. Verify checksums/signatures.
+5. Review test/SCA/license results.
+6. Ensure no SNAPSHOTs/secrets/out-of-scope files exist.
+7. Record PASS/FAIL for each gate.
 
-### Bước D — Staging và QA
+### Step D — Staging and QA
 
-1. Promote candidate build ID tới staging hosted bằng workflow được hỗ trợ.
-2. Chạy smoke/integration tests từ staging endpoint.
-3. Review violation/waiver nếu có.
-4. Thu approval và ghi người duyệt.
+1. Promote the candidate build ID to staging hosted using a supported workflow.
+2. Run smoke/integration tests from the staging endpoint.
+3. Review violations/waivers if any.
+4. Obtain approval and record the approver.
 
-### Bước E — Promote release
+### Step E — Promote Release
 
-1. Promote đúng build ID tới release hosted.
-2. Kiểm tra component/assets ở release repository.
-3. Readback bằng consumer identity.
-4. Tính lại checksum và so candidate manifest.
-5. Lưu build/promotion ID và timestamp.
+1. Promote the exact build ID to release hosted.
+2. Inspect components/assets in the release repository.
+3. Read back with a consumer identity.
+4. Recompute checksums and compare with the candidate manifest.
+5. Record build/promotion ID and timestamp.
 
-### Bước F — Negative tests
+### Step F — Negative Tests
 
-| Test | Kết quả mong đợi |
+| Test | Expected result |
 | --- | --- |
-| Candidate còn test fail | Không promote |
-| Dependency chứa SNAPSHOT khi policy cấm | Gate fail |
-| Checksum readback không khớp | Gate fail/incident |
-| Publisher không có quyền release hosted | Bị từ chối |
-| Cùng release coordinate upload lần hai khi disable redeploy | Bị từ chối |
-| Candidate không có approval | Không promote |
+| Candidate has failing test | Do not promote |
+| Dependency contains SNAPSHOT when policy forbids | Gate fails |
+| Readback checksum mismatch | Gate fails/incident |
+| Publisher lacks release hosted permission | Rejected |
+| Same release coordinates uploaded twice with disable redeploy | Rejected |
+| Candidate lacks approval | Do not promote |
 
-### Bước G — Cleanup và rollback
+### Step G — Cleanup and Rollback
 
-1. Giữ release candidate đã promote theo retention policy.
-2. Drop candidate fail theo workflow và lưu evidence.
-3. Preview cleanup policy trên repository lab.
-4. Chạy cleanup task trong lab và quan sát soft-delete/blob cleanup.
-5. Đảm bảo version trước vẫn có thể tải lại cho rollback.
+1. Retain the promoted release candidate per retention policy.
+2. Drop a failing candidate per workflow and save evidence.
+3. Preview cleanup policy on a lab repository.
+4. Run cleanup task in the lab and observe soft-delete/blob cleanup.
+5. Ensure the previous version remains downloadable for rollback.
 
-### Phiếu nghiệm thu
+### Acceptance Sheet
 
-| Hạng mục | Kết quả | Evidence |
+| Item | Result | Evidence |
 | --- | --- | --- |
-| Build ID và source commit | PASS/FAIL | Manifest |
+| Build ID and source commit | PASS/FAIL | Manifest |
 | Dependency/lockfile | PASS/FAIL | Dependency report |
 | Tests | PASS/FAIL | Test report |
 | Security/license | PASS/FAIL | Scan/evaluation |
@@ -707,50 +707,50 @@ Không thực hiện promotion, delete hoặc redeploy trên production trong b�
 | Consumer readback | PASS/FAIL | Client output |
 | Retention/cleanup | PASS/FAIL | Preview/task logs |
 
-**Tiêu chí đạt:** đúng candidate được kiểm tra và promote; mọi policy gate đạt hoặc có waiver hợp lệ; release hosted chứa đủ assets; consumer tải lại được đúng digest; rollback version vẫn sẵn có.
+**Pass criteria:** the exact candidate was verified and promoted; all policy gates passed or hold valid waivers; release hosted contains all assets; consumers read back the exact digest; and rollback versions remain available.
 
-## 16. Checklist release readiness
+## 16. Release Readiness Checklist
 
-- [ ] Source commit/tag được bảo vệ và truy nguyên.
-- [ ] Build ID duy nhất và liên kết với pipeline.
-- [ ] Artifact inventory đầy đủ, không có file/secret ngoài scope.
-- [ ] Coordinate/version/platform chính xác.
-- [ ] Lockfile/dependency graph đã review.
-- [ ] Dependency source nằm trong allowlist/Nexus group.
-- [ ] Không có SNAPSHOT/dev dependency ngoài policy.
-- [ ] Unit/integration/quality tests đạt.
-- [ ] Vulnerability/malware/license gates đạt hoặc waiver còn hạn.
-- [ ] SBOM, provenance và signature được tạo/verify theo policy.
-- [ ] Checksum gắn với chính bytes được publish.
-- [ ] Candidate ở incoming/staging, không publish thẳng release ngoài quy trình.
-- [ ] Build tag/component batch được kiểm tra đầy đủ.
-- [ ] Release approver độc lập đã xác nhận.
-- [ ] Promotion chuyển đúng build ID.
-- [ ] Deployment policy chặn redeploy release ngoài ý muốn.
-- [ ] Readback bằng consumer identity thành công.
-- [ ] Digest sau promotion khớp manifest.
-- [ ] Release notes/coordinates/deployment reference được lưu.
-- [ ] Retention và rollback window được xác định.
-- [ ] Cleanup policy đã preview và không xóa artifact đang dùng.
-- [ ] Audit evidence, approval và exception có thể truy nguyên.
+- [ ] Source commit/tag is protected and traceable.
+- [ ] Build ID is unique and linked to pipeline.
+- [ ] Artifact inventory is complete with no out-of-scope files/secrets.
+- [ ] Coordinates/version/platform are accurate.
+- [ ] Lockfile/dependency graph reviewed.
+- [ ] Dependency sources reside within allowlist/Nexus group.
+- [ ] No unauthorized SNAPSHOT/dev dependencies.
+- [ ] Unit/integration/quality tests pass.
+- [ ] Vulnerability/malware/license gates pass or hold unexpired waivers.
+- [ ] SBOM, provenance, and signatures generated/verified per policy.
+- [ ] Checksums bind to the exact published bytes.
+- [ ] Candidate sits in incoming/staging, never bypassing to release.
+- [ ] Build tag/component batch thoroughly verified.
+- [ ] Independent release approver confirmed.
+- [ ] Promotion moves the exact build ID.
+- [ ] Deployment policy blocks accidental release redeploys.
+- [ ] Readback with consumer identity succeeds.
+- [ ] Post-promotion digest matches manifest.
+- [ ] Release notes/coordinates/deployment references saved.
+- [ ] Retention and rollback windows defined.
+- [ ] Cleanup policies previewed without deleting active artifacts.
+- [ ] Audit evidence, approvals, and exceptions are traceable.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-Đối chiếu tài liệu Sonatype và công cụ build theo version đang dùng:
+Cross-check Sonatype and build tool documentation for your active version:
 
-1. [Sonatype — Staging](https://help.sonatype.com/en/staging.html): hosted repositories, component tags, build validation, promotion và drop.
-2. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): deployment policy và redeploy behavior.
+1. [Sonatype — Staging](https://help.sonatype.com/en/staging.html): hosted repositories, component tags, build validation, promotion, and drop.
+2. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): deployment policies and redeploy behavior.
 3. [Sonatype — Nexus Repository Pro Features](https://help.sonatype.com/en/nexus-repository-pro-features.html): staging/build promotion entitlement.
-4. [Sonatype — Search API](https://help.sonatype.com/en/search-api.html): component/asset search và pagination.
-5. [Sonatype — API Reference](https://help.sonatype.com/en/api-reference.html): API schema theo Nexus instance.
-6. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): criteria, preview, soft delete và cleanup tasks.
-7. [Sonatype — Automation](https://help.sonatype.com/en/automation.html): REST API, OpenAPI và automation behavior.
+4. [Sonatype — Search API](https://help.sonatype.com/en/search-api.html): component/asset search and pagination.
+5. [Sonatype — API Reference](https://help.sonatype.com/en/api-reference.html): API schemas per Nexus instance.
+6. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): criteria, preview, soft delete, and cleanup tasks.
+7. [Sonatype — Automation](https://help.sonatype.com/en/automation.html): REST APIs, OpenAPI, and automation behavior.
 8. [CycloneDX](https://cyclonedx.org/): SBOM specification.
 9. [SPDX](https://spdx.dev/): software package data exchange specification.
 10. [SLSA](https://slsa.dev/): software supply chain provenance framework.
 
-## 18. Tổng kết
+## 18. Summary
 
-Release readiness là quyết định dựa trên bằng chứng của đúng candidate. Kiểm tra phải bao gồm nội dung/metadata, version, dependency graph, nguồn package, tests, vulnerability/license, integrity, signature/provenance và quyền công bố. CI nên build một candidate, gắn build ID, publish vào incoming/staging, kiểm tra và chỉ promote sau approval.
+Release readiness is an evidence-based decision for a specific candidate. Verification must cover content/metadata, versions, dependency graphs, package sources, tests, vulnerabilities/licenses, integrity, signatures/provenance, and publication permissions. CI should build one candidate, attach a build ID, publish to incoming/staging, verify, and promote only after approval.
 
-Nexus staging/build promotion hỗ trợ cô lập candidate, gom component theo tag, kiểm tra rule và promote hoặc drop giữa hosted repositories theo entitlement. Deployment policy mặc định Disable redeploy giúp bảo vệ release coordinate khỏi bị ghi đè; cleanup policy xử lý retention sau đó và có thể soft-delete trước khi blob cleanup thu hồi storage. Cuối cùng, hãy readback bằng consumer identity, so digest với manifest và giữ version cũ đủ lâu để rollback. Chỉ khi artifact được tải lại đúng bytes và toàn bộ evidence gắn với cùng source/build, release mới có thể được công bố với độ tin cậy phù hợp.
+Nexus staging/build promotion helps isolate candidates, group components by tag, validate rules, and promote or drop across hosted repositories per entitlement. The default Disable redeploy policy protects release coordinates from overwrites; cleanup policies manage subsequent retention and soft-delete before blob cleanup reclaims storage. Finally, read back with a consumer identity, compare digests against the manifest, and retain prior versions long enough for rollback. Only when artifacts are downloaded byte-for-byte and all evidence binds to the same source/build can a release be published with confidence.

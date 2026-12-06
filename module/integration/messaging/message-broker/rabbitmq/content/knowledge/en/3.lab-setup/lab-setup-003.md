@@ -1,80 +1,80 @@
-# Cổng AMQP, cổng quản trị và cách ánh xạ cổng RabbitMQ
+# AMQP Port, Management Port, and RabbitMQ Port Mapping
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi chạy RabbitMQ bằng Docker, nhiều người mở được trang quản trị ở `http://localhost:15672` nhưng ứng dụng Java vẫn báo `Connection refused`, hoặc sửa cổng host thành `5673` rồi lại cấu hình `rabbitmq.conf` để broker nghe `5673`. Nguyên nhân thường không nằm ở exchange, queue hay publisher confirm: người học đang nhầm **giao thức**, **listener của RabbitMQ**, **cổng phía container** và **cổng công bố trên máy host**.
+When running RabbitMQ in Docker, many learners can open the management UI at `http://localhost:15672`, yet their Java application still fails with `Connection refused`, or they change the host port to `5673` and then edit `rabbitmq.conf` so the broker listens on `5673`. Usually the root cause is not exchanges, queues, or publisher confirms: the learner is confusing the **protocol**, **RabbitMQ listener**, **container port**, and **host-published port**.
 
-Bài thuộc chương **Môi trường thực hành** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. Module hướng tới việc xây dựng hệ thống nhắn tin bất đồng bộ bằng RabbitMQ: exchange, queue, binding, routing, Java hoặc Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, bảo mật và vận hành cluster. Trước khi học các kỹ thuật đó, bạn cần nối đúng **client → broker** và **trình duyệt → Management UI**.
+This lesson belongs to the **Lab Environment** chapter of the **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** module. The module covers building asynchronous messaging systems with RabbitMQ: exchanges, queues, bindings, routing, Java or Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, security, and cluster operations. Before diving into those techniques, you need to wire **client → broker** and **browser → Management UI** properly.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa cổng **AMQP 5672**, **AMQPS 5671**, **Management HTTP 15672** và **Management HTTPS 15671**.
-2. Đọc cú pháp Docker `-p HOST_IP:HOST_PORT:CONTAINER_PORT` và xác định cổng đúng trong từng ngữ cảnh.
-3. Chạy RabbitMQ lab cô lập với cổng host tùy chọn, ví dụ `5673 → 5672` và `15673 → 15672`.
-4. Kết nối Java Client, Spring AMQP, trình duyệt và HTTP API tới **đúng host, cổng, giao thức và vhost**.
-5. Giải thích vì sao `localhost` bên trong container ứng dụng không trỏ đến container RabbitMQ.
-6. Kiểm tra ánh xạ bằng `docker port`, listener thực bằng `rabbitmq-diagnostics listeners` và quyền truy cập bằng công cụ TCP/HTTP phù hợp.
-7. Phân biệt `Connection refused`, timeout, HTTP 401, `ACCESS_REFUSED`, lỗi TLS và lỗi sai topology `404 NOT_FOUND`.
-8. Tránh công bố Management UI hoặc AMQP ra Internet khi thực hành.
+1. Explain the differences between **AMQP 5672**, **AMQPS 5671**, **Management HTTP 15672**, and **Management HTTPS 15671**.
+2. Read Docker's `-p HOST_IP:HOST_PORT:CONTAINER_PORT` syntax and identify the right port in each context.
+3. Run an isolated RabbitMQ lab with custom host ports, such as `5673 → 5672` and `15673 → 15672`.
+4. Connect the Java Client, Spring AMQP, browser, and HTTP API to the **right host, port, protocol, and vhost**.
+5. Explain why `localhost` inside an application container does not point to the RabbitMQ container.
+6. Verify mappings with `docker port`, actual listeners with `rabbitmq-diagnostics listeners`, and access with appropriate TCP/HTTP tools.
+7. Distinguish `Connection refused`, timeouts, HTTP 401, `ACCESS_REFUSED`, TLS errors, and topology `404 NOT_FOUND` errors.
+8. Avoid exposing Management UI or AMQP to the Internet while practicing.
 
-> **Phạm vi:** Các ví dụ tập trung RabbitMQ 4.x, Docker bridge networking, Java Client và Spring AMQP. `rabbitmq:4-management` là image dành cho lab; ví dụ tài khoản/mật khẩu có chủ đích chỉ dùng ở máy cục bộ. Không áp dụng nguyên xi cấu hình port/password trên production. Bài này không thực hiện QA học thuật hoặc chạy bài thực nghiệm trực tiếp; người học có thể tự thực thi trong môi trường riêng.
+> **Scope:** Examples focus on RabbitMQ 4.x, Docker bridge networking, Java Client, and Spring AMQP. `rabbitmq:4-management` is a lab image; sample usernames/passwords are intentionally for local use only. Do not copy port/password settings verbatim to production. This lesson does not perform academic QA or run live experiments directly; learners can execute them in their own environment.
 
-## 1. Nhìn bảng cổng trước khi cấu hình
+## 1. Check the Port Table Before Configuring
 
-RabbitMQ là một broker có **nhiều listener**. Các cổng thường gặp:
+RabbitMQ is a broker with **multiple listeners**. Common ports include:
 
-| Cổng mặc định | Giao thức / chức năng | Ai kết nối? | Có sẵn trên lab `rabbitmq:4-management`? |
+| Default Port | Protocol / Function | Who Connects? | Available in `rabbitmq:4-management` Lab? |
 | --- | --- | --- | --- |
-| **`5672/TCP`** | AMQP 0-9-1; AMQP 1.0 khi được hỗ trợ/bật | Java Client, Spring AMQP, ứng dụng publisher/consumer **không TLS** | **Có** theo cấu hình lab mặc định |
-| **`5671/TCP`** | AMQP qua TLS, thường gọi **AMQPS** | Ứng dụng Java/Spring dùng TLS | **Không tự bật** chỉ vì dùng image management; phải cấu hình certificate/listener |
-| **`15672/TCP`** | Management **HTTP**: giao diện web, REST API, `rabbitmqadmin` | Trình duyệt, `curl`, công cụ quản trị | **Có** trong image `-management` |
-| **`15671/TCP`** | Management **HTTPS** qua TLS | Trình duyệt/API có xác thực TLS | **Chỉ khi đã cấu hình HTTPS listener** |
-| `15692/TCP` | Prometheus HTTP metrics | Prometheus/scraper | Chỉ khi plugin `rabbitmq_prometheus` được bật |
-| `15691/TCP` | Prometheus metrics over TLS | Monitoring với TLS | Chỉ khi plugin và listener TLS được cấu hình |
-| `4369/TCP` | Erlang Port Mapper Daemon (epmd) | RabbitMQ nodes và CLI phân tán | Có thể hiện ở mạng nội bộ; **không công bố ra Internet** |
-| `25672/TCP` | Erlang distribution, liên lạc cluster/CLI | Các RabbitMQ nodes và CLI | Thường có nội bộ; **không cần `-p` cho lab một node** |
-| `5552/5551` | RabbitMQ Stream protocol, thường/tls | Stream clients | Tùy plugin/cấu hình |
-| `1883/8883` | MQTT thường/TLS | MQTT clients | Tùy plugin/cấu hình |
-| `61613/61614` | STOMP thường/TLS | STOMP clients | Tùy plugin/cấu hình |
+| **`5672/TCP`** | AMQP 0-9-1; AMQP 1.0 when supported/enabled | Java Client, Spring AMQP, **non-TLS** publisher/consumer apps | **Yes**, under default lab configuration |
+| **`5671/TCP`** | AMQP over TLS, often called **AMQPS** | Java/Spring apps using TLS | **Not auto-enabled** just by using the management image; must configure certificates/listener |
+| **`15672/TCP`** | Management **HTTP**: web UI, REST API, `rabbitmqadmin` | Browser, `curl`, admin tools | **Yes**, in the `-management` image |
+| **`15671/TCP`** | Management **HTTPS** over TLS | Browser/API with TLS verification | **Only when an HTTPS listener is configured** |
+| `15692/TCP` | Prometheus HTTP metrics | Prometheus/scraper | Only when the `rabbitmq_prometheus` plugin is enabled |
+| `15691/TCP` | Prometheus metrics over TLS | Monitoring with TLS | Only when the plugin and TLS listener are configured |
+| `4369/TCP` | Erlang Port Mapper Daemon (epmd) | RabbitMQ nodes and distributed CLI | Present on internal networks; **never expose to the Internet** |
+| `25672/TCP` | Erlang distribution, cluster/CLI communication | RabbitMQ nodes and CLI | Typically internal; **no `-p` needed for a single-node lab** |
+| `5552/5551` | RabbitMQ Stream protocol, plain/TLS | Stream clients | Depends on plugin/config |
+| `1883/8883` | MQTT plain/TLS | MQTT clients | Depends on plugin/config |
+| `61613/61614` | STOMP plain/TLS | STOMP clients | Depends on plugin/config |
 
-**Hai điểm cần thuộc lòng:**
+**Two things to memorize:**
 
-- **AMQP client không kết nối qua `15672`.** Đó là HTTP API/UI, không nói giao thức AMQP. Mở trang UI thành công **không chứng minh** cổng AMQP 5672 đang hoạt động.
-- **Trình duyệt không mở `http://localhost:5672` để quản trị.** Cổng đó chờ AMQP protocol frames, không phục vụ HTML/REST.
+- **AMQP clients do not connect on `15672`.** That is the HTTP API/UI, not the AMQP protocol. Opening the UI successfully **does not prove** AMQP port 5672 is working.
+- **Browsers do not open `http://localhost:5672` for administration.** That port expects AMQP protocol frames, not HTML/REST.
 
-Cổng trong bảng là **giá trị thường dùng**, không phải quy định bất biến. Operator, container, firewall, proxy và cấu hình `rabbitmq.conf` có thể dùng cổng khác. Luôn kiểm tra **listener runtime** trước khi kết luận.
+The ports in this table are **common defaults**, not immutable rules. Operators, containers, firewalls, proxies, and `rabbitmq.conf` can use different ports. Always inspect the **runtime listeners** before drawing conclusions.
 
-### 1.1. Bốn từ dễ nhầm
+### 1.1. Four Easily Confused Terms
 
-| Khái niệm | Nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Listener** | TCP socket broker **thực sự lắng nghe** bên trong môi trường chạy RabbitMQ | RabbitMQ nghe `0.0.0.0:5672` trong container |
-| **Container port** | Cổng ở network namespace của container | `5672` là cổng RabbitMQ trong container |
-| **Host port** | Cổng được Docker công bố ở máy chạy Docker | `5673` là cổng máy host |
-| **Publish/mapping** | Luật chuyển kết nối đến host port sang container port | `127.0.0.1:5673 → container:5672` |
+| **Listener** | TCP socket the broker is **actually listening on** inside RabbitMQ's runtime environment | RabbitMQ listens on `0.0.0.0:5672` inside the container |
+| **Container port** | Port in the container's network namespace | `5672` is RabbitMQ's port inside the container |
+| **Host port** | Port published by Docker on the machine running Docker | `5673` is the host machine port |
+| **Publish/mapping** | Rule forwarding connections from the host port to the container port | `127.0.0.1:5673 → container:5672` |
 
-Từ “publish” ở Docker là **công bố cổng**, khác “publisher” của RabbitMQ là **gửi message**. Hai hành động không liên quan tới exchange, queue, routing key hay publisher confirms.
+The word "publish" in Docker means **exposing a port**, which differs from a RabbitMQ "publisher" meaning **sending a message**. The two actions have nothing to do with exchanges, queues, routing keys, or publisher confirms.
 
-### 1.2. Phân biệt port và vhost
+### 1.2. Distinguishing Port and Vhost
 
-`5672` và `5673` là **cổng TCP**. `/` hoặc `lab_vhost` là **virtual host của RabbitMQ**, một namespace logic chứa exchanges, queues, bindings và permissions.
+`5672` and `5673` are **TCP ports**. `/` or `lab_vhost` is a **RabbitMQ virtual host**, a logical namespace holding exchanges, queues, bindings, and permissions.
 
-Một kết nối có thể tới **đúng port AMQP** nhưng vẫn thất bại vì:
+A connection can reach the **right AMQP port** and still fail because:
 
-- User/password không đúng.
-- User không có permission trên vhost.
-- Client chọn `/` trong khi tài nguyên nằm ở `lab_vhost`.
-- Exchange/queue không tồn tại trong vhost mà client đang dùng.
+- Username/password is incorrect.
+- The user lacks permissions on the vhost.
+- The client chose `/` while resources live in `lab_vhost`.
+- The exchange/queue does not exist in the vhost the client is using.
 
-**Không sửa port để chữa lỗi vhost**. Phân loại lỗi theo từng lớp mạng, xác thực và topology trước.
+**Do not change ports to fix a vhost error.** Classify errors by network layer, authentication, and topology first.
 
-## 2. Sơ đồ: từ máy host tới RabbitMQ trong Docker
+## 2. Diagram: From the Host Machine to RabbitMQ in Docker
 
-Giả sử Docker Engine/Docker Desktop chạy trên laptop và bạn chọn **host AMQP 5673, host Management 15673** để tránh trùng với broker khác.
+Suppose Docker Engine/Docker Desktop runs on your laptop and you choose **host AMQP 5673, host Management 15673** to avoid colliding with another broker.
 
 ```mermaid
 flowchart LR
-    subgraph HOST["Máy của người học (host)"]
+    subgraph HOST["Learner's machine (host)"]
         J["Java / Spring AMQP<br/>127.0.0.1:5673"]
         B["Browser / curl<br/>http://127.0.0.1:15673"]
     end
@@ -86,108 +86,108 @@ flowchart LR
     B -->|"Docker port mapping<br/>127.0.0.1:15673 → 15672"| M
 ```
 
-Nhìn theo chiều truy cập:
+Looking along the traffic path:
 
 ```text
-                         MÁY HOST                     CONTAINER RABBITMQ
+                         HOST MACHINE                 RABBITMQ CONTAINER
 
 Java/Spring Client  -->  127.0.0.1:5673  --Docker-->  0.0.0.0:5672 AMQP
 Browser / curl      -->  127.0.0.1:15673 --Docker-->  0.0.0.0:15672 HTTP
 
-Lưu ý:
-  - Docker mapping ở host không đổi port listener của RabbitMQ.
-  - Client chạy trên host dùng HOST PORT 5673.
-  - rabbitmq-diagnostics chạy trong container thấy port 5672.
-  - Không có mapping không có nghĩa broker không lắng nghe nội bộ.
+Notes:
+  - Docker host mapping does not change RabbitMQ's listener port.
+  - Clients running on the host use HOST PORT 5673.
+  - rabbitmq-diagnostics inside the container sees port 5672.
+  - No mapping does not mean the broker isn't listening internally.
 ```
 
-Docker sử dụng cơ chế network translation/proxy tùy môi trường để chuyển lưu lượng. Điều quan trọng với người học là **đích từ góc nhìn client**, không cần giả định Docker Desktop chạy cùng một network namespace với host.
+Docker uses network translation/proxying depending on the environment to forward traffic. What matters for the learner is the **destination from the client's perspective**, without assuming Docker Desktop shares the host's network namespace.
 
-### 2.1. Công thức đọc `-p`
+### 2.1. Formula for Reading `-p`
 
 ```text
 docker run -p [HOST_IP:]HOST_PORT:CONTAINER_PORT IMAGE
 
-Ví dụ:
+Example:
 -p 127.0.0.1:5673:5672
 
-127.0.0.1 = địa chỉ host được phép nhận kết nối
-5673      = cổng host nơi Java Client kết nối
-5672      = cổng broker lắng nghe trong container
+127.0.0.1 = host address allowed to accept connections
+5673      = host port where Java Client connects
+5672      = port broker listens on inside the container
 
 -p 127.0.0.1:15673:15672
 
-15673     = cổng host nơi trình duyệt/curl kết nối
-15672     = cổng HTTP Management bên trong container
+15673     = host port where browser/curl connects
+15672     = HTTP Management port inside the container
 ```
 
-Khi viết `-p 5673:5672` mà **không ghi host IP**, Docker thường công bố cổng trên **mọi network interface** (`0.0.0.0`, có thể cả IPv6). Với lab có mật khẩu đơn giản và Management HTTP không TLS, điều này là rủi ro. Ưu tiên `127.0.0.1:...` cho máy cá nhân.
+When writing `-p 5673:5672` **without specifying a host IP**, Docker generally publishes the port on **all network interfaces** (`0.0.0.0`, potentially IPv6 as well). For a lab with simple passwords and unencrypted HTTP Management, that is risky. Prefer `127.0.0.1:...` on personal machines.
 
-**Không cần ánh xạ `4369`, `25672` hay `15692`** trong bài kiểm tra hai cổng cơ bản. Càng công bố nhiều port, bề mặt tấn công càng lớn.
+**There is no need to map `4369`, `25672`, or `15692`** in this basic two-port test. The more ports you expose, the larger the attack surface.
 
-## 3. Chuẩn bị trước khi tạo container
+## 3. Preparation Before Creating the Container
 
-### 3.1. Yêu cầu
+### 3.1. Prerequisites
 
-- Docker Engine hoặc Docker Desktop đã chạy.
-- Terminal Linux/macOS Bash hoặc Windows PowerShell.
-- Trình duyệt truy cập loopback.
-- Nếu muốn thử Java Client: JDK 17+, Maven 3.9+.
-- Không có RabbitMQ instance production dùng chung container, volume hoặc credentials với lab.
-- Host ports `5673` và `15673` còn trống; có thể thay bằng cặp cổng khác nếu bị chiếm.
+- Docker Engine or Docker Desktop is running.
+- Linux/macOS Bash terminal or Windows PowerShell.
+- A web browser able to reach loopback.
+- If testing Java Client: JDK 17+, Maven 3.9+.
+- No production RabbitMQ instance sharing containers, volumes, or credentials with the lab.
+- Host ports `5673` and `15673` are free; you may substitute another port pair if occupied.
 
-Kiểm tra Docker:
+Check Docker:
 
 ```bash
 docker version
 docker info
 ```
 
-Nếu Docker daemon chưa chạy, lệnh sẽ báo lỗi kết nối đến Docker Engine; đây không phải lỗi RabbitMQ.
+If the Docker daemon is not running, the command will report a connection error to Docker Engine; that is not a RabbitMQ error.
 
-### 3.2. Kiểm tra cổng host trước khi chạy
+### 3.2. Check Host Ports Before Running
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
-# Có listener TCP nào đang trả lời ở host port dự định không?
+# Is any TCP listener already responding on the intended host port?
 Test-NetConnection 127.0.0.1 -Port 5673
 Test-NetConnection 127.0.0.1 -Port 15673
 
-# Xem local TCP listeners (chỉ để tham khảo, cần quyền phù hợp).
+# Inspect local TCP listeners (for reference only, requires appropriate privileges).
 Get-NetTCPConnection -State Listen |
     Where-Object { $_.LocalPort -in 5673, 15673 } |
     Select-Object LocalAddress, LocalPort, OwningProcess
 ```
 
-Trên Linux:
+On Linux:
 
 ```bash
 ss -ltn '( sport = :5673 or sport = :15673 )'
 ```
 
-Trên macOS nếu có `lsof`:
+On macOS if `lsof` is available:
 
 ```bash
 lsof -nP -iTCP:5673 -sTCP:LISTEN
 lsof -nP -iTCP:15673 -sTCP:LISTEN
 ```
 
-**Diễn giải:** trước khi RabbitMQ lab chạy, `TcpTestSucceeded: False` hoặc không thấy listener là bình thường. Sau khi chạy, mong đợi kết nối thành công. Các công cụ host có thể hiển thị khác nhau với Docker Desktop, NAT hoặc userland proxy; **`docker port` và kiểm tra kết nối thực** là bằng chứng đáng tin hơn chỉ nhìn `ss`.
+**Interpretation:** before the RabbitMQ lab runs, `TcpTestSucceeded: False` or finding no listener is normal. Afterward, you expect the connection to succeed. Host tools may display differently with Docker Desktop, NAT, or userland proxies; **`docker port` and an actual connection test** are more reliable evidence than just looking at `ss`.
 
-Nếu cổng đã bị chiếm, **không kết thúc một tiến trình lạ bằng `kill`/`taskkill`**. Xác định chủ sở hữu rồi đổi host port của lab.
+If a port is already occupied, **do not terminate an unfamiliar process with `kill`/`taskkill`**. Identify its owner and pick a different host port for the lab.
 
-## 4. Thực hành A — Chạy RabbitMQ với port mapping mặc định
+## 4. Practice A — Running RabbitMQ with Default Port Mapping
 
-Để hiểu cú pháp cơ bản, image chính thức có thể chạy với ánh xạ **cùng số cổng**. Chỉ thực hiện nếu 5672/15672 chưa được sử dụng:
+To understand the basic syntax, the official image can be run with **matching port numbers**. Only run this if 5672/15672 are not currently in use:
 
 ```bash
-# Chỉ dùng khi cổng host 5672 và 15672 rảnh.
-# Không chạy cùng lúc với lệnh "rmq-ports-lab" ở phần kế tiếp.
+# Only use when host ports 5672 and 15672 are free.
+# Do not run simultaneously with the "rmq-ports-lab" command in the next section.
 docker run --rm -d --name rmq-ports-default -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -e RABBITMQ_DEFAULT_USER=lab_user -e RABBITMQ_DEFAULT_PASS=lab_only_123 -e RABBITMQ_DEFAULT_VHOST=lab_vhost rabbitmq:4-management
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker ps --filter name=rmq-ports-default
@@ -196,43 +196,43 @@ docker exec rmq-ports-default rabbitmq-diagnostics -q ping
 docker exec rmq-ports-default rabbitmq-diagnostics -s listeners
 ```
 
-**Kỳ vọng ánh xạ:**
+**Expected mappings:**
 
 ```text
 5672/tcp  -> 127.0.0.1:5672
 15672/tcp -> 127.0.0.1:15672
 ```
 
-**Kết nối từ host:**
+**Connecting from host:**
 
 - Java/Spring AMQP: `127.0.0.1:5672`.
 - Browser: `http://127.0.0.1:15672/`.
-- Management HTTP API: `http://127.0.0.1:15672/api/overview` (cần auth).
+- Management HTTP API: `http://127.0.0.1:15672/api/overview` (requires auth).
 
-**Không nhầm:** RabbitMQ image `-management` bật plugin UI/HTTP API, nhưng **không tự bật TLS listeners** `5671` và `15671`. Nếu publish hai cổng TLS bằng Docker mà RabbitMQ không lắng nghe bên trong, client TLS vẫn thất bại.
+**Do not confuse:** the RabbitMQ `-management` image enables the UI/HTTP API plugin, yet **does not automatically enable TLS listeners** `5671` and `15671`. If you publish those two TLS ports in Docker while RabbitMQ is not listening on them internally, TLS clients will still fail.
 
-Kết thúc container **lab riêng này** trước khi thực hành B:
+Stop this **dedicated lab container** before Practice B:
 
 ```bash
-# Chỉ khi đã xác minh đúng container lab không chứa dữ liệu cần giữ.
+# Only after verifying it is the lab container and holds no data to keep.
 docker stop rmq-ports-default
 ```
 
-Vì `--rm` được dùng và không mount volume, container lab được xóa sau khi dừng. Đây là hành vi chủ ý, **không** áp dụng với RabbitMQ production.
+Because `--rm` was used and no volume was mounted, the lab container is removed once stopped. This is intentional behavior and is **not** applicable to production RabbitMQ.
 
-## 5. Thực hành B — Ánh xạ 5673 → 5672 và 15673 → 15672
+## 5. Practice B — Mapping 5673 → 5672 and 15673 → 15672
 
-Đây là phương án chính của bài. **Số cổng ở trái dấu hai chấm thay đổi, bên phải giữ nguyên**.
+This is the main approach in this lesson. **The port number on the left of the colon changes; the right side stays the same**.
 
-### 5.1. Một lệnh phù hợp mọi terminal
+### 5.1. One Command Suitable for Any Terminal
 
-Lệnh **một dòng** chạy được trong PowerShell và terminal hỗ trợ Docker CLI:
+This **single-line** command works in PowerShell and any terminal supporting the Docker CLI:
 
 ```bash
 docker run --rm -d --name rmq-ports-lab -p 127.0.0.1:5673:5672 -p 127.0.0.1:15673:15672 -e RABBITMQ_DEFAULT_USER=lab_user -e RABBITMQ_DEFAULT_PASS=lab_only_123 -e RABBITMQ_DEFAULT_VHOST=lab_vhost rabbitmq:4-management
 ```
 
-Nếu sử dụng Bash có thể xuống dòng với `\`:
+If using Bash, you can wrap lines with `\`:
 
 ```bash
 docker run --rm -d \
@@ -245,48 +245,48 @@ docker run --rm -d \
   rabbitmq:4-management
 ```
 
-**Lưu ý PowerShell:** Không copy các dòng có `\` ở cuối theo cú pháp Bash vào PowerShell; dùng bản một dòng, hoặc sử dụng ký tự nối dòng backtick của PowerShell đúng cách. Mật khẩu `lab_only_123` **chỉ là dữ liệu huấn luyện**, sẽ lộ trong lệnh khởi chạy/container configuration; với production phải dùng Docker/Kubernetes Secrets và user/permissions tối thiểu.
+**PowerShell note:** Do not paste Bash line continuations with trailing `\` into PowerShell; use the single-line version, or use PowerShell's backtick line continuation properly. The password `lab_only_123` is **training data only** and will be visible in the startup command/container configuration; production must use Docker/Kubernetes Secrets and least-privilege users/permissions.
 
-### 5.2. Kiểm tra container và runtime
+### 5.2. Inspecting the Container and Runtime
 
 ```bash
 docker ps --filter name=rmq-ports-lab
 
-# Nếu broker chưa sẵn sàng, docker exec ping có thể lỗi lúc startup.
+# If the broker isn't ready yet, docker exec ping may fail during startup.
 docker exec rmq-ports-lab rabbitmq-diagnostics -q ping
 
-# Listener thực bên trong container
+# Actual listeners inside the container
 docker exec rmq-ports-lab rabbitmq-diagnostics -s listeners
 
-# Docker publish mapping từ host
+# Docker published mappings from the host
 docker port rmq-ports-lab
 
-# Kiểm tra vhost/user lab (không cần in credentials)
+# Check lab vhost/user (no need to print credentials)
 docker exec rmq-ports-lab rabbitmqctl list_vhosts
 docker exec rmq-ports-lab rabbitmqctl list_users
 ```
 
-Kỳ vọng trong kết quả `docker port`:
+Expected in `docker port` output:
 
 ```text
 5672/tcp  -> 127.0.0.1:5673
 15672/tcp -> 127.0.0.1:15673
 ```
 
-Trong kết quả `rabbitmq-diagnostics -s listeners`, mong đợi có ít nhất:
+In `rabbitmq-diagnostics -s listeners`, expect at least:
 
 ```text
 Interface: [::], port: 5672, protocol: amqp
 Interface: [::], port: 15672, protocol: http
 ```
 
-**Không kỳ vọng listener bên trong hiển thị 5673 hoặc 15673.** Những cổng đó là phần Docker host mapping, không phải thông số `rabbitmq.conf` của broker.
+**Do not expect the internal listeners to show 5673 or 15673.** Those ports belong to the Docker host mapping, not the broker's `rabbitmq.conf` settings.
 
-Nếu listener hiển thị `0.0.0.0`, `[::]` hoặc địa chỉ khác tùy nền tảng IPv4/IPv6 thì vẫn phải kiểm tra thực tế. Broker listener phải có khả năng nhận traffic từ network namespace của container; nếu broker chỉ bind vào `127.0.0.1` **bên trong container**, Docker publish forwarding từ host có thể không truy cập được. Đừng đổi listener address một cách mù quáng; xác minh runtime.
+Whether listeners show `0.0.0.0`, `[::]`, or another address depending on the IPv4/IPv6 platform still requires actual testing. The broker listener must be able to accept traffic from the container's network namespace; if the broker binds only to `127.0.0.1` **inside the container**, Docker publish forwarding from the host may not reach it. Do not change listener addresses blindly; verify at runtime.
 
-### 5.3. Kết nối UI và HTTP API từ host
+### 5.3. Connecting to the UI and HTTP API from the Host
 
-Mở trình duyệt:
+Open your browser:
 
 ```text
 URL:       http://127.0.0.1:15673/
@@ -295,99 +295,99 @@ Password:  lab_only_123
 Vhost:     lab_vhost
 ```
 
-Quy trình:
+Procedure:
 
-1. UI hiển thị màn hình đăng nhập RabbitMQ Management.
-2. Đăng nhập tài khoản lab.
-3. Xem **Overview**, **Connections** và **Queues and Streams**.
-4. Nếu Management UI đã mở nhưng chưa thấy connection nào, điều này **bình thường**: chưa chạy Java Client.
-5. Chọn đúng vhost `lab_vhost` để không nhầm tài nguyên trong default vhost `/`.
+1. The UI displays the RabbitMQ Management login screen.
+2. Sign in with the lab account.
+3. Inspect **Overview**, **Connections**, and **Queues and Streams**.
+4. Seeing the Management UI open with no connections yet is **normal**: we have not run the Java Client yet.
+5. Select the right vhost `lab_vhost` so you don't confuse resources with the default `/` vhost.
 
-Kiểm tra API ở terminal:
+Check the API from the terminal:
 
 ```bash
-# Không cung cấp credentials: một HTTP 401 có thể là dấu hiệu
-# HTTP listener/API đã nhận request và yêu cầu xác thực.
+# No credentials provided: an HTTP 401 indicates the
+# HTTP listener/API received the request and requires authentication.
 curl -i http://127.0.0.1:15673/api/overview
 ```
 
-Với Windows PowerShell, lệnh `curl` có thể là alias `Invoke-WebRequest`. Dùng:
+In Windows PowerShell, `curl` may be an alias for `Invoke-WebRequest`. Use:
 
 ```powershell
 curl.exe -i http://127.0.0.1:15673/api/overview
 ```
 
-Một response HTTP `401 Unauthorized` trong ví dụ không có credentials **không đồng nghĩa port mapping lỗi**; ngược lại, request đã tới HTTP API. Một lỗi `Failed to connect`/`Connection refused` mới gợi ý lớp TCP/mapping/listener không hoạt động.
+An HTTP `401 Unauthorized` response in this unauthenticated example **does not mean the port mapping is broken**; on the contrary, the request reached the HTTP API. A `Failed to connect`/`Connection refused` error points to the TCP/mapping/listener layer not working.
 
-Để gọi API có authentication, dùng công cụ quản lý credentials được cấp quyền; tránh đưa mật khẩu thật vào URL, shell history, ảnh chụp hoặc issue tracker. Chỉ riêng việc mở UI/GET API không gửi AMQP message.
+To call the API with authentication, use an authorized credential-management method; avoid putting real passwords in URLs, shell history, screenshots, or issue trackers. Merely opening the UI or GETting the API does not send an AMQP message.
 
-### 5.4. Kiểm tra cổng AMQP từ host
+### 5.4. Checking the AMQP Port from the Host
 
-Trên Windows:
+On Windows:
 
 ```powershell
 Test-NetConnection 127.0.0.1 -Port 5673
 Test-NetConnection 127.0.0.1 -Port 15673
 ```
 
-Trên Linux/macOS nếu có `nc`:
+On Linux/macOS if `nc` is available:
 
 ```bash
 nc -vz 127.0.0.1 5673
 nc -vz 127.0.0.1 15673
 ```
 
-Kết quả TCP connect thành công **chỉ chứng minh socket chấp nhận kết nối**. Nó **chưa** chứng minh:
+A successful TCP connect **only proves a socket accepted the connection**. It **does not** prove:
 
-- Ứng dụng nói đúng AMQP protocol.
-- User/password được broker xác thực.
-- Vhost hợp lệ và user có quyền.
-- Exchange/queue/binding đã được khai báo.
-- Publisher confirm/consumer ACK hoạt động.
+- The application speaks the right AMQP protocol.
+- The broker authenticates the username/password.
+- The vhost is valid and the user has permissions.
+- Exchanges/queues/bindings have been declared.
+- Publisher confirms/consumer ACKs work.
 
-Để kiểm tra AMQP thực sự, chạy một Java Client smoke test như phần 7.
+To verify AMQP for real, run a Java Client smoke test as in section 7.
 
-## 6. Bảng địa chỉ theo vị trí chạy của client
+## 6. Address Table by Client Location
 
-Đây là phần quan trọng nhất khi chuyển từ máy cá nhân sang Docker Compose/Kubernetes.
+This is the most important part when moving from a personal machine to Docker Compose or Kubernetes.
 
-| Client nằm ở đâu? | Hostname nên dùng | AMQP port | Management URL |
+| Where Is the Client? | Hostname to Use | AMQP Port | Management URL |
 | --- | --- | ---: | --- |
-| Java chạy **trực tiếp trên máy host**, lab B | `127.0.0.1` | **5673** | `http://127.0.0.1:15673` |
-| Browser/curl trên **máy host**, lab B | `127.0.0.1` | Không dùng AMQP | **`15673`** |
-| `docker exec` **bên trong RabbitMQ container** | RabbitMQ local listener | **5672** | `http://127.0.0.1:15672` nếu Management local sẵn |
-| App **container cùng Docker Compose network** | `rabbitmq` (tên service) | **5672** | `http://rabbitmq:15672` nếu được phép |
-| App container **khác network** | Không tự thấy service DNS | Không có kết nối cho tới khi cấu hình network | Không tự dùng localhost |
-| App ở máy khác trên LAN | IP/DNS host thật, nếu được phép publish ra interface đó | Host port đã mở theo firewall | HTTP Management nên qua HTTPS/private access |
-| App trong Kubernetes cùng namespace/network | Service DNS của broker | **Service port**, thường 5672 hoặc TLS 5671 | Service management port nếu được expose nội bộ |
-| Người vận hành qua `kubectl port-forward` | `127.0.0.1` trên laptop | Local port được forward | Local management port được forward |
+| Java running **directly on the host**, lab B | `127.0.0.1` | **5673** | `http://127.0.0.1:15673` |
+| Browser/curl on the **host**, lab B | `127.0.0.1` | Does not use AMQP | **`15673`** |
+| `docker exec` **inside the RabbitMQ container** | RabbitMQ local listener | **5672** | `http://127.0.0.1:15672` if local Management is enabled |
+| App **container on the same Docker Compose network** | `rabbitmq` (service name) | **5672** | `http://rabbitmq:15672` if allowed |
+| App container on a **different network** | Cannot resolve service DNS | No connection until networking is configured | Cannot use localhost |
+| App on another machine on the LAN | Real host IP/DNS, if published to that interface | Host port allowed by firewall | HTTP Management should go over HTTPS/private access |
+| App in Kubernetes in the same namespace/network | Broker Service DNS | **Service port**, typically 5672 or TLS 5671 | Service management port if exposed internally |
+| Operator via `kubectl port-forward` | `127.0.0.1` on laptop | Forwarded local port | Forwarded local management port |
 
-### 6.1. Tại sao `localhost` không luôn chỉ RabbitMQ?
+### 6.1. Why Doesn't `localhost` Always Point to RabbitMQ?
 
-Mỗi container trên Docker bridge thường có **network namespace riêng**:
+Each container on a Docker bridge usually has its **own network namespace**:
 
 ```text
-Máy host:
-  localhost = chính máy host / Docker host networking endpoint
+Host machine:
+  localhost = the host machine itself / Docker host networking endpoint
 
 Container "orders-api":
-  localhost = chính container orders-api
-  KHÔNG PHẢI container rabbitmq
+  localhost = container orders-api itself
+  NOT container rabbitmq
 
 Container "rabbitmq":
-  localhost = chính container RabbitMQ
+  localhost = the RabbitMQ container itself
 
-Nếu orders-api và rabbitmq cùng Compose network:
-  orders-api -> rabbitmq:5672  [đúng]
-  orders-api -> localhost:5672 [sai, trừ khi RabbitMQ nằm cùng namespace]
-  orders-api -> localhost:5673 [sai, đây không phải host port của app container]
+If orders-api and rabbitmq share a Compose network:
+  orders-api -> rabbitmq:5672  [correct]
+  orders-api -> localhost:5672 [wrong, unless RabbitMQ shares the same namespace]
+  orders-api -> localhost:5673 [wrong, that is not the app container's host port]
 ```
 
-Đừng hardcode `127.0.0.1` ở Spring Boot rồi chạy ứng dụng trong container tách biệt; lỗi `Connection refused` rất thường do app đang gọi **chính nó**.
+Do not hardcode `127.0.0.1` in Spring Boot and then run the app in a separate container; `Connection refused` very often happens because the app is calling **itself**.
 
-### 6.2. Host port không phải service-to-service port
+### 6.2. A Host Port Is Not a Service-to-Service Port
 
-Nếu Docker Compose file có:
+If a Docker Compose file contains:
 
 ```yaml
 ports:
@@ -395,15 +395,15 @@ ports:
   - "127.0.0.1:15673:15672"
 ```
 
-Khi cùng Compose network, app vẫn kết nối RabbitMQ service ở `rabbitmq:5672`. Port `5673` chỉ dùng để **công bố ra host**. Không cần đổi service-to-service connection khi sửa host port từ `5673` thành `5674`.
+When on the same Compose network, apps still connect to the RabbitMQ service at `rabbitmq:5672`. Port `5673` is only for **publishing to the host**. You do not need to change service-to-service connections when changing the host port from `5673` to `5674`.
 
-**`expose` khác `ports`:** `expose` ghi cổng dự kiến sử dụng nội bộ, không công bố ra host. Các containers trong cùng network vẫn có thể kết nối container port dù không có `ports` hay `expose`, miễn là listener/firewall/permissions cho phép.
+**`expose` vs. `ports`:** `expose` documents ports intended for internal use and does not publish them to the host. Containers on the same network can still connect to the container port even without `ports` or `expose`, as long as the listener, firewall, and permissions allow it.
 
-## 7. Java Client: smoke test thật qua cổng AMQP
+## 7. Java Client: Real Smoke Test Over the AMQP Port
 
-Để chứng minh kết nối không chỉ dừng ở TCP handshake, ta tạo **một queue tạm độc quyền** trong vhost lab, publish một message qua default exchange, nhận lại và gửi manual ACK.
+To prove the connection goes beyond a TCP handshake, we will declare a **temporary exclusive queue** in the lab vhost, publish a message via the default exchange, retrieve it, and send a manual ACK.
 
-### 7.1. Project Maven tối thiểu
+### 7.1. Minimal Maven Project
 
 ```text
 rabbitmq-port-smoke/
@@ -411,7 +411,7 @@ rabbitmq-port-smoke/
 └── src/main/java/vn/example/PortSmoke.java
 ```
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -449,11 +449,11 @@ Nội dung `pom.xml`:
 </project>
 ```
 
-Phiên bản RabbitMQ Java Client ở trên là một phiên bản đã phát hành tính đến thời điểm soạn bài, dùng làm ví dụ **pin dependency cho lab**. Khi đưa vào ứng dụng thật, hãy theo BOM và bản vá bảo mật do tổ chức phê duyệt; Java Client phát hành độc lập với RabbitMQ Server.
+The RabbitMQ Java Client version above was a released version at the time of writing, used as an example of **pinning a lab dependency**. In real applications, follow the BOM and security patches approved by your organization; the Java Client is released independently of RabbitMQ Server.
 
-### 7.2. Mã chạy từ host
+### 7.2. Code Running from the Host
 
-Tạo `src/main/java/vn/example/PortSmoke.java`:
+Create `src/main/java/vn/example/PortSmoke.java`:
 
 ```java
 package vn.example;
@@ -471,12 +471,12 @@ public final class PortSmoke {
     public static void main(String[] args) throws Exception {
         String password = System.getenv("RABBITMQ_PASSWORD");
         if (password == null || password.isBlank()) {
-            throw new IllegalStateException("Thiếu RABBITMQ_PASSWORD");
+            throw new IllegalStateException("Missing RABBITMQ_PASSWORD");
         }
 
         ConnectionFactory factory = new ConnectionFactory();
 
-        // Ứng dụng chạy trên HOST, nên dùng host port 5673.
+        // App runs on the HOST, so use host port 5673.
         factory.setHost(env("RABBITMQ_HOST", "127.0.0.1"));
         factory.setPort(Integer.parseInt(env("RABBITMQ_PORT", "5673")));
         factory.setVirtualHost("lab_vhost");
@@ -488,8 +488,8 @@ public final class PortSmoke {
                  factory.newConnection("port-smoke-host");
              Channel channel = connection.createChannel()) {
 
-            // Server-generated queue name, không durable, exclusive,
-            // auto-delete. Tài nguyên chỉ dùng trong connection lab.
+            // Server-generated queue name, non-durable, exclusive,
+            // auto-delete. Resource used only within this lab connection.
             AMQP.Queue.DeclareOk declared =
                 channel.queueDeclare("", false, true, true, null);
             String queueName = declared.getQueue();
@@ -505,14 +505,14 @@ public final class PortSmoke {
 
             GetResponse delivery = channel.basicGet(queueName, false);
             if (delivery == null) {
-                throw new IllegalStateException("Broker không trả message");
+                throw new IllegalStateException("Broker returned no message");
             }
 
             String body = new String(
                 delivery.getBody(), StandardCharsets.UTF_8);
             if (!"port-mapping-ok".equals(body)) {
                 throw new IllegalStateException(
-                    "Sai nội dung message: " + body);
+                    "Unexpected message body: " + body);
             }
 
             channel.basicAck(
@@ -531,11 +531,11 @@ public final class PortSmoke {
 }
 ```
 
-**Tại sao test này đáng tin hơn `nc`?** Vì nó kiểm tra cùng lúc TCP, AMQP connection handshake, user/password, vhost, queue declare, publish/confirm, routing qua default exchange, delivery và manual ACK.
+**Why is this test more trustworthy than `nc`?** Because it simultaneously verifies TCP, the AMQP connection handshake, username/password, vhost, queue declaration, publish/confirm, routing via the default exchange, delivery, and manual ACK.
 
-**Giới hạn:** Queue tạm non-durable, message không persistent; bài này **chỉ kiểm tra kết nối và mapping**, không tuyên bố độ bền qua restart. Với nghiệp vụ thật, cần durable exchange/queue, publisher confirms có correlation/outbox, manual consumer ACK sau DB commit và idempotency.
+**Limitation:** The temporary queue is non-durable and the message is non-persistent; this test **only verifies connectivity and port mapping**, making no durability claims across restarts. Real workloads require durable exchanges/queues, publisher confirms with correlation/outbox, manual consumer ACK after DB commit, and idempotency.
 
-### 7.3. Chạy bằng Bash
+### 7.3. Running with Bash
 
 ```bash
 export RABBITMQ_HOST=127.0.0.1
@@ -555,30 +555,30 @@ $env:RABBITMQ_PASSWORD = "lab_only_123"
 mvn -q compile exec:java "-Dexec.mainClass=vn.example.PortSmoke"
 ```
 
-Kết quả kỳ vọng tương tự:
+Expected output looks similar to:
 
 ```text
 PASS: host=127.0.0.1 port=5673 vhost=lab_vhost
       queue=amq.gen-... body=port-mapping-ok
 ```
 
-Queue name ngẫu nhiên khác mỗi lần. Khi chương trình đóng connection, queue exclusive/auto-delete sẽ bị dọn. Một cảnh báo logging SLF4J do chưa cấu hình backend có thể xuất hiện tùy Java Client dependency nhưng **không đồng nghĩa kiểm tra AMQP thất bại**.
+The generated queue name differs on each run. When the program closes the connection, the exclusive/auto-delete queue is cleaned up. An SLF4J logging warning about no configured backend may appear depending on Java Client dependencies, which **does not mean the AMQP check failed**.
 
-### 7.4. Nếu Java chạy trong container thay vì host
+### 7.4. If Java Runs in a Container Instead of the Host
 
-Phần code không đổi, chỉ chỉnh:
+Keep the code identical and only adjust:
 
 ```text
 RABBITMQ_HOST=rabbitmq
 RABBITMQ_PORT=5672
-RABBITMQ_PASSWORD=<mật khẩu lab từ secret/compose>
+RABBITMQ_PASSWORD=<lab password from secret/compose>
 ```
 
-Container ứng dụng phải ở **cùng Docker network** với service tên `rabbitmq`. `127.0.0.1:5673` sẽ không đúng trong trường hợp này. Để so sánh, hãy chạy cùng smoke test từ máy host trước, rồi từ app container trong môi trường Compose ở phần 9.
+The application container must be on the **same Docker network** as the `rabbitmq` service. `127.0.0.1:5673` will not work in that case. To compare, run the same smoke test from the host first, then from an app container in the Compose setup in section 9.
 
-## 8. Spring AMQP: hai cấu hình theo nơi ứng dụng chạy
+## 8. Spring AMQP: Two Configurations by Where the App Runs
 
-### 8.1. Spring Boot chạy trên máy host
+### 8.1. Spring Boot Running on the Host
 
 ```yaml
 spring:
@@ -592,9 +592,9 @@ spring:
     requested-heartbeat: 30s
 ```
 
-Nếu dự án Spring Boot sử dụng Spring AMQP auto-configuration, các khóa `spring.rabbitmq.*` trên điều khiển connection factory của client. Không gán `spring.rabbitmq.port: 15673` vì “UI mở được”; ứng dụng sẽ nói AMQP vào HTTP Management và thất bại.
+If your Spring Boot project uses Spring AMQP auto-configuration, these `spring.rabbitmq.*` keys control the client connection factory. Do not set `spring.rabbitmq.port: 15673` just because "the UI opens"; the app will speak AMQP to the HTTP Management listener and fail.
 
-### 8.2. Spring Boot chạy trong Docker Compose cùng RabbitMQ
+### 8.2. Spring Boot Running in Docker Compose Alongside RabbitMQ
 
 ```yaml
 spring:
@@ -608,25 +608,25 @@ spring:
     requested-heartbeat: 30s
 ```
 
-Chỉ **hostname/port** thay đổi vì client chạy trong network khác; user/password/vhost có thể giữ nguyên. **Không đổi `rabbitmq.conf` để listener từ 5672 thành 5673** chỉ vì port host là 5673.
+Only **hostname/port** change because the client runs in a different network; username/password/vhost stay the same. **Do not change `rabbitmq.conf` to move the listener from 5672 to 5673** just because the host port is 5673.
 
-### 8.3. Nếu ứng dụng dùng AMQPS
+### 8.3. If the Application Uses AMQPS
 
-Lúc dùng TLS, cấu hình sẽ khác nhiều hơn số cổng:
+When using TLS, much more changes than just the port number:
 
-- Broker phải có **AMQP TLS listener** hoạt động; thường cổng **5671 container**.
-- Java/Spring phải dùng SSL/TLS, trust CA, xác minh hostname/SAN và có thể client certificates khi mTLS.
-- URI phải đúng `amqps://...` nếu dùng URI configuration, không nhầm với `https://...`.
-- Nếu Docker publish `127.0.0.1:5674:5671`, Java trên host kết nối **5674** với TLS; container cùng network dùng **5671**.
-- Số host port khác 5671 **không tự làm TLS mất tác dụng**, nhưng certificate hostname phải khớp tên server client sử dụng.
+- The broker must have an active **AMQP TLS listener**, typically **container port 5671**.
+- Java/Spring must configure SSL/TLS, trust the CA, verify hostname/SAN, and optionally provide client certificates for mTLS.
+- URIs must use `amqps://...` when using URI configuration, never confused with `https://...`.
+- If Docker publishes `127.0.0.1:5674:5671`, Java on the host connects to **5674** with TLS; containers on the same network use **5671**.
+- Using a host port other than 5671 **does not disable TLS**, though the certificate hostname must match the server name the client connects to.
 
-**Không bật `useSslProtocol()` rồi chỉ trỏ vào lab `5672` non-TLS**, cũng không tắt xác minh certificate để làm kết nối “hết lỗi”.
+**Do not enable `useSslProtocol()` and point it at the non-TLS `5672` lab**, nor disable certificate verification just to make the connection "stop erroring."
 
-## 9. Docker Compose: phân biệt host port và DNS service
+## 9. Docker Compose: Distinguishing Host Port and Service DNS
 
-Đây là phương án nên dùng khi bài thực hành có cả publisher/consumer container và RabbitMQ. Compose tạo một network mặc định cho project, và mỗi service được tìm bằng **tên service**.
+This is the preferred approach when the lab includes both publisher/consumer containers and RabbitMQ. Compose creates a default network for the project, and each service is reachable by **service name**.
 
-### 9.1. File `compose.yaml` mẫu
+### 9.1. Sample `compose.yaml`
 
 ```yaml
 services:
@@ -638,7 +638,7 @@ services:
       RABBITMQ_DEFAULT_PASS: lab_only_123
       RABBITMQ_DEFAULT_VHOST: lab_vhost
     ports:
-      # Để app trên HOST có thể truy cập cặp host ports:
+      # Expose host port pair so apps on the HOST can connect:
       - "127.0.0.1:5673:5672"
       - "127.0.0.1:15673:15672"
     healthcheck:
@@ -647,8 +647,8 @@ services:
       timeout: 5s
       retries: 12
 
-  # MẪU tích hợp: chỉ thêm service này nếu bạn có image
-  # vn-example/rabbitmq-port-smoke:lab được build trong project riêng.
+  # INTEGRATION TEMPLATE: only add this service if you have the
+  # vn-example/rabbitmq-port-smoke:lab image built in a separate project.
   # app:
   #   image: vn-example/rabbitmq-port-smoke:lab
   #   environment:
@@ -660,16 +660,16 @@ services:
   #       condition: service_healthy
 ```
 
-**Không cần `networks` tường minh:** Compose tự tạo project network để container `app` phân giải tên `rabbitmq`. Không dùng IP động container vì IP có thể thay đổi sau recreate.
+**No explicit `networks` needed:** Compose automatically creates a project network so the `app` container resolves `rabbitmq`. Never use dynamic container IPs, as IPs can change after recreation.
 
-**`depends_on: condition: service_healthy`** giúp khởi động app khi healthcheck của broker đạt, nhưng **không thay thế** retry/recovery của client, xác thực vhost, topology provisioning hay xử lý khi broker restart về sau.
+**`depends_on: condition: service_healthy`** delays starting the app until the broker's healthcheck passes, but **does not replace** client retry/recovery, vhost verification, topology provisioning, or handling later broker restarts.
 
-Tài khoản trong YAML là **demo password**; nếu dùng repo chia sẻ, hãy thay bằng secret management và không commit credential thật. Image không mount volume nên dữ liệu mất khi container bị loại bỏ/recreated; đây là lab tạm thời.
+The credentials in the YAML are a **demo password**; in shared repositories, replace them with secret management and never commit real credentials. The image does not mount a volume, so data is lost when the container is removed/recreated; this is an ephemeral lab.
 
-### 9.2. Lệnh Compose
+### 9.2. Compose Commands
 
 ```bash
-# Chạy tại thư mục có compose.yaml
+# Run in the directory containing compose.yaml
 docker compose up -d
 docker compose ps
 docker compose port rabbitmq 5672
@@ -678,31 +678,31 @@ docker compose exec rabbitmq rabbitmq-diagnostics -s listeners
 docker compose exec rabbitmq rabbitmqctl list_vhosts
 ```
 
-Kỳ vọng:
+Expected:
 
-- `docker compose port rabbitmq 5672` trả host port **5673** (và host bind).
-- `docker compose port rabbitmq 15672` trả host port **15673**.
-- `rabbitmq-diagnostics` trong container vẫn báo listener `5672`/`15672`.
-- Nếu thêm `app` service cùng project, `RABBITMQ_HOST=rabbitmq` và `RABBITMQ_PORT=5672`.
+- `docker compose port rabbitmq 5672` returns host port **5673** (and host bind address).
+- `docker compose port rabbitmq 15672` returns host port **15673**.
+- `rabbitmq-diagnostics` inside the container still reports listeners `5672`/`15672`.
+- If adding an `app` service in the same project, set `RABBITMQ_HOST=rabbitmq` and `RABBITMQ_PORT=5672`.
 
-**Không chạy đồng thời** `docker run --name rmq-ports-lab` và Compose dùng cùng host ports `5673/15673`. Chọn một phương án; nếu không, container khởi động sau sẽ báo **address/port already allocated**.
+**Do not run** `docker run --name rmq-ports-lab` and Compose with the same host ports `5673/15673` simultaneously. Choose one method; otherwise the container started second will fail with **address/port already allocated**.
 
-### 9.3. Compose không cần publish AMQP để app cùng network dùng được
+### 9.3. Compose Does Not Need to Publish AMQP for Same-Network Apps
 
-Nếu lab **chỉ** có các services trong cùng Compose network và không cần Java trên host, bạn có thể bỏ:
+If the lab **only** contains services on the same Compose network and does not need Java on the host, you can omit:
 
 ```yaml
 ports:
   - "127.0.0.1:5673:5672"
 ```
 
-App container vẫn có thể gọi `rabbitmq:5672` trên network nội bộ. Chỉ cần công bố cổng host khi có client **ngoài network** cần truy cập. Có thể giữ Management port host local cho browser, nhưng nên tắt hoặc giới hạn quyền nếu không dùng.
+App containers can still call `rabbitmq:5672` over the internal network. You only need to publish a host port when clients **outside the network** must connect. You may keep the Management port bound locally for a browser, or disable/restrict it when not needed.
 
-## 10. Port conflict và cách đổi cổng an toàn
+## 10. Port Conflicts and How to Change Ports Safely
 
-### 10.1. Trường hợp nhiều RabbitMQ labs cùng máy
+### 10.1. Running Multiple RabbitMQ Labs on the Same Machine
 
-Hai containers có thể cùng lắng nghe `5672` **bên trong từng container**, vì chúng có network namespaces khác nhau. Điều không thể làm cùng lúc là **cùng bind một host IP:port**.
+Two containers can both listen on `5672` **inside each container** because they have separate network namespaces. What cannot be done simultaneously is **binding the same host IP:port**.
 
 | Lab | Container AMQP | Host AMQP | Container HTTP | Host HTTP |
 | --- | ---: | ---: | ---: | ---: |
@@ -710,217 +710,217 @@ Hai containers có thể cùng lắng nghe `5672` **bên trong từng container*
 | `rmq-lab-b` | 5672 | 5674 | 15672 | 15674 |
 | `rmq-lab-c` | 5672 | 5675 | 15672 | 15675 |
 
-Dù các containers đều có `container:5672`/`container:15672`, mỗi host port phải khác trong cùng interface.
+Even though all containers use `container:5672`/`container:15672`, each host port must differ on the same interface.
 
-Ví dụ tạo một lab B độc lập, **chỉ nếu host ports mới còn trống**:
+Example starting an independent lab B, **only if the new host ports are free**:
 
 ```bash
 docker run --rm -d --name rmq-lab-b -p 127.0.0.1:5674:5672 -p 127.0.0.1:15674:15672 -e RABBITMQ_DEFAULT_USER=lab_user -e RABBITMQ_DEFAULT_PASS=lab_only_123 -e RABBITMQ_DEFAULT_VHOST=lab_vhost rabbitmq:4-management
 ```
 
-**Không đổi RabbitMQ listener trong container thành 5674**. Thay host port không làm đổi exchange, queue, vhost, user, credentials hay RabbitMQ node internals.
+**Do not change RabbitMQ's listener inside the container to 5674.** Changing the host port does not alter exchanges, queues, vhosts, users, credentials, or RabbitMQ node internals.
 
-### 10.2. Một cổng host không được map đến hai containers cùng lúc
+### 10.2. One Host Port Cannot Map to Two Containers Simultaneously
 
-Khi bạn thấy lỗi Docker kiểu:
+When you see a Docker error such as:
 
 ```text
 Ports are not available: exposing port TCP
 127.0.0.1:5673 ... bind: address already in use
 ```
 
-Hướng xử lý:
+Troubleshooting steps:
 
-1. Chạy `docker ps` để biết container nào đã publish cổng này.
-2. Xác nhận có service khác (database, RabbitMQ local, ứng dụng) đang sử dụng.
-3. Chọn host port khác, ví dụ `5676`, và cập nhật **duy nhất** client chạy từ host.
-4. Giữ container port `5672` nếu broker vẫn nghe mặc định.
-5. Chạy `docker port` + smoke test để xác nhận.
+1. Run `docker ps` to see which container already published this port.
+2. Check whether another service (database, local RabbitMQ, application) is using it.
+3. Choose another host port, such as `5676`, and update **only** the client running from the host.
+4. Keep container port `5672` if the broker still listens on the default.
+5. Run `docker port` + the smoke test to verify.
 
-Không hủy container của người khác hoặc thay firewall production chỉ để giải phóng cổng cho bài học.
+Do not kill someone else's container or alter production firewalls just to free a port for a lesson.
 
-### 10.3. Mapping không tự thay đổi khi container đã tạo
+### 10.3. Mappings Do Not Change Automatically on an Existing Container
 
-Các `-p` mappings thường được quyết định lúc **tạo container**. Không có cách sửa port mapping của một container Docker đã chạy như sửa giá trị trong config ứng dụng.
+The `-p` mappings are normally fixed at **container creation time**. There is no way to edit port mappings of a running Docker container like editing an application config value.
 
-Nếu muốn đổi host port của **container lab không có dữ liệu cần giữ**, có thể dừng/xóa rồi tạo container mới với `-p` khác. Nếu container có **data volume thật**, phải quản lý lifecycle/volume và backups trước khi recreate. **Không xóa volume production để đổi port**.
+If you want to change the host port of a **lab container with no data worth keeping**, stop/remove it and create a new container with a different `-p`. If the container has a **real data volume**, manage its lifecycle/volume and backups before recreating. **Never delete a production volume just to change a port.**
 
-## 11. Listener RabbitMQ khác Docker mapping như thế nào?
+## 11. How Does a RabbitMQ Listener Differ from Docker Mapping?
 
-Có hai lớp cấu hình độc lập.
+There are two independent configuration layers.
 
-### 11.1. Cấu hình broker `rabbitmq.conf`
+### 11.1. Broker Configuration `rabbitmq.conf`
 
-Ví dụ mô tả listener:
+Example listener configuration:
 
 ```ini
-# Chỉ minh họa cấu hình RabbitMQ, không phải Docker.
+# Illustrates RabbitMQ configuration only, not Docker.
 listeners.tcp.default = 5672
 management.tcp.port = 15672
 ```
 
-Khi RabbitMQ đã lắng nghe hai cổng này trong container, Docker có thể publish ra host **5673 và 15673** mà không cần sửa `rabbitmq.conf`.
+When RabbitMQ already listens on these two ports inside the container, Docker can publish them to host **5673 and 15673** without touching `rabbitmq.conf`.
 
-Ngược lại, nếu bạn chủ động đổi:
+Conversely, if you intentionally change them:
 
 ```ini
 listeners.tcp.default = 5678
 management.tcp.port = 15678
 ```
 
-thì Docker mapping cũng phải trỏ đến **container ports mới**, ví dụ:
+then the Docker mapping must also point to the **new container ports**, for example:
 
 ```text
 -p 127.0.0.1:5673:5678
 -p 127.0.0.1:15673:15678
 ```
 
-Nhưng đây là **hai bước cấu hình**, không phải một hiệu ứng tự động. Không cần thực hiện trường hợp này để học port mapping.
+However, these are **two separate configuration steps**, not an automatic side effect. You do not need to do this to learn port mapping.
 
-### 11.2. Mở cổng Docker không khiến RabbitMQ tự tạo listener
+### 11.2. Opening a Docker Port Does Not Make RabbitMQ Create a Listener
 
-Giả sử bạn chạy:
+Suppose you run:
 
 ```text
 -p 127.0.0.1:5674:5671
 -p 127.0.0.1:15674:15671
 ```
 
-Nó chỉ công bố **container ports 5671 và 15671**. Nếu broker không được cấu hình AMQP TLS/Management HTTPS:
+This only publishes **container ports 5671 and 15671**. If the broker is not configured for AMQP TLS/Management HTTPS:
 
-- `rabbitmq-diagnostics listeners` **không** có 5671/15671.
-- Java `amqps://127.0.0.1:5674` và browser `https://127.0.0.1:15674` không hoạt động.
-- Sửa lỗi bằng cách **cấu hình TLS listeners/certificates đúng** hoặc quay về port non-TLS trong lab cô lập, chứ không dùng `http` tới TLS port.
+- `rabbitmq-diagnostics listeners` will **not** list 5671/15671.
+- Java `amqps://127.0.0.1:5674` and browser `https://127.0.0.1:15674` will not work.
+- Fix it by **properly configuring TLS listeners/certificates**, or falling back to non-TLS ports in an isolated lab—never by pointing `http` at a TLS port.
 
-**Cần phân biệt:** `5671` là **AMQP over TLS**, `15671` là **HTTPS** cho Management; TLS là lớp bảo mật, không biến hai giao thức thành một.
+**Distinction:** `5671` is **AMQP over TLS**, while `15671` is **HTTPS** for Management; TLS is the security layer and does not merge the two protocols into one.
 
-### 11.3. TLS lab và production
+### 11.3. TLS in Labs and Production
 
-Trong production, nên:
+In production, you should:
 
-1. Cấu hình broker AMQP TLS listener cùng certificate/private key và CA phù hợp.
-2. Dùng `amqps`, client truststore/CA và hostname verification; mTLS khi chính sách yêu cầu.
-3. Cấu hình Management HTTPS listener độc lập hoặc đặt Management phía sau reverse proxy TLS được bảo vệ.
-4. Chỉ công bố Management qua private network, VPN/bastion hoặc ingress có auth/ACL.
-5. Không log private keys, password hay URI chứa credentials; lưu secrets trong cơ chế bảo mật được phê duyệt.
-6. Test certificate expiration/rotation và SNI/SAN khi chạy qua load balancer.
+1. Configure the broker AMQP TLS listener with proper certificates/private keys and CA.
+2. Use `amqps`, client truststore/CA, and hostname verification; mTLS when required by policy.
+3. Configure an independent Management HTTPS listener or place Management behind a secured TLS reverse proxy.
+4. Expose Management only via private networks, VPN/bastion, or ingress with auth/ACL.
+5. Never log private keys, passwords, or URIs containing credentials; store secrets in an approved secret mechanism.
+6. Test certificate expiration/rotation and SNI/SAN when running behind a load balancer.
 
-**Không dùng `useSslProtocol()` với broker chỉ nghe plaintext và không tắt certificate verification để làm bài “qua test”.** Docker `-p` không hỗ trợ làm TLS handshake thay cho broker/proxy.
+**Do not use `useSslProtocol()` against a plaintext-only broker, and do not disable certificate verification just to make a test "pass."** Docker `-p` does not perform a TLS handshake on behalf of the broker or a proxy.
 
-## 12. HTTP Management, AMQP và CLI là ba con đường khác nhau
+## 12. HTTP Management, AMQP, and CLI Are Three Different Paths
 
-Người học thường gộp mọi thứ dưới tên “kết nối RabbitMQ”. Thực tế có nhiều phương thức:
+Learners often lump everything together as "connecting to RabbitMQ." In reality, there are multiple paths:
 
-| Công cụ | Cổng/giao thức thường dùng | Mục tiêu |
+| Tool | Typical Port / Protocol | Purpose |
 | --- | --- | --- |
 | Java `ConnectionFactory` | `5672`/`5671` AMQP | Publish/consume, declare topology |
 | Spring `RabbitTemplate` | `5672`/`5671` AMQP | Publish, confirms/returns |
 | Spring `@RabbitListener` | `5672`/`5671` AMQP | Consume, manual ACK |
-| Browser Management UI | `15672` HTTP hoặc `15671` HTTPS | Xem exchange/queue/binding/metrics |
+| Browser Management UI | `15672` HTTP or `15671` HTTPS | Inspect exchanges/queues/bindings/metrics |
 | `curl /api/overview` | `15672`/`15671` HTTP(S) | REST API |
-| `rabbitmq-diagnostics`/`rabbitmqctl` | Erlang distribution/epmd tới node | Nội bộ vận hành/CLI node, **không dùng AMQP 5672** |
-| Prometheus scraper | `15692` HTTP nếu bật plugin | Thu thập metrics |
+| `rabbitmq-diagnostics`/`rabbitmqctl` | Erlang distribution/epmd to node | Internal admin/CLI operations, **does not use AMQP 5672** |
+| Prometheus scraper | `15692` HTTP if plugin enabled | Metrics scraping |
 
-### 12.1. Vì sao `rabbitmqctl` chạy từ host không dùng port 5673?
+### 12.1. Why Doesn't `rabbitmqctl` Run from the Host Use Port 5673?
 
-`rabbitmqctl` là CLI quản trị node qua **Erlang distribution** và xác thực bằng Erlang cookie, không phải AMQP publisher. Nó không tự biến cổng `-p 5673:5672` thành đường để gọi RabbitMQ CLI.
+`rabbitmqctl` is a node administration CLI using **Erlang distribution** and authenticated with an Erlang cookie—it is not an AMQP publisher. It does not turn `-p 5673:5672` into a channel for invoking the RabbitMQ CLI.
 
-Trong bài lab, cách dễ nhất:
+In the lab, the simplest way is:
 
 ```bash
 docker exec rmq-ports-lab rabbitmqctl list_vhosts
 docker exec rmq-ports-lab rabbitmq-diagnostics -s listeners
 ```
 
-Không cần công bố `4369` hoặc `25672` ra host. Đối với cluster production, CLI cần node names/cookie/nội bộ network và quyền phù hợp; đừng mở distribution port công khai chỉ để có thể gọi CLI từ laptop.
+There is no need to publish `4369` or `25672` to the host. In production clusters, the CLI relies on node names, cookies, internal networking, and proper permissions; never expose distribution ports publicly just to call the CLI from a laptop.
 
-### 12.2. Prometheus port không đồng nghĩa Management port
+### 12.2. The Prometheus Port Is Not the Management Port
 
-Nếu muốn đo queue backlog, consumer count, publisher confirms hoặc resource alarms bằng Prometheus, cần plugin `rabbitmq_prometheus` và listener tương ứng. Thường dùng `15692` nội bộ.
+If you want to measure queue backlog, consumer count, publisher confirms, or resource alarms with Prometheus, you need the `rabbitmq_prometheus` plugin and its listener, typically `15692` internally.
 
 ```bash
-# Chỉ khi lab cần Prometheus, không phải yêu cầu cho bài này.
+# Only if the lab requires Prometheus; not required for this lesson.
 docker exec rmq-ports-lab rabbitmq-plugins enable rabbitmq_prometheus
 docker exec rmq-ports-lab rabbitmq-diagnostics -s listeners
 ```
 
-**Chú ý:** Nếu container **không được tạo với `-p` cho 15692**, việc bật plugin chỉ khiến scraper trong cùng network có thể truy cập listener (nếu network/ACL cho phép), không tự bổ sung mapping host. Muốn cho scraper từ host truy cập, phải cấu hình publish/cổng host có chủ đích và cân nhắc bảo mật. Không công bố Prometheus metrics ra Internet.
+**Note:** If the container was **not created with `-p` for 15692**, enabling the plugin only makes the listener reachable to scrapers on the same network (if network/ACLs permit); it does not retroactively add a host port mapping. To let a host scraper access it, you must deliberately configure host port publishing and consider security. Do not expose Prometheus metrics to the Internet.
 
-## 13. Kubernetes: port-forward không giống Service port
+## 13. Kubernetes: `port-forward` Is Not the Same as a Service Port
 
-Khi học lên mức cluster, cặp host/container của Docker tương ứng một phần với **Service port / targetPort / local port-forward** ở Kubernetes.
+When moving up to cluster environments, Docker's host/container pair corresponds roughly to **Service port / targetPort / local port-forward** in Kubernetes.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```text
-Spring app trong Kubernetes:
+Spring app in Kubernetes:
   host = rabbitmq.messaging.svc.cluster.local
-  port = Service port (ví dụ 5672)
+  port = Service port (e.g. 5672)
 
 RabbitMQ Pod:
   AMQP listener = targetPort 5672
   HTTP Management = targetPort 15672
 
-Người quản trị trên laptop:
+Admin on laptop:
   kubectl port-forward svc/<rabbitmq-service> 5673:5672 15673:15672
   Java local -> 127.0.0.1:5673
   Browser local -> http://127.0.0.1:15673
 ```
 
-Các lệnh **chỉ để minh họa môi trường đã cấp quyền**:
+Commands **illustrating an authorized environment only**:
 
 ```bash
-# Lệnh read-only: kiểm tra services trong namespace
+# Read-only command: inspect services in namespace
 kubectl -n messaging get svc
 
-# Khi service thực sự có các ports tương ứng:
+# When the service actually exposes the corresponding ports:
 kubectl -n messaging port-forward svc/rabbitmq 5673:5672 15673:15672
 ```
 
-Tên service `rabbitmq`/namespace `messaging` phải được thay bằng tên thật; RabbitMQ Cluster Operator có thể tạo nhiều services với vai trò khác nhau. Port-forward chỉ có hiệu lực **khi phiên terminal còn chạy** và có thể bị ngắt khi pod/network thay đổi. Nó hữu ích cho debug, **không phải đường kết nối production HA**.
+Replace the `rabbitmq` service name and `messaging` namespace with your actual names; the RabbitMQ Cluster Operator may create multiple services with different roles. `port-forward` remains active **only while the terminal session runs** and can break if pods or networking change. It is useful for debugging, **not a production HA connection path**.
 
-**Không nhập `127.0.0.1:5673` vào cấu hình của một app Pod** chỉ vì laptop đang port-forward. Pod vẫn phải kết nối **Service DNS** theo cluster network. Cũng không đồng nhất Kubernetes NodePort/Ingress/LoadBalancer với Docker `-p` mà chưa hiểu network và security boundaries.
+**Never put `127.0.0.1:5673` into an app Pod's config** just because your laptop is running `port-forward`. Pods must still connect to the **Service DNS** over the cluster network. Also do not equate Kubernetes NodePort/Ingress/LoadBalancer with Docker `-p` without understanding the network and security boundaries.
 
-## 14. Bảng chẩn đoán lỗi theo từng lớp
+## 14. Layer-by-Layer Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Cách xác minh | Hướng xử lý |
+| Symptom | Likely Cause to Check | How to Verify | Resolution |
 | --- | --- | --- | --- |
-| `docker run` báo `address already in use` | Host port đã bị chiếm | `docker ps`, `Get-NetTCPConnection`/`lsof` | Đổi **host port**, giữ container port |
-| `docker ps` không thấy container | Container chưa chạy hoặc đã exit | `docker ps -a`, `docker logs` | Kiểm tra startup/image/config |
-| `docker port` đúng nhưng Java `Connection refused` | Listener chưa sẵn sàng, wrong IP/port, container down | `rabbitmq-diagnostics listeners`, TCP test | Khởi động broker, dùng đúng `5673` từ host |
-| `localhost:5672` không kết nối, `localhost:5673` thành công | Mapping host `5673:5672` | `docker port` | Java host dùng 5673 |
-| Java container gọi `localhost:5673` bị refused | Localhost của **app container**, không phải broker | Compose network/DNS, app config | Gọi `rabbitmq:5672` |
-| Browser mở `http://127.0.0.1:5673` bị lỗi | Cổng 5673 là AMQP, không HTTP | `docker port` | Dùng `http://127.0.0.1:15673` |
-| Java AMQP tới `15673` bị `protocol/header` lỗi | Đang nói AMQP vào HTTP listener | Logs, effective port | Dùng AMQP host port 5673 |
-| HTTP API trả `401 Unauthorized` | API hoạt động nhưng chưa xác thực | `curl -i /api/overview` | Dùng account/credentials có quyền |
-| UI trả `403 Forbidden` | Account đã auth nhưng thiếu role/permissions | User tags, server logs | Cấp quyền phù hợp, không dùng admin app user |
-| `ACCESS_REFUSED` khi AMQP connect | Wrong password/vhost permissions/guest restriction | Server auth logs, `list_users`, `list_permissions` | Sửa account và vhost, không đổi cổng mù |
-| TLS handshake error ở 5672 | Client dùng TLS vào listener plaintext | `listeners`, Java SSL config | TLS listener đúng 5671 (hoặc mapped host port) |
-| HTTP tới 15671 báo SSL/protocol error | Dùng sai scheme/HTTPS chưa bật | `listeners`, certificate | Bật HTTPS listener và dùng `https://` |
-| `404 NOT_FOUND - no exchange` sau khi đã connect | Exchange không tồn tại trong vhost | `list_exchanges -p` | Provision/sửa tên exchange, mở channel mới |
-| `312 NO_ROUTE` | Exchange tồn tại nhưng binding không match | `list_bindings`, returns | Sửa routing/binding; không liên quan port mapping |
-| `406 PRECONDITION_FAILED` | Redeclare queue/exchange sai thuộc tính | Queue/exchange inventory | Sửa declaration, không xóa queue chứa dữ liệu |
-| Cổng TCP mở nhưng Java auth timeout | Broker overload, TLS mismatch, network proxy, startup chưa xong | Broker logs, handshake, alarms | Kiểm tra từ socket tới protocol/auth |
-| `rabbitmqctl` từ host không kết nối qua 5673 | CLI cần Erlang distribution, không phải AMQP | `docker exec ... rabbitmqctl` | Dùng CLI trong container hoặc môi trường quản trị đúng |
-| `http://127.0.0.1:15673` vào được từ LAN | Host port bị công bố rộng hoặc firewall/proxy sai | `docker port`, host bind addr | Bind `127.0.0.1`, kiểm soát firewall/auth |
-| Browser UI vào được nhưng publisher không thể connect | 15672 listener khỏe, AMQP listener không nhất thiết khỏe | Check riêng 5672 + Java handshake | Xác minh cả hai cổng và vhost |
-| App chạy trong Compose chỉ truy cập được sau restart | Race startup, broker chưa ready, missing recovery | Healthcheck, logs, client retries | Readiness + retries/reconnect đúng lifecycle |
+| `docker run` reports `address already in use` | Host port already occupied | `docker ps`, `Get-NetTCPConnection`/`lsof` | Change the **host port**, keep the container port |
+| `docker ps` does not show the container | Container not running or exited | `docker ps -a`, `docker logs` | Check startup/image/config |
+| `docker port` looks right, yet Java gets `Connection refused` | Listener not ready, wrong IP/port, container down | `rabbitmq-diagnostics listeners`, TCP test | Start broker, use `5673` from host |
+| `localhost:5672` fails, `localhost:5673` succeeds | Host mapping is `5673:5672` | `docker port` | Host Java app uses 5673 |
+| Containerized Java calling `localhost:5673` gets refused | `localhost` refers to the **app container**, not broker | Compose network/DNS, app config | Call `rabbitmq:5672` |
+| Browser opening `http://127.0.0.1:5673` fails | Port 5673 is AMQP, not HTTP | `docker port` | Use `http://127.0.0.1:15673` |
+| Java AMQP connecting to `15673` gets `protocol/header` error | Speaking AMQP to the HTTP listener | Logs, effective port | Use AMQP host port 5673 |
+| HTTP API returns `401 Unauthorized` | API works, missing/invalid auth | `curl -i /api/overview` | Use authorized account/credentials |
+| UI returns `403 Forbidden` | Authenticated, lacks role/permissions | User tags, server logs | Grant needed permissions; avoid admin user for apps |
+| `ACCESS_REFUSED` on AMQP connect | Wrong password/vhost permissions/`guest` restriction | Server auth logs, `list_users`, `list_permissions` | Fix account and vhost; do not change ports blindly |
+| TLS handshake error on 5672 | Client uses TLS against plaintext listener | `listeners`, Java SSL config | Use TLS listener 5671 (or its mapped host port) |
+| HTTP to 15671 reports SSL/protocol error | Wrong scheme or HTTPS not enabled | `listeners`, certificate | Enable HTTPS listener and use `https://` |
+| `404 NOT_FOUND - no exchange` after connecting | Exchange does not exist in vhost | `list_exchanges -p` | Provision/fix exchange name, open a new channel |
+| `312 NO_ROUTE` | Exchange exists, no binding matches | `list_bindings`, returns | Fix routing/bindings; unrelated to port mapping |
+| `406 PRECONDITION_FAILED` | Redeclared queue/exchange with mismatched properties | Queue/exchange inventory | Fix declaration; do not delete queues holding data |
+| TCP opens, but Java auth times out | Broker overload, TLS mismatch, proxy, still starting | Broker logs, handshake, alarms | Trace from socket to protocol/auth |
+| `rabbitmqctl` from host fails on 5673 | CLI uses Erlang distribution, not AMQP | `docker exec ... rabbitmqctl` | Run CLI in container or authorized admin environment |
+| `http://127.0.0.1:15673` reachable from LAN | Host port bound too broadly or firewall/proxy issue | `docker port`, host bind addr | Bind `127.0.0.1`, tighten firewall/auth |
+| Browser UI opens, but publisher cannot connect | 15672 listener healthy, AMQP listener not necessarily healthy | Check 5672 separately + Java handshake | Verify both ports and vhost |
+| App in Compose only connects after restart | Startup race, broker not ready, missing recovery | Healthcheck, logs, client retries | Proper readiness + retries/reconnect lifecycle |
 
-### 14.1. Quy trình 6 bước khi “không kết nối được RabbitMQ”
+### 14.1. Six-Step Procedure When "Cannot Connect to RabbitMQ"
 
-**Bước 1 — Xác định client chạy ở đâu.** Host, Compose container, VM hay Pod? Ghi lại effective hostname/port. Không thay IP/cổng theo cảm giác.
+**Step 1 — Determine where the client runs.** Host, Compose container, VM, or Pod? Record the effective hostname/port. Do not swap IPs/ports by guesswork.
 
-**Bước 2 — Xác định giao thức.** AMQP, AMQPS, HTTP, HTTPS hay Erlang CLI? Dùng đúng cổng/protocol.
+**Step 2 — Determine the protocol.** AMQP, AMQPS, HTTP, HTTPS, or Erlang CLI? Use the matching port/protocol.
 
-**Bước 3 — Kiểm tra công bố cổng.** Với Docker từ host, chạy `docker port <container>`. Nếu không có ánh xạ mong đợi, phải điều chỉnh cách tạo container, không sửa Java để gọi cổng nội bộ không được công bố.
+**Step 3 — Check port publishing.** For Docker from the host, run `docker port <container>`. If the expected mapping is missing, adjust how the container is run—do not point host Java at an unpublished internal port.
 
-**Bước 4 — Kiểm tra listener thực.** Chạy `docker exec ... rabbitmq-diagnostics -s listeners`. Cổng không xuất hiện trong danh sách listener nghĩa là broker không nhận kết nối ở đó.
+**Step 4 — Check actual listeners.** Run `docker exec ... rabbitmq-diagnostics -s listeners`. A port missing from the listener list means the broker is not accepting connections there.
 
-**Bước 5 — Kiểm tra TCP và handshake.** `Test-NetConnection` hoặc `nc` rồi Java smoke test/HTTP API. TCP connect thành công **không bảo đảm** auth/vhost/TLS đúng.
+**Step 5 — Check TCP and handshake.** `Test-NetConnection` or `nc`, followed by the Java smoke test/HTTP API. TCP connect succeeding **does not guarantee** auth/vhost/TLS are right.
 
-**Bước 6 — Chỉ khi connect thành công mới kiểm tra topology.** `list_exchanges`, `list_queues`, `list_bindings`, permissions và confirms/returns. Đừng chữa `404 no exchange` bằng cách thay `5673` thành `15673`.
+**Step 6 — Check topology only after connection succeeds.** `list_exchanges`, `list_queues`, `list_bindings`, permissions, and confirms/returns. Do not try to fix `404 no exchange` by changing `5673` to `15673`.
 
-### 14.2. Mẫu nhật ký chẩn đoán
+### 14.2. Diagnostic Log Template
 
 ```text
 Environment:                  local Docker lab B
@@ -940,74 +940,74 @@ Secrets in logs:              NONE
 Decision:                     PASS / FAIL / INCOMPLETE
 ```
 
-Thông tin này đủ để người khác kiểm tra routing sau đó mà không phải đoán mỗi công cụ đang kết nối tới node/vhost nào.
+This information gives anyone enough context to investigate routing next without guessing which node or vhost each tool is hitting.
 
-## 15. Bảo mật khi công bố cổng
+## 15. Security When Publishing Ports
 
-### 15.1. Các mặc định dễ gây rủi ro
+### 15.1. Risky Defaults
 
 ```text
 -p 5672:5672
 -p 15672:15672
 ```
 
-Khi thiếu host IP, Docker thường bind ra **mọi interface**. Trên laptop nối Wi-Fi công cộng hoặc một máy có public IP, RabbitMQ/Management có thể bị truy cập ngoài ý muốn nếu firewall cho phép.
+Without a host IP, Docker usually binds to **all interfaces**. On a laptop on public Wi-Fi or a machine with a public IP, RabbitMQ/Management could be exposed unintentionally if firewall rules permit.
 
-Thay bằng:
+Replace with:
 
 ```text
 -p 127.0.0.1:5673:5672
 -p 127.0.0.1:15673:15672
 ```
 
-Đây là phòng vệ cho **local lab**, không phải chiến lược security đầy đủ. Các phiên bản Docker Engine cũ trước **28.0.0** có caveat liên quan tới việc host cùng LAN có thể truy cập port được bind vào loopback trong một số cấu hình; nên cập nhật Docker và dùng firewall nếu yêu cầu bảo mật chặt.
+This is a safeguard for a **local lab**, not a complete security strategy. Docker Engine versions prior to **28.0.0** had caveats where hosts on the same LAN could reach loopback-bound ports under certain setups; keep Docker updated and use a firewall where strict security is needed.
 
-### 15.2. Không dùng user `guest` để nối từ app container
+### 15.2. Do Not Use `guest` from App Containers
 
-RabbitMQ có user mặc định `guest` nhưng mặc định **chỉ được phép kết nối local loopback từ góc nhìn broker**. Một ứng dụng ở container khác qua bridge network bị xem như remote client, nên `guest/guest` có thể bị từ chối dù host/port đúng.
+RabbitMQ includes a default `guest` user, but by default it **is only allowed to connect via local loopback from the broker's perspective**. An app in another container over a bridge network looks like a remote client, so `guest/guest` may be rejected even when host and port are right.
 
-**Không sửa:**
+**Do not configure:**
 
 ```ini
-# KHÔNG KHUYẾN NGHỊ: làm mất bảo vệ mặc định của guest.
+# NOT RECOMMENDED: removes default protection on guest.
 loopback_users = none
 ```
 
-Hãy tạo user ứng dụng riêng, cấp permissions trên **đúng vhost**. Bài đã dùng `lab_user` qua biến môi trường khởi tạo image. Trong production, giới hạn từng user có quyền `configure`/`write`/`read` cần thiết, ưu tiên TLS và secret management.
+Create a dedicated application user and grant permissions on the **right vhost**. This lesson created `lab_user` via image initialization variables. In production, scope each user to the needed `configure`/`write`/`read` permissions, prefer TLS, and use secret management.
 
-### 15.3. Management UI là bề mặt quản trị
+### 15.3. Management UI Is an Administrative Surface
 
-UI/HTTP API có thể đọc topology và thực hiện hành động thay đổi/xóa resources tùy quyền. Do đó:
+The UI/HTTP API can read topology and modify/delete resources depending on permissions. Therefore:
 
-- Không công bố `15672` ra Internet bằng image lab có password đơn giản.
-- Dùng VPN/bastion/private network, reverse proxy có TLS, authentication/authorization và audit.
-- Không để dev/test account có role quản trị production.
-- Bật `management` chỉ nơi cần; tách quyền monitor read-only với quyền mutate.
-- API screenshots/logs có thể chứa topology và thông tin nhạy cảm; lọc trước khi chia sẻ.
-- Docker `127.0.0.1` binding không phải quyền truy cập của RabbitMQ; vẫn cần đúng account/vhost.
+- Never expose `15672` to the Internet on a lab image with simple passwords.
+- Use a VPN/bastion/private network, a TLS reverse proxy, authentication/authorization, and auditing.
+- Do not grant dev/test accounts production admin roles.
+- Enable `management` only where needed; separate read-only monitoring roles from mutating roles.
+- API screenshots/logs can expose topology and sensitive data; redact before sharing.
+- Docker's `127.0.0.1` binding is not RabbitMQ access control; valid accounts and vhosts are still required.
 
-### 15.4. Cluster port không phải cổng ứng dụng
+### 15.4. Cluster Ports Are Not Application Ports
 
-`4369` và `25672` phục vụ Erlang node discovery/distribution và CLI, liên quan cluster cookies/names. Không mở ra public Internet chỉ để Docker host `rabbitmqctl` chạy được. Với production cluster, cấu hình mạng nội bộ giữa nodes theo hướng dẫn RabbitMQ và hạn chế quyền truy cập.
+`4369` and `25672` serve Erlang node discovery/distribution and CLI operations, involving cluster cookies and node names. Never open them to the public Internet just to run `rabbitmqctl` from the Docker host. For production clusters, configure internal inter-node networking per RabbitMQ docs and restrict access.
 
-Publisher/consumer app bình thường chỉ cần AMQP/AMQPS listener; browser/admin cần Management endpoint được bảo vệ; observability dùng Prometheus listener nội bộ nếu bật plugin.
+Normal publisher/consumer apps only need the AMQP/AMQPS listener; browsers/admins need a protected Management endpoint; observability uses the internal Prometheus listener when enabled.
 
-## 16. Bài tập kiểm chứng, lỗi có chủ đích và đáp án
+## 16. Verification Exercises, Intentional Faults, and Answers
 
-### Bài 1 — Đọc mapping
+### Exercise 1 — Reading Mappings
 
-Cho:
+Given:
 
 ```text
 -p 127.0.0.1:5678:5672
 -p 127.0.0.1:15678:15672
 ```
 
-**Hỏi:** Java Client chạy trên host dùng port nào? Browser vào URL nào? Trong container `rabbitmq-diagnostics listeners` hiển thị cổng nào?
+**Question:** Which port does the Java Client on the host use? What URL does the browser open? Inside the container, which ports does `rabbitmq-diagnostics listeners` show?
 
-> **Đáp án:** Java host dùng **5678**; browser `http://127.0.0.1:15678`; broker bên trong vẫn nghe AMQP **5672** và HTTP Management **15672**.
+> **Answer:** Host Java uses **5678**; browser opens `http://127.0.0.1:15678`; inside, the broker still listens on AMQP **5672** and HTTP Management **15672**.
 
-### Bài 2 — Ứng dụng chạy trong Docker Compose
+### Exercise 2 — App Running in Docker Compose
 
 `compose.yaml`:
 
@@ -1024,131 +1024,131 @@ services:
       RABBITMQ_PORT: "5673"
 ```
 
-**Hỏi:** Tại sao `app` bị `Connection refused`?
+**Question:** Why does `app` get `Connection refused`?
 
-> **Đáp án:** `localhost` trong `app` là chính container ứng dụng. Vì hai services cùng Compose network, cần `RABBITMQ_HOST=rabbitmq` và `RABBITMQ_PORT=5672`; cổng host 5673 không dành cho kết nối service-to-service.
+> **Answer:** Inside `app`, `localhost` is the app container itself. Because both services share the Compose network, set `RABBITMQ_HOST=rabbitmq` and `RABBITMQ_PORT=5672`; host port 5673 is not for service-to-service connections.
 
-### Bài 3 — UI đã mở, Java vẫn lỗi
+### Exercise 3 — UI Opens, Java Still Errors
 
-Browser truy cập `http://127.0.0.1:15673` bình thường. Java đang gọi `127.0.0.1:15673` qua AMQP.
+The browser accesses `http://127.0.0.1:15673` fine. Java calls `127.0.0.1:15673` over AMQP.
 
-> **Đáp án:** Port `15673` được map vào Management **HTTP**. Java phải gọi host AMQP port **5673**. UI thành công không chứng minh AMQP connect đúng.
+> **Answer:** Port `15673` maps to Management **HTTP**. Java must call AMQP host port **5673**. UI success does not prove AMQP connectivity.
 
-### Bài 4 — Phân biệt TCP và xác thực
+### Exercise 4 — Distinguishing TCP and Authentication
 
-Lệnh `Test-NetConnection 127.0.0.1 -Port 5673` trả `TcpTestSucceeded=True`. Java vẫn nhận `ACCESS_REFUSED`.
+`Test-NetConnection 127.0.0.1 -Port 5673` returns `TcpTestSucceeded=True`. Java still receives `ACCESS_REFUSED`.
 
-> **Đáp án:** TCP đã tới broker, nhưng xác thực/vhost/permissions hoặc `guest` loopback restriction có vấn đề. Kiểm tra broker auth logs và client effective credentials; không sửa Docker port mapping nếu TCP đã ổn.
+> **Answer:** TCP reached the broker, but authentication, vhost/permissions, or the `guest` loopback restriction failed. Inspect broker auth logs and the client's effective credentials; do not alter Docker port mappings when TCP already works.
 
-### Bài 5 — Mở HTTPS không thành công
+### Exercise 5 — Enabling HTTPS Fails
 
-Bạn thêm `-p 127.0.0.1:15674:15671` vào Docker `run` nhưng `https://127.0.0.1:15674` không hoạt động.
+You add `-p 127.0.0.1:15674:15671` to Docker `run`, yet `https://127.0.0.1:15674` does not work.
 
-> **Đáp án:** Docker `-p` không tạo **Management TLS listener**. Phải cấu hình `management.ssl.port`/certificates và xác minh listener 15671 hoặc dùng HTTP 15672 trong lab local.
+> **Answer:** Docker `-p` does not create a **Management TLS listener**. You must configure `management.ssl.port`/certificates and verify listener 15671, or use HTTP 15672 in a local lab.
 
-### Bài 6 — Hai RabbitMQ containers
+### Exercise 6 — Two RabbitMQ Containers
 
-Lab A dùng `127.0.0.1:5673:5672`. Lab B có thể dùng `127.0.0.1:5674:5672` không?
+Lab A uses `127.0.0.1:5673:5672`. Can Lab B use `127.0.0.1:5674:5672`?
 
-> **Có.** Mỗi container có riêng port 5672 nội bộ; điều cần khác nhau là **host port**. Khi ứng dụng trỏ tới A/B, phải chọn đúng hostname/port/vhost tương ứng.
+> **Yes.** Each container has its own internal port 5672; what must differ is the **host port**. When pointing apps to A or B, choose the matching hostname/port/vhost.
 
-### Bài 7 — Port AMQP TLS
+### Exercise 7 — AMQP TLS Port
 
-Broker có listener `5671` TLS bên trong và Docker map `127.0.0.1:5679:5671`. Java trên host kết nối ở đâu?
+The broker has a `5671` TLS listener inside and Docker maps `127.0.0.1:5679:5671`. Where does Java on the host connect?
 
-> **Đáp án:** `127.0.0.1:5679` **với TLS được bật và trust certificate hợp lệ**. Không dùng plaintext chỉ vì host port mang số 5679.
+> **Answer:** `127.0.0.1:5679` **with TLS enabled and a valid trusted certificate**. Do not use plaintext simply because the host port number is 5679.
 
-### Bài 8 — CLI RabbitMQ
+### Exercise 8 — RabbitMQ CLI
 
-Bạn chạy `rabbitmqctl` từ laptop với địa chỉ `127.0.0.1:5673` và thất bại, trong khi Java publish được.
+You run `rabbitmqctl` from your laptop targeting `127.0.0.1:5673` and it fails, even though Java publishes fine.
 
-> **Đáp án:** `rabbitmqctl` không dùng AMQP port mà dùng Erlang distribution/CLI authentication. Với Docker lab, dùng `docker exec rmq-ports-lab rabbitmqctl ...`; không công bố cluster ports ra Internet.
+> **Answer:** `rabbitmqctl` does not use the AMQP port; it uses Erlang distribution/CLI authentication. With a Docker lab, use `docker exec rmq-ports-lab rabbitmqctl ...`; never expose cluster ports to the Internet.
 
-### Bài 9 — API trả 401
+### Exercise 9 — API Returns 401
 
-`curl -i http://127.0.0.1:15673/api/overview` cho status `401`; có phải mapping lỗi?
+`curl -i http://127.0.0.1:15673/api/overview` returns status `401`; is the mapping broken?
 
-> **Không.** Đây là response HTTP của Management API yêu cầu xác thực. Cần credentials có quyền; không đổi cổng sang 5673.
+> **No.** That is the Management API's HTTP response requesting authentication. Provide authorized credentials; do not change the port to 5673.
 
-### Bài 10 — Quản trị cluster từ Internet
+### Exercise 10 — Cluster Admin from the Internet
 
-Một học viên định dùng `docker run -p 4369:4369 -p 25672:25672 -p 15672:15672` trên VM có public IP cho dễ debug.
+A learner plans to run `docker run -p 4369:4369 -p 25672:25672 -p 15672:15672` on a VM with a public IP for easier debugging.
 
-> **Không an toàn.** Không công bố Erlang distribution/epmd và Management ra public network theo cách này. Dùng private network/bastion, truy cập được cấp quyền và HTTPS; với local lab bind loopback.
+> **Unsafe.** Never expose Erlang distribution/epmd and Management to public networks this way. Use a private network/bastion, authorized access, and HTTPS; in local labs bind to loopback.
 
-### 16.1. Thử nghiệm đối chứng theo thứ tự
+### 16.1. Ordered Control Experiments
 
-Thực hiện trên máy cá nhân được phép chạy Docker:
+Perform on a personal machine authorized to run Docker:
 
-1. Chạy lab B với `5673:5672` và `15673:15672`.
-2. Xem `docker port` và ghi lại hai mappings.
-3. Xem `rabbitmq-diagnostics listeners` và ghi lại hai listeners bên trong.
-4. Mở UI `http://127.0.0.1:15673` và login `lab_user`.
-5. Test TCP host port `5673` và `15673`.
-6. Chạy Java smoke test từ host tới `127.0.0.1:5673`; chụp output `PASS`.
-7. **Cố ý** đổi Java port thành `15673` trong **một lần lab** rồi ghi nhận lỗi protocol/handshake; khôi phục cổng `5673`.
-8. **Cố ý** đổi Java port thành `5672` (không map trong lab B) để so sánh `Connection refused`; kiểm tra trước rằng host không có RabbitMQ khác đang nghe 5672.
-9. Thử Compose: dùng `rabbitmq:5672` từ app container và xác nhận không dùng `localhost:5673`.
-10. Hoàn thiện bảng evidence, xóa container lab có chủ đích khi không cần nữa.
+1. Start lab B with `5673:5672` and `15673:15672`.
+2. Run `docker port` and record both mappings.
+3. Run `rabbitmq-diagnostics listeners` and record both internal listeners.
+4. Open UI `http://127.0.0.1:15673` and log in as `lab_user`.
+5. Test TCP host ports `5673` and `15673`.
+6. Run the Java smoke test from the host against `127.0.0.1:5673`; capture `PASS` output.
+7. **Intentionally** change the Java port to `15673` for **one lab run**, record the protocol/handshake error, then restore `5673`.
+8. **Intentionally** change the Java port to `5672` (unmapped in lab B) to compare `Connection refused`; verify beforehand that no other RabbitMQ on the host listens on 5672.
+9. Try Compose: use `rabbitmq:5672` from an app container and confirm `localhost:5673` is not used.
+10. Complete the evidence table and intentionally remove the lab container when no longer needed.
 
-**Không làm lỗi có chủ đích trên production.** Bước 7/8 phải diễn ra ở lab cô lập và không có app/queue thật bị ảnh hưởng.
+**Never inject intentional faults in production.** Steps 7/8 must happen in an isolated lab where no real apps or queues are affected.
 
-### 16.2. Phiếu ghi kết quả
+### 16.2. Results Record Sheet
 
-| Hạng mục | Kết quả cần ghi | PASS khi |
+| Item | Result to Record | PASS When |
 | --- | --- | --- |
-| Docker published AMQP | Host `127.0.0.1:5673` → container `5672` | `docker port` khớp |
-| Docker published Management | Host `127.0.0.1:15673` → container `15672` | `docker port` khớp |
-| RabbitMQ listeners | AMQP 5672, HTTP 15672 | `rabbitmq-diagnostics` xác nhận |
-| Browser UI | `http://127.0.0.1:15673` | Login hiển thị Overview |
-| HTTP GET không auth | `401` được hiểu đúng | API trả HTTP, không phải TCP refusal |
-| AMQP TCP | `127.0.0.1:5673` | TCP connect thành công |
-| Java smoke | Queue tạm, publish confirm, get + ack | Chương trình trả `PASS` |
-| Docker app connection | `rabbitmq:5672` | App container kết nối đúng |
-| TLS listener | Không tự giả định 5671/15671 có sẵn | Kiểm tra listener trước khi cấu hình client |
-| Security | Published ports chỉ loopback, lab credentials | Không đưa credentials production hoặc public ports |
+| Docker published AMQP | Host `127.0.0.1:5673` → container `5672` | `docker port` matches |
+| Docker published Management | Host `127.0.0.1:15673` → container `15672` | `docker port` matches |
+| RabbitMQ listeners | AMQP 5672, HTTP 15672 | Confirmed by `rabbitmq-diagnostics` |
+| Browser UI | `http://127.0.0.1:15673` | Login shows Overview |
+| Unauthenticated HTTP GET | `401` properly understood | API returns HTTP, not TCP refusal |
+| AMQP TCP | `127.0.0.1:5673` | TCP connect succeeds |
+| Java smoke | Temp queue, publish confirm, get + ack | Program prints `PASS` |
+| Docker app connection | `rabbitmq:5672` | App container connects properly |
+| TLS listener | Never assume 5671/15671 exist | Listener verified before client setup |
+| Security | Published ports loopback-only, lab credentials | No production credentials or public ports |
 
-## 17. Dọn lab, tổng kết và tài liệu tham khảo
+## 17. Lab Cleanup, Summary, and References
 
-### 17.1. Dừng lab đúng cách
+### 17.1. Stopping the Lab Properly
 
-Nếu đang dùng `docker run --rm`:
+If using `docker run --rm`:
 
 ```bash
-# Chỉ thực hiện sau khi xác minh đúng container lab cá nhân.
+# Only run after confirming this is your personal lab container.
 docker stop rmq-ports-lab
 ```
 
-Nếu đã dùng Docker Compose:
+If using Docker Compose:
 
 ```bash
-# Chạy tại thư mục có compose.yaml của lab.
+# Run in the directory containing the lab's compose.yaml.
 docker compose down
 ```
 
-**Không chạy `docker compose down -v` hoặc xóa volumes của dự án khác.** Docker lab mẫu cố ý không mount volume; nếu người học đã bổ sung volume để giữ dữ liệu, cần sao lưu/kiểm tra data ownership trước khi xóa. Không dừng broker production để hoàn thành bước này.
+**Do not run `docker compose down -v` or delete another project's volumes.** The sample Docker lab intentionally mounts no volume; if you added a volume to retain data, verify backups/data ownership before deleting. Never stop a production broker to complete this step.
 
-### 17.2. Năm quy tắc ghi nhớ
+### 17.2. Five Rules to Remember
 
-1. **5672 là AMQP, 15672 là HTTP Management**; 5671/15671 là hai TLS listeners **khác nhau** và phải cấu hình.
-2. Docker `-p HOST_PORT:CONTAINER_PORT` **không** đổi cổng RabbitMQ nghe trong container.
-3. Java chạy **trên host** dùng **host port**, Java chạy **trong Compose network** dùng **service name + container/service port**.
-4. `docker port` chứng minh mapping, `rabbitmq-diagnostics listeners` chứng minh listener, **smoke test AMQP** chứng minh handshake/auth/vhost/publish thực sự.
-5. Với lab, **bind `127.0.0.1`**, dùng user riêng, tránh công bố Management/cluster ports ra Internet; production yêu cầu TLS, RBAC và monitoring.
+1. **5672 is AMQP, 15672 is HTTP Management**; 5671/15671 are two **distinct** TLS listeners that must be explicitly configured.
+2. Docker `-p HOST_PORT:CONTAINER_PORT` **does not** change the port RabbitMQ listens on inside the container.
+3. Java running **on the host** uses the **host port**; Java running **on the Compose network** uses **service name + container/service port**.
+4. `docker port` proves the mapping, `rabbitmq-diagnostics listeners` proves the listener, and the **AMQP smoke test** proves real handshake/auth/vhost/publish behavior.
+5. In labs, **bind `127.0.0.1`**, use dedicated users, and avoid exposing Management/cluster ports to the Internet; production demands TLS, RBAC, and monitoring.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): cổng AMQP 5672/5671, Management 15672/15671, Erlang distribution, plugins và listener interfaces.
-- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): Management UI/API, plugin enablement, HTTP/HTTPS ports và cổng cấu hình.
-- [RabbitMQ — Troubleshooting Network Connectivity](https://www.rabbitmq.com/docs/troubleshooting-networking): `rabbitmq-diagnostics listeners`, TCP/firewall và broker interfaces.
-- [RabbitMQ — Troubleshooting TLS-enabled Connections](https://www.rabbitmq.com/docs/troubleshooting-ssl): AMQP TLS listeners, certificate issues và protocol mismatch.
-- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): user/vhost permissions, guest loopback-only restrictions và security.
-- [RabbitMQ — Installing RabbitMQ / Docker](https://www.rabbitmq.com/docs/download): image `rabbitmq:4-management` và các lệnh Docker dùng trong local lab.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): Java ConnectionFactory, channel, publish/consume và recovery.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): xác nhận publish, manual consumer ACK và ranh giới độ tin cậy.
-- [Docker Docs — Publishing and Exposing Ports](https://docs.docker.com/get-started/docker-concepts/running-containers/publishing-ports/): cú pháp host IP/host port/container port, ngữ nghĩa `EXPOSE`.
-- [Docker Docs — Port Publishing and Mapping](https://docs.docker.com/engine/network/port-publishing/): port exposure, loopback binding và lưu ý firewall/phiên bản Docker.
-- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): default network, DNS theo service name và container port.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `ConnectionFactory`, `RabbitTemplate`, `@RabbitListener` và cấu hình Spring Boot liên quan.
+- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): AMQP 5672/5671 ports, Management 15672/15671, Erlang distribution, plugins, and listener interfaces.
+- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): Management UI/API, enabling the plugin, HTTP/HTTPS ports, and port settings.
+- [RabbitMQ — Troubleshooting Network Connectivity](https://www.rabbitmq.com/docs/troubleshooting-networking): `rabbitmq-diagnostics listeners`, TCP/firewalls, and broker interfaces.
+- [RabbitMQ — Troubleshooting TLS-enabled Connections](https://www.rabbitmq.com/docs/troubleshooting-ssl): AMQP TLS listeners, certificate issues, and protocol mismatches.
+- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): user/vhost permissions, `guest` loopback-only restrictions, and security.
+- [RabbitMQ — Installing RabbitMQ / Docker](https://www.rabbitmq.com/docs/download): `rabbitmq:4-management` image and Docker commands for local labs.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): Java `ConnectionFactory`, channels, publish/consume, and recovery.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publish confirmations, manual consumer ACK, and reliability boundaries.
+- [Docker Docs — Publishing and Exposing Ports](https://docs.docker.com/get-started/docker-concepts/running-containers/publishing-ports/): host IP/host port/container port syntax and `EXPOSE` semantics.
+- [Docker Docs — Port Publishing and Mapping](https://docs.docker.com/engine/network/port-publishing/): port exposure, loopback binding, and firewall/Docker version notes.
+- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): default networks, service-name DNS, and container ports.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `ConnectionFactory`, `RabbitTemplate`, `@RabbitListener`, and related Spring Boot properties.
 
-**Kết luận:** Khi gặp lỗi kết nối RabbitMQ trong lab, đừng đổi port ngẫu nhiên. Hãy xác định **client chạy ở đâu → giao thức gì → địa chỉ/host port nào → Docker mapping gì → broker listener nào → user/vhost nào**. Với cấu hình `127.0.0.1:5673:5672` và `127.0.0.1:15673:15672`, Java host dùng **5673**, trình duyệt host dùng **15673**, còn broker và các ứng dụng cùng Docker network vẫn sử dụng **5672/15672**.
+**Conclusion:** When encountering a RabbitMQ connection error in a lab, don't change ports at random. Identify **where the client runs → which protocol → which address/host port → which Docker mapping → which broker listener → which user/vhost**. With `127.0.0.1:5673:5672` and `127.0.0.1:15673:15672`, host Java uses **5673**, host browsers use **15673**, while the broker and apps on the same Docker network continue using **5672/15672**.

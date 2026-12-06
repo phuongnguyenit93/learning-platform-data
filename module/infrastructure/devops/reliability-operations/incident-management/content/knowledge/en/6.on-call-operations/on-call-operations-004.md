@@ -1,241 +1,241 @@
-# Xác nhận đã nhận cảnh báo và xử lý khi không có phản hồi
+# Alert Acknowledgment and Handling Non-Response
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **gửi cảnh báo**, **thiết bị nhận thông báo**, **người trực xác nhận (ACK)** và **người thực sự đang ứng phó**.
-- Thực hiện quy trình nhận cảnh báo, xác nhận trách nhiệm, đánh giá tác động và bắt đầu xử lý theo runbook.
-- Thiết kế điều kiện **không ACK (no-response/no-ACK)** và các mức leo thang đến trực dự phòng, đầu mối khẩn cấp hoặc người điều phối.
-- Giải quyết tình huống ACK đến muộn, nhiều người ACK, ACK nhưng không có hành động, người trực mất kết nối và công cụ paging bị lỗi.
-- Đo thời gian xác nhận (time to acknowledge, TTA), tỷ lệ leo thang, chất lượng bàn giao và kiểm thử quy trình bằng diễn tập có kiểm soát.
+- Distinguish **alert sent**, **notification delivered to device**, **on-call acknowledgment (ACK)**, and **actively responding**.
+- Execute the workflow for receiving an alert, confirming accountability, assessing impact, and starting runbook mitigation.
+- Design **no-ACK (no-response)** conditions and escalation tiers to backup on-call, emergency intake, or a coordinator.
+- Resolve late ACKs, multiple ACKs, ACK without action, unresponsive responders after ACK, and paging tool failures.
+- Measure time to acknowledge (TTA), escalation rate, and handover quality, and test procedures via controlled drills.
 
-Bài thuộc chương **Trực vận hành** của **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ: **phát hiện → phân cấp mức độ ảnh hưởng → Incident Command → điều tra → giảm thiểu → xác minh khôi phục → truyền thông → postmortem không đổ lỗi và cải tiến runbook/diễn tập**. Bài học này tập trung vào một mắt xích thường bị xem nhẹ: **ai đã thực sự tiếp nhận trách nhiệm xử lý khi pager kêu, và làm gì nếu không ai phản hồi?**
+This lesson belongs to the **On-Call Operations** chapter of **DEVOPS_INCIDENT_MANAGEMENT**. The module builds service incident management capability: **detection → impact classification → Incident Command → investigation → mitigation → recovery verification → communications → blameless postmortem and runbook/drill improvement**. This lesson focuses on an often overlooked link: **who actually accepted ownership when the pager went off, and what happens if nobody responds?**
 
-> **Nguyên tắc cốt lõi:** Cảnh báo được gửi thành công không chứng minh sự cố đã có người phụ trách. **ACK chứng minh có người nhận trách nhiệm ban đầu, nhưng chưa chứng minh người đó đang xử lý hiệu quả hoặc hệ thống đã phục hồi.** Cần theo dõi cả quá trình tiếp nhận, hoạt động ứng phó, leo thang và bàn giao.
+> **Core principle:** Successfully sending an alert does not prove the incident has an owner. **ACK proves someone accepted initial accountability, but does not prove they are actively mitigating effectively or that the system has recovered.** Track intake, active response, escalation, and handover together.
 
-## 1. Vì sao ACK là bước vận hành quan trọng?
+## 1. Why Is ACK a Critical Operational Step?
 
-Một hệ thống monitoring có thể phát hiện lỗi chỉ sau vài chục giây, nhưng incident vẫn kéo dài nếu người nhận cảnh báo đang ngủ, tắt thông báo, đổi ca chưa cập nhật, không có quyền truy cập hoặc tin nhắn bị giữ trong hàng đợi. Việc quản lý ACK giúp:
+Monitoring may detect an error within seconds, yet an incident still drags on if the recipient is asleep, has notifications muted, swapped shifts without updating routing, lacks access, or messages are stuck in a queue. Managing ACK helps:
 
-1. Xác định **thời điểm có người nhận trách nhiệm** sau tín hiệu khẩn cấp.
-2. Tạo **điểm chuyển giao** từ máy móc phát hiện sang con người đánh giá tác động và thực hiện runbook.
-3. Kích hoạt **cơ chế leo thang tự động** nếu chưa có ACK trong thời gian cam kết.
-4. Để lại bằng chứng ai được gọi, qua kênh nào, ai đã ACK, ai đã xử lý và lúc nào cần thêm người.
-5. Phát hiện khoảng hở trong lịch trực, thông báo, quyền truy cập hoặc sức chịu tải của đội.
+1. Pinpoint **when someone took ownership** after an urgent signal.
+2. Create a **handoff point** from automated detection to human impact assessment and runbook execution.
+3. Trigger **automated escalation** if no ACK arrives within the committed window.
+4. Leave an audit trail of who was paged, via which channel, who ACKed, who handled it, and when more people were needed.
+5. Expose gaps in schedules, notifications, access permissions, or team capacity.
 
-### 1.1. Các mốc khác nhau trong vòng đời một cảnh báo
+### 1.1. Distinct Milestones in an Alert Lifecycle
 
-| Mốc | Ý nghĩa | Có được xem là người đã nhận trách nhiệm? |
+| Milestone | Meaning | Counts as someone accepting accountability? |
 | --- | --- | --- |
-| **Alert fired** | Monitoring tạo sự kiện cảnh báo | Chưa |
-| **Routed** | Hệ thống chọn đội/lịch người nhận | Chưa |
-| **Notification queued/sent** | Hệ thống gửi thông báo hoặc yêu cầu provider gửi | Chưa |
-| **Delivered** | Provider xác nhận giao tới kênh/thiết bị theo khả năng báo cáo của nó | Chưa; người trực có thể không nhìn thấy |
-| **Opened/read** | Có dấu hiệu ai đó xem thông báo, nếu công cụ hỗ trợ | Chưa; đọc không đồng nghĩa nhận trách nhiệm |
-| **Acknowledged (ACK)** | Người đủ điều kiện xác nhận tiếp nhận công việc | **Có, ở mức tiếp nhận ban đầu** |
-| **Engaged/responding** | Responder đang triage, ghi trạng thái, làm việc hoặc gọi hỗ trợ | Có bằng chứng ứng phó thực tế |
-| **Mitigated** | Tác động chính được giảm theo tiêu chí | Chưa chắc khôi phục hoàn toàn |
-| **Resolved/recovered** | Dịch vụ đạt tiêu chí khôi phục, incident đóng theo quy trình | Là kết quả xử lý, không phải ý nghĩa của ACK |
+| **Alert fired** | Monitoring creates an alert event | Not yet |
+| **Routed** | System selects recipient team/schedule | Not yet |
+| **Notification queued/sent** | System sends notification or submits to provider | Not yet |
+| **Delivered** | Provider reports delivery to channel/device per its own semantics | Not yet; responder may not see it |
+| **Opened/read** | Signal that someone viewed notification, if supported | Not yet; reading does not equal taking ownership |
+| **Acknowledged (ACK)** | An eligible person confirms accepting intake work | **Yes, at initial intake level** |
+| **Engaged/responding** | Responder is triaging, posting status, acting, or summoning support | Evidence of active response |
+| **Mitigated** | Primary impact reduced per criteria | Not necessarily fully recovered |
+| **Resolved/recovered** | Service meets recovery criteria, incident closed per process | Outcome of remediation, not the meaning of ACK |
 
-Không suy luận “delivered” = “read” hoặc “read” = “ACK”. Trong một số sản phẩm, nhấp ACK chỉ thay đổi trạng thái cảnh báo; trạng thái **incident**, **ticket**, **nhóm cảnh báo** và **cuộc gọi** có thể được quản lý riêng. Người trực cần hiểu chính xác nút ACK tác động lên **đối tượng nào** trong hệ thống đang sử dụng.
+Never infer "delivered" = "read" or "read" = "ACK". In some tools, clicking ACK only updates alert state; **incident**, **ticket**, **alert group**, and **phone call** states may be tracked separately. Responders must know exactly **which object** the ACK button affects in their tooling.
 
-### 1.2. Thời gian đến ACK không phải thời gian đến khôi phục
+### 1.2. Time to Acknowledge Is Not Time to Recover
 
-Các khái niệm:
+Definitions:
 
-- **Time to detect (TTD):** từ lúc lỗi xuất hiện đến khi được hệ thống hoặc người dùng phát hiện.
-- **Time to notify:** từ lúc alert phát sinh đến khi có thông báo đầu tiên được phát qua paging.
-- **Time to acknowledge (TTA):** từ mốc phát page được chính sách chọn làm điểm bắt đầu đến ACK hợp lệ đầu tiên.
-- **Time to engage:** từ mốc phát page đến khi có bằng chứng responder bắt đầu xử lý.
-- **Time to mitigate/recover:** khoảng thời gian đến giảm ảnh hưởng hoặc xác nhận khôi phục; phạm vi và định nghĩa phải ghi rõ.
+- **Time to detect (TTD):** from when the failure begins until detected by systems or users.
+- **Time to notify:** from alert creation until the first paging notification goes out.
+- **Time to acknowledge (TTA):** from the policy-defined page start timestamp until the first valid ACK.
+- **Time to engage:** from page start until evidence shows the responder began active handling.
+- **Time to mitigate/recover:** duration until impact drops or recovery is verified; scope and definition must be explicit.
 
-Một TTA thấp có thể tốt, nhưng nếu người trực thường ACK rồi mất liên lạc thì năng lực ứng phó vẫn yếu. Một số tổ chức gọi các chỉ số này bằng tên khác; cần **định nghĩa mốc đo nhất quán** để tránh so sánh sai.
+A low TTA looks good, yet if responders frequently ACK and drop offline, response capability remains weak. Organizations may name these metrics differently; **define measurement boundaries consistently** to avoid invalid comparisons.
 
-## 2. Trách nhiệm của primary, backup và Incident Commander
+## 2. Responsibilities of Primary, Backup, and Incident Commander
 
-| Vai trò | Trách nhiệm khi có cảnh báo | Khi nào phải chuyển/huy động hỗ trợ |
+| Role | Responsibility when an alert arrives | When to hand over / mobilize support |
 | --- | --- | --- |
-| **Primary on-call** | Nhận page đầu tiên, ACK, đánh giá tác động, kiểm tra runbook, quyết định bước xử lý ban đầu | Không thể ACK, không đủ quyền/chuyên môn, tác động tăng, mệt/không còn khả năng theo dõi |
-| **Backup on-call** | Sẵn sàng nhận escalation, thay primary khi primary không phản hồi, hỗ trợ khi có incident đồng thời | Cần bàn giao rõ người chịu trách nhiệm hoặc gọi thêm SME |
-| **Incident Commander (IC)** | Khi incident được tuyên bố, điều phối mục tiêu, phân vai, quyết định nhịp cập nhật và huy động nguồn lực | Kích hoạt khi mức tác động/độ phức tạp đáp ứng chính sách, không phụ thuộc chờ hết timer no-ACK |
-| **SME/đội phụ thuộc** | Xử lý thành phần chuyên sâu được phân công | Được gọi khi responder cần kiến thức, dữ liệu hoặc quyền của đội đó |
-| **Đầu mối escalation cuối** | Bảo đảm có tuyến tiếp nhận khi cả primary và backup không đáp ứng | Huy động người thích hợp, chuyển sang kênh khẩn cấp dự phòng, xác nhận ownership |
-| **Phụ trách truyền thông** | Truyền đạt tác động, hành động và nhịp cập nhật tới stakeholder theo chính sách | Bắt đầu khi incident yêu cầu thông báo; không chờ tìm xong nguyên nhân |
+| **Primary on-call** | Receive first page, ACK, assess impact, check runbook, decide initial step | Cannot ACK, lacks permissions/expertise, impact grows, fatigued/unable to monitor |
+| **Backup on-call** | Ready for escalation, replace primary on non-response, assist during concurrent incidents | Need clear owner handover or additional SMEs |
+| **Incident Commander (IC)** | Once incident is declared, coordinate goals, assign roles, set update cadence, mobilize resources | Triggered when impact/complexity meets policy—do not wait for no-ACK timers |
+| **SME / dependency team** | Handle assigned specialized component | Summoned when responder needs that team's knowledge, data, or permissions |
+| **Final escalation contact** | Ensure intake path when both primary and backup fail to respond | Mobilize an eligible responder, switch to emergency fallback channel, confirm ownership |
+| **Communications lead** | Communicate impact, actions, and update cadence to stakeholders per policy | Starts when incident requires updates; do not wait for root cause |
 
-**Một người nhấp ACK không tự động trở thành IC.** Nếu lỗi ảnh hưởng nhiều đội, primary cần phối hợp với IC; người đang xử lý kỹ thuật không nhất thiết vừa trực tiếp sửa lỗi vừa điều phối mọi thông báo.
+**Clicking ACK does not automatically make someone the IC.** If an outage spans multiple teams, primary coordinates with an IC; technical remediators should not simultaneously fix production and manage all external updates.
 
-Người trực chỉ nhận ACK cho **dịch vụ và phạm vi mình có khả năng tiếp nhận**. Nếu page bị chuyển sai đội, người nhận phải kích hoạt quy trình chuyển giao/fallback có xác nhận, không “ACK cho biến mất cảnh báo” rồi bỏ đó.
+Responders only ACK for **services and scopes they can receive**. If a page misroutes to the wrong team, the recipient must trigger a confirmed transfer/fallback rather than "ACKing to silence it" and walking away.
 
-## 3. Quy trình ACK chuẩn của người trực
+## 3. Standard Responder ACK Workflow
 
-### 3.1. Trước ca
+### 3.1. Before the Shift
 
-Người trực cần xác minh:
+Responders must verify:
 
-- Đang có tên ở lịch **primary hoặc backup đúng khung giờ**, xem các override/thay ca đã có hiệu lực.
-- Pager/điện thoại/ứng dụng push có thể nhận thông báo; mức âm thanh, mạng và nguồn điện phù hợp chính sách.
-- Đường nhận page và đường **ACK hợp lệ** trên thiết bị/tài khoản đã được thử.
-- Có quyền mở dashboard, log, trace, runbook, incident bridge và kênh escalation.
-- Biết **ngưỡng ACK, tuyến backup, tuyến cuối** áp dụng cho severity và dịch vụ của ca.
-- Biết fallback nếu thiết bị, mạng, MFA/VPN hoặc nền tảng paging không hoạt động.
+- Listed on the **primary or backup schedule for the right hours**, checking active overrides/swaps.
+- Pager/phone/push app can receive notifications; sound, network, and battery settings meet policy.
+- Inbound page and **valid ACK** path on the device/account have been tested.
+- Access works for dashboards, logs, traces, runbooks, incident bridge, and escalation channels.
+- Aware of **ACK timeouts, backup path, and final tier** for the shift's severities and services.
+- Knows the fallback if device, network, MFA/VPN, or paging platform fails.
 
-Chỉ thấy tên mình trên lịch là chưa đủ. Cần kiểm tra thử có kiểm soát để xác định **notification thực sự tới được người trực**.
+Merely seeing your name on a calendar is insufficient. Run controlled checks to verify **notifications actually reach the responder**.
 
-### 3.2. Khi page đến
+### 3.2. When a Page Arrives
 
-Thao tác gợi ý:
+Suggested actions:
 
-1. **Nhận diện:** đọc dịch vụ, môi trường, severity ban đầu, timestamp, alert ID và liên kết runbook. Cảnh giác nếu có dấu hiệu sai owner hoặc cảnh báo giả mạo.
-2. **ACK bằng định danh cá nhân** trong thời hạn được quy định, nếu bạn có thể nhận trách nhiệm và đáp ứng ca đó.
-3. **Mở ngữ cảnh:** kiểm tra dashboard và SLI liên quan; xác định có ảnh hưởng khách hàng, dữ liệu hoặc an ninh không.
-4. **Thông báo đã tiếp nhận khi cần:** trong kênh incident/đội, ghi bạn là responder, đang xem gì và dự kiến cập nhật lúc nào.
-5. **Triage và phân cấp:** dùng tác động thực tế để quyết định xử lý alert thường hay tuyên bố incident.
-6. **Bắt đầu runbook an toàn:** ưu tiên bước quan sát, sau đó giảm thiểu trong quyền hạn; gọi IC/backup/SME nếu vượt ngưỡng.
-7. **Theo dõi đến khi bàn giao hoặc khôi phục:** ghi quyết định, tình trạng, chủ sở hữu hạng mục và điều kiện xác minh.
+1. **Identify:** read service, environment, initial severity, timestamp, alert ID, and runbook link. Watch for wrong-owner or spoofed alerts.
+2. **ACK with personal identity** within the required deadline, if you can accept accountability and cover the shift.
+3. **Open context:** check relevant dashboards and SLIs; determine if customers, data, or security are affected.
+4. **Announce intake when needed:** in the incident/team channel, state you are the responder, what you are checking, and next update time.
+5. **Triage and classify:** use real impact to decide between routine alert handling vs. declaring an incident.
+6. **Start the runbook safely:** prioritize observation steps, then authorized mitigations; summon IC/backup/SME if thresholds are exceeded.
+7. **Follow through until handover or recovery:** log decisions, status, task owners, and verification conditions.
 
-**ACK trước khi điều tra dài**, vì hệ thống escalation cần biết ai đã nhận trách nhiệm. Nhưng đừng ACK khi chắc chắn **không thể tham gia** chỉ để dừng timer: hãy báo không sẵn sàng hoặc kích hoạt chuyển cấp/nhờ backup theo cơ chế chính thức. Với tác động cực kỳ khẩn cấp, có thể đồng thời kích hoạt hỗ trợ ngay, không phải đợi hoàn thành đủ từng bước trên.
+**ACK before lengthy investigation**, because escalation tooling needs to know who accepted accountability. However, do not ACK when you know you **cannot engage** just to stop the timer: report unavailability or trigger backup/escalation through the official mechanism. For extreme impact, mobilize support immediately without waiting to complete every sequential step above.
 
-### 3.3. Thông điệp tiếp nhận mẫu
+### 3.3. Sample Intake Message
 
-> **02:21 ICT – ACK Payment API production / Sev1 tạm thời.** Tôi là responder ban đầu, đang kiểm tra tỷ lệ thanh toán thành công và phạm vi region bị ảnh hưởng. Chưa xác định nguyên nhân. Đã gọi backup hỗ trợ kiểm tra dependency. Cập nhật tiếp lúc 02:30 hoặc ngay khi tác động thay đổi.
+> **02:21 ICT – ACK Payment API production / Provisional Sev1.** I am initial responder, checking payment success rate and affected regions. Root cause unknown. Summoned backup to help check dependencies. Next update at 02:30 or sooner if impact changes.
 
-Nội dung mẫu cần phản ánh thông tin **đã xác minh**, ghi rõ điều chưa biết. Không hứa thời gian khôi phục hoặc công bố nguyên nhân khi chưa có bằng chứng. Thông tin khách hàng và dữ liệu nhạy cảm phải qua kênh phù hợp.
+Sample messages must state **verified facts** and explicitly flag unknowns. Never promise recovery times or state unverified causes as fact. Customer details and sensitive data must stay in approved channels.
 
-## 4. Thiết kế thời hạn ACK và escalation khi không có phản hồi
+## 4. Designing ACK Deadlines and No-Response Escalation
 
-### 4.1. Xác định chính xác điểm bắt đầu timer
+### 4.1. Defining Exact Timer Start
 
-Một quy tắc mẫu nên nói rõ timer tính từ:
+A sample rule must explicitly state whether the timer starts from:
 
-- Khi **page đầu tiên được gửi** từ hệ thống paging, hay
-- Khi alert được tạo, nếu policy cam kết đo cả thời gian định tuyến, hay
-- Mốc khác đã được thống nhất.
+- When the **first page is sent** by the paging system, or
+- When the alert is created, if policy measures routing latency too, or
+- Another agreed milestone.
 
-**Không được mơ hồ giữa thời điểm alert fired và notification sent.** Nếu routing đã chậm 10 phút, chỉ đo từ notification sent sẽ che mất phần chậm đó. Nên theo dõi cả tổng độ trễ từ alert đến ACK và thời gian ACK tính từ lúc page, với định nghĩa riêng.
+**Never leave ambiguity between alert fired and notification sent.** If routing takes 10 minutes, measuring only from notification sent hides that delay. Track both total alert-to-ACK latency and page-to-ACK time under distinct definitions.
 
-Khi gửi lại cùng notification hoặc thiết bị retry, **không tự ý đặt lại đồng hồ escalation**, vì có thể khiến trang thái no-ACK kéo dài vô hạn.
+When resending the same notification or retrying a device, **never reset the escalation clock**, as that can stretch a no-ACK state indefinitely.
 
-### 4.2. Ví dụ policy no-ACK
+### 4.2. Example No-ACK Policy
 
-Các thời hạn **T+5 và T+10 phút chỉ để minh họa**, không phải chuẩn cho mọi tổ chức. Tổ chức phải hiệu chỉnh theo tác động khách hàng, khả năng phản ứng và tải trực.
+The **T+5 and T+10 minute deadlines are illustrative only**, not universal standards. Organizations must calibrate them to customer impact, response capacity, and on-call load.
 
-| Mốc từ page đầu tiên | Điều kiện | Hành động |
+| Elapsed time from first page | Condition | Action |
 | --- | --- | --- |
-| **T+0** | Alert đủ điều kiện page | Gọi primary theo lịch có hiệu lực |
-| **T+5 phút** | Chưa có ACK hợp lệ | Gọi backup, lưu sự kiện escalation; có thể tiếp tục thông báo primary theo giới hạn chống spam |
-| **T+10 phút** | Vẫn chưa có ACK hợp lệ từ người chịu trách nhiệm | Gọi tuyến escalation cuối bằng kênh được phê duyệt |
-| **Ngay khi ACK** | Có người nhận trách nhiệm | Dừng **nhánh escalation chỉ vì không ACK** theo chính sách; tiếp tục triage |
-| **Khi đã có ACK nhưng không xử lý được** | Thiếu quyền, thiếu chuyên môn, tác động vượt mức hoặc người ACK mất liên lạc | Kích hoạt **functional escalation/bàn giao**; không đợi timer no-ACK |
-| **Khi incident nghiêm trọng được xác định** | Đạt tiêu chí mở incident | Gọi IC, huy động hỗ trợ và bắt đầu truyền thông theo quy trình |
+| **T+0** | Alert meets paging criteria | Page active scheduled primary |
+| **T+5 min** | No valid ACK | Page backup, log escalation event; may keep notifying primary within anti-spam limits |
+| **T+10 min** | Still no valid ACK from accountable person | Call final escalation tier via approved channel |
+| **Immediately upon ACK** | Someone accepts accountability | Stop the **no-ACK-only escalation branch** per policy; continue triage |
+| **ACKed but unable to handle** | Missing access, missing expertise, excessive impact, or responder unreachable | Trigger **functional escalation/handover**; do not wait for no-ACK timer |
+| **Major incident confirmed** | Meets incident declaration criteria | Summon IC, mobilize support, and begin comms per procedure |
 
-### 4.3. Sơ đồ trạng thái
+### 4.3. State Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Alert đạt điều kiện page"] --> B["Page primary, bắt đầu đồng hồ"]
-    B --> C{"ACK hợp lệ trước ngưỡng?"}
-    C -- "Có" --> G["Ghi người nhận trách nhiệm"]
-    C -- "Không" --> D["Page backup"]
-    D --> E{"Có ACK hợp lệ trước ngưỡng kế tiếp?"}
-    E -- "Có" --> G
-    E -- "Không" --> F["Gọi tuyến cuối / fallback"]
+    A["Alert meets paging criteria"] --> B["Page primary, start clock"]
+    B --> C{"Valid ACK before deadline?"}
+    C -- "Yes" --> G["Record accountable owner"]
+    C -- "No" --> D["Page backup"]
+    D --> E{"Valid ACK before next deadline?"}
+    E -- "Yes" --> G
+    E -- "No" --> F["Call final tier / fallback"]
     F --> G
-    G --> H["Triage + ghi hoạt động ứng phó"]
-    H --> I{"Đủ năng lực và đang tiếp tục ứng phó?"}
-    I -- "Có" --> J["Giảm thiểu / kiểm tra khôi phục"]
-    I -- "Không" --> K["Gọi hỗ trợ, bàn giao có xác nhận"]
+    G --> H["Triage + log response activity"]
+    H --> I{"Capable and actively responding?"}
+    I -- "Yes" --> J["Mitigate / verify recovery"]
+    I -- "No" --> K["Summon help, confirmed handover"]
     K --> J
-    H --> L{"Đạt tiêu chí incident?"}
-    L -- "Có" --> M["Kích hoạt IC / truyền thông / SME"]
+    H --> L{"Meets incident criteria?"}
+    L -- "Yes" --> M["Activate IC / comms / SMEs"]
     M --> J
-    L -- "Không" --> J
+    L -- "No" --> J
 ~~~
 
-Đây là sơ đồ **lý tưởng hóa**. Trong thực tế, trang thái “tuyến cuối” có thể vẫn chưa có ai ACK; hệ thống phải **tiếp tục retry, thông báo qua kênh độc lập và phát tín hiệu không có responder** cho đến khi có một điểm nhận trách nhiệm được xác nhận. Không được coi việc kích hoạt tuyến cuối là thành công chỉ vì đã gửi đi cuộc gọi.
+This diagram is **idealized**. In reality, even the "final tier" might yield no ACK; the system must **keep retrying, notify via an independent channel, and raise a no-responder signal** until a confirmed owner responds. Never treat "triggered final tier" as success merely because a call was placed.
 
-### 4.4. Chọn ngưỡng và kênh theo mức độ
+### 4.4. Choosing Thresholds and Channels by Severity
 
-Thời hạn ACK phụ thuộc:
+ACK deadlines depend on:
 
-- **Severity/tác động:** chức năng trọng yếu mất khả năng sử dụng, nguy cơ dữ liệu hoặc an ninh cần phản ứng nhanh hơn lỗi nhỏ.
-- **Thời gian dịch vụ cam kết hỗ trợ:** 24×7, giờ làm, ngoại lệ ngày lễ; ticket thường không cần timer đánh thức ngoài giờ.
-- **Khả năng người trực:** số page, thời lượng ca, mức tải và tỷ lệ cảnh báo nhiễu.
-- **Kênh liên lạc:** push, SMS, gọi điện; cần kiểm thử độ trễ và giới hạn thực của từng kênh.
-- **Mức độ dự phòng:** backup có sẵn và đủ quyền, tuyến cuối hoạt động, có quy trình khi provider lỗi.
+- **Severity/impact:** loss of critical functionality, data, or security risks require faster response than minor issues.
+- **Committed service hours:** 24×7, business hours, holiday exceptions; routine tickets do not need after-hours wake-up timers.
+- **Responder capacity:** page count, shift length, workload, and noisy alert rate.
+- **Communication channels:** push, SMS, phone calls; test real latency and limits of each channel.
+- **Backup depth:** whether backup is available and authorized, final tier works, and provider-outage procedure exists.
 
-Không đặt ngưỡng ACK ngắn chỉ vì “nghe nghiêm khắc”. Ngưỡng không khả thi làm tăng page storm và có thể khuyến khích **ACK đối phó**. Nếu liên tục không đạt, xem lại hệ thống alert, lịch, staffing, khả năng nhận thông báo và quy trình.
+Never set a tight ACK deadline just because it "sounds strict." Unfeasible deadlines cause page storms and encourage **performative ACKs**. If deadlines are repeatedly missed, review alerting, schedules, staffing, notification delivery, and processes.
 
-## 5. Phân biệt các kiểu “không có phản hồi”
+## 5. Distinguishing Types of "Non-Response"
 
-Không phản hồi có thể xảy ra ở nhiều tầng khác nhau. Mỗi tầng cần cách xử lý phù hợp.
+Non-response can occur at multiple layers. Each requires a different response.
 
-| Tình huống | Dấu hiệu | Phản ứng cần có |
+| Situation | Signal | Required reaction |
 | --- | --- | --- |
-| **Không gửi được page** | API lỗi, hàng đợi notification tích tụ, trả lỗi xác thực | Báo lỗi hệ thống paging; dùng tuyến dự phòng độc lập, ghi lại event |
-| **Đã gửi nhưng không giao được** | Provider báo thất bại, số/thiết bị không hợp lệ | Thử kênh khác, page backup, sửa thông tin liên hệ sau sự cố |
-| **Đã giao nhưng không ACK** | Có delivery event, quá hạn chưa có ACK | Tự động escalation đến backup/tuyến cuối; giữ đồng hồ gốc |
-| **Không có người trên lịch** | Primary/backup rỗng hoặc không truy vấn được schedule | Fallback có người nhận; sửa coverage và lịch ngay |
-| **ACK bởi người không đủ thẩm quyền** | Bot, người sai đội, tài khoản dùng chung hoặc người chỉ xem | Không coi là ACK hợp lệ cho ownership; kích hoạt người phù hợp |
-| **ACK nhưng không có hoạt động** | Không phản hồi trong kênh, không thể xác minh đã triage | Liên hệ/kiểm tra hiện diện; huy động backup và bàn giao |
-| **ACK rồi mất kết nối** | Responder biến mất khi incident đang chạy | IC/backup gọi lại; chỉ định người thay và cập nhật trạng thái |
-| **ACK đến muộn** | Primary ACK sau khi backup đã nhận việc | Đồng bộ trách nhiệm, xác nhận một đầu mối hành động |
-| **Hai người ACK gần đồng thời** | Race giữa primary và backup hoặc nhiều kênh | Điều phối một owner tiếp nhận; chia vai kỹ thuật khi cần |
-| **Cảnh báo tự đóng trước ACK** | Metric phục hồi nhưng không ai kiểm tra | Áp dụng policy về auto-resolve, severity và xác minh tác động; không mặc nhiên bỏ qua incident nghiêm trọng |
+| **Cannot send page** | API error, notification queue backing up, auth error | Alert paging system outage; use independent fallback path, log event |
+| **Sent but undeliverable** | Provider reports failure, invalid phone/device | Try alternate channel, page backup, fix contact info post-incident |
+| **Delivered but no ACK** | Delivery event exists, past deadline with no ACK | Auto-escalate to backup/final tier; keep original clock |
+| **Nobody on schedule** | Primary/backup empty or schedule unqueryable | Route to staffed fallback; fix coverage and schedule immediately |
+| **ACK by unauthorized actor** | Bot, wrong team, shared account, or observer | Do not treat as valid ownership ACK; summon right responder |
+| **ACK with no activity** | Silent in channel, cannot verify triage started | Contact/presence check; mobilize backup and hand over |
+| **ACK then lost connection** | Responder disappears mid-incident | IC/backup calls back; assign replacement and update status |
+| **Late ACK** | Primary ACKs after backup already took over | Sync accountability, confirm single action owner |
+| **Near-simultaneous ACKs** | Race between primary and backup or multiple channels | Coordinate one intake owner; split technical tasks if needed |
+| **Alert auto-resolves before ACK** | Metric recovers with nobody checking | Apply auto-resolve, severity, and impact-verification policy; do not ignore serious incidents |
 
-**Không phản hồi của thiết bị** khác **không phản hồi của con người**. Đừng quy lỗi cá nhân khi thực chất quyền truy cập, thiết bị, mạng, routing hoặc hệ thống paging thất bại.
+**Device non-response** differs from **human non-response**. Never blame an individual when access, devices, network, routing, or the paging system actually failed.
 
-### 5.1. Một ACK hợp lệ cần điều kiện gì?
+### 5.1. What Makes an ACK Valid?
 
-Policy nên nêu cụ thể:
+Policy should explicitly require:
 
-- Người ACK thuộc nhóm chịu trách nhiệm hoặc được phân công tiếp nhận hợp lệ.
-- ACK gắn với đúng alert/incident và định danh truy vết được.
-- Thời điểm, kênh và nguồn thực hiện ACK được ghi lại.
-- Người ACK có thể duy trì phản hồi hoặc đã kích hoạt chuyển giao có xác nhận.
-- ACK của bot/automation (nếu được phép) có trạng thái riêng; không thay thế bằng chứng có người chịu trách nhiệm đối với cảnh báo cần con người.
+- The ACK actor belongs to the owning team or is validly assigned for intake.
+- The ACK binds to the exact alert/incident and a traceable identity.
+- Timestamp, channel, and source of ACK are logged.
+- The ACK actor can sustain response or has initiated a confirmed handover.
+- Bot/automation ACKs (if permitted) carry a distinct state and never substitute for human accountability on human-required alerts.
 
-Trong công cụ có **auto-ack**, cần kiểm tra xem hành vi đó có làm tắt escalation khi chưa có responder thật không. Chỉ dùng auto-ack khi chính sách đã chứng minh một cơ chế khác đảm bảo tiếp nhận.
+In tools with **auto-ack**, verify it does not silence escalation before a real responder exists. Only use auto-ack when policy proves another mechanism guarantees intake.
 
-## 6. Escalation phải duy trì trách nhiệm rõ ràng
+## 6. Escalation Must Preserve Clear Accountability
 
-### 6.1. No-ACK escalation và functional escalation
+### 6.1. No-ACK Escalation vs. Functional Escalation
 
-**No-ACK escalation:** Không ai đủ điều kiện xác nhận trong thời hạn, nên hệ thống tự gọi người khác.
+**No-ACK escalation:** nobody eligible confirmed within the deadline, so tooling automatically calls someone else.
 
-**Functional escalation:** Đã có ACK nhưng việc xử lý cần chuyên gia, quyền production, thông tin phụ thuộc, nhân lực bổ sung hoặc sự chỉ huy incident.
+**Functional escalation:** ACK occurred, yet handling requires specialists, production access, dependency context, extra hands, or Incident Command.
 
-Ví dụ Payment API tăng lỗi vì connection pool database: primary có thể ACK trong 30 giây, nhưng **phải chủ động gọi Data Platform** thay vì đợi T+5. Ngược lại, khi primary không ACK, hệ thống phải tự page backup **không phụ thuộc vào việc đồng nghiệp có nhớ nhắn tin hay không**.
+For example, Payment API errors spike due to database connection pools: primary may ACK in 30 seconds, yet **must proactively page Data Platform** instead of waiting for T+5. Conversely, when primary fails to ACK, tooling must auto-page backup **without relying on a colleague remembering to text them**.
 
-### 6.2. Chuyển trách nhiệm có xác nhận
+### 6.2. Confirmed Transfer of Accountability
 
-Khi backup tiếp nhận:
+When backup takes over:
 
-1. Backup ghi rõ đã ACK hoặc nhận trách nhiệm theo cơ chế hợp lệ.
-2. Hệ thống/nhóm xác nhận **ai đang là owner của phản hồi ban đầu**.
-3. Nếu primary xuất hiện muộn, primary nêu trạng thái sẵn sàng; hai người thỏa thuận ai xử lý, ai hỗ trợ, ai giao tiếp và ghi vào incident.
-4. Nếu có IC, IC công bố phân công và điều phối thay đổi.
-5. Trường hợp một người phải rời đi, họ bàn giao **triệu chứng, tác động, dữ liệu đã kiểm tra, thao tác đã thực hiện, rủi ro, bước tiếp theo và mốc cập nhật**; người nhận xác nhận.
+1. Backup explicitly records ACK or ownership acceptance via the valid mechanism.
+2. Tooling/team confirms **who currently owns initial response**.
+3. If primary appears later, primary states availability; the two agree who mitigates, who assists, and who communicates, logging it in the incident.
+4. If an IC exists, the IC announces assignments and coordinates changes.
+5. If someone must step away, they hand over **symptoms, impact, checked data, actions taken, risks, next steps, and update time**; the receiver confirms.
 
-**Đừng để hai người đều tin người kia đang xử lý.** Ngược lại cũng đừng để hai người đồng thời thay đổi một feature flag hay cấu hình mà không thống nhất.
+**Never let two people both assume the other is handling it.** Equally, never let two people concurrently flip a feature flag or config without coordination.
 
-### 6.3. ACK tại đúng phạm vi
+### 6.3. ACKing at the Right Scope
 
-Một số hệ thống gom nhiều alerts dưới một incident. ACK **một alert** có thể không ACK **cả nhóm**, và đóng **ticket** không có nghĩa đóng **incident**. Người trực cần biết:
+Some tools group multiple alerts under one incident. ACKing **one alert** may not ACK **the whole group**, and closing a **ticket** does not mean closing an **incident**. Responders must know:
 
-- ID của đối tượng đang xử lý là alert, notification, incident hay ticket.
-- ACK có làm dừng escalation cho những tín hiệu liên quan không.
-- Khi severity tăng từ Sev2 lên Sev1, công cụ có tái page/huy động hỗ trợ đúng policy không.
-- Khi xuất hiện một alert critical mới trong nhóm đã ACK, nó có bị che hay không.
+- Whether the handled ID is an alert, notification, incident, or ticket.
+- Whether ACK stops escalation for related signals.
+- When severity rises from Sev2 to Sev1, whether tooling re-pages/mobilizes support per policy.
+- When a new critical alert arrives inside an already-ACKed group, whether it gets masked.
 
-Không xây giả định sản phẩm cụ thể khi viết quy trình chung. Diễn tập trên công cụ thực tế trước khi áp dụng.
+Never bake product-specific assumptions into generic procedures. Drill on your real tooling before relying on it.
 
-## 7. Cấu hình minh họa: no-ACK, escalation và fallback
+## 7. Illustrative Configuration: No-ACK, Escalation, and Fallback
 
-Ví dụ YAML **giả lập**, không phải cú pháp chạy được của PagerDuty, Alertmanager, Opsgenie hoặc nhà cung cấp nào khác.
+**Pseudo-YAML** example, not runnable syntax for PagerDuty, Alertmanager, Opsgenie, or any specific vendor.
 
 ~~~yaml
-# PSEUDO-CONFIG cho mục đích học tập; không triển khai trực tiếp.
+# PSEUDO-CONFIG for training purposes; do not deploy directly.
 service: payment-api-production
 time_zone: Asia/Ho_Chi_Minh
 
@@ -275,284 +275,284 @@ audit:
   link_incident_and_handover: true
 ~~~
 
-Các điểm cần làm rõ khi chuyển sang công cụ thật:
+Points to clarify when translating to real tools:
 
-- “T+0” là thời điểm nào được ghi bền vững? Timer bắt đầu từ attempt đầu tiên hay khi provider xác nhận?
-- Nếu hết hạn đúng lúc ACK xuất hiện, **hệ thống xử lý race condition** bằng cách nào?
-- ACK từ điện thoại có cập nhật ngay trạng thái trung tâm hay có độ trễ/khả năng gửi lại?
-- Ngưỡng no-ACK theo alert, notification hay incident? Khi gom nhóm, escalation có được reset không?
-- Có cơ chế phát hiện người nhận **không còn theo dõi** sau khi đã ACK?
-- Khi provider paging hỏng, ai chủ động chạy fallback và kiểm chứng đường dự phòng hoạt động?
+- What durable event defines "T+0"? Does the timer start on first attempt or provider confirmation?
+- If timeout expires right as ACK arrives, **how does the system handle the race condition**?
+- Does a mobile app ACK update central state immediately, or can delivery lag/re-queue?
+- Is the no-ACK threshold per alert, notification, or incident? When grouped, does escalation reset?
+- Is there a way to detect a responder **who stops engaging** after ACK?
+- When the paging provider fails, who initiates fallback and verifies the backup path works?
 
-## 8. Thiết kế xử lý ACK đến muộn và xử lý trùng
+## 8. Designing Handling for Late ACKs and Duplicates
 
-### 8.1. Race condition ở mốc leo thang
+### 8.1. Race Condition at the Escalation Boundary
 
-Giả sử ngưỡng gọi backup là **T+5 phút**. Primary nhấn ACK gần đúng T+5, nhưng ACK tới server chậm do mạng. Backup vừa được page.
+Suppose backup timeout is **T+5 minutes**. Primary taps ACK right around T+5, but network lag delays the ACK reaching the server. Backup just got paged.
 
-Kết quả an toàn là:
+Safe behavior is:
 
-1. Hệ thống lưu **timestamp sự kiện** và trạng thái chuyển cấp thực tế.
-2. Không xóa dấu vết page backup đã xảy ra.
-3. Cả primary và backup nhìn thấy cùng alert/incident hoặc liên kết thống nhất.
-4. Người nhận thực sự xác nhận ai nắm trách nhiệm; nếu incident nghiêm trọng, IC phân vai.
-5. Những retry sau được xử lý **idempotent**, không vô ý tạo nhiều nhiệm vụ không liên quan.
+1. System preserves **event timestamps** and actual escalation state.
+2. Do not erase the trace that backup was paged.
+3. Both primary and backup see the same alert/incident or unified link.
+4. Actual recipients confirm who holds ownership; for severe incidents, IC assigns roles.
+5. Subsequent retries are processed **idempotently**, avoiding duplicate unrelated tasks.
 
-Không yêu cầu công cụ phải “hoàn tác cuộc gọi đã gửi” khi ACK đến muộn. Điều quan trọng là tránh mất ownership và thao tác xung đột.
+Do not demand tooling "undo a call already placed" on late ACK. What matters is preventing lost ownership and conflicting changes.
 
-### 8.2. Chống spam mà vẫn không làm mất cảnh báo
+### 8.2. Preventing Spam Without Losing Alerts
 
-- **Dedup:** mỗi alert có ID/fingerprint đủ ổn định để tránh tạo page lặp không cần thiết.
-- **Grouping:** nhiều cảnh báo liên quan có thể chia sẻ bối cảnh, nhưng vẫn nêu rõ sự kiện critical mới.
-- **Throttling:** giới hạn kênh retry hợp lý, tránh cuộc gọi vô hạn khiến người trực không thể làm việc.
-- **Inhibition/silence:** chỉ áp dụng khi có phạm vi, chủ sở hữu, thời hạn và kiểm tra không chặn tín hiệu khẩn cấp.
-- **Re-notification:** nếu cùng sự cố kéo dài, có thể nhắc cập nhật theo policy; không đồng nghĩa reset trạng thái ACK hoặc severity.
+- **Dedup:** each alert has a stable ID/fingerprint to avoid unnecessary repeat pages.
+- **Grouping:** related alerts share context while still surfacing new critical events clearly.
+- **Throttling:** cap retry frequency sensibly to avoid infinite calls blocking responder focus.
+- **Inhibition/silence:** apply only with scope, owner, expiration, and checks ensuring urgent signals are not blocked.
+- **Re-notification:** if the same incident drags on, policy may remind for updates; never equate that with resetting ACK or severity state.
 
-Nếu alert tự kết thúc trước khi ai ACK, runbook phải nói rõ khi nào được đóng tự động, khi nào phải **đánh giá ảnh hưởng trong khoảng gián đoạn**; đặc biệt với giao dịch, dữ liệu và an ninh, hệ thống khỏe lại không chứng minh đã không có thiệt hại.
+If an alert auto-resolves before anyone ACKs, the runbook must define when auto-close is permitted vs. when to **assess impact during the outage window**; especially for transactions, data, and security, recovery alone does not prove no harm occurred.
 
-## 9. Nếu không thể liên hệ cả primary lẫn backup
+## 9. If Neither Primary Nor Backup Can Be Reached
 
-Khi hai tuyến đầu không phản hồi, đây là **sự cố về năng lực ứng phó** bên cạnh sự cố kỹ thuật đang được báo.
+When the first two tiers fail to respond, you have a **response-capacity incident** alongside the technical incident being reported.
 
-### 9.1. Quy trình xử lý
+### 9.1. Handling Workflow
 
-1. Hệ thống kích hoạt **tuyến escalation cuối** có người chịu trách nhiệm và thời hạn xác nhận.
-2. Nếu nền tảng paging còn hoạt động, thử các kênh được phép như cuộc gọi thoại/SMS/push khác nhau, tránh retry vô hạn thiếu kiểm soát.
-3. Nếu nền tảng paging có vấn đề, dùng **đường liên hệ dự phòng đủ độc lập**, ví dụ danh bạ khẩn cấp/call tree được bảo vệ và một kênh liên lạc khác.
-4. Người được huy động **xác nhận đã tiếp nhận**, đánh giá ngay tác động và mở incident khi đạt tiêu chí.
-5. Chỉ định primary/backup tạm thời mới trên lịch chính thức hoặc ghi rõ người tiếp nhận khẩn cấp theo quy trình.
-6. Ghi nhận mọi lần gọi, trạng thái, người đáp ứng và thời gian; khôi phục routing/lịch sai sau khi tình hình ổn định.
-7. Đưa khoảng trống vào postmortem không đổ lỗi để sửa việc xếp ca, liên hệ, công cụ và kiểm thử.
+1. System triggers the **final escalation tier** with an accountable owner and confirmation deadline.
+2. If the paging platform still works, try permitted channels such as voice/SMS/alternate push without unbounded spam retries.
+3. If the paging platform is impaired, use a **sufficiently independent fallback contact path**, such as an access-controlled emergency directory/call tree and alternate comms channel.
+4. Mobilized person **confirms intake**, immediately assesses impact, and opens an incident if criteria are met.
+5. Assign a new temporary primary/backup on the official schedule or explicitly log the emergency intake owner per procedure.
+6. Log every call attempt, status, responder, and timestamp; fix broken routing/schedules once stabilized.
+7. Feed the gap into a blameless postmortem to fix shift scheduling, contacts, tooling, and testing.
 
-Tuyến cuối chỉ là **một bước tiếp tục leo thang**, không phải trạng thái “đã có người nhận” nếu vẫn chưa có ACK. Hệ thống phải phát hiện và thông báo mức **unowned critical alert** cho đến khi xác nhận người chịu trách nhiệm thực sự.
+The final tier is merely **another escalation step**, not an "owned" state while no ACK exists. Systems must detect and flag **unowned critical alerts** until a real accountable owner confirms.
 
-### 9.2. Khi nền tảng paging gặp lỗi
+### 9.2. When the Paging Platform Fails
 
-Cần mô phỏng ít nhất:
+Simulate at least:
 
-- Nguồn alert hoạt động nhưng **API paging trả lỗi**.
-- Router nhận alert nhưng **queue gửi notification bị ùn**.
-- Provider thông báo trả thành công nhưng thiết bị không nhận; kênh dự phòng vẫn hoạt động.
-- SSO/MFA bị gián đoạn, người trực **không ACK trên app được** nhưng vẫn liên hệ qua kênh thay thế.
-- Lịch trực không truy vấn được khi đổi ca hoặc mất kết nối.
+- Alert sources work, yet **paging API returns errors**.
+- Router receives alerts, yet **notification queue backs up**.
+- Provider reports success, yet devices receive nothing; backup channel works.
+- SSO/MFA outage prevents **app ACK**, while alternate contact still reaches responders.
+- On-call schedule is unqueryable during shift change or network loss.
 
-Phương án fallback nên ghi **ai phát hiện, ai kích hoạt, liên hệ qua đâu, ai xác nhận và cách ghi lại khi hệ thống chính phục hồi**. Không để thông tin cá nhân, token hoặc danh bạ khẩn cấp nhạy cảm trong tài liệu công khai; liên kết đến kho có phân quyền.
+Fallback plans should record **who detects, who triggers, where to call, who confirms, and how to backfill logs once primary tools recover**. Never put personal info, tokens, or sensitive emergency directories in public docs; link to access-controlled stores.
 
-## 10. ACK nhưng không còn phản hồi: ranh giới của automation
+## 10. ACKed But Unresponsive: The Limits of Automation
 
-Timer no-ACK giải quyết **thiếu xác nhận ban đầu**, nhưng không tự bảo đảm responder đang xử lý. Một người có thể ACK khi đang di chuyển, thiếu VPN hoặc sau đó bị mất mạng.
+No-ACK timers solve **missing initial confirmation**, not ensuring the responder stays active. Someone might ACK while commuting, without VPN, or later lose connectivity.
 
-### 10.1. Tín hiệu cần theo dõi
+### 10.1. Signals to Watch
 
-- Responder đã ACK nhưng không vào kênh incident hay cập nhật được tình trạng như đã cam kết.
-- Nhiều lần liên hệ không được hoặc responder thông báo không còn khả năng xử lý.
-- Không có hoạt động trên bảng điều phối dù tác động còn gia tăng; đây là **tín hiệu cần xác minh**, không phải bằng chứng cá nhân vô trách nhiệm.
-- Bản thân runbook hoặc quyền production ngăn bước giảm thiểu.
-- Có nhiều incident đồng thời, primary cần hỗ trợ phân phối nguồn lực.
+- Responder ACKed but fails to join the incident channel or post promised updates.
+- Repeated attempts fail to reach them, or responder reports inability to continue.
+- Zero activity on coordination boards while impact grows; this is a **signal to verify**, not proof of personal irresponsibility.
+- The runbook itself or missing production access blocks mitigation.
+- Concurrent incidents arrive, requiring load redistribution.
 
-### 10.2. Quy trình chủ động
+### 10.2. Proactive Workflow
 
-1. Tìm cách liên hệ responder đang được gắn ownership.
-2. Hỏi rõ trạng thái: “Đã nhận? Đang xử lý bước nào? Có cần hỗ trợ? Ai cập nhật tiếp?”.
-3. Nếu không liên hệ được hoặc không đủ khả năng tiếp tục, **gọi backup/IC** và chỉ định trách nhiệm mới.
-4. Ghi việc chuyển giao, điều đã làm, rủi ro và trạng thái chưa xác minh.
-5. Nếu incident diễn ra, duy trì nhịp truyền thông và các hoạt động giảm thiểu theo phân công.
+1. Attempt to contact the responder currently assigned ownership.
+2. Ask clear status questions: "Received? What step are you on? Need help? Who owns the next update?"
+3. If unreachable or unable to continue, **summon backup/IC** and reassign accountability.
+4. Document handover, work done, risks, and unverified state.
+5. If an incident is active, sustain communication cadence and mitigation streams as assigned.
 
-Không nên ép nhân viên “luôn ACK rồi tự xoay xở”. **Biết báo không sẵn sàng và chuyển cấp sớm** là một phần của năng lực trực.
+Never pressure staff to "always ACK and tough it out." **Recognizing unavailability and escalating early** is part of on-call competency.
 
-## 11. Tình huống thực hành: primary không ACK lúc nửa đêm
+## 11. Practice Scenario: Primary Fails to ACK at Midnight
 
-**Bối cảnh minh họa:** Payment API production có tỷ lệ giao dịch thành công giảm mạnh. Theo lịch, **An là primary**, **Chi là backup**, một người khác được phân công làm đầu mối escalation cuối. Đội có chính sách giả định: page primary T+0; backup T+5; tuyến cuối T+10.
+**Illustrative context:** Production Payment API transaction success drops sharply. On schedule, **An is primary**, **Chi is backup**, and another person is final escalation contact. The team uses an illustrative policy: primary T+0, backup T+5, final tier T+10.
 
-| Giờ ICT | Diễn biến | Quyết định và trách nhiệm |
+| Time (ICT) | Timeline | Decisions and accountability |
 | --- | --- | --- |
-| **02:14** | Monitoring phát alert Sev1 đủ điều kiện page, hệ thống gọi An | Bắt đầu đồng hồ no-ACK và ghi event |
-| **02:19** | Chưa có ACK từ An | Tự page Chi, ghi escalation; không phụ thuộc thao tác thủ công |
-| **02:21** | Chi ACK, bắt đầu xem SLI/giao dịch | Chi là responder ban đầu; dừng nhánh escalation no-ACK theo policy |
-| **02:23** | Chi xác nhận giao dịch thất bại diện rộng | Mở/tuyên bố incident theo quyền hạn, gọi IC |
-| **02:25** | IC tham gia; Chi gọi chuyên gia tích hợp thanh toán | IC điều phối, responder điều tra và giảm thiểu |
-| **02:38** | Biện pháp giảm thiểu đã duyệt giúp tỷ lệ thành công tăng | Theo dõi điều kiện rollback, kiểm tra dữ liệu và backlog |
-| **02:52** | Các SLI, giao dịch thử và hàng đợi đạt tiêu chí khôi phục giả định | IC xác nhận mốc khôi phục, giao việc còn mở và lên kế hoạch postmortem |
+| **02:14** | Monitoring fires page-worthy Sev1 alert, system calls An | Starts no-ACK clock and logs event |
+| **02:19** | No ACK from An | Auto-pages Chi, logs escalation; no manual action needed |
+| **02:21** | Chi ACKs, begins checking SLIs/transactions | Chi is initial responder; stops no-ACK escalation branch per policy |
+| **02:23** | Chi confirms widespread transaction failures | Opens/declares incident per authority, summons IC |
+| **02:25** | IC joins; Chi summons payment integration specialist | IC coordinates, responders investigate and mitigate |
+| **02:38** | Approved mitigation lifts success rate | Monitor rollback conditions, inspect data and backlog |
+| **02:52** | SLIs, test transactions, and queues meet illustrative recovery criteria | IC confirms recovery milestone, assigns open work, schedules postmortem |
 
-**Điểm cần phân tích:** routing có đến đúng primary/backup không? Thời hạn được đo từ đúng mốc chưa? Khi Chi ACK, hệ thống có dừng **nhánh no-ACK** chính xác không? Incident Command có được kích hoạt theo tác động không? Có kiểm tra hồi phục nghiệp vụ hay chỉ nhìn một biểu đồ?
+**Analysis points:** did routing hit the right primary/backup? Were deadlines measured from the right origin? When Chi ACKed, did the system properly stop the **no-ACK branch**? Was Incident Command triggered by impact? Was business recovery verified rather than checking one graph?
 
-### 11.1. Nhánh thay thế: không ai ACK
+### 11.1. Alternate Branch: Nobody ACKs
 
-Nếu Chi cũng không ACK trước **02:24** (T+10 từ 02:14), công cụ phải gọi tuyến cuối theo policy. Người ở tuyến cuối chỉ được xem là đã tiếp nhận khi **xác nhận rõ** và biết ai chịu trách nhiệm kỹ thuật/điều phối. Nếu vẫn không được, chạy fallback khẩn cấp có giám sát, ghi tình trạng **chưa có responder** và tiếp tục huy động. “Đã page tuyến cuối” không phải là điểm kết thúc xử lý.
+If Chi also fails to ACK before **02:24** (T+10 from 02:14), tooling must call the final tier per policy. The final-tier person only counts as owning it after **explicitly confirming** and clarifying technical/coordination owners. If still unreachable, execute supervised emergency fallback, flag **no responder**, and continue mobilizing. "Paged final tier" is not the end of handling.
 
-### 11.2. Nhánh thay thế: An ACK muộn
+### 11.2. Alternate Branch: An ACKs Late
 
-Giả sử An phản hồi lúc **02:22**, sau khi Chi đã ACK lúc 02:21. Cả hai cần xác nhận người điều phối hiện tại: Chi có thể tiếp tục triage; An hỗ trợ xác minh deployment. Nếu Sev1 đã được tuyên bố, IC phân vai rõ để tránh thay đổi production trùng nhau. Nhật ký giữ cả hai mốc ACK/escalation để đánh giá chất lượng lịch và thông báo.
+Suppose An responds at **02:22**, after Chi ACKed at 02:21. Both confirm current coordinator: Chi may continue triage while An checks recent deployments. If Sev1 is declared, IC assigns distinct roles to prevent overlapping production changes. Logs retain both ACK/escalation timestamps to evaluate schedule and notification quality.
 
-### 11.3. Nhánh thay thế: Chi ACK rồi mất mạng
+### 11.3. Alternate Branch: Chi ACKs Then Loses Network
 
-Nếu Chi ACK nhưng sau đó mất kết nối và không còn có thể tiếp tục, người điều phối phải dùng kênh khác để liên hệ, đưa An hoặc responder khác vào xử lý theo khả năng thực tế, và ghi bàn giao. **Timer no-ACK đơn thuần không thể tự xử lý tình huống này**.
+If Chi ACKs and then loses connectivity and cannot continue, the coordinator uses another channel to reach out, brings An or another responder in based on real capacity, and logs handover. **A no-ACK timer alone cannot solve this scenario.**
 
-Các tên, thời điểm và ngưỡng trong ví dụ đều giả định, cần điều chỉnh cho dịch vụ thật.
+Names, times, and thresholds in this example are hypothetical and must be tuned for real services.
 
-## 12. Đo lường và cải tiến chất lượng ACK
+## 12. Measuring and Improving ACK Quality
 
-Đo lường phải phân biệt **nhanh xác nhận** với **có người ứng phó thực sự**. Nên xem theo dịch vụ, severity, ca ngày/đêm, người trực, ngày nghỉ và thay đổi cấu hình, đồng thời bảo vệ dữ liệu nhạy cảm.
+Metrics must separate **fast acknowledgment** from **active response**. Slice by service, severity, day/night shift, responder, holidays, and config changes, while protecting sensitive data.
 
-| Chỉ số | Cách diễn giải | Điều nên điều tra khi xấu |
+| Metric | Interpretation | What to investigate when degrading |
 | --- | --- | --- |
-| **Median/P95 TTA** | Thời gian từ mốc page được định nghĩa đến ACK hợp lệ đầu tiên | Gửi chậm, lịch sai, tải pager, kênh thông báo |
-| **Từ alert đến ACK** | Tổng độ trễ từ khi giám sát tạo alert đến người nhận trách nhiệm | Detect/routing/queue chậm, không chỉ con người |
-| **ACK within target** | Tỷ lệ page được ACK trong thời hạn áp dụng theo severity | Mục tiêu không khả thi, thiếu backup, thiết bị lỗi |
-| **No-ACK escalation rate** | Tỷ lệ page phải gọi backup/tuyến cuối do thiếu ACK | Coverage, liên hệ, quá tải, nhiễu |
-| **Unowned critical alerts** | Số và thời gian alert nghiêm trọng không có ACK/owner hợp lệ | Routing sai, tool failure, fallback không hoạt động |
-| **ACK-to-engage latency** | Thời gian từ ACK đến cập nhật/hoạt động ứng phó đầu tiên theo định nghĩa | ACK đối phó, thiếu quyền, thiếu runbook |
-| **Late/duplicate ACK rate** | Tỷ lệ sự kiện nhiều ACK, ACK sau khi backup đã nhận | Chậm đồng bộ, timer, hành vi race, phối hợp chưa rõ |
-| **Coverage health** | Tỷ lệ thời gian cam kết có primary và backup hợp lệ | Lịch trống, hoán đổi ca chưa cập nhật |
-| **Non-actionable page rate** | Page không dẫn tới quyết định/hành động hữu ích | Ngưỡng cảnh báo, dedup, gắn severity |
-| **Fallback exercise success** | Tỷ lệ lần kiểm thử kênh dự phòng đạt điều kiện xác nhận | Danh bạ quá hạn, chưa diễn tập, công cụ phụ thuộc chung |
+| **Median/P95 TTA** | Time from defined page start to first valid ACK | Delivery lag, wrong schedule, pager load, notification channel |
+| **Alert-to-ACK** | Total latency from monitoring alert creation to accountable ACK | Slow detection/routing/queues, not just humans |
+| **ACK within target** | Share of pages ACKed within severity-appropriate deadline | Unfeasible target, missing backup, broken devices |
+| **No-ACK escalation rate** | Share of pages reaching backup/final tier due to missing ACK | Coverage, contacts, overload, noise |
+| **Unowned critical alerts** | Count and duration of critical alerts lacking valid ACK/owner | Misrouting, tool failure, broken fallback |
+| **ACK-to-engage latency** | Time from ACK to first defined response update/action | Performative ACKs, missing permissions, missing runbooks |
+| **Late/duplicate ACK rate** | Frequency of multi-ACKs or ACK after backup accepted | Sync lag, timers, race behavior, unclear coordination |
+| **Coverage health** | Share of committed hours with valid primary and backup | Empty shifts, unrecorded swaps |
+| **Non-actionable page rate** | Pages yielding no useful decision/action | Alert thresholds, dedup, severity mapping |
+| **Fallback exercise success** | Pass rate of backup channel tests meeting verification criteria | Stale directories, untested paths, shared tool dependencies |
 
-### 12.1. Công thức tham khảo
+### 12.1. Reference Formulas
 
 ~~~text
-TTA (giây) = thời điểm ACK hợp lệ đầu tiên
-             - thời điểm bắt đầu đồng hồ page theo policy
+TTA (seconds) = timestamp of first valid ACK
+              - page clock start timestamp per policy
 
 ACK within target (%) =
-  Số page cần ACK có ACK hợp lệ trong thời hạn được cam kết
-  --------------------------------------------------------- x 100
-           Tổng số page thuộc phạm vi đo
+  Pages requiring ACK with valid ACK within committed deadline
+  ------------------------------------------------------------ × 100
+               Total pages in measurement scope
 ~~~
 
-Quy định trước cách xử lý **alert trùng, auto-resolve, giờ hỗ trợ, escalation giữa nhiều người, ACK của bot và missing timestamps**. Khi tính P95, không loại bỏ các alert không ai ACK mà không giải thích, vì điều đó có thể khiến kết quả đẹp giả tạo. Có thể báo cáo riêng tỷ lệ **no-ACK** và thời gian chưa có owner.
+Define upfront how to handle **duplicate alerts, auto-resolves, support hours, multi-person escalations, bot ACKs, and missing timestamps**. When computing P95, never silently drop unacknowledged alerts, as that artificially flatters results. Report **no-ACK rate** and unowned duration separately.
 
-Đừng dùng một con số TTA để đánh giá cá nhân độc lập. Phân tích hệ thống gồm routing, lịch trực, nghỉ ngơi, tải cảnh báo, công cụ và quyền truy cập. Postmortem không đổ lỗi nên tìm cách **giảm cảnh báo nhiễu, cải thiện delivery/fallback và khắc phục khoảng hở phản hồi**.
+Never judge an individual on a single TTA number. Analyze systemic factors: routing, schedules, rest, alert volume, tooling, and permissions. Blameless postmortems should **cut noisy alerts, strengthen delivery/fallbacks, and close response gaps**.
 
-## 13. Diễn tập ACK và no-response trước khi đưa vào vận hành
+## 13. Drilling ACK and Non-Response Before Going Live
 
-### 13.1. Lập kế hoạch kiểm thử
+### 13.1. Test Planning
 
-Hai lớp thử nghiệm nên được tách bạch:
+Keep two test layers distinct:
 
-- **Mô phỏng logic:** sử dụng thời gian giả, alert mẫu và lịch giả để xác nhận timer, routing, retry, race condition và escalation; không tạo page thật.
-- **Thử end-to-end có kiểm soát:** tạo alert thử có đánh dấu, gửi qua tích hợp thật đến người đã đồng ý tham gia; kiểm tra notification, ACK, backup, tuyến cuối và cách ghi log.
+- **Logic simulation:** use synthetic times, sample alerts, and mock schedules to verify timers, routing, retries, race conditions, and escalation without firing real pages.
+- **Controlled end-to-end tests:** emit marked test alerts through real integrations to consenting participants; verify notifications, ACK, backup, final tier, and audit logs.
 
-Không dùng sự cố production giả lập gây ảnh hưởng khách hàng để kiểm thử nếu chưa được phê duyệt. Một số công cụ có test notification, sandbox hoặc chính sách diễn tập riêng.
+Never simulate customer-impacting production outages for testing without proper approval. Some tools provide dedicated test notifications, sandboxes, or drill modes.
 
-### 13.2. Ma trận kiểm thử
+### 13.2. Test Matrix
 
-| ID | Tình huống | Điều kiện đạt |
+| ID | Scenario | Pass criteria |
 | --- | --- | --- |
-| **A01** | Page tới đúng primary đang trực | Người đúng nhận và ACK; log đầy đủ |
-| **A02** | Primary không ACK hết hạn | Backup được page đúng thời điểm |
-| **A03** | Primary và backup đều không ACK | Tuyến cuối được kích hoạt và có bằng chứng tiếp nhận hoặc tình trạng chưa có owner |
-| **A04** | Primary ACK trước hạn | Không phát escalation no-ACK không cần thiết |
-| **A05** | Primary ACK sát deadline, backup đã được page | Có lịch sử đầy đủ, ownership không mơ hồ |
-| **A06** | Primary ACK rồi không thể tiếp tục | Gọi backup/IC, bàn giao có xác nhận |
-| **A07** | Hai người ACK gần đồng thời | Một chủ sở hữu phản hồi ban đầu được công bố; không thao tác xung đột |
-| **A08** | Alert bị gửi lại nhiều lần | Timer không bị reset vô hạn; dedup/idempotency đúng |
-| **A09** | Sev1 được nâng từ Sev2 đã ACK | Quy tắc tái huy động đúng policy, không bị che bởi ACK cũ |
-| **A10** | Alert tự trở về bình thường trước ACK | Policy về auto-resolve và xác minh hậu quả được áp dụng |
-| **A11** | Thay ca/override đúng mốc | Page đến người mới có hiệu lực |
-| **A12** | Hệ thống paging/API không hoạt động | Kênh fallback độc lập được kích hoạt và người thật xác nhận |
-| **A13** | Pager/SSO/MFA người trực lỗi | Người trực sử dụng được tuyến liên hệ/bàn giao hợp lệ |
-| **A14** | Sai owner hoặc người nhận thiếu quyền | Escalation và chuyển giao có xác nhận; sửa metadata/quyền |
-| **A15** | Nhiều incident đồng thời | Backup/hỗ trợ được huy động, có IC khi cần và trách nhiệm rõ |
+| **A01** | Page to active scheduled primary | Right person receives and ACKs; full logs |
+| **A02** | Primary no-ACK past deadline | Backup paged at expected time |
+| **A03** | Both primary and backup fail to ACK | Final tier triggered with intake proof or unowned status preserved |
+| **A04** | Primary ACKs before deadline | No unnecessary no-ACK escalation emitted |
+| **A05** | Primary ACKs near deadline while backup paged | Complete history preserved, unambiguous ownership |
+| **A06** | Primary ACKs then cannot continue | Backup/IC summoned, confirmed handover |
+| **A07** | Two people ACK near simultaneously | Single initial response owner announced; no conflicting edits |
+| **A08** | Alert re-emitted repeatedly | Timer does not reset infinitely; dedup/idempotency holds |
+| **A09** | ACKed Sev2 escalates to Sev1 | Re-mobilization rules follow policy, not masked by old ACK |
+| **A10** | Alert self-recovers before ACK | Auto-resolve and post-impact check policy applied |
+| **A11** | Shift handover/override at boundary | Page reaches newly effective responder |
+| **A12** | Paging/API system unavailable | Independent fallback channel triggers and real human confirms |
+| **A13** | Responder pager/SSO/MFA breaks | Responder can use valid alternate contact/handover path |
+| **A14** | Wrong owner or recipient lacks permissions | Confirmed escalation and handover; metadata/rights fixed |
+| **A15** | Concurrent incidents | Backup/support mobilized, IC activated if needed, clear accountability |
 
-### 13.3. Bằng chứng của một bài test đạt
+### 13.3. Evidence of a Passing Test
 
-Ghi tối thiểu alert ID, nguồn, severity, giờ có timezone, policy version, lịch và người nhận, các sự kiện gửi/delivered/ACK/escalated, người xác nhận, hành động sau ACK và kết quả kênh dự phòng. Với test không đạt, có ticket sửa, người chịu trách nhiệm và kết quả test lại.
+Log at minimum: alert ID, source, severity, timestamp with time zone, policy version, schedule and recipients, send/delivered/ACK/escalated events, confirmer, post-ACK action, and fallback channel outcome. Failed tests need fix tickets, owners, and retest results.
 
-Điều cần chứng minh không chỉ là **nút ACK có hoạt động**, mà còn **không ACK thì quy trình vẫn tìm được người chịu trách nhiệm** và khi đã ACK nhưng không xử lý được vẫn chuyển giao an toàn.
+What must be proven is not merely **whether the ACK button works**, but that **when nobody ACKs, the workflow still finds an accountable owner**, and when someone ACKs yet cannot handle it, handover remains safe.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Biện pháp phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Xem “notification sent” là đã xử lý | Không ai thật sự tiếp nhận | Yêu cầu ACK hợp lệ, theo dõi unowned critical |
-| Nhấp ACK để tắt tiếng rồi bỏ đó | Dừng no-ACK escalation nhưng incident không được điều tra | Làm rõ ownership, kiểm tra trạng thái ứng phó, gọi hỗ trợ |
-| Reset timer mỗi lần retry | Không bao giờ tới backup | Giữ mốc page đầu tiên và dùng retry idempotent |
-| Gắn cứng một cá nhân vào rule | Sai người sau đổi ca/nghỉ phép | Phân giải theo lịch hiện hành |
-| Backup trùng primary hoặc không đủ quyền | Escalation không tạo năng lực bổ sung | Kiểm tra coverage, trình độ và quyền trước ca |
-| Không định nghĩa tuyến cuối | Hai người không ACK khiến cảnh báo bị bỏ quên | Có fallback vận hành, kiểm thử và người chịu trách nhiệm |
-| ACK đến muộn làm hai người xử lý xung đột | Thao tác trùng, gây rủi ro production | Ghi mốc, đồng bộ trách nhiệm và phân vai với IC |
-| Tin rằng ACK đồng nghĩa khôi phục | Đóng incident khi người dùng vẫn lỗi | Kiểm tra SLI, giao dịch end-to-end, dữ liệu và backlog |
-| Mọi alert đều page 24×7 | Người trực kiệt sức, dễ bỏ lỡ Sev1 | Phân cấp tác động, giảm nhiễu, ticket cho việc không khẩn cấp |
-| Dùng chỉ số ACK để quy trách nhiệm một người | Che lỗi công cụ, lịch, staffing hoặc alert rule | Phân tích xu hướng và hậu sự cố không đổ lỗi |
+| Treating "notification sent" as handled | Nobody actually owns intake | Require valid ACK, track unowned critical alerts |
+| Clicking ACK just to mute noise | Stops no-ACK escalation while incident goes uninvestigated | Clarify ownership, check engagement status, call support |
+| Resetting timer on every retry | Never reaches backup | Anchor to first page attempt and use idempotent retries |
+| Hardcoding an individual into rules | Wrong recipient after shift swap or leave | Resolve dynamically against active schedule |
+| Backup equals primary or lacks permissions | Escalation adds zero capacity | Verify coverage, skill, and access before shifts |
+| No final escalation tier defined | Both failing to ACK drops the alert | Establish operational fallback, test it, assign owner |
+| Late ACK causes two people to clash | Duplicate actions, production risk | Log timestamps, sync ownership, split roles via IC |
+| Believing ACK equals recovery | Incident closed while users still fail | Verify SLIs, end-to-end transactions, data, and backlog |
+| Every alert pages 24×7 | Responder burnout, easy to miss Sev1 | Classify by impact, cut noise, ticket non-urgent work |
+| Using ACK metrics to blame one person | Masks tooling, schedule, staffing, or rule flaws | Analyze trends and run blameless postmortems |
 
-## 15. Bài tập tình huống và gợi ý giải
+## 15. Case Exercises and Suggested Solutions
 
-**Giả định:** dịch vụ Checkout API được hỗ trợ production Sev1 24×7. Lịch hiện hành có Lan primary, Minh backup. Quy tắc minh họa: backup ở T+5 phút, tuyến cuối ở T+10 phút. Alert phát page đầu lúc **08:40 ICT**.
+**Assumptions:** Checkout API production has 24×7 Sev1 support. Current schedule has Lan primary, Minh backup. Illustrative rule: backup at T+5 min, final tier at T+10 min. First page fires at **08:40 ICT**.
 
-### Tình huống A: Lan không ACK, Minh ACK lúc 08:46
+### Scenario A: Lan Fails to ACK, Minh ACKs at 08:46
 
-- **08:45:** backup Minh được page vì chưa có ACK.
-- **08:46:** Minh ACK, trở thành responder ban đầu và ghi trạng thái triage.
-- Hệ thống dừng **no-ACK escalation** theo policy; nếu tác động Sev1 đã xác minh, Minh **gọi IC ngay**.
-- Khi Lan có mặt sau đó, vai trò được thỏa thuận và ghi nhận, tránh thay đổi production song song.
+- **08:45:** backup Minh is paged due to missing ACK.
+- **08:46:** Minh ACKs, becomes initial responder, and logs triage status.
+- System stops **no-ACK escalation** per policy; if Sev1 impact is verified, Minh **summons IC immediately**.
+- When Lan appears later, roles are agreed and logged to prevent parallel production edits.
 
-### Tình huống B: Lan ACK lúc 08:42 nhưng mất VPN
+### Scenario B: Lan ACKs at 08:42 But Loses VPN
 
-- No-ACK timer không còn là lý do chuyển cấp tự động nếu ACK hợp lệ đã được ghi.
-- Lan thông báo **không đủ khả năng truy cập để xử lý**, gọi Minh hoặc người có quyền theo **functional escalation** và bàn giao.
-- Cập nhật incident ai chịu trách nhiệm, điều đã biết và mốc tiếp theo.
-- Sau sự cố kiểm tra phương án dự phòng VPN/MFA và diễn tập trước ca.
+- The no-ACK timer no longer auto-escalates once a valid ACK is logged.
+- Lan announces **inability to access systems to remediate**, calls Minh or an authorized responder via **functional escalation**, and hands over.
+- Update incident with current owner, knowns, and next milestone.
+- Post-incident, inspect VPN/MFA fallback options and pre-shift drills.
 
-### Tình huống C: Không ai ACK trước 08:50
+### Scenario C: Nobody ACKs Before 08:50
 
-- Hệ thống gọi tuyến cuối theo timer, phát trạng thái chưa có responder và kích hoạt đường fallback nếu cần.
-- Chỉ khi có người đủ điều kiện **xác nhận tiếp nhận** mới có ownership thực.
-- Đánh giá ngay tác động, mở incident khi đủ ngưỡng, bảo đảm truyền thông theo vai trò.
-- Sau sự cố xem log gửi, trạng thái thiết bị, lịch, độ trễ provider và khả năng dự phòng.
+- System calls final tier per timer, flags no-responder status, and triggers fallback path if needed.
+- Real ownership only exists once an eligible person **confirms intake**.
+- Assess impact immediately, open incident if threshold met, ensure role-based communications.
+- Post-incident, inspect delivery logs, device state, schedules, provider lag, and backup depth.
 
-### Tình huống D: Có ACK lúc 08:42 nhưng đến 08:55 không có cập nhật
+### Scenario D: ACK at 08:42, Zero Updates by 08:55
 
-- Không tự kết luận người trực đang làm việc hoặc đã bỏ việc.
-- Dùng kênh được phê duyệt để **kiểm tra hiện diện và tình trạng**.
-- Nếu không liên hệ được hoặc tác động tăng, huy động Minh/IC và **tái phân công trách nhiệm có xác nhận**.
-- Ghi timeline, đánh giá liệu runbook yêu cầu nhịp cập nhật rõ hơn hoặc công cụ cần tín hiệu “engaged”.
+- Do not assume the responder is either working quietly or abandoned duty.
+- Use an approved channel to **check presence and status**.
+- If unreachable or impact is rising, mobilize Minh/IC and **reassign accountability with confirmation**.
+- Log timeline; evaluate whether runbooks need clearer update cadence or tooling needs an "engaged" signal.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao không thể coi “delivered” là ACK?
-2. Timer no-ACK phải xử lý thế nào nếu notification được gửi lại ba lần?
-3. Đã ACK nhưng thiếu quyền production có cần đợi timer gọi backup?
-4. Khi primary và backup cùng ACK, ai được phép thực hiện bước giảm thiểu?
-5. Nếu cả ba tuyến escalation đều không nhận, đâu là trạng thái thực của alert nghiêm trọng?
-6. Những tiêu chí nào cho biết dịch vụ đã khôi phục, độc lập với mốc ACK?
+1. Why cannot "delivered" count as ACK?
+2. How should the no-ACK timer behave if a notification retries three times?
+3. If someone ACKed but lacks production permissions, should they wait for the backup timer?
+4. When primary and backup both ACK, who is allowed to execute mitigation steps?
+5. If all three escalation tiers fail to accept, what is the true state of the critical alert?
+6. Which criteria confirm service recovery independently of ACK time?
 
-**Gợi ý trọng tâm:** ACK đánh dấu **nhận trách nhiệm ban đầu**; xử lý và khôi phục là những trạng thái khác. Khi thiếu phản hồi, dùng **escalation và fallback có người xác nhận**. Khi đã ACK nhưng thiếu khả năng xử lý, dùng **functional escalation** và bàn giao rõ; IC điều phối khi incident cần đa đội.
+**Key takeaway:** ACK marks **initial intake accountability**; active response and recovery are distinct states. On missing response, use **escalation and a confirmed fallback**. When ACKed without ability to handle, use **functional escalation** and clear handover; IC coordinates when incidents require multiple teams.
 
-## 16. Checklist vận hành ACK và no-response
+## 16. ACK and Non-Response Operational Checklist
 
-### Trước khi nhận ca
+### Before Taking a Shift
 
-- [ ] Lịch primary/backup có hiệu lực, khác người, đủ quyền và không có khoảng hở.
-- [ ] Pager, điện thoại, notification, SSO/MFA, liên hệ dự phòng đã được thử.
-- [ ] Biết timer bắt đầu khi nào, thời hạn ACK và tuyến escalation của severity đang hỗ trợ.
-- [ ] Truy cập được runbook, dashboard, incident bridge và danh bạ khẩn cấp có phân quyền.
+- [ ] Primary/backup schedules are active, distinct people, authorized, and gap-free.
+- [ ] Pager, phone, notifications, SSO/MFA, and fallback contacts have been tested.
+- [ ] Know when the timer starts, ACK deadline, and escalation path for supported severities.
+- [ ] Can access runbooks, dashboards, incident bridge, and access-controlled emergency directories.
 
-### Khi nhận cảnh báo
+### When Receiving an Alert
 
-- [ ] Xác minh dịch vụ, môi trường, severity, alert ID và owner.
-- [ ] ACK hợp lệ khi có thể tiếp nhận; nếu không sẵn sàng thì kích hoạt chuyển cấp ngay.
-- [ ] Triage tác động khách hàng, dữ liệu và an ninh; nêu rõ điều chưa chắc chắn.
-- [ ] Sử dụng runbook, ghi nhật ký và gọi IC/SME/backup khi vượt ngưỡng.
-- [ ] Duy trì cập nhật, theo dõi đến khi khôi phục hoặc bàn giao có xác nhận.
+- [ ] Verify service, environment, severity, alert ID, and owner.
+- [ ] Perform valid ACK if able to take intake; if unavailable, trigger escalation immediately.
+- [ ] Triage customer, data, and security impact; clearly state uncertainties.
+- [ ] Follow runbook, log timeline, and summon IC/SME/backup when thresholds are crossed.
+- [ ] Maintain updates and monitor until recovery or confirmed handover.
 
-### Khi không có phản hồi
+### On Non-Response
 
-- [ ] Hệ thống có auto-escalation sang backup và tuyến cuối, không reset timer vì retry.
-- [ ] Có người chịu trách nhiệm cả khi primary và backup không ACK.
-- [ ] Kênh fallback xử lý được lỗi provider, lịch trực và thiết bị; có audit.
-- [ ] ACK muộn/ACK đồng thời không tạo ownership mơ hồ hoặc thao tác xung đột.
-- [ ] Có quy trình kiểm tra và chuyển giao khi ACK rồi mất liên lạc.
-- [ ] Alert critical không bị bỏ qua chỉ vì auto-resolve, silence hoặc gộp nhóm sai.
+- [ ] System auto-escalates to backup and final tier without resetting timers on retries.
+- [ ] Accountable fallback exists even when neither primary nor backup ACKs.
+- [ ] Fallback channel handles provider, schedule, and device failures with auditing.
+- [ ] Late/simultaneous ACKs do not leave ambiguous ownership or conflicting actions.
+- [ ] Process exists to check and hand over when someone ACKs and goes unreachable.
+- [ ] Critical alerts are never dropped by auto-resolve, silences, or misgrouping.
 
-### Sau ca và sau incident
+### Post-Shift and Post-Incident
 
-- [ ] Mọi incident/ticket còn mở có người nhận bàn giao và mốc cập nhật tiếp.
-- [ ] Có số liệu TTA, no-ACK escalation, unowned critical và độ phủ lịch.
-- [ ] Rà soát lỗi giao thông báo, các page không hành động được và mức tải trực.
-- [ ] Cập nhật policy, lịch, runbook và diễn tập; phân tích postmortem không đổ lỗi.
+- [ ] Every open incident/ticket has a handover owner and next check-in time.
+- [ ] Track TTA, no-ACK escalations, unowned critical alerts, and schedule coverage.
+- [ ] Review delivery failures, non-actionable pages, and on-call workload.
+- [ ] Update policies, schedules, runbooks, and drills; run blameless postmortems.
 
-## Tổng kết
+## Summary
 
-Một quy trình ACK đáng tin cậy kết nối cảnh báo kỹ thuật với **con người có trách nhiệm và năng lực ứng phó**. Cần phân biệt **phát hiện → gửi/nhận thông báo → ACK → thực sự xử lý → giảm thiểu → xác minh khôi phục**; từng mốc có mục đích và bằng chứng riêng.
+A reliable ACK process connects technical alerts to **accountable, capable human responders**. Separate **detection → notification send/delivery → ACK → active response → mitigation → recovery verification**; each milestone has its own purpose and evidence.
 
-Khi không có ACK, hệ thống phải **tự leo thang qua lịch backup, tuyến cuối và fallback hoạt động được**, đồng thời duy trì dấu vết và trách nhiệm rõ ràng. Khi đã ACK nhưng người nhận không còn khả năng xử lý, phải **huy động hỗ trợ và bàn giao có xác nhận**. Từ các số liệu, diễn tập và postmortem không đổ lỗi, đội có thể cải thiện cảnh báo, lịch trực, runbook, Incident Command và truyền thông để rút ngắn thời gian từ phát hiện đến khôi phục an toàn.
+When no ACK arrives, systems must **auto-escalate through backups, final tiers, and working fallbacks** while maintaining clear audit trails and ownership. When an ACK occurs yet the responder cannot proceed, **mobilize support and execute confirmed handover**. Using metrics, drills, and blameless postmortems, teams improve alerting, schedules, runbooks, Incident Command, and communications—shortening the time from detection to safe recovery.

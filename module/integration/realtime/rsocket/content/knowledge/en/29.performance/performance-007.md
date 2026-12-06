@@ -1,19 +1,19 @@
-# Đánh đổi giữa dùng chung kết nối và phân tách nhóm lưu lượng
+# Trade-Offs Between Connection Sharing and Traffic Group Isolation
 
-RSocket hỗ trợ multiplex nhiều interaction trên cùng một connection. Một client có thể dùng một kết nối TCP hoặc WebSocket để gửi request-response, mở request-stream và request-channel đồng thời. Cách dùng chung giúp giảm số socket, handshake và tài nguyên quản lý; tuy nhiên các stream vẫn chia sẻ băng thông, TCP congestion window, socket buffer, event loop và failure domain của connection. Khi một nhóm lưu lượng lớn hoặc chậm chiếm tài nguyên, các request nhạy latency trên cùng connection có thể bị ảnh hưởng.
+RSocket supports multiplexing multiple interactions over a single connection. A client can use one TCP or WebSocket connection to send request-responses, open request-streams, and run request-channels concurrently. Sharing reduces sockets, handshakes, and management overhead; however, streams still share bandwidth, the TCP congestion window, socket buffers, the event loop, and the connection's failure domain. When one high-volume or slow traffic group consumes resources, latency-sensitive requests on the same connection can suffer.
 
-Phân tách connection theo nhóm lưu lượng tạo thêm ranh giới cô lập: ví dụ một pool cho request tương tác nhanh, một pool cho stream/bulk transfer và một pool cho control channel. Đổi lại, ứng dụng phải quản lý nhiều connection, handshake, keepalive, pool capacity và kết nối tới nhiều backend hơn. Không có quy tắc “một connection cho tất cả” hoặc “mỗi route một connection” phù hợp với mọi hệ thống. Cần nhóm các interaction có cùng yêu cầu latency, security, codec và vòng đời, sau đó đo tải thực tế để quyết định mức độ chia tách.
+Separating connections by traffic group establishes stronger isolation boundaries: for example, one pool for fast interactive requests, one pool for streams/bulk transfers, and one pool for control channels. In return, the application must manage more connections, handshakes, keepalives, pool capacities, and connections across more backends. Neither "one connection for everything" nor "one connection per route" fits every system. Group interactions with matching latency, security, codec, and lifecycle requirements, then measure real loads to decide the degree of separation.
 
-## 1. Multiplexing trong RSocket hoạt động như thế nào?
+## 1. How Multiplexing Works in RSocket
 
-Sau khi hai peer thiết lập một RSocket connection, nhiều stream có thể cùng tồn tại trên connection đó. Mỗi interaction được định danh bằng stream ID và trao đổi các frame theo protocol. Thay vì mở socket riêng cho từng request, các frame của nhiều stream được truyền qua cùng một transport connection.
+Once two peers establish an RSocket connection, many streams can coexist over that connection. Each interaction is identified by a stream ID and exchanges protocol frames. Rather than opening a separate socket per request, frames from multiple streams travel over the same transport connection.
 
-Ví dụ một connection có thể đồng thời phục vụ:
+For example, a single connection can concurrently serve:
 
-- Request-response đọc trạng thái thiết bị.
-- Request-stream theo dõi telemetry liên tục.
-- Request-channel gửi command và nhận phản hồi hai chiều.
-- Fire-and-forget gửi một sự kiện best-effort.
+- Request-response reading device status.
+- Request-stream tracking continuous telemetry.
+- Request-channel sending commands and receiving bidirectional replies.
+- Fire-and-forget sending a best-effort event.
 
 ```mermaid
 flowchart TB
@@ -31,114 +31,114 @@ flowchart TB
     T --> S[One selected server instance]
 ```
 
-Multiplexing giúp tiết kiệm connection và cho phép nhiều interaction tiến triển đồng thời ở tầng protocol. Nó không tạo ra một đường truyền vật lý riêng cho từng stream. Các frame vẫn đi qua cùng socket và chịu ảnh hưởng của tài nguyên dùng chung.
+Multiplexing saves connections and lets multiple interactions progress concurrently at the protocol layer. It does not create a dedicated physical link for each stream. Frames still traverse the same socket and are subject to shared-resource contention.
 
-## 2. Lợi ích khi dùng chung một connection
+## 2. Benefits of Sharing a Connection
 
-Chia sẻ connection thường phù hợp khi các interaction có yêu cầu vận hành tương tự:
+Sharing connections is typically suitable when interactions share operational requirements:
 
-- Giảm số TCP socket, file descriptor và tài nguyên kernel.
-- Giảm số lần TCP/TLS handshake và RSocket SETUP.
-- Tái sử dụng connection đã xác thực và đã khởi tạo codec/metadata convention.
-- Giảm chi phí keepalive và lifecycle management.
-- Multiplex nhiều request nhỏ mà không phải mở connection cho từng request.
-- Giảm số endpoint connection mà load balancer và server cần quản lý.
-- Giữ các tương tác của cùng một service identity trên một connection có lifecycle rõ ràng.
+- Reduces TCP sockets, file descriptors, and kernel resources.
+- Reduces TCP/TLS handshakes and RSocket SETUPs.
+- Reuses authenticated connections with initialized codec/metadata conventions.
+- Cuts keepalive and lifecycle management overhead.
+- Multiplexes many small requests without opening a socket per request.
+- Reduces endpoint connections that load balancers and servers must manage.
+- Keeps interactions under the same service identity on a connection with a clear lifecycle.
 
-Ví dụ một Realtime Gateway gọi Device Service với nhiều request-response nhỏ cùng một trust boundary. Một requester được tái sử dụng có thể phục vụ nhiều route mà không cần tạo socket mới cho từng request.
+For example, a Realtime Gateway calling a Device Service with many small request-response calls inside the same trust boundary. A reused requester can serve multiple routes without creating a new socket for each request.
 
-Dùng chung connection cũng đơn giản hóa connection pool: thay vì duy trì nhiều pool nhỏ, ứng dụng có thể quản lý một pool theo remote service và security identity. Tuy nhiên, pool đơn giản chỉ có lợi khi workload tương đối đồng nhất và một stream không thể chiếm quá nhiều tài nguyên chung.
+Connection sharing also simplifies connection pooling: instead of maintaining many small pools, the application can manage one pool per remote service and security identity. However, a single pool helps only when workloads are relatively uniform and no single stream can monopolize shared resources.
 
-## 3. Chi phí và rủi ro của connection dùng chung
+## 3. Costs and Risks of Shared Connections
 
-Các stream chia sẻ một số tài nguyên ở nhiều tầng:
+Streams share resources across multiple layers:
 
-| Tài nguyên chung | Tác động có thể xảy ra |
+| Shared resource | Potential impact |
 |---|---|
-| TCP congestion window và network path | Mất gói hoặc congestion có thể làm chậm việc truyền dữ liệu của mọi stream trên connection |
-| TCP send/receive buffer | Một lượng dữ liệu lớn có thể làm tăng queueing và thời gian chờ |
-| Socket và file descriptor | Connection lỗi hoặc bị đóng ảnh hưởng tất cả stream trên đó |
-| Netty channel/event loop | Callback hoặc xử lý quá nặng có thể làm chậm các channel/stream khác |
-| Outbound queue và buffer ứng dụng | Producer nhanh có thể tạo backlog và tăng bộ nhớ |
-| Backend instance được chọn | Mọi stream trên connection thường đi tới cùng một instance |
-| Connection-scoped security/setup | Các request có thể cùng chia sẻ identity và cấu hình đã thiết lập |
+| TCP congestion window and network path | Packet loss or congestion can slow transmission for every stream on the connection |
+| TCP send/receive buffers | Large data bursts can increase queueing and wait times |
+| Sockets and file descriptors | Connection failure or closure affects all streams on it |
+| Netty channel/event loop | Heavy callbacks or processing can delay other channels/streams |
+| Outbound queues and application buffers | Fast producers can build backlogs and raise memory usage |
+| Selected backend instance | Every stream on the connection typically hits the same instance |
+| Connection-scoped security/setup | Requests may share the established identity and setup configuration |
 
-RSocket flow control theo stream giúp một consumer điều tiết demand của stream đó. Tuy vậy, `REQUEST_N` không phải QoS scheduler ở cấp connection và không bảo đảm stream quan trọng luôn được gửi trước stream bulk. Các stream vẫn cạnh tranh băng thông, buffer và CPU. Với TCP và WebSocket chạy trên TCP, mất gói khiến byte stream phải được khôi phục theo thứ tự; head-of-line blocking ở tầng TCP có thể ảnh hưởng tất cả stream multiplexed trên cùng socket.
+Stream-level RSocket flow control lets a consumer pace demand for that stream. Still, `REQUEST_N` is not a connection-level QoS scheduler and does not guarantee priority streams send ahead of bulk streams. Streams still compete for bandwidth, buffers, and CPU. With TCP and WebSocket over TCP, packet loss forces the byte stream to recover in order; TCP head-of-line blocking can affect all multiplexed streams on the same socket.
 
-Một payload lớn không nhất thiết chặn mọi stream ở tầng logic, vì protocol và implementation có thể xử lý frame/fragment theo cách riêng. Nhưng nó vẫn có thể chiếm băng thông, buffer và thời gian xử lý; không nên giả định multiplexing tự tạo ưu tiên cho payload nhỏ.
+A large payload does not necessarily block every stream logically, since the protocol and implementation can interleave frames/fragments in their own way. Yet it can still consume bandwidth, buffers, and processing time; never assume multiplexing automatically prioritizes small payloads.
 
-## 4. Khi nào nên phân tách nhóm lưu lượng?
+## 4. When Should Traffic Groups Be Separated?
 
-Nên xem xét connection riêng hoặc pool riêng khi có khác biệt rõ ràng về một hay nhiều tiêu chí:
+Consider separate connections or pools when clear differences exist across one or more criteria:
 
-- **Latency:** request tương tác cần phản hồi nhanh, trong khi bulk stream có thể chiếm băng thông lâu.
-- **Throughput:** một stream truyền file hoặc replay lịch sử có tốc độ và kích thước lớn.
-- **Reliability:** nhóm control cần tiếp tục hoạt động khi nhóm telemetry/bulk gặp lỗi hoặc quá tải.
-- **Security:** các nhóm dùng service identity, credential hoặc setup authentication khác nhau.
-- **Codec/metadata:** các peer cần `dataMimeType`, `metadataMimeType` hoặc metadata convention khác nhau.
-- **Lifecycle:** stream telemetry sống lâu, còn request tương tác có thời gian ngắn.
-- **Capacity:** nhóm tải có quota, connection cap hoặc backend riêng.
-- **Failure domain:** một pool bị đầy hoặc connection bị đóng không nên kéo theo mọi loại traffic.
+- **Latency:** interactive requests need quick responses, while bulk streams can occupy bandwidth for long periods.
+- **Throughput:** file transfers or historical replay streams have high data rates and sizes.
+- **Reliability:** control traffic must stay operational when telemetry/bulk traffic errors or overloads.
+- **Security:** groups use distinct service identities, credentials, or setup authentication.
+- **Codec/metadata:** peers need differing `dataMimeType`, `metadataMimeType`, or metadata conventions.
+- **Lifecycle:** telemetry streams are long-lived, while interactive requests are short-lived.
+- **Capacity:** load groups have separate quotas, connection caps, or backends.
+- **Failure domain:** a saturated pool or closed connection should not take down all traffic types.
 
-Ví dụ Gateway có thể chia:
+For example, a Gateway can divide traffic into:
 
-| Nhóm | Interaction thường gặp | Mục tiêu |
+| Group | Common interaction | Goal |
 |---|---|---|
-| Interactive | Request-response | Latency thấp, deadline ngắn |
-| Realtime control | Request-channel | Hai chiều, giới hạn số session, ưu tiên xử lý command |
-| Telemetry | Request-stream hoặc fire-and-forget | Throughput ổn định, backpressure và quota |
-| Bulk transfer/replay | Request-stream theo batch | Không chiếm capacity của traffic tương tác |
+| Interactive | Request-response | Low latency, short deadlines |
+| Realtime control | Request-channel | Bidirectional, bounded session counts, priority command handling |
+| Telemetry | Request-stream or fire-and-forget | Steady throughput, backpressure, and quotas |
+| Bulk transfer/replay | Batched request-stream | Avoid consuming interactive traffic capacity |
 
-Không bắt buộc mỗi hàng phải có connection pool riêng. Nếu tải thấp và không có ranh giới security/lifecycle khác biệt, có thể dùng chung. Hãy bắt đầu bằng ít nhóm, sau đó tách khi số liệu chứng minh có contention hoặc khi cần ranh giới bảo mật rõ ràng.
+Not every row needs its own connection pool. If load is low and security/lifecycle boundaries do not differ, sharing works. Start with few groups, then split when metrics prove contention or clear security boundaries demand it.
 
-## 5. Shared connection không đồng nghĩa shared identity trong mọi trường hợp
+## 5. Shared Connections Do Not Always Imply Shared Identity
 
-RSocket SETUP có thể mang authentication metadata và cấu hình gắn với connection. Nếu server xác thực principal tại SETUP rồi áp dụng security context đó cho connection, mọi request multiplexed trên connection có thể được xử lý dưới cùng identity.
+RSocket SETUP can carry authentication metadata and connection-level settings. If the server authenticates a principal during SETUP and binds that security context to the connection, every multiplexed request on that connection may run under that identity.
 
-Vì vậy:
+Therefore:
 
-- Một connection setup bằng service identity phù hợp cho các request cùng đại diện cho service đó.
-- Không dùng chung connection-scoped user identity cho nhiều người dùng cuối nếu server dựa vào principal của SETUP để phân quyền từng request.
-- Nếu gateway đại diện cho nhiều người dùng, có thể dùng request-level authentication metadata theo thiết kế Spring Security RSocket, hoặc tách connection theo identity.
-- Khi credential, trust boundary hoặc policy khác nhau, connection riêng giúp ranh giới dễ hiểu và kiểm tra hơn.
+- A connection set up with a service identity suits requests acting on behalf of that service.
+- Do not share a connection-scoped user identity across multiple end users if the server relies on the SETUP principal to authorize per-request access.
+- If a gateway acts for many users, use request-level authentication metadata following Spring Security RSocket patterns, or separate connections per identity.
+- When credentials, trust boundaries, or policies differ, separate connections make boundaries easier to reason about and audit.
 
-Request-level authentication có thể cho phép chia sẻ transport connection giữa nhiều caller, nhưng cần xác minh server thực sự xác thực từng request và không vô tình kế thừa identity của SETUP. Metadata `tenantId` hoặc `userId` do client tự khai không thay thế authentication.
+Request-level authentication can allow sharing a transport connection among multiple callers, provided you verify the server truly authenticates each request and does not inadvertently inherit SETUP identity. Client-asserted `tenantId` or `userId` metadata does not replace authentication.
 
-## 6. Setup configuration và MIME type cũng là tiêu chí chia nhóm
+## 6. Setup Configuration and MIME Types Are Also Grouping Criteria
 
-Một RSocket connection thiết lập các giá trị mặc định cho data và metadata MIME type, setup metadata và các tham số session. Nếu hai nhóm traffic cần contract khác nhau, không nên giả định một requester có thể tùy ý thay đổi cấu hình connection cho từng request.
+An RSocket connection establishes defaults for data and metadata MIME types, setup metadata, and session parameters. If two traffic groups require incompatible contracts, do not assume one requester can freely switch connection settings per request.
 
-Ví dụ:
+Examples:
 
-- Nhóm interactive dùng JSON DTO và Composite Metadata.
-- Nhóm bulk transfer dùng binary payload và metadata chứa transfer/chunk information.
-- Một service identity dùng setup authentication riêng cho control plane.
-- Một connection khác dùng identity dành cho telemetry publisher.
+- Interactive traffic uses JSON DTOs and Composite Metadata.
+- Bulk transfer uses binary payloads with metadata containing transfer/chunk information.
+- One service identity uses dedicated setup authentication for the control plane.
+- Another connection uses an identity dedicated to telemetry publishing.
 
-Khi các yêu cầu khác nhau ở cấp setup, hãy tạo connection/pool tương ứng hoặc thiết kế một contract thống nhất có envelope và codec rõ ràng. Không đổi `dataMimeType` hoặc `metadataMimeType` tùy tiện giữa các request trên cùng connection.
+When requirements diverge at setup level, maintain separate connections/pools or design a unified contract with clear envelopes and codecs. Never swap `dataMimeType` or `metadataMimeType` arbitrarily across requests on the same connection.
 
-## 7. Backpressure theo stream và giới hạn ở cấp connection
+## 7. Stream-Level Backpressure and Connection-Level Limits
 
-RSocket request-stream/request-channel dùng demand để điều tiết số payload. Consumer yêu cầu thêm khi sẵn sàng; producer không nên phát vượt demand theo Reactive Streams semantics. Đây là cơ chế quan trọng để một stream chậm không bắt buộc producer phải đẩy dữ liệu vô hạn vào consumer.
+RSocket request-stream/request-channel uses demand to regulate payload counts. Consumers request more when ready; producers must not emit beyond demand per Reactive Streams semantics. This prevents a slow stream from forcing a producer to push unbounded data into a consumer.
 
-Tuy nhiên, flow control theo stream không tự đặt giới hạn tổng cho connection. Một connection có thể có hàng trăm stream, mỗi stream đều có demand hợp lệ. Tổng số payload, buffer và công việc phát sinh vẫn có thể vượt capacity của process.
+However, stream-level flow control does not impose a global cap on the connection. One connection can carry hundreds of streams, each holding valid demand. Total payloads, buffers, and generated work can still exceed process capacity.
 
-Hãy kết hợp các giới hạn:
+Combine limits across scopes:
 
-| Phạm vi | Cơ chế |
+| Scope | Mechanism |
 |---|---|
-| Mỗi stream | Request-N, bounded buffer, cancellation |
-| Mỗi connection | Số stream tối đa, tổng in-flight request, outbound queue cap |
-| Mỗi traffic class | Concurrency limit, rate limit, pool size, deadline |
-| Mỗi caller/tenant | Quota, admission control và fairness |
-| Toàn process | Worker pool, memory budget, connection cap, CPU budget |
-| Dependency | Database pool, HTTP pool, bulkhead và timeout |
+| Per stream | Request-N, bounded buffers, cancellation |
+| Per connection | Max active streams, total in-flight requests, outbound queue cap |
+| Per traffic class | Concurrency limits, rate limits, pool sizes, deadlines |
+| Per caller/tenant | Quotas, admission control, and fairness |
+| Process-wide | Worker pools, memory budgets, connection caps, CPU budgets |
+| Dependencies | Database pools, HTTP pools, bulkheads, and timeouts |
 
-Nếu cần ưu tiên traffic, áp dụng scheduler/queue/admission policy ở tầng ứng dụng hoặc tách connection. Không coi `REQUEST_N` là ưu tiên giữa các stream hay giới hạn byte.
+To prioritize traffic, enforce scheduler/queue/admission policies at the application layer or separate connections. Never treat `REQUEST_N` as cross-stream prioritization or a byte limit.
 
-## 8. Phân nhóm theo traffic class
+## 8. Grouping by Traffic Class
 
-Một cách thiết kế thực tế là định nghĩa traffic class có số lượng nhỏ và ổn định:
+A practical design defines a small, stable set of traffic classes:
 
 ```java
 public enum TrafficClass {
@@ -149,22 +149,22 @@ public enum TrafficClass {
 }
 ```
 
-Mỗi class cần mô tả:
+Each class should specify:
 
-- Route nào được phép sử dụng class đó.
-- Interaction model được phép.
-- Timeout/deadline mặc định.
-- Concurrency và rate limit.
-- Payload/buffer limit.
-- Connection pool min/max.
-- Retry và reconnect policy.
-- Security identity và codec profile.
+- Allowed routes.
+- Allowed interaction models.
+- Default timeouts/deadlines.
+- Concurrency and rate limits.
+- Payload/buffer limits.
+- Min/max connection pool sizes.
+- Retry and reconnect policies.
+- Security identity and codec profile.
 
-Không để caller tự chọn class tùy ý qua metadata mà không có kiểm tra. Server/gateway cần ánh xạ route và policy đã cấu hình sang traffic class. Nếu mọi request đều có thể tự khai `INTERACTIVE`, cơ chế phân loại sẽ không còn ý nghĩa.
+Do not let callers self-select classes via metadata unchecked. The server/gateway must map configured routes and policies to traffic classes. If every request can claim `INTERACTIVE`, classification loses all value.
 
-## 9. Định nghĩa key cho connection pool
+## 9. Defining Keys for Connection Pools
 
-Pool cần phân biệt những connection không thể dùng thay thế cho nhau. Một key có thể bao gồm:
+A pool must distinguish connections that are not interchangeable. A key can include:
 
 ```java
 public record ConnectionKey(
@@ -177,15 +177,15 @@ public record ConnectionKey(
 ) {}
 ```
 
-Không phải hệ thống nào cũng cần mọi trường. `endpointId` có thể là instance ID đã chọn hoặc service target nếu load balancer nằm ở tầng network. `securityProfile` đại diện cho connection identity/trust policy; không đưa raw token vào key hoặc log. `codecProfile` phân biệt data/metadata MIME type và strategies. `trafficClass` phân biệt pool cần isolation.
+Not every system needs all fields. `endpointId` can be a selected instance ID or a service target if load balancing happens at the network layer. `securityProfile` represents the connection's identity/trust policy; never put raw tokens into keys or logs. `codecProfile` distinguishes data/metadata MIME types and strategies. `trafficClass` separates pools needing isolation.
 
-Nếu authentication diễn ra theo từng request và codec/setup giống nhau, nhiều user request có thể dùng chung connection theo service identity. Nếu authentication gắn với SETUP, connection key phải phản ánh principal/security profile phù hợp để không trộn caller.
+If authentication is per-request and codecs/setup match, multiple user requests can share a service-identity connection. If authentication binds to SETUP, the connection key must reflect the principal/security profile so callers never mix.
 
-## 10. Quản lý pool dùng chung và pool tách biệt
+## 10. Managing Shared and Separated Pools
 
-Một connection pool là abstraction do ứng dụng quản lý; `RSocketRequester` không tự quyết định rằng mọi workload phải có một pool riêng. Pool có thể giữ requester/socket theo target và trả connection đang hoạt động cho caller.
+A connection pool is an application-managed abstraction; `RSocketRequester` does not automatically decide that every workload gets its own pool. Pools can hold requesters/sockets keyed by target and hand active connections to callers.
 
-Ví dụ cấu hình theo traffic class:
+Example configuration by traffic class:
 
 ```yaml
 app:
@@ -209,138 +209,138 @@ app:
         max-buffered-bytes: 16777216
 ```
 
-Các con số chỉ minh họa cấu trúc cấu hình. Hãy sizing theo benchmark, capacity server, giới hạn file descriptor, memory và số replica. Không copy nguyên các con số vào production mà không đo.
+These numbers only illustrate config structure. Size them via benchmarks, server capacity, file-descriptor limits, memory, and replica counts. Never copy sample numbers straight into production without measuring.
 
-Pool manager nên có các trách nhiệm:
+A pool manager should handle:
 
-1. Chọn pool theo `ConnectionKey`.
-2. Tái sử dụng connection còn hoạt động.
-3. Giới hạn số connection và số interaction đang hoạt động.
-4. Tránh tạo nhiều connection trùng khi nhiều request đến đồng thời.
-5. Theo dõi `onClose`/lifecycle và loại requester đã dispose.
-6. Reconnect theo backoff/jitter và chỉ retry thao tác an toàn.
-7. Drain connection cũ khi endpoint hoặc cấu hình thay đổi.
-8. Dispose connection và scheduler khi application shutdown.
+1. Selecting the pool by `ConnectionKey`.
+2. Reusing active connections.
+3. Capping connections and active interactions.
+4. Preventing duplicate connection storms when concurrent requests arrive.
+5. Tracking `onClose`/lifecycle and evicting disposed requesters.
+6. Reconnecting with backoff/jitter and retrying only safe operations.
+7. Draining old connections when endpoints or settings change.
+8. Disposing connections and schedulers on application shutdown.
 
-## 11. Chọn mức độ chia tách: một pool, vài pool hay nhiều pool?
+## 11. Choosing Separation Granularity: One Pool, Several Pools, or Many Pools
 
-| Thiết kế | Ưu điểm | Chi phí/rủi ro | Khi nên dùng |
+| Design | Advantages | Costs/risks | When to use |
 |---|---|---|---|
-| Một connection dùng chung | Ít socket, ít handshake, quản lý đơn giản | Contention và failure domain chung | Workload nhỏ, cùng identity/codec/lifecycle |
-| Một pool theo service/identity | Tái sử dụng connection nhưng có giới hạn capacity | Các traffic class vẫn chia sẻ tài nguyên | Nhiều request tương tự tới cùng service |
-| Một pool theo traffic class | Cô lập bulk/interactive/control ở mức socket | Tăng connection, handshake và cấu hình | Có chênh lệch latency/throughput hoặc yêu cầu isolation |
-| Pool riêng theo tenant | Có thể cô lập quota và identity | Số pool tăng nhanh, nhiều connection nhàn rỗi | Tenant lớn/đặc biệt có yêu cầu isolation rõ ràng |
-| Instance hoặc network riêng | Failure/capacity isolation mạnh hơn | Chi phí hạ tầng và vận hành cao | Workload quan trọng hoặc yêu cầu compliance |
+| One shared connection | Fewest sockets, fewest handshakes, simple management | Shared contention and failure domain | Small workloads with shared identity/codec/lifecycle |
+| One pool per service/identity | Reuses connections while capping capacity | Traffic classes still share resources | Many similar requests to the same service |
+| One pool per traffic class | Socket-level isolation for bulk/interactive/control | More connections, handshakes, and configuration | Divergent latency/throughput or isolation needs |
+| Dedicated pools per tenant | Isolates quotas and identities | Pool count grows fast, more idle connections | Large/special tenants with strict isolation requirements |
+| Dedicated instances or networks | Stronger failure/capacity isolation | High infrastructure and operational cost | Critical workloads or compliance mandates |
 
-Không nên tạo pool riêng cho từng route nếu các route có cùng đặc tính. Số pool nên phản ánh các nhóm policy khác biệt thực sự, không phản ánh số lượng API.
+Do not create a dedicated pool per route if routes share characteristics. Pool counts should reflect genuinely distinct policy groups, not API endpoint counts.
 
-## 12. Connection dùng chung ảnh hưởng đến load balancing
+## 12. How Shared Connections Affect Load Balancing
 
-Load balancer ở tầng TCP thường chọn backend khi connection được thiết lập. Nhiều stream multiplexed trên cùng connection thường đi tới cùng instance. Nếu một client dùng một connection chung cho interactive và bulk, cả hai nhóm có thể bị pin vào cùng backend.
+Layer-4 TCP load balancers usually pick a backend when establishing the connection. Multiplexed streams over the same connection typically hit the same instance. If a client shares one connection for interactive and bulk traffic, both groups pin to the same backend.
 
-Điều này tạo ra một số hệ quả:
+This leads to several effects:
 
-- Một backend có thể nhận ít connection nhưng nhiều stream/byte rate hơn backend khác.
-- Thêm instance mới không tự phân phối các stream đang chạy sang instance mới.
-- Pool nhiều connection cho phép client chọn nhiều backend, nhưng tăng socket và handshake.
-- Connection pool theo traffic class có thể phân tán workload và giới hạn mức ảnh hưởng giữa các nhóm.
+- One backend may receive fewer connections yet far higher stream/byte rates than peers.
+- Adding new instances does not automatically rebalance running streams onto new instances.
+- Multi-connection pools let clients spread across backends, at the cost of more sockets and handshakes.
+- Traffic-class pools can distribute workloads and limit cross-group blast radius.
 
-Theo dõi tải theo stream, request, byte và thời gian xử lý thay vì chỉ đếm connection. Round-robin connection không bảo đảm cân bằng byte hoặc CPU nếu một số stream dài và nặng hơn phần còn lại.
+Track load by streams, requests, bytes, and processing time rather than connection counts alone. Connection round-robin does not guarantee balanced bytes or CPU when some streams are long-lived and heavier than others.
 
-## 13. Chọn connection cho request mới
+## 13. Picking a Connection for a New Request
 
-Khi có nhiều connection, lựa chọn nên dựa trên policy của traffic class:
+When multiple connections exist, selection should follow traffic-class policies:
 
-- Interactive: ưu tiên connection khỏe, ít in-flight request và còn capacity.
-- Control: ưu tiên connection có latency ổn định, identity đúng và số channel dưới quota.
-- Telemetry: phân phối stream theo số stream/byte rate, tránh dồn mọi subscription vào một socket.
-- Bulk: giới hạn số transfer đồng thời và giữ chúng trong pool riêng nếu chúng có thể chiếm băng thông lâu.
+- Interactive: prefer healthy connections with low in-flight counts and remaining capacity.
+- Control: prefer connections with stable latency, matching identity, and channels under quota.
+- Telemetry: distribute streams by stream count/byte rate, avoiding piling all subscriptions onto one socket.
+- Bulk: cap concurrent transfers and keep them in a dedicated pool if they can saturate bandwidth for long stretches.
 
-Không nên chọn connection chỉ theo số stream nếu mỗi stream có chi phí khác nhau. Một stream telemetry nhẹ và một stream replay lịch sử có thể cùng được tính là một stream nhưng tiêu thụ tài nguyên rất khác. Có thể dùng moving average về bytes/sec hoặc in-flight work nếu số liệu đáng tin cậy, nhưng cần tránh tạo policy quá phức tạp trước khi có dữ liệu.
+Do not pick connections by stream count alone when streams carry different costs. A lightweight telemetry stream and a historical replay stream both count as one stream yet consume vastly different resources. Moving averages of bytes/sec or in-flight work can help if telemetry is reliable, though avoid over-engineering complex policies before gathering data.
 
-## 14. Tránh starvation và bảo vệ traffic quan trọng
+## 14. Preventing Starvation and Protecting Critical Traffic
 
-Nếu bulk transfer luôn tạo backlog, request interactive có thể phải chờ outbound queue hoặc worker dù chúng có timeout ngắn. Các cách giảm tác động:
+If bulk transfers continually fill queues, interactive requests may stall in outbound queues or wait on workers despite short deadlines. Ways to mitigate impact:
 
-- Dùng connection pool riêng cho bulk và interactive.
-- Đặt concurrency cap và byte budget cho bulk.
-- Dùng queue bounded và admission control; từ chối sớm khi đã đầy.
-- Giới hạn payload và chunk size.
-- Dùng scheduler/worker pool chuyên biệt cho tác vụ blocking của bulk.
-- Đặt deadline riêng và cancellation khi caller không còn cần dữ liệu.
-- Dùng quota theo tenant để một caller không chiếm hết pool.
-- Nếu cần QoS mạnh, tách service instance, network class hoặc tài nguyên hạ tầng.
+- Use separate connection pools for bulk and interactive traffic.
+- Enforce concurrency caps and byte budgets on bulk traffic.
+- Use bounded queues and admission control; reject early when full.
+- Bound payload and chunk sizes.
+- Use dedicated schedulers/worker pools for bulk blocking work.
+- Set separate deadlines and cancel when callers no longer need data.
+- Apply per-tenant quotas so one caller cannot exhaust the pool.
+- Where strict QoS is needed, isolate service instances, network classes, or infrastructure resources.
 
-Tách connection chỉ cô lập một phần: hai socket vẫn chia sẻ NIC, CPU, memory, event loop group và network path của máy chủ nếu cùng process/host. Khi cần isolation mạnh, phải xem xét tách worker, process, pod hoặc node, không chỉ tạo thêm socket.
+Separating connections isolates only partially: two sockets still share NICs, CPU, memory, event-loop groups, and host network paths when inside the same process/host. For strong isolation, consider separating workers, processes, pods, or nodes rather than simply adding sockets.
 
-## 15. Failure domain và reconnect
+## 15. Failure Domains and Reconnects
 
-Khi một connection dùng chung bị đóng, mọi stream trên connection đó đều bị ảnh hưởng. Nếu mỗi nhóm traffic có connection riêng, lỗi transport ở pool bulk không nhất thiết đóng connection interactive.
+When a shared connection closes, every stream on that connection is disrupted. If traffic groups use separate connections, a transport error in the bulk pool need not drop interactive connections.
 
-Tuy vậy, tách connection làm tăng số lần reconnect khi rollout hoặc network flap. Cần:
+However, separating connections increases reconnect volume during rollouts or network flaps. Ensure:
 
-- Backoff có jitter để tránh nhiều client reconnect cùng lúc.
-- Connection cap và giới hạn concurrent handshake.
-- Timeout setup và xác thực rõ ràng.
-- Theo dõi `onClose` và phân biệt graceful close với lỗi.
-- Chỉ retry request-response an toàn hoặc command có idempotency key.
-- Với stream, xác định reconnect từ cursor/checkpoint nghiệp vụ nếu không thể resume protocol.
-- Với channel, lưu outbox/inbox và command ID nếu cần phục hồi message hai chiều.
+- Backoff with jitter to prevent synchronized client reconnects.
+- Connection caps and concurrent handshake limits.
+- Clear setup and authentication timeouts.
+- Monitoring `onClose` and distinguishing graceful closures from failures.
+- Retrying only safe request-response calls or commands carrying idempotency keys.
+- For streams, resuming from business cursors/checkpoints when protocol resume is unavailable.
+- For channels, persisting outbox/inbox state and command IDs when bidirectional recovery is needed.
 
-Không giả định connection mới tương đương session cũ. Setup metadata, security identity, MIME type, resume state và endpoint có thể khác. Connection manager cần tạo requester theo đúng key/policy đã cấu hình.
+Never assume a new connection equals the prior session. Setup metadata, security identity, MIME types, resume state, and backend endpoints may differ. Connection managers must rebuild requesters strictly according to the configured key/policy.
 
-## 16. Timeout, keepalive và connection lifetime
+## 16. Timeouts, Keepalives, and Connection Lifetimes
 
-Nhóm traffic khác nhau có thể cần timeout và lifecycle khác nhau:
+Different traffic classes may require different timeouts and lifecycles:
 
-| Thuộc tính | Interactive | Stream/Control | Bulk |
+| Property | Interactive | Stream/Control | Bulk |
 |---|---|---|---|
-| Connect timeout | Ngắn | Ngắn hoặc vừa | Có thể dài hơn theo mạng |
-| Request deadline | Ngắn, theo SLO | Theo lifetime/session policy | Theo chunk/batch hoặc transfer deadline |
-| Keepalive | Đủ phát hiện connection chết | Phù hợp stream dài | Tránh giữ connection nhàn rỗi quá lâu |
-| Max in-flight | Cao vừa phải, có giới hạn | Theo số stream/channel | Thấp để giới hạn tài nguyên |
-| Retry | Chỉ lỗi transient và idempotent | Reconnect + business cursor | Resume transfer từ chunk/checkpoint |
+| Connect timeout | Short | Short or moderate | Can be longer depending on network |
+| Request deadline | Short, per SLO | Per session/lifetime policy | Per chunk/batch or transfer deadline |
+| Keepalive | Frequent enough to detect dead links | Tuned for long-lived streams | Avoid keeping idle connections open too long |
+| Max in-flight | Moderately high, bounded | Bounded by stream/channel count | Low to cap resource usage |
+| Retry | Transient errors and idempotent only | Reconnect + business cursor | Resume transfer from chunk/checkpoint |
 
-Giá trị phải được xác định theo transport, load balancer và peer. Keepalive quá dày tạo overhead; quá thưa làm phát hiện connection chết chậm. Idle timeout của proxy/load balancer phải tương thích với keepalive và đặc tính stream.
+Values must align with transport, load balancers, and peers. Overly frequent keepalives add overhead; overly sparse ones slow dead-connection detection. Proxy/load-balancer idle timeouts must be compatible with keepalives and stream behavior.
 
-## 17. Quan sát hiệu quả của việc chia tách
+## 17. Observing the Effect of Separation
 
-Trước và sau khi chia pool, đo cùng một tập chỉ số:
+Before and after splitting pools, measure the same metric set:
 
-- Request-response p50/p95/p99 theo route và traffic class.
-- Stream/channel count và lifetime.
-- Bytes/sec, payload size và outbound queue depth.
-- TCP retransmission, connection reset và connect latency nếu hạ tầng cung cấp.
-- Active connection, handshake rate và file descriptor.
-- CPU, heap, direct memory, GC pause và event-loop delay.
-- Pool utilization, in-flight request và số lần bị admission control từ chối.
-- Error rate, timeout, cancellation và reconnect theo traffic class.
+- Request-response p50/p95/p99 by route and traffic class.
+- Stream/channel counts and lifetimes.
+- Bytes/sec, payload sizes, and outbound queue depth.
+- TCP retransmissions, connection resets, and connect latency if exposed by infrastructure.
+- Active connections, handshake rate, and file descriptors.
+- CPU, heap, direct memory, GC pauses, and event-loop delay.
+- Pool utilization, in-flight requests, and admission-control rejections.
+- Error rates, timeouts, cancellations, and reconnects by traffic class.
 
-Nếu tách pool mà latency interactive không cải thiện nhưng connection count, CPU và memory tăng đáng kể, có thể số pool quá nhiều hoặc bottleneck nằm ở nơi khác. Nếu latency giảm khi bulk được tách, hãy kiểm tra lợi ích có ổn định dưới tải và trong tình huống failover hay không.
+If splitting pools fails to improve interactive latency while significantly raising connection counts, CPU, and memory, you may have too many pools or the bottleneck sits elsewhere. If latency drops once bulk is separated, check whether the gain holds under load and failover scenarios.
 
-## 18. Benchmark để quyết định
+## 18. Benchmarking to Decide
 
-Không quyết định chỉ từ một lần đo. So sánh ít nhất hai topology:
+Never decide from a single run. Compare at least two topologies:
 
-1. **Shared:** một connection/pool phục vụ mọi nhóm traffic.
-2. **Separated:** pool riêng cho interactive và bulk; có thể bổ sung control/telemetry nếu cần.
+1. **Shared:** one connection/pool serving all traffic groups.
+2. **Separated:** distinct pools for interactive and bulk traffic; optionally control/telemetry if warranted.
 
-Giữ nguyên server instance count, payload, codec, TLS, network và workload. Tạo tải hỗn hợp gồm request-response nhỏ có latency target, stream telemetry liên tục và một lượng bulk transfer/replay. Chạy cả steady state lẫn burst, packet loss/network delay mô phỏng, server rollout và reconnect storm.
+Hold server instance counts, payloads, codecs, TLS, network, and workloads constant. Generate a mixed workload combining small latency-sensitive request-response calls, continuous telemetry streams, and bulk transfers/replays. Run steady state as well as bursts, simulated packet loss/network delay, server rollouts, and reconnect storms.
 
-Đo:
+Measure:
 
-- Latency p95/p99 của interactive khi bulk tăng tải.
-- Throughput và thời gian hoàn tất bulk.
-- Error/timeout và số stream bị gián đoạn.
-- Tổng connection, handshake, memory/direct buffer và CPU.
-- Mức sử dụng server instance và độ lệch tải giữa instance.
-- Thời gian phục hồi sau khi đóng một connection hoặc một instance.
+- Interactive p95/p99 latency as bulk load increases.
+- Bulk throughput and completion times.
+- Errors/timeouts and disrupted streams.
+- Total connections, handshakes, memory/direct buffers, and CPU.
+- Server instance utilization and load skew across instances.
+- Recovery time after closing a connection or killing an instance.
 
-Một benchmark tốt phải kiểm tra cả hiệu năng và hành vi khi lỗi. Nếu chỉ đo throughput tối đa trong điều kiện không có packet loss, bạn có thể bỏ qua lợi ích isolation quan trọng nhất của pool riêng.
+A thorough benchmark tests both performance and failure behavior. Measuring only peak throughput without packet loss misses the most important isolation benefit of separate pools.
 
-## 19. Ví dụ cấu trúc client theo traffic class
+## 19. Example Client Structure by Traffic Class
 
-Nên để code nghiệp vụ yêu cầu một client theo capability, còn connection manager chọn pool tương ứng:
+Business code should request a client capability while the connection manager selects the corresponding pool:
 
 ```java
 public interface RSocketClient {
@@ -376,50 +376,50 @@ public Flux<TelemetryPoint> replay(String deviceId, String cursor) {
 }
 ```
 
-Đây là abstraction minh họa, không phải API có sẵn của Spring. Implementation sẽ tra policy của `TrafficClass`, chọn pool theo `ConnectionKey`, kiểm tra capacity rồi gọi `RSocketRequester`. Route-to-class mapping nên được cấu hình tập trung và kiểm tra khi startup để route mới không vô tình dùng pool bulk hoặc pool interactive sai mục đích.
+This is an illustrative abstraction, not a built-in Spring API. The implementation looks up `TrafficClass` policy, selects the pool by `ConnectionKey`, checks capacity, and invokes `RSocketRequester`. Route-to-class mappings should be configured centrally and validated at startup so new routes do not accidentally hit the wrong bulk or interactive pool.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-- Dùng một connection cho cả interactive và bulk dù hai nhóm có SLO và tải khác nhau.
-- Tạo connection riêng cho từng request khiến handshake và socket count tăng cao.
-- Tách pool theo mọi route làm số pool và connection tăng không kiểm soát.
-- Nghĩ backpressure của một stream tự bảo vệ mọi stream khác trên cùng connection.
-- Coi request-N là giới hạn byte hoặc cơ chế ưu tiên.
-- Chia sẻ connection-scoped identity giữa nhiều user cuối.
-- Dùng cùng pool cho traffic có codec/setup metadata không tương thích.
-- Tách connection nhưng vẫn để tất cả nhóm chia sẻ một queue không giới hạn ở application layer.
-- Chỉ cân bằng theo số connection, bỏ qua stream count, byte rate và CPU.
-- Đóng connection ngay khi endpoint bị drain, làm gián đoạn stream đang chạy.
-- Retry command có side effect mà không có idempotency key.
-- Tưởng nhiều connection đồng nghĩa có network/CPU isolation hoàn toàn.
-- Không benchmark với tải hỗn hợp và failure scenario.
+- Using one connection for both interactive and bulk traffic despite different SLOs and loads.
+- Opening a dedicated connection per request, driving up handshakes and socket counts.
+- Splitting pools per route, causing uncontrolled pool and connection proliferation.
+- Assuming one stream's backpressure protects other streams on the same connection.
+- Treating `REQUEST_N` as a byte cap or priority mechanism.
+- Sharing a connection-scoped identity across multiple end users.
+- Sharing a pool across traffic with incompatible codec/setup metadata.
+- Separating connections while letting all groups share an unbounded application-layer queue.
+- Load-balancing solely by connection count while ignoring stream count, byte rate, and CPU.
+- Immediately closing connections when draining an endpoint, breaking active streams.
+- Retrying side-effecting commands without idempotency keys.
+- Assuming multiple connections guarantee complete network/CPU isolation.
+- Skipping benchmarks under mixed loads and failure scenarios.
 
-## 21. Quy trình quyết định và triển khai
+## 21. Decision and Implementation Workflow
 
-1. Liệt kê route, interaction model, latency SLO, throughput và lifetime của từng workload.
-2. Xác định security identity, setup metadata, MIME type và trust boundary.
-3. Gom route có đặc tính gần nhau thành một số traffic class nhỏ.
-4. Bắt đầu bằng connection dùng chung nếu chưa có bằng chứng contention hoặc yêu cầu isolation.
-5. Đặt giới hạn stream, in-flight request, buffer, payload và quota ngay cả khi dùng chung.
-6. Tách pool khi bulk, control hoặc workload nhạy latency cần capacity/failure boundary riêng.
-7. Định nghĩa connection key theo service, endpoint, transport, security/codec profile và traffic class.
-8. Quản lý connection reuse, health, reconnect, drain và shutdown theo lifecycle.
-9. Đo metrics theo traffic class và benchmark shared so với separated dưới tải hỗn hợp.
-10. Tăng mức độ isolation tới process/pod/network riêng nếu socket separation chưa đủ.
+1. Inventory routes, interaction models, latency SLOs, throughput, and lifetimes for each workload.
+2. Identify security identities, setup metadata, MIME types, and trust boundaries.
+3. Group routes with similar characteristics into a small set of traffic classes.
+4. Start with shared connections if there is no evidence of contention or isolation requirements.
+5. Enforce stream, in-flight, buffer, payload, and quota limits even when sharing.
+6. Split pools when bulk, control, or latency-sensitive workloads need distinct capacity/failure boundaries.
+7. Define connection keys across service, endpoint, transport, security/codec profile, and traffic class.
+8. Manage connection reuse, health, reconnects, draining, and shutdown across the lifecycle.
+9. Collect metrics per traffic class and benchmark shared vs. separated topologies under mixed loads.
+10. Escalate isolation to separate processes/pods/networks if socket separation proves insufficient.
 
-## 22. Quy tắc thiết kế
+## 22. Design Rules
 
-1. Dùng chung connection khi các interaction có cùng identity, codec, lifecycle và đặc tính tải.
-2. Nhớ multiplexing tiết kiệm socket nhưng các stream vẫn chia sẻ TCP congestion, buffer, event loop và failure domain.
-3. Không coi backpressure per-stream là QoS hoặc giới hạn tài nguyên toàn connection.
-4. Tách pool cho traffic có khác biệt đáng kể về latency, throughput, security hoặc failure tolerance.
-5. Giữ số traffic class/pool nhỏ và dựa trên workload thực tế, không tạo pool cho từng route.
-6. Đưa traffic class vào policy nội bộ; không tin nhãn class do caller tự khai.
-7. Phân biệt connection-scoped identity với request-level authentication.
-8. Tính codec/MIME type và setup metadata vào điều kiện tái sử dụng connection.
-9. Giới hạn connection, stream, in-flight request, buffer, byte rate và handshake.
-10. Benchmark cả steady state, burst, packet loss, failover và reconnect.
-11. Drain stream trước khi dispose connection; dùng business resume/idempotency cho interaction cần phục hồi.
-12. Nếu cần isolation mạnh hơn socket, tách worker, process, pod hoặc network resource.
+1. Share connections when interactions share identity, codec, lifecycle, and load profile.
+2. Remember multiplexing saves sockets yet streams still share TCP congestion, buffers, event loops, and failure domains.
+3. Never treat per-stream backpressure as QoS or a connection-wide resource cap.
+4. Separate pools for traffic with major differences in latency, throughput, security, or failure tolerance.
+5. Keep the number of traffic classes/pools small and grounded in real workloads, not per-route.
+6. Keep traffic-class mapping in internal policy; do not trust caller-supplied class labels.
+7. Distinguish connection-scoped identity from request-level authentication.
+8. Include codec/MIME types and setup metadata in connection reuse criteria.
+9. Bound connections, streams, in-flight requests, buffers, byte rates, and handshakes.
+10. Benchmark steady state, bursts, packet loss, failovers, and reconnects.
+11. Drain streams before disposing connections; use business resume/idempotency for recoverable interactions.
+12. If stronger isolation than sockets is required, separate workers, processes, pods, or network resources.
 
-Dùng chung connection giúp tận dụng multiplexing và giảm overhead, còn phân tách pool giúp giới hạn contention và failure domain giữa các nhóm tải. Thiết kế phù hợp là nhóm theo latency, throughput, identity, codec và lifecycle; sau đó áp dụng quota/backpressure ở từng cấp và kiểm chứng bằng benchmark. Tách kết nối có chủ đích tạo ra isolation hữu ích mà không làm số socket và độ phức tạp vận hành tăng vượt nhu cầu.
+Connection sharing exploits multiplexing and trims overhead, while pool separation bounds contention and failure domains between load groups. Effective design groups traffic by latency, throughput, identity, codec, and lifecycle; applies quotas/backpressure at each layer; and validates via benchmarks. Intentional connection separation provides meaningful isolation without inflating socket counts and operational complexity beyond need.

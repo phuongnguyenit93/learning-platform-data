@@ -1,6 +1,6 @@
-# Chuẩn hóa URL, dấu gạch chéo cuối và phân biệt chữ hoa chữ thường
+# URL Normalization, Trailing Slashes, and Case Sensitivity
 
-Hãy so sánh các địa chỉ sau:
+Compare the following addresses:
 
 ~~~text
 https://EXAMPLE.com:443/docs
@@ -10,31 +10,31 @@ https://example.com/Docs
 https://example.com/docs?sort=asc
 ~~~
 
-Trong một số tình huống, chúng có thể dẫn đến nội dung trông giống nhau. Nhưng **không có quy tắc nào cho phép tùy ý đổi mọi URL thành một chuỗi duy nhất**. Scheme và hostname có quy tắc so sánh riêng; port mặc định có thể được bỏ trong những phép chuẩn hóa thích hợp; dấu **/** cuối, chữ hoa trong path và query có thể thay đổi target URI, route, cache key hoặc chữ ký request.
+In some situations, they may lead to similar-looking content. However, **there is no rule allowing arbitrary conversion of all URLs into a single string**. Scheme and hostname have their own comparison rules; default ports can be stripped in appropriate normalizations; trailing **/**, uppercase letters in path, and queries can change the target URI, route, cache key, or request signature.
 
-**Chuẩn hóa URL (URL normalization)** là quá trình đưa các cách biểu diễn về dạng thống nhất theo **những quy tắc có căn cứ**. Làm đúng giúp liên kết và request được xử lý nhất quán; làm quá mức có thể gọi sai endpoint, đổi ngữ nghĩa API hoặc tạo lỗ hổng trong việc kiểm tra quyền truy cập.
+**URL normalization** is the process of converting representations into a consistent form according to **well-grounded rules**. Done right, links and requests are handled consistently; overdone, it can hit the wrong endpoint, alter API semantics, or create vulnerabilities in access-control checks.
 
-Bài học thuộc chương **Địa chỉ và URL** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Chúng ta sẽ kết nối cú pháp URL với hành trình HTTP request-response: client phân tích URL, chọn scheme/host/port, gửi request target, server định tuyến, có thể redirect và trả status/headers/body, trong khi cache và gateway cũng có thể áp dụng các quy tắc chuẩn hóa.
+This lesson belongs to the **Addresses and URLs** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. We will connect URL syntax with the HTTP request-response journey: the client parses the URL, selects scheme/host/port, sends the request target, the server routes, possibly redirects, and returns status/headers/body, while caches and gateways may also apply normalization rules.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **tương đương cú pháp**, **tương đương theo scheme** và **tương đương theo logic ứng dụng**.
-- Xác định thành phần nào không phân biệt chữ hoa/chữ thường và thành phần nào **có thể** phân biệt.
-- Giải thích dấu **/** cuối tác động đến target URI, API routing, thư mục/relative reference và redirect.
-- Áp dụng những quy tắc chuẩn hóa hợp lý cho **scheme, host, default port, percent-encoding và dot segments**.
-- Không nhầm **canonical URL**, HTTP redirect, origin và HTTP cache key.
-- Dùng Java **URI**, HTTP request và công cụ kiểm tra để phát hiện normalization không nhất quán.
-- Tránh lỗi bảo mật khi proxy, router và application hiểu khác nhau về chữ hoa, dấu slash và đường dẫn đã decode.
+- Distinguish **syntactic equivalence**, **scheme-based equivalence**, and **application-defined equivalence**.
+- Identify which components are case-insensitive and which **can** be case-sensitive.
+- Explain how a trailing **/** affects target URI, API routing, directory/relative references, and redirects.
+- Apply sound normalization rules for **scheme, host, default port, percent-encoding, and dot segments**.
+- Avoid confusing **canonical URL**, HTTP redirects, origin, and HTTP cache keys.
+- Use Java **URI**, HTTP requests, and inspection tools to detect inconsistent normalization.
+- Prevent security flaws when proxy, router, and application interpret letter case, slashes, and decoded paths differently.
 
-## 1. URL là một chuỗi có cấu trúc, không chỉ là đường dẫn
+## 1. A URL is a structured string, not just a path
 
-URL HTTP(S) thường có cấu trúc:
+An HTTP(S) URL typically has the structure:
 
 ~~~text
 scheme://authority/path?query#fragment
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 https://Api.Example.com:8443/v1/Books/42/?lang=vi#overview
@@ -47,48 +47,48 @@ query     = lang=vi
 fragment  = overview
 ~~~
 
-| Thành phần | Quy tắc cần nhớ | Hệ quả |
+| Component | Rule to remember | Consequence |
 |---|---|---|
-| **Scheme** | Tên scheme không phân biệt chữ hoa/chữ thường | **HTTPS** và **https** biểu diễn cùng scheme |
-| **Host dạng tên DNS** | Tên DNS được so khớp không phân biệt chữ hoa/chữ thường | **API.example.com** và **api.example.com** cùng tên DNS |
-| **Port** | Có thể ghi tường minh hoặc dùng mặc định của scheme | **https://x:443** có effective port 443 |
-| **Path** | Thường phân biệt chữ hoa/chữ thường trong cú pháp | **/Books** có thể khác **/books** |
-| **Query** | Chuỗi do URI lưu giữ; ngữ nghĩa tham số do ứng dụng quy định | **id=A** không bắt buộc giống **id=a** |
-| **Fragment** | Phần client xử lý, không nằm trong HTTP request target | **#top** và **#bottom** có cùng target HTTP nếu các phần khác giống nhau |
+| **Scheme** | Scheme names are case-insensitive | **HTTPS** and **https** represent the same scheme |
+| **DNS-style host** | DNS names are matched case-insensitively | **API.example.com** and **api.example.com** are the same DNS name |
+| **Port** | Can be explicit or use scheme default | **https://x:443** has effective port 443 |
+| **Path** | Typically case-sensitive in syntax | **/Books** may differ from **/books** |
+| **Query** | String preserved by URI; parameter semantics defined by application | **id=A** is not guaranteed to match **id=a** |
+| **Fragment** | Client-handled part, not in HTTP request target | **#top** and **#bottom** have the same HTTP target if other parts match |
 
-**Path của URL không phải mặc định là đường dẫn filesystem.** Với **/books/42**, server có thể truy vấn cơ sở dữ liệu, gọi service khác hoặc tạo response động. Không thể suy ra server dùng Linux hay Windows chỉ từ việc path có dấu slash.
+**A URL path is not by default a filesystem path.** For **/books/42**, the server may query a database, call another service, or generate a dynamic response. You cannot infer whether a server runs Linux or Windows just because the path uses slashes.
 
-### Địa chỉ giống nhau về nội dung không có nghĩa cùng URI
+### Identical content does not mean identical URI
 
-Hai URL:
+Two URLs:
 
 ~~~text
 https://example.com/books
 https://example.com/books/
 ~~~
 
-có thể trả cùng HTML nếu server tự xử lý hoặc redirect, nhưng vẫn là **hai cách viết path khác nhau**. Một route framework có thể xem chúng tương đương, framework khác không. HTTP không tự buộc server trả cùng status và body.
+may return the same HTML if the server handles both or redirects, yet they remain **two distinct path spellings**. One routing framework may treat them identically while another does not. HTTP itself does not force servers to return identical status and body.
 
-> Nguyên tắc xuyên suốt: **Chuẩn hóa chỉ được thực hiện khi biết phép biến đổi không đổi ý nghĩa trong lớp đang xét**.
+> Guiding principle: **Normalization must only be performed when you know the transformation does not change meaning in the layer under consideration**.
 
-## 2. Ba mức tương đương cần phân biệt
+## 2. Three levels of equivalence to distinguish
 
-Không phải mọi quy tắc về URL đều có cùng phạm vi.
+Not every URL rule shares the same scope.
 
-### 2.1. Tương đương dựa trên cú pháp (syntax-based)
+### 2.1. Syntax-based equivalence
 
-RFC 3986 mô tả những phép chuẩn hóa có cơ sở từ cú pháp URI, ví dụ:
+RFC 3986 describes normalizations grounded in URI syntax, such as:
 
-- Chuẩn hóa chữ hoa/chữ thường ở các phần được phép, nhất là **scheme** và **host**.
-- Chuẩn hóa biểu diễn percent escapes, như **%7e → %7E**.
-- Có thể giải mã percent escape của **unreserved** characters, ví dụ **%7E → ~**, trong các phép so sánh phù hợp.
-- Loại bỏ **dot segments** như **.** và **..** trong path theo thuật toán URI.
+- Case normalization where permitted, especially **scheme** and **host**.
+- Normalizing percent-escape hex digits, such as **%7e → %7E**.
+- Decoding percent escapes of **unreserved** characters, such as **%7E → ~**, in appropriate comparisons.
+- Removing **dot segments** like **.** and **..** in paths per the URI algorithm.
 
-Những phép đó khác với việc tùy tiện gộp các dấu slash, đổi chữ hoa toàn path hoặc sắp xếp query.
+These differ from arbitrarily collapsing slashes, lowercasing the entire path, or sorting queries.
 
-### 2.2. Tương đương dựa trên scheme (scheme-based)
+### 2.2. Scheme-based equivalence
 
-Scheme cụ thể quy định thêm một số trường hợp. Với HTTP(S):
+Specific schemes define additional cases. For HTTP(S):
 
 ~~~text
 http://example.com:80/a
@@ -98,60 +98,60 @@ https://example.com:443/a
 https://example.com/a
 ~~~
 
-Mỗi cặp có **effective port** giống nhau trong HTTP hoặc HTTPS tương ứng, nên việc bỏ port mặc định có thể phù hợp trong so sánh/chuẩn hóa theo HTTP(S).
+Each pair has the same **effective port** under HTTP or HTTPS respectively, so omitting the default port can be valid in HTTP(S)-aware comparison/normalization.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 https://example.com:8443/a
 https://example.com/a
 ~~~
 
-**không tương đương về cổng kết nối**: 8443 khác 443. Tương tự, **http://** và **https://** không phải cùng scheme, không phải cùng origin, ngay cả khi server redirect từ HTTP sang HTTPS.
+are **not equivalent in connection port**: 8443 differs from 443. Likewise, **http://** and **https://** are neither the same scheme nor the same origin, even when a server redirects from HTTP to HTTPS.
 
-### 2.3. Tương đương do ứng dụng quyết định (application-specific)
+### 2.3. Application-specific equivalence
 
-Một API có thể định nghĩa:
+An API may define:
 
 ~~~text
-/Books/42       -> cùng tài nguyên với /books/42
-/books/42/      -> redirect tới /books/42
-?tag=a&tag=b    -> cùng bộ lọc với ?tag=b&tag=a
+/Books/42       -> same resource as /books/42
+/books/42/      -> redirect to /books/42
+?tag=a&tag=b    -> same filter as ?tag=b&tag=a
 ~~~
 
-Nhưng đây chỉ là các lựa chọn của ứng dụng. Không có phép chuẩn hóa URI tổng quát nào được phép mặc định hóa tất cả các quan hệ trên. Đặc biệt khi query chứa nhiều giá trị hoặc khi URI được ký, tự thay đổi thứ tự có thể làm request khác nghĩa.
+However, these are strictly application choices. No general URI normalization is allowed to assume all of those relationships by default. Especially when queries carry multiple values or URIs are signed, altering order can change request meaning.
 
-## 3. Phân biệt chữ hoa/chữ thường theo từng thành phần
+## 3. Case sensitivity by component
 
-Một nhầm lẫn thường gặp: “URL có phân biệt chữ hoa không?” **Câu trả lời phải tách theo thành phần.**
+A common confusion: “Are URLs case-sensitive?” **The answer must be broken down by component.**
 
-### 3.1. Scheme không phân biệt chữ hoa
+### 3.1. Scheme is case-insensitive
 
 ~~~text
 HTTPS://example.com/path
 https://example.com/path
 ~~~
 
-Hai chuỗi dùng cùng scheme **https**, dù cách viết khác nhau. Khi serialize, thư viện thường đưa scheme về chữ thường để nhất quán.
+Both strings use the same **https** scheme despite different casing. When serializing, libraries usually lowercase the scheme for consistency.
 
-Đừng lấy quy tắc scheme này áp dụng cho **path** hoặc query.
+Do not apply this scheme rule to **path** or query.
 
-### 3.2. Hostname dạng tên DNS không phân biệt chữ hoa
+### 3.2. DNS hostnames are case-insensitive
 
 ~~~text
 https://API.Example.COM/books
 https://api.example.com/books
 ~~~
 
-**API.Example.COM** và **api.example.com** là cùng tên DNS khi so khớp tên miền. Chuẩn hóa host về chữ thường là lựa chọn phổ biến cho URI HTTP(S).
+**API.Example.COM** and **api.example.com** are the same DNS name during domain matching. Lowercasing the host is a common choice for HTTP(S) URIs.
 
-Chú ý những trường hợp khác:
+Watch out for other cases:
 
-- **www.example.com** và **example.com** là **hai hostname khác nhau**. Chúng có thể trỏ cùng IP, nhưng không được tự xóa **www.**.
-- Host có **dấu chấm cuối** như **example.com.** có thể có ý nghĩa DNS tương ứng với FQDN, nhưng không nên tự bỏ dấu chấm trong mọi phép so sánh URL, cookie, origin hoặc chứng chỉ.
-- Host quốc tế hóa cần chính sách **IDNA** phù hợp; không dùng phép lowercase văn bản tùy tiện để thay toàn bộ quy trình chuẩn hóa tên miền.
+- **www.example.com** and **example.com** are **two distinct hostnames**. They may point to the same IP, yet you must not strip **www.** automatically.
+- A host with a **trailing dot** like **example.com.** has DNS significance corresponding to an FQDN, yet you should not strip the dot arbitrarily across all URL, cookie, origin, or certificate comparisons.
+- Internationalized hosts require proper **IDNA** policy; do not use naive text lowercasing in place of full domain normalization.
 
-### 3.3. Path có thể phân biệt chữ hoa
+### 3.3. Path can be case-sensitive
 
 ~~~text
 /Users/42
@@ -159,17 +159,17 @@ Chú ý những trường hợp khác:
 /users/42/
 ~~~
 
-Đây là **ba path khác nhau về chuỗi URI**. Ứng dụng có thể cấu hình router case-insensitive hoặc redirect giữa các dạng, nhưng client không nên tự đổi:
+These are **three distinct paths as URI strings**. An application may configure a case-insensitive router or redirect between forms, yet a client should not automatically change:
 
 ~~~text
 /Invoice/ABC123 -> /invoice/abc123
 ~~~
 
-vì chữ hoa trong ID tài nguyên có thể mang ý nghĩa. Một mã sản phẩm **ABC123** không nhất thiết là cùng mã với **abc123**. Chuyển toàn path sang chữ thường có thể dẫn tới **404 Not Found**, trả dữ liệu sai hoặc làm hỏng chữ ký request.
+because uppercase letters in a resource ID can carry meaning. Product code **ABC123** is not necessarily the same code as **abc123**. Lowercasing an entire path can cause **404 Not Found**, return the wrong data, or break request signatures.
 
-**Quy tắc thực hành:** Chỉ chuẩn hóa chữ hoa path khi hợp đồng API, route và định danh dữ liệu **đã định nghĩa rõ** rằng phép biến đổi giữ nguyên ngữ nghĩa.
+**Practical rule:** Only normalize path casing when the API contract, routes, and data identifiers **explicitly define** that the transformation preserves semantics.
 
-### 3.4. Query và giá trị query không có quy tắc lowercase chung
+### 3.4. Query and query values have no universal lowercase rule
 
 ~~~text
 ?sort=asc
@@ -179,67 +179,67 @@ vì chữ hoa trong ID tài nguyên có thể mang ý nghĩa. Một mã sản ph
 ?sort=asc&tag=java
 ~~~
 
-Raw query khác nhau; server có thể:
+Their raw queries differ; the server may:
 
-- phân biệt **Sort** và **sort**;
-- chấp nhận **asc**, **ASC** như cùng enum;
-- phân biệt giá trị **Java** và **java** khi tìm kiếm chính xác;
-- so sánh case-insensitive trong một bộ lọc toàn văn.
+- distinguish **Sort** from **sort**;
+- accept **asc** and **ASC** as the same enum;
+- distinguish **Java** from **java** in exact searches;
+- compare case-insensitively in a full-text filter.
 
-Đây là quy tắc nghiệp vụ/parser. **Không lowercase query key hoặc value trong cơ chế chuẩn hóa URL dùng chung** nếu không có hợp đồng tương ứng.
+This is a business/parser rule. **Do not lowercase query keys or values in shared URL normalization logic** without a matching contract.
 
-### 3.5. Percent escapes: chữ hex hoa/thường không ảnh hưởng byte
+### 3.5. Percent escapes: hex casing does not affect the byte
 
 ~~~text
-%2f và %2F
-%c3%a0 và %C3%A0
+%2f and %2F
+%c3%a0 and %C3%A0
 ~~~
 
-Hex digits trong một percent escape **không phân biệt hoa/thường**; cả hai cách viết mỗi cặp trên biểu diễn cùng byte tương ứng. Chuẩn hóa ký tự hex về chữ hoa thường thuận tiện khi log hoặc xây canonical form.
+Hex digits inside a percent escape are **case-insensitive**; both spellings in each pair represent the exact same byte. Normalizing hex characters to uppercase is often convenient for logging or building canonical forms.
 
-Nhưng:
+However:
 
 ~~~text
 /a%2Fb
 /a/b
 ~~~
 
-**không được thay thế cho nhau chỉ vì %2F là dấu slash**. Dấu slash decoded có thể thay đổi ranh giới path segments và routing.
+**must not be substituted for each other just because %2F is a slash**. A decoded slash can alter path segment boundaries and routing.
 
-### 3.6. HTTP method và header không thuộc cùng quy tắc URL
+### 3.6. HTTP methods and headers do not share the same URL rules
 
-Các tiêu chí khác của HTTP có quy tắc riêng:
+Other HTTP elements have their own rules:
 
-- **HTTP method names** phân biệt chữ hoa/chữ thường theo chuẩn, ví dụ **GET** là token method chuẩn khác với **get**.
-- **HTTP field names** không phân biệt chữ hoa/chữ thường, ví dụ **Content-Type** và **content-type** là cùng tên field.
-- **Giá trị header** không có một phép so sánh chữ hoa chung cho tất cả; phụ thuộc định nghĩa từng field.
+- **HTTP method names** are case-sensitive per standard, e.g., **GET** is a standard method token distinct from **get**.
+- **HTTP field names** are case-insensitive, e.g., **Content-Type** and **content-type** are the same field name.
+- **Header values** have no single case-comparison rule across all headers; it depends on each field's definition.
 
-Đừng áp dụng cách normalize scheme/host vào cả method, headers và body của HTTP request.
+Do not apply scheme/host normalization rules to the method, headers, and body of an HTTP request.
 
-## 4. Dấu gạch chéo cuối là một phần của path
+## 4. A trailing slash is part of the path
 
-So sánh:
+Compare:
 
 ~~~text
 https://example.com/docs
 https://example.com/docs/
 ~~~
 
-Sự khác nhau là một ký tự **/** cuối path. Hai URL có thể cho response khác nhau:
+The difference is a single **/** at the end of the path. The two URLs can yield different responses:
 
-| Trường hợp server | **/docs** | **/docs/** |
+| Server behavior | **/docs** | **/docs/** |
 |---|---|---|
-| Hai route riêng | Trả tài nguyên A | Trả tài nguyên B |
-| Server quy ước slash cuối | Có thể redirect | Trả trang hoặc API |
-| Server quy ước không slash cuối | Trả trang hoặc API | Có thể redirect |
-| Router cho phép cả hai | Cùng nội dung hoặc logic | Cùng nội dung hoặc logic |
-| Không có route tương ứng | Có thể 404 | Có thể 404 |
+| Two separate routes | Returns resource A | Returns resource B |
+| Server prefers trailing slash | May redirect | Serves page or API |
+| Server prefers no trailing slash | Serves page or API | May redirect |
+| Router allows both | Same content or logic | Same content or logic |
+| No matching route | May return 404 | May return 404 |
 
-Không có quy tắc chung rằng dấu slash cuối “luôn chỉ là trang trí”. Các proxy, framework, static hosting và ứng dụng có thể triển khai khác nhau.
+There is no universal rule that trailing slashes are “always merely decorative.” Proxies, frameworks, static hosting, and applications can behave differently.
 
-### 4.1. Dấu slash cuối ảnh hưởng resolution của URL tương đối
+### 4.1. Trailing slashes affect relative URL resolution
 
-Đây là ví dụ quan trọng nhất:
+This is the most critical example:
 
 ~~~text
 Base A:     https://example.com/guide
@@ -251,11 +251,11 @@ Reference:  next.html
 Result:     https://example.com/guide/next.html
 ~~~
 
-Với Base A, **guide** là phân đoạn cuối bị thay khi resolve relative reference. Với Base B, path kết thúc bằng slash, nên reference được ghép tiếp vào thư mục **/guide/**.
+With Base A, **guide** is the final segment replaced when resolving the relative reference. With Base B, the path ends with a slash, so the reference is appended inside the **/guide/** directory.
 
-Một bảng để luyện:
+A table to practice:
 
-| Base URL | Relative reference | URL sau resolve |
+| Base URL | Relative reference | Resolved URL |
 |---|---|---|
 | https://example.com/a/b | **c** | https://example.com/a/c |
 | https://example.com/a/b/ | **c** | https://example.com/a/b/c |
@@ -263,48 +263,48 @@ Một bảng để luyện:
 | https://example.com/a/b/ | **../c** | https://example.com/a/c |
 | https://example.com/a/b/ | **/c** | https://example.com/c |
 
-**Không được coi normalize slash cuối là phép biến đổi an toàn** khi còn relative links, base URI, đường dẫn đến CSS/JS hoặc URL được đưa vào header Location.
+**Never treat trailing-slash normalization as a safe no-op** when relative links, base URIs, CSS/JS paths, or URLs in Location headers are involved.
 
-### 4.2. Dấu slash gốc / và path rỗng
+### 4.2. Root slash / and empty path
 
-So sánh:
+Compare:
 
 ~~~text
 https://example.com
 https://example.com/
 ~~~
 
-Với URL HTTP(S), path rỗng và path **/** có thể được xem là tương đương trong một số phép chuẩn hóa theo scheme; khi gửi HTTP/1.1 origin-form request, client thường gửi **/** làm request target path:
+For HTTP(S) URLs, an empty path and path **/** may be considered equivalent in certain scheme-based normalizations; when sending an HTTP/1.1 origin-form request, clients normally send **/** as the request target path:
 
 ~~~http
 GET / HTTP/1.1
 Host: example.com
 ~~~
 
-Tuy nhiên, **chuỗi URI ban đầu vẫn khác nhau**; không vì thế mà suy ra mọi parser, chữ ký tùy biến hoặc bước serialize lại đều coi hai chuỗi raw giống hệt nhau.
+However, **the original URI strings still differ**; do not infer from this that every parser, custom signature, or re-serialization treats the two raw strings as identical.
 
-Đừng mở rộng quy tắc root này thành:
+Do not extend this root rule to:
 
 ~~~text
-/books   và /books/
+/books   and /books/
 ~~~
 
-vì đây là hai path không rỗng có cấu trúc khác nhau.
+because those are two non-empty paths with distinct structures.
 
-### 4.3. Nhiều dấu slash liên tiếp có được gộp không?
+### 4.3. Should consecutive slashes be collapsed?
 
 ~~~text
 /api//books
 /api/books
 ~~~
 
-Hai raw path khác nhau. Một số framework có thể gộp slash liên tiếp, nhưng RFC không cho phép mặc định coi mọi số lượng slash thô trong path là tương đương về tài nguyên.
+These are two different raw paths. Some frameworks collapse consecutive slashes, yet RFCs do not permit assuming by default that any number of raw slashes in a path represents the same resource.
 
-Đặc biệt khi proxy và backend có chính sách khác nhau, “tự gộp mọi // thành /” có thể thay đổi route hoặc ảnh hưởng kiểm tra quyền.
+Especially when proxy and backend have different policies, “collapsing all // to /” can alter routing or affect access checks.
 
-## 5. Redirect tạo URL chính tắc khác với tự chuẩn hóa ở client
+## 5. Redirects creating canonical URLs differ from client-side self-normalization
 
-Một server có thể chọn **canonical URL** cho nội dung, ví dụ muốn mọi liên kết tài liệu có slash cuối:
+A server may pick a **canonical URL** for content, such as wanting every documentation link to have a trailing slash:
 
 ~~~text
 GET https://example.com/guide
@@ -317,7 +317,7 @@ Location: /guide/
 GET https://example.com/guide/
 ~~~
 
-Một response HTTP/1.1 minh họa:
+An illustrative HTTP/1.1 response:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -325,157 +325,157 @@ Location: /guide/
 Content-Length: 0
 ~~~
 
-**Redirect là một HTTP response**, có status code và header **Location**. Không phải trình duyệt tự động thêm slash chỉ vì chuẩn URI yêu cầu; server hoặc middleware đã quyết định hướng đi.
+**A redirect is an HTTP response**, with a status code and a **Location** header. The browser did not add a slash automatically just because URI standards required it; the server or middleware decided the route.
 
-### 5.1. 301, 302, 303, 307 và 308 có giống nhau không?
+### 5.1. Are 301, 302, 303, 307, and 308 the same?
 
-Không.
+No.
 
-| Mã | Tính chất chính | Lưu ý |
+| Code | Key behavior | Notes |
 |---|---|---|
-| **301 Moved Permanently** | Di chuyển lâu dài | Có lịch sử client có thể đổi POST thành GET |
-| **302 Found** | Redirect tạm thời | Có lịch sử client có thể đổi POST thành GET |
-| **303 See Other** | Chỉ tài nguyên khác để lấy kết quả, thường bằng GET | Thường dùng sau POST để chuyển đến trang kết quả |
-| **307 Temporary Redirect** | Redirect tạm thời và giữ method | Không được tự đổi POST thành GET do redirect |
-| **308 Permanent Redirect** | Redirect lâu dài và giữ method | Hữu ích khi cần giữ phương thức |
+| **301 Moved Permanently** | Permanent move | Historical clients may change POST to GET |
+| **302 Found** | Temporary redirect | Historical clients may change POST to GET |
+| **303 See Other** | Points to another resource to retrieve result, usually via GET | Commonly used after POST to redirect to a result page |
+| **307 Temporary Redirect** | Temporary redirect preserving method | Must not change POST to GET due to redirect |
+| **308 Permanent Redirect** | Permanent redirect preserving method | Useful when method must be preserved |
 
-Chọn mã redirect phù hợp với contract, nhất là với các method có body. Không suy ra “thêm slash chỉ là đổi giao diện URL” nếu nó có thể khiến request POST bị thay đổi cách xử lý.
+Choose a redirect code fitting the contract, especially for methods with bodies. Do not assume “adding a slash is just a URL cosmetic change” if it can cause a POST request to change how it is processed.
 
-### 5.2. Redirect không có nghĩa hai URI bằng nhau
+### 5.2. A redirect does not mean the two URIs are equal
 
-Nếu **/docs** redirect đến **/docs/** thì client có thể cuối cùng nhận cùng tài liệu, nhưng ban đầu nó đã yêu cầu hai URI khác nhau. Có thể có thêm round trip, response 3xx, Location, logic redirect theo method, cache policy và kết quả khác khi client không theo redirect.
+If **/docs** redirects to **/docs/**, the client may ultimately receive the same document, yet it initially requested two distinct URIs. There can be an extra round trip, a 3xx response, Location handling, method-dependent redirect logic, cache policies, and a different outcome when a client does not follow redirects.
 
-Điều này đặc biệt quan trọng với API client vì không phải thư viện HTTP nào cũng tự động follow redirect trong mọi cấu hình.
+This matters especially for API clients because not every HTTP library follows redirects automatically in all configurations.
 
-### 5.3. Canonical link không đồng nghĩa HTTP redirect
+### 5.3. Canonical link is not synonymous with HTTP redirect
 
-Một trang HTML có thể khai báo canonical link để gợi ý địa chỉ ưu tiên cho hệ thống sử dụng metadata:
+An HTML page can declare a canonical link to suggest a preferred address to metadata-consuming systems:
 
 ~~~html
 <link rel="canonical" href="https://example.com/guide/">
 ~~~
 
-Đây **không** phải HTTP 301/308 và tự nó không buộc HTTP client gửi request khác. Khi cần chuyển hướng thật, server phải trả redirect phù hợp hoặc client có logic điều hướng riêng.
+This is **not** an HTTP 301/308 and does not force HTTP clients to send another request on its own. When actual redirection is needed, the server must return an appropriate redirect or the client must have separate navigation logic.
 
-## 6. Chuẩn hóa scheme, host và port: làm đúng theo HTTP(S)
+## 6. Normalizing scheme, host, and port: doing it right for HTTP(S)
 
-### 6.1. Scheme và host thường được lowercase
+### 6.1. Scheme and host are typically lowercased
 
 ~~~text
 HTTPS://API.EXAMPLE.COM:443/Books
 https://api.example.com:443/Books
 ~~~
 
-Hai URL có cùng scheme và host theo quy tắc so sánh áp dụng cho HTTP(S). Nhưng path **/Books** phải được giữ nguyên; phép lowercase **toàn URL** là sai.
+Both URLs share the same scheme and host under HTTP(S) comparison rules. However, the path **/Books** must remain intact; lowercasing the **entire URL** is wrong.
 
-### 6.2. Chỉ bỏ default port phù hợp với scheme
+### 6.2. Only remove the default port matching the scheme
 
-| URL | Effective port | Nhận xét |
+| URL | Effective port | Remarks |
 |---|---|---|
-| **http://example.com/a** | 80 | Cổng mặc định HTTP |
-| **http://example.com:80/a** | 80 | Có thể bỏ **:80** trong chuẩn hóa thích hợp |
-| **https://example.com/a** | 443 | Cổng mặc định HTTPS |
-| **https://example.com:443/a** | 443 | Có thể bỏ **:443** trong chuẩn hóa thích hợp |
-| **https://example.com:8443/a** | 8443 | Không được tự bỏ |
-| **http://example.com:443/a** | 443 | Không tự biến thành HTTPS |
+| **http://example.com/a** | 80 | Default HTTP port |
+| **http://example.com:80/a** | 80 | Can drop **:80** in appropriate normalization |
+| **https://example.com/a** | 443 | Default HTTPS port |
+| **https://example.com:443/a** | 443 | Can drop **:443** in appropriate normalization |
+| **https://example.com:8443/a** | 8443 | Must not be dropped automatically |
+| **http://example.com:443/a** | 443 | Does not automatically become HTTPS |
 
-**Cùng IP hoặc cùng port không làm hai scheme khác nhau thành một.** HTTP và HTTPS có ngữ nghĩa kết nối/bảo mật khác nhau, origin khác nhau và không tự tương đương.
+**Same IP or same port does not merge two different schemes into one.** HTTP and HTTPS have different connection/security semantics, different origins, and are not automatically equivalent.
 
-### 6.3. Đổi HTTP sang HTTPS thường là chính sách redirect/nâng cấp
+### 6.3. Switching HTTP to HTTPS is typically a redirect/upgrade policy
 
-Ví dụ:
+Examples:
 
 ~~~text
 http://example.com/guide
 https://example.com/guide
 ~~~
 
-Chúng là các URI khác scheme. Một website có thể redirect từ HTTP sang HTTPS, sử dụng HSTS hoặc quy tắc nâng cấp URL của client, nhưng không nên mô tả thao tác đó là “lowercase/normalize scheme”.
+They are URIs with different schemes. A website may redirect HTTP to HTTPS, use HSTS, or apply client URL-upgrade rules, yet that operation should not be described as “lowercasing/normalizing the scheme.”
 
-### 6.4. Hostname khác nhau dù cùng IP
+### 6.4. Different hostnames despite sharing an IP
 
 ~~~text
 https://api.example.com/books
 https://docs.example.com/books
 ~~~
 
-Hai hostname có thể cùng trỏ đến một IP, nhưng origin khác nhau. Server có thể chọn virtual host dựa vào HTTP **Host** hoặc **:authority**, và HTTPS còn có bước xác minh chứng chỉ theo hostname. Không chuẩn hóa URL bằng cách thay hostname với IP rồi cho rằng hai địa chỉ tương đương.
+Two hostnames can resolve to the same IP, yet their origins differ. A server can select a virtual host based on HTTP **Host** or **:authority**, and HTTPS also performs certificate verification against the hostname. Do not normalize URLs by replacing a hostname with an IP and treating the two addresses as equivalent.
 
-## 7. Percent-encoding và chuẩn hóa đúng phạm vi
+## 7. Percent-encoding and normalization within the right scope
 
-URI có thể chứa byte dữ liệu được biểu diễn bằng **%HH**. Ví dụ:
+URIs can contain data bytes represented as **%HH**. Example:
 
 ~~~text
 /search?q=c%C3%A0%20ph%C3%AA
 ~~~
 
-### 7.1. Chữ hex hoa/thường có thể thống nhất
+### 7.1. Hex digit case can be unified
 
 ~~~text
 %2f     -> %2F
 %c3%a0  -> %C3%A0
 ~~~
 
-Hexadecimal digits trong percent escape không phân biệt chữ hoa/chữ thường. Chuẩn hóa sang chữ hoa là một bước biểu diễn nhất quán; nó không yêu cầu giải mã dấu phân cách.
+Hexadecimal digits in percent escapes are case-insensitive. Normalizing to uppercase is a consistency step in representation; it does not call for decoding delimiters.
 
-### 7.2. Unreserved có thể giải mã trong phép chuẩn hóa URI
+### 7.2. Unreserved characters can be decoded during URI normalization
 
-Nhóm unreserved gồm:
+The unreserved group consists of:
 
 ~~~text
 A-Z a-z 0-9 - . _ ~
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 /%7Ealice   -> /~alice
 /%41pi      -> /Api
 ~~~
 
-**%7E** biểu diễn dấu **~** và **%41** biểu diễn chữ **A**, đều thuộc unreserved. Nhưng chú ý: **/Api** không phải **/api**. Chuẩn hóa percent-encoding của ký tự unreserved không tự thay đổi chữ hoa/chữ thường thực của path.
+**%7E** represents **~** and **%41** represents **A**, both unreserved. Note carefully: **/Api** is not **/api**. Normalizing percent-encoding of unreserved characters does not change the actual letter case of the path.
 
-Với các hệ thống ký URL, các phép chuẩn hóa byte có thể phải diễn ra **trước bước ký** và đúng theo tài liệu dịch vụ. Không thay đổi raw URI sau khi đã tính chữ ký.
+In URL-signing systems, byte normalizations may have to occur **before signing** and strictly per service documentation. Never alter the raw URI after computing a signature.
 
-### 7.3. Không tùy tiện giải mã reserved characters
+### 7.3. Do not arbitrarily decode reserved characters
 
 ~~~text
-/files/a%2Fb    (slash nằm trong dữ liệu đã encoded của một segment)
-/files/a/b      (slash thô phân tách segment)
+/files/a%2Fb    (slash inside encoded data of one segment)
+/files/a/b      (raw slash separating segments)
 ~~~
 
-Giải mã **%2F → /** có thể làm thay đổi số lượng path segments. Tương tự:
+Decoding **%2F → /** can alter the number of path segments. Similarly:
 
 ~~~text
 Raw query: q=a%26b
-Giá trị q sau decode đúng quy ước: a&b
+Value of q after decoding per convention: a&b
 
-Sai nếu decode cả query rồi parse lại:
+Wrong if decoding whole query and re-parsing:
 q=a&b
 ~~~
 
-**%26** là dữ liệu dấu ampersand trong value; **&** thô thường được ứng dụng dùng ngăn cặp query. Nếu decode toàn raw query trước khi phân tách, ranh giới dữ liệu có thể bị hiểu sai.
+**%26** is literal ampersand data inside the value; raw **&** is commonly used by applications to separate query pairs. Decoding the whole raw query before splitting can corrupt data boundaries.
 
-Không có phép chuẩn hóa URI tổng quát nào cho phép thay mọi reserved percent escape bằng ký tự thô mà vẫn giữ nguyên ngữ nghĩa.
+No general URI normalization permits replacing every reserved percent escape with its raw character while preserving semantics.
 
-### 7.4. Double-encoding và double-decoding
+### 7.4. Double-encoding and double-decoding
 
 ~~~text
-Dữ liệu ban đầu: /
-Encode lần 1:    %2F
-Encode lần 2:    %252F
+Initial data:       /
+First encode:       %2F
+Second encode:      %252F
 
-Decode lần 1 của %252F: %2F
-Decode lần 2:           /
+First decode of %252F: %2F
+Second decode:         /
 ~~~
 
-**%25** là percent-encoding của dấu **%**. Khi một URI đã encoded bị đưa vào một builder dự kiến nhận dữ liệu chưa encoded, nó có thể bị encode thêm. Mặt khác, có trường hợp **URI lồng bên trong query value** mà nhiều lớp encoding là chủ đích. Đừng coi mọi **%25** là lỗi.
+**%25** is the percent-encoding of **%**. When an already-encoded URI is fed to a builder expecting unencoded data, it can be encoded again. On the other hand, there are cases of **nested URIs inside query values** where multiple layers are intentional. Do not treat every **%25** as a bug.
 
-Nguyên tắc: **mỗi lớp biểu diễn phải được decode đúng ranh giới**, không lặp lại decode cho đến khi hết ký tự phần trăm.
+Principle: **each representation layer must be decoded at its exact boundary**, not decoded repeatedly until no percent signs remain.
 
-## 8. Dot segments: . và .. được chuẩn hóa khác slash cuối
+## 8. Dot segments: . and .. are normalized differently from trailing slashes
 
-Các path segment **.** và **..** có vai trò đặc biệt trong thuật toán URI reference resolution:
+Path segments **.** and **..** play a special role in the URI reference resolution algorithm:
 
 ~~~text
 Base:      https://example.com/docs/http/intro.html
@@ -483,33 +483,33 @@ Reference: ../urls.html
 Resolved:  https://example.com/docs/urls.html
 ~~~
 
-Theo quy tắc RFC 3986, loại bỏ dot segments có thể đưa:
+Under RFC 3986 rules, removing dot segments can transform:
 
 ~~~text
 /a/./b/../c   -> /a/c
 /a/b/../../c  -> /c
 ~~~
 
-Đừng nhầm với phần mở rộng tệp:
+Do not confuse them with file extensions:
 
 ~~~text
 /docs/guide.md
 ~~~
 
-**guide.md** không phải dot segment chỉ vì chứa dấu chấm.
+**guide.md** is not a dot segment just because it contains a dot.
 
-### 8.1. Dấu slash có thể được giữ ở kết quả chuẩn hóa
+### 8.1. Trailing slashes can be preserved in normalization output
 
 ~~~text
 /a/b/..   -> /a/
 /a/b/.    -> /a/b/
 ~~~
 
-Xử lý dot segments cần theo thuật toán chuẩn; không được thực hiện bằng thao tác xóa mọi dấu **.** hoặc **..** trong chuỗi. Nó còn phải bảo toàn cấu trúc path phù hợp, bao gồm dấu slash cuối khi cần.
+Dot-segment handling must follow the standard algorithm; it must not be done by stripping every **.** or **..** in the string. It must also preserve appropriate path structure, including a trailing slash when called for.
 
-### 8.2. Encoded dot và dấu slash cần đặc biệt thận trọng
+### 8.2. Encoded dots and slashes require extra caution
 
-Các path có thể chứa:
+Paths may contain:
 
 ~~~text
 /public/a/../b
@@ -517,104 +517,104 @@ Các path có thể chứa:
 /public/a%2Fb
 ~~~
 
-Việc decode, normalize và chọn route theo thứ tự khác nhau có thể tạo target khác nhau giữa proxy, gateway, framework và ứng dụng. **Không nên coi encoded dot segments chỉ là văn bản vô hại**, cũng không tự giải mã chúng nhiều lần.
+Decoding, normalizing, and routing in different orders can produce different targets across proxies, gateways, frameworks, and applications. **Do not treat encoded dot segments as harmless text**, and do not decode them multiple times.
 
-Khi kiểm tra an ninh, cần xác định **đích thực sự sau các bước parse/normalize được phép**, thay vì kiểm tra một chuỗi raw rồi giao cho tầng khác giải mã theo quy tắc không đồng nhất.
+When enforcing security checks, determine the **actual target after permitted parse/normalize steps**, rather than inspecting a raw string and handing it off to another layer that decodes inconsistently.
 
-### 8.3. Unicode normalization là một khái niệm khác
+### 8.3. Unicode normalization is a different concept
 
-Unicode có thể biểu diễn một số văn bản hiển thị giống nhau bằng các dãy code point khác nhau, ví dụ **é** dựng sẵn so với **e** kết hợp dấu sắc. **NFC/NFD** xử lý chuẩn hóa văn bản Unicode; đó **không phải** thuật toán xử lý slash/dot segments của URI.
+Unicode can represent visually identical text with different code point sequences, such as precomposed **é** versus **e** with a combining acute accent. **NFC/NFD** handles Unicode text normalization; it is **not** a URI slash/dot-segment algorithm.
 
-Không tự áp NFC mọi path hoặc query trong API đã ký request, vì raw percent-encoded bytes và chữ ký có thể thay đổi. Nếu ứng dụng cần so sánh tên tài nguyên Unicode theo một dạng chuẩn, hãy quy định nhất quán ở client và server.
+Do not blindly apply NFC to every path or query in APIs with signed requests, because raw percent-encoded bytes and signatures can change. If an application needs to compare Unicode resource names in a canonical form, specify it consistently on client and server.
 
-## 9. Query: đừng tự sắp xếp, lowercase hoặc bỏ tham số
+## 9. Query: do not sort, lowercase, or drop parameters automatically
 
-Xét:
+Consider:
 
 ~~~text
 ?tag=java&tag=http
 ?tag=http&tag=java
 ~~~
 
-Nếu API dùng tập hợp tag theo logic **OR** và không quan tâm thứ tự, hai request có thể trả cùng dữ liệu. Nhưng điều đó không tự làm hai chuỗi URI tương đương trong mọi phép so sánh.
+If the API applies tags as an **OR** set and ignores order, both requests may return the same data. Yet that does not automatically make the two URI strings equivalent in all comparisons.
 
-| Phép biến đổi | Có luôn giữ nguyên ngữ nghĩa không? | Lý do |
+| Transformation | Always preserves semantics? | Reason |
 |---|---|---|
-| **?Sort=asc → ?sort=asc** | Không | Tên tham số có thể phân biệt hoa/thường |
-| **?q=Java → ?q=java** | Không | Tìm kiếm có thể phân biệt kiểu chữ |
-| Đổi thứ tự **tag=a&tag=b** | Không | Thứ tự có thể quan trọng |
-| Bỏ một giá trị trùng **tag=a&tag=a** | Không | Một API có thể giữ số lần xuất hiện |
-| **?q= → bỏ q** | Không | Missing và empty có thể khác |
-| **?debug → ?debug=** | Không mặc định | Bare key và value rỗng có thể có nghĩa khác |
-| **%2B → +** trong query value | Không | Form decoder có thể hiểu **+** là dấu cách |
+| **?Sort=asc → ?sort=asc** | No | Parameter names may be case-sensitive |
+| **?q=Java → ?q=java** | No | Searches may be case-sensitive |
+| Reordering **tag=a&tag=b** | No | Order may matter |
+| Dropping duplicate **tag=a&tag=a** | No | An API may preserve occurrence count |
+| **?q= → drop q** | No | Missing and empty can differ |
+| **?debug → ?debug=** | Not by default | Bare key and empty value may differ in meaning |
+| **%2B → +** in query value | No | Form decoders may read **+** as a space |
 
-Query là thành phần của **target URI**, không phải phần trang trí. Với cùng path:
+The query is part of the **target URI**, not decoration. With the same path:
 
 ~~~text
 /books?page=1
 /books?page=2
 ~~~
 
-server có thể trả hai trang dữ liệu khác nhau, với các cache entry khác nhau. Một bộ normalize dùng chung không nên bỏ query chỉ vì “route vẫn là /books”.
+the server can return two different pages of data with distinct cache entries. A shared normalizer must not strip queries just because “the route is still /books.”
 
-### Query rỗng và không có query
+### Empty query vs. no query
 
 ~~~text
 https://example.com/books
 https://example.com/books?
 ~~~
 
-Một URL không có query, URL còn lại có **query rỗng**. Ứng dụng có thể trả cùng response, nhưng hai chuỗi URI không giống nhau và chữ ký/canonicalization cần tuân theo quy tắc cụ thể.
+One URL has no query, while the other has an **empty query**. The application may return the same response, yet the two URI strings are not identical, and signing/canonicalization must follow explicit rules.
 
-### Fragment không thuộc HTTP request target
+### Fragments are not part of the HTTP request target
 
 ~~~text
 https://example.com/books#intro
 https://example.com/books#examples
 ~~~
 
-Đối với HTTP request lấy tài nguyên chính, hai URL có target URI không mang fragment:
+For HTTP requests fetching the primary resource, both URLs have a target URI without the fragment:
 
 ~~~http
 GET /books HTTP/1.1
 Host: example.com
 ~~~
 
-Fragment có thể ảnh hưởng điều hướng phía trình duyệt, nhưng không được client tự động đưa vào request target. Do đó, HTTP cache không cần phân biệt response theo fragment của URL gốc. Tuy nhiên, JavaScript có thể chủ động thực hiện những request API khác khi fragment thay đổi.
+The fragment can affect browser-side navigation, yet it is not automatically placed in the request target by the client. Thus, HTTP caches do not need to distinguish responses based on the original URL's fragment. However, JavaScript can actively make separate API requests when the fragment changes.
 
-## 10. Chuẩn hóa URL liên quan thế nào đến origin?
+## 10. How does URL normalization relate to origin?
 
-Trong mô hình web, origin của URL HTTP(S) được xác định dựa trên:
+In the web model, the origin of an HTTP(S) URL is determined from:
 
 ~~~text
 (scheme, hostname, effective port)
 ~~~
 
-Ví dụ:
+Examples:
 
-| URL | Origin | Quan hệ |
+| URL | Origin | Relationship |
 |---|---|---|
 | https://EXAMPLE.com/a | (https, example.com, 443) | Origin A |
-| https://example.com:443/b | (https, example.com, 443) | Cùng origin A |
-| https://example.com:8443/a | (https, example.com, 8443) | Khác origin A |
-| http://example.com/a | (http, example.com, 80) | Khác origin A |
-| https://www.example.com/a | (https, www.example.com, 443) | Khác origin A |
+| https://example.com:443/b | (https, example.com, 443) | Same origin A |
+| https://example.com:8443/a | (https, example.com, 8443) | Different from origin A |
+| http://example.com/a | (http, example.com, 80) | Different from origin A |
+| https://www.example.com/a | (https, www.example.com, 443) | Different from origin A |
 
-**Cùng origin không có nghĩa cùng tài nguyên.** Hai URL **/a** và **/b** có thể cùng origin nhưng target URI khác. Ngược lại, cùng IP không đủ để xác định cùng origin nếu host hoặc port/scheme khác.
+**Same origin does not mean same resource.** Two URLs **/a** and **/b** can share an origin while having different target URIs. Conversely, sharing an IP is not enough to establish same origin if host, port, or scheme differs.
 
-Các chính sách như CORS, cookie hoặc mixed content liên quan đến những quy tắc riêng, không thể suy ra chỉ từ việc hai response nhìn giống nhau. Normalization phải giữ ranh giới bảo mật của URL, nhất là scheme, hostname và port.
+Policies such as CORS, cookies, or mixed content follow their own specific rules and cannot be deduced solely from two responses looking alike. Normalization must preserve a URL's security boundaries, especially scheme, hostname, and port.
 
-## 11. URL chuẩn hóa được gửi trong HTTP request-response như thế nào?
+## 11. How is a normalized URL sent in an HTTP request-response?
 
-Giả sử client nhận URL:
+Suppose a client receives the URL:
 
 ~~~text
 HTTPS://API.EXAMPLE.COM:443/v1/Books/42/?lang=vi#details
 ~~~
 
-Client có thể chuẩn hóa cách viết scheme/host và xử lý default port trong đối tượng URL. Nhưng **path chữ hoa** và **slash cuối** không được tự biến đổi nếu không có chính sách tương ứng.
+The client can normalize the spelling of scheme/host and handle the default port in the URL object. However, **uppercase path letters** and the **trailing slash** must not be altered unless an explicit policy applies.
 
-HTTP/1.1 request trực tiếp origin server có thể là:
+An HTTP/1.1 request directly to the origin server can be:
 
 ~~~http
 GET /v1/Books/42/?lang=vi HTTP/1.1
@@ -622,9 +622,9 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Nếu client giữ port mặc định tường minh trong authority, header **Host** có thể thể hiện **api.example.com:443** tùy cách serialize phù hợp. Ví dụ trên giả định client đã bỏ default port. Fragment **#details** không xuất hiện trong request target.
+If the client retains the explicit default port in authority, the **Host** header may show **api.example.com:443** depending on appropriate serialization. The example above assumes the client stripped the default port. Fragment **#details** does not appear in the request target.
 
-Trong HTTP/2:
+In HTTP/2:
 
 ~~~http
 :method: GET
@@ -634,26 +634,26 @@ Trong HTTP/2:
 accept: application/json
 ~~~
 
-HTTP/3 dùng ngữ nghĩa pseudo-header tương tự. **Không phải vì HTTP/2 hay HTTP/3 hiện đại mà server phải coi /Books và /books là tương đương.**
+HTTP/3 uses similar pseudo-header semantics. **Just because HTTP/2 or HTTP/3 is modern does not mean servers must treat /Books and /books as equivalent.**
 
-### Status code cho biết điều gì?
+### What do status codes tell us?
 
-| Kết quả | Cách diễn giải |
+| Result | Interpretation |
 |---|---|
-| **200 OK** | Server đã cung cấp response thành công cho target đã xử lý |
-| **301/308** | Server có thể đang chuyển sang canonical URL lâu dài |
-| **302/307** | Server có thể đang redirect tạm thời |
-| **404 Not Found** | Server hoặc gateway không tìm thấy tài nguyên/route theo xử lý thực tế |
-| **400 Bad Request** | Request hoặc URI bị từ chối theo cú pháp/validation/chính sách |
-| **421 Misdirected Request** | Server không thể hoặc không muốn phục vụ request cho target authority qua kết nối hiện tại trong tình huống tương ứng |
+| **200 OK** | Server successfully returned a response for the processed target |
+| **301/308** | Server may be redirecting permanently to a canonical URL |
+| **302/307** | Server may be redirecting temporarily |
+| **404 Not Found** | Server or gateway did not find a resource/route during actual handling |
+| **400 Bad Request** | Request or URI was rejected per syntax/validation/policy |
+| **421 Misdirected Request** | Server cannot or will not serve the request for the target authority over the current connection in that scenario |
 
-**Không có một mã status riêng có nghĩa “thiếu dấu slash cuối”.** Server có thể redirect, trả 404 hoặc xử lý trực tiếp. Cần xem **Location**, **Content-Type**, **Cache-Control**, response body và log.
+**There is no dedicated status code meaning “missing trailing slash.”** The server can redirect, return 404, or handle it directly. Check **Location**, **Content-Type**, **Cache-Control**, response body, and logs.
 
-## 12. Java: parse, normalize, resolve và so sánh URI
+## 12. Java: parsing, normalizing, resolving, and comparing URIs
 
-**java.net.URI** cung cấp công cụ phân tích và thao tác URI, nhưng **URI.normalize() không phải một trình chuẩn hóa HTTP đầy đủ cho mọi nhu cầu**.
+**java.net.URI** provides tools to parse and manipulate URIs, yet **URI.normalize() is not a complete HTTP normalizer for every need**.
 
-### 12.1. Phân biệt các thành phần và chữ hoa
+### 12.1. Distinguishing components and casing
 
 ~~~java
 import java.net.URI;
@@ -674,7 +674,7 @@ public class UriPartsDemo {
 }
 ~~~
 
-Đầu ra về nội dung:
+Output content:
 
 ~~~text
 Scheme: HTTPS
@@ -685,9 +685,9 @@ Raw query: lang=VI
 Fragment: details
 ~~~
 
-**getScheme()** và **getHost()** trả các thành phần của URI theo cách parse; đừng suy rằng chúng luôn được lowercase trong bộ nhớ. **getRawPath()** giữ đúng chữ hoa của path. **getRawQuery()** giữ raw query, chưa biến thành một map key/value.
+**getScheme()** and **getHost()** return URI components as parsed; do not assume they are always lowercased in memory. **getRawPath()** preserves exact path casing. **getRawQuery()** retains the raw query without converting it into a key/value map.
 
-### 12.2. URI.normalize() xử lý dot segments, không tự chuẩn hóa toàn HTTP URL
+### 12.2. URI.normalize() resolves dot segments, not the entire HTTP URL
 
 ~~~java
 import java.net.URI;
@@ -709,9 +709,9 @@ public class DotSegmentDemo {
 }
 ~~~
 
-Phương thức **normalize()** của Java URI loại bỏ những thành phần path **.** và **..** theo quy tắc của lớp URI. Nó **không** có nghĩa “lowercase path và query, bỏ default port, merge mọi slash và chọn canonical URL của server”. Cần đặc biệt cẩn trọng khi URI đã được ký hoặc khi thư viện/server có chính sách URL khác.
+Java URI's **normalize()** method removes **.** and **..** path components per URI class rules. It does **not** mean “lowercase path and query, strip default port, merge all slashes, and choose the server's canonical URL.” Exercise special caution when URIs are signed or when libraries/servers have different URL policies.
 
-### 12.3. URI.equals không phải phép thử hai URL trả cùng response
+### 12.3. URI.equals is not a test of whether two URLs return the same response
 
 ~~~java
 import java.net.URI;
@@ -724,20 +724,20 @@ public class UriComparisonDemo {
         URI d = URI.create("https://example.com/docs/");
 
         System.out.println(a.equals(b));
-        // true: host được so sánh không phân biệt chữ hoa
+        // true: host is compared case-insensitively
 
         System.out.println(b.equals(c));
-        // false: path khác chữ hoa
+        // false: path differs in letter case
 
         System.out.println(b.equals(d));
-        // false: khác dấu slash cuối
+        // false: differs in trailing slash
     }
 }
 ~~~
 
-**URI.equals()** theo quy tắc của Java URI có xử lý một số khác biệt cú pháp như chữ hoa của scheme/host và hex digits của percent escapes, nhưng không phải một phép gọi HTTP để hỏi server liệu các URL có cùng tài nguyên hay không. Cũng không nên xem **URI.equals()** là một canonicalizer đầy đủ theo mọi quy tắc HTTP(S).
+**URI.equals()** per Java URI rules handles certain syntactic differences such as scheme/host casing and percent-escape hex digits, yet it is not an HTTP call asking the server whether URLs point to the same resource. Nor should **URI.equals()** be treated as a complete canonicalizer across all HTTP(S) rules.
 
-### 12.4. Dấu slash cuối khi dùng URI.resolve()
+### 12.4. Trailing slash when using URI.resolve()
 
 ~~~java
 import java.net.URI;
@@ -756,9 +756,9 @@ public class BaseUriDemo {
 }
 ~~~
 
-**URI.resolve()** là phép xử lý cú pháp relative reference, không hỏi server xem **/v1** là directory, API version hay resource. Vì vậy, khi cấu hình base URL cho HTTP client, dấu slash cuối cần được thiết kế có chủ đích.
+**URI.resolve()** is a relative-reference syntax operation; it does not ask the server whether **/v1** is a directory, API version, or resource. Therefore, when configuring base URLs for HTTP clients, the trailing slash must be designed deliberately.
 
-### 12.5. Tính effective port nhưng không làm sai URI
+### 12.5. Computing effective port without altering the URI
 
 ~~~java
 import java.net.URI;
@@ -791,9 +791,9 @@ public class EffectivePortDemo {
 }
 ~~~
 
-**getPort() trả -1** khi port không được ghi tường minh, không có nghĩa HTTPS kết nối tới port -1. Effective port là phần của quy tắc scheme/client. Ví dụ chỉ hỗ trợ **http** và **https**, không tự suy port mặc định cho scheme khác.
+**getPort() returns -1** when port is omitted, which does not mean HTTPS connects to port -1. Effective port is part of scheme/client rules. The example only supports **http** and **https**, without guessing default ports for other schemes.
 
-### 12.6. HttpClient và redirect
+### 12.6. HttpClient and redirects
 
 ~~~java
 import java.net.URI;
@@ -828,13 +828,13 @@ public class RedirectInspectionDemo {
 }
 ~~~
 
-Đây là code minh họa cho một **HTTP request thực tế** nếu chạy trong môi trường có mạng. URL **example.com** không được giả định sẽ redirect ở path **/docs**. Cấu hình **Redirect.NEVER** giúp quan sát response 3xx và Location nếu có, thay vì tự động đi theo; không nên khẳng định sẽ nhận status cụ thể từ endpoint minh họa.
+This code illustrates an **actual HTTP request** if executed in a networked environment. The URL **example.com** is not assumed to redirect at path **/docs**. Configuring **Redirect.NEVER** lets you observe any 3xx response and Location rather than following automatically; do not assert a specific status from the illustrative endpoint.
 
-Nếu mục tiêu là kiểm tra **trailing slash**, hãy thử **/docs** và **/docs/** trong **API của chính bạn**, đồng thời quan sát request URI, response status và Location.
+If your goal is to test **trailing slash** behavior, test **/docs** and **/docs/** against **your own API**, inspecting request URI, response status, and Location.
 
-## 13. Trình duyệt JavaScript: URL object có thể canonicalize biểu diễn
+## 13. Browser JavaScript: URL object may canonicalize representation
 
-Ví dụ sử dụng WHATWG URL API:
+Example using the WHATWG URL API:
 
 ~~~javascript
 const url = new URL("HTTPS://EXAMPLE.COM:443/a/../Docs?Sort=ASC");
@@ -852,9 +852,9 @@ console.log(url.search);
 // ?Sort=ASC
 ~~~
 
-URL parser của browser có thể lower-case scheme/host, bỏ default port và xử lý dot segments. Nhưng path **/Docs** và query **Sort=ASC** vẫn giữ ý nghĩa chữ hoa của chúng, không tự trở thành **/docs?sort=asc**.
+The browser's URL parser lowercases scheme/host, strips the default port, and processes dot segments. However, path **/Docs** and query **Sort=ASC** retain their casing and do not automatically become **/docs?sort=asc**.
 
-### Không để serialization làm hỏng chữ ký
+### Do not let serialization break signatures
 
 ~~~javascript
 const url = new URL("https://example.com/search?b=2&a=1");
@@ -864,13 +864,13 @@ console.log(url.search);
 // ?a=1&b=2
 ~~~
 
-Thao tác sắp xếp có thể hữu ích khi API quy định canonical query rõ ràng. Nhưng **không được mặc định** việc sort giữ nguyên nghĩa và chữ ký của mọi API. URLSearchParams còn có thể serialize dấu cách và những ký tự khác theo quy tắc form encoding, tạo raw query mới.
+Sorting can be useful when an API explicitly specifies a canonical query. However, **never assume** sorting preserves semantics and signatures for every API. URLSearchParams may also serialize spaces and other characters using form-encoding rules, producing a new raw query.
 
-Nếu bạn đang tạo URL đã ký, hãy tuân theo chính xác quy tắc canonicalization của dịch vụ **trước khi ký và trước khi gửi**, không thay encoder hoặc sort sau đó.
+If you are building signed URLs, follow the service's exact canonicalization rules **before signing and before sending**, without switching encoders or sorting afterward.
 
-## 14. Cache, redirect và canonicalization có thể ảnh hưởng nhau
+## 14. Caching, redirects, and canonicalization can interact
 
-HTTP cache thường dùng **method và target URI** làm phần cốt lõi của khóa tra cứu, cùng các điều kiện khác như **Vary** để chọn biến thể.
+HTTP caches usually use **method and target URI** as the core of the lookup key, alongside other conditions like **Vary** for variant selection.
 
 ~~~text
 GET /books
@@ -879,48 +879,48 @@ GET /Books
 GET /books?page=2
 ~~~
 
-Không có cơ sở tổng quát để gộp bốn target URI trên thành một cache entry. Backend có thể xem một số dạng tương đương, nhưng cache hoặc CDN cần **quy tắc chuẩn hóa phù hợp đúng với ngữ nghĩa backend**.
+There is no general basis for collapsing these four target URIs into a single cache entry. A backend might treat some forms as equivalent, yet the cache or CDN needs **normalization rules aligned accurately with backend semantics**.
 
-### 14.1. Redirect có thể được cache theo điều kiện HTTP
+### 14.1. Redirects can be cached under HTTP conditions
 
-Một response 301/308 có thể được cache theo các quy tắc HTTP phù hợp. Khi thay đổi chiến lược canonical path (ví dụ đổi **/docs → /docs/**), những redirect đã được cache có thể ảnh hưởng đến quá trình kiểm thử hoặc triển khai.
+A 301/308 response can be cached under applicable HTTP rules. When changing a canonical path strategy (e.g., switching **/docs → /docs/**), previously cached redirects can affect testing or rollout.
 
-Vì vậy, ngoài kiểm tra HTTP 200 cuối cùng, hãy quan sát **chuỗi redirect** và header **Cache-Control** của từng response, nhất là khi đổi canonical scheme/host/slash.
+Therefore, beyond checking the final HTTP 200, inspect the **redirect chain** and each response's **Cache-Control** header, especially when changing canonical scheme/host/slash rules.
 
-### 14.2. Cache và backend cần đồng thuận về chữ hoa
+### 14.2. Cache and backend must agree on casing
 
-Ví dụ backend thực sự phân biệt:
+Suppose a backend genuinely distinguishes:
 
 ~~~text
-/Products/ABC   -> tài nguyên A
-/products/abc   -> tài nguyên B
+/Products/ABC   -> resource A
+/products/abc   -> resource B
 ~~~
 
-Nếu CDN lower-case path làm cache key trong khi origin còn phân biệt, cache có thể trả response của tài nguyên không đúng. Ngược lại, khi backend cố tình xem path case-insensitive, việc không chuẩn hóa có thể tạo cache entry trùng công dụng.
+If a CDN lowercases paths for cache keys while the origin distinguishes them, the cache can return the wrong resource's response. Conversely, when a backend intentionally treats paths case-insensitively, failing to normalize can produce duplicate cache entries.
 
-**Sự tương thích giữa normalization của cache và semantics của origin mới là yếu tố quyết định**, không phải quy tắc “càng lowercase càng tốt”.
+**Compatibility between cache normalization and origin semantics is what matters**, not a rule like “the more lowercase, the better.”
 
-### 14.3. URL và Content-Location không đồng nhất với redirect
+### 14.3. URL and Content-Location are not identical to redirect
 
-HTTP **Location** trong response 3xx chỉ URI reference dùng cho chuyển hướng. **Content-Location**, nếu có, mô tả URI liên hệ đến representation theo ngữ nghĩa HTTP; không mặc định là lệnh client phải điều hướng đến nó.
+HTTP **Location** in a 3xx response indicates the URI reference used for redirection. **Content-Location**, if present, describes a URI associated with the representation per HTTP semantics; it is not by default an instruction for the client to navigate there.
 
-Tương tự, **canonical link** trong HTML là metadata, không có tác dụng giống một response 301/308.
+Similarly, a **canonical link** in HTML is metadata and does not behave like a 301/308 response.
 
-### 14.4. Cẩn thận với URL ký sẵn
+### 14.4. Be careful with pre-signed URLs
 
-Các dịch vụ có URL mang chữ ký hoặc canonical request có thể phụ thuộc:
+Services using signed URLs or canonical requests may depend on:
 
-- Scheme/host theo cách xây canonical target.
-- Raw path, dấu slash cuối và percent-encoding.
-- Số lần xuất hiện/thứ tự query parameters.
-- Cách xử lý default port, query rỗng hoặc fragment.
-- Các header được đưa vào chữ ký.
+- Scheme/host per how the canonical target is built.
+- Raw path, trailing slash, and percent-encoding.
+- Multiplicity and ordering of query parameters.
+- Handling of default ports, empty queries, or fragments.
+- Headers included in the signature.
 
-Không nên tự normalize URI **sau khi ký**, vì server có thể xác minh trên biểu diễn khác. Quy tắc chuẩn hóa phải đến từ tài liệu dịch vụ và được áp dụng nhất quán ở tất cả các thành phần.
+Do not normalize a URI **after signing**, as the server may verify against a different representation. Normalization rules must come from service documentation and be applied consistently across all components.
 
-## 15. Bảo mật: normalizer khác nhau có thể tạo lỗ hổng
+## 15. Security: differing normalizers can create vulnerabilities
 
-Một hệ thống thực tế thường có chuỗi:
+A real-world system often has a chain:
 
 ~~~text
 Client
@@ -935,87 +935,87 @@ API gateway
 Router / Framework
   |
   v
-Ứng dụng / File server
+Application / File server
 ~~~
 
-Nếu mỗi tầng dùng một cách chuẩn hóa path khác nhau, cùng raw URL có thể được hiểu là hai tài nguyên khác nhau.
+If each layer uses a different path normalization strategy, the same raw URL can be interpreted as two different resources.
 
-### 15.1. Rủi ro khi kiểm tra quyền trên path chưa canonicalize
+### 15.1. Risk when checking permissions on uncanonicalized paths
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Raw path:             /public/../admin
-Sau dot-segments:     /admin
+After dot-segments:   /admin
 ~~~
 
-Trong trường hợp thực tế, chính sách truy cập phải được áp dụng trên **đường dẫn đích mà ứng dụng cuối thực sự xử lý**, không chỉ trên tiền tố **/public/** trong raw path. Một kiểm tra kiểu “raw string startsWith('/public/')” không đủ để đảm bảo request luôn đi tới vùng tài nguyên public.
+In practice, access policy must be enforced on the **destination path that the final application actually handles**, not just on the **/public/** prefix in the raw path. A check like “raw string startsWith('/public/')” is not enough to guarantee requests always stay in the public resource area.
 
-Tương tự, encoded slash và encoded dot segments có thể bị decode ở nhiều lớp với thứ tự khác nhau. Cần xác định rõ normalization, routing và authorization liên quan nhau ra sao.
+Likewise, encoded slashes and encoded dot segments may be decoded across multiple layers in different orders. Clearly define how normalization, routing, and authorization relate.
 
-### 15.2. Case-insensitive gateway vs case-sensitive backend
+### 15.2. Case-insensitive gateway vs. case-sensitive backend
 
-Giả sử gateway chặn route **/admin** nhưng backend có luật ánh xạ path case-insensitive. Nếu một lớp kiểm tra chữ hoa khác lớp xử lý thật, chính sách bảo mật có thể không còn bảo vệ đúng tài nguyên.
+Suppose a gateway blocks the route **/admin** while the backend has case-insensitive path mapping rules. If one layer checks letter case differently from the actual handler, the security policy may fail to protect the intended resource.
 
-Đây là lý do cần **thống nhất luật route/canonicalization ở chỗ kiểm tra quyền và chỗ xử lý request**. Không dùng lowercase như một phép sửa tạm mà chưa xem xét cả chuỗi.
+This is why **route/canonicalization rules must be aligned where permissions are checked and where requests are handled**. Do not use lowercasing as a quick fix without analyzing the full chain.
 
-### 15.3. Encoded slash và double decoding
+### 15.3. Encoded slash and double decoding
 
 ~~~text
 Raw:             /files/a%2Fb
-Sau decode:      /files/a/b
+After decode:    /files/a/b
 
 Raw:             /files/a%252Fb
-Sau decode 1:    /files/a%2Fb
-Sau decode 2:    /files/a/b
+After decode 1:  /files/a%2Fb
+After decode 2:  /files/a/b
 ~~~
 
-Nếu gateway kiểm tra raw path còn framework decode sâu hơn, các tầng có thể không đồng ý về ranh giới segment. **Không decode cho đến khi hết %**; mỗi lớp dữ liệu phải được giải mã đúng một lần ở ranh giới đã xác định.
+If a gateway inspects the raw path while the framework decodes deeper, layers can disagree on segment boundaries. **Do not decode until no % signs remain**; each data layer must be decoded exactly once at its defined boundary.
 
-### 15.4. URL do người dùng cung cấp: tránh so sánh chuỗi đơn giản
+### 15.4. User-supplied URLs: avoid naive string matching
 
-Một backend nhận URL rồi tải tài nguyên cần kiểm tra scheme, authority, host, port, IP đích và redirect theo chính sách. Chỉ kiểm tra raw string có chứa một hostname đáng tin là không đủ.
+A backend that accepts a URL and fetches a resource must check scheme, authority, host, port, destination IP, and redirects against policy. Checking only whether the raw string contains a trusted hostname is not enough.
 
-Ví dụ URI có thể chứa userinfo:
+For example, a URI can contain userinfo:
 
 ~~~text
 https://trusted.example@other.example/path
 ~~~
 
-Hostname đích là **other.example**, không phải **trusted.example**. Cần parse và normalize theo quy tắc phù hợp trước khi đưa ra quyết định tin cậy, đồng thời ngăn redirect sang endpoint ngoài chính sách.
+The target hostname is **other.example**, not **trusted.example**. Parse and normalize according to appropriate rules before making trust decisions, and block redirects to out-of-policy endpoints.
 
-### 15.5. URL cũng có thể mang thông tin bí mật
+### 15.5. URLs can also carry secret information
 
-Percent-encoding không che giấu token. Path và query đều có thể xuất hiện trong log, lịch sử browser hoặc telemetry. Đổi chữ hoa, dấu slash hoặc percent-encoding không phải biện pháp bảo mật cho dữ liệu nhạy cảm. Hãy dùng HTTPS và cơ chế xác thực được thiết kế đúng, kèm chính sách log phù hợp.
+Percent-encoding does not conceal tokens. Both paths and queries can appear in logs, browser history, or telemetry. Changing letter case, slashes, or percent-encoding is not a security measure for sensitive data. Use HTTPS and properly designed authentication with appropriate logging policies.
 
-**Kết luận bảo mật:** Các lớp reverse proxy, gateway, cache, router và authorization cần cùng một cách hiểu **đích request đã parse/normalized**. Khác biệt giữa chúng là rủi ro lớn hơn việc URL trông không đồng nhất.
+**Security takeaway:** Reverse proxy, gateway, cache, router, and authorization layers must share the same understanding of the **parsed/normalized request target**. Disagreement between them is a greater risk than URLs looking slightly non-uniform.
 
-## 16. Quy trình debug một URL có vẻ “giống nhau” nhưng trả kết quả khác
+## 16. Workflow for debugging a URL that looks “the same” yet behaves differently
 
-Khi gặp response **404**, vòng redirect, sai bộ lọc hoặc lỗi chữ ký, đừng vội thêm slash hay lowercase toàn URL. Hãy phân tích có hệ thống.
+When facing **404** responses, redirect loops, wrong filters, or signature errors, do not rush to add a slash or lowercase the whole URL. Analyze systematically.
 
-### Bước 1 — Ghi rõ URL gốc và URI cuối cùng client gửi
+### Step 1 — Record the original URL and the final URI sent by the client
 
 ~~~text
-Người dùng nhập: HTTPS://API.EXAMPLE.COM:443/Docs/?Page=2
-URI sau parse:   https://api.example.com/Docs/?Page=2
+User entered:    HTTPS://API.EXAMPLE.COM:443/Docs/?Page=2
+Parsed URI:      https://api.example.com/Docs/?Page=2
 ~~~
 
-Sự khác biệt giữa chuỗi hiển thị và chuỗi serialize có thể là kết quả của URL parser. Kiểm tra rõ path **/Docs/** và query **Page=2** có giữ đúng case và slash cuối không.
+Differences between display strings and serialized strings may come from the URL parser. Explicitly check whether path **/Docs/** and query **Page=2** preserved their casing and trailing slash.
 
-### Bước 2 — Tách các thành phần, không biến đổi tất cả cùng lúc
+### Step 2 — Inspect components separately without changing everything at once
 
-Đối chiếu lần lượt:
+Compare in order:
 
-1. **Scheme:** http hay https? Viết hoa hay viết thường?
-2. **Authority:** hostname, userinfo nếu có, port tường minh, effective port.
-3. **Raw path:** dấu slash cuối, slash liên tiếp, chữ hoa, dot segments, percent-encoding.
-4. **Raw query:** tên tham số, thứ tự, duplicate keys, bare/empty, percent escapes.
-5. **Fragment:** không tham gia HTTP request target, nhưng có thể ảnh hưởng logic client.
+1. **Scheme:** http or https? Uppercase or lowercase?
+2. **Authority:** hostname, userinfo if any, explicit port, effective port.
+3. **Raw path:** trailing slash, consecutive slashes, letter case, dot segments, percent-encoding.
+4. **Raw query:** parameter names, ordering, duplicate keys, bare/empty, percent escapes.
+5. **Fragment:** does not participate in HTTP request target, yet can affect client logic.
 
-### Bước 3 — Kiểm tra request target thực tế
+### Step 3 — Inspect the actual request target
 
-Sử dụng log HTTP đã được làm sạch dữ liệu nhạy cảm hoặc chế độ verbose của công cụ:
+Use HTTP logs scrubbed of sensitive data or verbose tool output:
 
 ~~~bash
 curl -v 'https://example.com/docs'
@@ -1023,174 +1023,174 @@ curl -v 'https://example.com/docs/'
 curl -v 'https://example.com/Docs'
 ~~~
 
-Công cụ sẽ hiển thị thông tin kết nối và một số thông tin HTTP. Kết quả từ **example.com** không đại diện cho API của bạn; muốn xác định routing thực, phải chạy trên hệ thống có quyền kiểm tra.
+The tool shows connection details and some HTTP details. Output from **example.com** does not represent your API; to verify real routing, test against a system you are authorized to inspect.
 
-**Không dùng ping hoặc DNS lookup để chứng minh hai URL path trả cùng response.** DNS phân giải hostname thành địa chỉ, không phân tích path hoặc query của HTTP request.
+**Do not use ping or DNS lookups to prove two URL paths return the same response.** DNS resolves hostnames to addresses; it does not inspect HTTP request paths or queries.
 
-### Bước 4 — Kiểm tra redirect từng bước
+### Step 4 — Check redirects step by step
 
 ~~~bash
 curl -I 'https://example.com/docs'
 curl -L -v 'https://example.com/docs'
 ~~~
 
-**-I** yêu cầu lấy headers bằng HEAD theo cách curl hoạt động; điều đó có thể khác response của GET nếu server xử lý HEAD và GET khác nhau. **-L** cho phép curl theo redirect theo chính sách của công cụ. Khi kiểm tra API có method không phải GET, hãy hiểu rõ cách client xử lý 301/302/303/307/308.
+**-I** requests headers via HEAD per curl's behavior; that can differ from GET responses if the server handles HEAD and GET differently. **-L** tells curl to follow redirects per the tool's policy. When testing APIs with non-GET methods, understand how the client handles 301/302/303/307/308.
 
-Quan sát status và header **Location** tại từng bước. Phân biệt redirect **/docs → /docs/** với xử lý nội dung trực tiếp tại **/docs**.
+Observe status and **Location** header at each hop. Distinguish a redirect **/docs → /docs/** from direct content handling at **/docs**.
 
-### Bước 5 — Kiểm tra server/router và các tầng trung gian
+### Step 5 — Check server/router and intermediary layers
 
-Các câu hỏi nên đặt:
+Questions to ask:
 
-- Reverse proxy có tự normalize **//**, encoded slash, dot segments hoặc path case không?
-- Framework có **strict trailing slash** hoặc tự redirect theo quy ước của router không?
-- Route **/v1/Books/{id}** có tồn tại và khác **/v1/books/{id}** không?
-- Có static file server, SPA fallback hoặc rewrite path nào can thiệp không?
-- Authorization kiểm tra URI ở dạng nào so với route thực sự được handler xử lý?
-- Cache key có phân biệt case/slash/query đúng theo backend không?
+- Does the reverse proxy automatically normalize **//**, encoded slashes, dot segments, or path case?
+- Does the framework enforce **strict trailing slash** or auto-redirect per router conventions?
+- Does route **/v1/Books/{id}** exist and differ from **/v1/books/{id}**?
+- Is a static file server, SPA fallback, or path rewrite rule intervening?
+- In what form does authorization inspect the URI compared to the actual route handled?
+- Does the cache key distinguish case/slash/query consistently with the backend?
 
-Nếu cùng URL gây khác kết quả giữa các môi trường, cần so sánh **cấu hình từng tầng**, không chỉ source code handler.
+If the same URL behaves differently across environments, compare **configuration at every layer**, not just handler source code.
 
-### Bước 6 — Kiểm tra response và chính sách dữ liệu
+### Step 6 — Check response and data policies
 
-| Quan sát | Điều cần kiểm tra |
+| Observation | What to inspect |
 |---|---|
-| **301/308** kèm Location | Canonical redirect, policy method và cache |
-| **302/307** kèm Location | Redirect tạm thời, path/query mới |
-| **200 OK** nhưng body khác | Route, query, representation, negotiation, quyền |
-| **404 Not Found** chỉ khi thay case/slash | Router, static host, identifier hoặc canonicalization |
-| **403 Forbidden** chỉ ở một dạng viết | Kiểm tra quyền và normalization giữa gateway/backend |
-| API ký request báo lỗi | Raw path/query đã bị canonicalize sai hoặc sau bước ký |
-| Cache/CDN trả nội dung không phù hợp | Cache key, Vary, URL normalization, invalidation |
+| **301/308** with Location | Canonical redirect, method policy, and caching |
+| **302/307** with Location | Temporary redirect, new path/query |
+| **200 OK** with different body | Route, query, representation, negotiation, permissions |
+| **404 Not Found** only when case/slash changes | Router, static host, identifier, or canonicalization |
+| **403 Forbidden** only on one spelling | Authorization check and normalization mismatch between gateway/backend |
+| Signed-request API errors | Raw path/query canonicalized wrongly or after signing |
+| Cache/CDN serves wrong content | Cache key, Vary, URL normalization, invalidation |
 
-Trình tự trên giúp định vị lỗi là do **tạo URL**, **phân giải URI**, **HTTP redirect**, **server routing**, **HTTP cache** hay **logic ứng dụng**, thay vì sửa URL bằng thao tác chuỗi không có căn cứ.
+This sequence locates whether the bug stems from **URL construction**, **URI resolution**, **HTTP redirect**, **server routing**, **HTTP cache**, or **application logic**, instead of patching URLs with ungrounded string edits.
 
-## 17. Bài tập tự kiểm tra có đáp án
+## 17. Self-check exercises with answers
 
-### Bài 1 — Scheme và host
+### Exercise 1 — Scheme and host
 
-Hai URL:
+Do these two URLs:
 
 ~~~text
 HTTPS://API.EXAMPLE.COM/books
 https://api.example.com/books
 ~~~
 
-có cùng scheme và hostname theo quy tắc HTTP(S) không?
+have the same scheme and hostname under HTTP(S) rules?
 
-**Đáp án:** **Có.** Scheme và tên DNS hostname không phân biệt chữ hoa/chữ thường. Phần path trong ví dụ giống nhau.
+**Answer:** **Yes.** Scheme and DNS hostnames are case-insensitive. The path portion in this example matches.
 
-### Bài 2 — Case của path
+### Exercise 2 — Path casing
 
-So sánh:
+Compare:
 
 ~~~text
 https://example.com/Books/42
 https://example.com/books/42
 ~~~
 
-Có thể khẳng định chúng luôn trả cùng tài nguyên không?
+Can we be certain they always return the same resource?
 
-**Đáp án:** **Không.** Path có thể phân biệt chữ hoa/chữ thường; ứng dụng tự quyết định có hỗ trợ alias hoặc redirect giữa hai path hay không.
+**Answer:** **No.** Paths can be case-sensitive; the application decides whether to support aliases or redirect between the two paths.
 
-### Bài 3 — Case của query
+### Exercise 3 — Query casing
 
-**?Sort=ASC** và **?sort=asc** có mặc định tương đương không?
+Are **?Sort=ASC** and **?sort=asc** equivalent by default?
 
-**Đáp án:** **Không.** Cả tên key lẫn value đều có thể được ứng dụng xử lý theo cách phân biệt chữ hoa/chữ thường.
+**Answer:** **No.** Both key names and values may be handled case-sensitively by the application.
 
-### Bài 4 — Default port
+### Exercise 4 — Default port
 
-**https://example.com:443/a** và **https://example.com/a** có effective port khác nhau không?
+Do **https://example.com:443/a** and **https://example.com/a** have different effective ports?
 
-**Đáp án:** **Không.** Cả hai sử dụng effective port **443** theo HTTPS. Bỏ **:443** là phép chuẩn hóa có cơ sở khi so sánh HTTP(S) URI phù hợp.
+**Answer:** **No.** Both use effective port **443** under HTTPS. Dropping **:443** is a valid normalization when comparing HTTP(S) URIs appropriately.
 
-### Bài 5 — Non-default port
+### Exercise 5 — Non-default port
 
-**https://example.com:8443/a** có mặc nhiên tương đương với **https://example.com/a** không?
+Is **https://example.com:8443/a** equivalent by default to **https://example.com/a**?
 
-**Đáp án:** **Không.** Effective port lần lượt là 8443 và 443. Có thể là hai service hoặc hai origin khác nhau.
+**Answer:** **No.** Their effective ports are 8443 and 443 respectively. They can be two different services or two different origins.
 
-### Bài 6 — HTTP so với HTTPS
+### Exercise 6 — HTTP vs. HTTPS
 
-Nếu **http://example.com/a** redirect sang **https://example.com/a**, hai URL có cùng origin không?
+If **http://example.com/a** redirects to **https://example.com/a**, do the two URLs share the same origin?
 
-**Đáp án:** **Không.** Chúng khác scheme và effective port; redirect là hành vi của server/client, không làm hai origin trở thành một.
+**Answer:** **No.** They differ in scheme and effective port; redirection is server/client behavior and does not merge two origins into one.
 
-### Bài 7 — Dấu slash cuối
+### Exercise 7 — Trailing slash
 
-**/docs** và **/docs/** có bắt buộc phải trả cùng status/body không?
+Must **/docs** and **/docs/** return the same status and body?
 
-**Đáp án:** **Không.** Server có thể có hai route, redirect một dạng sang dạng kia, chấp nhận cả hai hoặc trả 404 cho một dạng.
+**Answer:** **No.** A server may have two routes, redirect one form to the other, accept both, or return 404 for one form.
 
-### Bài 8 — Relative reference theo base
+### Exercise 8 — Relative reference against base
 
-Với reference **next.html**, hãy resolve theo:
+Resolve reference **next.html** against:
 
 ~~~text
 A. https://example.com/guide
 B. https://example.com/guide/
 ~~~
 
-**Đáp án:** A → **https://example.com/next.html**; B → **https://example.com/guide/next.html**. Dấu slash cuối làm thay đổi thư mục base.
+**Answer:** A → **https://example.com/next.html**; B → **https://example.com/guide/next.html**. The trailing slash changes the base directory.
 
-### Bài 9 — Path rỗng và root
+### Exercise 9 — Empty path and root
 
-Với HTTP(S), **https://example.com** và **https://example.com/** có thể gửi GET origin-form với request target path nào?
+For HTTP(S), which origin-form GET request target path can **https://example.com** and **https://example.com/** both send?
 
-**Đáp án:** Thông thường đều gửi path **/**. Nhưng chuỗi URI ban đầu khác nhau và không thể suy rằng các thành phần khác của URL cũng được phép bỏ slash tùy ý.
+**Answer:** Typically both send path **/**. Yet the original URI strings differ, and you cannot generalize this to freely strip slashes on other URL parts.
 
-### Bài 10 — Nhiều slash
+### Exercise 10 — Multiple slashes
 
-**/api//books** và **/api/books** luôn có cùng route không?
+Do **/api//books** and **/api/books** always hit the same route?
 
-**Đáp án:** **Không.** Chuỗi path khác nhau; proxy/framework có thể gộp hoặc giữ nguyên slash theo cấu hình riêng.
+**Answer:** **No.** The path strings differ; proxies/frameworks may collapse or preserve slashes according to their own configuration.
 
-### Bài 11 — Percent hex
+### Exercise 11 — Percent hex
 
-**%2f** và **%2F** có biểu diễn cùng byte không? Từ đó có thể tự thay **%2F** bằng dấu slash thô không?
+Do **%2f** and **%2F** represent the same byte? From that, can **%2F** be replaced freely with a raw slash?
 
-**Đáp án:** **Cùng byte**, nhưng **không được tự thay bằng dấu /** vì slash thô có thể đổi ranh giới path segments và ngữ nghĩa định tuyến.
+**Answer:** **Same byte**, yet **you must not replace it with a raw /** because a raw slash can change path segment boundaries and routing semantics.
 
-### Bài 12 — Unreserved normalization
+### Exercise 12 — Unreserved normalization
 
-Chuẩn hóa **/%7Ealice** thành **/~alice** có cơ sở trong RFC 3986 không?
+Does normalizing **/%7Ealice** to **/~alice** have a basis in RFC 3986?
 
-**Đáp án:** **Có**, vì **~** là unreserved. Tuy nhiên hệ thống ký request cần tuân theo chính sách canonicalization của dịch vụ, không thay đổi raw URI sau khi ký.
+**Answer:** **Yes**, because **~** is unreserved. However, request-signing systems must follow the service's canonicalization policy and never alter the raw URI after signing.
 
-### Bài 13 — Chữ A và a trong path
+### Exercise 13 — Uppercase A and lowercase a in path
 
-**/%41pi** có thể được chuẩn hóa thành **/Api**. Có thể tiếp tục thành **/api** chỉ nhờ quy tắc unreserved không?
+**/%41pi** can be normalized to **/Api**. Can it continue to **/api** solely by the unreserved rule?
 
-**Đáp án:** **Không.** Percent escape **%41** biểu diễn chữ **A**, không phải chữ thường **a**.
+**Answer:** **No.** Percent escape **%41** represents uppercase **A**, not lowercase **a**.
 
-### Bài 14 — Dot segments
+### Exercise 14 — Dot segments
 
-Sau khi xử lý dot segments theo cú pháp URI, path **/a/./b/../c** thành gì?
+After processing dot segments per URI syntax, what does path **/a/./b/../c** become?
 
-**Đáp án:** **/a/c**. Thành phần **.** và **b/..** được loại bỏ theo thuật toán URI.
+**Answer:** **/a/c**. Segments **.** and **b/..** are removed per the URI algorithm.
 
-### Bài 15 — Dấu slash trong encoded path
+### Exercise 15 — Slashes in encoded paths
 
-Có thể chắc chắn **/files/a%2Fb** và **/files/a/b** được mọi server định tuyến giống nhau không?
+Can you be certain **/files/a%2Fb** and **/files/a/b** are routed identically by every server?
 
-**Đáp án:** **Không.** Raw path khác nhau; một số tầng giữ, decode hoặc từ chối encoded slash. Phải kiểm tra quy tắc của proxy/router và ứng dụng.
+**Answer:** **No.** The raw paths differ; some layers preserve, decode, or reject encoded slashes. Check proxy/router and application rules.
 
-### Bài 16 — Query order
+### Exercise 16 — Query order
 
-**?tag=a&tag=b** và **?tag=b&tag=a** có bắt buộc tương đương không?
+Must **?tag=a&tag=b** and **?tag=b&tag=a** always be equivalent?
 
-**Đáp án:** **Không.** Thứ tự có thể có ý nghĩa với ứng dụng, parser, cache key hoặc chữ ký.
+**Answer:** **No.** Order can matter to the application, parser, cache key, or signature.
 
-### Bài 17 — Fragment
+### Exercise 17 — Fragment
 
-Hai URL **https://example.com/docs#one** và **https://example.com/docs#two** có gửi fragment trong request target HTTP thông thường không?
+Do **https://example.com/docs#one** and **https://example.com/docs#two** send the fragment in a standard HTTP request target?
 
-**Đáp án:** **Không.** Fragment được client xử lý; request target của GET tới tài nguyên chính có thể đều là **/docs**.
+**Answer:** **No.** Fragments are handled by the client; the GET request target for the primary resource may be **/docs** in both cases.
 
-### Bài 18 — Redirect và slash
+### Exercise 18 — Redirect and slash
 
-Server trả:
+Server returns:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -1198,19 +1198,19 @@ Location: /docs/
 Content-Length: 0
 ~~~
 
-Mã 308 có ý nghĩa gì khi client theo redirect?
+What does status 308 mean when a client follows the redirect?
 
-**Đáp án:** **308** biểu thị redirect lâu dài và yêu cầu giữ method khi client theo chuyển hướng, thay vì tự đổi POST thành GET như một số hành vi lịch sử của 301/302.
+**Answer:** **308** indicates a permanent redirect and requires preserving the method when following the redirect, rather than switching POST to GET like some historical 301/302 behavior.
 
-### Bài 19 — Canonical link
+### Exercise 19 — Canonical link
 
-Một HTML document chứa **rel="canonical"** trỏ tới **/docs/**. Điều đó có tự tạo HTTP 308 không?
+An HTML document contains **rel="canonical"** pointing to **/docs/**. Does that automatically generate an HTTP 308?
 
-**Đáp án:** **Không.** Canonical link là metadata; HTTP redirect phải được thể hiện bằng response với status và Location hoặc logic điều hướng khác.
+**Answer:** **No.** A canonical link is metadata; an HTTP redirect must be expressed by a response with status and Location or other navigation logic.
 
-### Bài 20 — Java URI.normalize
+### Exercise 20 — Java URI.normalize
 
-Đoạn code Java:
+Java snippet:
 
 ~~~java
 URI uri = URI.create(
@@ -1219,89 +1219,86 @@ URI uri = URI.create(
 System.out.println(uri.normalize());
 ~~~
 
-Kết quả path là gì? Nó có lowercase toàn URL không?
+What is the resulting path? Does it lowercase the whole URL?
 
-**Đáp án:** Path trở thành **/a/c**. **URI.normalize()** không phải công cụ lowercase toàn URL; nó không làm query/path tùy ý mất chữ hoa.
+**Answer:** The path becomes **/a/c**. **URI.normalize()** is not a whole-URL lowercaser; it does not strip uppercase from arbitrary queries or paths.
 
-### Bài 21 — Quy tắc cache
+### Exercise 21 — Cache rules
 
-Một CDN tự lower-case path của cache key, nhưng origin phân biệt **/Products/ABC** và **/products/abc**. Có an toàn không?
+A CDN automatically lowercases paths in cache keys, while the origin distinguishes **/Products/ABC** from **/products/abc**. Is this safe?
 
-**Đáp án:** **Không nhất thiết.** Cache có thể gộp hai target mà origin coi là hai tài nguyên. Cần thống nhất normalization của cache với semantics của origin.
+**Answer:** **Not necessarily.** The cache may merge two targets that the origin treats as two resources. Cache normalization must align with origin semantics.
 
-### Bài 22 — Rủi ro của prefix check
+### Exercise 22 — Risk of prefix checks
 
-Một middleware chỉ kiểm tra raw path bắt đầu bằng **/public/**. Vì sao điều đó chưa đủ nếu tầng khác sau đó resolve **..**?
+A middleware only checks that the raw path starts with **/public/**. Why is that insufficient if another layer later resolves **..**?
 
-**Đáp án:** Raw path **/public/../admin** có prefix **/public/** nhưng chuẩn hóa dot segments dẫn đến **/admin**. Kiểm tra quyền phải thực hiện trên đích mà ứng dụng cuối thực sự xử lý.
+**Answer:** Raw path **/public/../admin** has prefix **/public/** yet dot-segment normalization leads to **/admin**. Permission checks must run on the actual destination handled by the final application.
 
-### Bài 23 — URI có port nhưng vẫn cùng hostname
+### Exercise 23 — URIs with ports on the same hostname
 
-**https://api.example.com:443/books** và **https://api.example.com:8443/books** có cùng origin không?
+Do **https://api.example.com:443/books** and **https://api.example.com:8443/books** share the same origin?
 
-**Đáp án:** **Không.** Effective port khác nhau: 443 so với 8443.
+**Answer:** **No.** Effective ports differ: 443 versus 8443.
 
-### Bài 24 — So sánh sau normalize
+### Exercise 24 — Comparing after normalization
 
-Một API chấp nhận cả **/books** và **/books/**, trả cùng JSON. Có thể từ đó kết luận mọi API đều cho phép tự xóa slash cuối không?
+An API accepts both **/books** and **/books/**, returning the same JSON. Can you conclude from this that every API allows freely stripping trailing slashes?
 
-**Đáp án:** **Không.** Đây là lựa chọn của API cụ thể. Với API khác, slash cuối có thể ảnh hưởng route, redirect, relative resolution và chữ ký.
+**Answer:** **No.** That is a choice of one specific API. On another API, trailing slashes can affect routing, redirects, relative resolution, and signatures.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Chuẩn hóa URL** không phải thao tác “xóa hết khác biệt nhìn thấy”. Cần phân biệt rõ **những quy tắc chung của cú pháp URI** và **những quy ước do HTTP(S), browser hoặc ứng dụng quyết định**.
+**URL normalization** is not “erasing all visible differences.” You must clearly separate **general URI syntax rules** from **conventions decided by HTTP(S), browsers, or applications**.
 
-| Có cơ sở chuẩn hóa chung/trong ngữ cảnh thích hợp | Không được tự giả định tương đương |
+| Grounded in general/appropriate context normalization | Must not assume equivalent automatically |
 |---|---|
-| Lowercase **scheme** | Lowercase **toàn path/query** |
-| Lowercase **DNS hostname** theo quy tắc phù hợp | Xóa **www.** hoặc đổi hostname sang IP |
-| Đồng nhất chữ hex **%2f/%2F** | Decode **%2F** thành slash thô trong path |
-| Decode percent escapes của **unreserved** khi thích hợp | Decode tất cả reserved characters |
-| Loại dot segments theo thuật toán URI | Gộp tất cả slash liên tiếp |
-| Bỏ cổng HTTP(S) mặc định khi phù hợp | Bỏ non-default port |
-| Chuẩn hóa path rỗng/root theo quy tắc HTTP(S) thích hợp | Tự bỏ/thêm slash cuối ở mọi path |
+| Lowercase **scheme** | Lowercase **entire path/query** |
+| Lowercase **DNS hostname** per appropriate rules | Strip **www.** or swap hostname for IP |
+| Unify hex case **%2f/%2F** | Decode **%2F** to raw slash in path |
+| Decode percent escapes of **unreserved** when appropriate | Decode all reserved characters |
+| Remove dot segments per URI algorithm | Collapse all consecutive slashes |
+| Strip default HTTP(S) port when appropriate | Drop non-default ports |
+| Normalize empty/root path per appropriate HTTP(S) rules | Add/strip trailing slashes on every path |
 
-Một sơ đồ ghi nhớ:
+A diagram to remember:
 
 ~~~text
-URL người dùng / URI reference
+User URL / URI reference
             |
             v
-Parse thành scheme, authority, path, query, fragment
+Parse into scheme, authority, path, query, fragment
             |
             v
-Áp dụng đúng quy tắc normalization của lớp liên quan
+Apply normalization rules of the relevant layer
             |
             v
-Xác định target URI HTTP (không chứa fragment)
+Determine HTTP target URI (excluding fragment)
             |
             v
-Kết nối -> TLS nếu HTTPS -> Gửi method/target/headers/body
+Connect -> TLS if HTTPS -> Send method/target/headers/body
             |
             v
 Server/gateway route -> Response status/headers/body
                          |
-                         +-> Có thể redirect bằng Location
-                         +-> Có thể cache theo HTTP semantics
+                         +-> May redirect via Location
+                         +-> May cache per HTTP semantics
 ~~~
 
-**Ba nguyên tắc thực hành:**
+**Three practical rules:**
 
-1. **Giữ nguyên những phần có thể mang ý nghĩa tài nguyên:** case của path, slash cuối, raw query, thứ tự/giá trị tham số, reserved percent escapes. Chỉ đổi khi có quy tắc cụ thể và đã kiểm chứng.
-2. **Không đánh đồng URL canonical, same-origin và cùng HTTP response:** hostname, scheme, port, path, query và hành vi server đều có phạm vi so sánh khác nhau.
-3. **Thống nhất normalization xuyên suốt client → proxy → cache → router → authorization:** sự khác biệt giữa các tầng có thể gây 404, vòng redirect, cache sai, chữ ký không khớp hoặc rủi ro bảo mật.
+1. **Preserve parts that may carry resource meaning:** path casing, trailing slashes, raw queries, parameter order/values, reserved percent escapes. Modify only when an explicit, verified rule permits it.
+2. **Do not equate canonical URL, same-origin, and identical HTTP response:** hostname, scheme, port, path, query, and server behavior each have distinct comparison scopes.
+3. **Align normalization across client → proxy → cache → router → authorization:** discrepancies between layers can cause 404s, redirect loops, bad cache hits, signature mismatches, or security flaws.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): cú pháp URI, relative reference, dot-segment removal, phép so sánh và normalization.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): target URI, authority, method, status và redirect.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target và Host.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers và trường :path.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache key, response selection và Vary.
-- [WHATWG URL Standard](https://url.spec.whatwg.org/): URL parsing/serialization và các phép chuẩn hóa trong browser.
-- [MDN — URL API](https://developer.mozilla.org/en-US/docs/Web/API/URL): thao tác URL bằng JavaScript.
+- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI syntax, relative references, dot-segment removal, comparison, and normalization.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): target URI, authority, method, status, and redirect.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target and Host.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers and the `:path` field.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache key, response selection, and Vary.
+- [WHATWG URL Standard](https://url.spec.whatwg.org/): URL parsing/serialization and browser normalizations.
+- [MDN — URL API](https://developer.mozilla.org/en-US/docs/Web/API/URL): manipulating URLs in JavaScript.
 - [Java SE API — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): normalize, resolve, equals, raw components.
-- [Java SE API — HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): cấu hình HTTP client và redirect.
-
-
-
+- [Java SE API — HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client configuration and redirects.

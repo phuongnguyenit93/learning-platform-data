@@ -1,34 +1,34 @@
-# Transition cục bộ và global-transitions
+# Local Transitions and `global-transitions`
 
-*Chương: Event và transition · Module: SPRING_WEB_FLOW*
+*Chapter: Events and Transitions · Module: SPRING_WEB_FLOW*
 
-Trong Spring Web Flow, event cho biết điều gì vừa xảy ra, còn transition xác định flow sẽ chuyển sang state nào để phản hồi event đó. Một hành trình nhiều bước thường có các event riêng cho từng màn hình, chẳng hạn **continue**, **back** hoặc **confirm**. Đồng thời, có những event mang ý nghĩa chung ở nhiều bước, chẳng hạn **cancel**. Spring Web Flow cho phép khai báo transition ngay trong state hoặc gom transition dùng chung vào phần **global-transitions** của flow.
+In Spring Web Flow, an event signals what just happened, while a transition determines which state the flow moves to in response to that event. A multi-step journey typically has screen-specific events such as **continue**, **back**, or **confirm**. At the same time, some events carry a shared meaning across many steps, such as **cancel**. Spring Web Flow lets you declare transitions inside individual states or group shared transitions into the flow's **global-transitions** section.
 
-Module SPRING_WEB_FLOW tập trung mô hình hóa hành trình web bằng state, event, transition và subflow, kết hợp form binding, validation, scope, phiên làm việc, Spring MVC, kiểm thử và phục hồi khi luồng gặp lỗi. Bài học này giúp bạn quyết định transition nào nên gắn với một state cụ thể, transition nào nên dùng chung cho cả flow, cách Spring Web Flow chọn transition khi các phạm vi cùng có thể xử lý một event và cách kiểm thử các nhánh đó.
+The SPRING_WEB_FLOW module focuses on modeling web journeys using states, events, transitions, and subflows—combining form binding, validation, scopes, sessions, Spring MVC, testing, and recovery when a flow encounters errors. This lesson helps you decide which transitions belong on a specific state, which should be shared across the flow, how Spring Web Flow chooses a transition when multiple scopes can handle an event, and how to test those branches.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích phạm vi của transition cục bộ và transition toàn cục.
-- Khai báo transition bên trong state và trong global-transitions.
-- Mô tả cách xử lý khi một event khớp cả transition cục bộ lẫn toàn cục.
-- Thiết kế event dùng chung như hủy quy trình mà vẫn giữ được hành vi riêng của từng state.
-- Tránh lạm dụng global transition làm cho quy trình khó hiểu hoặc bỏ qua bước nghiệp vụ cần thiết.
-- Kiểm thử đường đi cục bộ, đường đi toàn cục, trường hợp ghi đè và event không được hỗ trợ.
+- Explain the scope of local transitions and global transitions.
+- Declare transitions inside states and inside `global-transitions`.
+- Describe what happens when an event matches both a local transition and a global transition.
+- Design shared events such as cancelling a workflow while preserving state-specific behavior.
+- Avoid overusing global transitions in ways that make workflows obscure or skip required business steps.
+- Test local paths, global paths, overrides, and unsupported events.
 
-## 1. Event và transition trong một flow
+## 1. Events and Transitions in a Flow
 
-Flow definition mô tả các state mà một hành trình có thể đi qua. Khi flow đang ở một state, nó nhận event và tìm transition phù hợp. Transition thường xác định hai thông tin: event cần khớp qua thuộc tính on và state đích qua thuộc tính to.
+A flow definition describes the states a journey can pass through. When the flow is in a state, it receives an event and searches for a matching transition. A transition usually specifies two things: the event to match via the `on` attribute and the destination state via the `to` attribute.
 
-Ví dụ, một quy trình đặt hàng có thể có các state:
+For example, an ordering workflow might have these states:
 
-1. cart: người dùng xem giỏ hàng.
-2. shipping: người dùng nhập địa chỉ giao hàng.
-3. review: người dùng kiểm tra lại đơn hàng.
-4. completed: đơn hàng đã được xác nhận.
+1. `cart`: the user reviews the shopping cart.
+2. `shipping`: the user enters a shipping address.
+3. `review`: the user double-checks the order.
+4. `completed`: the order has been confirmed.
 
-Ở state cart, event continue đưa flow tới shipping. Ở state shipping, cùng event continue đưa flow tới review. Event back tại shipping quay về cart; event confirm tại review bắt đầu thao tác lưu đơn hàng.
+In the `cart` state, the `continue` event moves the flow to `shipping`. In `shipping`, the same `continue` event moves the flow to `review`. The `back` event in `shipping` returns to `cart`; the `confirm` event in `review` begins saving the order.
 
-Sơ đồ sau minh họa những chuyển tiếp riêng của từng state và một đường hủy có thể dùng chung:
+The following diagram illustrates state-specific transitions alongside a potentially shared cancellation path:
 
 ~~~mermaid
 flowchart TD
@@ -36,20 +36,20 @@ flowchart TD
     B -->|continue| C[review]
     B -->|back| A
     C -->|confirm| D[completed]
-    C -->|cancel cục bộ| E[confirmCancel]
-    A -. cancel toàn cục .-> F[cancelled]
-    B -. cancel toàn cục .-> F
+    C -->|local cancel| E[confirmCancel]
+    A -. global cancel .-> F[cancelled]
+    B -. global cancel .-> F
     E -->|confirm| F
     E -->|keep| C
 ~~~
 
-Event không tự quyết định state đích. Ý nghĩa của event phụ thuộc vào transition có thể được chọn tại state hiện tại. Vì thế, continue có thể dẫn tới các bước khác nhau ở các state khác nhau mà không cần tạo nhiều tên event như continueFromCart và continueFromShipping.
+An event does not choose the target state on its own. The meaning of an event depends on the transitions selectable in the current state. Consequently, `continue` can lead to different steps from different states without inventing multiple event names like `continueFromCart` and `continueFromShipping`.
 
-## 2. Transition cục bộ
+## 2. Local Transitions
 
-Transition cục bộ (local transition) được khai báo bên trong định nghĩa của một state. Nó chỉ có hiệu lực khi flow đang ở state chứa transition đó. Đây là lựa chọn mặc định cho các bước điều hướng thuộc riêng một màn hình hoặc một phần của quy trình.
+A local transition is declared inside the definition of a single state. It is active only while the flow is in the state containing that transition. This is the default choice for navigation steps belonging to a specific screen or part of a workflow.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <view-state id="cart" view="checkout/cart">
@@ -66,16 +66,16 @@ Ví dụ:
 </view-state>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- continue tại cart chỉ có nghĩa là đi tới shipping.
-- continue tại shipping có nghĩa là đi tới review.
-- back chỉ được khai báo tại shipping, vì vậy đây là hành động thuộc bước nhập địa chỉ.
-- confirm chỉ có hiệu lực tại review, nơi người dùng đã có đủ thông tin để xác nhận.
+- `continue` in `cart` means only going to `shipping`.
+- `continue` in `shipping` means going to `review`.
+- `back` is declared only in `shipping`, so it is an action specific to the address-entry step.
+- `confirm` is valid only in `review`, where the user has all information needed to confirm.
 
-Local transition làm cho hành vi của state được đọc ngay tại nơi state được khai báo. Khi xem một view-state, người đọc có thể biết màn hình đó nhận event nào và mỗi event dẫn tới đâu. Điều này đặc biệt hữu ích khi cùng một event name được tái sử dụng ở nhiều state nhưng có đích đến khác nhau.
+Local transitions make a state's behavior readable right where the state is declared. Looking at a `view-state`, a reader immediately sees which events that screen accepts and where each event leads. This is especially valuable when the same event name is reused across multiple states with different destinations.
 
-Transition cũng có thể chứa action cần chạy trong lúc chuyển state. Ví dụ, một thao tác tiếp tục có thể gọi validator hoặc service trước khi flow đi tiếp:
+A transition can also contain actions to execute during the state change. For example, a continue action might call a validator or service before the flow proceeds:
 
 ~~~xml
 <view-state id="shipping" view="checkout/shipping">
@@ -85,23 +85,23 @@ Transition cũng có thể chứa action cần chạy trong lúc chuyển state.
 </view-state>
 ~~~
 
-Action trong transition cần có trách nhiệm rõ ràng. Nếu thao tác có thể thất bại, hãy xác định cách lỗi được đưa về flow và view. Không nên đưa cả quy tắc nghiệp vụ dài vào biểu thức XML; hãy chuyển phần tính toán, kiểm tra dữ liệu hoặc truy cập hệ thống sang Spring bean.
+Actions inside a transition must have clear responsibilities. If the operation can fail, define how errors are surfaced back to the flow and view. Avoid stuffing long business rules into XML expressions; move calculations, data checks, or system calls into Spring beans.
 
-Local transition phù hợp khi:
+Local transitions fit when:
 
-- Event chỉ hợp lệ tại một state hoặc một nhóm state cụ thể.
-- Đích đến phụ thuộc vào dữ liệu hay bước hiện tại.
-- Người dùng có thể quay lại một bước liền trước.
-- Mỗi state có quy tắc xác nhận hoặc kiểm tra dữ liệu khác nhau.
-- Nhóm phát triển cần nhìn thấy toàn bộ hành vi điều hướng của state ngay tại chỗ.
+- An event is valid only in one state or a specific subset of states.
+- The destination depends on the current step or data.
+- The user can return to the immediately preceding step.
+- Each state has different validation or data-checking rules.
+- The team wants to see all navigation behavior of a state in one place.
 
-Nếu một event chỉ có ý nghĩa ở một bước, đừng đưa nó lên phạm vi toàn flow. Ví dụ, confirmPayment chỉ nên xuất hiện ở state xác nhận thanh toán, không nên là global transition vì các state khác không có ngữ cảnh để thực hiện hành động đó.
+If an event makes sense at only one step, do not promote it to flow-wide scope. For instance, `confirmPayment` should appear only in the payment confirmation state—never as a global transition, because other states lack the context to perform that action.
 
-## 3. Global transitions
+## 3. Global Transitions
 
-Global transition là transition được khai báo ở cấp flow, bên trong phần tử global-transitions. Nó có thể được sử dụng từ nhiều state trong cùng flow definition. Cách này phù hợp với những event có ý nghĩa xuyên suốt hành trình, chẳng hạn yêu cầu hủy quy trình.
+A global transition is declared at the flow level inside the `global-transitions` element. It can be used from multiple states within the same flow definition. This suits events whose meaning spans the journey, such as a request to cancel the workflow.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -143,95 +143,95 @@ Ví dụ:
 </flow>
 ~~~
 
-Global transition cancel cung cấp một đường hủy mặc định cho các state trong flow. Tại cart và shipping, không có local transition cho event cancel, nên global transition xử lý event đó và đưa flow tới cancelled. Tại review, flow có local transition cancel tới confirmCancel; hành vi riêng của bước review được giữ lại. Khi người dùng xác nhận hủy ở màn hình này bằng event confirm, local transition đưa flow tới cancelled.
+The global `cancel` transition supplies a default cancellation route across the flow's states. In `cart` and `shipping`, there is no local transition for `cancel`, so the global transition handles it and sends the flow to `cancelled`. In `review`, the flow has a local `cancel` transition to `confirmCancel`; the review step's custom behavior is preserved. When the user confirms cancellation on that screen via `confirm`, the local transition routes the flow to `cancelled`.
 
-global-transitions không phải là một flow độc lập và cũng không phải cấu hình áp dụng cho toàn bộ ứng dụng. Nó thuộc về một flow definition cụ thể. Nếu ứng dụng có nhiều flow, mỗi flow cần khai báo các global transition mà chính nó hỗ trợ.
+`global-transitions` is neither an independent flow nor an application-wide setting. It belongs to a specific flow definition. If an application has multiple flows, each flow must declare the global transitions it supports.
 
-Global transition phù hợp với:
+Global transitions fit:
 
-- Hủy hành trình từ nhiều bước.
-- Một lối thoát chung khi người dùng chủ động rời khỏi quy trình.
-- Một event điều hướng chung đã được định nghĩa rõ ràng cho mọi state liên quan.
-- Một hành vi phục hồi có thể thực hiện an toàn ở nhiều vị trí trong flow.
+- Cancelling a journey from multiple steps.
+- A shared exit when the user deliberately leaves the workflow.
+- A common navigation event clearly defined for every relevant state.
+- A recovery action that can safely execute from many points in the flow.
 
-Hãy cân nhắc kỹ trước khi đưa event vào phạm vi toàn cục. Việc khai báo một event toàn cục không tự tạo nút giao diện, không tự đặt bộ đếm thời gian và không tự phát event. View, thành phần tích hợp hoặc mã ứng dụng vẫn phải gửi event tới flow. Global transition chỉ quy định flow phản ứng ra sao khi event đó được nhận.
+Think carefully before making an event global. Declaring a global event does not automatically render UI buttons, set up timers, or fire events on its own. Views, integration layers, or application code still have to send the event to the flow. A global transition only defines how the flow reacts when that event is received.
 
-## 4. Cách Spring Web Flow chọn transition
+## 4. How Spring Web Flow Chooses a Transition
 
-Khi flow đang ở một state và nhận event, Spring Web Flow tìm transition phù hợp trong ngữ cảnh state hiện tại. Transition cục bộ được ưu tiên. Nếu state hiện tại không có local transition khớp event, flow mới sử dụng global transition tương ứng nếu có.
+When a flow is in a state and receives an event, Spring Web Flow searches for a matching transition in the context of the current state. Local transitions take precedence. If the current state has no local transition matching the event, the flow falls back to a matching global transition if one exists.
 
-Có thể diễn đạt quy tắc này như sau:
+This rule can be illustrated as follows:
 
 ~~~text
-Flow đang ở state S và nhận event E
+Flow is in state S and receives event E
              |
              v
-   Có local transition cho E?
+   Is there a local transition for E?
         /           \
-      Có             Không
-      |                |
-      v                v
- Chạy local       Có global transition
- transition          cho E?
+      Yes            No
+      |               |
+      v               v
+ Run local       Is there a global transition
+ transition         for E?
                     /    \
-                  Có      Không
-                  |          |
-                  v          v
-             Chạy global   Không có
-             transition    transition phù hợp
+                  Yes     No
+                  |        |
+                  v        v
+             Run global   No matching
+             transition   transition
 ~~~
 
-Quy tắc ưu tiên này cho phép flow định nghĩa một hành vi mặc định nhưng vẫn tùy biến tại các state cần xử lý đặc biệt. Trong ví dụ checkout, global cancel đưa người dùng rời khỏi quy trình; riêng review có local cancel để yêu cầu xác nhận trước.
+This precedence rule lets a flow define default behavior while still customizing states that need special handling. In the checkout example, global `cancel` exits the workflow; `review` alone defines a local `cancel` to ask for confirmation first.
 
-Nếu local transition và global transition cùng khai báo event cancel, local transition của state hiện tại được chọn. Do đó, khi thêm local transition mới, hãy kiểm tra xem nó có chủ ý thay đổi hành vi mặc định hay không. Một thay đổi nhỏ trong state có thể khiến event vốn đi theo đường toàn cục chuyển sang đường cục bộ.
+If both a local transition and a global transition declare `cancel`, the current state's local transition wins. Therefore, whenever you add a new local transition, verify whether it intentionally overrides default behavior. A small change in a state can divert an event from the global path onto a local path.
 
-Nếu không có transition cục bộ hoặc toàn cục phù hợp, flow không có quy tắc để chuyển state theo event đó. Tùy điểm phát event và cách tích hợp, request có thể bị từ chối hoặc execution có thể phát sinh lỗi không có transition phù hợp. Không nên dựa vào hành vi mặc định này để điều khiển nghiệp vụ; hãy chỉ gửi các event mà state hiện tại được thiết kế để nhận và ghi log đủ thông tin khi có event ngoài dự kiến.
+If neither a local nor a global transition matches, the flow has no rule to transition on that event. Depending on the event source and integration setup, the request may be rejected or the execution may raise a no-matching-transition error. Never rely on this default behavior for business control flow; only send events the current state is designed to accept and log enough details when unexpected events occur.
 
-## 5. Gửi event từ view
+## 5. Firing Events from Views
 
-View của Spring Web Flow gửi event tới flow execution đang hoạt động. Với JSP, một nút submit có thể sử dụng tên tham số theo quy ước _eventId_:
+Spring Web Flow views send events to the active flow execution. In JSP, a submit button can use a parameter name following the `_eventId_` convention:
 
 ~~~jsp
 <form method="post">
-    <button type="submit" name="_eventId_continue">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_continue">Next</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ~~~
 
-Nút Tiếp tục phát event continue; nút Hủy phát event cancel. Cùng một nút Hủy có thể xuất hiện ở nhiều view của cùng flow. Khi event tới flow, state hiện tại quyết định local transition nào có thể xử lý; nếu không có local transition phù hợp, global transition có thể được dùng.
+The Next button fires `continue`; the Cancel button fires `cancel`. The same Cancel button can appear across many views of the same flow. When the event arrives at the flow, the current state determines which local transition can handle it; if none matches, a global transition may be used.
 
-Tên event trong view phải khớp với giá trị on trong flow definition. Ví dụ cancel và cancelOrder là hai event khác nhau. Nếu nút gửi cancelOrder nhưng flow chỉ khai báo on="cancel", transition đó sẽ không được chọn.
+Event names in views must match the `on` values in the flow definition. For example, `cancel` and `cancelOrder` are two different events. If the button sends `cancelOrder` while the flow only declares `on="cancel"`, that transition will not be selected.
 
-Với HTML, Thymeleaf hoặc JavaScript, cách tạo request có thể khác nhau tùy cách tích hợp. Dù dùng công nghệ view nào, cần bảo đảm request tiếp tục đúng flow execution, gửi đúng event và tuân theo cơ chế bảo vệ request của ứng dụng. Không tự ghép URL hoặc execution key theo cách bỏ qua cơ chế quản lý flow của Spring Web Flow.
+With HTML, Thymeleaf, or JavaScript, how requests are built varies by integration. Regardless of view technology, ensure the request resumes the right flow execution, sends the right event, and follows the application's request-protection mechanisms. Never assemble URLs or execution keys manually in ways that bypass Spring Web Flow's flow management.
 
-## 6. Thiết kế event toàn cục mà không phá vỡ quy tắc nghiệp vụ
+## 6. Designing Global Events Without Breaking Business Rules
 
-Global transition giúp giảm lặp lại XML, nhưng việc dùng chung event cũng tạo ra một hợp đồng: mọi state có thể nhận event đó phải có hành vi hợp lệ. Trước khi đưa event thành global, hãy xem xét các câu hỏi sau:
+Global transitions reduce XML repetition, yet sharing an event creates a contract: every state capable of receiving that event must behave validly. Before making an event global, ask these questions:
 
-1. Event có thực sự mang cùng ý nghĩa ở mọi state cần hỗ trợ không?
-2. Có state nào cần hỏi xác nhận, lưu nháp hoặc hoàn tác trước khi rời đi không?
-3. Có thao tác nào phải hoàn tất trước khi chuyển tới state đích không?
-4. Event có thể xảy ra trong khi một thao tác đang chạy hoặc dữ liệu chưa được khởi tạo không?
-5. Khi người dùng gửi event lặp lại, hành vi có an toàn và nhất quán không?
+1. Does the event genuinely carry the same meaning in every supported state?
+2. Does any state need to ask for confirmation, save a draft, or roll back before leaving?
+3. Must any operation finish before transitioning to the target state?
+4. Could the event arrive while an operation is running or before data has been initialized?
+5. When a user sends the event repeatedly, is the behavior safe and consistent?
 
-Ví dụ, event cancel có thể hủy quy trình nhập thông tin ở cart và shipping. Nhưng tại review, người dùng đã dành thời gian xem lại đơn hàng; sản phẩm có thể yêu cầu một màn hình xác nhận. Khi đó local transition tại review ghi đè hành vi toàn cục để mở confirmCancel.
+For example, `cancel` can cancel data entry in `cart` and `shipping`. Yet at `review`, the user has spent time reviewing the order; product requirements may demand a confirmation screen. In that case, a local transition in `review` overrides the global behavior to open `confirmCancel`.
 
-Không nên dùng một global transition để bỏ qua bước giải phóng tài nguyên hoặc hoàn tác thay đổi. Nếu quy trình đã giữ chỗ, tạo bản ghi tạm hoặc mở transaction, việc hủy cần gọi service chịu trách nhiệm xử lý các tác động đó. Hãy xác định rõ điểm chạy cleanup, bảo đảm thao tác có thể được gọi an toàn khi flow kết thúc theo các nhánh khác nhau và tránh giải phóng tài nguyên đã được xác nhận thành công.
+Never use a global transition to bypass resource cleanup or rollback steps. If the workflow has already reserved inventory, created a temporary record, or opened a transaction, cancelling must invoke the service responsible for undoing those effects. Establish a clear cleanup point, ensure it can be called safely regardless of which branch ended the flow, and avoid releasing resources that were already successfully committed.
 
-Một số quy tắc tổ chức event:
+Guidelines for organizing events:
 
-- Dùng event cụ thể, dễ hiểu như cancel, back, continue, confirm.
-- Dành global transition cho hành vi thực sự dùng chung, không dùng chỉ để giảm vài dòng XML.
-- Giữ các event nghiệp vụ như approvePayment, submitAddress ở local transition của state có đủ ngữ cảnh.
-- Tránh để nhiều global transition cùng cạnh tranh xử lý một event.
-- Khi local transition ghi đè global transition, ghi chú lý do ngay trong flow hoặc tài liệu thiết kế.
-- Đặt tên state đích thể hiện rõ kết quả, ví dụ cancelled, completed hoặc recovery.
+- Use specific, self-explanatory event names such as `cancel`, `back`, `continue`, and `confirm`.
+- Reserve global transitions for genuinely shared behavior, not just to trim a few lines of XML.
+- Keep business events such as `approvePayment` and `submitAddress` as local transitions on states that have full context.
+- Avoid having multiple global transitions compete to handle the same event.
+- Whenever a local transition overrides a global transition, document the reason right in the flow or design docs.
+- Name target states clearly to reflect outcomes, such as `cancelled`, `completed`, or `recovery`.
 
-## 7. Global transitions và subflow
+## 7. Global Transitions and Subflows
 
-Mỗi flow definition có phạm vi global transition riêng. Khi flow cha khởi chạy subflow, subflow chạy theo định nghĩa và state của chính nó. Vì vậy, không nên giả định global transition của flow cha sẽ thay thế quy tắc xử lý event bên trong flow con.
+Each flow definition has its own global-transition scope. When a parent flow launches a subflow, the subflow runs according to its own definition and states. Therefore, never assume the parent flow's global transitions will replace event-handling rules inside the child flow.
 
-Ví dụ, flow checkout gọi subflow địa chỉ:
+For example, the checkout flow invokes an address subflow:
 
 ~~~xml
 <subflow-state id="collectAddress" subflow="address">
@@ -241,84 +241,84 @@ Ví dụ, flow checkout gọi subflow địa chỉ:
 </subflow-state>
 ~~~
 
-Flow address cần định nghĩa cách xử lý các event của riêng nó, bao gồm event hủy nếu subflow hỗ trợ. Khi subflow kết thúc và trả event cancelled, flow cha đang ở collectAddress mới xử lý event kết thúc đó bằng transition cục bộ tương ứng. Đây là hợp đồng giữa hai flow: tên subflow, input, event kết thúc và output cần được thống nhất.
+The `address` flow must define how to handle its own events, including cancellation if the subflow supports it. Only when the subflow ends and returns the `cancelled` outcome event does the parent flow, sitting at `collectAddress`, handle that end event via its corresponding local transition. This is the contract between the two flows: subflow name, inputs, end events, and outputs must agree.
 
-Nếu cùng một ý nghĩa hủy được hỗ trợ ở cả flow cha và flow con, hãy khai báo và kiểm thử hành vi tại từng flow. Việc lặp lại một tên event không làm hai flow tự động chia sẻ transition hoặc scope.
+If the same cancellation semantics are supported in both parent and child flows, declare and test the behavior in each flow. Repeating an event name does not cause two flows to automatically share transitions or scopes.
 
-## 8. Transition toàn cục và phục hồi lỗi
+## 8. Global Transitions and Error Recovery
 
-Một event hủy do người dùng gửi và một exception do service ném ra là hai tình huống khác nhau. Global transition cho event chỉ được chạy khi flow nhận event tương ứng. Nó không tự bắt mọi exception và cũng không thay thế cơ chế xử lý lỗi của Spring hoặc của ứng dụng.
+A user-sent cancel event and a service-thrown exception are two distinct scenarios. A global transition for an event runs only when the flow receives that corresponding event. It does not automatically catch all exceptions, nor does it replace Spring's or the application's error-handling mechanisms.
 
-Khi service trong transition phát sinh lỗi, cần xác định lỗi thuộc loại nào:
+When a service inside a transition raises an error, classify the failure:
 
-- Dữ liệu người dùng không hợp lệ: đưa thông báo về view phù hợp và cho phép sửa dữ liệu.
-- Điều kiện nghiệp vụ không còn đúng, ví dụ hết hàng: giữ flow ở bước có thể giải thích tình trạng và cho phép chọn phương án khác.
-- Lỗi hệ thống tạm thời: ghi log, bảo toàn dữ liệu cần thiết và đưa người dùng tới nhánh thử lại hoặc thông báo phù hợp.
-- Flow execution hết hạn hoặc không còn tồn tại: xử lý như một tình huống khôi phục phiên, không giả định global transition của execution cũ vẫn có thể chạy.
+- Invalid user input: surface messages back to the appropriate view and allow editing data.
+- Business precondition no longer met (e.g., out of stock): keep the flow at a step that can explain the situation and offer alternatives.
+- Transient system error: log it, preserve needed data, and route the user to a retry branch or an appropriate notice.
+- Expired or non-existent flow execution: handle as a session-recovery scenario rather than assuming global transitions from an old execution can still run.
 
-Nếu phiên bản Spring Web Flow và cách cấu hình của dự án hỗ trợ transition theo exception, có thể dùng cơ chế đó để định tuyến một nhóm exception đã xác định tới state lỗi. Cần khai báo rõ loại exception, phạm vi bắt lỗi và hành động khôi phục. Không nên bắt mọi exception rồi chuyển thẳng tới một end state thành công hoặc bỏ qua lỗi ghi dữ liệu.
+If your Spring Web Flow version and project setup support exception-based transitions, you can use them to route a defined set of exceptions to an error state. Clearly declare the exception type, catch scope, and recovery action. Never catch all exceptions and jump straight to a successful end state or silently ignore data-write failures.
 
-Một flow có thể có global transition cho event cancel và một cơ chế riêng để xử lý lỗi. Tách hai ý nghĩa này giúp người đọc hiểu rõ người dùng chủ động hủy khác với hệ thống không thể tiếp tục.
+A flow can have a global transition for the `cancel` event alongside a separate error-handling mechanism. Separating these two concerns makes it obvious to readers how an intentional user cancellation differs from a system inability to proceed.
 
-## 9. Kiểm thử local và global transition
+## 9. Testing Local and Global Transitions
 
-Kiểm thử transition nên xác minh state trước khi gửi event, event được gửi và state sau khi flow xử lý. Với Spring Web Flow, có thể dùng bộ hỗ trợ kiểm thử flow để khởi chạy execution, đặt event trong external context và tiếp tục flow. API cụ thể cần khớp phiên bản thư viện mà dự án sử dụng.
+Transition tests should verify the state before sending the event, the event sent, and the state after the flow handles it. In Spring Web Flow, you can use flow test support to start an execution, set an event on the external context, and resume the flow. Exact APIs should match the library version used by your project.
 
-Bảng dưới đây là ma trận kiểm thử tối thiểu cho ví dụ checkout:
+The table below shows a minimum test matrix for the checkout example:
 
-| State hiện tại | Event | Transition được kỳ vọng | State đích |
+| Current State | Event | Expected Transition | Target State |
 |---|---|---|---|
-| cart | continue | Local | shipping |
-| cart | cancel | Global | cancelled |
-| shipping | back | Local | cart |
-| shipping | continue | Local | review |
-| shipping | cancel | Global | cancelled |
-| review | confirm | Local | saveOrder, sau đó completed |
-| review | cancel | Local ghi đè global | confirmCancel |
-| confirmCancel | keep | Local | review |
-| confirmCancel | confirm | Local | cancelled |
+| `cart` | `continue` | Local | `shipping` |
+| `cart` | `cancel` | Global | `cancelled` |
+| `shipping` | `back` | Local | `cart` |
+| `shipping` | `continue` | Local | `review` |
+| `shipping` | `cancel` | Global | `cancelled` |
+| `review` | `confirm` | Local | `saveOrder`, then `completed` |
+| `review` | `cancel` | Local overriding global | `confirmCancel` |
+| `confirmCancel` | `keep` | Local | `review` |
+| `confirmCancel` | `confirm` | Local | `cancelled` |
 
-Ngoài đường đi thành công, cần kiểm tra các trường hợp:
+Beyond the happy path, verify these cases:
 
-- Một event chỉ được khai báo cục bộ không thể vô tình được dùng ở state khác.
-- Global transition hoạt động ở các state không có local transition cùng event.
-- Local transition được ưu tiên khi cùng event có cả local và global transition.
-- Khi không có transition phù hợp, ứng dụng ghi nhận được event và state liên quan để chẩn đoán.
-- Action nằm trong transition được gọi đúng số lần và lỗi của action được xử lý theo thiết kế.
-- Hủy ở từng state không bỏ sót thao tác hoàn tác hoặc giải phóng tài nguyên cần thiết.
-- Subflow xử lý event của nó và flow cha xử lý đúng event kết thúc được trả về.
+- An event declared only locally cannot accidentally be triggered from another state.
+- Global transitions work in states that do not declare a local transition for the same event.
+- Local transitions take precedence when both local and global transitions exist for the same event.
+- When no matching transition exists, the application captures the relevant event and state for diagnostics.
+- Actions inside a transition run the expected number of times, and action failures are handled as designed.
+- Cancelling from each state does not skip required rollbacks or resource releases.
+- Subflows handle their own events, and the parent flow handles the returned end events accurately.
 
-Không chỉ kiểm tra state cuối cùng. Nếu transition có side effect, hãy xác minh dữ liệu được lưu hoặc hoàn tác đúng, service không bị gọi lặp ngoài ý muốn và flow không để lại bản ghi tạm không còn được tham chiếu.
+Do not check only the final state. If a transition has side effects, verify that data is saved or rolled back properly, services are not invoked redundantly, and the flow leaves no orphaned temporary records behind.
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Vấn đề | Hậu quả | Cách khắc phục |
+| Issue | Consequence | Fix |
 |---|---|---|
-| Đưa mọi event thành global | State có thể nhận event không phù hợp với nghiệp vụ | Chỉ dùng global cho hành vi thực sự dùng chung |
-| Lặp cùng transition ở nhiều state | XML dài và các nhánh dễ lệch nhau khi sửa | Cân nhắc chuyển hành vi chung lên global-transitions |
-| Không biết local ghi đè global | Thay đổi state làm đổi hành vi mà người sửa không nhận ra | Kiểm tra event trùng tên và ghi chú chủ đích ghi đè |
-| Dùng tên event chung chung cho nghiệp vụ khác nhau | Khó hiểu event có ý nghĩa gì tại từng bước | Chọn tên event theo hành động nghiệp vụ cụ thể |
-| Cho rằng global transition tự phát event | Flow chờ mãi vì không có thành phần gửi event | Kiểm tra view, request hoặc thành phần phát event |
-| Dùng cancel để xử lý mọi exception | Lỗi hệ thống bị che khuất hoặc dữ liệu không được phục hồi đúng | Phân biệt event người dùng với exception và thiết kế nhánh lỗi riêng |
-| Không kiểm thử state hiện tại | Test có thể đi qua nhánh khác với nhánh dự kiến | Xác minh state trước và sau mỗi event |
-| Bỏ qua event của subflow | Flow cha và con có hợp đồng không nhất quán | Kiểm thử riêng flow con và transition nhận event kết thúc ở flow cha |
+| Making every event global | States can receive events unsuitable for their business context | Use global transitions only for truly shared behavior |
+| Repeating identical transitions in many states | Verbose XML and branches diverge over edits | Consider moving shared behavior into `global-transitions` |
+| Unaware that local overrides global | State edits silently alter behavior unnoticed | Check for colliding event names and document intentional overrides |
+| Using generic event names for different business actions | Hard to tell what an event means at each step | Name events after specific business actions |
+| Assuming global transitions fire events automatically | Flow hangs because nothing ever sends the event | Check views, requests, or event-emitting components |
+| Using `cancel` to handle all exceptions | System errors are masked or data is improperly recovered | Separate user events from exceptions and design dedicated error branches |
+| Not asserting current state | Tests may traverse a different branch than intended | Assert state before and after every event |
+| Ignoring subflow events | Parent and child flows have inconsistent contracts | Test child flows independently and end-event transitions in the parent |
 
-## 11. Quy trình quyết định phạm vi transition
+## 11. Process for Deciding Transition Scope
 
-Khi thêm một event mới, hãy làm theo trình tự:
+When adding a new event, follow this sequence:
 
-1. Xác định state nào có thể phát event và ý nghĩa của event ở mỗi state.
-2. Nếu event chỉ hợp lệ tại một state, khai báo local transition trong state đó.
-3. Nếu event có cùng ý nghĩa và cùng cách xử lý ở nhiều state, cân nhắc khai báo global transition.
-4. Kiểm tra xem có state nào cần hành vi đặc biệt; nếu có, khai báo local transition để xử lý riêng và xác nhận chủ đích ghi đè global.
-5. Kiểm tra action, validation, cleanup và các điều kiện nghiệp vụ trước khi flow đi tới state đích.
-6. Kiểm thử từng state có thể nhận event, bao gồm trường hợp local, global và không có transition phù hợp.
-7. Nếu event liên quan subflow, xác định rõ flow nào phát event và flow nào xử lý event kết thúc.
+1. Identify which states can trigger the event and what it means in each state.
+2. If the event is valid in only one state, declare a local transition inside that state.
+3. If the event has the same meaning and handling across many states, consider declaring a global transition.
+4. Check whether any state requires special handling; if so, declare a local transition for it and document the intentional override of global behavior.
+5. Check actions, validation, cleanup, and business preconditions before the flow moves to the target state.
+6. Test every state that might receive the event, including local, global, and unmatched cases.
+7. If the event involves a subflow, clearly determine which flow emits the event and which handles the end event.
 
-Khi review một flow definition, người đọc nên có thể trả lời được ba câu hỏi: event nào được nhận tại state hiện tại, transition nào sẽ được chọn, và điều kiện nào phải đúng trước khi sang state đích. Nếu câu trả lời phụ thuộc vào nhiều global transition khó tìm hoặc action ẩn trong controller, cần làm rõ lại cách tổ chức.
+When reviewing a flow definition, a reader should be able to answer three questions: which events are accepted in the current state, which transition will be chosen, and what conditions must hold before moving to the target state. If the answers depend on hard-to-find global transitions or actions hidden inside controllers, reorganize the flow for clarity.
 
-## Kết luận
+## Conclusion
 
-Transition cục bộ mô tả hành vi riêng của một state; global-transitions mô tả hành vi chung trong phạm vi một flow definition. Spring Web Flow ưu tiên transition cục bộ khi event khớp cả hai phạm vi, nhờ đó flow có thể định nghĩa một đường đi mặc định và vẫn cho phép state cụ thể ghi đè khi nghiệp vụ cần.
+Local transitions describe state-specific behavior; `global-transitions` describe shared behavior within a single flow definition. Spring Web Flow prioritizes local transitions whenever an event matches both scopes, enabling a flow to establish a default route while still allowing specific states to override it when business rules require.
 
-Hãy giữ local transition cho các bước phụ thuộc vào ngữ cảnh, dùng global transition cho event xuyên suốt có cùng ý nghĩa và kiểm thử rõ thứ tự ưu tiên. Khi kết hợp với service có trách nhiệm, quản lý scope phù hợp và xử lý lỗi riêng biệt, cách tổ chức này giúp hành trình nhiều bước dễ đọc, dễ kiểm thử và dễ phục hồi khi người dùng hoặc hệ thống cần rời khỏi luồng bình thường.
+Keep local transitions for context-dependent steps, use global transitions for cross-cutting events with consistent semantics, and thoroughly test precedence order. Combined with well-scoped services, proper scope management, and dedicated error handling, this organization keeps multi-step journeys readable, testable, and easy to recover when users or systems must leave the normal path.

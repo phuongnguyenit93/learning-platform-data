@@ -1,8 +1,8 @@
-# Thiết kế các bất biến nghiệp vụ có thể kiểm chứng tại ranh giới API
+# Designing Verifiable Business Invariants at API Boundaries
 
-## 1. “Request hợp lệ” chưa chắc tạo ra kết quả nghiệp vụ hợp lệ
+## 1. A “Valid Request” Does Not Guarantee a Valid Business Outcome
 
-Một ứng dụng gọi API để giữ chỗ ba sản phẩm:
+An application calls an API to reserve three items:
 
 ```http
 POST /v1/stock-reservations HTTP/1.1
@@ -18,141 +18,141 @@ Idempotency-Key: reserve-order-1042
 }
 ```
 
-Một request khác, từ đơn hàng khác, cũng xin giữ ba sản phẩm đó cùng lúc. Kho chỉ còn năm sản phẩm khả dụng. Cả hai payload đều đúng JSON Schema, `quantity=3` là số nguyên dương, token còn hiệu lực và đơn hàng đều có thật. Nhưng **không thể cho phép cả hai giữ chỗ** vì tổng số lượng được giữ sẽ vượt quá lượng có thể cung ứng.
+Another request, for a different order, requests three units of that same SKU simultaneously. Only five units remain available in stock. Both payloads satisfy JSON Schema, `quantity=3` is a positive integer, tokens are valid, and both orders are genuine. Yet **both reservations must not be allowed**, because total reserved quantity would exceed available supply.
 
-Một lỗi phổ biến:
+A common bug:
 
 ```text
-Request A: đọc available = 5
-Request B: đọc available = 5
-Request A: kiểm tra 5 >= 3 → cho phép
-Request B: kiểm tra 5 >= 3 → cho phép
-Request A: ghi reservation quantity = 3
-Request B: ghi reservation quantity = 3
-Kết quả: 6 sản phẩm được giữ trong khi chỉ có 5
+Request A: reads available = 5
+Request B: reads available = 5
+Request A: checks 5 >= 3 → allowed
+Request B: checks 5 >= 3 → allowed
+Request A: writes reservation quantity = 3
+Request B: writes reservation quantity = 3
+Result: 6 units reserved when only 5 exist
 ```
 
-Ở đây, **kiểm tra input đã thành công nhưng bất biến nghiệp vụ bị phá vỡ**. Vấn đề không nằm ở JSON, HTTP method hay một dòng `if` đơn lẻ; nó nằm ở việc hệ thống không bảo đảm điều kiện phải luôn đúng dưới các lịch thực thi đồng thời.
+Here, **input validation passed, yet a business invariant was violated**. The flaw is not in JSON, the HTTP method, or a single `if` check; it lies in failing to maintain the condition under concurrent execution schedules.
 
-Trong chương **Tính lũy đẳng, đồng thời và tính nhất quán** của module `INTEGRATION_API_FUNDAMENTALS`, bài này tập trung vào cách **thiết kế bất biến nghiệp vụ (*business invariants*) có thể phát biểu, thực thi và kiểm chứng tại ranh giới API**. Chúng ta sẽ liên hệ chúng với hợp đồng request-response, HTTP preconditions, idempotency, transaction, consistency, bảo mật, hiệu năng và các trường hợp lỗi tích hợp.
+Within the **Idempotency, Concurrency, and Consistency** chapter of the `INTEGRATION_API_FUNDAMENTALS` module, this lesson focuses on **designing business invariants that can be stated, enforced, and verified at API boundaries**. We connect them to request–response contracts, HTTP preconditions, idempotency, transactions, consistency, security, performance, and integration failure modes.
 
-**Thông điệp chính:** Bất biến không chỉ là một điều kiện được ghi trong tài liệu. Nó là **cam kết về trạng thái và hiệu ứng nghiệp vụ** mà hệ thống phải duy trì, kể cả khi hai caller gửi request cùng lúc, response bị mất, service khởi động lại hoặc sự kiện được giao lặp.
+**Core message:** An invariant is not merely a sentence in documentation. It is a **promise about business state and effects** that the system must uphold even when two callers hit simultaneously, responses drop, services restart, or events redeliver.
 
-## 2. Bất biến là gì? Phân biệt với validation và yêu cầu nghiệp vụ
+## 2. What Is an Invariant? Distinguishing from Validation and Business Rules
 
-**Bất biến nghiệp vụ** là một mệnh đề phải đúng đối với những trạng thái hoặc thời điểm được quy định trong mô hình nghiệp vụ. Ví dụ:
+A **business invariant** is a predicate that must remain true across specified states or milestones in the business model. Examples:
 
-- Không có hai đơn được chấp nhận cùng một mã đơn đối tác trong cùng phạm vi tenant.
-- Tổng số sản phẩm đã giữ không vượt quá mức có thể cấp phát theo mô hình tồn kho.
-- Một yêu cầu hoàn tiền không hoàn quá số tiền còn được phép hoàn.
-- Chuyển trạng thái chỉ được diễn ra theo cạnh được định nghĩa trong vòng đời đơn hàng.
-- Một business operation được retry không tạo thêm một khoản ghi nợ hay event nghiệp vụ tương đương ngoài ý định.
+- No two accepted orders share the same partner order code within a tenant scope.
+- Total reserved units never exceed allocatable stock under the inventory model.
+- A refund request never refunds more than the remaining refundable captured amount.
+- State transitions occur only along valid edges of the order lifecycle.
+- Retrying a business operation creates no extra debit or duplicate business event beyond intent.
 
-**Bất biến không giống một validation rule trên từng field.**
+**An invariant is not a per-field validation rule.**
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ | Điểm thực thi điển hình |
+| Concept | Question answered | Example | Typical enforcement point |
 | --- | --- | --- | --- |
-| **Syntactic validation** | Payload có parse được không? | JSON hợp lệ, `quantity` là integer. | HTTP parsing, schema validation. |
-| **Semantic input validation** | Giá trị có hợp lệ theo contract không? | `quantity` nằm trong khoảng 1–100. | Boundary/service validation. |
-| **Precondition** | Điều kiện để chấp nhận transition ở trạng thái hiện tại? | Đơn ở `confirmed`, version vẫn là 7. | Transaction hoặc conditional write. |
-| **Business invariant** | Điều gì **không được bị phá vỡ** bởi kết quả của những transitions được phép? | `reserved <= onHand`; tổng hoàn tiền không vượt tổng đã thu. | Mô hình dữ liệu, transaction và workflow. |
-| **Postcondition** | Nếu operation đã thành công, điều gì phải đúng sau đó? | Đã có chính xác một reservation active mang operation ID tương ứng. | Khi commit và khi phản hồi/đối soát. |
-| **Authorization policy** | Ai được phép thực hiện operation trên đối tượng nào? | Caller có quyền thao tác trong tenant và order cụ thể. | Resource server/transaction. |
-| **SLO/operational constraint** | Chất lượng vận hành nào được kỳ vọng? | P99 latency dưới ngưỡng đặt ra. | Giám sát, capacity/limit controls. |
+| **Syntactic validation** | Is the payload parseable? | Valid JSON, `quantity` is an integer. | HTTP parsing, schema validation. |
+| **Semantic input validation** | Are values valid per contract? | `quantity` within 1–100. | Boundary / service validation. |
+| **Precondition** | What conditions allow the transition from current state? | Order is `confirmed`, version is still 7. | Transaction or conditional write. |
+| **Business invariant** | What **must never be broken** by outcomes of permitted transitions? | `reserved <= onHand`; total refunds never exceed captured funds. | Data model, transactions, workflows. |
+| **Postcondition** | When the operation succeeds, what must hold afterward? | Exactly one active reservation exists carrying that operation ID. | At commit and on response/reconciliation. |
+| **Authorization policy** | Who may perform which operation on which object? | Caller holds rights in that specific tenant and order. | Resource server / transaction. |
+| **SLO / operational constraint** | What operational quality is expected? | P99 latency below target threshold. | Monitoring, capacity/limit controls. |
 
-Một validation rule như `quantity > 0` có thể được kiểm tra độc lập trên request; bất biến `reserved <= available` cần **trạng thái được bảo vệ và kiểm tra nguyên tử**. Một authorization check đôi khi được xem là bất biến bảo mật (“không caller nào tạo giao dịch ngoài tenant được phép”), nhưng cần đặt đúng trong mô hình quyền và trust boundary.
+A validation rule like `quantity > 0` can be verified on the request alone; the invariant `reserved <= available` requires **protected state and atomic checks**. Authorization checks are sometimes viewed as security invariants (“no caller may mutate outside their authorized tenant”), yet must be modeled properly inside permission models and trust boundaries.
 
-### 2.1. Bất biến có phạm vi
+### 2.1. Invariants Are Scoped
 
-Mệnh đề “mỗi mã đơn phải duy nhất” chưa đủ rõ. Có thể là:
+Saying “each order code must be unique” is too vague. It might mean:
 
 ```text
-UNIQUE(externalOrderId)                            // Toàn hệ thống?
-UNIQUE(tenantId, externalOrderId)                  // Theo tenant?
-UNIQUE(partnerId, externalOrderId, orderType)      // Theo đối tác và loại?
+UNIQUE(externalOrderId)                            // System-wide?
+UNIQUE(tenantId, externalOrderId)                  // Per tenant?
+UNIQUE(partnerId, externalOrderId, orderType)      // Per partner and type?
 ```
 
-Những bất biến này **khác nhau về nghiệp vụ**. Trước khi viết code hoặc unique constraint, phải xác định chính xác **phạm vi định danh và nguồn có thẩm quyền của tenant/partner**.
+These invariants **differ in business meaning**. Before writing code or unique constraints, determine the exact **identity scope and authoritative source of tenant/partner**.
 
-### 2.2. Bất biến phải có thời điểm kiểm chứng
+### 2.2. Invariants Have Verification Points
 
-“Giữ chỗ không vượt hàng tồn” có thể đúng tại **commit** trong transaction nhưng biến động ở thời điểm đọc replica sau đó. “Một giao dịch sổ cái cân bằng” thường phải đúng **ngay sau khi transaction ghi sổ hoàn tất**, không chỉ cuối tháng. Với workflow đa dịch vụ, một số điều kiện chỉ có thể hứa đúng tại **trạng thái hoàn tất** hoặc sau một thời hạn hòa giải đã công bố.
+“Reservations never exceed stock” may hold at transaction **commit** yet look shifted on a lagging read replica moments later. “Balanced ledger entries” typically must hold **immediately after the posting transaction finishes**, not just at month-end. In multi-service workflows, some conditions can only be promised at **completion state** or after a published reconciliation deadline.
 
-Vì vậy, mỗi bất biến cần nói rõ **đúng với trạng thái nào, ở boundary nào và sau bao lâu**.
+Thus each invariant must specify **for which states, at which boundary, and after what timeframe** it holds.
 
-## 3. Cách phát biểu một bất biến đủ rõ để kiểm thử
+## 3. Stating an Invariant Clearly Enough to Test
 
-Một mẫu mô tả có thể dùng cho tài liệu thiết kế:
+A specification template for design docs:
 
-| Thành phần | Nội dung cần nêu |
+| Component | What to state |
 | --- | --- |
-| **ID và tên** | `INV-STOCK-001 — Không giữ quá tồn có thể cấp phát`. |
-| **Phạm vi** | Theo `(tenantId, warehouseId, sku)`. |
-| **Đại lượng/nguồn dữ liệu** | `onHand`, `reservedActive`, `safetyStock` lấy từ dữ liệu có thẩm quyền. |
-| **Mệnh đề** | `reservedActive + safetyStock <= onHand` trong các trạng thái đã cam kết. |
-| **Operation làm thay đổi** | Tạo/hủy reservation, nhập/xuất/điều chỉnh kho, hết hạn giữ chỗ. |
-| **Precondition** | Caller có quyền, order hợp lệ, số lượng dương, nguồn hàng đủ và version phù hợp. |
-| **Điểm bảo đảm** | Transaction và conditional update tại storage bảo vệ cùng tập dữ liệu. |
-| **Kết quả khi vi phạm** | Không ghi reservation; trả lỗi conflict với code ổn định. |
-| **Postcondition khi thành công** | Reservation ID và lượng được giữ có thể tra cứu; invariant còn đúng. |
-| **Kiểm thử/quan sát** | Concurrent stress, property test, audit sum và alert. |
-| **Ngoại lệ hợp lệ** | Nếu cho phép oversell có kiểm soát, phải mô hình hóa thành chính sách riêng, không âm thầm phá invariant. |
+| **ID and name** | `INV-STOCK-001 — Never reserve beyond allocatable stock`. |
+| **Scope** | By `(tenantId, warehouseId, sku)`. |
+| **Quantities / sources** | `onHand`, `reservedActive`, `safetyStock` from authoritative data. |
+| **Predicate** | `reservedActive + safetyStock <= onHand` across committed states. |
+| **Mutating operations** | Create/cancel reservation, stock receipts/issues/adjustments, hold expiry. |
+| **Preconditions** | Authorized caller, valid order, positive quantity, sufficient stock, matching version. |
+| **Enforcement point** | Transactions and conditional updates in storage guarding the same dataset. |
+| **Violation outcome** | Reject writing reservation; return conflict error with stable code. |
+| **Success postcondition** | Reservation ID and held quantity are queryable; invariant remains true. |
+| **Testing / observability** | Concurrent stress tests, property tests, audit sums, and alerts. |
+| **Allowed exceptions** | If controlled overselling is permitted, model it as an explicit policy rather than silently breaking the invariant. |
 
-Không nhất thiết mọi dự án phải có bảng dài như vậy; nhưng nếu không thể giải thích **scope, predicate và chỗ bảo đảm**, thường vẫn chưa có một bất biến có thể kiểm chứng.
+Not every project needs such a long table; however, if you cannot state **scope, predicate, and enforcement point**, you likely do not yet have a testable invariant.
 
-### 3.1. Công thức khái niệm
+### 3.1. Conceptual Formulation
 
-Gọi `S` là trạng thái có thẩm quyền, `R` là request, `C` là ngữ cảnh caller đã xác thực và `T(S,R,C)` là transition.
+Let `S` be authoritative state, `R` be the request, `C` be authenticated caller context, and `T(S,R,C)` be the transition.
 
 ```text
 Invariant: I(S) = true
 
-Nếu operation được chấp nhận và commit:
+If operation is accepted and commits:
   P(S, R, C) = true
   S' = T(S, R, C)
   I(S') = true
   Q(S, S', R, C) = true
 
-Nếu P không thỏa:
-  không commit tác động nghiệp vụ bị cấm
-  trả lỗi theo contract
+If P fails:
+  do not commit forbidden business effect
+  return error per contract
 ```
 
-`P` là precondition, `I` là invariant, `Q` là postcondition. Đây là **ký hiệu mô hình hóa**, không phải ngữ nghĩa được HTTP tự động thực thi. Với asynchronous workflows, phải nêu rõ “được chấp nhận để xử lý” khác “transition nghiệp vụ đã commit”.
+`P` is the precondition, `I` the invariant, `Q` the postcondition. This is **modeling notation**, not semantics enforced automatically by HTTP. For async workflows, distinguish “accepted for processing” from “business transition committed.”
 
-### 3.2. Viết mệnh đề có thể kiểm chứng, không dùng lời hứa mơ hồ
+### 3.2. Write Testable Predicates, Not Vague Promises
 
-| Mơ hồ | Có thể kiểm chứng hơn |
+| Vague | More testable |
 | --- | --- |
-| “Không tạo đơn trùng.” | “Tối đa một order active theo `(tenantId, externalOrderId)`; request replay cùng idempotency key không tạo order thứ hai.” |
-| “Kho không âm.” | “Tại commit của reservation, `available >= 0` theo công thức và scope kho được định nghĩa.” |
-| “Không hoàn tiền quá.” | “Tổng refund đã thành công và đang được giữ quyền xử lý không vượt `capturedAmount` của payment, theo cùng currency/precision.” |
-| “Chỉ chủ đơn được hủy.” | “Operation cancel chỉ được commit nếu identity đã xác thực có quyền trên order trong tenant của mình và state thuộc tập được hủy.” |
-| “API retry an toàn.” | “Cùng idempotency key, payload fingerprint và scope trong TTL không tạo thêm một business effect; replay trả kết quả đã định.” |
-| “Event không bị xử lý lặp.” | “Mỗi `eventId` trong scope của consumer chỉ có tối đa một lần ghi business effect vào storage.” |
+| “Never create duplicate orders.” | “At most one active order per `(tenantId, externalOrderId)`; replaying the same idempotency key creates no second order.” |
+| “Stock never goes negative.” | “Upon reservation commit, `available >= 0` under the defined formula and warehouse scope.” |
+| “Never over-refund.” | “Total succeeded plus currently held refunds never exceeds payment's `capturedAmount` in the same currency/precision.” |
+| “Only the owner can cancel.” | “Cancel commits only if the authenticated identity owns/has rights on the order in its tenant and state is cancelable.” |
+| “Safe API retries.” | “Matching idempotency key, payload fingerprint, and scope within TTL create no extra business effect; replays return defined results.” |
+| “Events aren't processed twice.” | “Each `eventId` in consumer scope triggers at most one business-effect write to storage.” |
 
-## 4. Nhóm bất biến quan trọng trong tích hợp API
+## 4. Major Invariant Categories in API Integration
 
-| Nhóm | Mệnh đề điển hình | Rủi ro khi bỏ sót |
+| Category | Typical predicate | Risk if missed |
 | --- | --- | --- |
-| **Uniqueness** | Một external reference ánh xạ tối đa một resource trong scope. | Tạo đơn/khách/thanh toán trùng. |
-| **Bounds** | Số lượng tồn, hạn mức tín dụng, số ghế không vượt biên. | Oversell, chi quá hạn mức. |
-| **Conservation** | Tổng tiền ghi Nợ và ghi Có cân bằng theo currency/ledger rules. | Sổ cái lệch, mất đối soát. |
-| **State transition** | Chỉ đi qua những trạng thái được phép. | Hủy sau khi giao, thanh toán hai lần. |
-| **Temporal** | Không chấp nhận giao dịch quá hạn hoặc lùi thời điểm trái chính sách. | Token/hạn giữ chỗ hết hạn vẫn được dùng. |
-| **Referential** | Resource liên quan tồn tại/hợp lệ tại thời điểm commit. | Order tham chiếu SKU sai hoặc đã bị khóa. |
-| **Authorization/isolation** | Không sửa/đọc tài nguyên ngoài tenant/quyền. | BOLA, lộ dữ liệu, thay đổi trái phép. |
-| **Idempotent business effect** | Một operation logic không tác động hai lần khi retry. | Gửi hai lần, hoàn hai lần, phát hai event khác nghĩa. |
-| **Ordering/monotonicity** | Version hay sequence không lùi, event cũ không ghi đè state mới. | Trạng thái cuối bị rollback bởi thông điệp trễ. |
-| **Cross-system settlement** | Những bước tạm thời được đối soát về trạng thái hoàn tất/có thể phục hồi. | Các hệ thống thấy kết quả mâu thuẫn lâu dài. |
+| **Uniqueness** | An external reference maps to at most one resource in scope. | Duplicate orders, customers, or payments. |
+| **Bounds** | Stock quantities, credit limits, seat counts stay within limits. | Overselling, spending past limits. |
+| **Conservation** | Debits and credits balance per currency/ledger rules. | Skewed ledgers, broken reconciliation. |
+| **State transitions** | Progresses only along allowed edges. | Canceling after delivery, paying twice. |
+| **Temporal** | Rejects expired transactions or backdated timestamps violating policy. | Expired tokens or holds still redeemed. |
+| **Referential** | Related resources exist and remain valid at commit. | Order references wrong or locked SKU. |
+| **Authorization / isolation** | Never reads or mutates across tenant/permission boundaries. | BOLA, data leakage, unauthorized edits. |
+| **Idempotent business effect** | One logical operation mutates at most once on retries. | Double shipping, double refunds, distinct duplicate events. |
+| **Ordering / monotonicity** | Versions/sequences never regress; old events never clobber newer state. | Final state rolled back by delayed messages. |
+| **Cross-system settlement** | Intermediate steps reconcile to complete/recoverable states. | Systems hold conflicting states long-term. |
 
-Một API có thể có **nhiều bất biến cùng lúc**. Ví dụ tạo refund phải đảm bảo đủ quyền, amount đúng currency/precision, captured balance còn, payment state được phép, idempotency key không lặp sai và tổng ghi sổ cân bằng.
+One API often enforces **multiple invariants simultaneously**. Creating a refund must verify permissions, amount currency/precision, remaining captured balance, valid payment state, non-misused idempotency key, and balanced ledger entries.
 
-## 5. Thiết kế từ command nghiệp vụ thay vì chỉ CRUD
+## 5. Designing Around Business Commands Rather Than Pure CRUD
 
-Một resource API có thể dùng REST-style URIs, nhưng không nên buộc mọi transition vào một `PATCH /orders/{id}` cho phép caller tùy ý đặt `status`.
+A resource API can use REST-style URIs without forcing every transition into a generic `PATCH /orders/{id}` letting callers freely assign `status`.
 
-### 5.1. API mơ hồ
+### 5.1. Ambiguous API
 
 ```http
 PATCH /v1/orders/ORD-1042 HTTP/1.1
@@ -161,9 +161,9 @@ Content-Type: application/merge-patch+json
 {"status":"cancelled"}
 ```
 
-Nếu server chỉ kiểm tra `status` là enum hợp lệ, caller có thể sửa đơn đã giao, bỏ qua điều kiện hoàn tiền hoặc side effects cần thiết.
+If the server only validates `status` against an enum, a caller might alter an already-delivered order, bypassing refund conditions or required side effects.
 
-### 5.2. API biểu diễn hành động và bất biến
+### 5.2. API Expressing Actions and Invariants
 
 ```http
 POST /v1/orders/ORD-1042/cancellations HTTP/1.1
@@ -174,48 +174,48 @@ Content-Type: application/json
 {"reason":"customer_requested"}
 ```
 
-Hợp đồng operation `cancel` có thể cam kết:
+The `cancel` operation contract can promise:
 
-1. Caller được phép hủy đơn này.
-2. State hiện tại thuộc `{created, confirmed}`.
-3. Chưa có một cancellation operation tương đương đã thành công.
-4. Bước release stock/refund được thực hiện theo workflow được công bố.
-5. Nếu được chấp nhận, có cancellation ID/operation ID để theo dõi.
+1. Caller is authorized to cancel this order.
+2. Current state belongs to `{created, confirmed}`.
+3. No equivalent cancellation operation has already succeeded.
+4. Stock release / refund steps execute per published workflow.
+5. Once accepted, a trackable cancellation ID / operation ID is returned.
 
-Command endpoint **không bắt buộc** về mặt REST; hệ thống có thể mô hình hóa việc tạo một cancellation resource, dùng PATCH với conditional transition hoặc một dạng operation khác. Điều quan trọng là **hợp đồng thể hiện điều kiện và hiệu ứng nghiệp vụ**, không cho người gọi sửa state trực tiếp vô kiểm soát.
+Command endpoints are **not mandatory** in REST; systems can model creating a cancellation resource, conditional PATCH transitions, or other operation styles. What matters is **contracts expressing preconditions and business effects**, never letting callers mutate state unchecked.
 
-## 6. Chọn ranh giới bảo đảm: aggregate, transaction, service và workflow
+## 6. Choosing Enforcement Boundaries: Aggregates, Transactions, Services, and Workflows
 
-Không phải bất biến nào cũng nên kiểm trên toàn bộ hệ thống phân tán ở mỗi request. Cần chọn một **nguồn quyết định có thẩm quyền** (*single writer* hoặc cơ chế đồng thuận/transaction tương đương) cho từng bất biến quan trọng.
+Not every invariant should be checked globally across the entire distributed system on every request. Pick an **authoritative decision point** (*single writer* or equivalent transaction/consensus mechanism) for each critical invariant.
 
 ```mermaid
 flowchart TD
-    C["HTTP request"] --> A["Xác thực và validate"]
-    A --> B["Authorize resource và operation"]
+    C["HTTP request"] --> A["Authenticate and validate"]
+    A --> B["Authorize resource and operation"]
     B --> D["Business command handler"]
-    D --> E["Atomic transition tại storage"]
+    D --> E["Atomic transition at storage"]
     E --> F["Commit + outbox event"]
     F --> G["HTTP response"]
     F --> H["Async workers/consumers"]
-    H --> I["Reconciliation và invariants liên dịch vụ"]
+    H --> I["Reconciliation and cross-service invariants"]
 ```
 
-Các lớp có nhiệm vụ khác nhau:
+Layers hold distinct duties:
 
-- **Boundary:** parse, validate, authenticate, authorize và xác định request intent.
-- **Domain/transaction:** bảo đảm invariants trước/sau transition bằng storage phù hợp, không chỉ bằng controller.
-- **Integration:** phát hiện và xử lý retries, duplicate messages, timeout và thất bại từng bước.
-- **Observation/reconciliation:** phát hiện tình huống bất thường ngoài dự kiến, drift giữa systems và bù/khôi phục.
+- **Boundary:** parse, validate, authenticate, authorize, and resolve request intent.
+- **Domain/transaction:** enforce pre/post-transition invariants using appropriate storage, not controllers alone.
+- **Integration:** detect and handle retries, duplicate messages, timeouts, and partial failures.
+- **Observation/reconciliation:** spot unexpected anomalies, cross-system drift, and compensate/recover.
 
-### 6.1. Một aggregate giúp giới hạn phạm vi bất biến
+### 6.1. Aggregates Bound Invariant Scope
 
-Trong thiết kế miền, *aggregate boundary* thường được chọn sao cho những bất biến mạnh có thể được thực thi trong một transaction. Ví dụ một bản ghi stock balance theo `(warehouse, sku)` giữ `onHand` và `reserved`, giúp kiểm tra available atomically.
+In domain design, *aggregate boundaries* group data so strong invariants execute in one transaction. For example, a stock-balance record per `(warehouse, sku)` holding `onHand` and `reserved` checks availability atomically.
 
-Nếu invariant cần ghi vào **nhiều databases độc lập**, phải quyết định có dùng transaction coordination, reservation/escrow, saga hoặc một workflow mang trạng thái trung gian. Không được tuyên bố rằng hai lệnh HTTP thành công riêng lẻ tạo ra một atomic transaction toàn cục.
+When an invariant spans **multiple independent databases**, choose between transaction coordination, reservation/escrow, sagas, or workflows with intermediate states. Never claim two separate successful HTTP calls form a global atomic transaction.
 
-## 7. Bất biến tồn kho: từ biểu thức đến conditional update
+## 7. Stock Invariant: From Expression to Conditional Update
 
-Giả sử kho có:
+Suppose a warehouse holds:
 
 ```text
 onHand = 10
@@ -224,7 +224,7 @@ safetyStock = 1
 available = onHand - reserved - safetyStock = 3
 ```
 
-Muốn giữ thêm `quantity=3`, invariant là:
+To reserve `quantity=3`, invariants are:
 
 ```text
 onHand >= 0
@@ -233,12 +233,12 @@ safetyStock >= 0
 onHand - reserved - safetyStock >= 0
 ```
 
-Nếu mô hình cho phép oversell có kiểm soát, **đó là một bất biến khác** với ngưỡng được định nghĩa rõ (ví dụ `available >= -oversellLimit`), chứ không phải bỏ qua điều kiện khi không đủ hàng.
+If the model allows controlled overselling, **that is a different invariant** with an explicit threshold (e.g., `available >= -oversellLimit`), not skipping checks when stock runs out.
 
-### 7.1. Sai lầm kiểm trước rồi ghi sau
+### 7.1. The Check-Then-Write Mistake
 
 ```typescript
-// Anti-pattern: hai request có thể cùng đọc available cũ.
+// Anti-pattern: two requests can both read stale available stock.
 const stock = await repository.findStock(warehouseId, sku);
 if (stock.onHand - stock.reserved - stock.safetyStock < quantity) {
   throw conflict("INSUFFICIENT_STOCK");
@@ -246,11 +246,11 @@ if (stock.onHand - stock.reserved - stock.safetyStock < quantity) {
 await repository.incrementReserved(warehouseId, sku, quantity);
 ```
 
-Ngay cả khi `findStock` chạy rất nhanh, request khác vẫn có thể thay state giữa hai bước. Đây là race *check-then-act*.
+Even if `findStock` is fast, another request can mutate state between those two calls. That is a *check-then-act* race.
 
-### 7.2. Update có điều kiện nguyên tử
+### 7.2. Atomic Conditional Updates
 
-Một mẫu SQL minh họa cho storage hỗ trợ atomic conditional update:
+Illustrative SQL for storage supporting atomic conditional updates:
 
 ```sql
 UPDATE stock_balances
@@ -263,15 +263,15 @@ WHERE tenant_id = :tenant_id
   AND on_hand - reserved - safety_stock >= :quantity;
 ```
 
-Nếu đúng **một row** bị cập nhật, phép giữ chỗ đã vượt qua điều kiện **tại thời điểm update nguyên tử** của row đó, với giả định cơ chế lưu trữ/isolation phù hợp. Nếu **0 rows**, không được vội suy chỉ có “hết hàng”: cũng có thể không tồn tại stock row, sai tenant, SKU bị khóa hoặc quantity không hợp lệ. Sau khi phân quyền, service cần map nguyên nhân thành lỗi an toàn.
+If exactly **one row** updates, the reservation passed the check **at that row's atomic update point**, assuming suitable storage isolation. If **0 rows**, never assume “out of stock” automatically: the stock row may be missing, wrong tenant, locked SKU, or invalid quantity. After authorization checks, map causes safely.
 
-Muốn tạo reservation record cùng lúc với tăng `reserved`, cần một **transaction bao trùm cả hai thay đổi**; nếu chỉ tăng counter rồi insert thất bại, dữ liệu sẽ không nhất quán.
+To insert a reservation record alongside incrementing `reserved`, wrap both in **one transaction**; incrementing the counter and then failing the insert leaves inconsistent data.
 
 ```sql
 BEGIN;
 
--- Kiểm tra/update balance như trên.
--- Chỉ tiếp tục khi update được đúng một row.
+-- Check/update balance as above.
+-- Proceed ONLY when exactly one row updated.
 
 INSERT INTO stock_reservations (
   id, tenant_id, order_id, warehouse_id, sku, quantity, status
@@ -283,19 +283,19 @@ INSERT INTO stock_reservations (
 COMMIT;
 ```
 
-Đây là **skeleton**, không phải một script đầy đủ chạy nguyên trạng. Ứng dụng phải kiểm tra số rows cập nhật, rollback khi không đạt, ràng buộc FK/uniqueness, isolation, lock order và xử lý transaction retries khi có deadlock/serialization failure.
+This is a **skeleton**, not a production-ready script. Applications must inspect updated row counts, roll back on failure, enforce FK/uniqueness constraints, manage isolation and lock ordering, and retry transactions on deadlocks/serialization failures.
 
-### 7.3. Những tác động khác cũng phải duy trì invariant
+### 7.3. Every Other Mutator Must Uphold the Same Invariant
 
-Bảo vệ `reserve` nhưng để một API `adjustStock` giảm `onHand` không kiểm `reserved` vẫn có thể tạo `available < 0`. Cần liệt kê **mọi command ghi** ảnh hưởng `onHand`, `reserved`, `safetyStock` (nhập kho, xuất kho, trả hàng, hủy reservation, hết hạn, điều chỉnh kiểm kê) và buộc chúng tuân thủ cùng bất biến.
+Guarding `reserve` while leaving an `adjustStock` admin API free to slash `onHand` unchecked still creates `available < 0`. List **every write command** touching `onHand`, `reserved`, or `safetyStock` (stock intake, dispatch, returns, hold cancellation, expiry, cycle-count adjustments) and enforce the same invariant across all of them.
 
-## 8. Bất biến tiền tệ: giới hạn hoàn tiền và bảo toàn sổ cái
+## 8. Monetary Invariants: Refund Caps and Ledger Conservation
 
-Giả sử thanh toán `PAY-9` đã capture 500.000 VND. Một số yêu cầu hoàn tiền được gửi đồng thời. Nếu cả hai nhìn thấy số dư hoàn lại 300.000 VND và mỗi yêu cầu hoàn 200.000 VND, việc kiểm trước rồi ghi sau có thể dẫn đến vượt mức cho phép.
+Suppose payment `PAY-9` captured 500,000 VND. Multiple refund requests arrive concurrently. If both see 300,000 VND remaining and each requests 200,000 VND, check-then-write overshoots the captured amount.
 
-### 8.1. Không chỉ tổng refund thành công
+### 8.1. Do Not Count Only Completed Refunds
 
-Một mô hình thận trọng có thể dùng:
+A conservative model uses:
 
 ```text
 capturedMinor = 500000
@@ -309,9 +309,9 @@ refundableMinor =
   = 200000
 ```
 
-Nếu chỉ tính refund **đã hoàn tất** mà bỏ qua các refund **đang xử lý đã được cấp quyền giữ tiền**, hai requests có thể cùng được chấp nhận và sau đó đều thành công, vượt mức capture. Mô hình phải quy định rõ status nào chiếm ngân sách hoàn tiền và khi nào được release.
+Counting only **completed** refunds while ignoring **in-progress refunds holding funds** lets two requests pass and later both succeed beyond `capturedAmount`. Models must specify which statuses hold refund budget and when holds release.
 
-### 8.2. Một transition phải kiểm soát lượng được giữ
+### 8.2. Transitions Must Control Held Amounts
 
 ```text
 I_PAYMENT:
@@ -322,28 +322,28 @@ I_PAYMENT:
       <= capturedMinor
 ```
 
-Khi accept `refundAmountMinor`, service cần atomically reserve amount theo payment scope, dùng transaction/conditional update hoặc storage bảo đảm tương đương. Ngoài ra, transaction/refund identity và idempotency operation phải được bảo vệ khỏi replay.
+Upon accepting `refundAmountMinor`, atomically reserve the amount within payment scope using transactions/conditional updates or equivalent storage guarantees. Also protect transaction/refund identities and idempotency operations against replay.
 
-### 8.3. Chính xác về đơn vị và tiền tệ
+### 8.3. Unit and Currency Precision
 
-Không dùng floating-point nhị phân tùy tiện để kiểm soát ngưỡng tài chính. Dùng amount integer theo đơn vị nhỏ nhất hoặc decimal chính xác **theo currency/scale contract**. Không cộng USD và VND vào cùng một invariant balance mà không có quy tắc FX và hệ đơn vị rõ.
+Never use binary floating-point numbers to enforce financial bounds. Use integer minor units or exact decimals **per currency/scale contract**. Never add USD and VND in the same balance invariant without explicit FX and unit conversion rules.
 
-### 8.4. Sổ cái cân bằng là một bất biến khác
+### 8.4. Balanced Ledgers Are Another Invariant
 
-Với double-entry ledger, một invariant điển hình:
+In double-entry ledgers, a typical invariant:
 
 ```text
-Với mỗi journal entry đã commit, theo cùng currency:
+For every committed journal entry, per currency:
 sum(debits) = sum(credits)
 ```
 
-Từng journal entry phải được ghi nguyên tử với các legs tương ứng; không gửi debit sang một service, credit sang service khác rồi khẳng định tổng thể đã cân bằng khi chỉ một bên thành công. Với chuyển tiền nhiều currency, phải mô hình hóa các legs FX và số dư theo nguyên tắc kế toán áp dụng; phép cộng số tiền khác currency là sai đơn vị.
+Each journal entry must commit atomically with all its legs; never send a debit to one service and credit to another and claim global balance if one fails. For multi-currency transfers, model FX legs and balances per accounting rules; adding differing currencies directly is a unit error.
 
-**Hợp đồng API nên nêu business effect** (“refund được chấp nhận”, “refund thành công”, “refund không thể xử lý”), nhưng cách sổ cái duy trì tính cân bằng cần được bảo vệ tại hệ thống có thẩm quyền.
+**API contracts should express business effects** (“refund accepted,” “refund succeeded,” “refund declined”), while ledger balancing is enforced inside the authoritative accounting store.
 
-## 9. Bất biến trạng thái: không cho cập nhật enum tùy tiện
+## 9. State Invariants: Forbid Arbitrary Enum Updates
 
-Một vòng đời đơn hàng minh họa:
+Illustrative order lifecycle:
 
 ```mermaid
 stateDiagram-v2
@@ -357,21 +357,21 @@ stateDiagram-v2
     delivered --> [*]
 ```
 
-Bất biến không phải “`status` nằm trong tập enum”; nó là:
+The invariant is not “`status` is a valid enum value”; it is:
 
 ```text
-Tại mọi transition đã commit:
-  (oldStatus, command, newStatus) thuộc tập cạnh hợp lệ.
+On every committed transition:
+  (oldStatus, command, newStatus) belongs to the permitted edge set.
 ```
 
-Ví dụ:
+Examples:
 
-- `confirmed + ship -> shipped` có thể hợp lệ nếu đủ hàng, đủ quyền và chưa hủy.
-- `delivered + cancel -> cancelled` **không hợp lệ** theo state machine này.
-- `cancelled + ship -> shipped` **không hợp lệ**.
-- Một request `confirm` lặp có thể được xem là **recognized retry** hoặc bị từ chối theo contract; không suy từ HTTP method.
+- `confirmed + ship -> shipped` is valid when stocked, authorized, and uncanceled.
+- `delivered + cancel -> cancelled` is **invalid** under this state machine.
+- `cancelled + ship -> shipped` is **invalid**.
+- A repeated `confirm` may be a **recognized retry** or rejected per contract; never infer from the HTTP method.
 
-### 9.1. State transition phải kiểm đúng trạng thái ở commit
+### 9.1. State Transitions Must Check Current State at Commit
 
 ```sql
 UPDATE orders
@@ -383,15 +383,15 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Với **0 rows**, không được tạo event `OrderShipped`. Server cần phân biệt không tồn tại/không có quyền, version cũ và state không hợp lệ **không làm lộ dữ liệu trái quyền**.
+With **0 rows**, never emit `OrderShipped`. Distinguish missing/unauthorized, stale version, and invalid state **without leaking unauthorized data**.
 
-### 9.2. Transition có nhiều điều kiện
+### 9.2. Multi-Condition Transitions
 
-`confirm` có thể đòi hỏi payment authorized, reservation còn hiệu lực và địa chỉ giao hàng hợp lệ. Nếu chúng nằm ở các service khác nhau, state machine cần trạng thái trung gian như `confirmation_pending` hoặc một cơ chế coordination. Không được khẳng định transition “confirmed” đã hoàn tất khi chỉ một phần điều kiện được bảo đảm.
+`confirm` may require payment authorized, reservation active, and valid shipping address. If those live in separate services, the state machine needs an intermediate state like `confirmation_pending` or coordination. Never mark “confirmed” complete when only part of its prerequisites succeeded.
 
-## 10. Tính duy nhất: áp vào storage, không chỉ query trước khi tạo
+## 10. Uniqueness: Enforce in Storage, Not Just Pre-Create Queries
 
-Một cặp request tạo đơn cùng mã:
+Two requests creating an order with the same code:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -401,9 +401,9 @@ Idempotency-Key: request-A
 {"externalOrderId":"WEB-1001","items":[{"sku":"SKU-07","quantity":1}]}
 ```
 
-và một request khác có `Idempotency-Key: request-B` nhưng **cùng** `externalOrderId` trong cùng tenant.
+and another with `Idempotency-Key: request-B` yet the **same** `externalOrderId` in the same tenant.
 
-Hai operation khác nhau có thể cùng chạy:
+Two separate operations can race:
 
 ```text
 T1: SELECT... WHERE externalOrderId = WEB-1001 → none
@@ -412,7 +412,7 @@ T1: INSERT order
 T2: INSERT order
 ```
 
-Chỉ dùng `SELECT` trước `INSERT` có race. Một schema có thể bảo vệ bằng:
+`SELECT` before `INSERT` races. A schema can enforce:
 
 ```sql
 CREATE TABLE orders (
@@ -425,52 +425,52 @@ CREATE TABLE orders (
 );
 ```
 
-Nếu business key chỉ được unique trong **các đơn active**, cần thiết kế partial uniqueness hoặc cơ chế khác phù hợp storage và lifecycle. Không đặt `UNIQUE(tenant, key)` rồi âm thầm cấm tái sử dụng khi hợp đồng lại cho phép reuse sau khi hủy.
+If business keys are unique only across **active orders**, design partial uniqueness or lifecycle-aware storage mechanisms. Never slap `UNIQUE(tenant, key)` on and silently forbid reuse if the contract allows reusing codes after cancellation.
 
-**Một unique violation không tự chứng minh đó là replay hợp lệ.** Server cần kiểm operation identity và request fingerprint để phân biệt hai caller/nghiệp vụ trùng khóa với cùng operation được gửi lại.
+**A unique constraint violation does not prove a valid replay.** Check operation identity and request fingerprint to tell two colliding callers/operations apart from a retry of one operation.
 
-## 11. Đồng thời và lost update: HTTP preconditions
+## 11. Concurrency and Lost Updates: HTTP Preconditions
 
-Client A và B cùng đọc representation version 7:
+Clients A and B both read version 7:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 ETag: "order-v7"
 
-{"id":"ORD-1042","status":"confirmed","shippingNote":"Giao buổi sáng"}
+{"id":"ORD-1042","status":"confirmed","shippingNote":"Morning delivery"}
 ```
 
-Client A gửi:
+Client A sends:
 
 ```http
 PATCH /v1/orders/ORD-1042 HTTP/1.1
 If-Match: "order-v7"
 Content-Type: application/merge-patch+json
 
-{"shippingNote":"Giao sau 18:00"}
+{"shippingNote":"Deliver after 18:00"}
 ```
 
-Client B cũng sửa order trên cơ sở version cũ. Nếu A commit trước và representation mới có strong ETag `"order-v8"`, request B với `If-Match: "order-v7"` sẽ không thỏa HTTP precondition; khi đánh giá precondition theo RFC 9110, **`412 Precondition Failed`** là phản hồi thông thường.
+Client B edits atop the same stale version. If A commits first and the new representation carries strong ETag `"order-v8"`, B's `If-Match: "order-v7"` fails the HTTP precondition; per RFC 9110 precondition evaluation, **`412 Precondition Failed`** is the standard response.
 
-### 11.1. Version check và invariant nghiệp vụ phục vụ hai mục tiêu
+### 11.1. Version Checks and Business Invariants Serve Two Goals
 
-- **Version/ETag precondition:** tránh client ghi đè trạng thái thay đổi sau lần đọc trước.
-- **Business invariant:** đảm bảo dù client có version mới nhất, transition vẫn hợp lệ, ví dụ không chuyển `delivered` thành `cancelled`.
+- **Version/ETag preconditions:** stop clients from clobbering changes committed since their last read.
+- **Business invariants:** ensure that even with the latest version, transitions remain valid (e.g., never transitioning `delivered` to `cancelled`).
 
-Một client có ETag mới **không được bỏ qua** quy tắc số lượng hay trạng thái. Ngược lại, business rule “status còn confirmed” không luôn đủ để ngăn lost update cho hai field độc lập nếu ứng dụng cần phối hợp version.
+Holding the newest ETag **never bypasses** quantity or state rules. Conversely, checking `status == confirmed` alone does not always prevent lost updates across independent fields needing version coordination.
 
-### 11.2. Khi thiếu `If-Match`
+### 11.2. Missing `If-Match`
 
-Một API yêu cầu cập nhật có điều kiện có thể trả **`428 Precondition Required`** theo contract nếu request thiếu precondition. Với `If-Match` đã gửi nhưng không thỏa, **`412`** khác với **`409 Conflict`** do trạng thái nghiệp vụ. Đừng trả mọi trường hợp concurrency thành cùng một mã, vì client sẽ không biết cần re-fetch version hay thay đổi workflow.
+An API requiring conditional updates can return **`428 Precondition Required`** per contract when preconditions are omitted. With a mismatched `If-Match`, **`412`** differs from **`409 Conflict`** for business-state violations. Never collapse all concurrency cases into one status code, or clients won't know whether to refetch versions or alter workflows.
 
-### 11.3. ETag không phải một số phiên bản mà client được tự ý tăng
+### 11.3. ETag Is Not a Version Integer Clients May Increment
 
-ETag là validator **opaque** do server quản lý. Client không nên tự đổi `"order-v7"` thành `"order-v8"`. Với `If-Match`, HTTP dùng **strong comparison**; weak ETag như `W/"order-v7"` không đạt strong comparison. Server phải liên kết ETag với representation và phiên bản mà nó đang bảo vệ theo ngữ nghĩa HTTP, không dùng một chuỗi tùy tiện tạo false match.
+ETags are **opaque** server-managed validators. Clients must not edit `"order-v7"` to `"order-v8"`. For `If-Match`, HTTP uses **strong comparison**; weak ETags like `W/"order-v7"` fail strong comparison. Bind ETags accurately to protected representations and versions per HTTP semantics, never allowing loose strings that cause false matches.
 
-## 12. Tính lũy đẳng tại ranh giới API: bảo vệ business effect
+## 12. Idempotency at API Boundaries: Protecting Business Effects
 
-Một request tạo refund có thể được gửi lại vì response mất:
+A refund-creation request may be retried when its response is lost:
 
 ```mermaid
 sequenceDiagram
@@ -478,41 +478,41 @@ sequenceDiagram
     participant R as Refund API
     participant D as Storage
     C->>R: POST /refunds + Idempotency-Key K
-    R->>D: Atomic: reserve amount, lưu operation K
+    R->>D: Atomic: reserve amount, save operation K
     D-->>R: Commit
-    R--xC: 201 hoặc 202 bị mất trên mạng
-    Note over C: Không rõ operation đã được nhận?
-    C->>R: POST /refunds + cùng key K và payload
-    R->>D: Tra operation K
-    D-->>R: K đã được chấp nhận/hoàn thành
-    R-->>C: Kết quả theo replay contract
+    R--xC: 201 or 202 lost on network
+    Note over C: Uncertain whether operation was accepted?
+    C->>R: POST /refunds + same key K and payload
+    R->>D: Look up operation K
+    D-->>R: K already accepted/completed
+    R-->>C: Outcome per replay contract
 ```
 
-**Idempotency ở tầng API** là cam kết mà một logical operation được gửi lặp theo quy tắc không tạo business effect thêm ngoài ý định. Nó khác với **idempotent HTTP method**: `PUT`/`DELETE` được định nghĩa idempotent theo hiệu ứng dự định trong HTTP semantics, nhưng không có nghĩa response mọi lần giống nhau hoặc side effects tùy ý được phép nhân đôi.
+**API-layer idempotency** promises that retrying one logical operation per rules causes no extra unintended business effects. It differs from **idempotent HTTP methods**: `PUT`/`DELETE` are method-idempotent in intended effect per HTTP semantics, yet do not mandate identical responses or prevent arbitrary unguarded side effects from duplicating.
 
-### 12.1. Một idempotency contract đủ rõ
+### 12.1. A Sufficiently Clear Idempotency Contract
 
-| Thuộc tính | Quyết định phải ghi |
+| Property | Decision to document |
 | --- | --- |
-| **Key** | Client tạo một key cho một logical operation; format và độ dài được công bố. |
-| **Scope** | Gắn với tenant/merchant, endpoint hoặc loại operation và identity đáng tin. |
-| **Fingerprint** | Những phần nào của method/URI/body/semantic parameters phải giống nhau khi retry? |
-| **TTL** | Server nhớ kết quả bao lâu; hết TTL có thể xảy ra gì? |
-| **Trạng thái** | `in_progress`, `accepted`, `succeeded`, `failed` có semantics ra sao? |
-| **Replay** | Trả lại status/body/Location cũ hay kết quả tương đương theo contract? |
-| **Key reuse khác payload** | Trả lỗi conflict, không âm thầm nhận như request cũ. |
-| **Race** | Hai requests cùng key đến đồng thời được xử lý atomically thế nào? |
-| **Downstream** | Side effects được dedup qua payment provider, outbox, ledger và consumers ra sao? |
+| **Key** | Client generates one key per logical operation; format and length published. |
+| **Scope** | Bound to tenant/merchant, endpoint or operation type, and trusted identity. |
+| **Fingerprint** | Which parts of method/URI/body/semantic params must match on retry? |
+| **TTL** | How long does the server retain results; what happens after TTL? |
+| **States** | Semantics of `in_progress`, `accepted`, `succeeded`, `failed`? |
+| **Replay** | Returns original status/body/Location or current equivalent per contract? |
+| **Key reuse with different payload** | Returns conflict error, never silently accepts as old request. |
+| **Races** | How are two concurrent same-key requests arbitrated atomically? |
+| **Downstream** | How are side effects deduplicated across payment providers, outboxes, ledgers, and consumers? |
 
-**Không có một lựa chọn mặc định áp cho mọi API.** Provider có thể trả kết quả đã lưu cho operation hoàn tất, trả `409` riêng khi cùng key đang xử lý, hoặc cung cấp operation-status resource. Hãy công bố rõ để client không phải đoán.
+**No single default fits all APIs.** Providers may replay stored results for completed operations, return `409` while the same key runs, or expose an operation-status resource. Publish clearly so clients never guess.
 
-### 12.2. Đừng dùng fingerprint làm bản sao raw JSON thiếu hợp đồng
+### 12.2. Do Not Fingerprint Raw JSON Without Contracts
 
-Hai payload có thứ tự JSON keys khác nhau có thể mang cùng ý nghĩa, nhưng `"000123"` và `"123"` có thể là hai IDs **khác nhau**. Canonicalization để tính fingerprint phải theo **quy tắc do contract định nghĩa**, không tự ép kiểu, bỏ số 0 đầu hoặc lowercase business IDs. Với JSON duplicate keys, parser có thể giải nghĩa khác nhau; nên từ chối input nhập nhằng nếu không có semantics an toàn.
+Two payloads with different key order may carry identical semantics, whereas `"000123"` and `"123"` may be **distinct** IDs. Fingerprint canonicalization must follow **contract-defined rules**, never auto-coercing types, stripping leading zeros, or lowercasing business IDs. For JSON with duplicate keys, parsers diverge; reject ambiguous inputs lacking safe semantics.
 
-### 12.3. Lưu operation record cùng transition
+### 12.3. Store the Operation Record with the Transition
 
-Một mẫu:
+Pattern:
 
 ```text
 BEGIN TRANSACTION
@@ -525,43 +525,43 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Nếu insert operation và business effect ở hai commits riêng không được phối hợp, crash có thể gây “đã hoàn tiền nhưng không nhớ idempotency key” hoặc “đã nhớ key nhưng không tạo refund”. Cần thiết kế transaction/operation recovery để bảo vệ hậu quả đó.
+If inserting the operation and committing the business effect happen in uncoordinated commits, a crash causes “refunded without remembering idempotency key” or “remembered key without refund.” Design transactions/operation recovery to close those gaps.
 
-## 13. Đặt business invariant và idempotency trên cùng đường ghi
+## 13. Put Business Invariants and Idempotency on the Same Write Path
 
-Giả sử một client gửi hai request khác idempotency key nhưng cùng refund source và amount. **Idempotency theo key không tự ngăn** hai logical operations khác nhau làm vượt captured amount. Ngược lại, invariant `totalRefund <= captured` không tự giải thích đây là replay cùng operation hay refund thứ hai hợp lệ.
+Suppose a client sends two requests with different idempotency keys for the same refund source and amount. **Key-based idempotency does not block** two distinct logical operations from exceeding `capturedAmount`. Conversely, `totalRefund <= captured` cannot tell whether a call is a replay of one operation or a valid second refund.
 
-Ba lớp bảo vệ có thể cùng tồn tại:
+Three layers coexist:
 
-1. **Operation identity:** một key trong scope không tạo hai operation records.
-2. **Business uniqueness:** một reference nguồn không được tạo trùng khi hợp đồng quy định.
-3. **Resource invariant:** dù có bao nhiêu logical operations hợp lệ, tổng amount không vượt ngưỡng.
+1. **Operation identity:** one key in scope never creates two operation records.
+2. **Business uniqueness:** a source reference cannot duplicate when forbidden by contract.
+3. **Resource invariants:** across any number of valid logical operations, total amounts never exceed bounds.
 
-Không thể thay cả ba bằng một câu “POST có Idempotency-Key nên an toàn”. Cần test riêng từng lớp dưới race.
+Never replace all three with “POST has Idempotency-Key so it's safe.” Test each layer separately under races.
 
-## 14. Outbox, sự kiện lặp và bất biến khi tích hợp bất đồng bộ
+## 14. Outboxes, Duplicate Events, and Invariants in Async Integration
 
-Một order commit trạng thái `shipped` rồi phải phát event cho delivery service. Nếu database commit trước nhưng publish event thất bại, downstream có thể không biết shipment. Nếu publish trước commit rồi transaction rollback, downstream có thể xử lý một event cho transition chưa xảy ra.
+An order commits `shipped` and must emit an event to delivery. If DB commits first yet publishing fails, downstream misses the shipment. If published before commit and DB rolls back, downstream acts on a transition that never occurred.
 
-### 14.1. Transactional outbox
+### 14.1. Transactional Outbox
 
-Một cách triển khai trong một database transaction:
+Implemented inside one DB transaction:
 
 ```text
 BEGIN
-  UPDATE order status/version với điều kiện nguyên tử
+  UPDATE order status/version with atomic condition
   INSERT outbox(eventId, aggregateId, version, type, payload)
 COMMIT
 
 Background publisher:
-  Đọc outbox chưa được phát
+  Read unpublished outbox rows
   Publish event
-  Đánh dấu đã gửi theo chính sách
+  Mark sent per policy
 ```
 
-Outbox giúp **gắn thay đổi state với ý định phát event** ở cùng transaction. Nhưng publisher có thể phát **lặp** khi mất ACK, vì vậy consumer cần idempotent handling theo `eventId`, business key hoặc aggregate version.
+Outboxes **bind state changes to event-emission intent** in one transaction. Publishers may still emit **duplicates** if ACKs drop, so consumers need idempotent handling keyed by `eventId`, business key, or aggregate version.
 
-### 14.2. Inbox/dedup ở consumer
+### 14.2. Consumer Inboxes / Deduplication
 
 ```sql
 BEGIN;
@@ -570,33 +570,33 @@ INSERT INTO processed_events(consumer_name, event_id)
 VALUES (:consumer_name, :event_id)
 ON CONFLICT DO NOTHING;
 
--- Chỉ nếu INSERT thực sự tạo row mới:
---   áp dụng business transition của event trong cùng transaction.
+-- ONLY if INSERT actually created a new row:
+--   apply event's business transition in the same transaction.
 
 COMMIT;
 ```
 
-Đây là **pseudocode SQL theo phong cách PostgreSQL**, trong đó code ứng dụng phải kiểm tra số rows insert trước khi ghi business effects. Nếu mark “đã xử lý” và update tài nguyên nằm ở hai transactions, crash giữa hai bước có thể làm mất event logic.
+**PostgreSQL-style SQL pseudocode** where application code must verify inserted row counts before writing business effects. Separating marking “processed” and updating resources into two transactions risks dropping event logic if crashing in between.
 
-### 14.3. “Exactly once” phải nói rõ scope
+### 14.3. “Exactly Once” Must State Its Scope
 
-Trong môi trường phân tán, không nên hứa “event sẽ chỉ được giao đúng một lần” chỉ nhờ message broker. Có thể bảo đảm **một business effect không bị ghi hai lần trong storage cụ thể** nhờ unique constraint, transaction và dedup; vẫn có thể có nhiều deliveries/attempts. Với emails, HTTP calls ra nhà cung cấp hoặc thanh toán bên ngoài, cần cơ chế idempotency/đối soát của downstream để kiểm soát side effects.
+In distributed systems, never promise “events deliver literally once” solely on account of a message broker. You can guarantee **a business effect is written at most once in specific storage** via unique constraints, transactions, and dedup, even while multiple deliveries/attempts happen. For emails, outbound HTTP calls, or external payments, use downstream idempotency/reconciliation to control side effects.
 
-## 15. Invariant xuyên dịch vụ: cần trạng thái trung gian và phục hồi
+## 15. Cross-Service Invariants Need Intermediate States and Recovery
 
-Một checkout đi qua Payments, Inventory và Orders:
+A checkout spans Payments, Inventory, and Orders:
 
 ```mermaid
 flowchart LR
     A["Create checkout"] --> B["Reserve stock"]
     B --> C["Authorize payment"]
     C --> D["Confirm order"]
-    B -->|Không đủ stock| X["Reject checkout"]
+    B -->|Insufficient stock| X["Reject checkout"]
     C -->|Payment failed| Y["Release reservation"]
     D -->|Commit failed| Z["Reconcile / retry / compensate"]
 ```
 
-Nếu không có distributed transaction bảo đảm nguyên tử giữa ba dịch vụ, không thể khẳng định chúng **luôn đồng bộ cùng khoảnh khắc**. Hợp đồng nên biểu diễn:
+Without a distributed transaction enforcing atomicity across all three services, they cannot be assumed **always synchronized at every instant**. Contracts should express:
 
 ```text
 checkout.status:
@@ -609,30 +609,30 @@ checkout.status:
   failed_needs_reconciliation
 ```
 
-### 15.1. Invariant mạnh và invariant hội tụ
+### 15.1. Strong Invariants vs. Convergent Invariants
 
-- **Invariant mạnh:** không tạo hai refund approvals vượt mức captured **tại payment ledger**; cần enforce atomically ở nơi có thẩm quyền.
-- **Consistency goal có thể hội tụ:** Orders projection ở analytics cuối cùng nhận đủ events và khớp trạng thái sau một khoảng được định nghĩa.
-- **Workflow guarantee:** nếu payment authorized nhưng order không confirm, hệ thống **sẽ retry hoặc giải phóng authorization** theo rule/timeout, nhưng phải nêu rõ ngữ nghĩa hoàn tất, cách báo lỗi và trường hợp cần xử lý thủ công.
+- **Strong invariant:** never approve two refunds exceeding captured funds **at the payment ledger**; enforce atomically at the authoritative store.
+- **Convergent consistency goal:** analytics Orders projections eventually receive all events and align within a defined window.
+- **Workflow guarantee:** if payment authorized yet order fails to confirm, the system **will retry or void authorization** per rules/timeouts, stating completion semantics, failure reporting, and manual-intervention paths.
 
-Không mô tả một consistency goal “eventually” như một invariant luôn đúng ở mọi thời điểm. Cần định nghĩa **trạng thái trung gian hợp lệ, thời điểm kiểm chứng, deadline và đường phục hồi**.
+Never describe an “eventual” consistency goal as an invariant that holds at every instant. Define **valid intermediate states, verification points, deadlines, and recovery paths**.
 
-### 15.2. Compensation không nhất thiết hoàn tác hoàn hảo
+### 15.2. Compensation Is Not Always a Perfect Undo
 
-Một saga có thể gọi compensation để release stock hoặc void payment authorization, nhưng một email đã gửi không thể “thu hồi” khỏi hộp thư nhận. Tiền đã capture có thể cần **một giao dịch refund mới**, không phải xóa dòng tiền quá khứ. Vì vậy, compensation là **hành động nghiệp vụ bổ sung** với invariants và audit riêng, không phải phép đảo ngược toán học mọi side effect.
+A saga can compensate to release stock or void a payment authorization, yet a sent email cannot be “pulled back” from an inbox. Captured money may require a **new refund transaction**, not erasing past ledger rows. Thus compensation is an **additional business action** with its own invariants and audits, not mathematical reversal of every side effect.
 
-## 16. Các bất biến theo thời gian và thứ tự sự kiện
+## 16. Temporal and Event-Ordering Invariants
 
-Một số invariant phụ thuộc thời điểm:
+Some invariants depend on time:
 
-- Không dùng reservation sau `expiresAt`.
-- Không accept discount sau khi chương trình khuyến mãi kết thúc.
-- Một event có sequence thấp hơn state đã áp dụng không được rollback state mới.
-- Một settlement không được ghi trước khi những điều kiện nghiệp vụ bắt buộc hoàn tất.
+- Never redeem a reservation after `expiresAt`.
+- Never accept a discount after a promotion ends.
+- An event with a lower sequence than applied state must never roll back newer state.
+- A settlement must never record before mandatory business prerequisites complete.
 
-### 16.1. Dùng nguồn thời gian có thẩm quyền
+### 16.1. Use Authoritative Time Sources
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```json
 {
@@ -641,11 +641,11 @@ Giả sử client gửi:
 }
 ```
 
-Nếu bảo đảm “reservation chưa hết hạn **khi server chấp nhận**”, server không được tin `clientOccurredAt` là đồng hồ có thẩm quyền. Client có thể offline, lệch giờ hoặc cố tình gửi quá khứ. Cần kiểm tra bằng thời gian của thành phần có thẩm quyền hoặc policy đã thống nhất tại transaction boundary.
+If the rule is “reservation unexpired **when accepted by the server**,” the server must not trust `clientOccurredAt` as authoritative. Clients can be offline, clock-skewed, or forged. Check against the authoritative component's clock or agreed policy at the transaction boundary.
 
-### 16.2. Race khi job hết hạn và confirm cùng lúc
+### 16.2. Races Between Expiry Jobs and Confirmations
 
-Worker expiry và command confirm có thể cùng nhìn reservation `active`. Nếu cả hai transition dựa vào read-then-write, chúng có thể cùng tạo side effects. Một thiết kế có thể dùng conditional updates:
+An expiry worker and a confirm command can both see reservation `active`. If both use read-then-write, both can trigger side effects. Conditional updates prevent this:
 
 ```sql
 UPDATE reservations
@@ -656,15 +656,15 @@ WHERE id = :id
   AND expires_at > CURRENT_TIMESTAMP;
 ```
 
-Expiry worker tương tự chỉ chuyển `active -> expired` khi đã quá hạn. Chỉ một transition được commit hợp lệ theo cơ chế atomic của storage; cần xét đồng hồ/transaction timestamp semantics cụ thể của DB và chính sách xử lý tại đúng ranh giới thời hạn.
+Similarly, the expiry worker transitions `active -> expired` only once past deadline. Storage atomicity ensures only one transition commits; account for DB transaction-timestamp semantics and boundary-edge policies.
 
-### 16.3. Event ordering và version
+### 16.3. Event Ordering and Versions
 
-Nếu consumer nhận `OrderDelivered(version=12)` rồi sau đó `OrderShipped(version=11)`, không được thay trạng thái cuối từ `delivered` về `shipped`. Có thể dùng aggregate version, expected version, causal ordering hoặc state-machine guard tùy hệ thống. Dùng timestamp client đơn thuần để quyết định “event nào mới hơn” có thể sai vì clock skew.
+If a consumer receives `OrderDelivered(version=12)` followed by `OrderShipped(version=11)`, it must never revert final state from `delivered` to `shipped`. Use aggregate versions, expected versions, causal ordering, or state-machine guards per system. Relying solely on client timestamps to determine “newer” fails under clock skew.
 
-## 17. Authorization là bất biến an toàn xuyên suốt toàn operation
+## 17. Authorization Is a Security Invariant Across the Entire Operation
 
-Một caller có token `orders:write` nhưng muốn sửa đơn của tenant khác. **Không đủ** chỉ kiểm scope trước khi ghi:
+A caller holds an `orders:write` token yet targets another tenant's order. Checking scope before writing **is not enough**:
 
 ```http
 POST /v1/orders/ORD-OTHER-TENANT/cancellations HTTP/1.1
@@ -674,15 +674,15 @@ Content-Type: application/json
 {"reason":"requested"}
 ```
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-1. Credential hợp lệ cho API, audience và issuer đúng.
-2. Identity/tenant từ nguồn đã xác thực, không tin `tenantId` tự khai.
-3. Caller có quyền command `cancel` trên **order cụ thể**.
-4. Resource ở state cho phép hủy.
-5. Các side effects và outbox chỉ áp vào đúng tenant đã phân quyền.
+1. Valid credential for the API, correct audience and issuer.
+2. Identity/tenant from authenticated sources, never trusting self-declared `tenantId`.
+3. Caller authorized for `cancel` on that **specific order**.
+4. Resource in a cancelable state.
+5. Side effects and outboxes apply solely within the authorized tenant.
 
-### 17.1. Conditional write phải bao gồm scope quyền khi thích hợp
+### 17.1. Include Permission Scope in Conditional Writes Where Appropriate
 
 ```sql
 UPDATE orders
@@ -693,44 +693,44 @@ WHERE id = :order_id
   AND status IN ('created', 'confirmed');
 ```
 
-Đây không phải authorization policy đầy đủ: user có thể chỉ được hủy **đơn của chính mình**, còn tenant predicate mới chỉ cách ly giữa tenants. Nhưng predicate giúp giảm rủi ro update ngoài phạm vi khi race xảy ra.
+This alone is not a complete authorization policy: a user might only cancel **their own orders**, whereas tenant predicates only isolate tenants. Still, predicates shrink blast radius during races.
 
-### 17.2. Đừng làm lộ thông tin qua phân loại lỗi
+### 17.2. Never Leak Data Through Error Classification
 
-Nếu order thuộc tenant khác, server có thể trả `404` để không tiết lộ sự tồn tại theo policy. Không trả `409 ORDER_ALREADY_DELIVERED` cho order mà caller **không có quyền biết**. Error code, `currentState` và response timing đều có thể là kênh tiết lộ dữ liệu.
+If an order belongs to another tenant, return `404` per non-disclosure policy. Never return `409 ORDER_ALREADY_DELIVERED` for an order the caller **is forbidden to know about**. Error codes, `currentState`, and response timings can all leak information.
 
-## 18. Tách bạch validation lỗi, precondition lỗi và invariant conflict
+## 18. Separating Validation Errors, Precondition Errors, and Invariant Conflicts
 
-Một operation có thể bị từ chối vì những nguyên nhân khác nhau. Mã HTTP thích hợp giúp client chọn hành vi phục hồi.
+An operation can be rejected for distinct reasons. Accurate HTTP codes help clients choose recovery behavior.
 
-| Tình huống | HTTP thường cân nhắc | Lý do | Client nên làm gì? |
+| Situation | HTTP typically considered | Reason | What should the client do? |
 | --- | --- | --- | --- |
-| JSON sai cú pháp | `400 Bad Request` | Request không parse được. | Sửa payload. |
-| `amountMinor` âm hoặc kiểu sai | `400`/`422` theo contract | Nội dung request không hợp lệ. | Sửa giá trị. |
-| Resource không tồn tại/không được tiết lộ | `404 Not Found` | Không có target khả dụng. | Kiểm tra ID/quyền. |
-| Resource tồn tại nhưng trạng thái cấm thao tác | `409 Conflict` | Conflict với trạng thái hiện tại. | Lấy state mới, đổi workflow. |
-| Business key đã dùng bởi operation khác | `409 Conflict` | Vi phạm uniqueness quy định. | Đối soát/chọn reference khác. |
-| `If-Match` không khớp | `412 Precondition Failed` | HTTP precondition không thỏa. | Re-fetch version rồi quyết định lại. |
-| Thiếu `If-Match` khi bắt buộc | `428 Precondition Required` | API yêu cầu conditional request. | Lấy validator và gửi điều kiện. |
-| Hết rate quota | `429 Too Many Requests` | Lưu lượng của caller vượt limit. | Backoff/defer theo hợp đồng. |
-| Service overload/unavailable | `503 Service Unavailable` | Năng lực dịch vụ tạm thời không đáp ứng. | Retry có kiểm soát, kiểm idempotency. |
-| Lỗi chương trình/transaction không phân loại | `500`/`503` hoặc lỗi phù hợp | Không mặc nhiên là input sai. | Điều tra và phục hồi theo policy. |
+| Malformed JSON syntax | `400 Bad Request` | Request unparseable. | Fix payload. |
+| Negative `amountMinor` or wrong type | `400`/`422` per contract | Invalid request content. | Fix value. |
+| Resource absent / undisclosed | `404 Not Found` | No usable target. | Verify ID / permissions. |
+| Resource exists, state forbids action | `409 Conflict` | Conflicts with current state. | Fetch fresh state, switch workflow. |
+| Business key used by another operation | `409 Conflict` | Violates uniqueness rule. | Reconcile / choose another reference. |
+| `If-Match` mismatches | `412 Precondition Failed` | HTTP precondition failed. | Re-fetch version and decide again. |
+| Missing required `If-Match` | `428 Precondition Required` | API requires conditional request. | Fetch validator and resend header. |
+| Rate quota exceeded | `429 Too Many Requests` | Caller traffic exceeded limit. | Backoff/defer per contract. |
+| Service overloaded / unavailable | `503 Service Unavailable` | Temporary capacity failure. | Controlled retry, check idempotency. |
+| Unclassified code / transaction failure | `500`/`503` or suitable error | Do not assume bad input. | Investigate and recover per policy. |
 
-### 18.1. 409 không có nghĩa client được retry liên tục
+### 18.1. 409 Does Not Mean Clients Should Retry Continuously
 
-Nếu `REFUND_LIMIT_EXCEEDED` xảy ra vì không còn balance hoàn được, thử lại cùng request mỗi giây chỉ tăng tải. Ngược lại, một `409` do cùng idempotency key đang xử lý **có thể** được phục hồi bằng polling/status lookup theo contract; cần **code riêng**.
+If `REFUND_LIMIT_EXCEEDED` occurs because no refundable balance remains, retrying every second just adds load. Conversely, a `409` due to an in-progress idempotency key **may** recover via polling/status lookup per contract, needing a **distinct code**.
 
-### 18.2. 412 không đồng nghĩa invariant bị phá
+### 18.2. 412 Does Not Mean an Invariant Was Broken
 
-`412` là **request không vượt qua HTTP precondition**; server chưa cần kết luận transition sẽ vi phạm invariant nếu bỏ precondition. Client không được tự sửa ETag hoặc tự override update chỉ vì muốn vượt qua conflict.
+`412` means the **request failed an HTTP precondition**; the server need not determine whether the transition would violate invariants absent preconditions. Clients must never swap ETags or force overrides just to clear a conflict.
 
-### 18.3. Đừng biến mọi lỗi thành 500
+### 18.3. Never Turn Every Error into 500
 
-Một yêu cầu giữ chỗ khi đã hết hàng thường là **kết quả nghiệp vụ dự đoán được**, không phải hạ tầng hỏng. Nếu API trả `500`, retry middleware có thể lặp vô ích và làm hệ thống quá tải. Phải phân biệt **business rejection** với **system failure** trong error catalog và metrics.
+A stock reservation failing because inventory ran out is a **predictable business outcome**, not broken infrastructure. Returning `500` makes retry middleware loop needlessly and overload the system. Separate **business rejections** from **system failures** in error catalogs and metrics.
 
-## 19. Problem Details: làm rõ invariant nào khiến request bị từ chối
+## 19. Problem Details: Clarifying Which Invariant Rejected the Request
 
-RFC 9457 cung cấp `application/problem+json` cho lỗi HTTP có cấu trúc:
+RFC 9457 provides `application/problem+json` for structured HTTP errors:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -740,49 +740,49 @@ X-Request-ID: req-92c1
 
 {
   "type": "https://inventory.example.org/problems/insufficient-stock",
-  "title": "Không thể giữ chỗ vì không đủ tồn khả dụng",
+  "title": "Cannot reserve due to insufficient available stock",
   "status": 409,
   "code": "INSUFFICIENT_STOCK",
-  "detail": "Số lượng yêu cầu vượt mức có thể cấp phát.",
+  "detail": "Requested quantity exceeds allocatable stock.",
   "operation": "reserve_stock"
 }
 ```
 
-`code`, `operation` và `X-Request-ID` là extensions/quy ước của API, **không phải members bắt buộc của RFC 9457**. `type` định danh problem type có thể được consumer dùng ổn định; `title`/`detail` là text dành cho người đọc, có thể được bản địa hóa.
+`code`, `operation`, and `X-Request-ID` are API extensions/conventions, **not mandatory members of RFC 9457**. `type` identifies the problem type stably for consumers; `title`/`detail` are human-readable text that may be localized.
 
-### 19.1. Có nên trả số tồn còn lại?
+### 19.1. Should Remaining Stock Be Returned?
 
-Một `409 INSUFFICIENT_STOCK` có thể trả `availableQuantity` nếu caller **được quyền biết** và nếu số đó là snapshot có ý nghĩa. Nhưng con số có thể thay đổi ngay sau response do concurrency; nó không phải reservation. Với tenant khác hoặc catalog nhạy cảm, việc lộ số tồn có thể vi phạm quyền riêng tư hoặc bí mật kinh doanh. **Không phải càng nhiều metadata lỗi càng tốt.**
+A `409 INSUFFICIENT_STOCK` may return `availableQuantity` if the caller **is permitted to know it** and the snapshot is meaningful. Yet that figure can change immediately after the response under concurrency; it is not a reservation. For external tenants or sensitive catalogs, disclosing stock counts may violate privacy or trade secrets. **More error metadata is not always better.**
 
-### 19.2. Một catalog theo bất biến
+### 19.2. An Invariant-Keyed Error Catalog
 
-| Invariant/code | HTTP minh họa | Điều kiện | Hướng phục hồi |
+| Invariant / code | Illustrative HTTP | Condition | Recovery path |
 | --- | --- | --- | --- |
-| `INSUFFICIENT_STOCK` | `409` | Không còn lượng tồn được phép reserve. | Giảm quantity/chọn kho khác; không retry mù. |
-| `EXTERNAL_REFERENCE_CONFLICT` | `409` | Business key đã được dùng bởi resource khác. | Đối soát hoặc chọn key hợp lệ khác. |
-| `INVALID_ORDER_TRANSITION` | `409` | State hiện tại không cho command. | Lấy state mới/chọn workflow khác. |
-| `REFUND_LIMIT_EXCEEDED` | `409` | Tổng refund + holds vượt captured. | Giảm amount/đối soát. |
-| `STALE_RESOURCE_VERSION` | `412` | `If-Match` không thỏa. | Re-fetch, review và quyết định lại. |
-| `PRECONDITION_REQUIRED` | `428` | Thiếu conditional header bắt buộc. | Lấy validator rồi gửi header. |
-| `IDEMPOTENCY_KEY_REUSED` | `409` theo contract | Cùng key nhưng request khác fingerprint. | Tạo operation mới với key mới nếu đó là ý định thật. |
-| `INVALID_AMOUNT` | `422` theo contract | Amount sai kiểu/range/currency/precision. | Sửa input. |
+| `INSUFFICIENT_STOCK` | `409` | Insufficient reservable quantity remaining. | Lower quantity / pick another warehouse; no blind retries. |
+| `EXTERNAL_REFERENCE_CONFLICT` | `409` | Business key already owned by another resource. | Reconcile or pick another valid key. |
+| `INVALID_ORDER_TRANSITION` | `409` | Current state forbids command. | Fetch fresh state / switch workflow. |
+| `REFUND_LIMIT_EXCEEDED` | `409` | Total refunds + holds exceed captured funds. | Reduce amount / reconcile. |
+| `STALE_RESOURCE_VERSION` | `412` | `If-Match` unsatisfied. | Re-fetch, review, and decide again. |
+| `PRECONDITION_REQUIRED` | `428` | Missing required conditional header. | Fetch validator and include header. |
+| `IDEMPOTENCY_KEY_REUSED` | `409` per contract | Same key with different request fingerprint. | Start a new operation with a new key if genuinely intended. |
+| `INVALID_AMOUNT` | `422` per contract | Wrong type/range/currency/precision for amount. | Fix input. |
 
-**Không dựa vào `detail` string để viết business logic client.** Hãy dùng status và `type`/`code` đã cam kết, đồng thời xử lý body không phải JSON khi lỗi xuất phát từ gateway.
+**Never write client business logic by parsing `detail` strings.** Branch on status and committed `type`/`code`, and handle non-JSON error bodies when failures originate at gateways.
 
-## 20. HTTP response phải phản ánh giai đoạn đã đạt được
+## 20. HTTP Responses Must Reflect the Stage Reached
 
-Trong workflow có bước bất đồng bộ, các trạng thái **received**, **accepted**, **committed**, **settled** khác nhau.
+In workflows with async steps, **received**, **accepted**, **committed**, and **settled** differ.
 
-| Giai đoạn | Có thể công bố bằng | Điều provider thực sự cam kết |
+| Stage | How to publish | What the provider actually promises |
 | --- | --- | --- |
-| Đã nhận HTTP bytes | Không nhất thiết có response thành công. | Chỉ có traffic đến gateway, chưa có operation. |
-| Đã validate và nhận job bền vững | `202 Accepted` + operation ID/status URL. | Công việc được chấp nhận để xử lý, chưa chắc thành công. |
-| Đã tạo resource giao dịch bền vững | `201 Created` + `Location`. | Resource tồn tại theo contract, business postconditions đến mức đã cam kết. |
-| Đã cập nhật thành công không cần body | `204 No Content`. | Update đã hoàn tất theo API contract; response không có body. |
-| Business invariant bị chặn | `409`, `412`, `422`... | Không commit effect bị cấm theo policy; error mapping đúng. |
-| Không có HTTP response do timeout | Network failure. | Client **không biết** transaction đã commit hay chưa. |
+| HTTP bytes received | Not necessarily a success response. | Traffic reached gateway, no operation yet. |
+| Validated and job durably accepted | `202 Accepted` + operation ID/status URL. | Job accepted for processing, not guaranteed to succeed. |
+| Transaction resource durably created | `201 Created` + `Location`. | Resource exists per contract, business postconditions true up to committed level. |
+| Update succeeded without needing body | `204 No Content`. | Update finished per API contract; no body returned. |
+| Business invariant blocked | `409`, `412`, `422`... | Forbidden effect not committed per policy; accurate error mapping. |
+| No HTTP response due to timeout | Network failure. | Client **does not know** whether transaction committed. |
 
-### 20.1. 202 không tự khẳng định nghiệp vụ thành công
+### 20.1. 202 Does Not Assert Business Success
 
 ```http
 HTTP/1.1 202 Accepted
@@ -796,15 +796,15 @@ Content-Type: application/json
 }
 ```
 
-Client có thể hỏi `GET /v1/operations/OP-1042` hoặc nhận webhook theo contract. Sau đó operation có thể thành `succeeded`, `rejected`, `failed` hoặc `compensation_pending`. **Không gửi lại một business command mới chỉ vì job chưa xong**, nếu API đã chấp nhận operation cũ.
+Clients can poll `GET /v1/operations/OP-1042` or receive webhooks per contract. Later the operation becomes `succeeded`, `rejected`, `failed`, or `compensation_pending`. **Never send a new business command just because a job isn't done yet** once the API accepted the original operation.
 
-### 20.2. Không che điều kiện thất bại bằng response 200
+### 20.2. Never Hide Failure Conditions Behind 200 Responses
 
-Một pattern như `HTTP 200 {"success":false,"error":"insufficient_stock"}` khiến HTTP intermediaries và retry logic khó phân biệt kết quả. Nếu nghiệp vụ đã từ chối request theo điều kiện, dùng status phù hợp và body lỗi có cấu trúc. Có ngoại lệ khi API mô hình hóa một **operation resource** có trạng thái `rejected` và GET nó trả `200`; khi đó `200` nghĩa GET operation thành công, **không phải business operation đã thành công**.
+Patterns like `HTTP 200 {"success":false,"error":"insufficient_stock"}` confuse HTTP intermediaries and retry logic. When business logic rejects a request, use an appropriate error status and structured error body. An exception is an **operation resource** holding `status: rejected` whose GET returns `200`; there `200` means querying the operation succeeded, **not that the business operation succeeded**.
 
-## 21. Thiết kế hợp đồng hoàn tiền mẫu: request, effect và errors
+## 21. Designing a Sample Refund Contract: Request, Effects, and Errors
 
-Giả sử Refund API cho phép tạo refund cho một captured payment:
+Suppose the Refund API creates refunds against a captured payment:
 
 ```http
 POST /v1/payments/PAY-9/refunds HTTP/1.1
@@ -820,17 +820,17 @@ Idempotency-Key: refund-order-1042-partial-1
 }
 ```
 
-**Hợp đồng minh họa** của operation:
+**Illustrative contract** for the operation:
 
-1. `PAY-9` là payment thuộc merchant/tenant đã xác thực và caller có quyền hoàn tiền.
-2. `amountMinor` là integer dương, cùng currency hợp lệ, không được tự đổi precision.
-3. Payment ở trạng thái có thể hoàn, đã capture theo domain.
-4. `refunded + reservedRefunds + requestedAmount <= capturedAmount` tại commit reservation.
-5. Cùng `Idempotency-Key` trong scope và cùng request fingerprint không tạo refund lần hai.
-6. Nếu tạo refund record thành công, trả refund/operation ID, trạng thái có ý nghĩa và nơi tra cứu.
-7. Nếu downstream xử lý sau, refund có thể ở `pending`; **không gọi là hoàn tiền thành công** trước settlement.
+1. `PAY-9` belongs to the authenticated merchant/tenant and the caller holds refund permissions.
+2. `amountMinor` is a positive integer in valid matching currency without silent precision conversion.
+3. Payment is captured and in a refundable domain state.
+4. `refunded + reservedRefunds + requestedAmount <= capturedAmount` at reservation commit.
+5. Same `Idempotency-Key` in scope with matching request fingerprint creates no second refund.
+6. Upon creating the refund record, return refund/operation ID, meaningful status, and lookup path.
+7. If settled asynchronously downstream, the refund may be `pending`; **never call it completed** prior to settlement.
 
-### 21.1. Response khi operation được tạo
+### 21.1. Response When the Operation Is Created
 
 ```http
 HTTP/1.1 201 Created
@@ -846,9 +846,9 @@ Content-Type: application/json
 }
 ```
 
-`201` ở đây cam kết **refund resource đã được tạo**, **không** đồng nghĩa tiền đã hoàn thành công. Nếu API chọn xử lý dưới dạng job không tạo ngay refund resource, `202` có thể phù hợp hơn. Sự khác biệt phải rõ trong contract.
+`201` here promises the **refund resource was created**, **not** that funds finished settling. If the API runs as a job without immediately creating a refund resource, `202` fits better. Clarify the distinction in the contract.
 
-### 21.2. Response khi invariant bị từ chối
+### 21.2. Response When the Invariant Rejects
 
 ```http
 HTTP/1.1 409 Conflict
@@ -856,17 +856,17 @@ Content-Type: application/problem+json
 
 {
   "type": "https://payments.example.org/problems/refund-limit-exceeded",
-  "title": "Không thể hoàn quá số tiền còn cho phép",
+  "title": "Cannot refund more than remaining allowed amount",
   "status": 409,
   "code": "REFUND_LIMIT_EXCEEDED"
 }
 ```
 
-Không gửi một side effect “thử hoàn tiền với nhà cung cấp” **trước khi** giữ ngân sách hoàn tiền atomically. Nếu downstream có thể từ chối sau khi reservation thành công, cần release hoặc điều chỉnh hold đúng transition, không để balance bị kẹt mãi.
+Never dispatch an external “attempt refund with provider” **before** atomically holding refund budget. If a downstream can decline after reservation succeeds, release or adjust the hold cleanly via state transitions so balances never stay trapped.
 
-## 22. OpenAPI 3.1: mô tả invariant bằng điều kiện và response
+## 22. OpenAPI 3.1: Documenting Invariants via Preconditions and Responses
 
-OpenAPI mô tả request/response schemas, nhưng không tự thực thi một invariant liên quan đến dữ liệu runtime. Ví dụ rút gọn:
+OpenAPI describes request/response schemas, yet cannot enforce runtime data invariants by itself. Abbreviated example:
 
 ```yaml
 openapi: 3.1.0
@@ -878,14 +878,14 @@ servers:
 paths:
   /payments/{paymentId}/refunds:
     post:
-      summary: Tạo yêu cầu hoàn tiền
+      summary: Create a refund request
       description: >
-        Chỉ chấp nhận khi caller được phép thao tác trên payment,
-        amountMinor là số nguyên dương cùng currency và tổng số tiền
-        đã hoàn + đang được giữ + yêu cầu mới không vượt capturedAmount.
-        Điều kiện được kiểm tra atomically tại commit của reservation.
-        Idempotency-Key đại diện cho một logical operation trong
-        phạm vi merchant và endpoint theo chính sách TTL được công bố.
+        Accepted only when the caller is authorized on the payment,
+        amountMinor is a positive integer in matching currency, and
+        total refunded + currently held + requested amount does not
+        exceed capturedAmount. Verified atomically at reservation commit.
+        Idempotency-Key identifies one logical operation within merchant
+        and endpoint scope under published TTL policy.
       parameters:
         - name: paymentId
           in: path
@@ -896,8 +896,8 @@ paths:
           in: header
           required: true
           description: >
-            Dùng lại cùng key và cùng request để retry; tái sử dụng key
-            cho request khác bị từ chối theo hợp đồng.
+            Reuse same key and request for retries; reusing key for
+            a different request is rejected per contract.
           schema:
             type: string
             minLength: 1
@@ -922,7 +922,7 @@ paths:
                   enum: [returned_items, duplicate_charge, other]
       responses:
         "201":
-          description: Refund resource đã được tạo; có thể đang pending
+          description: Refund resource created; may be pending
           headers:
             Location:
               schema:
@@ -932,19 +932,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/Refund"
         "404":
-          description: Payment không tồn tại hoặc không được tiết lộ
+          description: Payment absent or undisclosed
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Business invariant, state hoặc idempotency conflict
+          description: Business invariant, state, or idempotency conflict
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: Dữ liệu input không hợp lệ về ngữ nghĩa
+          description: Semantically invalid input data
           content:
             application/problem+json:
               schema:
@@ -980,22 +980,22 @@ components:
           type: string
         code:
           type: string
-          description: Extension ổn định do API định nghĩa.
+          description: Stable extension defined by the API.
 ```
 
-Đây là **tài liệu API minh họa**, không phải sản phẩm có thể triển khai chỉ bằng việc paste YAML. `description` diễn giải invariant, còn transaction, uniqueness, auth và idempotency phải được thực thi trong runtime. Với currency khác VND hoặc scale khác, schema và business rules phải thay theo sản phẩm, không dùng `enum: [VND]` như một quy tắc chung.
+This is **illustrative API documentation**, not something deployable by pasting YAML. `description` documents invariants, while transactions, uniqueness, auth, and idempotency must be enforced at runtime. For currencies other than VND or different scales, adapt schemas and rules to your product rather than treating `enum: [VND]` as universal.
 
-### 22.1. Schema làm được gì, không làm được gì?
+### 22.1. What Schemas Can—and Cannot—Do
 
-- `type: integer` và `minimum: 1` giúp kiểm tra từng field.
-- `required` làm rõ missing field trong JSON object.
-- `enum` giới hạn giá trị được hỗ trợ.
-- `responses` giúp client nhận diện các lỗi dự kiến.
-- **Không thể chỉ nhờ JSON Schema** xác minh `refunded+reserved+amount <= captured`, không thể chặn race và không thể kiểm tra user có quyền hoàn tiền đối với resource này.
+- `type: integer` and `minimum: 1` check individual fields.
+- `required` catches missing fields in JSON objects.
+- `enum` restricts supported values.
+- `responses` help clients recognize expected error shapes.
+- **JSON Schema alone cannot** verify `refunded+reserved+amount <= captured`, block concurrency races, or check whether the user has refund permissions on that resource.
 
-## 23. Thiết kế handler: ghi đúng một lần ở ranh giới transaction
+## 23. Handler Design: Writing Exactly Once at the Transaction Boundary
 
-Pseudo-code TypeScript sau minh họa **ý tưởng** triển khai, không phải code production:
+The TypeScript pseudocode below illustrates the **implementation idea**, not production code:
 
 ```typescript
 type RefundCommand = {
@@ -1016,10 +1016,10 @@ async function createRefund(cmd: RefundCommand, auth: AuthContext) {
     amountMinor: cmd.amountMinor,
     currency: cmd.currency,
     reason: cmd.reason
-  }); // Thuật toán phải do contract định nghĩa.
+  }); // Algorithm must be defined by contract.
 
   return database.transaction(async (tx) => {
-    // Lock hoặc compare-and-swap theo scope thật sự của payment.
+    // Lock or compare-and-swap matching actual payment scope.
     const payment = await tx.lockPayment({
       id: cmd.paymentId,
       merchantId: auth.merchantId
@@ -1037,7 +1037,7 @@ async function createRefund(cmd: RefundCommand, auth: AuthContext) {
       if (prior.fingerprint !== fingerprint) {
         throw conflict("IDEMPOTENCY_KEY_REUSED");
       }
-      return prior.storedResult; // Hoặc state/response replay theo contract.
+      return prior.storedResult; // Or state/response replay per contract.
     }
 
     if (payment.status !== "captured") {
@@ -1072,52 +1072,52 @@ async function createRefund(cmd: RefundCommand, auth: AuthContext) {
 }
 ```
 
-**Cảnh báo về ví dụ:** Thứ tự `findOperationByKey` và `insertIdempotencyOperation` **chưa đủ bảo vệ concurrent inserts** nếu hai requests cùng key chạy song song. Storage phải có **UNIQUE(merchantId, operationType, key)**, transaction isolation/locking phù hợp và cơ chế bắt unique conflict rồi đọc lại operation. Tương tự, `lockPayment` phải thực sự serialization hóa update các counters của payment trong database; không chỉ là tên hàm. Nếu không, pseudo-code vẫn có race.
+**Warning about this example:** Calling `findOperationByKey` then `insertIdempotencyOperation` **does not sufficiently protect concurrent inserts** when two same-key requests run concurrently. Storage needs **`UNIQUE(merchantId, operationType, key)`**, proper transaction isolation/locking, and conflict handling to catch unique violations and re-read the operation. Likewise, `lockPayment` must genuinely serialize payment counter updates in the DB, not just exist as a method name; otherwise races remain.
 
-### 23.1. Điểm cần bổ sung trong production
+### 23.1. What Production Needs Additionally
 
-1. **Authentication và merchant scope:** dùng credential đáng tin, không lấy merchant ID từ request body.
-2. **Amount precision:** xác minh currency/unit và dùng kiểu chính xác phù hợp hệ thống.
-3. **Unique constraints:** trên idempotency key, refund IDs, provider reference và business keys.
-4. **Atomic writes:** mọi cập nhật balance/hold, refund record, operation record và outbox phải có transaction semantics rõ.
-5. **Isolation:** transaction không được cho phép hai requests cùng tiêu hết balance qua snapshot cũ.
-6. **Error mapping:** trừ lỗi dự đoán được khỏi lỗi hạ tầng, che dữ liệu payment ngoài quyền.
-7. **Downstream processing:** idempotent provider call, settlement/reconciliation và release hold khi thất bại.
-8. **Crash recovery:** worker có thể nhận lại outbox event, operation có thể đang pending lâu hơn bình thường.
-9. **Tracing/Audit:** log operation ID và state transition không chứa raw token/PII.
-10. **Response replay:** nếu response trước bị mất, nhận lại operation trước đó thay vì tạo refund mới.
+1. **Authentication and merchant scope:** use trusted credentials, never taking merchant ID from request bodies.
+2. **Amount precision:** verify currency/units and use exact types matching system contracts.
+3. **Unique constraints:** on idempotency keys, refund IDs, provider references, and business keys.
+4. **Atomic writes:** balance/hold updates, refund rows, operation records, and outboxes need clear transaction semantics.
+5. **Isolation:** transactions must not let two requests both exhaust balances against stale snapshots.
+6. **Error mapping:** separate predictable business rejections from infrastructure errors, hiding unauthorized payment details.
+7. **Downstream processing:** idempotent provider calls, settlement/reconciliation, and releasing holds on failure.
+8. **Crash recovery:** workers may redeliver outbox events, and operations may stay pending longer than usual.
+9. **Tracing/Audit:** log operation IDs and state transitions without raw tokens or PII.
+10. **Response replay:** if an earlier response dropped, return the prior operation rather than creating a new refund.
 
-## 24. Kiểm thử bất biến: không chỉ thử một request thành công
+## 24. Testing Invariants: Not Just Testing One Happy Request
 
-Bất biến nói về **mọi transition hợp lệ** và tình huống tranh chấp. Test cần nhiều hơn schema validation hoặc snapshot JSON.
+Invariants govern **all valid transitions** and contention schedules. Tests need more than schema checks or JSON snapshots.
 
-### 24.1. Danh mục kiểm thử
+### 24.1. Test Categories
 
-| Loại | Ví dụ | Điều muốn xác minh |
+| Category | Example | What to verify |
 | --- | --- | --- |
-| Input boundary | `quantity=0`, `amountMinor=-1`, null, kiểu sai | Request sai bị từ chối trước business write. |
-| Precondition | ETag cũ | `412`, không update dù payload hợp lệ. |
-| State machine | Hủy `delivered` | `409` và không tạo cancellation side effects. |
-| Unique key | Hai create cùng `(tenant, externalId)` | Tối đa một resource trong scope. |
-| Concurrent stock | N requests giữ hàng khi tổng yêu cầu lớn hơn available | Tổng reservation committed không vượt ngưỡng. |
-| Concurrent refund | Hai refunds tổng vượt captured | Không thể cùng commit full amounts. |
-| Retry same key | Cùng POST/key/payload lặp nhiều lần | Tối đa một logical operation/business effect. |
-| Key reuse khác payload | Cùng key nhưng amount khác | Lỗi conflict, không trả kết quả của operation cũ như request mới. |
-| Crash after commit | Mất response sau khi transaction commit | Replay/lookup tìm được operation, không tạo bản sao. |
-| Crash before commit | Handler crash giữa transaction | Không để lại half-written business state. |
-| Outbox duplicate | Event được publish hai lần | Consumer business effect không lặp ngoài contract. |
-| Event reorder | Version 12 trước version 11 | Không ghi đè state mới bằng state cũ. |
-| Expiry race | Confirm và expire reservation đồng thời | Không vừa confirm vừa release cùng reservation. |
-| Tenant crossover | User tenant A thao tác order tenant B | Không commit hoặc lộ state ngoài quyền. |
-| Downstream outage | Refund provider trả timeout | Pending/reconcile hợp lệ, không đánh dấu thành công giả. |
-| Data migration | Thêm unique constraint trên dữ liệu cũ | Có kế hoạch giải quyết collisions trước khi bật constraint. |
+| Input boundary | `quantity=0`, `amountMinor=-1`, null, wrong type | Invalid requests rejected before business writes. |
+| Precondition | Stale ETag | `412`, no update despite valid payload. |
+| State machine | Cancel `delivered` | `409` and zero cancellation side effects created. |
+| Unique key | Two creates sharing `(tenant, externalId)` | At most one resource in scope. |
+| Concurrent stock | N reserve requests exceeding available stock | Committed reservations never exceed threshold. |
+| Concurrent refunds | Two refunds summing past captured amount | Cannot both commit full amounts. |
+| Retry same key | Same POST/key/payload repeated multiple times | At most one logical operation / business effect. |
+| Key reuse different payload | Same key with different amount | Conflict error, never returning old operation as new request. |
+| Crash after commit | Response lost after transaction commits | Replay/lookup finds operation without duplicates. |
+| Crash before commit | Handler dies mid-transaction | No half-written business state remains. |
+| Outbox duplicate | Event published twice | Consumer business effect never repeats outside contract. |
+| Event reorder | Version 12 arrives before version 11 | Never overwrites newer state with stale state. |
+| Expiry race | Confirm and expire reservation concurrently | Never both confirms and releases the same reservation. |
+| Tenant crossover | Tenant A user acts on tenant B order | Neither commits nor leaks unauthorized state. |
+| Downstream outage | Refund provider times out | Valid pending/reconcile state, never marks fake success. |
+| Data migration | Adding unique constraint to legacy data | Collision-resolution plan before enabling constraint. |
 
-### 24.2. Property-based testing
+### 24.2. Property-Based Testing
 
-Thay vì chỉ kiểm vài case cụ thể, sinh chuỗi operations có điều kiện:
+Rather than checking only a few static cases, generate conditional operation sequences:
 
 ```text
-State ban đầu:
+Initial state:
   onHand = 20
   reserved = 0
   safetyStock = 2
@@ -1128,103 +1128,103 @@ Random operations:
   expire(reservationId)
   adjustOnHand(delta)
 
-Sau mỗi transition đã commit:
+After every committed transition:
   reserved >= 0
   onHand - reserved - safetyStock >= 0
-  mỗi reservation active được tính đúng một lần
+  every active reservation is counted exactly once
 ```
 
-**Lưu ý:** generator phải mô hình hóa các trạng thái cho phép, quyền, timeouts và consistency semantics. Nếu hệ thống thiết kế cho oversell, property phải theo chính sách oversell; không áp một invariant sai với domain.
+**Note:** generators must model permitted states, permissions, timeouts, and consistency semantics. If the system allows overselling, test against the oversell policy rather than forcing the wrong domain invariant.
 
-### 24.3. Concurrent/stress testing
+### 24.3. Concurrent / Stress Testing
 
-Chạy nhiều workers đồng thời cùng chạm resource nóng. Test cần:
+Run multiple workers hitting hot resources simultaneously. Tests need:
 
-- Các requests bắt đầu gần cùng lúc, không chỉ chạy tuần tự.
-- Trễ ngẫu nhiên giữa các bước đọc/ghi để tăng khả năng lộ race.
-- Trường hợp lock contention, deadlock, serialization errors và transaction retries.
-- Kiểm tra **database state thực** sau test, không chỉ HTTP statuses.
-- Kiểm tra outbox, events và downstream effects để phát hiện double-send.
-- Test chạy trên database/isolation thật hoặc tương đương, vì SQLite/in-memory mocks có thể không phản ánh semantics production.
+- Requests starting nearly simultaneously, not sequentially.
+- Random delays between read/write steps to surface races.
+- Handling lock contention, deadlocks, serialization errors, and transaction retries.
+- Inspecting **actual database state** post-test, not just HTTP statuses.
+- Inspecting outboxes, events, and downstream effects to catch double-sends.
+- Running against real production-like databases/isolation, because SQLite/in-memory mocks often miss production locking semantics.
 
-### 24.4. Fault injection
+### 24.4. Fault Injection
 
-Mô phỏng crash sau từng mốc: sau insert operation, sau giữ balance, trước commit, sau commit nhưng trước gửi response, trước/sau publish outbox, trước/sau nhận ACK downstream. **Mỗi mốc phải có đường phục hồi được thiết kế**, và bất biến phải vẫn đúng tại điểm commit được cam kết.
+Simulate crashes at every milestone: after inserting operation, after holding balance, before commit, after commit before sending response, before/after publishing outbox, before/after downstream ACK. **Every milestone needs a designed recovery path**, and invariants must hold at promised commit points.
 
-## 25. Quan sát và kiểm chứng bất biến sau khi vận hành
+## 25. Observing and Verifying Invariants in Production
 
-Không đủ chỉ bảo đảm ở code; môi trường phân tán có bug, migration, manual repair và sự cố vận hành. Nên có **đo lường/reconciliation** cho những bất biến có giá trị cao.
+Code guarantees alone aren't enough; distributed environments face bugs, migrations, manual fixes, and outages. Add **telemetry/reconciliation** for high-value invariants.
 
-| Dấu hiệu | Cần theo dõi | Cảnh báo |
+| Signal | What to monitor | Alert condition |
 | --- | --- | --- |
-| Stock invariant | `onHand - reserved - safetyStock` theo phạm vi được phép | Giá trị âm ngoài policy. |
-| Refund bound | `captured - refundedSucceeded - held` | Giá trị âm hoặc hold bị kẹt quá lâu. |
-| Unique key | Violations theo scope/code | Tăng bất thường sau client rollout hoặc race. |
-| Invalid transitions | `INVALID_ORDER_TRANSITION` theo endpoint | Client gửi command sai state, có thể do event lag. |
-| Stale version | `412`, `428` theo client versions | Lost-update protection bị bỏ qua hoặc client quá cũ. |
-| Idempotency | Replay count, key collisions, fingerprint conflicts | Retry storm hoặc misuse key. |
-| Async workflows | Age of pending/compensation states | Workflow kẹt, downstream không phục hồi. |
-| Outbox/inbox | Undelivered events, duplicate deliveries | Mất tiến độ hoặc consumer không dedup. |
-| Security | Cross-tenant attempts, auth denials | BOLA probes, lỗi scope. |
-| SLO/capacity | p95/p99 latency, lock wait, DB aborts | Tranh chấp tài nguyên nóng. |
+| Stock invariant | `onHand - reserved - safetyStock` per permitted scope | Negative values outside policy. |
+| Refund bound | `captured - refundedSucceeded - held` | Negative values or holds stuck too long. |
+| Unique keys | Violations by scope/code | Sudden spike after client rollout or race. |
+| Invalid transitions | `INVALID_ORDER_TRANSITION` per endpoint | Clients sending bad-state commands, possibly from event lag. |
+| Stale versions | `412`, `428` by client versions | Lost-update protection bypassed or overly stale clients. |
+| Idempotency | Replay counts, key collisions, fingerprint conflicts | Retry storms or key misuse. |
+| Async workflows | Age of pending/compensation states | Stuck workflows, unrecovering downstreams. |
+| Outbox/inbox | Undelivered events, duplicate deliveries | Stalled progress or non-deduplicating consumers. |
+| Security | Cross-tenant attempts, auth denials | BOLA probes, scoping bugs. |
+| SLO/capacity | p95/p99 latency, lock waits, DB aborts | Hot-resource contention. |
 
-### 25.1. Không biến invariant checker thành nguồn tải mới
+### 25.1. Do Not Turn Invariant Checkers into a New Load Source
 
-Một truy vấn đối soát toàn kho/phần lớn sổ cái chạy mỗi giây có thể làm database quá tải. Có thể:
+Running full-warehouse or full-ledger reconciliation queries every second can overload the database. Instead:
 
-- Kiểm tra tức thời tại transaction cho invariants mạnh.
-- Duy trì assertions/counters được giám sát theo commit.
-- Chạy reconciliation batch theo lịch và shard.
-- Dùng anomaly detection trên sample hoặc read model phù hợp.
-- Có quy trình dừng tác động nguy hiểm và sửa dữ liệu khi phát hiện sai.
+- Check strong invariants instantaneously inside transactions.
+- Maintain monitored commit-time assertions/counters.
+- Run scheduled, sharded batch reconciliations.
+- Use anomaly detection on samples or suitable read models.
+- Have procedures to halt dangerous mutations and repair data on drift.
 
-**Monitoring không thay enforcement.** Nếu kiểm tra `reserved <= onHand` vào cuối ngày, hàng đã có thể bán quá số lượng trong ngày hôm đó.
+**Monitoring does not replace enforcement.** Checking `reserved <= onHand` at end-of-day lets stock oversell all day long.
 
-### 25.2. Không lộ thông tin bảo mật trong errors/metrics
+### 25.2. Never Leak Security Data in Errors or Metrics
 
-Chỉ công bố các lỗi cần cho consumer; metric labels không nên chứa raw order IDs, email, access token hoặc payment details. Audit cần giữ operation ID, actor, state transition, source và timestamps theo quyền/retention phù hợp.
+Expose only consumer-needed errors; keep raw order IDs, emails, access tokens, and payment details out of metric labels. Audits should retain operation IDs, actors, state transitions, sources, and timestamps under proper access controls and retention.
 
-## 26. Thay đổi invariant là thay đổi hợp đồng API
+## 26. Changing an Invariant Is an API Contract Change
 
-Một invariant có thể được siết hoặc nới theo nhu cầu sản phẩm:
+An invariant may tighten or relax with product needs:
 
-| Thay đổi | Rủi ro tương thích |
+| Change | Compatibility risk |
 | --- | --- |
-| Mã đơn từ unique toàn hệ thống sang unique theo tenant | Khác cách lookup/khóa cũ, migration và cache keys. |
-| Thêm ngưỡng safety stock | Request reserve từng thành công giờ có thể bị `409`. |
-| Cho phép hủy ở trạng thái `shipped` | Workflow bù/điều phối vận chuyển mới cần bảo đảm. |
-| Cấm hủy sau `confirmed` | Client cũ phải đổi thao tác hoặc UI. |
-| Bắt buộc `If-Match` cho PATCH | Client thiếu precondition có thể nhận `428`. |
-| Thêm `Idempotency-Key` bắt buộc | SDK và retry logic phải nâng cấp. |
-| Giảm TTL của idempotency record | Request retry sau nhiều giờ có nguy cơ tạo operation mới. |
-| Thay cách tính refundable balance | Refund pending/holds và reconciliation khác trước. |
-| Chuyển command đồng bộ sang `202` async | Client cần theo dõi operation ID và trạng thái cuối. |
+| Order IDs from globally unique to per-tenant unique | Breaks old lookups/keys, migrations, and cache keys. |
+| Adding safety-stock thresholds | Reserve calls that used to pass now get `409`. |
+| Allowing cancel when `shipped` | New shipping compensation/coordination workflows need guarantees. |
+| Forbidding cancel after `confirmed` | Legacy clients must update flows or UIs. |
+| Requiring `If-Match` on PATCH | Clients omitting preconditions get `428`. |
+| Requiring mandatory `Idempotency-Key` | SDKs and retry logic must upgrade. |
+| Shortening idempotency record TTL | Late retries risk creating new operations. |
+| Changing refundable-balance formula | Pending refunds/holds and reconciliation behave differently. |
+| Moving sync command to `202` async | Clients must track operation IDs and terminal states. |
 
-### 26.1. Tài liệu hóa phiên bản bất biến
+### 26.1. Documenting Invariant Versions
 
-Không cần đưa tên tất cả database constraints ra API public, nhưng cần công bố **những điều kiện consumer có thể gặp**, status/error codes, retry semantics và postconditions. Khi siết constraint:
+You need not expose internal DB constraint names publicly, yet must publish **conditions consumers may encounter**, statuses/error codes, retry semantics, and postconditions. When tightening constraints:
 
-1. Đánh giá dữ liệu hiện tại có vi phạm không.
-2. Xác định consumer nào đang dựa vào behavior cũ.
-3. Tạo migration/repair trước khi bật enforcement mới.
-4. Thử concurrency trên cả đường cũ/mới trong thời gian rollout.
-5. Công bố thay đổi lỗi/trạng thái/điều kiện cho đối tác.
-6. Đo drift và rollback plan **không được phá dữ liệu**.
+1. Audit existing data for violations.
+2. Identify consumers relying on legacy behavior.
+3. Run data migrations/repairs before enabling enforcement.
+4. Test concurrency across both old and new paths during rollout.
+5. Announce error/state/precondition changes to partners.
+6. Measure drift and ensure **non-destructive rollback plans**.
 
-### 26.2. Không bỏ invariant để giữ “backward compatibility”
+### 26.2. Never Drop Invariants for “Backward Compatibility”
 
-Nếu API cũ có lỗ hổng hoàn tiền vượt hạn mức, không thể duy trì việc hoàn quá tiền vì client cũ từng thực hiện được. Phải sửa enforcement, hỗ trợ đối tác chuyển sang workflow hợp lệ và thông báo rõ thay đổi, không gọi bug là contract được bảo đảm.
+If a legacy API had a bug allowing over-refunding, you cannot preserve over-refunding just because old clients used it. Fix enforcement, help partners migrate to valid workflows, and communicate clearly — never elevate a bug into a guaranteed contract.
 
-## 27. Case study: hai yêu cầu hoàn tiền hợp lệ riêng lẻ nhưng sai khi chạy cùng nhau
+## 27. Case Study: Two Individually Valid Refund Requests That Fail Together
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Một payment đã capture 500.000 VND, trong đó 200.000 VND đã refund; 300.000 VND còn có thể hoàn. Hai hệ thống độc lập gửi:
+A payment captured 500,000 VND, of which 200,000 VND was already refunded; 300,000 VND remains refundable. Two independent systems send:
 
-- Request A: hoàn 200.000 VND cho mặt hàng trả lại.
-- Request B: hoàn 200.000 VND cho vận đơn giao sai.
+- Request A: refund 200,000 VND for returned items.
+- Request B: refund 200,000 VND for misdelivered parcel.
 
-Mỗi request có idempotency key khác nhau vì chúng là **hai logical operations khác nhau**. Backend kiểm:
+Each carries a distinct idempotency key because they are **two distinct logical operations**. Backend checks:
 
 ```text
 refundable = captured - refundedSucceeded
@@ -1233,28 +1233,28 @@ if requested <= refundable:
     insert refund row
 ```
 
-Cả A và B đọc `refundable=300000` trước khi bên nào commit, rồi đều gọi payment provider. Tổng refund cuối cùng 600.000 VND, vượt 500.000 VND đã capture.
+Both A and B read `refundable=300000` before either commits, and both call the payment provider. Total refunded becomes 600,000 VND, exceeding the 500,000 VND captured.
 
-### 27.2. Điều không cứu được hệ thống
+### 27.2. What Failed to Save the System
 
-- **Schema validation:** `amountMinor=200000` là số dương hợp lệ.
-- **Authentication:** cả hai caller đều có token hợp lệ.
-- **Idempotency-Key:** hai keys khác nhau nên cả hai requests là operations riêng.
-- **Check-then-act:** cả hai đọc số dư đúng tại thời điểm đọc nhưng không có bảo đảm tại commit.
-- **HTTP response 201:** chỉ nói API tạo resource; không chứng minh invariant tiền tệ được bảo vệ.
+- **Schema validation:** `amountMinor=200000` is a valid positive integer.
+- **Authentication:** both callers hold valid tokens.
+- **Idempotency-Key:** different keys mean both requests are distinct operations.
+- **Check-then-act:** both read an accurate balance at read time without commit-time protection.
+- **HTTP 201 response:** only states the API created a resource; doesn't prove the monetary invariant held.
 
-### 27.3. Thiết kế lại
+### 27.3. Redesign
 
-1. Phát biểu invariant: `refundedSucceeded + reservedOrProcessing <= captured` theo payment/currency.
-2. Xác định payment ledger hoặc balance record là **nguồn có thẩm quyền**.
-3. Atomically reserve `amountMinor` trước khi gọi payment provider; nếu không đủ thì trả `409 REFUND_LIMIT_EXCEEDED`.
-4. Lưu refund resource, idempotency record và outbox event trong một transaction phù hợp.
-5. Publisher/worker gọi downstream với **provider idempotency key** và ghi nhận kết quả; timeout được đánh dấu pending/reconciling, không tự gửi một operation mới.
-6. Khi refund thất bại chắc chắn, release amount hold theo transition kiểm soát version; khi thành công, chuyển hold sang refundedSucceeded mà tổng không tăng vượt captured.
-7. Không cho expired/stale workers release hold của một operation đã được success hoặc xử lý lại khác state.
-8. Theo dõi `refundable` âm, refund pending quá lâu, duplicate events và reconciliation status.
+1. State the invariant: `refundedSucceeded + reservedOrProcessing <= captured` per payment/currency.
+2. Designate the payment ledger or balance record as the **authoritative source**.
+3. Atomically reserve `amountMinor` before calling the payment provider; if insufficient, return `409 REFUND_LIMIT_EXCEEDED`.
+4. Persist refund resource, idempotency record, and outbox event in an appropriate transaction.
+5. Publisher/worker calls downstream with a **provider idempotency key** and records outcomes; timeouts stay pending/reconciling rather than launching new operations.
+6. On definitive refund failure, release the amount hold via version-controlled transitions; on success, move hold to `refundedSucceeded` without raising total past captured.
+7. Prevent expired/stale workers from releasing holds of operations already succeeded or transitioned elsewhere.
+8. Monitor negative `refundable`, aged pending refunds, duplicate events, and reconciliation status.
 
-### 27.4. Đánh giá lại dưới hai requests đồng thời
+### 27.4. Re-Evaluating Under Two Concurrent Requests
 
 ```text
 captured: 500000
@@ -1262,110 +1262,110 @@ refundedSucceeded: 200000
 held: 0
 available: 300000
 
-A reserve 200000 (commit):
+A reserves 200000 (commits):
   held = 200000
   available = 100000
 
-B reserve 200000 (điều kiện tại commit):
-  100000 < 200000 → bị từ chối
+B reserves 200000 (commit-time condition):
+  100000 < 200000 → rejected
 
-Invariant luôn đúng tại điểm commit:
+Invariant holds at commit time:
   refundedSucceeded + held <= captured
 ```
 
-Giả định này đúng khi storage thực thi transition **nguyên tử/serializable đối với những updates liên quan**. Nếu A và B chạy ở hai hệ dữ liệu độc lập không phối hợp, cần thiết kế một authority chung cho ngân sách hoàn tiền hoặc giao thức phân bổ hạn mức phù hợp.
+This assumes storage enforces **atomic/serializable transitions across related updates**. If A and B run against two uncoordinated datastores, design a shared refund-budget authority or suitable quota-allocation protocol.
 
-**Kết luận case study:** bất biến nghiệp vụ cần được **enforce đúng boundary và thử dưới lịch chạy concurrent**, không chỉ kiểm tra rằng từng request riêng lẻ hợp lệ.
+**Case study conclusion:** business invariants must be **enforced at the right boundary and tested under concurrent execution schedules**, not just checked for single-request validity.
 
-## 28. Bài tập vận dụng
+## 28. Applied Exercises
 
-**Bài 1 — Validation và invariant.** `quantity=3` là integer dương, kho có available=2. Điều nào là validation rule, điều nào là invariant/precondition? Vì sao chỉ dùng JSON Schema không đủ?
+**Exercise 1 — Validation vs. invariant.** `quantity=3` is a positive integer while warehouse `available=2`. Which is a validation rule, and which is an invariant/precondition? Why is JSON Schema alone insufficient?
 
-**Bài 2 — Scope.** Hai đối tác cùng gửi `externalOrderId="000123"`. Khi nào là duplicate? Nếu API dùng global unique thay vì `(partnerId, externalOrderId)`, những gì có thể sai?
+**Exercise 2 — Scope.** Two partners both send `externalOrderId="000123"`. When is it a duplicate? If the API uses global uniqueness instead of `(partnerId, externalOrderId)`, what can break?
 
-**Bài 3 — Race.** Hai requests cùng đọc available=5 rồi reserve 3. Vì sao `SELECT` rồi `UPDATE` thường không bảo đảm invariant? Đề xuất atomic operation.
+**Exercise 3 — Race.** Two requests both read `available=5` and reserve 3. Why do `SELECT` then `UPDATE` usually fail to preserve the invariant? Propose an atomic operation.
 
-**Bài 4 — Bảo vệ mọi đường ghi.** Reservation endpoint đã có guard, nhưng admin API có thể giảm `onHand` tùy ý. Invariant vẫn an toàn không? Cần thay đổi gì?
+**Exercise 4 — Guarding every write path.** The reservation endpoint has guards, yet an admin API can decrease `onHand` unchecked. Is the invariant safe? What must change?
 
-**Bài 5 — Status.** Đơn đã `delivered`, caller hợp lệ yêu cầu `cancel`. Nên xử lý gì và status nào thường phù hợp? Nếu caller không được phép xem order thì sao?
+**Exercise 5 — Statuses.** An order is `delivered`, and a valid caller requests `cancel`. How should it respond and which status fits? What if the caller lacks permission to view the order?
 
-**Bài 6 — ETag.** Client gửi PATCH với `If-Match: "order-v7"`, server hiện có `"order-v8"`. `412` khác `409` như thế nào? Có nên tự đổi header thành v8 rồi retry không?
+**Exercise 6 — ETag.** A client sends PATCH with `If-Match: "order-v7"` while the server holds `"order-v8"`. How does `412` differ from `409`? Should the client swap the header to v8 and retry?
 
-**Bài 7 — Idempotency.** Client POST refund với key K và mất response. Retry với cùng key/payload có nên tạo refund mới? Nếu retry cùng key nhưng amount khác thì sao?
+**Exercise 7 — Idempotency.** A client POSTs a refund with key K and loses the response. Should retrying with the same key/payload create a new refund? What if retrying the same key with a different amount?
 
-**Bài 8 — Duplicate logical operations.** Hai refund requests có key K1 và K2, mỗi yêu cầu 200.000 VND, nhưng chỉ còn 300.000 VND. Vì sao idempotency theo key không ngăn vượt amount?
+**Exercise 8 — Duplicate logical operations.** Two refund requests carry keys K1 and K2, each for 200,000 VND, with 300,000 VND left. Why does key-based idempotency not prevent overspending?
 
-**Bài 9 — Money.** Vì sao `0.1 + 0.2` trong binary float có thể làm lỗi business check? Nên biểu diễn tiền như thế nào?
+**Exercise 9 — Money.** Why can `0.1 + 0.2` in binary float break business checks? How should money be represented?
 
-**Bài 10 — Outbox.** DB commit trạng thái shipped nhưng publish event timeout; worker retry phát hai lần. Invariant nào consumer cần bảo đảm?
+**Exercise 10 — Outbox.** DB commits `shipped` state yet publishing the event times out; the worker retries and emits twice. Which invariant must consumers enforce?
 
-**Bài 11 — Saga.** Payment authorized nhưng confirm order thất bại. Có thể tuyên bố transaction ba dịch vụ đã atomic không? Nên mô hình hóa kết quả và compensation ra sao?
+**Exercise 11 — Saga.** Payment authorized, yet confirming the order fails. Can we claim the three-service transaction was atomic? How should outcomes and compensation be modeled?
 
-**Bài 12 — Thời gian.** Reservation hết hạn theo server lúc 10:00, client gửi `clientOccurredAt=09:59` vào 10:02. Có được chấp nhận dựa hoàn toàn vào thời gian client không?
+**Exercise 12 — Time.** A reservation expires on the server at 10:00, and a client sends `clientOccurredAt=09:59` at 10:02. Should it be accepted based solely on client time?
 
-**Bài 13 — 202.** API trả `202 Accepted` và operation ID nhưng công việc chưa hoàn tất. Consumer có thể coi business invariant cuối đã đạt và ghi “đơn xác nhận thành công” chưa?
+**Exercise 13 — 202.** An API returns `202 Accepted` and an operation ID while work is unfinished. Can the consumer assume the final business invariant passed and record “order confirmed”?
 
-**Bài 14 — Isolation.** SQL update theo `orderId` mà quên `tenantId`, token có scope write. Vì sao vẫn có thể vi phạm invariant bảo mật?
+**Exercise 14 — Isolation.** A SQL update filters by `orderId` while omitting `tenantId`, using a token with write scope. Why can this still violate security invariants?
 
-**Bài 15 — Kiểm thử.** Bạn viết unit test một request reserve thành công và một request thất bại. Vì sao chưa đủ? Nêu ít nhất ba cách test thêm.
+**Exercise 15 — Testing.** You wrote unit tests for one succeeding reserve and one failing reserve. Why is that insufficient? Name at least three additional test approaches.
 
-**Bài 16 — Thay đổi policy.** API trước đây cho hủy khi `shipped`; giờ cấm. Điều gì cần cập nhật trong contract, tests và consumer migration?
+**Exercise 16 — Policy change.** Previously the API permitted canceling when `shipped`; now it forbids it. What needs updating across contracts, tests, and consumer migration?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. `quantity` đúng kiểu/độ lớn là input validation. Bất biến `available >= 0` cùng precondition đủ hàng cần state và atomic write; schema không bảo đảm concurrent updates.
-2. Duplicate phụ thuộc scope được công bố. Nếu mỗi partner có namespace riêng, global unique từ chối sai hoặc lộ thông tin về partner khác; cần trusted partner ID và unique constraint đúng.
-3. Hai request đọc cùng state cũ rồi đều ghi. Dùng conditional UPDATE nguyên tử, lock/transaction hoặc cơ chế đồng thuận phù hợp; transaction tạo reservation và update balance phải cùng commit.
-4. Không. Mọi command tác động `onHand`/`reserved` phải giữ cùng invariant, không chỉ reservation endpoint. Cần shared authority/constraint và tests cho admin adjustments.
-5. `409 INVALID_ORDER_TRANSITION` theo policy vì resource tồn tại nhưng state cấm command; nếu caller không có quyền, trả `403`/`404` phù hợp để tránh lộ state.
-6. `412` là HTTP precondition không thỏa; `409` thường là business state conflict. Client phải re-fetch và xem xét dữ liệu mới, không tự ép version để ghi đè.
-7. Không tạo refund mới nếu cùng key/scope/fingerprint còn hiệu lực; trả kết quả/operation state theo contract. Cùng key khác amount phải bị từ chối để tránh nhầm hai operations.
-8. K1 và K2 là hai logical operations nên đều hợp lệ theo từng key. Cần invariant amount được kiểm atomically, không chỉ idempotency.
-9. Binary floating-point không biểu diễn chính xác nhiều số thập phân; dùng integer minor units hoặc decimal type chính xác với currency/scale/rounding được công bố.
-10. At-least-once delivery có thể gây duplicate. Consumer cần dedup/inbox với transaction để một event ID không tạo thêm business effect ngoài hợp đồng; cũng xét version/order.
-11. Không, nếu không có coordination transaction. Dùng trạng thái pending/compensation/reconciling, release/void authorization theo policy, thông báo operation status và bảo vệ invariants tại từng authority.
-12. Không khi rule dựa trên thời gian server chấp nhận. Client time không đáng tin do offline/skew; server/DB cần kiểm thời gian có thẩm quyền tại transition.
-13. Chưa. `202` chỉ nói job được chấp nhận, chưa chắc thành công. Cần poll operation/webhook và chỉ đánh dấu hoàn tất khi result đạt postcondition.
-14. Scope chung không thay object/tenant-level authorization. Query thiếu tenant constraint có thể cập nhật order thuộc tổ chức khác, gây thay đổi trái phép dù mọi business checks còn đúng.
-15. Cần concurrent stress, property-based sequences, fault injection sau commit/trước response, duplicate events và kiểm tra DB/outbox state thật; unit tests tuần tự không bắt race.
-16. Cập nhật state machine, error codes, docs/OpenAPI, negative tests và client handling; thông báo deprecation/migration cho workflow hợp lệ, không giữ transition bị cấm nếu rủi ro nghiệp vụ.
+1. Validating `quantity`'s type/bounds is input validation. The `available >= 0` invariant and stock-sufficiency precondition need state and atomic writes; schemas cannot guard concurrent updates.
+2. Duplication depends on published scope. If each partner has its own namespace, global uniqueness falsely rejects or leaks info about other partners; use trusted partner IDs and scoped unique constraints.
+3. Both requests read the same stale state and write. Use atomic conditional UPDATEs, locks/transactions, or suitable consensus; reservation creation and balance updates must commit together.
+4. No. Every command affecting `onHand`/`reserved` must enforce the same invariant, not just the reservation endpoint. Use shared authority/constraints and test admin adjustments.
+5. `409 INVALID_ORDER_TRANSITION` per policy because the resource exists yet state forbids the command; if unauthorized, return `403`/`404` to avoid disclosing state.
+6. `412` is a failed HTTP precondition; `409` is typically a business-state conflict. Clients must re-fetch and review fresh data rather than forcing versions to overwrite.
+7. Never create a new refund while the same key/scope/fingerprint remains active; return outcome/operation state per contract. Same key with different amount must be rejected to avoid mixing two operations.
+8. K1 and K2 are two distinct logical operations, each valid under its key. Enforce the amount invariant atomically, not just idempotency.
+9. Binary floating point cannot represent many decimal fractions accurately; use integer minor units or exact decimal types with published currency/scale/rounding.
+10. At-least-once delivery causes duplicates. Consumers need transactional dedup/inboxes so one event ID creates no extra business effects outside contract; also check versions/order.
+11. No, absent coordinated transactions. Use pending/compensation/reconciling states, release/void authorizations per policy, report operation statuses, and guard invariants at each authority.
+12. No, when rules depend on server acceptance time. Client time is untrusted due to offline lag/skew; server/DB must check authoritative time at transition.
+13. Not yet. `202` only means accepted, not succeeded. Poll the operation/webhook and mark complete only once postconditions are confirmed.
+14. Broad scope does not replace object/tenant-level authorization. Queries missing tenant predicates can mutate another organization's order, causing unauthorized changes even if business checks pass.
+15. Add concurrent stress tests, property-based sequences, fault injection after commit / before response, duplicate events, and assertions on actual DB/outbox state; sequential unit tests miss races.
+16. Update state machines, error codes, docs/OpenAPI, negative tests, and client handling; announce deprecation/migration for valid workflows, never keeping risky forbidden transitions.
 
 </details>
 
-## 29. Checklist thiết kế bất biến có thể kiểm chứng tại API
+## 29. Checklist for Designing Verifiable Invariants at APIs
 
-1. **Định nghĩa:** mỗi invariant có ID, mệnh đề rõ, scope, đơn vị và nguồn trạng thái có thẩm quyền?
-2. **Thời điểm:** invariant phải đúng tại commit, ở trạng thái cuối, hay sau reconciliation deadline?
-3. **Mọi đường ghi:** có liệt kê các commands, jobs, migrations và admin tools có thể thay dữ liệu liên quan?
-4. **Validation:** input format/type/range, missing/null và semantic constraints có được kiểm theo contract?
-5. **Authorization:** operation, tenant, object, field/relationship và phạm vi tác động được kiểm bằng identity đáng tin?
-6. **Precondition:** có dùng state guard, version, `If-Match` hoặc `If-None-Match` khi cần?
-7. **Atomicity:** check và write có xảy ra như một transition nguyên tử, không có race check-then-act?
-8. **Uniqueness:** business keys và operation IDs được enforce tại storage, đúng scope, có xử lý concurrent inserts?
-9. **Idempotency:** same key/same intent, fingerprint, TTL, in-progress, replay và key reuse conflict đã được định nghĩa?
-10. **Side effects:** outbox, downstream idempotency, event dedup, refund/email/shipment ngoài DB có được kiểm soát?
-11. **Tiền/tồn kho:** units, precision, bounds và conservation được mô hình hóa đúng, kể cả pending/held?
-12. **State machine:** permitted transitions, terminal states, expiry và stale events có được bảo vệ tại commit?
-13. **Distributed consistency:** trạng thái trung gian, compensation, retry, reconciliation và deadline được công bố, không hứa atomicity không có?
-14. **HTTP contract:** `201/202/204` thể hiện đúng giai đoạn; `409/412/422/428` và error code giúp client phục hồi?
-15. **Lỗi mạng:** client có operation ID/idempotency key để đối soát khi timeout và response mất?
-16. **Security/privacy:** lỗi conflict, resource state và metadata không tiết lộ dữ liệu tenant khác?
-17. **Testing:** property tests, concurrency, fault injection, replay, cross-tenant và DB state assertions có đủ?
-18. **Observability:** invariant violations, pending operations, deadlocks, duplicate deliveries và reconciliation drift được theo dõi?
-19. **Compatibility:** thay invariant, scope, TTL, status/error codes hoặc transition có kế hoạch rollout/migration?
-20. **Review:** bất biến có thể được giải thích và kiểm chứng độc lập bởi nhóm API, domain và vận hành?
+1. **Definition:** Does every invariant have an ID, clear predicate, scope, units, and authoritative state source?
+2. **Timing:** Must the invariant hold at commit, at terminal state, or after a reconciliation deadline?
+3. **All write paths:** Are all commands, jobs, migrations, and admin tools touching related data listed?
+4. **Validation:** Are input formats/types/ranges, missing/null fields, and semantic constraints checked per contract?
+5. **Authorization:** Are operations, tenants, objects, fields/relationships, and blast radius verified via trusted identity?
+6. **Preconditions:** Are state guards, versions, `If-Match`, or `If-None-Match` used where needed?
+7. **Atomicity:** Do checks and writes happen as one atomic transition without check-then-act races?
+8. **Uniqueness:** Are business keys and operation IDs enforced in storage at the right scope, handling concurrent inserts?
+9. **Idempotency:** Are same-key/same-intent, fingerprints, TTLs, in-progress states, replays, and key-reuse conflicts defined?
+10. **Side effects:** Are outboxes, downstream idempotency, event dedup, and external refunds/emails/shipments controlled?
+11. **Money / stock:** Are units, precision, bounds, and conservation modeled properly, including pending/held amounts?
+12. **State machine:** Are permitted transitions, terminal states, expiry, and stale events guarded at commit?
+13. **Distributed consistency:** Are intermediate states, compensation, retries, reconciliation, and deadlines published without false atomicity claims?
+14. **HTTP contract:** Do `201/202/204` reflect accurate stages, and do `409/412/422/428` plus error codes guide client recovery?
+15. **Network errors:** Do clients have operation IDs / idempotency keys to reconcile timeouts and lost responses?
+16. **Security / privacy:** Do conflict errors, resource states, and metadata avoid leaking other tenants' data?
+17. **Testing:** Do property tests, concurrency tests, fault injection, replays, cross-tenant checks, and DB-state assertions cover everything?
+18. **Observability:** Are invariant violations, pending operations, deadlocks, duplicate deliveries, and reconciliation drift monitored?
+19. **Compatibility:** Do changes to invariants, scopes, TTLs, statuses/error codes, or transitions have rollout/migration plans?
+20. **Review:** Can the invariant be explained and verified independently by API, domain, and operations teams?
 
-## 30. Tài liệu tham khảo và kết luận
+## 30. References and Conclusion
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): tính idempotent của methods, `409`, `412`, preconditions, `ETag` và `If-Match`.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` cho conditional update policy.
-- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): PATCH và tác động của concurrency đến partial updates.
-- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): semantics cập nhật với object members và `null`.
-- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): operations `test`, `replace`, `remove` và thứ tự cập nhật.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): phản hồi lỗi có cấu trúc và các extension cho machine-readable codes.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): mô tả request, parameters, response statuses, schemas và các điều kiện bổ sung trong contract.
-- [OWASP API Security Top 10 (2023) — API1 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): bảo vệ authorization trên từng resource.
-- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/): hệ phân tán, transaction, consistency, event ordering và dữ liệu có thẩm quyền (tài liệu đọc mở rộng).
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): method idempotency, `409`, `412`, preconditions, `ETag`, and `If-Match`.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` for conditional-update policies.
+- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): PATCH and concurrency effects on partial updates.
+- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): update semantics for object members and `null`.
+- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): `test`, `replace`, `remove` operations and update ordering.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured error responses and machine-readable code extensions.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): describing requests, parameters, response statuses, schemas, and additional contract constraints.
+- [OWASP API Security Top 10 (2023) — API1 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): protecting authorization per resource.
+- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/): distributed systems, transactions, consistency, event ordering, and authoritative data (further reading).
 
-**Điểm ghi nhớ:** **Một bất biến nghiệp vụ phải được phát biểu thành mệnh đề kiểm chứng được và được bảo vệ tại đúng ranh giới commit**, không chỉ được kiểm một lần trong controller. **Idempotency** ngăn business effect bị lặp theo operation identity; **concurrency control** ngăn hai operations hợp lệ riêng lẻ phá invariant khi chạy cùng lúc; **consistency design** làm rõ trạng thái trung gian và cách phục hồi xuyên dịch vụ. Một hợp đồng API đáng tin cậy nêu **preconditions, postconditions, status/error codes và hành vi khi retry/timeout**, rồi kiểm chứng chúng bằng transaction constraints, tests đồng thời và đối soát vận hành.
+**Takeaway:** **A business invariant must be stated as a verifiable predicate and enforced right at the commit boundary**, not merely checked once in a controller. **Idempotency** prevents duplicating business effects by operation identity; **concurrency control** stops individually valid operations from breaking invariants when running together; **consistency design** clarifies intermediate states and cross-service recovery. A trustworthy API contract specifies **preconditions, postconditions, status/error codes, and retry/timeout behaviors**, and verifies them with transaction constraints, concurrency tests, and operational reconciliation.

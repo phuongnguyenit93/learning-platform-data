@@ -1,78 +1,78 @@
-# Producer bị treo do flow control, bộ lưu trữ đầy hoặc mất xác nhận
+# Producer Hanging Due to Flow Control, Full Storage, or Lost Confirmation
 
-> **Chương:** Chẩn đoán sự cố  
-> **Phạm vi:** Điều tra producer JMS bị block hoặc timeout khi gửi tới **Apache ActiveMQ Classic** và **ActiveMQ Artemis**. Bài tập trung phân biệt broker flow control, memory/store/paging/disk saturation, nghẽn transport và trường hợp broker đã nhận message nhưng client mất confirmation. Các cấu hình và code dùng cho lab; khi xử lý production cần giữ nguyên bằng chứng, kiểm tra phiên bản broker/client và tuân thủ runbook của hệ thống.
+> **Chapter:** Troubleshooting  
+> **Scope:** Investigating a blocked or timed-out JMS producer when sending to **Apache ActiveMQ Classic** and **ActiveMQ Artemis**. This guide focuses on distinguishing broker flow control, memory/store/paging/disk saturation, transport stalls, and cases where the broker accepted the message but the client lost confirmation. Configurations and code are for lab use; in production, preserve evidence, verify broker/client versions, and follow your system runbook.
 
-## 1. Nhận diện đúng kiểu “producer bị treo”
+## 1. Identify the Exact Type of "Producer Hang"
 
-Một lệnh `MessageProducer.send()` chạy lâu không tự chứng minh broker chết. Producer có thể đang bị broker **backpressure** vì queue/address đầy; broker có thể chờ consumer giải phóng tài nguyên; persistent store có thể bị chậm; hoặc message đã được broker chấp nhận nhưng phản hồi bị mất trên đường truyền.
+A slow `MessageProducer.send()` call does not prove the broker is dead. The producer may be experiencing broker **backpressure** because a queue/address is full; the broker may be waiting for consumers to free resources; the persistent store may be slow; or the broker may have accepted the message while the response was lost in transit.
 
-Trước khi restart broker, phân loại triệu chứng theo quan sát:
+Before restarting the broker, classify the symptom by observation:
 
-| Triệu chứng | Khả năng cần kiểm tra đầu tiên |
+| Symptom | First hypothesis to check |
 |---|---|
-| Nhiều producer cùng block ở `send()`, queue backlog tăng | Flow control, address full, consumer không theo kịp |
-| Chỉ một destination bị block, destination khác vẫn gửi được | Destination/address memory policy hoặc queue riêng bị nghẽn |
-| Store/paging usage tăng, disk free giảm nhanh | Persistent backlog, paging, DLQ, durable subscription hoặc disk saturation |
-| Memory usage cao, send latency tăng, GC pause dài | Heap pressure, cursor/buffer pressure, consumer lag |
-| `send()` trả về nhưng `Session.commit()` treo | Transaction commit, broker persistence/replication hoặc confirmation path |
-| Client timeout/mất kết nối đúng lúc send/commit | **Unknown outcome**: broker có thể đã nhận message nhưng client chưa nhận phản hồi |
-| Chỉ một JVM có thread `BLOCKED/WAITING`, các producer khác bình thường | Lock/thread pool/client-side serialization hoặc downstream code |
-| Broker vẫn healthy nhưng producer reconnect liên tục | DNS/TLS/firewall, heartbeat, failover URI hoặc broker acceptor |
+| Multiple producers block on `send()`, queue backlog grows | Flow control, address full, consumers not keeping up |
+| Only one destination blocks, others still send | Destination/address memory policy or single congested queue |
+| Store/paging usage grows, disk free drops rapidly | Persistent backlog, paging, DLQ, durable subscription, or disk saturation |
+| High memory usage, rising send latency, long GC pauses | Heap pressure, cursor/buffer pressure, consumer lag |
+| `send()` returns but `Session.commit()` hangs | Transaction commit, broker persistence/replication, or confirmation path |
+| Client times out/loses connection right at send/commit | **Unknown outcome**: broker may have accepted the message while client missed the response |
+| Only one JVM has `BLOCKED/WAITING` threads, other producers normal | Client-side lock/thread pool/serialization or downstream code |
+| Broker healthy, yet producer reconnects continuously | DNS/TLS/firewall, heartbeat, failover URI, or broker acceptor |
 
-Phân biệt ba mốc:
+Distinguish three milestones:
 
-1. **Producer call bắt đầu:** ứng dụng gọi `send`.
-2. **Broker nhận/commit message:** phụ thuộc protocol, delivery mode, transaction và cấu hình confirmation.
-3. **Ứng dụng nhận confirmation:** lời gọi trả thành công hoặc `Session.commit()` trả thành công.
+1. **Producer call starts:** application invokes `send`.
+2. **Broker receives/commits message:** depends on protocol, delivery mode, transaction, and confirmation settings.
+3. **Application receives confirmation:** the call returns successfully or `Session.commit()` returns successfully.
 
-Nếu kết nối đứt giữa mốc 2 và 3, ứng dụng không thể suy ra message chắc chắn chưa tồn tại. Retry thiếu idempotency có thể tạo duplicate.
+If the connection drops between milestones 2 and 3, the application cannot conclude the message definitely does not exist. Retrying without idempotency can create duplicates.
 
-## 2. Luồng chẩn đoán trong 5 phút đầu
+## 2. First 5 Minutes Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["Producer send/commit chậm"] --> B{"Có phải tất cả producer?"}
-    B -->|Chỉ một app/thread| C["Thread dump + client pool + DNS/TLS"]
-    B -->|Nhiều producer| D{"Broker usage / disk gần ngưỡng?"}
-    D -->|Có| E["Classic Usage Manager hoặc Artemis address policy"]
-    E --> F{"Disk/store/paging thực sự còn capacity?"}
-    F -->|Không| G["Giảm ingress, xử lý consumer và storage"]
-    F -->|Có| H["Kiểm tra consumer lag, prefetch, ACK rate"]
-    D -->|Không| I["Broker logs, transport, CPU/GC, replication"]
-    C --> J["Xác định call bị block và outcome"]
-    G --> K["Khôi phục có kiểm soát + đối soát eventId"]
+    A["Producer send/commit slow"] --> B{"All producers affected?"}
+    B -->|Single app/thread| C["Thread dump + client pool + DNS/TLS"]
+    B -->|Multiple producers| D{"Broker usage / disk near threshold?"}
+    D -->|Yes| E["Classic Usage Manager or Artemis address policy"]
+    E --> F{"Does disk/store/paging actually have capacity?"}
+    F -->|No| G["Throttle ingress, address consumers and storage"]
+    F -->|Yes| H["Check consumer lag, prefetch, ACK rate"]
+    D -->|No| I["Broker logs, transport, CPU/GC, replication"]
+    C --> J["Identify blocked call and outcome"]
+    G --> K["Controlled recovery + reconcile eventId"]
     H --> K
     I --> K
 ```
 
-**Thu thập trước khi thay đổi:** timestamp UTC, broker node, destination/address, producer identity, `eventId`, call đang chờ (`send` hay `commit`), delivery mode, transaction mode, client/broker version, exception/root cause, queue metrics và filesystem metrics. Không purge queue, xóa journal hoặc tắt flow control để thử “làm thông”.
+**Collect before making changes:** UTC timestamp, broker node, destination/address, producer identity, `eventId`, waiting call (`send` or `commit`), delivery mode, transaction mode, client/broker versions, exception/root cause, queue metrics, and filesystem metrics. Do not purge queues, delete journals, or disable flow control just to "unblock" traffic.
 
-### 2.1 Phân biệt block thật với timeout của ứng dụng
+### 2.1 Distinguish true blocking from application timeouts
 
-- **Block:** thread vẫn nằm trong lời gọi provider, không có exception; thời gian chờ tăng. Có thể do flow control hoặc transport/persistence wait.
-- **Timeout:** ứng dụng/provider kết thúc lời gọi bằng exception hoặc wrapper timeout. Timeout chỉ nói caller không nhận được kết quả đúng hạn; không khẳng định broker đã rollback.
-- **Connection failure:** socket/heartbeat/TLS error; lời gọi đang thực hiện có thể có unknown outcome.
-- **Slow success:** call cuối cùng trả thành công; cần đo latency distribution, không gọi là deadlock.
+- **Block:** thread remains inside the provider call with no exception; wait duration grows. May be caused by flow control or transport/persistence wait.
+- **Timeout:** application/provider terminates the call with an exception or wrapper timeout. A timeout only means the caller did not get a result in time; it does not confirm the broker rolled back.
+- **Connection failure:** socket/heartbeat/TLS error; an in-flight call may have an unknown outcome.
+- **Slow success:** call eventually returns successfully; measure latency distribution instead of calling it a deadlock.
 
-Một `Future.get(timeout)` ở lớp ứng dụng chỉ giới hạn thời gian chờ của caller. Nó **không bảo đảm** hủy được lời gọi JMS đang block; nếu bỏ Future rồi tạo thêm producer task, các thread cũ vẫn có thể chiếm pool và tiếp tục gửi. Dùng bounded executor, giới hạn số outstanding sends và cơ chế admission control; xử lý call đang chạy theo semantics của provider.
+An application-level `Future.get(timeout)` only bounds how long the caller waits. It **does not guarantee** cancelling the blocked JMS call; abandoning the Future and spawning more producer tasks allows old threads to keep occupying the pool and sending. Use bounded executors, cap outstanding sends, apply admission control, and handle in-flight calls according to provider semantics.
 
-## 3. ActiveMQ Classic: flow control và Usage Manager
+## 3. ActiveMQ Classic: Flow Control and Usage Manager
 
-### 3.1 Vì sao `send()` có thể chờ?
+### 3.1 Why can `send()` wait?
 
-Classic quản lý tài nguyên broker qua `SystemUsage`, gồm:
+Classic manages broker resources via `SystemUsage`, consisting of:
 
-- `memoryUsage`: ngân sách memory logic cho message/cursor và cấu trúc liên quan.
-- `storeUsage`: giới hạn usage của persistent store (ví dụ KahaDB).
-- `tempUsage`: temporary store, thường liên quan dữ liệu non-persistent/cursor khi cần lưu tạm.
+- `memoryUsage`: logical memory budget for messages/cursors and related structures.
+- `storeUsage`: usage limit for the persistent store (e.g., KahaDB).
+- `tempUsage`: temporary store, typically associated with non-persistent data/cursors when temporary spilling is needed.
 
-Destination policy có `memoryLimit` và `producerFlowControl`. Khi destination hoặc broker usage đạt ngưỡng, producer flow control có thể khiến producer chờ cho tới khi tài nguyên được giải phóng. Consumer ACK/dequeue, cursor cleanup và store cleanup mới giúp usage giảm; tăng số producer trong lúc đó làm backlog lớn hơn.
+Destination policies define `memoryLimit` and `producerFlowControl`. When a destination or broker usage hits its limit, producer flow control can make producers wait until resources are freed. Only consumer ACK/dequeue, cursor cleanup, and store cleanup reduce usage; adding more producers during that time only grows the backlog.
 
-Đoạn cấu hình minh họa cho broker Classic:
+Illustrative Classic broker configuration:
 
 ```xml
-<!-- Hợp nhất vào <broker> / destinationPolicy hiện có. -->
+<!-- Merge into existing <broker> / destinationPolicy. -->
 <systemUsage>
     <systemUsage>
         <memoryUsage>
@@ -98,69 +98,69 @@ Destination policy có `memoryLimit` và `producerFlowControl`. Khi destination 
 </destinationPolicy>
 ```
 
-Các con số chỉ minh họa. Không tạo thêm `systemUsage` hoặc `destinationPolicy` trùng với cấu hình hiện có. `memoryLimit` theo destination không thay thế giới hạn store/disk của broker; `storeUsage limit` cũng không phải quota filesystem.
+Numbers are illustrative only. Do not add duplicate `systemUsage` or `destinationPolicy` elements alongside existing ones. A destination `memoryLimit` does not replace broker store/disk limits; `storeUsage limit` is also not a filesystem quota.
 
-### 3.2 Đọc đúng JMX metrics
+### 3.2 Read JMX metrics accurately
 
-Trên Classic, BrokerView thường cung cấp:
+On Classic, `BrokerView` typically exposes:
 
-| Metric | Ý nghĩa | Không được nhầm với |
+| Metric | Meaning | Do not confuse with |
 |---|---|---|
-| `MemoryPercentUsage` | % của broker memory usage manager | JVM heap % hoặc host RAM % |
-| `StorePercentUsage` | % của store usage manager | Disk free % của filesystem |
-| `TempPercentUsage` | % của temporary usage manager | Số JMS TemporaryQueue |
-| `CurrentConnectionsCount` | Kết nối client hiện tại | Số producer thread |
+| `MemoryPercentUsage` | % of broker memory usage manager | JVM heap % or host RAM % |
+| `StorePercentUsage` | % of store usage manager | Filesystem disk free % |
+| `TempPercentUsage` | % of temporary usage manager | Number of JMS TemporaryQueues |
+| `CurrentConnectionsCount` | Current client connections | Number of producer threads |
 
-QueueView thường có `QueueSize`, `InFlightCount`, `EnqueueCount`, `DequeueCount`, `ConsumerCount`. Tính rate từ delta counter chia thời gian; không đọc `EnqueueCount` như msg/s.
+`QueueView` typically has `QueueSize`, `InFlightCount`, `EnqueueCount`, `DequeueCount`, and `ConsumerCount`. Compute rates from counter deltas over time; do not read `EnqueueCount` as msg/s.
 
-Đọc cùng lúc:
+Inspect together:
 
 1. Broker usage manager (memory/store/temp).
-2. Queue pending và in-flight của destination producer đang gửi.
-3. Consumer count, enqueue/dequeue rate và oldest message age.
+2. Queue pending and in-flight counts for the destination the producer sends to.
+3. Consumer count, enqueue/dequeue rate, and oldest message age.
 4. KahaDB directory size, filesystem free bytes/inodes, disk write latency.
-5. Producer send latency và thread dump của JVM producer.
+5. Producer send latency and producer JVM thread dumps.
 
-Ví dụ: `StorePercentUsage=99%` nhưng disk còn nhiều byte có thể là `storeUsage limit` quá thấp so với volume. Ngược lại, `StorePercentUsage=55%` nhưng disk free gần 0 có thể do log, backup, page/temp path hoặc file khác cùng volume.
+For example: `StorePercentUsage=99%` while disk has plenty of free bytes may mean `storeUsage limit` is set too low for the volume. Conversely, `StorePercentUsage=55%` while disk free is near 0 can be caused by logs, backups, page/temp paths, or other files on the same volume.
 
-### 3.3 Producer flow control theo destination
+### 3.3 Per-destination producer flow control
 
-`producerFlowControl="true"` là cơ chế backpressure có ích khi broker thiếu capacity. Không tắt nó chỉ để làm `send()` trả nhanh. Khi tắt flow control ở destination, broker có thể nhận nhiều message hơn khả năng giữ/dispatch; hệ quả có thể là heap pressure, OOM hoặc disk đầy tùy loại message và persistence.
+`producerFlowControl="true"` is a useful backpressure mechanism when the broker lacks capacity. Do not disable it just to make `send()` return faster. When flow control is disabled on a destination, the broker may accept more messages than it can hold/dispatch; consequences can include heap pressure, OOM, or full disk depending on message type and persistence.
 
-Nếu chỉ một queue bị block:
+If only one queue blocks:
 
-- Kiểm tra policy wildcard có match đúng queue không.
-- So `memoryLimit` với message size, backlog và số consumer.
-- Kiểm tra consumer có bị stop, slow handler, transaction dài hoặc prefetch cao không.
-- Kiểm tra DLQ/durable topic subscriptions và các destination khác cùng broker có dùng chung store không.
+- Check whether the wildcard policy matches that exact queue.
+- Compare `memoryLimit` with message size, backlog, and consumer count.
+- Check if consumers are stopped, have slow handlers, long transactions, or high prefetch.
+- Check whether DLQs, durable topic subscriptions, or other destinations on the broker share the store.
 
-### 3.4 Persistent send, async send và producer window
+### 3.4 Persistent send, async send, and producer window
 
-Classic client có các mode gửi đồng bộ/bất đồng bộ. Hành vi confirmation phụ thuộc delivery mode, transaction và client configuration. Với transacted session, `send()` đưa message vào transaction; **`Session.commit()` mới chốt transaction JMS**. Với async send, ứng dụng có thể nhận quyền điều khiển trước khi broker xác nhận theo semantics của mode đó.
+Classic clients have synchronous/asynchronous send modes. Confirmation behavior depends on delivery mode, transactions, and client configuration. With a transacted session, `send()` enqueues into the transaction; **`Session.commit()` finalizes the JMS transaction**. With async send, the application may regain control before broker confirmation according to that mode's semantics.
 
-`producerWindowSize` là cơ chế giới hạn dữ liệu producer gửi chưa được broker xác nhận trong các trường hợp client/protocol hỗ trợ producer flow control window. Nó không tăng sức chứa broker; window quá lớn có thể làm nhiều dữ liệu outstanding và tăng memory/in-flight. Trước khi chỉnh:
+`producerWindowSize` limits unacknowledged data sent by a producer in cases where the client/protocol supports a producer flow control window. It does not increase broker capacity; an overly large window leaves more data outstanding and increases memory/in-flight pressure. Before adjusting:
 
-- Xác định client đang dùng OpenWire hay protocol khác.
-- Kiểm tra `producerWindowSize`, async-send settings và số message chưa được confirm.
-- Đo send latency/ack latency; không tăng window chỉ để che broker chậm.
-- Nếu cần confirmation rõ, chọn send/transaction mode phù hợp và test failure window khi connection bị cắt.
+- Identify whether the client uses OpenWire or another protocol.
+- Check `producerWindowSize`, async-send settings, and unconfirmed message counts.
+- Measure send latency/ack latency; do not enlarge the window just to mask a slow broker.
+- If clear confirmation is required, choose the appropriate send/transaction mode and test failure windows when connections drop.
 
-Không áp tham số URL của Classic cho Artemis; hai client có flow control và confirmation configuration riêng.
+Do not apply Classic URL parameters to Artemis; the two clients have separate flow control and confirmation configurations.
 
-## 4. ActiveMQ Artemis: address full policy và paging
+## 4. ActiveMQ Artemis: Address Full Policy and Paging
 
-### 4.1 Phân biệt BLOCK, PAGE, FAIL và DROP
+### 4.1 Distinguish BLOCK, PAGE, FAIL, and DROP
 
-Artemis có thể đặt memory threshold theo address bằng `max-size-bytes`, và quyết định hành vi khi address đầy bằng `address-full-policy`:
+Artemis can set memory thresholds per address using `max-size-bytes` and define full-address behavior using `address-full-policy`:
 
-| Policy | Khi đạt ngưỡng | Producer quan sát | Hệ quả cần kiểm |
+| Policy | When threshold reached | Producer observes | Consequences to check |
 |---|---|---|---|
-| `BLOCK` | Broker block producer cho tới khi có capacity | `send()` có thể chờ lâu | Backpressure, producer thread pool và timeout |
-| `PAGE` | Message được chuyển sang paging store | Send có thể tiếp tục khi page được ghi | Disk/page growth, I/O latency và disk full |
-| `FAIL` | Broker từ chối send | Exception/failure rõ hơn | Retry/backoff và handling exception |
-| `DROP` | Broker bỏ message theo policy | Có thể không có hành vi retry như mong muốn | Mất message; chỉ dùng khi business chấp nhận |
+| `BLOCK` | Broker blocks producer until capacity frees | `send()` may wait long | Backpressure, producer thread pool, and timeouts |
+| `PAGE` | Messages move to paging store | Sends may continue as pages write | Disk/page growth, I/O latency, and disk full |
+| `FAIL` | Broker rejects sends | Clearer exception/failure | Retry/backoff and exception handling |
+| `DROP` | Broker discards messages per policy | May lack expected retry behavior | Message loss; use only if business accepts it |
 
-Ví dụ address policy:
+Example address policy:
 
 ```xml
 <address-settings>
@@ -172,13 +172,13 @@ Ví dụ address policy:
 </address-settings>
 ```
 
-Ghép vào `broker.xml` Artemis hiện hữu, kiểm pattern match và address/queue mapping. `max-size-bytes` là ngưỡng memory/address policy, **không phải quota filesystem**. Với `PAGE`, page files vẫn tiêu thụ disk; khi volume đầy, broker có thể gặp lỗi ghi và producer không thể tiếp tục an toàn.
+Merge into the existing Artemis `broker.xml`, verifying pattern matching and address/queue mapping. `max-size-bytes` is an address memory policy threshold, **not a filesystem quota**. With `PAGE`, page files still consume disk; when the volume fills up, the broker can hit write errors and producers cannot continue safely.
 
-### 4.2 Global memory và address memory
+### 4.2 Global memory and address memory
 
-`global-max-size` kiểm soát memory budget toàn broker; `max-size-bytes` áp cho address match. Một address có thể chạm giới hạn riêng trước khi broker-wide memory đạt ngưỡng. Ngược lại, nhiều address cùng tăng có thể làm global memory pressure xuất hiện dù mỗi address riêng lẻ chưa chạm max.
+`global-max-size` controls broker-wide memory budget; `max-size-bytes` applies to matching addresses. A single address can hit its own limit before broker-wide memory reaches threshold. Conversely, many addresses growing together can trigger global memory pressure even when no individual address reaches its max.
 
-Ví dụ cấu hình lab:
+Lab configuration example:
 
 ```xml
 <core>
@@ -193,40 +193,40 @@ Ví dụ cấu hình lab:
 </core>
 ```
 
-Không nâng `global-max-size` khi JVM/container không có headroom. Không chuyển `BLOCK` sang `PAGE` nếu paging volume không đủ capacity. Không chuyển `BLOCK` sang `DROP` để né block trong queue nghiệp vụ.
+Do not raise `global-max-size` when the JVM/container lacks headroom. Do not switch `BLOCK` to `PAGE` if the paging volume lacks capacity. Do not switch `BLOCK` to `DROP` to avoid blocking on business queues.
 
-### 4.3 Kiểm tra paging và journal
+### 4.3 Inspect paging and journal
 
-Artemis tách các thành phần lưu trữ:
+Artemis separates storage components:
 
-- `journal`: persistent records, transaction và ACK metadata.
-- `paging`: message của address đã chuyển sang page files.
-- `large-messages`: payload lớn được lưu riêng theo cấu hình.
-- `bindings`: metadata address/queue.
+- `journal`: persistent records, transactions, and ACK metadata.
+- `paging`: messages from addresses moved to page files.
+- `large-messages`: large payloads stored separately per configuration.
+- `bindings`: address/queue metadata.
 
-Nếu `PAGE` đang hoạt động, xem page count/bytes và depage progress cùng filesystem free. Nếu producer vẫn gửi nhanh hơn consumer, page store tiếp tục tăng. Nếu journal/page volume cùng một filesystem, một loại workload có thể làm cạn dung lượng của loại kia.
+If `PAGE` is active, monitor page count/bytes and depage progress alongside filesystem free space. If producers keep sending faster than consumers drain, the page store continues growing. If the journal and page volumes share one filesystem, one workload can exhaust capacity for the other.
 
-Không xóa thủ công journal/page/large-message files để giải phóng dung lượng. Hãy xác định mount, tăng volume theo runbook hoặc giảm ingress và drain backlog đúng lifecycle.
+Never manually delete journal/page/large-message files to free space. Identify mounts, expand volumes per runbook, or throttle ingress and drain backlog via proper lifecycle.
 
-## 5. Mất confirmation: message có thể đã được broker nhận
+## 5. Lost Confirmation: The Broker May Have Already Accepted the Message
 
-### 5.1 Hai kiểu kết quả khác nhau
+### 5.1 Two different outcome types
 
-**Failure trước khi broker nhận message:** ví dụ DNS/TLS/connect fail trước khi request được gửi. Có thể retry sau khi xử lý nguyên nhân.
+**Failure before the broker receives the message:** e.g., DNS/TLS/connect failure before the request is sent. Safe to retry after resolving the cause.
 
-**Failure sau khi broker nhận nhưng trước khi client nhận confirmation:** broker có thể đã lưu message hoặc commit transaction, nhưng socket bị reset trước khi client nhận response. Client nhìn thấy timeout/exception, song kết quả thực tế là **unknown**.
+**Failure after broker acceptance but before client confirmation:** the broker may have persisted the message or committed the transaction, yet the socket reset before the client read the response. The client sees a timeout/exception, while the actual outcome is **unknown**.
 
-Với transacted JMS session:
+With a transacted JMS session:
 
-- `send()` thành công chưa đồng nghĩa transaction đã commit.
-- `Session.commit()` trả thành công là confirmation ở phía JMS client theo semantics provider.
-- Nếu `commit()` ném exception do connection bị đứt, không thể tự kết luận broker chưa commit.
+- `send()` succeeding does not mean the transaction has committed.
+- `Session.commit()` returning normally is the JMS client-side confirmation per provider semantics.
+- If `commit()` throws due to a dropped connection, you cannot conclude the broker did not commit.
 
-Với non-transacted send, confirmation semantics còn phụ thuộc delivery mode, provider/client settings và protocol. Ghi rõ mode đang dùng khi điều tra.
+With non-transacted sends, confirmation semantics also depend on delivery mode, provider/client settings, and protocol. Record the exact mode in use during investigation.
 
-### 5.2 Không retry bằng event ID mới
+### 5.2 Do not retry with a new event ID
 
-Nếu send outcome unknown, retry bằng event ID mới có thể tạo hai message đại diện cùng một nghiệp vụ. Dùng event ID do nghiệp vụ tạo và giữ nguyên qua mọi retry:
+If a send outcome is unknown, retrying with a new event ID can create two messages representing the same business action. Use a business-generated event ID and keep it identical across all retries:
 
 ```text
 eventId = payment-2026-00042
@@ -241,76 +241,76 @@ Attempt 2:
   consumer inbox unique(eventId) prevents duplicate business effect
 ```
 
-Broker không tự deduplicate mọi message JMS chỉ vì hai payload có cùng property `eventId`. Idempotency phải được thực thi ở consumer (inbox/unique key) hoặc một cơ chế deduplication được cấu hình và hiểu rõ. Với producer outbox, relay retry cùng event ID; consumer vẫn cần inbox để bảo vệ business effect.
+The broker does not automatically deduplicate every JMS message simply because two payloads carry the same `eventId` property. Idempotency must be enforced at the consumer (inbox/unique key) or via a configured and well-understood deduplication mechanism. With a producer outbox, the relay retries with the same event ID; the consumer still needs an inbox to protect business effects.
 
-### 5.3 Retry có backoff và giới hạn
+### 5.3 Retry with backoff and limits
 
-Retry nên có:
+Retries should have:
 
-- Exponential backoff và jitter để nhiều producer không reconnect đồng loạt.
-- Số lần thử/total retry budget hữu hạn; sau đó chuyển sang trạng thái chờ operator hoặc outbox pending.
-- Giữ nguyên event ID và payload identity qua retry.
-- Circuit breaker/admission control để không tạo thêm outstanding calls khi broker đang block.
-- Đối soát trạng thái event sau unknown outcome, đặc biệt với payment/order side effects.
+- Exponential backoff and jitter so multiple producers do not reconnect simultaneously.
+- A bounded retry count/total retry budget; afterwards transition to an operator-pending or outbox-pending state.
+- Preserved event ID and payload identity across retries.
+- Circuit breaker/admission control to avoid stacking outstanding calls while the broker is blocked.
+- Event state reconciliation after unknown outcomes, especially for payment/order side effects.
 
-Không dùng `Thread.sleep()` retry liên tục trong thread request chính; không tạo thread mới cho mỗi timeout. Không bỏ một lời gọi JMS đang block rồi giả định nó đã bị hủy.
+Do not spin with `Thread.sleep()` retries on main request threads; do not spawn a new thread for every timeout. Do not abandon a blocked JMS call and assume it was cancelled.
 
-## 6. Thu thập bằng chứng ở client và broker
+## 6. Collect Client-Side and Broker-Side Evidence
 
-### 6.1 Thread dump của producer
+### 6.1 Producer thread dumps
 
-Khi producer còn sống nhưng `send()` không trả về, lấy ít nhất hai thread dump cách nhau 10–20 giây để xem thread có tiến triển không. Với JVM có quyền attach:
+When a producer is alive but `send()` does not return, take at least two thread dumps 10–20 seconds apart to see whether threads are progressing. With attach permissions on the JVM:
 
 ```bash
 jcmd <PID> Thread.print
 ```
 
-Hoặc:
+Or:
 
 ```bash
 jstack -l <PID>
 ```
 
-Tìm:
+Look for:
 
-- Thread đang nằm trong call stack của JMS provider/transport và có lặp lại giữa các dump không.
-- Nhiều thread cùng chờ một monitor/lock hoặc chờ response từ transport không.
-- Thread pool producer có cạn worker không; request thread có đang chờ Future trong khi JMS worker vẫn bị block không.
-- Có deadlock được JVM phát hiện hay chỉ là thread đang chờ flow control bình thường.
+- Threads inside JMS provider/transport call stacks, and whether they repeat across dumps.
+- Multiple threads waiting on the same monitor/lock or waiting for a transport response.
+- Whether the producer thread pool has exhausted workers; whether request threads are waiting on Futures while JMS workers remain blocked.
+- Whether the JVM detects a deadlock, or threads are simply waiting on normal flow control.
 
-Tên class/method thay đổi theo provider version và protocol. Với Classic OpenWire, stack có thể đi qua `ActiveMQMessageProducer`, `ActiveMQConnection`, transport/request-response hoặc usage wait; với Artemis client có thể thấy core client/session/channel và producer credits. **Không kết luận nguyên nhân chỉ bằng một tên method**; đối chiếu broker metrics và logs cùng thời điểm.
+Class/method names vary by provider version and protocol. With Classic OpenWire, stacks may pass through `ActiveMQMessageProducer`, `ActiveMQConnection`, transport/request-response, or usage wait; with Artemis clients you may see core client/session/channel and producer credits. **Do not conclude root cause from a single method name**; correlate with broker metrics and logs at the same timestamp.
 
 ### 6.2 Broker-side evidence
 
-| Nguồn | Cần lấy | Câu hỏi trả lời |
+| Source | What to gather | Question answered |
 |---|---|---|
-| Broker logs | Usage limit, store/paging error, transport disconnect, journal I/O, HA state | Broker đang chặn vì tài nguyên hay lỗi nội bộ? |
-| Classic JMX | Memory/Store/Temp usage, QueueSize, InFlight, ConsumerCount | Destination nào gây pressure? |
-| Artemis management | Address size, queue message/delivering, page count/bytes, consumer count | Address nào đang full/paging? |
-| OS/container | Disk free/inode, I/O latency, RSS/cgroup, OOM events | Broker có còn capacity vật lý không? |
-| Network | TCP resets, retransmits, RTT, TLS handshake, firewall idle timeout | Confirmation có thể mất trên đường truyền không? |
-| Application traces | eventId, send start/end, commit start/end, exception | Call bị treo ở send hay commit? |
+| Broker logs | Usage limits, store/paging errors, transport disconnects, journal I/O, HA state | Is the broker blocking due to resources or internal errors? |
+| Classic JMX | Memory/Store/Temp usage, QueueSize, InFlight, ConsumerCount | Which destination causes pressure? |
+| Artemis management | Address size, queue message/delivering, page count/bytes, consumer count | Which address is full/paging? |
+| OS/container | Disk free/inodes, I/O latency, RSS/cgroup, OOM events | Does the broker still have physical capacity? |
+| Network | TCP resets, retransmits, RTT, TLS handshake, firewall idle timeouts | Could confirmations be lost in transit? |
+| Application traces | eventId, send start/end, commit start/end, exception | Is the call hanging at send or commit? |
 
-Đồng bộ clock giữa producer, broker, database và proxy. Ghi `eventId` cùng timestamp để đối chiếu. Không bật wire/body logging toàn bộ trên production nếu payload chứa secret hoặc PII.
+Synchronize clocks across producer, broker, database, and proxy. Log `eventId` with timestamps for correlation. Do not enable full wire/body logging in production if payloads contain secrets or PII.
 
-### 6.3 Ma trận phân biệt nguyên nhân
+### 6.3 Root cause differentiation matrix
 
-| Broker usage | Disk/I/O | Queue/consumer | Client symptom | Chẩn đoán ưu tiên |
+| Broker usage | Disk/I/O | Queue/consumer | Client symptom | Priority diagnosis |
 |---|---|---|---|---|
-| Classic memory cao | Bình thường | Pending tăng, ACK thấp | Nhiều send block | Consumer lag / memory flow control |
-| Classic store cao | Disk free còn nhưng store limit đạt | Persistent backlog tăng | Persistent send block | `storeUsage`/KahaDB capacity policy |
-| Classic temp cao | Temp volume gần đầy | Non-persistent backlog/cursor | Send block hoặc resource error | `tempUsage` và cursor policy |
-| Artemis address đạt max | Disk còn | Address backlog tăng | Với BLOCK: send chờ | `address-full-policy=BLOCK` |
-| Artemis paging tăng | Disk gần đầy hoặc I/O latency cao | Pending/page bytes tăng | Send chậm/lỗi ghi | PAGE đã chuyển áp lực sang storage |
-| Usage thấp | Disk bình thường | Consumer khỏe | Chỉ một producer lỗi | Client thread pool, DNS/TLS, connection hoặc lock |
-| Usage thấp | Network reset/RTT cao | Broker vẫn xử lý | Commit timeout | Unknown confirmation |
-| Usage thấp | Journal I/O chậm | ACK/commit rate giảm | Send/commit latency tăng | Storage latency/transaction persistence |
+| Classic memory high | Normal | Pending grows, ACK low | Multiple sends block | Consumer lag / memory flow control |
+| Classic store high | Disk free OK, store limit hit | Persistent backlog grows | Persistent sends block | `storeUsage`/KahaDB capacity policy |
+| Classic temp high | Temp volume near full | Non-persistent backlog/cursor | Send block or resource error | `tempUsage` and cursor policy |
+| Artemis address at max | Disk OK | Address backlog grows | With BLOCK: sends wait | `address-full-policy=BLOCK` |
+| Artemis paging grows | Disk near full or I/O latency high | Pending/page bytes grow | Slow sends/write errors | PAGE shifted pressure to storage |
+| Usage low | Disk normal | Consumers healthy | Only one producer fails | Client thread pool, DNS/TLS, connection, or lock |
+| Usage low | High network resets/RTT | Broker still processing | Commit timeouts | Unknown confirmation |
+| Usage low | Slow journal I/O | ACK/commit rate drops | Send/commit latency rises | Storage latency/transaction persistence |
 
-## 7. Producer code: transaction rõ ràng và admission control
+## 7. Producer Code: Explicit Transactions and Admission Control
 
-### 7.1 Gửi một event với ID ổn định
+### 7.1 Sending an event with a stable ID
 
-Ví dụ dùng **ActiveMQ Classic 5.x, Java 17 và `javax.jms`**. Producer transacted gửi persistent message, gắn `eventId`, rồi commit. Khi `send()` hoặc `commit()` ném exception, code ghi nhận outcome là chưa xác định; caller không tạo event ID mới để retry.
+Example using **ActiveMQ Classic 5.x, Java 17, and `javax.jms`**. The transacted producer sends a persistent message, attaches `eventId`, and commits. When `send()` or `commit()` throws, the code records an unknown outcome; the caller must not generate a new event ID to retry.
 
 ```java
 package lab;
@@ -364,7 +364,7 @@ public final class SafeProducer {
                                 "SEND_OUTCOME_UNKNOWN eventId=" + eventId
                                 + " exception="
                                 + uncertain.getClass().getSimpleName());
-                        // Không tự tạo ID mới hoặc kết luận broker chưa nhận.
+                        // Do not generate a new ID or assume the broker did not receive it.
                         throw uncertain;
                     }
                 } finally {
@@ -380,11 +380,11 @@ public final class SafeProducer {
 }
 ```
 
-Đây là minh họa ranh giới send/commit, không phải retry loop hoàn chỉnh. Trong ứng dụng thật, `eventId` phải được tạo và lưu trước khi gọi broker (thường từ outbox/business transaction). Khi kết quả unknown, lưu trạng thái cần đối soát hoặc retry cùng event ID theo policy; consumer phải deduplicate bằng inbox/unique constraint.
+This demonstrates the send/commit boundary, not a full retry loop. In a real application, `eventId` must be generated and persisted before calling the broker (typically from an outbox/business transaction). When the outcome is unknown, persist a reconciliation-needed state or retry with the same event ID per policy; the consumer must deduplicate using an inbox/unique constraint.
 
-### 7.2 Giới hạn số lời gọi đang chờ
+### 7.2 Limiting concurrent waiting calls
 
-Flow control là backpressure từ broker; ứng dụng cũng cần admission control để không biến một broker đang block thành hàng nghìn thread bị treo. Ví dụ giới hạn số send đồng thời bằng semaphore:
+Flow control is backpressure from the broker; the application also needs admission control so a blocking broker does not turn into thousands of hung threads. Example limiting concurrent sends with a semaphore:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -414,167 +414,167 @@ public final class ProducerAdmission {
 }
 ```
 
-Semaphore chỉ giới hạn số caller đi vào send; nó **không đặt timeout cho JMS send** và không hủy call đang block. Kết hợp bounded worker pool, request deadline, circuit breaker và trạng thái outbox pending. Khi permit hết, trả backpressure cho upstream thay vì tạo thêm thread.
+A semaphore only limits how many callers enter `send`; it **does not set a timeout on JMS send** and does not cancel a blocked call. Combine a bounded worker pool, request deadlines, a circuit breaker, and outbox pending state. When permits run out, return backpressure upstream instead of spawning more threads.
 
-### 7.3 Những cấu hình client cần xem trước khi đổi
+### 7.3 Client settings to verify before changing
 
-| Cấu hình/đặc tính | Cần xác minh | Rủi ro nếu chỉnh mù |
+| Setting/behavior | What to verify | Risk of blind tuning |
 |---|---|---|
-| Classic synchronous/async send | Persistent/non-persistent, transacted hay không | Thay đổi thời điểm nhận confirmation |
-| Classic `producerWindowSize` | OpenWire flow control và outstanding bytes | Window lớn giữ nhiều message chưa confirm |
-| Classic failover transport | URI list, reconnect delay, timeout, transport health | Retry/reconnect che unknown outcome hoặc gây burst |
-| Artemis address policy | BLOCK/PAGE/FAIL/DROP, address match | Đổi semantics khi address đầy |
-| Artemis client confirmation/credits | Protocol và client version | Tăng outstanding messages hoặc memory |
-| JMS transaction batch | Số message/transaction và commit latency | Batch lớn tăng thời gian in-flight và unknown outcome |
+| Classic synchronous/async send | Persistent/non-persistent, transacted or not | Changes when confirmation is received |
+| Classic `producerWindowSize` | OpenWire flow control and outstanding bytes | Large window holds many unconfirmed messages |
+| Classic failover transport | URI list, reconnect delay, timeout, transport health | Retries/reconnects mask unknown outcomes or cause bursts |
+| Artemis address policy | BLOCK/PAGE/FAIL/DROP, address match | Changes semantics when address is full |
+| Artemis client confirmation/credits | Protocol and client version | Increases outstanding messages or memory |
+| JMS transaction batch | Messages per transaction and commit latency | Large batches increase in-flight time and unknown outcome scope |
 
-Không tăng batch/window chỉ vì send đang chậm. Đo p95/p99 send/commit latency, số outstanding bytes, heap/RSS và broker ACK/commit rate trước và sau thay đổi.
+Do not increase batch/window sizes merely because sends are slow. Measure p95/p99 send/commit latency, outstanding bytes, heap/RSS, and broker ACK/commit rates before and after changes.
 
-## 8. Runbook xử lý producer bị block
+## 8. Runbook for Handling a Blocked Producer
 
-### 8.1 Bước 1 — khoanh vùng call và blast radius
+### 8.1 Step 1 — Isolate the call and blast radius
 
-1. Xác định broker node, product/version, protocol, destination/address và producer identity.
-2. Xác định call đang treo là **send()**, **Session.commit()**, connection start hay reconnect.
-3. Kiểm tra phạm vi: một producer, một service, một destination hay toàn bộ broker.
-4. Thu thread dump producer và broker metrics/logs trước khi restart.
-5. Ghi event ID và phân loại call outcome: success, definite failure hay unknown.
+1. Identify broker node, product/version, protocol, destination/address, and producer identity.
+2. Determine whether the hanging call is **send()**, **Session.commit()**, connection start, or reconnect.
+3. Determine scope: one producer, one service, one destination, or the whole broker.
+4. Capture producer thread dumps and broker metrics/logs before restarting anything.
+5. Record the event ID and classify the call outcome: success, definite failure, or unknown.
 
-Không xóa queue hoặc restart ngay khi chưa biết producer đang block ở bước nào. Nếu nhiều producer cùng block trên một address, ưu tiên kiểm tra broker policy và consumer progress; nếu chỉ một process lỗi, điều tra client/network trước.
+Do not delete queues or restart immediately before knowing which step the producer is blocked at. If multiple producers block on the same address, check broker policy and consumer progress first; if only one process fails, investigate client/network first.
 
-### 8.2 Bước 2 — nếu do flow control
+### 8.2 Step 2 — If caused by flow control
 
-- **Classic:** xem MemoryPercentUsage, StorePercentUsage, TempPercentUsage, destination QueueSize, InFlightCount và ConsumerCount.
-- **Artemis:** xem global/address memory, address size, queue delivering/message count và address-full-policy.
-- Kiểm consumer lag, downstream DB/API latency, prefetch, transaction duration và ACK rate.
-- Giảm producer ingress/burst hoặc dừng nguồn không thiết yếu theo ưu tiên nghiệp vụ.
-- Khôi phục consumer/downstream; scale consumer từng bước, không vượt capacity DB.
-- Chờ broker usage giảm và xác nhận send latency phục hồi.
+- **Classic:** inspect MemoryPercentUsage, StorePercentUsage, TempPercentUsage, destination QueueSize, InFlightCount, and ConsumerCount.
+- **Artemis:** inspect global/address memory, address size, queue delivering/message counts, and address-full-policy.
+- Check consumer lag, downstream DB/API latency, prefetch, transaction duration, and ACK rate.
+- Throttle producer ingress/bursts or pause non-essential sources according to business priority.
+- Recover consumers/downstream; scale consumers incrementally without exceeding DB capacity.
+- Wait for broker usage to drop and verify send latency recovers.
 
-Không tắt flow control hoặc chuyển sang DROP để che backlog.
+Do not disable flow control or switch to DROP to hide backlog.
 
-### 8.3 Bước 3 — nếu store hoặc disk đầy
+### 8.3 Step 3 — If store or disk is full
 
-1. Kiểm đúng filesystem mount chứa KahaDB, Artemis journal, paging, large messages, temp, logs và backup.
-2. So broker store limit với disk free bytes; hai chỉ số có thể lệch nhau.
-3. Kiểm filesystem read-only, inode exhaustion, permission và I/O latency/error.
-4. Giảm ingress; khôi phục consumer hoặc mở rộng volume theo quy trình hạ tầng.
-5. Xử lý DLQ/retention/durable subscriptions theo owner dữ liệu.
-6. Chờ broker cleanup/depage/journal lifecycle; không xóa file store đang được broker quản lý.
+1. Check the exact filesystem mount holding KahaDB, Artemis journal, paging, large messages, temp, logs, and backups.
+2. Compare the broker store limit against disk free bytes; the two values can diverge.
+3. Check for read-only filesystems, inode exhaustion, permissions, and I/O latency/errors.
+4. Throttle ingress; restore consumers or expand the volume per infrastructure procedure.
+5. Handle DLQ/retention/durable subscriptions with the data owner.
+6. Wait for broker cleanup/depage/journal lifecycle; do not delete broker-managed store files.
 
-Nếu volume đã full hoặc journal write lỗi, tránh restart lặp. Một lần restart có thể cần recovery và lại cần dung lượng tạm; bảo toàn store và gọi người phụ trách storage/broker.
+If the volume is already full or journal writes are failing, avoid repeated restarts. A restart may trigger recovery and require temporary space; preserve the store and involve the storage/broker owner.
 
-### 8.4 Bước 4 — nếu nghi mất confirmation
+### 8.4 Step 4 — If lost confirmation is suspected
 
-- Không gửi lại bằng event ID mới.
-- Lưu event ID, payload hash, thời điểm send/commit, exception và broker node.
-- Kiểm outbox state và inbox/business record nếu có.
-- Tra broker queue/destination counters, message browser hoặc audit theo quy trình có kiểm soát; không browse payload nhạy cảm tùy tiện.
-- Nếu không xác định được message đã được nhận hay chưa, retry **cùng event ID** và dựa vào consumer idempotency.
-- Đối soát kết quả cuối cùng ở DB/business state trước khi đóng incident.
+- Never resend with a new event ID.
+- Record event ID, payload hash, send/commit timestamp, exception, and broker node.
+- Check outbox state and inbox/business records if available.
+- Query broker queue/destination counters, message browser, or audit logs via controlled procedures; do not browse sensitive payloads indiscriminately.
+- If you cannot determine whether the message was accepted, retry **with the same event ID** and rely on consumer idempotency.
+- Reconcile final DB/business state before closing the incident.
 
-### 8.5 Bước 5 — chỉ khởi động lại khi có điều kiện
+### 8.5 Step 5 — Restart only under controlled conditions
 
-Restart broker chỉ sau khi đã xác định nguyên nhân, có kế hoạch HA/ownership và xác nhận storage có thể recovery. Trước restart:
+Restart the broker only after identifying the cause, confirming HA/ownership plans, and verifying storage can recover. Before restarting:
 
-- Ghi lại queue/store/page metrics và broker logs.
-- Xác định node active/standby và shared-store lock/quorum nếu HA.
-- Xác định transaction in-doubt và message in-flight.
-- Giảm hoặc dừng ingress theo kế hoạch.
-- Xác minh disk headroom, quyền filesystem và backup.
+- Record queue/store/page metrics and broker logs.
+- Verify active/standby nodes and shared-store lock/quorum if HA.
+- Identify in-doubt transactions and in-flight messages.
+- Throttle or stop ingress according to plan.
+- Verify disk headroom, filesystem permissions, and backups.
 
-Sau restart, kiểm tra broker role, journal recovery, producer send/commit, consumer ACK, redelivery/DLQ và đối soát event IDs. Broker mở port không có nghĩa producer đã gửi thành công.
+After restart, verify broker role, journal recovery, producer send/commit, consumer ACK, redelivery/DLQ, and reconcile event IDs. An open broker port does not mean producers are sending successfully.
 
-## 9. Fault tests để tái hiện và phân biệt ba nguyên nhân
+## 9. Fault Tests to Reproduce and Distinguish the Three Causes
 
-Chạy các thử nghiệm sau trong broker lab riêng, với destination không chứa dữ liệu thật và volume có giới hạn giám sát. Mỗi test cần ghi timestamp, eventId, queue metrics, broker logs, send/commit latency và disk free.
+Run the following tests in an isolated lab broker, using non-production destinations and monitored volume limits. Each test should record timestamps, `eventId`, queue metrics, broker logs, send/commit latency, and disk free space.
 
-### 9.1 Classic: tạo flow control có chủ đích
+### 9.1 Classic: intentionally trigger flow control
 
-1. Dùng queue lab riêng, đặt memoryLimit nhỏ và producerFlowControl=true.
-2. Không bật consumer; gửi một lô message persistent hoặc payload đủ lớn để chạm destination/broker usage limit.
-3. Chạy producer ở thread riêng và ghi thời điểm bắt đầu/kết thúc mỗi send.
-4. Quan sát MemoryPercentUsage, StorePercentUsage, QueueSize, InFlightCount và broker logs.
-5. Bật consumer để drain; quan sát usage giảm và producer send tiếp tục.
+1. Use a dedicated lab queue with a small `memoryLimit` and `producerFlowControl=true`.
+2. Do not start consumers; send a batch of persistent messages or payloads large enough to hit destination/broker usage limits.
+3. Run the producer in a separate thread and record start/end times for each send.
+4. Observe MemoryPercentUsage, StorePercentUsage, QueueSize, InFlightCount, and broker logs.
+5. Start a consumer to drain; observe usage dropping and producer sends resuming.
 
-**Kỳ vọng:** producer bị backpressure trong khi broker chạm ngưỡng, sau khi consumer giải phóng capacity thì send tiếp tục. Nếu disk/store usage mới là ngưỡng đạt trước memory, ghi nhận đúng resource đó; không kết luận mọi flow control đều do heap.
+**Expected:** the producer experiences backpressure while the broker hits the threshold; once the consumer frees capacity, sends resume. If disk/store usage hits its threshold before memory, record that exact resource rather than assuming all flow control is heap-driven.
 
-### 9.2 Artemis: đối chiếu BLOCK và PAGE
+### 9.2 Artemis: compare BLOCK and PAGE
 
-1. Dùng address lab.flow.# với max-size-bytes thấp.
-2. Chạy producer, chưa chạy consumer; chọn BLOCK, ghi send latency và broker address metrics.
-3. Trong lab sạch khác, đổi policy sang PAGE, chạy cùng tải và quan sát page count/bytes, disk growth.
-4. Bật consumer, drain backlog và đo thời gian depage.
-5. Không chạy DROP trên message có giá trị; nếu cần kiểm semantics DROP, chỉ dùng event giả và lưu bằng chứng message bị loại.
+1. Use address `lab.flow.#` with a low `max-size-bytes`.
+2. Run the producer without a consumer; choose BLOCK and record send latency and broker address metrics.
+3. In another clean lab run, switch policy to PAGE, run the same load, and observe page count/bytes and disk growth.
+4. Start the consumer, drain the backlog, and measure depage duration.
+5. Do not run DROP on valuable messages; if testing DROP semantics, use dummy events only and keep evidence of discarded messages.
 
-**Kỳ vọng:** BLOCK tạo backpressure ở producer; PAGE chuyển áp lực sang storage và có thể cho phép producer tiếp tục tới khi capacity khác bị chạm. Nếu page volume cạn, ghi rõ storage failure thay vì coi PAGE là giải pháp vô hạn.
+**Expected:** BLOCK applies backpressure to the producer; PAGE shifts pressure to storage and lets the producer continue until another limit is reached. If the page volume fills up, record a storage failure rather than treating PAGE as infinite capacity.
 
-### 9.3 Mất confirmation: kiểm unknown outcome
+### 9.3 Lost confirmation: verify unknown outcome
 
-Đây là test khó hơn vì cần làm đứt đường phản hồi tại thời điểm có kiểm soát. Dùng proxy/network fault injection trong lab:
+This test is harder because it requires breaking the return path at a controlled moment. Use proxy/network fault injection in the lab:
 
-1. Producer gửi persistent message trong transacted session với event ID duy nhất.
-2. Ghi send-start, commit-start và broker-side enqueue/transaction evidence.
-3. Cắt kết nối client↔broker ở cửa sổ sau khi broker có thể đã nhận request nhưng trước khi client nhận confirmation.
-4. Ghi exception/timeout ở client và giữ nguyên event ID.
-5. Reconnect, đối soát broker destination và consumer inbox/business state.
-6. Retry cùng event ID theo policy; xác nhận duplicate delivery không tạo duplicate business effect.
+1. Producer sends a persistent message in a transacted session with a unique event ID.
+2. Record send-start, commit-start, and broker-side enqueue/transaction evidence.
+3. Cut the client↔broker connection in the window after the broker may have received the request but before the client receives confirmation.
+4. Record the client exception/timeout and preserve the event ID.
+5. Reconnect, reconcile the broker destination and consumer inbox/business state.
+6. Retry with the same event ID per policy; confirm duplicate delivery causes no duplicate business effect.
 
-Không khẳng định test đã tạo unknown outcome chỉ vì client thấy timeout. Cần bằng chứng broker đã nhận hoặc transaction state không xác định. Nếu proxy cắt trước khi request tới broker, đó là failure-before-acceptance; nếu cắt sau khi commit response về client, đó là success.
+Do not claim the test produced an unknown outcome merely because the client timed out. You need evidence of broker acceptance or an indeterminate transaction state. If the proxy cuts before the request reaches the broker, that is failure-before-acceptance; if it cuts after the commit response reaches the client, that is success.
 
-### 9.4 Ma trận test và tiêu chí
+### 9.4 Test matrix and pass criteria
 
-| Mã | Fault | Client quan sát | Broker/storage quan sát | Tiêu chí PASS |
+| Code | Fault | Client observes | Broker/storage observes | PASS criteria |
 |---|---|---|---|---|
-| P1 | Classic memory usage đạt limit | send() chờ | Memory usage cao, queue pending tăng | Drain làm send tiếp tục |
-| P2 | Classic store usage đạt limit | Persistent send bị block/fail theo cấu hình | Store usage gần limit | Ingress được điều tiết; không xóa journal |
-| P3 | Classic temp usage đạt limit | Non-persistent send chịu backpressure | Temp usage tăng | Xác định đúng temp path và drain |
-| P4 | Artemis address policy BLOCK | send() chờ | Address size đạt threshold | Consumer drain giải phóng block |
-| P5 | Artemis PAGE và disk tăng | Send có thể tiếp tục | Paging bytes tăng, disk free giảm | Cảnh báo trước khi volume cạn |
-| P6 | Disk read-only/full | Send/commit chậm hoặc exception | I/O error/write failure | Incident được xử lý, store được bảo toàn |
-| P7 | DNS/TLS/socket failure trước broker accept | Connection/send exception | Không có enqueue tương ứng | Retry có backoff sau khi kết nối ổn |
-| P8 | Response mất sau broker accept | Client timeout/unknown | Có thể có enqueue/commit | Retry cùng event ID, không duplicate effect |
-| P9 | Producer window/outstanding quá lớn | Client memory/thread pressure | Nhiều request chưa confirm | Bounded concurrency và window phù hợp |
-| P10 | Consumer downstream chậm | Producer bị block | Pending/in-flight tăng, ACK rate giảm | Khôi phục downstream và net drain dương |
+| P1 | Classic memory usage hits limit | send() waits | High memory usage, queue pending grows | Drain allows sends to resume |
+| P2 | Classic store usage hits limit | Persistent send blocks/fails per config | Store usage near limit | Ingress throttled; journal untouched |
+| P3 | Classic temp usage hits limit | Non-persistent send faces backpressure | Temp usage grows | Temp path identified and drained |
+| P4 | Artemis address policy BLOCK | send() waits | Address size hits threshold | Consumer drain releases block |
+| P5 | Artemis PAGE and disk growth | Sends may continue | Paging bytes grow, disk free drops | Alerts fire before volume exhausts |
+| P6 | Disk read-only/full | Send/commit slow or throws | I/O error/write failure | Incident handled, store preserved |
+| P7 | DNS/TLS/socket failure before broker accept | Connection/send exception | No matching enqueue | Retry with backoff after link stabilizes |
+| P8 | Response lost after broker accept | Client timeout/unknown | Enqueue/commit may exist | Retry same event ID, no duplicate effect |
+| P9 | Producer window/outstanding too large | Client memory/thread pressure | Many unconfirmed requests | Bounded concurrency and proper window |
+| P10 | Slow downstream consumer | Producer blocked | Pending/in-flight grows, ACK rate drops | Downstream recovered and positive net drain |
 
-## 10. Bảng chẩn đoán nhanh theo dấu hiệu
+## 10. Quick Diagnosis Table by Symptom
 
-| Dấu hiệu | Kiểm tra tiếp | Hành động đầu tiên |
+| Symptom | Next check | First action |
 |---|---|---|
-| send() block, Classic MemoryPercentUsage cao | Destination memory limit, cursor, prefetch, consumer | Giảm ingress; khôi phục consumer |
-| send() block, Classic StorePercentUsage cao | KahaDB path, store limit, persistent backlog | Kiểm disk và drain; không xóa segment |
-| send() block, Classic TempPercentUsage cao | Non-persistent cursor/temp path | Kiểm temp volume và consumer |
-| Artemis BLOCK, address size chạm ngưỡng | Address pattern, consumer/ACK rate | Giữ BLOCK, điều tiết ingress, tăng capacity có kiểm soát |
-| Artemis PAGE, page bytes tăng liên tục | Disk free, page I/O, depage rate | Giảm ingress hoặc mở rộng paging volume |
-| Disk free thấp nhưng broker usage thấp | Log, backup, snapshot, mount sai | Tìm đúng thư mục chiếm volume |
-| send() trả nhưng commit timeout | Transaction state, broker log, connection reset | Đánh dấu unknown, giữ eventId |
-| Timeout rồi retry tạo hai message | Event ID mới hoặc consumer thiếu inbox | Dedupe ở business boundary |
-| Một producer thread bị treo | Thread dump, lock, client connection/pool | Khoanh vùng process/client |
-| Tất cả producer cùng treo | Broker usage, storage, consumer lag, HA | Incident broker/storage |
+| send() blocks, Classic MemoryPercentUsage high | Destination memory limit, cursor, prefetch, consumer | Throttle ingress; recover consumers |
+| send() blocks, Classic StorePercentUsage high | KahaDB path, store limit, persistent backlog | Check disk and drain; do not delete segments |
+| send() blocks, Classic TempPercentUsage high | Non-persistent cursor/temp path | Check temp volume and consumers |
+| Artemis BLOCK, address size at threshold | Address pattern, consumer/ACK rate | Keep BLOCK, throttle ingress, scale capacity carefully |
+| Artemis PAGE, page bytes growing steadily | Disk free, page I/O, depage rate | Throttle ingress or expand paging volume |
+| Disk free low while broker usage low | Logs, backups, snapshots, wrong mount | Find exact directory consuming the volume |
+| send() returns but commit times out | Transaction state, broker log, connection reset | Mark unknown, keep eventId |
+| Timeout then retry creates two messages | New event ID or missing consumer inbox | Deduplicate at business boundary |
+| Single producer thread hangs | Thread dump, locks, client connection/pool | Isolate process/client |
+| All producers hang together | Broker usage, storage, consumer lag, HA | Treat as broker/storage incident |
 
-## 11. Những thao tác dễ làm sự cố nặng hơn
+## 11. Actions That Make Incidents Worse
 
-- **Tắt flow control** khi broker thiếu memory/store: có thể chuyển backpressure thành OOM hoặc disk full.
-- **Đổi Artemis BLOCK thành DROP** trên queue nghiệp vụ: producer hết block nhưng message có thể bị mất.
-- **Đổi BLOCK thành PAGE** mà không có disk headroom: chỉ chuyển điểm nghẽn sang filesystem.
-- **Tăng producer window hoặc thread count** khi broker đã bão hòa: tăng outstanding work và làm recovery khó hơn.
-- **Retry đồng loạt không jitter:** tạo reconnect storm và burst mới sau khi broker vừa hồi phục.
-- **Tạo event ID mới sau timeout:** có thể nhân đôi business effect.
-- **Purge queue/DLQ hoặc xóa journal/page files:** làm mất dữ liệu và bằng chứng.
-- **Restart cả HA pair cùng lúc:** có thể làm mất khả năng phục vụ và gây recovery phức tạp.
+- **Disabling flow control** when the broker lacks memory/store: turns backpressure into OOM or disk full.
+- **Changing Artemis BLOCK to DROP** on business queues: producers unblock, but messages can be lost.
+- **Changing BLOCK to PAGE** without disk headroom: merely shifts the bottleneck to the filesystem.
+- **Increasing producer window or thread count** when the broker is saturated: adds outstanding work and complicates recovery.
+- **Retrying simultaneously without jitter:** triggers reconnect storms and fresh bursts right as the broker recovers.
+- **Generating a new event ID after a timeout:** can duplicate business side effects.
+- **Purging queues/DLQs or deleting journal/page files:** destroys data and evidence.
+- **Restarting both nodes of an HA pair together:** causes full outage and complex recovery.
 
-## 12. Checklist đóng incident
+## 12. Incident Closure Checklist
 
-- [ ] Xác định rõ broker product/version, protocol, node và destination/address.
-- [ ] Biết chính xác lời gọi bị block: send, commit, connect hay reconnect.
-- [ ] Đã thu thread dump, broker logs, JMX/management metrics và OS/filesystem metrics.
-- [ ] Phân biệt Classic memory/store/temp với Artemis address policy/paging.
-- [ ] Xác định consumer ACK rate, pending, in-flight/delivering và oldest message age.
-- [ ] Đã xác minh disk free/inodes và đúng mount của store/page/temp/journal.
-- [ ] Không tắt flow control hoặc đổi sang DROP để né backpressure.
-- [ ] Unknown confirmation được lưu riêng, không retry bằng event ID mới.
-- [ ] Consumer inbox/idempotency bảo vệ business effect khi redelivery.
-- [ ] Đã xác nhận producer send/commit trở lại, consumer drain và backlog ổn định.
-- [ ] DLQ, duplicate, expired message và transaction in-doubt đã được đối soát.
-- [ ] Có nguyên nhân gốc, hành động phòng ngừa, owner và ngưỡng cảnh báo cập nhật.
+- [ ] Broker product/version, protocol, node, and destination/address clearly identified.
+- [ ] Exact blocked call identified: send, commit, connect, or reconnect.
+- [ ] Thread dumps, broker logs, JMX/management metrics, and OS/filesystem metrics collected.
+- [ ] Classic memory/store/temp distinguished from Artemis address policy/paging.
+- [ ] Consumer ACK rate, pending, in-flight/delivering, and oldest message age determined.
+- [ ] Disk free/inodes and exact mounts for store/page/temp/journal verified.
+- [ ] Flow control was not disabled or switched to DROP to bypass backpressure.
+- [ ] Unknown confirmations isolated separately and never retried with a new event ID.
+- [ ] Consumer inbox/idempotency protects business effects on redelivery.
+- [ ] Producer send/commit restored, consumers draining, and backlog stabilized.
+- [ ] DLQ, duplicates, expired messages, and in-doubt transactions reconciled.
+- [ ] Root cause, preventive actions, owner, and updated alert thresholds documented.
 
-**Kết luận:** Producer bị treo thường là biểu hiện của backpressure hoặc chờ confirmation, không đủ để kết luận broker đã chết. Với **Classic**, đối chiếu SystemUsage memory/store/temp, destination producerFlowControl, KahaDB và consumer progress. Với **Artemis**, xác định address BLOCK/PAGE/FAIL/DROP, global/address memory và paging filesystem. Nếu kết nối mất lúc send/commit, coi kết quả là **unknown outcome** cho tới khi đối soát; giữ event ID ổn định và dùng consumer inbox để ngăn duplicate business effect. Khôi phục đúng nguyên nhân bằng giảm ingress, tăng năng lực consumer hoặc xử lý storage; bảo toàn journal và dữ liệu broker trong suốt incident.
+**Conclusion:** A hanging producer is usually a sign of backpressure or waiting for confirmation, not proof that the broker is dead. On **Classic**, check SystemUsage memory/store/temp, destination `producerFlowControl`, KahaDB, and consumer progress. On **Artemis**, check address BLOCK/PAGE/FAIL/DROP, global/address memory, and the paging filesystem. If the connection drops during send/commit, treat the result as an **unknown outcome** until reconciled; keep the event ID stable and use a consumer inbox to prevent duplicate business effects. Recover by addressing the root cause—throttling ingress, restoring consumer capacity, or resolving storage—while preserving the journal and broker data throughout the incident.

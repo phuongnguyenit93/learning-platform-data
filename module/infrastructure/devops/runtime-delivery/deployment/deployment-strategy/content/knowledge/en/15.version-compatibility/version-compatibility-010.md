@@ -1,450 +1,450 @@
-# Nhận diện thay đổi không thể quay lui chỉ bằng đổi artifact
+# Identifying Changes That Cannot Be Rolled Back Simply by Swapping Artifacts
 
-Rollback ứng dụng thường được hiểu là đưa image, package hoặc binary về phiên bản trước. Cách này chỉ khôi phục được phần mã chạy. Nếu release mới đã thay đổi schema, chuyển đổi dữ liệu theo cách mất thông tin, phát message, thu tiền, gửi thông báo hoặc xóa tài nguyên dùng chung, việc đổi artifact về bản cũ không tự hoàn tác những tác động đó.
+Application rollback is commonly understood as reverting an image, package, or binary to a previous version. That restores only the running code. If the new release altered schemas, transformed data in a lossy way, emitted messages, collected payments, sent notifications, or deleted shared resources, reverting the artifact to an old version does not undo those effects.
 
-Bài học này thuộc chương **Tương thích phiên bản** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro. Nội dung giúp người học nhận diện thay đổi không thể đảo ngược bằng thao tác đổi phiên bản ứng dụng, đánh giá khả năng tương thích của trạng thái sau release, chọn giữa rollback mã, roll-forward, migration bù trừ hoặc phục hồi dữ liệu, và chuẩn bị runbook trước khi phát hành trên Kubernetes hoặc cloud.
+This lesson belongs to the **Version Compatibility** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. It helps learners identify changes that cannot be reversed simply by changing the application version, evaluate post-release state compatibility, choose among code rollback, roll-forward, compensating migrations, or data restoration, and prepare runbooks before releasing on Kubernetes or cloud platforms.
 
-## 1. Artifact rollback và state rollback là hai việc khác nhau
+## 1. Artifact Rollback and State Rollback Are Two Different Things
 
-**Artifact** là đơn vị phần mềm được triển khai, ví dụ container image, package hoặc binary. **State** là trạng thái mà hệ thống đã tạo hoặc thay đổi trong quá trình chạy: dữ liệu database, file/object, message, cache, session, khóa, cấu hình hạ tầng và trạng thái ở hệ thống bên ngoài.
+An **Artifact** is the deployable software unit, such as a container image, package, or binary. **State** is everything the system has created or modified while running: database data, files/objects, messages, caches, sessions, keys, infrastructure configuration, and state in external systems.
 
-Khi rollback artifact, orchestrator có thể chạy lại image cũ. Nhưng state có thể đã tiến về phía trước và không còn phù hợp với mã cũ.
+When rolling back an artifact, the orchestrator can start the old image again. Yet state may have moved forward and may no longer fit the old code.
 
 ```text
-Trước release
+Before release
   Artifact v1  +  Schema/Data S1
        |
        v
-Triển khai v2 và chạy migration / giao dịch mới
+Deploy v2 and run migrations / new transactions
        |
        v
   Artifact v2  +  Schema/Data S2 + Side effects
        |
        v
-Rollback image về v1
+Roll back image to v1
        |
        v
-  Artifact v1  +  Schema/Data S2 + Side effects đã phát sinh
+  Artifact v1  +  Schema/Data S2 + Existing side effects
        |
        v
-  v1 có thể không đọc được S2 hoặc không thể đảo ngược side effects
+  v1 may fail to read S2 or cannot undo side effects
 ```
 
-Ví dụ, `checkout-api:v2` đổi cột `amount` từ đơn vị đồng sang đơn vị xu và ghi dữ liệu theo format mới. Nếu chỉ rollback về `v1`, mã cũ có thể đọc sai số tiền dù image đã quay về đúng digest. Tương tự, nếu `v2` đã gửi yêu cầu charge tiền tới payment provider, chạy lại `v1` không tự hủy giao dịch đó.
+For example, `checkout-api:v2` changes the `amount` column from VND (đồng) to minor units (cents) and writes data in the new format. Simply rolling back to `v1` causes old code to misread amounts even though the image returned to the exact prior digest. Similarly, if `v2` already sent a charge request to a payment provider, running `v1` again does not cancel that transaction.
 
-Vì vậy, mỗi release cần đánh giá ít nhất hai câu hỏi riêng:
+Therefore, every release must evaluate at least two separate questions:
 
-1. Có thể đưa mã chạy về artifact trước không?
-2. Sau khi mã cũ chạy lại, dữ liệu và các hệ thống liên quan có còn ở trạng thái mà mã cũ hiểu và xử lý an toàn không?
+1. Can the running code be reverted to the previous artifact?
+2. Once old code starts back up, are the data and connected systems still in a state that old code can understand and handle safely?
 
-Nếu câu trả lời thứ hai là không, rollback artifact đơn thuần chưa phải là phương án phục hồi hoàn chỉnh.
+If the second answer is no, artifact rollback alone is not a complete recovery plan.
 
-## 2. Các nhóm thay đổi có thể không đảo ngược bằng artifact rollback
+## 2. Categories of Changes Not Reversible by Artifact Rollback
 
-| Nhóm thay đổi | Ví dụ | Vì sao đổi image không đủ? | Hướng xử lý cần xem xét |
+| Change Category | Examples | Why Swapping Images Is Not Enough | Recovery Approaches to Consider |
 | --- | --- | --- | --- |
-| Schema database phá hủy | Drop/rename cột, thu hẹp kiểu, xóa bảng | Mã cũ tham chiếu cấu trúc không còn tồn tại | Expand–migrate–contract, giữ cấu trúc cũ, restore hoặc roll-forward |
-| Chuyển đổi dữ liệu mất thông tin | Làm tròn số, gộp bản ghi, chuẩn hóa mất giá trị gốc | Thông tin ban đầu không thể suy ra từ dữ liệu mới | Lưu dữ liệu gốc, mapping/reversal log, backup hoặc migration bù |
-| Side effect bên ngoài | Charge tiền, gửi email, tạo vận đơn, webhook | Hệ thống ngoài đã thực hiện hành động | Idempotency, tra soát và compensating action |
-| Message/event đã phát | Event mới được consumer xử lý, job đã chạy | Queue và consumer state đã tiến lên; tác động có thể đã xảy ra | Version hóa event, replay có kiểm soát, compensation hoặc roll-forward |
-| Thay đổi key/credential | Thu hồi key cũ, đổi format token, rotate certificate | Artifact cũ có thể không xác thực/giải mã được dữ liệu hiện tại | Giai đoạn overlap, giữ key cũ để đọc, quy trình re-encrypt/rotation |
-| File/object/storage | Xóa object, đổi format file, thay encryption metadata | Artifact cũ không thể khôi phục nội dung đã xóa hoặc đọc format mới | Versioning, snapshot, immutable backup và migration có thể đảo |
-| Hạ tầng dùng chung | Xóa volume, thay DNS, firewall hoặc IAM policy | Trạng thái cloud/cluster đã đổi ngoài image | IaC rollback, snapshot/restore và kế hoạch hội tụ |
-| Trạng thái nghiệp vụ dài hạn | Đơn đã xác nhận, refund, workflow đã chuyển bước | Quy trình nghiệp vụ đã tiến tới trạng thái mới | Saga/compensation, xử lý thủ công hoặc roll-forward |
+| Destructive database schema | Drop/rename columns, narrow types, drop tables | Old code references structures that no longer exist | Expand–migrate–contract, retain old structures, restore, or roll-forward |
+| Lossy data transformation | Rounding numbers, merging records, normalizing away source values | Original values cannot be reconstructed from new data | Keep original data, mapping/reversal logs, backups, or compensating migrations |
+| External side effects | Charging cards, sending emails, creating shipments, webhooks | External systems already executed the action | Idempotency, reconciliation, and compensating actions |
+| Emitted messages/events | New events processed by consumers, jobs already run | Queue and consumer state advanced; effects may already exist | Event versioning, controlled replay, compensation, or roll-forward |
+| Key/credential changes | Revoking old keys, changing token formats, rotating certificates | Old artifacts may fail to verify or decrypt current data | Overlap windows, retaining old keys for reads, re-encrypt/rotation procedures |
+| Files/objects/storage | Deleting objects, changing file formats, altering encryption metadata | Old artifacts cannot recover deleted objects or read new formats | Versioning, snapshots, immutable backups, and reversible migrations |
+| Shared infrastructure | Deleting volumes, changing DNS, firewalls, or IAM policies | Cloud/cluster state changed outside the image | IaC rollback, snapshot/restore, and convergence plans |
+| Long-lived business state | Confirmed orders, refunds, advanced workflow steps | Business workflow already progressed to a new state | Sagas/compensation, manual handling, or roll-forward |
 
-Một thay đổi có thể thuộc nhiều nhóm. Ví dụ migration đổi schema rồi phát event thông báo cho hệ thống kế toán; phục hồi database không tự rút lại event đã được consumer xử lý.
+A single change can span multiple categories. For example, a migration updates a schema and emits an event to an accounting system; restoring the database does not retract the event already processed by consumers.
 
-## 3. Thay đổi schema database phá hủy
+## 3. Destructive Database Schema Changes
 
-Schema migration là nguyên nhân phổ biến khiến rollback mã trở nên nguy hiểm. Một số thao tác DDL có thể xóa cấu trúc hoặc làm mất khả năng đọc dữ liệu theo format cũ.
+Schema migrations are a common reason code rollbacks turn dangerous. Certain DDL operations remove structures or destroy the ability to read data in the old format.
 
-Các ví dụ rủi ro cao:
+High-risk examples:
 
-- `DROP COLUMN` hoặc `DROP TABLE` khi ứng dụng cũ còn sử dụng.
-- Đổi tên cột trực tiếp thay vì thêm cột mới và chuyển dần consumer.
-- Thu hẹp kiểu dữ liệu hoặc precision khiến giá trị hiện tại không còn biểu diễn được.
-- Đổi nullable thành `NOT NULL` khi dữ liệu cũ còn null hoặc ứng dụng cũ chưa gửi field.
-- Đổi enum/check constraint làm từ chối giá trị mà phiên bản cũ vẫn ghi.
-- Xóa index, partition hoặc constraint mà query/transaction hiện tại phụ thuộc.
-- Thay đổi khóa chính hoặc quan hệ khiến mapping cũ không còn.
+- `DROP COLUMN` or `DROP TABLE` while old application versions still use them.
+- Renaming a column directly instead of adding a new column and migrating consumers gradually.
+- Narrowing data types or precision so current values no longer fit.
+- Changing nullable to `NOT NULL` while old rows contain nulls or old code omits the field.
+- Altering enum/check constraints so values still written by old versions are rejected.
+- Dropping indexes, partitions, or constraints relied upon by active queries/transactions.
+- Changing primary keys or relationships so old mappings break.
 
-Ví dụ migration phá hủy:
+Illustrative destructive migration:
 
 ```sql
--- Rủi ro: phiên bản ứng dụng cũ còn đọc shipping_address
+-- Risk: old application version still reads shipping_address
 ALTER TABLE orders
   DROP COLUMN shipping_address;
 
--- Rủi ro: dữ liệu có thể vượt precision mới hoặc bị làm tròn
+-- Risk: data may exceed new precision or be rounded
 ALTER TABLE orders
   ALTER COLUMN total_amount TYPE INTEGER;
 ```
 
-Các lệnh chỉ mang tính minh họa; hành vi cụ thể phụ thuộc database engine và kiểu dữ liệu. Một số DDL có thể khóa bảng hoặc rewrite dữ liệu; cần kiểm tra tài liệu của hệ quản trị, kích thước bảng, transaction semantics và khả năng online migration.
+These statements are illustrative; exact behavior depends on the database engine and data types. Some DDLs lock tables or rewrite rows; check engine documentation, table sizes, transaction semantics, and online migration capabilities.
 
-### Dùng expand–migrate–contract
+### Use Expand–Migrate–Contract
 
-Thay vì đổi cấu trúc một lần, chia thành ba giai đoạn để các phiên bản cũ và mới cùng hoạt động trong cửa sổ chuyển tiếp.
+Instead of changing structures all at once, split into three stages so old and new versions coexist during the transition window.
 
-**Expand:** thêm cấu trúc mới theo cách tương thích. Ví dụ thêm `delivery_address` nhưng giữ `shipping_address`; deploy ứng dụng có thể đọc cả hai hoặc ghi theo quy tắc được xác định.
+**Expand:** add new structures compatibly. For example, add `delivery_address` while keeping `shipping_address`; deploy applications able to read both or write per a defined rule.
 
 ```sql
 ALTER TABLE orders
   ADD COLUMN delivery_address TEXT;
 ```
 
-**Migrate:** backfill dữ liệu, chuyển ứng dụng và consumer sang cấu trúc mới. Có thể ghi song song tạm thời, nhưng cần một nguồn dữ liệu chuẩn, quy tắc xử lý khi hai giá trị lệch nhau và cơ chế đo tiến độ. Kiểm tra dữ liệu theo batch và tránh khóa bảng kéo dài.
+**Migrate:** backfill data and move applications and consumers to the new structure. Temporary dual-writing may be used, provided there is a canonical source of truth, a rule for reconciling divergent values, and progress metrics. Validate data in batches and avoid prolonged table locks.
 
-**Contract:** chỉ xóa cấu trúc cũ sau khi mọi phiên bản ứng dụng, worker, báo cáo, job, integration và quy trình hỗ trợ đã ngừng sử dụng. Contract nên là một thay đổi release riêng sau cửa sổ rollback phù hợp.
+**Contract:** drop old structures only after all application versions, workers, reports, jobs, integrations, and support workflows stop using them. Contract should be a separate release after an appropriate rollback window.
 
 ```text
 Release A: EXPAND
-  thêm cột mới, giữ cột cũ
+  add new column, keep old column
        |
        v
 Release B: MIGRATE
-  backfill + đọc/ghi tương thích + chuyển consumer
+  backfill + compatible read/write + migrate consumers
        |
        v
-Quan sát và xác nhận không còn dùng cấu trúc cũ
+Observe and verify zero remaining use of old structure
        |
        v
 Release C: CONTRACT
-  xóa cột cũ sau khi hết rollback window
+  drop old column after rollback window closes
 ```
 
-Điểm cốt lõi: trong thời gian có thể cần rollback mã, schema phải còn đủ để phiên bản cũ hoạt động hoặc phải có phương án phục hồi state đã được diễn tập. Không chạy contract migration cùng thời điểm với lần promote đầu tiên nếu chưa chứng minh mọi consumer đã chuyển.
+Core rule: as long as code rollback might be needed, the schema must retain enough structure for the old version to work, or a rehearsed state-recovery plan must exist. Never run a contract migration at the same time as initial promotion before proving every consumer has migrated.
 
-## 4. Chuyển đổi dữ liệu mất thông tin
+## 4. Lossy Data Transformations
 
-Một migration có thể giữ nguyên số lượng bản ghi nhưng vẫn làm mất thông tin. Các ví dụ gồm:
+A migration can keep the same row count while still losing information. Examples include:
 
-- Làm tròn số tiền từ độ chính xác cao xuống thấp.
-- Gộp nhiều bản ghi thành một và xóa quan hệ nguồn.
-- Chuẩn hóa địa chỉ hoặc tên theo quy tắc làm mất chuỗi gốc.
-- Chuyển timezone mà không lưu offset hoặc timezone nguồn.
-- Mã hóa lại dữ liệu rồi hủy key cũ trước khi xác minh.
-- Chuyển trạng thái nghiệp vụ theo mapping không một-một.
-- Ghi đè dữ liệu cũ bằng kết quả tính toán mới mà không lưu giá trị trước.
+- Rounding monetary amounts from higher precision to lower precision.
+- Merging multiple records into one and discarding source relationships.
+- Normalizing addresses or names in ways that lose the original string.
+- Converting timezones without preserving source offsets or timezones.
+- Re-encrypting data and destroying the old key before verification.
+- Mapping business states in a many-to-one transformation.
+- Overwriting old data with newly computed results without keeping prior values.
 
-Ví dụ, nhiều giá trị `12.345`, `12.346` và `12.349` có thể cùng trở thành `12.35` sau khi làm tròn hai chữ số. Từ `12.35` không thể biết giá trị ban đầu là trường hợp nào. Nếu rollback cần khôi phục chính xác, phải giữ dữ liệu gốc hoặc lịch sử thay đổi trước khi chuyển đổi.
+For instance, values `12.345`, `12.346`, and `12.349` all become `12.35` when rounded to two decimals. From `12.35`, you cannot tell which original value produced it. If rollback requires exact restoration, preserve the original data or change history before transforming.
 
-Trước migration dữ liệu, xác định:
+Before a data migration, determine:
 
-1. Trường nào sẽ bị thay đổi hoặc loại bỏ?
-2. Phép chuyển đổi có một-một hay nhiều giá trị nguồn có thể thành cùng một giá trị đích?
-3. Có lưu raw value, source snapshot hoặc mapping ngược không?
-4. Có thể chạy lại migration an toàn và idempotent không?
-5. Nếu migration dừng giữa chừng, có thể tiếp tục từ checkpoint không?
-6. Làm sao đối soát số lượng, tổng giá trị và các invariant nghiệp vụ?
+1. Which fields will be modified or removed?
+2. Is the transformation one-to-one, or can multiple source values map to one target value?
+3. Are raw values, source snapshots, or reverse mappings preserved?
+4. Can the migration be re-run safely and idempotently?
+5. If the migration stops mid-way, can it resume from a checkpoint?
+6. How will row counts, totals, and business invariants be reconciled?
 
-Một migration “có script down” không đồng nghĩa đảo ngược được. Script down chỉ an toàn nếu thông tin cần khôi phục vẫn còn và không có ghi mới làm thay đổi quan hệ giữa dữ liệu nguồn/đích.
+Having a "down migration script" does not automatically mean reversible. A down script is safe only if the source information needed to restore remains intact and no new writes broke the mapping between source and target data.
 
-## 5. Side effect bên ngoài không tự biến mất khi rollback
+## 5. External Side Effects Do Not Vanish on Rollback
 
-Ứng dụng có thể gọi hệ thống bên ngoài để thực hiện hành động mà không thể hoàn tác bằng cách chạy image cũ:
+Applications may call external systems to execute actions that cannot be undone by running an old image:
 
-- Payment provider đã charge hoặc hoàn tiền.
-- Email/SMS/push notification đã gửi.
-- Đơn vị vận chuyển đã tạo shipment hoặc in nhãn.
-- Webhook đã gửi tới đối tác và đối tác đã xử lý.
-- Hệ thống kế toán đã ghi nhận giao dịch.
-- User đã nhận quyền, coupon hoặc ưu đãi.
-- Dịch vụ bên ngoài đã tạo tài nguyên hoặc thực hiện workflow.
+- Payment providers already charged or refunded a card.
+- Emails/SMS/push notifications were sent.
+- Shipping carriers created shipments or printed labels.
+- Webhooks were delivered to partners and already processed.
+- Accounting systems recorded transactions.
+- Users received permissions, coupons, or promotions.
+- External services provisioned resources or triggered workflows.
 
-Các hành động này cần được xử lý như giao dịch phân tán. Một số có thể được bù bằng hành động ngược, ví dụ refund cho một charge; nhưng compensation không xóa được thực tế rằng charge đã xảy ra, có thể phát sinh phí hoặc thông báo. Email đã gửi không thể “thu hồi” khỏi hộp thư người nhận.
+These actions must be treated as distributed transactions. Some can be offset by inverse actions, such as issuing a refund for a charge; yet compensation does not erase the fact that the charge occurred, and may incur fees or customer notifications. A sent email cannot be "recalled" from the recipient's inbox.
 
-### Thiết kế để giảm rủi ro
+### Designing to Reduce Risk
 
-- **Idempotency key:** cùng một thao tác retry không tạo giao dịch trùng. Khóa phải ổn định theo nghiệp vụ và được provider hỗ trợ.
-- **Transactional outbox:** ghi trạng thái nghiệp vụ và event cần phát trong cùng transaction; publisher gửi event theo cơ chế retry có kiểm soát.
-- **Inbox/deduplication:** consumer lưu dấu event đã xử lý để tránh áp dụng side effect nhiều lần.
-- **Saga/compensation:** định nghĩa hành động bù cho từng bước và các trường hợp không thể bù hoàn toàn.
-- **Feature flag/kill switch:** ngừng tạo side effect mới khi phát hiện lỗi; không coi đây là cách xóa side effect đã xảy ra.
-- **Reconciliation:** đối chiếu hệ thống nội bộ với payment, shipping, accounting hoặc đối tác sau sự cố.
+- **Idempotency keys:** retrying an operation never creates duplicate transactions. Keys must be business-stable and supported by the provider.
+- **Transactional outbox:** write business state and outgoing events in the same transaction; a publisher dispatches events with controlled retries.
+- **Inbox/deduplication:** consumers track processed events to avoid applying side effects multiple times.
+- **Saga/compensation:** define compensating actions for each step and document cases that cannot be fully compensated.
+- **Feature flags / kill switches:** stop generating new side effects when bugs appear; do not mistake this for undoing past side effects.
+- **Reconciliation:** reconcile internal state with payment, shipping, accounting, or partner systems after an incident.
 
-Không tự động gửi refund hoặc hủy đơn chỉ vì release rollback. Compensation phải dựa trên trạng thái thực tế, quy tắc nghiệp vụ và xác nhận cần thiết; thực hiện sai có thể tạo thêm một side effect nghiêm trọng.
+Never automatically trigger refunds or order cancellations solely because a release rolled back. Compensation must follow actual state, business rules, and required approvals; improper compensation creates another severe side effect.
 
-## 6. Message, event và tác vụ nền đã được xử lý
+## 6. Already-Processed Messages, Events, and Background Jobs
 
-Rollback service producer không thu hồi message đã publish. Rollback consumer cũng không hoàn tác công việc mà consumer phiên bản mới đã thực hiện.
+Rolling back a producer service does not retract published messages. Rolling back a consumer does not undo work already completed by the new consumer version.
 
-Ví dụ:
+Example:
 
-1. `orders-service:v2` phát event `OrderConfirmedV2`.
-2. Consumer mới nhận event, cập nhật kho và gửi thông báo.
-3. Release bị rollback về `orders-service:v1`.
-4. Event đã xử lý và các tác động kho/thông báo vẫn tồn tại.
+1. `orders-service:v2` emits `OrderConfirmedV2`.
+2. New consumers receive the event, update inventory, and send notifications.
+3. The release rolls back to `orders-service:v1`.
+4. Processed events and their inventory/notification impacts still persist.
 
-Các điểm cần thiết kế:
+Key design practices:
 
-- Version hóa event schema và giữ consumer tương thích với event cũ/mới.
-- Dùng schema registry hoặc contract validation khi phù hợp.
-- Dùng idempotency/deduplication cho consumer.
-- Xác định retry, dead-letter queue, replay và thứ tự event.
-- Có thể pause consumer hoặc route event vào quarantine khi phát hiện payload lỗi.
-- Lưu correlation ID, event ID, producer release và consumer release để điều tra.
-- Với job dài, hỗ trợ checkpoint, retry an toàn hoặc compensation.
+- Version event schemas and keep consumers compatible with old and new events.
+- Use a schema registry or contract validation where appropriate.
+- Implement idempotency/deduplication in consumers.
+- Define retries, dead-letter queues, replays, and event ordering.
+- Support pausing consumers or routing malformed payloads to quarantine.
+- Record correlation IDs, event IDs, producer releases, and consumer releases for investigation.
+- For long-running jobs, support checkpoints, safe retries, or compensation.
 
-Không xóa message khỏi queue như một cách rollback nếu chưa đánh giá mất dữ liệu nghiệp vụ. Replay event có thể lặp side effect; phải xác định consumer có idempotent không và có thể replay vào môi trường cô lập để kiểm tra không.
+Do not purge messages from queues as a rollback shortcut without evaluating business data loss. Event replays can repeat side effects; verify consumers are idempotent and test replays in isolated environments first.
 
-## 7. Thay đổi khóa, chứng thư và định dạng mã hóa
+## 7. Key, Certificate, and Encryption Format Changes
 
-Key rotation và credential change có thể làm artifact cũ không thể đọc dữ liệu hoặc xác thực với dependency.
+Key rotation and credential changes can prevent old artifacts from reading data or authenticating with dependencies.
 
-Ví dụ rủi ro:
+Risky examples:
 
-- Mã hóa dữ liệu bằng key mới rồi xóa key cũ trước khi toàn bộ dữ liệu được re-encrypt.
-- Thu hồi signing key khiến token còn hạn do phiên bản cũ phát hành không còn xác minh được.
-- Thay certificate hoặc CA bundle nhưng một số client cũ chưa trust chain mới.
-- Đổi password/credential của database và restart chỉ một phần replica, tạo trạng thái kết nối không đồng nhất.
-- Thay format token/session mà phiên bản cũ không parse được.
+- Encrypting data with a new key and deleting the old key before all data is re-encrypted.
+- Revoking a signing key while valid tokens issued by the old version still need verification.
+- Changing certificates or CA bundles before some old clients trust the new chain.
+- Rotating database passwords/credentials and restarting only a subset of replicas, leaving inconsistent connectivity.
+- Changing token/session formats so old versions fail to parse them.
 
-Quy trình an toàn thường dùng giai đoạn overlap:
+Safe procedures typically use an overlap phase:
 
-1. Phát hành consumer có thể đọc/xác minh cả key hoặc format cũ và mới.
-2. Bổ sung key mới vào key ring/trust store trong khi vẫn giữ key cũ.
-3. Chuyển dần writer/signing sang key mới.
-4. Re-encrypt hoặc chờ token cũ hết hạn theo kế hoạch.
-5. Đo xem còn dữ liệu/token nào cần key cũ không.
-6. Chỉ thu hồi key cũ khi đã xác minh không còn consumer phụ thuộc và có phương án khôi phục.
+1. Release consumers capable of reading/verifying both old and new keys or formats.
+2. Add the new key to the key ring / trust store while retaining the old key.
+3. Gradually switch writers/signers to the new key.
+4. Re-encrypt data or let old tokens expire as planned.
+5. Measure whether any data/tokens still require the old key.
+6. Revoke the old key only after confirming zero dependent consumers and ensuring a recovery plan exists.
 
-Không ghi secret hoặc private key vào manifest, log hay release report. Giữ backup key theo quy trình quản lý khóa chuyên biệt; backup ứng dụng/database không thay thế khả năng khôi phục key mã hóa.
+Never store secrets or private keys in manifests, logs, or release reports. Back up keys through dedicated key management procedures; application/database backups do not substitute for recovering lost encryption keys.
 
-## 8. File, object storage và hạ tầng stateful
+## 8. Files, Object Storage, and Stateful Infrastructure
 
-Thay đổi ngoài container image cũng có thể không đảo ngược được:
+Changes outside container images can also be irreversible:
 
-- Xóa object hoặc bucket mà không bật versioning/retention.
-- Ghi đè file bằng format mới mà không giữ bản gốc.
-- Xóa PersistentVolumeClaim hoặc volume chứa dữ liệu.
-- Thay encryption metadata hoặc lifecycle policy làm object không còn truy cập được.
-- Đổi DNS, firewall, IAM hoặc routing khiến client cũ không còn kết nối.
-- Xóa resource cloud được service khác dùng chung.
+- Deleting objects or buckets without versioning or retention locks.
+- Overwriting files with a new format without retaining originals.
+- Deleting PersistentVolumeClaims or data volumes.
+- Changing encryption metadata or lifecycle policies so objects become inaccessible.
+- Changing DNS, firewalls, IAM, or routing so old clients lose connectivity.
+- Deleting cloud resources shared with other services.
 
-Trước khi apply IaC hoặc cleanup tài nguyên, xác định owner, dependency, data retention và thao tác destroy. Với storage, kiểm tra snapshot, object versioning, backup consistency và khả năng restore vào vị trí độc lập. Với Kubernetes, cần hiểu reclaim policy của StorageClass/PV; xóa PVC có thể dẫn tới xóa volume thật tùy cấu hình.
+Before applying IaC or cleaning up resources, verify owners, dependencies, data retention, and destroy operations. For storage, verify snapshots, object versioning, backup consistency, and the ability to restore to an isolated location. In Kubernetes, understand the `reclaimPolicy` of StorageClasses/PVs; deleting a PVC can delete the underlying volume depending on configuration.
 
-Không coi `kubectl rollout undo` là phương án phục hồi cho PVC, database, ConfigMap dùng chung, secret rotation hay cloud resource đã bị xóa. Những thành phần đó có vòng đời và quy trình phục hồi riêng.
+Never treat `kubectl rollout undo` as a recovery mechanism for PVCs, databases, shared ConfigMaps, secret rotations, or deleted cloud resources. Those components have separate lifecycles and recovery workflows.
 
-## 9. Phân loại khả năng đảo ngược trước khi phát hành
+## 9. Classifying Reversibility Before Release
 
-Trước release, lập danh sách thay đổi và xếp chúng theo mức độ có thể phục hồi.
+Before releasing, list every change and classify its recoverability.
 
-| Phân loại | Đặc điểm | Ví dụ | Kế hoạch cần có |
+| Classification | Characteristics | Example | Required Plan |
 | --- | --- | --- | --- |
-| **Reversible** | Có thể quay lại trạng thái trước bằng thao tác xác định, không mất thông tin | Đổi route về backend cũ khi dữ liệu vẫn tương thích | Lệnh rollback, kiểm tra hội tụ và metric xác nhận |
-| **Conditionally reversible** | Có thể đảo nếu điều kiện/backup/mapping còn nguyên | Đổi schema nhưng vẫn giữ cột cũ; chuyển đổi có bảng mapping | Điều kiện đảo, thời hạn, người phê duyệt và kiểm thử |
-| **Compensatable** | Không thể xóa sự kiện đã xảy ra nhưng có thể tạo hành động bù | Refund, hủy shipment, phát event điều chỉnh | Quy tắc compensation, idempotency và đối soát |
-| **Irreversible** | Không thể khôi phục chính xác thông tin hoặc tác động ban đầu | Gửi email, mất key duy nhất, xóa dữ liệu không backup | Chấp nhận rủi ro, giảm phạm vi, trì hoãn hoặc thiết kế lại |
+| **Reversible** | Can revert to prior state via deterministic action without data loss | Shifting routes back to old backend while data remains compatible | Rollback commands, convergence checks, and confirmation metrics |
+| **Conditionally reversible** | Reversible if conditions/backups/mappings remain intact | Schema change keeping old columns; conversion with mapping table | Reversal conditions, deadlines, approvers, and tests |
+| **Compensatable** | Past events cannot be erased, yet counter-actions exist | Refunds, shipment cancellations, adjustment events | Compensation rules, idempotency, and reconciliation |
+| **Irreversible** | Original information or impact cannot be accurately restored | Sent emails, lost unique keys, unbacked deletions | Risk acceptance, blast-radius reduction, deferral, or redesign |
 
-Không nên gắn nhãn “reversible” chỉ vì đã viết một migration down hoặc có backup. Cần kiểm tra backup có đầy đủ, nhất quán, truy cập được và restore trong RTO; migration down có khôi phục được dữ liệu đã phát sinh sau đó không; compensation có được đối tác hỗ trợ không.
+Do not mark a change "reversible" merely because a down migration or backup exists. Verify backups are complete, consistent, accessible, and restorable within RTO; verify down migrations can handle data written afterward; verify partners support compensation.
 
-### Câu hỏi quyết định
+### Decision Questions
 
-Trước khi cho phép release, trả lời:
+Before approving a release, answer:
 
-1. Phiên bản cũ có thể chạy với schema và data sau migration không?
-2. Dữ liệu nào bị xóa, gộp, làm tròn hoặc mã hóa lại?
-3. Có side effect nào đã gửi ra ngoài hoặc message nào đã được xử lý không?
-4. Nếu cần quay lại, phải đảo route, schema, dữ liệu, key hay cả hệ thống ngoài?
-5. Có thể compensation hay chỉ roll-forward?
-6. Backup/restore có đạt RPO và RTO, và lần restore gần nhất đã được kiểm thử chưa?
-7. Ai có quyền quyết định rollback, restore hoặc compensation?
+1. Can the old version run against the post-migration schema and data?
+2. Which data will be deleted, merged, rounded, or re-encrypted?
+3. Will external side effects or messages be emitted and processed?
+4. If reverting is needed, must you revert routes, schemas, data, keys, or external systems?
+5. Is compensation possible, or is roll-forward the only option?
+6. Do backup/restore capabilities meet RPO and RTO, and when was restore last tested?
+7. Who is authorized to decide rollback, restore, or compensation?
 
-Nếu không có câu trả lời và bằng chứng cho các mục liên quan, release chưa có phương án phục hồi đủ rõ.
+Without clear answers and evidence for all applicable items, the release lacks an adequate recovery plan.
 
-## 10. Chọn rollback, roll-forward, compensation hay restore
+## 10. Choosing Rollback, Roll-Forward, Compensation, or Restore
 
-Không phải mọi sự cố đều nên rollback dữ liệu. Chọn phương án dựa trên loại thay đổi, dữ liệu đã phát sinh và khả năng tương thích.
+Not every incident calls for rolling back data. Pick a strategy based on change type, newly generated data, and compatibility.
 
-| Phương án | Khi phù hợp | Giới hạn |
+| Strategy | When Appropriate | Limitations |
 | --- | --- | --- |
-| **Artifact rollback** | Mã mới lỗi và state vẫn tương thích với bản cũ | Không đảo migration, message hoặc side effect |
-| **Route rollback** | Candidate lỗi nhưng backend cũ còn chạy và state tương thích | Kết nối cũ có thể còn mở; dữ liệu đã ghi vẫn còn |
-| **Roll-forward fix** | State đã tiến lên và bản cũ không thể đọc an toàn | Cần phát hành bản sửa tương thích; không thể luôn khôi phục ngay |
-| **Reverse migration** | Chuyển đổi có thể đảo chính xác, không mất dữ liệu nguồn | Có thể khóa bảng hoặc không an toàn khi đã có ghi mới |
-| **Compensating transaction** | Side effect có hành động nghiệp vụ bù được | Không xóa sự kiện lịch sử; có thể cần phí hoặc phê duyệt |
-| **Point-in-time restore** | Dữ liệu bị hỏng và cần khôi phục về mốc trước | Có thể mất các ghi hợp lệ sau mốc; cần reconcile và chuyển traffic có kiểm soát |
-| **Backup restore** | Hỏng dữ liệu diện rộng hoặc cần khôi phục tài nguyên | RTO có thể dài; backup có thể không bao gồm mọi dependency/secret |
+| **Artifact rollback** | New code is buggy and state remains compatible with old version | Does not revert migrations, messages, or side effects |
+| **Route rollback** | Candidate fails while old backend runs and state is compatible | Existing connections may linger; already-written data persists |
+| **Roll-forward fix** | State has moved forward and old version cannot read it safely | Requires shipping a compatible fix; may not restore instantly |
+| **Reverse migration** | Transformation is lossless and invertible without losing source data | May lock tables or be unsafe once new writes occur |
+| **Compensating transaction** | Side effect has a valid inverse business action | Does not erase history; may incur fees or require approval |
+| **Point-in-time restore** | Data is corrupted and must return to an earlier timestamp | Loses valid writes after the restore point; requires reconciliation and controlled cutover |
+| **Backup restore** | Widespread data corruption or resource recovery | RTO can be long; backups may omit some dependencies/secrets |
 
-### Ví dụ chọn phương án
+### Decision Examples
 
-- Release chỉ thay đổi thuật toán hiển thị, không ghi dữ liệu mới: artifact rollback thường đủ.
-- Release thêm cột mới nhưng vẫn giữ cột cũ và cả hai phiên bản tương thích: rollback mã có thể an toàn.
-- Release đã xóa cột cũ và ghi dữ liệu mới vào cột mới: có thể cần roll-forward hoặc restore/migrate dữ liệu; đổi image là chưa đủ.
-- Release gửi email trùng: không thể thu hồi email; cần ngăn gửi tiếp và xử lý nghiệp vụ phát sinh nếu cần.
-- Release charge tiền sai: dừng side effect mới, tra soát provider, thực hiện refund/adjustment theo quy trình nghiệp vụ; không chỉ rollback image.
+- Release changes only display logic without writing new data: artifact rollback usually suffices.
+- Release adds a new column while retaining the old column and both versions are compatible: code rollback can be safe.
+- Release dropped the old column and wrote new data to the new column: roll-forward or data restore/migration may be needed; swapping images is insufficient.
+- Release sent duplicate emails: emails cannot be recalled; stop further sends and handle customer impact per business rules.
+- Release charged wrong amounts: halt new side effects, reconcile with provider, issue refunds/adjustments per business process; do not only roll back the image.
 
-## 11. Backup, point-in-time recovery và kiểm chứng restore
+## 11. Backups, Point-in-Time Recovery, and Restore Verification
 
-Backup chỉ là một phương án phục hồi khi có thể khôi phục đúng dữ liệu và phụ thuộc trong thời gian chấp nhận được. Một backup chưa từng restore thử không chứng minh hệ thống có thể phục hồi.
+Backups are a valid recovery option only when data and dependencies can be restored accurately within acceptable time. An untested backup does not prove recoverability.
 
-Trước release có migration rủi ro, xác định:
+Before a risky migration release, verify:
 
-- Backup/snapshot có bao phủ database, object, cấu hình và metadata cần thiết không?
-- Backup có nhất quán với transaction và các hệ thống liên quan không?
-- Có point-in-time recovery (PITR) tới mốc trước migration không?
-- Thời gian restore và kiểm tra có đáp ứng RTO không?
-- Mức dữ liệu mất có đáp ứng RPO không?
-- Key, certificate, secret và quyền truy cập để giải mã/khôi phục có sẵn không?
-- Có môi trường cô lập để restore và đối soát trước khi chuyển traffic không?
-- Ai quyết định mốc khôi phục và xử lý các giao dịch hợp lệ phát sinh sau mốc đó?
+- Do backups/snapshots cover required databases, objects, configs, and metadata?
+- Are backups transactionally consistent across connected systems?
+- Is point-in-time recovery (PITR) available to a timestamp prior to the migration?
+- Do restore and verification times meet RTO?
+- Does potential data loss stay within RPO?
+- Are keys, certificates, secrets, and access rights available for decryption/restoration?
+- Does an isolated environment exist to restore and reconcile before switching traffic?
+- Who chooses the recovery timestamp and handles valid transactions created after that timestamp?
 
-### PITR không phải nút undo không mất dữ liệu
+### PITR Is Not a Lossless Undo Button
 
-Nếu restore database về 10:00 để loại bỏ migration lỗi xảy ra lúc 10:15, các giao dịch hợp lệ từ 10:00 tới 10:15 có thể không còn trong bản restore. Cần trích xuất/replay hoặc đối soát các giao dịch đó từ log/event/nguồn khác trước khi đưa database phục hồi vào phục vụ.
+If you restore a database to 10:00 to undo a broken migration at 10:15, valid transactions between 10:00 and 10:15 disappear from the restored database. You must extract, replay, or reconcile those transactions from logs, events, or other sources before bringing the restored database back into service.
 
-Restore thường nên diễn ra trong môi trường riêng: khôi phục tới mốc chọn, kiểm tra consistency, đối chiếu giao dịch, xác nhận ứng dụng tương thích rồi mới chuyển traffic. Tránh restore đè production theo phản xạ khi chưa biết dữ liệu hợp lệ nào sẽ bị mất.
+Restores should generally occur in a separate environment: restore to the chosen point, check consistency, reconcile transactions, verify application compatibility, and only then switch traffic. Avoid reflexively overwriting production before knowing which valid data will be lost.
 
-## 12. Kubernetes rollback không hoàn tác database hoặc hệ thống ngoài
+## 12. Kubernetes Rollback Does Not Undo Databases or External Systems
 
-Kubernetes Deployment lưu revision của Pod template. Lệnh `kubectl rollout undo` có thể đưa Pod template về revision trước nếu lịch sử rollout còn được giữ. Nó không tự hoàn tác migration, message, payment, file hoặc cloud resource do ứng dụng đã tạo.
+Kubernetes Deployments store Pod template revisions. `kubectl rollout undo` reverts the Pod template to an earlier revision if rollout history is retained. It does not undo migrations, messages, payments, files, or cloud resources created by the application.
 
-Ví dụ:
+Example:
 
 ```bash
-# Xem lịch sử rollout của Deployment
+# View Deployment rollout history
 kubectl rollout history deployment/checkout-api -n checkout
 
-# Đưa Pod template về revision trước
+# Revert Pod template to the previous revision
 kubectl rollout undo deployment/checkout-api -n checkout
 
-# Theo dõi quá trình rollout
+# Monitor rollout progress
 kubectl rollout status deployment/checkout-api -n checkout
 ```
 
-Các lệnh trên chỉ minh họa rollback workload. Trước khi chạy trong production, xác nhận revision đích, image digest, cấu hình, readiness và khả năng tương thích với state hiện tại. Nếu dùng GitOps, thay đổi trực tiếp có thể bị reconciler ghi đè; cần cập nhật nguồn desired state theo quy trình.
+These commands illustrate workload rollback only. Before running them in production, confirm target revision, image digest, config, readiness, and compatibility with current state. Under GitOps, direct cluster changes may be overwritten by the reconciler; update desired state in the Git repository per workflow.
 
-Một rollback đầy đủ có thể cần nhiều thao tác được điều phối:
+A full recovery may require multiple coordinated actions:
 
-1. Dừng mở rộng traffic và ngăn tạo thêm side effect.
-2. Đổi route về backend ổn định nếu backend đó tương thích.
-3. Rollback image/config nếu dữ liệu cho phép.
-4. Dừng hoặc quarantine worker/consumer đang xử lý message lỗi.
-5. Đối soát dữ liệu và hệ thống ngoài.
-6. Chạy migration bù hoặc roll-forward nếu state không tương thích với bản cũ.
-7. Chỉ restore database khi có quyết định về RPO/RTO và kế hoạch reconcile giao dịch.
-8. Xác minh SLO, dữ liệu và workflow sau phục hồi.
+1. Stop expanding traffic and halt creation of new side effects.
+2. Shift routes back to a stable backend if that backend is compatible.
+3. Roll back images/configs if data permits.
+4. Pause or quarantine workers/consumers processing bad messages.
+5. Reconcile data and external systems.
+6. Run compensating migrations or roll-forward if state is incompatible with old code.
+7. Restore the database only with an RPO/RTO decision and transaction reconciliation plan.
+8. Verify SLOs, data, and workflows post-recovery.
 
-## 13. Thiết kế migration để dễ phục hồi
+## 13. Designing Migrations for Easier Recovery
 
-Migration tốt cần có thể chạy an toàn trong cửa sổ rollout và không phụ thuộc vào việc tất cả service cùng nâng cấp trong một thời điểm.
+Good migrations run safely within the rollout window without requiring every service to upgrade simultaneously.
 
-Các thực hành hữu ích:
+Useful practices:
 
-- Tách migration schema khỏi migration dữ liệu lớn.
-- Ưu tiên DDL additive và online migration khi hệ quản trị hỗ trợ.
-- Backfill theo batch, có checkpoint, giới hạn tải và có thể resume.
-- Làm migration idempotent hoặc ghi rõ cách xác định batch đã hoàn tất.
-- Giữ dữ liệu nguồn khi phép chuyển đổi có thể mất thông tin.
-- Ghi mapping/version cho dữ liệu đã chuyển.
-- Đo tiến độ và sai lệch; không chỉ kiểm tra exit code của script.
-- Chỉ chạy contract migration sau khi không còn consumer cũ và hết cửa sổ rollback.
-- Kiểm thử trên bản sao dữ liệu gần production về kích thước và phân bố.
+- Separate schema migrations from large data migrations.
+- Favor additive DDL and online migrations where supported by the engine.
+- Backfill in rate-limited, checkpointed, resumable batches.
+- Make migrations idempotent or clearly track completed batches.
+- Retain source data when transformations may lose information.
+- Record mappings/versions for migrated data.
+- Measure progress and divergence rather than trusting script exit codes alone.
+- Run contract migrations only after no old consumers remain and the rollback window closes.
+- Test against data copies matching production scale and distribution.
 
-### Dual write cần thận trọng
+### Use Dual-Write Carefully
 
-Ghi đồng thời vào cột/bảng cũ và mới có thể hỗ trợ chuyển đổi, nhưng tạo nguy cơ hai giá trị lệch nhau nếu một lần ghi thất bại giữa chừng. Nếu dùng dual write:
+Writing simultaneously to old and new columns/tables can ease transitions, yet risks divergence if one write fails mid-way. When dual-writing:
 
-- Xác định nguồn dữ liệu chuẩn.
-- Ghi trong cùng transaction nếu cùng database và có thể đảm bảo atomicity.
-- Nếu qua hai hệ thống, dùng outbox/saga hoặc reconciliation thay vì giả định hai ghi luôn thành công cùng lúc.
-- Có metric phát hiện mismatch và quy trình sửa.
-- Xác định thời điểm ngừng ghi cũ và điều kiện xóa cấu trúc cũ.
+- Identify the canonical source of truth.
+- Perform both writes inside one transaction when in the same database and atomicity can be guaranteed.
+- Across two systems, use outbox/saga or reconciliation rather than assuming two writes always succeed together.
+- Instrument metrics detecting mismatches and provide repair procedures.
+- Define when old writes stop and criteria to remove old structures.
 
-## 14. Chuẩn bị rollback plan trước khi deploy
+## 14. Preparing a Rollback Plan Before Deploying
 
-Rollback plan phải được viết trước khi release bắt đầu, đặc biệt nếu release có migration, side effect hoặc thay đổi hạ tầng. Một kế hoạch tối thiểu nên ghi:
+Write the rollback plan before starting the release, especially when migrations, side effects, or infrastructure changes are involved. A minimum plan should record:
 
-| Nội dung | Cần ghi rõ |
+| Section | Details to Specify |
 | --- | --- |
-| Release identity | Image digest, commit, chart/manifest và config version |
-| Thay đổi state | Schema, data, event, file, key, cloud resource và side effect |
-| Tương thích | Artifact cũ có đọc/ghi state mới không; consumer nào còn cũ? |
-| Trigger | Metric hoặc điều kiện nghiệp vụ khiến phải dừng/rollback |
-| Phương án | Artifact rollback, route rollback, roll-forward, compensation hay restore |
-| Thứ tự thao tác | Ai dừng traffic, ai dừng worker, ai xử lý DB và dependency |
-| Backup/recovery | Mốc backup, PITR, key, RPO/RTO và lần restore thử gần nhất |
-| Verification | Smoke test, data reconciliation, SLO và traffic confirmation |
-| Ownership | Incident commander, database owner, service owner và người phê duyệt |
-| Giới hạn | Dữ liệu/side effect không thể đảo và quyết định nghiệp vụ cần thiết |
+| Release identity | Image digest, commit, chart/manifest, and config version |
+| State changes | Schemas, data, events, files, keys, cloud resources, and side effects |
+| Compatibility | Can the old artifact read/write new state; which consumers stay on old versions? |
+| Triggers | Metrics or business conditions requiring halt/rollback |
+| Strategy | Artifact rollback, route rollback, roll-forward, compensation, or restore |
+| Execution order | Who stops traffic, who stops workers, who handles DB and dependencies |
+| Backup/recovery | Backup point, PITR, keys, RPO/RTO, and last restore test |
+| Verification | Smoke tests, data reconciliation, SLOs, and traffic checks |
+| Ownership | Incident commander, database owner, service owner, and approver |
+| Limitations | Irreversible data/side effects and required business decisions |
 
-Đừng ghi “rollback: deploy image cũ” nếu release có thay đổi database hoặc side effect. Hãy ghi cụ thể trạng thái nào sẽ còn lại sau thao tác đó và ai chịu trách nhiệm xử lý.
+Never write "rollback: deploy old image" when a release modifies databases or triggers side effects. Document exactly what state will remain afterward and who owns handling it.
 
-## 15. Quy trình quyết định khi phát hiện release lỗi
+## 15. Decision Workflow When a Release Failure Is Detected
 
-Một trình tự xử lý có thể áp dụng:
+An actionable handling sequence:
 
-1. **Contain:** dừng promote, giảm/đưa traffic khỏi candidate và ngăn side effect mới.
-2. **Classify:** xác định lỗi chỉ ở artifact hay đã ảnh hưởng schema, dữ liệu, event, key hoặc hệ thống ngoài.
-3. **Preserve evidence:** lưu release ID, log, trace, event ID, thời gian và trạng thái trước khi cleanup.
-4. **Check compatibility:** xác nhận artifact cũ có thể chạy với state hiện tại không.
-5. **Choose recovery:** rollback mã, roll-forward, compensation hoặc restore theo runbook.
-6. **Execute in order:** điều phối route, workload, worker, data và dependency theo thứ tự đã định.
-7. **Reconcile:** kiểm tra giao dịch, event, file và side effect bên ngoài.
-8. **Verify:** chạy smoke test và xác nhận SLO/data correctness trước khi mở traffic lại.
-9. **Record:** ghi lại tác động không thể đảo, dữ liệu đã phục hồi và công việc theo dõi còn lại.
+1. **Contain:** halt promotion, shift/reduce traffic away from the candidate, and stop new side effects.
+2. **Classify:** determine whether the fault is confined to the artifact or already impacted schemas, data, events, keys, or external systems.
+3. **Preserve evidence:** record release ID, logs, traces, event IDs, timestamps, and state before cleanup.
+4. **Check compatibility:** confirm whether the old artifact can run against current state.
+5. **Choose recovery:** code rollback, roll-forward, compensation, or restore per runbook.
+6. **Execute in order:** coordinate routes, workloads, workers, data, and dependencies in sequence.
+7. **Reconcile:** verify transactions, events, files, and external side effects.
+8. **Verify:** run smoke tests and confirm SLOs/data correctness before restoring traffic.
+9. **Record:** document irreversible impacts, recovered data, and remaining follow-up work.
 
-Với sự cố gây thiệt hại nghiệp vụ hoặc mất dữ liệu, ưu tiên ngăn tác động tiếp diễn và bảo toàn bằng chứng. Không chạy migration down hoặc restore tùy tiện khi chưa xác định dữ liệu hợp lệ nào sẽ bị ảnh hưởng.
+During incidents causing business loss or data corruption, prioritize stopping ongoing impact and preserving evidence. Never run down migrations or restores impulsively before knowing which valid data will be impacted.
 
-## 16. Thực hành: phát hành thay đổi tính phí đơn hàng có rủi ro dữ liệu
+## 16. Practice Exercise: Releasing an Order-Fee Change with Data Risk
 
-**Bối cảnh:** `checkout-api:v1` lưu `total_amount` theo đơn vị đồng và `shipping_address` dạng text. `v2` muốn chuyển sang mô hình `amount_minor_units`, bổ sung `delivery_address` có cấu trúc và phát event `OrderPricedV2`. Hệ thống có mobile client cũ, worker xử lý đơn, database dùng chung và payment provider bên ngoài.
+**Context:** `checkout-api:v1` stores `total_amount` in VND (đồng) and `shipping_address` as plain text. `v2` wants to move to `amount_minor_units`, add structured `delivery_address`, and emit `OrderPricedV2`. The system has legacy mobile clients, order-processing workers, a shared database, and an external payment provider.
 
-### Phần A — Phân loại thay đổi
+### Part A — Classify Changes
 
-1. Liệt kê schema, dữ liệu, event, payment call, notification, cache và client bị ảnh hưởng.
-2. Đánh dấu thay đổi nào reversible, conditionally reversible, compensatable hoặc irreversible.
-3. Xác định `v1` có thể đọc dữ liệu do `v2` ghi hay không.
-4. Xác định event consumer cũ có hiểu `OrderPricedV2` không.
-5. Xác định side effect nào cần idempotency hoặc compensation.
+1. List affected schemas, data, events, payment calls, notifications, caches, and clients.
+2. Mark each change as reversible, conditionally reversible, compensatable, or irreversible.
+3. Determine whether `v1` can read data written by `v2`.
+4. Determine whether old event consumers understand `OrderPricedV2`.
+5. Identify which side effects need idempotency or compensation.
 
-### Phần B — Thiết kế migration tương thích
+### Part B — Design a Compatible Migration
 
-1. Expand schema bằng cách thêm `amount_minor_units` và `delivery_address`, giữ field cũ.
-2. Phát hành code có thể đọc cả format cũ/mới, giữ flag OFF cho hành vi mới.
-3. Backfill theo batch và lưu mapping/giá trị nguồn cần thiết.
-4. Kiểm tra dual write, mismatch, precision và tổng giá trị theo currency.
-5. Nâng consumer để hiểu event mới trước khi producer phát rộng.
+1. Expand the schema by adding `amount_minor_units` and `delivery_address` while retaining old fields.
+2. Release code able to read both old and new formats, keeping new behavior behind a flag OFF.
+3. Backfill in batches while preserving mappings/source values needed.
+4. Verify dual-writes, mismatches, precision, and totals by currency.
+5. Upgrade consumers to understand the new event before producers emit broadly.
 
-### Phần C — Chuẩn bị recovery
+### Part C — Prepare Recovery
 
-1. Xác định trigger dừng: sai tổng tiền, lỗi payment, event mismatch hoặc SLO vi phạm.
-2. Ghi rõ cách dừng tạo payment/event mới.
-3. Kiểm tra idempotency key và quy trình tra soát/refund.
-4. Xác minh backup/PITR, key và khả năng restore vào môi trường riêng.
-5. Diễn tập artifact rollback khi schema còn tương thích và diễn tập roll-forward khi không còn tương thích.
+1. Define halt triggers: wrong order totals, payment errors, event mismatches, or SLO breaches.
+2. Document how to stop creating new payments/events.
+3. Verify idempotency keys and reconciliation/refund procedures.
+4. Verify backup/PITR, keys, and restore into an isolated environment.
+5. Rehearse artifact rollback while schemas remain compatible, and rehearse roll-forward once incompatible.
 
-### Phần D — Mô phỏng sự cố
+### Part D — Incident Simulation
 
-Trong môi trường thực hành, tạo lỗi có kiểm soát: `v2` tính sai đơn vị tiền và đã ghi một số đơn thử nghiệm, đồng thời phát event vào queue thử nghiệm. Dừng traffic tới nhánh lỗi, xác định dữ liệu nào đã ghi, event nào đã xử lý và payment nào đã gọi sandbox. Quyết định có thể rollback artifact hay cần migration bù/roll-forward. Đối soát đơn, tổng tiền và event sau khi phục hồi.
+In a practice environment, inject a controlled bug: `v2` miscalculates currency units, writes several test orders, and emits events into a test queue. Cut traffic from the failing branch, inspect what data was written, which events were processed, and which sandbox payments were called. Decide whether artifact rollback works or a compensating migration/roll-forward is needed. Reconcile orders, totals, and events after recovery.
 
-### Phiếu ghi kết quả
+### Results Record Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to Retain |
 | --- | --- |
-| Artifact | Image digest trước/sau và revision được rollback |
-| Schema | DDL, thứ tự expand/migrate/contract và consumer phụ thuộc |
-| Data migration | Batch/checkpoint, raw value/mapping và kết quả đối soát |
-| Side effects | Payment/event/email/webhook/job đã phát sinh và trạng thái thực tế |
-| Compatibility | Khả năng `v1` đọc state mới; điều kiện không thể rollback |
-| Recovery choice | Artifact rollback, roll-forward, compensation hoặc restore; lý do |
-| Backup | Mốc backup/PITR, RPO/RTO và kết quả restore test |
-| Verification | Smoke test, tổng giao dịch, queue lag, lỗi và SLO |
-| Remaining risk | Dữ liệu/tác động không thể đảo, người chịu trách nhiệm và follow-up |
+| Artifact | Before/after image digests and rolled-back revision |
+| Schema | DDL, expand/migrate/contract order, and dependent consumers |
+| Data migration | Batches/checkpoints, raw values/mappings, and reconciliation results |
+| Side effects | Emitted payments/events/emails/webhooks/jobs and actual states |
+| Compatibility | Ability of `v1` to read new state; non-rollback conditions |
+| Recovery choice | Artifact rollback, roll-forward, compensation, or restore; rationale |
+| Backup | Backup/PITR timestamp, RPO/RTO, and restore test results |
+| Verification | Smoke tests, transaction totals, queue lag, errors, and SLOs |
+| Remaining risk | Irreversible data/impacts, owners, and follow-up actions |
 
-## 17. Tiêu chí hoàn thành bài thực hành
+## 17. Exercise Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Phân biệt artifact rollback với state rollback.
-2. Nhận diện schema/data migration, side effect, event, key và hạ tầng có thể không đảo ngược.
-3. Phân loại thay đổi reversible, conditionally reversible, compensatable và irreversible.
-4. Áp dụng expand–migrate–contract và xác định thời điểm an toàn để contract.
-5. Giải thích vì sao migration down hoặc `kubectl rollout undo` không bảo đảm phục hồi dữ liệu.
-6. Chọn giữa rollback, roll-forward, compensation và PITR/backup restore.
-7. Thiết kế idempotency, outbox, deduplication và reconciliation cho side effect/event.
-8. Chuẩn bị rollback plan với trigger, thứ tự thao tác, RPO/RTO và người chịu trách nhiệm.
-9. Diễn tập sự cố, đối soát dữ liệu và xác minh hệ thống sau phục hồi.
+1. Distinguish artifact rollback from state rollback.
+2. Identify schema/data migrations, side effects, events, keys, and infrastructure that may be irreversible.
+3. Classify changes as reversible, conditionally reversible, compensatable, or irreversible.
+4. Apply expand–migrate–contract and determine when Contract is safe.
+5. Explain why down migrations or `kubectl rollout undo` do not guarantee data recovery.
+6. Choose among rollback, roll-forward, compensation, and PITR/backup restore.
+7. Design idempotency, outbox, deduplication, and reconciliation for side effects/events.
+8. Prepare a rollback plan with triggers, execution order, RPO/RTO, and owners.
+9. Rehearse incidents, reconcile data, and verify the system post-recovery.
 
-Một release chỉ có phương án rollback đáng tin cậy khi nhóm biết chính xác mã, dữ liệu và tác động bên ngoài nào đã thay đổi. Đổi artifact là một thao tác trong quy trình phục hồi; lựa chọn đúng còn phụ thuộc vào khả năng tương thích của state, dữ liệu có thể khôi phục hay không và các hành động nghiệp vụ nào cần được bù trừ hoặc tiếp tục tiến lên.
+A release has a trustworthy rollback plan only when the team knows precisely which code, data, and external effects changed. Swapping artifacts is just one action in recovery; the right choice depends on state compatibility, whether data can be restored, and which business actions must be compensated or carried forward.

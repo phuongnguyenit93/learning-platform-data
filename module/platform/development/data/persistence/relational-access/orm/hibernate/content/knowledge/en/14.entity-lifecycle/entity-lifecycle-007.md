@@ -1,87 +1,87 @@
-# detach, clear và việc chấm dứt quản lý trạng thái
+# detach, clear, and Terminating State Management
 
-## 1. Tại sao phải hiểu việc một entity ngừng được Hibernate quản lý?
+## 1. Why You Must Understand When an Entity Stops Being Managed by Hibernate
 
-Khi dùng Hibernate ORM, cùng một đối tượng Java có thể được tạo mới, được Hibernate quản lý trong một `Session`/`EntityManager`, rồi trở thành đối tượng **detached** khi không còn thuộc persistence context. Đây là một trong những ranh giới quan trọng nhất của vòng đời thực thể: trước ranh giới ấy, thay đổi field có thể được Hibernate phát hiện để ghi SQL; sau ranh giới ấy, cùng một thao tác Java không còn tự động đồng bộ xuống database.
+When using Hibernate ORM, the same Java object can be newly created, managed by Hibernate inside a `Session`/`EntityManager`, and then become a **detached** object once it is no longer part of the persistence context. This is one of the most critical boundaries in the entity lifecycle: before that boundary, field changes can be detected by Hibernate to emit SQL; after that boundary, the exact same Java operation no longer automatically synchronizes to the database.
 
-Hãy tưởng tượng ứng dụng quản lý sách. Một lần xử lý nghiệp vụ có thể diễn ra:
+Imagine a book management application. A business operation might unfold like this:
 
 ```text
-Database: books(id=42, title="Hibernate cơ bản", version=3)
+Database: books(id=42, title="Basic Hibernate", version=3)
                        │
                        │ em.find(Book.class, 42L)
                        ▼
              Persistence Context A
              ┌───────────────────────────────┐
              │ Book #42  [MANAGED]           │
-             │ title = "Hibernate cơ bản"    │
-             │ Hibernate theo dõi thay đổi   │
+             │ title = "Basic Hibernate"     │
+             │ Hibernate tracks changes      │
              └───────────────────────────────┘
                        │
-                       │ book.rename("Hibernate nâng cao")
+                       │ book.rename("Advanced Hibernate")
                        │ flush / commit
                        ▼
-             SQL UPDATE khi phù hợp
+             SQL UPDATE when appropriate
 
-Khi em.detach(book) hoặc em.clear():
+On em.detach(book) or em.clear():
              Book #42 [DETACHED]
                        │
-                       │ book.rename("Tên mới khác")
+                       │ book.rename("Another new title")
                        ▼
-             Chỉ đổi Java object hiện tại
-             Không có dirty checking của PC A cho object đó
+             Changes only the current Java object
+             No dirty checking by PC A for that object
 ```
 
-Trong bài này, **persistence context** (viết tắt PC) là tập hợp các entity đang được quản lý và thông tin Hibernate cần để đồng bộ chúng với database. Các API `detach()` và `clear()` làm thay đổi thành viên của PC; chúng **không phải** là thao tác xóa bản ghi khỏi database hay đóng toàn bộ hạ tầng kết nối.
+In this lesson, the **persistence context** (abbreviated PC) is the set of currently managed entities and the information Hibernate needs to synchronize them with the database. The `detach()` and `clear()` APIs change PC membership; they are **not** operations that delete records from the database or shut down the entire connection infrastructure.
 
-Ba câu hỏi xuyên suốt bài:
+Three guiding questions throughout this lesson:
 
-1. **Entity nào vẫn managed?** Chỉ entity đó mới được Hibernate theo dõi thay đổi trạng thái theo cơ chế bình thường.
-2. **Những thay đổi nào đã được flush?** Rời PC trước khi flush có thể khiến thay đổi chưa đồng bộ bị mất.
-3. **Sau khi detached, phải làm gì nếu muốn ghi dữ liệu?** Tải managed instance mới và áp dụng thay đổi có kiểm soát, hoặc dùng `merge()` với đầy đủ hiểu biết về semantics.
+1. **Which entities are still managed?** Only those entities have their state changes tracked by Hibernate under normal mechanics.
+2. **Which changes have already been flushed?** Leaving the PC before flush can cause unsynchronized changes to be lost.
+3. **After detachment, what must you do if you want to write data?** Load a new managed instance and apply controlled changes, or use `merge()` with a full understanding of its semantics.
 
-## 2. Persistence context là gì?
+## 2. What Is a Persistence Context?
 
-Hibernate thường quản lý entity thông qua `Session`. Khi dùng Jakarta Persistence, ứng dụng làm việc qua `EntityManager`; Hibernate là provider thực thi và cung cấp `Session` phía dưới. Một persistence context gắn với phạm vi quản lý đó có các nhiệm vụ:
+Hibernate typically manages entities through a `Session`. When using Jakarta Persistence, the application works through an `EntityManager`; Hibernate serves as the underlying provider supplying the `Session`. A persistence context tied to that management scope performs these duties:
 
-- Duy trì **identity map**: trong cùng một PC, cùng entity type và identifier thường có một managed instance đại diện.
-- Biết trạng thái entity đã đọc và trạng thái hiện tại để thực hiện **dirty checking**.
-- Quản lý lịch trình `INSERT`, `UPDATE`, `DELETE` và thay đổi quan hệ/collection trước khi flush.
-- Phối hợp lazy loading, proxy và persistent collection còn gắn với session.
-- Hỗ trợ thao tác vòng đời như `persist`, `remove`, `refresh`, `detach` và `merge`.
+- Maintains an **identity map**: within the same PC, the same entity type and identifier generally correspond to one representative managed instance.
+- Knows the loaded entity state and current state to perform **dirty checking**.
+- Manages scheduled `INSERT`, `UPDATE`, `DELETE` operations and relationship/collection changes prior to flush.
+- Coordinates lazy loading, proxies, and persistent collections while still attached to the session.
+- Supports lifecycle operations such as `persist`, `remove`, `refresh`, `detach`, and `merge`.
 
-Một ví dụ:
+An example:
 
 ```java
 Book first = em.find(Book.class, 42L);
 Book second = em.find(Book.class, 42L);
 
-System.out.println(first == second); // true trong cùng PC
-System.out.println(em.contains(first)); // true nếu đang managed
+System.out.println(first == second); // true within the same PC
+System.out.println(em.contains(first)); // true if managed
 ```
 
-Hibernate có thể dùng dữ liệu từ PC để trả về object đã có mà không đọc lại row, nhưng không phải mọi HQL/JPQL query đều được bỏ qua SQL. Query vẫn có thể chạy để xác định tập kết quả, sau đó ánh xạ hàng vào managed instances tương ứng.
+Hibernate can use data from the PC to return an already-loaded object without re-reading the row, though not every HQL/JPQL query skips SQL. A query may still execute to determine the result set, and then map rows onto corresponding managed instances.
 
-### 2.1. “Managed” không đồng nghĩa “transaction đang commit”
+### 2.1. "Managed" Is Not Synonymous with "Transaction Is Committing"
 
-Một entity có thể vẫn thuộc persistence context sau một transaction đã commit, tùy loại EntityManager/session và phạm vi lifecycle của framework. Ngược lại, một entity có thể bị detach **trong khi transaction vẫn còn hoạt động**. Do đó:
+An entity may remain in the persistence context after a transaction commits, depending on the EntityManager/session type and framework lifecycle scope. Conversely, an entity can be detached **while the transaction is still active**. Therefore:
 
-- **Transaction** quyết định ranh giới nguyên tử của các thay đổi database.
-- **Persistence context** quyết định những object Java nào đang được ORM quản lý.
-- **Session/EntityManager lifecycle** quyết định khi nào PC được tạo, xóa và đóng; phạm vi phụ thuộc application-managed, container-managed hoặc transaction-scoped/persistence context mở rộng.
+- **Transaction** determines the atomic boundary of database changes.
+- **Persistence context** determines which Java objects are currently managed by the ORM.
+- **Session/EntityManager lifecycle** determines when the PC is created, cleared, and closed; scope depends on application-managed, container-managed, or transaction-scoped/extended persistence contexts.
 
-Không sử dụng cụm “đã commit” như từ đồng nghĩa với “đã detached”. Trong một transaction-scoped persistence context thông thường, container có thể kết thúc PC cùng transaction, nhưng đó là lựa chọn quản lý của runtime chứ không phải định nghĩa chung của `commit()`.
+Do not use "committed" as a synonym for "detached". In a typical transaction-scoped persistence context, the container may end the PC together with the transaction, but that is a runtime management choice rather than the general definition of `commit()`.
 
-## 3. Bốn trạng thái thường gặp của entity
+## 3. The Four Common Entity States
 
-| Trạng thái | Có trong persistence context? | Có row tương ứng trong DB? | Điểm cần nhớ |
+| State | Inside the Persistence Context? | Corresponding Row in DB? | Key Point to Remember |
 |---|---|---|---|
-| **Transient/New** | Không | Chưa chắc; object Java vừa tạo thường chưa có row | `new Book(...)` chưa phải managed; `persist()` để yêu cầu lưu |
-| **Managed/Persistent** | Có | Có hoặc đang được lên lịch tạo trong transaction | Hibernate theo dõi, hỗ trợ flush/dirty checking |
-| **Detached** | Không | Thường có row trước đó, nhưng không được bảo đảm còn tồn tại | Có ID và dữ liệu cũ, không tự được flush khi sửa |
-| **Removed** | Được đánh dấu xóa trong PC trước khi hoàn tất | Row có thể chưa bị SQL DELETE trước flush | `remove()` khác hoàn toàn `detach()` |
+| **Transient/New** | No | Not necessarily; newly created Java object typically has no row yet | `new Book(...)` is not yet managed; call `persist()` to request saving |
+| **Managed/Persistent** | Yes | Yes, or scheduled for creation in transaction | Hibernate tracks it, supporting flush/dirty checking |
+| **Detached** | No | Usually had a row before, though continued existence is not guaranteed | Has ID and old data; edits do not auto-flush |
+| **Removed** | Marked for deletion in PC before completion | Row may not have been SQL DELETEd prior to flush | `remove()` is completely different from `detach()` |
 
-Sơ đồ trạng thái:
+State diagram:
 
 ```text
 new Book(...)
@@ -97,17 +97,17 @@ new Book(...)
        ▼                                  ▼                       │
    DETACHED                            REMOVED                    │
        │                                                          │
-       │ merge(detached) → managed instance trả về                 │
+       │ merge(detached) → returns managed instance               │
        └──────────────────────────────────────────────────────────┘
                                                                   │
-                                          flush/commit đồng bộ SQL
+                                          flush/commit syncs SQL
 ```
 
-`merge()` **không biến object detached ban đầu thành managed**. Nó sao chép state phù hợp vào một managed instance và trả về instance đó. Nếu lập sơ đồ đơn giản bằng mũi tên “DETACHED → MANAGED”, phải nhớ có thể là **hai Java references khác nhau**.
+`merge()` **does not turn the original detached object into managed**. It copies appropriate state into a managed instance and returns that instance. If drawing a simplified arrow "DETACHED → MANAGED", remember there may be **two different Java references**.
 
-## 4. Ví dụ entity để thực hành vòng đời
+## 4. Example Entity for Practicing Lifecycle Behavior
 
-Giả sử bảng PostgreSQL:
+Suppose a PostgreSQL table:
 
 ```sql
 CREATE TABLE books (
@@ -118,7 +118,7 @@ CREATE TABLE books (
 );
 ```
 
-Entity với Jakarta Persistence:
+Entity with Jakarta Persistence:
 
 ```java
 package com.example.library.domain;
@@ -148,14 +148,14 @@ public class Book {
     private Long version;
 
     protected Book() {
-        // Constructor dành cho Hibernate/JPA.
+        // Constructor for Hibernate/JPA.
     }
 
     public Book(String isbn, String title) {
         if (isbn == null || isbn.isBlank()
                 || title == null || title.isBlank()) {
             throw new IllegalArgumentException(
-                    "ISBN và tiêu đề phải có giá trị");
+                    "ISBN and title must have values");
         }
         this.isbn = isbn;
         this.title = title;
@@ -168,34 +168,34 @@ public class Book {
 
     public void rename(String newTitle) {
         if (newTitle == null || newTitle.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.title = newTitle;
     }
 }
 ```
 
-Thư viện Hibernate ORM, JDBC driver, `SessionFactory` và database đã được cấu hình phù hợp. Nếu dùng Hibernate để đối chiếu schema, có thể chọn `hibernate.hbm2ddl.auto=validate` khi migration quản lý DDL. Các đoạn code tiếp theo tập trung vào thao tác PC, giả định có một `EntityManager` trong phạm vi transaction hoặc `SessionFactory` của ứng dụng.
+The Hibernate ORM library, JDBC driver, `SessionFactory`, and database are assumed to be configured appropriately. When using Hibernate for schema verification, you can choose `hibernate.hbm2ddl.auto=validate` when migrations manage DDL. The following code snippets focus on PC operations, assuming an `EntityManager` within a transaction scope or an application `SessionFactory`.
 
-## 5. detach(): loại một entity khỏi persistence context
+## 5. detach(): Removing One Entity from the Persistence Context
 
-Jakarta Persistence định nghĩa:
+Jakarta Persistence defines:
 
 ```java
 entityManager.detach(entity);
 ```
 
-Sau lệnh này, entity không còn được EntityManager ấy quản lý. Với Hibernate native `Session`, API `evict(entity)` có ý nghĩa gần tương đương để đưa một entity ra khỏi persistence context:
+After this call, the entity is no longer managed by that `EntityManager`. In native Hibernate `Session`, the `evict(entity)` API has a roughly equivalent meaning to remove an entity from the persistence context:
 
 ```java
 session.evict(entity);
 ```
 
-Lưu ý sự khác nhau giữa API chuẩn Jakarta Persistence và API riêng của Hibernate khi viết code cần portable sang JPA provider khác.
+Keep in mind the difference between standard Jakarta Persistence APIs and Hibernate-specific APIs when writing code that needs to remain portable across JPA providers.
 
-### 5.1. Minh họa chính xác với EntityManager
+### 5.1. Exact Illustration with EntityManager
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -206,7 +206,7 @@ tx.begin();
 try {
     Book book = em.find(Book.class, 42L);
     if (book == null) {
-        throw new IllegalArgumentException("Không tìm thấy sách");
+        throw new IllegalArgumentException("Book not found");
     }
 
     System.out.println(em.contains(book)); // true
@@ -214,9 +214,9 @@ try {
     em.detach(book);
     System.out.println(em.contains(book)); // false
 
-    book.rename("Tiêu đề chỉ đổi trong Java");
+    book.rename("Title changed only in Java");
 
-    tx.commit(); // Không cập nhật field title của book đã detached
+    tx.commit(); // Does not update the title field of the detached book
 } catch (RuntimeException | Error failure) {
     if (tx.isActive()) {
         try {
@@ -229,13 +229,13 @@ try {
 }
 ```
 
-Đoạn code minh họa **resource-local EntityManager** do ứng dụng quản lý; không áp dụng `em.getTransaction()` trực tiếp khi đang dùng JTA/container-managed transactions. Trong Spring, dùng `@Transactional` và tránh tự commit trong service.
+This code illustrates an application-managed **resource-local EntityManager**; do not invoke `em.getTransaction()` directly when using JTA/container-managed transactions. In Spring, use `@Transactional` and avoid manual commits inside services.
 
-`em.detach(book)` không gọi SQL `DELETE`, không tự đóng `EntityManager`, và không kết thúc transaction. Nó chỉ chấm dứt quản lý object tương ứng. Sau đó, `rename()` vẫn chạy như một phương thức Java bình thường nhưng Hibernate không dirty-check object ấy nữa.
+`em.detach(book)` does not call SQL `DELETE`, does not automatically close the `EntityManager`, and does not end the transaction. It simply ends management of that object. Afterward, `rename()` still runs like a normal Java method, yet Hibernate no longer dirty-checks that object.
 
-### 5.2. detach không làm object biến mất
+### 5.2. detach Does Not Make the Object Vanish
 
-Object Java vẫn tồn tại nếu application còn giữ reference:
+The Java object still exists as long as the application keeps a reference:
 
 ```java
 Book book = em.find(Book.class, 42L);
@@ -244,12 +244,12 @@ Long id = book.getId();
 em.detach(book);
 
 System.out.println(book.getId().equals(id)); // true
-System.out.println(book.getTitle());         // field đã load vẫn đọc được
+System.out.println(book.getTitle());         // already-loaded fields remain readable
 ```
 
-`detach()` không đặt ID về null, không xóa dữ liệu đã đọc và không “reset” object. Nếu application lưu detached Book trong cache hoặc truyền nó sang tầng giao diện, đó vẫn là snapshot giá trị ở một thời điểm; nó có thể dần cũ so với database.
+`detach()` does not set the ID to null, does not erase already-read data, and does not "reset" the object. If the application stores the detached `Book` in a cache or passes it to the UI layer, it remains a point-in-time snapshot of values; it can gradually become stale relative to the database.
 
-### 5.3. detach một entity, không phải clear cả session
+### 5.3. Detaching One Entity, Not Clearing the Whole Session
 
 ```java
 Book first = em.find(Book.class, 42L);
@@ -261,21 +261,21 @@ System.out.println(em.contains(first));  // false
 System.out.println(em.contains(second)); // true
 ```
 
-Ở đây `second` vẫn được quản lý bình thường. Vì thế `detach()` hữu ích khi chỉ muốn bỏ một object cụ thể khỏi PC mà vẫn giữ những entity khác.
+Here `second` remains normally managed. Thus `detach()` is useful when you only want to remove one specific object from the PC while keeping other entities managed.
 
-## 6. clear(): loại toàn bộ entity khỏi persistence context
+## 6. clear(): Removing All Entities from the Persistence Context
 
-Jakarta Persistence và Hibernate đều có phương thức:
+Both Jakarta Persistence and Hibernate provide:
 
 ```java
 entityManager.clear();
-// Hoặc:
+// Or:
 session.clear();
 ```
 
-Ý nghĩa là **xóa toàn bộ entity đang managed khỏi persistence context hiện tại**. Không nên hiểu “xóa” ở đây là xóa các bản ghi trong database.
+This means **evicting all managed entities from the current persistence context**. Do not interpret "clear" here as deleting records in the database.
 
-Ví dụ:
+Example:
 
 ```java
 Book a = em.find(Book.class, 42L);
@@ -290,9 +290,9 @@ System.out.println(em.contains(a)); // false
 System.out.println(em.contains(b)); // false
 ```
 
-`a` và `b` vẫn còn trong memory nếu code giữ references; các giá trị đã load có thể tiếp tục được đọc. Nhưng không object nào còn là managed entity của PC cũ.
+`a` and `b` remain in memory if code retains references; already-loaded values can still be read. However, neither object is a managed entity of the old PC anymore.
 
-### 6.1. Identity map sau clear
+### 6.1. Identity Map After clear
 
 ```java
 Book oldReference = em.find(Book.class, 42L);
@@ -301,123 +301,123 @@ em.clear();
 
 Book newReference = em.find(Book.class, 42L);
 
-System.out.println(oldReference == newReference); // thường false
+System.out.println(oldReference == newReference); // usually false
 System.out.println(em.contains(oldReference));    // false
 System.out.println(em.contains(newReference));    // true
 ```
 
-Trong ví dụ bình thường, EntityManager tạo managed instance mới sau `clear()`. Dù hai Java object cùng `id=42`, chúng không cùng reference. Đừng dựa vào `==` để so sánh entity sống qua những persistence context khác nhau. Nếu định nghĩa `equals()/hashCode()` cho entity, cần bảo đảm nó tương thích generated IDs, detached instances và proxy.
+In a normal scenario, the EntityManager creates a new managed instance after `clear()`. Even though both Java objects have `id=42`, they are not the same reference. Do not rely on `==` to compare entities living across different persistence contexts. When defining `equals()/hashCode()` on entities, ensure compatibility with generated IDs, detached instances, and proxies.
 
-### 6.2. clear không đóng EntityManager
+### 6.2. clear Does Not Close the EntityManager
 
-Sau `em.clear()`, cùng `EntityManager` (nếu vẫn open) có thể tiếp tục query và tạo một PC đang được lấp đầy bằng các managed entities mới:
+After `em.clear()`, the same `EntityManager` (if still open) can continue querying and building a PC populated with fresh managed entities:
 
 ```java
 em.clear();
 Book book = em.find(Book.class, 42L);
-// book là managed trở lại, nhưng là kết quả của lần nạp mới.
+// book is managed again, as a result of a fresh load.
 ```
 
-`clear()` **không** phải `close()`; nó không mặc nhiên ngắt mọi JDBC connection, không dừng transaction và cũng không đóng pool dùng chung.
+`clear()` is **not** `close()`; it does not automatically sever all JDBC connections, stop the transaction, or close the shared pool.
 
-## 7. So sánh detach, clear, flush, close và remove
+## 7. Comparing detach, clear, flush, close, and remove
 
-Các API có tên ngắn nhưng tác động khác hẳn:
+These APIs have short names yet vastly different effects:
 
-| Thao tác | Phạm vi | Entity sau đó | SQL/transaction | Tình huống sử dụng |
+| Operation | Scope | Entity Afterward | SQL/Transaction | Typical Use Case |
 |---|---|---|---|---|
-| `em.detach(entity)` | Một entity và các target có cascade DETACH phù hợp | Không còn managed trong PC đó | Không tự commit/DELETE; thay đổi chưa flush có thể mất | Ngừng theo dõi một object |
-| `session.evict(entity)` | Tương tự ở Hibernate native | Không còn managed | Không tự commit | Hibernate Session API |
-| `em.clear()`/`session.clear()` | Toàn bộ PC | Tất cả entity trở thành detached | Thay đổi chưa flush không được đồng bộ về sau qua PC này | Batch, bỏ state đang giữ, tránh PC phình |
-| `em.flush()` | Các thay đổi pending trong PC | Vẫn managed | Thực thi SQL cần thiết trong transaction; **chưa commit** | Đồng bộ trước query/clear, phát hiện constraint |
-| `em.close()` | Đóng application-managed EntityManager | Những managed entity của PC đó không còn được quản lý | Kết thúc vòng đời resource; không thay cho commit | Dừng sử dụng EntityManager |
-| `session.close()` | Đóng Hibernate Session | Entity không còn được session quản lý | Giải phóng resource theo connection handling | Đóng một session tự quản lý |
-| `em.remove(entity)` | Đánh dấu entity managed để xóa | Removed trong PC | Lên lịch SQL DELETE khi flush | Xóa row theo lifecycle ORM |
-| `tx.rollback()` | Transaction | State JVM cần được xử lý như không đồng bộ | Hoàn tác SQL chưa commit ở database | Xử lý lỗi, hủy giao dịch |
-| `tx.commit()` | Transaction | Tùy PC lifecycle còn managed hay không | Xác nhận thay đổi đã flush | Kết thúc đơn vị công việc thành công |
+| `em.detach(entity)` | One entity and targets with appropriate cascade DETACH | No longer managed in that PC | Does not auto-commit/DELETE; unflushed changes can be lost | Stop tracking one object |
+| `session.evict(entity)` | Similar in native Hibernate | No longer managed | Does not auto-commit | Hibernate Session API |
+| `em.clear()`/`session.clear()` | Entire PC | All entities become detached | Unflushed changes are not later synchronized via this PC | Batching, discarding held state, preventing PC bloat |
+| `em.flush()` | Pending changes in PC | Still managed | Executes needed SQL in transaction; **not yet committed** | Sync before query/clear, detect constraints |
+| `em.close()` | Closes application-managed EntityManager | Managed entities of that PC are no longer managed | Ends resource lifecycle; does not substitute for commit | Finish using EntityManager |
+| `session.close()` | Closes Hibernate Session | Entities no longer managed by session | Releases resources per connection handling | Close a self-managed session |
+| `em.remove(entity)` | Marks managed entity for deletion | Removed in PC | Schedules SQL DELETE on flush | Delete row per ORM lifecycle |
+| `tx.rollback()` | Transaction | JVM state must be treated as unsynchronized | Undoes uncommitted SQL in database | Error handling, abort transaction |
+| `tx.commit()` | Transaction | Whether still managed depends on PC lifecycle | Confirms flushed changes | Complete unit of work successfully |
 
-Các lời gọi `close()` không phải cách thay thế an toàn cho `commit()` hoặc `rollback()`. Ngay cả khi đóng session giải phóng resource, code cần kết thúc transaction có chủ đích và xử lý lỗi tương ứng.
+Calling `close()` is not a safe substitute for `commit()` or `rollback()`. Even when closing a session frees resources, code must end the transaction intentionally and handle errors accordingly.
 
-### Không nhầm cache cấp một với cache cấp hai
+### Do Not Confuse First-Level Cache with Second-Level Cache
 
-Persistence context là **first-level cache/identity map** của session. `detach()` và `clear()` tác động lên nó. Hibernate còn có **second-level cache** tùy cấu hình ở phạm vi SessionFactory.
+The persistence context is the session's **first-level cache/identity map**. `detach()` and `clear()` operate on it. Hibernate also has an optional **second-level cache** configured at the SessionFactory scope.
 
-`em.clear()` không phải lệnh “xóa hết cache Hibernate” của toàn ứng dụng. Nếu cần evict các vùng cache cấp hai, Hibernate có API cache riêng, ví dụ `sessionFactory.getCache().evictEntityData(Book.class)` với provider/config tương thích. Không evict cache toàn cục chỉ vì một request muốn nhìn dữ liệu mới; cần chiến lược invalidation/freshness rõ ràng.
+`em.clear()` is not a command to "wipe all Hibernate caches" across the whole application. If you need to evict second-level cache regions, Hibernate has separate cache APIs, such as `sessionFactory.getCache().evictEntityData(Book.class)` with compatible providers/configs. Do not evict caches globally just because one request wants fresh data; establish a clear invalidation/freshness strategy.
 
-## 8. Thời điểm detach hoặc clear có thể làm mất thay đổi
+## 8. When detach or clear Can Lose Changes
 
-Đây là điểm quan trọng nhất về tính đúng đắn.
+This is the most critical correctness point.
 
-Khi entity managed được sửa, Hibernate thường phát hiện thay đổi ở lần flush. Nếu entity bị detach trước khi thay đổi được flush, PC không còn theo dõi object để tạo UPDATE tương ứng.
+When a managed entity is modified, Hibernate typically detects changes at flush time. If the entity is detached before its changes are flushed, the PC no longer tracks the object to generate the corresponding UPDATE.
 
-Ví dụ **nguy hiểm**:
-
-```java
-Book book = em.find(Book.class, 42L);
-book.rename("Tiêu đề vừa sửa");
-
-em.detach(book); // Bỏ quản lý khi thay đổi chưa được flush.
-
-// Nếu chưa có flush tự động hoặc SQL tương ứng:
-// commit sau đó không tự tìm lại thay đổi ở book.
-```
-
-Tương tự:
+**Dangerous** example:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("Tiêu đề vừa sửa");
+book.rename("Recently edited title");
 
-em.clear(); // Bỏ toàn bộ managed entities và thay đổi chưa flush.
+em.detach(book); // Stops managing while change is still unflushed.
+
+// Without an automatic flush or corresponding SQL:
+// a subsequent commit will not pick up the change on book.
 ```
 
-Không nên “sửa rồi clear” nếu cần lưu thay đổi. Khi muốn đưa SQL xuống database trước khi clear:
+Similarly:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("Tiêu đề cần lưu");
+book.rename("Recently edited title");
 
-em.flush(); // Đồng bộ SQL trong transaction hiện tại.
-em.clear(); // Sau đó bỏ các managed instances.
-
-// Cuối transaction: commit thành công mới xác nhận thay đổi.
+em.clear(); // Drops all managed entities and unflushed changes.
 ```
 
-**Cảnh báo:** một câu JPQL query, native query hoặc việc commit có thể kích hoạt automatic flush tùy flush mode và provider. Vì vậy không nên tuyên bố “chưa gọi flush nên chắc chắn chưa có SQL”. Quy tắc an toàn là: **nếu muốn giữ thay đổi, flush có chủ đích trong transaction trước khi detach/clear**, sau đó commit để xác nhận. Nếu muốn hủy toàn bộ giao dịch, dùng rollback chứ không dùng clear như cơ chế undo.
+Do not "modify then clear" when changes need saving. When you want to push SQL down to the database before clearing:
 
-### 8.1. flush rồi clear không phải commit
+```java
+Book book = em.find(Book.class, 42L);
+book.rename("Title to save");
+
+em.flush(); // Synchronize SQL in current transaction.
+em.clear(); // Then drop managed instances.
+
+// End of transaction: successful commit confirms changes.
+```
+
+**Warning:** a JPQL query, native query, or commit can trigger automatic flush depending on flush mode and provider. Thus you should not declare "I haven't called flush, so certainly no SQL has run." The safe rule is: **if you want to keep changes, flush intentionally inside the transaction before detach/clear**, then commit to confirm. If you want to cancel the entire transaction, use rollback rather than using clear as an undo mechanism.
+
+### 8.1. flush Followed by clear Is Not commit
 
 ```text
 begin transaction
   │
   ├── book.rename("A")
-  ├── em.flush()      → SQL UPDATE đã chạy trong transaction
-  ├── em.clear()      → Book không còn managed
+  ├── em.flush()      → SQL UPDATE has executed in transaction
+  ├── em.clear()      → Book is no longer managed
   │
-  ├── lỗi nghiệp vụ
-  └── rollback()      → UPDATE vẫn bị database hoàn tác
+  ├── business error
+  └── rollback()      → UPDATE is still undone by database
 ```
 
-`clear()` không “hoàn tác” SQL đã flush. Ngược lại, `flush()` không làm thay đổi trở thành bất khả đảo ngược. Cả hai API phải được đặt trong một chiến lược transaction hoàn chỉnh.
+`clear()` does not "undo" flushed SQL. Conversely, `flush()` does not make changes irreversible. Both APIs must sit inside a complete transaction strategy.
 
-### 8.2. Những thao tác pending ngoài scalar field
+### 8.2. Pending Operations Beyond Scalar Fields
 
-Ngoài sửa `title`, PC còn theo dõi entity mới, removed entity và persistent collection. `clear()` có thể làm các thay đổi chưa flush ở các nhóm đó không được thực thi như người lập trình mong đợi.
+Besides modifying `title`, the PC tracks new entities, removed entities, and persistent collections. `clear()` can prevent unflushed changes in those categories from executing as the developer expected.
 
-Ví dụ:
+Example:
 
 ```java
 Order order = em.find(Order.class, orderId);
 order.addLine(new OrderLine("JAVA", 2)); // Pending association/persist
 
-em.clear(); // Không có lời bảo đảm thay đổi mới được ghi.
+em.clear(); // No guarantee new changes will be written.
 ```
 
-Với generator `IDENTITY`, Hibernate đôi khi phải INSERT sớm để lấy ID; với cascade, flush mode và thứ tự SQL, một phần hoạt động có thể đã xuống DB trước khi clear. Đừng suy luận “clear chắc chắn xóa mọi row vừa thêm” hoặc “clear chắc chắn không có SQL”. Ranh giới bảo đảm cần thiết là **transaction commit/rollback**. Muốn giữ mọi thay đổi: flush rồi commit. Muốn hủy: rollback.
+With the `IDENTITY` generator, Hibernate sometimes must INSERT early to obtain an ID; with cascades, flush modes, and SQL ordering, part of the work might have already reached the DB before clear. Do not assume "clear definitely erases all newly added rows" or "clear definitely produces zero SQL." The required guarantee boundary is **transaction commit/rollback**. To keep all changes: flush then commit. To discard: roll back.
 
-## 9. detach không bảo đảm cả object graph cùng detached
+## 9. detach Does Not Guarantee the Whole Object Graph Is Detached
 
-Một entity có thể có association tới entity khác:
+An entity may have associations to other entities:
 
 ```java
 @Entity
@@ -440,15 +440,15 @@ public class Book {
 }
 ```
 
-Giả sử `Book` và `Publisher` đều đã được load vào cùng PC. Khi gọi:
+Suppose both `Book` and `Publisher` have been loaded into the same PC. Calling:
 
 ```java
 em.detach(book);
 ```
 
-**Không mặc nhiên suy ra** `publisher` cũng detached. Một entity reference liên quan vẫn có thể managed nếu không có cascade DETACH phù hợp. Jakarta Persistence cung cấp `CascadeType.DETACH` hoặc `CascadeType.ALL` cho các association được cấu hình để detach lan truyền.
+**does not imply** `publisher` is also detached. A related entity reference can remain managed if there is no matching cascade DETACH. Jakarta Persistence provides `CascadeType.DETACH` or `CascadeType.ALL` for associations configured to propagate detach.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(mappedBy = "order",
@@ -456,56 +456,56 @@ Ví dụ:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi detach Order, cascade DETACH có thể truyền tới những OrderLine liên quan theo mapping/provider. Nhưng không nên bật `CascadeType.ALL` chỉ để có tính năng detach; ALL cũng chứa `REMOVE`, điều có thể nguy hiểm với entity dùng chung hoặc relationship không sở hữu vòng đời.
+When detaching `Order`, cascade DETACH can propagate to related `OrderLine` instances per mapping/provider. However, do not enable `CascadeType.ALL` solely to get detach behavior; ALL also includes `REMOVE`, which can be dangerous for shared entities or relationships without lifecycle ownership.
 
-### 9.1. clear khác cascade detach
+### 9.1. clear vs. Cascade Detach
 
-`em.clear()` làm toàn bộ PC rời quản lý, không cần tìm đường association từ một root entity. Vì thế:
+`em.clear()` evicts the entire PC from management without walking association paths from a root entity. Therefore:
 
 ```java
 Book book = em.find(Book.class, 42L);
 Publisher publisher = em.find(Publisher.class, 9L);
 
 em.detach(book);
-// publisher có thể vẫn managed nếu không bị cascade DETACH.
+// publisher may remain managed if not cascaded DETACH.
 
 em.clear();
-// Cả book và publisher đều không còn managed trong PC.
+// Neither book nor publisher is managed in the PC anymore.
 ```
 
-Nếu muốn bỏ quản lý toàn bộ tập entity đang được giữ, `clear()` rõ ràng hơn việc duyệt graph thủ công gọi detach từng object. Nếu chỉ muốn giữ nguyên các entity khác, chọn detach trên đối tượng cụ thể.
+If you want to stop managing the entire set of held entities, `clear()` is clearer than manually traversing a graph calling detach on each object. If you want to keep other entities untouched, choose detach on the specific object.
 
-### 9.2. Bidirectional association vẫn cần nhất quán
+### 9.2. Bidirectional Associations Still Need Consistency
 
-Detach không sửa quan hệ Java giữa parent và child. Nếu một detached parent vẫn tham chiếu tới child managed, việc sửa child managed trong transaction vẫn có thể ghi SQL. Không được dùng việc detach parent như một cơ chế bảo đảm rằng **toàn bộ graph** đã trở thành read-only.
+Detach does not alter Java links between parent and child. If a detached parent still references a managed child, modifying the managed child inside the transaction can still emit SQL. Never use detaching a parent as a guarantee that **the entire graph** has become read-only.
 
-Nếu domain yêu cầu kết quả truy vấn độc lập và bất biến, cách rõ ràng hơn là tạo DTO/projection chứa những scalar values cần thiết.
+If the domain requires an independent, immutable query result, the clearer option is creating a DTO/projection holding the required scalar values.
 
-## 10. Lazy loading sau khi detached
+## 10. Lazy Loading After Detachment
 
-Hibernate có thể trì hoãn tải association bằng lazy proxy hoặc persistent collection:
+Hibernate can defer loading associations using lazy proxies or persistent collections:
 
 ```java
 @OneToMany(mappedBy = "book", fetch = FetchType.LAZY)
 private List<Review> reviews = new ArrayList<>();
 ```
 
-Nếu `reviews` chưa được khởi tạo:
+If `reviews` has not been initialized:
 
 ```java
 Book book = em.find(Book.class, 42L);
 em.detach(book);
 
 int count = book.getReviews().size();
-// Có thể ném LazyInitializationException nếu collection chưa load
-// và không còn session thích hợp để khởi tạo.
+// Can throw LazyInitializationException if collection is unloaded
+// and no suitable session remains to initialize it.
 ```
 
-Hibernate cần session hợp lệ để thực hiện lazy load thông thường. Khi entity detached, nó không còn một persistence context quản lý để tải thêm dữ liệu theo đường bình thường. Đây là lý do endpoint trả trực tiếp entity từ service đã đóng transaction thường gặp `LazyInitializationException` ở tầng serializer.
+Hibernate requires a valid session to perform normal lazy loading. Once an entity is detached, it no longer has a managing persistence context to load more data via the normal path. That is why endpoints returning entities directly from services whose transactions have closed frequently hit `LazyInitializationException` at the serialization layer.
 
-### 10.1. Dữ liệu đã được khởi tạo trước detach
+### 10.1. Data Already Initialized Before Detach
 
-Nếu code thực sự cần đọc collection sau khi detach, có thể tải nó khi PC vẫn mở:
+If code genuinely needs to read a collection after detachment, it can load it while the PC is still open:
 
 ```java
 import org.hibernate.Hibernate;
@@ -515,15 +515,15 @@ Hibernate.initialize(book.getReviews());
 
 em.detach(book);
 
-// Collection đã được khởi tạo trước đó; có thể đọc dữ liệu đã tải.
+// Collection was initialized earlier; already-loaded data can be read.
 int count = book.getReviews().size();
 ```
 
-Đây không phải giải pháp mặc định cho collection rất lớn. `Hibernate.initialize()` có thể tải toàn bộ association và kéo theo dữ liệu không cần thiết. Ngoài ra, một graph đã tải một collection vẫn có thể chứa **association lồng sâu chưa khởi tạo**. Việc initialize một mức không đồng nghĩa object graph đã detached hoàn toàn và sẵn sàng serialize.
+This is not a default solution for very large collections. `Hibernate.initialize()` can load the entire association and pull unnecessary data. Furthermore, a graph that loaded one collection can still contain **uninitialized deeply nested associations**. Initializing one level does not mean the object graph is completely detached and ready to serialize.
 
-### 10.2. DTO/projection tránh phụ thuộc vào Session
+### 10.2. DTO/Projection Avoids Depending on the Session
 
-Một read model nhỏ:
+A small read model:
 
 ```java
 package com.example.library.readmodel;
@@ -546,93 +546,93 @@ List<BookSummary> rows = em.createQuery(
         .getResultList();
 ```
 
-Query giả định `Book.publisher` mapping đúng và `BookSummary` có canonical constructor tương thích các expression. Kết quả record không phải managed entity, cũng không cần detach. Nó mang giá trị đã được chọn; không kích hoạt lazy load của `Book` khi code gọi `row.publisherName()`.
+The query assumes `Book.publisher` is mapped properly and `BookSummary` has a canonical constructor matching the expressions. The resulting record is neither a managed entity nor does it need detaching. It holds selected values and does not trigger lazy loading on `Book` when code calls `row.publisherName()`.
 
-Đối với API read-only, lựa chọn projection đúng cột thường rõ và ít rủi ro hơn việc tải entity graph rồi detach để đưa sang UI.
+For read-only APIs, projecting exact columns is usually clearer and less risky than loading an entity graph and detaching it for the UI.
 
-## 11. detach khác read-only
+## 11. detach vs. Read-Only
 
-Một số API làm thay đổi cách Hibernate theo dõi update, nhưng không giống detach:
+Several APIs change how Hibernate tracks updates without being the same as detach:
 
-| Cơ chế | Object còn managed? | Có dirty checking update? | Lazy loading thông thường còn dùng được? |
+| Mechanism | Is Object Still Managed? | Dirty-Checking Updates? | Normal Lazy Loading Still Usable? |
 |---|---|---|---|
-| `em.detach(entity)` | Không | Không qua PC cũ | Association chưa load có thể lỗi |
-| `em.clear()` | Không, với mọi managed entity cũ | Không qua PC cũ | Association chưa load có thể lỗi |
-| `session.setReadOnly(entity, true)` | Có | Giảm/bỏ theo dõi cập nhật scalar state của entity theo semantics Hibernate | Có, nếu session còn mở |
-| Entity `@Immutable` | Có | Hibernate bỏ update trạng thái entity theo mapping | Có, nếu session còn mở |
-| Spring `@Transactional(readOnly=true)` | Có thể có managed entities | Chủ yếu là hint/cấu hình flush và transaction, phụ thuộc integration | Phụ thuộc persistence context còn mở |
-| DTO/record projection | Không phải entity managed | Không | Không có lazy proxy entity nếu DTO chỉ chứa scalar values |
+| `em.detach(entity)` | No | Not via old PC | Unloaded associations can fail |
+| `em.clear()` | No, for all previously managed entities | Not via old PC | Unloaded associations can fail |
+| `session.setReadOnly(entity, true)` | Yes | Reduces/skips tracking scalar state updates per Hibernate semantics | Yes, if session remains open |
+| `@Immutable` entity | Yes | Hibernate skips entity state updates per mapping | Yes, if session remains open |
+| Spring `@Transactional(readOnly=true)` | Can still have managed entities | Mostly a flush/transaction hint/setting depending on integration | Depends on persistence context remaining open |
+| DTO/record projection | Not a managed entity | No | No lazy entity proxies if DTO holds only scalar values |
 
-Nếu nhu cầu là “đọc trong một transaction và không muốn update entity này”, đánh dấu read-only hoặc query DTO có thể hợp hơn detach. Nếu nhu cầu là “giải phóng managed entity khỏi PC để giảm state tracking và duyệt qua lô lớn”, detach/clear hợp hơn.
+If your goal is "read within a transaction and do not update this entity," marking read-only or querying a DTO can be better than detach. If your goal is "evict managed entities from the PC to reduce state tracking while iterating a large batch," detach/clear is more appropriate.
 
-`@Immutable` được định nghĩa trên mapping, có phạm vi khác với `setReadOnly()` của một session cụ thể. `@Transactional(readOnly=true)` ở Spring không nên được coi là bảo đảm database từ chối mọi SQL UPDATE; cần quyền DB và chính sách transaction nếu muốn enforce read-only.
+`@Immutable` is defined on the mapping and has a different scope from `setReadOnly()` on a specific session. `@Transactional(readOnly=true)` in Spring should not be relied upon to guarantee the database rejects every SQL UPDATE; DB permissions and transaction policies are needed to enforce read-only strictly.
 
-## 12. merge(): đưa dữ liệu từ detached object vào managed entity
+## 12. merge(): Bringing Data from a Detached Object into a Managed Entity
 
-Sau detach, nếu code tiếp tục thay đổi object và muốn ghi trạng thái ấy, có hai hướng:
+After detachment, if code continues modifying an object and wants to save that state, there are two options:
 
-1. **Tải entity managed rồi áp dụng những thay đổi được cho phép.** Hướng này minh bạch, đặc biệt với HTTP request/DTO.
-2. **Dùng `merge(detached)`.** Hibernate sao chép state của object detached vào managed instance; có thể tải instance đã tồn tại và thực hiện cascade MERGE theo mapping.
+1. **Load the managed entity and apply permitted changes.** This is transparent, especially for HTTP requests/DTOs.
+2. **Use `merge(detached)`.** Hibernate copies the detached object's state into a managed instance; it may load an existing instance and perform cascade MERGE per mapping.
 
-Ví dụ:
+Example:
 
 ```java
 Book detached = em.find(Book.class, 42L);
 em.detach(detached);
 
-detached.rename("Tiêu đề do client nhập");
+detached.rename("Client-entered title");
 
 Book managed = em.merge(detached);
 
 System.out.println(em.contains(detached)); // false
 System.out.println(em.contains(managed));  // true
 
-// detached và managed có thể là hai object khác nhau.
-// Chỉ managed được dirty-check trong PC hiện tại.
+// detached and managed may be two distinct objects.
+// Only managed is dirty-checked in the current PC.
 ```
 
-Hành vi quan trọng của `merge()`:
+Key behaviors of `merge()`:
 
-- Không làm object detached trở thành managed trong cùng chỗ tham chiếu.
-- Trả về một managed object (có thể là object đã tồn tại trong PC).
-- Có thể phải SELECT để nạp trạng thái/canonical managed instance trước khi sao chép dữ liệu.
-- Có thể cascade tới association có `CascadeType.MERGE` hoặc ALL.
-- Dùng phiên bản/ID/mapping để xác định trạng thái; không phải lệnh “upsert” vô điều kiện.
-- Nếu dữ liệu detached stale so với DB, có thể phát sinh optimistic lock exception hoặc conflict khi flush/commit.
+- Does not make the detached object managed at its existing reference.
+- Returns a managed object (which may be an existing object in the PC).
+- May need a SELECT to load state/canonical managed instance before copying data.
+- Can cascade to associations having `CascadeType.MERGE` or ALL.
+- Uses version/ID/mapping to determine state; not an unconditional "upsert" command.
+- If detached data is stale relative to the DB, it can raise an optimistic lock exception or conflict at flush/commit.
 
-### 12.1. Lỗi khi bỏ qua giá trị trả về của merge
+### 12.1. Error When Ignoring the Return Value of merge
 
-Mẫu không tốt:
+Bad pattern:
 
 ```java
 em.merge(detached);
-detached.rename("Tên được sửa tiếp sau merge");
-// Thay đổi sau đó trên detached không tự được theo dõi.
+detached.rename("Name edited further after merge");
+// Subsequent changes on detached are not automatically tracked.
 ```
 
-Mẫu hợp lý hơn nếu bắt buộc dùng merge:
+Better pattern when merge is required:
 
 ```java
 Book managed = em.merge(detached);
-managed.rename("Tên sau khi merge");
+managed.rename("Name after merge");
 ```
 
-Đừng nhầm `merge()` với `persist()`. `persist()` phù hợp với entity mới; cố `persist()` một detached entity đã có identifier có thể gây lỗi lifecycle/duplicate row, tùy mapping/generator và provider.
+Do not confuse `merge()` with `persist()`. `persist()` is suited for new entities; attempting `persist()` on a detached entity that already has an identifier can trigger lifecycle/duplicate-row errors depending on mapping/generator and provider.
 
-### 12.2. Dữ liệu detached không phải patch an toàn
+### 12.2. Detached Data Is Not a Safe Patch
 
-Giả sử client gửi JSON:
+Suppose a client sends JSON:
 
 ```json
 {
   "id": 42,
-  "title": "Tiêu đề mới"
+  "title": "New title"
 }
 ```
 
-Nếu ánh xạ trực tiếp thành `Book` detached với các field khác mặc định `null` rồi gọi `merge()`, application có thể vô tình sao chép cả những field **không được gửi** hoặc **không được phép sửa** vào managed entity. Điều này gây rủi ro mất dữ liệu hoặc overposting.
+If mapped directly into a detached `Book` with all other fields defaulting to `null` and then passed to `merge()`, the application can accidentally copy **omitted** or **unauthorized** fields onto the managed entity. This creates data loss or overposting risks.
 
-Hướng rõ ràng hơn:
+Clearer approach:
 
 ```java
 public record RenameBookCommand(Long bookId, String newTitle) {}
@@ -643,41 +643,41 @@ public record RenameBookCommand(Long bookId, String newTitle) {}
 public void renameBook(RenameBookCommand command) {
     Book managed = em.find(Book.class, command.bookId());
     if (managed == null) {
-        throw new IllegalArgumentException("Không tìm thấy sách");
+        throw new IllegalArgumentException("Book not found");
     }
 
-    // Kiểm tra authorization/version và business invariant.
+    // Check authorization/version and business invariants.
     managed.rename(command.newTitle());
-    // Hibernate ghi UPDATE khi flush trong transaction.
+    // Hibernate writes UPDATE on flush inside the transaction.
 }
 ```
 
-Đối với update có mục đích, dùng command/DTO giúp xác định chính xác trường được thay và xử lý quyền. Detached entity phù hợp trong một số workflow có kiểm soát, nhưng không nên biến `merge()` thành điểm vào duy nhất cho mọi payload API.
+For targeted updates, using commands/DTOs identifies the exact fields being changed and handles authorization. Detached entities fit certain controlled workflows, yet `merge()` should not become the universal entry point for every API payload.
 
-## 13. Detached entity, optimistic locking và dữ liệu stale
+## 13. Detached Entities, Optimistic Locking, and Stale Data
 
-Một detached object thường giữ các giá trị cũ:
+A detached object typically holds old values:
 
 ```text
-T0: Session A tải Book #42, version=3
-T1: Session A đóng / detach → Book A detached, version=3
-T2: Session B sửa Book #42, commit → version=4
-T3: Client sửa Book A trong Java, vẫn version=3
-T4: Session C cố merge Book A
+T0: Session A loads Book #42, version=3
+T1: Session A closes / detaches → Book A detached, version=3
+T2: Session B edits Book #42, commits → version=4
+T3: Client edits Book A in Java, still version=3
+T4: Session C tries to merge Book A
             ↓
-        Có nguy cơ optimistic locking conflict
+        Risk of optimistic locking conflict
 ```
 
-Với `@Version`, Hibernate có thể phát hiện việc update state dựa trên phiên bản cũ và ném lỗi khi merge/flush/commit. Thời điểm chính xác tùy Hibernate version, mapping và tình trạng database.
+With `@Version`, Hibernate can detect state updates based on an outdated version and throw an error at merge/flush/commit. Exact timing depends on Hibernate version, mapping, and database state.
 
-Ví dụ:
+Example:
 
 ```java
 @Version
 private Long version;
 ```
 
-Lệnh SQL update do ORM tạo thường có điều kiện phiên bản:
+The ORM-generated SQL update typically includes a version predicate:
 
 ```sql
 UPDATE books
@@ -687,29 +687,29 @@ WHERE id = :book_id
   AND version = :old_version;
 ```
 
-Nếu không có hàng phù hợp, Hibernate báo xung đột theo optimistic locking. Entity ID xác định hàng, version xác định kỳ vọng về phiên bản đã đọc. `detach()` tự nó không tạo snapshot an toàn trước thay đổi từ các transaction khác.
+If no matching row exists, Hibernate reports an optimistic locking conflict. Entity ID identifies the row; version expresses the expectation of the read version. `detach()` by itself does not create a safe snapshot against changes from other transactions.
 
-### 13.1. Đừng tự động bỏ qua xung đột
+### 13.1. Do Not Automatically Ignore Conflicts
 
-Không nên xử lý optimistic lock exception bằng cách âm thầm tải entity mới nhất rồi ghi đè mọi field từ detached object; cách này tạo **last writer wins** có thể làm mất cập nhật của người khác. Tùy domain, hướng giải quyết là trả conflict để client tải lại, thực hiện merge từng field theo quy tắc cụ thể hoặc chạy lại command nếu operation idempotent.
+Do not handle an optimistic lock exception by silently loading the latest entity and overwriting every field from the detached object; that creates **last writer wins** behavior that can lose someone else's updates. Depending on the domain, resolve conflicts by returning a conflict response for the client to reload, performing rule-based field merging, or re-running the command if the operation is idempotent.
 
-Nếu dùng phiên bản trong DTO, client có thể gửi expectedVersion để service so sánh. Nhưng kiểm tra Java đơn thuần vẫn cần cơ chế đồng bộ DB (optimistic update, lock hoặc conditional SQL) để tránh race giữa check và commit.
+If carrying version in a DTO, the client can send `expectedVersion` for the service to compare. Still, a pure Java check needs DB synchronization mechanisms (optimistic update, locks, or conditional SQL) to avoid a race between the check and commit.
 
-## 14. detach và clear trong batch processing
+## 14. detach and clear in Batch Processing
 
-Một ứng dụng đọc hoặc ghi hàng trăm nghìn entity trong cùng session có thể để persistence context tăng rất lớn:
+An application reading or writing hundreds of thousands of entities in a single session can let the persistence context grow huge:
 
 ```text
-Session bắt đầu
+Session starts
    ↓
-Đọc/ghi 1.000 entity → PC giữ ~1.000 managed instances
+Read/write 1,000 entities → PC holds ~1,000 managed instances
    ↓
-Đọc/ghi 10.000 entity → PC giữ ~10.000 managed instances
+Read/write 10,000 entities → PC holds ~10,000 managed instances
    ↓
-Đọc/ghi 100.000 entity → memory/dirty checking/GC tăng
+Read/write 100,000 entities → memory/dirty checking/GC climbs
 ```
 
-Với batch, `flush()` và `clear()` sau từng chunk giúp giới hạn số entity managed trong PC:
+With batches, `flush()` and `clear()` after each chunk help cap the number of managed entities in the PC:
 
 ```java
 import org.hibernate.Session;
@@ -732,7 +732,7 @@ public void importBooks(SessionFactory factory, List<BookDraft> drafts) {
                 }
             }
 
-            session.flush(); // Nốt các phần tử ở chunk cuối.
+            session.flush(); // Remaining elements in the final chunk.
             session.clear();
             tx.commit();
         } catch (RuntimeException | Error error) {
@@ -751,22 +751,22 @@ public void importBooks(SessionFactory factory, List<BookDraft> drafts) {
 public record BookDraft(String isbn, String title) {}
 ```
 
-Trong ví dụ trên, `SessionFactory`, `List` và các import Hibernate/Jakarta cần có trong project, `BookDraft` được đặt trong file Java riêng nếu là kiểu public. Với `GenerationType.IDENTITY`, Hibernate có thể INSERT sớm để lấy ID và hạn chế JDBC insert batching; chiến lược sequence/generator thích hợp có thể cải thiện throughput. `flush/clear` giúp giới hạn kích thước PC, **không bảo đảm** database batching theo đúng 50 câu lệnh.
+In the snippet above, `SessionFactory`, `List`, and Hibernate/Jakarta imports are required in the project, and `BookDraft` is placed in its own Java file if public. With `GenerationType.IDENTITY`, Hibernate may INSERT early to obtain IDs and restrict JDBC insert batching; an appropriate sequence/generator strategy can improve throughput. `flush/clear` caps PC size, **not guaranteeing** database batching in exact batches of 50 statements.
 
-### 14.1. Một transaction lớn vẫn là một transaction lớn
+### 14.1. One Big Transaction Is Still One Big Transaction
 
-Ví dụ `importBooks()` commit **một lần cuối cùng**, dù đã flush/clear nhiều lần. Vì vậy:
+The `importBooks()` example commits **once at the end**, even after multiple flush/clear cycles. Therefore:
 
-- Mọi SQL trước commit vẫn có thể bị rollback.
-- Database có thể phải giữ lock, undo/redo log và tài nguyên transaction trong thời gian dài.
-- Clear giúp giảm state trong Hibernate nhưng không giải phóng chi phí transaction ở database.
-- Nếu cần retry từng chunk độc lập, phải chia thành **nhiều transaction** có checkpoint/idempotency riêng.
+- All SQL before commit can still be rolled back.
+- The database may have to hold locks, undo/redo logs, and transaction resources for a long time.
+- Clear reduces state in Hibernate, yet does not release database transaction overhead.
+- If independent chunk retries are needed, split into **multiple transactions** with explicit checkpoints/idempotency.
 
-Nếu import chấp nhận thành công một phần, một transaction cho từng chunk thường khả thi. Nếu mọi phần tử phải nguyên tử cùng nhau, cần cân nhắc giới hạn kích thước lô hoặc thiết kế staging/import transaction phù hợp.
+If the import tolerates partial success, one transaction per chunk is often feasible. If all items must be atomic together, evaluate batch size limits or design appropriate staging/import transactions.
 
-### 14.2. detach từng entity trong vòng lặp đọc
+### 14.2. Detaching Individual Entities in a Read Loop
 
-Khi cần đọc từng entity rồi xuất dữ liệu mà không cần tracking:
+When reading entities one by one to export data without tracking:
 
 ```java
 for (Long id : ids) {
@@ -778,80 +778,80 @@ for (Long id : ids) {
 }
 ```
 
-Ví dụ này giới hạn managed instances đã đọc, nhưng vẫn có **N query** nếu duyệt từng ID, và dùng `ids` lớn trong memory cũng gây chi phí. Đối với export nhiều dòng, nên dùng projection có phân trang hoặc streaming/scrolling phù hợp, đóng cursor/resource và đặt transaction boundary rõ.
+This bounds the number of retained managed instances, yet still runs **N queries** if looping by ID, and keeping a huge `ids` list in memory also has cost. For exporting many rows, prefer paginated projections or streaming/scrolling with proper cursor/resource closing and clear transaction boundaries.
 
-Nếu chỉ cần scalar values như `id` và `title`, constructor projection thường tránh được việc tạo managed entity ngay từ đầu; khi ấy không cần `detach()` cho từng hàng.
+If you only need scalar values such as `id` and `title`, constructor projections usually avoid creating managed entities in the first place, eliminating the need to `detach()` every row.
 
-### 14.3. clear không nhất thiết làm heap giảm ngay
+### 14.3. clear Does Not Necessarily Shrink Heap Immediately
 
-`em.clear()` làm Hibernate bỏ các reference/tracking trong PC, nhưng nếu code giữ `List<Book> allBooks`, mọi Book vẫn có reference từ list. Garbage collector không thể thu hồi chúng chỉ vì đã clear PC. Muốn kiểm soát memory, cần tránh giữ cả lô trong cấu trúc khác, xử lý từng chunk và giải phóng reference khi không cần.
+`em.clear()` makes Hibernate drop references/tracking inside the PC, but if code retains `List<Book> allBooks`, every `Book` still has a reference from the list. The garbage collector cannot reclaim them just because the PC was cleared. To control memory, avoid holding the entire batch in another structure, process chunk by chunk, and release references when no longer needed.
 
-## 15. Mối quan hệ giữa clear, first-level cache và SQL truy vấn
+## 15. Relationship Between clear, First-Level Cache, and Query SQL
 
-Giả sử:
+Suppose:
 
 ```java
 Book b1 = em.find(Book.class, 42L);
 Book b2 = em.find(Book.class, 42L);
-// Với cùng PC, b1 == b2.
+// Within the same PC, b1 == b2.
 
 em.clear();
 
 Book b3 = em.find(Book.class, 42L);
-// Không còn identity map entry cũ, nên b3 là instance mới.
+// Old identity map entry is gone, so b3 is a new instance.
 ```
 
-Việc `clear()` buộc PC bỏ identity entries cũ, nhưng **không bảo đảm** mỗi lần `find()` tiếp theo phải đi qua network đến database: Hibernate còn có second-level cache nếu đã bật và cache entry hợp lệ. Vì thế không nên dùng `em.clear()` như cam kết “chắc chắn đọc trực tiếp giá trị mới nhất trên DB”.
+Calling `clear()` forces the PC to drop old identity entries, yet **does not guarantee** every subsequent `find()` goes over the network to the database: Hibernate still has a second-level cache if enabled with valid entries. Thus, do not treat `em.clear()` as a promise of "guaranteed direct read of the latest DB value".
 
-### 15.1. Muốn thấy dữ liệu mới thì làm thế nào?
+### 15.1. How to See Fresh Data?
 
-Nếu một entity đang managed và cần cập nhật state từ database, Jakarta Persistence có `em.refresh(entity)`. Nó yêu cầu entity ở trạng thái managed phù hợp, và chịu ảnh hưởng transaction/isolation/locking. Khi một entity đã detached, phải nạp managed instance trở lại hoặc merge theo semantics tương ứng; không mặc định gọi `refresh(detached)` là hợp lệ.
+If an entity is managed and needs state updated from the database, Jakarta Persistence provides `em.refresh(entity)`. It requires the entity to be appropriately managed and is subject to transaction/isolation/locking. When an entity is detached, you must load a managed instance again or merge per corresponding semantics; do not assume calling `refresh(detached)` is valid.
 
 ```java
 Book managed = em.find(Book.class, 42L);
-em.refresh(managed); // Reload theo provider/transaction context.
+em.refresh(managed); // Reload per provider/transaction context.
 ```
 
-Trong giao dịch có snapshot isolation hoặc repeatable-read, việc refresh có nhìn thấy commit từ transaction khác hay không còn phụ thuộc cơ chế isolation. Không dùng clear/refresh để vượt qua quy tắc nhất quán của database.
+In transactions with snapshot isolation or repeatable-read, whether refresh sees commits from other transactions depends on the isolation mechanism. Do not use clear/refresh to bypass database consistency rules.
 
-### 15.2. Clear sau native SQL hoặc bulk DML
+### 15.2. Clear After Native SQL or Bulk DML
 
-JPQL bulk update, bulk delete hoặc native SQL có thể thay database mà không đồng bộ các entity đã tải trong PC:
+JPQL bulk updates, bulk deletes, or native SQL can alter the database without synchronizing already-loaded entities in the PC:
 
 ```java
 Book old = em.find(Book.class, 42L);
 
 em.createQuery(
         "update Book b set b.title = :title where b.id = :id")
-        .setParameter("title", "Cập nhật hàng loạt")
+        .setParameter("title", "Bulk updated")
         .setParameter("id", 42L)
         .executeUpdate();
 
-// old có thể vẫn chứa title cũ trong memory.
+// old may still hold the old title in memory.
 em.clear();
 
 Book current = em.find(Book.class, 42L);
 ```
 
-Sau bulk DML, clear rồi load lại là một hướng xử lý khi cần đồng bộ PC. Nhưng trước `clear()` phải bảo đảm **những thay đổi managed hợp lệ khác đã được flush**, hoặc tách bulk DML sang một transaction/session riêng để tránh bỏ mất việc chưa lưu.
+After bulk DML, clear then reload is one way to synchronize the PC when needed. However, before `clear()`, ensure **other valid managed changes have already been flushed**, or isolate bulk DML into a separate transaction/session to avoid losing unsaved work.
 
-Bulk DML có các hệ quả thêm: không chạy entity lifecycle callbacks/dirty checking từng entity như đường thông thường, và `@Version` có thể không được cập nhật theo kỳ vọng nếu không thiết kế query phù hợp. Ranh giới của `clear()` chỉ giải quyết trạng thái trong PC, không tự xử lý mọi vấn đề cache cấp hai, version và concurrency.
+Bulk DML has additional implications: it does not invoke entity lifecycle callbacks/per-entity dirty checking as the normal path does, and `@Version` may not update as expected unless the query handles it appropriately. The boundary of `clear()` only addresses state inside the PC; it does not automatically solve second-level cache, version, and concurrency issues.
 
-## 16. Transaction rollback có giống clear không?
+## 16. Is Transaction Rollback the Same as clear?
 
-Không. Một transaction có thể rollback khi các thay đổi đã được flush:
+No. A transaction can roll back after changes have already been flushed:
 
 ```text
 BEGIN
-  ├── managed Book đổi title từ A thành B
-  ├── flush → DB row trong transaction tạm có title B
-  ├── ROLLBACK → DB quay lại A
-  └── Java Book object có thể vẫn giữ title B trong memory
+  ├── managed Book changes title from A to B
+  ├── flush → DB row in transaction temporarily holds title B
+  ├── ROLLBACK → DB reverts to A
+  └── Java Book object may still retain title B in memory
 ```
 
-`clear()` chỉ ngừng tracking; nó không hoàn tác transaction database. `rollback()` hoàn tác SQL chưa commit; nó không tự đặt mọi Java field trở lại giá trị trước khi sửa. Sau lỗi trong Hibernate transaction, nên rollback, đóng/bỏ session bị lỗi theo lifecycle và sử dụng session mới để tải trạng thái đúng.
+`clear()` only stops tracking; it does not undo a database transaction. `rollback()` undoes uncommitted SQL; it does not automatically reset every Java field back to its pre-edit value. After an error in a Hibernate transaction, roll back, close/discard the failed session per lifecycle, and use a new session to load clean state.
 
-Một mẫu xử lý thông thường với Hibernate native:
+A common pattern with native Hibernate:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -859,10 +859,10 @@ try (Session session = sessionFactory.openSession()) {
     try {
         Book book = session.get(Book.class, bookId);
         if (book == null) {
-            throw new IllegalArgumentException("Không tìm thấy sách");
+            throw new IllegalArgumentException("Book not found");
         }
 
-        book.rename("Tên mới");
+        book.rename("New name");
         tx.commit();
     } catch (RuntimeException | Error failure) {
         if (tx.isActive()) {
@@ -877,57 +877,57 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Không thêm `session.clear()` trong `catch` với kỳ vọng thay rollback. Với Spring/JTA, rollback và đóng session thường do transaction manager/framework thực hiện; code nghiệp vụ cần phát exception phù hợp để framework xử lý.
+Do not put `session.clear()` inside `catch` expecting it to replace rollback. With Spring/JTA, rollback and session closing are normally handled by the transaction manager/framework; business code should throw appropriate exceptions for the framework to handle.
 
-## 17. close(): chấm dứt quản lý bằng cách kết thúc vòng đời session
+## 17. close(): Ending Management by Ending the Session Lifecycle
 
-`detach()` bỏ một entity; `clear()` bỏ tất cả các entity khỏi PC; `close()` kết thúc khả năng sử dụng session/entity manager theo lifecycle của nó.
+`detach()` drops one entity; `clear()` drops all entities from the PC; `close()` ends the usability of the session/entity manager per its lifecycle.
 
-Ví dụ Java SE tự quản lý Hibernate Session:
+Java SE example managing a Hibernate Session manually:
 
 ```java
 Book detached;
 
 try (Session session = sessionFactory.openSession()) {
     detached = session.get(Book.class, 42L);
-    // Dữ liệu cơ bản đã load.
+    // Basic data has been loaded.
 }
 
-// Session đã đóng. detached không còn managed bởi Session cũ.
+// Session closed. detached is no longer managed by the old Session.
 String title = detached.getTitle();
 ```
 
-Chỉ đọc những field đã khởi tạo một cách độc lập được. Nếu sau khi session đóng code truy cập association lazy chưa load, có thể phát sinh `LazyInitializationException`.
+Only fields initialized independently can be read. If code accesses an unloaded lazy association after the session closes, `LazyInitializationException` can occur.
 
-### 17.1. EntityManager tự tạo
+### 17.1. Self-Created EntityManager
 
 ```java
 EntityManager em = entityManagerFactory.createEntityManager();
 try {
-    // Thao tác trong transaction được quản lý phù hợp.
+    // Operations within an appropriately managed transaction.
 } finally {
     em.close();
 }
 ```
 
-Ứng dụng tạo EntityManager thì thường chịu trách nhiệm đóng nó. Nếu ứng dụng tự tạo `EntityManagerFactory`, factory có lifecycle dài hơn và cần đóng riêng ở shutdown. Đóng một EntityManager không đồng nghĩa đóng factory/pool.
+An application that creates an `EntityManager` is usually responsible for closing it. If the application creates `EntityManagerFactory` itself, the factory has a longer lifecycle and needs to be closed separately at shutdown. Closing one `EntityManager` does not close the factory or pool.
 
-### 17.2. EntityManager do container hoặc Spring quản lý
+### 17.2. Container- or Spring-Managed EntityManager
 
-Với:
+With:
 
 ```java
 @PersistenceContext
 private EntityManager em;
 ```
 
-trong một service Spring, reference thường là proxy tới EntityManager do framework quản lý. **Không gọi `em.close()` trong business method** để “detach” hoặc “tiết kiệm tài nguyên”. Nó vi phạm ownership/lifecycle của framework và có thể làm hỏng transaction đang chạy.
+in a Spring service, the reference is usually a proxy to a framework-managed EntityManager. **Do not call `em.close()` inside a business method** to "detach" or "save resources". Doing so violates framework ownership/lifecycle and can break the running transaction.
 
-Nếu chỉ cần một read model độc lập, hãy query DTO. Nếu cần giải phóng persistence context khi xử lý batch đặc biệt, việc dùng `clear()` cũng có tác động trên toàn PC đang tham gia transaction, nên chỉ thực hiện tại ranh giới được kiểm soát, không trong helper chung có thể xóa state của các thành phần khác.
+If you only need an independent read model, query a DTO. If you need to free the persistence context during special batch processing, `clear()` still impacts the entire PC participating in the transaction, so perform it only at controlled boundaries, never inside a generic helper that could wipe state belonging to other components.
 
-## 18. Tại sao detach không phải cách thiết kế API response mặc định?
+## 18. Why detach Is Not a Default API Response Design
 
-Một cách dễ mắc lỗi là:
+An error-prone approach:
 
 ```java
 @Transactional(readOnly = true)
@@ -938,9 +938,9 @@ public Book getBook(Long id) {
 }
 ```
 
-Sau khi trả Book, tầng JSON serializer có thể cần `book.getPublisher().getName()` hoặc `book.getReviews()`. Nếu association lazy chưa load, nó không còn session để truy cập. Ngoài ra, trả entity trực tiếp có thể làm lộ field nhạy cảm hoặc coupling API với schema ORM.
+After returning `Book`, the JSON serializer layer may access `book.getPublisher().getName()` or `book.getReviews()`. If lazy associations are unloaded, there is no longer a session to access them. Furthermore, returning entities directly can expose sensitive fields or couple the API to the ORM schema.
 
-Thay bằng read-model:
+Replace with a read model:
 
 ```java
 public record BookDetailsResponse(
@@ -959,33 +959,33 @@ public BookDetailsResponse getBookDetails(Long id) {
             .getResultStream()
             .findFirst()
             .orElseThrow(() ->
-                    new IllegalArgumentException("Không tìm thấy sách"));
+                    new IllegalArgumentException("Book not found"));
 }
 ```
 
-Giả định `BookDetailsResponse` được đặt tại package `com.example.api`; với `select new ...`, package và constructor phải khớp. Projection chứa scalar values, không phải managed entity; không phải gọi `detach()`. API không còn phụ thuộc vào thời điểm session đóng hay proxy chưa khởi tạo của entity.
+Assumes `BookDetailsResponse` resides in package `com.example.api`; with `select new ...`, package and constructor must match. The projection contains scalar values rather than a managed entity; there is no need to call `detach()`. The API no longer depends on when the session closes or on uninitialized entity proxies.
 
-## 19. Khi nào nên dùng detach cụ thể?
+## 19. When Should You Specifically Use detach?
 
-`detach()` hữu ích khi:
+`detach()` is useful when:
 
-- Ứng dụng muốn ngừng dirty checking một **entity cụ thể** nhưng vẫn giữ những managed entities khác trong cùng session.
-- Một workflow chuyên biệt đọc và chuyển một object đã khởi tạo thành snapshot không cần quản lý nữa.
-- Batch processing cần giảm dần số managed instances nhưng vẫn giữ PC hiện tại cho những entity khác.
-- Code đang dùng Hibernate Session/EntityManager dài hơn một unit of work (cần cân nhắc lại thiết kế) và muốn chủ động giải phóng vài entity khỏi identity map.
+- The application wants to stop dirty checking **one specific entity** while keeping other managed entities in the same session.
+- A specialized workflow reads and converts an initialized object into a snapshot that no longer needs management.
+- Batch processing needs to gradually reduce managed instances while keeping the current PC for other entities.
+- Code holds a Hibernate Session/EntityManager longer than a single unit of work (consider revisiting the design) and wants to proactively evict certain entities from the identity map.
 
-Tuy vậy, nếu chỉ cần query dữ liệu đọc cho màn hình hoặc report, projection thường hợp hơn. Nếu muốn ngăn cập nhật entity nhưng vẫn cần lazy loading trong session, read-only hint có thể phù hợp hơn. Nếu cần loại bỏ **toàn bộ** state tracking giữa các chunk, `clear()` rõ ràng và ít thao tác hơn detach từng entity.
+However, if you only need to query read data for a screen or report, projections are usually better. If you want to prevent entity updates while keeping lazy loading inside the session, read-only hints may fit better. If you need to drop **all** state tracking between chunks, `clear()` is clearer and takes less code than detaching entities one by one.
 
-## 20. Khi nào nên dùng clear cụ thể?
+## 20. When Should You Specifically Use clear?
 
-`clear()` thường được dùng khi:
+`clear()` is commonly used when:
 
-- Batch import/update lớn đã `flush()` các thay đổi của chunk và cần giới hạn kích thước PC.
-- Sau bulk DML/native SQL, PC có state stale và application chủ động muốn bỏ toàn bộ managed objects trước khi query lại.
-- Muốn bỏ một đơn vị dữ liệu đọc lớn để tránh giữ snapshot/tracking không cần thiết, trong khi session vẫn open.
-- Một ranh giới xử lý đặc biệt cần bảo đảm lần `find()` tiếp theo không tái sử dụng managed instance cũ của PC.
+- A large batch import/update has called `flush()` on a chunk's changes and needs to bound PC size.
+- After bulk DML/native SQL, the PC holds stale state and the application deliberately wants to drop all managed objects before querying again.
+- You want to discard a large unit of read data to avoid keeping unnecessary snapshots/tracking while keeping the session open.
+- A special processing boundary needs to ensure the next `find()` does not reuse an old managed instance from the PC.
 
-Không nên gọi `clear()` tùy tiện trong một repository method nhỏ được sử dụng bên trong transaction của service khác. Ví dụ:
+Do not call `clear()` casually inside a small repository method used inside another service's transaction. For example:
 
 ```java
 @Transactional
@@ -995,37 +995,37 @@ public void updateOrderAndBook() {
 
     bookRepository.someUtilityCallingClear();
 
-    // order không còn managed: thay đổi status có thể chưa được flush.
+    // order is no longer managed: status change may not have been flushed yet.
 }
 ```
 
-Helper đó có thể vô tình chấm dứt quản lý của **tất cả entity** mà caller đang sử dụng. Quyết định clear phải thuộc tầng nắm toàn bộ transaction/persistence context boundary, không bị giấu như một chi tiết triển khai trong hàm tiện ích.
+That helper can accidentally terminate management for **all entities** the caller is working with. The decision to clear must belong to the layer owning the full transaction/persistence context boundary, not hidden as an implementation detail inside a utility function.
 
-## 21. Một số lỗi phổ biến và cách khắc phục
+## 21. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution Approach |
 |---|---|---|
-| Đổi title sau detach nhưng DB không đổi | Entity detached không còn dirty checking | Tải managed entity rồi sửa, hoặc merge đúng |
-| Sửa rồi clear nhưng mất update | Thay đổi chưa flush đã bị bỏ khỏi PC | Flush trước clear nếu muốn giữ, sau đó commit |
-| Gọi clear để hủy giao dịch | Clear không rollback SQL đã flush | Dùng rollback transaction |
-| Gọi detach rồi vẫn thấy publisher được update | Publisher có thể vẫn managed; không cascade detach | Hiểu phạm vi và `CascadeType.DETACH` |
-| `LazyInitializationException` sau detach | Proxy/collection chưa khởi tạo | Query đúng dữ liệu trước khi rời PC; ưu tiên DTO |
-| Dùng merge nhưng sửa tiếp object cũ | `merge()` trả managed instance khác | Tiếp tục trên object được trả về |
-| Merge request chỉ có title làm null field khác | Detached graph thiếu field nhưng merge sao chép state | Dùng command DTO và update managed entity |
-| `em.contains(entity)` false dù ID hợp lệ | ID không quyết định membership của PC | Hiểu detached vs managed; tải lại trong PC |
-| Query sau clear vẫn nhận dữ liệu cache | Clear không evict second-level cache | Chính sách cache/refresh/transaction isolation |
-| Memory không giảm sau clear | Application vẫn giữ danh sách references lớn | Xử lý theo chunk, bỏ reference ở code khác |
-| Dùng clear trong helper gây mất thay đổi của caller | Clear toàn PC, không chỉ một entity | Kiểm soát boundary ở application service |
-| Gọi `em.remove(detached)` bị lỗi | Remove cần managed entity phù hợp | Load managed instance rồi remove |
-| `persist(detached)` gây lỗi duplicate | Persist dành cho entity mới | Tách logic tạo mới và cập nhật, dùng managed entity |
-| Bị mất update do dữ liệu stale qua nhiều request | Detached state cũ, không kiểm soát version | `@Version`, expectedVersion và xử lý conflict |
-| SQL đã chạy trước clear dù chưa commit | Hibernate flush sớm khi query/generator yêu cầu | Phân biệt flush và commit |
-| Đóng EntityManager trong Spring service | Framework sở hữu resource | Để transaction manager/context đóng |
-| Clear trong batch nhưng DB vẫn giữ lock lâu | Vẫn một transaction lớn | Phân chunk thành nhiều transaction nếu semantics cho phép |
+| Changing title after detach does not update DB | Detached entity no longer has dirty checking | Load managed entity then edit, or merge properly |
+| Modified then called clear and lost update | Unflushed changes dropped from PC | Flush before clear if keeping changes, then commit |
+| Calling clear to cancel transaction | Clear does not roll back flushed SQL | Use transaction rollback |
+| After detach, publisher still gets updated | Publisher may still be managed; no cascade detach | Understand scope and `CascadeType.DETACH` |
+| `LazyInitializationException` after detach | Uninitialized proxy/collection | Query needed data before leaving PC; prefer DTOs |
+| Used merge yet kept modifying old object | `merge()` returns a different managed instance | Continue using the returned object |
+| Merge request with only title nulls out other fields | Detached graph misses fields while merge copies state | Use command DTO and update managed entity |
+| `em.contains(entity)` is false despite valid ID | ID does not dictate PC membership | Understand detached vs. managed; reload in PC |
+| Query after clear still returns cached data | Clear does not evict second-level cache | Cache policy/refresh/transaction isolation |
+| Memory does not drop after clear | Application still holds large reference lists | Process by chunk, drop references elsewhere |
+| Calling clear in helper loses caller's changes | Clears whole PC, not just one entity | Control boundaries in application service |
+| Calling `em.remove(detached)` fails | Remove requires an appropriate managed entity | Load managed instance then remove |
+| `persist(detached)` causes duplicate error | Persist is for new entities | Separate create vs. update logic, use managed entity |
+| Lost update from stale data across requests | Stale detached state, no version check | `@Version`, `expectedVersion`, and conflict handling |
+| SQL ran before clear even without commit | Hibernate flushed early when query/generator required | Distinguish flush from commit |
+| Closing EntityManager in Spring service | Framework owns the resource | Let transaction manager/context close it |
+| Clear in batch yet DB holds locks long | Still a single big transaction | Split chunks into multiple transactions if semantics allow |
 
-## 22. Một luồng ví dụ đầy đủ: đọc, detach, thay đổi và cập nhật lại
+## 22. Complete Example Flow: Read, Detach, Modify, and Update Again
 
-Giả sử cần thực hiện workflow qua hai lần giao tiếp người dùng. Lần đầu đọc sách để hiển thị:
+Suppose a workflow spans two user interactions. First, read the book for display:
 
 ```java
 public record BookEditView(
@@ -1037,16 +1037,16 @@ public record BookEditView(
 public BookEditView loadBookForEditing(Long id) {
     Book book = em.find(Book.class, id);
     if (book == null) {
-        throw new IllegalArgumentException("Không tìm thấy sách");
+        throw new IllegalArgumentException("Book not found");
     }
     return new BookEditView(
             book.getId(), book.getTitle(), book.getVersion());
 }
 ```
 
-API trả DTO đã tách khỏi PC; không cần giữ entity detached trong server giữa các request.
+The API returns a DTO already separated from the PC; there is no need to hold detached entities on the server between requests.
 
-Khi người dùng gửi lệnh đổi tiêu đề:
+When the user submits a rename command:
 
 ```java
 public record UpdateBookTitle(
@@ -1058,29 +1058,29 @@ public record UpdateBookTitle(
 public void updateBookTitle(UpdateBookTitle command) {
     Book managed = em.find(Book.class, command.id());
     if (managed == null) {
-        throw new IllegalArgumentException("Không tìm thấy sách");
+        throw new IllegalArgumentException("Book not found");
     }
 
     if (!Objects.equals(
             managed.getVersion(), command.expectedVersion())) {
         throw new IllegalStateException(
-                "Sách đã được cập nhật; cần tải lại");
+                "Book was updated; please reload");
     }
 
-    // Kiểm tra quyền cập nhật và invariant nghiệp vụ.
+    // Check update permissions and business invariants.
     managed.rename(command.title());
-    // Hibernate flush/commit và @Version bảo vệ thêm
-    // khỏi xung đột phát sinh sau khi đọc version.
+    // Hibernate flush/commit and @Version further protect
+    // against conflicts arising after reading the version.
 }
 ```
 
-Đoạn code giả định import `java.util.Objects` và `@Transactional` của Spring. Kiểm tra expectedVersion ở Java mang lại phản hồi sớm khi client stale, còn optimistic locking của ORM/database bảo vệ race xảy ra giữa lúc check và commit. Đây là cách xử lý cập nhật qua nhiều request rõ ràng hơn việc giữ một detached entity dài hạn rồi merge toàn bộ state.
+This snippet assumes `java.util.Objects` and Spring `@Transactional` imports. Checking `expectedVersion` in Java gives early feedback when a client is stale, while ORM/database optimistic locking guards against races between the check and commit. This is a cleaner way to handle cross-request updates than holding a long-lived detached entity and merging its entire state.
 
-Nếu hệ thống thực sự cần xử lý detached entity đã được serialize giữa hai transaction, cần kiểm tra tính toàn vẹn của dữ liệu, authorizations, ID, version và những field được phép thay đổi trước khi merge. Chỉ vì object có ID và `@Entity` không có nghĩa dữ liệu client gửi đáng tin cậy.
+If the system genuinely must process a detached entity serialized across two transactions, validate data integrity, authorization, ID, version, and modifiable fields before merging. Merely having an ID and `@Entity` does not make client-supplied data trustworthy.
 
-## 23. Mẫu batch an toàn với nhiều transaction riêng
+## 23. Safe Batch Pattern with Separate Transactions
 
-Một cách khác để giới hạn cả PC và transaction là xử lý từng chunk trong session riêng. Điều này phù hợp nếu nghiệp vụ **chấp nhận kết quả thành công một phần** và có cơ chế retry.
+Another way to bound both the PC and transactions is processing each chunk in its own session. This suits cases where business logic **accepts partial success** and has a retry mechanism.
 
 ```java
 public void importInChunks(
@@ -1088,7 +1088,7 @@ public void importInChunks(
         List<BookDraft> drafts,
         int chunkSize) {
     if (chunkSize <= 0) {
-        throw new IllegalArgumentException("chunkSize phải dương");
+        throw new IllegalArgumentException("chunkSize must be positive");
     }
 
     for (int from = 0; from < drafts.size(); from += chunkSize) {
@@ -1118,76 +1118,76 @@ public void importInChunks(
 }
 ```
 
-Mỗi chunk có PC và transaction riêng; đóng Session kết thúc vòng đời managed objects của chunk mà không cần gọi `clear()` thủ công. Bù lại, nếu chunk thứ 10 lỗi thì chín chunk trước đã commit. Cần lưu checkpoint, deduplication key, audit và kế hoạch retry. Chọn giữa một transaction lớn dùng flush/clear và nhiều transaction nhỏ theo tính nguyên tử mà domain yêu cầu, không chỉ theo tốc độ.
+Each chunk gets its own PC and transaction; closing the Session ends the lifecycle of that chunk's managed objects without needing manual `clear()`. On the other hand, if chunk 10 fails, the first nine chunks have already committed. You must keep checkpoints, deduplication keys, auditing, and a retry plan. Choose between one large transaction using flush/clear and multiple small transactions based on the atomicity required by the domain, not speed alone.
 
-## 24. Những câu hỏi tự kiểm tra khi sử dụng detach/clear
+## 24. Self-Check Questions When Using detach/clear
 
-**Câu hỏi 1:** Đã tải `Book`, gọi `em.detach(book)` rồi sửa `book.title` trong cùng transaction. Hibernate có tự update không?
+**Question 1:** Loaded `Book`, called `em.detach(book)`, then modified `book.title` in the same transaction. Will Hibernate auto-update it?
 
-**Trả lời:** Không thông qua dirty checking của PC cũ; Book đã detached. Nếu muốn lưu thay đổi, cần managed entity và thao tác phù hợp. Phải phân biệt với các SQL đã thực thi **trước thời điểm detach**.
+**Answer:** Not through dirty checking of the old PC; `Book` is detached. To save changes, you need a managed entity and an appropriate operation. Distinguish this from SQL already executed **prior to the detach point**.
 
-**Câu hỏi 2:** Gọi `em.clear()` khi `Order`, `Book` và `Publisher` đều managed. Entity nào còn managed?
+**Question 2:** Called `em.clear()` while `Order`, `Book`, and `Publisher` are all managed. Which entities remain managed?
 
-**Trả lời:** Không entity nào trong số đó còn managed trong PC vừa bị clear. Các Java references vẫn có thể tồn tại, nhưng mọi object cũ đã rời PC.
+**Answer:** None of them remain managed in the cleared PC. Java references may still exist, yet all old objects have left the PC.
 
-**Câu hỏi 3:** Gọi `em.flush(); em.clear(); tx.rollback();`. Các SQL UPDATE đã flush có được commit không?
+**Question 3:** Called `em.flush(); em.clear(); tx.rollback();`. Are the flushed SQL UPDATEs committed?
 
-**Trả lời:** Không. Flush thực thi SQL trong transaction, rollback hoàn tác chúng. Clear không quyết định commit hay rollback.
+**Answer:** No. Flush executes SQL inside the transaction; rollback undoes them. Clear determines neither commit nor rollback.
 
-**Câu hỏi 4:** Detach một `Order` có đồng thời detach mọi `OrderLine` không?
+**Question 4:** Does detaching an `Order` simultaneously detach every `OrderLine`?
 
-**Trả lời:** Không nhất thiết. Phải xét cascade DETACH và tình trạng quản lý của các target entity. Với `clear()`, tất cả managed entities trong PC đều rời quản lý.
+**Answer:** Not necessarily. You must check cascade DETACH and the management state of target entities. With `clear()`, all managed entities in the PC leave management.
 
-**Câu hỏi 5:** Sau `em.clear()`, câu `em.find(Book.class, id)` tiếp theo chắc chắn query database không?
+**Question 5:** After `em.clear()`, is the next `em.find(Book.class, id)` guaranteed to query the database?
 
-**Trả lời:** Không chắc chắn. PC không còn entry cũ, nhưng Hibernate có thể dùng second-level cache nếu bật; database transaction isolation cũng quyết định độ mới của dữ liệu.
+**Answer:** Not guaranteed. The PC no longer holds the old entry, but Hibernate can use the second-level cache if enabled; database transaction isolation also governs data freshness.
 
-**Câu hỏi 6:** Với một API chỉ cần `id` và `title`, nên tải Book rồi detach hay dùng DTO?
+**Question 6:** For an API needing only `id` and `title`, should you load `Book` then detach it, or use a DTO?
 
-**Trả lời:** Thường dùng DTO/constructor projection. Không cần tạo managed entity chỉ để lập tức đưa nó ra khỏi PC, và tránh cả rủi ro lazy association.
+**Answer:** Usually use a DTO/constructor projection. There is no need to create a managed entity just to immediately evict it from the PC, and it avoids lazy association risks.
 
-**Câu hỏi 7:** Sau khi `Book managed = em.merge(detached)`, sửa tiếp trên detached có được flush không?
+**Question 7:** After `Book managed = em.merge(detached)`, will further edits on `detached` be flushed?
 
-**Trả lời:** Không. Object detached ban đầu vẫn detached; thay đổi phải thực hiện trên managed instance hoặc trong một transaction được thiết kế rõ ràng.
+**Answer:** No. The original detached object stays detached; edits must be made on the managed instance or within an explicitly designed transaction.
 
-## 25. Sơ đồ quyết định ngắn gọn
+## 25. Concise Decision Diagram
 
 ```text
-                 Đang xử lý một entity/collection trong Hibernate
+                 Working with an entity/collection in Hibernate
                                     │
-                   Có cần tiếp tục theo dõi thay đổi không?
+                   Do we need to keep tracking changes?
                            ┌────────┴────────┐
-                          CÓ                KHÔNG
-                           │                  │
-                           ▼                  ▼
-                   Giữ entity managed   Có muốn bỏ quản lý
-                   trong PC             đúng một entity?
+                          YES               NO
+                           │                 │
+                           ▼                 ▼
+                   Keep entity managed   Want to unmanage
+                   in the PC             just one entity?
                                              │
                                      ┌───────┴───────┐
-                                    CÓ              KHÔNG
-                                     │                │
-                                     ▼                ▼
-                            detach()/evict()     Muốn bỏ toàn PC?
-                                                      │
-                                              ┌───────┴───────┐
-                                             CÓ              KHÔNG
-                                              │                │
-                                              ▼                ▼
-                                            clear()        DTO/read-only
-                                              │            hoặc giữ PC
-                                              ▼
-                       Có thay đổi chưa flush cần lưu không?
+                                    YES             NO
+                                     │               │
+                                     ▼               ▼
+                            detach()/evict()     Want to drop whole PC?
+                                                     │
+                                             ┌───────┴───────┐
+                                            YES             NO
+                                             │               │
+                                             ▼               ▼
+                                           clear()       DTO/read-only
+                                             │           or keep PC
+                                             ▼
+                       Are there unflushed changes to save?
                                 │
-                             CÓ │
+                            YES │
                                 ▼
-                     Flush trước khi clear/detach
-                     rồi commit theo transaction
+                     Flush before clear/detach
+                     then commit per transaction
 
-Sau detached:
-  ├── cần đọc field đã load → đọc Java object như snapshot
-  ├── cần lazy field chưa load → query/lấy dữ liệu khi còn PC
-  ├── cần ghi theo command → tải managed entity và áp dụng thay đổi
-  └── cần hợp nhất detached state → merge(), dùng instance trả về
+After detached:
+  ├── need loaded fields → read Java object as snapshot
+  ├── need unloaded lazy fields → query/fetch data while PC is open
+  ├── need command-driven writes → load managed entity and apply changes
+  └── need to merge detached state → merge(), use returned instance
 ```
 
-**Kết luận:** `detach()` chấm dứt quản lý đối với một entity, `clear()` chấm dứt quản lý với toàn bộ entity trong persistence context, và `close()` kết thúc vòng đời của Session/EntityManager do ứng dụng sở hữu. Các thao tác ấy không tương đương `flush()`, `commit()`, `rollback()` hay `remove()`. Khi hiểu rõ ranh giới giữa **Java object còn tồn tại** và **Hibernate còn theo dõi object**, bạn sẽ tránh mất thay đổi chưa flush, xử lý đúng detached graph/lazy loading, kiểm soát xung đột qua `@Version` và giới hạn bộ nhớ khi xử lý dữ liệu lớn.
+**Conclusion:** `detach()` ends management for a single entity, `clear()` ends management for all entities in the persistence context, and `close()` ends the lifecycle of an application-owned Session/EntityManager. Those operations are not equivalent to `flush()`, `commit()`, `rollback()`, or `remove()`. By clearly understanding the boundary between **a Java object still existing** and **Hibernate still tracking the object**, you will avoid losing unflushed changes, properly handle detached graphs/lazy loading, control conflicts with `@Version`, and cap memory when processing large datasets.

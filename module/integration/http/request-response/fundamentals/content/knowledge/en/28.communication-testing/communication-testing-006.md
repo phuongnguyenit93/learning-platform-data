@@ -1,21 +1,21 @@
-# Kiểm thử lưu đệm, Vary và yêu cầu có điều kiện
+# Testing Caching, Vary, and Conditional Requests
 
-Khi client gọi `GET /articles/42`, dữ liệu không nhất thiết đến trực tiếp từ origin server. Browser, proxy hoặc CDN có thể trả biểu diễn đã lưu, gửi một yêu cầu xác thực lại bằng `If-None-Match`, hoặc chọn bản lưu khác tùy `Accept-Language` và `Accept-Encoding`. Chỉ kiểm tra rằng cuối cùng nhận `200 OK` và JSON đúng là chưa đủ: hệ thống vẫn có thể trả nội dung đã quá hạn, nhầm ngôn ngữ, lộ dữ liệu giữa người dùng hoặc làm mất cập nhật đồng thời.
+When a client calls `GET /articles/42`, the data does not necessarily come directly from the origin server. A browser, proxy, or CDN might return a stored representation, send a revalidation request using `If-None-Match`, or select a different stored copy depending on `Accept-Language` and `Accept-Encoding`. Simply verifying that the final result is `200 OK` with valid JSON is not enough: the system could still serve stale content, the wrong language, leak data across users, or cause lost concurrent updates.
 
-Bài này thuộc chương **Kiểm thử giao tiếp**, trong module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Mục tiêu của module là hiểu đầy đủ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành đọc thông điệp, phân tích cache, redirect, content negotiation và lỗi truyền tải để client–server giao tiếp đúng ngữ nghĩa. Trọng tâm ở đây là **HTTP caching**, **`Vary`**, **validator** và **conditional request**.
+This lesson belongs to the **Communication Testing** chapter in the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module's goal is to understand the complete HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections; and to practice reading messages, analyzing caching, redirects, content negotiation, and transport errors so that client–server communication is semantically accurate. Here, the focus is on **HTTP caching**, **`Vary`**, **validators**, and **conditional requests**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt cache hit, cache miss, fresh, stale và revalidation bằng dấu vết request thực nhận ở origin.
-2. Phân tích `Cache-Control`, `Date`, `Age`, `Expires`; phân biệt `no-cache` với `no-store`, `private` với `public`, `max-age` với `s-maxage`.
-3. Kiểm thử chọn biến thể bằng `Vary: Accept-Language`, `Vary: Accept-Encoding`, `Vary: Accept` và `Vary: *`.
-4. Dùng `ETag`, `Last-Modified` và các điều kiện `If-None-Match`, `If-Modified-Since`, `If-Match`, `If-Unmodified-Since` đúng mục đích.
-5. Phân biệt `200 OK`, `304 Not Modified`, `412 Precondition Failed` và `428 Precondition Required`.
-6. Viết test có khả năng lặp lại bằng fixture, clock có thể điều khiển, `curl` và Java `HttpClient`/JUnit 5.
+1. Distinguish cache hit, cache miss, fresh, stale, and revalidation using actual request traces received at the origin.
+2. Analyze `Cache-Control`, `Date`, `Age`, and `Expires`; distinguish `no-cache` from `no-store`, `private` from `public`, and `max-age` from `s-maxage`.
+3. Test variant selection using `Vary: Accept-Language`, `Vary: Accept-Encoding`, `Vary: Accept`, and `Vary: *`.
+4. Use `ETag`, `Last-Modified`, and conditions `If-None-Match`, `If-Modified-Since`, `If-Match`, and `If-Unmodified-Since` for their intended purposes.
+5. Distinguish `200 OK`, `304 Not Modified`, `412 Precondition Failed`, and `428 Precondition Required`.
+6. Write repeatable tests using fixtures, controllable clocks, `curl`, and Java `HttpClient`/JUnit 5.
 
-## 2. Cache nằm ở đâu trong hành trình request–response?
+## 2. Where Does Caching Sit in the Request–Response Journey?
 
 ~~~mermaid
 sequenceDiagram
@@ -23,67 +23,67 @@ sequenceDiagram
     participant K as HTTP Cache
     participant O as Origin
     C->>K: GET /articles/42
-    Note over K: Chưa có bản lưu (miss)
+    Note over K: No stored copy yet (miss)
     K->>O: GET /articles/42
     O-->>K: 200 + JSON + ETag + Cache-Control
     K-->>C: 200 + JSON
     C->>K: GET /articles/42
-    Note over K: Bản lưu còn fresh
-    K-->>C: 200 + JSON (không gọi origin)
-    Note over K: Sau khi bản lưu stale
+    Note over K: Stored copy is still fresh
+    K-->>C: 200 + JSON (origin not called)
+    Note over K: After stored copy becomes stale
     C->>K: GET /articles/42
     K->>O: GET + If-None-Match
-    O-->>K: 304 Not Modified (không body)
-    Note over K: Giữ body cũ, cập nhật metadata
-    K-->>C: 200 + JSON đã lưu
+    O-->>K: 304 Not Modified (no body)
+    Note over K: Keep old body, update metadata
+    K-->>C: 200 + stored JSON
 ~~~
 
-Sơ đồ mô tả một proxy/cache trung gian được cấu hình tái xác thực và không sử dụng ngoại lệ cho phép trả dữ liệu stale. Nếu **client tự gửi conditional GET trực tiếp** đến origin, nó có thể nhận 304. Nếu **cache trung gian** gửi điều kiện trong khi client chỉ gửi GET thông thường, cache có thể nhận 304 từ origin nhưng trả 200 kèm body đã lưu cho client.
+The diagram depicts an intermediary proxy/cache configured to revalidate and not using exceptions that allow serving stale data. If a **client sends a conditional GET directly** to the origin, it can receive 304. If an **intermediary cache** sends the condition while the client sends only a regular GET, the cache may receive 304 from the origin yet return 200 with the stored body to the client.
 
-| Khái niệm | Ý nghĩa | Dấu hiệu cần đo |
+| Concept | Meaning | Signal to measure |
 | --- | --- | --- |
-| **Cache miss** | Cache không tìm được response đã lưu phù hợp | Origin thường nhận request mới |
-| **Cache hit** | Cache dùng response đã lưu | Có thể không phát sinh request đến origin |
-| **Fresh** | Bản lưu còn trong freshness lifetime | Có thể phục vụ mà không revalidate |
-| **Stale** | Freshness lifetime đã hết | Phải tuân thủ quy tắc dùng stale hoặc revalidate |
-| **Revalidation** | Cache kiểm tra lại bản lưu với origin | Có conditional request, thường với ETag hoặc Last-Modified |
-| **Cache key** | Thông tin chọn bản lưu | Method, target URI và các request field theo `Vary` |
-| **Validator** | Thông tin so sánh phiên bản | `ETag` hoặc `Last-Modified` |
+| **Cache miss** | Cache finds no suitable stored response | Origin typically receives a new request |
+| **Cache hit** | Cache serves a stored response | May avoid sending a request to the origin |
+| **Fresh** | Stored copy is within its freshness lifetime | Can be served without revalidation |
+| **Stale** | Freshness lifetime has expired | Must obey stale-serving rules or revalidate |
+| **Revalidation** | Cache verifies stored copy with the origin | Conditional request, usually with ETag or Last-Modified |
+| **Cache key** | Information used to select stored copy | Method, target URI, and request fields specified by `Vary` |
+| **Validator** | Version comparison metadata | `ETag` or `Last-Modified` |
 
-**Không kết luận có cache hit chỉ vì client nhận 200.** Có thể origin vừa trả 200 mới. Hãy thu thập **origin request count**, log proxy/CDN hoặc capture mạng để xác minh. Các header không chuẩn như `X-Cache` có thể hỗ trợ chẩn đoán nếu hạ tầng phát ra, nhưng không phải mọi cache đều có.
+**Do not conclude a cache hit just because the client received 200.** The origin may have just returned a fresh 200. Collect **origin request counts**, proxy/CDN logs, or network captures to verify. Non-standard headers like `X-Cache` can aid diagnostics if emitted by the infrastructure, though not every cache emits them.
 
-## 3. Quy tắc lưu response và freshness
+## 3. Rules for Storing Responses and Freshness
 
-### 3.1. Private cache và shared cache
+### 3.1. Private Caches and Shared Caches
 
-- **Private cache** dành cho một người dùng hoặc ngữ cảnh client cụ thể, ví dụ browser cache.
-- **Shared cache** có thể phục vụ nhiều người dùng, như reverse proxy hoặc CDN. Nó phải tuân thủ chỉ thị `private`, các quy tắc với `Authorization` và các điều kiện lưu trữ của HTTP.
-- **Application cache** hoặc Service Worker có thể triển khai thêm logic riêng; không đánh đồng cách chúng lưu dữ liệu với việc mọi HTTP cache đều hành xử như nhau.
+- **Private caches** serve a single user or specific client context, such as a browser cache.
+- **Shared caches** can serve multiple users, such as reverse proxies or CDNs. They must respect the `private` directive, rules governing `Authorization`, and HTTP storage conditions.
+- **Application caches** or Service Workers may implement additional custom logic; do not equate how they store data with how all HTTP caches behave.
 
-GET/HEAD là các method thường được cache. Những method khác chỉ được cache khi thỏa các điều kiện đặc biệt; không giả định POST được lưu như GET. Ngay cả với GET 200, response chỉ được lưu/tái sử dụng nếu thỏa điều kiện cache tương ứng. Ngược lại, một số response đủ điều kiện có thể được cache với **heuristic freshness** ngay khi thiếu `max-age`, vì vậy “không có Cache-Control” chưa đủ để kết luận “không cache”.
+GET/HEAD are the methods most commonly cached. Other methods are cached only under special conditions; do not assume POST is cached like GET. Even for GET 200, a response is stored/reused only if corresponding cache conditions are met. Conversely, some eligible responses may be cached with **heuristic freshness** even when `max-age` is absent, so "no Cache-Control" is not enough to conclude "not cached".
 
-### 3.2. Các chỉ thị quan trọng
+### 3.2. Key Directives
 
-| Chỉ thị trong response | Ý nghĩa | Test nên kiểm tra |
+| Response directive | Meaning | What tests should verify |
 | --- | --- | --- |
-| `public` | Cho phép shared cache lưu khi các điều kiện khác được đáp ứng | Có thể dùng qua shared cache theo hợp đồng |
-| `private` | Response dành cho private cache; shared cache không được lưu toàn bộ response | Không phục vụ bản riêng giữa người dùng |
-| `no-store` | Cache không được lưu response này | Request sau không dùng bản lưu vừa bị cấm |
-| `no-cache` | **Được phép lưu**, nhưng cần revalidate trước khi dùng lại | Request thứ hai có tái xác thực |
-| `max-age=60` | Freshness lifetime 60 giây theo phép tính tuổi HTTP | Hit khi fresh; stale tại ngưỡng |
-| `s-maxage=120` | Chỉ thị freshness cho shared cache, ưu tiên hơn `max-age` và `Expires` tại shared cache | Private/shared cache có hành vi tương ứng |
-| `must-revalidate` | Khi đã stale, không được tùy tiện dùng lại nếu chưa revalidate thành công | Khi mất origin, không trả stale trái phép |
-| `immutable` | Khi còn fresh, có thể tránh việc revalidate không cần thiết theo cơ chế hỗ trợ | Không gọi origin thừa khi reload thông thường |
-| `stale-while-revalidate=30` | Cho phép phục vụ stale trong cửa sổ thích hợp khi tái xác thực | Stale có thời hạn, sau đó cập nhật |
-| `stale-if-error=60` | Cho phép phục vụ stale trong phạm vi chính sách khi xảy ra lỗi | Không dùng stale quá thời hạn cho phép |
+| `public` | Allows shared caches to store when other conditions are met | Usable via shared cache per contract |
+| `private` | Response intended for private cache; shared cache must not store whole response | Never served across users |
+| `no-store` | Caches must not store this response | Subsequent requests do not reuse forbidden entry |
+| `no-cache` | **May be stored**, but must revalidate before reuse | Second request triggers revalidation |
+| `max-age=60` | 60-second freshness lifetime per HTTP age calculation | Hit while fresh; stale at threshold |
+| `s-maxage=120` | Freshness directive for shared caches, taking precedence over `max-age` and `Expires` at shared caches | Private/shared caches behave accordingly |
+| `must-revalidate` | Once stale, must not be reused without successful revalidation | When origin is down, never serve stale illegally |
+| `immutable` | While fresh, can avoid unnecessary revalidation where supported | No redundant origin calls on ordinary reloads |
+| `stale-while-revalidate=30` | Permits serving stale within an appropriate window while revalidating | Bounded stale serving, followed by update |
+| `stale-if-error=60` | Permits serving stale within policy limits when an error occurs | Do not serve stale beyond allowed duration |
 
-Điểm dễ nhầm:
+Common point of confusion:
 
-**`no-cache` không có nghĩa “không lưu”.** Response được lưu nhưng phải được xác thực lại trước khi tái sử dụng. **`no-store`** mới là chỉ thị cấm lưu response. **`max-age=0`** làm response trở nên stale ngay về mặt freshness, nhưng response vẫn có thể được lưu để revalidate; nó không đồng nghĩa với `no-store`.
+**`no-cache` does not mean "do not store".** The response may be stored, but it must be revalidated before reuse. **`no-store`** is the directive that forbids storing the response. **`max-age=0`** makes the response immediately stale with respect to freshness, yet it can still be stored for revalidation; it is not synonymous with `no-store`.
 
-Phía request cũng có `Cache-Control`. Chẳng hạn, `Cache-Control: no-cache` yêu cầu cache xác thực lại trước khi trả response đã lưu. `Cache-Control: no-store` trên request nói về việc không lưu request và response của lần trao đổi này, **không xóa các entry đã lưu từ trước**. Test cần có cách làm sạch cache hoặc đổi cache key thật sự, thay vì mặc định gửi một header là đã reset cache.
+Requests can also carry `Cache-Control`. For example, `Cache-Control: no-cache` asks caches to revalidate before returning a stored response. `Cache-Control: no-store` on a request governs not storing the request and response of that exchange; **it does not delete previously stored entries**. Tests need an actual way to purge caches or vary cache keys, rather than assuming sending a header resets the cache.
 
-### 3.3. Age, Date và Expires
+### 3.3. Age, Date, and Expires
 
 ~~~http
 HTTP/1.1 200 OK
@@ -95,7 +95,7 @@ Content-Type: application/json
 {"id":42,"title":"HTTP cache"}
 ~~~
 
-Nếu cache vừa nhận response và chưa mất nhiều thời gian truyền/lưu, response có thể còn fresh khoảng hai phút. Nhưng công thức **current age** của HTTP cache xét thông tin `Date`, `Age`, độ trễ truyền và thời gian cư trú trong cache. Không dùng duy nhất hiệu `now - Date` để quyết định chuẩn xác mọi response có fresh không.
+If a cache just received the response and transit/storage time was small, the response can remain fresh for roughly two minutes. However, the HTTP cache **current age** formula accounts for `Date`, `Age`, transmission delay, and cache residence time. Do not rely solely on `now - Date` to decide precisely whether every response is fresh.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -107,13 +107,13 @@ Content-Type: application/json
 {"id":42,"title":"HTTP cache"}
 ~~~
 
-`Age: 45` cho biết ước lượng tuổi response theo giây do cache báo, không phải thời gian server xử lý hay số lần cache hit. `Expires` là thời điểm hết hạn tuyệt đối, nhưng `max-age`/`s-maxage` thích hợp có độ ưu tiên cao hơn trong tính freshness. Thử ranh giới này bằng **clock giả hoặc kiểm soát thời gian của cache**, tránh các bài test chờ bằng `sleep(61)` vì chậm và dễ lỗi ngẫu nhiên.
+`Age: 45` indicates the cache's estimated age of the response in seconds, not server processing time or cache hit count. `Expires` is an absolute expiration timestamp, though appropriate `max-age`/`s-maxage` directives take precedence in freshness calculations. Test these boundaries with **fake clocks or controllable cache time**, avoiding tests that `sleep(61)` because they are slow and flaky.
 
-## 4. Vary: cùng URL, nhiều representation
+## 4. Vary: Same URL, Multiple Representations
 
-### 4.1. Ví dụ với ngôn ngữ
+### 4.1. Language Example
 
-Hai request cùng URI nhưng khác header lựa chọn:
+Two requests to the same URI with different selection headers:
 
 ~~~http
 GET /articles/42 HTTP/1.1
@@ -132,7 +132,7 @@ ETag: "article-v1-vi"
 {"id":42,"title":"Giới thiệu HTTP"}
 ~~~
 
-Request với `Accept-Language: en` có thể nhận:
+A request with `Accept-Language: en` may receive:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -145,46 +145,46 @@ ETag: "article-v1-en"
 {"id":42,"title":"Introduction to HTTP"}
 ~~~
 
-`Vary: Accept-Language` yêu cầu cache cân nhắc header `Accept-Language` của request khi chọn response đã lưu. Cache key thường được mô hình hóa theo method và target URI cùng thông tin chọn biến thể theo `Vary`:
+`Vary: Accept-Language` instructs the cache to consider the request's `Accept-Language` header when selecting a stored response. Cache keys are typically modeled by method and target URI alongside the variant-selecting fields listed in `Vary`:
 
 ~~~text
-GET /articles/42 + Accept-Language: vi -> bản tiếng Việt
-GET /articles/42 + Accept-Language: en -> bản tiếng Anh
+GET /articles/42 + Accept-Language: vi -> Vietnamese version
+GET /articles/42 + Accept-Language: en -> English version
 ~~~
 
-Cache chuẩn có thể chuẩn hóa một số giá trị request field trong phép matching theo quy tắc cho phép. Vì vậy, test nên khẳng định **representation đúng và origin hit hợp lý**, thay vì cứng nhắc so raw string của header.
+Compliant caches may normalize certain request field values during matching where permitted. Therefore, tests should assert **the correct representation and reasonable origin hit counts**, rather than rigidly comparing raw header strings.
 
-### 4.2. Các biến thể cần quan tâm
+### 4.2. Variants to Watch
 
-| Request field quyết định response | Hai dạng ví dụ | `Vary` thường dùng | Rủi ro nếu sai |
+| Request field determining response | Two example forms | Typical `Vary` | Risk if wrong |
 | --- | --- | --- | --- |
-| `Accept-Language` | `vi` / `en` | `Vary: Accept-Language` | Trả sai ngôn ngữ |
-| `Accept-Encoding` | `gzip` / `identity` | `Vary: Accept-Encoding` | Trả byte nén cho client không hỗ trợ |
-| `Accept` | `application/json` / `text/html` | `Vary: Accept` | Trả sai media type |
-| Kết hợp nhiều field | `Accept` và `Accept-Language` | `Vary: Accept, Accept-Language` | Lẫn chéo nhiều biến thể |
+| `Accept-Language` | `vi` / `en` | `Vary: Accept-Language` | Returning wrong language |
+| `Accept-Encoding` | `gzip` / `identity` | `Vary: Accept-Encoding` | Serving compressed bytes to an unsupported client |
+| `Accept` | `application/json` / `text/html` | `Vary: Accept` | Returning wrong media type |
+| Multiple fields combined | `Accept` and `Accept-Language` | `Vary: Accept, Accept-Language` | Mixing multiple variants |
 
-`Content-Encoding: gzip` là **content coding**, không phải charset. HTTP client có thể tự giải nén response trước khi trả body cho ứng dụng; khi test gzip/identity, kiểm tra cả `Content-Encoding` và byte ở đúng tầng giao thức.
+`Content-Encoding: gzip` is a **content coding**, not a charset. HTTP clients may automatically decompress responses before passing the body to the application; when testing gzip/identity, inspect both `Content-Encoding` and bytes at the proper protocol layer.
 
-`Vary: *` cho biết cache không thể dùng phép so khớp các request field để xác nhận bản lưu phù hợp với một request mới. Response có `Vary: *` không thể dùng để thỏa mãn request kế tiếp bằng cơ chế matching thông thường. Nhưng `Vary` **không phải lớp bảo vệ dữ liệu nhạy cảm duy nhất**: cần kiểm tra `private`, `no-store`, xác thực và chính sách lưu tại shared cache.
+`Vary: *` informs caches that matching request fields cannot confirm a stored response fits a new request. A response with `Vary: *` cannot satisfy subsequent requests via ordinary cache matching. However, `Vary` **is not the sole protection for sensitive data**: also verify `private`, `no-store`, authentication, and shared cache storage policies.
 
-### 4.3. Ca kiểm thử Vary
+### 4.3. Vary Test Cases
 
-1. Cache lưu bản `vi`. Client gọi `en`: phải nhận body và `Content-Language` tiếng Anh, không tái dùng bản vi.
-2. Client gọi `vi` lần hai khi bản vi còn fresh: cache có thể dùng bản vi, không tạo thêm origin hit.
-3. Cache lưu gzip. Client chỉ nhận identity: không trả body gzip sai khai báo hoặc không thể giải mã.
-4. Server thực sự đổi body theo `Accept` nhưng quên `Vary: Accept`: test phải phát hiện thiếu header và hành vi cache không đúng.
-5. Response có `Vary: *`: request sau không được dùng bản lưu đó như cache hit thông thường.
-6. Response riêng cho hai user: dùng principal khác nhau để xác minh không rò body, dù `Vary` đã có.
+1. Cache stores the `vi` copy. Client requests `en`: must receive English body and `Content-Language`, not reuse the `vi` copy.
+2. Client requests `vi` a second time while `vi` is fresh: cache may serve the stored `vi` copy without an extra origin hit.
+3. Cache stores gzip. Client only accepts identity: must not return misdeclared gzip bytes or un-decodable data.
+4. Server actually changes body based on `Accept` yet forgets `Vary: Accept`: tests must detect the missing header and broken cache behavior.
+5. Response has `Vary: *`: subsequent requests must not treat that stored entry as an ordinary cache hit.
+6. Per-user responses for two users: use distinct principals to verify no body leakage, even if `Vary` is present.
 
-## 5. ETag mạnh/yếu và Last-Modified
+## 5. Strong/Weak ETags and Last-Modified
 
-Validator giúp client/cache hỏi origin xem representation đang có còn tương ứng với bản hiện tại hay không.
+Validators allow clients/caches to ask the origin whether a held representation still matches the current version.
 
-| Validator | Ví dụ | Ý nghĩa thực dụng | Điều cần kiểm thử |
+| Validator | Example | Practical meaning | What to test |
 | --- | --- | --- | --- |
-| **Strong ETag** | `ETag: "article-v3"` | Phiên bản theo quy tắc so sánh mạnh | Thay khi biểu diễn thay đổi theo yêu cầu strong validator |
-| **Weak ETag** | `ETag: W/"article-v3"` | Hai representation có thể tương đương ở mức ngữ nghĩa dù bytes khác | Phân biệt weak và strong comparison |
-| **Last-Modified** | `Last-Modified: Sun, 29 Nov 2026 10:00:00 GMT` | Mốc resource sửa lần cuối | Độ phân giải thường đến giây; hai thay đổi gần nhau |
+| **Strong ETag** | `ETag: "article-v3"` | Version under strong comparison rules | Changes whenever the representation changes per strong validator requirements |
+| **Weak ETag** | `ETag: W/"article-v3"` | Two representations may be semantically equivalent even if bytes differ | Distinguish weak vs strong comparison |
+| **Last-Modified** | `Last-Modified: Sun, 29 Nov 2026 10:00:00 GMT` | Timestamp when resource was last modified | Resolution is typically one second; two rapid changes |
 
 ~~~http
 HTTP/1.1 200 OK
@@ -196,18 +196,18 @@ Last-Modified: Sun, 29 Nov 2026 10:00:00 GMT
 {"id":42,"title":"Bản mới"}
 ~~~
 
-**ETag là validator của selected representation.** Nếu cùng resource có biến thể theo ngôn ngữ, encoding hoặc media type, cần phối hợp validator với `Vary` đúng cách. Không tự coi mọi representation của cùng resource ID có cùng ETag mạnh.
+**ETag is a validator for the selected representation.** If the same resource has variants by language, encoding, or media type, coordinate validators with `Vary` properly. Do not assume every representation of the same resource ID shares the same strong ETag.
 
-- `If-None-Match` sử dụng **weak comparison**. Một strong tag và weak tag có cùng opaque tag có thể được coi là match cho điều kiện này.
-- `If-Match` sử dụng **strong comparison**. `W/"v3"` không strong-match với `"v3"`, dù opaque tag giống nhau.
-- ETag là giá trị của giao thức: giữ nguyên dấu nháy kép và tiền tố `W/` khi gửi trong conditional header, không tự loại chúng đi.
-- `Last-Modified` có độ phân giải thời gian hạn chế hơn ETag và chịu ảnh hưởng quy tắc thời gian HTTP; cần fixture có mốc rõ ràng.
+- `If-None-Match` uses **weak comparison**. A strong tag and weak tag sharing the same opaque tag can match under this condition.
+- `If-Match` uses **strong comparison**. `W/"v3"` does not strong-match `"v3"`, even with the same opaque tag.
+- ETags are protocol values: preserve the surrounding double quotes and any `W/` prefix when sending them in conditional headers; do not strip them.
+- `Last-Modified` has coarser time resolution than ETag and is subject to HTTP date rules; fixtures need clearly separated timestamps.
 
-## 6. Conditional GET và response 304
+## 6. Conditional GET and 304 Responses
 
-### 6.1. Revalidate bằng If-None-Match
+### 6.1. Revalidating with If-None-Match
 
-Lần GET đầu:
+First GET:
 
 ~~~http
 GET /articles/42 HTTP/1.1
@@ -223,7 +223,7 @@ Content-Type: application/json
 {"id":42,"title":"Giới thiệu HTTP"}
 ~~~
 
-Khi cần revalidate:
+When revalidation is needed:
 
 ~~~http
 GET /articles/42 HTTP/1.1
@@ -239,9 +239,9 @@ ETag: "article-v1-vi"
 
 ~~~
 
-**304 không có response content**, không được gửi body hoặc trailer. Cache cập nhật metadata phù hợp từ 304 rồi tiếp tục sử dụng body đã lưu. Nếu client gửi conditional GET trực tiếp mà không có bản đã lưu, body của 304 không đủ để dựng tài nguyên; client cần một bản lưu hợp lệ hoặc GET lại không điều kiện.
+**304 has no response content** and must not send a body or trailers. The cache updates relevant metadata from 304 and continues using its stored body. If a client sends a conditional GET directly without a stored copy, the 304 response alone is insufficient to construct the resource; the client needs a valid stored copy or an unconditional GET retry.
 
-Nếu representation thay đổi thành v2, request chứa ETag cũ nhận một response phù hợp, thường `200 OK` với body mới và ETag mới:
+If the representation changes to v2, a request carrying the old ETag receives an appropriate response, usually `200 OK` with the new body and new ETag:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -253,9 +253,9 @@ Content-Type: application/json
 {"id":42,"title":"Nội dung đã cập nhật"}
 ~~~
 
-**Lưu ý `Content-Length` trên 304:** Header này được phép xuất hiện trên 304 trả lời conditional GET **chỉ nếu** nó bằng độ dài nội dung sẽ có trong 200 tương ứng. Giá trị đó không chứng tỏ 304 mang body. Không tự kiểm tra `Content-Length: 0` chỉ vì client đọc được 0 byte.
+**Note on `Content-Length` on 304:** This header is permitted on a 304 answering a conditional GET **only if** it equals the content length that the corresponding 200 would have. That value does not mean 304 carries a body. Do not blindly assert `Content-Length: 0` just because the client reads 0 bytes.
 
-### 6.2. Conditional GET bằng If-Modified-Since
+### 6.2. Conditional GET with If-Modified-Since
 
 ~~~http
 GET /articles/42 HTTP/1.1
@@ -263,9 +263,9 @@ Host: api.example.test
 If-Modified-Since: Sun, 29 Nov 2026 10:00:00 GMT
 ~~~
 
-Nếu thời điểm sửa đổi của selected representation không mới hơn mốc áp dụng, origin có thể trả 304; nếu đã thay đổi, trả representation mới. Để test tin cậy, fixture dùng thời điểm cách nhau đủ giây, không phụ thuộc đồng hồ CI.
+If the selected representation's modification time is not newer than the applicable timestamp, the origin may return 304; if changed, it returns the new representation. For reliable tests, fixtures should use timestamps separated by multiple seconds rather than depending on CI clocks.
 
-Nếu request chứa **cả** `If-None-Match` và `If-Modified-Since`, **If-None-Match ưu tiên** và server bỏ qua `If-Modified-Since`. Test bẫy:
+If a request contains **both** `If-None-Match` and `If-Modified-Since`, **`If-None-Match` takes precedence** and the server ignores `If-Modified-Since`. Trap test:
 
 ~~~http
 GET /articles/42 HTTP/1.1
@@ -274,13 +274,13 @@ If-None-Match: "old-version"
 If-Modified-Since: Wed, 31 Dec 2099 00:00:00 GMT
 ~~~
 
-Khi ETag hiện tại là `"new-version"`, server không được trả 304 chỉ vì ngày tương lai có vẻ cho thấy tài nguyên chưa sửa. Nó phải xử lý ưu tiên ETag và trả biểu diễn mới nếu điều kiện tương ứng thỏa.
+When the current ETag is `"new-version"`, the server must not return 304 simply because the future date makes the resource appear unmodified. It must honor ETag precedence and return the new representation when appropriate.
 
-Với request không phải GET/HEAD, `If-None-Match` không thỏa có thể dẫn tới **412 Precondition Failed**; không được dùng 304 như một mã thành công cho cập nhật POST/PUT.
+For requests other than GET/HEAD, an unmet `If-None-Match` can yield **412 Precondition Failed**; 304 must never be used as a success code for POST/PUT updates.
 
-## 7. Conditional write: If-Match và chống mất cập nhật
+## 7. Conditional Writes: If-Match and Preventing Lost Updates
 
-Hai client A và B cùng GET tài nguyên ở version v5:
+Clients A and B both GET a resource at version v5:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -290,7 +290,7 @@ Content-Type: application/json
 {"id":42,"title":"Ban đầu"}
 ~~~
 
-A cập nhật trước:
+A updates first:
 
 ~~~http
 PUT /articles/42 HTTP/1.1
@@ -305,7 +305,7 @@ ETag: "article-v6"
 
 ~~~
 
-B vẫn dùng ETag cũ:
+B still uses the old ETag:
 
 ~~~http
 PUT /articles/42 HTTP/1.1
@@ -321,151 +321,151 @@ Content-Type: application/problem+json
 {"title":"Precondition Failed","status":412}
 ~~~
 
-Nếu điều kiện không thỏa, không được ghi đè version mới. `412` biểu thị precondition của request không thỏa; `409 Conflict` có thể dùng cho xung đột trạng thái khác. Nếu API **yêu cầu bắt buộc** client gửi conditional header khi cập nhật, request thiếu `If-Match` có thể nhận **428 Precondition Required** theo chính sách endpoint; HTTP không bắt mọi PUT đều trả 428 khi thiếu header.
+When the precondition fails, the new version must not be overwritten. `412` indicates the request's precondition failed; `409 Conflict` may be used for other state conflicts. If the API **requires** clients to include a conditional header on updates, a request missing `If-Match` may receive **428 Precondition Required** per endpoint policy; HTTP does not mandate 428 for every headerless PUT.
 
-Các điều kiện khác:
+Other conditions:
 
-- `If-None-Match: *` hữu ích khi **chỉ tạo tài nguyên nếu chưa có**. Nếu selected representation đã tồn tại, precondition thất bại và request thay đổi tài nguyên thường nhận 412.
-- `If-Match: *` kiểm tra representation hiện hữu, nhưng không khóa vào một version cụ thể nên không thay thế ETag phiên bản trong optimistic locking.
-- `If-Unmodified-Since` kiểm tra mốc sửa đổi; nếu có `If-Match` thì bỏ qua `If-Unmodified-Since` theo thứ tự ưu tiên.
-- `If-Range` đi cùng `Range` để tiếp tục lấy một phần dữ liệu khi validator còn phù hợp. Nó thuộc bài toán riêng về partial content, không phải cách khác để sinh 304.
+- `If-None-Match: *` is useful to **create a resource only if it does not already exist**. If a selected representation already exists, the precondition fails and state-changing requests typically receive 412.
+- `If-Match: *` checks that a representation exists, but does not lock onto a specific version, so it does not replace versioned ETags in optimistic locking.
+- `If-Unmodified-Since` checks the modification timestamp; if `If-Match` is present, `If-Unmodified-Since` is ignored per precedence rules.
+- `If-Range` pairs with `Range` to continue fetching partial data while the validator still matches. It belongs to partial content handling, not an alternative way to produce 304.
 
-Đừng dùng conditional header để vượt qua phân quyền: trước khi đánh giá những điều kiện có thể áp dụng, server vẫn phải tuân thủ luồng kiểm tra hợp lệ của request, gồm xác thực và quyền truy cập.
+Do not use conditional headers to bypass authorization: before evaluating applicable conditions, the server must still follow request validation flows, including authentication and access control.
 
-## 8. Thứ tự ưu tiên precondition
+## 8. Precondition Evaluation Order
 
-Với request đủ điều kiện được xử lý, thứ tự quan trọng theo HTTP Semantics là:
+For requests eligible for processing, the important order per HTTP Semantics is:
 
-1. Nếu có `If-Match`, đánh giá bằng **strong comparison**; thất bại thường trả 412.
-2. Nếu **không có** `If-Match`, xét `If-Unmodified-Since` khi áp dụng; thất bại thường 412.
-3. Nếu có `If-None-Match`, dùng **weak comparison**; khi điều kiện thất bại thì GET/HEAD trả 304, method khác trả 412.
-4. Nếu **không có** `If-None-Match`, GET/HEAD có thể dùng `If-Modified-Since`; chưa thay đổi thì 304.
-5. `If-Range` được xét trong xử lý `Range` khi phù hợp; nó không thay thế các điều kiện phía trên.
+1. If `If-Match` is present, evaluate using **strong comparison**; failure typically returns 412.
+2. If `If-Match` is **absent**, evaluate `If-Unmodified-Since` when applicable; failure typically returns 412.
+3. If `If-None-Match` is present, evaluate using **weak comparison**; when the condition fails, GET/HEAD return 304, while other methods return 412.
+4. If `If-None-Match` is **absent**, GET/HEAD may evaluate `If-Modified-Since`; if unchanged, 304.
+5. `If-Range` is evaluated during `Range` processing when appropriate; it does not replace the conditions above.
 
-Server không được đánh giá tất cả các header này như một phép AND tùy tiện. Hai ca có khả năng phát hiện lỗi triển khai nhanh là (a) If-None-Match cũ kèm If-Modified-Since ngày tương lai và (b) `If-Match: W/"v5"` khi ETag hiện tại là `"v5"`. Trường hợp (b) không strong-match.
+Servers must not evaluate all of these headers as an arbitrary logical AND. Two test cases that quickly catch implementation bugs are (a) a stale `If-None-Match` paired with a future `If-Modified-Since` date, and (b) `If-Match: W/"v5"` when the current ETag is `"v5"`. Case (b) does not strong-match.
 
-## 9. Thiết kế fixture: kiểm tra được cả cache và origin
+## 9. Fixture Design: Inspecting Both Cache and Origin
 
-Nên có những thành phần độc lập:
+Independent components should include:
 
-| Thành phần | Cấu hình cần có | Bằng chứng thu thập |
+| Component | Required configuration | Evidence collected |
 | --- | --- | --- |
-| Origin có version điều khiển được | `GET /articles/42` trả JSON v1/v2, ETag và Last-Modified ổn định | Request count, method, conditional headers, status |
-| Cache hoặc proxy thử nghiệm | Hỗ trợ Cache-Control, Vary, revalidation | Hit/miss, cache key, request ra origin, Age |
-| Clock có thể điều khiển | Chuyển t=0, t=10s, t=61s | Đúng ranh giới fresh/stale, không chờ thật |
-| Origin hỗ trợ variant | vi/en, gzip/identity, JSON/HTML theo hợp đồng | Body, Content-Language, Content-Encoding, Vary |
-| Endpoint ghi có điều kiện | PUT yêu cầu If-Match và đổi version | 204/412, không có lost update |
-| Request recorder | Capture từng hop đã lọc credential | Chứng minh request đã đi đến origin hay không |
+| Version-controllable origin | `GET /articles/42` returns JSON v1/v2, stable ETag and Last-Modified | Request count, method, conditional headers, status |
+| Test cache or proxy | Supports Cache-Control, Vary, revalidation | Hit/miss, cache key, origin requests, Age |
+| Controllable clock | Advance t=0, t=10s, t=61s | Exact fresh/stale boundary without real waiting |
+| Variant-supporting origin | vi/en, gzip/identity, JSON/HTML per contract | Body, Content-Language, Content-Encoding, Vary |
+| Conditional write endpoint | PUT requiring If-Match and updating version | 204/412, no lost updates |
+| Request recorder | Captures each hop with credentials scrubbed | Proves whether requests reached origin |
 
-Một kịch bản chuẩn:
+A standard scenario:
 
 ~~~text
-T0: Cache trống
+T0: Empty cache
     GET -> origin 200 v1, ETag "v1", max-age=60
     Origin count = 1
 
-T0 + 10s: GET cùng URI, cùng variant
-    Cache dùng bản fresh v1
-    Origin count vẫn = 1
+T0 + 10s: GET same URI, same variant
+    Cache serves fresh copy v1
+    Origin count remains = 1
 
 T0 + 61s: GET, cache stale
-    Cache gửi If-None-Match: "v1"
-    Origin trả 304, không body
-    Cache tái dùng body v1, cập nhật metadata
+    Cache sends If-None-Match: "v1"
+    Origin returns 304, no body
+    Cache reuses v1 body, updates metadata
 
-Sau đó origin đổi sang v2; cache được đưa tới trạng thái cần revalidate
-    Cache gửi If-None-Match: "v1"
-    Origin trả 200 v2, ETag "v2"
-    Cache thay bản tương ứng; client nhận v2
+Then origin updates to v2; cache transitions to needing revalidation
+    Cache sends If-None-Match: "v1"
+    Origin returns 200 v2, ETag "v2"
+    Cache replaces stored entry; client receives v2
 ~~~
 
-Cần reset cache, version, clock và counter trước từng test. Khi test revalidation, giữ `Accept-Language` và `Accept-Encoding` nhất quán; nếu thay chúng giữa các lần GET, có thể bạn đang kiểm tra `Vary` thay vì validator.
+Reset cache, version, clock, and counters before each test. When testing revalidation, keep `Accept-Language` and `Accept-Encoding` consistent; if you change them between GETs, you may end up testing `Vary` instead of validators.
 
-## 10. Ma trận kiểm thử đề xuất
+## 10. Recommended Test Matrix
 
-Fixture mặc định: `GET /articles/42` có JSON, `ETag`, `Last-Modified`, `Cache-Control`; body phụ thuộc `Accept-Language`. `PUT /articles/42` yêu cầu `If-Match`. Các status chi tiết dưới đây thuộc **hợp đồng fixture**, không mặc định cho mọi API.
+Default fixture: `GET /articles/42` has JSON, `ETag`, `Last-Modified`, and `Cache-Control`; body depends on `Accept-Language`. `PUT /articles/42` requires `If-Match`. The exact statuses below belong to the **fixture contract**, not defaults for every API.
 
-| ID | Điều kiện/thao tác | Kỳ vọng | Lỗi phát hiện |
+| ID | Condition / action | Expected | Bug detected |
 | --- | --- | --- | --- |
-| CA01 | Cache trống, GET | Origin nhận GET, trả 200 v1 | Không gọi origin khi miss |
-| CA02 | GET lặp trong max-age | Origin count giữ nguyên | Bỏ lỡ cache hit |
-| CA03 | Stale, origin vẫn v1 | Cache revalidate, origin 304, client có body v1 | Dùng body rỗng của 304 |
-| CA04 | Stale, origin đổi v2 | Origin 200 v2, cache thay body/ETag | Trả version cũ |
-| CA05 | `Cache-Control: no-cache` | Revalidate trước khi tái dùng | Nhầm no-cache/no-store |
-| CA06 | `Cache-Control: no-store` | Cache không lưu response | Lưu dữ liệu bị cấm |
-| CA07 | `private` qua shared cache | Không phục vụ response private cho user khác | Rò dữ liệu |
-| CA08 | `s-maxage=120` và `max-age=60` | Shared cache áp s-maxage khi phù hợp | Sai TTL ở shared cache |
-| CA09 | `Expires` mâu thuẫn với `max-age` | `max-age` có độ ưu tiên | Chọn sai expiry |
-| CA10 | `Age` sau nhiều hop | Tuổi tăng hợp lý theo implementation | Tính TTL đơn giản sai |
-| CA11 | Origin down, stale + `must-revalidate` | Không tự tiện trả stale khi không được phép | Vi phạm freshness policy |
-| CA12 | `stale-if-error`/`stale-while-revalidate` | Stale chỉ dùng trong phạm vi policy | Phục vụ stale quá hạn |
-| CA13 | `vi` rồi `en`, Vary language | Nhận hai body/ngôn ngữ đúng | Sai cache key |
-| CA14 | `vi` lặp lại khi fresh | Có thể dùng bản vi đã lưu | Hit bị bỏ qua |
-| CA15 | `gzip` rồi `identity` | Content coding phù hợp từng client | Dùng nhầm byte nén |
-| CA16 | JSON rồi HTML theo `Accept` | Media type đúng và `Vary: Accept` | Sai variant |
-| CA17 | `Vary: *` | Không tái dùng bản lưu qua matching | Tái sử dụng trái quy tắc |
-| CA18 | Body phụ thuộc language nhưng thiếu `Vary` | Test phát hiện lỗi header/hit | Không công bố cache key |
-| CA19 | `If-None-Match` trùng ETag | 304, không body | Trả body thừa |
-| CA20 | `If-None-Match` cũ | 200 v2, ETag mới | Trả 304 sai |
-| CA21 | Weak tag trong If-None-Match tương đương | 304 theo weak comparison | So sánh quá chặt |
-| CA22 | `If-Modified-Since` hợp lệ | 304/200 theo mốc sửa đổi | Sai logic ngày |
-| CA23 | If-None-Match cũ + ngày tương lai | Ưu tiên ETag, trả 200 khi khác | Sai thứ tự điều kiện |
-| CA24 | 304 có Content-Length | Giá trị mô tả 200 tương ứng, không body | Lấy độ dài body 304 |
-| CA25 | PUT với strong If-Match hiện tại | Cập nhật thành công, ETag đổi | Bỏ qua precondition |
-| CA26 | PUT dùng If-Match cũ | 412, không ghi đè | Lost update |
-| CA27 | PUT dùng weak If-Match | Không strong-match, 412 theo fixture | Dùng weak comparison sai |
-| CA28 | PUT thiếu If-Match với API yêu cầu | 428 theo hợp đồng | Ghi đè không điều kiện |
-| CA29 | Tạo mới với If-None-Match * | Chỉ tạo nếu chưa tồn tại | Ghi đè resource có sẵn |
-| CA30 | Hai user qua shared cache | Không lộ response có Authorization | Lộ dữ liệu |
-| CA31 | Request có Range/If-Range | Đúng 206/200 theo điều kiện; không ghép sai part | Trả part như full body |
-| CA32 | Client trực tiếp không dùng cache | Request đến origin dù có max-age | Nhầm client tự có cache |
+| CA01 | Empty cache, GET | Origin receives GET, returns 200 v1 | Not calling origin on miss |
+| CA02 | Repeated GET within max-age | Origin count stays unchanged | Missing cache hit |
+| CA03 | Stale, origin still v1 | Cache revalidates, origin 304, client gets v1 body | Using 304's empty body |
+| CA04 | Stale, origin updated to v2 | Origin 200 v2, cache replaces body/ETag | Serving old version |
+| CA05 | `Cache-Control: no-cache` | Revalidate before reuse | Confusing no-cache/no-store |
+| CA06 | `Cache-Control: no-store` | Cache does not store response | Storing forbidden data |
+| CA07 | `private` through shared cache | Never serve private response to another user | Data leak |
+| CA08 | `s-maxage=120` and `max-age=60` | Shared cache applies s-maxage when appropriate | Wrong shared cache TTL |
+| CA09 | `Expires` conflicts with `max-age` | `max-age` takes precedence | Wrong expiry selection |
+| CA10 | `Age` across multiple hops | Age increases properly per implementation | Broken simple TTL math |
+| CA11 | Origin down, stale + `must-revalidate` | Must not serve stale when forbidden | Freshness policy violation |
+| CA12 | `stale-if-error`/`stale-while-revalidate` | Stale only served within policy window | Serving stale past expiry |
+| CA13 | `vi` then `en`, Vary language | Receives both proper bodies/languages | Wrong cache key |
+| CA14 | Repeated `vi` while fresh | May serve stored `vi` copy | Missed hit |
+| CA15 | `gzip` then `identity` | Content coding matches each client | Serving compressed bytes wrongly |
+| CA16 | JSON then HTML per `Accept` | Right media type and `Vary: Accept` | Wrong variant |
+| CA17 | `Vary: *` | Never reuse stored entry via matching | Illegal cache reuse |
+| CA18 | Body varies by language but lacks `Vary` | Test catches missing header / wrong hit | Undeclared cache key |
+| CA19 | `If-None-Match` matches ETag | 304, no body | Returning extra body |
+| CA20 | Stale `If-None-Match` | 200 v2, new ETag | Wrongly returning 304 |
+| CA21 | Equivalent weak tag in If-None-Match | 304 per weak comparison | Overly strict comparison |
+| CA22 | Valid `If-Modified-Since` | 304/200 per modification time | Broken date logic |
+| CA23 | Old If-None-Match + future date | ETag wins, returns 200 when different | Wrong condition precedence |
+| CA24 | 304 with Content-Length | Value describes corresponding 200, no body | Using 304 body length |
+| CA25 | PUT with current strong If-Match | Update succeeds, ETag changes | Ignoring precondition |
+| CA26 | PUT using stale If-Match | 412, no overwrite | Lost update |
+| CA27 | PUT using weak If-Match | Does not strong-match, 412 per fixture | Wrongly using weak comparison |
+| CA28 | PUT missing If-Match on requiring API | 428 per contract | Unconditional overwrite |
+| CA29 | Create-new with If-None-Match * | Creates only if absent | Overwriting existing resource |
+| CA30 | Two users through shared cache | Does not leak response with Authorization | Data leak |
+| CA31 | Request with Range/If-Range | Right 206/200 per condition; no broken merges | Serving part as full body |
+| CA32 | Direct client with no cache | Requests reach origin despite max-age | Mistakenly assuming client has a cache |
 
-Với mỗi ca, thu thập ba nhóm bằng chứng: **response client nhận**, **request origin nhận**, **trạng thái cache/fixture**. Ví dụ CA03 chưa đạt chỉ vì client nhận JSON v1: origin có thể vừa trả 200 v1 đầy đủ, trong khi bài test đang muốn xác minh cơ chế 304.
+For each case, collect three sets of evidence: **the response the client received**, **the request the origin received**, and **the cache/fixture state**. For example, CA03 is not passed just because the client received JSON v1: the origin might have just returned a full 200 v1, whereas the test is verifying the 304 mechanism.
 
-## 11. Thực hành với curl
+## 11. Practicing with curl
 
-Giả định fixture chạy ở `http://localhost:8080`, có GET và PUT đối với article 42. Các lệnh theo shell POSIX; ETag mẫu `"article-v1-vi"` phải được **thay bằng giá trị đọc được từ GET thật** khi dùng dự án thực.
+Assume the fixture runs at `http://localhost:8080`, providing GET and PUT for article 42. Commands follow POSIX shell; the sample ETag `"article-v1-vi"` must be **replaced with the value read from an actual GET** when used against a real project.
 
 ~~~bash
 BASE=http://localhost:8080
 
-# 1. Đọc metadata và body của GET.
+# 1. Read GET metadata and body.
 curl -sS -i "$BASE/articles/42" -H 'Accept-Language: vi'
 
-# 2. Conditional GET: trả 304 nếu chưa đổi.
+# 2. Conditional GET: returns 304 if unchanged.
 curl -sS -i "$BASE/articles/42" \
   -H 'Accept-Language: vi' \
   -H 'If-None-Match: "article-v1-vi"'
 
-# 3. Yêu cầu cache tái xác thực.
+# 3. Ask cache to revalidate.
 curl -sS -i "$BASE/articles/42" \
   -H 'Accept-Language: vi' \
   -H 'Cache-Control: no-cache'
 
-# 4. Đổi biến thể ngôn ngữ, xem Content-Language và Vary.
+# 4. Switch language variant, inspect Content-Language and Vary.
 curl -sS -i "$BASE/articles/42" -H 'Accept-Language: en'
 
-# 5. Thử thứ tự ưu tiên ETag và Last-Modified.
+# 5. Test precedence of ETag vs Last-Modified.
 curl -sS -i "$BASE/articles/42" \
   -H 'If-None-Match: "old-version"' \
   -H 'If-Modified-Since: Wed, 31 Dec 2099 00:00:00 GMT'
 
-# 6. PUT đúng ETag hiện hành (đổi thành ETag thực tế khi chạy).
+# 6. PUT with current ETag (replace with actual ETag when running).
 curl -sS -i -X PUT "$BASE/articles/42" \
   -H 'Content-Type: application/json' \
   -H 'If-Match: "article-v1-vi"' \
   --data-binary '{"id":42,"title":"Bản mới"}'
 
-# 7. Thử lại ETag cũ sau khi thành công: kỳ vọng 412.
+# 7. Retry old ETag after success: expect 412.
 curl -sS -i -X PUT "$BASE/articles/42" \
   -H 'Content-Type: application/json' \
   -H 'If-Match: "article-v1-vi"' \
   --data-binary '{"id":42,"title":"Bản cũ"}'
 ~~~
 
-`curl` thông thường **không duy trì bộ nhớ đệm HTTP như browser giữa những lần chạy lệnh độc lập**. Hai lần gọi trực tiếp đến origin đều nhận 200 không chứng minh header cache sai. Muốn kiểm tra hit/miss, chuyển sang một proxy/cache đang chạy, quan sát origin recorder và có cách reset cache.
+Ordinary `curl` **does not persist an HTTP cache like a browser across separate command invocations**. Receiving 200 on two direct origin calls does not prove cache headers are wrong. To test hits/misses, point at a running proxy/cache, observe the origin recorder, and have a way to reset the cache.
 
-Ví dụ với proxy đã được cấu hình từ trước ở `http://localhost:8081`:
+Example against a preconfigured proxy at `http://localhost:8081`:
 
 ~~~bash
 CACHE_BASE=http://localhost:8081
@@ -476,17 +476,17 @@ curl -sS -i "$CACHE_BASE/articles/42" -H 'Accept-Language: en'
 curl -sS -i "$CACHE_BASE/articles/42" -H 'Accept-Language: en'
 ~~~
 
-Kỳ vọng khi cache trống và các response được phép lưu: vi lần đầu miss, vi lần hai có thể hit; en lần đầu phải chọn hoặc lấy bản en, en lần hai có thể hit. **Đếm origin request** để chứng minh, đừng chỉ so sánh status. Với biến thể nén, `curl --compressed` có thể tự giải nén; khi cần kiểm tra raw byte `gzip` trên wire, dùng capture tầng giao thức phù hợp.
+Expectation when the cache is empty and responses are storable: first `vi` misses, second `vi` can hit; first `en` must select or fetch the `en` copy, second `en` can hit. **Count origin requests** to prove it rather than merely comparing status codes. For compressed variants, `curl --compressed` may auto-decompress; when you need to inspect raw `gzip` bytes on the wire, use an appropriate protocol-layer capture.
 
-## 12. Integration test Java HttpClient/JUnit 5
+## 12. Integration Tests with Java HttpClient/JUnit 5
 
-Ví dụ JDK 17+ và JUnit Jupiter 5 dưới đây giả định:
+The JDK 17+ and JUnit Jupiter 5 example below assumes:
 
-- `GET /articles/42` trả 200, ETag và các biểu diễn `vi`/`en` khác nhau, có `Vary: Accept-Language`.
-- Conditional GET có `If-None-Match` trùng validator trả 304 không body.
-- `PUT /articles/42` nhận JSON, yêu cầu `If-Match`; update thành công trả 204 và đổi ETag; dùng ETag cũ nhận 412.
+- `GET /articles/42` returns 200, an ETag, and distinct `vi`/`en` representations with `Vary: Accept-Language`.
+- Conditional GET with matching `If-None-Match` returns 304 with no body.
+- `PUT /articles/42` accepts JSON and requires `If-Match`; a successful update returns 204 and changes the ETag; using an old ETag receives 412.
 
-**Java `HttpClient` không tự đóng vai trò browser cache.** Các test dưới chỉ xác minh conditional request và metadata origin; muốn kiểm tra cache hit, freshness và Vary matching, thêm proxy cache cùng origin request counter như phần 9–11.
+**Java `HttpClient` does not act as a browser cache.** The tests below only verify conditional requests and origin metadata; to verify cache hits, freshness, and Vary matching, add a caching proxy and an origin request counter as in Sections 9–11.
 
 ~~~java
 import java.net.URI;
@@ -556,7 +556,7 @@ class ConditionalCacheTest {
 
     @Test
     void staleIfMatchDoesNotOverwriteUpdatedResource() throws Exception {
-        // Dùng fixture riêng, tránh test khác sửa article 42 cùng lúc.
+        // Use a dedicated fixture so another test does not edit article 42 concurrently.
         var first = send(request("vi").GET().build());
         assertEquals(200, first.statusCode());
         String oldEtag = first.headers().firstValue("ETag").orElseThrow();
@@ -582,19 +582,19 @@ class ConditionalCacheTest {
 }
 ~~~
 
-Khi đưa vào dự án:
+When adapting to a project:
 
-- Các test GET/304 cần tài nguyên ổn định; test PUT phải reset hoặc cấp riêng resource cho mỗi test.
-- Nếu `Content-Length` xuất hiện trên 304, đối chiếu với GET 200 **cùng variant**, và lưu ý tầng client có thể tự giải nén response.
-- `204` có thể có ETag nhưng không có body và không được có `Content-Length`; nên có test giao thức riêng.
-- Test `Vary` ở đây chỉ chứng minh origin **công bố và phát đúng biến thể**, chưa chứng minh một shared cache thực sự chọn đúng entry. Cần test qua cache có origin counter.
-- Body tiếng Việt/Anh trong fixture phải khác nhau để kiểm tra bằng bytes có ý nghĩa; ở ứng dụng thật, parse JSON rồi đối chiếu trường theo hợp đồng.
+- GET/304 tests need stable resources; PUT tests must reset or provision separate resources per test.
+- If `Content-Length` appears on 304, compare against the GET 200 of the **same variant**, keeping in mind the client layer may decompress responses automatically.
+- `204` can carry an ETag, but must have no body and must not have `Content-Length`; include a dedicated protocol test.
+- The `Vary` test here only proves the origin **advertises and serves distinct variants**, not that a shared cache actually picks the right entry. Test via a cache with an origin counter.
+- Vietnamese/English fixture bodies must differ for byte comparison to be meaningful; in a real application, parse JSON and check fields per the contract.
 
-## 13. An toàn dữ liệu và các lỗi khó chẩn đoán
+## 13. Data Safety and Hard-to-Diagnose Bugs
 
-### 13.1. Dữ liệu theo người dùng
+### 13.1. Per-User Data
 
-Một shared cache phải cẩn trọng với response cho request chứa `Authorization`. RFC 9111 quy định hạn chế mặc định và các trường hợp được phép lưu/tái sử dụng với directive thích hợp; không được tự sao chép response của user A cho user B chỉ vì URL giống nhau.
+A shared cache must be careful with responses to requests carrying `Authorization`. RFC 9111 specifies default restrictions and conditions under which storage/reuse is permitted with appropriate directives; never serve user A's response to user B merely because the URL matches.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -604,44 +604,44 @@ Content-Type: application/json
 {"userId":101,"name":"Người dùng A"}
 ~~~
 
-Fixture an toàn nên cho hai principal A và B gọi `GET /me` qua cùng shared cache, xác nhận A chỉ thấy dữ liệu A và B chỉ thấy dữ liệu B. Khi logout hoặc token hết hạn, cache không được tự biến response cũ thành quyền truy cập mới. `Vary: Authorization` hoặc `Vary: Cookie` **không thay thế** policy lưu trữ và phân quyền.
+A safe fixture should have two principals A and B call `GET /me` through the same shared cache, confirming A sees only A's data and B sees only B's data. Upon logout or token expiration, the cache must never turn an old response into new access. `Vary: Authorization` or `Vary: Cookie` **does not replace** storage policies and access control.
 
-### 13.2. Triệu chứng và nguyên nhân
+### 13.2. Symptoms and Causes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh |
+| Symptom | Common cause | How to verify |
 | --- | --- | --- |
-| Đổi vi→en nhưng vẫn hiện tiếng Việt | Thiếu Vary hoặc matching sai | Kiểm tra cache key và origin recorder |
-| Deploy v2 nhưng CDN trả v1 | TTL dài hoặc invalidation chưa tới | Kiểm tra Age, freshness, purge |
-| Origin trả 304, UI trống | Client dùng body rỗng của 304 thay bản lưu | Kiểm tra cache reuse |
-| Có max-age nhưng origin nhận request mọi lần | Cache không lưu, bị bypass hoặc no-cache | Xem response headers, log policy |
-| Có no-cache mà browser vẫn lưu bản | Hiểu sai no-cache là no-store | Chỉnh hợp đồng cache phù hợp |
-| Origin lỗi nhưng cache trả stale | Policy stale-if-error hoặc cấu hình sai | Kiểm tra cửa sổ stale và must-revalidate |
-| PUT của B ghi đè của A | Không xử lý If-Match hoặc so sánh yếu sai | Test hai writer với cùng ETag cũ |
-| ETag đúng nhưng ngôn ngữ sai | Ghép metadata/body từ variant khác | Kiểm tra Vary + validator từng bản |
-| Hai lần curl đều gọi origin | curl trực tiếp không duy trì browser cache | Test qua proxy có bộ đếm |
+| Switching vi→en still shows Vietnamese | Missing Vary or wrong matching | Inspect cache key and origin recorder |
+| Deployed v2, yet CDN serves v1 | Long TTL or invalidation hasn't propagated | Inspect Age, freshness, purge |
+| Origin returns 304, UI goes blank | Client uses 304's empty body instead of stored copy | Inspect cache reuse |
+| Has max-age, yet origin receives every request | Cache not storing, bypassed, or no-cache | Inspect response headers, policy logs |
+| Has no-cache, yet browser still stores copy | Misunderstanding no-cache as no-store | Adjust cache contract appropriately |
+| Origin fails, yet cache serves stale | stale-if-error policy or misconfiguration | Check stale window and must-revalidate |
+| B's PUT overwrites A's | Ignoring If-Match or wrong weak comparison | Test two writers with same stale ETag |
+| Right ETag, wrong language | Mixing metadata/body from different variants | Check Vary + per-variant validators |
+| Two curl runs both hit origin | Standalone curl does not maintain a browser cache | Test through a proxy with a counter |
 
-## 14. Quy trình kiểm thử lặp lại
+## 14. Repeatable Testing Workflow
 
-1. **Định nghĩa hợp đồng:** endpoint, method, status, headers, validator, các variant, phạm vi private/shared.
-2. **Cô lập fixture:** mỗi test có version, body, timestamp và counter ổn định; reset trạng thái trước/sau test.
-3. **Cô lập cache:** purge hoặc khởi tạo mới; chủ động kiểm soát thời gian thay vì sleep lâu.
-4. **Quan sát hai phía:** response client nhận và request origin thực nhận; ghi cả status 304 trung gian khi kiểm tra revalidation.
-5. **Thay một yếu tố tại một thời điểm:** thời gian, ETag, language, encoding hoặc danh tính user.
-6. **Thử biên:** ngay trước/sau khi stale, weak/strong ETag, header Vary thiếu, origin timeout, conditional write đồng thời.
-7. **Thu thập bằng chứng:** số hop/request, Age, cache key, validator và byte body thực, đã che credential.
-8. **Dọn sạch:** khôi phục dữ liệu, cache và đồng hồ để test khác không bị ảnh hưởng.
+1. **Define the contract:** endpoint, method, status, headers, validator, variants, private/shared scope.
+2. **Isolate fixtures:** each test has stable versions, bodies, timestamps, and counters; reset state before/after tests.
+3. **Isolate caches:** purge or initialize fresh; actively control time rather than using long sleeps.
+4. **Observe both sides:** response received by client and request actually received by origin; record intermediate 304 statuses when verifying revalidation.
+5. **Change one factor at a time:** time, ETag, language, encoding, or user identity.
+6. **Test boundaries:** just before/after stale, weak/strong ETag, missing Vary header, origin timeout, concurrent conditional writes.
+7. **Collect evidence:** hop/request counts, Age, cache keys, validators, and actual body bytes, with credentials scrubbed.
+8. **Clean up:** restore data, cache, and clocks so other tests are unaffected.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. `Cache-Control: no-cache` có cấm lưu không? **Không.** Nó yêu cầu revalidation trước khi dùng lại.
-2. Cùng URL nhưng `Accept-Language` khác nhau có thể tạo bản lưu khác không? **Có.** `Vary: Accept-Language` hướng dẫn cache chọn variant phù hợp.
-3. Origin trả 304 cho proxy, browser gọi GET thông thường có bắt buộc thấy 304 không? **Không.** Proxy có thể trả 200 với body đã lưu.
-4. Gửi cả `If-None-Match` cũ và `If-Modified-Since` ngày tương lai thì header nào ưu tiên? **If-None-Match**.
-5. `If-Match: W/"v5"` có strong-match với `ETag: "v5"` không? **Không.**
-6. `304` có được mang `Content-Length` không? **Có thể**, nếu bằng độ dài nội dung của 200 tương ứng; bản thân 304 không mang body.
-7. PUT không gửi `If-Match` vào API yêu cầu bắt buộc precondition có thể trả mã nào? **428 Precondition Required**.
-8. PUT dùng ETag cũ sẽ gặp gì? **412 Precondition Failed** trong trường hợp precondition không thỏa; server không được ghi đè bản mới.
-9. Hai lần chạy curl đều nhận 200 có chứng minh cache lỗi không? **Không.** Phải có cache thực và dấu vết request origin.
-10. `Vary: Authorization` đủ chống lộ dữ liệu trên shared cache chưa? **Chưa.** Cần chính sách private/no-store, kiểm soát quyền truy cập và các quy tắc shared cache tương ứng.
+1. Does `Cache-Control: no-cache` forbid storing? **No.** It requires revalidation before reuse.
+2. Can the same URL with different `Accept-Language` values produce separate stored entries? **Yes.** `Vary: Accept-Language` guides caches to select the right variant.
+3. Origin returns 304 to a proxy; must a browser sending a regular GET see 304? **No.** The proxy can return 200 with the stored body.
+4. Sending both a stale `If-None-Match` and a future `If-Modified-Since` date, which header takes precedence? **`If-None-Match`**.
+5. Does `If-Match: W/"v5"` strong-match `ETag: "v5"`? **No.**
+6. May a `304` carry `Content-Length`? **Possibly**, if equal to the content length of the corresponding 200; 304 itself carries no body.
+7. A PUT sent without `If-Match` to an API requiring a precondition can return which code? **428 Precondition Required**.
+8. What happens to a PUT using a stale ETag? **412 Precondition Failed** when the precondition fails; the server must not overwrite the newer version.
+9. Do two `curl` runs both hitting the origin prove the cache is broken? **No.** An actual cache and origin request trace are required.
+10. Is `Vary: Authorization` enough to prevent data leaks on a shared cache? **No.** Proper private/no-store policies, access control, and shared cache rules are needed.
 
-**Tài liệu chuẩn tham khảo:** [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) (validator, conditional requests, Vary, 304, 412); [RFC 9111 – HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html) (storage, freshness, Age, cache key, revalidation); [RFC 6585 – Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html) (428 Precondition Required); [RFC 5861 – HTTP Cache-Control Extensions for Stale Content](https://www.rfc-editor.org/rfc/rfc5861.html) (stale-while-revalidate và stale-if-error).
+**Standards references:** [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) (validators, conditional requests, Vary, 304, 412); [RFC 9111 – HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html) (storage, freshness, Age, cache keys, revalidation); [RFC 6585 – Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html) (428 Precondition Required); [RFC 5861 – HTTP Cache-Control Extensions for Stale Content](https://www.rfc-editor.org/rfc/rfc5861.html) (stale-while-revalidate and stale-if-error).

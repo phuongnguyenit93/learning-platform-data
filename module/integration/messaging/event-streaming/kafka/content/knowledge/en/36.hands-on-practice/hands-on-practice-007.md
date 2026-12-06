@@ -1,33 +1,33 @@
-# Pipeline đọc, biến đổi và ghi bằng giao dịch Kafka
+# Read, Transform, and Write Pipeline with Kafka Transactions
 
-Bài thực hành xây dựng một pipeline event streaming đọc record từ topic đầu vào, kiểm tra và biến đổi dữ liệu, ghi kết quả sang topic đầu ra rồi commit offset đầu vào trong cùng một Kafka transaction. Khi pipeline lỗi giữa chừng, Kafka có thể hủy phần ghi đầu ra và phần commit offset, nhờ đó lần chạy lại không để lại một nửa kết quả.
+This hands-on lab builds an event streaming pipeline that reads records from an input topic, validates and transforms the data, writes results to output topics, and commits input offsets within the same Kafka transaction. When the pipeline fails mid-way, Kafka can abort both the output writes and the offset commit so a retry leaves no half-written results behind.
 
-Lab dùng đơn hàng làm ví dụ. Event hợp lệ được chuẩn hóa rồi ghi vào `orders.accepted`; event không hợp lệ được ghi vào `orders.rejected` kèm lý do. Consumer chỉ tiến offset sau khi transaction chứa kết quả tương ứng được commit.
+The lab uses orders as the example. Valid events are normalized and written to `orders.accepted`; invalid events are written to `orders.rejected` along with a reason. The consumer only advances offsets once the transaction containing the corresponding outputs is committed.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, người học có thể:
+After completing this lab, you will be able to:
 
-- Thiết kế pipeline đọc-transform-write theo key và partition.
-- Phân biệt lỗi dữ liệu nghiệp vụ với lỗi hạ tầng có thể retry.
-- Cấu hình transactional producer và consumer phù hợp.
-- Ghi output records và input offsets atomically trong một transaction.
-- Dùng `read_committed` để consumer chỉ đọc dữ liệu đã commit.
-- Hiểu vai trò của `transactional.id`, producer fencing và consumer group generation.
-- Kiểm thử crash trước commit, lỗi send, rebalance và restart.
-- Tổ chức cùng pipeline bằng Kafka client thuần và Spring Kafka.
+- Design a keyed, partitioned read-transform-write pipeline.
+- Distinguish business data errors from retriable infrastructure errors.
+- Configure a transactional producer and an appropriate consumer.
+- Atomically write output records and input offsets inside one transaction.
+- Use `read_committed` so consumers read only committed data.
+- Understand the roles of `transactional.id`, producer fencing, and consumer group generation.
+- Test crashes before commit, send failures, rebalances, and restarts.
+- Structure the same pipeline using both the plain Kafka client and Spring Kafka.
 
-Pipeline này cung cấp exactly-once processing trong phạm vi Kafka read-process-write khi được cấu hình và sử dụng đúng. Nó không tự bao phủ database, HTTP API, email hoặc side effect bên ngoài Kafka.
+This pipeline provides exactly-once processing within the scope of Kafka read-process-write when configured and used properly. It does not automatically cover databases, HTTP APIs, email, or side effects outside Kafka.
 
-## 2. Kiến trúc pipeline
+## 2. Pipeline Architecture
 
 ~~~mermaid
 flowchart LR
     P["Order producer"] --> R[("orders.raw")]
     R --> W["Order pipeline consumer"]
     W --> V{"Validate"}
-    V -->|"Hợp lệ"| T["Normalize / enrich"]
-    V -->|"Không hợp lệ"| D["Build rejection"]
+    V -->|"Valid"| T["Normalize / enrich"]
+    V -->|"Invalid"| D["Build rejection"]
     T --> A[("orders.accepted")]
     D --> X[("orders.rejected")]
     A --> C["Commit output + input offsets"]
@@ -35,34 +35,34 @@ flowchart LR
     C --> G["Consumer group position"]
 ~~~
 
-Trong một lần xử lý, pipeline thực hiện ba nhóm thao tác:
+In a single processing cycle, the pipeline performs three sets of operations:
 
-1. Đọc một batch record từ `orders.raw`.
-2. Ghi từng kết quả vào `orders.accepted` hoặc `orders.rejected`.
-3. Gửi offset tiếp theo của từng partition vào transaction, rồi commit transaction.
+1. Poll a batch of records from `orders.raw`.
+2. Send each result to `orders.accepted` or `orders.rejected`.
+3. Send the next offset of each partition into the transaction, then commit the transaction.
 
-Nếu commit thành công, output và offset đầu vào cùng có hiệu lực. Nếu transaction bị abort, output của transaction không hiển thị với consumer `read_committed`, và offset đầu vào không được commit bởi transaction đó. Pipeline có thể đọc lại batch.
+If the commit succeeds, outputs and input offsets take effect together. If the transaction is aborted, outputs from that transaction are hidden from `read_committed` consumers, and input offsets are not committed by that transaction. The pipeline can re-read the batch.
 
-Không được tự gọi `consumer.commitSync()` cho các offset này sau transaction. Làm vậy sẽ tách offset khỏi output và phá vỡ bảo đảm atomic mà lab đang xây dựng.
+Never call `consumer.commitSync()` separately for these offsets after the transaction. Doing so decouples offsets from outputs and breaks the atomicity guarantee this lab establishes.
 
-## 3. Thiết kế topic và event contract
+## 3. Topic and Event Contract Design
 
-### 3.1. Topic sử dụng
+### 3.1. Topics Used
 
-| Topic | Vai trò | Cleanup policy gợi ý |
+| Topic | Role | Suggested cleanup policy |
 |---|---|---|
-| `orders.raw` | Event đơn hàng đầu vào | `delete` theo retention nghiệp vụ |
-| `orders.accepted` | Đơn hàng đã chuẩn hóa | `delete` hoặc `compact` tùy nhu cầu downstream |
-| `orders.rejected` | Event không đạt validation kèm lý do | `delete` với retention đủ cho điều tra |
-| `orders.audit` (tùy chọn) | Dấu vết nghiệp vụ của pipeline | `delete` hoặc `compact` theo contract |
+| `orders.raw` | Inbound order events | `delete` per business retention |
+| `orders.accepted` | Normalized valid orders | `delete` or `compact` depending on downstream needs |
+| `orders.rejected` | Validation-failed events with reason | `delete` with retention sufficient for investigation |
+| `orders.audit` (optional) | Pipeline business audit trail | `delete` or `compact` per contract |
 
-Mỗi topic có partition riêng. Dùng `orderId` làm record key để các event cùng một đơn hàng đi vào cùng partition trong một topic, giữ thứ tự theo key trong phạm vi partition đó.
+Each topic has its own partitions. Use `orderId` as the record key so events for the same order route to the same partition within a topic, preserving per-key order inside that partition.
 
-Nếu cần ordering giữa các topic, Kafka không cung cấp một thứ tự toàn cục giữa `orders.accepted` và `orders.rejected`. Consumer downstream phải dựa vào event ID, aggregate version hoặc business sequence để nhận biết thứ tự nghiệp vụ.
+If ordering across topics is needed, Kafka provides no global ordering between `orders.accepted` and `orders.rejected`. Downstream consumers must rely on event IDs, aggregate versions, or business sequences to determine business order.
 
-### 3.2. Event đầu vào
+### 3.2. Inbound Event
 
-Ví dụ record JSON trên `orders.raw`:
+Example JSON record on `orders.raw`:
 
 ~~~json
 {
@@ -79,19 +79,19 @@ Ví dụ record JSON trên `orders.raw`:
 }
 ~~~
 
-Pipeline kiểm tra tối thiểu:
+Minimum pipeline validations:
 
-- `eventId`, `orderId`, `customerId` không rỗng.
-- `currency` nằm trong tập tiền tệ được hỗ trợ.
-- `amount` lớn hơn 0 và không vượt giới hạn nghiệp vụ.
-- `items` không rỗng; quantity và unit price hợp lệ.
-- Tổng tiền dòng hàng khớp `amount` theo quy tắc rounding đã thống nhất.
+- `eventId`, `orderId`, and `customerId` are non-empty.
+- `currency` is in the supported currency set.
+- `amount` is greater than 0 and does not exceed business limits.
+- `items` is non-empty; quantity and unit price are valid.
+- Line-item sum matches `amount` per agreed rounding rules.
 
-Trong hệ thống thật, dùng `BigDecimal` cho tiền tệ, schema version và contract validation rõ ràng. Ví dụ trên dùng số nguyên để đơn giản hóa lab.
+In real systems, use `BigDecimal` for money, schema versioning, and explicit contract validation. The example above uses integers to keep the lab simple.
 
-### 3.3. Event đầu ra
+### 3.3. Outbound Events
 
-Event hợp lệ trên `orders.accepted` có thể được chuẩn hóa như sau:
+Valid events on `orders.accepted` can be normalized as follows:
 
 ~~~json
 {
@@ -106,7 +106,7 @@ Event hợp lệ trên `orders.accepted` có thể được chuẩn hóa như sa
 }
 ~~~
 
-Event không hợp lệ trên `orders.rejected` giữ lại thông tin có thể điều tra:
+Invalid events on `orders.rejected` retain information needed for investigation:
 
 ~~~json
 {
@@ -120,11 +120,11 @@ Event không hợp lệ trên `orders.rejected` giữ lại thông tin có thể
 }
 ~~~
 
-Không đưa dữ liệu nhạy cảm không cần thiết vào rejected topic. Phân biệt `reasonCode` ổn định cho máy xử lý với `reason` dành cho người vận hành; tránh dùng exception message trực tiếp làm contract lâu dài.
+Do not include unnecessary sensitive data in the rejected topic. Separate stable machine-readable `reasonCode` values from human-readable `reason` strings; avoid using raw exception messages directly as a long-term contract.
 
-## 4. Tạo topic cho lab
+## 4. Create Topics for the Lab
 
-Trên cluster lab, tạo ba topic với partition count bằng nhau để dễ theo dõi key distribution:
+On the lab cluster, create three topics with equal partition counts for easy key-distribution tracking:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders.raw --partitions 3 --replication-factor 1
@@ -132,9 +132,9 @@ kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders.accept
 kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders.rejected --partitions 3 --replication-factor 1
 ~~~
 
-Replication factor 1 chỉ phù hợp cho cluster local một broker. Với cluster nhiều broker, chọn RF theo durability target, ví dụ RF=3 và min.insync.replicas=2 khi có đủ broker/failure domain.
+Replication factor 1 is suitable only for a single-broker local cluster. In multi-broker clusters, pick RF based on durability targets, e.g., RF=3 and `min.insync.replicas=2` when enough brokers/failure domains exist.
 
-Xác minh topic:
+Verify topics:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders.raw
@@ -142,13 +142,13 @@ kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders.acce
 kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders.rejected
 ~~~
 
-Giữ partition count của các topic output tương thích với chiến lược partitioning nếu cần cùng orderId tiếp tục map ổn định. Tăng partition count có thể thay đổi kết quả hash partitioning cho key mới; không xem việc cùng key luôn nằm cùng số partition sau khi thay partition count là bảo đảm bất biến.
+Keep output topic partition counts aligned with your partitioning strategy if the same `orderId` must keep mapping consistently. Increasing partition counts can change hash partitioning for new keys; do not treat keeping the same key on the same partition number after a partition count change as an invariant guarantee.
 
-## 5. Cấu hình consumer và producer
+## 5. Configure Consumer and Producer
 
 ### 5.1. Consumer
 
-Các property quan trọng:
+Important properties:
 
 ~~~properties
 bootstrap.servers=localhost:9092
@@ -162,15 +162,15 @@ max.poll.records=10
 max.poll.interval.ms=300000
 ~~~
 
-- enable.auto.commit=false: ứng dụng không tự commit offset độc lập với transaction.
-- isolation.level=read_committed: chỉ đọc record thuộc transaction đã commit và không đọc record bị abort.
-- group.id: định danh consumer group xử lý pipeline.
-- max.poll.records: giới hạn số record trong một batch để kiểm soát thời gian xử lý.
-- max.poll.interval.ms: phải đủ lớn cho thời gian xử lý batch và commit.
+- `enable.auto.commit=false`: the application does not commit offsets independently of the transaction.
+- `isolation.level=read_committed`: reads only records from committed transactions and skips aborted records.
+- `group.id`: identifies the consumer group running the pipeline.
+- `max.poll.records`: bounds batch record count to control processing duration.
+- `max.poll.interval.ms`: must be large enough to cover batch processing and commit time.
 
-auto.offset.reset=earliest chỉ áp dụng khi group chưa có offset hợp lệ. Nó không phải cơ chế retry hay recovery cho mọi lỗi.
+`auto.offset.reset=earliest` applies only when the group has no valid committed offset yet. It is not a retry or recovery mechanism for arbitrary failures.
 
-### 5.2. Transactional producer
+### 5.2. Transactional Producer
 
 ~~~properties
 bootstrap.servers=localhost:9092
@@ -182,34 +182,34 @@ transactional.id=orders-pipeline-instance-1
 transaction.timeout.ms=60000
 ~~~
 
-Gọi initTransactions() trước khi xử lý record. transactional.id phải ổn định cho một logical worker instance và duy nhất giữa các worker đang chạy đồng thời. Nếu hai producer đồng thời dùng cùng ID, producer mới có thể fence producer cũ. Đây là cơ chế bảo vệ khỏi hai instance cùng ghi một transaction identity.
+Call `initTransactions()` before processing records. `transactional.id` must be stable for a logical worker instance and unique across concurrently running workers. If two concurrent producers share the same ID, the newer producer can fence the older one. This protects against two instances writing under the same transaction identity.
 
-Khi chạy nhiều replica, inject một instance ID riêng cho từng replica, chẳng hạn StatefulSet ordinal hoặc worker slot. Không hard-code cùng một transactional.id cho mọi pod. Khi dùng Spring Kafka, cấu hình transaction ID prefix duy nhất cho từng instance.
+When running multiple replicas, inject a distinct instance ID per replica, such as a StatefulSet ordinal or worker slot. Never hard-code the same `transactional.id` across all pods. When using Spring Kafka, configure a unique transaction ID prefix per instance.
 
-acks=all và idempotence hỗ trợ độ bền và loại bỏ duplicate do retry producer trong session; transaction mở rộng atomicity sang nhiều record và consumer offsets. Chúng không thay thế nhau.
+`acks=all` and idempotence provide durability and eliminate duplicates from producer retries within a session; transactions extend atomicity across multiple records and consumer offsets. They do not replace one another.
 
-## 6. Quy tắc xử lý lỗi
+## 6. Error Handling Rules
 
-Không phải lỗi nào cũng nên retry vô hạn.
+Not every error should be retried indefinitely.
 
-| Loại lỗi | Ví dụ | Cách xử lý trong pipeline |
+| Error type | Example | Pipeline handling |
 |---|---|---|
-| Lỗi nghiệp vụ không thể sửa bằng retry | Thiếu order ID, amount âm, currency không hỗ trợ | Ghi orders.rejected rồi commit input offset trong cùng transaction |
-| Lỗi tạm thời khi xử lý | Dịch vụ enrich tạm mất kết nối, lỗi dependency có thể phục hồi | Abort transaction; không commit input offset; retry theo backoff có giới hạn |
-| Lỗi gửi Kafka | Broker unavailable, timeout, not enough replicas | Abort nếu transaction còn trạng thái hợp lệ; retry/restart theo policy |
-| Producer bị fence | Trùng transactional.id hoặc instance cũ bị thay thế | Dừng producer cũ; khởi tạo đúng instance identity |
-| Lỗi schema/serialization | Payload không parse được hoặc schema không tương thích | Nếu xác định là dữ liệu xấu, ghi rejected theo policy; lỗi code/schema deployment cần dừng và cảnh báo |
-| Lỗi cấu hình/authorization | ACL deny, TLS/SASL failure | Không retry vô hạn; sửa identity, certificate hoặc ACL |
+| Business error unfixable by retry | Missing order ID, negative amount, unsupported currency | Write to `orders.rejected` and commit input offset in the same transaction |
+| Transient processing error | Enrich service temporarily unreachable, recoverable dependency failure | Abort transaction; do not commit input offset; retry with bounded backoff |
+| Kafka send error | Broker unavailable, timeout, not enough replicas | Abort if transaction is still in a valid state; retry/restart per policy |
+| Producer fenced | Duplicate `transactional.id` or old instance replaced | Stop the old producer; initialize proper instance identity |
+| Schema/serialization error | Unparseable payload or incompatible schema | If identified as bad data, write rejected per policy; code/schema deployment bugs require stopping and alerting |
+| Config/authorization error | ACL deny, TLS/SASL failure | Do not retry indefinitely; fix identity, certificate, or ACLs |
 
-Điểm quan trọng: record sai nghiệp vụ vẫn là một record đã được xử lý. Ghi nó vào orders.rejected rồi commit offset trong transaction giúp consumer không mắc kẹt mãi tại record đó. Ngược lại, khi Kafka hoặc dependency tạm lỗi, abort transaction để input offset chưa tiến và batch có thể được xử lý lại.
+Key insight: a business-invalid record is still a processed record. Writing it to `orders.rejected` and committing its offset inside the transaction keeps the consumer from getting permanently stuck on that record. Conversely, when Kafka or a dependency experiences a transient fault, abort the transaction so input offsets do not advance and the batch can be reprocessed.
 
-Nếu một batch chứa cả record hợp lệ và record lỗi nghiệp vụ, có thể gửi các record tương ứng sang accepted/rejected trong cùng transaction. Nếu có lỗi hạ tầng giữa batch, abort toàn bộ transaction; lần poll sau sẽ đọc lại các input record chưa commit.
+If a batch contains both valid records and business-invalid records, you can send each to `accepted`/`rejected` respectively within the same transaction. If an infrastructure error happens mid-batch, abort the entire transaction; the next poll will re-read the uncommitted input records.
 
-## 7. Triển khai bằng Kafka Java client
+## 7. Implementation with the Kafka Java Client
 
-### 7.1. Khởi tạo consumer và producer
+### 7.1. Initialize Consumer and Producer
 
-Đoạn code minh họa transaction per poll batch. OrderTransformer là phần nghiệp vụ của bài lab; transformer trả về topic và JSON output, hoặc trả về kết quả rejected nếu validation thất bại.
+The code illustrates one transaction per poll batch. `OrderTransformer` implements the lab's business logic; the transformer returns an output topic and JSON payload, or a rejected result if validation fails.
 
 ~~~java
 Properties consumerProps = new Properties();
@@ -236,9 +236,9 @@ producerProps.put(ProducerConfig.TRANSACTION_TIMEOUT_CONFIG, "60000");
 OrderTransformer transformer = new OrderTransformer(new ObjectMapper());
 ~~~
 
-Khi khởi tạo client, gọi initTransactions một lần trước khi xử lý. Subscribe consumer vào orders.raw. Mỗi poll batch được xử lý trong một transaction độc lập.
+Upon client initialization, call `initTransactions` once before processing. Subscribe the consumer to `orders.raw`. Each poll batch is processed inside an independent transaction.
 
-### 7.2. Xử lý batch và commit offset cùng transaction
+### 7.2. Process Batch and Commit Offsets in the Same Transaction
 
 ~~~java
 try (KafkaConsumer<String, String> consumer =
@@ -296,8 +296,8 @@ try (KafkaConsumer<String, String> consumer =
             producer.commitTransaction();
 
         } catch (ProducerFencedException fenced) {
-            // Instance này đã bị producer khác thay thế.
-            // Dừng worker; không tiếp tục dùng producer bị fence.
+            // This instance has been replaced by another producer.
+            // Stop the worker; do not keep using a fenced producer.
             throw fenced;
 
         } catch (Exception processingFailure) {
@@ -306,7 +306,7 @@ try (KafkaConsumer<String, String> consumer =
             } catch (Exception abortFailure) {
                 processingFailure.addSuppressed(abortFailure);
                 throw new IllegalStateException(
-                        "Không xác nhận được trạng thái abort; cần restart worker",
+                        "Could not confirm abort status; worker restart required",
                         processingFailure);
             }
 
@@ -315,33 +315,33 @@ try (KafkaConsumer<String, String> consumer =
             }
 
             throw new IllegalStateException(
-                    "Batch đã abort; cần retry hoặc restart theo policy",
+                    "Batch aborted; retry or restart required per policy",
                     processingFailure);
         }
     }
 }
 ~~~
 
-Các import cần dùng gồm org.apache.kafka.clients.consumer.*, org.apache.kafka.clients.producer.*, org.apache.kafka.common.TopicPartition, org.apache.kafka.common.errors.ProducerFencedException, java.time.Duration, java.time.Instant, java.util.*, java.util.concurrent.TimeUnit, com.fasterxml.jackson.core.JsonProcessingException và com.fasterxml.jackson.databind.ObjectMapper. Thêm Jackson Databind vào project.
+Required imports include `org.apache.kafka.clients.consumer.*`, `org.apache.kafka.clients.producer.*`, `org.apache.kafka.common.TopicPartition`, `org.apache.kafka.common.errors.ProducerFencedException`, `java.time.Duration`, `java.time.Instant`, `java.util.*`, `java.util.concurrent.TimeUnit`, `com.fasterxml.jackson.core.JsonProcessingException`, and `com.fasterxml.jackson.databind.ObjectMapper`. Add Jackson Databind to the project.
 
-OrderResult là kiểu dữ liệu của ứng dụng, có thể định nghĩa bằng record trên Java 16 trở lên:
+`OrderResult` is an application data type, definable as a record on Java 16 and above:
 
 ~~~java
 public record OrderResult(String topic, String payload) {}
 ~~~
 
-Với Java cũ hơn, dùng một class immutable có hai field topic và payload cùng getter tương ứng.
+On older Java versions, use an immutable class with `topic` and `payload` fields and their corresponding getters.
 
-Hàm transformOrder phải luôn trả về một trong hai topic đã quy định:
+The transform function must always return one of the two designated topics:
 
-- orders.accepted nếu event hợp lệ và đã chuẩn hóa.
-- orders.rejected nếu event không đạt business validation.
+- `orders.accepted` if the event is valid and normalized.
+- `orders.rejected` if the event fails business validation.
 
-Không để exception parse/validation không được phân loại trôi ra ngoài nếu policy muốn đưa payload lỗi vào rejected topic. Ngược lại, lỗi dependency tạm thời phải được ném ra để transaction abort, không biến mọi lỗi thành rejected.
+Do not let unclassified parse/validation exceptions escape if policy dictates routing malformed payloads to the rejected topic. Conversely, transient dependency errors must be thrown so the transaction aborts rather than turning every failure into a rejected event.
 
-### 7.3. Cài đặt transform và validation
+### 7.3. Implement Transformation and Validation
 
-Ví dụ DTO dùng Java record (Java 16 trở lên):
+Example DTOs using Java records (Java 16 and above):
 
 ~~~java
 public record OrderInput(
@@ -375,7 +375,7 @@ public record RejectedOrder(
         String pipelineVersion) {}
 ~~~
 
-Transformer mẫu:
+Sample transformer:
 
 ~~~java
 public final class OrderTransformer {
@@ -389,7 +389,7 @@ public final class OrderTransformer {
     public OrderResult transform(String payload) {
         if (payload == null || payload.isBlank()) {
             return rejected(null, null, "EMPTY_PAYLOAD",
-                    "Payload rỗng", payload);
+                    "Empty payload", payload);
         }
 
         final OrderInput input;
@@ -398,18 +398,18 @@ public final class OrderTransformer {
             input = mapper.readValue(payload, OrderInput.class);
         } catch (JsonProcessingException malformedJson) {
             return rejected(null, null, "MALFORMED_JSON",
-                    "Payload không phải JSON hợp lệ", payload);
+                    "Payload is not valid JSON", payload);
         }
 
         if (input == null) {
             return rejected(null, null, "EMPTY_EVENT",
-                    "Payload JSON không chứa order object", payload);
+                    "JSON payload does not contain an order object", payload);
         }
 
         String reasonCode = validate(input);
         if (reasonCode != null) {
             return rejected(input.eventId(), input.orderId(),
-                    reasonCode, "Order không đạt business validation", payload);
+                    reasonCode, "Order failed business validation", payload);
         }
 
         OrderOutput output = new OrderOutput(
@@ -428,7 +428,7 @@ public final class OrderTransformer {
                     mapper.writeValueAsString(output));
         } catch (JsonProcessingException serializationFailure) {
             throw new IllegalStateException(
-                    "Không serialize được accepted event", serializationFailure);
+                    "Cannot serialize accepted event", serializationFailure);
         }
     }
 
@@ -495,54 +495,54 @@ public final class OrderTransformer {
                     mapper.writeValueAsString(rejected));
         } catch (JsonProcessingException serializationFailure) {
             throw new IllegalStateException(
-                    "Không serialize được rejected event", serializationFailure);
+                    "Cannot serialize rejected event", serializationFailure);
         }
     }
 }
 ~~~
 
-Code này chỉ minh họa validation cho lab. Trong production, cần giới hạn kích thước payload lưu ở rejected topic, redact dữ liệu nhạy cảm, xác định chính sách tiền tệ/rounding và quản lý schema version. Lỗi parse JSON được phân loại là dữ liệu không hợp lệ; lỗi serialize output hoặc lỗi dependency vẫn được ném ra để transaction rollback.
+This code illustrates validation for the lab. In production, limit payload sizes stored in the rejected topic, redact sensitive data, define currency/rounding policies, and manage schema versions. JSON parse errors are classified as invalid data; output serialization errors or dependency failures are still thrown so the transaction rolls back.
 
-Nếu dùng Java 11 hoặc thấp hơn, thay record bằng POJO immutable và getter. Thêm Jackson Databind cùng các import DTO/Java time cần thiết vào project.
+If using Java 11 or earlier, replace records with immutable POJOs and getters. Add Jackson Databind along with the necessary DTO and `java.time` imports to the project.
 
-### 7.4. Vì sao phải gửi offset vào transaction?
+### 7.4. Why Send Offsets Into the Transaction?
 
-Giả sử batch đọc từ partition 0 các offset 10, 11 và 12. Offset kế tiếp cần commit là 13. Nếu batch đọc từ nhiều partition, cần một offset tiếp theo cho mỗi partition:
+Suppose a batch reads offsets 10, 11, and 12 from partition 0. The next offset to commit is 13. If the batch reads from multiple partitions, a next offset is required for each partition:
 
 ~~~text
-orders.raw-0: đọc 10, 11, 12 -> commit offset 13
-orders.raw-1: đọc 20, 21     -> commit offset 22
-orders.raw-2: đọc 7          -> commit offset 8
+orders.raw-0: read 10, 11, 12 -> commit offset 13
+orders.raw-1: read 20, 21     -> commit offset 22
+orders.raw-2: read 7          -> commit offset 8
 ~~~
 
-Kafka lưu consumer group offsets theo partition. sendOffsetsToTransaction đưa các offset này vào transaction cùng output records. consumer.groupMetadata() cung cấp generation/member metadata để broker xác minh consumer group vẫn ở generation hợp lệ. Nếu partition đã bị revoke và metadata cũ không còn hợp lệ, transaction không thể tùy tiện commit offset của owner cũ.
+Kafka stores consumer group offsets per partition. `sendOffsetsToTransaction` includes these offsets in the same transaction as the output records. `consumer.groupMetadata()` supplies generation and member metadata so the broker can verify the consumer group is still in a valid generation. If partitions were revoked and old metadata is stale, the transaction cannot arbitrarily commit offsets belonging to a previous owner.
 
-Không dùng offset cuối cùng vừa đọc mà quên cộng 1: offset commit là vị trí record tiếp theo cần đọc, không phải offset của record cuối cùng đã xử lý.
+Do not use the last read offset without adding 1: the committed offset represents the next record position to read, not the offset of the last processed record.
 
-### 7.5. Transaction boundary và giới hạn
+### 7.5. Transaction Boundaries and Limitations
 
-Một transaction có thể chứa nhiều output record và offset của nhiều input partition. Chỉ commit sau khi toàn bộ record trong batch đã được biến đổi và gửi thành công.
+A single transaction can include multiple output records and offsets for multiple input partitions. Commit only after every record in the batch has been transformed and sent successfully.
 
-Nếu một send thất bại:
+If a send fails:
 
-- Không commit offsets của batch.
-- Abort transaction nếu producer còn ở trạng thái có thể abort.
-- Không tự ghi output lần nữa bên ngoài transaction.
-- Retry batch sau backoff hoặc để supervisor khởi động lại worker.
+- Do not commit batch offsets.
+- Abort the transaction if the producer is still in an abortable state.
+- Do not re-write outputs outside the transaction.
+- Retry the batch after backoff or let a supervisor restart the worker.
 
-Nếu producer bị fence, producer đã mất quyền sở hữu transactional ID. Không tiếp tục vòng lặp bằng instance đó. Khởi động một producer mới với identity đúng sau khi xác nhận instance cũ đã dừng.
+If a producer is fenced, it has lost ownership of the transactional ID. Do not continue the loop with that instance. Start a new producer with proper identity after confirming the old instance has stopped.
 
-Với lỗi commit timeout hoặc lỗi coordinator, trạng thái transaction có thể cần được xác định lại theo protocol. Không tự commit offset thủ công để sửa trạng thái không rõ ràng; đóng/recreate producer theo hướng dẫn client và quan sát transaction coordinator trước khi tiếp tục.
+For commit timeouts or coordinator errors, transaction status may need resolution according to the protocol. Never manually commit offsets to patch over an uncertain state; close/recreate the producer per client guidelines and inspect the transaction coordinator before continuing.
 
-Exactly-once của Kafka áp dụng cho output records và consumer offsets nằm trong transaction Kafka. Nếu transform gọi database, REST API, gửi email hoặc ghi filesystem thì side effect đó không tự rollback cùng Kafka transaction. Dùng outbox/inbox, idempotency key hoặc transaction boundary của hệ thống ngoài để xử lý phần này.
+Kafka's exactly-once applies to output records and consumer offsets included inside the Kafka transaction. If transformations call a database, REST API, send email, or write to a filesystem, those side effects do not automatically roll back with the Kafka transaction. Use outbox/inbox, idempotency keys, or external system transaction boundaries to handle those cases.
 
-## 8. Triển khai bằng Spring Kafka
+## 8. Implementation with Spring Kafka
 
-Spring Kafka có thể để listener container quản lý transaction. Khi listener xử lý thành công, container gửi offsets của record/batch vào Kafka transaction rồi commit. KafkaTemplate dùng cùng ProducerFactory sẽ tham gia transaction hiện tại.
+Spring Kafka allows the listener container to manage transactions. When the listener completes successfully, the container sends record/batch offsets into the Kafka transaction and commits. Any `KafkaTemplate` sharing the same `ProducerFactory` participates in the active transaction.
 
-### 8.1. Cấu hình producer factory và transaction manager
+### 8.1. Configure Producer Factory and Transaction Manager
 
-Ví dụ cấu hình Java:
+Example Java configuration:
 
 ~~~java
 @Bean
@@ -577,11 +577,11 @@ KafkaTransactionManager<String, String> ordersKafkaTransactionManager(
 }
 ~~~
 
-app.instance-id phải khác nhau giữa các instance chạy đồng thời. Prefix được Spring Kafka kết hợp với suffix để tạo transactional ID cho producer. Tất cả KafkaTemplate dùng trong listener phải lấy producer từ cùng ProducerFactory đang được transaction manager quản lý.
+`app.instance-id` must differ across concurrently running instances. Spring Kafka combines the prefix with a suffix to form the producer transactional ID. Every `KafkaTemplate` used inside the listener must obtain its producer from the same `ProducerFactory` managed by the transaction manager.
 
-Ví dụ cấu hình app.instance-id là worker-1 trên replica thứ nhất và worker-2 trên replica thứ hai. Không cấp cùng một giá trị cho hai instance hoạt động đồng thời.
+For example, configure `app.instance-id` as `worker-1` on the first replica and `worker-2` on the second replica. Never assign the same value to two concurrently active instances.
 
-### 8.2. Cấu hình listener container
+### 8.2. Configure the Listener Container
 
 ~~~java
 @Bean
@@ -601,7 +601,7 @@ ordersTransactionalListenerFactory(
 }
 ~~~
 
-Consumer factory cần cấu hình tối thiểu:
+Minimum required consumer factory settings:
 
 ~~~properties
 enable.auto.commit=false
@@ -609,11 +609,11 @@ isolation.level=read_committed
 group.id=orders-pipeline-v1
 ~~~
 
-Với transactional listener, container bắt đầu transaction trước khi gọi listener. Nếu listener hoàn tất bình thường, offset được gửi vào transaction và transaction commit. Nếu listener ném exception, transaction rollback và input offset không được commit bởi transaction đó.
+With a transactional listener, the container begins a transaction before invoking the listener. If the listener completes normally, offsets are sent into the transaction and committed. If the listener throws an exception, the transaction rolls back and the input offset is not committed by that transaction.
 
-API cấu hình có thể khác giữa các phiên bản Spring Kafka. Đối chiếu đúng phiên bản dependency đang dùng; ví dụ trên dùng API listener container có KafkaAwareTransactionManager.
+Configuration APIs may vary slightly across Spring Kafka versions. Verify against the exact dependency version you are using; the example above uses the listener container API with `KafkaAwareTransactionManager`.
 
-### 8.3. Listener đọc, biến đổi và ghi
+### 8.3. Read, Transform, and Write Listener
 
 ~~~java
 @Component
@@ -646,230 +646,231 @@ class OrderPipelineListener {
 }
 ~~~
 
-Trong ví dụ này, send được chờ hoàn tất để lỗi publish được truyền về listener. Nếu transformer trả về rejected result, listener vẫn gửi record vào orders.rejected và return bình thường; container commit rejected record cùng input offset.
+In this example, `send` is awaited to completion so publish failures propagate back to the listener. If the transformer returns a rejected result, the listener still sends the record to `orders.rejected` and returns normally; the container commits the rejected record together with the input offset.
 
-Nếu dependency tạm thời lỗi, transformer ném exception. Container rollback transaction; record đầu vào sẽ được giao lại theo cơ chế rollback/recovery đã cấu hình. Không bắt rồi nuốt exception nếu muốn transaction rollback.
+If a dependency fails transiently, the transformer throws an exception. The container rolls back the transaction; the input record will be redelivered according to the configured rollback/recovery mechanism. Never catch and swallow the exception if you want the transaction to roll back.
 
-### 8.4. Retry và dead-letter trong Spring Kafka
+### 8.4. Retry and Dead-Letter Handling in Spring Kafka
 
-Cấu hình retry cần phân biệt lỗi transient và lỗi không thể phục hồi:
+Retry configuration must distinguish transient faults from unrecoverable errors:
 
-- Lỗi tạm thời: rollback transaction và retry với backoff hữu hạn.
-- Lỗi dữ liệu nghiệp vụ: gửi orders.rejected trong transaction của listener rồi return.
-- Lỗi code/schema hoặc authorization: dừng hoặc cảnh báo theo policy; tránh retry vô hạn.
-- Sau số lần retry tối đa: dùng recovery/DLT policy được thiết kế rõ ràng.
+- Transient faults: roll back the transaction and retry with bounded backoff.
+- Business data errors: send to `orders.rejected` inside the listener transaction and return.
+- Code/schema or authorization errors: stop or alert per policy; avoid infinite retries.
+- After exhausting max retries: apply an explicitly designed recovery/DLT policy.
 
-Nếu dùng DefaultAfterRollbackProcessor để recover record sang DLT, cần quyết định DLT send có nằm trong transaction mới hay không, cách commit recovered offset và cách tránh mất record. Cấu hình các tùy chọn transaction/recovery theo đúng phiên bản Spring Kafka. Không mặc định rằng mọi DeadLetterPublishingRecoverer đều tự động có semantics giống transaction của listener.
+If using `DefaultAfterRollbackProcessor` to recover records to a DLT, decide whether the DLT send runs inside a new transaction, how recovered offsets are committed, and how record loss is avoided. Configure transaction/recovery options according to your Spring Kafka version. Never assume every `DeadLetterPublishingRecoverer` automatically shares the exact transactional semantics of the listener.
 
-Không kết hợp một listener transactional với lệnh commit offset thủ công. Để container quản lý offset của listener.
+Do not combine a transactional listener with manual offset commit commands. Let the container manage the listener's offsets.
 
-## 9. Chạy lab từ đầu đến cuối
+## 9. Run the Lab End-to-End
 
-### 9.1. Chuẩn bị môi trường
+### 9.1. Prepare the Environment
 
-Cần có:
+Prerequisites:
 
-- Kafka cluster lab đang chạy và có thể truy cập qua localhost:9092.
-- Ba topic orders.raw, orders.accepted và orders.rejected.
-- Java project có Kafka clients hoặc Spring Kafka tương thích với broker.
-- Kafka Java client, Jackson Databind; nếu triển khai Spring thì thêm Spring Kafka (dùng phiên bản do Spring Boot BOM quản lý).
-- Jackson Databind nếu dùng transformer JSON ở trên.
-- Một instance ID duy nhất cho mỗi worker đang chạy.
+- A running lab Kafka cluster reachable at `localhost:9092`.
+- Three topics: `orders.raw`, `orders.accepted`, and `orders.rejected`.
+- A Java project with Kafka clients or Spring Kafka compatible with the broker.
+- Kafka Java client, Jackson Databind; if implementing with Spring, add Spring Kafka (using the version managed by the Spring Boot BOM).
+- Jackson Databind if using the JSON transformer above.
+- A unique instance ID for each running worker.
 
-Nếu dùng cluster bảo mật, thay bootstrap server và bổ sung security properties cho producer/consumer. Không dùng superuser cho principal ứng dụng; cấp quyền đọc orders.raw, ghi orders.accepted/orders.rejected và quyền transactional ID cần thiết.
+If using a secured cluster, update the bootstrap servers and add security properties for producers/consumers. Never use a superuser principal for the application; grant read permissions on `orders.raw`, write permissions on `orders.accepted`/`orders.rejected`, and the required transactional ID permissions.
 
-### 9.2. Produce event hợp lệ
+### 9.2. Produce a Valid Event
 
-Chạy console producer có key separator là dấu hai chấm:
+Run the console producer with `:` as the key separator:
 
 ~~~bash
 kafka-console-producer.sh --bootstrap-server localhost:9092 --topic orders.raw --property parse.key=true --property key.separator=:
 ~~~
 
-Nhập một dòng:
+Enter one line:
 
 ~~~text
 order-9001:{"eventId":"evt-10001","orderId":"order-9001","customerId":"customer-42","currency":"VND","amount":1250000,"items":[{"sku":"KB-01","quantity":1,"unitPrice":900000},{"sku":"MS-02","quantity":1,"unitPrice":350000}],"occurredAt":"2026-11-20T09:30:00Z"}
 ~~~
 
-Key order-9001 giúp partitioner phân phối các event của cùng order vào cùng partition. Producer của ứng dụng cần giữ contract này; nếu key rỗng hoặc khác orderId, ordering theo aggregate có thể không còn đúng.
+Key `order-9001` helps the partitioner route events for the same order to the same partition. Application producers must uphold this contract; if the key is empty or differs from `orderId`, per-aggregate ordering may break.
 
-### 9.3. Produce event không hợp lệ
+### 9.3. Produce an Invalid Event
 
-Gửi event có amount bằng 0 hoặc tổng item không khớp amount:
+Send an event with `amount` equal to 0 or whose item total mismatches `amount`:
 
 ~~~text
 order-9002:{"eventId":"evt-10002","orderId":"order-9002","customerId":"customer-42","currency":"VND","amount":0,"items":[{"sku":"KB-01","quantity":1,"unitPrice":900000}],"occurredAt":"2026-11-20T09:31:00Z"}
 ~~~
 
-Transformer phải tạo rejected event với reasonCode phù hợp. Input offset chỉ được commit khi rejected output được commit trong transaction.
+The transformer should produce a rejected event with the appropriate `reasonCode`. The input offset is committed only when the rejected output commits inside the transaction.
 
-### 9.4. Khởi động pipeline và đọc kết quả
+### 9.4. Start the Pipeline and Read Results
 
-Khởi động worker native Java hoặc Spring Kafka. Dùng consumer group orders-pipeline-v1 và một transactional ID/prefix duy nhất cho instance.
+Start either the native Java worker or the Spring Kafka worker. Use consumer group `orders-pipeline-v1` and a unique transactional ID/prefix for the instance.
 
-Đọc accepted topic:
+Read the accepted topic:
 
 ~~~bash
 kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders.accepted --from-beginning --property print.key=true --consumer-property isolation.level=read_committed
 ~~~
 
-Đọc rejected topic:
+Read the rejected topic:
 
 ~~~bash
 kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders.rejected --from-beginning --property print.key=true --consumer-property isolation.level=read_committed
 ~~~
 
-Kiểm tra key, eventId, status, pipelineVersion và reasonCode. Không yêu cầu accepted topic phải có record cho order bị reject; mỗi input event phải tạo đúng một kết quả theo contract.
+Inspect key, `eventId`, `status`, `pipelineVersion`, and `reasonCode`. The accepted topic should not contain records for rejected orders; each input event should produce exactly one outcome according to the contract.
 
-### 9.5. Kiểm tra consumer group offsets
+### 9.5. Inspect Consumer Group Offsets
 
-Dùng lệnh sau để xem trạng thái group:
+Use the following command to view group status:
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group orders-pipeline-v1
 ~~~
 
-Đối chiếu CURRENT-OFFSET, LOG-END-OFFSET và LAG của từng partition. Offset chỉ tiến sau khi transaction chứa output tương ứng được commit. Lag có thể còn tồn tại trong lúc transaction đang mở hoặc consumer đang xử lý batch.
+Compare `CURRENT-OFFSET`, `LOG-END-OFFSET`, and `LAG` for each partition. Offsets advance only after the transaction containing the corresponding outputs commits. Lag may temporarily appear while a transaction is open or the consumer is processing a batch.
 
-### 9.6. Mô phỏng crash trước commit
+### 9.6. Simulate a Crash Before Commit
 
-Trong môi trường lab, thêm một test hook sau khi producer gửi hết output nhưng trước sendOffsetsToTransaction/commitTransaction. Ghi log marker để biết worker đã tới điểm này, sau đó dừng process đột ngột.
+In the lab environment, insert a test hook after the producer finishes sending outputs but before `sendOffsetsToTransaction`/`commitTransaction`. Log a marker so you know the worker reached that point, then kill the process abruptly.
 
-Kết quả mong đợi:
+Expected results:
 
-1. Transaction chưa commit nên output chưa hiển thị với consumer read_committed.
-2. Consumer group offset chưa được commit bởi transaction đó.
-3. Khởi động lại worker với cùng transactional.id của logical instance.
-4. initTransactions hoàn tất việc xử lý transaction cũ còn dang dở theo protocol.
-5. Worker đọc lại input record và xử lý trong transaction mới.
-6. Sau commit thành công, downstream read_committed thấy một kết quả cho input event.
+1. Because the transaction did not commit, outputs are not visible to `read_committed` consumers.
+2. The consumer group offset was not committed by that transaction.
+3. Restart the worker with the same `transactional.id` for the logical instance.
+4. `initTransactions` completes resolution of the unfinished prior transaction per protocol.
+5. The worker re-reads the input records and processes them in a new transaction.
+6. After commit succeeds, downstream `read_committed` consumers see one outcome for the input event.
 
-Không dùng cùng transactional.id cho hai process đang chạy đồng thời. Nếu khởi động instance mới trong khi instance cũ chưa chết, producer mới sẽ fence instance cũ; đó là hành vi mong đợi nhưng cần được quan sát trong lab.
+Never use the same `transactional.id` for two concurrently running processes. If you start a new instance while the old instance is still alive, the new producer fences the old one; that is expected behavior, though it should be observed intentionally in the lab.
 
-### 9.7. Mô phỏng lỗi dependency
+### 9.7. Simulate a Dependency Failure
 
-Tạm thời làm transformer ném exception cho một event được chọn, trước khi gửi output. Xác minh transaction rollback và input offset không tiến. Khôi phục dependency rồi restart/retry worker; event phải được xử lý lại.
+Temporarily make the transformer throw an exception for a selected event before sending output. Verify the transaction rolls back and the input offset does not advance. Restore the dependency and restart/retry the worker; the event should be reprocessed.
 
-Không biến lỗi dependency thành rejected event. Rejected topic dành cho dữ liệu không hợp lệ theo business contract, không phải nơi chứa mọi lỗi vận hành.
+Do not convert dependency errors into rejected events. The rejected topic is for data violating the business contract, not a catch-all sink for operational failures.
 
-## 10. Ma trận kiểm thử và tiêu chí đạt
+## 10. Test Matrix and Acceptance Criteria
 
-Chạy từng case trên cluster lab riêng, lưu output topic, consumer group offset và log của worker.
+Run each case on a dedicated lab cluster, saving output topics, consumer group offsets, and worker logs.
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| TX-01 | Event hợp lệ | Có đúng một accepted event; input offset tiến |
-| TX-02 | Event sai business validation | Có đúng một rejected event; input offset tiến |
-| TX-03 | JSON malformed | Có rejected event với reasonCode MALFORMED_JSON; input offset tiến |
-| TX-04 | Exception transient trước khi send | Transaction rollback; input offset không tiến |
-| TX-05 | Send output thất bại | Không có output committed; input offset không tiến |
-| TX-06 | Crash sau send nhưng trước commit | read_committed không thấy output của transaction dang dở; offset chưa commit |
-| TX-07 | Restart cùng transactional.id sau crash | Input được xử lý lại; chỉ một kết quả committed được quan sát |
-| TX-08 | Producer mới dùng cùng transactional.id khi producer cũ còn sống | Producer cũ bị fenced và không thể tiếp tục ghi |
-| TX-09 | Rebalance khi batch đang xử lý | Group metadata cũ không được phép commit offset cho generation mới; worker xử lý rollback/recovery |
-| TX-10 | Downstream dùng read_committed | Chỉ đọc output của transaction đã commit |
-| TX-11 | Downstream dùng read_uncommitted trong lab | Có thể quan sát record chưa commit hoặc record thuộc transaction bị abort; dùng để minh họa khác biệt isolation |
-| TX-12 | Crash sau commit thành công | Input offset đã tiến; restart không xử lý lại batch đã commit |
+| TX-01 | Valid event | Exactly one accepted event; input offset advances |
+| TX-02 | Business validation failure | Exactly one rejected event; input offset advances |
+| TX-03 | Malformed JSON | Rejected event with `reasonCode` `MALFORMED_JSON`; input offset advances |
+| TX-04 | Transient exception before send | Transaction rolls back; input offset does not advance |
+| TX-05 | Output send fails | No committed output; input offset does not advance |
+| TX-06 | Crash after send but before commit | `read_committed` sees no output from the incomplete transaction; offset uncommitted |
+| TX-07 | Restart with same `transactional.id` after crash | Input is reprocessed; only one committed outcome is observed |
+| TX-08 | New producer uses same `transactional.id` while old producer is alive | Old producer is fenced and cannot continue writing |
+| TX-09 | Rebalance mid-batch | Stale group metadata cannot commit offsets for the new generation; worker handles rollback/recovery |
+| TX-10 | Downstream uses `read_committed` | Reads only outputs from committed transactions |
+| TX-11 | Downstream uses `read_uncommitted` in lab | May observe uncommitted or aborted transaction records; illustrates isolation differences |
+| TX-12 | Crash after successful commit | Input offset has advanced; restart does not reprocess the committed batch |
 
-Tiêu chí đạt:
+Acceptance criteria:
 
-- Mỗi input record được phân loại thành accepted hoặc rejected theo business contract.
-- Output và input offset không bị tách rời khi transaction commit/abort.
-- Không có consumer downstream read_committed nhìn thấy output của transaction bị abort.
-- Rebalance và producer fencing không tạo ra commit offset từ consumer owner cũ.
-- Worker restart không tạo duplicate committed output cho cùng một input trong phạm vi pipeline Kafka.
-- Log đủ để truy vết transaction, partition, offset và eventId nhưng không lộ payload nhạy cảm.
+- Every input record is classified as accepted or rejected per the business contract.
+- Outputs and input offsets never diverge on transaction commit/abort.
+- No downstream `read_committed` consumer observes outputs from an aborted transaction.
+- Rebalances and producer fencing never allow an old consumer owner to commit offsets.
+- Worker restarts produce no duplicate committed outputs for the same input within the Kafka pipeline scope.
+- Logs capture enough context to trace transactions, partitions, offsets, and `eventId` without leaking sensitive payloads.
 
-Để xác minh đúng, dùng consumer test có group riêng và isolation.level=read_committed. Tránh đọc output bằng một công cụ mặc định read_uncommitted rồi kết luận rằng record aborted đã được publish thành công.
+To verify accurately, use a test consumer with a dedicated group and `isolation.level=read_committed`. Avoid reading outputs with a tool defaulting to `read_uncommitted` and mistakenly concluding that aborted records were successfully published.
 
-## 11. Tuning và vận hành pipeline
+## 11. Pipeline Tuning and Operations
 
-### 11.1. Batch size và thời gian xử lý
+### 11.1. Batch Size and Processing Duration
 
-Một transaction cho mỗi poll batch giúp giảm overhead so với transaction cho từng record, nhưng batch quá lớn làm tăng thời gian mở transaction và lượng dữ liệu phải retry khi abort.
+One transaction per poll batch reduces overhead compared to one transaction per record, but overly large batches lengthen open transaction duration and increase how much work must be retried on abort.
 
-Điều chỉnh đồng thời:
+Tune together:
 
-- max.poll.records: số record tối đa trong một lần poll.
-- max.poll.interval.ms: thời gian tối đa giữa các lần poll tiếp theo.
-- transaction.timeout.ms: thời gian broker cho phép transaction hoàn tất.
-- max.block.ms và request.timeout.ms: giới hạn chờ metadata/buffer/request theo client.
-- Số partition và concurrency: quyết định mức song song của consumer group.
+- `max.poll.records`: maximum records returned in one poll.
+- `max.poll.interval.ms`: maximum allowed time between consecutive polls.
+- `transaction.timeout.ms`: how long the broker allows a transaction to remain open before timing out.
+- `max.block.ms` and `request.timeout.ms`: client wait bounds for metadata/buffers/requests.
+- Partition count and concurrency: determine consumer group parallelism.
 
-Thời gian xử lý batch cộng thời gian send/commit phải thấp hơn max.poll.interval.ms với headroom đủ lớn. transaction.timeout.ms phải đủ cho batch nhưng không vượt transaction.max.timeout.ms của broker. Nếu xử lý ngoài Kafka quá lâu, tách bước đó ra hoặc dùng asynchronous workflow có idempotency thay vì giữ transaction mở lâu.
+Batch processing time plus send/commit duration must stay well below `max.poll.interval.ms` with adequate headroom. `transaction.timeout.ms` must cover the batch without exceeding the broker's `transaction.max.timeout.ms`. If external processing outside Kafka takes too long, decouple that step or use an idempotent asynchronous workflow instead of holding a transaction open.
 
-### 11.2. Throughput và transaction size
+### 11.2. Throughput and Transaction Size
 
-- Tăng partition khi cần tăng parallelism, sau khi đánh giá lại key distribution và ordering.
-- Chọn max.poll.records dựa trên payload size, thời gian transform và transaction latency.
-- Dùng producer batching/compression phù hợp để giảm network overhead.
-- Theo dõi buffer exhaustion, request latency và broker throttling.
-- Không gom transaction quá lớn; transaction lớn làm tăng memory, coordinator work và thời gian recovery.
-- Giới hạn số output record cho mỗi input event và kích thước rejected payload.
+- Increase partitions when higher parallelism is needed, after re-evaluating key distribution and ordering.
+- Choose `max.poll.records` based on payload size, transform duration, and transaction latency.
+- Use appropriate producer batching/compression to reduce network overhead.
+- Monitor buffer exhaustion, request latency, and broker throttling.
+- Avoid overly large transactions; large transactions increase memory, coordinator work, and recovery time.
+- Bound the number of output records per input event and the size of rejected payloads.
 
-### 11.3. Consumer visibility và Last Stable Offset
+### 11.3. Consumer Visibility and Last Stable Offset
 
-Consumer read_committed chỉ đọc tới Last Stable Offset (LSO), tức ranh giới dữ liệu ổn định trước các transaction đang mở. Một transaction kéo dài có thể làm record phía sau chưa hiển thị với read_committed consumer dù record đã được append.
+A `read_committed` consumer reads only up to the Last Stable Offset (LSO), the boundary of stable data preceding any open transactions. A long-running transaction can prevent records appended afterward from becoming visible to `read_committed` consumers even though they are already in the log.
 
-Vì vậy cần theo dõi transaction duration và timeout, không để worker giữ transaction mở khi chờ dependency chậm. Đây là một nguyên nhân làm downstream lag dù broker vẫn nhận produce traffic.
+Therefore, monitor transaction duration and timeouts, and never let workers hold transactions open while waiting on slow dependencies. This is a common reason downstream lag climbs even while brokers continue accepting produce traffic.
 
-### 11.4. Metrics và log nên theo dõi
+### 11.4. Metrics and Logs to Monitor
 
-| Nhóm | Tín hiệu |
+| Category | Signals |
 |---|---|
-| Consumer | Lag theo partition, poll interval, rebalance count, records consumed |
+| Consumer | Per-partition lag, poll interval, rebalance count, records consumed |
 | Producer | Send latency, record errors, buffer wait, request retries |
-| Transaction | Commit latency, abort count, transaction timeout, fencing errors |
-| Broker | Under-replicated partitions, request queue, disk/network throughput |
-| Pipeline | Accepted/rejected rate, validation reasonCode, processing duration |
+| Transaction | Commit latency, abort count, transaction timeouts, fencing errors |
+| Broker | Under-replicated partitions, request queues, disk/network throughput |
+| Pipeline | Accepted/rejected rates, validation `reasonCode`, processing duration |
 | Reliability | Restart count, retry count, batch replay count, DLQ/rejected growth |
 
-Tên JMX metric phụ thuộc Kafka/client version và hệ thống export. Chọn metric có thật trong release đang chạy, rồi đặt alert theo SLO của pipeline.
+Exact JMX metric names depend on the Kafka/client version and exporter setup. Verify real metrics exposed in your running release, then set alerts aligned with pipeline SLOs.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Producer khởi động nhưng transaction lỗi | Chưa gọi initTransactions hoặc transactional ID không hợp lệ | Gọi initTransactions một lần trước khi xử lý; kiểm tra broker transaction config |
-| ProducerFencedException | Hai instance dùng cùng transactional.id | Đảm bảo ID duy nhất giữa instance đang chạy; dừng instance cũ |
-| Transaction timeout | Batch lớn hoặc dependency chậm | Giảm batch, tối ưu transform, điều chỉnh timeout trong giới hạn broker |
-| Consumer lag tăng khi transaction mở | LSO bị giữ bởi transaction dài | Giảm thời gian transaction; tìm worker bị treo |
-| Output có nhưng input offset không tiến | Output được ghi ngoài transaction hoặc offset commit độc lập | Đưa cả output và offsets vào cùng transaction |
-| Input offset tiến nhưng output thiếu | Offset commit riêng trước output | Bỏ manual commit; dùng sendOffsetsToTransaction hoặc transactional container |
-| Transaction bị abort liên tục | ACL, producer fencing, rebalance hoặc lỗi send | Đọc root cause; kiểm tra group generation và quyền transactional ID |
-| Consumer đọc record chưa commit | isolation.level đang là read_uncommitted | Đặt read_committed cho consumer cần chỉ thấy committed data |
-| Consumer downstream không thấy output ngay | Transaction chưa commit hoặc LSO bị chặn | Kiểm tra transaction coordinator, commit latency và open transaction |
-| Duplicate ở database/API | Side effect ngoài Kafka transaction | Dùng idempotency key, inbox/outbox hoặc transaction riêng của hệ thống ngoài |
+| Producer starts but transaction fails | `initTransactions` not called or invalid transactional ID | Call `initTransactions` once before processing; check broker transaction config |
+| `ProducerFencedException` | Two instances using the same `transactional.id` | Ensure unique IDs across running instances; stop the old instance |
+| Transaction timeout | Large batch or slow dependency | Reduce batch size, optimize transforms, adjust timeout within broker limits |
+| Consumer lag grows while transaction is open | LSO held back by a long-running transaction | Shorten transaction duration; find stalled workers |
+| Output exists but input offset did not advance | Output written outside transaction or offset committed independently | Include both outputs and offsets in the same transaction |
+| Input offset advances but output is missing | Offset committed separately before output | Remove manual commits; use `sendOffsetsToTransaction` or transactional container |
+| Transactions abort repeatedly | ACLs, producer fencing, rebalances, or send errors | Check root cause; inspect group generation and transactional ID permissions |
+| Consumer reads uncommitted records | `isolation.level` is `read_uncommitted` | Set `read_committed` for consumers that must see only committed data |
+| Downstream consumer does not see outputs immediately | Transaction not yet committed or LSO blocked | Check transaction coordinator, commit latency, and open transactions |
+| Duplicates in database/API | Side effects outside Kafka transaction | Use idempotency keys, inbox/outbox, or target-system transactions |
 
-## 13. Giới hạn và nguyên tắc thiết kế
+## 13. Limitations and Design Principles
 
-1. Input topic, output topic và consumer group offsets phải thuộc cùng Kafka cluster để Kafka transaction atomically commit output và offsets. Kafka transaction không trải qua hai cluster độc lập.
-2. Exactly-once ở đây là read-process-write trong Kafka. Database, REST API, email và filesystem không tự tham gia transaction Kafka.
-   Idempotent producer chống retry trùng ở protocol producer; nó không tự loại hai input record khác offset nhưng mang cùng eventId. Nếu business cần deduplication, xác định eventId ổn định và thiết kế inbox/idempotency ở consumer hoặc hệ thống đích.
-3. Ordering chỉ được bảo đảm trong một partition. Dùng cùng key và partitioning contract; không giả định thứ tự toàn cục giữa nhiều partition hoặc nhiều output topic.
-4. Consumer downstream cần read_committed nếu không muốn nhìn thấy record từ transaction chưa commit/đã abort.
-5. transactional.id phải duy nhất giữa producer instance đồng thời; producer fencing là cơ chế bảo vệ ownership.
-6. Transaction timeout, max poll interval và thời gian xử lý phải được thiết kế cùng nhau.
-7. Rejected topic không phải nơi đẩy mọi lỗi. Chỉ dùng cho record không đạt contract; lỗi hạ tầng cần retry/rollback và lỗi cấu hình cần alert.
+1. Input topics, output topics, and consumer group offsets must belong to the same Kafka cluster for a Kafka transaction to commit outputs and offsets atomically. Kafka transactions do not span two independent clusters.
+2. Exactly-once here refers to read-process-write inside Kafka. Databases, REST APIs, email, and filesystems do not automatically participate in Kafka transactions.
+   An idempotent producer prevents duplicate retries at the producer protocol level; it does not deduplicate two input records at different offsets carrying the same `eventId`. When business logic requires deduplication, define a stable `eventId` and implement inbox/idempotency at the consumer or target system.
+3. Ordering is guaranteed only within a single partition. Maintain consistent keys and partitioning contracts; do not assume global order across multiple partitions or multiple output topics.
+4. Downstream consumers need `read_committed` if they must not observe records from uncommitted or aborted transactions.
+5. `transactional.id` must be unique among concurrent producer instances; producer fencing is the mechanism enforcing ownership.
+6. Transaction timeout, max poll interval, and processing duration must be designed together.
+7. The rejected topic is not a dumping ground for every error. Reserve it for records violating the contract; infrastructure errors require retry/rollback and configuration errors require alerts.
 
-## 14. Checklist hoàn tất
+## 14. Completion Checklist
 
-- [ ] Tạo được orders.raw, orders.accepted và orders.rejected.
-- [ ] Producer đầu vào dùng orderId làm key.
-- [ ] Consumer tắt auto commit và dùng read_committed.
-- [ ] Producer bật idempotence, acks=all và transactional.id riêng.
-- [ ] Gọi initTransactions trước khi xử lý batch.
-- [ ] Mỗi batch có beginTransaction và commit/abort rõ ràng.
-- [ ] Output accepted/rejected được gửi trong transaction.
-- [ ] Offset tiếp theo của từng partition được tính đúng bằng last offset + 1.
-- [ ] Gọi sendOffsetsToTransaction với consumer.groupMetadata().
-- [ ] Không gọi commitSync/commitAsync cho cùng input offsets.
-- [ ] Spring Kafka listener container và KafkaTemplate dùng cùng ProducerFactory.
-- [ ] Lỗi business được ghi rejected; lỗi transient làm rollback.
-- [ ] Crash trước commit và restart được kiểm thử.
-- [ ] Producer fencing và rebalance được kiểm thử.
-- [ ] Downstream read_committed chỉ thấy transaction đã commit.
-- [ ] Metrics, log, retry và rejected rate được theo dõi.
-- [ ] Side effect ngoài Kafka có idempotency/outbox/inbox phù hợp.
-Pipeline đọc, biến đổi và ghi bằng giao dịch giúp gắn output records với input offsets trong một commit Kafka nguyên tử. Khi xử lý thành công, consumer group tiến lên cùng lúc với output; khi transaction abort, output không hiển thị với read_committed và input có thể được xử lý lại. Để đạt semantics này, cần tắt auto commit, dùng transactional producer có ID riêng, gửi offsets qua sendOffsetsToTransaction hoặc để Spring Kafka transactional listener container quản lý, và kiểm thử crash/rebalance/fencing.
+- [ ] Created `orders.raw`, `orders.accepted`, and `orders.rejected`.
+- [ ] Inbound producer uses `orderId` as the key.
+- [ ] Consumer disables auto commit and uses `read_committed`.
+- [ ] Producer enables idempotence, `acks=all`, and a distinct `transactional.id`.
+- [ ] Calls `initTransactions` before processing batches.
+- [ ] Each batch has explicit `beginTransaction` and commit/abort handling.
+- [ ] Accepted/rejected outputs are sent within the transaction.
+- [ ] Next offset for each partition is computed accurately as last offset + 1.
+- [ ] Calls `sendOffsetsToTransaction` with `consumer.groupMetadata()`.
+- [ ] Never calls `commitSync`/`commitAsync` for the same input offsets.
+- [ ] Spring Kafka listener container and `KafkaTemplate` share the same `ProducerFactory`.
+- [ ] Business errors write to rejected; transient errors trigger rollback.
+- [ ] Crash before commit and restart have been tested.
+- [ ] Producer fencing and rebalances have been tested.
+- [ ] Downstream `read_committed` sees only committed transactions.
+- [ ] Metrics, logs, retries, and rejected rates are monitored.
+- [ ] External side effects have appropriate idempotency/outbox/inbox protections.
+
+A transactional read-transform-write pipeline binds output records and input offsets together in a single atomic Kafka commit. When processing succeeds, the consumer group advances alongside the outputs; when a transaction aborts, outputs remain hidden from `read_committed` consumers and inputs can be reprocessed. Achieving these semantics requires disabling auto commit, using a transactional producer with a unique ID, sending offsets via `sendOffsetsToTransaction` or letting a Spring Kafka transactional listener container manage them, and testing crash, rebalance, and fencing scenarios.

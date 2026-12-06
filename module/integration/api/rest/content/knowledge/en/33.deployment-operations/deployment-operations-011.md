@@ -1,24 +1,24 @@
-# Khôi phục sau sự cố và xác minh hợp đồng, dữ liệu, phụ thuộc
+# Incident Recovery and Verification of Contracts, Data, and Dependencies
 
-## 1. Khôi phục REST API không chỉ là đưa pod về trạng thái Running
+## 1. Recovering a REST API Is More Than Getting Pods to Running
 
-Sau một lần triển khai lỗi, API đơn hàng ngừng phục vụ trong 20 phút. Đội vận hành rollback ứng dụng, Kubernetes báo pod Ready và endpoint **/actuator/health** trả HTTP 200. Nhưng một phần order đã được tạo ở database chưa đi sang payment, Redis vẫn giữ dữ liệu cũ, client thấy 409 khi retry một số request, và JWT mới phát hành không được một instance xác thực. Gọi sự cố là “đã khôi phục” lúc này quá sớm.
+After a bad deployment, the orders API goes down for 20 minutes. Operators roll back the app, Kubernetes reports pods Ready, and **/actuator/health** returns HTTP 200. Yet some orders committed in the database never reached payments, Redis still serves stale data, clients get 409s retrying certain requests, and newly issued JWTs fail verification on one instance. Declaring the incident "recovered" at this point is premature.
 
-Trong module **INTEGRATION_API_REST**, khôi phục thành công phải đồng thời xác minh các ranh giới mà client phụ thuộc:
+Within **INTEGRATION_API_REST**, successful recovery requires simultaneously verifying every boundary clients depend on:
 
-1. **Hợp đồng HTTP/API:** URI, method, status, headers, content, version và OpenAPI còn hoạt động đúng.
-2. **Tính đúng đắn dữ liệu:** bản ghi bền vững, không mất/nhân đôi side effect, quan hệ tenant và trạng thái workflow nhất quán.
-3. **Phụ thuộc:** gateway, identity provider, database, cache, message broker, payment/inventory service và DNS/TLS hoạt động theo chế độ phục hồi.
-4. **Bảo mật và khả năng quan sát:** xác thực, phân quyền, rate limit, audit, metrics/traces/logs còn hiệu lực; không dùng bypass nguy hiểm để “đưa 200 lên”.
-5. **Trải nghiệm người dùng:** thao tác quan trọng thật sự hoàn thành, không chỉ endpoint health còn sống.
+1. **HTTP/API contract:** URIs, methods, statuses, headers, payloads, versioning, and OpenAPI still operate accurately.
+2. **Data correctness:** durable records intact, zero lost or duplicated side effects, tenant relationships and workflow states consistent.
+3. **Dependencies:** gateways, identity providers, databases, caches, message brokers, payment/inventory services, and DNS/TLS operating cleanly in recovery mode.
+4. **Security and observability:** authentication, authorization, rate limits, audits, and metrics/traces/logs intact; never apply dangerous bypasses just to "get 200s back".
+5. **User experience:** critical business operations actually complete, not merely health endpoints responding.
 
-**Mục tiêu học tập:** biết phân loại sự cố; phân biệt **RTO/RPO** với SLA/SLO; thiết kế runbook khôi phục theo các cổng kiểm chứng; thực hiện rollback/rollforward an toàn với schema và dữ liệu; xác minh contract HTTP cùng downstream; viết smoke/contract/reconciliation tests bằng Java/Spring; tổ chức quyết định mở traffic bằng bằng chứng.
+**Learning objectives:** classify incidents; distinguish **RTO/RPO** from SLA/SLO; design gated recovery runbooks; execute safe rollbacks/rollforwards across schemas and data; verify HTTP contracts alongside downstreams; write smoke/contract/reconciliation tests in Java/Spring; and base traffic-reopening decisions on evidence.
 
-> **Nguyên tắc:** Chỉ chuyển trạng thái **RECOVERED** khi có bằng chứng hệ thống đạt tiêu chí phục vụ đã công bố. **Liveness, readiness, HTTP 200 và một dashboard xanh không thay thế kiểm tra dữ liệu, quyền và tác động nghiệp vụ.**
+> **Principle:** Transition to **RECOVERED** only with evidence that the system meets all published serving criteria. **Liveness, readiness, HTTP 200, and green dashboards do not replace verifying data, permissions, and business outcomes.**
 
-### 1.1. Tình huống xuyên suốt: OmniOrder
+### 1.1. Running Scenario: OmniOrder
 
-API có ba thao tác chủ đạo:
+The API exposes three primary operations:
 
 ~~~http
 GET /api/orders/ord-741 HTTP/1.1
@@ -37,102 +37,102 @@ GET /api/operations/op-741 HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Hợp đồng ví dụ: POST tạo order có thể trả **201 Created** nếu hoàn tất đồng bộ, hoặc **202 Accepted + Location đến operation** nếu bất đồng bộ. GET order cần phân quyền theo tenant/owner. Idempotency-Key được lưu theo **logical intent** để retry sau timeout không tạo order trùng. Khi khôi phục, phải kiểm cả **kết quả nhận HTTP** lẫn **trạng thái sau cùng của operation**.
+Sample contract: order creation POST returns **201 Created** if completed synchronously, or **202 Accepted + Location to an operation** if asynchronous. GET order enforces tenant/owner authorization. `Idempotency-Key` is stored per **logical intent** so post-timeout retries never create duplicate orders. During recovery, verify both **HTTP responses** and **terminal operation outcomes**.
 
-## 2. RTO, RPO, SLO và blast radius: chọn đích trước khi sửa
+## 2. RTO, RPO, SLO, and Blast Radius: Pick Targets Before Fixing
 
-| Khái niệm | Câu hỏi | Ví dụ minh họa |
+| Concept | Question | Illustrative example |
 |---|---|---|
-| **RTO (Recovery Time Objective)** | Thời gian tối đa mục tiêu để khôi phục khả năng phục vụ | Checkout hoạt động lại trong 30 phút |
-| **RPO (Recovery Point Objective)** | Mức mất dữ liệu theo thời gian có thể chấp nhận | RPO 0 cho committed payment ledger; catalog có thể khác |
-| **SLO** | Tỷ lệ trải nghiệm đạt mục tiêu trong cửa sổ đo | 99,9% eligible POST được phục vụ đúng |
-| **Error budget** | Lượng sự kiện xấu cho phép theo SLO | 0,1% eligible requests trong 28 ngày |
-| **Blast radius** | Phạm vi tài nguyên, tenant, vùng, operations bị ảnh hưởng | Chỉ region A hoặc toàn checkout |
-| **MTTD / MTTR** | Thời gian phát hiện / khôi phục đo được | Chỉ số vận hành, không phải đích thay RTO |
+| **RTO (Recovery Time Objective)** | Maximum target time to restore service capability | Checkout operational again within 30 minutes |
+| **RPO (Recovery Point Objective)** | Acceptable time window of data loss | RPO 0 for committed payment ledger; catalog may differ |
+| **SLO** | Target fraction of experiences succeeding over measurement window | 99.9% of eligible POSTs served properly |
+| **Error budget** | Permissible bad events under the SLO | 0.1% of eligible requests over 28 days |
+| **Blast radius** | Scope of affected resources, tenants, regions, operations | Region A only or entire checkout |
+| **MTTD / MTTR** | Measured time to detect / time to recover | Operational metrics, not targets replacing RTO |
 
-**RTO/RPO là mục tiêu thiết kế**, không tự chứng minh hệ thống đạt chúng. RPO=0 cho một transaction liên vùng đòi cơ chế bền vững/replication/quorum tương ứng; không thể tuyên bố bằng cách thấy DB replica đã lên. Một RPO có thể khác theo **loại dữ liệu**: product catalog tái tạo được; payment/authorization ledger cần kiểm soát chặt hơn.
+**RTO/RPO are design objectives**, not automatic proof the system meets them. RPO=0 for cross-region transactions requires corresponding durability/replication/quorum mechanisms; seeing a DB replica come up does not prove it. RPO can vary by **dataset**: a product catalog is regenerable, whereas payment/authorization ledgers demand strict guarantees.
 
-Trước khi chọn biện pháp cứu dịch vụ, ghi lại:
+Before choosing remediation actions, document:
 
-- **Impact:** tài nguyên/method nào lỗi, người dùng/tenant/region nào, lỗi 5xx/429/timeout hay sai dữ liệu.
-- **Last known good:** deployment artifact/config/schema/policy và thời điểm cuối có chứng cứ tốt.
-- **Write safety:** có thể còn write đang xử lý, event đang đi, hoặc payment provider đã commit dù client timeout?
-- **Recovery options:** rollback binary, rollback traffic, rollforward patch, restore DB, replay messages, bypass cache có kiểm soát.
-- **Owner/decision:** ai được quyền đóng ghi, chuyển traffic, phục hồi dữ liệu và chấp nhận residual risk?
+- **Impact:** which resources/methods fail, which users/tenants/regions, 5xx/429/timeouts vs. corrupt data.
+- **Last known good:** deployment artifact/config/schema/policy and the last timestamp with verified good evidence.
+- **Write safety:** could in-flight writes, outgoing events, or committed provider payments exist despite client timeouts?
+- **Recovery options:** binary rollback, traffic rollback, rollforward patch, DB restore, message replay, controlled cache bypass.
+- **Owner/decision:** who is authorized to halt writes, shift traffic, restore data, and accept residual risk?
 
-Nếu không biết nguồn dữ liệu nào đã commit, **đừng xóa bảng hay reset queue để làm lỗi biến mất**. Đầu tiên phải bảo tồn chứng cứ cần thiết, giới hạn tác động và xác định khả năng tái xử lý an toàn.
+If you do not know which records committed, **never truncate tables or purge queues just to clear errors**. First preserve evidence, contain impact, and assess safe reprocessing.
 
-### 2.1. Bốn loại sự cố dễ nhầm
+### 2.1. Four Incident Types Easily Confused
 
-| Loại | Triệu chứng | Cách xác minh đầu tiên |
+| Type | Symptoms | First verification |
 |---|---|---|
-| **Availability** | 502/503/504, timeout, connection refused | Edge và application request metrics, readiness, dependency |
-| **Contract regression** | Trả 200 thay 201, thiếu Location, JSON schema đổi | Contract tests tại API boundary, diff OpenAPI |
-| **Data correctness** | Order trùng, status kẹt, mất event, đọc dữ liệu cũ | DB reconciliation, ledger, outbox/queue offsets |
-| **Security regression** | Token hợp lệ bị 401, tenant khác đọc được order, audit mất | JWT/ACL negative tests, security events/audit |
+| **Availability** | 502/503/504, timeouts, connection refused | Edge and application request metrics, readiness, dependencies |
+| **Contract regression** | Returns 200 instead of 201, missing Location, changed JSON schema | Contract tests at API boundary, OpenAPI diff |
+| **Data correctness** | Duplicate orders, stuck statuses, dropped events, stale reads | DB reconciliation, ledgers, outbox/queue offsets |
+| **Security regression** | Valid tokens get 401, cross-tenant order reads succeed, missing audits | JWT/ACL negative tests, security events/audits |
 
-Một sự cố có thể thuộc nhiều loại. **Sửa phần dễ thấy nhất không tự khôi phục các phần còn lại.**
+A single incident can span multiple categories. **Fixing the loudest symptom does not automatically heal the rest.**
 
-## 3. Quy trình ứng cứu theo cổng kiểm chứng
+## 3. Gated Recovery Workflow
 
 ~~~mermaid
 flowchart TD
-    D[Phát hiện & xác minh tác động] --> S[Ổn định, giới hạn blast radius]
-    S --> E[Giữ evidence & chụp trạng thái]
-    E --> C{Chọn rollback / rollforward / restore}
-    C --> R[Thực thi thay đổi có kiểm soát]
-    R --> H{HTTP contract đạt?}
-    H -->|Không| S
-    H -->|Có| B{Dữ liệu & workflow đạt?}
-    B -->|Không| Q[Reconcile / replay / sửa dữ liệu an toàn]
+    D[Detect & verify impact] --> S[Stabilize, bound blast radius]
+    S --> E[Preserve evidence & capture state]
+    E --> C{Choose rollback / rollforward / restore}
+    C --> R[Execute controlled change]
+    R --> H{HTTP contract passes?}
+    H -->|No| S
+    H -->|Yes| B{Data & workflows pass?}
+    B -->|No| Q[Reconcile / replay / repair data safely]
     Q --> B
-    B -->|Có| P{Phụ thuộc & bảo mật đạt?}
-    P -->|Không| S
-    P -->|Có| T[Canary và mở traffic từng phần]
-    T --> V{SLI, synthetic, outcome ổn định?}
-    V -->|Không| S
-    V -->|Có| F[Thông báo khôi phục & theo dõi hậu sự cố]
+    B -->|Yes| P{Dependencies & security pass?}
+    P -->|No| S
+    P -->|Yes| T[Canary & ramp traffic in stages]
+    T --> V{SLIs, synthetics, outcomes stable?}
+    V -->|No| S
+    V -->|Yes| F[Declare recovered & monitor post-incident]
 ~~~
 
-Các bước có thể chạy song song, nhưng **cổng mở traffic cần đồng thời thỏa các điều kiện bắt buộc**. Bảng sau gợi ý quyết định:
+Steps may run in parallel, yet **the gate to reopen traffic requires all mandatory criteria simultaneously**. Decision table:
 
-| Giai đoạn | Hành động | Bằng chứng đầu ra |
+| Stage | Actions | Exit evidence |
 |---|---|---|
-| **Detect** | So sánh edge errors, business outcomes, báo cáo khách | Incident timeline, scope, severity |
-| **Contain** | Dừng rollout, giảm traffic đến vùng lỗi, tắt feature gây side effect | Ảnh hưởng không tiếp tục mở rộng |
-| **Preserve** | Lưu release/config digest, metrics, audit, DB/queue snapshot/offset | Đủ căn cứ phân tích và đối soát |
-| **Recover** | Rollback/rollforward, failover hoặc restore có runbook | Bản triển khai và nguồn dữ liệu xác định |
-| **Verify** | HTTP, data, dependencies, security, canary | Báo cáo PASS/FAIL từng tiêu chí |
-| **Reopen** | Mở traffic theo giai đoạn với auto-stop guard | SLI và nghiệp vụ ổn định dưới tải thật |
-| **Review** | Hậu kiểm và action items | Root-cause hypotheses, thử nghiệm tái diễn |
+| **Detect** | Cross-check edge errors, business outcomes, customer reports | Incident timeline, scope, severity |
+| **Contain** | Halt rollouts, shift traffic away from broken zones, disable side-effecting feature | Impact stops expanding |
+| **Preserve** | Capture release/config digests, metrics, audits, DB/queue snapshots/offsets | Sufficient evidence for root cause and reconciliation |
+| **Recover** | Runbook-driven rollback/rollforward, failover, or restore | Known deployment and authoritative data source |
+| **Verify** | HTTP, data, dependencies, security, canary | PASS/FAIL report per criterion |
+| **Reopen** | Stage traffic ramp with auto-stop guards | SLIs and business outcomes steady under live load |
+| **Review** | Postmortem and action items | Root-cause hypotheses, regression tests |
 
-### 3.1. Phân vai và giao tiếp
+### 3.1. Roles and Communication
 
-Nên có **incident commander** điều phối thời điểm/ưu tiên, **technical leads** phụ trách phục hồi hệ thống, người giữ **data reconciliation**, người kiểm **security/tenant boundaries**, và người cập nhật stakeholder. Không để nhiều người cùng chạy schema rollback/purge/replay khác nhau trong khi không thống nhất nguồn sự thật.
+Assign an **incident commander** coordinating timing/priorities, **technical leads** executing system recovery, a **data reconciliation** lead, someone verifying **security/tenant boundaries**, and stakeholder communications. Never let multiple responders run conflicting schema rollbacks/purges/replays without agreeing on one source of truth.
 
-Mỗi quyết định quan trọng ghi **UTC timestamp, ai duyệt, command/change ID, điều kiện dừng, kỳ vọng và kết quả**. Không đưa token, dữ liệu khách hàng hoặc secret vào chat incident công khai. Khi chưa có đủ bằng chứng, thông báo đúng trạng thái **degraded / partial recovery**, không tuyên bố “mọi giao dịch đã thành công”.
+Log every key decision with **UTC timestamp, approver, command/change ID, stop conditions, expectations, and outcomes**. Never paste tokens, customer data, or secrets into public incident chats. Before full evidence arrives, communicate status accurately as **degraded / partial recovery**, never claiming "all transactions succeeded".
 
-## 4. Ổn định và chọn rollback hay rollforward
+## 4. Stabilize and Choose Rollback vs. Rollforward
 
-**Stop the bleeding** thường quan trọng hơn tìm root cause ngay. Tùy sự cố, có thể dừng rollout, giữ phiên bản tốt, giới hạn concurrency, giảm tỷ lệ traffic, tắt tác vụ gửi side effect hoặc đưa endpoint vào chế độ từ chối có kiểm soát.
+**Stopping the bleeding** often matters more than finding the root cause immediately. Depending on the failure, halt rollouts, pin the good version, cap concurrency, reduce traffic weights, pause side-effecting jobs, or put endpoints into controlled rejection mode.
 
-### 4.1. Chiến lược khôi phục
+### 4.1. Recovery Strategies
 
-| Biện pháp | Khi phù hợp | Rủi ro cần chặn |
+| Action | When appropriate | Risk to guard against |
 |---|---|---|
-| **Rollback binary** | Regression app mới nhưng schema/data tương thích | Binary cũ không hiểu schema/migration mới |
-| **Rollforward hotfix** | Bug nhỏ, có thể kiểm chứng patch nhanh | Thêm thay đổi trong khi system chưa ổn định |
-| **Traffic rollback/failover** | Region/instance lỗi, region khác còn tốt | Session/state, replica lag, quota, DNS TTL |
-| **Feature flag/kill switch** | Chức năng mới gây lỗi, có đường an toàn | Flag chỉ che UI, background job vẫn chạy |
-| **Disable writes có chọn lọc** | Không xác định commit state, nguy cơ double charge | Mất khả dụng tạm; cần thông báo hợp đồng rõ |
-| **Restore/point-in-time recovery** | Hư hỏng dữ liệu, có backup đã xác minh | Mất ghi sau restore point, split-brain, replay trùng |
-| **Reconcile / replay** | Workflow thiếu message/side effect | At-least-once delivery, order, dedup và external provider |
+| **Binary rollback** | App regression while schema/data remain compatible | Old binary breaks on new schema/migrations |
+| **Rollforward hotfix** | Small bug with fast verifiable patch | Shipping extra changes into an unstable system |
+| **Traffic rollback/failover** | Region/instance failing while sibling region healthy | Session/state loss, replica lag, quotas, DNS TTL |
+| **Feature flag/kill switch** | New feature misbehaving with safe fallback | Flag hides UI only while background jobs keep running |
+| **Selective write disable** | Uncertain commit state, double-charge risk | Temporary unavailability; must uphold error contracts |
+| **Restore/point-in-time recovery** | Data corruption with verified backups | Lost post-restore-point writes, split-brain, duplicate replays |
+| **Reconcile / replay** | Workflows missing messages/side effects | At-least-once delivery, ordering, dedup, external providers |
 
-**Đừng coi rollback code đồng nghĩa rollback schema/data.** Khi migration đã thêm/đổi cột, dữ liệu đã được ghi theo schema mới hoặc event shape đã đổi, binary cũ có thể lỗi hoặc đọc sai. Một chiến lược **expand → migrate → contract** giúp giữ tương thích: thêm cột/field tương thích trước; deploy code đọc/ghi được phiên bản trung gian; backfill; cuối cùng xóa phần cũ sau giai đoạn quan sát.
+**Never equate code rollback with schema/data rollback.** If migrations altered columns, new data was written in new formats, or event shapes changed, old binaries may fail or misread. **Expand → migrate → contract** preserves compatibility: add compatible columns/fields first; deploy code reading/writing the intermediate shape; backfill; drop old parts only after observation windows close.
 
-### 4.2. Ví dụ HTTP của chế độ giảm chức năng
+### 4.2. HTTP Example of Controlled Degraded Mode
 
-Nếu hệ thống cố ý từ chối ghi checkout tạm thời thay vì nhận rồi mất đơn:
+When intentionally pausing checkout writes instead of accepting and losing orders:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -152,46 +152,46 @@ Cache-Control: no-store
  "code":"CHECKOUT_UNAVAILABLE"}
 ~~~
 
-Đây là **minh họa hai message HTTP liên tiếp**, không phải cú pháp một request gồm luôn response. **Retry-After: 30** là gợi ý bằng giây, không bảo đảm POST an toàn để thử lại. Chỉ khi endpoint hỗ trợ **Idempotency-Key** bền vững hoặc operation inquiry, client mới nên retry cùng ý định/payload theo policy. Nếu gateway từ chối **trước khi chuyển request vào app**, cần có bằng chứng; nếu mất kết nối **sau khi app có thể commit**, outcome là không chắc chắn.
+This depicts **two consecutive HTTP messages**, not a combined single message. **Retry-After: 30** is a hint in seconds, not a guarantee that retrying POST is safe. Clients should retry with the same intent/payload only when endpoints support durable **Idempotency-Key** or operation inquiry per policy. If the gateway rejected **before forwarding to the app**, evidence confirms no commit; if the connection dropped **after the app could have committed**, the outcome is uncertain.
 
-**Không** trả 200 cho lệnh tạo đơn rồi âm thầm bỏ hàng đợi chỉ để dashboard availability xanh. Nếu endpoint chuyển sang 202, phải có **durable operation resource**, cơ chế kiểm status và SLA/SLO hoàn tất riêng.
+**Never** return 200 for order creation and silently drop queues just to turn availability dashboards green. If switching an endpoint to 202, provide a **durable operation resource**, status polling, and dedicated completion SLA/SLOs.
 
-## 5. Khôi phục dữ liệu: backup, transaction, event và idempotency
+## 5. Data Recovery: Backups, Transactions, Events, and Idempotency
 
-Dữ liệu thường quyết định liệu có thể thực sự mở lại API. Một ứng dụng được rollback về phiên bản cũ vẫn có thể đang xử lý order đã commit trước sự cố, payment provider đã thu tiền, hoặc consumer sẽ phát lại message sau khi kết nối trở lại.
+Data usually dictates when an API can truly reopen. A rolled-back app may still face orders committed before the outage, payments already captured at providers, or queued messages replaying once connectivity returns.
 
-### 5.1. Xác định source of truth và RPO thực tế
+### 5.1. Verify Sources of Truth and Real RPO
 
-| Thành phần | Điều phải đối chiếu | Nguy cơ phổ biến |
+| Component | What to reconcile | Common hazards |
 |---|---|---|
-| **Database chính** | Latest committed revision, schema, constraints, transaction log | Restore lệch thời điểm, bỏ sót write |
-| **Read replicas** | Replication lag, promotion/fencing, consistency mode | Đọc stale hoặc split-brain |
-| **Redis/cache** | TTL, version, key scope, invalidation lag | Trả dữ liệu cũ; cache không phải backup |
-| **Outbox/message broker** | Event ID, offset, ack, DLQ, consumer lag | Mất publish, replay trùng, sai thứ tự |
-| **Idempotency ledger** | Tenant + operation + key, fingerprint, state, outcome, TTL | Retry tạo thêm side effect |
-| **External payment/inventory** | Provider receipt/reference, final status, callback | App ghi FAILED nhưng provider đã xử lý |
-| **Object storage** | Object version, checksum, permission, metadata | DB trỏ vào file đã mất/không truy cập được |
+| **Primary database** | Latest committed revision, schema, constraints, transaction logs | Restoring wrong point in time, dropped writes |
+| **Read replicas** | Replication lag, promotion/fencing, consistency modes | Stale reads or split-brain |
+| **Redis/caches** | TTL, versioning, key scoping, invalidation lag | Serving stale data; cache is not backup |
+| **Outbox/message broker** | Event IDs, offsets, acks, DLQs, consumer lag | Missed publishes, duplicate replays, ordering errors |
+| **Idempotency ledger** | Tenant + operation + key, fingerprint, state, outcome, TTL | Retries causing extra side effects |
+| **External payment/inventory** | Provider receipts/references, terminal statuses, callbacks | App records FAILED while provider succeeded |
+| **Object storage** | Object versions, checksums, permissions, metadata | DB pointing to missing/inaccessible files |
 
-**RPO không đo bằng thời gian hoàn tất restore.** Khôi phục snapshot DB lúc 10:00 vào 10:30 có thể đạt RTO 30 phút nhưng đã mất các ghi sau 10:00. Nếu doanh nghiệp yêu cầu RPO=0 với payments, phải có chiến lược transactional durability/replication/reconciliation tương ứng và **không coi snapshot cũ là đủ**.
+**RPO is not measured by how fast a restore finishes.** Restoring a 10:00 DB snapshot at 10:30 might hit a 30-minute RTO while losing writes after 10:00. If business requires RPO=0 on payments, implement corresponding transactional durability/replication/reconciliation rather than **relying on stale snapshots**.
 
-Các thao tác restore phải chạy trong **môi trường hoặc cửa sổ được phê duyệt**, có inventory của backup, khả năng đọc/giải mã, checksums, recovery timeline, replication topology và phương án rollback của chính lần restore. **Không tự động chạy lệnh destructive restore trong production** chỉ vì phát hiện 5xx.
+Restores must run in **approved environments or maintenance windows**, backed by backup inventories, decryption capability, checksums, recovery timelines, replication topologies, and rollback plans for the restore itself. **Never run destructive production restores automatically** merely because 5xx spiked.
 
-### 5.2. Point-in-time recovery và dữ liệu vừa bị ghi
+### 5.2. Point-in-Time Recovery and Recently Written Data
 
-Quy trình có kiểm soát:
+Controlled workflow:
 
-1. Chặn hoặc điều phối writes mới; biết **fencing point** để tránh hai writers cạnh tranh sau failover.
-2. Chọn recovery target timestamp/LSN và xác nhận backup + WAL/binlog có thể replay đến đó.
-3. Restore **vào môi trường cách ly** trước, kiểm integrity, schema, count, constraints, mẫu dữ liệu và khả năng chạy ứng dụng.
-4. Lập danh sách các transactions trong **khoảng có thể bị mất**; đối chiếu outbox, audit, external receipts và request logs.
-5. Chọn cách **replay có idempotency, reconcile hoặc compensating action**; không copy dữ liệu mù từ hệ thống cũ vào DB mới.
-6. Kiểm ledger và các side effects trước khi mở lại đường ghi; giữ bằng chứng nguồn/đích cho postmortem.
+1. Block or coordinate new writes; establish a **fencing point** to prevent competing writers post-failover.
+2. Select target recovery timestamp/LSN and verify backup + WAL/binlog replay reaches it cleanly.
+3. Restore **into an isolated environment** first, verifying integrity, schemas, counts, constraints, data samples, and app compatibility.
+4. Inventory transactions in the **potentially lost window**; cross-check outboxes, audits, external receipts, and request logs.
+5. Choose **idempotent replay, reconciliation, or compensating actions**; never blindly copy rows from old systems into new DBs.
+6. Verify ledgers and side effects before reopening write paths; preserve before/after evidence for postmortem.
 
-Nếu đã thay schema theo migration không tương thích, backup DB có thể **không tương thích binary cũ**. Kiểm cả code artifact, configuration, DB schema version và event schema như một bộ phiên bản phục hồi; không nâng/hạ từng thành phần độc lập rồi mong hoạt động.
+If an incompatible schema migration ran, DB backups may **conflict with older binaries**. Treat code artifacts, configs, DB schema versions, and event schemas as one coupled recovery bundle rather than upgrading/downgrading pieces independently.
 
-### 5.3. Đối soát giao dịch thay vì chỉ đếm HTTP 201
+### 5.3. Reconciling Transactions Instead of Counting HTTP 201s
 
-Một bảng đối soát cần ít nhất các mối liên hệ:
+A reconciliation table must link at least:
 
 ~~~text
 logical_intent_id  -> idempotency key + verified tenant + request fingerprint
@@ -201,7 +201,7 @@ provider_ref       -> payment/inventory external reference + outcome
 operation_id       -> 202 workflow public status, terminal result
 ~~~
 
-Ví dụ một truy vấn PostgreSQL **chỉ-đọc** phát hiện order chưa có outbox event (cần sửa theo schema thật):
+Example **read-only** PostgreSQL query detecting orders lacking an outbox event (adapt to real schema):
 
 ~~~sql
 SELECT o.id, o.tenant_id, o.created_at
@@ -216,48 +216,48 @@ WHERE o.created_at >= :incident_start
   );
 ~~~
 
-**Không kết luận mọi row kết quả đều mất event:** có thể outbox đã được archive, operation thuộc luồng khác, transaction rollback, hoặc schema đã đổi. Đọc thêm audit/CDC và kiểm theo business rule. Truy vấn phải chạy bằng tài khoản có quyền giới hạn và tránh dump dữ liệu nhạy cảm ra log/chat.
+**Do not conclude every returned row lost an event:** outbox rows might be archived, belong to a different flow, represent rolled-back transactions, or reflect schema differences. Cross-check audits/CDC and business rules. Execute queries with least-privilege accounts without dumping sensitive data into logs or chat.
 
-Đặc biệt quan trọng: nếu payment provider đã charge, **gửi lại POST với idempotency key mới** có thể thu tiền hai lần. Tìm provider receipt theo merchant reference và key của provider trước khi xử lý compensation/retry. **Exactly-once delivery** không mặc nhiên có chỉ vì broker có transaction; phải thiết kế **idempotent consumer** và ràng buộc duy nhất theo intent/business key.
+Crucially, if a payment provider already charged, **resending POST with a new idempotency key** can double-charge. Look up provider receipts by merchant reference and provider key before initiating compensation or retries. **Exactly-once delivery** does not happen automatically just because a broker supports transactions; build **idempotent consumers** and unique constraints on intent/business keys.
 
-### 5.4. Outbox, retry và message redrive
+### 5.4. Outbox, Retries, and Message Redrive
 
-Quy tắc an toàn khi consumer khởi động lại:
+Safe rules when restarting consumers:
 
-- **At-least-once**: một event có thể được nhận hai lần. Consumer phải kiểm **event ID hoặc business intent key** trong transaction đủ chặt.
-- **Ordering**: event v19 đến trước v18 không được lùi trạng thái, quyền hoặc cache pointer về v18.
-- **DLQ/redrive**: chỉ replay sau khi kiểm nguyên nhân độc, phiên bản schema và phạm vi event; đặt giới hạn attempt/backoff.
-- **Transactional outbox**: event gắn với DB transaction nguồn; sau crash relay có thể phát lại. Không coi ack broker là DB side effect đã commit.
-- **External actions**: phải có provider idempotency/inquiry và reconciliation, vì local DB transaction không bao trùm payment provider.
+- **At-least-once**: an event may arrive twice. Consumers must check **event IDs or business intent keys** inside tight transactions.
+- **Ordering**: event v19 arriving before v18 must not regress state, permissions, or cache pointers back to v18.
+- **DLQ/redrive**: replay only after investigating poison causes, schema versions, and event scope; apply attempt limits and backoff.
+- **Transactional outbox**: events commit with the source DB transaction; after crashes, relays may republish. Never equate broker acks with DB commits.
+- **External actions**: require provider idempotency/inquiry and reconciliation because local DB transactions never cover external payment providers.
 
-Đối với cache sau restore, **invalidate/namespace-version** theo data generation để tránh một bản Redis/CDN từ “tương lai” hoặc schema khác phục vụ body không tương thích. Việc **xóa hết cache** cũng có thể gây stampede DB lúc mở traffic; nên có warm-up, rate limit và limiter tại tầng nguồn.
+For caches post-restore, **invalidate or version namespaces** by data generation so Redis/CDNs from a "future" timeline or old schema never serve incompatible bodies. **Flushing all caches at once** risks a DB stampede when traffic opens; apply warm-up, rate limits, and origin concurrency guards.
 
-## 6. Xác minh hợp đồng REST sau khôi phục
+## 6. Verifying the REST Contract After Recovery
 
-Hợp đồng không chỉ là HTTP status thành công. Phải kiểm **method/URI, media type, schema, response headers, security, idempotency và mã lỗi** tại cùng ranh giới mà client thực sự sử dụng (ưu tiên qua gateway/edge).
+Contracts cover more than green status codes. Verify **methods/URIs, media types, schemas, response headers, security, idempotency, and error codes** at the exact boundary clients use (ideally through the gateway/edge).
 
-### 6.1. Ma trận smoke/contract test
+### 6.1. Smoke/Contract Test Matrix
 
-| Hành động | Kết quả mong đợi | Lý do sau sự cố |
+| Action | Expected outcome | Post-incident rationale |
 |---|---|---|
-| GET /api/orders/{id} của chủ sở hữu | 200 JSON đúng schema, tenant, ETag/cache theo contract | Kiểm định tuyến, auth và DB |
-| GET order không tồn tại | 404 Problem Details | Kiểm mapping và không lộ stack |
-| GET order thuộc tenant khác | 403/404 theo policy, **không 200/304** | Chặn BOLA sau rollback |
-| POST tạo order hợp lệ | 201 + Location hoặc 202 + operation URI | Khôi phục contract create |
-| POST cùng key + payload | Outcome được replay theo contract, **1 side effect** | Chống double order |
-| POST key cũ + payload khác | 409 với mã lỗi ổn định | Ledger/fingerprint còn hiệu lực |
-| POST body invalid | 400/422 theo contract, field errors | Validation không bị bỏ qua |
-| GET với If-None-Match mới nhất | 304 không body khi còn quyền | Validator và cache đúng |
-| PATCH với If-Match lỗi thời | 412, DB không bị ghi | Concurrency sau schema changes |
-| GET collection với cursor | Items, next link/cursor, sort đúng | Không nhân bản/bỏ sót dữ liệu |
-| Hết quota/overload | 429/503 + Retry-After khi áp dụng | Không retry storm |
-| Token thiếu/sai/hết hạn | 401 + WWW-Authenticate phù hợp | Identity integration |
-| Scope đúng nhưng resource sai quyền | 403/404; không lộ dữ liệu | ACL/tenant |
-| CORS preflight từ origin duyệt | OPTIONS đúng headers, không bắt JWT actual POST | Browser API trở lại hoạt động |
+| Owner GET /api/orders/{id} | 200 JSON matching schema, tenant, ETag/cache per contract | Verifies routing, auth, and DB |
+| GET non-existent order | 404 Problem Details | Confirms mapping and zero stack leaks |
+| GET another tenant's order | 403/404 per policy, **never 200/304** | Blocks BOLA post-rollback |
+| POST valid order | 201 + Location or 202 + operation URI | Confirms create contract restored |
+| POST same key + payload | Replays outcome per contract, **1 side effect** | Prevents duplicate orders |
+| POST old key + different payload | 409 with stable error code | Confirms ledger/fingerprint intact |
+| POST invalid body | 400/422 per contract with field errors | Ensures validation is active |
+| GET with latest If-None-Match | 304 without body while still authorized | Confirms validators and cache |
+| PATCH with stale If-Match | 412, DB untouched | Verifies concurrency post-schema changes |
+| GET collection with cursor | Items, next link/cursor, accurate sort | No duplicated/skipped records |
+| Quota exhausted/overload | 429/503 + Retry-After where applicable | Prevents retry storms |
+| Missing/bad/expired token | 401 + proper WWW-Authenticate | Verifies identity integration |
+| Valid scope, wrong resource owner | 403/404; zero data leaked | Verifies ACL/tenant checks |
+| CORS preflight from allowed origin | OPTIONS returns proper headers, skips JWT requirement | Browser APIs work again |
 
-Không nhất thiết smoke test chạy **tất cả các luồng có side effect bằng tiền thật**. Dùng tenant/test account chuyên dụng, sandbox provider, idempotency key riêng cho phép thử, giới hạn tốc độ và cleanup/compensation đã được chấp thuận. Một request 201 trên sandbox **không chứng minh** production provider đã đối soát những giao dịch trong thời gian outage.
+Smoke tests need not run **every side-effecting flow with real money**. Use dedicated test accounts/tenants, sandbox providers, test-scoped idempotency keys, rate limits, and approved cleanup/compensation. A 201 in sandbox **does not prove** production providers reconciled transactions from the outage window.
 
-### 6.2. Ví dụ 201/202 và lỗi RFC 9457
+### 6.2. Examples of 201/202 and RFC 9457 Errors
 
 ~~~http
 HTTP/1.1 201 Created
@@ -286,59 +286,59 @@ Cache-Control: no-store
  "code":"IDEMPOTENCY_KEY_REUSED"}
 ~~~
 
-**201** mô tả resource đã được tạo; **202** chỉ là tiếp nhận xử lý chưa hoàn tất và cần cách theo dõi outcome. **Problem Details (RFC 9457)** cung cấp type/title/status/detail/instance với **code** là extension của API ví dụ. Sau recovery, schema lỗi phải giữ tương thích với OpenAPI và client cũ, không trả HTML mặc định từ gateway thay cho JSON có hợp đồng mà không được phát hiện.
+**201** means the resource was created; **202** means accepted for incomplete processing requiring outcome polling. **Problem Details (RFC 9457)** provides type/title/status/detail/instance plus example extension `code`. Post-recovery, error schemas must stay compatible with OpenAPI and older clients—never letting gateways silently replace contracted JSON with default HTML error pages.
 
-### 6.3. Conditional GET, cache và authority
+### 6.3. Conditional GETs, Caching, and Authority
 
-Sau restore hoặc rollback, **Cache-Control/ETag/Last-Modified** có thể không còn khớp version dữ liệu. Cần kiểm:
+After restores or rollbacks, **Cache-Control/ETag/Last-Modified** may fall out of sync with underlying data versions. Check:
 
-1. Source of truth đã có revision kỳ vọng.
-2. Redis/local cache không giữ representation từ bản release/schema cũ.
-3. CDN/browser có thể còn bản thể fresh theo TTL; xác định giới hạn stale thực tế.
-4. **If-None-Match cũ** phải trả **200 body mới** khi origin có dữ liệu mới và không còn trong khoảng stale được cho phép.
-5. **304** chỉ được quyết định **sau xác thực và kiểm quyền**, không dùng ETag để khẳng định order tồn tại cho principal đã bị thu hồi quyền.
+1. Source of truth holds the expected revision.
+2. Redis/local caches do not retain representations from rolled-back releases/schemas.
+3. CDNs/browsers might still serve fresh TTL entries; verify practical staleness bounds.
+4. **Stale `If-None-Match`** returns **200 with fresh body** once origin updates past allowed staleness.
+5. **304** is evaluated **only after authentication and authorization**, never letting ETags confirm an order's existence to a principal whose access was revoked.
 
-Một bản thể cũ vẫn được trả 200 dưới cache TTL đôi khi đúng với **bounded staleness**, nhưng **không đúng** nếu checkout đọc giá chốt hoặc hợp đồng yêu cầu read-your-writes ngay sau commit. Không dùng **cache busting query random** như bằng chứng invalidation thành công: nó chỉ chuyển sang cache key khác.
+Returning a cached 200 within TTL fits **bounded staleness** occasionally, yet **breaks** checkout price locking or read-your-writes contracts post-commit. Never treat **random cache-busting query strings** as proof of cache invalidation: they merely hit a different cache key.
 
-### 6.4. OpenAPI và consumer compatibility
+### 6.4. OpenAPI and Consumer Compatibility
 
-Đối chiếu **artifact OpenAPI đã công bố** với OpenAPI từ release phục hồi: paths, HTTP methods, required fields, enum, nullability, error codes, response headers và security schemes. **Backward-compatible schema** không đồng nghĩa runtime đúng, nên vẫn phải gửi request thực đến route canary, nhất là khi gateway có rewrite, WAF, auth policy hoặc CORS config riêng.
+Diff the **published OpenAPI artifact** against the recovered release's OpenAPI: paths, HTTP methods, required fields, enums, nullability, error codes, response headers, and security schemes. **Backward-compatible schemas** do not guarantee runtime correctness, so send real requests to canary routes—especially with gateway rewrites, WAFs, auth policies, or custom CORS configs.
 
-Nếu bản khôi phục không hiểu một field được client mới gửi, **đừng âm thầm bỏ field có ý nghĩa nghiệp vụ** để giữ 2xx. Xem xét giữ release tương thích, rollforward hoặc route theo phiên bản có hợp đồng rõ. **Không rollback authorization** về policy rộng hơn chỉ để contract tests chuyển xanh.
+If the recovered version does not understand a field sent by newer clients, **never silently discard business-meaningful fields** just to keep 2xx responses flowing. Keep a compatible release, roll forward, or route versions explicitly per contract. **Never roll back authorization** to looser rules simply to make contract tests pass.
 
-## 7. Xác minh phụ thuộc và sự cố dây chuyền
+## 7. Verifying Dependencies and Cascading Failures
 
-API có thể Ready trong khi dependency phục vụ **chậm, trả dữ liệu cũ hoặc sai quyền**. Kiểm “kết nối TCP thành công” không đủ để xác minh semantics.
+An API can report Ready while dependencies are **slow, serving stale data, or misauthorizing**. Checking "TCP connect succeeds" does not prove semantics.
 
-| Phụ thuộc | Xác minh trong recovery | Thất bại thường gặp |
+| Dependency | Verify during recovery | Common failure |
 |---|---|---|
-| **DNS/TLS/ingress** | Cert/hostname, chain, routing, HTTP version, timeouts | Cert cũ, route sai, 502 tại edge |
-| **API gateway/WAF** | Rewrite, auth, rate limit, request size, caching, CORS | 401/403/429 ngoài app, response biến dạng |
-| **OIDC/JWT issuer/JWKS** | Issuer/audience/key rotation, clock skew, refresh | Mới 401 hàng loạt, key cache cũ |
-| **Database leader/replica** | Writable leader, transaction success, lag, migration level | Split-brain, stale reads, deadlocks |
-| **Redis** | Connectivity, key namespace/TTL, version, eviction behavior | Cache poison, stampede khi restart |
-| **Message broker/outbox** | Lag, DLQ, publish/consume, event version | HTTP 202 tốt nhưng job kẹt |
-| **Payment/inventory** | Sandbox/real provider status, inquiry, idempotency contract | Unknown outcome sau timeout |
-| **Object store/search** | Access, checksum/version, projection lag | Link hỏng, kết quả tìm kiếm stale |
-| **Observability** | Scrape/trace/log coverage, timestamps, dashboard alert | “Không có lỗi” vì mất telemetry |
+| **DNS/TLS/ingress** | Cert/hostname, chain, routing, HTTP version, timeouts | Expired/old cert, misrouting, edge 502s |
+| **API gateway/WAF** | Rewrites, auth, rate limits, body caps, caching, CORS | External 401/403/429s, altered responses |
+| **OIDC/JWT issuer/JWKS** | Issuer/audience/key rotation, clock skew, refresh | Sudden 401 waves, stale key caches |
+| **Database leader/replicas** | Writable leader, transaction commits, lag, migration state | Split-brain, stale reads, deadlocks |
+| **Redis** | Connectivity, key namespaces/TTLs, versions, evictions | Cache poisoning, restart stampedes |
+| **Message broker/outbox** | Lag, DLQ, publish/consume, event versions | HTTP 202 works while jobs stall |
+| **Payment/inventory** | Sandbox/live provider health, inquiry, idempotency contract | Unknown outcomes after timeouts |
+| **Object store/search** | Access, checksums/versions, projection lag | Broken links, stale search results |
+| **Observability** | Scrape/trace/log coverage, timestamps, dashboard alerts | "Zero errors" because telemetry dropped |
 
-Kiểm tra theo **tuyến người dùng đi qua**, không chỉ host nội bộ. Khi phụ thuộc chậm, circuit breaker, retry và timeouts phải có ngân sách tổng; nhiều tầng cùng tự retry có thể nhân tải lên gấp nhiều lần sau failover.
+Verify along **real user traffic paths**, not just internal hostnames. When dependencies lag, circuit breakers, retries, and timeouts need an end-to-end budget; uncoordinated multi-layer retries multiply post-failover load.
 
-### 7.1. Readiness, liveness, startup không phải một thứ
+### 7.1. Readiness, Liveness, and Startup Are Distinct
 
-- **Liveness** trả lời: tiến trình có cần restart vì đã không thể tiến triển? Không nên gắn mọi downstream outage vào liveness, nếu không cả cluster có thể restart loop khi database hỏng.
-- **Readiness** trả lời: instance có sẵn sàng **nhận traffic loại này** không? Nó cần phản ánh khả năng đáp ứng tối thiểu, nhưng tránh check tốn chi phí gây thêm tải khi dependency đang lỗi.
-- **Startup** cho phép ứng dụng khởi động/làm ấm theo ngưỡng hợp lý trước khi các probe khác được đánh giá.
+- **Liveness** answers: does the process need restarting because it stopped making progress? Never tie every downstream outage to liveness, or the whole cluster restart-loops when the DB fails.
+- **Readiness** answers: is this instance ready **to receive this class of traffic**? Reflect essential readiness without expensive checks that hammer failing dependencies.
+- **Startup** grants reasonable initialization/warmup time before other probes evaluate.
 
-Spring Boot Actuator thường có health probe groups trong môi trường phù hợp, nhưng **readiness=UP không xác nhận business workflow hoặc tính đúng đắn dữ liệu**. Với một API có nhiều chức năng, readiness quá tổng quát cũng có thể chặn chức năng đọc khỏe vì payment API đang lỗi. Cân nhắc **degraded modes** theo endpoint, cùng sự phân loại 503 có ý nghĩa, thay vì ép mọi pod NotReady.
+Spring Boot Actuator exposes health probe groups in supported setups, yet **readiness=UP does not verify business workflows or data integrity**. On multi-capability APIs, overly broad readiness can block healthy read endpoints because the payment API is down. Consider endpoint-level **degraded modes** with clear 503 responses instead of forcing every pod NotReady.
 
-## 8. Java/Spring Boot: kiểm tra phục hồi bằng tín hiệu có ý nghĩa
+## 8. Java/Spring Boot: Verifying Recovery with Meaningful Signals
 
-Một API Spring Boot có thể xuất probe sức khỏe cho orchestrator và các phép kiểm nghiệp vụ riêng cho **đội vận hành**, nhưng không nên để probe tự tạo order, charge tiền hoặc scan bảng lớn mỗi giây.
+A Spring Boot API can expose health probes for orchestrators and separate operational checks for **operators**, yet probes must never create orders, charge cards, or scan huge tables every second.
 
-### 8.1. Actuator và các probe
+### 8.1. Actuator and Probes
 
-Ví dụ cấu hình Spring Boot trong môi trường có **spring-boot-starter-actuator**:
+Spring Boot configuration example with **spring-boot-starter-actuator**:
 
 ~~~yaml
 management:
@@ -353,13 +353,13 @@ management:
         include: health,info,prometheus
 ~~~
 
-Liveness/readiness có thể được truy cập theo các nhóm health như **/actuator/health/liveness** và **/actuator/health/readiness** khi môi trường và phiên bản hỗ trợ. Đường **/actuator/prometheus** chỉ có khi có metrics registry tương ứng, và phải giới hạn qua mạng/identity policy. **Không xuất details về DB URL, secrets hoặc topology** cho người gọi công khai; có thể tách management port hoặc bảo vệ bằng auth/mTLS.
+Liveness/readiness are exposed at **/actuator/health/liveness** and **/actuator/health/readiness** when supported by the environment and version. **/actuator/prometheus** requires the matching metrics registry and must be locked down by network/identity policies. **Never expose DB URLs, secrets, or topology details** to public callers; separate management ports or enforce auth/mTLS.
 
-Không đặt **toàn bộ dependency** vào liveness. Với database đang failover, restart mọi pod đồng loạt thường làm phục hồi chậm hơn. Còn readiness nên phản ánh **điều kiện không thể phục vụ traffic**, không phải một bài kiểm thử nghiệp vụ đầy đủ. Với API nhiều chức năng, nếu chỉ checkout lỗi mà read-only healthy, cần cân nhắc policy route-level hoặc degraded response thay vì trừu tượng một cờ UP/DOWN toàn hệ thống.
+Never put **all dependencies** in liveness. During DB failover, restarting all pods concurrently slows recovery. Readiness should indicate **inability to serve traffic**, not serve as a full functional suite. For multi-capability APIs where only checkout fails while read-only routes stay healthy, favor route-level policies or degraded responses over a single global UP/DOWN flag.
 
-### 8.2. HealthIndicator có giới hạn
+### 8.2. Bounded HealthIndicators
 
-Một kiểm tra phụ thuộc đủ nhẹ có thể trả DOWN/UNKNOWN cho dashboard nội bộ:
+A lightweight dependency check can report DOWN/UNKNOWN for internal dashboards:
 
 ~~~java
 import java.time.Duration;
@@ -368,7 +368,7 @@ import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.stereotype.Component;
 
 interface DependencyProbe {
-    // Kiểm đã có timeout và không thực thi side effects.
+    // Bounded check with timeout and zero side effects.
     boolean isReachableWithin(Duration timeout);
 }
 
@@ -388,18 +388,18 @@ class OrderDatabaseHealthIndicator implements HealthIndicator {
             return ok ? Health.up().build()
                       : Health.down().build();
         } catch (Exception failure) {
-            // Không đính kèm exception/message nhạy cảm.
+            // Never attach sensitive exceptions/messages.
             return Health.down().build();
         }
     }
 }
 ~~~
 
-Đây là **fragment**: DependencyProbe và policy phân nhóm phải được triển khai riêng; không phải readiness group sẽ mặc nhiên bao gồm bean này. Nếu muốn thêm một indicator vào group, cần cấu hình inclusion tùy phiên bản. Không để probe tạo traffic quá dày khi DB đang lỗi, không hiển thị thông tin exception ra Internet, và không đưa một kiểm tra payment bên ngoài có độ trễ cao vào liveness.
+This is a **fragment**: `DependencyProbe` and group inclusion must be implemented separately; readiness groups do not include this bean automatically. Configure group inclusion explicitly per Boot version. Never let probes generate heavy traffic against a struggling DB, leak exceptions to the Internet, or place high-latency external payment checks inside liveness.
 
-### 8.3. Degraded mode kiểm được bằng HTTP
+### 8.3. HTTP-Testable Degraded Mode
 
-Ví dụ đường checkout được tạm đóng có kiểm soát trong thời gian đối soát:
+Example temporarily closing checkout cleanly during reconciliation:
 
 ~~~java
 import java.net.URI;
@@ -429,7 +429,7 @@ class OrdersRecoveryController {
             @RequestHeader("Idempotency-Key") String key,
             @RequestBody CreateOrderRequest input,
             @AuthenticationPrincipal Jwt jwt) {
-        // Phải đi qua SecurityFilterChain (JWT, scope) trước.
+        // Must pass SecurityFilterChain (JWT, scopes) first.
         if (!gate.acceptingNewOrders()) {
             ProblemDetail p = ProblemDetail.forStatus(
                 HttpStatus.SERVICE_UNAVAILABLE);
@@ -447,32 +447,32 @@ class OrdersRecoveryController {
 }
 ~~~
 
-**Ví dụ chỉ minh họa gate**, không phải controller hoàn chỉnh: CreateOrderRequest, OrdersCommandService và logic phân quyền/validation/idempotency cần có. **Không triển khai duplicate route song song** với OrdersController thật; đặt gate ở handler/service/filter hiện hữu. Gắn **@Valid** và validation chặt tại thực tế; source of truth của gate phải được phân phối nhất quán giữa pods và có audit về người thay đổi.
+**This illustrates only the gate**, not a complete controller: `CreateOrderRequest`, `OrdersCommandService`, authorization, validation, and idempotency must be implemented. **Never deploy duplicate parallel routes** alongside the real `OrdersController`; place the gate inside the existing handler/service/filter. Apply **@Valid** and strict validation in production; distribute the gate's source of truth consistently across pods with change audits.
 
-Khi gate đóng, server phải chứng minh **không có business side effect mới**, không chỉ kiểm status 503. Nếu request đã vào app trước khi đóng gate, cần quy tắc xử lý in-flight requests/ledger; không kill transaction nửa chừng rồi mặc định chưa commit. Một cờ feature không tự bảo đảm transaction/side effect bên ngoài đã dừng.
+When the gate closes, verify **zero new business side effects**, not merely 503 status codes. Requests already inside the app when the gate closes need explicit handling for in-flight transactions/ledgers; never kill transactions mid-way and assume they rolled back. A feature flag alone does not stop external side effects.
 
-## 9. Phục hồi bảo mật và cache sau thay đổi cấu hình
+## 9. Security and Cache Recovery After Configuration Changes
 
-Trong sự cố auth, cách “bỏ JWT validator cho qua” có thể đưa HTTP 200 trở lại nhưng làm hệ thống **không phục hồi an toàn**. Sau failover, cần xác minh:
+During auth incidents, "disabling the JWT validator" might bring back HTTP 200s while leaving the system **insecurely broken**. After failovers, verify:
 
-- **JWT verification:** chữ ký, issuer, audience, exp/nbf, JWKS rotation/cache, key availability. Không tin X-User/X-Tenant do client tự gửi.
-- **Authorization:** scope/role đúng thao tác, tenant/owner/membership đúng object; GET user A không được đọc order B.
-- **Service-to-service:** mTLS/credential rotation, audience và delegated identity; không cho fallback sang tài khoản admin toàn cục.
-- **CORS/CSRF:** OPTIONS preflight cho frontend được duyệt; POST dùng cookie phải giữ CSRF defense. CORS không phải authentication.
-- **Audit:** log thay đổi cấu hình, đóng/mở gate, data repair, replay, quyền thao tác; không log raw token, payment details hoặc PII.
-- **Cache isolation:** cache key theo verified tenant/representation; token hết hạn/thu hồi quyền không thể tiếp tục nhận body riêng tư hoặc 304 nhờ ETag cũ.
+- **JWT verification:** signatures, issuer, audience, exp/nbf, JWKS rotation/caching, key availability. Never trust client-sent X-User/X-Tenant headers.
+- **Authorization:** action scopes/roles, per-object tenant/owner/membership; user A GET must never read order B.
+- **Service-to-service:** mTLS/credential rotation, audiences, delegated identities; never fall back to global admin credentials.
+- **CORS/CSRF:** frontend OPTIONS preflights succeed; cookie-based POSTs keep CSRF defenses. CORS is not authentication.
+- **Audit:** log config changes, gate toggles, data repairs, replays, and privilege changes; never log raw tokens, payment details, or PII.
+- **Cache isolation:** key caches by verified tenant/representation; revoked/expired tokens must never receive private bodies or 304s via stale ETags.
 
-### 9.1. Restore DB nhưng CDN/Redis vẫn phát phiên bản cũ
+### 9.1. DB Restored While CDN/Redis Still Serves Newer/Old Versions
 
-Giả sử DB đã restore/migrate tới generation **g42** nhưng Redis còn JSON serialization của release cũ **g41**. Một giải pháp có thể dùng key prefix **catalog:g42:...** hoặc bump cache namespace, kết hợp TTL/purge theo provider và warm-up có giới hạn. Không chỉ xóa Redis rồi mở ngay 100% traffic khiến DB bị stampede.
+Suppose the DB restored/migrated to generation **g42** while Redis still holds JSON serialized by old release **g41**. Key prefixes like **catalog:g42:...** or bumping cache namespaces, paired with provider TTL/purges and bounded warm-up, resolve conflicts cleanly. Never wipe all of Redis and immediately open 100% traffic, causing a DB stampede.
 
-Nếu **đường ghi giao dịch** yêu cầu giá/tồn kho mới nhất, hãy đọc nguồn authoritative trong transaction hoặc kiểm version policy; không tin cached GET catalog. Nếu user đã mất quyền, **no-store** trên response mới cũng không tự xóa bản sao lưu dưới chính sách cũ: cần đánh giá cache purge/security incident response.
+When **write paths** require authoritative prices/stock, read the primary source inside the transaction or check version policies rather than trusting cached catalog GETs. When a user loses access, `no-store` on new responses does not purge copies cached under earlier policies: evaluate explicit cache purges and security incident response.
 
-## 10. Kiểm thử tự động bằng MockMvc, HTTP client và DB
+## 10. Automated Tests Using MockMvc, HTTP Clients, and DBs
 
-### 10.1. MockMvc kiểm 503 khi gate đóng
+### 10.1. MockMvc Verifying 503 When Gate Is Closed
 
-Ví dụ test Spring MVC với SecurityFilterChain, gate và command service đã được nạp/mocked đúng:
+Spring MVC test with SecurityFilterChain, gate, and command service wired/mocked cleanly:
 
 ~~~java
 @Test
@@ -502,37 +502,37 @@ void closedGateReturns503WithoutCreatingOrder() throws Exception {
 }
 ~~~
 
-Đây là **test fragment** cần JUnit 5, Mockito, MockMvc, Spring Security Test, JSON fixtures và imports. **jwt()** giả lập authenticated principal, không chứng minh JWT sai chữ ký/issuer/audience bị từ chối; kiểm decoder thật ở security integration test. **verifyNoInteractions** trên mock không chứng minh không tồn tại background consumer side effect: vẫn phải test DB/outbox/provider và in-flight behavior.
+This is a **test fragment** needing JUnit 5, Mockito, MockMvc, Spring Security Test, JSON fixtures, and imports. **`jwt()` simulates an authenticated principal** without testing rejection of invalid signatures/issuers/audiences; verify the real decoder in security integration tests. **`verifyNoInteractions` on mocks** does not prove zero background consumer side effects: still test DB/outbox/providers and in-flight handling.
 
-### 10.2. Reconciliation test với DB thật
+### 10.2. Reconciliation Tests Against a Real Database
 
-Ví dụ các assertions có giá trị sau restore:
+Valuable post-restore assertions:
 
 ~~~text
-Given: 2 POST attempts, CÙNG tenant, key, payload
-When:  attempt đầu commit order và outbox, HTTP response bị mất
-       attempt thứ hai retry với key cũ
+Given: 2 POST attempts, SAME tenant, key, payload
+When:  first attempt commits order and outbox, HTTP response drops
+       second attempt retries with same key
 Then:  1 order, 1 logical intent, 1 payment effect
-       ledger fingerprint và outcome có thể replay
+       ledger fingerprint and outcome replay accurately
 
-Given: consumer nhận 2 bản sao event OrderCreated(eventId=E)
-When:  redrive qua broker
-Then:  downstream effect chỉ được áp dụng 1 lần
+Given: consumer receives 2 copies of event OrderCreated(eventId=E)
+When:  redriven via broker
+Then:  downstream side effect applied once
 
-Given: tenant A và B có order với dữ liệu fixture phân biệt
-When:  user A GET order B
-Then:  403/404 đúng policy, không rò JSON/cache/ETag
+Given: tenants A and B own distinct fixture orders
+When:  user A GETs order B
+Then:  403/404 per policy, zero JSON/cache/ETag leak
 ~~~
 
-Dùng **Testcontainers** hoặc một môi trường DB/broker/provider sandbox đủ sát production; assert **unique constraints, transaction outcomes, event offsets, provider receipts** chứ không chỉ so response JSON. Test mất HTTP response **sau commit** đặc biệt quan trọng, vì đó là lúc client dễ nghĩ “thất bại” rồi tạo ý định mới. Với external provider thật, inquiry/reconciliation cần quyền và guard riêng, không gọi charge test tùy tiện.
+Use **Testcontainers** or a production-like DB/broker/provider sandbox; assert **unique constraints, transaction commits, event offsets, and provider receipts**, not just JSON responses. Testing **post-commit response loss** is vital because clients often assume failure and issue new intents. Inquiry/reconciliation against real providers requires dedicated permissions and guards; never fire arbitrary test charges.
 
-### 10.3. WebTestClient hoặc Java HttpClient kiểm qua server thật
+### 10.3. WebTestClient or Java HttpClient Against a Live Server
 
-**WebTestClient.bindToServer** có thể kiểm một REST API bất kể implementation Spring MVC hay WebFlux:
+**WebTestClient.bindToServer** tests REST APIs identically regardless of Spring MVC or WebFlux internals:
 
 ~~~java
 WebTestClient remote = WebTestClient.bindToServer()
-    .baseUrl(recoveredBaseUrl)   // URL canary/test environment
+    .baseUrl(recoveredBaseUrl)   // canary/test environment URL
     .responseTimeout(Duration.ofSeconds(5))
     .build();
 
@@ -547,60 +547,60 @@ remote.get()
     .jsonPath("$.id").isEqualTo(knownSafeOrderId);
 ~~~
 
-Code là fragment cần URL/identity fixture và test dependencies; **validTestAccessToken phải là token thật của test identity provider** khi gọi qua HTTP socket. Cơ chế **mockJwt()** trong mock-bound test không phát hành access token thật cho server. Kiểm thêm cùng request từ tenant khác bị 403/404, missing token 401 và CORS headers khi frontend cần.
+This fragment requires URL/identity fixtures and test dependencies; **`validTestAccessToken` must be a real token from a test identity provider** when calling over real HTTP sockets. `mockJwt()` in mock-bound tests never mints real server tokens. Also test cross-tenant 403/404, missing-token 401, and required frontend CORS headers.
 
-Để kiểm **timeout/503 của downstream**, dùng **WireMock/MockWebServer** cho inventory/payment hoặc fault injection trong môi trường cho phép; xác minh client có deadline, backoff/jitter, Retry-After và **không retry POST không idempotent**. Test rollback schema với release binary cũ trong staging, không chờ phát hiện ở production.
+To test **downstream timeouts/503s**, use **WireMock/MockWebServer** for inventory/payment or fault injection in authorized environments; confirm clients apply deadlines, backoff/jitter, `Retry-After`, and **never retry non-idempotent POSTs**. Test schema rollbacks with older release binaries in staging rather than discovering breakage in production.
 
-## 11. Gate nghiệm thu và mở traffic từng phần
+## 11. Acceptance Gates and Staged Traffic Reopening
 
-Một đợt mở traffic nên có **canary**, khoảng quan sát và điểm dừng. Số phần trăm là minh họa, không phải công thức chung:
+Traffic reopening needs **canaries**, observation windows, and stop criteria. Percentages below are illustrative, not universal formulas:
 
 ~~~text
-0% write traffic: restore + verify data/ledger/dependencies
-1% canary:        safe read + synthetic create in sandbox/approved scope
-5% -> 25%:       verify JWT, HTTP contract, DB/queue lag, 5xx/p99
-50% -> 100%:     confirm real outcome SLI, no new duplicate/lost intents
-after reopen:    watch longer workflow deadlines and reconciliation
+0% write traffic: restore + verify data/ledgers/dependencies
+1% canary:        safe reads + synthetic creates in approved sandbox/scope
+5% -> 25%:        verify JWT, HTTP contract, DB/queue lag, 5xx/p99
+50% -> 100%:      confirm real outcome SLIs, zero new duplicate/lost intents
+post-reopen:      watch longer workflow deadlines and reconciliation
 ~~~
 
-Đặc biệt với **region failover**, không mở writes ở hai region đồng thời nếu cả hai có thể tự xem mình là leader. Cần **fencing/leader election/quorum** và quy tắc nhất quán dữ liệu. Canary có thể **đọc** từ vùng vừa khôi phục trong khi đường ghi còn khóa; chỉ mở POST sau khi ledger/payment reconciliation đủ tin cậy.
+Especially during **region failover**, never open writes in two regions concurrently if both could consider themselves leader. Enforce **fencing/leader election/quorums** and data consistency rules. Canaries can **read** from a recovering region while writes remain paused; reopen POSTs only after ledger/payment reconciliation is trustworthy.
 
-### 11.1. Release gate có thể ký duyệt
+### 11.1. Sign-Off Release Gates
 
-| Gate | Pass khi | Fail/rollback khi |
+| Gate | Pass criteria | Fail/rollback trigger |
 |---|---|---|
-| **G1 – Runtime** | Pods/probes ổn, edge route/TLS đúng | Restart loop, 502/503 tăng |
-| **G2 – HTTP contract** | CRUD/202/error/headers/OpenAPI đúng | 201→200, thiếu Location, sai JSON |
-| **G3 – Security** | JWT issuer/audience, tenant ACL, CORS/CSRF đạt | BOLA, token sai được chấp nhận |
-| **G4 – Data** | Không mất/trùng business intents ngoài RPO; ledger/outbox đối soát | Missing payment receipt, double charge |
-| **G5 – Dependencies** | DB lag/Redis/cache/broker/provider trong ngưỡng | Queue lag tăng liên tục, stale vượt bound |
-| **G6 – SLI** | Availability, latency, terminal outcome ổn định | Error-budget burn vượt guardrail |
-| **G7 – Observation** | Metrics, logs, traces, audit có coverage | Không đủ dữ liệu để phát hiện tái phát |
+| **G1 – Runtime** | Pods/probes steady, edge routing/TLS valid | Restart loops, rising 502/503 |
+| **G2 – HTTP contract** | CRUD/202/errors/headers/OpenAPI accurate | 201→200, missing Location, broken JSON |
+| **G3 – Security** | JWT issuer/audience, tenant ACLs, CORS/CSRF pass | BOLA, invalid tokens accepted |
+| **G4 – Data** | Zero lost/duplicated intents past RPO; ledger/outbox reconciled | Missing payment receipts, double charges |
+| **G5 – Dependencies** | DB lag/Redis/cache/broker/provider within bounds | Continuously growing queue lag, staleness past bounds |
+| **G6 – SLI** | Availability, latency, terminal outcomes steady | Error-budget burn exceeds guardrails |
+| **G7 – Observation** | Metrics, logs, traces, audits cover all hops | Insufficient telemetry to detect regressions |
 
-Với gate chưa đạt nhưng sản phẩm cần phục vụ khẩn cấp, có thể **mở một tập endpoint read-only ít rủi ro** nếu security/data constraints cho phép. Quyết định này phải được phê duyệt và truyền đạt như **partial service**, không gọi là khôi phục hoàn toàn.
+When a gate fails yet emergency service is required, you may **open a low-risk read-only subset** if security/data constraints allow. Approve and communicate this explicitly as **partial service**, never full recovery.
 
-### 11.2. SLI và error budget khi khôi phục
+### 11.2. SLIs and Error Budgets During Recovery
 
-Đừng chỉ nhìn 5xx ở application: gateway có thể đang trả 504 hoặc CDN trả 200 từ bản cache cũ, khiến app metrics đẹp giả. Tập tín hiệu nên gồm:
+Do not look solely at application 5xx: the gateway might emit 504s or the CDN might serve stale cached 200s, making app dashboards look falsely healthy. Track:
 
-- **Request availability:** eligible requests thực qua edge, status/error classification, 5xx/429 theo chính sách.
-- **Latency:** tỷ lệ dưới ngưỡng và p95/p99; tách edge queueing với app/downstream.
-- **Business completion:** unique accepted intents đạt terminal state trong deadline; không chỉ 201/202.
-- **Correctness:** duplicate order/charge, reconciliation backlog, DB vs provider mismatch, cache stale vượt giới hạn.
-- **Saturation:** DB connections, CPU/memory, queue lag, Redis misses, cache stampede, thread/event-loop backlog.
-- **Telemetry coverage:** metric scrape gaps, time skew, dashboard stale, sampling config và audit event stream.
+- **Request availability:** eligible requests across the edge, status/error breakdown, 5xx/429 per policy.
+- **Latency:** fraction under threshold and p95/p99; separate edge queueing from app/downstream time.
+- **Business completion:** unique accepted intents reaching terminal state within deadlines; not just 201/202.
+- **Correctness:** duplicate orders/charges, reconciliation backlogs, DB vs. provider mismatches, cache staleness past bounds.
+- **Saturation:** DB connections, CPU/memory, queue lag, Redis misses, cache stampedes, thread/event-loop backlogs.
+- **Telemetry coverage:** metric scrape gaps, clock skew, stale dashboards, sampling configs, audit event streams.
 
-**Burn rate** so tỷ lệ sự kiện xấu với error-budget fraction của SLO. Ví dụ availability 99,9% có bad budget 0,1%; nếu cửa sổ ngắn có 1% bad, burn xấp xỉ **10×**, cần đối chiếu traffic volume, incident severity và chính sách alert. Không lấy trace mẫu ngẫu nhiên làm mẫu số SLO khi sampling có thiên lệch.
+**Burn rate** compares observed error rate to the SLO's error-budget fraction. For example, 99.9% availability gives a 0.1% error budget; a short window with 1% errors burns budget at roughly **10×**, evaluated alongside traffic volume, incident severity, and alert policies. Never treat biased sampled traces as the denominator for SLO rates.
 
-### 11.3. Điều kiện tạm dừng canary
+### 11.3. Conditions to Pause Canary
 
-Tạm dừng hoặc giảm traffic nếu **bất kỳ điều kiện cứng** nào xuất hiện: mất quyền tenant, double charge, sai schema gây dữ liệu không đọc được, split-brain, idempotency ledger mất, dependency có dấu hiệu lan tải không kiểm soát. Các vấn đề **không gây hỏng dữ liệu** như p95 cao hơn mục tiêu có thể xử lý theo ngưỡng canary và error budget đã thống nhất.
+Pause or dial back traffic if **any hard condition** fires: tenant isolation breach, double charges, schema corruption making data unreadable, split-brain, lost idempotency ledger, or runaway downstream load shedding failures. **Non-corrupting** issues like elevated p95 can follow agreed canary thresholds and error budgets.
 
-**Không chỉ đo tỷ lệ 200 sau canary**: với một endpoint GET nhiều traffic, nó có thể che mất POST checkout hiếm nhưng quan trọng. Theo dõi theo operation/tenant tier/region ở mức đủ phát hiện, nhưng tránh log/metric labels có độ phân tán quá lớn hoặc lộ thông tin khách hàng.
+**Never track only overall 200 ratios post-canary**: high-volume GET endpoints mask rare yet vital checkout POST failures. Stratify by operation, tenant tier, and region enough to catch regressions without exploding label cardinality or leaking customer PII.
 
-## 12. Mẫu runbook ngắn có thể thực thi
+## 12. Executable Short Runbook Template
 
-Runbook phải **có tham số môi trường**, người duyệt, nguồn metric và link dashboard thực trong hệ thống thật. Mẫu dưới đây minh họa các bước **không destructive**:
+Runbooks must embed **environment parameters**, approvers, metric sources, and real dashboard links. This template shows **non-destructive** steps:
 
 ~~~text
 INCIDENT ID:                 INC-2026-XYZ
@@ -623,68 +623,68 @@ TARGET:                      RTO <agreed>; RPO per dataset <agreed>
 9. Publish timeline, customer impact and follow-up owners.
 ~~~
 
-**Không dán lệnh database destructive** vào runbook chung mà ai cũng có thể chạy. Những bước như promote replica, point-in-time restore, reset offset hoặc redrive DLQ cần procedure riêng có preflight, dry-run khi hỗ trợ, thao tác có kiểm soát và rollback/compensation plan.
+**Never paste destructive database commands** into general runbooks anyone can copy-paste. Actions like replica promotion, point-in-time restores, offset resets, or DLQ redrives require separate procedures with preflights, dry-runs where supported, controlled execution, and rollback/compensation plans.
 
-### 12.1. Quy tắc đối với thông báo khách hàng
+### 12.1. Rules for Customer Communications
 
-Thông báo nên phân biệt **request thất bại**, **request có kết quả chưa xác định** và **giao dịch đã được đối soát**. Nếu user thấy timeout khi đặt hàng, đừng yêu cầu họ “ấn lại để chắc chắn” khi chưa bảo đảm idempotency. Cung cấp **operation status / order lookup** hoặc hỗ trợ đối soát theo reference; không để khách tự tạo thêm payment vì hệ thống không xác định được outcome.
+Messaging should distinguish **failed requests**, **requests with unknown outcomes**, and **reconciled transactions**. If a user hits a timeout placing an order, never tell them to "click again to be sure" without verified idempotency. Provide **operation status / order lookup** or reference-based support reconciliation rather than letting customers trigger extra payments when the outcome is unknown.
 
-## 13. Diễn tập định kỳ và cải tiến thiết kế
+## 13. Periodic Drills and Design Improvements
 
-Phục hồi an toàn cần kiểm thử **trước khi có sự cố**. Các bài diễn tập có phạm vi được phê duyệt:
+Safe recovery requires testing **before incidents occur**. Approved drill scenarios:
 
-| Diễn tập | Thao tác giả lập | Điều phải chứng minh |
+| Drill | Simulated fault | What must be proven |
 |---|---|---|
-| **Rollback schema-compatible** | Deploy bản lỗi rồi rollback binary | Bản cũ đọc schema/data trung gian đúng |
-| **DB failover** | Cô lập leader thử nghiệm | Không split-brain, writes được fencing, read lag kiểm soát |
-| **Redis outage** | Chậm/ngắt cache | Không stampede DB, dữ liệu đúng, degraded response |
-| **JWKS rotation** | Đổi key signing trong test issuer | Key mới xác minh được, key cũ hết hạn đúng policy |
-| **Broker/consumer lag** | Tạm ngắt consumer, redrive event | Không mất/trùng business effect, lag giảm về ngưỡng |
-| **Gateway fault** | 503/504 hoặc đổi header CORS | HTTP contract tests phát hiện, client retry an toàn |
-| **Payment unknown outcome** | Commit provider rồi bỏ response | Inquiry và key cố định ngăn double charge |
-| **CDN stale** | Hoãn purge sau cập nhật | Không phục vụ dữ liệu sai quá bound, không lộ ACL |
-| **Observability loss** | Ngắt metrics scrape tạm | No-data alert, không gán 100% availability |
+| **Schema-compatible rollback** | Deploy broken release then roll back binary | Old version reads intermediate schema/data cleanly |
+| **DB failover** | Isolate test leader | Zero split-brain, writes fenced, read lag bounded |
+| **Redis outage** | Slow/kill cache | Zero DB stampede, accurate data, degraded response |
+| **JWKS rotation** | Swap signing key in test issuer | New key verifies, old key expires per policy |
+| **Broker/consumer lag** | Pause consumer, redrive events | Zero lost/duplicated business effects, lag drains |
+| **Gateway fault** | Inject 503/504 or alter CORS headers | HTTP contract tests detect, clients retry safely |
+| **Unknown payment outcome** | Provider commits then drops response | Inquiry + stable key prevent double charge |
+| **Stale CDN** | Delay purge after update | Bounded staleness upheld, zero ACL leaks |
+| **Observability loss** | Cut metrics scraping briefly | No-data alert fires, never falsely claims 100% availability |
 
-Ghi **RTO thực tế, RPO quan sát, mất dữ liệu/side effects, time-to-detection, manual steps và lỗi runbook**. Một bài thử chỉ kiểm “pod quay lại Running” không đo được năng lực khôi phục hợp đồng/dữ liệu/phụ thuộc.
+Record **actual RTO, observed RPO, lost data/side effects, time-to-detection, manual steps, and runbook defects**. Drills testing only "pod came back Running" fail to measure contract, data, or dependency recovery.
 
-## 14. Bài tập thực hành và hướng dẫn đáp án
+## 14. Hands-On Exercises and Answer Guides
 
-**Bài 1 — Pod xanh, checkout vẫn kẹt.** Sau rollback, liveness/readiness đều UP, POST trả 202 nhưng 30% operation PENDING quá 10 phút. Đã recovered chưa? **Đáp án:** Chưa. Cần business completion SLI, queue/outbox lag, worker và provider reconciliation; 202 chỉ là tiếp nhận.
+**Exercise 1 — Pods green, checkout still stuck.** After rollback, liveness/readiness are UP and POST returns 202, yet 30% of operations stay PENDING past 10 minutes. Is it recovered? **Answer:** No. Check business completion SLIs, queue/outbox lag, workers, and provider reconciliation; 202 only means accepted.
 
-**Bài 2 — RTO và RPO.** API ngừng 20 phút; DB được khôi phục từ snapshot cách sự cố 45 phút, trong khi đã có order committed trong khoảng ấy. Có đạt RTO 30 phút và RPO 0 không? **Đáp án:** Có thể đạt RTO nếu service thật sự phục vụ đầy đủ trong 20 phút, nhưng **không đạt RPO 0** nếu committed writes mất. Phải đối soát/replay từ logs/provider/outbox theo cơ chế an toàn.
+**Exercise 2 — RTO and RPO.** API was down 20 minutes; DB restored from a snapshot 45 minutes old while orders had committed in the gap. Did you meet a 30-minute RTO and RPO 0? **Answer:** RTO may be met if service fully resumed within 20 minutes, yet **RPO 0 failed** if committed writes were lost. Reconcile/replay safely from logs/providers/outboxes.
 
-**Bài 3 — Token sau failover.** JWT hợp lệ do issuer mới ký bị 401 tại một pod nhưng thành công ở pod khác. **Đáp án:** Kiểm JWKS cache/rotation, issuer/audience/time skew và cấu hình decoder từng pod; không tắt signature validation để tránh 401.
+**Exercise 3 — Token after failover.** Valid JWTs signed by a newly rotated issuer key return 401 on one pod yet succeed on another. **Answer:** Inspect JWKS cache/rotation, issuer/audience/clock skew, and per-pod decoder configs; never disable signature validation to silence 401s.
 
-**Bài 4 — Timeout sau commit.** Java client mất response POST nhưng DB có order và provider đã thu tiền. Client muốn gửi POST với Idempotency-Key khác. **Đáp án:** Không. Dùng cùng key/intent theo contract, inquiry operation/provider receipt và đối soát; key mới có thể nhân đôi side effect.
+**Exercise 4 — Timeout after commit.** A Java client loses a POST response while the DB holds the order and the provider charged. The client wants to resend POST with a new Idempotency-Key. **Answer:** No. Reuse the same key/intent per contract, query operation/provider receipts, and reconcile; a new key risks duplicate side effects.
 
-**Bài 5 — Event replay.** Consumer nhận cùng event OrderCreated ba lần sau khi broker phục hồi. **Đáp án:** Consumer cần idempotent processing, unique event/business key và transaction; kiểm ledger/outbox/payment effect chỉ một lần.
+**Exercise 5 — Event replay.** A consumer receives the same `OrderCreated` event three times after the broker recovers. **Answer:** Consumers require idempotent processing, unique event/business keys, and transactions; verify ledger/outbox/payment effects ran once.
 
-**Bài 6 — 304 sau khi thu hồi quyền.** User từng xem order, bị thu hồi membership; GET If-None-Match vẫn nhận 304 từ cache. **Đáp án:** Sai về bảo mật. Kiểm auth/tenant ACL trước conditional response; invalidate hoặc bypass cache riêng tư, dùng no-store khi phù hợp.
+**Exercise 6 — 304 after permission revocation.** A user previously viewed an order, then lost membership; `GET` with `If-None-Match` still gets 304 from cache. **Answer:** Security bug. Check auth/tenant ACLs before conditional responses; invalidate or bypass private caches, using `no-store` where appropriate.
 
-**Bài 7 — Rollback code sau DB migration.** Phiên bản cũ đọc sai cột đã đổi kiểu. **Đáp án:** Không tiếp tục rollback mù; cần plan expand-contract, compatibility matrix, hoặc rollforward patch/restore được phê duyệt và test với dataset thực.
+**Exercise 7 — Code rollback after DB migration.** The older binary misreads a column whose type changed. **Answer:** Stop blind rollback; use expand-contract, compatibility matrices, or an approved rollforward patch/restore tested against real datasets.
 
-**Bài 8 — Canary metrics xanh giả.** App báo 99,99% request 200, nhưng edge 504 tăng và khách hàng mất đơn. **Đáp án:** App không thấy traffic chết ở gateway; đo tại edge và theo intent/business completion, kiểm instrumentation coverage và reconciliation.
+**Exercise 8 — Falsely green canary metrics.** The app reports 99.99% HTTP 200s, yet edge 504s spike and customers lose orders. **Answer:** The app never sees requests dying at the gateway; measure at the edge and by logical intent completion, checking telemetry coverage and reconciliation.
 
-**Bài 9 — Cache stampede.** Để chữa dữ liệu stale, xóa mọi Redis keys rồi mở 100% traffic; DB connection pool cạn. **Đáp án:** Cần namespace version/targeted purge, warm-up, bounded load, staged traffic và DB concurrency limiter; không flush toàn bộ không có kế hoạch.
+**Exercise 9 — Cache stampede.** To clear stale data, all Redis keys are flushed and 100% traffic opens at once; the DB connection pool exhausts. **Answer:** Use namespace versioning/targeted purges, warm-up, bounded loads, staged traffic, and DB concurrency limiters; never flush wholesale without a plan.
 
-**Bài 10 — Ưu tiên gate.** Smoke GET trả 200, contract và JWT đúng, nhưng còn 17 payment receipts chưa gắn order. Có mở checkout 100% không? **Đáp án:** Không nếu reconciliation là gate bắt buộc. Phải quyết định scope, điều tra unknown outcomes và bảo vệ không double charge trước khi mở writes.
+**Exercise 10 — Gate priority.** Smoke GET returns 200, contracts and JWTs pass, yet 17 payment receipts remain unmatched to orders. Do you open checkout to 100%? **Answer:** No if reconciliation is a mandatory gate. Scope traffic, resolve unknown outcomes, and guard against double charges before opening writes.
 
-## 15. Checklist đóng sự cố
+## 15. Incident Closure Checklist
 
-- [ ] Xác định incident scope, impact, RTO/RPO theo dữ liệu và thời điểm last-known-good?
-- [ ] Có quyết định rollback/rollforward/restore có người duyệt, mốc và điều kiện dừng?
-- [ ] Bản code, schema, config, auth policy, event schema tương thích với nhau?
-- [ ] Source of truth được kiểm integrity; DB replica lag/fencing/transaction state an toàn?
-- [ ] Idempotency ledger, outbox, broker offsets, DLQ và provider receipts đã đối soát?
-- [ ] Không còn side effect trùng, missing committed order hoặc job bị kẹt ngoài ngưỡng?
-- [ ] HTTP URI/method/status/content/schema, OpenAPI, ETag/304, 409/412 và 429/503 đạt?
-- [ ] JWT issuer/audience/JWKS, scope/tenant/owner, CORS/CSRF và audit đúng policy?
-- [ ] Cache Redis/CDN/browser, negative caching và data generation không phục vụ sai dữ liệu?
-- [ ] Probes, gateway, database, message broker và các downstream chính ổn định?
-- [ ] Smoke/contract, database integration và synthetic tests đạt; không chỉ mock controller?
-- [ ] Canary có theo dõi 5xx/p95/p99/business outcomes, giới hạn tải và auto-stop rule?
-- [ ] Metrics/logs/traces/audit còn coverage, không lộ tokens/PII trong báo cáo?
-- [ ] Trạng thái gửi khách hàng phân biệt request thất bại và kết quả giao dịch chưa xác định?
-- [ ] Có báo cáo timeline, nguyên nhân giả thuyết, bài diễn tập và action items có owner?
+- [ ] Documented incident scope, impact, per-dataset RTO/RPO, and last-known-good timestamp?
+- [ ] Approved rollback/rollforward/restore decision with owner, milestones, and stop conditions?
+- [ ] Code, schemas, configs, auth policies, and event schemas verified mutually compatible?
+- [ ] Source of truth integrity checked; DB replica lag, fencing, and transaction states safe?
+- [ ] Idempotency ledger, outbox, broker offsets, DLQs, and provider receipts reconciled?
+- [ ] Zero duplicate side effects, missing committed orders, or jobs stuck past thresholds?
+- [ ] HTTP URIs/methods/statuses/content/schemas, OpenAPI, ETag/304, 409/412, and 429/503 verified?
+- [ ] JWT issuer/audience/JWKS, scopes/tenant/owner ACLs, CORS/CSRF, and audits match policy?
+- [ ] Redis/CDN/browser caches, negative caching, and data generations serving zero stale/wrong data?
+- [ ] Probes, gateways, databases, message brokers, and key downstreams steady?
+- [ ] Smoke/contract, database integration, and synthetic tests passing—not just controller mocks?
+- [ ] Canary tracking 5xx/p95/p99/business outcomes, load caps, and auto-stop rules?
+- [ ] Metrics/logs/traces/audits maintain coverage with zero tokens/PII leaked in reports?
+- [ ] Customer updates distinguish failed requests from uncertain transaction outcomes?
+- [ ] Timeline report, root-cause hypotheses, drill items, and owned action items recorded?
 
-**Kết luận:** Khôi phục REST API sau sự cố là **phục hồi một hệ thống hợp đồng và trạng thái**, không đơn giản restart service hoặc rollback image. HTTP/OpenAPI phải còn đúng với client; dữ liệu, idempotency và workflow phải được đối soát với nguồn bền vững; auth, cache và downstream phải được kiểm chứng. Chỉ khi các cổng **runtime, contract, security, data, dependencies, SLI và observability** đều đạt, việc mở lại traffic mới là quyết định có căn cứ.
+**Conclusion:** Recovering a REST API after an incident means **restoring a system of contracts and state**, not merely restarting processes or rolling back images. HTTP/OpenAPI contracts must remain true for clients; data, idempotency, and workflows must reconcile against durable sources; auth, caches, and dependencies must be verified. Only when **runtime, contract, security, data, dependencies, SLIs, and observability** gates all pass is reopening traffic justified.

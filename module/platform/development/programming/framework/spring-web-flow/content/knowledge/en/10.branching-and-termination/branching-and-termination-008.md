@@ -1,14 +1,14 @@
-# Hiển thị view cuối và chuyển hướng sau kết thúc
+# Rendering Final Views and Redirecting After Termination
 
-Trong chương **Rẽ nhánh và kết thúc**, một flow cần xác định rõ điều gì xảy ra sau khi người dùng hoàn tất hoặc hủy hành trình. Với **SPRING_WEB_FLOW**, `end-state` đánh dấu một kết quả kết thúc của flow. Ta có thể cấu hình `end-state` để hiển thị view xác nhận cuối cùng, chuyển hướng đến một URL của ứng dụng hoặc chuyển sang một flow khác. Nhờ đó, việc kết thúc hành trình nhiều bước được mô hình hóa trong flow definition thay vì rải logic điều hướng trong controller.
+In the **Branching and Termination** chapter, a flow needs to clearly define what happens after a user completes or cancels a journey. With **SPRING_WEB_FLOW**, an `end-state` marks a termination outcome of the flow. You can configure an `end-state` to render a final confirmation view, redirect to an application URL, or redirect to another flow. As a result, ending a multi-step journey is modeled inside the flow definition rather than scattering navigation logic across controllers.
 
-Bài học dùng quy trình đặt chỗ làm ví dụ. Sau khi xác nhận, người dùng có thể xem trang hoàn tất, được chuyển đến một trang MVC hoặc bắt đầu một flow tiếp theo.
+This lesson uses a booking process as an example. After confirming, the user can view a completion page, be redirected to an MVC page, or start a subsequent flow.
 
-## 1. `end-state` và view cuối
+## 1. `end-state` and Final Views
 
-`view-state` biểu diễn một màn hình vẫn tham gia vào quá trình tương tác: nó có thể nhận event và đi tiếp qua các transition. `end-state` biểu diễn một kết quả kết thúc; khi flow đi đến state này, flow không còn nhận các event tiếp theo như một màn hình đang hoạt động.
+A `view-state` represents a screen that still participates in interaction: it can receive events and advance along transitions. An `end-state` represents a termination outcome; once the flow reaches this state, the flow no longer accepts further events as an active screen.
 
-Thuộc tính `view` của `end-state` cho biết phản hồi cuối cùng cần hiển thị hoặc điều hướng đến đâu. Ví dụ đơn giản nhất là render một view xác nhận:
+The `view` attribute of `end-state` specifies which final response to display or where to navigate. The simplest example is rendering a confirmation view:
 
 ```xml
 <view-state id="reviewBooking">
@@ -18,27 +18,27 @@ Thuộc tính `view` của `end-state` cho biết phản hồi cuối cùng cầ
 <end-state id="completed" view="booking/confirmation" />
 ```
 
-Khi event `confirm` được phát, flow chuyển từ `reviewBooking` đến `completed`. Web Flow kết thúc flow và render view có tên `booking/confirmation` thông qua cấu hình view resolver của ứng dụng. Tên này là logical view name, không nhất thiết là đường dẫn URL mà trình duyệt nhìn thấy.
+When the `confirm` event is emitted, the flow transitions from `reviewBooking` to `completed`. Web Flow terminates the flow and renders the view named `booking/confirmation` via the application's view resolver configuration. This name is a logical view name, not necessarily a URL path seen by the browser.
 
-Nếu view cuối cần hiển thị dữ liệu còn trong flow scope, hãy bảo đảm view có thể truy cập đúng dữ liệu và dữ liệu đó vẫn còn trong thời điểm render. Ví dụ, với một biến `booking` trong flow scope, JSP có thể đọc thuộc tính của nó qua biến scope mà Web Flow cung cấp:
+If the final view needs to display data still held in flow scope, ensure the view can access that data and that it remains available at render time. For example, with a `booking` variable in flow scope, JSP can read its properties through the scope variable provided by Web Flow:
 
 ```jsp
-<h1>Đặt chỗ thành công</h1>
-<p>Mã xác nhận: ${flowScope.booking.reference}</p>
+<h1>Booking successful</h1>
+<p>Confirmation code: ${flowScope.booking.reference}</p>
 ```
 
-View cuối chỉ trình bày kết quả. Nếu người dùng cần thực hiện thêm thao tác có event, chẳng hạn thay đổi đặt chỗ hoặc gửi yêu cầu hoàn tiền, hãy điều hướng đến một màn hình thuộc flow khác hoặc một endpoint phù hợp. `end-state` không hoạt động như một `view-state` có thể tiếp tục nhận event.
+The final view only presents the result. If the user needs to perform further event-driven actions—such as modifying a booking or submitting a refund request—navigate to a screen in another flow or an appropriate endpoint. An `end-state` does not act like a `view-state` that continues accepting events.
 
-## 2. Chuyển hướng đến URL của ứng dụng
+## 2. Redirecting to an Application URL
 
-Đôi khi trang hoàn tất được quản lý bởi Spring MVC hoặc một ứng dụng khác. Khi đó, dùng view factory `externalRedirect:` trong thuộc tính `view` của `end-state`:
+Sometimes the completion page is managed by Spring MVC or another application. In that case, use the `externalRedirect:` view factory in the `view` attribute of `end-state`:
 
 ```xml
 <end-state id="completed"
            view="externalRedirect:/booking/confirmation" />
 ```
 
-Khi flow kết thúc, trình duyệt được chuyển hướng đến URL `/booking/confirmation`. URL này có thể được xử lý bởi controller Spring MVC, ví dụ:
+When the flow terminates, the browser is redirected to `/booking/confirmation`. This URL can be handled by a Spring MVC controller, for example:
 
 ```java
 @Controller
@@ -51,34 +51,34 @@ public class BookingPageController {
 }
 ```
 
-Trong ví dụ, controller trả về view `booking/confirmation` theo cơ chế Spring MVC thông thường. Hãy điều chỉnh URL theo context path và cách triển khai của ứng dụng; khi ứng dụng chạy dưới một context path riêng, cần bảo đảm URL redirect trỏ đúng vị trí sau khi deploy.
+In this example, the controller returns the `booking/confirmation` view through normal Spring MVC mechanisms. Adjust the URL according to your application's context path and deployment layout; when the app runs under a dedicated context path, ensure the redirect URL points to the right location after deployment.
 
-`externalRedirect:` cũng có thể điều hướng đến địa chỉ bên ngoài, chẳng hạn trang hỗ trợ hoặc cổng thanh toán. Chỉ chuyển hướng đến đích đã được ứng dụng kiểm soát hoặc xác thực. Không lấy URL tùy ý từ request rồi đưa thẳng vào redirect, vì điều đó có thể tạo lỗ hổng open redirect.
+`externalRedirect:` can also navigate to external addresses, such as a support page or a payment gateway. Only redirect to destinations controlled or validated by the application. Never take an arbitrary URL from the request and pass it straight into a redirect, as that can create an open redirect vulnerability.
 
-## 3. Chuyển hướng đến một flow khác
+## 3. Redirecting to Another Flow
 
-Nếu hành trình tiếp theo cũng được mô hình hóa bằng Spring Web Flow, có thể dùng view factory `flowRedirect:`. Ví dụ, sau khi hoàn tất đặt chỗ, người dùng được chuyển đến flow `accountOverview`:
+If the next journey is also modeled with Spring Web Flow, you can use the `flowRedirect:` view factory. For example, after completing a booking, the user is routed to the `accountOverview` flow:
 
 ```xml
 <end-state id="completed"
            view="flowRedirect:accountOverview" />
 ```
 
-`accountOverview` phải là flow có thể được ứng dụng tìm thấy theo cấu hình registry. Redirect này yêu cầu Web Flow bắt đầu hoặc điều hướng đến flow đích theo flow ID đã khai báo. Đây là lựa chọn phù hợp khi trang tiếp theo có nhiều state, event và quy tắc điều hướng riêng.
+`accountOverview` must be a flow that the application can locate according to the registry configuration. This redirect asks Web Flow to start or navigate to the target flow by the declared flow ID. It is a fitting choice when the next page has its own states, events, and navigation rules.
 
-Ba cách kết thúc thường gặp có thể so sánh như sau:
+The three common termination approaches compare as follows:
 
-| Cấu hình `view` | Hành vi | Khi nên dùng |
+| `view` Configuration | Behavior | When to Use |
 |---|---|---|
-| `booking/confirmation` | Render logical view cuối thông qua view resolver. | Trang kết quả đơn giản, dữ liệu kết quả còn sẵn trong flow. |
-| `externalRedirect:/booking/confirmation` | Chuyển trình duyệt đến URL của ứng dụng hoặc địa chỉ bên ngoài. | Trang đích do Spring MVC, ứng dụng khác hoặc dịch vụ bên ngoài quản lý. |
-| `flowRedirect:accountOverview` | Chuyển đến một flow Spring Web Flow khác. | Hành trình tiếp theo cần state, event và transition riêng. |
+| `booking/confirmation` | Renders a final logical view via the view resolver. | Simple result page where result data is still available in the flow. |
+| `externalRedirect:/booking/confirmation` | Redirects the browser to an application URL or external address. | Target page is managed by Spring MVC, another app, or an external service. |
+| `flowRedirect:accountOverview` | Transitions to another Spring Web Flow flow. | Next journey requires its own states, events, and transitions. |
 
-Chọn cách kết thúc dựa trên nơi chịu trách nhiệm hiển thị kết quả và hành trình tiếp theo. Không cần tạo một flow mới chỉ để render một trang tĩnh; ngược lại, nếu trang tiếp theo có nhiều bước và trạng thái, flow riêng sẽ giúp quản lý rõ ràng hơn.
+Choose the termination approach based on what is responsible for rendering the result and the next journey. There is no need to create a new flow just to render a static page; conversely, if the next step involves multiple screens and states, a separate flow keeps management clear.
 
-## 4. Ví dụ hoàn chỉnh: xác nhận rồi hiển thị trang kết quả
+## 4. Complete Example: Confirm Then Display Result Page
 
-Flow đặt chỗ có màn hình xem lại. Khi người dùng xác nhận, flow chuyển đến end state `completed` và hiển thị trang xác nhận:
+A booking flow has a review screen. When the user confirms, the flow transitions to end state `completed` and displays the confirmation page:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -98,59 +98,59 @@ Flow đặt chỗ có màn hình xem lại. Khi người dùng xác nhận, flow
 </flow>
 ```
 
-Hai end state biểu diễn hai kết quả khác nhau. `completed` hiển thị xác nhận thành công; `cancelled` hiển thị kết quả hủy. Việc đặt tên state theo kết quả giúp flow definition dễ đọc và dễ kiểm thử.
+Two end states represent two distinct outcomes. `completed` displays successful confirmation; `cancelled` displays the cancellation outcome. Naming states after their outcomes makes the flow definition easy to read and test.
 
-Nếu muốn đưa cả hai kết quả về một trang MVC, có thể cấu hình cả hai end state dùng `externalRedirect:` với URL đích tương ứng. Nếu cần một trang dùng chung, hãy truyền một mã kết quả không nhạy cảm hoặc để trang MVC tra cứu trạng thái từ dữ liệu đã lưu. Không nên phụ thuộc vào flow scope sau khi flow đã kết thúc và trình duyệt đã rời khỏi flow.
+If you want to send both outcomes to an MVC page, configure both end states to use `externalRedirect:` with their corresponding target URLs. If a shared page is needed, pass a non-sensitive result code or have the MVC page look up the status from persisted data. Do not rely on flow scope after the flow has ended and the browser has left the flow.
 
-## 5. Dùng redirect sau POST
+## 5. Using Redirect After POST
 
-Trong quy trình nhiều bước, người dùng thường gửi form bằng `POST` ở bước cuối. Nếu phản hồi cuối chỉ render trực tiếp một view, thao tác tải lại trang có thể khiến trình duyệt hỏi gửi lại request trước đó, tùy vào cách request và response được xử lý.
+In a multi-step process, users often submit the form via `POST` at the final step. If the final response renders a view directly, refreshing the page may cause the browser to prompt to resend the previous request, depending on how requests and responses are handled.
 
-Redirect đến một trang kết quả bằng `externalRedirect:` là một cách áp dụng mô hình Post/Redirect/Get (PRG):
+Redirecting to a result page with `externalRedirect:` is one way to apply the Post/Redirect/Get (PRG) pattern:
 
 ```xml
 <end-state id="completed"
            view="externalRedirect:/booking/confirmation" />
 ```
 
-Trình tự khái quát:
+High-level sequence:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Flow as Spring Web Flow
     participant MVC as Spring MVC
-    User->>Browser: Xác nhận đặt chỗ
+    User->>Browser: Confirm booking
     Browser->>Flow: POST event confirm
-    Flow->>Flow: Xử lý nghiệp vụ và kết thúc flow
-    Flow-->>Browser: Redirect đến /booking/confirmation
+    Flow->>Flow: Process business logic and end flow
+    Flow-->>Browser: Redirect to /booking/confirmation
     Browser->>MVC: GET /booking/confirmation
-    MVC-->>Browser: Trang kết quả
+    MVC-->>Browser: Result page
 ```
 
-Sau redirect, thao tác refresh thông thường gửi lại `GET` đến trang kết quả thay vì gửi lại `POST` xác nhận. PRG giúp giảm nguy cơ gửi lặp thao tác khi người dùng tải lại trang, nhưng không thay thế cơ chế chống xử lý trùng ở tầng nghiệp vụ. Với thao tác quan trọng như tạo đơn hoặc thu tiền, service vẫn cần kiểm soát idempotency hoặc kiểm tra trạng thái để tránh ghi nhận hai lần.
+After the redirect, a normal refresh resends a `GET` to the result page instead of resending the confirmation `POST`. PRG helps reduce the risk of duplicate submissions when users reload the page, but it does not replace duplicate-prevention mechanisms in the business layer. For critical operations like creating orders or charging money, the service still needs idempotency controls or state checks to avoid recording twice.
 
-## 6. Dữ liệu cần dùng sau khi flow kết thúc
+## 6. Data Needed After the Flow Terminates
 
-Flow scope phù hợp để giữ dữ liệu trong suốt một flow execution. Khi flow kết thúc và trình duyệt được redirect sang một request mới, không nên giả định các biến trong flow scope sẽ còn sẵn ở request đích.
+Flow scope is suitable for holding data throughout a flow execution. Once the flow ends and the browser is redirected to a new request, do not assume variables in flow scope will remain available in the target request.
 
-Nếu trang MVC cần hiển thị thông tin đặt chỗ sau redirect, hãy lưu kết quả vào nơi có vòng đời phù hợp trước khi kết thúc flow, chẳng hạn cơ sở dữ liệu. Trang đích có thể tra cứu bằng mã tham chiếu không nhạy cảm, đồng thời kiểm tra người dùng hiện tại có quyền xem bản ghi đó hay không.
+If an MVC page needs to display booking details after a redirect, persist the result to storage with an appropriate lifecycle—such as a database—before ending the flow. The target page can look it up using a non-sensitive reference code while verifying that the current user is authorized to view that record.
 
-Không đưa thông tin bí mật, token phiên, dữ liệu cá nhân hoặc toàn bộ đối tượng nghiệp vụ vào query string. URL có thể xuất hiện trong lịch sử trình duyệt, log máy chủ và header referrer. Nếu cần tham số trên URL, chỉ truyền giá trị tối thiểu, đã mã hóa đúng cách và không nhạy cảm.
+Never put secrets, session tokens, personal data, or entire business objects into query strings. URLs can appear in browser history, server logs, and referrer headers. If URL parameters are necessary, pass only minimal, properly encoded, non-sensitive values.
 
-## 7. Kết thúc subflow và trả kết quả cho flow cha
+## 7. Ending a Subflow and Returning Results to the Parent Flow
 
-Một end state cũng có thể kết thúc subflow và trả dữ liệu về flow cha. Trong trường hợp này, flow cha thường quyết định màn hình cuối hoặc redirect tiếp theo. Ví dụ, subflow thanh toán trả mã giao dịch khi hoàn tất:
+An end state can also terminate a subflow and return data to the parent flow. In this case, the parent flow usually decides the final screen or next redirect. For example, a payment subflow returns a transaction reference upon completion:
 
 ```xml
-<!-- Trong flow thanh toán -->
+<!-- Inside the payment flow -->
 <end-state id="paid">
     <output name="paymentReference" value="payment.reference" />
 </end-state>
 ```
 
-Flow cha gọi subflow và khai báo transition theo ID end state mà subflow trả về:
+The parent flow invokes the subflow and declares transitions matching the end state IDs returned by the subflow:
 
 ```xml
 <subflow-state id="payment" subflow="payment">
@@ -162,33 +162,33 @@ Flow cha gọi subflow và khai báo transition theo ID end state mà subflow tr
 <end-state id="bookingCancelled" view="booking/cancelled" />
 ```
 
-ID `paid` và `cancelled` là các outcome của subflow. Các output được khai báo ở end state cho phép flow cha nhận dữ liệu kết quả theo cấu hình mapping của subflow. Flow cha có thể dùng kết quả đó để cập nhật model hoặc quyết định bước tiếp theo trước khi kết thúc chính nó.
+The IDs `paid` and `cancelled` are outcomes of the subflow. Outputs declared on the end state allow the parent flow to receive result data per the subflow's mapping configuration. The parent flow can use that result to update its model or decide the next step before terminating itself.
 
-Thông thường, subflow nên trả kết quả cho flow cha thay vì tự redirect trình duyệt đến trang cuối của toàn bộ hành trình. Cách này giữ quyền điều phối ở flow cha, nơi biết toàn bộ quy trình lớn hơn.
+Normally, a subflow should return results to the parent flow rather than redirecting the browser directly to the final page of the whole journey. This keeps orchestration control in the parent flow, which knows the broader process.
 
-## 8. Những lỗi thường gặp khi hiển thị hoặc redirect cuối flow
+## 8. Common Mistakes When Rendering or Redirecting at Flow End
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 |---|---|
-| Không tìm thấy trang xác nhận | Logical view name sai, view resolver chưa cấu hình đúng hoặc file template không nằm ở vị trí được resolver tìm kiếm. |
-| Redirect đến sai URL sau khi deploy | URL chưa tính đến context path hoặc đường dẫn của môi trường triển khai. |
-| Redirect đến flow khác nhưng flow không được tìm thấy | Flow ID sai hoặc flow đích chưa được đăng ký trong flow registry. |
-| Trang đích không có dữ liệu flow | Request redirect là request mới; dữ liệu trong flow scope không tự động trở thành dữ liệu của controller đích. Hãy lưu và tra cứu kết quả qua cơ chế phù hợp. |
-| Người dùng có thể tải lại và lặp thao tác nghiệp vụ | Cần xem lại luồng POST/redirect/GET và bổ sung kiểm soát idempotency ở service. |
-| Subflow kết thúc nhưng flow cha không đi đúng nhánh | Giá trị `on` trong transition của `subflow-state` không khớp ID end state của subflow. |
+| Confirmation page not found | Wrong logical view name, misconfigured view resolver, or template file is not in the location searched by the resolver. |
+| Redirect goes to wrong URL after deploy | URL does not account for context path or deployment environment path. |
+| Redirect to another flow fails to find flow | Wrong flow ID or target flow is not registered in the flow registry. |
+| Target page lacks flow data | A redirect request is a new request; flow scope data does not automatically become target controller data. Persist and look up results through an appropriate mechanism. |
+| Users can reload and repeat business operations | Review the POST/redirect/GET flow and add idempotency checks in the service. |
+| Subflow ends but parent takes wrong branch | `on` value in `subflow-state`'s transition does not match the subflow's end state ID. |
 
-Khi debug, hãy kiểm tra lần lượt end state được chọn, giá trị `view`, view resolver hoặc flow registry, URL redirect cuối cùng và dữ liệu mà trang đích cần. Những kiểm tra này giúp phân biệt lỗi kết thúc flow với lỗi định tuyến hoặc lỗi truy xuất dữ liệu ở request tiếp theo.
+When debugging, inspect in sequence: the selected end state, the `view` value, the view resolver or flow registry, the final redirect URL, and the data required by the target page. These checks help separate flow termination bugs from routing or data-retrieval bugs in the subsequent request.
 
-## 9. Thực hành
+## 9. Practice
 
-Hoàn thiện flow đặt chỗ có hai kết quả: xác nhận thành công và hủy.
+Complete a booking flow with two outcomes: confirmed success and cancellation.
 
-1. Tạo `view-state` `reviewBooking` với event `confirm` và `cancel`.
-2. Khai báo end state `completed` hiển thị logical view `booking/confirmation` và end state `cancelled` hiển thị `booking/cancelled`.
-3. Chạy flow, xác nhận đặt chỗ và kiểm tra view cuối được render đúng.
-4. Đổi `completed` sang `externalRedirect:/booking/confirmation`; tạo route Spring MVC xử lý URL đích và kiểm tra request sau redirect là `GET`.
-5. Lưu thông tin đặt chỗ trước khi kết thúc flow; để controller trang xác nhận tra cứu bằng mã tham chiếu và kiểm tra quyền truy cập.
-6. Thử tải lại trang kết quả và xác nhận service không tạo thêm một đặt chỗ.
-7. Nếu đặt chỗ gọi một subflow thanh toán, trả outcome cùng mã tham chiếu từ end state của subflow và để flow cha quyết định trang kết quả cuối.
+1. Create a `view-state` `reviewBooking` with events `confirm` and `cancel`.
+2. Declare end state `completed` rendering logical view `booking/confirmation` and end state `cancelled` rendering `booking/cancelled`.
+3. Run the flow, confirm a booking, and verify the final view renders properly.
+4. Switch `completed` to `externalRedirect:/booking/confirmation`; create a Spring MVC route handling the target URL and verify the post-redirect request is `GET`.
+5. Save booking information before ending the flow; have the confirmation controller look it up by reference code and check access permissions.
+6. Try reloading the result page and confirm the service does not create an extra booking.
+7. If booking invokes a payment subflow, return the outcome along with a reference code from the subflow's end state and let the parent flow decide the final result page.
 
-Bạn hoàn thành bài khi giải thích được sự khác nhau giữa render view cuối, `externalRedirect:` và `flowRedirect:`, biết khi nào nên để flow cha xử lý kết quả subflow, và bảo đảm trang sau redirect nhận dữ liệu từ một nguồn có vòng đời phù hợp.
+You have completed this lesson when you can explain the difference between rendering a final view, `externalRedirect:`, and `flowRedirect:`, know when to let a parent flow handle subflow results, and ensure the post-redirect page retrieves data from a source with an appropriate lifecycle.

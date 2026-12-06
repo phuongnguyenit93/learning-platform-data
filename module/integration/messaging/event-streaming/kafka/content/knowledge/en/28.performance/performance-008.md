@@ -1,20 +1,20 @@
-# Tác động của đĩa, page cache, RAM, CPU và mạng
+# Impact of Disk, Page Cache, RAM, CPU, and Network
 
-Hiệu năng Kafka phụ thuộc vào toàn bộ đường đi của record: producer tạo batch và gửi qua mạng, broker leader nhận và append vào log, follower replica sao chép dữ liệu, sau đó consumer fetch và xử lý. Một cluster có CPU mạnh vẫn có thể chậm vì disk latency; SSD nhanh vẫn không cứu được nếu network bão hòa hoặc broker thiếu RAM cho page cache.
+Kafka performance depends on the entire record path: producers build batches and send over the network, leader brokers receive and append to logs, follower replicas copy data, and consumers fetch and process records. A cluster with fast CPUs can still stall on disk latency; fast SSDs cannot save a cluster when the network saturates or brokers lack RAM for page cache.
 
-Năm tài nguyên thường chi phối hiệu năng là:
+Five resources typically dominate performance:
 
-- **Disk:** tốc độ append, flush, đọc segment và compaction.
-- **Page cache và RAM:** giữ các segment nóng trong bộ nhớ, giảm số lần đọc disk.
-- **CPU:** serialization, compression, TLS, request processing, replication, garbage collection và log compaction.
-- **Network:** producer ingress, replication traffic, consumer egress, latency và packet loss.
-- **Partition/task parallelism:** quyết định mức phân tán tải, số file/log và lượng metadata phải quản lý.
+- **Disk:** append rate, flushing, segment reads, and compaction.
+- **Page cache and RAM:** keeping hot segments in memory, reducing disk reads.
+- **CPU:** serialization, compression, TLS, request processing, replication, garbage collection, and log compaction.
+- **Network:** producer ingress, replication traffic, consumer egress, latency, and packet loss.
+- **Partition/task parallelism:** determines load spread, file/log counts, and metadata overhead.
 
-Không có một cấu hình phần cứng tối ưu cho mọi workload. Cần xác định bottleneck bằng metric, kiểm tra đường đi của request rồi thay đổi từng yếu tố có kiểm soát.
+No single hardware layout is optimal for every workload. Pinpoint bottlenecks with metrics, trace request paths, and adjust one factor at a time under control.
 
-## 1. Theo dõi đường đi của một record
+## 1. Tracing the Path of a Record
 
-Giả sử producer gửi một batch tới topic có replication factor bằng 3:
+Suppose a producer sends a batch to a topic with replication factor 3:
 
 ~~~mermaid
 sequenceDiagram
@@ -24,101 +24,101 @@ sequenceDiagram
     participant F2 as Follower 2
     participant C as Consumer
 
-    P->>L: Produce batch qua network
-    L->>L: Append vào log / page cache
+    P->>L: Produce batch over network
+    L->>L: Append to log / page cache
     F1->>L: Fetch replica
     L-->>F1: Replication records
     F2->>L: Fetch replica
     L-->>F2: Replication records
-    F1-->>L: Replica tiến tới high watermark
-    F2-->>L: Replica tiến tới high watermark
-    L-->>P: Produce response theo acks
+    F1-->>L: Replica advances to high watermark
+    F2-->>L: Replica advances to high watermark
+    L-->>P: Produce response per acks
     C->>L: Fetch records
-    L-->>C: Trả batch cho consumer
+    L-->>C: Return batch to consumer
 ~~~
 
-Một produce request có thể chờ ở nhiều nơi:
+A produce request can wait in several places:
 
-1. Producer serialize record, gom batch và có thể nén dữ liệu.
-2. Network truyền request tới broker leader.
-3. Broker xử lý request, append record vào partition log.
-4. Follower fetch dữ liệu từ leader và cập nhật replica.
-5. Broker trả response theo cấu hình acknowledgement.
-6. Consumer fetch dữ liệu và deserialize, xử lý record.
+1. Producer serializes records, forms batches, and optionally compresses data.
+2. Network transmits the request to the partition leader broker.
+3. Broker handles the request and appends records to the partition log.
+4. Followers fetch data from the leader and update replicas.
+5. Broker returns response per acknowledgement configuration.
+6. Consumer fetches data, deserializes, and processes records.
 
-Nếu latency tăng, cần biết thời gian bị tiêu tốn ở producer, network, broker request queue, disk, replication hay consumer. Chỉ nhìn CPU tổng thể hoặc throughput tổng không đủ để xác định nguyên nhân.
+When latency climbs, determine whether time is spent in the producer, network, broker request queue, disk, replication, or consumer. Looking at aggregate CPU or total throughput alone cannot isolate the cause.
 
-### 1.1. acks=all không có nghĩa mỗi record đều fsync xuống đĩa vật lý
+### 1.1. `acks=all` Does Not Mean Every Record Is fsynced to Physical Disk
 
-Với producer dùng `acks=all`, broker leader đợi các replica hiện thuộc ISR đáp ứng điều kiện acknowledgement trước khi trả thành công. Điều này tăng durability theo replication protocol.
+With `acks=all`, the leader waits for current ISR replicas to meet acknowledgement criteria before returning success. This strengthens durability under the replication protocol.
 
-Tuy nhiên, acknowledgement của Kafka không mặc định đồng nghĩa với việc mọi replica đã gọi fsync cho từng record và dữ liệu đã nằm bền vững trên platter/NAND. Kafka thường tận dụng filesystem page cache và flush nền. Độ bền thực tế còn phụ thuộc replication factor, ISR, broker failure model, filesystem và storage.
+However, Kafka acknowledgements do not by default imply every replica called `fsync` per record and persisted data directly onto physical platters/NAND. Kafka normally relies on the filesystem page cache and background flushing. Actual durability also depends on replication factor, ISR, broker failure model, filesystem, and storage.
 
-`min.insync.replicas` kết hợp với `acks=all` xác định mức ISR tối thiểu mà broker chấp nhận cho produce request. Nếu số ISR thấp hơn ngưỡng, request có thể thất bại thay vì ghi với durability thấp hơn yêu cầu.
+`min.insync.replicas` paired with `acks=all` enforces the minimum ISR size accepted for produce requests. If ISR drops below this threshold, requests fail rather than writing with lower durability than required.
 
-## 2. Disk: Kafka ghi log tuần tự
+## 2. Disk: Kafka Appends Logs Sequentially
 
-Kafka lưu mỗi partition thành một log gồm nhiều segment. Producer append record vào cuối log; đây là mô hình ghi tuần tự, thường phù hợp với SSD/NVMe và filesystem hiện đại.
+Kafka stores each partition as a log split into segments. Producers append records to the end of the log; this sequential write model generally suits modern SSDs/NVMe drives and filesystems.
 
-Các thao tác disk quan trọng:
+Key disk operations:
 
-- Append record vào log segment.
-- Đọc record khi consumer fetch dữ liệu không còn trong page cache.
-- Flush dữ liệu từ page cache xuống storage.
-- Log compaction đọc và ghi lại segment.
-- Xóa segment hết retention.
-- Phục hồi replica hoặc state store tạo thêm hoạt động đọc/ghi.
+- Appending records to log segments.
+- Reading records when consumer fetches miss the page cache.
+- Flushing data from page cache to storage.
+- Log compaction reading and rewriting segments.
+- Deleting expired retention segments.
+- Replica recovery or state stores generating extra read/write activity.
 
-### 2.1. Vì sao disk latency quan trọng?
+### 2.1. Why Disk Latency Matters
 
-Khi working set nằm trong page cache, broker có thể phục vụ nhiều fetch mà không cần đọc storage vật lý. Khi dữ liệu nóng không còn trong cache, consumer fetch phải chờ disk read.
+When the working set fits in the page cache, brokers serve most fetches without hitting physical storage. When hot data ages out of cache, consumer fetches must wait for disk reads.
 
-Disk chậm hoặc có latency không ổn định có thể làm:
+Slow or erratic disk latency can cause:
 
-- Produce request xử lý lâu hơn khi append hoặc flush bị nghẽn.
-- Consumer fetch latency tăng khi đọc segment từ storage.
-- Log cleaner cạnh tranh I/O với traffic phục vụ.
-- Replica catch-up chậm khi follower phải đọc/ghi nhiều dữ liệu.
-- Request queue tăng do các request giữ request handler lâu hơn.
+- Slower produce request handling when appends or flushes stall.
+- Higher consumer fetch latency when reading segments from storage.
+- Log cleaner I/O contention against serving traffic.
+- Slower replica catch-up when followers read/write heavy data.
+- Growing request queues as requests hold handler threads longer.
 
-Đừng chỉ xem throughput tuần tự tối đa của nhà cung cấp. Kafka production cần cả latency, IOPS, throughput và độ ổn định khi có compaction, retention cleanup, recovery hoặc workload hỗn hợp.
+Do not inspect only the vendor's peak sequential throughput rating. Production Kafka requires consistent latency, IOPS, throughput, and stability during compaction, retention cleanup, recovery, and mixed workloads.
 
-### 2.2. SSD, NVMe và HDD
+### 2.2. SSD, NVMe, and HDD
 
-| Loại storage | Đặc điểm | Khi cân nhắc |
+| Storage Type | Characteristics | When to Consider |
 |---|---|---|
-| HDD | Giá/GB thấp, random I/O và latency thường kém hơn | Workload ít nhạy latency, throughput tuần tự và capacity là ưu tiên |
-| SATA SSD | Latency và random I/O tốt hơn HDD | Cluster vừa, workload phổ thông |
-| NVMe SSD | IOPS cao, latency thấp và throughput tốt | Workload throughput/latency cao, nhiều partition và consumer fetch đồng thời |
-| Network block storage | Dễ quản lý và mở rộng theo nền tảng | Cần kiểm tra latency, burst quota, IOPS và giới hạn throughput thực tế |
+| HDD | Low cost/GB, poorer random I/O and latency | Latency-insensitive workloads prioritizing sequential throughput and capacity |
+| SATA SSD | Better latency and random I/O than HDD | Medium clusters, general workloads |
+| NVMe SSD | High IOPS, low latency, strong throughput | High-throughput/low-latency workloads, many partitions and concurrent consumer fetches |
+| Network block storage | Easy platform management and scaling | Verify real latency, burst quotas, IOPS, and throughput limits |
 
-Chọn storage theo benchmark trên đúng workload. Một volume được quảng cáo có throughput cao có thể bị giới hạn bởi IOPS, queue depth, burst credit hoặc network của máy ảo.
+Choose storage by benchmarking on the target workload. A volume advertised with high throughput can still bottleneck on IOPS, queue depth, burst credits, or VM network limits.
 
-### 2.3. Tách data directory và tránh tranh chấp I/O
+### 2.3. Separating Data Directories and Avoiding I/O Contention
 
-Nếu broker có nhiều volume, có thể phân bổ partition log qua nhiều thư mục dữ liệu để tăng tổng năng lực I/O và dung lượng. Việc này cần phân bố partition hợp lý; nhiều mount point trên cùng một thiết bị vật lý không tạo thêm IOPS thực.
+If a broker has multiple volumes, spreading partition logs across multiple data directories can increase aggregate I/O capacity and space. Partitions must be balanced across them; multiple mount points on the same physical device do not add real IOPS.
 
-Cần kiểm tra:
+Check:
 
-- Các volume có thật sự nằm trên device/controller độc lập không.
-- Storage có giới hạn throughput/IOPS theo instance hay theo volume không.
-- Log cleaner có cạnh tranh với produce/fetch trên cùng thiết bị không.
-- Disk gần đầy có làm tăng latency hoặc cản trở compaction/replica recovery không.
-- Có đủ dung lượng trống cho segment rollover, reassignment và recovery không.
+- Whether volumes truly reside on independent devices/controllers.
+- Whether storage caps throughput/IOPS per instance or per volume.
+- Whether log cleaner contends with produce/fetch on the same device.
+- Whether nearly full disks raise latency or hinder compaction/replica recovery.
+- Whether enough free space exists for segment rollover, reassignment, and recovery.
 
-Không đặt Kafka data, OS logs, database khác và workload I/O nặng lên cùng một volume nếu chúng cạnh tranh tài nguyên và làm latency khó dự đoán.
+Do not place Kafka data, OS logs, other databases, and heavy I/O workloads on the same volume if contention makes latency unpredictable.
 
-### 2.4. Flush và durability
+### 2.4. Flushing and Durability
 
-Kafka dùng page cache để ghi log hiệu quả. Broker thường flush dữ liệu theo chính sách của OS và các cấu hình flush của Kafka, thay vì fsync mỗi record.
+Kafka uses the page cache for efficient log writes. Brokers typically rely on OS flush policies and Kafka flush settings rather than calling `fsync` per record.
 
-Các cấu hình như `log.flush.interval.messages` và `log.flush.interval.ms` có thể ảnh hưởng flush policy ở broker/topic tùy phiên bản và cấu hình. Không giảm chúng một cách tùy tiện để cố đạt durability: flush quá thường xuyên có thể làm giảm throughput đáng kể, trong khi không thay thế được replication và backup.
+Settings like `log.flush.interval.messages` and `log.flush.interval.ms` can influence flush behavior at the broker/topic level depending on version and config. Do not lower them arbitrarily trying to boost durability: overly frequent flushing can severely degrade throughput without replacing replication and backups.
 
-Đối với phần lớn cluster, ưu tiên cấu hình replication/ISR đúng, storage ổn định và theo dõi flush/disk latency. Chỉ thay flush policy khi đã xác định yêu cầu durability cụ thể và đo được tác động.
+For most clusters, prioritize proper replication/ISR configs, stable storage, and monitoring flush/disk latency. Modify flush policies only when a specific durability requirement demands it and the impact has been measured.
 
-## 3. Page cache: bộ nhớ đệm quan trọng của Kafka
+## 3. Page Cache: Kafka's Critical Memory Buffer
 
-Kafka tận dụng filesystem page cache của hệ điều hành. Khi broker append dữ liệu, dữ liệu thường đi qua page cache trước khi được flush xuống thiết bị lưu trữ. Khi consumer đọc lại dữ liệu vừa ghi, record có thể vẫn nằm trong RAM và được phục vụ nhanh.
+Kafka leverages the operating system's filesystem page cache. When brokers append data, writes typically flow through the page cache before flushing to storage. When consumers read recently written data, records may still reside in RAM and be served rapidly.
 
 ~~~mermaid
 flowchart TD
@@ -131,42 +131,42 @@ flowchart TD
     D --> PC
 ~~~
 
-Page cache đặc biệt có lợi khi workload có locality: consumer thường đọc dữ liệu mới hoặc một tập segment được truy cập lặp lại.
+Page cache helps most when workloads exhibit temporal locality: consumers read recent data or repeatedly access a subset of segments.
 
-### 3.1. Cache hit và cache miss
+### 3.1. Cache Hits and Cache Misses
 
-- **Cache hit:** dữ liệu cần đọc có trong page cache; disk không cần phục vụ read vật lý.
-- **Cache miss:** dữ liệu không còn trong cache; OS phải đọc từ storage.
-- **Cache churn:** working set lớn hoặc nhiều workload tranh RAM khiến page cache liên tục bị thay thế.
+- **Cache hit:** requested data is in the page cache; disk does not serve a physical read.
+- **Cache miss:** data is no longer cached; the OS must read from storage.
+- **Cache churn:** a large working set or competing workloads force constant page cache eviction.
 
-Nếu consumer đọc dữ liệu cũ, scan lịch sử hoặc nhiều topic có working set lớn, page cache hit ratio có thể giảm. Khi đó disk read throughput và latency trở nên quan trọng hơn.
+When consumers read old data, scan history, or many topics have large working sets, page cache hit ratios drop. Disk read throughput and latency then become much more critical.
 
-### 3.2. Vì sao không nên dành toàn bộ RAM cho JVM heap?
+### 3.2. Why Not Give All RAM to the JVM Heap?
 
-RAM của broker được dùng cho nhiều mục đích:
+Broker RAM serves multiple purposes:
 
-- JVM heap: object, metadata, request state và application runtime.
-- JVM non-heap/native memory: code cache, thread stack, direct buffers và thư viện native.
-- OS page cache: cache log segment và index.
-- Kernel/network buffers: socket buffer, filesystem metadata và kernel memory.
-- Process khác: agent giám sát, exporter hoặc service chạy cùng host.
+- JVM heap: objects, metadata, request state, and application runtime.
+- JVM non-heap/native memory: code cache, thread stacks, direct buffers, and native libraries.
+- OS page cache: caches recently accessed log segments and indexes.
+- Kernel/network buffers: socket buffers, filesystem metadata, and kernel memory.
+- Other processes: monitoring agents, exporters, or co-located services.
 
-Nếu cấp heap quá lớn, hệ điều hành còn ít RAM cho page cache. Broker có thể ít garbage collection hơn nhưng consumer fetch lại đọc disk nhiều hơn.
+Sizing the heap too large leaves less RAM for the OS page cache. Brokers may collect garbage slightly less often, yet consumer fetches hit disk far more frequently.
 
-Ngược lại, heap quá nhỏ làm tăng GC pressure, allocation failure hoặc OOM. Cần cân bằng heap với page cache, native memory và mức sử dụng thực tế.
+Conversely, sizing the heap too small raises GC pressure, allocation failures, or OOM errors. Balance heap against page cache, native memory, and real usage.
 
-### 3.3. Theo dõi page cache
+### 3.3. Monitoring Page Cache
 
-Có thể quan sát:
+Observe:
 
-- RAM available và cache/buffers của hệ điều hành.
-- Major/minor page faults của broker process.
-- Disk read IOPS và read latency.
+- OS available RAM and cache/buffers.
+- Major/minor page faults of the broker process.
+- Disk read IOPS and read latency.
 - Consumer fetch latency.
-- Tỷ lệ cache hit nếu nền tảng/storage agent cung cấp.
-- Memory pressure và reclaim activity.
+- Cache hit ratio if provided by platform/storage agents.
+- Memory pressure and reclaim activity.
 
-Trên Linux, các lệnh thường dùng:
+Common Linux commands:
 
 ~~~bash
 free -h
@@ -175,115 +175,115 @@ sar -B 1
 iostat -xz 1
 ~~~
 
-Tên field và cách tính cache có thể khác giữa kernel và công cụ. Không coi toàn bộ RAM được hệ điều hành hiển thị là used đều là memory leak; page cache có thể được thu hồi khi process cần memory.
+Field names and cache accounting can vary across kernels and tools. Do not treat all RAM reported by the OS as used as a memory leak; page cache can be reclaimed when processes need memory.
 
-## 4. RAM và JVM heap
+## 4. RAM and JVM Heap
 
-Kafka broker chạy trên JVM, vì vậy RAM ảnh hưởng cả heap, GC lẫn cache của hệ điều hành.
+Kafka brokers run on the JVM, so RAM affects heap, GC, and OS caching together.
 
-### 4.1. Heap chứa gì?
+### 4.1. What Lives on the Heap?
 
-Heap có thể chứa:
+Heap may hold:
 
-- Request/response object.
-- Metadata và object liên quan tới topic/partition.
-- Record batch đang xử lý.
-- Buffer và object tạm.
+- Request/response objects.
+- Topic/partition metadata and management objects.
+- In-flight record batches.
+- Temporary buffers and objects.
 - Connection/request state.
-- Các cấu trúc quản lý broker và controller.
+- Broker and controller management structures.
 
-Kích thước heap phụ thuộc số partition, connection, request concurrency, kích thước batch, phiên bản Kafka và tải. Không nên lấy một con số heap cố định áp dụng cho mọi cluster.
+Heap size depends on partition count, connections, request concurrency, batch sizes, Kafka version, and load. Never apply one fixed heap size to every cluster.
 
-### 4.2. Heap quá lớn và GC
+### 4.2. Oversized Heaps and GC
 
-Heap lớn có thể giảm tần suất allocation pressure trong một số workload, nhưng cũng có thể làm thời gian GC hoặc thời gian pause tăng nếu collector/cấu hình không phù hợp. Một stop-the-world pause có thể làm request xử lý chậm, heartbeat trễ hoặc client quan sát timeout/retry.
+Larger heaps can ease allocation pressure in some workloads, yet can also lengthen GC cycles or pauses if collectors/flags are unsuitable. A stop-the-world pause stalls request processing, delays heartbeats, and causes client timeouts/retries.
 
-Theo dõi:
+Monitor:
 
-- Heap used sau GC và xu hướng tăng.
+- Heap used after GC and growth trends.
 - Allocation rate.
-- GC pause time và frequency.
+- GC pause duration and frequency.
 - Old generation occupancy.
 - Direct/native memory.
-- Thread count và thread stack.
-- OOM hoặc container memory limit.
+- Thread count and thread stacks.
+- OOM events or container memory limits.
 
-Nếu heap liên tục tăng sau full GC, cần điều tra object retention/leak hoặc metadata growth. Nếu heap thấp nhưng host thiếu RAM, có thể native memory hoặc page cache đang chiếm phần lớn; phải kiểm tra cả process và hệ điều hành.
+If heap keeps rising after full GC, investigate object retention/leaks or metadata growth. If heap is low while host RAM is scarce, native memory or page cache may dominate; inspect both process and OS layers.
 
-### 4.3. Container memory limit
+### 4.3. Container Memory Limits
 
-Trong Kubernetes/container, giới hạn memory phải bao phủ heap và native/off-heap memory. JVM heap đặt sát memory limit có thể khiến container bị OOMKilled dù heap chưa đạt max.
+In Kubernetes/containers, memory limits must cover both heap and native/off-heap memory. Setting JVM heap close to the memory limit can get the container OOMKilled before heap hits max.
 
-Cần chừa khoảng trống cho:
+Leave headroom for:
 
 - Direct byte buffers.
 - Thread stacks.
-- Metaspace và code cache.
+- Metaspace and code cache.
 - Native libraries.
 - OS/container accounting.
-- Monitoring agent.
+- Monitoring agents.
 
-Dùng container-aware JVM và kiểm tra memory limit thực tế. Không suy luận chỉ từ `-Xmx`.
+Use a container-aware JVM and inspect actual memory limits. Never size based solely on `-Xmx`.
 
-## 5. CPU: serialization, compression, TLS và request processing
+## 5. CPU: Serialization, Compression, TLS, and Request Processing
 
-CPU broker và client được dùng cho nhiều công việc:
+Broker and client CPU handles multiple tasks:
 
 - Serialization/deserialization.
 - Compression/decompression.
-- Checksum và record batch validation.
-- TLS encryption/decryption và SASL authentication.
+- Checksums and record batch validation.
+- TLS encryption/decryption and SASL authentication.
 - Produce/fetch request handling.
-- Replication fetch và network processing.
-- Log compaction và index maintenance.
+- Replication fetches and network processing.
+- Log compaction and index maintenance.
 - Garbage collection.
-- Metrics, tracing và background tasks.
+- Metrics, tracing, and background tasks.
 
-CPU saturation có thể làm request queue tăng dù disk và network vẫn còn năng lực.
+CPU saturation can build request queues even when disk and network still have spare capacity.
 
-### 5.1. Compression là trade-off giữa CPU và network/disk
+### 5.1. Compression Trades CPU for Network/Disk
 
-Producer có thể nén record batch trước khi gửi. Batch đã nén thường được broker lưu dưới dạng nén và consumer giải nén khi đọc. Lợi ích là giảm byte truyền qua network và byte lưu trữ; chi phí là CPU ở producer/consumer và một phần xử lý broker.
+Producers can compress record batches before sending. Compressed batches are usually stored compressed by brokers and decompressed by consumers when read. The gain is fewer network bytes and storage bytes; the cost is producer/consumer CPU and some broker processing.
 
-| Codec | Đặc điểm tổng quát | Khi cân nhắc |
+| Codec | General Characteristics | When to Consider |
 |---|---|---|
-| `none` | Không tốn CPU nén, payload lớn hơn | Payload đã nén hoặc CPU rất hạn chế |
-| `lz4` | Nén/giải nén nhanh, tỷ lệ nén vừa phải | Throughput cao, ưu tiên tốc độ |
-| `snappy` | Nén nhanh, giảm dung lượng ở mức vừa | Workload cần codec đơn giản, cân bằng |
-| `zstd` | Có thể nén tốt, có level điều chỉnh | Muốn tiết kiệm network/storage và có CPU phù hợp |
-| `gzip` | Có thể nén tốt nhưng CPU thường cao hơn | Khi tỷ lệ nén quan trọng hơn CPU/latency |
+| `none` | No compression CPU cost, larger payloads | Already-compressed payloads or severely CPU-constrained hosts |
+| `lz4` | Fast compress/decompress, moderate ratio | High throughput, speed-oriented workloads |
+| `snappy` | Fast compression, moderate space savings | Workloads needing a simple, balanced codec |
+| `zstd` | Strong compression possible, tunable levels | Wanting network/storage savings with suitable CPU headroom |
+| `gzip` | Strong compression possible, usually higher CPU | When compression ratio outweighs CPU/latency |
 
-Không có codec tốt nhất cho mọi payload. JSON lặp nhiều field thường nén tốt; dữ liệu đã nén như ảnh/video có thể giảm rất ít.
+No codec is best for every payload. JSON with repeated field names compresses well; already-compressed images/video shrink very little.
 
-Đo đồng thời:
+Measure simultaneously:
 
-- Producer CPU và compression rate.
-- BytesInPerSec và BytesOutPerSec.
+- Producer CPU and compression rate.
+- `BytesInPerSec` and `BytesOutPerSec`.
 - Disk write throughput.
-- Consumer CPU và fetch/decompression latency.
+- Consumer CPU and fetch/decompression latency.
 - End-to-end p95/p99 latency.
 
-### 5.2. TLS cũng dùng CPU
+### 5.2. TLS Also Consumes CPU
 
-TLS tạo thêm chi phí handshake, mã hóa và giải mã record. Với kết nối lâu dài, chi phí handshake được phân bổ qua nhiều request; nếu client liên tục mở/đóng connection, chi phí tăng.
+TLS adds handshake, encryption, and record decryption cost. On long-lived connections, handshake cost amortizes across many requests; when clients constantly open/close connections, CPU cost spikes.
 
-Cách giảm lãng phí:
+Ways to reduce waste:
 
-- Dùng connection pool/lifecycle đúng cách, không tạo client cho từng message.
-- Dùng certificate và cipher suite được hỗ trợ hiệu quả.
-- Tránh cấu hình TLS cũ không cần thiết.
-- Đo CPU trước và sau khi bật TLS trên workload tương đương.
-- Theo dõi handshake rate, connection churn và request rate.
+- Use proper connection pooling/lifecycles; never create clients per message.
+- Use efficient supported certificates and cipher suites.
+- Avoid unnecessary legacy TLS configurations.
+- Measure CPU before and after enabling TLS on equivalent workloads.
+- Monitor handshake rate, connection churn, and request rate.
 
-Không tắt TLS để xử lý CPU cao nếu đây là yêu cầu bảo mật. Hãy xác định CPU bị dùng bởi handshake, bulk encryption hay phần xử lý khác.
+Never disable TLS to fix high CPU when security requires it. Identify whether CPU is consumed by handshakes, bulk encryption, or other processing.
 
-### 5.3. CPU broker và background work
+### 5.3. Broker CPU and Background Work
 
-Log compaction, reassignment, replica catch-up và request handling có thể tranh CPU. Khi chạy compaction nặng cùng lúc với produce/fetch peak, latency có thể tăng.
+Log compaction, reassignment, replica catch-up, and request handling compete for CPU. Running heavy compaction concurrently with produce/fetch peaks can elevate latency.
 
-Theo dõi CPU theo process và core, không chỉ phần trăm trung bình toàn host. Một số thread hoặc network processor có thể bão hòa trong khi tổng CPU vẫn thấp.
+Monitor CPU per process and per core, not just host-wide average percentage. Individual threads or network processors can saturate while total CPU stays low.
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 top -H -p <broker-pid>
@@ -291,58 +291,58 @@ pidstat -u -r -d -p <broker-pid> 1
 mpstat -P ALL 1
 ~~~
 
-Nếu một core luôn bão hòa, kiểm tra thread nóng, request type, partition/leader skew và interrupt distribution trước khi tăng số core.
+If one core stays saturated, inspect hot threads, request types, partition/leader skew, and interrupt distribution before simply adding cores.
 
-## 6. Network: ingress, replication và consumer egress
+## 6. Network: Ingress, Replication, and Consumer Egress
 
-Kafka là hệ thống phân tán nên network ảnh hưởng cả throughput lẫn latency.
+Because Kafka is distributed, the network affects both throughput and latency.
 
-Mỗi record có thể đi qua nhiều luồng:
+Each record can cross several paths:
 
-1. Producer gửi record tới leader.
-2. Leader truyền dữ liệu tới follower qua replication fetch.
-3. Consumer fetch record từ broker.
-4. Kafka Connect, MirrorMaker hoặc cluster khác có thể sao chép record tiếp.
+1. Producer sends records to the leader.
+2. Leader replicates data to followers via replication fetches.
+3. Consumers fetch records from brokers.
+4. Kafka Connect, MirrorMaker, or other clusters may copy records further.
 
-Với replication factor 3, một record thường cần được truyền từ leader sang hai follower ngoài lần truyền producer tới leader. Consumer egress và các luồng mirror còn tạo thêm traffic.
+With replication factor 3, a record typically travels from leader to two followers in addition to producer-to-leader ingress. Consumer egress and mirroring add further traffic.
 
-### 6.1. Ước lượng network traffic
+### 6.1. Estimating Network Traffic
 
-Giả sử ingress sau nén là 100 MB/s, replication factor là 3 và có một consumer group đọc toàn bộ dữ liệu. Ước lượng thô trên toàn cluster:
+Suppose post-compression ingress is 100 MB/s, replication factor is 3, and one consumer group reads the entire stream. Rough cluster-wide estimate:
 
-- Producer tới leader: khoảng 100 MB/s.
-- Leader tới follower: khoảng 200 MB/s replication traffic.
-- Broker tới consumer group: khoảng 100 MB/s egress.
+- Producer to leader: ~100 MB/s.
+- Leader to followers: ~200 MB/s replication traffic.
+- Brokers to consumer group: ~100 MB/s egress.
 
-Tổng cộng khoảng 400 MB/s traffic logic trước khi tính protocol overhead, retry, imbalance và routing thực tế. Đây không phải công thức băng thông cho từng NIC: lưu lượng phân bố theo leader placement, follower placement, rack/AZ và consumer assignment.
+Totaling ~400 MB/s logical traffic before protocol overhead, retries, imbalance, and actual routing. This is not a per-NIC bandwidth formula: traffic distributes according to leader placement, follower placement, rack/AZ topology, and consumer assignments.
 
-Nếu có nhiều consumer group độc lập cùng đọc toàn bộ topic, egress có thể tăng gần theo số group. Nếu consumer chỉ đọc một phần partition, traffic sẽ thấp hơn.
+Multiple independent consumer groups reading the full topic scale egress proportionally to group count. Consumers reading subsets generate less traffic.
 
-### 6.2. Băng thông và latency khác nhau
+### 6.2. Bandwidth vs. Latency
 
-- **Bandwidth:** lượng dữ liệu truyền được mỗi giây.
-- **Latency/RTT:** thời gian một gói tin đi-về giữa hai endpoint.
-- **Packet loss/retransmission:** làm tăng thời gian hoàn tất request và giảm throughput hiệu dụng.
-- **Jitter:** latency biến động có thể làm p99 tăng dù average vẫn ổn.
-- **Connection count:** nhiều connection có thể làm tăng socket, thread, buffer và TLS handshake overhead.
+- **Bandwidth:** volume of data transferable per second.
+- **Latency/RTT:** round-trip time for a packet between two endpoints.
+- **Packet loss/retransmissions:** lengthen request completion and lower effective throughput.
+- **Jitter:** fluctuating latency can inflate p99 even when averages stay fine.
+- **Connection count:** excessive connections raise socket, thread, buffer, and TLS handshake overhead.
 
-Produce với `acks=all` có thể bị ảnh hưởng bởi RTT giữa leader và follower, nhất là khi replica nằm khác rack/AZ. Cross-zone replication tăng khả năng chịu lỗi nhưng cũng có thể tăng latency và chi phí network.
+Producing with `acks=all` can be sensitive to RTT between leaders and followers, especially across racks/AZs. Cross-zone replication improves fault tolerance while increasing latency and network costs.
 
-### 6.3. Theo dõi network
+### 6.3. Monitoring the Network
 
-Các chỉ số nên xem:
+Indicators to watch:
 
-- NIC bytes/s và packets/s.
-- NIC utilization so với line rate.
-- Dropped packets, errors và retransmissions.
-- TCP retransmission/RTT.
-- Broker BytesIn/BytesOut.
-- ReplicationBytesIn/ReplicationBytesOut.
-- Request queue và network processor idle.
-- Consumer fetch rate và lag.
-- Traffic giữa rack/AZ.
+- NIC bytes/s and packets/s.
+- NIC utilization relative to line rate.
+- Dropped packets, errors, and retransmissions.
+- TCP retransmissions/RTT.
+- Broker `BytesIn`/`BytesOut`.
+- `ReplicationBytesIn`/`ReplicationBytesOut`.
+- Request queues and network processor idle.
+- Consumer fetch rate and lag.
+- Inter-rack/inter-AZ traffic.
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 sar -n DEV 1
@@ -351,69 +351,69 @@ ss -ti
 ethtool -S <interface>
 ~~~
 
-Nếu broker BytesOut cao nhưng consumer throughput thấp, kiểm tra consumer assignment, network egress, deserialization và downstream processing. Không mặc định tăng NIC bandwidth nếu bottleneck thực tế nằm ở consumer database.
+If broker `BytesOut` is high while consumer throughput is low, inspect consumer assignments, network egress, deserialization, and downstream processing. Do not blindly upgrade NIC bandwidth if the actual bottleneck is the consumer database.
 
-## 7. Partition ảnh hưởng tới cách dùng tài nguyên
+## 7. How Partitions Affect Resource Usage
 
-Partition là đơn vị parallelism cơ bản của Kafka. Nhiều partition hơn có thể tăng khả năng phân phối leader và consumer task, nhưng cũng làm tăng metadata, file handle, segment, replica và công việc background.
+Partitions are Kafka's fundamental unit of parallelism. More partitions allow distributing leaders and consumer tasks, yet increase metadata, file handles, segments, replicas, and background work.
 
-| Tăng partition có thể giúp | Tăng partition cũng có thể gây |
+| Adding Partitions Can Help | Adding Partitions Can Also Cause |
 |---|---|
-| Tăng consumer parallelism | Nhiều file và segment hơn |
-| Phân phối leader lên nhiều broker | Metadata và memory overhead tăng |
-| Tăng khả năng xử lý song song | Nhiều replication stream hơn |
-| Tách tải theo key/partition | Rebalance và quản lý topic phức tạp hơn |
-| Tăng tổng throughput khi có tài nguyên | Hot partition vẫn có thể nghẽn |
+| Increase consumer parallelism | More files and segments |
+| Spread leaders across more brokers | Higher metadata and memory overhead |
+| Boost parallel processing capacity | More replication streams |
+| Isolate load by key/partition | More complex rebalances and topic management |
+| Raise total throughput when resources allow | Hot partitions can still bottleneck |
 
-Nếu một partition nhận phần lớn traffic do key skew, thêm partition tổng thể không chắc giải quyết được. Cần xem phân phối record/byte theo partition và key distribution.
+If one partition takes most traffic due to key skew, adding partitions globally may not solve it. Inspect per-partition record/byte distribution and key distribution.
 
-### 7.1. Leader skew
+### 7.1. Leader Skew
 
-Nếu nhiều partition leader tập trung trên một broker, broker đó nhận phần lớn produce traffic và chịu nhiều replication/fetch request hơn. CPU, network và disk của broker này có thể bão hòa trước các broker khác.
+If many partition leaders concentrate on one broker, that broker receives most produce traffic and serves more replication/fetch requests. Its CPU, network, and disk can saturate before other brokers.
 
-Kiểm tra:
+Check:
 
-- Số leader partition trên từng broker.
-- BytesIn/BytesOut theo broker.
-- Request rate và request latency.
-- Disk throughput và utilization.
+- Leader partition count per broker.
+- `BytesIn`/`BytesOut` by broker.
+- Request rate and request latency.
+- Disk throughput and utilization.
 - Under-replicated partitions.
-- Partition hot key hoặc traffic skew.
+- Hot keys or traffic skew across partitions.
 
-Cân bằng leader và replica assignment có thể cải thiện utilization. Tuy nhiên, reassignment tạo network/disk traffic bổ sung; nên thực hiện theo batch và theo dõi ISR trong quá trình chạy.
+Balancing leader and replica assignments can even out utilization. Note that reassignment generates extra network/disk traffic; execute in batches and watch ISR during the run.
 
-## 8. Tương tác giữa các tài nguyên
+## 8. Resource Interactions
 
-Một bottleneck có thể gây áp lực lan sang tài nguyên khác:
+One bottleneck can cascade pressure onto other resources:
 
 ~~~mermaid
 flowchart TD
-    D["Disk latency tăng"] --> Q["Request xử lý lâu hơn"]
-    Q --> L["Request queue tăng"]
-    L --> T["Produce/fetch latency tăng"]
-    T --> R["Client timeout và retry"]
-    R --> N["Network/CPU load tăng"]
+    D["Disk latency rises"] --> Q["Requests process slower"]
+    Q --> L["Request queue grows"]
+    L --> T["Produce/fetch latency rises"]
+    T --> R["Client timeouts and retries"]
+    R --> N["Network/CPU load increases"]
     N --> Q
-    M["RAM thiếu, page cache giảm"] --> D
+    M["Low RAM, shrinking page cache"] --> D
     C["CPU saturation"] --> Q
-    W["Network loss hoặc RTT cao"] --> R
+    W["Network packet loss or high RTT"] --> R
 ~~~
 
-Ví dụ:
+Examples:
 
-- RAM thiếu làm page cache giảm, disk read tăng, fetch latency tăng.
-- CPU bão hòa làm compression chậm, request queue tăng.
-- Network packet loss làm replication chậm, ISR shrink và produce latency tăng.
-- Consumer chậm làm lag tăng; nếu consumer retry hoặc scan lại nhiều, broker egress tăng.
-- Disk compaction nặng làm disk queue tăng và ảnh hưởng produce/fetch.
+- Low RAM shrinks page cache, raising disk reads and fetch latency.
+- Saturated CPU slows compression, growing request queues.
+- Network packet loss slows replication, shrinking ISR and raising produce latency.
+- Slow consumers build lag; if consumers retry or rescan heavily, broker egress rises.
+- Heavy disk compaction grows disk queues and slows produce/fetch.
 
-Do đó cần đo nhiều tầng cùng thời điểm và so sánh theo broker/partition.
+Always measure multiple layers concurrently and compare by broker and partition.
 
-## 9. Producer batching và compression
+## 9. Producer Batching and Compression
 
-Producer batching giúp giảm số request và amortize network overhead.
+Producer batching lowers request count and amortizes network overhead.
 
-Các cấu hình thường gặp:
+Common settings:
 
 ~~~properties
 batch.size=65536
@@ -423,23 +423,23 @@ buffer.memory=67108864
 acks=all
 ~~~
 
-Đây là giá trị minh họa để thử nghiệm, không phải preset production.
+These are illustrative test values, not production presets.
 
-| Cấu hình | Tác động chính | Trade-off |
+| Setting | Primary Effect | Trade-off |
 |---|---|---|
-| `batch.size` | Kích thước batch mục tiêu theo partition | Batch lớn có thể tăng hiệu quả nén nhưng cần thêm buffer và chờ gom |
-| `linger.ms` | Thời gian chờ thêm record để gom batch | Tăng có thể cải thiện throughput nhưng tăng latency |
-| `compression.type` | Codec nén batch | Giảm network/disk bytes nhưng dùng CPU |
-| `buffer.memory` | Tổng bộ nhớ producer buffer | Quá nhỏ dễ block khi broker chậm; quá lớn tăng memory footprint |
-| `acks` | Điều kiện acknowledgement | all tăng durability nhưng phụ thuộc ISR và replication latency |
+| `batch.size` | Target batch size per partition | Larger batches can boost compression, yet need more buffer and waiting |
+| `linger.ms` | Wait time for more records to form a batch | Raising can lift throughput but increases latency |
+| `compression.type` | Batch compression codec | Saves network/disk bytes while consuming CPU |
+| `buffer.memory` | Total producer buffer pool | Too small blocks when brokers lag; too large raises memory footprint |
+| `acks` | Acknowledgement rule | `all` strengthens durability but depends on ISR and replication latency |
 
-Batching hiệu quả phụ thuộc số partition mà producer gửi tới. Nếu record phân tán qua rất nhiều partition nhưng mỗi partition nhận ít record, mỗi batch có thể không đầy.
+Batching efficiency depends on how many partitions the producer writes to. Spreading sparse records across many partitions leaves batches underfilled.
 
-Đo batch size thực tế, records per request, producer buffer availability và record queue time trước khi tăng batch/linger.
+Measure actual batch sizes, records per request, producer buffer availability, and record queue time before raising batch/linger.
 
-## 10. Consumer fetch và downstream processing
+## 10. Consumer Fetching and Downstream Processing
 
-Consumer fetch theo batch để giảm request overhead. Một số cấu hình ảnh hưởng cách gom dữ liệu:
+Consumers fetch in batches to amortize request overhead. Several configs govern data accumulation:
 
 ~~~properties
 fetch.min.bytes=65536
@@ -448,126 +448,126 @@ max.partition.fetch.bytes=1048576
 max.poll.records=500
 ~~~
 
-Các giá trị này chỉ là ví dụ.
+These values are examples only.
 
-- `fetch.min.bytes`: broker có thể đợi có đủ dữ liệu trước khi trả fetch response.
-- `fetch.max.wait.ms`: giới hạn thời gian broker chờ để đáp ứng fetch minimum.
-- `max.partition.fetch.bytes`: giới hạn dữ liệu fetch cho mỗi partition trong một request.
-- `max.poll.records`: số record tối đa trả cho một lần poll; không phải giới hạn byte của response.
+- `fetch.min.bytes`: broker can wait until enough bytes accumulate before replying.
+- `fetch.max.wait.ms`: limits how long the broker waits to meet `fetch.min.bytes`.
+- `max.partition.fetch.bytes`: caps fetched data per partition in a request.
+- `max.poll.records`: caps records returned per `poll()`; not a response byte limit.
 
-Tăng fetch batch có thể cải thiện throughput nhưng làm tăng latency chờ gom, memory footprint và thời gian xử lý mỗi poll. Nếu downstream DB chậm, tăng fetch size có thể khiến consumer giữ nhiều record hơn trong bộ nhớ mà không cải thiện end-to-end throughput.
+Larger fetch batches can lift throughput at the cost of accumulation latency, memory footprint, and per-poll processing duration. If a downstream DB is slow, raising fetch size only buffers more records in consumer memory without raising end-to-end throughput.
 
-Cần đo consumer lag, fetch latency, records consumed, processing time, poll interval và thời gian commit offset.
+Measure consumer lag, fetch latency, records consumed, processing time, poll interval, and offset commit duration.
 
-## 11. Broker threads và request queues
+## 11. Broker Threads and Request Queues
 
-Broker dùng network processor để nhận/gửi request và request handler để xử lý các request như produce/fetch. Nếu thread pool hoặc queue bị bão hòa, latency tăng dù disk/CPU tổng thể chưa đạt 100%.
+Brokers use network processors to receive/send requests and request handlers to process requests like produce/fetch. When thread pools or queues saturate, latency rises even if host-wide disk/CPU is under 100%.
 
-Các cấu hình cần biết:
+Settings to know:
 
-| Cấu hình | Vai trò |
+| Config | Role |
 |---|---|
-| `num.network.threads` | Số thread xử lý network request |
-| `num.io.threads` | Số thread xử lý request và công việc I/O liên quan |
-| `queued.max.requests` | Giới hạn request chờ trong queue |
+| `num.network.threads` | Threads handling network requests |
+| `num.io.threads` | Threads executing requests and associated I/O work |
+| `queued.max.requests` | Maximum requests queued waiting |
 | `socket.send.buffer.bytes` | Socket send buffer |
 | `socket.receive.buffer.bytes` | Socket receive buffer |
 
-Không tăng các giá trị này theo cảm tính. Nhiều thread hơn có thể tăng context switching, memory và contention. Trước khi chỉnh, kiểm tra request queue time, request handler idle, network processor idle, CPU per core và request mix.
+Do not tune these values by intuition. More threads add context switching, memory usage, and contention. Before tuning, check request queue time, request handler idle, network processor idle, per-core CPU, and request mix.
 
-## 12. Ước lượng dung lượng và năng lực cluster
+## 12. Estimating Cluster Capacity
 
-### 12.1. Ước lượng storage
+### 12.1. Estimating Storage
 
-Một ước lượng ban đầu:
+An initial estimate:
 
 ~~~text
-Storage thô ≈
-  ingress bytes/second sau nén
+Raw storage ≈
+  post-compression ingress bytes/second
   × retention seconds
   × replication factor
-  × hệ số dự phòng
+  × safety factor
 ~~~
 
-Ví dụ:
+Example:
 
-- Ingress sau nén: 20 MB/s.
-- Retention: 3 ngày = 259.200 giây.
+- Post-compression ingress: 20 MB/s.
+- Retention: 3 days = 259,200 seconds.
 - Replication factor: 3.
-- Chưa tính overhead và headroom.
+- Excluding overhead and headroom.
 
-Storage payload xấp xỉ:
+Approximate payload storage:
 
 ~~~text
-20 MB/s × 259.200 s × 3
-= 15.552.000 MB
-≈ 15,6 TB (decimal)
+20 MB/s × 259,200 s × 3
+= 15,552,000 MB
+≈ 15.6 TB (decimal)
 ~~~
 
-Cần cộng index, segment overhead, internal topics, compaction headroom, reassignment/recovery và dung lượng không nên sử dụng hết. Với topic compacted, dữ liệu thực tế phụ thuộc key cardinality và churn chứ không chỉ retention time.
+Add indexes, segment overhead, internal topics, compaction headroom, reassignment/recovery space, and unusable full-disk margin. For compacted topics, actual disk usage depends on key cardinality and churn rather than retention time alone.
 
-### 12.2. Ước lượng network
+### 12.2. Estimating Network
 
-Bắt đầu bằng ingress sau nén, sau đó cộng replication traffic, consumer egress và mirror/Connect traffic. Phân bổ theo broker leader/replica placement để tránh chỉ nhìn tổng cluster.
+Start from post-compression ingress, then add replication traffic, consumer egress, and mirror/Connect traffic. Allocate per broker by leader/replica placement instead of looking solely at cluster totals.
 
 ### 12.3. Headroom
 
-Không sizing cluster để mọi broker luôn chạy sát 100% CPU, disk hoặc NIC. Cần headroom cho:
+Never size a cluster so every broker runs near 100% CPU, disk, or NIC. Reserve headroom for:
 
-- Traffic burst.
-- Broker restart hoặc failure.
-- Partition reassignment.
+- Traffic bursts.
+- Broker restarts or failures.
+- Partition reassignments.
 - Replica catch-up.
-- Log compaction và retention cleanup.
-- Consumer replay.
-- Rolling upgrade.
+- Log compaction and retention cleanup.
+- Consumer replays.
+- Rolling upgrades.
 
-Cluster phải tiếp tục đáp ứng mục tiêu latency/throughput khi một broker hoặc một rack/AZ mất khả năng phục vụ theo failure model đã chọn.
+The cluster must still meet latency/throughput goals when a broker or rack/AZ fails according to the chosen failure model.
 
-## 13. Metrics cần theo dõi
+## 13. Metrics to Monitor
 
-Nên kết hợp metric Kafka JMX với metric hệ điều hành và client.
+Combine Kafka JMX metrics with OS and client metrics.
 
-| Lớp | Metric / tín hiệu | Điều cần tìm |
+| Layer | Metrics / Signals | What to Look For |
 |---|---|---|
-| Broker traffic | BytesInPerSec, BytesOutPerSec | Ingress/egress và broker skew |
-| Replication | ReplicationBytesInPerSec, ReplicationBytesOutPerSec | Replica traffic |
-| ISR | UnderReplicatedPartitions, IsrShrinksPerSec | Follower chậm hoặc mất replica |
-| Request | RequestQueueTimeMs, LocalTimeMs, RemoteTimeMs, TotalTimeMs | Thời gian chờ và xử lý request |
-| Thread pool | RequestHandlerAvgIdlePercent | Request handler có bị bão hòa không |
-| Network | NetworkProcessorAvgIdlePercent | Network processor có bị bão hòa không |
-| Disk | Read/write latency, IOPS, throughput, queue depth, utilization | Storage bottleneck |
-| Memory | Heap after GC, GC pause, available RAM, page cache | Heap/GC hay page-cache pressure |
-| CPU | CPU per core, run queue, iowait, steal | CPU saturation hoặc host contention |
-| Producer | RecordErrorRate, RequestLatency, BufferPoolWaitTime | Broker chậm hoặc producer buffer thiếu |
-| Consumer | FetchLatency, records consumed, lag, processing time | Fetch hoặc downstream chậm |
+| Broker traffic | `BytesInPerSec`, `BytesOutPerSec` | Ingress/egress and broker skew |
+| Replication | `ReplicationBytesInPerSec`, `ReplicationBytesOutPerSec` | Replica traffic |
+| ISR | `UnderReplicatedPartitions`, `IsrShrinksPerSec` | Slow followers or lost replicas |
+| Request | `RequestQueueTimeMs`, `LocalTimeMs`, `RemoteTimeMs`, `TotalTimeMs` | Request wait and processing time |
+| Thread pools | `RequestHandlerAvgIdlePercent` | Request handler saturation |
+| Network | `NetworkProcessorAvgIdlePercent` | Network processor saturation |
+| Disk | Read/write latency, IOPS, throughput, queue depth, utilization | Storage bottlenecks |
+| Memory | Heap after GC, GC pauses, available RAM, page cache | Heap/GC vs. page-cache pressure |
+| CPU | Per-core CPU, run queue, iowait, steal | CPU saturation or host contention |
+| Producer | `RecordErrorRate`, `RequestLatency`, `BufferPoolWaitTime` | Slow brokers or exhausted producer buffers |
+| Consumer | `FetchLatency`, records consumed, lag, processing time | Slow fetches or slow downstream |
 
-Một số JMX metric name và label thay đổi theo Kafka version. Hãy đối chiếu với metric catalog của release đang triển khai; không hardcode dashboard theo tên metric của một phiên bản khác mà không kiểm tra.
+Certain JMX metric names and labels change across Kafka versions. Verify against your release's metric catalog; never hardcode dashboards from another version's metric names without verification.
 
-## 14. Quy trình chẩn đoán bottleneck
+## 14. Bottleneck Diagnosis Workflow
 
-Thực hiện theo thứ tự:
+Follow in order:
 
-1. Xác định workload: ingress/egress, record size, partition count, replication factor, retention, số consumer group và latency target.
-2. So sánh broker: leader distribution, BytesIn/Out, CPU, disk và NIC.
-3. Kiểm tra request latency: queue time, local time, remote time và response send time.
-4. Kiểm tra disk: await/latency, utilization, queue depth, read/write throughput và log flush.
-5. Kiểm tra RAM: heap sau GC, native memory, available RAM và page cache.
-6. Kiểm tra CPU: per-core, compression, TLS, GC, compaction và thread saturation.
-7. Kiểm tra network: bandwidth, RTT, retransmission, packet drop và replication path.
-8. Kiểm tra client: producer batching/buffer, consumer fetch/processing và retry.
-9. Thay một biến cấu hình hoặc tài nguyên mỗi lần; chạy lại cùng workload và so sánh p50/p95/p99.
-10. Giữ thay đổi chỉ khi cải thiện mục tiêu mà không làm giảm durability hoặc tăng rủi ro khác.
+1. Define the workload: ingress/egress, record size, partition count, replication factor, retention, consumer group count, and latency targets.
+2. Compare brokers: leader distribution, `BytesIn`/`Out`, CPU, disk, and NIC.
+3. Inspect request latency: queue time, local time, remote time, and response send time.
+4. Inspect disk: await/latency, utilization, queue depth, read/write throughput, and log flushes.
+5. Inspect RAM: heap after GC, native memory, available RAM, and page cache.
+6. Inspect CPU: per-core usage, compression, TLS, GC, compaction, and thread saturation.
+7. Inspect network: bandwidth, RTT, retransmissions, packet drops, and replication paths.
+8. Inspect clients: producer batching/buffers, consumer fetch/processing, and retries.
+9. Change one config or resource at a time; re-run the same workload and compare p50/p95/p99.
+10. Keep changes only when they improve targets without reducing durability or adding other risks.
 
-### 14.1. Công cụ hệ điều hành trên Linux
+### 14.1. Linux OS Tools
 
 ~~~bash
-# CPU và thread
+# CPU and threads
 top -H -p <broker-pid>
 pidstat -u -r -d -p <broker-pid> 1
 mpstat -P ALL 1
 
-# Memory và page fault
+# Memory and page faults
 free -h
 vmstat 1
 sar -B 1
@@ -581,71 +581,71 @@ sar -n TCP,ETCP 1
 ss -ti
 ~~~
 
-Trong môi trường Windows, dùng Performance Monitor để quan sát CPU, Available Memory, Disk sec/Read, Disk sec/Write, Disk Queue Length, Bytes Total/sec và NIC throughput. Chọn counter tương ứng với ổ đĩa và interface đang chứa Kafka data.
+On Windows, use Performance Monitor to watch CPU, Available Memory, Disk sec/Read, Disk sec/Write, Disk Queue Length, Bytes Total/sec, and NIC throughput. Select counters matching the exact disk drives and network interfaces hosting Kafka data.
 
-## 15. Triệu chứng và hướng điều tra
+## 15. Symptoms and Investigation Paths
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng cần kiểm tra |
+| Symptom | Possible Cause | Evidence to Check |
 |---|---|---|
-| Produce latency tăng, disk await cao | Storage chậm hoặc I/O queue dài | iostat, disk latency, broker request local time |
-| Consumer fetch chậm, page cache thấp | Working set lớn, cache miss nhiều | Available RAM, page faults, disk read |
-| CPU cao nhưng disk/network thấp | Compression, TLS, serialization hoặc GC | CPU per core, profiler, GC log |
-| Network NIC gần line rate | Ingress/replication/consumer egress quá cao | BytesIn/Out, replication metrics, NIC drops |
-| Under-replicated partitions tăng | Follower chậm do disk, CPU hoặc network | ISR, replication lag, follower disk/network |
-| Một broker nóng hơn phần còn lại | Leader/partition skew hoặc hot key | Leader count, bytes/partition, request rate |
-| RequestQueueTimeMs cao | Request handler thiếu năng lực hoặc upstream burst | Handler idle, CPU, request mix |
-| NetworkProcessorAvgIdlePercent thấp | Network thread bão hòa hoặc connection churn | Network processor metric, connection count |
-| GC pause tăng, consumer lag tăng | Heap pressure hoặc allocation churn | GC logs, heap after GC, allocation rate |
-| Thêm partition nhưng throughput không tăng | Bottleneck nằm ở disk/network/CPU hoặc key skew | Partition traffic, resource metrics, consumer parallelism |
-| Tăng batch nhưng latency xấu đi | linger/batch wait quá lớn hoặc buffer pressure | Batch size, queue time, p95/p99, buffer wait |
-| Rebalance/recovery làm cluster chậm | Replica reassignment và catch-up tranh tài nguyên | Replication traffic, disk queue, ISR changes |
+| Produce latency rises, high disk await | Slow storage or long I/O queue | `iostat`, disk latency, broker request local time |
+| Slow consumer fetch, low page cache | Large working set, heavy cache misses | Available RAM, page faults, disk reads |
+| High CPU yet low disk/network | Compression, TLS, serialization, or GC | Per-core CPU, profiler, GC logs |
+| Network NIC near line rate | Excessive ingress/replication/consumer egress | `BytesIn`/`Out`, replication metrics, NIC drops |
+| Rising under-replicated partitions | Follower slowed by disk, CPU, or network | ISR, replication lag, follower disk/network |
+| One broker hotter than the rest | Leader/partition skew or hot keys | Leader count, bytes/partition, request rate |
+| High `RequestQueueTimeMs` | Under-provisioned request handlers or upstream bursts | Handler idle, CPU, request mix |
+| Low `NetworkProcessorAvgIdlePercent` | Saturated network threads or connection churn | Network processor metrics, connection count |
+| Rising GC pauses and consumer lag | Heap pressure or allocation churn | GC logs, heap after GC, allocation rate |
+| Added partitions without throughput gain | Bottleneck is disk/network/CPU or key skew | Partition traffic, resource metrics, consumer parallelism |
+| Raising batches worsens latency | Excess linger/batch wait or buffer pressure | Batch size, queue time, p95/p99, buffer wait |
+| Rebalance/recovery slows the cluster | Replica reassignment and catch-up contend for resources | Replication traffic, disk queue, ISR changes |
 
-## 16. Bài lab đo tác động từng tài nguyên
+## 16. Lab: Measuring Individual Resource Impact
 
-Có thể chạy một bài benchmark có kiểm soát:
+Run a controlled benchmark:
 
-1. Tạo topic thử nghiệm với partition count và replication factor cố định.
-2. Dùng producer tạo payload kích thước cố định, key phân phối đều.
-3. Ghi nhận throughput, p50/p95/p99 produce latency và CPU.
-4. Thử `compression.type=none`, `lz4` và `zstd` trên cùng dữ liệu.
-5. Thay đổi `batch.size` và `linger.ms` từng bước.
-6. Chạy consumer đọc ngay dữ liệu mới để quan sát page-cache hit.
-7. Chạy consumer đọc dữ liệu cũ hơn working set để tăng disk read.
-8. Tăng số consumer group để quan sát network egress.
-9. Chạy replication factor khác nhau trong môi trường test để quan sát replication traffic.
-10. Lặp lại sau khi thay một tài nguyên hoặc cấu hình, giữ các yếu tố còn lại cố định.
+1. Create a test topic with fixed partition count and replication factor.
+2. Run a producer generating fixed-size payloads and uniformly distributed keys.
+3. Record throughput, p50/p95/p99 produce latency, and CPU.
+4. Test `compression.type=none`, `lz4`, and `zstd` on identical data.
+5. Step through `batch.size` and `linger.ms` variations.
+6. Run a consumer reading fresh data immediately to observe page-cache hits.
+7. Run a consumer reading data older than the working set to trigger disk reads.
+8. Increase consumer group count to observe network egress.
+9. Test different replication factors in a test environment to observe replication traffic.
+10. Repeat after changing one resource or config while holding all other factors constant.
 
-Ghi lại:
+Record:
 
-| Lần chạy | Codec | Batch/linger | Producer MB/s | p99 produce | Consumer MB/s | CPU | Disk await | NIC |
+| Run | Codec | Batch/linger | Producer MB/s | Produce p99 | Consumer MB/s | CPU | Disk await | NIC |
 |---|---|---|---:|---:|---:|---:|---:|---:|
 | A | none | baseline | | | | | | |
 | B | lz4 | baseline | | | | | | |
 | C | zstd | baseline | | | | | | |
-| D | lz4 | batch lớn hơn | | | | | | |
+| D | lz4 | larger batch | | | | | | |
 
-Không so sánh benchmark nếu record size, key distribution, replication, acks, retention, consumer count hoặc cache state khác nhau mà không ghi nhận. Một lần chạy nóng page cache có thể cho kết quả khác rất xa lần đọc cold data.
+Do not compare benchmarks with different record sizes, key distributions, replication, `acks`, retention, consumer counts, or cache states without documenting them. A warm page-cache run can differ drastically from reading cold data.
 
-## 17. Checklist tối ưu phần cứng và hiệu năng
+## 17. Hardware and Performance Optimization Checklist
 
-- [ ] Đã xác định data path producer → leader → replica → consumer.
-- [ ] Đã phân biệt acknowledgement với fsync vật lý.
-- [ ] Disk có đủ IOPS, throughput và latency ổn định.
-- [ ] Kafka data directory không tranh chấp với workload I/O nặng khác.
-- [ ] Có đủ RAM cho JVM, native memory và OS page cache.
-- [ ] Heap được chọn theo GC/metadata thực tế, không chiếm gần hết RAM.
-- [ ] Theo dõi page faults, cache pressure và disk read latency.
-- [ ] Đã đo chi phí CPU của serialization, compression, TLS và GC.
-- [ ] Chọn codec theo payload và trade-off CPU/network/storage.
-- [ ] Network đủ cho producer, replication, consumer và mirror traffic.
-- [ ] Theo dõi RTT, retransmission, packet drop và NIC utilization.
-- [ ] Partition/leader được phân bố hợp lý, không có hot partition kéo dài.
-- [ ] Producer batching và consumer fetch được tune theo latency/throughput target.
-- [ ] Broker thread pool và request queue chỉ được chỉnh khi có bằng chứng saturation.
-- [ ] Storage sizing tính retention, replication factor và headroom.
-- [ ] Cluster còn capacity khi broker/rack failure và khi reassignment.
-- [ ] Dashboard có Kafka JMX, OS metrics và client metrics đồng bộ thời gian.
-- [ ] Benchmark thay đổi từng yếu tố và đo p50/p95/p99.
-- [ ] Không đánh đổi durability hoặc security chỉ để cải thiện một metric đơn lẻ.
+- [ ] Mapped the data path producer → leader → replicas → consumer.
+- [ ] Distinguished acknowledgements from physical `fsync`.
+- [ ] Disks deliver sufficient IOPS, throughput, and stable latency.
+- [ ] Kafka data directories do not contend with other heavy I/O workloads.
+- [ ] Sufficient RAM allocated across JVM, native memory, and OS page cache.
+- [ ] Heap sized from real GC/metadata needs rather than occupying nearly all RAM.
+- [ ] Monitoring page faults, cache pressure, and disk read latency.
+- [ ] Measured CPU cost of serialization, compression, TLS, and GC.
+- [ ] Selected codec based on payload and CPU/network/storage trade-offs.
+- [ ] Network handles producer, replication, consumer, and mirror traffic.
+- [ ] Monitoring RTT, retransmissions, packet drops, and NIC utilization.
+- [ ] Partitions/leaders distributed fairly without prolonged hot partitions.
+- [ ] Producer batching and consumer fetching tuned to latency/throughput targets.
+- [ ] Broker thread pools and request queues adjusted only with proof of saturation.
+- [ ] Storage sizing includes retention, replication factor, and headroom.
+- [ ] Cluster retains capacity during broker/rack failures and reassignments.
+- [ ] Dashboards align Kafka JMX, OS metrics, and client metrics on one timeline.
+- [ ] Benchmarks change one factor at a time and track p50/p95/p99.
+- [ ] Never trade durability or security solely to improve a single metric.
 
-Hiệu năng Kafka là kết quả phối hợp giữa storage, page cache, RAM, CPU, network và partition placement. Disk tuần tự và page cache giúp Kafka phục vụ log hiệu quả; RAM phải đủ cho cả JVM lẫn hệ điều hành; CPU chịu chi phí nén, mã hóa và request processing; network phải gánh ingress, replication và consumer egress. Hãy đo từng tầng theo cùng một workload, tìm bottleneck thực sự rồi điều chỉnh có kiểm soát, đồng thời giữ headroom cho replication, recovery và traffic burst.
+Kafka performance is the result of storage, page cache, RAM, CPU, network, and partition placement working together. Sequential disks and page cache let Kafka serve logs efficiently; RAM must cover both the JVM and OS; CPU pays for compression, encryption, and request handling; network carries ingress, replication, and consumer egress. Measure each layer under identical workloads, isolate the genuine bottleneck, and adjust in a controlled way while keeping headroom for replication, recovery, and traffic bursts.

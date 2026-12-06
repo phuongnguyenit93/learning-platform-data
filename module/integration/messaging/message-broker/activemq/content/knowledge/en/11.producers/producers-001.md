@@ -1,46 +1,46 @@
-# Gửi đến destination cố định và destination xác định lúc chạy
+# Sending to a Fixed Destination vs. a Runtime-Determined Destination
 
-> **Chương:** Producer  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Java/JMS với ActiveMQ Classic và ActiveMQ Artemis.  
-> **Trọng tâm:** Cách producer chọn đích gửi thông điệp, thời điểm ràng buộc `Destination`, sự khác nhau giữa API JMS truyền thống và JMS 2.0/Jakarta Messaging, kèm thực hành gửi vào queue/topic của Artemis.
+> **Chapter:** Producer  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Java/JMS with ActiveMQ Classic and ActiveMQ Artemis.  
+> **Focus:** How a producer selects the target destination for a message, when `Destination` binding occurs, differences between the classic JMS API and JMS 2.0/Jakarta Messaging, along with hands-on practice sending to an Artemis queue/topic.
 
-## 1. Bài toán: một producer luôn gửi vào một đích, hay chọn đích theo từng sự kiện?
+## 1. The problem: should one producer always send to one destination, or choose per event?
 
-Giả sử dịch vụ đơn hàng phát ba loại tác vụ:
+Suppose an order service emits three types of tasks:
 
-- `orders`: đưa yêu cầu xử lý đơn vào queue `lab.producer.orders`.
-- `email`: đưa yêu cầu gửi thư vào queue `lab.producer.email`.
-- `events`: công bố `OrderCreated` lên topic `lab.producer.events` để các subscription nhận độc lập.
+- `orders`: puts an order processing request into queue `lab.producer.orders`.
+- `email`: puts an email sending request into queue `lab.producer.email`.
+- `events`: publishes `OrderCreated` to topic `lab.producer.events` so subscriptions receive it independently.
 
-Có hai nhu cầu thiết kế khác nhau:
+There are two different design needs:
 
-1. Một thành phần chuyên trách gửi **tất cả** message đến cùng một queue; ví dụ `OrderCommandPublisher` luôn gửi vào `lab.producer.orders`.
-2. Một thành phần nhận kết quả phân loại nghiệp vụ rồi chọn **destination cho từng message ngay khi gửi**; ví dụ `RoutingPublisher` gửi một đơn vào queue xử lý, một tác vụ vào queue email và một sự kiện ra topic.
+1. A dedicated component sends **all** messages to the same queue; for example, `OrderCommandPublisher` always sends to `lab.producer.orders`.
+2. A component receives a business classification result and selects the **destination for each message at send time**; for example, `RoutingPublisher` sends an order to the processing queue, a task to the email queue, and an event to a topic.
 
-Điểm quyết định nằm ở **MessageProducer được tạo có gắn destination hay không**. Việc truyền một tên destination dưới dạng chuỗi khi chương trình chạy không tự làm nó thành destination đã tồn tại trên broker. JMS cần tạo/nhận đối tượng `Queue` hoặc `Topic` thích hợp, còn broker vẫn cần routing và quyền truy cập chính xác.
+The decision point lies in **whether the created `MessageProducer` is bound to a destination or not**. Passing a destination name as a string at runtime does not automatically make it an existing destination on the broker. JMS needs to create/obtain the appropriate `Queue` or `Topic` object, and the broker still needs proper routing and access permissions.
 
-### Kết quả cần đạt
+### Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Dùng `Session.createProducer(destination)` để gửi đến destination cố định bằng `producer.send(message)`.
-2. Dùng `Session.createProducer(null)` để tạo **unidentified/anonymous producer**, rồi chọn destination ở từng lời gọi `producer.send(destination, message)`.
-3. Hiểu vì sao `JMSContext.createProducer()` trả về `JMSProducer` có API `send(destination, ...)` và không có bước “gắn destination” lúc tạo producer.
-4. Chọn giữa queue và topic đúng nghiệp vụ khi destination được xác định lúc chạy; kiểm tra routing type tương ứng trên Artemis.
-5. Dùng allowlist, transaction, idempotency và quan sát vận hành để tránh gửi nhầm destination hoặc tạo quá nhiều queue động.
+1. Use `Session.createProducer(destination)` to send to a fixed destination with `producer.send(message)`.
+2. Use `Session.createProducer(null)` to create an **unidentified/anonymous producer**, then choose the destination on each `producer.send(destination, message)` call.
+3. Understand why `JMSContext.createProducer()` returns a `JMSProducer` with a `send(destination, ...)` API and has no "bind destination" step when creating the producer.
+4. Choose between a queue and a topic appropriately for the business semantics when the destination is determined at runtime; verify the corresponding routing type on Artemis.
+5. Use allowlists, transactions, idempotency, and operational observability to avoid sending to the wrong destination or creating too many dynamic queues.
 
-## 2. Hai kiểu MessageProducer trong API JMS truyền thống
+## 2. Two MessageProducer styles in the traditional JMS API
 
-JMS 1.1 và các giao diện tương đương trong Jakarta Messaging vẫn cung cấp cách tạo producer qua `Session`:
+JMS 1.1 and its equivalent interfaces in Jakarta Messaging still provide producer creation via `Session`:
 
 ~~~java
 Queue orders = session.createQueue("lab.producer.orders");
 
-// Producer xác định đích ngay khi tạo.
+// Producer with destination fixed at creation time.
 MessageProducer fixed = session.createProducer(orders);
 fixed.send(message);
 
-// Producer chưa gắn destination lúc tạo.
+// Producer without a bound destination at creation time.
 MessageProducer dynamic = session.createProducer(null);
 dynamic.send(orders, message);
 
@@ -48,19 +48,19 @@ Queue email = session.createQueue("lab.producer.email");
 dynamic.send(email, anotherMessage);
 ~~~
 
-Hai lối gửi này khác nhau ở **chữ ký phương thức** và **thời điểm chọn đích**, không phải là hai loại broker hay hai giao thức truyền riêng.
+These two sending styles differ in **method signature** and **when the destination is chosen**, not in separate broker types or transport protocols.
 
-| Tiêu chí | Producer có destination cố định | Producer không gắn destination lúc tạo |
+| Criterion | Producer with a fixed destination | Producer without a bound destination at creation |
 |---|---|---|
-| Cách tạo | `session.createProducer(destination)` | `session.createProducer(null)` |
-| Cách gửi phù hợp | `producer.send(message)` | `producer.send(destination, message)` |
-| Chọn đích khi nào? | Khi tạo producer | Với mỗi lệnh `send` |
-| Đích có thể đổi giữa hai lần `send`? | Không theo hợp đồng của producer đã bind | Có, miễn destination hợp lệ và được phép |
-| `producer.getDestination()` | Trả destination đã gắn | Trả `null` |
-| Dùng thích hợp | Một publisher một queue/topic cố định | Router, gateway, workflow phát đến vài destination đã cho phép |
-| Nguy cơ cấu hình | Gửi mọi thông điệp đến một đích sai | Gửi nhầm giữa nhiều đích, phát tán số lượng queue/topic nếu thiếu kiểm soát |
+| Creation | `session.createProducer(destination)` | `session.createProducer(null)` |
+| Matching send call | `producer.send(message)` | `producer.send(destination, message)` |
+| When is the destination chosen? | At producer creation | On each `send` call |
+| Can the destination change between two `send` calls? | No, by the bound producer contract | Yes, provided the destination is valid and allowed |
+| `producer.getDestination()` | Returns the bound destination | Returns `null` |
+| Best suited for | One publisher, one fixed queue/topic | Routers, gateways, workflows dispatching to several allowed destinations |
+| Configuration risk | Sending all messages to one wrong destination | Routing to the wrong destination among many, proliferating queues/topics if uncontrolled |
 
-**Quy tắc API:** Với producer đã bind, dùng `send(message)`; với anonymous producer, dùng `send(destination, message)`. Không trộn hai kiểu gọi trên cùng producer rồi dựa vào hành vi riêng của provider. Cụ thể, `send(message)` trên producer không có default destination và `send(destination, message)` trên producer đã bind không phải các trường hợp sử dụng hợp lệ theo hợp đồng JMS. Kiểu exception cụ thể có thể khác giữa JMS API và provider; hãy tránh tạo tình huống sai ngay từ đầu.
+**API rule:** With a bound producer, use `send(message)`; with an anonymous producer, use `send(destination, message)`. Do not mix the two call styles on the same producer and rely on provider-specific behavior. Specifically, `send(message)` on a producer with no default destination and `send(destination, message)` on a bound producer are not valid use cases under the JMS contract. Specific exception types may vary across JMS APIs and providers; avoid creating invalid situations in the first place.
 
 ~~~mermaid
 flowchart LR
@@ -78,29 +78,29 @@ flowchart LR
     U3 --> TC[(Topic C)]
 ~~~
 
-### Không nhầm “destination cố định” với tên hardcode
+### Do not confuse "fixed destination" with a hardcoded name
 
-Đích cố định có thể được lấy từ **cấu hình** hoặc **JNDI administered object**, chứ không nhất thiết phải hardcode:
+A fixed destination can be loaded from **configuration** or a **JNDI administered object**, and does not have to be hardcoded:
 
 ~~~java
-// ordersQueue được inject hoặc lookup từ cấu hình/JNDI.
+// ordersQueue is injected or looked up from configuration/JNDI.
 MessageProducer producer = session.createProducer(ordersQueue);
 producer.send(orderMessage);
 ~~~
 
-Ngược lại, destination được xác định lúc chạy không có nghĩa người dùng bên ngoài được phép nhập bất kỳ tên queue/topic nào. Một router an toàn có thể chọn trong ba destination cố định đã cấu hình; quyết định chọn **route nào** xảy ra tại runtime, còn tập route vẫn do ứng dụng kiểm soát.
+Conversely, a runtime-determined destination does not mean external users are allowed to input arbitrary queue/topic names. A safe router can choose among three preconfigured destinations; deciding **which route** to take happens at runtime, while the set of routes remains controlled by the application.
 
-### Session, connection và tài nguyên producer
+### Session, connection, and producer resources
 
-- Cả hai producer đều thuộc **Session** nơi chúng được tạo và sử dụng connection của session đó.
-- Việc gửi message **không cần** gọi `connection.start()`; lệnh `start()` chủ yếu điều khiển giao message đến consumer.
-- `Session` thông thường **không được chia sẻ đồng thời giữa nhiều thread**. Dùng một session/producer theo vòng đời thích hợp, hoặc dùng connection/session pool do framework quản lý.
-- Không tạo connection và session mới cho **mỗi message** nếu nhu cầu chỉ là đổi destination; anonymous producer có thể gửi liên tiếp đến nhiều đích.
-- Đóng producer, session và connection sau khi dùng. Một producer bị đóng không được gửi tiếp.
+- Both producer types belong to the **Session** where they were created and use that session's connection.
+- Sending messages **does not require** calling `connection.start()`; `start()` primarily controls delivering messages to consumers.
+- A regular `Session` **must not be shared concurrently across multiple threads**. Use a session/producer with an appropriate lifecycle, or use a framework-managed connection/session pool.
+- Do not create a new connection and session for **every message** if the only requirement is switching destinations; an anonymous producer can send consecutively to multiple destinations.
+- Close the producer, session, and connection after use. A closed producer cannot send further messages.
 
-## 3. Lựa chọn destination trong JMS 2.0/Jakarta Messaging
+## 3. Destination selection in JMS 2.0/Jakarta Messaging
 
-API đơn giản hóa `JMSContext` / `JMSProducer` dùng một hình thức khác:
+The simplified `JMSContext` / `JMSProducer` API uses a different form:
 
 ~~~java
 try (JMSContext context = factory.createContext(
@@ -119,41 +119,41 @@ try (JMSContext context = factory.createContext(
 }
 ~~~
 
-Ở đây, `context.createProducer()` **không nhận** destination và `JMSProducer.send(...)` **nhận** destination theo từng lần gửi. Điều đó không bắt buộc application phải là “router động”; một component có thể luôn truyền cùng biến `orders` để giữ đích logic cố định.
+Here, `context.createProducer()` **does not accept** a destination, and `JMSProducer.send(...)` **accepts** a destination on each send. That does not force an application to be a "dynamic router"; a component can always pass the same `orders` variable to keep a fixed logical target.
 
-| API | Gắn destination khi tạo producer | Gửi đến destination mỗi lần |
+| API | Bind destination at producer creation | Send to a destination each time |
 |---|---|---|
-| `Session / MessageProducer` | `session.createProducer(queue)` | `session.createProducer(null)` rồi `send(queue, message)` |
-| `JMSContext / JMSProducer` | Không có overload `createProducer(destination)` | `context.createProducer().send(queue, message)` |
+| `Session / MessageProducer` | `session.createProducer(queue)` | `session.createProducer(null)` then `send(queue, message)` |
+| `JMSContext / JMSProducer` | No `createProducer(destination)` overload | `context.createProducer().send(queue, message)` |
 
-**Mục đích của sự khác biệt API:** Khi đọc mã của hai dự án, đừng kết luận “JMSProducer luôn là producer động về nghiệp vụ” chỉ vì `send` nhận đích. Bản chất routing phụ thuộc quyết định ứng dụng: truyền hằng số cấu hình hay tính destination từ ngữ cảnh xử lý.
+**Purpose of the API difference:** When reading code across two projects, do not conclude that "`JMSProducer` is always a business-dynamic producer" simply because `send` takes the destination. The actual routing nature depends on application intent: passing a configured constant or computing the destination from the processing context.
 
-Nếu chương trình đang dùng ActiveMQ Classic, cần chọn đúng client library và namespace JMS tương thích. Ví dụ triển khai bên dưới chủ đích dùng **Artemis Jakarta JMS client**; giao diện `Session` / `MessageProducer` hoạt động theo JMS, nhưng không được trộn các dependency `javax.jms` và `jakarta.jms` một cách tùy tiện.
+If the program uses ActiveMQ Classic, choose the matching client library and compatible JMS namespace. The implementation examples below intentionally use the **Artemis Jakarta JMS client**; `Session` / `MessageProducer` interfaces follow JMS semantics, but `javax.jms` and `jakarta.jms` dependencies must not be mixed arbitrarily.
 
-## 4. Destination có được tạo trên broker ngay khi gọi createQueue/createTopic không?
+## 4. Is a destination created on the broker immediately when calling createQueue/createTopic?
 
-Không nên suy ra như vậy.
+You should not assume so.
 
 ~~~java
 Queue q = session.createQueue("lab.producer.orders");
 Topic t = session.createTopic("lab.producer.events");
 ~~~
 
-Hai lời gọi này tạo **đối tượng Destination để ứng dụng dùng**. Việc broker tự tạo address/queue, từ chối tên chưa tồn tại hay map destination theo quy tắc riêng phụ thuộc **provider, giao thức và cấu hình broker**. Đối tượng `Queue` có thể tồn tại hợp lệ trong JVM dù broker chưa được cấu hình để route message vào queue tương ứng.
+These two calls create **Destination objects for the application to use**. Whether the broker auto-creates the address/queue, rejects a nonexistent name, or maps the destination according to its own rules depends on the **provider, protocol, and broker configuration**. A `Queue` object can exist validly in the JVM even if the broker has not been configured to route messages into the corresponding queue.
 
-Với Artemis, lưu ý:
+With Artemis, keep in mind:
 
-- **Queue JMS** thường dùng routing **anycast** đến queue thích hợp.
-- **Topic JMS** thường dùng routing **multicast** đến các subscription queue.
-- `auto-create-addresses` và `auto-create-queues` có thể khiến broker tự sinh tài nguyên khi thao tác. Điều đó **không phải tính năng tạo Queue của Java** và không nên dựa vào như một chính sách vận hành mặc định cho mọi môi trường.
-- Đích có tên giống nhau nhưng khác loại `Queue`/`Topic` có thể áp dụng routing khác nhau.
-- **Topic không tự lưu bản sao message cho một subscriber chưa tồn tại**. Nếu muốn kiểm chứng gửi topic, cần subscription hoặc multicast queue được tạo **trước khi publish**.
+- **JMS Queue** typically uses **anycast** routing to the appropriate queue.
+- **JMS Topic** typically uses **multicast** routing to subscription queues.
+- `auto-create-addresses` and `auto-create-queues` can cause the broker to auto-generate resources during operations. That is **not a Java Queue creation feature** and should not be relied on as a default operational policy for every environment.
+- Destinations with the same name but different `Queue`/`Topic` types can apply different routing.
+- **A topic does not automatically retain copies of messages for a subscriber that does not yet exist.** To verify topic delivery, a subscription or multicast queue must be created **before publishing**.
 
-Nên định nghĩa destination ở phía broker hoặc dùng cơ chế provisioning có kiểm soát, sau đó để ứng dụng chọn **logical route**. Bài lab tiếp theo dùng hai anycast queue và một multicast topic đã khai báo tường minh để không phụ thuộc auto-create.
+Destinations should be defined on the broker side or provisioned through a controlled mechanism, after which the application selects a **logical route**. The lab below uses two anycast queues and one multicast topic declared explicitly so it does not depend on auto-create.
 
-## 5. Cấu hình Artemis cho ba destination thử nghiệm
+## 5. Artemis configuration for three test destinations
 
-Giả sử ActiveMQ Artemis instance chạy local qua acceptor Core tại `tcp://127.0.0.1:61616`. Trong file `ARTEMIS_INSTANCE/etc/broker.xml`, tìm section `<addresses>` hiện có và thêm các address sau **chỉ khi chúng chưa tồn tại**:
+Assume an ActiveMQ Artemis instance runs locally via the Core acceptor at `tcp://127.0.0.1:61616`. In `ARTEMIS_INSTANCE/etc/broker.xml`, locate the existing `<addresses>` section and add the following addresses **only if they do not already exist**:
 
 ~~~xml
 <address name="lab.producer.orders">
@@ -181,16 +181,16 @@ Giả sử ActiveMQ Artemis instance chạy local qua acceptor Core tại `tcp:/
 </address>
 ~~~
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-- `lab.producer.orders` là địa chỉ anycast có queue cùng tên dành cho command xử lý đơn.
-- `lab.producer.email` là queue anycast khác, có backlog độc lập.
-- `lab.producer.events` là địa chỉ multicast. Queue `lab.producer.audit` được định nghĩa sẵn để giữ **một bản sao** của từng event publish tới topic đó. Nếu không có subscription queue phù hợp, message topic có thể không được giữ.
-- Ba destination đã tồn tại theo cấu hình; khi gửi runtime, producer chỉ **chọn** destination chứ không sinh tên queue không giới hạn.
+- `lab.producer.orders` is an anycast address with a queue of the same name for order-processing commands.
+- `lab.producer.email` is another anycast queue with an independent backlog.
+- `lab.producer.events` is a multicast address. The `lab.producer.audit` queue is predefined to retain **one copy** of each event published to that topic. Without a matching subscription queue, topic messages may not be retained.
+- All three destinations exist by configuration; at runtime, the producer only **selects** a destination rather than generating unbounded queue names.
 
-Đây là đoạn **bên trong `<addresses>`**, không phải file `broker.xml` hoàn chỉnh. Không thêm một section `<addresses>` thứ hai, không thay root XML hoặc xóa các setting broker được sinh bởi instance. Dừng/khởi động lại broker trong môi trường lab để chắc chắn cấu hình đã được nạp.
+This is a snippet **inside `<addresses>`**, not a complete `broker.xml` file. Do not add a second `<addresses>` section, replace the XML root, or delete broker settings generated by the instance. Stop/restart the broker in the lab environment to ensure the configuration is loaded.
 
-Nếu broker bật phân quyền, ứng dụng producer cần quyền `send` đối với các address trên. Ví dụ cấp quyền cho role `producer-lab` trong section `<security-settings>` hiện có:
+If the broker has authorization enabled, the producer application needs `send` permission on the addresses above. Example permissions for role `producer-lab` inside the existing `<security-settings>` section:
 
 ~~~xml
 <security-setting match="lab.producer.#">
@@ -199,19 +199,19 @@ Nếu broker bật phân quyền, ứng dụng producer cần quyền `send` đ�
 </security-setting>
 ~~~
 
-Trong bài lab có thể cấp cả `consume` cho cùng tài khoản để kiểm chứng, nhưng ứng dụng thật nên phân role producer và consumer riêng theo nguyên tắc ít quyền nhất. Đảm bảo role tồn tại trong cơ chế xác thực của instance. Cấu hình `security-setting` minh họa quyền gửi/nhận; các quyền quản trị và tự tạo/xóa queue có cơ chế riêng.
+In the lab, `consume` can also be granted to the same account for verification, but real applications should separate producer and consumer roles according to the principle of least privilege. Ensure the role exists in the instance's authentication mechanism. The `security-setting` configuration illustrates send/receive permissions; administrative permissions and auto-creating/deleting queues have separate controls.
 
-### Nếu chuyển cùng mã sang ActiveMQ Classic
+### If migrating the same code to ActiveMQ Classic
 
-API `Session.createProducer(destination)`, `createProducer(null)` và `MessageProducer.send(destination, message)` vẫn là khái niệm JMS, nhưng **không sao chép `broker.xml` Artemis sang Classic**. ActiveMQ Classic có cấu hình destination/policy khác (ví dụ `activemq.xml`), client factory và version JMS khác. So sánh trong bài này nằm ở cấp **JMS producer contract**; phần address/anycast/multicast là cơ chế riêng của Artemis.
+The `Session.createProducer(destination)`, `createProducer(null)`, and `MessageProducer.send(destination, message)` APIs remain JMS concepts, but **do not copy Artemis `broker.xml` to Classic**. ActiveMQ Classic has different destination/policy configuration (for example `activemq.xml`), client factories, and JMS versions. The comparison in this lesson is at the **JMS producer contract** level; addresses/anycast/multicast are Artemis-specific mechanisms.
 
-## 6. Java thực hành: producer cố định và producer chọn destination lúc chạy
+## 6. Hands-on Java: fixed producer and runtime destination-selecting producer
 
-### 6.1. Điều kiện và dependency
+### 6.1. Prerequisites and dependencies
 
-Ví dụ dùng Java 17, Artemis Jakarta JMS client, broker đang chạy và queue/topic đã được khai báo như phần 5. Tài khoản kết nối được truyền qua biến môi trường `ARTEMIS_USER` và `ARTEMIS_PASSWORD`, không viết mật khẩu vào source.
+The example uses Java 17, the Artemis Jakarta JMS client, a running broker, and queues/topics declared as in Section 5. Connection credentials are passed through environment variables `ARTEMIS_USER` and `ARTEMIS_PASSWORD`; do not hardcode passwords in source code.
 
-Trong `pom.xml` của project thực hành độc lập, đặt phiên bản client cụ thể đã kiểm chứng tương thích với broker:
+In the standalone lab project's `pom.xml`, specify a concrete client version verified compatible with your broker:
 
 ~~~xml
 <properties>
@@ -228,15 +228,15 @@ Trong `pom.xml` của project thực hành độc lập, đặt phiên bản cli
 </dependencies>
 ~~~
 
-`2.33.0` là ví dụ version để minh họa cấu hình Maven; khi triển khai, kiểm tra yêu cầu JDK, namespace API và tương thích với bản broker thực tế. Nếu dự án đang dùng `javax.jms`, phải chọn đúng dòng Artemis client phù hợp thay vì thay mỗi import một cách cơ học.
+`2.33.0` is an example version illustrating Maven configuration; when deploying, check JDK requirements, API namespace, and compatibility with your actual broker version. If your project uses `javax.jms`, choose the appropriate Artemis client artifact line rather than mechanically swapping imports.
 
-### 6.2. Mã nguồn gửi ba mode
+### 6.2. Source code for three modes
 
-Lớp `ProducerDestinationLab` có ba cách chạy:
+Class `ProducerDestinationLab` supports three execution modes:
 
-- `fixed`: gửi một message vào queue `lab.producer.orders` bằng **producer có destination cố định**.
-- `dynamic orders|email|events`: nhận một **logical route** khi chạy, rồi gửi một message bằng **anonymous producer**.
-- `batch`: tái sử dụng **một anonymous producer** gửi liên tiếp ba message đến hai queue và một topic, sau đó commit trong cùng JMS session transaction.
+- `fixed`: sends one message to queue `lab.producer.orders` using a **fixed-destination producer**.
+- `dynamic orders|email|events`: accepts a **logical route** at runtime, then sends one message using an **anonymous producer**.
+- `batch`: reuses **one anonymous producer** to send three consecutive messages to two queues and one topic, then commits within the same JMS session transaction.
 
 ~~~java
 import jakarta.jms.Connection;
@@ -271,7 +271,7 @@ public final class ProducerDestinationLab {
         Connection connection = factory.createConnection(user, password);
 
         try {
-            // Một transaction JMS cho toàn bộ lệnh gửi trong mỗi lần chạy.
+            // One JMS transaction for all sends in each run.
             Session session = connection.createSession(
                 true, Session.SESSION_TRANSACTED);
 
@@ -281,10 +281,10 @@ public final class ProducerDestinationLab {
                     case "dynamic" -> sendDynamic(session, args[1]);
                     case "batch" -> sendBatch(session);
                     default -> throw new IllegalArgumentException(
-                        "Mode không hợp lệ: " + args[0]);
+                        "Invalid mode: " + args[0]);
                 }
 
-                // Lúc này các message mới được commit vào JMS transaction.
+                // Only here are messages committed to the JMS transaction.
                 session.commit();
                 System.out.println("JMS transaction COMMITTED.");
             } catch (JMSException | RuntimeException failure) {
@@ -302,7 +302,7 @@ public final class ProducerDestinationLab {
         }
     }
 
-    // Producer đã bind: chỉ cần send(message).
+    // Bound producer: only send(message) is needed.
     private static void sendFixed(Session session) throws JMSException {
         Queue orders = session.createQueue("lab.producer.orders");
         MessageProducer producer = session.createProducer(orders);
@@ -321,7 +321,7 @@ public final class ProducerDestinationLab {
         }
     }
 
-    // Producer anonymous: chọn destination ngay lúc gửi.
+    // Anonymous producer: choose destination at send time.
     private static void sendDynamic(
         Session session, String route) throws JMSException {
 
@@ -342,7 +342,7 @@ public final class ProducerDestinationLab {
         }
     }
 
-    // Một anonymous producer có thể gửi qua nhiều destination.
+    // One anonymous producer can send across multiple destinations.
     private static void sendBatch(Session session) throws JMSException {
         MessageProducer producer = session.createProducer(null);
 
@@ -360,8 +360,8 @@ public final class ProducerDestinationLab {
         }
     }
 
-    // Chỉ cho phép các route do hệ thống định nghĩa.
-    // Không dùng tên destination tùy ý từ HTTP request.
+    // Allow only system-defined routes.
+    // Never accept arbitrary destination names from an HTTP request.
     private static Destination resolveRoute(
         Session session, String route) throws JMSException {
 
@@ -370,7 +370,7 @@ public final class ProducerDestinationLab {
             case "email" -> session.createQueue("lab.producer.email");
             case "events" -> session.createTopic("lab.producer.events");
             default -> throw new IllegalArgumentException(
-                "Route chưa được phép: " + route);
+                "Disallowed route: " + route);
         };
     }
 
@@ -420,53 +420,53 @@ public final class ProducerDestinationLab {
     private static String requiredEnv(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến " + key);
+            throw new IllegalStateException("Missing env var " + key);
         }
         return value;
     }
 }
 ~~~
 
-**Điểm quan trọng trong mã:**
+**Key points in the code:**
 
-- `sendFixed()` tạo producer bằng `createProducer(orders)`, vì vậy lời gọi hợp lệ là `producer.send(message)`.
-- `sendDynamic()` và `sendBatch()` tạo producer bằng `createProducer(null)`, sau đó gọi `send(destination, message)`.
-- `resolveRoute()` chỉ map **ba logical route** được cho phép; đây là nơi thực hiện lựa chọn destination **ở runtime**.
-- `createQueue(...)` và `createTopic(...)` không được dùng như bằng chứng rằng broker đã provision xong destination; ba address/queue trong lab được khai báo sẵn.
-- Không cần `connection.start()` cho chỉ gửi message. Khi viết consumer kiểm chứng thì cần start connection nếu dùng API Session/MessageConsumer truyền thống.
-- `DeliveryMode.PERSISTENT` được cấu hình cho producer; lưu trữ bền vững còn phụ thuộc persistence, journal và broker thực tế.
-- Các lệnh `logSent` chạy **trước** `session.commit()`, nên dòng “send” không chứng minh message đã tồn tại bền vững. Chỉ báo `COMMITTED` khi commit trả về thành công.
-- Với `batch`, các lệnh gửi trên cùng transacted session thuộc **một JMS transaction**. Đó không phải transaction nguyên tử giữa JMS và database của ứng dụng.
+- `sendFixed()` creates the producer with `createProducer(orders)`, so the valid call is `producer.send(message)`.
+- `sendDynamic()` and `sendBatch()` create the producer with `createProducer(null)`, then call `send(destination, message)`.
+- `resolveRoute()` maps only **three allowed logical routes**; this is where destination selection happens **at runtime**.
+- `createQueue(...)` and `createTopic(...)` are not used as proof that the broker has provisioned the destination; the three addresses/queues in the lab are predeclared.
+- `connection.start()` is not needed for sending messages only. When writing a verification consumer, the connection must be started if using the traditional Session/MessageConsumer API.
+- `DeliveryMode.PERSISTENT` is configured on the producer; durable storage still depends on persistence, journal, and actual broker behavior.
+- `logSent` runs **before** `session.commit()`, so a "send" line does not prove the message is durably stored. Only report `COMMITTED` when commit returns successfully.
+- In `batch` mode, sends on the same transacted session belong to **one JMS transaction**. That is not an atomic transaction across JMS and the application's database.
 
-### Ranh giới của transaction và lỗi không xác định kết quả
+### Transaction boundaries and uncertain failure outcomes
 
-Nếu `session.commit()` ném exception do đứt kết nối, ứng dụng có thể **không biết chắc** broker đã commit hay chưa. Không thể kết luận một cách máy móc rằng “nếu Java bắt exception thì không có message”. Việc retry phải dùng **định danh nghiệp vụ ổn định** cho cùng tác vụ.
+If `session.commit()` throws an exception due to a connection drop, the application may **not know for sure** whether the broker committed or not. You cannot mechanically conclude "if Java caught an exception, no message exists." Retries must use a **stable business identifier** for the same task.
 
-Ví dụ `newMessage()` sinh UUID cho từng lần chạy để quan sát, phù hợp lab. Trong production, `eventId` hoặc `commandId` phải gắn với bản ghi nghiệp vụ/outbox và được **tái sử dụng khi retry**. Nếu lỗi mạng rồi gửi lại với UUID mới, consumer không thể dễ dàng phát hiện đây là cùng một nghiệp vụ. Trường hợp message đã được xử lý nhưng consumer chưa ACK cũng cần idempotency phía nhận.
+For example, `newMessage()` generates a UUID per run for observation, which suits a lab. In production, `eventId` or `commandId` must be tied to a business/outbox record and **reused on retry**. If a network error occurs and you resend with a new UUID, the consumer cannot easily detect that it is the same business operation. The case where a message has been processed but the consumer has not yet ACKed also requires consumer-side idempotency.
 
-## 7. Kiểm chứng bằng queue depth và consumer
+## 7. Verification using queue depth and a consumer
 
-Đặt cả ba queue trong trạng thái rỗng trước khi thử:
+Start with all three queues empty before testing:
 
 - Queue `lab.producer.orders`: 0.
 - Queue `lab.producer.email`: 0.
-- Queue `lab.producer.audit` (queue multicast của topic `lab.producer.events`): 0.
+- Queue `lab.producer.audit` (multicast queue of topic `lab.producer.events`): 0.
 
-Sau khi chạy ứng dụng với từng mode theo đúng thứ tự bên dưới, hãy xem queue count trong Artemis Console hoặc công cụ quản trị:
+After running the application in each mode in the exact order below, check the queue counts in the Artemis Console or administrative tools:
 
-| Lần chạy | Destination được gửi | Orders queue | Email queue | Audit queue |
+| Run | Target destination | Orders queue | Email queue | Audit queue |
 |---|---|---:|---:|---:|
-| Ban đầu | Chưa gửi | 0 | 0 | 0 |
+| Initial | None sent | 0 | 0 | 0 |
 | `fixed` | Queue `orders` | 1 | 0 | 0 |
 | `dynamic email` | Queue `email` | 1 | 1 | 0 |
-| `dynamic events` | Topic `events`, được route đến queue audit | 1 | 1 | 1 |
+| `dynamic events` | Topic `events`, routed to audit queue | 1 | 1 | 1 |
 | `batch` | Queue `orders`, queue `email`, topic `events` | 2 | 2 | 2 |
 
-Bảng giả định **không có consumer khác**, không có message cũ, message không hết hạn và mọi transaction commit thành công. Với publisher gửi đến topic, queue audit phải tồn tại trước khi publish; không có queue/subscription nào thì không thể khẳng định message đã được giữ để xem sau.
+The table assumes **no other consumers**, no pre-existing messages, no message expiration, and all transactions commit successfully. For publishing to a topic, the audit queue must exist before publishing; without any queue/subscription, you cannot confirm that the message was retained for later inspection.
 
-### Mã kiểm chứng ngắn bằng JMSContext
+### Short verification snippet with JMSContext
 
-Sau khi hoàn thành chuỗi gửi, dùng mã sau trong một chương trình Java riêng hoặc phương thức test để đọc một message từ queue bất kỳ. Ví dụ đọc queue `lab.producer.orders`:
+After completing the send sequence, use the following code in a separate Java program or test method to read one message from any queue. For example, reading queue `lab.producer.orders`:
 
 ~~~java
 import jakarta.jms.JMSContext;
@@ -482,7 +482,7 @@ public final class VerifyOrderQueue {
         if (user == null || user.isBlank()
             || password == null || password.isBlank()) {
             throw new IllegalStateException(
-                "Thiếu ARTEMIS_USER hoặc ARTEMIS_PASSWORD");
+                "Missing ARTEMIS_USER or ARTEMIS_PASSWORD");
         }
 
         ActiveMQConnectionFactory factory =
@@ -494,13 +494,13 @@ public final class VerifyOrderQueue {
             Message message = ctx.createConsumer(orders).receive(3000);
 
             if (message == null) {
-                System.out.println("Không nhận được message trong 3 giây.");
+                System.out.println("No message received within 3 seconds.");
                 return;
             }
             if (!(message instanceof TextMessage)) {
                 ctx.rollback();
                 throw new IllegalArgumentException(
-                    "Bài lab chỉ xử lý TextMessage.");
+                    "Lab only handles TextMessage.");
             }
 
             TextMessage text = (TextMessage) message;
@@ -510,38 +510,38 @@ public final class VerifyOrderQueue {
             System.out.println("logicalRoute: "
                 + text.getStringProperty("logicalRoute"));
 
-            // Lab chỉ in log; production phải xử lý nghiệp vụ
-            // và idempotency trước commit.
+            // Lab only logs; production must run business logic
+            // and idempotency before commit.
             ctx.commit();
         }
     }
 }
 ~~~
 
-Chương trình trên chỉ đọc **một** message nên queue Orders giảm 1 nếu commit thành công. Có thể thay `orders` bằng queue `lab.producer.email` để kiểm chứng luồng email, hoặc dùng cú pháp **FQQN** của Artemis để đọc multicast queue đã khai báo:
+The program above reads **one** message, so the Orders queue decreases by 1 if the commit succeeds. You can replace `orders` with `lab.producer.email` to verify the email flow, or use Artemis **FQQN** syntax to read the declared multicast queue:
 
 ~~~java
 Queue audit = ctx.createQueue(
     "lab.producer.events::lab.producer.audit");
 ~~~
 
-FQQN là cú pháp Artemis `address::queue`, phù hợp khi muốn truy cập trực tiếp queue vật lý nằm dưới multicast address. Đây là tính năng riêng của Artemis, không phải cách đặt tên queue portable cho mọi JMS provider.
+FQQN is the Artemis `address::queue` syntax, suitable when directly accessing a physical queue underneath a multicast address. This is an Artemis-specific feature, not a portable queue naming convention across all JMS providers.
 
-## 8. Những quyết định runtime cần kiểm soát
+## 8. Runtime decisions that must be controlled
 
-### 8.1. Route từ nghiệp vụ, không nhận tên broker tùy ý
+### 8.1. Route by business logic, never accept arbitrary broker names
 
-Không nên lập trình:
+Do not write code like:
 
 ~~~java
-// Không nên: tên queue phụ thuộc trực tiếp vào dữ liệu bên ngoài.
+// Do not do this: queue name depends directly on external input.
 Queue unsafe = session.createQueue(request.getDestinationName());
 producer.send(unsafe, message);
 ~~~
 
-Nếu broker bật auto-create, một người dùng hoặc lỗi client có thể tạo ra nhiều destination lạ, tiêu thụ bộ nhớ/đĩa và làm phân tán dữ liệu. Ngay cả khi auto-create tắt, hệ thống vẫn có nguy cơ gửi sai route hợp lệ.
+If the broker has auto-create enabled, a user or buggy client can create many arbitrary destinations, consuming memory/disk and fragmenting data. Even with auto-create disabled, the system risks sending to the wrong valid route.
 
-Nên ánh xạ logical route qua cấu hình được kiểm soát:
+Instead, map logical routes through controlled configuration:
 
 ~~~java
 Destination destination = switch (logicalRoute) {
@@ -553,114 +553,114 @@ Destination destination = switch (logicalRoute) {
 anonymousProducer.send(destination, message);
 ~~~
 
-Có thể đưa ba tên này vào cấu hình/secret-managed deployment thay vì hardcode trong code, nhưng **vẫn cần allowlist** và cơ chế đánh giá thay đổi route. Không biến user input thành tên queue/topic hoặc tên tenant chưa được kiểm soát.
+You can place these three names into configuration/secret-managed deployment rather than hardcoding them in code, but **you still need an allowlist** and a change-review mechanism for routes. Never turn unvalidated user input into a queue/topic name or an unchecked tenant name.
 
-### 8.2. Queue hay Topic là một quyết định có nghĩa nghiệp vụ
+### 8.2. Queue vs. Topic is a business-meaningful decision
 
-Nếu một message được gửi đến queue `lab.producer.orders`, nhiều consumer cạnh tranh để xử lý **một bản**. Nếu gửi đến topic `lab.producer.events`, một message có thể được nhân bản đến nhiều subscription queue tương ứng. Anonymous producer có thể gửi cả hai kiểu destination, nhưng **không thay đổi semantics** của queue và topic.
+If a message is sent to queue `lab.producer.orders`, multiple consumers compete to process **one copy**. If sent to topic `lab.producer.events`, a single message can be replicated to multiple corresponding subscription queues. An anonymous producer can send to both destination types, but **it does not change the semantics** of queues and topics.
 
-Ví dụ:
+For example:
 
-| Logical route | Kiểu JMS destination | Mục tiêu | Hậu quả khi consumer offline |
+| Logical route | JMS destination type | Goal | Consequence when consumers are offline |
 |---|---|---|---|
-| `orders` | Queue | Một worker nhận nhiệm vụ chuẩn bị đơn | Message persistent có thể chờ trong queue theo cấu hình |
-| `email` | Queue | Một worker xử lý email | Message persistent có thể chờ trong queue theo cấu hình |
-| `events` | Topic | Nhiều nhóm đăng ký sự kiện | Chỉ các durable subscription/queue phù hợp có thể giữ message cho subscriber offline |
+| `orders` | Queue | One worker picks up the order-preparation task | Persistent messages can wait in the queue as configured |
+| `email` | Queue | One worker handles sending the email | Persistent messages can wait in the queue as configured |
+| `events` | Topic | Multiple subscriber groups receive the event | Only matching durable subscriptions/queues retain messages for offline subscribers |
 
-Khi route runtime thay đổi từ `orders` sang `events`, người phát đã thay **hợp đồng phân phối**, không chỉ thay một chuỗi destination. Vì thế route phải là lựa chọn có chủ đích ở cấp nghiệp vụ.
+When a runtime route changes from `orders` to `events`, the sender has changed the **delivery contract**, not just a destination string. Therefore, routing must be an intentional decision at the business level.
 
-### 8.3. Destination gắn với provider và context
+### 8.3. Destinations are tied to a provider and context
 
-Một `Destination` có thể do provider tạo, JNDI lookup hoặc cấu hình ứng dụng cung cấp. Tránh mang tùy tiện một đối tượng destination thuộc provider khác vào session Artemis rồi giả định tương thích. Trong hệ thống dùng nhiều broker, chọn **ConnectionFactory/Session** tương ứng với broker đang gửi và chuyển logical route sang destination của provider đó.
+A `Destination` can be created by a provider, looked up via JNDI, or supplied by application configuration. Avoid arbitrarily passing a destination object belonging to another provider into an Artemis session and assuming compatibility. In multi-broker systems, select the **ConnectionFactory/Session** corresponding to the target broker and translate the logical route into that provider's destination.
 
-Nếu đích cần sinh theo tenant động (ví dụ `orders.<tenantId>`), hãy đánh giá kỹ số lượng address/queue, quota, phân quyền, TTL, cleanup và quyền tạo destination trước khi áp dụng. Đôi khi **một queue dùng tenantId làm property** hoặc message grouping phù hợp hơn hàng nghìn queue phát sinh động.
+If destinations must be created dynamically per tenant (such as `orders.<tenantId>`), carefully evaluate address/queue counts, quotas, permissions, TTL, cleanup, and destination creation privileges before adopting it. Sometimes **a single queue using `tenantId` as a property** or message grouping is more suitable than thousands of dynamically created queues.
 
-## 9. Hiệu năng: có nên tạo một producer cho mỗi destination?
+## 9. Performance: should you create one producer per destination?
 
-Không có câu trả lời đúng cho mọi broker và client, nhưng có những lựa chọn vận hành rõ ràng:
+There is no single answer valid for every broker and client, but there are clear operational choices:
 
-| Bối cảnh | Cách chọn hợp lý |
+| Context | Reasonable choice |
 |---|---|
-| Service chỉ gửi vào một queue | Producer gắn đích cố định; cách gọi đơn giản, dễ quan sát |
-| Service gửi vài destination ổn định | Một producer cố định cho từng đích **hoặc** anonymous producer dùng lại; benchmark trên cấu hình thật |
-| Gateway nhiều route khác nhau | Anonymous producer + resolver/allowlist + giới hạn tài nguyên |
-| Ứng dụng dùng `JMSContext` | Dùng `JMSProducer.send(destination, ...)`; tái sử dụng context/producer theo vòng đời framework phù hợp |
-| Nhiều thread phát song song | Quản lý nhiều session/context hợp lệ hoặc pool, **không chia sẻ Session không thread-safe** |
-| Số queue sinh theo tenant rất lớn | Xem lại mô hình route, auto-create, quota và vòng đời queue; tránh sinh destination vô hạn |
+| Service sends only to one queue | Bound-destination producer; simple call style, easy to observe |
+| Service sends to a few stable destinations | One fixed producer per target **or** one reused anonymous producer; benchmark on real config |
+| Gateway with many different routes | Anonymous producer + resolver/allowlist + resource limits |
+| Application using `JMSContext` | Use `JMSProducer.send(destination, ...)`; reuse context/producer per framework lifecycle |
+| Multiple threads publishing concurrently | Manage multiple valid sessions/contexts or a pool; **never share a non-thread-safe Session** |
+| Very large number of per-tenant queues | Revisit routing model, auto-create, quotas, and queue lifecycle; avoid unbounded destination creation |
 
-Không mặc định rằng anonymous producer luôn chậm hơn producer đã bind, hoặc luôn tiết kiệm tài nguyên hơn: điều này phụ thuộc cách provider thực hiện producer caching, authentication, send và flow control. **Thời gian khởi tạo connection/session, kích thước message, persistence, transaction, network latency và backlog** thường ảnh hưởng đáng kể hơn việc chọn một trong hai overload `send`.
+Do not assume an anonymous producer is always slower than a bound producer, or always more resource-efficient: this depends on how the provider implements producer caching, authentication, send, and flow control. **Connection/session initialization time, message size, persistence, transactions, network latency, and backlog** usually matter far more than choosing between the two `send` overloads.
 
-Với producer gửi hàng nghìn message, cần đo:
+For a producer sending thousands of messages, measure:
 
-- Throughput (message/giây) và độ trễ xác nhận send/commit.
-- Lỗi routing/authorization theo logical route.
-- Thời gian producer bị chặn bởi flow control khi queue/address đầy.
-- Độ dài backlog ở từng queue, số message DLQ/expired.
-- Chênh lệch giữa **lượt gửi thành công** và **lượt nghiệp vụ hoàn tất** ở consumer.
+- Throughput (messages/second) and send/commit confirmation latency.
+- Routing/authorization errors per logical route.
+- Time the producer is blocked by flow control when a queue/address is full.
+- Backlog depth per queue, and DLQ/expired message counts.
+- Discrepancy between **successful sends** and **completed business operations** at the consumer.
 
-Cả hai kiểu producer đều chịu quy tắc persistent delivery, expiration/TTL và priority theo cấu hình; chọn dynamic destination không tự thay đổi chính sách redelivery/DLQ của consumer.
+Both producer types are subject to persistent delivery, expiration/TTL, and priority rules per configuration; choosing dynamic destinations does not automatically change consumer redelivery/DLQ policies.
 
-## 10. Các lỗi thường gặp và cách kiểm chứng
+## 10. Common errors and how to verify them
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `send(message)` lỗi khi producer tạo bằng `createProducer(null)` | Producer không có default destination | Dùng `send(destination, message)` |
-| Gửi destination tham số trên producer đã bind gây lỗi | Dùng sai overload với producer có destination cố định | Gọi `send(message)` hoặc tạo anonymous producer |
-| Java tạo `Queue` được nhưng message không đến | Broker chưa có queue/auto-create tắt; sai routing type; tên sai | Kiểm tra `broker.xml`, console, address và queue thực tế |
-| Gửi topic không thấy message trong queue audit | Queue/subscription chưa tồn tại khi publish; gửi sai type | Tạo multicast queue trước, xác nhận route và retry |
-| `JMSSecurityException` hoặc lỗi authorization | Producer không có quyền gửi đến address mới | Kiểm tra role và `security-settings` |
-| Bật dynamic routing rồi xuất hiện nhiều queue lạ | Tên destination lấy trực tiếp từ input và broker bật auto-create | Chặn bằng allowlist, quota và chính sách provisioning |
-| In log gửi thành công nhưng thiếu message sau đó | Transaction chưa commit, rollback, lỗi đúng lúc commit hoặc TTL/expiry | Đo commit outcome và kiểm tra lỗi/expiry; retry dùng eventId ổn định |
-| Message gửi đúng queue nhưng xử lý hai lần | Redelivery hoặc producer retry trong trạng thái commit không chắc chắn | Idempotent consumer, eventId ổn định và theo dõi delivery count |
-| Chạy hai producer dùng cùng Session ở nhiều thread phát sinh lỗi | Session không thread-safe | Sử dụng session riêng/pool; tránh chia sẻ trực tiếp |
-| Thay tên destination xong mất sự kiện | Route mới không có subscriber/queue hoặc khác semantics | Kiểm tra migration, tạo subscription trước, quản lý backlog đích cũ |
+| `send(message)` fails when producer was created with `createProducer(null)` | Producer has no default destination | Use `send(destination, message)` |
+| Passing a destination parameter to a bound producer throws an error | Wrong overload used on a fixed-destination producer | Call `send(message)` or create an anonymous producer |
+| Java creates `Queue` fine, but messages never arrive | Broker lacks the queue/auto-create is off; wrong routing type; wrong name | Inspect `broker.xml`, console, actual addresses and queues |
+| Sending to a topic shows no messages in the audit queue | Queue/subscription did not exist at publish time; wrong type sent | Pre-create the multicast queue, verify route, and retry |
+| `JMSSecurityException` or authorization failure | Producer lacks permission to send to the new address | Check roles and `security-settings` |
+| Enabling dynamic routing causes strange queues to appear | Destination name taken directly from input with auto-create enabled | Enforce allowlists, quotas, and provisioning policies |
+| Logs show send succeeded, yet messages are missing later | Transaction uncommitted, rolled back, failed right at commit, or TTL/expiry | Measure commit outcome and check errors/expiry; retry with stable `eventId` |
+| Message goes to the right queue, but is processed twice | Redelivery or producer retry during uncertain commit | Idempotent consumer, stable `eventId`, and delivery-count monitoring |
+| Running two producers sharing one `Session` across threads errors out | `Session` is not thread-safe | Use separate sessions/pool; avoid direct sharing |
+| Changing destination name drops events | New route has no subscriber/queue or different semantics | Verify migration, pre-create subscriptions, drain old backlog |
 
-### Thử nghiệm lỗi có chủ đích
+### Intentional failure tests
 
-1. Dùng `session.createProducer(null)` rồi gọi `send(message)` để thấy API từ chối khi không có destination mặc định; xử lý exception trong bài lab riêng.
-2. Gửi đến một destination chưa được provision trong Artemis với auto-create **đã tắt theo cấu hình lab**: quan sát lỗi hoặc kết quả route cụ thể, sau đó khai báo destination đúng và thử lại.
-3. Gửi message vào topic trước khi có subscription nào rồi tạo subscription sau: kiểm tra message cũ có thể được nhận hay không. Đừng lấy `producer.send()` thành công làm bằng chứng đã có subscriber giữ bản sao.
-4. Cố tình thử role chỉ có quyền `send` trên `orders` rồi gửi `email`: kiểm tra lỗi authorization theo route.
-5. Thử rollback giao dịch `batch` trước commit: xác nhận không có message mới nào được commit lên cả ba destination trong transaction đó.
+1. Use `session.createProducer(null)` and call `send(message)` to observe the API rejecting a call with no default destination; handle the exception in a separate lab run.
+2. Send to an unprovisioned destination in Artemis with auto-create **disabled per lab config**: observe the specific error or routing outcome, then declare the destination properly and retry.
+3. Send a message to a topic before any subscription exists, then create the subscription afterward: verify whether the old message can be received. Do not treat `producer.send()` succeeding as proof that a subscriber retained a copy.
+4. Intentionally test a role that only has `send` permission on `orders` and try sending to `email`: verify the per-route authorization error.
+5. Roll back the `batch` transaction before committing: confirm that no new messages are committed to any of the three destinations in that transaction.
 
-Các thử nghiệm lỗi nên thực hiện trong broker local, với queue có thể xóa và không chứa dữ liệu thật.
+Run failure tests on a local broker, with disposable queues containing no real data.
 
-## 11. Bài tập thực hành mở rộng
+## 11. Extended hands-on exercises
 
-### Bài 1 — Giữ route runtime nhưng destination được cấu hình
+### Exercise 1 — Keep runtime routing with configured destinations
 
-Chuyển ba tên queue/topic khỏi phương thức `resolveRoute()` sang cấu hình đọc khi khởi động. Khi chạy `dynamic email`, producer phải chọn đích email từ allowlist mà **không** nhận trực tiếp chuỗi destination tùy ý. Xác minh các route không có trong cấu hình bị từ chối trước khi gọi broker.
+Move the three queue/topic names out of `resolveRoute()` into configuration loaded at startup. When running `dynamic email`, the producer must pick the email destination from an allowlist **without** accepting arbitrary destination strings directly. Verify that routes absent from configuration are rejected before calling the broker.
 
-### Bài 2 — Một transaction gửi nhiều loại message
+### Exercise 2 — One transaction sending multiple message types
 
-Trong mode `batch`, thêm `correlationId` chung cho ba message và giữ `eventId` riêng từng message. Giải thích hai lựa chọn: một sự kiện nghiệp vụ phát tới nhiều đích với **cùng eventId** để idempotency xuyên các nhóm, hoặc ba command riêng có ba ID khác nhau nhưng liên quan cùng `correlationId`. Kiểm tra câu trả lời dựa trên hợp đồng nghiệp vụ, không chỉ cách sinh UUID.
+In `batch` mode, add a shared `correlationId` across all three messages while keeping a distinct `eventId` per message. Explain the two design options: one business event broadcast to multiple targets with the **same `eventId`** for cross-group idempotency, or three separate commands with three distinct IDs linked by the same `correlationId`. Evaluate your answer against the business contract, not just UUID generation mechanics.
 
-### Bài 3 — Di chuyển từ producer cố định sang router động
+### Exercise 3 — Migrating from a fixed producer to a dynamic router
 
-Một hệ thống đang gửi email bằng cách gắn `MessageProducer` với `email.queue.v1`. Khi cần hỗ trợ thêm `email.queue.v2` trong thời gian migration, hãy thiết kế hai cách:
+A system currently sends email by binding a `MessageProducer` to `email.queue.v1`. When adding support for `email.queue.v2` during migration, design two approaches:
 
-1. Duy trì hai producer cố định và chọn producer theo phiên bản người nhận.
-2. Dùng một anonymous producer và chọn destination theo allowlist.
+1. Maintain two fixed producers and choose the producer based on recipient version.
+2. Use one anonymous producer and select the destination via an allowlist.
 
-So sánh cách cấp quyền, quan sát backlog, xử lý rollback và dọn queue cũ. Không phát đồng thời cả hai queue nếu điều đó khiến cùng email được gửi hai lần ngoài ý định.
+Compare permission setup, backlog observability, rollback handling, and old-queue cleanup. Do not publish to both queues simultaneously if doing so unintentionally sends the same email twice.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. `session.createProducer(orders)` và `session.createProducer(null)` khác nhau ở đâu, và mỗi producer dùng overload `send` nào?
-2. Có thể gọi `createQueue("unknown.name")` trong Java dù broker chưa có queue không? Kết quả gửi phụ thuộc yếu tố nào?
-3. Vì sao `JMSProducer.send(destination, message)` không đồng nghĩa ứng dụng nhất thiết đang định tuyến động?
-4. Trong một transaction JMS, `producer.send(...)` đã trả về nhưng `session.commit()` chưa chạy. Có thể xem message đã commit chưa?
-5. Tại sao gửi thành công đến topic không chứng minh subscriber tạo sau đó sẽ nhận được message cũ?
-6. Vì sao một HTTP parameter chứa tên destination là nguồn rủi ro lớn nếu broker bật auto-create?
-7. Trong ví dụ mode `batch`, ba message được gửi qua một producer nhưng vào ba destination: những phần nào thuộc cùng JMS transaction, và những phần nào **không** thuộc transaction đó?
-8. Nếu một consumer đọc message từ queue `orders` rồi thấy `logicalRoute=email`, bạn nên kiểm tra điều gì trước tiên?
+1. How do `session.createProducer(orders)` and `session.createProducer(null)` differ, and which `send` overload does each use?
+2. Can `createQueue("unknown.name")` be called in Java even if the broker does not yet have that queue? What determines the outcome of sending?
+3. Why does `JMSProducer.send(destination, message)` not imply that an application is necessarily doing dynamic routing?
+4. In a JMS transaction, `producer.send(...)` has returned, but `session.commit()` has not run yet. Can the message be considered committed?
+5. Why does a successful send to a topic not prove that a subscriber created afterward will receive the old message?
+6. Why is an HTTP parameter containing a destination name a major risk if the broker has auto-create enabled?
+7. In the `batch` mode example, three messages are sent through one producer to three destinations: which parts belong to the same JMS transaction, and which parts do **not** belong to that transaction?
+8. If a consumer reads a message from the `orders` queue and sees `logicalRoute=email`, what should you check first?
 
-**Đáp án gợi ý:** (1) Bind lúc tạo hay gửi đích lúc send; (2) có thể tạo object client, broker quyết định routing/auto-create; (3) có thể truyền cùng destination cố định mỗi lần; (4) chưa; (5) topic không lưu lịch sử cho subscriber chưa tồn tại trừ khi đã có subscription queue phù hợp; (6) tạo tài nguyên ngoài ý muốn, phân quyền/routing sai; (7) send/commit JMS thuộc một session transaction, cập nhật DB/HTTP bên ngoài không tự tham gia; (8) logic resolver, mapping queue/topic và property ghi trên message.
+**Suggested answers:** (1) Bind at creation vs. pass destination at send; (2) client object can be created, broker decides routing/auto-create; (3) the same fixed destination can be passed every time; (4) no; (5) topics do not store history for nonexistent subscribers unless a matching subscription queue already existed; (6) unintended resource creation and incorrect permissions/routing; (7) JMS sends/commit belong to one session transaction, external DB/HTTP updates do not automatically participate; (8) resolver logic, queue/topic mapping, and properties written on the message.
 
-## 12. Ghi nhớ khi triển khai
+## 12. Key implementation takeaways
 
-**Producer có destination cố định** làm mã rõ ràng khi một component luôn gửi đến một queue/topic. **Producer không gắn destination khi tạo** cho phép chọn đích ở từng lệnh gửi, hữu ích với routing theo nghiệp vụ nhưng phải được kiểm soát bằng logical route và allowlist. Trong JMS 2.0/Jakarta Messaging, `JMSProducer` luôn nhận destination tại `send(...)`; cách dùng cố định hay động là quyết định của ứng dụng.
+**A fixed-destination producer** keeps code explicit when a component always sends to one queue/topic. **An unbound producer at creation** lets you pick the target on each send call, which is useful for business-driven routing but must be governed by logical routes and allowlists. In JMS 2.0/Jakarta Messaging, `JMSProducer` always accepts the destination in `send(...)`; whether usage is fixed or dynamic is an application choice.
 
-Khi chạy với ActiveMQ Artemis, hãy xác nhận **address, queue, anycast/multicast, security, auto-create** trước khi so sánh kết quả; một đối tượng `Destination` ở client không bảo đảm message có nơi lưu ở broker. Khi chuyển giữa ActiveMQ Classic và Artemis, giữ đúng hợp đồng JMS nhưng kiểm tra cấu hình destination/routing và client tương thích. Mọi lần gửi cần xác định ranh giới `send`/`commit`, xử lý kết quả không chắc chắn và dùng eventId ổn định ở nghiệp vụ để an toàn khi retry.
+When running on ActiveMQ Artemis, verify **addresses, queues, anycast/multicast, security, and auto-create** before comparing results; a client-side `Destination` object does not guarantee the broker has a place to store the message. When moving between ActiveMQ Classic and Artemis, preserve the JMS contract while verifying destination/routing configuration and client compatibility. Every send must define clear `send`/`commit` boundaries, handle uncertain outcomes, and use a business-stable `eventId` for safe retries.
 
-**Tài liệu tham khảo chính:** Jakarta Messaging API `Session`, `MessageProducer`, `JMSContext` và `JMSProducer` tại [Jakarta Messaging](https://jakarta.ee/specifications/messaging/); mô hình address/anycast/multicast và auto-create trong [Apache ActiveMQ Artemis Documentation](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html).
+**Primary references:** Jakarta Messaging API `Session`, `MessageProducer`, `JMSContext`, and `JMSProducer` at [Jakarta Messaging](https://jakarta.ee/specifications/messaging/); address/anycast/multicast model and auto-create in [Apache ActiveMQ Artemis Documentation](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html).

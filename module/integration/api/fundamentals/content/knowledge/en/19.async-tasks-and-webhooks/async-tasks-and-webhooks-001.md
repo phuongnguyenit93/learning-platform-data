@@ -1,33 +1,33 @@
-# Nhận diện tác vụ không phù hợp với một response đồng bộ
+# Identifying Tasks Unsuitable for a Synchronous Response
 
-> **Chương:** Tác vụ dài, bất đồng bộ và webhook  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Long-Running Tasks, Asynchronous Processing, and Webhooks  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một hệ thống quản lý đào tạo gửi yêu cầu xuất toàn bộ kết quả học viên của một năm học. Tập dữ liệu có thể lên tới hàng triệu dòng, cần kiểm tra quyền, tổng hợp dữ liệu từ nhiều dịch vụ rồi tạo một tệp tải xuống. Nếu client gọi `POST /v1/reports/export` và chờ đến lúc nhận được cả tệp trong một HTTP response, kết nối có thể bị ngắt giữa chừng, gateway có thể hết thời gian chờ, client có thể đóng trình duyệt, hoặc phía server phải giữ tài nguyên cho hàng trăm yêu cầu tương tự cùng lúc.
+A training management system sends a request to export all student results for an academic year. The dataset can reach millions of rows, requiring permission checks, data aggregation across multiple services, and generating a downloadable file. If the client calls `POST /v1/reports/export` and waits until it receives the entire file in a single HTTP response, the connection may drop mid-way, the gateway may time out, the client may close the browser, or the server may have to hold resources for hundreds of similar requests simultaneously.
 
-Một tình huống khác: client gửi yêu cầu cấp chứng chỉ sau khi học viên hoàn thành khóa học. Việc lưu **yêu cầu cấp chứng chỉ** có thể mất vài chục mili giây, nhưng kiểm tra điều kiện nghiệp vụ, gọi nhà cung cấp chữ ký số và tạo tệp PDF có thể mất lâu hoặc phụ thuộc hệ thống khác. Hệ thống có thể cần trả lời ngay rằng **yêu cầu đã được tiếp nhận**, rồi thông báo khi **quá trình cấp chứng chỉ thực sự hoàn tất**.
+Another scenario: a client sends a request to issue a certificate after a student completes a course. Saving the **certificate issuance request** may take a few tens of milliseconds, whereas checking business eligibility, calling a digital signature provider, and generating a PDF file may take a long time or depend on another system. The system may need to reply immediately that **the request has been accepted**, and then notify when **the certificate issuance process actually completes**.
 
-Điểm cốt lõi của bài không phải “API nào mất trên 5 giây đều phải async”. Câu hỏi đúng là:
+The core point of this lesson is not "every API taking over 5 seconds must be async." The right question is:
 
-> **Công việc này có thể hoàn thành với độ trễ đủ dự đoán được, an toàn và đúng cam kết trong vòng đời của một request–response HTTP hay không? Nếu không, hợp đồng API cần tách thời điểm tiếp nhận và thời điểm hoàn thành như thế nào?**
+> **Can this work complete with sufficiently predictable latency, safely, and according to its commitments within the lifecycle of a single HTTP request–response? If not, how should the API contract separate the time of acceptance from the time of completion?**
 
-Trong `INTEGRATION_API_FUNDAMENTALS`, API được xem như **hợp đồng giao tiếp giữa các hệ thống**, bao gồm HTTP, request–response, dữ liệu, lỗi, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Khi nhận diện một tác vụ không phù hợp với response đồng bộ, người thiết kế phải nhìn cả **nhu cầu nghiệp vụ của consumer, giới hạn hạ tầng, ranh giới commit, tác dụng phụ, khả năng retry, theo dõi tiến độ và quyền truy cập kết quả**.
+In `INTEGRATION_API_FUNDAMENTALS`, an API is viewed as a **communication contract between systems**, covering HTTP, request–response, data, errors, security, reliability, performance, and compatibility. When identifying a task unsuitable for a synchronous response, the designer must examine **the consumer's business needs, infrastructure limits, commit boundaries, side effects, retry capability, progress tracking, and access control over results**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **request đồng bộ**, **xử lý bất đồng bộ ở mức triển khai**, **tác vụ nền có trạng thái** và **streaming**.
-2. Nhận diện dấu hiệu công việc không nên giữ một kết nối HTTP để chờ kết quả: thời gian khó dự đoán, nhiều phụ thuộc, xử lý hàng loạt, chờ người/hệ thống khác, tài nguyên đắt hoặc phải phục hồi sau lỗi.
-3. Đánh giá tác vụ bằng **deadline, p95/p99 latency, tail risk, throughput, tải đỉnh, tác dụng phụ và kỳ vọng trải nghiệm** thay vì một con số thời gian tùy tiện.
-4. Chọn giữa **đồng bộ**, **bất đồng bộ**, **trả kết quả tức thời nếu kịp rồi chuyển tác vụ nền**, và **streaming** theo đặc điểm công việc.
-5. Phác thảo hợp đồng `202 Accepted`, operation ID, status endpoint, trạng thái cuối, polling và webhook mà không nhầm “accepted” với “succeeded”.
-6. Tránh tạo tác vụ trùng sau timeout bằng **idempotency**, xác nhận tiếp nhận bền vững và cách đối soát kết quả.
-7. Xây dựng checklist và kiểm thử cho tình huống công việc nhanh, chậm, quá tải, mất response, bị thu hồi quyền hoặc phụ thuộc ngoài không khả dụng.
+1. Distinguish between a **synchronous request**, **implementation-level asynchronous processing**, a **stateful background task**, and **streaming**.
+2. Identify signs that work should not hold an HTTP connection open to wait for results: unpredictable duration, multiple dependencies, batch processing, waiting on humans/other systems, expensive resources, or required recovery after failure.
+3. Evaluate tasks using **deadlines, p95/p99 latency, tail risk, throughput, peak load, side effects, and experience expectations** rather than an arbitrary time number.
+4. Choose among **synchronous**, **asynchronous**, **returning an immediate result if fast enough and falling back to a background task**, and **streaming** based on workload characteristics.
+5. Sketch a contract for `202 Accepted`, operation ID, status endpoint, terminal states, polling, and webhooks without confusing "accepted" with "succeeded."
+6. Avoid creating duplicate tasks after timeouts using **idempotency**, durable acceptance confirmation, and result reconciliation.
+7. Build checklists and tests for fast work, slow work, overload, lost responses, revoked permissions, or unavailable external dependencies.
 
-## 1. Một HTTP response có giới hạn vòng đời
+## 1. An HTTP Response Has a Bounded Lifecycle
 
-Mô hình request–response cơ bản:
+The basic request–response model:
 
 ```mermaid
 sequenceDiagram
@@ -38,38 +38,38 @@ sequenceDiagram
     participant D as Database / Dependency
     C->>G: HTTP request
     G->>S: Forward request
-    S->>D: Thực hiện công việc
-    D-->>S: Kết quả
+    S->>D: Perform work
+    D-->>S: Result
     S-->>G: HTTP response
     G-->>C: HTTP response
 ```
 
-Để nhận kết quả **trong cùng một response**, nhiều điều phải đồng thời đúng:
-- Client còn chờ và có đủ **request timeout budget**.
-- Gateway, reverse proxy, load balancer và service không vượt **thời hạn xử lý** của từng tầng.
-- Dependency cần thiết phản hồi trong phạm vi deadline còn lại.
-- Service có đủ CPU, memory, I/O, connection và worker để xử lý mà không làm nghẽn request khác.
-- Kết quả có thể được biểu diễn và gửi đi trong giới hạn response size/băng thông.
-- Nếu lỗi giữa chừng, hệ thống có cách xác định công việc đã làm đến đâu.
+To receive the result **within the same response**, several conditions must hold simultaneously:
+- The client is still waiting and has sufficient **request timeout budget**.
+- The gateway, reverse proxy, load balancer, and service do not exceed the **processing timeout** of any layer.
+- Required dependencies respond within the remaining deadline.
+- The service has enough CPU, memory, I/O, connections, and workers to process without starving other requests.
+- The result can be represented and transmitted within response size/bandwidth limits.
+- If a failure occurs midway, the system has a way to determine how far the work progressed.
 
-Khi một điều kiện không thể bảo đảm ổn định, cần cân nhắc **tách tiếp nhận request khỏi xử lý hoàn tất**.
+When one of these conditions cannot be reliably guaranteed, consider **decoupling request acceptance from completion processing**.
 
-### 1.1. Không phải cứ “code async/await” là API bất đồng bộ về mặt hợp đồng
+### 1.1. "Using async/await in Code" Does Not Make the API Contract Asynchronous
 
-Một handler có thể dùng `await` để gọi DB không chặn thread. Tuy nhiên, nếu server **chỉ trả HTTP response sau khi toàn bộ công việc hoàn tất**, consumer vẫn thấy **hợp đồng đồng bộ**.
+A handler may use `await` to query a DB without blocking a thread. However, if the server **only returns an HTTP response after all work has finished**, the consumer still observes a **synchronous contract**.
 
 ```js
-// Sử dụng async trong implementation, nhưng client vẫn chờ kết quả cuối.
+// Uses async in the implementation, but the client still waits for the final result.
 app.post("/v1/certificates", async (req, res) => {
   const certificate = await issueCertificateCompletely(req.body);
   res.status(201).json(certificate);
 });
 ```
 
-Ngược lại, tác vụ nền có thể trả một phản hồi tiếp nhận sau khi **ghi nhận công việc bền vững**, rồi cho worker xử lý tiếp:
+Conversely, a background task can return an acceptance response after **durably recording the work**, and then let a worker continue processing:
 
 ```js
-// Pseudocode về mô hình: việc enqueue phải có cơ chế bền vững thực tế.
+// Model pseudocode: enqueuing must have an actual durable mechanism.
 app.post("/v1/certificate-requests", async (req, res) => {
   const operation = await acceptOperationDurably(req.body);
   res.status(202)
@@ -78,73 +78,73 @@ app.post("/v1/certificate-requests", async (req, res) => {
 });
 ```
 
-**Điều consumer quan sát được** mới là tiêu chí phân loại hợp đồng: response chứa kết quả cuối hay chỉ chứa **bằng chứng tiếp nhận cùng cách theo dõi**.
+**What the consumer observes** is the criterion for classifying the contract: whether the response contains the final result or only **proof of acceptance along with a way to track it**.
 
-### 1.2. Không cần giữ kết nối HTTP để thực thi công việc kéo dài
+### 1.2. No Need to Hold an HTTP Connection Open to Execute Long-Running Work
 
-Nếu một job đã được tiếp nhận an toàn, nó có thể tiếp tục qua worker, queue hoặc workflow engine dù client đóng tab hoặc mất mạng. Nhưng điều đó chỉ đúng khi hệ thống có **bản ghi operation và cơ chế phục hồi bền vững**; gọi một tác vụ fire-and-forget trong bộ nhớ rồi trả `202` không đủ.
+Once a job has been safely accepted, it can continue via a worker, queue, or workflow engine even if the client closes the tab or loses network connectivity. However, this is only true when the system has an **operation record and durable recovery mechanism**; calling an in-memory fire-and-forget task and returning `202` is not enough.
 
-## 2. Bốn kiểu tương tác thường bị gọi chung là “async”
+## 2. Four Interaction Styles Commonly Lumped Together as "Async"
 
-| Kiểu | Client thấy gì? | Tình huống phù hợp | Ranh giới quan trọng |
+| Style | What Does the Client See? | Suitable Scenarios | Critical Boundary |
 | --- | --- | --- | --- |
-| **Đồng bộ** | Một request, response chứa kết quả cuối. | Đọc chi tiết, validation nhanh, cập nhật đơn giản. | Công việc hoàn thành trước khi response kết thúc. |
-| **Bất đồng bộ trong triển khai nhưng response đồng bộ** | Vẫn chờ response cuối, dù server dùng nonblocking I/O. | Gọi DB/network nhanh, handler tối ưu thread. | Không giải quyết deadline của consumer. |
-| **Tác vụ nền có operation resource** | Response tiếp nhận nhanh; status/result đọc sau. | Export lớn, xử lý media, tích hợp chờ nhiều hệ thống. | Accepted khác terminal success; có vòng đời job. |
-| **Streaming/chunked response/SSE/WebSocket** | Kết nối mở, dữ liệu hoặc sự kiện đến dần. | Kết quả có ý nghĩa ngay từng phần, cập nhật tiến độ thời gian thực. | Kết nối vẫn phải tồn tại; stream không mặc định lưu kết quả bền vững. |
+| **Synchronous** | One request; response contains the final result. | Detail reads, fast validation, simple updates. | Work completes before the response ends. |
+| **Async in implementation, synchronous response** | Still waits for the final response, even if the server uses nonblocking I/O. | Fast DB/network calls, thread-optimized handlers. | Does not solve the consumer's deadline problem. |
+| **Background task with operation resource** | Fast acceptance response; status/result read later. | Large exports, media processing, integrations waiting on multiple systems. | Accepted is different from terminal success; has a job lifecycle. |
+| **Streaming / chunked response / SSE / WebSocket** | Open connection; data or events arrive incrementally. | Results meaningful piece by piece, real-time progress updates. | Connection must still stay open; streaming does not durably store results by default. |
 
-Không chọn mô hình chỉ dựa trên việc ngôn ngữ lập trình hỗ trợ `async` hay có thư viện queue. Bắt đầu từ **kỳ vọng của caller và đặc tính công việc**.
+Do not choose a model solely because the programming language supports `async` or a queue library is available. Start from **the caller's expectations and the nature of the work**.
 
-### 2.1. Streaming không thay thế tác vụ nền nếu cần tiếp tục sau khi client ngắt kết nối
+### 2.1. Streaming Does Not Replace Background Tasks When Work Must Continue After Client Disconnect
 
-Một API có thể stream tiến độ export:
+An API can stream export progress:
 
 ```text
 10% → 40% → 80% → 100%
 ```
 
-Nếu kết nối mất ở 80% và công việc cần tiếp tục, stream tự nó không giải quyết **durable execution, retry, resume hoặc tải kết quả sau này**. Có thể dùng tác vụ nền **kèm** SSE/WebSocket để đẩy tiến độ, không buộc chọn một trong hai.
+If the connection drops at 80% and the work must continue, streaming by itself does not solve **durable execution, retry, resume, or downloading the result later**. You can use a background task **alongside** SSE/WebSocket to push progress, without having to choose one exclusively over the other.
 
-### 2.2. Trả nhiều dòng dữ liệu chưa chắc là tác vụ nền
+### 2.2. Returning Many Rows of Data Is Not Necessarily a Background Task
 
-Một truy vấn DB trả hàng trăm nghìn dòng có thể được stream có kiểm soát nếu client muốn xử lý theo dòng và công việc không yêu cầu tạo artifact lâu dài. Ngược lại, tạo một báo cáo cần tổng hợp toàn bộ dữ liệu, ký số và lưu file có thể phù hợp hơn với operation resource. Kích thước lớn là **tín hiệu để đánh giá**, không phải tiêu chí duy nhất.
+A DB query returning hundreds of thousands of rows can be streamed in a controlled manner if the client wants to process row by row and the work does not require creating a long-lived artifact. Conversely, generating a report that aggregates all data, digitally signs it, and stores a file may fit better with an operation resource. Large size is a **signal to evaluate**, not the sole criterion.
 
-## 3. Dấu hiệu 1 — Thời gian hoàn thành không dự đoán được
+## 3. Sign 1 — Unpredictable Completion Time
 
-Một endpoint có median latency 200 ms nhưng p99 lên tới 90 giây không tương đương endpoint luôn hoàn thành trong 200 ms.
+An endpoint with a median latency of 200 ms but a p99 reaching 90 seconds is not equivalent to an endpoint that always completes in 200 ms.
 
-Thời gian có thể biến động do:
-- Kích thước dữ liệu mỗi tenant khác nhau;
-- Fan-out tới nhiều service;
-- Dependency bên ngoài chậm hoặc gặp rate limit;
-- Hàng đợi nội bộ và mức tải;
-- Lock, contention hoặc giao dịch DB kéo dài;
-- Công việc CPU-bound như render video, ký/đóng gói tệp;
-- Retry nội bộ, backoff và chờ trạng thái từ bên thứ ba.
+Duration can vary due to:
+- Different data sizes per tenant;
+- Fan-out to multiple services;
+- Slow or rate-limited external dependencies;
+- Internal queues and load levels;
+- Locks, contention, or long DB transactions;
+- CPU-bound work such as video rendering or file signing/packaging;
+- Internal retries, backoff, and waiting for third-party state.
 
-### 3.1. Đo median, p95, p99 thay vì chỉ trung bình
+### 3.1. Measure Median, p95, and p99 Instead of Only the Average
 
-Một ví dụ minh họa về latency quan sát được:
+An illustrative example of observed latency:
 
-| Tác vụ | Median | p95 | p99 | Điều cần xem xét |
+| Task | Median | p95 | p99 | Considerations |
 | --- | ---: | ---: | ---: | --- |
-| GET thông tin chứng chỉ theo ID | 50 ms | 110 ms | 230 ms | Thường có thể synchronous. |
-| PATCH ghi chú vận đơn | 90 ms | 240 ms | 600 ms | Có thể synchronous với concurrency check. |
-| Xuất bảng điểm nhiều năm | 3 giây | 40 giây | 180 giây | Dễ vượt deadline; nên xem xét job. |
-| Gọi đối tác xác minh chứng thư | 1 giây | 25 giây | Không ổn định | Có dependency và trạng thái chưa chắc chắn. |
-| Xử lý video buổi học | 45 giây | 8 phút | 25 phút | Rất phù hợp với background job. |
+| GET certificate info by ID | 50 ms | 110 ms | 230 ms | Usually can be synchronous. |
+| PATCH shipment note | 90 ms | 240 ms | 600 ms | Can be synchronous with concurrency check. |
+| Export multi-year transcript | 3 s | 40 s | 180 s | Easily exceeds deadline; consider a job. |
+| Call partner to verify certificate | 1 s | 25 s | Unstable | Has external dependency and uncertain state. |
+| Process lesson video | 45 s | 8 min | 25 min | Very suitable for a background job. |
 
-Đây là **số liệu giả định để minh họa cách quyết định**, không phải benchmark hay ngưỡng tiêu chuẩn của HTTP.
+These are **hypothetical numbers to illustrate decision-making**, not benchmarks or standard HTTP thresholds.
 
-### 3.2. “Chỉ đôi lúc chậm” vẫn là vấn đề của hợp đồng
+### 3.2. "Only Occasionally Slow" Is Still a Contract Problem
 
-Nếu một phần nhỏ request tạo chứng chỉ kéo dài hơn timeout của gateway, các request này có thể bị ngắt dù service cuối cùng đã hoàn tất. Nếu consumer được thiết kế dựa vào response thành công thì sẽ không biết liệu có nên retry, gây nguy cơ trùng chứng chỉ.
+If a small fraction of certificate creation requests take longer than the gateway timeout, those requests may be terminated even though the service eventually completed them. If the consumer is designed to rely on a success response, it will not know whether to retry, risking duplicate certificates.
 
-Một phương án là **chuyển toàn bộ loại công việc sang operation resource**, hoặc dùng **hybrid fast path** được hợp đồng hóa rõ ràng, không để đôi lúc trả 201, đôi lúc 504 mà không có cách đối soát.
+One option is to **move the entire operation type to an operation resource**, or use a **clearly contracted hybrid fast path**, rather than sometimes returning 201 and sometimes 504 with no way to reconcile.
 
-## 4. Dấu hiệu 2 — Deadline thực nhỏ hơn thời gian hoàn tất có thể xảy ra
+## 4. Sign 2 — Effective Deadline Is Smaller Than Possible Completion Time
 
-Một request đi qua nhiều tầng:
+A request traverses multiple layers:
 
 ```text
 Client timeout
@@ -154,207 +154,207 @@ Client timeout
                       └── Database / external provider deadline
 ```
 
-Nếu client timeout sau 15 giây nhưng công việc có thể mất 2 phút, **việc nâng service timeout lên 5 phút không khiến client nhận được kết quả**.
+If the client times out after 15 seconds while the work can take 2 minutes, **increasing the service timeout to 5 minutes will not let the client receive the result**.
 
-### 4.1. Deadline xuyên các tầng không nhất thiết giống nhau
+### 4.1. Deadlines Across Layers Are Not Necessarily Equal
 
-Cần khảo sát:
-- Client SDK timeout mặc định/cấu hình;
-- Mobile connectivity và browser tab lifecycle;
+You need to inspect:
+- Default/configured client SDK timeouts;
+- Mobile connectivity and browser tab lifecycle;
 - Reverse proxy idle/request timeouts;
 - Gateway maximum execution duration;
 - Load balancer idle timeout;
-- Serverless execution timeout, nếu dùng;
-- Upstream provider timeout, retry policy;
-- Tổng deadline/latency SLO của nghiệp vụ.
+- Serverless execution timeout, if used;
+- Upstream provider timeout and retry policy;
+- Total business deadline/latency SLO.
 
-Không cần có **một ngưỡng cố định** cho mọi môi trường. Hãy đánh giá **tail latency và khả năng hoàn thành dưới deadline nhỏ nhất của các tầng liên quan**, có dự phòng cho serialization, mạng và dependency.
+There does not need to be **one fixed threshold** for every environment. Evaluate **tail latency and the ability to complete under the smallest deadline among the involved layers**, leaving headroom for serialization, network, and dependencies.
 
-### 4.2. Một response 504 không nói tác vụ đã rollback
+### 4.2. A 504 Response Does Not Mean the Task Rolled Back
 
-Gateway trả `504 Gateway Timeout` nghĩa gateway không nhận được phản hồi upstream đúng thời hạn theo vai trò của nó. Service phía sau **có thể vẫn đang chạy hoặc đã commit**. Nếu client retry ngay bằng một ý định mới, tác dụng phụ có thể bị lặp.
+A gateway returning `504 Gateway Timeout` means the gateway did not receive an upstream response on time according to its role. The backend service **may still be running or may have already committed**. If the client immediately retries with a new intent, side effects may be duplicated.
 
-**Khi outcome của tác vụ quan trọng và khó biết sau timeout, operation ID cùng idempotency đặc biệt có giá trị.**
+**When a task's outcome is important and hard to know after a timeout, an operation ID combined with idempotency is especially valuable.**
 
-## 5. Dấu hiệu 3 — Phải gọi nhiều dịch vụ hoặc phụ thuộc một bên ngoài
+## 5. Sign 3 — Must Call Multiple Services or Depend on an External Party
 
-Ví dụ cấp chứng chỉ:
-1. Kiểm tra học viên đã hoàn tất bài học;
-2. Kiểm tra điều kiện cấp của tổ chức;
-3. Tạo tệp;
-4. Yêu cầu nhà cung cấp ký số;
-5. Lưu tệp;
-6. Gửi email hoặc webhook.
+Certificate issuance example:
+1. Check that the student completed the lessons;
+2. Check the organization's issuance eligibility;
+3. Generate the file;
+4. Request the digital signature provider;
+5. Store the file;
+6. Send an email or webhook.
 
-Ngay cả khi từng bước bình thường chỉ mất một giây, tổng độ trễ phụ thuộc vào tất cả các bước. Một dependency chậm hoặc retry vài lần có thể khiến response quá hạn.
+Even if each step normally takes only one second, total latency depends on all steps. One slow dependency or a few retries can cause the response to exceed its deadline.
 
-### 5.1. Fan-out tăng rủi ro đuôi phân phối
+### 5.1. Fan-Out Increases Tail Risk
 
-Nếu một request cần đợi **mọi** lời gọi phụ thuộc, thời gian hoàn tất thường bị chi phối bởi nhánh chậm nhất. Khi số nhánh tăng, khả năng có ít nhất một nhánh chậm cũng tăng trong nhiều mô hình. Không có nghĩa mọi fan-out đều phải async, nhưng cần đo **tail latency** chứ không chỉ tổng thời gian trung bình.
+If a request must wait for **every** dependent call, completion time is usually dominated by the slowest branch. As the number of branches grows, the probability that at least one branch is slow increases in many models. This does not mean every fan-out must be async, but you must measure **tail latency** rather than just average total time.
 
-### 5.2. Không nên giữ DB transaction trong thời gian chờ provider
+### 5.2. Do Not Hold a DB Transaction Open While Waiting on a Provider
 
-Một request đồng bộ không nên mặc định mở transaction DB rồi chờ hàng chục giây để gọi một nhà cung cấp bên ngoài. Điều đó có thể giữ lock/connection lâu, giảm throughput và gây deadlock hoặc timeout. Với workflow nhiều hệ thống, cần xác định **ranh giới transaction và trạng thái nghiệp vụ**; tác vụ nền hoặc saga có thể phù hợp hơn một transaction kéo dài qua nhiều service.
+A synchronous request should not by default open a DB transaction and wait tens of seconds to call an external provider. Doing so can hold locks/connections for too long, reduce throughput, and cause deadlocks or timeouts. For multi-system workflows, define **transaction boundaries and business states**; a background task or saga may fit better than a long-lived transaction spanning multiple services.
 
-### 5.3. Trạng thái “đã gửi yêu cầu” khác “đối tác đã hoàn tất”
+### 5.3. "Request Sent" Status Is Different From "Partner Completed"
 
-Ví dụ một nhà cung cấp thanh toán nhận lệnh và trả “processing”. API không nên giữ HTTP response của caller vô hạn chỉ để chờ settlement. Có thể công bố tài nguyên thanh toán hoặc operation với trạng thái `PENDING`, `SUCCEEDED`, `FAILED` và một đường đối soát đáng tin.
+For example, a payment provider accepts an instruction and returns "processing." The API should not hold the caller's HTTP response open indefinitely just to wait for settlement. It can expose a payment resource or operation with states `PENDING`, `SUCCEEDED`, `FAILED` and a reliable reconciliation path.
 
-## 6. Dấu hiệu 4 — Xử lý hàng loạt, CPU-bound hoặc I/O lớn
+## 6. Sign 4 — Batch, CPU-Bound, or Heavy I/O Processing
 
-Những công việc thường cần đánh giá mô hình nền:
+Workloads that typically warrant evaluating a background model:
 
-| Ví dụ | Nguyên nhân nên cân nhắc async |
+| Example | Reason to Consider Async |
 | --- | --- |
-| Tạo tệp CSV/PDF cho hàng triệu bản ghi | Query, aggregate và lưu artifact có thể lâu; kết quả cần tải sau. |
-| Transcode video bài giảng | CPU/GPU cao, nhiều pha xử lý, có progress. |
-| Import 100.000 học viên | Validation từng dòng, partial failure, cần báo cáo kết quả. |
-| Ký số hàng loạt chứng chỉ | Dependency, quota, rate limit, phí theo thao tác. |
-| Xóa dữ liệu theo yêu cầu đã xác minh | Phải xử lý nhiều kho dữ liệu và thời gian retention. |
-| Rebuild search index | Nhiều shard và tài nguyên, không phù hợp giữ kết nối. |
-| Gửi thông báo hàng loạt | Rate limit, retry, partial success. |
-| Đối soát thanh toán cuối ngày | Có thể cần chờ dữ liệu ngoài hệ thống. |
+| Generate CSV/PDF files for millions of records | Querying, aggregating, and storing artifacts can take long; results are downloaded later. |
+| Transcode lecture videos | High CPU/GPU usage, multi-phase processing, has progress. |
+| Import 100,000 students | Row-by-row validation, partial failures, requires a result report. |
+| Batch-sign certificates | Dependencies, quotas, rate limits, per-operation cost. |
+| Delete data per verified request | Must process across multiple data stores and retention periods. |
+| Rebuild search index | Many shards and resources; unsuitable for holding a connection. |
+| Send bulk notifications | Rate limits, retries, partial success. |
+| End-of-day payment reconciliation | May need to wait for external system data. |
 
-### 6.1. Nếu tác vụ đủ nhỏ và ổn định, đồng bộ thường đơn giản hơn
+### 6.1. If the Task Is Small and Stable Enough, Synchronous Is Often Simpler
 
-Một `PATCH` cập nhật một trường với optimistic concurrency có thể hoàn thành trong vài chục mili giây. Biến mọi PATCH thành job sẽ tăng số request, trạng thái, chi phí vận hành và logic client không cần thiết.
+A `PATCH` updating a single field with optimistic concurrency can finish in tens of milliseconds. Turning every PATCH into a job unnecessarily increases request count, states, operational cost, and client logic.
 
-**Tiêu chí là chi phí và tính chắc chắn của việc chờ kết quả**, không phải tên hành động “create/update/delete”.
+**The criterion is the cost and certainty of waiting for the result**, not the action verb "create/update/delete."
 
-### 6.2. Điều chỉnh page size không thay thế hoàn toàn async
+### 6.2. Adjusting Page Size Does Not Completely Replace Async
 
-Một endpoint export có thể yêu cầu client tự phân trang rồi ghép file. Điều này có thể phù hợp khi người dùng muốn stream/đồng bộ tập con. Nhưng nếu nghiệp vụ yêu cầu **snapshot nhất quán tại một mốc** hoặc cần aggregate xuyên nhiều nguồn, việc ghép nhiều trang live có thể bỏ sót/trùng dữ liệu. Job tạo snapshot/export ở server thường rõ hơn.
+An export endpoint might require the client to paginate and assemble the file itself. This can work when users want to stream or sync a subset. However, if the business requires a **consistent snapshot at a point in time** or aggregation across multiple sources, stitching live pages together can miss or duplicate data. A server-side snapshot/export job is usually clearer.
 
-## 7. Dấu hiệu 5 — Công việc phải sống lâu hơn kết nối của client
+## 7. Sign 5 — Work Must Outlive the Client Connection
 
-Một request đồng bộ thường gắn với kết nối đang chờ. Nếu người dùng đóng tab hoặc điện thoại mất mạng, server có thể hủy request, hoặc ngược lại vẫn tiếp tục chạy **mà client không biết**.
+A synchronous request is usually tied to an active waiting connection. If the user closes the tab or the phone loses signal, the server may cancel the request, or conversely continue running **without the client knowing**.
 
-Hãy hỏi:
-- Công việc **có phải hoàn tất** dù client đóng ứng dụng không?
-- Có cần khởi động lại sau crash/deploy/restart không?
-- Có phải tiếp tục sau vài phút hoặc vài giờ?
-- Có cần người dùng quay lại xem tiến độ/kết quả?
-- Có phải tuân thủ quy trình pháp lý/kiểm toán không?
-- Có cần gửi thông báo ngoài vòng đời HTTP hiện tại không?
+Ask:
+- **Must the work complete** even if the client closes the application?
+- Does it need to resume after a crash, deploy, or restart?
+- Must it continue after several minutes or hours?
+- Do users need to return later to check progress/results?
+- Must it comply with legal/audit workflows?
+- Does it need to send notifications outside the current HTTP lifecycle?
 
-Nếu câu trả lời là “có”, một **operation record bền vững** cùng cơ chế thực thi/phục hồi là ứng viên mạnh.
+If the answer is "yes," a **durable operation record** with an execution/recovery mechanism is a strong candidate.
 
-### 7.1. “Fire-and-forget” trong tiến trình không đủ an toàn
+### 7.1. In-Process "Fire-and-Forget" Is Not Safe Enough
 
-Không nên coi:
+Do not treat:
 
 ```js
-startJobInMemory(requestBody); // Không lưu bền vững.
+startJobInMemory(requestBody); // Not durably persisted.
 return reply202();
 ```
 
-là một kiến trúc async đáng tin. Nếu process crash ngay sau `202`, job có thể biến mất trong khi client đã được báo “accepted”. Hợp đồng cần định nghĩa **mốc tiếp nhận bền vững**, chẳng hạn transaction ghi operation + outbox hoặc một durable queue với quy trình đảm bảo tương ứng.
+as a reliable async architecture. If the process crashes right after `202`, the job can vanish while the client was told "accepted." The contract must define a **durable acceptance point**, such as a transaction writing an operation + outbox or a durable queue with corresponding durability guarantees.
 
-## 8. Dấu hiệu 6 — Cần trạng thái, tiến độ, hủy hoặc kết quả tải xuống
+## 8. Sign 6 — Status, Progress, Cancellation, or Downloadable Results Are Needed
 
-Một công việc chỉ có hai trạng thái “đang gọi HTTP” và “đã có response” là đủ cho nhiều thao tác nhỏ. Với import dữ liệu lớn, client có thể cần biết:
-- Đã tiếp nhận bao nhiêu bản ghi?
-- Bao nhiêu dòng hợp lệ và không hợp lệ?
-- Đang ở bước nào?
-- Người dùng có thể hủy không?
-- Kết quả cuối là toàn bộ thành công hay thành công một phần?
-- Có tệp lỗi để tải về không?
-- Khi nào có thể dọn artifact?
+Having only two states—"calling HTTP" and "got response"—suffices for many small operations. For large data imports, the client may need to know:
+- How many records have been accepted?
+- How many rows are valid and invalid?
+- Which step is it currently in?
+- Can the user cancel?
+- Was the final outcome full success or partial success?
+- Is there an error file to download?
+- When can the artifact be cleaned up?
 
-Nếu cần những khả năng đó, **operation resource có trạng thái rõ ràng** thường tốt hơn một response kéo dài.
+If those capabilities are needed, a **stateful operation resource** is usually better than a long-running response.
 
-### 8.1. Không nhất thiết phải báo phần trăm
+### 8.1. Percentage Reporting Is Not Always Necessary
 
-Một task gọi provider ngoài không biết thời điểm xong có thể chỉ báo `PENDING_EXTERNAL_CONFIRMATION`. Đừng hiển thị “99%” giả định rồi đứng yên 20 phút. Có thể dùng **phase** hoặc `processedCount`/`totalCount` khi thực sự biết tổng, cùng thời điểm cập nhật cuối.
+A task calling an external provider without knowing when it will finish may simply report `PENDING_EXTERNAL_CONFIRMATION`. Do not display a fabricated "99%" and freeze for 20 minutes. You can use **phase** or `processedCount`/`totalCount` when the total is genuinely known, along with the last updated timestamp.
 
-### 8.2. Progress chưa đủ để xác nhận success
+### 8.2. Progress Alone Is Not Enough to Confirm Success
 
-`progress=100` không tự chứng minh tác vụ đã commit kết quả, publish event và lưu artifact thành công. **Trạng thái cuối** phải theo mốc nghiệp vụ được định nghĩa; progress chỉ là tín hiệu quan sát.
+`progress=100` does not by itself prove that the task committed its results, published events, and stored artifacts successfully. **Terminal status** must follow a defined business milestone; progress is only an observational signal.
 
-## 9. Dấu hiệu 7 — Việc retry có thể gây tác dụng phụ trùng
+## 9. Sign 7 — Retries May Cause Duplicate Side Effects
 
-Một request tạo vận đơn hoặc hoàn tiền có thể:
-1. Được gửi tới API;
-2. Ghi thành công vào DB hoặc đối tác;
-3. Mất response trước khi đến client;
-4. Bị client retry vì nghĩ chưa thành công.
+A request to create a shipment or issue a refund may:
+1. Be sent to the API;
+2. Write successfully to the DB or partner;
+3. Lose the response before reaching the client;
+4. Be retried by the client assuming it did not succeed.
 
-Nếu cùng ý định có thể tạo hai giao dịch, tác vụ cần một **cơ chế định danh ý định/idempotency**, bất kể đồng bộ hay bất đồng bộ. Async thường giúp có **operation ID** để tra cứu nhưng **không tự làm thao tác idempotent**.
+If the same intent can create two transactions, the task needs an **intent identification / idempotency mechanism**, whether synchronous or asynchronous. Async often provides an **operation ID** for lookup, but **does not automatically make the operation idempotent**.
 
-### 9.1. Phân biệt ba loại mã
+### 9.1. Distinguish Three Types of Identifiers
 
-| Mã | Ý nghĩa | Qua retry cùng ý định |
+| Identifier | Meaning | Across Retries of the Same Intent |
 | --- | --- | --- |
-| **Request ID** | Một lần HTTP attempt để tra log. | Thường thay đổi mỗi lần gửi. |
-| **Idempotency key** | Gắn nhiều attempt với cùng một ý định lệnh theo scope/TTL contract. | **Giữ nguyên** khi retry cùng ý định. |
-| **Operation ID** | Định danh tác vụ đã được tiếp nhận và trạng thái nghiệp vụ. | **Giữ nguyên** cho cùng operation được deduplicate đúng. |
+| **Request ID** | One HTTP attempt for log tracing. | Usually changes on every send. |
+| **Idempotency key** | Binds multiple attempts to the same command intent per scope/TTL contract. | **Stays the same** when retrying the same intent. |
+| **Operation ID** | Identifies an accepted task and its business state. | **Stays the same** for the properly deduplicated operation. |
 
-Nếu POST trả `202` nhưng response mất, client có thể chưa biết operation ID. Idempotency key hoặc business ID phải giúp tìm/replay **cùng operation**, không tự tạo một operation khác.
+If POST returns `202` but the response is lost, the client may not know the operation ID yet. The idempotency key or business ID must allow finding/replaying **the same operation**, rather than creating another one.
 
-### 9.2. API phải định nghĩa retry cùng key với payload khác
+### 9.2. The API Must Define Retrying the Same Key With a Different Payload
 
-Ví dụ client vô tình dùng `Idempotency-Key: export-823` cho hai bộ lọc khác nhau. Server không nên âm thầm nối hai ý định khác nhau vào một job. Một chính sách thường dùng là lưu fingerprint payload/identity và trả lỗi xung đột khi key bị tái sử dụng với nội dung không tương thích, trong phạm vi và thời hạn đã công bố.
+For example, a client accidentally reuses `Idempotency-Key: export-823` for two different filters. The server should not silently merge two different intents into one job. A common policy is to store a payload/identity fingerprint and return a conflict error when the key is reused with incompatible content within the published scope and retention period.
 
-## 10. Dấu hiệu 8 — Tải đỉnh và backpressure quan trọng hơn thời gian một request
+## 10. Sign 8 — Peak Load and Backpressure Matter More Than Single-Request Duration
 
-Ngay cả task bình thường chỉ mất 3 giây, nếu mỗi giây có 1.000 request tạo báo cáo, việc xử lý đồng thời có thể làm nghẽn CPU, DB và dependency.
+Even for a task that normally takes only 3 seconds, if 1,000 report-generation requests arrive every second, concurrent processing can saturate CPU, DB, and dependencies.
 
-Một ví dụ:
-- Mỗi job cần 2 giây CPU.
-- Một worker pool có khả năng xử lý số job hữu hạn.
-- Tại thời điểm tải đỉnh, hàng trăm request mới đến cùng lúc.
+An example:
+- Each job needs 2 seconds of CPU.
+- A worker pool can process a finite number of jobs.
+- At peak load, hundreds of new requests arrive simultaneously.
 
-Nếu giữ mọi request ở trạng thái chờ trong khi thiếu năng lực xử lý, server có thể hết connection/memory hoặc làm suy giảm endpoint quan trọng khác.
+If every request is held waiting when capacity is lacking, the server may run out of connections/memory or degrade critical endpoints.
 
-Tách **admission** và **execution** cho phép:
-- Giới hạn số job đang chạy;
-- Đưa job vào queue bền vững theo quota;
-- Ưu tiên tác vụ cấp thiết nếu nghiệp vụ cho phép;
-- Trả lại trạng thái chờ mà không giữ kết nối;
-- Từ chối sớm khi không có khả năng tiếp nhận an toàn;
-- Đo thời gian **queue wait** và **execution** riêng.
+Separating **admission** and **execution** enables:
+- Limiting the number of concurrently running jobs;
+- Placing jobs into a durable queue according to quota;
+- Prioritizing urgent tasks if business rules allow;
+- Returning a pending status without holding connections open;
+- Rejecting early when safe admission is not possible;
+- Measuring **queue wait** and **execution** times separately.
 
-### 10.1. Async không đồng nghĩa vô hạn năng lực
+### 10.1. Async Does Not Mean Infinite Capacity
 
-Queue có thể đầy, consumer lag, worker crash hoặc provider rate limit. **Không trả `202` cho mọi request vô điều kiện** rồi chất đống công việc không có cơ hội hoàn tất. Khi admission bị từ chối, cần mã lỗi rõ, ví dụ `429 Too Many Requests` hoặc `503 Service Unavailable` theo nguyên nhân, cùng retry guidance thích hợp.
+Queues can fill up, consumers can lag, workers can crash, or providers can rate-limit. **Do not unconditionally return `202` to every request** and pile up work with no chance of completing. When admission is rejected, return a clear error code, such as `429 Too Many Requests` or `503 Service Unavailable` depending on the cause, with appropriate retry guidance.
 
-### 10.2. Queue time là một phần của thời gian hoàn tất
+### 10.2. Queue Time Is Part of Completion Time
 
-Người dùng quan tâm **end-to-end completion latency** từ lúc nhấn nút đến lúc có báo cáo, không chỉ thời gian một worker xử lý. Chuyển sang async có thể cải thiện **response latency** và độ tin cậy nhưng không nhất thiết rút ngắn **thời gian hoàn tất nghiệp vụ**.
+Users care about **end-to-end completion latency** from clicking the button to getting the report, not just how long a worker takes to execute. Switching to async can improve **response latency** and reliability, but does not necessarily shorten **business completion time**.
 
-## 11. Dấu hiệu 9 — Có quyết định hoặc sự kiện nằm ngoài quyền kiểm soát của request
+## 11. Sign 9 — Decisions or Events Lie Outside the Request's Control
 
-Các workflow như:
-- Thanh toán cần xác nhận từ provider;
-- Hồ sơ cần người quản trị duyệt;
-- Yêu cầu giao hàng chờ hãng vận chuyển;
-- Tạo chứng chỉ chờ bên ký số;
-- Yêu cầu xóa dữ liệu phải chờ nhiều kho thực thi;
+Workflows such as:
+- Payments awaiting confirmation from a provider;
+- Applications awaiting admin approval;
+- Delivery requests waiting on a shipping carrier;
+- Certificate issuance waiting on a digital signing partner;
+- Data deletion requests waiting on multiple data stores to execute;
 
-có thể kéo dài hoặc **không có deadline kết thúc chắc chắn**.
+can take a long time or **have no guaranteed completion deadline**.
 
-Trả response đồng bộ sau khi chờ hết mọi bước có thể không thực tế. Một contract tốt nên tách:
-1. **Tiếp nhận yêu cầu** vào hệ thống;
-2. **Trạng thái xử lý** theo từng mốc;
-3. **Kết quả cuối có thẩm quyền**, kể cả thất bại;
-4. **Cách client biết thay đổi**: polling, webhook hoặc cơ chế được hỗ trợ.
+Returning a synchronous response after waiting for all steps may be impractical. A good contract separates:
+1. **Request acceptance** into the system;
+2. **Processing state** at each milestone;
+3. **Authoritative final outcome**, including failure;
+4. **How the client learns of changes**: polling, webhook, or another supported mechanism.
 
-**Không biến thời gian chờ lâu thành giả định “cuối cùng sẽ thành công”**. Bất đồng bộ đòi hỏi thiết kế failure states rõ hơn, chứ không bỏ qua lỗi.
+**Do not turn long wait times into an assumption that "it will eventually succeed."** Asynchronous processing requires designing failure states more explicitly, not ignoring failures.
 
-## 12. Khi nào vẫn nên chọn response đồng bộ?
+## 12. When Should You Still Choose a Synchronous Response?
 
-Bất đồng bộ tăng độ phức tạp. Không nên áp dụng nếu lợi ích không vượt chi phí.
+Asynchronous processing increases complexity. Do not adopt it if the benefits do not outweigh the costs.
 
-Giữ đồng bộ thường hợp lý khi:
-- Operation nhanh **và đuôi latency nằm trong request budget** với độ tin cậy phù hợp;
-- Kết quả cuối cần ngay cho bước tiếp theo, ví dụ đọc chi tiết tài nguyên;
-- Không có phụ thuộc dài hạn hoặc retry khó kiểm soát;
-- Không cần tiếp tục sau khi kết nối đóng;
-- Lượng công việc/response nằm trong giới hạn kỹ thuật;
-- Tác dụng phụ có thể commit và trả lời rõ trong một transaction/đơn vị công việc nhỏ;
-- Việc có thêm operation resource chỉ làm consumer khó dùng hơn.
+Keeping it synchronous is usually reasonable when:
+- The operation is fast **and its tail latency fits within the request budget** with acceptable reliability;
+- The final result is needed immediately for the next step, such as reading resource details;
+- There are no long-lived dependencies or hard-to-control retries;
+- It does not need to continue after the connection closes;
+- The workload and response size fit within technical limits;
+- Side effects can commit and reply clearly within a small transaction/unit of work;
+- Adding an operation resource would only make the API harder for consumers to use.
 
-### 12.1. Ví dụ đồng bộ hợp lý
+### 12.1. Reasonable Synchronous Example
 
 ```http
 PATCH /v1/shipments/shp_501 HTTP/1.1
@@ -363,7 +363,7 @@ Authorization: Bearer ACCESS_TOKEN_REDACTED
 If-Match: "shp_501-v7"
 Content-Type: application/merge-patch+json
 
-{"deliveryNote":"Giao tại quầy lễ tân"}
+{"deliveryNote":"Deliver to reception desk"}
 ```
 
 ```http
@@ -373,45 +373,45 @@ ETag: "shp_501-v8"
 
 {
   "shipmentId": "shp_501",
-  "deliveryNote": "Giao tại quầy lễ tân",
+  "deliveryNote": "Deliver to reception desk",
   "version": 8
 }
 ```
 
-Nếu cập nhật nhỏ, response đã xác nhận commit và endpoint có latency ổn định, mô hình đồng bộ vừa đơn giản vừa dễ kiểm thử. Không cần chuyển tất cả cập nhật thành queue.
+If the update is small, the response already confirms the commit, and the endpoint has stable latency, the synchronous model is both simple and easy to test. There is no need to turn every update into a queue.
 
-### 12.2. Trả nhanh không đồng nghĩa nên dùng async
+### 12.2. Returning Fast Does Not Mean Async Should Be Used
 
-Một hệ thống quá tải có thể trả `202` gần như ngay lập tức, nhưng người dùng phải chờ 3 giờ mới hoàn thành. Nếu nghiệp vụ yêu cầu quyết định ngay tại quầy, **thêm queue không giải quyết mục tiêu sản phẩm**. Cần tối ưu đường xử lý, giảm phạm vi công việc, cải thiện capacity hoặc thay đổi workflow với thỏa thuận nghiệp vụ.
+An overloaded system can return `202` almost instantaneously, yet the user has to wait 3 hours for completion. If the business requires an immediate decision at the counter, **adding a queue does not solve the product goal**. You need to optimize the processing path, narrow the work scope, increase capacity, or adjust the workflow with business agreement.
 
-## 13. Bảng quyết định: đồng bộ, hybrid, job hay streaming?
+## 13. Decision Matrix: Synchronous, Hybrid, Job, or Streaming?
 
-| Đặc điểm công việc | Đồng bộ | Operation/job | Hybrid | Streaming |
+| Workload Characteristic | Synchronous | Operation / Job | Hybrid | Streaming |
 | --- | --- | --- | --- | --- |
-| Kết quả hoàn tất ổn định trong request budget | **Ưu tiên xem xét** | Thường dư thừa | Có thể không cần | Chỉ khi cần truyền từng phần. |
-| Tác vụ đôi lúc nhanh, đôi lúc rất chậm | Dễ timeout | Hợp lý | **Có thể phù hợp** | Nếu kết quả từng phần có ý nghĩa. |
-| CPU/GPU hoặc xuất dữ liệu lớn | Có rủi ro giữ request lâu | **Phù hợp** | Có thể có fast path | Phù hợp nếu dữ liệu stream được. |
-| Chờ nhiều hệ thống/duyệt thủ công | Không phù hợp | **Phù hợp** | Ít lợi nếu không thể hoàn tất nhanh | Không giải quyết durability. |
-| Client có thể ngắt kết nối, vẫn phải xong | Rủi ro outcome không rõ | **Phù hợp** | Cần operation bền vững | Stream đơn thuần chưa đủ. |
-| Muốn cập nhật progress liên tục | Không linh hoạt | Polling | Có thể | SSE/WebSocket hoặc stream tiến độ. |
-| Cần tải file báo cáo sau | Có thể đắt | **Phù hợp** | Có thể | Stream file nếu không cần lưu lại. |
-| Phụ thuộc bên thứ ba trả trạng thái chưa cuối | Dễ hiểu nhầm | **Phù hợp** | Có thể trả kết quả ngay nếu thực sự hoàn tất | Chỉ để thông báo trạng thái. |
+| Result completes stably within request budget | **Preferred to consider** | Usually overkill | Likely unnecessary | Only if incremental delivery is needed. |
+| Task sometimes fast, sometimes very slow | Prone to timeouts | Reasonable | **May fit well** | If partial results are meaningful. |
+| Heavy CPU/GPU or large data export | Risk of holding requests too long | **Suitable** | Can have a fast path | Suitable if data is streamable. |
+| Waiting on multiple systems / manual approval | Unsuitable | **Suitable** | Little benefit if it cannot finish fast | Does not provide durability. |
+| Client may disconnect, work must still finish | Risk of unclear outcome | **Suitable** | Requires durable operation | Streaming alone is insufficient. |
+| Continuous progress updates desired | Inflexible | Polling | Possible | SSE/WebSocket or progress stream. |
+| Report file needs to be downloaded later | Can be expensive | **Suitable** | Possible | Stream file if storage is not needed. |
+| Third-party dependency returns non-terminal state | Easily misunderstood | **Suitable** | Can return immediately if truly done | Only for status notifications. |
 
-### 13.1. Hybrid fast path là gì?
+### 13.1. What Is a Hybrid Fast Path?
 
-Một số API có thể:
-- Nếu công việc hoàn tất trong ngân sách ngắn, trả `200` hoặc `201` với kết quả cuối;
-- Nếu chưa hoàn tất nhưng đã tiếp nhận bền vững, trả `202` với operation ID.
+Some APIs can:
+- If work finishes within a short budget, return `200` or `201` with the final result;
+- If not yet complete but durably accepted, return `202` with an operation ID.
 
-Ưu điểm: trải nghiệm nhanh khi công việc đơn giản. Nhưng contract phải công bố **cả hai loại response**, SDK xử lý được cả hai, và phần việc đã bắt đầu phải có **idempotency/trạng thái bền vững** để tránh lỗi khi chuyển từ fast path sang background.
+Advantage: fast experience when work is simple. However, the contract must publish **both response types**, SDKs must handle both, and work already started must have **idempotency/durable state** to avoid errors when transitioning from the fast path to the background.
 
-### 13.2. “Prefer: respond-async” là một lựa chọn thỏa thuận, không phép màu
+### 13.2. `Prefer: respond-async` Is a Negotiation Option, Not Magic
 
-HTTP có các cơ chế ưu tiên như `Prefer: respond-async` trong một số thiết kế API. Nếu provider hỗ trợ, client có thể đề nghị xử lý bất đồng bộ thay vì chờ. Tuy vậy, support cụ thể, status, giới hạn đợi và semantics đều cần được **tài liệu hóa**; không được giả định server nào cũng hiểu hoặc bắt buộc phải làm theo.
+HTTP has preference mechanisms such as `Prefer: respond-async` in some API designs. If the provider supports it, the client can request asynchronous processing instead of waiting. However, specific support, statuses, wait limits, and semantics must all be **documented**; never assume every server understands or is forced to honor it.
 
-## 14. Từ dấu hiệu đến hợp đồng: tách “accepted” và “completed”
+## 14. From Signs to Contract: Separating "Accepted" and "Completed"
 
-Sơ đồ so sánh:
+Comparison diagram:
 
 ```mermaid
 sequenceDiagram
@@ -427,8 +427,8 @@ sequenceDiagram
     Q-->>A: Accepted durably
     A-->>C: 202 + Location + operationId + PENDING
     W->>Q: Lease/read operation
-    W->>D: Thực hiện cấp chứng chỉ
-    D-->>W: Kết quả cuối
+    W->>D: Issue certificate
+    D-->>W: Final result
     W->>Q: Commit SUCCEEDED/FAILED
     C->>A: GET /v1/certificate-requests/{id}
     A->>Q: Read authoritative status
@@ -436,25 +436,25 @@ sequenceDiagram
     A-->>C: 200 + processingStatus
 ```
 
-Sơ đồ minh họa một chiến lược; có thể dùng database + transactional outbox, broker bền vững hoặc workflow service. Không có yêu cầu mọi API phải dùng đúng những thành phần này. Điều bắt buộc nếu đã công bố `202` là **không nói đã tiếp nhận thành công khi thực tế không có cam kết bền vững/khả năng tiếp tục theo điều kiện contract**.
+The diagram illustrates one strategy; you can use a database + transactional outbox, a durable broker, or a workflow service. There is no requirement that every API use these exact components. What is mandatory once `202` is published is **never claiming acceptance succeeded when there is actually no durable commitment or continuation capability under the contract**.
 
-### 14.1. Mốc tiếp nhận bền vững
+### 14.1. The Durable Acceptance Milestone
 
-Một mẫu đáng tin:
-1. Authenticate và authorize caller.
-2. Validate yêu cầu đủ để quyết định có thể tiếp nhận.
-3. Xác định idempotency scope và quota.
-4. Ghi **operation record** vào kho bền vững, kèm trạng thái ban đầu và dữ liệu cần xử lý.
-5. Bảo đảm công việc **có thể được worker tìm và thực thi** sau sự cố, chẳng hạn outbox trong cùng transaction.
-6. Sau khi cam kết tiếp nhận thành công, trả `202`.
+A reliable pattern:
+1. Authenticate and authorize the caller.
+2. Validate the request sufficiently to decide whether it can be accepted.
+3. Determine idempotency scope and quota.
+4. Write the **operation record** to a durable store, including initial status and required payload.
+5. Ensure the work **can be discovered and executed by a worker** after a failure, such as via an outbox in the same transaction.
+6. After committing acceptance successfully, return `202`.
 
-**Cảnh báo:** chỉ ghi “status=PENDING” vào DB nhưng không có cơ chế worker nhận lại job sau crash cũng có thể tạo operation treo mãi. Cần recovery/reconciliation.
+**Warning:** only writing `status=PENDING` to the DB without a mechanism for a worker to pick up the job after a crash can also create permanently stuck operations. Recovery/reconciliation is required.
 
-## 15. HTTP 202 Accepted: ý nghĩa và giới hạn
+## 15. HTTP 202 Accepted: Meaning and Limitations
 
-`202 Accepted` biểu thị request **đã được chấp nhận để xử lý**, nhưng quá trình xử lý **chưa hoàn tất tại thời điểm response**; sau đó công việc có thể thành công hoặc không. HTTP không cung cấp cơ chế gửi lại một **“response cuối” cho cùng request** sau khi kết nối đã khép.
+`202 Accepted` indicates that the request **has been accepted for processing**, but processing **has not completed at the time of the response**; later, the work may or may not succeed. HTTP provides no mechanism to send a **"final response" for the same request** after the connection closes.
 
-Một response ví dụ:
+An example response:
 
 ```http
 POST /v1/certificate-requests HTTP/1.1
@@ -485,26 +485,26 @@ X-Request-Id: req_accept_123
 }
 ```
 
-Các URI, header và tên field là **hợp đồng API minh họa**. `Location` có thể chỉ resource trạng thái theo thiết kế; `Retry-After` được dùng như chỉ dẫn polling nếu provider công bố quy tắc đó, **không** có nghĩa browser hoặc SDK mặc định phải polling.
+These URIs, headers, and field names are an **illustrative API contract**. `Location` can point to the status resource by design; `Retry-After` is used as a polling hint if the provider publishes that rule, which does **not** mean browsers or SDKs must poll by default.
 
-### 15.1. Phân biệt `200`, `201` và `202`
+### 15.1. Distinguishing `200`, `201`, and `202`
 
-| HTTP status | Khi thường phù hợp | Điều client không được kết luận |
+| HTTP Status | When Usually Appropriate | What the Client Must Not Conclude |
 | --- | --- | --- |
-| **200 OK** | Operation đồng bộ đã trả kết quả theo contract; hoặc GET status endpoint thành công. | GET status trả 200 không có nghĩa công việc đã SUCCEEDED. |
-| **201 Created** | Tài nguyên thực sự được tạo bởi request theo ngữ nghĩa URI/contract. | Không suy ra mọi downstream đã hoàn tất. |
-| **202 Accepted** | Đã tiếp nhận yêu cầu để xử lý, chưa hoàn tất. | Không coi công việc chắc chắn thành công hoặc kết quả cuối đã tồn tại. |
-| **204 No Content** | Request đã xử lý thành công và không có body cần trả. | Không phải “tiếp nhận job rồi chưa biết kết quả” trừ khi contract có ngữ nghĩa riêng không nhập nhằng. |
+| **200 OK** | Synchronous operation returned a result per contract; or GET status endpoint succeeded. | GET status returning 200 does not mean the work SUCCEEDED. |
+| **201 Created** | A resource was actually created by the request per URI/contract semantics. | Do not infer all downstream steps are complete. |
+| **202 Accepted** | Request accepted for processing, not yet complete. | Do not assume the work will certainly succeed or the final result already exists. |
+| **204 No Content** | Request processed successfully with no body to return. | Not "job accepted with unknown outcome" unless the contract defines unambiguous semantics. |
 
-Nếu tài nguyên **job** được tạo bằng POST và client cần theo dõi nó, một số thiết kế có thể dùng `201 Created` cho chính job resource. Phải xác định **đối tượng được tạo** là “job” hay “chứng chỉ cuối”, và không dùng status khiến consumer hiểu sai kết quả. Với request tiếp nhận xử lý chưa hoàn tất, `202` là lựa chọn tự nhiên.
+If a **job** resource is created via POST and the client needs to track it, some designs may use `201 Created` for the job resource itself. You must define whether the **created object** is the "job" or the "final certificate," and avoid statuses that mislead consumers about the outcome. For requests accepted for incomplete processing, `202` is the natural choice.
 
-### 15.2. Không báo `202` cho yêu cầu chắc chắn không thể tiếp nhận
+### 15.2. Do Not Return `202` for Requests That Clearly Cannot Be Accepted
 
-Nếu payload không hợp lệ, caller không có quyền, queue đã đầy vượt admission policy hoặc hệ thống không thể lưu operation, API nên trả lỗi tương ứng. `202` không phải “tôi sẽ cố thử nhưng có thể quên job” khi không có cơ chế đảm bảo tiếp nhận.
+If the payload is invalid, the caller lacks permission, the queue is full beyond admission policy, or the system cannot persist the operation, the API should return the appropriate error. `202` does not mean "I will try my best and maybe forget the job" when there is no acceptance guarantee.
 
-## 16. Một operation resource phải trả lời những câu hỏi nào?
+## 16. What Questions Must an Operation Resource Answer?
 
-Một thiết kế trạng thái tối thiểu:
+A minimal status design:
 
 ```http
 GET /v1/certificate-requests/cerq_8245 HTTP/1.1
@@ -531,16 +531,16 @@ ETag: "cerq_8245-v2"
 }
 ```
 
-Với response như vậy, client hiểu:
-- **Operation nào** đang được theo dõi?
-- Trạng thái hiện tại **có phải trạng thái cuối** không?
-- Nếu chưa xong, có cần chờ tiếp và theo cách nào?
-- Nếu thất bại, mã lỗi máy đọc được là gì?
-- Nếu thành công, **resource/result nằm ở đâu**?
-- Quyền xem trạng thái có bị giới hạn theo tenant/user không?
-- Operation/status/result tồn tại đến khi nào?
+With such a response, the client understands:
+- **Which operation** is being tracked?
+- Is the current state **a terminal state**?
+- If not finished yet, should it keep waiting and how?
+- If failed, what is the machine-readable error code?
+- If succeeded, **where is the resource/result**?
+- Is access to view status restricted by tenant/user?
+- How long do the operation/status/result remain available?
 
-### 16.1. State machine minh họa
+### 16.1. Illustrative State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -558,19 +558,19 @@ stateDiagram-v2
     CANCELED --> [*]
 ```
 
-Đây là **một chính sách vòng đời minh họa**, không phải chuẩn trạng thái bắt buộc. Có hệ thống cần `WAITING_EXTERNAL`, `PARTIALLY_SUCCEEDED`, `EXPIRED` hoặc `REQUIRES_REVIEW`; ý nghĩa và chuyển trạng thái cần được công bố.
+This is **an illustrative lifecycle policy**, not a mandatory status standard. Some systems need `WAITING_EXTERNAL`, `PARTIALLY_SUCCEEDED`, `EXPIRED`, or `REQUIRES_REVIEW`; their meanings and transitions must be published.
 
-### 16.2. Trạng thái cuối cần có ngữ nghĩa nghiệp vụ
+### 16.2. Terminal States Need Business Semantics
 
-`SUCCEEDED` có thể nghĩa là:
-- Chứng chỉ đã được tạo và lưu bền vững;
-- Hay chỉ là tệp đã render xong nhưng chưa phát hành;
-- Hay bên ký số đã xác nhận;
-- Hay notification đã được gửi.
+`SUCCEEDED` could mean:
+- The certificate has been generated and durably stored;
+- Or only that the file finished rendering but is not yet issued;
+- Or that the digital signature partner confirmed;
+- Or that the notification was sent.
 
-Không thể dùng cùng một tên trạng thái mà để mỗi client hiểu khác. Chốt **cột mốc success cuối** và những bước nào là phụ trợ.
+You cannot use the same status name and let every client interpret it differently. Lock down the **final success milestone** and which steps are auxiliary.
 
-### 16.3. GET operation thành công nhưng task thất bại
+### 16.3. GET Operation Succeeds While the Task Failed
 
 ```http
 HTTP/1.1 200 OK
@@ -581,17 +581,17 @@ Content-Type: application/json
   "processingStatus": "FAILED",
   "failure": {
     "code": "TEMPLATE_UNAVAILABLE",
-    "message": "Không thể cấp chứng chỉ bằng mẫu đã chọn."
+    "message": "Cannot issue certificate with the selected template."
   },
   "result": null
 }
 ```
 
-`200` ở đây chỉ cho biết **truy vấn trạng thái thành công**. Nghiệp vụ cấp chứng chỉ đã thất bại. Client phải kiểm `processingStatus`, không dùng mỗi HTTP status của lần GET.
+`200` here only indicates **the status query succeeded**. The certificate issuance business task failed. Clients must inspect `processingStatus`, not rely solely on the HTTP status of the GET request.
 
-## 17. Khi nào kết quả cuối cần một resource riêng?
+## 17. When Does the Final Result Need a Separate Resource?
 
-Nếu job tạo artifact, một cách tổ chức:
+If a job produces an artifact, one way to organize it:
 
 ```http
 HTTP/1.1 200 OK
@@ -607,23 +607,23 @@ Content-Type: application/json
 }
 ```
 
-Chỉ khi đã thành công theo contract, endpoint kết quả mới được dùng. Với file lớn:
-- Có thể stream file ở download endpoint;
-- Có thể dùng object storage và link tải ngắn hạn có scope;
-- Phải có chính sách **retention, expiry, quyền download và audit**;
-- Tải file có thể là một request đồng bộ ngắn/streaming, dù **tạo file là job nền**.
+Only once succeeded per contract is the result endpoint used. For large files:
+- You can stream the file at the download endpoint;
+- You can use object storage with a short-lived, scoped download link;
+- You must have policies for **retention, expiry, download permissions, and auditing**;
+- Downloading the file can be a short synchronous/streaming request, even though **generating the file was a background job**.
 
-### 17.1. Không trả file nhạy cảm trực tiếp trong response 202
+### 17.1. Do Not Return Sensitive Files Directly in a 202 Response
 
-`202` chủ yếu là acknowledgement. Nếu file chưa tạo, không thể giả vờ có result. Khi có link tải sau này, cần phân biệt **operation resource** với **artifact resource**, và quyền trên cả hai.
+`202` is primarily an acknowledgement. If the file has not been generated yet, you cannot pretend a result exists. When a download link appears later, distinguish the **operation resource** from the **artifact resource**, and enforce permissions on both.
 
-### 17.2. Trạng thái công việc và trạng thái tài nguyên cuối không phải một
+### 17.2. Task Status and Final Resource Status Are Not the Same
 
-Một operation tạo shipment có `SUCCEEDED`, nhưng shipment sau đó có thể chuyển `CREATED → IN_TRANSIT → DELIVERED`. Không dùng `operation.status` như nguồn duy nhất để biết trạng thái vận đơn lâu dài. Operation nói **lệnh tạo đã hoàn tất**, resource nói **thực thể đang ở trạng thái nào**.
+A shipment-creation operation may have `SUCCEEDED`, while the shipment itself later transitions `CREATED → IN_TRANSIT → DELIVERED`. Do not use `operation.status` as the sole source for the shipment's long-term status. The operation tells you **the creation command finished**; the resource tells you **what state the entity is currently in**.
 
-## 18. Polling: đơn giản, nhưng phải có ngân sách và quy tắc dừng
+## 18. Polling: Simple, but Requires a Budget and Stopping Rules
 
-Polling là cách client gọi status endpoint định kỳ, thường là lựa chọn dễ triển khai khi cần theo dõi một operation.
+Polling is when the client calls the status endpoint periodically, often the easiest option to implement when tracking an operation.
 
 ```mermaid
 sequenceDiagram
@@ -634,31 +634,31 @@ sequenceDiagram
     A-->>C: 202 + operationId=export_8245
     C->>A: GET /v1/exports/export_8245
     A-->>C: 200 + PENDING
-    Note over C: Chờ theo backoff/Retry-After
+    Note over C: Wait per backoff/Retry-After
     C->>A: GET /v1/exports/export_8245
     A-->>C: 200 + RUNNING
-    Note over C: Chờ giới hạn
+    Note over C: Bounded wait
     C->>A: GET /v1/exports/export_8245
     A-->>C: 200 + SUCCEEDED + result URL
     C->>A: GET /v1/reports/rep_8245/download
-    A-->>C: Tệp trong phạm vi quyền
+    A-->>C: File within authorized scope
 ```
 
-### 18.1. Những quy tắc nên có
+### 18.1. Rules You Should Have
 
-1. Tôn trọng **polling interval tối thiểu** hoặc `Retry-After` nếu API cung cấp.
-2. Dùng **backoff, jitter và deadline tổng** để không tạo thác request.
-3. Dừng ở terminal status `SUCCEEDED`, `FAILED` hoặc `CANCELED` theo contract.
-4. Phân biệt `429`, `503`, timeout mạng với `401`/`403`.
-5. Không coi hết deadline polling là job thất bại: đó là **chưa biết kết quả**.
-6. Không gửi lại lệnh tạo business job nếu đã có operation ID và chỉ đang chờ.
-7. Nếu status endpoint trả `404`, xem xét **quyền, sai ID, retention và contract**, không tự coi job đã thất bại.
+1. Respect the **minimum polling interval** or `Retry-After` if provided by the API.
+2. Use **backoff, jitter, and an overall deadline** to avoid request storms.
+3. Stop at terminal statuses `SUCCEEDED`, `FAILED`, or `CANCELED` per the contract.
+4. Distinguish `429`, `503`, and network timeouts from `401`/`403`.
+5. Do not treat polling deadline expiration as job failure: it means **the outcome is not yet known**.
+6. Do not re-send the business job creation command if you already have an operation ID and are merely waiting.
+7. If the status endpoint returns `404`, consider **permissions, wrong ID, retention, and contract**, rather than assuming the job failed.
 
-### 18.2. Conditional GET có thể giảm tải
+### 18.2. Conditional GET Can Reduce Load
 
-Nếu provider hỗ trợ `ETag` cho status resource, client có thể dùng `If-None-Match` để tránh nhận lại body không đổi. `304 Not Modified` không có nghĩa job đã SUCCEEDED; nó chỉ nói representation chưa thay đổi theo ngữ nghĩa cache/validation của resource.
+If the provider supports `ETag` on the status resource, the client can use `If-None-Match` to avoid receiving unchanged bodies. `304 Not Modified` does not mean the job has SUCCEEDED; it only states that the representation has not changed per the resource's cache/validation semantics.
 
-### 18.3. Mã JavaScript minh họa
+### 18.3. Illustrative JavaScript Code
 
 ```js
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -682,7 +682,7 @@ async function followJob({ operationId, token, maxWaitMs = 60_000 }) {
       throw new Error("AUTHORIZATION_FAILURE");
     }
     if (!response.ok) {
-      // Production cần phân loại 429/503/transport và Retry-After.
+      // Production needs classification for 429/503/transport and Retry-After.
       throw new Error("STATUS_LOOKUP_HTTP_" + response.status);
     }
 
@@ -706,16 +706,16 @@ async function followJob({ operationId, token, maxWaitMs = 60_000 }) {
     delayMs = Math.min(delayMs * 2, 5_000);
   }
 
-  // Không suy ra công việc thất bại từ deadline của client.
+  // Do not infer task failure from the client's deadline.
   throw new Error("OUTCOME_NOT_YET_CONFIRMED");
 }
 ```
 
-Mã trên chỉ minh họa việc kiểm trạng thái. Chưa có per-request timeout/abort, Retry-After, jitter, token renewal, rate limits và log hỗ trợ. Trong production, một lần `fetch` treo phải bị giới hạn để không phá deadline tổng.
+The code above only illustrates status checking. It lacks per-request timeout/abort, `Retry-After`, jitter, token renewal, rate limits, and supporting logs. In production, a hung `fetch` call must be bounded so it does not blow past the overall deadline.
 
-## 19. Webhook: không cần client giữ kết nối để nghe kết quả
+## 19. Webhooks: No Need for Clients to Hold Connections to Hear Outcomes
 
-Nếu client có endpoint công khai phù hợp, provider có thể gửi **webhook** khi operation đổi trạng thái hoặc hoàn tất.
+If the client has an appropriate public endpoint, the provider can send a **webhook** when the operation changes state or finishes.
 
 ```mermaid
 sequenceDiagram
@@ -729,179 +729,179 @@ sequenceDiagram
     W-->>A: Commit SUCCEEDED + certificateId
     A->>C: POST webhook CertificateIssued
     C-->>A: 2xx acknowledgment
-    C->>A: GET operation/resource nếu cần đối soát
-    A-->>C: Trạng thái có thẩm quyền
+    C->>A: GET operation/resource if reconciliation needed
+    A-->>C: Authoritative status
 ```
 
-Webhook không phải điều kiện bắt buộc của mọi API async. Polling có thể đủ. Một API có thể hỗ trợ cả hai: **webhook để thông báo sớm**, **status GET để xác minh trạng thái hiện tại**.
+Webhooks are not mandatory for every async API. Polling may be enough. An API can support both: **webhooks for early notification**, **status GET to verify current state**.
 
-### 19.1. Webhook không phải “response cuối” của HTTP POST ban đầu
+### 19.1. A Webhook Is Not the "Final Response" of the Initial HTTP POST
 
-Một webhook là **request HTTP mới từ provider tới consumer**. Nó có request ID riêng, authentication/signature riêng và retry policy riêng. Response `2xx` của consumer xác nhận **đã xử lý/tiếp nhận delivery** theo giao thức webhook; không phải chứng cứ cuối của toàn bộ workflow nghiệp vụ nếu consumer còn xử lý sau.
+A webhook is a **new HTTP request from the provider to the consumer**. It has its own request ID, authentication/signature, and retry policy. The consumer's `2xx` response confirms **receipt/handling of the delivery** under the webhook protocol; it is not final proof of the entire business workflow if the consumer continues processing afterward.
 
-### 19.2. Webhook có thể bị giao lặp hoặc lệch thứ tự
+### 19.2. Webhooks Can Be Delivered Twice or Out of Order
 
-Provider có thể retry khi không nhận được xác nhận; consumer có thể nhận event `SUCCEEDED` trước một event `RUNNING` đến trễ. Vì vậy payload nên có **event ID**, **operation ID**, thời điểm/phát hành và trạng thái/phiên bản nếu contract hỗ trợ. Consumer phải deduplicate và không ghi lùi trạng thái chỉ vì event đến sau.
+The provider may retry when no acknowledgment is received; the consumer may receive a `SUCCEEDED` event before a delayed `RUNNING` event. Therefore, payloads should carry an **event ID**, **operation ID**, timestamp/issuance time, and status/version if supported by the contract. The consumer must deduplicate and never regress state just because an older event arrived later.
 
-### 19.3. Cần xác minh nguồn và chống replay
+### 19.3. Verify the Source and Prevent Replay
 
-Không xử lý webhook chỉ vì request body nói `eventType=CertificateIssued`. Cần cơ chế xác thực/kiểm chữ ký, chống replay và kiểm tra thời hạn/timestamp theo giao thức đã thống nhất; hạn chế body size, quyền event và dữ liệu nhạy cảm. Không công khai webhook secret hoặc raw credentials trong log.
+Do not process a webhook simply because the request body says `eventType=CertificateIssued`. You need authentication/signature verification, replay protection, and timestamp/window checks per the agreed protocol; restrict body size, event permissions, and sensitive data. Do not expose webhook secrets or raw credentials in logs.
 
-### 19.4. Khi webhook không đến
+### 19.4. When a Webhook Does Not Arrive
 
-Consumer vẫn nên có **cơ chế đối soát bằng operation ID**, vì webhook có thể bị chặn mạng, hết retry hoặc mất trước khi được xử lý. **Không hứa exactly-once delivery** trừ khi kiến trúc thực sự có bảo đảm phù hợp cho các tác dụng phụ, vốn thường cần idempotent handling.
+The consumer should still have a **reconciliation mechanism using the operation ID**, because webhooks can be blocked by the network, exhaust retries, or be lost before processing. **Do not promise exactly-once delivery** unless the architecture truly provides appropriate guarantees for side effects, which usually require idempotent handling.
 
-## 20. Có nên dùng `202` cho mọi request chạm tới queue?
+## 20. Should Every Request Touching a Queue Return `202`?
 
-Không. Một backend có thể ghi event bất đồng bộ phục vụ logging/analytics sau một phép ghi đồng bộ đã hoàn tất. Việc tồn tại queue **không tự biến bản chất công việc chính thành async**.
+No. A backend might write an async event for logging/analytics after a synchronous write has already completed. The existence of a queue **does not automatically make the primary work async**.
 
-Ví dụ:
-- `PATCH /v1/profile` đã commit thay đổi và trả `200`; một event gửi email được enqueue sau.
-- `POST /v1/certificate-requests` chỉ ghi yêu cầu; cấp chứng chỉ còn chờ worker, trả `202`.
+Examples:
+- `PATCH /v1/profile` committed the change and returns `200`; an email-sending event is enqueued afterward.
+- `POST /v1/certificate-requests` only records the request; issuing the certificate waits on a worker, so it returns `202`.
 
-Hãy hỏi: **“Thao tác nghiệp vụ mà endpoint hứa cho client đã hoàn thành tại thời điểm response chưa?”** Một side effect phụ trợ như email analytics chưa xong có thể không ảnh hưởng định nghĩa success chính, nếu contract và nghiệp vụ cho phép.
+Ask: **"Has the business action promised by this endpoint to the client already completed at the time of response?"** An auxiliary side effect like analytics or email not being finished yet might not affect the main success definition, if the contract and business rules allow.
 
-### 20.1. Tách mốc cam kết
+### 20.1. Separating Commitment Milestones
 
-| Mốc | Ví dụ | Ý nghĩa |
+| Milestone | Example | Meaning |
 | --- | --- | --- |
-| **Accepted** | Operation record được ghi bền vững. | Server nhận trách nhiệm xử lý theo contract. |
-| **Enqueued** | Work item đã nằm trong cơ chế thực thi bền vững. | Worker có thể xử lý; chưa chắc đã chạy. |
-| **Started** | Worker nhận lease và bắt đầu. | Chưa chứng minh hoàn tất. |
-| **Business committed** | Tạo chứng chỉ thành công ở nguồn chính. | Công việc chính có thể đã SUCCEEDED. |
-| **Projection visible** | Danh sách tìm kiếm nhìn thấy chứng chỉ. | Có thể trễ hơn commit. |
-| **Notification delivered** | Webhook/email được bên nhận xác nhận. | Có thể tiếp tục trễ và retry; chưa chắc là phần success chính. |
+| **Accepted** | Operation record durably saved. | Server takes responsibility to process per contract. |
+| **Enqueued** | Work item is in a durable execution mechanism. | Worker can process it; not necessarily running yet. |
+| **Started** | Worker acquires a lease and starts. | Does not prove completion. |
+| **Business committed** | Certificate created successfully at primary store. | Primary work may already be SUCCEEDED. |
+| **Projection visible** | Search listing shows the certificate. | May lag behind commit. |
+| **Notification delivered** | Webhook/email acknowledged by recipient. | May be further delayed and retried; not necessarily part of primary success. |
 
-Một API tốt định nghĩa rõ **mốc nào tạo response đồng bộ**, **mốc nào là terminal success**, mốc nào chỉ là thông báo phụ trợ.
+A good API clearly defines **which milestone produces a synchronous response**, **which milestone is terminal success**, and which milestones are only auxiliary notifications.
 
-## 21. Độ tin cậy: accepted phải gắn với recovery và idempotency
+## 21. Reliability: Accepted Must Be Tied to Recovery and Idempotency
 
-Một tác vụ nền đáng tin thường phải có:
-- **Durable admission record** và idempotency key mapping;
-- Cách worker nhận job sau restart/crash;
-- **Lease/visibility timeout** hoặc cơ chế tương đương để phát hiện worker chết;
-- Retry có giới hạn và phân loại lỗi tạm thời/vĩnh viễn;
-- Trạng thái dead-letter/review khi không xử lý được;
-- Định danh **tác dụng phụ** cho provider ngoài;
-- **Audit log** và recovery/reconciliation cho job treo;
-- Chính sách dedup, ordering và partial failure.
+A reliable background task typically needs:
+- A **durable admission record** and idempotency key mapping;
+- A way for workers to pick up jobs after restarts/crashes;
+- **Lease/visibility timeout** or equivalent to detect dead workers;
+- Bounded retries and transient vs. permanent error classification;
+- A dead-letter/review state when unprocessable;
+- **Side-effect** identifiers for external providers;
+- **Audit logs** and recovery/reconciliation for stuck jobs;
+- Policies for deduplication, ordering, and partial failure.
 
-### 21.1. Queue at-least-once không đảm bảo công việc chỉ chạy một lần
+### 21.1. An At-Least-Once Queue Does Not Guarantee Single Execution
 
-Một worker có thể:
-1. Đọc job;
-2. Gọi provider và tạo thành công;
-3. Crash trước khi ghi ack vào queue;
-4. Nhận lại job khi queue redeliver.
+A worker can:
+1. Read a job;
+2. Call a provider and create the resource successfully;
+3. Crash before acknowledging the queue;
+4. Receive the job again when the queue redelivers.
 
-Nếu operation làm việc có side effect, worker phải dùng **idempotency ở tầng nghiệp vụ/provider**, hoặc đối soát theo khóa ổn định. `eventId` có thể giúp dedup message, nhưng không thay **business idempotency** cho giao dịch thanh toán/cấp chứng chỉ.
+If the operation produces side effects, the worker must use **business/provider-level idempotency**, or reconcile by a stable key. `eventId` can help deduplicate messages, but does not replace **business idempotency** for payments or certificate issuance.
 
-### 21.2. Hai nơi ghi: transaction DB và publish job
+### 21.2. Two Write Locations: DB Transaction and Job Publish
 
-Giả sử API ghi operation trong DB rồi publish queue bằng hai bước riêng:
-- Nếu DB commit nhưng queue publish thất bại, operation có thể bị treo.
-- Nếu queue publish thành công nhưng DB rollback, worker có thể nhận job chưa có record.
+Suppose the API writes an operation to the DB and then publishes to a queue in two separate steps:
+- If the DB commits but the queue publish fails, the operation can get stuck.
+- If the queue publish succeeds but the DB rolls back, the worker can receive a job with no record.
 
-Một **transactional outbox** hoặc cơ chế bền vững tương đương có thể phối hợp commit operation và sự kiện cần publish trong một ranh giới transaction. Sau đó cần relay/worker có khả năng retry và dedup; outbox **không tự bảo đảm** exactly-once execution.
+A **transactional outbox** or equivalent durable mechanism can coordinate committing the operation and the event to be published within one transaction boundary. You then need a relay/worker capable of retrying and deduplicating; an outbox **does not by itself guarantee** exactly-once execution.
 
-### 21.3. Không giữ session HTTP như nguồn trạng thái công việc
+### 21.3. Do Not Use an HTTP Session as the Source of Task State
 
-Operation ID và tiến độ phải tồn tại ở kho phù hợp; nếu chỉ trong bộ nhớ gắn với socket, deploy/restart có thể mất thông tin. Không coi long-lived socket là nền tảng durable task tracking.
+The operation ID and progress must live in an appropriate store; if kept only in memory tied to a socket, deploys/restarts can lose the data. Do not treat a long-lived socket as a durable task-tracking foundation.
 
-## 22. Admission control và giới hạn tài nguyên
+## 22. Admission Control and Resource Limits
 
-Tách tác vụ nền giúp điều tiết tải nhưng không có nghĩa server nên tiếp nhận mọi lệnh.
+Offloading background tasks helps smooth load, but does not mean the server should accept every command unconditionally.
 
-Một số quyết định tại thời điểm admission:
-- Caller có đủ quyền tạo job không?
-- Payload có hợp lệ và trong giới hạn kích thước không?
-- Tenant đã vượt **concurrent job quota** hoặc daily quota chưa?
-- Có operation cùng idempotency key đang chạy/đã xong không?
-- Queue còn năng lực tiếp nhận bền vững không?
-- Có phụ thuộc buộc từ chối sớm hay không?
-- Có thể công bố ETA/priority mà không hứa quá mức không?
+Decisions at admission time:
+- Does the caller have permission to create the job?
+- Is the payload valid and within size limits?
+- Has the tenant exceeded its **concurrent job quota** or daily quota?
+- Is there an operation with the same idempotency key already running or finished?
+- Does the queue still have capacity for durable acceptance?
+- Is a dependency forcing early rejection?
+- Can an ETA/priority be exposed without overpromising?
 
-### 22.1. Chọn lỗi theo nguyên nhân
+### 22.1. Choosing Errors by Cause
 
-| Trường hợp | Phản hồi thường phù hợp | Ghi chú |
+| Case | Usually Appropriate Response | Notes |
 | --- | --- | --- |
-| JSON sai hoặc thiếu field | `400 Bad Request` hoặc `422 Unprocessable Content` theo taxonomy. | Không tạo operation nếu chưa hợp lệ. |
-| Thiếu/không hợp lệ credential | `401 Unauthorized`. | Có authentication challenge phù hợp. |
-| Thiếu quyền hoặc sai tenant | `403 Forbidden`/`404` theo policy. | Không tiết lộ job của tenant khác. |
-| Trùng ý định với cùng key/payload | Trả lại operation đã ghi theo contract. | Không tạo job mới. |
-| Key bị dùng với payload khác | Có thể `409 Conflict` hoặc lỗi validation phù hợp. | Nêu cách sửa an toàn, không lộ dữ liệu khác. |
-| Quá quota/rate | `429 Too Many Requests`. | Có thể kèm `Retry-After`. |
-| Nền tảng không thể tiếp nhận bền vững | `503 Service Unavailable` hoặc 5xx phù hợp. | Không trả `202` giả. |
-| Operation không còn tồn tại do retention | `404` hoặc `410 Gone` theo hợp đồng. | Cần có đường tra business result nếu phù hợp. |
+| Malformed JSON or missing fields | `400 Bad Request` or `422 Unprocessable Content` per taxonomy. | Do not create an operation if invalid. |
+| Missing/invalid credentials | `401 Unauthorized`. | Include appropriate authentication challenge. |
+| Missing permissions or wrong tenant | `403 Forbidden`/`404` per policy. | Do not leak another tenant's job. |
+| Duplicate intent with same key/payload | Return recorded operation per contract. | Do not create a new job. |
+| Key reused with different payload | Possibly `409 Conflict` or appropriate validation error. | State safe remediation, do not leak other data. |
+| Quota/rate exceeded | `429 Too Many Requests`. | Can include `Retry-After`. |
+| Platform cannot durably accept | `503 Service Unavailable` or appropriate 5xx. | Do not return a fake `202`. |
+| Operation no longer exists due to retention | `404` or `410 Gone` per contract. | Provide a business result lookup path if appropriate. |
 
-### 22.2. Thông báo quá tải không đồng nghĩa được retry vô hạn
+### 22.2. Overload Signals Do Not Mean Infinite Retries
 
-`429` hoặc `503` có thể đi kèm chỉ dẫn chờ, nhưng client vẫn phải có **retry budget, backoff và deadline**. Nếu request có side effect và chưa rõ server có tiếp nhận hay không, retry cần giữ **idempotency key** trong scope được cam kết.
+`429` or `503` may include wait guidance, yet the client must still enforce a **retry budget, backoff, and deadline**. If the request has side effects and it is unclear whether the server accepted it, retries must keep the **idempotency key** within the promised scope.
 
-## 23. Bảo mật và phân quyền của tác vụ dài
+## 23. Security and Authorization of Long-Running Tasks
 
-Một operation URL như `/v1/exports/export_8245` **không phải capability toàn quyền chỉ vì ID khó đoán**.
+An operation URL such as `/v1/exports/export_8245` **is not a full-access capability simply because the ID is hard to guess**.
 
-Cần kiểm tra:
-- Ai được tạo tác vụ?
-- Ai được xem trạng thái và lỗi?
-- Ai được hủy?
-- Ai được tải result, và trong bao lâu?
-- Tenant/owner của operation được lưu và kiểm thế nào?
-- Nếu quyền của người tạo bị thu hồi trong lúc job chạy, job xử lý theo policy nào?
-- Dữ liệu đầu vào hoặc artifact có chứa PII/tài liệu nhạy cảm không?
-- Webhook có được gửi tới địa chỉ tùy ý do caller cung cấp không?
+Check:
+- Who can create the task?
+- Who can view its status and errors?
+- Who can cancel it?
+- Who can download the result, and for how long?
+- How are the operation's tenant and owner stored and checked?
+- If the creator's permissions are revoked while the job is running, what policy governs the job?
+- Do inputs or artifacts contain PII or sensitive documents?
+- Can webhooks be sent to arbitrary caller-supplied addresses?
 
-### 23.1. Không nhét bearer token vào queue một cách tùy tiện
+### 23.1. Do Not Stuff User Bearer Tokens Arbitrarily Into Queues
 
-Token của user có thể hết hạn và có nguy cơ bị lộ trong message/log. Worker thường cần **service identity giới hạn quyền**, kết hợp operation record có actor, tenant, ý định đã được chấp nhận, và chính sách kiểm quyền tại mốc thực thi. Không mặc định “đã có job thì worker được làm mọi thứ”.
+User tokens can expire and risk leaking in messages/logs. Workers typically need a **least-privilege service identity**, combined with an operation record storing the accepted actor, tenant, and intent, plus an authorization policy checked at execution time. Never assume "since the job exists, the worker may do anything."
 
-### 23.2. Chống truy xuất job xuyên tenant
+### 23.2. Prevent Cross-Tenant Job Access
 
-Client của tenant B không được lấy `GET /v1/exports/export_8245` thuộc tenant A chỉ vì đoán được operation ID. `404` che sự tồn tại hoặc `403` theo policy đều có thể được dùng; điều bất biến là **không trả status/result nhạy cảm ngoài quyền**.
+A client from tenant B must not be able to fetch `GET /v1/exports/export_8245` belonging to tenant A just by guessing or obtaining the operation ID. Either `404` to hide existence or `403` per policy may be used; the invariant is **never returning sensitive status or results outside authorized scope**.
 
-### 23.3. Callback URL không được mở đường SSRF
+### 23.3. Callback URLs Must Not Open an SSRF Path
 
-Nếu cho consumer đăng ký webhook URL, cần chính sách kiểm soát đích, xác minh quyền sở hữu endpoint khi phù hợp, chống SSRF và giới hạn địa chỉ nội bộ/metadata service, xử lý redirect/DNS thay đổi, egress control và secret. **Không tự gọi bất kỳ URL client cung cấp** từ worker có quyền mạng nội bộ.
+If consumers can register webhook URLs, you need destination controls, endpoint ownership verification where appropriate, SSRF defenses restricting internal/metadata addresses, redirect/DNS change handling, egress control, and secrets. **Never blindly call any client-supplied URL** from a worker that has internal network access.
 
-### 23.4. Download result cần quyền riêng
+### 23.4. Downloading Results Needs Separate Authorization
 
-Một job thành công có thể tạo tệp export chứa dữ liệu nhạy cảm. Không mặc định status URL và download URL có cùng access policy, hoặc một presigned URL không giới hạn thời hạn. Cần TTL, xác thực/phân quyền hoặc capability token phù hợp, log truy cập và xóa artifact theo retention.
+A successful job may generate an export file containing sensitive data. Do not assume the status URL and download URL share the same access policy, or issue an unexpiring presigned URL. Enforce TTLs, authentication/authorization or scoped capability tokens, access logging, and artifact deletion per retention rules.
 
-## 24. UX và hợp đồng với consumer: “đang xử lý” phải có ý nghĩa
+## 24. UX and Consumer Contracts: "Processing" Must Be Meaningful
 
-Ở giao diện người dùng:
-- Đừng hiển thị “Xuất báo cáo thành công” khi mới nhận `202`.
-- Nên hiển thị “Đã tiếp nhận; đang xử lý” và operation ID khi phù hợp.
-- Khi hoàn tất, cập nhật “Báo cáo đã sẵn sàng” hoặc “Không tạo được báo cáo” kèm hướng xử lý.
-- Nếu user đóng tab, có đường quay lại danh sách tác vụ hoặc thông báo.
-- Nếu tác vụ bị chờ lâu, cung cấp trạng thái cuối cùng biết được thay vì spinner vô hạn.
+In the user interface:
+- Do not show "Report exported successfully" right after receiving `202`.
+- Show "Accepted; processing" along with the operation ID where appropriate.
+- Upon completion, update to "Report ready" or "Could not generate report" with next steps.
+- If the user closes the tab, provide a way to return to a task list or receive a notification.
+- If the task waits a long time, show the last known state instead of an infinite spinner.
 
-Đối với API backend:
-- Document định dạng trạng thái và lỗi business-level;
-- Cung cấp correlation/request ID để hỗ trợ tra cứu;
-- Không ép consumer giữ một kết nối dài;
-- Công bố thời hạn lưu operation/result;
-- Có cách đối soát nếu callback hoặc response bị mất.
+For backend APIs:
+- Document status formats and business-level errors;
+- Provide correlation/request IDs to support troubleshooting;
+- Do not force consumers to hold a long-lived connection;
+- Publish operation and result retention periods;
+- Provide a reconciliation path if a callback or response is lost.
 
-### 24.1. Đừng hứa ETA không có cơ sở
+### 24.1. Do Not Promise Groundless ETAs
 
-Có thể cung cấp `estimatedCompletionAt` hoặc thời gian “thường hoàn tất” nếu hệ thống có dữ liệu và mô hình phù hợp, nhưng cần phân biệt **ước lượng** với **deadline được bảo đảm**. Khi task phụ thuộc human approval hoặc provider ngoài, ETA có thể không đáng tin.
+You may provide `estimatedCompletionAt` or "typical completion time" if the system has sufficient data and a valid model, but distinguish an **estimate** from a **guaranteed deadline**. When a task depends on human approval or an external provider, ETAs may be unreliable.
 
-### 24.2. Partial success phải là trạng thái được công bố
+### 24.2. Partial Success Must Be a Published State
 
-Với import 10.000 học viên, có thể 9.800 hợp lệ, 200 không hợp lệ. Hợp đồng cần chọn:
-- All-or-nothing và `FAILED` nếu có một dòng không hợp lệ;
-- Partial success với mã trạng thái riêng, thống kê và file lỗi;
-- Commit theo batch có checkpoint.
+When importing 10,000 students, 9,800 might be valid and 200 invalid. The contract must choose:
+- All-or-nothing and `FAILED` if any row is invalid;
+- Partial success with a dedicated status code, summary counts, and an error file;
+- Checkpointed batch commits.
 
-Không ép mọi trường hợp thành `SUCCEEDED=true` mà thiếu thống kê hoặc `FAILED` mà không biết những gì đã được ghi.
+Do not force every case into `SUCCEEDED=true` without statistics or `FAILED` without knowing what was already written.
 
-## 25. Hủy tác vụ: request hủy không phải rollback tự động
+## 25. Canceling Tasks: A Cancel Request Is Not an Automatic Rollback
 
-Một số tác vụ có thể hủy trước khi bắt đầu; một số đã gọi nhà cung cấp không thể hủy chắc chắn.
+Some tasks can be canceled before starting; others that have already called an external provider cannot be reliably canceled.
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/exports/export_8245/cancel HTTP/1.1
@@ -909,304 +909,304 @@ Host: api.example.test
 Authorization: Bearer ACCESS_TOKEN_REDACTED
 ```
 
-Có thể trả một response biểu thị **đã nhận yêu cầu hủy**, rồi chuyển operation sang `CANCEL_REQUESTED` nếu worker còn chạy. Không đồng nhất:
-- **Cancel requested**: server biết có ý định hủy;
-- **Canceled**: xử lý đã dừng theo mốc cam kết và trạng thái được ghi;
-- **Already succeeded**: có kết quả cuối trước hoặc trong lúc hủy;
-- **Compensation requested**: tác dụng phụ đã xảy ra, cần quy trình bù trừ riêng.
+It can return a response indicating **the cancellation request was accepted**, transitioning the operation to `CANCEL_REQUESTED` if the worker is still running. Do not conflate:
+- **Cancel requested**: server acknowledged the intent to cancel;
+- **Canceled**: processing stopped at a committed milestone and the status is recorded;
+- **Already succeeded**: final result completed before or during cancellation;
+- **Compensation requested**: side effects already occurred, requiring a separate compensating workflow.
 
-### 25.1. Khi không thể bảo đảm hủy
+### 25.1. When Cancellation Cannot Be Guaranteed
 
-Một lệnh đã gửi tới hãng vận chuyển có thể tiếp tục xử lý dù API nhận `cancel`. Phải nói rõ điều gì có thể dừng, điều gì chỉ là best effort và client cần tra cứu trạng thái cuối ở đâu.
+An order already sent to a shipping carrier may keep progressing even after the API accepts `cancel`. State clearly what can be stopped, what is only best-effort, and where the client can check the final status.
 
-### 25.2. Quyền hủy có thể khác quyền xem
+### 25.2. Permission to Cancel May Differ From Permission to View
 
-Một user được phép xem tiến độ export không mặc định được hủy nó. Cần kiểm role/tenant/ownership và audit người yêu cầu hủy.
+A user allowed to view export progress is not automatically allowed to cancel it. Check role/tenant/ownership and audit who requested cancellation.
 
-## 26. Khả năng tương thích khi chuyển từ đồng bộ sang bất đồng bộ
+## 26. Compatibility When Migrating From Synchronous to Asynchronous
 
-Một breaking change thường bị đánh giá thấp:
+An often-underestimated breaking change:
 
-Trước đây:
+Previously:
 ```http
 POST /v1/certificates
 → 201 Created + { certificateId, status: "ISSUED" }
 ```
 
-Sau đó:
+Later:
 ```http
 POST /v1/certificates
 → 202 Accepted + { operationId, status: "PENDING" }
 ```
 
-Nếu consumer đang chờ `certificateId` để tiếp tục workflow ngay, thay đổi này có thể làm hỏng SDK, tích hợp, UI và test dù URI/method không đổi.
+If consumers expect `certificateId` to continue the workflow immediately, this change breaks SDKs, integrations, UIs, and tests even though the URI and method did not change.
 
-### 26.1. Những điểm cần migration
+### 26.1. Migration Considerations
 
-- Status code và response schema;
-- Cột mốc success của POST;
+- Status code and response schema;
+- Success milestone of the POST;
 - Idempotency key scope/TTL;
-- URI trạng thái và terminal state;
-- Cách polling/webhook và backoff;
+- Status URI and terminal states;
+- Polling/webhook usage and backoff;
 - Operation/result retention;
-- Quyền xem/hủy/tải kết quả;
-- Error code chuyển từ HTTP response ban đầu sang job failure;
-- SLO từ response latency sang completion latency;
-- SDK cần xử lý cả fast path và async path nếu hybrid.
+- Permissions for viewing, canceling, and downloading results;
+- Error codes shifting from the initial HTTP response to job failure;
+- SLO shifting from response latency to completion latency;
+- SDKs needing to handle both fast path and async path if hybrid.
 
-Có thể dùng version/endpoint mới như `POST /v1/certificate-requests` hoặc lựa chọn opt-in có tài liệu hóa. Đừng bất ngờ đổi `201` thành `202` và cho rằng client sẽ tự hiểu.
+You can introduce a new version or endpoint such as `POST /v1/certificate-requests`, or a documented opt-in option. Never abruptly change `201` to `202` and expect clients to figure it out.
 
-### 26.2. Tính ổn định của operation ID
+### 26.2. Stability of Operation IDs
 
-Operation ID cần ổn định đủ lâu cho workflow/đối soát, nhưng không phải tồn tại mãi. Document retention và cách client tìm business resource lâu dài sau khi operation record được dọn. Không dùng request ID ngắn hạn làm mã duy nhất của tác vụ kéo dài.
+Operation IDs must stay stable long enough for workflows and reconciliation, though not necessarily forever. Document retention and how clients locate long-lived business resources after operation records are purged. Do not use a short-lived request ID as the sole identifier for a long-running task.
 
-## 27. Quan sát và SLO: đo hai độ trễ khác nhau
+## 27. Observability and SLOs: Measuring Two Different Latencies
 
-Nếu chuyển API sang job nền, **response latency giảm** nhưng **thời gian hoàn thành công việc** có thể không giảm.
+When moving an API to a background job, **response latency drops** while **job completion time** may not drop at all.
 
-| Metric | Điểm đo | Câu hỏi |
+| Metric | Measurement Point | Question |
 | --- | --- | --- |
-| **Admission latency** | Nhận request → `202`/lỗi tiếp nhận. | API có phản hồi nhanh và ổn định không? |
-| **Queue wait time** | Accepted → worker start. | Công việc phải chờ bao lâu? |
-| **Execution time** | Worker start → terminal status. | Bản thân xử lý tốn bao lâu? |
-| **End-to-end completion** | Accepted → SUCCEEDED/FAILED/CANCELED. | Người dùng chờ tổng cộng bao lâu? |
-| **Oldest pending age** | Job chưa terminal lâu nhất. | Có job treo vô hạn không? |
-| **Admission rejection rate** | `429`/`503` tại admission. | Hệ thống có đang quá tải không? |
-| **Retry/dedup rate** | Operation retry và idempotency matches. | Consumer có phải thử lại nhiều không? |
-| **Webhook delivery lag** | Terminal event → consumer ack. | Thông báo có đến chậm không? |
-| **Artifact availability** | SUCCEEDED → file có thể tải. | Thành công có thật sự dùng được không? |
-| **Job failure breakdown** | Failure reason/phase. | Vấn đề ở input, worker, DB, provider hay quota? |
+| **Admission latency** | Request received → `202` / admission error. | Does the API respond fast and steadily? |
+| **Queue wait time** | Accepted → worker start. | How long do jobs wait? |
+| **Execution time** | Worker start → terminal status. | How long does actual processing take? |
+| **End-to-end completion** | Accepted → SUCCEEDED/FAILED/CANCELED. | How long do users wait overall? |
+| **Oldest pending age** | Oldest non-terminal job. | Are any jobs stuck indefinitely? |
+| **Admission rejection rate** | `429`/`503` at admission. | Is the system overloaded? |
+| **Retry/dedup rate** | Operation retries and idempotency matches. | Are consumers retrying frequently? |
+| **Webhook delivery lag** | Terminal event → consumer ack. | Are notifications arriving late? |
+| **Artifact availability** | SUCCEEDED → file downloadable. | Is success actually usable? |
+| **Job failure breakdown** | Failure reason/phase. | Is the problem in input, worker, DB, provider, or quota? |
 
-### 27.1. Đừng đo chỉ những job đã thành công
+### 27.1. Do Not Measure Only Succeeded Jobs
 
-Nếu 99% job hoàn tất trong 30 giây nhưng 1% còn lại **kẹt vô hạn**, metric chỉ đo các job đã xong có thể che vấn đề. Theo dõi **age của pending/running jobs**, dead-letter, retry exhaustion và số lượng trạng thái không rõ.
+If 99% of jobs complete in 30 seconds while the remaining 1% **hang forever**, metrics measuring only completed jobs hide the issue. Track **the age of pending/running jobs**, dead letters, retry exhaustion, and counts of unknown states.
 
-### 27.2. Một operation ID không nên thành metric label
+### 27.2. An Operation ID Should Not Be a Metric Label
 
-Gắn `operationId`, `requestId` hoặc `userId` làm metric label gây cardinality rất lớn. Dùng chúng trong log/trace có bảo vệ và theo dõi metric theo route, job type, status, tenant tier hoặc reason category phù hợp, tránh lộ dữ liệu riêng.
+Attaching `operationId`, `requestId`, or `userId` as metric labels causes massive cardinality. Use them in protected logs/traces and track metrics by route, job type, status, tenant tier, or appropriate reason category while avoiding private data leaks.
 
-### 27.3. SLO completion khác SLO admission
+### 27.3. Completion SLO Differs From Admission SLO
 
-Một API có thể hứa “99,9% yêu cầu nhận phản hồi tiếp nhận trong 500 ms” nhưng chỉ “99% báo cáo hoàn tất trong 10 phút”. Các ngưỡng này là **ví dụ SLO**, phải dựa trên tải và năng lực thực tế; không suy diễn từ HTTP 202.
+An API might promise "99.9% of requests receive an acceptance response within 500 ms" while only promising "99% of reports complete within 10 minutes." These thresholds are **SLO examples** that must be grounded in real load and capacity; never infer them from HTTP 202.
 
-## 28. Ma trận quyết định theo ví dụ tích hợp
+## 28. Decision Matrix by Integration Example
 
-| Tác vụ | Hành vi nên cân nhắc | Lý do | Bằng chứng hoàn tất |
+| Task | Behavior to Consider | Reason | Completion Evidence |
 | --- | --- | --- | --- |
-| Đọc thông tin một chứng chỉ | Đồng bộ `GET` | Kết quả nhỏ, nguồn đọc nhanh, ít side effect. | HTTP 200 với representation. |
-| Sửa ghi chú vận đơn | Đồng bộ `PATCH` + `If-Match` | Ghi nhỏ, kỳ vọng thấy kết quả ngay. | 200/204 sau commit theo contract. |
-| Cấp một chứng chỉ có ký số ngoài | Operation nếu thời gian biến động/phụ thuộc ngoài | Không muốn chờ provider vô hạn. | `SUCCEEDED` + certificate ID. |
-| Upload tệp video | Upload có thể stream/chunk; xử lý transcode bằng job | Truyền dữ liệu và xử lý media là hai giai đoạn khác nhau. | Video processing operation terminal. |
-| Export dữ liệu năm học | Job + result download | Dữ liệu lớn, cần snapshot và artifact. | `SUCCEEDED` + download resource. |
-| Gửi 100.000 email | Batch job có progress/partial failure | Quota, retry và delivery không tức thời. | Job outcome có số đã xử lý/lỗi. |
-| Kiểm tra field JSON đầu vào | Đồng bộ validation | Có thể từ chối nhanh; không cần job. | 400/422 với lỗi field. |
-| Tra giá sản phẩm từ một cache nhanh | Đồng bộ GET | Cần phản hồi trực tiếp, chi phí nhỏ. | 200, cache semantics rõ. |
-| Yêu cầu hoàn tiền qua provider chậm | Operation/payment status + idempotency | Kết quả sau timeout có thể không rõ. | Payment outcome từ nguồn có thẩm quyền. |
-| Tạo webhook subscription | Có thể đồng bộ tạo resource, sau đó verify async | Tách việc lưu cấu hình với xác minh callback. | Subscription state VERIFIED. |
+| Read certificate details | Synchronous `GET` | Small result, fast read source, minimal side effects. | HTTP 200 with representation. |
+| Edit shipment note | Synchronous `PATCH` + `If-Match` | Small write, immediate result expected. | 200/204 after commit per contract. |
+| Issue certificate with external digital signature | Operation if duration varies / external dependency | Do not wait indefinitely on provider. | `SUCCEEDED` + certificate ID. |
+| Upload video file | Upload can stream/chunk; transcode via job | Data transfer and media processing are two distinct phases. | Video processing operation terminal. |
+| Export academic-year data | Job + result download | Large data, needs snapshot and artifact. | `SUCCEEDED` + download resource. |
+| Send 100,000 emails | Batch job with progress/partial failure | Quotas, retries, and non-instant delivery. | Job outcome with processed/error counts. |
+| Validate input JSON fields | Synchronous validation | Can reject quickly; no job needed. | 400/422 with field errors. |
+| Look up product price from fast cache | Synchronous GET | Direct response needed, low cost. | 200, clear cache semantics. |
+| Request refund through slow provider | Operation/payment status + idempotency | Outcome after timeout may be unknown. | Payment outcome from authoritative source. |
+| Create webhook subscription | Can create resource synchronously, then verify async | Separates saving config from verifying callback. | Subscription state VERIFIED. |
 
-Bảng là **gợi ý phân loại**, không phải quy tắc bắt buộc. Nếu latency, hạ tầng và cam kết khác, một tác vụ trong bảng có thể chọn mô hình khác nhưng phải giải thích được trade-off.
+This table is a **classification guide**, not a rigid rule. If latency, infrastructure, and commitments differ, a task in the table may choose another model as long as the trade-offs are explained.
 
-## 29. Tiêu chí chấp nhận Given–When–Then
+## 29. Given–When–Then Acceptance Criteria
 
-### AC-01 — Tác vụ nhanh không bị đưa vào job không cần thiết
-
-```gherkin
-Given endpoint sửa ghi chú nhỏ có latency ổn định trong request budget
-And nghiệp vụ yêu cầu trả kết quả đã commit ngay
-When caller PATCH một shipment hợp lệ
-Then API trả kết quả đồng bộ theo contract
-And không bắt caller tạo và polling operation vô ích
-```
-
-### AC-02 — Export lớn không giữ kết nối tới khi có file
+### AC-01 — Fast Tasks Are Not Unnecessarily Forced Into Jobs
 
 ```gherkin
-Given export có thể cần nhiều phút và phải tiếp tục khi browser đóng
-When caller hợp lệ gửi yêu cầu export
-Then API ghi nhận operation bền vững trước khi trả accepted
-And trả operationId cùng status URL
-And client không cần giữ kết nối POST để tải file cuối
+Given the note-editing endpoint has stable latency within the request budget
+And the business requires returning the committed result immediately
+When a caller sends a valid PATCH for a shipment
+Then the API returns the result synchronously per contract
+And does not force the caller to create and poll an unnecessary operation
 ```
 
-### AC-03 — `202` không bị hiểu là business success
+### AC-02 — Large Exports Do Not Hold Connections Until File Ready
 
 ```gherkin
-Given tác vụ cấp chứng chỉ có nhiều bước xử lý
-When API trả 202 với processingStatus PENDING
-Then client không kết luận chứng chỉ đã được cấp
-And có thể theo dõi operation tới SUCCEEDED hoặc FAILED
+Given an export may take several minutes and must continue if the browser closes
+When an authorized caller submits an export request
+Then the API durably records the operation before returning accepted
+And returns an operationId and status URL
+And the client does not need to keep the POST connection open to download the final file
 ```
 
-### AC-04 — GET status trả 200 nhưng task FAILED
+### AC-03 — `202` Is Not Interpreted as Business Success
 
 ```gherkin
-Given operation O đã kết thúc với processingStatus FAILED
-When client GET /v1/certificate-requests/O
-Then HTTP response có thể là 200 theo hợp đồng tra cứu
-And body ghi FAILED cùng failureCode ổn định
-And client không coi chỉ HTTP 200 là cấp chứng chỉ thành công
+Given the certificate issuance task has multiple processing steps
+When the API returns 202 with processingStatus PENDING
+Then the client does not conclude the certificate has been issued
+And can track the operation to SUCCEEDED or FAILED
 ```
 
-### AC-05 — Mất kết nối sau accepted không xóa job
+### AC-04 — GET Status Returns 200 Even When Task FAILED
 
 ```gherkin
-Given API đã persist operation O và cam kết worker có thể nhận lại
-When kết nối client bị ngắt sau khi admission thành công
-Then operation O vẫn tồn tại trong phạm vi retention
-And worker có thể tiếp tục hoặc phục hồi theo chính sách
-And việc đóng tab không tự hủy công việc
+Given operation O has ended with processingStatus FAILED
+When the client calls GET /v1/certificate-requests/O
+Then the HTTP response may be 200 per the status-lookup contract
+And the body records FAILED along with a stable failureCode
+And the client does not treat HTTP 200 alone as certificate issuance success
 ```
 
-### AC-06 — Queue không bền vững không được báo 202
+### AC-05 — Disconnecting After Accepted Does Not Delete the Job
 
 ```gherkin
-Given operation store hoặc durable enqueue không khả dụng
-When client gửi yêu cầu tạo tác vụ mới
-Then API không giả vờ đã accepted thành công
-And trả lỗi hạ tầng phù hợp theo contract
-And không để job mất âm thầm mà client được báo 202
+Given the API has persisted operation O and guaranteed worker pickup
+When the client connection drops after successful admission
+Then operation O remains within the retention period
+And a worker can continue or recover per policy
+And closing the tab does not automatically cancel the work
 ```
 
-### AC-07 — Retry cùng ý định không tạo job thứ hai
+### AC-06 — Non-Durable Queue Must Not Return 202
 
 ```gherkin
-Given caller đã gửi POST với idempotency key K
-And operation O được tạo nhưng HTTP response bị mất
-When caller retry cùng payload và K trong scope/TTL hợp lệ
-Then API trả lại O hoặc trạng thái tương ứng theo contract
-And không tạo thêm operation/tác dụng phụ chỉ vì retry
+Given the operation store or durable enqueue mechanism is unavailable
+When a client submits a request to create a new task
+Then the API does not pretend acceptance succeeded
+And returns an appropriate infrastructure error per contract
+And does not silently lose a job after telling the client 202
 ```
 
-### AC-08 — Dùng key cũ với payload mới bị phát hiện
+### AC-07 — Retrying the Same Intent Does Not Create a Second Job
 
 ```gherkin
-Given K đã được gắn với một yêu cầu export theo filter F1
-When client gửi cùng K nhưng filter F2 không tương thích
-Then API trả lỗi idempotency conflict phù hợp
-And không âm thầm nhập hai ý định thành một operation
+Given a caller sent a POST with idempotency key K
+And operation O was created but the HTTP response was lost
+When the caller retries with the same payload and K within valid scope/TTL
+Then the API returns O or its corresponding status per contract
+And does not create additional operations or side effects due to the retry
 ```
 
-### AC-09 — Polling có giới hạn
+### AC-08 — Reusing an Old Key With a New Payload Is Detected
 
 ```gherkin
-Given operation O còn PENDING trong một thời gian dài
-When client theo dõi O với retry budget và deadline
-Then client áp backoff/Retry-After theo contract
-And dừng khi hết ngân sách
-And trạng thái hiển thị là chưa xác nhận, không phải chắc chắn FAILED
+Given K has been bound to an export request with filter F1
+When the client sends the same K with an incompatible filter F2
+Then the API returns an appropriate idempotency conflict error
+And does not silently merge two intents into one operation
 ```
 
-### AC-10 — Webhook delivery lặp không nhân đôi kết quả
+### AC-09 — Polling Is Bounded
 
 ```gherkin
-Given provider đã phát event E cho operation O
-And consumer đã xử lý E thành công
-When provider retry delivery cùng event E
-Then consumer nhận diện duplicate theo eventId/operationId phù hợp
-And không tạo thêm tác dụng phụ nghiệp vụ
+Given operation O stays PENDING for a long time
+When the client tracks O with a retry budget and deadline
+Then the client applies backoff/Retry-After per contract
+And stops when the budget is exhausted
+And the displayed state is unconfirmed, not definitively FAILED
 ```
 
-### AC-11 — Webhook sai chữ ký không được tin
+### AC-10 — Duplicate Webhook Delivery Does Not Duplicate Results
 
 ```gherkin
-Given consumer chỉ chấp nhận webhook có chứng cứ nguồn hợp lệ
-When một request giả mạo mang payload CertificateIssued không có chữ ký đúng
-Then consumer từ chối trước khi cập nhật dữ liệu
-And không tin eventType/tenantId chỉ vì chúng nằm trong JSON
+Given the provider emitted event E for operation O
+And the consumer already processed E successfully
+When the provider retries delivery of the same event E
+Then the consumer identifies the duplicate by appropriate eventId/operationId
+And creates no additional business side effects
 ```
 
-### AC-12 — Job bị hủy không được coi rollback tức thì
+### AC-11 — Webhooks With Invalid Signatures Are Not Trusted
 
 ```gherkin
-Given operation O đã bắt đầu gọi một provider ngoài
-When caller yêu cầu cancel O
-Then API phản hồi ý nghĩa cancel requested theo contract
-And không khẳng định mọi side effect đã rollback khi chưa xác nhận
-And client có đường tra cứu trạng thái cuối
+Given the consumer only accepts webhooks with valid source proof
+When a forged request carrying a CertificateIssued payload arrives without a valid signature
+Then the consumer rejects it before updating data
+And does not trust eventType/tenantId solely because they appear in JSON
 ```
 
-### AC-13 — Không đọc operation của tenant khác
+### AC-12 — Canceled Jobs Are Not Treated as Instant Rollback
 
 ```gherkin
-Given operation O thuộc tenant A
-And caller của tenant B biết operationId O
-When caller B GET status hoặc result của O
-Then API không trả dữ liệu/trạng thái nhạy cảm của tenant A
-And yêu cầu được từ chối hoặc ẩn theo policy
+Given operation O has started calling an external provider
+When a caller requests to cancel O
+Then the API responds with cancel-requested semantics per contract
+And does not claim all side effects rolled back before confirmation
+And the client has a way to query the final status
 ```
 
-### AC-14 — Worker chết vẫn có cơ chế phục hồi
+### AC-13 — Cannot Read Another Tenant's Operations
 
 ```gherkin
-Given worker đang xử lý operation O
-And worker crash trước khi ghi terminal status
-When hệ thống phát hiện lease/heartbeat hết hạn
-Then O được phục hồi/retry hoặc chuyển review theo chính sách
-And không kẹt RUNNING mãi mà không có cảnh báo
+Given operation O belongs to tenant A
+And a caller from tenant B knows operationId O
+When caller B calls GET status or result for O
+Then the API does not return tenant A's sensitive data or status
+And the request is rejected or hidden per policy
 ```
 
-### AC-15 — At-least-once delivery không tạo hai giao dịch
+### AC-14 — Worker Crash Has a Recovery Mechanism
 
 ```gherkin
-Given worker đã gọi provider thành công với business key B
-And crash xảy ra trước khi ack queue
-When job được giao lại cho worker
-Then hệ thống dùng idempotency/đối soát theo B
-And không thực hiện thêm một giao dịch ngoài ý định đã nhận
+Given a worker is processing operation O
+And the worker crashes before writing a terminal status
+When the system detects the expired lease/heartbeat
+Then O is recovered/retried or routed for review per policy
+And does not stay RUNNING forever without alerting
 ```
 
-### AC-16 — Thời gian queue wait được đo riêng
+### AC-15 — At-Least-Once Delivery Does Not Create Two Transactions
 
 ```gherkin
-Given API trả 202 nhanh nhưng worker đang quá tải
-When operation chờ lâu trong queue
-Then hệ thống đo queue wait và end-to-end completion
-And cảnh báo oldest pending age hoặc backlog quá ngưỡng
-And không báo công việc đã hoàn tất chỉ vì admission latency tốt
+Given a worker called the provider successfully with business key B
+And a crash occurred before acknowledging the queue
+When the job is redelivered to a worker
+Then the system uses idempotency/reconciliation by B
+And does not execute an extra transaction beyond the accepted intent
 ```
 
-### AC-17 — Kết quả được phân quyền khi tải
+### AC-16 — Queue Wait Time Is Measured Separately
 
 ```gherkin
-Given export O đã SUCCEEDED và tạo file chứa dữ liệu tenant A
-When người dùng không có quyền tải file truy cập result URL
-Then API từ chối theo authorization hiện hành/capability policy
-And không xem operationId khó đoán là quyền download
+Given the API returns 202 fast while workers are overloaded
+When operations wait long in the queue
+Then the system measures queue wait and end-to-end completion
+And alerts when oldest pending age or backlog exceeds thresholds
+And does not report work as complete merely because admission latency is good
 ```
 
-### AC-18 — Hybrid response có schema rõ
+### AC-17 — Results Are Authorized on Download
 
 ```gherkin
-Given endpoint hỗ trợ cả kết quả đồng bộ và accepted job
-When xử lý hoàn tất trong fast-path budget
-Then response là 200/201 với result schema đã công bố
-When xử lý cần chạy nền
-Then response là 202 với operationId/status URL đã công bố
-And client SDK phân biệt được hai trường hợp
+Given export O SUCCEEDED and generated a file containing tenant A's data
+When a user without download permission accesses the result URL
+Then the API denies access per current authorization/capability policy
+And does not treat an unguessable operationId as download authorization
 ```
 
-### AC-19 — Failure ở giai đoạn sau được báo qua operation
+### AC-18 — Hybrid Responses Have Clear Schemas
 
 ```gherkin
-Given API đã trả 202 khi tiếp nhận task
-And một dependency ngoài gây lỗi không thể phục hồi
-When worker kết luận task thất bại
-Then operation chuyển terminal FAILED kèm failureCode ổn định
-And không để caller tin rằng 202 ban đầu bảo đảm success
+Given an endpoint supports both synchronous results and accepted jobs
+When processing finishes within the fast-path budget
+Then the response is 200/201 with the published result schema
+When processing needs to run in the background
+Then the response is 202 with the published operationId/status URL
+And the client SDK distinguishes both cases
 ```
 
-### AC-20 — Không tạo side effect trước khi từ chối admission
+### AC-19 — Late-Stage Failures Are Reported via the Operation
 
 ```gherkin
-Given request không có quyền tạo task hoặc payload không hợp lệ
-When API xử lý admission
-Then API trả 401/403/400/422 phù hợp theo contract
-And không enqueue công việc có tác dụng phụ cho request bị từ chối
+Given the API returned 202 upon accepting a task
+And an external dependency causes an unrecoverable error
+When the worker concludes the task failed
+Then the operation transitions to terminal FAILED with a stable failureCode
+And does not leave callers believing the initial 202 guaranteed success
 ```
 
-## 30. Bài thực hành: xuất bảng điểm và cấp chứng chỉ của nền tảng học
+### AC-20 — No Side Effects Before Admission Rejection
 
-**Bối cảnh:** Nền tảng đào tạo phục vụ nhiều tổ chức, hỗ trợ:
+```gherkin
+Given a request lacks permission to create a task or has an invalid payload
+When the API handles admission
+Then the API returns the appropriate 401/403/400/422 per contract
+And does not enqueue side-effecting work for the rejected request
+```
+
+## 30. Practice Lab: Transcript Export and Certificate Issuance for a Learning Platform
+
+**Context:** A training platform serving multiple organizations supports:
 
 ```text
 GET   /v1/courses/{courseId}
@@ -1219,31 +1219,31 @@ GET   /v1/certificate-requests/{operationId}
 POST  /v1/certificate-requests/{operationId}/cancel
 ```
 
-- Đọc chi tiết khóa học thường hoàn tất trong 80–200 ms.
-- Cập nhật mô tả khóa học thường hoàn tất trong dưới 700 ms với kiểm tra version.
-- Báo cáo bảng điểm toàn năm có thể mất từ vài giây đến hàng chục phút, tùy số học viên.
-- Cấp chứng chỉ cần gọi dịch vụ ký số, thời gian phản hồi khó dự đoán.
-- Khi export hoàn tất, người dùng cần nhận thông báo qua dashboard hoặc webhook.
-- Có khách hàng với nhiều tenant; export chứa dữ liệu cá nhân, yêu cầu phân quyền chặt.
+- Reading course details typically finishes in 80–200 ms.
+- Updating course descriptions typically finishes under 700 ms with version checking.
+- Full-year transcript reports can take anywhere from several seconds to tens of minutes depending on student count.
+- Certificate issuance requires calling a digital signature service with unpredictable response times.
+- When an export completes, users need notification via dashboard or webhook.
+- Multiple tenants exist; exports contain personal data, requiring strict authorization.
 
-Các số thời gian là **dữ liệu giả định phục vụ bài tập**.
+The durations are **hypothetical data for exercise purposes**.
 
-### 30.1. Yêu cầu thiết kế
+### 30.1. Design Requirements
 
-1. Phân loại từng endpoint thành **đồng bộ**, **job nền**, **theo dõi job**, **tải kết quả** hoặc **yêu cầu hủy**; giải thích dựa trên deadline/tác dụng phụ.
-2. Viết bảng đánh giá cho export và certificate issuance: median/p95/p99 giả định, client timeout, phụ thuộc, resource cost và các bước không thể hoàn tác.
-3. Quy định mốc nào làm `POST /v1/reports/transcripts` đủ điều kiện trả `202`.
-4. Định nghĩa operation ID, idempotency key, request ID và ý nghĩa qua retry.
-5. Viết response 202 có `Location`, `processingStatus`, `submittedAt` và hướng polling.
-6. Chọn tập trạng thái cho report operation và trường hợp **partial success** khi nhiều học viên bị lỗi.
-7. Quy định kết quả export nằm ở đâu, tồn tại bao lâu, khi nào được tải, ai được quyền xem.
-8. Khi callback webhook thất bại, client có thể đối soát bằng endpoint nào?
-9. Mô tả tình huống client không nhận response POST dù server đã tạo operation; client nên làm gì?
-10. Thiết kế admission quota cho số job đồng thời/tenant và cách báo `429`/`503`.
-11. Đặt mục tiêu đo riêng admission latency, queue wait, execution, terminal failure và result availability.
-12. Viết ít nhất bốn tiêu chí Given–When–Then phủ fast path, job bền vững, duplicate retry, sai tenant và dependency timeout.
+1. Classify each endpoint as **synchronous**, **background job**, **job tracking**, **result download**, or **cancellation request**; justify based on deadlines and side effects.
+2. Write an evaluation table for export and certificate issuance: hypothetical median/p95/p99, client timeout, dependencies, resource cost, and irreversible steps.
+3. Specify the milestone that qualifies `POST /v1/reports/transcripts` to return `202`.
+4. Define operation ID, idempotency key, request ID, and their meanings across retries.
+5. Write a `202` response with `Location`, `processingStatus`, `submittedAt`, and polling guidance.
+6. Choose a status set for report operations and handle **partial success** when multiple students fail.
+7. Specify where export results reside, how long they persist, when they can be downloaded, and who may access them.
+8. When a webhook callback fails, which endpoint can the client use to reconcile?
+9. Describe what happens when a client misses the POST response even though the server created the operation; what should the client do?
+10. Design an admission quota for concurrent jobs per tenant and how to report `429`/`503`.
+11. Set separate measurement targets for admission latency, queue wait, execution, terminal failure, and result availability.
+12. Write at least four Given–When–Then acceptance criteria covering fast path, durable job, duplicate retry, wrong tenant, and dependency timeout.
 
-### 30.2. Ví dụ lời giải cho export
+### 30.2. Sample Solution for Export
 
 Request:
 
@@ -1277,7 +1277,7 @@ Cache-Control: no-store
 }
 ```
 
-Sau đó:
+Subsequently:
 
 ```http
 GET /v1/report-operations/rop_2026_001 HTTP/1.1
@@ -1301,67 +1301,67 @@ Cache-Control: no-store
 }
 ```
 
-Giả định kết quả được tạo theo một snapshot/report policy đã định nghĩa. **`SUCCEEDED` chỉ đúng nếu artifact thực sự sẵn sàng theo contract**, không phải vì worker vừa bắt đầu upload. Download endpoint vẫn phải kiểm quyền theo tenant, kể cả khi operation đã hoàn thành.
+Assume the result is generated under a defined snapshot/report policy. **`SUCCEEDED` is only valid if the artifact is actually ready per contract**, not just because a worker started uploading. The download endpoint must still enforce tenant permissions even after the operation completes.
 
-### 30.3. Trường hợp cấp chứng chỉ phức tạp hơn
+### 30.3. More Complex Certificate Issuance Case
 
-Nếu dịch vụ ký số bên ngoài đã nhận lệnh nhưng HTTP response bị timeout, worker không được tự tạo một lệnh ký mới không liên kết. Cần **provider request ID, idempotency key hoặc endpoint đối soát** theo hợp đồng nhà cung cấp. Nếu kết quả chưa rõ, operation có thể chuyển `WAITING_EXTERNAL` hoặc một trạng thái có nghĩa tương đương, thay vì tự báo `FAILED` rồi cho client phát lệnh mới gây trùng.
+If the external digital signature service accepted the instruction but the HTTP response timed out, the worker must not blindly issue a new unlinked signing command. It needs a **provider request ID, idempotency key, or reconciliation endpoint** per the provider's contract. If the outcome is unclear, the operation can transition to `WAITING_EXTERNAL` or an equivalent status rather than immediately reporting `FAILED` and prompting the client to submit a duplicate command.
 
-## 31. Những hiểu lầm thường gặp
+## 31. Common Misconceptions
 
-| Hiểu lầm | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Correct Understanding |
 | --- | --- | --- |
-| “Code có async/await nên API đã là async.” | Client vẫn chờ response cuối và gặp timeout. | Phân biệt concurrency của implementation với API contract. |
-| “Tác vụ nào trên 5 giây cũng phải trả 202.” | Áp ngưỡng võ đoán không theo latency budget. | Dựa vào tail latency, deadline, side effects và nhu cầu consumer. |
-| “Tăng timeout là đủ.” | Client/proxy khác vẫn ngắt, giữ tài nguyên lâu. | Đánh giá toàn đường request và mô hình tác vụ. |
-| “202 nghĩa job chắc chắn SUCCEEDED.” | UI/SDK đánh dấu sai nghiệp vụ. | 202 là accepted, terminal outcome theo status resource. |
-| “200 GET status nghĩa business thành công.” | Bỏ qua `processingStatus=FAILED`. | Đọc status/failureCode. |
-| “Queue luôn làm job nhanh hơn.” | Queue wait tăng, total completion có thể dài. | Đo admission và end-to-end riêng. |
-| “Chỉ publish message trong RAM rồi trả 202 là đủ.” | Crash mất job đã báo accepted. | Durable admission và recovery. |
-| “Mất response thì cứ POST lại với key mới.” | Tạo tác dụng phụ trùng. | Giữ idempotency key cho cùng ý định/đối soát. |
-| “Operation ID giống request ID.” | Không thể theo workflow qua retry. | Request ID cho attempt, operation ID cho job. |
-| “Đã có operation ID thì tự động idempotent.” | Hai job có thể tạo cùng side effect. | Idempotency cả ở admission và worker/provider. |
-| “At-least-once message không gây duplicate.” | Worker chạy lại sau crash. | Dedupe + business idempotency. |
-| “Không cần status endpoint nếu có webhook.” | Mất webhook gây trạng thái không rõ. | Có đường đối soát đáng tin nếu nghiệp vụ cần. |
-| “Webhook là response cuối của POST.” | Nhầm hai HTTP exchange độc lập. | Webhook là request mới với auth/retry/ID riêng. |
-| “Tải file bằng URL khó đoán là đủ an toàn.” | Rò dữ liệu tenant khác. | Authorization/capability expiry/retention. |
-| “Cancel request đồng nghĩa rollback xong.” | Provider có thể đã thực hiện. | Phân biệt cancel requested và terminal canceled. |
-| “Progress 100% nghĩa job đã commit.” | Báo success quá sớm. | Chốt terminal state theo mốc nghiệp vụ. |
-| “Chỉ đếm job đã hoàn tất để đo SLO.” | Job treo không được tính. | Theo dõi backlog/oldest pending age. |
-| “Chuyển 201 sang 202 không phá client.” | Client cũ không có code polling. | Quản trị thay đổi status/schema và migration. |
-| “Mọi endpoint có queue đều phải trả 202.” | Làm phức tạp tác vụ đã commit đồng bộ. | Phân biệt tác vụ chính với side effect phụ trợ. |
-| “Dùng SSE/WebSocket là không cần lưu job.” | Mất kết nối là mất trạng thái. | Streaming tiến độ và durability là hai vấn đề riêng. |
-| “Từ chối quá tải sau khi đã enqueue cũng được.” | Công việc đã chạy dù client nghĩ bị từ chối. | Chốt admission và side effects trước khi phản hồi. |
+| "Code uses async/await, so the API is already async." | Clients still wait for the final response and time out. | Distinguish implementation concurrency from the API contract. |
+| "Any task over 5 seconds must return 202." | Imposes an arbitrary threshold disconnected from latency budgets. | Base decisions on tail latency, deadlines, side effects, and consumer needs. |
+| "Just raising the timeout is enough." | Other clients/proxies still disconnect, holding resources long. | Evaluate the entire request path and task model. |
+| "202 means the job certainly SUCCEEDED." | UI/SDK marks business state incorrectly. | 202 is accepted; terminal outcome comes from the status resource. |
+| "200 from GET status means business success." | Ignores `processingStatus=FAILED`. | Read status and `failureCode`. |
+| "A queue always makes jobs faster." | Queue wait increases; total completion may be longer. | Measure admission and end-to-end separately. |
+| "Publishing a message in RAM and returning 202 is enough." | Crashes lose jobs already reported as accepted. | Use durable admission and recovery. |
+| "If the response is lost, just POST again with a new key." | Creates duplicate side effects. | Keep the idempotency key for the same intent and reconcile. |
+| "Operation ID is the same as request ID." | Cannot track workflow across retries. | Request ID is per attempt; operation ID is per job. |
+| "Having an operation ID automatically makes it idempotent." | Two jobs can still produce the same side effect. | Apply idempotency at both admission and worker/provider layers. |
+| "At-least-once messaging never duplicates." | Workers re-run after crashes. | Use deduplication and business idempotency. |
+| "No status endpoint needed if we have webhooks." | Lost webhooks leave states unknown. | Provide reliable reconciliation if the business requires it. |
+| "A webhook is the final response to the POST." | Conflates two independent HTTP exchanges. | A webhook is a new request with its own auth, retries, and ID. |
+| "Downloading via an unguessable URL is secure enough." | Leaks another tenant's data. | Enforce authorization, capability expiry, and retention. |
+| "A cancel request means rollback finished." | The provider may have already executed. | Distinguish cancel requested from terminal canceled. |
+| "100% progress means the job committed." | Reports success prematurely. | Finalize terminal state based on business milestones. |
+| "Only count completed jobs for SLOs." | Stuck jobs go uncounted. | Track backlog and oldest pending age. |
+| "Changing 201 to 202 won't break clients." | Old clients lack polling code. | Manage status/schema changes and migrations. |
+| "Every endpoint touching a queue must return 202." | Complicates tasks that already committed synchronously. | Separate the primary task from auxiliary side effects. |
+| "Using SSE/WebSocket removes the need to persist jobs." | Dropping a connection loses state. | Progress streaming and durability are separate concerns. |
+| "Rejecting overload after enqueuing is fine." | Work still runs while the client thinks it was rejected. | Settle admission and side effects before responding. |
 
-## 32. Checklist nhận diện và thiết kế tác vụ bất đồng bộ
+## 32. Checklist for Identifying and Designing Asynchronous Tasks
 
-- [ ] Đã mô tả **hành động nghiệp vụ chính** và mốc hoàn tất mà client cần.
-- [ ] Đã đo median, p95, p99 và độ biến động thay vì chỉ dùng thời gian trung bình.
-- [ ] Đã khảo sát timeout/deadline từ client qua gateway tới dependency.
-- [ ] Đã xem xét network loss, tab/mobile disconnect và client retry.
-- [ ] Đã xác định tác vụ có CPU/GPU lớn, I/O lớn, hàng loạt hoặc nhiều dependency hay không.
-- [ ] Đã đánh giá nhu cầu tiếp tục sau crash, restart hoặc deploy.
-- [ ] Đã xem xét partial success, progress, cancellation, artifact và notification.
-- [ ] Đã xem xét tác dụng phụ không thể rollback và nhu cầu đối soát.
-- [ ] Đã đánh giá tải đỉnh, queue capacity, tenant quota và admission control.
-- [ ] Đã giải thích vì sao chọn **sync, async, hybrid hoặc streaming**.
-- [ ] Nếu giữ sync, có kết quả cuối trong request budget với SLO phù hợp.
-- [ ] Nếu dùng async, có **durable acceptance** trước khi trả `202`.
-- [ ] Operation có ID ổn định, trạng thái, terminal outcomes và nguồn trạng thái có thẩm quyền.
-- [ ] Response `202` công bố status URL và schema dễ dùng; không giả business success.
-- [ ] Client có đường GET operation và hướng polling/backoff/deadline.
-- [ ] Nếu có webhook, có authentication/signature, event ID, retry policy và cách đối soát.
-- [ ] Idempotency key và payload fingerprint được áp tại admission, không tạo job trùng.
-- [ ] Worker có recovery, lease/retry policy, dedup và bảo vệ side effects.
-- [ ] Tác vụ tích hợp ngoài có provider correlation/idempotency để xử lý timeout không rõ kết quả.
-- [ ] Có chính sách cancellation và partial success không hứa rollback quá mức.
-- [ ] Có phân quyền theo tenant cho tạo, xem, hủy và tải result.
-- [ ] Token/callback URL/PII trong queue, log và artifact được bảo vệ.
-- [ ] Có retention, expiry và phương án tra cứu business result sau khi operation hết hạn.
-- [ ] `429`/`503` được dùng đúng khi không thể tiếp nhận bền vững, không báo `202` giả.
-- [ ] Đã phân biệt admission SLO với completion SLO và alert job kẹt.
-- [ ] Đã đánh giá compatibility nếu thay status 200/201 bằng 202 hoặc thêm hybrid response.
-- [ ] Có acceptance tests cho timeout, crash, duplicate retry, sai tenant, webhook, polling và kết quả cuối.
-- [ ] Có runbook khi job `PENDING`/`RUNNING` quá lâu, provider không phản hồi hoặc kết quả chưa rõ.
+- [ ] Described the **primary business action** and completion milestone needed by the client.
+- [ ] Measured median, p95, p99, and variance instead of relying only on averages.
+- [ ] Surveyed timeouts/deadlines from client through gateway to dependencies.
+- [ ] Considered network loss, tab/mobile disconnects, and client retries.
+- [ ] Identified whether the task is CPU/GPU-heavy, I/O-heavy, batch-oriented, or multi-dependency.
+- [ ] Evaluated the need to survive crashes, restarts, or deploys.
+- [ ] Considered partial success, progress, cancellation, artifacts, and notifications.
+- [ ] Evaluated irreversible side effects and reconciliation needs.
+- [ ] Evaluated peak load, queue capacity, tenant quotas, and admission control.
+- [ ] Justified choosing **sync, async, hybrid, or streaming**.
+- [ ] If kept sync, the final result finishes within the request budget under an appropriate SLO.
+- [ ] If using async, **durable acceptance** occurs before returning `202`.
+- [ ] Operation has a stable ID, states, terminal outcomes, and an authoritative status source.
+- [ ] The `202` response exposes a status URL and clear schema; never fakes business success.
+- [ ] Client has a GET operation path and polling/backoff/deadline guidance.
+- [ ] If webhooks exist, they have authentication/signatures, event IDs, retry policies, and reconciliation.
+- [ ] Idempotency keys and payload fingerprints are enforced at admission to prevent duplicate jobs.
+- [ ] Workers have recovery, lease/retry policies, deduplication, and side-effect protection.
+- [ ] External integrations have provider correlation/idempotency to handle ambiguous timeouts.
+- [ ] Cancellation and partial-success policies do not overpromise rollback.
+- [ ] Tenant-scoped authorization covers creation, viewing, cancellation, and result download.
+- [ ] Tokens, callback URLs, and PII in queues, logs, and artifacts are protected.
+- [ ] Retention, expiry, and business-result lookup policies exist after operations expire.
+- [ ] `429`/`503` are used properly when durable acceptance is impossible, never fake `202`.
+- [ ] Admission SLO is separated from completion SLO, with alerts for stuck jobs.
+- [ ] Compatibility impact assessed if replacing 200/201 with 202 or adding hybrid responses.
+- [ ] Acceptance tests cover timeouts, crashes, duplicate retries, wrong tenants, webhooks, polling, and final results.
+- [ ] Runbooks exist for jobs stuck in `PENDING`/`RUNNING`, unresponsive providers, or ambiguous outcomes.
 
-**Ghi nhớ:** một tác vụ **không phù hợp với response đồng bộ** khi kết quả của nó **khó hoàn tất đáng tin trong deadline request**, cần sống lâu hơn kết nối, tiêu thụ nhiều tài nguyên, có nhiều dependency hoặc cần trạng thái/khả năng đối soát riêng. Giải pháp không chỉ là “đẩy vào queue và trả 202”: phải tách **tiếp nhận bền vững** khỏi **thành công nghiệp vụ**, định nghĩa operation và terminal states, cho client theo dõi/nhận thông báo, đồng thời giữ idempotency, phân quyền và phục hồi sau lỗi. Chỉ khi các cam kết đó rõ ràng, API mới có thể đổi từ chờ đồng bộ sang xử lý bất đồng bộ mà vẫn đáng tin cậy và tương thích với hệ thống tích hợp.
+**Key takeaway:** A task is **unsuitable for a synchronous response** when its outcome **cannot reliably complete within the request deadline**, must outlive the connection, consumes heavy resources, spans multiple dependencies, or needs dedicated state and reconciliation. The solution is not simply "push to a queue and return 202": you must separate **durable acceptance** from **business success**, define operations and terminal states, allow clients to track or receive notifications, and preserve idempotency, authorization, and failure recovery. Only when these commitments are explicit can an API transition from synchronous waiting to asynchronous processing while remaining reliable and compatible with integrating systems.

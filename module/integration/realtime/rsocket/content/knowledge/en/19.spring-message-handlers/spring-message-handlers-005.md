@@ -1,54 +1,54 @@
-# Chọn mô hình tương tác từ kiểu đầu vào và đầu ra của handler
+# Choosing an Interaction Model from Handler Input and Output Types
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Spring RSocket, chữ ký method của handler thể hiện cách ứng dụng nhận dữ liệu và phát kết quả. Kiểu tham số đầu vào cho biết handler nhận một payload hay một luồng payload; kiểu trả về cho biết handler không trả dữ liệu, trả tối đa một kết quả hay phát nhiều kết quả.
+In Spring RSocket, a handler method's signature expresses how the application receives data and emits results. The input parameter type indicates whether the handler receives a single payload or a stream of payloads; the return type indicates whether the handler returns no data, at most one result, or emits multiple results.
 
-Spring dùng những đặc điểm này để ánh xạ handler vào một trong bốn mô hình tương tác RSocket: request-response, fire-and-forget, request-stream và request-channel.
+Spring uses these characteristics to map the handler to one of the four RSocket interaction models: request-response, fire-and-forget, request-stream, and request-channel.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc chữ ký handler và xác định mô hình tương tác tương ứng.
-- Phân biệt cardinality của request với cardinality của response.
-- Chọn Mono, Flux và kiểu tham số phù hợp trong Spring.
-- Viết client RSocketRequester gọi đúng kiểu tương tác.
-- Thiết kế request-channel khi cả hai phía cần trao đổi luồng dữ liệu.
-- Tránh các lỗi như trả Flux khi chỉ cần một kết quả, dùng fire-and-forget khi cần xác nhận, hoặc tự subscribe trong handler.
+- Read a handler signature and identify the corresponding interaction model.
+- Distinguish request cardinality from response cardinality.
+- Choose appropriate Mono, Flux, and parameter types in Spring.
+- Write an RSocketRequester client that invokes the right interaction type.
+- Design request-channel when both sides need to exchange streams of data.
+- Avoid pitfalls such as returning Flux when only one result is needed, using fire-and-forget when confirmation is required, or calling subscribe manually inside a handler.
 
-## Nguyên tắc: nhìn vào đầu vào và đầu ra
+## Principle: Look at Input and Output
 
-Một route RSocket không tự quyết định interaction type chỉ bằng tên route. Spring phân tích chữ ký của method được gắn @MessageMapping để xác định dữ liệu đi vào và dữ liệu đi ra.
+An RSocket route does not determine the interaction type solely by route name. Spring analyzes the signature of the method annotated with @MessageMapping to determine incoming and outgoing data shapes.
 
-Có hai câu hỏi cần trả lời:
+There are two questions to answer:
 
-1. **Handler nhận bao nhiêu payload?** Một payload đơn lẻ hay một luồng payload?
-2. **Handler phát bao nhiêu kết quả?** Không có response nghiệp vụ, tối đa một response hay nhiều response?
+1. **How many payloads does the handler receive?** A single payload or a stream of payloads?
+2. **How many results does the handler emit?** No business response, at most one response, or multiple responses?
 
-Các kiểu reactive thường gặp:
+Common reactive types:
 
-- **Mono<T>:** một publisher bất đồng bộ có thể phát tối đa một phần tử kiểu T rồi hoàn tất.
-- **Flux<T>:** một publisher bất đồng bộ có thể phát không, một hoặc nhiều phần tử kiểu T rồi hoàn tất.
-- **Mono<Void>:** publisher chỉ biểu thị việc hoàn tất hoặc lỗi của công việc, không phát giá trị nghiệp vụ.
+- **Mono<T>:** an asynchronous publisher that can emit at most one element of type T and then complete.
+- **Flux<T>:** an asynchronous publisher that can emit zero, one, or many elements of type T and then complete.
+- **Mono<Void>:** a publisher that only signals completion or error of work without emitting a business value.
 
-Trong các ví dụ dưới đây, tham số kiểu DTO như `OrderRequest` biểu diễn một payload đầu vào. Tham số `Flux<OrderCommand>` biểu diễn luồng payload đầu vào của request-channel.
+In the examples below, DTO parameters such as `OrderRequest` represent a single input payload. A `Flux<OrderCommand>` parameter represents the input payload stream of a request-channel.
 
-## Bảng chọn mô hình tương tác
+## Interaction Model Selection Table
 
-Bảng này tóm tắt những chữ ký handler phổ biến:
+This table summarizes common handler signatures:
 
-| Mô hình RSocket | Đầu vào handler | Kiểu trả về điển hình | Ý nghĩa |
+| RSocket Model | Handler input | Typical return type | Meaning |
 |---|---|---|---|
-| Request-response | Một payload `T` | `Mono<R>` | Một request, tối đa một response |
-| Fire-and-forget | Một payload `T` | `Mono<Void>` | Một request, không có response nghiệp vụ |
-| Request-stream | Một payload `T` | `Flux<R>` | Một request, nhiều response |
-| Request-channel | `Flux<T>` | `Flux<R>` | Luồng request và luồng response hai chiều |
+| Request-response | One payload `T` | `Mono<R>` | One request, at most one response |
+| Fire-and-forget | One payload `T` | `Mono<Void>` | One request, no business response |
+| Request-stream | One payload `T` | `Flux<R>` | One request, multiple responses |
+| Request-channel | `Flux<T>` | `Flux<R>` | Bidirectional request stream and response stream |
 
-`Mono` và `Flux` không chỉ là kiểu dữ liệu trả về. Chúng mô tả cardinality và vòng đời bất đồng bộ của publisher. Đặc biệt, với request-channel, tham số đầu vào là một publisher nhiều phần tử; handler tiêu thụ luồng đó và trả một publisher cho chiều response.
+`Mono` and `Flux` are not just return data types. They describe cardinality and the asynchronous lifecycle of a publisher. Specifically, with request-channel, the input parameter is a multi-element publisher; the handler consumes that stream and returns a publisher for the response direction.
 
 ```mermaid
 flowchart TD
-    A[Đọc tham số đầu vào] --> B{Một payload hay một luồng?}
-    B -->|Một payload T| C[Đọc kiểu trả về]
+    A[Read input parameter] --> B{Single payload or stream?}
+    B -->|Single payload T| C[Read return type]
     C -->|Mono<R>| D[Request-response]
     C -->|Mono<Void>| E[Fire-and-forget]
     C -->|Flux<R>| F[Request-stream]
@@ -56,13 +56,13 @@ flowchart TD
     G --> H[Request-channel]
 ```
 
-Đây là các mẫu chữ ký điển hình để thiết kế handler. Hãy giữ chữ ký rõ ràng, không dùng kiểu trả về quá rộng hoặc raw Publisher nếu không cần thiết, vì generic type giúp Spring chọn codec và chuyển đổi payload chính xác.
+These are typical signature patterns for designing handlers. Keep signatures clear and avoid overly broad return types or raw Publishers unless necessary, because generic types help Spring select codecs and convert payloads accurately.
 
-## Request-response: một request, một kết quả
+## Request-response: One Request, One Result
 
-Dùng request-response khi client gửi một payload và cần tối đa một kết quả để tiếp tục nghiệp vụ. Ví dụ: tra cứu thông tin tồn kho, lấy hồ sơ người dùng hoặc tính giá một đơn hàng.
+Use request-response when the client sends one payload and needs at most one result to continue business logic. Examples: looking up inventory levels, fetching a user profile, or calculating an order's price.
 
-Phía server:
+Server side:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -89,9 +89,9 @@ class StockController {
 }
 ```
 
-Đầu vào là một `StockRequest`; đầu ra là `Mono<StockView>`. Đây là request-response. Mono có thể phát một StockView rồi hoàn tất, hoặc hoàn tất rỗng nếu service không có kết quả theo hợp đồng ứng dụng.
+The input is a single `StockRequest`; the output is `Mono<StockView>`. This is request-response. The Mono may emit one StockView and complete, or complete empty if the service has no result according to the application contract.
 
-Client gọi route bằng `retrieveMono`:
+The client invokes the route with `retrieveMono`:
 
 ```java
 Mono<StockView> result = requester
@@ -100,13 +100,13 @@ Mono<StockView> result = requester
     .retrieveMono(StockView.class);
 ```
 
-Dùng request-response khi kết quả cần được ghép với request ban đầu. Nếu handler cần phát nhiều cập nhật theo thời gian, hãy xem request-stream. Nếu client cần gửi liên tục nhiều payload, hãy xem request-channel.
+Use request-response when the result needs to be correlated with the initial request. If the handler needs to emit multiple updates over time, consider request-stream. If the client needs to continuously send multiple payloads, consider request-channel.
 
-## Fire-and-forget: gửi một request, không chờ response nghiệp vụ
+## Fire-and-forget: Send One Request, Do Not Wait for a Business Response
 
-Dùng fire-and-forget khi client gửi một tín hiệu hoặc lệnh mà không cần response từ server trong tương tác đó. Ví dụ: ghi nhận một telemetry event, phát tín hiệu invalidation hoặc gửi một thông báo best-effort.
+Use fire-and-forget when the client sends a signal or command without needing a response from the server in that interaction. Examples: recording a telemetry event, emitting an invalidation signal, or sending a best-effort notification.
 
-Phía server:
+Server side:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -131,9 +131,9 @@ class ViewEventController {
 }
 ```
 
-Đầu vào là một payload đơn. `Mono<Void>` biểu thị công việc bất đồng bộ phía server không phát response payload. Việc handler hoàn tất hoặc phát lỗi vẫn quan trọng với vòng đời xử lý nội bộ và log, nhưng requester không nhận kết quả nghiệp vụ qua fire-and-forget.
+The input is a single payload. `Mono<Void>` represents server-side asynchronous work that emits no response payload. Whether the handler completes or errors still matters for internal processing lifecycle and logs, but the requester receives no business result via fire-and-forget.
 
-Client gọi `send()`:
+The client calls `send()`:
 
 ```java
 Mono<Void> sent = requester
@@ -142,18 +142,18 @@ Mono<Void> sent = requester
     .send();
 ```
 
-Cần phân biệt hai điều:
+Distinguish two things:
 
-- `send()` hoàn tất ở phía client cho biết thao tác gửi của client đã hoàn tất theo API và transport.
-- Nó không xác nhận server đã commit dữ liệu hoặc hoàn thành nghiệp vụ.
+- `send()` completing on the client side indicates that the client's send operation finished per the API and transport.
+- It does not confirm that the server committed data or finished business processing.
 
-Nếu client cần biết server đã tiếp nhận lệnh, hãy dùng request-response để trả xác nhận hoặc thiết kế mã lệnh kèm route truy vấn trạng thái. Không chọn fire-and-forget cho thao tác quan trọng chỉ vì muốn tránh chờ response.
+If the client needs to know the server accepted a command, use request-response to return an acknowledgement or design a command ID accompanied by a status-query route. Do not choose fire-and-forget for critical operations just to avoid waiting for a response.
 
-## Request-stream: một request, nhiều response
+## Request-stream: One Request, Multiple Responses
 
-Dùng request-stream khi một yêu cầu ban đầu mở ra một luồng dữ liệu từ server về client. Ví dụ: theo dõi giá, trạng thái thiết bị, tiến độ công việc hoặc các thay đổi của một đối tượng.
+Use request-stream when a single initial request opens a stream of data from the server to the client. Examples: watching prices, device status, job progress, or changes to an object.
 
-Phía server:
+Server side:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -180,9 +180,9 @@ class PriceController {
 }
 ```
 
-Đầu vào vẫn là một payload `PriceWatch`, nhưng đầu ra là `Flux<PriceTick>`. Vì vậy, đây là request-stream chứ không phải request-channel.
+The input is still a single `PriceWatch` payload, while the output is `Flux<PriceTick>`. Therefore, this is request-stream rather than request-channel.
 
-Client gọi `retrieveFlux`:
+The client calls `retrieveFlux`:
 
 ```java
 Flux<PriceTick> ticks = requester
@@ -191,15 +191,15 @@ Flux<PriceTick> ticks = requester
     .retrieveFlux(PriceTick.class);
 ```
 
-Client có thể nhận nhiều phần tử theo thời gian. Luồng có thể complete khi nguồn dữ liệu kết thúc, phát error khi có lỗi hoặc bị cancel khi client không còn quan tâm.
+The client can receive multiple elements over time. The stream can complete when the data source ends, emit an error when a failure occurs, or be cancelled when the client is no longer interested.
 
-Request-stream không có nghĩa server phát vô hạn. Hãy xác định điều kiện kết thúc, timeout/idle policy và cleanup subscription tới nguồn dữ liệu. Nếu dữ liệu cần được replay sau khi reconnect, nguồn sự kiện cần hỗ trợ lưu trạng thái hoặc cursor ở tầng ứng dụng.
+Request-stream does not mean the server emits infinitely. Define termination conditions, timeout/idle policies, and cleanup of subscriptions to data sources. If data needs to be replayed after a reconnect, the event source must support state storage or cursors at the application level.
 
-## Request-channel: hai luồng dữ liệu
+## Request-channel: Two Data Streams
 
-Dùng request-channel khi client gửi nhiều payload và server cũng có thể phát nhiều payload phản hồi trong cùng tương tác. Đây là lựa chọn phù hợp cho phiên cộng tác, telemetry hai chiều, điều khiển thiết bị hoặc xử lý một tập command trong khi server gửi tiến độ.
+Use request-channel when the client sends multiple payloads and the server can also emit multiple response payloads within the same interaction. This fits collaborative sessions, bidirectional telemetry, device control, or processing a series of commands while the server sends progress.
 
-Phía server:
+Server side:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -226,9 +226,9 @@ class DeviceChannelController {
 }
 ```
 
-Tham số `Flux<DeviceCommand>` cho biết handler nhận một luồng command. Kết quả `Flux<DeviceEvent>` là luồng response gửi ngược lại client. Đây là request-channel.
+The `Flux<DeviceCommand>` parameter indicates that the handler receives a stream of commands. The `Flux<DeviceEvent>` result is the response stream sent back to the client. This is request-channel.
 
-Client gọi `retrieveFlux` và truyền một publisher làm dữ liệu đầu vào:
+The client calls `retrieveFlux` and passes a publisher as input data:
 
 ```java
 Flux<DeviceCommand> commands = Flux.just(
@@ -243,58 +243,58 @@ Flux<DeviceEvent> events = requester
     .retrieveFlux(DeviceEvent.class);
 ```
 
-Trong ví dụ này, `concatMap` xử lý từng command theo thứ tự và chờ Mono kết quả của command trước hoàn tất rồi mới xử lý command tiếp theo. Nếu dùng `flatMap`, nhiều command có thể được xử lý đồng thời; thứ tự event phản hồi có thể khác thứ tự command. Khi cần concurrency, hãy đặt giới hạn rõ ràng.
+In this example, `concatMap` processes each command in order and waits for the previous command's result Mono to complete before processing the next command. If `flatMap` is used, multiple commands can be processed concurrently; response event order may differ from command order. When concurrency is needed, set explicit limits.
 
-Request-channel cho phép hai hướng hoàn tất độc lập. Client có thể gửi hết command rồi tiếp tục nhận event. Server cũng có thể hoàn tất chiều response trong khi client vẫn gửi request, tùy thiết kế. Complete một chiều không đồng nghĩa cancel toàn channel.
+Request-channel allows both directions to complete independently. The client can finish sending all commands and continue receiving events. The server can also complete the response direction while the client is still sending requests, depending on design. Completing one direction does not mean cancelling the entire channel.
 
-Không tự gọi `subscribe()` bên trong handler để xử lý `commands`. Hãy trả về publisher để Spring/Reactor quản lý subscription, demand, cancellation và lỗi theo vòng đời tương tác.
+Do not call `subscribe()` inside the handler to process `commands`. Return the publisher so Spring/Reactor can manage subscription, demand, cancellation, and errors according to the interaction lifecycle.
 
-## Cách đọc chữ ký khi có kiểu đồng bộ và kiểu reactive
+## Reading Signatures with Synchronous and Reactive Types
 
-Spring hỗ trợ nhiều kiểu payload và kiểu trả về, nhưng trong ứng dụng RSocket reactive, các chữ ký `Mono` và `Flux` thường làm rõ ý định nhất.
+Spring supports various payload and return types, but in reactive RSocket applications, `Mono` and `Flux` signatures usually make intent clearest.
 
-Một số nguyên tắc:
+Some guidelines:
 
-- Tham số payload đơn như `StockRequest request` thể hiện một request payload.
-- Tham số `Flux<Command>` thể hiện luồng request của request-channel.
-- `Mono<Response>` thể hiện tối đa một kết quả.
-- `Mono<Void>` thể hiện không phát response payload.
-- `Flux<Response>` thể hiện nhiều response.
+- A single payload parameter like `StockRequest request` represents one request payload.
+- A `Flux<Command>` parameter represents the request stream of a request-channel.
+- `Mono<Response>` represents at most one result.
+- `Mono<Void>` represents emitting no response payload.
+- `Flux<Response>` represents multiple responses.
 
-Không nên dùng `Flux<Response>` chỉ vì service đang dùng Reactor. Nếu nghiệp vụ chỉ có một kết quả, `Mono<Response>` diễn đạt đúng cardinality và giúp client dùng `retrieveMono`. Ngược lại, không ép một luồng cập nhật thành một Mono bằng cách lấy phần tử đầu tiên nếu client cần theo dõi liên tục.
+Do not use `Flux<Response>` simply because the service uses Reactor. If business logic produces only one result, `Mono<Response>` expresses the true cardinality and lets the client use `retrieveMono`. Conversely, do not force an update stream into a Mono by taking only the first element if the client needs continuous updates.
 
-Một method trả object đồng bộ có thể đơn giản với tác vụ CPU nhẹ, nhưng nếu I/O hoặc xử lý có thể kéo dài, hãy trả publisher phù hợp để không chặn luồng xử lý mạng. Không bọc một lời gọi blocking trong `Mono.just(...)` rồi cho rằng nó đã trở thành non-blocking; dùng scheduler phù hợp hoặc API I/O reactive.
+A method returning a synchronous object may be simple for lightweight CPU tasks, but if I/O or processing could take time, return an appropriate publisher so network threads are not blocked. Do not wrap a blocking call in `Mono.just(...)` and assume it has become non-blocking; use an appropriate scheduler or reactive I/O API.
 
-## Chọn theo nhu cầu nghiệp vụ
+## Choosing Based on Business Needs
 
-| Câu hỏi của client | Mô hình phù hợp | Ví dụ |
+| Client question | Suitable model | Example |
 |---|---|---|
-| Tôi gửi một yêu cầu và cần một kết quả | Request-response | Tra cứu tồn kho |
-| Tôi chỉ gửi một tín hiệu, không cần phản hồi nghiệp vụ | Fire-and-forget | Ghi nhận view event |
-| Tôi đăng ký một nguồn dữ liệu và nhận nhiều cập nhật | Request-stream | Theo dõi giá thị trường |
-| Tôi gửi nhiều lệnh và nhận nhiều event trong cùng phiên | Request-channel | Điều khiển thiết bị |
-| Tôi cần xác nhận lệnh đã được tiếp nhận | Request-response | Trả command ID hoặc trạng thái ACCEPTED |
-| Tôi cần theo dõi tiến độ của tác vụ chạy lâu | Request-stream hoặc channel | Theo dõi job theo command ID |
+| I send one request and need one result | Request-response | Inventory lookup |
+| I only send a signal, no business response needed | Fire-and-forget | Record view event |
+| I subscribe to a data source and receive many updates | Request-stream | Watch market prices |
+| I send many commands and receive many events in the same session | Request-channel | Device control |
+| I need confirmation that a command was accepted | Request-response | Return command ID or ACCEPTED status |
+| I need to track progress of a long-running task | Request-stream or channel | Track job by command ID |
 
-Hãy bắt đầu từ hợp đồng nghiệp vụ: dữ liệu nào được gửi, phản hồi nào cần có và ai kiểm soát thời gian sống của tương tác. Sau đó mới chọn chữ ký Java.
+Start from the business contract: what data is sent, what response is needed, and who controls the lifetime of the interaction. Only then choose the Java signature.
 
-## Các lỗi chọn mô hình thường gặp
+## Common Model Selection Mistakes
 
-### Trả Mono<Void> nhưng client mong nhận xác nhận
+### Returning Mono<Void> When the Client Expects Confirmation
 
-Mono<Void> không phát response payload. Nếu client gọi `retrieveMono(Ack.class)` cho route fire-and-forget, hợp đồng không khớp. Muốn nhận Ack, handler cần trả kiểu response như `Mono<Ack>` và client dùng request-response.
+Mono<Void> emits no response payload. If the client calls `retrieveMono(Ack.class)` on a fire-and-forget route, the contract mismatches. To receive an Ack, the handler must return a response type such as `Mono<Ack>` and the client uses request-response.
 
-### Trả Flux khi chỉ có một kết quả
+### Returning Flux When There Is Only One Result
 
-Flux vẫn hoạt động với một phần tử, nhưng nó thể hiện khả năng phát nhiều phần tử. Nếu nghiệp vụ chỉ có một kết quả, Mono rõ ràng hơn và tránh khiến người đọc nghĩ route là stream.
+Flux still works with one element, but it signals the capability to emit multiple elements. If the business operation only has one result, Mono is clearer and avoids misleading readers into thinking the route is a stream.
 
-### Dùng tham số đơn nhưng nghĩ rằng handler là request-channel
+### Using a Single Parameter While Assuming the Handler Is Request-Channel
 
-Một tham số `Command command` là một payload đầu vào. Dù method trả Flux, tương tác vẫn là request-stream: một request mở ra nhiều response. Để nhận luồng request, handler cần tham số dạng `Flux<Command>`.
+A `Command command` parameter is a single input payload. Even if the method returns Flux, the interaction is still request-stream: one request opens multiple responses. To receive a request stream, the handler needs a parameter of type `Flux<Command>`.
 
-### Dùng Flux đầu vào nhưng tự subscribe
+### Taking an Input Flux but Subscribing Manually
 
-Ví dụ sau là cách làm sai:
+The following example is incorrect:
 
 ```java
 @MessageMapping("commands.bad")
@@ -304,7 +304,7 @@ Mono<Void> handle(Flux<Command> commands) {
 }
 ```
 
-Handler tự subscribe làm tách vòng đời xử lý khỏi tương tác RSocket. Spring không còn quản lý đầy đủ demand, lỗi và cancellation của công việc đó. Hãy trả publisher từ pipeline thay vì tạo subscription phụ:
+Manual subscription detaches processing lifecycle from the RSocket interaction. Spring can no longer properly manage demand, errors, and cancellation for that work. Return the composed publisher from the pipeline instead of creating a side subscription:
 
 ```java
 @MessageMapping("commands.good")
@@ -315,19 +315,19 @@ Mono<Void> handle(Flux<Command> commands) {
 }
 ```
 
-Nếu client cần nhận event trong khi gửi command, đổi kiểu trả về thành `Flux<Event>` và thiết kế pipeline channel tương ứng.
+If the client needs to receive events while sending commands, change the return type to `Flux<Event>` and design the corresponding channel pipeline.
 
-### Dùng fire-and-forget cho thao tác cần độ tin cậy cao
+### Using Fire-and-Forget for High-Reliability Operations
 
-FNF không trả xác nhận nghiệp vụ. Với thao tác có tác dụng phụ quan trọng, cần xác nhận tiếp nhận, idempotency, truy vấn trạng thái hoặc cơ chế lưu trữ bền vững tùy yêu cầu.
+FNF does not return a business acknowledgement. For operations with critical side effects, you need acceptance confirmation, idempotency, status queries, or durable storage depending on requirements.
 
-### Quên vòng đời của stream
+### Forgetting Stream Lifecycle
 
-Request-stream và request-channel có thể tồn tại lâu. Cần cleanup khi complete, error hoặc cancel; giới hạn tài nguyên và xác định hành vi khi client mất kết nối.
+Request-stream and request-channel can be long-lived. Perform cleanup on complete, error, or cancel; limit resources and define behavior when the client disconnects.
 
-## Kiểm thử chữ ký và interaction type
+## Testing Signatures and Interaction Types
 
-Kiểm thử nên xác nhận đúng số lượng phần tử và kiểu kết thúc, không chỉ kiểm tra route có phản hồi.
+Tests should verify the exact number of elements and completion mode, not merely that the route responds.
 
 Request-response:
 
@@ -352,7 +352,7 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Kiểm thử FNF cần xác minh side effect qua repository giả, spy hoặc trạng thái quan sát được ở phía server. `send()` complete không chứng minh nghiệp vụ server đã commit.
+Testing FNF requires verifying side effects through a mock repository, spy, or observable server-side state. `send()` completing does not prove that server-side business state was committed.
 
 Request-stream:
 
@@ -384,19 +384,18 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Các đoạn trên minh họa cách kiểm tra client publisher; trong test tích hợp, cần khởi động RSocket server thật hoặc test server, cấu hình codec và kết nối requester. Với stream dài hạn, dùng `thenCancel()` hoặc `take(n)` để test kết thúc và cleanup có chủ đích.
+The snippets above illustrate testing client publishers; in integration tests, start a real or test RSocket server, configure codecs, and connect the requester. For long-lived streams, use `thenCancel()` or `take(n)` to test intentional termination and cleanup.
 
-## Quy trình chọn mô hình trong thực tế
+## Practical Workflow for Choosing a Model
 
-Trước khi viết method, hãy làm theo trình tự:
+Before writing a method, follow this sequence:
 
-1. Xác định client gửi một payload hay nhiều payload.
-2. Xác định server cần trả không có dữ liệu, một kết quả hay nhiều kết quả.
-3. Chọn chữ ký tham số và kiểu trả về tương ứng.
-4. Chọn API client khớp với hợp đồng: `retrieveMono`, `send` hoặc `retrieveFlux`.
-5. Xác định complete, error, cancel, timeout và backpressure.
-6. Kiểm tra xem client có cần xác nhận nghiệp vụ hay theo dõi trạng thái sau khi gửi không.
-7. Viết integration test để xác nhận đúng interaction type và vòng đời.
+1. Determine whether the client sends one payload or multiple payloads.
+2. Determine whether the server needs to return no data, one result, or multiple results.
+3. Choose the matching parameter and return type signatures.
+4. Choose the client API matching the contract: `retrieveMono`, `send`, or `retrieveFlux`.
+5. Define complete, error, cancel, timeout, and backpressure behavior.
+6. Check whether the client needs business acknowledgement or post-send status tracking.
+7. Write integration tests to confirm the interaction type and lifecycle.
 
-Một quy tắc dễ nhớ là: đầu vào đơn cộng đầu ra Mono là request-response; đầu vào đơn cộng Mono<Void> là fire-and-forget; đầu vào đơn cộng Flux là request-stream; đầu vào Flux cộng đầu ra Flux là request-channel. Khi thiết kế theo cardinality và nhu cầu nghiệp vụ, chữ ký Spring RSocket sẽ thể hiện rõ hợp đồng giao tiếp giữa client và server.
-
+An easy rule of thumb: single input plus Mono output is request-response; single input plus Mono<Void> is fire-and-forget; single input plus Flux output is request-stream; Flux input plus Flux output is request-channel. When designed around cardinality and business needs, Spring RSocket signatures clearly express the communication contract between client and server.

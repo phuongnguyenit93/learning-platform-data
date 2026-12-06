@@ -1,231 +1,231 @@
-# Kiểm chứng tính tương thích và chi phí của thành phần mở rộng
+# Verifying Compatibility and Overhead of Extensions
 
-Một thành phần mở rộng MyBatis có thể chạy đúng với một mapper đơn giản nhưng lỗi khi gặp SQL động, cache, batch, nhiều plugin hoặc một phiên bản JDBC driver khác. Nó cũng có thể giữ đúng kết quả nhưng làm tăng đáng kể độ trễ, cấp phát bộ nhớ hoặc số truy vấn xuống database.
+A MyBatis extension may work with a simple mapper yet fail when encountering dynamic SQL, caching, batching, multiple plugins, or a different JDBC driver version. It may also preserve exact results while significantly increasing latency, memory allocation, or database query counts.
 
-Vì vậy, quyết định đưa extension vào ứng dụng cần hai nhóm bằng chứng: **hành vi còn đúng trong phạm vi hỗ trợ** và **chi phí nằm trong ngân sách chấp nhận được**. Việc ứng dụng khởi động thành công hay một truy vấn thử nghiệm trả đúng chưa đủ để kết luận cả hai.
+Therefore, deciding to ship an extension into an application requires two bodies of evidence: **behavior remains accurate across the supported scope** and **overhead stays within an acceptable budget**. Seeing the application start cleanly or one test query return properly is not enough to prove either.
 
-Bài này xây dựng cách kiểm chứng cho plugin `Interceptor`, `TypeHandler`, `ObjectFactory` và những điểm mở rộng liên quan trong ứng dụng dùng MyBatis để viết SQL, ánh xạ kết quả và quản lý các luồng truy cập dữ liệu Java.
+This lesson builds a verification approach for `Interceptor` plugins, `TypeHandler`s, `ObjectFactory`, and related extension points in Java applications using MyBatis to write SQL, map results, and manage data-access flows.
 
-## 1. Xác định thành phần đang mở rộng điều gì
+## 1. Identify What the Component Extends
 
-Trước khi viết kiểm thử hoặc benchmark, ghi rõ hợp đồng của extension:
+Before writing tests or benchmarks, write down the extension's contract:
 
-| Thành phần | Hợp đồng cần giữ hoặc thay đổi có chủ đích |
+| Component | Contract to preserve or intentionally alter |
 |---|---|
-| `Interceptor` quan sát | Kết quả, ngoại lệ, số lần thực thi và giao dịch giữ nguyên; bổ sung log/metric |
-| `Interceptor` biến đổi SQL | SQL và tham số thay đổi theo chính sách; cache, phân trang và mapping vẫn nhất quán |
-| `TypeHandler` | Chuyển đổi giá trị Java/JDBC đúng với null, miền giá trị và phương ngữ hỗ trợ |
-| `ObjectFactory` | Tạo đúng kiểu, constructor và collection; không chia sẻ nhầm đối tượng mutable |
-| `ObjectWrapperFactory` | Truy cập thuộc tính, collection và kiểu dữ liệu đặc biệt đúng theo hợp đồng |
-| `LanguageDriver` | Tạo SQL và binding đúng cho các hình thức khai báo được hỗ trợ |
-| Cache tùy biến | Lưu, lấy và invalidation đúng phạm vi; không rò dữ liệu giữa những ngữ cảnh cần tách |
+| Observing `Interceptor` | Results, exceptions, execution count, and transactions stay intact; adds logs/metrics |
+| SQL-modifying `Interceptor` | SQL and parameters change per policy; caching, pagination, and mapping stay consistent |
+| `TypeHandler` | Converts Java/JDBC values accurately across nulls, value domains, and supported dialects |
+| `ObjectFactory` | Instantiates right types, constructors, and collections; never shares mutable objects |
+| `ObjectWrapperFactory` | Accesses properties, collections, and special types per contract |
+| `LanguageDriver` | Generates valid SQL and bindings for supported declaration forms |
+| Custom Cache | Stores, retrieves, and invalidates within proper scope; never leaks data across isolated contexts |
 
-Không dùng cùng một tiêu chí “kết quả phải y hệt khi tắt extension” cho mọi loại. Một plugin tenant được thiết kế để thu hẹp dữ liệu, còn một plugin đo thời gian được thiết kế để giữ nguyên dữ liệu.
+Do not apply the exact same “results must be identical to when extension is off” criterion to every type. A tenant plugin is designed to narrow data, whereas a timing plugin is designed to leave data untouched.
 
-Điểm so sánh phải diễn đạt được bằng hành vi cụ thể. Ví dụ:
+Comparison baselines must be expressed in concrete behavior. For example:
 
 ```text
-Plugin quan sát:
-  Cùng tham số -> cùng kết quả và cùng tác động ghi.
+Observing plugin:
+  Same inputs -> same results and same write effects.
 
-Plugin tenant:
-  Trả đúng các hàng của tenant hiện tại;
-  tenant khác không xuất hiện, kể cả khi cache được tái sử dụng.
+Tenant plugin:
+  Returns exact rows of current tenant;
+  other tenants never appear, even when cache is reused.
 
-TypeHandler tiền tệ:
-  Ghi rồi đọc giữ đúng đơn vị, độ chính xác và quy tắc null đã quy định.
+Currency TypeHandler:
+  Writing then reading preserves exact unit, precision, and defined null rules.
 ```
 
-## 2. Tính tương thích có nhiều lớp
+## 2. Compatibility Has Multiple Layers
 
-### 2.1. Tương thích API và khởi tạo
+### 2.1. API and Initialization Compatibility
 
-Extension có biên dịch và được nạp đúng không? Những phương thức mà nó dùng còn tồn tại với chữ ký phù hợp không? Các class và cấu hình cần thiết có mặt trong runtime không?
+Does the extension compile and load cleanly? Do the methods it calls still exist with matching signatures? Are required classes and configurations present at runtime?
 
-Ví dụ, plugin khai báo sai kiểu tham số trong `@Signature` có thể lỗi khi tạo proxy. Extension dùng một trường nội bộ qua reflection có thể gặp lỗi khi cấu trúc lớp hoặc quyền truy cập thay đổi.
+For instance, a plugin declaring wrong parameter types in `@Signature` can fail during proxy creation. An extension accessing an internal field via reflection can break when class structure or visibility changes.
 
-### 2.2. Tương thích hành vi
+### 2.2. Behavioral Compatibility
 
-Biên dịch thành công không chứng minh ánh xạ, transaction và cache giữ đúng nghĩa. Một thay đổi nhỏ trong thời điểm tạo `BoundSql` hoặc đường gọi nội bộ có thể làm plugin chạy thiếu, chạy lặp hoặc thấy dữ liệu ở giai đoạn khác.
+Compiling cleanly does not prove mappings, transactions, and caches retain their semantics. A minor shift in when `BoundSql` is built or in internal call paths can make a plugin miss calls, run twice, or observe data at a different stage.
 
-### 2.3. Tương thích giữa các thành phần
+### 2.3. Inter-Component Compatibility
 
-Extension còn phối hợp với plugin khác, mapper đã có, logging, datasource, transaction manager và thư viện tích hợp. Hai extension chạy riêng đúng có thể sai khi dùng chung vì thứ tự hoặc giả định về dữ liệu trung gian.
+Extensions also interact with other plugins, existing mappers, logging, datasources, transaction managers, and integration libraries. Two extensions that work individually can fail together due to ordering or assumptions about intermediate data.
 
-### 2.4. Tương thích vận hành
+### 2.4. Operational Compatibility
 
-Một extension còn cần hoạt động ổn định dưới tải, khi có lỗi, khi connection pool gần đầy và khi ứng dụng chạy lâu. Không rò `ThreadLocal`, giữ connection hoặc tích lũy bộ nhớ không giới hạn là những phần của hợp đồng vận hành.
+An extension must also stay stable under load, during failures, when connection pools near saturation, and over long runtimes. Not leaking `ThreadLocal`, holding connections, or accumulating unbounded memory are part of the operational contract.
 
-## 3. Lập ma trận hỗ trợ trước khi kiểm chứng
+## 3. Build a Support Matrix Before Verifying
 
-Ghi rõ các trục mà ứng dụng thật sự sử dụng:
+List the axes your application actually uses:
 
-| Trục | Những giá trị cần cân nhắc |
+| Axis | Values to consider |
 |---|---|
-| Java | Phiên bản chạy, quy tắc module/reflection và cơ chế proxy liên quan |
-| MyBatis | Phiên bản đang chạy và phiên bản dự kiến nâng cấp |
-| Integration | MyBatis-Spring, Spring Boot và cách tạo `SqlSessionFactory` |
-| JDBC driver | Driver và phiên bản được triển khai |
-| Database | Vendor, phiên bản và các tính năng SQL thực sự dùng |
-| Executor | `SIMPLE`, `REUSE`, `BATCH` nếu ứng dụng sử dụng |
-| Dạng truy vấn | SQL tĩnh, SQL động, mapper XML, annotation hoặc language driver tùy biến |
-| Dạng kết quả | Scalar, DTO, constructor mapping, nested mapping, cursor |
-| Cache | Không cache theo đường thử nghiệm, local cache, cache cấp namespace nếu có |
-| Chuỗi extension | Từng extension riêng và các tổ hợp thực tế |
-| Cấu trúc ứng dụng | Một hay nhiều datasource/factory, có quản lý giao dịch Spring hay không |
+| Java | Runtime version, module/reflection rules, and proxy mechanics |
+| MyBatis | Running version and planned upgrade versions |
+| Integration | MyBatis-Spring, Spring Boot, and how `SqlSessionFactory` is created |
+| JDBC driver | Deployed driver and version |
+| Database | Vendor, version, and SQL features actually used |
+| Executor | `SIMPLE`, `REUSE`, `BATCH` if used by the application |
+| Query shapes | Static SQL, dynamic SQL, XML mappers, annotations, or custom language drivers |
+| Result shapes | Scalars, DTOs, constructor mapping, nested mappings, cursors |
+| Cache | Uncached test paths, local cache, namespace cache if enabled |
+| Extension chain | Individual extensions and realistic combinations |
+| Application topology | Single or multiple datasources/factories, Spring-managed transactions or not |
 
-Không nhất thiết chạy tích Descartes của mọi giá trị. Chọn các tổ hợp triển khai thật và những tổ hợp có rủi ro tương tác cao.
+You do not necessarily run the Cartesian product of every value. Pick real deployment combinations and combinations with high interaction risk.
 
-Ví dụ, nếu plugin thay SQL phân trang và ứng dụng dùng hai vendor, hãy chạy trên cả hai vendor với SQL động và cache mà ứng dụng hỗ trợ. Một database giả lập chỉ đủ cho những kiểm tra không phụ thuộc cú pháp hoặc hành vi riêng của vendor; nó không chứng minh phân trang đúng trên database đích.
+For example, if a pagination plugin rewrites SQL and the application targets two vendors, test on both vendors with dynamic SQL and caching supported by the application. An in-memory mock database only covers checks independent of vendor syntax or driver quirks; it does not prove pagination works on the target database.
 
-Kết luận phải gắn với phạm vi đã kiểm chứng, chẳng hạn “đã kiểm chứng với hai cấu hình triển khai A và B”, thay vì “tương thích mọi MyBatis và mọi database”.
+Conclusions must remain bound to the tested scope, such as “verified across deployment setups A and B”, rather than “compatible with every MyBatis and database”.
 
-## 4. Tạo đường chuẩn có thể so sánh
+## 4. Establish a Comparable Baseline
 
-Đường chuẩn là cấu hình không có extension, hoặc một cách triển khai trực tiếp có hành vi tương đương và đã được xác định là đúng.
+The baseline is the configuration without the extension, or a direct implementation with equivalent behavior already verified as correct.
 
-Với plugin quan sát, có thể chạy cùng mapper khi tắt và bật plugin. Với plugin biến đổi SQL, mapper không có điều kiện tenant không phải đường chuẩn đúng về nghiệp vụ. Có thể dùng một mapper tham chiếu viết tường minh điều kiện tenant để đối chiếu.
+For an observation plugin, run the same mappers with the plugin off and on. For an SQL-modifying plugin, a mapper lacking tenant conditions is not a valid business baseline. You can use a reference mapper with explicit tenant conditions for comparison.
 
-Chuẩn bị dữ liệu đủ phân biệt lỗi:
+Prepare data capable of exposing bugs:
 
-- Có hàng khớp và không khớp điều kiện.
-- Có `null`, chuỗi rỗng nếu database phân biệt, Unicode và giá trị biên.
-- Có nhiều tenant hoặc nhóm quyền nếu extension xử lý phạm vi dữ liệu.
-- Có quan hệ một-nhiều với parent lặp qua nhiều hàng join.
-- Có đủ dữ liệu để kiểm tra nhiều trang và trường hợp trang rỗng.
+- Matching and non-matching rows.
+- `null`, empty strings where the database distinguishes them, Unicode, and boundary values.
+- Multiple tenants or permission groups if the extension enforces data scope.
+- One-to-many relationships where parents repeat across joined rows.
+- Enough rows to test multiple pages and empty pages.
 
-Nếu so sánh danh sách theo vị trí, SQL cần có `ORDER BY` phù hợp. Nếu thứ tự không thuộc hợp đồng, đối chiếu theo khóa và nội dung thay vì coi thứ tự trả tự nhiên là ổn định.
+When comparing lists positionally, SQL needs a deterministic `ORDER BY`. When ordering is not part of the contract, compare by key and content instead of treating natural return order as stable.
 
-Dữ liệu thử nghiệm quá đồng nhất có thể che lỗi. Hai tenant đều có cùng tên đơn hàng sẽ khó giúp phát hiện rò cache hơn hai tenant có nội dung khác nhau và khóa nghiệp vụ được thiết kế để kiểm tra tình huống dễ nhầm.
+Uniform test data can hide bugs. Two tenants sharing identical order names will make cache leaks harder to spot than two tenants with distinct contents and business keys designed to catch mix-ups.
 
-## 5. Kiểm thử contract ở mức đơn vị
+## 5. Unit-Level Contract Verification
 
-Mức này kiểm tra phần logic có thể tách riêng mà không cần database:
+This level tests logic separable from a database:
 
-| Extension | Những kiểm tra có giá trị |
+| Extension | High-value checks |
 |---|---|
-| Interceptor quan sát | `proceed` đúng một lần, trả nguyên kết quả, không nuốt ngoại lệ |
-| Bộ lọc statement | Khớp đúng namespace/ID, không khớp nhầm prefix gần giống |
-| TypeHandler | Quy tắc chuyển đổi, miền giá trị, xử lý null và dữ liệu không hợp lệ |
-| ObjectFactory | Constructor rỗng/có tham số, đúng kiểu, instance độc lập, giữ collection mặc định |
-| Bộ biến đổi SQL | Những cấu trúc SQL được hỗ trợ và những trường hợp bị từ chối rõ ràng |
-| Cấu hình extension | Giá trị hợp lệ, giá trị thiếu, giá trị vượt miền và thông báo lỗi |
+| Observing interceptor | Calls `proceed` once, returns original result, never swallows exceptions |
+| Statement filter | Matches exact namespace/ID, does not accidentally match similar prefixes |
+| TypeHandler | Conversion rules, value domains, null handling, invalid inputs |
+| ObjectFactory | No-arg/parameterized constructors, exact types, independent instances, keeps default collections |
+| SQL transformer | Supported SQL structures and explicitly rejected cases |
+| Extension config | Valid settings, missing settings, out-of-range values, error messages |
 
-Đối với `ObjectFactory`, đừng chỉ kiểm tra `create(type)` rồi bỏ qua overload có `constructorArgTypes` và `constructorArgs`. Một factory mất constructor arguments có thể chỉ hỏng khi mapper chuyển sang DTO bất biến.
+For `ObjectFactory`, do not test only `create(type)` while ignoring the overload taking `constructorArgTypes` and `constructorArgs`. A factory dropping constructor arguments may break only when a mapper switches to immutable DTOs.
 
-Đối với `TypeHandler` dùng các phương thức JDBC trả kiểu nguyên thủy, kiểm tra cách nhận biết SQL `NULL` theo contract JDBC. Giá trị `0` không tự phân biệt được với `NULL` sau một lần đọc kiểu số nếu không có logic phù hợp.
+For `TypeHandler`s calling JDBC methods returning primitives, test SQL `NULL` detection per the JDBC contract. Reading `0` cannot automatically be distinguished from `NULL` after a primitive numeric read without checking properly.
 
-Mock hữu ích để xác nhận tương tác, nhưng một mock `PreparedStatement` dễ chấp nhận những hành vi mà driver thật xử lý khác. Kiểm thử đơn vị không thay thế kiểm thử với database.
+Mocks help verify interactions, yet a mocked `PreparedStatement` easily accepts behavior a real driver handles differently. Unit tests do not replace database tests.
 
-## 6. Kiểm thử tích hợp phải dùng luồng MyBatis thật
+## 6. Integration Tests Must Exercise Real MyBatis Flows
 
-Tạo `SqlSessionFactory`, mapper và schema kiểm thử theo cấu hình gần với triển khai thật. Kiểm tra kết quả cuối và tác động lên database.
+Construct `SqlSessionFactory`, mappers, and test schemas matching realistic deployment settings. Verify final outputs and database effects.
 
-Một danh sách kiểm chứng cơ bản gồm:
+A foundational checklist includes:
 
-1. Truy vấn một hàng, nhiều hàng và không có hàng.
-2. Insert/update/delete cùng số hàng tác động theo contract ứng dụng.
-3. SQL động với nhiều nhánh điều kiện, `foreach`, `bind` và giá trị null.
-4. Ánh xạ TypeHandler và constructor cùng những DTO thực tế.
-5. Lỗi SQL hoặc lỗi chuyển đổi dữ liệu truyền đúng ra ngoài.
-6. Commit và rollback giữ đúng trạng thái dữ liệu.
-7. Extension chỉ được đăng ký trong đúng factory và phạm vi statement.
+1. Single-row, multi-row, and zero-row queries.
+2. Insert/update/delete with affected row counts matching the application contract.
+3. Dynamic SQL with multiple conditional branches, `foreach`, `bind`, and null values.
+4. `TypeHandler` and constructor mappings on real DTOs.
+5. SQL errors or type-conversion errors propagating cleanly outward.
+6. Commit and rollback preserving expected data states.
+7. Extensions registered only on intended factories and statement scopes.
 
-Nếu extension được bật bằng Spring Boot, cần có ít nhất một đường kiểm tra dùng chính cách đăng ký đó. Việc thêm extension thủ công vào `Configuration` trong test không chứng minh bean hoặc cấu hình XML của ứng dụng đã được nạp đúng.
+If enabled via Spring Boot, include at least one test using that exact registration mechanism. Manually adding an extension to `Configuration` in a unit test does not prove application beans or XML settings load properly.
 
-Cũng cần kiểm tra số instance và danh sách interceptor thực tế. Đăng ký cùng plugin qua cả bean và XML có thể làm xử lý chạy hai lần dù từng cơ chế riêng đều hợp lệ.
+Also verify instance counts and the live interceptor list. Registering the same plugin via both a bean and XML can execute logic twice even when each mechanism works individually.
 
-## 7. Kiểm chứng tính nhất quán của SQL, tham số và cache
+## 7. Verifying Consistency of SQL, Parameters, and Cache
 
-Một plugin biến đổi SQL cần giữ các thành phần liên quan cùng nghĩa:
+An SQL-transforming plugin must keep related parts semantically aligned:
 
 ```text
-SQL cuối
-  + thứ tự placeholder
+Final SQL
+  + placeholder order
   + ParameterMapping
-  + giá trị tham số
+  + parameter values
   + additional parameters
-  + RowBounds/phân trang
-  + khóa cache liên quan
-  -> cùng biểu diễn một truy vấn nghiệp vụ
+  + RowBounds/pagination
+  + relevant cache keys
+  -> collectively represent one business query
 ```
 
-Các kiểm tra cụ thể:
+Concrete checks:
 
-| Tình huống | Lỗi muốn phát hiện |
+| Scenario | Bug to catch |
 |---|---|
-| `foreach` tạo nhiều tham số | Bỏ mất additional parameters khi tạo `BoundSql` mới |
-| Nhánh điều kiện thay đổi số placeholder | Mapping tham số lệch vị trí |
-| Cùng query nhưng tenant khác | Cache key không phân biệt đúng phạm vi dữ liệu |
-| Cùng query nhưng trang khác | Kết quả cache hoặc phân trang không nhất quán |
-| Query đếm đi kèm phân trang | Tổng số hàng không dùng cùng điều kiện với query dữ liệu |
-| SQL có subquery, CTE hoặc UNION nếu hỗ trợ | Biến đổi dựa vào thay chuỗi sai cấu trúc |
+| `foreach` generating multiple parameters | Dropping additional parameters when creating a new `BoundSql` |
+| Conditional branches changing placeholder count | Parameter mappings shifting out of alignment |
+| Same query, different tenant | Cache key failing to distinguish data scope |
+| Same query, different page | Cache or pagination returning inconsistent results |
+| Count query paired with pagination | Total count not using the same filters as data query |
+| SQL with subqueries, CTEs, or UNION if supported | String-replacement rewrite breaking structure |
 
-Một chuỗi kiểm thử tenant có thể có ý nghĩa như sau:
+A meaningful tenant test sequence looks like:
 
 ```text
-Session phù hợp với kịch bản:
-  Đọc đơn hàng của tenant A.
-  Kết thúc session/giao dịch theo cơ chế cache đang kiểm tra.
-  Đọc cùng khóa truy vấn nghiệp vụ của tenant B.
-  Đối chiếu dữ liệu với mapper tham chiếu có điều kiện tenant tường minh.
-  Đọc lại tenant A để kiểm tra kết quả vẫn đúng.
+Session configured for the scenario:
+  Read orders of tenant A.
+  End session/transaction per the cache mechanism under test.
+  Read the same business query key for tenant B.
+  Compare against reference mapper with explicit tenant condition.
+  Re-read tenant A to confirm results stay accurate.
 ```
 
-Cần chủ động tạo điều kiện cho loại cache đang thử được sử dụng. Kiểm tra local cache thường cần những lời gọi trong phạm vi session phù hợp; kiểm tra cache cấp namespace cần các điều kiện đăng ký, commit và phạm vi sử dụng đúng với cơ chế đó.
+Actively configure conditions so the cache layer under test is exercised. Testing local cache usually requires calls within the relevant session scope; testing namespace cache requires registration, commits, and usage boundaries matching that mechanism.
 
-Nhìn log thấy SQL đã có điều kiện tenant chưa chứng minh cache đúng. Một cache hit có thể trả kết quả mà không đi xuống JDBC.
+Seeing a tenant condition in SQL logs does not prove cache correctness. A cache hit can return data without reaching JDBC.
 
-## 8. Cache, batch, reuse và cursor cần kịch bản riêng
+## 8. Cache, Batching, Reuse, and Cursors Need Dedicated Scenarios
 
 ### 8.1. Cache
 
-Plugin tại `Executor.query` có thể chạy khi kết quả đến từ cache. Plugin tại `StatementHandler.prepare` có thể không chạy trong cùng lần gọi đó.
+A plugin at `Executor.query` can run when results come from cache. A plugin at `StatementHandler.prepare` may not run during that same call.
 
-Do đó, xác nhận plugin có chạy và xác nhận database có nhận SQL là hai phép quan sát khác nhau. Metric phải dùng tên phản ánh đúng tầng được đo.
+Thus, verifying a plugin ran and verifying the database received SQL are two distinct checks. Metrics must use names reflecting the observed layer.
 
-### 8.2. Batch
+### 8.2. Batching
 
-Một lời gọi mapper ghi với executor batch có thể mới xếp thao tác vào batch. Lỗi database và số hàng tác động thực tế có thể chỉ được biết khi flush.
+A write mapper call with a batch executor may only queue the command into the batch. Database errors and actual affected row counts may only appear at flush time.
 
-Kiểm thử cần có bước flush và ranh giới giao dịch thích hợp, không dừng ở việc mapper trả bình thường. Cũng cần kiểm tra batch nhiều statement, dữ liệu gây lỗi ở giữa và hành vi rollback theo cấu hình thực tế.
+Tests must cover flushing and proper transaction boundaries, not stop when the mapper returns normally. Also test multi-statement batches, mid-batch errors, and rollback behavior under actual settings.
 
-### 8.3. Statement reuse
+### 8.3. Statement Reuse
 
-Với statement tái sử dụng, số lần prepare không bằng số lần execute. Extension gắn trạng thái ở bước prepare phải chứng minh trạng thái đó không bị dùng sai cho các lần bind hoặc thực thi sau.
+With reused statements, prepare count does not equal execute count. Extensions attaching state at prepare must prove that state is never misapplied to later binds or executions.
 
-### 8.4. Cursor và dữ liệu lớn
+### 8.4. Cursors and Large Datasets
 
-Thời gian tạo cursor không bao gồm toàn bộ thời gian đọc hết dữ liệu. Kiểm tra cả việc tiêu thụ, đóng cursor và xử lý lỗi trong quá trình duyệt.
+Cursor creation time excludes full consumption time. Test iteration, closing cursors, and errors mid-iteration.
 
-Một extension chuyển toàn bộ kết quả thành list để ghi log có thể làm mất lợi ích streaming và làm tăng mạnh bộ nhớ. Kiểm thử với lượng dữ liệu đủ lớn để phát hiện thay đổi này.
+An extension materializing an entire result into a list for logging destroys streaming benefits and spikes memory. Test with data large enough to surface this change.
 
-## 9. Kiểm chứng giao dịch bằng trạng thái đã hoàn tất
+## 9. Verifying Transactions Against Completed State
 
-Một test được bọc trong giao dịch tự rollback tiện cho cô lập dữ liệu, nhưng không luôn kiểm tra được hành vi commit thật.
+A test wrapped in an auto-rollback transaction isolates data conveniently, yet does not always test real commit behavior.
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Điểm quan sát | Chứng minh được điều gì? |
+| Observation point | What does it prove? |
 |---|---|
-| Mapper trả bình thường | Đường lời gọi đó chưa ném lỗi tại thời điểm trả |
-| Batch flush thành công | Các thao tác được flush đã qua bước đó thành công |
-| Commit thành công | Giao dịch đã vượt qua bước commit theo môi trường chạy |
-| Đọc lại bằng phạm vi phù hợp sau commit | Dữ liệu bền vững đúng như kỳ vọng |
-| Rollback rồi đọc lại | Các thay đổi không được giữ ngoài ý định |
+| Mapper returns normally | That call path threw no error by return time |
+| Batch flush succeeds | Flushed operations passed that stage cleanly |
+| Commit succeeds | Transaction passed commit in the runtime environment |
+| Re-reading in an appropriate post-commit scope | Data persisted as expected |
+| Rolling back and re-reading | Unintended changes did not survive |
 
-Một plugin audit không được tự commit connection chỉ vì đã ghi log thành công. Một TypeHandler cũng không nên mở giao dịch phụ để bổ sung giá trị.
+An audit plugin must never commit connections on its own merely because audit logging succeeded. Nor should a `TypeHandler` open side transactions to enrich values.
 
-Nếu extension gọi mapper khác trong quá trình xử lý, kiểm tra thêm đệ quy, giao dịch lồng, khóa và lỗi phát sinh từ đường phụ. Những tác động đó thuộc hợp đồng của extension, không phải chi tiết có thể bỏ qua vì chúng được gọi là “audit”.
+If an extension calls another mapper during processing, also test recursion, nested transactions, locking, and errors from the side call. Those effects are part of the extension's contract, not details to ignore because they are labeled “audit”.
 
-## 10. Kiểm chứng chuỗi nhiều plugin
+## 10. Verifying Multi-Plugin Chains
 
-MyBatis bọc các plugin theo danh sách đăng ký. Khi các plugin dùng cơ chế bọc chuẩn và cùng chặn một phương thức, plugin đăng ký sau đứng ngoài cùng và chạy phần trước đầu tiên.
+MyBatis wraps plugins according to registration order. When plugins use standard wrapping and intercept the same method, the plugin registered last sits outermost and runs its before-hook first.
 
-Ví dụ:
+Example:
 
 ```text
-Đăng ký: A, B
+Registration: A, B
 
 B.before
   A.before
@@ -234,229 +234,229 @@ B.before
 B.after
 ```
 
-Nhưng quy tắc này không đủ để suy thứ tự toàn bộ luồng khi A chặn `Executor.query`, còn B chặn `StatementHandler.prepare`. Đó là hai đối tượng và hai giai đoạn khác nhau.
+Yet this rule alone cannot predict the full flow order when A intercepts `Executor.query` and B intercepts `StatementHandler.prepare`. Those are two different objects and two different phases.
 
-Khi kiểm tra tổ hợp, ghi sự kiện có statement ID và correlation ID, rồi đối chiếu:
+When testing combinations, record events with statement IDs and correlation IDs, then verify:
 
-- Plugin nào thấy SQL trước và sau biến đổi?
-- Plugin đo thời gian bao phần xử lý nào?
-- Nếu một plugin từ chối lời gọi, các plugin bên trong có bị bỏ qua đúng không?
-- Nếu một plugin ném lỗi, `finally` và ngữ cảnh của các lớp ngoài được xử lý ra sao?
-- Query phụ do extension tạo có đi lại qua chuỗi và gây lặp không?
+- Which plugin sees SQL before and after transformation?
+- Which processing work does a timing plugin include?
+- If one plugin rejects the call, are inner plugins skipped properly?
+- If one plugin throws an exception, how are outer `finally` blocks and contexts handled?
+- Do secondary queries issued by an extension re-enter the chain and loop?
 
-Đừng chỉ thử mọi hoán vị rồi chọn tổ hợp “không lỗi”. Thứ tự cần xuất phát từ quan hệ dữ liệu và hợp đồng đã xác định, sau đó được kiểm chứng bằng kết quả cuối.
+Do not try random permutations and pick one that “doesn't error”. Order must derive from data dependencies and defined contracts, then be verified via final outcomes.
 
-## 11. Kiểm tra đồng thời và vòng đời tài nguyên
+## 11. Testing Concurrency and Resource Lifecycles
 
-Extension thường là đối tượng dùng chung trong cấu hình. Những field như `currentStatement`, `currentTenant`, `startTime` hoặc `currentConnection` dễ tạo dữ liệu lẫn giữa các thread.
+Extensions are typically shared objects in configuration. Fields like `currentStatement`, `currentTenant`, `startTime`, or `currentConnection` easily mix data across threads.
 
-Kịch bản đồng thời có giá trị cần dùng các đầu vào đủ khác nhau:
+Effective concurrency tests use distinct inputs:
 
 ```text
-Thread 1: tenant A, statement X, kết quả A-X
-Thread 2: tenant B, statement X, kết quả B-X
-Thread 3: tenant A, statement Y, kết quả A-Y
+Thread 1: tenant A, statement X, result A-X
+Thread 2: tenant B, statement X, result B-X
+Thread 3: tenant A, statement Y, result A-Y
 ```
 
-Đối chiếu kết quả, ngữ cảnh log và các tài nguyên sau khi hoàn tất. Nếu dùng `ThreadLocal`, kiểm tra cả lời gọi lồng và việc thread được tái sử dụng sau một lời gọi lỗi.
+Cross-check results, log contexts, and resources after completion. If using `ThreadLocal`, test nested calls and thread reuse after failed calls.
 
-Các dấu hiệu cần theo dõi trong chạy kéo dài:
+Warning signs to monitor in soak runs:
 
-- Connection không được trả về pool.
-- Cursor hoặc statement còn mở ngoài vòng đời dự kiến.
-- Map/cache nội bộ tăng không giới hạn theo statement hay tham số.
-- Hàng đợi log/metric tăng nhanh hơn khả năng tiêu thụ.
-- Thread chờ một khóa chung trong extension.
-- Đối tượng request bị giữ lại qua field, callback hoặc thread-local.
+- Connections not returned to the pool.
+- Cursors or statements staying open past expected lifecycles.
+- Internal maps/caches growing unboundedly per statement or parameter.
+- Log/metric queues growing faster than consumption.
+- Threads contending on a shared lock inside the extension.
+- Request objects retained via fields, callbacks, or thread-locals.
 
-Tăng heap hoặc pool chỉ có thể che triệu chứng trong một thời gian. Cần xác định thành phần nào giữ tài nguyên và hợp đồng đóng/xóa của nó.
+Increasing heap or pool size only masks symptoms temporarily. Identify which component retains resources and fix its close/clear contract.
 
-## 12. Xác định “chi phí” cần đo
+## 12. Defining Which “Overhead” to Measure
 
-Chi phí extension có thể xuất hiện ở nhiều nơi:
+Extension overhead can surface in many places:
 
-| Nhóm chỉ số | Ví dụ |
+| Metric group | Examples |
 |---|---|
-| Độ trễ | Thời gian mapper/service, p50, p95, p99 |
-| Năng lực xử lý | Số thao tác hoàn tất mỗi giây ở tải xác định |
-| CPU | Parse SQL, reflection, chuyển đổi dữ liệu, tạo log |
-| Bộ nhớ | Cấp phát mỗi thao tác, heap giữ lại, áp lực GC |
-| Database | Số query, số hàng đọc, query plan, thời gian server |
-| Pool/kết nối | Thời gian đợi connection, số kết nối bận |
-| I/O phụ | Dung lượng log, network cho metric hoặc audit |
-| Độ phức tạp vận hành | Khả năng chẩn đoán, cấu hình và xử lý lỗi |
+| Latency | Mapper/service duration, p50, p95, p99 |
+| Throughput | Completed operations per second at target load |
+| CPU | SQL parsing, reflection, conversion, log formatting |
+| Memory | Per-operation allocation, retained heap, GC pressure |
+| Database | Query count, rows read, query plan, server time |
+| Pool/connections | Connection wait time, active connections |
+| Secondary I/O | Log volume, network traffic for metrics or audit |
+| Operational complexity | Debuggability, configuration, error handling |
 
-Không chỉ đo thời gian trong `intercept`. Một plugin có thể giảm thời gian tự xử lý nhưng tạo thêm query đếm hoặc audit ở nơi khác. Tổng chi phí phải bao gồm tác động đó.
+Do not measure only time inside `intercept`. A plugin may add tiny local overhead while issuing extra count or audit queries elsewhere. Total cost must include that impact.
 
-Tương tự, một TypeHandler nhanh với một giá trị nhỏ có thể cấp phát nhiều khi đọc hàng triệu giá trị JSON. Phải đo ở kích thước và số lượng phù hợp tải thực tế.
+Similarly, a `TypeHandler` that looks fast on one small value may allocate heavily when reading millions of JSON values. Measure at sizes and volumes matching production load.
 
-## 13. Tách phép đo nhỏ và phép đo toàn luồng
+## 13. Separating Microbenchmarks and End-to-End Benchmarks
 
-### 13.1. Phép đo nhỏ
+### 13.1. Microbenchmarks
 
-Dùng phép đo tập trung để trả lời một câu hỏi hẹp, như:
+Use focused benchmarks to answer narrow questions, such as:
 
-- Chuyển đổi một giá trị mất bao nhiêu CPU và cấp phát?
-- Parse SQL ở những kích thước hỗ trợ có chi phí ra sao?
-- Tạo DTO bằng factory tùy biến khác factory mặc định thế nào?
+- How much CPU and allocation does converting one value take?
+- What is SQL parsing cost across supported statement sizes?
+- How does instantiating DTOs with a custom factory compare to the default factory?
 
-Một công cụ benchmark phù hợp cho JVM giúp kiểm soát warmup, nhiều lượt đo và những tối ưu như loại bỏ công việc không được sử dụng. Không đo bằng một vòng lặp ngắn duy nhất rồi chia thời gian.
+A proper JVM benchmarking tool manages warmup, multiple iterations, and optimizations like dead-code elimination. Never measure by running one short loop and dividing elapsed time.
 
-Kết quả phải được tiêu thụ để tránh công việc bị tối ưu bỏ. Đồng thời, tránh đưa việc chuẩn bị dữ liệu lớn, in console hoặc khởi tạo ứng dụng vào đoạn đo nếu câu hỏi chỉ liên quan đến một phép chuyển đổi.
+Consume outputs to prevent dead-code elimination. Also keep large data setup, console printing, or app startup outside the measured section when the question only concerns a conversion.
 
-### 13.2. Phép đo toàn luồng
+### 13.2. End-to-End Benchmarks
 
-Dùng database và integration thật để đo mapper hoặc service trong các kịch bản đọc/ghi, cache, giao dịch và đồng thời phù hợp.
+Use real databases and integrations to measure mappers or services across representative read/write, caching, transaction, and concurrency scenarios.
 
-Phép đo này cho biết tác động cuối cùng, nhưng khó tách nguyên nhân hơn. Kết hợp nó với profile và phép đo nhỏ khi cần giải thích tại sao chi phí tăng.
+End-to-end tests reveal net impact, though isolating causes is harder. Combine them with profiling and microbenchmarks when explaining why costs increased.
 
-Kết quả phép đo nhỏ không thay thế phép đo toàn luồng. Ngược lại, một query chậm do database có thể che chi phí extension, khiến phép đo toàn luồng không đủ nhạy để phát hiện vấn đề CPU hoặc cấp phát.
+Microbenchmark numbers do not replace end-to-end benchmarks. Conversely, a slow database query can mask extension overhead, making end-to-end tests too insensitive to spot CPU or allocation regressions.
 
-## 14. Thiết kế so sánh bật/tắt có kiểm soát
+## 14. Designing Controlled On/Off Comparisons
 
-Một quy trình thực hành:
+A practical procedure:
 
-1. Cố định phiên bản ứng dụng, schema, dữ liệu, database, driver và cấu hình pool.
-2. Chuẩn bị đường chuẩn và đường bật extension có cùng hành vi nghiệp vụ.
-3. Warmup để JVM, pool và những cache liên quan đạt trạng thái theo kịch bản đo.
-4. Đo nhiều lượt, giữ cùng mức tải và cùng cách tiêu thụ kết quả.
-5. Đổi thứ tự chạy hoặc xen kẽ các lượt để giảm ảnh hưởng của trôi trạng thái môi trường.
-6. Ghi cả độ trễ, throughput, lỗi và chỉ số tài nguyên liên quan.
-7. Xem phân bố giữa các lượt, không chỉ một giá trị trung bình.
+1. Fix application version, schema, dataset, database, driver, and pool settings.
+2. Prepare baseline and extension-enabled setups with identical business behavior.
+3. Warm up JVM, connection pools, and relevant caches per scenario.
+4. Run multiple iterations at equal load and identical result consumption.
+5. Alternate run order or interleave trials to reduce environmental drift.
+6. Record latency, throughput, errors, and relevant resource metrics.
+7. Inspect variance across trials, not just one mean value.
 
-Phải nói rõ đo cache nóng hay lạnh, dữ liệu đã nằm trong cache database hay chưa và chi phí khởi động có nằm trong phép đo không.
+State explicitly whether caches are warm or cold, whether data is already cached in the database, and whether startup costs are included.
 
-Với thao tác ghi, khôi phục dữ liệu hoặc dùng tập dữ liệu tương đương giữa các lượt. Nếu lượt sau ghi vào một bảng lớn hơn đáng kể hoặc gặp khóa khác, chênh lệch không chỉ do extension.
+For write operations, reset datasets or use equivalent datasets across runs. If a later run inserts into a noticeably larger table or hits different lock contention, differences are not solely due to the extension.
 
-Không bật log debug ở đường baseline rồi tắt ở đường extension hoặc ngược lại, trừ khi đó chính là biến đang muốn đo. Đích ghi log và mức backpressure cũng ảnh hưởng kết quả.
+Never enable debug logging on baseline and disable it with the extension or vice versa, unless logging is the variable under study. Log destinations and backpressure also affect numbers.
 
-Nếu chạy hai phương án đồng thời trên cùng database hoặc cùng tài nguyên giới hạn, chúng có thể gây nhiễu cho nhau. Khi chọn thiết kế đó, cần hiểu và ghi rõ ảnh hưởng chia sẻ tài nguyên.
+Running two variants simultaneously against the same database or constrained resources causes mutual interference. When choosing that design, understand and document resource-sharing effects.
 
-## 15. Đọc số đo bằng cả chênh lệch tuyệt đối và tương đối
+## 15. Reading Measurements Using Both Absolute and Relative Differences
 
-Với một chỉ số độ trễ được tính theo cùng cách:
+For a latency metric computed identically:
 
 ```text
-Chênh lệch tuyệt đối = giá trị khi bật - giá trị đường chuẩn
+Absolute difference = enabled value - baseline value
 
-Chênh lệch tương đối (%)
-  = chênh lệch tuyệt đối / giá trị đường chuẩn × 100
+Relative difference (%)
+  = absolute difference / baseline value × 100
 ```
 
-Ví dụ minh họa, không phải số đo của MyBatis:
+Illustrative numbers, not actual MyBatis benchmarks:
 
-| Kịch bản | Đường chuẩn | Bật extension | Chênh lệch |
+| Scenario | Baseline | Extension enabled | Difference |
 |---|---:|---:|---:|
-| Query ngắn, p50 | 2,0 ms | 2,3 ms | +0,3 ms; +15% |
-| Query dài, p50 | 200,0 ms | 200,3 ms | +0,3 ms; +0,15% |
-| Query ngắn, p95 | 5,0 ms | 6,0 ms | +1,0 ms; +20% |
+| Short query, p50 | 2.0 ms | 2.3 ms | +0.3 ms; +15% |
+| Long query, p50 | 200.0 ms | 200.3 ms | +0.3 ms; +0.15% |
+| Short query, p95 | 5.0 ms | 6.0 ms | +1.0 ms; +20% |
 
-Chỉ nhìn phần trăm có thể làm chi phí nhỏ trông quá lớn hoặc khiến chi phí cộng dồn bị xem nhẹ. Chỉ nhìn trung bình lại có thể bỏ qua suy giảm ở đuôi phân bố.
+Looking only at percentages can make tiny costs look huge or trivialize cumulative costs. Looking only at averages misses tail-latency degradation.
 
-Chênh lệch giữa hai p95 là chênh lệch giữa hai phân bố đã đo, không tự chứng minh “mỗi request chịu thêm đúng 1 ms”. Cần nhiều lượt và thông tin biến thiên để đánh giá chênh lệch có ổn định hay chỉ nằm trong nhiễu môi trường.
+The difference between two p95 numbers is the difference between two measured distributions, not proof that “every request pays exactly 1 ms more”. Multiple iterations and variance data are needed to judge whether a delta is stable or within noise.
 
-Cũng cần đọc throughput và mức tải. Một phương án có độ trễ ổn định vì đang xử lý ít yêu cầu thành công hơn không phải là bằng chứng hiệu năng tương đương.
+Read throughput and load level alongside latency. An option showing flat latency because it processes fewer successful requests is not proof of equivalent performance.
 
-## 16. Những nguồn chi phí thường bị bỏ sót
+## 16. Commonly Overlooked Sources of Overhead
 
-### 16.1. Chuẩn bị log dù log không được ghi
+### 16.1. Formatting Logs Even When Logs Are Dropped
 
-Nối chuỗi SQL và serialize toàn bộ tham số có thể đã tốn chi phí trước khi thư viện logging quyết định bỏ thông điệp. Kiểm tra cơ chế lazy logging hoặc điều kiện mức log phù hợp.
+Concatenating SQL strings and serializing full parameters can consume resources before the logging framework discards the message. Check lazy logging mechanisms or appropriate log-level guards.
 
-Dữ liệu lớn và thông tin nhạy cảm cũng làm log trở thành vấn đề về I/O và kiểm soát dữ liệu. Chỉ ghi những trường cần cho mục tiêu quan sát.
+Large payloads and sensitive data also make logs an I/O and data-governance burden. Emit only fields needed for observation goals.
 
-### 16.2. Parse SQL lặp lại
+### 16.2. Repeated SQL Parsing
 
-Parse cùng cấu trúc SQL ở mọi invocation có thể làm tăng CPU. Nếu cache kết quả parse, cần thiết kế khóa đúng và giới hạn kích thước; một cache không giới hạn theo SQL động có thể đổi chi phí CPU thành rò bộ nhớ.
+Parsing identical SQL structures on every invocation increases CPU usage. If caching parsed results, design keys properly and bound cache size; an unbounded cache keyed on dynamic SQL trades CPU cost for a memory leak.
 
-### 16.3. Khóa chung và metric có độ phân biệt quá cao
+### 16.3. Global Locks and High-Cardinality Metrics
 
-Một khóa đồng bộ toàn cục trong plugin có thể hạn chế đồng thời. Metric gắn nhãn theo từng giá trị tham số hoặc ID người dùng có thể tạo quá nhiều chuỗi thời gian.
+A global synchronization lock inside a plugin bottlenecks concurrency. Metrics tagged with raw parameter values or user IDs explode time-series cardinality.
 
-Đo dưới tải đồng thời mới giúp thấy những vấn đề này; benchmark một thread dễ bỏ qua.
+Measuring under concurrent load surfaces these issues; single-threaded benchmarks easily miss them.
 
-### 16.4. Materialize kết quả và query phụ
+### 16.4. Materializing Results and Secondary Queries
 
-Đọc hết cursor để log, sao chép toàn bộ list hoặc truy vấn bổ sung cho mỗi hàng đều có thể đắt hơn chính lời gọi hook.
+Draining cursors to log, copying entire lists, or issuing extra queries per row can cost far more than the hook itself.
 
-Đếm số query, số hàng và lượng cấp phát để phân biệt chi phí xử lý extension với chi phí do extension thay đổi kế hoạch truy cập dữ liệu.
+Count queries, rows, and allocations to separate extension processing cost from cost caused by altered data-access plans.
 
-## 17. Tiêu chí chấp nhận phải được đặt trước
+## 17. Acceptance Criteria Must Be Set Upfront
 
-Tách tiêu chí đúng/sai và ngân sách chi phí:
+Separate correctness criteria from overhead budgets:
 
 ```text
-Hành vi bắt buộc:
-- Không rò dữ liệu giữa tenant.
-- Không làm thay đổi rollback ngoài thiết kế.
-- Không làm mất constructor arguments hoặc tham số SQL động.
-- Không phát sinh thực thi ghi lặp ngoài chủ ý.
+Mandatory behavior:
+- No cross-tenant data leaks.
+- No unintended rollback changes.
+- No dropped constructor arguments or dynamic SQL parameters.
+- No unintended duplicate write executions.
 
-Ngân sách hiệu năng:
-- Có giới hạn độ trễ và throughput theo tải mục tiêu.
-- Có giới hạn cấp phát, heap giữ lại và số query phụ nếu liên quan.
-- Có điều kiện rõ khi đích ghi log/metric chậm hoặc lỗi.
+Performance budget:
+- Latency and throughput limits at target load.
+- Limits on allocations, retained heap, and extra queries if applicable.
+- Clear behavior when log/metric sinks slow down or fail.
 ```
 
-Các con số cụ thể phải lấy từ yêu cầu ứng dụng và đường chuẩn, không sao chép một ngưỡng phần trăm chung cho mọi hệ thống.
+Concrete thresholds must come from application requirements and baseline measurements, never copied from a generic percentage rule across systems.
 
-Lỗi đúng đắn nghiêm trọng như sai tenant hoặc sai giao dịch không được chấp nhận chỉ vì hiệu năng tốt. Ngược lại, một extension đúng chức năng vẫn cần được tối ưu hoặc thu hẹp phạm vi nếu vượt ngân sách tài nguyên.
+Severe correctness bugs like wrong tenant data or broken transactions are unacceptable regardless of speed. Conversely, a functionally correct extension still needs optimization or scope narrowing if it blows resource budgets.
 
-Với một plugin quan sát, có thể cân nhắc sampling hoặc giảm dữ liệu ghi nhận nếu vẫn đáp ứng mục tiêu quan sát. Với một chính sách bắt buộc như tenant, không bỏ qua ngẫu nhiên xử lý để đạt benchmark.
+For observation plugins, sampling or trimming captured fields can be considered if observation goals remain satisfied. For mandatory policies like tenant isolation, never randomly bypass enforcement just to win a benchmark.
 
-## 18. Nâng cấp phiên bản bằng một tập hồi quy có chủ đích
+## 18. Upgrading Versions with a Targeted Regression Suite
 
-Khi nâng MyBatis, driver, Java hoặc integration, chạy lại những đường có quan hệ với extension:
+When upgrading MyBatis, drivers, Java, or integrations, re-run paths touching the extension:
 
-1. Nạp cấu hình và xác nhận extension được đăng ký đúng.
-2. Chạy kiểm thử contract và mapper trọng yếu.
-3. Chạy các tình huống SQL động, cache, batch, constructor hoặc cursor mà extension chạm tới.
-4. Kiểm tra tổ hợp plugin và thứ tự thực tế.
-5. Chạy lại những phép đo đại diện bằng cùng phương pháp.
+1. Load configuration and verify extensions register properly.
+2. Run contract and critical mapper tests.
+3. Exercise dynamic SQL, caching, batching, constructors, or cursors touched by the extension.
+4. Check plugin combinations and effective order.
+5. Re-run representative measurements with the same methodology.
 
-Ưu tiên kiểm tra những thành phần dựa vào reflection trên cấu trúc nội bộ hoặc giả định về đường gọi giữa các overload. Những phụ thuộc đó có thể ít được bảo vệ hơn API công khai mà ứng dụng dùng trực tiếp.
+Prioritize testing components relying on reflection over internal classes or assumptions about overload call paths. Those dependencies receive weaker stability guarantees than public application APIs.
 
-Một lỗi không xuất hiện ở startup có thể chỉ phát sinh khi nhánh SQL động hiếm gặp được chọn. Vì vậy, test smoke cần đi kèm những kịch bản rủi ro đã được nhận diện.
+A bug absent at startup may appear only when a rare dynamic SQL branch triggers. Pair smoke tests with identified high-risk scenarios.
 
-Nếu extension dùng thư viện bên ngoài, lưu cả phiên bản extension và các phụ thuộc liên quan trong bằng chứng kiểm chứng. Kết luận của một tổ hợp phiên bản không tự chuyển sang tổ hợp mới.
+If an extension uses external libraries, record versions of both the extension and its dependencies in verification evidence. Conclusions for one version combination do not automatically carry over to a new one.
 
-## 19. Ghi kết quả để người khác có thể đánh giá
+## 19. Documenting Results So Others Can Evaluate Them
 
-Một báo cáo gọn nhưng đủ dùng có thể theo cấu trúc:
+A concise yet sufficient report can follow this structure:
 
-| Mục | Nội dung cần có |
+| Item | Required content |
 |---|---|
-| Phạm vi | Extension làm gì, statement/kiểu dữ liệu/factory nào được áp dụng |
-| Môi trường | Java, MyBatis, integration, driver, database và cấu hình quan trọng |
-| Hành vi | Những contract đã kiểm tra, kết quả và giới hạn chưa bao phủ |
-| Dữ liệu/tải | Kích thước dữ liệu, phân bố tham số, đồng thời, cache nóng/lạnh |
-| Phương pháp đo | Warmup, số lượt, thời lượng, cách thu thập và tiêu thụ kết quả |
-| Số đo | Phân bố độ trễ, throughput, lỗi, CPU/bộ nhớ/query count phù hợp |
-| So sánh | Chênh lệch với đường chuẩn và biến thiên giữa các lượt |
-| Quyết định | Đạt hay chưa đạt tiêu chí nào; rủi ro hoặc giới hạn còn lại |
+| Scope | What the extension does; which statements/types/factories it covers |
+| Environment | Java, MyBatis, integration, driver, database, and key settings |
+| Behavior | Tested contracts, outcomes, and uncovered boundaries |
+| Data/load | Dataset size, parameter distribution, concurrency, warm/cold cache |
+| Measurement method | Warmup, iterations, duration, collection and result consumption |
+| Measurements | Latency distributions, throughput, errors, relevant CPU/memory/query counts |
+| Comparison | Delta from baseline and variance across trials |
+| Decision | Which criteria passed or failed; remaining risks or limits |
 
-Không ghi “không có overhead” chỉ vì một phép đo không phát hiện được chênh lệch. Cách diễn đạt chính xác hơn là chênh lệch chưa vượt mức biến thiên quan sát được trong kịch bản đo đã mô tả.
+Never write “zero overhead” merely because one measurement detected no difference. A more accurate phrasing is that differences did not exceed observed variance within the described benchmark scenario.
 
-Cũng không coi một lần benchmark trên laptop là cam kết cho môi trường triển khai. Nó có thể giúp phát hiện hồi quy rõ, còn quyết định tải thực tế cần bằng chứng phù hợp với môi trường và mục tiêu vận hành.
+Nor treat a laptop benchmark as a production commitment. It helps catch clear regressions, while real capacity decisions need evidence matching target environments and operational goals.
 
-## 20. Chẩn đoán theo triệu chứng
+## 20. Symptom-Based Diagnosis
 
-| Triệu chứng | Hướng kiểm tra trước |
+| Symptom | Where to check first |
 |---|---|
-| Khởi động được nhưng một mapper lỗi | Signature, overload, constructor hoặc nhánh SQL động chưa được thử |
-| Chỉ sai khi cache bật | Thời điểm biến đổi, khóa cache và phạm vi dữ liệu |
-| Chỉ sai khi dùng batch | Flush/commit, giá trị trả về sớm và trạng thái qua nhiều thao tác |
-| Chỉ sai khi nhiều plugin | Thứ tự, query phụ, mutation dữ liệu trung gian và đệ quy |
-| Latency tăng nhưng CPU thấp | Đợi connection, I/O log, query phụ hoặc khóa database |
-| CPU và cấp phát tăng | Parse SQL, serialize tham số, reflection hoặc sao chép kết quả |
-| p99 xấu khi tăng đồng thời | Khóa chung, hàng đợi, pool và GC |
-| Heap tăng theo thời gian | Cache nội bộ không giới hạn, ThreadLocal hoặc giữ kết quả/request |
-| Benchmark dao động lớn | Warmup, trạng thái cache, dữ liệu thay đổi hoặc tài nguyên chia sẻ |
+| Starts cleanly yet one mapper fails | Signatures, overloads, constructors, or untested dynamic SQL branches |
+| Fails only when cache is enabled | Transformation timing, cache keys, and data scoping |
+| Fails only with batching | Flush/commit, early return values, and multi-operation state |
+| Fails only with multiple plugins | Ordering, side queries, intermediate mutations, and recursion |
+| Latency rises while CPU stays low | Connection waits, log I/O, extra queries, or database locks |
+| CPU and allocations rise | SQL parsing, parameter serialization, reflection, or copying results |
+| p99 degrades under higher concurrency | Shared locks, queues, pools, and GC |
+| Heap grows over time | Unbounded internal caches, `ThreadLocal`, or retained results/requests |
+| Benchmark swings widely | Warmup, cache state, mutating data, or shared resources |
 
-Bắt đầu từ một kịch bản tái hiện được, kiểm tra dữ liệu đúng trước rồi mới tối ưu. Tối ưu một extension đang sai contract có thể làm lỗi khó quan sát hơn mà không giải quyết được nguyên nhân.
+Start from a reproducible scenario, verify data correctness first, and optimize second. Optimizing an extension that violates its contract only makes bugs harder to see without fixing the root cause.
 
-## 21. Nguyên tắc áp dụng
+## 21. Application Principles
 
-Một extension đáng dùng cần có phạm vi hỗ trợ rõ, contract kiểm chứng được và chi phí được đo bằng phương pháp phù hợp. Bắt đầu với đường chuẩn đáng tin cậy, kiểm thử các tương tác thực tế của MyBatis và dùng số đo để giải thích tác động cuối cùng.
+A production-worthy extension needs clear support boundaries, verifiable contracts, and overhead measured with sound methodology. Start with a trustworthy baseline, test real MyBatis interactions, and use measurements to explain net impact.
 
-Giữ bằng chứng cùng phiên bản và cấu hình đã kiểm chứng. Khi extension hoặc nền tảng thay đổi, chạy lại những đường có rủi ro tương ứng thay vì suy từ kết quả cũ. Cách làm này giúp mở rộng MyBatis mà vẫn giữ được khả năng giải thích SQL, kết quả Java và hành vi giao dịch của ứng dụng.
+Keep evidence tied to tested versions and configurations. Whenever the extension or underlying platform changes, re-run risky paths instead of extrapolating from stale results. This discipline extends MyBatis while preserving explainability of SQL, Java results, and application transaction behavior.

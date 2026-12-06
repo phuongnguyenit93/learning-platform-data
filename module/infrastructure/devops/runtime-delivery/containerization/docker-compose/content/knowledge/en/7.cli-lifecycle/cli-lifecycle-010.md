@@ -1,27 +1,27 @@
-# Đánh giá ảnh hưởng của `remove-orphans` trước khi dọn container
+# Evaluating the Impact of `--remove-orphans` Before Cleaning Up Containers
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Vòng đời và lệnh CLI** của module **DEVOPS_DOCKER_COMPOSE**, bạn dùng Docker Compose để khai báo và vận hành stack nhiều container: service, network, volume, biến môi trường, healthcheck và phụ thuộc. Khi chỉnh sửa cấu trúc stack trong quá trình phát triển hoặc kiểm thử tích hợp, bạn có thể gặp thông báo về **orphan containers** và gợi ý thêm `--remove-orphans`.
+In the **CLI and Lifecycle** chapter of the **DEVOPS_DOCKER_COMPOSE** module, you use Docker Compose to declare and operate multi-container stacks: services, networks, volumes, environment variables, healthchecks, and dependencies. When modifying a stack's structure during development or integration testing, you may encounter warnings about **orphan containers** and suggestions to add `--remove-orphans`.
 
-Tùy chọn đó có khả năng **xóa container đang chạy**. Vì vậy, trước khi dùng để dọn môi trường, cần xác định rõ container nào bị xem là orphan, tại sao nó không còn thuộc mô hình Compose hiện tại và dữ liệu, log hoặc tác vụ nào có thể bị ảnh hưởng.
+That option can **delete running containers**. Therefore, before using it to clean up an environment, you must clearly identify which containers are considered orphans, why they no longer belong to the current Compose model, and which data, logs, or tasks could be affected.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác khái niệm **orphan** trong ngữ cảnh Docker Compose.
-- Nhận biết những thay đổi khiến service đang tồn tại bị xem là không còn thuộc cấu hình hiện tại.
-- Phân biệt `docker compose up --remove-orphans` với `docker compose down --remove-orphans`, và tác động của `-v`.
-- Kiểm tra **project name, Compose file, profiles, nhãn container, dữ liệu và volume** trước khi xóa.
-- Thực hành một chu kỳ tạo orphan, quan sát ảnh hưởng, loại bỏ orphan có chủ đích và kiểm chứng Redis vẫn giữ dữ liệu.
-- Quyết định khi nào nên giữ, khi nào nên loại bỏ orphan để tránh xóa nhầm tài nguyên còn cần sử dụng.
+- Explain accurately what an **orphan** means in the Docker Compose context.
+- Recognize changes that cause an existing service container to be treated as no longer part of the current configuration.
+- Distinguish `docker compose up --remove-orphans` from `docker compose down --remove-orphans`, and the effect of `-v`.
+- Inspect **project name, Compose files, profiles, container labels, data, and volumes** before deleting.
+- Practice a cycle of creating an orphan, observing the impact, intentionally removing the orphan, and verifying Redis keeps its data.
+- Decide when to keep and when to remove orphans to avoid accidentally deleting resources still in use.
 
-**Nguyên tắc:** Thấy thông báo orphan là lúc cần **đánh giá**, chưa phải bằng chứng container đó có thể xóa an toàn.
+**Principle:** Seeing an orphan warning is a cue to **evaluate**, not proof that the container can be deleted safely.
 
-## 1. Orphan container trong Compose là gì?
+## 1. What Is an Orphan Container in Compose?
 
-**Orphan container** là container được Compose nhận diện là thuộc **cùng project**, nhưng service đã tạo ra container đó **không còn nằm trong tập service của mô hình Compose hiện đang được sử dụng**.
+An **orphan container** is a container Compose identifies as belonging to **the same project**, yet the service that created it **is no longer in the service set of the Compose model currently in use**.
 
-Ví dụ cấu hình ban đầu có ba service:
+For example, an initial configuration has three services:
 
 ~~~yaml
 services:
@@ -36,61 +36,61 @@ services:
     image: redis:7-alpine
 ~~~
 
-Compose tạo ba container của cùng project `demo`: `demo-web-1`, `demo-worker-1`, `demo-cache-1`. Sau đó nhóm phát triển bỏ `worker:` khỏi `compose.yaml`, chỉ còn `web` và `cache`.
+Compose creates three containers under project `demo`: `demo-web-1`, `demo-worker-1`, `demo-cache-1`. Later, the development team removes `worker:` from `compose.yaml`, leaving only `web` and `cache`.
 
-Khi dùng **cùng project name** `demo` với cấu hình mới, Compose có thể phát hiện `demo-worker-1` là orphan. Container này không tự biến mất khi ta xóa một đoạn YAML. Nó có thể vẫn chạy, phát log, xử lý công việc hoặc giữ trạng thái cục bộ.
+When using the **same project name** `demo` with the new configuration, Compose can detect `demo-worker-1` as an orphan. That container does not vanish automatically when you delete a YAML block. It can keep running, emitting logs, processing work, or holding local state.
 
 ~~~mermaid
 flowchart TD
-    A["Project demo trước khi sửa<br/>web + worker + cache"] --> B["Tạo container<br/>demo-web-1, demo-worker-1, demo-cache-1"]
-    B --> C["Sửa Compose file<br/>chỉ còn web + cache"]
-    C --> D["Đối chiếu project demo<br/>với tập service hiện tại"]
-    D --> E["web, cache<br/>vẫn được khai báo"]
-    D --> F["worker<br/>không còn trong mô hình hiện tại"]
-    F --> G{"Có dùng --remove-orphans?"}
-    G -->|"Không"| H["Container worker có thể vẫn tồn tại"]
-    G -->|"Có"| I["Compose loại bỏ container worker"]
+    A["Project demo before editing<br/>web + worker + cache"] --> B["Created containers<br/>demo-web-1, demo-worker-1, demo-cache-1"]
+    B --> C["Edited Compose file<br/>only web + cache remain"]
+    C --> D["Reconcile project demo<br/>against current service set"]
+    D --> E["web, cache<br/>still declared"]
+    D --> F["worker<br/>no longer in current model"]
+    F --> G{"Use --remove-orphans?"}
+    G -->|"No"| H["Container worker may still remain"]
+    G -->|"Yes"| I["Compose removes container worker"]
 ~~~
 
-**Orphan không có nghĩa là “container đang dừng”**. Một orphan có thể đang chạy bình thường. Nó cũng **không đồng nghĩa** với container tạo bằng `docker run` hoặc container của project khác: Compose dựa vào thông tin project/service đã quản lý để xác định phạm vi xử lý.
+**Orphan does not mean “stopped container”.** An orphan can be actively running. Nor is it **synonymous** with containers created by `docker run` or containers from another project: Compose relies on managed project/service metadata to determine processing scope.
 
-### Nhãn nhận diện quan trọng
+### Key Identifying Labels
 
-Container được Compose quản lý thường có các nhãn:
+Compose-managed containers typically carry these labels:
 
-| Nhãn | Ý nghĩa |
+| Label | Meaning |
 | --- | --- |
-| `com.docker.compose.project` | Project Compose mà container thuộc về |
-| `com.docker.compose.service` | Tên service đã tạo container |
-| `com.docker.compose.container-number` | Số thứ tự bản sao container của service |
+| `com.docker.compose.project` | Compose project the container belongs to |
+| `com.docker.compose.service` | Service name that created the container |
+| `com.docker.compose.container-number` | Replica sequence number of the service container |
 
-Các nhãn cho phép kiểm tra tài nguyên thuộc project nào, kể cả khi không muốn phụ thuộc vào tên container tự sinh. Project name phải được chọn nhất quán; nếu đổi `-p`, bạn đã đổi phạm vi quan sát và quản lý.
+Labels let you inspect which project owns resources without relying on auto-generated container names. Project names must be chosen consistently; changing `-p` changes the scope of inspection and management.
 
-## 2. Những nguyên nhân thường tạo orphan
+## 2. Common Causes That Create Orphans
 
-| Tình huống | Điều gì thay đổi? | Câu hỏi cần trả lời trước khi xóa |
+| Scenario | What Changed? | Question to Answer Before Deleting |
 | --- | --- | --- |
-| **Xóa service khỏi YAML** | Trước có `worker`, sau chỉ còn `web`, `cache` | Worker có đang xử lý job, ghi file hay giữ dữ liệu cục bộ không? |
-| **Đổi tên service** | `api_old` thành `api` | Container cũ có thực sự cần bị thay thế, hay tên đổi ngoài ý muốn? |
-| **Chạy với tổ hợp `-f` khác** | Trước dùng cả file base và file override, sau chỉ dùng base | Service trong file bị bỏ có còn cần chạy không? |
-| **Thay đổi cách bật profiles** | Tập service được đưa vào mô hình vận hành thay đổi | Có vô tình bỏ profile dùng cho job, debug hay công cụ phụ trợ không? |
-| **Tái sử dụng cùng project name** | Hai bộ cấu hình khác nhau dùng cùng `-p` | Có phải hai môi trường độc lập đang bị gom vào một project? |
-| **Thay đổi quy trình triển khai** | Script CI/dev sử dụng file, profile hoặc project name khác trước | Container cũ có phục vụ lượt kiểm thử hay người dùng khác không? |
+| **Removing a service from YAML** | Previously had `worker`, now only `web`, `cache` | Is `worker` still processing jobs, writing files, or holding local state? |
+| **Renaming a service** | `api_old` changed to `api` | Does the old container truly need replacing, or was the rename unintentional? |
+| **Running with a different `-f` combination** | Previously used base + override, now only base | Do services in the omitted file still need to run? |
+| **Changing how profiles are enabled** | The active service set brought into the runtime model changed | Did you accidentally omit a profile used for jobs, debugging, or helper tools? |
+| **Reusing the same project name** | Two different configurations share the same `-p` | Are two independent environments accidentally merged into one project? |
+| **Changing deployment workflows** | CI/dev scripts pass a different file, profile, or project name than before | Is the old container serving another test run or user? |
 
-Việc thay đổi profiles hay danh sách `-f` có thể làm tập service nhìn thấy khác nhau; cách một service có profile được đối chiếu còn phụ thuộc mô hình và phiên bản Compose. **Không được suy từ việc thiếu tên trong một lệnh `config` rằng mọi container cùng tên đều chắc chắn là orphan và nên xóa.** Hãy kết hợp kiểm tra project, tập file/profile đang chọn và danh sách container thực tế.
+Changing profiles or `-f` file lists changes the visible service set; how profiled services are reconciled also depends on the Compose model and version. **Do not infer from a name's absence in a `config` command that every matching container is definitely an orphan safe to delete.** Always combine checks of project, selected file/profile set, and actual containers.
 
-### Orphan khác với tài nguyên “không sử dụng”
+### Orphans Differ from “Unused” Resources
 
-Một container orphan có thể là tài nguyên còn đang phục vụ công việc. Ngược lại, một container đã dừng của service **vẫn còn khai báo trong YAML** không phải orphan chỉ vì nó dừng.
+An orphan container can be a resource actively doing work. Conversely, a stopped container of a service **still declared in YAML** is not an orphan merely because it stopped.
 
-- **Compose orphan:** vấn đề **không khớp giữa service của container và mô hình hiện tại** trong project.
-- **Stopped container:** vấn đề **trạng thái thực thi**, có thể vẫn thuộc service hợp lệ.
-- **Dangling/unused image hoặc volume:** vấn đề riêng về tài nguyên, không phải định nghĩa orphan container.
-- **Container của project khác:** ngoài phạm vi project đang chỉ định; không tự trở thành orphan chỉ vì file Compose hiện tại không nhắc tới nó.
+- **Compose orphan:** a **mismatch between the container's service and the current model** within the project.
+- **Stopped container:** an **execution state** issue; may still belong to a valid service.
+- **Dangling/unused images or volumes:** separate resource cleanup concerns, not the definition of an orphan container.
+- **Container from another project:** outside the targeted project scope; does not become an orphan just because the current Compose file omits it.
 
-Do đó, `--remove-orphans` không phải lệnh dọn rác toàn bộ Docker Engine.
+Therefore, `--remove-orphans` is not a whole-Docker-Engine garbage collector.
 
-## 3. Lệnh nào có `--remove-orphans` và chúng khác nhau thế nào?
+## 3. Which Commands Have `--remove-orphans`, and How Do They Differ?
 
 ### 3.1. `docker compose up --remove-orphans`
 
@@ -98,9 +98,9 @@ Do đó, `--remove-orphans` không phải lệnh dọn rác toàn bộ Docker En
 docker compose -p demo up -d --remove-orphans
 ~~~
 
-Compose vẫn làm nhiệm vụ `up`: tạo, khởi động hoặc cập nhật các service **còn trong mô hình Compose hiện tại**. Khi thêm `--remove-orphans`, Compose còn xóa container thuộc project nhưng ứng với service **không còn được định nghĩa trong mô hình hiện tại**.
+Compose still performs `up`: creating, starting, or updating services **remaining in the current Compose model**. Adding `--remove-orphans` also makes Compose delete containers belonging to the project whose services **are no longer defined in the current model**.
 
-Ví dụ đã loại bỏ `worker` khỏi file: `web`, `cache` tiếp tục được quản lý bởi `up`; container `worker` cũ bị gỡ nếu được nhận diện là orphan. Lệnh này thích hợp khi bạn **muốn giữ stack hiện tại hoạt động**, đồng thời dọn các service đã bị loại bỏ có chủ đích.
+For instance, after removing `worker` from the file: `web` and `cache` stay managed by `up`; the old `worker` container is removed if identified as an orphan. This command fits when you **want to keep the current stack running** while cleaning up intentionally removed services.
 
 ### 3.2. `docker compose down --remove-orphans`
 
@@ -108,73 +108,73 @@ Ví dụ đã loại bỏ `worker` khỏi file: `web`, `cache` tiếp tục đư
 docker compose -p demo down --remove-orphans
 ~~~
 
-`down` dừng và gỡ container của các service **được khai báo trong mô hình hiện tại**, đồng thời gỡ network do project tạo mà không phải external theo hành vi mặc định. Thêm `--remove-orphans` để gỡ **cả container của các service không còn khai báo** trong project.
+`down` stops and removes containers of services **declared in the current model**, as well as non-external project-created networks by default. Adding `--remove-orphans` removes **containers of services no longer declared** in the project as well.
 
-Lệnh này thích hợp khi bạn **muốn hạ toàn bộ môi trường** và dọn cả container đã bị bỏ khỏi mô hình. Các named volume của project không bị xóa chỉ vì có `--remove-orphans`; cần hiểu riêng tác dụng của `-v`.
+This command fits when you **want to tear down the entire environment** and also clean up containers removed from the model. Project named volumes are not deleted merely because `--remove-orphans` is used; understand `-v`'s effect separately.
 
-### 3.3. So sánh với `stop`, `down` và `-v`
+### 3.3. Comparison with `stop`, `down`, and `-v`
 
-Giả sử project `demo` đã tạo `web`, `worker`, `cache`, nhưng YAML hiện tại chỉ còn `web`, `cache`.
+Suppose project `demo` created `web`, `worker`, and `cache`, yet current YAML only keeps `web` and `cache`.
 
-| Lệnh | `web`, `cache` được khai báo | Container `worker` orphan | Named volume do Compose quản lý |
+| Command | Declared `web`, `cache` | Orphan `worker` Container | Compose-Managed Named Volumes |
 | --- | --- | --- | --- |
-| `docker compose stop` | Dừng container của service được chọn | Không nhằm dọn orphan | Giữ |
-| `docker compose up -d` | Chạy/cập nhật theo cấu hình hiện tại | Thường được giữ; có thể có cảnh báo | Giữ |
-| `docker compose up -d --remove-orphans` | Chạy/cập nhật theo cấu hình hiện tại | **Gỡ container orphan** | Mặc định giữ |
-| `docker compose down` | Dừng và gỡ các container thuộc mô hình hiện tại | Không chủ động dọn orphan | Mặc định giữ |
-| `docker compose down --remove-orphans` | Dừng và gỡ container thuộc mô hình hiện tại | **Gỡ cả orphan** | Mặc định giữ |
-| `docker compose down --remove-orphans -v` | Gỡ container và network liên quan | **Gỡ cả orphan** | **Xóa các volume thuộc phạm vi `-v`; có nguy cơ mất dữ liệu** |
+| `docker compose stop` | Stops selected service containers | Not meant to clean orphans | Kept |
+| `docker compose up -d` | Runs/updates per current config | Usually kept; may emit warning | Kept |
+| `docker compose up -d --remove-orphans` | Runs/updates per current config | **Removes orphan container** | Kept by default |
+| `docker compose down` | Stops and removes containers in current model | Does not proactively clean orphans | Kept by default |
+| `docker compose down --remove-orphans` | Stops and removes containers in current model | **Also removes orphans** | Kept by default |
+| `docker compose down --remove-orphans -v` | Removes containers and related networks | **Also removes orphans** | **Deletes volumes within `-v` scope; risks data loss** |
 
-`docker compose rm` là lệnh khác: chủ yếu dùng để **xóa container của service đã dừng**, không đồng nghĩa với hành động loại bỏ orphan đang chạy. `docker container prune` lại tác động tới các container **đã dừng trên toàn Docker Engine**, không dựa trên service model của một Compose project. Tránh dùng các lệnh này thay thế nhau khi chưa hiểu phạm vi.
+`docker compose rm` is a different command: primarily used to **delete stopped service containers**, not synonymous with removing running orphans. `docker container prune` affects **stopped containers across the entire Docker Engine**, ignoring Compose project service models. Avoid swapping these commands without understanding their scopes.
 
-## 4. Ảnh hưởng thực tế khi xóa orphan
+## 4. Practical Impact When Removing Orphans
 
-### 4.1. Tiến trình và tác vụ đang chạy bị dừng
+### 4.1. Running Processes and Tasks Are Stopped
 
-Một orphan có thể vẫn là worker xử lý hàng đợi, cron-like job, sidecar ghi log hoặc API phiên bản cũ. Xóa container sẽ chấm dứt tiến trình, có thể ngắt tác vụ đang thực hiện. Trước khi xóa, cần xem log, tình trạng job, khả năng retry và liệu có service khác phụ thuộc vào nó.
+An orphan might still be a queue worker, cron-like job, log-shipping sidecar, or older API version. Removing the container terminates the process, potentially interrupting in-flight work. Before deleting, check logs, job state, retry capability, and whether other services depend on it.
 
-### 4.2. Log gắn với container và lớp ghi của container bị mất
+### 4.2. Container-Bound Logs and Writable Layer Are Lost
 
-Khi container bị xóa, log chỉ nằm trong container/log driver cục bộ có thể không còn truy xuất được bằng `docker logs` hoặc `docker compose logs`. File được ứng dụng ghi vào **lớp ghi của container** cũng mất cùng container.
+Once a container is deleted, logs stored only in the container/local log driver may no longer be accessible via `docker logs` or `docker compose logs`. Files written by the app into the **container's writable layer** are also lost with the container.
 
-Nếu cần điều tra sự cố hoặc giữ file, hãy thu thập trước khi xóa:
+If you need to investigate an incident or keep files, collect them before deleting:
 
 ~~~bash
-docker logs <ten-container> --tail 100
-docker cp <ten-container>:/duong-dan-trong-container ./ban-sao-kiem-tra
+docker logs <container-name> --tail 100
+docker cp <container-name>:/path/inside/container ./inspection-copy
 ~~~
 
-Các dòng trên là **mẫu lệnh**: thay `<ten-container>` và đường dẫn bằng giá trị đã kiểm tra. Không phải file nào trong container cũng cần hay có thể sao chép, và log của hệ thống thu thập tập trung có vòng đời riêng.
+These lines are **command templates**: replace `<container-name>` and paths with verified values. Not every file inside a container needs or can be copied, and logs shipped to a centralized logging system have a separate lifecycle.
 
-### 4.3. Named volume, anonymous volume và bind mount
+### 4.3. Named Volumes, Anonymous Volumes, and Bind Mounts
 
-Có ba trường hợp cần tách riêng:
+Three storage cases must be separated:
 
-| Loại lưu trữ | Khi container orphan bị xóa với `--remove-orphans` | Khi thêm `down -v` |
+| Storage Type | When Orphan Container Is Removed via `--remove-orphans` | When Adding `down -v` |
 | --- | --- | --- |
-| **Named volume** | Không mặc nhiên xóa nội dung chỉ vì container bị gỡ | Compose xóa named volume được khai báo trong phần `volumes:` **của mô hình hiện tại** và thuộc phạm vi quản lý; không giả định mọi volume cũ đều được dọn |
-| **Anonymous volume** | Có thể còn tồn tại nhưng không tự được gắn lại khi tạo container mới | `-v` yêu cầu xóa anonymous volume gắn với các container bị gỡ, trong phạm vi thao tác |
-| **Bind mount** | Thư mục/file trên host không tự bị xóa | `-v` không xóa dữ liệu trên đường dẫn bind mount của host |
+| **Named volume** | Contents are not deleted automatically just because the container was removed | Compose deletes named volumes declared in `volumes:` **of the current model** within management scope; do not assume every old volume is cleaned |
+| **Anonymous volume** | May remain, yet is not auto-reattached when creating new containers | `-v` requests deleting anonymous volumes attached to removed containers within scope |
+| **Bind mount** | Host files/directories are not deleted automatically | `-v` does not delete data at host bind-mount paths |
 
-Với volume từng thuộc một service nay bị loại bỏ khỏi YAML, tên volume có thể không còn xuất hiện trong mô hình hiện tại. **Không được mặc định kết luận `down --remove-orphans -v` sẽ dọn sạch mọi volume cũ đó**. Kiểm tra danh sách và nhãn volume riêng trước khi quyết định thao tác dữ liệu.
+For a volume previously belonging to a service now removed from YAML, the volume name might no longer appear in the current model. **Do not assume `down --remove-orphans -v` will automatically wipe all such old volumes.** Inspect volume lists and labels separately before acting on data.
 
-Với external volume, Compose không sở hữu vòng đời volume và không xóa nó bằng `down -v`. Nếu container đã sử dụng volume hoặc bind mount chung, **xóa container** không đồng nghĩa đã hoàn tất quy trình giải phóng dữ liệu dùng chung.
+For external volumes, Compose does not own the volume lifecycle and will not delete them via `down -v`. If a container shared a volume or bind mount, **deleting the container** does not mean shared data was cleared.
 
-### 4.4. Network và kết nối giữa service
+### 4.4. Networks and Inter-Service Connections
 
-Một orphan có thể đang nối vào default network của project hoặc network external. Xóa container khiến các kết nối đang dùng container đó bị ngắt. `down` còn thao tác với network do project quản lý; `up` thường giữ hoặc tạo mạng để các service còn khai báo tiếp tục hoạt động.
+An orphan might still be attached to the project's default network or an external network. Removing the container breaks active connections using it. `down` also acts on project-managed networks; `up` typically preserves or creates networks so remaining declared services continue operating.
 
-Nếu một container orphan đang giữ kết nối network, lệnh `down` **không kèm** `--remove-orphans` có thể gặp khó khăn khi gỡ network vì vẫn còn endpoint đang kết nối. Khi điều đó xảy ra, cần kiểm tra container nào thực sự dùng network trước khi quyết định xóa.
+If an orphan container still holds a network connection, `down` **without** `--remove-orphans` may fail to remove the network because active endpoints remain. When that happens, check which containers actually use the network before deciding to remove them.
 
-### 4.5. Không nhất thiết chỉ tác động lên “container cuối cùng”
+### 4.5. Does Not Necessarily Affect Only “The Last Container”
 
-Orphan có thể là **một hoặc nhiều** container tương ứng với service đã bị xóa/đổi tên, kể cả nhiều bản sao của một service. Không suy đoán số lượng từ tên service; phải xem danh sách container/nhãn project thực tế.
+Orphans can be **one or many** containers matching removed/renamed services, including multiple replicas of a service. Never guess counts from service names; inspect the actual container/project-label list.
 
-## 5. Quy trình đánh giá trước khi chạy `--remove-orphans`
+## 5. Evaluation Process Before Running `--remove-orphans`
 
-Trước mọi thao tác xóa, thực hiện lần lượt các bước sau.
+Before any deletion operation, follow these steps in order.
 
-### Bước 1: Cố định Docker context và project
+### Step 1: Lock Down Docker Context and Project
 
 ~~~bash
 docker context show
@@ -182,9 +182,9 @@ docker compose version
 docker compose ls --all
 ~~~
 
-Xác nhận bạn đang kết nối đúng Docker Engine, đúng môi trường dev/test và đúng project name. Nếu project được tạo bằng `-p demo`, phải tiếp tục dùng `-p demo` ở các lệnh liên quan. Đổi project name có thể làm bạn bỏ sót container cũ hoặc thao tác vào project khác.
+Confirm you are connected to the right Docker Engine, right dev/test environment, and right project name. If the project was created with `-p demo`, keep using `-p demo` across related commands. Changing the project name can hide old containers or affect a different project.
 
-### Bước 2: Xác nhận bộ file và profile đang dùng
+### Step 2: Confirm Active File Set and Profiles
 
 ~~~bash
 docker compose -p demo config --services
@@ -192,64 +192,64 @@ docker compose -p demo config --profiles
 docker compose -p demo config
 ~~~
 
-Nếu trước đó stack chạy bằng nhiều file hoặc một profile cụ thể, hãy **lặp lại chính xác** các tùy chọn đã dùng trước đây khi so sánh, chẳng hạn:
+If the stack previously ran with multiple files or a specific profile, **repeat the exact** options used earlier when comparing, e.g.:
 
 ~~~bash
 docker compose -p demo -f compose.yaml -f compose.dev.yaml --profile tools config --services
 ~~~
 
-Đây là ví dụ cú pháp, không phải yêu cầu tự tạo `compose.dev.yaml`. Tập service được nạp phụ thuộc file, profile, môi trường nội suy và cách chọn model. Đừng kết luận service bị xóa có chủ đích khi thực tế bạn chỉ quên một file `-f` hoặc profile.
+This is a syntax example, not an instruction to create `compose.dev.yaml`. Which services load depends on files, profiles, interpolation environment, and model selection. Never conclude a service was intentionally removed when you actually omitted a `-f` file or profile.
 
-Lệnh `config` còn giúp kiểm tra xem thay đổi ở `environment`, `depends_on`, `networks` hoặc `volumes` có khiến việc xóa orphan ảnh hưởng đến các service còn lại không.
+`config` also helps verify whether changes to `environment`, `depends_on`, `networks`, or `volumes` cause orphan removal to impact remaining services.
 
-### Bước 3: Liệt kê container thật của project, kể cả container đang dừng
+### Step 3: List Actual Project Containers, Including Stopped Ones
 
 ~~~bash
 docker ps -a --filter "label=com.docker.compose.project=demo"
 docker ps -a --filter "label=com.docker.compose.project=demo" --filter "label=com.docker.compose.service=worker"
 ~~~
 
-So sánh nhãn `com.docker.compose.service` của container thực tế với tập service của mô hình Compose hiện tại. Dùng `docker ps -a` vì `docker ps` mặc định **không hiển thị container đã dừng**.
+Compare actual containers' `com.docker.compose.service` labels against the service set in the current Compose model. Use `docker ps -a` because `docker ps` hides **stopped containers** by default.
 
-Các tên như `demo-worker-1` chỉ là ví dụ; Compose V1 và V2 có thể dùng cách ghép tên khác nhau. **Nhãn project và service** thích hợp hơn việc đoán tên container từ chuỗi.
+Names like `demo-worker-1` are examples; Compose V1 and V2 may format names differently. **Project and service labels** are more reliable than guessing container names from strings.
 
-### Bước 4: Xác định tác động trước khi xóa
+### Step 4: Assess Impact Before Deleting
 
-Với từng container nghi là orphan, kiểm tra:
+For each suspected orphan container, check:
 
-- Có đang chạy job quan trọng, nhận request hoặc xử lý thông điệp chưa hoàn tất không?
-- Log có cần giữ phục vụ điều tra sự cố hoặc đối chiếu kiểm thử không?
-- Dữ liệu đang nằm trong named volume, anonymous volume, bind mount hay lớp ghi container?
-- Có service khác dùng container này qua network, volume hoặc tên DNS không?
-- Container thuộc môi trường bạn thực sự có quyền dọn không, hay project name bị dùng chung giữa hai nhóm/job?
-- Có thể tạo lại an toàn từ image, cấu hình và dữ liệu đã lưu không?
+- Is it running an important job, serving requests, or processing unfinished messages?
+- Do logs need saving for incident investigation or test comparison?
+- Does data reside in a named volume, anonymous volume, bind mount, or container writable layer?
+- Do other services rely on this container via network, volume, or DNS name?
+- Does the container belong to an environment you are authorized to clean, or is the project name shared by two teams/jobs?
+- Can it be safely recreated from its image, config, and persisted data?
 
-Nếu chưa xác minh được, **chưa chạy** `--remove-orphans`. Thay vào đó, kiểm tra lại cách chọn project, file/profile và nguồn tạo container.
+If unverified, **do not run** `--remove-orphans` yet. Instead, double-check project selection, files/profiles, and what created the container.
 
-### Bước 5: Chọn hành động phù hợp
+### Step 5: Choose the Appropriate Action
 
 ~~~mermaid
 flowchart TD
-    A["Đã thấy hoặc nghi có orphan"] --> B{"Đúng Docker context,<br/>project, file, profile?"}
-    B -->|"Chưa"| C["Xác minh lại cấu hình và nhãn"]
-    B -->|"Đúng"| D{"Service cũ còn cần chạy<br/>hoặc có dữ liệu cần giữ?"}
-    D -->|"Có / Chưa rõ"| E["Giữ container, thu thập log/dữ liệu,<br/>sửa mô hình nếu bị thiếu service"]
-    D -->|"Không"| F{"Muốn giữ stack hiện tại chạy?"}
-    F -->|"Có"| G["up -d --remove-orphans"]
-    F -->|"Không"| H["down --remove-orphans"]
-    G --> I["Kiểm tra project, service, volume sau lệnh"]
+    A["Orphan seen or suspected"] --> B{"Right Docker context,<br/>project, files, profiles?"}
+    B -->|"Not yet"| C["Re-verify configuration and labels"]
+    B -->|"Right"| D{"Does old service still need to run<br/>or hold data to keep?"}
+    D -->|"Yes / Unclear"| E["Keep container, collect logs/data,<br/>fix model if service was omitted"]
+    D -->|"No"| F{"Want to keep current stack running?"}
+    F -->|"Yes"| G["up -d --remove-orphans"]
+    F -->|"No"| H["down --remove-orphans"]
+    G --> I["Verify project, services, volumes after command"]
     H --> I
 ~~~
 
-**`--remove-orphans` không phải một lệnh “dry run”.** Việc liệt kê, đối chiếu và lưu dữ liệu cần làm trước khi thêm tùy chọn này. Không có lý do để dùng `-v` chỉ vì muốn xóa orphan container.
+**`--remove-orphans` is not a “dry run” option.** Listing, comparing, and saving data must happen before adding this flag. There is no reason to pass `-v` merely because you want to delete orphan containers.
 
-## 6. Thực hành: tạo orphan có chủ đích và đánh giá hậu quả
+## 6. Hands-On: Deliberately Create an Orphan and Assess Consequences
 
-Thí nghiệm mô phỏng một lần thay đổi kiến trúc: ban đầu có `web`, `worker` và `cache`. Sau đó `worker` bị bỏ khỏi file Compose, nhưng container cũ vẫn còn. Ta xem log, xác minh dữ liệu Redis và chỉ cuối cùng mới xóa orphan.
+This experiment simulates an architectural change: initially there are `web`, `worker`, and `cache`. Later `worker` is removed from the Compose file while the old container remains. We inspect logs, verify Redis data, and only finally remove the orphan.
 
-**Điều kiện:** Docker Engine/Desktop đang hoạt động, `docker compose version` chạy được, có quyền tải image và cổng TCP `18088` trên host đang trống. Dùng **thư mục lab riêng**, tránh trùng project name với môi trường có sẵn. Các lệnh sau dành cho project `orphan-lab-demo` và **không cần chạy trên production**.
+**Prerequisites:** Working Docker Engine/Desktop, runnable `docker compose version`, permission to pull images, and free host TCP port `18088`. Use a **dedicated lab directory**, avoiding project name collisions with existing environments. Commands below target project `orphan-lab-demo` and **should not run in production**.
 
-### Bước 1: Tạo `compose.yaml` phiên bản ban đầu
+### Step 1: Create Initial `compose.yaml`
 
 ~~~yaml
 name: orphan-lab-demo
@@ -287,14 +287,14 @@ volumes:
   redis_data:
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `web` phục vụ trang Nginx ở `http://localhost:18088`.
-- `worker` ghi `/tmp/worker-state.txt` **trong lớp ghi container**, sau đó in log lặp lại. File này không được gắn volume.
-- `cache` là Redis bật AOF, sử dụng named volume `redis_data` để giữ dữ liệu.
-- Compose tạo network mặc định cho project và có thể đặt tên volume là `orphan-lab-demo_redis_data`.
+- `web` serves Nginx at `http://localhost:18088`.
+- `worker` writes `/tmp/worker-state.txt` **inside the container writable layer**, then prints logs repeatedly. This file has no volume mounted.
+- `cache` is Redis with AOF enabled, using named volume `redis_data` for persistence.
+- Compose creates a default network for the project and likely names the volume `orphan-lab-demo_redis_data`.
 
-### Bước 2: Khởi động và ghi dữ liệu cần quan sát
+### Step 2: Start and Write Observable Data
 
 ~~~bash
 docker compose -p orphan-lab-demo config --quiet
@@ -306,17 +306,17 @@ docker compose -p orphan-lab-demo exec cache redis-cli SET lesson_state "redis-d
 docker compose -p orphan-lab-demo exec cache redis-cli GET lesson_state
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-- `worker` in `worker-tick`, file `/tmp/worker-state.txt` chứa `state-within-container`.
-- Redis trả `OK` cho `SET` và `"redis-data-is-kept"` cho `GET`.
-- `docker compose ps -a` hiển thị ba service và container tương ứng.
+- `worker` logs `worker-tick`, and `/tmp/worker-state.txt` contains `state-within-container`.
+- Redis returns `OK` for `SET` and `"redis-data-is-kept"` for `GET`.
+- `docker compose ps -a` shows three services and their corresponding containers.
 
-Lúc này **chưa có orphan** vì cả ba service vẫn được khai báo.
+At this point **there are no orphans** because all three services are still declared.
 
-### Bước 3: Xóa **chỉ đoạn `worker:`** trong `compose.yaml`
+### Step 3: Remove **Only the `worker:` Block** from `compose.yaml`
 
-Sau khi chỉnh sửa, file còn hai service `web`, `cache`. Giữ nguyên phần `volumes:` và các khai báo khác:
+After editing, the file has two services: `web` and `cache`. Keep `volumes:` and all other declarations untouched:
 
 ~~~yaml
 name: orphan-lab-demo
@@ -342,7 +342,7 @@ volumes:
   redis_data:
 ~~~
 
-**Không xóa container bằng tay ở bước này.** Kiểm tra mô hình mới:
+**Do not delete any containers manually in this step.** Inspect the new model:
 
 ~~~bash
 docker compose -p orphan-lab-demo config --services
@@ -350,44 +350,44 @@ docker ps -a --filter "label=com.docker.compose.project=orphan-lab-demo"
 docker ps -a --filter "label=com.docker.compose.project=orphan-lab-demo" --filter "label=com.docker.compose.service=worker"
 ~~~
 
-`config --services` liệt kê `web` và `cache`. Nhưng bộ lọc nhãn trong `docker ps -a` vẫn cho thấy container `worker` đang tồn tại: nó được tạo bằng mô hình trước và nay không còn có service tương ứng trong mô hình hiện tại.
+`config --services` lists `web` and `cache`. However, the label filter in `docker ps -a` still shows container `worker` present: it was created under the prior model and now lacks a matching service in the current model.
 
-### Bước 4: Quan sát cảnh báo mà **chưa xóa orphan**
+### Step 4: Observe the Warning **Without Removing the Orphan Yet**
 
 ~~~bash
 docker compose -p orphan-lab-demo up -d
 docker ps -a --filter "label=com.docker.compose.project=orphan-lab-demo"
 ~~~
 
-Compose thường đưa ra cảnh báo có orphan và gợi ý dùng `--remove-orphans`. Nội dung cảnh báo cụ thể tùy phiên bản. Vì **chưa** thêm tùy chọn đó, container `worker` không bị chủ động gỡ chỉ vì thay đổi service model.
+Compose typically warns about orphans and suggests using `--remove-orphans`. Exact wording depends on version. Since we **have not** added that flag yet, the `worker` container is not proactively removed solely because the service model changed.
 
-Thử xem log cũ của worker nếu container vẫn tồn tại:
+Try inspecting old worker logs while the container still exists:
 
 ~~~bash
 docker logs orphan-lab-demo-worker-1 --tail 10
 ~~~
 
-Tên container trên minh họa quy tắc đặt tên tự sinh của Compose hiện đại. Nếu máy có tên khác, hãy dùng tên thực tế từ `docker ps -a`.
+The container name above illustrates modern Compose's auto-naming convention. If your machine uses another name, take the actual name from `docker ps -a`.
 
-### Bước 5: Đánh giá dữ liệu trước khi loại bỏ
+### Step 5: Evaluate Data Before Removal
 
-Tại thời điểm này, hãy xác định file nào sẽ bị mất nếu container `worker` bị gỡ:
+At this stage, identify which files will be lost if the `worker` container is removed:
 
-- `/tmp/worker-state.txt` nằm **trong lớp ghi của worker**, nên sẽ mất khi xóa worker container.
-- Redis ghi vào named volume `redis_data` của `cache`; không phải file của worker, và không bị xóa chỉ do `up --remove-orphans`.
-- Log chỉ lưu cục bộ của `worker` có thể không truy xuất được sau khi container bị xóa.
+- `/tmp/worker-state.txt` lives **in `worker`'s writable layer**, so it will vanish when the worker container is deleted.
+- Redis writes to `cache`'s named volume `redis_data`; it is not a worker file, and is not deleted merely by `up --remove-orphans`.
+- Locally stored logs of `worker` may become inaccessible after the container is removed.
 
-Nếu thực sự cần giữ file worker, sao chép **trước** khi xóa:
+If you genuinely need to keep the worker file, copy it **before** deleting:
 
 ~~~bash
 docker cp orphan-lab-demo-worker-1:/tmp/worker-state.txt ./worker-state-copy.txt
 ~~~
 
-Đây là bước minh họa có chủ đích: tạo `worker-state-copy.txt` trên host. Nếu container tên khác, dùng tên/ID tìm từ `docker ps -a`. Khi xử lý hệ thống thật, phải đánh giá thêm queue, transaction, checkpoint, secrets và dữ liệu nằm trong volume.
+This is an intentional demonstration step: it creates `worker-state-copy.txt` on the host. If your container has a different name, use the name/ID from `docker ps -a`. In real systems, also evaluate queues, transactions, checkpoints, secrets, and volume-backed data.
 
-### Bước 6A: Giữ `web`/`cache` chạy và xóa orphan
+### Step 6A: Keep `web`/`cache` Running and Remove the Orphan
 
-**Chọn nhánh này nếu muốn tiếp tục vận hành stack hiện tại**:
+**Choose this branch if you want to keep operating the current stack**:
 
 ~~~bash
 docker compose -p orphan-lab-demo up -d --remove-orphans
@@ -395,24 +395,24 @@ docker ps -a --filter "label=com.docker.compose.project=orphan-lab-demo"
 docker compose -p orphan-lab-demo exec cache redis-cli GET lesson_state
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-- Container `worker` biến mất khỏi danh sách project.
-- `web` và `cache` tiếp tục tồn tại theo mô hình mới.
-- `GET lesson_state` vẫn trả `"redis-data-is-kept"`; named volume Redis được giữ lại.
-- Không còn lệnh `docker logs` trực tiếp tới **container worker đã bị xóa**.
+- The `worker` container disappears from the project list.
+- `web` and `cache` continue existing under the new model.
+- `GET lesson_state` still returns `"redis-data-is-kept"`; Redis's named volume is preserved.
+- `docker logs` can no longer query the **removed worker container** directly.
 
-Nếu cần kiểm tra volume:
+To check the volume if needed:
 
 ~~~bash
 docker volume ls --filter "label=com.docker.compose.project=orphan-lab-demo"
 ~~~
 
-Giá trị trong Redis chứng minh dữ liệu còn ở **named volume**. Nó không chứng minh file trong lớp ghi worker đã được bảo toàn; hai nguồn dữ liệu có vòng đời khác nhau.
+The value in Redis proves data persists in the **named volume**. It does not prove files in `worker`'s writable layer survived; those two data stores have different lifecycles.
 
-### Bước 6B: Lựa chọn thay thế — hạ toàn bộ stack cùng orphan
+### Step 6B: Alternative — Tear Down the Entire Stack Along with Orphans
 
-**Nếu mục tiêu là dừng và gỡ cả stack**, hãy chọn lệnh sau **thay cho bước 6A**, khi worker vẫn còn:
+**If the goal is to stop and remove the entire stack**, choose this command **instead of Step 6A**, while `worker` still exists:
 
 ~~~bash
 docker compose -p orphan-lab-demo down --remove-orphans
@@ -420,52 +420,52 @@ docker ps -a --filter "label=com.docker.compose.project=orphan-lab-demo"
 docker volume ls --filter "label=com.docker.compose.project=orphan-lab-demo"
 ~~~
 
-Kết quả kỳ vọng: container `web`, `cache` và `worker` orphan đều bị gỡ. Named volume Redis vẫn còn do không có `-v`. Nếu muốn dựng lại các service **đang khai báo** (`web`, `cache`), dùng:
+Expected results: `web`, `cache`, and the orphan `worker` container are all removed. The Redis named volume remains because `-v` was not used. To rebuild the **currently declared** services (`web`, `cache`), run:
 
 ~~~bash
 docker compose -p orphan-lab-demo up -d
 docker compose -p orphan-lab-demo exec cache redis-cli GET lesson_state
 ~~~
 
-Kết quả `GET` vẫn là `"redis-data-is-kept"`, miễn là volume Redis và cùng project name được giữ nguyên.
+`GET` still returns `"redis-data-is-kept"`, provided the Redis volume and exact project name are kept.
 
-### Bước 7: Dọn thí nghiệm một cách có chủ đích
+### Step 7: Clean Up the Lab Intentionally
 
-Dù bạn đã chọn nhánh 6A hay 6B, sau khi đã hoàn tất bài thực hành, hãy bảo đảm file Compose hiện tại vẫn mô tả `web`, `cache`, rồi dọn các container/network:
+Whether you took branch 6A or 6B, once finished with the exercise, ensure the current Compose file still describes `web` and `cache`, then clean up containers/networks:
 
 ~~~bash
 docker compose -p orphan-lab-demo down
 ~~~
 
-Lệnh này giữ named volume; có thể chạy lại lab mà còn dữ liệu Redis. **Chỉ nếu đây thực sự là dữ liệu thử nghiệm có thể xóa**, và bạn muốn xóa cả volume đang khai báo:
+This keeps the named volume; you can rerun the lab with Redis data intact. **Only if this truly is disposable test data**, and you want to delete declared volumes too:
 
 ~~~bash
 docker compose -p orphan-lab-demo down -v
 ~~~
 
-Trước khi làm trên dự án thật, không nên giả định `-v` chỉ xóa dữ liệu của orphan: nó có thể xóa **named volume của các service đang được khai báo**, như volume Redis ở lab này.
+Before doing so on real projects, never assume `-v` only deletes orphan data: it can delete **named volumes of currently declared services**, like the Redis volume in this lab.
 
-## 7. Ba kịch bản dễ xóa nhầm orphan
+## 7. Three Scenarios Where Orphans Are Easily Deleted by Mistake
 
-### Kịch bản A: Service `worker` “biến mất” do quên file override
+### Scenario A: `worker` “Vanishes” Because an Override File Was Forgotten
 
-Trước đây ứng dụng được chạy bằng:
+Previously the application started with:
 
 ~~~bash
 docker compose -p shop -f compose.yaml -f compose.worker.yaml up -d
 ~~~
 
-Sau đó một người chỉ dùng:
+Later someone runs only:
 
 ~~~bash
 docker compose -p shop -f compose.yaml up -d --remove-orphans
 ~~~
 
-Nếu `worker` chỉ được khai báo trong `compose.worker.yaml`, một cách chọn mô hình không đầy đủ có thể khiến container `worker` bị xem là orphan và bị xóa, dù nhóm vẫn cần nó. Giải pháp là **khôi phục đúng tổ hợp `-f`** khi quản lý project, rồi mới quyết định có service dư thừa thật sự hay không.
+If `worker` was declared only in `compose.worker.yaml`, selecting an incomplete model can cause the `worker` container to be flagged as an orphan and deleted even though the team still needs it. The fix is to **restore the exact `-f` combination** when managing the project before deciding whether any service is truly obsolete.
 
-### Kịch bản B: Service hỗ trợ nằm trong profile riêng
+### Scenario B: A Helper Service Lives in a Separate Profile
 
-Một service debug hoặc test có thể được đặt trong profile:
+A debug or test service might reside under a profile:
 
 ~~~yaml
 services:
@@ -478,32 +478,32 @@ services:
     command: ["sh", "-c", "while true; do sleep 60; done"]
 ~~~
 
-Khi thay đổi `--profile debug` hoặc `COMPOSE_PROFILES` giữa các phiên, tập service được chọn có thể thay đổi. Hãy kiểm tra profiles, tên project và mô hình cấu hình trước khi dọn. **Không giả định profile không kích hoạt đồng nghĩa với container được phép xóa**; người khác có thể đang dùng service đó để chẩn đoán.
+When `--profile debug` or `COMPOSE_PROFILES` changes across sessions, the selected service set can change. Check profiles, project names, and the config model before cleaning up. **Do not assume an inactive profile means its container may be deleted**; someone else might actively be using that service for diagnostics.
 
-### Kịch bản C: Hai job CI dùng trùng project name
+### Scenario C: Two CI Jobs Share the Same Project Name
 
-Pipeline A và B cùng dùng:
+Pipelines A and B both run:
 
 ~~~bash
 docker compose -p ci-test up -d
 ~~~
 
-nhưng hai job có tệp Compose khác nhau. Nếu một job chạy `--remove-orphans`, nó có thể ảnh hưởng tới container do job kia tạo trong **cùng project**. Nên đặt project name **duy nhất cho từng job/phiên kiểm thử**, ví dụ `ci_1042`, `ci_1043`, và dọn theo đúng project sau khi job kết thúc.
+yet the two jobs have different Compose files. If one job passes `--remove-orphans`, it can affect containers created by the other job inside **the same project**. Always assign a **unique project name per job/test run**, such as `ci_1042`, `ci_1043`, and clean up by exact project after the job ends.
 
-Project name là ranh giới quản lý, không phải cơ chế cô lập tuyệt đối dữ liệu host. Nếu hai job vẫn dùng chung bind mount, external volume/network hoặc cổng host, chúng có thể ảnh hưởng nhau dù project name khác nhau.
+A project name is a management boundary, not absolute host-data isolation. If two jobs still share bind mounts, external volumes/networks, or host ports, they can interfere even with distinct project names.
 
-## 8. Câu hỏi cần trả lời khi quyết định dọn trong môi trường thật
+## 8. Questions to Answer Before Cleaning Up in Real Environments
 
-Để đánh giá một orphan là **an toàn để xóa**, nên có bằng chứng cho cả bốn nhóm:
+To judge an orphan **safe to remove**, gather evidence across all four areas:
 
-| Nhóm đánh giá | Bằng chứng cần có | Hành động khi chưa rõ |
+| Evaluation Area | Required Evidence | Action When Unclear |
 | --- | --- | --- |
-| **Danh tính và phạm vi** | Đúng Docker context, project name, file/profile và nhãn container | Dừng kế hoạch xóa, xác minh lại mô hình Compose |
-| **Vòng đời ứng dụng** | Service cũ đã được thay thế, không còn request/job phụ thuộc | Kiểm tra owner, log, healthcheck, queue hoặc trạng thái job |
-| **Dữ liệu và khôi phục** | Biết dữ liệu nào nằm ở writable layer, named/anonymous volume, bind mount; có backup cần thiết | Xuất log/file quan trọng, xác minh mount, backup trước |
-| **Hệ quả sau dọn** | Đã xác định có cần tiếp tục chạy service khác hay hạ cả stack; có bước xác nhận sau lệnh | Chọn rõ `up --remove-orphans` hoặc `down --remove-orphans`, tránh thêm `-v` theo thói quen |
+| **Identity and scope** | Exact Docker context, project name, files/profiles, and container labels | Halt deletion plan, re-verify Compose model |
+| **Application lifecycle** | Old service has been superseded, no dependent requests/jobs remain | Check owner, logs, healthchecks, queues, or job states |
+| **Data and recovery** | Know which data resides in writable layer, named/anonymous volumes, bind mounts; necessary backups exist | Export critical logs/files, verify mounts, back up first |
+| **Post-cleanup impact** | Decided whether other services stay running or entire stack comes down; post-command verification ready | Pick explicit `up --remove-orphans` or `down --remove-orphans`; avoid adding `-v` out of habit |
 
-Trước khi chạy lệnh ảnh hưởng đến container, có thể dùng bộ lệnh chỉ đọc:
+Before running commands that alter containers, you can use this read-only command set:
 
 ~~~bash
 docker context show
@@ -514,54 +514,54 @@ docker volume ls --filter "label=com.docker.compose.project=demo"
 docker network ls --filter "label=com.docker.compose.project=demo"
 ~~~
 
-Bộ lệnh trên cho biết phạm vi và tài nguyên đang thấy; với stack có nhiều file/profile, cần truyền **đúng các tùy chọn `-f` và `--profile`** khi kiểm tra.
+These commands reveal visible scope and resources; for stacks with multiple files/profiles, pass the **exact `-f` and `--profile` options** while checking.
 
-## 9. Khắc phục sự cố thường gặp
+## 9. Troubleshooting Common Issues
 
-| Triệu chứng | Diễn giải có thể đúng | Cách xử lý |
+| Symptom | Likely Explanation | Resolution |
 | --- | --- | --- |
-| Compose cảnh báo orphan khi chạy `up` | Có container cùng project của service không thuộc mô hình hiện tại | Kiểm tra `-p`, `-f`, profiles và nhãn trước khi dùng flag |
-| Dùng `--remove-orphans` làm một worker đang chạy biến mất | Worker không còn thuộc service model hiện tại; flag cho phép xóa nó | Khôi phục cấu hình đúng, xem log/backup; dựng lại worker nếu còn cần |
-| `down` báo network còn endpoint hoặc không gỡ được | Có container khác vẫn kết nối network, có thể gồm orphan | Liệt kê container/network, xác định chủ sở hữu trước khi gỡ |
-| `down --remove-orphans` xong volume vẫn còn | `--remove-orphans` xử lý container, không tự xóa named volume | Đánh giá nhu cầu giữ dữ liệu; chỉ dùng `-v` khi được phép xóa |
-| Dùng `down -v` xong Redis mất dữ liệu | Named volume của mô hình hiện tại đã bị xóa | Khôi phục từ backup nếu có; tránh `-v` cho dữ liệu cần giữ |
-| Một container ngoài project không bị xóa | Nó có project label khác hoặc không phải container do Compose của project này quản lý | Kiểm tra labels; không mở rộng lệnh dọn ra toàn Docker Engine một cách tùy tiện |
-| Sau thay tên service vẫn còn container tên cũ | Container thuộc service cũ chưa bị dọn | Kiểm tra log/data và cân nhắc `--remove-orphans` khi đã xác nhận |
-| Không thấy cảnh báo orphan nhưng nghi vẫn còn container cũ | Có thể chọn project sai, dùng cách kiểm tra không hiển thị container đã dừng hoặc đã cấu hình bỏ qua phát hiện orphan | Dùng `docker ps -a` lọc nhãn và kiểm tra project/file/profile |
+| Compose warns of orphans during `up` | Containers exist in the same project for services absent from the current model | Check `-p`, `-f`, profiles, and labels before using the flag |
+| `--remove-orphans` made a running worker vanish | Worker was no longer in the active service model; flag authorized removal | Restore proper config, check logs/backups; bring worker back if still needed |
+| `down` says network has active endpoints or cannot remove | Other containers remain connected to network, possibly including orphans | List containers/networks, identify owners before removing |
+| Volumes remain after `down --remove-orphans` | `--remove-orphans` handles containers, not automatic named volume deletion | Evaluate data retention needs; pass `-v` only when deletion is permitted |
+| Redis lost data after `down -v` | Named volume in the current model was deleted | Restore from backup if available; avoid `-v` for data to preserve |
+| A container outside the project was not deleted | It carries a different project label or is not managed by this Compose project | Check labels; do not blindly broaden cleanup across the entire Engine |
+| Old-named container remains after renaming service | Container from the old service wasn't cleaned up yet | Check logs/data and consider `--remove-orphans` once verified |
+| No orphan warning yet old container seems present | Wrong project selected, inspection command hides stopped containers, or orphan detection disabled | Use `docker ps -a` filtered by labels and check project/files/profiles |
 
-### Biến `COMPOSE_IGNORE_ORPHANS` có phải là cách dọn an toàn?
+### Is `COMPOSE_IGNORE_ORPHANS` a Safe Cleanup Method?
 
-Compose hỗ trợ biến môi trường `COMPOSE_IGNORE_ORPHANS` để **tắt phát hiện orphan** trong các trường hợp tương thích nhất định. Biến này **không xóa container**, không biến orphan thành tài nguyên an toàn và không giải quyết việc dùng sai project/file/profile. Nếu thấy môi trường đã bật biến này, phải chủ động kiểm tra nhãn/container thay vì dựa vào việc không xuất hiện cảnh báo.
+Compose supports the `COMPOSE_IGNORE_ORPHANS` environment variable to **suppress orphan detection** in certain compatibility scenarios. This variable **does not delete containers**, does not make orphans safe, and does not fix mismatched projects/files/profiles. If you see an environment with this variable set, proactively inspect labels/containers instead of relying on the absence of warnings.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Self-Check Knowledge Quiz
 
-**Câu 1.** Một service `worker` vẫn chạy nhưng đã bị bỏ khỏi file Compose hiện tại. Nó có thể là orphan không?  
-**Đáp án:** Có. Orphan phụ thuộc quan hệ giữa container của project và mô hình service hiện tại, không phụ thuộc việc container chạy hay dừng.
+**Question 1.** A `worker` service is still running yet was removed from the current Compose file. Can it be an orphan?  
+**Answer:** Yes. Orphan status depends on the relationship between the project's container and the current service model, not whether the container is running or stopped.
 
-**Câu 2.** `docker compose up -d --remove-orphans` khác `docker compose down --remove-orphans` ở đâu?  
-**Đáp án:** `up` tiếp tục tạo/chạy các service còn khai báo và gỡ orphan; `down` gỡ cả các container service đang khai báo cùng orphan và network do project quản lý.
+**Question 2.** How does `docker compose up -d --remove-orphans` differ from `docker compose down --remove-orphans`?  
+**Answer:** `up` continues creating/running declared services and removes orphans; `down` removes both declared service containers and orphans along with project-managed networks.
 
-**Câu 3.** Vì sao quên `-f compose.worker.yaml` có thể nguy hiểm khi dùng `--remove-orphans`?  
-**Đáp án:** Compose nhận mô hình khác, không còn service `worker` trong tập cấu hình được chọn; container worker cũ có thể bị xem là orphan và bị xóa.
+**Question 3.** Why can omitting `-f compose.worker.yaml` be dangerous when passing `--remove-orphans`?  
+**Answer:** Compose sees a different model without `worker` in the selected configuration; the old worker container can be treated as an orphan and deleted.
 
-**Câu 4.** `--remove-orphans` có tự xóa named volume Redis không?  
-**Đáp án:** Không. Nó là tùy chọn loại bỏ **container orphan**. Việc xóa volume liên quan tới `-v` hoặc hành động quản lý volume riêng, cần đánh giá dữ liệu.
+**Question 4.** Does `--remove-orphans` automatically delete the Redis named volume?  
+**Answer:** No. It is an option to remove **orphan containers**. Volume deletion involves `-v` or separate volume management actions, requiring data evaluation.
 
-**Câu 5.** Container orphan chứa file ở `/tmp/session.txt` không mount volume. Điều gì xảy ra khi xóa container?  
-**Đáp án:** File trong lớp ghi container bị mất; muốn giữ phải xuất hoặc lưu vào vị trí bền vững trước khi xóa.
+**Question 5.** An orphan container holds a file at `/tmp/session.txt` with no volume mounted. What happens when the container is deleted?  
+**Answer:** The file in the container's writable layer is lost; to keep it, export or store it in a persistent location before removing.
 
-**Câu 6.** Muốn giữ `web`/`cache` đang chạy nhưng dọn worker không còn khai báo, chọn gì sau khi xác minh an toàn?  
-**Đáp án:** `docker compose -p TEN_PROJECT up -d --remove-orphans`.
+**Question 6.** To keep `web`/`cache` running while cleaning up an undeclared worker, what do you choose after verifying safety?  
+**Answer:** `docker compose -p PROJECT_NAME up -d --remove-orphans`.
 
-**Câu 7.** Tại sao `docker container prune` không phải cách thay thế tương đương?  
-**Đáp án:** Nó làm việc với container đã dừng trên Docker Engine, không dựa trên mô hình service của một Compose project; orphan lại có thể đang chạy.
+**Question 7.** Why is `docker container prune` not an equivalent substitute?  
+**Answer:** It targets stopped containers across the Docker Engine rather than a Compose project's service model; besides, orphans may still be running.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): `--remove-orphans` trong quá trình tạo/khởi động service.
-- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): `--remove-orphans`, `--volumes`, network và các tài nguyên bị xóa.
-- Docker Docs — [`docker compose ps`](https://docs.docker.com/reference/cli/docker/compose/ps/): xem container, trạng thái và tùy chọn hiển thị orphan.
-- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): xem mô hình đã phân tích, danh sách service/profile.
-- Docker Docs — [Specify a project name](https://docs.docker.com/compose/how-tos/project-name/): `-p`, `COMPOSE_PROJECT_NAME`, `name:` và phạm vi project.
-- Docker Docs — [Using profiles with Compose](https://docs.docker.com/compose/how-tos/profiles/): thay đổi tập service theo profile.
-- Docker Docs — [Pre-defined environment variables](https://docs.docker.com/compose/how-tos/environment-variables/envvars/): `COMPOSE_IGNORE_ORPHANS` và các biến điều khiển Compose.
+- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): `--remove-orphans` during service creation/startup.
+- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): `--remove-orphans`, `--volumes`, networks, and deleted resources.
+- Docker Docs — [`docker compose ps`](https://docs.docker.com/reference/cli/docker/compose/ps/): viewing containers, statuses, and options to display orphans.
+- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): viewing the parsed model and service/profile lists.
+- Docker Docs — [Specify a project name](https://docs.docker.com/compose/how-tos/project-name/): `-p`, `COMPOSE_PROJECT_NAME`, `name:`, and project scope.
+- Docker Docs — [Using profiles with Compose](https://docs.docker.com/compose/how-tos/profiles/): changing the active service set by profile.
+- Docker Docs — [Pre-defined environment variables](https://docs.docker.com/compose/how-tos/environment-variables/envvars/): `COMPOSE_IGNORE_ORPHANS` and Compose control variables.

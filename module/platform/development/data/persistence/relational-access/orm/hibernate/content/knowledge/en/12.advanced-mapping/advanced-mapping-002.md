@@ -1,58 +1,58 @@
-# Biểu thức đọc hoặc ghi cột với `@ColumnTransformer` trong Hibernate
+# Column Read or Write Expressions with `@ColumnTransformer` in Hibernate
 
-Trong mô hình ORM thông thường, Hibernate ánh xạ một thuộc tính Java vào một cột SQL: khi đọc, nó lấy giá trị từ cột; khi ghi, nó truyền giá trị qua tham số JDBC vào lệnh `INSERT` hoặc `UPDATE`. Nhưng có những trường hợp **giá trị trong database và giá trị mà mã Java sử dụng được biểu diễn khác nhau**, và phép chuyển đổi thích hợp nhất là một **biểu thức SQL do database thực hiện**.
+In the standard ORM model, Hibernate maps a Java property to a SQL column: when reading, it retrieves the value from the column; when writing, it passes the value via a JDBC parameter into an `INSERT` or `UPDATE` statement. However, there are cases where **the value in the database and the value used by Java code are represented differently**, and the most suitable conversion is a **SQL expression executed by the database**.
 
-Hibernate cung cấp annotation **`org.hibernate.annotations.ColumnTransformer`** để khai báo biểu thức SQL khi **đọc** (`read`) hoặc **ghi** (`write`) cột được ánh xạ. Ví dụ: database lưu nhiệt độ theo độ C nhưng domain Java làm việc theo độ F; Hibernate có thể thêm công thức chuyển đổi trực tiếp vào SQL mà phần còn lại của ứng dụng vẫn sử dụng một thuộc tính `temperatureFahrenheit`.
+Hibernate provides the annotation **`org.hibernate.annotations.ColumnTransformer`** to declare SQL expressions when **reading** (`read`) or **writing** (`write`) a mapped column. For example, the database stores temperature in Celsius while the Java domain works in Fahrenheit; Hibernate can embed the conversion formula directly into SQL while the rest of the application simply uses a `temperatureFahrenheit` property.
 
-Đây là một tính năng **đặc thù của Hibernate**, thuộc nhóm ánh xạ nâng cao. Nó hữu ích cho chuyển đổi đơn vị, giá trị được chuẩn hóa bằng hàm SQL, và một số cơ chế xử lý dữ liệu tại database. Để sử dụng đúng, cần hiểu hình dạng biểu thức, số lượng placeholder `?`, cách đồng bộ trạng thái entity, kiểu dữ liệu SQL và ranh giới của những truy vấn không đi qua mapping ORM.
+This is a **Hibernate-specific** feature belonging to advanced mapping. It is useful for unit conversions, values normalized by SQL functions, and certain database-level data processing mechanisms. To use it properly, you need to understand expression shapes, `?` placeholder counts, entity state synchronization, SQL data types, and the boundaries of queries that bypass ORM mappings.
 
-## 1. Vị trí của ColumnTransformer trong quá trình ORM
+## 1. Where ColumnTransformer Fits in the ORM Process
 
-Hãy phân biệt ba lớp giá trị:
+Let us distinguish three layers of values:
 
-1. **Giá trị Java:** giá trị mà entity và business logic đọc/ghi, ví dụ `77.0°F`.
-2. **Biểu thức SQL:** phép tính mà Hibernate thêm vào câu lệnh, ví dụ `(? - 32.0) * 5.0 / 9.0`.
-3. **Giá trị database:** giá trị nằm trong cột vật lý, ví dụ `25.0°C`.
+1. **Java value:** the value read and written by the entity and business logic, e.g. `77.0°F`.
+2. **SQL expression:** the calculation Hibernate embeds into statements, e.g. `(? - 32.0) * 5.0 / 9.0`.
+3. **Database value:** the value stored in the physical column, e.g. `25.0°C`.
 
 ```mermaid
 flowchart LR
-    JAVA["Entity Java: 77.0 °F"] --> W["Biểu thức write: (?-32)*5/9"]
-    W --> DB[("Cột temperature_c: 25.0 °C")]
-    DB --> R["Biểu thức read: temperature_c*9/5+32"]
-    R --> BACK["Entity Java: 77.0 °F"]
+    JAVA["Java Entity: 77.0 °F"] --> W["Write expression: (?-32)*5/9"]
+    W --> DB[("Column temperature_c: 25.0 °C")]
+    DB --> R["Read expression: temperature_c*9/5+32"]
+    R --> BACK["Java Entity: 77.0 °F"]
 ```
 
-Với phép đọc:
+For reads:
 
 ```text
 Database column -> SQL read expression -> JDBC result -> Java property
 ```
 
-Với phép ghi:
+For writes:
 
 ```text
 Java property -> JDBC parameter ? -> SQL write expression -> Database column
 ```
 
-Nếu phép đọc và phép ghi được thiết kế là hai phép biến đổi **nghịch đảo phù hợp**, phần lớn mã nghiệp vụ không cần biết cách database lưu giá trị.
+If the read and write transformations are designed as **proper inverses**, most business code does not need to know how the database stores the value.
 
-### So với mapping cột thông thường
+### Compared to Standard Column Mapping
 
-Không dùng transformer:
+Without a transformer:
 
 ```java
 @Column(name = "temperature_c")
 private Double temperatureCelsius;
 ```
 
-Một cách đọc/ghi khái quát:
+Conceptual read/write:
 
 ```sql
 SELECT temperature_c FROM sensor_readings WHERE id = ?;
 UPDATE sensor_readings SET temperature_c = ? WHERE id = ?;
 ```
 
-Dùng transformer:
+With a transformer:
 
 ```java
 @Column(name = "temperature_c")
@@ -63,7 +63,7 @@ Dùng transformer:
 private Double temperatureFahrenheit;
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT temperature_c * 9.0 / 5.0 + 32.0
@@ -75,17 +75,17 @@ SET temperature_c = (? - 32.0) * 5.0 / 9.0
 WHERE id = ?;
 ```
 
-Trong cả hai trường hợp, tên **cột vật lý** vẫn là `temperature_c`. Transformer chỉ thay cách Hibernate **đọc biểu thức** và **gán giá trị** ở SQL.
+In both cases, the **physical column** name remains `temperature_c`. The transformer only changes how Hibernate **reads the expression** and **assigns the value** in SQL.
 
-## 2. Cú pháp của `@ColumnTransformer`
+## 2. Syntax of `@ColumnTransformer`
 
-Annotation nằm trong package:
+The annotation resides in the package:
 
 ```java
 import org.hibernate.annotations.ColumnTransformer;
 ```
 
-Dạng tổng quát:
+General form:
 
 ```java
 @Column(name = "physical_column")
@@ -96,23 +96,23 @@ Dạng tổng quát:
 private SomeType property;
 ```
 
-Các thành phần quan trọng:
+Key components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `@Column(name = "...")` | Xác định tên cột được ánh xạ |
-| `@ColumnTransformer(read = "...")` | Biểu thức SQL được sử dụng để đọc giá trị từ cột |
-| `@ColumnTransformer(write = "...")` | Biểu thức SQL được sử dụng khi ghi giá trị vào cột |
-| `forColumn = "..."` | Xác định cột đích nếu một thuộc tính ánh xạ tới nhiều cột |
-| `?` trong `write` | Vị trí cho **một** giá trị được Hibernate bind qua JDBC |
+| `@Column(name = "...")` | Specifies the mapped column name |
+| `@ColumnTransformer(read = "...")` | SQL expression used to read the value from the column |
+| `@ColumnTransformer(write = "...")` | SQL expression used when writing the value to the column |
+| `forColumn = "..."` | Specifies the target column if one property maps to multiple columns |
+| `?` in `write` | Placeholder for the **single** value Hibernate binds via JDBC |
 
-Có thể chỉ khai báo `read`, chỉ `write` hoặc cả hai. Nhưng lựa chọn này ảnh hưởng tính nhất quán giữa giá trị Java và database; cần xem xét trường hợp chỉ có phép ghi ở phần sau.
+You can declare only `read`, only `write`, or both. However, this choice affects consistency between Java and database values; we examine the write-only case in a later section.
 
-### Quy tắc bắt buộc với biểu thức `write`
+### Mandatory Rule for `write` Expressions
 
-**Biểu thức ghi phải chứa chính xác một JDBC parameter placeholder `?`.**
+**A write expression must contain exactly one JDBC parameter placeholder `?`.**
 
-Ví dụ hợp lệ về hình dạng:
+Valid shapes:
 
 ```java
 @ColumnTransformer(write = "upper(?)")
@@ -120,28 +120,28 @@ Ví dụ hợp lệ về hình dạng:
 @ColumnTransformer(write = "(? - 32.0) * 5.0 / 9.0")
 ```
 
-Mỗi dòng trên chỉ là ví dụ một annotation thay thế nhau cho một property; không đặt đồng thời ba annotation lên cùng một cột như thể ba phép ghi được xếp nối tiếp.
+Each line above is an alternative example of a single annotation for a property; do not place all three annotations simultaneously on the same column as if three writes were chained.
 
-Ví dụ không phù hợp:
+Unsuitable examples:
 
 ```java
-// Thiếu placeholder: Hibernate không có nơi bind property value.
+// Missing placeholder: Hibernate has nowhere to bind the property value.
 @ColumnTransformer(write = "CURRENT_TIMESTAMP")
 
-// Hai placeholder: không phù hợp giao kèo một giá trị property.
+// Two placeholders: violates the single-property-value contract.
 @ColumnTransformer(write = "coalesce(?, ?)")
 
-// Không tự viết biểu thức SQL bằng cách nối dữ liệu người dùng.
+// Do not write SQL expressions by embedding user data directly.
 @ColumnTransformer(write = "'some user value'")
 ```
 
-Tính chính xác của `?` quan trọng vì Hibernate cần biết nó sẽ bind **một giá trị của property** vào đâu. Những tham số động bổ sung không thể được giả định sẽ truyền vào từ annotation như một câu SQL chuẩn bị độc lập.
+The exact count of `?` matters because Hibernate needs to know where to bind the **single property value**. Extra dynamic parameters cannot be assumed to be passed into the annotation like an independent prepared SQL statement.
 
-### Quy tắc với biểu thức `read`
+### Rules for `read` Expressions
 
-Biểu thức `read` phải tạo ra giá trị có thể được ánh xạ về kiểu Java của property và thường phải **tham chiếu tên cột tương ứng**.
+The `read` expression must produce a value that can be mapped to the property's Java type and usually must **reference the corresponding column name**.
 
-Ví dụ:
+For example:
 
 ```java
 @Column(name = "temperature_c")
@@ -151,26 +151,26 @@ Ví dụ:
 private Double temperatureFahrenheit;
 ```
 
-Đoạn `read` không dùng `?` như giá trị của property. Nó là biểu thức áp dụng vào cột database. Khi Hibernate sinh SQL, provider xử lý alias/định danh theo mapping; đừng tự chèn alias như `t.temperature_c` rồi giả định alias ấy luôn tồn tại trong mọi câu truy vấn mà Hibernate tạo.
+The `read` fragment does not use `?` as the property value. It is an expression applied to the database column. When Hibernate generates SQL, the provider handles aliases/identifiers based on the mapping; do not hardcode an alias like `t.temperature_c` assuming that alias exists in every query Hibernate generates.
 
-### Không phải SQL SELECT/UPDATE hoàn chỉnh
+### Not a Full SQL SELECT/UPDATE Statement
 
-`read` nên là **một biểu thức SQL** trả về giá trị, không phải chuỗi đầy đủ kiểu `SELECT ... FROM ...`. Tương tự `write` là **biểu thức ở vế phải phép gán**, không phải `UPDATE table SET ...` hoàn chỉnh.
+`read` should be **a SQL expression** returning a value, not a complete `SELECT ... FROM ...` string. Similarly, `write` is **the right-hand expression of an assignment**, not a full `UPDATE table SET ...` statement.
 
-Ví dụ:
+For example:
 
 ```java
 read  = "upper(display_name)"
 write = "lower(?)"
 ```
 
-Hibernate tự ghép biểu thức vào SQL được sinh theo mapping của entity.
+Hibernate automatically embeds the expression into the SQL generated for the entity mapping.
 
-## 3. Ví dụ thực tế: Java dùng Fahrenheit, database lưu Celsius
+## 3. Practical Example: Java Uses Fahrenheit, Database Stores Celsius
 
-Ví dụ này là một phép chuyển đổi đơn vị hai chiều rõ ràng, thích hợp để hiểu đúng cơ chế `ColumnTransformer`.
+This example is a clear two-way unit conversion, ideal for understanding the mechanics of `ColumnTransformer`.
 
-Giả sử database có bảng:
+Suppose the database has the table:
 
 ```sql
 CREATE TABLE sensor_readings (
@@ -180,9 +180,9 @@ CREATE TABLE sensor_readings (
 );
 ```
 
-Đây là DDL minh họa theo cú pháp SQL quen thuộc ở PostgreSQL; ở một database khác, cú pháp identity và kiểu dữ liệu có thể khác. Bảng lưu **độ C** trong cột `temperature_c`.
+This is illustrative DDL in familiar PostgreSQL syntax; in another database, identity syntax and data types may differ. The table stores **Celsius** in the `temperature_c` column.
 
-Entity Java lại muốn dùng **độ F**:
+The Java entity wants to work with **Fahrenheit**:
 
 ```java
 import jakarta.persistence.Column;
@@ -212,7 +212,7 @@ public class SensorReading {
     private Double temperatureFahrenheit;
 
     protected SensorReading() {
-        // JPA yêu cầu constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public SensorReading(String sensorCode, double temperatureFahrenheit) {
@@ -238,16 +238,16 @@ public class SensorReading {
 }
 ```
 
-Trong Java, giá trị `temperatureFahrenheit` có ý nghĩa là Fahrenheit. Trong database, cột `temperature_c` có ý nghĩa Celsius. Hai phép tính:
+In Java, `temperatureFahrenheit` represents Fahrenheit. In the database, `temperature_c` represents Celsius. The two formulas:
 
 \[
 C = (F - 32)\times \frac{5}{9},\qquad
 F = C\times \frac{9}{5}+32
 \]
 
-Với `77°F`, giá trị được lưu về mặt toán học là `25°C`. Khi tải lại entity, `25°C` được biến đổi thành `77°F`.
+For `77°F`, the stored value is mathematically `25°C`. When reloading the entity, `25°C` is transformed back to `77°F`.
 
-### Ghi một entity mới
+### Persisting a New Entity
 
 ```java
 SensorReading reading =
@@ -256,7 +256,7 @@ SensorReading reading =
 entityManager.persist(reading);
 ```
 
-SQL có thể tương đương:
+Equivalent SQL may look like:
 
 ```sql
 INSERT INTO sensor_readings (
@@ -269,9 +269,9 @@ VALUES (
 );
 ```
 
-Hibernate bind `"SENSOR-01"` vào tham số chuỗi và `77.0` vào placeholder của transformer. Database tính giá trị độ C trước khi lưu vào `temperature_c`.
+Hibernate binds `"SENSOR-01"` to the string parameter and `77.0` to the transformer placeholder. The database computes the Celsius value before storing it in `temperature_c`.
 
-### Đọc entity từ database
+### Reading an Entity from the Database
 
 ```java
 SensorReading reading =
@@ -280,7 +280,7 @@ SensorReading reading =
 Double fahrenheit = reading.getTemperatureFahrenheit();
 ```
 
-SQL đọc có thể được tạo với công thức:
+The read SQL may be generated with the formula:
 
 ```sql
 SELECT
@@ -291,9 +291,9 @@ FROM sensor_readings
 WHERE id = ?;
 ```
 
-`getTemperatureFahrenheit()` nhận giá trị của biểu thức đọc chứ không phải trực tiếp số lưu trong `temperature_c`.
+`getTemperatureFahrenheit()` receives the value of the read expression rather than the raw number stored in `temperature_c`.
 
-### Cập nhật một entity managed
+### Updating a Managed Entity
 
 ```java
 SensorReading reading =
@@ -301,10 +301,10 @@ SensorReading reading =
 
 reading.setTemperatureFahrenheit(98.6);
 
-// Khi flush, Hibernate cập nhật giá trị đã được biến đổi.
+// On flush, Hibernate updates with the transformed value.
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 UPDATE sensor_readings
@@ -312,39 +312,39 @@ SET temperature_c = (? - 32.0) * 5.0 / 9.0
 WHERE id = ?;
 ```
 
-Với `98.6°F`, database nhận giá trị độ C khoảng `37.0`. Nếu entity có `@Version`, Hibernate có thể bổ sung điều kiện version và cập nhật trường version theo cơ chế optimistic locking.
+For `98.6°F`, the database receives a Celsius value of about `37.0`. If the entity has `@Version`, Hibernate can add the version condition and update the version field according to optimistic locking.
 
-**Lưu ý:** các con số ở ví dụ dùng `Double`. Phép tính số thực có thể có sai số làm tròn. Nếu dữ liệu là tiền hoặc đại lượng cần độ chính xác cố định, cần dùng kiểu SQL/Java và quy tắc rounding tương ứng.
+**Note:** the numbers in the example use `Double`. Floating-point arithmetic can introduce rounding errors. If the data is money or quantities requiring fixed precision, use appropriate SQL/Java types and rounding rules.
 
-## 4. `read` và `write` có nhất thiết phải là phép nghịch đảo?
+## 4. Must `read` and `write` Be Inverses?
 
-Đối với mapping muốn Java luôn nhìn thấy cùng ý nghĩa sau khi ghi và đọc lại, **nên xây dựng hai biểu thức sao cho kết quả đọc lại tương đương giá trị đã ghi**.
+For mappings where Java should always observe the same semantic value after writing and re-reading, **you should construct both expressions so that the read result matches the written value**.
 
-Ký hiệu:
+Notation:
 
-- `W(v)` là phép biến đổi SQL khi ghi giá trị Java `v`.
-- `R(c)` là phép biến đổi SQL khi đọc cột chứa giá trị `c`.
+- `W(v)` is the SQL transformation when writing Java value `v`.
+- `R(c)` is the SQL transformation when reading the column containing `c`.
 
-Mục tiêu thường là:
+The usual goal is:
 
 \[
 R(W(v)) \approx v
 \]
 
-Dấu “gần bằng” là phù hợp khi phép biến đổi liên quan số thực, rounding hoặc chuyển đổi có mất thông tin.
+The "approximately equal" sign is appropriate when transformations involve floating-point math, rounding, or lossy conversions.
 
-Trong ví dụ nhiệt độ:
+In the temperature example:
 
 ```text
 W(77.0) = (77 - 32) * 5 / 9 = 25.0
 R(25.0) = 25 * 9 / 5 + 32 = 77.0
 ```
 
-Đây là mối quan hệ hai chiều mà Hibernate có thể dùng để coi giá trị Java đang được quản lý là đồng bộ với trạng thái đọc từ database theo ý nghĩa của mapping.
+This is a bidirectional relationship where Hibernate can treat the managed Java value as consistent with the state read from the database according to the mapping semantics.
 
-### Khi phép đọc không đảo ngược được phép ghi
+### When the Read Cannot Reverse the Write
 
-Ví dụ:
+For example:
 
 ```java
 @Column(name = "search_code")
@@ -352,42 +352,42 @@ Ví dụ:
 private String searchCode;
 ```
 
-Giả sử Java gọi:
+Suppose Java calls:
 
 ```java
 entity.setSearchCode("AbC");
 ```
 
-Database lưu `abc` nhưng object Java có thể vẫn giữ `AbC` trong cùng Persistence Context. Nếu tải lại ở một context khác (không khai báo `read`), nó sẽ nhận `abc`.
+The database stores `abc`, but the Java object may still hold `AbC` in the same Persistence Context. If reloaded in another context (with no `read` expression declared), it will receive `abc`.
 
-Kết quả:
+Result:
 
 ```text
-Giá trị Java trước ghi: "AbC"
-Giá trị database sau ghi: "abc"
-Giá trị Java sau tải lại: "abc"
+Java value before write: "AbC"
+Database value after write: "abc"
+Java value after reload: "abc"
 ```
 
-Với một phép chuẩn hóa mất thông tin như `lower`, không có phép đọc nào khôi phục được chữ hoa ban đầu từ dữ liệu đã hạ chữ thường. Nếu domain định nghĩa `searchCode` luôn phải viết thường, nên chuẩn hóa ở Java trước khi gán hoặc thiết kế property API một cách nhất quán, thay vì trông chờ giá trị gốc vẫn giữ nguyên sau refresh.
+With a lossy normalization like `lower`, no read expression can recover the original uppercase letters from lowercased data. If the domain defines `searchCode` as always lowercase, normalize in Java before setting or design the property API consistently instead of expecting the original casing to survive a refresh.
 
-### Vì sao trạng thái trong Persistence Context có thể lệch?
+### Why Can Persistence Context State Diverge?
 
-Hibernate theo dõi entity managed và có thể sử dụng giá trị đang ở Java để dirty checking. Khi SQL ghi biến đổi giá trị một chiều, **giá trị trong object và giá trị lưu dưới database có thể khác nhau**.
+Hibernate tracks managed entities and can use the current Java value for dirty checking. When SQL write transforms the value in one direction, **the value in the object and the value stored in the database may differ**.
 
-Hibernate có cơ chế nhận diện trường hợp phép ghi không có phép đọc nghịch đảo phù hợp, và trong một số cấu hình/phiên bản có thể cần làm mới trạng thái sau `INSERT` hoặc `UPDATE`. Annotation `@Generated` của Hibernate có thể được sử dụng để yêu cầu tái đọc một giá trị sau thao tác ghi trong những trường hợp được hỗ trợ; chi tiết phụ thuộc phiên bản và mapping.
+Hibernate has mechanisms to recognize when a write lacks a suitable inverse read, and in some configurations/versions may need to refresh state after `INSERT` or `UPDATE`. Hibernate's `@Generated` annotation can be used to request re-reading a value after a write in supported cases; details depend on version and mapping.
 
-Điều cần nhớ:
+Things to remember:
 
-- **Không mặc định** object Java tự được đổi thành giá trị chuẩn hóa sau khi SQL chạy.
-- Nếu yêu cầu giá trị chính xác ngay sau ghi, hãy thiết kế phép biến đổi nhất quán hoặc **refresh/reload** ở điểm thích hợp.
-- Hibernate không thể chứng minh về mặt toán học rằng hai chuỗi SQL do bạn cung cấp là nghịch đảo hoàn hảo cho mọi đầu vào.
-- Nếu phép biến đổi có mất thông tin, hãy coi giá trị được lưu và giá trị đầu vào có thể khác nhau theo thiết kế.
+- **Do not assume** the Java object automatically changes to the normalized value after SQL runs.
+- If the exact post-write value is required immediately, design consistent transformations or **refresh/reload** at the appropriate point.
+- Hibernate cannot mathematically prove that two SQL strings you supply are perfect inverses for all inputs.
+- If the transformation is lossy, expect the stored value and input value to differ by design.
 
-## 5. Chỉ dùng `read`: trình bày giá trị đã lưu qua SQL
+## 5. `read`-Only: Presenting Stored Values Through SQL
 
-Có những trường hợp database đã lưu một giá trị ổn định, nhưng ứng dụng muốn đọc qua một hàm SQL.
+There are cases where the database stores a stable value, but the application wants to read it through a SQL function.
 
-Ví dụ cho mục đích đọc, muốn không bao giờ nhận `NULL` ở Java:
+For instance, for reading purposes, wanting never to receive `NULL` in Java:
 
 ```java
 @Column(name = "discount_rate")
@@ -395,11 +395,11 @@ Ví dụ cho mục đích đọc, muốn không bao giờ nhận `NULL` ở Java
 private java.math.BigDecimal discountRate;
 ```
 
-Nếu cột `discount_rate` là `NULL`, phép đọc sẽ trả về `0` theo biểu thức SQL. Đây là **quy tắc đọc**, không đồng nghĩa cột DB thực sự đổi từ `NULL` sang `0`.
+If `discount_rate` is `NULL`, reading returns `0` per the SQL expression. This is a **read rule**, not meaning the DB column actually changed from `NULL` to `0`.
 
-Nếu code cập nhật `discountRate` và property có quyền ghi bình thường, khi không khai báo `write`, Hibernate dùng giá trị Java làm tham số gán cột theo mapping thông thường. Đừng đánh đồng `read = coalesce(...)` với một database default hoặc constraint.
+If code updates `discountRate` and the property is normally writable, with no `write` declared, Hibernate binds the Java value as a regular column assignment. Do not equate `read = coalesce(...)` with a database default or constraint.
 
-Một tình huống khác là lấy phần số của một trường:
+Another scenario is rounding a numeric field:
 
 ```java
 @Column(name = "stored_amount")
@@ -407,15 +407,15 @@ Một tình huống khác là lấy phần số của một trường:
 private java.math.BigDecimal displayedAmount;
 ```
 
-Việc đọc có thể làm tròn giá trị, nhưng nếu field vẫn có thể ghi thì nghiệp vụ phải hiểu đây là property có khả năng round-trip mất độ chính xác. Nếu chỉ cần một giá trị tính toán để hiển thị, `@Formula` hoặc projection có thể diễn đạt mục tiêu tốt hơn.
+Reading may round the value, but if the field remains writable, the business logic must understand this property can lose precision on round-trips. If you only need a computed display value, `@Formula` or a projection may express the intent better.
 
-### `read` không thay đổi dữ liệu gốc
+### `read` Does Not Modify Underlying Data
 
-Nếu cần dữ liệu ở DB thực sự được chuẩn hóa, `read` không giải quyết điều đó. Nó chỉ thay biểu thức truy xuất. Tương tự, nếu một hệ thống khác đọc trực tiếp cột qua SQL thông thường, hệ thống đó vẫn thấy giá trị vật lý ban đầu.
+If the DB data itself needs to be normalized, `read` does not accomplish that. It only alters the retrieval expression. Likewise, if another system queries the column directly with ordinary SQL, it still sees the original physical value.
 
-## 6. Chỉ dùng `write`: chuẩn hóa giá trị ở database
+## 6. `write`-Only: Normalizing Values at the Database
 
-Cách dùng này thích hợp khi muốn DB thực hiện một biểu thức vào lúc ghi, ví dụ:
+This usage fits when you want the DB to apply an expression at write time, for example:
 
 ```java
 @Column(name = "normalized_email")
@@ -423,46 +423,46 @@ Cách dùng này thích hợp khi muốn DB thực hiện một biểu thức v�
 private String normalizedEmail;
 ```
 
-SQL có thể là:
+The SQL may be:
 
 ```sql
 INSERT INTO contacts (normalized_email)
 VALUES (lower(trim(?)));
 ```
 
-Tuy nhiên, nếu application gán:
+However, if the application assigns:
 
 ```java
 contact.setNormalizedEmail("  Hello@Example.COM  ");
 ```
 
-thì database lưu `hello@example.com`; object Java chưa chắc được cập nhật ngay thành chuỗi chuẩn hóa. Nếu domain đặt tên property là `normalizedEmail`, cần bảo đảm getter phản ánh đúng khái niệm ấy.
+the database stores `hello@example.com`; the Java object is not guaranteed to immediately update to the normalized string. If the domain names the property `normalizedEmail`, ensure the getter reflects that concept accurately.
 
-Các cách tiếp cận:
+Approaches:
 
-1. Chuẩn hóa ở Java trước khi gán, rồi dùng constraint database bổ sung.
-2. Có phép đọc và ghi nhất quán về mặt business semantics.
-3. Làm mới entity khi cần trạng thái DB sau biến đổi.
-4. Dùng database generated/default/trigger kết hợp cơ chế đồng bộ phù hợp nếu database thực sự là nơi sở hữu giá trị.
+1. Normalize in Java before assigning, and enforce with a database constraint.
+2. Provide semantically consistent read and write behavior.
+3. Refresh the entity when the transformed DB state is needed.
+4. Use database generated/default/trigger with appropriate synchronization if the database truly owns the value.
 
-Không nên thêm `@ColumnTransformer(write = ...)` chỉ vì muốn tránh một dòng `value.toLowerCase()` trong Java; hãy chọn nó khi **xử lý ở database** có lý do rõ ràng, chẳng hạn tương thích dữ liệu cũ hoặc dùng hàm SQL chuyên biệt.
+Do not add `@ColumnTransformer(write = ...)` merely to avoid a one-line `value.toLowerCase()` in Java; choose it when **database-side processing** has a clear reason, such as legacy compatibility or specialized SQL functions.
 
-## 7. `@ColumnTransformer` và SQL sinh bởi Hibernate
+## 7. `@ColumnTransformer` and Hibernate-Generated SQL
 
-Hibernate dùng metadata mapping khi sinh các thao tác ORM. Một số minh họa với entity `SensorReading`:
+Hibernate uses mapping metadata when generating ORM operations. Illustrations with the `SensorReading` entity:
 
-| Thao tác | Vai trò của transformer |
+| Operation | Role of Transformer |
 | --- | --- |
-| `persist(new SensorReading(...))` | `write` xuất hiện ở giá trị cần INSERT |
-| Sửa property managed rồi flush | `write` xuất hiện ở giá trị cần UPDATE |
-| `find(SensorReading.class, id)` khi cần tải từ DB | `read` xuất hiện ở phần đọc property |
-| JPQL `select r.temperatureFahrenheit` | Hibernate có thể dùng biểu thức đọc của property khi dựng SQL |
-| JPQL `where r.temperatureFahrenheit > :x` | Biểu thức mapping có thể ảnh hưởng SQL predicate; phải xem SQL thực tế |
-| Native SQL trực tiếp vào `sensor_readings.temperature_c` | Không tự áp dụng transformer của entity cho câu SQL do bạn tự viết |
-| JDBC thuần hoặc ETL ghi bảng | Không đi qua annotation Hibernate |
-| Trigger/default của DB | Hoạt động độc lập với transformer, trừ khi SQL/mapping phối hợp rõ ràng |
+| `persist(new SensorReading(...))` | `write` appears on the value to INSERT |
+| Modify managed property then flush | `write` appears on the value to UPDATE |
+| `find(SensorReading.class, id)` when loading from DB | `read` appears when reading the property |
+| JPQL `select r.temperatureFahrenheit` | Hibernate can use the property's read expression when building SQL |
+| JPQL `where r.temperatureFahrenheit > :x` | Mapping expression can affect the SQL predicate; inspect actual SQL |
+| Direct native SQL on `sensor_readings.temperature_c` | Does not automatically apply the entity's transformer to hand-written SQL |
+| Plain JDBC or ETL writing to the table | Does not go through Hibernate annotations |
+| DB triggers/defaults | Operate independently of the transformer unless SQL/mapping explicitly coordinate |
 
-Đối với JPQL predicate, biểu thức đọc có thể làm thay đổi cách database thực thi điều kiện lọc. Ví dụ:
+For JPQL predicates, the read expression can alter how the database executes filtering. For example:
 
 ```java
 List<SensorReading> hotReadings =
@@ -474,19 +474,19 @@ List<SensorReading> hotReadings =
     .getResultList();
 ```
 
-Hibernate phải diễn đạt ý nghĩa property theo mapping khi biên dịch SQL, nhưng **không nên đoán nguyên văn SQL** hoặc hiệu năng chỉ từ JPQL; hãy xem query thực tế do provider và dialect tạo.
+Hibernate must express the property's meaning per the mapping when compiling SQL, but **do not guess the exact verbatim SQL** or performance from JPQL alone; inspect the actual query produced by your provider and dialect.
 
-### Biểu thức SQL chỉ có ý nghĩa ở DB đang dùng
+### SQL Expressions Only Have Meaning in the Target DB
 
-Các hàm như `upper`, `lower`, `round`, `coalesce` có độ phổ biến khá cao, nhưng phép cast, toán học, xử lý JSON, mã hóa và các hàm đặc biệt có thể khác giữa PostgreSQL, MySQL, SQL Server, Oracle hoặc H2.
+Functions like `upper`, `lower`, `round`, and `coalesce` are widely supported, whereas casts, math, JSON processing, encryption, and specialized functions can differ across PostgreSQL, MySQL, SQL Server, Oracle, or H2.
 
-`@ColumnTransformer` dùng **SQL fragment**, không phải JPQL expression được dịch tự động một cách portable. Nếu đổi database hoặc dialect, phải kiểm tra lại biểu thức.
+`@ColumnTransformer` uses a **SQL fragment**, not a portably translated JPQL expression. If you change databases or dialects, re-verify the expression.
 
-## 8. Ví dụ tiền tệ: lưu đơn vị nhỏ nhất, trả về đơn vị hiển thị
+## 8. Monetary Example: Storing Smallest Units, Returning Display Units
 
-Một ứng dụng có thể lưu tiền bằng **đơn vị nhỏ nhất** như cents trong database để tránh số thực nhị phân, trong khi Java sử dụng `BigDecimal` theo đơn vị tiền.
+An application may store money in **minor units** like cents in the database to avoid binary floating-point issues, while Java uses `BigDecimal` in major currency units.
 
-Giả sử cột `price_cents` là số nguyên:
+Suppose `price_cents` is an integer column:
 
 ```sql
 CREATE TABLE catalog_prices (
@@ -495,7 +495,7 @@ CREATE TABLE catalog_prices (
 );
 ```
 
-Về mặt công thức:
+In formula terms:
 
 \[
 \text{priceDecimal} = \frac{\text{priceCents}}{100}
@@ -505,7 +505,7 @@ Về mặt công thức:
 \text{priceCents} = \operatorname{round}(\text{priceDecimal} \times 100)
 \]
 
-Một mapping transformer minh họa:
+An illustrative transformer mapping:
 
 ```java
 @Entity
@@ -530,21 +530,21 @@ public class CatalogPrice {
 }
 ```
 
-Đây là ví dụ cho cơ chế biểu thức, **không phải lời bảo đảm mapping trên portable không cần điều chỉnh**. Một số database trả về kiểu số khác từ `price_cents / 100.0` hoặc từ `round(...)`; để lưu vào cột `BIGINT` có thể cần `CAST` rõ ràng. Hibernate cũng cần biết kiểu JDBC và có thể có khác biệt khi schema validation thấy kiểu Java `BigDecimal` nhưng cột vật lý là `BIGINT`.
+This illustrates the expression mechanism, **not a guarantee of unadjusted portable mapping**. Some databases return different numeric types from `price_cents / 100.0` or `round(...)`; storing into a `BIGINT` column may require an explicit `CAST`. Hibernate also needs to know the JDBC type, and schema validation may flag a mismatch between Java `BigDecimal` and a physical `BIGINT` column.
 
-Nếu yêu cầu chính là chuyển `BigDecimal` sang `Long` ở tầng ứng dụng, **`AttributeConverter`** thường là lựa chọn đơn giản và portable hơn. Transformer hợp lý hơn khi bắt buộc dùng hàm SQL, tương thích với dữ liệu cũ hoặc khai thác xử lý của database.
+If the primary need is converting `BigDecimal` to `Long` at the application layer, **`AttributeConverter`** is usually simpler and more portable. A transformer makes more sense when SQL functions are mandatory, for legacy compatibility, or to leverage database processing.
 
-Với tiền, nhất định xác định currency, scale, rounding mode và giới hạn giá trị, không chỉ áp dụng một phép nhân chia. Ví dụ `USD` có hai chữ số phần lẻ thường gặp, nhưng không phải mọi loại tiền đều giống nhau.
+For money, always define currency, scale, rounding mode, and value bounds—not just a multiplication/division formula. For instance, `USD` commonly has two decimal places, but not all currencies are the same.
 
-## 9. Ví dụ hàm SQL chuyên biệt: dữ liệu được biến đổi ở database
+## 9. Specialized SQL Function Example: Database-Side Data Transformation
 
-Một trong các lý do cân nhắc `@ColumnTransformer` là database có hàm riêng mà Java không thực hiện trực tiếp.
+One reason to consider `@ColumnTransformer` is that the database provides a dedicated function that Java does not execute directly.
 
-### Mã hóa bằng hàm PostgreSQL: ví dụ khái niệm
+### Encryption with PostgreSQL Functions: Conceptual Example
 
-Trong PostgreSQL có extension `pgcrypto`, các hàm như `pgp_sym_encrypt` và `pgp_sym_decrypt` có thể mã hóa/giải mã ở tầng SQL.
+PostgreSQL has the `pgcrypto` extension, where functions like `pgp_sym_encrypt` and `pgp_sym_decrypt` can encrypt/decrypt at the SQL layer.
 
-Biểu thức minh họa:
+Illustrative expression:
 
 ```java
 @Column(name = "secret_bytes")
@@ -555,39 +555,39 @@ Biểu thức minh họa:
 private String secret;
 ```
 
-Nếu Hibernate sử dụng cặp biểu thức này trong SQL, ý tưởng là:
+If Hibernate uses this expression pair in SQL, the idea is:
 
 ```sql
--- Biểu thức ghi cho cột BYTEA:
+-- Write expression for a BYTEA column:
 pgp_sym_encrypt(?, current_setting('app.crypto_key'))
 
--- Biểu thức đọc để lấy nội dung text:
+-- Read expression to extract text content:
 pgp_sym_decrypt(secret_bytes, current_setting('app.crypto_key'))
 ```
 
-Ví dụ này **chỉ mô tả ý tưởng**, chưa phải entity hoàn chỉnh có thể sao chép vào mọi dự án: `pgcrypto` cần được cài đặt, cột thường có kiểu `BYTEA`, kiểu JDBC/DDL mapping của Java `String` cần được xử lý phù hợp, cấu hình schema validation và dialect phải tương thích.
+This example **only illustrates the concept** and is not a complete entity ready to copy into any project: `pgcrypto` must be installed, the column typically has type `BYTEA`, JDBC/DDL mapping for Java `String` must be handled appropriately, and schema validation and dialect settings must be compatible.
 
-Một ứng dụng dùng encryption tại database còn cần quyết định:
+An application using database-level encryption must also decide:
 
-- Ai có quyền truy cập khóa và cách cấp/luân chuyển khóa.
-- Khóa có được đưa vào session DB bằng cơ chế an toàn hay không.
-- Cách bảo đảm connection pool không rò rỉ cấu hình session giữa tenant/request.
-- Cách ghi log/query tracing không làm lộ plaintext hoặc khóa.
-- Việc tìm kiếm, indexing và unique constraint trên ciphertext có còn đạt yêu cầu không.
-- Cơ chế rotation/backup/restore dữ liệu và khóa mã hóa.
-- Ảnh hưởng của native SQL, ETL hoặc các công cụ đọc DB không qua Hibernate.
+- Who has access to keys and how keys are provisioned/rotated.
+- Whether the key is passed into the DB session via a secure mechanism.
+- How to ensure connection pools do not leak session settings across tenants/requests.
+- How logging/query tracing avoids exposing plaintext or keys.
+- Whether searching, indexing, and unique constraints on ciphertext still meet requirements.
+- Mechanisms for key rotation, backup, and restore of encrypted data and keys.
+- Impact on native SQL, ETL, or tools reading the DB outside Hibernate.
 
-**Không hard-code secret vào annotation SQL**. Mọi chuỗi trong annotation thường nằm trong mã nguồn và metadata runtime; lấy khóa qua một cấu hình DB/session có chính sách bảo mật rõ ràng chỉ là một phần của giải pháp. Mã hóa không thay thế xác thực, phân quyền hay quản lý dữ liệu nhạy cảm.
+**Never hardcode secrets into annotation SQL.** Any string in an annotation typically resides in source code and runtime metadata; retrieving a key via a DB/session setting with a clear security policy is only one part of the solution. Encryption does not replace authentication, authorization, or sensitive data governance.
 
-### Trường hợp nào không nên dùng transformer?
+### When Should You Avoid a Transformer?
 
-Nếu mục tiêu chỉ là tránh một phép đổi kiểu đơn giản ở Java, hoặc database không cung cấp hàm đáng dùng, việc đẩy logic vào SQL có thể tăng chi phí vận hành và giảm khả năng di chuyển database. Trong trường hợp mã hóa, cân nhắc giải pháp chuẩn ở tầng ứng dụng hoặc dịch vụ quản lý khóa theo yêu cầu hệ thống, thay vì mặc định SQL transformer là phương pháp tốt nhất.
+If the goal is merely to avoid a simple type conversion in Java, or the database lacks a compelling function, pushing logic into SQL can raise operational costs and reduce database portability. For encryption, consider standard application-layer solutions or key management services per system requirements rather than assuming a SQL transformer is best.
 
-## 10. Phân biệt `@ColumnTransformer` với `@AttributeConverter`
+## 10. Distinguishing `@ColumnTransformer` from `@AttributeConverter`
 
-`@AttributeConverter` thuộc **Jakarta Persistence** và chuyển đổi giá trị giữa kiểu Java của entity và kiểu dùng ở tầng JDBC/database **bằng mã Java**.
+`@AttributeConverter` belongs to **Jakarta Persistence** and converts values between the entity's Java type and the JDBC/database type **in Java code**.
 
-Ví dụ đơn giản, chuyển một trạng thái thành mã một ký tự:
+Simple example converting a status to a single-character code:
 
 ```java
 import jakarta.persistence.AttributeConverter;
@@ -617,7 +617,7 @@ public class StatusConverter
 }
 ```
 
-Và trong entity:
+And in the entity:
 
 ```java
 @Convert(converter = StatusConverter.class)
@@ -625,47 +625,47 @@ Và trong entity:
 private OrderStatus status;
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Java converter quyết định giá trị `"A"` hoặc `"I"`.
-- SQL thường bind giá trị đã được converter xử lý, không cần thêm `upper(?)`, `round(?)` hay hàm database vào statement.
-- Logic converter độc lập với SQL dialect hơn, nhưng bản thân cách lưu kiểu JDBC vẫn cần tương thích database.
+- The Java converter decides `"A"` or `"I"`.
+- SQL simply binds the converter-processed value without wrapping statements in `upper(?)`, `round(?)`, or database functions.
+- Converter logic is more independent of SQL dialects, though the stored JDBC type still must be compatible with the database.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | `@ColumnTransformer` | `@AttributeConverter` |
+| Criterion | `@ColumnTransformer` | `@AttributeConverter` |
 | --- | --- | --- |
-| Định nghĩa ở đâu | Hibernate-specific annotation | Jakarta Persistence chuẩn |
-| Xử lý ở đâu | **Database qua SQL expression** | **Java trước bind/sau read** |
-| Có thể dùng hàm SQL riêng của DB | Có | Không trực tiếp trong converter |
-| SQL có thay biểu thức cột | Có | Thường không |
-| Tính portable | Phụ thuộc hàm SQL/dialect | Thường cao hơn |
-| Dễ debug bằng Java debugger | Logic chính chạy tại DB | Logic chạy trong Java |
-| Tác động index/truy vấn SQL | Có thể lớn nếu cột bị bọc hàm | Phụ thuộc kiểu dữ liệu được lưu |
-| Ví dụ phù hợp | Đổi đơn vị bằng SQL, hàm DB riêng | Enum/mã, giá trị domain đổi sang kiểu JDBC |
+| Where defined | Hibernate-specific annotation | Standard Jakarta Persistence |
+| Where processed | **Database via SQL expression** | **Java before bind / after read** |
+| Can use DB-specific SQL functions | Yes | Not directly inside the converter |
+| Alters column expression in SQL | Yes | Usually no |
+| Portability | Depends on SQL functions/dialect | Generally higher |
+| Java debugger friendliness | Core logic runs in DB | Logic runs in Java |
+| Index/SQL query impact | Can be significant if column is wrapped in a function | Depends on stored data type |
+| Good fit | SQL unit conversion, DB-specific functions | Enums/codes, domain values mapped to JDBC types |
 
-Không nên kết hợp cả `@Convert` và `@ColumnTransformer` trên cùng property nếu chưa hiểu rõ thứ tự chuyển đổi, kiểu JDBC sau converter và kiểu dữ liệu SQL mà transformer mong đợi. Hai phép biến đổi có thể nhân nhau một cách khó phát hiện.
+Avoid combining `@Convert` and `@ColumnTransformer` on the same property without thoroughly understanding the conversion order, post-converter JDBC type, and SQL type expected by the transformer. Two transformations can interact in hard-to-spot ways.
 
-### Khi nào converter tốt hơn?
+### When Is a Converter Better?
 
-- Logic chuyển đổi viết được đơn giản trong Java.
-- Muốn tránh phụ thuộc SQL dialect.
-- Có một kiểu value object cần ánh xạ nhất quán ở nhiều entity.
-- Cần test chuyển đổi độc lập với database.
-- Không cần DB function tham gia vào expression đọc/ghi.
+- Conversion logic is straightforward in Java.
+- You want to avoid SQL dialect dependencies.
+- You have a value object type to map consistently across many entities.
+- You need to test conversions independently of the database.
+- No DB functions are needed in read/write expressions.
 
-### Khi nào transformer tốt hơn?
+### When Is a Transformer Better?
 
-- Phải dùng hàm SQL có sẵn trong database.
-- Dữ liệu cũ đang lưu theo định dạng khác với domain Java và đã có quy ước chuyển đổi bằng SQL.
-- Cần áp dụng phép biến đổi ngay ở bên trong thao tác SQL do Hibernate sinh.
-- Có lý do kỹ thuật rõ để xử lý ở DB, và ứng dụng chấp nhận dependency vào dialect.
+- You must use a SQL function available in the database.
+- Legacy data is stored in a format differing from the Java domain with an established SQL conversion convention.
+- You need to apply a transformation inside Hibernate-generated SQL operations.
+- There is a clear technical reason to process in the DB, and the application accepts dialect dependency.
 
-## 11. Phân biệt với `@Formula`, generated column và `@Generated`
+## 11. Distinguishing from `@Formula`, Generated Columns, and `@Generated`
 
-### `@Formula`: thuộc tính tính toán khi đọc
+### `@Formula`: Computed Property on Read
 
-Hibernate `@Formula` là cách ánh xạ **biểu thức SQL chỉ đọc** vào một property, thường để lấy giá trị tính toán không có cột ghi trực tiếp.
+Hibernate `@Formula` maps a **read-only SQL expression** to a property, typically for derived values without a directly writable column.
 
 ```java
 import org.hibernate.annotations.Formula;
@@ -674,29 +674,29 @@ import org.hibernate.annotations.Formula;
 private BigDecimal totalAmount;
 ```
 
-Nếu `totalAmount` là giá trị được tính từ hai cột và không nên được cập nhật trực tiếp qua property ấy, `@Formula` thường diễn đạt mục đích rõ hơn `@ColumnTransformer`.
+If `totalAmount` is computed from two columns and should not be updated directly through that property, `@Formula` usually expresses the intent more clearly than `@ColumnTransformer`.
 
-### `@ColumnTransformer`: vẫn là property gắn với cột
+### `@ColumnTransformer`: Still a Column-Bound Property
 
-`@ColumnTransformer` gắn với **một hoặc nhiều cột được ánh xạ** và có thể định nghĩa cả cách ghi. Nó hữu ích khi một property tương ứng với dữ liệu vật lý mà lệnh `INSERT/UPDATE` cần xử lý.
+`@ColumnTransformer` attaches to **one or more mapped columns** and can define how writes behave. It is useful when a property corresponds to physical data that `INSERT/UPDATE` statements must process.
 
-So sánh:
+Comparison:
 
-| Nhu cầu | Công cụ cần cân nhắc |
+| Need | Tool to Consider |
 | --- | --- |
-| Property đọc từ một SQL expression, không ghi trực tiếp | `@Formula` |
-| Ghi một cột bằng biểu thức như `lower(?)` | `@ColumnTransformer(write = ...)` |
-| Đọc một cột qua hàm SQL | `@ColumnTransformer(read = ...)` |
-| Java đổi value object thành kiểu JDBC | `@AttributeConverter` |
-| Cột được DB sinh hoặc trigger sửa sau ghi | Mapping generated value, ví dụ `@Generated` theo Hibernate version |
-| Cột chỉ được đọc, không ghi | `@Column(insertable = false, updatable = false)` nếu phù hợp |
-| Dữ liệu chuẩn hóa ở DB | Constraint, generated column, trigger hoặc migration tùy mục tiêu |
+| Property read from a SQL expression, not directly written | `@Formula` |
+| Writing a column via an expression like `lower(?)` | `@ColumnTransformer(write = ...)` |
+| Reading a column via a SQL function | `@ColumnTransformer(read = ...)` |
+| Java converting a value object to a JDBC type | `@AttributeConverter` |
+| Column generated by DB or modified by trigger after write | Generated value mapping, e.g. `@Generated` per Hibernate version |
+| Read-only column, never written | `@Column(insertable = false, updatable = false)` if appropriate |
+| DB-normalized data | Constraints, generated columns, triggers, or migrations depending on goal |
 
-### `@Generated` và việc đọc lại giá trị do DB quyết định
+### `@Generated` and Re-Reading DB-Determined Values
 
-Nếu một cột bị database trigger, default hoặc SQL write expression biến đổi, Hibernate có thể cần lấy **giá trị thực** sau insert/update để đồng bộ entity.
+If a column is transformed by a database trigger, default, or SQL write expression, Hibernate may need to fetch the **actual value** after insert/update to synchronize the entity.
 
-Một số phiên bản Hibernate hỗ trợ annotation dạng:
+Some Hibernate versions support annotations such as:
 
 ```java
 import org.hibernate.annotations.Generated;
@@ -708,15 +708,15 @@ import org.hibernate.generator.EventType;
 )
 ```
 
-Đây là minh họa cú pháp **tùy Hibernate version**, không phải annotation JPA chuẩn. Ý nghĩa chung là thông báo value có thể được DB tạo hoặc sửa sau thao tác ghi, và yêu cầu provider đồng bộ nó. Có nên dùng `writable = true` hay không phụ thuộc cột có được Hibernate bind khi ghi và cơ chế tạo giá trị cụ thể.
+This is illustrative syntax **dependent on the Hibernate version**, not a standard JPA annotation. The general meaning is to inform Hibernate that the value can be generated or modified by the DB after write operations and to instruct the provider to synchronize it. Whether `writable = true` should be used depends on whether Hibernate binds the column on write and the specific value-generation mechanism.
 
-Không đặt `@Generated` một cách máy móc cho mọi `@ColumnTransformer`: nếu biểu thức đọc và ghi đã là cặp nghịch đảo ổn định và giá trị Java vẫn đúng theo domain, việc tái đọc có thể chỉ làm phát sinh round-trip không cần thiết.
+Do not apply `@Generated` mechanically to every `@ColumnTransformer`: if read and write expressions are already a stable inverse pair and the Java value remains accurate in the domain, re-reading may only add unnecessary round-trips.
 
-## 12. Kiểu dữ liệu SQL và khả năng ánh xạ kết quả
+## 12. SQL Data Types and Result Mapping Compatibility
 
-Transformer không tự biến một `Double` thành `String`, một `BIGINT` thành `DECIMAL` hay `BYTEA` thành `VARCHAR` theo cách bất chấp SQL type system. Cần thiết kế **kiểu dữ liệu của biểu thức và kiểu JDBC** phù hợp với property.
+A transformer does not magically turn a `Double` into a `String`, a `BIGINT` into a `DECIMAL`, or a `BYTEA` into a `VARCHAR` in disregard of the SQL type system. You must design **the expression's data type and JDBC type** to match the property.
 
-Xét:
+Consider:
 
 ```java
 @Column(name = "temperature_c")
@@ -727,47 +727,47 @@ Xét:
 private Double temperatureFahrenheit;
 ```
 
-Nếu `temperature_c` là kiểu số thực tương thích, phép đọc cho kết quả số thường ánh xạ được về `Double`. Nếu cột vật lý là chuỗi chứa giá trị số, phép tính có thể cần cast; việc mapping field `Double` có thể khiến Hibernate schema validation phát hiện kiểu cột khác mong đợi.
+If `temperature_c` is a compatible floating-point type, reading produces a numeric result that usually maps to `Double`. If the physical column is a string storing numbers, the calculation may require a cast; mapping a `Double` field might cause Hibernate schema validation to detect an unexpected column type.
 
-### Ép kiểu ở nơi phù hợp
+### Casting Where Appropriate
 
-Ví dụ SQL (phụ thuộc dialect):
+Illustrative SQL (dialect-dependent):
 
 ```sql
 CAST(price_cents AS DECIMAL(18, 2)) / 100
 ```
 
-hoặc:
+or:
 
 ```sql
 CAST(round(? * 100) AS BIGINT)
 ```
 
-Đừng giả định `CAST` có cú pháp hoàn toàn giống nhau trên mọi database; một số DBMS hỗ trợ `::type`, `CONVERT` hoặc quy tắc ép kiểu riêng.
+Do not assume `CAST` has identical syntax across every database; some DBMSs support `::type`, `CONVERT`, or specific casting rules.
 
-### Độ chính xác
+### Precision
 
-Với giá trị số:
+For numeric values:
 
-- Chọn `BigDecimal`/`DECIMAL` nếu cần độ chính xác thập phân có kiểm soát.
-- Định nghĩa quy tắc làm tròn ở đúng tầng.
-- Xử lý overflow và giới hạn cột.
-- Thử các giá trị âm, bằng 0, cực trị và số có nhiều chữ số thập phân.
-- Kiểm tra thứ tự ép kiểu để tránh phép chia nguyên ngoài ý muốn.
+- Choose `BigDecimal`/`DECIMAL` when controlled decimal precision is required.
+- Define rounding rules at the right layer.
+- Handle overflow and column limits.
+- Test negative values, zero, extremes, and numbers with many decimal digits.
+- Check cast ordering to avoid unintended integer division.
 
-Transformer là phép chuyển đổi ở SQL; nếu công thức sai, Hibernate vẫn có thể phát SQL hợp lệ nhưng lưu giá trị nghiệp vụ sai.
+A transformer is a SQL-level conversion; if the formula is wrong, Hibernate can still emit valid SQL while storing incorrect business values.
 
-## 13. `NULL`, giá trị mặc định và các trường hợp đặc biệt
+## 13. `NULL`, Default Values, and Edge Cases
 
-Các hàm SQL có quy tắc với `NULL`. Chẳng hạn biểu thức số học:
+SQL functions have rules for `NULL`. For instance, the arithmetic expression:
 
 ```sql
 (? - 32.0) * 5.0 / 9.0
 ```
 
-thường trả về `NULL` khi placeholder nhận `NULL`. Nếu cột `temperature_c` là `NOT NULL`, database sẽ từ chối insert/update đó.
+typically returns `NULL` when the placeholder receives `NULL`. If `temperature_c` is `NOT NULL`, the database will reject that insert/update.
 
-Có thể dùng `coalesce`, nhưng phải xem đây có phải quy tắc nghiệp vụ thật sự:
+You can use `coalesce`, but check whether it represents a genuine business rule:
 
 ```java
 @ColumnTransformer(
@@ -776,19 +776,19 @@ Có thể dùng `coalesce`, nhưng phải xem đây có phải quy tắc nghiệ
 )
 ```
 
-Với `NULL`, phép đọc này trả về `32°F`; nó **đánh đồng giá trị chưa biết với 0°C**. Trong dữ liệu cảm biến, đó có thể là lỗi nghiêm trọng. Đôi khi cách đúng là giữ `null` ở Java và cho ứng dụng phân biệt “không có dữ liệu” với nhiệt độ thực.
+On `NULL`, this read returns `32°F`; it **equates an unknown value with 0°C**. In sensor data, that could be a serious bug. Sometimes the right approach is to preserve `null` in Java so the application distinguishes "no data" from a real temperature.
 
-### Database default và transformer
+### Database Defaults and Transformers
 
-Nếu cột có default nhưng Hibernate gửi giá trị cụ thể qua `write`, default có thể không được áp dụng. Database default thường được dùng khi câu `INSERT` không gán cột hoặc theo quy tắc DEFAULT của DBMS, không phải khi gửi `NULL` qua công thức tùy ý.
+If a column has a default but Hibernate sends an explicit value via `write`, the default may not apply. Database defaults usually trigger when the `INSERT` omits the column or follows DBMS `DEFAULT` rules—not when passing `NULL` through an arbitrary formula.
 
-Nếu cần database sở hữu giá trị default, hãy thiết kế `insertable=false`, generated value hoặc cách insert có chủ ý thay vì mong `@ColumnTransformer` tự sử dụng default.
+If the database should own the default value, design with `insertable=false`, generated values, or intentional insert strategies instead of expecting `@ColumnTransformer` to invoke the default automatically.
 
-## 14. Cột nằm trong embeddable hoặc property nhiều cột
+## 14. Columns Inside Embeddables or Multi-Column Properties
 
-Một thuộc tính Java không phải lúc nào cũng ánh xạ tới đúng một cột. Trong các kiểu mapping phức tạp hoặc custom type có nhiều selectable, Hibernate có thể cần biết **biểu thức áp dụng cho cột nào**.
+A Java property does not always map to a single column. In composite mappings or custom types with multiple selectables, Hibernate may need to know **which column an expression applies to**.
 
-`@ColumnTransformer` có thuộc tính `forColumn`:
+`@ColumnTransformer` has a `forColumn` attribute:
 
 ```java
 @ColumnTransformer(
@@ -798,24 +798,24 @@ Một thuộc tính Java không phải lúc nào cũng ánh xạ tới đúng m�
 )
 ```
 
-Với một property chỉ ánh xạ một cột, `forColumn` thường không cần thiết. Khi property ánh xạ nhiều cột, `forColumn` giúp chỉ định đúng tên cột.
+For a single-column property, `forColumn` is usually unnecessary. When a property maps to multiple columns, `forColumn` identifies the exact target column.
 
-Hibernate còn hỗ trợ dạng annotation lặp hoặc container tương ứng tùy phiên bản để khai báo nhiều transformer khi mapping phức tạp. Cần đọc mapping thực tế của embeddable/custom type và đối chiếu phiên bản Hibernate trước khi ghép nhiều biểu thức.
+Hibernate also supports repeatable annotations or the corresponding container annotation depending on version to declare multiple transformers for complex mappings. Check the actual embeddable/custom type mapping and your Hibernate version before combining multiple expressions.
 
-**Không dùng `forColumn` chỉ vì muốn transform một cột bất kỳ của bảng khác**. Transformer gắn với cột thuộc mapping của property hiện tại; truy cập tính toán nhiều bảng hoặc subquery có thể phù hợp hơn với projection, `@Formula` hoặc truy vấn riêng.
+**Do not use `forColumn` to transform an arbitrary column on another table.** A transformer belongs to columns mapped by the current property; multi-table calculations or subqueries are better handled by projections, `@Formula`, or dedicated queries.
 
-## 15. Tác động đến truy vấn và chỉ mục database
+## 15. Impact on Queries and Database Indexes
 
-Biểu thức `read` có thể được dùng khi Hibernate dựng phép đọc property; khi điều kiện lọc/sắp xếp dựa trên property đó, database có thể phải tính toán biểu thức cho nhiều hàng.
+The `read` expression may be used when Hibernate constructs property reads; when filtering or sorting by that property, the database may have to evaluate the expression for many rows.
 
-Giả sử bảng có index bình thường trên `temperature_c`:
+Suppose the table has a standard index on `temperature_c`:
 
 ```sql
 CREATE INDEX idx_sensor_temperature_c
 ON sensor_readings (temperature_c);
 ```
 
-Truy vấn SQL:
+The SQL query:
 
 ```sql
 SELECT *
@@ -823,9 +823,9 @@ FROM sensor_readings
 WHERE temperature_c > 30;
 ```
 
-có thể tận dụng index theo một cách nào đó, tùy optimizer và thống kê.
+can leverage the index depending on the optimizer and statistics.
 
-Nhưng với điều kiện dùng biểu thức:
+However, with a predicate using the expression:
 
 ```sql
 SELECT *
@@ -833,27 +833,27 @@ FROM sensor_readings
 WHERE temperature_c * 9.0 / 5.0 + 32.0 > 86;
 ```
 
-database có thể không dùng index theo cách tương tự vì cột bị đặt trong một biểu thức. Một số optimizer có thể biến đổi điều kiện; một số database hỗ trợ **expression/function-based index**. Không có kết luận chung rằng “có index là truy vấn chắc chắn nhanh” hoặc “dùng transformer luôn khiến index mất tác dụng”.
+the database might not use the index in the same way because the column is inside an expression. Some optimizers can rewrite predicates; some databases support **expression/function-based indexes**. Do not generalize that "having an index guarantees fast queries" or "using a transformer always disables indexes."
 
-### Cách xem xét hiệu năng
+### How to Evaluate Performance
 
-1. Hiểu truy vấn nghiệp vụ tìm kiếm theo **giá trị Java** hay **giá trị lưu tại DB**.
-2. Xem SQL Hibernate thực sự sinh.
-3. Kiểm tra execution plan bằng công cụ của DBMS (`EXPLAIN` hoặc tương đương).
-4. Nếu cần, cân nhắc expression index, cột generated/persisted hoặc thiết kế lưu dữ liệu khác.
-5. Đo trên tập dữ liệu và mẫu truy vấn thực tế.
+1. Understand whether business queries search by the **Java value** or the **DB-stored value**.
+2. Inspect the actual SQL Hibernate generates.
+3. Check the execution plan using the DBMS's tools (`EXPLAIN` or equivalent).
+4. If needed, consider expression indexes, generated/persisted columns, or a different storage design.
+5. Benchmark on representative data and query patterns.
 
-Nếu dữ liệu có tần suất tìm kiếm cao, một phép biến đổi đơn vị đơn giản đôi khi nên được thực hiện trên **giá trị điều kiện ở Java** để truy vấn trực tiếp cột có index, thay vì bọc cột trong hàm SQL cho mọi hàng. Nhưng điều này cần một thiết kế nhất quán giữa API/domain và truy vấn.
+For frequently searched data, simple unit conversions can sometimes be applied to the **filter parameter in Java** so the query hits the indexed column directly rather than wrapping the column in a SQL function for every row. This requires consistent design between the API/domain and queries.
 
-### Ảnh hưởng tới ORDER BY và GROUP BY
+### Effect on `ORDER BY` and `GROUP BY`
 
-Nếu sắp xếp hoặc nhóm theo property đã transform, SQL có thể phải tính biểu thức. Biểu thức làm tròn hoặc chuẩn hóa có thể làm nhiều giá trị vật lý khác nhau trở thành cùng giá trị hiển thị, ảnh hưởng kết quả nhóm/sắp.
+If sorting or grouping by a transformed property, SQL may have to evaluate the expression. Rounding or normalization expressions can collapse distinct physical values into the same display value, affecting grouping and sorting outcomes.
 
-Ví dụ `round(amount, 0)` khiến `10.1` và `10.4` cùng thành `10`. Nếu nghiệp vụ cần uniqueness hoặc sorting theo giá trị gốc, phải chọn cột/biểu thức phù hợp, không trông đợi ORM tự suy ra quy tắc mong muốn.
+For example, `round(amount, 0)` turns both `10.1` and `10.4` into `10`. If business logic requires uniqueness or sorting by the exact original value, choose the appropriate column/expression rather than expecting the ORM to infer your intent.
 
-## 16. Transformer không thay thế unique constraint và validation
+## 16. Transformers Do Not Replace Unique Constraints or Validation
 
-Ví dụ dùng `lower(trim(?))` để chuẩn hóa mã:
+Example using `lower(trim(?))` to normalize codes:
 
 ```java
 @Column(name = "normalized_code")
@@ -861,32 +861,32 @@ Ví dụ dùng `lower(trim(?))` để chuẩn hóa mã:
 private String normalizedCode;
 ```
 
-Hai request đồng thời có thể gửi:
+Two concurrent requests could send:
 
 ```text
 Request A: "ABC"
 Request B: " abc "
 ```
 
-Sau phép biến đổi, cả hai đều thành `abc`. Nếu mã phải duy nhất, database cần có `UNIQUE` trên giá trị lưu hoặc một ràng buộc tương đương. Kiểm tra trùng trước insert ở Java không ngăn được race condition.
+After transformation, both become `abc`. If codes must be unique, the database needs a `UNIQUE` constraint on the stored value or an equivalent constraint. Checking for duplicates in Java before inserting does not prevent race conditions.
 
-Tương tự, nếu dữ liệu có phạm vi theo tenant, constraint cần phản ánh đúng miền:
+Similarly, if data is tenant-scoped, the constraint must reflect the proper scope:
 
 ```sql
 UNIQUE (tenant_id, normalized_code)
 ```
 
-Transformer giúp thực thi phép chuẩn hóa, còn **unique constraint** bảo vệ tính duy nhất dưới concurrency và các đường ghi ngoài Hibernate.
+The transformer applies normalization, while the **unique constraint** protects uniqueness under concurrency and non-Hibernate write paths.
 
-### Bean Validation có kiểm tra sau SQL transform không?
+### Does Bean Validation Check After SQL Transformation?
 
-Các constraint Bean Validation như `@NotBlank`, `@Size`, `@DecimalMin` thường áp dụng lên giá trị Java tại thời điểm validation, không mặc nhiên biết database sẽ làm gì với `lower`, `trim`, `round` hay hàm mã hóa.
+Bean Validation constraints like `@NotBlank`, `@Size`, and `@DecimalMin` typically run against Java values at validation time and do not inherently know what the database will do with `lower`, `trim`, `round`, or encryption functions.
 
-Nếu giới hạn độ dài của cột lưu khác độ dài Java sau biến đổi, phải xác định validation/ràng buộc ở tầng phù hợp. Ví dụ chuẩn hóa/round có thể làm collision; mã hóa có thể tăng độ dài byte cần lưu; phép chuyển đơn vị có thể vượt precision SQL.
+If the stored column's length limit differs from the pre-transformation Java length, enforce validation/constraints at the appropriate layer. For example, normalization/rounding can cause collisions; encryption can increase stored byte length; unit conversions can exceed SQL precision.
 
-## 17. Tương tác với dirty checking, flush và refresh
+## 17. Interaction with Dirty Checking, Flush, and Refresh
 
-Hibernate theo dõi entity managed trong Persistence Context, phát hiện thay đổi và đồng bộ bằng SQL khi flush.
+Hibernate tracks managed entities in the Persistence Context, detects changes, and synchronizes via SQL on flush.
 
 ```java
 SensorReading reading =
@@ -897,43 +897,43 @@ reading.setTemperatureFahrenheit(72.0);
 entityManager.flush();
 ```
 
-Với cặp biểu thức nhiệt độ, Hibernate phát `UPDATE` có transformer; object Java tiếp tục mang ý nghĩa Fahrenheit. SQL tại DB lưu Celsius.
+With the temperature expression pair, Hibernate emits an `UPDATE` with the transformer; the Java object continues representing Fahrenheit. The DB stores Celsius.
 
-### Flush không đồng nghĩa với làm mới entity
+### Flush Does Not Mean Refreshing the Entity
 
-`entityManager.flush()` gửi thay đổi đang chờ tới database trong transaction, **không phải cam kết rằng Hibernate sẽ đọc lại mọi giá trị vừa ghi**.
+`entityManager.flush()` sends pending changes to the database within the transaction; it **does not guarantee that Hibernate re-reads every written value**.
 
-Nếu SQL write expression có rounding, database trigger hoặc phép biến đổi một chiều, object Java có thể chưa chứa giá trị chuẩn hóa thực tế. Khi cần trạng thái database:
+If the SQL write expression involves rounding, database triggers, or a one-way transformation, the Java object might not yet hold the actual normalized database value. When the database state is needed:
 
 ```java
 entityManager.flush();
 entityManager.refresh(reading);
 ```
 
-`refresh` lấy lại trạng thái cho entity managed theo mapping của nó, có thể ghi đè những thay đổi chưa flush nếu dùng sai thời điểm. Vì vậy, chỉ gọi refresh khi có mục đích rõ, sau khi đã xử lý những thay đổi cần giữ.
+`refresh` reloads state for a managed entity per its mapping and can overwrite unflushed changes if called at the wrong time. Therefore, call refresh only purposefully, after handling changes you want to keep.
 
-### Tại sao phải thử đọc trong Persistence Context mới?
+### Why Test Reads in a New Persistence Context?
 
-Cùng một Persistence Context, `find` lặp lại với cùng ID có thể trả về chính managed instance mà không gửi `SELECT`. Như vậy, code:
+Within the same Persistence Context, repeated `find` calls with the same ID may return the same managed instance without issuing a `SELECT`. Thus:
 
 ```java
 SensorReading first = em.find(SensorReading.class, id);
 SensorReading second = em.find(SensorReading.class, id);
 ```
 
-không phải bằng chứng transformer `read` đã được thực thi lần thứ hai. Muốn quan sát giá trị database sau khi ghi, có thể:
+is not proof that the `read` transformer executed a second time. To observe the database value after a write, you can:
 
-- Dùng `em.flush()` rồi `em.clear()` và tải lại trong transaction phù hợp.
-- Hoặc mở `EntityManager`/`Session` mới sau khi transaction ghi đã commit.
-- Hoặc dùng native SQL đọc cột vật lý để so với property Java.
+- Call `em.flush()` then `em.clear()` and reload within an appropriate transaction.
+- Or open a new `EntityManager`/`Session` after the write transaction commits.
+- Or use native SQL to read the physical column and compare against the Java property.
 
-Trong trường hợp phép chuyển đổi chịu ảnh hưởng transaction isolation hoặc dữ liệu do transaction khác viết, kết quả nhìn thấy còn phụ thuộc isolation và thời điểm commit.
+When a conversion is affected by transaction isolation or data written by another transaction, what is observed also depends on isolation level and commit timing.
 
-## 18. Native SQL, bulk operations và các đường truy cập ngoài ORM
+## 18. Native SQL, Bulk Operations, and Non-ORM Access Paths
 
-`@ColumnTransformer` là metadata giúp Hibernate sinh SQL khi thao tác entity thông thường. Nó **không phải database trigger** và **không làm thay đổi mọi lệnh SQL tùy ý** gửi tới bảng.
+`@ColumnTransformer` is metadata that helps Hibernate generate SQL for standard entity operations. It is **not a database trigger** and **does not rewrite arbitrary SQL statements** sent to the table.
 
-Ví dụ trực tiếp ghi giá trị vật lý:
+Example writing the physical value directly:
 
 ```sql
 UPDATE sensor_readings
@@ -941,9 +941,9 @@ SET temperature_c = 25.0
 WHERE id = 10;
 ```
 
-Lệnh SQL này ghi **25°C** vào cột, không tự hiểu rằng ứng dụng Java đang biểu diễn Fahrenheit. Nếu một job ETL muốn nhập `77°F`, nó phải tự quy đổi sang `25°C` hoặc sử dụng công thức SQL tương đương.
+This SQL writes **25°C** to the column and has no awareness that Java represents Fahrenheit. If an ETL job wants to import `77°F`, it must convert to `25°C` itself or apply the equivalent SQL formula.
 
-### Native SQL trong EntityManager
+### Native SQL in `EntityManager`
 
 ```java
 entityManager.createNativeQuery(
@@ -955,25 +955,25 @@ entityManager.createNativeQuery(
 .executeUpdate();
 ```
 
-Câu native SQL do ứng dụng tự viết, nên giá trị truyền ở đây theo **đơn vị của cột vật lý**. Hibernate không tự thêm `write = "(? - 32) * 5 / 9"` vào SQL có sẵn.
+Because native SQL is written by the application, the passed parameter uses the **physical column's unit**. Hibernate does not automatically inject `write = "(? - 32) * 5 / 9"` into your SQL.
 
-Nếu entity đã được tải trong Persistence Context, native UPDATE có thể khiến object managed bị cũ. Cần cân nhắc `flush` trước thao tác và `refresh`/`clear` sau thao tác tùy luồng công việc.
+If the entity is already loaded in the Persistence Context, a native UPDATE can leave the managed object stale. Consider `flush` before and `refresh`/`clear` after, depending on the workflow.
 
-### Bulk HQL/JPQL update
+### Bulk HQL/JPQL Updates
 
-Bulk update/delete không hoạt động giống việc thay đổi từng managed entity và để dirty checking flush. Cách Hibernate áp dụng biểu thức transformer trong SQL bulk update có thể phụ thuộc cú pháp và phiên bản. Hãy xem SQL thực tế, đồng thời nhớ rằng bulk operations có thể làm Persistence Context không đồng bộ với database.
+Bulk updates/deletes do not work like mutating individual managed entities and flushing dirty changes. How Hibernate applies transformer expressions in bulk update SQL can depend on syntax and version. Inspect the actual SQL, and remember that bulk operations can leave the Persistence Context out of sync with the database.
 
-Không nên dùng bulk update như một cách né transformer mà không kiểm tra giá trị đang được hiểu theo đơn vị Java hay đơn vị vật lý.
+Do not use bulk updates to bypass transformers without checking whether values are interpreted in Java units or physical units.
 
-### Truy vấn SQL ngoài Hibernate
+### SQL Queries Outside Hibernate
 
-Data migration, stored procedure, reporting tool và JDBC thuần không nhìn thấy mapping annotation. Cần tài liệu hóa ý nghĩa cột để mọi công cụ dùng đúng đơn vị/mã hóa/chuẩn hóa. Nếu quy tắc phải áp dụng **bất kể đường ghi nào**, database constraint, generated column hoặc trigger có thể phù hợp hơn một annotation chỉ áp dụng khi Hibernate sinh SQL.
+Data migrations, stored procedures, reporting tools, and plain JDBC do not see mapping annotations. Document column semantics so all tools use the right units, encoding, and normalization. If a rule must apply **regardless of write path**, database constraints, generated columns, or triggers may be better suited than an annotation that only applies when Hibernate generates SQL.
 
-## 19. Kiểm thử hành vi ánh xạ trong một cơ sở dữ liệu thật
+## 19. Testing Mapping Behavior Against a Real Database
 
-Một transformer có thể “trông đúng” trong Java nhưng lại phụ thuộc kiểu dữ liệu SQL, toán tử, hàm và dialect. Với một chức năng quan trọng, việc thử **ghi giá trị Java, đọc cột vật lý và tải lại entity** giúp quan sát đúng hợp đồng chuyển đổi.
+A transformer can "look right" in Java while still depending on SQL data types, operators, functions, and dialects. For critical features, testing **writing Java values, reading the physical column, and reloading the entity** verifies the conversion contract.
 
-Ý tưởng kiểm tra trong một transaction dùng JPA:
+Observation idea in a JPA transaction:
 
 ```java
 SensorReading r =
@@ -984,7 +984,7 @@ entityManager.flush();
 
 Long id = r.getId();
 
-// Quan sát giá trị cột vật lý, không qua @ColumnTransformer.
+// Observe the physical column value, bypassing @ColumnTransformer.
 Number storedCelsius = (Number) entityManager
     .createNativeQuery(
         "select temperature_c " +
@@ -993,195 +993,195 @@ Number storedCelsius = (Number) entityManager
     .setParameter("id", id)
     .getSingleResult();
 
-// Giá trị vật lý mong đợi khoảng 25°C.
+// Expected physical value is around 25°C.
 double rawValue = storedCelsius.doubleValue();
 
-entityManager.clear(); // Không lấy lại instance đã cached ở L1.
+entityManager.clear(); // Do not reuse the L1-cached instance.
 
 SensorReading loaded =
     entityManager.find(SensorReading.class, id);
 
-// Giá trị property Java mong đợi khoảng 77°F.
+// Expected Java property value is around 77°F.
 double javaValue = loaded.getTemperatureFahrenheit();
 ```
 
-Đây là đoạn minh họa quan sát, không phải bộ test đã được chạy. Nếu viết kiểm thử tự động, nên assert bằng **tolerance** cho số thực thay vì dùng so sánh chính xác bit giữa hai giá trị `double`:
+This is an illustrative observation snippet, not an executed test suite. In automated tests, assert with a **tolerance** for floating-point numbers rather than bit-exact comparison of two `double` values:
 
 ```java
 assertEquals(25.0, rawValue, 1e-9);
 assertEquals(77.0, javaValue, 1e-9);
 ```
 
-Bộ kiểm thử cần có cấu hình datasource, DDL/migration, entity registration và transaction thực tế. Nếu transformer dùng hàm PostgreSQL đặc thù, chạy trên PostgreSQL tương thích thay vì kỳ vọng H2 mô phỏng đúng mọi hàm.
+The test suite must configure a real datasource, DDL/migrations, entity registration, and transactions. If the transformer uses PostgreSQL-specific functions, run tests on a compatible PostgreSQL instance rather than expecting H2 to emulate every function accurately.
 
-### Những tình huống biên cần quan sát
+### Edge Cases to Observe
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to Verify |
 | --- | --- |
-| Giá trị bình thường | Ghi rồi đọc trả về ý nghĩa Java đúng |
-| Số âm và số 0 | Công thức xử lý đúng dấu và đơn vị |
-| Giá trị gần giới hạn | Không overflow hoặc mất precision ngoài dự kiến |
-| `NULL` | Cách SQL expression xử lý null phù hợp nghiệp vụ |
-| `INSERT` mới | Transformer write có được áp dụng không |
-| `UPDATE` managed | Giá trị sau flush và reload có đúng không |
-| Cùng entity trong L1 | Không hiểu nhầm cache với truy vấn DB |
-| Native SQL | Hệ thống ngoài ORM dùng đúng dữ liệu vật lý |
-| JPQL filter/sort | SQL expression và execution plan phù hợp |
-| Đổi dialect/DB | Hàm SQL và cast được hỗ trợ |
-| Ràng buộc uniqueness | Collision sau chuẩn hóa được DB chặn |
-| Giá trị do trigger sinh | Entity state được đồng bộ khi cần |
+| Normal values | Write then read returns the right Java meaning |
+| Negative numbers and 0 | Formula handles signs and units properly |
+| Boundary values | No unexpected overflow or precision loss |
+| `NULL` | SQL expression handles nulls per business rules |
+| New `INSERT` | Write transformer is applied |
+| Managed `UPDATE` | Value after flush and reload is accurate |
+| Same entity in L1 | Cache is not mistaken for a DB query |
+| Native SQL | Non-ORM systems use physical data correctly |
+| JPQL filter/sort | SQL expression and execution plan are acceptable |
+| Switching dialect/DB | SQL functions and casts are supported |
+| Uniqueness constraints | Post-normalization collisions are blocked by DB |
+| Trigger-generated values | Entity state is synchronized when required |
 
-Trong quy trình phát triển, những kiểm thử này đặc biệt hữu ích khi áp dụng transformer lên dữ liệu tiền tệ, trạng thái kiểm soát, dữ liệu nhạy cảm hoặc dữ liệu liên quan migration.
+In development workflows, these tests are particularly valuable when applying transformers to monetary data, controlled statuses, sensitive fields, or migration-related data.
 
-## 20. Đọc SQL log để hiểu transformer đang hoạt động ra sao
+## 20. Reading SQL Logs to See How the Transformer Operates
 
-Với Hibernate, có thể bật log SQL trong môi trường phát triển. Ví dụ Spring Boot dùng Hibernate 6:
+With Hibernate, you can enable SQL logging in development environments. For example, Spring Boot with Hibernate 6:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-`org.hibernate.SQL` cho thấy câu SQL, còn logger bind cho thấy tham số JDBC trong các phiên bản Hibernate phù hợp. Logger chi tiết có thể khác theo phiên bản.
+`org.hibernate.SQL` shows the SQL statement, while the bind logger shows JDBC parameters in compatible Hibernate versions. Exact logger names may vary by version.
 
-Với entity nhiệt độ, khi thêm `77.0°F`, log có thể thể hiện:
+With the temperature entity, when inserting `77.0°F`, logs may show:
 
 ```text
 insert into sensor_readings (..., temperature_c)
 values (..., (? - 32.0) * 5.0 / 9.0)
 ```
 
-Khi tải entity, `SELECT` có thể chứa:
+When loading the entity, `SELECT` may contain:
 
 ```text
 temperature_c * 9.0 / 5.0 + 32.0
 ```
 
-Đọc log cần phân biệt **giá trị bind** và **giá trị database tính toán**: log JDBC có thể hiển thị `77.0` vì đó là tham số Java, trong khi DB thực sự lưu `25.0` sau biểu thức ghi.
+When reading logs, distinguish between the **bound value** and the **database-computed value**: the JDBC log may show `77.0` because that is the Java parameter, while the DB actually stores `25.0` after the write expression.
 
-Nếu property chứa thông tin nhạy cảm, không bật log bind `TRACE` trên production hoặc môi trường log không được kiểm soát. Giá trị tham số có thể xuất hiện dưới dạng plaintext ngay cả khi DB lưu dạng mã hóa.
+If a property holds sensitive information, do not enable `TRACE` bind logging in production or uncontrolled log environments. Parameter values can appear in plaintext even when stored encrypted in the DB.
 
-## 21. Những lỗi phổ biến khi dùng `@ColumnTransformer`
+## 21. Common Mistakes with `@ColumnTransformer`
 
-### Lỗi 1. Biểu thức `write` không có hoặc có nhiều `?`
+### Mistake 1. `write` Expression Has Zero or Multiple `?`
 
-Sai:
+Wrong:
 
 ```java
 @ColumnTransformer(write = "lower('ABC')")
 ```
 
-Sai:
+Wrong:
 
 ```java
 @ColumnTransformer(write = "coalesce(?, ?)")
 ```
 
-Cần một vị trí JDBC parameter duy nhất:
+A single JDBC parameter placeholder is required:
 
 ```java
 @ColumnTransformer(write = "lower(?)")
 ```
 
-Hibernate cần bind đúng **một** giá trị property vào biểu thức ghi.
+Hibernate needs to bind **exactly one** property value into the write expression.
 
-### Lỗi 2. Dùng tên Java property thay vì tên cột SQL trong `read`
+### Mistake 2. Using the Java Property Name Instead of the SQL Column Name in `read`
 
-Với:
+Given:
 
 ```java
 @Column(name = "temperature_c")
 private Double temperatureFahrenheit;
 ```
 
-biểu thức đọc phải tham chiếu cột SQL `temperature_c`, không giả định database có cột `temperatureFahrenheit`.
+the read expression must reference the SQL column `temperature_c`, not assume the database has a `temperatureFahrenheit` column.
 
-### Lỗi 3. Viết cả câu SQL vào annotation
+### Mistake 3. Putting an Entire SQL Statement into the Annotation
 
-Không khai báo `read = "SELECT ... FROM sensor_readings"` hoặc `write = "UPDATE ... SET ..."` thay cho biểu thức. Hibernate tự tạo câu SELECT/INSERT/UPDATE và chèn fragment vào vị trí thích hợp.
+Do not declare `read = "SELECT ... FROM sensor_readings"` or `write = "UPDATE ... SET ..."` instead of an expression. Hibernate generates the SELECT/INSERT/UPDATE statement and inserts your fragment in the appropriate place.
 
-### Lỗi 4. Chỉ khai báo `write` rồi tin object Java đã mang giá trị DB
+### Mistake 4. Declaring Only `write` and Assuming the Java Object Holds the DB Value
 
-Với `lower(?)`, Java có thể giữ `"ABC"` trong khi DB lưu `"abc"`. Thiết kế canonicalization rõ ràng hoặc refresh/reload khi cần.
+With `lower(?)`, Java may keep `"ABC"` while the DB stores `"abc"`. Design explicit canonicalization or refresh/reload when needed.
 
-### Lỗi 5. Ghép cặp read/write không tương ứng
+### Mistake 5. Mismatched Read/Write Pair
 
-Ví dụ ghi Fahrenheit thành Celsius nhưng đọc lại không đổi Celsius thành Fahrenheit. Dữ liệu trong entity sau reload sẽ sai đơn vị. Viết rõ công thức và round-trip expectation, nhất là phép toán có rounding.
+For instance, writing Fahrenheit as Celsius but forgetting to convert Celsius back to Fahrenheit on read. After reloading, the entity data will be in the wrong unit. Document the formulas and round-trip expectations clearly, especially when rounding is involved.
 
-### Lỗi 6. Hàm SQL không tồn tại trên database triển khai
+### Mistake 6. SQL Function Missing in the Target Database
 
-`pgp_sym_encrypt` có thể có trên PostgreSQL sau khi cài extension phù hợp nhưng không có trên MySQL hoặc H2 mặc định. Transformer gắn trực tiếp SQL vào mapping nên phải kiểm tra dialect/DB và migrations.
+`pgp_sym_encrypt` may exist in PostgreSQL after installing the right extension, but not in MySQL or default H2. Transformers embed SQL directly into mappings, so check your dialect/DB and migrations.
 
-### Lỗi 7. Kiểu JDBC không khớp kiểu cột hoặc kết quả hàm
+### Mistake 7. JDBC Type Mismatch with Column or Function Result
 
-Ví dụ hàm ghi trả `BYTEA`, cột là `VARCHAR` hoặc property `String` có JDBC mapping mặc định không khớp schema. Có thể gây lỗi SQL, lỗi schema validation hoặc lỗi trích xuất kết quả. Cần xác định cả kiểu property, kiểu cột vật lý và kiểu của biểu thức read/write.
+For example, a write function returns `BYTEA`, the column is `VARCHAR`, or a `String` property's default JDBC mapping does not match the schema. This can cause SQL errors, schema validation failures, or result extraction errors. Align property type, physical column type, and read/write expression types.
 
-### Lỗi 8. Cho rằng transformer áp dụng với native SQL
+### Mistake 8. Assuming the Transformer Applies to Native SQL
 
-Native UPDATE ghi trực tiếp cột, không được tự động bọc bằng fragment `write` của property. ETL/JDBC/SQL migration cũng vậy. Tài liệu hóa đơn vị/định dạng lưu trên DB.
+Native UPDATEs write directly to the column and are not automatically wrapped by the property's `write` fragment. The same applies to ETL/JDBC/SQL migrations. Document the DB storage units/format.
 
-### Lỗi 9. Cho rằng transformer là database constraint
+### Mistake 9. Treating the Transformer as a Database Constraint
 
-`@ColumnTransformer(write = "lower(?)")` không cấm mọi đường ghi chèn chữ hoa vào cột; một dịch vụ khác có thể chạy SQL trực tiếp. Nếu database phải luôn lưu chữ thường, có thể cần constraint hoặc cơ chế database phù hợp.
+`@ColumnTransformer(write = "lower(?)")` does not stop other write paths from inserting uppercase text; another service could run direct SQL. If the database must always store lowercase, add an appropriate database constraint or mechanism.
 
-### Lỗi 10. Không xem ảnh hưởng đến index
+### Mistake 10. Ignoring Index Impact
 
-Điều kiện `where function(column) = ?` có thể khác `where column = ?` về khả năng dùng index. Kiểm tra execution plan và phương án expression index hoặc thiết kế query tương đương.
+A condition like `where function(column) = ?` can behave differently from `where column = ?` regarding index usage. Inspect execution plans and consider expression indexes or equivalent queries.
 
-### Lỗi 11. Dùng phép chuyển đổi có mất thông tin cho giá trị cần giữ nguyên tuyệt đối
+### Mistake 11. Using Lossy Transformations for Values Requiring Exact Preservation
 
-Hàm `round`, `trim`, `lower` hoặc ép kiểu có thể không đảo ngược được. Trước khi chọn transformer, phải quyết định giá trị Java có cần giữ nguyên từng ký tự/chữ số hay không.
+`round`, `trim`, `lower`, or casts may not be reversible. Before choosing a transformer, decide whether Java values must retain every character or digit intact.
 
-### Lỗi 12. Tưởng `flush()` tự cập nhật giá trị đã chuẩn hóa vào object
+### Mistake 12. Thinking `flush()` Updates Normalized Values on the Object
 
-Flush là đồng bộ SQL, không phải refresh mọi property. Nếu DB biến đổi và giá trị Java khác, hãy dùng cơ chế generated value hoặc refresh theo nhu cầu.
+Flush synchronizes SQL, not every property's in-memory value. If the DB transforms data and the Java value differs, use generated-value mappings or refresh as needed.
 
-### Lỗi 13. Đổi annotation mà không di chuyển dữ liệu
+### Mistake 13. Changing Annotations Without Migrating Existing Data
 
-Ví dụ ban đầu cột lưu Fahrenheit; sau khi thêm transformer, code bắt đầu hiểu cột là Celsius. Các dòng cũ không tự chuyển đổi. Cần migration đổi giá trị lưu và metadata theo một kế hoạch nhất quán.
+Suppose the column originally stored Fahrenheit; after adding a transformer, code starts interpreting the column as Celsius. Existing rows do not convert themselves. You need a data migration alongside metadata changes in a consistent plan.
 
-### Lỗi 14. Dùng transformer để che một mô hình domain khó hiểu
+### Mistake 14. Using a Transformer to Mask an Unclear Domain Model
 
-Nếu tên property là `amount` mà không rõ đơn vị, rồi sử dụng nhiều transformer cho các bảng khác nhau, lập trình viên có thể truyền giá trị sai. Hãy đặt tên/property hoặc value type rõ nghĩa, ví dụ `temperatureFahrenheit`, và ghi chú rằng cột vật lý lưu Celsius.
+If a property is named `amount` without specifying units, and different transformers are used across tables, developers may pass the wrong units. Use clear property names or value types—like `temperatureFahrenheit`—and document that the physical column stores Celsius.
 
-## 22. Quy trình quyết định có dùng ColumnTransformer hay không
+## 22. Decision Process for Using ColumnTransformer
 
-Trước khi áp dụng, hãy trả lời theo thứ tự:
+Before applying it, answer in order:
 
-**1. Có cần chuyển đổi khi đọc/ghi cột không?**  
-Nếu Java và DB lưu cùng kiểu/đơn vị, mapping thông thường là đủ.
+**1. Is conversion needed when reading/writing the column?**  
+If Java and DB store the same type/unit, standard mapping suffices.
 
-**2. Phép chuyển đổi bắt buộc chạy trong SQL hay có thể làm ở Java?**  
-Nếu chỉ đổi từ domain value thành JDBC value, cân nhắc `AttributeConverter`. Nếu cần database function, transformer đáng xem xét.
+**2. Must the conversion run in SQL or can it be done in Java?**  
+If merely converting a domain value to a JDBC value, consider `AttributeConverter`. If database functions are needed, a transformer is worth considering.
 
-**3. Property là giá trị được tính chỉ đọc hay có cần ghi vào một cột?**  
-Nếu chỉ đọc công thức từ nhiều cột, `@Formula` hoặc projection có thể phù hợp. Nếu cần ghi cột bằng SQL expression, `@ColumnTransformer` có vai trò rõ ràng.
+**3. Is the property a read-only computed value or does it write to a column?**  
+If reading a formula across columns, `@Formula` or a projection may fit. If writing a column with a SQL expression, `@ColumnTransformer` has a clear role.
 
-**4. Read và write có cùng ngữ nghĩa không?**  
-Xác định giá trị Java sẽ được lưu theo cách nào và đọc lại ra sao; quyết định precision/rounding/canonicalization và cách xử lý null.
+**4. Are read and write semantically aligned?**  
+Define how Java values are stored and read back; decide precision, rounding, canonicalization, and null handling.
 
-**5. Database schema đã tương thích chưa?**  
-Xác nhận cột vật lý, kiểu SQL, hàm, index, constraint và DDL migration.
+**5. Is the database schema compatible?**  
+Verify physical columns, SQL types, functions, indexes, constraints, and DDL migrations.
 
-**6. Có những đường ghi nào ngoài Hibernate?**  
-Native SQL, job ETL, microservice khác, stored procedure, bulk operations cần biết đơn vị/biểu diễn vật lý.
+**6. What write paths exist outside Hibernate?**  
+Native SQL, ETL jobs, other microservices, stored procedures, and bulk operations must understand the physical units/representation.
 
-**7. Cần đồng bộ trạng thái Java sau ghi không?**  
-Nếu SQL biến đổi một chiều hoặc trigger xử lý thêm, quyết định dùng refresh/generated mapping và chi phí round-trip.
+**7. Must Java state be synchronized after writes?**  
+If SQL performs a one-way transformation or triggers modify data, decide on refresh/generated mapping and round-trip costs.
 
-**8. Phạm vi độc lập database quan trọng đến đâu?**  
-Nếu cần hỗ trợ nhiều DBMS, SQL-specific transformer tăng chi phí tương thích; converter hoặc xử lý tại Java có thể phù hợp hơn.
+**8. How important is database independence?**  
+If supporting multiple DBMSs, SQL-specific transformers increase compatibility overhead; converters or Java-side handling may be better.
 
-## 23. Tình huống tổng hợp: lưu dữ liệu Celsius nhưng API cung cấp Fahrenheit
+## 23. End-to-End Scenario: Storing Celsius While the API Supplies Fahrenheit
 
-Giả sử có một API phục vụ thiết bị đo nhiệt độ từ đối tác ở Hoa Kỳ:
+Suppose an API serves temperature sensors from a partner in the United States:
 
 ```text
 HTTP request:
     POST /readings
     { "sensorCode": "SENSOR-01", "temperatureFahrenheit": 77.0 }
 
-Domain Java:
+Java Domain:
     SensorReading.temperatureFahrenheit = 77.0
 
 Hibernate INSERT:
@@ -1193,83 +1193,83 @@ Database:
 Hibernate SELECT:
     temperature_c * 9.0 / 5.0 + 32.0
 
-Domain Java / API response:
+Java Domain / API response:
     temperatureFahrenheit ~ 77.0
 ```
 
-Khi chọn thiết kế này, nhóm phát triển cần ghi rõ:
+When choosing this design, the team should explicitly document:
 
-- Cột `temperature_c` **luôn** lưu Celsius.
-- Thuộc tính `temperatureFahrenheit` **luôn** được hiểu là Fahrenheit.
-- Mọi SQL trực tiếp ghi cột phải truyền Celsius.
-- Khi dùng JPQL trên property, phải hiểu Hibernate có thể áp dụng biểu thức SQL theo mapping.
-- Cần định nghĩa sai số chấp nhận được của phép đổi đơn vị.
-- Nếu có dữ liệu lịch sử, phải xác định trước đây nó được lưu theo đơn vị nào.
-- Tìm kiếm theo ngưỡng nhiệt độ và index cần được xem xét theo SQL thực tế.
+- `temperature_c` **always** stores Celsius.
+- `temperatureFahrenheit` **is always** interpreted as Fahrenheit.
+- Any direct SQL writing the column must pass Celsius.
+- When using JPQL on the property, understand that Hibernate may apply the mapped SQL expression.
+- Define acceptable rounding error for unit conversion.
+- For historical data, verify which unit was stored previously.
+- Threshold searches and indexes must be evaluated against the actual SQL.
 
-Đối với hệ thống có nhiều đối tác dùng nhiều đơn vị, có thể chọn **một đơn vị chuẩn trong domain** (thường là đơn vị SI) và đổi đơn vị ở lớp API. Điều đó có thể làm mô hình đơn giản hơn. Nhưng nếu domain bắt buộc dùng Fahrenheit và DB hiện hữu lưu Celsius, `@ColumnTransformer` là một công cụ hợp lý để nối hai cách biểu diễn bằng SQL.
+For systems integrating partners with multiple unit systems, choosing **one canonical unit in the domain** (often SI) and converting at the API layer can simplify the model. However, when the domain must expose Fahrenheit while an existing DB stores Celsius, `@ColumnTransformer` is a practical tool to bridge the two representations in SQL.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**1. `@ColumnTransformer` thuộc Jakarta Persistence hay Hibernate?**
+**1. Does `@ColumnTransformer` belong to Jakarta Persistence or Hibernate?**
 
-Nó là annotation đặc thù Hibernate trong `org.hibernate.annotations.ColumnTransformer`. Khi dùng JPA provider khác, không thể mặc định annotation ấy được hỗ trợ.
+It is a Hibernate-specific annotation in `org.hibernate.annotations.ColumnTransformer`. When using another JPA provider, you cannot assume it is supported.
 
-**2. Biểu thức `write` cần bao nhiêu placeholder `?`?**
+**2. How many `?` placeholders does a `write` expression need?**
 
-Chính xác **một** JDBC placeholder cho giá trị property sẽ ghi.
+Exactly **one** JDBC placeholder for the property value being written.
 
-**3. Biểu thức `read` nên tham chiếu tên Java property hay tên cột SQL?**
+**3. Should a `read` expression reference the Java property name or the SQL column name?**
 
-Tên cột SQL được mapping, ví dụ `temperature_c`. Hibernate dùng fragment đó khi sinh SQL đọc property.
+The mapped SQL column name, e.g. `temperature_c`. Hibernate uses that fragment when generating SQL to read the property.
 
-**4. `@ColumnTransformer(read = "...")` có tự làm thay đổi giá trị trong database không?**
+**4. Does `@ColumnTransformer(read = "...")` automatically change values in the database?**
 
-Không. `read` chỉ quyết định biểu thức đọc. Muốn cập nhật dữ liệu lưu, cần thao tác ghi hoặc cơ chế database riêng.
+No. `read` only defines the read expression. Updating stored data requires a write operation or a separate database mechanism.
 
-**5. Ghi bằng `lower(?)` nhưng không có `read`, property Java có tự trở thành chữ thường ngay sau flush không?**
+**5. If you write with `lower(?)` and have no `read`, will the Java property automatically become lowercase right after flush?**
 
-Không nên giả định như vậy. Object có thể giữ giá trị ban đầu; database đã lưu giá trị chuẩn hóa. Cần thiết kế cách đồng bộ phù hợp.
+Do not assume so. The object may retain the original value while the DB stores the normalized value. Design appropriate synchronization.
 
-**6. `AttributeConverter` khác `ColumnTransformer` ở đâu?**
+**6. How does `AttributeConverter` differ from `ColumnTransformer`?**
 
-Converter xử lý chuyển đổi **trong Java** giữa kiểu entity và kiểu JDBC; transformer dùng **biểu thức SQL tại database**.
+A converter performs conversion **in Java** between the entity type and JDBC type; a transformer uses **SQL expressions in the database**.
 
-**7. Một giá trị chỉ được tính từ `subtotal + tax`, không cần ghi trực tiếp, nên cân nhắc annotation nào?**
+**7. For a value computed purely as `subtotal + tax` with no direct writes, which annotation should you consider?**
 
-`@Formula` hoặc projection là phương án thường rõ ý hơn.
+`@Formula` or a projection usually expresses the intent more clearly.
 
-**8. Native SQL `UPDATE sensor_readings SET temperature_c = 25` có dùng `write` transformer không?**
+**8. Does native SQL `UPDATE sensor_readings SET temperature_c = 25` use the `write` transformer?**
 
-Không. Đó là SQL do ứng dụng tự viết. Nó ghi trực tiếp theo ý nghĩa cột vật lý.
+No. That is application-written SQL. It writes directly in the physical column's semantics.
 
-**9. Vì sao đọc lại entity bằng `find` ngay trong Persistence Context chưa đủ để thử `read` transformer?**
+**9. Why is calling `find` immediately in the same Persistence Context insufficient to test a `read` transformer?**
 
-Vì `find` có thể trả về managed object từ first-level cache mà không chạy SELECT mới. Cần refresh, clear/reload hoặc session khác ở thời điểm phù hợp.
+Because `find` can return the managed object from the first-level cache without running a new SELECT. You need refresh, clear/reload, or a separate session at the right boundary.
 
-**10. Dùng `round(? * 100)` để lưu tiền có vấn đề gì cần xét?**
+**10. What issues need attention when using `round(? * 100)` to store money?**
 
-Kiểu numeric của SQL, cast sang cột đích, rounding rule, currency scale, overflow, chênh lệch giá trị sau đọc lại và khả năng tương thích DB/dialect.
+SQL numeric types, casting to the target column, rounding rules, currency scale, overflow, round-trip discrepancies, and DB/dialect compatibility.
 
-**11. Biểu thức `read = "upper(name)"` có đảm bảo index trên `name` được dùng như truy vấn bình thường không?**
+**11. Does `read = "upper(name)"` guarantee that an index on `name` will be used like a normal query?**
 
-Không. Điều kiện lọc/sắp xếp bằng hàm có thể ảnh hưởng execution plan; cần xem SQL thực tế và kiểm tra index/explain.
+No. Filtering/sorting with a function can affect the execution plan; inspect the actual SQL and check indexes/explain plans.
 
-**12. Có thể dùng ColumnTransformer để bắt buộc mọi dịch vụ ghi dữ liệu mã hóa không?**
+**12. Can `ColumnTransformer` be used to force every service to write encrypted data?**
 
-Không. Nó chỉ ảnh hưởng các thao tác Hibernate sử dụng mapping tương ứng; SQL/JDBC khác có thể bỏ qua. Yêu cầu bảo vệ ở mọi đường ghi cần cơ chế bổ sung tại database/hạ tầng.
+No. It only affects Hibernate operations using that mapping; other SQL/JDBC paths can bypass it. Protecting all write paths requires database/infrastructure controls.
 
-## 25. Nguyên tắc cần ghi nhớ
+## 25. Key Principles to Remember
 
-1. **`@ColumnTransformer` khai báo SQL expression cho đọc/ghi cột**, thường qua `read` và `write`.
-2. **`write` phải có đúng một `?`** để Hibernate bind giá trị Java vào SQL.
-3. **`read` làm việc với cột SQL**, không phải tên Java property hoặc một câu `SELECT` hoàn chỉnh.
-4. Nếu có cả hai hướng, nên thiết kế **`read(write(v))` giữ đúng ý nghĩa giá trị Java**, có xét làm tròn và mất thông tin.
-5. `@ColumnTransformer` **không thay thế `@AttributeConverter`**: một công cụ chạy SQL tại database, một công cụ chuyển đổi trong Java.
-6. Đối với thuộc tính tính toán chỉ đọc, **`@Formula`** thường thể hiện mục đích rõ hơn.
-7. **Flush, refresh và Persistence Context** là ba cơ chế khác nhau; SQL write không bảo đảm object đã nhận lại giá trị DB.
-8. **Native SQL, JDBC, ETL và migration không tự sử dụng transformer**; chúng phải hiểu định dạng cột vật lý.
-9. Biểu thức SQL cần phù hợp **dialect, kiểu dữ liệu, precision, NULL, constraint và index**.
-10. Nếu phép biến đổi ảnh hưởng dữ liệu nghiệp vụ hoặc dữ liệu nhạy cảm, cần xử lý **đồng bộ trạng thái, concurrency, bảo mật và vận hành** tại những tầng tương ứng.
+1. **`@ColumnTransformer` declares SQL expressions for column reads/writes**, typically via `read` and `write`.
+2. **`write` must contain exactly one `?`** so Hibernate can bind the Java value into SQL.
+3. **`read` works with SQL columns**, not Java property names or complete `SELECT` statements.
+4. When using both directions, design **`read(write(v))` to preserve the Java semantic value**, accounting for rounding and lossy steps.
+5. `@ColumnTransformer` **does not replace `@AttributeConverter`**: one runs SQL in the database, the other converts in Java.
+6. For read-only computed properties, **`@Formula`** usually communicates intent more clearly.
+7. **Flush, refresh, and Persistence Context** are distinct mechanisms; a SQL write does not ensure the object has reloaded the DB value.
+8. **Native SQL, JDBC, ETL, and migrations do not automatically apply transformers**; they must respect the physical column format.
+9. SQL expressions must align with **dialect, data types, precision, NULLs, constraints, and indexes**.
+10. If transformations affect business-critical or sensitive data, address **state synchronization, concurrency, security, and operations** at the appropriate layers.
 
-Khi một property Java và một cột database có cách biểu diễn khác nhau, `@ColumnTransformer` cho phép Hibernate đặt quy tắc chuyển đổi ở đúng nơi sinh SQL. Giá trị của công cụ này nằm ở việc **làm rõ hợp đồng giữa Java và database**: Java nhìn thấy gì, SQL phải tính gì khi ghi, database lưu gì, và khi đọc lại có thu được ý nghĩa mà ứng dụng mong đợi hay không.
+When a Java property and a database column have different representations, `@ColumnTransformer` lets Hibernate place the conversion rule directly where SQL is generated. The value of this tool lies in **clarifying the contract between Java and the database**: what Java sees, what SQL computes on write, what the database stores, and whether reading back yields the meaning the application expects.

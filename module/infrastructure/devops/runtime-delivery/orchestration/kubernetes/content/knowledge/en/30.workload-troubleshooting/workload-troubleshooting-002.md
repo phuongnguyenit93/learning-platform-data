@@ -1,81 +1,81 @@
-# Pod Pending do thiếu tài nguyên, affinity hoặc PVC chưa sẵn sàng
+# Pod Pending Due to Resource Shortage, Affinity, or Unready PVC
 
-Một Deployment có thể khai báo đúng số replica mong muốn nhưng một số Pod cứ ở trạng thái **Pending**, khiến Service thiếu endpoint sẵn sàng, rollout bị chậm hoặc HPA tăng replica mà năng lực phục vụ không tăng. Trong Kubernetes, **Pod Pending** không phải tên của một nguyên nhân lỗi: đó là dấu hiệu cho biết Pod đã được API Server chấp nhận nhưng chưa hoàn thành giai đoạn chuẩn bị để chạy container. Ba nhóm nguyên nhân rất thường gặp là **không tìm được Node đủ tài nguyên**, **ràng buộc vị trí chạy không khớp** (node selector/affinity, anti-affinity, taint) và **PersistentVolumeClaim (PVC) chưa thể sử dụng**.
+A Deployment may declare the right number of desired replicas while several Pods remain stuck in **Pending**, leaving the Service short on ready endpoints, slowing down rollouts, or causing an HPA to scale up replicas without increasing serving capacity. In Kubernetes, **Pod Pending** is not the name of a single root cause: it signals that the Pod has been accepted by the API Server but has not completed the preparation phase required to run its containers. Three very common root cause groups are **unable to find a Node with enough resources**, **unmatched placement constraints** (node selector/affinity, anti-affinity, taints), and **PersistentVolumeClaims (PVCs) not yet usable**.
 
-Bài thuộc chương **Chẩn đoán workload**, gắn với kỹ năng điều phối Kubernetes từ Pod, Deployment, Service đến scheduling, lưu trữ, autoscaling và vận hành an toàn. Mục tiêu là đọc đúng tín hiệu từ scheduler, xác định ràng buộc gây chặn và lựa chọn cách sửa có kiểm soát theo nguyên tắc *trạng thái mong muốn*.
+This lesson belongs to the **Workload Troubleshooting** chapter and connects Kubernetes orchestration skills across Pods, Deployments, Services, scheduling, storage, autoscaling, and safe operations. The goal is to read scheduler signals accurately, identify blocking constraints, and choose a controlled remediation following the *desired state* principle.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Pod **chưa được scheduling** với Pod **đã được gán Node nhưng chưa chạy container**.
-2. Tìm nguyên nhân qua `PodScheduled`, `.spec.nodeName`, `Events`, `kubectl describe pod` và thông tin Node/PVC.
-3. Giải thích vì sao scheduler xét **resource requests và Node allocatable**, không dùng CPU/RAM đang sử dụng hiển thị bởi `kubectl top` làm tiêu chí chính.
-4. Phân tích các ràng buộc `nodeSelector`, node/pod affinity, anti-affinity, topology spread, taints và tolerations.
-5. Phân biệt PVC Pending do chờ provision/binding với PVC `WaitForFirstConsumer` đang chờ lựa chọn Node hợp lệ.
-6. Chọn cách khắc phục có thể xác minh và tránh thao tác làm mất dữ liệu lưu trữ hoặc phá vỡ chính sách workload.
+1. Distinguish a Pod **not yet scheduled** from a Pod **already assigned to a Node whose containers are not yet running**.
+2. Find the root cause via `PodScheduled`, `.spec.nodeName`, `Events`, `kubectl describe pod`, and Node/PVC details.
+3. Explain why the scheduler evaluates **resource requests and Node allocatable**, rather than using live CPU/RAM usage reported by `kubectl top` as its primary criterion.
+4. Analyze `nodeSelector`, node/pod affinity, anti-affinity, topology spread, taints, and tolerations.
+5. Distinguish a Pending PVC waiting for provisioning/binding from a `WaitForFirstConsumer` PVC waiting for a valid Node selection.
+6. Choose verifiable remediations and avoid actions that risk storage data loss or break workload policies.
 
-## 2. Pending xảy ra ở đâu trong vòng đời Pod?
+## 2. Where Does Pending Occur in the Pod Lifecycle?
 
-Luồng đơn giản hóa:
+Simplified flow:
 
 ```mermaid
 flowchart TD
-    A["API Server nhận Pod"] --> B{"Đã có spec.nodeName?"}
-    B -->|"Chưa"| C["Scheduler lọc các Node<br/>theo requests, affinity, taint, volume..."]
-    C --> D{"Có Node hợp lệ?"}
-    D -->|"Không"| E["PodScheduled=False<br/>Pending / FailedScheduling"]
-    E -->|"Điều kiện cluster hoặc Pod thay đổi"| C
-    D -->|"Có"| F["Scheduler gán Pod vào Node"]
-    B -->|"Có"| G["Kubelet chuẩn bị Pod"]
+    A["API Server accepts Pod"] --> B{"Is spec.nodeName set?"}
+    B -->|"No"| C["Scheduler filters Nodes<br/>by requests, affinity, taints, volumes..."]
+    C --> D{"Eligible Node found?"}
+    D -->|"No"| E["PodScheduled=False<br/>Pending / FailedScheduling"]
+    E -->|"Cluster or Pod conditions change"| C
+    D -->|"Yes"| F["Scheduler assigns Pod to Node"]
+    B -->|"Yes"| G["Kubelet prepares Pod"]
     F --> G
-    G --> H{"Volume, image và runtime sẵn sàng?"}
-    H -->|"Chưa"| I["Có thể vẫn Pending<br/>ContainerCreating / FailedMount / Pull error"]
-    H -->|"Có"| J["Container bắt đầu chạy<br/>Pod chuyển Running khi phù hợp"]
+    G --> H{"Volumes, images, and runtime ready?"}
+    H -->|"No"| I["May stay Pending<br/>ContainerCreating / FailedMount / Pull error"]
+    H -->|"Yes"| J["Containers start running<br/>Pod transitions to Running when appropriate"]
 ```
 
-**Điểm quan trọng:** `STATUS` trong kết quả `kubectl get pods` là chuỗi hiển thị tóm tắt lý do hoặc trạng thái container; nó không phải lúc nào cũng trùng hoàn toàn với trường `status.phase`. Một Pod có `status.phase: Pending` có thể **chưa được scheduler chọn Node**, hoặc **đã được gán Node** nhưng kubelet vẫn đang kéo image, gắn volume hay tạo container.
+**Key point:** `STATUS` in `kubectl get pods` output is a summary display string showing a reason or container state; it does not always match the `status.phase` field. A Pod with `status.phase: Pending` may have **not yet been assigned a Node by the scheduler**, or **already been assigned a Node** while kubelet is still pulling images, attaching volumes, or creating containers.
 
-Để phân loại:
+To classify:
 
-| Dấu hiệu | Diễn giải | Nơi điều tra tiếp |
+| Indicator | Interpretation | Where to Investigate Next |
 |---|---|---|
-Không có `.spec.nodeName`; `PodScheduled=False`, lý do `Unschedulable` | Scheduler chưa tìm được Node đáp ứng toàn bộ điều kiện | `FailedScheduling`, resource requests, affinity, taint, PVC |
-Đã có `.spec.nodeName`; `PodScheduled=True`; container đang `ContainerCreating` | Scheduling đã hoàn tất; kubelet đang chuẩn bị | `FailedMount`, `FailedAttachVolume`, image pull, CNI, runtime |
-`PodScheduled=False`, lý do `SchedulingGated` | Pod có `spec.schedulingGates`, chưa được đưa vào hàng đợi scheduling | Ai tạo/tháo scheduling gate; không tự kết luận thiếu CPU |
-ReplicaSet/Deployment báo `FailedCreate` nhưng **không có Pod** | API admission có thể từ chối tạo Pod (quota, policy…) | `kubectl describe rs`, namespace ResourceQuota/LimitRange, admission |
+No `.spec.nodeName`; `PodScheduled=False`, reason `Unschedulable` | Scheduler has not found a Node meeting all constraints | `FailedScheduling`, resource requests, affinity, taints, PVC |
+Has `.spec.nodeName`; `PodScheduled=True`; container in `ContainerCreating` | Scheduling finished; kubelet is preparing the Pod | `FailedMount`, `FailedAttachVolume`, image pull, CNI, runtime |
+`PodScheduled=False`, reason `SchedulingGated` | Pod has `spec.schedulingGates` and is not yet in the scheduling queue | Who adds/removes the scheduling gate; do not assume CPU shortage |
+ReplicaSet/Deployment reports `FailedCreate` and **no Pod exists** | API admission may have rejected Pod creation (quota, policy…) | `kubectl describe rs`, namespace ResourceQuota/LimitRange, admission |
 
-Không sửa CPU request hoặc PVC ngay khi mới nhìn thấy chữ `Pending`. Trước tiên, xác định Pod đang kẹt **trước hay sau** bước gán Node.
+Do not modify CPU requests or PVCs immediately upon seeing `Pending`. First, determine whether the Pod is stuck **before or after** the Node assignment step.
 
-## 3. Quy trình kiểm tra nhanh từ bằng chứng
+## 3. Fast Evidence-Based Triage Workflow
 
-Giả sử workload tên `web` ở namespace `demo`. Thay `<pod-name>` bằng tên Pod thực tế:
+Assume the workload is named `web` in namespace `demo`. Replace `<pod-name>` with the actual Pod name:
 
 ```bash
-# Xem Pod, Node đã gán (nếu có) và tình trạng các container.
+# View Pods, assigned Nodes (if any), and container statuses.
 kubectl get pods -n demo -o wide
 kubectl get pod <pod-name> -n demo -o yaml
 
-# Nguồn đầu tiên nên đọc: mục Conditions và Events ở cuối.
+# First place to read: Conditions and Events at the bottom.
 kubectl describe pod <pod-name> -n demo
 
-# Events theo thời gian; các sự kiện cũ có thể đã hết thời gian lưu.
+# Events ordered by time; older events may have expired.
 kubectl get events -n demo --sort-by=.lastTimestamp
 
-# Xem cả phía controller nếu Pod thuộc Deployment.
+# Also inspect the controller if the Pod belongs to a Deployment.
 kubectl describe deployment web -n demo
 kubectl get rs -n demo
 ```
 
-Trong bản YAML/describe, tập trung vào:
+In the YAML/describe output, focus on:
 
-- `spec.nodeName`: rỗng thường nghĩa là chưa được gán Node.
-- `status.conditions` với `type: PodScheduled`: `status`, `reason`, `message`.
-- Event `Warning  FailedScheduling` do scheduler phát: mô tả vì sao các Node bị loại.
-- Các trường `spec.containers[].resources.requests`, `spec.initContainers`, `spec.nodeSelector`, `spec.affinity`, `spec.tolerations` và `spec.volumes`.
-- Nếu có PVC, tên claim trong `spec.volumes[].persistentVolumeClaim.claimName`.
+- `spec.nodeName`: empty usually means no Node has been assigned yet.
+- `status.conditions` with `type: PodScheduled`: `status`, `reason`, `message`.
+- `Warning  FailedScheduling` Events emitted by the scheduler: explain why Nodes were filtered out.
+- Fields `spec.containers[].resources.requests`, `spec.initContainers`, `spec.nodeSelector`, `spec.affinity`, `spec.tolerations`, and `spec.volumes`.
+- If a PVC is present, the claim name in `spec.volumes[].persistentVolumeClaim.claimName`.
 
-Ví dụ sự kiện có thể trông như:
+An example event may look like:
 
 ```text
 Warning  FailedScheduling  default-scheduler
@@ -85,55 +85,55 @@ Warning  FailedScheduling  default-scheduler
 1 node(s) had volume node affinity conflict.
 ```
 
-Nó **không** nói cả bốn Node đều thiếu CPU. Hai Node thiếu CPU, một Node không thỏa affinity, một Node xung đột topology của volume. Scheduler cần tìm **ít nhất một Node thỏa tất cả điều kiện cùng lúc**. Việc giải quyết một lỗi riêng lẻ chưa chắc làm Pod được schedule nếu các ràng buộc khác vẫn loại toàn bộ Node.
+It does **not** say all four Nodes lack CPU. Two Nodes lack CPU, one Node fails affinity, and one Node has a volume topology conflict. The scheduler needs to find **at least one Node satisfying all conditions simultaneously**. Fixing one isolated constraint may still leave the Pod unscheduled if other constraints exclude every remaining Node.
 
-Lưu ý: Số lượng và cách diễn đạt trong Events phụ thuộc phiên bản Kubernetes, scheduler plugins và cấu hình cluster. Nếu không thấy Event cũ, xem lại Pod conditions và Event mới; tránh suy đoán dựa trên một thông báo đã quá hạn.
+Note: Counts and exact wording in Events depend on the Kubernetes version, scheduler plugins, and cluster configuration. If old Events are missing, review Pod conditions and newer Events; avoid guessing based on an expired message.
 
-## 4. Nhóm nguyên nhân 1 — thiếu tài nguyên dành cho Pod
+## 4. Cause Group 1 — Insufficient Resources for the Pod
 
-### 4.1. Scheduler so khớp requests với allocatable
+### 4.1. The Scheduler Matches Requests Against Allocatable
 
-Kubernetes scheduler đánh giá yêu cầu tài nguyên của Pod so với **tài nguyên có thể phân bổ (allocatable)** trên từng Node sau khi tính phần đã được yêu cầu bởi các Pod khác. `capacity` của Node không đồng nghĩa toàn bộ tài nguyên đó đều có thể giao cho workload vì hệ điều hành, kubelet và các dịch vụ hệ thống còn cần phần dự trữ.
+The Kubernetes scheduler evaluates a Pod's resource requests against the **allocatable resources** on each Node after subtracting what is already requested by other Pods. A Node's `capacity` does not mean all of it can be handed to workloads, because the OS, kubelet, and system services require reserved headroom.
 
-Ví dụ một Node:
+Example for a single Node:
 
-| Đại lượng CPU | Giá trị |
+| CPU Metric | Value |
 |---|---:|
 Node allocatable | `2000m` |
-Tổng CPU requests của Pod đã được gán | `1650m` |
-Phần có thể nhận thêm theo phép tính đơn giản | `350m` |
-CPU request của Pod mới | `500m` |
+Sum of CPU requests of already-scheduled Pods | `1650m` |
+Remaining available for scheduling by simple arithmetic | `350m` |
+New Pod's CPU request | `500m` |
 
-Pod mới **không phù hợp với Node này** vì `500m > 350m` dù lúc đó Node chỉ thực sự sử dụng `250m` CPU. `kubectl top nodes` đo lượng đang dùng, còn quyết định scheduling dựa vào **requests**, các điều kiện Node và những plugin của scheduler. CPU/memory *limits* chi phối thực thi tại runtime; chúng không thay thế resource *requests* trong việc xét đặt Pod.
+The new Pod **does not fit on this Node** because `500m > 350m`, even if the Node is only actively using `250m` CPU at that moment. `kubectl top nodes` measures current usage, whereas scheduling decisions rely on **requests**, Node conditions, and scheduler plugins. CPU/memory *limits* govern runtime enforcement; they do not replace resource *requests* during Pod placement.
 
 ```bash
-# Sức chứa, cờ SchedulingDisabled, nhãn và tình trạng Node.
+# Capacity, SchedulingDisabled flag, labels, and Node conditions.
 kubectl get nodes -o wide
 kubectl describe node <node-name>
 
-# Tìm Allocatable và phần Allocated resources trên Node.
+# Inspect Allocatable and Allocated resources on the Node.
 kubectl get node <node-name> -o yaml
 kubectl describe node <node-name>
 
-# Chỉ để đối chiếu mức sử dụng thực; không phải bảng requests của scheduler.
+# Only for comparing actual utilization; not the scheduler's requests table.
 kubectl top nodes
 
-# Xem tài nguyên được khai báo của workload.
+# View resources declared by the workload.
 kubectl get deployment web -n demo -o yaml
 kubectl get pod <pod-name> -n demo -o yaml
 ```
 
-Trong `kubectl describe node`, mục `Allocated resources` cho thấy requests/limits đang được khai báo trên những Pod mà Node quản lý. Có thể cần xem cả các Node khác vì scheduler chọn Node **theo từng Node**, không cộng dồn “CPU còn trống” của toàn cluster để đặt một Pod lên nhiều Node.
+In `kubectl describe node`, the `Allocated resources` section shows requests/limits declared by Pods managed on that Node. You may need to inspect other Nodes too because the scheduler picks a Node **per individual Node**—it cannot pool "free CPU" across the cluster to split one Pod across multiple Nodes.
 
-### 4.2. Những chi tiết dễ bị bỏ sót
+### 4.2. Easily Overlooked Details
 
-- **Mỗi container đều có request:** scheduler tính tổng requests của các container thông thường trong Pod; cả sidecar, agent và container phụ đều ảnh hưởng.
-- **Init container có thể làm request hiệu dụng cao hơn:** với init container thông thường, scheduler xét request lớn nhất trong các init container theo từng tài nguyên so với tổng request của các app container, cộng phần overhead nếu áp dụng. Sidecar dạng restartable init container có quy tắc tính riêng; không được luôn giả định chỉ cần cộng mọi request.
-- **Không chỉ có CPU/RAM:** `ephemeral-storage`, số Pod tối đa cho mỗi Node, GPU/extended resources và Pod overhead cũng có thể chặn scheduling.
-- **Node condition và taint:** Node `NotReady`, `DiskPressure`, `MemoryPressure`, `PIDPressure` hoặc bị `cordon` có thể không nhận Pod mới, dù thông số CPU đủ.
-- **Quota có vai trò khác:** `ResourceQuota` thường từ chối yêu cầu tạo Pod khi vượt quota, dẫn tới lỗi tại controller và có thể **không tạo ra Pod Pending**; không gộp mọi trường hợp quota với `FailedScheduling`.
+- **Every container has requests:** the scheduler sums requests across regular containers in the Pod; sidecars, agents, and auxiliary containers all count.
+- **Init containers can raise the effective request:** for regular init containers, the scheduler takes the maximum request among init containers per resource compared to the sum of app container requests, plus overhead if applicable. Restartable init-container sidecars follow separate accounting rules; do not always assume you just add every request together.
+- **Not only CPU/RAM:** `ephemeral-storage`, maximum Pods per Node, GPUs/extended resources, and Pod overhead can also block scheduling.
+- **Node conditions and taints:** a Node that is `NotReady`, `DiskPressure`, `MemoryPressure`, `PIDPressure`, or cordoned (`cordon`) may refuse new Pods even with plenty of CPU.
+- **Quotas behave differently:** a `ResourceQuota` normally rejects Pod creation at admission when exceeded, causing an error at the controller and possibly **producing no Pending Pod at all**; do not lump every quota failure into `FailedScheduling`.
 
-Ví dụ manifest:
+Example manifest:
 
 ```yaml
 apiVersion: apps/v1
@@ -163,36 +163,36 @@ spec:
               memory: "1Gi"
 ```
 
-Đây là cấu hình minh họa để đọc quan hệ giữa requests và limits; **không tự ý giảm request** chỉ để Pod thoát Pending. Nếu request bị giảm quá thấp so với tải thực tế, nhiều Pod có thể được đặt chung lên Node rồi tranh chấp tài nguyên và mất ổn định.
+This configuration illustrates how to read the relationship between requests and limits; **do not arbitrarily reduce requests** just to get a Pod out of Pending. If requests are lowered below real load requirements, too many Pods may co-locate on a Node, causing resource contention and instability.
 
-### 4.3. Lựa chọn khắc phục
+### 4.3. Remediation Options
 
-1. **Định cỡ lại requests** bằng số đo thực tế theo tải đỉnh hợp lý, nhu cầu bộ nhớ, cấu hình JVM/runtime và dự phòng; đánh giá tác động của việc thay đổi.
-2. **Tăng sức chứa Node/pool** hoặc sửa cấu hình autoscaler của Node nếu hạ tầng có hỗ trợ. Cluster autoscaler chỉ mở rộng được khi có nhóm Node phù hợp với selector, taints, volume topology và giới hạn của hệ thống.
-3. **Giảm mức cạnh tranh** bằng cách điều chỉnh replica/rollout strategy hoặc chuyển các workload khác khỏi pool nếu chính sách cho phép.
-4. **Điều tra tài nguyên đặc thù**: nếu Event là `Too many pods`, `Insufficient ephemeral-storage` hoặc `Insufficient nvidia.com/gpu`, thêm CPU không giải quyết được nút thắt.
+1. **Right-size requests** using real measurements under reasonable peak load, memory requirements, JVM/runtime settings, and headroom; evaluate the impact of any change.
+2. **Increase Node/pool capacity** or fix Node autoscaler configuration if supported by your infrastructure. A cluster autoscaler can only scale out if a Node group matches the selectors, taints, volume topology, and system limits.
+3. **Reduce contention** by adjusting replicas/rollout strategy or moving other workloads off the pool if policy permits.
+4. **Investigate specialized resources**: if the Event says `Too many pods`, `Insufficient ephemeral-storage`, or `Insufficient nvidia.com/gpu`, adding CPU will not resolve the bottleneck.
 
-HPA có thể tăng số **Pod mong muốn**, nhưng không tự tạo ra Node đủ điều kiện. Một HPA tăng replicas trong khi cả cluster đã hết chỗ đặt Pod sẽ tạo thêm Pod Pending; cần đánh giá cả capacity ở lớp Node.
+An HPA can increase the **desired Pod count**, but it does not create eligible Nodes on its own. An HPA scaling up replicas when the cluster has no room for more Pods simply produces more Pending Pods; you must evaluate capacity at the Node layer as well.
 
-## 5. Nhóm nguyên nhân 2 — selector, affinity, anti-affinity và taints
+## 5. Cause Group 2 — Selectors, Affinity, Anti-Affinity, and Taints
 
-### 5.1. Ràng buộc cứng và ưu tiên mềm
+### 5.1. Hard Constraints vs. Soft Preferences
 
-Kubernetes có nhiều cách chỉ định nơi Pod có thể chạy:
+Kubernetes offers multiple mechanisms to specify where a Pod can run:
 
-| Cơ chế | Ý nghĩa | Có thể làm Pod Pending? |
+| Mechanism | Meaning | Can Cause Pod Pending? |
 |---|---|---|
- `nodeSelector` | Bắt buộc Node mang các nhãn với giá trị khớp | Có |
- `nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution` | Điều kiện bắt buộc khi scheduling | Có |
- `nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution` | Ưu tiên Node phù hợp; có thể chọn Node khác | Thường không tự chặn scheduling |
- `podAffinity.requiredDuringSchedulingIgnoredDuringExecution` | Bắt buộc đặt gần các Pod mang nhãn cụ thể trong topology | Có |
- `podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution` | Bắt buộc tránh cùng topology với các Pod cụ thể | Có |
- `topologySpreadConstraints` với `whenUnsatisfiable: DoNotSchedule` | Bắt buộc duy trì phân tán theo giới hạn `maxSkew` | Có |
- Taint `NoSchedule`/`NoExecute` nếu Pod không có toleration tương ứng | Node từ chối đặt Pod mới (hoặc có thể đẩy Pod hiện có với `NoExecute`) | Có |
+ `nodeSelector` | Requires Nodes to carry labels with matching values | Yes |
+ `nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution` | Mandatory condition during scheduling | Yes |
+ `nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution` | Prefers matching Nodes; can fall back to other Nodes | Usually does not block scheduling alone |
+ `podAffinity.requiredDuringSchedulingIgnoredDuringExecution` | Requires co-location within a topology with Pods matching labels | Yes |
+ `podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution` | Requires avoiding the same topology as specific Pods | Yes |
+ `topologySpreadConstraints` with `whenUnsatisfiable: DoNotSchedule` | Requires maintaining spread within `maxSkew` | Yes |
+ Taint `NoSchedule`/`NoExecute` without a matching Pod toleration | Node rejects new Pods (or can evict existing Pods with `NoExecute`) | Yes |
 
-`nodeSelector` **và** required node affinity đều phải thỏa nếu cùng được khai báo. Trong required node affinity, các `nodeSelectorTerms` là quan hệ **OR**; các biểu thức `matchExpressions` trong cùng một term là quan hệ **AND**. `IgnoredDuringExecution` nghĩa là thay đổi nhãn Node sau khi Pod đã được gán thường không khiến Pod tự bị đuổi vì điều kiện affinity đó.
+Both `nodeSelector` **and** required node affinity must be satisfied if declared together. Within required node affinity, `nodeSelectorTerms` are combined with **OR**; `matchExpressions` within the same term are combined with **AND**. `IgnoredDuringExecution` means changing Node labels after a Pod is scheduled normally does not evict the Pod because of that affinity rule.
 
-Ví dụ Pod chỉ được chạy trên các Node có zone thích hợp:
+Example of a Pod constrained to run only on Nodes in a specific zone:
 
 ```yaml
 spec:
@@ -207,23 +207,23 @@ spec:
                   - zone-a
 ```
 
-Đây là **đoạn spec minh họa**, không phải manifest Pod hoàn chỉnh. Nếu không có Node hợp lệ mang nhãn zone này, Pod sẽ bị chặn. Với workload không thực sự cần zone bắt buộc, có thể xem xét đổi sang `preferredDuringSchedulingIgnoredDuringExecution`; nếu dữ liệu hoặc yêu cầu vận hành phụ thuộc zone đó, phải cung cấp Node đúng zone thay vì nới ràng buộc một cách tùy tiện.
+This is an **illustrative spec snippet**, not a complete Pod manifest. If no eligible Node has this zone label, the Pod is blocked. For workloads that do not strictly require that zone, you can consider switching to `preferredDuringSchedulingIgnoredDuringExecution`; if data or operational requirements depend on that zone, provision Nodes in the right zone instead of loosening constraints arbitrarily.
 
-### 5.2. Cách kiểm tra
+### 5.2. How to Inspect
 
 ```bash
 kubectl get nodes --show-labels
 kubectl get nodes -L topology.kubernetes.io/zone
 kubectl describe node <node-name>
 
-# Đọc nodeSelector, affinity, topologySpreadConstraints và tolerations.
+# Read nodeSelector, affinity, topologySpreadConstraints, and tolerations.
 kubectl get pod <pod-name> -n demo -o yaml
 kubectl describe pod <pod-name> -n demo
 ```
 
-So sánh nhãn trên Node với yêu cầu của Pod; nhớ kiểm tra cả Node có `Ready=True`, không bị `cordon` và còn đủ resources. Một Node có nhãn đúng nhưng có taint mà Pod không tolerate cũng vẫn không thể đặt Pod lên đó.
+Compare Node labels against Pod requirements; remember to verify the Node is `Ready=True`, not cordoned, and has sufficient resources. Even a Node with matching labels cannot accept the Pod if it carries a taint the Pod does not tolerate.
 
-Ví dụ anti-affinity bắt buộc tránh đặt hai Pod `app: web` trên cùng hostname:
+Example of required anti-affinity avoiding two `app: web` Pods on the same hostname:
 
 ```yaml
 spec:
@@ -236,19 +236,19 @@ spec:
           topologyKey: kubernetes.io/hostname
 ```
 
-Nếu chỉ có hai Node đủ điều kiện nhưng Deployment yêu cầu ba replica, replica thứ ba có thể Pending vì ràng buộc anti-affinity. Có thể mở rộng số Node phù hợp hoặc chuyển sang ưu tiên mềm nếu mức sẵn sàng và yêu cầu phân tán cho phép; không nên bỏ anti-affinity khi nó được thiết kế để chịu lỗi Node.
+If only two Nodes are eligible while the Deployment asks for three replicas, the third replica can stay Pending due to the anti-affinity rule. You can add more eligible Nodes or switch to a soft preference if availability and spread requirements permit; do not remove anti-affinity if it was designed for Node fault tolerance.
 
-### 5.3. Taint không giống node selector
+### 5.3. Taints Are Not Node Selectors
 
-Taint là đặc tính của **Node**; toleration là điều kiện ở **Pod** cho phép scheduler bỏ qua một số taint. Toleration **không bảo đảm** Pod sẽ được đặt trên Node; mọi điều kiện tài nguyên, affinity và volume vẫn phải thỏa.
+A taint is a property of a **Node**; a toleration is a condition on a **Pod** allowing the scheduler to bypass certain taints. A toleration **does not guarantee** the Pod will be placed on that Node; all resource, affinity, and volume constraints must still hold.
 
-Ví dụ:
+Example:
 
 ```text
 Node taint:
 dedicated=database:NoSchedule
 
-Pod toleration tương ứng:
+Matching Pod toleration:
 ```
 
 ```yaml
@@ -260,26 +260,26 @@ spec:
       effect: NoSchedule
 ```
 
-Nếu một Pod ứng dụng thông thường không được phép chạy trên pool dành riêng cho database, **không** thêm toleration chỉ để “chữa Pending”. Hãy kiểm tra ý nghĩa phân vùng workload, nhãn pool và chính sách đội vận hành.
+If a regular application Pod is not supposed to run on a pool dedicated to databases, **do not** add a toleration just to "fix Pending". Check workload isolation intent, pool labels, and operations team policies.
 
-### 5.4. Topology spread và dung lượng từng vùng
+### 5.4. Topology Spread and Per-Zone Capacity
 
-Một Deployment có thể dùng `topologySpreadConstraints` để phân tán replica theo zone/hostname. Khi đặt `DoNotSchedule`, scheduler sẽ từ chối Node nếu việc đặt Pod làm vi phạm độ lệch `maxSkew` theo định nghĩa của topology spread. Nếu một zone không còn Node phù hợp hoặc bị thiếu nhãn topology, Pod có thể Pending dù các Node ở zone khác vẫn có tài nguyên. Khi điều tra, cần kiểm tra số domain hợp lệ, `topologyKey`, `labelSelector`, `minDomains` nếu có và chính sách `nodeAffinityPolicy`/`nodeTaintsPolicy` nếu được cấu hình.
+A Deployment can use `topologySpreadConstraints` to distribute replicas across zones/hostnames. When `DoNotSchedule` is set, the scheduler rejects a Node if placing the Pod would violate `maxSkew` as defined by the topology spread configuration. If one zone has no eligible Nodes left or lacks topology labels, a Pod may stay Pending even while Nodes in other zones still have resources. When investigating, check the number of valid domains, `topologyKey`, `labelSelector`, `minDomains` if present, and `nodeAffinityPolicy`/`nodeTaintsPolicy` settings if configured.
 
-**Nguyên tắc:** Sửa đúng điều kiện gây chặn; nới ràng buộc cứng chỉ sau khi hiểu mục đích về độ sẵn sàng, phân tán lỗi, dữ liệu và tuân thủ của workload.
+**Principle:** Fix the actual blocking condition; relax hard constraints only after understanding the workload's availability, fault isolation, data locality, and compliance intent.
 
-## 6. Nhóm nguyên nhân 3 — PVC chưa được cấp phát hoặc không phù hợp Node
+## 6. Cause Group 3 — PVC Not Yet Provisioned or Incompatible with Node
 
-### 6.1. Từ PVC đến PV và StorageClass
+### 6.1. From PVC to PV and StorageClass
 
-Khi Pod tham chiếu PVC, Kubernetes cần bảo đảm volume phù hợp với yêu cầu lưu trữ và vị trí triển khai. Các đối tượng có vai trò khác nhau:
+When a Pod references a PVC, Kubernetes must ensure a volume matches both storage requirements and placement constraints. Each object has a distinct role:
 
-- **PersistentVolumeClaim (PVC):** yêu cầu volume của workload, gồm dung lượng, access modes và StorageClass.
-- **PersistentVolume (PV):** tài nguyên volume đã tồn tại hoặc được cấp phát động.
-- **StorageClass:** mô tả cơ chế provision, tham số và thời điểm binding như `Immediate` hoặc `WaitForFirstConsumer`.
-- **CSI driver / provisioner:** tích hợp với hệ thống lưu trữ để tạo, gắn hoặc mount volume tùy loại.
+- **PersistentVolumeClaim (PVC):** the workload's volume request, specifying size, access modes, and StorageClass.
+- **PersistentVolume (PV):** an existing or dynamically provisioned volume resource.
+- **StorageClass:** defines the provisioner, parameters, and binding mode such as `Immediate` or `WaitForFirstConsumer`.
+- **CSI driver / provisioner:** integrates with the storage system to create, attach, or mount volumes depending on type.
 
-Lệnh kiểm tra:
+Inspection commands:
 
 ```bash
 kubectl get pvc -n demo
@@ -288,14 +288,14 @@ kubectl get pv
 kubectl get storageclass
 kubectl get storageclass <storage-class-name> -o yaml
 
-# Xác minh Pod thật sự trỏ đến PVC nào.
+# Confirm which PVC the Pod actually references.
 kubectl get pod <pod-name> -n demo -o yaml
 kubectl describe pod <pod-name> -n demo
 ```
 
-Với PVC `Pending`, xem kỹ mục **Events** trong `kubectl describe pvc`. Các vấn đề thường gặp là StorageClass không tồn tại, provisioner/CSI controller lỗi, không đủ quota/dung lượng, access mode hoặc selector không có PV phù hợp, hoặc có ràng buộc vị trí không thể thỏa.
+For a `Pending` PVC, carefully read the **Events** section in `kubectl describe pvc`. Common issues include a missing StorageClass, failing provisioner/CSI controller, insufficient quota/capacity, an access mode or selector with no matching PV, or unsatisfiable topology constraints.
 
-Ví dụ PVC minh họa:
+Illustrative PVC example:
 
 ```yaml
 apiVersion: v1
@@ -312,94 +312,94 @@ spec:
       storage: 10Gi
 ```
 
-Nếu cluster **không có** StorageClass `fast-ssd` hoặc provisioner tương ứng không hoạt động, PVC có thể không được cấp phát. Không thể đoán tên class từ ví dụ; luôn xem `kubectl get storageclass` trong cluster thật.
+If the cluster **does not have** a `fast-ssd` StorageClass or its provisioner is unhealthy, the PVC cannot be provisioned. Never guess class names from examples; always check `kubectl get storageclass` in the real cluster.
 
-### 6.2. `Immediate` khác `WaitForFirstConsumer`
+### 6.2. `Immediate` vs. `WaitForFirstConsumer`
 
-| Binding mode | Thời điểm chọn hoặc cấp phát volume | Hệ quả khi điều tra |
+| Binding Mode | When Volume Selection or Provisioning Occurs | Diagnostic Consequence |
 |---|---|---|
- `Immediate` | Quá trình binding/provisioning diễn ra khi PVC được tạo, không đợi Pod được chọn Node | PVC chưa bind có thể làm scheduling bị chặn với thông báo `pod has unbound immediate PersistentVolumeClaims` |
- `WaitForFirstConsumer` | Volume binding/provisioning được phối hợp với việc scheduler chọn Node cho Pod sử dụng PVC | PVC vẫn `Pending` một thời gian có thể **bình thường**; phải xem Pod, Node topology và Events đồng thời |
+ `Immediate` | Binding/provisioning happens when the PVC is created, without waiting for a Pod to pick a Node | An unbound PVC can block scheduling with `pod has unbound immediate PersistentVolumeClaims` |
+ `WaitForFirstConsumer` | Volume binding/provisioning is coordinated with the scheduler choosing a Node for a Pod using the PVC | A PVC staying `Pending` for a while can be **normal**; inspect Pod, Node topology, and Events together |
 
-`WaitForFirstConsumer` đặc biệt hữu ích với volume có ràng buộc topology, ví dụ cloud disk phải được cấp phát trong zone của Node dự định chạy Pod. Quy trình scheduling và binding có liên hệ hai chiều: một Node hợp lệ về CPU/affinity nhưng không phù hợp topology của volume vẫn có thể bị loại.
+`WaitForFirstConsumer` is especially useful for topology-constrained volumes, such as cloud disks that must be provisioned in the same zone as the Node slated to run the Pod. Scheduling and binding interact bidirectionally: a Node valid for CPU/affinity can still be rejected if incompatible with the volume's topology.
 
 ```mermaid
 flowchart TD
-    A["Pod tham chiếu PVC"] --> B{"StorageClass có mode nào?"}
-    B -->|"Immediate"| C["Provision/bind PVC trước"]
-    C --> D{"PVC đã Bound?"}
-    D -->|"Chưa"| E["Đọc Events của PVC<br/>StorageClass, quota, CSI, PV matching"]
-    D -->|"Rồi"| F["Scheduler xét Node và volume constraints"]
-    B -->|"WaitForFirstConsumer"| G["Scheduler xét Node, topology,<br/>affinity và nhu cầu PVC"]
-    G --> H{"Có Node + volume khả thi?"}
-    H -->|"Không"| I["Đọc cả Pod FailedScheduling<br/>lẫn PVC Events"]
-    H -->|"Có"| J["Chọn Node và phối hợp provision/bind"]
+    A["Pod references PVC"] --> B{"Which mode on StorageClass?"}
+    B -->|"Immediate"| C["Provision/bind PVC first"]
+    C --> D{"Is PVC Bound?"}
+    D -->|"No"| E["Read PVC Events<br/>StorageClass, quota, CSI, PV matching"]
+    D -->|"Yes"| F["Scheduler evaluates Node and volume constraints"]
+    B -->|"WaitForFirstConsumer"| G["Scheduler evaluates Node, topology,<br/>affinity, and PVC needs"]
+    G --> H{"Feasible Node + volume?"}
+    H -->|"No"| I["Read both Pod FailedScheduling<br/>and PVC Events"]
+    H -->|"Yes"| J["Select Node and coordinate provision/bind"]
     J --> F
 ```
 
-Với `WaitForFirstConsumer`, **đừng** kết luận PVC hỏng chỉ vì trạng thái vẫn `Pending` khi chưa có Pod dùng nó. Ngược lại, nếu Pod Pending rất lâu, scheduler báo `volume node affinity conflict` hoặc provisioner báo lỗi, cần xử lý ràng buộc cụ thể. Tránh đặt trực tiếp `spec.nodeName` để “ép” Pod lên Node khi dùng cơ chế này vì có thể bỏ qua logic volume binding của scheduler; dùng cơ chế scheduling bình thường với `nodeSelector`/affinity phù hợp nếu thực sự cần cố định vị trí.
+With `WaitForFirstConsumer`, **do not** conclude the CSI driver is broken just because the PVC stays `Pending` before a Pod consumes it. Conversely, if a Pod stays Pending for a long time, the scheduler reports `volume node affinity conflict`, or the provisioner logs errors, address the specific constraint. Avoid setting `spec.nodeName` directly to "force" a Pod onto a Node under this mode because it can bypass the scheduler's volume binding logic; use standard scheduling mechanisms like `nodeSelector`/affinity if placement truly must be pinned.
 
-### 6.3. Nhận diện lỗi lưu trữ sau scheduling
+### 6.3. Recognizing Post-Scheduling Storage Errors
 
-Nếu `.spec.nodeName` đã có và `PodScheduled=True`, nhưng Event báo `FailedMount` hoặc `FailedAttachVolume`, vấn đề nằm ở **giai đoạn kubelet/CSI chuẩn bị volume sau khi đã gán Node**. Lúc đó hãy xem khả năng gắn volume, driver, node plugin, giới hạn attach, trạng thái PV/PVC và thông tin lỗi của CSI; đây không còn là trường hợp scheduler chưa tìm được Node.
+If `.spec.nodeName` is populated and `PodScheduled=True`, yet Events report `FailedMount` or `FailedAttachVolume`, the problem lies in the **kubelet/CSI volume preparation stage after Node assignment**. Investigate volume attachment, the driver, node plugins, attachment limits, PV/PVC state, and CSI error details; this is no longer a case of the scheduler failing to find a Node.
 
-Về access mode: `ReadWriteOnce` (RWO) thường cho phép volume được mount read-write bởi **một Node**, không nhất thiết chỉ một Pod nếu các Pod cùng Node. `ReadWriteOncePod` mới hướng tới giới hạn một Pod sử dụng volume theo điều kiện CSI/Kubernetes hỗ trợ. Không chỉnh access mode tùy tiện để khắc phục `Pending`; trước hết phải hiểu đặc tính backend storage.
+Regarding access modes: `ReadWriteOnce` (RWO) typically allows a volume to be mounted read-write by **a single Node**, not necessarily only one Pod if Pods share the same Node. `ReadWriteOncePod` specifically targets single-Pod access where supported by CSI/Kubernetes. Do not change access modes arbitrarily to fix `Pending`; understand the backend storage capabilities first.
 
-**Cảnh báo an toàn dữ liệu:** Không xóa PVC/PV, đổi reclaim policy hoặc thay StorageClass một cách tùy tiện để “làm sạch” lỗi. Tùy reclaim policy và hệ thống lưu trữ, thao tác xóa có thể mất dữ liệu. Những thuộc tính của PVC đã tạo có thể bị giới hạn khả năng sửa; phương án di chuyển sang PVC mới cần kế hoạch sao lưu/khôi phục và kiểm chứng.
+**Data safety warning:** Do not delete PVCs/PVs, alter reclaim policies, or swap StorageClasses arbitrarily to "clear" errors. Depending on the reclaim policy and storage backend, deletion can cause data loss. Many attributes of an existing PVC are immutable; migrating to a new PVC requires a backup/restore plan and verification.
 
-## 7. Bảng quyết định theo Event thực tế
+## 7. Decision Table Based on Observed Events
 
-| Event/triệu chứng | Nguyên nhân khả dĩ | Điều tra ngay | Hướng xử lý |
+| Event / Symptom | Likely Cause | Immediate Check | Remediation Direction |
 |---|---|---|---|
- `Insufficient cpu`, `Insufficient memory` | Requests không lọt vào allocatable còn lại của Node phù hợp | `describe pod`, `describe node`, resources của container/init container | Right-size requests có số liệu, bổ sung capacity/pool phù hợp |
- `Too many pods` | Đạt giới hạn Pod/Node (có thể liên quan cấu hình mạng/CNI) | Số Pod đã gán, Node allocatable `pods` | Tăng Node/giới hạn theo thiết kế, không chỉ tăng CPU |
- `didn't match Pod's node affinity/selector` | Label sai, selector/required affinity quá chặt | Node labels và Pod spec | Sửa label/selectors theo chính sách hoặc bổ sung Node phù hợp |
- `had untolerated taint` | Pool Node bị taint, Pod không tolerate | `describe node`, `spec.tolerations` | Chọn pool đúng hoặc toleration được cho phép |
- `didn't match pod anti-affinity rules` | Ràng buộc không đặt cùng topology với Pod khác | Selector podAffinity/podAntiAffinity, số Node phù hợp | Tăng topology/capacity hoặc xem xét hạ mức bắt buộc |
- `didn't match pod topology spread constraints` | Không thể thỏa độ lệch topology | Label zone/hostname, `maxSkew`, domain khả dụng | Sửa nhãn, mở capacity ở domain thiếu hoặc điều chỉnh chính sách |
- `pod has unbound immediate PersistentVolumeClaims` | PVC kiểu Immediate chưa `Bound` | `describe pvc`, StorageClass, PV/CSI Events | Khôi phục provision/binding, kiểm tra class, quota, access modes |
- `volume node affinity conflict` | PV/volume chỉ dùng được ở vùng Node khác | PV nodeAffinity, Pod affinity, Node topology | Đặt Pod đúng vùng hoặc thiết kế di chuyển/cấp phát volume |
- `FailedMount`/`FailedAttachVolume` với Node đã gán | Kubelet/CSI không hoàn tất mount/attach | Pod Events, CSI driver, volume attachments | Điều tra giai đoạn sau scheduling |
- Không tạo được Pod; ReplicaSet `FailedCreate` | Admission, policy, quota, LimitRange hoặc cấu hình sai | `describe rs`, Events controller, quota | Sửa yêu cầu tạo Pod; đây không phải Pod Pending do scheduler |
+ `Insufficient cpu`, `Insufficient memory` | Requests do not fit within remaining allocatable on eligible Nodes | `describe pod`, `describe node`, container/init container resources | Right-size requests using metrics, add matching Node/pool capacity |
+ `Too many pods` | Pod-per-Node limit reached (may relate to network/CNI config) | Scheduled Pod count, Node allocatable `pods` | Add Nodes/adjust limits by design, not just CPU |
+ `didn't match Pod's node affinity/selector` | Wrong labels, overly strict selector/required affinity | Node labels and Pod spec | Fix labels/selectors per policy or add matching Nodes |
+ `had untolerated taint` | Node pool is tainted and Pod lacks toleration | `describe node`, `spec.tolerations` | Target the right pool or add approved tolerations |
+ `didn't match pod anti-affinity rules` | Constraint forbids co-location with other Pods in topology | `podAffinity`/`podAntiAffinity` selectors, eligible Node count | Add topology/capacity or consider soft preference |
+ `didn't match pod topology spread constraints` | Cannot satisfy topology skew | Zone/hostname labels, `maxSkew`, available domains | Fix labels, add capacity in missing domains, or adjust policy |
+ `pod has unbound immediate PersistentVolumeClaims` | Immediate-mode PVC is not yet `Bound` | `describe pvc`, StorageClass, PV/CSI Events | Restore provisioning/binding, check class, quota, access modes |
+ `volume node affinity conflict` | PV/volume is only usable in another Node topology | PV nodeAffinity, Pod affinity, Node topology | Schedule Pod in the right topology or plan volume migration/provisioning |
+ `FailedMount`/`FailedAttachVolume` with Node assigned | Kubelet/CSI failed to complete mount/attach | Pod Events, CSI driver, volume attachments | Investigate post-scheduling storage path |
+ No Pod created; ReplicaSet `FailedCreate` | Admission, policy, quota, LimitRange, or invalid spec | `describe rs`, controller Events, quota | Fix Pod creation requirements; not scheduler-induced Pod Pending |
 
-Các thông điệp trên là **mẫu thường gặp**, không phải danh sách đầy đủ và không bảo đảm giữ nguyên câu chữ ở mọi bản Kubernetes.
+The messages above are **common patterns**, not an exhaustive list, and exact wording varies across Kubernetes versions.
 
-## 8. Ba tình huống chẩn đoán mẫu
+## 8. Three Sample Diagnostic Scenarios
 
-### Tình huống A — CPU sử dụng thấp nhưng scheduler vẫn từ chối
+### Scenario A — Low CPU Usage Yet Scheduler Rejects Pod
 
-**Hiện tượng:** `kubectl top nodes` chỉ thấy CPU sử dụng 20%, song Pod mới báo `0/3 nodes are available: 3 Insufficient cpu`.
+**Observation:** `kubectl top nodes` shows only 20% CPU utilization, yet the new Pod reports `0/3 nodes are available: 3 Insufficient cpu`.
 
-**Phân tích:** Có thể mỗi Node đã được các Pod khác **đặt trước CPU requests** gần hết mức allocatable. Usage 20% không phản ánh phần tài nguyên scheduler được phép tiếp tục cam kết. Kiểm tra `kubectl describe node` và `resources.requests` của Pod mới, kể cả sidecar/init container. Cần quyết định giữa việc tăng capacity và right-size requests có dữ liệu; **không** tự tăng `limits.cpu` để hy vọng scheduling thành công.
+**Analysis:** Each Node may already have nearly all its allocatable CPU **reserved by requests** of existing Pods. 20% actual usage does not reflect what the scheduler is allowed to commit. Inspect `kubectl describe node` and the new Pod's `resources.requests`, including sidecars/init containers. Decide between adding capacity and right-sizing requests with real data; **do not** raise `limits.cpu` hoping scheduling will succeed.
 
-**Xác minh:** Sau thay đổi, Pod có `PodScheduled=True`, `.spec.nodeName` hợp lệ, container chạy, readiness đạt và Deployment tăng `availableReplicas`.
+**Verification:** After the change, the Pod has `PodScheduled=True`, a valid `.spec.nodeName`, running containers, passing readiness, and increased `availableReplicas` on the Deployment.
 
-### Tình huống B — Ràng buộc Node và anti-affinity cùng làm hẹp vị trí
+### Scenario B — Node Constraint and Anti-Affinity Narrow Placement Together
 
-**Hiện tượng:** Deployment cần ba replica, `nodeSelector` chỉ chọn hai Node của pool `frontend`; đồng thời có required pod anti-affinity theo `kubernetes.io/hostname`. Hai Pod Running, Pod thứ ba Pending.
+**Observation:** A Deployment needs three replicas, `nodeSelector` restricts it to two Nodes in pool `frontend`, and required pod anti-affinity is set on `kubernetes.io/hostname`. Two Pods are Running; the third Pod is Pending.
 
-**Phân tích:** Nếu các Pod có cùng label mà anti-affinity đang lọc, mỗi hostname phù hợp chỉ được chứa một Pod. Hai Node chỉ có thể đáp ứng tối đa hai replica theo ràng buộc này, dù còn nhiều CPU. Chọn **thêm Node hợp lệ** khi cần giữ khả năng chịu lỗi, hoặc cân nhắc affinity mềm khi chính sách cho phép.
+**Analysis:** When Pods share the label matched by anti-affinity, each eligible hostname can host at most one Pod. Two Nodes can accommodate at most two replicas under this constraint regardless of spare CPU. Choose to **add eligible Nodes** when fault tolerance must be preserved, or consider soft affinity if policy allows.
 
-**Xác minh:** `kubectl get pods -o wide` cho thấy các Pod được phân bố lên Node hợp lệ; Event `FailedScheduling` không lặp lại với ràng buộc cũ.
+**Verification:** `kubectl get pods -o wide` shows Pods distributed across eligible Nodes; the `FailedScheduling` Event for that constraint stops recurring.
 
-### Tình huống C — PVC Pending với `WaitForFirstConsumer`
+### Scenario C — Pending PVC with `WaitForFirstConsumer`
 
-**Hiện tượng:** Pod ở namespace `demo` và PVC `app-data` đều Pending. StorageClass có `volumeBindingMode: WaitForFirstConsumer`.
+**Observation:** A Pod in namespace `demo` and PVC `app-data` are both Pending. The StorageClass specifies `volumeBindingMode: WaitForFirstConsumer`.
 
-**Phân tích:** Chưa thể kết luận CSI lỗi. Kiểm tra Pod Events trước: có phải chỉ các Node thuộc `zone-a` đáp ứng node affinity, trong khi pool zone này không còn tài nguyên? Volume sẽ không thể được cấp phát/bind theo Node hợp lệ cho đến khi scheduler tìm được chỗ phù hợp. Nếu Pod/Node đáp ứng được mà PVC vẫn không bind, kiểm tra Events của PVC và provisioner/CSI.
+**Analysis:** You cannot yet conclude CSI is broken. Check Pod Events first: do only Nodes in `zone-a` satisfy node affinity while that zone's pool is out of resources? The volume cannot be provisioned/bound to a valid Node until the scheduler finds a feasible placement. If Pods/Nodes are eligible yet binding still stalls, inspect PVC Events and the provisioner/CSI controller.
 
-**Xác minh:** PVC chuyển `Bound` khi provision/binding hoàn tất; Pod được gán Node tương thích topology, mount thành công, rồi container và readiness đạt. Không xóa PVC đang chứa dữ liệu để thử lại.
+**Verification:** The PVC transitions to `Bound` once provisioning/binding completes; the Pod is assigned to a topology-compatible Node, mounts successfully, and reaches container running and readiness. Never delete a PVC holding data just to retry.
 
-## 9. Thực hành có kiểm soát trong cluster thử nghiệm
+## 9. Controlled Lab in a Test Cluster
 
-Bài lab sau cố ý tạo một Pod không thể schedule do yêu cầu nhãn Node không có. Chỉ chạy trong **cluster hoặc namespace thử nghiệm** mà bạn có quyền quản lý. Trước khi chạy, xác nhận không Node nào có nhãn `training.example.com/scheduler-lab=unmatched-value`.
+This lab intentionally creates an unschedulable Pod by requiring a nonexistent Node label. Run it only in a **test cluster or namespace** you are authorized to manage. Before starting, verify that no Node has the label `training.example.com/scheduler-lab=unmatched-value`.
 
 ```bash
 kubectl get nodes --show-labels
 kubectl create namespace pending-lab
 ```
 
-Tạo file `pending-affinity.yaml`:
+Create `pending-affinity.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -421,7 +421,7 @@ spec:
           memory: "32Mi"
 ```
 
-Thực hiện:
+Execute:
 
 ```bash
 kubectl apply -f pending-affinity.yaml
@@ -430,28 +430,28 @@ kubectl describe pod affinity-blocked -n pending-lab
 kubectl get events -n pending-lab --sort-by=.lastTimestamp
 ```
 
-Kỳ vọng: Pod chưa có Node, `PodScheduled=False`, Event đề cập Node không đáp ứng selector/affinity. Kiểm tra điều kiện Pod để xác minh đúng nguyên nhân. Để quan sát cách khôi phục, xóa **riêng Pod thử nghiệm** rồi sửa file bằng cách bỏ khối `nodeSelector`; tạo lại Pod và kiểm tra Node, PodScheduled, trạng thái container. Thay `nodeSelector` trực tiếp trên một Pod đã tạo có thể bị API từ chối vì nhiều trường trong `spec` là bất biến; với Deployment thực tế, thay đổi tương ứng phải nằm trong `spec.template` để controller tạo Pod mới.
+Expected result: the Pod has no Node, `PodScheduled=False`, and Events mention Nodes not matching the selector/affinity. Inspect Pod conditions to verify the exact cause. To observe recovery, delete **only the test Pod**, remove the `nodeSelector` block from the file, recreate the Pod, and verify Node assignment, `PodScheduled`, and container state. Updating `nodeSelector` directly on an existing Pod may be rejected by the API because many `spec` fields are immutable; in a real Deployment, the change goes in `spec.template` so the controller creates new Pods.
 
 ```bash
-# Chạy sau khi đã hoàn thành quan sát hoặc khôi phục.
+# Run after completing observation or recovery.
 kubectl delete pod affinity-blocked -n pending-lab --ignore-not-found
 kubectl delete namespace pending-lab
 ```
 
-Chỉ xóa namespace `pending-lab` nếu đó là namespace mới tạo cho lab này và không chứa tài nguyên của người khác. Nếu namespace đã tồn tại trước khi bắt đầu, chỉ xóa tài nguyên của bài lab.
+Only delete the `pending-lab` namespace if it was newly created for this lab and contains no resources belonging to others. If the namespace existed beforehand, delete only the lab resources.
 
-## 10. Runbook vận hành khi Pod Pending làm giảm khả năng phục vụ
+## 10. Operational Runbook When Pending Pods Degrade Serving Capacity
 
-Khi sự cố xảy ra trong môi trường đang phục vụ người dùng, hãy ưu tiên khôi phục năng lực của Service một cách có kiểm soát:
+When an incident occurs in a user-facing environment, prioritize restoring Service capacity in a controlled manner:
 
-1. **Xác nhận ảnh hưởng:** Deployment đang thiếu bao nhiêu `availableReplicas` so với `spec.replicas`? Service còn endpoint sẵn sàng không? Độ trễ, lỗi request và traffic có tăng không? Một Pod Pending trong quá trình rollout có thể không gây gián đoạn nếu replica cũ vẫn sẵn sàng.
-2. **Đọc bằng chứng scheduler:** Ghi nhận `PodScheduled`, `nodeName`, `FailedScheduling` và thời điểm bắt đầu. Dùng lý do thật thay vì phỏng đoán từ utilization.
-3. **Khoanh nhóm vấn đề:** Requests/allocatable; labels, affinity, taints, topology; hay PVC binding/provisioning. Nếu đã có Node, chuyển sang chẩn đoán kubelet/CSI/image.
-4. **Đánh giá tác động của thay đổi:** Nếu cần thêm Node, kiểm tra Node pool đúng nhãn/taint/zone; nếu chỉnh request, đánh giá tải thực tế; nếu sửa affinity, đánh giá độ sẵn sàng; nếu đụng PVC, ưu tiên bảo toàn dữ liệu.
-5. **Thay đổi qua cấu hình nguồn:** Với Pod do Deployment/StatefulSet quản lý, sửa manifest/Helm/GitOps hoặc Pod template của controller theo quy trình, không chỉ sửa một Pod sắp bị tái tạo. Với PVC và StatefulSet, cân nhắc tính bất biến, dữ liệu, chiến lược migrate và cách rollback.
-6. **Xác minh nhiều tầng:** Pod được schedule, container chạy, readiness đạt, replica Available tăng và Service thật sự phục vụ request thành công. Tiếp tục theo dõi Event, số Pod Pending, trạng thái PVC, Node pool và HPA.
+1. **Confirm impact:** How many `availableReplicas` is the Deployment missing compared to `spec.replicas`? Does the Service still have ready endpoints? Are latency, request errors, or traffic increasing? A Pending Pod during a rollout may cause no outage if old replicas remain ready.
+2. **Read scheduler evidence:** Record `PodScheduled`, `nodeName`, `FailedScheduling`, and start time. Rely on actual reasons rather than guessing from utilization.
+3. **Classify the issue:** Requests/allocatable; labels, affinity, taints, topology; or PVC binding/provisioning. If a Node is already assigned, pivot to kubelet/CSI/image diagnostics.
+4. **Assess change impact:** If adding Nodes, check Node pools with the right labels/taints/zones; if tuning requests, evaluate real load; if changing affinity, assess availability; if touching PVCs, prioritize data preservation.
+5. **Change via source config:** For Pods managed by Deployment/StatefulSet, update the manifest/Helm/GitOps or controller Pod template following change procedures rather than editing a Pod about to be replaced. For PVCs and StatefulSets, factor in immutability, data, migration strategy, and rollback.
+6. **Verify across layers:** Pod scheduled, containers running, readiness passing, Available replicas rising, and Service actually serving requests successfully. Continue monitoring Events, Pending Pod count, PVC status, Node pools, and HPA.
 
-Lệnh kiểm tra sau sửa (thay tên workload nếu khác):
+Post-fix verification commands (substitute workload name if different):
 
 ```bash
 kubectl get pods -n demo -o wide
@@ -461,48 +461,48 @@ kubectl rollout status deployment/web -n demo
 kubectl get events -n demo --sort-by=.lastTimestamp
 ```
 
-Nếu rollout không hoàn tất, `kubectl rollout status` có thể tiếp tục chờ; đọc lại `describe pod`, `describe deployment` và Events để tìm lý do. Khi cần xử lý khẩn cấp, lựa chọn rollback cũng cần xét tính tương thích schema/dữ liệu và chính sách thay đổi của hệ thống.
+If the rollout stalls, `kubectl rollout status` may continue waiting; re-read `describe pod`, `describe deployment`, and Events to find why. In emergencies, a rollback decision must also weigh schema/data compatibility and system change policies.
 
-### Đưa tín hiệu vào observability
+### Feeding Signals into Observability
 
-Các thông tin cần theo dõi trong dashboard/cảnh báo Kubernetes gồm: số Pod Pending theo namespace/workload, `availableReplicas` so với `spec.replicas`, Node conditions, mức requests/allocatable, PVC phase và sự kiện scheduler. **kube-state-metrics** giúp xuất trạng thái đối tượng; **Prometheus/TSDB** có thể giữ lịch sử; **Metrics Server** giúp xem usage gần thời điểm hiện tại. Tuy nhiên, metric trạng thái **không thay thế** Event `FailedScheduling` khi cần xác định nguyên nhân chính xác.
+Key Kubernetes dashboard/alert signals include: Pending Pod count per namespace/workload, `availableReplicas` vs. `spec.replicas`, Node conditions, requests/allocatable ratios, PVC phase, and scheduler events. **kube-state-metrics** exposes object state; **Prometheus/TSDB** retains history; **Metrics Server** shows near-real-time usage. However, state metrics **do not replace** `FailedScheduling` Events when pinpointing exact root causes.
 
-Tránh tạo cảnh báo mức khẩn cấp chỉ vì một Pod Pending trong vài giây lúc rollout. Liên kết cảnh báo với khả năng phục vụ thực tế, thời gian kéo dài và số replica Available hoặc tỷ lệ lỗi của Service. Một Node thiếu tài nguyên cũng có thể là cảnh báo cần lên kế hoạch capacity trước khi ảnh hưởng người dùng.
+Avoid triggering urgent pages just because a Pod stays Pending for a few seconds during a rollout. Tie alerts to real serving capacity, duration, Available replicas, or Service error rates. Low remaining Node headroom can also serve as a capacity-planning warning before users are affected.
 
-## 11. Những hiểu lầm phổ biến
+## 11. Common Misconceptions
 
-| Hiểu lầm | Điều đúng cần nhớ |
+| Misconception | Key Fact to Remember |
 |---|---|
- “CPU usage còn thấp nên không thể thiếu CPU.” | Scheduler xét requests và allocatable theo từng Node; usage hiện tại không quyết định trực tiếp. |
- “Pod Pending chắc chắn chưa có Node.” | Một Pod đã được gán Node vẫn có thể đang Pending trong lúc kubelet chuẩn bị volume/image/runtime. |
- “Chỉ cần giảm CPU limit.” | Limit không giải quyết được request đang vượt khả năng phân bổ. |
- “Toleration sẽ ép Pod vào Node có taint.” | Toleration chỉ cho phép qua rào cản taint tương ứng; affinity, resources và storage vẫn có hiệu lực. |
- “Affinity ưu tiên mềm cũng chặn Pod.” | `preferredDuringScheduling...` thường chỉ ảnh hưởng thứ tự chọn Node; điều kiện `required...` mới là ràng buộc cứng. |
- “PVC Pending luôn có nghĩa driver lưu trữ lỗi.” | Với `WaitForFirstConsumer`, việc PVC chờ Pod/Node có thể là quy trình bình thường. |
- “Xóa PVC rồi tạo lại là cách sửa nhanh.” | Có thể làm mất dữ liệu hoặc khiến PV bị xóa tùy reclaim policy; phải xác minh nguyên nhân và phương án bảo toàn dữ liệu. |
- “HPA tăng replicas thì cluster tự có đủ chỗ.” | HPA tăng số Pod mong muốn; Node autoscaling (nếu có) là cơ chế riêng và vẫn chịu giới hạn affinity, taint, volume. |
+ "CPU usage is still low, so CPU cannot be insufficient." | The scheduler checks requests vs. allocatable per Node; current usage does not directly govern placement. |
+ "A Pending Pod definitely has no Node yet." | A Pod already assigned to a Node can remain Pending while kubelet prepares volumes/images/runtime. |
+ "Just lower the CPU limit." | Limits do not resolve requests exceeding allocatable capacity. |
+ "A toleration forces a Pod onto a tainted Node." | A toleration only permits bypassing the matching taint; affinity, resources, and storage still apply. |
+ "Soft affinity preferences also block Pods." | `preferredDuringScheduling...` only influences Node scoring/order; `required...` fields are hard constraints. |
+ "A Pending PVC always means the storage driver is broken." | With `WaitForFirstConsumer`, waiting for a Pod/Node is expected behavior. |
+ "Deleting and recreating the PVC is a quick fix." | Can cause data loss or PV deletion depending on reclaim policy; verify root cause and data protection first. |
+ "When HPA raises replicas, the cluster automatically has room." | HPA raises desired Pod count; Node autoscaling (if enabled) is a separate mechanism still bound by affinity, taints, and volumes. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1.** Một Node có `allocatable.cpu = 2` core, các Pod đã gán đang yêu cầu `1700m`, Pod mới yêu cầu `400m`. CPU usage hiện tại chỉ `200m`. Pod mới có phù hợp về CPU với Node này không?  
-**Đáp án:** Không theo phép tính đơn giản về requests: còn `300m`, thấp hơn `400m`. Cần xem các Node khác và những điều kiện scheduling còn lại.
+**1.** A Node has `allocatable.cpu = 2` cores, already-scheduled Pods request `1700m`, and a new Pod requests `400m`. Current CPU usage is only `200m`. Does the new Pod fit on this Node by CPU?  
+**Answer:** No, by simple requests arithmetic: `300m` remains, which is less than `400m`. Check other Nodes and the remaining scheduling constraints.
 
-**2.** `PodScheduled=True`, `nodeName=worker-2`, Event có `FailedMount`. Có nên thay node affinity đầu tiên không?  
-**Đáp án:** Không. Pod đã được gán Node; điều tra volume attachment/mount, CSI và Pod/PVC/PV Events.
+**2.** `PodScheduled=True`, `nodeName=worker-2`, and Events show `FailedMount`. Should you change node affinity first?  
+**Answer:** No. The Pod has already been assigned to a Node; investigate volume attachment/mount, CSI, and Pod/PVC/PV Events.
 
-**3.** Deployment muốn 4 replica, có hard anti-affinity một Pod mỗi hostname nhưng chỉ có 3 hostname thỏa các điều kiện khác. Vì sao replica thứ tư Pending?  
-**Đáp án:** Số Node hợp lệ không đủ để đáp ứng ràng buộc cứng. Cần thêm Node phù hợp hoặc cân nhắc chính sách anti-affinity với mức chịu lỗi mong muốn.
+**3.** A Deployment wants 4 replicas, uses hard anti-affinity of one Pod per hostname, and only 3 hostnames satisfy the other constraints. Why is the fourth replica Pending?  
+**Answer:** There are not enough eligible Nodes to satisfy the hard constraint. Add matching Nodes or weigh the anti-affinity policy against fault-tolerance goals.
 
-**4.** PVC dùng `WaitForFirstConsumer` vẫn Pending khi chưa có Pod sử dụng. Kết luận CSI lỗi có đúng không?  
-**Đáp án:** Không. Binding/provisioning có thể chờ Pod và Node được chọn. Khi có Pod mà vẫn kẹt, phải xem cả Pod Events và PVC Events.
+**4.** A PVC using `WaitForFirstConsumer` stays Pending when no Pod uses it yet. Is it right to conclude CSI is broken?  
+**Answer:** No. Binding/provisioning waits for a consuming Pod and Node selection. If it remains stuck once a Pod exists, inspect both Pod Events and PVC Events.
 
-**5.** Một Event ghi `Insufficient memory` trên một số Node và `volume node affinity conflict` trên các Node khác. Tăng thêm RAM cho một Node bất kỳ có chắc sửa được không?  
-**Đáp án:** Chưa chắc. Node được tăng RAM cũng phải tương thích với volume topology và tất cả ràng buộc còn lại.
+**5.** An Event reports `Insufficient memory` on some Nodes and `volume node affinity conflict` on others. Will adding RAM to any arbitrary Node definitely fix it?  
+**Answer:** Not necessarily. The Node receiving extra RAM must also match the volume topology and all other constraints.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Bắt đầu bằng **`PodScheduled` + `nodeName` + `FailedScheduling`**, rồi mới chọn nhánh điều tra.
-- **Requests/allocatable quyết định khả năng scheduling tài nguyên**; `kubectl top` cho biết usage để đối chiếu và định cỡ.
-- **Selector, affinity, anti-affinity, topology spread và taints cùng được xét**; chỉ cần một ràng buộc cứng không thỏa là Node không hợp lệ.
-- **PVC gắn với scheduler thông qua StorageClass, binding mode và volume topology**. `Immediate` và `WaitForFirstConsumer` cần cách chẩn đoán khác nhau.
-- Mỗi thay đổi phải giữ được ý nghĩa của workload về **tính sẵn sàng, dữ liệu và an toàn vận hành**; sau đó xác minh từ trạng thái Pod đến khả năng phục vụ thực tế của Service.
+- Start with **`PodScheduled` + `nodeName` + `FailedScheduling`**, then choose the investigation branch.
+- **Requests/allocatable govern resource scheduling**; `kubectl top` shows usage for comparison and right-sizing.
+- **Selectors, affinity, anti-affinity, topology spread, and taints are evaluated together**; failing just one hard constraint disqualifies a Node.
+- **PVCs tie into scheduling via StorageClass, binding mode, and volume topology**. `Immediate` and `WaitForFirstConsumer` require different diagnostic steps.
+- Every change must preserve the workload's **availability, data integrity, and operational safety**; afterward, verify from Pod state all the way to actual Service serving capability.

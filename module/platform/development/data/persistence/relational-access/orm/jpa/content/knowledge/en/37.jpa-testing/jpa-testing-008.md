@@ -1,8 +1,8 @@
-# Kiểm thử commit, rollback và trạng thái entity sau lỗi
+# Testing Commit, Rollback, and Entity State After Failures
 
-Một phép kiểm thử JPA có thể **pass dù không có dữ liệu nào được commit**. Lý do là JPA có *persistence context* chứa các entity đang được quản lý, còn database sử dụng transaction để quyết định thay đổi nào được lưu bền vững và thay đổi nào phải hoàn tác.
+A JPA test can **pass even when no data has been committed**. The reason is that JPA maintains a *persistence context* containing managed entities, while the database uses transactions to decide which changes are durably saved and which must be undone.
 
-Ví dụ dễ gây hiểu nhầm:
+A misleading example:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -17,134 +17,134 @@ em.flush();
 
 assertNotNull(em.find(Invoice.class, 101L));
 
-// Chưa có commit.
+// Not committed yet.
 em.getTransaction().rollback();
 em.close();
 ```
 
-Assertion trong cùng `EntityManager` có thể thành công vì Invoice đang nằm trong first-level cache. Lệnh `flush()` có thể đã gửi `INSERT` tới database, nhưng `rollback()` cuối cùng vẫn hủy thay đổi. Một test thật sự kiểm tra commit phải **hoàn tất transaction rồi đọc bằng persistence context mới**; một test rollback phải chứng minh dữ liệu không còn ở trạng thái committed, thay vì chỉ xem Java object.
+The assertion in the same `EntityManager` can succeed because the `Invoice` is sitting in the first-level cache. Calling `flush()` may have sent an `INSERT` to the database, but the final `rollback()` still discards the change. A test that genuinely verifies commit must **complete the transaction and then read with a new persistence context**; a rollback test must prove that the data is not in the committed state, rather than merely inspecting the Java object.
 
-Bài **“Kiểm thử commit, rollback và trạng thái entity sau lỗi”**, thuộc chương **Kiểm thử JPA** trong chủ đề **Data Persistence Relational Access ORM JPA**, trình bày cách tổ chức integration tests để xác minh:
+The lesson **“Testing Commit, Rollback, and Entity State After Failures”**, in the **JPA Testing** chapter of **Data Persistence Relational Access ORM JPA**, explains how to organize integration tests to verify:
 
-- Các mốc `persist`, `flush`, `commit`, `rollback` và database visibility.
-- Trạng thái `new`, `managed`, `removed`, `detached` của entity trước và sau transaction.
-- Điều gì xảy ra với object Java, ID, version và persistence context khi transaction thất bại.
-- Cách phân loại lỗi `PersistenceException`, constraint violation, `OptimisticLockException`, Bean Validation và transaction rollback-only.
-- Cách test đúng bằng JUnit 5, Jakarta Persistence, PostgreSQL/Testcontainers.
-- Cách áp dụng trong Spring Data JPA với `@Transactional`, `@DataJpaTest`, `TestTransaction` và transaction propagation.
-- Cách xây test chống false positive, chống rò dữ liệu và có thể tái lập trên CI.
+- The `persist`, `flush`, `commit`, and `rollback` milestones and database visibility.
+- The `new`, `managed`, `removed`, and `detached` states of an entity before and after a transaction.
+- What happens to the Java object, ID, version, and persistence context when a transaction fails.
+- How to classify `PersistenceException`, constraint violations, `OptimisticLockException`, Bean Validation failures, and rollback-only transactions.
+- How to test properly with JUnit 5, Jakarta Persistence, and PostgreSQL/Testcontainers.
+- How to apply these practices in Spring Data JPA with `@Transactional`, `@DataJpaTest`, `TestTransaction`, and transaction propagation.
+- How to build tests that prevent false positives, prevent data leaks, and remain reproducible in CI.
 
-Ví dụ dùng Jakarta Persistence 3.x (`jakarta.persistence`) và Java 17+. Các chi tiết ở PostgreSQL như SQLState `23505`/`23514` và hành vi constraint được ghi chú riêng. Với JPA cũ sử dụng `javax.persistence`, cần điều chỉnh namespace và phiên bản thư viện. Những thời điểm SQL được phát có thể thay đổi theo JPA provider, ID generation strategy, flush mode và constraint deferral; **không mặc định một câu SQL luôn xuất hiện đúng tại một lời gọi Java duy nhất**.
+Examples use Jakarta Persistence 3.x (`jakarta.persistence`) and Java 17+. PostgreSQL-specific details such as SQLState `23505`/`23514` and constraint behaviors are noted separately. For older JPA using `javax.persistence`, adjust the namespace and library versions accordingly. When SQL statements are emitted may vary by JPA provider, ID generation strategy, flush mode, and constraint deferral; **do not assume a SQL statement is always emitted at one fixed Java call**.
 
 ---
 
-## 1. Ba lớp trạng thái cần phân biệt
+## 1. Three State Layers to Distinguish
 
-Khi nói “đã lưu entity”, phải tách ba câu hỏi:
+When saying “the entity has been saved,” you must separate three questions:
 
-1. **Trạng thái Java object:** field của `invoice` hiện mang giá trị nào?
-2. **Trạng thái persistence context:** `invoice` có được `EntityManager` quản lý không, dirty checking có theo dõi nó không?
-3. **Trạng thái committed database:** một transaction khác, với visibility thích hợp, có nhìn thấy row và giá trị đó không?
+1. **Java object state:** What values do the fields of `invoice` currently hold?
+2. **Persistence context state:** Is `invoice` managed by an `EntityManager`, and is dirty checking tracking it?
+3. **Committed database state:** Can another transaction, with the appropriate visibility, see that row and those values?
 
-Ba lớp không nhất thiết giống nhau.
+The three layers do not necessarily match.
 
 ```text
 Java object                      Persistence context                  Database
     │                                   │                                 │
-invoice.amount = 150              managed Invoice #101                 chưa có row
+invoice.amount = 150              managed Invoice #101                 no row yet
     │                                   │                                 │
-em.persist(invoice)         đăng ký entity mới                       chưa chắc INSERT
+em.persist(invoice)         register new entity                      INSERT not certain
     │                                   │                                 │
-em.flush()                  đồng bộ pending state                      INSERT chưa commit
+em.flush()                  synchronize pending state                uncommitted INSERT
     │                                   │                                 │
-rollback()                  context không còn đáng tin                 INSERT hoàn tác
+rollback()                  context no longer reliable               INSERT undone
     │                                   │                                 │
-invoice.amount vẫn 150             không suy managed state              không có row 101
+invoice.amount still 150    do not assume managed state              no row 101
 ```
 
-**Rollback của database không tua ngược các phép gán field trên Java object.** Một object còn `id` và `amount` sau rollback không phải bằng chứng row được lưu.
+**Database rollback does not rewind field assignments on Java objects.** An object still holding an `id` and `amount` after rollback is not proof that the row was saved.
 
-## 2. `persist()`, `flush()`, `commit()` khác nhau thế nào?
+## 2. How Do `persist()`, `flush()`, and `commit()` Differ?
 
-| Thao tác | Mục tiêu | Không bảo đảm |
+| Operation | Purpose | What It Does Not Guarantee |
 | --- | --- | --- |
-| `em.persist(entity)` | Đưa entity mới vào persistence context | Không bảo đảm transaction đã commit |
-| `em.flush()` | Đồng bộ pending changes với database trong transaction | Không commit, không đảm bảo transaction sẽ commit thành công |
-| `em.getTransaction().commit()` | Hoàn tất resource-local transaction, thường flush pending work | Có thể ném lỗi; không phải lúc nào cũng thành công |
-| `em.getTransaction().rollback()` | Hoàn tác database changes của transaction | Không khôi phục các Java fields về giá trị cũ |
-| `em.find(Entity.class,id)` | Tìm entity trong context/DB theo contract | Nếu entity đã managed, không nhất thiết query database lại |
-| `em.clear()` | Detach toàn bộ managed entities | Không rollback SQL đã flush; có thể làm mất pending changes chưa flush |
-| `em.close()` | Giải phóng EntityManager | Không phải API để commit hoặc rollback transaction |
+| `em.persist(entity)` | Place a new entity into the persistence context | Does not guarantee the transaction has committed |
+| `em.flush()` | Synchronize pending changes with the database inside the transaction | Does not commit, and does not guarantee the transaction will commit successfully |
+| `em.getTransaction().commit()` | Complete a resource-local transaction, typically flushing pending work | Can throw an error; does not always succeed |
+| `em.getTransaction().rollback()` | Undo the database changes of the transaction | Does not restore Java fields to their old values |
+| `em.find(Entity.class,id)` | Look up an entity in context/DB according to contract | If the entity is already managed, does not necessarily query the database again |
+| `em.clear()` | Detach all managed entities | Does not roll back flushed SQL; can discard unflushed pending changes |
+| `em.close()` | Release the EntityManager | Not an API for committing or rolling back a transaction |
 
-Thời điểm `INSERT` có thể bị đẩy sớm nếu provider cần generated identity (`IDENTITY`), hoặc được trì hoãn tới flush/commit. Vì vậy test **nên khẳng định kết quả tại transaction boundary** hơn là giả định thứ tự SQL giống nhau trên mọi provider.
+The timing of `INSERT` may be pushed earlier if the provider needs a generated identity (`IDENTITY`), or deferred until flush/commit. Therefore, tests **should assert outcomes at the transaction boundary** rather than assuming identical SQL ordering across all providers.
 
-## 3. Transaction timeline: thành công và thất bại
+## 3. Transaction Timeline: Success and Failure
 
-Đường thành công:
-
-```text
-begin
-  │
-persist(invoice)
-  │
-flush()           → SQL INSERT/UPDATE có thể được gửi
-  │
-commit()          → DB xác nhận transaction
-  │
-close EntityManager
-  │
-open new EntityManager
-  │
-find(invoiceId)   → có row committed
-```
-
-Đường thất bại:
+Success path:
 
 ```text
 begin
   │
 persist(invoice)
   │
-flush()           → SQL có thể đã được gửi
+flush()           → SQL INSERT/UPDATE may be sent
   │
-business failure hoặc DB constraint failure
-  │
-rollback()        → DB không commit transaction
+commit()          → DB confirms the transaction
   │
 close EntityManager
   │
 open new EntityManager
   │
-find(invoiceId)   → không có row được tạo bởi transaction lỗi
+find(invoiceId)   → committed row exists
 ```
 
-Với lỗi ở `commit()`, transaction có thể đã được đánh dấu rollback-only từ trước hoặc database phát hiện constraint deferred tại completion. **Bắt exception tại `flush()` thôi chưa đủ để kết luận commit sẽ thành công.**
+Failure path:
 
-## 4. Bốn trạng thái entity quan trọng
+```text
+begin
+  │
+persist(invoice)
+  │
+flush()           → SQL may already have been sent
+  │
+business failure or DB constraint failure
+  │
+rollback()        → DB does not commit the transaction
+  │
+close EntityManager
+  │
+open new EntityManager
+  │
+find(invoiceId)   → no row created by the failed transaction
+```
 
-Một JPA entity có thể được xem ở các trạng thái lifecycle:
+For failures at `commit()`, the transaction may already have been marked rollback-only beforehand, or the database may detect a deferred constraint at completion. **Catching exceptions only at `flush()` is not enough to conclude that commit will succeed.**
 
-- **New/transient:** object mới tạo, chưa có persistent identity được context quản lý.
-- **Managed/persistent:** đang được một persistence context quản lý; thay đổi có thể được phát hiện và đồng bộ.
-- **Removed:** entity được đánh dấu xóa trong context; SQL DELETE có thể được gửi ở flush.
-- **Detached:** từng có persistent identity nhưng không còn được một persistence context quản lý.
+## 4. Four Important Entity States
 
-Sơ đồ thông dụng:
+A JPA entity can be viewed in terms of lifecycle states:
+
+- **New/transient:** A newly created object that does not yet have a persistent identity managed by a context.
+- **Managed/persistent:** Currently managed by a persistence context; changes can be detected and synchronized.
+- **Removed:** An entity marked for deletion in the context; a SQL DELETE may be sent on flush.
+- **Detached:** Previously had a persistent identity, but is no longer managed by a persistence context.
+
+Common diagram:
 
 ```text
 new --persist()--> managed --remove()--> removed
                        │                   │
                        │ detach()/clear()  │ rollback/close semantics
-                       │ hoặc close        │ phải xem transaction
+                       │ or close          │ depend on transaction
                        ▼                   │
                     detached <─────────────┘
 
-detached --merge()--> managed COPY mới hoặc instance managed hiện có
+detached --merge()--> new managed COPY or existing managed instance
 ```
 
-Sơ đồ là trực giác lifecycle; chính xác trạng thái sau rollback và completion chịu semantics JPA/provider. **Không dùng lại persistence context đã thất bại như thể mọi entity trở về trạng thái sạch.**
+This diagram illustrates the lifecycle intuition; the exact state after rollback and completion is governed by JPA/provider semantics. **Do not reuse a failed persistence context as if every entity returned to a clean state.**
 
-### `merge()` không làm detached object thành managed object gốc
+### `merge()` Does Not Turn the Original Detached Object Into a Managed Object
 
 ```java
 Invoice managedCopy = em.merge(detachedInvoice);
@@ -152,13 +152,13 @@ Invoice managedCopy = em.merge(detachedInvoice);
 assertNotSame(detachedInvoice, managedCopy);
 ```
 
-`merge()` sao chép trạng thái sang instance managed (có thể là entity đã tồn tại trong context), trả về reference managed. Object `detachedInvoice` truyền vào **không tự trở thành managed**. Sau lỗi merge hoặc rollback, đừng tiếp tục ghi vào object cũ rồi giả định ORM sẽ flush.
+`merge()` copies state into a managed instance (which may be an entity already present in the context) and returns the managed reference. The passed-in `detachedInvoice` object **does not itself become managed**. After a merge failure or rollback, do not keep writing to the old object assuming the ORM will flush it.
 
 ---
 
-## 5. Mô hình Invoice cho các integration tests
+## 5. Invoice Model for Integration Tests
 
-Dùng một bảng hóa đơn đơn giản để quan sát commit, rollback và version.
+Use a simple invoice table to observe commit, rollback, and version behavior.
 
 ```java
 package com.example.jpa;
@@ -237,15 +237,15 @@ public enum InvoiceState {
 }
 ```
 
-Không gắn `@DecimalMin` ở đây để bài test về DB `CHECK` có thể quan sát lỗi database; một domain model thật vẫn nên kiểm tra nghiệp vụ ở lớp Java và giữ CHECK như hàng rào sau cùng.
+`@DecimalMin` is omitted here so that the DB `CHECK` test can observe the database error; a real domain model should still validate business rules in the Java layer and keep CHECK as the final guardrail.
 
-### Vì sao dùng ID do ứng dụng cấp?
+### Why Use Application-Assigned IDs?
 
-Ví dụ dùng `id = 101L` thay vì generated ID để dễ khẳng định. Với `GenerationType.IDENTITY`, INSERT có thể xảy ra sớm trong `persist()` và một ID đã cấp có thể **không được thu hồi sau rollback**. Không viết test giả định ID sequence không có gaps sau transaction failure.
+The examples use `id = 101L` instead of generated IDs to make assertions straightforward. With `GenerationType.IDENTITY`, the INSERT may happen early during `persist()`, and an allocated ID may **not be reclaimed after rollback**. Do not write tests that assume ID sequences have no gaps after transaction failures.
 
-## 6. Migration schema thử nghiệm
+## 6. Test Schema Migration
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE invoices (
@@ -267,37 +267,37 @@ CREATE TABLE invoices (
 );
 ```
 
-Mục tiêu:
+Goals:
 
-- Kiểm tra `INSERT`/`UPDATE` thành công.
-- Tạo deliberate unique-key failure.
-- Tạo deliberate CHECK failure.
-- Kiểm tra optimistic version.
-- Quan sát rollback không làm biến mất committed row cũ.
-- Bảo vệ dữ liệu kể cả khi writers dùng JDBC/native SQL.
+- Verify successful `INSERT`/`UPDATE`.
+- Trigger a deliberate unique-key failure.
+- Trigger a deliberate CHECK failure.
+- Verify optimistic version handling.
+- Observe that rollback does not make previously committed rows disappear.
+- Protect data even when writers use JDBC or native SQL.
 
-Schema cần được tạo qua Flyway/Liquibase hoặc migration fixture có version, **không phải copy thủ công một phiên bản DDL yếu hơn production**.
+The schema should be created via Flyway/Liquibase or a versioned migration fixture, **not by manually copying a weaker DDL version than production**.
 
-## 7. Tại sao dùng database thật thay vì chỉ mock?
+## 7. Why Use a Real Database Instead of Only Mocks?
 
-Mockito mock `EntityManager` có thể kiểm tra method được gọi, nhưng không chứng minh:
+Mockito mocks of `EntityManager` can check that methods were called, but they cannot prove:
 
-- `flush()` gửi SQL thật.
-- DB UNIQUE/CHECK/FK từ chối thay đổi.
-- `commit()` thực sự ghi dữ liệu.
-- `rollback()` hoàn tác SQL.
+- `flush()` sends real SQL.
+- DB UNIQUE/CHECK/FK constraints reject changes.
+- `commit()` actually persists data.
+- `rollback()` undoes SQL.
 - Two-transaction isolation/visibility.
-- Optimistic version conflict.
-- EntityManager state sau provider failure.
-- Transaction manager xử lý rollback-only.
+- Optimistic version conflicts.
+- EntityManager state after a provider failure.
+- How the transaction manager handles rollback-only state.
 
-Để xác minh những thứ đó cần **JPA provider + database + transaction thật**.
+Verifying these requires **a real JPA provider + real database + real transaction**.
 
-Một database trong bộ nhớ có thể đủ cho mapping tests đơn giản, nhưng kiểm tra PostgreSQL SQLState, locking, deferred constraints và concurrency nên chạy trên PostgreSQL hoặc cùng loại database production.
+An in-memory database may be sufficient for simple mapping tests, but testing PostgreSQL SQLStates, locking, deferred constraints, and concurrency should run on PostgreSQL or the same database engine used in production.
 
 ---
 
-## 8. Cấu hình persistence unit cho JUnit
+## 8. Persistence Unit Configuration for JUnit
 
 File `src/test/resources/META-INF/persistence.xml`:
 
@@ -327,13 +327,13 @@ File `src/test/resources/META-INF/persistence.xml`:
 </persistence>
 ```
 
-Ở đây `hibernate.hbm2ddl.auto=validate` là Hibernate-specific: provider kiểm tra một số đặc điểm mapping/schema, không tự tạo tables. Migrations phải chạy **trước khi** bootstrap factory. Validation này **không thay thế** tests cho UNIQUE/CHECK/FK/indexes.
+Here `hibernate.hbm2ddl.auto=validate` is Hibernate-specific: the provider checks certain mapping/schema characteristics without creating tables itself. Migrations must run **before** bootstrapping the factory. This validation **does not replace** tests for UNIQUE/CHECK/FK/indexes.
 
-Ví dụ dùng `RESOURCE_LOCAL` để có thể gọi `em.getTransaction().begin()/commit()/rollback()`. Trong Spring/JTA, transaction manager sở hữu completion; không sao chép resource-local API vào managed services.
+The example uses `RESOURCE_LOCAL` so it can call `em.getTransaction().begin()/commit()/rollback()`. In Spring/JTA, the transaction manager owns transaction completion; do not copy resource-local APIs into managed services.
 
-## 9. JUnit 5 + Testcontainers + Flyway: fixture mẫu
+## 9. JUnit 5 + Testcontainers + Flyway: Sample Fixture
 
-Một integration test class:
+An integration test class:
 
 ```java
 package com.example.jpa;
@@ -448,17 +448,17 @@ class InvoicePersistenceIT {
 }
 ```
 
-File DDL có thể đặt tại `src/test/resources/db/migration/V1__create_invoices.sql`. Nếu project đã có migrations production, test dùng **cùng nguồn migration production** sẽ phát hiện drift tốt hơn tạo riêng một DDL khác.
+The DDL file can be placed at `src/test/resources/db/migration/V1__create_invoices.sql`. If the project already has production migrations, using **the same production migration source** in tests detects drift better than creating a separate DDL file.
 
-Mỗi test dùng EntityManager/transaction riêng. Static container được giữ cho cả test class, và `@BeforeEach` xóa fixtures trước mỗi method; **không chạy tests cùng class song song nếu chúng dùng cleanup chung**. Không dùng cleanup như trên với database shared/production.
+Each test uses its own EntityManager/transaction. The static container is shared across the test class, and `@BeforeEach` cleans fixtures before each method; **do not run tests in the same class in parallel if they share cleanup**. Never run such cleanup against a shared or production database.
 
-### Ghi chú về `readCommitted()`
+### Note on `readCommitted()`
 
-Helper trả về một entity vừa được load rồi đóng EntityManager. Các basic fields đã nạp có thể đọc để assert, nhưng lazy associations chưa được initialized sẽ không nên truy cập ngoài context. Nếu test muốn kiểm tra lazy state, thực hiện assertions trong một EntityManager còn mở hoặc dùng DTO projection.
+This helper returns a freshly loaded entity and then closes the EntityManager. Loaded basic fields can be read for assertions, but uninitialized lazy associations should not be accessed outside the context. If a test needs to inspect lazy state, perform assertions inside an open EntityManager or use a DTO projection.
 
 ---
 
-## 10. Test commit: phải đọc lại sau completion
+## 10. Commit Test: Must Re-Read After Completion
 
 ```java
 @Test
@@ -482,17 +482,17 @@ void commitPersistsInvoice() {
 }
 ```
 
-`withTransaction` chạy `commit()` trước khi trả về. `readCommitted` mở context mới nên tránh trả cùng managed object trong context ghi.
+`withTransaction` executes `commit()` before returning. `readCommitted` opens a new context, avoiding returning the same managed object from the write context.
 
-Test này chứng minh sau transaction completion, row có thể tìm được theo committed state mà transaction test mới nhìn thấy.
+This test proves that after transaction completion, the row can be found in the committed state visible to a new test transaction.
 
-### Vì sao so sánh BigDecimal bằng compareTo?
+### Why Compare `BigDecimal` Using `compareTo`?
 
-`BigDecimal.equals` xét cả scale, ví dụ `150.0` và `150.00` có thể không bằng nhau. Với giá trị nghiệp vụ, `compareTo(...) == 0` thường thích hợp hơn khi scale có thể được DB mapping chuẩn hóa. Nếu domain cần bảo toàn scale như một invariant riêng, hãy test scale tường minh.
+`BigDecimal.equals` compares scale as well—for example, `150.0` and `150.00` are not equal. For business values, `compareTo(...) == 0` is usually more appropriate when scale may be normalized by the DB mapping. If the domain requires preserving scale as a distinct invariant, test the scale explicitly.
 
-## 11. Test rollback: SQL đã flush nhưng row không được lưu
+## 11. Rollback Test: SQL Flushed, Row Not Saved
 
-Dùng một exception chỉ dành cho test:
+Use a test-only exception:
 
 ```java
 static final class AbortTestTransaction extends RuntimeException {
@@ -511,8 +511,8 @@ void rollbackDiscardsInsertedRow() {
             em.persist(invoice);
             em.flush();
 
-            // Giả lập lỗi nghiệp vụ sau khi INSERT đã
-            // được đồng bộ trong transaction.
+            // Simulate a business failure after INSERT has
+            // been synchronized within the transaction.
             throw new AbortTestTransaction();
         })
     );
@@ -521,13 +521,13 @@ void rollbackDiscardsInsertedRow() {
 }
 ```
 
-**Ý nghĩa:** test không chỉ thấy helper gọi `rollback`; nó mở context mới và xác nhận row không được commit. Đây là cách phân biệt rollback thật với một try/catch chỉ sửa Java state.
+**Significance:** the test does not merely observe the helper calling `rollback`; it opens a new context and confirms the row was not committed. This distinguishes a true rollback from a `try/catch` that only adjusts Java state.
 
-Test cùng nguyên tắc cho DELETE/UPDATE: sau rollback, readback phải cho thấy giá trị committed trước đó.
+Apply the same principle to DELETE/UPDATE tests: after rollback, readback must show the previously committed values.
 
-## 12. Test rollback UPDATE giữ nguyên giá trị cũ
+## 12. Rollback UPDATE Test Preserves Old Value
 
-Seed committed row, sau đó sửa trong transaction nhưng rollback:
+Seed a committed row, then modify it in a transaction that rolls back:
 
 ```java
 @Test
@@ -563,11 +563,11 @@ void rollbackRestoresDatabaseAmount() {
 }
 ```
 
-Điều được xác minh là **database vẫn lưu 150.00**, mặc dù Java object bên trong transaction thất bại đã có 999.00.
+What is verified is that **the database still stores 150.00**, even though the Java object inside the failed transaction had 999.00.
 
-Nếu test chỉ `assertEquals(999.00, managed.getTotalAmount())` sau rollback, nó sẽ kiểm tra object đã được sửa trước lỗi, không kiểm tra rollback semantics.
+If the test simply ran `assertEquals(999.00, managed.getTotalAmount())` after rollback, it would check the object modified before the error, not rollback semantics.
 
-## 13. Test rollback DELETE giữ nguyên row
+## 13. Rollback DELETE Test Keeps the Row
 
 ```java
 @Test
@@ -593,17 +593,17 @@ void rollbackOfRemoveKeepsPreviouslyCommittedInvoice() {
 }
 ```
 
-Dù `remove` và `flush` đã phát yêu cầu DELETE trong transaction, rollback giữ row đã commit trước đó.
+Even though `remove` and `flush` issued a DELETE request within the transaction, rollback preserves the previously committed row.
 
-### Cần chú ý cascade
+### Pay Attention to Cascades
 
-Nếu entity có `CascadeType.REMOVE` hoặc database `ON DELETE CASCADE`, DELETE có thể tác động cả dữ liệu liên quan. Test rollback nên seed cả child rows nếu business invariant yêu cầu toàn bộ aggregate được phục hồi. Đừng chỉ assert root entity rồi bỏ qua linked rows.
+If an entity has `CascadeType.REMOVE` or database `ON DELETE CASCADE`, DELETE can affect related data as well. Rollback tests should also seed child rows if the business invariant requires the entire aggregate to be restored. Do not assert only the root entity while ignoring linked rows.
 
 ---
 
-## 14. Điều gì xảy ra với Java entity sau rollback?
+## 14. What Happens to a Java Entity After Rollback?
 
-Ví dụ:
+Example:
 
 ```java
 Invoice invoice = invoice(501L, "INV-501");
@@ -623,23 +623,23 @@ System.out.println(invoice.getId());        // 501
 System.out.println(invoice.getInvoiceNo()); // INV-501
 ```
 
-Object vẫn có field values; điều đó không tạo row trong DB.
+The object still holds its field values; that does not create a row in the DB.
 
-Sau rollback:
+After rollback:
 
-- Những giá trị Java đã gán **không tự được hoàn tác**.
-- ID được sinh/gán có thể còn trên object.
-- Provider có thể đã tăng/đặt version ở memory.
-- Entity instances từng managed không nên được coi là đồng bộ với committed DB state.
-- Các proxies/collections cũ có thể không dùng được khi context đóng.
-- Trạng thái managed/detached/removed sau rollback chịu contract JPA và provider; không giả định EntityManager cũ còn an toàn để tiếp tục.
-- Với persistence failure, nên rollback (nếu còn active), đóng context và tạo context mới.
+- Assigned Java values **are not automatically undone**.
+- Generated or assigned IDs may remain on the object.
+- The provider may have incremented or set the version in memory.
+- Previously managed entity instances should not be treated as synchronized with committed DB state.
+- Old proxies and collections may become unusable once the context closes.
+- The managed/detached/removed state after rollback depends on the JPA contract and provider; do not assume the old EntityManager is still safe to continue using.
+- On a persistence failure, roll back (if still active), close the context, and create a new context.
 
-Thực hành an toàn: **không tiếp tục business operation trên graph cũ sau một transaction thất bại**, trừ khi bạn đã thiết kế rõ việc reload/reconstruct state.
+Safe practice: **do not continue business operations on the old object graph after a failed transaction**, unless you have explicitly designed how state is reloaded or reconstructed.
 
-## 15. Java object state không đồng nhất database state
+## 15. Java Object State Is Not the Same as Database State
 
-Một test sai:
+A broken test:
 
 ```java
 em.getTransaction().begin();
@@ -653,20 +653,20 @@ assertEquals(
 );
 ```
 
-Assertion đúng về Java object nhưng không nói gì về DB. Để kiểm tra rollback, mở một EntityManager mới và đọc row committed.
+This assertion is true about the Java object, but says nothing about the DB. To test rollback, open a new EntityManager and read the committed row.
 
-Một test tốt nên đặt tên thể hiện mục tiêu:
+A good test should have a name that expresses its intent:
 
 - `rollbackDoesNotInsertNewRow()`.
 - `rollbackLeavesCommittedPriceUnchanged()`.
 - `rollbackOfDeleteKeepsParentAndChildren()`.
 - `commitMakesChangesVisibleToNewContext()`.
 
-Tên `saveWorks()` quá mơ hồ để người đọc biết đã kiểm tra boundary nào.
+A name like `saveWorks()` is too vague for readers to tell which boundary was verified.
 
-## 16. `contains(entity)` chỉ nói về context hiện tại
+## 16. `contains(entity)` Only Reflects the Current Context
 
-`em.contains(invoice)` trả liệu một entity instance có đang được EntityManager đó quản lý hay không. Nó **không xác minh row committed**.
+`em.contains(invoice)` reports whether an entity instance is currently managed by that EntityManager. It **does not verify committed rows**.
 
 ```java
 em.getTransaction().begin();
@@ -679,25 +679,25 @@ assertTrue(em.contains(invoice));
 em.getTransaction().rollback();
 ```
 
-Ngay lúc `contains` true, database vẫn có thể chưa có INSERT. Sau rollback, không giả định kết quả `contains` của EM cũ giống nhau trên mọi provider; test portable tập trung vào **không có row committed trong context mới**.
+At the moment `contains` returns true, the database may not even have received an INSERT yet. After rollback, do not assume `contains` on the old EM behaves identically across providers; portable tests focus on **the absence of the committed row in a new context**.
 
-Khi muốn test lifecycle, xác định rõ mốc transaction và provider behavior mong đợi; đừng dùng `contains` như một phép thay thế DB query.
+When testing lifecycle specifically, clearly identify the transaction milestone and expected provider behavior; never use `contains` as a substitute for a DB query.
 
-## 17. Entity state sau `close()`
+## 17. Entity State After `close()`
 
-Sau:
+After:
 
 ```java
 em.close();
 ```
 
-những entities được quản lý bởi EM đó không còn gắn với một context đang hoạt động. Các basic fields đã được nạp vẫn là Java values, nhưng lazy associations chưa nạp có thể gây `LazyInitializationException` (Hibernate-specific) khi dereference.
+entities that were managed by that EM are no longer attached to an active context. Loaded basic fields remain as Java values, while unloaded lazy associations can throw `LazyInitializationException` (Hibernate-specific) when dereferenced.
 
-Không sửa bằng cách để EM mở xuyên nhiều requests hoặc nhiều tests. Đối với API read-only, chuyển thành DTO/projection trong transaction thích hợp.
+Do not fix this by keeping an EM open across multiple requests or multiple tests. For read-only APIs, convert to a DTO/projection inside the appropriate transaction.
 
 ---
 
-## 18. Một test `flush()` không chứng minh được `commit()`
+## 18. A `flush()` Test Does Not Prove `commit()`
 
 Anti-pattern:
 
@@ -712,24 +712,24 @@ void insertWorks() {
 }
 ```
 
-Test này chỉ chứng minh operation đến flush chưa phát exception. Nó **không chứng minh transaction có thể commit**.
+This test only proves that operations up to flush did not throw an exception. It **does not prove that the transaction can commit**.
 
-Các lỗi có thể xuất hiện sau flush:
+Errors that can appear after flush:
 
 - Deferrable database constraints.
 - Transaction completion validation/locking.
-- Optimistic conflict ở mốc provider quyết định flush.
-- Network/database failure lúc commit.
-- Transaction đã bị đánh dấu rollback-only.
-- Trigger hoặc DB rules phát sinh tại completion.
+- Optimistic conflicts at a point when the provider chooses to flush.
+- Network/database failures at commit time.
+- A transaction already marked rollback-only.
+- Triggers or DB rules firing at completion.
 
-Khi mục tiêu là kiểm tra commit, phải gọi commit thực sự và readback trong context mới.
+When the goal is to verify commit, actually invoke commit and read back in a new context.
 
-## 19. Constraint deferral: lý do exception có thể xuất hiện muộn
+## 19. Constraint Deferral: Why Exceptions Can Appear Late
 
-Một số database, như PostgreSQL, hỗ trợ deferrable foreign key hoặc unique constraints theo cấu hình. Một constraint được defer có thể không từ chối statement ở `flush()`, nhưng từ chối transaction ở `commit()`.
+Some databases, such as PostgreSQL, support deferrable foreign key or unique constraints when configured. A deferred constraint might not reject a statement at `flush()`, yet reject the transaction at `commit()`.
 
-Ví dụ sơ đồ:
+Diagram example:
 
 ```text
 begin
@@ -743,13 +743,13 @@ commit() → DB checks deferred FK and rejects
 rollback/transaction failure
 ```
 
-**Không khẳng định mọi CHECK/UNIQUE/FK đều deferred**. Cú pháp và loại constraint có thể deferrable khác theo DB. Với PostgreSQL, CHECK không có semantics deferrable giống FK/UNIQUE; test phải dùng schema đúng loại constraint được defer.
+**Do not assume every CHECK/UNIQUE/FK is deferred.** Syntax and deferrable constraint types vary by database. In PostgreSQL, CHECK does not have deferrable semantics like FK/UNIQUE; tests must use a schema with the right kind of deferred constraint.
 
-Nếu muốn test lỗi tại commit, cần setup constraint và transaction phù hợp. Nếu muốn test lỗi ngay khi SQL được gửi, dùng constraint immediate và gọi flush.
+If you want to test failure at commit time, set up the constraint and transaction appropriately. If you want to test failure immediately when SQL is sent, use an immediate constraint and call flush.
 
-## 20. Test UNIQUE constraint có nguyên nhân cụ thể
+## 20. Testing UNIQUE Constraints With a Specific Cause
 
-Với migration `UNIQUE(tenant_id, invoice_no)`:
+With the migration `UNIQUE(tenant_id, invoice_no)`:
 
 ```java
 @Test
@@ -776,7 +776,7 @@ void duplicateInvoiceNumberFailsAndDoesNotCommit() {
 }
 ```
 
-Helper duyệt cause chain:
+Helper walking the cause chain:
 
 ```java
 static boolean hasSqlState(
@@ -797,13 +797,13 @@ static boolean hasSqlState(
 }
 ```
 
-`23505` là PostgreSQL unique_violation. Với database khác, loại exception/SQLState có thể khác. **Không chỉ assert bất kỳ RuntimeException nào rồi coi đó là bằng chứng UNIQUE hoạt động**; runtime failure có thể do DB connection, missing table hoặc mapping sai.
+`23505` is PostgreSQL's `unique_violation`. On other databases, the exception type or SQLState may differ. **Do not assert just any `RuntimeException` and treat it as proof that UNIQUE works**; a runtime failure could be due to a DB connection issue, missing table, or wrong mapping.
 
-### Vì sao phải assert trạng thái database sau failure?
+### Why Assert Database State After Failure?
 
-Để chứng minh row ban đầu `701L` vẫn tồn tại và row bị từ chối `702L` không được commit. Đây là phần kiểm tra tính nguyên tử, không chỉ exception classification.
+To prove that the initial row `701L` still exists and the rejected row `702L` was not committed. This verifies atomicity, not just exception classification.
 
-## 21. Test CHECK constraint và rollback
+## 21. Testing CHECK Constraints and Rollback
 
 ```java
 @Test
@@ -832,30 +832,30 @@ void negativeAmountCannotBeCommitted() {
 }
 ```
 
-`23514` là PostgreSQL check_violation. Vì ví dụ entity không có Bean Validation `@DecimalMin`, test hướng tới DB CHECK. Nếu một dự án có automatic Bean Validation, validation có thể chặn thay đổi **trước SQL**; khi đó test database CHECK riêng có thể dùng JDBC/native SQL có kiểm soát thay vì tắt toàn bộ validation của ứng dụng.
+`23514` is PostgreSQL's `check_violation`. Because the sample entity has no Bean Validation `@DecimalMin`, the test reaches the DB CHECK. If a project enables automatic Bean Validation, validation may block the change **before SQL**; in that case, a dedicated test for the database CHECK can use controlled JDBC/native SQL instead of disabling validation application-wide.
 
-### Không cố commit tiếp sau lỗi constraint
+### Do Not Try to Keep Committing After a Constraint Error
 
-Khi `flush()` bị DB constraint failure, transaction có thể bị rollback-only hoặc database đặt transaction vào failed state. Helper phải rollback và đóng EntityManager; không tiếp tục persist entity thứ hai trong transaction đã lỗi.
+When `flush()` fails with a DB constraint failure, the transaction may be marked rollback-only or the database may put the transaction into a failed state. The helper must roll back and close the EntityManager; do not keep persisting a second entity inside a failed transaction.
 
 ---
 
-## 22. Phân biệt hai loại `ConstraintViolationException`
+## 22. Distinguishing the Two Types of `ConstraintViolationException`
 
-Tên trùng nhau nhưng thuộc tầng khác:
+They share the same class name but belong to different layers:
 
-| Loại | Package điển hình | Nguồn |
+| Kind | Typical Package | Source |
 | --- | --- | --- |
-| Bean Validation violation | `jakarta.validation.ConstraintViolationException` | `@NotNull`, `@Size`, `@DecimalMin` trong Validator/JPA lifecycle |
+| Bean Validation violation | `jakarta.validation.ConstraintViolationException` | `@NotNull`, `@Size`, `@DecimalMin` in Validator/JPA lifecycle |
 | Hibernate SQL constraint violation | `org.hibernate.exception.ConstraintViolationException` | DB UNIQUE/FK/CHECK/NOT NULL failure |
-| JPA wrapper | `jakarta.persistence.PersistenceException`, `RollbackException` | Provider hoặc transaction boundary |
-| Spring translation | `DataIntegrityViolationException` và những loại phù hợp khác | Spring DAO exception translation |
+| JPA wrapper | `jakarta.persistence.PersistenceException`, `RollbackException` | Provider or transaction boundary |
+| Spring translation | `DataIntegrityViolationException` and other appropriate types | Spring DAO exception translation |
 
-Đừng bắt `jakarta.validation.ConstraintViolationException` để xử lý mọi UNIQUE violation ở database.
+Do not catch `jakarta.validation.ConstraintViolationException` expecting to handle database UNIQUE violations.
 
-Một integration test cần kiểm tra **root cause** nếu mục tiêu là database constraint, không chỉ class exception nhìn thấy ở service boundary.
+An integration test must inspect the **root cause** when its goal is a database constraint, not just the exception class visible at the service boundary.
 
-## 23. Khi Bean Validation chặn trước SQL
+## 23. When Bean Validation Intercepts Before SQL
 
 Entity:
 
@@ -865,51 +865,51 @@ Entity:
 private BigDecimal totalAmount;
 ```
 
-Nếu Jakarta Validation provider được tích hợp vào JPA lifecycle và validation mode thích hợp, `flush()` có thể ném Bean Validation exception trước khi gửi SQL. Trong trường hợp đó:
+If a Jakarta Validation provider is integrated into the JPA lifecycle with an appropriate validation mode, `flush()` may throw a Bean Validation exception before sending SQL. In that case:
 
-- Entity state có thể đã được thay đổi ở memory.
-- Transaction có thể không còn an toàn để tiếp tục.
-- Database CHECK chưa được thực thi trong đường test này.
-- Nên tách test Validator behavior và DB integrity test.
+- Entity state may already have been mutated in memory.
+- The transaction may no longer be safe to continue.
+- The database CHECK was not exercised in this test path.
+- Validator behavior tests and DB integrity tests should be separated.
 
-Một DB integrity test bằng JDBC trực tiếp dùng schema disposable có thể xác minh CHECK độc lập với JPA callbacks.
+A direct JDBC DB integrity test using a disposable schema can verify CHECK independently of JPA callbacks.
 
-**Đừng gọi một test "CHECK database works" nếu nó chỉ đi qua Java Bean Validation.**
+**Do not label a test "DB CHECK works" if it only exercises Java Bean Validation.**
 
-## 24. Khi nào provider đánh dấu rollback-only?
+## 24. When Does the Provider Mark a Transaction Rollback-Only?
 
-Một persistence failure nghiêm trọng có thể làm transaction rollback-only, ví dụ optimistic locking hoặc entity-not-found trong transaction theo JPA contract. Nhiều `PersistenceException` còn lại có quy tắc rollback tương ứng.
+A severe persistence failure can mark a transaction rollback-only—for example, optimistic locking or entity-not-found inside a transaction according to the JPA contract. Many other `PersistenceException` cases have corresponding rollback rules.
 
-Nhưng **không nên gom mọi exception vào một quy tắc tuyệt đối**: một số trường hợp theo JPA như `NoResultException` và `NonUniqueResultException` không nhất thiết làm transaction rollback-only; query/lock timeout có thể mang statement-level thay vì transaction-level semantics.
+However, **do not lump all exceptions into one absolute rule**: under JPA, cases such as `NoResultException` and `NonUniqueResultException` do not necessarily mark the transaction rollback-only; query/lock timeouts may have statement-level rather than transaction-level semantics.
 
-Vì vậy:
+Therefore:
 
-- Đọc contract của exception cụ thể.
-- Nếu đã có DB/ORM persistence failure nghiêm trọng, không tiếp tục unit of work cũ.
-- Với RESOURCE_LOCAL, có thể kiểm tra `EntityTransaction.getRollbackOnly()` nếu transaction còn active.
-- Đừng coi `EntityTransaction.isActive() == true` là bằng chứng commit sẽ thành công.
-- Khi test cố tạo lỗi, **rollback và đóng context** là phương án rõ ràng.
+- Read the contract of the specific exception.
+- Once a severe DB/ORM persistence failure occurs, do not continue the old unit of work.
+- With RESOURCE_LOCAL, you can check `EntityTransaction.getRollbackOnly()` while the transaction is still active.
+- Do not treat `EntityTransaction.isActive() == true` as proof that commit will succeed.
+- When a test intentionally induces failure, **roll back and close the context** as the clearest approach.
 
-## 25. `isActive()` khác `getRollbackOnly()`
+## 25. `isActive()` Differs From `getRollbackOnly()`
 
 ```java
 EntityTransaction tx = em.getTransaction();
 
 if (tx.isActive()) {
     boolean doomed = tx.getRollbackOnly();
-    // true nghĩa transaction được đánh dấu chỉ có thể rollback.
+    // true means the transaction is marked to roll back only.
 }
 ```
 
-Một transaction có thể còn active về lifecycle nhưng đã ở trạng thái rollback-only. Nếu thử `commit()`, có thể gặp `RollbackException` hoặc exception khác theo provider/transaction manager.
+A transaction can still be active in lifecycle terms while already in a rollback-only state. Attempting `commit()` may produce a `RollbackException` or another exception depending on the provider/transaction manager.
 
-Không gọi `getRollbackOnly()` bừa bãi khi transaction không active; API có điều kiện sử dụng cụ thể.
+Do not call `getRollbackOnly()` indiscriminately when a transaction is not active; the API has specific usage preconditions.
 
-Trong Spring/JTA, không dựa vào `em.getTransaction()`; sử dụng transaction manager/test APIs phù hợp.
+In Spring/JTA, do not rely on `em.getTransaction()`; use the appropriate transaction manager/test APIs.
 
-## 26. Test rollback-only theo nguyên nhân cụ thể
+## 26. Testing Rollback-Only With a Specific Cause
 
-Một skeleton minh họa với optimistic locking:
+An illustrative skeleton using optimistic locking:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -917,11 +917,11 @@ EntityManager em = emf.createEntityManager();
 try {
     em.getTransaction().begin();
 
-    // Tạo tình huống version conflict có kiểm soát.
-    // Khi provider phát OptimisticLockException,
-    // transaction phải được xử lý như failure.
+    // Create a controlled version conflict situation.
+    // When the provider throws OptimisticLockException,
+    // the transaction must be treated as failed.
 
-    // Không tiếp tục lưu dữ liệu khác trong transaction này.
+    // Do not continue saving other data in this transaction.
 } finally {
     if (em.getTransaction().isActive()) {
         em.getTransaction().rollback();
@@ -930,41 +930,41 @@ try {
 }
 ```
 
-Ở đây không gọi `getRollbackOnly()` trong test giả định vì phần tạo conflict cần thêm hai independent transactions. Test optimistic-lock đầy đủ được trình bày ở phần sau.
+`getRollbackOnly()` is not invoked in this hypothetical snippet because producing a conflict requires two independent transactions. A complete optimistic-lock test is shown in the next section.
 
-**Mục tiêu của test không chỉ là thấy rollback-only**, mà còn xác minh không có thay đổi sai nào được commit.
+**The goal of the test is not just to observe rollback-only**, but also to verify that no invalid changes were committed.
 
 ---
 
-## 27. `OptimisticLockException` và entity version
+## 27. `OptimisticLockException` and Entity Version
 
-Với `@Version`:
+With `@Version`:
 
 ```java
 @Version
 private Long version;
 ```
 
-Provider dùng version để phát hiện ghi đè một state cũ. Ví dụ:
+The provider uses the version to detect overwriting stale state. Example:
 
 ```text
-T1: đọc Invoice #1, version=0
-T2: đọc Invoice #1, version=0
+T1: reads Invoice #1, version=0
+T2: reads Invoice #1, version=0
 
-T1: sửa amount=200, commit → version=1
-T2: sửa amount=300, flush/commit → version mismatch
-                                   → OptimisticLockException/rollback
+T1: changes amount=200, commits → version=1
+T2: changes amount=300, flushes/commits → version mismatch
+                                        → OptimisticLockException/rollback
 ```
 
-Chính xác exception được bọc ở `RollbackException` hoặc Spring wrapper tùy boundary. Điều quan trọng là T2 không được silently overwrite T1.
+The exact exception may be wrapped in `RollbackException` or a Spring wrapper depending on the boundary. What matters is that T2 must not silently overwrite T1.
 
-### Optimistic lock không ngăn mọi race
+### Optimistic Locking Does Not Prevent Every Race
 
-`@Version` bảo vệ optimistic concurrency khi ORM thực hiện version-aware updates theo mapping. Bulk JPQL UPDATE/native SQL thường **không tự tăng/check version như dirty checking thông thường**, nếu không được thiết kế rõ. Test concurrent updates phải thực thi đúng đường ghi production.
+`@Version` protects optimistic concurrency when the ORM performs version-aware updates according to the mapping. Bulk JPQL UPDATE or native SQL typically **does not automatically increment or check version like standard dirty checking**, unless explicitly designed to do so. Concurrent update tests must execute the actual production write path.
 
-## 28. Test optimistic locking bằng hai EntityManagers
+## 28. Testing Optimistic Locking With Two EntityManagers
 
-Đầu tiên commit một Invoice:
+First commit an Invoice:
 
 ```java
 withTransaction(em -> em.persist(
@@ -972,7 +972,7 @@ withTransaction(em -> em.persist(
 ));
 ```
 
-Sau đó dùng hai contexts:
+Then use two contexts:
 
 ```java
 @Test
@@ -1050,33 +1050,33 @@ static boolean hasCause(
 }
 ```
 
-**Quan trọng:** test này giữ hai transaction đang hoạt động đồng thời. Trên PostgreSQL, `READ COMMITTED` với two-row versions và không đặt lock đọc trước, thứ tự commit A rồi update B thường phát optimistic conflict. Với database/isolation khác, cần xem khả năng snapshot isolation errors, lock timeouts hoặc provider wrapping; không coi cùng exception class/timing là portable tuyệt đối.
+**Important:** this test keeps two transactions active concurrently. On PostgreSQL under `READ COMMITTED` with two-row versions and no prior read locks, committing A and then updating B typically triggers an optimistic conflict. On other databases or isolation levels, consider possible snapshot isolation errors, lock timeouts, or provider wrapping; do not treat the exact exception class or timing as strictly portable.
 
-Cũng không được share một EntityManager giữa hai threads để mô phỏng concurrency. Dùng EM riêng và điều phối transaction thật.
+Also never share one EntityManager across two threads to simulate concurrency. Use separate EMs and coordinate real transactions.
 
-## 29. Test optimistic locking không nên dựa vào `Thread.sleep()`
+## 29. Optimistic Locking Tests Should Not Rely on `Thread.sleep()`
 
-Nếu cần chạy hai threads thật, dùng `CountDownLatch` hoặc synchronization barriers để kiểm soát thứ tự:
+If you need two real threads, use `CountDownLatch` or synchronization barriers to control ordering:
 
 ```text
 Thread A: load version 0 ──────────┐
-                                   │ barrier: cả hai đã load
+                                   │ barrier: both have loaded
 Thread B: load version 0 ──────────┘
                                    │
 Thread A: commit amount 200
-                                   │ barrier: A đã commit
+                                   │ barrier: A has committed
 Thread B: flush/commit amount 300
                                    │
-Expected: B conflict, database keeps 200
+Expected: B conflicts, database keeps 200
 ```
 
-Không dùng `Thread.sleep(500)` rồi hy vọng scheduler sắp đúng thứ tự. Sleep-based concurrency test dễ flaky trên CI.
+Do not use `Thread.sleep(500)` and hope the scheduler orders things properly. Sleep-based concurrency tests become flaky in CI.
 
-Với mục tiêu kiểm tra optimistic version, hai EntityManagers trong cùng test thread như ví dụ trước có thể đủ để tạo stale snapshot. Với locking behavior cần concurrency thật, dùng hai threads và DB thật.
+When the goal is testing optimistic versions, two EntityManagers in the same test thread as in the previous example can suffice to create a stale snapshot. For locking behavior that requires true concurrency, use two threads and a real DB.
 
 ---
 
-## 30. Đừng tiếp tục dùng EntityManager sau persistence failure
+## 30. Do Not Continue Using an EntityManager After a Persistence Failure
 
 Anti-pattern:
 
@@ -1087,37 +1087,37 @@ try {
     em.persist(duplicateInvoice);
     em.flush();
 } catch (PersistenceException ex) {
-    // Bỏ qua, thử sửa và tiếp tục.
+    // Ignore, try fixing and continuing.
 }
 
 em.persist(otherInvoice);
 em.getTransaction().commit();
 ```
 
-Nguy cơ:
+Risks:
 
-- Transaction có thể rollback-only.
-- Database transaction đã failed.
-- Persistence context có những inserts/updates chưa đồng bộ hoặc không thể phục hồi.
-- Provider giữ managed state không khớp committed data.
-- Một exception thứ hai che root cause.
-- Business code có thể phát event dù không có commit.
+- The transaction may be rollback-only.
+- The database transaction has already failed.
+- The persistence context contains unsynchronized or unrecoverable inserts/updates.
+- The provider retains managed state that does not match committed data.
+- A second exception masks the root cause.
+- Business code might emit events even though no commit occurred.
 
-Hướng xử lý:
+Proper handling:
 
-1. Bắt exception ở transaction boundary phù hợp.
-2. Rollback nếu transaction còn active.
-3. Đóng EntityManager/hủy unit of work thất bại.
-4. Ghi nhận cause và request/aggregate IDs an toàn.
-5. Nếu business flow cho phép thử lại, **mở transaction và context mới**.
-6. Reload current committed state, không tái sử dụng graph cũ.
-7. Bảo đảm idempotency trước khi retry thao tác có side effects.
+1. Catch the exception at the appropriate transaction boundary.
+2. Roll back if the transaction is still active.
+3. Close the EntityManager and discard the failed unit of work.
+4. Safely log the cause and request/aggregate IDs.
+5. If the business flow permits retrying, **open a new transaction and context**.
+6. Reload the current committed state; do not reuse the old graph.
+7. Ensure idempotency before retrying operations with side effects.
 
-**`em.clear()` không phải một nút sửa transaction đã failed.** Nó detach entities chứ không thay DB rollback, cũng không đảm bảo context/resource state được khôi phục đúng sau lỗi.
+**`em.clear()` is not a repair button for a failed transaction.** It detaches entities rather than rolling back the DB, and it does not guarantee context or resource state is properly recovered after an error.
 
-## 31. ID và version sau rollback không phải committed state
+## 31. IDs and Versions After Rollback Are Not Committed State
 
-Một provider có thể đặt ID/version vào entity trước transaction completion:
+A provider may assign an ID or version to an entity before transaction completion:
 
 ```java
 em.persist(invoice);
@@ -1129,19 +1129,19 @@ Long observedVersion = invoice.getVersion();
 em.getTransaction().rollback();
 ```
 
-Sau rollback, object vẫn có thể giữ `assignedId` và `observedVersion`. Đừng dùng chúng để suy:
+After rollback, the object may still hold `assignedId` and `observedVersion`. Do not use them to infer that:
 
-- Row tồn tại.
-- Version đã được commit.
-- Sequence không có gaps.
-- Entity còn managed.
-- Có thể gọi merge lại mà không xử lý conflict.
+- The row exists.
+- The version was committed.
+- The sequence has no gaps.
+- The entity is still managed.
+- You can simply call merge again without handling conflicts.
 
-Đặc biệt với sequence/identity generation, database có thể cấp ID mà transaction cuối cùng rollback. **Gaps trong ID sequence là bình thường ở nhiều RDBMS**, không phải chứng cứ lỗi giao dịch.
+Especially with sequence or identity generation, the database may allocate an ID while the transaction ultimately rolls back. **Gaps in ID sequences are normal in many RDBMSs**, not evidence of a transaction bug.
 
-## 32. Detached entity từ transaction thất bại có thể gây lỗi tiếp theo
+## 32. A Detached Entity From a Failed Transaction Can Cause Subsequent Errors
 
-Giả sử:
+Suppose:
 
 ```java
 Invoice failed = invoice(1101L, "INV-1101");
@@ -1153,25 +1153,25 @@ try {
         throw new AbortTestTransaction();
     });
 } catch (AbortTestTransaction ignored) {
-    // Transaction đã rollback.
+    // Transaction was rolled back.
 }
 ```
 
-Object `failed` còn values và ID. Nếu code sau đó:
+The `failed` object still retains its values and ID. If subsequent code runs:
 
 ```java
 withTransaction(em -> em.merge(failed));
 ```
 
-nó có thể tạo lại row, update một row khác hoặc phát error tùy entity identity/version/provider semantics. Đây không phải “tiếp tục commit transaction cũ”; là **một operation mới** cần nghiệp vụ cho phép.
+it might recreate the row, update a different row, or throw an error depending on entity identity, version, and provider semantics. This is not “resuming the commit of the old transaction”; it is **a new operation** that must be permitted by business logic.
 
-Nếu nghiệp vụ muốn retry tạo Invoice, hãy tạo command/data transfer object bất biến, kiểm tra current DB state và xây entity/transaction mới có idempotency key, thay vì tùy tiện merge object cũ.
+If the business flow wants to retry creating an Invoice, construct an immutable command/data transfer object, inspect current DB state, and build a new entity/transaction with an idempotency key, instead of casually merging the old object.
 
 ---
 
-## 33. `remove()` sau rollback khác remove thành công
+## 33. `remove()` After Rollback Differs From a Successful Remove
 
-Entity được `remove` trong transaction:
+An entity removed inside a transaction:
 
 ```java
 Invoice managed = em.find(Invoice.class, id);
@@ -1181,13 +1181,13 @@ em.flush();
 em.getTransaction().rollback();
 ```
 
-Trong DB, row đã tồn tại trước transaction vẫn còn. Nhưng Java reference `managed` đã đi qua removed state. Không suy sau rollback nó tự trở về một managed object sạch với mọi quan hệ được khôi phục.
+In the DB, the row that existed before the transaction still remains. However, the Java reference `managed` has transitioned through the removed state. Do not assume that after rollback it automatically reverts to a clean managed object with all relationships restored.
 
-Đọc lại bằng context mới. Nếu cần tiếp tục cập nhật Invoice, load instance mới rồi thực hiện business rule.
+Re-read using a new context. If you need to continue updating the Invoice, load a fresh instance and then apply business rules.
 
-## 34. Cascade và orphan removal khi transaction bị rollback
+## 34. Cascade and Orphan Removal When a Transaction Rolls Back
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -1198,21 +1198,21 @@ Ví dụ:
 private List<InvoiceLine> lines;
 ```
 
-Nếu xóa một line khỏi collection và flush, ORM có thể phát DELETE. Rollback sẽ hoàn tác database changes trong transaction, nhưng collection Java vẫn có thể thiếu line đó. Khi dùng lại object graph cũ, nó **không tự đảm bảo phản ánh DB**.
+If a line is removed from the collection and flushed, the ORM may issue a DELETE. Rollback undoes the database changes in the transaction, but the Java collection may still be missing that line. Reusing the old object graph **does not guarantee it reflects the DB**.
 
-Test cho aggregate cần:
+Tests for aggregates should:
 
-- Seed Invoice + Lines trong committed transaction.
-- Thực hiện modification/remove và flush.
-- Rollback.
-- Mở context mới.
-- Query cả Invoice và Lines.
-- Assert đầy đủ rows và amounts được phục hồi.
-- Không chỉ xem `invoice.getLines().size()` trên Java object đã bị sửa.
+- Seed Invoice + Lines in a committed transaction.
+- Perform the modification/removal and flush.
+- Roll back.
+- Open a new context.
+- Query both Invoice and Lines.
+- Assert all rows and amounts are intact.
+- Do not rely solely on `invoice.getLines().size()` on the mutated Java object.
 
-L1 object graph và committed aggregate state phải được kiểm tra riêng.
+The L1 object graph and the committed aggregate state must be verified separately.
 
-## 35. L1 cache có thể làm test commit pass giả
+## 35. L1 Cache Can Make Commit Tests Pass Falsely
 
 ```java
 em.getTransaction().begin();
@@ -1230,13 +1230,13 @@ assertEquals(
 );
 ```
 
-Chưa gọi flush hoặc commit mà assertion vẫn có thể pass vì cùng managed instance. Để xác minh DB, hoàn tất transaction rồi dùng new context/JDBC readback.
+Even without calling flush or commit, the assertion can pass because it returns the same managed instance. To verify the DB, complete the transaction and perform a fresh context or JDBC readback.
 
-Với L2 cache, context mới có thể vẫn lấy entity qua shared cache; nếu mục tiêu là chứng minh trực tiếp DB committed state, có thể dùng `emf.getCache().evict(...)` ở test cô lập hoặc JDBC lookup với transaction visibility phù hợp. Không xóa global cache vô tội vạ ở tests song song.
+With an L2 cache, a new context might still fetch the entity via the shared cache; if the goal is to prove the committed DB state directly, you can call `emf.getCache().evict(...)` in an isolated test or perform a JDBC lookup with appropriate transaction visibility. Do not clear the global cache indiscriminately in parallel tests.
 
-## 36. Một transaction khác có nhìn thấy flush chưa commit không?
+## 36. Can Another Transaction See an Uncommitted Flush?
 
-Theo isolation level phổ biến như READ COMMITTED, transaction B **không thấy uncommitted changes** của transaction A.
+Under common isolation levels such as READ COMMITTED, transaction B **does not see uncommitted changes** from transaction A.
 
 ```text
 T1                          T2
@@ -1245,26 +1245,26 @@ begin
 persist Invoice #1
 flush INSERT
                             SELECT id=1
-                            → không nhìn thấy row #1
+                            → does not see row #1
 commit
-                            SELECT id=1 lại
-                            → có thể nhìn thấy theo isolation
+                            SELECT id=1 again
+                            → may see it depending on isolation
 ```
 
-Nhưng behavior đọc lại phụ thuộc database và isolation:
+However, re-read behavior depends on the database and isolation level:
 
-- READ COMMITTED: mỗi statement thường thấy committed state mới.
-- REPEATABLE READ/SNAPSHOT: transaction B có thể giữ snapshot cũ.
-- READ UNCOMMITTED: semantics hỗ trợ khác nhau theo DB.
-- SERIALIZABLE: có thể có serialization failures.
-- L1 cache của EntityManager B có thể che kết quả nếu đã managed.
-- Read replicas có replication lag.
+- READ COMMITTED: each statement typically sees the latest committed state.
+- REPEATABLE READ/SNAPSHOT: transaction B may retain an older snapshot.
+- READ UNCOMMITTED: support semantics vary by DB.
+- SERIALIZABLE: serialization failures may occur.
+- EntityManager B's L1 cache may mask results if already managed.
+- Read replicas experience replication lag.
 
-Vì vậy test isolation phải chỉ định engine/level và dùng **hai EntityManagers/connections độc lập**; không viết một assertion tuyệt đối cho mọi RDBMS.
+Therefore, isolation tests must specify the engine and isolation level and use **two independent EntityManagers/connections**; do not write a single absolute assertion claiming to cover all RDBMSs.
 
-## 37. Test visibility trước và sau commit
+## 37. Testing Visibility Before and After Commit
 
-Một skeleton với hai EMs:
+A skeleton with two EMs:
 
 ```java
 EntityManager writer = emf.createEntityManager();
@@ -1278,14 +1278,14 @@ try {
     );
     writer.flush();
 
-    // Với PostgreSQL READ COMMITTED và reader query
-    // trực tiếp DB trong transaction riêng/autocommit,
-    // row chưa commit không được nhìn thấy.
+    // Under PostgreSQL READ COMMITTED with reader querying
+    // the DB directly in its own transaction/autocommit,
+    // the uncommitted row must not be visible.
     assertNull(reader.find(Invoice.class, 1201L));
 
     writer.getTransaction().commit();
 
-    // Với EntityManager mới để loại L1/cache ảnh hưởng:
+    // With a fresh EntityManager to eliminate L1/cache effects:
     reader.close();
     reader = emf.createEntityManager();
 
@@ -1302,15 +1302,15 @@ try {
 }
 ```
 
-Đây là test dành cho **PostgreSQL READ COMMITTED** với connection/transaction contexts độc lập và cache không che DB reads. Không coi kết quả như một contract chung cho mọi isolation level.
+This test is designed for **PostgreSQL READ COMMITTED** with independent connection/transaction contexts and no cache masking DB reads. Do not treat the outcome as a universal contract across all isolation levels.
 
-**Đặc biệt:** nếu reader đã query một ID trước commit và có cache/provider-specific behavior, tạo reader context mới sau commit giúp kết quả dễ hiểu hơn.
+**Specifically:** if the reader already queried an ID before commit and cache/provider-specific behavior is involved, creating a fresh reader context after commit makes the results clearer.
 
 ---
 
-## 38. Spring `@Transactional` thay đổi transaction ownership
+## 38. Spring `@Transactional` Changes Transaction Ownership
 
-Trong Spring Data JPA:
+In Spring Data JPA:
 
 ```java
 @Service
@@ -1330,17 +1330,17 @@ public class InvoiceService {
 }
 ```
 
-Transaction thường được Spring proxy/transaction manager mở/commit quanh service method. Khi gọi qua proxy, **commit xảy ra sau khi body method trả về**. Vì vậy một exception ở commit có thể không bị catch trong method bằng `try/catch` quanh `save()`.
+The transaction is usually opened and committed around the service method by the Spring proxy/transaction manager. When invoked through the proxy, **commit occurs after the method body returns**. Therefore, an exception at commit time may not be caught inside the method by a `try/catch` around `save()`.
 
-Test service cần gọi đúng Spring-managed bean/proxy và bao cả call bằng assertion; không chỉ test private method nội bộ.
+Service tests must invoke the actual Spring-managed bean/proxy and wrap the entire call in assertions; do not merely test internal private methods.
 
-### Self-invocation trap
+### Self-Invocation Trap
 
-Với proxy-based transaction management, lời gọi `this.someTransactionalMethod()` trong cùng class thường không đi qua proxy, nên annotation `@Transactional` ở method đích có thể không tạo transaction mới như bạn nghĩ. Test transaction boundary phải phản ánh đường gọi production.
+With proxy-based transaction management, calling `this.someTransactionalMethod()` within the same class normally bypasses the proxy, so `@Transactional` on the target method may not start a new transaction as expected. Transaction boundary tests must mirror the production call path.
 
-## 39. `@DataJpaTest` rollback mặc định
+## 39. `@DataJpaTest` Rolls Back by Default
 
-Một Spring Boot slice test:
+A Spring Boot slice test:
 
 ```java
 @DataJpaTest
@@ -1364,19 +1364,19 @@ class InvoiceRepositoryTest {
 }
 ```
 
-Test có thể pass vì Spring Test quản lý một test transaction được **rollback sau method**. Vì vậy:
+This test can pass because Spring Test manages a test transaction that is **rolled back after the method**. Consequently:
 
-- Nó không chứng minh row đã commit.
-- Có thể chưa kích hoạt DB constraint nếu không flush.
-- Nếu test dùng embedded DB replacement, nó chưa chứng minh PostgreSQL behavior.
-- Truy vấn `findById` có thể dùng cùng persistence context.
-- Nếu service mở `REQUIRES_NEW` và commit, outer rollback không dọn được commit đó.
+- It does not prove the row committed.
+- It may not trigger DB constraints if there is no flush.
+- If the test uses embedded DB replacement, it does not prove PostgreSQL behavior.
+- The `findById` query may use the same persistence context.
+- If the service starts `REQUIRES_NEW` and commits, outer rollback will not clean up that commit.
 
-`@DataJpaTest` rất hữu ích cho repository/mapping tests, nhưng **commit/rollback integration tests cần chủ động transaction boundary**.
+`@DataJpaTest` is very useful for repository/mapping tests, but **commit/rollback integration tests must explicitly manage transaction boundaries**.
 
-## 40. Test commit thật bằng `TestTransaction`
+## 40. Testing Real Commits With `TestTransaction`
 
-Spring Test hỗ trợ `TestTransaction` khi có test-managed transaction:
+Spring Test provides `TestTransaction` when a test-managed transaction is active:
 
 ```java
 @Test
@@ -1394,20 +1394,20 @@ void commitIsVisibleAfterTestTransactionEnds() {
     TestTransaction.flagForCommit();
     TestTransaction.end();
 
-    // Test-managed transaction đã kết thúc bằng commit.
-    // Không giả định EntityManager cũ còn là cùng context
-    // được dùng để chứng minh data committed.
+    // The test-managed transaction has ended with a commit.
+    // Do not assume the old EntityManager is still the same context
+    // used to prove the data was committed.
     assertTrue(repository.findById(1401L).isPresent());
 }
 ```
 
-Mẫu này phụ thuộc Spring Test setup và imports; khi cần **đọc committed state chắc chắn từ transaction/context mới**, có thể gọi `TestTransaction.start()` để bắt đầu một test-managed transaction mới rồi thực hiện query, hoặc dùng `TransactionTemplate`/new service boundary thích hợp. Nếu bắt đầu test transaction mới, nhớ cleanup/rollback cuối test.
+This pattern depends on Spring Test setup and imports; when you need to **reliably read committed state from a fresh transaction/context**, you can call `TestTransaction.start()` to open a new test-managed transaction and then run the query, or use `TransactionTemplate`/an appropriate new service boundary. If you start a new test transaction, remember to clean up or roll back at the end of the test.
 
-Không gọi `TestTransaction.flagForCommit()` ngoài một test-managed transaction active.
+Do not call `TestTransaction.flagForCommit()` outside an active test-managed transaction.
 
-## 41. `TransactionTemplate` cho test commit độc lập
+## 41. `TransactionTemplate` for Independent Commit Tests
 
-Một cách khác:
+Another approach:
 
 ```java
 @Autowired
@@ -1433,13 +1433,13 @@ void serviceCommitCanBeReadLater() {
 }
 ```
 
-Để test này thực sự commit độc lập, **không đặt một outer test `@Transactional` bao quanh method**, vì `TransactionTemplate` với propagation REQUIRED có thể tham gia transaction đang có. Chọn transaction manager/propagation một cách rõ ràng.
+For this test to genuinely commit independently, **do not put an outer test `@Transactional` around the method**, because `TransactionTemplate` with `REQUIRED` propagation can join an existing transaction. Choose the transaction manager and propagation explicitly.
 
-Lưu ý query trả entity từ transaction callback có thể detached sau callback; chỉ assert basic fields đã load hoặc chuyển sang DTO khi còn trong transaction.
+Note that an entity returned from a transaction callback may be detached afterward; assert only loaded basic fields or convert to a DTO while still inside the transaction.
 
-## 42. `REQUIRES_NEW` không bị rollback theo outer test transaction
+## 42. `REQUIRES_NEW` Is Not Rolled Back by an Outer Test Transaction
 
-Giả sử service:
+Suppose a service has:
 
 ```java
 @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -1448,32 +1448,32 @@ public void writeAudit(...) {
 }
 ```
 
-Nếu test method đã có outer transaction:
+If the test method already has an outer transaction:
 
 ```java
 @Test
 @Transactional
 void testSomething() {
     service.writeAudit(...);
-    // Outer test rollback sau method.
+    // Outer test rolls back after the method.
 }
 ```
 
-Audit row có thể đã commit ở transaction mới và **không biến mất vì outer rollback**. Đây là một nguồn cross-test contamination rất thường gặp.
+The audit row may have committed in the new transaction and **will not disappear when the outer test rolls back**. This is a very common source of cross-test contamination.
 
-Test nên:
+Tests should:
 
-- Chủ động transaction ownership.
-- Có cleanup cho committed side effects.
-- Không dựa vào outer rollback nếu code dùng new transactions.
-- Kiểm tra idempotency/transactional outbox semantics nếu phù hợp.
-- Xác nhận service method được gọi qua Spring proxy.
+- Explicitly own transaction boundaries.
+- Clean up committed side effects.
+- Not rely on outer rollback when code uses new transactions.
+- Verify idempotency or transactional outbox semantics where appropriate.
+- Confirm the service method is invoked via the Spring proxy.
 
-## 43. `UnexpectedRollbackException` và swallowed exceptions
+## 43. `UnexpectedRollbackException` and Swallowed Exceptions
 
-Trong Spring, nếu inner transactional operation đánh dấu transaction rollback-only nhưng outer method catch exception rồi trả thành công, outer commit có thể ném `UnexpectedRollbackException`.
+In Spring, if an inner transactional operation marks the transaction rollback-only but the outer method catches the exception and returns normally, the outer commit can throw `UnexpectedRollbackException`.
 
-Ví dụ ý tưởng:
+Conceptual illustration:
 
 ```text
 Outer @Transactional begins
@@ -1484,20 +1484,20 @@ Outer @Transactional begins
    └─ Spring tries commit → UnexpectedRollbackException
 ```
 
-Đừng “sửa” bằng cách catch `UnexpectedRollbackException` rồi trả success. Cần xử lý root cause và thiết kế transaction/recovery boundary.
+Do not “fix” this by catching `UnexpectedRollbackException` and returning success. Address the root cause and design the transaction/recovery boundary properly.
 
-Test nên assert cả:
+Tests should assert all of the following:
 
-- Exception gốc/rollback failure.
-- Không có partial committed state.
-- Không có success event/outbox record nếu transaction thất bại.
-- Không dùng lại context cũ để đọc.
+- The underlying exception / rollback failure.
+- No partial committed state.
+- No success event/outbox record when the transaction failed.
+- No reuse of the old context for reading.
 
 ---
 
-## 44. Test rollback của service do business exception
+## 44. Testing Service Rollback Caused by a Business Exception
 
-Ví dụ service:
+Service example:
 
 ```java
 @Transactional
@@ -1513,22 +1513,22 @@ public void approveAndFail(Long id) {
 }
 ```
 
-Với Spring mặc định, unchecked `RuntimeException` thường kích hoạt rollback. Nhưng **checked exception** không mặc định cùng rollback rule nếu không cấu hình `rollbackFor` hoặc policy khác. Các custom annotations/transaction managers có thể thay đổi behavior.
+By Spring default, unchecked `RuntimeException`s usually trigger rollback. However, **checked exceptions** do not follow the same rollback rule by default unless `rollbackFor` or another policy is configured. Custom annotations or transaction managers can change this behavior.
 
-Integration test nên:
+Integration tests should:
 
-1. Seed Invoice và commit.
-2. Gọi service qua proxy.
-3. Assert exception.
-4. Mở transaction/context mới.
-5. Assert Invoice vẫn DRAFT.
-6. Cleanup fixtures đã commit.
+1. Seed an Invoice and commit.
+2. Invoke the service through the proxy.
+3. Assert the exception.
+4. Open a new transaction/context.
+5. Assert the Invoice is still `DRAFT`.
+6. Clean up committed fixtures.
 
-Không chỉ assert Java entity trong service đã được đổi rồi exception ném.
+Do not merely assert that the Java entity inside the service was modified before the exception was thrown.
 
-## 45. Checked exception và rollback rules
+## 45. Checked Exceptions and Rollback Rules
 
-Một lỗi dễ bị bỏ qua:
+An easily overlooked pitfall:
 
 ```java
 @Transactional
@@ -1542,9 +1542,9 @@ public void updateThenThrowChecked() throws IOException {
 }
 ```
 
-Trong Spring transaction management theo default rollback rules, checked `IOException` **không tự động gây rollback** như unchecked RuntimeException, nếu không có cấu hình khác. Kết quả có thể là transaction commit dù method ném checked exception.
+In Spring transaction management under default rollback rules, a checked `IOException` **does not automatically trigger rollback** like an unchecked `RuntimeException`, unless configured otherwise. The result may be that the transaction commits even though the method threw a checked exception.
 
-Nếu business rule cần rollback:
+If business rules require rollback:
 
 ```java
 @Transactional(rollbackFor = IOException.class)
@@ -1553,19 +1553,19 @@ public void updateThenThrowChecked() throws IOException {
 }
 ```
 
-Đây là **Spring-specific**, không phải contract của `EntityTransaction` resource-local. Test phải xác nhận kết quả committed thay vì chỉ nhìn exception type.
+This is **Spring-specific**, not part of the resource-local `EntityTransaction` contract. Tests must verify the committed outcome rather than guessing from the exception type.
 
-## 46. `@Transactional(readOnly = true)` không phải bảo đảm rollback
+## 46. `@Transactional(readOnly = true)` Is Not a Rollback Guarantee
 
-Spring `readOnly=true` là transaction hint/setting có thể tác động flush mode hoặc JDBC read-only flag tùy stack. Nó không thay thế một phép kiểm tra xem operation có commit hay rollback không.
+Spring's `readOnly=true` is a transaction hint/setting that can affect the flush mode or JDBC read-only flag depending on the stack. It does not replace checking whether an operation commits or rolls back.
 
-Không viết test với giả định “method readOnly thì mọi thay đổi bị rollback”. Nếu code làm write trong read-only transaction, behavior phụ thuộc provider/DB/transaction manager; nên thiết kế service rõ và test đúng business contract.
+Do not write tests assuming “a readOnly method rolls back all modifications.” If code writes inside a read-only transaction, behavior depends on the provider, DB, and transaction manager; design the service clearly and test the actual business contract.
 
 ---
 
-## 47. Error recovery: retry trong transaction mới
+## 47. Error Recovery: Retrying in a New Transaction
 
-Nếu operation fail vì optimistic conflict:
+If an operation fails due to an optimistic conflict:
 
 ```text
 Attempt 1
@@ -1585,70 +1585,70 @@ Attempt 2
   try commit
 ```
 
-Điều quan trọng:
+Important points:
 
-- Retry chỉ khi lỗi được phân loại là transient/conflict và nghiệp vụ cho phép.
-- Mỗi attempt có **transaction và persistence context mới**.
-- Reload values vì state có thể đã thay đổi.
-- Recompute amount/invariant, không replay setter mù quáng.
-- Giới hạn số attempts/backoff.
-- Bảo vệ idempotency nếu có event, email, payment call.
-- Không gửi side effects ngoài DB trước khi commit nếu có nguy cơ rollback.
+- Retry only when the error is classified as transient/conflict and business rules allow it.
+- Each attempt gets a **new transaction and persistence context**.
+- Reload values because state may have changed.
+- Recompute amounts/invariants; do not blindly replay setters.
+- Limit retry attempts and apply backoff.
+- Protect idempotency if events, emails, or payment calls are involved.
+- Do not dispatch external side effects before commit if rollback is possible.
 
-**Unique-key failure do invoiceNo đã tồn tại không tự nhiên biến mất vì retry**. Nếu business rule là conflict, trả lỗi/đổi input thay vì retry vô hạn.
+**A unique-key failure caused by an already existing `invoiceNo` will not magically vanish on retry.** If the business rule treats it as a conflict, return an error or change the input rather than retrying indefinitely.
 
-## 48. Sau rollback, có nên gọi `refresh()` trên entity cũ?
+## 48. Should `refresh()` Be Called on an Old Entity After Rollback?
 
-`em.refresh(entity)` dành cho một managed entity theo contract JPA. Sau rollback/failure, entity có thể không còn managed và context không đáng tin; `refresh` có thể ném `IllegalArgumentException`/persistence exception, hoặc tải state khác.
+`em.refresh(entity)` is intended for a managed entity under the JPA contract. After rollback or failure, the entity may no longer be managed and the context is unreliable; `refresh` may throw `IllegalArgumentException`/a persistence exception, or load different state.
 
-Thực hành an toàn:
+Safe practice:
 
 ```java
 EntityManager fresh = emf.createEntityManager();
 
 try {
     Invoice current = fresh.find(Invoice.class, id);
-    // Dùng current cho thao tác mới nếu tồn tại.
+    // Use current for new operations if it exists.
 } finally {
     fresh.close();
 }
 ```
 
-Đừng dùng `refresh` như cách “undo tất cả Java setters” sau một rollback. Nó không thay thế xây lại unit of work.
+Do not use `refresh` as a way to “undo all Java setters” after a rollback. It does not replace rebuilding the unit of work.
 
-## 49. `clear()` và `detach()` không thay rollback
+## 49. `clear()` and `detach()` Do Not Replace Rollback
 
-`em.clear()` detach mọi managed entities. `em.detach(entity)` detach một entity. Chúng không làm database rollback những SQL đã flush trong transaction.
+`em.clear()` detaches all managed entities. `em.detach(entity)` detaches one entity. They do not roll back SQL already flushed to the database in the transaction.
 
-Ngược lại, nếu gọi `clear` trước khi flush, pending changes có thể bị bỏ qua khi entities bị detached, tạo một test pass giả vì không có UPDATE nào được gửi.
+Conversely, calling `clear` before flushing can discard pending changes as entities become detached, producing a falsely passing test because no `UPDATE` was sent.
 
-Nếu test muốn kiểm tra một update, hãy:
+If a test wants to verify an update:
 
 1. Seed committed data.
-2. Đổi managed entity.
-3. Flush/commit rõ ràng.
-4. Đóng context.
-5. Readback trong context mới.
+2. Mutate the managed entity.
+3. Explicitly flush/commit.
+4. Close the context.
+5. Read back in a new context.
 
-Nếu test muốn kiểm tra rollback, hãy rollback chứ không dùng `clear` làm “giả rollback”.
+If a test wants to verify rollback, actually roll back rather than using `clear` as a “fake rollback.”
 
-## 50. FlushMode và mốc phát SQL
+## 50. `FlushMode` and SQL Emission Timing
 
-JPA có `FlushModeType.AUTO` và `COMMIT`.
+JPA defines `FlushModeType.AUTO` and `COMMIT`.
 
-- `AUTO`: provider phải bảo đảm effects của pending changes phù hợp với queries theo semantics trước query; có thể flush trước một số SELECT.
-- `COMMIT`: effect của pending changes lên queries trước commit có những semantics khác/không được đảm bảo theo cùng cách.
-- Provider có thể thêm modes riêng (`MANUAL`, `ALWAYS`, v.v.).
+- `AUTO`: the provider must ensure the effects of pending changes are reflected in queries according to semantics before querying; it may flush before certain SELECTs.
+- `COMMIT`: the effect of pending changes on queries prior to commit has different semantics and is not guaranteed in the same way.
+- Providers may add their own modes (`MANUAL`, `ALWAYS`, etc.).
 
-Nếu test muốn cố định mốc kiểm tra DB constraint, gọi `em.flush()` trong transaction là cách diễn đạt mục tiêu rõ, nhưng **vẫn phải assert commit** nếu yêu cầu là transaction completion.
+If a test wants to pin the timing for checking a DB constraint, calling `em.flush()` inside the transaction clearly expresses that intent, yet you **must still assert commit** if the requirement covers transaction completion.
 
-Đừng viết test dựa vào một JPQL SELECT tình cờ trigger auto-flush mà không giải thích.
+Do not write tests that rely on a JPQL SELECT accidentally triggering an auto-flush without explaining it.
 
 ---
 
-## 51. Những thay đổi transaction chưa commit và JPQL query
+## 51. Uncommitted Transaction Changes and JPQL Queries
 
-Trong cùng persistence context:
+Within the same persistence context:
 
 ```java
 em.getTransaction().begin();
@@ -1663,13 +1663,13 @@ Long count = em.createQuery(
  .getSingleResult();
 ```
 
-Với AUTO flush và provider/query semantics phù hợp, query có thể khiến INSERT được flush trước khi count. Nhưng count trong cùng transaction vẫn không chứng minh commit; SQL có thể nhìn thấy uncommitted writes của chính transaction.
+With AUTO flush and matching provider/query semantics, the query may cause the INSERT to be flushed before counting. However, a count within the same transaction still does not prove commit; SQL can observe uncommitted writes from its own transaction.
 
-Do đó test “count == 1 trước commit” không thay test “context mới thấy row sau commit”.
+Therefore, testing “`count == 1` before commit” is no substitute for testing “a new context sees the row after commit.”
 
-## 52. Một API trả success trước commit có thể nói sai sự thật
+## 52. An API Returning Success Before Commit Can Misreport the Outcome
 
-Trong Spring:
+In Spring:
 
 ```java
 @Transactional
@@ -1680,52 +1680,52 @@ public Long createInvoice(Command command) {
 }
 ```
 
-Method body trả ID rồi transaction interceptor mới commit. Nếu commit thất bại, caller sẽ thường nhận exception từ proxy chứ không nhận success. Nhưng nếu code đã gửi email hoặc publish event ra ngoài trong method body, side effect đó có thể xảy ra **trước khi DB commit**.
+The method body returns the ID, and only afterward does the transaction interceptor commit. If commit fails, the caller will normally receive an exception from the proxy rather than a success return. However, if the code already sent an email or published an external event inside the method body, that side effect occurred **before the DB commit**.
 
-Integration test có thể cần assert:
+Integration tests may need to assert:
 
-- Failed transaction không tạo committed Invoice.
-- Không có outbox row committed.
-- Không phát một success event không thể hoàn tác trước commit.
-- Transactional outbox hoặc after-commit hook được sử dụng đúng nếu nghiệp vụ cần.
+- A failed transaction creates no committed Invoice.
+- No outbox row is committed.
+- No irreversible success event is emitted before commit.
+- Transactional outbox or an after-commit hook is used properly when required by business logic.
 
-Không nên dùng rollback như một cách hoàn tác HTTP/email gửi ra bên ngoài.
+Do not rely on rollback as a way to undo outbound HTTP requests or emails.
 
-## 53. Transactional outbox khi test commit/rollback
+## 53. Transactional Outbox When Testing Commit/Rollback
 
-Một pattern:
+A pattern:
 
 ```text
 Transaction:
   INSERT invoice
   INSERT outbox_event
           │
-          ├─ COMMIT  → cả invoice và event row tồn tại
-          └─ ROLLBACK → cả hai rows không tồn tại
+          ├─ COMMIT   → both invoice and event rows exist
+          └─ ROLLBACK → neither row exists
 ```
 
-Test lý tưởng có hai assertions:
+An ideal test makes two assertions:
 
-- Commit: Invoice và event committed.
-- Rollback: cả hai không committed.
+- Commit: both Invoice and event are committed.
+- Rollback: neither is committed.
 
-Publisher xử lý outbox sau commit theo pipeline riêng. Nếu trực tiếp publish message trong transaction trước commit, rollback DB không đảm bảo message biến mất.
+A publisher processes the outbox after commit in a separate pipeline. If messages are published directly inside the transaction before commit, a DB rollback will not make the message disappear.
 
-Điều này minh họa vì sao test JPA commit/rollback không nên chỉ nhìn entity root khi use case có related writes.
+This illustrates why JPA commit/rollback tests should not inspect only the root entity when a use case involves related writes.
 
 ---
 
-## 54. Test resource cleanup khi assertion thất bại
+## 54. Cleaning Up Test Resources When an Assertion Fails
 
-Một test có thể fail giữa chừng:
+A test can fail mid-execution:
 
 ```java
 em.getTransaction().begin();
 em.persist(invoice);
-assertEquals(...); // AssertionError nếu không đạt
+assertEquals(...); // AssertionError if not satisfied
 ```
 
-`AssertionError` kế thừa `Error`, không phải `RuntimeException`. Helper `withTransaction(Consumer)` ở ví dụ trước chỉ catch `RuntimeException`; khi assertion thất bại bên trong callback, khối `finally` vẫn đóng EntityManager nhưng không chủ động gọi rollback. Để **test harness** xử lý cả assertion failures, có thể mở rộng helper thành bắt `RuntimeException | Error` rồi rollback.
+`AssertionError` extends `Error`, not `RuntimeException`. The `withTransaction(Consumer)` helper in earlier examples only caught `RuntimeException`; when an assertion fails inside the callback, the `finally` block still closes the EntityManager without explicitly calling rollback. For a **test harness** to handle assertion failures as well, the helper can be extended to catch `RuntimeException | Error` and roll back.
 
 ```java
 static void inTestTransaction(
@@ -1754,13 +1754,13 @@ static void inTestTransaction(
 }
 ```
 
-Đây là một helper dành cho môi trường kiểm thử; production code có thể có chính sách exception/transaction khác. **Không nuốt original assertion failure** khi rollback cũng gặp lỗi.
+This is a helper intended for test environments; production code may have different exception/transaction policies. **Do not swallow the original assertion failure** if rollback also errors.
 
-Với resource-local EntityManager và transaction còn active, đóng EM không nên được dùng thay rollback tường minh của test harness.
+With a resource-local EntityManager and an active transaction, closing the EM should not be used in place of an explicit rollback in the test harness.
 
-## 55. Kiểm tra rollback khi `commit()` ném exception
+## 55. Checking Rollback When `commit()` Throws an Exception
 
-Một helper nên bao `tx.commit()` trong cùng try, vì lỗi có thể chỉ xuất hiện tại completion:
+A helper should include `tx.commit()` inside the same `try` block, because errors may surface only at completion:
 
 ```java
 try {
@@ -1777,177 +1777,177 @@ try {
 }
 ```
 
-Sau một commit attempt thất bại, transaction manager/provider có thể đã hoàn tất rollback hoặc vẫn cần cleanup; kiểm tra `isActive()` trước khi gọi rollback. Test không được giả định mọi failed commit để lại transaction active.
+After a failed commit attempt, the transaction manager/provider may already have completed rollback or may still need cleanup; check `isActive()` before calling rollback. Tests must not assume every failed commit leaves the transaction active.
 
-Nếu rollback cũng fail, giữ exception ban đầu và ghi nhận rollback failure như suppressed, thay vì để lỗi cleanup che mất cause chính.
+If rollback also fails, preserve the original exception and record the rollback failure as suppressed, rather than letting the cleanup error mask the primary cause.
 
-## 56. Khi không chắc outcome của commit do mất kết nối
+## 56. When Commit Outcome Is Uncertain Due to Lost Connection
 
-Một trường hợp production khó hơn:
+A harder production scenario:
 
 ```text
-Client gửi COMMIT
-Database commit thành công
-Connection bị đứt trước khi client nhận ACK
-Ứng dụng nhìn thấy exception/timeout
+Client sends COMMIT
+Database commits successfully
+Connection drops before client receives ACK
+Application observes an exception/timeout
 ```
 
-Ở đây **exception tại commit không luôn đồng nghĩa chắc chắn không có row** nếu kết nối bị hỏng ở ranh giới acknowledgement. Đó là tình huống *unknown transaction outcome*, khác với một UNIQUE/CHECK rejection rõ ràng.
+Here, **an exception at commit does not always mean there is definitely no row** if the connection broke at the acknowledgement boundary. That is an *unknown transaction outcome*, different from a clear UNIQUE/CHECK rejection.
 
-Recovery đúng cần:
+Proper recovery requires:
 
-- Mở connection/context mới.
-- Tra cứu bằng stable business key/idempotency key.
-- Không tự động insert lại nếu có nguy cơ duplicate.
-- Xử lý retry idempotent.
-- Ghi nhận trạng thái không xác định cho operator/client khi cần.
-- Không dùng Java object cũ làm bằng chứng outcome.
+- Opening a new connection/context.
+- Querying by a stable business key or idempotency key.
+- Not blindly inserting again if duplicates are possible.
+- Handling retries idempotently.
+- Recording the indeterminate state for operators/clients when necessary.
+- Not using the old Java object as proof of the outcome.
 
-Trong integration tests bình thường với DB khỏe và constraint failure xác định, rollback semantics rất rõ. Nhưng test fault injection/network partition có thể cần mô phỏng unknown outcome riêng; không ép mọi exception commit vào “chắc chắn rollback” một cách thiếu căn cứ.
+In normal integration tests with a healthy DB and deterministic constraint failures, rollback semantics are clear. However, fault-injection or network-partition tests may need to simulate unknown outcomes separately; do not assume every commit exception guarantees a rollback without evidence.
 
 ---
 
-## 57. Test với isolation và snapshot thực
+## 57. Testing With Real Isolation and Snapshots
 
-Nếu transaction B bắt đầu trước khi A commit, B có thể không thấy thay đổi sau commit A khi dùng snapshot isolation.
+If transaction B starts before A commits, B may not see A's changes after A commits when using snapshot isolation.
 
-Một test portable không nên:
+A portable test should not do:
 
 ```java
-// B transaction đã giữ snapshot cũ.
+// Transaction B already holds an older snapshot.
 assertNotNull(emB.find(Invoice.class, newlyCommittedId));
 ```
 
-rồi suy commit A thất bại nếu emB vẫn không thấy row.
+and then conclude that A's commit failed if `emB` still does not see the row.
 
-Thay bằng EntityManager/transaction mới với isolation visibility policy mong đợi, và nếu có read replica phải cân nhắc replication lag.
+Instead, use a new EntityManager/transaction with the expected isolation visibility policy, and account for replication lag if a read replica is involved.
 
-**Đọc committed state** cần định nghĩa rõ: DB nào, isolation nào, snapshot nào, cache nào.
+**Reading committed state** needs clear definition: which DB, which isolation, which snapshot, and which cache.
 
-## 58. JPA provider exception translation trong Spring
+## 58. JPA Provider Exception Translation in Spring
 
-Một DB unique violation có thể xuất hiện dưới dạng:
+A DB unique violation may surface as:
 
 - Hibernate `org.hibernate.exception.ConstraintViolationException`.
-- JPA `PersistenceException` hoặc `RollbackException`.
+- JPA `PersistenceException` or `RollbackException`.
 - Spring `DataIntegrityViolationException`.
-- Driver `SQLException` với SQLState.
-- Một cause chain qua nhiều lớp.
+- Driver `SQLException` with an SQLState.
+- A multi-layer cause chain.
 
-Trong test Spring, assert ở tầng phù hợp:
+In Spring tests, assert at the appropriate layer:
 
-- Repository/service API contract: Spring exception/domain exception đúng.
-- Database integrity: SQLState/constraint name/root cause.
-- Transaction semantics: row được commit/rollback đúng.
-- External API: HTTP 409/422 hoặc error mapping theo nghiệp vụ.
+- Repository/service API contract: the right Spring exception or domain exception.
+- Database integrity: SQLState / constraint name / root cause.
+- Transaction semantics: row committed/rolled back as expected.
+- External API: HTTP 409/422 or business-defined error mapping.
 
-Đừng bắt mọi `DataAccessException` rồi gọi là “hóa đơn đã tồn tại”, vì lỗi DB connection cũng là data access failure nhưng không tương đương unique conflict.
+Do not catch every `DataAccessException` and label it “invoice already exists,” because a DB connection failure is also a data access failure, not a unique conflict.
 
 ---
 
-## 59. Anti-pattern 1: chỉ assert entity ID sau `save()`
+## 59. Anti-Pattern 1: Asserting Only the Entity ID After `save()`
 
 ```java
 Invoice saved = repository.save(invoice);
 assertNotNull(saved.getId());
 ```
 
-ID có thể được gán trước commit. Test này không chứng minh row committed.
+An ID may be assigned before commit. This test does not prove the row committed.
 
-**Sửa:** kiểm tra transaction completion rồi đọc bằng context mới.
+**Fix:** verify transaction completion and read with a new context.
 
-## 60. Anti-pattern 2: `flush()` được xem là commit
+## 60. Anti-Pattern 2: Treating `flush()` as `commit()`
 
 ```java
 em.flush();
 assertNotNull(em.find(Invoice.class, id));
 ```
 
-Có thể pass dù transaction rollback sau đó.
+This can pass even if the transaction rolls back afterward.
 
-**Sửa:** explicit commit/rollback và fresh readback.
+**Fix:** explicit commit/rollback and a fresh readback.
 
-## 61. Anti-pattern 3: rollback rồi assert Java fields đã trở về cũ
+## 61. Anti-Pattern 3: Rolling Back and Asserting Java Fields Reverted
 
-Rollback không undo setters của Java object.
+Rollback does not undo Java object setters.
 
-**Sửa:** đọc lại committed DB state qua context mới.
+**Fix:** re-read committed DB state through a new context.
 
-## 62. Anti-pattern 4: catch exception rồi tiếp tục commit
+## 62. Anti-Pattern 4: Catching an Exception and Continuing to Commit
 
-Persistence context/transaction có thể rollback-only hoặc inconsistent.
+The persistence context/transaction may be rollback-only or inconsistent.
 
-**Sửa:** rollback, close, context/transaction mới nếu recovery hợp lệ.
+**Fix:** roll back, close, and use a new context/transaction if recovery is valid.
 
-## 63. Anti-pattern 5: assert bất kỳ RuntimeException
+## 63. Anti-Pattern 5: Asserting Any `RuntimeException`
 
-Unique/CHECK/optimistic test có thể pass vì nguyên nhân unrelated.
+Unique/CHECK/optimistic tests can pass for completely unrelated reasons.
 
-**Sửa:** inspect causes, SQLState, provider exception và DB state.
+**Fix:** inspect causes, SQLState, provider exceptions, and DB state.
 
-## 64. Anti-pattern 6: Testcontainers DB shared không dọn fixtures
+## 64. Anti-Pattern 6: Sharing a Testcontainers DB Without Cleaning Fixtures
 
-Tests lệ thuộc thứ tự, IDs bị trùng và cross-test contamination.
+Tests become order-dependent, IDs collide, and cross-test contamination occurs.
 
-**Sửa:** per-test rollback/cleanup/schema isolation phù hợp, không chạy tests cùng cleanup chung song song.
+**Fix:** per-test rollback/cleanup/appropriate schema isolation, and avoid running tests that share cleanup in parallel.
 
-## 65. Anti-pattern 7: @DataJpaTest mặc định rollback nhưng lại kết luận commit
+## 65. Anti-Pattern 7: `@DataJpaTest` Rolls Back by Default Yet Commit Is Concluded
 
-Spring test transaction có thể rollback sau method.
+The Spring test transaction may roll back after the test method.
 
-**Sửa:** explicit transaction completion hoặc service integration test không có outer test transaction.
+**Fix:** explicit transaction completion or a service integration test without an outer test transaction.
 
-## 66. Anti-pattern 8: Readback trong cùng persistence context
+## 66. Anti-Pattern 8: Reading Back in the Same Persistence Context
 
-L1 trả managed object và che DB state.
+L1 returns the managed object and hides the DB state.
 
-**Sửa:** close/clear phù hợp và mở context/transaction mới, kiểm soát L2 cache.
+**Fix:** close/clear appropriately and open a new context/transaction, while controlling L2 cache effects.
 
-## 67. Anti-pattern 9: Retry failed entity graph bằng `merge()` ngay
+## 67. Anti-Pattern 9: Retrying a Failed Entity Graph Immediately With `merge()`
 
-Detached/stale/rolled-back object không bảo đảm đại diện current DB state.
+A detached/stale/rolled-back object is not guaranteed to represent current DB state.
 
-**Sửa:** dùng command/idempotency key, reload state, tạo transaction mới.
+**Fix:** use a command/idempotency key, reload state, and create a new transaction.
 
-## 68. Anti-pattern 10: Không xét optimistic conflicts
+## 68. Anti-Pattern 10: Ignoring Optimistic Conflicts
 
-Hai writers có thể cùng sửa một entity và commit theo thứ tự không mong muốn nếu thiếu version/locking policy.
+Two writers can modify the same entity and commit in an unintended order without a version/locking policy.
 
-**Sửa:** test two-context stale-write behavior bằng `@Version`.
+**Fix:** test two-context stale-write behavior with `@Version`.
 
-## 69. Anti-pattern 11: Gửi event trước khi commit
+## 69. Anti-Pattern 11: Dispatching Events Before Commit
 
-Rollback DB không undo message đã phát.
+DB rollback does not undo already emitted messages.
 
-**Sửa:** transactional outbox hoặc after-commit orchestration, và integration test failure path.
+**Fix:** transactional outbox or after-commit orchestration, plus integration tests for the failure path.
 
-## 70. Anti-pattern 12: Dùng H2 để khẳng định PostgreSQL constraint deferral
+## 70. Anti-Pattern 12: Using H2 to Assert PostgreSQL Constraint Deferral
 
-Different database engines có behavior khác.
+Different database engines have different behaviors.
 
-**Sửa:** production-like database integration tests.
+**Fix:** production-like database integration tests.
 
-## 71. Anti-pattern 13: Test query AUTO flush thay vì chủ động flush
+## 71. Anti-Pattern 13: Testing Query AUTO Flush Instead of Explicit Flush
 
-Mốc SQL phụ thuộc provider/query semantics.
+SQL emission timing depends on provider/query semantics.
 
-**Sửa:** explicit flush khi mục tiêu là kiểm tra SQL constraint tại mốc đó.
+**Fix:** explicit flush when the goal is checking a SQL constraint at that point.
 
-## 72. Anti-pattern 14: Outer test rollback được coi là dọn `REQUIRES_NEW`
+## 72. Anti-Pattern 14: Assuming Outer Test Rollback Cleans Up `REQUIRES_NEW`
 
-Transaction mới commit độc lập.
+The new transaction commits independently.
 
-**Sửa:** cleanup committed side effects theo scope.
+**Fix:** scope-appropriate cleanup of committed side effects.
 
-## 73. Anti-pattern 15: `isActive() == true` được coi là commit được
+## 73. Anti-Pattern 15: Assuming `isActive() == true` Means Committable
 
-Transaction có thể rollback-only.
+The transaction may be rollback-only.
 
-**Sửa:** đọc contract exception, kiểm tra rollback-only nếu cần và rollback failed unit of work.
+**Fix:** read exception contracts, check rollback-only when needed, and roll back the failed unit of work.
 
 ---
 
-## 74. Bài tập 1: Flush rồi rollback
+## 74. Exercise 1: Flush Then Rollback
 
 ```java
 em.persist(invoice);
@@ -1955,243 +1955,243 @@ em.flush();
 em.getTransaction().rollback();
 ```
 
-**Câu hỏi:** ID tồn tại trên Java object có chứng minh row committed không?
+**Question:** Does the presence of an ID on the Java object prove the row committed?
 
-**Đáp án:** Không. Mở context mới và `find`; transaction rollback không lưu row.
+**Answer:** No. Open a new context and call `find`; a rolled-back transaction does not save the row.
 
-## 75. Bài tập 2: Test commit thật
+## 75. Exercise 2: Testing a Real Commit
 
-Một test chỉ gọi `persist` rồi `assertNotNull(entity.getId())`.
+A test only calls `persist` and then `assertNotNull(entity.getId())`.
 
-**Đáp án:** Chưa đủ. Cần commit và fresh-context readback.
+**Answer:** Insufficient. Commit and fresh-context readback are required.
 
-## 76. Bài tập 3: Rollback update
+## 76. Exercise 3: Update Rollback
 
-Invoice committed amount=100; trong transaction đổi thành 200 và rollback.
+An Invoice is committed with `amount=100`; inside a transaction it is changed to `200` and rolled back.
 
-**Đáp án:** DB vẫn 100; object Java có thể vẫn 200. Assert DB trong context mới.
+**Answer:** The DB still has `100`; the Java object may still have `200`. Assert the DB in a new context.
 
-## 77. Bài tập 4: Rollback remove
+## 77. Exercise 4: Remove Rollback
 
-`remove`/`flush` xóa Invoice rồi rollback.
+`remove`/`flush` deletes an Invoice and then rolls back.
 
-**Đáp án:** Row committed trước đó còn. Đọc bằng EntityManager mới.
+**Answer:** The previously committed row remains. Read with a new EntityManager.
 
-## 78. Bài tập 5: Unique constraint
+## 78. Exercise 5: Unique Constraint
 
-Hai Invoice cùng tenant+invoiceNo bị DB từ chối.
+Two Invoices with the same `tenant` + `invoiceNo` are rejected by the DB.
 
-**Đáp án:** Assert PostgreSQL SQLState `23505`/constraint name và verify row thứ hai không committed.
+**Answer:** Assert PostgreSQL SQLState `23505`/constraint name and verify the second row was not committed.
 
-## 79. Bài tập 6: CHECK constraint
+## 79. Exercise 6: CHECK Constraint
 
-Invoice amount -1, DB có `CHECK(total_amount>=0)`.
+An Invoice has amount `-1`, and the DB has `CHECK(total_amount>=0)`.
 
-**Đáp án:** Assert SQLState `23514` nếu test đi tới DB, không nhầm Bean Validation exception.
+**Answer:** Assert SQLState `23514` if the test reaches the DB; do not confuse it with a Bean Validation exception.
 
-## 80. Bài tập 7: Entity state sau rollback
+## 80. Exercise 7: Entity State After Rollback
 
-`invoice.getTotalAmount()` vẫn trả giá trị mới.
+`invoice.getTotalAmount()` still returns the new value.
 
-**Đáp án:** Java object không được tự rollback. Không dùng lại graph cũ như synchronized state.
+**Answer:** Java objects are not automatically rolled back. Do not reuse the old graph as synchronized state.
 
-## 81. Bài tập 8: Detached merge
+## 81. Exercise 8: Detached Merge
 
 `Invoice copied = em.merge(detached)`.
 
-**Đáp án:** `copied` là managed reference được trả về; object `detached` không trở thành managed do lời gọi merge.
+**Answer:** `copied` is the returned managed reference; the `detached` object does not become managed because of the merge call.
 
-## 82. Bài tập 9: First-level cache
+## 82. Exercise 9: First-Level Cache
 
-`em.find` hai lần cùng ID trả cùng instance.
+Calling `em.find` twice with the same ID returns the same instance.
 
-**Đáp án:** Identity map hợp lệ, nhưng không chứng minh query DB lần hai hay committed state mới nhất.
+**Answer:** Valid identity map behavior, but it proves neither a second DB query nor the latest committed state.
 
-## 83. Bài tập 10: Deferred FK
+## 83. Exercise 10: Deferred FK
 
-`flush()` thành công; `commit()` fail vì FK được defer.
+`flush()` succeeds; `commit()` fails because the FK is deferred.
 
-**Đáp án:** Cần test bao cả commit boundary, không chỉ flush.
+**Answer:** The test must encompass the commit boundary, not only flush.
 
-## 84. Bài tập 11: Rollback-only
+## 84. Exercise 11: Rollback-Only
 
-Transaction còn active sau persistence failure.
+A transaction remains active after a persistence failure.
 
-**Đáp án:** Active không bảo đảm committable; có thể rollback-only. Rollback/close unit of work lỗi.
+**Answer:** Active does not guarantee committable; it may be rollback-only. Roll back and close the failed unit of work.
 
-## 85. Bài tập 12: Optimistic locking
+## 85. Exercise 12: Optimistic Locking
 
-Hai EMs load version=0; A commit amount=200, B cố commit amount=300.
+Two EMs load `version=0`; A commits `amount=200`, and B attempts to commit `amount=300`.
 
-**Đáp án:** B nên conflict/rollback với version-aware ORM update; DB giữ 200. Test hai contexts độc lập.
+**Answer:** B should conflict/roll back under a version-aware ORM update; the DB retains `200`. Test with two independent contexts.
 
-## 86. Bài tập 13: Cross-test contamination
+## 86. Exercise 13: Cross-Test Contamination
 
-Test A commit Invoice #1; test B mặc định có Invoice #1 tồn tại.
+Test A commits Invoice #1; test B assumes Invoice #1 already exists.
 
-**Đáp án:** Fixture order dependency. Mỗi test seed/cleanup độc lập hoặc dùng schema isolation.
+**Answer:** Fixture order dependency. Each test must seed/clean up independently or use schema isolation.
 
-## 87. Bài tập 14: Checked exception trong Spring
+## 87. Exercise 14: Checked Exception in Spring
 
-`@Transactional` method đổi Invoice rồi throw `IOException`.
+A `@Transactional` method modifies an Invoice and throws `IOException`.
 
-**Đáp án:** Default Spring rollback rules thường không rollback checked exception nếu không cấu hình `rollbackFor`. Test committed state, không suy theo exception.
+**Answer:** Default Spring rollback rules do not roll back checked exceptions unless `rollbackFor` is configured. Test committed state rather than guessing from the exception.
 
-## 88. Bài tập 15: `@DataJpaTest`
+## 88. Exercise 15: `@DataJpaTest`
 
-`saveAndFlush` pass trong rollback-managed test.
+`saveAndFlush` passes inside a rollback-managed test.
 
-**Đáp án:** Chứng minh flush path, chưa chứng minh commit.
+**Answer:** Proves the flush path, not commit.
 
-## 89. Bài tập 16: `REQUIRES_NEW`
+## 89. Exercise 16: `REQUIRES_NEW`
 
-Inner audit transaction commit, outer test rollback.
+An inner audit transaction commits while the outer test rolls back.
 
-**Đáp án:** Audit row có thể còn; cần cleanup rõ.
+**Answer:** The audit row can remain; explicit cleanup is required.
 
-## 90. Bài tập 17: `clear()`
+## 90. Exercise 17: `clear()`
 
-Developer gọi `em.clear()` để “rollback”.
+A developer calls `em.clear()` to “roll back.”
 
-**Đáp án:** Sai. Clear detach entities, không hoàn tác database SQL đã flush.
+**Answer:** Wrong. `clear` detaches entities; it does not undo SQL already flushed to the database.
 
-## 91. Bài tập 18: Event ngoài DB
+## 91. Exercise 18: External Event Outside the DB
 
-Service gửi email trước commit rồi DB fail unique.
+A service sends an email before commit, and then the DB fails a unique constraint.
 
-**Đáp án:** Email không tự rollback. Dùng outbox/after-commit policy.
+**Answer:** The email will not roll back automatically. Use an outbox/after-commit policy.
 
-## 92. Bài tập 19: Unknown commit outcome
+## 92. Exercise 19: Unknown Commit Outcome
 
-DB commit xong nhưng connection mất trước ACK.
+The DB finishes committing, but the connection drops before the ACK arrives.
 
-**Đáp án:** Không biết chắc outcome chỉ từ exception. Query lại bằng idempotency key/context mới trước retry.
+**Answer:** You cannot know the outcome from the exception alone. Re-query using an idempotency key and a new context before retrying.
 
-## 93. Bài tập 20: Wrong SQLState
+## 93. Exercise 20: Wrong SQLState
 
-Test CHECK assert `23505`.
+A CHECK test asserts `23505`.
 
-**Đáp án:** Sai nhóm. PostgreSQL `23505` là unique violation, `23514` là CHECK violation.
+**Answer:** Wrong category. In PostgreSQL, `23505` is a unique violation, whereas `23514` is a CHECK violation.
 
-## 94. Bài tập 21: Fresh readback và replica
+## 94. Exercise 21: Fresh Readback and Replicas
 
-Ngay sau commit primary, đọc read replica chưa thấy row.
+Immediately after committing on the primary, reading from a read replica does not show the row yet.
 
-**Đáp án:** Có thể replication lag. Dùng consistency route thích hợp cho test committed state.
+**Answer:** Likely replication lag. Use an appropriate consistency route when testing committed state.
 
-## 95. Bài tập 22: EntityManager giữa các threads
+## 95. Exercise 22: Sharing EntityManager Across Threads
 
-Hai threads chia sẻ một EntityManager để test race.
+Two threads share one EntityManager to test a race condition.
 
-**Đáp án:** Không an toàn, EM không thread-safe. Dùng riêng mỗi thread.
+**Answer:** Unsafe—EM is not thread-safe. Use a separate EM per thread.
 
-## 96. Bài tập 23: FlushMode COMMIT
+## 96. Exercise 23: FlushMode COMMIT
 
-Test dựa vào `SELECT COUNT` trước commit để ép flush.
+A test relies on `SELECT COUNT` before commit to force a flush.
 
-**Đáp án:** Không chắc portable. Explicit `flush` khi muốn mốc SQL rõ.
+**Answer:** Not reliably portable. Use explicit `flush` when you want clear SQL timing.
 
-## 97. Bài tập 24: Constraint lỗi nhưng exception bị nuốt
+## 97. Exercise 24: Constraint Error With Swallowed Exception
 
-Service catch `DataIntegrityViolationException` rồi return success.
+A service catches `DataIntegrityViolationException` and returns success.
 
-**Đáp án:** Transaction có thể rollback-only; phải propagate/translate lỗi đúng và assert không committed.
+**Answer:** The transaction may be rollback-only; propagate/translate errors properly and assert nothing was committed.
 
-## 98. Bài tập 25: Bộ kiểm thử hoàn chỉnh
+## 98. Exercise 25: Complete Test Suite
 
-**Yêu cầu:** Thiết kế JPA integration test cho tạo/cập nhật/xóa Invoice, rollback sau lỗi, UNIQUE, CHECK và optimistic locking.
+**Requirement:** Design a JPA integration test suite for creating/updating/deleting Invoices, rollback after errors, UNIQUE, CHECK, and optimistic locking.
 
-**Hướng giải:**
+**Solution Outline:**
 
 1. PostgreSQL Testcontainers + Flyway migrations.
-2. JPA `RESOURCE_LOCAL` unit riêng cho tests.
-3. Mỗi method có fixtures riêng và cleanup có kiểm soát.
+2. Dedicated JPA `RESOURCE_LOCAL` unit for tests.
+3. Each test method has its own fixtures and controlled cleanup.
 4. Test persist + commit + fresh readback.
-5. Test flush + rollback + readback không có row.
-6. Test UPDATE rollback giữ nguyên committed amount.
-7. Test DELETE rollback giữ nguyên committed Invoice.
-8. Test UNIQUE/CHECK failure bằng cause/SQLState.
-9. Test failed transaction không tiếp tục commit thao tác khác.
-10. Test hai EntityManagers cạnh tranh với `@Version`.
-11. Test service-level Spring transaction boundaries nếu production dùng Spring.
-12. Test outbox/related writes cùng rollback nếu business operation có side effects.
-13. Bảo đảm tests không phụ thuộc thứ tự/parallel run và không xóa shared DB.
+5. Test flush + rollback + readback showing no row.
+6. Test UPDATE rollback preserving committed amount.
+7. Test DELETE rollback preserving committed Invoice.
+8. Test UNIQUE/CHECK failures via cause/SQLState.
+9. Test that a failed transaction does not continue committing other operations.
+10. Test two competing EntityManagers with `@Version`.
+11. Test service-level Spring transaction boundaries if production uses Spring.
+12. Test that outbox/related writes roll back together if the business operation has side effects.
+13. Ensure tests do not depend on execution order/parallel runs and never wipe a shared DB.
 
 ---
 
-## 99. Checklist kiểm thử commit/rollback và trạng thái entity
+## 99. Checklist for Testing Commit/Rollback and Entity State
 
-Khi hoàn thiện một phép thử JPA:
+When finalizing a JPA test:
 
-1. Test đang kiểm tra Java object hay committed database state?
-2. Có transaction thật và EntityManager phù hợp không?
-3. `EntityManagerFactory`/persistence unit trỏ đúng DB/schema test không?
-4. Có migrations và constraints thật không?
-5. Có phân biệt `persist`, `flush` và `commit` không?
-6. Test commit có thật sự hoàn tất transaction không?
-7. Có readback bằng context mới sau commit không?
-8. Có tránh dùng entity trong L1 làm chứng cứ DB state không?
-9. Test rollback có đọc lại committed state sau rollback không?
-10. Có kiểm tra INSERT rollback không tạo row không?
-11. Có kiểm tra UPDATE rollback giữ giá trị cũ không?
-12. Có kiểm tra DELETE rollback giữ row cũ không?
-13. Có kiểm tra child/cascade state nếu nghiệp vụ yêu cầu không?
-14. Có biết Java fields/ID/version không tự reset sau rollback không?
-15. Có tránh tái sử dụng persistence context đã lỗi không?
-16. Có đóng EntityManager trong finally không?
-17. Có rollback chủ động khi runtime failure xảy ra không?
-18. Test harness có cleanup khi `AssertionError` xảy ra không?
-19. Có giữ original exception nếu rollback cũng fail không?
-20. Có kiểm tra `isActive` khác rollback-only không?
-21. Có phân biệt Bean Validation với SQL constraint failure không?
-22. Có assert đúng SQLState/constraint khi test DB integrity không?
-23. Có assert committed DB state sau constraint failure không?
-24. Có bao cả `commit()` trong vùng test lỗi deferred constraints không?
-25. Có dùng optimistic version nếu cần chống lost updates không?
-26. Có dùng hai independent EntityManagers/transactions khi test concurrency không?
-27. Có tránh share EntityManager giữa threads không?
-28. Có dùng synchronization thay sleep nếu test threads không?
-29. Có kiểm tra isolation level/snapshot visibility không?
-30. Có tránh dùng read replica lag làm false negative không?
-31. Có kiểm soát L2 cache nếu mục tiêu là DB readback không?
-32. Có biết `merge` trả managed copy chứ không quản lý object gốc không?
-33. Có tránh `clear()` thay rollback không?
-34. Có tránh reliance vào AUTO query-triggered flush không?
-35. Nếu Spring, có biết transaction boundary do proxy sở hữu không?
-36. Có test commit thật thay vì chỉ `@DataJpaTest` rollback không?
-37. Có biết checked exception rollback rules của Spring không?
-38. Có test `REQUIRES_NEW` side effects độc lập không?
-39. Có kiểm tra `UnexpectedRollbackException` root cause không?
-40. Có dùng transaction/context mới cho retry hợp lệ không?
-41. Có idempotency key nếu commit outcome không xác định không?
-42. Có bảo vệ external side effects qua outbox/after-commit không?
-43. Có test đúng aggregate invariants khi rollback không?
-44. Có deterministic fixtures và cleanup đủ mạnh không?
-45. Có tránh destructive cleanup trên DB shared/production không?
-46. Có đảm bảo tests parallel không làm hỏng fixtures của nhau không?
-47. Có production-like DB cho locking/SQLState/deferred constraint không?
-48. Có phân biệt provider-specific timing với JPA contract không?
-49. Có CI logs đủ debug mà không lộ credentials/PII không?
-50. Có thể chạy lại test suite từ schema sạch với cùng kết quả không?
+1. Is the test checking a Java object or committed database state?
+2. Is there a real transaction and an appropriate EntityManager?
+3. Does `EntityManagerFactory`/the persistence unit point to the right test DB/schema?
+4. Are real migrations and constraints present?
+5. Are `persist`, `flush`, and `commit` clearly distinguished?
+6. Does a commit test actually complete the transaction?
+7. Is there a readback using a new context after commit?
+8. Did you avoid using an L1-cached entity as proof of DB state?
+9. Does a rollback test re-read committed state after rollback?
+10. Did you verify INSERT rollback creates no row?
+11. Did you verify UPDATE rollback keeps the old value?
+12. Did you verify DELETE rollback keeps the old row?
+13. Did you check child/cascade state if required by business rules?
+14. Are you aware that Java fields/ID/version do not auto-reset after rollback?
+15. Did you avoid reusing a failed persistence context?
+16. Is the EntityManager closed in `finally`?
+17. Is rollback actively performed when a runtime failure occurs?
+18. Does the test harness clean up when `AssertionError` occurs?
+19. Is the original exception preserved if rollback also fails?
+20. Did you verify `isActive` is distinct from rollback-only?
+21. Did you distinguish Bean Validation from SQL constraint failures?
+22. Did you assert the right SQLState/constraint when testing DB integrity?
+23. Did you assert committed DB state after a constraint failure?
+24. Did you include `commit()` inside the error-testing scope for deferred constraints?
+25. Is optimistic versioning used if lost updates must be prevented?
+26. Are two independent EntityManagers/transactions used when testing concurrency?
+27. Did you avoid sharing an EntityManager across threads?
+28. Is synchronization used instead of sleep if testing with threads?
+29. Were isolation level and snapshot visibility checked?
+30. Did you avoid letting read replica lag cause false negatives?
+31. Is L2 cache controlled if the goal is DB readback?
+32. Are you aware `merge` returns a managed copy rather than managing the original object?
+33. Did you avoid using `clear()` instead of rollback?
+34. Did you avoid relying on AUTO query-triggered flush?
+35. If using Spring, are you aware the proxy owns the transaction boundary?
+36. Are you testing real commits rather than only `@DataJpaTest` rollback?
+37. Are you aware of Spring's checked-exception rollback rules?
+38. Are `REQUIRES_NEW` side effects tested independently?
+39. Is the root cause of `UnexpectedRollbackException` investigated?
+40. Are valid retries run in a new transaction/context?
+41. Is there an idempotency key if commit outcomes can be uncertain?
+42. Are external side effects protected via outbox/after-commit?
+43. Are full aggregate invariants tested on rollback?
+44. Are fixtures deterministic and cleanup thorough?
+45. Did you avoid destructive cleanup on shared/production DBs?
+46. Is it ensured parallel tests do not corrupt each other's fixtures?
+47. Is a production-like DB used for locking/SQLState/deferred constraints?
+48. Is provider-specific timing distinguished from the JPA contract?
+49. Do CI logs provide enough debugging detail without leaking credentials/PII?
+50. Can the test suite be re-run from a clean schema with identical results?
 
-Checklist trên dùng để thiết kế các tình huống kiểm thử đáng tin, không có nghĩa mọi test method phải lặp lại tất cả thao tác. Bài test tốt chỉ kiểm tra **một invariant rõ ràng**, nhưng hệ thống fixtures phải giúp quan sát đúng transaction outcome.
+This checklist is meant for designing reliable test scenarios, not to imply every test method must repeat every step. A good test verifies **one clear invariant**, while the fixture setup lets you observe the true transaction outcome.
 
-## Kết luận
+## Conclusion
 
-**Kiểm thử commit, rollback và trạng thái entity sau lỗi** là bài học về ranh giới giữa Java memory, JPA persistence context và database transaction.
+**Testing commit, rollback, and entity state after failures** is a lesson about the boundary between Java memory, the JPA persistence context, and database transactions.
 
-Cần nhớ:
+Key takeaways:
 
-- `persist()` làm entity được quản lý, không đồng nghĩa row đã commit.
-- `flush()` đồng bộ pending changes vào transaction, không thay `commit()`.
-- `commit()` mới cố hoàn tất giao dịch; lỗi có thể phát ở flush hoặc ngay tại commit.
-- `rollback()` hoàn tác database changes, nhưng **không hoàn tác Java setters hoặc đảm bảo object cũ trở về managed state sạch**.
-- Muốn kiểm tra committed state, hãy hoàn tất transaction và dùng EntityManager/transaction mới theo isolation/cache policy phù hợp.
-- Sau persistence failure, không tiếp tục dùng context đã lỗi; rollback và tạo unit of work mới nếu cần.
-- UNIQUE/CHECK/FK/optimistic failures phải được phân loại đúng nguyên nhân, không chỉ assert `RuntimeException` bất kỳ.
-- `@Version` và two-transaction integration tests giúp phát hiện stale writes.
-- Trong Spring, `@DataJpaTest` thường rollback theo mặc định, còn `@Transactional` service commit ở transaction proxy boundary; tests cần kiểm tra đúng nơi transaction kết thúc.
-- Các side effects ngoài database không tự rollback; transactional outbox và idempotency là những phần cần thiết cho nhiều use cases thực.
-- Một commit exception do mất kết nối có thể tạo **unknown outcome**; không retry mù quáng khi chưa kiểm tra state mới.
+- `persist()` makes an entity managed; it does not mean the row has committed.
+- `flush()` synchronizes pending changes into the transaction; it does not replace `commit()`.
+- `commit()` is what attempts to complete the transaction; failures can occur at flush or right at commit.
+- `rollback()` undoes database changes, but **does not undo Java setters or guarantee the old object returns to a clean managed state**.
+- To verify committed state, complete the transaction and use a fresh EntityManager/transaction with the appropriate isolation/cache policy.
+- After a persistence failure, do not keep using the broken context; roll back and start a new unit of work if needed.
+- UNIQUE/CHECK/FK/optimistic failures must be classified by their true cause, not by asserting just any `RuntimeException`.
+- `@Version` and two-transaction integration tests help detect stale writes.
+- In Spring, `@DataJpaTest` usually rolls back by default, whereas a `@Transactional` service commits at the transaction proxy boundary; tests must inspect where the transaction actually ends.
+- Side effects outside the database do not roll back automatically; transactional outbox and idempotency are essential for many real use cases.
+- A commit exception caused by a dropped connection can create an **unknown outcome**; never retry blindly without checking fresh state first.
 
-Phép thử chất lượng cần trả lời được bốn câu hỏi: **“Thay đổi đã được gửi xuống database chưa? Transaction thực sự commit hay rollback? Entity đang được nhìn từ persistence context nào? Và sau lỗi, committed state cuối cùng là gì?”**. Khi tách bốn câu hỏi đó, ta tránh được những integration tests pass giả và có thể tin cậy hành vi JPA khi gặp lỗi thực tế.
+A quality test should answer four questions: **“Have changes been sent to the database? Did the transaction actually commit or roll back? From which persistence context is the entity being viewed? And after a failure, what is the final committed state?”**. Separating those four questions prevents falsely passing integration tests and lets you rely on JPA behavior when real failures occur.

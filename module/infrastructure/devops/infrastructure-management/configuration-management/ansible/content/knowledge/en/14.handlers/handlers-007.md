@@ -1,77 +1,77 @@
-# Phân biệt reload và restart theo khả năng dịch vụ
+# Distinguishing Reload and Restart Based on Service Capabilities
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi Ansible triển khai file cấu hình, tiến trình dịch vụ có thể vẫn giữ cấu hình cũ trong bộ nhớ. Automation vì thế cần yêu cầu dịch vụ **nạp lại cấu hình (reload)** hoặc **khởi động lại (restart)**. Chọn sai hành động có thể khiến thay đổi chưa có hiệu lực, ngắt kết nối đang hoạt động hoặc restart không cần thiết trên nhiều máy.
+When Ansible deploys a configuration file, a running service process may still keep the old configuration in memory. Automation therefore needs to instruct the service to **reload** its configuration or **restart**. Choosing the wrong action can leave changes inactive, drop active connections, or cause unnecessary restarts across many machines.
 
-Bài học thuộc chương **Handlers** của module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. Nội dung kết nối task quản lý file/template, biến Jinja2, inventory, connection và rollout trên nhiều managed nodes.
+This lesson belongs to the **Handlers** chapter of module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. The content connects file/template management tasks, Jinja2 variables, inventory, connections, and rollouts across multiple managed nodes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích reload và restart khác nhau về mục đích, vòng đời tiến trình và mức gián đoạn.
-2. Xác định dịch vụ có hỗ trợ reload cấu hình hay phải restart để nhận thay đổi.
-3. Dùng handler với `notify` để chỉ thực hiện hành động sau khi task báo `changed`.
-4. Hiểu cơ chế gộp thông báo, thứ tự handler, `listen` và `meta: flush_handlers`.
-5. Phân biệt `state: reloaded`/`restarted` với `daemon_reload` của systemd.
-6. Thiết kế rollout theo lô, kiểm tra cấu hình và health check để giảm rủi ro trên nhiều host.
+1. Explain how reload and restart differ in purpose, process lifecycle, and disruption level.
+2. Determine whether a service supports reloading configuration or requires a restart to apply changes.
+3. Use handlers with `notify` to perform actions only after a task reports `changed`.
+4. Understand notification deduplication, handler order, `listen`, and `meta: flush_handlers`.
+5. Distinguish `state: reloaded`/`restarted` from systemd's `daemon_reload`.
+6. Design batched rollouts, configuration checks, and health checks to reduce risk across multiple hosts.
 
-> **Quy tắc:** chọn reload hay restart dựa trên khả năng thật của ứng dụng và loại cấu hình vừa đổi. Tên file hay tên service không đủ để kết luận.
+> **Rule:** choose reload or restart based on the actual capability of the application and the type of configuration that changed. A filename or service name alone is not enough to decide.
 
-## 2. Reload và restart là gì?
+## 2. What are reload and restart?
 
-**Reload** yêu cầu dịch vụ nạp lại cấu hình hoặc làm mới trạng thái theo cơ chế do ứng dụng cung cấp. Nhiều ứng dụng giữ tiến trình chính và xử lý kết nối đang hoạt động trong khi nạp cấu hình. Tuy vậy, cách reload khác nhau theo sản phẩm: có ứng dụng graceful, có ứng dụng chỉ nạp một phần thiết lập, và có ứng dụng không hỗ trợ reload.
+**Reload** asks the service to re-read configuration or refresh state using a mechanism provided by the application. Many applications keep the main process running and handle active connections while loading new configuration. However, reload behavior varies by product: some applications reload gracefully, some reload only a subset of settings, and some do not support reload at all.
 
-**Restart** dừng rồi khởi động lại dịch vụ. Tiến trình thường được tạo mới, đọc cấu hình từ đầu và khởi tạo lại trạng thái trong bộ nhớ. Restart cần thiết khi thay đổi không được áp dụng qua reload hoặc tài liệu yêu cầu tiến trình mới. Nó có thể ngắt kết nối, request đang xử lý và tạo thời gian khởi động.
+**Restart** stops and then starts the service again. A new process is typically created, reading configuration from scratch and reinitializing in-memory state. A restart is necessary when a change cannot be applied via reload or when documentation requires a fresh process. It can interrupt active connections, in-flight requests, and introduce startup time.
 
-| Tiêu chí | Reload | Restart |
+| Criterion | Reload | Restart |
 | --- | --- | --- |
-| Mục đích | Nạp lại cấu hình/trạng thái được dịch vụ hỗ trợ | Dừng và khởi động lại tiến trình/service |
-| Tiến trình | Có thể giữ tiến trình chính hoặc dùng cơ chế graceful | Thường tạo tiến trình mới |
-| Kết nối đang mở | Có thể được giữ, chuyển giao hoặc bị đóng tùy ứng dụng | Có nguy cơ bị ngắt khi dừng service |
-| Thời gian tác động | Thường ngắn hơn, tùy ứng dụng | Có thể dài hơn do shutdown/startup/warm-up |
-| Phạm vi cấu hình | Chỉ những thiết lập mà reload hỗ trợ | Thường đọc lại toàn bộ cấu hình lúc startup |
-| Rủi ro | Nghĩ rằng mọi thiết lập đã áp dụng dù reload chỉ hỗ trợ một phần | Gián đoạn dịch vụ hoặc restart đồng thời nhiều node |
+| Purpose | Re-read configuration/state supported by the service | Stop and start the process/service again |
+| Process | May keep the main process or use a graceful mechanism | Usually spawns a new process |
+| Open connections | May be kept, handed off, or closed depending on application | Risk of interruption when the service stops |
+| Impact duration | Usually shorter, depending on application | Can be longer due to shutdown/startup/warm-up |
+| Configuration scope | Only settings supported by reload | Usually re-reads all configuration at startup |
+| Risk | Assuming all settings applied when reload supports only a subset | Service disruption or simultaneous restart across multiple nodes |
 
-**Reload không mặc định là không downtime.** Ứng dụng có thể tạo worker mới, đóng kết nối cũ hoặc ngừng nhận request trong một khoảng ngắn. Ngược lại, restart theo rolling deployment sau load balancer có thể không gây downtime cho người dùng. Cần xác minh hành vi thực tế.
+**Reload is not guaranteed to be zero-downtime.** An application might spawn new workers, close old connections, or pause accepting requests briefly. Conversely, a rolling restart behind a load balancer can result in zero user-facing downtime. Verify actual behavior.
 
 ```mermaid
 flowchart TD
-    A["File cấu hình thay đổi"] --> B["Task copy/template báo changed"]
+    A["Configuration file changes"] --> B["copy/template task reports changed"]
     B --> C["notify handler"]
-    C --> D{"Dịch vụ hỗ trợ reload thay đổi này?"}
-    D -->|Có| E["state: reloaded"]
-    D -->|Không / cần process mới| F["state: restarted"]
+    C --> D{"Does service support reloading this change?"}
+    D -->|Yes| E["state: reloaded"]
+    D -->|No / needs new process| F["state: restarted"]
     E --> G["Health check"]
     F --> G
-    G --> H{"Dịch vụ đạt tiêu chí?"}
-    H -->|Có| I["Tiếp tục rollout"]
-    H -->|Không| J["Dừng batch, chẩn đoán hoặc rollback"]
+    G --> H{"Does service pass criteria?"}
+    H -->|Yes| I["Continue rollout"]
+    H -->|No| J["Stop batch, diagnose or roll back"]
 ```
 
-## 3. Xác định khả năng của dịch vụ trước khi chọn hành động
+## 3. Determine service capabilities before choosing an action
 
-Hãy kiểm tra ba lớp:
+Inspect three layers:
 
-1. **Tài liệu ứng dụng:** loại cấu hình nào hỗ trợ reload; loại nào chỉ đọc lúc startup; reload có graceful không; có cần kiểm tra cú pháp trước không.
-2. **Service manager/unit:** systemd unit có khai báo `ExecReload` không? Init script hoặc supervisor có lệnh reload không? Service manager có thể chỉ chuyển lệnh tới ứng dụng.
-3. **Kiểm thử trên môi trường tương đương:** xác minh log, PID, socket, kết nối đang mở, health endpoint và cấu hình có hiệu lực sau hành động.
+1. **Application documentation:** which configuration types support reload; which are read only at startup; whether reload is graceful; whether syntax validation is needed beforehand.
+2. **Service manager/unit:** does the systemd unit define `ExecReload`? Does the init script or supervisor provide a reload command? The service manager may simply forward the signal/command to the application.
+3. **Testing in an equivalent environment:** verify logs, PID, sockets, active connections, health endpoints, and whether the configuration actually took effect after the action.
 
-| Loại thay đổi | Hướng xử lý thường gặp | Cần xác minh |
+| Type of change | Common handling approach | What to verify |
 | --- | --- | --- |
-| Nginx virtual host hoặc directive hỗ trợ reload | Reload sau khi `nginx -t` thành công | Phiên bản, directive và cách reload graceful |
-| Binary, runtime hoặc plugin chỉ nạp lúc startup | Thường restart | Tài liệu ứng dụng và quy trình nâng cấp |
-| Biến môi trường trong systemd unit | Thường cần daemon reload rồi restart service | systemd phải đọc lại unit; tiến trình mới phải nhận environment |
-| Tham số ứng dụng chỉ đọc lúc startup | Restart | Có API reload/runtime update thay thế hay không |
-| Log level có API quản trị runtime | Có thể cập nhật qua API, không cần service reload | API có xác thực và audit đúng không |
-| Chứng thư TLS | Reload hoặc restart tùy ứng dụng | Kết nối TLS mới có dùng certificate mới không |
+| Nginx virtual host or reload-capable directive | Reload after `nginx -t` succeeds | Version, directive, and graceful reload behavior |
+| Binary, runtime, or startup-only plugin | Usually restart | Application docs and upgrade procedure |
+| Environment variable in a systemd unit | Usually daemon reload followed by service restart | systemd must re-read the unit; new process must pick up environment |
+| Application parameter read only at startup | Restart | Whether an alternative runtime reload API exists |
+| Log level with a runtime admin API | Can update via API without service reload | Whether API has proper authentication and auditing |
+| TLS certificate | Reload or restart depending on application | Whether new TLS connections serve the new certificate |
 
-Các hàng trên là gợi ý điều tra, không phải quy tắc áp dụng cho mọi sản phẩm. Một dịch vụ có thể reload được file A nhưng cần restart khi file B thay đổi.
+The rows above are investigative hints, not universal rules for every product. A service might reload for file A yet require a restart when file B changes.
 
-## 4. Handler và notify trong Ansible
+## 4. Handlers and notify in Ansible
 
-**Handler** là task đặc biệt thường dùng cho hành động chỉ cần thực hiện sau khi một task khác báo có thay đổi. Task gửi thông báo bằng `notify`; handler mặc định được thực thi ở cuối phần task của play.
+A **handler** is a special task normally used for actions that should run only after another task reports a change. Tasks send notifications using `notify`; handlers run by default at the end of the play's tasks section.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
@@ -80,7 +80,7 @@ Ví dụ:
   become: true
 
   tasks:
-    - name: Triển khai cấu hình Nginx
+    - name: Deploy Nginx configuration
       ansible.builtin.template:
         src: templates/nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -97,33 +97,33 @@ Ví dụ:
         state: reloaded
 ```
 
-- `template` báo `changed` khi nội dung hoặc metadata đích cần thay.
-- `notify: Reload nginx` gửi thông báo tới handler trùng tên.
-- Nếu file đã đúng trạng thái và task báo `ok`, handler không được gọi.
-- `validate` kiểm tra file tạm trước khi task cài nội dung mới vào đích.
-- Handler dùng `ansible.builtin.service` để yêu cầu service manager reload.
+- `template` reports `changed` when destination content or metadata needs updating.
+- `notify: Reload nginx` sends a notification to the handler of the same name.
+- If the file is already in the desired state and the task reports `ok`, the handler is not invoked.
+- `validate` checks the temporary file before the task installs new content at the destination.
+- The handler uses `ansible.builtin.service` to ask the service manager to reload.
 
-**Handler không tự chạy chỉ vì được khai báo.** Nó cần được notify bởi task changed. Đặt handler trong `handlers:` cùng cấp với `tasks:` của play.
+**Handlers do not run automatically just by being declared.** They must be notified by a changed task. Place handlers in `handlers:` at the same level as `tasks:` in the play.
 
-### Vì sao dùng handler?
+### Why use handlers?
 
-Nếu ba file cùng cần reload một dịch vụ và mỗi task gọi restart trực tiếp, dịch vụ có thể restart ba lần. Handler gộp các thông báo trùng tên và thực hiện hành động một lần trong chu kỳ xử lý đó trên mỗi host.
+If three files all require reloading the same service and each task calls restart directly, the service could restart three times. Handlers deduplicate matching notifications and perform the action once per host during that processing cycle.
 
 ```yaml
 tasks:
-  - name: Cập nhật cấu hình chính
+  - name: Update main configuration
     ansible.builtin.template:
       src: templates/main.conf.j2
       dest: /etc/myapp/main.conf
     notify: Restart myapp
 
-  - name: Cập nhật cấu hình logging
+  - name: Update logging configuration
     ansible.builtin.template:
       src: templates/logging.conf.j2
       dest: /etc/myapp/logging.conf
     notify: Restart myapp
 
-  - name: Cập nhật cấu hình worker
+  - name: Update worker configuration
     ansible.builtin.template:
       src: templates/worker.conf.j2
       dest: /etc/myapp/worker.conf
@@ -136,70 +136,70 @@ handlers:
       state: restarted
 ```
 
-Nếu cả ba task thay đổi, handler chỉ chạy một lần ở cuối chu kỳ. Nếu không task nào báo changed, không có notification và không có restart.
+If all three tasks change, the handler runs once at the end of the cycle. If no task reports `changed`, there is no notification and no restart.
 
-## 5. Chọn `state: reloaded` hay `state: restarted`
+## 5. Choosing `state: reloaded` vs. `state: restarted`
 
-Hai module phổ biến là `ansible.builtin.service` (tổng quát) và `ansible.builtin.systemd_service` (systemd).
+Two common modules are `ansible.builtin.service` (generic) and `ansible.builtin.systemd_service` (systemd).
 
-- **`state: reloaded`** yêu cầu service nạp lại cấu hình. Theo tài liệu module, hành động này có thể **khởi động service nếu nó đang dừng**. Không nên giả định nó chỉ gửi reload khi service đang running.
-- **`state: restarted`** luôn thực hiện chu trình restart theo semantics module.
-- **`state: started`** và `state: stopped` là trạng thái idempotent: module chỉ hành động khi trạng thái hiện tại chưa đúng.
-- Task thành công ở service manager không bảo đảm ứng dụng đã áp dụng mọi thiết lập. Cần health check hoặc kiểm tra chức năng.
+- **`state: reloaded`** asks the service to reload configuration. Per the module documentation, this action may **start the service if it is stopped**. Do not assume it only reloads an already-running service.
+- **`state: restarted`** always performs a restart cycle according to module semantics.
+- **`state: started`** and `state: stopped` are idempotent states: the module acts only when the current state does not match.
+- A task succeeding at the service manager layer does not guarantee the application applied every setting. Run a health check or functional verification.
 
-### 5.1. Module service tổng quát
+### 5.1. Generic service module
 
 ```yaml
-- name: Reload web service sau thay đổi cấu hình
+- name: Reload web service after configuration change
   ansible.builtin.service:
     name: nginx
     state: reloaded
 ```
 
-`ansible.builtin.service` phù hợp khi muốn dùng interface tổng quát và để Ansible phát hiện service manager. Dù vậy phải xác minh hệ điều hành, service thực tế và khả năng reload của nó.
+`ansible.builtin.service` fits when you want a generic interface and let Ansible detect the service manager. Still, verify the target OS, actual service, and its reload capability.
 
-### 5.2. Module systemd chuyên biệt
+### 5.2. Dedicated systemd module
 
 ```yaml
-- name: Reload dịch vụ chạy dưới systemd
+- name: Reload service running under systemd
   ansible.builtin.systemd_service:
     name: nginx.service
     state: reloaded
 ```
 
-Với systemd, hành vi reload phụ thuộc unit và lệnh reload mà ứng dụng cung cấp. Nếu unit không khai báo thao tác reload phù hợp, yêu cầu này có thể thất bại hoặc không đáp ứng ý định.
+With systemd, reload behavior depends on the unit and the reload command provided by the application. If the unit does not declare an appropriate reload operation, this request can fail or fail to meet the intended behavior.
 
-### 5.3. `daemon_reload` không phải reload ứng dụng
+### 5.3. `daemon_reload` is not an application reload
 
 ```yaml
-- name: Yêu cầu systemd đọc lại unit definitions
+- name: Request systemd to re-read unit definitions
   ansible.builtin.systemd_service:
     daemon_reload: true
 
-- name: Restart để tiến trình mới đọc cấu hình unit
+- name: Restart so new process reads unit configuration
   ansible.builtin.systemd_service:
     name: myapp.service
     state: restarted
 ```
 
-- `daemon_reload: true` yêu cầu **systemd manager** chạy thao tác tương đương `systemctl daemon-reload` để đọc lại unit files và dependency definitions.
-- `state: reloaded` yêu cầu **service** nạp lại cấu hình theo khả năng của ứng dụng.
-- `state: restarted` dừng và khởi động lại service để tạo tiến trình mới.
+- `daemon_reload: true` tells the **systemd manager** to perform the equivalent of `systemctl daemon-reload` to re-read unit files and dependency definitions.
+- `state: reloaded` tells the **service** to reload configuration according to the application's capability.
+- `state: restarted` stops and starts the service to spawn a new process.
 
-Khi sửa file unit ở `/etc/systemd/system/`, systemd cần đọc lại unit definition. Nếu thay đổi liên quan tới environment hoặc command line của tiến trình, thường cần restart để process mới nhận giá trị. Chỉ chạy `daemon_reload` không tự restart service và không tương đương reload cấu hình ứng dụng.
+When modifying a unit file in `/etc/systemd/system/`, systemd needs to re-read the unit definition. If the change involves the process's environment or command line, a restart is usually required so the new process picks up the values. Running `daemon_reload` alone neither restarts the service nor equates to reloading application configuration.
 
-## 6. Tách handler reload và restart theo loại thay đổi
+## 6. Separating reload and restart handlers by change type
 
-Một play có thể quản lý cả file cấu hình ứng dụng lẫn systemd unit. Hai loại thay đổi có hành động khác nhau nên tách handler:
+A play may manage both application configuration files and systemd units. Since the two types of changes require different actions, separate their handlers:
 
 ```yaml
 ---
-- name: Cấu hình MyApp
+- name: Configure MyApp
   hosts: app_servers
   become: true
 
   tasks:
-    - name: Triển khai cấu hình ứng dụng
+    - name: Deploy application configuration
       ansible.builtin.template:
         src: templates/myapp.yml.j2
         dest: /etc/myapp/config.yml
@@ -209,7 +209,7 @@ Một play có thể quản lý cả file cấu hình ứng dụng lẫn systemd
         validate: '/usr/local/bin/myapp --check-config %s'
       notify: Reload myapp
 
-    - name: Cập nhật systemd unit
+    - name: Update systemd unit
       ansible.builtin.template:
         src: templates/myapp.service.j2
         dest: /etc/systemd/system/myapp.service
@@ -236,45 +236,45 @@ Một play có thể quản lý cả file cấu hình ứng dụng lẫn systemd
         state: restarted
 ```
 
-Khi unit file đổi, hai handler chạy theo **thứ tự khai báo trong `handlers`**, không theo thứ tự tên trong `notify`. Vì vậy systemd manager đọc lại unit trước, rồi service restart. Khi chỉ file cấu hình ứng dụng đổi, handler reload app chạy mà không cần daemon reload.
+When the unit file changes, the two handlers run in **declaration order inside `handlers`**, not the order of names in `notify`. Thus the systemd manager re-reads the unit first, and then the service restarts. When only the application configuration file changes, the reload handler runs without needing a daemon reload.
 
-Trên môi trường thật, cần kiểm tra unit và validator trước triển khai. Validator của template chạy trên managed node với file tạm; bảo đảm binary tồn tại và lệnh không sửa file.
+In real environments, test the unit and validator before deploying. The template validator runs on the managed node against a temporary file; ensure the binary exists and the command does not modify files.
 
-## 7. Handler chỉ chạy khi task báo changed
+## 7. Handlers run only when a task reports changed
 
-| Kết quả task | Handler được gọi? | Ý nghĩa |
+| Task result | Handler invoked? | Meaning |
 | --- | --- | --- |
-| `changed` | Có | Module báo nội dung/metadata cần thay |
-| `ok` | Không | Trạng thái đã đúng |
-| `skipped` | Không | Điều kiện không cho task chạy |
-| `failed` | Thông thường không có notification hoàn tất thành công | Phải xử lý lỗi riêng |
-| Task thay đổi nhưng `changed_when: false` | Không | Báo cáo bị ép thành không đổi, có thể che thay đổi thật |
+| `changed` | Yes | Module reported content/metadata needs changing |
+| `ok` | No | State is already correct |
+| `skipped` | No | Condition prevented task from running |
+| `failed` | Normally no successful completed notification | Failure must be handled separately |
+| Changing task with `changed_when: false` | No | Status forced to unchanged, potentially hiding real changes |
 
-Không đặt `changed_when: false` cho task cấu hình thật nếu handler cần chạy. Ngược lại, với lệnh chỉ đọc trạng thái, có thể dùng `changed_when: false` để không tạo notification không cần thiết.
+Do not set `changed_when: false` on a real configuration task if a handler needs to run. Conversely, for read-only status commands, `changed_when: false` prevents unnecessary notifications.
 
-### Notification được gộp theo host
+### Notifications are deduplicated per host
 
-Nếu nhiều task cùng notify `Reload nginx`, Ansible gộp notification và chạy handler một lần trong chu kỳ đó **trên từng host**. Nếu `web01` đổi file còn `web02` không đổi, handler chạy trên `web01` mà không tự chạy trên `web02`.
+If multiple tasks notify `Reload nginx`, Ansible deduplicates notifications and runs the handler once in that cycle **per host**. If `web01` changes a file while `web02` does not, the handler runs on `web01` and does not automatically run on `web02`.
 
 ```mermaid
 flowchart TD
     A["Task A: template file 1"] --> D["notify: Reload app"]
     B["Task B: template file 2"] --> D
     C["Task C: template file 3"] --> D
-    D --> E["Một notification đang chờ trên host"]
-    E --> F["Cuối section tasks hoặc flush_handlers"]
-    F --> G["Handler chạy một lần"]
+    D --> E["Single pending notification on host"]
+    E --> F["End of tasks section or flush_handlers"]
+    F --> G["Handler runs once"]
 ```
 
-Nếu handler đã chạy sau một lần flush, rồi được notify lại bởi task sau, nó có thể chạy thêm ở lần xử lý tiếp theo.
+If a handler already ran after a flush and is then notified again by a later task, it can run again in the next processing pass.
 
-## 8. Thứ tự handler và topic `listen`
+## 8. Handler order and `listen` topics
 
-Handler chạy theo **thứ tự xuất hiện trong `handlers`**, không theo thứ tự task gửi notify. Có thể notify nhiều handler trong một task:
+Handlers run in the **order they appear in `handlers`**, not the order tasks sent `notify`. One task can notify multiple handlers:
 
 ```yaml
 tasks:
-  - name: Cập nhật cấu hình
+  - name: Update configuration
     ansible.builtin.template:
       src: templates/app.conf.j2
       dest: /etc/myapp/app.conf
@@ -297,15 +297,15 @@ handlers:
       state: reloaded
 ```
 
-Ansible vẫn chạy handler theo thứ tự định nghĩa. Tuy nhiên, nếu mục tiêu là ngăn file lỗi được cài vào đích, dùng `validate` ngay trên task template; handler validator ở đây chạy **sau khi file đã thay** nên không bảo vệ bước thay thế ban đầu.
+Ansible still runs handlers in definition order. However, if the goal is to prevent a broken file from being installed at the destination, use `validate` directly on the `template` task; the validator handler here runs **after the file has already been replaced**, so it does not protect the initial replacement step.
 
-### Dùng topic `listen`
+### Using `listen` topics
 
-`listen` cho phép handler lắng nghe một topic thay vì chỉ được gọi theo tên:
+`listen` allows handlers to subscribe to a topic rather than only being called by name:
 
 ```yaml
 tasks:
-  - name: Cập nhật cấu hình của ứng dụng
+  - name: Update application configuration
     ansible.builtin.template:
       src: templates/combined.conf.j2
       dest: /etc/myapp/combined.conf
@@ -325,30 +325,30 @@ handlers:
     listen: Refresh myapp
 ```
 
-Một task notify topic `Refresh myapp` sẽ kích hoạt cả hai handler đang listen. Chỉ gom chung khi cả hai dịch vụ hỗ trợ reload; nếu một bên cần restart, tách topic/handler theo khả năng riêng. Dùng topic ổn định, dễ đọc; không dựa vào biến Jinja2 để tạo topic động.
+A single task notifying the `Refresh myapp` topic triggers both listening handlers. Group them together only when both services support reload; if one requires a restart, split topics/handlers by individual capability. Use stable, readable topic names; do not rely on Jinja2 variables to generate dynamic topics.
 
-## 9. `meta: flush_handlers`: chạy handler sớm
+## 9. `meta: flush_handlers`: running handlers early
 
-Mặc định handler chạy ở cuối phần task của play. Khi cần xác nhận dịch vụ giữa play, dùng `ansible.builtin.meta: flush_handlers`:
+By default, handlers run at the end of the play's tasks section. When you need to verify a service mid-play, use `ansible.builtin.meta: flush_handlers`:
 
 ```yaml
 ---
-- name: Triển khai và kiểm tra dịch vụ
+- name: Deploy and verify service
   hosts: app_servers
   become: true
 
   tasks:
-    - name: Ghi cấu hình
+    - name: Write configuration
       ansible.builtin.template:
         src: templates/app.conf.j2
         dest: /etc/myapp/app.conf
         validate: '/usr/local/bin/myapp --check-config %s'
       notify: Reload myapp
 
-    - name: Chạy các handler đã được notify
+    - name: Run notified handlers
       ansible.builtin.meta: flush_handlers
 
-    - name: Kiểm tra endpoint
+    - name: Check endpoint
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         status_code: 200
@@ -360,29 +360,29 @@ Mặc định handler chạy ở cuối phần task của play. Khi cần xác n
         state: reloaded
 ```
 
-Luồng: task đổi file → notify → flush chạy handler đang chờ → health check. Nếu handler thất bại, host thông thường sẽ fail và không đi tiếp như một lượt triển khai thành công.
+Flow: task modifies file → notify → flush runs pending handler → health check. If the handler fails, the host normally fails and does not proceed as a successful deployment.
 
-Không flush sau mọi task một cách máy móc. Nhiều task cùng notify một handler có thể được gộp thành một lần chạy nếu để handler chờ tới cuối phần tasks. Flush sớm rồi tiếp tục đổi file có thể làm handler chạy thêm lần nữa.
+Do not flush mechanically after every task. Multiple tasks notifying the same handler can be coalesced into a single execution if left until the end of `tasks`. Flushing early and then modifying more files can cause the handler to run again.
 
-## 10. Handler sau lỗi và `force_handlers`
+## 10. Handlers after failures and `force_handlers`
 
-Mặc định, nếu host có task failed sau khi handler được notify nhưng trước lúc handler chạy, handler có thể bị bỏ qua. Điều này tránh thực hiện tiếp hành động trên host đang ở trạng thái lỗi chưa rõ.
+By default, if a host encounters a failed task after a handler was notified but before the handler ran, the handler may be skipped. This avoids taking further action on a host left in an unclear error state.
 
-`force_handlers` có thể yêu cầu handler đã notify vẫn chạy dù task sau đó thất bại. Nhưng đây không phải cách để làm job luôn xanh: handler có thể reload/restart service trong khi dependency hoặc một phần cấu hình đang lỗi.
+`force_handlers` can instruct notified handlers to still run even if a subsequent task fails. However, this is not a trick to make jobs stay green: a handler might reload/restart a service while a dependency or part of the configuration is broken.
 
 ```yaml
-- name: Cập nhật cấu hình có kiểm soát
+- name: Controlled configuration update
   hosts: app_servers
   force_handlers: false
 
   tasks:
-    - name: Ghi file cấu hình
+    - name: Write configuration file
       ansible.builtin.template:
         src: templates/app.conf.j2
         dest: /etc/myapp/app.conf
       notify: Reload myapp
 
-    - name: Kiểm tra dependency
+    - name: Check dependency
       ansible.builtin.command:
         argv:
           - /usr/local/bin/check-dependency
@@ -395,23 +395,23 @@ Mặc định, nếu host có task failed sau khi handler được notify nhưng
         state: reloaded
 ```
 
-Chỉ cân nhắc `force_handlers: true` khi hành động handler an toàn ngay cả sau lỗi; đồng thời cần health check, rollback hoặc phương án phục hồi. `UNREACHABLE` và lỗi inventory/kết nối cần xử lý riêng.
+Consider `force_handlers: true` only when the handler action is safe even after an error; you also need health checks, rollback, or recovery procedures. `UNREACHABLE` and inventory/connection errors must be handled separately.
 
-## 11. Lab trên localhost: quan sát notify chỉ chạy một lần
+## 11. Localhost lab: observing notify running only once
 
-Lab tạo hai file cấu hình giả lập trong `/tmp` và dùng handler `debug` thay cho reload service thật. Nó **không dừng hay khởi động dịch vụ hệ điều hành**.
+This lab creates two simulated configuration files in `/tmp` and uses a `debug` handler instead of reloading a real service. It **does not stop or start any OS service**.
 
-Tạo file `handlers-lab.yml`:
+Create `handlers-lab.yml`:
 
 ```yaml
 ---
-- name: Thực hành notify và handler trên localhost
+- name: Practice notify and handlers on localhost
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Đặt cấu hình ứng dụng giả lập
+    - name: Place simulated application configuration
       ansible.builtin.copy:
         dest: /tmp/ansible-handlers-lab.conf
         content: |
@@ -420,7 +420,7 @@ Tạo file `handlers-lab.yml`:
         mode: '0600'
       notify: Simulate reload app
 
-    - name: Đặt cấu hình logging giả lập
+    - name: Place simulated logging configuration
       ansible.builtin.copy:
         dest: /tmp/ansible-handlers-lab-logging.conf
         content: |
@@ -433,11 +433,11 @@ Tạo file `handlers-lab.yml`:
     - name: Simulate reload app
       ansible.builtin.debug:
         msg: >-
-          Handler được gọi vì ít nhất một task cấu hình báo changed.
-          Trong môi trường thật hãy thay bằng module service phù hợp.
+          Handler invoked because at least one configuration task reported changed.
+          In a real environment, replace with the appropriate service module.
 ```
 
-Kiểm tra trước:
+Pre-flight checks:
 
 ```bash
 ansible --version
@@ -446,36 +446,36 @@ ansible-playbook -i 'localhost,' handlers-lab.yml --list-hosts
 ansible-playbook -i 'localhost,' handlers-lab.yml --list-tasks
 ```
 
-Chạy lần đầu:
+First run:
 
 ```bash
 ansible-playbook -i 'localhost,' handlers-lab.yml
 ```
 
-Nếu hai file chưa tồn tại, cả hai task copy có thể báo changed và cùng notify handler. Handler debug chỉ xuất hiện **một lần** ở cuối play trên localhost.
+If neither file exists yet, both `copy` tasks report `changed` and notify the same handler. The `debug` handler appears **only once** at the end of the play on localhost.
 
-Chạy lại:
+Run again:
 
 ```bash
 ansible-playbook -i 'localhost,' handlers-lab.yml
 ```
 
-Khi nội dung và mode đã đúng, hai task thường báo ok, không có notification mới, do đó handler không xuất hiện. Thay `log_level=info` thành `log_level=debug` rồi chạy lại để quan sát handler được gọi một lần.
+Once content and mode already match, both tasks report `ok`, generating no new notifications, so the handler does not appear. Change `log_level=info` to `log_level=debug` and re-run to observe the handler being called once.
 
-Lab chỉ mô phỏng notification, không kiểm chứng một service thật có reload thành công. Khi thay debug bằng service module, phải dùng service tồn tại và đã xác minh khả năng reload.
+This lab only simulates notifications and does not verify whether a real service reloads successfully. When replacing `debug` with a service module, use an existing service with verified reload support.
 
-## 12. Ví dụ triển khai thực tế
+## 12. Real-world deployment examples
 
-### 12.1. Reload Nginx sau khi template đổi
+### 12.1. Reload Nginx after template change
 
 ```yaml
 ---
-- name: Áp dụng cấu hình Nginx
+- name: Apply Nginx configuration
   hosts: web_servers
   become: true
 
   tasks:
-    - name: Kiểm tra và triển khai nginx.conf
+    - name: Validate and deploy nginx.conf
       ansible.builtin.template:
         src: templates/nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -492,18 +492,18 @@ Lab chỉ mô phỏng notification, không kiểm chứng một service thật c
         state: reloaded
 ```
 
-Ví dụ giả định binary và đường dẫn cấu hình phù hợp hệ thống. Cần chỉnh theo distro/container và layout thực tế. Sau reload, kiểm tra HTTP/TLS health và error log; validator thành công mới chứng minh cú pháp hợp lệ, chưa chứng minh toàn bộ request hoạt động.
+The example assumes the binary and config path match the system. Adjust for the actual distro/container and layout. After reloading, check HTTP/TLS health and error logs; a passing validator proves syntax validity, not that all requests work.
 
-### 12.2. Restart khi biến môi trường chỉ đọc lúc startup
+### 12.2. Restart when environment variables are read only at startup
 
 ```yaml
 ---
-- name: Cập nhật runtime settings của ứng dụng
+- name: Update application runtime settings
   hosts: app_servers
   become: true
 
   tasks:
-    - name: Thay file environment được đọc khi khởi động
+    - name: Replace environment file read at startup
       ansible.builtin.template:
         src: templates/myapp.env.j2
         dest: /etc/myapp/myapp.env
@@ -519,12 +519,12 @@ Ví dụ giả định binary và đường dẫn cấu hình phù hợp hệ th
         state: restarted
 ```
 
-Ví dụ giả định ứng dụng chỉ đọc environment lúc startup. Nếu dịch vụ có API reload runtime, hãy kiểm tra tài liệu. Restart có thể ngắt request nếu không có traffic drain hoặc cluster strategy.
+This example assumes the application reads its environment only at startup. If the service offers a runtime reload API, consult its documentation. Restarts can interrupt requests unless traffic draining or a cluster strategy is used.
 
-### 12.3. Sửa systemd unit: daemon reload rồi restart
+### 12.3. Editing a systemd unit: daemon reload then restart
 
 ```yaml
-- name: Cập nhật systemd unit của ứng dụng
+- name: Update application systemd unit
   ansible.builtin.template:
     src: templates/myapp.service.j2
     dest: /etc/systemd/system/myapp.service
@@ -546,21 +546,21 @@ handlers:
       state: restarted
 ```
 
-Đoạn trên là phần task và handlers đặt trong play tương ứng. Daemon reload được định nghĩa trước restart nên systemd đọc lại unit trước khi tiến trình mới được tạo. Nếu chỉ sửa file cấu hình ứng dụng mà unit không đổi, không cần daemon reload.
+The snippet shows task and handlers placed inside the corresponding play. Daemon reload is defined before restart so systemd re-reads the unit before a new process is spawned. If only an application config file is edited and the unit did not change, daemon reload is not needed.
 
-## 13. Rollout nhiều host có kiểm soát
+## 13. Controlled multi-host rollout
 
-Với cụm web/application, restart đồng thời có thể giảm capacity hoặc làm mất quorum. Có thể dùng `serial` cùng handler và health check:
+For a web/application cluster, simultaneous restarts can reduce capacity or break quorum. You can combine `serial` with handlers and health checks:
 
 ```yaml
 ---
-- name: Rollout cấu hình theo từng node
+- name: Roll out configuration node by node
   hosts: app_servers
   serial: 1
   become: true
 
   tasks:
-    - name: Triển khai và validate cấu hình
+    - name: Deploy and validate configuration
       ansible.builtin.template:
         src: templates/app.conf.j2
         dest: /etc/myapp/app.conf
@@ -570,10 +570,10 @@ Với cụm web/application, restart đồng thời có thể giảm capacity ho
         validate: '/usr/local/bin/myapp --check-config %s'
       notify: Restart myapp
 
-    - name: Chạy handler trước health check
+    - name: Run handler before health check
       ansible.builtin.meta: flush_handlers
 
-    - name: Kiểm tra dịch vụ sau restart
+    - name: Verify service after restart
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         status_code: 200
@@ -590,95 +590,95 @@ Với cụm web/application, restart đồng thời có thể giảm capacity ho
         state: restarted
 ```
 
-`serial: 1` giúp xử lý từng host theo batch một máy. Handler được flush trước health check; chỉ tiếp tục luồng play khi bước kiểm tra đạt. Đây là mẫu cấu trúc: cần xác nhận inventory, service, endpoint, cơ chế dừng và rollback thật sự phù hợp.
+`serial: 1` processes one host per batch. Handlers are flushed before the health check; the play continues only when the check passes. This is a structural pattern: verify the actual inventory, service, endpoint, stop conditions, and suitable rollback mechanisms.
 
-Trước rollout:
+Before rolling out:
 
-- Xác nhận host pattern bằng `--list-hosts`.
-- Chọn batch size theo capacity, quorum và giới hạn lỗi chấp nhận được.
-- Kiểm tra cấu hình trước khi thay file; health check phải phản ánh readiness thật, không chỉ HTTP 200 nếu ứng dụng có trạng thái khác.
-- Dừng rollout khi host không đạt; không restart các node kế tiếp khi node hiện tại chưa sẵn sàng.
-- Ghi nhận host, handler đã chạy và kết quả health check; tránh đưa credential vào logs.
+- Confirm the host pattern with `--list-hosts`.
+- Choose batch size based on capacity, quorum, and acceptable failure thresholds.
+- Validate configuration before replacing files; health checks must reflect real readiness, not merely HTTP 200 if the application has other states.
+- Stop the rollout when a host fails; do not restart subsequent nodes while the current node is not yet ready.
+- Record the host, executed handlers, and health check results; avoid exposing credentials in logs.
 
-## 14. Chẩn đoán sự cố
+## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| File changed nhưng handler không chạy | Sai tên notify, handler không được nạp, hoặc task bị ép `changed_when: false` | Đối chiếu tên/topic, task result và cấu trúc play |
-| Handler chạy dù nội dung không đổi | Metadata như owner/mode khác hoặc task báo changed sai | Kiểm tra kết quả module và metadata |
-| Reload thành công nhưng app vẫn dùng config cũ | Ứng dụng không reload loại thiết lập đó hoặc process giữ state cũ | Đọc tài liệu service; xác minh cấu hình hiệu lực; restart nếu cần |
-| `state: reloaded` khởi động service đang stopped | Module có thể start service khi nó chưa chạy | Kiểm tra trạng thái và chính sách trước khi chọn hành động |
-| Restart gây mất request | Không có drain/rolling strategy hoặc shutdown không graceful | Dùng serial, load balancer drain và readiness check |
-| systemd không nhận unit mới | Chưa yêu cầu `daemon_reload: true` | Thêm daemon reload trước restart |
-| daemon reload xong nhưng app dùng environment cũ | Process cũ chưa được tạo lại | Restart service theo yêu cầu |
-| Handler bị bỏ qua sau task failed | Host failed trước thời điểm chạy handler | Sửa lỗi hoặc thiết kế rescue; chỉ force khi an toàn |
-| Một topic làm restart nhầm service | Topic gom các hành động không đồng nhất | Tách topic/handler theo capability |
-| Reload không được hỗ trợ | Unit/service không có hành động reload phù hợp | Dùng hành động ứng dụng hỗ trợ, có thể là restart |
+| File changed but handler did not run | Wrong notify name, handler not loaded, or task forced `changed_when: false` | Compare name/topic, task result, and play structure |
+| Handler runs even when content did not change | Metadata such as owner/mode differed or task inaccurately reported `changed` | Inspect module output and metadata |
+| Reload succeeds yet app still uses old config | Application does not reload that setting type or process retains old state | Read service docs; verify effective config; restart if needed |
+| `state: reloaded` starts a stopped service | Module can start the service when it is not running | Check service state and policy before choosing action |
+| Restart drops requests | No draining/rolling strategy or non-graceful shutdown | Use `serial`, load balancer draining, and readiness checks |
+| systemd does not recognize new unit | Missing `daemon_reload: true` | Add daemon reload before restart |
+| Daemon reloaded yet app keeps old environment | Old process was not recreated | Restart the service as required |
+| Handler skipped after a task failure | Host failed before handler execution point | Fix error or design `rescue`; force only when safe |
+| One topic restarts the wrong service | Topic mixes actions with mismatched capabilities | Split topics/handlers by capability |
+| Reload not supported | Unit/service lacks a suitable reload action | Use an action supported by the application, possibly restart |
 
-Trước khi sửa, hãy kiểm tra: task nguồn có changed không; notify có trùng tên handler/topic không; ứng dụng có reload cho **đúng loại thay đổi** không; service đang stopped hay running; và sau handler có health check xác nhận kết quả chưa?
+Before fixing, verify: did the source task report `changed`; does `notify` match the handler name/topic; does the application support reload for **that exact type of change**; is the service stopped or running; and is there a post-handler health check confirming the outcome?
 
-## 15. Bài tập vận dụng
+## 15. Applied exercises
 
-### Bài 1. Chọn reload hay restart
+### Exercise 1. Choosing reload vs. restart
 
-Ứng dụng hỗ trợ nạp lại log level qua SIGHUP, nhưng biến môi trường `JAVA_OPTS` chỉ đọc lúc startup. Xử lý hai file thế nào?
+An application supports reloading its log level via SIGHUP, whereas the `JAVA_OPTS` environment variable is read only at startup. How should these two files be handled?
 
-**Đáp án:** file log level có thể notify handler reload nếu tài liệu xác nhận SIGHUP áp dụng đúng thiết lập. File environment cần notify restart. Không gộp hai hành động nếu mức gián đoạn khác nhau.
+**Answer:** the log-level file can notify a reload handler if documentation confirms SIGHUP applies that setting. The environment file must notify a restart. Do not merge both actions if their disruption levels differ.
 
-### Bài 2. Nhiều task cùng notify
+### Exercise 2. Multiple tasks notifying together
 
-Ba template cùng notify `Reload nginx` trên một host. Handler chạy bao nhiêu lần ở cuối play?
+Three templates notify `Reload nginx` on one host. How many times does the handler run at the end of the play?
 
-**Đáp án:** thông thường một lần trong chu kỳ handler trên host. Nếu flush handler rồi task sau tiếp tục thay file và notify lại, handler có thể chạy thêm.
+**Answer:** normally once in the host's handler cycle. If you flush handlers and a later task modifies another file and notifies again, the handler can run again.
 
-### Bài 3. daemon_reload có cập nhật process environment không?
+### Exercise 3. Does daemon_reload update process environment?
 
-Bạn sửa systemd unit và chạy `daemon_reload: true` nhưng ứng dụng vẫn dùng environment cũ. Vì sao?
+You edit a systemd unit and run `daemon_reload: true`, yet the application still uses the old environment. Why?
 
-**Đáp án:** systemd manager chỉ đọc lại unit definition. Process đang chạy không tự nhận environment mới; thường cần restart để tạo tiến trình mới.
+**Answer:** the systemd manager only re-reads the unit definition. The running process does not automatically pick up the new environment; a restart is normally required to spawn a new process.
 
-### Bài 4. Service đang stopped khi yêu cầu reload
+### Exercise 4. Service is stopped when reload is requested
 
-Điều gì có thể xảy ra khi gọi `state: reloaded`?
+What can happen when calling `state: reloaded`?
 
-**Đáp án:** theo semantics module, service có thể được khởi động nếu đang dừng. Nếu không được phép tự start, cần kiểm tra trạng thái và thiết kế điều kiện/hành động riêng.
+**Answer:** per module semantics, the service may be started if it is stopped. If auto-starting is not permitted, check service state and design explicit conditions/actions.
 
-### Bài 5. Handler bị bỏ qua sau lỗi
+### Exercise 5. Handler skipped after error
 
-Task template notify handler, sau đó task dependency failed. Vì sao handler có thể không chạy?
+A template task notifies a handler, and then a dependency task fails. Why might the handler not run?
 
-**Đáp án:** mặc định handler có thể bị bỏ qua trên host đã failed. `force_handlers` thay đổi hành vi nhưng chỉ dùng nếu hành động handler an toàn trong trạng thái đó.
+**Answer:** by default, handlers can be skipped on a failed host. `force_handlers` alters that behavior, though it should be used only if running the handler in that state is safe.
 
-### Bài 6. Một topic cho hai service
+### Exercise 6. One topic for two services
 
-Một thay đổi cần reload API và worker. Có thể dùng `listen` chung không?
+A change requires reloading both API and worker. Can they share a `listen` topic?
 
-**Đáp án:** có, nếu cả hai service hỗ trợ reload. Đặt cùng topic trên hai handler và notify topic; nếu một bên cần restart, tách topic/handler.
+**Answer:** yes, if both services support reload. Put the same topic on both handlers and notify the topic; if one requires a restart, separate the topics/handlers.
 
-### Bài 7. Rollout ba node, mỗi lần một node
+### Exercise 7. Rolling out three nodes, one node at a time
 
-**Đáp án:** dùng `serial: 1`, template có validator, notify handler restart, flush handler sau thay đổi, rồi health check. Chỉ chuyển node tiếp theo khi node hiện tại đạt; cần cơ chế dừng/rollback và kiểm tra quorum/capacity.
+**Answer:** use `serial: 1`, templates with a validator, notify the restart handler, flush handlers after changes, and then run a health check. Move to the next node only when the current node passes; include stop/rollback mechanisms and check quorum/capacity.
 
-### Checklist tự đánh giá
+### Self-assessment checklist
 
-- [ ] Phân biệt reload và restart theo khả năng thực tế của service.
-- [ ] Xác minh ứng dụng hỗ trợ reload cho loại thay đổi đang triển khai.
-- [ ] Viết task dùng `notify` và handler đúng cấp YAML.
-- [ ] Hiểu notification được gộp và handler chạy theo thứ tự định nghĩa.
-- [ ] Biết dùng `listen` và `meta: flush_handlers` có chủ đích.
-- [ ] Phân biệt `state: reloaded`, `state: restarted` và `daemon_reload`.
-- [ ] Hiểu handler có thể bị bỏ qua sau failure và cân nhắc `force_handlers` an toàn.
-- [ ] Dùng `serial`, health check và rollback khi rollout nhiều máy.
+- [ ] Distinguish reload and restart according to actual service capabilities.
+- [ ] Verify the application supports reload for the specific type of change being deployed.
+- [ ] Write tasks with `notify` and handlers at the correct YAML level.
+- [ ] Understand that notifications are deduplicated and handlers execute in definition order.
+- [ ] Know how to use `listen` and `meta: flush_handlers` intentionally.
+- [ ] Distinguish `state: reloaded`, `state: restarted`, and `daemon_reload`.
+- [ ] Understand handlers can be skipped after failure and evaluate `force_handlers` safely.
+- [ ] Use `serial`, health checks, and rollback when rolling out across multiple machines.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-1. [Ansible — Handlers: running operations on change](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html): `notify`, gộp notification, thứ tự handler, `listen` và `flush_handlers`.
-2. [`ansible.builtin.service` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/service_module.html): `started`, `stopped`, `reloaded` và `restarted`; hành vi khi service đang dừng.
-3. [`ansible.builtin.systemd_service` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/systemd_service_module.html): `daemon_reload` và trạng thái systemd unit.
-4. [Ansible — Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): `notify`, `force_handlers`, `serial` và các keyword.
-5. [Ansible — Error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): handler sau lỗi và `force_handlers`.
-6. [Ansible — Strategies and rolling updates](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): `serial` và rollout theo batch.
-7. [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): kiểm tra thay đổi trước khi áp dụng.
-8. [Ansible — Blocks and error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html): `block`/`rescue` cho quy trình phục hồi.
+1. [Ansible — Handlers: running operations on change](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html): `notify`, notification deduplication, handler order, `listen`, and `flush_handlers`.
+2. [`ansible.builtin.service` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/service_module.html): `started`, `stopped`, `reloaded`, and `restarted`; behavior when service is stopped.
+3. [`ansible.builtin.systemd_service` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/systemd_service_module.html): `daemon_reload` and systemd unit states.
+4. [Ansible — Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): `notify`, `force_handlers`, `serial`, and keywords.
+5. [Ansible — Error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): handlers after failures and `force_handlers`.
+6. [Ansible — Strategies and rolling updates](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): `serial` and batched rollouts.
+7. [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): verifying changes before applying.
+8. [Ansible — Blocks and error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html): `block`/`rescue` for recovery workflows.
 
-**Nguyên tắc áp dụng:** chọn reload khi dịch vụ hỗ trợ nạp đúng phần cấu hình vừa đổi; chọn restart khi cần tiến trình mới; với systemd unit, tách việc manager đọc lại unit khỏi việc service nhận cấu hình mới. Kết hợp notification dựa trên thay đổi, health check và rollout theo lô để tránh restart không cần thiết trên toàn hạ tầng.
+**Guiding rule:** choose reload when the service supports loading the exact configuration portion that changed; choose restart when a new process is required; for systemd units, separate manager unit re-reading from the service picking up new configuration. Combine change-driven notifications, health checks, and batched rollouts to avoid unnecessary restarts across infrastructure.

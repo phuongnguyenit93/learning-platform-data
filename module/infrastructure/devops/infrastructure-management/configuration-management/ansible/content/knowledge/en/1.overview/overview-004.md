@@ -1,54 +1,54 @@
-# Quan hệ giữa inventory, play, task, module, plugin và role trong Ansible
+# Relationships Between Inventory, Play, Task, Module, Plugin, and Role in Ansible
 
-## 1. Nhìn Ansible như một hệ thống thực thi cấu hình
+## 1. Viewing Ansible as a Configuration Execution System
 
-Khi quản lý vài máy chủ, ta có thể đăng nhập SSH và chạy lệnh thủ công. Khi quản lý hàng chục hoặc hàng trăm máy, cách đó khó lặp lại, khó kiểm tra và dễ khiến các máy lệch cấu hình. Ansible cho phép mô tả **trạng thái mong muốn** bằng YAML rồi áp dụng mô tả ấy lên những máy phù hợp.
+When managing a few servers, you can log in over SSH and run commands manually. When managing dozens or hundreds of machines, that approach is hard to repeat, hard to audit, and prone to configuration drift across machines. Ansible lets you describe the **desired state** in YAML and apply that description to the matching machines.
 
-Để đọc và thiết kế một hệ thống Ansible, cần phân biệt sáu khái niệm có quan hệ chặt chẽ:
+To read and design an Ansible system, you need to distinguish six closely related concepts:
 
-- **Inventory** cho biết Ansible có thể quản lý những máy nào, chúng thuộc nhóm nào và một số thông tin để kết nối đến chúng.
-- **Play** chọn một tập máy từ inventory và xác định công việc cần áp dụng lên tập máy đó.
-- **Task** là một bước công việc trong play hoặc trong role, chẳng hạn bảo đảm gói Nginx đã được cài.
-- **Module** cung cấp thao tác mà task yêu cầu, chẳng hạn quản lý gói, tệp, dịch vụ hoặc tài khoản.
-- **Plugin** mở rộng cách Ansible lấy inventory, kết nối, xử lý dữ liệu, chuẩn bị thực thi và trình bày kết quả.
-- **Role** đóng gói nhiều task cùng biến, handler, template và tài nguyên liên quan để tái sử dụng một chức năng cấu hình.
+- **Inventory** tells Ansible which machines it can manage, which groups they belong to, and information needed to connect to them.
+- **Play** selects a set of machines from the inventory and defines the work to apply to that set.
+- **Task** is a single work step inside a play or role, such as ensuring the Nginx package is installed.
+- **Module** provides the operation requested by a task, such as managing packages, files, services, or accounts.
+- **Plugin** extends how Ansible gathers inventory, connects, processes data, prepares execution, and formats output.
+- **Role** packages multiple tasks together with variables, handlers, templates, and related resources to reuse a configuration capability.
 
-**Playbook** là tệp YAML chứa một hoặc nhiều play. Vì vậy, playbook là nơi tổ chức các play, còn inventory là nguồn dữ liệu về các máy được quản lý. Hai thành phần này phối hợp với nhau khi chạy `ansible-playbook`.
+A **Playbook** is a YAML file containing one or more plays. Thus, the playbook organizes plays, while the inventory is the data source describing managed machines. These two components work together when running `ansible-playbook`.
 
 ~~~mermaid
 flowchart TD
     BOOK["Playbook: site.yml"] --> PLAY["Play: hosts = web"]
-    INV["Inventory: web01, web02 thuộc nhóm web"] -->|"Chọn máy khớp hosts"| PLAY
+    INV["Inventory: web01, web02 in group web"] -->|"Select hosts matching hosts"| PLAY
     PLAY --> ROLE["Role: nginx"]
-    PLAY --> DIRECT["Task trực tiếp trong play"]
-    ROLE --> ROLE_TASK["Các task trong role"]
+    PLAY --> DIRECT["Direct task in play"]
+    ROLE --> ROLE_TASK["Tasks inside role"]
     DIRECT --> MODULE["Module: service, apt, template..."]
     ROLE_TASK --> MODULE
     PLUGINS["Plugins: inventory, connection, action, filter, callback..."] -.-> INV
-    PLUGINS -. "Hỗ trợ quá trình thực thi" .-> PLAY
-    PLUGINS -. "Hỗ trợ xử lý và gọi hành động" .-> ROLE_TASK
+    PLUGINS -. "Support execution process" .-> PLAY
+    PLUGINS -. "Support processing and invoking actions" .-> ROLE_TASK
 ~~~
 
-Sơ đồ thể hiện **quan hệ tổ chức và phụ thuộc**, không phải một chuỗi thực thi cứng nhắc. Chẳng hạn, plugin kết nối có thể được Ansible sử dụng trong suốt quá trình chạy, còn plugin filter xử lý biểu thức khi Ansible dựng dữ liệu hoặc mẫu Jinja2.
+The diagram illustrates **organizational and dependency relationships**, not a rigid linear execution chain. For example, connection plugins may be used by Ansible throughout a run, while filter plugins process expressions when Ansible builds data or Jinja2 templates.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| Inventory | Có những máy/nhóm máy nào? | Nhóm `web` gồm `web01`, `web02` |
-| Play | Áp dụng công việc lên nhóm máy nào và trong ngữ cảnh gì? | `hosts: web`, `become: true` |
-| Task | Cần thực hiện bước cấu hình nào? | “Bảo đảm dịch vụ Nginx đang chạy” |
-| Module | Thao tác cụ thể được thực hiện bằng cách nào? | `ansible.builtin.service` |
-| Plugin | Ansible tìm máy, kết nối, xử lý và điều phối ra sao? | Plugin SSH, inventory, filter, callback |
-| Role | Đóng gói chức năng cấu hình để dùng lại như thế nào? | Role `nginx` gồm task, handler, template |
+| Inventory | Which machines/groups exist? | Group `web` containing `web01`, `web02` |
+| Play | Which host group is targeted and in what context? | `hosts: web`, `become: true` |
+| Task | What configuration step must be performed? | "Ensure Nginx service is running" |
+| Module | How is the specific operation carried out? | `ansible.builtin.service` |
+| Plugin | How does Ansible find hosts, connect, process, and orchestrate? | SSH, inventory, filter, callback plugins |
+| Role | How is a configuration capability packaged for reuse? | Role `nginx` with tasks, handlers, templates |
 
-## 2. Inventory cung cấp đối tượng quản lý; play chọn đối tượng
+## 2. Inventory Supplies Managed Targets; Play Selects Targets
 
-Inventory có thể được viết dưới dạng INI, YAML hoặc được tạo động qua inventory plugin. Inventory thường chứa:
+An inventory can be written in INI or YAML format, or generated dynamically via an inventory plugin. An inventory typically contains:
 
-- **Host**: tên logic của một máy, như `web01`.
-- **Group**: tập host, như `web` hoặc `database`; một host có thể thuộc nhiều group.
-- **Biến inventory**: dữ liệu theo host/group như `ansible_host`, `ansible_user` và các giá trị cấu hình riêng.
+- **Host**: logical name of a machine, such as `web01`.
+- **Group**: set of hosts, such as `web` or `database`; a host can belong to multiple groups.
+- **Inventory variables**: per-host/per-group data such as `ansible_host`, `ansible_user`, and specific configuration values.
 
-Ví dụ một inventory YAML tĩnh:
+Example static YAML inventory:
 
 ~~~yaml
 # inventory.yml
@@ -64,102 +64,102 @@ all:
           ansible_user: deploy
 ~~~
 
-`web01` và `web02` là tên host trong Ansible; `ansible_host` xác định địa chỉ kết nối thực tế. Các địa chỉ `192.0.2.x` ở đây chỉ dùng để minh họa tài liệu, không đại diện cho máy chủ có thể kết nối.
+`web01` and `web02` are hostnames in Ansible; `ansible_host` specifies the actual connection address. The `192.0.2.x` addresses here are for documentation illustration only and do not represent reachable servers.
 
-Một play chọn nhóm bằng khóa `hosts`:
+A play selects a group using the `hosts` key:
 
 ~~~yaml
-- name: Cấu hình máy chủ web
+- name: Configure web servers
   hosts: web
   gather_facts: true
   become: true
   tasks:
-    - name: Bảo đảm Nginx đang chạy
+    - name: Ensure Nginx is running
       ansible.builtin.service:
         name: nginx
         state: started
 ~~~
 
-Với inventory trên, play sẽ hướng đến cả `web01` lẫn `web02`. Một play khác trong cùng playbook có thể dùng `hosts: database` để làm việc với nhóm khác. Khi chạy, tùy chọn `--limit web01` thu hẹp tập host được chọn; nó không sửa nội dung inventory hay playbook.
+With the inventory above, the play targets both `web01` and `web02`. Another play in the same playbook can use `hosts: database` to work on a different group. At runtime, `--limit web01` narrows the selected host set; it does not modify the inventory or playbook files.
 
-Inventory **không tự thực hiện task**. Nó chỉ mô tả đối tượng và dữ liệu. Play là nơi kết nối đối tượng đó với công việc. Giá trị biến inventory, biến của play, biến role và các nguồn biến khác sẽ được Ansible kết hợp theo quy tắc độ ưu tiên biến; không nên giả định mọi biến trong inventory luôn thắng hoặc luôn thua mọi nguồn khác.
+An inventory **does not execute tasks by itself**. It only describes targets and data. A play is what connects those targets to work. Inventory variables, play variables, role variables, and other variable sources are combined by Ansible according to variable precedence rules; you should not assume inventory variables always win or always lose against all other sources.
 
-## 3. Play tổ chức quá trình thực thi; task mô tả từng bước
+## 3. Play Organizes Execution; Task Describes Each Step
 
-Một play thường xác định:
+A play typically defines:
 
-- `hosts`: host pattern cần quản lý.
-- `become`: có cần nâng quyền trên máy được quản lý hay không.
-- `gather_facts`: có thu thập thông tin hệ thống trước các task hay không.
-- `vars`: các biến dùng trong play.
-- `pre_tasks`, `roles`, `tasks` và `post_tasks`: các nhóm công việc.
+- `hosts`: host pattern to manage.
+- `become`: whether to escalate privileges on managed hosts.
+- `gather_facts`: whether to collect system information before regular tasks.
+- `vars`: variables used within the play.
+- `pre_tasks`, `roles`, `tasks`, and `post_tasks`: sections of work.
 
-**Task** mô tả một hành động có tên, module hoặc action cần gọi, cùng tham số. Task cũng có thể có `when` (điều kiện), `loop` (lặp qua dữ liệu), `register` (lưu kết quả), `notify` (báo handler), `tags` hoặc `delegate_to`.
+A **Task** describes a named action, the module or action to invoke, and parameters. A task can also include `when` (condition), `loop` (iterate over data), `register` (save result), `notify` (trigger handler), `tags`, or `delegate_to`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 tasks:
-  - name: Bảo đảm gói Nginx đã được cài
+  - name: Ensure Nginx package is installed
     ansible.builtin.apt:
       name: nginx
       state: present
     when: ansible_facts['os_family'] == 'Debian'
 ~~~
 
-Ở đây:
+Here:
 
-1. `name` giải thích mục đích của task trong log.
-2. `ansible.builtin.apt` xác định module dùng để quản lý gói.
-3. `name: nginx` và `state: present` là tham số đầu vào của module.
-4. `when` quyết định task có chạy trên một host cụ thể hay bị bỏ qua.
+1. `name` explains the task's purpose in logs.
+2. `ansible.builtin.apt` specifies the module used for package management.
+3. `name: nginx` and `state: present` are input parameters for the module.
+4. `when` decides whether the task runs on a specific host or is skipped.
 
-Task **không tương đương với một lệnh shell**. Nhiều module làm việc theo trạng thái mong muốn: nếu gói đã được cài đúng, chạy lại task sẽ không cần cài lần nữa. Đây là tính *idempotence* (chạy lặp mà không tạo thêm thay đổi không cần thiết), một nguyên tắc trọng tâm khi tự động hóa cấu hình. Tuy nhiên, không phải module hay lệnh tùy ý nào cũng tự bảo đảm tính chất này.
+A task **is not equivalent to a shell command**. Many modules operate by desired state: if the package is already installed properly, re-running the task will not reinstall it. This is *idempotence* (repeating without making unnecessary changes), a core principle in configuration automation. However, not every module or arbitrary command guarantees this property automatically.
 
-Ansible thực hiện task theo các host được chọn; với chiến lược mặc định `linear`, Ansible thường xử lý cùng một bước trên các host trong đợt trước khi chuyển sang bước tiếp theo. Các host có thể được xử lý song song theo cấu hình `forks` và `serial`. Vì thế, “task thứ nhất rồi task thứ hai” là thứ tự logic của play, không có nghĩa mỗi host luôn được xử lý hoàn toàn tuần tự từng máy một.
+Ansible executes tasks across selected hosts; under the default `linear` strategy, Ansible typically runs the same step on hosts in the current batch before moving to the next step. Hosts can be processed in parallel according to `forks` and `serial` settings. Therefore, "first task then second task" is the logical order of the play, not a guarantee that each host is processed completely sequentially one machine at a time.
 
-## 4. Module thực hiện thao tác; plugin hỗ trợ và mở rộng cơ chế thực thi
+## 4. Module Performs the Operation; Plugin Supports and Extends Execution
 
-### Module là gì?
+### What is a Module?
 
-Module là thành phần thực hiện thao tác mà task yêu cầu. Một số module thường gặp:
+A module is the component that performs the operation requested by a task. Common modules include:
 
-| Module (FQCN) | Công việc |
+| Module (FQCN) | Purpose |
 |---|---|
-| `ansible.builtin.apt` | Quản lý gói trên hệ Debian/Ubuntu |
-| `ansible.builtin.dnf` | Quản lý gói trên hệ dùng DNF |
-| `ansible.builtin.copy` | Sao chép nội dung/tệp đến host đích |
-| `ansible.builtin.template` | Dựng mẫu Jinja2 và triển khai tệp |
-| `ansible.builtin.file` | Quản lý thuộc tính, quyền, liên kết và sự tồn tại của tệp/thư mục |
-| `ansible.builtin.service` | Quản lý trạng thái dịch vụ |
-| `ansible.builtin.user` | Quản lý tài khoản người dùng |
+| `ansible.builtin.apt` | Package management on Debian/Ubuntu systems |
+| `ansible.builtin.dnf` | Package management on DNF-based systems |
+| `ansible.builtin.copy` | Copy content or files to the target host |
+| `ansible.builtin.template` | Render a Jinja2 template and deploy the file |
+| `ansible.builtin.file` | Manage attributes, permissions, links, and existence of files/directories |
+| `ansible.builtin.service` | Manage service state |
+| `ansible.builtin.user` | Manage user accounts |
 
-Tên dạng `namespace.collection.module` được gọi là **Fully Qualified Collection Name (FQCN)**. Dùng FQCN giúp tránh nhập nhằng khi có nhiều collection cung cấp tên ngắn giống nhau.
+A name in the form `namespace.collection.module` is called a **Fully Qualified Collection Name (FQCN)**. Using FQCNs avoids ambiguity when multiple collections provide the same short name.
 
-Phần lớn module phục vụ quản lý host đích và thực thi tại môi trường host đó, thông qua cơ chế kết nối do Ansible thiết lập. Tuy nhiên, vị trí thực thi phụ thuộc module/action và các tùy chọn như `delegate_to` hoặc `connection: local`. Không nên áp dụng máy móc quy tắc “mọi module luôn chạy ở máy từ xa”.
+Most modules manage target hosts and execute in that host's environment over the connection established by Ansible. However, execution location depends on the module/action and options such as `delegate_to` or `connection: local`. Do not mechanically assume "every module always runs on the remote machine."
 
-### Plugin khác module ở điểm nào?
+### How Does a Plugin Differ from a Module?
 
-Plugin là cơ chế mở rộng hoạt động của Ansible. Các loại plugin đảm nhiệm nhiều việc khác nhau:
+Plugins are the mechanism for extending Ansible's behavior. Different plugin types handle different responsibilities:
 
-| Loại plugin | Vai trò trong luồng Ansible |
+| Plugin type | Role in the Ansible flow |
 |---|---|
-| Inventory plugin | Tạo danh sách host/group từ nguồn tĩnh hoặc hệ thống bên ngoài |
-| Connection plugin | Thiết lập cách Ansible giao tiếp với host, ví dụ qua SSH hoặc WinRM |
-| Action plugin | Chuẩn bị/phối hợp xử lý task trên control node, có thể gọi module ở host đích |
-| Lookup plugin | Đọc dữ liệu từ nguồn phía control node để dùng trong biểu thức Jinja2 |
-| Filter plugin | Biến đổi giá trị trong biểu thức Jinja2, ví dụ chuyển kiểu hoặc xử lý danh sách |
-| Become plugin | Hỗ trợ chuyển quyền khi task cần tài khoản có đặc quyền |
-| Strategy plugin | Quyết định cách sắp lịch task giữa các host |
-| Callback plugin | Xử lý cách ghi log, hiển thị kết quả hoặc phát sự kiện |
+| Inventory plugin | Generates host/group lists from static sources or external systems |
+| Connection plugin | Establishes how Ansible communicates with a host, e.g., over SSH or WinRM |
+| Action plugin | Prepares/coordinates task processing on the control node, potentially invoking a module on the target host |
+| Lookup plugin | Reads data from control-node-side sources for use in Jinja2 expressions |
+| Filter plugin | Transforms values in Jinja2 expressions, such as type conversion or list manipulation |
+| Become plugin | Supports privilege switching when a task requires an elevated account |
+| Strategy plugin | Determines how tasks are scheduled across hosts |
+| Callback plugin | Controls logging, result display, or event emission |
 
-**Control node** là nơi chạy lệnh Ansible; **managed node** là host mà Ansible quản lý. Ví dụ, khi dùng `ansible.builtin.template`, biểu thức Jinja2 được dựng ở control node rồi nội dung được đưa đến host đích. Action plugin có thể tham gia chuẩn bị công việc này. Trong khi đó, plugin connection chịu trách nhiệm giao tiếp với host. Các plugin vì vậy tham gia vào nhiều điểm của luồng thực thi, chứ không phải một “bước plugin” duy nhất đứng sau module.
+The **Control node** is where Ansible commands run; the **managed node** is the host Ansible manages. For example, when using `ansible.builtin.template`, Jinja2 expressions are rendered on the control node and the resulting content is sent to the target host. An action plugin may participate in preparing this work. Meanwhile, the connection plugin handles communicating with the host. Plugins therefore participate at multiple points in the execution flow rather than being a single "plugin step" after a module.
 
-Cách phân biệt hữu ích khi đọc playbook: **task nêu ý định, module cung cấp thao tác, plugin cung cấp cơ chế để Ansible thực hiện thao tác ấy trong môi trường cụ thể**. Một số hành động có xử lý đáng kể ở action plugin; vì vậy ranh giới “module làm hết, plugin chỉ phụ trợ” cũng không tuyệt đối.
+A helpful distinction when reading a playbook: **a task states the intent, a module provides the operation, and plugins provide the mechanisms for Ansible to carry out that operation in a specific environment**. Some actions perform substantial processing in an action plugin, so the boundary "modules do all the work, plugins only assist" is not absolute either.
 
-## 5. Role gom các task thành một chức năng cấu hình dùng lại
+## 5. Role Bundles Tasks into a Reusable Configuration Capability
 
-Khi một playbook có nhiều task cài gói, đặt cấu hình, khởi động dịch vụ và xử lý thay đổi, nhét tất cả vào `tasks` sẽ nhanh chóng khó bảo trì. Role tổ chức chúng thành các tệp có nhiệm vụ rõ ràng:
+When a playbook accumulates many tasks for installing packages, placing configs, starting services, and handling changes, cramming everything under `tasks` quickly becomes hard to maintain. Roles organize them into files with clear responsibilities:
 
 ~~~text
 ansible-demo/
@@ -177,23 +177,23 @@ ansible-demo/
             └── site.conf.j2
 ~~~
 
-Một role có thể còn có `files/`, `vars/`, `meta/` và các thư mục khác. Những mục chính trong ví dụ:
+A role may also include `files/`, `vars/`, `meta/`, and other directories. Key items in the example:
 
-- `tasks/main.yml`: các task được role thực hiện.
-- `defaults/main.yml`: giá trị mặc định có độ ưu tiên thấp, thuận tiện để bên gọi tùy chỉnh.
-- `handlers/main.yml`: các tác vụ được kích hoạt qua `notify`, thường dùng để reload/restart dịch vụ sau khi cấu hình thay đổi.
-- `templates/`: mẫu Jinja2 mà task có thể triển khai đến host.
+- `tasks/main.yml`: tasks executed by the role.
+- `defaults/main.yml`: low-precedence default values, convenient for callers to override.
+- `handlers/main.yml`: tasks triggered via `notify`, typically used to reload/restart services after configuration changes.
+- `templates/`: Jinja2 templates that tasks can deploy to hosts.
 
-Role có thể được gọi trong play qua `roles:` hoặc bằng các cách như `ansible.builtin.import_role` và `ansible.builtin.include_role`. Role **không phải module**: role chứa những task, và mỗi task lại sử dụng module/action phù hợp.
+A role can be invoked in a play via `roles:` or mechanisms such as `ansible.builtin.import_role` and `ansible.builtin.include_role`. A role **is not a module**: a role contains tasks, and each task uses an appropriate module or action.
 
-## 6. Ví dụ xuyên suốt: từ inventory tới Nginx chạy trên hai máy
+## 6. End-to-End Example: From Inventory to Nginx Running on Two Machines
 
-Giả sử `web01` và `web02` là hai máy Ubuntu/Debian đã có kết nối SSH, quyền `sudo` phù hợp, và cần được cấu hình Nginx theo cùng một mẫu. Ta dùng `inventory.yml` ở mục 2, sau đó tạo các tệp sau.
+Suppose `web01` and `web02` are two Ubuntu/Debian machines with SSH access and appropriate `sudo` permissions, and both need Nginx configured from the same template. We use `inventory.yml` from Section 2, then create the following files.
 
-**Tệp `site.yml` — một play áp dụng role và task trực tiếp:**
+**File `site.yml` — a play applying a role and a direct task:**
 
 ~~~yaml
-- name: Chuẩn hóa các máy chủ web
+- name: Standardize web servers
   hosts: web
   become: true
   gather_facts: true
@@ -202,31 +202,31 @@ Giả sử `web01` và `web02` là hai máy Ubuntu/Debian đã có kết nối S
   roles:
     - nginx
   tasks:
-    - name: Bảo đảm Nginx được bật và đang chạy
+    - name: Ensure Nginx is enabled and running
       ansible.builtin.service:
         name: nginx
         enabled: true
         state: started
 ~~~
 
-**Tệp `roles/nginx/defaults/main.yml` — giá trị mặc định của role:**
+**File `roles/nginx/defaults/main.yml` — role default values:**
 
 ~~~yaml
 nginx_port: 80
 ~~~
 
-Trong ví dụ này, `nginx_port: 8080` ở `vars` của play ghi đè giá trị mặc định `80` của role. Đây là ví dụ cụ thể về độ ưu tiên biến; Ansible còn có nhiều nguồn biến khác với quy tắc riêng.
+In this example, `nginx_port: 8080` in the play's `vars` overrides the role default of `80`. This is a concrete example of variable precedence; Ansible has many other variable sources with their own rules.
 
-**Tệp `roles/nginx/tasks/main.yml` — task thực hiện cấu hình:**
+**File `roles/nginx/tasks/main.yml` — tasks performing configuration:**
 
 ~~~yaml
-- name: Cài gói Nginx
+- name: Install Nginx package
   ansible.builtin.apt:
     name: nginx
     state: present
     update_cache: true
 
-- name: Triển khai cấu hình Nginx từ template
+- name: Deploy Nginx config from template
   ansible.builtin.template:
     src: site.conf.j2
     dest: /etc/nginx/conf.d/ansible-demo.conf
@@ -236,7 +236,7 @@ Trong ví dụ này, `nginx_port: 8080` ở `vars` của play ghi đè giá tr�
   notify: Reload nginx
 ~~~
 
-**Tệp `roles/nginx/templates/site.conf.j2` — mẫu cấu hình:**
+**File `roles/nginx/templates/site.conf.j2` — configuration template:**
 
 ~~~nginx
 server {
@@ -249,7 +249,7 @@ server {
 }
 ~~~
 
-**Tệp `roles/nginx/handlers/main.yml` — xử lý khi cấu hình đổi:**
+**File `roles/nginx/handlers/main.yml` — handling configuration changes:**
 
 ~~~yaml
 - name: Reload nginx
@@ -258,67 +258,67 @@ server {
     state: reloaded
 ~~~
 
-Ví dụ dùng module `apt` nên dành cho Debian/Ubuntu. Với hệ điều hành khác, cần thay cách cài gói và có thể thay cả đường dẫn cấu hình. Người thực hành phải thay IP minh họa bằng IP thật và bảo đảm Nginx chấp nhận cấu hình được tạo trên hệ thống của mình.
+The example uses the `apt` module, so it targets Debian/Ubuntu. For other operating systems, you need to change the package installation method and possibly the configuration path. Practitioners must replace illustrative IPs with real IPs and ensure Nginx accepts the generated configuration on their system.
 
-### Ansible xử lý ví dụ này ra sao?
+### How Does Ansible Process This Example?
 
-1. `ansible-playbook` đọc `site.yml` và nạp inventory được chỉ định.
-2. `hosts: web` chọn `web01` và `web02` từ inventory. Plugin kết nối được dùng để liên lạc với từng máy; `become: true` yêu cầu nâng quyền cho những bước thích hợp.
-3. Với `gather_facts: true`, Ansible thu thập dữ liệu hệ thống trước các task thông thường.
-4. Trong play này, role `nginx` chạy trước phần `tasks` trực tiếp. Task `apt` bảo đảm gói đã cài; task `template` dựng nội dung với `nginx_port = 8080` rồi cập nhật tệp trên host nếu cần.
-5. Nếu template làm thay đổi tệp, `notify: Reload nginx` đánh dấu handler. Handler thường chạy ở mốc xử lý handler của play, không chạy ngay lập tức sau mỗi thông báo; nhiều thông báo cùng tên có thể gộp thành một lần chạy cho mỗi host.
-6. Task trực tiếp trong play dùng module `service` để bảo đảm Nginx được bật khi khởi động và đang chạy.
-7. Handler được thông báo sẽ reload Nginx; callback plugin trình bày kết quả `ok`, `changed`, `skipped` hoặc `failed` của từng host.
+1. `ansible-playbook` reads `site.yml` and loads the specified inventory.
+2. `hosts: web` selects `web01` and `web02` from the inventory. The connection plugin communicates with each machine; `become: true` requests privilege escalation for appropriate steps.
+3. With `gather_facts: true`, Ansible collects system data before regular tasks.
+4. In this play, the `nginx` role runs before the direct `tasks` section. The `apt` task ensures the package is installed; the `template` task renders content with `nginx_port = 8080` and updates the file on the host if needed.
+5. If the template modifies the file, `notify: Reload nginx` flags the handler. Handlers normally run at the play's handler execution point, not immediately after each notification; multiple notifications of the same name can be coalesced into one run per host.
+6. The direct task in the play uses the `service` module to ensure Nginx is enabled at boot and running.
+7. The notified handler reloads Nginx; the callback plugin prints `ok`, `changed`, `skipped`, or `failed` results for each host.
 
-Điểm quan trọng là **cùng một cấu trúc task được áp dụng cho các host phù hợp**, nhưng Ansible đánh giá thay đổi theo trạng thái thực tế của từng host. Một host đã đúng cấu hình có thể trả `ok` trong khi host còn thiếu cấu hình trả `changed`.
+The key point is that **the same task structure is applied to matching hosts**, while Ansible evaluates changes against each host's actual state. A host already properly configured can return `ok`, while a host missing configuration returns `changed`.
 
-> **Lưu ý về thứ tự:** khi khai báo role bằng `roles:` như trên, các task của role thường chạy trước các task liệt kê dưới `tasks:`. Nếu muốn chèn role vào một vị trí cụ thể trong danh sách task, xem xét `import_role` hoặc `include_role` và nắm sự khác nhau giữa cách đưa vào tĩnh và động.
+> **Note on ordering:** when declaring roles with `roles:` as above, the role's tasks usually run before tasks listed under `tasks:`. If you want to insert a role at a specific position in a task list, consider `import_role` or `include_role` and understand the difference between static and dynamic inclusion.
 
-## 7. Kiểm tra từng lớp trước khi áp dụng thay đổi
+## 7. Inspecting Layer by Layer Before Applying Changes
 
-Thay vì chạy ngay lên nhiều máy, nên kiểm tra theo thứ tự từ dữ liệu đến thực thi:
+Rather than running immediately across many machines, inspect in order from data to execution:
 
 ~~~bash
-# 1. Xem inventory và cấu trúc nhóm/host
+# 1. Inspect inventory and group/host structure
 ansible-inventory -i inventory.yml --graph
 
-# 2. Kiểm tra cú pháp playbook và việc nạp role
+# 2. Check playbook syntax and role loading
 ansible-playbook -i inventory.yml site.yml --syntax-check
 
-# 3. Xem play sẽ nhắm tới những host nào
+# 3. See which hosts the play will target
 ansible-playbook -i inventory.yml site.yml --list-hosts
 
-# 4. Xem các task có thể liệt kê trước khi chạy
+# 4. List tasks known before execution
 ansible-playbook -i inventory.yml site.yml --list-tasks
 
-# 5. Ước lượng thay đổi, kèm diff khi module hỗ trợ
+# 5. Estimate changes, with diffs where modules support it
 ansible-playbook -i inventory.yml site.yml --check --diff
 
-# 6. Khi đã kiểm tra xong, mới thực thi
+# 6. Only execute after checks pass
 ansible-playbook -i inventory.yml site.yml
 ~~~
 
-`--syntax-check` không chứng minh kết nối SSH thành công hay cấu hình Nginx hợp lệ. `--list-tasks` có thể không cho thấy đầy đủ các task được thêm động tại thời điểm chạy. `--check` và `--diff` cũng phụ thuộc mức hỗ trợ của từng module/action, nên không thay thế kiểm thử trên môi trường phù hợp.
+`--syntax-check` does not prove SSH connectivity succeeds or that Nginx configuration is valid. `--list-tasks` may not show all tasks added dynamically at runtime. `--check` and `--diff` also depend on each module/action's support level, so they do not replace testing in an appropriate environment.
 
-Khi cần xác minh trên một host trước, có thể dùng:
+When you need to verify on one host first, you can use:
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml --limit web01 --check --diff
 ~~~
 
-Việc giới hạn host giúp đánh giá tác động ở quy mô nhỏ hơn, nhất là khi playbook dùng lại role cho nhiều nhóm máy.
+Limiting hosts helps evaluate impact on a smaller scale, especially when a playbook reuses roles across multiple host groups.
 
-## 8. Những nhầm lẫn thường gặp khi ghép sáu khái niệm
+## 8. Common Confusions When Combining the Six Concepts
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Inventory quyết định phải cài gì.” | Inventory cung cấp host/group và biến; play cùng task/role quyết định công việc. |
-| “Play và playbook là một.” | Playbook có thể chứa nhiều play; mỗi play có tập host và ngữ cảnh thực thi riêng. |
-| “Một task là một role.” | Task là một bước; role có thể chứa nhiều task, handler, template và biến. |
-| “Role tự thay thế module.” | Task trong role vẫn cần module/action để thực hiện thay đổi. |
-| “Plugin là một lệnh cấu hình được ghi như task.” | Phần lớn plugin tham gia vào cơ chế chạy Ansible, chẳng hạn kết nối, lọc dữ liệu, inventory hoặc hiển thị log. |
-| “Mọi task chạy đúng một lần trên toàn playbook.” | Task thường được đánh giá trên từng host khớp play; `loop`, điều kiện, delegation và các chiến lược thực thi làm thay đổi cách chạy thực tế. |
-| “Chạy lại playbook luôn tạo thay đổi.” | Module quản lý trạng thái thường tránh thay đổi khi hệ thống đã đúng, nhưng tác vụ dùng lệnh tùy ý hoặc module không hỗ trợ đầy đủ vẫn có thể tạo thay đổi. |
-| “Có `notify` là dịch vụ reload ngay.” | Handler được xếp lịch và thường chạy tại mốc xử lý handler; chỉ những host có thông báo phù hợp mới chạy handler đó. |
+| "Inventory decides what to install." | Inventory provides hosts/groups and variables; the play along with tasks/roles decides the work. |
+| "Play and playbook are the same thing." | A playbook can contain multiple plays; each play has its own target hosts and execution context. |
+| "A task is a role." | A task is a single step; a role can contain multiple tasks, handlers, templates, and variables. |
+| "Roles replace modules." | Tasks inside a role still need modules/actions to perform changes. |
+| "A plugin is a configuration command written like a task." | Most plugins participate in Ansible's execution mechanics, such as connections, data filtering, inventory, or log output. |
+| "Every task runs exactly once across the whole playbook." | Tasks are typically evaluated per host matching the play; `loop`, conditions, delegation, and execution strategies alter actual execution. |
+| "Re-running a playbook always causes changes." | State-managing modules usually avoid changes when the system is already right, though tasks using arbitrary commands or modules with limited support may still cause changes. |
+| "Having `notify` reloads the service immediately." | Handlers are scheduled and usually run at the handler flush point; only hosts that received a matching notification run that handler. |
 
-Khi phân tích một playbook bất kỳ, hãy lần lượt xác định **inventory có những host nào → play chọn host nào → role và task nào được thực hiện → mỗi task gọi module/action gì → plugin nào tham gia lấy dữ liệu, kết nối, xử lý và ghi nhận kết quả**. Cách lần vết này giúp tìm đúng chỗ khi cần chỉnh cấu hình, tái sử dụng role, kiểm tra thay đổi và khắc phục lỗi triển khai trên nhiều máy.
+When analyzing any playbook, trace step by step: **which hosts are in the inventory → which hosts the play selects → which roles and tasks execute → which module/action each task invokes → which plugins participate in fetching data, connecting, processing, and reporting results**. This tracing method helps pinpoint the right place when tuning configurations, reusing roles, reviewing changes, and troubleshooting multi-machine deployments.

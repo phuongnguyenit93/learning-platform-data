@@ -1,35 +1,35 @@
-# Phân biệt proxy thực thể với wrapper của tập hợp trong Hibernate
+# Distinguishing Entity Proxies from Collection Wrappers in Hibernate
 
-## 1. Vì sao cần phân biệt hai loại đối tượng này?
+## 1. Why Distinguish These Two Types of Objects?
 
-Hibernate hỗ trợ tải dữ liệu theo nhu cầu (*lazy loading*). Khi một entity hoặc một association chưa cần được đọc ngay, Hibernate có thể đặt một đối tượng đại diện vào Java object graph. Đối tượng đại diện này giữ đủ thông tin để Hibernate tải dữ liệu khi ứng dụng thực sự truy cập.
+Hibernate supports on-demand data loading (*lazy loading*). When an entity or association does not need to be read immediately, Hibernate can place a placeholder object into the Java object graph. This placeholder holds enough information for Hibernate to load the data when the application actually accesses it.
 
-Hai cơ chế thường gặp có hình thức bên ngoài khá giống nhau nhưng có nhiệm vụ khác nhau:
+Two common mechanisms look fairly similar externally yet serve different roles:
 
-- **Entity proxy** đại diện cho *một entity cụ thể*, thường là một entity được tham chiếu qua quan hệ đơn trị như `@ManyToOne` hoặc `@OneToOne`. Proxy có thể giữ identifier mà chưa tải toàn bộ state của entity.
-- **Collection wrapper** đại diện cho *một association dạng tập hợp* như `@OneToMany` hoặc `@ManyToMany`. Wrapper bao quanh collection Java, giữ thông tin owner/role và theo dõi việc khởi tạo, thêm, xóa, thay đổi phần tử.
+- **Entity proxy** represents *a specific entity*, typically one referenced via a single-valued relationship such as `@ManyToOne` or `@OneToOne`. A proxy can hold the identifier without having loaded the entity's full state yet.
+- **Collection wrapper** represents *a collection-valued association* such as `@OneToMany` or `@ManyToMany`. The wrapper wraps a Java collection, holds owner/role information, and tracks initialization as well as adding, removing, and modifying elements.
 
-Ví dụ một Department có nhiều Employee:
+Example where a Department has many Employees:
 
 ```java
 Department department = em.find(Department.class, 10L);
 
 Employee employee = ...;
 
-// Quan hệ đơn trị: department của employee có thể là entity proxy.
+// Single-valued relationship: employee's department may be an entity proxy.
 Department referencedDepartment = employee.getDepartment();
 
-// Quan hệ đa trị: employees của department có thể là collection wrapper.
+// Multi-valued relationship: department's employees may be a collection wrapper.
 List<Employee> employees = department.getEmployees();
 ```
 
-Trong ví dụ này, `referencedDepartment` có thể là proxy đại diện cho **một Department**; `employees` có thể là wrapper đại diện cho **tập Employee của Department**. Cả hai đều có thể chưa được khởi tạo, nhưng chúng không phải cùng một loại đối tượng và không thực hiện cùng trách nhiệm.
+In this example, `referencedDepartment` can be a proxy representing **one Department**; `employees` can be a wrapper representing **the Department's set of Employees**. Both may be uninitialized, yet they are not the same kind of object and do not carry the same responsibilities.
 
-Điểm quan trọng: **entity proxy không phải collection wrapper**, và collection wrapper không phải một entity proxy chứa nhiều entity. Một collection wrapper có thể chứa nhiều entity proxy; hai cơ chế có thể xuất hiện đồng thời trong cùng một object graph.
+Key point: **an entity proxy is not a collection wrapper**, and a collection wrapper is not an entity proxy containing multiple entities. A collection wrapper can contain many entity proxies; both mechanisms can appear simultaneously in the same object graph.
 
-## 2. Ví dụ domain dùng trong bài
+## 2. Domain Example Used in This Lesson
 
-Giả sử hệ thống quản lý phòng ban và nhân viên:
+Suppose a system manages departments and employees:
 
 ```mermaid
 erDiagram
@@ -45,7 +45,7 @@ erDiagram
     }
 ```
 
-Mapping hai chiều:
+Bidirectional mapping:
 
 ```java
 package com.example.company;
@@ -107,7 +107,7 @@ public class Department {
 }
 ```
 
-Entity Employee:
+Employee entity:
 
 ```java
 package com.example.company;
@@ -162,22 +162,22 @@ public class Employee {
 }
 ```
 
-Trong mapping:
+In the mapping:
 
-- `Employee.department` là association đơn trị, tham chiếu một Department.
-- `Department.employees` là association đa trị, tham chiếu danh sách Employee.
-- `Employee.department` là owning side của quan hệ vì nó chứa FK `department_id`.
-- `Department.employees` dùng `mappedBy = "department"` để chỉ phía sở hữu.
+- `Employee.department` is a single-valued association referencing one Department.
+- `Department.employees` is a multi-valued association referencing a list of Employees.
+- `Employee.department` is the owning side of the relationship because it holds the `department_id` FK.
+- `Department.employees` uses `mappedBy = "department"` to point to the owning side.
 
-Đây là ví dụ minh họa. Một ứng dụng thực tế cần bổ sung validation, equality/hash code phù hợp, quy tắc cascade và helper association theo vòng đời domain.
+This is an illustrative example. A real application needs validation, appropriate equality/hash code, cascade rules, and association helpers aligned with the domain lifecycle.
 
-## 3. Entity proxy là gì?
+## 3. What Is an Entity Proxy?
 
-### 3.1. Proxy đại diện cho một entity
+### 3.1. A Proxy Represents One Entity
 
-Khi một entity tham chiếu một entity khác bằng quan hệ lazy, Hibernate có thể trả về một **proxy** thay cho entity đã nạp đầy đủ. Proxy đại diện cho một entity có identifier xác định, nhưng state còn lại có thể chưa được đọc từ database.
+When an entity references another entity through a lazy relationship, Hibernate can return a **proxy** in place of a fully loaded entity. The proxy represents an entity with a specific identifier, while the rest of its state may not yet have been read from the database.
 
-Ví dụ:
+Example:
 
 ```java
 Employee employee = em.find(Employee.class, employeeId);
@@ -185,18 +185,18 @@ Employee employee = em.find(Employee.class, employeeId);
 Department department = employee.getDepartment();
 ```
 
-Nếu `department` là lazy association và chưa được khởi tạo, Hibernate có thể gán một proxy Department cho field. Ứng dụng vẫn làm việc qua kiểu `Department`:
+If `department` is a lazy association and uninitialized, Hibernate can assign a Department proxy to the field. The application still works through the `Department` type:
 
 ```java
 Long departmentId = department.getId();
 String departmentName = department.getName();
 ```
 
-Trong mapping proxy thông thường, đọc identifier thường không cần tải state đầy đủ. Khi gọi một getter cần dữ liệu như `getName()`, proxy có thể yêu cầu Hibernate tải Department thật từ database.
+In typical proxy mappings, reading the identifier usually does not require loading full state. When calling a getter needing data such as `getName()`, the proxy can ask Hibernate to load the real Department from the database.
 
-### 3.2. Proxy thường là subclass của entity
+### 3.2. A Proxy Is Usually a Subclass of the Entity
 
-Trong cơ chế subclass proxy truyền thống, Hibernate tạo một lớp runtime kế thừa entity class và triển khai hành vi proxy/interception. Ví dụ khái niệm:
+In the traditional subclass proxy mechanism, Hibernate generates a runtime class extending the entity class and implements proxy/interception behavior. Conceptual example:
 
 ```text
 Department
@@ -204,18 +204,18 @@ Department
     |
 Hibernate-generated proxy subclass
     |
-    +-- giữ identifier
-    +-- biết Session/initializer liên quan
-    +-- chặn lời gọi method cần state
+    +-- holds identifier
+    +-- knows related Session/initializer
+    +-- intercepts method calls needing state
 ```
 
-Tên class runtime có thể được sinh động và khác tên class entity. Không nên dựa vào tên class proxy hoặc so sánh `getClass()` trực tiếp để quyết định business identity.
+The runtime class name can be dynamically generated and differ from the entity class name. Do not rely on the proxy class name or direct `getClass()` comparison to determine business identity.
 
-Hibernate 6 sử dụng Byte Buddy cho cơ chế proxy mặc định trong cấu hình phổ biến. Đây là chi tiết triển khai, không phải điều application cần phụ thuộc trong business logic.
+Hibernate 6 uses Byte Buddy for its default proxy mechanism in common configurations. This is an implementation detail, not something the application should depend on in business logic.
 
-### 3.3. Proxy chưa khởi tạo vẫn có thể biết ID
+### 3.3. An Uninitialized Proxy Can Still Know Its ID
 
-Ví dụ:
+Example:
 
 ```java
 Department department =
@@ -224,24 +224,24 @@ Department department =
 Long id = department.getId();
 ```
 
-Hibernate có thể trả một reference/proxy mà không thực thi SELECT ngay tại `getReference`. Với proxy thông thường, identifier có thể được đọc mà không khởi tạo state.
+Hibernate can return a reference/proxy without executing a SELECT immediately upon `getReference`. With a typical proxy, the identifier can be read without initializing state.
 
-Tuy nhiên, không được suy luận rằng bản ghi chắc chắn tồn tại chỉ vì đã nhận được reference. `getReference` có thể trì hoãn việc xác nhận tồn tại cho tới khi cần khởi tạo hoặc thao tác liên quan. Hành vi chính xác còn phụ thuộc provider, mapping và API.
+However, do not infer that the record definitely exists merely because a reference was returned. `getReference` can defer existence verification until initialization or related operations are needed. Exact behavior also depends on provider, mapping, and API.
 
-### 3.4. Truy cập thuộc tính làm proxy khởi tạo
+### 3.4. Accessing Attributes Causes the Proxy to Initialize
 
 ```java
 Department department =
         em.getReference(Department.class, 10L);
 
 System.out.println(department.getId());
-// Thường không cần SELECT để lấy identifier.
+// Usually no SELECT needed to obtain the identifier.
 
 System.out.println(department.getName());
-// Có thể kích hoạt SELECT để nạp state Department.
+// May trigger a SELECT to load Department state.
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT d.id, d.name
@@ -249,33 +249,33 @@ FROM departments d
 WHERE d.id = ?;
 ```
 
-Sau khi khởi tạo thành công, proxy tiếp tục đại diện cho cùng entity identity; Hibernate có thể lưu state đã tải trong persistence context.
+After successful initialization, the proxy continues to represent the same entity identity; Hibernate can keep the loaded state in the persistence context.
 
-Không phải mọi method call đều chắc chắn kích hoạt tải theo cùng cách. Các method có thể được xử lý đặc biệt gồm accessor identifier, method được override, method final hoặc method mà proxy không thể intercept theo cơ chế đang dùng. Cần hiểu mapping và kiểm tra hành vi runtime thay vì xem proxy như một object Java thông thường hoàn toàn trong suốt.
+Not every method call is guaranteed to trigger loading the same way. Methods that may be handled specially include identifier accessors, overridden methods, final methods, or methods the proxy cannot intercept under the active mechanism. Understand your mapping and verify runtime behavior rather than treating a proxy as a completely transparent plain Java object.
 
-## 4. Collection wrapper là gì?
+## 4. What Is a Collection Wrapper?
 
-### 4.1. Wrapper bao quanh collection Java
+### 4.1. A Wrapper Surrounds a Java Collection
 
-Với quan hệ đa trị, Hibernate thường thay collection ban đầu bằng một implementation có khả năng theo dõi persistence state. Những implementation thường gặp có tên như:
+For multi-valued relationships, Hibernate typically replaces the initial collection with an implementation capable of tracking persistence state. Common implementation names include:
 
-- `PersistentBag` cho một số mapping `List` dạng bag.
-- `PersistentList` cho list có semantics/order tương ứng.
-- `PersistentSet` cho `Set`.
-- `PersistentMap` cho `Map`.
+- `PersistentBag` for certain bag-style `List` mappings.
+- `PersistentList` for lists with corresponding ordering semantics.
+- `PersistentSet` for `Set`.
+- `PersistentMap` for `Map`.
 
-Đây là các tên implementation Hibernate, không phải kiểu API mà application nên dùng trực tiếp. Ứng dụng thường khai báo interface Java như `List`, `Set` hoặc `Map`:
+These are Hibernate implementation names, not API types the application should use directly. Applications typically declare Java interfaces such as `List`, `Set`, or `Map`:
 
 ```java
 @OneToMany(mappedBy = "department", fetch = FetchType.LAZY)
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Khi entity được hydrate, Hibernate có thể thay collection thông thường bằng wrapper tương ứng. Wrapper giữ thông tin như collection role, owner key, trạng thái initialized và dữ liệu cần để dirty-checking collection.
+When the entity is hydrated, Hibernate can replace the regular collection with the corresponding wrapper. The wrapper holds information such as collection role, owner key, initialized state, and data needed for collection dirty checking.
 
-### 4.2. Wrapper đại diện cho cả association
+### 4.2. The Wrapper Represents the Entire Association
 
-Khi Department được tải, Hibernate có thể biết Department ID và name nhưng chưa tải danh sách Employee. Thay vì chạy SELECT ngay, nó gắn một wrapper cho `employees`.
+When Department is loaded, Hibernate may know the Department ID and name without having loaded the Employee list yet. Instead of running a SELECT immediately, it attaches a wrapper to `employees`.
 
 ```text
 Department entity
@@ -285,26 +285,26 @@ Department entity
                   |
                   +-- owner: Department#10
                   +-- role: Department.employees
-                  +-- chưa chứa collection state đã tải
+                  +-- does not yet hold loaded collection state
 ```
 
-Wrapper không đại diện cho một Employee cụ thể. Nó đại diện cho **collection Employee thuộc Department#10**.
+The wrapper does not represent a single specific Employee. It represents **the collection of Employees belonging to Department#10**.
 
-Khi ứng dụng lặp qua collection hoặc thao tác cần dữ liệu đầy đủ, wrapper có thể khởi tạo:
+When the application iterates the collection or performs an operation needing full data, the wrapper can initialize:
 
 ```java
 Department department = em.find(Department.class, 10L);
 
 List<Employee> employees = department.getEmployees();
-// Lấy wrapper; chưa nhất thiết có SELECT.
+// Retrieves wrapper; not necessarily a SELECT yet.
 
 for (Employee employee : employees) {
     System.out.println(employee.getFullName());
-    // Truy cập phần tử sau khi collection được khởi tạo.
+    // Accesses element after the collection is initialized.
 }
 ```
 
-SQL minh họa khi collection được khởi tạo:
+Illustrative SQL when the collection initializes:
 
 ```sql
 SELECT e.id, e.full_name, e.department_id
@@ -312,26 +312,26 @@ FROM employees e
 WHERE e.department_id = ?;
 ```
 
-Sau khi khởi tạo, wrapper chứa các phần tử Java đại diện cho Employee đã được nạp. Mỗi phần tử có thể là entity đầy đủ hoặc chứa association khác dưới dạng proxy/lazy reference.
+After initialization, the wrapper holds Java elements representing the loaded Employees. Each element may be a full entity or contain further associations as proxies/lazy references.
 
-### 4.3. Wrapper không có primary key riêng
+### 4.3. A Wrapper Has No Primary Key of Its Own
 
-Collection wrapper không phải một hàng database độc lập và không có entity identifier riêng. Nó thường gắn với:
+A collection wrapper is not an independent database row and has no entity identifier of its own. It is typically associated with:
 
-- **Owner:** entity chứa collection, ví dụ Department#10.
-- **Role:** tên association, ví dụ `Department.employees`.
-- **Key:** giá trị khóa owner dùng để truy vấn phần tử liên quan.
-- **Collection state:** phần tử hiện tại, trạng thái khởi tạo và thông tin phục vụ dirty checking.
+- **Owner:** the entity holding the collection, e.g., Department#10.
+- **Role:** the association name, e.g., `Department.employees`.
+- **Key:** the owner key value used to query related elements.
+- **Collection state:** current elements, initialization state, and information supporting dirty checking.
 
-Các hàng Employee có primary key riêng. Collection wrapper chỉ quản lý association giữa Department và tập Employee.
+Employee rows have their own primary keys. The collection wrapper only manages the association between Department and the set of Employees.
 
-Với `@ManyToMany`, wrapper quản lý collection entity liên quan và Hibernate còn phải tương tác với join table. Wrapper vẫn không phải join table hay một entity tự động.
+With `@ManyToMany`, the wrapper manages the collection of related entities and Hibernate must also interact with the join table. Even then, the wrapper is neither a join table nor an automatic entity.
 
-## 5. Hai cơ chế có thể xuất hiện cùng lúc
+## 5. Both Mechanisms Can Appear Together
 
-Một collection wrapper sau khi khởi tạo không có nghĩa mọi association bên trong đều đã được khởi tạo.
+An initialized collection wrapper does not mean every association inside it is already initialized.
 
-Giả sử Department có danh sách Employee; mỗi Employee lại có một Department lazy association:
+Suppose Department has a list of Employees, and each Employee in turn has a lazy Department association:
 
 ```java
 Department department = em.find(Department.class, 10L);
@@ -344,15 +344,15 @@ for (Employee employee : employees) {
 }
 ```
 
-Sau khi tải collection:
+After loading the collection:
 
-- `department.getEmployees()` có thể là một collection wrapper đã initialized.
-- Các Employee trong collection đã có state cần thiết theo SELECT.
-- `employee.getDepartment()` có thể là proxy đại diện cho Department.
-- Nếu association Department#10 đã nằm trong persistence context, Hibernate có thể dùng cùng managed identity thay vì SELECT lại.
-- Nếu code truy cập một Department khác chưa được nạp, proxy đó có thể phát SELECT.
+- `department.getEmployees()` may be an initialized collection wrapper.
+- Employees in the collection already have the state retrieved by the SELECT.
+- `employee.getDepartment()` may be a proxy representing Department.
+- If Department#10 is already in the persistence context, Hibernate can reuse the same managed identity instead of re-SELECTing.
+- If code accesses another unloaded Department, that proxy can emit a SELECT.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
@@ -370,31 +370,31 @@ flowchart TD
     E2 --> P2
 ```
 
-Một collection có thể được initialized trong khi association của từng phần tử vẫn lazy. Tương tự, một entity proxy có thể initialized nhưng collection của entity đó vẫn là wrapper chưa initialized.
+A collection can be initialized while each element's associations remain lazy. Likewise, an entity proxy can be initialized while that entity's collections remain uninitialized wrappers.
 
-**Trạng thái khởi tạo là theo từng đối tượng/association**, không phải một cờ duy nhất cho toàn bộ graph.
+**Initialization state is per object/association**, not a single flag for the entire graph.
 
-## 6. So sánh trực tiếp entity proxy và collection wrapper
+## 6. Direct Comparison Between Entity Proxies and Collection Wrappers
 
-| Tiêu chí | Entity proxy | Collection wrapper |
+| Criterion | Entity proxy | Collection wrapper |
 |---|---|---|
-| Đại diện cho | Một entity cụ thể | Một association dạng tập hợp |
-| Ví dụ | `Department` được tham chiếu bởi Employee | `Department.employees` |
-| Kiểu Java bên ngoài | Thường nhìn như entity class hoặc proxy subclass | Thường nhìn như `List`/`Set`/`Map` |
-| Identifier | Đại diện cho ID của entity | Không có entity ID riêng; gắn với owner key/role |
-| Lazy initialization | Tải state của một entity | Tải các phần tử/trạng thái collection |
-| Trigger phổ biến | Gọi getter cần state trên proxy | Iterate, truy cập phần tử hoặc thao tác cần collection state |
-| SQL thường gặp | SELECT theo primary key | SELECT theo foreign key/owner key hoặc join table |
-| Theo dõi thay đổi | Theo dõi state của entity | Theo dõi add/remove/order/collection state |
-| Có thể chứa proxy không? | Không áp dụng theo nghĩa collection | **Có**, phần tử có thể chứa proxy ở association khác |
-| Có thể initialized riêng? | Có | Có |
-| Hết Session khi chưa initialized | Truy cập state thường có thể gây LazyInitializationException | Truy cập collection state thường có thể gây LazyInitializationException |
+| Represents | A specific entity | A collection-valued association |
+| Example | `Department` referenced by Employee | `Department.employees` |
+| External Java type | Usually appears as the entity class or proxy subclass | Usually appears as `List`/`Set`/`Map` |
+| Identifier | Represents the entity's ID | Has no entity ID of its own; tied to owner key/role |
+| Lazy initialization | Loads one entity's state | Loads collection elements/state |
+| Common trigger | Calling a getter needing state on the proxy | Iterating, accessing elements, or operations needing collection state |
+| Typical SQL | SELECT by primary key | SELECT by foreign key/owner key or join table |
+| Change tracking | Tracks entity state | Tracks add/remove/order/collection state |
+| Can contain proxies? | Not applicable in the collection sense | **Yes**, elements can hold proxies on other associations |
+| Can be initialized independently? | Yes | Yes |
+| Session closed while uninitialized | Accessing state can typically cause LazyInitializationException | Accessing collection state can typically cause LazyInitializationException |
 
-Một cách ghi nhớ: **proxy trả lời “entity này là ai và state của nó là gì khi cần?”; collection wrapper trả lời “tập phần tử thuộc association này gồm những gì và thay đổi ra sao?”**
+A helpful mnemonic: **a proxy answers "who is this entity and what is its state when needed?"; a collection wrapper answers "which elements belong to this association and how have they changed?"**
 
-## 7. SQL quan sát được ở từng trường hợp
+## 7. SQL Observed in Each Case
 
-### 7.1. Tải Employee, chưa truy cập Department
+### 7.1. Loading Employee Without Accessing Department
 
 Code:
 
@@ -402,7 +402,7 @@ Code:
 Employee employee = em.find(Employee.class, employeeId);
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT e.id, e.full_name, e.department_id
@@ -410,15 +410,15 @@ FROM employees e
 WHERE e.id = ?;
 ```
 
-Nếu `department` là lazy, Hibernate có thể tạo proxy/reference từ FK `department_id` mà chưa cần SELECT Department.
+If `department` is lazy, Hibernate can create a proxy/reference from the `department_id` FK without SELECTing Department yet.
 
-### 7.2. Truy cập Department proxy
+### 7.2. Accessing the Department Proxy
 
 ```java
 String name = employee.getDepartment().getName();
 ```
 
-SQL bổ sung có thể là:
+Additional SQL may be:
 
 ```sql
 SELECT d.id, d.name
@@ -426,9 +426,9 @@ FROM departments d
 WHERE d.id = ?;
 ```
 
-Nếu Department đã managed trong context, có thể không cần query mới. Nếu proxy đã initialized, cũng không cần tải lại.
+If Department is already managed in the context, a new query may not be needed. If the proxy is already initialized, it does not reload either.
 
-### 7.3. Tải Department, chưa truy cập collection
+### 7.3. Loading Department Without Accessing the Collection
 
 ```java
 Department department = em.find(Department.class, departmentId);
@@ -442,15 +442,15 @@ FROM departments d
 WHERE d.id = ?;
 ```
 
-Hibernate có thể đặt wrapper cho `employees` nhưng chưa tải các Employee.
+Hibernate can attach a wrapper for `employees` without loading the Employees yet.
 
-### 7.4. Khởi tạo collection wrapper
+### 7.4. Initializing the Collection Wrapper
 
 ```java
 int count = department.getEmployees().size();
 ```
 
-Nếu collection chưa initialized và mapping/operation cần dữ liệu đầy đủ, SQL có thể là:
+If the collection is uninitialized and the mapping/operation needs full data, SQL may be:
 
 ```sql
 SELECT e.id, e.full_name, e.department_id
@@ -458,11 +458,11 @@ FROM employees e
 WHERE e.department_id = ?;
 ```
 
-Có thể có cơ chế extra-lazy để thực hiện một số thao tác như count mà không nạp toàn bộ collection, nếu được cấu hình và hỗ trợ. Vì vậy, không kết luận mọi lần gọi `size()` đều bắt buộc hydrate toàn bộ collection trong mọi mapping.
+An extra-lazy mechanism may exist to execute certain operations like count without hydrating the entire collection, if configured and supported. Therefore, do not conclude every `size()` call must hydrate the whole collection in every mapping.
 
-### 7.5. Collection fetch join
+### 7.5. Collection Fetch Join
 
-Nếu query dùng:
+If the query uses:
 
 ```java
 List<Department> departments = em.createQuery(
@@ -476,15 +476,15 @@ List<Department> departments = em.createQuery(
     .getResultList();
 ```
 
-Hibernate có thể nạp Department và Employee trong cùng result set, đồng thời đánh dấu collection wrapper tương ứng đã initialized. Việc fetch join không có nghĩa wrapper biến mất; collection association vẫn được quản lý như collection của entity.
+Hibernate can hydrate Department and Employee from the same result set while marking the corresponding collection wrapper as initialized. Using a fetch join does not mean the wrapper disappears; the collection association is still managed as the entity's collection.
 
-## 8. Trạng thái initialized và các API quan sát
+## 8. Initialized State and Observation APIs
 
-Khi debug lazy loading, nên dùng API hỗ trợ của Hibernate/JPA thay vì suy đoán từ tên class runtime.
+When debugging lazy loading, use supported Hibernate/JPA APIs rather than guessing from runtime class names.
 
 ### 8.1. `Hibernate.isInitialized()`
 
-Hibernate cung cấp:
+Hibernate provides:
 
 ```java
 import org.hibernate.Hibernate;
@@ -496,9 +496,9 @@ boolean collectionInitialized =
         Hibernate.isInitialized(department.getEmployees());
 ```
 
-API này hữu ích để kiểm tra proxy hoặc persistent collection đã được khởi tạo hay chưa. Việc gọi getter để lấy association cần được cân nhắc nếu getter có logic riêng; trong entity đơn giản, getter thường chỉ trả field.
+This API is useful for checking whether a proxy or persistent collection has been initialized. Calling the getter to obtain the association should be done carefully if the getter has custom logic; in plain entities, getters usually just return the field.
 
-Ví dụ log:
+Logging example:
 
 ```java
 System.out.println(
@@ -512,11 +512,11 @@ System.out.println(
 );
 ```
 
-Trạng thái của hai đối tượng độc lập. Một cái có thể true, cái còn lại false.
+The states of the two objects are independent. One can be true while the other is false.
 
 ### 8.2. `PersistenceUnitUtil.isLoaded()`
 
-Jakarta Persistence có API chuẩn để kiểm tra trạng thái load:
+Jakarta Persistence has a standard API for checking load state:
 
 ```java
 PersistenceUnitUtil util =
@@ -529,56 +529,56 @@ boolean employeesLoaded =
         util.isLoaded(department, "employees");
 ```
 
-`isLoaded(entity, attributeName)` kiểm tra thuộc tính cụ thể đã được load theo ngữ nghĩa persistence provider. Đây là lựa chọn portable hơn khi application muốn tránh phụ thuộc trực tiếp vào Hibernate API.
+`isLoaded(entity, attributeName)` checks whether a specific attribute is loaded per persistence provider semantics. This is a more portable choice when an application wants to avoid direct dependency on Hibernate APIs.
 
-Không nhầm:
+Do not confuse:
 
-- `util.isLoaded(entity)` nói về trạng thái load theo định nghĩa API.
-- `util.isLoaded(entity, "association")` nói về thuộc tính cụ thể.
-- `Hibernate.isInitialized(object)` là API Hibernate để kiểm tra proxy/collection.
+- `util.isLoaded(entity)` refers to load state per the API definition.
+- `util.isLoaded(entity, "association")` refers to a specific attribute.
+- `Hibernate.isInitialized(object)` is the Hibernate API for checking a proxy/collection.
 
 ### 8.3. `Hibernate.initialize()`
 
-Hibernate có thể chủ động khởi tạo proxy hoặc collection:
+Hibernate can proactively initialize a proxy or collection:
 
 ```java
 Hibernate.initialize(employee.getDepartment());
 Hibernate.initialize(department.getEmployees());
 ```
 
-Lệnh này hữu ích trong một số tình huống, nhưng không phải giải pháp fetch plan tổng quát. Nếu gọi trong vòng lặp với hàng trăm entity, nó vẫn có thể tạo N+1.
+This command is useful in some situations, but is not a general fetch-plan solution. If called in a loop over hundreds of entities, it can still produce N+1.
 
-`Hibernate.initialize(collection)` khởi tạo collection state; nó **không bảo đảm mọi association lazy bên trong từng phần tử đều được khởi tạo**.
+`Hibernate.initialize(collection)` initializes the collection state; it **does not guarantee all lazy associations inside each element are initialized**.
 
-Ví dụ:
+Example:
 
 ```java
 Hibernate.initialize(department.getEmployees());
 
 for (Employee employee : department.getEmployees()) {
-    // Employee có thể đã có state, nhưng association khác
-    // như employee.getManager() vẫn có thể là proxy chưa init.
+    // Employee may already have state, yet another association
+    // such as employee.getManager() may still be an uninitialized proxy.
 }
 ```
 
 ### 8.4. `Hibernate.isPropertyInitialized()`
 
-Trong những mapping phù hợp, có thể kiểm tra thuộc tính của entity:
+In appropriate mappings, you can check an entity's property:
 
 ```java
 boolean nameLoaded =
         Hibernate.isPropertyInitialized(department, "name");
 ```
 
-API này hữu ích khi làm việc với enhanced entities/lazy attributes. Nó không thay thế việc thiết kế query có fetch plan rõ ràng cho use case.
+This API is useful when working with enhanced entities/lazy attributes. It does not replace designing queries with explicit fetch plans for each use case.
 
-## 9. Bytecode enhancement và lazy attribute interception
+## 9. Bytecode Enhancement and Lazy Attribute Interception
 
-Entity proxy subclass không phải cơ chế lazy duy nhất của Hibernate. Hibernate còn hỗ trợ **bytecode enhancement** để bổ sung khả năng interception vào chính class entity.
+Entity proxy subclasses are not Hibernate's only lazy mechanism. Hibernate also supports **bytecode enhancement** to add interception capabilities directly into entity classes.
 
-### 9.1. Enhanced entity khác subclass proxy như thế nào?
+### 9.1. How Does an Enhanced Entity Differ from a Subclass Proxy?
 
-Trong subclass proxy:
+In subclass proxying:
 
 ```text
 Department
@@ -586,30 +586,30 @@ Department
     |
 Generated proxy subclass
     |
-    +-- đại diện entity chưa tải
+    +-- represents unloaded entity
 ```
 
-Trong bytecode enhancement:
+In bytecode enhancement:
 
 ```text
 Enhanced Department class
     |
     +-- field access interception
     +-- attribute lazy-loading metadata
-    +-- dirty tracking support (tùy enhancement)
+    +-- dirty tracking support (depending on enhancement)
 ```
 
-Class entity được instrumented trong quá trình build hoặc theo cơ chế enhancement được cấu hình. Khi code truy cập một lazy attribute, interceptor có thể yêu cầu Hibernate nạp thuộc tính đó.
+The entity class is instrumented during the build or according to the configured enhancement mechanism. When code accesses a lazy attribute, the interceptor can ask Hibernate to load that attribute.
 
-Vì vậy:
+Thus:
 
-- **Entity proxy** là một đối tượng đại diện cho entity, thường dùng subclass proxy trong cơ chế truyền thống.
-- **Enhanced entity** vẫn là instance của entity class đã được instrumented, có interceptor hỗ trợ lazy attributes.
-- **Collection wrapper** vẫn là đối tượng quản lý association collection; enhancement không biến collection wrapper thành entity proxy.
+- **Entity proxy** is a placeholder object for an entity, typically using a subclass proxy in the traditional mechanism.
+- **Enhanced entity** remains an instance of the instrumented entity class with an interceptor supporting lazy attributes.
+- **Collection wrapper** remains the object managing a collection association; enhancement does not turn a collection wrapper into an entity proxy.
 
-### 9.2. Lazy basic attributes
+### 9.2. Lazy Basic Attributes
 
-Một thuộc tính cơ bản có thể được đánh dấu lazy:
+A basic attribute can be marked lazy:
 
 ```java
 @Basic(fetch = FetchType.LAZY)
@@ -617,15 +617,15 @@ Một thuộc tính cơ bản có thể được đánh dấu lazy:
 private String largeDescription;
 ```
 
-Theo Jakarta Persistence, LAZY cho basic attribute là một hint; để Hibernate thực sự trì hoãn tải field này, thường cần bytecode enhancement và cấu hình phù hợp.
+Under Jakarta Persistence, LAZY for basic attributes is a hint; for Hibernate to actually defer loading this field, bytecode enhancement and proper configuration are usually required.
 
-Nếu entity được load nhưng `largeDescription` chưa cần, Hibernate có thể chỉ tải các field khác. Khi getter được gọi, interceptor yêu cầu tải lazy group tương ứng.
+If the entity is loaded while `largeDescription` is not yet needed, Hibernate can load only the other fields. When the getter is called, the interceptor requests loading the corresponding lazy group.
 
-### 9.3. Lazy group
+### 9.3. Lazy Groups
 
-Hibernate có thể nhóm các lazy attributes. Nếu một thuộc tính trong nhóm được truy cập, các thuộc tính cùng lazy group có thể được nạp cùng nhau. Có thể dùng annotation Hibernate như `@LazyGroup` để kiểm soát grouping ở các phiên bản hỗ trợ.
+Hibernate can group lazy attributes. If one attribute in the group is accessed, attributes in the same lazy group can be loaded together. Hibernate annotations like `@LazyGroup` can be used to control grouping in supported versions.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Basic(fetch = FetchType.LAZY)
@@ -637,40 +637,40 @@ private byte[] documentContent;
 private String documentText;
 ```
 
-Nếu truy cập một field trong group, provider có thể tải cả group. Chi tiết phụ thuộc enhancement, mapping và phiên bản Hibernate.
+If one field in the group is accessed, the provider can load the entire group. Details depend on enhancement, mapping, and Hibernate version.
 
-### 9.4. Enhancement hỗ trợ lazy to-one
+### 9.4. Enhancement Supporting Lazy To-One
 
-Bytecode enhancement cũng có thể hỗ trợ lazy loading cho to-one association theo cơ chế không cần subclass proxy thông thường (no-proxy/lazy attribute interception tùy mapping và phiên bản). Điều này hữu ích khi entity class/method có giới hạn khiến subclass proxy khó sử dụng.
+Bytecode enhancement can also support lazy loading for to-one associations via a mechanism that does not need traditional subclass proxies (no-proxy/lazy attribute interception depending on mapping and version). This is helpful when entity class/method restrictions make subclass proxies difficult to use.
 
-Tuy nhiên, enhancement không có nghĩa mọi lazy behavior tự động hoạt động chỉ vì thêm plugin. Phải cấu hình build-time/runtime enhancement đúng cách và kiểm tra bytecode thực tế. Không giả định một entity được enhanced chỉ từ việc ứng dụng chạy thành công.
+However, enhancement does not mean all lazy behavior automatically works simply from adding a plugin. Build-time/runtime enhancement must be configured properly and actual bytecode verified. Do not assume an entity is enhanced merely because the application runs successfully.
 
-## 10. Collection wrapper vẫn cần thiết khi dùng bytecode enhancement
+## 10. Collection Wrappers Are Still Needed When Using Bytecode Enhancement
 
-Một hiểu nhầm là bytecode enhancement thay thế hoàn toàn collection wrapper. Thực tế, enhancement và persistent collection giải quyết hai trách nhiệm khác nhau:
+One misconception is that bytecode enhancement completely replaces collection wrappers. In reality, enhancement and persistent collections address two different responsibilities:
 
-- Enhancement intercept việc truy cập field/attribute trên entity và có thể hỗ trợ lazy basic/to-one loading, dirty tracking.
-- Collection wrapper quản lý nội dung association đa trị, trạng thái initialized, snapshot và các thay đổi collection.
+- Enhancement intercepts field/attribute access on the entity and can support lazy basic/to-one loading and dirty tracking.
+- Collection wrappers manage the contents of multi-valued associations, initialized state, snapshots, and collection changes.
 
-Ví dụ Department được enhanced nhưng `employees` vẫn có thể là `PersistentBag` hoặc wrapper tương ứng:
+For example, Department is enhanced, yet `employees` can still be a `PersistentBag` or corresponding wrapper:
 
 ```java
 Department department = em.find(Department.class, id);
 
-// Attribute field có thể được intercept theo enhancement.
-// Giá trị collection vẫn được quản lý bởi persistent wrapper.
+// Attribute fields may be intercepted by enhancement.
+// The collection value is still managed by a persistent wrapper.
 List<Employee> employees = department.getEmployees();
 ```
 
-Khi truy cập collection, wrapper xử lý lazy initialization. Khi collection thay đổi, wrapper có thể ghi nhận phần tử được thêm/xóa để Hibernate đồng bộ association khi flush.
+When the collection is accessed, the wrapper handles lazy initialization. When the collection changes, the wrapper can record added/removed elements so Hibernate synchronizes the association at flush.
 
-Đừng gộp mọi thứ thành khái niệm “proxy”: enhancement interceptor, entity proxy và persistent collection wrapper là các cơ chế liên quan nhưng khác nhau.
+Do not lump everything under the term "proxy": enhancement interceptors, entity proxies, and persistent collection wrappers are related but distinct mechanisms.
 
-## 11. Collection wrapper và dirty checking
+## 11. Collection Wrappers and Dirty Checking
 
-Collection wrapper không chỉ trì hoãn SELECT. Nó còn giúp Hibernate theo dõi thay đổi trên association.
+Collection wrappers do more than defer SELECTs. They also help Hibernate track changes on associations.
 
-### 11.1. Thêm phần tử
+### 11.1. Adding Elements
 
 ```java
 Department department = em.find(Department.class, departmentId);
@@ -681,74 +681,74 @@ department.addEmployee(employee);
 em.persist(employee);
 ```
 
-Helper cập nhật cả hai phía:
+The helper updates both sides:
 
-- Thêm Employee vào collection Department.
-- Gán Department vào field Employee.department, là owning side FK.
+- Adds Employee to Department's collection.
+- Assigns Department to the `Employee.department` field, which is the owning-side FK.
 
-Hibernate có thể phát INSERT Employee với `department_id` phù hợp. Nếu chỉ thêm vào inverse collection `mappedBy` mà không gán owning side, FK có thể không được cập nhật như mong đợi.
+Hibernate can emit an Employee INSERT with the appropriate `department_id`. If you only add to the inverse `mappedBy` collection without setting the owning side, the FK may not be updated as expected.
 
-### 11.2. Xóa phần tử
+### 11.2. Removing Elements
 
 ```java
 department.getEmployees().remove(employee);
 employee.assignDepartment(null);
 ```
 
-Kết quả SQL phụ thuộc mapping, nullable FK, cascade và `orphanRemoval`. Collection wrapper theo dõi thay đổi; Hibernate có thể phát UPDATE FK thành NULL hoặc DELETE child nếu orphan removal được cấu hình.
+The resulting SQL depends on mapping, nullable FK, cascade, and `orphanRemoval`. The collection wrapper tracks changes; Hibernate can emit an UPDATE setting the FK to NULL or DELETE the child if orphan removal is configured.
 
-### 11.3. Collection snapshot
+### 11.3. Collection Snapshots
 
-Hibernate thường giữ thông tin snapshot để so sánh collection state ở thời điểm flush. Nó có thể xác định phần tử được thêm/xóa, thứ tự thay đổi hoặc association cần cập nhật.
+Hibernate usually retains snapshot information to compare collection state at flush time. It can identify added/removed elements, order changes, or associations needing updates.
 
-Điều này khác với dirty checking scalar field của entity:
+This differs from entity scalar field dirty checking:
 
-- Entity state theo dõi các thuộc tính như name, quantity, status.
-- Collection state theo dõi các phần tử và quan hệ trong collection.
+- Entity state tracks attributes such as name, quantity, status.
+- Collection state tracks elements and relationships in the collection.
 
-### 11.4. Thay thế collection bằng collection mới
+### 11.4. Replacing the Collection with a New Collection
 
-Không nên tùy tiện gán collection field sang một collection Java khác trong khi entity managed:
+Do not arbitrarily reassign a collection field to another Java collection while the entity is managed:
 
 ```java
 department.setEmployees(new ArrayList<>());
 ```
 
-Nếu Hibernate đang quản lý một persistent wrapper, việc thay tham chiếu có thể gây khó khăn cho dirty checking, orphan removal hoặc lỗi liên quan collection dereference. Thường nên thay đổi collection đang được quản lý qua các thao tác add/remove có kiểm soát, hoặc thiết kế setter để đồng bộ phần tử và giữ wrapper theo pattern phù hợp.
+If Hibernate is managing a persistent wrapper, replacing the reference can interfere with dirty checking, orphan removal, or cause errors related to collection dereferencing. It is generally better to mutate the managed collection through controlled add/remove operations, or design setters to synchronize elements and keep the wrapper per appropriate patterns.
 
-## 12. Extra-lazy collection: thao tác mà không tải toàn bộ phần tử
+## 12. Extra-Lazy Collections: Operating Without Loading All Elements
 
-Hibernate có chiến lược extra-lazy cho một số collection mapping. Với chiến lược này, một số thao tác có thể được thực hiện bằng SQL riêng mà không cần khởi tạo toàn bộ collection.
+Hibernate has an extra-lazy strategy for certain collection mappings. With this strategy, some operations can be performed with dedicated SQL without initializing the entire collection.
 
-Ví dụ về ý tưởng:
+Conceptual examples:
 
-- `size()` có thể dùng COUNT.
-- `contains(element)` có thể kiểm tra sự tồn tại bằng truy vấn.
-- Truy cập một phần tử theo index có thể truy vấn riêng với collection có thứ tự phù hợp.
+- `size()` may use COUNT.
+- `contains(element)` may check existence via query.
+- Accessing an element by index may query separately on suitably ordered collections.
 
-Trong Hibernate, cấu hình có thể sử dụng annotation như `@LazyCollection(LazyCollectionOption.EXTRA)` ở các phiên bản hỗ trợ; API/khuyến nghị cụ thể có thể thay đổi giữa các phiên bản. Đây là extension Hibernate, không phải chuẩn JPA.
+In Hibernate, configuration may use annotations like `@LazyCollection(LazyCollectionOption.EXTRA)` in supported versions; exact APIs/recommendations may change across versions. This is a Hibernate extension, not a JPA standard.
 
-Extra-lazy không có nghĩa collection đã initialized. Nó có thể cho phép một thao tác riêng trả kết quả trong khi wrapper vẫn chưa nạp toàn bộ collection.
+Extra-lazy does not mean the collection is initialized. It can allow a specific operation to return a result while the wrapper still has not loaded the full collection.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 PersistentCollection (uninitialized)
     |
     +-- size() -> SELECT COUNT(...)
-    |              wrapper có thể vẫn uninitialized
+    |              wrapper may remain uninitialized
     |
-    +-- iterator() -> SELECT các phần tử
-                     wrapper được initialized
+    +-- iterator() -> SELECT elements
+                     wrapper becomes initialized
 ```
 
-Không áp dụng giả định extra-lazy cho mọi collection, mọi method hoặc mọi phiên bản Hibernate. Kiểm tra SQL thực tế và semantics của mapping.
+Do not assume extra-lazy behavior applies to every collection, every method, or every Hibernate version. Verify actual SQL and mapping semantics.
 
-## 13. Vòng đời Session ảnh hưởng cả proxy và collection wrapper
+## 13. Session Lifecycle Affects Both Proxies and Collection Wrappers
 
-Cả entity proxy chưa khởi tạo và collection wrapper chưa khởi tạo đều cần persistence context hợp lệ để tải dữ liệu.
+Both uninitialized entity proxies and uninitialized collection wrappers require a valid persistence context to load data.
 
-### 13.1. Truy cập trong Session còn mở
+### 13.1. Accessing Within an Open Session
 
 ```java
 Department department = em.find(Department.class, id);
@@ -760,9 +760,9 @@ for (Employee employee : department.getEmployees()) {
 }
 ```
 
-Collection được khởi tạo khi EntityManager còn mở. Sau khi collection initialized, dữ liệu phần tử đã có thể được dùng sau khi context đóng, miễn là không cần lazy association chưa được khởi tạo khác.
+The collection is initialized while the EntityManager is open. Once initialized, element data can generally still be read after the context closes, provided no other uninitialized lazy associations are needed.
 
-### 13.2. Truy cập proxy sau khi Session đóng
+### 13.2. Accessing a Proxy After the Session Closes
 
 ```java
 Department reference;
@@ -776,15 +776,15 @@ try {
     em.close();
 }
 
-// Nếu reference vẫn chưa initialized:
+// If reference is still uninitialized:
 System.out.println(reference.getName());
 ```
 
-Nếu proxy chưa initialized và không còn Session hợp lệ để tải, Hibernate có thể ném `LazyInitializationException`.
+If the proxy is uninitialized and no valid Session remains to load it, Hibernate can throw `LazyInitializationException`.
 
-Nếu chỉ gọi `getId()` trong cơ chế proxy thông thường, identifier có thể vẫn đọc được. Nhưng đừng dựa vào điều này như một cách tải dữ liệu sau khi đóng Session.
+If only `getId()` is called in a standard proxy mechanism, the identifier may still be readable. However, do not rely on this as a way to load data after closing the Session.
 
-### 13.3. Truy cập collection wrapper sau khi Session đóng
+### 13.3. Accessing a Collection Wrapper After the Session Closes
 
 ```java
 List<Employee> employees;
@@ -798,15 +798,15 @@ try {
     em.close();
 }
 
-// Nếu collection chưa initialized, thao tác này có thể lỗi.
+// If the collection is uninitialized, this operation may fail.
 System.out.println(employees.size());
 ```
 
-Collection wrapper còn tồn tại như một object Java, nhưng nó không thể tự kết nối database sau khi context đã đóng. Kết quả thường là `LazyInitializationException`.
+The collection wrapper still exists as a Java object, yet it cannot connect to the database on its own after the context has closed. The result is usually `LazyInitializationException`.
 
-### 13.4. Initialized object vẫn dùng được sau close
+### 13.4. Initialized Objects Remain Usable After Close
 
-Nếu proxy/collection đã được initialized khi Session còn mở, state đã nạp thường vẫn có thể đọc sau khi Session đóng:
+If a proxy/collection was initialized while the Session was open, already-loaded state can usually still be read after the Session closes:
 
 ```java
 Hibernate.initialize(department.getEmployees());
@@ -817,25 +817,25 @@ for (Employee employee : department.getEmployees()) {
 }
 ```
 
-Tuy nhiên, association bên trong Employee vẫn có thể là proxy chưa khởi tạo. Việc collection đã initialized không chứng minh toàn bộ object graph đã sẵn sàng.
+However, associations inside Employee may still be uninitialized proxies. Having an initialized collection does not prove the entire object graph is ready.
 
-## 14. Phân biệt lỗi lazy initialization theo loại đối tượng
+## 14. Distinguishing Lazy Initialization Errors by Object Type
 
-| Tình huống | Đối tượng chưa khởi tạo | Thao tác gây lỗi sau khi Session đóng |
+| Scenario | Uninitialized object | Operation causing error after Session close |
 |---|---|---|
-| Employee có Department lazy | Entity proxy/reference | Gọi getter cần state của Department |
-| Department có Employee lazy | Collection wrapper | Iterate, lấy phần tử hoặc thao tác cần collection state |
-| Employee có Manager lazy | Entity proxy/reference bên trong collection | Gọi getter state Manager sau khi collection đã tải |
-| Department có Projects lazy | Collection wrapper khác | Truy cập collection Projects sau close |
-| Entity enhanced có basic field lazy | Attribute interceptor trên entity | Truy cập lazy field sau close |
+| Employee has lazy Department | Entity proxy/reference | Calling a getter needing Department state |
+| Department has lazy Employees | Collection wrapper | Iterating, getting elements, or operations needing collection state |
+| Employee has lazy Manager | Entity proxy/reference inside collection | Calling Manager state getter after collection is loaded |
+| Department has lazy Projects | Another collection wrapper | Accessing Projects collection after close |
+| Enhanced entity has lazy basic field | Attribute interceptor on entity | Accessing lazy field after close |
 
-Không phải mọi getter sau close đều lỗi. Getter của field đã được nạp bình thường vẫn có thể dùng. Lỗi xuất hiện khi thao tác yêu cầu Hibernate tải state chưa khởi tạo mà không còn context phù hợp.
+Not every getter after close fails. Getters of normally loaded fields remain usable. Errors occur when an operation asks Hibernate to load uninitialized state without an appropriate context remaining.
 
-## 15. Cách nhận diện trong lúc debug
+## 15. How to Identify During Debugging
 
-### 15.1. Không chỉ nhìn tên class runtime
+### 15.1. Do Not Look Only at Runtime Class Names
 
-Có thể in:
+You can print:
 
 ```java
 Object departmentRef = employee.getDepartment();
@@ -845,9 +845,9 @@ System.out.println(departmentRef.getClass().getName());
 System.out.println(employeesRef.getClass().getName());
 ```
 
-Bạn có thể thấy class proxy được sinh động hoặc class implementation collection của Hibernate. Tuy nhiên, **không viết business logic dựa trên tên class cụ thể**. Tên implementation là chi tiết nội bộ, có thể thay đổi giữa phiên bản hoặc mapping.
+You may see a dynamically generated proxy class or Hibernate's collection implementation class. However, **do not write business logic based on specific class names**. Implementation names are internal details that can change across versions or mappings.
 
-### 15.2. Dùng API trạng thái
+### 15.2. Use State APIs
 
 ```java
 System.out.println(
@@ -861,7 +861,7 @@ System.out.println(
 );
 ```
 
-Với JPA:
+With JPA:
 
 ```java
 PersistenceUnitUtil util = emf.getPersistenceUnitUtil();
@@ -875,9 +875,9 @@ System.out.println(
 );
 ```
 
-### 15.3. Kiểm tra SQL
+### 15.3. Inspect SQL
 
-Bật SQL log trong môi trường phát triển:
+Enable SQL logging in development:
 
 ```xml
 <property name="hibernate.show_sql" value="true"/>
@@ -885,26 +885,26 @@ Bật SQL log trong môi trường phát triển:
 <property name="hibernate.use_sql_comments" value="true"/>
 ```
 
-Quan sát:
+Observe:
 
-- SELECT theo primary key của entity khi proxy được khởi tạo.
-- SELECT theo FK/owner key khi collection wrapper được khởi tạo.
-- SELECT bổ sung khi phần tử collection chứa to-one proxy được truy cập.
-- Không có SELECT khi entity/collection đã được đáp ứng từ persistence context hoặc cache.
+- SELECT by entity primary key when a proxy initializes.
+- SELECT by FK/owner key when a collection wrapper initializes.
+- Additional SELECTs when to-one proxies on collection elements are accessed.
+- No SELECT when the entity/collection is satisfied from the persistence context or cache.
 
-SQL cụ thể phụ thuộc dialect, fetch plan, query, cache và mapping. Đừng dựa vào một trace để suy ra mọi proxy hoặc wrapper đều phát đúng một SELECT.
+Exact SQL depends on dialect, fetch plan, query, cache, and mapping. Do not rely on one trace to infer that every proxy or wrapper emits exactly one SELECT.
 
-## 16. Proxy và collection wrapper không phải DTO
+## 16. Proxies and Collection Wrappers Are Not DTOs
 
-Một số ứng dụng muốn trả entity ra REST response và hy vọng Hibernate proxy/wrapper sẽ hoạt động như object dữ liệu thông thường. Điều này thường tạo ra vấn đề:
+Some applications try to return entities in REST responses hoping Hibernate proxies/wrappers will behave like plain data objects. This typically creates problems:
 
-- JSON serializer gọi getter lazy, kích hoạt SELECT ngoài dự kiến.
-- Serializer cố duyệt collection wrapper chưa initialized sau khi Session đóng, gây LazyInitializationException.
-- Proxy subclass có thể làm serializer nhận diện class hoặc property không như mong muốn.
-- Quan hệ hai chiều có thể tạo vòng lặp khi serialize.
-- API vô tình công khai association mà client không nên truy cập.
+- JSON serializers invoke lazy getters, triggering unexpected SELECTs.
+- Serializers attempt to iterate uninitialized collection wrappers after the Session closes, causing LazyInitializationException.
+- Proxy subclasses can cause serializers to misidentify classes or properties.
+- Bidirectional relationships can create serialization loops.
+- The API accidentally exposes associations clients should not access.
 
-Proxy và wrapper là **cơ chế quản lý persistence**, không phải mô hình response. Nên chuyển dữ liệu sang DTO trong transaction có fetch plan rõ:
+Proxies and wrappers are **persistence management mechanisms**, not response models. Convert data to DTOs inside a transaction with a clear fetch plan:
 
 ```java
 public record EmployeeResponse(
@@ -932,13 +932,13 @@ List<EmployeeResponse> result = em.createQuery(
     .getResultList();
 ```
 
-DTO chứa dữ liệu cần thiết và không phụ thuộc vào Session sau khi được tạo.
+The DTO contains the needed data and does not depend on the Session once created.
 
-## 17. Tác động tới equals(), hashCode() và toString()
+## 17. Impact on equals(), hashCode(), and toString()
 
-### 17.1. Không truy cập lazy association trong equals/hashCode
+### 17.1. Do Not Access Lazy Associations in equals/hashCode
 
-Nếu `equals()` hoặc `hashCode()` đọc một association lazy:
+If `equals()` or `hashCode()` reads a lazy association:
 
 ```java
 @Override
@@ -947,28 +947,28 @@ public int hashCode() {
 }
 ```
 
-method này có thể kích hoạt proxy hoặc collection wrapper. Hệ quả:
+this method can trigger proxies or collection wrappers. Consequences:
 
-- Một thao tác thêm entity vào `HashSet` có thể bất ngờ phát SQL.
-- Equality có thể đi sâu vào object graph và gây vòng lặp.
-- Hash thay đổi khi collection/association thay đổi.
-- Entity detached có thể ném LazyInitializationException khi equality được gọi.
+- Adding an entity to a `HashSet` can unexpectedly emit SQL.
+- Equality can traverse deep into the object graph and cause loops.
+- Hash codes change when collections/associations change.
+- Detached entities can throw LazyInitializationException when equality is called.
 
-Nên dựa trên định danh hoặc business key bất biến được thiết kế rõ, không đưa toàn bộ graph association vào equality.
+Base equality on identifiers or well-designed immutable business keys, and do not include the whole association graph in equality.
 
-### 17.2. toString() có thể tạo N+1
+### 17.2. toString() Can Cause N+1
 
-Một `toString()` được sinh tự động hoặc viết tay mà in `department` và `employees` có thể khởi tạo proxy/wrapper. Logging một danh sách entity có thể vô tình chạy hàng trăm SELECT.
+An auto-generated or hand-written `toString()` that prints `department` and `employees` can initialize proxies/wrappers. Logging a list of entities can inadvertently run hundreds of SELECTs.
 
-Nên log ID và scalar fields có sẵn; không tự động duyệt association lazy trong `toString()`.
+Log IDs and available scalar fields; do not automatically traverse lazy associations inside `toString()`.
 
-### 17.3. Lombok `@Data` trên entity
+### 17.3. Lombok `@Data` on Entities
 
-`@Data` có thể sinh `equals/hashCode/toString` dựa trên nhiều field, bao gồm association. Với entity Hibernate, điều này có thể gây lazy loading, vòng lặp hai chiều và hash không ổn định.
+`@Data` can generate `equals/hashCode/toString` based on many fields, including associations. For Hibernate entities, this can cause lazy loading, bidirectional loops, and unstable hashes.
 
-Nếu dùng Lombok, chọn annotation tường minh như `@Getter` và tự thiết kế object methods theo identity semantics của entity. Không xem entity là POJO không có lifecycle ORM.
+If using Lombok, choose explicit annotations such as `@Getter` and design object methods around the entity's identity semantics. Do not treat entities as POJOs without an ORM lifecycle.
 
-## 18. Những cách tải association và tác động tới wrapper/proxy
+## 18. Ways to Load Associations and Their Effect on Wrappers/Proxies
 
 ### 18.1. JOIN FETCH
 
@@ -984,7 +984,7 @@ List<Department> departments = em.createQuery(
     .getResultList();
 ```
 
-Collection wrapper vẫn quản lý `employees`, nhưng state đã được nạp trong query. Các phần tử Employee có thể tiếp tục chứa proxy cho association khác không được fetch.
+The collection wrapper still manages `employees`, yet its state has been loaded in the query. Employee elements may still hold proxies for other unfetched associations.
 
 ### 18.2. EntityGraph
 
@@ -1002,9 +1002,9 @@ List<Department> departments = em.createQuery(
     .getResultList();
 ```
 
-EntityGraph mô tả association cần tải. Provider có thể dùng join hoặc các SELECT khác; wrapper/proxy là cách thể hiện object state trong persistence context, không bị loại bỏ chỉ vì graph được áp dụng.
+EntityGraph describes associations to load. The provider may use joins or separate SELECTs; wrappers/proxies are how object state is represented in the persistence context and are not removed just because a graph is applied.
 
-### 18.3. Batch fetching
+### 18.3. Batch Fetching
 
 ```java
 @OneToMany(mappedBy = "department", fetch = FetchType.LAZY)
@@ -1012,145 +1012,144 @@ EntityGraph mô tả association cần tải. Provider có thể dùng join ho�
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Batch fetching gom nhiều collection wrapper đang chờ khởi tạo vào một số truy vấn theo nhóm. Nó không biến wrapper thành collection Java thuần; wrapper vẫn theo dõi initialization và dirty state.
+Batch fetching groups multiple collection wrappers awaiting initialization into grouped queries. It does not turn a wrapper into a plain Java collection; the wrapper still tracks initialization and dirty state.
 
-### 18.4. DTO projection
+### 18.4. DTO Projection
 
-Projection thường không tạo entity proxy hay collection wrapper cho phần dữ liệu chỉ được trả dưới dạng scalar/DTO. Nếu query trả entity cùng DTO hoặc entity graph phức tạp, các association vẫn có semantics riêng.
+Projections typically do not create entity proxies or collection wrappers for data returned strictly as scalars/DTOs. If a query returns entities alongside DTOs or complex entity graphs, associations still retain their own semantics.
 
-Khi mục tiêu chỉ là đọc một số field, projection giúp tránh cả việc tạo object graph lớn lẫn lazy loads không cần thiết.
+When the goal is purely reading a few fields, projections avoid both creating large object graphs and unnecessary lazy loads.
 
-## 19. Các nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Proxy và wrapper đều là “một loại proxy” | Proxy đại diện entity; wrapper quản lý collection association |
-| Collection wrapper là một entity | Nó không có entity identity riêng; gắn với owner/role/key |
-| Khởi tạo collection đồng nghĩa mọi entity con đã nạp mọi association | Child entity vẫn có thể chứa proxy/lazy attributes |
-| Khởi tạo entity proxy đồng nghĩa collection của entity đã nạp | Collection wrapper vẫn có thể uninitialized |
-| Gọi getId() luôn phát SELECT | Với proxy thông thường, identifier thường có thể đọc mà không khởi tạo |
-| Có proxy/reference nghĩa bản ghi chắc chắn tồn tại | getReference có thể trì hoãn xác nhận tồn tại |
-| `size()` luôn tải toàn bộ collection | Extra-lazy có thể dùng COUNT hoặc query riêng nếu cấu hình hỗ trợ |
-| Bytecode enhancement loại bỏ collection wrapper | Enhancement và persistent collection giải quyết hai trách nhiệm khác nhau |
-| JOIN FETCH làm wrapper biến mất | Wrapper có thể được đánh dấu initialized từ result set |
-| Đóng Session làm proxy/wrapper biến mất | Java object vẫn tồn tại; chỉ không thể lazy-load state chưa khởi tạo |
-| Entity proxy luôn có class runtime bằng entity class | Subclass proxy có thể có class runtime được sinh động |
-| Có thể dựa vào class name để phát hiện proxy | Nên dùng Hibernate/JPA API trạng thái |
-| OSIV khiến lazy loads miễn phí | Lazy loads vẫn phát SQL và có thể gây N+1 |
-| DTO và proxy là cùng một loại reference | DTO chứa dữ liệu đã chiếu; proxy phụ thuộc persistence context |
+| Proxies and wrappers are "the same kind of proxy" | Proxies represent entities; wrappers manage collection associations |
+| A collection wrapper is an entity | It has no entity identity of its own; tied to owner/role/key |
+| Initializing a collection means child entities loaded all associations | Child entities can still hold proxies/lazy attributes |
+| Initializing an entity proxy means the entity's collections are loaded | Collection wrappers can still be uninitialized |
+| Calling `getId()` always emits a SELECT | With typical proxies, the identifier can usually be read without initialization |
+| Having a proxy/reference means the record definitely exists | `getReference` can defer existence verification |
+| `size()` always loads the entire collection | Extra-lazy may use COUNT or separate queries if configuration supports it |
+| Bytecode enhancement removes collection wrappers | Enhancement and persistent collections solve two different responsibilities |
+| JOIN FETCH makes the wrapper disappear | The wrapper can be marked initialized from the result set |
+| Closing the Session destroys the proxy/wrapper | Java objects remain; only uninitialized lazy state cannot lazy-load |
+| Entity proxies always have the entity class as runtime class | Subclass proxies can have dynamically generated runtime classes |
+| You can rely on class names to detect proxies | Use Hibernate/JPA state APIs |
+| OSIV makes lazy loads free | Lazy loads still emit SQL and can cause N+1 |
+| DTOs and proxies are the same kind of reference | DTOs hold projected data; proxies depend on the persistence context |
 
-## 20. Bài thực hành: quan sát proxy và wrapper riêng biệt
+## 20. Hands-On Exercises: Observing Proxies and Wrappers Separately
 
-### Bài A — Quan sát to-one proxy
+### Exercise A — Observing a To-One Proxy
 
-1. Tạo một Employee tham chiếu Department.
-2. Mở EntityManager mới.
-3. Tải Employee bằng `find`.
-4. Kiểm tra `Hibernate.isInitialized(employee.getDepartment())`.
-5. Gọi `getDepartment().getId()` và quan sát SQL.
-6. Gọi `getDepartment().getName()` và quan sát SQL.
-7. Giải thích tại sao identifier có thể đọc trước khi proxy được khởi tạo.
+1. Create an Employee referencing a Department.
+2. Open a new EntityManager.
+3. Load the Employee via `find`.
+4. Check `Hibernate.isInitialized(employee.getDepartment())`.
+5. Call `getDepartment().getId()` and observe SQL.
+6. Call `getDepartment().getName()` and observe SQL.
+7. Explain why the identifier can be read before the proxy is initialized.
 
-### Bài B — Quan sát collection wrapper
+### Exercise B — Observing a Collection Wrapper
 
-1. Tải Department bằng `find`.
-2. Lấy `department.getEmployees()`.
-3. In class runtime để quan sát implementation wrapper.
-4. Kiểm tra `Hibernate.isInitialized(collection)`.
-5. Duyệt collection.
-6. Kiểm tra initialized lần nữa và so SQL trước/sau.
+1. Load Department via `find`.
+2. Obtain `department.getEmployees()`.
+3. Print the runtime class to observe the wrapper implementation.
+4. Check `Hibernate.isInitialized(collection)`.
+5. Iterate the collection.
+6. Check initialized state again and compare SQL before/after.
 
-### Bài C — Collection đã initialized nhưng association con còn lazy
+### Exercise C — Initialized Collection with Still-Lazy Child Associations
 
-1. Tải Department và fetch collection Employee.
-2. Không fetch association `Employee.department` hoặc `Employee.manager`.
-3. Kiểm tra collection đã initialized.
-4. Kiểm tra từng to-one association.
-5. Truy cập một getter cần state và quan sát proxy có được khởi tạo không.
+1. Load Department and fetch the Employee collection.
+2. Do not fetch `Employee.department` or `Employee.manager`.
+3. Verify the collection is initialized.
+4. Check each to-one association.
+5. Access a getter needing state and observe whether the proxy initializes.
 
-### Bài D — Session đóng
+### Exercise D — Closed Session
 
-1. Lấy Employee và Department proxy trong EntityManager.
-2. Đóng EntityManager trước khi truy cập getter scalar chưa nạp.
-3. Quan sát LazyInitializationException.
-4. Thử lại sau khi initialize proxy trong Session.
-5. Lặp lại với collection wrapper và phân biệt kết quả.
+1. Obtain Employee and the Department proxy inside an EntityManager.
+2. Close the EntityManager before accessing an unloaded scalar getter.
+3. Observe LazyInitializationException.
+4. Retry after initializing the proxy inside the Session.
+5. Repeat with a collection wrapper and compare results.
 
-### Bài E — EntityGraph và JOIN FETCH
+### Exercise E — EntityGraph and JOIN FETCH
 
-Dùng cùng một tập dữ liệu, tải association bằng EntityGraph rồi bằng JOIN FETCH. Quan sát SQL, trạng thái initialized và số statement. Giải thích vì sao hai cách mô tả fetch plan khác nhau nhưng cả hai vẫn có thể dùng collection wrapper.
+Using the same dataset, load the association via EntityGraph and then via JOIN FETCH. Observe SQL, initialized state, and statement counts. Explain why two different ways of expressing fetch plans can both still use collection wrappers.
 
-### Bài F — Extra-lazy
+### Exercise F — Extra-Lazy
 
-Nếu phiên bản Hibernate/mapping hỗ trợ, thử cấu hình extra-lazy collection. Gọi `size()` rồi `iterator()`; quan sát câu COUNT và câu SELECT phần tử, kiểm tra wrapper còn initialized hay không.
+If your Hibernate version/mapping supports it, try configuring an extra-lazy collection. Call `size()` then `iterator()`; observe the COUNT statement and element SELECT, and check whether the wrapper is initialized.
 
-### Bài G — Bytecode enhancement
+### Exercise G — Bytecode Enhancement
 
-Bật Hibernate bytecode enhancement trong build theo hướng dẫn của phiên bản dự án. Đánh dấu một basic attribute lazy, kiểm tra property initialization trước/sau getter. So sánh enhanced entity với subclass proxy và collection wrapper.
+Enable Hibernate bytecode enhancement in the build according to your project version's guide. Mark a basic attribute lazy and check property initialization before/after the getter. Compare an enhanced entity with a subclass proxy and a collection wrapper.
 
-### Bài H — Logging và serialization
+### Exercise H — Logging and Serialization
 
-Trả một entity có lazy association qua serializer trong môi trường thử nghiệm. Quan sát getter nào gây SELECT hoặc LazyInitializationException. Chuyển sang DTO projection và so sánh.
+Pass an entity with lazy associations through a serializer in a test environment. Observe which getters cause SELECTs or LazyInitializationException. Switch to a DTO projection and compare.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**1. Entity proxy đại diện cho điều gì?**
+**1. What does an entity proxy represent?**
 
-Một entity cụ thể, thường có identifier đã biết nhưng state có thể chưa được nạp.
+A specific entity, usually with a known identifier, though its state may not be loaded yet.
 
-**2. Collection wrapper đại diện cho điều gì?**
+**2. What does a collection wrapper represent?**
 
-Một association dạng collection của owner, gồm role/key và trạng thái phần tử/khởi tạo.
+A collection-valued association of an owner, holding role/key and element/initialization state.
 
-**3. Collection wrapper có thể chứa entity proxy không?**
+**3. Can a collection wrapper contain entity proxies?**
 
-Có. Collection có thể được initialized nhưng association lazy bên trong các phần tử vẫn là proxy.
+Yes. A collection can be initialized while lazy associations inside its elements remain proxies.
 
-**4. Gọi `getId()` trên entity proxy có luôn phát SELECT không?**
+**4. Does calling `getId()` on an entity proxy always emit a SELECT?**
 
-Không nhất thiết. Với proxy thông thường, identifier thường được đọc mà không cần khởi tạo state.
+Not necessarily. With standard proxies, the identifier is usually readable without initializing state.
 
-**5. `Hibernate.initialize(collection)` có khởi tạo mọi association bên trong phần tử không?**
+**5. Does `Hibernate.initialize(collection)` initialize all associations inside elements?**
 
-Không. Nó khởi tạo collection state; association lazy của từng phần tử có thể vẫn chưa được nạp.
+No. It initializes the collection state; lazy associations on individual elements may remain unloaded.
 
-**6. Bytecode enhancement có thay thế collection wrapper không?**
+**6. Does bytecode enhancement replace collection wrappers?**
 
-Không. Enhancement intercept field/attribute trên entity; collection wrapper vẫn quản lý association đa trị.
+No. Enhancement intercepts fields/attributes on entities; collection wrappers still manage multi-valued associations.
 
-**7. Đóng Session có xóa proxy/wrapper không?**
+**7. Does closing a Session delete proxies/wrappers?**
 
-Không. Java object vẫn tồn tại, nhưng lazy state chưa khởi tạo không thể tự tải nếu không còn context phù hợp.
+No. The Java objects still exist, but uninitialized lazy state cannot load itself without an appropriate context.
 
-**8. Vì sao không nên kiểm tra proxy bằng tên class?**
+**8. Why should you not check for proxies by class name?**
 
-Class runtime là chi tiết triển khai và có thể thay đổi theo Hibernate version/cơ chế proxy. Dùng API trạng thái của Hibernate/JPA.
+Runtime class names are implementation details that can change across Hibernate versions/proxy mechanisms. Use Hibernate/JPA state APIs.
 
-**9. `@OneToOne(fetch = LAZY)` luôn hoạt động như proxy `@ManyToOne` không?**
+**9. Does `@OneToOne(fetch = LAZY)` always behave like a `@ManyToOne` proxy?**
 
-Không. Optionality, inverse side, bytecode enhancement và mapping ảnh hưởng khả năng lazy loading.
+No. Optionality, inverse side, bytecode enhancement, and mapping affect lazy loading capability.
 
-**10. EntityGraph có loại bỏ proxy/wrapper không?**
+**10. Does EntityGraph eliminate proxies/wrappers?**
 
-Không. Nó chỉ mô tả association cần fetch; provider vẫn quản lý entity và collection theo cơ chế ORM.
+No. It only describes associations to fetch; the provider still manages entities and collections via ORM mechanisms.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- **Entity proxy** là đại diện cho một entity cụ thể; **collection wrapper** là đối tượng quản lý một association dạng tập hợp.
-- Proxy thường giữ identifier và trì hoãn tải state entity; wrapper giữ owner/role/key và trì hoãn tải collection elements.
-- Một collection wrapper đã initialized vẫn có thể chứa entity mà các association khác còn là proxy.
-- Entity proxy initialized không có nghĩa collection của entity cũng initialized.
-- Dùng `Hibernate.isInitialized`, `PersistenceUnitUtil.isLoaded` và `Hibernate.initialize` để quan sát/điều khiển có chủ đích.
-- Bytecode enhancement thêm interception vào entity và hỗ trợ lazy attributes; nó không đồng nhất với subclass proxy hay collection wrapper.
-- Cả proxy và wrapper chưa khởi tạo đều cần persistence context hợp lệ để lazy-load; sau khi Session đóng, truy cập state chưa nạp có thể gây LazyInitializationException.
-- Proxy/wrapper là cơ chế persistence, không phải DTO. Không để serializer, `toString`, `equals` hoặc `hashCode` vô tình duyệt graph lazy.
-- Fetch join, EntityGraph, batch fetching và DTO projection điều khiển dữ liệu cần tải; chúng không xóa bỏ khái niệm proxy/wrapper khỏi mô hình ORM.
+- An **entity proxy** represents a specific entity; a **collection wrapper** is an object managing a collection-valued association.
+- Proxies typically hold an identifier and defer loading entity state; wrappers hold owner/role/key and defer loading collection elements.
+- An initialized collection wrapper can still contain entities whose other associations remain proxies.
+- An initialized entity proxy does not mean the entity's collections are also initialized.
+- Use `Hibernate.isInitialized`, `PersistenceUnitUtil.isLoaded`, and `Hibernate.initialize` for intentional observation/control.
+- Bytecode enhancement adds interception to entities and supports lazy attributes; it is not identical to subclass proxies or collection wrappers.
+- Both uninitialized proxies and wrappers need a valid persistence context to lazy-load; after the Session closes, accessing unloaded state can cause LazyInitializationException.
+- Proxies/wrappers are persistence mechanisms, not DTOs. Do not let serializers, `toString`, `equals`, or `hashCode` inadvertently traverse lazy graphs.
+- Fetch join, EntityGraph, batch fetching, and DTO projections control what data to load; they do not remove the proxy/wrapper concept from the ORM model.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM 6.6 User Guide — Proxies and lazy fetching](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#fetching)
 - [Hibernate ORM 6.6 User Guide — Persistent collections](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#collections)
 - [Hibernate ORM 6.6 User Guide — Bytecode enhancement](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html# BytecodeEnhancement)
 - [Hibernate ORM 6.6 JavaDoc — Hibernate utility API](https://docs.jboss.org/hibernate/orm/6.6/javadocs/org/hibernate/Hibernate.html)
 - [Jakarta Persistence 3.1 Specification — Fetching and entity lifecycle](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
-

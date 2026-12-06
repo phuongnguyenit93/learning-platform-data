@@ -1,233 +1,233 @@
-# Tiêu chí chọn broker cho hệ thống mới và hệ thống JMS đang vận hành
+# Broker Selection Criteria for New Systems and Existing JMS Systems
 
-> **Chương:** Classic và Artemis  
-> **Phạm vi:** Apache ActiveMQ Classic, Apache Artemis, ứng dụng Java dùng JMS/Jakarta Messaging, queue/topic, routing, acknowledgment, transaction, redelivery, dead-letter queue (DLQ), bảo mật và vận hành broker.
+> **Chapter:** Classic and Artemis  
+> **Scope:** Apache ActiveMQ Classic, Apache Artemis, Java applications using JMS/Jakarta Messaging, queues/topics, routing, acknowledgment, transactions, redelivery, dead-letter queues (DLQ), security, and broker operations.
 
-## 1. Đặt vấn đề: chọn theo ràng buộc của hệ thống
+## 1. Problem Statement: Choosing by System Constraints
 
-Giả sử một nền tảng thương mại điện tử có hai yêu cầu:
+Suppose an e-commerce platform has two requirements:
 
-- Khi khách đặt hàng, dịch vụ `Order` gửi lệnh vào queue `orders.process`; mỗi đơn hàng chỉ cần một worker xử lý tại một thời điểm.
-- Sau khi đơn được chấp nhận, dịch vụ `Order` phát sự kiện `orders.created` cho `Inventory`, `Billing` và `Notification`; mỗi nhóm dịch vụ cần nhận bản sao sự kiện riêng.
+- When a customer places an order, the `Order` service sends a command to queue `orders.process`; each order should be processed by only one worker at a time.
+- Once an order is accepted, the `Order` service publishes an `orders.created` event to `Inventory`, `Billing`, and `Notification`; each service group must receive its own copy of the event.
 
-Cả **ActiveMQ Classic** và **Artemis** đều có thể triển khai giao tiếp bất đồng bộ, JMS queue/topic, message bền vững, xác nhận tiêu thụ và cơ chế xử lý lỗi. Khác biệt quan trọng nằm ở **kiến trúc broker**, **giao thức và hành vi client**, **các tính năng đang phụ thuộc**, cũng như **chi phí triển khai và vận hành**.
+Both **ActiveMQ Classic** and **Artemis** can implement asynchronous messaging, JMS queues/topics, persistent messages, consumption acknowledgments, and error-handling mechanisms. Key differences lie in **broker architecture**, **protocols and client behavior**, **relied-upon features**, and **deployment and operational costs**.
 
-Có hai bài toán quyết định khác nhau:
+There are two distinct decision problems:
 
-1. **Hệ thống mới:** được quyền thiết kế lại destination, đặt chuẩn message, chọn client và triển khai HA/giám sát từ đầu. Artemis thường là ứng viên phù hợp để thử nghiệm trước nhờ kiến trúc routing dựa trên address, journal và hỗ trợ nhiều giao thức. Tuy nhiên, vẫn phải chứng minh đáp ứng các yêu cầu bằng kiểm thử.
-2. **Hệ thống JMS đang vận hành:** đã có ứng dụng, hợp đồng message, thư viện client, chính sách broker và dữ liệu trong queue. Quyết định có thể là **giữ Classic**, **nâng cấp Classic**, **đưa ứng dụng mới sang Artemis**, hoặc **di chuyển từng phần**. Chi phí tương thích và rủi ro chuyển đổi có thể lớn hơn lợi ích kỹ thuật dự kiến.
+1. **Greenfield systems:** you can redesign destinations, set message standards, pick clients, and deploy HA/monitoring from scratch. Artemis is often a strong candidate to evaluate first thanks to its address-based routing architecture, journal, and multi-protocol support. Even so, meeting requirements must still be proven via testing.
+2. **Existing JMS systems in production:** applications, message contracts, client libraries, broker policies, and queued data already exist. The right decision might be **keeping Classic**, **upgrading Classic**, **putting new apps on Artemis**, or **migrating incrementally**. Compatibility costs and migration risks can outweigh expected technical benefits.
 
-**Nguyên tắc:** không chọn broker dựa trên nhận định tuyệt đối như “Artemis luôn nhanh hơn” hay “có OpenWire là tương thích hoàn toàn”. Cần xác định **điều kiện bắt buộc**, đo đạc bằng workload thật và kiểm tra đường lui nếu thay đổi thất bại.
+**Rule of thumb:** do not choose a broker based on absolute claims such as "Artemis is always faster" or "having OpenWire means 100% compatibility." Define **mandatory requirements**, measure under realistic workloads, and plan a fallback path if the change fails.
 
-## 2. Hiểu đúng ActiveMQ Classic và Artemis
+## 2. Properly Understanding ActiveMQ Classic and Artemis
 
-| Khía cạnh | ActiveMQ Classic | Apache Artemis | Điều cần đánh giá |
+| Aspect | ActiveMQ Classic | Apache Artemis | What to Evaluate |
 |---|---|---|---|
-| Kiến trúc | Broker lâu đời, mô hình destination JMS trực tiếp; thường sử dụng KahaDB để lưu trữ | Broker dùng **address + queue + routing type**; có journal riêng và cơ chế paging | Cấu hình, công cụ quản trị và hành vi khi backlog tăng sẽ thay đổi |
-| JMS | Phù hợp hệ sinh thái JMS 1.1 truyền thống; các nhánh mới có hỗ trợ từng phần cho JMS 2.0/Jakarta Messaging | Có client JMS 2.0 (`javax.jms`) và Jakarta Messaging 3.x (`jakarta.jms`), tùy artifact/version | Kiểm tra API thực dùng và namespace trong ứng dụng |
-| Giao thức | OpenWire, AMQP, MQTT, STOMP và các transport tương ứng | Core, OpenWire, AMQP 1.0, MQTT, STOMP | Phải kiểm thử đúng **client + protocol + phiên bản** |
-| Queue/topic | Định nghĩa theo destination JMS; có virtual destination, virtual topic, network of brokers | JMS queue thường ánh xạ tới **anycast**; JMS topic tới **multicast** với queue cho subscription | Cần ánh xạ chính xác durable subscription, selector và virtual topic |
-| Lưu trữ | KahaDB và các lựa chọn khác theo cấu hình/phiên bản | Journal/paging riêng; có các lựa chọn lưu trữ theo cấu hình | Không thể sao chép trực tiếp thư mục KahaDB sang Artemis |
-| HA và liên kết broker | Có các cơ chế master/slave, network of brokers, failover transport theo phiên bản | Có clustering, federation, HA theo mô hình replication/shared store và client failover | Phải thử lỗi node, mạng và storage theo topology thực tế |
-| Mở rộng | Có công cụ, plugin và mô hình tích hợp đã quen thuộc ở nhiều hệ thống cũ | Có routing đa giao thức, address settings và cơ chế phân phối/điều phối riêng | Không suy ra throughput/latency chỉ từ tên sản phẩm |
-| Di chuyển | Ít thay đổi nhất nếu ứng dụng đang phụ thuộc tính năng Classic | Có OpenWire adapter và hướng dẫn migration nhưng không thay thế mọi tính năng Classic theo kiểu 1:1 | Lập danh sách đầy đủ các phụ thuộc trước khi đổi broker |
+| Architecture | Long-standing broker with direct JMS destination model; commonly uses KahaDB for persistence | Broker using **address + queue + routing type**; dedicated journal and paging mechanisms | Configuration, admin tools, and behavior under backlog growth will change |
+| JMS | Fits traditional JMS 1.1 ecosystem; newer lines offer partial JMS 2.0/Jakarta Messaging support | Provides JMS 2.0 (`javax.jms`) and Jakarta Messaging 3.x (`jakarta.jms`) clients depending on artifact/version | Check actual APIs used and application namespaces |
+| Protocols | OpenWire, AMQP, MQTT, STOMP, and corresponding transports | Core, OpenWire, AMQP 1.0, MQTT, STOMP | Must test exact **client + protocol + version** |
+| Queues/topics | Defined via JMS destinations; supports virtual destinations, virtual topics, network of brokers | JMS queues typically map to **anycast**; JMS topics to **multicast** with subscription queues | Must accurately map durable subscriptions, selectors, and virtual topics |
+| Storage | KahaDB and other options depending on configuration/version | Dedicated journal/paging; configurable storage options | Cannot copy a KahaDB directory directly into Artemis |
+| HA and broker linking | Master/slave modes, network of brokers, failover transport depending on version | Clustering, federation, HA via replication/shared store, and client failover | Must test node, network, and storage failures under actual topology |
+| Extensibility | Tooling, plugins, and integration patterns familiar to many legacy setups | Multi-protocol routing, address settings, and dedicated distribution/dispatch mechanisms | Do not infer throughput/latency from product name alone |
+| Migration | Fewest changes if applications depend on Classic features | Has OpenWire adapter and migration guides, but not 1:1 drop-in replacement for every Classic feature | Build a complete dependency inventory before switching brokers |
 
-**Lưu ý phiên bản:** Apache Artemis đã trở thành dự án Apache độc lập. Với các artifact Artemis từ phiên bản **2.50.0**, Maven `groupId` chuyển sang `org.apache.artemis` (các artifact cũ có cơ chế relocation trong giai đoạn chuyển tiếp). Vì vậy khi đọc ví dụ Maven cũ dùng `org.apache.activemq`, hãy kiểm tra tài liệu **đúng phiên bản** thay vì sao chép nguyên dependency.
+**Version note:** Apache Artemis has become an independent Apache project. For Artemis artifacts starting at **2.50.0**, the Maven `groupId` moved to `org.apache.artemis` (older coordinates use relocation during the transition). Therefore, when reading older Maven examples using `org.apache.activemq`, consult documentation for the **exact version** rather than copying dependencies verbatim.
 
-### 2.1. JMS API, client library và wire protocol là ba lớp khác nhau
+### 2.1. JMS API, Client Library, and Wire Protocol Are Three Separate Layers
 
-`JMS` là **API/hợp đồng ở phía ứng dụng Java**. Ứng dụng cần một `ConnectionFactory` do nhà cung cấp cung cấp để hiện thực API đó. `OpenWire`, `AMQP` hoặc `Core` lại là **giao thức truyền trên mạng** giữa client và broker.
+`JMS` is the **application-side API/contract in Java**. Applications need a vendor-supplied `ConnectionFactory` to implement that API. `OpenWire`, `AMQP`, or `Core` are the **network wire protocols** between client and broker.
 
-Ví dụ, cùng một ứng dụng sử dụng các thao tác JMS như `createProducer`, `send`, `receive` và `commit` nhưng:
+For instance, the same application using JMS operations like `createProducer`, `send`, `receive`, and `commit`:
 
-- Client Classic truyền thống thường kết nối bằng **OpenWire**.
-- Client JMS riêng của Artemis thường kết nối bằng **Artemis Core**.
-- Một client Classic dùng OpenWire **có thể** kết nối tới acceptor OpenWire của Artemis.
+- Traditional Classic clients typically connect over **OpenWire**.
+- Native Artemis JMS clients typically connect over **Artemis Core**.
+- A Classic client speaking OpenWire **can** connect to Artemis's OpenWire acceptor.
 
-Điểm cuối **không có nghĩa** mọi cấu hình và hành vi đặc thù của Classic sẽ hoạt động y hệt. Đặc biệt cần rà soát `ActiveMQ.*` headers, advisory messages, virtual topics, destination policy, prefetch, scheduled delivery, selectors và các plugin.
+That last point **does not mean** every Classic-specific setting and behavior works identically. Specifically audit `ActiveMQ.*` headers, advisory messages, virtual topics, destination policies, prefetch, scheduled delivery, selectors, and plugins.
 
-Ngoài ra, `javax.jms` và `jakarta.jms` là **hai namespace khác nhau ở thời điểm biên dịch**. Việc broker nói được OpenWire không tự sửa các import hoặc dependency trong ứng dụng. Khi nâng cấp Spring/Jakarta EE, phải chọn artifact client tương ứng, kiểm tra classpath và thử các API JMS 2.0/3.x thực tế đang gọi.
+Furthermore, `javax.jms` and `jakarta.jms` are **two distinct compile-time namespaces**. Broker support for OpenWire does not fix imports or dependencies inside application code. When upgrading Spring/Jakarta EE, pick the matching client artifact, inspect the classpath, and test the JMS 2.0/3.x APIs actually invoked.
 
-## 3. Tiêu chí quyết định cần kiểm chứng
+## 3. Decision Criteria That Must Be Verified
 
-### 3.1. Tương thích với ứng dụng, protocol và tính năng hiện có
+### 3.1. Compatibility with Existing Applications, Protocols, and Features
 
-Trước khi đánh giá một broker thay thế, hãy lập **danh mục phụ thuộc** cho từng ứng dụng:
+Before evaluating an alternative broker, build a **dependency inventory** per application:
 
-| Câu hỏi khảo sát | Ví dụ cần ghi lại | Nguy cơ nếu bỏ sót |
+| Survey Question | Examples to Record | Risk If Missed |
 |---|---|---|
-| Dùng client nào? | `activemq-client` 5.x, Artemis JMS client, Spring JMS, Camel, ứng dụng .NET/NMS | Mismatch API/giao thức hoặc các hành vi reconnect khác nhau |
-| Namespace JMS nào? | `javax.jms` hay `jakarta.jms` | Lỗi build, `ClassNotFoundException`, `ClassCastException` |
-| Destination nào? | Queue, topic, durable/shared subscription, temporary queue, virtual topic | Sai định tuyến, mất bản sao sự kiện, trùng tiêu thụ |
-| Tính năng broker riêng? | `VirtualTopic.*`, `Consumer.*.VirtualTopic.*`, advisory, composite destination, plugin | Ứng dụng chạy nhưng xử lý sai nghiệp vụ |
-| Cách xác nhận/transaction? | `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, `SESSION_TRANSACTED`, XA | Mất hoặc lặp tác vụ khi exception/crash |
-| Thuộc tính message? | `JMSCorrelationID`, `JMSReplyTo`, `JMSPriority`, `JMSExpiration`, custom properties | Mất tương thích request/reply, selector, TTL |
-| Thói quen vận hành? | Script JMX, web console, cấu hình broker XML, công cụ redrive DLQ | Runbook không còn dùng được |
-| Có dữ liệu tồn đọng? | Queue backlog, durable subscriber đang offline, DLQ và message chờ lịch | Message có thể bị bỏ sót ở thời điểm chuyển đổi |
+| Which client is used? | `activemq-client` 5.x, Artemis JMS client, Spring JMS, Camel, .NET/NMS apps | API/protocol mismatch or differing reconnect behaviors |
+| Which JMS namespace? | `javax.jms` or `jakarta.jms` | Build failures, `ClassNotFoundException`, `ClassCastException` |
+| Which destinations? | Queues, topics, durable/shared subscriptions, temporary queues, virtual topics | Misrouting, lost event copies, duplicate consumption |
+| Broker-specific features? | `VirtualTopic.*`, `Consumer.*.VirtualTopic.*`, advisories, composite destinations, plugins | App runs but executes incorrect business logic |
+| Acknowledgment/transaction mode? | `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE`, `SESSION_TRANSACTED`, XA | Lost or duplicated tasks on exceptions/crashes |
+| Message properties? | `JMSCorrelationID`, `JMSReplyTo`, `JMSPriority`, `JMSExpiration`, custom properties | Broken request/reply, selectors, or TTL |
+| Operational practices? | JMX scripts, web console, broker XML configs, DLQ redrive tools | Existing runbooks become unusable |
+| Existing backlog data? | Queue backlogs, offline durable subscribers, DLQs, scheduled messages | Messages dropped during cutover |
 
-Phân loại mỗi mục thành:
+Classify every item as:
 
-- **Bắt buộc:** nếu không tương thích thì loại phương án, ví dụ phải giữ được durable message chưa tiêu thụ.
-- **Có thể thay thế:** chấp nhận sửa tên destination, cấu hình lại wildcard hoặc điều chỉnh thư viện.
-- **Tùy chọn:** cải tiến có thể thực hiện sau cutover.
+- **Mandatory:** non-compatibility disqualifies the option, e.g., must preserve unconsumed durable messages.
+- **Adaptable:** willing to adjust destination names, wildcard configs, or client libraries.
+- **Optional:** improvements deferred until after cutover.
 
-**Trường hợp đặc biệt — virtual topic:** Classic thường cho producer gửi tới `VirtualTopic.Orders` và consumer đọc `Consumer.Billing.VirtualTopic.Orders`. Artemis có mô hình queue gắn vào multicast address và cung cấp cách ánh xạ theo **FQQN** (`address::queue`) hoặc tùy chọn translation tại OpenWire acceptor. Việc này cần thử với tên queue, selector và subscription thật; không coi là tương thích tự động.
+**Special case — virtual topics:** Classic commonly has producers send to `VirtualTopic.Orders` and consumers read `Consumer.Billing.VirtualTopic.Orders`. Artemis binds queues to multicast addresses and supports **FQQN** (`address::queue`) or translation options on the OpenWire acceptor. Test this with real queue names, selectors, and subscriptions; do not assume automatic compatibility.
 
-### 3.2. Destination và routing: queue/topic phải giữ nguyên ngữ nghĩa
+### 3.2. Destinations and Routing: Queues/Topics Must Preserve Semantics
 
-Trong JMS:
+In JMS:
 
-- **Queue (point-to-point):** một message được giao cho một consumer trong các consumer cạnh tranh của queue tại một thời điểm. Nếu xử lý thất bại, message có thể được giao lại.
-- **Topic (publish/subscribe):** mỗi subscription phù hợp nhận bản sao riêng. Durable subscription giữ message phù hợp khi subscriber tạm offline theo các điều kiện của hợp đồng subscription.
+- **Queue (point-to-point):** one message is delivered to one of the queue's competing consumers at a time. On processing failure, it may be redelivered.
+- **Topic (publish/subscribe):** each eligible subscription receives its own copy. Durable subscriptions retain matching messages while a subscriber is temporarily offline, per subscription contract conditions.
 
-Trong Artemis, cơ chế tương ứng:
+In Artemis, the corresponding mechanisms are:
 
-| Mục đích | Kiểu routing Artemis | Hành vi |
+| Purpose | Artemis Routing Type | Behavior |
 |---|---|---|
-| Phân phối công việc tới một nhóm worker | `ANYCAST` | Message được định tuyến tới một queue thích hợp; các consumer trên cùng queue cạnh tranh nhận message |
-| Phát sự kiện tới nhiều nhóm dịch vụ | `MULTICAST` | Message được định tuyến tới các queue subscription gắn với cùng address |
-| Một message có cả xử lý và phát sự kiện | Thiết kế các address/queue/producer hoặc routing rõ ràng | Không giả định cấu hình hỗn hợp sẽ tự giống queue/topic trong Classic |
+| Distribute work across a worker pool | `ANYCAST` | Message is routed to one matching queue; consumers on that queue compete |
+| Broadcast events to multiple service groups | `MULTICAST` | Message is routed to all subscription queues bound to the same address |
+| Single message needing both work processing and event broadcast | Design explicit addresses/queues/producers or routing | Do not assume mixed configurations automatically mimic Classic queues/topics |
 
-Một ví dụ trong phần `<addresses>` của `broker.xml` Artemis:
+Example inside `<addresses>` in Artemis `broker.xml`:
 
 ```xml
 <addresses>
-  <!-- Lệnh xử lý đơn: các worker cạnh tranh trong cùng queue -->
+  <!-- Order processing commands: workers compete on the same queue -->
   <address name="orders.process">
     <anycast>
       <queue name="orders.process"/>
     </anycast>
   </address>
 
-  <!-- Sự kiện đơn hàng: các subscription nhận bản sao riêng -->
+  <!-- Order events: subscriptions receive independent copies -->
   <address name="orders.created">
     <multicast/>
   </address>
 </addresses>
 ```
 
-Với `orders.created`, các queue subscription có thể được tạo khi consumer đăng ký; **một topic không có subscription phù hợp không có nghĩa message sẽ được lưu để phát lại về sau**. Cần phân biệt subscriber durable với non-durable và kiểm thử trạng thái offline.
+With `orders.created`, subscription queues can be created when consumers subscribe; **a topic with no matching subscription does not mean messages are saved for later replay**. Distinguish durable from non-durable subscribers and test offline states.
 
-Đối với ứng dụng dùng nhiều giao thức (JMS + AMQP hoặc MQTT), phải kiểm tra quy tắc mapping address, tên destination, loại routing, header/body và quyền truy cập của từng protocol. Không mặc định một topic JMS và một MQTT topic cùng tên có ngữ nghĩa hoàn toàn giống nhau.
+For applications spanning multiple protocols (JMS + AMQP or MQTT), check address mapping rules, destination names, routing types, headers/bodies, and permissions for each protocol. Do not assume a JMS topic and an MQTT topic of the same name share identical semantics.
 
-### 3.3. Đảm bảo xử lý message: acknowledgment, transaction, redelivery, DLQ
+### 3.3. Message Processing Guarantees: Acknowledgment, Transactions, Redelivery, DLQ
 
-Một message “gửi thành công” chỉ trả lời một phần câu hỏi. Cần xác định rõ **khi nào được xem là đã nhận, đã xử lý và có thể gửi lại**.
+A "successfully sent" message answers only part of the question. Clearly define **when a message is considered received, processed, and eligible for redelivery**.
 
-| Cơ chế | Điều cần thử trên cả hai broker |
+| Mechanism | What to Test on Both Brokers |
 |---|---|
-| `PERSISTENT` | Broker xác nhận send trước/sau khi nào; message tồn tại qua restart/crash theo cấu hình đồng bộ lưu trữ nào |
-| `AUTO_ACKNOWLEDGE` | Khi listener xử lý lỗi, framework và session có redeliver như mong đợi không |
-| `CLIENT_ACKNOWLEDGE` | Phạm vi ack trên session và cách recover khi nhiều message cùng được giao |
-| `SESSION_TRANSACTED` | `commit()` xác nhận nhận/gửi message; `rollback()` khiến message đủ điều kiện giao lại |
-| XA/JTA | Thời gian commit, xử lý in-doubt transaction, coordinator/recovery sau sự cố |
-| Redelivery/backoff | Số lần thử, thời gian chờ, thứ tự message và nguy cơ retry liên tục |
-| DLQ | Đích lưu message lỗi, header nguồn, cách điều tra và redrive có kiểm soát |
-| TTL/expiry | Message hết hạn đi đâu; có expiration queue và giám sát không |
-| Message group/ordering | Trình tự theo `JMSXGroupID`/group key khi nhiều consumer hoặc failover |
+| `PERSISTENT` | When the broker acknowledges send; whether messages survive restarts/crashes under configured storage sync |
+| `AUTO_ACKNOWLEDGE` | When a listener throws an error, whether the framework and session redeliver as expected |
+| `CLIENT_ACKNOWLEDGE` | Session-wide ack scope and recovery when multiple messages are delivered |
+| `SESSION_TRANSACTED` | `commit()` confirms receive/send; `rollback()` makes messages eligible for redelivery |
+| XA/JTA | Commit timing, in-doubt transaction handling, coordinator/recovery after failure |
+| Redelivery/backoff | Attempt count, wait delay, message ordering, and tight-retry-loop risk |
+| DLQ | Target address/queue for failed messages, original headers, inspection, and controlled redrive |
+| TTL/expiry | Where expired messages go; whether an expiry queue and monitoring exist |
+| Message groups/ordering | Ordering by `JMSXGroupID`/group key across multiple consumers or failover |
 
-Một cách xử lý an toàn cho lệnh xử lý đơn hàng là:
+A safe processing pattern for order commands is:
 
 ```mermaid
 flowchart TD
-    A[Producer gửi orderId] --> B[Queue orders.process]
-    B --> C[Consumer nhận message]
-    C --> D{Xử lý nghiệp vụ thành công?}
-    D -->|Có| E[Commit JMS session]
-    D -->|Lỗi tạm thời| F[Rollback và redelivery có delay]
+    A[Producer sends orderId] --> B[Queue orders.process]
+    B --> C[Consumer receives message]
+    C --> D{Business processing succeeds?}
+    D -->|Yes| E[Commit JMS session]
+    D -->|Transient error| F[Rollback and delayed redelivery]
     F --> C
-    D -->|Lỗi lặp quá ngưỡng| G[DLQ và cảnh báo]
+    D -->|Repeated errors past limit| G[DLQ and alert]
 ```
 
-**Không đánh đồng broker transaction với transaction của database.** Nếu consumer đã ghi database thành công nhưng crash trước `session.commit()`, broker có thể giao lại message. Để tránh tạo hai hóa đơn hoặc trừ kho hai lần:
+**Do not equate broker transactions with database transactions.** If a consumer commits to the database and crashes before `session.commit()`, the broker can redeliver the message. To avoid issuing two invoices or deducting inventory twice:
 
-- Gắn `eventId` hoặc `orderId` làm **idempotency key** và ràng buộc unique/đánh dấu đã xử lý trong database.
-- Nếu cần phát message khi cập nhật database, cân nhắc **transactional outbox**.
-- Chỉ dùng XA nếu hạ tầng, framework, coordinator và quy trình phục hồi hỗ trợ đầy đủ; đánh giá chi phí vận hành.
-- Không hứa “exactly-once end-to-end” chỉ vì chọn loại broker hoặc bật `PERSISTENT`.
+- Attach `eventId` or `orderId` as an **idempotency key** and enforce uniqueness or a processed marker in the database.
+- When emitting messages alongside database updates, consider a **transactional outbox**.
+- Use XA only if your infrastructure, framework, coordinator, and recovery procedures fully support it; weigh operational overhead.
+- Never promise "end-to-end exactly-once" simply by choosing a broker or enabling `PERSISTENT`.
 
-### 3.4. Độ trễ, throughput và tải tồn đọng
+### 3.4. Latency, Throughput, and Backlog Load
 
-Hãy định lượng ít nhất các đặc trưng sau:
+Quantify at least these characteristics:
 
-- **Tải:** message/giây trung bình, peak, số producer/consumer, số queue/topic/subscription.
-- **Payload:** kích thước P50/P95/P99, message lớn nhất, loại body (text/bytes/object).
-- **SLA:** publish-to-consume latency P95/P99, độ trễ xử lý nghiệp vụ, thời gian khôi phục.
-- **Backlog:** số giờ có thể không có consumer; tốc độ catch-up khi consumer trở lại.
-- **Durability:** persistent hay non-persistent; có transaction, XA hoặc publisher confirm/commit.
-- **Topology:** một node, nhiều node, site khác nhau, round-trip network, CPU/RAM/disk.
+- **Load:** average and peak messages/second, producer/consumer counts, queue/topic/subscription counts.
+- **Payload:** P50/P95/P99 size, maximum message size, body type (text/bytes/object).
+- **SLA:** publish-to-consume P95/P99 latency, business processing time, recovery time.
+- **Backlog:** hours consumers might be offline; required catch-up rate when consumers return.
+- **Durability:** persistent vs. non-persistent; transactions, XA, or publisher confirms/commits.
+- **Topology:** single node, multi-node, cross-site, network RTT, CPU/RAM/disk.
 
-Một benchmark chỉ có message 200 byte, không persistent, không transaction trên máy local **không đại diện** cho tải thực với message 100 KB, persistent, TLS, 10 durable subscriptions và một database chậm phía consumer.
+A local benchmark with 200-byte, non-persistent, non-transacted messages **does not represent** real load with 100 KB persistent messages, TLS, 10 durable subscriptions, and a slow consumer database.
 
-Artemis có journal/paging và điều tiết producer qua `address-full-policy`; Classic có KahaDB/cursor và chính sách producer flow control riêng. Hãy kiểm tra **disk I/O, dung lượng paging, thời gian drain backlog và cơ chế backpressure**; tránh chỉ so sánh throughput tối đa khi queue rỗng.
+Artemis uses a journal/paging and throttles producers via `address-full-policy`; Classic uses KahaDB/cursors and its own producer flow control. Test **disk I/O, paging capacity, backlog drain time, and backpressure behavior** rather than comparing only peak throughput on an empty queue.
 
-### 3.5. HA, failover và bảo toàn dữ liệu
+### 3.5. HA, Failover, and Data Preservation
 
-Những câu hỏi bắt buộc:
+Mandatory questions:
 
-1. Broker hoặc container bị kill ngay sau khi producer nhận kết quả send thì message còn không?
-2. Một node hỏng trong lúc consumer chuẩn bị commit có làm message bị mất, bị lặp hay bị treo không?
-3. Khi mất kết nối mạng, client phát hiện lỗi và reconnect trong bao lâu?
-4. Có thể xuất hiện hai node cùng nhận vai trò primary khi chia mạng không? Topology tránh tình huống này bằng cơ chế nào?
-5. Nếu storage đầy hoặc chậm, broker chặn producer, trả lỗi hay tiếp tục ghi quá ngưỡng?
-6. Khi restart cả cụm, dữ liệu và metadata của durable subscription được khôi phục ra sao?
+1. If the broker or container is killed immediately after a producer receives send confirmation, does the message survive?
+2. Does a node failure right as a consumer prepares to commit cause lost, duplicated, or stuck messages?
+3. On network loss, how quickly do clients detect failure and reconnect?
+4. Can split-brain cause two nodes to act as primary simultaneously? How does the topology prevent it?
+5. If storage fills up or slows down, does the broker block producers, return errors, or exceed limits?
+6. Upon full cluster restart, how are data and durable subscription metadata recovered?
 
-Classic và Artemis đều có các cách triển khai HA/cluster nhưng **không sao chép nguyên cấu hình** giữa chúng. Ví dụ: `network of brokers` Classic không tương đương 1:1 với clustering/federation Artemis; `failover:(...)` OpenWire không có nghĩa mọi loại reconnect/transaction recovery tự động an toàn. Cần diễn tập đúng tổ hợp **broker + client + transaction + topology** dự kiến dùng trong production.
+Both Classic and Artemis provide HA/clustering options, but **configurations cannot be copied directly between them**. Classic's `network of brokers` is not a 1:1 match for Artemis clustering/federation; OpenWire `failover:(...)` does not make every reconnect or in-flight transaction recovery automatically safe. Rehearse the exact **broker + client + transaction + topology** combination intended for production.
 
-### 3.6. Bảo mật và yêu cầu vận hành
+### 3.6. Security and Operational Requirements
 
-Một lựa chọn chỉ khả thi nếu nhóm vận hành có thể đáp ứng:
+An option is viable only if operations can sustain:
 
-- TLS/mTLS cho traffic client-broker; kiểm tra hostname, certificate rotation và protocol/cipher theo chính sách.
-- Authentication và phân quyền **send/consume/create/delete** theo queue/address; hạn chế quyền tự tạo destination.
-- Tách tài khoản theo ứng dụng, không dùng chung credential quản trị.
-- Quản lý secret, bản vá bảo mật, SBOM/dependency, phiên bản Java được hỗ trợ.
-- Metrics, audit log, tracing/correlation, backup/restore, kiểm thử khôi phục, runbook xử lý queue kẹt.
-- Quyền truy cập console/JMX/management API; lưu ý tên MBean, API và giao diện quản trị giữa Classic/Artemis không giống nhau.
+- TLS/mTLS for client-broker traffic; hostname verification, certificate rotation, and compliant protocols/ciphers.
+- Authentication and **send/consume/create/delete** authorization per queue/address; restrict auto-creation of destinations.
+- Separate accounts per application; never share admin credentials.
+- Secret management, security patching, SBOM/dependencies, and supported Java versions.
+- Metrics, audit logs, tracing/correlation, backup/restore, recovery drills, and stuck-queue runbooks.
+- Console/JMX/management API access control; remember MBean names, APIs, and admin UIs differ between Classic and Artemis.
 
-Các chỉ số nên theo dõi: `message-count`/queue depth, tuổi message lâu nhất, enqueue/dequeue rate, consumer count, in-flight/unacknowledged, số lần redelivery, DLQ, expiration, paging, journal/disk usage, blocked/rejected sends, reconnect và độ trễ end-to-end. **Queue depth bằng 0 chưa chứng minh hệ thống khỏe:** có thể không có message vì producer đang lỗi.
+Key metrics to monitor: `message-count`/queue depth, oldest message age, enqueue/dequeue rates, consumer count, in-flight/unacknowledged count, redelivery count, DLQ depth, expirations, paging, journal/disk usage, blocked/rejected sends, reconnects, and end-to-end latency. **A queue depth of 0 does not prove the system is healthy:** messages may be absent because producers are failing.
 
-## 4. Ma trận lựa chọn có trọng số
+## 4. Weighted Selection Matrix
 
-Trước tiên loại phương án không đáp ứng điều kiện **bắt buộc** (ví dụ không thể giữ dữ liệu tồn đọng hay không đáp ứng pháp lý). Với các phương án còn lại, cho điểm từng tiêu chí từ **1 đến 5**, trong đó 5 là đáp ứng tốt nhất theo bằng chứng POC. Bảng trọng số dưới đây chỉ là gợi ý để thảo luận, có thể điều chỉnh theo tổ chức:
+First eliminate options failing **mandatory** constraints (e.g., inability to preserve existing backlogs or regulatory compliance). Score remaining candidates from **1 to 5** per criterion, where 5 indicates the strongest fit backed by POC evidence. Weights below are starting points for discussion and can be tailored to your organization:
 
-| Tiêu chí | Trọng số hệ thống mới | Trọng số JMS đang vận hành |
+| Criterion | Weight: New System | Weight: Existing JMS System |
 |---|---:|---:|
-| Tương thích client, giao thức, tính năng | 15% | 30% |
-| Đúng ngữ nghĩa giao nhận và dữ liệu | 20% | 20% |
-| HA, thao tác vận hành, chuyển đổi/rủi ro | 20% | 20% |
-| Hiệu năng và kế hoạch tăng trưởng | 15% | 10% |
-| Bảo mật, tuân thủ và nâng cấp | 15% | 10% |
-| Tính phù hợp của kiến trúc dài hạn | 15% | 10% |
-| **Tổng** | **100%** | **100%** |
+| Client, protocol, and feature compatibility | 15% | 30% |
+| Delivery semantics and data integrity | 20% | 20% |
+| HA, operational effort, migration/risk | 20% | 20% |
+| Performance and growth headroom | 15% | 10% |
+| Security, compliance, and upgrades | 15% | 10% |
+| Long-term architectural fit | 15% | 10% |
+| **Total** | **100%** | **100%** |
 
-Công thức:
+Formula:
 
 ```text
-Điểm = tổng (trọng_số_tiêu_chí × điểm_tiêu_chí / 5)
-Ví dụ: 15% × 4/5 + 20% × 5/5 + ... = điểm phần trăm.
+Score = sum (criterion_weight × criterion_score / 5)
+Example: 15% × 4/5 + 20% × 5/5 + ... = percentage score.
 ```
 
-Chỉ chấm điểm khi có bằng chứng như log POC, benchmark có cấu hình đính kèm, kết quả diễn tập failover, danh sách API tương thích và ước lượng chi phí chuyển đổi. Không cho điểm Artemis cao chỉ vì công nghệ mới hơn, cũng không cho điểm Classic cao chỉ vì nhóm đang quen dùng.
+Score only from concrete evidence such as POC logs, benchmarks with attached configurations, failover drill results, API compatibility lists, and migration cost estimates. Do not score Artemis higher merely because it is newer, nor Classic higher merely out of team familiarity.
 
-### 4.1. Gợi ý quyết định theo tình huống
+### 4.1. Situational Decision Guidance
 
-| Tình huống | Hướng xem xét trước | Điều kiện cần xác nhận |
+| Scenario | Candidate to Evaluate First | What Must Be Confirmed |
 |---|---|---|
-| Dự án mới, Java/JMS, cần queue + topic và nhiều giao thức | Thử **Artemis** làm ứng viên chính | Client/API, routing, security, HA và POC đạt SLA |
-| Hệ thống Classic ổn định, phụ thuộc nhiều vào plugin, virtual topics, advisory, script JMX | **Duy trì/nâng cấp Classic** trong ngắn hạn; mở dự án đánh giá chuyển đổi riêng | Phiên bản còn được cập nhật và đáp ứng yêu cầu bảo mật/vận hành |
-| Hệ thống Classic bị giới hạn bởi backlog, HA hoặc yêu cầu kiến trúc mới | Làm **POC Artemis** và so sánh tổng chi phí đổi | Chứng minh đúng hành vi và không mất message |
-| Nhiều app cũ OpenWire, cần thay broker nhưng muốn giữ mã client | Thử Artemis **OpenWire acceptor** | Từng tính năng Classic-specific và failover behavior phải được thử |
-| Đang nâng cấp Spring/Jakarta EE | Đánh giá **namespace JMS/Jakarta** và artifact client trước khi chọn | Không lẫn `javax.jms`/`jakarta.jms`; kiểm tra tính năng JMS 2.0/3.x |
-| Đang có queue chứa dữ liệu chưa tiêu thụ | Xây dựng **kế hoạch dữ liệu và rollback** trước cutover | Đối chiếu số lượng message, durable subscription, DLQ và replay |
+| New project, Java/JMS, needs queues + topics and multiple protocols | Try **Artemis** as primary candidate | Client/API, routing, security, HA, and POC meeting SLA |
+| Stable Classic system heavily reliant on plugins, virtual topics, advisories, JMX scripts | **Maintain/upgrade Classic** short term; run separate migration evaluation | Version remains supported and meets security/ops requirements |
+| Classic system constrained by backlogs, HA, or new architectural needs | Run an **Artemis POC** and compare total switching cost | Proven correct behavior and zero message loss |
+| Many legacy OpenWire apps needing broker replacement with minimal client code changes | Test Artemis **OpenWire acceptor** | Every Classic-specific feature and failover behavior must be tested |
+| Upgrading Spring/Jakarta EE | Evaluate **JMS/Jakarta namespaces** and client artifacts first | No mixing `javax.jms`/`jakarta.jms`; check JMS 2.0/3.x features |
+| Active queues holding unconsumed data | Build a **data and rollback plan** before cutover | Reconcile message counts, durable subscriptions, DLQ, and replay |
 
-## 5. Thực hành: viết producer/consumer để kiểm thử tương thích JMS
+## 5. Practice: Writing Producer/Consumer to Test JMS Compatibility
 
-Mẫu sau dùng API **JMS kiểu `javax.jms`** và các thao tác có mặt trong JMS 1.1, qua đó có thể dùng làm lõi logic thử với client tương thích của Classic và Artemis. Chọn dependency phù hợp với phiên bản broker và namespace; nếu dùng `jakarta.jms` thì đổi import và chọn artifact Jakarta tương ứng.
+The sample below uses **`javax.jms`-style JMS** with operations present in JMS 1.1, allowing its core logic to be tested with compatible clients for both Classic and Artemis. Pick the dependency matching your broker version and namespace; if using `jakarta.jms`, change the imports and select the Jakarta artifact.
 
-### 5.1. Tạo `ConnectionFactory` theo provider
+### 5.1. Creating `ConnectionFactory` by Provider
 
-Với **client Classic truyền thống**:
+With the **traditional Classic client**:
 
 ```java
 import javax.jms.ConnectionFactory;
@@ -238,7 +238,7 @@ ConnectionFactory cf =
     );
 ```
 
-Với **client Core JMS của Artemis**:
+With the **Artemis Core JMS client**:
 
 ```java
 import javax.jms.ConnectionFactory;
@@ -249,9 +249,9 @@ ConnectionFactory cf =
     );
 ```
 
-Với **client Classic giữ nguyên nhưng kết nối tới Artemis**, `ConnectionFactory` phía ứng dụng vẫn là Classic; broker đích phải bật **OpenWire acceptor**. Điều này hữu ích khi khảo sát đường di chuyển ít sửa code. Port `61616` chỉ là một ví dụ phổ biến; phải kiểm tra cấu hình của broker đang chạy.
+When **keeping the Classic client while connecting to Artemis**, the application-side `ConnectionFactory` remains Classic; the target broker must enable an **OpenWire acceptor**. This helps explore low-code-change migration paths. Port `61616` is just a common example; verify your running broker's configuration.
 
-Ví dụ dependency Maven cho Artemis phiên bản sử dụng `javax.jms`:
+Example Maven dependency for Artemis using `javax.jms`:
 
 ```xml
 <dependency>
@@ -261,9 +261,9 @@ Ví dụ dependency Maven cho Artemis phiên bản sử dụng `javax.jms`:
 </dependency>
 ```
 
-Với `jakarta.jms`, chọn `artemis-jakarta-client` và đổi import sang `jakarta.jms.*`. **Không trộn các namespace vào cùng một `ConnectionFactory`**. Phiên bản ở trên minh họa cách khai báo hiện đại; trong dự án thực tế cần khóa phiên bản đã được tổ chức kiểm thử và đối chiếu release notes.
+For `jakarta.jms`, choose `artemis-jakarta-client` and change imports to `jakarta.jms.*`. **Never mix namespaces into the same `ConnectionFactory`**. The version above illustrates modern coordinates; in real projects, pin a version tested by your organization and check release notes.
 
-### 5.2. Producer: gửi message persistent trong JMS transaction
+### 5.2. Producer: Sending Persistent Messages in a JMS Transaction
 
 ```java
 import javax.jms.Connection;
@@ -308,9 +308,9 @@ public final class OrderProducer {
 }
 ```
 
-Trong môi trường thật, dùng serializer JSON thay vì ghép chuỗi như ví dụ. `session.commit()` là ranh giới transaction JMS; cần kiểm tra khi send/commit timeout, ứng dụng có biết trạng thái cuối cùng hay không và có cơ chế tránh gửi trùng.
+In production, use a JSON serializer instead of string concatenation. `session.commit()` marks the JMS transaction boundary; verify how send/commit timeouts report final status and provide duplicate prevention.
 
-### 5.3. Consumer: commit sau xử lý, rollback khi lỗi
+### 5.3. Consumer: Commit After Processing, Rollback on Failure
 
 ```java
 import javax.jms.Connection;
@@ -345,12 +345,12 @@ public final class OrderConsumer {
                         String eventId = message.getStringProperty("eventId");
                         String payload = ((TextMessage) message).getText();
 
-                        // Thực tế: xử lý idempotent theo eventId trong database.
+                        // In production: idempotent processing by eventId in the database.
                         System.out.println(eventId + " => " + payload);
 
                         session.commit();
                     } catch (JMSException | RuntimeException e) {
-                        session.rollback(); // broker có thể redeliver
+                        session.rollback(); // broker may redeliver
                         throw e;
                     }
                 } finally {
@@ -366,19 +366,19 @@ public final class OrderConsumer {
 }
 ```
 
-Thử nghiệm đề xuất:
+Suggested experiments:
 
-1. Cho producer gửi 100 message; consumer xử lý hết, đối chiếu đủ **100 `eventId` duy nhất**.
-2. Cố tình ném exception với một message, quan sát rollback, delay, `JMSRedelivered`/`JMSXDeliveryCount` và DLQ.
-3. Kill consumer sau khi ghi database nhưng trước `session.commit()`, kiểm tra nghiệp vụ không thực hiện hai lần sau redelivery.
-4. Khởi động lại broker lúc còn message persistent trong queue; xác minh backlog được giữ.
-5. Thử lại cùng bộ kiểm thử với client Classic → Classic, Classic → Artemis/OpenWire và Artemis JMS → Artemis (nếu là phương án trong danh sách).
+1. Send 100 messages from the producer; consume them all and reconcile **100 unique `eventId` values**.
+2. Deliberately throw an exception on one message and observe rollback, delay, `JMSRedelivered`/`JMSXDeliveryCount`, and DLQ.
+3. Kill the consumer after a database write but before `session.commit()`, verifying business logic does not execute twice upon redelivery.
+4. Restart the broker while persistent messages sit in the queue; verify the backlog survives.
+5. Repeat the same test suite for Classic client → Classic, Classic client → Artemis/OpenWire, and Artemis JMS → Artemis (if among your candidates).
 
-**Điểm cần chú ý:** trạng thái message tại thời điểm timeout/connection loss có thể không rõ ràng ở phía client. Cần thiết kế retry producer/consumer idempotent thay vì suy luận “không nhận phản hồi nghĩa là broker chưa ghi”.
+**Key point:** message state during a timeout or connection loss can be ambiguous on the client side. Design idempotent producer/consumer retries rather than assuming "no response means the broker did not persist it."
 
-## 6. Ví dụ chính sách DLQ và backpressure trên Artemis
+## 6. Example DLQ and Backpressure Policy on Artemis
 
-Đoạn sau là **phần cấu hình minh họa**, được đặt vào các mục tương ứng của `broker.xml` Artemis (không phải toàn bộ file):
+The following is an **illustrative configuration snippet** placed inside the corresponding sections of Artemis `broker.xml` (not a complete file):
 
 ```xml
 <address-settings>
@@ -409,36 +409,36 @@ Thử nghiệm đề xuất:
 </addresses>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Khi xử lý thất bại, broker có thể redeliver với delay tăng dần, giới hạn tối đa.
-- Sau ngưỡng thất bại được cấu hình, message được chuyển đến **dead-letter address** `DLQ` để điều tra.
-- Khi dung lượng message trong bộ nhớ cho address đạt giới hạn, chính sách `PAGE` chuyển sang cơ chế paging. Cần dự trù **dung lượng đĩa** và giới hạn backlog; paging không phải dung lượng vô hạn.
-- DLQ phải có consumer/runbook điều tra riêng. Chỉ redrive sau khi đã sửa nguyên nhân lỗi, đồng thời giữ `eventId` để tránh tác dụng phụ trùng lặp.
+- When processing fails, the broker can redeliver with an exponentially increasing delay up to a cap.
+- After exceeding the configured failure threshold, the message moves to **dead-letter address** `DLQ` for investigation.
+- When in-memory messages for the address hit the limit, `PAGE` switches to disk paging. Plan **disk capacity** and backlog limits; paging is not infinite storage.
+- The DLQ must have a dedicated consumer/investigation runbook. Redrive only after fixing the root cause, preserving `eventId` to avoid duplicate side effects.
 
-Với Classic, các ý niệm tương đương thường đặt trong **destination policy/redelivery policy/DLQ strategy**, nhưng tên property và nơi cấu hình khác. Không sao chép khối XML Artemis sang Classic.
+In Classic, equivalent concepts typically live in **destination policies/redelivery policies/DLQ strategies**, with different property names and locations. Do not copy Artemis XML blocks into Classic.
 
-## 7. Quy trình đánh giá bằng POC có tiêu chuẩn chấp nhận
+## 7. POC Evaluation Process with Acceptance Criteria
 
-Một POC tốt không chỉ chạy được “Hello World”. Nó phải dùng **message schema, số subscription, loại transaction, mức persistent, phiên bản client và môi trường hạ tầng** gần production.
+A good POC goes beyond "Hello World." It uses **message schemas, subscription counts, transaction modes, persistence settings, client versions, and infrastructure environments** close to production.
 
-### 7.1. Bộ thử tối thiểu
+### 7.1. Minimum Test Suite
 
-| Nhóm kiểm thử | Cách thực hiện | Tiêu chí chấp nhận minh họa |
+| Test Category | How to Execute | Illustrative Acceptance Criteria |
 |---|---|---|
-| Routing | Gửi 1.000 sự kiện tới một topic có 3 durable subscriptions | Mỗi subscription nhận đủ message theo điều kiện của nó; không có bản sao sai nhóm |
-| Queue cạnh tranh | 4 consumer đọc chung một queue chứa 1.000 lệnh | Tổng số lệnh xử lý thành công = 1.000; không có tác dụng phụ trùng |
-| Backlog | Tắt consumer, tăng backlog trong 30 phút, bật lại | Broker không hết đĩa/RAM; backlog drain trong thời gian mục tiêu |
-| Retry/DLQ | Cho một message lỗi cố định | Số lần xử lý theo policy; chuyển DLQ; có thông tin để truy vết |
-| Broker restart | Restart/Kill broker khi message persistent đang tồn tại | Message được khôi phục theo SLA durability đã công bố |
-| Failover | Kill primary, ngắt network, cho primary quay lại | RTO/RPO đo được; không xảy ra mất message ngoài mức chấp nhận |
-| Bảo mật | Thử account producer đọc queue, consumer tạo/xóa queue | Các thao tác không được cấp quyền đều bị từ chối |
-| Tương thích | Chạy consumer cũ, durable subscription, selector, virtual topic, request/reply | Pass toàn bộ case bắt buộc của ứng dụng |
-| Hiệu năng | Đo throughput và latency P95/P99 ở tải thường, peak và quá tải | Đạt SLO nghiệp vụ, có biên an toàn cho tăng trưởng |
+| Routing | Send 1,000 events to a topic with 3 durable subscriptions | Each subscription receives all matching messages; no cross-group leakage |
+| Competing queue | 4 consumers reading one queue of 1,000 commands | Total succeeded commands = 1,000; no duplicate side effects |
+| Backlog | Stop consumers, build backlog for 30 minutes, restart them | Broker does not run out of disk/RAM; backlog drains within target window |
+| Retry/DLQ | Feed a deterministically failing message | Attempt count matches policy; moves to DLQ; traceable metadata preserved |
+| Broker restart | Restart/kill broker with persistent messages present | Messages recover per stated durability SLA |
+| Failover | Kill primary, sever network, bring primary back | Measured RTO/RPO; zero message loss beyond acceptable bounds |
+| Security | Have producer account read queue, consumer create/delete queue | All unauthorized operations are denied |
+| Compatibility | Run legacy consumers, durable subscriptions, selectors, virtual topics, request/reply | Passes 100% of mandatory application cases |
+| Performance | Measure throughput and P95/P99 latency at normal, peak, and overload | Meets business SLOs with growth headroom |
 
-Các mốc như `1.000` message hay `30 phút` chỉ là **dữ liệu thử minh họa**, không phải ngưỡng chuẩn của Apache. Thay bằng số đo hệ thống thực. Đặc biệt: kiểm tra **độ chính xác của kết quả nghiệp vụ** trước, rồi mới so hiệu năng.
+Numbers like `1,000` messages or `30 minutes` are **illustrative test inputs**, not Apache standards. Substitute real system measurements. Most importantly: verify **business correctness** first, then compare performance.
 
-### 7.2. Ghi kết quả theo mẫu có thể kiểm toán
+### 7.2. Recording Auditable Results
 
 ```text
 Broker / version:
@@ -448,79 +448,79 @@ Workload (rate, payload, persistent, subscribers, transactions):
 Metrics (throughput, P95/P99 latency, disk, CPU, RAM, DLQ):
 Fault injected:
 Observed duplicate / loss / redelivery / reconnect:
-Đạt/không đạt:
-Bằng chứng (dashboard, log, test output):
+Pass/Fail:
+Evidence (dashboards, logs, test output):
 ```
 
-Với trường hợp JMS cũ, cần thêm **chi phí thay đổi mã và vận hành**: số ứng dụng phải sửa, số destination mapping, công cụ monitoring cần viết lại, thời gian cutover và cách rollback.
+For legacy JMS migrations, also include **code and operational change cost**: number of apps modified, destination mappings, rewritten monitoring tools, cutover window, and rollback procedure.
 
-## 8. Kế hoạch chuyển đổi từ Classic sang Artemis khi cần thiết
+## 8. Classic-to-Artemis Migration Plan When Needed
 
-Không nên chuyển broker trong một lần chỉ bằng cách đổi URL kết nối. Thực hiện theo các bước có cổng kiểm soát:
+Do not migrate brokers in a single step by merely swapping connection URLs. Follow gated stages:
 
-1. **Inventory:** xuất danh sách producer/consumer, queue/topic, durable subscriptions, virtual topics, selectors, DLQ, message tồn đọng, config SSL, plugin, broker network và script vận hành.
-2. **Thiết kế mapping:** ánh xạ Classic destination sang Artemis address/queue/routing; kiểm thử `VirtualTopic`, FQQN, subscription durable, temporary reply queue và header đặc thù.
-3. **Chọn chiến lược client:** tiếp tục OpenWire cho giai đoạn đầu hoặc thay dần bằng Artemis JMS/Jakarta client. Chốt chính xác artifact/JDK/framework hỗ trợ.
-4. **Thiết kế HA và bảo mật:** cấu hình broker instance, journal, paging, replication/shared storage nếu dùng, certificate, role và monitoring; dựng môi trường staging.
-5. **Xử lý dữ liệu còn trong broker:** lên kế hoạch drain, export/import hoặc chuyển qua bridge ở mức ứng dụng. **KahaDB của Classic và journal Artemis không thể hoán đổi bằng sao chép thư mục.** Apache có `activemq-cli-tools` hỗ trợ export/import qua định dạng XML cho các trường hợp tương ứng; vẫn phải thử trên bản sao và đối chiếu message.
-6. **Cutover có kiểm soát:** giảm/tạm dừng producer theo kế hoạch, chốt watermark message, chuyển subscriber, mở producer trên broker mới; đối chiếu counts, message ID/event ID, DLQ và consumer lag.
-7. **Giám sát sau cutover:** so sánh SLA, lỗi reconnect, duplicate, backlog, oldest message age; giữ khả năng xử lý sự cố và rollback theo thời hạn quyết định trước.
-8. **Rollback:** cần chỉ rõ dữ liệu phát sinh ở Artemis sẽ được xử lý thế nào nếu quay về Classic. Tránh cho **cả hai broker cùng làm nguồn sự thật** nếu chưa có chiến lược chống trùng và đối soát.
+1. **Inventory:** export producers/consumers, queues/topics, durable subscriptions, virtual topics, selectors, DLQs, existing backlog, SSL config, plugins, broker networks, and operational scripts.
+2. **Design mapping:** map Classic destinations to Artemis addresses/queues/routing; test `VirtualTopic`, FQQN, durable subscriptions, temporary reply queues, and custom headers.
+3. **Choose client strategy:** keep OpenWire initially or transition gradually to the Artemis JMS/Jakarta client. Lock down exact artifact/JDK/framework support.
+4. **Design HA and security:** configure broker instances, journal, paging, replication/shared storage if used, certificates, roles, and monitoring; build a staging environment.
+5. **Handle in-broker data:** plan draining, export/import, or application-level bridging. **Classic's KahaDB and Artemis's journal cannot be swapped by copying directories.** Apache provides `activemq-cli-tools` supporting XML-based export/import for applicable cases; still test on a copy and reconcile messages.
+6. **Controlled cutover:** throttle/pause producers per plan, establish a message watermark, switch subscribers, open producers on the new broker; reconcile counts, message/event IDs, DLQ, and consumer lag.
+7. **Post-cutover monitoring:** compare SLAs, reconnect errors, duplicates, backlog, and oldest message age; maintain incident readiness and rollback readiness for a pre-agreed window.
+8. **Rollback:** specify how data created in Artemis will be handled if reverting to Classic. Avoid letting **both brokers act as sources of truth concurrently** without a deduplication and reconciliation strategy.
 
-**Các bẫy phổ biến khi chuyển đổi:**
+**Common migration traps:**
 
-- **OpenWire tương thích giao thức, không đồng nghĩa đầy đủ tính năng Classic.** Tên destination, advisory, virtual topic và property phải thử cụ thể.
-- **Durable subscription không thể suy từ tên topic đơn lẻ.** Cần giữ `clientID`, subscription name và nội dung backlog phù hợp.
-- **Bridge/song song hai broker có thể tạo bản sao.** Thiết kế idempotency, watermark và đối soát ở mức nghiệp vụ.
-- **Failover có thể gây gửi/nhận lại.** Không dùng số lần callback làm bằng chứng message được xử lý chính xác một lần.
-- **Thông số prefetch, producer flow control và paging khác nhau.** Nên bắt đầu bằng mục tiêu vận hành, đo lại và tuning.
-- **JMS ObjectMessage phụ thuộc Java serialization/classpath.** Ưu tiên hợp đồng dữ liệu tường minh như JSON/Avro/Protobuf khi có thể chuyển đổi.
+- **OpenWire protocol compatibility does not equal full Classic feature parity.** Destination names, advisories, virtual topics, and properties must be tested specifically.
+- **Durable subscriptions cannot be inferred from topic names alone.** Preserve `clientID`, subscription names, and corresponding backlog state.
+- **Bridging or running two brokers in parallel can produce duplicates.** Design business-level idempotency, watermarks, and reconciliation.
+- **Failover can cause resend/redelivery.** Do not treat callback counts as proof of once-only processing.
+- **Prefetch, producer flow control, and paging parameters differ.** Start from operational targets, measure, and tune.
+- **JMS `ObjectMessage` depends on Java serialization and classpaths.** Prefer explicit data contracts like JSON/Avro/Protobuf whenever refactoring is feasible.
 
-## 9. Ba tình huống ra quyết định
+## 9. Three Decision Scenarios
 
-### Tình huống A — Hệ thống mới xử lý đơn hàng và thông báo
+### Scenario A — New Order Processing and Notification System
 
-Nền tảng cần một queue xử lý đơn và một topic phát sự kiện cho ba dịch vụ độc lập. Hạ tầng chưa có ràng buộc Classic. Đội ngũ đã sẵn sàng quản lý metrics, DLQ, TLS và failover.
+The platform needs one order-processing queue and one event topic for three independent services. Infrastructure has no Classic constraints. The team is ready to manage metrics, DLQs, TLS, and failover.
 
-**Đề xuất:** bắt đầu POC Artemis với `orders.process` (anycast) và `orders.created` (multicast), dùng message JSON, `eventId` và consumer idempotent. Chỉ chốt khi đủ bằng chứng về durable subscription, backlog, P95/P99 và failover.
+**Recommendation:** start an Artemis POC with `orders.process` (anycast) and `orders.created` (multicast), using JSON messages, `eventId`, and idempotent consumers. Finalize only after gathering evidence on durable subscriptions, backlog handling, P95/P99 latency, and failover.
 
-### Tình huống B — Classic đang ổn định với nhiều tích hợp cũ
+### Scenario B — Stable Classic System with Many Legacy Integrations
 
-Hệ thống có nhiều ứng dụng dùng Classic 5.x/OpenWire, `VirtualTopic.*`, consumer phụ thuộc tên `Consumer.*`, monitoring dựa trên JMX Classic và chưa có cửa sổ cutover. SLA hiện tại đạt yêu cầu.
+The system has numerous applications using Classic 5.x/OpenWire, `VirtualTopic.*`, consumers tied to `Consumer.*` names, Classic JMX monitoring, and no cutover window. Current SLAs are met.
 
-**Đề xuất:** ưu tiên nâng cấp phiên bản Classic được hỗ trợ, quản lý bản vá, tối ưu cấu hình và lập inventory. Thử Artemis trên một luồng ít rủi ro; chỉ chuyển khi có lý do rõ ràng về vận hành, bảo mật, quy mô hoặc lộ trình công nghệ và đã chứng minh tương thích.
+**Recommendation:** prioritize upgrading to a supported Classic release, managing patches, tuning configuration, and building an inventory. Trial Artemis on a low-risk stream; migrate only when justified by clear operational, security, scale, or roadmap reasons and after proving compatibility.
 
-### Tình huống C — Hệ thống JMS hiện tại thường nghẽn backlog
+### Scenario C — Existing JMS System Suffering Frequent Backlog Congestion
 
-Hệ thống có traffic tăng mạnh; broker thường đầy bộ nhớ, một số consumer xử lý chậm và việc retry gây bão message. Chỉ đổi broker có thể **không giải quyết nguyên nhân** nếu consumer hoặc database là nút thắt.
+Traffic has surged; the broker frequently hits memory limits, some consumers run slowly, and retries trigger message storms. Swapping brokers alone may **not fix the root cause** if consumers or the database are the bottleneck.
 
-**Đề xuất:** trước hết đo thời gian xử lý consumer, saturation database, queue depth, redelivery và message payload. Đặt test cùng workload trên Classic đã tuning và Artemis; so sánh khả năng backpressure/paging, thời gian drain backlog và chi phí HA. Chọn phương án qua tổng chi phí và kết quả đo.
+**Recommendation:** first measure consumer processing time, database saturation, queue depth, redelivery rates, and payload sizes. Benchmark the exact workload on tuned Classic vs. Artemis; compare backpressure/paging behavior, backlog drain time, and HA cost. Decide based on total cost and measured results.
 
-## 10. Checklist trước khi phê duyệt kiến trúc
+## 10. Pre-Approval Architecture Checklist
 
-- [ ] Đã mô tả rõ queue, topic, durable subscription, routing và hợp đồng message.
-- [ ] Đã kiểm tra client, `javax.jms`/`jakarta.jms`, phiên bản Java/framework, wire protocol và dependency.
-- [ ] Đã liệt kê và thử các tính năng Classic-specific đang dùng.
-- [ ] Đã xác định delivery guarantee, retry, DLQ, idempotency và transaction boundary.
-- [ ] Đã có kết quả benchmark **persistent + TLS + backlog + transaction** phản ánh production.
-- [ ] Đã diễn tập broker failure, network partition, reconnect, storage full và khôi phục.
-- [ ] Đã kiểm chứng security, observability, backup/restore, runbook và quyền quản trị.
-- [ ] Với migration, đã có mapping, phương án xử lý backlog, đối soát message và rollback khả thi.
-- [ ] Quyết định ghi rõ các giả định, bằng chứng POC, tiêu chí loại trừ, người chịu trách nhiệm và hạn kiểm tra lại.
+- [ ] Clearly documented queues, topics, durable subscriptions, routing, and message contracts.
+- [ ] Verified clients, `javax.jms`/`jakarta.jms`, Java/framework versions, wire protocols, and dependencies.
+- [ ] Listed and tested all Classic-specific features currently in use.
+- [ ] Defined delivery guarantees, retries, DLQ, idempotency, and transaction boundaries.
+- [ ] Obtained **persistent + TLS + backlog + transaction** benchmark results reflecting production.
+- [ ] Rehearsed broker failures, network partitions, reconnects, disk full, and recovery.
+- [ ] Verified security, observability, backup/restore, runbooks, and administrative access controls.
+- [ ] For migrations, prepared mapping, backlog handling, message reconciliation, and a viable rollback plan.
+- [ ] Documented assumptions, POC evidence, disqualifying criteria, owners, and review dates in the decision record.
 
-**Kết luận thực hành:** đối với hệ thống mới, Artemis là một ứng viên đáng ưu tiên thử vì mô hình address/routing và hệ sinh thái giao thức; đối với hệ thống JMS đang vận hành, **rủi ro tương thích và dữ liệu tồn đọng** thường là tiêu chí có trọng số cao nhất. Chọn một broker chỉ khi có bằng chứng rằng nó đáp ứng các ngữ nghĩa giao nhận, SLA và năng lực vận hành của chính hệ thống đó.
+**Practical conclusion:** for greenfield systems, Artemis is a strong first candidate due to its address/routing model and protocol ecosystem; for existing JMS systems, **compatibility risk and existing backlogs** usually carry the highest weight. Select a broker only with evidence that it meets your system's delivery semantics, SLAs, and operational capabilities.
 
-## 11. Tài liệu chính thức để tra cứu tiếp
+## 11. Official Reference Documentation
 
-1. [Apache Artemis — Core Architecture](https://artemis.apache.org/components/artemis/documentation/latest/architecture.html): kiến trúc, Core API, JMS/Jakarta Messaging và các protocol.
-2. [Apache Artemis — Migration Guide](https://artemis.apache.org/components/artemis/migration-documentation/): khác biệt Classic/Artemis, mapping và kế hoạch di chuyển.
-3. [Apache Artemis — Key Differences](https://artemis.apache.org/components/artemis/migration-documentation/key-differences.html): KahaDB, journal/paging và address/routing.
-4. [Apache Artemis — OpenWire](https://artemis.apache.org/components/artemis/documentation/latest/openwire.html): client Classic kết nối tới Artemis và virtual topic translation.
-5. [Apache Artemis — Virtual Topics Migration](https://artemis.apache.org/components/artemis/migration-documentation/VirtualTopics.html): FQQN và shared subscription.
-6. [Apache Artemis — Message Store Migration](https://artemis.apache.org/components/artemis/migration-documentation/message-store.html): export/import dữ liệu KahaDB.
-7. [Apache Artemis — Redelivery and DLQ](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): delay, số lần thử và dead-letter address.
-8. [Apache Artemis — Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath): Maven artifact JMS và Jakarta.
-9. [Apache Artemis — Maven groupId Migration](https://artemis.apache.org/artemis-tlp-groupid-migration): thay đổi artifact groupId từ 2.50.0.
-10. [ActiveMQ Classic — Features Overview](https://activemq.apache.org/components/classic/documentation/features-overview), [JMS 2.0/Jakarta Support](https://activemq.apache.org/components/classic/documentation/jms2): các khả năng và giới hạn theo phiên bản Classic.
+1. [Apache Artemis — Core Architecture](https://artemis.apache.org/components/artemis/documentation/latest/architecture.html): architecture, Core API, JMS/Jakarta Messaging, and protocols.
+2. [Apache Artemis — Migration Guide](https://artemis.apache.org/components/artemis/migration-documentation/): Classic/Artemis differences, mappings, and migration planning.
+3. [Apache Artemis — Key Differences](https://artemis.apache.org/components/artemis/migration-documentation/key-differences.html): KahaDB, journal/paging, and address/routing.
+4. [Apache Artemis — OpenWire](https://artemis.apache.org/components/artemis/documentation/latest/openwire.html): Classic clients connecting to Artemis and virtual topic translation.
+5. [Apache Artemis — Virtual Topics Migration](https://artemis.apache.org/components/artemis/migration-documentation/VirtualTopics.html): FQQN and shared subscriptions.
+6. [Apache Artemis — Message Store Migration](https://artemis.apache.org/components/artemis/migration-documentation/message-store.html): exporting/importing KahaDB data.
+7. [Apache Artemis — Redelivery and DLQ](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): delays, attempt counts, and dead-letter addresses.
+8. [Apache Artemis — Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath): JMS and Jakarta Maven artifacts.
+9. [Apache Artemis — Maven groupId Migration](https://artemis.apache.org/artemis-tlp-groupid-migration): artifact groupId change starting at 2.50.0.
+10. [ActiveMQ Classic — Features Overview](https://activemq.apache.org/components/classic/documentation/features-overview), [JMS 2.0/Jakarta Support](https://activemq.apache.org/components/classic/documentation/jms2): Classic capabilities and limitations by version.
 
-> **Ghi nhớ:** cú pháp cấu hình, client artifact và hành vi mặc định có thể thay đổi theo phiên bản. Mọi ví dụ trong bài cần được kiểm tra trên phiên bản được chọn trước khi áp dụng vào production.
+> **Remember:** configuration syntax, client artifacts, and default behaviors can change across versions. Every example in this lesson must be verified on your chosen version before applying to production.

@@ -1,34 +1,34 @@
-# Tập hợp nhiều schema và giải quyết import, include
+# Schema Collections and Resolving `import` and `include`
 
-> **Chương:** Kiểm tra dữ liệu  
-> **Phạm vi:** SPRING_WEB_SERVICES — xây dựng SOAP service contract-first bằng Spring Web Services (Spring-WS), thiết kế XSD/WSDL, dùng JAXB/OXM và endpoint/client, kiểm soát SOAP Fault, interceptor, XML security, WS-Security và tương thích tích hợp doanh nghiệp.
+> **Chapter:** Data Validation  
+> **Scope:** SPRING_WEB_SERVICES — building contract-first SOAP services with Spring Web Services (Spring-WS), designing XSD/WSDL, using JAXB/OXM and endpoints/clients, controlling SOAP Faults, interceptors, XML security, WS-Security, and enterprise integration compatibility.
 
-## 1. Vì sao một SOAP service cần nhiều XSD?
+## 1. Why Does a SOAP Service Need Multiple XSDs?
 
-Một SOAP service thực tế hiếm khi chỉ dùng một tệp XSD. Hợp đồng đơn hàng có thể chia phần tử request/response theo nghiệp vụ, định nghĩa các kiểu đơn hàng trong một tệp riêng và dùng lại metadata chung như `correlationId` từ một namespace khác. Việc chia nhỏ giúp tổ chức và tái sử dụng schema, nhưng gây ra hai vấn đề mới:
+A real-world SOAP service rarely uses a single XSD file. An order contract might separate request/response elements by domain, define order types in a dedicated file, and reuse shared metadata such as `correlationId` from another namespace. Splitting schemas improves organization and reuse, but introduces two new challenges:
 
-1. **Kết hợp schema:** trình biên dịch và trình kiểm tra XML phải nhìn thấy các khai báo type/element được tham chiếu xuyên tệp.
-2. **Giải quyết vị trí phụ thuộc:** khi `xs:include` hoặc `xs:import` dẫn tới một XSD khác, hệ thống phải tìm đúng tài nguyên đó cả khi chạy unit test, trong Spring Boot JAR và khi client tải WSDL từ HTTP.
+1. **Combining schemas:** XML compilers and validators must see type/element declarations referenced across files.
+2. **Resolving dependency locations:** when `xs:include` or `xs:import` points to another XSD, the system must locate that resource across unit tests, Spring Boot JARs, and HTTP WSDL downloads by clients.
 
-Với Spring-WS, cũng cần phân biệt **dùng bộ schema để validation** với **đưa bộ schema vào WSDL công bố**. Một WSDL tải được chưa chứng minh server đã validate request theo tất cả XSD. Ngược lại, server dùng schema nội bộ hợp lệ vẫn có thể công bố WSDL có đường dẫn import hỏng khiến client không sinh mã được.
+In Spring-WS, also distinguish **using a schema set for validation** from **exposing a schema set in the published WSDL**. A downloadable WSDL does not prove the server validates requests against all XSDs. Conversely, a server using valid internal schemas can still publish a WSDL with broken import paths that prevent clients from generating code.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `xs:include`, `xs:import` và cơ chế tham chiếu XSD ở tầng WSDL.
-- Thiết kế bộ XSD có **hai namespace** và các phụ thuộc tương đối rõ ràng.
-- Cấu hình `XsdSchemaCollection` và `CommonsXsdSchemaCollection` cho Spring-WS.
-- Sử dụng `PayloadValidatingInterceptor` để kiểm tra nhiều schema theo contract.
-- Xác minh dependency resolution và lỗi thường gặp khi đóng gói classpath/JAR, công bố WSDL, sinh JAXB client.
-- Thiết kế chiến lược XML Catalog, giới hạn truy cập tài nguyên ngoài, kiểm thử validation và tương thích.
+- Distinguish `xs:include`, `xs:import`, and WSDL-level XSD references.
+- Design an XSD bundle with **two namespaces** and clear relative dependencies.
+- Configure `XsdSchemaCollection` and `CommonsXsdSchemaCollection` for Spring-WS.
+- Use `PayloadValidatingInterceptor` to validate multiple schemas per contract.
+- Verify dependency resolution and common issues across classpath/JAR packaging, WSDL publication, and JAXB client generation.
+- Design an XML Catalog strategy, restrict external resource access, and run validation and compatibility tests.
 
-## 2. Ba lớp của bài toán: hợp đồng, nạp tài nguyên và thực thi
+## 2. Three Layers of the Problem: Contract, Resource Loading, and Execution
 
 ~~~mermaid
 flowchart TD
     A["WSDL 1.1: message, operation, binding, service"] --> B["wsdl:types / XSD entrypoint"]
-    B --> C["orders.xsd — namespace orders"]
-    C --> D["xs:include → order-types.xsd (cùng namespace)"]
-    C --> E["xs:import → common.xsd (namespace khác)"]
+    B --> C["orders.xsd — orders namespace"]
+    C --> D["xs:include → order-types.xsd (same namespace)"]
+    C --> E["xs:import → common.xsd (different namespace)"]
     E --> F["xs:include → common-types.xsd"]
     C --> V["Schema collection / validator"]
     D --> V
@@ -37,31 +37,31 @@ flowchart TD
     V --> G["Spring-WS endpoint / JAXB / SOAP client"]
 ~~~
 
-Có ba câu hỏi khác nhau cần trả lời:
+There are three distinct questions to answer:
 
-| Câu hỏi | Tầng chịu trách nhiệm | Dấu hiệu lỗi |
+| Question | Responsible Layer | Error Symptoms |
 |---|---|---|
-| Những kiểu/phần tử XML nào hợp lệ? | XSD namespace, global elements, types, constraints | XML instance không thỏa type, order, min/max, pattern |
-| Tệp tham chiếu nằm ở đâu? | `schemaLocation`, base URI, classpath, catalog/resource resolver | `Cannot resolve ...`, `src-resolve`, lỗi đọc schema |
-| Server/client dùng hợp đồng như thế nào? | Spring-WS validator, WSDL publication, JAXB/XJC | Server nhận dữ liệu sai hoặc client không resolve được WSDL/XSD |
+| Which XML types/elements are valid? | XSD namespaces, global elements, types, constraints | XML instance violates type, order, min/max, or pattern |
+| Where are referenced files located? | `schemaLocation`, base URI, classpath, catalog/resource resolver | `Cannot resolve ...`, `src-resolve`, schema read errors |
+| How do server/client consume the contract? | Spring-WS validator, WSDL publication, JAXB/XJC | Server accepts bad data or client fails to resolve WSDL/XSD |
 
-Trong contract-first, **global element QName** của request/response mới quyết định SOAP Body payload. Tên file như `orders.xsd`, tên type Java được XJC sinh ra và HTTP URL tải WSDL là các chi tiết khác, không thay thế QName.
+In contract-first design, the **global element QName** of the request/response determines the SOAP Body payload. File names like `orders.xsd`, XJC-generated Java class names, and the HTTP WSDL URL are separate details and never replace QNames.
 
-## 3. `xs:include` và `xs:import` khác nhau ở đâu?
+## 3. How Do `xs:include` and `xs:import` Differ?
 
-### 3.1. `xs:include`: kết hợp các thành phần cùng namespace
+### 3.1. `xs:include`: Combining Components in the Same Namespace
 
-`xs:include` đưa các khai báo từ một schema khác vào tập thành phần schema hiện tại. Nó được dùng khi tệp được include có **cùng `targetNamespace`** hoặc **không khai báo `targetNamespace`** trong trường hợp *chameleon include*.
+`xs:include` pulls declarations from another schema into the current schema component set. It is used when the included file shares the **same `targetNamespace`** or **declares no `targetNamespace`** in the case of a *chameleon include*.
 
 ~~~xml
 <xs:include schemaLocation="order-types.xsd"/>
 ~~~
 
-Nếu `orders.xsd` khai báo `targetNamespace="urn:example:orders:v1"` và `order-types.xsd` cũng khai báo URI đó, include là hợp lệ. Nó cho phép `orders.xsd` tham chiếu type `ord:OrderIdType` từ tệp kia.
+If `orders.xsd` declares `targetNamespace="urn:example:orders:v1"` and `order-types.xsd` declares the exact same URI, the include is valid. It lets `orders.xsd` reference `ord:OrderIdType` from the other file.
 
-### 3.2. `xs:import`: dùng khai báo từ namespace khác
+### 3.2. `xs:import`: Using Declarations from Another Namespace
 
-`xs:import` cho phép schema của một namespace dùng type/element từ **namespace khác**, kể cả trường hợp import các khai báo không có namespace theo quy tắc XSD.
+`xs:import` lets a schema in one namespace reference types/elements from **another namespace**, including importing declarations without a namespace under XSD rules.
 
 ~~~xml
 <xs:import
@@ -69,49 +69,49 @@ Nếu `orders.xsd` khai báo `targetNamespace="urn:example:orders:v1"` và `orde
     schemaLocation="../common/common.xsd"/>
 ~~~
 
-Ở đây:
+Here:
 
-- `namespace` là URI định danh **namespace được nhập**.
-- `schemaLocation` là **gợi ý vị trí tài nguyên** để tìm XSD, không phải namespace.
-- Prefix `com` được khai báo riêng ở `xs:schema` để dùng QNames như `com:RequestMetadataType`.
-- `schemaLocation` có thể không xuất hiện trong một số import; khi đó môi trường biên dịch phải có cách khác để nạp schema được tham chiếu. Không giả định mọi validator sẽ tự tìm ra bằng namespace URI.
+- `namespace` is the URI identifying the **imported namespace**.
+- `schemaLocation` is a **resource location hint** for finding the XSD, not a namespace.
+- Prefix `com` is declared separately on `xs:schema` to use QNames such as `com:RequestMetadataType`.
+- `schemaLocation` may be omitted in some imports; in that case the compilation environment needs another mechanism to load the referenced schema. Do not assume every validator finds it automatically from the namespace URI alone.
 
-Một ví dụ không hợp lệ về mặt thiết kế:
+An invalid design example:
 
 ~~~xml
-<!-- Sai khi namespace của common.xsd là urn:example:common:v1 -->
+<!-- Wrong when common.xsd's namespace is urn:example:common:v1 -->
 <xs:include schemaLocation="../common/common.xsd"/>
 ~~~
 
-Hai schema thuộc namespace khác nhau không thể được kết hợp như cùng một không gian khai báo qua `xs:include`.
+Two schemas belonging to different namespaces cannot be merged into the same declaration space via `xs:include`.
 
-### 3.3. Bảng so sánh
+### 3.3. Comparison Table
 
-| Tiêu chí | `xs:include` | `xs:import` |
+| Criterion | `xs:include` | `xs:import` |
 |---|---|---|
-| Quan hệ namespace | Cùng `targetNamespace` hoặc tệp con không namespace | Namespace khác hoặc không namespace |
-| Thuộc tính chính | `schemaLocation` | `namespace` và `schemaLocation` (location có thể tùy chọn) |
-| Phạm vi dùng | Chia một namespace thành nhiều tệp | Dùng type/element của namespace khác |
-| Cách dùng type | `ord:OrderIdType` trong namespace hiện tại | `com:RequestMetadataType` từ namespace imported |
-| Kiểu lỗi điển hình | Included schema có namespace không tương thích; định nghĩa trùng | Import không resolve được; QName imported không khai báo |
-| Tác động tương thích | Thay đổi các thành phần cùng namespace | Kéo theo sự phụ thuộc vào contract namespace khác |
+| Namespace relationship | Same `targetNamespace` or no-namespace subfile | Different namespace or no-namespace |
+| Key attributes | `schemaLocation` | `namespace` and `schemaLocation` (location may be optional) |
+| Intended use | Splitting one namespace across multiple files | Using types/elements from another namespace |
+| Type usage | `ord:OrderIdType` in the current namespace | `com:RequestMetadataType` from the imported namespace |
+| Typical error types | Incompatible namespace in included schema; duplicate definitions | Unresolved import; undeclared imported QName |
+| Compatibility impact | Alters components in the same namespace | Introduces dependency on another contract namespace |
 
-**Nguyên tắc:** dùng `include` để tách file trong một namespace; dùng `import` để kết nối các namespace khác nhau. Không dùng `include` chỉ vì đường dẫn file gần nhau.
+**Rule of thumb:** use `include` to split files within one namespace; use `import` to connect different namespaces. Never use `include` merely because two files sit near each other on disk.
 
-### 3.4. Chameleon include là gì?
+### 3.4. What Is a Chameleon Include?
 
-Một tệp `shared-fragments.xsd` **không có `targetNamespace`** có thể được include vào schema có namespace. Các khai báo phù hợp sẽ mang namespace của schema đang include theo cơ chế *chameleon*. Điều này đôi khi tiện cho thư viện schema dùng lại, nhưng dễ gây khó hiểu:
+A file `shared-fragments.xsd` **without a `targetNamespace`** can be included into a namespaced schema. Eligible declarations adopt the including schema's namespace via *chameleon* semantics. While sometimes convenient for reusable schema libraries, it can cause confusion:
 
-- Cùng một file có thể trở thành các khai báo thuộc nhiều namespace khác nhau khi được include ở nhiều nơi.
-- Các tham chiếu QName, kiểu built-in và namespace mặc định phải được thiết kế cẩn thận.
-- Có thể phát sinh trùng tên global element/type trong namespace đích.
-- Code generation và hệ thống catalog có thể khó chẩn đoán hơn khi nhiều bản include cùng file.
+- The same file can become declarations in multiple different namespaces when included in multiple places.
+- QName references, built-in types, and default namespaces must be authored carefully.
+- Duplicate global element/type names can arise in the target namespace.
+- Code generation and catalogs become harder to diagnose when multiple schemas include the same file.
 
-Với contract SOAP doanh nghiệp, **ưu tiên namespace tường minh và đường dẫn rõ ràng** trừ khi có lý do cụ thể để dùng chameleon. Đừng áp dụng chameleon như một cách né `xs:import`.
+For enterprise SOAP contracts, **prefer explicit namespaces and explicit paths** unless you have a specific reason to use chameleon schemas. Do not adopt chameleon includes as a workaround to avoid `xs:import`.
 
-## 4. Bộ XSD thực hành: common và orders
+## 4. Hands-On XSD Bundle: `common` and `orders`
 
-Ví dụ thiết kế một dịch vụ tra cứu đơn hàng. Tập schema gồm bốn file:
+This example designs an order lookup service. The schema set has four files:
 
 ~~~text
 src/main/resources/xsd/
@@ -123,7 +123,7 @@ src/main/resources/xsd/
     └── orders.xsd
 ~~~
 
-Tập phụ thuộc:
+Dependency graph:
 
 ~~~mermaid
 flowchart LR
@@ -132,9 +132,9 @@ flowchart LR
     C -->|"include (same namespace)"| D["common/common-types.xsd"]
 ~~~
 
-Tất cả là tài nguyên **được đóng gói cùng ứng dụng**. Các `schemaLocation` tương đối được resolve theo vị trí tài nguyên chứa tham chiếu, không dựa trên thư mục hiện tại của shell.
+All files are resources **packaged with the application**. Relative `schemaLocation` paths resolve relative to the referencing document's location, not the shell's current working directory.
 
-### 4.1. `common/common-types.xsd` — simple type dùng chung
+### 4.1. `common/common-types.xsd` — Shared Simple Types
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -155,7 +155,7 @@ Tất cả là tài nguyên **được đóng gói cùng ứng dụng**. Các `s
 </xs:schema>
 ~~~
 
-### 4.2. `common/common.xsd` — include type cùng namespace
+### 4.2. `common/common.xsd` — Including Same-Namespace Types
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -179,9 +179,9 @@ Tất cả là tài nguyên **được đóng gói cùng ứng dụng**. Các `s
 </xs:schema>
 ~~~
 
-Ở `common.xsd`, tên type `com:CorrelationIdType` được định nghĩa trong file included **cùng namespace**. Dùng QName có prefix `com` hay không là lựa chọn biểu diễn theo namespace; trong ví dụ này khai báo rõ để dễ đọc.
+In `common.xsd`, `com:CorrelationIdType` is defined in an included file within the **same namespace**. Whether to use the `com` prefix or default namespace is a stylistic choice; this example declares it explicitly for readability.
 
-### 4.3. `orders/order-types.xsd` — kiểu đơn hàng
+### 4.3. `orders/order-types.xsd` — Order Types
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -210,7 +210,7 @@ Tất cả là tài nguyên **được đóng gói cùng ứng dụng**. Các `s
 </xs:schema>
 ~~~
 
-### 4.4. `orders/orders.xsd` — entrypoint gồm import và include
+### 4.4. `orders/orders.xsd` — Entrypoint Combining `import` and `include`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -252,9 +252,9 @@ Tất cả là tài nguyên **được đóng gói cùng ứng dụng**. Các `s
 </xs:schema>
 ~~~
 
-Đây là schema **entrypoint**: dùng nó để mô tả SOAP payload root và nạp các XSD phụ thuộc. Những khai báo nội bộ được đặt sao cho `GetOrderRequest`, `GetOrderResponse` là global elements dùng trong WSDL 1.1 document/literal.
+This is the **entrypoint** schema: use it to describe SOAP payload roots and pull in dependent XSDs. Declarations are structured so `GetOrderRequest` and `GetOrderResponse` are global elements suitable for WSDL 1.1 document/literal.
 
-### 4.5. XML hợp lệ trông như thế nào?
+### 4.5. What Does Valid XML Look Like?
 
 ~~~xml
 <ord:GetOrderRequest
@@ -268,16 +268,16 @@ Tất cả là tài nguyên **được đóng gói cùng ứng dụng**. Các `s
 </ord:GetOrderRequest>
 ~~~
 
-Phân tích namespace:
+Namespace breakdown:
 
-- `ord:GetOrderRequest` là global element thuộc namespace orders.
-- `ord:metadata` là **local element được khai báo trong `orders.xsd`**, nên thuộc orders namespace do `elementFormDefault="qualified"`.
-- `com:correlationId` và `com:sourceSystem` được khai báo **trong `RequestMetadataType` của common schema**, nên thuộc common namespace.
-- `ord:orderId` là local element của orders schema, dù type của nó được nạp từ `order-types.xsd`.
+- `ord:GetOrderRequest` is a global element in the orders namespace.
+- `ord:metadata` is a **local element declared inside `orders.xsd`**, so it belongs to the orders namespace due to `elementFormDefault="qualified"`.
+- `com:correlationId` and `com:sourceSystem` are declared **inside `RequestMetadataType` in the common schema**, so they belong to the common namespace.
+- `ord:orderId` is a local element of the orders schema, even though its type comes from `order-types.xsd`.
 
-Điểm dễ sai: **namespace của element do chỗ nó được khai báo quyết định, không tự động lấy namespace của type tham chiếu.** Đặt `com:metadata` thay cho `ord:metadata` sẽ tạo element QName khác và không hợp lệ theo schema ví dụ.
+Common pitfall: **an element's namespace is determined by where the element is declared, not by the namespace of its referenced type.** Writing `com:metadata` instead of `ord:metadata` creates a different element QName and fails validation against the sample schema.
 
-Response mẫu:
+Sample response:
 
 ~~~xml
 <ord:GetOrderResponse xmlns:ord="urn:example:orders:v1">
@@ -286,45 +286,45 @@ Response mẫu:
 </ord:GetOrderResponse>
 ~~~
 
-## 5. Base URI và schemaLocation: vì sao chạy ở IDE mà JAR lại lỗi?
+## 5. Base URI and `schemaLocation`: Why Does It Work in the IDE Yet Fail in a JAR?
 
-Các giá trị:
+These values:
 
 ~~~text
 order-types.xsd
 ../common/common.xsd
 ~~~
 
-là **đường dẫn tương đối**, được tính từ **base URI của chính tài liệu XSD chứa tham chiếu**. Nếu một validator chỉ được cấp một `InputStream` mà không có `systemId`/base URI, engine có thể không biết thư mục của `orders.xsd` để tìm file đi kèm.
+are **relative paths**, resolved against the **base URI of the XSD document containing the reference**. If a validator is given only an `InputStream` without a `systemId`/base URI, the engine may have no idea which directory `orders.xsd` came from to locate companion files.
 
-| Môi trường | Điều cần lưu ý |
+| Environment | What to Watch For |
 |---|---|
-| IDE/unit test | Schema nằm trên filesystem, đường dẫn tương đối thường dễ resolve |
-| JAR/Boot executable JAR | Tài nguyên nằm trong classpath/JAR; đừng giả định có đường dẫn file vật lý |
-| CI với working directory khác | Relative schemaLocation không được phụ thuộc CWD |
-| WSDL phục vụ qua HTTP | Client phải tìm được các schema theo URL tương đối hoặc từ nội dung inline |
-| XSD nhập từ URL bên ngoài | Có nguy cơ network dependency, độ trễ, thay đổi phiên bản và SSRF nếu không kiểm soát |
+| IDE / unit tests | Schemas sit on the filesystem; relative paths usually resolve easily |
+| JAR / Boot executable JAR | Resources live inside the classpath/JAR; never assume physical filesystem paths |
+| CI with a different working directory | Relative `schemaLocation` must never depend on CWD |
+| WSDL served over HTTP | Clients must resolve schemas via relative URLs or inline content |
+| XSD imported from an external URL | Risks network dependency, latency, unexpected version drift, and SSRF if uncontrolled |
 
-Một ví dụ dễ lỗi:
+An error-prone example:
 
 ~~~java
-// Không đủ thông tin vị trí gốc để đảm bảo import/include resolve:
+// Lacks root location metadata to reliably resolve imports/includes:
 InputStream in = resource.getInputStream();
 Schema schema = schemaFactory.newSchema(new StreamSource(in));
 ~~~
 
-Cách an toàn hơn là giữ **base URI** của tài nguyên hoặc cung cấp resource resolver có policy rõ. Với bộ schema nằm trong ứng dụng Spring-WS, nên dùng `ClassPathResource`, `XsdSchemaCollection` cùng cơ chế resolution phù hợp, rồi kiểm tra lại trên artifact được đóng gói. Không đổi `schemaLocation` trong XSD thành đường dẫn tuyệt đối tại máy phát triển.
+Safer practice is preserving the resource's **base URI** or providing a policy-governed resource resolver. For schemas bundled in a Spring-WS application, use `ClassPathResource`, `XsdSchemaCollection`, and an appropriate resolution mechanism, then verify against the packaged artifact. Never edit `schemaLocation` inside an XSD to an absolute path on a developer's machine.
 
-## 6. Tập hợp schema trong Spring-WS
+## 6. Schema Collections in Spring-WS
 
-Spring-WS có hai abstraction liên quan:
+Spring-WS provides two related abstractions:
 
-- `XsdSchema`: một schema XSD, ví dụ `SimpleXsdSchema` từ `ClassPathResource`.
-- `XsdSchemaCollection`: tập schema dùng cùng nhau, thích hợp với nhiều XSD và quan hệ import/include.
+- `XsdSchema`: a single XSD schema, e.g., `SimpleXsdSchema` backed by a `ClassPathResource`.
+- `XsdSchemaCollection`: a collection of schemas used together, suited for multiple XSDs with import/include relationships.
 
-Một implementation thường dùng là `org.springframework.xml.xsd.commons.CommonsXsdSchemaCollection` (dựa trên Apache XmlSchema). Với đồ thị `orders.xsd → common.xsd → common-types.xsd`, schema collection giúp tổ chức dữ liệu cần cho WSDL và validator.
+A commonly used implementation is `org.springframework.xml.xsd.commons.CommonsXsdSchemaCollection` (based on Apache XmlSchema). For the graph `orders.xsd → common.xsd → common-types.xsd`, a schema collection organizes the metadata needed by both WSDL publication and the validator.
 
-### 6.1. Cấu hình collection bằng classpath resource
+### 6.1. Configuring a Collection from a Classpath Resource
 
 ~~~java
 package com.example.orders.config;
@@ -344,24 +344,24 @@ public class OrderSchemaConfig {
                 new CommonsXsdSchemaCollection(
                     new ClassPathResource("xsd/orders/orders.xsd"));
 
-        // Cho phép inlining schema khi xuất WSDL theo implementation.
+        // Enables schema inlining when emitting WSDL per implementation.
         schemas.setInline(true);
         return schemas;
     }
 }
 ~~~
 
-**Các điều kiện quan trọng:**
+**Important conditions:**
 
-1. `orders.xsd` là **entrypoint**; nó đã tham chiếu các file khác bằng `include/import`.
-2. Thư mục dưới `src/main/resources/xsd` phải được đóng gói giữ nguyên vào classpath/JAR.
-3. `setInline(true)` ảnh hưởng cách đưa schema vào WSDL; nó **không tự bật XSD validation** và không thay đổi global element QName.
-4. Tùy phiên bản Spring-WS, cần có Apache XmlSchema đúng phiên bản trên classpath. Đồng bộ dependency theo BOM/stack Spring Boot, tránh tự trộn các thế hệ API.
-5. Không thêm cùng một tệp vào collection nhiều lần nếu nó đã được nhập/include mà chưa kiểm chứng công cụ nạp schema có loại trùng hay không.
+1. `orders.xsd` is the **entrypoint**; it already references the other files via `include`/`import`.
+2. The folder hierarchy under `src/main/resources/xsd` must be preserved intact on the classpath/JAR.
+3. `setInline(true)` affects how schemas appear in the generated WSDL; it **does not enable XSD validation** and does not alter global element QNames.
+4. Depending on the Spring-WS version, a compatible Apache XmlSchema version must be on the classpath. Align dependencies with your Spring Boot BOM/stack instead of mixing API generations manually.
+5. Do not add the same file to the collection multiple times if it is already imported/included without verifying whether the schema loader deduplicates it.
 
-Nếu runtime/JAR không resolve được relative paths, phải xem base URI và resource resolver của implementation. **Collection không tự sửa mọi đường dẫn bị sai**.
+If runtime/JAR execution still fails to resolve relative paths, inspect the base URI and the implementation's resource resolver. **A collection does not magically fix broken paths.**
 
-### 6.2. Khi nào SimpleXsdSchema đủ?
+### 6.2. When Is `SimpleXsdSchema` Enough?
 
 ~~~java
 @Bean
@@ -371,17 +371,17 @@ public XsdSchema ordersSchema() {
 }
 ~~~
 
-Với schema đơn giản hoặc môi trường có resolver xử lý dependencies phù hợp, `SimpleXsdSchema` có thể đáp ứng. Với nhiều namespace và nhu cầu **inline XSD trong WSDL**, `CommonsXsdSchemaCollection` thường phù hợp hơn. Quyết định phải dựa trên cấu trúc dependency và kết quả runtime, không chỉ dựa vào tên class.
+For a standalone schema or an environment whose resolver handles dependencies cleanly, `SimpleXsdSchema` can suffice. For multiple namespaces and **inlining XSDs into WSDL**, `CommonsXsdSchemaCollection` is usually a better fit. Base the decision on the dependency graph and runtime behavior, not class names alone.
 
-### 6.3. Nhiều root cùng namespace
+### 6.3. Multiple Roots Sharing a Namespace
 
-Nếu `orders.xsd` và `returns.xsd` cùng include `order-types.xsd`, hai entrypoint đó có thể được biên dịch theo các ngữ cảnh khác nhau. Đưa cả hai vào một collection, hoặc gộp toàn bộ declaration một cách tùy ý, có thể làm xuất hiện **global definition bị trùng**.
+If both `orders.xsd` and `returns.xsd` include `order-types.xsd`, those two entrypoints may be compiled in different contexts. Putting both into one collection, or arbitrarily merging all declarations, can cause **duplicate global definitions**.
 
-Nên xác định rõ root nào là nguồn công bố cho từng WSDL, tập schema nào dùng cho validation, và tên toàn cục nào chỉ được định nghĩa một lần. Khi nhiều service chia sẻ namespace nhưng nâng version khác nhau, cần thiết kế vòng đời và phạm vi collection để tránh một update ảnh hưởng toàn hệ thống.
+Clarify which root serves as the publication source for each WSDL, which schema set drives validation, and which global names must be defined only once. When multiple services share a namespace yet evolve at different versions, design collection scoping and lifecycles so one update does not break the entire system.
 
-## 7. Công bố WSDL từ XsdSchemaCollection
+## 7. Publishing WSDL from `XsdSchemaCollection`
 
-`DefaultWsdl11Definition` có khả năng xây WSDL 1.1 từ một tập XSD. Ví dụ bean dùng `orderSchemas` của mục 6:
+`DefaultWsdl11Definition` can build a WSDL 1.1 document from an XSD collection. Example bean using `orderSchemas` from section 6:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -407,42 +407,42 @@ public class OrderWsdlConfig {
 }
 ~~~
 
-Nếu `MessageDispatcherServlet` được map ở `/ws/*`, URL thường là:
+If `MessageDispatcherServlet` is mapped at `/ws/*`, the WSDL URL is typically:
 
 ~~~text
 GET http://localhost:8080/ws/orders.wsdl
 ~~~
 
-Từ các global elements `GetOrderRequest` và `GetOrderResponse`, generator thường tạo operation `GetOrder` theo quy tắc hậu tố. **Không dựa hoàn toàn vào tên để suy đoán:** tải WSDL thực và kiểm tra `portType`, `binding`, `service`, `soap:address`, `message` và `wsdl:part/@element`.
+From global elements `GetOrderRequest` and `GetOrderResponse`, the generator typically derives operation `GetOrder` by suffix convention. **Do not rely solely on naming guesses:** fetch the actual WSDL and inspect `portType`, `binding`, `service`, `soap:address`, `message`, and `wsdl:part/@element`.
 
-### 7.1. WSDL import không thay cho XSD import
+### 7.1. `wsdl:import` Does Not Replace `xs:import`
 
-| Cú pháp | Vai trò |
+| Syntax | Role |
 |---|---|
-| `xs:include` | Kết hợp các khai báo XSD cùng namespace |
-| `xs:import` | Sử dụng các khai báo XSD từ namespace khác |
-| `wsdl:import` | Tham chiếu **tài liệu WSDL 1.1 khác** |
-| `wsdl:types` | Chứa hoặc tham chiếu định nghĩa type/schema dữ liệu |
-| `wsdl:message/wsdl:part/@element` | Chỉ global element dùng làm SOAP document/literal payload |
+| `xs:include` | Combines XSD declarations within the same namespace |
+| `xs:import` | References XSD declarations from a different namespace |
+| `wsdl:import` | References **another WSDL 1.1 document** |
+| `wsdl:types` | Contains or references data type/schema definitions |
+| `wsdl:message/wsdl:part/@element` | Points to the global element used as SOAP document/literal payload |
 
-Không dùng `wsdl:import` để “chữa” lỗi `xs:import` trong XSD. Hai cơ chế ở hai tầng khác nhau và cần resolver tương ứng.
+Do not use `wsdl:import` to "patch" a broken `xs:import` inside an XSD. They operate at different layers and require their respective resolvers.
 
-### 7.2. Inlining hay để external references?
+### 7.2. Inlining vs. External References
 
-- **Inline:** công cụ đưa nhiều schema vào `wsdl:types`, giảm số URL phải tải nhưng có thể làm WSDL lớn và dễ lộ lỗi trùng/không thống nhất namespace.
-- **External:** WSDL hoặc XSD giữ các `schemaLocation` references, đòi client có thể resolve toàn bộ URL/tài nguyên liên quan, nhưng thuận lợi nếu tổ chức chia sẻ schema độc lập.
+- **Inline:** the generator embeds multiple schemas inside `wsdl:types`, reducing the number of URLs clients must fetch, though it can enlarge the WSDL and expose duplicate/inconsistent namespace errors.
+- **External:** the WSDL or XSD keeps `schemaLocation` references, requiring clients to resolve all referenced URLs/resources, which is advantageous when an organization shares canonical schemas independently.
 
-`CommonsXsdSchemaCollection#setInline(true)` hỗ trợ hướng inlining; tuy nhiên **không bảo đảm mọi output trong mọi version sẽ chỉ còn một file duy nhất**. Hãy tải WSDL qua HTTP, đọc các import/include thực, kiểm tra namespace và thử một công cụ sinh JAXB client từ chính WSDL đó.
+`CommonsXsdSchemaCollection#setInline(true)` facilitates inlining; however, **it does not guarantee every output in every version collapses to a single file**. Fetch the WSDL over HTTP, follow all real imports/includes, inspect namespaces, and test generating a JAXB client from that exact WSDL.
 
-### 7.3. WSDL đã được đối tác phê duyệt
+### 7.3. Partner-Approved Static WSDLs
 
-Một số hệ thống cần WSDL **tĩnh** vì nội dung message, binding, policy và namespace là hợp đồng đã ký kết. Khi đó, schema collection vẫn có thể dùng để validation nội bộ, nhưng không nên thay WSDL công khai chỉ để tiện cho Spring-WS.
+Some systems require a **static** WSDL because message definitions, bindings, policies, and namespaces are signed contracts. In that case, a schema collection can still power internal validation, while the public WSDL must remain unchanged rather than altered for Spring-WS convenience.
 
-Đảm bảo `soap:address` phù hợp host/scheme/path nhìn từ bên ngoài qua reverse proxy/TLS termination; các `schemaLocation` công bố phải tải được từ hệ thống client, không chỉ từ localhost server.
+Ensure `soap:address` reflects the external host/scheme/path behind reverse proxies or TLS termination; any published `schemaLocation` must be fetchable from client networks, not just from server localhost.
 
-## 8. XSD validation với nhiều schema
+## 8. XSD Validation with Multiple Schemas
 
-`PayloadValidatingInterceptor` có thể được cấu hình với `XsdSchemaCollection` để kiểm tra SOAP payload theo tập các schema đã nạp:
+`PayloadValidatingInterceptor` can be configured with an `XsdSchemaCollection` to validate SOAP payloads against the loaded schemas:
 
 ~~~java
 package com.example.orders.config;
@@ -481,53 +481,53 @@ public class OrdersValidationConfig implements WsConfigurer {
 }
 ~~~
 
-Lưu ý: xác minh API và cách nạp collection với **version Spring-WS thực** của project. Nếu ứng dụng đã có lớp `@EnableWs`, tích hợp `WsConfigurer` vào cấu hình chủ quản thay vì vô ý tạo nhiều hạ tầng annotation-driven. Mã ví dụ chưa có endpoint, servlet và logic nghiệp vụ.
+Note: verify the API and collection loading behavior against your project's **actual Spring-WS version**. If the application already has an `@EnableWs` class, integrate `WsConfigurer` into the governing configuration instead of accidentally creating duplicate annotation-driven infrastructure. This snippet omits endpoints, servlet setup, and business logic.
 
-Validator của ví dụ cần hiểu:
+The example validator must understand:
 
-- `ord:GetOrderRequest` / `ord:GetOrderResponse` thuộc orders namespace.
-- `ord:metadata` là phần tử của orders namespace nhưng **type** là `com:RequestMetadataType`.
-- `com:correlationId` có pattern và maxLength từ `common-types.xsd`.
-- `ord:orderId` có pattern và giới hạn độ dài từ `order-types.xsd`.
-- `ord:status` có enum `NEW`, `PROCESSING`, `DONE`.
+- `ord:GetOrderRequest` / `ord:GetOrderResponse` in the orders namespace.
+- `ord:metadata` as an element in the orders namespace whose **type** is `com:RequestMetadataType`.
+- `com:correlationId` with pattern and `maxLength` from `common-types.xsd`.
+- `ord:orderId` with pattern and length bounds from `order-types.xsd`.
+- `ord:status` with enum `NEW`, `PROCESSING`, `DONE`.
 
-### 8.1. XSD validation và các trách nhiệm khác
+### 8.1. XSD Validation vs. Other Responsibilities
 
-| Điều cần kiểm tra | XSD validation làm được? | Bộ phận còn lại |
+| Check Needed | Can XSD Validation Handle It? | Remaining Component |
 |---|---|---|
-| Global element QName và thứ tự child elements | Có | Endpoint routing vẫn cần đúng QName |
-| Pattern/length của correlationId và orderId | Có | — |
-| Enum của trạng thái đơn hàng | Có | — |
-| Đơn hàng tồn tại trong database | Không | Business service |
-| Caller được phép xem đơn hàng | Không | Authentication và business authorization |
-| Chữ ký SOAP, timestamp, chứng chỉ | Không bởi XSD Body | WS-Security/TLS stack |
-| Dung lượng MIME attachment/mã độc trong file | Không đầy đủ | Transport limits, file security |
+| Global element QName and child element order | Yes | Endpoint routing still needs the right QName |
+| Pattern/length of `correlationId` and `orderId` | Yes | — |
+| Order status enumeration | Yes | — |
+| Order exists in database | No | Business service |
+| Caller authorized to view order | No | Authentication and business authorization |
+| SOAP signature, timestamp, certificate | Not by Body XSD | WS-Security/TLS stack |
+| MIME attachment size / malicious file content | Not fully | Transport limits, file security |
 
-Có XSD và JAXB-generated classes **không đồng nghĩa runtime đã bật validation**. Phải chủ động cài validator và gửi request sai schema để chứng minh nó từ chối.
+Having XSD files and JAXB-generated classes **does not mean runtime validation is enabled**. Actively wire the validator and send a schema-invalid request to prove it rejects it.
 
-### 8.2. Validation SOAP Body khác validation Envelope
+### 8.2. Validating SOAP Body vs. Validating the Envelope
 
-Bộ XSD ở mục 4 khai báo **payload root** `GetOrderRequest`, không định nghĩa `soapenv:Envelope`. Khi dùng validator độc lập, validate XML bắt đầu từ global element đó. Khi gửi request qua HTTP, SOAP Envelope được parser/message factory của Spring-WS xử lý và validator có thể được áp dụng trên **payload**.
+The XSD bundle in section 4 declares the **payload root** `GetOrderRequest`, not `soapenv:Envelope`. When running a standalone validator, validate XML starting at that global element. When requests arrive over HTTP, Spring-WS's parser/message factory processes the SOAP Envelope and the validator can operate on the **payload**.
 
-Không dùng một XSD của nghiệp vụ để thay kiểm tra SOAP version, Header security, MTOM attachments hay transport metadata.
+Never use a business XSD to replace checks for SOAP version, security headers, MTOM attachments, or transport metadata.
 
-### 8.3. Nhiều service trên một servlet
+### 8.3. Multiple Services on One Servlet
 
-Nếu có hai contract orders và invoices trong cùng context, một interceptor chứa **chỉ** schema orders có thể từ chối payload invoices. Cần chọn rõ phạm vi:
+If both `orders` and `invoices` contracts live in the same context, an interceptor configured with **only** the orders schema can reject invoice payloads. Define scope explicitly:
 
-- Collection chứa đầy đủ global elements và types của các service được kiểm tra, không trùng khai báo.
-- Interceptor áp dụng chọn lọc theo endpoint mapping hoặc tách servlet/context có chủ đích.
-- Có test dương tính và âm tính cho **từng namespace** và từng version.
+- Ensure the collection covers all global elements and types of the validated services without duplicate declarations.
+- Apply interceptors selectively per endpoint mapping, or intentionally separate servlets/contexts.
+- Write positive and negative tests for **every namespace** and version.
 
-Đừng giả định validator chọn schema bằng tên Java method; dữ liệu thực là XML QName và tập schema được cấp.
+Never assume a validator chooses schemas by Java method name; runtime selection relies on XML QNames and the configured schema set.
 
-## 9. Kiểm tra độc lập XSD và thử dữ liệu biên
+## 9. Standalone XSD Checks and Boundary Testing
 
-Trước khi tạo Spring endpoint hoặc công bố WSDL, nên **biên dịch và validate bộ XSD độc lập**. Điều này tách lỗi thiết kế schema khỏi lỗi servlet, SOAPAction, endpoint mapping và JAXB.
+Before building Spring endpoints or publishing WSDLs, **compile and validate the XSD set standalone**. This separates schema authoring bugs from servlet, `SOAPAction`, endpoint mapping, and JAXB issues.
 
-### 9.1. Dùng xmllint khi có môi trường hỗ trợ
+### 9.1. Using `xmllint` Where Available
 
-Giả sử lưu XML payload của `GetOrderRequest` ở `payload.xml` trong thư mục gốc dự án. Trong môi trường có `xmllint`:
+Assume a `GetOrderRequest` XML payload is saved as `payload.xml` in the project root. In an environment with `xmllint`:
 
 ~~~bash
 xmllint --nonet --noout \
@@ -535,13 +535,13 @@ xmllint --nonet --noout \
   payload.xml
 ~~~
 
-`--nonet` hạn chế việc truy cập mạng trong quá trình nạp phụ thuộc; các `schemaLocation` cục bộ `order-types.xsd` và `../common/common.xsd` vẫn cần tồn tại và được truy cập từ file entrypoint. Lệnh trên là **hướng dẫn chạy ở project ví dụ**, không phải bài test đã được thực thi trong tài liệu.
+`--nonet` disables network access while loading dependencies; local `schemaLocation` targets `order-types.xsd` and `../common/common.xsd` must still exist relative to the entrypoint file. The command above is **an example command for the sample project**, not a test run executed within this document.
 
-Chỉ truyền **XML payload root**, không phải cả SOAP Envelope, vì `orders.xsd` không khai báo global element `soap:Envelope`.
+Pass **only the XML payload root**, not the full SOAP Envelope, because `orders.xsd` does not declare a global `soap:Envelope` element.
 
-### 9.2. Java JAXP SchemaFactory trong unit test
+### 9.2. Java JAXP `SchemaFactory` in Unit Tests
 
-Trên JDK hiện đại, `javax.xml.validation.SchemaFactory` có thể biên dịch một entrypoint XSD có import/include. Một cách kiểm thử **local test fixtures**:
+On modern JDKs, `javax.xml.validation.SchemaFactory` can compile an entrypoint XSD with imports/includes. Example for testing **local test fixtures**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -572,8 +572,8 @@ class OrdersSchemaTest {
         factory.setProperty(
                 XMLConstants.ACCESS_EXTERNAL_DTD, "");
 
-        // Chỉ dành cho test có các XSD là file local tin cậy.
-        // Production nên dùng catalog/resolver giới hạn chặt hơn.
+        // Intended only for tests with trusted local XSD files.
+        // Production should use a more tightly scoped catalog/resolver.
         factory.setProperty(
                 XMLConstants.ACCESS_EXTERNAL_SCHEMA, "file");
 
@@ -622,54 +622,54 @@ class OrdersSchemaTest {
 }
 ~~~
 
-**Giới hạn chủ đích:**
+**Intentional limitations:**
 
-- `new File("src/main/resources/...")` ở đây giả định test chạy từ **thư mục gốc dự án**. Nó không phải cách truy cập resource đáng tin cậy khi chạy production trong executable Spring Boot JAR.
-- `ACCESS_EXTERNAL_SCHEMA="file"` cho phép compiler nạp các file XSD local; đây là **mức quyền có giới hạn trong bài test** trên tập schema được review, không phải cấu hình tối thiểu an toàn cho môi trường nhận schema do client cung cấp.
-- Khi triển khai production, ưu tiên catalog hoặc resolver chỉ cho phép các tài nguyên đã đóng gói/xác minh, đồng thời xem cách provider xử lý `ACCESS_EXTERNAL_SCHEMA` khi có resolver.
-- `Schema` đã biên dịch có thể được dùng làm cơ sở tạo validators; **không chia sẻ một đối tượng `Validator` qua nhiều thread** khi chưa có cơ chế đồng bộ. Tạo validator riêng cho từng lượt kiểm tra.
-- Test trên chỉ chứng minh XSD composition và facets; không chứng minh Spring-WS interceptor, SOAP Fault hoặc WSDL công bố đúng.
+- `new File("src/main/resources/...")` assumes tests run from the **project root directory**. It is not a reliable way to access resources inside an executable Spring Boot JAR in production.
+- `ACCESS_EXTERNAL_SCHEMA="file"` lets the compiler load local XSD files; this is a **bounded permission for tests** over reviewed schemas, not a safe baseline configuration when accepting untrusted client schemas.
+- In production, prefer a catalog or resolver permitting only packaged/verified resources, and check how your provider honors `ACCESS_EXTERNAL_SCHEMA` alongside a custom resolver.
+- A compiled `Schema` can safely spawn validators; **never share a single `Validator` instance across threads** without synchronization. Create a fresh validator per validation pass.
+- This test proves XSD composition and facets only; it does not verify Spring-WS interceptors, SOAP Faults, or published WSDLs.
 
-### 9.3. Bài test âm tính nên có
+### 9.3. Recommended Negative Tests
 
-| Thay đổi XML đầu vào | Kết quả mong đợi |
+| Input XML Change | Expected Result |
 |---|---|
-| Bỏ `ord:metadata` | Không hợp lệ; field bắt buộc |
-| Đổi `ord:metadata` thành `com:metadata` | Không hợp lệ; element QName khác |
-| Bỏ `com:correlationId` | Không hợp lệ theo common metadata type |
-| `com:correlationId` có khoảng trắng | Không hợp lệ theo pattern |
-| Đổi `ord:orderId` thành `ord:orderCode` | Không hợp lệ theo orders.xsd |
-| Đưa `ord:orderId` lên trước `ord:metadata` | Không hợp lệ theo `xs:sequence` |
-| `ord:orderId` quá ngắn hoặc có chữ thường | Không hợp lệ theo `OrderIdType` |
-| `ord:status` là `ARCHIVED` | Không hợp lệ theo enum của `OrderStatusType` |
-| Đổi prefix `com` thành `c`, giữ URI | Vẫn hợp lệ |
-| Đổi URI common từ `v1` sang `v2` chỉ trong instance | Không hợp lệ vì child QNames khác |
+| Omit `ord:metadata` | Invalid; required field |
+| Change `ord:metadata` to `com:metadata` | Invalid; wrong element QName |
+| Omit `com:correlationId` | Invalid per common metadata type |
+| Put spaces in `com:correlationId` | Invalid per pattern |
+| Rename `ord:orderId` to `ord:orderCode` | Invalid per `orders.xsd` |
+| Place `ord:orderId` before `ord:metadata` | Invalid per `xs:sequence` |
+| Make `ord:orderId` too short or lowercase | Invalid per `OrderIdType` |
+| Set `ord:status` to `ARCHIVED` | Invalid per `OrderStatusType` enum |
+| Rename `com` prefix to `c`, keep URI | Still valid |
+| Change common URI from `v1` to `v2` only in instance | Invalid because child QNames differ |
 
-### 9.4. Phân biệt compile schema với validate document
+### 9.4. Separating Schema Compilation from Document Validation
 
-Hai trạng thái lỗi cần báo riêng:
+Two failure states must be reported distinctly:
 
-1. **Schema compilation failed:** thiếu included/imported XSD, namespace sai, unresolved type, global definition trùng. Validator chưa sẵn sàng chạy.
-2. **Instance validation failed:** bộ schema compile được nhưng dữ liệu XML không thỏa constraint.
+1. **Schema compilation failed:** missing included/imported XSD, wrong namespace, unresolved type, duplicate global definition. The validator is not ready to run.
+2. **Instance validation failed:** the schema bundle compiled cleanly, yet the XML payload violates a constraint.
 
-Một ứng dụng không nên tiếp tục nhận request như thể contract đã được bảo vệ nếu bộ schema quan trọng không compile được ở startup. Nên **fail fast** với cấu hình validation bắt buộc và log tên resource/cause ở nội bộ (không đưa đường dẫn nhạy cảm vào SOAP Fault).
+An application should never keep accepting requests as though contracts were enforced if critical schemas failed to compile at startup. **Fail fast** on required validation configuration and log resource names/causes internally (without putting sensitive file paths into SOAP Faults).
 
-## 10. XML Catalog và resource resolver: làm việc offline và an toàn
+## 10. XML Catalogs and Resource Resolvers: Working Offline and Safely
 
-### 10.1. Vì sao không nên tải schema từ Internet?
+### 10.1. Why Should Schemas Never Be Fetched from the Internet?
 
-Một XSD đôi khi được công bố với `schemaLocation="https://schemas.partner.example/..."`. Nếu runtime tự tải qua mạng mỗi lần khởi tạo hoặc validate, hệ thống phụ thuộc vào:
+An XSD is sometimes published with `schemaLocation="https://schemas.partner.example/..."`. If the runtime fetches schemas over the network at startup or validation time, the system depends on:
 
-- DNS, proxy, firewall và khả năng mạng ở môi trường triển khai.
-- Nội dung XSD có thể bị thay đổi mà không đi qua version review.
-- Lỗi timeout, SSRF hoặc truy xuất host nội bộ nếu URI được điều khiển bởi input chưa tin cậy.
-- Phụ thuộc vào môi trường bên ngoài khi dựng CI hoặc xử lý SOAP production.
+- DNS, proxies, firewalls, and network availability in the deployment environment.
+- XSD contents that could change remotely without version review.
+- Timeouts, SSRF, or internal host probing if URIs are influenced by untrusted input.
+- External environment reachability during CI builds or production SOAP traffic.
 
-**Đừng đồng nhất `namespace="https://..."` với yêu cầu phải tải URL đó.** Namespace là định danh logic; `schemaLocation` và catalog/resolver mới chi phối nơi nạp XSD.
+**Do not equate `namespace="https://..."` with a requirement to download that URL.** A namespace is a logical identifier; `schemaLocation` and catalogs/resolvers control where XSDs are loaded from.
 
-### 10.2. Chiến lược đề xuất
+### 10.2. Recommended Strategy
 
-Công bố một **mapping có kiểm soát** từ định danh/URI của schema đã chốt sang resource tin cậy:
+Maintain a **controlled mapping** from finalized schema identifiers/URIs to trusted local resources:
 
 ~~~text
 Logical namespace:
@@ -682,31 +682,31 @@ Local approved copy:
   classpath:/xsd/common/common.xsd
 ~~~
 
-Tùy parser/framework, có thể dùng XML Catalog (OASIS XML Catalog hoặc JAXP Catalog API) hay một `LSResourceResolver` để giải quyết hệ thống phụ thuộc. Nếu dùng `org.w3c.dom.ls.LSResourceResolver`, callback có thể xét `namespaceURI`, `systemId` và `baseURI` rồi trả `LSInput` trỏ tới tài nguyên **whitelist**.
+Depending on parser/framework, use an XML Catalog (OASIS XML Catalog or JAXP Catalog API) or an `LSResourceResolver` to resolve dependencies. With `org.w3c.dom.ls.LSResourceResolver`, the callback inspects `namespaceURI`, `systemId`, and `baseURI`, returning an `LSInput` pointing only to **allowlisted** resources.
 
-Chính sách tốt:
+Sound policies:
 
-1. Chỉ tải từ những XSD thuộc **phiên bản contract đã duyệt**.
-2. Không cho caller SOAP truyền một URL rồi yêu cầu parser tự đọc nó.
-3. Dùng các đường dẫn relative của bộ XSD packaged để resolution tái lập được.
-4. Với mọi phụ thuộc, đảm bảo có base URI/systemId rõ ràng và không mơ hồ.
-5. Giới hạn `ACCESS_EXTERNAL_DTD` và `ACCESS_EXTERNAL_SCHEMA` theo policy provider. Nếu đặt giá trị rỗng để chặn mọi truy cập ngoài, cần **thử rằng catalog/resolver của bạn vẫn nạp được các dependency nội bộ**.
-6. Không chấp nhận tắt bảo vệ XML parser chỉ để “sửa lỗi include”.
-7. Kiểm thử khi **mất Internet** và khi schema remote trả lỗi; service vẫn phải khởi động nếu đã đóng gói đủ dependencies.
+1. Load only XSDs from **approved contract versions**.
+2. Never allow SOAP callers to supply a URL that causes the parser to fetch it.
+3. Use relative paths within packaged XSD bundles for reproducible resolution.
+4. Ensure every dependency has a clear, unambiguous base URI/`systemId`.
+5. Restrict `ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_SCHEMA` per provider policy. If setting them to empty strings to block all external access, **verify your catalog/resolver can still load internal dependencies**.
+6. Never disable XML parser hardening just to "fix include errors".
+7. Test with **no Internet access** and when remote schema hosts fail; the service must still start if all dependencies are packaged.
 
-### 10.3. Ví dụ lỗi do thiếu base URI
+### 10.3. Example Bug from a Missing Base URI
 
-Xét code:
+Consider:
 
 ~~~java
 InputStream in = rootResource.getInputStream();
 StreamSource root = new StreamSource(in);
-// root chưa có systemId; đường dẫn ../common/common.xsd
-// có thể không resolve được.
+// root lacks a systemId; relative ../common/common.xsd
+// may fail to resolve.
 Schema schema = factory.newSchema(root);
 ~~~
 
-Cách sửa về mặt nguyên lý:
+Conceptual fix:
 
 ~~~java
 StreamSource root = new StreamSource(
@@ -716,11 +716,11 @@ root.setSystemId(rootResource.getURL().toExternalForm());
 Schema schema = factory.newSchema(root);
 ~~~
 
-Đoạn này minh họa ý nghĩa của `systemId`. Nó yêu cầu stream được đóng phù hợp và vẫn phụ thuộc provider có thể truy cập URL resource (đặc biệt trong nested JAR) hay không. Với production, nên chọn cơ chế framework/catalog đã thử trên **executable artifact thực** thay vì giả định mọi `jar:` URL đều được JAXP hỗ trợ giống file URL.
+This illustrates the role of `systemId`. Streams must still be closed properly, and behavior depends on whether the provider can read the resource URL (especially inside nested JARs). In production, rely on a framework/catalog mechanism tested on the **actual executable artifact** rather than assuming every `jar:` URL behaves like a `file:` URL in JAXP.
 
-### 10.4. Đường dẫn nào nên ghi trong XSD?
+### 10.4. Which Paths Should Be Written Inside XSDs?
 
-Trong bộ ví dụ:
+In the sample bundle:
 
 ~~~xml
 <xs:include schemaLocation="order-types.xsd"/>
@@ -729,27 +729,27 @@ Trong bộ ví dụ:
     schemaLocation="../common/common.xsd"/>
 ~~~
 
-là các URI tương đối thông thường. Tránh:
+are standard relative URIs. Avoid:
 
 ~~~xml
-<!-- Không portable -->
+<!-- Not portable -->
 <xs:include schemaLocation="C:\Users\me\schemas\order-types.xsd"/>
 ~~~
 
-và tránh mặc định dùng:
+and avoid assuming universal support for:
 
 ~~~xml
-<!-- Chỉ dùng khi implementation có resolver hiểu classpath: -->
+<!-- Only works if the implementation has a resolver that understands classpath: -->
 <xs:include schemaLocation="classpath:/xsd/orders/order-types.xsd"/>
 ~~~
 
-`classpath:` là cú pháp resource hữu ích trong Spring Java configuration, nhưng **không phải schemaLocation URI chung được mọi XML Schema compiler/client hiểu**. Giữ XSD portable hoặc có resolver/catalog được công bố rõ cho đối tác.
+`classpath:` is handy in Spring Java configuration, but **it is not a standard `schemaLocation` URI understood by every XML Schema compiler or client**. Keep XSDs portable or publish explicit resolvers/catalogs for partners.
 
-## 11. Đóng gói và công bố hợp đồng qua HTTP
+## 11. Packaging and Publishing Contracts Over HTTP
 
-### 11.1. Hai hành trình khác nhau của cùng một schema
+### 11.1. Two Different Journeys for the Same Schema
 
-**Đường runtime server:**
+**Server runtime path:**
 
 ~~~text
 src/main/resources/xsd/orders/orders.xsd
@@ -759,7 +759,7 @@ src/main/resources/xsd/orders/orders.xsd
    → validate SOAP payload
 ~~~
 
-**Đường runtime client:**
+**Client runtime path:**
 
 ~~~text
 GET /ws/orders.wsdl
@@ -769,95 +769,95 @@ GET /ws/orders.wsdl
    → send SOAP request
 ~~~
 
-Đường server có thể hoạt động hoàn toàn bằng classpath, trong khi đường client có thể phải tải schema qua HTTP. Phải kiểm tra riêng.
+The server path may work entirely off the classpath while the client path fetches schemas over HTTP. Test both separately.
 
-### 11.2. Reverse proxy làm thay đổi URL công bố
+### 11.2. Reverse Proxies Altering Published URLs
 
-Một dịch vụ bên trong chạy `http://127.0.0.1:8080/ws` nhưng đối tác truy cập `https://api.example.test/soap/orders`. WSDL công bố không được chứa các URL chỉ truy cập được từ máy chủ nội bộ nếu client cần tải tài nguyên bên ngoài.
+An internal service may listen on `http://127.0.0.1:8080/ws`, while partners connect to `https://api.example.test/soap/orders`. Published WSDLs must not contain internal-only URLs if clients need to fetch external resources.
 
-Kiểm tra từ **góc nhìn client**:
+Inspect from the **client perspective**:
 
-- `soap:address location` có scheme/host/path đúng.
-- Mọi imported XSD references resolve được khi dùng URL công bố.
-- Relative `schemaLocation` giữ ý nghĩa đúng sau khi proxy rewrite path.
-- Không vô tình để lộ localhost, internal hostnames, filesystem path hoặc credentials.
-- TLS certificate/truststore của đường tải WSDL và đường SOAP POST có phù hợp đối tác không?
+- `soap:address location` has the right scheme, host, and path.
+- Every imported XSD reference resolves via the published URLs.
+- Relative `schemaLocation` paths remain valid after proxy path rewriting.
+- No accidental leaks of `localhost`, internal hostnames, filesystem paths, or credentials.
+- TLS certificates/truststores match partner expectations for both WSDL downloads and SOAP POSTs.
 
-`MessageDispatcherServlet#setTransformWsdlLocations(true)` có thể hỗ trợ điều chỉnh location được công bố theo request, nhưng **không thay thế** cấu hình reverse proxy/forwarded headers đáng tin cậy và kiểm tra URL tải schema.
+`MessageDispatcherServlet#setTransformWsdlLocations(true)` can help rewrite advertised locations per request, yet **does not replace** trusted reverse proxy/forwarded-header configuration and testing schema retrieval URLs.
 
-### 11.3. Contract-first và JAXB
+### 11.3. Contract-First and JAXB
 
-Khi dùng plugin JAXB/XJC sinh mã từ `orders.xsd`:
+When running JAXB/XJC code generation from `orders.xsd`:
 
-- Tool phải resolve `order-types.xsd` và `../common/common.xsd`, cũng như common include.
-- Các kiểu Java có thể nằm trong **package khác nhau** theo namespace orders/common.
-- `@XmlElement`/`JAXBElement` có namespace được sinh từ schema, không phải từ tên file.
-- Thay đổi `targetNamespace` hoặc kiểu import có thể khiến Java package/class và wire XML đổi theo.
-- Server Spring-WS vẫn định tuyến dựa trên **global element QName**, không dựa vào đường dẫn XSD hay tên class generated.
+- The tool must resolve `order-types.xsd`, `../common/common.xsd`, and common includes.
+- Java types may land in **different packages** corresponding to the orders and common namespaces.
+- `@XmlElement`/`JAXBElement` namespaces derive from the schema, not file names.
+- Changing `targetNamespace` or import structure changes generated Java packages/classes and wire XML.
+- The Spring-WS server still routes by **global element QName**, not XSD file paths or generated class names.
 
-Một build sinh client thành công chỉ chứng minh tool xử lý được những schema tại lúc build; hãy chạy **integration test qua WSDL được server thật công bố** để phát hiện đường dẫn HTTP, security và response validation.
+A successful client build only proves the tool processed the schemas at build time; run **integration tests against the WSDL published by a live server** to catch HTTP pathing, security, and response validation issues.
 
-## 12. Versioning: sửa một XSD dùng chung ảnh hưởng nhiều dịch vụ
+## 12. Versioning: Changing a Shared XSD Affects Multiple Services
 
-Giả sử `common/common-types.xsd` định nghĩa `CorrelationIdType` được cả orders và invoices import. Nếu tăng `minLength` từ 1 lên 12, một request có correlation ID 8 ký tự trước đây hợp lệ nay có thể bị từ chối. Không có thay đổi Java method nào vẫn là **thay đổi contract**.
+Suppose `common/common-types.xsd` defines `CorrelationIdType` imported by both `orders` and `invoices`. Raising `minLength` from 1 to 12 can cause previously valid 8-character correlation IDs to be rejected. With zero Java method changes, this is still a **contract change**.
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 |---|---|
-| Thêm field bắt buộc vào `RequestMetadataType` | Các request cũ dùng metadata không còn hợp lệ |
-| Thêm field tùy chọn | Request cũ có thể hợp lệ với schema mới; XML mới có field lạ có thể bị client cũ từ chối |
-| Siết pattern/enum | Giá trị từng hợp lệ bị chặn |
-| Đổi namespace common v1 → v2 | Mọi `xs:import`, QNames, JAXB model và client liên quan phải xem lại |
-| Đổi thư mục/file nhưng giữ namespace và nội dung | Có thể chỉ là thay đổi đóng gói; phải sửa `schemaLocation` và resource resolution |
-| Thay `xs:include` bằng `xs:import` | Có thể thay namespace của type, không phải refactor thuần túy |
-| Copy một kiểu vào hai schema chung namespace | Có nguy cơ duplicate definition và xung đột khi tập hợp |
-| Đổi từ WSDL inline sang external XSD | Có thể giữ semantics XML nhưng phá client tooling/network access |
-| Đổi thứ tự `xs:sequence` | XML instance cũ có thể không qua validation |
+| Adding a required field to `RequestMetadataType` | Existing requests using metadata become invalid |
+| Adding an optional field | Old requests stay valid against new schema; new XML with unknown fields may break old clients |
+| Tightening a pattern or enum | Previously valid values get blocked |
+| Changing common namespace v1 → v2 | All related `xs:import`, QNames, JAXB models, and clients must be reviewed |
+| Moving folders/files while keeping namespace and content | Packaging-only change in principle; must fix `schemaLocation` and resolution |
+| Replacing `xs:include` with `xs:import` | Changes type namespaces; not a pure refactor |
+| Copying a type into two schemas sharing a namespace | Risk of duplicate definitions and collection conflicts |
+| Switching from inline WSDL to external XSDs | Preserves XML semantics yet can break client tooling/network access |
+| Changing `xs:sequence` order | Old XML instances fail validation |
 
-Nên version hóa **toàn bộ đồ thị** XSD/WSDL cùng nhau, không chỉ file entrypoint. Lưu một snapshot có thể tái tạo khi phát hành, dùng kiểm tra diff QName/types/constraints và chạy compatibility test bằng client đã phát hành.
+Version the **entire XSD/WSDL dependency graph** together, not just the entrypoint file. Store reproducible release snapshots, diff QNames/types/constraints, and run compatibility tests using previously released clients.
 
-Với namespace có hậu tố `v1`, một thay đổi breaking thường nên được lên kế hoạch thành `v2` theo chiến lược đối tác. Không phải mọi chỉnh sửa file cần đổi namespace, nhưng những thay đổi làm thay tập XML hợp lệ hoặc khiến client cũ không chạy phải được đánh giá rõ.
+With `v1`-suffixed namespaces, breaking changes should typically be planned as `v2` per partner migration policy. Not every file edit requires a namespace bump, but any change altering the accepted XML set or breaking old clients must be explicitly evaluated.
 
-## 13. Chẩn đoán lỗi import/include theo triệu chứng
+## 13. Diagnosing `import`/`include` Errors by Symptom
 
-Khi một công cụ báo `Cannot resolve name`, đừng lập tức thêm tất cả XSD vào một collection hoặc bật quyền truy cập Internet. Hãy kiểm tra **namespace**, **đường dẫn** và **base URI** theo thứ tự.
+When a tool reports `Cannot resolve name`, do not immediately dump all XSDs into one collection or turn on Internet access. Inspect **namespace**, **path**, and **base URI** in order.
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra ưu tiên |
+| Symptom | Common Cause | Priority Check |
 |---|---|---|
-| `src-resolve: Cannot resolve ... com:RequestMetadataType` | `xs:import` không nạp được common schema, namespace sai hoặc type chưa tồn tại | `namespace` import, `targetNamespace` của common, đúng tên type, import dependency |
-| `schema_reference... Failed to read schema document` | `schemaLocation` sai, base URI bị mất, resource không đóng gói | Đường dẫn relative từ file tham chiếu, classpath/JAR, quyền đọc |
-| `xs:include` báo namespace không phù hợp | Included XSD có targetNamespace khác | Dùng include cùng namespace hoặc import khác namespace |
-| Duplicate global type/element | Cùng QName được khai báo hai lần trong tập schema | Tìm định nghĩa trùng trong các entrypoints/include và cách flatten |
-| `cvc-elt.1.a: Cannot find declaration of element` | XML payload root QName không nằm trong schema đang validate | Namespace URI, global element và collection được validator cấp |
-| `cvc-complex-type... Invalid content` | Child QName/order sai hoặc thiếu field | `elementFormDefault`, `xs:sequence`, namespace của từng child |
-| `cvc-pattern-valid`, `cvc-enumeration-valid` | Giá trị không thỏa facet của type | Xác nhận schema đã import đúng và XML lexical value |
-| IDE pass, executable JAR fail | Parser không resolve nested-JAR URL/thiếu systemId | Artifact resources, resolver/catalog, cách nạp classpath |
-| Server validate pass, client sinh mã fail | WSDL công bố thiếu XSD dependencies hoặc URL import chỉ dùng nội bộ | GET WSDL từ phía client, theo từng `schemaLocation` |
-| SOAP request tốt nhưng response bị validation reject | Server tạo XML sai type hoặc validateResponse dùng schema thiếu response element | `GetOrderResponse` QName, response XSD, interceptor scope |
-| Import namespace đúng nhưng không có schemaLocation | Không có resolver/catal​og cung cấp schema định danh đó | Cấu hình mapping namespace → tài nguyên đã duyệt |
-| Client dùng namespace v2 với server v1 | QName/type thay phiên bản | Versioning XSD/WSDL và mapping v2 có chủ đích |
+| `src-resolve: Cannot resolve ... com:RequestMetadataType` | `xs:import` failed to load common schema, wrong namespace, or type missing | Import `namespace`, common `targetNamespace`, exact type spelling, import dependencies |
+| `schema_reference... Failed to read schema document` | Wrong `schemaLocation`, lost base URI, unpackaged resource | Relative path from referencing file, classpath/JAR contents, read permissions |
+| `xs:include` reports namespace mismatch | Included XSD has a different `targetNamespace` | Use `include` for same namespace or `import` for different namespace |
+| Duplicate global type/element | Same QName declared twice in the schema set | Find duplicate definitions across entrypoints/includes and flattening behavior |
+| `cvc-elt.1.a: Cannot find declaration of element` | XML payload root QName is absent from the active validation schema | Namespace URI, global element, and collection supplied to validator |
+| `cvc-complex-type... Invalid content` | Wrong child QName/order or missing field | `elementFormDefault`, `xs:sequence`, each child's namespace |
+| `cvc-pattern-valid`, `cvc-enumeration-valid` | Value fails type facet | Verify imported schema and XML lexical value |
+| Passes in IDE, fails in executable JAR | Parser cannot resolve nested-JAR URL or lacks `systemId` | Artifact resources, resolver/catalog, classpath loading |
+| Server validation passes, client codegen fails | Published WSDL lacks XSD dependencies or uses internal-only import URLs | GET WSDL from client perspective, follow every `schemaLocation` |
+| Valid SOAP request, response rejected by validation | Server emits wrong XML type or `validateResponse` schema lacks response element | `GetOrderResponse` QName, response XSD, interceptor scope |
+| Import has right namespace without `schemaLocation` | No resolver/catalog supplies schema for that identifier | Configure namespace → approved resource mapping |
+| Client uses v2 namespace against v1 server | Version mismatch in QNames/types | XSD/WSDL versioning and intentional v2 mapping |
 
-Các đoạn mã lỗi ở bảng là **ví dụ thông điệp** thường thấy từ XML Schema validators; wording và mã cụ thể phụ thuộc Xerces, Apache XmlSchema, JAXP và phiên bản runtime.
+Error snippets in the table are **illustrative messages** commonly emitted by XML Schema validators; exact wording and codes depend on Xerces, Apache XmlSchema, JAXP, and runtime versions.
 
-### 13.1. Quy trình tìm lỗi sáu bước
+### 13.1. Six-Step Troubleshooting Workflow
 
-1. **Xác định điểm lỗi:** XSD compile, WSDL generation, client codegen, request validation hay response validation?
-2. **Ghi root schema:** tài nguyên nào là entrypoint, URI/base URI nào đang được parser dùng?
-3. **Dò dependency graph:** với mỗi `xs:include`, so namespace; với mỗi `xs:import`, so namespace khác và địa chỉ resolution.
-4. **Kiểm tra đường dẫn đích:** tài nguyên thực có trong classpath/JAR không, relative path có dùng slash URI `/` không?
-5. **Thử một XML payload nhỏ:** validate đúng root QName và các field từ schema imported, để chứng minh collection hoàn chỉnh.
-6. **Chạy kiểm thử từ phía client:** tải WSDL từ public URL, theo các imports còn lại và sinh client thử.
+1. **Pinpoint the failure stage:** XSD compilation, WSDL generation, client codegen, request validation, or response validation?
+2. **Record the root schema:** which resource is the entrypoint, and which URI/base URI is the parser using?
+3. **Trace the dependency graph:** for each `xs:include`, verify identical namespace; for each `xs:import`, verify distinct namespace and resolution target.
+4. **Verify target paths:** does the resource actually exist in the classpath/JAR, and do relative paths use URI forward slashes `/`?
+5. **Test a minimal XML payload:** validate the right root QName and fields from imported schemas to prove the collection is complete.
+6. **Test from the client side:** fetch the WSDL from the public URL, follow remaining imports, and run client code generation.
 
-Không sửa bằng cách tắt schema validation hoặc bỏ `xs:import` rồi sửa Java model thủ công; điều đó có thể che giấu sai lệch contract.
+Never "fix" issues by disabling schema validation or deleting `xs:import` and patching Java models manually; doing so hides contract drift.
 
-### 13.2. Khi thiếu namespace import
+### 13.2. Missing `namespace` on `xs:import`
 
-Một lỗi cấu hình thường gặp:
+A common configuration mistake:
 
 ~~~xml
 <xs:import schemaLocation="../common/common.xsd"/>
 ~~~
 
-Trong một số bối cảnh, import không có `namespace` thể hiện import **schema không có namespace**, chứ không tự suy ra `urn:example:common:v1` từ tài liệu đích. Với bộ schema đang học, cần khai báo rõ:
+In some contexts, an import without `namespace` signifies importing a **no-namespace schema**, rather than inferring `urn:example:common:v1` from the target file. For this lesson's schema bundle, declare it explicitly:
 
 ~~~xml
 <xs:import
@@ -865,11 +865,11 @@ Trong một số bối cảnh, import không có `namespace` thể hiện import
     schemaLocation="../common/common.xsd"/>
 ~~~
 
-Nếu schema common có `targetNamespace="urn:example:common:v1"` mà import lại ghi URI khác, việc resolve type `com:RequestMetadataType` sẽ thất bại hoặc schema bị báo không nhất quán. **Không đổi namespace URI tùy tiện chỉ để làm compiler hết báo lỗi**, vì đây là public contract.
+If the common schema has `targetNamespace="urn:example:common:v1"` while the import specifies another URI, resolving `com:RequestMetadataType` will fail or trigger schema inconsistency errors. **Never change a namespace URI arbitrarily just to silence compiler errors**, as it is part of the public contract.
 
-### 13.3. Lỗi do namespace của child element
+### 13.3. Child Element Namespace Error
 
-Payload này có root và metadata đúng nhưng children sai:
+This payload has the right root and `metadata`, yet wrong children:
 
 ~~~xml
 <ord:GetOrderRequest
@@ -882,30 +882,30 @@ Payload này có root và metadata đúng nhưng children sai:
 </ord:GetOrderRequest>
 ~~~
 
-Tại sao sai? `correlationId` được khai báo **trong common schema**, và `elementFormDefault="qualified"` ở common làm QName mong đợi là `{urn:example:common:v1}correlationId`. Element `ord:correlationId` khác QName. Đây là lỗi instance, không nhất thiết là lỗi import; dù validator đã nạp đủ common.xsd, XML vẫn không hợp lệ.
+Why is it wrong? `correlationId` is declared **inside the common schema**, and `elementFormDefault="qualified"` in common expects QName `{urn:example:common:v1}correlationId`. Element `ord:correlationId` has the wrong QName. This is an instance error, not necessarily an import error; even with `common.xsd` loaded properly, the XML remains invalid.
 
-## 14. SOAP Fault, XML security, WS-Security và lỗi schema
+## 14. SOAP Faults, XML Security, WS-Security, and Schema Errors
 
-### 14.1. Lỗi contract khác lỗi hệ thống
+### 14.1. Contract Errors vs. System Errors
 
-Một SOAP request vi phạm `CorrelationIdType` là **lỗi dữ liệu client** khi hợp đồng yêu cầu pattern đó. Nhưng một server không nạp được `common.xsd` do đóng gói thiếu file là **lỗi cấu hình server**; không nên trả cùng một fault detail gây hiểu lầm.
+A SOAP request violating `CorrelationIdType` is a **client data error** when the contract enforces that pattern. In contrast, a server failing to load `common.xsd` due to a missing packaged file is a **server configuration error**; never return the same misleading fault detail for both.
 
-| Tình huống | Phân loại và xử lý |
+| Scenario | Classification and Handling |
 |---|---|
-| Client gửi `orderId` sai pattern | Input validation error; SOAP Fault theo thỏa thuận |
-| Client gửi sai root QName | Endpoint routing/contract mismatch |
-| Client gửi SOAP 1.2 vào endpoint chỉ hỗ trợ SOAP 1.1 | SOAP protocol/message factory |
-| Server thiếu XSD imported khi khởi động | Configuration/deployment failure, nên fail fast |
-| Client chưa tải được external XSD khi sinh mã | Contract publication/network resolver issue |
-| Caller không được phép xem đơn hàng | Authentication/authorization failure, dù XML hợp lệ |
-| SOAP signature không hợp lệ | WS-Security failure, không phải XSD validation |
-| Gateway hết hạn chứng chỉ hoặc sai trust chain | TLS/certificate configuration |
+| Client sends `orderId` violating pattern | Input validation error; agreed SOAP Fault |
+| Client sends wrong root QName | Endpoint routing/contract mismatch |
+| Client sends SOAP 1.2 to SOAP 1.1-only endpoint | SOAP protocol/message factory error |
+| Server misses imported XSD at startup | Configuration/deployment failure; fail fast |
+| Client cannot fetch external XSD during codegen | Contract publication/network resolver issue |
+| Caller lacks permission to view order | Authentication/authorization failure, even if XML is valid |
+| Invalid SOAP signature | WS-Security failure, not XSD validation |
+| Expired gateway certificate or bad trust chain | TLS/certificate configuration |
 
-Spring-WS có `EndpointExceptionResolver` và các SOAP fault resolver, nhưng lỗi parser, transport hay schema collection khởi tạo thất bại có thể xảy ra **trước** endpoint. Không thiết kế một resolver duy nhất rồi giả định bao phủ mọi lỗi.
+Spring-WS provides `EndpointExceptionResolver` and SOAP fault resolvers, yet parser, transport, or schema collection initialization failures can happen **before** reaching endpoints. Never assume a single resolver covers every failure layer.
 
-### 14.2. Không tin `xsi:schemaLocation` do client gửi
+### 14.2. Never Trust Client-Sent `xsi:schemaLocation`
 
-XML instance có thể chứa:
+An XML instance may include:
 
 ~~~xml
 <ord:GetOrderRequest
@@ -918,37 +918,37 @@ XML instance có thể chứa:
 </ord:GetOrderRequest>
 ~~~
 
-`xsi:schemaLocation` là **hint từ XML instance**. Server contract-first nên validate bằng **schema đã cấu hình và tin cậy**, không tự tải đường dẫn do client cung cấp như nguồn hợp đồng. Nếu parser/validator phụ thuộc input-provided hints, attacker có thể tìm cách làm thay đường nạp schema hoặc buộc server truy cập tài nguyên ngoài.
+`xsi:schemaLocation` is an **instance hint**. A contract-first server must validate against its **configured, trusted schemas**, never fetching client-supplied locations as the source of truth. If a parser/validator follows input-provided hints, attackers can manipulate schema loading or force the server to contact external hosts.
 
-### 14.3. XML security cần chặn cả parser và dependency resolution
+### 14.3. XML Security Must Guard Both Parsing and Dependency Resolution
 
-- Vô hiệu hóa hoặc giới hạn DTD và external entities theo policy chống XXE.
-- Hạn chế truy cập external schema/document ở parser, SchemaFactory và transformer khi thích hợp.
-- Giữ một **catalog/resolver whitelist** cho các XSD cần thiết; không cho URL ngẫu nhiên.
-- Giới hạn XML size, nesting depth, số phần tử, attributes, số bytes của Base64/MTOM attachments và thời gian xử lý.
-- Tránh logging raw SOAP Body, tokens, certificates hoặc dữ liệu nhạy cảm trong quá trình xử lý lỗi.
-- Kiểm tra certificate/truststore khi tải WSDL/XSD qua HTTPS nếu thực sự cần external references.
-- Bảo đảm schema compiler không thể thay đổi hành vi chạy production chỉ vì một tài nguyên remote bị cập nhật.
+- Disable or restrict DTDs and external entities per XXE prevention policy.
+- Restrict external schema/document access on parsers, `SchemaFactory`, and transformers as appropriate.
+- Maintain a **catalog/resolver allowlist** for required XSDs; disallow arbitrary URLs.
+- Bound XML size, nesting depth, element/attribute counts, Base64/MTOM attachment bytes, and processing time.
+- Avoid logging raw SOAP Bodies, tokens, certificates, or sensitive data during error handling.
+- Verify certificates/truststores if fetching external WSDLs/XSDs over HTTPS is genuinely required.
+- Ensure the schema compiler cannot silently alter production runtime behavior simply because a remote resource changed.
 
-### 14.4. WS-Security không được giải quyết bởi xs:include/import
+### 14.4. WS-Security Is Not Solved by `xs:include`/`xs:import`
 
-WS-Security bảo vệ tính xác thực và toàn vẹn của SOAP message theo policy; XSD import/include chỉ quyết định cách các **kiểu XML** liên hệ.
+WS-Security protects SOAP message authenticity and integrity per security policy; XSD import/include only defines how **XML types** relate.
 
-Một dịch vụ có thể validate XSD thành công nhưng vẫn thiếu:
+A service can pass XSD validation cleanly yet still omit:
 
-- Chữ ký số SOAP Body/Header.
-- Timestamp, replay protection hoặc token hợp lệ.
-- Kiểm chứng certificate chain/keystore/truststore.
-- Quyền gọi operation và truy cập bản ghi đơn hàng.
-- Quy định xử lý WS-Security khi message sử dụng MTOM/XOP.
+- Digital signatures over SOAP Body/Headers.
+- Timestamps, replay protection, or valid tokens.
+- Certificate chain/keystore/truststore verification.
+- Operation authorization and record-level order permissions.
+- WS-Security rules when messages use MTOM/XOP.
 
-Thay đổi common schema có thể làm thay SOAP Body XML được ký; cần kiểm thử canonicalization và khả năng xác minh chữ ký trên client/server theo profile thực. **TLS bảo vệ kênh truyền, WS-Security bảo vệ thông điệp** khi chính sách yêu cầu; không mặc định HTTPS đã thay thế WS-Security.
+Changing a common schema can alter the signed SOAP Body XML; test canonicalization and signature verification across real client/server profiles. **TLS protects the transport channel; WS-Security protects the message** when policy requires it; never assume HTTPS automatically replaces WS-Security.
 
-## 15. Kiểm thử tích hợp SOAP và khả năng tương thích
+## 15. SOAP Integration Testing and Interoperability
 
-### 15.1. SOAP request hoàn chỉnh
+### 15.1. Complete SOAP Request
 
-Một request SOAP 1.1 cho payload ở mục 4:
+A SOAP 1.1 request for the payload in section 4:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -969,7 +969,7 @@ Một request SOAP 1.1 cho payload ở mục 4:
 </soapenv:Envelope>
 ~~~
 
-Nếu file này được lưu thành `soap-order.xml`, có thể gọi endpoint HTTP:
+If saved as `soap-order.xml`, the HTTP endpoint can be called with:
 
 ~~~bash
 curl -i -sS \
@@ -979,20 +979,20 @@ curl -i -sS \
   http://localhost:8080/ws
 ~~~
 
-Đây là hướng dẫn tích hợp cho ứng dụng mẫu có endpoint `GetOrderRequest`; **SOAPAction thực phải theo WSDL binding** nếu contract quy định một action cụ thể. Lệnh chưa được thực thi trong bài viết và không bảo đảm bất kỳ server nào đang chạy tại localhost.
+This is an integration guide for a sample application exposing `GetOrderRequest`; **actual `SOAPAction` must match the WSDL binding** if the contract defines a specific action. The command has not been executed inside this article and does not imply any server is running on localhost.
 
-Phần kiểm thử cần ghi lại:
+Checks to record during testing:
 
-1. HTTP status, SOAP version và Envelope/Body QNames.
-2. Server dispatch tới đúng `@PayloadRoot`.
-3. Payload hợp lệ với **toàn bộ schema collection**, bao gồm common namespace.
-4. Response `GetOrderResponse` đúng XSD.
-5. Dữ liệu thiếu/sai `com:correlationId` được từ chối theo policy.
-6. Security headers, certificate validation và authorization được áp dụng khi triển khai doanh nghiệp.
+1. HTTP status, SOAP version, and Envelope/Body QNames.
+2. Server dispatches to the right `@PayloadRoot`.
+3. Payload passes the **entire schema collection**, including the common namespace.
+4. Response `GetOrderResponse` conforms to the XSD.
+5. Missing or invalid `com:correlationId` is rejected per policy.
+6. Security headers, certificate validation, and authorization are enforced in enterprise deployments.
 
-### 15.2. Test bằng MockWebServiceClient
+### 15.2. Testing with `MockWebServiceClient`
 
-Sau khi ứng dụng Spring-WS có endpoint và schema collection thực sự, `MockWebServiceClient` (dependency `spring-ws-test`) hỗ trợ kiểm tra dispatch/response payload mà không mở cổng HTTP.
+Once the Spring-WS application has working endpoints and schema collections, `MockWebServiceClient` (`spring-ws-test`) verifies dispatch and response payloads without opening an HTTP port.
 
 ~~~java
 @SpringBootTest
@@ -1030,109 +1030,109 @@ class OrdersEndpointTest {
 }
 ~~~
 
-Đây là **mẫu test**: cần bổ sung import JUnit/Spring, static imports `withPayload` từ `RequestCreators`, `payload` từ `ResponseMatchers`, và một `@Endpoint`/service tạo response khớp ví dụ. Test này không tự kiểm chứng WSDL download, servlet, proxy/TLS hay chứng chỉ.
+This is a **test template**: add JUnit/Spring imports, static imports `withPayload` from `RequestCreators` and `payload` from `ResponseMatchers`, plus an `@Endpoint`/service returning the matching response. This test alone does not verify WSDL downloads, servlet wiring, proxies/TLS, or certificates.
 
-### 15.3. Client contract test từ WSDL đã công bố
+### 15.3. Client Contract Test from the Published WSDL
 
-Một kiểm tra interoperability có giá trị cao là:
+A high-value interoperability test:
 
-- Tải `/ws/orders.wsdl` từ URL mà đối tác thực sự truy cập.
-- Theo tất cả `xs:import`, `xs:include` hoặc inline XSD còn lại.
-- Sinh client bằng công cụ phù hợp (CXF/JAX-WS, .NET hoặc stack đối tác).
-- Gửi request có `com:RequestMetadataType` và nhận response.
-- Kiểm tra request không đúng enum/pattern, SOAP Fault và WS-Security.
-- Tắt mạng tới hệ schema không được phép và xác minh build/khởi động vẫn tái lập được.
+- Fetch `/ws/orders.wsdl` from the actual partner-facing URL.
+- Follow all remaining `xs:import`, `xs:include`, or inline XSDs.
+- Generate a client using an appropriate tool (CXF/JAX-WS, .NET, or partner stack).
+- Send requests containing `com:RequestMetadataType` and read responses.
+- Test requests violating enums/patterns, SOAP Faults, and WS-Security.
+- Block network access to unauthorized schema hosts and confirm builds/startup remain reproducible.
 
-Nếu server chỉ pass test `PayloadValidatingInterceptor` nhưng client không sinh mã được vì không GET được `../common/common.xsd`, **bài toán chưa giải quyết xong**.
+If the server passes `PayloadValidatingInterceptor` tests yet clients cannot generate code because `../common/common.xsd` cannot be fetched, **the problem is not solved**.
 
-### 15.4. Test matrix khi nâng version
+### 15.4. Version Upgrade Test Matrix
 
-| Tác vụ | v1 client → v1 server | v1 client → v2 server | v2 client → v1 server |
+| Task | v1 client → v1 server | v1 client → v2 server | v2 client → v1 server |
 |---|---|---|---|
-| Request cũ không thêm field | Phải pass | Kiểm tra schema/semantics | Tùy WSDL mà client dùng |
-| Request với type/common namespace mới | Không được giả định | Test theo contract v2 | Có thể bị từ chối |
-| Response có optional element mới | Phụ thuộc schema cũ | Test old client unmarshaller | Không áp dụng nếu server v1 không phát field |
-| SOAP Fault detail đổi | Test chính xác | Test backward compatibility | Có thể không hiểu |
-| WS-Security policy đổi | Test signature/cert | Test migration | Có thể không tương thích |
+| Legacy request without new fields | Must pass | Check schema/semantics | Depends on client's WSDL |
+| Request with new type/common namespace | Do not assume | Test against v2 contract | Likely rejected |
+| Response with new optional element | Depends on old schema | Test legacy client unmarshaller | N/A if v1 server does not emit field |
+| Changed SOAP Fault detail | Test exact contract | Test backward compatibility | May not understand |
+| Changed WS-Security policy | Test signature/cert | Test migration | Likely incompatible |
 
-Đừng chỉ test XML dữ liệu thành công; **client cũ đã phát hành** thường là nguồn phát hiện các thay đổi schema nhỏ nhưng phá vỡ tương thích.
+Do not test only happy-path XML payloads; **existing released clients** often expose subtle schema changes that break compatibility.
 
-## 16. Khi nào cần collection, khi nào không?
+## 16. When Do You Need a Collection, and When Do You Not?
 
-### Trường hợp A — Một XSD, không import/include
+### Case A — Single XSD, No `import`/`include`
 
-Có thể dùng `SimpleXsdSchema` và WSDL definition đơn giản; không cần thêm collection chỉ để tăng số lượng bean.
+`SimpleXsdSchema` and a straightforward WSDL definition suffice; do not add a collection just to multiply beans.
 
-### Trường hợp B — Nhiều file cùng targetNamespace
+### Case B — Multiple Files Sharing the Same `targetNamespace`
 
-Dùng `xs:include` với đường dẫn ổn định; đảm bảo không trùng global declarations. Nếu cần công bố WSDL đa file, cân nhắc `CommonsXsdSchemaCollection` và kiểm tra inlining/external references.
+Use `xs:include` with stable paths; ensure no duplicate global declarations. If publishing a multi-file WSDL, consider `CommonsXsdSchemaCollection` and test inlining vs. external references.
 
-### Trường hợp C — Nhiều namespaces và type dùng chung
+### Case C — Multiple Namespaces and Shared Types
 
-Dùng `xs:import` để nối các namespaces. Bảo đảm prefix QNames đúng, imported schema resolve được từ root, và collection/schema compiler biết toàn bộ dependencies.
+Use `xs:import` to connect namespaces. Ensure prefix QNames are correct, imported schemas resolve from the root, and the collection/schema compiler knows all dependencies.
 
-### Trường hợp D — Nhiều dịch vụ có chính sách validation khác nhau
+### Case D — Multiple Services with Different Validation Policies
 
-Cân nhắc **phạm vi collection/interceptor** theo endpoint hoặc tách context. Tránh gắn một validator không hiểu đầy đủ các namespaces lên mọi SOAP operation.
+Scope **collections/interceptors** per endpoint or split contexts. Avoid attaching a validator that does not cover all namespaces across all SOAP operations.
 
-### Trường hợp E — Đối tác cần WSDL cố định
+### Case E — Partners Require a Fixed Static WSDL
 
-Ưu tiên WSDL tĩnh được kiểm soát phiên bản; tập XSD có thể được dùng cho validation nội bộ, nhưng phải giữ WSDL ngoài đúng hợp đồng đã phê duyệt.
+Prefer a version-controlled static WSDL; a schema collection can still drive internal validation while keeping the public WSDL aligned with the approved contract.
 
-### Trường hợp F — Schema nhập từ đối tác có URL remote
+### Case F — Partner-Imported Schemas Have Remote URLs
 
-Đóng gói một bản đã duyệt và dùng catalog/resource resolver có kiểm soát. Không để client SOAP tự định nghĩa URL schema mà server sẽ tải trong runtime.
+Package an approved local copy and use a controlled catalog/resource resolver. Never let SOAP clients specify schema URLs for the server to fetch at runtime.
 
-## 17. Bài tập tự luyện và đáp án
+## 17. Self-Study Exercises and Answers
 
-**Bài 1 — Chọn include hay import.** `orders.xsd` và `order-types.xsd` cùng namespace `urn:example:orders:v1`. Chọn cơ chế nào?
+**Exercise 1 — Choosing `include` vs. `import`.** `orders.xsd` and `order-types.xsd` share namespace `urn:example:orders:v1`. Which mechanism applies?
 
-*Đáp án:* `xs:include`; cả hai thuộc cùng namespace, schemaLocation trỏ tới file đã tách.
+*Answer:* `xs:include`; both belong to the same namespace, with `schemaLocation` pointing to the split file.
 
-**Bài 2 — Nhập namespace khác.** `orders.xsd` muốn dùng `RequestMetadataType` từ `urn:example:common:v1`. Có thể `xs:include` trực tiếp `common.xsd` không?
+**Exercise 2 — Importing another namespace.** `orders.xsd` wants to use `RequestMetadataType` from `urn:example:common:v1`. Can it directly `xs:include` `common.xsd`?
 
-*Đáp án:* Không, vì common có targetNamespace khác. Dùng `xs:import namespace="urn:example:common:v1"` và khai báo prefix cho type tham chiếu.
+*Answer:* No, because `common` has a different `targetNamespace`. Use `xs:import namespace="urn:example:common:v1"` and declare a prefix for referencing its types.
 
-**Bài 3 — Sai QName child.** Vì sao `ord:metadata/com:correlationId` hợp lệ, còn `com:metadata/ord:correlationId` không?
+**Exercise 3 — Wrong child QName.** Why is `ord:metadata/com:correlationId` valid while `com:metadata/ord:correlationId` is not?
 
-*Đáp án:* `metadata` được khai báo cục bộ trong orders schema nên thuộc namespace orders; `correlationId` khai báo trong common type nên thuộc namespace common. Namespace của **element** phụ thuộc nơi nó được khai báo, không phụ thuộc namespace của type bao ngoài theo suy đoán.
+*Answer:* `metadata` is declared locally in the orders schema, placing it in the orders namespace; `correlationId` is declared inside the common type, placing it in the common namespace. An **element's** namespace depends on where it is declared, not on guessing from an enclosing or referenced type's namespace.
 
-**Bài 4 — File import đúng ở IDE nhưng không resolve trong JAR.** Cần kiểm tra gì?
+**Exercise 4 — Imports work in the IDE but fail to resolve in a JAR.** What should you check?
 
-*Đáp án:* Xác minh mọi XSD được đóng gói, `schemaLocation` tương đối từ base URI, parser có `systemId`/resolver phù hợp nested-JAR và mọi dependency được whitelist. Không hardcode đường dẫn `C:\...` vào schema.
+*Answer:* Verify all XSDs are packaged, `schemaLocation` is relative to base URI, the parser has an appropriate `systemId`/resolver for nested JARs, and all dependencies are allowlisted. Never hardcode `C:\...` paths in schemas.
 
-**Bài 5 — XSD hợp lệ, WSDL client codegen lỗi.** Server đã compile schema collection nhưng client nhận lỗi tải `../common/common.xsd`. Kết luận?
+**Exercise 5 — Valid XSD, broken client WSDL codegen.** The server compiled the schema collection, yet clients fail fetching `../common/common.xsd`. Conclusion?
 
-*Đáp án:* Resolution ở server và client là hai đường khác. Cần kiểm tra WSDL công bố, inlining/external URL, reverse proxy và quyền tải schema từ phía client.
+*Answer:* Server resolution and client resolution are separate paths. Inspect the published WSDL, inlining/external URLs, reverse proxies, and client-side schema fetchability.
 
-**Bài 6 — Import không có schemaLocation.** `xs:import namespace="urn:example:common:v1"` có luôn sai?
+**Exercise 6 — `import` without `schemaLocation`.** Is `xs:import namespace="urn:example:common:v1"` always invalid?
 
-*Đáp án:* Không nhất thiết; import có thể không có location hint. Nhưng validator/codegen cần một schema source hoặc resolver/catalog phù hợp; không tự suy ra nó từ namespace URI.
+*Answer:* Not necessarily; an import can omit the location hint. However, validators/codegen tools need an external schema source or catalog/resolver to supply it; they do not automatically derive it from the namespace URI.
 
-**Bài 7 — Chặn truy cập Internet làm lỗi validation.** Đội an ninh cấu hình `ACCESS_EXTERNAL_SCHEMA=""` và server bắt đầu không nạp được common XSD. Có nên bật `http` toàn cục?
+**Exercise 7 — Blocking Internet access breaks validation.** The security team sets `ACCESS_EXTERNAL_SCHEMA=""` and the server stops loading the common XSD. Should you re-enable global `http`?
 
-*Đáp án:* Không nên. Đóng gói schema và cấu hình catalog/resolver whitelist cho dependencies, rồi kiểm tra JAXP provider vẫn giải được local resources dưới chính sách chặn external access.
+*Answer:* No. Package the schemas locally and configure an allowlisted catalog/resolver for dependencies, then verify your JAXP provider resolves local resources under the external-access restriction.
 
-**Bài 8 — Schema validation có xác thực chữ ký không?** Request thỏa toàn bộ XSD, nhưng WS-Security signature sai. Server có được phép xử lý nghiệp vụ không?
+**Exercise 8 — Does schema validation verify signatures?** A request satisfies the entire XSD, yet has an invalid WS-Security signature. May the server execute business logic?
 
-*Đáp án:* Không. XSD validation chỉ kiểm tra cấu trúc/giá trị XML; bảo mật thông điệp và quyền nghiệp vụ phải được xử lý riêng.
+*Answer:* No. XSD validation only checks XML structure and values; message security and business authorization must be enforced separately.
 
-## 18. Checklist và tổng kết
+## 18. Checklist and Summary
 
-- [ ] Đã xác định từng `targetNamespace` và global element request/response.
-- [ ] `xs:include` chỉ dùng với namespace phù hợp; `xs:import` dùng cho namespace khác.
-- [ ] Mỗi `schemaLocation` resolve đúng theo base URI và tài nguyên đã đóng gói.
-- [ ] Đã kiểm tra nested imports/includes, không chỉ file XSD entrypoint.
-- [ ] Không có global type/element trùng QName trong schema collection.
-- [ ] Spring-WS dùng `XsdSchema` hoặc `XsdSchemaCollection` phù hợp cấu trúc hợp đồng.
-- [ ] `PayloadValidatingInterceptor` được bật thật sự cho request/response cần kiểm tra.
-- [ ] Tập schema của validator bao phủ tất cả namespaces và versions thuộc phạm vi nó phục vụ.
-- [ ] WSDL `wsdl:types` và các `wsdl:part/@element` trỏ đúng global elements.
-- [ ] Đã test WSDL tải từ URL client, mọi imports/includes và `soap:address` sau proxy/TLS.
-- [ ] Có unit tests compile schema, test XML hợp lệ và các trường hợp sai facet/QName/order.
-- [ ] Có integration tests SOAP qua HTTP và với client sinh từ WSDL chính thức.
-- [ ] XML parser và schema resolver dùng tài nguyên tin cậy; hạn chế DTD, XXE và truy cập ngoài.
-- [ ] Đã kiểm tra SOAP Fault, WS-Security, chứng chỉ và authorization ở tầng phù hợp.
-- [ ] Mọi thay đổi XSD dùng chung đều được đánh giá tác động client và versioning.
+- [ ] Every `targetNamespace` and global request/response element is clearly defined.
+- [ ] `xs:include` is used only for matching namespaces; `xs:import` is used for distinct namespaces.
+- [ ] Every `schemaLocation` resolves cleanly from its base URI and packaged resources.
+- [ ] Nested imports/includes have been tested, not only the entrypoint XSD file.
+- [ ] No duplicate global type/element QNames exist in the schema collection.
+- [ ] Spring-WS uses `XsdSchema` or `XsdSchemaCollection` matching the contract structure.
+- [ ] `PayloadValidatingInterceptor` is actively enabled for the requests/responses requiring validation.
+- [ ] The validator's schema set covers all namespaces and versions within its service scope.
+- [ ] WSDL `wsdl:types` and `wsdl:part/@element` point to the right global elements.
+- [ ] Fetching the WSDL from client URLs, following all imports/includes, and `soap:address` behind proxies/TLS have been tested.
+- [ ] Unit tests compile schemas and verify valid XML as well as facet/QName/order failures.
+- [ ] SOAP integration tests run over HTTP and with a client generated from the official WSDL.
+- [ ] XML parsers and schema resolvers load only trusted resources; DTDs, XXE, and external access are restricted.
+- [ ] SOAP Faults, WS-Security, certificates, and authorization are verified at their proper layers.
+- [ ] All shared XSD edits undergo client impact and versioning review.
 
-**Ghi nhớ:** `xs:include` kết hợp các khai báo thuộc **cùng namespace**; `xs:import` cho phép tham chiếu khai báo từ **namespace khác**. Với Spring Web Services, `XsdSchemaCollection` và `CommonsXsdSchemaCollection` giúp quản lý tập schema, còn `PayloadValidatingInterceptor` thực thi kiểm tra XML ở ranh giới SOAP. Một thiết kế contract-first đúng cần bảo đảm cả **schema compilation trên server**, **WSDL/XSD resolution từ client** và **an toàn tài nguyên**, không chỉ tạo được Java DTO.
+**Remember:** `xs:include` merges declarations within the **same namespace**; `xs:import` references declarations from **another namespace**. In Spring Web Services, `XsdSchemaCollection` and `CommonsXsdSchemaCollection` manage schema sets, while `PayloadValidatingInterceptor` enforces XML validation at the SOAP boundary. Sound contract-first design ensures **server-side schema compilation**, **client-side WSDL/XSD resolution**, and **resource security**, not merely generating Java DTOs.

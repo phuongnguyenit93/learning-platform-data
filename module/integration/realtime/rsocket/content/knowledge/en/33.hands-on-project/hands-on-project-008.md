@@ -1,79 +1,79 @@
-# Đo tải, tìm điểm nghẽn và kiểm tra giới hạn bộ nhớ
+# Load Testing, Bottleneck Analysis, and Memory Limit Verification
 
-Một ứng dụng RSocket có thể xử lý nhiều interaction đồng thời trên một kết nối TCP hoặc WebSocket. Vì vậy, phép đo hiệu năng phải xem xét cả thông lượng request, độ trễ từng interaction, số kết nối, mức tiêu thụ tài nguyên và cách hệ thống phản ứng khi consumer hoặc dependency xử lý chậm. Chỉ đo số request/giây trong một bài thử ngắn chưa đủ để kết luận hệ thống có thể vận hành ổn định.
+A single RSocket application can multiplex many concurrent interactions over one TCP or WebSocket connection. Consequently, performance testing must examine request throughput, per-interaction latency, connection counts, resource consumption, and how the system behaves when consumers or dependencies slow down. Simply measuring requests per second in a short run is insufficient to conclude a system can run reliably in production.
 
-Bài thực hành này xây dựng một quy trình đo có thể lặp lại cho client/server Java và Spring Boot. Bạn sẽ tạo tải bằng RSocket client thật, thay đổi concurrency và payload, quan sát CPU, event loop, GC, heap và direct memory, sau đó tìm giới hạn an toàn bằng cách tăng tải có kiểm soát. Các kết quả cần được so sánh trên cùng transport, cấu hình JVM, dữ liệu và môi trường.
+This hands-on lab establishes a repeatable measurement workflow for Java and Spring Boot clients/servers. You will generate load with a real RSocket client, vary concurrency and payload sizes, observe CPU, event loops, GC, heap, and direct memory, and then identify safe operating limits through controlled load stepping. Results must be compared across matching transport, JVM settings, data, and environment configurations.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định workload và SLO"] --> B["Tạo baseline"]
-    B --> C["Tăng tải theo từng bậc"]
-    C --> D["Thu metrics và profile"]
-    D --> E{"Có dấu hiệu bão hòa?"}
-    E -->|Chưa| C
-    E -->|Có| F["Khoanh vùng CPU, I/O, event loop, GC, memory"]
-    F --> G["Điều chỉnh một yếu tố"]
-    G --> H["Chạy lại cùng kịch bản"]
-    H --> I["Ghi nhận capacity và giới hạn"]
+    A["Define workload and SLOs"] --> B["Establish baseline"]
+    B --> C["Step up load incrementally"]
+    C --> D["Collect metrics and profiles"]
+    D --> E{"Saturation signs?"}
+    E -->|No| C
+    E -->|Yes| F["Isolate CPU, I/O, event loop, GC, memory"]
+    F --> G["Adjust one variable"]
+    G --> H["Re-run identical scenario"]
+    H --> I["Record capacity and limits"]
 ~~~
 
-## 1. Xác định mục tiêu và workload trước khi đo
+## 1. Defining Objectives and Workload Before Testing
 
-Trước khi chạy benchmark, mô tả tải gần với hành vi production. Cần biết client dùng TCP hay WebSocket, loại interaction nào chiếm ưu thế, kích thước payload ở mỗi chiều, số kết nối đồng thời, thời lượng phiên, tần suất message và dependency mà handler gọi tới.
+Before running benchmarks, characterize a load profile close to production behavior. Identify whether clients use TCP or WebSocket, which interaction models dominate, payload sizes in both directions, concurrent connections, session lifetimes, message frequencies, and downstream dependencies called by handlers.
 
-| Thành phần workload | Ví dụ cần xác định |
+| Workload Aspect | Examples to Specify |
 |---|---|
-| Transport | RSocket TCP, RSocket qua WebSocket, có TLS hay không |
+| Transport | RSocket TCP, RSocket over WebSocket, with or without TLS |
 | Interaction | request-response, fire-and-forget, request-stream, request-channel |
-| Payload | 64 B, 1 KB, 16 KB, 64 KB; định dạng JSON, CBOR hoặc codec thực tế |
-| Kết nối | 1, 10, 100 hoặc số kết nối mục tiêu; số client process |
-| Concurrency | Số interaction đang chờ phản hồi trên mỗi client |
-| Tốc độ phát sinh | Closed-loop theo concurrency hoặc open-loop theo arrival rate |
-| Dependency | Handler thuần CPU, cache, database, HTTP service hoặc message broker |
-| Thời lượng | Warm-up, thời gian đo ổn định, thời gian nghỉ giữa các lượt |
+| Payload | 64 B, 1 KB, 16 KB, 64 KB; JSON, CBOR, or production codec |
+| Connections | 1, 10, 100, or target connection count; number of client processes |
+| Concurrency | In-flight interactions per client |
+| Arrival pattern | Closed-loop by concurrency or open-loop by arrival rate |
+| Dependencies | Pure CPU handler, cache, database, HTTP service, or message broker |
+| Duration | Warm-up, steady-state measurement window, cooldown between runs |
 
-Chọn SLO để đánh giá kết quả, ví dụ p95 và p99 latency tối đa, tỷ lệ lỗi tối đa và mức thông lượng thành công cần đạt. Các con số phải lấy từ yêu cầu của hệ thống; không dùng một ngưỡng chung cho mọi ứng dụng. Ghi lại phiên bản JDK, Spring Boot, RSocket, Reactor, Netty, số CPU, giới hạn container, JVM flags và cấu hình proxy để có thể tái lập phép đo.
+Choose SLOs to evaluate results, such as maximum p95 and p99 latency, maximum error rate, and required successful throughput. Derive thresholds from actual system requirements rather than using one generic number for every service. Record versions of JDK, Spring Boot, RSocket, Reactor, Netty, CPU count, container limits, JVM flags, and proxy configs so measurements are reproducible.
 
-Phân biệt hai cách tạo tải:
+Distinguish between two load generation models:
 
-- **Closed-loop:** mỗi worker chỉ gửi interaction tiếp theo sau khi interaction hiện tại hoàn tất. Cách này dễ kiểm soát số request đang chạy và phù hợp để đo mức thông lượng theo concurrency. Khi server chậm, tốc độ phát sinh tự giảm theo phản hồi; vì vậy nó có thể che khuất hàng đợi và độ trễ của một arrival rate cố định.
-- **Open-loop:** phát sinh interaction theo lịch độc lập với thời gian phản hồi. Cách này giúp kiểm tra hệ thống khi tốc độ đến không giảm theo độ trễ, nhưng cần giới hạn số interaction đang chờ và ghi nhận request bị bỏ hoặc bị từ chối. Nếu không, chính load generator có thể tích tụ bộ nhớ.
+- **Closed-loop:** each worker sends the next interaction only after the current interaction completes. This cleanly controls in-flight request count and works well for measuring throughput at a given concurrency. When the server slows down, the sending rate automatically drops; this can mask queueing delays under a fixed arrival rate.
+- **Open-loop:** generates interactions on a schedule independent of response times. This tests how the system handles arrival rates that do not slow down with latency, though you must cap pending interactions and track dropped or rejected requests—otherwise the load generator itself can accumulate unbounded memory.
 
-Không so sánh kết quả closed-loop với open-loop như thể chúng là cùng một workload. Nếu cần tìm giới hạn khi tải tăng, hãy chạy cả hai kiểu và ghi rõ cách phát sinh request.
+Do not compare closed-loop and open-loop results as though they represent identical workloads. When searching for saturation limits under rising load, run both models and state clearly how requests were generated.
 
-## 2. Thiết lập phép đo có thể lặp lại
+## 2. Setting Up Repeatable Measurements
 
-Một vòng đo cơ bản nên gồm:
+A basic measurement cycle should include:
 
-1. Khởi động server và dependency; chờ health check sẵn sàng.
-2. Tạo kết nối RSocket và hoàn tất Setup trước khi bắt đầu tính latency của business interaction.
-3. Chạy warm-up để JIT, cache, connection pool và allocator đạt trạng thái ổn định.
-4. Chạy một mức tải cố định đủ lâu để quan sát xu hướng, không chỉ lấy một mẫu tức thời.
-5. Ghi throughput thành công, p50/p95/p99, lỗi, timeout, reconnect và metrics tài nguyên.
-6. Đợi hệ thống trở về trạng thái nền trước khi chạy mức tiếp theo.
-7. Lặp lại mỗi cấu hình ít nhất vài lần và so sánh median cùng độ dao động.
+1. Start the server and dependencies; wait for health checks to pass.
+2. Open RSocket connections and complete Setup before timing business interactions.
+3. Run a warm-up phase so JIT compilation, caches, connection pools, and allocators reach steady state.
+4. Hold a constant load long enough to observe trends rather than capturing a brief spike.
+5. Record successful throughput, p50/p95/p99 latencies, errors, timeouts, reconnects, and resource metrics.
+6. Allow the system to return to baseline before starting the next step.
+7. Repeat each configuration several times and compare medians alongside variance.
 
-Ví dụ ma trận thí nghiệm ban đầu:
+Initial experiment matrix example:
 
-| Lượt | Kết nối client | Concurrency mỗi kết nối | Payload | Mục tiêu |
+| Run | Client Connections | Concurrency per Connection | Payload | Goal |
 |---|---:|---:|---:|---|
 | A | 1 | 1 | 1 KB | Baseline latency |
-| B | 1 | 32 | 1 KB | Multiplex nhiều interaction trên một kết nối |
-| C | 1 | 128 | 1 KB | Tìm điểm bão hòa concurrency |
-| D | 10 | 32 | 1 KB | Tăng số kết nối vật lý |
-| E | 10 | 32 | 16 KB | Đo ảnh hưởng payload và serialization |
-| F | 10 | 32 | 64 KB | Quan sát throughput mạng và memory |
-| G | 10 | 32 | 1 KB | Mô phỏng consumer chậm hoặc dependency chậm |
+| B | 1 | 32 | 1 KB | Multiplexing multiple interactions on one connection |
+| C | 1 | 128 | 1 KB | Finding concurrency saturation point |
+| D | 10 | 32 | 1 KB | Scaling physical connections |
+| E | 10 | 32 | 16 KB | Measuring payload and serialization impact |
+| F | 10 | 32 | 64 KB | Observing network throughput and memory |
+| G | 10 | 32 | 1 KB | Simulating slow consumers or slow dependencies |
 
-Đây là ma trận khởi đầu, không phải cấu hình production khuyến nghị. Sau baseline, chỉ thay đổi một biến trong mỗi lượt để xác định nguyên nhân. Khi so sánh TCP với WebSocket, giữ nguyên payload, concurrency, số kết nối, TLS, handler và vị trí máy chạy benchmark.
+This is a starter matrix, not a recommended production configuration. After the baseline, change only one variable per run to isolate cause and effect. When comparing TCP and WebSocket, keep payload size, concurrency, connection count, TLS, handler, and benchmark host placement identical.
 
-Load generator phải có đủ CPU, network bandwidth và memory để không trở thành bottleneck. Nếu CPU của máy phát tải đã bão hòa, kết quả không phản ánh capacity của server. Khi cần tải lớn, chạy nhiều client process hoặc máy phát tải độc lập và cộng kết quả từ các client.
+The load generator must have sufficient CPU, network bandwidth, and memory so it does not become the bottleneck itself. If the load generator's CPU saturates, the numbers do not reflect server capacity. For large loads, run multiple client processes or independent load generators and aggregate their metrics.
 
-## 3. Tạo tải bằng RSocket client thật
+## 3. Generating Load with a Real RSocket Client
 
-Không dùng benchmark HTTP thông thường để đại diện cho RSocket. HTTP load tool không thực hiện RSocket Setup, REQUEST_N, CANCEL hay multiplex các interaction trên cùng một phiên RSocket. Dùng một client RSocket thật và gọi đúng route, codec, metadata, xác thực và transport của ứng dụng.
+Do not use standard HTTP benchmarking tools to represent RSocket. HTTP tools do not execute RSocket Setup, `REQUEST_N`, `CANCEL`, or multiplex interactions within a single RSocket session. Use a real RSocket client calling the application's actual routes, codecs, metadata, authentication, and transport.
 
-Ví dụ dưới đây giả định requester đã kết nối tới server trước khi đo, registry là Micrometer MeterRegistry, và route bench.echo trả về một phản hồi nhỏ. Mẫu dùng một RSocket session để đo multiplexing; hãy chạy thêm các lượt với nhiều session độc lập để đánh giá phân phối tải ở cấp kết nối.
+The example below assumes `requester` is already connected before measurement starts, `registry` is a Micrometer `MeterRegistry`, and route `bench.echo` returns a small reply. The pattern uses one RSocket session to measure multiplexing; run additional scenarios with multiple independent sessions to assess connection-level load distribution.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -135,7 +135,7 @@ public final class RSocketLoadScenario {
 }
 ~~~
 
-Server handler tối giản tương ứng:
+Minimal matching server handler:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -153,82 +153,82 @@ class BenchmarkHandler {
 }
 ~~~
 
-Đoạn handler trên chỉ tạo baseline cho đường đi request-response và codec. Nó chưa đại diện cho một nghiệp vụ có database hoặc CPU nặng. Hãy tạo scenario riêng cho từng route thực tế và bật đúng metadata, authentication, TLS, proxy cùng codec đang dùng ở production. Đối với request-stream, tiêu thụ toàn bộ Flux trong benchmark và đếm phần tử; tránh collectList() với stream lớn vì nó giữ toàn bộ kết quả trong heap. Với request-channel, đo riêng cả chiều client gửi lên và chiều server trả về, đồng thời kiểm tra demand/backpressure ở hai chiều.
+This handler establishes only a baseline for the request-response path and codec. It does not represent business logic involving databases or heavy CPU work. Build dedicated scenarios for real routes with production metadata, authentication, TLS, proxies, and codecs enabled. For request-stream, consume the entire `Flux` and count items; avoid `collectList()` on large streams because it buffers everything in heap. For request-channel, measure both uplink client sends and downlink server responses, checking bidirectional demand/backpressure.
 
-Concurrency trong ví dụ là số interaction đồng thời trên một kết nối. Nó không phải số TCP socket. Tăng concurrency từ 32 lên 128 có thể làm tăng số request đang chờ mà không tạo thêm kết nối vật lý. Tạo thêm nhiều RSocketRequester session trong một scenario riêng để đo ảnh hưởng của connection count, handshake, phân phối load balancer và trạng thái phiên.
+`concurrency` in the example refers to concurrent interactions over a single connection, not the count of TCP sockets. Raising concurrency from 32 to 128 increases in-flight requests without opening more physical connections. Create multiple `RSocketRequester` sessions in a separate scenario to measure connection count effects, handshakes, load balancer distribution, and session state overhead.
 
-Micrometer Timer có thể cung cấp histogram để tính p50/p95/p99 ở backend metrics. Cấu hình retention và bucket phù hợp với latency SLO của hệ thống. Không chỉ in trung bình: trung bình thấp vẫn có thể che khuất một tail latency rất cao. Với benchmark độc lập, có thể dùng HDR Histogram hoặc công cụ tương đương để lưu phân phối latency chi tiết.
+Micrometer `Timer` can publish histograms for computing p50/p95/p99 in metrics backends. Configure retention and buckets matching your latency SLOs. Never print only averages: a low mean can mask severe tail latency. For standalone benchmarks, HDR Histogram or an equivalent tool can record detailed latency distributions.
 
-## 4. Đọc throughput, latency và lỗi đúng cách
+## 4. Interpreting Throughput, Latency, and Errors Properly
 
-Các chỉ số cần được ghi đồng thời:
+Record all of these metrics concurrently:
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Warning Sign to Investigate |
 |---|---|---|
-| Offered rate | Số interaction client cố phát sinh mỗi giây | Thấp hơn cấu hình có thể do load generator bão hòa |
-| Completed throughput | Số interaction thành công mỗi giây | Không tăng dù tăng tải có thể hệ thống đã bão hòa |
-| p50 / p95 / p99 latency | Thời gian hoàn tất interaction | p99 tăng mạnh trước khi throughput giảm thường báo hiệu queue hoặc contention |
-| Error / timeout rate | Interaction thất bại hoặc hết hạn | Tăng cùng concurrency có thể chỉ ra giới hạn tài nguyên hoặc dependency |
-| In-flight interactions | Số interaction đã gửi nhưng chưa hoàn tất | Tăng liên tục cho thấy tốc độ đến vượt khả năng xử lý |
-| Connection count / reconnect | Phiên vật lý đang mở và số lần kết nối lại | Reconnect tăng có thể làm phát sinh thêm handshake storm |
-| Payload throughput | Byte/giây hai chiều | Giúp phân biệt giới hạn CPU với network bandwidth |
+| Offered rate | Interactions per second the client attempts to issue | Lower than configured may indicate a saturated load generator |
+| Completed throughput | Successful interactions per second | Plateaus despite rising load indicates system saturation |
+| p50 / p95 / p99 latency | Interaction completion time | p99 spiking before throughput drops often signals queueing or contention |
+| Error / timeout rate | Failed or timed-out interactions | Rising with concurrency points to resource limits or failing dependencies |
+| In-flight interactions | Sent interactions not yet completed | Growing continuously means arrival rate exceeds processing capacity |
+| Connection count / reconnects | Open physical sessions and reconnect attempts | Rising reconnects can trigger a handshake storm |
+| Payload throughput | Bidirectional bytes/second | Distinguishes CPU limits from network bandwidth saturation |
 
-Luôn báo cáo cả offered rate và completed throughput. Nếu client chỉ gửi request tiếp theo sau khi nhận response, tốc độ gửi có thể giảm khi server chậm và không thể hiện lượng tải mà hệ thống phải chịu trong một kịch bản open-loop. Ghi nhận request bị từ chối, bị drop và số interaction đang chờ; không loại chúng khỏi báo cáo.
+Always report both offered rate and completed throughput. If clients wait for a response before sending the next request, the send rate drops when the server slows down and hides what the system would face under open-loop traffic. Track rejected requests, dropped requests, and pending interactions; never exclude them from reports.
 
-Một kết quả có thể được xem là mức tải bền vững khi throughput hoàn tất ổn định, p95/p99 nằm trong SLO, lỗi nằm trong giới hạn, in-flight và queue không tăng không kiểm soát, đồng thời heap/direct memory và GC không có xu hướng tăng liên tục. Ghi rõ điều kiện này cùng cấu hình thử nghiệm để người khác có thể lặp lại.
+A load level is sustainable when completed throughput stays steady, p95/p99 stay within SLO, errors remain within bounds, in-flight requests and queues do not grow unchecked, and post-GC heap/direct memory do not creep upward over time. Document these conditions alongside the test config so others can reproduce the findings.
 
-## 5. Tìm điểm nghẽn theo từng lớp
+## 5. Isolating Bottlenecks Layer by Layer
 
-Khi throughput không tăng hoặc latency tăng nhanh, khoanh vùng theo thứ tự từ client tới server và dependency. Không thay đồng thời thread pool, heap, concurrency và payload vì khi kết quả thay đổi sẽ khó biết yếu tố nào có tác động.
+When throughput stalls or latency climbs rapidly, investigate sequentially from client to server to dependencies. Never change thread pools, heap sizes, concurrency, and payload sizes simultaneously—otherwise you will not know which change caused the effect.
 
-### 5.1. Kiểm tra load generator và mạng
+### 5.1. Checking the Load Generator and Network
 
-Đo CPU, heap, network và số socket ở máy phát tải. Kiểm tra liệu client có đang serialize payload quá tốn CPU, ghi log từng request, hoặc dùng một event loop không đủ năng lực hay không. Chạy client trên máy khác server để tránh hai tiến trình tranh chấp CPU và memory. So sánh số byte gửi/nhận với kích thước payload dự kiến, bao gồm overhead của codec, framing, TLS và WebSocket.
+Measure CPU, heap, network, and socket counts on the load generator. Check whether the client is burning CPU serializing payloads, logging every request, or running on an undersized event loop. Run the client on a separate machine from the server so they do not contend for CPU and memory. Compare bytes sent/received against expected payload sizes, factoring in codec, framing, TLS, and WebSocket overhead.
 
-Nếu một RSocket connection đạt giới hạn nhưng server còn dư tài nguyên, chạy nhiều session độc lập. RSocket multiplex các interaction trên một kết nối, nhưng một kết nối đơn không nhất thiết tận dụng hết CPU hoặc network của nhiều node. Khi có load balancer, backend thường được chọn lúc mở kết nối; tăng số interaction trên một session không làm các interaction đó tự chuyển sang node khác.
+If a single RSocket connection hits a ceiling while the server still has spare capacity, run multiple independent sessions. RSocket multiplexes interactions over one connection, yet a single connection may not saturate all CPU cores or NIC queues across nodes. Behind a load balancer, the backend is typically selected at connection setup; adding more interactions onto an existing session will not rebalance them onto other nodes.
 
-### 5.2. Kiểm tra CPU và serialization
+### 5.2. Checking CPU and Serialization
 
-CPU cao cùng throughput gần như không tăng là dấu hiệu cần profile. Dùng Java Flight Recorder (JFR) hoặc async-profiler để xem thời gian nằm ở serialization, mã nghiệp vụ, mã hóa TLS, nén, logging hay thư viện bên ngoài. So sánh handler rỗng với handler thực tế để ước lượng chi phí của transport và codec.
+High CPU paired with flat throughput calls for profiling. Use Java Flight Recorder (JFR) or async-profiler to inspect time spent in serialization, business code, TLS encryption, compression, logging, or external libraries. Compare an empty handler against real handlers to estimate transport and codec overhead.
 
-Kiểm tra payload lớn có tạo bản sao byte array hoặc object trung gian không. JSON có thể tạo allocation đáng kể và biểu diễn byte array khác với codec nhị phân. Benchmark phải dùng codec thực tế; nếu đổi codec, đó là một thí nghiệm riêng.
+Check whether large payloads allocate temporary byte array copies or intermediate objects. JSON can incur substantial allocations and represent byte arrays differently from binary codecs. Benchmarks must use the production codec; changing codecs warrants its own separate experiment.
 
-### 5.3. Kiểm tra Reactor và Netty event loop
+### 5.3. Checking Reactor and the Netty Event Loop
 
-Netty event loop phục vụ nhiều channel. Một tác vụ blocking hoặc xử lý CPU lâu trên event loop có thể làm chậm nhiều kết nối cùng lúc. Dấu hiệu gồm latency tăng trên nhiều route, event loop thread bận, pending task tăng và thread dump cho thấy event loop đang chờ JDBC, HTTP blocking, file I/O hoặc lock.
+A Netty event loop serves multiple channels. A blocking call or long CPU-bound task on an event loop slows down many connections at once. Symptoms include rising latency across unrelated routes, busy event-loop threads, growing pending task queues, and thread dumps showing event loops waiting on JDBC, blocking HTTP, file I/O, or locks.
 
-Không gọi block(), thao tác JDBC blocking hoặc chờ lock dài trong handler chạy trên event loop. Nếu cần gọi API blocking, chuyển phần việc đó sang scheduler phù hợp và giới hạn số tác vụ đồng thời để không tạo một hàng đợi vô hạn. Với I/O reactive, kiểm tra connection pool và thời gian chờ dependency thay vì tăng số event loop một cách tùy tiện.
+Never call `block()`, blocking JDBC calls, or long lock waits inside handlers running on the event loop. If calling a blocking API is unavoidable, offload that work to a dedicated scheduler and bound concurrency so it cannot build an unbounded queue. For reactive I/O, inspect connection pools and dependency wait times instead of blindly adding more event-loop threads.
 
-### 5.4. Kiểm tra dependency và pool
+### 5.4. Checking Dependencies and Pools
 
-Nếu handler gọi database, HTTP service hoặc broker, đo riêng thời gian chờ dependency, active/pending connection, timeout và retry. Một pool nhỏ có thể tạo queue dù CPU của ứng dụng còn thấp; tăng pool quá lớn lại có thể làm database hoặc downstream quá tải. Tách benchmark handler thuần khỏi benchmark end-to-end để xác định phần thời gian nằm ở đâu.
+If handlers call databases, HTTP services, or brokers, separately measure dependency latency, active/pending pool connections, timeouts, and retries. An undersized pool creates queueing even when app CPU is low; an oversized pool can overwhelm the database or downstream service. Separate pure handler benchmarks from end-to-end benchmarks to pinpoint where time is spent.
 
-### 5.5. Kiểm tra backpressure và hàng đợi
+### 5.5. Checking Backpressure and Queues
 
-Theo dõi số phần tử đang chờ, in-flight interactions, queue của scheduler và tốc độ consumer. Với request-stream/request-channel, xác minh publisher tôn trọng demand và consumer không bị ép nhận dữ liệu nhanh hơn khả năng xử lý. Kiểm tra hành vi khi client gửi CANCEL hoặc disconnect giữa stream.
+Monitor queued items, in-flight interactions, scheduler queues, and consumer rates. For request-stream/request-channel, verify publishers honor demand and consumers are not pushed data faster than they can process. Verify behavior when clients send `CANCEL` or disconnect mid-stream.
 
-Các thao tác như collectList(), cache() trên luồng lớn, flatMap với concurrency không giới hạn hoặc onBackpressureBuffer() không đặt dung lượng có thể làm bộ nhớ tăng theo thời gian. Dùng concurrency hữu hạn, buffer có giới hạn và chính sách overflow rõ ràng như từ chối, drop có kiểm soát hoặc báo lỗi theo yêu cầu nghiệp vụ. limitRate điều chỉnh cách yêu cầu dữ liệu upstream; nó không thay thế việc đặt giới hạn cho mọi queue trong ứng dụng.
+Operators like `collectList()`, `cache()` on large streams, unbounded `flatMap` concurrency, or unbounded `onBackpressureBuffer()` can cause memory to grow continuously. Use bounded concurrency, bounded buffers, and explicit overflow policies such as rejecting, controlled dropping, or failing according to business requirements. `limitRate` shapes upstream demand; it does not replace bounding every queue in the application.
 
-## 6. Đo heap, direct memory và native memory
+## 6. Measuring Heap, Direct Memory, and Native Memory
 
-Không đồng nhất bộ nhớ JVM heap với toàn bộ memory process. RSocket trên Netty có thể dùng heap object, direct buffer, thread stack, metaspace, code cache và các vùng native khác. Trong container, RSS/cgroup memory còn bao gồm nhiều thành phần mà biểu đồ heap không thể hiện.
+Never equate JVM heap memory with total process memory. RSocket on Netty uses heap objects, direct buffers, thread stacks, metaspace, code cache, and other native regions. Inside containers, RSS/cgroup memory includes components that heap charts never show.
 
-| Vùng bộ nhớ | Thành phần thường gặp | Công cụ quan sát |
+| Memory Region | Common Components | Observability Tools |
 |---|---|---|
-| Java heap | DTO, object Reactor, collection, queue, payload được copy | JFR, GC logs, jcmd GC.heap_info, heap histogram |
-| Direct/NIO buffer | ByteBuffer ngoài heap, buffer I/O | Micrometer jvm.buffer.memory.used, buffer pool MXBean |
-| Netty pooled buffer | Arena, chunk, direct/heap ByteBuf được tái sử dụng | Netty allocator metrics nếu ứng dụng expose; RSS và direct memory |
-| Metaspace / code cache | Class metadata và mã JIT | Native Memory Tracking, JVM memory metrics |
-| Thread stack | Stack của event loop, worker và thread khác | Thread count, NMT, RSS |
-| Native/other | TLS, allocator, JNI, thư viện native và mapping | NMT kết hợp OS/container metrics |
+| Java heap | DTOs, Reactor objects, collections, queues, copied payloads | JFR, GC logs, `jcmd GC.heap_info`, heap histogram |
+| Direct/NIO buffers | Off-heap `ByteBuffer`, I/O buffers | Micrometer `jvm.buffer.memory.used`, buffer pool MXBeans |
+| Netty pooled buffers | Arenas, chunks, pooled direct/heap `ByteBuf` | Netty allocator metrics if exposed; RSS and direct memory |
+| Metaspace / code cache | Class metadata and JIT-compiled code | Native Memory Tracking, JVM memory metrics |
+| Thread stacks | Event-loop, worker, and other thread stacks | Thread count, NMT, RSS |
+| Native/other | TLS, allocators, JNI, native libs, and mappings | NMT combined with OS/container metrics |
 
-jvm.buffer.memory.used hữu ích để theo dõi NIO buffer pool nhưng không đại diện cho mọi vùng native hoặc mọi allocation nội bộ của Netty. Netty có thể quản lý direct buffer qua allocator riêng; hãy expose metrics của allocator đang dùng và kiểm chứng với RSS. Native Memory Tracking cũng không theo dõi đầy đủ mọi allocation của thư viện bên thứ ba hoặc mọi vùng off-heap.
+`jvm.buffer.memory.used` helps track NIO buffer pools but does not cover every native region or all internal Netty allocations. Netty manages direct buffers through its own allocator; expose metrics from the active allocator and cross-check against RSS. Native Memory Tracking (NMT) also does not account for all third-party native library allocations or every off-heap mapping.
 
-Một cách đọc bộ nhớ hữu ích là so sánh ba mốc: trước khi warm-up, sau warm-up và sau khi chạy tải ổn định rồi để hệ thống idle. Heap có thể tăng trong lúc tải và giảm sau GC; điều cần chú ý là mức heap sau GC có tiếp tục tăng qua nhiều chu kỳ hay không. Direct memory có thể giữ lại trong pool để tái sử dụng nên không nhất thiết giảm ngay khi traffic giảm. Hãy phân biệt pool được giữ lại để tái sử dụng với allocation tăng không giới hạn.
+A useful way to evaluate memory is comparing three checkpoints: before warm-up, after warm-up, and after sustained load followed by an idle period. Heap may grow during load and drop after GC; watch whether post-GC heap keeps climbing across cycles. Direct memory may remain retained inside pools for reuse rather than dropping immediately when traffic stops. Distinguish retained reusable pools from unbounded allocation leaks.
 
-### 6.1. Quan sát heap và GC
+### 6.1. Observing Heap and GC
 
-Khởi chạy ứng dụng với GC log để biết thời gian và tần suất thu gom:
+Launch the application with GC logging to inspect pause durations and collection frequency:
 
 ~~~bash
 java \
@@ -237,9 +237,9 @@ java \
   -jar rsocket-service.jar
 ~~~
 
-Các giá trị heap trên chỉ là ví dụ cho môi trường benchmark có đủ RAM. Trong container, phải tính tổng heap, direct memory, metaspace, thread stack, code cache và overhead của native so với memory limit. Đặt Xmx bằng toàn bộ giới hạn container có thể khiến process bị OOMKilled dù heap chưa đạt Xmx.
+These heap values are examples for a benchmark host with ample RAM. In containers, ensure the sum of heap, direct memory, metaspace, thread stacks, code cache, and native overhead fits within the container memory limit. Setting `Xmx` equal to the entire container limit can cause the process to be OOMKilled before heap even reaches `Xmx`.
 
-Lệnh quan sát tiến trình đang chạy:
+Commands for inspecting a running process:
 
 ~~~bash
 jcmd <pid> GC.heap_info
@@ -247,11 +247,11 @@ jcmd <pid> GC.class_histogram
 jstat -gcutil <pid> 1000
 ~~~
 
-GC.class_histogram có thể tốn thời gian và ảnh hưởng tiến trình khi heap lớn; chỉ chạy trong môi trường kiểm thử hoặc khi đã đánh giá tác động. Nếu cần heap dump, lưu đủ dung lượng đĩa và thực hiện theo quy trình vận hành vì thao tác này có thể gây pause đáng kể.
+`GC.class_histogram` can take noticeable time and pause the process on large heaps; run it only in test environments or after assessing impact. If taking a heap dump, ensure adequate disk space and follow operational procedures because dumping can trigger a long pause.
 
-### 6.2. Quan sát direct và native memory
+### 6.2. Observing Direct and Native Memory
 
-Bật Native Memory Tracking (NMT) từ lúc khởi động:
+Enable Native Memory Tracking (NMT) at startup:
 
 ~~~bash
 java \
@@ -261,9 +261,9 @@ java \
   -jar rsocket-service.jar
 ~~~
 
-Các giới hạn trên chỉ là ví dụ minh họa. MaxDirectMemorySize kiểm soát một số cơ chế direct buffer của JVM; nó không phải giới hạn tổng native memory của process. Cách Netty cấp phát direct memory còn phụ thuộc phiên bản, allocator và cấu hình. Cần đối chiếu số liệu allocator, NMT và RSS thay vì xem một cờ JVM là hàng rào duy nhất.
+These limits are illustrative only. `MaxDirectMemorySize` bounds certain JVM direct buffer mechanisms; it does not cap total native process memory. How Netty allocates direct memory also depends on its version, allocator, and configuration. Cross-check allocator metrics, NMT, and RSS rather than treating a single JVM flag as a complete ceiling.
 
-Sau khi ứng dụng chạy, lấy baseline và so sánh:
+Once the app is running, capture a baseline and compare diffs:
 
 ~~~bash
 jcmd <pid> VM.native_memory baseline
@@ -271,106 +271,106 @@ jcmd <pid> VM.native_memory summary scale=MB
 jcmd <pid> VM.native_memory summary.diff scale=MB
 ~~~
 
-NMT phải được bật khi JVM khởi động. Nó có overhead và không ghi nhận đầy đủ mọi allocation native từ thư viện bên ngoài JVM. Khi chạy trong container, theo dõi thêm RSS và memory usage của cgroup để biết tổng bộ nhớ mà process thực sự sử dụng.
+NMT must be enabled at JVM startup. It adds slight overhead and does not track all native allocations outside the JVM. In containers, also monitor RSS and cgroup memory usage to see actual process consumption.
 
-Nếu dùng Netty PooledByteBufAllocator, expose các số liệu allocator tương ứng với phiên bản Netty đang dùng, chẳng hạn số arena, số allocation và lượng memory được cấp phát theo heap/direct. Không gọi allocator metrics trong từng message; lấy theo chu kỳ từ metrics exporter. Pooled memory có thể vẫn được giữ lại sau khi tải giảm để tái sử dụng, do đó cần quan sát xu hướng theo thời gian và mức sử dụng thực tế.
+If using Netty `PooledByteBufAllocator`, expose allocator metrics appropriate for your Netty version, such as arena count, allocation counts, and active heap/direct memory. Never query allocator metrics per message; collect them periodically via a metrics exporter. Pooled memory may stay allocated after load subsides for reuse, so observe long-term trends and active usage.
 
-### 6.3. Kiểm tra rò rỉ ByteBuf/Payload
+### 6.3. Checking for ByteBuf/Payload Leaks
 
-Nếu nghi ngờ quên release reference-counted buffer hoặc giữ Payload quá lâu, bật leak detection ở môi trường kiểm thử:
+If you suspect unreleased reference-counted buffers or retained `Payload` instances, enable leak detection in a test environment:
 
 ~~~bash
 java -Dio.netty.leakDetection.level=advanced -jar rsocket-service.jar
 ~~~
 
-Leak detector có overhead và có thể tạo log lớn. Chỉ bật trong một lượt chẩn đoán có kiểm soát; paranoid còn tốn chi phí hơn và không phù hợp làm cấu hình tải production. Khi có cảnh báo, lần theo nơi cấp phát và nơi ownership được chuyển giao hoặc release. Kiểm tra cả đường success, error, cancel và disconnect; đường hủy stream thường dễ bị bỏ sót.
+Leak detection adds overhead and can produce verbose logs. Enable it only during controlled diagnostics; `paranoid` is far more expensive and unsuitable for production load tests. When a leak is reported, trace where the buffer was allocated and where ownership transfers or gets released. Check success, error, cancellation, and disconnect paths—stream cancellation paths are frequently overlooked.
 
-## 7. Đo bằng JFR và đọc dấu vết
+## 7. Profiling with JFR and Analyzing Traces
 
-JFR giúp quan sát CPU sample, allocation, GC pause, thread park, monitor contention, socket I/O và nhiều sự kiện JVM khác. Trên JDK hỗ trợ JFR, có thể ghi một profile trong khoảng thời gian benchmark:
+JFR captures CPU samples, allocations, GC pauses, thread parks, monitor contention, socket I/O, and other JVM events. On JDKs supporting JFR, record a profile during a benchmark window:
 
 ~~~bash
 jcmd <pid> JFR.start name=rsocket-load settings=profile duration=180s filename=rsocket-load.jfr
 ~~~
 
-Mở file rsocket-load.jfr bằng Java Mission Control để kiểm tra:
+Open `rsocket-load.jfr` in Java Mission Control to inspect:
 
-- Hot methods và CPU sample tập trung ở handler, serializer, codec hay TLS.
-- Allocation theo class và call stack, đặc biệt byte array, buffer wrapper và collection.
-- GC pause, allocation rate và thời gian dành cho garbage collection.
-- Thread park, monitor contention và các event loop thread bị chặn.
-- Socket read/write latency nếu sự kiện và cấu hình ghi nhận có sẵn.
+- Hot methods and CPU samples concentrated in handlers, serializers, codecs, or TLS.
+- Allocations by class and call stack, especially byte arrays, buffer wrappers, and collections.
+- GC pauses, allocation rates, and total time spent in garbage collection.
+- Thread parking, monitor contention, and blocked event-loop threads.
+- Socket read/write latencies when those events are enabled in the recording profile.
 
-Khi profile, giữ cùng một workload và thời lượng với lượt benchmark đối chứng. Profiling có overhead; không dùng kết quả khi profiler bật để thay thế số liệu benchmark không profiler. Lưu cả file JFR, cấu hình chạy và timestamp để liên hệ với dashboard.
+When profiling, keep the workload and duration identical to a reference benchmark run. Profiling introduces overhead; never substitute profiled numbers for unprofiled benchmark measurements. Archive the `.jfr` file, run configuration, and timestamps together for correlation with dashboards.
 
-## 8. Tìm giới hạn bộ nhớ và concurrency an toàn
+## 8. Finding Safe Concurrency and Memory Limits
 
-Tăng tải theo từng bậc và quan sát điểm mà một trong các điều kiện SLO không còn đạt. Ví dụ, tăng concurrency 1 → 8 → 16 → 32 → 64 → 128, nhưng dừng hoặc giảm tải nếu lỗi, queue hoặc memory tăng mất kiểm soát. Với open-loop, tăng arrival rate theo bậc riêng và giữ concurrency tối đa ở client để bảo vệ load generator.
+Step up load incrementally and watch where any SLO criterion fails. For example, step concurrency `1 -> 8 -> 16 -> 32 -> 64 -> 128`, stopping or backing off if errors, queues, or memory grow uncontrollably. Under open-loop load, step arrival rates independently while capping maximum client-side concurrency to protect the load generator.
 
-Một giới hạn vận hành nên được xác định từ nhiều điều kiện:
+A safe operating limit should satisfy multiple conditions simultaneously:
 
-- Throughput thành công vẫn tăng hoặc ổn định theo mục tiêu.
-- p95/p99 latency nằm trong SLO.
-- Error, timeout, cancel và reconnect nằm trong giới hạn chấp nhận.
-- In-flight interactions và queue không tăng liên tục qua thời gian.
-- Heap sau GC, direct memory, RSS và cgroup usage không tiến gần giới hạn theo xu hướng không an toàn.
-- GC pause, CPU và event loop vẫn còn dư địa cho burst hợp lý.
+- Successful throughput continues rising or holds steady at target.
+- p95/p99 latencies remain within SLO.
+- Errors, timeouts, cancellations, and reconnects remain within acceptable bounds.
+- In-flight interactions and queues do not trend upward over time.
+- Post-GC heap, direct memory, RSS, and cgroup usage do not drift dangerously near limits.
+- GC pauses, CPU, and event loops retain headroom for realistic traffic bursts.
 
-Không chọn mức tải ngay tại điểm đầu tiên benchmark còn chạy được. Chọn mức thấp hơn điểm bão hòa để dành headroom cho biến động traffic, deployment, reconnect storm và dependency chậm. Headroom cụ thể cần dựa trên đặc tính tải và SLO của hệ thống.
+Never pick the highest load level where the benchmark barely survives. Select a level below saturation to leave headroom for traffic spikes, deployments, reconnect storms, and slow dependencies. Specific headroom depends on your workload characteristics and SLOs.
 
-### Thử nghiệm áp lực bộ nhớ
+### Memory Stress Experiment
 
-1. Chạy baseline với payload nhỏ và concurrency thấp; ghi heap, direct memory, RSS và GC.
-2. Tăng payload theo bậc nhưng giữ nguyên số interaction đồng thời.
-3. Giữ payload và tăng concurrency để kiểm tra số object/buffer sống cùng lúc.
-4. Tạo consumer chậm để quan sát queue và backpressure.
-5. Dừng phát tải và theo dõi thời gian hệ thống trở về trạng thái idle.
-6. Lặp lại nhiều chu kỳ tải/idle để tìm xu hướng tăng bộ nhớ qua mỗi chu kỳ.
-7. Chạy một lượt riêng với Netty leak detection nếu số liệu gợi ý rò rỉ buffer.
+1. Run a baseline with small payloads and low concurrency; record heap, direct memory, RSS, and GC.
+2. Step up payload sizes while keeping concurrent interactions constant.
+3. Keep payload size fixed and increase concurrency to test live object/buffer counts.
+4. Introduce a slow consumer to observe queueing and backpressure.
+5. Stop generating load and observe how long the system takes to return to idle state.
+6. Repeat multiple load/idle cycles to detect upward memory drift across cycles.
+7. Run a separate pass with Netty leak detection if metrics suggest buffer leaks.
 
-Nếu heap tăng rồi ổn định sau GC, có thể đó là working set hoặc cache được làm nóng. Nếu heap sau GC tăng qua từng chu kỳ, kiểm tra object retention, cache không giới hạn, subscriber còn sống, queue và collection được giữ tham chiếu. Nếu heap ổn định nhưng RSS/direct memory tiếp tục tăng, kiểm tra Netty allocator, native allocation, thread count và memory mapping.
+If heap rises and stabilizes after GC, it likely reflects the working set or warmed caches. If post-GC heap climbs cycle after cycle, inspect object retention, unbounded caches, lingering subscribers, queues, and retained collections. If heap stays flat while RSS/direct memory keeps climbing, inspect the Netty allocator, native allocations, thread counts, and memory mappings.
 
-## 9. Bài thực hành: lập báo cáo capacity
+## 9. Lab Exercise: Producing a Capacity Report
 
-Thực hiện bài thực hành trên một service RSocket có ít nhất một route request-response và một route stream. Nếu chưa có handler nghiệp vụ, dùng bench.echo làm baseline rồi thêm một handler có CPU hoặc dependency mô phỏng. Chạy qua TCP trước, sau đó qua WebSocket nếu ứng dụng hỗ trợ cả hai.
+Run the exercise on an RSocket service containing at least one request-response route and one stream route. If no business handler exists yet, use `bench.echo` as the baseline and add a handler simulating CPU or dependency work. Test over TCP first, then over WebSocket if the application supports both.
 
-Ghi kết quả vào bảng sau cho từng lượt:
+Record results in the following table for each run:
 
-| Trường | Giá trị cần ghi |
+| Field | Values to Record |
 |---|---|
-| Build / commit / JDK | Phiên bản server, client và JDK |
-| Transport / TLS / proxy | TCP hoặc WebSocket, TLS, đường đi qua proxy |
-| Kết nối / concurrency | Số session vật lý và interaction đồng thời mỗi session |
-| Payload / interaction | Kích thước, codec và request type |
-| Offered / completed rate | Request/giây được phát sinh và hoàn tất |
-| Latency | p50, p95, p99 và max |
-| Errors | Timeout, protocol error, disconnect, reconnect |
-| CPU / network | CPU client/server và byte gửi/nhận |
-| Memory / GC | Heap sau GC, direct buffer, RSS, GC pause |
-| Kết luận | Bottleneck, mức tải bền vững và headroom đã chọn |
+| Build / commit / JDK | Server, client, and JDK versions |
+| Transport / TLS / proxy | TCP or WebSocket, TLS, proxy path |
+| Connections / concurrency | Physical sessions and concurrent interactions per session |
+| Payload / interaction | Size, codec, and request type |
+| Offered / completed rate | Requests/sec offered and completed |
+| Latency | p50, p95, p99, and max |
+| Errors | Timeouts, protocol errors, disconnects, reconnects |
+| CPU / network | Client/server CPU and bytes sent/received |
+| Memory / GC | Post-GC heap, direct buffers, RSS, GC pauses |
+| Conclusion | Bottleneck, sustainable load, and chosen headroom |
 
-Sau khi chạy, trả lời các câu hỏi:
+After running the tests, answer these questions:
 
-1. Khi tăng concurrency, throughput tăng đến mức nào và p99 bắt đầu tăng ở đâu?
-2. Một session có đạt giới hạn trước nhiều session không? Điều đó nói gì về multiplexing và phân phối kết nối?
-3. Payload lớn làm CPU, network và memory thay đổi ra sao?
-4. Khi consumer chậm, queue có bị giới hạn không? Backpressure có truyền ngược tới publisher không?
-5. Heap sau GC và direct memory có ổn định sau nhiều chu kỳ tải/idle không?
-6. Dấu vết JFR cho thấy thời gian chủ yếu nằm ở handler, codec, event loop hay dependency?
-7. Mức concurrency nào đáp ứng SLO và còn headroom phù hợp?
+1. As concurrency increases, up to what point does throughput scale and where does p99 begin climbing?
+2. Does a single session saturate before multiple sessions? What does this indicate about multiplexing and connection distribution?
+3. How do larger payloads affect CPU, network bandwidth, and memory?
+4. When a consumer slows down, are queues bounded? Does backpressure propagate upstream to the publisher?
+5. Do post-GC heap and direct memory stabilize across repeated load/idle cycles?
+6. What do JFR traces show as the dominant time consumer: handler, codec, event loop, or dependencies?
+7. Which concurrency level meets SLOs while preserving adequate headroom?
 
-## 10. Checklist trước khi công bố kết quả
+## 10. Pre-Publication Checklist
 
-- [ ] Dùng RSocket client thật và đúng transport, route, codec, metadata, TLS.
-- [ ] Ghi rõ closed-loop hay open-loop; có offered rate và completed throughput.
-- [ ] Tách số kết nối vật lý khỏi concurrency interaction.
-- [ ] Có warm-up, thời gian đo ổn định và nhiều lần chạy lặp lại.
-- [ ] Theo dõi đồng thời client, server, proxy và dependency.
-- [ ] Báo cáo p50/p95/p99, lỗi, timeout, reconnect và in-flight.
-- [ ] Theo dõi heap, GC, direct buffer, Netty allocator, RSS và cgroup.
-- [ ] Kiểm tra queue và backpressure với consumer chậm.
-- [ ] Dùng JFR hoặc profiler để xác nhận bottleneck trước khi điều chỉnh.
-- [ ] Ghi lại JVM flags, container limit, phiên bản và workload để tái lập.
-- [ ] Chọn capacity dưới điểm bão hòa và ghi rõ headroom cùng SLO.
+- [ ] Used a real RSocket client with matching transport, route, codec, metadata, and TLS.
+- [ ] Documented closed-loop vs. open-loop; reported both offered rate and completed throughput.
+- [ ] Separated physical connection count from per-connection interaction concurrency.
+- [ ] Included warm-up, steady-state measurement windows, and repeated runs.
+- [ ] Monitored client, server, proxy, and dependencies concurrently.
+- [ ] Reported p50/p95/p99, errors, timeouts, reconnects, and in-flight counts.
+- [ ] Tracked heap, GC, direct buffers, Netty allocator, RSS, and cgroup metrics.
+- [ ] Verified queues and backpressure under slow consumers.
+- [ ] Used JFR or a profiler to confirm bottlenecks before tuning.
+- [ ] Recorded JVM flags, container limits, versions, and workload for reproducibility.
+- [ ] Chose capacity below saturation and documented headroom alongside SLOs.
 
-Một benchmark hữu ích phải cho biết hệ thống hoàn tất được bao nhiêu interaction trong điều kiện đã mô tả, latency phân phối ra sao và tài nguyên tăng như thế nào khi tải thay đổi. Dùng cùng workload để đo lại sau mỗi tối ưu; chỉ kết luận cải thiện khi throughput, tail latency, lỗi và memory đều được đối chiếu trong cùng điều kiện.
+A useful benchmark shows how many interactions the system completes under stated conditions, how latency distributes, and how resource usage scales with load. Re-run the exact same workload after each optimization; conclude an improvement only when throughput, tail latency, errors, and memory are all compared under identical conditions.

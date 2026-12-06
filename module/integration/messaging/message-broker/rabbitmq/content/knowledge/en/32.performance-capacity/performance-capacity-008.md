@@ -1,78 +1,78 @@
-# Gửi theo lô, xác nhận theo lô và giới hạn độ trễ
+# Batch Publishing, Batch Confirmations, and Latency Bounds
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong hệ thống nhắn tin bất đồng bộ dùng RabbitMQ, một producer có thể phải phát hàng nghìn sự kiện `OrderCreated`, `PaymentConfirmed` hoặc job xử lý ảnh mỗi giây. Gửi từng message rồi **chờ publisher confirm** trước khi gửi tiếp thì dễ kiểm soát nhưng dễ bị độ trễ mạng và I/O disk kéo throughput xuống. Ngược lại, gom quá nhiều message để gửi/xác nhận cùng lúc có thể tăng throughput nhưng làm **message đầu tiên trong lô phải chờ**, tăng độ trễ p95/p99 và khuếch đại hậu quả khi connection mất.
+In asynchronous RabbitMQ messaging systems, a producer may emit thousands of `OrderCreated`, `PaymentConfirmed`, or image-processing jobs per second. Sending one message and **waiting for its publisher confirm** before sending the next is simple to reason about yet easily throttled by network RTT and disk I/O. Conversely, grouping too many messages to publish or confirm at once can lift throughput while forcing the **first message in the batch to wait**, spiking p95/p99 latency and widening the blast radius if a connection drops.
 
-Bài thuộc chương **Hiệu năng và dung lượng** của module RabbitMQ, kết nối kiến thức exchange, queue, binding, routing, Java Client/Spring AMQP, publisher confirms, consumer ACK, retry, DLX, quorum queues, backpressure và observability. Sau bài bạn có thể:
+This lesson belongs to the **Performance and Capacity** chapter of the RabbitMQ module, connecting exchanges, queues, bindings, routing, Java Client/Spring AMQP, publisher confirms, consumer ACKs, retries, DLX, quorum queues, backpressure, and observability. After this lesson, you will be able to:
 
-1. Phân biệt **gửi nhiều AMQP messages liên tiếp**, **đợi publisher confirms theo lô**, và **gộp nhiều payload thành một AMQP message**.
-2. Tính ảnh hưởng của `batchSize`, `maxBytes`, `maxWait` và số message **in-flight** đến throughput và latency.
-3. Triển khai `Channel.confirmSelect()`, `waitForConfirmsOrDie()`, `addConfirmListener()` và xử lý `multiple=true` an toàn.
-4. Dùng `RabbitTemplate.invoke()`/`waitForConfirmsOrDie`, `CorrelationData`, và hiểu giới hạn của `BatchingRabbitTemplate`.
-5. Hiểu vì sao publisher confirm ACK khác consumer ACK, và vì sao timeout có thể là **trạng thái chưa xác định**.
-6. Áp dụng bounded in-flight, memory/backpressure, durable outbox, idempotency và phân loại lỗi để tránh mất/trùng sự kiện.
-7. Đặt ngân sách độ trễ p95/p99, quan sát confirm latency và xây dựng benchmark/lab trên classic/quorum queue.
-8. Chọn chiến lược phù hợp với workload cần **thông lượng cao**, **latency thấp** hoặc **độ bền dữ liệu cao**.
+1. Distinguish **pipelining multiple consecutive AMQP messages**, **waiting for publisher confirms in batches**, and **packing multiple payloads into one AMQP message**.
+2. Compute the effects of `batchSize`, `maxBytes`, `maxWait`, and **in-flight** counts on throughput and latency.
+3. Implement `Channel.confirmSelect()`, `waitForConfirmsOrDie()`, `addConfirmListener()`, and safely handle `multiple=true`.
+4. Use `RabbitTemplate.invoke()`/`waitForConfirmsOrDie`, `CorrelationData`, and understand the limitations of `BatchingRabbitTemplate`.
+5. Explain why publisher confirm ACK differs from consumer ACK, and why a timeout represents an **ambiguous/unknown state**.
+6. Apply bounded in-flight windows, memory/backpressure, durable outboxes, idempotency, and error classification to prevent lost or duplicated events.
+7. Set p95/p99 latency budgets, observe confirm latency, and design benchmarks/labs on classic and quorum queues.
+8. Select strategies tailored for workloads prioritizing **high throughput**, **low latency**, or **high durability**.
 
-> **Phạm vi:** AMQP 0-9-1 qua RabbitMQ Java Client và Spring AMQP. Các ngưỡng, tỷ lệ tăng throughput và độ trễ trong bảng ví dụ chỉ là **kịch bản tính toán minh họa**, không phải kết quả benchmark của hệ thống người học. Đo lại trên broker, disk, network, loại queue, payload và phiên bản thực tế trước khi chốt production.
+> **Scope:** AMQP 0-9-1 via RabbitMQ Java Client and Spring AMQP. Thresholds, throughput multipliers, and latencies in example tables are **illustrative calculation scenarios**, not benchmark results of any learner system. Measure on your actual broker, disk, network, queue type, payload, and version before locking production configs.
 
-## 1. Ba khái niệm đều được gọi là “batching” nhưng khác nhau
+## 1. Three Concepts All Called "Batching" That Differ Fundamentally
 
-Đây là điểm quan trọng nhất của bài.
+This is the most important distinction in the lesson.
 
-| Cách làm | AMQP messages được broker thấy | Publisher xác nhận thế nào? | Ảnh hưởng đến consumer |
+| Approach | AMQP Messages Seen by Broker | How Publisher Confirms | Impact on Consumer |
 | --- | --- | --- | --- |
-| **A — Publish pipelined:** gọi `basicPublish` nhiều lần không chờ mỗi lần | Vẫn là **N message độc lập** | Nhận confirms bất đồng bộ theo từng sequence/tag | Consumer nhận N delivery độc lập |
-| **B — Synchronous confirm batches:** gửi N messages rồi gọi `waitForConfirmsOrDie` một lần | Vẫn là **N message độc lập** | Chờ mọi confirm của batch (nếu thành công) | Consumer nhận N delivery độc lập |
-| **C — Payload batching:** gộp N payload thành **một message vật lý** | **1 AMQP message** chứa N records | Confirm cho message vật lý tổng hợp | Consumer phải biết cách tách records |
+| **A — Pipelined publishing:** call `basicPublish` repeatedly without waiting each time | Still **N independent messages** | Receives async confirms per sequence/tag | Consumer receives N independent deliveries |
+| **B — Synchronous confirm batches:** publish N messages then call `waitForConfirmsOrDie` once | Still **N independent messages** | Waits for all confirms in the batch (on success) | Consumer receives N independent deliveries |
+| **C — Payload batching:** pack N payloads into **one physical message** | **1 AMQP message** holding N records | One confirm for the combined physical message | Consumer must know how to de-batch records |
 
-**Ví dụ quy mô:**
+**Scale illustration:**
 
 ```text
 A. Pipelined publishing:
    publish(E1), publish(E2), publish(E3)
-   -> broker nhận 3 AMQP messages
-   <- confirm tag1 / tag2 / tag3 (có thể grouped)
+   -> broker receives 3 AMQP messages
+   <- confirm tag1 / tag2 / tag3 (possibly grouped)
 
-B. Confirm theo nhóm:
+B. Batch confirmation:
    publish(E1), publish(E2), publish(E3)
    waitForConfirmsOrDie(timeout)
-   -> broker vẫn nhận 3 AMQP messages
-   -> producer chờ cả nhóm được xác nhận
+   -> broker still receives 3 AMQP messages
+   -> producer waits for the whole group to confirm
 
 C. Payload batching:
    encodeBatch([E1,E2,E3]) -> publish(BATCH)
-   -> broker nhận 1 AMQP message
-   -> 1 confirm cho BATCH
-   -> consumer phải de-batch để xử lý E1/E2/E3
+   -> broker receives 1 AMQP message
+   -> 1 confirm for BATCH
+   -> consumer must de-batch to process E1/E2/E3
 ```
 
-**Không nhầm** “RabbitMQ có thể gộp publisher confirms bằng cờ `multiple=true`” với “RabbitMQ tự gộp payload của nhiều message thành một bản tin”. Publisher confirms nhóm làm giảm số sự kiện xác nhận/giao thức, **không** thay đổi số message được route vào queue.
+**Never confuse** "RabbitMQ grouping publisher confirms with the `multiple=true` flag" with "RabbitMQ automatically merging multiple message payloads into one message". Grouped publisher confirms reduce protocol confirmation chatter; they **never** alter how many messages route into queues.
 
-### Một ví dụ nghiệp vụ
+### A Business Example
 
-Nếu ba sự kiện `order.created` dành cho ba order độc lập, chiến lược A/B giúp mỗi order có routing, TTL, dead-letter và idempotency riêng. Chiến lược C buộc consumer diễn giải một **envelope chung**, dẫn đến câu hỏi: một record lỗi thì ACK/NACK cả batch hay xử lý riêng từng record? Vì vậy không chọn payload batching chỉ vì thấy throughput cao hơn.
+If three `order.created` events belong to three independent orders, Approaches A and B preserve per-order routing, TTL, dead-lettering, and idempotency. Approach C forces consumers to parse a **shared envelope**, raising hard questions: if one record fails, do you ACK/NACK the whole batch or split per record? Therefore never choose payload batching solely for higher raw throughput.
 
-## 2. Throughput, latency và ngân sách độ trễ
+## 2. Throughput, Latency, and Latency Budgets
 
-### 2.1. Các số đo không thể thay thế nhau
+### 2.1. Metrics That Are Not Interchangeable
 
-| Chỉ số | Đơn vị | Ý nghĩa |
+| Metric | Unit | Meaning |
 | --- | --- | --- |
-| Producer throughput | messages/second | Số message producer phát đi mỗi giây |
-| Confirmed throughput | confirmed messages/second | Số publish được broker xác nhận mỗi giây |
-| End-to-end throughput | business events completed/second | Số event hoàn tất nghiệp vụ; thường khác confirmed throughput |
-| Publish→confirm latency | milliseconds | Thời gian từ lúc publish đến lúc producer biết ACK/NACK |
-| Enqueue/batch wait | milliseconds | Thời gian payload nằm chờ trong buffer trước khi publish |
-| Consumer processing latency | milliseconds | Thời gian từ delivery đến DB/business commit |
-| End-to-end latency | milliseconds | Từ lúc event phát sinh đến khi business downstream hoàn tất |
-| p50, p95, p99 | milliseconds | Các phân vị; p99 là mức mà khoảng 99% quan sát không vượt qua |
-| In-flight messages | count, bytes | Publish đã gửi nhưng chưa có confirm; quyết định memory/risk window |
+| Producer throughput | messages/second | Messages emitted by the producer per second |
+| Confirmed throughput | confirmed messages/second | Publishes confirmed by the broker per second |
+| End-to-end throughput | business events completed/second | Business-completed events; often differs from confirmed throughput |
+| Publish→confirm latency | milliseconds | Time from publish until producer knows ACK/NACK |
+| Enqueue/batch wait | milliseconds | Time a payload waits in buffer prior to publishing |
+| Consumer processing latency | milliseconds | Time from delivery to DB/business commit |
+| End-to-end latency | milliseconds | From event generation to downstream business completion |
+| p50, p95, p99 | milliseconds | Percentiles; p99 is the bound not exceeded by ~99% of observations |
+| In-flight messages | count, bytes | Sent publishes awaiting confirms; governs memory/risk window |
 
-**p99 quan trọng:** tăng throughput trung bình không đủ nếu 1% yêu cầu chậm nhất đã vượt deadline. Đánh giá **cả p50/p95/p99**, không chỉ mean hoặc số messages/second.
+**p99 matters:** raising mean throughput fails if the slowest 1% miss deadlines. Evaluate **p50/p95/p99 together**, never mean or messages/second alone.
 
-### 2.2. Độ trễ end-to-end có nhiều thành phần
+### 2.2. End-to-End Latency Has Multiple Stages
 
 \[
 L_{\mathrm{e2e}} =
@@ -84,84 +84,84 @@ L_{\mathrm{consumer}}+
 L_{\mathrm{downstream}}
 \]
 
-Đây là sơ đồ ngân sách gần đúng, không phải mọi thành phần luôn hoàn toàn nối tiếp: publish và consumer có thể chạy song song, có retry, hoặc bắt đầu xử lý trước khi publisher thấy confirm. Tuy vậy nó giúp nhận ra **batch wait không phải độ trễ duy nhất**.
+This is an approximate budget model; stages are not always strictly sequential—publishing and consuming overlap, retries can occur, or delivery may begin before the publisher sees its confirm. Still, it shows **batch wait is not the only latency**.
 
-Ví dụ SLO: event cần được hoàn thành trong 500 ms ở p95. Nếu dành 50 ms để gom lô, 100 ms confirm/broker, 50 ms queue wait và 200 ms consumer, còn **100 ms** cho network jitter, DB variance và các bước khác. Nếu batch wait tăng từ 50 lên 400 ms, SLO khó đạt dù throughput producer tăng.
+Example SLO: events must complete within 500 ms at p95. If batching takes 50 ms, confirm/broker 100 ms, queue wait 50 ms, and consumer 200 ms, only **100 ms** remain for network jitter, DB variance, and overhead. Raising batch wait from 50 to 400 ms breaks the SLO even if producer throughput climbs.
 
 ```mermaid
 flowchart LR
-    A["Event được tạo"] --> B["Buffer tối đa maxWait"]
+    A["Event created"] --> B["Buffer up to maxWait"]
     B --> C["basic.publish"]
     C --> D["Broker accept / replicate"]
     D --> E["Publisher confirm"]
     D --> Q[("Queue Ready")]
-    Q --> F["Consumer xử lý + ACK"]
-    E -. "Không đồng nghĩa consumer hoàn tất" .-> F
+    Q --> F["Consumer process + ACK"]
+    E -. "Does not mean consumer finished" .-> F
 ```
 
-### 2.3. Throughput và latency tạo đánh đổi
+### 2.3. Throughput vs. Latency Trade-Off
 
-Giả sử RTT từ ứng dụng đến broker là 20 ms. Nếu producer **đợi confirm từng message** và chỉ có một publish outstanding, throughput lý tưởng từ riêng bước chờ có thể bị giới hạn xấp xỉ:
+Suppose app-to-broker RTT is 20 ms. If a producer **waits for confirm on every message** with only one publish outstanding, theoretical throughput from waiting alone is roughly capped at:
 
 \[
 T_{\text{one-at-a-time}}\ \lesssim\
 \frac{1}{0.020\ \mathrm{s}}=50\ \mathrm{messages/s}
 \]
 
-Đây là ví dụ **mô hình hóa giới hạn do chờ**, chưa tính encode, network transfer, disk, Raft và scheduler. Nếu cho phép 100 publish outstanding và broker đủ năng lực, ta có thể tận dụng chờ đợi để tăng throughput đáng kể, **không phải** cam kết throughput sẽ là 5.000 messages/s.
+This models **wait-time limitation alone**, omitting encoding, transfer, disk, Raft, and scheduling. Allowing 100 outstanding publishes lets pipelining overlap wait times and raise throughput significantly when the broker has capacity—though it does **not guarantee** 5,000 messages/s.
 
-Định luật Little cho hệ thống ổn định giúp kiểm tra quy mô in-flight:
+Little's Law for steady-state systems sizes the in-flight window:
 
 \[
 N_{\mathrm{inflight}}\approx
 \lambda_{\mathrm{confirmed}}\times W_{\mathrm{confirm}}
 \]
 
-Trong đó `lambda` là confirmed throughput (messages/s), `W` là **thời gian chờ confirm trung bình** (seconds). Ví dụ 2.000 messages/s và confirm latency trung bình 0,04 s cho khoảng **80 messages outstanding** tại trạng thái ổn định. Đây là ước lượng, không dùng p99 thay mean rồi coi đó là đẳng thức.
+Where `lambda` is confirmed throughput (messages/s) and `W` is **mean confirm wait time** (seconds). At 2,000 messages/s and 0.04 s mean confirm latency, steady state holds ~**80 outstanding messages**. This is an approximation; never swap p99 for the mean and treat it as an identity.
 
-## 3. Publisher confirm là gì và xác nhận “đủ” đến đâu?
+## 3. What Are Publisher Confirms and How Far Do They Guarantee?
 
-Trong RabbitMQ AMQP 0-9-1, publisher confirms bật **theo channel**:
+In RabbitMQ AMQP 0-9-1, publisher confirms are enabled **per channel**:
 
 ```java
 Channel channel = connection.createChannel();
 channel.confirmSelect();
-// Sau đó publish và chờ/nhận các basic.ack/basic.nack của broker.
+// Then publish and await/handle broker basic.ack/basic.nack.
 ```
 
-Với một publish được route tới durable queue, confirm phụ thuộc message/queue durability và thao tác ghi cần thiết; với **quorum queue**, confirm phản ánh message đã được chấp nhận bởi majority replicas theo semantics của queue. Broker có thể gửi confirms **bất đồng bộ**, không bảo đảm delay cố định hoặc luôn theo thứ tự publish. Cụ thể message persistent/durable có thể chịu độ trễ do disk flushing hoặc Raft replication.
+When a publish routes to a durable queue, confirmation depends on message/queue durability and required disk operations; on **quorum queues**, confirm means acceptance by majority replicas per queue semantics. The broker emits confirms **asynchronously**, with no fixed delay or strict publish-order guarantee. Persistent/durable messages in particular incur latency from disk flushing or Raft replication.
 
-**Publisher confirm ACK không phải:**
+**Publisher confirm ACK does NOT mean:**
 
-- Consumer đã nhận delivery hoặc ACK.
-- Consumer đã ghi database/hoàn tất API.
-- Giao dịch database + RabbitMQ là atomic.
-- Message chắc chắn được route tới queue **mong muốn** nếu không kiểm tra mandatory returns.
-- Bảo đảm dữ liệu sẽ sống qua **mọi sự cố tưởng tượng được**, như mất vĩnh viễn toàn bộ majority.
+- Consumers received delivery or ACKed.
+- Consumers wrote to a database or finished API calls.
+- Database + RabbitMQ work formed an atomic transaction.
+- The message definitely routed to the **intended** queue unless mandatory returns were checked.
+- Data survives **every conceivable catastrophe**, such as permanent loss of an entire majority.
 
-### Mandatory returns phải đi kèm
+### Mandatory Returns Must Accompany Confirms
 
-Một publish có exchange tồn tại nhưng routing key **không match queue** có thể được broker `basic.ack` (publish đã được xử lý, nhưng không có queue đích). Để phát hiện tình huống này, producer bật `mandatory=true` và xử lý `basic.return`, thường đến trước confirm ACK.
+A publish to an existing exchange whose routing key **matches no queue** can still receive `basic.ack` (the broker processed the publish even with zero destination queues). To detect this, set `mandatory=true` and handle `basic.return`, which normally arrives before the confirm ACK.
 
 ```text
 publish(E42, mandatory=true)
-    | có queue đích?        -> broker accept -> confirm ACK/NACK
-    | không có queue đích?  -> basic.return(NO_ROUTE) -> confirm ACK
+    | destination queue exists? -> broker accept -> confirm ACK/NACK
+    | no destination queue?     -> basic.return(NO_ROUTE) -> confirm ACK
 
-ACK + basic.return => UNROUTABLE, KHÔNG phải delivered tới queue nghiệp vụ.
+ACK + basic.return => UNROUTABLE, NOT delivered to any business queue.
 ```
 
-Với exchange **không tồn tại**, broker có thể đóng channel bằng lỗi giao thức; đó không phải `basic.return` thông thường. Ứng dụng phải phân biệt config/routing errors với network/temporary errors.
+For a **non-existent** exchange, the broker closes the channel with a protocol error rather than sending a normal `basic.return`. Applications must distinguish configuration/routing errors from transient network errors.
 
-## 4. Cơ chế group confirm: sequence number và multiple
+## 4. Group Confirm Mechanics: Sequence Numbers and `multiple`
 
-Khi một channel vào confirm mode, client theo dõi publisher sequence number; mỗi publish có một sequence trong channel đó. Broker gửi:
+Once a channel enters confirm mode, the client tracks a publish sequence number incremented on each publish on that channel. The broker sends:
 
-- `basic.ack(deliveryTag, multiple=false)`: chỉ xác nhận publish mang sequence `deliveryTag`.
-- `basic.ack(deliveryTag, multiple=true)`: xác nhận **tất cả publish chưa được settle có sequence ≤ deliveryTag**.
-- `basic.nack(deliveryTag, multiple=...)`: cùng quy tắc chọn đối tượng, nhưng broker từ chối nhóm tương ứng.
+- `basic.ack(deliveryTag, multiple=false)`: confirms only the publish with sequence `deliveryTag`.
+- `basic.ack(deliveryTag, multiple=true)`: confirms **all unsettled publishes with sequence ≤ deliveryTag**.
+- `basic.nack(deliveryTag, multiple=...)`: identical selection rule, rejecting the matching group.
 
-Ví dụ:
+Example:
 
 ```text
 Published: #1 #2 #3 #4 #5 #6
@@ -179,11 +179,11 @@ Broker: basic.ack(tag=5, multiple=false)
 => Pending: {}
 ```
 
-**Không** giả định một confirm callback luôn đại diện cho đúng một message. Cũng đừng nhầm publisher confirm sequence trên channel **publisher** với consumer delivery tag trên channel **consumer**: hai namespace độc lập, reset/đổi khi tạo channel mới.
+**Never** assume a confirm callback represents exactly one message. Nor should you confuse publisher confirm sequence numbers on a **publisher** channel with consumer delivery tags on a **consumer** channel: the two namespaces are independent and reset on every new channel.
 
-## 5. Chiến lược 1 — xác nhận từng message: dễ hiểu nhưng tốn chờ
+## 5. Strategy 1 — Confirm Per Message: Easy to Reason About, Wait-Heavy
 
-Ví dụ Java Client minh họa:
+Java Client illustration:
 
 ```java
 package com.example.rabbitmq.performance;
@@ -197,7 +197,7 @@ public final class OneByOnePublisher {
             String routingKey, Iterable<String> payloads)
             throws Exception {
 
-        channel.confirmSelect(); // Gọi một lần cho channel mới.
+        channel.confirmSelect(); // Call once on a new channel.
 
         for (String payload : payloads) {
             channel.basicPublish(
@@ -209,15 +209,15 @@ public final class OneByOnePublisher {
 }
 ```
 
-Đây là mẫu **chỉ mô tả cơ chế**, chưa có callback xử lý `basic.return`, chưa có outbox và property persistence. Trong production, phải cấu hình `contentType=application/json`, delivery mode persistent khi cần và xử lý trả lại message.
+This snippet **only demonstrates mechanics**; it lacks `basic.return` callbacks, outbox persistence, and delivery properties. Production requires setting `contentType=application/json`, persistent delivery mode when needed, and return handling.
 
-**Điểm mạnh:** dễ suy luận message nào đang đợi, số in-flight tối đa gần 1. **Điểm yếu:** với broker ở xa, mỗi message buộc đợi ít nhất một vòng confirm trước khi gửi tiếp, khiến channel không tận dụng đầy đủ băng thông và khả năng ghi/replication theo batch của broker.
+**Pros:** trivial to track which message is waiting; max in-flight ≈ 1. **Cons:** against remote brokers, every message stalls for at least one full confirm round trip before the next sends, underutilizing bandwidth and broker batch disk/replication writes.
 
-## 6. Chiến lược 2 — gửi N messages rồi đợi confirm chung
+## 6. Strategy 2 — Publish N Messages, Then Wait Together for Confirms
 
-Với batch confirm, message vẫn là các AMQP deliveries riêng biệt; producer chỉ **đợi xác nhận một lần cho cả đợt**. RabbitMQ Java Client cung cấp `Channel.waitForConfirmsOrDie(timeout)`.
+With confirm batching, messages remain separate AMQP deliveries; the producer simply **waits once for the whole batch**. RabbitMQ Java Client provides `Channel.waitForConfirmsOrDie(timeout)`.
 
-### 6.1. Java Client batch confirm đồng bộ
+### 6.1. Synchronous Batch Confirm in Java Client
 
 ```java
 package com.example.rabbitmq.performance;
@@ -239,7 +239,7 @@ public final class FixedBatchConfirmPublisher {
             String routingKey,
             List<Event> events) throws Exception {
 
-        // Ví dụ: dùng một channel mới do caller quản lý.
+        // Example: uses a fresh channel managed by the caller.
         channel.confirmSelect();
 
         int pendingCount = 0;
@@ -262,7 +262,7 @@ public final class FixedBatchConfirmPublisher {
             }
         }
 
-        // Bắt buộc flush batch cuối nếu số message không chia hết.
+        // Must flush the trailing batch if total count is not a multiple.
         if (pendingCount > 0) {
             channel.waitForConfirmsOrDie(CONFIRM_TIMEOUT_MS);
         }
@@ -270,33 +270,33 @@ public final class FixedBatchConfirmPublisher {
 }
 ```
 
-**Cách hoạt động:** publisher gọi `basicPublish` 100 lần liên tiếp, rồi chờ các confirms của 100 messages. Nếu toàn bộ được ACK trong timeout, chuyển sang đợt tiếp theo. Nếu NACK hoặc timeout, method ném exception — producer **không biết chính xác** các messages nào đã được broker nhận nếu chỉ dùng phương thức này.
+**How it works:** the publisher invokes `basicPublish` 100 times consecutively, then awaits confirms for all 100 messages. If all ACK within timeout, it proceeds to the next batch. On NACK or timeout, the method throws—using this helper alone, the producer **does not know exactly** which subset succeeded on the broker.
 
-> **Giới hạn của ví dụ:** code chưa có `ReturnListener`; `mandatory=true` chỉ khiến broker phát return nếu unroutable, **không** làm `waitForConfirmsOrDie` thất bại mặc định cho return. Code mẫu cũng chưa tự retry: production cần durable outbox lưu `eventId`, theo dõi từng attempt và không đánh dấu đã route thành công nếu nhận `basic.return`.
+> **Example limitations:** omits a `ReturnListener`; `mandatory=true` emits a return when unroutable, which does **not** cause `waitForConfirmsOrDie` to fail by default. The snippet also lacks retries: production needs a durable outbox tracking `eventId` per attempt and must not mark an event routed if `basic.return` fired.
 
-### 6.2. Vì sao timeout một batch không đồng nghĩa N messages bị mất?
+### 6.2. Why a Batch Timeout Does Not Mean All N Messages Are Lost
 
-Giả sử batch gồm `E1..E100`, và connection mất khi 95 publish đã được broker confirm, 3 message đã commit nhưng confirm chưa đến, 2 message chưa tới broker. Nếu producer không thu thập confirms theo từng sequence, nó chỉ biết **batch incomplete/UNKNOWN**.
+Suppose a batch holds `E1..E100`, and the connection drops after the broker confirmed 95 publishes, committed 3 whose confirms were still in transit, and never received 2. Without per-sequence confirm tracking, the producer knows only **batch incomplete / UNKNOWN**.
 
-**Sai:** “Cả 100 message chắc chắn chưa publish, phát lại toàn bộ không gây trùng.”
+**Wrong:** "All 100 messages definitely failed to publish; re-sending everything cannot cause duplicates."
 
-**Đúng:** “Không xác định được từng message; giữ nguồn sự kiện bền vững và retry có kiểm soát. Một số event có thể tạo **duplicate physical deliveries**, nên consumer cần idempotency.”
+**Right:** "Exact per-message state is unknown; keep durable event state and retry cleanly. Some events may produce **duplicate physical deliveries**, so consumers must be idempotent."
 
-### 6.3. Batch count và byte limit phải kết hợp
+### 6.3. Combine Count Caps with Byte Caps
 
-Batch cố định 100 message có thể rất khác nhau về kích thước:
+A fixed 100-message batch varies wildly in size:
 
-| Payload mỗi message | 100 messages | Ý nghĩa |
+| Payload per Message | 100 Messages | Implication |
 | ---: | ---: | --- |
-| 0,5 KiB | ~50 KiB body | Phù hợp thử nghiệm nhỏ |
-| 10 KiB | ~1 MiB body | Tăng bandwidth và buffer đáng kể |
-| 1 MiB | ~100 MiB body | Quá lớn cho nhiều pipeline, có nguy cơ quá tải |
+| 0.5 KiB | ~50 KiB body | Fine for small tests |
+| 10 KiB | ~1 MiB body | Significant bandwidth and buffer rise |
+| 1 MiB | ~100 MiB body | Excessive for most pipelines; overload risk |
 
-Không chỉ dùng `BATCH_SIZE`. Nếu producer có buffer gom lô, nên có **ba giới hạn**: số records, tổng bytes và thời gian chờ. Ngoài ra, có giới hạn toàn bộ messages/bytes **chưa có confirm**. Một message đơn lẻ vượt maxBytes phải được **reject theo contract**, không âm thầm tạo một batch quá lớn.
+Never rely on `BATCH_SIZE` alone. Any producer buffering batches needs **three limits**: record count, total bytes, and wait duration, plus an overall cap on **unconfirmed** messages/bytes. A single message exceeding `maxBytes` must be **rejected per contract** rather than silently inflating a batch.
 
-## 7. Chiến lược 3 — Publisher confirms bất đồng bộ, cửa sổ in-flight có giới hạn
+## 7. Strategy 3 — Asynchronous Publisher Confirms with Bounded In-Flight Window
 
-Publisher không cần đợi từng `basic.ack` để tiếp tục gửi message tiếp theo. Java Client hỗ trợ callback:
+Publishers do not need to wait on each `basic.ack` before sending the next message. Java Client provides async listeners:
 
 ```java
 channel.confirmSelect();
@@ -305,12 +305,12 @@ channel.addConfirmListener(
         (sequenceNumber, multiple) -> onNack(sequenceNumber, multiple));
 ```
 
-Trong mô hình **pipelined publishing**, producer gửi liên tục trong **cửa sổ tối đa** cho phép, giữ map `publishSeqNo → eventId/attemptId`. Khi callback ACK/NACK đến:
+In **pipelined publishing**, the producer sends continuously within a **maximum allowed window**, maintaining a `publishSeqNo → eventId/attemptId` map. When ACK/NACK callbacks arrive:
 
-1. Giải phóng những sequence đã settle theo `multiple`.
-2. Ghi kết quả vào một **completion queue** hoặc hệ thống state machine nhanh.
-3. Nhả slot để publisher có thể gửi event tiếp theo.
-4. Phần persistence/retry được thực hiện ngoài I/O callback thread.
+1. Resolve all sequences covered by `multiple`.
+2. Push outcomes to a fast **completion queue** or state machine.
+3. Release slots so the publisher can emit subsequent events.
+4. Perform persistence/retry work outside the I/O callback thread.
 
 ```mermaid
 sequenceDiagram
@@ -320,23 +320,23 @@ sequenceDiagram
     participant B as RabbitMQ
     participant K as Confirm Callback
     participant S as Settlement Worker
-    P->>O: Đọc eventId E1..E4 chưa xác nhận
-    P->>B: basic.publish(E1..E4), không chờ từng ACK
+    P->>O: Read unconfirmed eventIds E1..E4
+    P->>B: basic.publish(E1..E4), without waiting per ACK
     Note over P: Bounded in-flight = 4
     B-->>K: basic.ack(tag=3, multiple=true)
     K->>S: ACK E1,E2,E3
-    K-->>P: Nhả 3 slots
-    S->>O: Đánh dấu confirmed khi routing hợp lệ
+    K-->>P: Release 3 slots
+    S->>O: Mark confirmed if routing succeeded
     B-->>K: basic.nack(tag=4, multiple=false)
     K->>S: NACK E4
-    S->>O: Giữ E4, retry có backoff
+    S->>O: Retain E4, retry with backoff
 ```
 
-**Điểm mấu chốt:** confirm listener có thể chạy trong thread riêng của thư viện; không gọi `basicPublish` hoặc thao tác RabbitMQ blocking trực tiếp từ Java Client I/O callback. Không thực hiện JDBC transaction lâu trong callback; chuyển kết quả cho worker khác.
+**Critical rule:** confirm listeners can run on internal client I/O threads; never call `basicPublish` or blocking RabbitMQ operations directly inside the I/O callback. Never run slow JDBC transactions inside the callback; hand results off to another worker.
 
-### 7.1. Java Client — cửa sổ bounded và map confirm
+### 7.1. Java Client — Bounded Window and Confirm Map
 
-Ví dụ dưới minh họa **một publishing thread** sở hữu channel. `OutboxWorker` ở tầng ứng dụng phải lấy và ghi nhận các settlements; code không cố tạo một project production hoàn chỉnh.
+The example below assumes **one publishing thread** owns the channel. An application-level `OutboxWorker` must drain and persist settlements; this is not a complete production framework.
 
 ```java
 package com.example.rabbitmq.performance;
@@ -371,13 +371,13 @@ public final class BoundedAsyncConfirmPublisher {
                 (tag, multiple) -> settle(tag, multiple, Status.NACK));
     }
 
-    // Chỉ một thread gọi method này trên cùng channel.
+    // Only one thread may call this method on the same channel.
     public void publish(
             Channel channel, String exchange,
             String routingKey, String eventId, String json)
             throws Exception {
 
-        // Backpressure khi chưa nhận đủ confirms của các publish trước.
+        // Backpressure when prior publishes lack confirmations.
         slots.acquire();
         long seq = channel.getNextPublishSeqNo();
         pending.put(seq, eventId);
@@ -394,7 +394,7 @@ public final class BoundedAsyncConfirmPublisher {
                     json.getBytes(StandardCharsets.UTF_8));
         }
         catch (Exception ex) {
-            // Publish có thể đã gửi một phần: trạng thái không chắc chắn.
+            // Publish may have been partially sent: outcome is uncertain.
             if (pending.remove(seq) != null) {
                 completed.add(new Settlement(eventId, Status.UNKNOWN));
                 slots.release();
@@ -424,42 +424,42 @@ public final class BoundedAsyncConfirmPublisher {
         }
     }
 
-    // Gọi liên tục từ worker KHÁC, không phải confirm callback thread.
+    // Poll continuously from a DIFFERENT worker, not the confirm callback thread.
     public Settlement pollCompleted() {
         return completed.poll();
     }
 }
 ```
 
-**Những giới hạn cần bổ sung trước production:**
+**Production hardening required:**
 
-- Code là một **mechanism demo**: khi connection/channel đóng, phải settle toàn bộ `pending` thành `UNKNOWN`, giải phóng slots, tái tạo channel và xác lập sequence mapping mới. Không dùng sequence cũ cho channel mới.
-- `ConcurrentLinkedQueue` có thể tăng bộ nhớ nếu settlement worker ngừng chạy; production cần **completion queue bounded** hoặc khả năng durable reconcile khi queue kết quả đầy. Không được âm thầm làm mất kết quả rồi xóa event trong outbox.
-- Nếu một callback NACK và một ACK callback xuất hiện gần nhau, `pending.remove` có điều kiện giúp tránh release permit hai lần cho cùng sequence. Trên một channel thực tế broker chỉ settle một publish bằng ACK hoặc NACK.
-- Map eventId chỉ có thể đối soát nếu business source đã có **durable outbox**; sau crash, map trong RAM mất nhưng event vẫn nằm ở outbox.
-- `mandatory=true` yêu cầu **ReturnListener** riêng. `ACK` chỉ được kết luận **CONFIRMED/ROUTED** khi **không** có return tương ứng. Correlate return bằng `messageId`/attempt metadata hoặc cơ chế cao cấp đáng tin; không chỉ nhìn sequence callback.
-- Callback không nên sleep, giữ lock lâu, gọi `basicPublish` hay write database blocking. Đưa retry sang sender worker.
-- Đây là mẫu **một publisher thread/channel**; chia sẻ `Channel` cho nhiều concurrent publishers là thiết kế không an toàn về wire framing nếu không có đồng bộ phù hợp.
+- This is a **mechanism demo**: on connection/channel close, settle all remaining `pending` entries as `UNKNOWN`, release slots, open a fresh channel, and start a fresh sequence map. Never reuse old sequences on a new channel.
+- `ConcurrentLinkedQueue` grows unbounded if the settlement worker stalls; production needs a **bounded completion queue** or durable reconciliation when full. Never drop completion signals and delete outbox rows.
+- Conditional `pending.remove` avoids double-releasing permits if callbacks overlap. On a real channel, the broker settles each sequence once via ACK or NACK.
+- In-memory `eventId` maps recover after crashes only when backed by a **durable outbox**.
+- `mandatory=true` requires a dedicated **ReturnListener**. `ACK` implies **CONFIRMED/ROUTED** only when **no** corresponding return arrived. Correlate returns via `messageId`/attempt metadata or higher-level correlation—not sequence callback alone.
+- Callbacks must never sleep, hold long locks, call `basicPublish`, or run blocking DB writes. Delegate retries to a sender worker.
+- This pattern assumes **one publisher thread per channel**; sharing a `Channel` across concurrent publishing threads without strict synchronization corrupts wire framing.
 
-### 7.2. Bounded in-flight khác batch size
+### 7.2. Bounded In-Flight Differs from Batch Size
 
-`BATCH_SIZE=100` là kích thước nhóm chờ hoặc nhóm payload; `MAX_IN_FLIGHT=500` là số message **đã gửi nhưng chưa settle** trên channel/worker. Chúng có thể độc lập:
+`BATCH_SIZE=100` bounds a wait group or payload envelope; `MAX_IN_FLIGHT=500` bounds **sent yet unsettled** messages on the channel/worker. They are independent:
 
 ```text
-Batch flush: tối đa 100 records hoặc 20ms hoặc 256KiB
-Confirm window: tối đa 500 AMQP messages
+Batch flush: max 100 records or 20ms or 256KiB
+Confirm window: max 500 AMQP messages
 Outstanding: 480
 
-Nếu publisher muốn gửi thêm 100 messages:
-  chỉ còn 20 slots -> phải chờ confirm hoặc
-  áp backpressure, không bơm 100 vô hạn vào RAM.
+If publisher wants to send 100 more messages:
+  only 20 slots remain -> must await confirms or
+  apply backpressure rather than buffering 100 unboundedly in RAM.
 ```
 
-Trong production, giới hạn cả **outstanding bytes**, vì 500 messages 1 KiB khác xa 500 messages 1 MiB. Khi payload có kích thước lớn biến thiên, nên có cả semaphore/count limit lẫn byte budget.
+In production, also bound **outstanding bytes**, since 500 1-KiB messages differ drastically from 500 1-MiB messages. Pair a message-count semaphore/cap with a byte budget when payload sizes vary.
 
-## 8. Thiết kế lô bằng số lượng, byte size và thời gian chờ
+## 8. Designing Batches by Count, Byte Size, and Wait Timeout
 
-Một batcher nên có ít nhất ba điều kiện flush:
+A batcher should enforce at least three flush triggers:
 
 \[
 \operatorname{flush}\iff
@@ -468,7 +468,7 @@ Một batcher nên có ít nhất ba điều kiện flush:
 \lor(elapsed\geq W_{\max})
 \]
 
-Ví dụ để **khảo sát, không phải cấu hình mặc định production**:
+Example configuration **to study, not a production default**:
 
 ```yaml
 publisher:
@@ -482,65 +482,65 @@ publisher:
     max-in-flight-bytes: 8388608  # 8 MiB
 ```
 
-### 8.1. Batch size càng lớn có luôn tốt?
+### 8.1. Is a Larger Batch Size Always Better?
 
-Không. Khi volume thấp, producer phải **đợi đủ N message** nếu không có maxWait. Nếu arrival rate gần đều là `lambda` events/s, khoảng đợi tích lũy một batch count N lý tưởng là:
+No. At low traffic, a producer without `maxWait` **stalls waiting to accumulate N messages**. At steady arrival rate `lambda` events/s, ideal fill time for a batch of N is:
 
 \[
 W_{\mathrm{fill}}\approx\frac{N-1}{\lambda}
 \]
 
-Nếu event đến 20/s, `N=100`, thời gian chờ đạt đủ 100 event có thể gần **4,95 giây**. Đó là không chấp nhận được nếu API/event deadline là 200 ms. `maxWait=20ms` giúp flush partial batch, nhưng ở volume thấp throughput cải thiện nhờ batching có thể không đáng kể.
+At 20 events/s with `N=100`, waiting for 100 events takes nearly **4.95 seconds**—unacceptable for a 200 ms API/event deadline. `maxWait=20ms` flushes partial batches promptly, though at low volume batching yields minimal throughput gain.
 
-Nếu một batch đủ N với thời điểm arrival đều, average buffer wait của các event trong batch khoảng:
+For full batches of N under uniform arrivals, mean buffer wait across events in the batch is roughly:
 
 \[
 E[W_{\mathrm{buffer}}]\approx\frac{N-1}{2\lambda}
 \]
 
-Hai công thức là mô hình **đều đặn** và chưa tính timer scheduler jitter; traffic burst/Poisson, heavy-tail và backpressure làm kết quả thực khác đi. Đo p95/p99 mới xác định được cấu hình.
+Both formulas assume **uniform** arrivals and zero timer jitter; bursty/Poisson traffic, heavy tails, and backpressure shift real values. Measure p95/p99 directly to validate settings.
 
-### 8.2. Giới hạn số byte quan trọng hơn số phần tử khi size khác nhau
+### 8.2. Byte Limits Matter More Than Item Counts When Sizes Vary
 
-Không nên tạo batch 100 messages nếu một record lớn bất thường đã chiếm 10 MiB. Batcher có thể:
+Never assemble a 100-message batch if one outlier record already weighs 10 MiB. A batcher should:
 
-1. Validate `body.length <= perMessageLimit` trước khi chấp nhận.
-2. Nếu thêm message làm vượt `maxBytes`, flush batch hiện tại trước.
-3. Nếu bản thân message đã vượt limit, reject/quarantine theo contract; không chèn vào batch lớn hơn.
-4. Nếu `maxWait` tới hạn dù mới có 1–2 messages, flush partial batch.
-5. Trước khi publish, kiểm tra **in-flight count + bytes budgets**; không chỉ aggregate tại app rồi gửi vượt tốc độ broker.
+1. Validate `body.length <= perMessageLimit` before accepting.
+2. If appending a message would exceed `maxBytes`, flush the current batch first.
+3. If the message itself exceeds `perMessageLimit`, reject/quarantine per contract instead of packing an oversized batch.
+4. When `maxWait` expires with just 1–2 messages, flush the partial batch.
+5. Before publishing, check **in-flight count + byte budgets** rather than aggregating locally and overwhelming the broker.
 
-### 8.3. Timer maxWait không phải deadline confirm
+### 8.3. `maxWait` Timer Is Not Confirm Deadline
 
-Phân biệt:
+Distinguish these clocks:
 
-| Đồng hồ | Bắt đầu | Kết thúc / timeout |
+| Clock | Starts | Ends / Timeout |
 | --- | --- | --- |
-| `maxWait` | Event vào batch buffer | Batch được flush ra transport |
-| `confirmTimeout` | Publish attempt gửi lên broker | Confirm ACK/NACK đến hoặc quá hạn |
-| `businessDeadline` | Event hoặc yêu cầu nghiệp vụ được tạo | Consumer side effect hoàn tất |
-| `retryBackoff` | Attempt bị NACK/UNKNOWN | Attempt tiếp theo được phát, có jitter |
+| `maxWait` | Event enters batch buffer | Batch flushes to transport |
+| `confirmTimeout` | Publish attempt sent to broker | Confirm ACK/NACK arrives or deadline expires |
+| `businessDeadline` | Event or business request created | Consumer side effect commits |
+| `retryBackoff` | Attempt NACKed/UNKNOWN | Next attempt dispatches, with jitter |
 
-Nếu SLO end-to-end=300ms mà `confirmTimeout=5s`, ứng dụng vẫn phải xử lý business deadline trước; confirm timeout không tự tạo latency SLO. **Timeout không có nghĩa broker chưa lưu message**, nên không thể tự động “gửi lại với event ID mới”.
+If end-to-end SLO is 300 ms while `confirmTimeout=5s`, the app must still respect business deadlines first; confirm timeouts do not enforce latency SLOs. **A timeout does not prove the broker failed to store the message**, so never automatically "re-emit with a new event ID".
 
-### 8.4. Tail latency và hiện tượng head-of-line blocking
+### 8.4. Tail Latency and Head-of-Line Blocking
 
-Với batch confirm đồng bộ, 99 messages đã có ACK nhưng message thứ 100 chưa settle có thể giữ cả producer thread ở `waitForConfirmsOrDie`. Đây là **head-of-line blocking** tại boundary batch. Batch lớn thường làm throughput tốt nhưng có thể làm p99 tệ hơn nếu có một số messages chậm do disk/route/quorum.
+With synchronous confirm batching, 99 ACKed messages can stall on the producer thread waiting at `waitForConfirmsOrDie` for the 100th message. That is **head-of-line blocking** at batch boundaries. Large batches lift average throughput while hurting p99 whenever a few messages hit slow disks, routing, or quorum paths.
 
-Async confirms xử lý từng sequence giúp một event đã được ACK tiến trạng thái mà không phải chờ “message chậm nhất trong lô”. Đổi lại, logic correlation/retry và bounded window phức tạp hơn.
+Async per-sequence confirms advance each ACKed event immediately without waiting for the "slowest message in the batch", at the cost of more complex correlation, retry, and window-bounding logic.
 
-## 9. Spring AMQP: hai kiểu batching và confirms không được trộn
+## 9. Spring AMQP: Two Distinct Batching and Confirm Mechanisms
 
-Trong Spring, cần phân biệt hai APIs:
+In Spring, separate these two APIs:
 
-1. **`RabbitTemplate.invoke()` + `waitForConfirmsOrDie()`**: gửi nhiều AMQP messages **độc lập** trên cùng scoped channel rồi đợi confirm cả nhóm.
-2. **`BatchingRabbitTemplate` + `SimpleBatchingStrategy`**: gộp **nhiều payload ứng dụng thành một AMQP message vật lý** có định dạng batch, receiver phải de-batch.
+1. **`RabbitTemplate.invoke()` + `waitForConfirmsOrDie()`**: sends multiple **independent** AMQP messages on one scoped channel, then awaits confirms for the group.
+2. **`BatchingRabbitTemplate` + `SimpleBatchingStrategy`**: packs **multiple app payloads into one physical AMQP message** using a batch wire format that receivers must de-batch.
 
-Hai cơ chế có tác động khác nhau đến retry, DLQ và broker queue depth. **Không** dùng `BatchingRabbitTemplate` chỉ vì muốn đợi publisher confirms theo lô.
+They affect retries, DLQs, and broker queue depth completely differently. **Never** pick `BatchingRabbitTemplate` simply because you want batched publisher confirms.
 
-### 9.1. Dependency
+### 9.1. Dependencies
 
-Với Spring Boot 3.x/4.0–4.1:
+For Spring Boot 3.x / 4.0–4.1:
 
 ```xml
 <dependency>
@@ -549,7 +549,7 @@ Với Spring Boot 3.x/4.0–4.1:
 </dependency>
 ```
 
-Với Spring Boot 4.2+ và AMQP 0-9-1:
+For Spring Boot 4.2+ with AMQP 0-9-1:
 
 ```xml
 <dependency>
@@ -558,9 +558,9 @@ Với Spring Boot 4.2+ và AMQP 0-9-1:
 </dependency>
 ```
 
-Trong một project chỉ dùng starter phù hợp với nhánh Spring Boot, để BOM quản lý phiên bản Spring AMQP/Java Client. Ví dụ tiếp theo minh họa API; khi chạy thực tế, cần có `orders.events` exchange, `orders.created` routing key và queue/binding đúng.
+Use only the starter matching your Spring Boot line, letting the BOM manage Spring AMQP/Java Client versions. The examples below illustrate API usage; running them requires an existing `orders.events` exchange, `orders.created` routing key, and queue/binding.
 
-### 9.2. Spring RabbitTemplate.invoke — confirm batch
+### 9.2. Spring `RabbitTemplate.invoke` — Confirm Batch
 
 ```yaml
 spring:
@@ -573,7 +573,7 @@ spring:
       mandatory: true
 ```
 
-`publisher-confirm-type=simple` phù hợp ví dụ dùng scoped operations/wait; nếu cần đối soát **từng message** theo `CorrelationData`, dùng `correlated` ở ví dụ sau và không trộn hai chiến lược trên cùng một attempt.
+`publisher-confirm-type=simple` fits scoped operations/waits; to reconcile **individual messages** via `CorrelationData`, use `correlated` as in the next section and never mix both strategies on the same attempt.
 
 ```java
 package com.example.orders.publisher;
@@ -610,8 +610,8 @@ public class SpringConfirmBatchSender {
                                 StandardCharsets.UTF_8), p));
             }
 
-            // Chờ tất cả outstanding publisher confirms trên channel
-            // scoped của lần invoke này; không gọi ngoài invoke.
+            // Wait for all outstanding publisher confirms on this
+            // invoke() scoped channel; never call outside invoke().
             template.waitForConfirmsOrDie(5_000);
             return null;
         });
@@ -619,11 +619,11 @@ public class SpringConfirmBatchSender {
 }
 ```
 
-`RabbitTemplate.waitForConfirmsOrDie` chỉ hợp lệ **trong scope `invoke()`**, vì channel được Spring cache/quản lý và phương thức cần dedicated channel trong scope đó. Code vẫn phải quản lý lỗi returned/unroutable và ngoại lệ/timeout bằng outbox. Không dùng `@Transactional` với channel transactions để “tăng an toàn” cho confirms: transaction mode và confirm mode trên **cùng channel** không thể được dùng đồng thời, và AMQP transaction không biến DB + RabbitMQ thành XA.
+`RabbitTemplate.waitForConfirmsOrDie` is valid **only inside `invoke()`**, because Spring caches/pools channels and requires a dedicated channel for that scope. Code must still handle returned/unroutable errors and exceptions/timeouts using an outbox. Never enable `@Transactional` channel transactions to "make confirms safer": AMQP transactions and publisher confirms **cannot share the same channel**, and AMQP transactions do not turn DB + RabbitMQ into XA.
 
-### 9.3. Spring RabbitTemplate.correlated — confirm theo eventId
+### 9.3. Spring `RabbitTemplate` Correlated — Per-`eventId` Confirm
 
-Nếu cần giảm wait thời gian thực trên publisher thread, cấu hình:
+To avoid blocking publisher threads, configure:
 
 ```yaml
 spring:
@@ -634,7 +634,7 @@ spring:
       mandatory: true
 ```
 
-Code gửi một attempt và xử lý future:
+Sending one attempt and handling the future:
 
 ```java
 package com.example.orders.publisher;
@@ -686,19 +686,19 @@ public class CorrelatedPublisher {
 }
 ```
 
-`PublishSettlementSink` là một interface do ứng dụng triển khai với các phương thức `enqueueUnknown`, `enqueueNack`, `enqueueUnroutable`, `enqueueConfirmed`. **Không** tự coi completion callback là database transaction an toàn: callback cần giao kết quả cho worker/outbox đã có chính sách durability. `orTimeout` làm future hoàn thành exceptionally khi hết thời gian; nếu confirm thực sự tới trễ, outbox reconciliation phải xử lý sự không chắc chắn này. Người học cần dùng **business eventId không đổi**, nhưng `attemptId` mới cho mỗi lần publish.
+`PublishSettlementSink` is an app-implemented interface with `enqueueUnknown`, `enqueueNack`, `enqueueUnroutable`, and `enqueueConfirmed`. **Never** treat the completion callback as a safe DB transaction: hand outcomes off to a durable outbox worker. `orTimeout` completes the future exceptionally on deadline; if a late confirm arrives afterward, outbox reconciliation handles the ambiguity. Keep **business `eventId` constant**, generating a fresh `attemptId` per send.
 
-**Chú ý:** `RabbitTemplate.convertAndSend(String json, ...)` có thể đặt content type theo converter mặc định, không mặc định chắc chắn là `application/json`. Muốn interoperability chuẩn JSON, cấu hình converter JSON/MessagePostProcessor phù hợp và đặt `messageId`/`contentType` rõ ràng; không dựa vào tên biến `json`.
+**Note:** `RabbitTemplate.convertAndSend(String json, ...)` sets content type per the configured converter—it does not guarantee `application/json` by default. For standard JSON interoperability, configure a JSON converter or `MessagePostProcessor` and set `messageId`/`contentType` explicitly rather than relying on variable names.
 
-### 9.4. Spring BatchingRabbitTemplate: một AMQP envelope vật lý
+### 9.4. Spring `BatchingRabbitTemplate`: One Physical AMQP Envelope
 
-Spring AMQP có:
+Spring AMQP provides:
 
 - `BatchingRabbitTemplate`.
 - `SimpleBatchingStrategy(batchSize, bufferLimit, timeout)`.
-- `TaskScheduler` để flush batch khi hết timeout.
+- `TaskScheduler` to flush batches on timeout.
 
-Ví dụ wiring cho ứng dụng **đã chủ ý thiết kế wire format batch**:
+Wiring example for apps **deliberately opting into a batched wire format**:
 
 ```java
 package com.example.orders.config;
@@ -736,193 +736,192 @@ public class PhysicalBatchConfiguration {
 }
 ```
 
-Batcher gửi physical message khi đủ count/byte hoặc hết timeout; `SimpleBatchingStrategy` chèn **4 byte length prefix** trước từng sub-message và đặt metadata `springBatchFormat=lengthHeader4`. Listener containers Spring AMQP thường **de-batch theo mặc định**. Đây là định dạng có contract rõ ràng, **không phải** broker tự hiểu JSON array.
+The batcher dispatches a physical message upon hitting count, byte limit, or timeout; `SimpleBatchingStrategy` prepends a **4-byte length prefix** before each sub-message and sets `springBatchFormat=lengthHeader4`. Spring AMQP listener containers normally **de-batch by default**. This is an explicit wire contract, **not** the broker natively understanding JSON arrays.
 
-**Lưu ý về giới hạn độ trễ:** `timeout` của `SimpleBatchingStrategy` được tài liệu Spring mô tả là khoảng thời gian để phát partial batch **khi không có hoạt động thêm message**; không nên mặc định hiểu là giới hạn cứng cho thời gian event **đầu tiên** nằm trong buffer dưới mọi mẫu traffic. Nếu SLO đòi `oldest-buffered-age <= maxWait` nghiêm ngặt, hãy có timer theo tuổi event đầu tiên hoặc chiến lược batching riêng, rồi kiểm thử thực tế. `bufferLimit` của chiến lược này cũng **không tự giới hạn một message đơn lẻ**, nên ứng dụng phải kiểm tra size trước khi gửi.
+**Latency-bound caveat:** Spring docs describe `SimpleBatchingStrategy`'s `timeout` as the inactivity delay to flush a partial batch **when no new messages arrive**; do not assume it enforces a hard cap on how long the **first** event sits buffered under steady trickling traffic. If SLOs require strict `oldest-buffered-age <= maxWait`, track the first buffered event's age explicitly or build a custom batching strategy and test it. `bufferLimit` also **does not cap a single oversized message** by itself, so apps must validate individual sizes pre-send.
 
-**Hệ quả cần quyết định trước khi bật**:
+**Consequences to evaluate before enabling:**
 
-1. N sub-messages được gửi chung thành **một AMQP message** → một broker delivery tag cho envelope batch, không thể dùng broker ACK để xác nhận riêng từng sub-message.
-2. Khi một record bị reject/de-batch thất bại, **cả physical batch có thể bị reject**. Phải thiết kế poison handling, DLQ và idempotency phù hợp.
-3. Batcher giữ payload **trong RAM trước khi gửi**; crash trước flush có thể làm mất các events chưa được persist ở source. Cần outbox hoặc nguồn có thể tái tạo.
-4. Routing key/exchange của `SimpleBatchingStrategy` phải tương thích trong một batch; không trộn các event cần các route khác nhau.
-   Thuộc tính envelope của physical batch được lấy từ message đầu tiên; không dùng batch cho records có content type/TTL/headers cần giữ khác nhau nếu receiver phụ thuộc chúng.
-5. Những API `send(..., CorrelationData)` của `BatchingRabbitTemplate` có thể **không tham gia batching** (xem Java API của version chạy). Không mặc định mỗi sub-event đều có một correlated confirm riêng.
-6. Không phù hợp nếu mỗi event cần TTL, DLX, retry, priority hoặc xử lý lỗi độc lập ở **tầng broker**.
-7. Phải kiểm tra `batchSize`, `bufferLimit` và `timeout` **theo byte và p99**, không chỉ đếm event.
+1. N sub-messages travel as **one AMQP message** → one broker delivery tag for the envelope, so broker ACKs cannot settle sub-messages individually.
+2. If one record fails de-batching/processing, **the entire physical batch may be rejected**. Engineer poison handling, DLQ, and idempotency accordingly.
+3. Buffered payloads sit **in RAM prior to flush**; crashing pre-flush loses unpersisted events unless backed by an outbox or replayable source.
+4. Exchange/routing keys under `SimpleBatchingStrategy` must be compatible within a batch; never mix events needing different routes. Envelope properties are taken from the first message; do not batch records needing distinct content types, TTLs, or headers if receivers rely on them.
+5. `BatchingRabbitTemplate` `send(..., CorrelationData)` overloads may **bypass batching** (check your version's Javadoc). Never assume every sub-event gets an independent correlated confirm.
+6. Unsuitable when individual events require per-message TTL, DLX, retries, priority, or broker-level error isolation.
+7. Validate `batchSize`, `bufferLimit`, and `timeout` **by bytes and p99**, not event count alone.
 
-**Khuyến nghị:** nếu mục tiêu chỉ là tăng publish throughput nhưng vẫn giữ message độc lập, ưu tiên **publisher confirm batching** hoặc **async pipelined confirms** trước khi chuyển wire format sang `BatchingRabbitTemplate`.
+**Recommendation:** if your goal is solely higher publish throughput while keeping messages independent, prefer **publisher confirm batching** or **async pipelined confirms** before changing wire format with `BatchingRabbitTemplate`.
 
-## 10. RabbitMQ broker có thể trở thành giới hạn dù producer batching tốt
+## 10. RabbitMQ Broker Can Still Bottleneck Even with Good Producer Batching
 
-Thông lượng không được quyết định chỉ bởi kích thước batch. Broker phải định tuyến, lưu queue, có thể fsync disk hoặc replicate qua Raft; các consumers cũng phải theo kịp.
+Throughput is not governed solely by batch size. The broker must route, enqueue, possibly fsync or Raft-replicate, and consumers must keep pace.
 
-| Yếu tố | Ảnh hưởng thường gặp | Cần quan sát |
+| Factor | Typical Impact | What to Watch |
 | --- | --- | --- |
-| Queue type: classic vs quorum | Quorum queue cần replica majority, chi phí replication; classic có semantics khác | Publisher confirm latency, queue type, Raft members |
-| Persistent messages + durable queue | Có yêu cầu lưu trữ lâu bền; disk I/O ảnh hưởng confirms | Disk latency/throughput, alarms, confirm p99 |
-| Số queue đích của exchange | Fanout/multi-binding có thể tạo nhiều bản sao queue | Route fanout, queue ingress và broker CPU |
-| Message body size | Băng thông RAM, socket, serialization, disk | message bytes/s và body-size histogram |
-| Network RTT/loss/jitter | Tăng confirm latency, retry, unknown outcomes | RTT/p99, connections, packet retransmits |
-| Memory alarm / disk alarm | Có thể block publisher connections | blocked connections, disk free, memory watermark |
-| Broker flow control | Publisher bị throttle khi queues/broker không theo kịp | Connection state `flow`, publish rate |
-| Queue backlog | Tăng memory/disk và end-to-end latency | Ready/Unacked/Total, oldest age |
-| Consumer ACK/prefetch | Consumer thiếu năng lực làm backlog tích lũy | ack rate, unacked, prefetch, processing p95 |
-| Channel churn / connection churn | Tăng CPU/handshake/GC; mất confirms in-flight | Channels created/sec, client reconnects |
+| Queue type: classic vs. quorum | Quorum requires replica majority and replication work; classic has different semantics | Publisher confirm latency, queue type, Raft members |
+| Persistent messages + durable queue | Durable storage path; disk I/O governs confirms | Disk latency/throughput, alarms, confirm p99 |
+| Matched queue count on exchange | Fanout/multi-binding creates multiple queue copies | Route fanout, queue ingress, broker CPU |
+| Message body size | RAM, socket, serialization, disk bandwidth | Message bytes/s and body-size histograms |
+| Network RTT/loss/jitter | Raises confirm latency, retries, unknown outcomes | RTT/p99, connections, packet retransmits |
+| Memory / disk alarms | Can block publisher connections | Blocked connections, disk free, memory watermark |
+| Broker flow control | Throttles publishers when queues/broker lag | Connection state `flow`, publish rate |
+| Queue backlog | Raises memory/disk and end-to-end latency | Ready/Unacked/Total, oldest age |
+| Consumer ACK/prefetch | Under-provisioned consumers build backlog | Ack rate, unacked, prefetch, processing p95 |
+| Channel / connection churn | Burns CPU/handshakes/GC; drops in-flight confirms | Channels created/sec, client reconnects |
 
-RabbitMQ có **connection flow control** và **memory/disk alarms** nhằm hạn chế producer gây quá tải. Nếu node chạm alarm, publisher connections có thể bị blocked, làm send/confirm latency tăng và timeout. Tăng batch size hoặc `maxInFlight` khi broker đã bị flow control thường chỉ **dồn thêm dữ liệu phía client**, không giúp broker xử lý nhanh hơn.
+RabbitMQ applies **connection flow control** and **memory/disk alarms** to protect against producer overload. When alarms fire, publisher connections block, raising send/confirm latency and timeouts. Raising batch size or `maxInFlight` during flow control simply **piles data up in the client**, never speeding up the broker.
 
-### 10.1. Confirms đối với durable/quorum queues
+### 10.1. Confirms on Durable/Quorum Queues
 
-Publisher confirm là phản hồi về **mức xử lý của broker**, không phải consumer ACK. Thời điểm confirm phụ thuộc queue type, persistence và tình trạng replication:
+Publisher confirms report **broker acceptance**, not consumer ACKs. Timing depends on queue type, persistence, and replication state:
 
-- Với persistent messages được route vào durable queue, broker xác nhận sau khi đạt điều kiện lưu bền của queue; disk flushing theo đợt có thể làm một số confirms mất **hàng chục/hàng trăm milliseconds** dưới tải.
-- Với quorum queue, message phải được nhóm quorum của queue chấp nhận theo Raft; một follower chậm, network partition hoặc disk bão hòa có thể làm confirm tail latency tăng.
-- Với publish route vào nhiều queue, broker phải xét các destinations tương ứng trước khi confirm; không suy từ queue nhanh nhất.
-- Message unroutable có thể vẫn được confirm ACK; `mandatory=true` và returns là cơ chế kiểm tra routing riêng.
+- For persistent messages routed to durable queues, the broker confirms once queue durability conditions are met; batched disk flushes can make individual confirms take **tens to hundreds of milliseconds** under load.
+- For quorum queues, the message must be accepted by the Raft majority; a slow follower, network partition, or saturated disk pushes confirm tail latency up.
+- For publishes routed to multiple queues, the broker waits per all matching destinations before confirming—never extrapolate from the fastest queue.
+- Unroutable messages can still confirm ACK; `mandatory=true` and returns verify routing separately.
 
-Không cố sửa confirm p99 bằng `autoAck=true` ở consumer: consumer acknowledgement và publisher confirm là **hai cơ chế độc lập**.
+Never try to "fix" confirm p99 using consumer `autoAck=true`: consumer acknowledgement and publisher confirmation are **independent mechanisms**.
 
-### 10.2. Transactions không phải phiên bản “batch confirms” tốt hơn
+### 10.2. Transactions Are Not a Better "Batch Confirms"
 
-AMQP `tx.select/tx.commit/tx.rollback` tạo một kiểu transaction trên channel. Nó làm tăng round trips và chi phí, không nên dùng như tối ưu throughput. **Publisher confirms và channel transactions không sử dụng đồng thời trên cùng channel**. Khi cần reliable high-volume publishing, dùng confirms + durable outbox thay vì gọi `txCommit()` chỉ để “gom message an toàn”.
+AMQP `tx.select/tx.commit/tx.rollback` creates channel transactions that add heavy round trips and overhead—unsuitable for throughput tuning. **Publisher confirms and channel transactions cannot run simultaneously on the same channel.** For reliable high-volume publishing, use confirms + a durable outbox rather than `txCommit()` to "safely batch messages".
 
-## 11. Gặp lỗi giữa batch: quản lý UNKNOWN, NACK và UNROUTABLE
+## 11. Mid-Batch Failures: Managing UNKNOWN, NACK, and UNROUTABLE
 
-Với async publishing, sau mỗi attempt, một event nên có trạng thái rõ:
+Under async publishing, every event attempt should follow an explicit state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING: Outbox insert + DB commit
     PENDING --> INFLIGHT: basic.publish attempt
-    INFLIGHT --> CONFIRMED: ACK, không return
+    INFLIGHT --> CONFIRMED: ACK, no return
     INFLIGHT --> UNROUTABLE: basic.return
     INFLIGHT --> NACKED: Publisher NACK
     INFLIGHT --> UNKNOWN: Timeout / connection closed
-    UNKNOWN --> INFLIGHT: Retry cùng eventId, attemptId mới
-    NACKED --> INFLIGHT: Retry có backoff
-    UNROUTABLE --> PENDING: Fix route/topology trước retry
-    CONFIRMED --> [*]: Đánh dấu outbox complete
+    UNKNOWN --> INFLIGHT: Retry same eventId, new attemptId
+    NACKED --> INFLIGHT: Retry with backoff
+    UNROUTABLE --> PENDING: Fix route/topology before retry
+    CONFIRMED --> [*]: Mark outbox complete
 ```
 
-**Không coi UNKNOWN là FAILED chắc chắn.** Confirm response có thể bị mất sau khi broker đã nhận message. Nếu retry lại bằng **event ID mới**, consumer không thể phát hiện trùng theo event ID. Sử dụng:
+**Never assume UNKNOWN means FAILED.** Confirm responses can vanish after broker acceptance. Retrying with a **new event ID** prevents consumers from deduplicating by event ID. Maintain:
 
-- `eventId` bất biến: nhận diện **business event**.
-- `attemptId` riêng cho mỗi lần publish.
-- `CorrelationData` hoặc sequence number: nhận diện một attempt/channel.
-- `outbox_status`: PENDING, IN_FLIGHT, CONFIRMED, NACKED, UNKNOWN, UNROUTABLE.
-- `inbox(eventId)` hoặc unique business constraint ở consumer để đảm bảo **side effect idempotent**.
+- Immutable `eventId`: identifies the **business event**.
+- Per-attempt `attemptId`: identifies each send attempt.
+- `CorrelationData` or sequence number: maps an attempt/channel.
+- `outbox_status`: `PENDING`, `IN_FLIGHT`, `CONFIRMED`, `NACKED`, `UNKNOWN`, `UNROUTABLE`.
+- Consumer `inbox(eventId)` or unique business constraints ensuring **idempotent side effects**.
 
-### Ma trận lỗi của publisher batching
+### Publisher Batching Failure Matrix
 
-| Tình huống | Producer biết được gì? | Hướng xử lý |
+| Situation | What the Producer Knows | How to Handle |
 | --- | --- | --- |
-| Cả batch 100 messages được ACK | Broker đã accept từng publish theo confirms | Đánh dấu events confirmed nếu route hợp lệ |
-| Một publish nhận NACK | Sequence nào bị từ chối nếu có async listener | Retry riêng event đó, backoff/idempotency |
-| `waitForConfirmsOrDie` ném exception cho batch | Một hoặc nhiều publish không chắc chắn hoặc đã bị NACK | Đừng kết luận toàn bộ batch mất; giữ outbox, đối soát |
-| Timeout trước confirm | Có thể message đã được commit | Đánh dấu UNKNOWN, retry cùng eventId |
-| Connection đóng đột ngột | Pending confirm mapping trong RAM mất | Reconnect, reconcile outbox, retry an toàn |
-| `basic.return(NO_ROUTE)` rồi ACK | Message đã được broker xử lý nhưng không route | Đánh dấu UNROUTABLE, điều tra binding/key |
-| Exchange không tồn tại | Channel exception | Sửa topology/config, không retry nóng |
-| Broker memory/disk alarm | Publisher bị blocked, confirm latency tăng | Backpressure, health alert, xử lý capacity |
-| Producer crash trước flush in-memory payload batch | Batch chưa rời RAM | Khôi phục từ durable outbox |
-| Consumer ACK lost sau DB commit | Delivery có thể redeliver | Inbox/idempotency, ACK sau commit |
-| DLX/TTL/overflow loại message | Broker queue nguồn giảm nhưng business chưa xử lý | DLQ/return/expiry observability, data reconciliation |
+| All 100 messages in batch ACKed | Broker accepted every publish per confirms | Mark events confirmed if routing succeeded |
+| One publish NACKed | Exact sequence rejected when using async listener | Retry that event with backoff/idempotency |
+| `waitForConfirmsOrDie` throws for batch | One or more publishes uncertain or NACKed | Do not assume whole batch lost; keep outbox, reconcile |
+| Timeout before confirm | Message may have committed | Mark UNKNOWN, retry with same `eventId` |
+| Sudden connection drop | In-memory pending confirm map lost | Reconnect, reconcile outbox, retry safely |
+| `basic.return(NO_ROUTE)` then ACK | Broker handled publish, zero matching queues | Mark UNROUTABLE, inspect bindings/keys |
+| Exchange does not exist | Channel exception | Fix topology/config; do not hot-retry |
+| Broker memory/disk alarm | Publishers blocked, confirm latency climbs | Apply backpressure, alert, fix capacity |
+| Producer crashes before flushing RAM batch | Batch never left RAM | Recover from durable outbox |
+| Consumer ACK lost post-DB commit | Delivery may redeliver | Inbox/idempotency, ACK after commit |
+| DLX/TTL/overflow removes message | Broker source queue shrinks while business missed it | DLQ/return/expiry observability, data reconciliation |
 
-### Retry nhiều lần không có nghĩa exactly-once
+### Multiple Retries Do Not Equal Exactly-Once
 
-**At-least-once delivery** thường đạt được bằng publisher confirms/outbox và consumer acknowledgements. Khi confirm/ACK mất, hệ thống có thể giao lại message. Để đạt hiệu ứng *exactly-once* tại **database side effect**, phải triển khai idempotent transaction/unique constraint. Không viết tài liệu rằng `batching + publisher confirm` tự đem lại exactly-once across DB and broker.
+**At-least-once delivery** comes from publisher confirms/outbox plus consumer acknowledgements. Lost confirms or ACKs cause redeliveries. Achieving *exactly-once* **database side effects** requires idempotent transactions/unique constraints. Never document that `batching + publisher confirms` automatically delivers cross-DB/broker exactly-once.
 
-## 12. Giới hạn độ trễ: chọn batch/window theo business SLO
+## 12. Latency Bounds: Choosing Batch/Window by Business SLO
 
-Tuning bắt đầu từ mục tiêu latency và loại traffic, không phải `batchSize=1000` đặt tùy tiện.
+Tune from latency targets and traffic characteristics, not an arbitrary `batchSize=1000`.
 
-| Workload | Ưu tiên | Chiến lược nên thử | Cần tránh |
+| Workload | Priority | Strategy to Test | Avoid |
 | --- | --- | --- | --- |
-| Thanh toán/đơn hàng trọng yếu | Data safety, p99 thấp, event ID rõ | Pipelined async confirms + bounded window; batch confirm nhỏ nếu đơn giản | Giữ event trong RAM nhiều giây đợi đầy batch |
-| Clickstream/telemetry lớn | Throughput/CPU/network efficiency | Batch/window cao hơn, byte limit, maxWait phù hợp, replay từ source | Không đo bytes hoặc broker alarms |
-| Công việc xử lý ảnh | Throughput và cách ly task lỗi | N AMQP messages độc lập, batch confirms, consumer idempotent | Physical batch khiến một job lỗi kéo cả lô |
-| Backfill lịch sử | Total duration, bounded throughput | Chunking + confirm per chunk, outbox/checkpoint | Burst không giới hạn làm broker blocked |
-| API đồng bộ cần response rất nhanh | End-to-end tail latency | Ít wait buffer, async workflow, clear acknowledgement contract | Hứa publish-confirm p99 là business completion p99 |
-| Events rất nhỏ/lưu lượng thấp | Latency | Flush theo timeout ngắn, có thể không batching | Chờ đủ 100/1000 messages |
+| Critical payments/orders | Data safety, low p99, clear event IDs | Pipelined async confirms + bounded window; small confirm batches if simple | Holding events in RAM for seconds waiting for full batches |
+| High-volume clickstream/telemetry | Throughput/CPU/network efficiency | Larger batches/windows, byte caps, tuned `maxWait`, source replay | Ignoring byte rates or broker alarms |
+| Image-processing jobs | Throughput and per-task fault isolation | N independent AMQP messages, confirm batches, idempotent consumers | Physical batches where one bad job fails the whole batch |
+| Historical backfill | Total duration, bounded load | Chunking + per-chunk confirms, outbox/checkpointing | Unbounded bursts blocking the broker |
+| Sync API needing fast response | End-to-end tail latency | Minimal buffer wait, async workflows, clear ack contracts | Promising confirm p99 equals business completion p99 |
+| Tiny/low-rate events | Latency | Short timeout flush or no batching | Waiting for 100/1000 messages |
 
-### 12.1. Một bảng cấu hình khảo sát
+### 12.1. Exploration Configuration Matrix
 
-| Tình huống | Batch count để thử | `maxWait` để thử | In-flight window để thử | Chỉ số phải quyết định |
+| Scenario | Batch Count to Test | `maxWait` to Test | In-Flight Window to Test | Decision Metrics |
 | --- | ---: | ---: | ---: | --- |
-| Event quan trọng, có SLO p99 chặt | 1–20 | 0–5 ms | 50–200 | Confirm p99, E2E p99, outbox age |
-| Transactional events thông thường | 20–100 | 5–20 ms | 100–500 | Confirm p95/p99, redelivery rate |
-| Ingest throughput cao | 100–500 | 10–50 ms | 500–2000 | Broker CPU/disk, bytes/s, memory |
-| Offline backfill | 100–1000 | Theo chunk scheduler | Bounded theo RAM/capacity | Thời gian hoàn tất, flow/alarms |
+| Critical events, tight p99 SLO | 1–20 | 0–5 ms | 50–200 | Confirm p99, E2E p99, outbox age |
+| Typical transactional events | 20–100 | 5–20 ms | 100–500 | Confirm p95/p99, redelivery rate |
+| High-throughput ingest | 100–500 | 10–50 ms | 500–2,000 | Broker CPU/disk, bytes/s, memory |
+| Offline backfill | 100–1,000 | Per chunk scheduler | Bounded by RAM/capacity | Completion duration, flow/alarms |
 
-**Các con số trên chỉ là điểm bắt đầu để đo trong lab.** Một queue quorum với payload 100 KiB có thể cần cấu hình hoàn toàn khác classic queue với payload 100 B. Đặt per-message size limit và in-flight **byte budget** trước khi tăng hàng nghìn messages.
+**These values are lab starting points only.** A quorum queue with 100 KiB payloads needs a totally different config from a classic queue with 100 B payloads. Enforce per-message size limits and in-flight **byte budgets** before scaling to thousands of messages.
 
-### 12.2. Deadline budget mẫu
+### 12.2. Sample Deadline Budget
 
-Giả sử yêu cầu xử lý end-to-end ở p99 không quá **250ms**:
+Suppose end-to-end p99 must stay ≤ **250 ms**:
 
-| Thành phần | Ngân sách mục tiêu minh họa |
+| Component | Illustrative Target Budget |
 | --- | ---: |
 | Batch wait | ≤ 10 ms |
 | Publish/network/confirm | ≤ 65 ms |
 | Queue wait | ≤ 25 ms |
 | Consumer transaction | ≤ 100 ms |
-| Dự phòng biến thiên/thao tác khác | ≤ 50 ms |
-| **Tổng ngân sách** | **250 ms** |
+| Margin for variance/other ops | ≤ 50 ms |
+| **Total budget** | **250 ms** |
 
-Đây là **budget thiết kế**, không cộng p99 độc lập của từng thành phần rồi coi kết quả là p99 end-to-end chính xác (các phân phối latency có tương quan/phức tạp). Nên đo **end-to-end p99 trực tiếp** bằng timestamp/event ID, đồng thời đo các bước để chẩn đoán.
+This is a **design budget**—do not add individual stage p99s and treat the sum as an exact end-to-end p99 (latency distributions correlate in complex ways). Measure **end-to-end p99 directly** via timestamps/event IDs alongside per-stage diagnostics.
 
-### 12.3. Adaptive batching cần tiêu chí rõ ràng
+### 12.3. Adaptive Batching Needs Clear Rules
 
-Một thuật toán tự điều chỉnh hợp lý:
+A sensible adaptive controller:
 
-1. Khởi đầu `maxWait` nhỏ và `batchCount` vừa phải.
-2. Nếu confirm p99 thấp, broker không flow/blocked, outbox lag thấp và SLO còn biên: thử tăng window/batch.
-3. Nếu confirm p95/p99 tăng, memory/queue backlog lớn hoặc broker flow: giảm tốc publish/in-flight; **không tự động tăng batch** để che flow control.
-4. Khi traffic thấp: flush bằng timeout, ưu tiên latency.
-5. Khi traffic burst: giới hạn maxCount/maxBytes và giới hạn số đợt outstanding.
-6. Khi overload: backpressure tại producer, fail fast/throttle theo policy, giữ events ở durable outbox thay vì RAM vô hạn.
+1. Start with small `maxWait` and moderate `batchCount`.
+2. If confirm p99 is low, broker has no flow/blocked state, outbox lag is low, and SLO has margin: test raising window/batch.
+3. If confirm p95/p99 climbs, memory/queue backlogs grow, or broker throttles flow: slow publishing/in-flight; **never raise batch size automatically** to mask flow control.
+4. At low traffic: flush on timeout to protect latency.
+5. During bursts: cap `maxCount`/`maxBytes` and outstanding batches.
+6. Under overload: backpressure the producer, fail fast/throttle per policy, and hold events in a durable outbox rather than unbounded RAM.
 
-Nên thay đổi **một tham số mỗi lần** và có kế hoạch rollback. Adaptive controller thiếu giới hạn có thể tự dao động, làm throughput và latency tệ hơn.
+Adjust **one parameter at a time** with a rollback plan. Undamped adaptive controllers can oscillate, degrading both throughput and latency.
 
-## 13. Observability: phải đo pipeline ở từng ranh giới
+## 13. Observability: Measure the Pipeline at Every Boundary
 
-Một dashboard chỉ có `publish_rate` không thể cho biết batching đem lại lợi ích thực sự. Cần tối thiểu các nhóm metrics:
+A dashboard showing only `publish_rate` cannot prove batching helped. Monitor at least these metric groups:
 
-### 13.1. Producer metrics
+### 13.1. Producer Metrics
 
-| Metric | Đơn vị | Ý nghĩa |
+| Metric | Unit | Meaning |
 | --- | --- | --- |
-| `app_publish_attempts_total` | counter | Số lần ứng dụng thử phát event |
-| `app_publish_confirmed_total` | counter | Số attempt nhận ACK và không bị return |
-| `app_publish_nacked_total` | counter | Số attempt NACK |
-| `app_publish_unroutable_total` | counter | Số attempt bị mandatory return |
-| `app_publish_unknown_total` | counter | Timeout/disconnect trước khi phân định |
-| `app_publish_confirm_latency_seconds` | histogram | Đo từ publish đến confirm ACK/NACK |
-| `app_batch_wait_seconds` | histogram | Thời gian event chờ trong batch buffer |
-| `app_batch_size_messages` | histogram | Số event mỗi lần flush |
-| `app_batch_payload_bytes` | histogram | Số bytes mỗi lần flush |
-| `app_publish_inflight_messages` | gauge | Số pending confirms hiện tại |
-| `app_publish_inflight_bytes` | gauge | Byte budget đã dùng |
-| `app_outbox_oldest_pending_age_seconds` | gauge | SLO backlog nguồn |
+| `app_publish_attempts_total` | counter | Total app publish attempts |
+| `app_publish_confirmed_total` | counter | Attempts receiving ACK without return |
+| `app_publish_nacked_total` | counter | NACKed attempts |
+| `app_publish_unroutable_total` | counter | Attempts returned via mandatory return |
+| `app_publish_unknown_total` | counter | Timeouts/disconnects prior to settlement |
+| `app_publish_confirm_latency_seconds` | histogram | Publish to confirm ACK/NACK duration |
+| `app_batch_wait_seconds` | histogram | Time events wait inside batch buffer |
+| `app_batch_size_messages` | histogram | Events per flush |
+| `app_batch_payload_bytes` | histogram | Bytes per flush |
+| `app_publish_inflight_messages` | gauge | Current pending confirms |
+| `app_publish_inflight_bytes` | gauge | Current in-flight byte budget used |
+| `app_outbox_oldest_pending_age_seconds` | gauge | Source backlog SLO |
 
-Tên `app_*` là **đề xuất application metrics**, không phải tên metric built-in RabbitMQ. Các labels nên là `service`, `exchange`, `result` với cardinality hữu hạn; **không dùng `eventId`/`attemptId`/`orderId` làm label**.
+`app_*` names are **suggested application metrics**, not built-in RabbitMQ metrics. Restrict labels to low-cardinality tags like `service`, `exchange`, and `result`; **never label by `eventId`/`attemptId`/`orderId`**.
 
-### 13.2. Broker metrics
+### 13.2. Broker Metrics
 
-Giám sát:
+Monitor:
 
-- RabbitMQ `messages_ready`, `messages_unacknowledged`, `messages` theo queue.
-- Publish/deliver/ack/redelivery rates và publisher return/unroutable metrics.
-- Connections ở trạng thái `flow` hoặc `blocked`, channel churn và TCP errors.
-- Memory, disk free, disk alarms, CPU, network saturation, queue leaders và Raft quorum.
-- Consumer processing p95/p99, prefetch, concurrency, DLQ size và retry.
+- RabbitMQ `messages_ready`, `messages_unacknowledged`, `messages` per queue.
+- Publish/deliver/ack/redelivery rates and publisher return/unroutable metrics.
+- Connections in `flow` or `blocked` state, channel churn, and TCP errors.
+- Memory, disk free, disk alarms, CPU, network saturation, queue leaders, and Raft quorum.
+- Consumer processing p95/p99, prefetch, concurrency, DLQ size, and retries.
 
-Với RabbitMQ Prometheus Plugin, bắt đầu từ `/metrics` aggregated và `/metrics/detailed` chọn lọc family; tránh bật per-object cho toàn bộ hàng chục nghìn queue nếu không cần thiết.
+With the RabbitMQ Prometheus Plugin, start from aggregated `/metrics` and selective `/metrics/detailed` families; avoid per-object scraping across tens of thousands of queues unless truly required.
 
-### 13.3. Correlation ID và log/traces
+### 13.3. Correlation IDs and Logs/Traces
 
-Mỗi event có `eventId` bất biến và mỗi publish attempt có `attemptId` riêng. Structured logs có thể ghi:
+Every event carries an immutable `eventId` and every publish attempt carries a distinct `attemptId`. Structured logs can capture:
 
 ```json
 {
@@ -937,63 +936,63 @@ Mỗi event có `eventId` bất biến và mỗi publish attempt có `attemptId`
 }
 ```
 
-Đây là ví dụ log đã loại thông tin nhạy cảm. Không log payload thô/PII; cẩn trọng cardinality khi đưa IDs vào **metrics**. Trace theo event ID khi cần, nhưng xác minh việc context propagation qua AMQP và sampling phù hợp.
+This log example excludes sensitive data. Never log raw payloads/PII; guard label cardinality in **metrics**. Trace by event ID when needed, verifying AMQP context propagation and appropriate sampling.
 
-## 14. Benchmark có kiểm soát: đo trước khi tối ưu
+## 14. Controlled Benchmarks: Measure Before Optimizing
 
-### 14.1. Chuẩn bị một môi trường đại diện
+### 14.1. Prepare a Representative Environment
 
-1. Dùng RabbitMQ **đúng nhánh version** và queue type (classic/quorum) dự kiến.
-2. Provision exchange/queue/binding, durability, TTL/DLX/policies giống production test.
-3. Đặt **payload size distribution** đại diện: P50/P95/P99, không chỉ gửi chuỗi `hello`.
-4. Có producer/consumer ở **network path thực tế**; tránh benchmark localhost rồi suy ra WAN.
-5. Ghi CPU/RAM/disk/IOPS/RTT ở broker, app và storage.
-6. Dùng event ID để kiểm tra không mất record hoặc side effect trùng ngoài dự kiến.
-7. Khởi động đủ lâu để warm up JVM/cache; đo steady-state và cả burst/recovery.
-8. Không thay đồng thời message type, queue replicas, consumer count và batch size nếu muốn xác định nguyên nhân.
+1. Use the exact target RabbitMQ **version branch** and queue type (classic/quorum).
+2. Provision exchanges/queues/bindings, durability, TTL/DLX/policies matching production test setup.
+3. Configure representative **payload size distributions** (P50/P95/P99), not just `"hello"`.
+4. Place producers/consumers on **realistic network paths**; never benchmark localhost and extrapolate to WAN.
+5. Record CPU/RAM/disk/IOPS/RTT on broker, app, and storage.
+6. Verify via event IDs that zero records were dropped or unexpectedly double-applied.
+7. Run warm-up long enough for JVM/caches; measure steady-state plus bursts and recovery.
+8. Never alter message types, queue replicas, consumer counts, and batch sizes simultaneously when isolating causes.
 
-### 14.2. Các kịch bản cần so sánh
+### 14.2. Scenarios to Compare
 
-| Test ID | Chiến lược | Batch size | MaxWait | In-flight | Mục tiêu |
+| Test ID | Strategy | Batch Size | MaxWait | In-Flight | Objective |
 | --- | --- | ---: | ---: | ---: | --- |
-| A | Confirm từng publish | 1 | 0 | 1 | Baseline đơn giản |
-| B | Sync batch confirms | 10 | Theo số records | 10 | Giảm round-trip wait |
-| C | Sync batch confirms | 100 | Có deadline ngoài/flush tail | 100 | Throughput vs latency |
-| D | Async confirms | Không payload batching | 0 | 100 | Pipelining, per-message result |
-| E | Async confirms | Không payload batching | 0 | 500 | Kiểm tra bounded window |
-| F | Physical payload batching | 100 | 20 ms | Bounded | Chỉ khi contract cho phép de-batch |
-| G | Async under flow-control | Như D/E | 0 | Bounded | Phản ứng overload an toàn |
-| H | Connection failure giữa batch | B/C/D | Theo test | Bounded | UNKNOWN/retry/idempotency |
+| A | Confirm per publish | 1 | 0 | 1 | Simple baseline |
+| B | Sync batch confirms | 10 | By record count | 10 | Cut round-trip wait |
+| C | Sync batch confirms | 100 | External deadline / tail flush | 100 | Throughput vs. latency |
+| D | Async confirms | No payload batching | 0 | 100 | Pipelining, per-message outcome |
+| E | Async confirms | No payload batching | 0 | 500 | Bounded window scaling |
+| F | Physical payload batching | 100 | 20 ms | Bounded | Only when contract permits de-batching |
+| G | Async under flow-control | Same as D/E | 0 | Bounded | Safe overload behavior |
+| H | Connection drop mid-batch | B/C/D | Per test | Bounded | UNKNOWN/retry/idempotency |
 
-### 14.3. Bảng kết quả trống để điền khi đo
+### 14.3. Blank Results Table to Populate During Measurement
 
-| Test | Confirmed msg/s | Confirm p95 | Confirm p99 | E2E p99 | CPU broker | Outbox pending |
+| Test | Confirmed msg/s | Confirm p95 | Confirm p99 | E2E p99 | Broker CPU | Outbox Pending |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| A | Điền sau test | ... | ... | ... | ... | ... |
-| B | Điền sau test | ... | ... | ... | ... | ... |
-| C | Điền sau test | ... | ... | ... | ... | ... |
-| D | Điền sau test | ... | ... | ... | ... | ... |
-| E | Điền sau test | ... | ... | ... | ... | ... |
-| F | Điền sau test | ... | ... | ... | ... | ... |
+| A | Fill after test | ... | ... | ... | ... | ... |
+| B | Fill after test | ... | ... | ... | ... | ... |
+| C | Fill after test | ... | ... | ... | ... | ... |
+| D | Fill after test | ... | ... | ... | ... | ... |
+| E | Fill after test | ... | ... | ... | ... | ... |
+| F | Fill after test | ... | ... | ... | ... | ... |
 
-**Chọn kết quả không vi phạm SLO/data safety**, không đơn giản chọn dòng có msg/s cao nhất.
+**Pick configurations meeting SLOs and data safety**, not blindly the row with peak msg/s.
 
-### 14.4. Công cụ benchmark
+### 14.4. Benchmark Tooling
 
-RabbitMQ có **PerfTest** là công cụ chính thức để chạy producer/consumer benchmark và quan sát throughput/latency. Xem tham số của **đúng version PerfTest** bằng `--help`; không copy một dòng flags từ tài liệu cũ mà mặc định còn tồn tại. Bản phát hành dạng uber JAR có thể chạy như dưới đây. Để kiểm thử callback logic, có thể dùng JUnit/Testcontainers và một broker test thật; để kiểm thử performance nghiêm túc, dùng cluster và phần cứng/đường mạng phù hợp.
+RabbitMQ provides **PerfTest** as its official tool for producer/consumer throughput and latency benchmarks. Check flags on **your exact PerfTest version** via `--help` rather than assuming flags from old guides still exist. The uber JAR runs as shown below. For callback logic unit/integration checks, JUnit/Testcontainers against a test broker works well; for serious performance tests, use dedicated clusters, hardware, and networks.
 
 ```bash
-# Được dùng trên môi trường lab đã tải perf-test.jar:
+# Run in a lab environment where perf-test.jar has been downloaded:
 java -jar perf-test.jar --help
 ```
 
-PerfTest đo broker-level behavior, nhưng **không thay thế** workload business latency: consumer còn JSON parse, database, HTTP calls và transaction.
+PerfTest measures broker-level behavior, yet **does not replace** business-latency tests where consumers parse JSON, run DB transactions, and make HTTP calls.
 
-## 15. Kiểm thử quy tắc flush và xác nhận batch cuối
+## 15. Testing Flush Rules and Trailing Batch Confirmation
 
-Việc flush theo count/bytes/timeout là **logic ứng dụng** nên cần unit tests độc lập với RabbitMQ. Điều này giảm nguy cơ batch nhỏ bị giữ trong RAM vô thời hạn khi traffic giảm đột ngột.
+Count/bytes/timeout flush logic is **application logic** that should be unit-tested independently of RabbitMQ. This reduces the risk of tiny batches stalling indefinitely in RAM when traffic drops suddenly.
 
-### 15.1. Class mô tả ba ngưỡng
+### 15.1. Three-Threshold Policy Record
 
 ```java
 package com.example.rabbitmq.performance;
@@ -1010,8 +1009,8 @@ public record FlushPolicy(
         }
     }
 
-    // count/bytes/elapsed phản ánh batch hiện tại SAU khi thêm
-    // phần tử mới. Bộ điều phối phải không nhận message quá cỡ.
+    // count/bytes/elapsed reflect the current batch AFTER adding
+    // the new item. The coordinator must reject oversized messages.
     public boolean shouldFlush(
             int count, long bytes, long elapsedNanos) {
         if (count <= 0) return false;
@@ -1022,9 +1021,9 @@ public record FlushPolicy(
 }
 ```
 
-Đây là **quy tắc quyết định**. Một batcher thực tế phải đặt timer và thực hiện flush thread-safe; khi shutdown phải flush phần còn lại; và khi crash vẫn phải tái tạo events từ outbox. Với message làm tổng bytes vượt ngưỡng **trước khi append**, nên flush batch cũ trước rồi xử lý message mới, tránh tạo batch vượt maxBytes.
+This is a **decision rule**. A real batcher must manage timers, thread-safe flushes, trailing flushes on shutdown, and outbox replay after crashes. If appending an item would exceed `maxBytes`, flush the prior batch before appending so no batch violates `maxBytes`.
 
-### 15.2. JUnit 5 test
+### 15.2. JUnit 5 Tests
 
 ```java
 package com.example.rabbitmq.performance;
@@ -1065,152 +1064,152 @@ class FlushPolicyTest {
 }
 ```
 
-**Test còn thiếu trong ví dụ:** nếu có 99 messages rồi process nhận SIGTERM, phải flush tail nhưng **không** xóa outbox trước confirms; nếu app crash giữa flush, không được mất events. Việc test này cần thêm integration test với một outbox implementation thật, không thể chứng minh chỉ bằng `FlushPolicyTest`.
+**Missing from this unit test:** if 99 messages sit buffered when the process receives SIGTERM, it must flush the tail **without** deleting outbox records before confirms arrive; crashing mid-flush must lose zero events. Proving that requires integration tests with a real outbox rather than `FlushPolicyTest` alone.
 
-## 16. Thực hành theo từng cấp độ
+## 16. Progressive Practical Exercises
 
-### Bài 1 — So sánh ba loại batching
+### Exercise 1 — Comparing Three Batching Types
 
-Vẽ sơ đồ publish 10 events bằng (A) 10 AMQP messages + async confirms, (B) 10 AMQP messages + wait chung, (C) 1 batch envelope. Nêu số `basic.publish` và số broker message được route, cách consumer ACK và cách poison message bị reject.
+Diagram publishing 10 events via (A) 10 AMQP messages + async confirms, (B) 10 AMQP messages + shared wait, and (C) 1 physical batch envelope. State `basic.publish` counts, routed broker message counts, consumer ACK patterns, and how poison messages are rejected.
 
-### Bài 2 — Baseline confirm từng message
+### Exercise 2 — Per-Message Confirm Baseline
 
-Dùng Java Client trên broker lab, gửi 1.000 messages vào durable queue với confirms từng message. Đo confirmed throughput, p95/p99 confirm latency và số connection/channel. Không đưa các con số từ RabbitMQ tutorial thành benchmark mặc định.
+Using Java Client on a lab broker, publish 1,000 messages to a durable queue confirming every message. Measure confirmed throughput, p95/p99 confirm latency, and connection/channel counts. Never copy RabbitMQ tutorial numbers as fixed benchmarks.
 
-### Bài 3 — Gửi theo nhóm 10/50/100
+### Exercise 3 — Batch Sizes 10 / 50 / 100
 
-Sửa `BATCH_SIZE` từ 10 → 50 → 100 trong `FixedBatchConfirmPublisher`, giữ payload, queue type và topology. Đo throughput cùng confirm latency và tổng thời gian hoàn thành. Giải thích vì sao một batch lớn có thể làm latency của event đầu tiên cao hơn.
+Vary `BATCH_SIZE` across 10 → 50 → 100 in `FixedBatchConfirmPublisher`, holding payload, queue type, and topology steady. Measure throughput, confirm latency, and total wall time. Explain why larger batches raise the first event's latency.
 
-### Bài 4 — Flush phần dư
+### Exercise 4 — Flushing the Remainder
 
-Gửi 247 events với batch count 100. Xác nhận ba đợt 100, 100, 47 messages đều được publish và chờ confirms. Nếu bỏ đoạn cuối `if (pendingCount > 0)`, chương trình sẽ để lại một đợt chưa được chờ confirm — lỗi lifecycle cần tránh.
+Send 247 events with batch count 100. Verify three groups (100, 100, 47) are published and confirmed. Removing the trailing `if (pendingCount > 0)` leaves the final batch unawaited—a lifecycle bug to avoid.
 
-### Bài 5 — Một NACK và trạng thái batch mơ hồ
+### Exercise 5 — One NACK and Ambiguous Batch State
 
-Trên test riêng, mô phỏng lỗi hoặc viết wrapper điều khiển result để một trong các publishes bị NACK. Xác định khác biệt giữa synchronous batch wait (không biết message lỗi nếu không giữ callback mapping) và async confirms (có sequence-to-event mapping).
+In an isolated test, inject an error or mock wrapper so one publish receives a NACK. Compare synchronous batch waits (cannot identify which message failed without per-sequence tracking) against async confirms (explicit sequence-to-event map).
 
-### Bài 6 — Xử lý cờ multiple
+### Exercise 6 — Handling the `multiple` Flag
 
-Cho pending map chứa sequences 1..6. Gửi synthetic callback `basic.ack(tag=4,multiple=true)`, sau đó `nack(tag=6,multiple=false)` và `ack(tag=5,multiple=false)`. Xác minh pending lần lượt là `{5,6}`, `{5}` và `{}`; semaphore permit chỉ release **một lần/sequence**.
+Given a pending map holding sequences 1..6, feed synthetic callbacks `basic.ack(tag=4, multiple=true)`, then `nack(tag=6, multiple=false)`, then `ack(tag=5, multiple=false)`. Verify pending becomes `{5,6}`, `{5}`, and `{}` respectively, releasing semaphore permits **once per sequence**.
 
-### Bài 7 — Không retry trên callback thread
+### Exercise 7 — Never Retry on the Callback Thread
 
-Kết nối mô phỏng callback và completion queue; trong callback chỉ enqueue settlement/nhả slot. Worker khác thực hiện outbox state update và retry. Chứng minh callback có thể xử lý nhiều ACK nhanh dù database cố tình trả lời chậm.
+Wire a simulated callback and completion queue where the callback only enqueues settlements and releases slots, while a separate worker updates outbox state and retries. Prove the callback stays fast even when the database responds slowly.
 
-### Bài 8 — Giới hạn maxWait khi traffic thấp
+### Exercise 8 — `maxWait` Bounds Under Low Traffic
 
-Gửi 5 events/second, `maxMessages=100`, `maxWait=20ms`. Quan sát các partial batches được flush do timer, không chờ đủ 100. Đo buffer wait p99 và event end-to-end latency.
+Emit 5 events/second with `maxMessages=100` and `maxWait=20ms`. Observe timer-driven partial batch flushes without stalling for 100 items. Measure buffer wait p99 and end-to-end latency.
 
-### Bài 9 — Batch theo bytes
+### Exercise 9 — Byte-Bounded Batching
 
-Trộn messages 200 B, 10 KiB và 200 KiB với `maxBytes=256 KiB`, `maxMessages=100`. Giải thích vì sao count-only batching có thể tạo 100 MiB buffer khi payload lớn. Thêm một event > maxBytes: reject/quarantine đúng contract thay vì âm thầm gửi batch vượt ngưỡng.
+Mix 200 B, 10 KiB, and 200 KiB messages with `maxBytes=256 KiB` and `maxMessages=100`. Explain why count-only batching could build a 100 MiB buffer with large payloads. Feed one message > `maxBytes`: verify contract rejection rather than silent oversize dispatch.
 
-### Bài 10 — So sánh classic và quorum queues
+### Exercise 10 — Classic vs. Quorum Queues
 
-Tạo hai queue test với route, payload, producer tương đồng; một classic/durable, một quorum/3-member (nếu lab là cluster 3 node). Đo confirm latency/throughput, network/disk và leader health. Không kết luận quorum queue luôn nhanh/chậm hơn ở mọi workload chỉ từ một run.
+Create two test queues with matching routes, payloads, and producers: one durable classic, one 3-member quorum (on a 3-node lab cluster). Measure confirm latency/throughput, network/disk, and leader health. Never claim quorum is universally faster or slower across all workloads from a single run.
 
-### Bài 11 — Mandatory return
+### Exercise 11 — Mandatory Returns
 
-Gửi `mandatory=true` vào một exchange có routing key không match binding. Quan sát `basic.return(NO_ROUTE)` và publisher confirm ACK. Giải thích tại sao ACK không được tự động ánh xạ thành “event đã vào queue”.
+Publish with `mandatory=true` to an exchange using a routing key with no bound queue. Observe `basic.return(NO_ROUTE)` followed by publisher confirm ACK. Explain why ACK cannot automatically be mapped to "event entered a queue".
 
-### Bài 12 — Confirm timeout và outbox
+### Exercise 12 — Confirm Timeout and Outbox
 
-Cố tình ngắt mạng producer ↔ broker ngay sau một số publish trong **lab**. Đánh dấu những attempt chưa có confirm là `UNKNOWN`, retry cùng `eventId` sau reconnect và kiểm tra consumer inbox không tạo side effect trùng.
+Intentionally sever the producer↔broker link mid-flight in the **lab**. Mark unconfirmed attempts `UNKNOWN`, retry with the same `eventId` after reconnecting, and verify the consumer inbox prevents duplicate side effects.
 
-### Bài 13 — Flow control và backpressure
+### Exercise 13 — Flow Control and Backpressure
 
-Trong broker lab có giới hạn tài nguyên/cấu hình được phê duyệt, tạo tải đủ để thấy flow/throttle; đừng hạ memory watermark của production chỉ để thử. Đo publisher send rate, pending confirms, outbox lag và broker memory/disk. Xác minh bounded window chặn ứng dụng tích lũy RAM vô hạn.
+On a lab broker with approved resource bounds, drive enough load to observe flow control/throttling (never lower production memory watermarks just to test). Measure send rate, pending confirms, outbox lag, and broker memory/disk. Verify bounded windows stop unbounded app RAM growth.
 
-### Bài 14 — Spring invoke vs physical batching
+### Exercise 14 — Spring `invoke` vs. Physical Batching
 
-Với `RabbitTemplate.invoke()` gửi 10 AMQP messages, xác nhận consumer có 10 deliveries độc lập. Với `BatchingRabbitTemplate` gửi 10 records trên cùng route, xem **một physical envelope** và việc Spring listener de-batch; thử một subrecord invalid để thấy batch-level reject semantics.
+Send 10 AMQP messages via `RabbitTemplate.invoke()` and confirm the consumer receives 10 independent deliveries. Send 10 records via `BatchingRabbitTemplate` on the same route, observe **one physical envelope** and Spring listener de-batching; inject one invalid subrecord to observe batch-level rejection semantics.
 
-### Bài 15 — Đặt SLO p99 và đo thực tế
+### Exercise 15 — Enforcing a p99 SLO
 
-Đặt SLO end-to-end p99 ≤ 250 ms; đánh giá các cấu hình `maxWait=0/5/20/100 ms` và confirm windows 50/100/500. Chọn cấu hình vừa đạt throughput mong muốn vừa không vượt p99, kể cả khi traffic giảm hay broker có disk jitter.
+Set an end-to-end p99 SLO ≤ 250 ms; sweep `maxWait=0/5/20/100 ms` and confirm windows 50/100/500. Pick the configuration meeting throughput within p99 even when traffic drops or broker disks experience jitter.
 
-### Ma trận kết quả mong đợi
+### Expected Outcome Matrix
 
-| Tác động | Hiệu ứng dự kiến | Chỉ số cần chứng minh |
+| Action / Condition | Expected Effect | Metrics to Verify |
 | --- | --- | --- |
-| Đổi wait per-message sang wait batch | Giảm số lần producer bị chặn | Confirmed msg/s, wall time |
-| Tăng batch count | Có thể tăng throughput, tăng độ chờ | Buffer p95/p99, confirm p99 |
-| Tăng async window | Pipelining nhiều hơn | In-flight, memory, confirms/s |
-| Broker flow control | Sender bị throttle | Connection state, outbox age |
-| Consumer chậm | Ready/Unacked tăng | Queue gauges, ACK rate, processing p99 |
-| Confirm bị mất | Attempt UNKNOWN | Outbox, retries, duplicate events |
-| NACK/mandatory return | Cần xử lý per attempt/routing | NACK/return counters, event IDs |
-| Physical batch có bad subrecord | Cả envelope có thể bị reject | DLQ/de-batch errors, idempotency |
-| Traffic thấp với batch count lớn | Partial batches theo maxWait | Buffer wait, final batch flush |
+| Switch wait-per-message → batch wait | Fewer producer stalls | Confirmed msg/s, wall time |
+| Increase batch count | Higher potential throughput, higher wait | Buffer p95/p99, confirm p99 |
+| Increase async window | Deeper pipelining | In-flight, memory, confirms/s |
+| Broker flow control | Sender throttled | Connection state, outbox age |
+| Slow consumer | Ready/Unacked climb | Queue gauges, ACK rate, processing p99 |
+| Lost confirm | Attempt marked UNKNOWN | Outbox, retries, duplicate events |
+| NACK / mandatory return | Per-attempt / routing remediation needed | NACK/return counters, event IDs |
+| Physical batch has bad subrecord | Whole envelope may reject | DLQ/de-batch errors, idempotency |
+| Low traffic with large batch count | Partial flushes via `maxWait` | Buffer wait, trailing batch flush |
 
-## 17. Troubleshooting và lỗi thường gặp
+## 17. Troubleshooting and Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Throughput thấp dù broker CPU còn rảnh | Producer chờ confirm từng message | Thử confirm batching/async pipelining |
-| Đổi batch size tăng nhưng p99 xấu | MaxWait, head-of-line wait hoặc disk jitter | Giảm batch/maxWait, đo phân vị |
-| Batch cuối không được gửi | Chỉ flush khi đủ count, thiếu shutdown flush | Flush timer/tail, durable outbox |
-| RAM ứng dụng tăng liên tục | Không giới hạn in-flight count/bytes, completion queue tồn lâu | Backpressure và bounded queues |
-| Nhiều timeout nhưng queue vẫn có message | Confirm response mất, producer retry | UNKNOWN, stable eventId, inbox idempotency |
-| App ghi confirmed dù message không đến queue | ACK nhưng `basic.return` do unroutable | Mandatory returns + binding validation |
-| Channel bị đóng do publish lỗi | Exchange không tồn tại, permissions hoặc protocol error | Sửa topology/ACL, tạo channel mới |
-| Callback xử lý chậm, connection lỗi | JDBC/publish/sleep trong confirm I/O callback | Dời việc sang settlement worker |
-| Đồng thời publish trên cùng channel | Shared channel không thread-safe cho concurrent publishing | Một owner thread/channel hoặc đúng synchronization strategy |
-| `multiple=true` nhưng chỉ remove một map entry | Xử lý cờ multiple sai | Clear pending ≤ tag, release chính xác |
-| NACK toàn batch khiến retry trùng | Sync wait không biết sequence nào fail | Giữ outbox, per-sequence async confirms |
-| `BatchingRabbitTemplate` không batch như mong đợi | Dùng overload `send(...,CorrelationData)` hoặc batch route khác nhau | Kiểm tra API, contract/route, measurements |
-| Poison record làm DLQ cả batch | Physical envelope chứa nhiều records | Cách ly lỗi/de-batch, cân nhắc gửi message riêng |
-| Quorum confirms chậm | Raft replica/disk/network latency | Quorum status, disk IOPS, RTT |
-| Broker connection `blocked` | Memory/disk alarms | Giảm tốc đầu vào, khắc phục resource pressure |
-| Message count=0 nhưng business thiếu event | Unroutable, TTL/overflow, auto-ack crash | Returns, DLQ, source outbox/inbox audit |
+| Low throughput despite idle broker CPU | Producer waits for confirm per message | Test confirm batching or async pipelining |
+| Raising batch size hurts p99 | `maxWait`, head-of-line wait, or disk jitter | Shrink batch/`maxWait`, check percentiles |
+| Trailing batch never sends | Flushes only on full count; missing shutdown flush | Add timer/tail flush and durable outbox |
+| App RAM climbs continuously | Unbounded in-flight counts/bytes; stalled completion queue | Add backpressure and bounded queues |
+| Many timeouts yet messages arrive in queue | Confirm response lost, producer retried | Mark UNKNOWN, keep `eventId`, inbox idempotency |
+| App marks confirmed despite empty queue | ACK alongside `basic.return` (unroutable) | Handle mandatory returns + validate bindings |
+| Channel closes on publish error | Missing exchange, permissions, or protocol error | Fix topology/ACLs, recreate channel |
+| Slow confirm callbacks, connection errors | JDBC/publish/sleep inside confirm I/O callback | Move work to settlement worker |
+| Concurrent publishes on one channel | Unsynchronized shared `Channel` corrupts frames | One owner thread/channel or proper synchronization |
+| `multiple=true` removes only one map entry | Broken `multiple` flag handling | Clear all pending `≤ tag`, release exact permits |
+| Batch NACK causes duplicate retries | Sync wait cannot tell which sequence failed | Keep outbox; use per-sequence async confirms |
+| `BatchingRabbitTemplate` stops batching | Calling `send(..., CorrelationData)` or mixing routes | Check API semantics, route contracts, metrics |
+| Poison subrecord sends whole batch to DLQ | Physical envelope carries multiple records | Isolate errors/de-batch or publish individual messages |
+| Slow quorum confirms | Raft replica/disk/network latency | Check quorum status, disk IOPS, RTT |
+| Broker connection `blocked` | Memory/disk alarms | Throttle ingress, resolve resource pressure |
+| Queue count=0 yet business lost events | Unroutable, TTL/overflow, auto-ack crash | Check returns, DLQ, source outbox/inbox audit |
 
-## 18. Checklist triển khai production
+## 18. Production Deployment Checklist
 
-- [ ] Phân biệt confirm theo lô với **payload batching** và consumer batch ACK.
-- [ ] Chọn batch/window theo throughput **và** p95/p99 latency SLO.
-- [ ] Có `maxCount`, `maxBytes`, `maxWait` và **max in-flight count/bytes**.
-- [ ] Có flush partial batch khi timer hết hạn, khi shutdown và khi traffic thấp.
-- [ ] Không chỉ giữ event chưa gửi trong RAM; có durable outbox/source replay.
-- [ ] Bật publisher confirms trên đúng channel/connection factory.
-- [ ] Xử lý `basic.ack`/`basic.nack` theo cờ `multiple` và sequence đúng channel.
-- [ ] Dùng `mandatory=true`, xử lý publisher returns để phát hiện routing mismatch.
-- [ ] Timeout/disconnect trước confirm là **UNKNOWN**, không phải chắc chắn mất.
-- [ ] Retry giữ business eventId, tạo attemptId mới, backoff/jitter và có idempotent consumers.
-- [ ] Không gọi Rabbit publish hoặc database blocking trực tiếp trong I/O confirm callback.
-- [ ] Không dùng một `Channel` đồng thời trên nhiều thread nếu không có ownership/synchronization được kiểm soát.
-- [ ] Không trộn AMQP transactions và publisher confirms trên cùng channel.
-- [ ] Không mặc định physical batching an toàn cho mỗi-event TTL, DLX hoặc poison handling.
-- [ ] Kiểm soát queue type (classic/quorum), persistence, publisher confirms và broker flow control.
-- [ ] Theo dõi broker memory/disk alarms, connection `flow/blocked`, queue Ready/Unacked/Total.
-- [ ] Đo cả sender throughput, confirmed throughput, consumer business throughput, confirm p95/p99 và E2E p99.
-- [ ] Có benchmark representative payload sizes, WAN RTT, steady-state/burst và failure injections trên lab.
-- [ ] Có quy trình reconcile outbox/inbox, DLQ và data loss/duplicates sau lỗi mạng.
-- [ ] Thử các kịch bản batch tail, partial failure, no-route, timeout và consumer redelivery trước khi rollout.
+- [ ] Distinguished confirm batching from **payload batching** and consumer batch ACKs.
+- [ ] Tuned batch/window sizes against both throughput **and** p95/p99 latency SLOs.
+- [ ] Enforced `maxCount`, `maxBytes`, `maxWait`, and **max in-flight count/bytes**.
+- [ ] Handled partial batch flushes on timer expiry, shutdown, and low traffic.
+- [ ] Never kept unsent events only in RAM; backed by a durable outbox/replayable source.
+- [ ] Enabled publisher confirms on the right channels/connection factories.
+- [ ] Handled `basic.ack`/`basic.nack` `multiple` flags and per-channel sequence tracking accurately.
+- [ ] Enabled `mandatory=true` and handled publisher returns for routing mismatches.
+- [ ] Treated pre-confirm timeouts/disconnects as **UNKNOWN**, never definite non-delivery.
+- [ ] Retries preserve business `eventId`, use fresh `attemptId`, apply backoff/jitter, and pair with idempotent consumers.
+- [ ] Never invoked Rabbit publish or blocking DB calls inside I/O confirm callbacks.
+- [ ] Never published concurrently across threads on one `Channel` without strict ownership/synchronization.
+- [ ] Never mixed AMQP transactions and publisher confirms on the same channel.
+- [ ] Did not assume physical batching is safe when per-event TTL, DLX, or poison isolation is needed.
+- [ ] Monitored queue types (classic/quorum), persistence, publisher confirms, and broker flow control.
+- [ ] Monitored broker memory/disk alarms, `flow/blocked` connections, and queue Ready/Unacked/Total.
+- [ ] Measured sender throughput, confirmed throughput, consumer business throughput, confirm p95/p99, and E2E p99.
+- [ ] Benchmarked representative payload sizes, WAN RTT, steady-state/bursts, and fault injection in lab.
+- [ ] Prepared reconciliation procedures for outbox/inbox, DLQs, and data loss/duplicates after network failures.
+- [ ] Tested batch tails, partial failures, no-route, timeouts, and consumer redeliveries prior to rollout.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Gửi 100 AMQP messages rồi gọi một lần `waitForConfirmsOrDie` khác gì gộp 100 payload thành một AMQP message?
-2. Vì sao chờ publisher confirm **từng message** trên network RTT=20ms giới hạn throughput của một channel đồng bộ?
-3. `Publisher confirm ACK` khác consumer `basicAck` ở đâu?
-4. `basic.ack(tag=10,multiple=true)` có nghĩa gì với outstanding publish sequences?
-5. Tại sao client phải gọi `getNextPublishSeqNo()` trước khi `basicPublish()` nếu tự quản lý confirm correlation?
-6. `waitForConfirmsOrDie` ném exception sau batch 100 message có đồng nghĩa cả 100 đều thất bại không?
-7. Vì sao `maxWait` và `confirmTimeout` là hai đồng hồ khác nhau?
-8. Với `lambda=20 messages/s` và `batchSize=100`, nếu không có timer thì thời gian chờ lấp đầy batch lý tưởng gần bao nhiêu?
-9. Thêm `maxBytes` giải quyết vấn đề gì mà `maxCount` không xử lý được?
-10. Vì sao batching tăng throughput có thể làm p99 latency xấu hơn?
-11. Tại sao phải giới hạn **byte in-flight** bên cạnh số lượng message outstanding?
-12. Vì sao callback publisher confirm không nên gọi blocking JDBC hoặc `basicPublish` trực tiếp?
-13. Một publish nhận ACK nhưng có `basic.return(NO_ROUTE)` nên được đánh dấu trạng thái nào?
-14. Khi connection mất trước confirm, tại sao phải giữ `eventId` cũ nếu retry?
-15. `RabbitTemplate.invoke()` có tác dụng gì đối với scoped publisher confirms?
-16. `BatchingRabbitTemplate` có thay đổi số AMQP messages broker nhận không?
-17. Một physical batch chứa một poison sub-message có thể ảnh hưởng những record khác thế nào?
-18. Nếu broker có memory/disk alarms, việc tăng batch/window có tự giúp broker nhanh hơn không?
-19. Khi nào dùng async pipelined confirms tốt hơn sync batch confirms?
-20. Một bản đo confirmed msg/s cao hơn có đủ để tuyên bố cải thiện end-to-end SLO không?
+1. How does publishing 100 AMQP messages followed by one `waitForConfirmsOrDie` differ from packing 100 payloads into one AMQP message?
+2. Why does waiting for publisher confirms **per message** over a 20 ms RTT throttle a synchronous channel's throughput?
+3. How does a `Publisher confirm ACK` differ from a consumer `basicAck`?
+4. What does `basic.ack(tag=10, multiple=true)` mean for outstanding publish sequences?
+5. Why must a client call `getNextPublishSeqNo()` before `basicPublish()` when managing confirm correlation manually?
+6. Does `waitForConfirmsOrDie` throwing after a 100-message batch mean all 100 failed?
+7. Why are `maxWait` and `confirmTimeout` two distinct clocks?
+8. At `lambda=20 messages/s` and `batchSize=100` with no timer, roughly how long does a batch take to fill?
+9. What problem does `maxBytes` solve that `maxCount` misses?
+10. Why can batching raise throughput while worsening p99 latency?
+11. Why must you cap **in-flight bytes** alongside outstanding message counts?
+12. Why must publisher confirm callbacks never invoke blocking JDBC or `basicPublish` directly?
+13. How should a publish receiving ACK alongside `basic.return(NO_ROUTE)` be classified?
+14. When a connection drops before confirm, why must retries keep the original `eventId`?
+15. What does `RabbitTemplate.invoke()` provide for scoped publisher confirms?
+16. Does `BatchingRabbitTemplate` change the number of AMQP messages the broker receives?
+17. How can one poison sub-message inside a physical batch affect the other records?
+18. If the broker triggers memory/disk alarms, will enlarging batches/windows make the broker faster?
+19. When are async pipelined confirms preferable to synchronous batch confirms?
+20. Is higher confirmed msg/s sufficient to claim improved end-to-end SLOs?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms)
 - [RabbitMQ Tutorial 7 (Java) — Reliable Publishing with Publisher Confirms](https://www.rabbitmq.com/tutorials/tutorial-seven-java)

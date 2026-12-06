@@ -1,58 +1,58 @@
-# Image ID, tag và digest khác nhau thế nào
+# How Image ID, Tag, and Digest Differ
 
-## 1. Vì sao một Docker image có nhiều định danh?
+## 1. Why Does a Docker Image Have Multiple Identifiers?
 
-Một nhóm triển khai ứng dụng từ `registry.example.com/team/api:prod`. Tuần sau, tên `:prod` vẫn giữ nguyên nhưng bản ứng dụng đã khác. Trên Docker host, `docker image inspect` hiện một chuỗi `sha256:...`; trong registry lại hiện một chuỗi SHA-256 khác. Điều này có thể hoàn toàn đúng: **tag, Image ID và digest xác định những đối tượng khác nhau**.
+A team deploys an application from `registry.example.com/team/api:prod`. The following week, the `:prod` name stays the same, yet the application build is different. On the Docker host, `docker image inspect` displays one `sha256:...` string; in the registry, a different SHA-256 string appears. This can be completely normal: **tag, Image ID, and digest identify different objects**.
 
-Trong chương **Image và layer** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, hiểu ba khái niệm này là nền tảng cho Docker Engine, đóng gói bằng Dockerfile/BuildKit, quản lý các lớp filesystem, phát hành qua registry, triển khai bằng Compose và bảo mật chuỗi cung ứng.
+In the **Images and Layers** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, understanding these three concepts is foundational for Docker Engine, packaging with Dockerfile/BuildKit, managing filesystem layers, distributing via registries, deploying with Compose, and supply-chain security.
 
-- **Tag** là tên tham chiếu dễ đọc, ví dụ `nginx:alpine` hoặc `team/api:1.4.2`. Tag có thể được trỏ sang nội dung mới.
-- **Image ID** định danh **image configuration** (config JSON) của image, thường ở dạng `sha256:<64 ký tự hex>`. Docker dùng nó để nhận diện image tại local image store.
-- **Digest** trong `repository@sha256:...` thường là hash của **image manifest** hoặc **image index** trên registry, dùng để pin nội dung artifact.
+- A **Tag** is a human-readable reference name, such as `nginx:alpine` or `team/api:1.4.2`. A tag can be repointed to new content.
+- **Image ID** identifies the **image configuration** (config JSON) of an image, typically in the form `sha256:<64 hex characters>`. Docker uses it to identify an image in the local image store.
+- A **Digest** in `repository@sha256:...` is typically the hash of the **image manifest** or **image index** on the registry, used to pin artifact content.
 
-Sau bài học, bạn có thể đọc và giải thích ba giá trị qua CLI, hiểu vì sao chúng khác nhau, xử lý tình huống image đa nền tảng, và chọn tham chiếu đáng tin cậy cho CI/CD, triển khai, audit và rollback.
+After this lesson, you will be able to read and explain all three values via the CLI, understand why they differ, handle multi-platform image scenarios, and select reliable references for CI/CD, deployment, auditing, and rollback.
 
-> Chuỗi có dấu giữ chỗ như `<64 ký tự hex>` chỉ là ký hiệu minh họa; không phải digest có thể đưa nguyên văn vào Docker CLI. Bài thực hành giả định Docker Engine kết nối được và có quyền pull image công khai.
+> Strings with placeholders such as `<64 hex characters>` are illustrative notation only; they are not valid digests to pass literally into the Docker CLI. The hands-on assumes a reachable Docker Engine with permission to pull public images.
 
-## 2. So sánh ba loại định danh
+## 2. Comparing the Three Types of Identifiers
 
-| Tiêu chí | Tag | Image ID | Digest registry |
+| Criterion | Tag | Image ID | Registry Digest |
 | --- | --- | --- | --- |
-| Ví dụ | `alpine:3.21` | `sha256:abc...` | `alpine@sha256:def...` |
-| Định danh | Tên tham chiếu repository/image | Nội dung JSON **image config** | Nội dung **manifest** hoặc **image index** |
-| Mutable? | **Có**: tag có thể trỏ sang image mới | Nội dung config đổi thì hash phải đổi | Nội dung manifest/index đổi thì digest phải đổi |
-| Xem bằng Docker CLI | `docker image ls`, `.RepoTags` | IMAGE ID, `.Id` trong inspect | `docker pull`, `.RepoDigests`, `image ls --digests` |
-| Phù hợp để | Đặt tên phiên bản và nhánh phát hành | So sánh image config cục bộ | Pin artifact đã publish, audit, triển khai |
-| Điểm hạn chế | Cùng tên có thể là build khác | Không là tham chiếu manifest để pull từ registry | Không tự xác thực người tạo hoặc độ an toàn |
+| Example | `alpine:3.21` | `sha256:abc...` | `alpine@sha256:def...` |
+| Identifies | Repository/image reference name | **Image config** JSON content | **Manifest** or **image index** content |
+| Mutable? | **Yes**: a tag can point to a new image | If config content changes, hash must change | If manifest/index content changes, digest must change |
+| Viewed via Docker CLI | `docker image ls`, `.RepoTags` | IMAGE ID, `.Id` in inspect | `docker pull`, `.RepoDigests`, `image ls --digests` |
+| Best suited for | Naming versions and release channels | Comparing local image configs | Pinning published artifacts, auditing, deployment |
+| Limitation | Same name may be a different build | Not a manifest reference for pulling from a registry | Does not itself verify creator or safety |
 
-Trong bảng, `abc...` và `def...` là viết tắt, không phải checksum hợp lệ. Docker thường rút ngắn cột **IMAGE ID** khi hiển thị; phải dùng `docker image inspect --format '{{.Id}}'` để xem giá trị đầy đủ trước khi so sánh.
+In the table, `abc...` and `def...` are abbreviations, not valid checksums. Docker normally truncates the **IMAGE ID** column when displaying it; use `docker image inspect --format '{{.Id}}'` to view the full value before comparing.
 
-## 3. Cấu trúc image: manifest, config và các layer
+## 3. Image Structure: Manifest, Config, and Layers
 
-Theo định dạng OCI/Docker, một image dành cho platform cụ thể có ba loại dữ liệu quan trọng:
+Under the OCI/Docker format, an image for a specific platform has three key types of data:
 
-1. **Image manifest**: tài liệu JSON mô tả config và danh sách layer blobs qua digest, kích thước và media type.
-2. **Image config**: JSON chứa `Env`, `Cmd`, `Entrypoint`, `User`, `WorkingDir`, OS/architecture, lịch sử build và `rootfs.diff_ids`.
-3. **Filesystem layer blobs**: nội dung filesystem theo lớp, thường được truyền qua registry ở dạng nén. Runtime kết hợp các lớp với writable layer riêng của container.
+1. **Image manifest**: a JSON document describing the config and the list of layer blobs via digest, size, and media type.
+2. **Image config**: JSON containing `Env`, `Cmd`, `Entrypoint`, `User`, `WorkingDir`, OS/architecture, build history, and `rootfs.diff_ids`.
+3. **Filesystem layer blobs**: layered filesystem content, typically transferred through a registry in compressed form. The runtime combines these layers with a container's own writable layer.
 
-Một repository cũng có thể phát hành **image index/manifest list** để gom nhiều manifest theo platform, chẳng hạn `linux/amd64` và `linux/arm64`.
+A repository can also publish an **image index/manifest list** to group multiple platform manifests, such as `linux/amd64` and `linux/arm64`.
 
 ```mermaid
 flowchart TD
-    Tag["repository:tag\nTên có thể thay đổi"] --> Index{"Đối tượng registry"}
-    Index -->|Đa nền tảng| List["OCI image index\nDigest của index"]
-    Index -->|Một nền tảng| ManifestA["Manifest AMD64\nDigest của manifest"]
+    Tag["repository:tag\nMutable name"] --> Index{"Registry object"}
+    Index -->|Multi-platform| List["OCI image index\nIndex digest"]
+    Index -->|Single-platform| ManifestA["Manifest AMD64\nManifest digest"]
     List --> ManifestA
-    List --> ManifestB["Manifest ARM64\nDigest khác"]
+    List --> ManifestB["Manifest ARM64\nDifferent digest"]
     ManifestA --> ConfigA["Config JSON AMD64\nDigest = Image ID"]
-    ManifestA --> LayersA["Compressed layer blobs\nDigests riêng"]
+    ManifestA --> LayersA["Compressed layer blobs\nSeparate digests"]
     ManifestB --> ConfigB["Config JSON ARM64\nDigest = Image ID"]
-    ManifestB --> LayersB["Compressed layer blobs\nDigests riêng"]
+    ManifestB --> LayersB["Compressed layer blobs\nSeparate digests"]
 ```
 
-**Điểm mấu chốt:** không phải mọi `sha256:...` đều được tính trên cùng nội dung. Digest của manifest là hash của **manifest JSON**, Image ID là hash của **config JSON**, còn digest của layer trong manifest thường là hash của **blob đã nén**.
+**Key takeaway:** not every `sha256:...` is computed over the same content. A manifest digest is the hash of the **manifest JSON**, an Image ID is the hash of the **config JSON**, and a layer digest inside a manifest is usually the hash of the **compressed blob**.
 
-Ví dụ cấu trúc manifest đã rút gọn:
+Abbreviated manifest structure example:
 
 ```json
 {
@@ -71,33 +71,33 @@ Ví dụ cấu trúc manifest đã rút gọn:
 }
 ```
 
-Đây là ví dụ **không hợp lệ để push** do dùng các placeholder digest. Nó giúp bạn nhận ra manifest **tham chiếu đến** config và layers nhưng bản thân manifest cũng có digest riêng.
+This example is **not valid for pushing** because it uses placeholder digests. It helps you see that the manifest **references** the config and layers while the manifest itself also has its own digest.
 
-Image config lưu `rootfs.diff_ids`, tức các checksum của nội dung layer **chưa nén**. Chúng thường khác layer blob digest đã nén trong manifest. Lệnh `docker image inspect --format '{{json .RootFS.Layers}}'` hiển thị những DiffID này; không nên so sánh trực tiếp với layer digest của manifest.
+The image config stores `rootfs.diff_ids`, which are checksums of the **uncompressed** layer content. They generally differ from the compressed layer blob digests in the manifest. `docker image inspect --format '{{json .RootFS.Layers}}'` displays these DiffIDs; do not compare them directly against the manifest's layer digests.
 
-Cũng cần nhớ: một số lệnh Dockerfile như `ENV`, `USER` hoặc `CMD` có thể thay config mà không tạo filesystem layer mới. Thay config khiến Image ID có thể đổi dù dữ liệu filesystem giống nhau. Đổi tag, trái lại, không sửa config hoặc layers.
+Also remember: some Dockerfile instructions such as `ENV`, `USER`, or `CMD` can change the config without creating a new filesystem layer. Changing the config can change the Image ID even though filesystem data is identical. Changing a tag, by contrast, modifies neither config nor layers.
 
-## 4. Image ID: định danh nội dung config
+## 4. Image ID: Identifying Config Content
 
-### 4.1. Quan sát Image ID local
+### 4.1. Observing the Local Image ID
 
 ```bash
 docker pull alpine:3.21
 
-# Docker rút ngắn cột IMAGE ID khi hiển thị.
+# Docker shortens the IMAGE ID column when displaying.
 docker image ls alpine
 
-# Giá trị đầy đủ.
+# Full value.
 docker image inspect --format '{{.Id}}' alpine:3.21
 ```
 
-Giá trị đầy đủ thường có dạng:
+The full value typically looks like:
 
 ```text
 sha256:<64-hex-character-config-digest>
 ```
 
-Một image có thể có nhiều tag với **cùng Image ID**. Hãy thử tạo hai tham chiếu local:
+An image can have multiple tags with **the same Image ID**. Try creating two local references:
 
 ```bash
 docker image tag alpine:3.21 image-identity-lab:dev
@@ -108,20 +108,20 @@ docker image inspect --format '{{.Id}}' image-identity-lab:qa
 docker image ls image-identity-lab
 ```
 
-Hai lệnh inspect sẽ trả cùng Image ID vì `docker image tag` chỉ gán thêm tên cho image đã có; nó không build thêm lớp nào và cũng không tự push image lên registry.
+Both inspect commands return the same Image ID because `docker image tag` only assigns an additional name to an existing image; it does not build extra layers and does not automatically push the image to a registry.
 
-Dọn các tag thử nghiệm:
+Clean up the lab tags:
 
 ```bash
 docker image rm image-identity-lab:dev
 docker image rm image-identity-lab:qa
 ```
 
-Gỡ tag không nhất thiết xóa image/layers vì `alpine:3.21` và các tham chiếu khác vẫn có thể sử dụng chúng. Không dùng `docker image prune -a` để dọn bài lab vì lệnh đó có thể tác động image khác.
+Removing a tag does not necessarily remove the image/layers because `alpine:3.21` and other references may still use them. Do not run `docker image prune -a` to clean up the lab because that command can affect other images.
 
-### 4.2. Image ID khác Container ID
+### 4.2. Image ID Differs from Container ID
 
-Một image có thể tạo nhiều container với **Container ID khác nhau**:
+One image can create multiple containers with **different Container IDs**:
 
 ```bash
 docker create --name imageid-a alpine:3.21 sleep 60
@@ -136,58 +136,58 @@ docker inspect --format \
 docker rm imageid-a imageid-b
 ```
 
-`.Id` của hai container khác nhau; `.Image` thường cùng là Image ID của image gốc. Container có vòng đời, writable layer và cấu hình runtime riêng. Không dùng **Container ID** làm định danh image phát hành.
+`.Id` of the two containers differs; `.Image` is normally the same Image ID of the base image. Containers have their own lifecycle, writable layer, and runtime config. Do not use a **Container ID** as a release image identifier.
 
-### 4.3. Khi nào dùng Image ID?
+### 4.3. When to Use Image ID?
 
-Image ID hữu ích để so sánh hai tag **trên cùng host**, xác định image config mà container được tạo từ đó, phát hiện thay đổi metadata sau build hoặc điều tra local image store. Nhưng Image ID không bao gồm tên repository, không tự là manifest/index digest, nên không phải lựa chọn chuẩn để host khác pull image mới từ registry.
+Image ID is useful for comparing two tags **on the same host**, identifying the image config a container was created from, detecting post-build metadata changes, or investigating the local image store. However, Image ID does not include a repository name and is not itself a manifest/index digest, so it is not the standard choice for another host to pull a new image from a registry.
 
-## 5. Tag: tên dễ đọc nhưng có thể di chuyển
+## 5. Tag: Readable Name That Can Move
 
-Cấu trúc tham chiếu quen thuộc:
+Familiar reference syntax:
 
 ```text
 [registry[:port]/][namespace/]repository[:tag]
 ```
 
-Ví dụ `nginx:alpine`, `alpine:3.21`, `registry.example.com/team/api:1.4.2`, `registry.example.com/team/api:prod`.
+Examples: `nginx:alpine`, `alpine:3.21`, `registry.example.com/team/api:1.4.2`, `registry.example.com/team/api:prod`.
 
-Một tag `1.4.2` hay `prod` mang ý nghĩa do nhóm phát hành quy định; Docker không tự bảo đảm tag bất biến hoặc tương ứng một phiên bản mã nguồn cụ thể.
+A tag like `1.4.2` or `prod` carries whatever meaning the release team assigns; Docker does not automatically guarantee that a tag is immutable or maps to a specific source code version.
 
-### 5.1. `latest` không phải “phiên bản mới nhất”
+### 5.1. `latest` Is Not "The Latest Version"
 
-`docker pull alpine` thường tương đương yêu cầu tag `alpine:latest`. Docker không duyệt mọi tag rồi chọn phiên bản có số lớn nhất. `latest` có thể bị cập nhật như các tag khác; nó không chứng minh tính mới, tính ổn định hay mức độ an toàn.
+`docker pull alpine` normally equates to requesting tag `alpine:latest`. Docker does not scan every tag and pick the highest version number. `latest` can be updated just like any other tag; it proves neither freshness, stability, nor safety.
 
-### 5.2. Cùng tag, hai thời điểm có thể khác artifact
+### 5.2. Same Tag, Different Artifacts at Two Points in Time
 
-| Thời điểm | Tên image | Đối tượng mà registry gắn |
+| Time | Image Name | Object Attached by Registry |
 | --- | --- | --- |
-| Thứ Hai | `team/api:prod` | Build A |
-| Thứ Ba | `team/api:prod` | Build B |
-| Thứ Tư | `team/api:prod` | Build B, nhưng host chưa pull lại có thể vẫn giữ A |
+| Monday | `team/api:prod` | Build A |
+| Tuesday | `team/api:prod` | Build B |
+| Wednesday | `team/api:prod` | Build B, though a host that has not re-pulled may still hold A |
 
-`docker pull repo:tag` có thể cập nhật local tag theo nội dung registry hiện tại. `docker run repo:tag` có thể dùng image đã có local theo pull policy, thường không nhất thiết hỏi lại registry khi image tồn tại.
+`docker pull repo:tag` can update a local tag to match current registry content. `docker run repo:tag` may use a locally cached image depending on pull policy, often without querying the registry again when the image already exists locally.
 
 ```bash
-# Yêu cầu kiểm tra/pull từ registry trước khi chạy image lab.
+# Require checking/pulling from the registry before running the lab image.
 docker run --rm --pull=always alpine:3.21 cat /etc/alpine-release
 ```
 
-`--pull=always` không biến tag thành bất biến; nó chỉ tác động cách Docker tìm image ở thời điểm chạy.
+`--pull=always` does not make a tag immutable; it only affects how Docker resolves the image at run time.
 
-### 5.3. Thay tag không tự cập nhật container
+### 5.3. Changing a Tag Does Not Automatically Update Containers
 
-Một container đã được tạo vẫn dùng image/config lúc tạo, kể cả khi tag local được gán lại sang image mới. `docker restart` không rebuild hoặc cập nhật image. Muốn triển khai bản mới cần tạo container mới từ artifact phù hợp, bảo toàn volume và cấu hình cần thiết rồi kiểm tra hoạt động. Trong Compose, `docker compose restart` cũng không thay thế một lần deploy/tái tạo container bằng image mới.
+An already-created container continues using the image/config from when it was created, even if the local tag is reassigned to a new image. `docker restart` does not rebuild or update the image. Deploying a new version requires creating a new container from the appropriate artifact, preserving volumes and necessary configuration, and verifying operation. In Compose, `docker compose restart` likewise does not replace a deploy/recreate of containers with a new image.
 
-## 6. Digest: tham chiếu nội dung manifest/index trên registry
+## 6. Digest: Referencing Manifest/Index Content on a Registry
 
-Một tham chiếu pin digest có dạng:
+A digest-pinned reference has the form:
 
 ```text
 registry.example.com/team/api@sha256:<64-hex>
 ```
 
-Trong trường hợp phổ biến, chuỗi sau `@` định danh **manifest** hoặc **image index** mà registry phân phối. Cách phân biệt:
+In the common case, the string after `@` identifies the **manifest** or **image index** served by the registry. How to distinguish them:
 
 ```text
 Image ID           = sha256( image config JSON )
@@ -197,9 +197,9 @@ Layer blob digest  = sha256( compressed layer content )
 RootFS DiffID      = sha256( uncompressed layer content )
 ```
 
-Vì đối tượng được hash khác nhau, **Image ID không cần bằng registry digest**. Không tự ghép `repo@<image-id>` rồi coi đó là manifest digest để pull.
+Because the hashed objects differ, **Image ID does not have to equal the registry digest**. Do not construct `repo@<image-id>` yourself and assume it is a pullable manifest digest.
 
-### 6.1. Xem RepoDigests
+### 6.1. Viewing RepoDigests
 
 ```bash
 docker pull alpine:3.21
@@ -210,69 +210,69 @@ docker image inspect --format '{{json .RepoDigests}}' alpine:3.21
 docker image ls --digests alpine
 ```
 
-`.RepoDigests` chứa các tham chiếu `repository@sha256:...` đã được Docker ghi nhận. Image mới build local có thể hiện `RepoDigests=[]` và `docker image ls --digests` hiện `<none>` trong cột DIGEST. **Đó không có nghĩa image thiếu Image ID hoặc không chạy được.**
+`.RepoDigests` holds the `repository@sha256:...` references recorded by Docker. A newly locally built image may show `RepoDigests=[]` and `docker image ls --digests` may show `<none>` in the DIGEST column. **That does not mean the image lacks an Image ID or cannot run.**
 
-Khi `docker pull` in `Digest: sha256:...`, giá trị này thường định danh đối tượng manifest/index lấy từ registry. Để biết đó là index đa nền tảng hay manifest riêng, cần xem registry metadata.
+When `docker pull` prints `Digest: sha256:...`, this value typically identifies the manifest/index object fetched from the registry. To tell whether it is a multi-platform index or a single manifest, inspect the registry metadata.
 
-### 6.2. Mutable tag và immutable digest
+### 6.2. Mutable Tags and Immutable Digests
 
-Giả sử `team/api:prod` ban đầu gắn với digest D1, sau đó bị đổi sang D2:
+Suppose `team/api:prod` initially points to digest D1, and is later switched to D2:
 
-- `team/api:prod` hiện trỏ D2.
-- `team/api@sha256:D1` vẫn xác định nội dung cũ, **nếu registry còn giữ và cho phép truy xuất**.
-- `team/api@sha256:D2` xác định nội dung mới.
-- Container đang chạy từ D1 không tự đổi sang D2.
+- `team/api:prod` now points to D2.
+- `team/api@sha256:D1` still identifies the old content, **provided the registry retains it and permits retrieval**.
+- `team/api@sha256:D2` identifies the new content.
+- Containers currently running from D1 do not automatically switch to D2.
 
-Digest pin xác định artifact, nhưng không bảo đảm registry giữ artifact vĩnh viễn. Retention/garbage collection có thể khiến rollback theo digest thất bại nếu đối tượng đã bị xóa.
+Digest pinning identifies the artifact, but it does not guarantee the registry keeps the artifact forever. Retention/garbage collection can cause digest-based rollbacks to fail if the object has already been deleted.
 
-Một số registry có tính năng **immutable tag** để chặn ghi đè tag release. Đó là **chính sách registry**, không phải tính chất vốn có của tag. Ghi digest vẫn có ích cho audit.
+Some registries offer an **immutable tag** feature to block overwriting release tags. That is a **registry policy**, not an inherent property of tags. Recording the digest remains valuable for auditing.
 
-## 7. Multi-platform: cùng index digest, khác Image ID
+## 7. Multi-Platform: Same Index Digest, Different Image IDs
 
-Một image release có thể có `linux/amd64` và `linux/arm64` dưới cùng một tag, thông qua **OCI image index** trỏ tới các manifest theo platform.
+An image release may provide `linux/amd64` and `linux/arm64` under the same tag via an **OCI image index** pointing to per-platform manifests.
 
 ```mermaid
 flowchart TD
-  Index["team/api:1.4\nrepo@sha256:INDEX"] --> List["OCI index\nMột digest chung"]
+  Index["team/api:1.4\nrepo@sha256:INDEX"] --> List["OCI index\nOne shared digest"]
   List --> AMD["Manifest AMD64\nDigest M_amd64"]
   List --> ARM["Manifest ARM64\nDigest M_arm64"]
   AMD --> CfgAMD["Config AMD64\nImage ID C_amd64"]
   ARM --> CfgARM["Config ARM64\nImage ID C_arm64"]
 ```
 
-Khi hai host pull cùng **index digest**:
+When two hosts pull the same **index digest**:
 
-- Host AMD64 thường nhận manifest, config và layers của AMD64.
-- Host ARM64 thường nhận manifest, config và layers của ARM64.
-- Hai host có thể cùng tham chiếu **một index digest** trong khi Image ID khác nhau.
+- The AMD64 host typically receives the AMD64 manifest, config, and layers.
+- The ARM64 host typically receives the ARM64 manifest, config, and layers.
+- Two hosts can reference **the exact same index digest** while having different Image IDs.
 
-Đây là hành vi đúng của image đa nền tảng, không chứng minh hai host đã deploy nhầm release.
+This is correct behavior for multi-platform images, not evidence that the two hosts deployed the wrong release.
 
 ```bash
-# Xem platform thực tế của image cục bộ.
+# View the actual platform of the local image.
 docker image inspect \
   --format '{{.Os}}/{{.Architecture}}' alpine:3.21
 
-# Xem index/manifest từ registry, cần Buildx và mạng.
+# View the index/manifest from the registry (requires Buildx and network).
 docker buildx imagetools inspect docker.io/library/alpine:3.21
 ```
 
-Index có thể bao gồm descriptor dành cho attestation/metadata ngoài manifest thực thi; phải xem media type và platform khi đọc danh sách.
+An index may include descriptors for attestations/metadata alongside runnable manifests; inspect the media type and platform when reading the list.
 
-| Tham chiếu | Điều được cố định | Ý nghĩa khi chạy đa kiến trúc |
+| Reference | What Is Fixed | Meaning in Multi-Arch Execution |
 | --- | --- | --- |
-| `repo:1.4` | Chỉ tên tag, có thể di chuyển | Chọn platform từ index mà tag hiện trỏ đến |
-| `repo@sha256:INDEX` | Nội dung index | Chọn manifest theo platform trong index đã pin |
-| `repo@sha256:M_amd64` | Manifest AMD64 cụ thể | Có thể không phù hợp host ARM64 |
-| Image ID `sha256:C_amd64` | Config image local | Không tự là repository reference để pull |
+| `repo:1.4` | Only the tag name, which can move | Selects platform from whichever index the tag currently points to |
+| `repo@sha256:INDEX` | Index content | Selects the platform manifest within the pinned index |
+| `repo@sha256:M_amd64` | Specific AMD64 manifest | May not fit an ARM64 host |
+| Image ID `sha256:C_amd64` | Local image config | Not by itself a repository reference for pulling |
 
-Các ký hiệu INDEX, M_amd64 và C_amd64 là tên tượng trưng, không phải digest hợp lệ. Với release chạy trên nhiều kiến trúc, pin **index digest** thường giúp xác định rõ tập các biến thể được phát hành.
+The symbols `INDEX`, `M_amd64`, and `C_amd64` are symbolic names, not valid digests. For releases running on multiple architectures, pinning the **index digest** usually clearly identifies the set of published variants.
 
-## 8. Thực hành phân biệt Image ID, tag và RepoDigests
+## 8. Hands-On: Distinguishing Image ID, Tag, and RepoDigests
 
-Bài thực hành dùng Docker Engine được phép sử dụng và chỉ thêm/xóa tên tag local dành riêng cho bài lab. Không cần quyền push lên registry. Nếu image đã có sẵn, bạn vẫn có thể inspect mà không cần pull lại.
+This lab uses an accessible Docker Engine and only adds/removes local tag names dedicated to the lab. No registry push permissions are required. If the image is already cached locally, you can still inspect it without re-pulling.
 
-### Bước 1 — Pull và quan sát cột Docker image
+### Step 1 — Pull and Observe Docker Image Columns
 
 ```bash
 docker version
@@ -280,9 +280,9 @@ docker pull alpine:3.21
 docker image ls --digests alpine
 ```
 
-Ghi lại các cột `REPOSITORY`, `TAG`, `DIGEST` và `IMAGE ID`. Hãy lưu **giá trị thực** tại máy thay vì sử dụng digest sao chép từ một bài viết, bởi registry có thể cập nhật nội dung tag.
+Note the `REPOSITORY`, `TAG`, `DIGEST`, and `IMAGE ID` columns. Record the **actual values** on your machine rather than using a digest copied from an article, because the registry can update tag contents.
 
-### Bước 2 — So sánh ID và RepoDigests
+### Step 2 — Compare ID and RepoDigests
 
 ```bash
 docker image inspect \
@@ -298,9 +298,9 @@ docker image inspect \
   --format 'os={{.Os}} arch={{.Architecture}}' alpine:3.21
 ```
 
-Quan sát: `.Id` xác định config image local; `.RepoDigests` có thể chứa digest của manifest hoặc image index. Hai chuỗi không nhất thiết bằng nhau.
+Observation: `.Id` identifies the local image config; `.RepoDigests` can contain the digest of the manifest or image index. The two strings do not need to match.
 
-### Bước 3 — Thêm hai tag không tạo thêm image
+### Step 3 — Add Two Tags Without Creating Another Image
 
 ```bash
 docker image tag alpine:3.21 identity-lab:dev
@@ -312,9 +312,9 @@ docker image inspect --format '{{.Id}}' identity-lab:qa
 docker image ls identity-lab
 ```
 
-Hai tag mới cùng trỏ đến một Image ID. Nếu số lượng filesystem layer không thay đổi, đó là kết quả mong đợi: gán tên tag mới không tạo layer.
+Both new tags point to the same Image ID. If the number of filesystem layers does not change, that is the expected result: assigning a new tag name does not create layers.
 
-### Bước 4 — Xem filesystem layer DiffIDs
+### Step 4 — View Filesystem Layer DiffIDs
 
 ```bash
 docker image inspect \
@@ -324,9 +324,9 @@ docker image inspect \
 docker image history identity-lab:dev
 ```
 
-`.RootFS.Layers` thường liệt kê **DiffID của layer chưa nén**. `docker image history` mô tả lịch sử lệnh/metadata, không bảo đảm mỗi dòng tương ứng đúng một filesystem layer. Đừng nhầm hai loại thông tin.
+`.RootFS.Layers` typically lists **DiffIDs of uncompressed layers**. `docker image history` describes command/metadata history and does not guarantee each row maps to exactly one filesystem layer. Do not confuse the two types of information.
 
-### Bước 5 — Gỡ chỉ các tag lab
+### Step 5 — Remove Only the Lab Tags
 
 ```bash
 docker image rm identity-lab:dev
@@ -335,47 +335,47 @@ docker image rm identity-lab:qa
 docker image inspect --format '{{.Id}}' alpine:3.21
 ```
 
-Image `alpine:3.21` gốc thường vẫn tồn tại. Nếu Docker báo đối tượng đang được sử dụng, kiểm tra tham chiếu trước khi quyết định thao tác khác; tránh `image prune -a` hoặc ép xóa những image phục vụ công việc ngoài lab.
+The original `alpine:3.21` image usually still exists. If Docker reports an object is in use, check references before deciding what else to do; avoid `image prune -a` or force-removing images used for work outside the lab.
 
-### Bước 6 — Quan sát index tại registry
+### Step 6 — Observe the Index on the Registry
 
-Nếu có Buildx và kết nối registry:
+If Buildx and registry connectivity are available:
 
 ```bash
 docker buildx imagetools inspect docker.io/library/alpine:3.21
 ```
 
-So sánh digest hiển thị trên registry, danh sách platform và Image ID của image cục bộ. Nếu Buildx không được cài, ghi nhận giới hạn môi trường; có thể hoàn thành năm bước đầu mà không cần bước này.
+Compare the digest shown on the registry, the platform list, and the Image ID of your local image. If Buildx is not installed, note the environmental limitation; you can complete the first five steps without this step.
 
-**Kết quả mong đợi:** Bạn giải thích được lý do tag khác nhau nhưng Image ID giống nhau, vì sao Image ID khác registry digest, và vì sao một image index có thể tương ứng nhiều Image ID theo platform.
+**Expected outcome:** You can explain why different tags share the same Image ID, why Image ID differs from registry digest, and why a single image index can correspond to multiple Image IDs across platforms.
 
-## 9. Build, tag, push: định danh nào xuất hiện ở bước nào?
+## 9. Build, Tag, Push: Which Identifier Appears at Each Step?
 
-Một pipeline build và phát hành thường diễn ra theo chuỗi:
+A build and release pipeline typically flows through a sequence:
 
 ```mermaid
 flowchart LR
   A["Source + Dockerfile"] --> B["BuildKit build"]
-  B --> C["Test và scan"]
-  C --> D["Tag phiên bản"]
-  D --> E["Push registry"]
-  E --> F["Ghi manifest/index digest"]
+  B --> C["Test and scan"]
+  C --> D["Version tag"]
+  D --> E["Push to registry"]
+  E --> F["Record manifest/index digest"]
   F --> G["Deploy repo@digest"]
   G --> H["Audit + rollout verification"]
 ```
 
-Ở mỗi chặng:
+At each stage:
 
-- **Build**: Docker/BuildKit tạo các layer và image config. Nếu image được load vào local Docker Engine, có thể dùng Image ID để nhận diện nó.
-- **Tag**: đặt tên dễ đọc, ví dụ `registry.example.com/team/api:1.4.2`. Đây là tham chiếu local cho đến khi được push.
-- **Push**: registry nhận manifest hoặc image index và các blob cần thiết; artifact có **digest của manifest/index được publish**.
-- **Deploy**: môi trường đích pull theo `repository@digest` để xác định chính xác đối tượng mà release đã phê duyệt.
+- **Build**: Docker/BuildKit creates layers and image config. If the image is loaded into the local Docker Engine, Image ID can be used to identify it.
+- **Tag**: assigns a readable name, e.g., `registry.example.com/team/api:1.4.2`. This is a local reference until pushed.
+- **Push**: the registry receives the manifest or image index and required blobs; the artifact acquires a **published manifest/index digest**.
+- **Deploy**: the target environment pulls via `repository@digest` to specify the exact object approved by the release.
 
-Điểm cần tránh là lấy **Image ID cục bộ** của một job build rồi tự coi nó là **digest của registry**. Trong trường hợp Buildx xây dựng đa nền tảng, có thể push một **image index** trực tiếp; không nhất thiết tất cả platform đều được load vào local image store.
+A pitfall to avoid is taking a build job's **local Image ID** and assuming it is the **registry digest**. When Buildx builds multi-platform images, it can push an **image index** directly; not every platform is necessarily loaded into the local image store.
 
-### 9.1. Một Dockerfile minh họa sự khác nhau giữa thay config và thay tag
+### 9.1. A Dockerfile Demonstrating the Difference Between Changing Config and Changing Tag
 
-Trong một thư mục lab riêng, tạo Dockerfile:
+In a separate lab directory, create a Dockerfile:
 
 ```dockerfile
 FROM alpine:3.21
@@ -383,7 +383,7 @@ LABEL org.example.lesson="identity"
 CMD ["sh", "-c", "echo image ready"]
 ```
 
-Build và inspect:
+Build and inspect:
 
 ```bash
 docker build -t identity-build-lab:1.0 .
@@ -393,34 +393,34 @@ docker image tag identity-build-lab:1.0 identity-build-lab:stable
 docker image inspect --format '{{.Id}}' identity-build-lab:stable
 ```
 
-Hai tag cùng Image ID. Nếu sửa giá trị `LABEL` rồi **build lại** vào cùng tag, config có thể đổi và Image ID mới cũng đổi. Việc dùng tag giống nhau không bảo đảm bản build giống nhau. Với reproducible builds, tính tái lập còn phụ thuộc base image, input, toolchain, metadata/timestamp, cấu hình và quy trình build.
+Both tags have the same Image ID. If you edit the `LABEL` value and **rebuild** onto the same tag, the config can change and the new Image ID changes as well. Using the same tag name does not guarantee the same build. With reproducible builds, reproducibility still depends on base image, inputs, toolchain, metadata/timestamps, settings, and the build process.
 
-Dọn tên lab khi xong:
+Clean up the lab names when finished:
 
 ```bash
 docker image rm identity-build-lab:stable
 docker image rm identity-build-lab:1.0
 ```
 
-### 9.2. Registry digest sau push quan trọng thế nào?
+### 9.2. How Important Is the Registry Digest After Push?
 
-Giả sử pipeline đã publish `registry.example.com/team/api:1.4.2`. Cần ghi lại:
+Suppose the pipeline published `registry.example.com/team/api:1.4.2`. Record:
 
-| Thông tin | Ví dụ | Mục đích |
+| Information | Example | Purpose |
 | --- | --- | --- |
-| Repository và tag | `team/api:1.4.2` | Nhận diện phiên bản dễ đọc |
-| Manifest/index digest đã publish | `sha256:...` đầy đủ | Pin đúng artifact từ registry |
-| Platform được build | `linux/amd64`, `linux/arm64` | Chứng minh các biến thể được hỗ trợ |
-| Source commit/build ID | Commit hoặc mã build CI | Truy ngược source/toolchain |
-| Chứng cứ kiểm thử, scan, chữ ký | Artifact CI và attestation | Xác minh chính sách phát hành |
+| Repository and tag | `team/api:1.4.2` | Human-readable version identification |
+| Published manifest/index digest | Full `sha256:...` | Pin the exact artifact from the registry |
+| Built platforms | `linux/amd64`, `linux/arm64` | Document supported variants |
+| Source commit/build ID | Commit or CI build number | Trace back to source/toolchain |
+| Test, scan, signature evidence | CI artifacts and attestations | Verify release policy compliance |
 
-Một số registry hỗ trợ **immutable tag** để cấm ghi đè `1.4.2`. Đây là chính sách registry, không phải quy tắc bắt buộc của Docker tag; vẫn nên ghi digest khi phát hành.
+Some registries support **immutable tags** to forbid overwriting `1.4.2`. This is a registry policy, not an enforced rule of Docker tags; recording the digest on release is still good practice.
 
-## 10. Chọn tag hay digest khi triển khai bằng Docker Compose
+## 10. Choosing Tag vs. Digest When Deploying with Docker Compose
 
-### 10.1. Môi trường phát triển
+### 10.1. Development Environments
 
-Với development, tag dễ đọc thường thuận tiện:
+In development, readable tags are often convenient:
 
 ```yaml
 services:
@@ -430,24 +430,24 @@ services:
       - "127.0.0.1:8080:8080"
 ```
 
-Tag `dev` có thể thay đổi sau mỗi lần push. Việc kéo image mới và tái tạo container phụ thuộc thao tác triển khai và pull policy. Chỉ `docker compose restart` container hiện có sẽ **không tự thay thế image**.
+The `dev` tag can change after every push. Pulling the new image and recreating the container depend on deployment actions and pull policy. Simply running `docker compose restart` on existing containers will **not automatically replace the image**.
 
-### 10.2. Môi trường cần khả năng truy vết
+### 10.2. Environments Requiring Traceability
 
-Trong deployment đã phê duyệt, có thể dùng reference **repository@digest**:
+In approved deployments, you can use a **repository@digest** reference:
 
 ```yaml
 services:
   api:
-    # Thay placeholder bằng digest thực đã xác nhận từ registry.
+    # Replace placeholder with an actual confirmed digest from the registry.
     image: "registry.example.com/team/api@sha256:<64-hex-digest>"
     ports:
       - "127.0.0.1:8080:8080"
 ```
 
-Mẫu chứa `<64-hex-digest>` chưa chạy được nguyên văn. Trong thực tế, CI/CD thường chèn digest thật vào manifest/config triển khai hoặc cấp biến môi trường đã kiểm tra; không copy ví dụ có placeholder để triển khai.
+Examples containing `<64-hex-digest>` are not runnable verbatim. In practice, CI/CD typically injects the real digest into the deployment manifest/config or provides vetted environment variables; do not copy placeholder examples for deployment.
 
-Nếu đã tạo cấu hình hợp lệ, kiểm tra:
+Once you have a valid configuration, validate:
 
 ```bash
 docker compose config
@@ -455,61 +455,61 @@ docker compose up -d
 docker compose ps
 ```
 
-`docker compose config` chỉ xác minh cấu hình sau nội suy; không tự chứng minh registry có artifact, image có chữ ký, ứng dụng có thể chạy hay database tương thích.
+`docker compose config` only validates the configuration after interpolation; it does not prove the registry holds the artifact, the image is signed, the application can run, or the database is compatible.
 
-Trong một số reference hợp lệ, tag và digest có thể xuất hiện cùng lúc như `repo:tag@sha256:digest`; khi có digest, **nội dung được pin theo digest**. Để người vận hành dễ nhận diện, có thể dùng `repo@digest` trong triển khai và ghi tag phiên bản ở metadata release riêng.
+In some valid references, tag and digest can appear together such as `repo:tag@sha256:digest`; when a digest is present, **content is pinned by the digest**. For operator readability, you can use `repo@digest` in deployments and record the version tag in separate release metadata.
 
-### 10.3. Rollback cần digest cũ và artifact còn tồn tại
+### 10.3. Rollback Requires the Old Digest and an Existing Artifact
 
-Nếu tag `prod` đã chuyển từ build A sang build B, gọi lại `repo:prod` **không khôi phục A**. Cần dùng digest D1 của build A đã lưu từ release trước, đồng thời bảo đảm registry còn giữ D1.
+If the `prod` tag moved from build A to build B, calling `repo:prod` again **does not restore A**. You need build A's digest D1 saved from the previous release, while ensuring the registry still retains D1.
 
-Nhưng pin digest mới chỉ giải quyết **đúng image artifact**. Rollback có thể vẫn thất bại nếu schema database đã migration không tương thích, dữ liệu/volume thay đổi, secret/config không còn hoặc giao thức dependency không tương thích. Vì vậy cần kiểm thử cả rollback ứng dụng và dữ liệu.
+However, pinning a digest only solves getting **the right image artifact**. Rollback can still fail if database schemas underwent incompatible migrations, volume/data changed, secrets/configs are gone, or dependency protocols are incompatible. Therefore, test both application and data rollback.
 
-### 10.4. Pin base image trong Dockerfile
+### 10.4. Pinning Base Images in a Dockerfile
 
-Ngoài deployment, digest cũng có thể xuất hiện khi chọn base image:
+Beyond deployments, digests can also appear when selecting a base image:
 
 ```dockerfile
-# Ví dụ định dạng; phải thay digest giữ chỗ bằng digest thật.
+# Format example; replace placeholder digest with a real digest.
 FROM alpine:3.21@sha256:<64-hex-digest>
 ```
 
-Cách này làm rõ **base artifact** được dùng để build. Khi release cần cập nhật bản vá bảo mật, pipeline phải chủ động chọn digest mới, build/test/scan rồi phát hành artifact mới. Image index digest có thể phục vụ nhiều platform; digest manifest riêng cần khớp platform build đích.
+This makes the **base artifact** used for the build explicit. When a release needs security patches, the pipeline must deliberately pick a new digest, build/test/scan, and publish a new artifact. An image index digest can serve multiple platforms; an individual manifest digest must match the target build platform.
 
-## 11. Digest pin và bảo mật chuỗi cung ứng
+## 11. Digest Pinning and Supply-Chain Security
 
-Digest là cơ sở cho tính toàn vẹn và khả năng truy vết: một tag bị ghi đè không làm cùng chuỗi digest bất ngờ chỉ sang nội dung khác. Tuy nhiên, **content hash không chứng minh nguồn gốc đáng tin, trạng thái không có lỗ hổng hoặc tính hợp pháp của image**. Một image độc hại vẫn có digest hợp lệ.
+Digests are the foundation for integrity and traceability: an overwritten tag cannot silently make the same digest string point to different content. However, **a content hash does not prove a trusted source, absence of vulnerabilities, or legitimacy of the image**. A malicious image still has a valid digest.
 
-| Mục tiêu | Digest hỗ trợ | Cần bổ sung |
+| Goal | What Digest Supports | What Must Be Added |
 | --- | --- | --- |
-| Triển khai đúng bytes image đã xác nhận | Pin manifest/index đã publish | Registry có khả năng lưu giữ và phân phối artifact |
-| Phát hiện tag đã thay đổi | So sánh digest trước/sau | Metadata release, giám sát quyền ghi registry |
-| Xác minh nguồn gốc image | Digest định danh đối tượng cần xác minh | Chữ ký, provenance/attestation, danh tính builder |
-| Phát hiện dependency có lỗ hổng | Scan cùng artifact được deploy | SBOM, vulnerability scanner, chính sách cập nhật |
-| Vận hành dịch vụ ổn định | Tái triển khai đúng image | Healthcheck, tài nguyên, network, dữ liệu và backup |
-| Rollback | Ghi digest release cũ | Artifact retention và kiểm tra migration/tính tương thích |
+| Deploy exact verified image bytes | Pin published manifest/index | Registry retention and artifact distribution capability |
+| Detect tag mutation | Compare before/after digests | Release metadata, monitoring registry write permissions |
+| Verify image provenance | Digest identifies the object to verify | Signatures, provenance/attestation, builder identity |
+| Detect vulnerable dependencies | Scan the exact deployed artifact | SBOM, vulnerability scanner, update policy |
+| Stable service operation | Redeploy exact image | Healthchecks, resources, networking, data, and backups |
+| Rollback | Record old release digest | Artifact retention and migration/compatibility checks |
 
-Pin digest cũng có thể khiến một image cũ tồn tại lâu nếu không có quy trình cập nhật. Vì vậy, cần chu kỳ review CVE, cập nhật base/dependency, build lại bằng Dockerfile/BuildKit, kiểm thử, phát hành digest **mới** và triển khai có kiểm soát.
+Digest pinning can also leave an old image running too long if no update process exists. Therefore, establish cycles to review CVEs, update bases/dependencies, rebuild with Dockerfile/BuildKit, test, publish a **new** digest, and deploy in a controlled manner.
 
-Trong hệ thống có nhiều platform, chữ ký/attestation và chính sách kiểm tra cũng cần hiểu **đối tượng nào đang được ký**: index release, manifest riêng hoặc artifact khác. Không chỉ so sánh chuỗi SHA-256 một cách cơ học.
+In multi-platform systems, signing/attestation and verification policies also require understanding **which object is being signed**: the release index, individual manifests, or other artifacts. Do not merely compare SHA-256 strings mechanically.
 
-## 12. Những suy luận sai và lỗi thường gặp
+## 12. Common Misconceptions and Errors
 
-| Triệu chứng/suy luận | Nguyên nhân | Cách xác minh |
+| Symptom / Misconception | Cause | How to Verify |
 | --- | --- | --- |
-| Hai tag khác nhau chắc phải là hai image khác | Nhiều tag cùng trỏ config image local | So sánh `.Id` của hai tham chiếu |
-| Image ID không bằng digest khi pull | Config digest khác manifest/index digest | So sánh `.Id`, `.RepoDigests` và cấu trúc OCI |
-| Cột DIGEST là `<none>` | Image build local chưa có RepoDigest được ghi nhận | Xem `.RepoDigests`; image vẫn có Image ID |
-| Cùng tag nhưng hai host chạy khác code | Tag bị đổi; host pull ở thời điểm khác nhau hoặc cache cũ | Đọc digest, platform và thời điểm pull |
-| Cùng index digest nhưng Image ID khác | Host chọn AMD64/ARM64 config khác nhau | Xem `.Os`/`.Architecture` và image index |
-| `latest` chưa có bản vá mới | `latest` là tag thông thường, không được bảo đảm mới nhất | Kiểm tra nội dung release, digest và metadata |
-| Sau `docker restart` ứng dụng vẫn phiên bản cũ | Restart không tái tạo container từ image mới | Pull/build rồi tạo lại container |
-| `manifest unknown` khi pull digest | Sai repository/digest, không còn blob, quyền registry hoặc loại manifest không hỗ trợ | Kiểm tra repo, digest, credentials, retention, registry |
-| `no matching manifest for linux/...` | Index thiếu biến thể tương ứng platform | Inspect index; chọn image/platform đúng |
-| Digest hợp lệ nhưng image có lỗ hổng | Hash không xác thực chất lượng hay nguồn | SBOM, scan, signature/provenance và chính sách |
-| Rollback theo digest thất bại | Artifact đã bị xóa hoặc hệ thống ngoài image không tương thích | Retention, backup/mirror, migration và config |
+| Two different tags must be two different images | Multiple tags point to the same local image config | Compare `.Id` of both references |
+| Image ID does not match digest from pull | Config digest differs from manifest/index digest | Compare `.Id`, `.RepoDigests`, and OCI structure |
+| DIGEST column shows `<none>` | Locally built image has no recorded RepoDigest yet | Check `.RepoDigests`; image still has an Image ID |
+| Same tag but two hosts run different code | Tag changed; hosts pulled at different times or stale cache | Read digest, platform, and pull timestamp |
+| Same index digest but different Image IDs | Hosts selected different AMD64/ARM64 configs | Check `.Os`/`.Architecture` and image index |
+| `latest` lacks the newest patch | `latest` is a regular tag, not guaranteed newest | Check release contents, digest, and metadata |
+| After `docker restart` app still runs old version | Restart does not recreate container from new image | Pull/build and recreate the container |
+| `manifest unknown` when pulling by digest | Wrong repository/digest, missing blob, registry permissions, or unsupported manifest type | Check repo, digest, credentials, retention, registry |
+| `no matching manifest for linux/...` | Index lacks variant for that platform | Inspect index; choose matching image/platform |
+| Valid digest yet image has vulnerabilities | Hash does not certify quality or origin | SBOM, scanning, signature/provenance, and policies |
+| Digest-based rollback fails | Artifact deleted or external systems incompatible | Retention, backup/mirror, migrations, and config |
 
-Quy trình xem nhanh metadata của image local:
+Quick workflow for inspecting local image metadata:
 
 ```bash
 docker image inspect \
@@ -526,44 +526,43 @@ docker image inspect \
 docker image ls --digests alpine
 ```
 
-Đọc lần lượt **ID local → tên tag/digest → platform → DiffIDs**. Để xác định đối tượng chính xác trên registry, kiểm tra tiếp manifest/index thông qua registry hoặc Buildx.
+Read in order: **local ID → tag/digest names → platform → DiffIDs**. To determine the exact object on the registry, further inspect the manifest/index via the registry or Buildx.
 
-## 13. Tình huống và bài tự kiểm tra
+## 13. Scenarios and Self-Check Exercises
 
-### Tình huống A: Staging và production cùng tag `prod`
+### Scenario A: Staging and Production Share the `prod` Tag
 
-Hai môi trường đều khai báo `team/api:prod`. Staging đã pull tag sau bản push mới, production vẫn chạy container được tạo trước đó.
+Both environments specify `team/api:prod`. Staging pulled the tag after a new push, while production still runs containers created earlier.
 
-Hãy giải thích vì sao cấu hình tag giống nhau chưa chứng minh hai môi trường chạy cùng artifact. Đề xuất dùng repository@digest đã phê duyệt và ghi lại platform, thông tin CI cùng các phép kiểm tra readiness sau rollout.
+Explain why identical tag configuration does not prove both environments run the same artifact. Recommend using an approved `repository@digest` and recording platform, CI details, and post-rollout readiness checks.
 
-### Tình huống B: Index đa nền tảng
+### Scenario B: Multi-Platform Index
 
-Pipeline phát hành một OCI index cho `linux/amd64` và `linux/arm64`. Hai host pull cùng `repo@sha256:INDEX` nhưng `docker image inspect .Id` khác nhau.
+A pipeline publishes an OCI index for `linux/amd64` and `linux/arm64`. Two hosts pull the same `repo@sha256:INDEX`, yet `docker image inspect .Id` differs.
 
-Hãy mô tả lần lượt các đối tượng hash: **index → manifest theo platform → image config → layer blobs**. Giải thích vì sao cùng index digest và khác Image ID hoàn toàn không mâu thuẫn.
+Describe the sequence of hashed objects: **index → platform manifest → image config → layer blobs**. Explain why having the same index digest and different Image IDs is completely consistent.
 
-### Tình huống C: Đổi tag nhưng không build lại
+### Scenario C: Retagging Without Rebuilding
 
-Bạn đã pull `alpine:3.21` rồi chạy `docker image tag alpine:3.21 identity-lab:qa`. Image ID không đổi.
+You pulled `alpine:3.21` and ran `docker image tag alpine:3.21 identity-lab:qa`. The Image ID did not change.
 
-Hãy chỉ ra phần nào đã thay đổi trong **tham chiếu tên**, phần nào giữ nguyên trong **config/layers**, và vì sao không thể kết luận image đã được publish lên registry.
+Point out what changed in the **name reference**, what stayed the same in **config/layers**, and why you cannot conclude the image has been published to a registry.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Image ID là digest của đối tượng nào?
-2. Tag `latest` có chắc chứa bản mới nhất của ứng dụng không?
-3. Vì sao hai tag khác nhau có thể cùng Image ID?
-4. Vì sao Image ID thường khác `repository@sha256:digest`?
-5. `RootFS.Layers` lưu DiffIDs và manifest lưu layer blob digests: hai giá trị này hash nội dung giống nhau không?
-6. Khi nào `.RepoDigests` có thể rỗng dù image dùng được?
-7. Vì sao một OCI image index digest có thể ứng với nhiều Image ID?
-8. Lệnh `docker restart` có làm container đang chạy nhận image mới từ tag không?
-9. Pin digest mang lại lợi ích gì cho audit và rollback, và còn giới hạn nào?
-10. Vì sao digest không đủ để chứng minh image được tạo bởi pipeline đáng tin?
-11. Khi phát hành multi-platform, nên ghi metadata gì ngoài tag phiên bản?
-12. Vì sao người vận hành cần xác minh registry retention trước khi hứa rollback theo digest?
+1. Which object is an Image ID the digest of?
+2. Is the `latest` tag guaranteed to contain the newest application version?
+3. Why can two different tags have the same Image ID?
+4. Why does Image ID usually differ from `repository@sha256:digest`?
+5. `RootFS.Layers` stores DiffIDs and the manifest stores layer blob digests: do these two hash identical content?
+6. When can `.RepoDigests` be empty even though the image is usable?
+7. Why can one OCI image index digest correspond to multiple Image IDs?
+8. Does `docker restart` make a running container pick up a new image from a tag?
+9. What benefits does digest pinning bring to auditing and rollback, and what limitations remain?
+10. Why is a digest insufficient to prove an image was built by a trusted pipeline?
+11. When releasing multi-platform images, what metadata should be recorded besides the version tag?
+12. Why must operators verify registry retention before promising digest-based rollback?
 
-**Bài thực hành:** Hoàn thành sáu bước ở mục 8 rồi tạo bảng **Tên tham chiếu — Nội dung được định danh — Có thể thay đổi hay không** cho Image ID, tag, manifest digest, index digest và layer DiffID. Dựa trên output thật, giải thích được hai tình huống: “cùng tag nhưng khác Image ID” và “cùng index digest nhưng khác Image ID”.
+**Hands-on assignment:** Complete the six steps in Section 8, then build a table of **Reference Name — Identified Object — Mutable or Not** covering Image ID, tag, manifest digest, index digest, and layer DiffID. Using actual output, explain two scenarios: "same tag but different Image IDs" and "same index digest but different Image IDs."
 
-**Ghi nhớ:** **Tag** trả lời “tên này hiện trỏ tới đâu?”, **Image ID** trả lời “image config local là nội dung nào?”, còn **repository@digest** trả lời “manifest hoặc index cụ thể nào được tham chiếu trên registry?”. Khi release cần truy vết, dùng tag để dễ đọc nhưng ghi và triển khai bằng digest đã kiểm chứng, kèm platform, provenance và chính sách bảo mật phù hợp.
-
+**Key takeaway:** **Tag** answers "where does this name currently point?", **Image ID** answers "what is the local image config content?", and **repository@digest** answers "which specific manifest or index is referenced on the registry?" When releases require traceability, use tags for readability, but record and deploy verified digests along with platform, provenance, and appropriate security policies.

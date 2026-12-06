@@ -1,34 +1,34 @@
-# Ảnh hưởng của sai lệch đồng hồ và tác vụ nền bị chậm
+# Impact of Clock Skew and Delayed Background Tasks
 
-## 1. Bối cảnh: một lease có thể hết hạn ngay khi ứng dụng còn đang chạy
+## 1. Context: A Lease Can Expire Even While the Application Is Running
 
-Trong **Spring Vault**, ứng dụng Java dùng `VaultTemplate` hoặc `VaultOperations` để truy cập HashiCorp Vault. Với một số secrets engine như **Database**, Vault có thể cấp một bí mật **động** kèm `lease_id`, `lease_duration` và cờ `renewable`. Ví dụ, ứng dụng đặt hàng được cấp username/password tạm thời cho database để thiết lập connection pool.
+In **Spring Vault**, Java applications use `VaultTemplate` or `VaultOperations` to access HashiCorp Vault. For certain secrets engines such as **Database**, Vault can issue a **dynamic** secret accompanied by a `lease_id`, `lease_duration`, and `renewable` flag. For example, an ordering application receives a temporary database username/password to initialize a connection pool.
 
-Một lease không tồn tại mãi: Vault quyết định thời điểm credential hết hiệu lực theo chính sách của backend. Trong khi đó, ứng dụng thường dựa vào lịch của **tác vụ nền** để gia hạn lease hoặc xin credential mới. Nếu đồng hồ máy ứng dụng lệch, hệ thống bị tạm dừng lâu, HTTP request chậm hoặc scheduler không được thực thi đúng lúc, credential có thể hết hạn trước khi ứng dụng kịp xử lý.
+A lease does not last forever: Vault decides when the credential becomes invalid according to backend policies. Meanwhile, the application typically relies on a **background task** schedule to renew the lease or request new credentials. If the application host's clock skews, the system freezes for a long pause, HTTP requests slow down, or the scheduler fails to run on time, the credential can expire before the application acts.
 
-Điều nguy hiểm nhất không phải chỉ là API gia hạn trả lỗi. Ứng dụng có thể **tiếp tục đưa credential cũ vào các kết nối mới** sau khi Vault đã thu hồi quyền, khiến request nghiệp vụ đồng loạt thất bại. Cần phân biệt ba yếu tố:
+The greatest danger is not merely that the renewal API returns an error. The application may **continue feeding the old credential into new connections** after Vault revoked access, causing business requests to fail en masse. Three elements must be distinguished:
 
-- **Thời hạn do Vault kiểm soát:** server và secrets engine quyết định tính hợp lệ cuối cùng của lease.
-- **Ước lượng cục bộ:** ứng dụng dùng TTL và thời gian đã trôi qua để dự đoán khi nào cần renew/rotate.
-- **Khả năng thực thi nền:** thread, scheduler, mạng và hệ điều hành có bảo đảm tác vụ diễn ra đủ sớm hay không.
+- **Server-controlled expiration:** Vault and the secrets engine determine the final validity of the lease.
+- **Local estimation:** the application uses TTL and elapsed time to predict when to renew/rotate.
+- **Background execution reliability:** whether threads, the scheduler, the network, and the OS ensure the task runs early enough.
 
-Bài thuộc chương **Vòng đời lease**, tập trung vào ảnh hưởng của **clock skew/clock adjustment** và **scheduled/background task delay**; đồng thời chỉ ra cách tổ chức renew, rotation, giám sát và kiểm thử với Spring Vault.
+This lesson belongs to the **Lease Lifecycle** chapter and focuses on the impact of **clock skew/clock adjustment** and **scheduled/background task delay**, while showing how to structure renewal, rotation, monitoring, and testing in Spring Vault.
 
-> TTL do Vault trả về là thông tin để **lập lịch an toàn**, không phải lời hứa ứng dụng có thể dùng bí mật tới sát giây cuối. Vault có thể revoke lease sớm theo yêu cầu quản trị, token bị thu hồi hoặc backend thay đổi.
+> The TTL returned by Vault is information for **safe scheduling**, not a promise that the application can use the secret right up to the final second. Vault can revoke a lease early upon administrative action, token revocation, or backend changes.
 
-## 2. Phân biệt lease, token và giá trị secret
+## 2. Distinguishing Leases, Tokens, and Secret Values
 
-| Đối tượng | Ví dụ | Ai quản lý vòng đời? | Khi hết hạn |
+| Object | Example | Who Manages the Lifecycle? | Upon Expiration |
 | --- | --- | --- | --- |
-| **Vault client token** | Token từ Kubernetes/AppRole/AWS auth | Auth/session manager, Vault token subsystem | Các request Vault mang token đó bị từ chối |
-| **Dynamic secret lease** | `database/creds/order-app` cấp database username/password | Vault secrets engine và lease manager của ứng dụng | Credential có thể bị revoke, kết nối mới có thể không đăng nhập được |
-| **KV v2 secret** | `kv/apps/order-service` | Chính sách xoay vòng giá trị KV, không phải cơ chế lease của dynamic secret | KV value không tự động trở thành lease có thể renew |
-| **PKI certificate** | Chứng chỉ được cấp bởi PKI engine | Thời hạn chứng chỉ, quản lý cấp lại/thu hồi theo backend | Chứng chỉ có `NotAfter` và có thể bị bên xác minh từ chối |
-| **Transit ciphertext** | Bản mã trả về từ `transit/encrypt/...` | Chính sách key/version Transit | Ciphertext không phải một lease cần renew |
+| **Vault client token** | Token from Kubernetes/AppRole/AWS auth | Auth/session manager, Vault token subsystem | Vault requests bearing that token are rejected |
+| **Dynamic secret lease** | `database/creds/order-app` issuing DB username/password | Vault secrets engine and application lease manager | Credential may be revoked; new connections may fail authentication |
+| **KV v2 secret** | `kv/apps/order-service` | KV value rotation policy, not dynamic secret lease mechanics | KV values do not automatically become renewable leases |
+| **PKI certificate** | Certificate issued by PKI engine | Certificate lifetime, backend re-issuance/revocation management | Certificate has `NotAfter` and may be rejected by verifiers |
+| **Transit ciphertext** | Ciphertext returned by `transit/encrypt/...` | Transit key/version policies | Ciphertext is not a lease requiring renewal |
 
-`VaultSessionManager` quản lý phiên **token dùng để gọi Vault**. Những bí mật động mà ứng dụng đã lấy có **vòng đời lease khác**. Token còn hiệu lực không chứng minh database credential vẫn hợp lệ; ngược lại, token hết hạn có thể làm việc renew lease thất bại dù database credential chưa đến TTL.
+`VaultSessionManager` manages the session **token used to call Vault**. Dynamic secrets fetched by the application have a **different lease lifecycle**. A valid token does not prove database credentials remain valid; conversely, an expired token can cause lease renewal to fail even if the database credential has not reached its TTL yet.
 
-Với **dynamic secret**, một phản hồi minh họa có dạng:
+For a **dynamic secret**, an illustrative response looks like:
 
 ```json
 {
@@ -42,72 +42,72 @@ Với **dynamic secret**, một phản hồi minh họa có dạng:
 }
 ```
 
-`lease_duration` trong ví dụ là **số giây**. Giá trị này chỉ minh họa; đừng ghi mật khẩu hoặc cả payload vào log. Trong thực tế, TTL được giới hạn bởi backend role, mount, token và cấu hình Vault; quyền renew có thể bị từ chối bất cứ lúc nào.
+`lease_duration` in this example is in **seconds**. These values are illustrative only; never log passwords or the entire payload. In practice, TTL is bounded by backend roles, mounts, tokens, and Vault configuration; renewal eligibility can be denied at any time.
 
-## 3. Sai lệch đồng hồ ảnh hưởng đến lease như thế nào?
+## 3. How Does Clock Skew Affect Leases?
 
-Hãy hình dung Vault cấp credential có TTL 90 giây tại thời điểm server là 12:00:00 UTC. Máy Java đang lệch giờ +2 phút và hiển thị 12:02:00. Nếu ứng dụng tự đặt “lease hết hạn lúc 12:03:30 theo đồng hồ máy” rồi sử dụng phép so sánh với đồng hồ wall-clock dễ bị chỉnh lại, lịch renew và các quyết định an toàn có thể bị sai khi hệ thống đồng bộ thời gian.
+Imagine Vault issues a credential with a 90-second TTL when server time is 12:00:00 UTC. The Java host clock is skewed +2 minutes and reads 12:02:00. If the application calculates "lease expires at 12:03:30 on host clock" and relies on wall-clock comparisons susceptible to adjustment, renewal schedules and safety checks can go wrong when time synchronizes.
 
-Quan trọng: **Clock skew không tự làm Vault kéo dài TTL theo đồng hồ client**. Vault xác định hiệu lực lease phía server. Sai lệch đồng hồ ảnh hưởng tới **cách ứng dụng ước lượng và lập lịch**, cũng như TLS/JWT/metadata có timestamp nếu cơ chế xác thực phụ thuộc thời gian.
+Crucial point: **clock skew never makes Vault extend a TTL to match the client's clock**. Vault enforces lease validity server-side. Clock skew affects **how the application estimates and schedules**, as well as TLS/JWT/timestamped metadata when authentication depends on time.
 
-### 3.1. Ba nguồn thời gian cần tách biệt
+### 3.1. Three Time Sources to Keep Separate
 
-| Nguồn | Dùng cho | Rủi ro |
+| Source | Used For | Risk |
 | --- | --- | --- |
-| **Vault/server clock** | TTL thực tế, thời điểm lease hết hạn, kiểm tra token/credential | Độ chính xác và đồng bộ server/cluster ảnh hưởng hệ thống |
-| **Wall-clock của ứng dụng** (`Instant.now()`, `System.currentTimeMillis()`) | Timestamp log, audit, hiển thị thời gian tuyệt đối | Có thể nhảy tiến/lùi vì NTP, thay đổi đồng hồ thủ công hoặc lỗi cấu hình |
-| **Monotonic elapsed time** (`System.nanoTime()`) | Đo khoảng thời gian đã trôi qua trong một tiến trình | Không phải UTC; không bền qua restart, hành vi sleep/suspend phụ thuộc nền tảng |
+| **Vault/server clock** | Actual TTL, lease expiration timestamp, token/credential checks | Server/cluster clock accuracy and synchronization affect the system |
+| **Application wall-clock** (`Instant.now()`, `System.currentTimeMillis()`) | Log timestamps, audits, absolute time display | Can jump forward or backward due to NTP, manual edits, or misconfiguration |
+| **Monotonic elapsed time** (`System.nanoTime()`) | Measuring elapsed intervals within a single process | Not UTC; does not survive restarts; sleep/suspend behavior varies by platform |
 
-**Quy tắc:** Khi cần biết “đã trôi qua bao lâu kể từ lúc bắt đầu request xin lease?”, ưu tiên đồng hồ đo **elapsed time**. Không lấy timestamp UTC của server rồi trừ trực tiếp `Instant.now()` phía client mà bỏ qua clock skew và thời gian truyền mạng.
+**Rule:** when you need to know "how much time has elapsed since starting the lease request?", prefer an **elapsed-time** clock. Never take a server UTC timestamp and subtract client `Instant.now()` directly while ignoring clock skew and network transit time.
 
-Đồng bộ NTP/chrony cho cả Vault và ứng dụng vẫn quan trọng vì TLS, JWT, event timestamps, audit correlation và các thành phần có so sánh thời gian tuyệt đối. Tuy nhiên, đồng bộ tốt **không thay thế** chiến lược renew sớm và khả năng phục hồi khi scheduler trễ.
+NTP/chrony synchronization for both Vault and applications remains important for TLS, JWTs, event timestamps, audit correlation, and components comparing absolute timestamps. Still, good clock sync **does not replace** early renewal strategies and recovery when schedulers lag.
 
-### 3.2. Lệch đồng hồ tiến và lùi
+### 3.2. Forward and Backward Clock Jumps
 
-Giả sử code sai như sau:
+Consider this flawed code:
 
 ```java
-// Chỉ minh họa lỗi thiết kế: deadline bằng wall-clock rồi so sánh về sau.
+// Design flaw illustration only: wall-clock deadline compared later.
 Instant expiresAt = Instant.now().plusSeconds(leaseDurationSeconds);
 
-// Trong lần kiểm tra tiếp theo:
+// On a later check:
 boolean expired = Instant.now().isAfter(expiresAt);
 ```
 
-- Nếu hệ thống **chỉnh đồng hồ tiến** sau lúc nhận lease, code có thể cho rằng lease đã hết hạn quá sớm; gây renew/rotate không cần thiết.
-- Nếu hệ thống **chỉnh đồng hồ lùi**, code có thể tưởng lease còn lâu, trì hoãn renew cho tới khi Vault đã hết hạn.
-- Nếu ứng dụng **restart**, một deadline chỉ lưu trong memory của tiến trình trước không thể được phục hồi bằng `System.nanoTime()` của tiến trình mới.
+- If the system **steps the clock forward** after receiving the lease, the code may think the lease expired early, causing unnecessary renewals/rotations.
+- If the system **steps the clock backward**, the code may assume plenty of time remains, delaying renewal until Vault has already expired the lease.
+- If the application **restarts**, an in-memory deadline from the previous process cannot be recovered via `System.nanoTime()` in the new process.
 
-Các trường hợp trên lý giải vì sao không nên xây toàn bộ vòng đời dynamic secret bằng một phép so sánh wall-clock đơn giản.
+These cases explain why an entire dynamic secret lifecycle must never rest on a naive wall-clock comparison.
 
-### 3.3. Độ trễ phản hồi cũng làm sai ước lượng
+### 3.3. Response Latency Also Skews Estimates
 
-Một server có thể bắt đầu cấp lease trước khi response tới Java. Nếu request mất 5 giây, TTL 60 giây **không còn nguyên 60 giây** khi client vừa nhận response. Bắt đầu đếm TTL từ thời điểm xử lý response và đợi đến sát 100% sẽ ăn mất phần an toàn do thời gian trên mạng.
+A server may begin the lease clock before the response reaches Java. If the request takes 5 seconds, a 60-second TTL **does not have a full 60 seconds remaining** when the client receives the response. Starting the TTL countdown at response processing and waiting until nearly 100% eats away the safety margin due to network time.
 
-Cách bảo thủ là tính thời gian đã trôi qua **từ trước khi gửi request** rồi dành khoảng đệm cho mạng, backend, scheduler và failover. Không suy rằng trễ 5 giây nghĩa là Vault chắc chắn đã dùng hết đúng 5 giây TTL; đây là cách ước lượng cẩn trọng khi không biết chính xác thời điểm server tạo lease.
+A conservative practice is measuring elapsed time **from before sending the request** and adding buffers for network, backend, scheduler, and failover. Do not assume a 5-second delay means Vault literally consumed 5 seconds of TTL; this is a cautious estimate when the exact server issuance instant is unknown.
 
-## 4. Tác vụ nền bị chậm: vì sao lịch renew có thể trượt?
+## 4. Delayed Background Tasks: Why Can Renewal Schedules Slip?
 
-Spring Vault có thành phần hỗ trợ quản lý dynamic secret lease như `SecretLeaseContainer`. Nó có thể được dùng để theo dõi secret được yêu cầu và xử lý các sự kiện vòng đời tương ứng. Nhưng dù thư viện có scheduler, **tác vụ vẫn cần tài nguyên CPU, thread và mạng** để thực thi. Không có bảo đảm tác vụ renew luôn chạy đúng thời điểm mong muốn.
+Spring Vault provides components to help manage dynamic secret leases such as `SecretLeaseContainer`. It tracks requested secrets and dispatches lifecycle events. Yet even with a library scheduler, **tasks still need CPU, threads, and network** to run. There is no guarantee a renewal task always runs at the exact intended instant.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-| Nguồn chậm | Biểu hiện | Hậu quả có thể xảy ra |
+| Delay Source | Symptom | Possible Consequence |
 | --- | --- | --- |
-| **GC stop-the-world** | JVM tạm dừng tất cả thread trong một khoảng thời gian | Tác vụ renew bỏ lỡ thời điểm dự kiến |
-| **CPU throttling / quá tải** | Container thiếu CPU quota; host nhiều workload | Scheduler được đánh thức trễ |
-| **Thread starvation** | Pool executor bị job blocking chiếm hết | Công việc renew xếp hàng chờ |
-| **I/O mạng chậm** | DNS, TLS, proxy, Vault HA failover, timeouts | Renewal request khởi chạy nhưng chưa hoàn tất |
-| **Vault tạm thời lỗi** | Vault standby chuyển hướng, leader election, 429/5xx | Tác vụ phải retry trong giới hạn TTL |
-| **Pod suspend/host sleep** | VM bị tạm dừng, máy dev sleep hoặc process frozen | Không có tác vụ nào chạy trong lúc bị treo |
-| **Đồng loạt renew** | Nhiều replica được cấp lease gần cùng lúc | Vault/backend bị tăng tải theo từng đợt |
-| **Shutdown/redeploy** | Đang dừng scheduler hoặc đóng client Vault | Renewal bị hủy, lease cleanup có thể không chạy |
+| **Stop-the-world GC** | JVM pauses all threads for an interval | Renewal task misses its scheduled time |
+| **CPU throttling / overload** | Container hits CPU quota; noisy neighbor host | Scheduler wakes up late |
+| **Thread starvation** | Executor pool saturated by blocking jobs | Renewal work queues up waiting |
+| **Slow network I/O** | DNS, TLS, proxy, Vault HA failover, timeouts | Renewal request starts but fails to finish in time |
+| **Transient Vault errors** | Standby redirect, leader election, 429/5xx | Task must retry within remaining TTL budget |
+| **Pod suspend / host sleep** | VM paused, dev machine asleep, or process frozen | No tasks execute while frozen |
+| **Thundering-herd renewals** | Many replicas received leases at roughly the same time | Vault/backend hit by synchronized load spikes |
+| **Shutdown / redeploy** | Stopping scheduler or closing Vault client | Renewals cancelled; lease cleanup may fail to execute |
 
-**Lưu ý:** một `ScheduledExecutorService` hoặc Spring `TaskScheduler` có thể chạy đúng logic được lập trình nhưng vẫn **không đáp ứng deadline** khi thread không được cấp CPU hoặc network mất thời gian. Cần giám sát **độ trễ thực tế** chứ không chỉ kiểm tra job đã được đăng ký.
+**Note:** a `ScheduledExecutorService` or Spring `TaskScheduler` can execute its programmed logic flawlessly yet still **miss deadlines** if threads get no CPU or network calls stall. Monitor **actual execution lag**, not merely whether jobs are registered.
 
-## 5. Dòng thời gian: có lịch nhưng vẫn hết hạn
+## 5. Timeline: Scheduled Yet Still Expired
 
-Xét credential database có TTL 60 giây. Ứng dụng dự định renew sau **45 giây** (75% TTL). Nhưng một GC pause kéo dài 20 giây bắt đầu từ giây 40.
+Consider a database credential with a 60-second TTL. The application plans to renew after **45 seconds** (75% of TTL). However, a 20-second GC pause begins at second 40.
 
 ```mermaid
 sequenceDiagram
@@ -117,84 +117,84 @@ sequenceDiagram
     participant S as Renewal scheduler
     participant DB as Database
 
-    A->>V: Xin database/creds/order-app
+    A->>V: Request database/creds/order-app
     V-->>A: lease_id, TTL = 60s, credential
-    A->>S: Lên lịch renew lúc t = 45s
-    Note over S: JVM bị tạm dừng từ t = 40s đến t = 60s
-    V-->>DB: Lease hết hạn: backend có thể revoke credential
-    S->>V: Tác vụ renew chạy trễ ở t > 60s
-    V-->>S: Renew bị từ chối / lease không còn hợp lệ
-    A->>DB: Mở kết nối mới bằng credential cũ
-    DB-->>A: Có thể bị từ chối đăng nhập
+    A->>S: Schedule renewal at t = 45s
+    Note over S: JVM paused from t = 40s to t = 60s
+    V-->>DB: Lease expires: backend may revoke credential
+    S->>V: Renewal task runs late at t > 60s
+    V-->>S: Renewal rejected / lease no longer valid
+    A->>DB: Open new connection with old credential
+    DB-->>A: Login may be rejected
 ```
 
-Ngay cả khi tác vụ bắt đầu ở đúng giây 45, request có thể mất 20 giây vì mạng hoặc Vault failover và không hoàn tất trước khi lease hết hạn. Do đó cần dành **khoảng đệm dành cho độ trễ tối đa dự kiến**, không chỉ một tỷ lệ TTL cố định.
+Even if the task starts at second 45 sharp, the request might take 20 seconds due to network issues or Vault failover and fail to complete before lease expiration. Therefore, allocate a **margin covering expected maximum delay**, not just a fixed percentage of TTL.
 
-Khi renew thất bại vì lease đã không còn hợp lệ, retry vô hạn cùng `lease_id` thường không giúp được. Ứng dụng phải **xin credential mới và cập nhật nơi đang sử dụng credential**, chẳng hạn thay thế datasource/connection pool theo quy trình an toàn. Đừng giả định renew API tự phục hồi một username/password đã bị Vault revoke.
+When renewal fails because the lease is already invalid, endlessly retrying the same `lease_id` usually achieves nothing. The application must **request a new credential and update all consumers**, such as replacing the datasource/connection pool through a safe workflow. Never assume the renew API resurrects a username/password already revoked by Vault.
 
-## 6. Thiết kế lịch renew có khoảng đệm
+## 6. Designing a Renewal Schedule with a Safety Margin
 
-Một thiết kế vận hành cần lập kế hoạch quanh ba mốc:
+An operational design should plan around three milestones:
 
-1. **Thời điểm có lease:** nhận metadata gồm `lease_id`, TTL và `renewable`; ghi nhận monotonic timestamp từ trước lúc bắt đầu request.
-2. **Thời điểm bắt đầu renew hoặc rotation:** chạy **sớm hơn** hạn cuối, để có thời gian cho pause, mạng, retry và xác nhận.
-3. **Hạn chót sử dụng an toàn:** nếu đã qua budget mà chưa có lease mới hợp lệ, không phát thêm công việc mới phụ thuộc vào credential có nguy cơ hết hạn.
+1. **Lease acquisition time:** receive metadata containing `lease_id`, TTL, and `renewable`; capture a monotonic timestamp before starting the request.
+2. **Renewal or rotation start time:** execute **earlier** than the deadline, leaving room for pauses, networking, retries, and verification.
+3. **Safe usage cutoff:** once the budget passes without a valid new lease, stop dispatching new work relying on the at-risk credential.
 
-Công thức khái niệm:
+Conceptual formula:
 
 \[
-\text{thời gian còn lại an toàn}
+\text{safe remaining time}
 \approx \text{lease TTL}
-- \text{thời gian đã trôi qua}
-- \text{khoảng đệm rủi ro}.
+- \text{elapsed time}
+- \text{risk margin}.
 \]
 
-Khoảng đệm cần xem xét network latency, Vault HA failover, giới hạn CPU, GC pauses, retry budget, thời gian tạo credential mới và thời gian cập nhật connection pool.
+The margin should account for network latency, Vault HA failover, CPU limits, GC pauses, retry budget, time to issue new credentials, and time to swap the connection pool.
 
-### 6.1. Minh họa bằng con số
+### 6.1. Numerical Illustration
 
-| Thông số | Giá trị ví dụ |
+| Parameter | Example Value |
 | --- | ---: |
-| TTL ban đầu | 120 giây |
-| Thời gian từ lúc bắt đầu request tới khi nhận response | 2 giây |
-| Ngưỡng **bắt đầu** renew | Tại khoảng 60 giây tính từ lúc bắt đầu request |
-| Dự phòng renew/reissue/retry | 30 giây |
-| Ngưỡng không cấp thêm kết nối mới bằng credential cũ nếu chưa xác nhận | Trước hạn server, theo budget đã đo được |
+| Initial TTL | 120 seconds |
+| Elapsed time from request start to response receipt | 2 seconds |
+| Threshold to **begin** renewal | ~60 seconds from request start |
+| Reserve for renew/reissue/retry | 30 seconds |
+| Cutoff for issuing new connections with unverified old credential | Before server deadline, per measured budget |
 
-Một lựa chọn bắt đầu renew ở **50% TTL** dành nhiều hơn 50% cho bất thường. Đây là **ví dụ nguyên tắc**, không phải giá trị mặc định của `SecretLeaseContainer` hay chuẩn cố định cho mọi hệ thống. Backend có TTL 15 giây, mạng có p99 latency 5 giây hoặc rotation cần 2 phút sẽ yêu cầu thiết kế khác.
+Choosing to start renewal at **50% TTL** leaves over 50% for anomalies. This is a **conceptual example**, not a default value of `SecretLeaseContainer` or a universal rule for every system. A backend with a 15-second TTL, a network with 5-second p99 latency, or a rotation taking 2 minutes requires a different design.
 
-Nếu credential **không renewable**, không gọi renew chỉ vì tới ngưỡng. Thay vào đó, **cấp credential mới trước khi credential cũ hết hạn**, thử kết nối mới với credential mới, chuyển tải và dọn kết nối cũ theo quy trình.
+If a credential is **non-renewable**, do not call renew just because the threshold arrived. Instead, **issue a new credential before the old one expires**, test a fresh connection with the new credential, shift traffic, and drain old connections per procedure.
 
-### 6.2. Pseudocode cho vòng đời an toàn
+### 6.2. Pseudocode for a Safe Lifecycle
 
 ```text
-sau khi nhận dynamic secret:
-    lưu lease_id, lease_duration, renewable và credential trong vùng bảo vệ
-    ước lượng elapsed-time từ trước request; đặt deadline bảo thủ
-    lập lịch tác vụ trước deadline với khoảng đệm
+after receiving dynamic secret:
+    store lease_id, lease_duration, renewable, and credential in protected region
+    measure elapsed time from before request; set conservative deadline
+    schedule task ahead of deadline with safety margin
 
-khi tác vụ chạy:
-    tính lại thời gian còn lại (không tin rằng lịch đã chạy đúng giờ)
-    nếu renewable và còn đủ thời gian:
-        thử renew có timeout, retry giới hạn
-        nếu thành công: cập nhật TTL/lease metadata được Vault trả về
-    nếu renew không được hoặc lease không renewable:
-        xin credential mới
-        kiểm tra credential mới trên connection thử
-        chuyển consumer sang credential mới theo cách nguyên tử/có kiểm soát
-        đóng/drain connection cũ, xử lý lease cũ theo quyền sở hữu
+when task runs:
+    recompute remaining time (do not assume schedule fired on time)
+    if renewable and sufficient time remains:
+        attempt renew with timeout, bounded retry
+        if succeeded: update TTL/lease metadata returned by Vault
+    if renew failed or lease non-renewable:
+        request new credential
+        verify new credential on test connection
+        transition consumer to new credential atomically/controlled
+        close/drain old connections; handle old lease per ownership
 
-nếu không còn bảo đảm credential hợp lệ:
-    dừng mở kết nối mới bằng credential cũ
-    báo trạng thái degraded/readiness theo khả năng phục vụ
-    cảnh báo, thử phục hồi theo chính sách, không trả secret ra log
+if credential validity can no longer be assured:
+    stop opening new connections with old credential
+    report degraded/readiness state matching service capability
+    alert, attempt recovery per policy, never emit secrets to logs
 ```
 
-Pseudocode phân tách việc **renew lease** và việc **đưa secret mới vào sử dụng**. Spring Vault hỗ trợ một phần vòng đời, nhưng cập nhật datasource và quản lý business traffic vẫn là trách nhiệm thiết kế ứng dụng/tích hợp phù hợp.
+This pseudocode separates **renewing a lease** from **putting a new secret into service**. Spring Vault handles part of the lifecycle, while updating datasources and managing business traffic remains the application/integration layer's responsibility.
 
-## 7. Dùng monotonic time để đo thời gian còn lại
+## 7. Using Monotonic Time to Measure Remaining Duration
 
-Khi muốn đo khoảng thời gian giữa hai mốc **trong cùng một tiến trình**, có thể dùng `System.nanoTime()`. Ví dụ dưới đây là **bộ đo thời gian an toàn phục vụ giám sát và quyết định cục bộ**, không phải một lease manager thay thế Spring Vault:
+When measuring elapsed intervals **within the same process**, use `System.nanoTime()`. The example below is a **safe time tracker for monitoring and local decisions**, not a lease manager replacing Spring Vault:
 
 ```java
 import java.time.Duration;
@@ -205,7 +205,7 @@ public final class LeaseTimeBudget {
     private final long requestStartedNanos;
     private final long leaseTtlNanos;
 
-    // requestStartedNanos phải được chụp TRƯỚC lúc gửi request cấp lease.
+    // requestStartedNanos must be captured BEFORE sending the lease issuance request.
     public LeaseTimeBudget(long requestStartedNanos, long leaseDurationSeconds) {
         if (leaseDurationSeconds <= 0) {
             throw new IllegalArgumentException("Lease TTL must be positive");
@@ -218,7 +218,7 @@ public final class LeaseTimeBudget {
         long elapsed = Math.max(0L, System.nanoTime() - requestStartedNanos);
         long margin = Math.max(0L, safetyMargin.toNanos());
 
-        // Tránh tràn số khi cộng; dùng phép trừ theo từng bước.
+        // Avoid integer overflow when adding; subtract step by step.
         long remaining = Math.max(0L, leaseTtlNanos - elapsed);
         remaining = Math.max(0L, remaining - margin);
         return Duration.ofNanos(remaining);
@@ -226,13 +226,13 @@ public final class LeaseTimeBudget {
 }
 ```
 
-Cách sử dụng khi nhận lease:
+Usage upon receiving a lease:
 
 ```java
 long requestStartedNanos = System.nanoTime();
 
-// Thực hiện request xin credential qua client đã cấu hình.
-// Chỉ minh họa: response do tầng tích hợp Spring Vault cung cấp.
+// Execute credential request via configured client.
+// Illustrative only: response supplied by Spring Vault integration layer.
 LeaseResponse response = leaseClient.issueDatabaseCredentials();
 
 LeaseTimeBudget budget = new LeaseTimeBudget(
@@ -242,26 +242,26 @@ LeaseTimeBudget budget = new LeaseTimeBudget(
 
 Duration remaining = budget.estimatedRemaining(Duration.ofSeconds(20));
 if (remaining.isZero()) {
-    // Không đưa credential vào phục vụ request mới;
-    // cần refresh/reissue trước khi coi nó có thể dùng an toàn.
+    // Do not serve new requests with this credential;
+    // refresh/reissue before treating it as safely usable.
 }
 ```
 
-`LeaseResponse` và `leaseClient` trong đoạn sử dụng là **kiểu/adapter minh họa của ứng dụng**, không phải API công bố sẵn của Spring Vault. Phần tính toán dùng Java chuẩn. Đối với hệ thống thực, phải tích hợp với response/secret lease event thật và xử lý lỗi khi issuer không cấp credential.
+`LeaseResponse` and `leaseClient` in the usage snippet are **application-illustrative types/adapters**, not prebuilt Spring Vault APIs. The calculations use standard Java. In a real system, wire this to actual responses/secret lease events and handle issuer failures.
 
-Các giới hạn quan trọng:
+Important limitations:
 
-- `System.nanoTime()` đo elapsed-time; **không dùng giá trị này làm timestamp UTC** hoặc lưu qua restart.
-- Monotonic time giúp tránh lỗi do đồng hồ wall-clock được chỉnh tiến/lùi, nhưng **không ngăn JVM pause, network delay hoặc hết hạn server-side**.
-- Sau khi restart, mất trạng thái hay quá trình ngủ/tạm dừng dài, cần **xác minh lại hoặc cấp lại credential**, không phục hồi lease chỉ từ một deadline đã lưu.
-- Nếu TTL bị Vault giảm sau renewal, phải cập nhật metadata với giá trị mới; không tự dùng TTL cũ.
-- Giá trị thời gian còn lại tính được chỉ là **ước lượng bảo thủ**. Đối với credential bị revoke sớm, kết quả có thể dương dù credential đã mất hiệu lực.
+- `System.nanoTime()` measures elapsed time; **never use it as a UTC timestamp** or persist it across restarts.
+- Monotonic time prevents bugs from wall-clock forward/backward jumps, yet **does not stop JVM pauses, network delays, or server-side expiration**.
+- After a restart, state loss, or long sleep/suspend, **re-verify or re-issue credentials** instead of restoring a lease from a saved deadline.
+- If Vault lowers TTL after a renewal, update metadata with the new value; never keep using the old TTL.
+- Calculated remaining time is only a **conservative estimate**. For early-revoked credentials, the estimate may still look positive even though the credential is dead.
 
-## 8. Spring Vault và SecretLeaseContainer
+## 8. Spring Vault and `SecretLeaseContainer`
 
-Trong Spring Vault, `SecretLeaseContainer` hỗ trợ quản lý vòng đời của secrets có lease, phối hợp renew và những sự kiện về lease/secret. Đây là nơi phù hợp để tập trung quản lý các dynamic secrets thay vì tự viết một `ScheduledExecutorService` trong từng service nghiệp vụ.
+In Spring Vault, `SecretLeaseContainer` manages leased secret lifecycles, coordinating renewals and lease/secret events. It is the right place to centralize dynamic secret management instead of rolling a custom `ScheduledExecutorService` in every business service.
 
-Một cấu hình khái niệm cho database credential động:
+A conceptual configuration for dynamic database credentials:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -277,82 +277,82 @@ public class DynamicCredentialLeases {
     SecretLeaseContainer databaseLeaseContainer(VaultOperations vault) {
         SecretLeaseContainer leases = new SecretLeaseContainer(vault);
 
-        // database/creds/order-app phải tồn tại trong Vault backend.
+        // database/creds/order-app must exist in the Vault backend.
         leases.addRequestedSecret(
                 RequestedSecret.renewable("database/creds/order-app"));
 
-        // Trong hệ thống thật: đăng ký listener/handler sự kiện secret/lease
-        // và cập nhật datasource hoặc connection pool phù hợp.
+        // In a real system: register secret/lease event listeners/handlers
+        // and update the datasource or connection pool appropriately.
         return leases;
     }
 }
 ```
 
-Ví dụ thể hiện **hướng tổ chức bean**; tên API và lifecycle hook cần đối chiếu với phiên bản Spring Vault dùng trong dự án. Nếu Spring Cloud Vault hoặc cấu hình khác đã tạo `SecretLeaseContainer`, không đăng ký container trùng chỉ vì cần thêm listener. Hãy sử dụng cơ chế tích hợp hiện có để tránh nhiều scheduler cùng renew một lease.
+This example shows the **bean organization approach**; verify exact API names and lifecycle hooks against the Spring Vault version used in your project. If Spring Cloud Vault or another configuration already creates a `SecretLeaseContainer`, do not register a duplicate container just to attach a listener. Reuse the existing integration so multiple schedulers do not renew the same lease concurrently.
 
-`RequestedSecret.renewable(...)` mô tả nhu cầu quản lý secret có thể renew; khả năng renew thực tế còn tùy metadata `renewable`, engine policy và trạng thái Vault. Không xem phương thức factory này như bảo đảm bất kỳ lease nào cũng được gia hạn thành công.
+`RequestedSecret.renewable(...)` expresses intent to manage a renewable secret; actual renewability still depends on `renewable` metadata, engine policies, and Vault state. Never treat this factory method as a guarantee any lease will renew successfully.
 
-### 8.1. Event cập nhật credential phải được xử lý rõ ràng
+### 8.1. Credential Update Events Must Be Handled Explicitly
 
-Các loại sự kiện về secret/lease trong thư viện có thể chỉ ra secret được tạo, thay mới, hết hạn hoặc xảy ra lỗi. Khi nhận một credential mới, ứng dụng phải quyết định **cách áp dụng**:
+Secret/lease events in the library indicate secret creation, replacement, expiration, or errors. Upon receiving a new credential, the application must decide **how to apply it**:
 
-- Xây dựng datasource/connection pool mới với username/password mới.
-- Kiểm tra kết nối mới thành công, sau đó chuyển luồng request sang pool mới một cách có kiểm soát.
-- Đợi/hủy các giao dịch đang dùng pool cũ theo chính sách nghiệp vụ.
-- Đóng pool cũ, xóa tham chiếu đến secret cũ và xử lý lease cũ theo quyền sở hữu.
+- Construct a new datasource/connection pool with the new username/password.
+- Verify a new connection succeeds, then route traffic to the new pool in a controlled way.
+- Drain/abort transactions still using the old pool per business policy.
+- Close the old pool, clear references to the old secret, and handle the old lease according to ownership.
 
-Không gán lại mật khẩu vào một trường Java rồi giả định connection pool đang dùng sẽ nhận mật khẩu mới. Nhiều pool giữ credential ở thời điểm tạo connection, nên cần cơ chế cập nhật cụ thể.
+Never reassign a password field in Java and assume an active connection pool picks up the new password. Many pools bind credentials at connection creation time, requiring explicit replacement mechanics.
 
-### 8.2. Tách scheduler renew khỏi tác vụ blocking nặng
+### 8.2. Decouple the Renewal Scheduler from Heavy Blocking Tasks
 
-Nếu một listener khi nhận event làm công việc nặng (ví dụ đóng hàng nghìn kết nối hoặc gọi API ngoài chậm), nó có thể ảnh hưởng đường xử lý sự kiện khác. Cần có ranh giới thực thi, deadline, retry giới hạn và giám sát queue/lag. Tránh giữ khóa dùng chung khi thực hiện network I/O.
+If a listener performs heavy work on event delivery (such as closing thousands of connections or calling slow external APIs), it can delay other event pipelines. Enforce execution boundaries, deadlines, bounded retries, and queue/lag monitoring. Avoid holding shared locks while performing network I/O.
 
-Đừng khởi tạo một lease container cho **mỗi HTTP request**. Một yêu cầu truy cập dữ liệu không nên tạo thêm secret động và lịch renewal riêng nếu mô hình chỉ cần một credential theo service/pool.
+Never spin up a lease container **per HTTP request**. A data access request should not create an extra dynamic secret and separate renewal schedule when the architecture needs one credential per service/pool.
 
-## 9. Phân biệt lỗi cần retry với lease đã hết hiệu lực
+## 9. Separating Retryable Errors from Invalidated Leases
 
-| Sự cố | Hành vi khuyến nghị |
+| Incident | Recommended Behavior |
 | --- | --- |
-| HTTP timeout trong lần renew nhưng lease vẫn còn thời gian an toàn | Retry với backoff ngắn và giới hạn số lần; có thể tra cứu trạng thái lease nếu đủ quyền và backend hỗ trợ |
-| Vault trả lỗi tạm thời `5xx`/rate limit | Có thể retry hữu hạn trong time budget; cảnh báo nếu budget gần cạn |
-| `permission denied` (`403`) khi renew | Kiểm tra token policy, lease owner, endpoint và token TTL; login lặp mù không tự sửa policy |
-| `lease not found` hoặc lease đã hết hạn | Ngừng dùng credential cũ cho kết nối mới; xin credential mới |
-| Lease không renewable | Thiết kế reissue/rotation; không ép gọi renew vô hạn |
-| Token phiên hết hạn | Phục hồi token qua auth/session manager, sau đó đánh giá lại trạng thái lease |
-| Issuer/DB backend không tạo credential mới | Readiness/degradation theo nhu cầu ứng dụng, retry có giới hạn, không phơi bày secret |
-| Scheduler đã chậm quá deadline | Xử lý như trường hợp credential không còn đáng tin; ưu tiên rotation và kiểm tra thực tế |
+| HTTP timeout during renewal while lease still has safe margin | Retry with short backoff and bounded attempts; look up lease state if permitted and supported |
+| Vault returns transient `5xx` / rate limit | Bounded retry within time budget; alert if budget nears exhaustion |
+| `permission denied` (`403`) on renew | Inspect token policy, lease owner, endpoint, and token TTL; blind re-login won't fix missing policy |
+| `lease not found` or lease expired | Stop using old credential for new connections; request new credential |
+| Non-renewable lease | Design reissue/rotation; do not spam renew |
+| Session token expired | Recover token via auth/session manager, then re-evaluate lease state |
+| Issuer/DB backend fails to issue new credential | Apply readiness/degradation per app needs, bounded retry, never expose secrets |
+| Scheduler ran past deadline | Treat credential as untrusted; prioritize rotation and live verification |
 
-**Không dùng một bộ retry chung** cho mọi thao tác Vault. Renew một lease, cấp credential mới, tạo chứng chỉ PKI và gọi Transit có tính chất khác nhau; cần cân nhắc idempotency, khả năng tạo nhiều tài nguyên và tác động khi request timeout nhưng server đã xử lý.
+**Never share a single retry policy** across every Vault operation. Renewing a lease, issuing new credentials, generating PKI certs, and calling Transit behave differently; weigh idempotency, duplicate resource creation, and effects when a request times out after the server already processed it.
 
-Đặc biệt, một request renew bị timeout có thể đã được Vault chấp nhận. Không nên mặc định cứ timeout là tạo credential mới ngay mà không quan sát chính sách/khả năng xác định trạng thái, trừ khi thiết kế đã cho phép làm vậy.
+In particular, a timed-out renewal request may already have been accepted by Vault. Do not automatically issue a new credential on every timeout without checking policy/state inspection capabilities, unless the design explicitly permits it.
 
-## 10. Khi quá muộn: chuyển sang trạng thái an toàn
+## 10. When Too Late: Transition to a Safe State
 
-Đừng cố “cứ chạy tiếp” khi không còn bảo đảm database credential còn hiệu lực. Tùy loại ứng dụng, hành vi nên được lựa chọn rõ:
+Do not try to "keep limping along" once database credential validity can no longer be assured. Depending on application type, choose explicit behavior:
 
-- **API đồng bộ:** ngừng cấp kết nối mới bằng credential cũ; có thể trả lỗi service unavailable có kiểm soát cho endpoint cần database, đồng thời giữ các endpoint không phụ thuộc database hoạt động.
-- **Background worker:** tạm dừng nhận job mới, retry trong budget và chỉ nhận lại khi có credential đã kiểm thử.
-- **Transaction in-flight:** không tự động cắt mọi giao dịch ngay lập tức nếu có thể làm hỏng trạng thái; áp dụng chính sách deadline, hoàn tất/rollback và observability.
-- **Readiness/liveness:** readiness có thể báo không sẵn sàng nếu dependency thiết yếu chưa phục hồi; liveness không nên tự gây restart loop vô tận khi Vault tạm gián đoạn.
-- **Recovery:** xin secret mới, khởi tạo resource mới, xác minh rồi mới chuyển tải. Sau đó dọn resource cũ; xử lý credential/lease cũ theo quyền sở hữu và trạng thái Vault.
+- **Synchronous APIs:** stop issuing new connections with the old credential; return controlled service-unavailable responses on database-dependent endpoints while keeping DB-independent endpoints alive.
+- **Background workers:** pause accepting new jobs, retry within budget, and resume only once a verified credential is ready.
+- **In-flight transactions:** avoid abruptly killing all active work if it corrupts state; enforce deadline policies, completion/rollback, and observability.
+- **Readiness/liveness:** readiness can turn unready if an essential dependency has not recovered; liveness should not trigger endless restart loops over a transient Vault disruption.
+- **Recovery:** fetch a new secret, initialize new resources, verify, then shift traffic. Afterward clean up old resources and handle old credentials/leases per ownership and Vault state.
 
-Một lease đã quá hạn có thể vẫn có kết nối database cũ hoạt động trong một số backend hoặc pool, nhưng **không được lấy hiện tượng đó làm bằng chứng credential còn an toàn**. Hành vi revoke phụ thuộc database integration và cách Vault thực hiện; kiểm thử bằng connection mới và quy trình rotation thật.
+An expired lease might still leave older database connections functioning on certain backends or pools, yet **never cite that behavior as evidence the credential remains safe**. Revocation behavior depends on the database integration and Vault execution; verify using fresh connections and real rotation runs.
 
-## 11. Quan sát độ trễ scheduler và khoảng đệm
+## 11. Observing Scheduler Lag and Safety Margin
 
-Chỉ đo số lần renew thành công là chưa đủ. Cần thấy **tác vụ có bị chạy trễ trước khi thất bại hay không**.
+Counting successful renewals alone is not enough. You must see **whether tasks ran late before failing**.
 
-| Metric / log được khuyến nghị | Mục đích | Lưu ý |
+| Recommended Metric / Log | Purpose | Notes |
 | --- | --- | --- |
-| `vault_lease_remaining_seconds` | Ước lượng thời gian còn lại theo từng lease class/role | Không dùng `lease_id` làm nhãn có cardinality cao |
-| `vault_lease_renewal_duration_seconds` | Độ trễ từ request renew tới response | Phân biệt network với xử lý listener |
-| `vault_lease_scheduler_lag_seconds` | Chênh giữa giờ dự kiến và giờ thực thi | Giúp nhận diện CPU/GC/thread starvation |
-| `vault_lease_renewal_failures_total` | Đếm lỗi theo nguyên nhân nhóm | Không đưa token/secret vào label |
-| `vault_lease_rotation_duration_seconds` | Thời gian xin, kiểm thử, thay pool | Phát hiện rotation quá chậm so với TTL |
-| `vault_lease_unsafe_window_events_total` | Số lần bị cạn safety margin | Cần cảnh báo trước khi connection lỗi |
-| JVM GC pause / CPU throttling / thread pool queue | Truy nguyên scheduler delay | Liên hệ timestamp giữa JVM, Vault và hạ tầng |
+| `vault_lease_remaining_seconds` | Estimated remaining time per lease class/role | Never use `lease_id` as a high-cardinality label |
+| `vault_lease_renewal_duration_seconds` | Latency from renew request to response | Separates network latency from listener execution |
+| `vault_lease_scheduler_lag_seconds` | Difference between planned and actual run times | Helps spot CPU/GC/thread starvation |
+| `vault_lease_renewal_failures_total` | Failure count grouped by cause | Never place tokens/secrets in labels |
+| `vault_lease_rotation_duration_seconds` | Time to fetch, test, and swap pool | Spots rotations too slow relative to TTL |
+| `vault_lease_unsafe_window_events_total` | Count of safety margin exhaustions | Alert before connections fail |
+| JVM GC pause / CPU throttling / thread pool queue | Root-cause scheduler delays | Correlate timestamps across JVM, Vault, and infra |
 
-Ví dụ log an toàn:
+Safe log example:
 
 ```text
 WARN lease-renewal-slow backend=database role=order-app
@@ -360,11 +360,11 @@ WARN lease-renewal-slow backend=database role=order-app
      remaining_budget_ms=0 action=rotate-credential
 ```
 
-Không in `lease_id` nếu không có nhu cầu điều tra và kênh log được kiểm soát; tuyệt đối không in username/password động, Vault client token, response body, ciphertext hoặc bí mật ứng dụng. Khi đối soát audit với Vault, dùng correlation ID phù hợp và giữ dữ liệu nhạy cảm trong hệ thống giới hạn quyền.
+Do not print `lease_id` unless needed for investigation over access-controlled log channels; never print dynamic usernames/passwords, Vault client tokens, response bodies, ciphertexts, or application secrets. When correlating with Vault audits, use an appropriate correlation ID and keep sensitive records inside restricted systems.
 
-### Watchdog đơn giản quan sát độ trễ
+### Simple Watchdog Observing Lag
 
-Một watchdog có thể ghi nhận lần thực thi thực tế của scheduler, nhưng **không thay thế lease manager**:
+A watchdog can record actual scheduler execution intervals, though **it does not replace a lease manager**:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -380,7 +380,7 @@ public final class SchedulerLagWatchdog {
                 TimeUnit.SECONDS.toNanos(expectedPeriodSeconds);
     }
 
-    // Gọi định kỳ từ một scheduler được theo dõi.
+    // Invoked periodically from the monitored scheduler.
     public long tickAndMeasureLagMillis() {
         long now = System.nanoTime();
         long previous = lastTick.getAndSet(now);
@@ -391,59 +391,58 @@ public final class SchedulerLagWatchdog {
 }
 ```
 
-Nếu JVM bị stop-the-world 30 giây, watchdog cũng ngừng trong khoảng đó; **nó chỉ phát hiện lag khi được thực thi trở lại**. Vì vậy còn cần giám sát từ bên ngoài (container health/metrics, Vault audit, database connection errors), không chỉ trông chờ watchdog cùng tiến trình.
+If the JVM hits a 30-second stop-the-world pause, the watchdog pauses during that window too; **it only detects lag once execution resumes**. Therefore, pair it with external monitoring (container health/metrics, Vault audits, DB connection errors) rather than relying solely on an in-process watchdog.
 
-## 12. Kiểm thử tình huống clock skew và tác vụ trễ
+## 12. Testing Clock Skew and Delayed Task Scenarios
 
-Bài thực hành nên dùng Vault thử nghiệm cô lập, database test có khả năng cấp dynamic credential và một ứng dụng Spring. Không chạy thao tác xoay vòng/revoke trên production database chỉ để kiểm tra timeout.
+Exercises should use an isolated test Vault, a test database capable of dynamic credentials, and a Spring application. Never run rotation/revocation chaos tests on a production database just to test timeouts.
 
-### Kịch bản chuẩn bị
+### Setup Steps
 
-1. Cấu hình một database secrets engine và role `order-app` với TTL thử nghiệm ngắn (ví dụ 60–120 giây, nếu backend cho phép).
-2. Cấp policy tối thiểu cho workload: quyền xin credential và quản lý lease trong phạm vi cần thiết. Không sử dụng root token trong service Java.
-3. Sử dụng `VaultOperations` và `SecretLeaseContainer` hoặc cơ chế quản lý lease tương ứng của bản Spring Vault đã chọn.
-4. Đưa credential động vào một datasource test, có luồng đổi credential và đóng pool cũ.
-5. Gắn metric cho thời gian còn lại ước lượng, renew latency, scheduler lag, rotation, lỗi kết nối mới và phiên token.
+1. Configure a database secrets engine and role `order-app` with a short test TTL (e.g., 60–120 seconds, if supported by backend).
+2. Grant a least-privilege workload policy: permissions to request credentials and manage leases within scope. Never use a root token in the Java service.
+3. Wire `VaultOperations` and `SecretLeaseContainer` or the lease mechanism of your chosen Spring Vault version.
+4. Feed dynamic credentials into a test datasource with credential swap and old-pool shutdown flows.
+5. Instrument metrics for estimated remaining time, renewal latency, scheduler lag, rotation, new connection errors, and token session state.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tình huống | Cách mô phỏng trong môi trường test | Kết quả cần kiểm chứng |
+| Scenario | How to Simulate in Test Environment | What to Verify |
 | --- | --- | --- |
-| **Không có sự cố** | Renew với TTL bình thường | Credential không bị dùng quá hạn; số renew/rotation hợp lý |
-| **Wall-clock tiến 2 phút** | Dùng Clock giả trong logic ước lượng, hoặc môi trường thời gian cô lập | Lịch dựa trên elapsed-time không nhảy theo `Instant.now()` |
-| **Wall-clock lùi 2 phút** | Tương tự, điều chỉnh Clock giả | Không trì hoãn renewal vô hạn vì giờ lùi |
-| **GC/CPU pause** | Fake scheduler bị trễ hoặc JVM test chịu pause có kiểm soát | Khi chạy lại kiểm tra deadline; không coi task đến muộn là hợp lệ |
-| **Vault response chậm** | Proxy latency/toxiproxy hoặc test HTTP stub | Safety margin tính cả RTT và retry budget |
-| **Vault tạm không sẵn sàng** | Ngắt kết nối thử nghiệm trong ngưỡng đã định | Retry hữu hạn, cảnh báo và degrade nếu budget cạn |
-| **Lease không renewable** | Role/backend trả `renewable=false` | Ứng dụng reissue và chuyển credential mới, không spam renew |
-| **Lease bị revoke sớm** | Admin test revoke đúng lease | Ứng dụng phản ứng với lỗi và cấp credential mới |
-| **Token phiên hết hạn** | Dùng auth token TTL ngắn và kế hoạch re-auth | Tách lỗi token khỏi lỗi lease; phục hồi đúng tầng |
-| **Nhiều replica cùng gia hạn** | Khởi động đồng thời nhiều instance thử nghiệm | Quan sát đỉnh tải/lag và giới hạn concurrency |
-| **Restart giữa vòng đời** | Restart tiến trình trước renew | Không khôi phục deadline bằng `nanoTime` cũ; bootstrap an toàn |
+| **Normal operation** | Renew with normal TTL | Credential never used past deadline; sensible renew/rotation counts |
+| **Wall-clock jumps +2 min** | Mock `Clock` in estimation logic or isolated time environment | Elapsed-time schedule does not jump with `Instant.now()` |
+| **Wall-clock jumps -2 min** | Same, shift mocked `Clock` backward | Does not postpone renewal indefinitely due to backward jump |
+| **GC/CPU pause** | Delayed fake scheduler or controlled pause in test JVM | Re-checks deadline on wakeup; does not treat late task as valid |
+| **Slow Vault responses** | Latency proxy / toxiproxy or stub HTTP server | Safety margin covers RTT and retry budget |
+| **Vault temporarily unavailable** | Drop test connectivity for a bounded window | Bounded retries, alerts, and degradation if budget exhausts |
+| **Non-renewable lease** | Role/backend returns `renewable=false` | App reissues and swaps credential without spamming renew |
+| **Early lease revocation** | Test admin revokes exact lease | App handles failure and issues a new credential |
+| **Session token expires** | Short-TTL auth token with re-auth plan | Separates token errors from lease errors; recovers at right layer |
+| **Multiple replicas renewing together** | Boot multiple test instances simultaneously | Observe load/lag spikes and enforce concurrency limits |
+| **Mid-lifecycle restart** | Restart process before renewal | Does not restore deadline with stale `nanoTime`; bootstraps safely |
 
-### Những assertion quan trọng
+### Key Assertions
 
-**Unit test:** dùng clock/scheduler có thể điều khiển để kiểm tra chính sách bắt đầu renew, safety margin và chuyển trạng thái khi task chạy sau deadline. Với code đo elapsed time, cần trừu tượng hóa nguồn thời gian để kiểm thử; không đổi đồng hồ máy thật một cách tùy tiện.
+**Unit tests:** use controllable clocks/schedulers to verify renewal start policy, safety margins, and state transitions when tasks run past deadlines. Abstract time sources in elapsed-time code so you can test cleanly without mutating real host clocks arbitrarily.
 
-**Integration test:** dùng Vault và database thật trong test environment để xác minh renew/revoke có hiệu lực server-side. Mock `VaultOperations` chỉ chứng minh ứng dụng đã gọi phương thức, không chứng minh DB credential vẫn đăng nhập được sau TTL.
+**Integration tests:** use real Vault and database in a test environment to confirm server-side renew/revoke behavior. Mocking `VaultOperations` only proves your code called a method, not that DB credentials still authenticate past TTL.
 
-**Load test:** đặt áp lực request và CPU trong giới hạn được phép, đo p95/p99 GC pause, scheduler lag, Vault latency, thời gian thay connection pool. Từ số đo đó chọn budget và cảnh báo phù hợp thay vì lấy một tỷ lệ TTL cố định cho mọi nơi.
+**Load tests:** apply permitted request and CPU pressure; measure p95/p99 GC pauses, scheduler lag, Vault latency, and pool replacement duration. Derive budgets and alerts from those numbers instead of picking an arbitrary universal TTL percentage.
 
-**Failure test:** tắt Vault/auth backend hoặc làm renew timeout gần deadline. Xác nhận ứng dụng không trả secret trong lỗi và không tiếp tục mở kết nối mới bằng credential mà hệ thống không còn xác minh được.
+**Failure tests:** stop Vault/auth backends or trigger renewal timeouts near the deadline. Verify the app leaks no secrets in errors and stops opening new connections with unverified credentials.
 
-## 13. Checklist trước khi đưa vào production
+## 13. Pre-Production Checklist
 
-- Nhận diện đúng **dynamic secret có lease**; không áp dụng renew lease cho KV v2, Transit ciphertext hay xem thời hạn PKI chỉ là `lease_duration`.
-- Ghi nhận `lease_id`, `lease_duration` và `renewable` trong thành phần được quyền quản lý; không để lộ payload bí mật.
-- Dùng TTL phía Vault làm nguồn chuẩn, sử dụng **monotonic elapsed-time** cho ước lượng trong tiến trình và đồng bộ NTP/chrony để vận hành.
-- Lập lịch renew/reissue **sớm hơn hạn** với budget cho request RTT, CPU pause, GC, scheduler lag, retry và thời gian cập nhật datasource.
-- Không tin rằng scheduler đã chạy đúng giờ chỉ vì job được đăng ký; đo **planned vs actual execution time**.
-- Nếu lease không renewable, bị revoke hoặc đã quá deadline an toàn, thực hiện **credential rotation** và kiểm thử trước khi chuyển tải.
-- Tách **Vault client token/session TTL** và **dynamic secret lease TTL**; bảo đảm token có thể dùng khi renew và có đường re-auth khi cần.
-- Quản lý bean `SecretLeaseContainer` theo vòng đời ứng dụng, tránh nhiều listener/scheduler trùng nhau và tránh để listener blocking quá lâu.
-- Khi không còn credential đáng tin, dừng mở kết nối mới bằng giá trị cũ; áp dụng degraded/readiness và retry có giới hạn.
-- Thu thập lease remaining, scheduler lag, renewal latency, error rate, thời gian rotation; không ghi token, lease secret hoặc database password vào log.
-- Kiểm thử clock adjustment, GC/CPU pause, network failure, lease revoke, restart và concurrent replicas với Vault + database thử nghiệm.
+- Identify **leased dynamic secrets** accurately; do not apply lease renewal to KV v2, Transit ciphertexts, or treat PKI validity solely as `lease_duration`.
+- Store `lease_id`, `lease_duration`, and `renewable` inside an authorized management component; never leak secret payloads.
+- Treat Vault TTL as authoritative, use **monotonic elapsed-time** for in-process estimates, and keep NTP/chrony synced operationally.
+- Schedule renewals/reissues **ahead of expiration** budgeting for request RTT, CPU pauses, GC, scheduler lag, retries, and datasource updates.
+- Never assume the scheduler ran on time just because a job was registered; measure **planned vs. actual execution time**.
+- When a lease is non-renewable, revoked, or past the safe deadline, execute **credential rotation** and verify before shifting load.
+- Separate **Vault client token/session TTL** from **dynamic secret lease TTL**; ensure tokens remain usable during renewal and support re-auth.
+- Manage the `SecretLeaseContainer` bean within the application lifecycle, avoiding duplicate listeners/schedulers and long-blocking listeners.
+- Once no trustworthy credential remains, stop opening new connections with old values; apply degraded/readiness states and bounded retries.
+- Collect remaining lease time, scheduler lag, renewal latency, error rates, and rotation durations; never log tokens, lease secrets, or database passwords.
+- Test clock adjustments, GC/CPU pauses, network failures, lease revocations, restarts, and concurrent replicas against test Vault + database.
 
-**Ghi nhớ:** Sai lệch đồng hồ và tác vụ nền bị chậm không thay đổi quyền quyết định hết hạn của Vault, nhưng có thể làm **lịch renew của Spring Vault chạy quá muộn**. Hãy lập lịch theo elapsed-time với khoảng đệm bảo thủ, đo scheduler lag, kiểm tra trạng thái lease khi phục hồi và chuẩn bị đường cấp credential mới trước khi secret cũ hết hiệu lực.
-
+**Key takeaway:** clock skew and delayed background tasks do not alter Vault's expiration authority, but they can make **Spring Vault's renewal schedule run too late**. Schedule using elapsed time with conservative margins, measure scheduler lag, re-verify lease state upon recovery, and prepare credential re-issuance paths before old secrets lose validity.

@@ -1,54 +1,54 @@
-# Benchmark có tải đại diện, warmup và phân bố kích thước dữ liệu
+# Benchmarking with Representative Load, Warmup, and Data Size Distributions
 
-> **Module:** `INTEGRATION_API_REST` — chương **Hiệu năng**. Bài học hướng dẫn thiết kế benchmark REST API có thể tin cậy và lặp lại: chọn **workload đại diện**, warmup JVM và các tầng phụ thuộc, kiểm soát **phân bố kích thước dữ liệu**, đo latency/throughput/error dưới tải, và đánh giá bằng HTTP, Java/Spring, bảo mật cùng kiểm thử tự động. Ví dụ xuyên suốt là một Orders API dùng resource URI, ETag, phân trang, OAuth2/JWT, idempotency và Spring Boot.
+> **Module:** `INTEGRATION_API_REST` — **Performance** chapter. This lesson walks through designing reliable, repeatable REST API benchmarks: choosing a **representative workload**, warming up the JVM and dependent layers, controlling **data size distributions**, measuring latency/throughput/errors under load, and verifying with HTTP, Java/Spring, security, and automated tests. The running example is an Orders API using resource URIs, ETags, pagination, OAuth2/JWT, idempotency, and Spring Boot.
 
-## 1. Benchmark nhanh chưa chắc là benchmark đúng
+## 1. A Fast Benchmark Is Not Necessarily a Valid Benchmark
 
-Nhóm vận hành báo cáo:
+An operations team reports:
 
-> “`GET /v1/orders/1` trả 12 ms ở 1.000 request/giây; vậy production chịu được 1.000 request/giây.”
+> "`GET /v1/orders/1` responds in 12 ms at 1,000 requests/second; therefore production can handle 1,000 requests/second."
 
-Kết luận có thể sai vì phép đo chỉ dùng **một order nhỏ luôn nằm trong cache**, không có token validation thực, không có phân trang dài, không ghi dữ liệu, chưa mô phỏng giờ cao điểm và không quan sát lỗi dưới tải. Một API tốt ở 1 request đơn lẻ có thể chậm khi:
+That conclusion may be wrong because the test hit **one tiny cached order**, skipped real token validation, avoided deep pagination, performed zero writes, failed to model peak hours, and ignored errors under load. An API that looks fast on a single request can slow down when:
 
-- 20% GET trả danh sách 100 phần tử thay vì một object 1 KB;
-- 5% yêu cầu trả chi tiết hàng nghìn dòng làm tăng serialization/heap/GC;
-- 10% POST/PATCH cần DB transaction, khóa và xác thực;
-- token/JWKS cache hoặc DB connection pool chưa warm;
-- client gửi request nhanh hơn server xử lý, hàng đợi tăng rồi timeout.
+- 20% of GETs return 100-item lists instead of a 1 KB object;
+- 5% of requests fetch thousand-line details, spiking serialization, heap, and GC;
+- 10% of POST/PATCH calls require DB transactions, locks, and validation;
+- token/JWKS caches or DB connection pools are still cold;
+- clients send requests faster than the server drains them, building queues until timeouts hit.
 
-**Benchmark** là thí nghiệm có điều kiện và giả thuyết rõ ràng, không phải chỉ chạy một lệnh stress rồi lấy số RPS cao nhất. Tối thiểu, báo cáo phải nói được: **thứ gì đã được tải, tải đến mức nào, dữ liệu lớn ra sao, giai đoạn warmup nào bị loại khỏi số liệu, và bao nhiêu request đã lỗi**.
+A **benchmark** is an experiment with explicit conditions and hypotheses—not running one stress command and grabbing the highest RPS number. At minimum, a report must state **what was exercised, at what offered rate, how large the payloads were, which warmup phase was excluded, and how many requests failed**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xây dựng workload theo tỷ lệ route/method, arrival rate, mức đồng thời, loại caller và kích thước request/response.
-2. Phân biệt **open-loop / arrival-rate** và **closed-loop / concurrency-limited**; tránh benchmark che giấu độ trễ do *coordinated omission*.
-3. Tách cold start, warmup và steady state cho JVM, DB, TLS, cache, pool và client.
-4. Đo p50/p95/p99, throughput *đạt được*, error rate, CPU/GC/DB saturation cùng một cửa sổ thời gian.
-5. Viết kịch bản tải, tích hợp Spring Boot Actuator/Micrometer, kiểm thử hợp đồng HTTP và bảo mật trong khi đo.
-6. Làm benchmark tái lập được, so sánh các phiên bản công bằng và quyết định đạt/chưa đạt SLO.
+1. Construct workloads specifying route/method ratios, arrival rates, concurrency, caller types, and request/response sizes.
+2. Distinguish **open-loop / arrival-rate** from **closed-loop / concurrency-limited** tests, avoiding *coordinated omission* that masks latency.
+3. Separate cold start, warmup, and steady state across the JVM, DB, TLS, caches, pools, and client.
+4. Measure p50/p95/p99, *achieved* throughput, error rates, and CPU/GC/DB saturation over the same time window.
+5. Write load scripts, integrate Spring Boot Actuator/Micrometer, and verify HTTP contracts and security during load runs.
+6. Produce repeatable benchmarks, compare builds fairly, and decide SLO pass/fail objectively.
 
-## 2. Xác định câu hỏi và tiêu chí thành công trước khi chạy
+## 2. Define Questions and Success Criteria Before Running
 
-Ví dụ mục tiêu của một Orders API:
+Example targets for an Orders API:
 
-| Thành phần | Giả định cho ví dụ | Ý nghĩa |
+| Component | Example assumption | Meaning |
 |---|---|---|
-| Mức tải mục tiêu | 400 HTTP requests/s trong 15 phút | Tốc độ request **đưa vào** hệ thống |
-| Tải đỉnh ngắn | 600 requests/s trong 2 phút | Kiểm sức chịu đựng và hồi phục |
-| Latency API | p95 dưới 250 ms, p99 dưới 800 ms tại tải mục tiêu | Đo trên **các request thành công** theo nhóm quan trọng |
-| Lỗi do server | 5xx dưới 0,5%; network/timeout cũng phải báo riêng | Không “lọc bỏ request chậm vì bị lỗi” |
-| Resource headroom | CPU/heap/pool không bị bão hòa kéo dài | Tránh đạt SLO một lần nhưng không có dư địa |
-| Business correctness | Không nhân đôi POST, không lost update | Tốc độ không đánh đổi tính đúng |
+| Target load | 400 HTTP requests/s for 15 minutes | Request rate **offered** to the system |
+| Short peak load | 600 requests/s for 2 minutes | Verifies burst headroom and recovery |
+| API latency | p95 < 250 ms, p99 < 800 ms at target load | Measured on **successful requests** across critical groups |
+| Server errors | 5xx < 0.5%; report network/timeouts separately | Never "filter out slow requests because they failed" |
+| Resource headroom | CPU/heap/pools avoid sustained saturation | Avoid passing SLO once with zero safety margin |
+| Business correctness | Zero duplicate POSTs, zero lost updates | Speed never trades away correctness |
 
-Các số trên **hoàn toàn là mục tiêu minh họa**, không phải khuyến nghị chung cho mọi hệ thống. Trong dự án thực, lấy từ SLO, traffic production đã được tổng hợp và kỳ vọng tăng trưởng.
+These numbers are **purely illustrative targets**, not universal recommendations. In real projects, derive targets from SLOs, anonymized production traffic, and growth forecasts.
 
-**Đơn vị phải rõ:** RPS đo request hoàn tất hay request được phát? Latency là thời gian phía client (bao gồm mạng/TLS) hay thời gian ở server? Tỷ lệ lỗi tính 5xx, 4xx, timeout và failed checks ra sao? Nếu một nhóm báo “400 RPS” từ generator còn nhóm kia đo “350 RPS” từ server, cần giải thích 50 requests/s đang ở hàng đợi, bị từ chối hay đã timeout.
+**Units must be explicit:** does RPS count completed requests or initiated requests? Is latency client-side (including network/TLS) or server-side? How do error rates treat 5xx, 4xx, timeouts, and failed checks? If one team reports "400 RPS" at the generator while another measures "350 RPS" at the server, account for the missing 50 req/s sitting in queues, rejected, or timed out.
 
-### 2.1. SLO theo hành trình thay vì một trung bình tổng
+### 2.1. Per-Journey SLOs Instead of One Global Average
 
-Không chỉ dùng một ngưỡng cho mọi route:
+Do not use a single threshold for all routes:
 
 ~~~text
 GET  /v1/orders/{id}                 p95 <= 180 ms
@@ -58,191 +58,191 @@ POST /v1/orders                      p95 <= 650 ms
 PATCH /v1/orders/{id}                p95 <= 350 ms
 ~~~
 
-Một bộ dữ liệu có 90% GET nhỏ có thể khiến **p95 toàn hệ thống** đẹp trong khi 100% request upload lớn bị timeout. Hãy báo cáo **theo route template và nhóm kích thước**, cùng tỷ lệ mix, thay vì chỉ một con số chung.
+A dataset with 90% tiny GETs can make **overall system p95** look great while 100% of large uploads time out. Report **by route template and size bucket**, alongside the traffic mix, instead of one blended number.
 
-## 3. Workload đại diện: tần suất route, người dùng và chuỗi thao tác
+## 3. Representative Workloads: Route Frequency, Callers, and Flows
 
-Workload gồm ít nhất **request mix**, **tốc độ đến**, **phân bố dữ liệu**, **trạng thái cache**, **chủ thể xác thực** và **quan hệ giữa các request**.
+A workload covers at least **request mix**, **arrival rate**, **data distribution**, **cache state**, **authenticated principals**, and **inter-request dependencies**.
 
-### 3.1. Ví dụ traffic mix có căn cứ
+### 3.1. Example Evidence-Based Traffic Mix
 
-| Route / thao tác | Tỷ trọng mẫu | Kích thước, side effect |
+| Route / operation | Sample share | Size, side effects |
 |---|---:|---|
-| `GET /v1/orders/{id}` | 55% | JSON chi tiết nhỏ/vừa, có ETag |
-| `GET /v1/orders?limit=20&cursor=...` | 20% | Danh sách có phân trang, query phụ thuộc dữ liệu |
-| `GET /v1/orders/{id}/items` | 10% | Item count lệch phải, đôi khi rất lớn |
+| `GET /v1/orders/{id}` | 55% | Small/medium detail JSON, with ETag |
+| `GET /v1/orders?limit=20&cursor=...` | 20% | Paginated list; query cost depends on data |
+| `GET /v1/orders/{id}/items` | 10% | Right-skewed item count, occasionally huge |
 | `POST /v1/orders` | 10% | DB transaction, `201 Location`, idempotency |
-| `PATCH /v1/orders/{id}` | 5% | `If-Match`, optimistic concurrency và kiểm quyền |
+| `PATCH /v1/orders/{id}` | 5% | `If-Match`, optimistic concurrency, authorization |
 
-Đây là mix **ví dụ**; không dùng nguyên các tỷ lệ này cho ứng dụng khác. Số liệu nên lấy từ metrics route-template và analytics đã ẩn định danh, với quan sát theo giờ thường, giờ đỉnh và chu kỳ nghiệp vụ. Không sao chép raw request logs chứa token/PII vào môi trường benchmark.
+This mix is **illustrative**; never copy these exact weights blindly to another app. Derive ratios from anonymized route-template metrics and analytics across normal hours, peaks, and business cycles. Never copy raw production logs containing tokens or PII into benchmark environments.
 
-Tỷ lệ route không kể hết thực tế. Một người dùng thường **GET danh sách → GET chi tiết → PATCH với ETag vừa đọc → GET lại**. Nếu phát PATCH ngẫu nhiên trên một order cố định, bài test tạo một lượng `412 Precondition Failed` khổng lồ không đại diện. Nếu tạo một order mới trên mỗi request mà không dọn dữ liệu, chính benchmark làm DB tăng kích thước và lệch kết quả giữa các lần chạy.
+Route percentages alone do not capture real workflows. Users typically **GET list → GET detail → PATCH with the retrieved ETag → GET again**. Issuing random PATCHes against one fixed order causes an unrepresentative flood of `412 Precondition Failed` responses. Conversely, inserting a new order on every call without cleanup grows the DB mid-run and skews subsequent runs.
 
-### 3.2. Hot keys và long tail
+### 3.2. Hot Keys and Long Tails
 
-Phân bố ID nên phản ánh:
+ID selection should reflect:
 
-- **Hot resources:** một tập nhỏ đơn hàng/sản phẩm bị xem nhiều lần.
-- **Cold resources:** phần lớn ID được truy cập rất ít, gây cache miss và DB I/O.
-- **Orders có nhiều items:** dữ liệu lệch phải, không chỉ order một dòng.
-- **Tenant/permission diversity:** caller có thể bị 403/404, nhưng tỷ lệ thử quyền phải đúng kịch bản.
-- **Pagination depth:** trang đầu phổ biến, nhưng vẫn có cursor trang sâu và filter/sort phức tạp.
+- **Hot resources:** a small set of orders/products read repeatedly.
+- **Cold resources:** most IDs accessed rarely, driving cache misses and DB I/O.
+- **Orders with many items:** right-skewed distributions, not solely single-line orders.
+- **Tenant/permission diversity:** callers may hit 403/404, at realistic authorization-check ratios.
+- **Pagination depth:** first pages dominate, yet deep cursors and complex filters/sorts still appear.
 
-Phân bố `uniform random` trên mọi ID đôi khi không đại diện vì production thường có độ lệch truy cập. Ngược lại, chỉ một `orderId` sẽ tạo cache hit phi thực tế. Có thể dùng hỗn hợp hot/cold, Zipf-like distribution hoặc trace tải đã làm sạch; ghi rõ cách tạo dữ liệu và seed.
+`Uniform random` across all IDs often misrepresents production skew. Conversely, hitting one `orderId` yields unrealistic 100% cache hits. Combine hot/cold pools, Zipf-like distributions, or sanitized production traces; document the generator seed and data setup.
 
-## 4. Phân bố kích thước dữ liệu: đừng benchmark bằng giá trị trung bình
+## 4. Data Size Distributions: Do Not Benchmark with Averages
 
-Một API trả JSON 3 KB “trung bình” vẫn có thể có 1% request lên 2 MB. Percentile latency, serialization time, network throughput và heap pressure bị chi phối bởi **đuôi phân bố**, không chỉ giá trị trung bình.
+An API returning 3 KB JSON "on average" can still see 1% of responses hit 2 MB. Tail latency, serialization cost, network bandwidth, and heap pressure are driven by the **distribution tail**, not the mean.
 
-Ví dụ phân bố response size (giả định):
+Hypothetical response-size distribution:
 
-| Nhóm | Tỷ lệ | Body sau giải mã | Đặc trưng |
+| Bucket | Share | Decoded body | Characteristics |
 |---|---:|---:|---|
-| S — nhỏ | 65% | 0,5–4 KiB | Order ít items |
-| M — vừa | 25% | 4–64 KiB | Danh sách 20–100 items |
-| L — lớn | 9% | 64–512 KiB | Nhiều items, nested data |
-| XL — đuôi | 1% | 512 KiB–3 MiB | Export/aggregate đặc biệt |
+| S — small | 65% | 0.5–4 KiB | Orders with few items |
+| M — medium | 25% | 4–64 KiB | Lists of 20–100 items |
+| L — large | 9% | 64–512 KiB | Many items, nested data |
+| XL — tail | 1% | 512 KiB–3 MiB | Special exports/aggregates |
 
-Những tỷ lệ này chỉ minh họa cách mô hình hóa; **không đồng nhất kích thước “mục tiêu tạo ra” với body thực nhận**. Ghi nhận thực tế `Content-Length` nếu có, kích thước body mã hóa truyền trên mạng và bytes sau decompression khi cần. `gzip/br` làm kích thước truyền khác kích thước xử lý JSON; một body nén rất tốt vẫn gây chi phí giải nén và cấp phát lớn.
+These weights only illustrate modeling; **do not confuse "intended target size" with actual received body size**. Measure actual `Content-Length` if present, wire-encoded bytes, and post-decompression bytes where relevant. `gzip/br` changes wire size relative to JSON processing size; a highly compressible body still incurs high decompression and allocation work.
 
-### 4.1. Hai loại kích thước phải đo riêng
+### 4.1. Measure Request and Response Sizes Separately
 
-1. **Request size:** JSON body cho POST/PATCH, số item trong batch, multipart upload, số header, JWT size.
-2. **Response size:** số phần tử, độ sâu nested DTO, field expansion, phân trang, content encoding, payload binary.
+1. **Request size:** JSON bodies for POST/PATCH, batch item counts, multipart uploads, header counts, JWT sizes.
+2. **Response size:** item counts, nested DTO depth, field expansion, pagination, content encoding, binary payloads.
 
-Với GET, kích thước **response** thường quan trọng; với POST bulk hoặc file upload, kích thước **request** và tốc độ upload mới là nút cổ chai. Đừng trộn test truyền file lớn với benchmark JSON nhỏ rồi báo một latency chung.
+For GETs, **response** size usually dominates; for bulk POSTs or uploads, **request** size and upload bandwidth become bottlenecks. Never mix large file transfers with small JSON benchmarks and report one combined latency.
 
-### 4.2. Fixture phải có kích thước và tương quan thực
+### 4.2. Fixtures Must Reflect Real Scale and Correlations
 
-Seed DB nên chứa tổng số rows tương ứng production scale, chỉ mục, phân bố tenant/order/items, timestamp, hot keys và bản ghi có nhiều quan hệ. Mỗi nhóm kích thước cần **nhiều IDs**. Cần đo kích thước response thực, không giả định `limit=100` đồng nghĩa 100 records luôn được trả.
+Seed the DB with production-scale row counts, indexes, tenant/order/item distributions, timestamps, hot keys, and deeply linked records. Every size bucket needs **multiple IDs**. Measure actual response sizes rather than assuming `limit=100` always returns 100 rows.
 
-Với API phân trang, so sánh page đầu và page sâu, filter chọn lọc và không chọn lọc. Offset pagination ở trang sâu có thể tốn nhiều DB work hơn cursor/keyset; nhưng phải đo trên cùng dữ liệu/ordering. Nếu benchmark có quá ít rows, mọi query nằm trong buffer cache và che N+1 queries, index scan hoặc allocation spike.
+For paginated endpoints, compare page 1 vs. deep pages and selective vs. broad filters. Deep offset pagination costs far more DB work than keyset/cursor pagination; measure both on identical datasets and sort orders. With too few seeded rows, everything sits in DB buffer cache, hiding N+1 queries, bad index scans, and allocation spikes.
 
-## 5. Tải được *đưa vào* khác tải server xử lý: open vs closed loop
+## 5. *Offered* Load Differs from Server-Processed Load: Open vs. Closed Loop
 
-**Closed-loop** thường có N virtual users (VUs), mỗi user đợi response rồi mới gửi request kế tiếp. Khi server chậm, VU tự giảm request rate — khiến tải phát sinh giảm đúng lúc hệ thống quá tải. **Open-loop/arrival-rate** cố gắng phát request theo lịch độc lập với độ trễ response, thích hợp kiểm SLO ở một offered load xác định.
+**Closed-loop** tests run N virtual users (VUs), each waiting for a response before sending the next request. When the server slows down, VUs automatically slow down—shrinking incoming load right when the server overloads. **Open-loop / arrival-rate** tests schedule requests independently of response latency, suited to verifying SLOs at a target offered load.
 
 ~~~mermaid
 flowchart LR
-    A["Mục tiêu: 400 requests/s"] --> B["Arrival-rate generator"]
+    A["Target: 400 requests/s"] --> B["Arrival-rate generator"]
     B --> C["API / LB"]
     C --> D["App pool + DB + cache"]
     D --> E["Responses + latency + errors"]
     B --> F["Offered, dropped, scheduled requests"]
     E --> G["Achieved throughput, p95/p99, 5xx"]
-    F --> H["So sánh offered vs achieved"]
+    F --> H["Compare offered vs achieved"]
     G --> H
 ~~~
 
-### 5.1. Coordinated omission
+### 5.1. Coordinated Omission
 
-Nếu generator chờ request A mất 5 giây rồi mới phát request B, nó không đo được thời gian chờ mà nhiều request **lẽ ra đã đến** trong 5 giây ấy. Đây là một dạng *coordinated omission*: tail latency trông đẹp hơn thực tế vì nguồn tải đã tự “nghỉ” khi server chậm.
+If a generator stalls 5 seconds waiting for request A before issuing request B, it fails to measure the waiting time of all requests that **should have arrived** during those 5 seconds. This bias is *coordinated omission*: tail latency looks artificially clean because the load source paused itself during server slowdowns.
 
-Để giảm sai lệch:
+To minimize distortion:
 
-- Dùng arrival-rate/open workload khi đánh giá năng lực chịu **tốc độ đến** cố định.
-- Thu thập cả **scheduled/offered**, **dropped iterations**, **completed** và **timeout**; không chỉ latency từ các request hoàn tất.
-- Kiểm CPU, network và VU của **load generator**; nếu không phát được lịch, đó là lỗi phép thử, không phải bằng chứng server nhanh.
-- Với closed-loop journey thực tế, vẫn dùng để đo UX/think time; **ghi rõ nó là closed-loop**, không suy ra server chịu được offered RPS độc lập.
+- Use arrival-rate/open workloads when evaluating capacity at a fixed **arrival rate**.
+- Report **scheduled/offered**, **dropped iterations**, **completed**, and **timed-out** requests—not latency from completed requests alone.
+- Watch **load generator** CPU, network, and VUs; if it cannot sustain the schedule, the test is invalid rather than the server being fast.
+- Realistic closed-loop user journeys still have value for measuring UX and think time; **label them clearly as closed-loop**, and never claim they prove independent offered RPS.
 
-Trong trạng thái ổn định, Little's Law gợi ý `concurrency ≈ arrival_rate × mean_response_time` (khi cùng ranh giới đo và hệ thống ổn định). Ví dụ 400 requests/s × 0,15 giây ≈ 60 requests đang xử lý; khi latency tăng lên 0,5 giây, nhu cầu in-flight có thể lên khoảng 200 nếu giữ offered load. Đây là **ước lượng**, không thay quan sát hàng đợi/pool thật.
+In steady state, Little's Law suggests `concurrency ≈ arrival_rate × mean_response_time` (with matching boundaries and stable queues). At 400 req/s and 0.15s mean latency, ~60 requests are in flight; if latency climbs to 0.5s under constant offered load, concurrency climbs toward ~200. Treat this as an **estimate**, not a substitute for watching real pools and queues.
 
-### 5.2. Các kiểu test khác nhau
+### 5.2. Distinct Test Types
 
-| Kiểu | Mục đích | Cách đọc kết quả |
+| Type | Purpose | How to read results |
 |---|---|---|
-| Baseline/low load | Kiểm correctness và overhead nền | Không đại diện tải peak |
-| Load test ở RPS mục tiêu | SLO p95/p99, errors, headroom | So với mục tiêu đã chốt |
-| Ramp test | Tìm điểm gãy, tăng queue/timeout | Kết quả tại từng bước tải |
-| Stress test | Tìm giới hạn và failure mode | Có thể không đạt SLO theo chủ đích |
-| Soak test (thời gian dài) | Memory leak, pool leak, GC, DB growth | Nhìn xu hướng theo thời gian |
-| Cold start test | Instance mới/scale-out, cache lạnh | Báo riêng, không trộn warm steady state |
+| Baseline / low load | Verify correctness and base overhead | Does not represent peak load |
+| Load test at target RPS | Check p95/p99 SLOs, errors, headroom | Compare against agreed targets |
+| Ramp test | Locate breaking point, growing queues/timeouts | Metrics at each load step |
+| Stress test | Find hard ceilings and failure modes | Expected to breach SLO intentionally |
+| Soak test (extended duration) | Catch memory/pool leaks, GC drift, DB bloat | Inspect trends over time |
+| Cold-start test | New instances / scale-out, cold caches | Report separately from warm steady state |
 
-Một benchmark có thể kết hợp các pha, nhưng **phải tách số liệu**. Không lấy số p95 của ramp-up lẫn warmup rồi gọi là “steady-state p95”.
+One benchmark run can include multiple phases, provided **metrics are kept strictly separate**. Never include ramp-up or warmup samples in "steady-state p95".
 
-## 6. Warmup: điều gì phải nóng lên trước khi đo?
+## 6. Warmup: What Must Warm Up Before Measuring?
 
-Spring/Java API không bắt đầu từ một trạng thái cố định. Lần đầu gọi một endpoint có thể kích hoạt class loading, khởi tạo singleton, build serialization metadata, kết nối DB, đọc schema/cache, resolve DNS hoặc thiết lập TLS. HotSpot JVM còn cần thời gian thực thi để **JIT compile**, tối ưu và đôi khi deoptimize đường code thường dùng.
+A Spring/Java API does not start in steady state. Early requests trigger class loading, singleton init, serializer metadata caching, DB connections, schema/cache loads, DNS resolution, and TLS handshakes. HotSpot JVM also needs execution volume to **JIT-compile**, optimize, and occasionally deoptimize hot paths.
 
-| Tầng | Hiện tượng khi lạnh | Dấu hiệu/cách kiểm |
+| Layer | Cold behavior | Signals / checks |
 |---|---|---|
-| JVM | Class loading, JIT tiered compilation, GC chưa ổn định | JFR/GC logs, CPU, code cache, latency theo thời gian |
-| Spring & Jackson | Khởi tạo handler, validation và serializer | First-request latency, allocation profile |
-| HikariCP / DB | Mở connections, prepare statements, làm nóng buffer cache | Pool active/pending, query latency, DB cache hit |
-| TLS/HTTP | DNS lookup, TLS handshake, keep-alive/HTTP2 pool | Connect/TLS timing, connection reuse |
-| Redis/application cache | Cold misses, prefill/TTL, eviction | Cache hit/miss và latency theo route |
-| JWT/JWKS | Lần đầu fetch key/cache kiểm chữ ký | Độ trễ auth, JWKS fetch và refresh errors |
-| Load generator | Khởi tạo VUs, JS modules, pool và network sockets | Dropped iterations, CPU, generator errors |
+| JVM | Class loading, tiered JIT compilation, settling GC | JFR/GC logs, CPU, code cache, latency over time |
+| Spring & Jackson | Handler, validator, and serializer initialization | First-request latency, allocation profiles |
+| HikariCP / DB | Opening connections, preparing statements, warming buffer cache | Pool active/pending, query latency, DB cache hits |
+| TLS / HTTP | DNS lookups, TLS handshakes, keep-alive/HTTP2 pools | Connect/TLS timings, connection reuse |
+| Redis / app cache | Cold misses, prefill/TTL, evictions | Cache hit/miss and latency per route |
+| JWT / JWKS | Initial key fetch and signature-cache fill | Auth latency, JWKS fetch/refresh errors |
+| Load generator | Allocating VUs, JS modules, pools, sockets | Dropped iterations, CPU, generator errors |
 
-Warmup **không phải “chờ 30 giây rồi bỏ số liệu”** cho mọi hệ thống. Thời lượng và điều kiện kết thúc dựa trên tín hiệu đã quan sát: p95, throughput, GC, connection pool, cache hit, DB latency **ổn định trong nhiều cửa sổ liên tiếp**. Một giai đoạn warmup có thể từ vài chục giây đến vài phút hoặc hơn; ghi lại thời lượng thực.
+Warmup is **not "wait 30 seconds and discard data"** universally. Duration and completion depend on observed signals: p95, throughput, GC, connection pools, cache hits, and DB latency **stabilizing over consecutive windows**. Warmup may span tens of seconds to several minutes or more; record the actual duration.
 
-### 6.1. Warmup phải đại diện chính workload cần đo
+### 6.1. Warmup Must Match the Workload Being Measured
 
-Nếu warmup chỉ GET một ID nhỏ, nó không khởi động code path POST, PATCH, JSON lớn, phân trang sâu, JWT verification hoặc SQL query phức tạp. Khi bước sang đo, các path này vẫn “lạnh”. Vì vậy:
+If warmup only hits GET on one tiny ID, it never warms POST, PATCH, huge JSON paths, deep pagination, JWT validation, or complex SQL. Once measurement begins, those paths remain "cold". Therefore:
 
-1. Warmup với **cùng route mix** và các nhóm kích thước S/M/L/XL, ở mức tải phù hợp.
-2. Kiểm đủ tenant/role hợp lệ, khả năng kiểm scope, serialization, các nhánh có `If-Match`/`If-None-Match`.
-3. Không chủ động **prime mọi cache bằng một tập ID nhỏ không thực tế**.
-4. Nếu test write làm thay đổi DB, sử dụng dataset/vòng đời fixture để warmup không làm cạn stock hoặc biến tất cả records thành trạng thái không còn sửa được.
-5. Chỉ báo cáo **steady-state** sau khi warmup; giữ cold-start report riêng.
+1. Warm up with the **exact same route mix** and S/M/L/XL size buckets at appropriate load.
+2. Exercise valid tenants/roles, scope checks, serialization, and `If-Match`/`If-None-Match` branches.
+3. Avoid artificially **priming every cache with a tiny unrealistic ID set**.
+4. When write tests mutate the DB, manage fixture lifecycles so warmup does not deplete inventory or lock records into terminal states.
+5. Report **steady-state** only after stabilization; publish cold-start numbers separately.
 
-### 6.2. Không “warmup để xóa vấn đề thật”
+### 6.2. Never Use Warmup to Hide Real Problems
 
-Nếu production thường autoscale trong giờ cao điểm hoặc cache có TTL ngắn, cold start/cold cache là hành vi **cần đo**. Làm hai bộ thử:
+If production frequently autoscales during traffic spikes or uses short cache TTLs, cold starts and cold caches are real behavior **worth measuring**. Run both:
 
-- **Steady-state throughput:** warmup để hệ ổn định trước khi ghi kết quả.
-- **Cold-start hoặc post-restart:** đo từ trạng thái instance/cache theo thực tế production, bao gồm thời gian sẵn sàng, first-request p99 và lỗi trong lúc scale-out.
+- **Steady-state throughput:** warm up until stable before recording.
+- **Cold-start or post-restart:** start from production-like cold instances/caches, capturing readiness time, first-request p99, and scale-out errors.
 
-Một bài báo cáo chỉ công bố steady-state 10 ms nhưng production user thường gặp first-request 3 giây là báo cáo thiếu phạm vi. Không xóa cache giữa các request nếu mục tiêu là warm production, cũng không để cache nóng hoàn toàn nếu production có phân bố hot/cold.
+A report showing 10 ms steady-state while real users hit 3-second cold-start spikes omits crucial scope. Never wipe caches mid-test if modeling warm production, and never keep caches 100% hot if production sees hot/cold misses.
 
-### 6.3. Cách tách pha và thời điểm đo
+### 6.3. Separating Phases and Measurement Windows
 
 ~~~text
-00:00–02:00   startup / fixture validation (không ghi SLO)
-02:00–05:00   warmup cùng request mix, quan sát JIT/cache/pool
-05:00–20:00   measurement ở offered RPS mục tiêu (15 phút)
-20:00–22:00   peak/ramp riêng (không nhập vào SLO thường)
-22:00–25:00   recovery: queue, memory, GC, connection usage
+00:00–02:00   startup / fixture validation (excluded from SLO)
+02:00–05:00   warmup with full request mix; watch JIT/cache/pools
+05:00–20:00   measurement at target offered RPS (15 minutes)
+20:00–22:00   dedicated peak/ramp (excluded from regular SLO)
+22:00–25:00   recovery: queues, memory, GC, connection usage
 ~~~
 
-Nếu tốc độ hoặc p95 còn trôi sau phút thứ năm, **không tự nhận đã warm**; kéo dài warmup hoặc phân loại nguyên nhân. Khi chạy so sánh build A/B, cả hai cần cùng warmup policy, dataset và trạng thái tài nguyên ban đầu. Đo bằng cửa sổ thời gian và tags `phase=warmup|measure|peak` **cố định**, không thêm timestamp hoặc run ID độc nhất vào HTTP server metric labels.
+If throughput or p95 still drifts after minute five, **do not claim warmup finished**; extend warmup or diagnose why. For A/B build comparisons, enforce identical warmup rules, datasets, and starting resource states. Tag phases with fixed `phase=warmup|measure|peak` windows, never embedding unique timestamps or run IDs inside HTTP server metric labels.
 
-## 7. Môi trường, dữ liệu và thiết kế thí nghiệm tái lập
+## 7. Environments, Data, and Reproducible Experiment Design
 
-Một benchmark có giá trị phải có khả năng lặp lại mà không phụ thuộc may rủi. Tối thiểu ghi lại:
+A credible benchmark must be repeatable without luck. Document at minimum:
 
-- **Code:** commit/build, JDK distribution/version và JVM flags, Spring Boot/Micrometer version, cấu hình thread/connection pools.
-- **Hạ tầng:** CPU/memory limits, replicas, load balancer, TLS/proxy, DB engine/version/size/indexes, storage, Redis, network RTT.
-- **Data fixture:** số orders/items, tenant counts, nhóm S/M/L/XL, hot key set, seed và tình trạng cache ban đầu.
-- **Load:** tỉ lệ route, offered RPS, arrival model, per-request timeout, connection reuse, max virtual users, thời lượng warmup/measurement.
-- **Instrumentation:** metrics/traces/GC profiling bật ở mức nào; sampling và metric bucket configuration.
-- **Thời gian:** múi giờ, clock synchronization, phiên bản script, test window; tránh chạy cùng batch maintenance/backup.
+- **Code:** commit/build, JDK distribution/version and JVM flags, Spring Boot/Micrometer versions, thread/connection pool configs.
+- **Infrastructure:** CPU/memory limits, replicas, load balancers, TLS/proxies, DB engine/version/size/indexes, storage, Redis, network RTT.
+- **Data fixtures:** order/item counts, tenant counts, S/M/L/XL buckets, hot key sets, seeds, initial cache state.
+- **Load:** route mix, offered RPS, arrival model, per-request timeouts, connection reuse, max VUs, warmup/measurement durations.
+- **Instrumentation:** metrics/traces/GC profiling levels, sampling rates, histogram bucket configs.
+- **Timing:** timezone, clock sync, script version, test window; avoid overlapping batch maintenance or backups.
 
-Load generator nên nằm ở **máy/instance riêng** hoặc ít nhất tài nguyên tách biệt với API để không tranh CPU. Đảm bảo network bandwidth, ephemeral ports, TLS session cache, VU capacity và I/O của generator đủ tải. Nếu load generator chạm 100% CPU hoặc có `dropped_iterations`, không diễn giải throughput thấp là giới hạn chắc chắn của server.
+Run the load generator on a **separate host/instance** or isolated CPU/memory so it never competes with the API. Confirm sufficient generator bandwidth, ephemeral ports, TLS session caches, VU capacity, and I/O. If the generator hits 100% CPU or logs `dropped_iterations`, low RPS proves generator limits, not server limits.
 
-### 7.1. Reproducibility của dữ liệu
+### 7.1. Data Reproducibility
 
-Một test POST 10% tại 400 RPS trong 15 phút có thể tạo hàng chục nghìn orders, làm ảnh hưởng index size và query plan; lần chạy sau không còn cùng fixture. Có thể dùng:
+A 15-minute run at 400 RPS with 10% POSTs creates tens of thousands of orders, altering index sizes and query plans for the next run. Keep fixtures consistent via:
 
-1. **DB snapshot/restore** trước mỗi lần đo, trên môi trường test độc lập.
-2. **Namespace/tenant test riêng** và cleanup có kiểm soát ngoài giai đoạn đo.
-3. **Kho dữ liệu đã seed đủ lớn** và định kỳ reset trạng thái cần thay đổi.
+1. **DB snapshot/restore** before each run in an isolated test environment.
+2. **Dedicated test namespaces/tenants** cleaned up strictly outside measurement windows.
+3. **Large pre-seeded datasets** with periodic resets of mutable state.
 
-Đừng cleanup database **trong lúc** đo nếu production không làm như vậy; nó tạo áp lực nền giả. Tránh chạy benchmark ghi lên production thật hoặc dùng thông tin cá nhân thật. Với backend phụ thuộc thanh toán/email, phải dùng sandbox/test doubles có đặc tính latency đã được mô tả, **không** gửi giao dịch tiền thật hoặc email cho khách hàng.
+Never run DB cleanup **during** measurement unless production does too, as it adds artificial background load. Never benchmark writes against real production or real PII. For payment/email integrations, use sandboxes or test doubles with realistic latency profiles—**never** submit real charges or send real customer emails.
 
-### 7.2. Tách nhiễu và lặp phép đo
+### 7.2. Separating Noise and Repeating Runs
 
-Chạy baseline nhiều lần (ví dụ 3–5 runs độc lập) theo cùng cấu hình, đặc biệt khi đang so sánh thay đổi hiệu năng nhỏ. Báo median/interval của **run-level result**, không chỉ tổng sample requests gộp từ một lần chạy. Đổi thứ tự A/B hoặc làm A-B-A khi có thể để giảm bias do cache, neighbor workloads và môi trường. Khi không thể kiểm soát các yếu tố này, **nêu rõ hạn chế**, không gán mọi khác biệt cho code.
+Run baselines multiple times (e.g., 3–5 independent runs) under identical settings, especially for small optimizations. Report medians and intervals of **run-level results**, not just pooled samples from one run. Alternate A/B or run A-B-A sequences where possible to cancel cache, noisy-neighbor, and environmental drift. Where variables cannot be controlled, **state the limitation** rather than attributing every delta to code.
 
-Nếu tối ưu một query làm p95 giảm 10 ms nhưng error rate tăng hoặc data correctness bị sai, không coi đó là cải tiến. Benchmark phải có **correctness gates** bên cạnh performance thresholds.
+If optimizing a query trims p95 by 10 ms while raising errors or breaking data accuracy, reject it. Pair performance gates with **correctness gates**.
 
-## 8. Ví dụ k6: arrival-rate, warmup và nhiều nhóm dữ liệu
+## 8. k6 Example: Arrival Rate, Warmup, and Size Buckets
 
-Ví dụ sau là kịch bản benchmark cho **Orders API giả định** với các URI tương ứng mục 3. Trước khi chạy phải có **dữ liệu seed và quyền test thật**; endpoint `GET /v1/orders/{id}/items`, `POST /v1/orders` và `PATCH /v1/orders/{id}` phải được implement theo contract của môi trường bài tập. Kịch bản không được dùng lên production có dữ liệu khách hàng.
+Below is a benchmark script for our **hypothetical Orders API** matching the routes in section 3. Seeded test data and test credentials are required before running; `GET /v1/orders/{id}/items`, `POST /v1/orders`, and `PATCH /v1/orders/{id}` must follow the exercise contract. Never run against production with customer data.
 
-### 8.1. Chuẩn bị fixture và tham số
+### 8.1. Preparing Fixtures and Parameters
 
-Mỗi danh sách sau là chuỗi ID ngăn cách bởi dấu phẩy, lấy từ những orders đã seed:
+Each list below is a comma-separated string of seeded order IDs:
 
 ~~~text
 BASE_URL=https://api-bench.example.test
@@ -252,20 +252,20 @@ ORDER_IDS_MEDIUM=ord_m1,ord_m2,ord_m3,...
 ORDER_IDS_LARGE=ord_l1,ord_l2,ord_l3,...
 ORDER_IDS_XL=ord_x1,ord_x2,...
 MUTABLE_ORDER_IDS=ord_edit_1,ord_edit_2,...
-BENCH_ACCESS_TOKEN=<token cấp riêng, không log>
+BENCH_ACCESS_TOKEN=<dedicated test token, never logged>
 PRODUCT_ID=p_bench_17
 ~~~
 
-Các nhóm **phải chứa nhiều order IDs**, và nhóm mutable nên dành riêng cho updates để giảm 412 do benchmark tự tạo. Token phải có audience/scope/tenant đúng, còn hạn trong toàn thời gian đo; nếu production dùng token refresh, benchmark cần mô phỏng refresh/expiry đúng tần suất thực thay vì dùng token không bao giờ hết hạn.
+Each pool **must contain many order IDs**, with `mutable` dedicated to updates to reduce benchmark-induced `412` conflicts. Tokens must carry valid audience, scopes, and tenant claims for the full run; if production uses token refresh, simulate refresh/expiry realistically rather than using immortal tokens.
 
-### 8.2. Script k6 minh họa
+### 8.2. Illustrative k6 Script
 
 ~~~javascript
 import http from "k6/http";
 import exec from "k6/execution";
 import {check} from "k6";
 
-const BASE = __ENV.BASE_URL; // Environment test, không là URL tùy ý.
+const BASE = __ENV.BASE_URL; // Test environment only, never arbitrary URLs.
 const TOKEN = __ENV.BENCH_ACCESS_TOKEN;
 const RUN_ID = __ENV.RUN_ID;
 
@@ -372,8 +372,8 @@ export function exercise() {
     return;
   }
   if (r < 0.95) {
-    // Một key duy nhất cho MỘT ý định create. Retry cùng ý định
-    // phải giữ nguyên key và body, không tạo key mới.
+    // One unique key per ONE create intent. Retrying the same intent
+    // must keep the same key and body rather than generating a new key.
     const key = RUN_ID + "-" + exec.scenario.name
       + "-" + exec.scenario.iterationInTest;
     const res = http.post(BASE + "/v1/orders",
@@ -389,8 +389,8 @@ export function exercise() {
     return;
   }
 
-  // PATCH workflow: GET lấy current ETag trước khi ghi.
-  // Mỗi VU nên có order riêng; số ID ít hơn VUs sẽ tạo race.
+  // PATCH workflow: GET current ETag before writing.
+  // Each VU should target its own order; fewer IDs than VUs creates races.
   const editId = mutable[(exec.vu.idInTest - 1) % mutable.length];
   const target = BASE + "/v1/orders/" + encodeURIComponent(editId);
   const first = http.get(target,
@@ -415,22 +415,22 @@ export function exercise() {
 }
 ~~~
 
-**Phải hiểu rõ các giới hạn của ví dụ:**
+**Understand the limitations of this example clearly:**
 
-1. Tỉ lệ **55/20/10/10/5 là tỉ lệ iterations theo nghiệp vụ**, không chính xác là tỉ lệ mọi HTTP requests: PATCH còn gửi thêm một GET để lấy ETag. Khi muốn đạt chính xác một mix HTTP, điều chỉnh scenario rates hoặc ghi nhận tỉ lệ request thực tế.
-2. `rate:400` là **400 iterations/s được lịch phát**, không mặc nhiên là 400 HTTP requests hoàn tất/s. Khi PATCH có thêm GET, tổng HTTP RPS có thể cao hơn; khi generator thiếu VUs có dropped iterations thì thấp hơn.
-3. `preAllocatedVUs/maxVUs` chỉ là số **minh họa**; cần kiểm CPU/RAM và VU utilization của máy phát tải. Không tăng VUs tùy tiện để che server queueing.
-4. Test list luôn ở trang đầu và GET dùng pool theo size; production có cursor sâu/cache validators thì bổ sung phân phối đó. Script hiện **chưa đo 304/429 có chủ đích**.
-5. Token có thể bị hết hạn, các POST làm DB phình to, PATCH có thể gặp 412 do cạnh tranh nếu mutable pool quá nhỏ. Đây là lỗi cần **đo hoặc sửa fixture**, không được bỏ 412/401 khỏi báo cáo để làm số đẹp.
-6. `sizeBucket()` chỉ áp dụng trực tiếp cho requests GET detail/items; list/POST/PATCH có phân bố riêng. Đừng tuyên bố **65/25/9/1 cho mọi HTTP response** chỉ dựa trên trọng số random này; đối chiếu số bytes đo thật theo từng route.
-7. `http_req_failed` của k6 mặc định đánh dấu HTTP ngoài tập status kỳ vọng là failure, nhưng `202` có thể được xem là 2xx “thành công” dù contract ở đây yêu cầu 201. Vì vậy còn có threshold `checks`. Nếu benchmark cố ý gửi 304/409/412/429, phân loại expected response **theo từng scenario** và báo status riêng; không cho mọi 4xx là thành công.
-8. Hai scenarios warmup/measure có thể cấp phát **VUs và kết nối client khác nhau**. Warmup làm nóng server/DB nhưng không bảo đảm mọi VU đo đã có connection nóng. Khi cần loại bỏ client cold-start khỏi steady-state, đo/gắn nhãn giai đoạn ổn định trong cùng mô hình tải hoặc hiệu chỉnh thời gian chuyển pha và báo rõ cách loại mẫu; đừng tự xóa các spike bất lợi khi chưa giải thích.
+1. The **55/20/10/10/5 split governs business iterations**, not exact HTTP request counts: PATCH also issues an extra GET for the ETag. Adjust scenario rates or record actual HTTP proportions if exact request ratios are needed.
+2. `rate: 400` means **400 scheduled iterations/s**, not necessarily 400 completed HTTP requests/s. Because PATCH runs two requests, total HTTP RPS can exceed 400; if VUs run out and iterations drop, achieved RPS falls lower.
+3. `preAllocatedVUs/maxVUs` are **illustrative**; monitor generator CPU/RAM and VU utilization. Never raise VUs blindly to mask server queuing.
+4. The list call always fetches page 1 and detail GETs pick from size pools; if production traverses deep cursors or sends cache validators, add those distributions. This script **does not explicitly exercise 304/429 yet**.
+5. Tokens can expire, POSTs grow the DB, and PATCHes can hit `412` conflicts if `mutable` is too small. Those are defects to **measure or fix in fixtures**—never strip `412`/`401` from reports to make numbers prettier.
+6. `sizeBucket()` applies directly only to detail/items GETs; list/POST/PATCH have their own size shapes. Never claim **65/25/9/1 across all HTTP responses** solely from this random selector; verify measured byte counts per route.
+7. k6's `http_req_failed` flags unexpected statuses, yet treats `202` as 2xx "success" even when the contract expects `201`. That is why `checks` thresholds exist. If a benchmark intentionally tests `304/409/412/429`, configure expected statuses **per scenario** and report counts separately rather than marking all 4xx as successful.
+8. Separate warmup and measure scenarios may allocate **different VUs and client connections**. Warmup warms the server/DB without guaranteeing every measurement VU already holds warm connections. To isolate client cold-start from steady state, tag/slice a stable window within one load model or calibrate transition windows and report filtering explicitly—never drop unfavorable spikes unexplained.
 
-Khi chạy, cung cấp các biến môi trường bằng secret store hoặc CLI/CI mechanism an toàn; **không ghi token vào script, shell history hoặc build logs**. Chạy lại khi một lần đo có quá nhiều dropped iterations; báo cáo đó là **invalid offered-load measurement** chứ không lấy p95 của số request ít ỏi còn lại làm kết quả.
+Provide environment variables securely via a secret store or safe CI/CLI mechanism; **never embed tokens in scripts, shell history, or build logs**. Re-run if excessive `dropped_iterations` occur, marking the run as an **invalid offered-load measurement** rather than reporting p95 over the few requests that got through.
 
-## 9. Instrument Java/Spring: đo server, DB và kích thước payload
+## 9. Instrumenting Java/Spring: Measuring Server, DB, and Payload Size
 
-Với Spring Boot 3, thêm Actuator và Prometheus registry (nếu môi trường dùng Prometheus):
+With Spring Boot 3, add Actuator and the Prometheus registry (when using Prometheus):
 
 ~~~xml
 <dependency>
@@ -443,7 +443,7 @@ Với Spring Boot 3, thêm Actuator và Prometheus registry (nếu môi trườn
 </dependency>
 ~~~
 
-Một cấu hình cơ bản, cần tinh chỉnh theo phiên bản Spring Boot/Micrometer và cardinality budget:
+Basic configuration, tuned to your Spring Boot/Micrometer version and cardinality budget:
 
 ~~~yaml
 management:
@@ -459,29 +459,29 @@ management:
         http.server.requests: true
 ~~~
 
-**Không công khai `/actuator/prometheus` ra Internet**: giới hạn bằng management network/port, reverse proxy hoặc authentication đúng môi trường. Endpoint metrics có thể tiết lộ route, tải và thông tin vận hành. Đo bằng Micrometer có overhead; cần bật cùng mức instrumentation ở các phiên bản benchmark đang so sánh.
+**Never expose `/actuator/prometheus` to the public Internet**: restrict via management networks/ports, reverse proxies, or environment-appropriate auth. Metrics endpoints disclose routes, load, and operational details. Instrumentation adds overhead, so keep identical instrumentation across benchmarked versions.
 
-Trong Spring MVC/WebFlux, HTTP server observation thường cung cấp meter `http.server.requests` với các nhãn hữu hạn `method`, `status`, `uri` (matched **route template**), `outcome`; khi export sang Prometheus thường thấy `http_server_requests_seconds_count`, `_sum`, `_bucket`. Tên và nhãn **có thể thay theo registry/version**, nên xác minh scrape thật.
+In Spring MVC/WebFlux, HTTP server observations typically publish `http.server.requests` with bounded tags `method`, `status`, `uri` (matched **route template**), and `outcome`; exported to Prometheus, these often appear as `http_server_requests_seconds_count`, `_sum`, and `_bucket`. Exact names and tags **vary by registry and version**, so verify actual scrape output.
 
-### 9.1. Cần theo dõi gì cùng HTTP latency?
+### 9.1. What Else to Monitor Alongside HTTP Latency?
 
-| Metric/quan sát | Triệu chứng giúp tìm |
+| Metric / observation | Symptoms revealed |
 |---|---|
-| Request rate, p50/p95/p99, 5xx, timeout | SLO, tail latency, overload |
-| CPU process/container, throttling | Bị CPU limit; JIT/serialization tiêu tốn CPU |
-| JVM heap/allocations, GC pause/time | Body lớn, object churn, stop-the-world |
-| Active/pending DB connections | Hikari pool exhausted, queue chờ |
-| DB query count/latency, slow SQL, locks | N+1, missing index, deep OFFSET, lock contention |
-| Cache hits/misses/eviction | Tải phụ thuộc cache hoặc cold keys |
-| HTTP client connection pool và downstream RTT | Dependency timeout, connect bottleneck |
-| Network bytes/s, response size percentiles | Compression, bandwidth saturation, payload tail |
-| Load generator CPU, dropped iterations, retries | Phép đo không giữ được offered load |
+| Request rate, p50/p95/p99, 5xx, timeouts | SLO compliance, tail latency, overload |
+| Process/container CPU, throttling | CPU limits, JIT/serialization CPU burn |
+| JVM heap/allocations, GC pauses/time | Large payloads, object churn, stop-the-world pauses |
+| Active/pending DB connections | Hikari pool exhaustion, connection waits |
+| DB query count/latency, slow SQL, locks | N+1 queries, missing indexes, deep `OFFSET`, lock contention |
+| Cache hits/misses/evictions | Cache dependency or cold-key misses |
+| HTTP client pools and downstream RTT | Dependency timeouts, connect bottlenecks |
+| Network bytes/s, response size percentiles | Compression efficiency, bandwidth saturation, payload tails |
+| Load generator CPU, dropped iterations, retries | Generator failing to sustain offered load |
 
-**Đồng bộ cửa sổ thời gian** giữa generator, server, DB và gateway. Nếu p99 tăng từ 200 ms lên 3 giây đồng thời DB pending connections tăng, có bằng chứng để điều tra pool; nhưng correlation chưa chứng minh nguyên nhân. Cần trace/profile/query plan và kiểm thử thay đổi một biến một lần.
+**Synchronize time windows** across generator, server, DB, and gateway. If p99 climbs from 200 ms to 3 seconds alongside rising DB pending connections, you have a strong lead to investigate the pool—though correlation alone never proves causation. Confirm with traces, profiles, query plans, and single-variable experiments.
 
-### 9.2. Không gắn ID vào label khi đo dữ liệu lớn
+### 9.2. Never Attach IDs as Labels When Measuring Large Payloads
 
-Có thể thêm một metric ứng dụng cho kích thước response với **nhóm hữu hạn**, miễn nguồn `actualBytes` thực sự là số byte đã đo và không cần buffer toàn bộ payload:
+You can emit an application metric for response sizes using **bounded buckets**, provided `actualBytes` reflects real measured bytes without re-buffering the whole body:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -515,44 +515,44 @@ public class PayloadMetrics {
 }
 ~~~
 
-Không gọi hàm với `body.toString().length()` để giả định đó là số byte JSON UTF-8; không serialize toàn bộ DTO **lần thứ hai chỉ để đo**. Đo ở encoder/transport hoặc instrumentation phù hợp, ghi rõ trước/sau nén. Trong benchmark chỉ nên bật custom measurement nếu overhead của nó đã được đánh giá. `bucket` có đúng bốn giá trị; không dùng `orderId`, full URI, `tenantId` hay request body làm tag.
+Never pass `body.toString().length()` pretending it is UTF-8 JSON byte length, and never serialize a DTO **a second time solely to measure size**. Measure at the encoder/transport or appropriate instrumentation boundary, noting pre- vs. post-compression. Enable custom measurements in benchmarks only after assessing their overhead. `bucket` has strictly four values; never tag with `orderId`, raw URIs, `tenantId`, or request bodies.
 
-### 9.3. JMH không thay thế HTTP benchmark
+### 9.3. JMH Does Not Replace HTTP Benchmarks
 
-JMH phù hợp đo **microbenchmark JVM** như chi phí serialization/deserialization hoặc một hàm chuẩn hóa dữ liệu, vì nó xử lý warmup iterations, measurement iterations, forks và JIT theo cách có cấu trúc. Nhưng JMH **không đo thay** latency API đi qua TLS, network, filters, auth, DB, cache và concurrent load.
+JMH excels at **JVM microbenchmarks** such as serialization/deserialization cost or normalization helpers because it structures warmup iterations, measurement iterations, forks, and JIT handling. Still, JMH **never measures** API latency through TLS, networks, filters, auth, DBs, caches, and concurrent load.
 
-Nếu JMH cho serializer mới nhanh hơn 20%, HTTP p95 vẫn có thể không đổi nếu phần lớn thời gian nằm ở SQL. Dùng **JMH để cô lập hàm**, rồi **load test end-to-end để xác nhận lợi ích người dùng**. Với JMH, tránh dead-code elimination và constant folding; dùng state/blackhole theo chuẩn công cụ, kích thước object đại diện và báo JVM/GC/forks.
+If JMH shows a new serializer is 20% faster, HTTP p95 may barely budge if SQL dominates runtime. Use **JMH to isolate functions**, then **end-to-end load tests to confirm user-visible gains**. In JMH, guard against dead-code elimination and constant folding using proper `State`/`Blackhole` usage, representative inputs, and report JVM, GC, and fork settings.
 
-## 10. Đọc kết quả đúng: percentile, throughput, error và saturation
+## 10. Reading Results Properly: Percentiles, Throughput, Errors, and Saturation
 
-Một bảng kết quả tốt tách offered/achieved load và phân bố latency:
+A good result table separates offered vs. achieved load and latency distributions:
 
-| Quan sát | Ví dụ giả định | Diễn giải |
+| Observation | Hypothetical example | Interpretation |
 |---|---:|---|
-| Offered load | 400 iterations/s | Kịch bản cố gắng phát 400 iterations/s |
-| Achieved HTTP throughput | 410 requests/s | Có workflow hơn một request; phải đối chiếu mix |
-| Dropped iterations | 0 | Generator giữ được lịch trong pha đo |
-| p50 / p95 / p99 | 85 / 230 / 720 ms | Đọc **theo toàn bộ cửa sổ đo và route** |
-| 5xx / network failures | 0,2% / 0,05% | Lỗi phải hiện ở báo cáo |
-| DB pool pending | Thỉnh thoảng tăng đỉnh | Đầu mối cần kiểm tra tail latency |
-| Response XL p99 | 2.400 ms | Đuôi kích thước không được che bởi trung bình |
+| Offered load | 400 iterations/s | Script attempted 400 iterations/s |
+| Achieved HTTP throughput | 410 requests/s | Some workflows issue >1 request; reconcile against mix |
+| Dropped iterations | 0 | Generator sustained schedule during measurement |
+| p50 / p95 / p99 | 85 / 230 / 720 ms | Read **over the full measurement window and per route** |
+| 5xx / network failures | 0.2% / 0.05% | Errors must remain visible in reports |
+| DB pool pending | Occasional spikes | Clue to investigate tail latency |
+| Response XL p99 | 2,400 ms | Size tail not masked by overall average |
 
-Các số chỉ **mô phỏng cách đọc bảng**, không phải kết quả đo thực tế. `http_req_duration` phía generator bao các giai đoạn gửi request/chờ/nhận body theo định nghĩa công cụ, không mặc nhiên bao thời gian DNS/TLS/connect; ngược lại server HTTP Timer thường đo thời gian xử lý ở server và không gồm toàn bộ round-trip tới client. **Không so sánh hai đồng hồ này như cùng một loại latency**.
+These figures **illustrate table interpretation**, not real measurements. Generator `http_req_duration` covers sending, waiting, and receiving per tool definition—not necessarily DNS/TLS/connect—whereas server HTTP timers measure server handling without full client round-trips. **Never compare those two clocks as identical latencies.**
 
-### 10.1. Percentile không cộng/trừ trực tiếp
+### 10.1. Percentiles Cannot Be Added or Averaged Directly
 
-Nếu mỗi route có p95 riêng, **không** lấy trung bình các p95 để tạo “p95 toàn API”. Gộp histogram distributions tương thích hoặc phân tích event samples, rồi tính percentile mới. Cũng không suy ra p99 chỉ bằng p50 × hệ số. Với volume thấp, p99 dao động lớn và phụ thuộc sample count; luôn báo số request cùng cửa sổ.
+If each route reports its own p95, **never** average route p95s to invent an "overall API p95". Merge compatible histogram distributions or raw event samples before computing a new percentile. Likewise, never estimate p99 as `p50 × constant`. At low volume, p99 fluctuates widely with sample size; always report request count alongside the window.
 
-Đặt p95/p99 bên cạnh:
+Read p95/p99 alongside:
 
-- **Mean/max** để theo dõi trend, nhưng không thay percentile.
-- **Timeout/error**: request thất bại quá chậm có thể bị loại khỏi “latency successful requests”, khiến p95 đẹp giả. Báo failure/timeouts riêng và SLO failure rate đồng thời.
-- **Payload bucket**: XL có thể chậm hơn S hàng chục lần; phân nhóm mới biết nguyên nhân.
-- **Status**: 304 có body gần như rỗng; 401 do filter trả sớm; 202 chỉ là chấp nhận xử lý nền, không đại diện job hoàn tất.
+- **Mean/max** for trend context, never replacing percentiles.
+- **Timeouts/errors:** slow failing requests dropped from "successful request latency" make p95 look artificially fast. Report failures/timeouts and SLO failure rates side by side.
+- **Payload buckets:** XL can run tens of times slower than S; bucketing exposes why.
+- **Status codes:** `304` is nearly bodyless; `401` short-circuits in filters; `202` reflects async acceptance, not job completion.
 
-### 10.2. PromQL minh họa
+### 10.2. Illustrative PromQL
 
-Nếu Prometheus registry xuất classic histogram `http_server_requests_seconds_bucket` và label `uri`, có thể tính p95 theo route:
+When Prometheus exports classic histogram `http_server_requests_seconds_bucket` with a `uri` label, compute per-route p95:
 
 ~~~promql
 histogram_quantile(
@@ -565,7 +565,7 @@ histogram_quantile(
 )
 ~~~
 
-Request rate theo route:
+Request rate by route:
 
 ~~~promql
 sum by (uri, method) (
@@ -575,7 +575,7 @@ sum by (uri, method) (
 )
 ~~~
 
-5xx ratio theo route (chỉ có ý nghĩa khi mẫu đủ lớn):
+5xx ratio by route (meaningful only with adequate sample volume):
 
 ~~~promql
 sum by (uri, method) (
@@ -591,38 +591,38 @@ sum by (uri, method) (
 )
 ~~~
 
-Các query giả định metric/tag theo cấu hình ví dụ. Có stack dùng OpenTelemetry HTTP metrics `http.server.request.duration`/`http.route` và native histograms: khi đó cần query theo tên/format thực, không sao chép máy móc. Đừng gắn raw `/orders/ord_42` làm label mới để có một đường biểu đồ riêng; dùng trace ID khi điều tra request.
+These queries assume the example metric and tag names. Stacks using OpenTelemetry HTTP metrics (`http.server.request.duration`/`http.route`) and native histograms require matching metric names and query syntax rather than blind copy-paste. Never attach raw `/orders/ord_42` as a metric label to get per-order charts; use trace IDs when investigating individual requests.
 
-## 11. Giữ HTTP contract và tính đúng nghiệp vụ khi benchmark
+## 11. Preserving HTTP Contracts and Business Correctness Under Benchmark
 
-Benchmark REST không chỉ là `GET 200`. Hệ thống vẫn phải đúng nghĩa HTTP và quyền dữ liệu dưới tải:
+REST benchmarks are not just `GET 200`. Under load, the system must preserve HTTP semantics and data authorization:
 
-| Trường hợp | Điều cần giữ đúng | Cách đo riêng |
+| Case | What must hold | Dedicated measurement |
 |---|---|---|
-| `GET` có `If-None-Match` | `304` không body khi ETag khớp, `200` khi khác | Cache hit/revalidation ratio, 200 vs 304 |
-| `PATCH` có `If-Match` | 200 khi hợp lệ, 412 khi stale và DB không ghi | 412 rate, optimistic lock failures |
-| `POST` có `Idempotency-Key` | Retry cùng key/body không tạo resource thứ hai | Logical creates vs HTTP attempts |
-| `GET` phân trang | Không lặp/mất phần tử theo sort/cursor contract | Page depth, latency theo kích thước |
-| `202 Accepted` | Job chưa hoàn tất; cần operation monitor | Job queue latency và completion time |
-| `429 Retry-After` | Client không retry storm, có quota | Rejected rate và backoff |
-| JWT/tenant authorization | 401/403/404 không lộ object và metadata trái quyền | Auth latency, unauthorized test |
-| Payload lớn | Size limits, streaming/bounded body | Bytes, serialization/GC, 413/5xx |
+| `GET` with `If-None-Match` | Bodyless `304` on match, `200` on mismatch | Cache hit/revalidation ratio, `200` vs. `304` |
+| `PATCH` with `If-Match` | `200` when fresh, `412` when stale without DB write | `412` rate, optimistic-lock failures |
+| `POST` with `Idempotency-Key` | Retries with same key/body create zero duplicates | Logical creations vs. HTTP attempts |
+| Paginated `GET` | Zero skipped/duplicated items per sort/cursor contract | Page depth, latency by page/size |
+| `202 Accepted` | Job still in progress; requires operation monitor | Job queue latency and completion time |
+| `429 Retry-After` | Clients avoid retry storms, honor quotas | Rejection rate and backoff adherence |
+| JWT / tenant authorization | `401/403/404` leak zero unauthorized objects or metadata | Auth latency, negative-auth tests |
+| Large payloads | Size caps, streaming/bounded bodies | Bytes, serialization/GC, `413`/`5xx` |
 
-### 11.1. Retry có thể làm sai offered load
+### 11.1. Retries Can Distort Offered Load
 
-Khi gặp 503, nếu load generator tự retry ba lần ngay lập tức, tải HTTP thực **tăng cao hơn lịch đã đặt**, tạo retry storm và che nguyên nhân. Nếu mục đích là đo **raw API capacity**, tắt retry tự động để biết request đầu tiên thất bại thế nào. Nếu mục đích là **mô phỏng SDK production**, bật retry như thật: chỉ method/operation replay an toàn, exponential backoff+jitter, `Retry-After`, deadline và báo **số retries riêng**.
+When hitting `503`, if a load generator auto-retries three times immediately, actual HTTP load **exceeds the target schedule**, creating a retry storm and masking root causes. To measure **raw API capacity**, disable automatic retries so first-attempt failures are visible. To simulate **production SDK behavior**, enable realistic retries—safe/idempotent operations only, exponential backoff + jitter, `Retry-After`, total deadlines—and report **retry counts separately**.
 
-Với POST, giữ cùng `Idempotency-Key` qua retries và kiểm server có dedup, không tạo key mới cho lần phát lại cùng ý định. Với `PATCH` dùng `If-Match`, nếu thấy 412 phải đọc lại và xử lý conflict theo business logic, không tự bỏ precondition để “làm phép thử đạt 200”.
+For POSTs, preserve the same `Idempotency-Key` across retries and verify server deduplication rather than minting a new key per retry of the same intent. For `PATCH` with `If-Match`, resolve `412` conflicts by re-reading and reconciling per business rules rather than stripping preconditions just to force `200`s.
 
-### 11.2. Bảo mật khi tạo tải
+### 11.2. Security While Generating Load
 
-Chỉ benchmark trên **môi trường được phép**, token test scoped đúng audience/tenant, TLS được xác minh; không tắt certificate/hostname validation để “giảm overhead” trừ khi bài đo riêng và đã công bố rõ. Không lưu token, email, mật khẩu, signed download URL, request/response body chứa PII vào logs hoặc metric labels.
+Benchmark only in **authorized environments** with test tokens scoped to test audiences/tenants and TLS verification enabled; never disable certificate/hostname checks to "save overhead" unless running an explicitly isolated, disclosed experiment. Never write tokens, emails, passwords, signed download URLs, or PII payloads into logs or metric labels.
 
-Để đo behavior production, xác thực phải ở trạng thái đại diện: không bỏ qua JWT verification hoặc object ACL chỉ để API nhanh hơn. Nếu cần định lượng chi phí auth, chạy **một thí nghiệm so sánh riêng** với cấu hình kiểm soát, không công bố bản tắt auth như benchmark production.
+To reflect production accurately, keep authentication enabled: never bypass JWT checks or object ACLs just to make numbers faster. To quantify auth overhead specifically, run a **separate controlled comparison** rather than publishing auth-disabled results as a production benchmark.
 
-### 11.3. Hợp đồng OpenAPI hỗ trợ đo đại diện nhưng không bảo đảm SLO
+### 11.3. OpenAPI Contracts Support Representative Tests Without Guaranteeing SLOs
 
-OpenAPI 3.1 có thể công bố **giới hạn input/pagination, response content và status** giúp test generator không phát yêu cầu ngoài contract:
+OpenAPI 3.1 publishes **input/pagination bounds, response content, and status codes** so load scripts avoid generating off-contract requests:
 
 ~~~yaml
 openapi: 3.1.0
@@ -640,7 +640,7 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: Trang đơn hàng của caller
+          description: Caller's page of orders
           content:
             application/json:
               schema:
@@ -665,32 +665,32 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: Chi tiết đơn hàng
+          description: Order details
           headers:
             ETag: {schema: {type: string}}
-        '304': {description: Not Modified, không có body}
+        '304': {description: Not Modified, no body}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
 ~~~
 
-`maxItems` chỉ ràng buộc số phần tử trong schema, **không bảo đảm response nhỏ hoặc API nhanh**: mỗi item vẫn có thể chứa field dài/nested structure. Kiểm tính đúng OpenAPI bằng contract test, rồi kiểm p95/p99 và payload sizes **bằng đo thực tế**. Thông số `400 RPS` hay `p95 250 ms` thuộc mục tiêu vận hành/SLO, không được suy ra từ OpenAPI schema.
+`maxItems` constrains array length in schemas, **without guaranteeing small payloads or fast responses**: each item can still carry huge nested fields. Validate OpenAPI conformance with contract tests, then verify p95/p99 and payload sizes **with real measurements**. Operational targets like `400 RPS` or `p95 250 ms` belong to SLOs, never inferred from OpenAPI schemas.
 
-## 12. Kiểm thử benchmark trước khi tin số liệu
+## 12. Validating the Benchmark Before Trusting the Numbers
 
-Một **load script sai** cũng có thể tạo dashboard đẹp. Trước khi chạy tải lớn, thực hiện kiểm thử nhỏ để xác nhận:
+A **broken load script** can still produce a pretty dashboard. Before launching full load runs, run small sanity checks verifying:
 
-1. **HTTP contract:** GET/POST/PATCH/HEAD trả đúng status, JSON schema, `ETag`/`If-Match`, `Location`, lỗi 400/401/403/404/412/429.
-2. **Fixture:** mọi nhóm ID tồn tại, nhiều tenant, tỷ lệ size được đo đúng, không có trường hợp toàn response trả body rỗng/404.
-3. **Client script:** request gửi đúng Authorization, JSON, URL, content type; status checks thất bại khi có regression.
-4. **Phân bố:** tần suất route/size bucket gần mục tiêu trong một số lượng mẫu đủ lớn; kiểm **traffic thực** ở gateway/server.
-5. **Generator:** cùng cấu hình nhận ít hoặc không có dropped iterations; CPU/network không bị bão hòa.
-6. **Server telemetry:** một route template xuất hiện dưới các status khác nhau mà không tạo label theo order ID.
-7. **Độ lặp:** warmup/measure windows tách, không có job ngoài gây nhiễu, không dữ liệu tích lũy sai giữa các runs.
+1. **HTTP contract:** GET/POST/PATCH/HEAD return expected statuses, JSON schemas, `ETag`/`If-Match`, `Location`, and `400/401/403/404/412/429` errors.
+2. **Fixtures:** every ID bucket exists, multiple tenants are present, size ratios match expectations, and endpoints are not returning empty/404 responses.
+3. **Client script:** valid `Authorization`, JSON, URLs, and content types are sent; status checks fail immediately on regressions.
+4. **Distribution:** route and size-bucket frequencies match targets over a large enough sample; verify **actual traffic** at gateway/server.
+5. **Generator health:** the same config yields few or zero dropped iterations without CPU/network saturation.
+6. **Server telemetry:** route templates appear across expected statuses without spawning per-order-ID labels.
+7. **Repeatability:** warmup and measure windows are separated, external jobs do not interfere, and state does not drift across runs.
 
-### 12.1. Unit test nhóm kích thước metric trong Java
+### 12.1. Unit Testing Metric Size Buckets in Java
 
-Với `PayloadMetrics` ở mục 9, dùng `SimpleMeterRegistry` để bảo đảm metrics chỉ có bốn bucket hữu hạn:
+For `PayloadMetrics` from section 9, use `SimpleMeterRegistry` to ensure metrics emit only four bounded buckets:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -722,11 +722,11 @@ class PayloadMetricsTest {
 }
 ~~~
 
-Test này xác minh **metric custom** có cardinality hữu hạn, **không** xác minh HTTP response bytes đã được đo chính xác. Độ chính xác của `actualBytes` cần test ở boundary serializer/network với payload có ký tự UTF-8, compression và streaming; không nên giả vờ `String.length()` là byte count.
+This verifies **custom metric** cardinality bounds, **not** accurate HTTP wire-byte measurement. Verify `actualBytes` accuracy at the serializer/network boundary with multi-byte UTF-8, compression, and streaming rather than equating `String.length()` with byte count.
 
-### 12.2. HTTP integration test tối thiểu trước load
+### 12.2. Minimal HTTP Contract Integration Test Before Load
 
-Ví dụ `MockMvc` cho API tạo đơn: kiểm 201/Location và payload có field cần thiết; phần auth/fixture phải được cấu hình bằng Spring Security Test:
+Example `MockMvc` check for order creation asserting `201`/`Location` and required fields; auth/fixtures use Spring Security Test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -763,11 +763,11 @@ class OrderBenchmarkContractTest {
 }
 ~~~
 
-Snippet giả định endpoint hỗ trợ `Idempotency-Key`, tenant/user fixture và product `p_bench_17`; cần **isolate/cleanup test data**. Một `MockMvc` request pass không chứng minh throughput ở 400 RPS. Ngược lại, load test không thay thế kiểm thử dedup/idempotency, optimistic locking và object-level authorization ở DB.
+This snippet assumes endpoint support for `Idempotency-Key`, tenant/user fixtures, and product `p_bench_17`; **isolate and clean up test data**. One passing `MockMvc` test never proves 400 RPS throughput. Conversely, load tests never replace DB-level tests for deduplication/idempotency, optimistic locking, and object-level authorization.
 
-### 12.3. Kiểm bằng dữ liệu thay vì tin nhãn “S/M/L/XL”
+### 12.3. Verify Real Data Sizes Instead of Trusting "S/M/L/XL" Labels
 
-Với mỗi size bucket, lấy mẫu nhiều response và ghi:
+Sample responses per bucket and record:
 
 ~~~text
 size_bucket | response_count | min_bytes | p50_bytes | p95_bytes | max_bytes
@@ -777,98 +777,98 @@ L           | ...            | ...       | ...       | ...       | ...
 XL          | ...            | ...       | ...       | ...       | ...
 ~~~
 
-Nếu pool “XL” thực tế trả 404 hoặc JSON 500 bytes vì dữ liệu bị phân quyền/serialization khác, phép thử không còn đại diện. Nếu `Content-Encoding: gzip`, nêu rõ bảng này là **bytes đã giải nén**, **bytes trên wire** hay **kích thước DB row**; không trộn chúng.
+If the "XL" pool actually returns `404` or 500-byte JSON due to permissions or serialization bugs, the benchmark is unrepresentative. When `Content-Encoding: gzip` is active, state clearly whether the table reports **decoded bytes**, **wire bytes**, or **DB row sizes**—never mix them.
 
-### 12.4. Một phép thử hợp lệ phải có validation gates
+### 12.4. Valid Experiments Need Explicit Validation Gates
 
-Đánh dấu run **INVALID** nếu thiếu data seed, token sai, hơn ngưỡng dropped iterations, generator quá tải, không thu được metrics, có khoảng thời gian triển khai/DB backup xen vào, hoặc workload mix sai xa mục tiêu. Trường hợp app thật trả 5xx/timeout ở tải đã chốt là **kết quả FAIL của hệ thống**, không được tự loại run để lấy số đẹp. Phân biệt **lỗi phép đo** và **lỗi sản phẩm**.
+Mark a run **INVALID** when seeded data is missing, tokens fail, dropped iterations exceed threshold, the generator saturates, metrics are missing, deployments/DB backups overlap the run, or the observed workload mix drifts far from target. When the app genuinely returns 5xx/timeouts under target load, that is a **system FAIL**, never a run to discard for prettier numbers. Separate **measurement errors** from **product failures**.
 
-## 13. Phương pháp báo cáo và so sánh thay đổi hiệu năng
+## 13. Reporting and Comparing Performance Changes
 
-Mỗi báo cáo có thể dùng mẫu sau:
+Use a report template like:
 
 ~~~text
 Benchmark: Orders API / load test / benchmark_tenant (synthetic only)
 Build: <commit/version>        JDK: <vendor+version>
-SUT: 3 replicas, 2 vCPU/4GiB mỗi instance; DB fixture 1 triệu orders
-Tool: k6 <version>; script hash <...>; generator: host riêng
-Warmup: 3m + 30s chuyển pha (báo riêng)
+SUT: 3 replicas, 2 vCPU/4GiB each; DB fixture 1 million orders
+Tool: k6 <version>; script hash <...>; generator: dedicated host
+Warmup: 3m + 30s transition (reported separately)
 Measurement: 15m, target=400 iterations/s
 Traffic: 55% GET detail, 20% list, 10% items, 10% POST, 5% PATCH
-Data size: S=65%, M=25%, L=9%, XL=1% theo phân bố fixture
+Data size: S=65%, M=25%, L=9%, XL=1% across fixture pools
 Observed: offered iterations/s=?, achieved HTTP RPS=?, dropped=?
 HTTP: status histogram=?, 5xx=?, timeout=?, 401/412/429=?
-Latency: p50=?, p95=?, p99=? theo route và size bucket
+Latency: p50=?, p95=?, p99=? by route and size bucket
 Resources: CPU=?, throttling=?, heap=?, GC=?, DB pool/locks=?
 Correctness: duplicate creates=0; lost updates=0; tenant leaks=0
-Decision: PASS/FAIL/INVALID; bằng chứng & link metrics (đã lọc)
+Decision: PASS/FAIL/INVALID; evidence & dashboard links (sanitized)
 ~~~
 
-Không cần công bố token, tenant thật, order ID thật, raw URL chứa query, dữ liệu cá nhân hoặc response body. Có thể dùng **run ID trong artifact/report** để liên kết dashboard và build, nhưng tránh gắn run ID duy nhất vào **mọi metric HTTP tag** vì nó làm tăng số time series tích lũy.
+Never publish tokens, real tenants, real order IDs, raw query strings, PII, or response bodies. You can reference a **run ID in artifacts/reports** to link dashboards and builds, while keeping unique run IDs out of **HTTP metric tags** to prevent time-series accumulation.
 
-### 13.1. So sánh A/B có trách nhiệm
+### 13.1. Responsible A/B Comparisons
 
-Giả sử build B giảm p95 của GET 180 → 150 ms nhưng làm p99 XL tăng 800 → 1.400 ms. Nếu chỉ nói “p95 nhanh hơn 17%” sẽ bỏ qua regression cho payload lớn. Bảng so sánh nên có:
+Suppose Build B lowers GET p95 from 180 → 150 ms while inflating XL p99 from 800 → 1,400 ms. Claiming "p95 is 17% faster" hides a regression on large payloads. Comparison tables should include:
 
-| Chỉ số | Build A | Build B | Quyết định |
+| Metric | Build A | Build B | Decision |
 |---|---:|---:|---|
-| GET detail p95 | 180 ms | 150 ms | Tốt hơn |
-| GET XL p99 | 800 ms | 1.400 ms | Regression cần điều tra |
-| POST p95 | 420 ms | 440 ms | Kiểm biến động/lặp lại |
-| 5xx | 0,1% | 0,1% | Tương đương |
-| Dropped iterations | 0 | 0 | Phép thử hợp lệ |
-| Duplicate logical creates | 0 | 0 | Không đánh đổi correctness |
+| GET detail p95 | 180 ms | 150 ms | Improved |
+| GET XL p99 | 800 ms | 1,400 ms | Regression to investigate |
+| POST p95 | 420 ms | 440 ms | Check variance / repeat runs |
+| 5xx | 0.1% | 0.1% | Equivalent |
+| Dropped iterations | 0 | 0 | Valid test |
+| Duplicate logical creates | 0 | 0 | Correctness preserved |
 
-Đây là các **giá trị giả định**. Không kết luận cải thiện nhỏ có ý nghĩa nếu chưa có các runs lặp, khoảng dao động và điều kiện môi trường giống nhau. Khi đo sau một thay đổi có cache, đảm bảo cache warm/cold policy giống giữa hai builds.
+These are **hypothetical values**. Never treat small deltas as meaningful without repeated runs, spread intervals, and matching environments. When caches are involved, keep identical warm/cold cache policies across builds.
 
-### 13.2. Những câu hỏi cần trả lời từ kết quả
+### 13.2. Questions Every Result Must Answer
 
-1. Tốc độ đưa vào hệ thống có được giữ đúng không? Có dropped iterations/queues không?
-2. Tất cả route **quan trọng** đạt latency/error SLO riêng hay chỉ trung bình toàn hệ thống đẹp?
-3. S/M/L/XL tạo ra tail latency khác nhau ra sao; response size thực có đúng phân bố mong đợi?
-4. CPU, heap/GC, DB pool, lock, cache và downstream nào tăng sát trần trước khi lỗi xuất hiện?
-5. Benchmark có giữ ngữ nghĩa HTTP, idempotency, kiểm quyền và trạng thái nghiệp vụ không?
-6. Kết quả có tái lập ở nhiều runs/các node không; giới hạn và giả định nào chưa được kiểm?
+1. Was the offered arrival rate sustained accurately? Were there dropped iterations or generator queues?
+2. Did every **critical** route meet its own latency/error SLO rather than only a global average?
+3. How did S/M/L/XL sizes drive tail latency, and did actual response sizes match expectations?
+4. Which resource—CPU, heap/GC, DB pools, locks, caches, or downstreams—approached saturation before errors appeared?
+5. Did the benchmark preserve HTTP semantics, idempotency, authorization, and business state?
+6. Are results reproducible across runs and nodes, and what assumptions/limits remain untested?
 
-Một kết quả “500 RPS với p95 100 ms” **không đầy đủ** nếu không ghi lỗi, thời lượng, dữ liệu, số người gọi, cache, test environment và cách lấy percentile.
+A claim like "500 RPS at 100 ms p95" is **incomplete** without error rates, test duration, data scale, concurrency, cache state, environment specs, and percentile methodology.
 
-## 14. Bài thực hành: benchmark Orders API có tải đại diện
+## 14. Practice Lab: Benchmarking Orders API with Representative Load
 
-**Bối cảnh:** ứng dụng Spring Boot có `GET /v1/orders/{id}`, `GET /v1/orders?limit&cursor`, `GET /v1/orders/{id}/items`, `POST /v1/orders` và `PATCH /v1/orders/{id}`. Hệ thống có JWT Resource Server, Spring Data JPA, Redis cache, PostgreSQL, một outbox worker và Prometheus metrics. Có phản ánh từ người dùng rằng GET list trang sâu và POST vào giờ cao điểm chậm dù benchmark nội bộ chỉ thấy 20 ms.
+**Scenario:** a Spring Boot application exposes `GET /v1/orders/{id}`, `GET /v1/orders?limit&cursor`, `GET /v1/orders/{id}/items`, `POST /v1/orders`, and `PATCH /v1/orders/{id}`. The stack includes a JWT Resource Server, Spring Data JPA, Redis cache, PostgreSQL, an outbox worker, and Prometheus metrics. Users report slow deep-page list GETs and slow POSTs at peak hours even though internal benchmarks report 20 ms.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Lập bảng route/method/status và tỉ trọng workload từ dữ liệu quan sát đã ẩn định danh; đề xuất offered rates cho giờ thường/giờ đỉnh.
-2. Seed tối thiểu bốn nhóm response size S/M/L/XL với nhiều IDs, long-tail items, hot/cold distribution và trang cursor sâu.
-3. Viết k6 script open arrival-rate có warmup/measurement riêng, token test, timeout, max VUs và thresholds; giải thích **iterations/s ≠ HTTP RPS**.
-4. Thiết kế một biến thể closed-loop mô phỏng user journey/think time; so sánh tại sao throughput tự giảm khi latency tăng.
-5. Tạo ít nhất hai benchmark: steady-state warm và cold-start/cache-cold, báo cáo riêng.
-6. Bật Actuator/Micrometer với HTTP route-template labels, histogram p95, DB pool và GC; không ghi order ID/tenant/token vào labels.
-7. Đo HTTP 200/201/202/304/401/409/412/429/503, response size thực và tỷ lệ failed checks; phân biệt lỗi script fixture với lỗi server.
-8. Kiểm POST retries giữ `Idempotency-Key` và PATCH dùng `If-Match`; test DB chứng minh không duplicate create/lost update.
-9. Chạy nhiều runs độc lập với cùng fixture/config, tổng hợp offered/achieved load, p95/p99 theo route/size, error và CPU/DB saturation.
-10. Đề xuất một cải tiến (pagination index, connection pool, query batching hoặc serialization), chạy lại và chứng minh **không có regression ở XL/p99**.
+1. Build a route/method/status table and workload mix from anonymized telemetry; propose normal and peak offered rates.
+2. Seed at least four size buckets (S/M/L/XL) with multiple IDs, long-tail items, hot/cold skew, and deep cursor pages.
+3. Write an open arrival-rate k6 script separating warmup/measurement with test tokens, timeouts, max VUs, and thresholds; explain why **iterations/s ≠ HTTP RPS**.
+4. Build a closed-loop variant modeling user journeys and think time; explain why throughput drops automatically when latency rises.
+5. Run at least two benchmarks—warm steady-state and cold-start/cold-cache—reporting each separately.
+6. Enable Actuator/Micrometer with route-template labels, p95 histograms, DB pools, and GC, excluding order IDs/tenants/tokens from labels.
+7. Measure HTTP `200/201/202/304/401/409/412/429/503`, actual response sizes, and failed-check rates; distinguish fixture bugs from server errors.
+8. Verify POST retries keep `Idempotency-Key` and PATCH uses `If-Match`; verify in the DB that zero duplicate creates or lost updates occurred.
+9. Execute multiple independent runs with identical fixtures/config, summarizing offered/achieved load, p95/p99 per route/size, errors, and CPU/DB saturation.
+10. Propose one improvement (pagination index, connection pool, query batching, or serialization), re-run, and prove **zero regression on XL/p99**.
 
-**Tiêu chí đạt:** benchmark giữ được mức offered load, có dữ liệu S/M/L/XL thực sự khác nhau, phân biệt warm/cold, không bỏ requests lỗi khỏi báo cáo, có bằng chứng DB/auth đúng và so sánh A/B tái lập được.
+**Pass criteria:** the benchmark sustains offered load, includes genuinely distinct S/M/L/XL payloads, separates warm vs. cold runs, never omits failing requests, proves DB/auth correctness, and delivers a reproducible A/B comparison.
 
-## 15. Checklist cuối bài
+## 15. End-of-Lesson Checklist
 
-| Câu hỏi kiểm tra | Đạt khi |
+| Check question | Pass when |
 |---|---|
-| Có mục tiêu định lượng? | Offered load, window, latency/error SLO, cách đếm rõ |
-| Tải đại diện? | Mix route/method/status/tenant, read/write workflow, hot/cold |
-| Có size distribution? | S/M/L/XL đo bằng bytes và item counts thực |
-| Warmup được tách? | Có tiêu chí ổn định; không trộn cold-start với steady-state |
-| Không có coordinated omission nghiêm trọng? | Arrival model phù hợp, theo dõi dropped/achieved |
-| Load generator đủ tài nguyên? | Không bão hòa CPU/network/VUs |
-| Observability đầy đủ? | HTTP, GC, DB, cache, queue, downstream; route labels hữu hạn |
-| HTTP semantics đúng? | 201/202/304/409/412/429, auth, idempotency, preconditions |
-| Tài nguyên riêng tư an toàn? | Token test, không PII, không benchmark tiền thật |
-| Kết quả lặp lại được? | Commit, JDK, fixtures, cấu hình, runs và sai số |
-| Báo cáo không che lỗi? | Timeout, 5xx, business conflicts và invalid runs tách rõ |
+| Are targets quantified? | Offered load, window, latency/error SLOs, and counting rules are explicit |
+| Is load representative? | Route/method/status/tenant mix, read/write flows, hot/cold skew |
+| Is size distribution modeled? | S/M/L/XL verified with actual byte and item counts |
+| Is warmup separated? | Clear stability criteria; cold starts never blended into steady state |
+| Is severe coordinated omission avoided? | Suitable arrival model; dropped and achieved counts tracked |
+| Does the generator have headroom? | Generator CPU, network, and VUs never saturate |
+| Is observability complete? | HTTP, GC, DB, caches, queues, downstreams; bounded route labels |
+| Are HTTP semantics intact? | `201/202/304/409/412/429`, auth, idempotency, preconditions |
+| Are private assets safe? | Test tokens, zero PII, zero real-money charges |
+| Are results reproducible? | Commit, JDK, fixtures, configs, repeated runs, and variance recorded |
+| Are errors kept visible? | Timeouts, 5xx, business conflicts, and invalid runs reported clearly |
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Benchmark đáng tin là phép thử có workload đại diện, trạng thái warmup được kiểm soát và phân bố dữ liệu được đo thật.** Một ID nhỏ lặp lại hàng triệu lần không đại diện cho API có phân trang, payload đuôi dài, xác thực, ghi DB và concurrent updates. RPS không đủ; cần biết offered/achieved rate, p95/p99 theo route/size, lỗi, GC, DB, cache và generator có giữ nổi lịch hay không.
+**A trustworthy benchmark is an experiment with representative workloads, controlled warmup, and verified data distributions.** Repeating one tiny cached ID millions of times does not represent APIs handling pagination, long-tail payloads, auth, DB writes, and concurrent updates. RPS alone is never enough; report offered vs. achieved rate, per-route/per-size p95/p99, errors, GC, DB, caches, and whether the generator sustained its schedule.
 
-Hãy tách **microbenchmark Java**, **HTTP end-to-end load**, **cold start** và **steady-state** đúng mục đích. Việc tối ưu chỉ có ý nghĩa khi hợp đồng REST, bảo mật và tính nhất quán vẫn đúng dưới tải, và kết quả có thể **lặp lại, kiểm tra và giải thích**.
+Separate **Java microbenchmarks**, **end-to-end HTTP load tests**, **cold starts**, and **steady state** according to purpose. Optimization only counts when REST contracts, security, and consistency remain intact under load and results can be **reproduced, audited, and explained**.

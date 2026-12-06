@@ -1,88 +1,88 @@
-# Đẩy lọc, lựa chọn cột hoặc tổng hợp tới nơi xử lý phù hợp
+# Pushing Filters, Column Projections, or Aggregations to the Right Processing Layer
 
-## 1. Tư duy thiết kế: xử lý ở đâu để dữ liệu phải di chuyển ít nhất?
+## 1. Design Mindset: Where Should Processing Run to Minimize Data Movement?
 
-Trong module **DATA_PROCESSING**, một pipeline có thể chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API, cơ sở dữ liệu, hệ thống batch, streaming hoặc bộ máy xử lý phân tán. Những phép toán ấy có thể có ý nghĩa giống nhau nhưng **chi phí rất khác** tùy nơi thực hiện.
+In the **DATA_PROCESSING** module, a pipeline can normalize, filter, transform, group, join, and aggregate using Java Collections, the Stream API, databases, batch frameworks, streaming engines, or distributed runtimes. Those operations can express the exact same semantics yet carry **vastly different costs** depending on where they execute.
 
-Ví dụ, một dịch vụ Java cần doanh thu thuần theo khu vực trong tuần. Có ít nhất ba cách:
+For example, a Java service needs weekly net revenue by region. There are at least three options:
 
-1. Đọc toàn bộ bảng đơn hàng về ứng dụng, rồi dùng Java Stream lọc và gom nhóm.
-2. Để nguồn dữ liệu **lọc theo thời gian và trạng thái, chỉ trả về các cột cần dùng**, rồi Java gom nhóm.
-3. Yêu cầu cơ sở dữ liệu **lọc, lựa chọn cột và tổng hợp ngay tại nguồn**, sau đó chỉ trả về vài dòng kết quả.
+1. Read the entire orders table into the application, then use Java Streams to filter and group.
+2. Have the data source **filter by time and status and return only needed columns**, then group in Java.
+3. Ask the database to **filter, select columns, and aggregate right at the source**, returning only a few summary rows.
 
-Cách 3 thường giảm truyền dữ liệu qua mạng và bộ nhớ ứng dụng nếu đầu ra có ít nhóm. Tuy nhiên, không có quy tắc “luôn đẩy tất cả xuống cơ sở dữ liệu”. Nơi xử lý phù hợp phụ thuộc vào **ngữ nghĩa phép toán, khả năng nguồn dữ liệu, dung lượng dữ liệu, độ chọn lọc, chi phí vận hành, quyền truy cập và độ trễ yêu cầu**.
+Option 3 often cuts network transfer and application memory when the output has few groups. However, there is no rule to "always push everything down to the database." The right execution layer depends on **operation semantics, source capabilities, data volume, selectivity, operational cost, access permissions, and latency requirements**.
 
-Ba khái niệm thường dùng:
+Three common techniques:
 
-| Tên kỹ thuật | Ý nghĩa | Điều có thể giảm |
+| Technique | Meaning | What It Can Reduce |
 | --- | --- | --- |
-| **Predicate/filter pushdown** (đẩy điều kiện lọc) | Thực hiện `WHERE`, giới hạn phạm vi đọc hoặc loại bản ghi ngay gần nguồn | Số dòng phải đọc/chuyển sang bước tiếp theo |
-| **Projection/column pruning** (đẩy lựa chọn cột) | Chỉ đọc/trả các cột thực sự được dùng | Kích thước bản ghi, I/O, dữ liệu nhạy cảm di chuyển |
-| **Aggregation pushdown** (đẩy tổng hợp) | Thực hiện `COUNT`, `SUM`, `GROUP BY` hoặc tổng hợp từng phần gần nơi dữ liệu tồn tại | Số dòng cần truyền và lượng trạng thái giữ ở tầng nhận |
+| **Predicate/filter pushdown** | Execute `WHERE`, limit read ranges, or exclude records close to the source | Rows read or transferred to the next step |
+| **Projection/column pruning** | Read/return only columns actually used | Record width, I/O, sensitive data movement |
+| **Aggregation pushdown** | Execute `COUNT`, `SUM`, `GROUP BY`, or partial aggregations near where data lives | Rows transferred and state held at the receiving tier |
 
-**Pushdown** là một quyết định trong *kế hoạch thực thi*. Viết `filter()` hay `map()` trong Java Stream **không có nghĩa** bộ máy lưu trữ sẽ tự động thực hiện chúng. Muốn biết phép toán thực sự chạy ở đâu, phải xem truy vấn, khả năng connector và kế hoạch thực thi.
+**Pushdown** is an *execution plan* decision. Writing `filter()` or `map()` in a Java Stream **does not mean** the storage engine will automatically run them. To know where an operation actually executes, inspect the query, connector capabilities, and execution plan.
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn dữ liệu"] --> F["Lọc sớm"]
-    F --> P["Chỉ giữ cột cần dùng"]
-    P --> A["Tổng hợp tại nguồn / partition nếu an toàn"]
-    A --> T["Truyền dữ liệu ít hơn"]
-    T --> V["Kiểm chứng và xuất kết quả"]
+    S["Data source"] --> F["Filter early"]
+    F --> P["Keep only needed columns"]
+    P --> A["Aggregate at source / partition if safe"]
+    A --> T["Transfer less data"]
+    T --> V["Verify and emit results"]
 
-    S -. "Phương án tốn tài nguyên" .-> R["Tải toàn bộ về ứng dụng"]
-    R --> L["Lọc + nhóm cục bộ"]
+    S -. "Resource-heavy alternative" .-> R["Load everything into app"]
+    R --> L["Filter + group locally"]
     L --> V
 ~~~
 
-Sơ đồ thể hiện một **mục tiêu thiết kế**, không buộc mọi hệ thống phải thực thi đúng thứ tự vật lý ấy. Bộ tối ưu truy vấn có thể sắp xếp và kết hợp thao tác khác đi, miễn giữ nguyên nghĩa đầu ra.
+The diagram shows a **design goal**, not a mandate that every system execute steps in that exact physical order. A query optimizer may reorder and combine operations differently as long as output semantics stay preserved.
 
-## 2. Bắt đầu bằng hợp đồng kết quả và đơn vị dữ liệu
+## 2. Start with the Output Contract and Data Grain
 
-Trước khi đẩy phép toán về nguồn, phải biết chính xác **đang đếm gì**. Giả sử yêu cầu nghiệp vụ:
+Before pushing operations down to the source, know precisely **what is being counted**. Suppose the business requirement is:
 
-> Với mỗi khu vực, tính **số đơn đang ở trạng thái PAID** và **tổng doanh thu thuần** của những đơn có thời điểm thanh toán trong tuần 16–22/11/2026, theo múi giờ Việt Nam. Tính trên một snapshot đơn hàng đã được xác nhận tại mốc `as_of`.
+> For each region, compute the **count of orders currently in PAID status** and **total net revenue** for orders paid during the week of Nov 16–22, 2026, in Vietnam timezone, evaluated over a confirmed order snapshot at `as_of`.
 
-Trong ví dụ, bảng `orders` đã **chuẩn hóa và khử trùng**, mỗi `order_id` xuất hiện đúng một lần ở snapshot đã chốt. Các trường:
+In this example, the `orders` table is already **normalized and deduplicated**, so each `order_id` appears once in the pinned snapshot. Fields:
 
-- `order_id`: khóa đơn, duy nhất trong snapshot.
-- `region`: khu vực hợp lệ, không null.
-- `status`: trạng thái hiện hành trong snapshot; chỉ lấy `PAID`.
-- `paid_at`: thời điểm thanh toán, lưu theo kiểu thời gian có ngữ nghĩa múi giờ; với `PAID` phải có giá trị.
-- `net_amount_vnd`: số tiền VND của đơn sau quy tắc giảm trừ đã thống nhất, lưu dưới kiểu số thập phân chính xác; không null.
+- `order_id`: order key, unique within the snapshot.
+- `region`: valid region, non-null.
+- `status`: current status in snapshot; include only `PAID`.
+- `paid_at`: payment timestamp stored in a timezone-aware type; non-null for `PAID`.
+- `net_amount_vnd`: order amount in VND after agreed deductions, stored as an exact decimal numeric type; non-null.
 
-**Đơn vị đếm (grain)** ở đây là *một đơn hàng*, không phải một dòng hàng hay một lần cập nhật trạng thái. Nếu dữ liệu thô có nhiều sự kiện `PAID` của một đơn, phải xử lý dedup/trạng thái trước; việc đưa `COUNT(*)` xuống nguồn không sửa được lỗi đếm trùng.
+The **counting unit (grain)** here is *one order*, not one line item or one status-update event. If raw data contains multiple `PAID` events per order, resolve deduplication/status first; pushing `COUNT(*)` down to raw events will not fix duplicate counting.
 
-Dữ liệu minh họa, các mốc thời gian thể hiện theo `Asia/Ho_Chi_Minh`:
+Illustrative data, timestamps shown in `Asia/Ho_Chi_Minh`:
 
-| order_id | Khu vực | Trạng thái | paid_at | net_amount_vnd | Xử lý |
+| order_id | Region | Status | paid_at | net_amount_vnd | Handling |
 | --- | --- | --- | --- | ---: | --- |
-| DH101 | Bắc | PAID | 16/11/2026 09:00 | 100.000 | Lấy |
-| DH102 | Bắc | PAID | 17/11/2026 11:00 | 50.000 | Lấy |
-| DH103 | Nam | PAID | 18/11/2026 08:00 | 80.000 | Lấy |
-| DH104 | Nam | PENDING | — | 90.000 | Bỏ vì trạng thái |
-| DH105 | Bắc | PAID | 23/11/2026 00:00 | 200.000 | Bỏ vì đúng mốc kết thúc |
-| DH106 | Nam | PAID | 20/11/2026 17:00 | 20.000 | Lấy |
-| DH107 | Bắc | REFUNDED | 21/11/2026 10:00 | 30.000 | Bỏ vì trạng thái |
-| DH108 | Nam | PAID | 15/11/2026 23:00 | 10.000 | Bỏ vì trước tuần |
+| DH101 | Bắc | PAID | 16/11/2026 09:00 | 100.000 | Include |
+| DH102 | Bắc | PAID | 17/11/2026 11:00 | 50.000 | Include |
+| DH103 | Nam | PAID | 18/11/2026 08:00 | 80.000 | Include |
+| DH104 | Nam | PENDING | — | 90.000 | Exclude by status |
+| DH105 | Bắc | PAID | 23/11/2026 00:00 | 200.000 | Exclude (exact end bound) |
+| DH106 | Nam | PAID | 20/11/2026 17:00 | 20.000 | Include |
+| DH107 | Bắc | REFUNDED | 21/11/2026 10:00 | 30.000 | Exclude by status |
+| DH108 | Nam | PAID | 15/11/2026 23:00 | 10.000 | Exclude (before week) |
 
-Khoảng thời gian là **[16/11/2026 00:00, 23/11/2026 00:00)** theo giờ Việt Nam. Dùng cận dưới bao gồm và cận trên loại trừ giúp xử lý nhất quán các bản ghi đúng ranh giới.
+The time interval is **[2026-11-16 00:00, 2026-11-23 00:00)** in Vietnam time. Using an inclusive lower bound and exclusive upper bound handles boundary records consistently.
 
-Kết quả kỳ vọng:
+Expected output:
 
-| Khu vực | paid_orders | net_revenue_vnd |
+| Region | paid_orders | net_revenue_vnd |
 | --- | ---: | ---: |
 | Bắc | 2 | 150.000 |
 | Nam | 2 | 100.000 |
-| **Toàn bộ** | **4** | **250.000** |
+| **Total** | **4** | **250.000** |
 
-Cột “Toàn bộ” ở đây là dòng kiểm chứng được tính từ kết quả hai khu vực; nó chỉ là một dòng đầu ra thực tế nếu hợp đồng yêu cầu thêm nhóm tổng. Thay đổi thứ tự xử lý chỉ hợp lệ khi vẫn tạo **cùng số đơn và tổng tiền theo đúng nhóm**.
+The "Total" row here is a verification row derived from both region results; it becomes an actual output row only if the contract asks for a grand-total group. Changing execution order is valid only if it produces **the exact same order counts and monetary totals per group**.
 
-## 3. Đẩy lọc (filter pushdown)
+## 3. Filter Pushdown
 
-### 3.1. Lọc ở nguồn thay vì tải toàn bộ bản ghi
+### 3.1. Filter at the Source Instead of Loading All Records
 
-Truy vấn nguồn:
+Source query:
 
 ~~~sql
 SELECT order_id, region, net_amount_vnd
@@ -92,9 +92,9 @@ WHERE status = 'PAID'
   AND paid_at <  :to_exclusive;
 ~~~
 
-Các placeholder biểu thị tham số; cú pháp tham số thực tế tùy driver/query engine. Điểm chính là nguồn chỉ trả những đơn thỏa điều kiện đã chốt. Nếu hệ thống có partition theo ngày thanh toán hoặc index phù hợp, điều kiện này còn có thể giúp **partition pruning / index access**, giảm cả lượng dữ liệu phải đọc, không chỉ lượng dữ liệu truyền đi.
+Placeholders denote query parameters; exact parameter syntax depends on the driver/query engine. The key idea is that the source returns only rows matching the pinned criteria. If the table is partitioned by payment date or has suitable indexes, these predicates can also enable **partition pruning / index access**, reducing data read as well as data transferred.
 
-So sánh với cách đọc `SELECT * FROM orders` rồi gọi:
+Compare against reading `SELECT * FROM orders` and calling:
 
 ~~~java
 orders.stream()
@@ -103,31 +103,31 @@ orders.stream()
               && o.paidAt().isBefore(until));
 ~~~
 
-Bộ lọc Java có thể cho **cùng ý nghĩa** nếu dữ liệu đã chuẩn hóa, nguồn được đọc từ **cùng snapshot** và các quy tắc null, múi giờ, đối chiếu giá trị giống nhau. Nhưng ứng dụng vẫn phải nhận mọi dòng trước khi lọc. Nếu nguồn ở xa hoặc bảng lớn, chi phí truyền dữ liệu, cấp phát object và GC có thể rất đáng kể.
+The Java filter can share **the same semantics** if data is already normalized, read from **the same snapshot**, and null, timezone, and value comparison rules match. Yet the application still has to receive every row before filtering. For remote or large tables, transfer, object allocation, and GC costs can be substantial.
 
-### 3.2. Chọn điều kiện có thể đẩy một cách an toàn
+### 3.2. Choosing Conditions Safe to Push Down
 
-Một điều kiện nên được đẩy khi thỏa đồng thời:
+A predicate should be pushed down only when all of the following hold:
 
-1. Nguồn hỗ trợ biểu thức và kiểu dữ liệu tương đương; ví dụ so sánh thời điểm, số, chuỗi.
-2. Các phép chuyển đổi trước lọc (chuẩn hóa, diễn giải null, giải quyết phiên bản) đã được tính đến.
-3. Điều kiện không làm mất bản ghi cần thiết cho **stateful processing**, join, cửa sổ hoặc xử lý sự kiện đính chính.
-4. Quy tắc bảo mật và quyền truy cập dữ liệu vẫn được áp dụng đầy đủ.
+1. The source supports equivalent expressions and data types (e.g., timestamp, numeric, string comparisons).
+2. Pre-filter operations (normalization, null handling, version resolution) have been accounted for.
+3. The predicate does not drop records needed for **stateful processing**, joins, windows, or adjustment events.
+4. Security and data access rules remain fully enforced.
 
-**Những điểm dễ sai:**
+**Common pitfalls:**
 
-- **Múi giờ:** `DATE(paid_at)` trong múi giờ mặc định của database có thể khác “ngày Việt Nam”. Hãy tính trước hai mốc thời gian chính xác và so sánh trực tiếp `paid_at >= from`, `paid_at < until`. Biểu thức bọc hàm quanh cột cũng có thể làm hạn chế index/partition pruning tùy engine.
-- **Null:** so sánh với `NULL` trong SQL theo logic ba giá trị; `WHERE` chỉ giữ kết quả TRUE. Bộ lọc Java có thể ném lỗi khi gọi method trên null. Cần quy định trường hợp null được loại, được báo lỗi hay giữ để kiểm chứng.
-- **Chuỗi và collation:** phép so sánh `status = 'PAID'` có thể khác Java `equals` nếu database có quy tắc hoa/thường, khoảng trắng hoặc collation đặc thù. Chuẩn hóa mã trạng thái hoặc dùng quy tắc so sánh rõ ràng.
-- **Dữ liệu lịch sử:** nếu có nhiều revision/sự kiện cho mỗi đơn, lọc “chỉ sự kiện PAID” **trước** khi chọn trạng thái cuối có thể làm mất sự kiện `REFUNDED` hoặc `CANCELED`, dẫn đến đếm sai. Trước tiên phải giải quyết trạng thái hoặc đẩy cả phép chọn trạng thái vào nguồn một cách tương đương.
+- **Timezones:** `DATE(paid_at)` in the database's default timezone can differ from "Vietnam date." Precompute exact boundary instants and compare `paid_at >= from` and `paid_at < until` directly. Wrapping columns in functions can also defeat index/partition pruning depending on the engine.
+- **Nulls:** SQL comparisons with `NULL` follow three-valued logic; `WHERE` keeps only TRUE rows. Java filters can throw on null method calls. Define whether nulls are excluded, flagged as errors, or kept for verification.
+- **Strings and collations:** `status = 'PAID'` can behave differently from Java `equals` if the database uses case-insensitive, space-padded, or custom collations. Normalize status codes or use explicit comparison rules.
+- **Historical event streams:** if an order has multiple revisions/events, filtering "only PAID events" **before** resolving final order status can drop subsequent `REFUNDED` or `CANCELED` events, leading to overcounting. Resolve status first or push an equivalent status-selection predicate down.
 
-**Lưu ý:** đẩy điều kiện về gần nguồn không bắt buộc phải đẩy vào SQL. Với Parquet, công cụ đọc có thể bỏ qua row group theo thống kê; với streaming, một operator lọc không trạng thái có thể đứng ngay sau nguồn; với Spark, connector có thể nhận predicates để giảm dữ liệu scan.
+**Note:** pushing predicates near the source does not always mean SQL. For Parquet, readers can skip row groups via statistics; in streaming, a stateless filter operator can sit right after the source; in Spark, connectors receive pushed predicates to cut scan volume.
 
-## 4. Đẩy lựa chọn cột (projection pushdown)
+## 4. Projection Pushdown
 
-Ngay cả sau khi lọc, một bản ghi có thể mang nhiều trường không cần thiết: địa chỉ, số điện thoại, ghi chú, metadata, thông tin thanh toán. Nếu kết quả chỉ cần `region` và `net_amount_vnd`, các cột khác không nên đi qua mạng nếu không cần cho xử lý còn lại.
+Even after filtering, a record may carry many unnecessary fields: street addresses, phone numbers, notes, metadata, payment details. If the output needs only `region` and `net_amount_vnd`, other columns should not cross the network unless needed downstream.
 
-**Ví dụ:** sau khi nguồn đã áp dụng điều kiện lọc, truy vấn lấy dữ liệu thô cho Java tổng hợp chỉ cần:
+**Example:** once the source applies filter predicates, a query fetching raw inputs for Java aggregation needs only:
 
 ~~~sql
 SELECT region, net_amount_vnd
@@ -137,21 +137,21 @@ WHERE status = 'PAID'
   AND paid_at <  :to_exclusive;
 ~~~
 
-Trường `status` và `paid_at` vẫn được nguồn **sử dụng để lọc**, nhưng không bắt buộc phải xuất về ứng dụng. `order_id` cần có ở bước kiểm tra duy nhất/khử trùng nếu chưa có bảo đảm từ snapshot; chỉ được bỏ khỏi kết quả trung gian **sau khi** điều kiện đúng một dòng mỗi đơn đã được xác nhận.
+`status` and `paid_at` are still **used by the source for filtering**, yet need not be returned to the application. `order_id` is needed for uniqueness/dedup checks unless guaranteed by the snapshot; drop it from intermediate projections **only after** the one-row-per-order condition is verified.
 
-Với định dạng lưu trữ theo cột như Parquet hoặc các column-store, bỏ các cột không dùng có thể giảm khối lượng I/O vật lý. Với bảng lưu theo dòng, lợi ích I/O vật lý phụ thuộc index và engine, nhưng thường vẫn giảm kích thước kết quả truyền về.
+With columnar storage like Parquet or column-stores, pruning unused columns reduces physical I/O. With row-oriented tables, physical I/O savings depend on indexes and engines, though network payload size still shrinks.
 
-Không được bỏ các trường cần cho:
+Never drop fields needed for:
 
-- Khóa join, khóa dedup, khóa groupBy hoặc phân vùng.
-- So sánh thời gian, lọc ở bước sau, phân quyền hay kiểm chứng.
-- Ghi log kiểm toán, đối chiếu nguồn hoặc tính toán mà hợp đồng bắt buộc.
+- Join keys, dedup keys, groupBy keys, or partitioning.
+- Time comparisons, downstream filters, authorization, or verification.
+- Audit logging, source reconciliation, or contract-mandated computations.
 
-**Projection pushdown** là chọn cột cần thiết trong từng giai đoạn. Một cột có thể cần ở nguồn để lọc nhưng không cần được chuyển sang giai đoạn sau. Việc loại cột cá nhân không cần dùng cũng giúp giảm phạm vi dữ liệu nhạy cảm được chia sẻ, với điều kiện không làm giảm khả năng kiểm chứng cần thiết.
+**Projection pushdown** selects the columns needed at each stage. A column needed at the source for filtering may not need to travel downstream. Pruning unneeded personal fields also limits exposure of sensitive data, provided required verification remains intact.
 
-## 5. Đẩy tổng hợp (aggregation pushdown)
+## 5. Aggregation Pushdown
 
-Nếu chỉ cần số đơn và tổng tiền theo khu vực, có thể đặt phép tổng hợp tại database:
+If only order counts and revenue totals by region are needed, push aggregation into the database:
 
 ~~~sql
 SELECT
@@ -165,46 +165,46 @@ WHERE status = 'PAID'
 GROUP BY region;
 ~~~
 
-Với hợp đồng ví dụ, nguồn trả **hai dòng** thay vì bốn đơn hợp lệ hay toàn bộ tám đơn đầu vào. Khi sản xuất có hàng triệu đơn và ít khu vực, số bản ghi phải truyền có thể giảm rất mạnh. Lợi ích thực tế còn phụ thuộc độ chọn lọc, số nhóm, chi phí CPU tại nguồn và cách thực thi của engine.
+Under the sample contract, the source returns **two rows** instead of four eligible orders or all eight input rows. In production with millions of orders and few regions, transferred rows can shrink dramatically. Actual gains depend on selectivity, group count, source CPU cost, and engine execution.
 
-Tổng hợp tại nguồn chỉ an toàn khi:
+Source-side aggregation is safe only when:
 
-- Đã xác nhận grain: một dòng cho một đơn; không có hiệu ứng nhân bản do join.
-- Giá trị tiền là kiểu số chính xác, đơn vị và quy tắc làm tròn nhất quán.
-- Điều kiện lọc, nhóm theo `region` và mốc dữ liệu tương đương với hợp đồng.
-- Hàm tổng hợp được hỗ trợ với ngữ nghĩa giống yêu cầu. Ví dụ `COUNT(*)` đếm mọi dòng; `COUNT(amount)` không đếm dòng mà `amount` là SQL NULL.
-- Không cần các dòng chi tiết cho phép kiểm tra hoặc phép toán phía sau mà bản tổng hợp không thể cung cấp.
+- Grain is verified: one row per order; no join-induced row multiplication.
+- Monetary values use exact numeric types with consistent units and rounding rules.
+- Filter predicates, grouping by `region`, and snapshot boundaries match the contract.
+- Aggregate functions share the required semantics—e.g., `COUNT(*)` counts every row, whereas `COUNT(amount)` skips rows where `amount` is SQL NULL.
+- Downstream checks or operations do not require detail rows that aggregates discard.
 
-### 5.1. Tổng hợp từng phần và tổng hợp cuối
+### 5.1. Partial Aggregation and Final Aggregation
 
-Trong hệ phân tán, không nhất thiết dồn hết phép tính vào một máy. Các partition có thể tính **tổng hợp từng phần** rồi gộp kết quả:
+In distributed systems, computation does not have to run on a single machine. Partitions can compute **partial aggregates** and then merge results:
 
 ~~~mermaid
 flowchart TB
-    P1["Partition 1"] --> A1["COUNT, SUM từng phần"]
-    P2["Partition 2"] --> A2["COUNT, SUM từng phần"]
-    P3["Partition 3"] --> A3["COUNT, SUM từng phần"]
-    A1 --> F["Gộp theo khu vực"]
+    P1["Partition 1"] --> A1["Partial COUNT, SUM"]
+    P2["Partition 2"] --> A2["Partial COUNT, SUM"]
+    P3["Partition 3"] --> A3["Partial COUNT, SUM"]
+    A1 --> F["Merge by region"]
     A2 --> F
     A3 --> F
-    F --> R["COUNT tổng; SUM tổng; tính tỷ lệ/trung bình sau"]
+    F --> R["Total COUNT; total SUM; compute ratios/averages afterward"]
 ~~~
 
-`COUNT` và `SUM` thường có thể gộp bằng cách cộng các trạng thái từng phần, với điều kiện các nhóm/partition không đếm trùng và các quy tắc số học phù hợp.
+`COUNT` and `SUM` generally combine by adding partial states, provided partitions/groups do not double-count and arithmetic rules hold.
 
-**Không lấy trung bình của các trung bình mà bỏ qua số lượng.** Ví dụ partition A có 1 đơn trị giá 100; partition B có 9 đơn, mỗi đơn trị giá 10. Trung bình toàn bộ là:
+**Never average averages without carrying counts.** For example, partition A has 1 order worth 100; partition B has 9 orders worth 10 each. The true overall mean is:
 
 \[
 \overline{x}=\frac{100+9\times10}{1+9}=19
 \]
 
-Trung bình đơn giản của hai giá trị trung bình từng partition là `(100 + 10)/2 = 55`, sai vì hai partition có số phần tử khác nhau. Trạng thái cần truyền cho một trung bình chính xác là **(sum, count)** rồi chia sau khi gộp.
+The naive average of the two partition means is `(100 + 10)/2 = 55`, which is wrong because sample sizes differ. The state needed for an exact mean is **(sum, count)**, dividing only after merging.
 
-Các phép như `COUNT(DISTINCT order_id)`, trung vị hoặc phân vị không phải lúc nào cũng gộp được bằng một số đơn giản. Đếm distinct chính xác có thể cần cấu trúc chứa các khóa hoặc chiến lược shuffle/dedup; dùng phác thảo xác suất (ví dụ HyperLogLog) chỉ khi hợp đồng cho phép **kết quả xấp xỉ và sai số**. `MIN` và `MAX` có thể gộp theo quy tắc riêng; các phép phụ thuộc thứ tự như “lấy sự kiện cuối cùng” cần một khóa thứ tự được định nghĩa.
+Operations like `COUNT(DISTINCT order_id)`, medians, or percentiles do not always merge via a single scalar. Exact distinct counts may require carrying keys or shuffle/dedup strategies; use probabilistic sketches (e.g., HyperLogLog) only if the contract permits **approximate results with error bounds**. `MIN` and `MAX` merge under standard rules; order-dependent functions like "latest event" require a defined ordering key.
 
-### 5.2. Tổng hợp trước join có thể làm sai kết quả
+### 5.2. Aggregating Across Joins Can Corrupt Results
 
-Giả sử `orders` có một dòng mỗi đơn, còn `order_items` có nhiều dòng mỗi đơn. Nếu:
+Suppose `orders` has one row per order, while `order_items` has multiple rows per order. If you run:
 
 ~~~sql
 SELECT o.region, COUNT(*) AS order_count
@@ -213,12 +213,12 @@ JOIN order_items i ON i.order_id = o.order_id
 GROUP BY o.region;
 ~~~
 
-thì `COUNT(*)` đếm **dòng hàng sau join**, không phải số đơn. Đẩy `COUNT(*)` xuống một thời điểm bất kỳ cũng không khắc phục sai grain. Nếu cần số đơn, có thể dùng nguồn một dòng/đơn, khử trùng trước join, hoặc `COUNT(DISTINCT o.order_id)` nếu ngữ nghĩa và chi phí phù hợp.
+then `COUNT(*)` counts **post-join line items**, not orders. Pushing `COUNT(*)` down at any point will not fix the wrong grain. To count orders, use a one-row-per-order source, deduplicate/aggregate before joining, or use `COUNT(DISTINCT o.order_id)` if semantics and cost fit.
 
-Cần thận trọng với `LEFT JOIN`. Đặt điều kiện của bảng bên phải trong `WHERE` có thể loại những dòng không khớp và làm thay đổi kết quả:
+Be careful with `LEFT JOIN`. Putting a predicate on the right-hand table in `WHERE` can discard unmatched rows and alter results:
 
 ~~~sql
--- Giữ tất cả khách hàng, kể cả khách chưa có đơn PAID.
+-- Keep all customers, even those with no PAID orders.
 SELECT c.customer_id, o.order_id
 FROM customers c
 LEFT JOIN orders o
@@ -226,15 +226,15 @@ LEFT JOIN orders o
  AND o.status = 'PAID';
 ~~~
 
-Nếu chuyển `o.status = 'PAID'` sang `WHERE` thì các khách chưa có đơn PAID thường bị loại. Bởi vậy **không phải mọi phép lọc đều được phép hoán đổi qua join**; vị trí đặt điều kiện là một phần ngữ nghĩa truy vấn.
+Moving `o.status = 'PAID'` to `WHERE` generally eliminates customers without PAID orders. Therefore, **not every filter can be pushed past a join**; predicate placement is part of query semantics.
 
-Tương tự, `HAVING COUNT(*) > 10` lọc **nhóm sau tổng hợp**, không thể tùy ý thay bằng một `WHERE` trên từng bản ghi. Phép pushdown cần bảo toàn **cấu trúc logic**, đặc biệt khi có outer join, window function, dedup hoặc aggregate phụ thuộc thứ tự.
+Similarly, `HAVING COUNT(*) > 10` filters **groups after aggregation** and cannot be replaced arbitrarily by a row-level `WHERE`. Pushdown must preserve **logical structure**, especially with outer joins, window functions, deduplication, or order-sensitive aggregates.
 
-## 6. Java: cùng mục tiêu, khác nơi thực thi
+## 6. Java: Same Goal, Different Execution Layer
 
-### 6.1. Tổng hợp cục bộ bằng Java Stream
+### 6.1. Local Aggregation with Java Streams
 
-Giả sử dữ liệu đã được đọc thành `List<Order>`, có schema hợp lệ và không trùng `orderId`. Ví dụ Java 17:
+Suppose data has already been loaded into `List<Order>`, with valid schema and unique `orderId`. Java 17 example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -282,13 +282,13 @@ public final class PaidRevenueInMemory {
 }
 ~~~
 
-Code này biểu đạt rõ phép lọc và tổng hợp, rất hữu ích cho dữ liệu nhỏ và **kiểm chứng ngữ nghĩa**. Tuy nhiên, nếu `orders` được xây bằng cách kéo toàn bộ bảng nguồn về RAM, chi phí scan, mạng, heap và GC vẫn còn. Với tập lớn, việc gom trước vào `List<Order>` cũng tiêu thụ bộ nhớ theo số bản ghi; có thể cần streaming cursor hoặc nguồn tổng hợp.
+This code expresses filtering and aggregation cleanly, ideal for small datasets and **semantic verification**. However, if `orders` is populated by pulling the entire source table into RAM, scan, network, heap, and GC costs remain. On large datasets, grouping into `List<Order>` first also consumes memory proportional to record count; a streaming cursor or pre-aggregated source may be needed.
 
-Ví dụ dựa vào tiền điều kiện: `region` và `netAmountVnd` không null, `orderId` duy nhất, mã trạng thái đã được chuẩn hóa, snapshot và mốc thời gian rõ ràng. Nếu tiền điều kiện không đạt, phải kiểm tra/cách ly dữ liệu trước; không ngầm biến null thành 0 hoặc mất bản ghi để báo cáo trông đầy đủ.
+The example relies on preconditions: `region` and `netAmountVnd` are non-null, `orderId` is unique, status codes are normalized, and snapshot/time bounds are explicit. If preconditions fail, validate/quarantine first rather than silently coercing nulls to 0 or dropping rows to make reports look complete.
 
-### 6.2. Yêu cầu database tính trước và chỉ đọc kết quả
+### 6.2. Asking the Database to Pre-Compute and Returning Only Results
 
-Đoạn JDBC dưới đây dùng đúng công thức tổng hợp tại nguồn. Giả sử `orders.paid_at` được lưu bằng kiểu thời gian có múi giờ hoặc kiểu tương đương có thể so với `OffsetDateTime` UTC, và driver hỗ trợ truyền `OffsetDateTime` cho tham số truy vấn.
+The JDBC snippet below applies the exact same aggregation formula at the source. Assume `orders.paid_at` is stored in a timezone-aware timestamp column or comparable UTC representation, and the driver supports binding `OffsetDateTime` parameters.
 
 ~~~java
 import java.math.BigDecimal;
@@ -351,26 +351,26 @@ public final class PaidRevenueAtSource {
 }
 ~~~
 
-Mã `PreparedStatement` truyền tham số, không ghép ngày hoặc giá trị người dùng thành chuỗi SQL. Việc lưu thời gian với/không có múi giờ và cách driver ánh xạ `OffsetDateTime` phụ thuộc DB cụ thể; phải kiểm thử trên schema thực tế để chắc chắn so sánh theo **cùng thời điểm tuyệt đối**. Một số hệ quản trị cần kiểu tham số hoặc phép chuyển đổi khác. Nếu cần snapshot nhất quán trong nhiều truy vấn, dùng cơ chế transaction/snapshot isolation tương ứng.
+`PreparedStatement` binds parameters rather than concatenating dates or user values into SQL strings. How timestamps with/without timezones are stored and how drivers map `OffsetDateTime` depend on the specific database; test against the real schema to ensure comparisons evaluate at **the exact same absolute instants**. Some databases require different parameter types or conversions. If snapshot consistency across multiple queries is needed, use appropriate transaction/snapshot isolation.
 
-Hai phiên bản phải được so sánh trên **cùng snapshot**, cùng quy tắc status và cùng kỳ. Java Stream tính cục bộ không tự động chuyển thành SQL; đoạn JDBC là nơi hợp đồng pushdown được triển khai tường minh.
+Both versions must be compared against **the same snapshot**, same status rules, and same period. Local Java Streams do not automatically compile into SQL; the JDBC implementation is where the pushdown contract is explicitly realized.
 
-## 7. Chọn nơi xử lý: tiêu chí đánh giá và quyết định
+## 7. Choosing Where to Execute: Evaluation Criteria and Decisions
 
-Một phép toán có thể thực hiện ở tầng nguồn, ứng dụng, hoặc engine phân tán. Hãy đưa ra quyết định theo nhu cầu cụ thể:
+An operation can run at the source, application tier, or distributed engine. Decide based on concrete requirements:
 
-| Tiêu chí | Có xu hướng đẩy gần nguồn khi… | Có thể giữ ở tầng sau khi… |
+| Criterion | Favor Pushing Near Source When… | Favor Keeping Downstream When… |
 | --- | --- | --- |
-| **Độ chọn lọc** (selectivity) | Lọc bỏ phần lớn bản ghi, giảm mạnh dữ liệu trả về | Hầu hết dòng đều cần hoặc dữ liệu đã ở tầng tính toán |
-| **Độ rộng bản ghi** | Nhiều cột lớn nhưng chỉ dùng vài cột | Dữ liệu vốn nhỏ hoặc cần nhiều cột cho nghiệp vụ |
-| **Số nhóm** (cardinality) | Hàng triệu dòng gộp thành ít nhóm | Số nhóm gần bằng số dòng, ít lợi ích truyền dữ liệu |
-| **Khả năng nguồn** | Nguồn hỗ trợ đúng kiểu, hàm và pushdown | Nguồn không hỗ trợ hoặc connector làm sai khác ngữ nghĩa |
-| **Tài nguyên** | CPU/I/O tại nguồn còn dư, giảm tải app và mạng | Nguồn là OLTP nhạy độ trễ, phép GROUP BY có thể cạnh tranh với giao dịch |
-| **Dữ liệu phụ thuộc** | Filter/projection đủ trước join hoặc window | Cần đủ sự kiện/khóa để giải quyết trạng thái và đính chính |
-| **Độ trễ và phân tán** | Di chuyển dữ liệu qua mạng hoặc vùng địa lý tốn kém | Dữ liệu đã nằm ở engine tính toán gần sink |
-| **Quyền riêng tư** | Nguồn có thể loại sớm cột nhạy cảm không dùng | Trường nhạy cảm thực sự cần cho phép tính có thẩm quyền |
+| **Selectivity** | Drops most records, drastically shrinking returned rows | Most rows are needed or data already sits in the compute tier |
+| **Row width** | Many wide columns exist while only a few are used | Rows are small or business logic needs most columns |
+| **Group count (cardinality)** | Millions of rows collapse into a few groups | Group count approaches row count, yielding little transfer savings |
+| **Source capability** | Source supports exact types, functions, and pushdown | Source lacks support or connectors alter semantics |
+| **Resources** | Source has spare CPU/I/O, relieving app and network | Source is a latency-sensitive OLTP DB where heavy `GROUP BY` contends with transactions |
+| **Data dependencies** | Filter/projection is valid prior to joins or windows | Full events/keys are needed to resolve state and adjustments |
+| **Latency and distribution** | Moving data over network or across regions is expensive | Data already resides in a compute engine near the sink |
+| **Privacy** | Source can strip unused sensitive fields early | Sensitive fields are legitimately required by authorized downstream logic |
 
-Một mô hình ước lượng đơn giản, chỉ để suy nghĩ về **khối lượng truyền**:
+A simple estimation model strictly for reasoning about **transfer volume**:
 
 \[
 B_{\text{raw}} \approx N \times W_{\text{row}}
@@ -378,103 +378,103 @@ B_{\text{raw}} \approx N \times W_{\text{row}}
 B_{\text{after aggregation}} \approx G \times W_{\text{group}}
 \]
 
-Trong đó `N` là số bản ghi đọc, `W_row` là kích thước bản ghi truyền, `G` là số nhóm đầu ra và `W_group` là kích thước một dòng tổng hợp. Đây không phải công thức đo thời gian chạy: còn nén, index, CPU, bộ nhớ, độ trễ mạng, spilling, cache và chi phí duy trì trạng thái.
+Here `N` is records read, `W_row` is transferred row size, `G` is output group count, and `W_group` is summary row size. This is not a runtime formula: compression, indexes, CPU, memory, network latency, spilling, caching, and state overhead also apply.
 
-**Ví dụ giả định để định hướng:** 10 triệu đơn với trung bình 500 byte mỗi dòng tương ứng khoảng 5 GB dữ liệu thô **trước các yếu tố nén và giao thức**. Nếu chỉ trả 20 nhóm nhỏ, lượng dữ liệu truyền có thể giảm nhiều bậc độ lớn. Dù vậy, cơ sở dữ liệu vẫn có thể phải quét lượng dữ liệu lớn để tạo tổng hợp. Phương án pushdown chỉ được chọn cuối cùng sau khi đo hoặc kiểm tra kế hoạch thực thi.
+**Hypothetical sizing example:** 10 million orders averaging 500 bytes per row represent roughly 5 GB of raw data **before compression and protocol overhead**. Returning only 20 small groups can reduce transferred volume by orders of magnitude. Even so, the database may still scan large volumes to build the aggregate. Finalize pushdown choices only after measuring or inspecting execution plans.
 
-Một số lựa chọn thực tế:
+Practical placement options:
 
-- **Cơ sở dữ liệu OLTP:** đẩy điều kiện sargable và projection, nhưng cân nhắc không chạy GROUP BY nặng thường xuyên trên máy phục vụ giao dịch. Có thể sử dụng replica, materialized view, warehouse hoặc batch.
-- **Data warehouse / SQL engine:** thường phù hợp cho scan theo cột, filter, group và join có optimizer; cần kiểm tra plan thay vì mặc định tin toàn bộ biểu thức đã được push.
-- **Parquet / object storage:** tận dụng projection, predicate và partition pruning tại reader nếu connector hỗ trợ; các thống kê min/max chỉ giúp bỏ qua vùng dữ liệu khi điều kiện cho phép.
-- **Java service:** phù hợp cho logic nghiệp vụ đặc thù mà nguồn không có, số liệu nhỏ, xử lý tương tác hoặc chuẩn hóa phức tạp có kiểm thử; phải tính chi phí nhận dữ liệu.
-- **Spark/Flink và hệ phân tán:** đẩy filter/projection xuống connector; tổng hợp từng partition trước shuffle nếu phép gộp hợp lệ; quản lý state, memory và network.
-- **Streaming:** filter sớm các sự kiện **thực sự không cần**, projection trường không dùng và tổng hợp cửa sổ theo event time khi hợp đồng cho phép; không làm mất sự kiện cần giải quyết trạng thái.
+- **OLTP databases:** push sargable predicates and projections, while avoiding frequent heavy `GROUP BY` queries on primary transaction nodes. Consider read replicas, materialized views, warehouses, or batch extracts.
+- **Data warehouses / SQL engines:** generally suited for columnar scans, filters, groups, and optimizer-planned joins; inspect query plans rather than assuming every expression was pushed.
+- **Parquet / object storage:** leverage projection, predicate pushdown, and partition pruning in readers if connectors support them; min/max stats skip row groups only when filter conditions allow.
+- **Java services:** suited for specialized business rules absent at the source, small datasets, interactive processing, or heavily tested complex normalization; account for data-ingestion costs.
+- **Spark/Flink and distributed engines:** push filters/projections to connectors; partially aggregate per partition before shuffles when combiners are valid; manage state, memory, and network.
+- **Streaming:** filter **truly unneeded** events early, project out unused fields, and run event-time windowed aggregations when contracts permit; never drop events needed to resolve state.
 
-## 8. Lưu ý riêng cho streaming, batch và hệ phân tán
+## 8. Special Considerations for Streaming, Batch, and Distributed Systems
 
-### 8.1. Batch: tối ưu nhưng phải tái lập được
+### 8.1. Batch: Optimize While Staying Reproducible
 
-Một batch report nên chốt `source_snapshot`, `contract_version`, khoảng thời gian, múi giờ và phiên bản dimension trước khi đẩy truy vấn. Chạy tại database hay Java chỉ được kỳ vọng cho kết quả tương đương nếu sử dụng **cùng tập bản ghi và quy tắc**. Khi nguồn được cập nhật trong lúc chạy, một truy vấn tổng hợp và một truy vấn kiểm tra theo thời điểm khác nhau có thể dùng hai ảnh dữ liệu khác nhau, làm việc đối chiếu vô nghĩa.
+A batch report should pin `source_snapshot`, `contract_version`, time range, timezone, and dimension version before pushing queries down. Database and Java implementations can be expected to match only when operating on **the exact same record set and rules**. When the source mutates concurrently during execution, an aggregation query and a verification query run at slightly different times can see different data snapshots, making reconciliation meaningless.
 
-Nếu output được ghi xuống sink, retry phải dùng khóa kết quả hoặc commit phù hợp để tránh nhân bản. Đẩy aggregation xuống nguồn giúp giảm truyền dữ liệu, **không tự giải quyết** idempotency của đầu ra.
+When writing outputs to a sink, retries must use result keys or appropriate commits to prevent duplication. Pushing aggregation to the source cuts data transfer, yet **does not by itself solve** output idempotency.
 
-### 8.2. Streaming: lọc sớm không được xóa mất thông tin trạng thái
+### 8.2. Streaming: Early Filtering Must Not Erase State Information
 
-Giả sử nguồn gửi sự kiện `ORDER_CREATED`, `PAID`, `REFUNDED`, `CANCELED`. Nếu nghiệp vụ cần doanh thu của **trạng thái hiện tại**, việc chỉ giữ sự kiện PAID trước khi cập nhật state sẽ bỏ các sự kiện hoàn tiền/hủy sau đó. Phải tạo trạng thái theo `order_id` từ tất cả sự kiện cần thiết, xử lý out-of-order/duplicate, **rồi mới lọc các đơn hiện là PAID** hoặc dùng biến thể xử lý tăng/giảm tương đương.
+Suppose a source emits `ORDER_CREATED`, `PAID`, `REFUNDED`, and `CANCELED` events. If business requires revenue of orders in their **current state**, keeping only `PAID` events before updating state drops subsequent refund or cancellation events. You must build per-`order_id` state from all relevant events, handle out-of-order arrivals and duplicates, and **only then filter orders currently in `PAID`**—or apply an equivalent increment/decrement design.
 
-Với tổng hợp theo cửa sổ thời gian, cần phân biệt event time và processing time, watermark, chính sách late event và cách công bố sửa đổi. Đẩy groupBy gần nguồn có thể giảm dữ liệu truyền nhưng tạo thêm **trạng thái theo key/window**, tiêu thụ bộ nhớ và cần checkpoint. Nếu sink chậm, backpressure vẫn phải điều tiết upstream; không mặc nhiên giảm độ trễ chỉ vì số dòng ra ít hơn.
+For time-windowed aggregations, distinguish event time from processing time, watermarks, late-event policies, and revision publication rules. Pushing `groupBy` close to the source can cut downstream traffic yet introduces **per-key/window state**, consuming memory and requiring checkpoints. If the sink slows down, backpressure must still throttle upstream; fewer output rows do not automatically lower latency.
 
-### 8.3. Phân tán: tránh shuffle lớn nhưng giữ nguyên phép tính
+### 8.3. Distributed: Avoid Huge Shuffles While Preserving Math
 
-Chỉ gửi các cột cần thiết và gộp sơ bộ trên từng partition có thể giảm dữ liệu shuffle. Tuy nhiên, để gộp chính xác cần bảo toàn:
+Sending only needed columns and pre-aggregating per partition can shrink shuffle traffic. To merge accurately, however, you must preserve:
 
-- **Khóa nhóm:** cùng quy tắc normalize region trên mọi partition.
-- **Dedup:** cùng một order_id không được đếm hai lần khi retry hoặc dữ liệu nằm trên nhiều partition.
-- **Số học:** tổng tiền dùng số thập phân chính xác; tổng số thực có thể lệch do thứ tự cộng; nếu chấp nhận dung sai thì ghi rõ hợp đồng.
-- **Dữ liệu đến muộn:** có chính sách cập nhật/retract cho kết quả cửa sổ đã công bố.
-- **Lỗi:** sau checkpoint/restore phải xuất đúng một trạng thái kết quả có hiệu lực; không để gộp lại partial aggregate đã commit hai lần.
+- **Group keys:** identical `region` normalization across every partition.
+- **Deduplication:** the same `order_id` must never be counted twice across retries or partitions.
+- **Arithmetic:** monetary totals use exact decimals; floating-point sums can drift by addition order; if tolerance is accepted, state it in the contract.
+- **Late data:** define update/retraction policies for already-emitted windows.
+- **Failures:** after checkpoint/restore, emit exactly one valid result state; never re-merge already-committed partial aggregates twice.
 
-Đẩy tổng hợp từng phần trước một join chỉ an toàn nếu phép join không làm thay đổi grain hoặc có chứng minh tương đương. Với join một-nhiều hoặc outer join, kiểm tra cẩn thận nguồn nào có thể được tổng hợp sớm.
+Pushing partial aggregation before a join is safe only when the join preserves grain or equivalence is proven. For one-to-many or outer joins, verify carefully which side can be pre-aggregated.
 
-## 9. Cách kiểm chứng pushdown và hiệu quả thật
+## 9. Verifying Pushdown and Real Effectiveness
 
-### 9.1. Xác nhận phép toán được đẩy thật
+### 9.1. Confirm Operations Were Actually Pushed
 
-Không chỉ nhìn SQL hoặc code dự kiến. Tùy công nghệ, hãy xem:
+Do not rely solely on how SQL or code looks. Depending on technology, inspect:
 
-- **SQL `EXPLAIN` / execution plan:** scan nào nhận điều kiện lọc, index/partition nào được dùng, aggregation chạy tại node nào, ước tính số dòng và chi phí. `EXPLAIN ANALYZE` ở một số DB thực sự thực thi truy vấn; chỉ chạy khi phù hợp với môi trường.
-- **Connector hoặc distributed plan:** các trường được đọc, `PushedFilters`/`PushedAggregates` (nếu công cụ có báo cáo), partition pruning, số dòng sau mỗi operator, số byte shuffle.
-- **Metrics runtime:** rows scanned, rows filtered, bytes read/transferred, peak memory, spill, CPU nguồn/ứng dụng, latency đầu-cuối, độ trễ đầu ra và lỗi/retry.
-- **Tài nguyên đích:** số dòng sink, trạng thái transaction/commit, số duplicate/rejected/late events và phiên bản kết quả.
+- **SQL `EXPLAIN` / execution plans:** which scan receives filter predicates, which index/partition is used, which node runs aggregation, estimated rows and cost. Note that `EXPLAIN ANALYZE` actually executes the query in some DBs; run only where appropriate.
+- **Connector or distributed plans:** projected fields, `PushedFilters`/`PushedAggregates` (if reported by the engine), partition pruning, per-operator row counts, and shuffle bytes.
+- **Runtime metrics:** rows scanned, rows filtered, bytes read/transferred, peak memory, spill, source/app CPU, end-to-end latency, output freshness lag, and errors/retries.
+- **Target resources:** sink row counts, transaction/commit status, duplicate/rejected/late event counts, and result versions.
 
-Một optimizer có thể **đẩy một phần** biểu thức: chẳng hạn nguồn xử lý `paid_at >= ?`, còn một điều kiện phức tạp phải thực thi ở Java. Đánh giá theo kế hoạch thực tế; nếu phép lọc bị chia ở nhiều tầng, giữ thứ tự tương đương và metadata đủ để kiểm chứng.
+An optimizer may perform **partial pushdown**: for instance, the source evaluates `paid_at >= ?`, while a complex predicate runs in Java. Evaluate against the actual plan; if filtering splits across layers, preserve logical equivalence and enough metadata for verification.
 
-### 9.2. So sánh kết quả trước khi so tốc độ
+### 9.2. Verify Equivalence Before Benchmarking Speed
 
-Một quy trình xác minh có thể thực hiện trong môi trường dữ liệu thử:
+A verification workflow in a test environment:
 
-1. Chốt cùng snapshot, phiên bản schema, phạm vi thời gian và logic nghiệp vụ. Xác nhận một bản ghi mỗi `order_id` ở đầu vào của ví dụ.
-2. Tạo kết quả tham chiếu bằng xử lý cục bộ hoặc một truy vấn đã được xác nhận đúng; không dùng số liệu nguồn thay đổi liên tục.
-3. Chạy phương án pushdown với cùng tập đầu vào. So sánh theo khóa `region`: tập nhóm, `paid_orders` và `net_revenue_vnd` phải bằng nhau chính xác theo kiểu dữ liệu đã chọn.
-4. Kiểm tra bất biến: tổng số đơn theo khu vực bằng tổng số đơn hợp lệ; tổng doanh thu theo khu vực bằng tổng doanh thu hợp lệ; nhóm không có đơn xử lý theo đúng hợp đồng (vắng dòng hoặc có dòng với 0).
-5. Sau khi kết quả tương đương, đo nhiều lần trong điều kiện tải thích hợp: lượng dữ liệu truyền, độ trễ, CPU/memory/IO của cả nguồn lẫn ứng dụng. Đánh giá thêm khi số nhóm nhiều và filter ít chọn lọc.
-6. Ghi nhận quyết định đặt phép toán tại đâu, điều kiện khi nào cần đo lại và giới hạn của phương án.
+1. Pin the same snapshot, schema version, time range, and business rules. Confirm one row per `order_id` in the example input.
+2. Produce a reference output via local processing or a verified reference query; never use live mutating data.
+3. Run the pushdown variant on the same input. Compare by `region` key: group set, `paid_orders`, and `net_revenue_vnd` must match exactly under the chosen data types.
+4. Check invariants: sum of regional order counts equals total valid orders; sum of regional revenue equals total valid revenue; empty groups follow contract rules (omitted or zero row).
+5. Once equivalence is confirmed, benchmark repeatedly under representative load: transferred bytes, latency, and CPU/memory/I/O on both source and application. Also evaluate when group cardinality is high and filters are weakly selective.
+6. Document where each operation runs, when re-measurement is needed, and the solution's limits.
 
-**Các ca kiểm thử ranh giới nên có:**
+**Boundary test cases to include:**
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| `paid_at` đúng đầu tuần | Được tính |
-| `paid_at` đúng cuối tuần (thứ Hai kế tiếp 00:00) | Không thuộc tuần trước |
-| Đơn `PENDING`, `REFUNDED` dù có tiền | Không thuộc tập `PAID` theo hợp đồng ví dụ |
-| Tiền bằng `0` nhưng đơn PAID | Vẫn tăng `paid_orders`; thêm 0 vào tổng |
-| Một đơn có hai revision hoặc join ra hai dòng | Phát hiện, giải quyết theo grain trước khi tổng hợp |
-| `net_amount_vnd` null dù hợp đồng cấm | Báo lỗi chất lượng, không tự coi null = 0 |
-| Đổi timezone mặc định của DB hoặc app | Kết quả vẫn dựa trên khoảng Asia/Ho_Chi_Minh đã chốt |
-| Đổi thứ tự dòng hoặc số partition | Tổng nguyên và tiền chính xác theo từng nhóm không đổi |
-| Nguồn chưa hỗ trợ một predicate | Phép còn lại chạy ở tầng thích hợp mà vẫn bảo toàn ngữ nghĩa |
-| Join `LEFT JOIN` rồi đẩy lọc từ `ON` sang `WHERE` | Kiểm thử phát hiện thay đổi tập khách không có đơn khớp |
-| Cửa sổ streaming có sự kiện REFUNDED đến muộn | Được điều chỉnh theo chính sách trạng thái và phiên bản công bố |
+| `paid_at` at exact week start | Included |
+| `paid_at` at exact week end (next Monday 00:00) | Excluded from prior week |
+| `PENDING`, `REFUNDED` orders even with amounts | Excluded from `PAID` set under sample contract |
+| Amount equals `0` on a PAID order | Still increments `paid_orders`; adds 0 to sum |
+| Order with two revisions or join producing two rows | Detected and resolved per grain before aggregating |
+| Null `net_amount_vnd` despite contract prohibition | Raises quality error rather than treating null as 0 |
+| Changing default DB or app timezone | Output still reflects pinned `Asia/Ho_Chi_Minh` range |
+| Reordering rows or changing partition counts | Integer counts and exact group totals stay unchanged |
+| Source lacks support for one predicate | Remaining logic executes downstream preserving semantics |
+| `LEFT JOIN` pushing filter from `ON` to `WHERE` | Test catches unintended drop of unmatched customers |
+| Streaming window receives late `REFUNDED` event | Adjusted per state policy and published version |
 
-### 9.3. Các dấu hiệu tối ưu sai
+### 9.3. Signs of Misguided Optimization
 
-- Query trả ít dòng nhưng database phải giữ quá nhiều trạng thái, làm tăng độ trễ của giao dịch quan trọng.
-- Tổng hợp sớm khiến không còn khóa dedup, trường kiểm chứng hoặc chi tiết cần cho bước join sau.
-- Predicate dùng hàm trên cột làm mất khả năng pruning/index hoặc chuyển đổi ngày sai múi giờ.
-- `SELECT *` lấy cả dữ liệu cá nhân dù báo cáo chỉ cần vài cột.
-- Tổng hợp theo dòng sự kiện thay vì đơn hàng, làm `COUNT(*)` phình lên sau join.
-- Phép đếm, làm tròn, null hoặc collation giữa Java và SQL cho kết quả khác nhau mà không được mô tả trong hợp đồng.
-- Đẩy lọc ở streaming trước cập nhật trạng thái làm mất sự kiện hủy/hoàn tiền, khiến tổng cửa sổ không thể hiệu chỉnh.
+- A query returns few rows, yet the database holds excessive state, raising latency for critical transactions.
+- Premature aggregation strips dedup keys, verification fields, or details needed by a later join.
+- Predicates wrap columns in functions, defeating pruning/indexes or shifting dates across timezones.
+- `SELECT *` pulls personal data even when a report needs two columns.
+- Aggregating at event/line-item grain instead of order grain inflates `COUNT(*)` after a join.
+- Counting, rounding, null semantics, or collations differ between Java and SQL without being documented in the contract.
+- Early streaming filters run before state resolution, dropping cancellations/refunds and preventing window corrections.
 
-## 10. Bài thực hành và câu hỏi tự kiểm tra
+## 10. Practice Scenarios and Self-Check Questions
 
-**Tình huống A — Chỉ chuyển dữ liệu cần thiết.** Bảng có 5 triệu đơn, gồm nhiều cột lớn, ứng dụng chỉ xuất `region` và số đơn PAID trong một tuần. Nguồn hỗ trợ lọc và groupBy chính xác. Nên cân nhắc **WHERE + GROUP BY ngay tại nguồn** và chỉ trả `region, COUNT(*)`, sau khi kiểm tra grain, snapshot và việc tính nguồn có làm quá tải hệ thống hay không. Không có cơ sở để khẳng định sẽ tăng tốc một con số cụ thể khi chưa đo.
+**Scenario A — Transferring Only Needed Data.** A table has 5 million orders with many wide columns, while the app outputs only `region` and weekly PAID order counts. The source supports exact filtering and grouping. Consider **`WHERE + GROUP BY` at the source** returning `region, COUNT(*)`, after checking grain, snapshot consistency, and whether source compute impacts production traffic. Never claim a specific speedup factor without measuring.
 
-**Tình huống B — Trung bình từ hai partition.** Partition A có 2 đơn, doanh thu lần lượt 100 và 100; partition B có 8 đơn, doanh thu mỗi đơn 10. Trung bình tổng thể là `(200 + 80) / 10 = 28`, không phải trung bình của 100 và 10 bằng 55. Cần truyền **sum và count** rồi chia sau gộp.
+**Scenario B — Averages from Two Partitions.** Partition A has 2 orders of 100 and 100; partition B has 8 orders of 10 each. The overall average is `(200 + 80) / 10 = 28`, not the average of 100 and 10 (= 55). Pass **sum and count** and divide after merging.
 
-**Tình huống C — Lọc streaming.** Pipeline chỉ giữ sự kiện PAID trước khi dựng trạng thái hiện hành của đơn. Vài phút sau xuất hiện sự kiện REFUNDED cùng order_id. Nếu hợp đồng đo doanh thu các đơn **hiện PAID**, cách lọc sớm trên là **sai** vì mất thông tin đổi trạng thái. Giữ và xử lý các sự kiện có ảnh hưởng đến trạng thái trước khi lọc kết quả cuối.
+**Scenario C — Streaming Filter.** A pipeline keeps only `PAID` events before building current order state. Minutes later, a `REFUNDED` event arrives for the same `order_id`. If the contract measures revenue of **currently PAID** orders, that early filter is **wrong** because it loses status-change events. Retain and process state-affecting events before filtering final outputs.
 
-**Tình huống D — Lựa chọn cột.** Một truy vấn cần join theo `order_id` trước khi groupBy theo `region`. Có thể loại `order_id` khỏi dữ liệu đưa tới join không? **Không**, nếu khóa này vẫn cần để ghép đúng đơn và kiểm chứng trùng. Có thể bỏ nó **sau khi** phép join và kiểm soát grain đã hoàn tất nếu các bước còn lại không cần.
+**Scenario D — Column Projection.** A query must join on `order_id` before grouping by `region`. Can `order_id` be pruned before the join? **No**, if that key is required to match orders and check duplicates. It can be dropped **after** the join and grain checks succeed if downstream steps no longer need it.
 
-Khi thiết kế luồng xử lý, hãy đặt câu hỏi theo thứ tự: **đầu ra cần bảo toàn ngữ nghĩa gì, phép toán nào làm giảm dữ liệu sớm, nguồn có thực thi tương đương hay không, và kế hoạch đo đạc cho biết lợi ích thực tế là bao nhiêu**. Lọc, lựa chọn cột và tổng hợp nên được đẩy tới nơi giúp giảm chi phí tổng thể mà vẫn giữ đúng kết quả, khả năng kiểm chứng và hành vi khi lỗi.
+When designing a flow, ask in order: **what semantics must outputs preserve, which operations reduce data early, can the source execute them equivalently, and what do measurements show for actual gains?** Filtering, projection, and aggregation should be pushed to whichever layer minimizes overall cost while preserving correctness, verifiability, and failure behavior.

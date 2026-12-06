@@ -1,90 +1,90 @@
-# Phân biệt promotion với dựng lại artifact từ cùng mã nguồn
+# Distinguishing Promotion from Rebuilding Artifacts from the Same Source
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Trong quy trình phát hành qua Sonatype Nexus Repository, artifact thường đi qua các giai đoạn build, kiểm thử, security scan, phê duyệt, staging và production. Một quyết định quan trọng là cách đưa artifact đã đạt yêu cầu từ giai đoạn này sang giai đoạn tiếp theo.
+In a release workflow through Sonatype Nexus Repository, artifacts typically pass through build, testing, security scanning, approval, staging, and production stages. A critical design decision is how to move a qualifying artifact from one stage to the next.
 
-Có hai cách làm dễ bị nhầm lẫn:
+Two approaches are frequently confused:
 
-- **Promotion:** đưa artifact đã được tạo và kiểm thử sang trạng thái, repository hoặc kênh phát hành tiếp theo, giữ nguyên danh tính nội dung (digest/checksum).
-- **Rebuild:** chạy lại quy trình build từ cùng mã nguồn/commit để tạo artifact mới. Kết quả phải được xem là một lần build khác và cần xác minh lại.
+- **Promotion:** moving an already built and tested artifact to the next state, repository, or release channel while preserving its content identity (digest/checksum).
+- **Rebuild:** re-running the build process from the same source/commit to produce a new artifact. The result must be treated as a separate build and re-verified.
 
-Cùng source commit không đồng nghĩa cùng artifact. Toolchain, dependency được resolve, build argument, environment, timestamp, file ordering, signing step hoặc dữ liệu sinh trong build có thể làm byte đầu ra khác nhau. Vì vậy, cần nhận diện artifact bằng digest và provenance, không chỉ bằng tên/version hoặc commit.
+The same source commit does not guarantee the same artifact. Toolchains, resolved dependencies, build arguments, environments, timestamps, file ordering, signing steps, or build-generated data can produce different output bytes. Therefore, artifacts must be identified by digest and provenance, not merely by name/version or commit.
 
-Bài này trình bày cách thiết kế promotion, khi nào cần rebuild, cách quản lý repository/staging, kiểm tra tính bất biến, triển khai theo Maven/npm/Docker/Raw và xử lý rollback trong chuỗi phát hành Nexus.
+This lesson explains how to design promotion, when a rebuild is necessary, how to manage staging/release repositories, verify immutability, implement flows across Maven/npm/Docker/Raw, and handle rollbacks in a Nexus release pipeline.
 
-**Phạm vi:** Ví dụ dùng Nexus Repository 3 và các format phổ biến. Cách promotion, copy/move, REST API, staging/release functionality và khả năng plugin phụ thuộc Nexus version/edition, repository format và license. Không giả định mọi bản Nexus có một thao tác promotion nguyên tử dùng chung cho mọi format. Kiểm tra tài liệu đúng phiên bản và thử trên sandbox trước production.
+**Scope:** Examples use Nexus Repository 3 and common formats. Promotion methods, copy/move, REST APIs, staging/release functionality, and plugin capabilities depend on Nexus version/edition, repository format, and license. Do not assume every Nexus edition has a single atomic promotion operation common to all formats. Check version-specific documentation and test in a sandbox before production.
 
-## 2. Promotion và rebuild khác nhau ở đâu?
+## 2. How Promotion and Rebuilding Differ
 
-| Tiêu chí | Promotion | Rebuild từ cùng source |
+| Criterion | Promotion | Rebuild from same source |
 | --- | --- | --- |
-| Input chính | Artifact đã được build và kiểm thử | Source commit/tag và build inputs |
-| Hoạt động | Chuyển trạng thái, kênh hoặc vị trí phân phối | Chạy lại compiler/package/image build |
-| Byte đầu ra | Phải giữ nguyên nếu chỉ copy/refer cùng artifact | Có thể giống hoặc khác |
-| Digest | Giữ nguyên digest của artifact được promote | Tính digest mới và so với bản cũ |
-| Provenance | Giữ provenance của lần build gốc; ghi thêm promotion event | Sinh provenance/build record mới |
-| Kiểm thử | Kết quả gắn với đúng digest vẫn có thể được dùng | Cần kiểm thử lại artifact mới |
-| Rủi ro | Mapping/path/repository policy sai; artifact bị thay trong lúc copy | Non-reproducible output, dependency/toolchain drift |
-| Audit | Ghi ai promote, từ đâu, tới đâu, khi nào và lý do | Ghi build attempt mới, input và output mới |
+| Primary input | Already built and tested artifact | Source commit/tag and build inputs |
+| Activity | Change state, channel, or distribution location | Re-run compiler/package/image build |
+| Output bytes | Must remain identical if copying/referencing same artifact | May be identical or different |
+| Digest | Preserves digest of promoted artifact | Compute new digest and compare against old build |
+| Provenance | Retains original build provenance; adds promotion event | Generates new provenance/build record |
+| Testing | Results bound to that exact digest remain valid | New artifact must be re-tested |
+| Risks | Wrong mapping/path/repository policy; artifact altered during copy | Non-reproducible output, dependency/toolchain drift |
+| Audit | Records who promoted, from where, to where, when, and why | Records new build attempt, inputs, and outputs |
 
-Promotion là thay đổi trạng thái phân phối hoặc vị trí phát hành, không phải biên dịch lại. Nếu công cụ promotion copy artifact giữa repositories, phải xác nhận byte copy không biến đổi và digest nguồn/đích giống nhau.
+Promotion changes distribution state or release location, not compilation. If a promotion tool copies artifacts between repositories, you must confirm copied bytes are unchanged and source/destination digests match.
 
-Rebuild là sự kiện tạo artifact mới. Dù cùng commit, cần ghi build ID mới, toolchain, dependency, parameters và digest mới. Không dùng kết quả kiểm thử của artifact cũ để tự động chứng minh artifact mới hợp lệ.
+A rebuild is a new artifact-creation event. Even from the same commit, record the new build ID, toolchain, dependencies, parameters, and digest. Do not use test results from an old artifact to automatically validate a newly built one.
 
-## 3. Vì sao cùng source có thể tạo artifact khác?
+## 3. Why the Same Source Can Produce Different Artifacts
 
-Một build có thể phụ thuộc vào nhiều đầu vào ngoài source commit:
+A build can depend on many inputs beyond the source commit:
 
-- Dependency version range hoặc metadata thay đổi.
-- Repository upstream trả package khác do mutable tag/version hoặc overwrite policy.
-- Compiler, JDK, Node, .NET SDK, base image hoặc build plugin thay đổi.
-- Build flags, environment variables, locale, timezone hoặc architecture khác.
-- Timestamp, generated file, archive entry order hoặc file permission được ghi vào output.
-- Version được sinh từ CI run number hoặc thời gian build.
-- Signing key, certificate chain hoặc signing timestamp khác.
-- Build script tải công cụ từ URL mutable.
-- Dependency cache khác với lần build trước.
+- Dependency version ranges or changing metadata.
+- Upstream repositories returning different packages due to mutable tags/versions or overwrite policies.
+- Changes in compiler, JDK, Node, .NET SDK, base image, or build plugins.
+- Different build flags, environment variables, locale, timezone, or architecture.
+- Timestamps, generated files, archive entry ordering, or file permissions embedded in the output.
+- Versions generated from CI run numbers or build timestamps.
+- Different signing keys, certificate chains, or signing timestamps.
+- Build scripts downloading tools from mutable URLs.
+- Dependency cache differing from the prior build.
 
-Do đó, source commit chỉ là một phần provenance. Để so sánh hai build, lưu source revision, dependency lock/resolution, builder image/toolchain, build parameters, environment identity, output digest và external inputs quan trọng.
+Consequently, the source commit is only part of provenance. To compare two builds, record source revision, dependency lock/resolution, builder image/toolchain, build parameters, environment identity, output digest, and critical external inputs.
 
-### 3.1. Reproducible build
+### 3.1. Reproducible Builds
 
-Reproducible build là khả năng tạo byte đầu ra giống nhau khi build lại từ cùng đầu vào được kiểm soát. Muốn đạt được điều này:
-- Pin dependency chính xác và xác minh checksum.
-- Pin toolchain/container builder theo version hoặc digest.
-- Chuẩn hóa timestamp, locale, timezone và file ordering khi format hỗ trợ.
-- Kiểm soát build scripts và network dependencies.
-- Tránh version mutable hoặc dữ liệu bên ngoài không được ghi nhận.
-- So sánh digest giữa các lần build độc lập.
+A reproducible build is the ability to produce identical output bytes when rebuilding from the same controlled inputs. To achieve this:
+- Pin dependencies exactly and verify checksums.
+- Pin toolchains/container builders by version or digest.
+- Normalize timestamps, locale, timezone, and file ordering where formats support it.
+- Control build scripts and network dependencies.
+- Avoid mutable versions or unrecorded external data.
+- Compare digests across independent builds.
 
-Reproducibility là thuộc tính được chứng minh bằng phép so sánh output, không phải giả định từ việc hai pipeline dùng cùng commit. Nếu hai lần build không cho cùng digest, điều tra sự khác biệt trước khi promotion.
+Reproducibility is proven by comparing outputs, not assumed simply because two pipelines use the same commit. If two builds do not yield the same digest, investigate the difference before promoting.
 
-## 4. Danh tính bất biến của artifact
+## 4. Immutable Artifact Identity
 
-Tên và version giúp con người tra cứu, nhưng digest xác định byte nội dung. Ví dụ:
+Names and versions aid human lookup, while digests identify content bytes. Example:
 
 ```text
 Artifact: payments-api 2.7.1
 Source commit: 0123456789abcdef
 Build ID: release-2026-11-30.42
-SHA-256: 8f... (giá trị minh họa, không dùng thực tế)
+SHA-256: 8f... (illustrative value, do not use in practice)
 Repository: maven-staging
 ```
 
-Trong một workflow promotion đúng nghĩa:
-- Artifact được chọn theo repository + format-specific coordinates/path hoặc image digest.
-- Digest được tính/đọc từ nguồn và ghi vào release record.
-- Promotion copy/refer cùng nội dung sang đích.
-- Digest ở đích được xác minh bằng thuật toán tương ứng.
-- Metadata liên kết digest với source/build/provenance được giữ lại.
-- Promotion event được audit riêng.
+In a proper promotion workflow:
+- The artifact is selected by repository + format-specific coordinates/path or image digest.
+- The digest is computed/read from the source and recorded in the release record.
+- Promotion copies/references the exact same content to the destination.
+- The destination digest is verified using the corresponding algorithm.
+- Metadata linking the digest to source/build/provenance is preserved.
+- The promotion event is audited separately.
 
-Không chỉ so tên file: cùng tên có thể bị ghi đè hoặc chứa byte khác. Không chỉ so commit: cùng commit có thể có nhiều build output khác digest.
+Do not compare only filenames: the same filename can be overwritten or contain different bytes. Do not compare only commits: the same commit can have multiple build outputs with different digests.
 
-### 4.1. Manifest phát hành
+### 4.1. Release Manifest
 
-Có thể tạo manifest release do pipeline quản lý để liên kết source, build và artifact:
+A pipeline-managed release manifest can link source, build, and artifact:
 
 ```json
 {
@@ -110,9 +110,9 @@ Có thể tạo manifest release do pipeline quản lý để liên kết source
 }
 ```
 
-Đây là schema minh họa nội bộ, không phải metadata mặc định mà Nexus tự hiểu. Chỉ dùng hash thực trong release record. Manifest cần được bảo vệ bằng ACL và, nếu policy yêu cầu, chữ ký/attestation.
+This is an illustrative internal schema, not default metadata automatically understood by Nexus. Use only real hashes in release records. Manifests must be protected by ACLs and, if policy requires, signatures/attestations.
 
-## 5. Promotion theo các giai đoạn phát hành
+## 5. Promotion Across Release Stages
 
 ```mermaid
 flowchart LR
@@ -128,156 +128,156 @@ flowchart LR
     J --> K["Audit and monitor"]
 ```
 
-Candidate/release repository là tên ví dụ. Tổ chức có thể dùng staging repository, hosted release repository, group repository hoặc release channel theo kiến trúc.
+Candidate/release repository names are examples. Organizations may use staging repositories, hosted release repositories, group repositories, or release channels according to their architecture.
 
-### 5.1. Luồng build once, promote many
+### 5.1. Build Once, Promote Many Flow
 
-1. Build một lần từ source revision đã được bảo vệ.
-2. Publish candidate artifact vào repository/kênh staging.
-3. Chạy unit/integration tests, vulnerability scan, license policy và SBOM validation trên đúng digest.
-4. Ghi manifest/provenance và kết quả kiểm thử gắn với digest.
-5. Người hoặc policy engine có thẩm quyền phê duyệt.
-6. Promote/copy/refer cùng artifact sang release location bằng cơ chế được hỗ trợ.
-7. So digest sau promotion.
-8. Consumer production lấy đúng version/digest đã phê duyệt.
+1. Build once from a protected source revision.
+2. Publish the candidate artifact to a staging repository/channel.
+3. Run unit/integration tests, vulnerability scans, license policies, and SBOM validation against that exact digest.
+4. Record the manifest/provenance and test results bound to the digest.
+5. An authorized person or policy engine approves.
+6. Promote/copy/reference the same artifact to the release location using a supported mechanism.
+7. Compare digests after promotion.
+8. Production consumers pull the exact approved version/digest.
 
-Nếu bước 7 thất bại, không công bố release. Điều tra copy, transfer, metadata, checksum và repository endpoint.
+If step 7 fails, do not announce the release. Investigate the copy, transfer, metadata, checksums, and repository endpoints.
 
-### 5.2. Promotion không thay thế phê duyệt
+### 5.2. Promotion Does Not Replace Approval
 
-Promotion cần điều kiện rõ: test pass, security policy pass, license review (nếu cần), SBOM có sẵn, provenance hợp lệ, artifact không bị thay và người duyệt có quyền. Không cho pipeline tự promote chỉ vì build job trả exit code 0.
+Promotion requires explicit conditions: tests passing, security policy passing, license review (if needed), SBOM available, valid provenance, artifact unaltered, and an authorized approver. Do not let a pipeline auto-promote solely because a build job exited with code 0.
 
-## 6. Dùng repository staging và release trong Nexus
+## 6. Using Staging and Release Repositories in Nexus
 
-| Repository/kênh | Mục đích | Ai có quyền |
+| Repository/channel | Purpose | Who has access |
 | --- | --- | --- |
-| Maven/npm/Raw candidate | Nhận build mới và kiểm thử | CI publisher, QA/security read |
-| Release hosted | Phân phối artifact đã duyệt | Release automation write; consumer read |
-| Group consumer | Endpoint ổn định cho developer/build | Consumer read |
-| Quarantine/rejected | Giữ artifact bị từ chối để điều tra nếu policy cho phép | Security/admin giới hạn |
+| Maven/npm/Raw candidate | Receive new builds and run tests | CI publisher, QA/security read |
+| Release hosted | Distribute approved artifacts | Release automation write; consumer read |
+| Consumer group | Stable endpoint for developers/builds | Consumer read |
+| Quarantine/rejected | Hold rejected artifacts for investigation if policy allows | Restricted security/admin |
 
-Tách repository giúp ACL, retention và quy trình release rõ ràng, đồng thời giảm nguy cơ developer dùng candidate chưa duyệt.
+Separating repositories clarifies ACLs, retention, and release workflows, while reducing the risk of developers consuming unapproved candidates.
 
-### 6.1. Native staging/release feature hay repository copy?
+### 6.1. Native Staging/Release Features vs. Repository Copy
 
-Một số Nexus edition/format hoặc plugin có workflow staging, close/release, promotion hoặc copy riêng. Chức năng và API không đồng nhất giữa mọi version/edition. Với mỗi triển khai:
-- Xác minh feature promotion/staging được cấp phép và hỗ trợ.
-- Xác định thao tác tác động repository/component/asset nào.
-- Xác nhận thao tác là move, copy hay thay đổi trạng thái.
-- Xác minh metadata, checksums, signatures và associations có được giữ.
-- Kiểm quyền caller và audit trail.
-- Thử rollback/failure behavior trên sandbox.
+Some Nexus editions/formats or plugins have dedicated staging, close/release, promotion, or copy workflows. Features and APIs vary across versions/editions. For each deployment:
+- Verify the promotion/staging feature is licensed and supported.
+- Identify which repositories/components/assets the operation affects.
+- Confirm whether the operation moves, copies, or updates state.
+- Verify metadata, checksums, signatures, and associations are preserved.
+- Check caller permissions and audit trails.
+- Test rollback/failure behavior in a sandbox.
 
-Nếu không có native promotion phù hợp, pipeline có thể dùng phương thức copy/download-upload được tài liệu hỗ trợ hoặc convention repository khác. Khi copy, xác minh source/destination digest và xử lý partial copy. Không gọi thao tác là atomic promotion nếu hệ thống không bảo đảm tính nguyên tử.
+If no suitable native promotion feature exists, pipelines can use documented copy/download-upload methods or alternative repository conventions. When copying, verify source/destination digests and handle partial copies. Do not call an operation atomic promotion unless the system guarantees atomicity.
 
-### 6.2. Repository group không tự phê duyệt artifact
+### 6.2. Group Repositories Do Not Auto-Approve Artifacts
 
-Group repository thường cung cấp endpoint tổng hợp nhiều member repositories. Đưa candidate vào group có thể làm consumer nhìn thấy nó; group membership không tự biểu diễn trạng thái release đã được duyệt. Kiểm member order, routing và quyền đọc trước khi thêm candidate vào consumer group.
+Group repositories typically provide an aggregated endpoint over multiple member repositories. Adding a candidate to a group makes it visible to consumers; group membership does not itself represent an approved release status. Verify member ordering, routing, and read permissions before adding a candidate to a consumer group.
 
-## 7. Promotion và rebuild theo format
+## 7. Promotion and Rebuilding by Format
 
 ### 7.1. Maven
 
-Maven artifact có identity theo groupId, artifactId, version, classifier và extension. Candidate và release nên giữ nguyên coordinates hoặc có mapping rõ nếu repository policy yêu cầu version convention khác.
+Maven artifacts are identified by groupId, artifactId, version, classifier, and extension. Candidates and releases should keep the same coordinates or have an explicit mapping if repository policies require different version conventions.
 
 ```text
 Coordinates: com.acme.payments:payment-api:2.7.1
 Repository source: maven-candidates
 Repository target: maven-releases
-Assets: JAR, POM, sources/Javadoc và sidecars cần thiết
+Assets: JAR, POM, sources/Javadoc, and required sidecars
 ```
 
-Nếu copy asset giữa repositories, kiểm:
-- JAR, POM, sources/javadoc và sidecar/checksum cần thiết.
-- Maven metadata tại repository target.
-- SHA-256 của mọi asset bắt buộc.
-- POM references và transitive dependency resolution.
-- Deployment policy có cho overwrite version không.
+If copying assets between repositories, verify:
+- JAR, POM, sources/javadoc, and required sidecars/checksums.
+- Maven metadata in the target repository.
+- SHA-256 of all required assets.
+- POM references and transitive dependency resolution.
+- Whether the deployment policy allows overwriting versions.
 
-Không rebuild JAR ở release stage chỉ để publish vào repository khác nếu mục tiêu là promote đúng binary đã test. Nếu build lại, release artifact là output mới và phải chạy gate lại.
+Do not rebuild the JAR at the release stage just to publish to another repository if the goal is to promote the exact tested binary. If rebuilt, the release artifact is a new output and must pass gates again.
 
 ### 7.2. npm
 
-npm package được định danh bằng name/version và tarball integrity. Khi promote, giữ nguyên tarball bytes và kiểm tra integrity/SHA-512 sau copy. Không chạy npm pack lại trong release job rồi gọi đó là promotion, vì tarball có thể khác metadata, timestamp hoặc file order.
+npm packages are identified by name/version and tarball integrity. When promoting, preserve the exact tarball bytes and check integrity/SHA-512 after copying. Do not re-run `npm pack` in a release job and call it promotion, as the tarball may differ in metadata, timestamps, or file order.
 
-Kiểm metadata package tại đích, gồm tarball URL, version, dist.integrity và dependency information. Nếu tổ chức publish cùng package/version ở hosted repository khác, kiểm deployment policy và tránh overwrite bản đã công bố.
+Inspect package metadata at the destination, including tarball URL, version, `dist.integrity`, and dependency information. If publishing the same package/version across hosted repositories, check deployment policies and avoid overwriting published versions.
 
 ### 7.3. Docker/OCI
 
-Container image nên được định danh bằng registry/repository và manifest digest. Promotion thường là copy image giữa registry namespace/repository hoặc thay đổi release channel/tag theo cách giữ nguyên manifest/blob digest, tùy công cụ và registry support.
+Container images should be identified by registry/repository and manifest digest. Promotion is typically copying the image between registry namespaces/repositories or updating a release channel/tag in a way that preserves manifest/blob digests, depending on tooling and registry support.
 
 ```text
 registry.example.org/candidates/payments-api@sha256:APPROVED_DIGEST
 registry.example.org/releases/payments-api@sha256:APPROVED_DIGEST
 ```
 
-Nếu chỉ gắn release tag, kiểm tra tag trỏ tới cùng manifest digest. Không build lại image ở release stage nếu mục tiêu là phát hành image đã scan. Nếu bắt buộc rebuild image, digest mới cần scan, SBOM và approval mới.
+If only applying a release tag, verify the tag points to the same manifest digest. Do not rebuild the image at the release stage if the goal is releasing the scanned image. If an image rebuild is mandatory, the new digest requires new scanning, SBOM, and approval.
 
-Với multi-platform image, so sánh image index digest và platform manifest digest theo policy. Tag có thể trỏ tới index khác dù tên tag giữ nguyên.
+For multi-platform images, compare both the image index digest and platform manifest digests per policy. A tag can point to a different index even while keeping the same tag name.
 
-### 7.4. Raw artifact
+### 7.4. Raw Artifacts
 
-Raw hosted phù hợp để giữ binary, installer, bundle, SBOM và manifest theo path. Promotion có thể copy file từ candidate path sang release path:
+Raw hosted repositories are suited for holding binaries, installers, bundles, SBOMs, and manifests by path. Promotion can copy files from a candidate path to a release path:
 
 ```text
 raw-candidates/payments-api/2.7.1/build-42/payments-api.tar.gz
 raw-releases/payments-api/2.7.1/payments-api.tar.gz
 ```
 
-Sau copy, tải lại từ release URL và tính hash. Nếu release path đã tồn tại, xử lý theo deployment policy; không âm thầm ghi đè. Giữ release manifest chỉ rõ source candidate, target path, digest và approval record.
+After copying, download from the release URL and compute the hash. If the release path already exists, handle it according to deployment policy; never overwrite silently. Keep a release manifest specifying source candidate, target path, digest, and approval record.
 
-## 8. Khi nào cần rebuild?
+## 8. When Is a Rebuild Necessary?
 
-Rebuild hợp lý khi:
-- Artifact build ban đầu bị lỗi hoặc không đạt yêu cầu.
-- Dependency/toolchain có lỗ hổng hoặc cần cập nhật.
-- Cần thay đổi source, configuration được đóng gói hoặc compile flags.
-- Build environment ban đầu không tin cậy hoặc provenance không đạt.
-- Artifact bị hỏng hoặc không đầy đủ.
-- Cần tạo variant khác cho OS/architecture/platform.
-- Yêu cầu reproducibility cần build độc lập để kiểm chứng.
+Rebuilding is appropriate when:
+- The initial artifact build failed or did not meet requirements.
+- Dependencies/toolchains have vulnerabilities or need updates.
+- Changes are required to source code, packaged configuration, or compile flags.
+- The original build environment was untrusted or provenance failed.
+- The artifact is corrupted or incomplete.
+- A different OS/architecture/platform variant is needed.
+- Reproducibility requirements call for an independent verification build.
 
-Rebuild không nên là bước mặc định chỉ vì artifact phải chuyển repository. Nếu binary đã test được dùng lại nguyên byte, promotion giữ bằng chứng tốt hơn.
+Rebuilding should not be the default step merely because an artifact needs to move repositories. If a tested binary can be reused byte-for-byte, promotion preserves stronger evidence.
 
-### 8.1. Rebuild từ cùng commit vẫn là build mới
+### 8.1. Rebuilding from the Same Commit Is Still a New Build
 
-Khi rebuild:
-1. Gán build ID/attempt mới.
-2. Ghi toolchain và builder identity.
-3. Pin dependency/inputs hoặc ghi resolution.
-4. Tính digest mới.
-5. Tạo SBOM/provenance theo output mới.
-6. Chạy lại test/security/license gates trên digest mới.
-7. So với artifact trước để xác định vì sao khác.
-8. Chỉ promote output mới sau approval.
+When rebuilding:
+1. Assign a new build ID/attempt.
+2. Record the toolchain and builder identity.
+3. Pin dependencies/inputs or record their resolution.
+4. Compute the new digest.
+5. Generate SBOM/provenance for the new output.
+6. Re-run test/security/license gates against the new digest.
+7. Compare against the previous artifact to determine why they differ.
+8. Promote the new output only after approval.
 
-Nếu digest mới trùng digest cũ, đó là bằng chứng output giống nhau theo hash algorithm được dùng, nhưng provenance vẫn là một build attempt khác. Nếu digest khác, không tự động kế thừa kiểm thử cũ.
+If the new digest matches the old digest, that is evidence of identical output under the hash algorithm used, though provenance still reflects a distinct build attempt. If digests differ, never automatically inherit prior test results.
 
-## 9. Quy trình kiểm chứng promotion
+## 9. Promotion Verification Workflow
 
-### 9.1. Trước promotion
+### 9.1. Before Promotion
 
-- Xác nhận artifact identity: repository, format, coordinates/path/digest.
-- Chốt digest nguồn và lưu trong release record.
-- Kiểm test reports gắn đúng digest.
-- Kiểm SBOM/scan/license/provenance policy.
-- Xác nhận target repository và deployment policy.
-- Xác minh caller có role promotion/copy tối thiểu.
-- Phê duyệt change/release theo quy trình.
+- Confirm artifact identity: repository, format, coordinates/path/digest.
+- Lock in the source digest and store it in the release record.
+- Check that test reports match the exact digest.
+- Verify SBOM/scan/license/provenance policies.
+- Confirm the target repository and deployment policy.
+- Verify the caller has minimal promotion/copy roles.
+- Approve the change/release per process.
 
-### 9.2. Sau promotion
+### 9.2. After Promotion
 
-1. Xác định target asset bằng exact version/path/digest.
-2. Download hoặc inspect content từ target endpoint.
-3. Tính lại checksum/digest.
-4. So sánh với source digest.
-5. Kiểm metadata, signature, SBOM và provenance references.
-6. Thử consumer restore/pull/download bằng read-only identity.
-7. Ghi promotion event: source, target, actor, timestamp, release ID và result.
+1. Identify the target asset by exact version/path/digest.
+2. Download or inspect content from the target endpoint.
+3. Recompute the checksum/digest.
+4. Compare with the source digest.
+5. Check metadata, signatures, SBOM, and provenance references.
+6. Test consumer restore/pull/download using a read-only identity.
+7. Log the promotion event: source, target, actor, timestamp, release ID, and result.
 
-Với OCI, dùng registry tooling đọc manifest digest; với package/file, hash byte asset theo release record. Không dựa chỉ vào HTTP 200 hoặc asset name.
+For OCI, use registry tooling to inspect manifest digests; for packages/files, hash the asset bytes against the release record. Do not rely solely on HTTP 200 or the asset name.
 
-### 9.3. Kiểm tra bằng shell cho file
+### 9.3. Shell Check for Files
 
 ```bash
 set -euo pipefail
@@ -293,121 +293,120 @@ TARGET_HASH="$(sha256sum "$TARGET" | awk '{print $1}')"
 test "$SOURCE_HASH" = "$TARGET_HASH"
 ```
 
-Ví dụ so hai file có sẵn. Trong CI thực tế, expected source digest nên được ghi vào manifest/release record tin cậy và kiểm tra sau copy/download, thay vì dựa vào file source có thể bị thay trong cùng workspace.
+This example compares two existing local files. In real CI, the expected source digest should be recorded in a trusted manifest/release record and checked after copy/download, rather than trusting a local source file that could be altered within the same workspace.
 
-## 10. Approval, provenance và audit trail
+## 10. Approval, Provenance, and Audit Trail
 
-Release record nên liên kết:
-- Source repository, commit và tag đã duyệt.
-- Build ID, builder identity và toolchain.
+A release record should link:
+- Approved source repository, commit, and tag.
+- Build ID, builder identity, and toolchain.
 - Artifact coordinates/path/image digest.
-- Digest/checksum và signature reference.
+- Digest/checksum and signature reference.
 - SBOM format/version/hash.
-- Test, vulnerability và license results.
-- Promotion source/target và timestamp.
-- Approver, ticket/change ID và release notes.
-- Consumer/deployment references nếu cần rollback.
+- Test, vulnerability, and license results.
+- Promotion source/target and timestamp.
+- Approver, ticket/change ID, and release notes.
+- Consumer/deployment references in case rollback is required.
 
-Provenance của lần build gốc không nên bị thay bằng tài liệu giả lập rằng artifact được build ở release repository. Promotion là sự kiện phân phối mới, không phải build mới. Có thể tạo promotion attestation/event riêng tham chiếu cùng subject digest và provenance gốc.
+Original build provenance must not be replaced with fabricated documentation claiming the artifact was built in the release repository. Promotion is a new distribution event, not a new build. A separate promotion attestation/event can be created referencing the same subject digest and original provenance.
 
-Nexus lưu và phân phối asset; khả năng audit, signature integration, staging approval và metadata APIs phụ thuộc triển khai. Nếu cần bằng chứng chi tiết hơn, lưu release record/attestation trong hệ thống được quản lý và liên kết tới Nexus artifact.
+Nexus stores and distributes assets; audit capabilities, signature integration, staging approvals, and metadata APIs depend on the deployment. If more detailed evidence is required, store release records/attestations in a managed system and link them to Nexus artifacts.
 
-## 11. Rollback sau promotion
+## 11. Rollback After Promotion
 
-Rollback không nhất thiết là rebuild phiên bản cũ. Nếu artifact release trước còn nguyên và digest đã biết, triển khai lại digest/version cũ thường là cách khôi phục có thể tái lập.
+Rollback does not necessarily mean rebuilding an older version. If the previous release artifact remains intact with a known digest, redeploying the old digest/version is usually the most reproducible recovery method.
 
-Quy trình:
-1. Xác định release cần quay lại bằng version/digest.
-2. Kiểm tra artifact cũ còn tồn tại và hash/signature hợp lệ.
-3. Xác nhận dependency/configuration tương thích môi trường hiện tại.
-4. Phê duyệt rollback theo quy trình incident/change.
-5. Deploy chính artifact cũ.
-6. Ghi deployment/rollback event và theo dõi.
-7. Nếu artifact cũ không còn hợp lệ, rebuild là hoạt động phát hành mới và phải qua gate.
+Procedure:
+1. Identify the target release to revert to by version/digest.
+2. Verify the old artifact still exists and its hash/signature is valid.
+3. Confirm dependency/configuration compatibility with the current environment.
+4. Approve the rollback per incident/change process.
+5. Deploy the exact old artifact.
+6. Log the deployment/rollback event and monitor.
+7. If the old artifact is no longer valid, rebuilding is a new release activity and must pass gates.
 
-Không xóa release vừa lỗi trước khi lưu log, digest và evidence cần điều tra. Không retag digest khác dưới cùng version mà thiếu record rõ.
+Do not delete the faulty release before capturing logs, digests, and investigation evidence. Do not retag a different digest under the same version without a clear record.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Digest đích khác nguồn sau promotion | Copy sai asset, overwrite, transfer lỗi hoặc package re-pack | Dừng release, so từng asset và kiểm log |
-| Release repo có JAR nhưng thiếu POM | Promotion chỉ copy một phần Maven component | Kiểm đầy đủ assets/metadata và publish lại theo quy trình |
-| npm tarball cùng version nhưng integrity khác | Repack hoặc version bị overwrite | Kiểm tarball, dist.integrity và deployment policy |
-| Docker release tag trỏ digest khác | Tag được retag hoặc image bị rebuild | Pin manifest digest, xác minh manifest/index |
-| Consumer vẫn tải candidate | Group member/order hoặc client URL chưa đổi | Kiểm group routing và endpoint hiệu lực |
-| Promotion API trả 403 | Caller thiếu privilege | Role, target repo và API permission |
-| Promotion API không tồn tại | Version/edition/format không hỗ trợ | Kiểm API docs; chọn workflow copy được hỗ trợ |
-| Copy hoàn thành một phần | Không có transaction/atomic guarantee | Không công bố; reconcile source/target và retry có kiểm soát |
-| Rebuild cùng commit cho digest khác | Toolchain/dependency/time/environment drift | So build inputs và provenance |
-| Rollback không tìm thấy artifact cũ | Cleanup/retention quá ngắn | Archive release hoặc phục hồi từ backup đúng quy trình |
-| Signature không verify sau copy | Sidecar/signature thiếu hoặc subject thay đổi | Kiểm file signature, subject digest và trust policy |
+| Target digest differs from source after promotion | Copied wrong asset, overwrite, transfer error, or package repacked | Halt release, compare every asset, and inspect logs |
+| Release repo has JAR but lacks POM | Promotion copied only part of Maven component | Verify complete assets/metadata and republish per workflow |
+| npm tarball has same version but different integrity | Repacked or version overwritten | Inspect tarball, dist.integrity, and deployment policy |
+| Docker release tag points to different digest | Tag retagged or image rebuilt | Pin manifest digest, verify manifest/index |
+| Consumers still pull candidate | Group member/order or client URL unchanged | Check group routing and effective endpoints |
+| Promotion API returns 403 | Caller lacks privilege | Check roles, target repo, and API permissions |
+| Promotion API does not exist | Unsupported version/edition/format | Check API docs; select supported copy workflow |
+| Partial copy completed | No transaction/atomic guarantee | Do not announce; reconcile source/target and retry with control |
+| Rebuild from same commit yields different digest | Toolchain/dependency/time/environment drift | Compare build inputs and provenance |
+| Rollback cannot find old artifact | Cleanup/retention too short | Archive releases or restore from backup per procedure |
+| Signature fails verification after copy | Missing sidecar/signature or altered subject | Check signature file, subject digest, and trust policy |
 
-### 12.1. Runbook khi promotion không nhất quán
+### 12.1. Runbook for Inconsistent Promotion
 
-1. Ngăn target release được đưa vào consumer endpoint.
-2. Ghi source/target repository, coordinates/path/digest và promotion ID.
-3. So digest từng asset quan trọng.
-4. Kiểm package metadata, tag/digest và sidecar.
-5. Xác minh thao tác copy/move có bị gián đoạn hoặc retry trùng không.
-6. Kiểm publisher/promoter identity và request logs.
-7. Giữ nguyên source candidate làm evidence.
-8. Chọn artifact nguồn hợp lệ và promotion lại theo change control.
-9. Nếu phải rebuild, sinh build record/digest mới và chạy lại release gates.
-10. Chỉ mở consumer route sau khi target digest và approval khớp.
+1. Prevent the target release from being exposed on consumer endpoints.
+2. Record source/target repositories, coordinates/path/digest, and promotion ID.
+3. Compare digests of every critical asset.
+4. Check package metadata, tags/digests, and sidecars.
+5. Verify whether the copy/move operation was interrupted or retried twice.
+6. Check publisher/promoter identity and request logs.
+7. Preserve the source candidate as evidence.
+8. Select a valid source artifact and re-promote under change control.
+9. If a rebuild is necessary, generate a new build record/digest and re-run release gates.
+10. Open consumer routes only after target digests and approvals match.
 
-## 13. Tình huống thực hành
+## 13. Practical Scenarios
 
-**Tình huống A.** Cùng commit, build lần hai cho JAR có SHA-256 khác lần đầu.
+**Scenario A.** From the same commit, a second build produces a JAR with a different SHA-256 than the first.
 
-**Đáp án:** Đây là output khác và phải coi là build mới. So dependency resolution, JDK/compiler, timestamps, archive ordering, parameters và builder image. Không dùng test result của digest cũ để duyệt digest mới.
+**Answer:** This is a different output and must be treated as a new build. Compare dependency resolution, JDK/compiler, timestamps, archive ordering, parameters, and builder images. Do not use test results from the old digest to approve the new digest.
 
-**Tình huống B.** Artifact candidate đã pass test; release team muốn đưa lên production repository.
+**Scenario B.** A candidate artifact passed tests; the release team wants to move it to the production repository.
 
-**Đáp án:** Promotion cùng artifact phù hợp. Ghi exact identity/digest, kiểm target repository, copy/refer bằng chức năng được version hỗ trợ, xác minh digest đích rồi ghi approval/promotion event.
+**Answer:** Promoting the same artifact is appropriate. Record exact identity/digest, check the target repository, copy/reference using version-supported capabilities, verify the destination digest, then log the approval/promotion event.
 
-**Tình huống C.** Release pipeline chạy lại Maven package từ cùng commit trước khi deploy.
+**Scenario C.** The release pipeline re-runs Maven package from the same commit before deploying.
 
-**Đáp án:** Pipeline đã rebuild. Nếu mục tiêu chỉ là publish artifact đã test, lấy/promote asset candidate. Nếu rebuild là chủ ý, cần build ID mới, digest mới và test/scan lại.
+**Answer:** The pipeline rebuilt the artifact. If the goal was only to publish the tested artifact, take/promote the candidate asset. If the rebuild was intentional, a new build ID, new digest, and re-testing/re-scanning are required.
 
-**Tình huống D.** Docker tag 2.7.1 ở staging và release giống nhau nhưng digest khác.
+**Scenario D.** Docker tag 2.7.1 in staging and release match, but digests differ.
 
-**Đáp án:** Tag không chứng minh cùng image. Dừng promotion, so manifest/index digest, platform manifests và image provenance; tìm thao tác retag/rebuild.
+**Answer:** A tag does not prove the same image. Halt promotion, compare manifest/index digests, platform manifests, and image provenance; locate the retag/rebuild operation.
 
-**Tình huống E.** Nexus copy Maven JAR thành công nhưng không có POM.
+**Scenario E.** Nexus copied a Maven JAR successfully, but without the POM.
 
-**Đáp án:** Component chưa được promote đầy đủ. Xác định assets bắt buộc theo coordinates/classifier, metadata và checksum; hoàn thiện đích trước khi công bố.
+**Answer:** The component was not promoted completely. Identify mandatory assets by coordinates/classifiers, metadata, and checksums; complete the destination before announcing.
 
-**Tình huống F.** Không có tính năng staging promotion phù hợp trong Nexus edition đang dùng.
+**Scenario F.** No suitable staging promotion feature exists in the active Nexus edition.
 
-**Đáp án:** Không gọi endpoint nội bộ. Chọn REST/API hoặc copy workflow được tài liệu hỗ trợ cho version/format, hoặc dùng repository/path convention; kiểm byte/hash và partial failure.
+**Answer:** Do not call undocumented internal endpoints. Choose a REST/API or copy workflow documented for your version/format, or use repository/path conventions; check bytes/hashes and partial failures.
 
-**Tình huống G.** Release production lỗi, cần quay về bản trước.
+**Scenario G.** Production release fails and needs to revert to the previous version.
 
-**Đáp án:** Chọn version/digest cũ đã kiểm chứng, xác nhận còn tương thích và deploy lại. Không cần rebuild source cũ nếu artifact cũ còn hợp lệ; ghi rollback event.
+**Answer:** Select the verified older version/digest, confirm compatibility, and redeploy it. No need to rebuild old source if the old artifact remains valid; log the rollback event.
 
-## 14. Checklist nghiệm thu promotion/rebuild
+## 14. Promotion/Rebuild Acceptance Checklist
 
-- [ ] Xác định rõ mục tiêu là promotion hay rebuild.
-- [ ] Source commit/tag và build ID được ghi lại.
-- [ ] Artifact định danh bằng coordinates/path/digest, không chỉ tên/tag.
-- [ ] Dependency, toolchain, builder và build parameters có provenance.
-- [ ] Test/security/license results gắn với đúng artifact digest.
-- [ ] SBOM và signature/provenance references được lưu trong release record.
-- [ ] Target repository, format, policy và quyền promoter đã xác minh.
-- [ ] Nexus version/edition hỗ trợ workflow staging/promotion đã chọn.
-- [ ] Nếu copy, tất cả required assets/metadata/sidecars được xử lý.
-- [ ] Digest/checksum source và target khớp sau promotion.
-- [ ] OCI manifest/index và platform digests được kiểm đúng scope.
-- [ ] Candidate không được consumer production lấy trước approval.
-- [ ] Promotion event ghi source, target, actor, timestamp và approval.
-- [ ] Rebuild có build ID/digest mới và chạy lại release gates.
-- [ ] Rollback xác định được version/digest cũ và retention đủ dài.
-- [ ] Có runbook cho mismatch, partial copy, overwrite và API unsupported.
+- [ ] Clearly defined whether the goal is promotion or rebuild.
+- [ ] Source commit/tag and build ID recorded.
+- [ ] Artifact identified by coordinates/path/digest, not just name/tag.
+- [ ] Dependencies, toolchain, builder, and build parameters have provenance.
+- [ ] Test/security/license results bound to the exact artifact digest.
+- [ ] SBOM and signature/provenance references stored in release record.
+- [ ] Target repository, format, policy, and promoter permissions verified.
+- [ ] Nexus version/edition supports the chosen staging/promotion workflow.
+- [ ] If copied, all required assets/metadata/sidecars were handled.
+- [ ] Source and target digests/checksums match after promotion.
+- [ ] OCI manifest/index and platform digests verified within scope.
+- [ ] Candidates are not accessible to production consumers prior to approval.
+- [ ] Promotion event records source, target, actor, timestamp, and approval.
+- [ ] Rebuilds receive a new build ID/digest and re-run release gates.
+- [ ] Rollback identifies old version/digest and retention is sufficient.
+- [ ] Runbooks exist for mismatches, partial copies, overwrites, and unsupported APIs.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Promotion và rebuild giải quyết hai mục tiêu khác nhau. Promotion đưa artifact đã được tạo, kiểm thử và phê duyệt sang kênh phân phối tiếp theo; cần giữ nguyên byte và xác minh digest nguồn/đích. Rebuild chạy lại quy trình từ source, tạo build attempt mới và có thể sinh output khác ngay cả khi commit không đổi.
+Promotion and rebuilding serve two distinct objectives. Promotion advances an already built, tested, and approved artifact to the next distribution channel; it must preserve bytes and verify source/destination digests. Rebuilding re-runs the process from source, creates a new build attempt, and can produce different outputs even when the commit has not changed.
 
-Trong Nexus, chọn staging/release repository và promotion mechanism theo version, edition và format được hỗ trợ. Gắn release record với coordinates/path/digest, provenance, SBOM, kiểm thử và approval. Chỉ công bố target sau khi xác minh nội dung; nếu rebuild, chạy lại gate trên digest mới. Cách tổ chức này giúp artifact được phát hành có thể truy vết, tái lập và rollback mà không nhầm lẫn giữa source code với byte thực tế được triển khai.
-
+In Nexus, select staging/release repositories and promotion mechanisms based on supported version, edition, and format. Bind release records to coordinates/path/digest, provenance, SBOMs, tests, and approvals. Only publish a target after verifying its contents; if rebuilt, re-run gates on the new digest. This discipline keeps released artifacts traceable, reproducible, and rollback-ready without confusing source code with the actual bytes deployed.

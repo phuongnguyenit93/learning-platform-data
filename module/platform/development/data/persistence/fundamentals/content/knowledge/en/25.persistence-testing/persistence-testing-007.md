@@ -1,65 +1,65 @@
-# Kiểm thử mất cập nhật, vi phạm duy nhất và xung đột phiên bản
+# Testing Lost Updates, Unique Violations, and Version Conflicts
 
-Hai request Java cùng cập nhật một bản ghi có thể đều nhận phản hồi thành công nhưng một thay đổi biến mất. Hai request khác cùng tạo tài khoản với một email có thể cùng vượt qua bước kiểm tra “email chưa tồn tại” rồi tranh nhau INSERT. Khi dùng JPA, hai transaction cùng sửa một entity có **@Version** có thể làm một transaction thất bại lúc **flush** hoặc **commit**, chứ không phải tại dòng gán thuộc tính.
+Two Java requests updating the same record concurrently can both receive success responses while one change disappears. Two other requests creating an account with the same email can both pass the “email does not exist” check and race to INSERT. When using JPA, two transactions modifying an entity with **@Version** can cause one transaction to fail at **flush** or **commit**, rather than on the property setter line.
 
-Các tình huống này không thể kiểm thử đáng tin cậy chỉ bằng cách gọi repository tuần tự hoặc viết một unit test mock DAO. Chúng đòi hỏi **những transaction thực, connection hoặc persistence context độc lập, một lịch thực thi được điều phối và các bất biến được kiểm tra sau khi mọi transaction kết thúc**.
+These scenarios cannot be reliably tested simply by calling a repository sequentially or writing a unit test with a mocked DAO. They require **real transactions, independent connections or persistence contexts, a coordinated execution schedule, and invariants verified after all transactions finish**.
 
-Bài thuộc chương **Kiểm thử lưu trữ** của module **DATA_PERSISTENCE_FUNDAMENTALS**: hiểu nguyên lý persistence cho Java từ mô hình dữ liệu, schema, truy vấn, chỉ mục đến giao dịch, cô lập, kiểm soát đồng thời, quản lý kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Ví dụ sử dụng **PostgreSQL, JDBC, JPA/Hibernate, Spring và JUnit 5**. Những kết quả cụ thể về isolation, SQLSTATE hoặc thời điểm phát hiện xung đột được ghi rõ theo PostgreSQL; không mặc định mọi DBMS xử lý giống hệt.
+This lesson belongs to the **Persistence Testing** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module: understanding Java persistence principles from data modeling, schemas, queries, and indexes to transactions, isolation, concurrency control, connection management, schema evolution, security, backups, and performance. Examples use **PostgreSQL, JDBC, JPA/Hibernate, Spring, and JUnit 5**. Specific findings regarding isolation, SQLSTATEs, or conflict detection timing are stated for PostgreSQL; do not assume all DBMSs behave identically.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **lost update**, **unique constraint violation** và **optimistic version conflict** theo bất biến, lịch giao dịch và tín hiệu lỗi.
-- Dựng bài test với **hai transaction độc lập**, điều phối mốc đọc/ghi bằng **CountDownLatch/CyclicBarrier** và chặn treo bằng timeout.
-- Chứng minh lỗi **read–modify–write** làm mất một lần cập nhật dưới điều kiện thích hợp; xác minh cách sửa bằng **UPDATE nguyên tử**, **khóa** hoặc **version check**.
-- Kiểm thử ràng buộc **UNIQUE** tại DB khi hai writer cạnh tranh; hiểu SQLSTATE **23505** và cách xử lý **ON CONFLICT**.
-- Kiểm thử JDBC **UPDATE ... WHERE version = ?** và JPA **@Version**, bao gồm xung đột phát sinh ở flush/commit.
-- Hiểu ảnh hưởng của **READ COMMITTED, REPEATABLE READ, SERIALIZABLE**, rollback và retry toàn transaction.
-- Tránh các bài test đồng thời thiếu ổn định do **sleep, chung connection, transaction ẩn của framework, pool thiếu connection hoặc môi trường DB không đúng loại**.
-- Xây dựng tiêu chí kiểm thử cuối cùng: **bất biến DB, số transaction commit, số lỗi, tính idempotent và dữ liệu quan sát được sau commit**.
+- Distinguish **lost updates**, **unique constraint violations**, and **optimistic version conflicts** by invariant, transaction schedule, and error signal.
+- Build tests with **two independent transactions**, coordinate read/write milestones with **CountDownLatch/CyclicBarrier**, and prevent hangs with timeouts.
+- Demonstrate the **read–modify–write** bug losing an update under suitable conditions; verify fixes using **atomic UPDATEs**, **locks**, or **version checks**.
+- Test **UNIQUE** constraints in the DB when two writers compete; understand SQLSTATE **23505** and **ON CONFLICT** handling.
+- Test JDBC **UPDATE ... WHERE version = ?** and JPA **@Version**, including conflicts occurring at flush/commit.
+- Understand the effects of **READ COMMITTED, REPEATABLE READ, SERIALIZABLE**, rollbacks, and full-transaction retries.
+- Avoid flaky concurrency tests caused by **sleeps, shared connections, hidden framework transactions, undersized pools, or mismatched DB engines**.
+- Establish final test criteria: **DB invariants, committed transaction count, error count, idempotency, and post-commit visible state**.
 
-## 2. Ba lỗi không giống nhau
+## 2. Three Distinct Failures
 
-| Tình huống | Đặc điểm | Nguyên nhân hoặc cơ chế |
+| Situation | Characteristics | Cause or Mechanism |
 | --- | --- | --- |
-| **Mất cập nhật (lost update)** | Hai thay đổi hợp lệ nhưng kết quả của một thay đổi bị ghi đè | Read–modify–write dựa trên trạng thái cũ, thiếu đồng bộ hoặc kiểm tra phiên bản |
-| **Vi phạm duy nhất (unique violation)** | Hai thao tác muốn tạo giá trị phải duy nhất | Database từ chối một ghi do **UNIQUE/PRIMARY KEY**; không phải bug nếu xử lý đúng |
-| **Xung đột phiên bản (version conflict)** | Một writer cố cập nhật dựa trên version đã cũ | **WHERE version = oldVersion** hoặc **@Version** từ chối ghi |
+| **Lost update** | Two valid changes yet one outcome is overwritten | Read–modify–write based on stale state, lacking synchronization or version checks |
+| **Unique violation** | Two operations try to create a value that must be unique | Database rejects one write due to **UNIQUE/PRIMARY KEY**; not a bug if handled properly |
+| **Version conflict** | A writer tries to update based on an outdated version | **WHERE version = oldVersion** or **@Version** rejects the write |
 
-Điểm quan trọng: một test thành công đôi khi phải **nhìn thấy một lỗi có chủ đích**. Ví dụ chỉ một request INSERT thành công, request còn lại nhận unique violation, và DB có đúng một hàng: đó có thể là **hành vi đúng** của hệ thống.
+Key point: a passing test sometimes must **observe an intentional error**. For instance, only one INSERT succeeds, the other gets a unique violation, and the DB holds exactly one row: that can be **the system's correct behavior**.
 
-Không nên dùng một loại assertion chung như “hai thread đều chạy không lỗi”. Tùy use case, kỳ vọng có thể là:
+Do not use a blanket assertion like “both threads run without errors”. Depending on the use case, expectations may be:
 
-- Hai lệnh **tăng đếm độc lập** đều được phản ánh: giá trị cuối tăng **2**.
-- Hai lệnh **tạo cùng khóa duy nhất** chỉ tạo **1 hàng**, request kia nhận lỗi trùng hoặc kết quả idempotent.
-- Hai lệnh **ghi dựa trên cùng version** có **1 thành công, 1 xung đột**, hoặc một writer retry an toàn và cuối cùng cả hai ý định được áp dụng.
+- Two **independent increment** commands are both reflected: final value increases by **2**.
+- Two commands **creating the same unique key** produce only **1 row**, with the other receiving a duplicate error or idempotent outcome.
+- Two commands **writing from the same version** yield **1 success, 1 conflict**, or one writer retries safely so both intents apply eventually.
 
-## 3. Thiết lập bất biến trước khi viết test
+## 3. Defining Invariants Before Writing Tests
 
-**Bất biến** là điều luôn phải đúng ở database sau những lịch thực thi được phép. Ví dụ:
+An **invariant** is what must always hold in the database after permissible schedules. For example:
 
 ~~~text
 Counter:
-  Ban đầu value = 0.
-  Có hai yêu cầu độc lập tăng thêm 1 và đều xác nhận thành công.
-  Bất biến: value cuối = 2.
+  Initially value = 0.
+  Two independent requests increment by 1 and both confirm success.
+  Invariant: final value = 2.
 
 Uniqueness:
-  Một tenant chỉ được có một payment request cho mỗi request_key.
-  Bất biến: COUNT(tenant_id, request_key) <= 1.
+  A tenant can have at most one payment request per request_key.
+  Invariant: COUNT(tenant_id, request_key) <= 1.
 
 Optimistic version:
-  Hai request cùng đọc version = 7.
-  Không được âm thầm cho cả hai ghi đè nhau dựa trên version = 7.
-  Bất biến: chỉ một UPDATE với oldVersion = 7 được chấp nhận.
+  Two requests both read version = 7.
+  Both must not silently overwrite each other based on version = 7.
+  Invariant: only one UPDATE with oldVersion = 7 is accepted.
 ~~~
 
-Bài test tốt xác nhận **trạng thái cuối sau commit**, không chỉ số lần gọi method. Cũng cần xác định **thao tác nào được quyền thất bại** và **response nào được coi là đã xác nhận** để không vô tình biến lỗi đúng thành test fail.
+Good tests verify **final post-commit state**, not only method call counts. Also define **which operations are allowed to fail** and **which responses count as confirmed**, so valid rejections are not accidentally treated as test failures.
 
-## 4. Lược đồ PostgreSQL tối giản cho phòng thí nghiệm
+## 4. Minimal PostgreSQL Schema for the Lab
 
-Dùng các bảng riêng cho bài test:
+Use dedicated tables for testing:
 
 ~~~sql
 CREATE TABLE test_counters (
@@ -80,18 +80,18 @@ CREATE TABLE test_payment_requests (
 );
 ~~~
 
-**test_counters** dùng để quan sát lost update và version conflict. **test_payment_requests** cho phép kiểm tra cạnh tranh tạo một request theo khóa nghiệp vụ.
+**test_counters** is used to observe lost updates and version conflicts. **test_payment_requests** tests contention when creating requests by business key.
 
-Các bảng chỉ là fixture. Một dự án thực có thể cần thêm foreign keys, constraint, schema migration, chính sách tenant, phân quyền và định nghĩa trạng thái. Không tạo/xóa bảng tùy ý trên môi trường production để chạy test.
+These tables are fixtures only. Real projects may need foreign keys, constraints, schema migrations, tenant policies, authorization, and state definitions. Never arbitrarily create/drop tables on production to run tests.
 
-Với mỗi test, dùng **ID hoặc khóa request riêng**, hoặc database/schema riêng hoàn toàn, để test khác không làm sai dữ liệu. Nếu dùng **TRUNCATE** để reset, hãy bảo đảm không có test nào khác cùng dùng các bảng ở thời điểm đó.
+For each test, use **distinct IDs or request keys**, or completely isolated databases/schemas, so other tests do not corrupt data. If using **TRUNCATE** to reset, ensure no other test accesses those tables concurrently.
 
-## 5. Lost update trong thao tác đọc – sửa – ghi
+## 5. Lost Updates in Read–Modify–Write Operations
 
-Giả sử bảng có **value = 0**. Hai transaction cùng nạp giá trị, mỗi bên tính giá trị mới trong Java:
+Suppose the table has **value = 0**. Two transactions load the value and each computes the new value in Java:
 
 ~~~text
-Thời điểm       Transaction T1             Transaction T2
+Time           Transaction T1             Transaction T2
 ------------------------------------------------------------------
 t1             SELECT value -> 0
 t2                                        SELECT value -> 0
@@ -102,36 +102,36 @@ t6             COMMIT
 t7                                        UPDATE value = 1
 t8                                        COMMIT
 
-Kết quả value = 1, nhưng có hai thao tác tăng đã commit.
+Result value = 1, even though two increments committed.
 ~~~
 
-Đây là **lost update**: T2 ghi bằng kết quả đã tính từ bản đọc cũ, nên một lần tăng không được giữ lại.
+This is a **lost update**: T2 writes a value calculated from a stale read, so one increment is lost.
 
-Trong PostgreSQL **READ COMMITTED**, mô hình **SELECT rồi UPDATE với giá trị đã tính trong Java** có thể cho kết quả này. T2 có thể chờ row lock của T1, nhưng vì nó vẫn gửi **SET value = 1** được tính trước, việc chờ khóa không tự biến giá trị đó thành **2**.
+Under PostgreSQL **READ COMMITTED**, the pattern of **SELECT then UPDATE with a Java-computed value** produces this outcome. T2 may wait on T1's row lock, yet because it still sends **SET value = 1** precomputed earlier, waiting for the lock does not turn that value into **2**.
 
-Ví dụ sai về mặt đồng thời:
+Concurrency-buggy example:
 
 ~~~java
-// Trong một transaction:
+// Inside one transaction:
 long current = selectCurrentValue(connection, counterId);
 long next = current + 1;
 updateValue(connection, counterId, next);
 ~~~
 
-Không thể kết luận code đúng chỉ vì **SELECT** và **UPDATE** nằm trong cùng transaction. Isolation level và cách viết UPDATE quyết định kết quả.
+You cannot conclude code is correct merely because **SELECT** and **UPDATE** sit inside the same transaction. Isolation level and how the UPDATE is written determine the outcome.
 
-## 6. Vì sao unit test tuần tự thường bỏ sót lỗi?
+## 6. Why Do Sequential Unit Tests Usually Miss the Bug?
 
-Một test như sau chỉ kiểm tra một lịch thực thi duy nhất:
+A test like this tests only one execution schedule:
 
 ~~~text
 T1: SELECT -> UPDATE -> COMMIT
 T2: SELECT -> UPDATE -> COMMIT
 ~~~
 
-Vì T2 đọc **sau** T1 commit, nó thấy **1** rồi ghi **2**. Test pass nhưng **không tạo ra** hai lượt đọc cùng giá trị cũ.
+Because T2 reads **after** T1 commits, it sees **1** and writes **2**. The test passes yet **never creates** two reads of the same stale value.
 
-Nếu chỉ mock repository:
+If you only mock the repository:
 
 ~~~java
 when(repository.findValue(id)).thenReturn(0L);
@@ -140,13 +140,13 @@ service.increment(id);
 verify(repository, times(2)).save(any());
 ~~~
 
-thì test chỉ chứng minh mock bị gọi; nó không kiểm tra transaction, row locks, isolation, SQL execution hay lost update. Mock vẫn hữu ích để kiểm tra điều phối nghiệp vụ, nhưng **không thay thế integration test trên DB thật** cho concurrency anomalies.
+then the test proves only that the mock was called; it checks neither transactions, row locks, isolation, SQL execution, nor lost updates. Mocks remain useful for testing business orchestration, yet **never replace real-DB integration tests** for concurrency anomalies.
 
-Muốn lộ lost update, phải điều phối **hai transaction cùng đọc trước khi một transaction ghi**.
+To expose lost updates, coordinate **two transactions reading before either writes**.
 
-## 7. Đồng bộ lịch thực thi bằng CountDownLatch
+## 7. Synchronizing Schedules with CountDownLatch
 
-Một lịch kiểm thử đáng tin cậy:
+A reliable test schedule:
 
 ~~~text
 Thread A                         Thread B                    Test coordinator
@@ -160,18 +160,18 @@ Thread A                         Thread B                    Test coordinator
    |                                |                          go.countDown()
    +-- UPDATE, COMMIT                +-- UPDATE, COMMIT             |
    |                                |                               |
-   +------------------ kiểm tra kết quả sau cả hai ----------------+
+   +------------------ verify result after both --------------------+
 ~~~
 
-**CountDownLatch** giúp xác nhận cả hai worker đã đọc xong trước khi cho phép ghi. Dùng timeout cho **ready.await**, **go.await** và **Future.get** để test thất bại rõ ràng khi một thread bị treo.
+**CountDownLatch** ensures both workers finish reading before allowing writes. Use timeouts on **ready.await**, **go.await**, and **Future.get** so tests fail cleanly if a thread hangs.
 
-Không dùng **Thread.sleep(100)** như một công cụ bảo đảm lịch thực thi. Lịch trình CPU, DB/network, GC và CI load có thể khiến worker chưa đến đoạn mong muốn sau thời gian sleep; test có thể pass/fail ngẫu nhiên.
+Never use **Thread.sleep(100)** as a guarantee for execution order. CPU scheduling, DB/network latency, GC, and CI load can prevent a worker from reaching the target point during sleep, causing tests to pass/fail randomly.
 
-**Không chia sẻ một java.sql.Connection giữa hai thread** để mô phỏng hai transaction độc lập. Mỗi worker phải lấy connection riêng từ DataSource; pool cần có ít nhất hai connection khả dụng cho test đồng thời.
+**Do not share one java.sql.Connection across two threads** to simulate two independent transactions. Each worker must acquire its own connection from the DataSource; the pool needs at least two available connections for concurrent tests.
 
-## 8. Ví dụ JUnit 5: tái hiện lost update bằng JDBC
+## 8. JUnit 5 Example: Reproducing Lost Update with JDBC
 
-Ví dụ sau giả định có **DataSource dataSource** trỏ tới PostgreSQL riêng cho test, và hàng fixture với **id = 9001, value = 0** đã được tạo an toàn. Khi chạy trong dự án thực, fixture phải được cô lập giữa các test để ID không bị trùng.
+The example below assumes a **DataSource dataSource** pointing to a dedicated test PostgreSQL instance, with a fixture row **id = 9001, value = 0** safely created. In real projects, fixtures must be isolated per test so IDs do not collide.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -191,7 +191,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 
 public class LostUpdateJdbcTest {
-    private DataSource dataSource; // Fixture: PostgreSQL DB test riêng.
+    private DataSource dataSource; // Fixture: dedicated PostgreSQL test DB.
 
     @Test
     void demonstratesLostUpdateForReadModifyWrite() throws Exception {
@@ -256,23 +256,23 @@ public class LostUpdateJdbcTest {
             assertEquals(0L, second.get(20, TimeUnit.SECONDS));
             assertEquals(1L, readCounter(id));
         } finally {
-            startWrites.countDown(); // Gỡ cổng nếu assertion ở trên lỗi.
+            startWrites.countDown(); // Release gate if assertions above fail.
             workers.shutdownNow();
         }
     }
 
-    // resetCounter/readCounter là helper fixture dùng Connection
-    // và transaction độc lập, được định nghĩa trong lớp test thực tế.
+    // resetCounter/readCounter are fixture helpers using an independent Connection
+    // and transaction, defined in the actual test class.
 }
 ~~~
 
-Test này chủ động **chứng minh hành vi lỗi** của một lối triển khai, nên **assert final value = 1**. Khi đổi sang giải pháp đúng, phải chuyển assertion nghiệp vụ thành **final value = 2**, thay vì “sửa test” để luôn chấp nhận giá trị bị mất.
+This test intentionally **proves the buggy behavior** of an implementation, so it **asserts final value = 1**. When switching to a fixed solution, update the business assertion to **final value = 2**, rather than “fixing the test” to accept lost values.
 
-Trong code minh họa, **dataSource**, **resetCounter** và **readCounter** là hạ tầng test cần triển khai; đây chưa phải một file độc lập chạy ngay. Nếu chạy trên hệ khác PostgreSQL hoặc isolation khác, một transaction có thể bị từ chối bởi serialization conflict thay vì hai UPDATE đều commit; cần nêu đúng giả định DB.
+In the sample code, **dataSource**, **resetCounter**, and **readCounter** are test infrastructure to supply; this is not a standalone runnable file. On engines other than PostgreSQL or under different isolation levels, one transaction might be rejected with a serialization conflict instead of both UPDATEs committing; state DB assumptions explicitly.
 
-## 9. Cách sửa lost update: UPDATE nguyên tử ngay trong database
+## 9. Fixing Lost Updates: Atomic UPDATE Inside the Database
 
-Với thao tác tăng một biến đếm, không cần đọc giá trị về Java rồi ghi lại. Dùng:
+To increment a counter, there is no need to read the value to Java and write it back. Use:
 
 ~~~sql
 UPDATE test_counters
@@ -280,18 +280,18 @@ SET value = value + 1
 WHERE id = ?;
 ~~~
 
-Ở PostgreSQL READ COMMITTED, hai UPDATE lên **cùng hàng** được điều phối bằng cơ chế row lock. Transaction đến sau áp biểu thức cập nhật lên phiên bản hàng phù hợp sau khi transaction trước kết thúc. Với hai lần tăng hợp lệ, giá trị cuối sẽ là **2**, không phải **1**.
+Under PostgreSQL READ COMMITTED, two UPDATEs on **the same row** are serialized by row locks. The second transaction applies the update expression to the latest committed row version after the first transaction finishes. With two valid increments, the final value is **2**, not **1**.
 
 ~~~text
-Ban đầu: value=0
+Initial: value=0
 
 T1: UPDATE value = value + 1 -> 1; COMMIT
 T2: UPDATE value = value + 1 -> 2; COMMIT
 
-Kỳ vọng: value=2
+Expected: value=2
 ~~~
 
-Kiểm thử dùng **hai worker**, nhưng không cần ép cả hai SELECT trước khi UPDATE vì không còn câu SELECT ở ứng dụng:
+Testing uses **two workers**, without forcing both to SELECT before UPDATE because the application no longer issues SELECT:
 
 ~~~java
 String sql = "UPDATE test_counters SET value = value + 1 WHERE id = ?";
@@ -302,17 +302,17 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Để test sức chịu tải, có thể chạy nhiều worker, mỗi worker tăng một số lần rồi kiểm tra:
+To test under load, run many workers each incrementing multiple times and verify:
 
 ~~~text
 Expected final value = initialValue + totalCommittedIncrements
 ~~~
 
-Chỉ tính những lần **đã commit thành công**. Nếu test cố tình timeout/hủy giao dịch, không được cộng những thao tác rollback vào kỳ vọng.
+Count only **successfully committed** increments. If a test intentionally times out or rolls back transactions, never include rolled-back operations in the expectation.
 
-### 9.1. Cập nhật có điều kiện cho tồn kho
+### 9.1. Conditional updates for inventory
 
-Một biến thể quan trọng:
+An important variant:
 
 ~~~sql
 UPDATE inventory
@@ -322,13 +322,13 @@ WHERE tenant_id = ?
   AND available >= ?;
 ~~~
 
-Nếu hai request cùng muốn lấy đơn vị hàng cuối, chỉ một UPDATE được phép thành công khi điều kiện không còn thỏa với request kia. Test nên xác nhận **số hàng cập nhật**, **available không âm** và số request đã được xác nhận phù hợp với tồn kho thực.
+If two requests both try to claim the last item, only one UPDATE may succeed once the condition stops holding for the other. Tests should verify **updated row count**, **non-negative available**, and that the number of confirmed requests matches actual stock.
 
-**UPDATE nguyên tử không tự giải quyết mọi bất biến xuyên nhiều hàng**. Những tình huống write skew, giới hạn ngân sách tổng hoặc chuyển tiền hai tài khoản còn cần transaction/isolation/khóa hoặc ràng buộc thiết kế riêng.
+**Atomic UPDATEs do not automatically solve every multi-row invariant**. Write skew, aggregate budget caps, or two-account transfers still require dedicated transactions/isolation/locks or design constraints.
 
-## 10. Cách sửa khác: khóa hàng trước khi tính trong Java
+## 10. Another Fix: Locking the Row Before Computing in Java
 
-Nếu phải kiểm tra nhiều thuộc tính của một hàng trước khi cập nhật, có thể dùng **SELECT ... FOR UPDATE** trong PostgreSQL:
+If multiple attributes of a row must be inspected before updating, use **SELECT ... FOR UPDATE** in PostgreSQL:
 
 ~~~sql
 BEGIN;
@@ -338,7 +338,7 @@ FROM test_counters
 WHERE id = 9001
 FOR UPDATE;
 
--- Ứng dụng tính thay đổi dựa trên giá trị đang bị khóa.
+-- Application computes the change from the locked value.
 UPDATE test_counters
 SET value = ?
 WHERE id = 9001;
@@ -346,18 +346,18 @@ WHERE id = 9001;
 COMMIT;
 ~~~
 
-Transaction khác muốn khóa hoặc UPDATE cùng hàng có thể phải đợi transaction hiện tại kết thúc. Khi test, hãy xác minh:
+Another transaction trying to lock or UPDATE the same row waits until the current transaction finishes. When testing, verify:
 
-- Không có hai transaction cùng xử lý dựa trên một giá trị cũ rồi đều commit kết quả ghi đè.
-- Thời gian giữ row lock được giới hạn, không gọi API ngoài hoặc chờ người dùng khi đang giữ khóa.
-- Hệ thống có cách xử lý **deadlock** hoặc **lock timeout** hợp lý.
-- Câu SELECT và UPDATE thật sự nằm trong **cùng transaction/Connection**, không phải hai method tự commit riêng.
+- Two transactions never compute from the same stale value and both commit overwriting results.
+- Lock hold duration is bounded—no external API calls or user waits while holding locks.
+- The system handles **deadlocks** or **lock timeouts** properly.
+- SELECT and UPDATE actually run inside **the same transaction/Connection**, not two auto-committing methods.
 
-**FOR UPDATE** là một lựa chọn, không mặc nhiên nhanh hơn optimistic locking. Với tỷ lệ tranh chấp cao, khóa có thể phù hợp; với phần lớn thao tác ít tranh chấp, version check thường giảm thời gian chờ lock.
+**FOR UPDATE** is an option, not automatically faster than optimistic locking. Under high contention, locking may fit; under low contention, version checks usually reduce lock wait times.
 
-## 11. Unique constraint là nơi bảo vệ cuối cùng khỏi tạo trùng
+## 11. Unique Constraints Are the Final Defense Against Duplicates
 
-Giả sử nghiệp vụ quy định **mỗi tenant chỉ có một payment request cho một request_key**. Một anti-pattern thường gặp:
+Suppose business rules dictate **each tenant has at most one payment request per request_key**. A common anti-pattern:
 
 ~~~text
 T1: SELECT EXISTS(request_key=K) --> false
@@ -366,9 +366,9 @@ T1: INSERT K
 T2: INSERT K
 ~~~
 
-Nếu chỉ có câu kiểm tra tồn tại trong Java, cả hai đều có thể qua bước kiểm tra và tạo hai hàng. Đây là vấn đề **time-of-check vs time-of-use (TOCTOU)**.
+With only an existence check in Java, both can pass the check and create two rows. This is the **time-of-check vs time-of-use (TOCTOU)** problem.
 
-Lược đồ cần ràng buộc tại DB:
+The schema needs a DB-level constraint:
 
 ~~~sql
 ALTER TABLE test_payment_requests
@@ -376,15 +376,15 @@ ADD CONSTRAINT test_payment_requests_uniq
 UNIQUE (tenant_id, request_key);
 ~~~
 
-Trong fixture ở mục 4, constraint này đã được tạo ngay trong CREATE TABLE. Không chạy câu **ALTER TABLE** lặp lại khi constraint đã tồn tại.
+In the section 4 fixture, this constraint was already created in CREATE TABLE. Do not re-run **ALTER TABLE** when the constraint already exists.
 
-Với một **UNIQUE không deferred** thông thường ở PostgreSQL, khi hai transaction cùng INSERT cùng cặp khóa, chỉ một INSERT/transaction có thể thành công. Transaction còn lại có thể phải đợi giao dịch đầu tiên quyết định commit/rollback rồi nhận lỗi **23505** nếu giá trị đã được commit.
+With a standard **non-deferred UNIQUE** in PostgreSQL, when two transactions concurrently INSERT the same key pair, only one INSERT/transaction can succeed. The other transaction waits for the first to commit/roll back and receives error **23505** if the value committed.
 
-**Test phải khẳng định số hàng DB cuối cùng, không chỉ kiểm tra request HTTP trả 409.** Một endpoint có thể trả lỗi đúng nhưng vẫn ghi dữ liệu không mong muốn ở một bảng khác nếu transaction boundary sai.
+**Tests must assert final DB row count, not only that HTTP returned 409.** An endpoint can return the right error while still writing unintended rows to another table if transaction boundaries are wrong.
 
-## 12. SQLSTATE 23505 và trạng thái transaction sau lỗi
+## 12. SQLSTATE 23505 and Post-Error Transaction State
 
-PostgreSQL dùng SQLSTATE **23505 – unique_violation** để biểu diễn vi phạm ràng buộc duy nhất. JDBC phơi bày SQLSTATE qua **SQLException.getSQLState()**:
+PostgreSQL uses SQLSTATE **23505 – unique_violation** for unique constraint violations. JDBC exposes SQLSTATE via **SQLException.getSQLState()**:
 
 ~~~java
 try (PreparedStatement st = connection.prepareStatement(
@@ -400,32 +400,32 @@ try (PreparedStatement st = connection.prepareStatement(
     st.executeUpdate();
 } catch (SQLException ex) {
     if ("23505".equals(ex.getSQLState())) {
-        // Xử lý trùng theo hợp đồng nghiệp vụ.
+        // Handle duplicate per business contract.
     } else {
         throw ex;
     }
 }
 ~~~
 
-Nếu lỗi SQL xảy ra trong một transaction PostgreSQL thông thường, transaction đó chuyển sang trạng thái **aborted** và cần **ROLLBACK** trước khi chạy câu lệnh khác, trừ khi bạn đã chủ động dùng **savepoint** để cô lập lỗi. Không bắt 23505 rồi tiếp tục SELECT trên cùng transaction lỗi mà không rollback.
+If an SQL error occurs inside a normal PostgreSQL transaction, the transaction enters an **aborted** state and requires **ROLLBACK** before executing further statements, unless you intentionally set a **savepoint** to isolate the failure. Never catch 23505 and continue running SELECT on the broken transaction without rolling back.
 
-**23505 không mặc nhiên chứng minh request giống hệt request trước.** Có thể cùng request_key nhưng payload khác. Khi xây idempotent API, cần đọc lại bản ghi đã commit và **đối chiếu payload_hash/ý nghĩa nghiệp vụ**, không trả một kết quả cũ cho dữ liệu khác.
+**23505 does not automatically prove the request matches the previous request.** The same `request_key` could carry a different payload. When building an idempotent API, read back the committed record and **verify payload_hash/business intent**, never returning an old outcome for differing inputs.
 
-## 13. Kiểm thử hai transaction INSERT cùng khóa duy nhất
+## 13. Testing Two Concurrent INSERTs with the Same Unique Key
 
-Một kịch bản kiểm thử:
+A test scenario:
 
 ~~~text
-T1 và T2 đều muốn INSERT (tenant=7, request_key='R-ABC').
-Hai worker mở các transaction riêng và được thả cùng lúc.
+T1 and T2 both attempt to INSERT (tenant=7, request_key='R-ABC').
+Both workers open separate transactions and are released together.
 
-Kỳ vọng với UNIQUE không deferred:
-  - Chỉ một transaction INSERT rồi COMMIT thành công.
-  - Transaction kia nhận SQLSTATE 23505 và ROLLBACK.
-  - SELECT COUNT(*) sau cùng trả 1.
+Expectation with non-deferred UNIQUE:
+  - Only one transaction INSERTs then COMMITs successfully.
+  - The other transaction receives SQLSTATE 23505 and ROLLBACKs.
+  - Final SELECT COUNT(*) returns 1.
 ~~~
 
-Ví dụ JUnit/JDBC rút gọn:
+Condensed JUnit/JDBC example:
 
 ~~~java
 CountDownLatch ready = new CountDownLatch(2);
@@ -488,17 +488,17 @@ try {
     pool.shutdownNow();
 }
 
-// Sau cả hai worker, dùng một connection mới:
+// After both workers finish, using a new connection:
 // assertEquals(1, countByTenantAndRequestKey(7L, "R-ABC"));
 ~~~
 
-Đoạn code là **khung kiểm thử** giả định fixture không có khóa R-ABC trước khi chạy, đã import JUnit/SQL/concurrency tương ứng và **countByTenantAndRequestKey** dùng connection riêng. Khi chạy nhiều test song song, phải tạo request_key duy nhất theo từng test.
+This snippet is a **test skeleton** assuming the fixture does not already contain key `R-ABC`, JUnit/SQL/concurrency imports are present, and **countByTenantAndRequestKey** uses a separate connection. When running multiple tests in parallel, generate a unique `request_key` per test.
 
-Lưu ý quan trọng: không đặt một **barrier sau INSERT nhưng trước COMMIT cho cả hai worker**. Nếu T2 đang chờ unique constraint của T1, nó không thể hoàn thành INSERT để đi tới barrier, trong khi T1 lại đợi T2 trước khi COMMIT: test sẽ tự gây deadlock ở tầng điều phối. Cho phép **worker nào INSERT thành công được commit** để giải phóng transaction còn lại.
+Important note: never place a **barrier after INSERT yet before COMMIT for both workers**. If T2 is blocked waiting on T1's unique constraint, it cannot finish INSERT to reach the barrier, while T1 waits for T2 before COMMIT: the test deadlocks at the coordination layer. Let **whichever worker succeeds at INSERT commit** to release the other transaction.
 
-## 14. ON CONFLICT là một hợp đồng khác với exception
+## 14. ON CONFLICT Is a Different Contract from Exceptions
 
-Trong PostgreSQL:
+In PostgreSQL:
 
 ~~~sql
 INSERT INTO test_payment_requests
@@ -507,41 +507,41 @@ VALUES (?, ?, ?, ?)
 ON CONFLICT (tenant_id, request_key) DO NOTHING;
 ~~~
 
-Ở đây, writer thứ hai có thể nhận **0 hàng được chèn**, thay vì một SQLException 23505. Nếu nghiệp vụ chọn cách này, test cần xác nhận **một request tạo mới**, request kia nhận biết đã tồn tại, DB chỉ có một hàng.
+Here, the second writer receives **0 inserted rows** rather than an SQLException 23505. If business rules choose this path, tests must confirm **one request creates the row**, the other recognizes it already exists, and the DB holds only one row.
 
-Đối với idempotency, **DO NOTHING chưa tự bảo đảm cùng payload**:
+For idempotency, **DO NOTHING alone does not verify matching payloads**:
 
 ~~~text
 Request A: request_key=K, payload_hash=H1
 Request B: request_key=K, payload_hash=H2
 
-Hệ thống không được âm thầm coi B là thành công giống A
-nếu cùng khóa nhưng payload mang ý định khác nhau.
+The system must not silently treat B as succeeding like A
+when the same key carries a different payload intent.
 ~~~
 
-Giải pháp thường là **ghi duy nhất theo request ID**, sau đó query lại bản ghi hiện có và so khớp payload/hash. Nếu khớp thì trả kết quả đã lưu theo hợp đồng; nếu khác thì trả **conflict**.
+The usual solution is **inserting uniquely by request ID**, then querying the existing record and comparing payload/hash. If they match, return the saved result per contract; if they differ, return **conflict**.
 
-Một ràng buộc **UNIQUE (tenant_id, request_key)** cũng bảo vệ tình huống retry sau **commit response bị mất**, nhưng cần kết hợp quản lý kết quả và trạng thái giao dịch để biết phải trả gì cho caller.
+A **UNIQUE (tenant_id, request_key)** constraint also protects retries after a **lost commit response**, yet must be paired with result/state management to know what to return to the caller.
 
-## 15. Những ngoại lệ của UNIQUE phải kiểm thử riêng
+## 15. UNIQUE Edge Cases That Require Dedicated Tests
 
-Không phải câu lệnh UNIQUE nào cũng biểu diễn cùng quy tắc.
+Not every UNIQUE declaration expresses the same rule.
 
-### 15.1. NULL trong UNIQUE
+### 15.1. NULL in UNIQUE
 
-Trong PostgreSQL, UNIQUE mặc định thường coi các giá trị **NULL là khác nhau**, nên có thể tồn tại nhiều hàng với cột khóa nullable bằng NULL. Nếu nghiệp vụ muốn NULL cũng không được trùng, phải thiết kế khác:
+In PostgreSQL, default UNIQUE treats **NULL values as distinct**, allowing multiple rows with a nullable key set to NULL. If business rules forbid duplicate NULLs, design differently:
 
 ~~~sql
--- PostgreSQL hỗ trợ tùy chọn này trong các phiên bản phù hợp:
+-- PostgreSQL supports this option in compatible versions:
 CREATE UNIQUE INDEX ux_example_key_nulls
 ON some_table(key_column) NULLS NOT DISTINCT;
 ~~~
 
-Đây là **minh họa cú pháp**, không chạy được khi bảng/phiên bản không hỗ trợ. Hoặc dùng **NOT NULL** nếu nghiệp vụ yêu cầu khóa luôn có giá trị.
+This is **syntax illustration**, inoperable on unsupported tables/versions. Or use **NOT NULL** if business rules require the key to always have a value.
 
-### 15.2. Soft delete và unique một phần
+### 15.2. Soft delete and partial uniqueness
 
-Nếu chỉ cho phép một email đang hoạt động cho mỗi tenant:
+If only one active email is allowed per tenant:
 
 ~~~sql
 CREATE UNIQUE INDEX ux_active_email
@@ -549,24 +549,24 @@ ON accounts(tenant_id, lower(email))
 WHERE deleted_at IS NULL;
 ~~~
 
-Test phải kiểm tra hai account **đang active** không có cùng email theo quy tắc đã chọn, và chính sách tạo lại sau soft-delete. Việc chuẩn hóa email/Unicode/collation là quyết định nghiệp vụ riêng; **lower(email)** không tự giải quyết mọi quy tắc so khớp quốc tế.
+Tests must verify two **active** accounts cannot share the same email per chosen rules, plus re-creation policies after soft delete. Email/Unicode/collation normalization is a separate business decision; **lower(email)** does not handle all international matching rules.
 
-### 15.3. Deferred unique constraint
+### 15.3. Deferred unique constraints
 
-Nếu dùng constraint **DEFERRABLE** và trì hoãn kiểm tra, lỗi có thể phát sinh **tại COMMIT** thay vì tại **executeUpdate()**. Vì vậy, bài test không nên chỉ bắt exception quanh INSERT rồi khẳng định commit chắc chắn sẽ thành công.
+With **DEFERRABLE** constraints set to deferred checking, violations surface **at COMMIT** instead of at **executeUpdate()**. Thus tests must not wrap only INSERT in exception checks and assume commit will succeed.
 
-**ON CONFLICT** cũng có giới hạn khi sử dụng các constraint kiểu deferred làm conflict arbiter; phải kiểm tra cú pháp và cấu hình thực tế.
+**ON CONFLICT** also has restrictions when using deferred constraints as conflict arbiters; test the exact syntax and setup.
 
-## 16. Optimistic locking: kiểm tra phiên bản trước khi ghi
+## 16. Optimistic Locking: Checking Version Before Writing
 
-Khi cần thay đổi một entity sau khi đọc rồi kiểm tra nghiệp vụ ở Java, **version check** là lựa chọn phổ biến:
+When an entity must be modified after reading and validating business rules in Java, **version checking** is a common choice:
 
 ~~~sql
 SELECT value, version
 FROM test_counters
 WHERE id = ?;
 
--- Ví dụ đọc được value=10, version=7.
+-- Example read: value=10, version=7.
 
 UPDATE test_counters
 SET value = ?,
@@ -575,28 +575,28 @@ WHERE id = ?
   AND version = ?;
 ~~~
 
-Tham số cuối là **oldVersion = 7**. Nếu transaction khác đã commit một UPDATE làm version tăng lên **8**, UPDATE này **không được tác động hàng nào**. Một writer kiểm tra số hàng cập nhật bằng 0 phải hiểu đó là **xung đột hoặc hàng đã bị xóa**, chứ không trả thành công giả.
+The final parameter is **oldVersion = 7**. If another transaction already committed an UPDATE bumping version to **8**, this UPDATE **must affect zero rows**. A writer observing 0 updated rows must treat it as a **conflict or deleted row**, never returning false success.
 
 ~~~text
-Ban đầu: value=10, version=7
+Initial: value=10, version=7
 
 T1: SELECT -> (10, 7)
 T2: SELECT -> (10, 7)
 
-T1: UPDATE ... WHERE version=7 -> 1 hàng, version=8
+T1: UPDATE ... WHERE version=7 -> 1 row, version=8
 T1: COMMIT
 
-T2: UPDATE ... WHERE version=7 -> 0 hàng
-T2: ROLLBACK hoặc xử lý conflict
+T2: UPDATE ... WHERE version=7 -> 0 rows
+T2: ROLLBACK or handle conflict
 
-Không có cập nhật nào âm thầm ghi đè từ version 7 cũ.
+No update silently overwrites based on stale version 7.
 ~~~
 
-**Optimistic locking không có nghĩa không dùng row lock trong database.** Database vẫn dùng cơ chế khóa/đồng thời để xử lý UPDATE; chữ “optimistic” nói về chiến lược **phát hiện xung đột khi ghi** thay vì giữ pessimistic lock từ đầu quá trình đọc.
+**Optimistic locking does not mean the database avoids row locks.** The database still uses locks/concurrency control to execute UPDATE; “optimistic” describes the strategy of **detecting conflicts at write time** instead of holding pessimistic locks from initial read.
 
-## 17. JDBC: kiểm thử version check có hai writer
+## 17. JDBC: Testing Version Checks with Two Writers
 
-Hàm cập nhật có điều kiện:
+Conditional update function:
 
 ~~~java
 static boolean updateIfVersionMatches(
@@ -620,27 +620,27 @@ static boolean updateIfVersionMatches(
 }
 ~~~
 
-Kịch bản test:
+Test scenario:
 
-1. Tạo hàng **value=10, version=7**.
-2. Worker A và B dùng **hai connection/transaction độc lập** cùng SELECT và lưu (value, version).
-3. Dùng latch để cả hai đã đọc **version 7** trước khi tiếp tục.
-4. Cả hai gọi **updateIfVersionMatches** với **expectedVersion=7**, nhưng một bên muốn value=11, bên kia muốn value=12.
-5. Với PostgreSQL READ COMMITTED, một UPDATE tác động **1 hàng**; UPDATE kia sau khi transaction trước commit sẽ tác động **0 hàng**.
-6. Chỉ worker đã UPDATE một hàng được **COMMIT**; worker kia **ROLLBACK** và trả conflict.
-7. Dùng connection mới xác minh **version=8** và value thuộc một trong hai giá trị hợp lệ; không có “cả hai commit update version 7” và không trả thành công hai lần.
+1. Create row **value=10, version=7**.
+2. Workers A and B use **two independent connections/transactions** to SELECT and save `(value, version)`.
+3. Use a latch so both read **version 7** before continuing.
+4. Both call **updateIfVersionMatches** with **expectedVersion=7**, one aiming for value=11 and the other for value=12.
+5. Under PostgreSQL READ COMMITTED, one UPDATE affects **1 row**; the other, once the first commits, affects **0 rows**.
+6. Only the worker updating 1 row **COMMITs**; the other **ROLLBACKs** and returns conflict.
+7. Using a fresh connection, verify **version=8** and value equals one of the two valid values; never “both commit version 7 updates” and never returning success twice.
 
-Đừng cố assert cứng **A luôn thắng**. Lập lịch giữa các worker không xác định bên thắng; điều cần khẳng định là **số thành công**, **số conflict** và **bất biến cuối**.
+Do not hardcode **A always wins**. Thread scheduling does not dictate the winner; assert **success count**, **conflict count**, and **final invariant**.
 
-### 17.1. Giá trị version phải tăng cùng transaction ghi
+### 17.1. Version must increment in the same write transaction
 
-Nếu ứng dụng cập nhật **value** và **version** qua hai transaction khác nhau, một lỗi giữa chừng có thể tạo trạng thái khiến kiểm tra version vô nghĩa. Với JDBC, dùng một câu UPDATE hoặc cùng transaction có thiết kế phù hợp.
+If the application updates **value** and **version** in separate transactions, an intervening failure breaks version checks. In JDBC, use one UPDATE statement or proper shared transaction boundaries.
 
-Đừng coi một phép đọc version bên ngoài transaction rồi UPDATE không có **WHERE version = ?** là optimistic locking; việc đọc version chỉ có giá trị nếu **được dùng làm điều kiện xác nhận khi ghi**.
+Never read version outside a transaction and run an UPDATE without **WHERE version = ?** while calling it optimistic locking; reading version only matters if **enforced as a write condition**.
 
-## 18. JPA/Hibernate và @Version
+## 18. JPA/Hibernate and @Version
 
-JPA hỗ trợ optimistic locking bằng trường **@Version**:
+JPA supports optimistic locking via a **@Version** field:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -671,7 +671,7 @@ public class VersionedCounter {
 }
 ~~~
 
-Trong một persistence context, entity được nạp ở version 7. Lập trình viên gọi **setValue(...)**; Hibernate/JPA thường chỉ phát UPDATE khi **flush/commit**. SQL ý tưởng:
+Inside a persistence context, the entity loads at version 7. The developer calls **setValue(...)**; Hibernate/JPA typically emits UPDATE only at **flush/commit**. Conceptual SQL:
 
 ~~~sql
 UPDATE test_counters
@@ -681,28 +681,28 @@ WHERE id = :id
   AND version = :oldVersion;
 ~~~
 
-Nếu UPDATE không tác động hàng nào vì version đã thay đổi, provider phát hiện **optimistic conflict**. Exception có thể biểu hiện là **OptimisticLockException**, **RollbackException** có cause liên quan, hoặc exception được Spring dịch như **ObjectOptimisticLockingFailureException**. Cần kiểm tra **chuỗi cause** và lớp abstraction đang test; không viết bài test chỉ dựa trên một string message cụ thể.
+If UPDATE affects zero rows because version changed, the provider detects an **optimistic conflict**. Exceptions may surface as **OptimisticLockException**, **RollbackException** with a related cause, or Spring's translated **ObjectOptimisticLockingFailureException**. Inspect the **cause chain** and the abstraction under test; do not couple tests to one exact message string.
 
-### 18.1. Vì sao test sửa entity chưa chắc thấy lỗi ngay?
+### 18.1. Why might entity-modification tests miss the error immediately?
 
 ~~~java
 VersionedCounter counter = entityManager.find(
         VersionedCounter.class, counterId);
 counter.setValue(12);
-// Có thể chưa phát UPDATE, nên chưa có lỗi optimistic lock.
+// May not have emitted UPDATE yet, so no optimistic lock error yet.
 
 entityManager.flush();
-// Lỗi có thể xuất hiện ở đây.
+// Error can surface here.
 ~~~
 
-Nếu không gọi flush thủ công, lỗi còn có thể xuất hiện khi transaction manager **commit** sau khi method service trả về. Một test chỉ gọi setter rồi assert “không exception” **không chứng minh cập nhật đã commit an toàn**.
+Without manual flush, the error can appear when the transaction manager **commits** after the service method returns. A test that calls a setter and asserts “no exception” **does not prove the update committed safely**.
 
-## 19. Kiểm thử JPA với hai persistence context thật
+## 19. Testing JPA with Two Real Persistence Contexts
 
-Muốn mô phỏng hai người cùng sửa, phải dùng **hai EntityManager** độc lập, tốt nhất mỗi thread tự tạo và quản lý transaction riêng:
+To simulate two concurrent editors, use **two independent EntityManagers**, ideally with each thread creating and managing its own transaction:
 
 ~~~java
-// Pseudocode cho phần task trong bài test đồng thời.
+// Pseudocode for the worker task in a concurrency test.
 Callable<String> update = () -> {
     EntityManager em = entityManagerFactory.createEntityManager();
     EntityTransaction tx = em.getTransaction();
@@ -718,7 +718,7 @@ Callable<String> update = () -> {
         }
 
         counter.setValue(counter.getValue() + 1);
-        em.flush(); // Ép phát hiện xung đột trong phạm vi task.
+        em.flush(); // Force conflict detection within task scope.
         tx.commit();
         return "COMMITTED@version=" + observedVersion;
     } catch (Exception ex) {
@@ -735,43 +735,43 @@ Callable<String> update = () -> {
 };
 ~~~
 
-Đây là **pseudocode tích hợp**, chưa phải lớp test độc lập: **entityManagerFactory, counterId, bothLoaded, go** và **isOptimisticConflict** cần định nghĩa. Helper **isOptimisticConflict** phải nhận diện các loại lỗi/wrapper thực tế của provider và chỉ phân loại là conflict khi có bằng chứng tương ứng.
+This is **integration pseudocode**, not a standalone test class: **entityManagerFactory, counterId, bothLoaded, go**, and **isOptimisticConflict** must be defined. The **isOptimisticConflict** helper must recognize the provider's actual error/wrapper types and classify as conflict only with matching evidence.
 
-Test coordinator nên:
+The test coordinator should:
 
-- Tạo fixture và **commit** trước khi hai worker bắt đầu.
-- Đảm bảo **cả hai đã load cùng version** trước khi thả latch.
-- Chờ **Future.get(timeout)** và đọc kết quả của cả hai.
+- Create fixtures and **commit** before starting both workers.
+- Ensure **both loaded the same version** before releasing the latch.
+- Wait on **Future.get(timeout)** and inspect both results.
 - Assert **1 COMMITTED**, **1 VERSION_CONFLICT**.
-- Nạp entity bằng **EntityManager mới** sau hai worker và kiểm tra version tăng một lần.
-- Đóng mọi EntityManager/transaction và giải phóng thread khi assertion thất bại.
+- Load the entity with a **fresh EntityManager** afterward and verify version incremented once.
+- Close all EntityManagers/transactions and release threads if assertions fail.
 
-**EntityManager không phải đối tượng để chia sẻ đồng thời giữa hai thread.** Hai EntityManager cùng trỏ một database vẫn có persistence context riêng. Đây chính là điều cần kiểm thử.
+**EntityManager is not meant to be shared concurrently across threads.** Two EntityManagers pointing to the same database still maintain separate persistence contexts. That separation is exactly what needs testing.
 
-## 20. Spring @Transactional: tránh test bị bọc trong một giao dịch ẩn
+## 20. Spring @Transactional: Avoiding Wrapping Tests in a Hidden Transaction
 
-Spring có thể tự quản lý transaction quanh method service hoặc test. Nếu viết:
+Spring can manage transactions around service or test methods. If you write:
 
 ~~~java
 @Test
 @Transactional
 void concurrentUpdateTest() {
-    // Đọc, gọi service, kiểm tra trong transaction của test...
+    // Read, call service, verify inside test's transaction...
 }
 ~~~
 
-thì một số assertion có thể đọc dữ liệu chưa commit trong cùng transaction, hoặc fixture bị rollback cuối test; transaction của thread test cũng **không tự truyền sang các worker thread**. Kết quả là bài test không mô phỏng đúng hai request độc lập như bạn tưởng.
+assertions may read uncommitted data inside the same transaction, or fixtures roll back at test end; furthermore, the test thread's transaction **does not propagate to worker threads**. Consequently, the test fails to simulate two independent requests as intended.
 
-Với kiểm thử đồng thời, thường nên:
+For concurrency tests, usually:
 
-1. **Không đặt @Transactional ở outer test method**, hoặc hiểu và kiểm soát hoàn toàn transaction của nó.
-2. Tạo fixture trong transaction độc lập, **commit trước khi worker chạy**.
-3. Để mỗi worker gọi một **service qua Spring proxy** hoặc dùng **TransactionTemplate** riêng.
-4. Không gọi method **@Transactional** qua **this.method()** rồi giả định proxy đã tạo transaction mới.
-5. Sau cùng, mở transaction/connection đọc mới để xác minh trạng thái thực đã commit.
-6. Kiểm tra rollback rule cho checked exception nếu use case cần rollback; Spring mặc định phổ biến ưu tiên RuntimeException/Error.
+1. **Avoid `@Transactional` on the outer test method**, or fully understand and control its transaction.
+2. Create fixtures in an independent transaction and **commit before workers run**.
+3. Have each worker call a **service via Spring proxy** or use its own **TransactionTemplate**.
+4. Never call an **`@Transactional`** method via **`this.method()`** assuming proxies started a new transaction.
+5. Finally, open a fresh read transaction/connection to verify actual committed state.
+6. Check rollback rules for checked exceptions if the use case requires rollback; Spring defaults commonly favor RuntimeException/Error.
 
-Ví dụ sử dụng **TransactionTemplate** minh họa phạm vi độc lập:
+Illustrative use of **TransactionTemplate** for independent scope:
 
 ~~~java
 TransactionTemplate template =
@@ -781,7 +781,7 @@ Callable<Long> work = () -> template.execute(status -> {
     long current = jdbcTemplate.queryForObject(
             "SELECT value FROM test_counters WHERE id = ?",
             Long.class, counterId);
-    // Điều phối latch ở đây theo kịch bản test.
+    // Coordinate latches here per test scenario.
     jdbcTemplate.update(
             "UPDATE test_counters SET value = ? WHERE id = ?",
             current + 1, counterId);
@@ -789,90 +789,90 @@ Callable<Long> work = () -> template.execute(status -> {
 });
 ~~~
 
-Code này chỉ mô tả ý tưởng; khi dùng nhiều thread với **JdbcTemplate**, cần xác nhận chúng được gắn vào **transaction manager và DataSource đúng**, không phải mỗi repository lấy connection ngoài framework.
+This code illustrates the idea; when running multiple threads with **JdbcTemplate**, ensure they bind to **the right transaction manager and DataSource**, rather than each repository grabbing connections outside the framework.
 
-## 21. Isolation level làm thay đổi lỗi quan sát được
+## 21. Isolation Level Changes the Observed Errors
 
-Không được viết một test lost update rồi yêu cầu mọi database/isolation đều có cùng kết quả.
+Do not write a lost-update test and demand every database/isolation produce the exact same failure mode.
 
-| Môi trường | Hành vi cần cân nhắc |
+| Environment | Behavior to Consider |
 | --- | --- |
-| **PostgreSQL READ COMMITTED** | Với SELECT trước rồi UPDATE giá trị đã tính trong Java, có thể lost update như mục 5 |
-| **PostgreSQL REPEATABLE READ** | Một concurrent UPDATE dựa trên snapshot cũ có thể nhận **serialization failure (40001)** thay vì âm thầm ghi đè |
-| **PostgreSQL SERIALIZABLE** | Database có thể hủy transaction với **40001** để bảo vệ thứ tự khả tuần tự; caller phải retry toàn transaction khi an toàn |
-| **Các DBMS khác** | Isolation implementations và cơ chế row locking khác; cần test trên engine thực |
-| **Cùng persistence context** | Không mô phỏng hai transaction độc lập dù gọi hai repository method |
+| **PostgreSQL READ COMMITTED** | With SELECT followed by Java-computed UPDATE, lost update can occur as in section 5 |
+| **PostgreSQL REPEATABLE READ** | A concurrent UPDATE based on an older snapshot can receive **serialization failure (40001)** instead of silently overwriting |
+| **PostgreSQL SERIALIZABLE** | Database can abort a transaction with **40001** to preserve serializable order; callers must retry whole transaction when safe |
+| **Other DBMSs** | Isolation implementations and row-locking mechanics differ; test on the real engine |
+| **Same persistence context** | Does not simulate two independent transactions even across two repository method calls |
 
-Những điều test phải ghi rõ: **DBMS/version, isolation level, SQL thực thi, có dùng explicit row lock hay không, cách tạo connection và vòng đời transaction**.
+Tests must explicitly document: **DBMS/version, isolation level, executed SQL, explicit row locks if any, connection creation, and transaction lifecycle**.
 
-**READ COMMITTED không có nghĩa không có khóa.** PostgreSQL vẫn dùng khóa và MVCC; lost update ở ví dụ xảy ra vì chương trình tính giá trị từ bản đọc cũ rồi gửi một giá trị cố định, không vì database cho hai lệnh UPDATE viết chính một hàng cùng thời điểm.
+**READ COMMITTED does not mean lock-free.** PostgreSQL still uses locks and MVCC; the lost update in our example happens because the program computed a value from a stale read and sent a fixed literal, not because the database let two UPDATEs write the exact same row simultaneously.
 
-**SERIALIZABLE không làm mọi bài toán tự động hoàn hảo nếu ứng dụng bỏ qua lỗi 40001**, retry sai hoặc tác động bên ngoài database trước khi transaction commit.
+**SERIALIZABLE does not automatically make everything safe if the app ignores `40001`**, retries improperly, or triggers external side effects before commit.
 
-## 22. SQLSTATE cần biết khi kiểm thử concurrency
+## 22. SQLSTATEs to Know When Testing Concurrency
 
-| SQLSTATE PostgreSQL | Ý nghĩa | Hướng xử lý thường gặp |
+| PostgreSQL SQLSTATE | Meaning | Typical Handling |
 | --- | --- | --- |
-| **23505** | Unique violation | Kiểm tra khóa nghiệp vụ, trả conflict hoặc idempotent result |
-| **23503** | Foreign key violation | Sửa dữ liệu/luồng nghiệp vụ, không mặc định retry |
-| **23514** | Check constraint violation | Dữ liệu vi phạm bất biến DB |
-| **40001** | Serialization failure | Có thể retry **toàn bộ transaction** trong transaction mới |
-| **40P01** | Deadlock detected | DB hủy một transaction; có thể retry có giới hạn |
-| **55P03** | Lock not available | Kiểm tra chiến lược khóa/timeout và chính sách retry |
-| **57014** | Query canceled | Có thể do statement timeout hoặc cancel; xác định nguyên nhân |
-| **08xxx** | Nhóm connection exception | Kết nối hỏng; nếu xảy ra gần commit thì kết quả có thể bất định |
+| **23505** | Unique violation | Check business key, return conflict or idempotent outcome |
+| **23503** | Foreign key violation | Fix data/workflow, do not retry by default |
+| **23514** | Check constraint violation | Data violates DB invariant |
+| **40001** | Serialization failure | Can retry **entire transaction** in a new transaction |
+| **40P01** | Deadlock detected | DB aborted one transaction; bounded retry possible |
+| **55P03** | Lock not available | Review locking/timeout strategy and retry policy |
+| **57014** | Query canceled | Could be statement timeout or cancel; determine cause |
+| **08xxx** | Connection exception class | Connection broken; if near commit, outcome may be unknown |
 
-Đây là tín hiệu **phân loại lỗi**, không phải bảng “mọi lỗi này đều retry được”. SQLSTATE có thể nằm trong chuỗi SQLException hoặc exception đã được framework dịch; kiểm tra đủ cause và thông tin transaction.
+These are **error-classification signals**, not a table saying “all these errors are retryable”. SQLSTATE may live inside an SQLException chain or framework-translated wrapper; inspect full causes and transaction details.
 
-Ở PostgreSQL, sau lỗi SQL làm transaction abort, **phải rollback trước khi tái sử dụng connection** (trừ trường hợp đã kiểm soát bằng savepoint). Không tiếp tục chạy truy vấn trong transaction đã hỏng chỉ để cố ép test hoàn tất.
+In PostgreSQL, after an SQL error aborts a transaction, **roll back before reusing the connection** (unless controlled with a savepoint). Never keep running queries inside a broken transaction just to force a test to finish.
 
-## 23. Retry phải dựa trên một transaction mới
+## 23. Retries Must Run in a New Transaction
 
-Ví dụ transaction SERIALIZABLE thất bại:
+Example of a failed SERIALIZABLE transaction:
 
 ~~~text
 Attempt 1:
   BEGIN
-  SELECT dữ liệu
-  kiểm tra nghiệp vụ
+  SELECT data
+  check business rules
   UPDATE
-  COMMIT -> lỗi 40001, giao dịch bị hủy
+  COMMIT -> error 40001, transaction aborted
 
 Attempt 2:
-  BEGIN mới
-  SELECT dữ liệu mới
-  kiểm tra lại nghiệp vụ
-  UPDATE dựa trên trạng thái mới
+  new BEGIN
+  SELECT fresh data
+  re-check business rules
+  UPDATE based on fresh state
   COMMIT
 ~~~
 
-**Không chỉ retry câu UPDATE cũ** với thông số đã tính từ bản đọc trước; phải chạy lại phần quyết định nghiệp vụ dựa trên dữ liệu hiện tại.
+**Never retry only the old UPDATE** with values computed from the previous read; re-run the business decision against current data.
 
-Một vòng retry minh họa:
+Illustrative retry loop:
 
 ~~~java
 for (int attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-        // Gọi use case trong MỘT transaction mới cho mỗi attempt.
+        // Invoke use case in ONE fresh transaction per attempt.
         return executeBusinessTransaction(request);
     } catch (SerializationConflict ex) {
         if (attempt == maxAttempts) {
             throw ex;
         }
-        // Backoff có giới hạn và jitter ngoài transaction.
+        // Bounded backoff with jitter outside the transaction.
         backoffBeforeRetry(attempt);
     }
 }
 throw new IllegalStateException("Unreachable");
 ~~~
 
-**SerializationConflict**, **executeBusinessTransaction** và **backoffBeforeRetry** là abstraction do ứng dụng định nghĩa, không phải class Java/JDBC chuẩn. Helper phân loại lỗi phải chỉ bắt những lỗi được phép retry. Với mất kết nối **đúng lúc COMMIT**, ứng dụng có thể không biết transaction đã commit hay chưa; không tự lặp một thao tác không lũy đẳng mà không có **idempotency key và đối soát**.
+**SerializationConflict**, **executeBusinessTransaction**, and **backoffBeforeRetry** are application-defined abstractions, not standard Java/JDBC classes. The error classifier must catch only retryable failures. On connection loss **right at COMMIT**, the app may not know whether the transaction committed; never repeat a non-idempotent operation without an **idempotency key and reconciliation**.
 
-Đặt **maxAttempts, deadline, backoff và metrics** để tránh cơn bão retry dưới tải cao.
+Set **maxAttempts, deadlines, backoff, and metrics** to prevent retry storms under heavy load.
 
-## 24. Đồng thời với nhiều bảng: mất cập nhật không phải lỗi duy nhất
+## 24. Multi-Table Concurrency: Lost Updates Are Not the Only Bug
 
-Giả sử một ca trực có hai người, và quy tắc là **ít nhất một người phải trực**. Hai transaction có thể cùng đọc tổng số người đang trực là 2, rồi mỗi transaction cập nhật **một hàng khác nhau** sang nghỉ. Kết quả còn 0 người trực mà không có writer nào UPDATE cùng một hàng.
+Suppose a shift has two people on duty, and the rule is **at least one person must remain on duty**. Two transactions can both read that two people are on duty, then each updates **a different row** to off duty. Zero people remain on duty even though no two writers UPDATEd the same row.
 
 ~~~text
 T1: SELECT COUNT(working=true) -> 2
@@ -881,25 +881,25 @@ T2: SELECT COUNT(working=true) -> 2
 T1: UPDATE doctor_A SET working=false
 T2: UPDATE doctor_B SET working=false
 
-Cả hai có thể commit dưới một số mức cô lập.
+Both may commit under some isolation levels.
 ~~~
 
-Đây là ví dụ của **write skew**, không phải lost update một hàng. **@Version trên hai entity khác nhau có thể không phát hiện xung đột**, vì mỗi transaction chỉ sửa version của một hàng.
+This is an example of **write skew**, not a single-row lost update. **`@Version` on two separate entities may not detect conflict**, because each transaction only modifies one row's version.
 
-Muốn kiểm thử bất biến xuyên hàng, cần một cơ chế khác: transaction **SERIALIZABLE** với retry phù hợp, khóa chung, schema/ràng buộc đại diện bất biến hoặc cách tổ chức dữ liệu có thể thực thi quy tắc trong database. Test hai writer riêng để xem liệu **cả hai cùng commit dẫn đến bất biến sai** hay DB hủy một transaction.
+Testing multi-row invariants requires another mechanism: **SERIALIZABLE** transactions with proper retries, shared locks, invariant-representing schemas/constraints, or data designs enforcing the rule in the database. Test two separate writers to see whether **both commit into a broken invariant** or the DB aborts one transaction.
 
-Bài học: **kiểm thử ba nhóm lỗi của chủ đề là cần thiết, nhưng chưa đủ chứng minh mọi tính nhất quán dưới cạnh tranh**.
+Lesson: **testing the three failure groups in this topic is necessary, yet not sufficient to prove all consistency under concurrency**.
 
-## 25. Thiết lập integration test bằng PostgreSQL thực
+## 25. Setting Up Integration Tests with Real PostgreSQL
 
-Với Java, một hướng thực tế là dùng **JUnit 5 + Testcontainers PostgreSQL** hoặc một PostgreSQL chuyên dụng cho test trong CI. Điều này kiểm tra được semantics về:
+In Java, a practical setup uses **JUnit 5 + Testcontainers PostgreSQL** or a dedicated CI PostgreSQL instance. This verifies semantics for:
 
-- Transaction và isolation của PostgreSQL.
-- Row lock, unique constraint, lỗi SQLSTATE.
-- JDBC driver, connection pool và rollback.
-- JPA/Hibernate SQL thực tế và thời điểm flush.
+- PostgreSQL transactions and isolation.
+- Row locks, unique constraints, SQLSTATE errors.
+- JDBC driver, connection pool, and rollback.
+- Actual JPA/Hibernate SQL and flush timing.
 
-Ví dụ khung lifecycle với Testcontainers:
+Lifecycle skeleton with Testcontainers:
 
 ~~~java
 import org.junit.jupiter.api.BeforeAll;
@@ -910,7 +910,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers
 class PersistenceConcurrencyIT {
     @Container
-    static PostgreSQLContainer<?> postgres =
+    static final PostgreSQLContainer<?> postgres =
             new PostgreSQLContainer<>("postgres:16")
                     .withDatabaseName("concurrency_test")
                     .withUsername("test_user")
@@ -918,61 +918,61 @@ class PersistenceConcurrencyIT {
 
     @BeforeAll
     static void createSchemaAndFixtures() throws Exception {
-        // Kết nối bằng postgres.getJdbcUrl()/getUsername()/getPassword().
-        // Tạo hai bảng test, constraints và dữ liệu fixture đã commit.
+        // Connect via postgres.getJdbcUrl()/getUsername()/getPassword().
+        // Create both test tables, constraints, and committed fixture data.
     }
 }
 ~~~
 
-Đây là **skeleton**, chưa cung cấp dependency Gradle/Maven hoặc implementation fixture. Cần dependency **JUnit Jupiter, Testcontainers PostgreSQL, Testcontainers JUnit Jupiter, pgJDBC** và Java tương thích theo cấu hình dự án. Image tag trong ví dụ là một phiên bản minh họa; CI nên chọn phiên bản PostgreSQL phù hợp với production và có chính sách nâng cấp rõ.
+This is a **skeleton**, omitting Gradle/Maven dependencies and fixture implementation. Compatible dependencies for **JUnit Jupiter, Testcontainers PostgreSQL, Testcontainers JUnit Jupiter, pgJDBC**, and Java are required per project setup. The image tag is illustrative; CI should match production PostgreSQL versions with a clear upgrade policy.
 
-**Không dùng H2 hoặc mock database rồi mặc định kết quả concurrency tương đương PostgreSQL.** H2 hữu ích cho một số test mapping, nhưng MVCC, lock, SQLSTATE, DDL và isolation có thể khác.
+**Do not use H2 or mock databases and assume concurrency outcomes match PostgreSQL.** H2 helps with certain mapping tests, yet MVCC, locks, SQLSTATEs, DDL, and isolation can differ.
 
-Với migration/schema, nên khởi tạo database test bằng **cùng công cụ migration và các thay đổi schema được ứng dụng dùng trong production**, nhưng trong phạm vi nhiệm vụ viết bài này không thực thi migration nào.
+For migrations/schemas, initialize the test database with **the same migration tool and schema changes used in production**, though within this authoring task no migrations are executed.
 
-## 26. Dọn dẹp fixture và tránh test phụ thuộc lẫn nhau
+## 26. Cleaning Fixtures and Avoiding Interdependent Tests
 
-Kiểm thử đồng thời dễ thất bại giả khi các test cùng sửa một hàng hoặc một khóa UNIQUE.
+Concurrency tests easily fail falsely when tests modify the same row or UNIQUE key concurrently.
 
-Những cách cô lập thường dùng:
+Common isolation approaches:
 
-1. **Một PostgreSQL container/schema riêng cho suite hoặc nhóm test**.
-2. Mỗi test dùng **tenant ID, counter ID, request_key khác nhau**.
-3. Dữ liệu fixture được tạo và **commit trước khi worker chạy**.
-4. Chỉ **TRUNCATE/DELETE fixture** sau khi chắc chắn không còn worker/transaction đang hoạt động.
-5. Không chạy song song những test có chung bảng/ID mà chưa có cơ chế cô lập.
-6. Dùng **Future.get(timeout)** và dọn thread/connection trong finally khi assertion thất bại.
-7. Xác minh trạng thái bằng **connection mới**, tránh identity map hoặc snapshot cũ.
-8. Ghi log **test ID, thread ID, transaction phase** khi cần, không log thông tin cá nhân/credential.
+1. **A dedicated PostgreSQL container/schema per suite or test group**.
+2. Each test uses **distinct tenant IDs, counter IDs, request_keys**.
+3. Fixture data is created and **committed before workers run**.
+4. Only **TRUNCATE/DELETE fixtures** once sure no workers/transactions remain active.
+5. Do not run tests sharing tables/IDs in parallel without an isolation mechanism.
+6. Use **Future.get(timeout)** and clean up threads/connections in `finally` when assertions fail.
+7. Verify state using a **fresh connection**, avoiding stale identity maps or snapshots.
+8. Log **test ID, thread ID, transaction phase** as needed, never logging PII/credentials.
 
-Một quy tắc quan trọng: fixture trong **transaction chưa commit của test thread** có thể **không nhìn thấy** bởi hai worker, khiến cả hai bị kẹt hoặc trả “không tồn tại”. Không dùng mô hình test tự rollback cuối method như một cách cô lập duy nhất cho bài test hai transaction thật.
+An important rule: fixtures in **the test thread's uncommitted transaction** may be **invisible** to both workers, causing them to stall or report “not found”. Never rely on end-of-method auto-rollback as the sole isolation strategy for tests spawning two real transactions.
 
-## 27. Tránh test đồng thời không ổn định (flaky)
+## 27. Avoiding Flaky Concurrency Tests
 
-| Anti-pattern | Vì sao nguy hiểm | Thay bằng |
+| Anti-pattern | Why It Is Dangerous | Replace With |
 | --- | --- | --- |
-| **Thread.sleep(...)** để hy vọng interleave | CI load thay đổi, không kiểm soát mốc đã tới | Latch/barrier cho giai đoạn đọc/ghi |
-| Một Connection cho hai thread | Không tạo hai transaction độc lập, dễ xen kẽ trạng thái JDBC | Mỗi worker mượn Connection riêng |
-| Pool size=1, hai worker cần connection đồng thời | Worker thứ hai đợi pool trước khi tới latch, test timeout | Pool đủ ít nhất 2 connection cộng tài nguyên điều phối |
-| Barrier sau INSERT unique của cả hai worker | Worker thua đang chờ unique lock, worker thắng chờ barrier | Chỉ đồng bộ trước INSERT, cho worker thắng commit |
-| Assert thread A luôn thắng | Scheduler không cam kết thứ tự | Assert số success/conflict và bất biến |
-| Không timeout Future/latch | Test có thể treo CI vô hạn | Deadline, cancellation, shutdownNow |
-| Test method bao @Transactional không kiểm soát | Fixture chưa commit, worker không cùng transaction | Fixture commit riêng; worker transaction riêng |
-| Mock repository thay DB thật | Không kiểm tra row lock, unique, MVCC | Integration test PostgreSQL |
-| Chỉ assert exception | Có thể dữ liệu đã thay đổi một phần | Assert trạng thái DB cuối, rollback, số hàng |
-| Catches mọi Exception rồi coi là conflict | Che lỗi network, schema, lập trình, timeout | Phân loại SQLSTATE/cause chính xác |
-| Bỏ qua retry và commit unknown | Test pass nhưng production duplicate | Test idempotency và kết quả không rõ |
-| Quên dọn thread hoặc pool | Test sau bị thiếu connection | try/finally, close, cleanup rõ ràng |
+| **Thread.sleep(...)** hoping for interleaving | CI load shifts, no guarantee of reached milestone | Latches/barriers for read/write stages |
+| One Connection shared across two threads | Does not create two independent transactions, interleaves JDBC state | Each worker borrows its own Connection |
+| Pool size=1, two workers need concurrent connections | Second worker waits on pool before reaching latch; test times out | Pool sized for at least 2 connections plus coordinator |
+| Barrier after unique INSERT for both workers | Losing worker waits on unique lock, winning worker waits on barrier | Sync only before INSERT; let winner commit |
+| Asserting thread A always wins | Scheduler gives no ordering guarantee | Assert success/conflict counts and invariants |
+| No timeout on Future/latch | Test can hang CI indefinitely | Deadlines, cancellation, shutdownNow |
+| Test method wrapped in uncontrolled `@Transactional` | Uncommitted fixture, workers outside test transaction | Commit fixture separately; separate worker transactions |
+| Mocking repository instead of real DB | Skips row locks, uniques, MVCC | PostgreSQL integration tests |
+| Asserting exceptions only | Partial data changes might persist | Assert final DB state, rollbacks, row counts |
+| Catching all Exceptions as conflicts | Masks network, schema, coding, timeout bugs | Accurate SQLSTATE/cause classification |
+| Skipping retries and unknown commits | Tests pass yet production creates duplicates | Test idempotency and unknown outcomes |
+| Forgetting to clean up threads or pools | Later tests starve for connections | Explicit try/finally, close, cleanup |
 
-### 27.1. Không cần kiểm soát từng nanosecond
+### 27.1. No need to control every nanosecond
 
-Không phải test nào cũng cần buộc một thứ tự tuyệt đối. Với UNIQUE, điều quan trọng thường là **bất biến đúng với mọi lịch**. Với lost update, ta cần tạo **một lịch cụ thể** để chứng minh lỗi; với stress test, ta chạy nhiều lịch khác nhau để phát hiện vấn đề mới.
+Not every test needs strict ordering at every step. For UNIQUE, what matters is **preserving the invariant across all schedules**. For lost updates, we build **one specific schedule** to demonstrate the bug; for stress tests, we run varied schedules to uncover new defects.
 
-Hãy tách **deterministic interleaving test** (ít thread, assertions cụ thể) khỏi **stress/soak test** (nhiều thread, nhiều vòng, thu metrics). Stress test không phải bằng chứng duy nhất về đúng đắn vì nó có thể vô tình bỏ qua lịch hiếm.
+Separate **deterministic interleaving tests** (few threads, targeted assertions) from **stress/soak tests** (many threads, many iterations, metric collection). Stress tests alone are not proof of correctness because they can miss rare schedules by chance.
 
-## 28. Kiểm thử cấp service/API, không chỉ repository
+## 28. Testing at the Service/API Layer, Not Only the Repository
 
-Một use case Java còn có transaction manager, Spring proxy, cache, HTTP retry và mapping exception → status:
+A Java use case also includes transaction managers, Spring proxies, caches, HTTP retries, and exception → status mapping:
 
 ~~~text
 HTTP request
@@ -982,172 +982,172 @@ Controller -> Application Service @Transactional
    |
    +-- Repository / EntityManager / JdbcTemplate
    |
-   +-- COMMIT hoặc ROLLBACK
+   +-- COMMIT or ROLLBACK
    |
    v
 Exception mapping -> HTTP response
 ~~~
 
-Ngoài DB assertions, có thể kiểm tra:
+Beyond DB assertions, verify:
 
-- Lost update được ngăn hoặc trả **409 Conflict** theo hợp đồng.
-- Unique violation **23505** đúng ràng buộc được ánh xạ thành **409** hoặc kết quả idempotent; không lộ SQL/stacktrace tới người dùng.
-- Optimistic lock exception phát sinh lúc **transaction commit** được xử lý ở tầng phù hợp, không trả 200 trước khi commit thực sự thành công.
-- Các UPDATE/INSERT phụ trong cùng use case rollback khi bước sau thất bại.
-- Request retry cùng **idempotency key** không tạo thêm đơn/thanh toán/sự kiện ngoài ý muốn.
-- Cache và read replica không được dùng làm nguồn cuối cho assertion cần xác minh commit mới nhất nếu chưa có consistency fence.
+- Lost updates are prevented or return **409 Conflict** per contract.
+- Unique violations **23505** on the target constraint map to **409** or an idempotent response; never leak SQL/stack traces to users.
+- Optimistic lock exceptions raised at **transaction commit** are handled at the right layer, never returning 200 before commit truly succeeds.
+- Secondary UPDATE/INSERTs in the same use case roll back when a later step fails.
+- Retries sharing an **idempotency key** do not create extra orders/payments/events.
+- Caches and read replicas are not used as the final source when verifying the latest commit without a consistency fence.
 
-HTTP **409** chỉ là một lựa chọn phổ biến khi có conflict; từng API có thể có hợp đồng khác. Không bắt mọi unique violation thành cùng một thông báo nếu có nhiều ràng buộc và nguyên nhân khác nhau.
+HTTP **409** is just one common conflict choice; each API may define its own contract. Do not map every unique violation to the same message if multiple constraints and causes exist.
 
-## 29. Kiểm thử idempotency khi retry tạo bản ghi
+## 29. Testing Idempotency When Retrying Record Creation
 
-Tình huống:
+Scenario:
 
 ~~~text
-Client gửi request_key=K
-Server COMMIT INSERT thành công
-Phản hồi HTTP bị mất
-Client retry request_key=K
+Client sends request_key=K
+Server COMMITs INSERT successfully
+HTTP response is lost
+Client retries request_key=K
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-1. **Không có bản ghi hoặc sự kiện nghiệp vụ trùng**.
-2. Nếu payload giống nhau, ứng dụng có thể trả lại **kết quả đã lưu**.
-3. Nếu payload khác nhau nhưng cùng key, ứng dụng **không âm thầm chấp nhận như cùng yêu cầu**.
-4. Nếu lần trước vẫn đang xử lý, API phản hồi trạng thái pending/conflict phù hợp thay vì thực hiện thêm tác dụng.
+1. **No duplicate record or business event**.
+2. If the payload matches, the app may return the **stored outcome**.
+3. If the payload differs for the same key, the app **must not silently accept it as the same request**.
+4. If the prior attempt is still processing, the API returns an appropriate pending/conflict state rather than executing extra effects.
 
-Kịch bản test nên mô phỏng mất phản hồi ở tầng API nhưng **không đảo ngược commit**; sau đó lặp cùng key. Đây là kiểm thử khác với trường hợp transaction thực sự rollback do lỗi SQL.
+Test scenarios should simulate losing the response at the API layer **without reversing the commit**, then replay the same key. This differs from testing actual transaction rollback caused by SQL failures.
 
-Khi có **outbox**, event ID/aggregate version cũng cần unique và consumer idempotent; chỉ ngăn hai hàng payment request không bảo đảm downstream không phát email hoặc trừ tiền hai lần.
+When using an **outbox**, event ID/aggregate version also need uniqueness and idempotent consumers; preventing two payment request rows alone does not prevent downstream consumers from sending two emails or charging twice.
 
-## 30. Ma trận kiểm thử tổng hợp
+## 30. Consolidated Test Matrix
 
-| Kịch bản | Đồng bộ hai worker ở đâu? | Kỳ vọng sau cùng |
+| Scenario | Where to Synchronize Both Workers? | Final Expectation |
 | --- | --- | --- |
-| Read–modify–write không bảo vệ | Sau khi cả hai SELECT giá trị cũ | Chứng minh có thể mất một lần tăng |
-| UPDATE value=value+1 | Trước UPDATE | Tổng số tăng bằng số transaction commit |
-| SELECT FOR UPDATE | Trước lúc cố lấy lock; không ép cả hai đã lấy lock | Mỗi transaction đọc trạng thái hợp lệ sau khi có lock |
-| UNIQUE cùng key | Trước INSERT | Một hàng; một success và một conflict/no-op theo hợp đồng |
-| UNIQUE với hai key khác nhau | Trước INSERT | Hai hàng được commit |
-| UNIQUE có NULL/soft-delete | Trước INSERT | Kết quả đúng với predicate/constraint đã chọn |
-| JDBC optimistic WHERE version | Sau SELECT version ban đầu | Một UPDATE=1, một UPDATE=0; version tăng một lần |
-| JPA @Version | Sau khi cả hai EntityManager load | Một commit, một optimistic conflict |
-| PostgreSQL SERIALIZABLE | Sau snapshot/đọc theo tình huống | Conflict 40001 được rollback/retry đúng |
-| Failover/commit response lost | Sau server commit nhưng trước client nhận response | Retry cùng key không tạo tác dụng trùng |
-| Nhiều hàng/ghi khác nhau | Sau khi cả hai kiểm tra điều kiện chung | Bất biến xuyên hàng không bị write skew |
+| Unprotected read–modify–write | After both SELECT the old value | Proves an increment can be lost |
+| UPDATE value=value+1 | Before UPDATE | Total increment equals committed transaction count |
+| SELECT FOR UPDATE | Before attempting lock acquisition; not forcing both locked | Each transaction reads valid state once locked |
+| UNIQUE same key | Before INSERT | One row; one success and one conflict/no-op per contract |
+| UNIQUE different keys | Before INSERT | Two rows committed |
+| UNIQUE with NULL/soft-delete | Before INSERT | Matches chosen predicate/constraint |
+| JDBC optimistic WHERE version | After initial version SELECT | One UPDATE=1, one UPDATE=0; version increments once |
+| JPA @Version | After both EntityManagers load | One commit, one optimistic conflict |
+| PostgreSQL SERIALIZABLE | After snapshot/read per scenario | `40001` conflict rolled back/retried properly |
+| Failover/lost commit response | After server commit before client receives response | Retry with same key produces no duplicate effect |
+| Multi-row / disjoint writes | After both check shared condition | Cross-row invariant unbroken by write skew |
 
-Ma trận này là điểm bắt đầu; nên thêm **test số hàng bị tác động, kiểm tra authorization tenant, logging/metrics và deadline** cho từng use case production.
+This matrix is a starting point; add **affected row count checks, tenant authorization checks, logging/metrics, and deadlines** for every production use case.
 
-## 31. Bài tập tự kiểm tra
+## 31. Self-Check Exercises
 
-### Bài 1. Hai lần tăng nhưng chỉ thấy một
+### Exercise 1. Two increments yet only one observed
 
-Ban đầu counter=0. T1 và T2 đều SELECT 0 rồi mỗi bên UPDATE value=1 và COMMIT. Đây là lỗi gì? Vì sao khóa hàng khi UPDATE không tự sửa?
+Initially counter=0. T1 and T2 both SELECT 0, then each runs UPDATE value=1 and COMMIT. What bug is this? Why doesn't row locking during UPDATE fix it automatically?
 
-**Gợi ý:** Đây là lost update từ read–modify–write. Cả hai tính sẵn giá trị 1 trước khi UPDATE; chờ row lock không thay đổi giá trị đã tính ở Java.
+**Hint:** This is a lost update from read–modify–write. Both precomputed 1 before UPDATE; waiting for row locks does not change values already calculated in Java.
 
-### Bài 2. Sửa bằng một câu SQL
+### Exercise 2. Fixing with one SQL statement
 
-Viết một câu UPDATE để hai thao tác tăng độc lập không mất cập nhật.
+Write an UPDATE statement so two independent increments do not lose an update.
 
-**Gợi ý:** **UPDATE test_counters SET value = value + 1 WHERE id = ?**; assert kết quả cuối = số lần commit thành công cộng giá trị ban đầu.
+**Hint:** **`UPDATE test_counters SET value = value + 1 WHERE id = ?`**; assert final value equals successful commits plus initial value.
 
-### Bài 3. Check-then-insert
+### Exercise 3. Check-then-insert
 
-Hai request cùng kiểm tra một email chưa tồn tại, rồi INSERT. Điều kiện SELECT trước INSERT có đủ bảo đảm duy nhất không?
+Two requests both check that an email does not exist, then INSERT. Is SELECT before INSERT enough to guarantee uniqueness?
 
-**Gợi ý:** Không. Có TOCTOU; phải có UNIQUE constraint ở DB, sau đó xử lý 23505 hoặc ON CONFLICT đúng nghiệp vụ.
+**Hint:** No. That has TOCTOU; a DB UNIQUE constraint is needed, handling 23505 or ON CONFLICT per business logic.
 
-### Bài 4. SQLSTATE sau xung đột
+### Exercise 4. SQLSTATE after conflict
 
-Một transaction PostgreSQL nhận 23505 khi INSERT. Có thể tiếp tục SELECT trong cùng transaction rồi COMMIT như chưa lỗi không?
+A PostgreSQL transaction receives 23505 on INSERT. Can it keep running SELECTs in the same transaction and COMMIT as if nothing failed?
 
-**Gợi ý:** Thông thường không; transaction đã abort. Cần rollback hoặc đã thiết kế savepoint phù hợp rồi rollback tới savepoint.
+**Hint:** Normally no; the transaction aborted. Must roll back, or use an intentionally created savepoint and roll back to the savepoint.
 
-### Bài 5. Unique và NULL
+### Exercise 5. Unique and NULL
 
-Một cột email có UNIQUE nhưng cho phép NULL. Hai hàng cùng email=NULL có thể được chèn trên PostgreSQL mặc định không?
+An email column has UNIQUE yet allows NULL. Can two rows with `email=NULL` be inserted by default in PostgreSQL?
 
-**Gợi ý:** Có thể, vì UNIQUE mặc định coi NULL khác nhau. Nếu nghiệp vụ không cho phép, cân nhắc NOT NULL hoặc cấu hình uniqueness phù hợp.
+**Hint:** Yes, because default UNIQUE treats NULLs as distinct. If business rules forbid this, consider NOT NULL or an appropriate uniqueness config.
 
-### Bài 6. Version check
+### Exercise 6. Version check
 
-Hai transaction đọc version=3. T1 UPDATE ... WHERE version=3, tăng version thành 4 rồi commit. T2 UPDATE với version=3 sẽ nhận kết quả gì dưới PostgreSQL READ COMMITTED?
+Two transactions read version=3. T1 runs `UPDATE ... WHERE version=3`, bumping version to 4 and committing. What result does T2's UPDATE with version=3 get under PostgreSQL READ COMMITTED?
 
-**Gợi ý:** Thường **0 hàng được cập nhật** sau khi T1 commit. Service phải trả optimistic conflict hoặc retry toàn nghiệp vụ theo chính sách, không trả thành công.
+**Hint:** Typically **0 rows updated** after T1 commits. The service must return optimistic conflict or retry the whole business operation per policy, never returning success.
 
-### Bài 7. JPA lỗi muộn
+### Exercise 7. Delayed JPA error
 
-Method service sửa một entity managed có @Version rồi trả về. Exception optimistic lock xuất hiện khi nào?
+A service method modifies a managed entity with `@Version` and returns. When does the optimistic lock exception fire?
 
-**Gợi ý:** Có thể tại flush hoặc commit, sau khi method body kết thúc dưới transaction interceptor; test phải chờ transaction hoàn tất.
+**Hint:** Possibly at flush or commit, after the method body exits under the transaction interceptor; tests must wait for the transaction to finish.
 
-### Bài 8. Test sử dụng sleep
+### Exercise 8. Tests using sleep
 
-Test tạo hai thread rồi sleep 100 ms trước khi UPDATE. Vì sao không đáng tin?
+A test spawns two threads and sleeps 100 ms before UPDATE. Why is this unreliable?
 
-**Gợi ý:** Không biết cả hai SELECT đã hoàn tất chưa; lịch trình thay đổi theo môi trường. Dùng latch/barrier với timeout để điều phối mốc cụ thể.
+**Hint:** No guarantee both SELECTs finished; schedules shift across environments. Use latches/barriers with timeouts to coordinate exact milestones.
 
-### Bài 9. Unique test bị kẹt
+### Exercise 9. Stuck unique test
 
-T1 INSERT K rồi đợi T2 INSERT K xong mới COMMIT. T2 cũng đợi INSERT trả về trước khi đi tới barrier. Vì sao có thể treo?
+T1 INSERTs K and waits for T2 to finish INSERT K before COMMIT. T2 also waits for INSERT to return before reaching the barrier. Why can this hang?
 
-**Gợi ý:** T2 đang chờ unique conflict của transaction T1, còn T1 đợi barrier T2. Chỉ đồng bộ trước INSERT và cho transaction thắng quyết định commit.
+**Hint:** T2 is blocked waiting on T1's unique conflict, while T1 waits at the barrier for T2. Sync only before INSERT and let the winning transaction commit.
 
-### Bài 10. Isolation level khác
+### Exercise 10. Different isolation level
 
-Test lost update vốn assert final=1 dưới READ COMMITTED lại thấy 40001 khi chạy trên PostgreSQL REPEATABLE READ. Có chắc DB hỏng?
+A lost update test asserting `final=1` under READ COMMITTED hits `40001` when run on PostgreSQL REPEATABLE READ. Is the DB broken?
 
-**Gợi ý:** Không. REPEATABLE READ có thể phát hiện concurrent update dựa trên snapshot cũ và hủy một transaction. Test phải ghi rõ isolation và kỳ vọng.
+**Hint:** No. REPEATABLE READ can detect concurrent updates against an older snapshot and abort one transaction. Tests must declare isolation and expectations.
 
-### Bài 11. Retry an toàn
+### Exercise 11. Safe retry
 
-Một transaction SERIALIZABLE nhận 40001 sau khi đã SELECT, tính phí rồi UPDATE. Nên retry chỉ UPDATE hay toàn bộ use case?
+A SERIALIZABLE transaction receives `40001` after SELECTing, computing fees, and UPDATEing. Should only the UPDATE retry, or the whole use case?
 
-**Gợi ý:** Retry toàn transaction với dữ liệu đọc mới, kiểm tra lại nghiệp vụ; không tái sử dụng quyết định được tính từ snapshot cũ.
+**Hint:** Retry the entire transaction with freshly read data, re-checking business rules; never reuse decisions computed from a stale snapshot.
 
-### Bài 12. Commit không rõ kết quả
+### Exercise 12. Unknown commit outcome
 
-API tạo đơn nhận SQLException sau khi gửi COMMIT. Có được kết luận đơn chưa được tạo rồi retry với request ID mới không?
+An order-creation API gets an SQLException after sending COMMIT. Can we conclude the order wasn't created and retry with a new request ID?
 
-**Gợi ý:** Không. Commit có thể đã thành công; dùng idempotency key ổn định, tra trạng thái và chống trùng ở DB.
+**Hint:** No. Commit may have succeeded; use a stable idempotency key, check state, and prevent duplicates in the DB.
 
-### Bài 13. Test ngoài transaction
+### Exercise 13. Test outside transaction
 
-Spring test dùng @Transactional ở test method rồi tạo hai thread đọc một fixture được INSERT nhưng chưa commit. Vì sao hai thread có thể không thấy fixture?
+A Spring test puts `@Transactional` on the test method and spawns two threads to read a fixture INSERTed yet uncommitted. Why might both threads fail to see the fixture?
 
-**Gợi ý:** Transaction và connection của test thread không tự truyền sang worker. Fixture cần được commit trước khi hai worker có transaction riêng.
+**Hint:** The test thread's transaction and connection do not propagate to worker threads. Fixtures must commit before workers run in their own transactions.
 
-### Bài 14. Write skew
+### Exercise 14. Write skew
 
-Hai transaction cùng thấy còn hai người trực và mỗi bên cho một người nghỉ. @Version trên từng người có chắc ngăn cả hai commit không?
+Two transactions both see two doctors on call and each sets one off duty. Does `@Version` per doctor guarantee both cannot commit?
 
-**Gợi ý:** Không, vì họ sửa hai hàng khác nhau. Cần kiểm tra bất biến chung qua isolation SERIALIZABLE, khóa chung hoặc mô hình/ràng buộc thích hợp.
+**Hint:** No, because they modify two different rows. Protect the shared invariant via SERIALIZABLE isolation, a shared lock, or an appropriate model/constraint.
 
-## 32. Checklist trước khi chấp nhận test persistence đồng thời
+## 32. Checklist Before Accepting Concurrent Persistence Tests
 
-1. **Bất biến:** xác định rõ kết quả dữ liệu được phép sau mọi transaction.
-2. **DBMS:** dùng PostgreSQL/DBMS và phiên bản phù hợp với nơi triển khai, không suy từ mock.
-3. **Transaction:** hai worker có connection/persistence context riêng, fixture đã commit.
-4. **Isolation:** mức isolation được khai báo, không phụ thuộc mặc định ngầm.
-5. **Lịch thực thi:** latch/barrier đặt đúng chỗ, không dựa vào sleep.
-6. **Timeout:** mọi await/get có deadline; cleanup giải phóng thread, connection và transaction.
-7. **Pool:** số connection đủ cho concurrency, không có test khác chiếm tài nguyên làm sai kết quả.
-8. **Lost update:** thử cả read–modify–write lỗi và UPDATE nguyên tử/version/locking đúng.
-9. **UNIQUE:** có constraint đúng scope tenant/soft-delete/NULL; test 23505 hoặc ON CONFLICT.
-10. **Optimistic:** assert số rows updated hoặc lỗi @Version tại flush/commit.
-11. **Rollback:** transaction lỗi được rollback; không tiếp tục chạy SQL trên transaction PostgreSQL đã abort.
-12. **Retry:** chỉ retry lỗi có thể retry, trong transaction mới, với giới hạn và idempotency.
-13. **Kết quả DB:** dùng connection/context mới để kiểm tra giá trị, version, số hàng và ràng buộc.
-14. **API mapping:** response đúng khi có conflict, không lộ exception và không trả success trước commit.
-15. **Nhiều đường ghi:** batch/native SQL, JPA, API và consumer có cùng chiến lược chống tranh chấp.
-16. **Tái lập:** test chạy nhiều lần, fixture độc lập, logs đủ nhận diện lịch và không chứa secret.
-17. **Sự cố:** có test cho commit response loss, deadlock/serialization failure và đường xử lý retry.
-18. **Bảo mật:** tenant authorization, unique key và trạng thái rollback không cho phép ghi chéo tenant.
+1. **Invariants:** clearly define permissible post-transaction data states.
+2. **DBMS:** use PostgreSQL/DBMS and version matching deployment, never inferring from mocks.
+3. **Transactions:** workers have separate connections/persistence contexts, fixtures are committed.
+4. **Isolation:** isolation level is explicitly set, not left to implicit defaults.
+5. **Schedule:** latches/barriers placed properly, not relying on sleeps.
+6. **Timeouts:** all awaits/gets have deadlines; cleanup releases threads, connections, and transactions.
+7. **Pool:** connection pool sized for concurrency, no other tests consuming slots and skewing results.
+8. **Lost updates:** test both buggy read–modify–write and fixed atomic UPDATE/version/locking.
+9. **UNIQUE:** constraint scoped properly for tenant/soft-delete/NULL; test 23505 or ON CONFLICT.
+10. **Optimistic:** assert updated row counts or `@Version` errors at flush/commit.
+11. **Rollback:** errored transactions roll back; never continue running SQL on an aborted PostgreSQL transaction.
+12. **Retry:** retry only retryable errors in a fresh transaction, bounded and idempotent.
+13. **DB verification:** use a fresh connection/context to check values, versions, row counts, and constraints.
+14. **API mapping:** proper responses on conflict, no leaked exceptions, no success returned before commit.
+15. **Multiple write paths:** batch/native SQL, JPA, API, and consumers share the same contention strategy.
+16. **Reproducibility:** tests pass repeatedly, fixtures isolated, logs trace schedules without secrets.
+17. **Faults:** cover commit response loss, deadlocks/serialization failures, and retry paths.
+18. **Security:** tenant authorization, unique keys, and rollback states forbid cross-tenant writes.
 
-## 33. Tổng kết
+## 33. Summary
 
-**Kiểm thử mất cập nhật, vi phạm duy nhất và xung đột phiên bản** là kiểm thử **hành vi giao dịch thật**, không chỉ số lần gọi repository. Với lost update, tạo lịch để hai transaction cùng đọc trạng thái cũ rồi ghi và kiểm tra bất biến; giải pháp có thể là **UPDATE nguyên tử, khóa hoặc optimistic version**. Với UNIQUE, buộc hai writer tranh cùng khóa, kiểm tra **một hàng cuối cùng** và cách trả **23505/ON CONFLICT**. Với @Version, mỗi worker phải dùng **persistence context độc lập**, xác minh một writer bị từ chối đúng lúc flush/commit thay vì âm thầm ghi đè.
+**Testing lost updates, unique violations, and version conflicts** means testing **real transactional behavior**, not repository call counts. For lost updates, build a schedule forcing two transactions to read stale state before writing and check invariants; fixes include **atomic UPDATEs, locks, or optimistic versions**. For UNIQUE, force two writers to compete for the same key, verifying **one final row** and **23505/ON CONFLICT** handling. For `@Version`, each worker must use an **independent persistence context**, confirming one writer is rejected at flush/commit instead of silently overwriting.
 
-Trong Java, dùng **JUnit 5, PostgreSQL thực, Connection/EntityManager riêng, latch với timeout, transaction rõ ràng và assertion sau COMMIT** để bài test có thể tái lập. Ghi rõ isolation level, SQLSTATE, rollback và retry; không dùng sleep hay mock DB để suy luận về MVCC/locks. Cuối cùng, kết hợp kiểm thử concurrency với **idempotency, authorization, ràng buộc dữ liệu và kiểm tra nghiệp vụ** để tầng persistence không chỉ chạy được khi một request đơn lẻ, mà còn **đúng khi nhiều request đến cùng lúc**.
+In Java, combine **JUnit 5, real PostgreSQL, separate Connections/EntityManagers, latches with timeouts, explicit transactions, and post-COMMIT assertions** for reproducible tests. State isolation levels, SQLSTATEs, rollbacks, and retries explicitly; never rely on sleeps or DB mocks to reason about MVCC/locks. Finally, pair concurrency testing with **idempotency, authorization, data constraints, and business checks** so persistence works not only for a single request, but **remains accurate under concurrent load**.

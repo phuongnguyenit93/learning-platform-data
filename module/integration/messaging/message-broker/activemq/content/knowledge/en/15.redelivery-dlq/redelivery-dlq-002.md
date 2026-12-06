@@ -1,22 +1,22 @@
-# JMSRedelivered, JMSXDeliveryCount và cách nhận biết số lần giao message
+# JMSRedelivered, JMSXDeliveryCount, and Identifying Message Delivery Attempts
 
-> **Chương:** Gửi lại và DLQ  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — thực hành ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS, đặc biệt là acknowledgment, transaction, redelivery, dead-letter và vận hành broker tin cậy.  
-> **Trọng tâm:** Hai dấu hiệu **do JMS provider cung cấp khi consumer nhận message**: `JMSRedelivered` (boolean header) và `JMSXDeliveryCount` (integer property). Bài tập trung vào cách đọc, diễn giải, kiểm tra bằng Java, và tránh quyết định sai khi dùng số lần giao để retry, chuyển DLQ hoặc chống trùng nghiệp vụ.
+> **Chapter:** Redelivery and DLQ  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — practicing ActiveMQ Classic and Artemis in asynchronous communication using queues, topics, routing, and JMS, especially acknowledgment, transactions, redelivery, dead-letter handling, and reliable broker operations.  
+> **Focus:** Two indicators **provided by the JMS provider when a consumer receives a message**: `JMSRedelivered` (boolean header) and `JMSXDeliveryCount` (integer property). This lesson focuses on how to read, interpret, and verify them in Java, and how to avoid wrong decisions when using delivery counts for retries, DLQ routing, or business deduplication.
 
-## 1. Hai dấu hiệu trả lời hai câu hỏi khác nhau
+## 1. Two Indicators Answering Different Questions
 
-Một worker nhận `ChargePayment(paymentId=P-101)` và muốn biết đây có phải lần thử đầu hay một lần giao lại sau lỗi. JMS có hai nguồn thông tin:
+A worker receives `ChargePayment(paymentId=P-101)` and wants to know whether this is the first attempt or a redelivery after an error. JMS offers two pieces of information:
 
-| Dấu hiệu | Nằm ở đâu? | Trả lời câu hỏi | Giá trị thường thấy |
+| Indicator | Where is it? | Question it answers | Typical values |
 |---|---|---|---|
-| `JMSRedelivered` | **Header** tiêu chuẩn của `Message` | Provider có lý do tin rằng message **đã được giao trước đó nhưng chưa được xác nhận** hay không? | `false` ở lần giao đầu; thường `true` khi giao lại |
-| `JMSXDeliveryCount` | **Message property** thuộc nhóm `JMSX`, do provider thiết lập | Provider tính đây là **lần giao thứ mấy** đối với message? | `1` ở lần đầu; `2`, `3`… ở những lần giao tiếp theo |
+| `JMSRedelivered` | Standard `Message` **header** | Does the provider have reason to believe the message **was delivered previously without being acknowledged**? | `false` on first delivery; usually `true` on redelivery |
+| `JMSXDeliveryCount` | Provider-set `JMSX` **message property** | Which **delivery attempt number** does the provider count this as for the message? | `1` on first delivery; `2`, `3`… on subsequent deliveries |
 
-Trong code Java, phải gọi **hai API khác nhau**:
+In Java code, you must call **two different APIs**:
 
 ```java
-// javax.jms.Message hoặc jakarta.jms.Message:
+// javax.jms.Message or jakarta.jms.Message:
 boolean redelivered = message.getJMSRedelivered();
 
 boolean hasCount = message.propertyExists("JMSXDeliveryCount");
@@ -25,36 +25,36 @@ Integer deliveryCount = hasCount
         : null;
 ```
 
-Không có `message.getJMSXDeliveryCount()` trong API JMS chuẩn. Ngược lại, không dùng `getBooleanProperty("JMSRedelivered")` để đọc header: `JMSRedelivered` **không phải** một application property.
+There is no `message.getJMSXDeliveryCount()` in the standard JMS API. Conversely, do not use `getBooleanProperty("JMSRedelivered")` to read the header: `JMSRedelivered` is **not** an application property.
 
-**JMS 2.0/Jakarta Messaging yêu cầu provider cung cấp `JMSXDeliveryCount` cho message giao tới consumer, với số đếm bắt đầu bằng 1.** Khi làm việc với provider/client JMS cũ, bridge protocol hoặc hệ thống hỗn hợp, vẫn nên kiểm tra `propertyExists` rồi mới đọc để có đường xử lý rõ ràng nếu thuộc tính không xuất hiện.
+**JMS 2.0/Jakarta Messaging requires providers to supply `JMSXDeliveryCount` on messages delivered to consumers, starting at 1.** When working with older JMS providers/clients, protocol bridges, or mixed systems, still check `propertyExists` before reading so you have a clear handling path if the property is absent.
 
-### 1.1. Ví dụ vòng đời khi transaction bị rollback
+### 1.1. Lifecycle Example When a Transaction Rolls Back
 
-Giả sử queue chỉ có một message `P-101`, worker dùng **transacted JMS Session**, broker không chuyển DLQ trước lượt thứ ba:
+Suppose the queue contains only one message `P-101`, the worker uses a **transacted JMS Session**, and the broker does not move to DLQ before the third attempt:
 
 ```mermaid
 sequenceDiagram
     participant B as Broker
     participant C as JMS Consumer
     participant H as Business Handler
-    B->>C: Lần giao 1: redelivered=false, count=1
+    B->>C: Delivery 1: redelivered=false, count=1
     C->>H: Process P-101
-    H-->>C: Lỗi tạm thời
+    H-->>C: Transient error
     C->>B: Session.rollback()
-    Note over B: Message còn nghĩa vụ giao lại<br/>có thể chờ redelivery delay
-    B->>C: Lần giao 2: redelivered=true, count=2
+    Note over B: Message still requires redelivery<br/>may wait for redelivery delay
+    B->>C: Delivery 2: redelivered=true, count=2
     C->>H: Process P-101
-    H-->>C: Lỗi tạm thời
+    H-->>C: Transient error
     C->>B: Session.rollback()
-    B->>C: Lần giao 3: redelivered=true, count=3
+    B->>C: Delivery 3: redelivered=true, count=3
     C->>H: Process P-101
-    H-->>C: Thành công
+    H-->>C: Success
     C->>B: Session.commit() (ack)
-    Note over B: Message được xác nhận<br/>không còn ở queue đang chờ
+    Note over B: Message acknowledged<br/>no longer waiting in queue
 ```
 
-Trong một lần thử nghiệm không có prefetch/reconnect/HA phức tạp, log có thể là:
+In a test run without complex prefetch/reconnect/HA, logs may look like:
 
 ```text
 DELIVERED businessId=P-101 JMSRedelivered=false JMSXDeliveryCount=1
@@ -65,111 +65,111 @@ DELIVERED businessId=P-101 JMSRedelivered=true  JMSXDeliveryCount=3
 COMMIT
 ```
 
-Đây là **kết quả điển hình để kiểm thử**, không phải bảo đảm mọi broker sẽ giữ chính xác số đếm đó qua mọi loại mất điện, thay broker hay cơ chế bridge. Đặc biệt, số đếm là **thông tin giao message của provider**, không phải đồng hồ tuyệt đối đếm số lần nghiệp vụ thực hiện tác dụng phụ.
+This is a **typical result for testing**, not a guarantee that every broker will preserve that exact count across every power loss, broker swap, or bridge mechanism. In particular, the count is **provider message delivery information**, not an absolute clock counting how many times business logic executed side effects.
 
-## 2. Phân biệt delivery attempt, retry và processing attempt
+## 2. Distinguishing Delivery Attempt, Retry, and Processing Attempt
 
-Trong một luồng message đáng tin cậy, thường có **ít nhất bốn bộ đếm khác nhau**:
+In a reliable messaging flow, there are usually **at least four different counters**:
 
-| Khái niệm | Ai tăng? | Ví dụ | Có bằng `JMSXDeliveryCount`? |
+| Concept | Who increments it? | Example | Equals `JMSXDeliveryCount`? |
 |---|---|---|---|
-| **Broker delivery attempt** | JMS provider/broker khi giao message | Lần gửi message tới consumer 1, 2, 3 | Thường được phản ánh, nhưng tùy tình huống runtime |
-| **Application handler attempt** | Ứng dụng khi handler bắt đầu thực thi | `processPayment()` được gọi bao nhiêu lần | **Không chắc** |
-| **Business operation attempt** | Dịch vụ/database/API bên ngoài | Số lần request charge tới payment gateway | **Không chắc** |
-| **Producer publish retry** | Producer khi gửi lại event/command | `send(P-101)` được gọi hai lần vì timeout | **Không chắc**; có thể là hai JMS message khác nhau |
+| **Broker delivery attempt** | JMS provider/broker when delivering a message | Sending message to consumer 1, 2, 3 | Often reflected, depending on runtime conditions |
+| **Application handler attempt** | Application when handler starts executing | How many times `processPayment()` was invoked | **Not guaranteed** |
+| **Business operation attempt** | External service/database/API | Number of charge requests sent to payment gateway | **Not guaranteed** |
+| **Producer publish retry** | Producer when resending an event/command | `send(P-101)` called twice due to timeout | **No**; may be two distinct JMS messages |
 
-Một message có thể được broker dispatch/prefetch nhưng ứng dụng **chưa kịp gọi handler**. Nếu consumer chết, message có thể được phát lại. Bộ đếm delivery tăng dù handler chưa từng chạy. Trường hợp ngược lại, một handler có thể gọi API ngoài hai lần trong **một lần** nhận message. Hơn nữa, producer có thể gửi trùng **hai JMS message khác nhau** cho cùng một `paymentId`: cả hai cùng có `JMSXDeliveryCount=1` nhưng nghiệp vụ đã bị yêu cầu hai lần.
+A message can be dispatched/prefetched by the broker before the application **even invokes the handler**. If the consumer dies, the message can be redelivered. The delivery counter increases even though the handler never ran. Conversely, a handler can call an external API twice within **one** message receive. Furthermore, a producer may publish **two different JMS messages** for the same `paymentId`: both have `JMSXDeliveryCount=1`, yet business processing was requested twice.
 
-Ví dụ dễ nhầm:
+An easily confused example:
 
 ```text
-Producer gửi MessageID=A (paymentId=P-101)
-    → Worker nhận: JMSXDeliveryCount=1
-    → Ghi DB thành công nhưng crash trước JMS commit
-    → Broker giao lại MessageID=A: JMSXDeliveryCount=2
+Producer sends MessageID=A (paymentId=P-101)
+    → Worker receives: JMSXDeliveryCount=1
+    → Writes DB successfully but crashes before JMS commit
+    → Broker redelivers MessageID=A: JMSXDeliveryCount=2
 
-Producer bị timeout và gửi lại cùng paymentId=P-101
-    → Tạo MessageID=B
-    → Worker nhận MessageID=B: JMSXDeliveryCount=1
+Producer times out and resends the same paymentId=P-101
+    → Creates MessageID=B
+    → Worker receives MessageID=B: JMSXDeliveryCount=1
 ```
 
-**Từ góc nhìn nghiệp vụ**, có thể đã có ba lần tiếp cận xử lý một payment. Nhưng **không có** một JMS delivery count duy nhất đếm được cả MessageID A lẫn B.
+**From a business perspective**, there may have been three attempts to process a single payment. Yet there is **no** single JMS delivery count covering both MessageID A and B.
 
-### 2.1. Có thể lấy “số retry” bằng `count - 1` không?
+### 2.1. Can You Compute "Retry Count" as `count - 1`?
 
-Trong một chuỗi giao nhận liên tục **của cùng message và cùng provider**, `count=1` là lượt đầu và `count-1` thường là số lượt giao lại đã xảy ra trước lượt hiện tại:
+In a continuous delivery sequence **of the same message on the same provider**, `count=1` is the first attempt and `count-1` is usually the number of redeliveries that occurred prior to the current delivery:
 
-- `count=1` → lượt đầu, chưa thấy delivery trước đó.
-- `count=2` → đây là lượt giao thứ hai (một lượt trước).
-- `count=4` → đây là lượt thứ tư (ba lượt trước).
+- `count=1` → first attempt, no prior delivery observed.
+- `count=2` → second delivery (one prior attempt).
+- `count=4` → fourth attempt (three prior attempts).
 
-Nhưng không nên tự đặt tên biến `retryCount` cho `JMSXDeliveryCount`: nó **đếm cả lượt đầu**, còn giới hạn “số redelivery tối đa” của từng provider có thể loại trừ lượt đầu. Đặc biệt sau broker crash, failover, bridge hoặc DLQ replay, số đếm có thể không tương ứng với lịch sử nghiệp vụ kỳ vọng.
+However, do not name a variable `retryCount` for `JMSXDeliveryCount`: it **includes the first attempt**, whereas each provider's "maximum redeliveries" limit may exclude the first attempt. Especially after broker crash, failover, bridging, or DLQ replay, the count may not match the expected business history.
 
-Đặt tên rõ hơn:
+Use clearer naming:
 
 ```java
 int providerDeliveryAttempt = message.getIntProperty("JMSXDeliveryCount");
 int earlierDeliveries = Math.max(0, providerDeliveryAttempt - 1);
 ```
 
-Dòng thứ hai chỉ là **diễn giải cục bộ** khi property hợp lệ và provider duy trì count như đã giả định; đừng dùng giá trị này làm audit trail nghiệp vụ duy nhất.
+The second line is only a **local interpretation** when the property is valid and the provider maintains the count as assumed; do not use this value as the sole business audit trail.
 
-## 3. Khi nào `JMSRedelivered` trở thành `true`?
+## 3. When Does `JMSRedelivered` Become `true`?
 
-Về ý nghĩa, provider đặt `JMSRedelivered=true` nếu có lý do tin rằng message đã đến consumer trước đó nhưng **chưa được ack hoàn tất**.
+Semantically, the provider sets `JMSRedelivered=true` if it has reason to believe the message reached a consumer previously but **was not fully acknowledged**.
 
-Một số nguyên nhân thường gặp:
+Common causes:
 
-1. Consumer dùng `SESSION_TRANSACTED`, nhận message rồi gọi `Session.rollback()` / `JMSContext.rollback()`.
-2. Consumer dùng session **không transacted**, chưa ack, rồi gọi `Session.recover()` khi API cho phép.
-3. Consumer hoặc connection bị đóng/mất kết nối khi message đã được dispatch nhưng chưa ack.
-4. Broker restart/failover sau khi đã dispatch message chưa xác nhận và cần phục hồi việc giao.
-5. Consumer nhận message nhưng không commit trước khi worker/process chết.
+1. Consumer uses `SESSION_TRANSACTED`, receives a message, and calls `Session.rollback()` / `JMSContext.rollback()`.
+2. Consumer uses a **non-transacted** session without ACKing, and calls `Session.recover()` where permitted by the API.
+3. Consumer or connection closes/disconnects while messages were dispatched but unacknowledged.
+4. Broker restart/failover occurs after dispatching unacknowledged messages that require redelivery recovery.
+5. Consumer receives a message but fails to commit before the worker/process dies.
 
-**Đừng đồng nhất sự kiện lỗi của application với sự kiện redelivery.** Ví dụ:
+**Do not equate an application error event with a redelivery event.** For example:
 
-- Worker nhận message ở `AUTO_ACKNOWLEDGE` bằng `receive()`; khi lời gọi trả thành công, provider có thể đã ack. Lỗi xử lý nghiệp vụ phát sinh **sau đó** không nhất thiết tạo redelivery.
-- Worker trong transacted Session ném exception nhưng bắt lỗi rồi **vẫn gọi `commit()`**: message đã được ack hợp lệ theo broker, không còn để giao lại.
-- Một message được giao lần thứ hai vì **producer tạo JMS message mới**, không phải redelivery của message cũ; `JMSRedelivered` trên message mới có thể vẫn là `false`.
+- A worker receives a message under `AUTO_ACKNOWLEDGE` via `receive()`; once the call returns successfully, the provider may already have ACKed it. A business error thrown **afterward** does not necessarily trigger redelivery.
+- A worker in a transacted Session catches an exception and **still calls `commit()`**: the message is validly acknowledged from the broker's perspective and will not be redelivered.
+- A message is delivered a second time because the **producer created a new JMS message**, not a redelivery of the old message; `JMSRedelivered` on the new message may still be `false`.
 
-### 3.1. Bảng tình huống
+### 3.1. Scenario Table
 
-| Sự kiện | Có thể redeliver cùng JMS message? | Dấu hiệu kỳ vọng |
+| Event | Can the same JMS message be redelivered? | Expected signals |
 |---|---|---|
-| `Session.rollback()` sau `receive` trong transacted Session | Có | `JMSRedelivered=true`, count tăng ở lần giao sau |
-| `Session.recover()` ở session không giao dịch có delivery chưa ack | Có | Tương tự, tùy provider và thứ tự giao |
-| Consumer crash trước ack/commit | Có | Lần tiếp theo thường có redelivery flag/count |
-| Consumer commit thành công rồi ứng dụng crash | Thường **không** phải giao lại message đó | Queue đã xác nhận message |
-| Producer gửi lại cùng payload thành message mới | Có **message mới**, không phải redelivery cũ | Có thể count=1, redelivered=false |
-| Message hết TTL và bị expiry/discard | Không còn giao thông thường | Không có lần nhận mới; phải xem expiry metrics |
-| Broker chuyển poison message vào DLQ | Không còn trong queue nguồn như trước | Kiểm tra DLQ; metadata khi đọc DLQ có thể khác |
-| Message được dispatch nhưng chưa vào handler vì prefetch | Có thể phát lại sau khi consumer chết | Count có thể tăng dù handler attempt chưa tăng |
+| `Session.rollback()` after `receive` in transacted Session | Yes | `JMSRedelivered=true`, count increases on next delivery |
+| `Session.recover()` in non-transacted session with unacknowledged deliveries | Yes | Similar, depending on provider and delivery order |
+| Consumer crashes before ack/commit | Yes | Next delivery typically has redelivery flag/count |
+| Consumer commits successfully then application crashes | Usually **not** a redelivery of that message | Queue already acknowledged the message |
+| Producer resends same payload as a new message | **New message**, not redelivery of old one | May have count=1, redelivered=false |
+| Message TTL expires and is expired/discarded | No longer delivered normally | No new receive; check expiry metrics |
+| Broker moves poison message to DLQ | No longer in source queue as before | Inspect DLQ; metadata when reading DLQ may differ |
+| Message dispatched but did not enter handler due to prefetch | May be redelivered after consumer dies | Count may rise even though handler attempt did not |
 
-### 3.2. Hai dấu hiệu có bắt buộc luôn nhất quán?
+### 3.2. Must the Two Indicators Always Be Consistent?
 
-Trong một provider thực hiện đầy đủ và vận hành bình thường, **`JMSXDeliveryCount >= 2` và `JMSRedelivered=true` thường đi cùng nhau**. Khi phát hiện:
+In a fully compliant provider operating normally, **`JMSXDeliveryCount >= 2` and `JMSRedelivered=true` usually appear together**. If you observe:
 
 ```text
 JMSRedelivered=false, JMSXDeliveryCount=3
-hoặc
+or
 JMSRedelivered=true, JMSXDeliveryCount=1
 ```
 
-không nên âm thầm sửa count hoặc xóa message. Hãy ghi log cả hai và kiểm tra:
+do not silently rewrite the count or delete the message. Log both and check:
 
-- Broker/client version, loại giao thức và bridge nếu có.
-- Message từng được chuyển DLQ, replay bằng producer mới hay được copy sang destination khác.
-- Broker restart/failover hoặc persistence của delivery count.
-- Khả năng provider không cung cấp property, hoặc client gặp lỗi chuyển kiểu dữ liệu.
-- Đây là metadata quan sát trên `QueueBrowser` hay **message thực sự được `receive()`**?
+- Broker/client version, protocol type, and any bridge in use.
+- Whether the message was moved to a DLQ, replayed via a new producer, or copied to another destination.
+- Broker restart/failover or delivery count persistence.
+- Whether the provider omits the property or the client encountered a type-conversion error.
+- Is this metadata observed via `QueueBrowser` or a **message actually fetched with `receive()`**?
 
-Điểm mấu chốt: **không suy ra count chính xác chỉ từ boolean `JMSRedelivered`**. Nó không biểu đạt lần 2, 3 hay 100.
+Key takeaway: **do not infer an exact count solely from the boolean `JMSRedelivered`**. It cannot distinguish attempt 2, 3, or 100.
 
-## 4. Đọc hai giá trị đúng cách và ghi log đủ để chẩn đoán
+## 4. Reading Both Values Properly and Logging Enough for Diagnostics
 
-### 4.1. Java JMS 1.1/2.0 với `javax.jms`
+### 4.1. Java JMS 1.1/2.0 with `javax.jms`
 
-Đoạn xử lý an toàn với cả provider cũ:
+Safe handling even for older providers:
 
 ```java
 import javax.jms.JMSException;
@@ -196,32 +196,32 @@ static void logAttempt(Message message) throws JMSException {
 }
 ```
 
-Với Jakarta Messaging 3.x, thay import thành `jakarta.jms.Message`/`jakarta.jms.JMSException`; **phương thức đọc giống nhau**.
+For Jakarta Messaging 3.x, change the imports to `jakarta.jms.Message`/`jakarta.jms.JMSException`; **the getter methods are identical**.
 
-**Đừng để lỗi log làm thay đổi semantics xử lý:** `getIntProperty` có thể ném exception nếu provider/bridge đặt dữ liệu không có kiểu chuyển được. Trong handler production, log diagnostic phải không vô tình che mất exception chính, và nếu không đọc được metadata thì đánh dấu `unknown` rồi xử lý theo chính sách an toàn.
+**Do not let a logging error alter processing semantics:** `getIntProperty` can throw an exception if a provider/bridge wrote an incompatible type. In production handlers, diagnostic logging must not accidentally mask the primary exception, and if metadata cannot be read, mark it `unknown` and continue under safe handling rules.
 
-### 4.2. Phân biệt header, property và application metadata
+### 4.2. Distinguishing Headers, Properties, and Application Metadata
 
-| Trường | Nguồn | Nên dùng để làm gì? |
+| Field | Source | What should it be used for? |
 |---|---|---|
-| `JMSMessageID` | Provider gán khi send | Theo vết một **JMS message**; không thay business ID |
-| `JMSRedelivered` | Provider cập nhật khi giao | Nhận diện lần giao **có khả năng** là giao lại |
-| `JMSXDeliveryCount` | Provider cập nhật khi giao | Nhận biết **thứ tự lượt giao** theo provider |
-| `JMSCorrelationID` | Producer/application hoặc request-reply convention | Liên kết các message trong flow |
-| `businessId` / `eventId` | **Ứng dụng** gán và giữ ổn định | Idempotency, audit, đối chiếu retries/re-publish |
-| `JMSXGroupID` | Ứng dụng gán nếu dùng message groups | Giữ một nhóm message cùng khóa vào consumer phù hợp; **không** phải delivery count |
+| `JMSMessageID` | Assigned by provider on send | Tracing a **JMS message**; does not replace business ID |
+| `JMSRedelivered` | Updated by provider on delivery | Identifying a delivery that is **likely** a redelivery |
+| `JMSXDeliveryCount` | Updated by provider on delivery | Identifying the **delivery sequence number** per provider |
+| `JMSCorrelationID` | Producer/application or request-reply convention | Linking messages across a flow |
+| `businessId` / `eventId` | Assigned and kept stable by **application** | Idempotency, audit, correlating retries/re-publishes |
+| `JMSXGroupID` | Assigned by application when using message groups | Keeping a group of messages with the same key on an appropriate consumer; **not** a delivery count |
 
-Không tự gán:
+Do not set these yourself:
 
 ```java
-// KHÔNG làm như sau:
+// DO NOT do this:
 message.setIntProperty("JMSXDeliveryCount", 7);
 message.setJMSRedelivered(true);
 ```
 
-Hai trường trên mô tả trạng thái giao message do **provider quản lý**. Producer không nên giả mạo giá trị để điều khiển retry. Dù API cho phép sửa một số header trên đối tượng `Message` trước khi gửi, đó không phải cách cấu hình broker redelivery hoặc cung cấp số đếm tin cậy.
+These two fields describe **provider-managed** delivery state. Producers should not spoof values to control retries. Even if the API allows modifying some headers on a `Message` object before sending, that is not how you configure broker redelivery or provide reliable counts.
 
-### 4.3. Log tối thiểu cho một delivery
+### 4.3. Minimal Log for a Delivery
 
 ```text
 timestamp=...
@@ -238,64 +238,64 @@ handlerResult=TRANSIENT_FAILURE
 transactionResult=ROLLBACK_RETURNED
 ```
 
-Một dòng log “DeliveryCount=3, business charged three times” là **suy luận sai**. Chỉ khi đối chiếu application transaction và trạng thái gateway/DB mới biết charge đã chạy bao nhiêu lần.
+A log line claiming "DeliveryCount=3, business charged three times" is a **wrong inference**. Only by checking the application transaction and gateway/DB state can you know how many times the charge actually ran.
 
-## 5. Các nhân tố làm số đếm khác mong đợi
+## 5. Factors That Cause Counts to Differ from Expectations
 
-### 5.1. Prefetch và việc message đã dispatch trước handler
+### 5.1. Prefetch and Messages Dispatched Before the Handler Runs
 
-Với ActiveMQ Classic, client OpenWire thường có **prefetch**: broker cấp nhiều message cho client trong khi handler mới xử lý một message. Nếu worker chết:
+With ActiveMQ Classic, OpenWire clients typically use **prefetch**: the broker dispatches multiple messages to the client while the handler is processing only one. If the worker dies:
 
 ```text
 Broker ──dispatch──► Client buffer [M1, M2, M3]
                               │
-                              └── Handler chỉ kịp chạy M1
+                              └── Handler only got to run M1
                        process crash
-Broker cần phát lại M1, M2, M3 chưa ack
+Broker must redeliver unacknowledged M1, M2, M3
 ```
 
-Tùy provider, thời điểm cập nhật count và recovery, `M2`/`M3` có thể xuất hiện với dấu hiệu redelivery dù **application handler chưa từng chạy** cho chúng. Đây là lý do quan trọng nhất để **không biến JMSXDeliveryCount thành bộ đếm handler retry**.
+Depending on the provider, count update timing, and recovery, `M2`/`M3` may arrive with redelivery indicators even though **the application handler never ran** for them. This is the most important reason **not to turn `JMSXDeliveryCount` into a handler retry counter**.
 
-Để lab dễ đo, có thể giảm queue prefetch trên Classic client. Tuy nhiên production không nên hạ prefetch xuống 1 mà không đo throughput/latency và hiểu tác động đến cân bằng tải.
+To make lab measurements easier, you can reduce queue prefetch on a Classic client. However, in production do not drop prefetch to 1 without measuring throughput/latency and understanding load-balancing impacts.
 
-### 5.2. Restart/failover và persistence của count
+### 5.2. Restart/Failover and Count Persistence
 
-Một số broker chỉ ghi delivery count xuống store tại những mốc nhất định để giảm chi phí I/O. Sau broker crash, **delivery count có thể thấp hơn số dispatch từng xảy ra trên thực tế** nếu thông tin chưa được ghi bền vững.
+Some brokers flush delivery counts to store only at specific checkpoints to reduce I/O cost. After a broker crash, **the delivery count may be lower than the number of dispatches that actually occurred** if the count was not persisted durably.
 
-**Artemis** có tùy chọn `persist-delivery-count-before-delivery` để cân nhắc ghi bền vững delivery count trước khi phát message. Việc bật tùy chọn này có thể tăng write I/O/latency; không chỉnh chỉ để “làm số đẹp” nếu chưa đo chi phí và kiểm tra behavior theo phiên bản. Quan sát default thực tế trong broker configuration đang chạy, không suy từ một snippet config rời rạc.
+**Artemis** provides the `persist-delivery-count-before-delivery` option to consider persisting delivery counts before dispatching a message. Enabling it can increase write I/O/latency; do not flip it just to "make numbers look tidy" without measuring overhead and checking version behavior. Observe the actual defaults in the running broker configuration rather than guessing from an isolated config snippet.
 
-Với **Classic**, redelivery policy và trạng thái consumer/client OpenWire ảnh hưởng cách phát lại, trong khi broker journal/queue state quyết định recovery sau sự cố. Không mặc định mọi giá trị JMSX được giữ nguyên xuyên network connector hoặc chuyển message vào DLQ bằng công cụ quản trị.
+In **Classic**, redelivery policy and OpenWire client/consumer state affect redelivery behavior, while the broker journal/queue state determines recovery after an outage. Do not assume all JMSX values are preserved across network connectors or when moving messages into a DLQ with admin tools.
 
-### 5.3. Thay broker hoặc replay bằng cách gửi message mới
+### 5.3. Changing Brokers or Replaying by Sending a New Message
 
-Nếu đội vận hành lấy payload trong DLQ rồi **tạo một JMS TextMessage mới** để gửi về queue gốc, đó là một message mới theo góc nhìn provider. `JMSXDeliveryCount` có thể quay về 1, `JMSMessageID` có thể đổi, dù `businessId` vẫn là payment cũ.
+If operations takes a payload from the DLQ and **creates a new JMS TextMessage** to send back to the original queue, it is a brand-new message from the provider's perspective. `JMSXDeliveryCount` can reset to 1 and `JMSMessageID` can change, even though `businessId` is still the old payment.
 
-Quy trình replay cần lưu cả:
+Replay procedures should preserve:
 
-- `originalJmsMessageId` (nếu cần forensic).
-- `businessId` / `eventId` ổn định.
-- `replayBatchId`, ai duyệt replay, nguyên nhân.
-- `originalDeliveryCount` như **thông tin tham khảo**, không làm ngưỡng logic sống còn.
-- Quy tắc idempotency và giới hạn số lần replay cho nghiệp vụ.
+- `originalJmsMessageId` (for forensics if needed).
+- Stable `businessId` / `eventId`.
+- `replayBatchId`, who approved the replay, and reason.
+- `originalDeliveryCount` as **reference info**, not as a critical logic threshold.
+- Idempotency rules and per-business replay limits.
 
-### 5.4. Topic: mỗi subscription có ngữ cảnh giao nhận riêng
+### 5.4. Topics: Each Subscription Has Its Own Delivery Context
 
-Với topic và nhiều durable subscriptions, cùng một event publish có thể được lưu/dispatch cho nhiều **subscription queues** khác nhau. Subscriber A rollback 3 lần **không có nghĩa** subscriber B cũng có 3 lần giao. Đánh giá `JMSXDeliveryCount` trong **ngữ cảnh consumer/subscription** chứ không cộng vào một “số retry toàn cục của event”.
+With topics and multiple durable subscriptions, a single published event may be stored/dispatched to multiple distinct **subscription queues**. Subscriber A rolling back 3 times **does not mean** Subscriber B also had 3 deliveries. Evaluate `JMSXDeliveryCount` in the **consumer/subscription context** rather than summing into a "global event retry count."
 
-Với subscriber non-durable offline, message không có backlog để nhận trong những thời điểm nhất định; không thể hỏi `JMSXDeliveryCount` của một message chưa từng được lưu/nhận cho subscription đó.
+With an offline non-durable subscriber, messages have no backlog during disconnected periods; you cannot ask for `JMSXDeliveryCount` of a message never stored/received for that subscription.
 
-## 6. Lab Java: thấy rõ 1 → 2 → 3 mà không dựa vào suy đoán
+## 6. Java Lab: Clearly Observing 1 → 2 → 3 Without Guessing
 
-Lab sử dụng **ActiveMQ Classic JMS client 5.19.12** (`javax.jms` + OpenWire). Broker có thể là:
+The lab uses **ActiveMQ Classic JMS client 5.19.12** (`javax.jms` + OpenWire). The broker can be:
 
-- **ActiveMQ Classic** nhận OpenWire tại `tcp://127.0.0.1:61616`; hoặc
-- **Apache Artemis** bật OpenWire acceptor và có anycast queue phù hợp.
+- **ActiveMQ Classic** accepting OpenWire at `tcp://127.0.0.1:61616`; or
+- **Apache Artemis** with an OpenWire acceptor enabled and an appropriate anycast queue.
 
-Trong bài, ta chỉ dùng **một broker mỗi lượt chạy**. Một queue tên khác nhau cho từng `runId` giúp không lẫn message của test khác và tránh xóa dữ liệu cũ.
+In this lesson, we use **one broker per run**. A different queue name for each `runId` avoids mixing messages from other tests and avoids deleting old data.
 
-### 6.1. Maven dependency
+### 6.1. Maven Dependency
 
-Tạo project lab độc lập với `pom.xml`:
+Create a standalone lab project with `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -337,11 +337,11 @@ Tạo project lab độc lập với `pom.xml`:
 </project>
 ```
 
-Giữ nguyên `activemq-client` và `javax.jms` nếu muốn thử **cùng OpenWire client** với cả Classic/Artemis. Muốn dùng Artemis native Jakarta JMS thì chuyển dependency sang `artemis-jakarta-client`, dùng `jakarta.jms` và factory của Artemis; không trộn hai namespace trong một source file.
+Keep `activemq-client` and `javax.jms` if you want to test **the same OpenWire client** against both Classic and Artemis. To use Artemis native Jakarta JMS, switch the dependency to `artemis-jakarta-client` and use `jakarta.jms` with the Artemis factory; do not mix both namespaces in one source file.
 
-### 6.2. Chương trình `DeliveryAttemptsLab.java`
+### 6.2. Program `DeliveryAttemptsLab.java`
 
-Tạo `src/main/java/demo/DeliveryAttemptsLab.java`:
+Create `src/main/java/demo/DeliveryAttemptsLab.java`:
 
 ```java
 package demo;
@@ -380,8 +380,8 @@ public final class DeliveryAttemptsLab {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
 
-        // Chính sách của CLASSIC OPENWIRE CLIENT cho lab.
-        // Đây không phải cấu hình max-delivery-attempts của Artemis.
+        // CLASSIC OPENWIRE CLIENT policy for the lab.
+        // This is not Artemis max-delivery-attempts configuration.
         RedeliveryPolicy policy = new RedeliveryPolicy();
         policy.setInitialRedeliveryDelay(250L);
         policy.setRedeliveryDelay(250L);
@@ -475,9 +475,9 @@ public final class DeliveryAttemptsLab {
         }
     }
 
-    // Hai bản sao của CHÍNH message đó? Không.
-    // Chỉ có một message được gửi trước đó; cùng consumer session
-    // nhận rồi rollback, broker mới quyết định redeliver.
+    // Two copies of the SAME message? No.
+    // Only one message was sent earlier; the same consumer session
+    // receives and rolls back, so the broker decides to redeliver.
     private static void trace(Connection connection,
                               String queueName, int rollbacks)
             throws JMSException {
@@ -504,7 +504,7 @@ public final class DeliveryAttemptsLab {
                         session.rollback();
                         System.out.println("ROLLBACK #" + localReceive);
                     } else {
-                        // Chỉ chốt khi đã quan sát đủ lượt.
+                        // Commit only after observing enough deliveries.
                         session.commit();
                         System.out.println("COMMIT after last receive");
                     }
@@ -520,8 +520,8 @@ public final class DeliveryAttemptsLab {
         }
     }
 
-    // Cố ý không commit để quan sát policy retry/DLQ.
-    // Chỉ chạy trên queue lab, giới hạn số lượt hữu hạn.
+    // Intentionally never commit to observe retry/DLQ policy.
+    // Run only on a lab queue, bounded to a finite number of iterations.
     private static void poison(Connection connection, String queueName,
                                int maxReceives) throws JMSException {
         Session session =
@@ -616,20 +616,20 @@ public final class DeliveryAttemptsLab {
 }
 ```
 
-**Lưu ý về tính đúng của ví dụ:**
+**Notes on the correctness of the example:**
 
-- Mỗi `runId` tạo một queue khác nhau, chẳng hạn `lab.delivery.attempts.caseA`. Broker cần cho phép tạo queue tự động hoặc quản trị viên tạo queue tương ứng trước khi chạy. Trên Artemis OpenWire, queue tương ứng phải được định tuyến kiểu anycast.
-- `send` tạo **một** `TextMessage` với `DeliveryMode.PERSISTENT` và commit producer transaction, để thử rollback mà không nhầm với message chưa được gửi thành công.
-- `trace` dùng một **transacted Session** và nhận lại cùng queue. Sau mỗi `rollback()`, lần receive sau có thể là redelivery; khi đủ lượt thì commit để dọn queue lab.
-- `poison` chỉ dành cho thí nghiệm DLQ, cố tình rollback và giới hạn số lần receive để không treo vô hạn. Nó **không** tự cấu hình DLQ: phải bật policy ở broker.
-- `RedeliveryPolicy` ở đây thuộc **Classic OpenWire client**. Nếu kết nối Artemis, broker còn có `max-delivery-attempts`, `redelivery-delay` và policy riêng; không coi thiết lập client là cách duy nhất kiểm soát số lần giao.
-- `LOCAL_RECEIVE` chỉ đếm **số lần lời gọi `receive()` thành công trong tiến trình thử nghiệm hiện tại**. Nó không thay `JMSXDeliveryCount` và sẽ bắt đầu lại từ 1 khi chạy JVM mới.
-- `browse` chỉ kiểm tra message đang chờ. **Không sử dụng browser làm nguồn đếm delivery**: các thuộc tính liên quan dispatch có thể không có ý nghĩa như khi consumer thực sự nhận; browser cũng có thể không thấy message in-flight.
-- Nếu `commit()` gặp sự cố mạng, kết quả có thể chưa rõ; không kết luận message đã ack hoặc đã rollback chỉ vì exception.
+- Each `runId` uses a distinct queue, such as `lab.delivery.attempts.caseA`. The broker must allow auto-creation of queues or an administrator must create the corresponding queue beforehand. On Artemis OpenWire, the corresponding queue must use anycast routing.
+- `send` creates **one** `TextMessage` with `DeliveryMode.PERSISTENT` and commits the producer transaction so rollback testing is not confused with an unsent message.
+- `trace` uses a **transacted Session** and receives from the same queue. After each `rollback()`, the next receive may be a redelivery; once enough deliveries are observed, it commits to clean up the lab queue.
+- `poison` is strictly for DLQ experiments, intentionally rolling back and bounding receives so it does not hang forever. It does **not** configure a DLQ itself: the policy must be enabled on the broker.
+- `RedeliveryPolicy` here belongs to the **Classic OpenWire client**. If connecting to Artemis, the broker also has `max-delivery-attempts`, `redelivery-delay`, and its own policies; do not treat client settings as the sole way delivery limits are controlled.
+- `LOCAL_RECEIVE` only counts **successful `receive()` calls in the current test process**. It does not replace `JMSXDeliveryCount` and restarts from 1 in a new JVM run.
+- `browse` only inspects waiting messages. **Do not use a browser as a source for counting deliveries**: dispatch-related properties may not carry the same meaning as on an actually received message, and a browser may not see in-flight messages.
+- If `commit()` encounters a network error, the outcome may be ambiguous; do not conclude a message was ACKed or rolled back solely from an exception.
 
-### 6.3. Kịch bản A: rollback hai lần, commit lần thứ ba
+### 6.3. Scenario A: Roll Back Twice, Commit on the Third Attempt
 
-Đặt endpoint và tài khoản **lab** trong shell.
+Set the **lab** endpoint and credentials in your shell.
 
 Bash:
 
@@ -647,9 +647,9 @@ $env:BROKER_USER = 'labuser'
 $env:BROKER_PASSWORD = 'lab-only-password'
 ```
 
-Nếu broker thử nghiệm cho phép kết nối không truyền thông tin đăng nhập, có thể **không đặt** `BROKER_USER`. Môi trường production phải quản lý credentials/ACL riêng.
+If the test broker allows connections without credentials, you can **omit** `BROKER_USER`. Production environments must manage credentials/ACLs separately.
 
-Từ project Maven:
+From the Maven project:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.DeliveryAttemptsLab' '-Dexec.args=send caseA'
@@ -658,7 +658,7 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.DeliveryAttemptsLab' '-Dexec.arg
 mvn -q compile exec:java '-Dexec.mainClass=demo.DeliveryAttemptsLab' '-Dexec.args=browse caseA'
 ```
 
-Kỳ vọng khi queue ban đầu rỗng, không consumer khác, không có TTL và broker cho phép ít nhất ba delivery:
+Expected output when the queue starts empty, with no other consumers, no TTL, and the broker allows at least three deliveries:
 
 ```text
 SENT businessId=PAY-caseA id=...
@@ -674,13 +674,13 @@ COMMIT after last receive
 BROWSED=0
 ```
 
-**Điều quan trọng cần ghi nhận:** Giá trị của `JMSXDeliveryCount` được đọc từ message **thực sự nhận qua consumer**, không suy ra từ con số `LOCAL_RECEIVE` trong loop. Nếu kết quả khác, kiểm tra retry policy, broker queue/consumer khác, log và phiên bản trước khi quy kết lỗi.
+**Key observation to note:** The `JMSXDeliveryCount` value is read from the message **actually received via the consumer**, not inferred from `LOCAL_RECEIVE` in the loop. If results differ, inspect retry policy, broker queues/other consumers, logs, and versions before blaming a bug.
 
-Sau rollback có thể có delay; `receive(10000)` chỉ chờ tối đa 10 giây, có thể timeout nếu chính sách delay lớn hơn. Nếu `TIMEOUT`, message chưa chắc mất: xem queue status, scheduled/delivering count, DLQ, hoặc đặt timeout đủ theo policy trong lab. Đừng tăng vòng lặp xử lý vô hạn.
+There may be a delay after rollback; `receive(10000)` waits at most 10 seconds and can time out if the delay policy is longer. On `TIMEOUT`, the message is not necessarily lost: check queue status, scheduled/delivering count, DLQ, or set a timeout matching the lab policy. Do not loop endlessly.
 
-### 6.4. Kịch bản B: cho message trở thành poison message
+### 6.4. Scenario B: Turning a Message into a Poison Message
 
-Một lượt riêng, khác `runId`:
+In a separate run with a different `runId`:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.DeliveryAttemptsLab' '-Dexec.args=send casePoison'
@@ -688,27 +688,27 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.DeliveryAttemptsLab' '-Dexec.arg
 mvn -q compile exec:java '-Dexec.mainClass=demo.DeliveryAttemptsLab' '-Dexec.args=browse casePoison'
 ```
 
-**Đầu ra mong đợi tùy broker và policy**: sau các lần rollback, message có thể chuyển DLQ (nếu policy đã cấu hình), bị expire, tiếp tục chờ retry, hoặc chưa sẵn sàng. Không suy `NO_MORE_DELIVERIES` tự động là DLQ; hãy xem quản trị broker và **queue DLQ thật** để khẳng định. Để dễ so sánh, cấu hình test nên có số attempt hữu hạn và delay ngắn.
+**Expected output depends on the broker and policy**: after repeated rollbacks, the message may move to the DLQ (if a policy is configured), expire, keep waiting for retry, or not yet be ready. Do not automatically equate `NO_MORE_DELIVERIES` with DLQ; inspect broker management and the **actual DLQ queue** to confirm. For easy comparison, the test configuration should use a finite attempt limit and short delays.
 
-### 6.5. Kịch bản C: mất kết nối trước ack
+### 6.5. Scenario C: Connection Loss Before ACK
 
-Trên một queue lab khác:
+On another lab queue:
 
-1. `send caseCrash` và xác nhận queue có message.
-2. Mở consumer **transacted**, nhận message rồi cố tình cho process dừng trước `commit()`, **không** chạy `rollback()` thủ công.
-3. Khởi động consumer khác trên cùng queue sau khi broker phát hiện mất kết nối.
-4. Ghi `JMSRedelivered` và `JMSXDeliveryCount`, so với lần đầu.
-5. Lặp lại với broker restart sạch và với failure injection đúng lúc trước commit; ghi rõ trường hợp số đếm thay đổi hoặc không.
+1. Run `send caseCrash` and confirm the queue has a message.
+2. Open a **transacted** consumer, receive the message, and intentionally kill the process before `commit()`, **without** manually calling `rollback()`.
+3. Start another consumer on the same queue after the broker detects the dropped connection.
+4. Record `JMSRedelivered` and `JMSXDeliveryCount`, comparing with the first receive.
+5. Repeat with a clean broker restart and with failure injection right before commit; document cases where the count changes or does not.
 
-Đây là **thí nghiệm mở rộng**; chương trình CLI `DeliveryAttemptsLab` ở trên chỉ cung cấp sẵn các chế độ `send/trace/poison/browse`, chưa có chế độ crash injection. Để thực hiện, thêm một mode riêng trong project lab hoặc dùng worker transaction của ứng dụng test đang có; không được kết luận đã chạy thử chỉ từ code `trace`.
+This is an **extended experiment**; the `DeliveryAttemptsLab` CLI above only provides `send/trace/poison/browse` modes and does not include crash injection. To run it, add a dedicated mode in your lab project or use an existing test application worker transaction; never claim to have tested it solely from the `trace` code.
 
-## 7. Classic và Artemis: chính sách làm count tăng và điểm đưa vào DLQ
+## 7. Classic and Artemis: Policies That Increment Count and Trigger DLQ Routing
 
-`JMSRedelivered` và `JMSXDeliveryCount` là các dấu hiệu người nhận quan sát. **Giới hạn retry và routing DLQ** không do hai trường đó tự quyết định; chúng nằm ở client/broker policy.
+`JMSRedelivered` and `JMSXDeliveryCount` are signals observed by the receiver. **Retry limits and DLQ routing** are not decided by those two fields themselves; they live in client/broker policy.
 
-### 7.1. ActiveMQ Classic: client RedeliveryPolicy, poison ACK và DLQ
+### 7.1. ActiveMQ Classic: Client RedeliveryPolicy, Poison ACK, and DLQ
 
-Với client Classic OpenWire, một số tham số tiêu biểu:
+For the Classic OpenWire client, typical parameters include:
 
 ```java
 import org.apache.activemq.RedeliveryPolicy;
@@ -721,12 +721,12 @@ policy.setMaximumRedeliveries(5);
 factory.setRedeliveryPolicy(policy);
 ```
 
-- `maximumRedeliveries` là giới hạn **số lượt giao lại** theo chính sách Classic client, thường **không tính lượt giao ban đầu**. Vì vậy `maximumRedeliveries=5` không đồng nghĩa “chỉ được giao 5 lần tính cả lần đầu”.
-- Khi client xác định message đã vượt giới hạn, nó có thể báo **poison acknowledgment** để broker xử lý dead-letter strategy.
-- DLQ của Classic thường có tên mặc định `ActiveMQ.DLQ`, nhưng broker có thể dùng individual DLQ hoặc policy khác. Nếu đích đã có consumer DLQ thì không nên suy message phải còn ở DLQ mãi.
-- Nếu broker nhận OpenWire từ Artemis, behavior còn phụ thuộc Artemis address settings; **không** bê định nghĩa `maximumRedeliveries` của Classic sang `max-delivery-attempts` của Artemis bằng phép gán số giống nhau.
+- `maximumRedeliveries` is the limit on **redeliveries** in Classic client policy, typically **excluding the initial delivery**. Therefore `maximumRedeliveries=5` does not mean "at most 5 deliveries total including the first."
+- When the client determines a message exceeded the limit, it can send a **poison acknowledgment** so the broker applies its dead-letter strategy.
+- Classic's default DLQ is commonly `ActiveMQ.DLQ`, though the broker may use individual DLQs or another policy. If a DLQ consumer is already attached, do not assume the message stays in the DLQ forever.
+- If Artemis serves OpenWire connections, behavior also depends on Artemis address settings; **do not** copy Classic's `maximumRedeliveries` number directly into Artemis's `max-delivery-attempts`.
 
-Ví dụ policy broker Classic để định tuyến message dead-letter vào queue riêng (fragment **gộp vào `destinationPolicy` hiện hữu** trong `conf/activemq.xml`):
+Example Classic broker policy routing dead-letter messages to dedicated queues (fragment **merged into existing `destinationPolicy`** in `conf/activemq.xml`):
 
 ```xml
 <policyEntry queue="lab.delivery.attempts.>">
@@ -738,13 +738,13 @@ Ví dụ policy broker Classic để định tuyến message dead-letter vào qu
 </policyEntry>
 ```
 
-Nếu queue nguồn tên `lab.delivery.attempts.casePoison`, tên dead-letter queue thực tế sẽ phụ thuộc chiến lược và prefix; xem management thay vì tự đoán mỗi hệ có cùng tên. Bảo đảm quyền đọc/ghi DLQ, retention và quota phù hợp.
+If the source queue is named `lab.delivery.attempts.casePoison`, the actual dead-letter queue name depends on the strategy and prefix; check management rather than assuming every system shares the same name. Ensure appropriate DLQ read/write permissions, retention, and quotas.
 
-Tài liệu: [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling).
+Documentation: [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling).
 
-### 7.2. Artemis: broker max-delivery-attempts và dead-letter-address
+### 7.2. Artemis: Broker `max-delivery-attempts` and `dead-letter-address`
 
-Artemis cấu hình retry theo **address settings** trên broker. Fragment nằm trong `<address-settings>` của `etc/broker.xml`:
+Artemis configures retries via broker **address settings**. Fragment placed in `<address-settings>` of `etc/broker.xml`:
 
 ```xml
 <address-setting match="lab.delivery.attempts.#">
@@ -754,7 +754,7 @@ Artemis cấu hình retry theo **address settings** trên broker. Fragment nằm
 </address-setting>
 ```
 
-Và fragment **trong `<addresses>`** để định nghĩa DLQ anycast:
+And fragment **inside `<addresses>`** defining the anycast DLQ:
 
 ```xml
 <address name="DLQ">
@@ -764,33 +764,36 @@ Và fragment **trong `<addresses>`** để định nghĩa DLQ anycast:
 </address>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `max-delivery-attempts=4` của Artemis là giới hạn **số lần giao đã thử**, thường gồm **lượt đầu**. Sau thất bại ở ngưỡng cấu hình, broker có thể chuyển message vào dead-letter address.
-- `redelivery-delay=250` đặt khoảng trì hoãn retry 250 ms ở broker (các tham số nhân backoff, delay tối đa có thể cấu hình thêm).
-- `dead-letter-address=DLQ` định tuyến message vượt retry threshold sang DLQ; nếu broker cấu hình auto-created DLQ hoặc DLQ khác thì dùng đúng cấu hình hiện hữu, không khai báo đè trùng.
-- `JMSXDeliveryCount` là **dấu hiệu của lượt giao hiện tại**, còn chính sách max attempts là **quyết định broker**. Không đồng nhất “count hiện thấy=4” với “đã vào DLQ”: thường phải **thất bại/rollback ở lượt ngưỡng** rồi broker mới thực hiện dead-letter handling.
+- Artemis `max-delivery-attempts=4` limits **attempted deliveries**, typically **including the first delivery**. After failing at the configured threshold, the broker can move the message to the dead-letter address.
+- `redelivery-delay=250` sets a 250 ms broker retry delay (backoff multipliers and max delay can also be configured).
+- `dead-letter-address=DLQ` routes messages exceeding the retry threshold to the DLQ; if the broker uses auto-created DLQs or another DLQ, follow the existing configuration instead of creating duplicate declarations.
+- `JMSXDeliveryCount` is **an indicator of the current delivery**, while the max attempts policy is a **broker decision**. Do not equate "observed count=4" with "already in DLQ": the message typically must **fail/roll back at the threshold delivery** before the broker performs dead-letter handling.
 
-Với lab có `trace caseA 2`, ba lượt giao 1/2/3 vẫn nằm trong giới hạn 4 để commit sau lần thứ ba. Để thử DLQ dùng `casePoison`/queue riêng và kiểm tra count tại các lần nhận thật, không bắt buộc giá trị phải match 1:1 nếu Artemis có policy khác hoặc client reconnect.
+In the lab with `trace caseA 2`, the three deliveries 1/2/3 stay within the limit of 4 so the third can commit. To test DLQ, use `casePoison`/a separate queue and verify counts on actual receives, without forcing values to match 1:1 if Artemis has other policies or client reconnects occur.
 
-Tài liệu: [Apache Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html).
+Documentation: [Apache Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html).
 
-### 7.3. Vì sao một cấu hình “retry=4” dễ sai lệch một lượt?
+### 7.3. Why a "retry=4" Configuration Easily Differs by One Attempt
 
-| Khái niệm | Cách thường được hiểu |
+| Concept | Common interpretation |
 |---|---|
-| **Classic `maximumRedeliveries=4`** | Lượt đầu **+** tối đa 4 lần giao lại theo client policy |
-| **Artemis `max-delivery-attempts=4`** | Tối đa 4 lần giao thử theo broker policy, **gồm** lượt đầu |
-| `JMSXDeliveryCount=4` | Message đang ở **lượt giao thứ 4** theo provider |
-| “Handler đã fail 4 lần” | **Chỉ chứng minh bằng log/DB của handler**, không từ JMS count riêng lẻ |
+| **Classic `maximumRedeliveries=4`** | Initial delivery **+** up to 4 redeliveries per client policy |
+| **Artemis `max-delivery-attempts=4`** | Up to 4 delivery attempts per broker policy, **including** initial delivery |
 
-Không ghi “4 lần giao tương đương 4 lần retry” trong tài liệu vận hành. Hãy nêu rõ **lần đầu có tính trong giới hạn hay không**, điểm chuyển DLQ sau thất bại ở lượt nào, cách backoff và điều kiện message expire.
+| Observed value | Exact meaning |
+|---|---|
+| `JMSXDeliveryCount=4` | Message is on its **4th delivery** according to the provider |
+| "Handler failed 4 times" | **Only proven by handler logs/DB**, not from JMS count alone |
 
-## 8. Có nên phân nhánh logic theo delivery count?
+Do not write "4 deliveries equals 4 retries" in operational documentation. State clearly **whether the first delivery counts toward the limit**, after which attempt's failure DLQ routing triggers, how backoff works, and message expiration conditions.
 
-Có thể dùng hai dấu hiệu để **quan sát** và **tối ưu** cách xử lý, nhưng không nên giao cho chúng vai trò idempotency hay audit duy nhất.
+## 8. Should Logic Branch on Delivery Count?
 
-### 8.1. Quy tắc nghiệp vụ thường an toàn
+You can use these two signals for **observability** and **handling optimization**, but do not assign them sole responsibility for idempotency or auditing.
+
+### 8.1. Generally Safe Business Rules
 
 ```java
 boolean redelivered = message.getJMSRedelivered();
@@ -800,123 +803,123 @@ Integer count = message.propertyExists("JMSXDeliveryCount")
         : null;
 
 if (redelivered || (count != null && count > 1)) {
-    // Tăng metric "observed_redelivery".
-    // Kiểm tra inbox/idempotency key trước khi làm side effect.
+    // Increment "observed_redelivery" metric.
+    // Check inbox/idempotency key before performing side effects.
 }
 
-// Luôn kiểm tra idempotency, kể cả count==1:
-// producer có thể tạo message mới mang cùng businessId.
+// Always check idempotency, even when count==1:
+// producer may have created a new message carrying the same businessId.
 processIdempotently(message.getStringProperty("businessId"));
 ```
 
-`processIdempotently` là **hàm ứng dụng giả định**, không phải JMS API. Implementation phải dựa trên business key, unique constraint/inbox hoặc trạng thái transaction bền vững, không chỉ một biến trong RAM.
+`processIdempotently` is a **hypothetical application function**, not a JMS API. Implementation must rely on a business key, unique constraint/inbox, or durable transaction state—not merely an in-memory variable.
 
-### 8.2. Mẫu Inbox tránh charge trùng
+### 8.2. Inbox Pattern to Prevent Duplicate Charges
 
 ```text
 Receive ChargePayment(paymentId=P-101)
   |
-  | JMSRedelivered=true / count=3?  (chỉ telemetry)
+  | JMSRedelivered=true / count=3?  (telemetry only)
   v
 BEGIN database transaction
   |
-  +-- INSERT payment_inbox(paymentId) với UNIQUE(paymentId)
-  |      Nếu key đã tồn tại -> không charge lại
+  +-- INSERT payment_inbox(paymentId) with UNIQUE(paymentId)
+  |      If key already exists -> do not charge again
   |
-  +-- Cập nhật trạng thái payment một cách idempotent
+  +-- Idempotently update payment state
   |
 COMMIT DB
   |
 JMS Session.commit() / acknowledge()
 ```
 
-Nếu DB commit thành công nhưng process crash trước JMS commit, broker có thể phát lại message. Lần sau check inbox để **không lặp side effect**, rồi chốt JMS. Đây là kỹ thuật tạo hiệu quả nghiệp vụ gần “exactly once” dù delivery **at-least-once**.
+If DB commit succeeds but the process crashes before JMS commit, the broker can redeliver the message. On the next attempt, check the inbox to **avoid repeating the side effect**, then finalize JMS. This achieves effectively "exactly once" business semantics over **at-least-once** delivery.
 
-**Không dùng:**
+**Do not use:**
 
 ```java
 if (message.getJMSRedelivered()) {
-    message.acknowledge(); // SAI: bỏ qua mọi redelivery!
+    message.acknowledge(); // WRONG: skips every redelivery!
 }
 ```
 
-Một message bị redeliver **chưa có nghĩa nó đã được xử lý thành công** trước đó. Ack bỏ qua có thể làm mất nghĩa vụ thanh toán hoặc giao hàng.
+A redelivered message **does not mean it was processed successfully** before. ACKing to skip it can drop payment or fulfillment obligations.
 
-### 8.3. Có nên tự chuyển DLQ khi count cao?
+### 8.3. Should the Application Move to DLQ Manually on High Count?
 
-Nếu provider có chính sách retry/DLQ chuẩn, thường nên để **broker/client policy xử lý**, vì:
+If the provider has standard retry/DLQ policies, it is usually better to let the **broker/client policy handle it**, because:
 
-- Count có thể không chính xác tuyệt đối sau crash/bridge.
-- Cần phân biệt lỗi **tạm thời** với lỗi **vĩnh viễn**.
-- Tự gửi sang DLQ rồi ack nguồn qua **hai transaction khác nhau** có thể tạo mất/trùng message nếu crash ở giữa.
-- Provider thường cần quyền/metadata/định dạng DLQ chuẩn để quản trị viên replay đúng.
+- Counts may not be strictly accurate after crashes/bridges.
+- **Transient** errors must be distinguished from **permanent** errors.
+- Sending to a DLQ and ACKing the source across **two separate transactions** can lose or duplicate messages if a crash occurs in between.
+- Providers often rely on standard permissions/metadata/DLQ formats so administrators can replay properly.
 
-Nếu chủ đích chủ động route lỗi nghiệp vụ sang quarantine queue, hãy thiết kế một **atomic JMS receive+send** trong cùng transacted Session khi broker cho phép, hoặc dùng outbox/idempotency khi vượt broker/resource boundary. Đừng chỉ check `count >= N` rồi `ack` nguồn mà chưa lưu bản lỗi.
+If you intentionally route business errors to a quarantine queue, design an **atomic JMS receive+send** inside the same transacted Session where the broker allows, or use outbox/idempotency when crossing broker/resource boundaries. Never just check `count >= N` and `ack` the source without saving the failed record.
 
-## 9. Quan sát end-to-end: dùng count đúng mục đích
+## 9. End-to-End Observability: Using Counts for the Right Purpose
 
-### 9.1. Bốn con số cần tách trong dashboard
+### 9.1. Four Numbers to Separate on Dashboards
 
-| Metric | Nguồn | Câu hỏi |
+| Metric | Source | Question |
 |---|---|---|
-| `delivery_attempts_observed` | Log/metrics consumer nhận message | Consumer app đã quan sát bao nhiêu lượt giao? |
-| `redelivered_messages_observed` | `JMSRedelivered`/`JMSXDeliveryCount` | Có bao nhiêu lượt được đánh dấu giao lại? |
-| `handler_failures_by_cause` | Application exception taxonomy | Vì sao handler thất bại? DB, network, payload hay bug? |
-| `broker_dlq_enqueued` | Broker queue/address metrics | Bao nhiêu bản message đã bị dead-letter? |
-| `business_duplicate_prevented` | Inbox/idempotency layer | Có bao nhiêu lần thực sự ngăn side effect trùng? |
+| `delivery_attempts_observed` | Consumer message-receive logs/metrics | How many deliveries did the consumer app observe? |
+| `redelivered_messages_observed` | `JMSRedelivered`/`JMSXDeliveryCount` | How many deliveries were flagged as redeliveries? |
+| `handler_failures_by_cause` | Application exception taxonomy | Why did the handler fail? DB, network, payload, or bug? |
+| `broker_dlq_enqueued` | Broker queue/address metrics | How many messages were dead-lettered? |
+| `business_duplicate_prevented` | Inbox/idempotency layer | How many duplicate side effects were actually prevented? |
 
-Không nên cộng tất cả `JMSXDeliveryCount` quan sát trong một khoảng thời gian để ra “số lần retry” vì **một message có thể được ghi log ở các lần 1/2/3**, làm tổng 1+2+3=6 dù chỉ có ba lượt receive. Thay vào đó, đếm số sự kiện receive và phân nhãn `redelivered`/`deliveryCount` từng lượt; dùng histogram/distribution khi cần.
+Do not sum all observed `JMSXDeliveryCount` values over an interval to compute "retry count" because **one message can be logged at counts 1/2/3**, yielding 1+2+3=6 for only three receives. Instead, count receive events and tag each delivery with `redelivered`/`deliveryCount`; use a histogram/distribution when needed.
 
-### 9.2. Tìm nguyên nhân khi số đếm tăng bất thường
+### 9.2. Finding Root Causes When Counts Spike Unexpectedly
 
-| Triệu chứng | Giả thuyết | Kiểm chứng |
+| Symptom | Hypothesis | Verification |
 |---|---|---|
-| `count` tăng, handler báo chưa chạy | Prefetch/disconnect trước handler | Broker dispatch/in-flight, worker startup/crash logs |
-| `count=1` nhưng DB thấy dữ liệu trùng | Producer republish message mới, handler side effect bị lặp | Business ID, nhiều `JMSMessageID`, inbox/outbox logs |
-| `redelivered=true` nhưng count không có | Provider/bridge cũ không cung cấp JMSX property | `propertyExists`, provider version, protocol |
-| Count khác sau restart | Delivery count persistence/recovery | Broker config, journal, crash timeline |
-| Message không quay lại sau rollback | Redelivery delay, TTL/expiry, DLQ, selector, consumer khác | Queue scheduled/delivering, expiry/DLQ, policy |
-| Count đạt ngưỡng nhưng message chưa ở DLQ | Lượt hiện tại chưa rollback hoặc semantics policy khác | Xác nhận thời điểm failure/poison ack và broker setting |
-| DLQ message có count “lạ” | DLQ transport, copy/replay hoặc provider metadata | OriginalMessageID, route, replay log, nguồn queue |
-| Consumer log nhận count tăng mãi | Poison payload, handler crash, thiếu backoff/giới hạn | Error type, delivery count, redelivery policy, DLQ |
-| Count không tăng dù thấy xử lý lặp | Hai JMS messages khác nhau cùng business key | So sánh business ID và `JMSMessageID` |
+| `count` increases while handler reports never running | Prefetch/disconnect before handler | Broker dispatch/in-flight, worker startup/crash logs |
+| `count=1` yet DB shows duplicate data | Producer republished new message, or handler side effect repeated | Business ID, multiple `JMSMessageID`s, inbox/outbox logs |
+| `redelivered=true` yet count missing | Legacy provider/bridge does not supply JMSX property | `propertyExists`, provider version, protocol |
+| Count differs after restart | Delivery count persistence/recovery | Broker config, journal, crash timeline |
+| Message does not return after rollback | Redelivery delay, TTL/expiry, DLQ, selector, another consumer | Scheduled/delivering queue counts, expiry/DLQ, policy |
+| Count reaches threshold yet message not in DLQ | Current attempt not yet rolled back or different policy semantics | Confirm failure/poison ack timing and broker settings |
+| DLQ message shows "strange" count | DLQ transport, copy/replay, or provider metadata | OriginalMessageID, route, replay logs, source queue |
+| Consumer logs show count rising endlessly | Poison payload, handler crash, missing backoff/limit | Error type, delivery count, redelivery policy, DLQ |
+| Count does not rise despite repeated processing | Two distinct JMS messages share the same business key | Compare business ID and `JMSMessageID` |
 
-### 9.3. Một checklist điều tra một `businessId`
+### 9.3. Checklist for Investigating One `businessId`
 
-1. Xác định `businessId` (khóa nghiệp vụ), danh sách `JMSMessageID` có liên quan, broker và destination.
-2. Với mỗi JMS message ID, xếp các dòng log **thực sự receive** theo timestamp và `JMSXDeliveryCount`.
-3. Tìm ack/commit/rollback, mất kết nối, timeout, failover và sự kiện handler start/finish.
-4. Kiểm tra prefetch, redelivery delay, max attempts và DLQ/expiry policy **đúng broker và version**.
-5. So sánh với trạng thái bền vững ở DB/gateway; không suy số lần charge từ số delivery.
-6. Nếu cần replay, dùng lại business key, log replay batch và đảm bảo idempotency.
+1. Identify `businessId` (business key), related `JMSMessageID` values, broker, and destination.
+2. For each JMS message ID, order actual **receive** log entries by timestamp and `JMSXDeliveryCount`.
+3. Look for ack/commit/rollback, disconnects, timeouts, failovers, and handler start/finish events.
+4. Check prefetch, redelivery delay, max attempts, and DLQ/expiry policy for **the exact broker and version**.
+5. Compare with durable state in the DB/gateway; do not infer charge count from delivery count.
+6. If replay is required, preserve the business key, log the replay batch, and enforce idempotency.
 
-## 10. Các tình huống nâng cao cần hiểu
+## 10. Advanced Scenarios to Understand
 
-### 10.1. `JMSRedelivered` có thể `true` nhưng nghiệp vụ chưa từng xử lý
+### 10.1. `JMSRedelivered` Can Be `true` Even Though Business Logic Never Ran
 
-Message M1, M2, M3 được prefetch. Worker chỉ gọi handler cho M1 rồi process chết; broker phân phối lại M2, M3 cho worker khác. Worker mới có thể thấy `JMSRedelivered=true` ở M2/M3 dù đây là lần đầu business handler thật sự chạy đối với chúng. **Do đó không được skip chỉ vì redelivered.**
+Messages M1, M2, M3 are prefetched. The worker invokes the handler only for M1 before the process dies; the broker redelivers M2 and M3 to another worker. The new worker may see `JMSRedelivered=true` on M2/M3 even though this is the first time the business handler actually runs for them. **Therefore, never skip a message just because it is redelivered.**
 
-### 10.2. `JMSXDeliveryCount=1` vẫn có thể là nghiệp vụ bị lặp
+### 10.2. `JMSXDeliveryCount=1` Can Still Be a Repeated Business Event
 
-Producer đã publish `paymentId=P-101` hai lần vì timeout và tạo hai message ID. Consumer nhận cả hai lần đầu, đều `count=1`. Không có inbox/unique key, thanh toán có thể bị thực hiện hai lần. **Delivery count không phát hiện producer duplicate.**
+A producer published `paymentId=P-101` twice due to a timeout, creating two message IDs. Consumers receive both for the first time with `count=1`. Without an inbox/unique key, the payment could be executed twice. **Delivery count does not detect producer duplicates.**
 
-### 10.3. Failover khiến client báo commit outcome chưa xác định
+### 10.3. Failover Causes the Client to Report an Uncertain Commit Outcome
 
-Consumer đã xử lý DB, gọi JMS commit và mất mạng đúng lúc broker xác nhận. Broker có thể đã commit, nhưng client không nhận response. Nếu application chỉ nhìn `JMSRedelivered` ở lần sau mà không kiểm tra DB, sẽ bỏ sót trường hợp outcome chưa rõ. Chọn thiết kế **idempotent** thay vì cố suy kết quả commit từ cờ header.
+The consumer updated the DB, called JMS commit, and lost the network right as the broker acknowledged. The broker may have committed, yet the client never received the response. If the application only checks `JMSRedelivered` next time without inspecting the DB, it misses the ambiguous commit outcome. Design for **idempotency** rather than trying to deduce commit outcome from header flags.
 
-### 10.4. Count cao không đồng nghĩa message “độc”
+### 10.4. High Count Does Not Automatically Mean a "Poison" Message
 
-Message `count=10` có thể do lỗi DB transient, broker restart liên tục hoặc cấu hình redelivery quá nhạy. Message `count=2` có thể là payload sai schema vĩnh viễn. **Phân loại lỗi** mới quyết định retry/quarantine; `count` chỉ hỗ trợ giới hạn tài nguyên và quan sát.
+A message with `count=10` could result from transient DB errors, repeated broker restarts, or an overly aggressive redelivery config. A message with `count=2` could have a permanently broken schema payload. **Error classification** determines retry vs. quarantine; `count` only supports resource bounding and observability.
 
-### 10.5. Message đi từ Classic sang Artemis
+### 10.5. Moving Messages from Classic to Artemis
 
-Đừng mang quy tắc `maximumRedeliveries` hay trạng thái `JMSXDeliveryCount` trên Classic áp thẳng sang Artemis. Dù cả hai cung cấp JMS headers, policy, store persistence, queue routing và cách poison/DLQ handling khác nhau. Khi di chuyển message bằng bridge/application, cần giữ business ID và ghi lại lịch sử chuyển; **không hứa** số đếm tiếp tục tăng liền mạch ở broker mới.
+Do not carry Classic `maximumRedeliveries` rules or `JMSXDeliveryCount` assumptions straight over to Artemis. Even though both expose JMS headers, their policies, count persistence, queue routing, and poison/DLQ handling differ. When moving messages via a bridge/application, preserve the business ID and log transfer history; **do not assume** the count will continue incrementing seamlessly on the new broker.
 
-## 11. Bài tập tự kiểm chứng
+## 11. Self-Check Exercises
 
-### Bài 1 — Đếm số lần giao và số lần retry
+### Exercise 1 — Counting Deliveries and Retries
 
-Một message có log:
+A message shows these logs:
 
 ```text
 receive #1: JMSRedelivered=false, JMSXDeliveryCount=1
@@ -927,69 +930,69 @@ receive #3: JMSRedelivered=true,  JMSXDeliveryCount=3
 commit
 ```
 
-**Hỏi:** Đã có bao nhiêu lượt giao? Bao nhiêu lần giao lại? Bao nhiêu lần giao sau đó đã được xác nhận? Có được kết luận nghiệp vụ đã chạy thành công đúng một lần không?
+**Question:** How many deliveries occurred? How many redeliveries? How many deliveries were ultimately acknowledged? Can you conclude business processing succeeded exactly once?
 
-**Đáp án:** Ba lượt giao, hai lượt giao lại, và một lần commit cuối ở mức JMS. **Không** suy được số tác dụng phụ nghiệp vụ chỉ từ metadata; cần kiểm tra handler/DB.
+**Answer:** Three deliveries, two redeliveries, and one final JMS-level commit. You **cannot** deduce the number of business side effects from metadata alone; inspect handler/DB state.
 
-### Bài 2 — Count tăng dù handler không chạy
+### Exercise 2 — Count Increases Even Without Handler Execution
 
-Một client prefetch 50 messages, handler mới chạy 1, process crash. Lần sau nhận được nhiều message `JMSRedelivered=true`. Đây có phải bằng chứng các message còn lại đã xử lý thất bại 1 lần?
+A client prefetches 50 messages; the handler processes 1, and the process crashes. Afterward, many messages arrive with `JMSRedelivered=true`. Is this proof that the remaining messages failed processing once?
 
-**Đáp án:** Không. Broker dispatch vào client buffer cũng có thể tạo trạng thái cần redeliver. Cần quan sát `handlerStarted` trong log.
+**Answer:** No. Broker dispatch into the client buffer can also create a state requiring redelivery. Check `handlerStarted` in the logs.
 
-### Bài 3 — Classic và Artemis có cùng ngưỡng 4?
+### Exercise 3 — Do Classic and Artemis Share Threshold 4?
 
-Classic client có `maximumRedeliveries=4`; Artemis có `max-delivery-attempts=4`. Hai cấu hình tương đương “tổng số lượt giao tối đa” không?
+A Classic client has `maximumRedeliveries=4`; Artemis has `max-delivery-attempts=4`. Do both configs mean the same "maximum total delivery attempts"?
 
-**Đáp án:** Không. Classic tính **lượt giao lại** sau initial delivery, còn Artemis thường tính **toàn bộ delivery attempts**, gồm lượt đầu. Cần thử với broker/client thực tế và kiểm tra thời điểm chuyển DLQ.
+**Answer:** No. Classic counts **redeliveries** after the initial delivery, whereas Artemis usually counts **total delivery attempts**, including the first. Test with your actual broker/client and inspect when DLQ movement occurs.
 
-### Bài 4 — Property không xuất hiện
+### Exercise 4 — Missing Property
 
-Ứng dụng đọc `message.getIntProperty("JMSXDeliveryCount")` và lỗi khi kết nối vào provider cũ. Cách xử lý đúng?
+An application calls `message.getIntProperty("JMSXDeliveryCount")` and fails when connected to an older provider. What is the right fix?
 
-**Đáp án:** Kiểm tra `propertyExists`, log `NOT_PROVIDED` khi vắng thuộc tính, ghi provider/client version, không tự suy count từ `JMSRedelivered`, và dùng business ID + application telemetry cho recovery.
+**Answer:** Check `propertyExists`, log `NOT_PROVIDED` when missing, record the provider/client version, avoid inferring count from `JMSRedelivered`, and rely on business ID + application telemetry for recovery.
 
-### Bài 5 — Tránh mất message khi redelivery
+### Exercise 5 — Avoiding Message Loss During Redelivery
 
-Worker gặp `JMSRedelivered=true` và lập tức ack vì cho rằng message đã xử lý ở lượt đầu. Sai ở đâu?
+A worker sees `JMSRedelivered=true` and immediately ACKs, assuming the message was handled on the first attempt. What is wrong?
 
-**Đáp án:** Redelivered chỉ cho biết **có khả năng từng được giao** mà chưa ack; không chứng minh side effect đã hoàn tất. Muốn skip an toàn, phải xác minh **idempotent completion** trong DB/inbox rồi ack.
+**Answer:** Redelivered only indicates it **may have been delivered previously** without an ACK; it does not prove side effects completed. To skip safely, verify **idempotent completion** in DB/inbox first, then ACK.
 
-### Bài 6 — Không thấy message sau rollback
+### Exercise 6 — Message Not Seen After Rollback
 
-Sau `rollback()`, `receive(1000)` trả `null`. Có chắc message đã sang DLQ?
+After `rollback()`, `receive(1000)` returns `null`. Has the message definitely moved to the DLQ?
 
-**Đáp án:** Không. Nó có thể đang chờ redelivery delay, nằm ở một consumer khác, hết TTL, không match selector hoặc đã được DLQ. Đối chiếu queue metrics, scheduled/delivering và DLQ/expiry.
+**Answer:** No. It could be waiting for a redelivery delay, delivered to another consumer, expired by TTL, excluded by a selector, or moved to the DLQ. Cross-check queue metrics, scheduled/delivering counts, and DLQ/expiry.
 
-### Bài 7 — Thiết kế một bảng theo dõi replay
+### Exercise 7 — Designing a Replay Tracking Table
 
-Yêu cầu lưu lịch sử các lần replay message từ DLQ mà không dựa vào `JMSXDeliveryCount`. Những khóa nào cần có?
+You need to track DLQ message replays without relying on `JMSXDeliveryCount`. Which keys are required?
 
-**Đáp án:** `businessId`/`eventId` ổn định, original JMS message ID, replay ID/batch ID, reason, operator, source/destination, timestamp, outcome, idempotency check. Lưu số delivery count cũ chỉ như metadata điều tra.
+**Answer:** Stable `businessId`/`eventId`, original JMS message ID, replay ID/batch ID, reason, operator, source/destination, timestamp, outcome, and idempotency check. Store the old delivery count only as diagnostic metadata.
 
-## 12. Checklist hoàn thành
+## 12. Completion Checklist
 
-- [ ] Tôi đọc đúng `message.getJMSRedelivered()` và `message.getIntProperty("JMSXDeliveryCount")` khi property có mặt.
-- [ ] Tôi hiểu `JMSXDeliveryCount=1` là **lượt đầu**; số retry không bằng thẳng count.
-- [ ] Tôi phân biệt provider delivery attempts với handler attempts và business side effects.
-- [ ] Tôi chạy được `send → trace 2 rollbacks → commit` trên queue lab độc lập.
-- [ ] Tôi ghi rõ broker/client version, queue, business ID và JMS message ID trong kết quả thử.
-- [ ] Tôi biết prefetch, reconnect, crash và bridge có thể ảnh hưởng số đếm/cờ redelivery.
-- [ ] Tôi không dùng `JMSRedelivered=true` để bỏ qua một message chưa xác minh thành công nghiệp vụ.
-- [ ] Tôi phân biệt Classic client `maximumRedeliveries` với Artemis broker `max-delivery-attempts`.
-- [ ] Tôi kiểm tra DLQ/expiry bằng broker metrics/queue thực, không suy từ timeout `receive()`.
-- [ ] Tôi dùng idempotency/inbox, retry policy và dead-letter để bảo vệ tính đúng của nghiệp vụ.
+- [ ] I correctly read `message.getJMSRedelivered()` and `message.getIntProperty("JMSXDeliveryCount")` when present.
+- [ ] I understand `JMSXDeliveryCount=1` is the **first attempt**; retry count does not directly equal count.
+- [ ] I distinguish provider delivery attempts from handler attempts and business side effects.
+- [ ] I ran `send → trace 2 rollbacks → commit` on an isolated lab queue.
+- [ ] I recorded broker/client versions, queue, business ID, and JMS message ID in test results.
+- [ ] I know prefetch, reconnect, crash, and bridging can affect delivery count/redelivery flags.
+- [ ] I do not use `JMSRedelivered=true` to skip a message without verifying business completion.
+- [ ] I distinguish Classic client `maximumRedeliveries` from Artemis broker `max-delivery-attempts`.
+- [ ] I verify DLQ/expiry using broker metrics/actual queues rather than inferring from `receive()` timeouts.
+- [ ] I use idempotency/inbox, retry policies, and dead-letter queues to protect business correctness.
 
-## 13. Tóm tắt
+## 13. Summary
 
-**`JMSRedelivered` là dấu hiệu boolean: message *có thể từng được giao*. `JMSXDeliveryCount` là số lần provider ghi nhận đã giao, bắt đầu từ 1.** Chúng rất hữu ích để quan sát việc retry và chẩn đoán DLQ, nhưng **không phải bộ đếm số lần handler hoặc nghiệp vụ đã thành công/thất bại**.
+**`JMSRedelivered` is a boolean indicator: the message *may have been delivered previously*. `JMSXDeliveryCount` is the provider-recorded delivery number, starting at 1.** Both are valuable for observing retries and diagnosing DLQs, but **they are not counters of handler executions or business successes/failures**.
 
-Dùng cả hai cùng `JMSMessageID`, `businessId`, log commit/rollback, metrics queue, redelivery/DLQ policy và trạng thái bền vững ở DB. Đó là cách giải thích đúng “message này đã được giao bao nhiêu lần” trong ActiveMQ Classic hoặc Artemis mà không biến một chỉ dấu transport thành quyết định nghiệp vụ sai.
+Use both alongside `JMSMessageID`, `businessId`, commit/rollback logs, queue metrics, redelivery/DLQ policies, and durable DB state. That is the accurate way to explain "how many times has this message been delivered" in ActiveMQ Classic or Artemis without turning a transport indicator into a faulty business decision.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Jakarta Messaging 3.1 — Message API: JMSRedelivered, JMS properties](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message).
-- [Jakarta Messaging Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) — `JMSXDeliveryCount`, delivery, acknowledge và redelivery.
+- [Jakarta Messaging Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) — `JMSXDeliveryCount`, delivery, acknowledge, and redelivery.
 - [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling).
 - [Apache ActiveMQ Classic — What is the prefetch limit?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for).
 - [Apache ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html).

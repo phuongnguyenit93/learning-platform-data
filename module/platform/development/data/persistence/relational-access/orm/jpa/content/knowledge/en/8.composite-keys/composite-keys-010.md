@@ -1,85 +1,85 @@
-# Đánh giá chi phí bảo trì khi khóa nghiệp vụ có thể thay đổi
+# Evaluating Maintenance Costs When Business Keys Can Change
 
-## 1. Vì sao tính thay đổi của khóa nghiệp vụ quan trọng?
+## 1. Why Does Mutability of Business Keys Matter?
 
-Trong JPA, một entity có thể được định danh bằng **khóa ghép** (*composite primary key*), tức khóa chính gồm từ hai thuộc tính trở lên. Một cách thiết kế phổ biến là lấy các giá trị đã có trong nghiệp vụ:
+In JPA, an entity can be identified by a **composite primary key**, meaning a primary key made up of two or more attributes. A common design takes values already present in the business domain:
 
-- **tenant_id + sku** để nhận diện sản phẩm trong một doanh nghiệp.
-- **company_id + employee_code** để nhận diện nhân viên trong công ty.
-- **order_id + line_number** để nhận diện dòng thuộc đơn hàng.
-- **country_code + tax_number** để nhận diện một đối tượng trong phạm vi pháp lý.
+- **tenant_id + sku** to identify a product within an enterprise.
+- **company_id + employee_code** to identify an employee within a company.
+- **order_id + line_number** to identify a line within an order.
+- **country_code + tax_number** to identify a legal entity within a jurisdiction.
 
-Những tổ hợp trên có thể duy nhất ở thời điểm ghi dữ liệu, nhưng không chắc giữ nguyên về sau. Doanh nghiệp có thể đổi bộ mã sản phẩm, sáp nhập chi nhánh, sửa mã nhân viên bị nhập sai, hoặc cho phép người dùng đổi thứ tự dòng đơn hàng. Nếu mã nghiệp vụ nằm trong **PRIMARY KEY**, một thao tác sửa dữ liệu thông thường trở thành **thay đổi định danh** của hàng và của entity JPA.
+These combinations may be unique at write time, yet are not guaranteed to stay unchanged later. A company may revamp product codes, merge branches, fix a mistyped employee code, or let users reorder order lines. When a business code sits inside the **PRIMARY KEY**, an ordinary data edit turns into an **identity change** for both the database row and the JPA entity.
 
-Điều cần đánh giá là **tổng chi phí duy trì sự nhất quán** sau thay đổi đó: khóa ngoại, cấu trúc index, persistence context, cache, API, event, lịch sử dữ liệu, migration và thời gian bảo trì vận hành.
+What must be evaluated is the **total cost of maintaining consistency** after such a change: foreign keys, index structures, the persistence context, caches, APIs, events, historical data, migrations, and operational maintenance overhead.
 
-> Khóa nghiệp vụ đang duy nhất chưa chắc là khóa chính bền vững. Khi chọn composite key, phải kiểm tra cả **tính duy nhất** và **tính bất biến của tất cả thành phần**.
+> A business key that is currently unique is not automatically a durable primary key. When choosing a composite key, verify both **uniqueness** and **immutability of every component**.
 
-## 2. Khóa nghiệp vụ và khóa kỹ thuật
+## 2. Business Keys vs. Technical Keys
 
-**Business key** hoặc **natural key** là giá trị có ý nghĩa với người dùng hoặc hệ thống ngoài: SKU, mã nhân viên, mã chi nhánh, số hợp đồng. **Surrogate key** là định danh kỹ thuật được cấp nhằm nhận diện bản ghi, ví dụ số BIGINT từ sequence/identity hoặc UUID.
+A **business key** or **natural key** is a value meaningful to users or external systems: SKU, employee code, branch code, contract number. A **surrogate key** is a technical identifier assigned strictly to identify records, such as a `BIGINT` from a sequence/identity or a UUID.
 
-| Khía cạnh | Khóa nghiệp vụ | Khóa kỹ thuật |
+| Aspect | Business Key | Surrogate Key |
 |---|---|---|
-| Mục đích | Giao tiếp và tìm kiếm theo quy tắc nghiệp vụ | Nhận diện bản ghi ổn định |
-| Ví dụ | (tenantId, sku) | productId |
-| Có thể thay đổi | Có, tùy quy trình và chính sách | Nên bất biến |
-| Tính duy nhất | Theo tenant, thời gian hoặc phạm vi khác | Theo phạm vi cấp ID |
-| Ý nghĩa với người dùng | Thường có | Thường không |
-| Khi thay đổi | Có thể ảnh hưởng nhiều quan hệ và tích hợp | Việc đổi ID thường phải tránh |
+| Purpose | Communication and lookup by business rules | Stable record identification |
+| Example | (tenantId, sku) | productId |
+| Mutable | Yes, depending on processes and policies | Should be immutable |
+| Uniqueness | Within tenant, timeframe, or other scope | Within ID allocation scope |
+| Meaningful to users | Usually yes | Usually no |
+| When changed | Can impact many relationships and integrations | Changing ID should be avoided |
 
-Một bảng có thể có **PRIMARY KEY kỹ thuật** và đồng thời **UNIQUE constraint** trên business key. Cách này giữ sự duy nhất của mã nhưng không bắt những tham chiếu nội bộ phải thay ID khi mã đổi.
+A table can have a **technical PRIMARY KEY** alongside a **UNIQUE constraint** on the business key. This preserves code uniqueness without forcing internal references to change IDs whenever a code changes.
 
-### 2.1. Duy nhất không đồng nghĩa bất biến
+### 2.1. Unique Does Not Mean Immutable
 
-Giả sử năm 2025:
+Suppose in 2025:
 
 ~~~text
 tenant_id = 42
 sku       = "USB-C-100"
-name      = "Cáp USB-C 1 m"
+name      = "USB-C Cable 1 m"
 ~~~
 
-Năm 2026, doanh nghiệp chuyển sang hệ mã mới và sản phẩm có SKU **CABLE-001**. Theo nghiệp vụ, đó vẫn là **cùng một sản phẩm**. Nếu (42, USB-C-100) là primary key, đổi SKU đồng thời đổi khóa chính. Nếu sản phẩm có productId = 1001 ổn định, ta có thể đổi sku trong khi các bảng con vẫn tham chiếu productId.
+In 2026, the business adopts a new coding scheme and the product receives SKU **CABLE-001**. Business-wise, it is still **the exact same product**. If `(42, USB-C-100)` is the primary key, changing the SKU changes the primary key. If the product has a stable `productId = 1001`, you can update `sku` while child tables continue referencing `productId`.
 
-Một khóa ghép bất biến khi **mọi thành phần của nó** bất biến. tenant_id ổn định chưa đủ nếu SKU có thể đổi. Một mã có thể thay đổi mỗi năm là tín hiệu mạnh rằng mã đó nên được quản lý như thuộc tính thay đổi được.
+A composite key is immutable only when **every one of its components** is immutable. A stable `tenant_id` is not enough if `sku` can change. A code subject to annual rewrites is a strong signal that it should be managed as a mutable attribute.
 
-### 2.2. Những lý do mã nghiệp vụ thay đổi
+### 2.2. Reasons Business Codes Change
 
-| Loại thay đổi | Ví dụ | Vấn đề cần xác định |
+| Change Type | Example | Question to Decide |
 |---|---|---|
-| Sửa lỗi nhập liệu | USB-C-O1 thành USB-C-01 | Có giữ cùng danh tính? |
-| Chuẩn hóa mã | SKU cũ chuyển sang chuẩn mã mới | Có giữ lịch sử mã cũ? |
-| Đổi tổ chức | Sáp nhập phòng ban, thay mã chi nhánh | Phạm vi duy nhất thay đổi ra sao? |
-| Đối tác thay định danh | Supplier đổi mã mặt hàng | Hệ thống có kiểm soát mã này không? |
-| Tái sử dụng | Mã đã ngừng cấp lại cho đối tượng mới | Làm thế nào tra được dữ liệu lịch sử? |
-| Đổi thứ tự | Dòng đơn hàng bị kéo thả | Thứ tự trình bày có phải định danh? |
+| Data-entry typo fix | USB-C-O1 to USB-C-01 | Should it keep the same identity? |
+| Code standardization | Legacy SKU migrated to new format | Must old code history be preserved? |
+| Organizational restructuring | Department merger, branch code change | How does uniqueness scope change? |
+| Partner-controlled identifier | Supplier renames item code | Does our system control this code? |
+| Code reuse | Retired code reassigned to a new entity | How do we query historical records? |
+| Reordering | Order lines reordered via drag-and-drop | Is display order really identity? |
 
-Nếu mã có thể tái sử dụng theo thời gian, một mã duy nhất có thể chỉ đến nhiều thực thể ở các giai đoạn khác nhau. Khi đó, business key đơn lẻ không đủ làm định danh lịch sử bền vững.
+If a code can be reused over time, a single code can point to different entities at different periods. In that case, a business key alone cannot serve as a durable historical identifier.
 
-## 3. JPA định danh entity như thế nào?
+## 3. How Does JPA Identify Entities?
 
-Trong persistence context, JPA nhận diện một entity qua **loại entity và giá trị primary key**. Với @EmbeddedId:
+Inside a persistence context, JPA identifies an entity by **entity type and primary key value**. With `@EmbeddedId`:
 
 ~~~java
 ProductKey key = new ProductKey(42L, "USB-C-100");
 CatalogProduct product = em.find(CatalogProduct.class, key);
 ~~~
 
-Entity được quản lý dưới danh tính này. **JPA không cho phép ứng dụng thay đổi giá trị khóa chính sau khi entity đã trở thành persistent**; hành vi đổi primary key không được đặc tả để ứng dụng dựa vào. Đó là lý do không nên thiết kế một mã thường xuyên sửa được thành thành phần @Id.
+The entity is managed under that identity. **JPA does not allow an application to modify the primary key value once an entity becomes persistent**; mutating a primary key is not specified behavior an application can rely on. That is why frequently edited codes must not be placed inside `@Id`.
 
-Không nên dùng những cách sau để đổi ID của managed entity:
+Do not attempt the following to change a managed entity's ID:
 
 ~~~java
-// Ví dụ ý tưởng sai: đổi dữ liệu bên trong @EmbeddedId
+// Flawed idea: mutating data inside @EmbeddedId
 // product.getId().setSku("CABLE-001");
 
-// merge(), flush() hoặc detach() không tạo API JPA đổi PK chuẩn.
+// merge(), flush(), or detach() do not provide a standard JPA API to rename a PK.
 ~~~
 
-**merge()** sao chép trạng thái một entity sang đối tượng được quản lý theo định danh phù hợp; không phải lệnh đổi khóa cũ thành khóa mới. **flush()** đồng bộ trạng thái đang được quản lý; không biến việc sửa ID thành hợp lệ.
+**merge()** copies state from an entity onto a managed instance matching its identifier; it is not a command to change an old key into a new key. **flush()** synchronizes managed state; it does not make mutating an ID valid.
 
-### 3.1. Khai báo khóa ghép bằng @EmbeddedId
+### 3.1. Declaring a Composite Key with @EmbeddedId
 
 ~~~java
 package com.example.catalog;
@@ -151,13 +151,13 @@ public class CatalogProduct {
 }
 ~~~
 
-Trong mô hình này, ProductKey không có setter công khai nhằm giảm nguy cơ sửa định danh. Với field access, JPA vẫn có thể đọc/ghi các field theo mapping. Việc không tạo setter là một lựa chọn thiết kế API, không thay thế cho ràng buộc và kiểm soát nghiệp vụ.
+In this model, `ProductKey` exposes no public setters to lower the risk of mutating identity. Under field access, JPA can still read and write fields per mappings. Omitting setters is an API design choice, not a substitute for database constraints and business controls.
 
-**equals() và hashCode()** của lớp khóa phải dựa vào các thành phần định danh. Nếu một đối tượng ProductKey được đặt vào HashSet hoặc dùng làm khóa HashMap rồi bị sửa SKU, hashCode có thể đổi khiến việc tìm lại đối tượng thất bại. Đó là một chi phí khác của khóa mutable, ngay cả ngoài JPA.
+**equals() and hashCode()** on the key class must rely on the identifying components. If a `ProductKey` is placed into a `HashSet` or used as a `HashMap` key and its SKU is later mutated, its hash code can change and break subsequent lookups. That is another cost of mutable keys, even outside JPA.
 
-### 3.2. @IdClass có giải quyết được không?
+### 3.2. Does @IdClass Solve This?
 
-Một cách khác là đặt các trường @Id trực tiếp trên entity:
+An alternative places `@Id` fields directly on the entity:
 
 ~~~java
 @Entity
@@ -175,15 +175,15 @@ public class CatalogProduct {
 }
 ~~~
 
-Lớp ProductId phải có các thành phần khóa tương ứng về tên và kiểu, Serializable cùng equals/hashCode phù hợp. Đây là một **biến thể thay thế** cho @EmbeddedId, không phải mã khai báo đồng thời với ví dụ trước.
+`ProductId` must have matching key components by name and type, implement `Serializable`, and define proper `equals/hashCode`. This is an **alternative variant** to `@EmbeddedId`, not code declared simultaneously with the prior example.
 
-Chọn @IdClass thay @EmbeddedId chỉ thay cách biểu diễn composite key; SKU nằm trong @Id vẫn mang rủi ro đổi danh tính khi nghiệp vụ sửa mã.
+Choosing `@IdClass` over `@EmbeddedId` only changes how the composite key is represented in Java; putting a mutable SKU inside `@Id` still carries the exact same identity-change risk when the business updates codes.
 
-## 4. Chi phí ở database: khóa ngoại lan truyền
+## 4. Database Cost: Cascading Foreign Keys
 
-Một bảng cha có thể được tham chiếu bởi nhiều bảng con. Nếu PRIMARY KEY gồm (tenant_id, sku), các khóa ngoại cũng thường phải chứa đủ hai thành phần.
+A parent table may be referenced by many child tables. If its PRIMARY KEY is `(tenant_id, sku)`, foreign keys generally must also carry both components.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE catalog_products (
@@ -205,7 +205,7 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Quan hệ:
+Relationship:
 
 ~~~text
 catalog_products                      order_lines
@@ -213,11 +213,11 @@ catalog_products                      order_lines
    PRIMARY KEY                         FOREIGN KEY
 ~~~
 
-Nếu sửa SKU ở bảng cha, khóa ngoại có thể mất đích. DB có thể từ chối lệnh UPDATE nếu FK không hỗ trợ cập nhật khóa cha đang được tham chiếu. Cập nhật hàng con trước cũng có thể bị từ chối vì giá trị mới chưa có ở bảng cha. Do đó, đây không còn là một phép cập nhật cột đơn giản mà là **bài toán duy trì toàn vẹn tham chiếu**.
+Updating SKU on the parent table orphans foreign keys. The DB rejects the `UPDATE` if the FK does not support updating a referenced parent key. Updating child rows first is also rejected because the new value does not yet exist in the parent table. Hence this is no longer a simple column update, but a **referential integrity maintenance problem**.
 
-### 4.1. ON UPDATE CASCADE có phải lời giải toàn diện?
+### 4.1. Is ON UPDATE CASCADE a Complete Solution?
 
-Một số DBMS cho phép:
+Some DBMSs permit:
 
 ~~~sql
 CONSTRAINT fk_order_line_product
@@ -226,27 +226,27 @@ CONSTRAINT fk_order_line_product
     ON UPDATE CASCADE
 ~~~
 
-Khi được hỗ trợ và schema cấu hình đúng, DB sẽ chuyển khóa ngoại của những hàng con liên quan khi khóa cha thay đổi trong transaction. Nhưng cần lưu ý:
+When supported and configured accurately in the schema, the DB propagates parent key changes to child foreign keys within the transaction. Keep in mind:
 
-- Không phải mọi DBMS và loại ràng buộc đều hỗ trợ giống nhau.
-- Một thay đổi trên cha có thể gây nhiều UPDATE con, thêm lock, index maintenance, transaction log và tải I/O.
-- Nếu foreign key của con đồng thời là một phần primary key của chính con, cascade sẽ làm thay đổi danh tính các hàng con.
-- Các EntityManager đang quản lý entity theo ID cũ, cache cấp hai hoặc hệ thống khác không tự biết đầy đủ cập nhật khóa do DB thực hiện.
-- Trigger, vòng FK và dữ liệu lịch sử có thể khiến thao tác phức tạp hơn.
+- Not all DBMSs and constraint configurations support this identically.
+- A single parent change can trigger massive child UPDATEs, adding locks, index maintenance, transaction logging, and I/O load.
+- If a child's foreign key is also part of the child's own primary key, cascading changes the identities of child rows too.
+- Active `EntityManager`s holding entities under old IDs, second-level caches, and external systems are not automatically notified of DB-level key cascades.
+- Triggers, FK cycles, and historical tables can complicate updates further.
 
-**ON UPDATE CASCADE là khả năng của database**, không biến việc sửa @EmbeddedId của managed entity thành hành vi JPA được định nghĩa.
+**ON UPDATE CASCADE is a database capability**; it does not turn mutating a managed entity's `@EmbeddedId` into defined JPA behavior.
 
-### 4.2. Độ rộng khóa và index
+### 4.2. Key Width and Indexes
 
-Một composite key BIGINT + VARCHAR(40) thường rộng hơn một BIGINT. Khi nhiều bảng phải lưu cùng khóa ngoại, có thể tăng số cột, kích thước index và điều kiện JOIN. Đổi một thành phần khóa có thể làm nhiều index/FK được cập nhật.
+A composite key of `BIGINT + VARCHAR(40)` is wider than a single `BIGINT`. When multiple tables store the same foreign keys, column count, index sizes, and JOIN conditions grow. Updating a key component can touch multiple indexes and FKs.
 
-Tuy vậy, chuyển sang surrogate key cũng có chi phí: bảng cha cần một ID và index PRIMARY KEY, trong khi business key vẫn có thể cần UNIQUE index. Do đó không thể khẳng định surrogate key luôn sử dụng ít bộ nhớ hoặc nhanh hơn. Cần xét **toàn bộ đồ thị bảng**, khối lượng ghi, độ rộng dữ liệu và truy vấn thực tế.
+That said, switching to a surrogate key also has costs: the parent table needs an ID and a PRIMARY KEY index, while the business key may still need a UNIQUE index. Therefore, you cannot claim surrogate keys always consume less memory or run faster. Evaluate **the full table graph**, write volume, data widths, and real queries.
 
-## 5. Chi phí trong JPA, persistence context và cache
+## 5. Costs in JPA, Persistence Context, and Caches
 
-### 5.1. Mapping khóa ngoại ghép
+### 5.1. Mapping Composite Foreign Keys
 
-Khi một entity tham chiếu CatalogProduct có khóa (tenant_id, sku), quan hệ phải mô tả cả hai cột:
+When an entity references `CatalogProduct` keyed by `(tenant_id, sku)`, the association must map both columns:
 
 ~~~java
 @Entity
@@ -278,143 +278,143 @@ public class OrderLine {
 }
 ~~~
 
-Thay đổi khóa cha có thể đòi hỏi sửa mapping ở nhiều entity khác cùng các truy vấn SQL và DTO. Nếu còn dùng **@MapsId** để đưa khóa ngoại vào định danh entity con, thay khóa cha có thể kéo theo thay khóa chính của hàng con; sự phụ thuộc còn chặt hơn.
+Changing the parent key may require updating mappings across many entities along with SQL queries and DTOs. If `@MapsId` is also used to embed the foreign key inside the child's primary key, changing the parent key alters the child's primary key as well—coupling them even more tightly.
 
-### 5.2. Persistence context
+### 5.2. Persistence Context
 
-Một EntityManager đã tải CatalogProduct theo ProductKey cũ sẽ quản lý entity đó dưới định danh cũ. Nếu một SQL migration bên ngoài sửa khóa, trạng thái trong context không tự biến thành ID mới. Các thao tác tìm lại, refresh, merge, truy cập lazy relationship có thể gặp dữ liệu cũ hoặc lỗi khi bản ghi dưới ID cũ không còn tồn tại.
+An `EntityManager` that already loaded `CatalogProduct` under the old `ProductKey` manages that entity under the old identity. If an external SQL migration changes the key, in-memory context state does not automatically rewrite itself to the new ID. Subsequent lookups, refreshes, merges, or lazy relationship accesses can observe stale state or fail when the old ID no longer exists.
 
-Không dùng SQL bulk đổi khóa rồi tiếp tục thao tác trên các managed entity với giả định rằng provider đã tự cập nhật identity map. Việc chuyển đổi cần điều phối transaction, vòng đời EntityManager và dữ liệu liên quan.
+Never run a bulk SQL key update and continue operating on managed entities assuming the provider automatically updated its identity map. Transitions require coordinating transactions, `EntityManager` lifecycles, and dependent data.
 
-### 5.3. Cache và dữ liệu dẫn xuất
+### 5.3. Caches and Derived Data
 
-Rủi ro có thể lan tới:
+Risk can spread to:
 
-- Cache cấp một của persistence context.
-- Cache cấp hai và query cache do provider quản lý, nếu bật.
-- Cache Redis hoặc bộ nhớ của service.
-- Search index và dữ liệu báo cáo.
-- Event đã gửi, ETL, CDC và kho dữ liệu ngoài.
+- Persistence context first-level cache.
+- Provider-managed second-level cache and query cache, if enabled.
+- Redis or service-local in-memory caches.
+- Search indexes and reporting data.
+- Emitted events, ETL pipelines, CDC streams, and external data warehouses.
 
-Làm mới một context bằng clear() chỉ tác động các entity managed trong context đó, **không tự vô hiệu hóa mọi cache phân tán**. Nếu khóa nghiệp vụ trở thành thuộc tính thường còn ID ổn định, việc thay mã vẫn phải cập nhật dữ liệu dẫn xuất nhưng ít gây biến động ở các tham chiếu theo ID.
+Clearing a context with `clear()` affects only managed entities in that context; **it does not automatically invalidate distributed caches**. When the business key is a regular column while the ID stays stable, changing a code still updates derived data without destabilizing ID-based references.
 
-## 6. Chi phí ở API và hệ thống tích hợp
+## 6. Costs in APIs and External Integrations
 
-Giả sử API công bố:
+Suppose an API exposes:
 
 ~~~http
 GET /tenants/42/products/USB-C-100
 PATCH /tenants/42/products/USB-C-100
 ~~~
 
-Khi SKU đổi, đường dẫn cũ có thể không còn tìm thấy bản ghi. Link trong email, event cũ, tài liệu, hệ thống đối tác hoặc idempotency key có thể vẫn mang SKU cũ. Chuyển PK nội bộ sang ID kỹ thuật không tự khắc phục các phụ thuộc bên ngoài nếu API vẫn coi SKU là định danh vĩnh viễn.
+When the SKU changes, old URLs stop finding the record. Links in emails, historical events, documents, partner systems, or idempotency keys may still carry the old SKU. Switching the internal DB PK to a technical ID does not automatically fix external dependencies if the API still treats SKU as a permanent identifier.
 
-Một thiết kế rõ ràng:
+A cleaner design:
 
 ~~~text
-productId   = định danh bất biến
-tenantId    = phạm vi sở hữu
-sku         = mã nghiệp vụ thay đổi được
-displayName = tên hiển thị thay đổi được
+productId   = immutable identifier
+tenantId    = ownership scope
+sku         = mutable business code
+displayName = mutable display name
 ~~~
 
-API có thể tham chiếu theo ID:
+APIs can reference resources by ID:
 
 ~~~http
 GET /products/{productId}
 PATCH /products/{productId}
 ~~~
 
-và tra theo mã:
+and look up by code:
 
 ~~~http
 GET /tenants/42/products?sku=USB-C-100
 ~~~
 
-Nếu cần tra cứu theo mã cũ, có thể bổ sung bảng **product_code_history** hoặc **business_key_aliases** liên kết mã, khoảng thời gian hiệu lực, tenant và productId. Cần quy định mã cũ có được tái sử dụng không, mỗi mã có thể trỏ nhiều đối tượng theo thời gian không, và event cũ cần mốc thời gian để phân giải ID không.
+If lookups by historical codes are needed, add a **product_code_history** or **business_key_aliases** table linking code, effective period, tenant, and `productId`. Define whether old codes can be reused, whether a code can map to multiple objects over time, and whether historical events need timestamps to resolve IDs accurately.
 
-### 6.1. Sửa mã và đổi danh tính là hai nghiệp vụ khác nhau
+### 6.1. Editing a Code vs. Changing Identity Are Different Operations
 
-| Tình huống | Có thể là cùng thực thể? | Điểm cần quyết định |
+| Scenario | Same Entity? | Decision Needed |
 |---|---|---|
-| Sửa SKU nhập sai | Có | Có lưu alias cho mã sai không? |
-| Đổi chuẩn SKU | Có | Những consumer cũ cập nhật ra sao? |
-| Gộp hai sản phẩm | Không đơn giản | Giữ ID nào, di chuyển tham chiếu nào? |
-| Chuyển sang tenant khác | Tùy domain | Là chuyển quyền sở hữu hay tạo entity mới? |
-| Tái sử dụng SKU đã ngừng | Thường khác thực thể | Cần ID hoặc thời điểm để tránh nhầm |
+| Fixing a mistyped SKU | Yes | Should an alias be kept for the wrong code? |
+| Migrating SKU format | Yes | How do legacy consumers update? |
+| Merging two products | Not simple | Which ID survives, and which references migrate? |
+| Moving to another tenant | Domain-dependent | Ownership transfer or creating a new entity? |
+| Reusing a retired SKU | Usually different entities | Need an ID or effective timestamp to prevent confusion |
 
-Nếu chuyển tenant là nghiệp vụ có tác động đến quyền truy cập, dùng surrogate ID vẫn cần ràng buộc và authorization ngăn tham chiếu chéo tenant sai quyền.
+When tenant transfers affect access permissions, even with a surrogate ID you still need constraints and authorization preventing unauthorized cross-tenant references.
 
-## 7. Mô hình ước lượng chi phí bảo trì
+## 7. Model for Estimating Maintenance Cost
 
-Có thể chia chi phí vòng đời thành phần xây dựng ban đầu, vận hành thường xuyên và những lần phải đổi mã:
+Lifecycle cost can be broken into initial build, ongoing operations, and each code-change occurrence:
 
 \[
-C_{\text{vòng đời}} =
-C_{\text{khởi tạo}} +
-C_{\text{vận hành}} +
-\sum_i N_i \times C_{\text{thay đổi}, i}
+C_{\text{lifecycle}} =
+C_{\text{initial}} +
+C_{\text{operations}} +
+\sum_i N_i \times C_{\text{change}, i}
 \]
 
-Trong đó:
+Where:
 
-- \(C_{\text{khởi tạo}}\): thiết kế schema, mapping JPA và code ban đầu.
-- \(C_{\text{vận hành}}\): chi phí lưu trữ, index, JOIN, monitoring, truy vấn và bảo trì thông thường.
-- \(N_i\): số lần dự kiến xảy ra loại thay đổi thứ i trong giai đoạn đánh giá.
-- \(C_{\text{thay đổi}, i}\): công sức, rủi ro và ảnh hưởng của mỗi lần thay đổi tương ứng.
+- \(C_{\text{initial}}\): schema design, JPA mappings, and initial implementation.
+- \(C_{\text{operations}}\): storage, indexes, JOINs, monitoring, queries, and routine maintenance.
+- \(N_i\): expected count of change type \(i\) during the evaluation window.
+- \(C_{\text{change}, i}\): engineering effort, risk, and blast radius of each change occurrence.
 
-Mô hình này chỉ là **công cụ so sánh kiến trúc**, không phải công thức chi phí chuẩn do JPA cung cấp. Nếu không có dữ liệu lịch sử, có thể dùng mức **thấp / trung bình / cao** thay vì tạo ra những xác suất giả định thiếu căn cứ.
+This model is solely an **architectural comparison aid**, not a standard cost formula provided by JPA. Without historical metrics, use **low / medium / high** tiers instead of inventing false precision.
 
-### 7.1. Phân rã chi phí một lần đổi business key
+### 7.1. Cost Breakdown of a Single Business Key Change
 
-| Hạng mục | Business key nằm trong composite PK | Surrogate PK và UNIQUE business key |
+| Factor | Business Key in Composite PK | Surrogate PK + UNIQUE Business Key |
 |---|---|---|
-| Thêm một cột ID riêng lúc thiết kế | Không cần | Cần |
-| Giữ tính duy nhất của mã | Có thể do PK bảo vệ | Cần UNIQUE riêng |
-| Foreign key của bảng con | Có thể gồm nhiều cột | Thường trỏ vào một ID |
-| Đổi mã hiện tại | Có thể làm đổi PK và các FK | Chủ yếu đổi thuộc tính nghiệp vụ |
-| JPA entity identity | Bị tác động nếu thay khóa | Giữ ổn định khi đổi mã |
-| Mapping phụ thuộc | Có thể liên quan @EmbeddedId, @IdClass, @MapsId | Ít phụ thuộc vào mã hơn |
-| Cache theo ID | Có thể phải chuyển khóa và làm mới nhiều trạng thái | Cache key theo ID vẫn ổn định |
-| API công bố mã như ID | Vẫn bị ảnh hưởng | Vẫn bị ảnh hưởng nếu API chưa đổi |
-| Index ở bảng cha | Có thể ít hơn một index | Thường cần PK và UNIQUE index |
-| Audit lịch sử | Dễ nhầm đổi mã với đổi danh tính | Dễ gắn mọi sự kiện với ID ổn định |
-| Rủi ro migration trên nhiều bảng | Có thể cao | Thường thấp hơn ở quan hệ nội bộ |
+| Extra ID column at design time | Not needed | Needed |
+| Enforcing code uniqueness | Handled by PK | Requires separate UNIQUE constraint |
+| Child table foreign keys | May span multiple columns | Usually point to a single ID |
+| Renaming an existing code | Can force changing PK and FKs | Primarily updates a business attribute |
+| JPA entity identity | Disrupted if key mutates | Remains stable when code changes |
+| Dependent mappings | May involve `@EmbeddedId`, `@IdClass`, `@MapsId` | Less coupled to business codes |
+| ID-keyed caches | May require re-keying and wide invalidation | ID-based cache keys stay stable |
+| APIs exposing code as ID | Still affected | Still affected unless APIs change |
+| Indexes on parent table | Potentially one fewer index | Usually needs both PK and UNIQUE indexes |
+| Audit history | Easy to confuse code edits with identity changes | Easy to tie every event to a stable ID |
+| Multi-table migration risk | Potentially high | Usually lower for internal relations |
 
-Một ứng dụng chỉ có một bảng không có FK và chưa có consumer ngoài có thể ít chịu ảnh hưởng. Nhưng khi khóa được dùng trong hàng chục bảng và sự kiện tích hợp, **chi phí mỗi lần đổi mã** có thể trở thành phần chi phí lớn hơn chi phí xây dựng ban đầu.
+An isolated single-table app with no FKs and no external consumers feels little impact. Once a key propagates across dozens of tables and integration events, **the cost per code change** can dwarf initial development cost.
 
-### 7.2. Những câu hỏi thu thập dữ liệu thực tế
+### 7.2. Questions to Gather Real Evidence
 
-Trước khi chọn cấu trúc khóa, hãy điều tra:
+Before choosing a key structure, investigate:
 
-1. **Ai sở hữu quy tắc mã?** Công ty, đối tác, khách hàng hay cơ quan bên ngoài?
-2. **Bao nhiêu lần mã đã thay đổi?** Có ticket sửa mã, migration hoặc kế hoạch đổi chuẩn không?
-3. **Mã duy nhất trong phạm vi nào?** Toàn cục, theo tenant, theo tổ chức, trạng thái hay khoảng thời gian?
-4. **Mã có được tái sử dụng?** Bản ghi cũ ngừng hoạt động có nhường mã cho bản ghi mới không?
-5. **Bao nhiêu bảng tham chiếu?** Bao gồm khóa ngoại trực tiếp, khóa ghép ở bảng con và bảng trung gian.
-6. **Bao nhiêu lớp JPA phụ thuộc?** Entity dùng @EmbeddedId, @IdClass, @MapsId và @JoinColumns.
-7. **Bao nhiêu hệ thống ngoài phụ thuộc?** API, event, ETL, report, cache, data warehouse, search index.
-8. **Có yêu cầu vận hành liên tục không?** Có thể khóa bảng/dừng ghi trong lúc đổi mã hay cần rolling deployment?
-9. **Có quy trình rollback và audit không?** Có thể biết bản ghi trước và sau đổi mã là cùng thực thể không?
-10. **Các truy vấn nào quan trọng?** Phần lớn tìm bằng SKU hay bằng ID, và cần index nào cho mỗi đường truy vấn?
+1. **Who owns the coding rules?** Our company, partners, customers, or external regulators?
+2. **How often have codes changed?** Are there code-fix tickets, past migrations, or upcoming renumbering plans?
+3. **What is the uniqueness scope?** Global, per tenant, per organization, per status, or per time window?
+4. **Can codes be reused?** Can a deactivated record's code be assigned to a new record?
+5. **How many tables reference it?** Include direct FKs, composite PKs in child tables, and join tables.
+6. **How many JPA classes depend on it?** Entities using `@EmbeddedId`, `@IdClass`, `@MapsId`, and `@JoinColumns`.
+7. **How many external systems depend on it?** APIs, events, ETLs, reports, caches, data warehouses, search indexes.
+8. **Are there zero-downtime requirements?** Can tables be locked/paused during code changes, or are rolling deployments required?
+9. **Are rollback and audit trails required?** Can you verify that pre-change and post-change records are the same entity?
+10. **Which queries matter most?** Are lookups mostly by SKU or by ID, and which indexes support each path?
 
-Một bảng quyết định hữu ích có thể ghi rõ lý do:
+A decision table documenting rationale is valuable:
 
-| Tiêu chí | Ví dụ kết quả khảo sát |
+| Criterion | Sample Investigation Result |
 |---|---|
-| Khóa ứng viên | tenant_id + sku |
-| Tính bất biến | Không; có quy trình đổi SKU |
-| Số bảng tham chiếu | Nhiều bảng đơn hàng, tồn kho, bảo hành |
-| API bên ngoài | Có dùng SKU trong URL và event |
-| Cần giữ lịch sử mã | Có |
-| Phương án đề xuất | product_id bất biến, UNIQUE(tenant_id, sku), bảng lịch sử mã |
-| Điều kiện còn phải quyết định | Tái sử dụng SKU và thời hạn alias |
+| Candidate key | tenant_id + sku |
+| Immutability | No; SKU renumbering process exists |
+| Referencing tables | Multiple order, inventory, and warranty tables |
+| External APIs | SKU appears in URLs and events |
+| Code history required | Yes |
+| Proposed option | Immutable `product_id`, `UNIQUE(tenant_id, sku)`, code history table |
+| Open decisions | SKU reuse policy and alias retention window |
 
-Nếu mã chưa từng đổi, điều đó **không tự chứng minh** nó sẽ không thể đổi. Cần xem hợp đồng nghiệp vụ và chính sách tương lai, không chỉ tập dữ liệu lịch sử.
+The fact that a code has never changed so far **does not prove** it cannot change later. Check business contracts and future policies, not merely historical rows.
 
-## 8. So sánh hai thiết kế quan hệ
+## 8. Comparing Two Relational Designs
 
-### 8.1. Phương án A: PRIMARY KEY (tenant_id, sku)
+### 8.1. Option A: PRIMARY KEY (tenant_id, sku)
 
 ~~~sql
 CREATE TABLE catalog_products (
@@ -433,9 +433,9 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Ưu điểm: PRIMARY KEY diễn đạt trực tiếp quy tắc duy nhất hiện tại; không cần tạo product_id riêng. Nhược điểm: khi SKU thay đổi, phải có cách đảm bảo các khóa ngoại, entity identity và dữ liệu trong cache không bị mâu thuẫn.
+Pros: `PRIMARY KEY` directly expresses the current uniqueness rule; no separate `product_id` needed. Cons: whenever SKU changes, you must keep foreign keys, entity identity, and cached entries consistent.
 
-### 8.2. Phương án B: product_id làm PK, business key làm UNIQUE
+### 8.2. Option B: product_id as PK, Business Key as UNIQUE
 
 ~~~sql
 CREATE TABLE catalog_products (
@@ -455,7 +455,7 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Đổi SKU có thể được biểu diễn như cập nhật thuộc tính nghiệp vụ:
+Renaming SKU is modeled as updating a business attribute:
 
 ~~~sql
 UPDATE catalog_products
@@ -465,13 +465,13 @@ WHERE product_id = 1001
   AND sku = 'USB-C-100';
 ~~~
 
-Khóa ngoại order_lines.product_id vẫn giữ **1001**, không cần đổi để tiếp tục tham chiếu cùng sản phẩm. UNIQUE(tenant_id, sku) vẫn bảo vệ quy tắc không trùng mã trong tenant.
+Foreign key `order_lines.product_id` remains **1001**, needing no modification to continue referencing the same product. `UNIQUE(tenant_id, sku)` still enforces per-tenant code uniqueness.
 
-Đổi sang phương án B làm phát sinh index/ID kỹ thuật và cần cơ chế cấp khóa. Chi phí này phải được cân đối với việc giảm cập nhật dây chuyền trên các bảng tham chiếu và giảm rủi ro đổi định danh của managed entity.
+Option B introduces a technical ID/index and requires an ID generation mechanism. Weigh that cost against avoiding cascading updates across referencing tables and eliminating managed-entity identity mutations.
 
-## 9. Thiết kế JPA với surrogate ID bất biến
+## 9. JPA Design with an Immutable Surrogate ID
 
-Ví dụ sau là **một phương án thay thế** cho entity CatalogProduct dùng @EmbeddedId ở phần trước. Dự án chỉ chọn một trong hai mapping cho cùng persistence unit.
+The following is **an alternative design** to the `@EmbeddedId` `CatalogProduct` entity shown earlier. Pick only one mapping per project persistence unit.
 
 ~~~java
 package com.example.catalog;
@@ -526,18 +526,18 @@ public class CatalogProduct {
 }
 ~~~
 
-Các điểm đáng chú ý:
+Notable points:
 
-- **id** là khóa chính bất biến và không có setter công khai.
-- **tenantId** được xem là không thay đổi trong mô hình minh họa; chuyển tenant là quyết định domain riêng.
-- **sku** là thuộc tính thường có thể đổi qua nghiệp vụ renameSku().
-- **@Version** giúp JPA nhận diện một số xung đột cập nhật lạc quan khi đồng bộ entity.
-- **@UniqueConstraint** biểu đạt tính duy nhất của mã trong tenant; ở DB đã có sẵn phải bảo đảm ràng buộc thực sự được triển khai bằng DDL/migration.
-- **String.isBlank()** cần Java 11 hoặc mới hơn; với Java cũ dùng cách kiểm tra chuỗi tương đương.
+- **id** is an immutable primary key with no public setter.
+- **tenantId** is treated as immutable in this illustrative model; tenant transfers are a separate domain decision.
+- **sku** is an ordinary mutable attribute updated via `renameSku()`.
+- **@Version** enables JPA to detect optimistic locking conflicts during synchronization.
+- **@UniqueConstraint** documents per-tenant code uniqueness; on pre-existing DBs, ensure the constraint is genuinely created via DDL/migrations.
+- **String.isBlank()** requires Java 11 or newer; use an equivalent check on older Java versions.
 
-Nếu đang dùng database không hỗ trợ kiểu identity theo mapping/DDL đã chọn, có thể thay bằng một chiến lược sinh ID khác được provider hỗ trợ. Điều đó không thay đổi lập luận về **tính ổn định của định danh**.
+If your database does not support identity generation under your chosen mapping/DDL, substitute another provider-supported ID strategy. That does not alter the argument for **identity stability**.
 
-Quan hệ tới sản phẩm giờ có thể dùng một khóa ngoại:
+Associations to the product now use a single foreign key:
 
 ~~~java
 @Entity
@@ -559,11 +559,11 @@ public class OrderLine {
 }
 ~~~
 
-Khi CatalogProduct thay SKU, quan hệ OrderLine.product vẫn trỏ đến cùng ID. Nếu một dòng đơn hàng cần ghi nhớ **SKU tại thời điểm bán**, nên lưu một trường snapshot riêng; SKU hiện tại của sản phẩm không phải giá trị lịch sử bất biến.
+When `CatalogProduct` changes SKU, `OrderLine.product` continues pointing to the same ID. If an order line must preserve the **SKU at the time of sale**, store a dedicated snapshot field; the product's current SKU is not an immutable historical record.
 
-### 9.1. Cập nhật business key bên trong transaction
+### 9.1. Updating a Business Key Inside a Transaction
 
-Ví dụ dùng Spring transaction:
+Example using Spring transactions:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -585,21 +585,21 @@ public class ProductCodeService {
         }
 
         product.renameSku(newSku);
-        // Dirty checking sẽ đồng bộ cột sku khi flush/commit.
-        // Khóa product_id và các FK theo product_id không thay đổi.
+        // Dirty checking synchronizes the sku column on flush/commit.
+        // product_id and FKs referencing product_id do not change.
     }
 }
 ~~~
 
-Ví dụ này giả định Spring đã cấu hình EntityManager và transaction manager đúng cách. Trong môi trường Jakarta EE, có thể dùng **jakarta.transaction.Transactional** và cơ chế JTA container tương ứng. Không nên nhầm hai annotation có tên gần giống là cùng cơ chế quản lý transaction.
+This example assumes Spring's `EntityManager` and transaction manager are properly configured. In Jakarta EE, use **`jakarta.transaction.Transactional`** and the corresponding JTA container mechanism. Never confuse the two similarly named annotations as the same transaction mechanism.
 
-Nếu hai request cố đổi hai sản phẩm trong cùng tenant sang một SKU, **UNIQUE constraint ở database** là cơ chế bảo vệ cuối cùng. Chỉ chạy SELECT kiểm tra trước UPDATE không ngăn được tình huống race condition. Khi phát sinh lỗi unique hoặc optimistic locking, service cần xử lý theo chính sách nghiệp vụ thay vì retry mù.
+If two requests concurrently try to rename two products in the same tenant to the same SKU, the **database UNIQUE constraint** is the final safeguard. Running a `SELECT` check before `UPDATE` does not prevent race conditions. On unique constraint or optimistic locking failures, handle errors per business policy rather than retrying blindly.
 
-## 10. Khi nào composite key vẫn có thể hợp lý?
+## 10. When Can a Composite Key Still Be Reasonable?
 
-Không nên suy diễn rằng mọi khóa ghép đều là thiết kế xấu. Vấn đề trọng tâm là **các thành phần có bất biến và đại diện đúng danh tính không**.
+Do not infer that every composite key is a bad design. The crux is **whether its components are immutable and accurately represent identity**.
 
-### 10.1. Bảng liên kết hai entity có ID bất biến
+### 10.1. Join Tables Linking Two Entities with Immutable IDs
 
 ~~~sql
 CREATE TABLE student_course_enrollments (
@@ -612,28 +612,28 @@ CREATE TABLE student_course_enrollments (
 );
 ~~~
 
-Nếu nghiệp vụ xác định một sinh viên có tối đa một quan hệ đăng ký với mỗi khóa học, và cả student_id lẫn course_id đều là ID kỹ thuật không đổi, composite PK có thể thể hiện chính xác danh tính quan hệ. Nếu cần nhiều lượt đăng ký lại và lưu lịch sử, phải xem lại cấu trúc khóa.
+If business rules state a student has at most one enrollment relationship per course, and both `student_id` and `course_id` are immutable technical IDs, a composite PK accurately expresses the relationship's identity. If multiple re-enrollments and history must be retained, revisit the key design.
 
-### 10.2. Dòng có định danh nội bộ bất biến
+### 10.2. Lines with Immutable Internal Identifiers
 
-Một dòng chứng từ có thể được định danh bằng **(document_id, immutable_line_id)** nếu cả hai giá trị được cấp một lần và không đổi. Ngược lại, **(document_id, display_order)** không ổn định nếu người dùng có thể kéo thả thứ tự hiển thị. Có thể giữ line_id làm thành phần khóa và display_order là thuộc tính sửa được.
+A document line can be identified by **(document_id, immutable_line_id)** when both values are assigned once and never change. Conversely, **(document_id, display_order)** is unstable if users can drag-and-drop display order. Keep `line_id` as the key component and `display_order` as a mutable attribute.
 
-### 10.3. Multitenancy
+### 10.3. Multi-Tenancy
 
-Trong hệ đa tenant, **(tenant_id, local_record_id)** có thể là khóa ghép hợp lệ khi local_record_id chỉ duy nhất bên trong tenant và mỗi thành phần ổn định. Nếu dùng surrogate ID duy nhất toàn cục, vẫn có thể cần composite unique/FK hoặc ràng buộc truy cập để đảm bảo quan hệ không tham chiếu chéo tenant trái phép.
+In multi-tenant systems, **(tenant_id, local_record_id)** can be a valid composite key when `local_record_id` is unique within a tenant and every component is stable. Even with globally unique surrogate IDs, you may still need composite unique/FK constraints or access controls to prevent unauthorized cross-tenant references.
 
-Một lựa chọn ID kỹ thuật không tự loại bỏ yêu cầu cách ly dữ liệu và phân quyền của kiến trúc multi-tenant.
+Choosing a technical ID does not eliminate multi-tenant data isolation and authorization requirements.
 
-## 11. Di chuyển từ composite business PK sang surrogate PK
+## 11. Migrating from a Composite Business PK to a Surrogate PK
 
-Hệ thống legacy có thể đang sử dụng:
+A legacy system might currently use:
 
 ~~~text
 catalog_products PRIMARY KEY (tenant_id, sku)
 order_lines FOREIGN KEY (product_tenant_id, product_sku)
 ~~~
 
-và muốn chuyển thành:
+and aim to transition to:
 
 ~~~text
 catalog_products PRIMARY KEY (product_id)
@@ -641,24 +641,24 @@ catalog_products UNIQUE (tenant_id, sku)
 order_lines FOREIGN KEY (product_id)
 ~~~
 
-Đây là **migration thay đổi định danh**, cần triển khai thành các pha có kiểm soát. Không thể hoàn thành chỉ bằng việc sửa @EmbeddedId thành @Id trong Java.
+This is an **identity-changing migration** requiring controlled phases. You cannot finish it merely by swapping `@EmbeddedId` for `@Id` in Java.
 
-### 11.1. Pha khảo sát
+### 11.1. Discovery Phase
 
-Xác định toàn bộ bảng tham chiếu trực tiếp/gián tiếp, khóa ngoại nằm trong primary key bảng con, stored procedure, trigger, view, ETL, event, API, query native, cache và ứng dụng đang sử dụng bộ khóa cũ. Tìm dữ liệu mồ côi, mã trùng hoặc quy tắc mã thiếu nhất quán trước khi backfill.
+Inventory every direct/indirect referencing table, foreign keys sitting inside child primary keys, stored procedures, triggers, views, ETLs, events, APIs, native queries, caches, and applications consuming the old key. Identify orphaned rows, duplicates, or inconsistent code rules before backfilling.
 
-### 11.2. Pha mở rộng schema
+### 11.2. Schema Expansion Phase
 
-Thêm cột **product_id** vào bảng sản phẩm, cấp một ID duy nhất cho từng hàng và tạo các ràng buộc thích hợp. Chọn BIGINT/sequence, identity hay UUID theo DB và provider. Trong hệ đang có giao dịch ghi mới, cần cơ chế cấp product_id cho **cả hàng hiện hữu lẫn hàng mới** trong thời gian chuyển đổi.
+Add the **product_id** column to the products table, populate a unique ID for each row, and add appropriate constraints. Pick `BIGINT`/sequence, identity, or UUID based on DB and provider capabilities. In systems with active writes, ensure `product_id` is populated for **both existing and newly inserted rows** during transition.
 
-Tiếp tục giữ composite key cũ làm khóa hợp lệ trong giai đoạn ứng dụng chưa được chuyển hoàn toàn.
+Keep the legacy composite key valid while applications are not yet fully migrated.
 
-### 11.3. Pha chuyển bảng tham chiếu
+### 11.3. Referencing Table Migration Phase
 
-Thêm product_id vào từng bảng con, rồi backfill bằng JOIN theo khóa cũ. Ví dụ SQL theo cú pháp PostgreSQL:
+Add `product_id` to each child table, then backfill via JOIN on the old key. PostgreSQL SQL example:
 
 ~~~sql
--- Giả định đã thêm cột product_id vào cả hai bảng.
+-- Assumes product_id column has already been added to both tables.
 UPDATE order_lines AS ol
 SET product_id = p.product_id
 FROM catalog_products AS p
@@ -666,41 +666,41 @@ WHERE ol.product_tenant_id = p.tenant_id
   AND ol.product_sku = p.sku;
 ~~~
 
-Đối chiếu các hàng con có product_id chưa được điền, xem lại dữ liệu mồ côi và xây index/FK mới. Trong khi có các phiên bản ứng dụng cũ và mới cùng chạy, phải duy trì tính nhất quán của cả hai kiểu tham chiếu. Không được bỏ cột cũ nếu ứng dụng cũ còn ghi vào đó.
+Audit child rows with unpopulated `product_id`, resolve orphans, and build new indexes and FKs. While old and new application versions run concurrently, maintain consistency across both reference paths. Never drop legacy columns while older app versions still write to them.
 
-### 11.4. Pha đổi mapping và ràng buộc
+### 11.4. Mapping and Constraint Cutover Phase
 
-Chuyển entity, repository, service, query và giao thức cần thiết sang product_id. Thay @EmbeddedId hoặc @IdClass ở CatalogProduct bằng @Id ổn định, giữ UNIQUE(tenant_id, sku). Khi mọi consumer đều dùng cấu trúc mới, đổi PRIMARY KEY/FK thật ở DB và gỡ phụ thuộc cũ.
+Update entities, repositories, services, queries, and protocols to use `product_id`. Replace `@EmbeddedId` or `@IdClass` on `CatalogProduct` with the stable `@Id`, keeping `UNIQUE(tenant_id, sku)`. Once all consumers use the new structure, switch the actual DB `PRIMARY KEY`/FKs and remove legacy dependencies.
 
-Tạo index hoặc đổi PRIMARY KEY trên bảng lớn có thể gây lock đáng kể; nên lựa chọn thời điểm và công cụ migration theo khả năng online DDL của DBMS, kích thước dữ liệu và yêu cầu uptime.
+Building indexes or altering `PRIMARY KEY` on large tables can cause substantial locking; plan timing and migration tooling around your DBMS's online DDL support, data size, and uptime SLAs.
 
-### 11.5. Pha làm mới các hệ thống liên quan
+### 11.5. Downstream Refresh Phase
 
-Xử lý các EntityManager còn giữ ID cũ, cache cấp hai, cache ứng dụng, index tìm kiếm và consumer CDC/event. Nếu còn khách hàng dùng URL chứa SKU, duy trì mapping mã cũ sang productId hoặc phiên bản API tương thích theo hợp đồng đã chốt.
+Handle `EntityManager` sessions holding old IDs, second-level caches, application caches, search indexes, and CDC/event consumers. If clients still hit URLs carrying SKUs, maintain old-code-to-`productId` mappings or compatible API versions per agreed contracts.
 
-Migration nhiều pha cần nguồn lực đáng kể. **Đó là một phần khoản nợ bảo trì** cần tính ngay từ lúc chọn business key thay đổi được làm PK.
+Multi-phase migrations demand significant effort. **That is part of the maintenance debt** you incur whenever a mutable business key is chosen as the PK.
 
-## 12. Đổi mã khi chưa thể migration
+## 12. Changing Codes When Migration Is Not Yet Possible
 
-Với schema legacy, một thay đổi business key có thể được coi là **quy trình chuyển định danh** gồm:
+On legacy schemas, a business key update can be handled as a controlled **re-identification workflow**:
 
-1. Xác định bản ghi cũ và mới có đúng là cùng một thực thể về mặt nghiệp vụ không.
-2. Xác nhận mã mới không xung đột, và người thao tác có quyền đổi mã.
-3. Lập kế hoạch cập nhật parent/child theo foreign key, transaction, trigger, khóa DB và khả năng ON UPDATE CASCADE.
-4. Điều phối persistence context, cache, index, event, API và consumer ngoài.
-5. Lưu audit và phương án phục hồi khi một bước lỗi.
+1. Confirm the old and new records truly represent the same business entity.
+2. Verify the new code does not collide and the actor is authorized to change codes.
+3. Plan parent/child updates considering foreign keys, transactions, triggers, DB locks, and `ON UPDATE CASCADE` behavior.
+4. Coordinate persistence contexts, caches, indexes, events, APIs, and external consumers.
+5. Record audit logs and recovery procedures if a step fails.
 
-Nếu không có ON UPDATE CASCADE hoặc constraint cho phép cập nhật theo trình tự thích hợp, không nên tự giả định UPDATE bảng con trước hay bảng cha trước sẽ thành công. Có thể cần tạo hàng mới rồi chuyển tham chiếu có kiểm soát, dùng constraint phù hợp hoặc migration nhiều giai đoạn. Chi tiết phụ thuộc schema và DBMS.
+Without `ON UPDATE CASCADE` or constraints allowing ordered updates (such as deferrable constraints), never assume updating children first or parent first will succeed. You may need to insert a new row and migrate references under control, adjust constraints, or execute multi-step updates depending on schema and DBMS.
 
-**Không sửa trực tiếp trường @EmbeddedId của entity đang managed** để thực hiện quy trình này. Thao tác đó dựa vào hành vi JPA không được bảo đảm.
+**Never directly mutate the `@EmbeddedId` field of a managed entity** to perform this workflow. That relies on unspecified JPA behavior.
 
-### 12.1. Giới hạn của rollback
+### 12.1. Limits of Rollback
 
-Một DB transaction có thể rollback thay đổi trong phạm vi giao dịch của DB đó. Nhưng email đã gửi, HTTP request đã hoàn tất, Kafka event đã được consumer xử lý hoặc search index đã đổi sẽ không tự quay về chỉ vì DB rollback. Khi phải đồng bộ nhiều hệ thống, có thể cần transactional outbox, event chứa ID ổn định, idempotency và cơ chế xử lý bù trừ.
+A database transaction can roll back changes inside that database. However, emails already sent, HTTP calls already completed, Kafka events already consumed, or search indexes already updated do not automatically revert when the DB rolls back. When synchronizing multiple systems, consider transactional outbox patterns, events carrying stable IDs, idempotency, and compensating actions.
 
-## 13. Lịch sử mã và uniqueness theo thời gian
+## 13. Code History and Time-Scoped Uniqueness
 
-Một business key có thể trải qua nhiều đời:
+A business key can evolve across multiple generations:
 
 ~~~text
 product_id | tenant_id | sku         | valid_from | valid_to
@@ -710,13 +710,13 @@ product_id | tenant_id | sku         | valid_from | valid_to
 1001       | 42        | CABLE-01-B  | 2026-03-01 | null
 ~~~
 
-Đây là một mô hình minh họa. Khi triển khai thực tế cần xác định giá trị hiệu lực đầu/cuối, khả năng khoảng thời gian giao nhau, quyền sửa lịch sử và tính duy nhất của mã ở mỗi thời điểm.
+This is an illustrative model. Real implementations must define inclusive/exclusive validity bounds, non-overlapping interval constraints, history-edit permissions, and point-in-time code uniqueness.
 
-Nếu SKU có thể được tái sử dụng cho sản phẩm mới sau khi sản phẩm cũ ngừng bán, một event lịch sử chỉ có SKU sẽ không đủ để xác định đúng sản phẩm. ID ổn định hoặc tổ hợp mã và thời điểm hiệu lực có thể cần xuất hiện trong giao thức trao đổi.
+If an SKU can be reused for a new product after an old product is retired, a historical event carrying only SKU cannot identify the right product. A stable ID or a code-plus-timestamp pair may be needed in integration contracts.
 
-### 13.1. Chuẩn hóa business key
+### 13.1. Business Key Canonicalization
 
-Những chuỗi sau có thể được nghiệp vụ xem như cùng một mã:
+The following strings might be treated as the same code by the business:
 
 ~~~text
 "ABC-01"
@@ -724,124 +724,124 @@ Những chuỗi sau có thể được nghiệp vụ xem như cùng một mã:
 "ABC-01 "
 ~~~
 
-Collation, quy tắc trim, chữ hoa/thường và encoding ảnh hưởng tới uniqueness. Có thể cần chuẩn hóa tại ứng dụng, functional unique index hoặc normalized column tại DB. **@UniqueConstraint** thông thường trên hai cột không tự diễn tả mọi quy tắc canonicalization.
+Collation, trimming rules, casing, and encoding affect uniqueness. You may need application-level normalization, functional unique indexes, or normalized DB columns. A standard **`@UniqueConstraint`** on two columns does not automatically enforce canonicalization rules.
 
-Việc thường xuyên phải sửa định dạng mã là một lý do bổ sung để tránh dùng chính chuỗi đó làm khóa bền vững.
+Frequent formatting cleanups are an additional reason to avoid making raw user codes permanent keys.
 
-## 14. Hiệu năng: cần đo trên workload thật
+## 14. Performance: Measure Against Real Workloads
 
-Surrogate key thường giảm số cột trong FK của bảng con, nhưng cũng thêm ID/index ở bảng cha. Khi đánh giá phải xét:
+Surrogate keys usually narrow child FKs while adding an ID/index on the parent table. When evaluating, consider:
 
-- Kích thước BIGINT so với UUID hoặc tổ hợp BIGINT + VARCHAR.
-- Index của PRIMARY KEY và UNIQUE business key.
-- JOIN một cột hay nhiều cột, mức độ chọn lọc và thứ tự index.
-- Tần suất ghi/đổi mã, lượng row cần cascade.
-- Partitioning, multitenancy, index locality và cache page.
-- Tỉ lệ truy vấn theo productId so với theo SKU.
+- `BIGINT` size versus UUID or `BIGINT + VARCHAR`.
+- Indexes for `PRIMARY KEY` and `UNIQUE` business keys.
+- Single-column versus multi-column JOINs, selectivity, and index column order.
+- Frequency of writes/code changes and number of rows needing cascades.
+- Partitioning, multi-tenancy, index locality, and buffer cache pages.
+- Query ratio by `productId` versus by `SKU`.
 
-Nếu phần lớn truy vấn tìm theo SKU, vẫn cần index business key phù hợp dù PK là productId. Không nên tuyên bố thiết kế surrogate nhanh hơn một tỉ lệ cố định mà không đo DB, dữ liệu và truy vấn cụ thể.
+If most queries filter by SKU, you still need an index on the business key even with `productId` as the PK. Never claim a surrogate design is faster by some fixed ratio without benchmarking against your real DB, data, and queries.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-### 15.1. Lấy “đang duy nhất” làm bằng chứng “không bao giờ đổi”
+### 15.1. Treating "Currently Unique" as Proof of "Never Changes"
 
-Một business key có thể duy nhất ở thời điểm hiện tại nhưng vẫn đổi do sửa lỗi, tái cấu trúc doanh nghiệp hoặc thay chuẩn mã. Cần hợp đồng bất biến từ nghiệp vụ.
+A business key can be unique right now yet still change due to typo corrections, corporate reorganizations, or code-format updates. Obtain an explicit immutability guarantee from the business.
 
-### 15.2. Dùng setter sửa @EmbeddedId rồi gọi merge()
+### 15.2. Using a Setter to Mutate @EmbeddedId and Calling merge()
 
-JPA không định nghĩa việc thay primary key của managed entity như một cập nhật thuộc tính thông thường. Merge không phải lệnh đổi khóa. Hãy thiết kế định danh ổn định hoặc kế hoạch migration riêng.
+JPA does not define mutating a managed entity's primary key as a normal attribute update. `merge()` is not a key-renaming command. Design stable identities or explicit migration plans.
 
-### 15.3. Chuyển sang surrogate PK nhưng bỏ UNIQUE business key
+### 15.3. Switching to a Surrogate PK but Dropping the Business Key UNIQUE Constraint
 
-Nếu trước đây PK (tenant_id, sku) ngăn trùng mã, sau khi chuyển sang product_id vẫn phải có UNIQUE(tenant_id, sku) hoặc cơ chế tương ứng theo quy tắc nghiệp vụ. SELECT kiểm tra trước INSERT không đủ bảo vệ đồng thời.
+If `PK (tenant_id, sku)` previously prevented duplicate codes, after switching to `product_id` you must still enforce `UNIQUE(tenant_id, sku)` or the equivalent business rule. Running a `SELECT` check before `INSERT` is insufficient under concurrency.
 
-### 15.4. Tin rằng ON UPDATE CASCADE làm mới toàn hệ thống
+### 15.4. Believing ON UPDATE CASCADE Refreshes the Entire System
 
-Cascade chỉ giúp ràng buộc DB được cấu hình phù hợp. JPA context, cache, API và event ngoài DB không tự đổi khóa đồng bộ.
+Cascading only updates properly configured DB constraints. JPA contexts, caches, APIs, and external events do not refresh keys automatically.
 
-### 15.5. Dùng số thứ tự hiển thị làm một phần ID
+### 15.5. Using Display Order as Part of the ID
 
-Nếu người dùng thay thứ tự dòng, display_order hoặc line_number không nên là một thành phần định danh bền vững. Có thể giữ line_id riêng.
+If users reorder rows, `display_order` or `line_number` should not be a permanent identity component. Maintain a dedicated `line_id` instead.
 
-### 15.6. Xóa và tạo lại bản ghi để đổi mã
+### 15.6. Deleting and Recreating Records to Change a Code
 
-Xóa bản ghi cũ có thể bị FK chặn, kích hoạt cascade xóa hoặc làm mất danh tính mà audit và đối tác đang dùng. Tạo bản ghi mới chỉ phù hợp khi nghiệp vụ thật sự xem đó là một thực thể khác hoặc đã thiết kế chuyển tham chiếu đầy đủ.
+Deleting the old row can be blocked by FKs, trigger cascade deletes, or destroy the identity relied upon by audit trails and partners. Creating a new row is only appropriate when the business truly considers it a separate entity or handles full reference transfer.
 
-### 15.7. Đổi PK trong DB nhưng vẫn dùng cache/JPA cũ
+### 15.7. Changing PK in the DB While Still Using Stale JPA/Cache State
 
-Các EntityManager và cache có thể còn tham chiếu ID cũ. Khi migration cần quy trình kết thúc phiên, invalidation và làm mới dữ liệu theo cách được provider hỗ trợ.
+`EntityManager` sessions and caches may still reference old IDs. Migrations require session boundaries, cache invalidation, and provider-supported data refreshes.
 
-### 15.8. Không tính chi phí giao thức ngoài
+### 15.8. Ignoring External Contract Costs
 
-Dù DB đã dùng surrogate PK, nếu API và event vẫn công bố mã thay đổi được như ID vĩnh viễn thì lỗi tương thích vẫn có thể xảy ra. Cần quyết định external ID ổn định và cách tra mã cũ.
+Even if the DB uses a surrogate PK, APIs and events exposing mutable codes as permanent IDs will still suffer compatibility breakage. Decide on stable external IDs and historical code resolution.
 
-## 16. Bài tập áp dụng
+## 16. Applied Exercises
 
-### Bài 1: Nhân viên đổi mã sau sáp nhập
+### Exercise 1: Employee Code Changes After Merger
 
-Schema gồm employees PK(company_id, employee_code), timesheets FK(company_id, employee_code) và payrolls FK(company_id, employee_code). Sau sáp nhập phòng ban, một nhân viên nhận mã mới nhưng vẫn là cùng một người.
+Schema has `employees PK(company_id, employee_code)`, `timesheets FK(company_id, employee_code)`, and `payrolls FK(company_id, employee_code)`. After a department merger, an employee receives a new code while remaining the same person.
 
-**Câu hỏi:** Có nên sửa employee_code trong @EmbeddedId?
+**Question:** Should `employee_code` inside `@EmbeddedId` be edited?
 
-**Gợi ý:** Không nên đổi ID của managed entity bằng setter. Hãy xét chi phí chuyển các FK, mapping JPA, cache, báo cáo và audit. Một employee_id bất biến cùng unique constraint trên mã nghiệp vụ có thể làm mô hình dễ bảo trì hơn.
+**Hint:** Never change a managed entity's ID with a setter. Assess the cost of migrating FKs, JPA mappings, caches, reports, and audit logs. An immutable `employee_id` paired with a unique constraint on the business code makes the model far easier to maintain.
 
-### Bài 2: Sắp xếp lại dòng đơn hàng
+### Exercise 2: Reordering Order Lines
 
-OrderLine dùng PRIMARY KEY(order_id, line_number), nhưng UI cho phép kéo thả đổi thứ tự.
+`OrderLine` uses `PRIMARY KEY(order_id, line_number)`, yet the UI allows drag-and-drop reordering.
 
-**Câu hỏi:** line_number có ổn định không?
+**Question:** Is `line_number` stable?
 
-**Gợi ý:** Nếu đó là thứ tự trình bày, nó không nên là thành phần ID. Cân nhắc line_id bất biến và display_order riêng. Nếu số dòng được cấp cố định theo hợp đồng nghiệp vụ, có thể đánh giá composite key theo ngữ nghĩa khác.
+**Hint:** If it represents display order, it should not be an ID component. Consider an immutable `line_id` and a separate `display_order`. Only if line numbers are permanently assigned by business contract does a composite key carry different semantics.
 
-### Bài 3: Bảng nối có hai ID kỹ thuật
+### Exercise 3: Join Table with Two Technical IDs
 
-Permission có PRIMARY KEY(user_id, resource_id); cả hai ID đều bất biến và một cặp chỉ tồn tại một lần.
+`Permission` has `PRIMARY KEY(user_id, resource_id)`; both IDs are immutable and each pair exists at most once.
 
-**Câu hỏi:** Có bắt buộc tạo permission_id mới?
+**Question:** Is creating a new `permission_id` mandatory?
 
-**Gợi ý:** Không. Composite PK có thể đúng khi định danh của bản ghi chính là cặp quan hệ ổn định. Nhưng nếu muốn lưu nhiều lần cấp quyền lịch sử cho cùng cặp, cần xem lại cấu trúc khóa.
+**Hint:** No. A composite PK can be right when the record's identity is literally the stable relationship pair. However, if you ever need to store multiple historical permission grants for the same pair, revisit the key structure.
 
-### Bài 4: Đánh giá khoản nợ bảo trì
+### Exercise 4: Assessing Maintenance Debt
 
-Hệ thống có 40 bảng FK theo (tenant_id, sku), 6 dịch vụ phát/nhận mã đó trong event, và nghiệp vụ đổi chuẩn SKU hằng năm.
+A system has 40 tables holding FKs to `(tenant_id, sku)`, 6 services publishing/consuming that code in events, and an annual SKU renumbering business policy.
 
-**Câu hỏi:** Ngoài UPDATE trên bảng sản phẩm còn phải tính những khoản nào?
+**Question:** Beyond an `UPDATE` on the products table, what other costs must be accounted for?
 
-**Gợi ý:** Cập nhật FK, transaction lock, index, mapping JPA, cache, audit, API/event compatibility, CDC, consumer, migration, kiểm thử đồng thời và phương án phục hồi. So sánh với chi phí thêm product_id và UNIQUE(tenant_id, sku).
+**Hint:** FK updates, transaction locks, indexes, JPA mappings, caches, audits, API/event compatibility, CDC, consumers, migrations, concurrency testing, and recovery procedures. Compare against the cost of adding `product_id` and `UNIQUE(tenant_id, sku)`.
 
-### Bài 5: Mất uniqueness khi chuyển PK
+### Exercise 5: Losing Uniqueness During PK Migration
 
-Nhóm phát triển đổi PK từ (tenant_id, sku) sang product_id nhưng không tạo UNIQUE cho mã và tenant.
+A development team switches the PK from `(tenant_id, sku)` to `product_id` without creating a `UNIQUE` constraint on tenant and code.
 
-**Câu hỏi:** Điều gì có thể sai?
+**Question:** What can go wrong?
 
-**Gợi ý:** Hai sản phẩm có thể cùng SKU trong một tenant nếu không có constraint bảo vệ. Hai transaction đồng thời càng khiến việc chỉ kiểm tra ở Java không đáng tin cậy.
+**Hint:** Two products can share the same SKU within a tenant without a constraint protecting them. Concurrent transactions make Java-only existence checks even less reliable.
 
-### Bài 6: SKU được tái sử dụng
+### Exercise 6: Reused SKUs
 
-Mã A1 thuộc sản phẩm P1 trước năm 2025, rồi được cấp lại cho P2 năm 2026. Một event từ năm 2024 chỉ chứa sku=A1.
+Code `A1` belonged to product `P1` before 2025, then was reassigned to `P2` in 2026. An event from 2024 contains only `sku=A1`.
 
-**Câu hỏi:** Vì sao không thể tra event theo SKU hiện tại?
+**Question:** Why can you not resolve the event using only the current SKU?
 
-**Gợi ý:** Cùng một mã có thể chỉ hai thực thể khác nhau ở hai thời điểm. Cần ID ổn định hoặc thông tin thời điểm cùng bảng lịch sử ánh xạ mã.
+**Hint:** The same code can refer to two different entities at different points in time. You need a stable ID or timestamp context combined with a code-history mapping table.
 
-## 17. Bảng quyết định nhanh
+## 17. Quick Decision Table
 
-| Tình huống | Hướng thiết kế thường phù hợp |
+| Scenario | Typically Appropriate Design |
 |---|---|
-| Khóa chứa mã có thể sửa | PK kỹ thuật bất biến, UNIQUE business key |
-| Khóa chứa email, username hoặc số điện thoại | Không mặc định dùng làm PRIMARY KEY |
-| Khóa ghép gồm hai ID bất biến của bảng liên kết | Có thể giữ composite PK |
-| Mã nghiệp vụ có lịch sử thay đổi | ID ổn định và lịch sử mã/alias khi cần |
-| Nhiều FK và nhiều consumer ngoài | Ưu tiên ID ổn định và giao thức trao đổi rõ |
-| Legacy schema đang có mutable composite PK | Migration nhiều pha hoặc quy trình đổi khóa có kiểm soát |
-| Mã chỉ duy nhất trong tenant | Giữ quy tắc unique và phân quyền đúng phạm vi |
-| Mã bất biến theo hợp đồng domain | Composite PK có thể hợp lý nếu mọi thành phần ổn định |
+| Key contains an editable code | Immutable technical PK, UNIQUE business key |
+| Key contains email, username, or phone number | Do not default to using as PRIMARY KEY |
+| Composite key of two immutable IDs in a join table | Composite PK can be kept |
+| Business code has a history of changes | Stable ID plus code/alias history when needed |
+| Many FKs and external consumers | Prefer stable IDs and clear integration contracts |
+| Legacy schema already has a mutable composite PK | Multi-phase migration or controlled key-change workflow |
+| Code is only unique within a tenant | Maintain unique rule and proper tenant-scoped authorization |
+| Code is immutable by domain contract | Composite PK can make sense if every component is stable |
 
-## 18. Kết luận
+## 18. Conclusion
 
-Đánh giá khóa ghép phải bắt đầu từ **khả năng thay đổi của từng thành phần khóa**, sau đó mới chọn cú pháp @EmbeddedId hoặc @IdClass. Nếu business key có thể đổi, việc đặt nó trong PRIMARY KEY biến yêu cầu sửa mã thành thay đổi định danh và có thể lan tới **khóa ngoại, persistence context, cache, API, event, audit và migration**.
+Evaluating composite keys must begin with **the mutability of each key component**, before picking `@EmbeddedId` or `@IdClass` syntax. If a business key can change, placing it in the `PRIMARY KEY` turns code edits into identity changes that can ripple through **foreign keys, the persistence context, caches, APIs, events, audits, and migrations**.
 
-Đối với mã nghiệp vụ có thể thay đổi, một phương án thường giảm chi phí vòng đời là **khóa chính kỹ thuật bất biến**, đồng thời giữ quy tắc duy nhất bằng **UNIQUE constraint** và lưu lịch sử mã nếu nghiệp vụ cần. Composite key vẫn phù hợp khi các thành phần phản ánh đúng định danh và thật sự bất biến.
+For mutable business codes, an approach that typically reduces lifecycle cost is an **immutable technical primary key**, while preserving uniqueness with a **`UNIQUE` constraint** and storing code history if the business requires it. Composite keys remain appropriate when their components truly represent identity and remain genuinely immutable.
 
-Quyết định nên so sánh **chi phí tạo mô hình ban đầu** với **số lần đổi mã và chi phí mỗi lần trên toàn hệ thống**. Một khóa được chọn tốt phải duy trì được danh tính dữ liệu ổn định qua những thay đổi nghiệp vụ có thể dự báo.
+Decisions should weigh **initial modeling cost** against **change frequency and per-change blast radius across the whole system**. A well-chosen key preserves stable data identity through foreseeable business changes.

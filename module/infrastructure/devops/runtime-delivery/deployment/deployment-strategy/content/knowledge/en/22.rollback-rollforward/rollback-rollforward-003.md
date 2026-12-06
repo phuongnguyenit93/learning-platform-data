@@ -1,83 +1,83 @@
-# Chuẩn bị artifact cũ, cấu hình tương thích và khả năng cấp phát lại
+# Preparing Old Artifacts, Compatible Configs, and Redeployability
 
-> **Chương:** Rollback và Roll-forward  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** bảo toàn release artifact đã biết tốt, phiên bản manifest và cấu hình tương thích; xác minh khả năng triển khai lại phiên bản cũ trên Kubernetes hoặc cloud; lựa chọn rollback hay roll-forward dựa trên code, schema, dữ liệu và mức độ có thể đảo ngược của thay đổi.
+> **Chapter:** Rollback and Roll-forward  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
+> **Scope:** preserving known-good release artifacts, manifest versions, and compatible configurations; verifying the ability to redeploy an older version on Kubernetes or cloud; choosing rollback vs. roll-forward based on code, schema, data, and reversibility of changes.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định đầy đủ những thành phần cần lưu để triển khai lại một release cũ.
-2. Phân biệt artifact bất biến với tag, cấu hình runtime và secret được cấp lúc triển khai.
-3. Gắn image digest, chart/manifest version, config version và migration version vào một release record.
-4. Thiết kế retention và replication để artifact cũ còn truy cập được trong thời gian cần rollback.
-5. Kiểm tra phiên bản ứng dụng cũ có tương thích với schema, event, API và dữ liệu hiện tại không.
-6. Quản lý cấu hình và secret theo phiên bản mà không đưa credential vào artifact hoặc Git.
-7. Thực hiện redeploy trên Kubernetes, Helm và GitOps với nguồn trạng thái có thẩm quyền.
-8. Phân biệt khi nào rollback an toàn, khi nào cần roll-forward hoặc phục hồi dữ liệu.
-9. Diễn tập khả năng cấp phát lại và đo thời gian phục hồi thực tế.
+1. Identify all components that must be preserved to redeploy an older release.
+2. Distinguish immutable artifacts from tags, runtime configs, and secrets injected at deployment time.
+3. Link image digests, chart/manifest versions, config versions, and migration versions into a release record.
+4. Design retention and replication so older artifacts remain accessible throughout the rollback window.
+5. Verify whether an older application version is compatible with the current schema, events, APIs, and data.
+6. Version configurations and secrets without embedding credentials into artifacts or Git.
+7. Execute redeployments on Kubernetes, Helm, and GitOps against the authoritative state source.
+8. Distinguish when rollback is safe vs. when roll-forward or data recovery is required.
+9. Rehearse redeployability and measure actual recovery time.
 
-## 2. Vì sao phải chuẩn bị release cũ trước khi có sự cố?
+## 2. Why prepare old releases before an incident happens?
 
-Rollback chỉ khả thi khi đội vận hành có thể lấy lại đúng phiên bản đã biết tốt và khởi chạy nó trong điều kiện hiện tại. Việc giữ một dòng image tag cũ trong file YAML chưa đủ.
+Rollback is only feasible when the operations team can retrieve the exact known-good version and start it under current conditions. Keeping an old image tag line in a YAML file is not enough.
 
-Khi một release mới gây lỗi, đội có thể cần khôi phục đồng thời nhiều thành phần:
+When a new release fails, the team may need to restore multiple components simultaneously:
 
 - Binary/container image.
-- Manifest, Helm chart hoặc package triển khai.
-- Cấu hình runtime và schema cấu hình.
-- Tham chiếu secret/certificate còn hợp lệ.
-- Feature flag và routing policy.
-- Migration version và điều kiện tương thích database.
-- Sidecar, init container, plugin hoặc dependency runtime.
-- Chính sách network, IAM/workload identity và resource profile.
+- Manifest, Helm chart, or deployment package.
+- Runtime configuration and configuration schema.
+- Still-valid secret/certificate references.
+- Feature flags and routing policies.
+- Migration version and database compatibility conditions.
+- Sidecars, init containers, plugins, or runtime dependencies.
+- Network policies, IAM/workload identities, and resource profiles.
 
-Nếu image cũ đã bị registry garbage collection, chart cũ bị xóa, secret version đã bị thu hồi hoặc schema mới không còn tương thích, lệnh rollback có thể chạy nhưng dịch vụ vẫn không khôi phục.
+If the old image was garbage-collected by the registry, the old chart was deleted, the secret version was revoked, or a new schema broke compatibility, the rollback command may run while the service still fails to recover.
 
-**Khả năng cấp phát lại (redeployability)** là khả năng lấy đúng release bundle, tái tạo đúng cấu hình được phê duyệt, triển khai nó vào môi trường mục tiêu và xác minh dịch vụ hoạt động. Đây là năng lực cần được kiểm chứng định kỳ, không chỉ là giả định rằng artifact vẫn còn.
+**Redeployability** is the ability to retrieve the exact release bundle, reproduce the approved configuration, deploy it to the target environment, and verify the service works. It is a capability that must be verified periodically, rather than merely assuming the artifact is still around.
 
-## 3. Phân biệt artifact, cấu hình và trạng thái runtime
+## 3. Distinguishing artifacts, configurations, and runtime state
 
-Ba nhóm này liên quan nhưng có vòng đời khác nhau.
+These three groups are related, yet follow different lifecycles.
 
-| Thành phần | Nội dung | Cách quản lý |
+| Component | Contents | Management approach |
 |---|---|---|
-| Artifact | Image, binary, package, chart, manifest đã đóng gói | Bất biến, định danh bằng digest/version, lưu trong registry/repository |
-| Configuration | Tham số môi trường, feature flag, routing, resource setting | Có version, schema, lịch sử thay đổi và quy tắc tương thích |
-| Secret/credential | Password, token, private key, certificate private material | Secret manager, version/rotation, quyền truy cập và audit |
-| Runtime state | Database, queue, cache, session, dữ liệu người dùng | Backup, replication, migration và recovery policy |
-| Deployment record | Artifact/config/secret reference đã áp dụng ở từng môi trường | Release ledger/audit record |
+| Artifact | Packaged image, binary, package, chart, manifest | Immutable, identified by digest/version, stored in registry/repository |
+| Configuration | Environment parameters, feature flags, routing, resource settings | Versioned, schema-validated, change history, compatibility rules |
+| Secret/credential | Passwords, tokens, private keys, certificate private material | Secret manager, versioning/rotation, access control, audit |
+| Runtime state | Databases, queues, caches, sessions, user data | Backups, replication, migrations, recovery policies |
+| Deployment record | Artifact/config/secret references applied per environment | Release ledger/audit record |
 
-Một image digest giống nhau không đảm bảo hai môi trường chạy giống nhau nếu ConfigMap, feature flag, secret, service endpoint hoặc policy khác nhau. Ngược lại, giữ config cũ không giúp ích nếu image cũ không còn tồn tại.
+An identical image digest does not guarantee two environments run identically if ConfigMaps, feature flags, secrets, service endpoints, or policies differ. Conversely, keeping old configs does not help if the old image no longer exists.
 
-Không gộp secret vào image hoặc release bundle. Bundle chỉ nên chứa tên secret, secret version/reference và yêu cầu quyền truy cập. Giá trị bí mật được cấp từ secret manager lúc deploy.
+Never bundle secrets into an image or release bundle. A bundle should only reference secret names, secret versions/references, and required access permissions. Secret values are injected from a secret manager at deploy time.
 
-## 4. Xây dựng release bundle có thể tái triển khai
+## 4. Building a redeployable release bundle
 
-Một release nên được mô tả bằng một manifest/record duy nhất để biết chính xác thành phần nào đã được phát hành.
+A release should be described by a single manifest/record so it is clear exactly what components were released.
 
-### 4.1. Thành phần tối thiểu
+### 4.1. Minimum components
 
-| Thành phần | Thông tin nên lưu |
+| Component | Information to store |
 |---|---|
 | Application image | Registry, repository, immutable digest, architecture |
 | Source | Git commit, source repository, build ID |
-| Build provenance | Builder, pipeline run, build parameters và chữ ký nếu có |
-| Software inventory | SBOM, dependency versions, vulnerability scan result |
-| Deployment package | Helm chart version/digest hoặc manifest package revision |
+| Build provenance | Builder, pipeline run, build parameters, signature if any |
+| Software inventory | SBOM, dependency versions, vulnerability scan results |
+| Deployment package | Helm chart version/digest or manifest package revision |
 | Runtime config | Config bundle version, config schema version, checksum |
-| Secret references | Secret manager path/version hoặc certificate reference; không lưu giá trị |
-| Feature flags | Snapshot hoặc version/targeting rule tại thời điểm release |
+| Secret references | Secret manager path/version or certificate reference; never store values |
+| Feature flags | Snapshot or version/targeting rules at release time |
 | Database | Migration version, schema compatibility range |
-| Event/API contract | OpenAPI/AsyncAPI/schema version và compatibility notes |
-| Platform requirements | Kubernetes version, CRD/controller, runtime và policy cần thiết |
-| Rollback metadata | Phiên bản trước, lệnh/runbook và các điều kiện dữ liệu |
-| Validation | Smoke test, health gate và kết quả promotion |
+| Event/API contract | OpenAPI/AsyncAPI/schema version and compatibility notes |
+| Platform requirements | Kubernetes version, CRDs/controllers, runtime, and required policies |
+| Rollback metadata | Previous version, commands/runbook, and data conditions |
+| Validation | Smoke tests, health gates, and promotion results |
 
-Không phải mọi hệ thống đều cần một file duy nhất; có thể lưu release record trong artifact metadata hoặc deployment ledger. Điều quan trọng là có một ID bất biến nối các thành phần trên với lần phát hành thực tế.
+Not every system needs a single literal file; release records can reside in artifact metadata or a deployment ledger. What matters is having an immutable ID tying all of those components to the actual release.
 
-### 4.2. Ví dụ release manifest
+### 4.2. Example release manifest
 
 ```yaml
 apiVersion: delivery.example.com/v1
@@ -114,13 +114,13 @@ spec:
     promotionGate: passed
 ```
 
-Đây là cấu trúc minh họa, không phải Kubernetes API resource có sẵn. Digest, commit, chart version và secret reference phải lấy từ lần build/deploy thực tế. Không dùng giá trị placeholder như một release record hợp lệ.
+This is an illustrative structure, not a built-in Kubernetes API resource. Digests, commits, chart versions, and secret references must come from actual build/deploy runs. Never treat placeholder values as a valid release record.
 
-### 4.3. Dùng digest thay vì tag có thể thay đổi
+### 4.3. Using digests instead of mutable tags
 
-Một image tag như stable hoặc v2 có thể bị push lại nếu registry policy cho phép. Cùng tên tag ở hai thời điểm có thể trỏ tới hai image khác nhau.
+An image tag like `stable` or `v2` can be overwritten if registry policy allows re-pushing. The same tag name at two points in time can point to two different images.
 
-Ưu tiên tham chiếu image bằng digest:
+Prefer referencing images by digest:
 
 ```yaml
 containers:
@@ -128,110 +128,110 @@ containers:
     image: registry.example.com/checkout-api@sha256:ACTUAL_IMMUTABLE_DIGEST
 ```
 
-Tag vẫn hữu ích để con người đọc và tra cứu, nhưng digest xác định chính xác nội dung image. Lưu digest vào release record và triển khai bằng digest khi yêu cầu tái lập chính xác.
+Tags remain useful for human readability and lookup, but digests pinpoint exact image contents. Store digests in release records and deploy by digest when exact reproducibility is required.
 
-### 4.4. Bảo toàn provenance và tính toàn vẹn
+### 4.4. Preserving provenance and integrity
 
-Với release quan trọng, lưu thêm:
+For critical releases, also store:
 
-- Chữ ký artifact hoặc image.
-- Build provenance/attestation.
-- SBOM gắn với digest.
-- Kết quả scan tại thời điểm build.
-- Danh tính pipeline và quyền publish.
-- Quy tắc xác minh chữ ký trước khi deploy.
+- Artifact or image signatures.
+- Build provenance/attestations.
+- SBOM tied to the digest.
+- Scan results at build time.
+- Pipeline identity and publish permissions.
+- Signature verification rules prior to deploy.
 
-Khi redeploy, kiểm tra artifact có đúng digest và nguồn phát hành được tin cậy. Không bỏ qua chính sách xác minh chỉ vì đang xử lý incident; dùng quy trình break-glass đã được phê duyệt nếu cần.
+When redeploying, verify the artifact matches the expected digest and originates from a trusted publisher. Never bypass verification policies solely because you are handling an incident; use an approved break-glass procedure if required.
 
-## 5. Retention: giữ artifact đủ lâu để rollback
+## 5. Retention: keeping artifacts long enough to roll back
 
-Artifact cũ phải tồn tại lâu hơn thời gian có thể phát hiện lỗi và cần phục hồi. Retention quá ngắn có thể xóa đúng release cần dùng trong incident.
+Old artifacts must survive longer than the window in which a bug may be discovered and recovery needed. Overly short retention can delete the exact release needed during an incident.
 
-### 5.1. Xác định retention window
+### 5.1. Determining the retention window
 
-Cần tính đến:
+Account for:
 
-- Thời gian quan sát sau deploy.
-- Chu kỳ nghiệp vụ: ngày, tuần, tháng, kỳ thanh toán.
-- Độ trễ phát hiện lỗi.
-- Thời gian xử lý incident và phê duyệt.
-- Cửa sổ rollback được cam kết.
-- Quy định lưu trữ, audit và yêu cầu bảo mật.
-- Thời gian cần để điều tra hoặc tái hiện lỗi.
+- Post-deploy observation time.
+- Business cycles: daily, weekly, monthly, billing cycles.
+- Bug detection latency.
+- Incident handling and approval time.
+- Committed rollback window.
+- Retention regulations, audits, and security policies.
+- Time needed to investigate or reproduce bugs.
 
-Một lỗi tính toán chỉ xuất hiện khi chốt sổ cuối tháng có thể được phát hiện sau nhiều tuần. Nếu image và config của release trước bị xóa sau vài ngày, đội có thể không tái triển khai được phiên bản tốt.
+A calculation bug that only surfaces during month-end closing may be discovered weeks later. If the previous release's image and config were purged after a few days, the team may be unable to redeploy the good version.
 
-Không áp dụng một số ngày retention cố định cho mọi service. Xác định retention theo criticality, chu kỳ nghiệp vụ và chính sách tổ chức.
+Never apply one fixed retention day count to every service. Set retention by criticality, business cycles, and organizational policy.
 
-### 5.2. Bảo vệ artifact khỏi garbage collection ngoài ý muốn
+### 5.2. Protecting artifacts from unintended garbage collection
 
-- Dùng repository hoặc retention rule riêng cho release production.
-- Không để cleanup job xóa image đang được tham chiếu bởi release ledger.
-- Pin digest của các release trong rollback window.
-- Lưu chart/package/manifest cùng kỳ hạn với image.
-- Bảo đảm quyền pull từ cluster và pipeline incident.
-- Theo dõi dung lượng registry và cảnh báo trước khi retention policy xóa release cần giữ.
+- Use dedicated repositories or retention rules for production releases.
+- Prevent cleanup jobs from deleting images still referenced by the release ledger.
+- Pin digests of releases inside the rollback window.
+- Retain charts/packages/manifests for the same window as images.
+- Ensure clusters and incident pipelines retain pull permissions.
+- Monitor registry storage and alert before retention policies prune needed releases.
 
-### 5.3. Replicate artifact tới vùng cần khôi phục
+### 5.3. Replicating artifacts to recovery regions
 
-Với hệ thống đa vùng hoặc DR:
+For multi-region or DR setups:
 
-- Replicate image tới registry/region dự phòng.
-- Replicate chart và package triển khai.
-- Đồng bộ manifest và config bundle.
-- Xác minh digest sau replication.
-- Kiểm tra credential/quota và network path để pull image từ vùng dự phòng.
-- Không phụ thuộc hoàn toàn vào registry nằm trong chính region đang gặp sự cố.
+- Replicate images to backup registries/regions.
+- Replicate charts and deployment packages.
+- Sync manifests and config bundles.
+- Verify digests after replication.
+- Test credentials/quotas and network paths to pull images from backup regions.
+- Avoid depending entirely on a registry hosted inside the region currently experiencing an outage.
 
-Có artifact ở registry chính nhưng không truy cập được trong incident vùng đó vẫn chưa đáp ứng khả năng redeploy.
+Having an artifact in the primary registry that cannot be pulled during a regional outage still fails redeployability.
 
-### 5.4. Lưu artifact không đồng nghĩa giữ lại lỗ hổng
+### 5.4. Retaining artifacts does not mean keeping vulnerabilities
 
-Release cũ có thể chứa dependency có CVE hoặc cấu hình không còn đạt policy bảo mật. Giữ artifact để rollback cần đi kèm:
+Older releases may contain dependencies with CVEs or configurations that no longer comply with security policies. Retaining artifacts for rollback must be paired with:
 
-- Scan lại theo dữ liệu vulnerability mới khi cần redeploy.
-- Ghi nhận exception nếu phải dùng tạm.
-- Giới hạn thời gian và phạm vi exposure.
-- Ưu tiên roll-forward nếu release cũ có rủi ro bảo mật nghiêm trọng.
-- Không tự động redeploy artifact cũ chỉ vì nó từng chạy tốt.
+- Rescanning against current vulnerability feeds when redeployment is needed.
+- Recording formal exceptions if temporary reuse is necessary.
+- Bounding exposure duration and scope.
+- Preferring roll-forward if the old release carries severe security risks.
+- Never automatically redeploying an old artifact simply because it ran fine in the past.
 
-## 6. Quản lý cấu hình tương thích với phiên bản cũ
+## 6. Managing configurations compatible with older versions
 
-Cấu hình thường thay đổi độc lập với application image. Nếu release v1 cần biến môi trường PAYMENT_MODE nhưng config v2 đã xóa biến đó, rollback image về v1 có thể khiến ứng dụng khởi động lỗi.
+Configurations often evolve independently from application images. If release v1 requires the `PAYMENT_MODE` environment variable while config v2 removed it, rolling the image back to v1 may cause startup failure.
 
-### 6.1. Version hóa config bundle
+### 6.1. Versioning config bundles
 
-Mỗi release nên tham chiếu tới một config version rõ ràng. Có thể lưu:
+Each release should reference an explicit config version. Store:
 
 - Config bundle ID.
 - Schema/version.
 - Checksum.
 - Environment/region.
-- Ngày hiệu lực.
-- Người thay đổi và approval.
-- Phiên bản ứng dụng tương thích.
+- Effective date.
+- Author and approval.
+- Compatible application versions.
 
-Không chỉ lưu config hiện tại. Cần biết config nào đã chạy cùng release nào và có thể tái áp dụng không.
+Do not store only the current config. You must know which config ran alongside which release and whether it can be reapplied.
 
-### 6.2. Thiết kế thay đổi config theo hướng tương thích
+### 6.2. Designing config changes for compatibility
 
-Khi thay đổi config:
+When changing configuration:
 
-- Thêm field mới với default an toàn trước khi code mới phụ thuộc vào nó.
-- Giữ field cũ trong mixed-version window.
-- Tránh đổi tên/xóa key trong cùng release nếu phiên bản cũ vẫn có thể chạy.
-- Nếu đổi kiểu dữ liệu, hỗ trợ cả kiểu cũ và mới qua giai đoạn chuyển tiếp.
-- Validate config trước khi rollout.
-- Tách config bắt buộc khỏi config tùy chọn và khai báo rõ default.
-- Không để giá trị mặc định production âm thầm làm thay đổi nghiệp vụ.
+- Add new fields with safe defaults before new code depends on them.
+- Keep old fields during the mixed-version window.
+- Avoid renaming/removing keys in the same release if an older version may still run.
+- When changing data types, support both old and new types across a transition phase.
+- Validate configurations before rollout.
+- Separate required configs from optional ones and declare defaults explicitly.
+- Never let production defaults silently alter business logic.
 
-Ví dụ, thay PAYMENT_MODE=legacy bằng PAYMENT_PROVIDER=stripe cần một giai đoạn code đọc cả hai key hoặc có adapter. Không xóa PAYMENT_MODE trước khi mọi instance cũ không còn dùng nó.
+For instance, replacing `PAYMENT_MODE=legacy` with `PAYMENT_PROVIDER=stripe` requires a phase where code reads both keys or uses an adapter. Do not remove `PAYMENT_MODE` until no older instances depend on it.
 
-### 6.3. ConfigMap/Secret trong Kubernetes
+### 6.3. ConfigMaps/Secrets in Kubernetes
 
-Kubernetes ConfigMap và Secret có thể được tham chiếu theo tên trong Pod spec. Nếu ghi đè nội dung object hiện tại, Pod mới có thể nhận config mới trong khi Pod cũ vẫn đang chạy với dữ liệu đã mount hoặc environment cũ. Hành vi cập nhật phụ thuộc cách mount và ứng dụng reload.
+Kubernetes ConfigMaps and Secrets can be referenced by name in Pod specs. Overwriting an existing object in place may cause new Pods to receive new config while running Pods keep previously mounted data or environment variables. Update behavior depends on mount method and application reload logic.
 
-Cách dễ kiểm soát hơn là dùng tên/version riêng cho bundle, ví dụ:
+A more controllable approach is using versioned bundle names, for example:
 
 ```yaml
 envFrom:
@@ -241,211 +241,211 @@ envFrom:
       name: checkout-secret-ref-v42
 ```
 
-Tên Secret minh họa không có nghĩa giá trị secret nằm trong Git. Trong môi trường thật, có thể dùng External Secrets Operator, CSI Secret Store hoặc workload identity để lấy secret từ secret manager. Cần kiểm tra cách rotate và refresh của cơ chế đã chọn.
+An illustrative Secret name does not mean secret values belong in Git. In real environments, use External Secrets Operator, CSI Secret Store, or workload identity to fetch secrets from a secret manager. Check how the chosen mechanism handles rotation and refresh.
 
-Khi rollback, cập nhật Pod template để tham chiếu config/secret version tương thích. Không sửa nội dung ConfigMap/Secret đang được nhiều release dùng chung nếu cần giữ khả năng tái lập.
+When rolling back, update the Pod template to reference the compatible config/secret version. Do not modify in-place a shared ConfigMap/Secret used across releases if reproducibility is required.
 
-### 6.4. Feature flags và routing policy
+### 6.4. Feature flags and routing policies
 
-Feature flag có thể làm cùng một image hoạt động theo hai logic khác nhau. Release record nên lưu flag version hoặc snapshot các rule quan trọng:
+Feature flags can make the exact same image execute two different logic paths. Release records should capture flag versions or snapshots of critical rules:
 
-- Flag name và variant.
+- Flag name and variants.
 - Default value.
-- Targeting rule theo tenant/region/cohort.
-- Thời điểm bật/tắt.
-- Owner và approval.
-- Tác động dữ liệu/side effect.
+- Targeting rules by tenant/region/cohort.
+- Enable/disable timestamps.
+- Owner and approval.
+- Data/side-effect impact.
 
-Khi rollback, có thể cần tắt feature flag trước hoặc đồng thời với việc quay image. Không giả định image cũ sẽ tự đảo ngược dữ liệu hoặc side effect do flag mới đã tạo.
+When rolling back, you may need to disable a feature flag before or alongside reverting the image. Never assume an old image will undo data or side effects created by a new flag.
 
-## 7. Secret và certificate: tham chiếu có phiên bản, không đóng gói giá trị
+## 7. Secrets and certificates: versioned references, not embedded values
 
-Secret thường có vòng đời và chính sách rotation riêng. Một release cũ có thể không khởi động nếu credential đã bị thu hồi hoặc certificate hết hạn.
+Secrets have their own lifecycles and rotation policies. An older release can fail to start if credentials were revoked or certificates expired.
 
-### 7.1. Ghi reference thay vì ghi secret
+### 7.1. Record references rather than secrets
 
-Release record có thể lưu:
+A release record can store:
 
 - Secret manager path.
 - Secret version ID.
 - Certificate serial/reference.
-- Identity/role cần có quyền đọc.
-- Thời hạn và quy tắc rotation.
+- Identity/role requiring read access.
+- Expiration and rotation rules.
 
-Không lưu password, API token, private key hoặc nội dung secret trong image, chart, manifest version control hay release record.
+Never store passwords, API tokens, private keys, or secret contents in images, charts, manifest version control, or release records.
 
-### 7.2. Tương thích khi rotate credential
+### 7.2. Compatibility during credential rotation
 
-Khi rotate database credential hoặc API key:
+When rotating database credentials or API keys:
 
-1. Cấp credential mới và cho phép cả credential cũ/mới hoạt động trong giai đoạn overlap nếu hệ thống hỗ trợ.
-2. Cập nhật ứng dụng để dùng credential mới.
-3. Xác minh mọi instance và worker đã chuyển.
-4. Chờ rollback window hoặc xác nhận không còn release cũ cần credential cũ.
-5. Thu hồi credential cũ theo policy.
+1. Provision the new credential and allow both old/new credentials to work during an overlap period if supported.
+2. Update applications to use the new credential.
+3. Verify all instances and workers have switched over.
+4. Wait out the rollback window or confirm no old release still requires the old credential.
+5. Revoke the old credential per policy.
 
-Nếu thu hồi credential cũ ngay khi deploy v2, rollback v1 có thể thất bại dù image/config còn nguyên. Với credential bị lộ hoặc cần thu hồi khẩn cấp, bảo mật được ưu tiên; khi đó phải chuẩn bị config/adapter tương thích cho phiên bản cũ hoặc roll-forward.
+If the old credential is revoked immediately when deploying v2, rolling back to v1 may fail even if its image and config remain intact. For compromised credentials requiring emergency revocation, security takes precedence; prepare compatible configs/adapters for older versions or roll forward instead.
 
-### 7.3. Certificate và trust bundle
+### 7.3. Certificates and trust bundles
 
-Cần giữ chain/trust configuration tương thích với phiên bản runtime cũ trong thời gian hỗ trợ. Certificate private key vẫn nằm trong secret manager. Khi redeploy, kiểm tra hostname, SAN, CA trust, expiration và quyền truy cập certificate.
+Keep trust chains/configurations compatible with older runtime versions during their support window. Certificate private keys stay inside the secret manager. When redeploying, check hostnames, SANs, CA trust, expiration, and certificate access permissions.
 
-## 8. Tương thích database và dữ liệu trong rollback window
+## 8. Database and data compatibility during the rollback window
 
-Giữ được image cũ chưa đủ nếu database đã thay đổi theo cách phiên bản cũ không thể đọc hoặc ghi.
+Keeping the old image is insufficient if the database changed in a way the older version can no longer read or write.
 
 ### 8.1. Expand-migrate-contract
 
-Một quy trình migration an toàn thường gồm:
+A safe migration workflow typically consists of:
 
-1. **Expand:** thêm cột/bảng/index mới nhưng giữ cấu trúc cũ.
-2. **Deploy compatible code:** phiên bản cũ và mới cùng hoạt động trong giai đoạn chuyển tiếp.
-3. **Backfill:** chuyển dữ liệu theo batch có checkpoint.
-4. **Switch reads/writes:** chuyển ứng dụng sang cấu trúc mới.
-5. **Observe:** đối soát dữ liệu và giữ rollback window.
-6. **Contract:** chỉ xóa cấu trúc cũ trong một release sau khi không còn consumer cần nó.
+1. **Expand:** add new columns/tables/indexes while retaining old structures.
+2. **Deploy compatible code:** old and new versions both operate during the transition phase.
+3. **Backfill:** migrate data in checkpointed batches.
+4. **Switch reads/writes:** move the application to the new structure.
+5. **Observe:** reconcile data and maintain the rollback window.
+6. **Contract:** drop old structures only in a subsequent release once no consumer needs them.
 
-Không gộp expand và destructive contract vào một lần deploy nếu cần khả năng rollback code.
+Do not bundle expand and destructive contract into a single deploy if code rollback capability is needed.
 
 ### 8.2. Compatibility matrix
 
-Trước khi release, lập bảng phiên bản ứng dụng với schema:
+Before releasing, build a table mapping application versions against schemas:
 
-| Application | Schema cũ | Schema mở rộng | Schema đã contract |
+| Application | Old schema | Expanded schema | Contracted schema |
 |---|---|---|---|
-| v1 | Hỗ trợ | Hỗ trợ nếu thay đổi additive | Có thể không hỗ trợ |
-| v2 | Có thể hỗ trợ trong giai đoạn chuyển tiếp | Hỗ trợ | Hỗ trợ |
-| v3 | Không giả định | Theo migration contract | Hỗ trợ |
+| v1 | Supported | Supported if changes are additive | Potentially unsupported |
+| v2 | May support during transition | Supported | Supported |
+| v3 | Do not assume | Per migration contract | Supported |
 
-Đây là ma trận minh họa; phải điền theo migration thực tế. Không ghi compatible chỉ vì ứng dụng khởi động được. Kiểm tra query, write path, constraint, index, enum, stored procedure và data format.
+This matrix is illustrative; populate it based on actual migrations. Never mark "compatible" just because the app boots. Verify queries, write paths, constraints, indexes, enums, stored procedures, and data formats.
 
-### 8.3. Dữ liệu mới có thể làm rollback không an toàn
+### 8.3. New data can make rollback unsafe
 
-Sau khi v2 chạy, dữ liệu có thể đã được ghi theo semantics mới. Ví dụ:
+Once v2 runs, data may have been written under new semantics. For example:
 
-- v2 ghi enum mới mà v1 không hiểu.
-- v2 ghi JSON field với kiểu khác.
-- v2 chuyển tiền sang đơn vị nhỏ hơn.
-- v2 tạo event mới mà consumer v1 không parse được.
-- v2 đã phát payment/refund/email không thể đảo ngược.
+- v2 writes a new enum value that v1 does not recognize.
+- v2 writes a JSON field with a different type.
+- v2 converts money into minor units.
+- v2 emits new events that v1 consumers cannot parse.
+- v2 triggers irreversible payments/refunds/emails.
 
-Rollback image không tự hoàn tác các side effect này. Cần xác định dữ liệu nào tương thích, cần adapter/translation hay phải roll-forward. Nếu dữ liệu đã bị thay đổi không thể đảo ngược, phục hồi từ backup có thể làm mất giao dịch hợp lệ phát sinh sau backup; chỉ thực hiện theo data recovery plan và RPO được phê duyệt.
+Rolling back the image does not undo these side effects. Determine which data is compatible, whether an adapter/translation is needed, or whether roll-forward is required. If data was irreversibly altered, restoring from backup may lose valid transactions created after that backup; proceed only under an approved data recovery plan and RPO.
 
-### 8.4. Kiểm tra backward và forward compatibility
+### 8.4. Checking backward and forward compatibility
 
-- **Backward compatibility:** code mới đọc được dữ liệu/schema cũ.
-- **Forward compatibility:** code cũ có thể đọc/tiếp tục hoạt động với dữ liệu mới trong phạm vi đã định.
-- **Mixed-version compatibility:** hai phiên bản cùng hoạt động trong thời gian Rolling Update.
-- **Event compatibility:** producer/consumer cũ và mới xử lý được schema message trong cửa sổ chuyển tiếp.
+- **Backward compatibility:** new code can read old data/schemas.
+- **Forward compatibility:** old code can read/continue operating with new data within defined bounds.
+- **Mixed-version compatibility:** both versions run concurrently during a Rolling Update.
+- **Event compatibility:** old and new producers/consumers handle message schemas across the transition window.
 
-Rollback thường cần backward/forward compatibility theo chiều cụ thể của thao tác. Hãy viết rõ phiên bản nào đọc/ghi được loại dữ liệu nào, không chỉ dùng từ tương thích chung chung.
+Rollback specifically depends on compatibility in the exact direction of the revert. Document clearly which version can read and write which data formats, rather than relying on vague claims of "compatibility."
 
-## 9. Chuẩn bị artifact và config theo từng chiến lược triển khai
+## 9. Preparing artifacts and configs by deployment strategy
 
 ### 9.1. Recreate
 
-Recreate dừng phiên bản cũ trước khi chạy phiên bản mới. Nếu phiên bản mới lỗi, cần khôi phục artifact/config cũ và khởi động lại. Vì không còn replica cũ phục vụ, thời gian pull image, tạo Pod, startup và smoke test ảnh hưởng trực tiếp tới downtime.
+Recreate stops the old version before running the new one. If the new version fails, the old artifact/config must be restored and restarted. Because no old replicas remain serving, image pull time, Pod creation, startup, and smoke tests directly impact downtime.
 
-Chuẩn bị:
+Prepare:
 
-- Image digest và manifest/chart của release cũ.
-- Config/secret reference tương thích.
-- Image có sẵn trong registry vùng triển khai.
-- Readiness/startup budget đã đo.
-- Runbook redeploy cũ và kiểm tra nghiệp vụ sau phục hồi.
+- Old release's image digest and manifest/chart.
+- Compatible config/secret references.
+- Image availability in the deployment region's registry.
+- Measured readiness/startup budgets.
+- Old redeploy runbook and post-recovery business checks.
 
 ### 9.2. Rolling Update
 
-Trong Rolling Update, v1 và v2 có thể cùng chạy. Vì vậy artifact/config/schema phải hỗ trợ mixed-version:
+During a Rolling Update, v1 and v2 can run simultaneously. Therefore artifacts/configs/schemas must support mixed versions:
 
-- Giữ config key cũ trong thời gian Pod v1 còn tồn tại.
-- Không contract schema trước khi v1 không còn cần.
-- Đảm bảo event/API contract tương thích.
-- Lưu revision cũ và kiểm tra revisionHistoryLimit.
-- Giữ capacity để v1 nhận lại traffic nếu rollback.
+- Keep old config keys while v1 Pods exist.
+- Do not contract schemas while v1 may still need them.
+- Ensure event/API contracts remain compatible.
+- Retain old revisions and check `revisionHistoryLimit`.
+- Maintain capacity for v1 to resume serving traffic if rolled back.
 
-Kubernetes Deployment có thể lưu lịch sử Pod template, nhưng history không thay thế image registry retention, config history hoặc data compatibility.
+Kubernetes Deployments store Pod template history, but Deployment history is no substitute for image registry retention, config history, or data compatibility.
 
 ### 9.3. Blue-Green
 
-Blue và Green cùng tồn tại, nên cần lưu bundle riêng cho mỗi environment và đảm bảo dữ liệu dùng chung tương thích:
+Blue and Green coexist, so store separate bundles per environment and ensure shared data compatibility:
 
-- Blue bundle vẫn có thể deploy/scale.
-- Green bundle có digest và config version rõ.
-- Global routing có thể chuyển về Blue.
-- Hai phiên bản không xung đột với shared database hoặc background worker.
-- Không xóa Blue trước khi hết rollback window và đã đối soát side effect.
+- Blue bundle remains deployable/scalable.
+- Green bundle has explicit digest and config version.
+- Global routing can switch back to Blue.
+- The two versions do not conflict on shared databases or background workers.
+- Do not delete Blue before the rollback window closes and side effects are reconciled.
 
 ### 9.4. Canary
 
-Canary cần giữ cả Stable và Candidate trong lúc quan sát:
+Canary keeps both Stable and Candidate running during observation:
 
-- Pin digest cho cả hai track.
-- Config/feature flag tách theo track hoặc variant.
-- Metric phân biệt release.
-- Có thể giảm weight/abort và đưa traffic về Stable.
-- Kiểm tra dữ liệu Candidate đã ghi có đọc được bởi Stable không.
-- Theo dõi side effect đã phát sinh trong thời gian Canary.
+- Pin digests for both tracks.
+- Isolate configs/feature flags per track or variant.
+- Separate metrics by release.
+- Be able to reduce weight/abort and route traffic back to Stable.
+- Verify data written by Candidate is readable by Stable.
+- Track side effects emitted during Canary exposure.
 
-Canary có blast radius nhỏ hơn nhưng không bảo đảm dữ liệu chỉ tác động trong nhóm Canary nếu database hoặc dependency dùng chung.
+Canary reduces blast radius, yet does not confine data impacts solely to the Canary cohort when databases or dependencies are shared.
 
-## 10. Quy trình chuẩn bị rollback trước khi phát hành
+## 10. Pre-release rollback preparation workflow
 
-### Bước 1 — Đóng gói release
+### Step 1 — Package the release
 
-- Build image một lần và lưu bằng digest.
-- Lưu chart/manifest package và deployment revision.
-- Sinh SBOM/provenance nếu pipeline yêu cầu.
-- Lưu config schema/version và secret references.
-- Ghi migration/API/event compatibility.
+- Build the image once and store it by digest.
+- Store the chart/manifest package and deployment revision.
+- Generate SBOM/provenance if required by the pipeline.
+- Store config schema/version and secret references.
+- Document migration/API/event compatibility.
 
-### Bước 2 — Xác minh artifact còn truy cập
+### Step 2 — Verify artifact accessibility
 
-- Kiểm tra registry có digest cũ.
-- Kiểm tra cluster/region có quyền pull.
-- Kiểm tra chart/package repository có đúng version.
-- Kiểm tra retention không xóa artifact đang trong rollback window.
-- Xác minh digest sau replication nếu có nhiều region.
+- Verify the registry still holds the old digest.
+- Verify clusters/regions have pull permissions.
+- Verify the chart/package repository has the exact version.
+- Verify retention rules will not delete artifacts inside the rollback window.
+- Verify digests after replication across multiple regions.
 
-### Bước 3 — Xác minh cấu hình có thể khôi phục
+### Step 3 — Verify configuration recoverability
 
-- Tải được config bundle cũ.
-- Secret manager còn version phù hợp hoặc có kế hoạch credential overlap.
-- Feature flag/routing policy có thể trở về trạng thái an toàn.
-- Config schema được phiên bản cũ hỗ trợ.
-- Không có config bắt buộc đã bị xóa hoặc đổi tên.
+- Old config bundle can be fetched.
+- Secret manager still holds the matching version or credential overlap is active.
+- Feature flags/routing policies can revert to a safe state.
+- Config schema is supported by the old version.
+- No required config key has been removed or renamed.
 
-### Bước 4 — Xác minh dữ liệu tương thích
+### Step 4 — Verify data compatibility
 
-- Code cũ đọc được schema hiện tại hay không?
-- Migration có destructive change không?
-- Event/queue có payload mới mà worker cũ không hiểu không?
-- Có side effect không thể đảo ngược không?
-- Có backup/restore/compensation plan và RPO/RTO phù hợp không?
+- Can old code read the current schema?
+- Are there destructive migrations?
+- Are there new queue/event payloads old workers cannot understand?
+- Are there irreversible side effects?
+- Are backup/restore/compensation plans and RPO/RTO appropriate?
 
-### Bước 5 — Diễn tập redeploy
+### Step 5 — Rehearse redeployment
 
-- Deploy bundle cũ vào staging hoặc môi trường rehearsal.
-- Dùng config/secret reference tương đương production.
-- Chạy smoke test và luồng nghiệp vụ đại diện.
-- Đo thời gian từ quyết định tới khi service phục hồi.
-- Thử tình huống image pull hoặc config fetch lỗi.
-- Lưu kết quả và sửa runbook.
+- Deploy the old bundle into staging or a rehearsal environment.
+- Use production-equivalent config/secret references.
+- Run smoke tests and representative business flows.
+- Measure time from decision to service recovery.
+- Test failure scenarios such as image pull or config fetch errors.
+- Record findings and update the runbook.
 
-### Bước 6 — Phê duyệt release
+### Step 6 — Approve the release
 
-Chỉ bắt đầu release khi owner biết:
+Only start a release when owners know:
 
-- Release trước là gì và lấy ở đâu.
-- Cấu hình nào tương thích.
-- Điều kiện nào cho phép rollback.
-- Điều kiện nào bắt buộc roll-forward.
-- Ai có quyền quyết định và ai thực hiện.
-- Thời gian dự kiến khôi phục và rủi ro dữ liệu còn lại.
+- What the previous release is and where to retrieve it.
+- Which configuration is compatible.
+- Under what conditions rollback is permitted.
+- Under what conditions roll-forward is mandatory.
+- Who decides and who executes.
+- Expected recovery duration and residual data risk.
 
-## 11. Triển khai lại artifact cũ trên Kubernetes
+## 11. Redeploying an old artifact on Kubernetes
 
-### 11.1. Kiểm tra revision và image hiện tại
+### 11.1. Inspect current revisions and images
 
 ```bash
 kubectl rollout history deployment/checkout-api -n production
@@ -453,11 +453,11 @@ kubectl get deployment checkout-api -n production -o yaml
 kubectl get pods -n production -l app=checkout-api -o wide
 ```
 
-Các lệnh trên giúp xem Pod template và lịch sử Deployment. Cần xác nhận kube-context/namespace trước khi thao tác. Không phải mọi chi tiết config ngoài Pod template đều được lưu trong revision.
+These commands inspect Pod templates and Deployment history. Always verify kube-context/namespace before acting. Not every config detail outside the Pod template is captured in Deployment revisions.
 
-### 11.2. Redeploy bằng image digest đã biết
+### 11.2. Redeploy by known image digest
 
-Có thể cập nhật Pod template về image digest cũ:
+You can update the Pod template back to the old image digest:
 
 ```bash
 kubectl set image deployment/checkout-api \
@@ -467,9 +467,9 @@ kubectl set image deployment/checkout-api \
 kubectl rollout status deployment/checkout-api -n production --timeout=10m
 ```
 
-Lệnh này chỉ thay image của container tên api. Nếu release cũ còn khác command, environment, volume, probe, service account, sidecar hoặc resource setting, phải khôi phục cả Pod template/manifest tương ứng. Không chỉ thay image rồi coi đó là rollback đầy đủ.
+This command only replaces the image of the container named `api`. If the old release also differed in commands, environment variables, volumes, probes, service accounts, sidecars, or resource settings, restore the entire corresponding Pod template/manifest. Never swap only the image and consider it a complete rollback.
 
-### 11.3. Rollout undo theo revision
+### 11.3. Rollout undo by revision
 
 ```bash
 kubectl rollout history deployment/checkout-api -n production
@@ -477,24 +477,24 @@ kubectl rollout undo deployment/checkout-api -n production --to-revision=KNOWN_G
 kubectl rollout status deployment/checkout-api -n production --timeout=10m
 ```
 
-rollout undo khôi phục Pod template của revision trong lịch sử Deployment. Nó không khôi phục ConfigMap/Secret đã bị ghi đè, database schema, feature flag, routing policy hay external dependency. Revision cần còn trong lịch sử; kiểm tra revisionHistoryLimit và image digest vẫn tồn tại.
+`rollout undo` restores the Pod template of the revision stored in Deployment history. It does not restore overwritten ConfigMaps/Secrets, database schemas, feature flags, routing policies, or external dependencies. The revision must still exist in history; verify `revisionHistoryLimit` and ensure the image digest is still present.
 
 ### 11.4. GitOps
 
-Nếu GitOps là nguồn trạng thái có thẩm quyền, thay đổi trực tiếp bằng kubectl có thể bị controller reconcile ngược lại. Quy trình phù hợp thường là:
+If GitOps is the authoritative source of state, direct changes via `kubectl` may be overwritten by controller reconciliation. The proper workflow is typically:
 
-1. Tạo revert commit hoặc chọn release manifest cũ đã được duyệt.
-2. Cập nhật image digest, chart và config references về bundle cần khôi phục.
-3. Review diff để bảo đảm không đưa config/secret không tương thích vào.
-4. Merge theo quyền incident/break-glass.
-5. Để GitOps reconcile.
-6. Xác minh live state và smoke test.
+1. Create a revert commit or select the previously approved release manifest.
+2. Restore image digests, charts, and config references to the target bundle.
+3. Review the diff to ensure no incompatible config/secret is introduced.
+4. Merge under incident/break-glass authority.
+5. Let GitOps reconcile.
+6. Verify live state and run smoke tests.
 
-Không sửa live cluster rồi quên cập nhật GitOps source; trạng thái mong muốn phải phản ánh quyết định rollback.
+Do not patch a live cluster and forget to update the GitOps source; desired state must reflect the rollback decision.
 
-## 12. Helm và package release
+## 12. Helm and package releases
 
-Helm lưu release revisions và hỗ trợ rollback về revision trước:
+Helm stores release revisions and supports rolling back to a prior revision:
 
 ```bash
 helm history checkout-api -n production
@@ -502,133 +502,133 @@ helm rollback checkout-api KNOWN_GOOD_REVISION -n production --wait --timeout 10
 helm status checkout-api -n production
 ```
 
-Cần bảo đảm chart revision và image digest mà revision đó tham chiếu vẫn tồn tại. Helm rollback khôi phục Kubernetes resources theo release revision; nó không tự đảo ngược database migration hoặc external side effect. Hook có thể chạy trong rollback và cần được kiểm tra trước.
+Ensure both the chart revision and the referenced image digest still exist. `helm rollback` restores Kubernetes resources per the release revision; it does not automatically reverse database migrations or external side effects. Hooks may run during rollback and must be tested beforehand.
 
-Nếu chart cũ tham chiếu image bằng tag có thể thay đổi, revision cũ chưa chắc tái tạo đúng image. Dùng digest hoặc immutable tag và lưu package chart trong repository retention window.
+If an old chart references an image by a mutable tag, the old revision may not recreate the exact original image. Use digests or immutable tags and keep chart packages within the repository retention window.
 
-## 13. Cấu hình cloud và hạ tầng đi kèm
+## 13. Accompanying cloud and infrastructure configuration
 
-Một release có thể phụ thuộc vào tài nguyên cloud ngoài Kubernetes:
+A release may depend on cloud resources outside Kubernetes:
 
-- Load balancer listener/rule và target group.
-- API gateway route/policy.
-- IAM role/service account.
-- Security group/network policy/firewall.
-- DNS record và certificate.
-- Queue/topic/subscription.
-- Secret manager reference.
-- Autoscaling policy và quota.
-- Database parameter hoặc endpoint.
+- Load balancer listeners/rules and target groups.
+- API gateway routes/policies.
+- IAM roles/service accounts.
+- Security groups/network policies/firewalls.
+- DNS records and certificates.
+- Queues/topics/subscriptions.
+- Secret manager references.
+- Autoscaling policies and quotas.
+- Database parameters or endpoints.
 
-Cần lưu phiên bản IaC/module và deployment plan đã áp dụng. Khi rollback hạ tầng, kiểm tra state và dependency hiện tại; không áp dụng một plan cũ mù quáng nếu tài nguyên đã thay đổi hoặc có drift. Có thể cần một roll-forward infrastructure change thay vì quay lại state cũ.
+Store IaC/module versions and applied deployment plans. When rolling back infrastructure, inspect current state and dependencies; never apply an old plan blindly if resources changed or drifted. A roll-forward infrastructure change may be needed rather than reverting to old state.
 
-Với cloud resource có tên hoặc ID thay đổi, release record cần ánh xạ environment/region và resource reference thực tế. Không giả định cấu hình ở region A có thể dùng nguyên trạng ở region B.
+When cloud resources vary in name or ID, release records must map actual environment/region resource references. Never assume configuration from region A works verbatim in region B.
 
-## 14. Rollback hay Roll-forward?
+## 14. Rollback or roll-forward?
 
-Rollback đưa ứng dụng/config về trạng thái trước đó. Roll-forward sửa lỗi bằng một release mới hơn. Lựa chọn phụ thuộc loại lỗi và khả năng đảo ngược.
+Rollback returns the application/config to a previous state. Roll-forward fixes the issue with a newer release. The choice depends on failure type and reversibility.
 
-| Tình huống | Hướng xử lý thường cân nhắc | Điều kiện |
+| Scenario | Commonly considered approach | Condition |
 |---|---|---|
-| Regression logic, dữ liệu chưa thay đổi không tương thích | Rollback | Artifact/config cũ còn và schema hỗ trợ |
-| Config sai, code cũ tương thích | Khôi phục config hoặc rollback | Secret/flag/reference cũ còn hợp lệ |
-| Destructive schema migration đã chạy | Roll-forward hoặc migration phục hồi | Code cũ không đọc được schema mới |
-| Dữ liệu mới đã tạo theo semantics mới | Roll-forward/adapter/compensation | Side effect không thể đảo ngược an toàn |
-| Lỗi bảo mật trong artifact cũ | Roll-forward/hotfix | Không redeploy release có lỗ hổng nghiêm trọng |
-| Region/cluster hỏng nhưng release không lỗi | Failover/redeploy cùng release ở vùng khác | Data plane, capacity và artifact sẵn sàng |
-| Release và hạ tầng cùng lỗi | Phối hợp rollback/roll-forward và recovery | Xác định thứ tự dependency |
+| Logic regression, no incompatible data written | Rollback | Old artifact/config exist and schema supports it |
+| Misconfiguration, old code compatible | Restore config or roll back | Old secrets/flags/references remain valid |
+| Destructive schema migration already ran | Roll-forward or recovery migration | Old code cannot read the new schema |
+| New data created under new semantics | Roll-forward/adapter/compensation | Side effects cannot be safely reversed |
+| Security flaw in old artifact | Roll-forward/hotfix | Do not redeploy a release with critical vulnerabilities |
+| Region/cluster failure while release is healthy | Failover/redeploy same release elsewhere | Data plane, capacity, and artifacts are ready |
+| Both release and infra failing | Coordinate rollback/roll-forward and recovery | Establish dependency ordering |
 
-### 14.1. Khi rollback phù hợp
+### 14.1. When rollback fits
 
-Rollback phù hợp khi:
+Rollback fits when:
 
-- Nguyên nhân nằm ở release mới.
-- Phiên bản trước đã biết tốt.
-- Artifact và config cũ còn khả dụng.
-- Schema/event/data vẫn tương thích với phiên bản cũ.
-- Side effect có thể xử lý hoặc không phát sinh.
-- Rollback nhanh hơn và ít rủi ro hơn roll-forward.
+- The root cause lies in the new release.
+- The previous version is known good.
+- Old artifacts and configs remain available.
+- Schema/events/data stay compatible with the old version.
+- Side effects can be handled or did not occur.
+- Rollback is faster and lower risk than roll-forward.
 
-### 14.2. Khi roll-forward an toàn hơn
+### 14.2. When roll-forward is safer
 
-Roll-forward thường phù hợp khi:
+Roll-forward is usually suitable when:
 
-- Database đã contract hoặc destructive migration không thể đảo ngược.
-- Release mới đã ghi dữ liệu mà code cũ không hiểu.
-- Artifact cũ có lỗ hổng hoặc dependency không còn được phép dùng.
-- Rollback tạo thêm downtime hoặc làm mất dữ liệu mới.
-- Một bản vá nhỏ có thể khôi phục dịch vụ mà không đảo ngược dữ liệu.
+- The database has contracted or destructive migrations cannot be reversed.
+- The new release wrote data the old code does not understand.
+- The old artifact has vulnerabilities or prohibited dependencies.
+- Rollback causes more downtime or loses valid new data.
+- A small patch can restore service without reversing data.
 
-Roll-forward không có nghĩa tiếp tục promotion mù quáng. Cần giới hạn traffic, kiểm tra compatibility, triển khai bản sửa và xác minh kết quả.
+Roll-forward does not mean blindly continuing promotion. Cap traffic, verify compatibility, deploy the fix, and validate results.
 
-### 14.3. Có thể rollback code nhưng giữ schema mới
+### 14.3. Rolling back code while keeping the new schema
 
-Đây là cách phổ biến khi schema được thiết kế backward-compatible. Ví dụ v2 thêm cột nullable và v1 vẫn bỏ qua cột đó. Khi v2 lỗi, có thể rollback application về v1 nhưng giữ schema mở rộng.
+This is common when schemas are designed to be backward-compatible. For example, v2 added a nullable column that v1 ignores. When v2 fails, the application can roll back to v1 while retaining the expanded schema.
 
-Không chạy down migration tự động nếu nó có thể drop dữ liệu hoặc phá ứng dụng khác. Schema rollback là một quyết định riêng với application rollback.
+Never run an automated down migration if it could drop data or break other applications. Schema rollback is a separate decision from application rollback.
 
-## 15. Runbook: khôi phục release cũ khi Candidate gây lỗi
+## 15. Runbook: restoring an old release when Candidate fails
 
-**Bối cảnh:** checkout-api v3 vừa được rollout bằng Rolling Update. Sau khi tăng traffic, error ratio và p95 tăng. Release v2 là phiên bản đã biết tốt. Database đã được thêm cột mới theo migration additive; v2 vẫn đọc/ghi được schema này.
+**Context:** `checkout-api` v3 was just rolled out via Rolling Update. After traffic increased, error ratio and p95 climbed. Release v2 is known good. The database received an additive column migration; v2 can still read and write this schema.
 
-### Giai đoạn 1 — Giữ blast radius
+### Phase 1 — Contain blast radius
 
-1. Dừng promotion hoặc tăng Canary weight.
-2. Ghi release ID, image digest, config version và migration version.
-3. So sánh metric v3 với Stable v2 theo endpoint/region.
-4. Xác nhận lỗi thuộc release hay dependency dùng chung.
-5. Giữ lại log/trace và deployment event phục vụ điều tra.
+1. Stop promotion or Canary weight increases.
+2. Record release ID, image digest, config version, and migration version.
+3. Compare v3 metrics against Stable v2 by endpoint/region.
+4. Confirm whether the fault belongs to the release or a shared dependency.
+5. Preserve logs/traces and deployment events for investigation.
 
-### Giai đoạn 2 — Xác minh release cũ
+### Phase 2 — Verify the old release
 
-1. Tra release record của v2.
-2. Xác nhận image digest và chart/manifest package còn trong registry.
-3. Xác nhận config bundle v2 và secret references còn dùng được.
-4. Kiểm tra certificate/credential chưa hết hạn hoặc bị thu hồi.
-5. Xác nhận v2 tương thích schema hiện tại.
-6. Kiểm tra capacity Stable đủ nhận traffic.
+1. Look up the v2 release record.
+2. Confirm the image digest and chart/manifest package still exist in the registry.
+3. Confirm the v2 config bundle and secret references are still usable.
+4. Check that certificates/credentials have not expired or been revoked.
+5. Verify v2 is compatible with the current schema.
+6. Confirm Stable capacity can handle the traffic.
 
-### Giai đoạn 3 — Khôi phục
+### Phase 3 — Restore
 
-1. Thực hiện rollback qua GitOps/Helm/Kubernetes theo nguồn trạng thái chuẩn.
-2. Khôi phục đúng image digest và Pod template.
-3. Khôi phục config/flag/routing cần thiết.
-4. Chờ Pod startup/readiness và rollout hoàn tất.
-5. Chạy smoke test qua Gateway.
-6. Kiểm tra error ratio, latency và business invariant.
+1. Execute rollback via GitOps/Helm/Kubernetes per the authoritative state source.
+2. Restore the exact image digest and Pod template.
+3. Restore necessary configs/flags/routing.
+4. Wait for Pod startup/readiness and rollout completion.
+5. Run smoke tests through the Gateway.
+6. Verify error ratio, latency, and business invariants.
 
-### Giai đoạn 4 — Hậu kiểm
+### Phase 4 — Post-recovery verification
 
-- Đối soát dữ liệu do v3 ghi trong thời gian rollout.
-- Kiểm tra queue/event do v3 phát và consumer xử lý.
-- Xác định side effect đã hoàn tất và không thể đảo ngược.
-- Giữ v3 artifact và release record để điều tra.
-- Chỉ xóa hoặc contract thành phần cũ sau khi rollback window kết thúc và owner phê duyệt.
+- Reconcile data written by v3 during rollout.
+- Check queues/events emitted by v3 and processed by consumers.
+- Identify completed, irreversible side effects.
+- Retain v3 artifacts and release records for investigation.
+- Remove or contract old components only after the rollback window closes and owners approve.
 
-Nếu bước kiểm tra schema cho thấy v2 không đọc được dữ liệu mới, dừng application rollback và chọn roll-forward/adapter/data recovery theo runbook. Không ép rollback chỉ vì image cũ còn trong registry.
+If schema checks show v2 cannot read new data, halt application rollback and choose roll-forward/adapter/data recovery per the runbook. Never force a rollback merely because the old image is still in the registry.
 
-## 16. Diễn tập khả năng cấp phát lại
+## 16. Rehearsing redeployability
 
-Một quy trình redeploy chỉ đáng tin khi đã thử trong điều kiện gần production.
+A redeploy procedure is trustworthy only once tested under production-like conditions.
 
-### 16.1. Bài diễn tập tối thiểu
+### 16.1. Minimum rehearsal drill
 
-1. Chọn một release cũ trong rollback window.
-2. Lấy release record và xác minh digest.
-3. Tải image/chart/config bundle từ repository.
-4. Lấy secret theo reference/version từ secret manager.
-5. Deploy vào staging hoặc rehearsal environment.
-6. Xác minh schema/contract tương thích.
-7. Chạy health check và smoke test.
-8. Kiểm tra metric và business workflow.
-9. Đo thời gian từ quyết định tới service Ready và tới khi nghiệp vụ được xác nhận.
-10. Xác minh artifact vẫn có thể pull từ region dự phòng nếu kịch bản DR yêu cầu.
-11. Ghi lại bước thủ công, lỗi quyền hoặc dependency còn thiếu.
-12. Cập nhật runbook và retention policy.
+1. Select an older release within the rollback window.
+2. Retrieve its release record and verify digests.
+3. Pull images/charts/config bundles from repositories.
+4. Fetch secrets by reference/version from the secret manager.
+5. Deploy into staging or a rehearsal environment.
+6. Verify schema/contract compatibility.
+7. Run health checks and smoke tests.
+8. Check metrics and business workflows.
+9. Measure time from decision to service Ready and to confirmed business functionality.
+10. Verify artifacts can also be pulled from backup regions if DR scenarios require it.
+11. Log manual steps, permission errors, or missing dependencies.
+12. Update runbooks and retention policies.
 
-### 16.2. Đo các mốc phục hồi
+### 16.2. Measuring recovery milestones
 
-Có thể tách thời gian:
+Time can be broken down as:
 
 ```text
 T_redeploy =
@@ -641,119 +641,119 @@ T_redeploy =
 + T_traffic_restore
 ```
 
-Đo cả thời gian tới Pod Ready và thời gian tới nghiệp vụ thực sự phục vụ được. Pod Ready không phải điểm kết thúc phục hồi nếu Gateway, authentication hoặc database còn lỗi.
+Measure both time to Pod Ready and time until business workflows actually succeed. Pod Ready is not recovery completion if the Gateway, authentication, or database is still failing.
 
-### 16.3. Kiểm thử tình huống thiếu artifact
+### 16.3. Testing missing-artifact failure modes
 
-Không chỉ diễn tập happy path. Thử:
+Do not rehearse only the happy path. Test:
 
-- Image digest không tồn tại.
-- Registry vùng chính không truy cập được.
-- Chart package bị xóa.
-- Config version không còn.
-- Secret đã rotate/revoke.
-- Certificate hết hạn.
-- Kubernetes CRD/controller không tương thích.
-- Schema đã contract.
-- Release cũ có CVE bị policy chặn.
-- GitOps source không truy cập được.
+- Image digest missing.
+- Primary region registry unreachable.
+- Chart package deleted.
+- Config version gone.
+- Secret rotated/revoked.
+- Certificate expired.
+- Kubernetes CRD/controller incompatible.
+- Schema already contracted.
+- Old release blocked by a CVE policy.
+- GitOps source unreachable.
 
-Mỗi lỗi cần có cách phát hiện trước khi incident hoặc phương án thay thế đã được phê duyệt.
+Every failure mode needs pre-incident detection or a pre-approved fallback plan.
 
-## 17. Bài thực hành: tạo release bundle có thể rollback
+## 17. Lab exercise: building a rollback-ready release bundle
 
-**Bối cảnh:** checkout-api có ba release gần nhất: v1, v2 và v3. v3 thêm field mới vào bảng order và thay đổi config payment provider. Trong rollout, v3 gây timeout ở một nhóm request. Đội cần xác định có thể quay về v2 không.
+**Context:** `checkout-api` has three recent releases: v1, v2, and v3. v3 added a new field to the `order` table and changed payment provider configuration. During rollout, v3 causes timeouts on a subset of requests. The team needs to decide whether reverting to v2 is possible.
 
-### Nhiệm vụ
+### Tasks
 
-1. Tạo release record cho v2 gồm image digest, source commit, chart, manifest revision và config version.
-2. Xác định secret reference và certificate version mà v2 cần.
-3. Kiểm tra v2 còn pull được từ registry production và registry vùng dự phòng.
-4. Lập compatibility matrix giữa v2/v3 với schema trước và sau migration.
-5. Xác định field mới có nullable/default và v2 có bỏ qua được không.
-6. Kiểm tra v3 đã phát event hoặc side effect payment theo contract mới chưa.
-7. Chọn rollback code, rollback config, giữ schema mở rộng hay roll-forward.
-8. Viết lệnh redeploy v2 bằng digest và phương án GitOps/Helm tương ứng.
-9. Chạy smoke test qua Gateway và xác nhận đúng version.
-10. Đo thời gian khôi phục từ lúc quyết định tới khi business flow thành công.
-11. Mô phỏng image v2 bị xóa khỏi registry và đề xuất biện pháp retention/replication.
-12. Ghi exception nếu phải dùng artifact cũ có vulnerability hoặc secret version không còn hợp lệ.
+1. Create a release record for v2 including image digest, source commit, chart, manifest revision, and config version.
+2. Identify secret references and certificate versions needed by v2.
+3. Verify v2 can still be pulled from both the production registry and backup region registry.
+4. Build a compatibility matrix for v2/v3 against pre- and post-migration schemas.
+5. Determine whether the new field is nullable/has a default and whether v2 can ignore it.
+6. Check whether v3 already emitted events or payment side effects under the new contract.
+7. Choose code rollback, config rollback, keeping the expanded schema, or roll-forward.
+8. Write the digest-based redeploy commands for v2 and the corresponding GitOps/Helm procedure.
+9. Run smoke tests through the Gateway and confirm the exact version.
+10. Measure recovery time from decision to successful business flow.
+11. Simulate deleting the v2 image from the registry and propose retention/replication safeguards.
+12. Document an exception if reusing an old artifact with a vulnerability or expired secret reference.
 
-### Mẫu release readiness record
+### Sample release readiness record
 
-| Hạng mục | v2 | Kiểm tra |
+| Item | v2 | Check |
 |---|---|---|
-| Image digest | | Pull và verify digest |
+| Image digest | | Pull and verify digest |
 | Source/build ID | | Provenance |
-| Chart/manifest | | Package còn tồn tại |
-| Config bundle/schema | | Tương thích và checksum |
-| Secret references | | Version còn hợp lệ |
-| Feature flag | | Có snapshot/rule |
-| DB migration | | Schema tương thích |
-| API/event contract | | Consumer cũ/mới |
+| Chart/manifest | | Package still exists |
+| Config bundle/schema | | Compatibility and checksum |
+| Secret references | | Version still valid |
+| Feature flag | | Snapshot/rules captured |
+| DB migration | | Schema compatibility |
+| API/event contract | | Old/new consumers |
 | Registry region | | Pull test |
 | Smoke test | | PASS |
-| Rollback owner/runbook | | Đã xác nhận |
+| Rollback owner/runbook | | Confirmed |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Vì sao image tag cũ không đủ để bảo đảm rollback?**  
-   *Tag có thể bị ghi đè hoặc xóa; cần digest bất biến và release record để xác định đúng nội dung.*
+1. **Why is an old image tag insufficient to guarantee rollback?**  
+   *Tags can be overwritten or deleted; immutable digests and release records are needed to pinpoint exact contents.*
 
-2. **Release bundle có nên chứa password và private key không?**  
-   *Không. Bundle chỉ tham chiếu secret version; giá trị bí mật lấy từ secret manager khi deploy.*
+2. **Should a release bundle include passwords and private keys?**  
+   *No. Bundles only reference secret versions; secret values are fetched from the secret manager at deploy time.*
 
-3. **Kubernetes rollout undo có khôi phục database và ConfigMap đã ghi đè không?**  
-   *Không. Nó khôi phục Pod template của Deployment revision; config ngoài revision và dữ liệu cần quy trình riêng.*
+3. **Does Kubernetes `rollout undo` restore databases and overwritten ConfigMaps?**  
+   *No. It restores the Deployment revision's Pod template; external configs and data require separate procedures.*
 
-4. **Khi nào rollback code vẫn an toàn sau khi schema đã thay đổi?**  
-   *Khi schema thay đổi theo hướng tương thích và phiên bản cũ vẫn đọc/ghi đúng dữ liệu hiện tại.*
+4. **When is code rollback still safe after a schema change?**  
+   *When the schema change was compatible and the old version still reads/writes current data accurately.*
 
-5. **Vì sao credential cũ cần overlap trong rotation?**  
-   *Để phiên bản cũ còn có thể hoạt động trong rollback window; thu hồi sớm có thể làm release cũ không khởi động.*
+5. **Why do old credentials need overlap during rotation?**  
+   *So older releases can keep running during the rollback window; revoking early can prevent an older release from starting.*
 
-6. **Khi nào nên roll-forward thay vì rollback?**  
-   *Khi migration hoặc side effect không thể đảo ngược an toàn, artifact cũ không còn được phép dùng hoặc code cũ không tương thích dữ liệu hiện tại.*
+6. **When should you roll forward instead of rolling back?**  
+   *When migrations or side effects cannot be safely reversed, the old artifact is prohibited, or old code is incompatible with current data.*
 
-## 18. Checklist chuẩn bị artifact cũ và khả năng redeploy
+## 18. Checklist for preparing old artifacts and redeployability
 
-**Artifact và provenance**
+**Artifacts and provenance**
 
-- [ ] Image/package được pin bằng digest/version bất biến.
-- [ ] Source commit, build ID và provenance được lưu.
-- [ ] SBOM/chữ ký/scan result có thể truy xuất theo artifact.
-- [ ] Helm chart, manifest và deployment package được giữ cùng rollback window.
-- [ ] Registry retention không xóa artifact còn được tham chiếu.
-- [ ] Artifact được replicate tới vùng dự phòng nếu cần DR.
-- [ ] Pipeline/cluster có quyền pull và verify artifact.
+- [ ] Images/packages are pinned by immutable digest/version.
+- [ ] Source commits, build IDs, and provenance are stored.
+- [ ] SBOMs/signatures/scan results are retrievable per artifact.
+- [ ] Helm charts, manifests, and deployment packages are kept for the rollback window.
+- [ ] Registry retention does not purge referenced artifacts.
+- [ ] Artifacts are replicated to backup regions if required for DR.
+- [ ] Pipelines/clusters have pull and verification permissions.
 
-**Configuration và secret**
+**Configuration and secrets**
 
-- [ ] Config bundle có version, schema và checksum.
-- [ ] Config cũ vẫn tương thích với application cũ.
-- [ ] Feature flag/routing state có thể khôi phục.
-- [ ] Secret chỉ được tham chiếu, không đóng gói giá trị.
-- [ ] Secret/certificate version còn hợp lệ hoặc có overlap rotation.
-- [ ] IAM/workload identity và quyền truy cập đã được kiểm tra.
+- [ ] Config bundles have versions, schemas, and checksums.
+- [ ] Old configs remain compatible with old applications.
+- [ ] Feature flag/routing state can be restored.
+- [ ] Secrets are referenced only, never embedded as values.
+- [ ] Secret/certificate versions remain valid or have rotation overlap.
+- [ ] IAM/workload identities and access permissions have been verified.
 
 **Data compatibility**
 
-- [ ] Migration version và compatibility matrix được lưu.
-- [ ] Schema cũ/mới hỗ trợ mixed-version trong rollout.
-- [ ] Không chạy destructive contract trong rollback window.
-- [ ] Event/API payload tương thích với consumer cần hỗ trợ.
-- [ ] Side effect không thể đảo ngược có reconciliation/compensation plan.
-- [ ] Backup/restore và RPO/RTO được xác định.
+- [ ] Migration versions and compatibility matrices are saved.
+- [ ] Old/new schemas support mixed versions during rollout.
+- [ ] No destructive contracts execute within the rollback window.
+- [ ] Event/API payloads are compatible with supported consumers.
+- [ ] Irreversible side effects have reconciliation/compensation plans.
+- [ ] Backups/restores and RPO/RTO are defined.
 
-**Redeploy và rollback**
+**Redeploy and rollback**
 
-- [ ] Có release record cho phiên bản đã biết tốt.
-- [ ] Runbook khôi phục image, chart, config và routing rõ ràng.
-- [ ] GitOps/Helm/Kubernetes là nguồn thao tác có thẩm quyền được xác định.
-- [ ] Smoke test và business validation sau redeploy được định nghĩa.
-- [ ] Stable capacity đủ nhận traffic nếu cần.
-- [ ] Đã diễn tập lấy artifact, cấp config/secret và redeploy.
-- [ ] Đã đo thời gian tới service Ready và business recovery.
-- [ ] Có quyết định rõ khi nào rollback, roll-forward hoặc phục hồi dữ liệu.
+- [ ] Release records exist for known-good versions.
+- [ ] Runbooks for restoring images, charts, configs, and routing are clear.
+- [ ] GitOps/Helm/Kubernetes authoritative operation source is defined.
+- [ ] Post-redeploy smoke tests and business validations are defined.
+- [ ] Stable capacity suffices to absorb traffic if needed.
+- [ ] Retrieving artifacts, injecting configs/secrets, and redeploying have been rehearsed.
+- [ ] Time to service Ready and business recovery has been measured.
+- [ ] Criteria for choosing rollback, roll-forward, or data recovery are explicit.
 
-**Kết luận:** rollback đáng tin cậy bắt đầu từ lúc chuẩn bị release, không phải khi incident xảy ra. Hãy lưu image và package bất biến bằng digest, giữ manifest/config/secret reference tương thích, ghi rõ schema và contract version, đồng thời bảo vệ artifact khỏi retention cleanup và sự cố registry. Trước mỗi release, xác minh phiên bản cũ còn triển khai được và dữ liệu hiện tại vẫn tương thích. Khi code cũ không còn an toàn với schema hoặc side effect mới, chọn roll-forward hay phục hồi dữ liệu theo runbook thay vì ép rollback. Khả năng redeploy chỉ được chứng minh khi đã diễn tập lấy đúng bundle, triển khai lại và xác nhận nghiệp vụ phục hồi.
+**Conclusion:** Reliable rollback starts during release preparation, not when an incident strikes. Store immutable images and packages by digest, keep compatible manifests/configs/secret references, document schema and contract versions, and protect artifacts from retention cleanup and registry outages. Before every release, verify the old version remains deployable and current data stays compatible. When old code is no longer safe against new schemas or side effects, choose roll-forward or data recovery per runbook instead of forcing a rollback. Redeployability is proven only after rehearsing retrieving the exact bundle, redeploying it, and confirming business recovery.

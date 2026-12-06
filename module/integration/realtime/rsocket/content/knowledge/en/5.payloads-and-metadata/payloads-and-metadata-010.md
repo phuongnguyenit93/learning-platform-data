@@ -1,46 +1,46 @@
-# Tương thích schema, trường tùy chọn và nâng phiên bản hợp đồng dữ liệu
+# Schema Compatibility, Optional Fields, and Data Contract Versioning
 
-## Bối cảnh: payload cần sống lâu hơn một lần triển khai
+## Context: Payloads Must Outlive a Single Deployment
 
-Trong hệ thống RSocket, client và server trao đổi payload qua TCP hoặc WebSocket. Một payload có thể chứa dữ liệu nghiệp vụ như trạng thái thiết bị, lệnh điều khiển, sự kiện telemetry hoặc kết quả xử lý. Hai phía phải hiểu cùng một cấu trúc dữ liệu thì mới giải mã và xử lý chính xác.
+In an RSocket system, clients and servers exchange payloads over TCP or WebSocket. A payload can contain business data such as device status, control commands, telemetry events, or processing results. Both sides must understand the same data structure to decode and process accurately.
 
-Trong môi trường thực tế, client và server hiếm khi được nâng cấp cùng một thời điểm. Một số thiết bị có thể chạy firmware cũ nhiều tháng; một dịch vụ có thể được triển khai theo từng instance; ứng dụng di động có thể vẫn dùng phiên bản đã phát hành trước đó. Vì vậy, hợp đồng dữ liệu cần chịu được tình huống producer và consumer đang chạy các phiên bản schema khác nhau.
+In real-world environments, clients and servers are rarely upgraded at the exact same moment. Some devices may run older firmware for months; a service may roll out instance by instance; mobile apps may still run previously released versions. Consequently, data contracts must tolerate producers and consumers running different schema versions.
 
-**Schema evolution** là quá trình thay đổi cấu trúc dữ liệu theo thời gian mà vẫn duy trì khả năng trao đổi giữa các phiên bản cần hỗ trợ. Việc thêm một trường mới có thể đơn giản, nhưng đổi tên, đổi kiểu, thay đổi ý nghĩa hoặc biến một trường tùy chọn thành bắt buộc có thể làm hỏng giao tiếp.
+**Schema evolution** is the process of changing data structures over time while preserving communication across supported versions. Adding a new field may be simple, whereas renaming, changing types, changing semantics, or turning an optional field into a required one can break communication.
 
-RSocket định nghĩa cách đóng gói và truyền payload, interaction model, metadata và flow control. Giao thức không tự quyết định schema JSON, Protobuf hay quy tắc tương thích của DTO nghiệp vụ. Ứng dụng phải thiết kế hợp đồng dữ liệu, định dạng serialization và chính sách nâng phiên bản phù hợp.
+RSocket defines how payloads are framed and transmitted, interaction models, metadata, and flow control. The protocol does not dictate JSON or Protobuf schemas or compatibility rules for business DTOs. The application must design data contracts, serialization formats, and appropriate versioning policies.
 
-## 1. Phân biệt RSocket protocol, serialization và schema
+## 1. Distinguishing RSocket Protocol, Serialization, and Schema
 
-Có ba lớp cần phân biệt:
+Three layers must be distinguished:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question Answered | Examples |
 |---|---|---|
-| RSocket protocol | Payload được gửi trên stream nào và theo interaction model nào? | request-response, request-stream, request-channel |
-| Serialization / media type | Byte trong payload được mã hóa theo định dạng nào? | JSON, Protobuf, CBOR |
-| Schema / data contract | Dữ liệu có trường nào, kiểu gì và ý nghĩa ra sao? | sensorId, temperatureC, batteryPercent |
+| RSocket protocol | Which stream and interaction model carry the payload? | request-response, request-stream, request-channel |
+| Serialization / media type | Which format encodes the payload bytes? | JSON, Protobuf, CBOR |
+| Schema / data contract | Which fields exist, what are their types, and what do they mean? | sensorId, temperatureC, batteryPercent |
 
-Hai ứng dụng có thể cùng dùng RSocket và JSON nhưng vẫn không tương thích nếu một bên gửi trường temperatureC còn bên kia chờ temperatureF. Ngược lại, hai ứng dụng có thể dùng cùng schema nhưng không trao đổi được nếu serialization hoặc MIME type không khớp.
+Two applications can both use RSocket and JSON and still be incompatible if one sends temperatureC while the other expects temperatureF. Conversely, two applications can share the same schema yet fail to communicate if serialization or MIME types mismatch.
 
-Trong RSocket SETUP, hai peer khai báo data MIME type và metadata MIME type dùng trên kết nối. Những MIME type này cho biết cách diễn giải phần data và metadata. Chúng không tự xác minh rằng schema nghiệp vụ của hai phía tương thích, cũng không tự thực hiện migration DTO.
+In RSocket SETUP, the two peers declare the data MIME type and metadata MIME type used on the connection. These MIME types indicate how to interpret data and metadata sections. They do not verify that the two sides' business schemas are compatible, nor do they perform DTO migration automatically.
 
-Ví dụ:
+For example:
 
-- application/json cho biết phần data được mã hóa dạng JSON.
-- application/x-protobuf có thể được dùng cho payload Protobuf theo cấu hình ứng dụng.
-- Composite metadata có thể chứa các entry như routing, authentication hoặc metadata do ứng dụng định nghĩa.
+- application/json indicates the data section is JSON-encoded.
+- application/x-protobuf can be used for Protobuf payloads depending on application configuration.
+- Composite metadata can hold entries such as routing, authentication, or application-defined metadata.
 
-Nếu cần nhận biết phiên bản hợp đồng, hãy quy định rõ cách mang schema version trong envelope hoặc metadata ứng dụng. Không nên xem việc hai phía cùng khai báo application/json là bằng chứng rằng chúng dùng cùng một schema.
+If contract versions need to be identified, explicitly define how schema version is carried in an envelope or application metadata. Never treat both sides declaring application/json as proof that they use the same schema.
 
-## 2. Ba mức tương thích khi thay đổi schema
+## 2. Three Compatibility Levels When Evolving Schemas
 
-Khi đánh giá một thay đổi, cần xác định phía nào được nâng cấp trước.
+When evaluating a change, determine which side gets upgraded first.
 
-- **Backward compatibility:** consumer mới đọc được dữ liệu do producer cũ tạo ra.
-- **Forward compatibility:** consumer cũ vẫn đọc được dữ liệu do producer mới tạo ra.
-- **Full compatibility:** cả hai chiều đều tương thích trong phạm vi phiên bản được hỗ trợ.
+- **Backward compatibility:** a new consumer can read data produced by an old producer.
+- **Forward compatibility:** an old consumer can still read data produced by a new producer.
+- **Full compatibility:** both directions are compatible within the supported version range.
 
-Giả sử phiên bản 1 có payload:
+Suppose version 1 has payload:
 
 ~~~json
 {
@@ -49,7 +49,7 @@ Giả sử phiên bản 1 có payload:
 }
 ~~~
 
-Phiên bản 2 bổ sung batteryPercent:
+Version 2 adds batteryPercent:
 
 ~~~json
 {
@@ -59,45 +59,45 @@ Phiên bản 2 bổ sung batteryPercent:
 }
 ~~~
 
-Nếu consumer phiên bản 2 chấp nhận payload cũ và xem batteryPercent là chưa có, thay đổi có backward compatibility. Nếu consumer phiên bản 1 bỏ qua trường chưa biết, nó vẫn đọc được payload mới và thay đổi có forward compatibility.
+If a version 2 consumer accepts the old payload and treats batteryPercent as absent, the change is backward-compatible. If a version 1 consumer ignores unknown fields, it can still read the new payload and the change is forward-compatible.
 
-| Producer | Consumer | Điều kiện để trao đổi an toàn |
+| Producer | Consumer | Condition for Safe Exchange |
 |---|---|---|
-| Cũ | Mới | Consumer mới chấp nhận trường bị thiếu và áp dụng mặc định hợp lý |
-| Mới | Cũ | Consumer cũ bỏ qua trường mới hoặc có cơ chế xử lý trường chưa biết |
-| Cũ | Cũ | Hai phía dùng hợp đồng đã biết |
-| Mới | Mới | Hai phía hiểu cùng phiên bản và cùng ngữ nghĩa |
+| Old | New | New consumer accepts missing fields and applies sensible defaults |
+| New | Old | Old consumer ignores new fields or handles unrecognized fields |
+| Old | Old | Both sides use the known contract |
+| New | New | Both sides understand the same version and semantics |
 
-Khả năng tương thích không chỉ phụ thuộc schema trên giấy. Nó còn phụ thuộc cấu hình serializer, validation, logic nghiệp vụ và cách triển khai thực tế của từng client.
+Compatibility does not depend only on a schema on paper. It also depends on serializer configuration, validation, business logic, and the actual deployment of each client.
 
-### Trường hợp nào thường phá vỡ tương thích?
+### Which Changes Commonly Break Compatibility?
 
-| Thay đổi | Rủi ro | Hướng xử lý |
+| Change | Risk | Approach |
 |---|---|---|
-| Thêm trường tùy chọn | Thấp nếu reader cũ bỏ qua trường lạ và reader mới xử lý trường thiếu | Ưu tiên thay đổi cộng thêm |
-| Thêm trường bắt buộc | Cao với producer cũ chưa gửi trường đó | Có mặc định hoặc triển khai theo giai đoạn |
-| Xóa trường đang được sử dụng | Consumer cũ có thể không đọc được | Ngừng sử dụng trước, rồi mới xóa |
-| Đổi tên trường | Reader cũ và producer mới không còn khớp tên | Hỗ trợ tên cũ trong giai đoạn chuyển đổi |
-| Đổi kiểu dữ liệu | Có thể lỗi giải mã hoặc thay đổi cách hiểu | Thêm trường mới và chuyển đổi dần |
-| Đổi đơn vị hoặc ý nghĩa | Có thể giải mã thành công nhưng kết quả sai | Định nghĩa hợp đồng mới hoặc trường mới |
-| Thay đổi enum | Consumer cũ có thể gặp giá trị chưa biết | Có nhánh xử lý giá trị chưa biết |
-| Đổi cấu trúc lồng nhau | Có thể làm reader cũ không tìm thấy dữ liệu | Thay đổi cộng thêm và kiểm thử phiên bản |
+| Adding an optional field | Low if old readers ignore unknown fields and new readers handle missing fields | Prefer additive changes |
+| Adding a required field | High for old producers not sending that field | Provide a default or roll out in phases |
+| Removing a field in use | Old consumers may fail to read | Deprecate usage first, then remove |
+| Renaming a field | Old readers and new producers no longer match names | Support the old name during transition |
+| Changing field data type | May cause decode errors or altered interpretation | Add a new field and migrate gradually |
+| Changing unit or meaning | May decode successfully yet yield wrong results | Define a new contract or new field |
+| Modifying an enum | Old consumers may encounter unknown values | Handle unknown values explicitly |
+| Changing nested structure | May prevent old readers from locating data | Make additive changes and version-test |
 
-Một thay đổi có thể tương thích về cú pháp nhưng không tương thích về nghiệp vụ. Ví dụ, giữ nguyên trường temperature nhưng chuyển đơn vị từ Celsius sang Fahrenheit sẽ khiến consumer tính toán sai dù JSON vẫn parse thành công.
+A change can be syntactically compatible yet semantically incompatible. For instance, keeping the field temperature while switching units from Celsius to Fahrenheit will cause consumers to compute wrong values even though the JSON still parses cleanly.
 
-## 3. Thiết kế trường tùy chọn và giá trị mặc định
+## 3. Designing Optional Fields and Default Values
 
-Trường tùy chọn cho phép producer cũ chưa gửi dữ liệu đó và consumer mới vẫn có thể xử lý payload. Khi thêm trường, hãy trả lời ba câu hỏi:
+Optional fields let old producers omit new data while new consumers can still process payloads. When adding a field, answer three questions:
 
-1. Nếu trường không xuất hiện thì có nghĩa là gì?
-2. Nếu trường xuất hiện với giá trị null thì có nghĩa là gì?
-3. Nếu trường có giá trị mặc định thì consumer có thể tiếp tục nghiệp vụ an toàn không?
+1. If the field is absent, what does that mean?
+2. If the field appears with value null, what does that mean?
+3. If the field takes a default value, can the consumer safely continue business logic?
 
-Không nên mặc định rằng thiếu trường và null luôn đồng nghĩa. Trong một số hợp đồng, thiếu trường nghĩa là client chưa biết thông tin; null nghĩa là đã biết nhưng không có giá trị. Nếu nghiệp vụ cần phân biệt hai trường hợp này, DTO đơn giản có thể chưa đủ và cần mô hình biểu diễn sự hiện diện của trường.
+Do not assume an absent field and null always mean the same thing. In some contracts, an absent field means the client does not know the information; null means it is known to have no value. If business logic must distinguish these two cases, a simple DTO may not suffice and a model representing field presence is needed.
 
-### Ví dụ với JSON
+### JSON Example
 
-Giả sử payload đọc cảm biến ban đầu chỉ có sensorId và temperatureC. Phiên bản mới bổ sung batteryPercent và firmwareVersion:
+Suppose a sensor reading payload initially has only sensorId and temperatureC. A new version adds batteryPercent and firmwareVersion:
 
 ~~~json
 {
@@ -108,7 +108,7 @@ Giả sử payload đọc cảm biến ban đầu chỉ có sensorId và tempera
 }
 ~~~
 
-Consumer mới cần đọc được payload cũ không có hai trường mới:
+A new consumer must read old payloads lacking those two new fields:
 
 ~~~json
 {
@@ -117,7 +117,7 @@ Consumer mới cần đọc được payload cũ không có hai trường mới:
 }
 ~~~
 
-Một DTO Java có thể biểu diễn các trường mới bằng kiểu nullable:
+A Java DTO can represent the new fields using nullable types:
 
 ~~~java
 public record SensorReading(
@@ -128,9 +128,9 @@ public record SensorReading(
 ) {}
 ~~~
 
-Với cấu hình Jackson phù hợp, trường không có trong JSON có thể được ánh xạ thành null cho các thành phần reference. Cần kiểm tra hành vi thực tế của codec và ObjectMapper mà ứng dụng RSocket sử dụng; validation hoặc constructor tùy chỉnh có thể thay đổi cách xử lý.
+With proper Jackson configuration, fields missing from JSON can map to null for reference components. Verify the actual behavior of the codec and ObjectMapper used by your RSocket application; validation or custom constructors can alter handling.
 
-Ở tầng nghiệp vụ, hãy chuyển dữ liệu tùy chọn thành trạng thái rõ ràng:
+In the business layer, convert optional data into an explicit state:
 
 ~~~java
 public DeviceSnapshot toSnapshot(SensorReading reading) {
@@ -149,21 +149,21 @@ public DeviceSnapshot toSnapshot(SensorReading reading) {
 }
 ~~~
 
-Ví dụ này xem trường bị thiếu là UNKNOWN. Không nên tự gán 0% pin nếu 0 có nghĩa thiết bị đã cạn pin; giá trị mặc định sai có thể tạo cảnh báo hoặc hành động điều khiển không đúng.
+This example treats a missing field as UNKNOWN. Do not assign 0% battery if 0 means the device battery is depleted; a wrong default value can trigger false alerts or incorrect control actions.
 
-### Không ép mọi trường tùy chọn thành một giá trị giả
+### Do Not Coerce Every Optional Field into a Sentinel Value
 
-Các giá trị như 0, chuỗi rỗng, false hoặc ngày 1970 có thể là dữ liệu hợp lệ. Nếu dùng chúng để thay cho “không có dữ liệu”, consumer không còn phân biệt được giá trị thật với giá trị mặc định.
+Values like 0, empty string, false, or a 1970 date can be valid data. Using them to stand in for "no data" prevents the consumer from distinguishing real values from defaults.
 
-Hãy dùng null, kiểu wrapper, enum trạng thái hoặc một cấu trúc có presence rõ ràng tùy định dạng serialization và ngữ nghĩa nghiệp vụ.
+Use null, wrapper types, state enums, or a structure with explicit presence depending on the serialization format and business semantics.
 
-Nếu cần phân biệt absent với explicit null trong JSON, hãy kiểm tra token JSON hoặc dùng một kiểu wrapper có biểu diễn trạng thái presence. Chỉ dùng Optional trong DTO khi codec và module Jackson tương ứng đã được cấu hình và kiểm thử; Optional không tự giải quyết mọi khác biệt giữa absent, null và value.
+If you need to distinguish absent from explicit null in JSON, inspect JSON tokens or use a wrapper type that models presence state. Only use Optional in DTOs once the corresponding codec and Jackson modules are configured and tested; Optional does not automatically solve every difference between absent, null, and value.
 
-### Xử lý trường chưa biết
+### Handling Unknown Fields
 
-Consumer có thể nhận một trường mới do producer được triển khai trước. Với JSON, ứng dụng nên quy định rõ serializer có bỏ qua thuộc tính chưa biết hay từ chối payload.
+A consumer may receive a new field sent by a producer deployed earlier. With JSON, the application must explicitly define whether the serializer ignores unknown properties or rejects the payload.
 
-Có thể cấu hình ở DTO:
+This can be configured on the DTO:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -173,17 +173,17 @@ public record SensorReading(
 ) {}
 ~~~
 
-Hoặc cấu hình ở ObjectMapper/codec dùng chung. Hãy kiểm thử cấu hình thực tế trong Spring RSocket; không nên giả định mọi ObjectMapper trong mọi ứng dụng đều có cùng hành vi.
+Or configured on a shared ObjectMapper/codec. Test the actual configuration in Spring RSocket; never assume every ObjectMapper in every application behaves identically.
 
-Bỏ qua trường chưa biết giúp forward compatibility, nhưng không nên bỏ qua mọi lỗi. Trường bắt buộc, kiểu dữ liệu sai, giá trị ngoài miền cho phép hoặc payload sai định dạng vẫn cần được kiểm tra và từ chối phù hợp.
+Ignoring unknown fields aids forward compatibility, but do not ignore all errors. Required fields, wrong data types, out-of-range values, or malformed payloads must still be validated and rejected appropriately.
 
-## 4. Quy tắc tiến hóa schema JSON
+## 4. JSON Schema Evolution Rules
 
-JSON linh hoạt và dễ quan sát, nhưng các quy tắc tương thích cần được thống nhất giữa producer và consumer.
+JSON is flexible and easy to inspect, yet compatibility rules must be agreed upon between producer and consumer.
 
-### Ưu tiên thêm trường tùy chọn
+### Prefer Adding Optional Fields
 
-Đây thường là cách mở rộng ít rủi ro nhất:
+This is usually the lowest-risk extension:
 
 ~~~json
 {
@@ -193,20 +193,20 @@ JSON linh hoạt và dễ quan sát, nhưng các quy tắc tương thích cần 
 }
 ~~~
 
-Reader mới cần xử lý payload cũ không có batteryPercent. Reader cũ cần bỏ qua batteryPercent nếu nó chưa biết trường này.
+New readers must handle old payloads lacking batteryPercent. Old readers must ignore batteryPercent if they do not yet recognize it.
 
-### Không đổi tên trường trực tiếp
+### Do Not Rename Fields Directly
 
-Giả sử trường cũ là temperature và muốn đổi thành temperatureC. Nếu producer chuyển ngay sang tên mới, consumer cũ có thể không tìm thấy trường temperature.
+Suppose the old field is temperature and you want to rename it to temperatureC. If the producer switches immediately to the new name, old consumers may fail to find temperature.
 
-Một lộ trình an toàn hơn:
+A safer path:
 
-1. Consumer mới đọc được cả temperature và temperatureC.
-2. Producer bắt đầu gửi trường temperatureC; trong giai đoạn chuyển đổi có thể tiếp tục gửi trường cũ.
-3. Theo dõi số client còn dùng trường cũ.
-4. Chỉ ngừng gửi temperature khi toàn bộ consumer được hỗ trợ đã chuyển đổi.
+1. New consumers accept both temperature and temperatureC.
+2. Producer begins sending temperatureC; during transition it may continue sending the old field.
+3. Monitor how many clients still rely on the old field.
+4. Only stop sending temperature once all supported consumers have migrated.
 
-Jackson có thể dùng @JsonAlias để chấp nhận tên cũ khi đọc:
+Jackson can use @JsonAlias to accept old names during reads:
 
 ~~~java
 public record SensorReading(
@@ -216,11 +216,11 @@ public record SensorReading(
 ) {}
 ~~~
 
-@JsonAlias hỗ trợ tên thay thế trong quá trình deserialize; khi serialize, tên thuộc tính chính vẫn được sử dụng. Nếu cần phát đồng thời cả hai tên trong giai đoạn chuyển đổi, hãy tạo DTO hoặc lớp ánh xạ tương thích có chủ đích và kiểm thử payload đầu ra.
+@JsonAlias supports alternative names during deserialization; during serialization, the primary property name is still used. If both names must be emitted simultaneously during a transition window, build a deliberate compatibility DTO or mapper and test the output payload.
 
-### Không đổi kiểu dữ liệu tại chỗ
+### Do Not Change Data Types In-Place
 
-Ví dụ đổi batteryPercent từ integer sang string:
+For example, changing batteryPercent from integer to string:
 
 ~~~json
 {
@@ -228,26 +228,26 @@ Ví dụ đổi batteryPercent từ integer sang string:
 }
 ~~~
 
-Consumer cũ có thể đang thực hiện phép so sánh số hoặc lưu vào cột integer. Hãy tạo trường mới như batteryLevelText, chuyển đổi dần và giữ trường cũ trong giai đoạn tương thích.
+Old consumers may be performing numeric comparisons or storing into an integer column. Create a new field such as batteryLevelText, migrate gradually, and keep the old field during the compatibility period.
 
-Tương tự, tránh đổi:
+Similarly, avoid changing:
 
-- Số nguyên thành số thực nếu consumer phụ thuộc độ chính xác hoặc kiểu parse.
-- Một giá trị đơn thành mảng nếu reader cũ chỉ xử lý scalar.
-- Chuỗi thời gian không có múi giờ thành timestamp có quy ước khác.
-- Đơn vị Celsius thành Fahrenheit mà không đổi tên hoặc version contract.
+- Integers to floating-point numbers if consumers rely on precision or parsing type.
+- A single value to an array if old readers only handle scalars.
+- Timezone-less time strings to timestamps with a different convention.
+- Celsius to Fahrenheit without renaming the field or versioning the contract.
 
-### Enum cần có nhánh cho giá trị chưa biết
+### Enums Need an Unknown-Value Branch
 
-Một consumer cũ có thể nhận enum mới do producer mới gửi. Ví dụ firmwareState bổ sung giá trị CALIBRATING. Nếu code consumer giả định chỉ có ONLINE và OFFLINE, nó có thể lỗi hoặc rẽ nhánh sai.
+An old consumer may receive a new enum value sent by a new producer. For instance, firmwareState adds CALIBRATING. If consumer code assumes only ONLINE and OFFLINE exist, it may fail or branch incorrectly.
 
-Hãy có trạng thái UNKNOWN/UNRECOGNIZED ở tầng ứng dụng và quy định cách xử lý giá trị enum chưa biết. Không nên mặc định một trạng thái chưa biết tương đương OFFLINE hoặc một trạng thái an toàn khác nếu nghiệp vụ chưa xác định.
+Include an UNKNOWN/UNRECOGNIZED state at the application layer and specify how unknown enum values are handled. Never default an unknown state to OFFLINE or another safe state unless business logic explicitly specifies it.
 
-## 5. Tiến hóa schema Protobuf
+## 5. Protobuf Schema Evolution
 
-Protobuf phù hợp khi cần payload gọn, hiệu quả và có schema định nghĩa rõ. Tuy nhiên, tính tương thích phụ thuộc vào field number, wire type, presence và quy tắc tiến hóa của schema.
+Protobuf is well-suited when compact, efficient payloads and explicitly defined schemas are needed. However, compatibility depends on field numbers, wire types, presence, and schema evolution rules.
 
-Ví dụ schema ban đầu:
+Initial schema example:
 
 ~~~protobuf
 syntax = "proto3";
@@ -258,7 +258,7 @@ message SensorReading {
 }
 ~~~
 
-Phiên bản mới bổ sung thông tin pin và firmware:
+New version adding battery and firmware info:
 
 ~~~protobuf
 syntax = "proto3";
@@ -271,19 +271,19 @@ message SensorReading {
 }
 ~~~
 
-Các field number 1 và 2 được giữ nguyên. Trường mới dùng field number chưa từng sử dụng. Consumer cũ có thể bỏ qua field không biết theo cơ chế của Protobuf; consumer mới có thể đọc payload cũ và nhận trạng thái mặc định hoặc trạng thái không hiện diện tùy kiểu field.
+Field numbers 1 and 2 remain unchanged. New fields use previously unused field numbers. Old consumers ignore unknown fields per Protobuf mechanics; new consumers read old payloads and receive default values or absent states depending on field type.
 
-### Các quy tắc cần giữ
+### Rules to Follow
 
-- Không thay đổi field number đã phát hành.
-- Không tái sử dụng field number của trường đã xóa.
-- Dùng reserved để đánh dấu field number và tên không được dùng lại.
-- Tránh thay đổi kiểu làm đổi wire type hoặc thay đổi ngữ nghĩa dữ liệu.
-- Thêm trường mới với field number mới và thiết kế presence/default rõ ràng.
-- Kiểm tra cách consumer xử lý enum value chưa biết.
-- Không đổi ý nghĩa hoặc đơn vị của field hiện có dù kiểu Protobuf vẫn giống nhau.
+- Never change published field numbers.
+- Never reuse field numbers of removed fields.
+- Use reserved to mark field numbers and names that must not be reused.
+- Avoid type changes that alter wire types or change data semantics.
+- Add new fields with new field numbers and design presence/defaults explicitly.
+- Verify how consumers handle unknown enum values.
+- Never change the meaning or unit of an existing field even if the Protobuf type remains the same.
 
-Khi xóa field, hãy giữ số và tên của nó trong reserved:
+When deleting a field, keep its number and name in reserved:
 
 ~~~protobuf
 message SensorReading {
@@ -296,38 +296,38 @@ message SensorReading {
 }
 ~~~
 
-Số 3 và tên legacy_voltage sẽ không bị vô tình cấp lại cho một trường mới. Việc giữ reserved giúp tránh trường hợp dữ liệu cũ được giải mã nhầm thành một ý nghĩa khác.
+Number 3 and name legacy_voltage will not accidentally be reassigned to a new field. Keeping them reserved prevents old data from being misdecoded with a different meaning.
 
-### Presence trong proto3
+### Presence in proto3
 
-Với scalar thông thường trong proto3, giá trị mặc định như 0, false hoặc chuỗi rỗng có thể không phân biệt được với trường không xuất hiện. Nếu nghiệp vụ cần biết trường có được gửi hay không, dùng optional scalar hoặc một cấu trúc có presence phù hợp.
+With regular scalars in proto3, default values such as 0, false, or empty string cannot be distinguished from an omitted field. If business logic needs to know whether a field was sent, use optional scalars or a structure with proper presence semantics.
 
-Ví dụ battery_percent có thể chưa được thiết bị hỗ trợ. Với optional int32, code được sinh có thể cung cấp API kiểm tra presence, chẳng hạn hasBatteryPercent() tùy ngôn ngữ và generator. Consumer có thể phân biệt trường chưa xuất hiện với giá trị 0.
+For instance, battery_percent may not yet be supported by a device. With optional int32, generated code can provide presence-check APIs such as hasBatteryPercent() depending on language and generator. The consumer can distinguish an omitted field from the value 0.
 
-Đối với message field, Protobuf có presence theo ngữ nghĩa message. Với oneof, cần xem xét tác động khi thêm hoặc thay đổi các nhánh vì consumer cũ có thể không hiểu nhánh mới.
+For message fields, Protobuf tracks presence by message semantics. For oneof, evaluate the impact of adding or modifying branches since old consumers may not recognize new branches.
 
-### Enum trong Protobuf
+### Enums in Protobuf
 
-Khi thêm enum value, consumer cũ có thể nhận một số enum chưa được định nghĩa trong phiên bản schema của nó. Code Java được sinh từ Protobuf thường có trạng thái UNRECOGNIZED cho trường hợp này. Hãy xử lý trạng thái đó tường minh, ghi nhận telemetry và chọn hành vi nghiệp vụ phù hợp.
+When adding an enum value, old consumers may receive an enum number not defined in their schema version. Java code generated from Protobuf typically provides an UNRECOGNIZED state for this case. Handle that state explicitly, record telemetry, and pick an appropriate business behavior.
 
-Không đổi số enum value đã phát hành và không tái sử dụng số đã xóa. Có thể dùng reserved để bảo vệ số và tên cũ.
+Never change published enum numbers and never reuse deleted numbers. You can use reserved to protect old numbers and names.
 
-## 6. Mang phiên bản hợp đồng trong RSocket
+## 6. Carrying Contract Versions in RSocket
 
-RSocket có metadata và MIME type để mô tả cách diễn giải payload. Ứng dụng có thể dùng chúng để xác định contract, nhưng cần phân biệt định dạng serialization với phiên bản schema.
+RSocket has metadata and MIME types to describe how payloads are interpreted. Applications can use them to identify contracts, while distinguishing serialization format from schema version.
 
-Có một số cách thường gặp:
+Common approaches:
 
-| Cách | Ví dụ | Phù hợp khi |
+| Approach | Example | Suitable When |
 |---|---|---|
-| Schema version trong envelope | schemaVersion: 2 | Cần kiểm soát phiên bản theo từng payload |
-| Version trong MIME type | application/vnd.example.sensor-reading.v2+json | Muốn nhận biết loại payload và contract qua content type |
-| Metadata ứng dụng | contract-version = 2 | Muốn gắn thông tin phiên bản vào metadata của tương tác |
-| Route có phiên bản | sensor.readings.v2 | Có thay đổi breaking và cần endpoint song song |
+| Schema version in envelope | schemaVersion: 2 | Per-payload version control is needed |
+| Version in MIME type | application/vnd.example.sensor-reading.v2+json | Payload type and contract should be identified via content type |
+| Application metadata | contract-version = 2 | Version info should live in interaction metadata |
+| Versioned route | sensor.readings.v2 | Breaking changes require parallel endpoints |
 
-### Envelope chứa schemaVersion
+### Envelope Containing schemaVersion
 
-Ví dụ payload JSON:
+Example JSON payload:
 
 ~~~json
 {
@@ -342,85 +342,85 @@ Ví dụ payload JSON:
 }
 ~~~
 
-Envelope giúp consumer biết phiên bản của cấu trúc data trước khi xử lý. Tuy nhiên, schemaVersion chỉ có tác dụng khi consumer kiểm tra và định nghĩa hành vi cho từng phiên bản. Đưa trường này vào JSON mà không có chính sách tương thích không tự làm payload an toàn hơn.
+An envelope tells the consumer the version of the data structure before processing. However, schemaVersion only works when consumers check it and define behavior for each version. Putting this field into JSON without a compatibility policy does not automatically make payloads safer.
 
-Nếu chỉ thêm một trường tùy chọn tương thích, không nhất thiết phải tăng major version cho mọi payload. Version nên phản ánh thay đổi hợp đồng có ý nghĩa, không phải số build của ứng dụng.
+If merely adding a compatible optional field, bumping the major version on every payload is not necessarily required. Versions should reflect meaningful contract changes, not application build numbers.
 
-### Dùng metadata ứng dụng
+### Using Application Metadata
 
-RSocket payload có thể mang metadata riêng. Với composite metadata, ứng dụng có thể định nghĩa một entry chứa contract version, correlation ID hoặc thông tin phục vụ định tuyến theo quy ước của hệ thống.
+RSocket payloads can carry dedicated metadata. With composite metadata, applications can define an entry containing contract version, correlation ID, or routing-support information per system conventions.
 
-Cần quy định:
+Specify:
 
-- MIME type của entry metadata.
-- Cấu trúc và giới hạn kích thước.
-- Phiên bản được hỗ trợ và hành vi khi không có metadata.
-- Cách xử lý version chưa biết.
-- Quy tắc xác thực metadata nếu nó ảnh hưởng tới route, tenant hoặc quyền truy cập.
+- MIME type of the metadata entry.
+- Structure and size limits.
+- Supported versions and behavior when metadata is absent.
+- Handling for unknown versions.
+- Validation rules if metadata affects routing, tenant, or access rights.
 
-Không đặt dữ liệu nghiệp vụ lớn vào metadata chỉ vì metadata có sẵn. Data nên mang payload nghiệp vụ; metadata nên chứa thông tin điều khiển hoặc ngữ cảnh nhỏ, có cấu trúc rõ ràng.
+Do not put large business data into metadata simply because metadata exists. Data should hold the business payload; metadata should hold small, well-structured control or contextual information.
 
-### Khi nào cần route hoặc MIME type versioned?
+### When Are Versioned Routes or MIME Types Needed?
 
-Nếu thay đổi làm consumer cũ không thể hiểu dữ liệu mới, hãy cung cấp một hợp đồng mới song song:
+If a change prevents old consumers from understanding new data, provide a new contract in parallel:
 
-- sensor.readings.v1 tiếp tục phục vụ client cũ.
-- sensor.readings.v2 phục vụ client đã nâng cấp.
+- sensor.readings.v1 continues serving old clients.
+- sensor.readings.v2 serves upgraded clients.
 
-Một MIME type versioned cũng có thể dùng để nhận biết schema. Dù chọn route hay MIME type, cần có chính sách thời gian hỗ trợ và thời điểm ngừng phiên bản cũ. Không nên để nhiều phiên bản tồn tại vô thời hạn mà không biết client nào còn sử dụng.
+A versioned MIME type can also identify a schema. Whether choosing versioned routes or MIME types, establish support-window policies and retirement dates for old versions. Never let multiple versions linger indefinitely without knowing which clients still use them.
 
-## 7. Quy trình rollout thay đổi schema an toàn
+## 7. Safe Rollout Process for Schema Changes
 
-Vì producer và consumer có thể được triển khai độc lập, việc nâng cấp nên theo hướng mở rộng trước, chuyển đổi sau, thu hẹp cuối cùng.
+Because producers and consumers can be deployed independently, upgrades should follow expand first, migrate second, contract last.
 
-Giả sử cần thêm batteryPercent vào stream sensor.readings.
+Suppose we need to add batteryPercent to the sensor.readings stream.
 
 ~~~mermaid
 flowchart TD
-    A["1. Mở rộng consumer: chấp nhận payload cũ và mới"] --> B["2. Triển khai consumer mới"]
-    B --> C["3. Producer bắt đầu gửi trường mới"]
-    C --> D["4. Theo dõi client, lỗi parse và dữ liệu thiếu"]
-    D --> E["5. Ngừng trường cũ khi hết consumer cần nó"]
-    E --> F["6. Xóa hỗ trợ cũ trong lần phát hành hợp đồng phù hợp"]
+    A["1. Expand consumer: accept old and new payloads"] --> B["2. Deploy new consumer"]
+    B --> C["3. Producer starts sending new field"]
+    C --> D["4. Monitor clients, parse errors, and missing data"]
+    D --> E["5. Stop old field when no consumers need it"]
+    E --> F["6. Remove legacy support in an appropriate contract release"]
 ~~~
 
-### Bước 1: mở rộng consumer trước
+### Step 1: Expand the Consumer First
 
-Consumer mới phải xử lý được cả payload cũ không có batteryPercent và payload mới có trường này. Đặt mặc định nghiệp vụ rõ ràng, kiểm tra validation và bổ sung metric để biết trường có xuất hiện hay không.
+New consumers must handle both old payloads lacking batteryPercent and new payloads containing it. Set explicit business defaults, check validation, and add metrics to track whether the field appears.
 
-### Bước 2: triển khai consumer mới
+### Step 2: Deploy the New Consumer
 
-Triển khai consumer có khả năng đọc cả hai dạng dữ liệu. Nếu hệ thống có nhiều instance, cần bảo đảm tất cả instance phục vụ stream đều đã tương thích trước khi producer bắt đầu gửi trường mới.
+Deploy consumers capable of reading both data shapes. If the system has multiple instances, ensure all instances serving the stream are compatible before the producer begins sending the new field.
 
-### Bước 3: mở rộng producer
+### Step 3: Expand the Producer
 
-Producer bắt đầu gửi batteryPercent. Trong giai đoạn chuyển đổi, producer có thể tiếp tục gửi các trường cũ để hỗ trợ consumer chưa được nâng cấp. Nếu dữ liệu được phát từ thiết bị lâu đời, gateway có thể cần ánh xạ payload cũ sang contract mới.
+The producer starts sending batteryPercent. During the transition window, the producer may keep sending old fields to support un-upgraded consumers. If data originates from legacy devices, a gateway may need to map old payloads to the new contract.
 
-### Bước 4: quan sát thực tế
+### Step 4: Observe in Production
 
-Theo dõi:
+Monitor:
 
-- Số client hoặc phiên bản client còn sử dụng contract cũ.
-- Tỷ lệ payload thiếu trường mới.
-- Lỗi deserialize, validation và lỗi xử lý nghiệp vụ.
-- Số request/stream đang chạy theo từng phiên bản.
-- Tỷ lệ reconnect và client lỗi sau khi nâng cấp.
+- Number of clients or client versions still using the old contract.
+- Rate of payloads missing the new field.
+- Deserialization, validation, and business processing errors.
+- Active requests/streams per version.
+- Reconnect rates and client errors after upgrade.
 
-Không dựa vào việc một lần deploy thành công để kết luận mọi consumer đã chuyển đổi.
+Never rely on a single successful deployment to conclude all consumers have migrated.
 
-### Bước 5: ngừng hỗ trợ cũ có kiểm soát
+### Step 5: Deprecate Legacy Support Under Control
 
-Chỉ ngừng gửi hoặc đọc trường cũ sau khi đã xác nhận không còn consumer cần nó trong phạm vi hỗ trợ. Với stream dài, cần tính đến phiên đang mở từ trước thời điểm triển khai. Có thể chờ các stream cũ kết thúc, đặt thời hạn tối đa cho phiên hoặc tiếp tục hỗ trợ contract cũ trong một khoảng thời gian đã công bố.
+Stop sending or reading old fields only after confirming no consumers within the support window need them. For long-lived streams, account for sessions opened prior to deployment. You can wait for old streams to finish, set a maximum session lifetime, or maintain the old contract for an announced grace period.
 
-### Bước 6: loại bỏ code tương thích cũ
+### Step 6: Remove Legacy Compatibility Code
 
-Sau khi hết thời gian chuyển đổi, xóa alias, mapper hoặc route cũ trong một thay đổi có version rõ ràng. Cập nhật schema registry hoặc tài liệu hợp đồng nếu hệ thống sử dụng chúng.
+Once the transition period ends, remove aliases, mappers, or old routes in an explicitly versioned change. Update schema registries or contract documentation if the system uses them.
 
-## 8. Ví dụ Spring RSocket với DTO tương thích
+## 8. Spring RSocket Example with Compatible DTOs
 
-Spring RSocket có thể nhận và trả về DTO thông qua các method được ánh xạ bằng @MessageMapping. Codec và cấu hình serialization quyết định cách byte payload trở thành object Java.
+Spring RSocket can receive and return DTOs via methods mapped with @MessageMapping. Codecs and serialization settings decide how payload bytes become Java objects.
 
-Ví dụ server nhận SensorReading:
+Example server receiving SensorReading:
 
 ~~~java
 @Controller
@@ -449,7 +449,7 @@ class SensorController {
 }
 ~~~
 
-DTO có thể tiến hóa theo hướng thêm trường tùy chọn:
+The DTO can evolve by adding optional fields:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -461,7 +461,7 @@ public record SensorReading(
 ) {}
 ~~~
 
-Client cũ gửi:
+Old client sends:
 
 ~~~json
 {
@@ -470,7 +470,7 @@ Client cũ gửi:
 }
 ~~~
 
-Client mới gửi:
+New client sends:
 
 ~~~json
 {
@@ -481,27 +481,27 @@ Client mới gửi:
 }
 ~~~
 
-Consumer mới xử lý được cả hai payload. Consumer cũ chỉ xử lý payload mới nếu codec của nó được cấu hình bỏ qua thuộc tính chưa biết và logic nghiệp vụ không phụ thuộc trường mới.
+The new consumer handles both payloads. An old consumer handles the new payload only if its codec is configured to ignore unknown properties and its business logic does not depend on the new fields.
 
-Khi dùng Protobuf, Spring cần codec tương ứng và cả hai phía phải thống nhất message type/schema. Việc đổi DTO Java không tự cập nhật schema Protobuf hoặc bảo đảm field number tương thích.
+When using Protobuf, Spring requires the matching codec and both sides must agree on message types/schemas. Changing a Java DTO does not automatically update Protobuf schemas or guarantee field-number compatibility.
 
-## 9. Kiểm thử tương thích hợp đồng dữ liệu
+## 9. Testing Data Contract Compatibility
 
-Unit test cho DTO mới là chưa đủ. Cần kiểm tra các tổ hợp producer/consumer có thể gặp khi rollout.
+Unit tests for the new DTO alone are not enough. You must test producer/consumer combinations that can occur during rollout.
 
-Một ma trận kiểm thử hữu ích:
+A useful test matrix:
 
-| Payload đầu vào | Consumer cũ | Consumer mới |
+| Input Payload | Old Consumer | New Consumer |
 |---|---|---|
-| Payload phiên bản cũ | Phải đọc được | Phải đọc được, áp dụng mặc định |
-| Payload thêm trường tùy chọn | Bỏ qua trường lạ hoặc xử lý theo cấu hình | Đọc và xử lý trường mới |
-| Payload thiếu trường bắt buộc | Từ chối với lỗi rõ ràng | Từ chối với lỗi rõ ràng |
-| Enum value chưa biết | Có hành vi fallback đã định nghĩa | Có hành vi fallback đã định nghĩa |
-| Kiểu dữ liệu sai | Từ chối hoặc chuyển lỗi có kiểm soát | Từ chối hoặc chuyển lỗi có kiểm soát |
+| Old-version payload | Must read | Must read and apply defaults |
+| Payload with added optional field | Ignore unknown field or handle per config | Read and process new field |
+| Payload missing required field | Reject with clear error | Reject with clear error |
+| Unknown enum value | Defined fallback behavior | Defined fallback behavior |
+| Wrong data type | Reject or translate error cleanly | Reject or translate error cleanly |
 
-### Kiểm thử bằng JSON fixture
+### Testing with JSON Fixtures
 
-Lưu payload mẫu của các phiên bản đã phát hành làm fixture. Mỗi lần thay DTO hoặc codec, chạy lại toàn bộ fixture để xác nhận consumer hiện tại vẫn đọc được dữ liệu cũ.
+Save sample payloads of released versions as fixtures. Whenever changing DTOs or codecs, rerun all fixtures to confirm the current consumer can still read old data.
 
 ~~~java
 @Test
@@ -521,41 +521,41 @@ void readsLegacyPayloadWithoutOptionalFields() throws Exception {
 }
 ~~~
 
-Cần có test ngược lại nếu hệ thống yêu cầu consumer cũ đọc payload mới. Có thể dùng ObjectMapper hoặc codec được cấu hình giống ứng dụng thực tế để kiểm tra unknown fields.
+Include the reverse test if the system requires old consumers to read new payloads. Use an ObjectMapper or codec configured identically to the live application to verify unknown-field handling.
 
-### Contract test giữa producer và consumer
+### Producer-Consumer Contract Tests
 
-Contract test xác nhận producer tạo payload mà consumer có thể đọc và consumer không giả định các trường tùy chọn luôn xuất hiện. Nếu có nhiều client độc lập, lưu contract fixture và chạy trong pipeline CI của cả producer lẫn consumer.
+Contract tests verify that producers emit payloads consumers can read and that consumers do not assume optional fields are always present. With multiple independent clients, store contract fixtures and run them in both producer and consumer CI pipelines.
 
-Với RSocket, integration test nên bao gồm:
+With RSocket, integration tests should cover:
 
-- Kết nối bằng đúng data MIME type và metadata MIME type.
-- Gọi route thực tế với payload cũ và mới.
-- Kiểm tra trường tùy chọn bị thiếu, null và có giá trị.
-- Kiểm tra lỗi khi schema không hợp lệ.
-- Kiểm tra stream dài khi producer/consumer ở phiên bản khác nhau.
-- Kiểm tra metadata version và hành vi khi version chưa được hỗ trợ.
+- Connecting with the exact data MIME type and metadata MIME type.
+- Calling actual routes with old and new payloads.
+- Checking optional fields when absent, null, and populated.
+- Checking errors on invalid schemas.
+- Checking long-lived streams when producer/consumer run different versions.
+- Checking version metadata and behavior when a version is unsupported.
 
-### Kiểm thử Protobuf
+### Protobuf Testing
 
-Với Protobuf, kiểm tra schema diff trước khi phát hành. Xác nhận field number không bị tái sử dụng, wire type không thay đổi ngoài quy tắc tương thích cho phép, enum value cũ được giữ nguyên và reserved được cập nhật khi xóa trường. Nên giữ binary fixture được tạo từ schema cũ để kiểm thử reader mới.
+For Protobuf, check schema diffs before release. Confirm field numbers are not reused, wire types do not change outside allowed compatibility rules, old enum values are preserved, and reserved entries are updated when removing fields. Keep binary fixtures generated from old schemas to test new readers.
 
-## 10. Những nguyên tắc nên thống nhất trong nhóm
+## 10. Principles to Align Within the Team
 
-- Ưu tiên thay đổi cộng thêm: thêm trường tùy chọn trước khi xóa hoặc đổi trường cũ.
-- Định nghĩa rõ absent, null và default; không để mỗi service tự hiểu một cách.
-- Không đổi đơn vị, timezone hoặc ý nghĩa nghiệp vụ tại chỗ.
-- Quy định cách xử lý unknown fields và unknown enum values.
-- Với Protobuf, không tái sử dụng field number hoặc enum number đã phát hành.
-- Dùng versioned route hoặc contract riêng khi có thay đổi breaking.
-- Giữ fixture payload của các phiên bản đã phát hành.
-- Theo dõi client và stream còn dùng contract cũ trước khi ngừng hỗ trợ.
-- Không dùng schema version thay cho xác thực, phân quyền hoặc kiểm tra dữ liệu đầu vào.
+- Prefer additive changes: add optional fields before removing or modifying old ones.
+- Define absent, null, and default clearly; never leave each service to interpret them differently.
+- Do not change units, timezones, or business meaning in-place.
+- Specify how unknown fields and unknown enum values are handled.
+- With Protobuf, never reuse published field numbers or enum numbers.
+- Use versioned routes or separate contracts for breaking changes.
+- Retain payload fixtures for all released versions.
+- Monitor clients and streams still using old contracts before retiring support.
+- Never use schema version as a substitute for authentication, authorization, or input validation.
 
-Một hợp đồng dữ liệu tốt cần được quản lý như API công khai: có chủ sở hữu, quy tắc thay đổi, thời gian hỗ trợ phiên bản và kiểm thử tương thích. Điều này đặc biệt quan trọng với RSocket vì stream có thể tồn tại lâu và client có thể kết nối lại từ nhiều phiên bản ứng dụng khác nhau.
+A solid data contract must be managed like a public API: with an owner, change rules, version support windows, and compatibility tests. This is especially critical in RSocket because streams can be long-lived and clients may reconnect across many application versions.
 
-## Kết luận
+## Conclusion
 
-Tương thích schema giúp producer và consumer trao đổi payload an toàn trong khi hai phía được nâng cấp ở các thời điểm khác nhau. Hãy ưu tiên thêm trường tùy chọn, xác định ý nghĩa của trường bị thiếu hoặc null, cho phép xử lý trường chưa biết và tránh đổi kiểu hoặc ý nghĩa của trường đã phát hành.
+Schema compatibility lets producers and consumers exchange payloads safely while both sides upgrade at different times. Prefer adding optional fields, define the meaning of missing or null fields, allow unknown fields to be handled safely, and avoid changing types or meanings of published fields.
 
-RSocket cung cấp transport, stream, payload và metadata; ứng dụng chịu trách nhiệm quản lý serialization và schema version. Với JSON, hãy quy định unknown fields, default và quy trình chuyển tên trường. Với Protobuf, giữ field number, dùng reserved và quản lý presence. Khi có thay đổi breaking, triển khai hợp đồng mới song song, kiểm thử payload của các phiên bản cũ và chỉ loại bỏ hỗ trợ cũ sau khi đã xác nhận các consumer cần thiết đều chuyển đổi.
+RSocket provides transport, streams, payloads, and metadata; applications are responsible for managing serialization and schema versions. With JSON, establish rules for unknown fields, defaults, and field-renaming transitions. With Protobuf, preserve field numbers, use reserved, and manage presence. When breaking changes occur, deploy new contracts in parallel, test payloads from older versions, and retire legacy support only after confirming all required consumers have migrated.

@@ -1,47 +1,47 @@
-# Quản lý cấu hình, kiểm thử và tương thích của nội dung mở rộng
+# Managing Configuration, Testing, and Compatibility of Extensions
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Backend extension cho phép tổ chức bổ sung hành vi cho một backend plugin mà không phải sửa mã nguồn của plugin gốc. Trong New Backend System, cơ chế mở rộng chủ yếu được thể hiện qua **backend module** và **extension point**. Plugin công bố những điểm có thể tùy biến; module được cài cùng plugin đích, đăng ký implementation hoặc thành phần bổ sung, rồi plugin sử dụng chúng trong quá trình khởi tạo.
+Backend extensions enable organizations to add behavior to a backend plugin without modifying the original plugin's source code. In the New Backend System, extensibility is primarily realized through **backend modules** and **extension points**. A plugin publishes customizable points; a module is installed alongside the target plugin, registers implementations or additional components, and the plugin consumes them during initialization.
 
-Khi mở rộng một plugin, việc đăng ký thành công mới chỉ là bước đầu. Module cần có cấu hình rõ ràng, được kiểm thử trong đúng backend context và duy trì tương thích với phiên bản plugin mà nó mở rộng. Một extension point là public API giữa plugin và module; thay đổi interface, ID, thứ tự khởi tạo hoặc service dependency có thể làm module bên ngoài ngừng hoạt động.
+When extending a plugin, successful registration is only the first step. A module needs clear configuration, testing within the proper backend context, and ongoing compatibility with the plugin version it extends. An extension point is a public API between the plugin and its modules; changes to interfaces, IDs, initialization order, or service dependencies can break external modules.
 
-Bài học thuộc chương **Mở rộng backend** của module **DEVOPS_BACKSTAGE**. Module xây dựng Developer Portal với Software Catalog, metadata sở hữu, Software Templates và TechDocs; backend extension giúp bổ sung entity provider, processor, Scaffolder action và tích hợp DevOps mà không làm phình plugin lõi. Sau bài này, bạn có thể:
+This lesson belongs to the **Backend Extensions** chapter of the **DEVOPS_BACKSTAGE** module. The module builds a Developer Portal with Software Catalog, ownership metadata, Software Templates, and TechDocs; backend extensions add entity providers, processors, Scaffolder actions, and DevOps integrations without bloating core plugins. After this lesson, you will be able to:
 
-- Phân biệt cấu hình tĩnh, plugin options, service dependency và extension point.
-- Thiết kế extension point có interface nhỏ, ID ổn định và khả năng tiến hóa.
-- Đăng ký extension point trong backend plugin và cung cấp implementation từ module.
-- Hiểu lifecycle: module khởi tạo trước plugin đích.
-- Đọc cấu hình bằng RootConfig service và khai báo config schema trong package.
-- Giới hạn secret và cấu hình theo môi trường.
-- Kiểm tra cấu hình bằng Backstage CLI.
-- Kiểm thử plugin/module bằng backend test harness, mock services và HTTP assertions.
-- Kiểm thử HTTP dependency bên ngoài và database migration.
-- Quản lý version, peer dependencies, deprecation và breaking changes.
-- Chẩn đoán lỗi khởi tạo, xung đột ID, cấu hình sai và không tương thích.
-- Xây dựng quy trình release an toàn cho plugin và module.
+- Distinguish static configuration, plugin options, service dependencies, and extension points.
+- Design extension points with small interfaces, stable IDs, and room to evolve.
+- Register extension points in backend plugins and supply implementations from modules.
+- Understand the lifecycle: modules initialize before their target plugin.
+- Read configuration with the RootConfig service and declare config schemas in packages.
+- Scope secrets and environment-specific configuration properly.
+- Validate configuration with the Backstage CLI.
+- Test plugins/modules with the backend test harness, mock services, and HTTP assertions.
+- Test external HTTP dependencies and database migrations.
+- Manage versions, peer dependencies, deprecations, and breaking changes.
+- Diagnose startup failures, ID collisions, misconfigurations, and incompatibilities.
+- Establish a safe release workflow for plugins and modules.
 
-## 2. Mô hình mở rộng backend
+## 2. Backend Extension Model
 
-### 2.1. Plugin, module và extension point
+### 2.1. Plugins, modules, and extension points
 
-**Backend plugin** cung cấp chức năng nền tảng và sở hữu lifecycle, service scope, API cùng dữ liệu của nó. **Backend module** bổ sung tính năng hoặc thay đổi hành vi của một plugin đích thông qua các extension point mà plugin công bố.
+A **backend plugin** delivers core functionality and owns its lifecycle, service scope, APIs, and data. A **backend module** adds features or modifies the behavior of a single target plugin through extension points published by that plugin.
 
-Extension point là một reference có interface được định nghĩa bằng TypeScript. Plugin đăng ký implementation của extension point trong callback `register`; module khai báo extension point như một dependency rồi gọi các phương thức mà interface cung cấp.
+An extension point is a reference paired with a TypeScript-defined interface. The plugin registers the extension point implementation inside its `register` callback; modules declare the extension point as a dependency and call the methods exposed by the interface.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| Backend plugin | Cung cấp API và hành vi lõi | Catalog backend |
-| Extension point | Công bố contract cho module mở rộng | Catalog processing extension point |
-| Backend module | Đăng ký thành phần bổ sung | Module thêm Catalog processor |
-| Backend service | Cung cấp chức năng dùng chung qua dependency injection | Logger, rootConfig, database |
-| Backend instance | Lắp ghép plugin, module và service để triển khai | packages/backend |
+| Backend plugin | Provides core APIs and behavior | Catalog backend |
+| Extension point | Exposes contract for extension modules | Catalog processing extension point |
+| Backend module | Registers additional components | Module adding a Catalog processor |
+| Backend service | Provides shared functionality via dependency injection | Logger, rootConfig, database |
+| Backend instance | Assembles plugins, modules, and services for deployment | packages/backend |
 
-Một module phải được cài trong cùng backend instance với plugin mà nó mở rộng và chỉ mở rộng một plugin đích. Module có thể phụ thuộc vào nhiều extension point của plugin đó và các service mà plugin sử dụng. Các plugin backend độc lập với nhau và giao tiếp với nhau qua network API; extension point là cơ chế mở rộng bên trong ranh giới của plugin đích.
+A module must be installed in the same backend instance as the plugin it extends and targets only one plugin. A module can depend on multiple extension points of that plugin and on services used by that plugin. Backend plugins remain independent and communicate with each other over network APIs; extension points are an extension mechanism within the target plugin's boundary.
 
-### 2.2. Luồng khởi tạo
+### 2.2. Initialization flow
 
-Khi backend khởi động, module đích được khởi tạo trước plugin mà nó mở rộng. Backend chờ các hàm init của module hoàn tất để extension point nhận đủ provider, processor hoặc action trước khi plugin thực hiện phần khởi tạo của nó.
+At backend startup, target modules initialize before the plugin they extend. The backend waits for module init functions to complete so the extension point collects all providers, processors, or actions before the plugin runs its own initialization.
 
 ```mermaid
 sequenceDiagram
@@ -49,39 +49,39 @@ sequenceDiagram
     participant M as Backend module
     participant E as Extension point
     participant P as Target plugin
-    B->>M: Khởi tạo module
-    M->>E: Đăng ký provider / processor / action
-    E-->>M: Hoàn tất đăng ký
+    B->>M: Initialize module
+    M->>E: Register provider / processor / action
+    E-->>M: Registration complete
     M-->>B: init resolved
-    B->>P: Khởi tạo plugin đích
-    P->>E: Đọc các extension đã đăng ký
-    E-->>P: Danh sách extension
-    P-->>B: Hoàn tất khởi tạo
+    B->>P: Initialize target plugin
+    P->>E: Read registered extensions
+    E-->>P: List of extensions
+    P-->>B: Initialization complete
 ```
 
-Khi init của module đã resolve, module không thể tiếp tục gọi extension point để đăng ký thêm extension. Vì vậy, hãy hoàn tất việc đăng ký trong giai đoạn khởi tạo. Nếu extension cần kết nối mạng hoặc mở database, hãy thiết kế lifecycle rõ ràng và xử lý lỗi để backend biết module nào gặp vấn đề.
+Once a module's init resolves, the module can no longer call the extension point to register additional extensions. Therefore, complete all registrations during initialization. If an extension needs network connections or database access, design an explicit lifecycle and handle errors so the backend knows which module encountered a problem.
 
-### 2.3. Khi nào dùng cấu hình và khi nào dùng extension point?
+### 2.3. When to use configuration vs. extension points
 
-Không phải mọi tùy chỉnh đều cần một backend module.
+Not every customization requires a backend module.
 
-| Nhu cầu | Cơ chế phù hợp |
+| Requirement | Suitable mechanism |
 | --- | --- |
-| Đổi endpoint theo môi trường | Static configuration |
-| Thay timeout hoặc số lần retry | Static configuration |
-| Bật/tắt một tính năng đơn giản | Configuration hoặc plugin option |
-| Thêm một processor, provider hoặc action mới | Extension point và backend module |
-| Thay implementation mặc định bằng một implementation khác | Extension point kiểu setter/override |
-| Thay service dùng chung của nhiều plugin | Custom service implementation |
-| Gọi một plugin backend khác | Network API qua Discovery/Auth, không dùng extension point |
+| Changing an endpoint per environment | Static configuration |
+| Adjusting timeouts or retry counts | Static configuration |
+| Toggling a simple feature | Configuration or plugin option |
+| Adding a new processor, provider, or action | Extension point and backend module |
+| Swapping a default implementation for another | Setter/override-style extension point |
+| Replacing a service shared across multiple plugins | Custom service implementation |
+| Calling another backend plugin | Network API via Discovery/Auth, not an extension point |
 
-Static configuration phù hợp với giá trị thay đổi theo môi trường triển khai. Extension point phù hợp khi cần thêm hành vi có cấu trúc, có code và có lifecycle. Plugin options phù hợp khi backend integrator truyền giá trị lúc đăng ký feature bằng code; không nên dùng chúng thay cho cấu hình vận hành cần thay đổi giữa staging và production.
+Static configuration suits values that vary across deployment environments. Extension points suit structured behavior involving code and lifecycle management. Plugin options suit cases where the backend integrator passes code-level values when registering the feature; do not use them as a substitute for operational configuration that must vary between staging and production.
 
-## 3. Thiết kế extension point có thể duy trì lâu dài
+## 3. Designing Maintainable Extension Points
 
-### 3.1. Định nghĩa interface và reference
+### 3.1. Defining the interface and reference
 
-Ví dụ plugin Service Health cho phép module đăng ký các provider đọc trạng thái dịch vụ:
+Example of a Service Health plugin allowing modules to register status providers:
 
 ```ts
 import { createExtensionPoint } from '@backstage/backend-plugin-api';
@@ -104,11 +104,11 @@ export const healthProvidersExtensionPoint =
   });
 ```
 
-Interface chỉ công bố những gì module cần làm. Plugin không nên đưa database handle, private class hoặc toàn bộ implementation nội bộ vào extension point. Hãy ưu tiên contract nhỏ, dữ liệu có kiểu rõ và phương thức đủ để thực hiện một mục tiêu cụ thể.
+The interface exposes only what modules need to implement. A plugin should not expose database handles, private classes, or entire internal implementations through an extension point. Prefer small contracts with typed payloads and methods scoped to a specific goal.
 
-### 3.2. Đăng ký extension point trong plugin
+### 3.2. Registering the extension point in the plugin
 
-Plugin cung cấp implementation của extension point trong register. Một cấu trúc Map giúp phát hiện ID trùng và giữ danh sách provider cho giai đoạn init:
+The plugin provides the extension point's implementation inside register. A Map helps detect duplicate IDs and holds the provider list for the init phase:
 
 ```ts
 import {
@@ -162,11 +162,11 @@ export const serviceHealthPlugin = createBackendPlugin({
 export default serviceHealthPlugin;
 ```
 
-Trong package thực tế, type và extension point nên được export từ node library package để module có thể import contract mà không phụ thuộc trực tiếp vào plugin backend implementation. Ví dụ package @internal/plugin-service-health-node chứa interface và reference; package @internal/plugin-service-health-backend chứa plugin.
+In real packages, types and extension points should be exported from a node library package so modules can import the contract without depending directly on the backend plugin implementation. For example, @internal/plugin-service-health-node contains interfaces and references; @internal/plugin-service-health-backend contains the plugin.
 
-### 3.3. Viết module sử dụng extension point
+### 3.3. Writing a module consuming the extension point
 
-Module khai báo plugin đích và module ID. Trong deps, nó nhận extension point cùng service cần thiết:
+The module declares the target plugin and its module ID. In deps, it receives the extension point along with needed services:
 
 ```ts
 import {
@@ -181,7 +181,7 @@ import {
 const prometheusProvider: HealthProvider = {
   id: 'prometheus',
   async getStatus(entityRef) {
-    // Gọi Prometheus adapter và chuẩn hóa kết quả.
+    // Call Prometheus adapter and normalize result.
     return {
       status: 'healthy',
       checkedAt: new Date().toISOString(),
@@ -209,9 +209,9 @@ export const prometheusHealthModule = createBackendModule({
 export default prometheusHealthModule;
 ```
 
-Module import extension point từ node package của plugin đích, không import trực tiếp plugin backend package. Cách này tránh dependency không cần thiết và nguy cơ cài trùng plugin package. Module export instance làm default export để backend có thể nạp package bằng dynamic import.
+The module imports the extension point from the target plugin's node package rather than directly importing the backend plugin package. This avoids unnecessary dependencies and duplicate plugin package risks. The module exports its instance as the default export so the backend can load the package via dynamic import.
 
-Cài và đăng ký plugin cùng module trong backend:
+Install and register the plugin and module in the backend:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -224,74 +224,74 @@ backend.add(import('@internal/plugin-service-health-backend-module-prometheus'))
 backend.start();
 ```
 
-Nếu module không được thêm vào backend, extension point sẽ không nhận provider. Nếu module được thêm nhưng plugin đích không có trong cùng backend instance, module không có target để mở rộng.
+If the module is not added to the backend, the extension point receives no provider. If the module is added without the target plugin in the same backend instance, the module has no target to extend.
 
-### 3.4. Kiểm tra xung đột và quy tắc đăng ký
+### 3.4. Conflict checks and registration rules
 
-Plugin cần xác định hành vi khi hai module đăng ký cùng một ID. Có thể từ chối ID trùng như ví dụ trên, hoặc định nghĩa một quy tắc ưu tiên rõ ràng nếu nghiệp vụ thực sự cần. Không âm thầm ghi đè provider vì điều đó khiến kết quả phụ thuộc thứ tự cài module.
+The plugin must define what happens when two modules register the same ID. It can reject duplicate IDs as shown above, or define explicit precedence rules if business logic truly requires it. Never silently overwrite a provider, as doing so makes outcomes depend on module installation order.
 
-Với extension point chỉ cho phép một implementation, dùng phương thức dạng set... và báo lỗi nếu có module thứ hai đăng ký. Với extension point dạng danh sách, dùng add... và kiểm tra tính duy nhất của ID. Chọn semantics ngay từ đầu để module author biết điều gì được phép.
+For extension points permitting only a single implementation, use a set... method and throw an error if a second module tries to register. For list-based extension points, use add... and enforce ID uniqueness. Choose these semantics upfront so module authors know what is allowed.
 
-## 4. Quản lý service dependency và lifecycle
+## 4. Managing Service Dependencies and Lifecycle
 
-### 4.1. Khai báo dependency tường minh
+### 4.1. Explicit dependency declarations
 
-Backend System dùng dependency injection. Plugin hoặc module chỉ nhận service đã khai báo trong deps. Các service phổ biến gồm:
+The Backend System uses dependency injection. A plugin or module receives only the services declared in deps. Common services include:
 
-- coreServices.logger: log có ngữ cảnh plugin.
-- coreServices.rootConfig: đọc cấu hình Backstage.
-- coreServices.database: truy cập database theo scope.
-- coreServices.httpRouter: đăng ký HTTP handlers.
-- coreServices.scheduler: tạo scheduled task.
-- coreServices.auth và coreServices.httpAuth: xử lý credentials.
-- coreServices.discovery: tìm địa chỉ plugin khác.
+- coreServices.logger: plugin-contextualized logging.
+- coreServices.rootConfig: reading Backstage configuration.
+- coreServices.database: scoped database access.
+- coreServices.httpRouter: registering HTTP handlers.
+- coreServices.scheduler: creating scheduled tasks.
+- coreServices.auth and coreServices.httpAuth: handling credentials.
+- coreServices.discovery: resolving addresses of other plugins.
 
-Không tạo global singleton để lấy service. Khai báo dependency giúp framework quản lý lifecycle, test có thể thay service bằng mock và backend integrator có thể cung cấp implementation khác.
+Never rely on global singletons to access services. Declaring dependencies lets the framework manage lifecycles, tests swap in mocks, and backend integrators supply alternate implementations.
 
-### 4.2. Service scope của module
+### 4.2. Module service scope
 
-Module có thể dùng service riêng của nó và service được scope theo plugin đích. Những service plugin-scoped mà module nhận là cùng instance mà plugin đích sẽ nhận sau đó. Điều này quan trọng với logger, router, database và các service có state theo plugin.
+A module can use its own services and services scoped to the target plugin. Plugin-scoped services received by a module are the exact same instances that the target plugin receives afterward. This matters for logger, router, database, and other plugin-stateful services.
 
-Module không có service implementation riêng chỉ vì nó có moduleId. Nếu cần state riêng của module, hãy quản lý state trong implementation của module hoặc dùng storage có namespace riêng.
+A module does not receive separate service implementations simply because it has a moduleId. If a module needs isolated state, manage that state inside the module's implementation or use namespaced storage.
 
-### 4.3. Module chỉ đăng ký extension trong init
+### 4.3. Modules must register extensions only during init
 
-Tất cả module mở rộng plugin phải hoàn thành init trước khi plugin đích bắt đầu init. Không dùng timer, background callback hoặc task bất đồng bộ chạy sau init để đăng ký extension point. Khi cần công việc nền, module có thể đăng ký scheduler task trong init; task sẽ thực hiện nghiệp vụ sau startup nhưng không thay đổi danh sách extension point.
+All modules extending a plugin must finish init before the target plugin begins init. Never use timers, background callbacks, or post-init async tasks to register with an extension point. When background work is required, a module can register a scheduler task during init; that task executes business work after startup without mutating the extension point list.
 
-### 4.4. Quy tắc cho HTTP handler của module
+### 4.4. Rules for module HTTP handlers
 
-Module có thể đăng ký HTTP handler bằng service router của plugin đích. Để tránh xung đột với route của plugin hoặc module khác, dùng namespace riêng theo quy ước:
+A module can register HTTP handlers via the target plugin's router service. To avoid route collisions with the plugin or other modules, use a dedicated namespace by convention:
 
 ```text
 /api/<plugin-id>/modules/<module-id>/v1/<resource>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 /api/service-health/modules/prometheus-provider/v1/health
 ```
 
-Đường dẫn cụ thể còn phụ thuộc cách plugin gắn router. Giữ prefix module riêng, version API và tránh đăng ký route chung như /config hoặc /health nếu plugin đích đã sở hữu route đó.
+Exact paths depend on how the plugin mounts its router. Keep a distinct module prefix, version the API, and avoid registering generic routes like /config or /health if the target plugin already owns them.
 
-### 4.5. Database migration và tên bảng
+### 4.5. Database migrations and table names
 
-Module có thể cần bảng riêng hoặc migration riêng. Module chạy trên cùng logical database instance của plugin đích, do đó cần tránh va chạm schema. Dùng tên bảng có prefix package/module, ví dụ:
+A module may require its own tables or migrations. Because the module shares the target plugin's logical database instance, avoid schema collisions. Prefix table names with the package/module identifier, for example:
 
 ```text
 plugin_service_health_prometheus_provider__checks
 plugin_service_health_prometheus_provider__snapshots
 ```
 
-Migration cần có thứ tự, có thể chạy lặp an toàn theo cơ chế migration framework và có chiến lược rollback/forward-fix. Không dựa vào thứ tự cài package để giả định migration tự chạy trước khi module dùng bảng.
+Migrations must be ordered, safely repeatable per the migration framework, and backed by a rollback or forward-fix strategy. Never rely on package installation order to assume migrations have run before a module queries its tables.
 
-## 5. Quản lý cấu hình của plugin và module
+## 5. Managing Plugin and Module Configuration
 
-### 5.1. Chọn static configuration cho giá trị theo môi trường
+### 5.1. Choosing static configuration for per-environment values
 
-Cấu hình tĩnh phù hợp với endpoint, timeout, feature toggle, lịch chạy hoặc thông số cần khác nhau giữa development, staging và production. Không nên tạo config key cho mọi tùy chọn code-level; những lựa chọn mang tính lập trình có thể phù hợp hơn với TypeScript API hoặc plugin options.
+Static configuration suits endpoints, timeouts, feature toggles, schedules, or parameters that differ across development, staging, and production. Do not expose config keys for every code-level option; programmatic choices are often better handled via TypeScript APIs or plugin options.
 
-Ví dụ app-config.yaml:
+Example app-config.yaml:
 
 ```yaml
 serviceHealth:
@@ -301,11 +301,11 @@ serviceHealth:
   token: $SERVICE_HEALTH_TOKEN
 ```
 
-Đặt key theo camelCase, dùng một namespace có ý nghĩa và ưu tiên object hơn array khi muốn override từng giá trị qua nhiều file cấu hình. Không tạo nhiều top-level key không cần thiết.
+Use camelCase keys under a meaningful namespace, and prefer objects over arrays when individual fields need overriding across multiple config files. Avoid creating unnecessary top-level keys.
 
-### 5.2. Đọc cấu hình bằng RootConfig service
+### 5.2. Reading configuration via the RootConfig service
 
-Plugin khai báo coreServices.rootConfig trong deps, sau đó đọc đúng namespace:
+The plugin declares coreServices.rootConfig in deps and reads from its namespace:
 
 ```ts
 env.registerInit({
@@ -323,20 +323,20 @@ env.registerInit({
       'Service Health configured with timeout ' + timeoutSeconds + 's',
     );
 
-    // Tạo client dùng baseUrl và timeoutSeconds.
+    // Create client using baseUrl and timeoutSeconds.
   },
 });
 ```
 
-Dùng getString, getNumber, getBoolean, getConfig cho trường bắt buộc và các phương thức getOptional... cho trường tùy chọn. Không dùng giá trị mặc định để che việc thiếu cấu hình bắt buộc như endpoint hoặc credential.
+Use getString, getNumber, getBoolean, and getConfig for required fields, and getOptional... methods for optional fields. Never use fallback defaults to hide missing required settings such as endpoints or credentials.
 
-Module cũng có thể nhận coreServices.rootConfig để bật/tắt extension liên quan. Nếu module có nhiều tính năng không liên quan nhau, nên tách thành nhiều module package thay vì một module lớn với nhiều nhánh config khó hiểu.
+Modules can also inject coreServices.rootConfig to enable/disable associated extensions. If a module bundles multiple unrelated features, split them into separate module packages instead of building one large module with complex conditional config branches.
 
-### 5.3. Khai báo config schema trong package
+### 5.3. Declaring config schemas in packages
 
-Mỗi package có thể đóng góp config schema vào schema tổng của Backstage. Schema được khai báo qua field configSchema trong package.json; file schema phải được đưa vào trường files để được đóng gói khi publish.
+Each package can contribute a config schema to Backstage's unified schema. The schema is declared via the configSchema field in package.json; the schema file must also be included in the files array so it is packaged when published.
 
-Ví dụ package.json:
+Example package.json:
 
 ```json
 {
@@ -348,7 +348,7 @@ Ví dụ package.json:
 }
 ```
 
-Ví dụ config.d.ts:
+Example config.d.ts:
 
 ```ts
 export interface Config {
@@ -358,7 +358,7 @@ export interface Config {
     refreshIntervalSeconds?: number;
 
     /**
-     * Credential dùng ở backend, không được đưa ra frontend.
+     * Backend-only credential; must never be exposed to the frontend.
      * @visibility secret
      */
     token?: string;
@@ -366,25 +366,25 @@ export interface Config {
 }
 ```
 
-TypeScript schema dùng một Config interface. Có thể khai báo JSON Schema trong file .json hoặc TypeScript .d.ts. Các schema từ package và dependency được hợp nhất để kiểm tra cấu hình của ứng dụng.
+TypeScript schemas use a Config interface. Schemas can also be written as JSON Schema in .json files or TypeScript .d.ts files. Schemas across packages and dependencies are merged to validate application configuration.
 
-### 5.4. Visibility và secret
+### 5.4. Visibility and secrets
 
-Các mức visibility trong config schema gồm:
+Visibility levels in config schemas include:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| frontend | Có thể đọc từ frontend và backend |
-| backend | Chỉ backend, là mặc định |
-| secret | Chỉ backend và được xử lý thận trọng hơn trong một số ngữ cảnh như logging |
+| frontend | Readable from both frontend and backend |
+| backend | Backend only (default) |
+| secret | Backend only and handled with extra caution in contexts such as logging |
 
-Dùng @visibility secret cho credential và @deepVisibility secret cho object chứa nhiều trường nhạy cảm. Visibility không phải secret manager. Credential production vẫn nên được lưu ở secret store hoặc environment variable của runtime, giới hạn quyền truy cập và luân chuyển theo quy trình.
+Use @visibility secret for credentials and @deepVisibility secret for objects containing multiple sensitive fields. Visibility is not a secret manager. Production credentials should still reside in a secret store or runtime environment variables with restricted access and scheduled rotation.
 
-Không đưa token, private key hoặc mật khẩu vào cấu hình frontend. Không log toàn bộ object config khi debug.
+Never put tokens, private keys, or passwords in frontend configuration. Never log entire config objects when debugging.
 
-### 5.5. Kiểm tra cấu hình
+### 5.5. Validating configuration
 
-Dùng Backstage CLI để xác thực cấu hình theo schema đã hợp nhất:
+Use the Backstage CLI to validate configuration against the merged schema:
 
 ```bash
 yarn backstage-cli config:check --strict \
@@ -392,36 +392,36 @@ yarn backstage-cli config:check --strict \
   --config app-config.production.yaml
 ```
 
-Nếu CI không có secret production và cần giữ nguyên placeholder environment variable, có thể dùng --lax theo nhu cầu pipeline. Dùng config:print --frontend để kiểm tra phần cấu hình nào được hiển thị cho frontend:
+If CI lacks production secrets and must preserve environment variable placeholders, use --lax as appropriate for the pipeline. Use config:print --frontend to inspect which configuration keys are exposed to the frontend:
 
 ```bash
 yarn backstage-cli config:print --frontend \
   --config app-config.yaml
 ```
 
-Cấu hình sai schema nên được phát hiện trong CI trước khi deploy. Không đợi backend khởi động production mới phát hiện thiếu field hoặc sai kiểu dữ liệu.
+Schema violations should be caught in CI prior to deployment. Never wait until production backend startup to discover missing fields or wrong data types.
 
-## 6. Kiểm thử plugin và module
+## 6. Testing Plugins and Modules
 
-### 6.1. Các lớp kiểm thử
+### 6.1. Testing layers
 
-| Lớp kiểm thử | Mục tiêu | Công cụ phù hợp |
+| Test layer | Goal | Suitable tool |
 | --- | --- | --- |
-| Unit test | Kiểm tra logic provider, processor, validator | Jest/Vitest theo repo và mock dependency |
-| Extension point test | Kiểm tra module đăng ký đúng extension | Backend test harness |
-| Plugin integration test | Kiểm tra API, router, auth và service wiring | startTestBackend + Supertest |
-| Config test | Kiểm tra schema và giá trị cấu hình | backstage-cli config:check |
-| External HTTP test | Kiểm tra request/response tới hệ thống ngoài | MSW |
-| Database test | Kiểm tra migration và query trên engine hỗ trợ | TestDatabases |
-| Service factory test | Kiểm tra service custom trong context có kiểm soát | ServiceFactoryTester |
+| Unit test | Verify provider, processor, and validator logic | Jest/Vitest per repo with mocked dependencies |
+| Extension point test | Verify module registers the right extension | Backend test harness |
+| Plugin integration test | Verify APIs, routers, auth, and service wiring | startTestBackend + Supertest |
+| Config test | Verify schemas and config values | backstage-cli config:check |
+| External HTTP test | Verify requests/responses to external systems | MSW |
+| Database test | Verify migrations and queries on supported engines | TestDatabases |
+| Service factory test | Verify custom services in a controlled context | ServiceFactoryTester |
 
-Không chỉ test class của module độc lập. Cần ít nhất một integration test cài cả module và plugin đích trong cùng backend harness để xác minh extension point thực sự được nối đúng.
+Do not test module classes solely in isolation. Include at least one integration test installing both the module and target plugin in the same backend harness to confirm the extension point wires properly.
 
-### 6.2. Dùng startTestBackend và Supertest
+### 6.2. Using startTestBackend and Supertest
 
-Package @backstage/backend-test-utils cung cấp startTestBackend để khởi động backend test harness với mock services. Harness nhận danh sách features, bao gồm plugin và module. Server trả về có thể được gọi bằng Supertest.
+@backstage/backend-test-utils provides startTestBackend to boot a backend test harness with mock services. The harness accepts a list of features, including plugins and modules. The returned server can be exercised with Supertest.
 
-Ví dụ kiểm tra module đã đăng ký provider vào plugin:
+Example verifying that a module registers its provider into the plugin:
 
 ```ts
 import { startTestBackend } from '@backstage/backend-test-utils';
@@ -447,13 +447,13 @@ describe('service-health backend extensions', () => {
 });
 ```
 
-Test này xác minh cả lifecycle và contract: module được khởi tạo, gọi extension point, plugin đọc provider đã đăng ký và HTTP route trả kết quả. Nếu module không được thêm vào features, provider sẽ không xuất hiện.
+This test validates both lifecycle and contract: the module initializes, calls the extension point, the plugin reads the registered provider, and the HTTP route returns the expected result. Without the module in features, the provider does not appear.
 
-### 6.3. Mock service và cấu hình
+### 6.3. Mocking services and configuration
 
-Dùng mockServices để thay core service trong test. Có thể tạo fake service, mock method bằng Jest mock hoặc cung cấp service factory cho backend harness.
+Use mockServices to substitute core services in tests. You can build fake services, spy on methods with Jest mocks, or supply service factories to the backend harness.
 
-Ví dụ truyền cấu hình giả:
+Example passing mock configuration:
 
 ```ts
 import {
@@ -480,264 +480,264 @@ const { server } = await startTestBackend({
 });
 ```
 
-Có thể xác minh logger được gọi, cấu hình được đọc đúng và service dependency được sử dụng như mong đợi. Với test chỉ cần hành vi mặc định, dùng factory mock mặc định để giảm lượng setup.
+You can assert that the logger was called, configuration was read accurately, and service dependencies were used as intended. For tests needing only default behavior, use default mock factories to minimize setup.
 
-### 6.4. Kiểm thử HTTP tới hệ thống ngoài
+### 6.4. Testing HTTP calls to external systems
 
-Nếu provider gọi Prometheus, GitHub hoặc một dịch vụ HTTP khác, dùng MSW để chặn request thật và trả response giả. Backstage cung cấp registerMswTestHooks để thiết lập và teardown lifecycle của MSW, đồng thời từ chối request không có rule mock.
+If a provider calls Prometheus, GitHub, or another HTTP service, use MSW to intercept real requests and return stubbed responses. Backstage provides registerMswTestHooks to manage MSW lifecycle setup and teardown while rejecting unhandled requests.
 
-Kiểm tra:
+Verify:
 
-- URL, method và query parameters đúng.
-- Authorization header được gửi theo contract.
-- Response hợp lệ được chuyển thành domain model.
-- Response 401/403/429/5xx được xử lý đúng.
-- Timeout, malformed JSON và network error không làm test treo.
-- Test không vô tình gửi request ra môi trường production.
+- URLs, HTTP methods, and query parameters are accurate.
+- Authorization headers match the contract.
+- Valid responses map properly to domain models.
+- 401/403/429/5xx responses are handled cleanly.
+- Timeouts, malformed JSON, and network errors do not hang tests.
+- Tests never accidentally send traffic to production environments.
 
-Không chỉ mock method của HTTP client nếu mục tiêu là xác minh request thực tế. Intercept network giúp test cả URL, headers, serialization và error mapping.
+Do not merely mock HTTP client methods if your goal is to verify outgoing requests. Intercepting at the network layer tests URLs, headers, serialization, and error mapping together.
 
-### 6.5. Kiểm thử database và migration
+### 6.5. Testing databases and migrations
 
-Nếu module có migration hoặc query riêng, dùng TestDatabases từ @backstage/backend-test-utils để chạy trên những database engine mà package cam kết hỗ trợ. Tạo một instance TestDatabases cho mỗi test file vì database container có chi phí khởi tạo.
+If a module includes custom migrations or queries, use TestDatabases from @backstage/backend-test-utils to run against all database engines the package commits to supporting. Create one TestDatabases instance per test file since spinning up database containers carries startup overhead.
 
-Kiểm tra:
+Verify:
 
-- Migration chạy trên database trống.
-- Migration có thể chạy lại theo cơ chế migration framework.
-- Index, foreign key và unique constraint đúng.
-- Query không phụ thuộc vào thứ tự dữ liệu.
-- Tên bảng không va chạm với plugin đích hoặc module khác.
-- Nâng cấp schema giữ dữ liệu hiện có.
-- Rollback hoặc forward-fix có quy trình rõ ràng.
+- Migrations run cleanly on an empty database.
+- Migrations are repeatable per the migration framework.
+- Indexes, foreign keys, and unique constraints are correct.
+- Queries do not rely on implicit row ordering.
+- Table names do not collide with the target plugin or other modules.
+- Schema upgrades preserve existing data.
+- Rollbacks or forward-fixes have a clear procedure.
 
-Test nhanh có thể dùng SQLite nếu đó là chế độ local của test harness; CI nên chạy thêm những engine production thực sự hỗ trợ. Không suy luận tính tương thích PostgreSQL chỉ từ test SQLite.
+Fast local tests may use SQLite if supported by the test harness; CI should run against the actual production-supported database engines. Never infer PostgreSQL compatibility solely from SQLite test passes.
 
-### 6.6. Kiểm thử service factory
+### 6.6. Testing service factories
 
-Nếu extension cần custom backend service factory, dùng ServiceFactoryTester để khởi tạo service trong context có mock dependencies. Kiểm tra factory nhận đúng config, logger, database hoặc các service khác và trả implementation hoạt động đúng.
+If an extension requires a custom backend service factory, use ServiceFactoryTester to instantiate the service with mocked dependencies. Verify the factory receives the expected config, logger, database, or other services and returns a working implementation.
 
-## 7. Quản lý tương thích giữa plugin và module
+## 7. Managing Compatibility Between Plugins and Modules
 
-### 7.1. Extension point là public API
+### 7.1. Extension points are public APIs
 
-Module bên ngoài phụ thuộc vào extension point như một API contract. Khi plugin thay đổi interface, ID hoặc semantics của phương thức, các module đã phát hành có thể không compile hoặc không còn hoạt động.
+External modules depend on extension points as API contracts. When a plugin alters an interface, ID, or method semantics, published modules may fail to compile or stop working.
 
-Nên:
+Best practices:
 
-- Export extension point từ node library package của plugin.
-- Giữ interface nhỏ và có kiểu dữ liệu rõ.
-- Dùng ID ổn định, có namespace theo plugin và mục đích.
-- Tránh expose class nội bộ, database schema hoặc implementation detail.
-- Chỉ thêm phương thức cần thiết.
-- Kiểm tra ID trùng và input không hợp lệ khi đăng ký.
-- Viết integration test sử dụng module thực tế hoặc fixture module.
+- Export extension points from the plugin's node library package.
+- Keep interfaces small and strongly typed.
+- Use stable IDs namespaced by plugin and purpose.
+- Avoid exposing internal classes, database schemas, or implementation details.
+- Add only necessary methods.
+- Validate duplicate IDs and invalid inputs upon registration.
+- Write integration tests using real modules or fixture modules.
 
-Nhiều extension point nhỏ với ít method thường dễ tiến hóa hơn một extension point lớn có nhiều chức năng không liên quan.
+Multiple small extension points with few methods evolve more smoothly than one large extension point mixing unrelated features.
 
-### 7.2. Thêm field và thay đổi interface
+### 7.2. Adding fields and changing interfaces
 
-Khi có nhu cầu mới, ưu tiên thay đổi tương thích ngược:
+When new requirements emerge, favor backward-compatible changes:
 
-- Thêm method optional hoặc capability mới có default behavior.
-- Thêm field optional vào object input.
-- Giữ nguyên tên method và ý nghĩa dữ liệu hiện có.
-- Không đổi kiểu return từ synchronous sang asynchronous mà không có migration.
-- Không biến field optional thành bắt buộc trong một release minor.
-- Không thay đổi thứ tự hoặc semantics của callback mà module đang dựa vào.
+- Add optional methods or capabilities with default behaviors.
+- Add optional fields to input objects.
+- Preserve existing method names and data semantics.
+- Never switch a return type from synchronous to asynchronous without a migration path.
+- Never turn an optional field into a required one in a minor release.
+- Never alter callback execution order or semantics that modules rely on.
 
-Nếu interface cần thay đổi không tương thích, không sửa đột ngột extension point đang được sử dụng. Hãy deprecate extension point cũ và tạo extension point mới, ví dụ healthProvidersV2ExtensionPoint, rồi cho plugin hỗ trợ cả hai trong giai đoạn chuyển đổi.
+When an incompatible interface change is required, never abruptly modify an active extension point. Deprecate the old extension point and create a new one—for example, healthProvidersV2ExtensionPoint—and support both in the plugin during a transition period.
 
-### 7.3. Package boundary và dependency
+### 7.3. Package boundaries and dependencies
 
-Một module nên phụ thuộc vào node package chứa extension point, không phụ thuộc trực tiếp vào backend plugin package. Điều này giảm nguy cơ kéo thêm plugin instance hoặc tạo duplicate installation.
+A module should depend on the node package containing the extension point rather than directly on the backend plugin package. This avoids pulling in extra plugin instances or creating duplicate installations.
 
-Kiểm tra trong package.json:
+Check package.json for:
 
-- peerDependencies: phiên bản Backstage/plugin library mà module kỳ vọng.
-- dependencies: runtime dependency thực sự của module.
-- exports: entry point public mà consumer được phép import.
-- files: các file schema và artifact cần có khi publish.
-- Version của plugin node package và module package có tương thích không.
+- peerDependencies: Backstage/plugin library versions the module expects.
+- dependencies: actual runtime dependencies of the module.
+- exports: public entry points consumers are allowed to import.
+- files: schema files and artifacts required when publishing.
+- Compatibility between the plugin node package version and the module package version.
 
-Không dùng deep import vào file nội bộ như plugin-backend/dist/.... Chỉ import symbol từ public export của package.
+Never deep-import internal files like plugin-backend/dist/.... Import only symbols exported publicly by the package.
 
-### 7.4. Quy tắc versioning
+### 7.4. Versioning rules
 
-| Thay đổi | Hướng xử lý version |
+| Change | Version handling |
 | --- | --- |
-| Sửa lỗi không đổi contract | Patch |
-| Thêm extension point hoặc capability tương thích | Minor |
-| Deprecate API nhưng vẫn hỗ trợ API cũ | Minor, kèm migration note |
-| Xóa API cũ hoặc đổi contract không tương thích | Major |
-| Nâng peer dependency Backstage | Đánh giá release và compatibility matrix riêng |
+| Bug fix without changing contract | Patch |
+| Adding an extension point or compatible capability | Minor |
+| Deprecating an API while still supporting the old one | Minor, with migration notes |
+| Removing an old API or breaking contract compatibility | Major |
+| Upgrading Backstage peer dependencies | Evaluate release and compatibility matrix separately |
 
-Tuân theo version policy của monorepo và release process thực tế. Với package @internal, version có thể được quản lý đồng bộ theo workspace; với package publish cho cộng đồng, cần semver và peer dependency rõ ràng.
+Follow your monorepo's versioning policy and release process. For @internal packages, versions may be synchronized across the workspace; for publicly published packages, enforce semver and explicit peer dependencies.
 
-### 7.5. Deprecation và migration
+### 7.5. Deprecation and migration
 
-Một quy trình đổi extension point nên gồm:
+A sound process for changing an extension point includes:
 
-1. Công bố extension point mới và tài liệu migration.
-2. Giữ extension point cũ trong thời gian chuyển tiếp.
-3. Cho plugin nhận extension từ cả hai contract nếu có thể.
-4. Cập nhật module nội bộ và ví dụ tích hợp.
-5. Kiểm tra module cộng đồng hoặc consumer đã biết.
-6. Ghi cảnh báo deprecation trong release notes.
-7. Chỉ xóa extension point cũ ở major release khi đã có lộ trình rõ.
+1. Publish the new extension point and migration docs.
+2. Retain the old extension point during a transition window.
+3. Have the plugin accept extensions from both contracts if feasible.
+4. Update internal modules and integration examples.
+5. Check known community modules or consumers.
+6. Document deprecation warnings in release notes.
+7. Remove the old extension point only in a major release on a communicated schedule.
 
-Nếu thay đổi chỉ ảnh hưởng module riêng trong tổ chức, vẫn cần thông báo owner, cập nhật peer dependency và chạy integration tests trước khi nâng version.
+Even if a change only affects internal organizational modules, notify owners, update peer dependencies, and run integration tests before bumping versions.
 
-### 7.6. Tương thích lifecycle và startup failure
+### 7.6. Lifecycle compatibility and startup failures
 
-Module được khởi tạo trước plugin đích; nếu module đăng ký provider nhưng provider không thể kết nối tới hệ thống ngoài, cần quyết định đó là lỗi fatal hay chỉ làm module không hoạt động. Extension point dạng factory có thể nhận ExtensionPointFactoryContext và gọi reportModuleStartupFailure để gắn lỗi khởi tạo với module cung cấp extension, thay vì làm plugin đích thất bại toàn bộ.
+Modules initialize before the target plugin; if a module registers a provider that fails to connect to an external system, decide whether that failure is fatal or merely disables the module. Factory-based extension points can receive ExtensionPointFactoryContext and call reportModuleStartupFailure to attribute startup failures to the contributing module rather than failing the target plugin entirely.
 
-Dùng cơ chế này khi extension được cô lập hợp lý và plugin vẫn có thể hoạt động mà không có module lỗi. Nếu plugin không thể bảo đảm tính đúng đắn khi thiếu extension bắt buộc, hãy fail startup rõ ràng. Không nuốt lỗi rồi để API trả dữ liệu sai hoặc thiếu mà không có tín hiệu vận hành.
+Use this mechanism when the extension is safely isolatable and the plugin can still operate without the failing module. If the plugin cannot ensure correctness without a required extension, fail startup explicitly. Never swallow errors and let APIs return incomplete or misleading data without operational signals.
 
-### 7.7. Route và database của module cũng là contract
+### 7.7. Module routes and database tables are also contracts
 
-Nếu module bổ sung HTTP handler, dùng prefix /modules/<module-id>/... để tránh va chạm route với plugin hoặc module khác. Nếu module tạo bảng, prefix tên bảng bằng package/module ID để tránh trùng schema. Khi đổi path hoặc table name, phải có migration tương ứng và thông báo cho consumer nếu API đó được sử dụng bên ngoài.
+If a module adds HTTP handlers, prefix routes with /modules/<module-id>/... to avoid colliding with the plugin or other modules. If a module creates database tables, prefix table names with the package/module ID to avoid schema collisions. When changing paths or table names, provide corresponding migrations and notify consumers if those APIs are used externally.
 
-## 8. Vận hành và chẩn đoán lỗi
+## 8. Operations and Diagnostics
 
-### 8.1. Logging và observability
+### 8.1. Logging and observability
 
-Mỗi module nên log thông tin đủ để nhận diện module và hành động đang thực hiện. Theo dõi:
+Every module should log enough context to identify the module and its active operation. Track:
 
-- Plugin ID và module ID.
-- Số extension đã đăng ký.
-- Thời gian khởi tạo và thời gian kết nối provider.
-- Lỗi cấu hình, lỗi authentication hoặc upstream.
-- Trạng thái scheduled task nếu module dùng scheduler.
-- Database migration version và kết quả.
-- API error rate nếu module đăng ký route riêng.
+- Plugin ID and module ID.
+- Count of registered extensions.
+- Initialization duration and provider connection duration.
+- Configuration, authentication, or upstream errors.
+- Scheduled task status if the module uses the scheduler.
+- Database migration versions and results.
+- API error rates if the module registers its own routes.
 
-Không log token, password, private key hoặc toàn bộ config object. Dùng structured log và correlation/request ID khi có.
+Never log tokens, passwords, private keys, or full config objects. Use structured logging and correlation/request IDs when available.
 
-### 8.2. Các triệu chứng thường gặp
+### 8.2. Common symptoms and resolutions
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Module không có tác dụng | Chưa được thêm vào backend instance | Kiểm tra backend.add(import(...)) và package entry point |
-| Plugin không thấy provider/action | Extension point chưa được đăng ký hoặc module chưa init | Kiểm tra registerExtensionPoint, deps và module init |
-| Module không tìm thấy extension point | Import sai node package hoặc sai public export | Kiểm tra package dependency và exports |
-| Backend startup báo duplicate ID | Hai module đăng ký cùng provider/action ID | Đặt ID duy nhất hoặc xử lý collision rõ ràng |
-| Plugin init trước khi module đăng ký xong | Module init không resolve đúng hoặc lifecycle bị hiểu sai | Hoàn tất đăng ký trong module init; không đăng ký sau startup |
-| Config key bị từ chối | Thiếu schema hoặc sai kiểu dữ liệu | Kiểm tra configSchema và chạy config:check |
-| Config production thiếu field | File config không được truyền vào CLI hoặc secret chưa inject | Kiểm tra tất cả --config và environment variables |
-| Module không kết nối external service | Endpoint, credential, TLS hoặc network sai | Kiểm tra config và mock/real connectivity |
-| HTTP handler bị 404 | Sai plugin prefix hoặc module route chưa được mount | Kiểm tra path và router service |
-| HTTP handler xung đột | Nhiều module dùng route giống nhau | Dùng prefix riêng theo module ID |
-| Migration lỗi khi deploy | Tên bảng trùng hoặc migration không tương thích | Kiểm tra namespace, migration order và DB engine |
-| Module build lỗi sau upgrade | Extension point đổi type hoặc peer dependency lệch | Kiểm tra release notes, node package version và contract |
-| Plugin chết do module lỗi | Startup error chưa được phân loại | Dùng module startup failure reporting hoặc fail rõ ràng theo mức bắt buộc |
-| Test pass với SQLite nhưng lỗi production | SQL hoặc migration phụ thuộc engine | Chạy TestDatabases trên engine thực tế hỗ trợ |
+| Module has no effect | Not added to the backend instance | Check backend.add(import(...)) and package entry point |
+| Plugin does not see provider/action | Extension point unregistered or module init incomplete | Check registerExtensionPoint, deps, and module init |
+| Module cannot find extension point | Imported wrong node package or wrong public export | Check package dependencies and exports |
+| Backend startup reports duplicate ID | Two modules register the same provider/action ID | Use unique IDs or handle collisions explicitly |
+| Plugin inits before module finishes registering | Module init did not resolve properly or lifecycle misunderstood | Complete registration inside module init; never register post-startup |
+| Config key rejected | Missing schema or wrong data type | Check configSchema and run config:check |
+| Production config missing fields | Config file omitted from CLI or secret not injected | Verify all --config flags and environment variables |
+| Module cannot reach external service | Wrong endpoint, credential, TLS, or network issue | Check config and mock/real connectivity |
+| HTTP handler returns 404 | Wrong plugin prefix or module route unmounted | Check paths and router service |
+| HTTP handler collision | Multiple modules register identical routes | Use distinct prefixes per module ID |
+| Migration fails on deploy | Table name collision or incompatible migration | Check namespaces, migration order, and DB engine |
+| Module build fails after upgrade | Extension point type changed or peer dependency skew | Check release notes, node package version, and contract |
+| Plugin crashes due to one module error | Startup errors unclassified | Use module startup failure reporting or fail explicitly based on criticality |
+| Tests pass on SQLite but fail in production | Engine-specific SQL or migration behavior | Run TestDatabases on actual supported engines |
 
-### 8.3. Checklist trước release
+### 8.3. Pre-release checklist
 
-- Plugin và module được cài trong cùng backend instance.
-- pluginId và moduleId đúng, duy nhất.
-- Extension point được export từ public node package.
-- Module không import trực tiếp backend implementation của plugin đích.
-- Tất cả extension được đăng ký trước khi module init hoàn tất.
-- Config schema được publish cùng package.
-- Secret không bị lộ trong frontend hoặc log.
-- config:check chạy trên tất cả config file cần triển khai.
-- Unit và integration tests kiểm tra extension registration.
-- External HTTP được mock bằng MSW.
-- Database migration được test trên engine hỗ trợ.
-- Peer dependency và version compatibility đã được xác minh.
-- Deprecation và migration note được cập nhật.
-- Logs, metrics và startup failure có thể chẩn đoán.
+- Plugin and module are installed in the same backend instance.
+- pluginId and moduleId are accurate and unique.
+- Extension point is exported from the public node package.
+- Module does not directly import the target plugin's backend implementation.
+- All extensions are registered before module init resolves.
+- Config schema is published alongside the package.
+- Secrets do not leak to the frontend or logs.
+- config:check passes against all deployment config files.
+- Unit and integration tests verify extension registration.
+- External HTTP requests are mocked with MSW.
+- Database migrations are tested on supported engines.
+- Peer dependencies and version compatibility are verified.
+- Deprecation and migration notes are up to date.
+- Logs, metrics, and startup failures are diagnosable.
 
-## 9. Bài thực hành: mở rộng Service Health bằng Prometheus provider
+## 9. Hands-on Practice: Extending Service Health with a Prometheus Provider
 
-### Bối cảnh
+### Context
 
-Developer Portal cần tổng hợp trạng thái của service từ Prometheus. Plugin service-health sở hữu API và UI; một backend module riêng tích hợp Prometheus để lấy dữ liệu. Nhóm Platform muốn có thể bật module theo môi trường, kiểm thử module độc lập và nâng cấp plugin mà không làm hỏng extension contract.
+The Developer Portal needs to aggregate service health from Prometheus. The service-health plugin owns the API and UI; a separate backend module integrates with Prometheus to fetch data. The Platform team wants to toggle the module per environment, test it independently, and upgrade the plugin without breaking the extension contract.
 
-### Các bước thực hiện
+### Implementation steps
 
-1. Tạo node library package chứa HealthProvider và healthProvidersExtensionPoint.
-2. Export extension point từ public entry point của node package.
-3. Trong backend plugin, gọi registerExtensionPoint và lưu provider theo ID.
-4. Trong plugin init, đọc danh sách provider đã đăng ký và cung cấp API để liệt kê hoặc truy vấn.
-5. Tạo module prometheus-provider với createBackendModule.
-6. Khai báo pluginId là service-health và moduleId là prometheus-provider.
-7. Inject extension point và logger qua deps.
-8. Đăng ký provider Prometheus trong module init.
-9. Khai báo config schema cho endpoint, timeout và secret token.
-10. Đọc config bằng coreServices.rootConfig; không log token.
-11. Thêm module vào cùng backend instance với plugin service-health.
-12. Viết unit test cho provider với HTTP client mock.
-13. Viết integration test dùng startTestBackend và Supertest để xác minh provider xuất hiện.
-14. Dùng MSW để kiểm tra request tới Prometheus và các response lỗi.
-15. Nếu module có migration, chạy test database trên engine production hỗ trợ.
-16. Chạy backstage-cli config:check với config local và production.
-17. Thử đăng ký hai provider cùng ID để xác minh collision được phát hiện.
-18. Thử module không có credential để xác minh startup failure hoặc trạng thái disabled theo thiết kế.
-19. Thay đổi một field optional trong extension contract và kiểm tra module cũ vẫn chạy.
-20. Ghi version, peer dependency và hướng dẫn migration trước khi phát hành.
+1. Create a node library package containing HealthProvider and healthProvidersExtensionPoint.
+2. Export the extension point from the node package's public entry point.
+3. In the backend plugin, call registerExtensionPoint and store providers by ID.
+4. In plugin init, read the registered providers and expose an API to list or query them.
+5. Create the prometheus-provider module with createBackendModule.
+6. Set pluginId to service-health and moduleId to prometheus-provider.
+7. Inject the extension point and logger via deps.
+8. Register the Prometheus provider inside module init.
+9. Declare a config schema for endpoint, timeout, and secret token.
+10. Read config using coreServices.rootConfig; never log the token.
+11. Add the module to the same backend instance as the service-health plugin.
+12. Write unit tests for the provider using a mocked HTTP client.
+13. Write integration tests using startTestBackend and Supertest to confirm the provider appears.
+14. Use MSW to test Prometheus requests and error responses.
+15. If the module includes migrations, run database tests on production-supported engines.
+16. Run backstage-cli config:check against local and production configs.
+17. Attempt to register two providers with the same ID to verify collision detection.
+18. Test the module without credentials to verify startup failure or disabled behavior as designed.
+19. Add an optional field to the extension contract and verify older modules continue working.
+20. Document versions, peer dependencies, and migration guidance before release.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Extension point có interface nhỏ, ID ổn định và public export.
-- Plugin đăng ký implementation trước init.
-- Module chỉ phụ thuộc node package của plugin đích.
-- Module khởi tạo trước plugin và đăng ký provider trong init.
-- Config schema xác thực endpoint, timeout và secret.
-- Secret chỉ tồn tại ở backend và không xuất hiện trong log.
-- Integration test xác minh module được plugin tiếp nhận.
-- External HTTP test không gửi traffic thật ra ngoài.
-- Database migration được kiểm tra trên engine được hỗ trợ.
-- Collision, config error và startup failure có kết quả xác định.
-- Có kế hoạch versioning/deprecation cho extension point.
-- Có checklist release và hướng dẫn vận hành.
+- Extension point has a small interface, stable ID, and public export.
+- Plugin registers the implementation before init.
+- Module depends only on the target plugin's node package.
+- Module initializes before the plugin and registers the provider during init.
+- Config schema validates endpoint, timeout, and secret.
+- Secrets exist only on the backend and never appear in logs.
+- Integration tests confirm the plugin receives the module.
+- External HTTP tests send no real outbound traffic.
+- Database migrations are verified on supported engines.
+- Collisions, config errors, and startup failures yield deterministic outcomes.
+- A versioning/deprecation plan exists for the extension point.
+- Release checklist and operational runbook are documented.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Backend module khác backend plugin ở điểm nào?
-2. Vì sao module phải cài cùng backend instance với plugin đích?
-3. Extension point được tạo bằng API nào?
-4. Vì sao extension point nên được export từ node library package?
-5. Module có thể mở rộng nhiều plugin trong cùng một module không?
-6. Vì sao tất cả module phải hoàn tất init trước plugin đích?
-7. Khi nào nên dùng static configuration thay cho extension point?
-8. configSchema trong package.json có vai trò gì?
-9. @visibility secret và @deepVisibility secret khác nhau như thế nào?
-10. startTestBackend giúp kiểm tra những hành vi nào?
-11. Vì sao cần MSW khi test external HTTP?
-12. Vì sao test SQLite chưa đủ để khẳng định migration PostgreSQL hoạt động?
-13. Cách xử lý khi hai module đăng ký cùng một ID là gì?
-14. Khi extension point có breaking change, nên tạo contract mới như thế nào?
-15. Khi nào nên báo module startup failure thay vì làm plugin đích dừng khởi động?
+1. How does a backend module differ from a backend plugin?
+2. Why must a module be installed in the same backend instance as its target plugin?
+3. Which API creates an extension point?
+4. Why should extension points be exported from a node library package?
+5. Can a single module extend multiple plugins?
+6. Why must all modules finish init before the target plugin initializes?
+7. When should static configuration be used instead of an extension point?
+8. What role does configSchema in package.json play?
+9. How do @visibility secret and @deepVisibility secret differ?
+10. Which behaviors does startTestBackend help verify?
+11. Why is MSW needed when testing external HTTP calls?
+12. Why isn't passing SQLite tests enough to guarantee PostgreSQL migrations work?
+13. How should two modules registering the same ID be handled?
+14. When an extension point has a breaking change, how should the new contract be introduced?
+15. When should a module startup failure be reported instead of halting the target plugin's startup?
 
-## 10. Nguyên tắc quản lý cấu hình, kiểm thử và tương thích
+## 10. Principles for Configuration, Testing, and Compatibility Management
 
-- Dùng static configuration cho giá trị thay đổi theo môi trường; dùng extension point cho hành vi cần mở rộng bằng code.
-- Thiết kế extension point có interface nhỏ, ID ổn định và public export rõ ràng.
-- Cài module cùng backend instance với plugin đích và chỉ mở rộng một plugin.
-- Hoàn tất đăng ký extension trong module init.
-- Khai báo service dependency tường minh qua deps.
-- Định nghĩa config schema trong package và kiểm tra bằng Backstage CLI.
-- Giữ secret ở backend, dùng secret manager/environment và không log credentials.
-- Test plugin cùng module trong startTestBackend, không chỉ test class riêng lẻ.
-- Dùng mock services, Supertest, MSW và TestDatabases theo loại dependency.
-- Kiểm tra xung đột ID, startup failure, migration và API contract.
-- Quản lý peer dependencies, semver và public exports.
-- Deprecate extension point cũ trước khi chuyển sang contract mới có breaking change.
-- Duy trì route namespace và database namespace riêng cho module.
-- Ghi release notes, migration guide và checklist vận hành cho mỗi lần nâng cấp.
+- Use static configuration for values varying by environment; use extension points for code-level behavioral extensions.
+- Design extension points with small interfaces, stable IDs, and clear public exports.
+- Install modules in the same backend instance as the target plugin and extend only one plugin per module.
+- Complete extension registration during module init.
+- Declare service dependencies explicitly via deps.
+- Define config schemas in packages and validate them with the Backstage CLI.
+- Keep secrets on the backend using secret managers/environment variables and never log credentials.
+- Test plugins together with modules in startTestBackend, not just isolated classes.
+- Use mock services, Supertest, MSW, and TestDatabases based on dependency type.
+- Test ID collisions, startup failures, migrations, and API contracts.
+- Manage peer dependencies, semver, and public exports.
+- Deprecate old extension points before migrating to breaking new contracts.
+- Maintain separate route and database namespaces for modules.
+- Document release notes, migration guides, and operational checklists on every upgrade.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Backend System](https://backstage.io/docs/backend-system/): kiến trúc plugin, module, service và cách xây dựng backend.
-- [Backstage — Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/): thiết kế, đăng ký và quản lý extension point.
-- [Backstage — Plugin Modules](https://backstage.io/docs/backend-system/architecture/modules/): module lifecycle, dependency và thứ tự khởi tạo.
-- [Backstage — Building Backend Plugins and Modules](https://backstage.io/docs/next/backend-system/building-plugins-and-modules/index/): tạo plugin/module, HTTP handler và database access.
-- [Backstage — Testing Backend Plugins and Modules](https://backstage.io/docs/next/backend-system/building-plugins-and-modules/testing/): backend test harness, mock services, MSW, database tests và service factory tests.
-- [Backstage — Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/): config schema, visibility và validation.
-- [Backstage — Static Configuration](https://backstage.io/docs/conf/): cách cấu hình và kiểm tra config của Backstage.
-- [Backstage — New Backend System](https://backstage.io/docs/plugins/new-backend-system/): backend features, services, modules và extension points.
-- [Backstage — mockServices API](https://backstage.io/api/stable/variables/_backstage_backend-test-utils.index.mockServices.html): mock core services trong unit/integration tests.
-- [Backstage — Setting up CI](https://backstage.io/docs/getting-started/ci/): xác thực config và build trong CI.
+- [Backstage — Backend System](https://backstage.io/docs/backend-system/): plugin, module, and service architecture and how backends are assembled.
+- [Backstage — Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/): designing, registering, and managing extension points.
+- [Backstage — Plugin Modules](https://backstage.io/docs/backend-system/architecture/modules/): module lifecycle, dependencies, and initialization order.
+- [Backstage — Building Backend Plugins and Modules](https://backstage.io/docs/next/backend-system/building-plugins-and-modules/index/): building plugins/modules, HTTP handlers, and database access.
+- [Backstage — Testing Backend Plugins and Modules](https://backstage.io/docs/next/backend-system/building-plugins-and-modules/testing/): backend test harness, mock services, MSW, database tests, and service factory tests.
+- [Backstage — Defining Configuration for your Plugin](https://backstage.io/docs/conf/defining/): config schemas, visibility, and validation.
+- [Backstage — Static Configuration](https://backstage.io/docs/conf/): configuring and validating Backstage configuration.
+- [Backstage — New Backend System](https://backstage.io/docs/plugins/new-backend-system/): backend features, services, modules, and extension points.
+- [Backstage — mockServices API](https://backstage.io/api/stable/variables/_backstage_backend-test-utils.index.mockServices.html): mocking core services in unit/integration tests.
+- [Backstage — Setting up CI](https://backstage.io/docs/getting-started/ci/): validating config and builds in CI.

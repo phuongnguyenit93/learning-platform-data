@@ -1,38 +1,38 @@
-# Chẩn đoán lỗi cài dependency, phiên bản Node.js hoặc Yarn không phù hợp
+# Diagnosing Dependency Installation Errors, Node.js, or Yarn Version Mismatches
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Backstage thường được tổ chức dưới dạng monorepo gồm frontend, backend, plugin và package dùng chung. Các workspace chia sẻ một dependency graph và một lockfile ở thư mục gốc. Vì vậy, lỗi cài dependency có thể xuất hiện ở một package nhưng nguyên nhân nằm ở phiên bản Node.js, Yarn, cấu hình workspace hoặc lockfile của toàn repository.
+Backstage is typically organized as a monorepo consisting of frontend, backend, plugins, and shared packages. The workspaces share a single dependency graph and a single lockfile at the root directory. Therefore, a dependency installation error may appear in one package while the root cause lies in the Node.js version, Yarn version, workspace configuration, or lockfile of the entire repository.
 
-Bài học này thuộc module **DEVOPS_BACKSTAGE**. Module hướng dẫn xây dựng cổng thông tin lập trình viên bằng Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn.
+This lesson belongs to the **DEVOPS_BACKSTAGE** module. The module guides you through building a developer portal with Backstage, combining the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience; while practicing plugin development, DevOps tool integration, identity management, and secure portal deployment.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thu thập thông tin Node.js, Yarn, Corepack và cấu hình package manager của repository.
-- Xác định phiên bản runtime mà dự án Backstage yêu cầu.
-- Phân biệt Yarn Classic và Yarn Berry dựa trên cấu hình thực tế.
-- Chẩn đoán lỗi engines, peer dependency, workspace và lockfile.
-- Phân biệt lỗi registry/proxy/TLS với lỗi dependency resolution.
-- Xử lý lỗi native module và script build.
-- Khôi phục cài đặt có kiểm soát mà không làm lệch lockfile.
-- Xác minh dependency graph và chạy lại kiểm tra Backstage sau khi sửa.
+- Collect Node.js, Yarn, Corepack, and repository package manager configuration details.
+- Identify the runtime version required by a Backstage project.
+- Distinguish Yarn Classic from Yarn Berry based on actual configuration.
+- Diagnose engines, peer dependency, workspace, and lockfile errors.
+- Distinguish registry/proxy/TLS errors from dependency resolution errors.
+- Handle native module and build script failures.
+- Perform a controlled installation recovery without drifting the lockfile.
+- Verify the dependency graph and re-run Backstage checks after fixing the issue.
 
-Mục tiêu là đưa môi trường về trạng thái tái lập được theo cấu hình repository. Không có một phiên bản Node.js hoặc Yarn cố định phù hợp với mọi bản Backstage; phiên bản đúng là phiên bản được dự án và release Backstage đang dùng yêu cầu.
+The goal is to return the environment to a reproducible state matching the repository configuration. There is no single fixed Node.js or Yarn version suitable for every Backstage release; the right version is the one required by the project and the Backstage release in use.
 
-## 2. Bắt đầu bằng evidence, chưa thay đổi dependency
+## 2. Start with Evidence, Without Modifying Dependencies Yet
 
-Khi yarn install thất bại, lưu lại:
-- Lệnh chính xác đã chạy và thư mục hiện tại.
-- Phiên bản Node.js, Yarn và Corepack.
-- Toàn bộ lỗi đầu tiên xuất hiện, không chỉ 10 dòng cuối.
-- Tên package, workspace và dependency đang được nhắc tới.
-- Thời điểm lỗi và việc lỗi có tái hiện trên máy khác hoặc CI hay không.
+When `yarn install` fails, record:
+- The exact command run and current working directory.
+- Node.js, Yarn, and Corepack versions.
+- The entire first error that appears, not just the last 10 lines.
+- The package, workspace, and dependency names mentioned.
+- The timestamp of the error and whether it reproduces on another machine or in CI.
 
-Chạy các lệnh sau từ thư mục gốc repository Backstage.
+Run the following commands from the Backstage repository root directory.
 
-### 2.1. Kiểm tra runtime
+### 2.1. Check the Runtime
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 node --version
@@ -43,7 +43,7 @@ where.exe node
 where.exe yarn
 ~~~
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ~~~bash
 node --version
@@ -54,19 +54,19 @@ command -v yarn
 command -v corepack
 ~~~
 
-Nếu corepack không có trong PATH, ghi nhận điều đó; không cài một Yarn toàn cục ngẫu nhiên trước khi kiểm tra cấu hình repository.
+If `corepack` is not in PATH, note that down; do not install an arbitrary global Yarn before inspecting the repository configuration.
 
-### 2.2. Kiểm tra cấu hình ở thư mục gốc
+### 2.2. Check Root-Level Configuration
 
-Xác định repository có những file nào:
-- package.json
-- yarn.lock
-- packageManager trong package.json
-- .yarnrc.yml hoặc .yarnrc
-- .yarn/releases/
-- .nvmrc, .node-version, .tool-versions hoặc cấu hình Volta nếu có.
+Identify which files exist in the repository:
+- `package.json`
+- `yarn.lock`
+- `packageManager` in `package.json`
+- `.yarnrc.yml` or `.yarnrc`
+- `.yarn/releases/`
+- `.nvmrc`, `.node-version`, `.tool-versions`, or Volta configuration if present.
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-Content package.json -TotalCount 100
@@ -75,7 +75,7 @@ if (Test-Path .nvmrc) { Get-Content .nvmrc }
 if (Test-Path .node-version) { Get-Content .node-version }
 ~~~
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ~~~bash
 sed -n '1,100p' package.json
@@ -84,26 +84,26 @@ test -f .nvmrc && cat .nvmrc
 test -f .node-version && cat .node-version
 ~~~
 
-Đừng chỉ xem packages/app/package.json. Với Yarn workspace, cấu hình package manager và lockfile thường được quản lý tại root.
+Do not inspect only `packages/app/package.json`. With Yarn workspaces, package manager configuration and the lockfile are typically managed at the root.
 
-### 2.3. Tạo bảng evidence
+### 2.3. Create an Evidence Table
 
-| Thuộc tính | Nguồn cần xem | Điều cần xác minh |
+| Attribute | Source to Inspect | What to Verify |
 |---|---|---|
-| Node.js | engines.node, .nvmrc, .node-version, Volta | Runtime đang dùng có nằm trong dải hỗ trợ? |
-| Yarn | packageManager, .yarnrc.yml, .yarn/releases | Dự án yêu cầu Classic hay Berry, phiên bản nào? |
-| Lockfile | yarn.lock tại root | Lockfile có đúng với package manager? |
-| Workspace | workspaces trong root package.json | Lệnh có chạy từ đúng root không? |
-| Node linker | nodeLinker trong .yarnrc.yml | node_modules hay Plug'n'Play? |
-| Backstage packages | @backstage/* trong workspace manifests | Các package có cùng release line tương thích? |
+| Node.js | `engines.node`, `.nvmrc`, `.node-version`, Volta | Is the active runtime within the supported range? |
+| Yarn | `packageManager`, `.yarnrc.yml`, `.yarn/releases` | Does the project require Classic or Berry, and which version? |
+| Lockfile | `yarn.lock` at root | Does the lockfile match the package manager? |
+| Workspace | `workspaces` in root `package.json` | Is the command run from the right root? |
+| Node linker | `nodeLinker` in `.yarnrc.yml` | `node_modules` or Plug'n'Play? |
+| Backstage packages | `@backstage/*` in workspace manifests | Are packages on the same compatible release line? |
 
-Chụp lại evidence trước khi chỉnh sửa để có thể so sánh sau khi khắc phục.
+Capture the evidence before making edits so you can compare after remediation.
 
-## 3. Chọn đúng phiên bản Node.js
+## 3. Select the Right Node.js Version
 
-### 3.1. Đọc engines.node
+### 3.1. Read `engines.node`
 
-Mở package.json ở root và tìm:
+Open `package.json` at the root and look for:
 
 ~~~json
 {
@@ -113,31 +113,31 @@ Mở package.json ở root và tìm:
 }
 ~~~
 
-Đây chỉ là ví dụ minh họa. Dải phiên bản thực tế phải lấy từ repository và tài liệu của release Backstage đang dùng.
+This is only an illustrative example. The actual version range must be taken from the repository and documentation of the Backstage release in use.
 
-Nếu Node hiện tại nằm ngoài dải này, có thể gặp:
-- The engine "node" is incompatible with this module.
-- Unsupported engine.
-- Native module không có binary tương ứng.
-- Build hoặc test lỗi do API runtime khác nhau.
+If the current Node version falls outside this range, you may encounter:
+- `The engine "node" is incompatible with this module.`
+- `Unsupported engine.`
+- Native modules lacking corresponding binaries.
+- Build or test failures due to differing runtime APIs.
 
-Không tự nới engines.node chỉ để cài dependency thành công. Dải engines thể hiện runtime mà project đã chọn để hỗ trợ; sửa nó không làm code tự tương thích.
+Do not loosen `engines.node` just to make dependency installation succeed. The `engines` range reflects the runtime the project has chosen to support; changing it does not automatically make the code compatible.
 
-### 3.2. Đối chiếu với Backstage release
+### 3.2. Cross-Check Against the Backstage Release
 
-Backstage thay đổi yêu cầu Node theo thời gian. Hãy kiểm tra:
-1. Phiên bản package @backstage/* đang sử dụng.
-2. engines.node ở root và các package có ràng buộc riêng.
-3. Hướng dẫn nâng cấp của Backstage cho release đó.
-4. Phiên bản Node được CI và production sử dụng.
+Backstage updates its Node requirements over time. Check:
+1. The version of `@backstage/*` packages in use.
+2. `engines.node` at the root and in packages with specific constraints.
+3. The Backstage upgrade guide for that release.
+4. The Node version used by CI and production.
 
-Ưu tiên phiên bản LTS còn được hỗ trợ và thỏa mãn yêu cầu của release. Tránh chọn Node Current mới nhất chỉ vì nó mới hơn.
+Prefer a still-supported LTS version that satisfies the release requirements. Avoid picking the latest Node Current release just because it is newer.
 
-### 3.3. Kiểm tra nhiều bản Node trong PATH
+### 3.3. Check Multiple Node Versions in PATH
 
-Máy có thể cài nhiều Node qua nvm, fnm, Volta, asdf hoặc installer. Terminal, IDE và CI có thể gọi các binary khác nhau.
+A machine may have multiple Node versions installed via nvm, fnm, Volta, asdf, or installers. The terminal, IDE, and CI may invoke different binaries.
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 Get-Command node -All | Format-Table Source, Version
@@ -145,7 +145,7 @@ where.exe node
 node -p "process.execPath"
 ~~~
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ~~~bash
 type -a node
@@ -153,23 +153,23 @@ which -a node
 node -p "process.execPath"
 ~~~
 
-Nếu đường dẫn Node không đúng bản mà bạn vừa chọn, sửa PATH hoặc chọn lại phiên bản bằng version manager của nhóm. Mở terminal mới sau khi thay đổi PATH để tránh dùng process environment cũ.
+If the Node path does not match the version you just selected, fix PATH or re-select the version using your team's version manager. Open a new terminal after changing PATH to avoid using an outdated process environment.
 
-### 3.4. Chọn phiên bản theo file pin của dự án
+### 3.4. Select the Version According to the Project Pin File
 
-Nếu repository có .nvmrc, có thể dùng:
+If the repository has `.nvmrc`, you can use:
 
 ~~~bash
 nvm use
 ~~~
 
-Nếu nhóm dùng Volta, xem phần volta trong package.json và chạy đúng toolchain đã pin. Với fnm/asdf, dùng lệnh tương ứng theo cấu hình repository. Không tạo file pin mới hoặc thay version pin nếu chưa có quyết định nâng cấp runtime.
+If the team uses Volta, check the `volta` section in `package.json` and run the pinned toolchain. For fnm/asdf, use the corresponding command according to the repository configuration. Do not create new pin files or alter version pins unless there is a decision to upgrade the runtime.
 
-## 4. Chọn đúng Yarn và Corepack
+## 4. Select the Right Yarn and Corepack
 
-### 4.1. packageManager là tín hiệu quan trọng
+### 4.1. `packageManager` Is an Important Signal
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -177,118 +177,118 @@ Ví dụ:
 }
 ~~~
 
-Dòng này yêu cầu Yarn 4.5.1. Phiên bản chỉ là ví dụ; dùng chính giá trị trong repository.
+This line requires Yarn 4.5.1. The version is only an example; use the exact value in the repository.
 
-Nếu packageManager vắng mặt, kiểm tra .yarnrc.yml, .yarn/releases và lockfile để xác định Yarn mà repository đang dùng. Không suy luận chỉ từ việc máy hiện cài Yarn 1 hay Yarn 4.
+If `packageManager` is absent, inspect `.yarnrc.yml`, `.yarn/releases`, and the lockfile to determine which Yarn the repository uses. Do not infer this merely from whether the machine currently has Yarn 1 or Yarn 4 installed.
 
-### 4.2. Nhận diện Yarn Classic và Berry
+### 4.2. Identify Yarn Classic vs. Berry
 
-| Dấu hiệu | Yarn Classic (v1) | Yarn Berry (v2 trở lên) |
+| Indicator | Yarn Classic (v1) | Yarn Berry (v2 and above) |
 |---|---|---|
-| Lockfile header | # yarn lockfile v1 | Thường có __metadata |
-| Cấu hình | Thường dùng .yarnrc | Thường dùng .yarnrc.yml |
-| Cài bất biến | --frozen-lockfile | --immutable |
-| Workspace list | Lệnh và output kiểu Classic | yarn workspaces list |
-| Cache/linker | Thường tạo node_modules | Có thể dùng node_modules hoặc PnP |
+| Lockfile header | `# yarn lockfile v1` | Usually has `__metadata` |
+| Configuration | Typically uses `.yarnrc` | Typically uses `.yarnrc.yml` |
+| Immutable install | `--frozen-lockfile` | `--immutable` |
+| Workspace list | Classic-style command and output | `yarn workspaces list` |
+| Cache/linker | Typically creates `node_modules` | Can use `node_modules` or PnP |
 
-Dấu hiệu trên giúp định hướng; luôn đối chiếu packageManager và cấu hình chính thức của repository.
+The indicators above provide orientation; always cross-check `packageManager` and the official repository configuration.
 
 ### 4.3. Corepack
 
-Corepack có thể chọn đúng package manager dựa trên packageManager. Nếu repository yêu cầu Corepack và máy có hỗ trợ, bật shim:
+Corepack can select the right package manager based on `packageManager`. If the repository requires Corepack and the machine supports it, enable the shim:
 
 ~~~bash
 corepack enable
 ~~~
 
-Sau đó mở terminal mới và kiểm tra:
+Then open a new terminal and verify:
 
 ~~~bash
 yarn --version
 ~~~
 
-Kết quả cần trùng với phiên bản Yarn mà repository khai báo. Nếu máy không có Corepack hoặc shim không được quản lý bởi Node distribution đang dùng, làm theo hướng dẫn cài package manager được nhóm quy định. Không cài một Yarn global khác rồi trộn với Corepack.
+The output should match the Yarn version declared by the repository. If the machine lacks Corepack or the shim is not managed by the active Node distribution, follow the package manager installation guide defined by your team. Do not install another global Yarn and mix it with Corepack.
 
-### 4.4. Không đổi packageManager để né lỗi
+### 4.4. Do Not Change `packageManager` to Bypass Errors
 
-Không chạy lệnh cập nhật Yarn hoặc sửa packageManager chỉ để làm yarn install qua được. Đổi package manager có thể thay lockfile, linker, script và dependency resolution. Đây là thay đổi toolchain cần được review như một thay đổi mã nguồn.
+Do not run Yarn upgrade commands or modify `packageManager` just to get `yarn install` to pass. Changing the package manager can alter the lockfile, linker, scripts, and dependency resolution. This is a toolchain change that must be reviewed like a source code change.
 
-## 5. Chạy install theo đúng lockfile
+## 5. Run Install Strictly Against the Lockfile
 
-Chỉ chạy lệnh install sau khi đã xác định đúng root, Node và Yarn.
+Only run the install command after confirming the right root, Node, and Yarn.
 
-Với Yarn Classic:
+For Yarn Classic:
 
 ~~~bash
 yarn install --frozen-lockfile
 ~~~
 
-Với Yarn Berry:
+For Yarn Berry:
 
 ~~~bash
 yarn install --immutable
 ~~~
 
-Hai lệnh này yêu cầu dependency graph khớp lockfile đã commit. Nếu install muốn thay đổi lockfile, dừng lại và tìm nguyên nhân thay vì chấp nhận thay đổi tự động.
+Both commands require the dependency graph to match the committed lockfile. If install wants to modify the lockfile, stop and find the root cause instead of accepting automatic changes.
 
-### 5.1. Chạy từ workspace root
+### 5.1. Run from the Workspace Root
 
-Backstage monorepo thường có một lockfile root. Chạy install từ packages/app hoặc packages/backend có thể dẫn tới hành vi không như mong đợi.
+A Backstage monorepo typically has a single root lockfile. Running install from `packages/app` or `packages/backend` can lead to unexpected behavior.
 
-Chuyển về thư mục chứa root package.json và yarn.lock, rồi chạy install. Không tạo lockfile riêng trong từng package nếu repository không thiết kế như vậy.
+Change to the directory containing the root `package.json` and `yarn.lock`, then run install. Do not create separate lockfiles inside individual packages unless the repository is designed that way.
 
-### 5.2. Không trộn package managers
+### 5.2. Do Not Mix Package Managers
 
-Tránh dùng luân phiên:
-- npm install
-- pnpm install
-- yarn install
+Avoid alternating between:
+- `npm install`
+- `pnpm install`
+- `yarn install`
 
-trên cùng một workspace nếu repository đã chọn Yarn. Mỗi package manager có cách giải dependency và lockfile riêng. Việc trộn có thể tạo package-lock.json, pnpm-lock.yaml, thay đổi node_modules và khiến CI không tái lập được.
+on the same workspace if the repository has chosen Yarn. Each package manager has its own dependency resolution and lockfile format. Mixing them can generate `package-lock.json`, `pnpm-lock.yaml`, alter `node_modules`, and make CI non-reproducible.
 
-### 5.3. Không xóa lockfile để chữa cháy
+### 5.3. Do Not Delete the Lockfile as a Quick Fix
 
-yarn.lock là bản ghi chính xác của dependency graph. Xóa nó có thể kéo về phiên bản transitive mới và tạo một tập lỗi khác. Chỉ cập nhật lockfile khi có thay đổi dependency có chủ đích, được review và kiểm thử.
+`yarn.lock` is the exact record of the dependency graph. Deleting it can pull in new transitive versions and introduce a different set of errors. Only update the lockfile when making intentional dependency changes that are reviewed and tested.
 
-## 6. Lỗi Node engine hoặc runtime không phù hợp
+## 6. Node Engine or Runtime Mismatch Errors
 
-### Triệu chứng
+### Symptoms
 
-- The engine "node" is incompatible.
-- Unsupported engine.
-- Package yêu cầu Node mới hơn hoặc cũ hơn.
-- Script build lỗi ở API runtime hoặc syntax không hỗ trợ.
+- `The engine "node" is incompatible.`
+- `Unsupported engine.`
+- A package requires a newer or older Node version.
+- Build scripts fail on unsupported runtime APIs or syntax.
 
-### Chẩn đoán
+### Diagnosis
 
-1. Lấy phiên bản thực từ node --version.
-2. Lấy đường dẫn thực từ node -p "process.execPath".
-3. Đọc engines.node trong root và package gây lỗi.
-4. Đối chiếu file version pin và CI.
-5. Xác định terminal/IDE có dùng cùng Node hay không.
+1. Get the actual version from `node --version`.
+2. Get the actual executable path from `node -p "process.execPath"`.
+3. Read `engines.node` in the root and in the failing package.
+4. Cross-check version pin files and CI.
+5. Determine whether the terminal/IDE is using the same Node binary.
 
-### Cách xử lý
+### Resolution
 
-- Chuyển sang Node version được repository pin hoặc nằm trong dải hỗ trợ.
-- Mở terminal mới, kiểm tra lại node --version và process.execPath.
-- Chạy install bất biến theo đúng Yarn.
-- Chạy lại build/test của workspace bị ảnh hưởng.
+- Switch to the Node version pinned by the repository or within the supported range.
+- Open a new terminal and re-verify `node --version` and `process.execPath`.
+- Run an immutable install with the proper Yarn version.
+- Re-run build/tests for the affected workspaces.
 
-Không dùng --ignore-engines như cách sửa mặc định. Bỏ qua engine check chỉ che cảnh báo; native module hoặc code vẫn có thể không chạy trên runtime đó.
+Do not use `--ignore-engines` as a default fix. Skipping the engine check only hides the warning; native modules or code may still fail to run on that runtime.
 
-## 7. Lỗi Yarn version hoặc Corepack
+## 7. Yarn Version or Corepack Errors
 
-### Triệu chứng
+### Symptoms
 
-- This project is configured to use ...
-- Required package manager ...
-- The project requires Yarn ...
-- yarn --version khác packageManager.
-- corepack gọi một Yarn khác với bản mong muốn.
+- `This project is configured to use ...`
+- `Required package manager ...`
+- `The project requires Yarn ...`
+- `yarn --version` differs from `packageManager`.
+- `corepack` invokes a different Yarn than expected.
 
-### Chẩn đoán
+### Diagnosis
 
-Kiểm tra:
+Check:
 
 ~~~bash
 node --version
@@ -296,233 +296,233 @@ corepack --version
 yarn --version
 ~~~
 
-Sau đó xem packageManager và .yarnrc.yml. Nếu có yarnPath, xác minh file trong .yarn/releases tồn tại và đúng với repository.
+Next, inspect `packageManager` and `.yarnrc.yml`. If `yarnPath` is set, verify that the file under `.yarn/releases` exists and matches the repository.
 
-### Cách xử lý
+### Resolution
 
-- Dùng Corepack hoặc cơ chế toolchain mà repository quy định.
-- Đảm bảo packageManager trùng phiên bản được nhóm pin.
-- Nếu yarnPath được cấu hình, giữ file release tương ứng trong repository.
-- Mở terminal mới sau khi thay đổi shim/PATH.
-- Chạy lại install bất biến.
+- Use Corepack or the toolchain mechanism specified by the repository.
+- Ensure `packageManager` matches the team-pinned version.
+- If `yarnPath` is configured, keep the corresponding release file in the repository.
+- Open a new terminal after changing shims/PATH.
+- Re-run immutable install.
 
-Nếu Yarn shim cũ vẫn đứng trước Corepack trong PATH, xác định binary bằng where.exe yarn hoặc which -a yarn và sửa PATH. Đừng thay lockfile để xử lý lỗi PATH.
+If an older Yarn shim still precedes Corepack in PATH, locate the binary using `where.exe yarn` or `which -a yarn` and fix PATH. Do not modify the lockfile to work around a PATH issue.
 
-## 8. Lỗi peer dependency và dependency conflict
+## 8. Peer Dependency and Dependency Conflict Errors
 
-### Triệu chứng
+### Symptoms
 
-- YN0002 hoặc thông báo peer dependency không được cung cấp.
-- YN0060 hoặc peer dependency không tương thích.
-- ERESOLVE unable to resolve dependency tree khi công cụ npm bị dùng nhầm.
-- Build báo hai package yêu cầu các phiên bản React, TypeScript hoặc thư viện chung khác nhau.
+- `YN0002` or messages about a missing peer dependency.
+- `YN0060` or incompatible peer dependency messages.
+- `ERESOLVE unable to resolve dependency tree` when npm tooling is accidentally invoked.
+- Build reports two packages requiring different versions of React, TypeScript, or a shared library.
 
-### Chẩn đoán
+### Diagnosis
 
-Với Yarn Berry, dùng:
+With Yarn Berry, use:
 
 ~~~bash
 yarn explain peer-requirements
 ~~~
 
-Tìm package được yêu cầu bởi workspace nào:
+Find which workspace requires the package:
 
 ~~~bash
 yarn why <package-name>
 ~~~
 
-Với Backstage, kiểm tra các package @backstage/* có đang theo cùng release line hay không. Một plugin mới hơn có thể kéo peer requirement không tương thích với core packages cũ.
+With Backstage, verify whether `@backstage/*` packages are following the same release line. A newer plugin may pull in peer requirements incompatible with older core packages.
 
-### Cách xử lý
+### Resolution
 
-1. Xác định package khai báo peer dependency.
-2. Xác định workspace đang cung cấp package đó.
-3. Kiểm tra phiên bản package và dải peer dependency.
-4. Dùng phiên bản tương thích với release Backstage hiện tại.
-5. Cập nhật manifest và lockfile có chủ đích.
-6. Chạy lại yarn install và build package liên quan.
+1. Identify the package declaring the peer dependency.
+2. Identify the workspace providing that package.
+3. Check the package version and peer dependency range.
+4. Use a version compatible with the current Backstage release.
+5. Intentionally update the manifest and lockfile.
+6. Re-run `yarn install` and build the relevant packages.
 
-Không dùng --legacy-peer-deps, --force hoặc resolutions rộng chỉ để làm biến mất cảnh báo. Các cách đó có thể cài được nhưng tạo runtime graph không được hỗ trợ. Nếu phải dùng resolutions, giới hạn đúng package, ghi lý do và có test chứng minh tương thích.
+Do not use `--legacy-peer-deps`, `--force`, or broad `resolutions` just to make warnings disappear. Those approaches may allow installation to finish while producing an unsupported runtime graph. If `resolutions` must be used, scope them to the exact package, document the reason, and include tests proving compatibility.
 
-## 9. Lỗi phiên bản các package Backstage không đồng bộ
+## 9. Unsynchronized Backstage Package Versions
 
-Backstage có nhiều package @backstage/* được phát hành theo các release line. Việc tự nâng một plugin hoặc package core mà bỏ qua các package liên quan có thể gây lỗi type, peer dependency hoặc runtime API.
+Backstage publishes many `@backstage/*` packages in coordinated release lines. Upgrading a single plugin or core package while ignoring related packages can cause type errors, peer dependency issues, or runtime API mismatches.
 
-### Kiểm tra
+### Check
 
-Chạy từ root:
+Run from the root:
 
 ~~~bash
 yarn backstage-cli versions:check
 ~~~
 
-Đọc danh sách package bị lệch và xác định chúng thuộc workspace nào. Kiểm tra package.json của root, packages/app, packages/backend và plugin liên quan.
+Read the list of mismatched packages and identify which workspaces own them. Inspect `package.json` in the root, `packages/app`, `packages/backend`, and the relevant plugins.
 
-### Khắc phục
+### Remediation
 
-- Dùng bộ package tương thích với release Backstage của repository.
-- Theo dõi hướng dẫn nâng cấp khi thay đổi release line.
-- Không tự ghép phiên bản mới nhất của từng @backstage/*.
-- Review thay đổi manifest và lockfile cùng nhau.
-- Build frontend/backend và chạy test của plugin sau khi cập nhật.
+- Use a package set compatible with the repository's Backstage release.
+- Follow the upgrade guide when changing release lines.
+- Do not manually mix and match the latest versions of individual `@backstage/*` packages.
+- Review manifest and lockfile changes together.
+- Build frontend/backend and run plugin tests after updating.
 
-Nếu CLI không chạy vì install chưa hoàn tất, giải quyết Node/Yarn/lockfile trước, sau đó mới chạy versions check.
+If the CLI cannot run because installation is incomplete, resolve Node/Yarn/lockfile issues first, then run the versions check.
 
-## 10. Lỗi workspace hoặc chạy sai thư mục
+## 10. Workspace Errors or Running in the Wrong Directory
 
-### Triệu chứng
+### Symptoms
 
-- Workspace not found.
-- Package không được resolve dù đã khai báo dependency.
-- Lệnh install tạo lockfile hoặc node_modules ở thư mục con.
-- Script không tìm thấy package hoặc Backstage CLI.
+- `Workspace not found.`
+- A package is not resolved despite being declared as a dependency.
+- `install` creates a lockfile or `node_modules` in a subdirectory.
+- Scripts cannot find a package or the Backstage CLI.
 
-### Chẩn đoán
+### Diagnosis
 
-Kiểm tra workspaces trong root package.json. Xác nhận package bị lỗi có name đúng và được pattern workspace bao phủ. Với Yarn Berry, có thể liệt kê workspace:
+Inspect `workspaces` in the root `package.json`. Confirm that the failing package has a valid `name` and is covered by a workspace pattern. With Yarn Berry, list workspaces:
 
 ~~~bash
 yarn workspaces list
 ~~~
 
-Kiểm tra terminal đang đứng tại root:
+Verify that the terminal is at the root:
 
 ~~~bash
 node -p "require('./package.json').name"
 ~~~
 
-### Cách xử lý
+### Resolution
 
-- Chạy install từ workspace root.
-- Sửa workspace glob nếu package mới chưa được đưa vào.
-- Khai báo dependency ở đúng workspace cần sử dụng.
-- Dùng tên package trong workspace thay vì đường dẫn hoặc phiên bản local không rõ nguồn.
-- Chạy lại install bất biến sau khi chỉnh manifest.
+- Run install from the workspace root.
+- Fix the workspace glob if a newly added package is not yet included.
+- Declare dependencies in the exact workspace that uses them.
+- Reference workspace packages by package name rather than local paths or unverified local versions.
+- Re-run immutable install after editing manifests.
 
-Không thêm dependency vào root chỉ vì package con đang báo thiếu. Đặt dependency tại workspace thực sự import nó, trừ khi repository có quy ước khác.
+Do not add a dependency to the root just because a child package reports it missing. Place the dependency in the workspace that actually imports it, unless the repository follows a different convention.
 
-## 11. Lỗi lockfile không đồng bộ
+## 11. Out-of-Sync Lockfile Errors
 
-### Triệu chứng
+### Symptoms
 
-- The lockfile would have been modified by this install.
-- YN0028: The lockfile would have been modified.
-- Install trên máy cá nhân thành công nhưng CI thất bại.
-- yarn.lock thay đổi dù không ai chủ ý nâng dependency.
+- `The lockfile would have been modified by this install.`
+- `YN0028: The lockfile would have been modified.`
+- Install succeeds locally on a developer's machine but fails in CI.
+- `yarn.lock` changes even though nobody intended to upgrade dependencies.
 
-### Nguyên nhân thường gặp
+### Common Causes
 
-- Dùng sai phiên bản Yarn.
-- Chạy install bằng npm hoặc Yarn khác phiên bản.
-- package.json đã thay đổi nhưng lockfile chưa được cập nhật.
-- Merge conflict được giải quyết sai trong yarn.lock.
-- Khác biệt cấu hình registry hoặc optional dependency theo platform.
-- Workspace root không đúng.
+- Using the wrong Yarn version.
+- Running install with npm or a different Yarn version.
+- `package.json` changed without updating the lockfile.
+- Merge conflicts resolved incorrectly in `yarn.lock`.
+- Differences in registry configuration or platform-specific optional dependencies.
+- Wrong workspace root.
 
-### Cách xử lý
+### Resolution
 
-1. Xác minh Node và Yarn trùng với CI.
-2. Xác minh cùng thư mục root và cùng cấu hình registry.
-3. Xem diff package.json, workspace manifests và yarn.lock.
-4. Kiểm tra lockfile sau merge có đúng cấu trúc và không còn conflict marker.
-5. Chỉ chạy install không immutable trong nhánh làm thay đổi dependency có chủ đích.
-6. Review diff lockfile rồi commit cùng manifest.
+1. Verify Node and Yarn match CI.
+2. Verify the same root directory and same registry configuration.
+3. Inspect the diff of `package.json`, workspace manifests, and `yarn.lock`.
+4. Verify the lockfile after a merge is structurally valid and has no remaining conflict markers.
+5. Only run a non-immutable install on a branch making intentional dependency changes.
+6. Review the lockfile diff and commit it together with the manifest.
 
-Khi chỉ muốn xác minh trạng thái, dùng --immutable hoặc --frozen-lockfile; không dùng install thường để âm thầm sửa lockfile.
+When you only want to verify state, use `--immutable` or `--frozen-lockfile`; do not run a regular install that silently mutates the lockfile.
 
-## 12. Lỗi registry, proxy, DNS hoặc TLS
+## 12. Registry, Proxy, DNS, or TLS Errors
 
-### Triệu chứng
+### Symptoms
 
-- ECONNRESET, ETIMEDOUT, ENOTFOUND.
-- CERT_HAS_EXPIRED, SELF_SIGNED_CERT_IN_CHAIN.
-- 401 Unauthorized, 403 Forbidden, 404 Not Found.
-- Không tải được package từ npm registry hoặc private registry.
+- `ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND`.
+- `CERT_HAS_EXPIRED`, `SELF_SIGNED_CERT_IN_CHAIN`.
+- `401 Unauthorized`, `403 Forbidden`, `404 Not Found`.
+- Unable to download packages from the npm registry or a private registry.
 
-### Chẩn đoán
+### Diagnosis
 
-Kiểm tra registry đang cấu hình:
+Check the configured registry:
 
 ~~~bash
 yarn config get registry
 npm config get registry
 ~~~
 
-Kiểm tra proxy và certificate configuration theo hướng dẫn của tổ chức. Đảm bảo terminal có thể phân giải DNS và truy cập registry từ mạng hiện tại.
+Verify proxy and certificate configuration according to your organization's guidelines. Ensure the terminal can resolve DNS and reach the registry from the current network.
 
-Phân biệt:
-- ENOTFOUND: DNS hoặc hostname.
-- ETIMEDOUT/ECONNRESET: mạng, proxy hoặc registry không ổn định.
-- 401/403: token hoặc quyền truy cập.
-- 404: package/version không có ở registry đang truy vấn, hoặc proxy registry chưa đồng bộ.
-- Lỗi certificate: trust chain hoặc proxy TLS inspection.
+Distinguish:
+- `ENOTFOUND`: DNS or hostname issue.
+- `ETIMEDOUT`/`ECONNRESET`: unstable network, proxy, or registry.
+- `401`/`403`: token or access permission issue.
+- `404`: package/version missing from the queried registry, or proxy registry not yet synced.
+- Certificate errors: trust chain or TLS-inspecting proxy.
 
-### Cách xử lý
+### Resolution
 
-- Dùng registry URL và token do tổ chức cung cấp.
-- Kiểm tra .npmrc, .yarnrc.yml và biến môi trường proxy mà không in token ra log.
-- Cập nhật CA certificate theo quy trình IT nếu có TLS inspection.
-- Thử lại khi registry phục hồi; dùng retry có giới hạn.
-- Với private package, xác minh scope registry và quyền của token.
+- Use the registry URL and token provided by your organization.
+- Check `.npmrc`, `.yarnrc.yml`, and proxy environment variables without printing tokens to logs.
+- Update CA certificates via IT procedures if TLS inspection is in place.
+- Retry when the registry recovers; use bounded retries.
+- For private packages, verify registry scope and token permissions.
 
-Không tắt TLS verification bằng strict-ssl=false hoặc NODE_TLS_REJECT_UNAUTHORIZED=0 để làm install thành công. Điều đó làm giảm bảo vệ kết nối và có thể khiến package bị thay thế.
+Do not disable TLS verification with `strict-ssl=false` or `NODE_TLS_REJECT_UNAUTHORIZED=0` to make install succeed. Doing so weakens connection protection and can allow package substitution.
 
-## 13. Lỗi native module và build script
+## 13. Native Module and Build Script Errors
 
-Một số dependency có native extension hoặc cần chạy install/build script. Lỗi có thể xuất hiện sau khi package đã được tải thành công.
+Some dependencies include native extensions or require running install/build scripts. Errors may appear after the package has been downloaded successfully.
 
-### Triệu chứng
+### Symptoms
 
-- node-gyp thất bại.
-- Không tìm thấy Python, compiler hoặc linker.
-- Không có prebuilt binary cho Node ABI/OS/CPU hiện tại.
-- Script postinstall thất bại.
-- Lỗi chỉ xảy ra trên Windows, macOS ARM hoặc Linux image tối giản.
+- `node-gyp` fails.
+- Python, compiler, or linker not found.
+- No prebuilt binary for the current Node ABI/OS/CPU.
+- `postinstall` script fails.
+- Errors occur only on Windows, macOS ARM, or minimal Linux images.
 
-### Chẩn đoán
+### Diagnosis
 
-Ghi lại:
-- Tên native package và phiên bản.
-- Node version và kiến trúc (process.arch).
+Record:
+- Native package name and version.
+- Node version and architecture (`process.arch`).
 - OS/version.
-- Log đầy đủ của node-gyp hoặc build script.
-- Toolchain compiler và Python có sẵn hay không.
+- Full log of `node-gyp` or the build script.
+- Whether compiler toolchain and Python are available.
 
-Lệnh xem runtime:
+Command to inspect the runtime:
 
 ~~~bash
 node -p "JSON.stringify({version: process.version, platform: process.platform, arch: process.arch})"
 ~~~
 
-### Cách xử lý
+### Resolution
 
-- Chọn Node version có prebuilt binary được package hỗ trợ.
-- Cài compiler/build tools và Python theo yêu cầu của package và OS.
-- Kiểm tra package có hỗ trợ kiến trúc máy đang dùng không.
-- Dùng image CI/development có toolchain đã chuẩn hóa.
-- Chạy lại install sau khi toolchain đúng.
+- Choose a Node version with prebuilt binaries supported by the package.
+- Install compiler/build tools and Python as required by the package and OS.
+- Verify whether the package supports the host architecture in use.
+- Use a CI/development image with a standardized toolchain.
+- Re-run install once the toolchain is correct.
 
-Trên Windows, một số package cần Visual Studio C++ Build Tools. Trên macOS, có thể cần Xcode Command Line Tools. Trên Linux, cần compiler, make và thư viện hệ thống tương ứng. Không cài mọi toolchain một cách tùy tiện; đọc lỗi của package cụ thể.
+On Windows, some packages require Visual Studio C++ Build Tools. On macOS, Xcode Command Line Tools may be needed. On Linux, a compiler, `make`, and relevant system libraries are required. Do not install every toolchain indiscriminately; read the error from the specific package.
 
-## 14. Lỗi cache, node_modules và Plug'n'Play
+## 14. Cache, `node_modules`, and Plug'n'Play Errors
 
-### 14.1. Phân biệt cache lỗi với dependency graph lỗi
+### 14.1. Distinguish Corrupted Cache from Dependency Graph Errors
 
-Cache hỏng có thể gây checksum hoặc extraction error, nhưng peer conflict hay engine mismatch không được giải quyết bằng cách xóa cache. Đọc lỗi đầu tiên để xác định đúng nhóm nguyên nhân.
+A corrupted cache can cause checksum or extraction errors, whereas peer conflicts or engine mismatches will not be fixed by clearing the cache. Read the first error to identify the right category.
 
-### 14.2. Xác định linker
+### 14.2. Identify the Linker
 
-Trong .yarnrc.yml, xem:
+In `.yarnrc.yml`, check:
 
 ~~~yaml
 nodeLinker: node-modules
 ~~~
 
-Nếu dùng node-modules, Yarn tạo node_modules. Nếu dùng pnp, Yarn tạo .pnp.cjs và không nhất thiết có node_modules. Không xóa hoặc tạo các file này theo hướng dẫn dành cho linker khác.
+If using `node-modules`, Yarn creates `node_modules`. If using `pnp`, Yarn creates `.pnp.cjs` and does not necessarily create `node_modules`. Do not delete or create these files by following instructions meant for the other linker.
 
-### 14.3. Cách khôi phục có kiểm soát
+### 14.3. Controlled Recovery
 
-Nếu xác định node_modules bị hỏng và repository dùng node-modules linker, có thể xóa thư mục sinh ra rồi cài lại theo lockfile bất biến.
+If you determine `node_modules` is corrupted and the repository uses the `node-modules` linker, you can remove the generated directory and reinstall strictly against the lockfile.
 
 PowerShell:
 
@@ -531,151 +531,151 @@ Remove-Item -Recurse -Force node_modules
 yarn install --immutable
 ~~~
 
-Với Yarn Classic, dùng:
+For Yarn Classic, use:
 
 ~~~powershell
 yarn install --frozen-lockfile
 ~~~
 
-Trên macOS/Linux, chỉ xóa node_modules ở root hoặc workspace bị ảnh hưởng sau khi đã xác nhận đường dẫn và linker; sau đó chạy lệnh install tương ứng. Không xóa yarn.lock, .yarn/releases, .yarnrc.yml hoặc .pnp.cjs như bước dọn dẹp mặc định.
+On macOS/Linux, only delete `node_modules` at the root or affected workspace after confirming the path and linker; then run the corresponding install command. Do not delete `yarn.lock`, `.yarn/releases`, `.yarnrc.yml`, or `.pnp.cjs` as a default cleanup step.
 
-Với Yarn Berry, yarn install --check-cache có thể giúp xác minh cache và checksum. Chỉ dùng khi phù hợp với phiên bản Yarn và chính sách repository. Không xóa cache dùng chung nếu chưa xác định phạm vi ảnh hưởng.
+With Yarn Berry, `yarn install --check-cache` can help verify the cache and checksums. Use it only when appropriate for the Yarn version and repository policy. Do not delete a shared cache without determining the scope of impact.
 
-## 15. Cách đọc log để tìm lỗi gốc
+## 15. Reading Logs to Find the Root Error
 
-Khi log dài, tìm **lỗi đầu tiên làm tiến trình thất bại**, không chỉ dòng cuối như Command failed with exit code 1.
+When logs are long, locate the **first error that caused the process to fail**, not just the final line such as `Command failed with exit code 1`.
 
-Đọc theo thứ tự:
+Read in order:
 
-1. Lệnh và working directory.
+1. Command and working directory.
 2. Node/Yarn version.
-3. Package/workspace đang được xử lý.
-4. HTTP status hoặc error code đầu tiên.
-5. Dependency chain hoặc peer requirement.
-6. Native build script và compiler output.
-7. Stack trace của script.
+3. Package/workspace being processed.
+4. First HTTP status or error code.
+5. Dependency chain or peer requirement.
+6. Native build script and compiler output.
+7. Script stack trace.
 
-Một số dòng warning không nhất thiết là nguyên nhân. Nếu install hoàn tất và chỉ có warning không chặn, không tự nâng hàng loạt dependency để loại bỏ warning. Ghi lại warning và đánh giá riêng.
+Some warning lines are not necessarily the cause. If install finishes with only non-blocking warnings, do not bulk-upgrade dependencies just to eliminate warnings. Record the warnings and evaluate them separately.
 
-### 15.1. Phân loại nhanh
+### 15.1. Quick Classification
 
-| Log hoặc mã lỗi | Nhóm nguyên nhân cần kiểm tra trước |
+| Log or Error Code | Primary Cause Category to Check First |
 |---|---|
-| YN0002, YN0060 | Peer dependency |
-| YN0028 | Lockfile không khớp immutable install |
-| YN0001 kèm lỗi HTTP | Registry, network hoặc auth |
-| Unsupported engine | Node/Yarn engine mismatch |
-| Workspace not found | Root hoặc workspace manifest |
-| node-gyp, compiler error | Native build toolchain |
-| Cannot find module sau install | Linker, workspace dependency hoặc build output |
-| CERT_* | Certificate trust/TLS |
+| `YN0002`, `YN0060` | Peer dependency |
+| `YN0028` | Lockfile mismatch during immutable install |
+| `YN0001` with HTTP error | Registry, network, or auth |
+| `Unsupported engine` | Node/Yarn engine mismatch |
+| `Workspace not found` | Root or workspace manifest |
+| `node-gyp`, compiler error | Native build toolchain |
+| `Cannot find module` after install | Linker, workspace dependency, or build output |
+| `CERT_*` | Certificate trust/TLS |
 
-Mã lỗi có thể khác giữa các Yarn release; đọc nội dung lỗi và package gây lỗi cùng với mã.
+Error codes may vary between Yarn releases; read the error message and offending package alongside the code.
 
-## 16. Quy trình phục hồi theo thứ tự
+## 16. Ordered Recovery Procedure
 
-Dùng quy trình này để tránh thay đổi nhiều biến cùng lúc:
+Follow this workflow to avoid changing multiple variables at once:
 
-1. **Dừng thay đổi:** không xóa lockfile hoặc thêm resolutions ngay khi thấy install fail.
-2. **Ghi evidence:** lưu lệnh, working directory và log đầy đủ.
-3. **Xác minh root:** tìm đúng workspace root và lockfile.
-4. **Xác minh Node:** đối chiếu engines.node, version pin và CI.
-5. **Xác minh Yarn:** đối chiếu packageManager, Corepack và Yarn config.
-6. **Kiểm tra mạng:** xác minh registry, proxy, token và CA khi log cho thấy lỗi tải package.
-7. **Kiểm tra graph:** xem peer dependency, package version và workspace ownership.
-8. **Kiểm tra native build:** xác minh Node ABI, OS/CPU và compiler nếu package có native code.
-9. **Sửa một nguyên nhân:** thay runtime, toolchain, registry hoặc manifest theo evidence.
-10. **Cài bất biến:** dùng lệnh tương ứng Yarn version để bảo đảm lockfile không tự đổi.
-11. **Kiểm tra Backstage:** chạy versions check, build và test phù hợp.
-12. **Ghi kết quả:** lưu thay đổi, log và lý do để CI/đồng đội tái lập được.
+1. **Stop mutating:** do not delete the lockfile or add `resolutions` immediately upon seeing install fail.
+2. **Capture evidence:** save the command, working directory, and full log.
+3. **Verify root:** locate the correct workspace root and lockfile.
+4. **Verify Node:** cross-check `engines.node`, version pins, and CI.
+5. **Verify Yarn:** cross-check `packageManager`, Corepack, and Yarn config.
+6. **Check network:** verify registry, proxy, token, and CA when logs show package download failures.
+7. **Check graph:** examine peer dependencies, package versions, and workspace ownership.
+8. **Check native build:** verify Node ABI, OS/CPU, and compiler if a package contains native code.
+9. **Fix one cause:** adjust runtime, toolchain, registry, or manifest based on evidence.
+10. **Run immutable install:** use the command matching the Yarn version to ensure the lockfile does not mutate unexpectedly.
+11. **Verify Backstage:** run versions check, build, and relevant tests.
+12. **Record outcome:** document changes, logs, and rationale so CI and teammates can reproduce it.
 
-Nếu một bước chưa xác định được nguyên nhân, giữ trạng thái lỗi và thu thập thêm evidence. Không chuyển sang nhiều cách sửa cùng lúc vì sẽ làm mất khả năng xác định nguyên nhân gốc.
+If a step has not identified the cause, preserve the failing state and gather more evidence. Do not apply multiple fixes simultaneously, as that destroys the ability to pinpoint the root cause.
 
-## 17. Ví dụ: Backstage install chạy ở local nhưng fail trên CI
+## 17. Example: Backstage Install Works Locally but Fails in CI
 
-Một developer cài dependency thành công ở máy cá nhân. CI lại báo Unsupported engine và lockfile muốn thay đổi.
+A developer installs dependencies successfully on their personal machine. However, CI reports `Unsupported engine` and wants to modify the lockfile.
 
-Bằng chứng ban đầu:
+Initial evidence:
 
-| Thuộc tính | Local | CI |
+| Attribute | Local | CI |
 |---|---|---|
-| Node | Phiên bản nằm trong dải project | Phiên bản mới hơn dải project |
-| Yarn | Khớp packageManager | Yarn global khác phiên bản |
-| Install | Không immutable | CI dùng immutable |
-| Lockfile | Không đổi | Install yêu cầu đổi lockfile |
+| Node | Version within project range | Version newer than project range |
+| Yarn | Matches `packageManager` | Global Yarn of a different version |
+| Install | Non-immutable | CI uses immutable |
+| Lockfile | Unchanged | Install requires lockfile update |
 
-Cách xử lý:
+Resolution:
 
-1. Đọc engines.node và packageManager ở root.
-2. Cấu hình CI dùng đúng Node version đã pin.
-3. Dùng Corepack hoặc toolchain chính thức để chạy đúng Yarn.
-4. Xác minh CI chạy từ root repository.
-5. Chạy lại install immutable.
-6. Nếu lockfile vẫn muốn thay đổi, kiểm tra manifest và cấu hình registry giữa local/CI.
-7. Sau khi install thành công, chạy yarn backstage-cli versions:check và build các workspace liên quan.
+1. Read `engines.node` and `packageManager` at the root.
+2. Configure CI to use the exact pinned Node version.
+3. Use Corepack or the official toolchain to run the exact Yarn version.
+4. Verify CI runs from the repository root.
+5. Re-run immutable install.
+6. If the lockfile still wants to change, inspect manifests and registry configuration differences between local and CI.
+7. After install succeeds, run `yarn backstage-cli versions:check` and build the relevant workspaces.
 
-Không sửa engines hoặc regenerate lockfile chỉ để làm CI xanh khi chưa xác định vì sao local và CI khác nhau.
+Do not edit `engines` or regenerate the lockfile just to turn CI green without understanding why local and CI differ.
 
-## 18. Ví dụ: lỗi peer dependency sau khi thêm plugin
+## 18. Example: Peer Dependency Error After Adding a Plugin
 
-Một nhóm thêm plugin Backstage mới. yarn install báo peer dependency không tương thích với package core hiện tại.
+A team adds a new Backstage plugin. `yarn install` reports incompatible peer dependencies against the current core packages.
 
-Quy trình:
+Procedure:
 
-1. Dùng yarn why để xác định plugin và dependency chain.
-2. Dùng yarn explain peer-requirements nếu đang dùng Yarn Berry.
-3. Đọc peer range trong package plugin.
-4. Chạy yarn backstage-cli versions:check khi dependency graph đã cài được.
-5. Chọn plugin release tương thích với Backstage release hiện tại hoặc lập kế hoạch nâng cấp đồng bộ.
-6. Cập nhật manifest và lockfile có chủ đích.
-7. Build frontend/backend và chạy test của plugin.
+1. Use `yarn why` to identify the plugin and dependency chain.
+2. Use `yarn explain peer-requirements` if using Yarn Berry.
+3. Read the peer range in the plugin package.
+4. Run `yarn backstage-cli versions:check` once the dependency graph is installable.
+5. Select a plugin release compatible with the current Backstage release, or plan a coordinated upgrade.
+6. Intentionally update manifests and the lockfile.
+7. Build frontend/backend and run the plugin's tests.
 
-Nếu plugin không hỗ trợ release Backstage hiện tại, hoãn plugin hoặc nâng cấp theo một thay đổi có kiểm soát. Không ép cài bằng --force rồi coi đó là tương thích.
+If the plugin does not support the current Backstage release, defer the plugin or upgrade in a controlled change. Do not force-install with `--force` and treat it as compatible.
 
-## 19. Xác minh sau khi khắc phục
+## 19. Post-Fix Verification
 
-Một lần yarn install thành công chưa chứng minh môi trường đã đúng. Xác minh:
+A single successful `yarn install` does not prove the environment is right. Verify:
 
-- node --version đúng với project.
-- yarn --version đúng với packageManager hoặc toolchain pin.
-- Install bất biến hoàn tất mà không thay lockfile.
-- Không có package manager khác tạo lockfile ngoài dự kiến.
-- yarn backstage-cli versions:check không còn báo lệch phiên bản không được giải thích.
-- Frontend và backend build thành công.
-- Plugin/workspace liên quan chạy test.
-- CI dùng cùng Node/Yarn và install strategy.
-- Thay đổi cấu hình hoặc lockfile được review và commit rõ ràng.
+- `node --version` matches the project.
+- `yarn --version` matches `packageManager` or the toolchain pin.
+- Immutable install completes without modifying the lockfile.
+- No other package manager has created unexpected lockfiles.
+- `yarn backstage-cli versions:check` no longer reports unexplained version skew.
+- Frontend and backend build cleanly.
+- Relevant plugin/workspace tests pass.
+- CI uses the same Node/Yarn and install strategy.
+- Config or lockfile changes are clearly reviewed and committed.
 
-Nếu dự án dùng Plug'n'Play, xác minh IDE, test runner và script đã được cấu hình hỗ trợ PnP. Nếu dùng node-modules linker, xác minh không còn package bị resolve từ một node_modules cũ ngoài repository.
+If the project uses Plug'n'Play, verify that the IDE, test runner, and scripts are configured for PnP. If using the `node-modules` linker, verify that packages are not resolving from a stale `node_modules` outside the repository.
 
-## 20. Checklist phòng ngừa tái diễn
+## 20. Recurrence Prevention Checklist
 
-### Chuẩn hóa toolchain
+### Standardize the Toolchain
 
-- [ ] Pin Node version bằng cơ chế được nhóm chọn.
-- [ ] Khai báo Yarn version trong packageManager khi repository dùng Corepack.
-- [ ] Commit file cấu hình Yarn và release binary cần thiết theo chính sách dự án.
-- [ ] Dùng cùng Node/Yarn trong local, CI và container build.
-- [ ] Ghi rõ lệnh install cho Yarn Classic hoặc Berry.
+- [ ] Pin the Node version using the mechanism chosen by the team.
+- [ ] Declare the Yarn version in `packageManager` when the repository uses Corepack.
+- [ ] Commit Yarn config files and required release binaries per project policy.
+- [ ] Use the same Node/Yarn across local, CI, and container builds.
+- [ ] Document the exact install command for Yarn Classic or Berry.
 
-### Quản lý dependency
+### Dependency Management
 
-- [ ] Dùng một package manager và một lockfile có thẩm quyền.
-- [ ] Chạy install bất biến trong CI.
-- [ ] Giữ các package Backstage tương thích cùng release line.
-- [ ] Review peer dependency trước khi thêm plugin.
-- [ ] Chỉ thêm resolutions có phạm vi hẹp và có lý do.
+- [ ] Use one package manager and one authoritative lockfile.
+- [ ] Run immutable installs in CI.
+- [ ] Keep Backstage packages aligned on a compatible release line.
+- [ ] Review peer dependencies before adding plugins.
+- [ ] Only add `resolutions` with a narrow scope and documented rationale.
 
-### Vận hành và bảo mật
+### Operations and Security
 
-- [ ] Dùng registry, proxy và CA certificate do tổ chức quản lý.
-- [ ] Không tắt TLS verification để chữa lỗi mạng.
-- [ ] Không đưa token hoặc secret vào log.
-- [ ] Chuẩn hóa toolchain native trong CI image khi cần.
-- [ ] Lưu log và evidence của thay đổi dependency.
+- [ ] Use organization-managed registries, proxies, and CA certificates.
+- [ ] Do not disable TLS verification to work around network errors.
+- [ ] Do not expose tokens or secrets in logs.
+- [ ] Standardize the native toolchain in CI images when needed.
+- [ ] Preserve logs and evidence for dependency changes.
 
-### Nguyên tắc chẩn đoán
+### Diagnostic Principle
 
-Luôn bắt đầu bằng việc xác định **đúng repository root, đúng Node, đúng Yarn và đúng lockfile**. Sau đó phân loại lỗi theo engine, peer dependency, workspace, registry, native build hoặc cache. Sửa nguyên nhân có bằng chứng, cài lại theo chế độ bất biến và kiểm tra Backstage CLI/build/test trước khi kết luận môi trường đã phục hồi.
+Always start by confirming the **right repository root, right Node, right Yarn, and right lockfile**. Then classify the error by engine, peer dependency, workspace, registry, native build, or cache. Fix the evidence-backed cause, reinstall in immutable mode, and verify Backstage CLI/build/tests before concluding the environment is recovered.
 
-Không dùng việc xóa lockfile, bỏ qua engine, ép peer dependency hoặc tắt TLS như thao tác sửa mặc định. Những cách này có thể che triệu chứng trong khi làm dependency graph khó tái lập và tạo lỗi mới ở CI hoặc production.
+Do not use lockfile deletion, engine bypassing, forced peer dependencies, or TLS disabling as default fixes. Those workarounds mask symptoms while making the dependency graph non-reproducible and creating new failures in CI or production.

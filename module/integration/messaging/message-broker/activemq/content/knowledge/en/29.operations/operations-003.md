@@ -1,138 +1,138 @@
-# Resource limit, JVM heap và dung lượng dự phòng trên đĩa
+# Resource Limits, JVM Heap, and Disk Headroom
 
-> **Chương:** Vận hành  
-> **Phạm vi:** Apache ActiveMQ Classic và Artemis; giới hạn tài nguyên broker, JVM heap, bộ nhớ native/direct, persistent store, paging/temp store và dung lượng trống cần thiết để broker tiếp tục nhận, lưu và giao message an toàn.  
-> **Mục tiêu:** Thiết kế ngân sách RAM/disk có thể kiểm chứng; cấu hình backpressure khi queue tăng; dự báo thời gian đầy đĩa; xây cảnh báo và runbook xử lý trước khi broker bị OOM, hết dung lượng hoặc dừng ghi journal.
+> **Chapter:** Operations  
+> **Scope:** Apache ActiveMQ Classic and Artemis; broker resource limits, JVM heap, native/direct memory, persistent store, paging/temp store, and free disk space needed so the broker can continue accepting, storing, and delivering messages safely.  
+> **Goal:** Design a verifiable RAM/disk budget; configure backpressure when queues grow; forecast time-to-full; build alerts and runbooks to act before the broker hits OOM, runs out of space, or stops writing the journal.
 
-## 1. Khi queue tăng, broker có thể cạn RAM hoặc đĩa theo hai đường khác nhau
+## 1. When Queues Grow, Brokers Can Exhaust RAM or Disk via Two Different Paths
 
-Một hệ thống nhận 4.000 message/giây nhưng consumer chỉ xử lý 3.000 message/giây đang tích lũy backlog. Nếu mỗi message chiếm khoảng 2 KiB trong store, phần chênh lệch 1.000 message/giây làm dữ liệu tăng gần 2 MiB/giây. Một volume còn 30 GiB headroom có thể hết chỗ sau khoảng 4,4 giờ.
+A system receiving 4,000 messages/second while consumers process only 3,000 messages/second accumulates backlog. If each message occupies about 2 KiB in the store, the 1,000 messages/second delta adds nearly 2 MiB/second of data. A volume with 30 GiB of headroom can run out of space in roughly 4.4 hours.
 
-Trong cùng thời gian đó, broker có thể bắt đầu paging hoặc block producer khi ngưỡng memory đạt giới hạn. Nếu chỉ theo dõi JVM heap, đội vận hành có thể bỏ lỡ việc journal/page store đang đầy. Nếu chỉ theo dõi dung lượng filesystem, đội vận hành có thể bỏ lỡ direct memory/native memory tăng tới giới hạn container.
+During the same window, the broker may begin paging or blocking producers when memory thresholds are reached. Monitoring only JVM heap can miss the journal/page store filling up. Monitoring only filesystem usage can miss direct/native memory climbing toward container limits.
 
-Cần quản lý **nhiều ngân sách độc lập nhưng liên quan**:
+Multiple **independent yet interconnected budgets** must be managed:
 
-1. **JVM heap:** object, metadata, connection/session, queue cursor và cấu trúc runtime.
-2. **Broker message memory:** phần bộ nhớ broker cho phép địa chỉ/queue sử dụng trước khi paging hoặc flow control.
-3. **Native/direct memory:** network buffers, direct byte buffers, thread stacks, metaspace, JIT và thư viện native.
-4. **Disk store:** persistent journal, index/bindings, paging, large messages, temp data và log.
-5. **Disk headroom:** khoảng trống còn lại cho backlog, journal compaction/recovery, page files, log, heap dump và thao tác vận hành.
+1. **JVM heap:** objects, metadata, connections/sessions, queue cursors, and runtime structures.
+2. **Broker message memory:** the portion of memory the broker allows addresses/queues to use before paging or flow control.
+3. **Native/direct memory:** network buffers, direct byte buffers, thread stacks, metaspace, JIT, and native libraries.
+4. **Disk store:** persistent journal, index/bindings, paging, large messages, temp data, and logs.
+5. **Disk headroom:** remaining space for backlog, journal compaction/recovery, page files, logs, heap dumps, and operational tasks.
 
-**Giới hạn bộ nhớ của broker không phải hard limit của toàn JVM; giới hạn store không phải dung lượng đĩa có thể dùng hết.** Cấu hình phải để lại phần dự phòng cho các thành phần ngoài con số message payload.
+**The broker's memory limit is not a hard limit for the entire JVM; the store limit is not the entire usable disk capacity.** Configuration must leave headroom for components beyond message payload numbers.
 
-## 2. Phân biệt các lớp bộ nhớ và lưu trữ
+## 2. Distinguishing Memory and Storage Layers
 
-| Thành phần | Chứa gì | Giới hạn/quan sát |
+| Component | Contents | Limit/Observation |
 | --- | --- | --- |
-| JVM heap | Java objects, broker metadata, queue structures, client/session state | -Xmx, heap used/committed, GC |
-| Broker-managed message memory | Message/body/properties đang được broker giữ trong memory working set | Artemis global-max-size/max-size-bytes; Classic memoryUsage/memoryLimit |
+| JVM heap | Java objects, broker metadata, queue structures, client/session state | `-Xmx`, heap used/committed, GC |
+| Broker-managed message memory | Messages/bodies/properties kept in the broker's in-memory working set | Artemis `global-max-size`/`max-size-bytes`; Classic `memoryUsage`/`memoryLimit` |
 | Native/direct memory | Netty/direct buffers, TLS, JNI, metaspace, thread stacks | RSS, Native Memory Tracking, cgroup memory |
-| OS page cache | File pages của journal, paging, KahaDB | Host/cgroup memory accounting, cache pressure |
-| Persistent store | Message journal, bindings/index và transaction records | Artemis journal; Classic KahaDB; broker store usage |
-| Paging/temp/large message | Nội dung được page ra disk, temporary payload hoặc large message data | Artemis paging/large-messages; Classic temp store/cursor files |
-| Logs/heap dumps/snapshots | Chẩn đoán và phục hồi | Filesystem riêng hoặc quota riêng; log rotation |
+| OS page cache | File pages for journal, paging, KahaDB | Host/cgroup memory accounting, cache pressure |
+| Persistent store | Message journal, bindings/index, and transaction records | Artemis journal; Classic KahaDB; broker store usage |
+| Paging/temp/large message | Content paged to disk, temporary payloads, or large message data | Artemis paging/large-messages; Classic temp store/cursor files |
+| Logs/heap dumps/snapshots | Diagnostics and recovery | Separate filesystem or separate quota; log rotation |
 
-### 2.1. JVM heap và broker message budget không phải cùng một số
+### 2.1. JVM Heap and Broker Message Budget Are Not the Same Number
 
-Ví dụ Artemis có -Xmx4G. Mặc định global-max-size được tính bằng khoảng **50% giá trị -Xmx**, tức khoảng 2 GiB cho tổng message memory của các address. Có thể đặt rõ bằng global-max-size để cấu hình ổn định giữa môi trường.
+For example, Artemis has `-Xmx4G`. By default, `global-max-size` is calculated as roughly **50% of `-Xmx`**, about 2 GiB for total message memory across addresses. Setting `global-max-size` explicitly keeps configuration consistent across environments.
 
-global-max-size=2G **không có nghĩa** toàn bộ JVM chỉ dùng tối đa 2 GiB. Heap còn chứa object và metadata ngoài message memory; process còn cần direct/native memory và OS resources.
+`global-max-size=2G` **does not mean** the entire JVM uses at most 2 GiB. The heap also holds objects and metadata beyond message memory; the process also needs direct/native memory and OS resources.
 
-Tương tự, Classic memoryUsage theo dõi broker-managed memory usage để điều tiết producer. Nó không phải bộ giới hạn thay thế -Xmx, và không bao gồm mọi allocation trong JVM.
+Similarly, Classic `memoryUsage` tracks broker-managed memory usage to throttle producers. It is not a limit replacing `-Xmx`, nor does it include every allocation in the JVM.
 
-### 2.2. Heap còn trống không chứng minh direct memory còn đủ
+### 2.2. Free Heap Does Not Prove Sufficient Direct Memory
 
-Một broker có thể có heap tương đối thấp nhưng process RSS/cgroup memory cao do direct buffers, TLS, native memory hoặc page cache. Khi container chạm memory.max, kernel có thể OOM-kill process dù dashboard heap chưa chạm -Xmx.
+A broker can have relatively low heap usage while process RSS/cgroup memory is high due to direct buffers, TLS, native memory, or page cache. When a container hits `memory.max`, the kernel may OOM-kill the process even if the heap dashboard has not reached `-Xmx`.
 
-Ngược lại, heap có thể cao vì cache/object allocation trong khi disk vẫn còn nhiều. Phải quan sát đồng thời:
-- JVM heap used/max và GC pause.
-- Process RSS và container/cgroup memory.
-- Direct buffer pool, metaspace và thread count.
-- Filesystem usage, inode và disk I/O latency.
-- Broker message memory, store/paging usage và queue backlog.
+Conversely, heap may be high due to cache/object allocations while plenty of disk remains. Monitor all of these together:
+- JVM heap used/max and GC pauses.
+- Process RSS and container/cgroup memory.
+- Direct buffer pools, metaspace, and thread count.
+- Filesystem usage, inodes, and disk I/O latency.
+- Broker message memory, store/paging usage, and queue backlog.
 
-## 3. Cơ chế backpressure: điều gì xảy ra khi đạt resource limit?
+## 3. Backpressure Mechanisms: What Happens When Resource Limits Are Hit?
 
-Broker cần có hành vi rõ ràng khi consumer chậm và producer tiếp tục gửi.
+The broker needs explicit behavior when consumers slow down and producers keep sending.
 
-| Hành vi | Broker xử lý khi đạt ngưỡng | Ảnh hưởng producer | Phù hợp khi |
+| Behavior | Broker Action at Threshold | Producer Impact | Suitable When |
 | --- | --- | --- | --- |
-| **PAGE** | Ghi thêm message ra paging store | Producer có thể tiếp tục gửi cho đến ngưỡng disk/page limit | Chấp nhận backlog bền vững trong giới hạn disk đã dự trù |
-| **BLOCK** | Không nhận thêm cho tới khi tài nguyên được giải phóng | send/flow control bị chặn hoặc client chịu backpressure | Không muốn âm thầm bỏ message; producer có thể chờ/retry có giới hạn |
-| **FAIL** | Từ chối message mới | Producer nhận lỗi và phải xử lý retry/quarantine | Muốn lỗi tường minh khi vượt ngân sách |
-| **DROP** | Bỏ message mới theo policy | Có thể không có lỗi cho producer | Chỉ dùng khi contract cho phép mất dữ liệu, ví dụ telemetry best-effort |
+| **PAGE** | Writes excess messages to the paging store | Producers can keep sending until disk/page limits hit | Durable backlog absorption within budgeted disk is acceptable |
+| **BLOCK** | Stops accepting more until resources are freed | `send`/flow control blocks or client experiences backpressure | Silent message drops are unacceptable; producers can wait/retry boundedly |
+| **FAIL** | Rejects new messages | Producer receives errors and must handle retry/quarantine | Explicit failure is desired when exceeding budget |
+| **DROP** | Discards new messages per policy | May produce no error for producer | Only when the contract allows data loss, e.g., best-effort telemetry |
 
-**PAGE không phải “disk vô hạn”.** Nó chuyển áp lực từ memory sang disk. Nếu consumer tiếp tục chậm, page files vẫn tăng và cần page-limit/disk guard.
+**PAGE is not "infinite disk."** It shifts pressure from memory to disk. If consumers stay slow, page files keep growing, requiring `page-limit`/disk guards.
 
-**BLOCK không phải lỗi broker.** Producer bị chặn có thể là backpressure hoạt động đúng. Ứng dụng phải có timeout, deadline và metric để phân biệt broker đang flow-control với thread bị treo vì nguyên nhân khác.
+**BLOCK is not a broker bug.** Blocked producers can mean backpressure is working properly. Applications must have timeouts, deadlines, and metrics to distinguish broker flow control from threads hung for other reasons.
 
-**DROP có nguy cơ mất dữ liệu nghiệp vụ.** Không dùng cho payment/order/audit chỉ để giữ dashboard xanh.
+**DROP risks losing business data.** Do not use it for payments/orders/audits just to keep dashboards green.
 
-## 4. Artemis: giới hạn memory toàn broker và theo từng address
+## 4. Artemis: Broker-Wide and Per-Address Memory Limits
 
-Artemis có hai phạm vi cần cấu hình:
+Artemis has two scopes to configure:
 
-- global-max-size: tổng memory budget cho message trên toàn broker.
-- max-size-bytes/max-size-messages: ngưỡng theo từng address. Khi address đạt ngưỡng, address-full-policy quyết định PAGE/BLOCK/FAIL/DROP.
+- `global-max-size`: total message memory budget across the broker.
+- `max-size-bytes`/`max-size-messages`: per-address threshold. When an address hits the threshold, `address-full-policy` decides PAGE/BLOCK/FAIL/DROP.
 
-Nếu chỉ đặt max-size-bytes cho từng address, tổng nhiều address vẫn có thể vượt ngân sách tổng. Nếu chỉ đặt global limit, một address backlog lớn có thể chiếm phần lớn budget chung. Production thường cần cả hai.
+If only per-address `max-size-bytes` is set, the sum across many addresses can still exceed the overall budget. If only the global limit is set, one address with a large backlog can consume most of the shared budget. Production usually needs both.
 
-### 4.1. Ví dụ broker.xml cho Artemis
+### 4.1. broker.xml Example for Artemis
 
-Đoạn dưới là fragment trong core của broker.xml, không phải file cấu hình hoàn chỉnh:
+The snippet below is a fragment inside `<core>` of `broker.xml`, not a complete configuration file:
 
 ```xml
 <core>
-    <!-- Tổng message-memory budget cho toàn broker.
-         Giá trị này độc lập với -Xmx và native/direct memory. -->
+    <!-- Total message-memory budget for the entire broker.
+         This value is independent of -Xmx and native/direct memory. -->
     <global-max-size>2G</global-max-size>
 
-    <!-- Dừng nhận thêm trước khi filesystem thực sự đầy.
-         Đây là tỷ lệ dung lượng disk đã sử dụng. -->
+    <!-- Stop accepting more before the filesystem actually fills up.
+         This is the percentage of disk space used. -->
     <max-disk-usage>85</max-disk-usage>
 
     <address-settings>
         <address-setting match="orders.#">
-            <!-- Ngưỡng memory của address orders.* -->
+            <!-- Memory threshold for orders.* addresses -->
             <max-size-bytes>512M</max-size-bytes>
             <page-size-bytes>10M</page-size-bytes>
 
-            <!-- Vượt memory threshold: page ra disk. -->
+            <!-- Exceeding memory threshold: page to disk. -->
             <address-full-policy>PAGE</address-full-policy>
 
-            <!-- Không cho riêng address này chiếm paging vô hạn. -->
+            <!-- Prevent this single address from paging indefinitely. -->
             <page-limit-bytes>20G</page-limit-bytes>
             <page-full-policy>FAIL</page-full-policy>
 
-            <!-- Khi disk đạt ngưỡng, backpressure producer. -->
+            <!-- When disk hits threshold, apply backpressure to producers. -->
             <disk-full-policy>BLOCK</disk-full-policy>
         </address-setting>
     </address-settings>
 </core>
 ```
 
-Ý nghĩa và giới hạn:
+Meaning and limits:
 
-- global-max-size tính tổng message bytes theo cách broker quản lý; mặc định tài liệu Artemis mô tả khoảng 50% JVM -Xmx nếu không đặt tường minh.
-- max-size-bytes áp dụng **theo address**, không phải tổng mọi address.
-- address-full-policy=PAGE cho phép message tiếp tục được ghi ra paging store khi address memory đạt ngưỡng.
-- page-limit-bytes giới hạn lượng dữ liệu paging cho address. Tính năng page limit có từ Artemis 2.28.0.
-- page-full-policy=FAIL khiến producer nhận lỗi khi page limit bị vượt, thay vì âm thầm drop message.
-- max-disk-usage=85 là ngưỡng phần trăm disk đã dùng; broker thực hiện disk monitoring và áp dụng disk-full policy.
-- disk-full-policy=BLOCK yêu cầu backpressure khi disk đầy/ngưỡng disk policy bị chạm. Các lựa chọn được hỗ trợ gồm BLOCK, FAIL và DROP.
+- `global-max-size` counts total message bytes as managed by the broker; Artemis documentation describes the default as roughly 50% of JVM `-Xmx` when not set explicitly.
+- `max-size-bytes` applies **per address**, not the sum across all addresses.
+- `address-full-policy=PAGE` allows messages to keep being written to the paging store when address memory reaches the threshold.
+- `page-limit-bytes` caps the amount of paged data for the address. Page limits are available from Artemis 2.28.0.
+- `page-full-policy=FAIL` causes producers to receive an error when the page limit is exceeded instead of silently dropping messages.
+- `max-disk-usage=85` is the percentage of disk used threshold; the broker runs disk monitoring and applies the disk-full policy.
+- `disk-full-policy=BLOCK` triggers backpressure when the disk is full/disk policy threshold is hit. Supported options include BLOCK, FAIL, and DROP.
 
-page-limit-bytes không phải quota toàn filesystem. Nhiều address, journal, large messages, log và dữ liệu ngoài broker vẫn dùng chung volume. Phải tính tổng ngân sách của tất cả thành phần.
+`page-limit-bytes` is not a filesystem-wide quota. Multiple addresses, the journal, large messages, logs, and non-broker data may still share the volume. You must budget the sum of all components.
 
-### 4.2. max-disk-usage và min-disk-free
+### 4.2. max-disk-usage and min-disk-free
 
-Artemis hỗ trợ hai cách đặt ngưỡng disk:
+Artemis supports two ways to set disk thresholds:
 
-- max-disk-usage: phần trăm disk được sử dụng tối đa trước khi policy kích hoạt.
-- min-disk-free: lượng dung lượng trống tối thiểu cần giữ.
+- `max-disk-usage`: maximum percentage of disk used before policy triggers.
+- `min-disk-free`: minimum free space to retain.
 
-Nếu cả hai được cấu hình, min-disk-free được ưu tiên. Ví dụ, trên volume 500 GiB, đặt min-disk-free=100GiB có nghĩa broker bắt đầu áp dụng disk policy khi free space xuống dưới 100 GiB, tương đương khoảng 400 GiB đã dùng.
+If both are configured, `min-disk-free` takes precedence. For example, on a 500 GiB volume, setting `min-disk-free=100GiB` means the broker starts applying disk policy when free space drops below 100 GiB, roughly equivalent to 400 GiB used.
 
-Nếu dùng min-disk-free, đặt ở core theo configuration reference của phiên bản broker:
+If using `min-disk-free`, place it inside `<core>` per the broker version's configuration reference:
 
 ```xml
 <core>
@@ -140,47 +140,47 @@ Nếu dùng min-disk-free, đặt ở core theo configuration reference của ph
 </core>
 ```
 
-Đây là **một phương án thay thế** cho ngưỡng phần trăm trong ví dụ trước. Chọn một chính sách dễ giải thích với dung lượng volume thực tế; đừng sao chép cả hai mà không hiểu ưu tiên cấu hình.
+This is **an alternative** to the percentage threshold in the previous example. Pick one policy that is easy to reason about given actual volume size; do not copy both without understanding configuration precedence.
 
-### 4.3. Chọn policy theo loại message
+### 4.3. Choosing Policy by Message Type
 
-| Destination | Ví dụ policy | Lý do |
+| Destination | Policy Example | Rationale |
 | --- | --- | --- |
-| orders.# | PAGE + page limit + FAIL khi page full | Có thể hấp thụ backlog có giới hạn, sau đó báo lỗi rõ |
-| telemetry.# best-effort | Có thể DROP nếu business contract chấp nhận | Tránh telemetry làm cạn broker, nhưng phải ghi nhận số bị drop |
-| commands.# cần phản hồi nhanh | BLOCK hoặc FAIL theo SLA | Backpressure sớm, không kéo dài backlog vô hạn |
-| audit.# | PAGE + giới hạn disk và cảnh báo nghiêm ngặt | Không drop; cần retention, archive và quy trình xử lý khi gần đầy |
+| `orders.#` | PAGE + page limit + FAIL when page full | Can absorb bounded backlog, then returns explicit errors |
+| `telemetry.#` best-effort | Can DROP if business contract accepts | Prevents telemetry from exhausting the broker, while tracking drop count |
+| `commands.#` needing fast feedback | BLOCK or FAIL per SLA | Early backpressure without growing unbounded backlog |
+| `audit.#` | PAGE + disk limit and strict alerts | Never drop; requires retention, archiving, and near-full procedures |
 
-Không có một policy tối ưu cho mọi address. Chọn theo **mức độ mất dữ liệu được phép**, latency budget và khả năng producer chịu backpressure.
+There is no single optimal policy for every address. Choose based on **acceptable data loss**, latency budget, and producer ability to handle backpressure.
 
-### 4.4. Paging vẫn cần giới hạn và giám sát
+### 4.4. Paging Still Needs Limits and Monitoring
 
-Một address có thể giữ page files trong thời gian consumer chậm. Khi consumer bắt đầu xử lý, broker đọc lại dữ liệu từ paging store; hiệu năng phụ thuộc disk read, page size, số queue/subscription và cách consumer request message.
+An address can hold page files while consumers are slow. Once consumers catch up, the broker reads data back from the paging store; performance depends on disk reads, page size, number of queues/subscriptions, and how consumers request messages.
 
-Theo dõi:
-- Address message count và size.
-- Paging state/page files và page store size.
-- Consumer count, delivering count và dequeue rate.
-- Disk free, IOPS, read/write latency.
-- Số producer bị block hoặc nhận exception.
+Monitor:
+- Address message count and size.
+- Paging state/page files and page store size.
+- Consumer count, delivering count, and dequeue rate.
+- Free disk, IOPS, and read/write latency.
+- Count of blocked producers or exceptions received.
 
-Không kết luận broker “còn nhiều RAM nên an toàn” khi paging volume đã gần đầy.
+Do not conclude "the broker has plenty of free RAM so it's safe" when the paging volume is nearly full.
 
-## 5. ActiveMQ Classic: SystemUsage và Producer Flow Control
+## 5. ActiveMQ Classic: SystemUsage and Producer Flow Control
 
-Classic dùng SystemUsage để quản lý ba nhóm tài nguyên chính:
+Classic uses `SystemUsage` to manage three main resource groups:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 | --- | --- |
-| memoryUsage | Ngân sách memory broker dùng cho message, bao gồm giới hạn theo broker |
-| storeUsage | Dung lượng persistent message store, ví dụ KahaDB |
-| tempUsage | Dung lượng temporary store, bao gồm dữ liệu tạm/cursor theo cấu hình |
+| `memoryUsage` | Broker memory budget for messages, including broker-wide limits |
+| `storeUsage` | Persistent message store capacity, e.g., KahaDB |
+| `tempUsage` | Temporary store capacity, including temp data/cursors per configuration |
 
-Khi usage đạt giới hạn, **Producer Flow Control** có thể làm chậm/chặn producer hoặc trả JMSException/ResourceAllocationException tùy cấu hình. Hành vi mặc định thường được hiểu nhầm là producer “treo”, trong khi nó đang đợi tài nguyên được giải phóng.
+When usage reaches its limit, **Producer Flow Control** can slow/block producers or throw `JMSException`/`ResourceAllocationException` depending on configuration. Default blocking behavior is often mistaken for a "hung" producer when it is actually waiting for resources to be freed.
 
-### 5.1. Ví dụ activemq.xml
+### 5.1. activemq.xml Example
 
-Các fragment dưới đây thuộc cấu hình ActiveMQ Classic 5.x:
+The fragments below belong to ActiveMQ Classic 5.x configuration:
 
 ```xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -194,15 +194,15 @@ Các fragment dưới đây thuộc cấu hình ActiveMQ Classic 5.x:
     <systemUsage>
         <systemUsage>
             <memoryUsage>
-                <!-- 50% JVM max heap dành làm broker memory budget. -->
+                <!-- 50% of JVM max heap dedicated as broker memory budget. -->
                 <memoryUsage percentOfJvmHeap="50"/>
             </memoryUsage>
             <storeUsage>
-                <!-- Persistent store limit; thấp hơn dung lượng volume thực. -->
+                <!-- Persistent store limit; lower than actual volume capacity. -->
                 <storeUsage limit="70 gb"/>
             </storeUsage>
             <tempUsage>
-                <!-- Ngân sách cho temporary store. -->
+                <!-- Budget for temporary store. -->
                 <tempUsage limit="10 gb"/>
             </tempUsage>
         </systemUsage>
@@ -221,53 +221,53 @@ Các fragment dưới đây thuộc cấu hình ActiveMQ Classic 5.x:
 </broker>
 ```
 
-Các giá trị 50%, 70 GiB, 10 GiB và 128 MiB chỉ là **ví dụ khởi điểm cho lab**, phải thay bằng ngân sách đã tính từ heap, disk và workload.
+Values 50%, 70 GiB, 10 GiB, and 128 MiB are only **starting lab examples**; replace them with budgets derived from heap, disk, and workload.
 
-- memoryUsage percentOfJvmHeap="50" đặt broker memory budget theo tỷ lệ max heap.
-- storeUsage limit="70 gb" đặt giới hạn persistent store usage. Nó không có nghĩa broker được phép chiếm hết 70 GiB nếu volume còn ít hơn.
-- tempUsage limit="10 gb" tách ngân sách temporary store.
-- producerFlowControl="true" bật flow control cho queue được policy match.
-- memoryLimit="128 mb" đặt giới hạn memory cho mỗi destination queue theo policy.
-- storeUsageHighWaterMark="85" làm producer flow-control theo ngưỡng phần trăm của storeUsage limit đối với policy này.
+- `memoryUsage percentOfJvmHeap="50"` sets the broker memory budget as a percentage of max heap.
+- `storeUsage limit="70 gb"` sets the persistent store usage limit. It does not mean the broker is allowed to take 70 GiB if the volume has less space.
+- `tempUsage limit="10 gb"` separates the temporary store budget.
+- `producerFlowControl="true"` enables flow control for queues matching the policy.
+- `memoryLimit="128 mb"` sets the memory limit per destination queue matching the policy.
+- `storeUsageHighWaterMark="85"` triggers producer flow control at a percentage threshold of `storeUsage` limit for this policy.
 
-Nếu producerFlowControl=false, broker có thể tiếp tục ghi message vào store để tránh cạn memory nhanh, nhưng **store limit vẫn tồn tại** và producer cuối cùng vẫn có thể bị throttle khi store đầy. Tắt flow control không làm tăng dung lượng đĩa.
+With `producerFlowControl=false`, the broker can keep writing messages to the store to avoid exhausting memory quickly, but the **store limit still exists** and producers may eventually still be throttled when the store fills. Disabling flow control does not increase disk capacity.
 
-### 5.2. Vì sao phải nhìn đồng thời memoryUsage, storeUsage, tempUsage?
+### 5.2. Why Watch memoryUsage, storeUsage, and tempUsage Simultaneously?
 
-Ví dụ:
-- memoryUsage 90%: consumer chậm, message working set/cursor chiếm memory.
-- storeUsage 95%: persistent backlog hoặc dữ liệu KahaDB tăng gần giới hạn.
-- tempUsage 20%: temporary store còn nhiều, nhưng điều đó không giúp persistent store có thêm dung lượng.
+Example:
+- `memoryUsage` 90%: consumers are slow; message working set/cursors fill memory.
+- `storeUsage` 95%: persistent backlog or KahaDB data grows near the limit.
+- `tempUsage` 20%: temporary store has plenty of room, but that gives the persistent store no extra capacity.
 
-Nếu chỉ tăng memoryUsage, persistent store vẫn có thể đầy. Nếu chỉ tăng storeUsage, JVM có thể OOM trước khi chạm store limit. Ngân sách phải được đặt đồng bộ với nhau và với filesystem.
+Raising only `memoryUsage` can still leave the persistent store full. Raising only `storeUsage` can cause the JVM to OOM before hitting the store limit. Budgets must be aligned with each other and with the filesystem.
 
-### 5.3. Phạm vi per-destination
+### 5.3. Per-Destination Scope
 
-Policy queue=">" áp dụng cho tất cả queue match pattern. Nếu có queue đặc biệt như audit hoặc telemetry, nên tạo policy riêng và kiểm tra thứ tự match theo cấu hình broker. Không để queue telemetry có memoryLimit quá lớn làm các queue nghiệp vụ thiếu ngân sách.
+Policy `queue=">"` applies to all queues matching the pattern. If there are special queues such as audit or telemetry, create separate policies and check match precedence per broker configuration. Do not let a telemetry queue have an oversized `memoryLimit` that starves business queues.
 
-Classic có storeUsageHighWaterMark và producerFlowControl cho việc điều tiết. Theo dõi cả destination memory usage và broker-wide store/temp usage; một queue đơn lẻ có thể gây áp lực toàn broker.
+Classic uses `storeUsageHighWaterMark` and `producerFlowControl` for throttling. Monitor both per-destination memory usage and broker-wide store/temp usage; a single queue can exert pressure across the entire broker.
 
-## 6. Chọn JVM heap trong giới hạn container hoặc VM
+## 6. Choosing JVM Heap Within Container or VM Limits
 
-### 6.1. Tính từ tổng RAM khả dụng, không lấy toàn bộ cho -Xmx
+### 6.1. Budget From Total Available RAM, Never Give All to -Xmx
 
-Ví dụ một container có memory limit 8 GiB:
+Example of a container with an 8 GiB memory limit:
 
-| Thành phần | Ngân sách ví dụ |
+| Component | Example Budget |
 | --- | ---: |
-| JVM heap -Xmx | 4 GiB |
-| Direct/native buffers, TLS, metaspace, JIT, thread stacks | 1,5 GiB |
-| OS/page cache và agent/metrics (tùy cgroup accounting) | 1 GiB |
-| Dự phòng cho spike, GC và native allocation | 1,5 GiB |
-| **Tổng** | **8 GiB** |
+| JVM heap `-Xmx` | 4 GiB |
+| Direct/native buffers, TLS, metaspace, JIT, thread stacks | 1.5 GiB |
+| OS/page cache and agents/metrics (depending on cgroup accounting) | 1 GiB |
+| Headroom for spikes, GC, and native allocations | 1.5 GiB |
+| **Total** | **8 GiB** |
 
-Đây là phép phân bổ minh họa, không phải tỷ lệ bắt buộc. Đo RSS, direct buffer, cgroup usage và heap thực tế dưới tải trước khi chốt.
+This is an illustrative allocation, not a mandatory ratio. Measure actual RSS, direct buffers, cgroup usage, and heap under load before finalizing.
 
-**Không đặt -Xmx bằng 100% container memory.** JVM cần native memory ngoài heap; broker còn cần network buffers, thread stacks và file cache cho journal/page store. Cgroup OOM-kill có thể xảy ra trước khi JVM phát sinh OutOfMemoryError: Java heap space.
+**Do not set `-Xmx` to 100% of container memory.** The JVM needs native memory outside the heap; the broker also needs network buffers, thread stacks, and file cache for the journal/page store. A cgroup OOM-kill can occur before the JVM ever throws `OutOfMemoryError: Java heap space`.
 
-### 6.2. Ví dụ JVM flags cho Java 17
+### 6.2. JVM Flags Example for Java 17
 
-Ví dụ service wrapper có thể truyền các flags sau:
+A service wrapper might pass these flags:
 
 ```text
 -Xms4g
@@ -277,205 +277,205 @@ Ví dụ service wrapper có thể truyền các flags sau:
 -Xlog:gc*:file=/var/log/broker/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ```
 
-- -Xms4g -Xmx4g: heap cố định theo ngân sách 4 GiB của ví dụ, tránh heap tự tăng tới sát container limit.
-- HeapDumpOnOutOfMemoryError: tạo heap dump khi JVM OOM.
-- HeapDumpPath: đặt ở filesystem chẩn đoán có quota riêng, không đặt trên volume journal gần đầy.
-- -Xlog:gc*: bật GC log theo cú pháp unified logging của Java 17, có rotation giới hạn file.
+- `-Xms4g -Xmx4g`: fixed heap matching the example's 4 GiB budget, avoiding heap resizing right up to the container limit.
+- `HeapDumpOnOutOfMemoryError`: generates a heap dump on JVM OOM.
+- `HeapDumpPath`: points to a diagnostics filesystem with its own quota, never onto a nearly full journal volume.
+- `-Xlog:gc*`: enables GC logging using Java 17 unified logging syntax with bounded file rotation.
 
-Không ép MaxDirectMemorySize theo một giá trị tùy ý. Chỉ đặt khi đã đo nhu cầu direct buffers và hiểu client/broker version. Nếu đặt quá thấp, lỗi direct buffer có thể xuất hiện dù heap còn trống.
+Do not force `MaxDirectMemorySize` to an arbitrary number. Only set it after measuring direct buffer demand and understanding client/broker versions. Setting it too low can cause direct buffer errors even while heap is free.
 
-### 6.3. Heap dump cũng chiếm đĩa
+### 6.3. Heap Dumps Also Consume Disk
 
-Heap dump có thể gần bằng dung lượng heap đang dùng và cần thêm khoảng trống khi ghi. Nếu dump nằm trên volume chứa journal:
-- Disk usage tăng đột ngột đúng lúc broker đang thiếu dung lượng.
-- Journal/page write có thể thất bại.
-- Heap dump bị ghi dở nếu volume đầy.
+A heap dump can be nearly as large as the used heap and requires extra free space while writing. If dumps land on the volume holding the journal:
+- Disk usage spikes right when the broker is already under pressure.
+- Journal/page writes may fail.
+- The heap dump gets truncated if the volume fills up.
 
-Dùng volume chẩn đoán riêng, giới hạn số dump, có quy trình upload/archive và xóa theo retention. Không xóa journal/page files để lấy chỗ cho heap dump.
+Use a separate diagnostics volume, cap the number of dumps, and have an upload/archive and retention cleanup procedure. Never delete journal/page files to make room for a heap dump.
 
-### 6.4. Các chỉ số JVM phải quan sát
+### 6.4. JVM Metrics You Must Observe
 
-- Heap used, committed, max và old-generation occupancy.
-- GC pause p95/p99, tổng thời gian GC và allocation rate.
-- Direct buffer pool usage, metaspace, thread count.
-- Process RSS, container memory.current/memory.max (cgroup v2).
-- OOM kill count và restart count.
-- Số connection/session/consumer và queue count.
+- Heap used, committed, max, and old-generation occupancy.
+- GC pauses p95/p99, total GC time, and allocation rate.
+- Direct buffer pool usage, metaspace, and thread count.
+- Process RSS, container `memory.current`/`memory.max` (cgroup v2).
+- OOM-kill count and restart count.
+- Connection/session/consumer count and queue count.
 
-Nếu bật Native Memory Tracking, có thể dùng jcmd <pid> VM.native_memory summary; NMT cần được bật từ lúc JVM start bằng -XX:NativeMemoryTracking=summary và có overhead. Không giả định có thể bật NMT đầy đủ sau khi process đã chạy.
+If Native Memory Tracking is enabled, `jcmd <pid> VM.native_memory summary` can be used; NMT must be enabled at JVM startup via `-XX:NativeMemoryTracking=summary` and carries overhead. Do not assume full NMT can be turned on after the process has started.
 
-## 7. Tính disk headroom và thời gian tới ngưỡng đầy
+## 7. Calculating Disk Headroom and Time-to-Full
 
-### 7.1. Ước lượng theo net backlog growth
+### 7.1. Estimating from Net Backlog Growth
 
-Gọi:
-- λᵢ: tốc độ message vào, message/s.
-- λₒ: tốc độ message được xử lý/ACK, message/s.
-- S: dung lượng lưu trữ trung bình trên mỗi message, byte/message.
-- G: tốc độ tăng store ròng, byte/s.
+Let:
+- $\lambda_i$: incoming message rate, messages/s.
+- $\lambda_o$: processed/ACKed message rate, messages/s.
+- $S$: average stored size per message, bytes/message.
+- $G$: net store growth rate, bytes/s.
 
-Với một loại message và kích thước trung bình ổn định:
+For a single message type with stable average size:
 
 \[
 G \approx \max(0, \lambda_i-\lambda_o)\times S
 \]
 
-Nếu có nhiều loại message/kích thước khác nhau, tính tổng byte ingress trừ byte egress thay vì chỉ lấy số message.
+If there are multiple message types/sizes, sum ingress bytes minus egress bytes rather than using message counts alone.
 
-Thời gian tới ngưỡng:
+Time to threshold:
 
 \[
 T_{\text{full}} =
 \frac{\text{usable disk headroom}}{\text{net disk growth rate}}
 \]
 
-Không dùng payload bytes thuần làm S nếu chưa đo overhead của journal, index, properties, page files, large-message data và store implementation.
+Do not use raw payload bytes as $S$ without measuring journal, index, properties, page files, large-message data, and store implementation overhead.
 
-### 7.2. Ví dụ dự báo
+### 7.2. Forecasting Example
 
-Giả sử:
-- Ingress 4.000 message/s.
-- Consumer hoàn tất 3.000 message/s.
-- Dung lượng lưu trữ đo được trung bình 2 KiB/message.
-- Headroom thực sự dành cho backlog là 30 GiB.
+Suppose:
+- Ingress is 4,000 messages/s.
+- Consumers complete 3,000 messages/s.
+- Measured average stored size is 2 KiB/message.
+- Actual headroom reserved for backlog is 30 GiB.
 
 Net backlog:
 
 \[
-(4.000-3.000)\times 2.048
-=2.048.000\ \text{byte/s}
+(4,000-3,000)\times 2,048
+=2,048,000\ \text{bytes/s}
 \]
 
-Tương đương khoảng 1,95 MiB/s hoặc 6,87 GiB/giờ.
+Equivalent to about 1.95 MiB/s or 6.87 GiB/hour.
 
 \[
-T_{\text{full}}\approx \frac{30}{6,87}=4,37\ \text{giờ}
+T_{\text{full}}\approx \frac{30}{6.87}=4.37\ \text{hours}
 \]
 
-Đội vận hành có khoảng 4,4 giờ trong điều kiện tải và kích thước message của ví dụ. Nếu producer tăng tải hoặc consumer chậm thêm, thời gian sẽ ngắn hơn. Đây là lý do cần đo **growth rate theo thời gian**, không chỉ snapshot dung lượng hiện tại.
+Operations has roughly 4.4 hours under the example's load and message size. If producers ramp up or consumers slow further, the window shrinks. That is why **growth rate over time** must be measured, not just a point-in-time usage snapshot.
 
-### 7.3. Đo storage cost thực tế trên broker
+### 7.3. Measuring Actual Storage Cost on the Broker
 
-Trong một queue lab cô lập:
+In an isolated lab queue:
 
-1. Ghi lại dung lượng filesystem trước run.
-2. Gửi một số lượng message persistent có payload/property giống production.
-3. Đợi producer commit và broker flush theo cấu hình.
-4. Ghi lại disk usage của các thư mục broker.
-5. Trừ phần log/temporary noise nếu đo được; chia delta bytes cho số message còn lưu.
-6. Lặp với nhiều payload sizes và body types.
-7. Khi consumer drain, quan sát dung lượng có giảm ngay hay còn chờ cleanup/compaction.
+1. Record filesystem usage before the run.
+2. Send a known number of persistent messages with production-like payloads/properties.
+3. Wait for producer commits and broker flushes per configuration.
+4. Record disk usage across broker directories.
+5. Subtract measurable log/temp noise; divide delta bytes by remaining stored messages.
+6. Repeat across multiple payload sizes and body types.
+7. While consumers drain, observe whether usage drops immediately or waits for cleanup/compaction.
 
-Cần tách:
-- Payload nhỏ nhiều message (metadata/index overhead trên mỗi message đáng kể).
-- Payload lớn/large messages.
-- Message có nhiều properties/headers.
+Separate measurements for:
+- Many small payloads (per-message metadata/index overhead is significant).
+- Large payloads/large messages.
+- Messages with many properties/headers.
 - Paging backlog.
-- DLQ, expiry và scheduled messages.
+- DLQ, expiry, and scheduled messages.
 
-**Không dùng payloadBytes × count để dự báo store** nếu chưa đo actual disk growth. Overhead theo message và cách journal/page lưu có thể làm con số chênh đáng kể.
+**Do not use `payloadBytes × count` to forecast store size** without measuring actual disk growth. Per-message overhead and how journals/pages store data can cause large discrepancies.
 
-### 7.4. Dự phòng cho recovery và thao tác vận hành
+### 7.4. Reserving Space for Recovery and Operational Actions
 
-Headroom không nên bằng 0 ngay khi đạt broker threshold. Phải để chỗ cho:
-- Journal compaction/rewrite và recovery.
-- Page files/large messages trong lúc consumer drain.
+Headroom should not hit zero when reaching the broker threshold. Leave room for:
+- Journal compaction/rewrite and recovery.
+- Page files/large messages while consumers drain.
 - KahaDB index/log cleanup.
-- Broker logs, GC logs và diagnostic artifacts.
-- Snapshot/backup nếu công cụ tạo snapshot trên cùng volume (tốt hơn đặt ngoài volume).
-- File system metadata/inode và hoạt động hệ điều hành.
+- Broker logs, GC logs, and diagnostic artifacts.
+- Snapshots/backups if the tool creates them on the same volume (better kept on a separate volume).
+- Filesystem metadata/inodes and OS operations.
 
-Ví dụ volume 500 GiB có thể đặt ngưỡng admission broker ở 85%, nhưng phần 15% còn lại **không tự động là toàn bộ reserve an toàn**. Nếu log/backup/heap dump cùng dùng volume, reserve thực sự phải trừ các nhu cầu đó.
+For example, a 500 GiB volume might set the broker admission threshold at 85%, but the remaining 15% **is not automatically all safe reserve**. If logs/backups/heap dumps share the volume, true reserve must subtract those demands.
 
-## 8. Tách filesystem và quota theo vai trò dữ liệu
+## 8. Separating Filesystems and Quotas by Data Role
 
-Một layout vận hành có thể là:
+An operational layout might look like:
 
 ```text
 /var/lib/broker-data/       journal, KahaDB, bindings, paging, large messages
 /var/log/broker/            broker log, GC log, audit log
-/var/lib/broker-diagnostics/heap/  heap dump, crash artifacts
-/var/backups/broker/        backup/snapshot trên volume hoặc hệ thống độc lập
+/var/lib/broker-diagnostics/heap/  heap dumps, crash artifacts
+/var/backups/broker/        backups/snapshots on an independent volume or system
 ```
 
-Mục đích:
-- Log tăng bất thường không lấp journal volume.
-- Heap dump không chiếm dung lượng paging.
-- Snapshot/backup không cạnh tranh trực tiếp với message I/O nếu có thể tách.
-- Có thể đặt quota và alert khác nhau cho data/log/diagnostics.
+Purpose:
+- Abnormal log growth cannot fill the journal volume.
+- Heap dumps cannot steal paging space.
+- Snapshots/backups do not contend directly with message I/O where separable.
+- Different quotas and alerts can be set for data, logs, and diagnostics.
 
-Nếu không thể tách volume, dùng quota và log rotation, đồng thời cộng tất cả thành phần vào disk budget. **Không đặt backup duy nhất trên cùng filesystem với broker store** rồi coi đó là khả năng khôi phục khi volume hỏng.
+If volumes cannot be separated, use quotas and log rotation, and include all components in the disk budget. **Do not store the sole backup on the same filesystem as the broker store** and treat it as recovery capability if the volume fails.
 
-## 9. Backpressure và giới hạn disk: cách chọn cho từng broker
+## 9. Backpressure and Disk Limits: Selecting by Broker
 
-| Tiêu chí | ActiveMQ Classic | ActiveMQ Artemis |
+| Criterion | ActiveMQ Classic | ActiveMQ Artemis |
 | --- | --- | --- |
-| Memory budget | SystemUsage.memoryUsage, memoryLimit per destination | global-max-size, max-size-bytes per address |
-| Persistent store | SystemUsage.storeUsage | Journal, paging/large-message store và disk policy |
-| Temporary data | SystemUsage.tempUsage | Paging/temp/large-message paths theo loại dữ liệu |
-| Producer backpressure | Producer Flow Control, producerFlowControl | address-full-policy=BLOCK, disk-full-policy=BLOCK |
-| Page/persist overflow | Cursor/store usage và broker policy | address-full-policy=PAGE, page-limit-bytes |
-| Reject rõ ràng | Producer có thể nhận JMSException/ResourceAllocationException khi flow control policy áp dụng | FAIL/page-full-policy=FAIL |
-| Drop | Có thể cấu hình theo policy/ứng dụng | DROP; phải chấp nhận mất message |
+| Memory budget | `SystemUsage.memoryUsage`, `memoryLimit` per destination | `global-max-size`, `max-size-bytes` per address |
+| Persistent store | `SystemUsage.storeUsage` | Journal, paging/large-message stores, and disk policy |
+| Temporary data | `SystemUsage.tempUsage` | Paging/temp/large-message paths by data type |
+| Producer backpressure | Producer Flow Control, `producerFlowControl` | `address-full-policy=BLOCK`, `disk-full-policy=BLOCK` |
+| Page/persist overflow | Cursor/store usage and broker policy | `address-full-policy=PAGE`, `page-limit-bytes` |
+| Explicit reject | Producer may receive `JMSException`/`ResourceAllocationException` when flow control policy applies | `FAIL`/`page-full-policy=FAIL` |
+| Drop | Configurable by policy/application | `DROP`; message loss must be acceptable |
 
-### 9.1. Classic: không tắt flow control chỉ để producer chạy nhanh
+### 9.1. Classic: Do Not Disable Flow Control Just to Keep Producers Fast
 
-Nếu producer bị block khi store đạt ngưỡng, điều đó báo rằng tốc độ ingress đang vượt khả năng drain hoặc disk budget. Tắt producerFlowControl có thể làm backlog tiếp tục được ghi xuống store, nhưng store vẫn hữu hạn. Kết quả là broker có thể tiến gần disk full nhanh hơn và mất khả năng vận hành an toàn.
+If producers block when the store hits its threshold, it signals that ingress exceeds drain capacity or disk budget. Disabling `producerFlowControl` may allow backlog to keep writing to the store, yet the store remains finite. The result is reaching disk full faster and losing safe operational capability.
 
-### 9.2. Artemis: PAGE, BLOCK và disk-full policy xử lý hai ngưỡng khác nhau
+### 9.2. Artemis: PAGE, BLOCK, and Disk-Full Policy Protect Different Boundaries
 
-- address-full-policy quyết định khi address đạt memory/message limit.
-- page-full-policy quyết định khi paging quota của address đạt giới hạn.
-- disk-full-policy quyết định khi disk usage guard bị chạm.
+- `address-full-policy` decides what happens when an address hits its memory/message limit.
+- `page-full-policy` decides what happens when an address's paging quota is reached.
+- `disk-full-policy` decides what happens when the disk usage guard is triggered.
 
-Đặt PAGE mà không có page limit và disk headroom là để một queue có thể lấn át volume. Đặt BLOCK nhưng producer không có deadline/circuit breaker có thể khiến thread pool ứng dụng bị giữ hết. Đặt FAIL thì producer cần retry có backoff, giới hạn số lần và phân biệt lỗi tạm thời với lỗi cấu hình/quota.
+Setting PAGE without a page limit and disk headroom lets one queue overwhelm the volume. Setting BLOCK without producer deadlines/circuit breakers can tie up all application thread pools. Setting FAIL requires producers to retry with backoff, cap attempts, and distinguish transient errors from config/quota errors.
 
-### 9.3. Producer timeout và transaction outcome
+### 9.3. Producer Timeouts and Transaction Outcomes
 
-Khi send bị block hoặc commit timeout:
-- Đừng retry mù quáng nếu chưa biết transaction trước đã commit chưa.
-- Gắn eventId ổn định vào business message.
-- Nếu commit trả lỗi do connection reset, kết quả có thể unknown.
-- Dùng inbox/idempotency phía consumer để tránh side effect lặp.
-- Theo dõi producer blocked duration, timeout count, transaction rollback và redelivery.
+When `send` blocks or `commit` times out:
+- Do not blindly retry without knowing if the previous transaction committed.
+- Attach a stable `eventId` to business messages.
+- If commit fails due to connection reset, the outcome may be unknown.
+- Use consumer-side inbox/idempotency to prevent duplicate side effects.
+- Track producer blocked duration, timeout count, transaction rollbacks, and redeliveries.
 
-Resource limit là một phần của delivery contract. Producer phải biết cách phản ứng khi broker backpressure, thay vì coi mọi exception là lỗi có thể retry vô hạn.
+Resource limits are part of the delivery contract. Producers must know how to respond to broker backpressure rather than treating every exception as infinitely retryable.
 
-## 10. Theo dõi tài nguyên: dashboard cần nhìn cả broker lẫn host
+## 10. Monitoring Resources: Dashboards Must Cover Both Broker and Host
 
-### 10.1. Artemis metrics
+### 10.1. Artemis Metrics
 
-Theo dõi:
-- Global/address memory usage, global-max-size, address message count.
+Track:
+- Global/address memory usage, `global-max-size`, address message count.
 - Queue message count, delivering count, consumer count.
 - Paging state, page store size, page-limit usage.
-- Disk usage, free bytes, max-disk-usage/min-disk-free threshold.
+- Disk usage, free bytes, `max-disk-usage`/`min-disk-free` thresholds.
 - Journal write/read latency, large-message directory usage.
-- Producer blocked/failed, send/commit latency, connection errors.
+- Blocked/failed producers, send/commit latency, connection errors.
 
-### 10.2. Classic metrics
+### 10.2. Classic Metrics
 
-Theo dõi:
-- Broker memoryUsage, storeUsage, tempUsage và percent usage.
-- Queue QueueSize, enqueue/dequeue, dispatch/in-flight, consumer count.
-- KahaDB data/index/log size và free space.
-- Producer flow-control blocked time/exception.
-- Network connector/destination nếu broker forward message qua mạng.
-- JMX Broker/Queue MBeans và log usage-limit events.
+Track:
+- Broker `memoryUsage`, `storeUsage`, `tempUsage`, and percent usage.
+- Queue `QueueSize`, enqueue/dequeue, dispatch/in-flight, consumer count.
+- KahaDB data/index/log size and free space.
+- Producer flow-control blocked time/exceptions.
+- Network connectors/destinations if the broker forwards messages over the network.
+- JMX Broker/Queue MBeans and usage-limit log events.
 
-### 10.3. JVM, OS và container
+### 10.3. JVM, OS, and Containers
 
-Linux commands để đối chiếu tại host/container:
+Linux commands for host/container cross-checks:
 
 ```bash
-# Filesystem capacity và inode
+# Filesystem capacity and inodes
 df -h
 df -i
 
-# Kích thước các thư mục trên filesystem; -x tránh đi xuyên mount khác
+# Directory sizes on filesystem; -x avoids crossing other mounts
 du -x -h -d 1 /var/lib/broker-data
 
-# Heap summary và native memory (NMT phải bật từ JVM startup)
+# Heap summary and native memory (NMT must be enabled at JVM startup)
 jcmd <pid> GC.heap_info
 jcmd <pid> VM.native_memory summary
 
@@ -484,161 +484,161 @@ cat /sys/fs/cgroup/memory.current
 cat /sys/fs/cgroup/memory.max
 ```
 
-Lệnh du chỉ phản ánh file đang thấy trong filesystem, không thay thế broker usage metrics. File đã unlink nhưng process còn giữ file descriptor có thể làm df cao hơn tổng du. Cần kiểm tra deleted-open files khi dung lượng không khớp.
+`du` reflects only files visible in the filesystem and does not replace broker usage metrics. Unlinked files still held open by a process can make `df` report higher usage than the sum of `du`. Check for deleted-open files when numbers do not reconcile.
 
-## 11. Alert thresholds và cách đọc xu hướng
+## 11. Alert Thresholds and Reading Trends
 
-Ngưỡng dưới đây là **ví dụ vận hành** để bắt đầu, cần điều chỉnh theo SLA, tốc độ tăng backlog và thời gian phản ứng:
+The thresholds below are **operational examples** to start with and should be tuned to SLA, backlog growth speed, and response time:
 
-| Mức | Tín hiệu mẫu | Hành động |
+| Severity | Sample Signal | Action |
 | --- | --- | --- |
-| Warning | Disk dùng >70%, heap old-gen tăng dần, address/page backlog tăng liên tục | Xác định producer/consumer rate, dự báo time-to-full |
-| Critical | Disk dùng >80%, free space dưới reserve vận hành, GC pause/old-gen kéo dài | Giảm ingress có kiểm soát, tăng consumer nếu downstream khỏe, chuẩn bị mở rộng volume |
-| Admission guard | Artemis max-disk-usage=85 hoặc min-disk-free đạt ngưỡng; Classic storeUsage high-watermark | Broker flow-control/reject theo policy; alert phải phát ra trước ngưỡng |
-| Emergency | Disk gần 100%, container memory sát limit/OOM, journal/page write lỗi | Dừng hoặc throttle producer theo runbook; bảo vệ store và điều tra |
+| Warning | Disk used >70%, heap old-gen trending up, address/page backlog steadily rising | Identify producer/consumer rates, forecast time-to-full |
+| Critical | Disk used >80%, free space below operational reserve, sustained GC pauses/old-gen pressure | Reduce ingress in a controlled manner, scale consumers if downstream is healthy, prepare volume expansion |
+| Admission guard | Artemis `max-disk-usage=85` or `min-disk-free` reached; Classic `storeUsage` high-watermark | Broker flow-controls/rejects per policy; alerts must fire before this threshold |
+| Emergency | Disk near 100%, container memory near limit/OOM, journal/page write errors | Stop or throttle producers per runbook; protect store and investigate |
 
-Không đợi đến 95–100% mới báo động. Thời gian xử lý phải nhỏ hơn time-to-full dự báo. Nếu time-to-full là 45 phút, alert critical sau 30 phút mới có tác dụng là quá muộn.
+Do not wait until 95–100% to alert. Response time must be shorter than forecasted time-to-full. If time-to-full is 45 minutes, a critical alert that takes 30 minutes to fire is too late.
 
-### 11.1. Alert theo tốc độ, không chỉ theo phần trăm
+### 11.1. Alert on Rate of Change, Not Percentage Alone
 
-Một volume dùng 70% nhưng tăng 0,1%/ngày khác hoàn toàn volume dùng 70% và tăng 5%/giờ. Cần:
-- Disk usage slope trong 5/15/60 phút.
-- Queue backlog growth và consumer drain rate.
-- Dự báo time-to-threshold.
-- Producer blocked count/time.
-- Page store growth và DLQ/expiry growth.
+A volume at 70% growing by 0.1%/day is completely different from a volume at 70% growing by 5%/hour. Track:
+- Disk usage slope over 5/15/60 minutes.
+- Queue backlog growth and consumer drain rate.
+- Forecasted time-to-threshold.
+- Producer blocked count/duration.
+- Page store growth and DLQ/expiry growth.
 
-Ví dụ: time_to_full < 2h có thể critical ngay cả khi filesystem mới dùng 60%. Giá trị hai giờ chỉ là ví dụ; chọn ngưỡng dựa trên thời gian gọi người trực, tăng disk và drain backlog.
+For example, `time_to_full < 2h` may be critical even when the filesystem is only 60% full. Two hours is only an example; set thresholds based on on-call paging time, volume expansion time, and backlog drain time.
 
-## 12. Runbook khi memory/disk chạm ngưỡng
+## 12. Runbooks When Memory/Disk Hits Thresholds
 
-### 12.1. Khi producer bị block
+### 12.1. When Producers Are Blocked
 
-1. Xác định broker nào và address/queue nào đang đạt memory/store/page threshold.
-2. So sánh ingress rate và ACK/dequeue rate.
-3. Kiểm tra consumer count, consumer processing errors, redelivery và downstream DB/API.
-4. Nếu consumer khỏe nhưng thiếu capacity, tăng worker có kiểm soát và theo dõi thứ tự/idempotency.
-5. Nếu consumer lỗi, xử lý nguyên nhân trước khi tăng concurrency.
-6. Giảm ingress hoặc bật admission control ở upstream khi backlog tăng nhanh.
-7. Không tắt flow control như một phản xạ; nó có thể chỉ chuyển sự cố từ memory sang disk.
+1. Identify which broker and address/queue has hit a memory/store/page threshold.
+2. Compare ingress rate and ACK/dequeue rate.
+3. Check consumer count, consumer processing errors, redelivery, and downstream DB/APIs.
+4. If consumers are healthy but under-provisioned, increase workers carefully while monitoring ordering/idempotency.
+5. If consumers are erroring, fix the root cause before increasing concurrency.
+6. Throttle ingress or enable upstream admission control when backlog grows rapidly.
+7. Do not reflexively disable flow control; that may only shift an outage from memory to disk.
 
-### 12.2. Khi disk gần đầy
+### 12.2. When Disk Is Nearly Full
 
-1. Xác định filesystem chứa journal/KahaDB/paging/large messages và free bytes thực tế.
-2. Xem directory nào tăng nhanh; phân biệt message store, page store, large messages, logs, heap dump và backup.
-3. Tính lại time-to-full từ tốc độ tăng gần nhất.
-4. Throttle producer hoặc dừng nguồn phát không thiết yếu theo thứ tự ưu tiên.
-5. Tăng dung lượng volume hoặc chuyển dữ liệu theo quy trình broker/platform được hỗ trợ.
-6. Drain consumer nếu downstream khỏe; theo dõi dequeue và page cleanup.
-7. Kiểm tra DLQ/expiry; xử lý message theo retention/replay policy, không xóa mù quáng.
-8. Chỉ resume ingress khi free-space reserve và broker health đã ổn định.
+1. Identify the filesystem containing journal/KahaDB/paging/large messages and actual free bytes.
+2. Inspect which directory is growing quickly; distinguish message store, page store, large messages, logs, heap dumps, and backups.
+3. Recalculate time-to-full from the most recent growth rate.
+4. Throttle producers or pause non-essential senders in priority order.
+5. Expand volume capacity or migrate data following a supported broker/platform procedure.
+6. Drain consumers if downstream is healthy; monitor dequeues and page cleanup.
+7. Inspect DLQ/expiry; handle messages per retention/replay policy—do not delete blindly.
+8. Only resume ingress once free-space reserve and broker health stabilize.
 
-**Không xóa trực tiếp journal, KahaDB data/index, Artemis paging hoặc large-message files khi broker đang chạy.** Việc xóa file có thể làm mất message hoặc làm store không phục hồi được. Dọn dữ liệu phải qua broker management/API hoặc quy trình offline được hỗ trợ, sau khi đã backup và xác minh.
+**Do not directly delete journal, KahaDB data/index, Artemis paging, or large-message files while the broker is running.** Deleting files can lose messages or render the store unrecoverable. Data cleanup must go through broker management/APIs or a supported offline procedure after backup and verification.
 
-### 12.3. Khi JVM/container gần OOM
+### 12.3. When JVM/Container Approaches OOM
 
-1. Phân biệt heap OOM với container OOM-kill.
-2. Kiểm tra heap/GC, direct buffer, metaspace, thread count và process RSS.
-3. Xem queue/message memory có tăng cùng heap hay chỉ native/direct tăng.
-4. Thu thread dump/heap dump theo quy trình; đảm bảo diagnostics volume còn chỗ.
-5. Giảm connection/thread churn hoặc payload concurrency nếu đó là nguyên nhân.
-6. Không tăng -Xmx vượt container memory limit.
-7. Sau khi xử lý, kiểm tra broker journal và pending messages trước khi mở lại tải.
+1. Distinguish heap OOM from container OOM-kill.
+2. Check heap/GC, direct buffers, metaspace, thread count, and process RSS.
+3. Check whether queue/message memory is growing with heap or only native/direct memory is growing.
+4. Capture thread dumps/heap dumps per procedure; ensure the diagnostics volume has space.
+5. Reduce connection/thread churn or payload concurrency if that is the cause.
+6. Do not increase `-Xmx` beyond the container memory limit.
+7. After remediation, verify the broker journal and pending messages before restoring full load.
 
-## 13. Kiểm thử resource limits trước production
+## 13. Testing Resource Limits Before Production
 
-Dùng broker lab và queue riêng. Không cố tình làm đầy volume production để kiểm tra disk policy.
+Use a lab broker and dedicated queues. Never intentionally fill a production volume to test disk policies.
 
-| Test | Cách tạo điều kiện | Kỳ vọng |
+| Test | How to Trigger Condition | Expected Result |
 | --- | --- | --- |
-| R1 | Artemis address vượt max-size-bytes, PAGE | Message page ra disk, address memory không tăng vô hạn |
-| R2 | Artemis vượt page-limit-bytes với page-full-policy=FAIL | Producer nhận lỗi tường minh, không âm thầm drop |
-| R3 | Artemis chạm disk guard với disk-full-policy=BLOCK | Producer chịu backpressure theo protocol hỗ trợ |
-| R4 | Classic queue vượt memoryLimit | Producer flow-control hoạt động |
-| R5 | Classic persistent store đạt high-watermark | Producer bị throttle/block theo storeUsage |
-| R6 | Consumer drain sau khi producer bị block | Producer có thể tiếp tục khi usage giảm dưới ngưỡng |
-| R7 | Producer commit timeout/connection reset | Unknown outcome được phân loại, eventId dedup |
-| R8 | Tăng payload size/large messages | Đo disk growth thực tế, không chỉ payload estimate |
-| R9 | DLQ/expiry tích lũy | Disk usage vẫn được tính; retention/cleanup có kiểm soát |
-| R10 | Container memory pressure | OOM/GC/native metrics cảnh báo trước khi process bị kill |
-| R11 | Log/heap dump tăng | Không lấp broker data volume |
-| R12 | Restart sau paging/store pressure | Broker recover và queue state được kiểm chứng |
+| R1 | Artemis address exceeds `max-size-bytes`, PAGE | Messages page to disk; address memory stays bounded |
+| R2 | Artemis exceeds `page-limit-bytes` with `page-full-policy=FAIL` | Producer receives explicit error; no silent drop |
+| R3 | Artemis hits disk guard with `disk-full-policy=BLOCK` | Producer experiences backpressure per supported protocol |
+| R4 | Classic queue exceeds `memoryLimit` | Producer flow control activates |
+| R5 | Classic persistent store hits high-watermark | Producer is throttled/blocked per `storeUsage` |
+| R6 | Consumer drains after producer was blocked | Producer resumes once usage drops below threshold |
+| R7 | Producer commit timeout/connection reset | Unknown outcome classified; `eventId` deduplicated |
+| R8 | Increase payload size/large messages | Actual disk growth measured, not payload estimate alone |
+| R9 | DLQ/expiry accumulates | Disk usage accounted for; retention/cleanup controlled |
+| R10 | Container memory pressure | OOM/GC/native metrics alert before process is killed |
+| R11 | Log/heap dump growth | Does not fill broker data volume |
+| R12 | Restart after paging/store pressure | Broker recovers and queue state is verified |
 
-### 13.1. Tiêu chí nghiệm thu
+### 13.1. Acceptance Criteria
 
-- Broker không vượt container memory limit trong workload mục tiêu.
-- Heap, direct/native và GC có headroom trong peak load.
-- Resource guard kích hoạt **trước** khi filesystem cạn.
-- Producer có hành vi đã biết khi BLOCK/FAIL: timeout, retry/backoff hoặc admission control.
-- Message persistent không bị DROP ngoài contract.
-- Khi consumer drain, broker giải phóng memory/page/store usage theo đúng cơ chế.
-- Time-to-full được tính từ disk growth thực tế và còn lớn hơn thời gian phản ứng vận hành.
-- Queue, DLQ, paging, large messages và log đều có retention/quota rõ.
-- Có bằng chứng broker phục hồi sau khi đạt limit trong lab, không cần xóa file store.
+- Broker stays within container memory limits under target workload.
+- Heap, direct/native memory, and GC maintain headroom at peak load.
+- Resource guards activate **before** the filesystem is exhausted.
+- Producers have known behavior under BLOCK/FAIL: timeouts, retry/backoff, or admission control.
+- Persistent messages are not DROPped outside contract.
+- When consumers drain, the broker releases memory/page/store usage properly.
+- Time-to-full is calculated from actual disk growth and exceeds operational response time.
+- Queues, DLQs, paging, large messages, and logs all have clear retention/quotas.
+- Evidence exists that the broker recovers after hitting limits in lab without deleting store files.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Sửa thế nào |
+| Mistake | Consequence | How to Fix |
 | --- | --- | --- |
-| Đặt -Xmx gần bằng container limit | OOM-kill do native/direct/page cache | Chừa ngân sách ngoài heap |
-| Chỉ đặt global memory limit | Một address có thể chiếm phần lớn budget | Đặt per-address/per-destination limit |
-| Artemis PAGE nhưng không page limit/disk guard | Paging có thể chiếm hết volume | Đặt page-limit-bytes, disk policy và alert |
-| Classic storeUsage bằng toàn dung lượng volume | Log/heap dump/OS cần chỗ nhưng store đã dùng hết | Đặt store limit thấp hơn disk capacity và giữ reserve |
-| Tắt producer flow control | Chuyển áp lực sang disk/store | Giữ backpressure và điều tiết ingress |
-| Chọn DROP để tránh block | Mất message mà producer có thể không biết | Dùng BLOCK/FAIL cho business event |
-| Chỉ xem heap dashboard | Bỏ lỡ direct/native hoặc disk pressure | Quan sát RSS/cgroup/disk và broker metrics |
-| Không đo page/KahaDB growth | Ước lượng time-to-full sai | Đo disk delta trên workload tương tự |
-| Để heap dump trên journal volume | OOM event làm volume đầy nhanh hơn | Tách diagnostics volume |
-| Xóa file store để giải phóng disk | Journal/index/page corruption hoặc mất dữ liệu | Dọn qua broker-supported operation/runbook |
+| Setting `-Xmx` close to container limit | OOM-kill from native/direct/page cache | Leave non-heap budget |
+| Setting only global memory limit | One address can monopolize the budget | Set per-address/per-destination limits |
+| Artemis PAGE without page limit/disk guard | Paging can consume the entire volume | Set `page-limit-bytes`, disk policy, and alerts |
+| Classic `storeUsage` equal to total volume size | Logs/heap dumps/OS need space while store consumes everything | Set store limit below disk capacity and keep reserve |
+| Disabling producer flow control | Shifts pressure onto disk/store | Keep backpressure and throttle ingress |
+| Choosing DROP to avoid blocking | Message loss that producers may not notice | Use BLOCK/FAIL for business events |
+| Watching only heap dashboards | Misses direct/native or disk pressure | Monitor RSS/cgroup/disk and broker metrics |
+| Not measuring page/KahaDB growth | Inaccurate time-to-full estimates | Measure disk delta on representative workloads |
+| Putting heap dumps on the journal volume | OOM event fills the volume faster | Separate diagnostics volume |
+| Deleting store files to free disk | Journal/index/page corruption or data loss | Clean up via broker-supported operations/runbooks |
 
-## 15. Checklist review trước khi phát hành cấu hình
+## 15. Pre-Release Configuration Review Checklist
 
-- [ ] Đã có RAM budget gồm heap, direct/native, metaspace, thread stacks, OS/cache và reserve.
-- [ ] -Xmx nhỏ hơn container/VM memory limit đủ nhiều để chừa native headroom.
-- [ ] Artemis global-max-size hoặc Classic memoryUsage được đặt theo workload, không lấy toàn bộ heap.
-- [ ] Có limit theo address/destination cho các queue quan trọng.
-- [ ] Đã chọn PAGE/BLOCK/FAIL/DROP theo contract dữ liệu.
-- [ ] Nếu PAGE, đã đặt page quota và policy khi page limit đạt ngưỡng.
-- [ ] Artemis có max-disk-usage hoặc min-disk-free và disk-full-policy rõ ràng.
-- [ ] Classic có storeUsage/tempUsage thấp hơn dung lượng volume thực và producerFlowControl được quyết định rõ.
-- [ ] Đã đo bytes stored/message thực tế cho các payload size quan trọng.
-- [ ] Có dự báo time-to-full từ ingress, egress và disk growth.
-- [ ] Có reserve cho journal compaction/recovery, paging, large messages và diagnostics.
-- [ ] Log, heap dump, backup được quota/rotation hoặc đặt ở volume riêng.
-- [ ] Dashboard có heap, GC, RSS/cgroup, direct memory, disk free, store/page usage và queue backlog.
-- [ ] Alert dựa trên cả percentage lẫn growth rate/time-to-full.
-- [ ] Producer xử lý BLOCK/FAIL/timeout và unknown commit outcome bằng eventId/idempotency.
-- [ ] Đã test đạt limit rồi drain để chứng minh broker phục hồi.
-- [ ] Không có quy trình xóa file journal/KahaDB/page thủ công khi broker đang chạy.
+- [ ] RAM budget defined including heap, direct/native, metaspace, thread stacks, OS/cache, and reserve.
+- [ ] `-Xmx` is sufficiently smaller than container/VM memory limit to leave native headroom.
+- [ ] Artemis `global-max-size` or Classic `memoryUsage` is sized to workload, not 100% of heap.
+- [ ] Per-address/per-destination limits exist for critical queues.
+- [ ] PAGE/BLOCK/FAIL/DROP chosen per data contract.
+- [ ] If PAGE, page quota and page-limit policy are set.
+- [ ] Artemis has explicit `max-disk-usage` or `min-disk-free` and `disk-full-policy`.
+- [ ] Classic has `storeUsage`/`tempUsage` below actual volume size and `producerFlowControl` explicitly decided.
+- [ ] Actual stored bytes/message measured for key payload sizes.
+- [ ] Time-to-full forecasted from ingress, egress, and disk growth.
+- [ ] Reserve exists for journal compaction/recovery, paging, large messages, and diagnostics.
+- [ ] Logs, heap dumps, and backups have quotas/rotation or dedicated volumes.
+- [ ] Dashboards track heap, GC, RSS/cgroup, direct memory, free disk, store/page usage, and queue backlog.
+- [ ] Alerts trigger on both percentages and growth rate/time-to-full.
+- [ ] Producers handle BLOCK/FAIL/timeouts and unknown commit outcomes via `eventId`/idempotency.
+- [ ] Tested hitting limits then draining in lab to prove broker recovery.
+- [ ] No procedure exists to manually delete journal/KahaDB/page files while the broker is running.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao -Xmx4G không có nghĩa broker process chỉ dùng tối đa 4 GiB RAM?
-2. Artemis global-max-size khác max-size-bytes theo address như thế nào?
-3. address-full-policy=PAGE có ngăn disk đầy không?
-4. page-limit-bytes và disk-full-policy bảo vệ hai phạm vi nào?
-5. Vì sao min-disk-free được ưu tiên khi cấu hình cùng max-disk-usage?
-6. Classic memoryUsage, storeUsage và tempUsage đại diện cho những ngân sách gì?
-7. producerFlowControl=false có loại bỏ giới hạn store không?
-8. Khi producer bị BLOCK, vì sao không nên kết luận broker bị treo ngay?
-9. Vì sao heap dump cần filesystem/quota riêng?
-10. Tại sao phải dùng disk growth đo thực tế thay vì chỉ nhân payload size với message count?
-11. Nếu ingress 4.000 msg/s, egress 3.000 msg/s, stored size 2 KiB/msg, disk growth khoảng bao nhiêu?
-12. Khi commit timeout, vì sao phải giữ trạng thái unknown và dedup bằng eventId?
-13. Tại sao DROP nguy hiểm cho order/payment/audit?
-14. Những metric nào giúp phân biệt heap pressure, native memory pressure và disk pressure?
+1. Why doesn't `-Xmx4G` mean the broker process uses at most 4 GiB of RAM?
+2. How does Artemis `global-max-size` differ from per-address `max-size-bytes`?
+3. Does `address-full-policy=PAGE` prevent the disk from filling up?
+4. What two scopes do `page-limit-bytes` and `disk-full-policy` protect?
+5. Why does `min-disk-free` take precedence when configured alongside `max-disk-usage`?
+6. What budgets do Classic `memoryUsage`, `storeUsage`, and `tempUsage` represent?
+7. Does `producerFlowControl=false` remove store limits?
+8. When a producer is BLOCKed, why shouldn't you immediately conclude the broker is hung?
+9. Why do heap dumps need a separate filesystem/quota?
+10. Why use measured disk growth instead of just multiplying payload size by message count?
+11. If ingress is 4,000 msg/s, egress is 3,000 msg/s, and stored size is 2 KiB/msg, roughly what is the disk growth rate?
+12. On a commit timeout, why must you preserve the unknown outcome and deduplicate by `eventId`?
+13. Why is DROP dangerous for order/payment/audit flows?
+14. Which metrics distinguish heap pressure, native memory pressure, and disk pressure?
 
-**Gợi ý:** (1) còn direct/native/metaspace/thread page cache; (2) global toàn broker vs per address; (3) không, PAGE chuyển backlog sang disk; (4) quota paging theo address vs disk toàn broker; (5) free bytes là ngưỡng cụ thể và được ưu tiên; (6) broker memory, persistent store, temporary store; (7) không; (8) đó là backpressure có chủ đích; (9) tránh heap dump lấp journal; (10) còn journal/index/properties/page overhead; (11) khoảng 1,95 MiB/s; (12) broker có thể đã commit nhưng response mất; (13) có thể mất message âm thầm; (14) heap/GC, RSS/direct/cgroup, filesystem/store/page metrics.
+**Hints:** (1) direct/native/metaspace/thread/page cache also consume memory; (2) broker-wide vs. per-address; (3) no, PAGE moves backlog to disk; (4) per-address paging quota vs. broker-wide disk; (5) free bytes is an explicit threshold and takes precedence; (6) broker memory, persistent store, temporary store; (7) no; (8) it is intentional backpressure; (9) prevents heap dumps from filling the journal; (10) journal/index/properties/page overhead adds up; (11) about 1.95 MiB/s; (12) the broker may have committed while the response was lost; (13) messages can be lost silently; (14) heap/GC, RSS/direct/cgroup, filesystem/store/page metrics.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): global-max-size, per-address max-size-bytes, PAGE/BLOCK/FAIL/DROP, page limits và disk monitoring.
-- [Apache ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): address-full-policy, disk-full-policy, redelivery và page limits.
-- [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): global-max-size, max-disk-usage, min-disk-free, disk-scan-period.
-- [Apache ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): SystemUsage, producer block/exception và memory/store/temp limits.
-- [Apache ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): producerFlowControl, memoryLimit, storeUsageHighWaterMark.
-- [Apache ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): persistent store và cấu hình KahaDB.
-- [OpenJDK Java 17 — java launcher options](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): -Xms, -Xmx, GC logging và JVM options.
-- [OpenJDK Java 17 — jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): heap/native diagnostics và Native Memory Tracking.
+- [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): `global-max-size`, per-address `max-size-bytes`, PAGE/BLOCK/FAIL/DROP, page limits, and disk monitoring.
+- [Apache ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `address-full-policy`, `disk-full-policy`, redelivery, and page limits.
+- [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): `global-max-size`, `max-disk-usage`, `min-disk-free`, `disk-scan-period`.
+- [Apache ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): `SystemUsage`, producer block/exceptions, and memory/store/temp limits.
+- [Apache ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): `producerFlowControl`, `memoryLimit`, `storeUsageHighWaterMark`.
+- [Apache ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): persistent store and KahaDB configuration.
+- [OpenJDK Java 17 — java launcher options](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `-Xms`, `-Xmx`, GC logging, and JVM options.
+- [OpenJDK Java 17 — jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): heap/native diagnostics and Native Memory Tracking.
 
-> **Ghi nhớ:** Quản lý tài nguyên broker cần ba lớp guard cùng lúc: **JVM/container memory budget**, **broker message-memory/backpressure**, và **disk headroom**. Artemis PAGE và Classic store/cursor chỉ giúp hấp thụ backlog trong ngân sách đã định; chúng không tạo dung lượng vô hạn. Hãy đo tốc độ tăng store, dự báo time-to-full, đặt ngưỡng admission trước khi volume cạn, giữ producer flow control và kiểm thử khả năng drain/recovery.
+> **Remember:** Broker resource management requires three simultaneous guard layers: **JVM/container memory budget**, **broker message-memory/backpressure**, and **disk headroom**. Artemis PAGE and Classic store/cursors only help absorb backlog within a defined budget; they do not create infinite capacity. Measure store growth rates, forecast time-to-full, set admission thresholds before volumes fill, keep producer flow control active, and test drain/recovery capabilities.

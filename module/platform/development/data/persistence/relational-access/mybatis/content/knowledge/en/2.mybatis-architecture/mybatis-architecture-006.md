@@ -1,22 +1,22 @@
-# MappedStatement và thông tin thực thi câu lệnh
+# MappedStatement and Statement Execution Metadata
 
-## 1. Vai trò trong kiến trúc MyBatis
+## 1. Role in the MyBatis Architecture
 
-Trong module MYBATIS, lập trình viên chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về đối tượng Java. Khi ứng dụng gọi một phương thức Mapper, MyBatis cần biết nhiều hơn nội dung SQL: đó là truy vấn hay cập nhật, tham số được ràng buộc thế nào, kết quả dùng ánh xạ nào, có sử dụng cache không và có lấy khóa sinh tự động hay không.
+In the MYBATIS module, developers write SQL explicitly and declare how parameters and results map to Java objects. When an application invokes a Mapper method, MyBatis needs to know more than just the SQL text: whether it is a query or an update, how parameters are bound, which mapping the result uses, whether caching is used, and whether auto-generated keys are retrieved.
 
-`MappedStatement` là đối tượng tập hợp metadata của một câu lệnh đã được đăng ký. Nó nối cấu hình Mapper ở giai đoạn khởi tạo với các thành phần thực thi ở thời điểm chạy. Đây là điểm quan trọng của chương **Kiến trúc** vì executor, SQL động, `TypeHandler`, ánh xạ kết quả, cache và batch đều sử dụng thông tin xuất phát từ đối tượng này.
+`MappedStatement` is the object that aggregates metadata for a registered statement. It connects Mapper configuration at initialization time with execution components at runtime. This is a key point in the **Architecture** chapter because the executor, dynamic SQL, `TypeHandler`, result mapping, caching, and batching all use information originating from this object.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định statement ID từ namespace và tên câu lệnh.
-- Phân biệt `MappedStatement`, `SqlSource`, `BoundSql` và JDBC statement.
-- Đọc metadata ảnh hưởng đến thực thi, cache và khóa sinh tự động.
-- Theo dõi lời gọi Mapper từ tra cứu cấu hình đến JDBC và ánh xạ kết quả.
-- Khảo sát SQL động mà chưa cần thực thi truy vấn, đồng thời hiểu giới hạn của thao tác đó.
+- Determine a statement ID from the namespace and statement name.
+- Distinguish `MappedStatement`, `SqlSource`, `BoundSql`, and JDBC statement.
+- Read metadata that affects execution, caching, and auto-generated keys.
+- Trace a Mapper call from configuration lookup to JDBC and result mapping.
+- Inspect dynamic SQL without executing a query, while understanding the limits of doing so.
 
-## 2. MappedStatement là gì?
+## 2. What Is a MappedStatement?
 
-Với khai báo:
+With the declaration:
 
 ```xml
 <mapper namespace="example.mybatis.OrderMapper">
@@ -28,42 +28,42 @@ Với khai báo:
 </mapper>
 ```
 
-MyBatis đăng ký một statement có ID:
+MyBatis registers a statement with ID:
 
 ```text
 example.mybatis.OrderMapper.findById
 ```
 
-Định danh đầy đủ thường có dạng `<namespace>.<statement-id>`. Khi XML được dùng cùng Mapper interface, namespace thường là tên đầy đủ của interface và ID tương ứng với tên phương thức. Kiểu tham số của chữ ký Java không trở thành một phần của ID. Vì vậy, không thiết kế các phương thức Mapper overload chỉ khác tham số rồi kỳ vọng XML tự phân biệt chúng theo quy tắc overload của Java.
+The full identifier usually has the form `<namespace>.<statement-id>`. When XML is used alongside a Mapper interface, the namespace is normally the interface's fully qualified name and the ID corresponds to the method name. Parameter types of the Java signature do not become part of the ID. Therefore, do not design overloaded Mapper methods differing only in parameters expecting XML to distinguish them by Java overload rules.
 
-Trong một `Configuration`, một ID đầy đủ phải xác định một khai báo duy nhất. Hai namespace khác nhau có thể cùng có `findById`, nhưng hai khai báo cùng namespace và ID sẽ xung đột.
+Within a single `Configuration`, one full ID must identify a single unique declaration. Two different namespaces can both have `findById`, but two declarations sharing the same namespace and ID will conflict.
 
-`MappedStatement` không phải connection, JDBC `PreparedStatement`, kết quả truy vấn hay giao dịch. Nó là metadata có vòng đời gắn với cấu hình, thường được dùng lại cho nhiều lời gọi và nhiều session. Trong cách dùng thông thường, ứng dụng không tạo mới đối tượng này cho từng request.
+`MappedStatement` is not a connection, JDBC `PreparedStatement`, query result, or transaction. It is metadata whose lifecycle is bound to configuration, typically reused across many calls and many sessions. In standard usage, the application does not create a new instance of this object per request.
 
-## 3. Phân biệt bốn thành phần
+## 3. Distinguishing Four Components
 
-| Thành phần | Đại diện cho | Thời điểm thường hình thành |
+| Component | Represents | When Usually Formed |
 | --- | --- | --- |
-| `MappedStatement` | ID, loại lệnh, nguồn SQL, ánh xạ, cache và tùy chọn thực thi | Khi nạp và đăng ký Mapper |
-| `SqlSource` | Cách tạo SQL cùng mô tả tham số từ đầu vào | Được gắn với statement khi phân tích cấu hình |
-| `BoundSql` | SQL cho lần gọi cụ thể, parameter mappings và ngữ cảnh tham số | Khi cần xác định SQL với một đầu vào |
-| JDBC statement | Tài nguyên thực thi SQL trên connection | Khi đường thực thi cần làm việc với database |
+| `MappedStatement` | ID, command type, SQL source, mappings, cache, and execution options | When loading and registering Mappers |
+| `SqlSource` | How to produce SQL along with parameter descriptors from input | Attached to statement when parsing configuration |
+| `BoundSql` | SQL for a specific call, parameter mappings, and parameter context | When SQL must be resolved for an input |
+| JDBC statement | Resource executing SQL on a connection | When the execution path needs to talk to the database |
 
 ```mermaid
 flowchart TD
-    A[Mapper XML hoặc annotation] --> B[MappedStatement trong Configuration]
+    A[Mapper XML or annotation] --> B[MappedStatement in Configuration]
     B --> C[SqlSource]
-    C --> D[BoundSql theo tham số của lần gọi]
-    B --> E[Executor và các handler]
+    C --> D[BoundSql per call parameters]
+    B --> E[Executor and handlers]
     D --> E
-    E --> F[JDBC statement trên connection]
+    E --> F[JDBC statement on connection]
     F --> G[Database]
-    G --> H[Ánh xạ kết quả hoặc số dòng tác động]
+    G --> H[Map results or affected row count]
 ```
 
-Sơ đồ mô tả đường đi khi cần truy cập database. Nếu cache cung cấp kết quả phù hợp, truy vấn có thể kết thúc trước bước tạo JDBC statement.
+The diagram shows the path when accessing the database is needed. If cache provides a suitable result, the query can finish before the step of creating a JDBC statement.
 
-### Một statement, nhiều hình dạng SQL
+### One Statement, Multiple SQL Shapes
 
 ```xml
 <select id="findByStatus" resultType="example.mybatis.OrderRow">
@@ -77,80 +77,80 @@ Sơ đồ mô tả đường đi khi cần truy cập database. Nếu cache cung
 </select>
 ```
 
-Khi `status` là `null`, SQL không có điều kiện trạng thái. Khi `status` là `PAID`, SQL có thêm `WHERE status = ?`. Hai lần gọi dùng cùng metadata statement nhưng tạo SQL và parameter mappings khác nhau.
+When `status` is `null`, the SQL has no status condition. When `status` is `PAID`, the SQL adds `WHERE status = ?`. Two calls use the same statement metadata yet produce different SQL and parameter mappings.
 
-Do đó, chỉ dùng statement ID để tự xây một cache kết quả truy vấn là không đủ: cùng ID có thể có đầu vào, SQL, phân trang và kết quả khác nhau.
+Hence, using only statement ID to build a custom query result cache is insufficient: the same ID can have different inputs, SQL, pagination, and results.
 
-## 4. Những metadata quan trọng
+## 4. Important Metadata
 
-### 4.1. Định danh và nguồn
+### 4.1. Identifier and Source
 
-| API tiêu biểu | Ý nghĩa |
+| Representative API | Meaning |
 | --- | --- |
-| `getId()` | Định danh đầy đủ của statement |
-| `getResource()` | Thông tin nguồn khai báo để truy vết lỗi |
-| `getConfiguration()` | Cấu hình sở hữu statement |
-| `getDatabaseId()` | Nhãn biến thể database nếu có; có thể là `null` |
-| `getSqlSource()` | Nguồn tạo SQL cho statement |
+| `getId()` | Full identifier of the statement |
+| `getResource()` | Declaration source information for error tracing |
+| `getConfiguration()` | Configuration owning the statement |
+| `getDatabaseId()` | Database variant label if present; may be `null` |
+| `getSqlSource()` | SQL generation source for the statement |
 
-`databaseId` phục vụ lựa chọn biến thể câu lệnh khi cấu hình có cơ chế nhận diện hệ quản trị. Nó không tự chọn connection khác ở mỗi lần gọi và không thay DataSource.
+`databaseId` serves to select statement variants when the configuration has a mechanism to identify the DBMS. It does not pick a different connection on each call and does not replace DataSource.
 
-`resource` không nhất thiết là một đường dẫn file hệ điều hành. Với tài nguyên classpath hoặc annotation, thông tin nguồn có cách biểu diễn tương ứng.
+`resource` is not necessarily an OS filesystem path. For classpath resources or annotations, source info has a corresponding representation.
 
-### 4.2. Loại lệnh và tùy chọn JDBC
+### 4.2. Command Type and JDBC Options
 
-| Thuộc tính | Ví dụ | Ảnh hưởng |
+| Attribute | Examples | Effect |
 | --- | --- | --- |
-| `SqlCommandType` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Mô tả loại lệnh được đăng ký |
-| `StatementType` | `PREPARED`, `STATEMENT`, `CALLABLE` | Chọn loại JDBC statement |
-| `ResultSetType` | `FORWARD_ONLY`, `SCROLL_INSENSITIVE` | Yêu cầu kiểu di chuyển result set khi được hỗ trợ |
-| `timeout` | Số giây | Thời gian chờ statement, còn phụ thuộc JDBC và giao dịch |
-| `fetchSize` | Số dòng gợi ý | Gợi ý cho driver về lấy dữ liệu; không giới hạn tổng số dòng |
+| `SqlCommandType` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | Describes the registered command type |
+| `StatementType` | `PREPARED`, `STATEMENT`, `CALLABLE` | Selects the JDBC statement type |
+| `ResultSetType` | `FORWARD_ONLY`, `SCROLL_INSENSITIVE` | Requests result set scroll behavior when supported |
+| `timeout` | Seconds | Statement timeout, also subject to JDBC and transaction |
+| `fetchSize` | Suggested row count | Hint to the driver for fetching rows; does not cap total rows |
 
-`PREPARED` là lựa chọn thông dụng cho SQL có `#{...}`. `STATEMENT` không cung cấp cơ chế ràng buộc tham số của `PreparedStatement`; không đổi sang loại này để né lỗi mapping tham số. `CALLABLE` dùng cho đường thực thi qua `CallableStatement`, thường liên quan thủ tục hoặc hàm của database.
+`PREPARED` is the common choice for SQL with `#{...}`. `STATEMENT` does not provide `PreparedStatement` parameter binding; do not switch to it to dodge parameter mapping errors. `CALLABLE` is used for execution via `CallableStatement`, usually involving database stored procedures or functions.
 
-`fetchSize="100"` không có nghĩa chỉ trả tối đa 100 dòng. Giới hạn kết quả phải được diễn đạt bằng SQL hoặc cơ chế phân trang phù hợp. Driver có thể yêu cầu thêm điều kiện để hỗ trợ lấy dữ liệu theo từng phần.
+`fetchSize="100"` does not mean returning at most 100 rows. Result limits must be expressed in SQL or an appropriate pagination mechanism. Drivers may require additional conditions to support incremental row fetching.
 
-Timeout không đặt trực tiếp có thể nhận giá trị từ cấu hình mặc định. Khi đọc `getTimeout()`, cần chấp nhận `null`; không tự xem đây là lỗi. Timeout giao dịch cũng có thể tác động đến giới hạn được áp dụng ở tầng JDBC.
+An unset timeout may inherit a value from global defaults. When reading `getTimeout()`, accept `null`; do not automatically treat it as an error. Transaction timeout can also affect the limit enforced at the JDBC layer.
 
-### 4.3. Tham số và ánh xạ kết quả
+### 4.3. Parameters and Result Mapping
 
-| API tiêu biểu | Ý nghĩa |
+| Representative API | Meaning |
 | --- | --- |
-| `getParameterMap()` | Metadata tham số cấp statement |
-| `getResultMaps()` | Danh sách metadata ánh xạ kết quả |
-| `getBoundSql(parameterObject)` | Lấy biểu diễn SQL và parameter mappings theo đầu vào |
+| `getParameterMap()` | Statement-level parameter metadata |
+| `getResultMaps()` | List of result mapping metadata |
+| `getBoundSql(parameterObject)` | Obtains SQL representation and parameter mappings for input |
 
-Trong Mapper hiện đại, thường dùng `#{...}`, `parameterType` khi cần và `@Param` ở interface. Không cần khai báo phần tử XML `<parameterMap>` cũ; cách khai báo đó đã lỗi thời.
+In modern Mappers, `#{...}`, `parameterType` when needed, and `@Param` on interfaces are commonly used. The legacy `<parameterMap>` XML element is unnecessary; that declaration style is obsolete.
 
-Với SQL động, danh sách tham số cần ràng buộc cho lần chạy nằm ở `BoundSql.getParameterMappings()`. Không suy luận mọi tham số của từng lần chạy chỉ từ `getParameterMap()`.
+With dynamic SQL, the list of parameters to bind for a run resides in `BoundSql.getParameterMappings()`. Do not deduce all runtime parameters solely from `getParameterMap()`.
 
-Ở đầu ra, `resultType` cho phép MyBatis hình thành metadata ánh xạ thuận tiện. `resultMap` tường minh hữu ích khi tên cột khác thuộc tính, có khóa định danh, quan hệ lồng nhau hoặc quy tắc chuyển kiểu. Một statement có thể chứa nhiều result map; không mặc định luôn có đúng một ánh xạ.
+On the output side, `resultType` lets MyBatis form mapping metadata conveniently. Explicit `resultMap` is useful when column names differ from properties, when identity keys exist, with nested relationships, or for type-conversion rules. One statement can contain multiple result maps; do not assume there is always exactly one mapping.
 
-### 4.4. Cache và khóa sinh tự động
+### 4.4. Caching and Auto-Generated Keys
 
-| API tiêu biểu | Ý nghĩa |
+| Representative API | Meaning |
 | --- | --- |
-| `getCache()` | Cache namespace gắn với statement nếu có |
-| `isUseCache()` | Có cho phép dùng cache cấp hai trên đường xử lý phù hợp không |
-| `isFlushCacheRequired()` | Có yêu cầu làm sạch cache theo cơ chế executor không |
-| `isResultOrdered()` | Thông tin phục vụ xử lý kết quả lồng nhau với giả định thứ tự phù hợp |
-| `getKeyGenerator()` | Chiến lược xử lý khóa, như JDBC generated keys hoặc `selectKey` |
-| `getKeyProperties()` / `getKeyColumns()` | Thuộc tính Java nhận khóa và các cột khóa liên quan |
+| `getCache()` | Namespace cache attached to the statement if present |
+| `isUseCache()` | Whether second-level cache is allowed on the applicable path |
+| `isFlushCacheRequired()` | Whether cache flushing is required per executor mechanism |
+| `isResultOrdered()` | Information for handling nested results assuming appropriate ordering |
+| `getKeyGenerator()` | Key handling strategy, such as JDBC generated keys or `selectKey` |
+| `getKeyProperties()` / `getKeyColumns()` | Java properties receiving keys and related key columns |
 
-`useCache="true"` không tự tạo cache cấp hai nếu namespace chưa có cache hoặc chưa tham chiếu cache phù hợp. `resultOrdered="true"` cũng không thêm `ORDER BY` vào SQL; ứng dụng phải bảo đảm dữ liệu được nhóm và sắp xếp đúng giả định của ánh xạ lồng nhau.
+`useCache="true"` does not automatically create a second-level cache if the namespace has no cache or appropriate cache reference. `resultOrdered="true"` also does not add `ORDER BY` to SQL; the application must ensure data is grouped and ordered to match nested mapping assumptions.
 
-## 5. Tạo và tra cứu MappedStatement
+## 5. Creating and Looking Up MappedStatement
 
-### Từ XML hoặc annotation
+### From XML or Annotations
 
-Khi đọc các phần tử `<select>`, `<insert>`, `<update>`, `<delete>`, MyBatis xây dựng nguồn SQL và metadata liên quan rồi đăng ký vào `Configuration`. Các builder nội bộ phối hợp giải quyết tham chiếu result map, cache và thành phần khác trước khi metadata sử dụng được đầy đủ.
+When parsing `<select>`, `<insert>`, `<update>`, and `<delete>` elements, MyBatis constructs the SQL source and related metadata and registers them in `Configuration`. Internal builders coordinate resolving result map references, caches, and other components before the metadata is fully usable.
 
-Annotation như `@Select` cũng dẫn đến đăng ký statement. Cách khai báo khác nhau nhưng đường thực thi vẫn cần metadata câu lệnh.
+Annotations such as `@Select` also result in statement registration. The declaration style differs, yet the execution path still requires statement metadata.
 
-Một số tham chiếu phụ thuộc tài nguyên khác có thể cần được hoàn thiện sau khi tài nguyên đó được đọc. Không giả định mọi lỗi tham chiếu đều xuất hiện ngay tại phần tử đầu tiên của lần parse.
+Some references depending on other resources may need to be finalized after those resources are read. Do not assume every reference error surfaces right at the first element during parsing.
 
-### Khi gọi Mapper
+### When Calling a Mapper
 
 ```java
 package example.mybatis;
@@ -162,11 +162,11 @@ public interface OrderMapper {
 }
 ```
 
-Khi gọi `mapper.findById(42L)`, Mapper proxy xác định statement tương ứng, chuẩn hóa tham số rồi đi vào API session. Trong ví dụ trực tiếp này, ID là `example.mybatis.OrderMapper.findById`.
+When calling `mapper.findById(42L)`, the Mapper proxy identifies the corresponding statement, normalizes parameters, and enters the session API. In this direct example, the ID is `example.mybatis.OrderMapper.findById`.
 
-Nếu statement chưa được đăng ký, lỗi binding có thể xuất hiện dù interface đã biên dịch. Có XML trong source không bảo đảm tài nguyên đã được nạp vào factory đang sử dụng.
+If the statement is not registered, a binding error can occur even though the interface compiled. Having XML in source does not guarantee the resource was loaded into the active factory.
 
-Cũng có thể gọi session bằng ID:
+The session can also be called by ID:
 
 ```java
 OrderRow order = session.selectOne(
@@ -174,13 +174,13 @@ OrderRow order = session.selectOne(
         java.util.Collections.singletonMap("id", 42L));
 ```
 
-Cách này cho thấy statement được chọn bằng ID và nhận một đối tượng tham số. Mapper interface thường thuận tiện hơn trong mã nghiệp vụ vì tránh rải chuỗi ID và phép ép kiểu thủ công.
+This shows the statement is selected by ID and accepts a parameter object. Mapper interfaces are usually more convenient in business code because they avoid scattering ID strings and manual casts.
 
-## 6. Ví dụ: tìm đơn hàng bằng SQL động
+## 6. Example: Finding Orders with Dynamic SQL
 
-Ví dụ sử dụng PostgreSQL và cú pháp `LIMIT`. Khi đổi hệ quản trị, cần điều chỉnh phân trang theo cú pháp phù hợp. Ứng dụng thực thi truy vấn cần MyBatis, JDBC driver, DataSource và bảng dữ liệu; phần khảo sát metadata phía sau chỉ cần MyBatis cùng các lớp và tài nguyên liên quan.
+The example uses PostgreSQL and `LIMIT` syntax. When switching DBMS, adjust pagination to match the corresponding syntax. Executing the query requires MyBatis, a JDBC driver, DataSource, and data table; the metadata inspection part below only requires MyBatis and the related classes and resources.
 
-### 6.1. Bảng dữ liệu
+### 6.1. Data Table
 
 ```sql
 CREATE TABLE purchase_order (
@@ -197,7 +197,7 @@ VALUES
     (103, 9, 'PAID', 350000.00);
 ```
 
-### 6.2. Đối tượng kết quả
+### 6.2. Result Object
 
 ```java
 package example.mybatis;
@@ -244,7 +244,7 @@ public class OrderRow {
 }
 ```
 
-### 6.3. Mapper interface
+### 6.3. Mapper Interface
 
 ```java
 package example.mybatis;
@@ -262,11 +262,11 @@ public interface OrderSearchMapper {
 }
 ```
 
-`@Param` cung cấp tên ổn định cho XML, không phụ thuộc việc trình biên dịch có giữ tên tham số Java không. Lớp dịch vụ cần bảo đảm `limit` dương và nằm trong giới hạn nghiệp vụ cho phép.
+`@Param` provides stable names for XML, independent of whether the compiler retains Java parameter names. The service layer must ensure `limit` is positive and within allowed business bounds.
 
 ### 6.4. Mapper XML
 
-Đặt tài nguyên ở `mapper/OrderSearchMapper.xml` trên classpath:
+Place the resource at `mapper/OrderSearchMapper.xml` on the classpath:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -310,15 +310,15 @@ public interface OrderSearchMapper {
 </mapper>
 ```
 
-`MappedStatement` giữ ID, kiểu `SELECT`, nguồn SQL động, ánh xạ `orderRowMap`, timeout, fetch size và lựa chọn không dùng cache cấp hai.
+`MappedStatement` holds the ID, `SELECT` type, dynamic SQL source, `orderRowMap` mapping, timeout, fetch size, and the choice not to use second-level cache.
 
-Ở thiết kế này, `statuses` là `null` hoặc rỗng nghĩa là **không lọc trạng thái**. Nếu nghiệp vụ quy định danh sách rỗng phải trả về không có dòng, cần thay nhánh SQL hoặc xử lý trước ở lớp dịch vụ. Không để ý nghĩa của danh sách rỗng là tác dụng phụ ngoài dự kiến.
+In this design, `statuses` being `null` or empty means **do not filter by status**. If business rules state an empty list must return zero rows, change the SQL branch or handle it beforehand in the service layer. Do not leave the meaning of an empty list as an unintended side effect.
 
-`useCache="false"` không tắt local cache của session, không thay việc đóng session và cũng không quản lý giao dịch thay ứng dụng.
+`useCache="false"` does not disable session local cache, does not replace closing the session, and does not manage transactions for the application.
 
-### 6.5. Nạp Mapper để khảo sát metadata
+### 6.5. Loading the Mapper to Inspect Metadata
 
-Lớp sau nạp duy nhất Mapper của ví dụ. Cấu hình chưa có `Environment` và DataSource, nên chỉ dùng để quan sát metadata; chưa thể mở session để truy vấn database.
+The following class loads only the example's Mapper. The configuration does not yet have an `Environment` and DataSource, so it is only used for observing metadata; it cannot open a session to query the database yet.
 
 ```java
 package example.mybatis;
@@ -351,9 +351,9 @@ public final class MapperMetadataLoader {
 }
 ```
 
-`XMLMapperBuilder` thuộc lớp API xây dựng metadata. Việc gọi trực tiếp ở đây phục vụ học kiến trúc. Trong ứng dụng thông thường, nạp Mapper qua cấu hình MyBatis hoặc cơ chế tích hợp đã chọn.
+`XMLMapperBuilder` belongs to the metadata-building API layer. Calling it directly here serves architecture learning. In ordinary applications, load Mappers via MyBatis configuration or the chosen integration mechanism.
 
-### 6.6. Đọc MappedStatement và BoundSql
+### 6.6. Reading MappedStatement and BoundSql
 
 ```java
 package example.mybatis;
@@ -377,7 +377,7 @@ public final class StatementInspector {
 
         if (!configuration.hasStatement(statementId)) {
             throw new IllegalStateException(
-                    "Chưa đăng ký statement: " + statementId);
+                    "Statement not registered: " + statementId);
         }
 
         MappedStatement statement =
@@ -392,18 +392,18 @@ public final class StatementInspector {
         BoundSql boundSql = statement.getBoundSql(parameters);
 
         System.out.println("ID: " + statement.getId());
-        System.out.println("Nguồn: " + statement.getResource());
-        System.out.println("Loại lệnh: " + statement.getSqlCommandType());
+        System.out.println("Source: " + statement.getResource());
+        System.out.println("Command type: " + statement.getSqlCommandType());
         System.out.println("JDBC statement: " + statement.getStatementType());
         System.out.println("Timeout: " + statement.getTimeout());
         System.out.println("Fetch size: " + statement.getFetchSize());
-        System.out.println("Cache cấp hai: " + statement.isUseCache());
+        System.out.println("Second-level cache: " + statement.isUseCache());
         System.out.println("SQL: " + boundSql.getSql());
 
         int position = 1;
         for (ParameterMapping mapping : boundSql.getParameterMappings()) {
             System.out.println(
-                    "Tham số " + position++
+                    "Parameter " + position++
                     + ": property=" + mapping.getProperty()
                     + ", jdbcType=" + mapping.getJdbcType());
         }
@@ -411,9 +411,9 @@ public final class StatementInspector {
 }
 ```
 
-Map có các khóa trùng tên `@Param` mà XML sử dụng. Khi gọi Mapper thật, MyBatis tự chuẩn hóa các tham số phương thức, có thể kèm những tên tổng quát. Khi khảo sát trực tiếp như ví dụ, cung cấp các tên XML tham chiếu là đủ; không truyền các đối số rời rạc rồi mong `getBoundSql(...)` tự suy ra tên `statuses`.
+The Map has keys matching the `@Param` names used by XML. When calling a real Mapper, MyBatis normalizes method parameters automatically, possibly including generic names. When inspecting directly as in the example, supplying the names XML references is sufficient; do not pass loose arguments and expect `getBoundSql(...)` to infer the name `statuses`.
 
-Về mặt logic, SQL nhận được là:
+Logically, the resulting SQL is:
 
 ```sql
 SELECT id, customer_id, status, total_amount
@@ -424,117 +424,117 @@ ORDER BY id
 LIMIT ?
 ```
 
-Khoảng trắng và xuống dòng thực tế có thể khác. Thứ tự giá trị ràng buộc là `7L`, `NEW`, `PAID`, `20`. Điều kiện `minTotal` không xuất hiện vì giá trị là `null`.
+Actual whitespace and line breaks may differ. The bound value order is `7L`, `NEW`, `PAID`, `20`. The `minTotal` condition does not appear because its value is `null`.
 
-Đổi `minTotal` thành một `BigDecimal` sẽ thêm điều kiện và một parameter mapping. Đổi số phần tử `statuses` làm số placeholder trong `IN` thay đổi. Vì thế, không giữ một `BoundSql` duy nhất để tái sử dụng cho mọi đầu vào của statement động.
+Changing `minTotal` to a `BigDecimal` adds a condition and one parameter mapping. Changing the element count of `statuses` changes the number of placeholders in `IN`. Thus, do not retain a single `BoundSql` to reuse across all inputs of a dynamic statement.
 
-## 7. Hiểu đúng BoundSql và tham số
+## 7. Understanding BoundSql and Parameters Properly
 
-### 7.1. SQL và giá trị được xử lý riêng
+### 7.1. SQL and Values Are Handled Separately
 
-`BoundSql.getSql()` cung cấp SQL đã xác định nhánh động, thường còn các dấu `?` dành cho JDBC. `getParameterMappings()` mô tả thứ tự và cách xử lý tham số.
+`BoundSql.getSql()` provides the SQL after dynamic branches are resolved, usually containing `?` placeholders for JDBC. `getParameterMappings()` describes the order and handling of parameters.
 
-Với `#{...}` và `PREPARED`, MyBatis dùng parameter mapping và `TypeHandler` để đưa giá trị vào vị trí JDBC tương ứng. Không cần tạo trước một chuỗi SQL có mọi giá trị được chèn thành literal.
+With `#{...}` and `PREPARED`, MyBatis uses parameter mappings and `TypeHandler`s to place values into the corresponding JDBC positions. There is no need to pre-build a SQL string with all values interpolated as literals.
 
-Đếm ký tự `?` bằng thao tác chuỗi không phải cách tổng quát để xác nhận tham số: SQL có thể chứa ký tự đó trong literal hoặc cú pháp đặc thù. Muốn hiểu cơ chế ràng buộc MyBatis, ưu tiên metadata tham số và ngữ cảnh statement.
+Counting `?` characters via string operations is not a general way to verify parameters: SQL may contain that character inside literals or dialect-specific syntax. To understand MyBatis binding, prioritize parameter metadata and statement context.
 
-`${...}` thực hiện thay thế chuỗi, không tương đương `#{...}`. Không dùng phép thay thế chuỗi để đưa trực tiếp đầu vào người dùng vào SQL. Với tên cột hoặc thứ tự sắp xếp không thể truyền như giá trị JDBC, lựa chọn từ tập giá trị được kiểm soát ở ứng dụng thay vì nhận chuỗi tùy ý.
+`${...}` performs string substitution, which is not equivalent to `#{...}`. Do not use string substitution to inject user input directly into SQL. For column names or sort orders that cannot be passed as JDBC values, select from an application-controlled allowlist rather than accepting arbitrary strings.
 
 ### 7.2. Additional parameters
 
-`BoundSql` có vùng tham số bổ sung dùng cho dữ liệu sinh trong SQL động, chẳng hạn `<foreach>` hoặc `<bind>`. Tên property của phần tử vòng lặp có thể được biểu diễn bằng tên nội bộ; không coi một định dạng tên nội bộ cụ thể là hợp đồng cho mã nghiệp vụ.
+`BoundSql` has an additional parameters area used for data generated during dynamic SQL, such as `<foreach>` or `<bind>`. The property name of a loop item may be represented using an internal name; do not treat a specific internal naming format as a contract for business code.
 
-Khi khảo sát giá trị, không chỉ tìm getter trên đối tượng gốc rồi kết luận những tên nội bộ bị thiếu. `ParameterHandler` còn xử lý additional parameters, tham số đơn có type handler phù hợp và thuộc tính trong đối tượng hoặc map.
+When inspecting values, do not only look for getters on the root parameter object and conclude internal names are missing. `ParameterHandler` also handles additional parameters, single parameters with matching type handlers, and properties in objects or maps.
 
-Ví dụ thăm dò một parameter mapping trong vòng lặp:
+Example of probing a parameter mapping in a loop:
 
 ```java
 String property = mapping.getProperty();
 if (boundSql.hasAdditionalParameter(property)) {
     Object value = boundSql.getAdditionalParameter(property);
-    // Chỉ sử dụng cho chẩn đoán có kiểm soát.
+    // Only use for controlled diagnostics.
 }
 ```
 
-Đây chỉ là nhánh kiểm tra additional parameter, không phải thuật toán giải giá trị tham số đầy đủ thay cho `DefaultParameterHandler`.
+This is only the branch checking an additional parameter, not the full parameter value resolution algorithm replacing `DefaultParameterHandler`.
 
-### 7.3. SQL tĩnh và SQL động
+### 7.3. Static SQL and Dynamic SQL
 
-Với nguồn SQL tĩnh, cấu trúc SQL và parameter mappings có thể đã được chuẩn bị trước. Với SQL động, chúng được xác định theo đầu vào của từng lần gọi. Cả hai vẫn đi qua vai trò `SqlSource` và `BoundSql`.
+For static SQL sources, the SQL structure and parameter mappings can be prepared upfront. For dynamic SQL, they are determined from each call's input. Both still go through the `SqlSource` and `BoundSql` roles.
 
-Không coi mọi SQL chứa `#{...}` là SQL động. Một câu SQL cố định có placeholder tham số vẫn có thể được chuẩn bị theo đường nguồn SQL tĩnh; sự thay đổi giá trị không đồng nghĩa cấu trúc SQL thay đổi.
+Do not treat every SQL containing `#{...}` as dynamic SQL. A fixed SQL statement with parameter placeholders can still be prepared along the static SQL source path; changing values does not mean the SQL structure changes.
 
-Không phụ thuộc cứng vào tên lớp triển khai `SqlSource` trong mã nghiệp vụ. Language driver tùy biến có thể dùng một cách biểu diễn khác nhưng vẫn phải đáp ứng giao diện nguồn SQL tương ứng.
+Do not hard-couple business code to concrete `SqlSource` implementation class names. A custom language driver can use a different representation while still satisfying the corresponding SQL source interface.
 
-### 7.4. Giới hạn của kiểm tra metadata
+### 7.4. Limits of Metadata Inspection
 
-Tạo `BoundSql` thành công chỉ cho biết MyBatis xử lý được cấu trúc và biểu thức với đầu vào đang thử. Nó chưa xác nhận:
+Building `BoundSql` successfully only indicates MyBatis could process the structure and expressions with the tested input. It does not confirm:
 
-- Database chấp nhận cú pháp SQL.
-- Bảng, cột và quyền truy cập tồn tại.
-- Driver hỗ trợ timeout, fetch size và generated keys theo mong muốn.
-- Các dòng dữ liệu thực tế ánh xạ đúng.
-- Mọi nhánh SQL động khác đều hợp lệ.
+- The database accepts the SQL syntax.
+- Tables, columns, and permissions exist.
+- The driver supports timeout, fetch size, and generated keys as desired.
+- Actual data rows map properly.
+- Every other dynamic SQL branch is valid.
 
-Với Mapper SQL thông thường, tạo `BoundSql` không cần connection. Tuy nhiên, không cam kết mọi extension đều không có tác dụng phụ: language driver hoặc biểu thức tùy biến có thể mang hành vi do ứng dụng định nghĩa.
+For ordinary SQL Mappers, creating `BoundSql` does not need a connection. However, there is no guarantee every extension is side-effect-free: custom language drivers or expressions may carry application-defined behavior.
 
-## 8. Từ metadata đến thực thi JDBC
+## 8. From Metadata to JDBC Execution
 
-Xét đường truy vấn thông thường, chưa lấy được kết quả từ cache:
+Consider an ordinary query path where a result is not retrieved from cache:
 
-1. Mapper proxy xác định statement ID và chuẩn hóa tham số.
-2. `SqlSession` tra cứu `MappedStatement` trong `Configuration`.
-3. Executor lấy `BoundSql`, tạo cache key và quyết định đường thực thi.
-4. Khi cần database, MyBatis tạo `StatementHandler` tương ứng `StatementType`.
-5. Handler chuẩn bị JDBC statement trên connection và áp dụng tùy chọn liên quan.
-6. `ParameterHandler` phối hợp với `TypeHandler` để ràng buộc tham số.
-7. JDBC thực thi; `ResultSetHandler` xử lý kết quả truy vấn theo result map.
-8. Executor trả kết quả về session rồi về phương thức Mapper theo kiểu trả về phù hợp.
+1. The Mapper proxy determines the statement ID and normalizes parameters.
+2. `SqlSession` looks up `MappedStatement` in `Configuration`.
+3. Executor retrieves `BoundSql`, builds the cache key, and decides the execution path.
+4. When the database is needed, MyBatis creates a `StatementHandler` matching `StatementType`.
+5. The handler prepares the JDBC statement on the connection and applies related options.
+6. `ParameterHandler` coordinates with `TypeHandler` to bind parameters.
+7. JDBC executes; `ResultSetHandler` processes query results per result maps.
+8. Executor returns results to the session and then to the Mapper method per the appropriate return type.
 
-Đây là mô hình rút gọn. Plugin có thể can thiệp tại các điểm mở rộng, còn executor có thể tái sử dụng hoặc gom statement. `MappedStatement` cung cấp metadata; nó không trực tiếp sở hữu mọi connection và kết quả của các lần gọi.
+This is a simplified model. Plugins can intercept at extension points, and executors can reuse or batch statements. `MappedStatement` provides metadata; it does not directly own every connection and result across calls.
 
-### Liên hệ với batch
+### Relationship to Batching
 
-Chế độ `SIMPLE`, `REUSE` hay `BATCH` thường được chọn ở cấu hình hoặc khi mở session, không chỉ từ metadata của một statement.
+The `SIMPLE`, `REUSE`, or `BATCH` mode is usually selected in configuration or when opening a session, not solely from a single statement's metadata.
 
-Với batch, cập nhật có thể được gom và chỉ thực thi đầy đủ khi flush hoặc commit theo cơ chế executor. Không coi mỗi lần gọi Mapper cập nhật là bằng chứng database đã thực thi ngay hoặc generated key đã sẵn sàng ngay.
+With batch, updates may be buffered and only executed in full upon flush or commit per executor mechanism. Do not treat each update Mapper call as proof the database has immediately executed or that generated keys are immediately ready.
 
-Batch executor còn xét statement và SQL cụ thể khi gom nhóm. Cùng ID nhưng SQL động có hình dạng khác nhau không bảo đảm được gom vào cùng một JDBC batch.
+The batch executor also considers the specific statement and SQL when grouping. Same ID yet dynamic SQL with different shapes is not guaranteed to be grouped into the same JDBC batch.
 
-## 9. MappedStatement và cache
+## 9. MappedStatement and Caching
 
-### 9.1. Hai phạm vi cache
+### 9.1. Two Cache Scopes
 
-Local cache thuộc executor/session thông thường. Cache cấp hai gắn với namespace hoặc cache được namespace tham chiếu và cần cấu hình phù hợp.
+Local cache belongs to the regular executor/session. Second-level cache is bound to a namespace or a cache referenced by a namespace and requires appropriate configuration.
 
-Với các khai báo XML thông dụng:
+With common XML declarations:
 
-| Loại statement | Mặc định `useCache` | Mặc định `flushCache` |
+| Statement Type | Default `useCache` | Default `flushCache` |
 | --- | --- | --- |
 | `<select>` | `true` | `false` |
 | `<insert>`, `<update>`, `<delete>` | `false` | `true` |
 
-Có thể khai báo lại thuộc tính, nhưng phải hiểu đường xử lý. Bật `useCache` trên một cập nhật không biến cập nhật thành truy vấn được cache như `SELECT`.
+Attributes can be overridden, though the execution path must be understood. Enabling `useCache` on an update does not turn an update into a cached query like `SELECT`.
 
-`useCache="false"` chủ yếu điều khiển sử dụng cache cấp hai của truy vấn phù hợp. Local cache còn chịu ảnh hưởng của phạm vi session, `localCacheScope`, cập nhật, commit, rollback, đóng session và các tùy chọn flush liên quan.
+`useCache="false"` mainly controls using the second-level cache for eligible queries. Local cache is also affected by session scope, `localCacheScope`, updates, commit, rollback, closing the session, and related flush options.
 
-### 9.2. Cache key có nhiều thành phần
+### 9.2. Cache Keys Have Multiple Components
 
-Trong executor chuẩn, khóa truy vấn được xây từ những yếu tố như:
+In the standard executor, a query's cache key is built from factors such as:
 
 - Statement ID.
-- SQL cụ thể từ `BoundSql`.
-- Giá trị đầu vào liên quan đến tham số.
-- Offset và limit của `RowBounds` nếu dùng.
-- ID environment khi cấu hình có environment.
+- Concrete SQL from `BoundSql`.
+- Input values related to parameters.
+- `RowBounds` offset and limit if used.
+- Environment ID when configuration has an environment.
 
-Hai lần gọi cùng Mapper nhưng khác khách hàng không mặc nhiên cùng một mục cache. Với SQL động, khác cấu trúc SQL cũng làm khóa có thể khác.
+Two calls to the same Mapper for different customers do not inherently share a cache entry. With dynamic SQL, different SQL structures also produce different keys.
 
-Cache cấp hai và invalidation còn tuân theo giao dịch. `flushCache` không bảo đảm mọi tiến trình bên ngoài JVM đã xóa mọi bản sao dữ liệu ngay khi phương thức Mapper được gọi. Nếu ứng dụng khác cũng sửa dữ liệu, cần đánh giá tính nhất quán ở phạm vi hệ thống.
+Second-level cache and invalidation also follow transactions. `flushCache` does not guarantee processes outside the JVM have cleared every data copy the instant a Mapper method is called. If other applications also modify data, consistency must be evaluated at system scope.
 
-## 10. Metadata của khóa sinh tự động
+## 10. Auto-Generated Key Metadata
 
-Một insert có thể được khai báo như sau:
+An insert can be declared as follows:
 
 ```xml
 <insert id="insertOrder"
@@ -547,26 +547,26 @@ Một insert có thể được khai báo như sau:
 </insert>
 ```
 
-Đây là đoạn minh họa độc lập. Muốn chạy với bảng ở phần trước, phải chuyển `id` sang cơ chế sinh khóa, chẳng hạn identity của PostgreSQL. Khai báo `BIGINT PRIMARY KEY` ban đầu chưa tự sinh giá trị.
+This is a standalone illustrative snippet. To run against the earlier table, `id` must be switched to a key-generation mechanism such as PostgreSQL identity. The initial `BIGINT PRIMARY KEY` declaration does not auto-generate values.
 
-Metadata cho biết đây là `INSERT`, dùng chiến lược lấy generated keys và ghi khóa vào `orderId`, với cột liên quan là `id`. `MappedStatement` giữ chiến lược và đích nhận, không chứa sẵn khóa của từng lần insert.
+Metadata indicates this is an `INSERT`, using the generated-keys retrieval strategy and writing the key into `orderId`, with the related column `id`. `MappedStatement` holds the strategy and target destination, not pre-holding keys for each insert call.
 
-Nếu đối tượng tham số được bọc dưới `@Param("order")`, đường dẫn nhận khóa có thể cần là `order.orderId`; SQL cũng phải tham chiếu cấu trúc được bọc đó. Không sao chép `keyProperty` của ví dụ một đối tượng không bọc sang mọi phương thức nhiều tham số.
+If the parameter object is wrapped under `@Param("order")`, the key-receiving path may need to be `order.orderId`; SQL must also reference that wrapped structure. Do not copy `keyProperty` from an unwrapped single-object example onto every multi-parameter method.
 
-Ngoài JDBC generated keys còn có `selectKey`. Chiến lược trong metadata phản ánh lựa chọn cấu hình; khả năng thực tế vẫn phụ thuộc SQL, driver và database.
+Besides JDBC generated keys, there is `selectKey`. The strategy in metadata reflects the configuration choice; actual capability still depends on SQL, driver, and database.
 
-## 11. Chẩn đoán dựa trên metadata
+## 11. Diagnostics Based on Metadata
 
-### 11.1. Không tìm thấy statement
+### 11.1. Statement Not Found
 
-Kiểm tra theo quan hệ:
+Check according to the relationship chain:
 
 ```text
-Factory/session đang dùng
-  → Configuration thực tế
-  → Mapper đã được đăng ký
-  → Namespace và statement ID
-  → MappedStatement có tồn tại không
+Factory/session in use
+  → Actual Configuration
+  → Mapper registered
+  → Namespace and statement ID
+  → Does MappedStatement exist?
 ```
 
 ```java
@@ -574,91 +574,91 @@ String id = "example.mybatis.OrderSearchMapper.findByCriteria";
 boolean registered = factory.getConfiguration().hasStatement(id);
 ```
 
-Nếu có nhiều factory, phải kiểm tra đúng factory mà Mapper sử dụng. Statement tồn tại trong factory A không bảo đảm có trong factory B.
+If multiple factories exist, verify the exact factory that the Mapper uses. A statement existing in factory A does not guarantee it exists in factory B.
 
-### 11.2. Có statement nhưng SQL hoặc tham số sai
+### 11.2. Statement Exists, but SQL or Parameters Are Wrong
 
-Tạo `BoundSql` bằng đầu vào đại diện rồi kiểm tra nhánh động, tên `@Param`, danh sách rỗng, thứ tự parameter mappings và cú pháp SQL sau khi ghép.
+Generate `BoundSql` with representative input and inspect dynamic branches, `@Param` names, empty lists, order of parameter mappings, and SQL syntax after assembly.
 
-Nếu metadata đã đăng ký đúng nhưng đầu vào sai hình dạng, lỗi không nằm ở việc tìm statement. Ngược lại, SQL chạy được trên console chưa chứng minh Mapper truyền đúng giá trị và type handler.
+If metadata is registered properly yet input has the wrong shape, the bug is not in looking up the statement. Conversely, SQL running in a console does not prove the Mapper passes the right values and type handlers.
 
-### 11.3. Ánh xạ kết quả sai
+### 11.3. Incorrect Result Mapping
 
-Đọc `getResultMaps()` và khai báo tương ứng để kiểm tra:
+Read `getResultMaps()` and corresponding declarations to check:
 
-- Cột trả về có trùng `column` trong result map không.
-- Thuộc tính Java có đúng tên và kiểu không.
-- Alias có thiếu hoặc trùng khi join không.
-- Quan hệ lồng nhau có định danh phù hợp không.
-- Type handler có đúng với dữ liệu thực tế không.
+- Do returned columns match `column` in the result map?
+- Do Java properties have the exact names and types?
+- Are aliases missing or duplicated in joins?
+- Do nested relationships have appropriate identity keys?
+- Does the type handler match the actual data?
 
-Không suy ra độ đúng của ánh xạ chỉ từ số result map. Một result map có thể chứa quan hệ lồng nhau; một statement cũng có thể xử lý nhiều tập kết quả trong cấu hình phù hợp.
+Do not infer mapping correctness solely from the number of result maps. One result map can contain nested relationships; one statement can also process multiple result sets when configured accordingly.
 
-### 11.4. Log phục vụ chẩn đoán
+### 11.4. Diagnostic Logging
 
-Statement ID, resource, loại lệnh, SQL có placeholder và tên parameter mapping thường giúp khoanh vùng. Chỉ ghi giá trị tham số khi có kiểm soát phù hợp vì chúng có thể chứa dữ liệu cá nhân hoặc bí mật.
+Statement ID, resource, command type, parameterized SQL, and parameter mapping names usually help isolate issues. Log parameter values only with appropriate controls because they may contain personal or confidential data.
 
-Không thay mọi dấu `?` bằng chuỗi giá trị rồi coi đó là biểu diễn chính xác của JDBC. Việc trích dẫn, chuyển kiểu, thời gian, dữ liệu nhị phân và escape phụ thuộc type handler, driver và database.
+Do not replace every `?` with stringified values and treat that as an exact JDBC representation. Quoting, type conversion, timestamps, binary data, and escaping depend on type handlers, drivers, and databases.
 
-## 12. Những hiểu nhầm cần tránh
+## 12. Misconceptions to Avoid
 
-| Hiểu nhầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| Một Mapper method luôn có một chuỗi SQL cố định | SQL động tạo `BoundSql` theo đầu vào |
-| Metadata được tạo mới khi mở session | `MappedStatement` thường được dùng lại từ `Configuration` |
-| Mọi đối tượng có chữ statement đều là JDBC statement | `MappedStatement` là metadata, JDBC statement là tài nguyên thực thi |
-| `SqlSource` trả chuỗi đã ghép mọi giá trị | Nguồn SQL tạo `BoundSql`; giá trị thường được ràng buộc riêng |
-| `fetchSize` là giới hạn kết quả | Đây là gợi ý cho driver, không thay `LIMIT` |
-| `useCache=false` tắt mọi cache | Local cache và cache cấp hai có cơ chế khác nhau |
-| Có statement là SQL chắc chắn hợp lệ | Cần xác minh trên database và dữ liệu thực tế |
-| Sửa metadata giữa các request là cách đổi SQL thông thường | Dùng tham số và SQL động cho biến thể nghiệp vụ |
+| A Mapper method always has one fixed SQL string | Dynamic SQL builds `BoundSql` per input |
+| Metadata is created fresh when opening a session | `MappedStatement` is usually reused from `Configuration` |
+| Every object with "statement" in its name is a JDBC statement | `MappedStatement` is metadata; JDBC statement is an execution resource |
+| `SqlSource` returns a string with all values interpolated | The SQL source builds `BoundSql`; values are normally bound separately |
+| `fetchSize` is a result limit | It is a driver hint, not a replacement for `LIMIT` |
+| `useCache=false` disables all caching | Local cache and second-level cache have distinct mechanisms |
+| Having the statement means the SQL is definitely valid | Must be verified against the actual database and data |
+| Mutating metadata between requests is a normal way to change SQL | Use parameters and dynamic SQL for business variations |
 
-Mặc dù thường được dùng như metadata ổn định, không suy ra toàn bộ đồ thị đối tượng là bất biến sâu. Statement tham chiếu configuration, cache và thành phần có trạng thái. Hoàn tất cấu hình trước khi công bố dùng chung, không đặt dữ liệu riêng của request vào metadata.
+Although typically used as stable metadata, do not assume the entire object graph is deeply immutable. Statements reference configuration, caches, and stateful components. Finalize configuration before publishing for shared use, and do not place request-specific data into metadata.
 
-## 13. Liên hệ Spring Boot và các chủ đề tiếp theo
+## 13. Relation to Spring Boot and Subsequent Topics
 
-Trong Spring Boot tích hợp MyBatis, Mapper thường được tiêm vào service và session do MyBatis-Spring phối hợp quản lý. Statement vẫn thuộc `Configuration` của factory tương ứng; tên bean Spring không thay thế namespace và statement ID.
+In Spring Boot integrating MyBatis, Mappers are typically injected into services and sessions are coordinated by MyBatis-Spring. Statements still belong to the corresponding factory's `Configuration`; Spring bean names do not replace namespaces and statement IDs.
 
-Với nhiều factory, gắn Mapper vào đúng factory là điều kiện quan trọng. Lỗi binding có thể xuất phát từ việc XML được nạp vào một cấu hình khác. Khi dùng giao dịch Spring, để cơ chế tích hợp quản lý session và transaction theo cấu hình đang dùng.
+With multiple factories, binding a Mapper to the right factory is critical. Binding errors can stem from XML being loaded into a different configuration. When using Spring transactions, let the integration mechanism manage sessions and transactions per the active configuration.
 
-Các điểm nối trong module:
+Connection points across the module:
 
-- **Mapper/SqlSession:** chọn statement và chuyển đầu vào cho executor.
-- **SQL động:** `SqlSource` tạo `BoundSql` theo đầu vào.
-- **TypeHandler:** chuyển giữa giá trị Java và JDBC theo metadata.
-- **resultMap:** ánh xạ các dòng kết quả về đối tượng.
-- **Giao dịch/cache:** quản lý phạm vi sử dụng, làm sạch và công bố dữ liệu cache.
-- **Batch:** gom thực thi theo executor với statement và SQL cụ thể.
-- **Kiểm thử/tối ưu:** kiểm tra metadata, sau đó xác minh truy vấn và kế hoạch thực thi trên database.
+- **Mapper/SqlSession:** selects statement and passes input to executor.
+- **Dynamic SQL:** `SqlSource` builds `BoundSql` per input.
+- **TypeHandler:** converts between Java and JDBC values per metadata.
+- **resultMap:** maps result rows to objects.
+- **Transactions/caching:** manages usage scope, invalidation, and publishing cached data.
+- **Batching:** groups execution per executor with concrete statement and SQL.
+- **Testing/tuning:** inspects metadata, then verifies queries and execution plans on the database.
 
-Không có tùy chọn statement nào tự thay việc tối ưu SQL, chọn index hay phân tích kế hoạch thực thi. Metadata giúp MyBatis thực thi nhất quán; hiệu quả vẫn phụ thuộc SQL, dữ liệu và database.
+No statement option automatically replaces SQL tuning, index selection, or execution plan analysis. Metadata helps MyBatis execute consistently; efficiency still depends on SQL, data, and the database.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài 1: Một ID, hai đầu vào
+### Exercise 1: One ID, Two Inputs
 
-Với ví dụ tìm đơn hàng, lần lượt dùng `statuses = ["PAID"]` và `["NEW", "PAID"]`. Đọc SQL và parameter mappings của mỗi đầu vào.
+For the order search example, use `statuses = ["PAID"]` and `["NEW", "PAID"]` in turn. Inspect the SQL and parameter mappings for each input.
 
-Giải thích vì sao `MappedStatement` giữ nguyên nhưng SQL và số tham số có thể khác.
+Explain why `MappedStatement` stays the same while SQL and parameter count can differ.
 
-### Bài 2: Thứ tự ràng buộc
+### Exercise 2: Binding Order
 
-Giữ danh sách trạng thái, lần lượt đặt `minTotal` là `null` và `200000.00`. Xác định vị trí JDBC của `limit` trong mỗi trường hợp.
+Keeping the status list, set `minTotal` to `null` and `200000.00` in turn. Determine the JDBC position of `limit` in each case.
 
-Giải thích vì sao vị trí ràng buộc xuất phát từ SQL và parameter mappings của lần gọi, không phải thứ tự khai báo tham số phương thức Java.
+Explain why binding positions come from the call's SQL and parameter mappings, not the declaration order of Java method parameters.
 
-### Bài 3: Binding và tham số
+### Exercise 3: Binding vs. Parameters
 
-Trong ứng dụng thử nghiệm riêng, đổi namespace rồi kiểm tra `hasStatement(...)` với ID mong đợi. Khôi phục namespace, sau đó đổi tên một khóa trong map đầu vào.
+In a separate test application, change the namespace and check `hasStatement(...)` with the expected ID. Restore the namespace, then rename one key in the input map.
 
-Phân biệt lỗi thiếu statement với lỗi có statement nhưng không giải quyết được tham số cần dùng.
+Distinguish a missing-statement error from an error where the statement exists yet a needed parameter cannot be resolved.
 
-### Bài 4: Metadata và database
+### Exercise 4: Metadata vs. Database
 
-Tạo `BoundSql` thành công, sau đó dùng tên cột không tồn tại trong một bản sao thử nghiệm. Giải thích vì sao khảo sát metadata có thể thành công nhưng thực thi JDBC thất bại.
+Successfully build `BoundSql`, then use a non-existent column name in a test copy. Explain why metadata inspection can succeed while JDBC execution fails.
 
-### Bài 5: Phạm vi cache
+### Exercise 5: Cache Scope
 
-Giải thích vì sao `useCache="false"` chưa đủ để bảo đảm hai lần gọi cùng session luôn gửi hai truy vấn xuống database. Liên hệ local cache và các điều kiện làm sạch nó.
+Explain why `useCache="false"` is not enough to guarantee two calls in the same session always send two queries to the database. Relate this to local cache and its clearing conditions.
 
-Khi lần theo một lời gọi Mapper, hãy xác định statement được chọn, SQL được tạo cho đầu vào và metadata điều khiển thực thi cùng ánh xạ kết quả. Ba thông tin này giúp phân biệt lỗi đăng ký, lỗi tham số, lỗi JDBC và lỗi ánh xạ trước khi đi sâu vào từng cơ chế.
+When tracing a Mapper call, identify the selected statement, the SQL generated for the input, and the metadata controlling execution and result mapping. Those three pieces of information distinguish registration errors, parameter errors, JDBC errors, and mapping errors before diving deep into each mechanism.

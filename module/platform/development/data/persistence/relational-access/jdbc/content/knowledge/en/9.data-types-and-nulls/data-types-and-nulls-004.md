@@ -1,32 +1,32 @@
-# Phân biệt NULL, chuỗi rỗng, giá trị 0 và giá trị mặc định trong JDBC
+# Distinguishing NULL, Empty String, Zero, and Default Values in JDBC
 
-Khi ứng dụng Java làm việc với cơ sở dữ liệu quan hệ qua **JDBC (Java Database Connectivity)**, cùng một trường dữ liệu có thể ở những trạng thái rất khác nhau: chưa có giá trị (`NULL`), có giá trị văn bản nhưng không chứa ký tự nào (`''`), có giá trị số bằng không (`0`), hoặc được cơ sở dữ liệu tự điền theo một quy tắc `DEFAULT`. Nếu gộp các trạng thái này thành một khái niệm “trống”, ứng dụng có thể tính sai, mất thông tin hoặc cập nhật ngoài ý muốn.
+When a Java application works with a relational database through **JDBC (Java Database Connectivity)**, the same data field can be in very different states: having no value (`NULL`), having a text value containing no characters (`''`), having a numeric value equal to zero (`0`), or being filled in automatically by the database according to a `DEFAULT` rule. Lumping these states together into a single concept of “empty” can cause the application to miscalculate, lose information, or perform unintended updates.
 
-Bài thuộc chương **Kiểu dữ liệu và NULL** này giải thích ngữ nghĩa SQL và cách biểu diễn chúng bằng `PreparedStatement`, `ResultSet` trong JDBC. Mục tiêu là xác định rõ **giá trị nào đang được lưu**, **điều kiện nào thực sự khớp** và **khi nào DBMS áp dụng mặc định**.
+This lesson in the **Data Types and NULLs** chapter explains SQL semantics and how to represent them using `PreparedStatement` and `ResultSet` in JDBC. The goal is to clearly determine **which value is stored**, **which condition actually matches**, and **when the DBMS applies a default**.
 
-## 1. Bốn khái niệm cần phân biệt
+## 1. Four concepts to distinguish
 
-| Trường hợp | Ý nghĩa trong nhiều hệ CSDL quan hệ | Giá trị Java thường gặp |
+| Case | Meaning in many relational DBMSs | Common Java value |
 | --- | --- | --- |
-| **SQL `NULL`** | Không có giá trị SQL tại vị trí cột; chưa biết/không áp dụng tùy nghiệp vụ | `null` với kiểu tham chiếu |
-| **Chuỗi rỗng `''`** | Một giá trị chuỗi có độ dài 0; khác `NULL` trên các hệ như PostgreSQL và MySQL | `""` (đối tượng `String` không phải `null`) |
-| **Số `0`** | Một số thực sự bằng không, dùng trong phép so sánh/số học | `0` (`int`), `0L` (`long`), v.v. |
-| **Giá trị `DEFAULT`** | Quy tắc ở schema hoặc biểu thức được DBMS sử dụng trong tình huống phù hợp | Không phải một giá trị Java cố định; phụ thuộc định nghĩa cột |
+| **SQL `NULL`** | No SQL value at the column position; unknown/not applicable depending on business logic | `null` for reference types |
+| **Empty string `''`** | A string value of length 0; distinct from `NULL` in systems such as PostgreSQL and MySQL | `""` (a non-`null` `String` object) |
+| **Number `0`** | An actual number equal to zero, used in comparisons/arithmetic | `0` (`int`), `0L` (`long`), etc. |
+| **`DEFAULT` value** | A schema rule or expression used by the DBMS in applicable situations | Not a fixed Java value; depends on the column definition |
 
-**`DEFAULT` không phải kiểu dữ liệu hay trạng thái thứ tư của một ô sau khi lưu.** Nó là *quy tắc lựa chọn giá trị*. Sau khi thực thi một `INSERT`, giá trị thực tế có thể là chuỗi, số, ngày giờ hoặc `NULL`, tùy định nghĩa `DEFAULT` và khả năng của DBMS.
+**`DEFAULT` is not a data type or a fourth state of a cell after storage.** It is a *value-selection rule*. After executing an `INSERT`, the actual value may be a string, number, date/time, or `NULL`, depending on the `DEFAULT` definition and DBMS behavior.
 
-Ví dụ:
+For example:
 
-- Tên hiển thị `NULL`: chưa được cung cấp hoặc không xác định.
-- Tên hiển thị `''`: người dùng chủ động để chuỗi rỗng, nếu nghiệp vụ cho phép.
-- Điểm thưởng `0`: người dùng có **0 điểm**, một dữ kiện có ý nghĩa để cộng/trừ.
-- Điểm thưởng `DEFAULT 0`: DBMS tự gán **0** khi thao tác chèn kích hoạt mặc định. Sau khi lưu, không thể chỉ nhìn số 0 mà biết nó do người dùng truyền hay do default.
+- Display name `NULL`: not yet provided or unknown.
+- Display name `''`: the user intentionally left an empty string, if business rules allow it.
+- Reward points `0`: the user has **0 points**, a meaningful fact for addition/subtraction.
+- Reward points `DEFAULT 0`: the DBMS automatically assigns **0** when an insert triggers the default. Once saved, you cannot tell solely by looking at 0 whether it was passed by the user or applied by default.
 
-Không có quy tắc nghiệp vụ phổ quát rằng `NULL` luôn có nghĩa “chưa nhập” còn `''` luôn có nghĩa “đã xóa”. Ý nghĩa thực tế phải do mô hình dữ liệu và hợp đồng API xác định.
+There is no universal business rule stating that `NULL` always means “not entered” and `''` always means “cleared”. Actual meaning must be defined by the data model and API contract.
 
-## 2. Ví dụ bảng dữ liệu có NULL, chuỗi rỗng, 0 và DEFAULT
+## 2. Example table with NULL, empty string, 0, and DEFAULT
 
-Để minh họa chính xác, phần này sử dụng **PostgreSQL**. Các câu `CREATE TABLE` và `INSERT` bên dưới có thể chạy trên một database PostgreSQL mà tài khoản có quyền tạo/ghi bảng:
+To illustrate accurately, this section uses **PostgreSQL**. The `CREATE TABLE` and `INSERT` statements below can be run on a PostgreSQL database where the account has privileges to create/write tables:
 
 ```sql
 CREATE TABLE customer_profile (
@@ -37,31 +37,31 @@ CREATE TABLE customer_profile (
 );
 ```
 
-Ở đây:
+Here:
 
-- `display_name` **cho phép `NULL`**, có `DEFAULT 'Anonymous'`.
-- `reward_points` **không cho phép `NULL`**, có `DEFAULT 0`.
-- `contact_note` cho phép `NULL` và không khai báo `DEFAULT` riêng.
-- `id` là khóa chính, được ứng dụng cung cấp trong ví dụ.
+- `display_name` **allows `NULL`** and has `DEFAULT 'Anonymous'`.
+- `reward_points` **disallows `NULL`** and has `DEFAULT 0`.
+- `contact_note` allows `NULL` and declares no explicit `DEFAULT`.
+- `id` is the primary key, supplied by the application in the example.
 
-Thử chèn ba bản ghi khác nhau:
+Try inserting three different records:
 
 ```sql
--- A: Bo qua ca ba cot tuy chon.
+-- A: Omit all three optional columns.
 INSERT INTO customer_profile (id) VALUES (1);
 
--- B: Truyen ro chuoi rong va so 0.
+-- B: Explicitly pass empty strings and zero.
 INSERT INTO customer_profile
     (id, display_name, reward_points, contact_note)
 VALUES (2, '', 0, '');
 
--- C: Truyen NULL tuong minh cho hai cot cho phep NULL.
+-- C: Explicitly pass NULL for the two nullable columns.
 INSERT INTO customer_profile
     (id, display_name, reward_points, contact_note)
 VALUES (3, NULL, 0, NULL);
 ```
 
-Khi chạy truy vấn:
+When running the query:
 
 ```sql
 SELECT id, display_name, reward_points, contact_note
@@ -69,48 +69,48 @@ FROM customer_profile
 ORDER BY id;
 ```
 
-Kết quả về mặt ý nghĩa:
+Semantic result:
 
-| `id` | `display_name` | `reward_points` | `contact_note` | Giải thích |
+| `id` | `display_name` | `reward_points` | `contact_note` | Explanation |
 | --- | --- | ---: | --- | --- |
-| 1 | `'Anonymous'` | 0 | `NULL` | Hai cột có default nhận giá trị mặc định; `contact_note` nhận `NULL` |
-| 2 | `''` | 0 | `''` | Chuỗi rỗng và số 0 được truyền trực tiếp |
-| 3 | `NULL` | 0 | `NULL` | `NULL` tường minh được giữ ở cột cho phép; không đổi thành `'Anonymous'` |
+| 1 | `'Anonymous'` | 0 | `NULL` | The two columns with defaults receive default values; `contact_note` receives `NULL` |
+| 2 | `''` | 0 | `''` | Empty strings and zero are passed directly |
+| 3 | `NULL` | 0 | `NULL` | Explicit `NULL` is kept in nullable columns; not replaced with `'Anonymous'` |
 
-**Điểm mấu chốt:** ở bản ghi 3, `DEFAULT 'Anonymous'` *không* thay thế `NULL` được truyền tường minh. Trong bản ghi 1, `DEFAULT` được dùng vì cột đó không xuất hiện trong danh sách cột chèn.
+**Key point:** in record 3, `DEFAULT 'Anonymous'` does *not* replace an explicitly passed `NULL`. In record 1, `DEFAULT` is used because that column does not appear in the insert column list.
 
-## 3. Khi nào giá trị DEFAULT được áp dụng?
+## 3. When is a DEFAULT value applied?
 
-Trong SQL và JDBC, việc **không truyền cột**, **truyền SQL `NULL`** và **yêu cầu `DEFAULT`** là ba hành động khác nhau.
+In SQL and JDBC, **omitting a column**, **passing SQL `NULL`**, and **requesting `DEFAULT`** are three distinct actions.
 
-| Hành động khi `INSERT` | Ví dụ PostgreSQL | Với `display_name DEFAULT 'Anonymous'` |
+| Action during `INSERT` | PostgreSQL example | With `display_name DEFAULT 'Anonymous'` |
 | --- | --- | --- |
-| Bỏ cột ra khỏi lệnh chèn | `INSERT INTO customer_profile(id) VALUES (4)` | DBMS điền `'Anonymous'` |
-| Ghi rõ `DEFAULT` | `INSERT ... (id, display_name) VALUES (5, DEFAULT)` | DBMS điền `'Anonymous'` |
-| Ghi rõ `NULL` | `INSERT ... (id, display_name) VALUES (6, NULL)` | Cột lưu `NULL` |
-| Ghi chuỗi rỗng | `INSERT ... (id, display_name) VALUES (7, '')` | Cột lưu `''` |
-| Ghi một chuỗi | `INSERT ... (id, display_name) VALUES (8, 'Linh')` | Cột lưu `'Linh'` |
+| Omit the column from the insert statement | `INSERT INTO customer_profile(id) VALUES (4)` | DBMS fills `'Anonymous'` |
+| Explicitly write `DEFAULT` | `INSERT ... (id, display_name) VALUES (5, DEFAULT)` | DBMS fills `'Anonymous'` |
+| Explicitly write `NULL` | `INSERT ... (id, display_name) VALUES (6, NULL)` | Column stores `NULL` |
+| Write an empty string | `INSERT ... (id, display_name) VALUES (7, '')` | Column stores `''` |
+| Write a string | `INSERT ... (id, display_name) VALUES (8, 'Linh')` | Column stores `'Linh'` |
 
-Những dòng ví dụ có dấu `...` trong bảng là **ký hiệu rút gọn để so sánh**, không phải câu SQL đầy đủ có thể sao chép chạy trực tiếp. SQL `DEFAULT` có thể được dùng theo những cú pháp khác nhau giữa các hệ quản trị; các ví dụ ở phần này mô tả hành vi PostgreSQL.
+Rows in the table containing `...` are **shorthand notation for comparison**, not complete SQL statements ready to copy and run directly. SQL `DEFAULT` may be used with different syntax across DBMSs; the examples in this section describe PostgreSQL behavior.
 
-Với cột `reward_points INTEGER NOT NULL DEFAULT 0`:
+With the `reward_points INTEGER NOT NULL DEFAULT 0` column:
 
 ```sql
--- Thanh cong: bo qua cot reward_points -> dung DEFAULT 0.
+-- Succeeds: omit reward_points -> uses DEFAULT 0.
 INSERT INTO customer_profile (id) VALUES (10);
 
--- Thanh cong: truyen gia tri so 0 tuong minh.
+-- Succeeds: explicitly pass numeric value 0.
 INSERT INTO customer_profile (id, reward_points) VALUES (11, 0);
 
--- Loi rang buoc NOT NULL: NULL khong duoc thay bang DEFAULT 0.
+-- NOT NULL constraint error: NULL is not replaced by DEFAULT 0.
 INSERT INTO customer_profile (id, reward_points) VALUES (12, NULL);
 ```
 
-Trong nhiều DBMS, cột không có `DEFAULT` riêng sẽ nhận `NULL` khi bị bỏ qua, **nếu cột cho phép `NULL`**. Nếu cột bắt buộc và không có giá trị mặc định, lệnh chèn thường bị từ chối. Các trường hợp generated/identity columns, trigger và chế độ SQL đặc thù có thể thay đổi hành vi; hãy dựa vào schema và tài liệu DBMS cụ thể.
+In many DBMSs, a column without an explicit `DEFAULT` receives `NULL` when omitted, **if the column allows `NULL`**. If a column is required and has no default value, the insert statement is usually rejected. Generated/identity columns, triggers, and special SQL modes can alter behavior; rely on the specific schema and DBMS documentation.
 
-### DEFAULT khi UPDATE
+### DEFAULT during UPDATE
 
-Ở PostgreSQL, có thể đặt lại giá trị bằng mặc định của cột:
+In PostgreSQL, a value can be reset to the column's default:
 
 ```sql
 UPDATE customer_profile
@@ -118,7 +118,7 @@ SET display_name = DEFAULT
 WHERE id = 2;
 ```
 
-Lệnh này gán `'Anonymous'` cho hàng số 2. Ngược lại:
+This statement assigns `'Anonymous'` to row 2. Conversely:
 
 ```sql
 UPDATE customer_profile
@@ -126,34 +126,34 @@ SET display_name = NULL
 WHERE id = 2;
 ```
 
-Lệnh thứ hai lưu `NULL`, không áp dụng `DEFAULT`. Việc cập nhật một cột không có mặt trong mệnh đề `SET` thông thường **giữ nguyên giá trị cũ của cột**; default không tự kích hoạt lại.
+The second statement stores `NULL`, not applying `DEFAULT`. Updating a row without mentioning a column in the `SET` clause normally **keeps the column's existing value**; the default does not re-trigger automatically.
 
-## 4. SQL NULL và logic ba giá trị
+## 4. SQL NULL and three-valued logic
 
-Trong SQL, `NULL` **không được so sánh như một giá trị thông thường**. Biểu thức so sánh với `NULL` thường cho kết quả logic **UNKNOWN**, ngoài `TRUE` và `FALSE`. Điều kiện `WHERE` thông thường chỉ giữ những hàng có điều kiện bằng `TRUE`.
+In SQL, `NULL` **is not compared like an ordinary value**. A comparison expression with `NULL` usually evaluates to logical **UNKNOWN**, in addition to `TRUE` and `FALSE`. A standard `WHERE` clause only keeps rows where the condition evaluates to `TRUE`.
 
-| Biểu thức SQL | Kết quả theo logic ba giá trị |
+| SQL expression | Result under three-valued logic |
 | --- | --- |
 | `NULL = NULL` | UNKNOWN |
 | `NULL <> NULL` | UNKNOWN |
 | `0 = 0` | TRUE |
-| `'' = ''` | TRUE trên PostgreSQL (và các DBMS phân biệt chuỗi rỗng) |
+| `'' = ''` | TRUE in PostgreSQL (and DBMSs that distinguish empty strings) |
 | `NULL = 0` | UNKNOWN |
 | `NULL = ''` | UNKNOWN |
 | `NULL IS NULL` | TRUE |
 | `NULL IS NOT NULL` | FALSE |
 
-Vì vậy, hai câu sau **không tương đương**:
+Therefore, these two queries are **not equivalent**:
 
 ```sql
--- Sai muc tieu tim NULL: phep = NULL cho UNKNOWN.
+-- Wrong if trying to find NULL: "= NULL" evaluates to UNKNOWN.
 SELECT id FROM customer_profile WHERE display_name = NULL;
 
--- Dung: dung toan tu IS NULL.
+-- Correct: use the IS NULL operator.
 SELECT id FROM customer_profile WHERE display_name IS NULL;
 ```
 
-Muốn tìm chuỗi rỗng thực sự trên PostgreSQL:
+To find actual empty strings in PostgreSQL:
 
 ```sql
 SELECT id
@@ -161,7 +161,7 @@ FROM customer_profile
 WHERE display_name = '';
 ```
 
-Muốn tìm số điểm bằng 0:
+To find zero reward points:
 
 ```sql
 SELECT id
@@ -169,69 +169,69 @@ FROM customer_profile
 WHERE reward_points = 0;
 ```
 
-Ba truy vấn kiểm tra **ba điều kiện khác nhau**. Tránh viết một câu `WHERE column = ?` với tham số `NULL` rồi hy vọng nó tương đương `IS NULL`: khi bind SQL `NULL`, phép so sánh `= ?` vẫn thường cho UNKNOWN.
+These three queries test **three different conditions**. Avoid writing `WHERE column = ?` with a `NULL` parameter hoping it behaves like `IS NULL`: when SQL `NULL` is bound, `= ?` still typically evaluates to UNKNOWN.
 
-### Phân biệt kết quả qua hàm SQL
+### Distinguishing results via SQL functions
 
-`COALESCE(expression, fallback)` trả về đối số đầu tiên khác `NULL`; còn `NULLIF(a, b)` trả `NULL` nếu hai biểu thức bằng nhau (theo quy tắc so sánh của DBMS).
+`COALESCE(expression, fallback)` returns the first non-`NULL` argument; `NULLIF(a, b)` returns `NULL` if the two expressions are equal (according to DBMS comparison rules).
 
 ```sql
 -- display_name NULL -> 'Anonymous'
--- display_name ''   -> '' (van la chuoi rong)
+-- display_name ''   -> '' (remains an empty string)
 SELECT id, COALESCE(display_name, 'Anonymous') AS shown_name
 FROM customer_profile;
 
--- Neu nghiep vu xem ca NULL va '' la "khong co ten":
+-- If business rules treat both NULL and '' as "no name":
 SELECT id,
        COALESCE(NULLIF(display_name, ''), 'Anonymous') AS shown_name
 FROM customer_profile;
 ```
 
-Các hàm trên thay đổi **giá trị của biểu thức kết quả**, không tự cập nhật dữ liệu đã lưu. Cũng cần cân nhắc ảnh hưởng đến việc sử dụng chỉ mục nếu đặt hàm trên cột trong điều kiện lọc của truy vấn lớn.
+These functions alter the **result expression value**, not the stored data automatically. Also consider the impact on index usage if placing functions on columns in filter conditions of large queries.
 
-## 5. Chuỗi rỗng không phải lúc nào cũng giống nhau giữa các DBMS
+## 5. Empty strings are not always treated the same across DBMSs
 
-Ví dụ PostgreSQL phân biệt `NULL` và `''`. MySQL cũng phân biệt chúng trong các kiểu chuỗi phổ biến. Tuy nhiên, **Oracle Database hiện coi chuỗi ký tự có độ dài bằng 0 là `NULL` trong nhiều ngữ cảnh kiểu ký tự như `VARCHAR2`**. Do đó, một lệnh chèn `''` có thể được xử lý như `NULL` trên Oracle.
+For instance, PostgreSQL distinguishes `NULL` and `''`. MySQL also distinguishes them in common string types. However, **Oracle Database currently treats zero-length character strings as `NULL` in many character-type contexts such as `VARCHAR2`**. Consequently, inserting `''` may be handled as `NULL` on Oracle.
 
-Không viết quy tắc đa DBMS dựa trên giả định rằng **mọi** hệ quản trị đều lưu được `NULL` và chuỗi rỗng như hai trạng thái riêng biệt.
+Do not write cross-DBMS rules assuming **every** DBMS can store `NULL` and empty string as two separate states.
 
-| DBMS | Cách hiểu thông dụng đối với chuỗi độ dài 0 |
+| DBMS | Common interpretation for zero-length strings |
 | --- | --- |
-| PostgreSQL | `''` khác `NULL` |
-| MySQL | `''` khác `NULL` |
-| SQL Server | `''` khác `NULL` (các quy tắc kiểu và so sánh có thể cần kiểm tra thêm) |
-| Oracle Database | Chuỗi ký tự độ dài 0 thường được xử lý như `NULL` |
+| PostgreSQL | `''` differs from `NULL` |
+| MySQL | `''` differs from `NULL` |
+| SQL Server | `''` differs from `NULL` (type and comparison rules may need further checking) |
+| Oracle Database | Zero-length character strings are typically treated as `NULL` |
 
-Ngoài ra, **chuỗi chỉ chứa dấu cách** (`" "`) cũng không phải `""` trong Java. Cơ sở dữ liệu có thể áp dụng quy tắc so sánh, khoảng trắng cuối hoặc collation đặc thù. Nếu nghiệp vụ không chấp nhận tên chỉ chứa khoảng trắng, phải đưa ra quy tắc chuẩn hóa rõ ràng; không suy ra chỉ từ trạng thái SQL `NULL`.
+Additionally, a **whitespace-only string** (`" "`) is not `""` in Java either. Databases may apply trailing-space comparison rules or specific collations. If business rules disallow whitespace-only names, define an explicit normalization rule; do not infer it solely from SQL `NULL` state.
 
-## 6. Java null, String rỗng và giá trị nguyên thủy
+## 6. Java null, empty String, and primitive values
 
-Trong Java, `null` là trạng thái của **kiểu tham chiếu** (ví dụ `String`, `Integer`), còn `int` là kiểu nguyên thủy **không có giá trị `null`**:
+In Java, `null` is a state of **reference types** (e.g., `String`, `Integer`), while `int` is a primitive type **that has no `null` value**:
 
 ```java
-String missingName = null; // Khong co doi tuong String.
-String emptyName = "";     // Chuoi co 0 ky tu, khac null.
+String missingName = null; // No String object.
+String emptyName = "";     // String with 0 characters, distinct from null.
 
-Integer unknownPoints = null; // Co the bieu dien trang thai khong co gia tri.
-int zeroPoints = 0;           // Gia tri so 0, khong phai null.
+Integer unknownPoints = null; // Can represent an absent-value state.
+int zeroPoints = 0;           // Numeric value 0, not null.
 ```
 
-Với bộ nhớ của một đối tượng Java mới được tạo, `int` field có giá trị mặc định Java bằng 0 và `String` field mặc định Java bằng `null`. **Đó là mặc định của Java**, hoàn toàn độc lập với `DEFAULT` của bảng SQL. DBMS chỉ dùng quy tắc `DEFAULT` khi nhận một câu SQL phù hợp; một biến Java bằng 0 không tự biến thành chỉ thị `DEFAULT`.
+In memory of a newly created Java object, an `int` field has a Java default of 0 and a `String` field has a Java default of `null`. **Those are Java defaults**, completely independent of a SQL table's `DEFAULT`. The DBMS only applies its `DEFAULT` rule when it receives an appropriate SQL statement; a Java variable equal to 0 does not automatically turn into a `DEFAULT` directive.
 
-Hãy phân biệt:
+Distinguish:
 
-| Giá trị phía Java | Điều muốn diễn đạt trong SQL | Phương thức JDBC |
+| Java-side value | Intended SQL meaning | JDBC method |
 | --- | --- | --- |
-| `String name = null` | Ghi SQL `NULL` vào cột chuỗi | `setNull(index, Types.VARCHAR)` |
-| `String name = ""` | Ghi chuỗi rỗng | `setString(index, "")` |
-| `int count = 0` | Ghi số 0 | `setInt(index, 0)` |
-| “Sử dụng mặc định của cột” | Để DBMS áp dụng `DEFAULT` | Bỏ cột trong SQL `INSERT`, hoặc dùng cú pháp `DEFAULT` của DBMS |
+| `String name = null` | Write SQL `NULL` to a string column | `setNull(index, Types.VARCHAR)` |
+| `String name = ""` | Write an empty string | `setString(index, "")` |
+| `int count = 0` | Write the number 0 | `setInt(index, 0)` |
+| “Use the column default” | Let the DBMS apply `DEFAULT` | Omit the column in SQL `INSERT`, or use the DBMS's `DEFAULT` syntax |
 
-`PreparedStatement` **không có một lệnh bind chung kiểu “`setDefault(index)`” trong JDBC tiêu chuẩn**. Nếu muốn áp dụng default, ứng dụng phải xây dựng cấu trúc SQL tương ứng. Không thay thế default bằng `setNull()` hoặc bằng một chuỗi ký tự `"DEFAULT"`.
+`PreparedStatement` **does not have a generic standard JDBC binding method like “`setDefault(index)`”**. If you want to apply a default, the application must construct the corresponding SQL structure. Do not substitute `setNull()` or a string literal `"DEFAULT"` for a default.
 
-## 7. Ghi dữ liệu đúng ý nghĩa bằng PreparedStatement
+## 7. Writing semantically accurate data with PreparedStatement
 
-Ví dụ Java sau làm việc với bảng `customer_profile` đã tạo ở phần 2. Cùng một `Connection` có thể dùng cho nhiều thao tác, nhưng cần kiểm soát giao dịch và vòng đời connection ở bên gọi.
+The following Java example works with the `customer_profile` table created in section 2. The same `Connection` can be used for multiple operations, though transaction control and connection lifecycle must be managed by the caller.
 
 ```java
 import java.sql.Connection;
@@ -243,7 +243,7 @@ import java.sql.Types;
 public final class CustomerProfileRepository {
     private CustomerProfileRepository() {}
 
-    // Su dung DEFAULT cho display_name va reward_points.
+    // Use DEFAULT for display_name and reward_points.
     public static void insertUsingDefaults(
             Connection connection, long id) throws SQLException {
 
@@ -254,7 +254,7 @@ public final class CustomerProfileRepository {
         }
     }
 
-    // Luu chinh xac NULL, chuoi rong hoac mot chuoi co noi dung.
+    // Store exact NULL, empty string, or a non-empty string.
     public static void insertExplicitValues(
             Connection connection, long id, String displayName,
             int rewardPoints, String contactNote) throws SQLException {
@@ -293,7 +293,7 @@ public final class CustomerProfileRepository {
 
             try (ResultSet result = statement.executeQuery()) {
                 if (!result.next()) {
-                    System.out.println("Khong tim thay profile");
+                    System.out.println("Profile not found");
                     return;
                 }
 
@@ -312,7 +312,7 @@ public final class CustomerProfileRepository {
 }
 ```
 
-Sử dụng ví dụ với ID **chưa tồn tại** trong bảng:
+Example usage with IDs **not yet existing** in the table:
 
 ```java
 CustomerProfileRepository.insertUsingDefaults(connection, 100L);
@@ -322,40 +322,40 @@ CustomerProfileRepository.insertExplicitValues(
         connection, 102L, null, 0, null);
 ```
 
-Kết quả lưu trữ dự kiến:
+Expected stored results:
 
 - ID 100: `display_name = 'Anonymous'`, `reward_points = 0`, `contact_note = NULL`.
 - ID 101: `display_name = ''`, `reward_points = 0`, `contact_note = ''`.
 - ID 102: `display_name = NULL`, `reward_points = 0`, `contact_note = NULL`.
 
-**Không thể dùng `PreparedStatement` để phân biệt “chỉ định 0” với “default tự tạo ra 0” sau khi DBMS đã lưu cùng số 0.** Nếu nguồn gốc giá trị quan trọng, mô hình dữ liệu cần lưu thêm thông tin (ví dụ cờ trạng thái hoặc lịch sử thay đổi), chứ không suy luận từ giá trị cuối cùng.
+**`PreparedStatement` cannot distinguish “explicitly specified 0” from “default-generated 0” once the DBMS has stored the same number 0.** If the origin of a value matters, the data model must store additional information (such as a status flag or change history), rather than inferring it from the final value.
 
-### Gửi chuỗi "NULL" không phải SQL NULL
+### Sending the string "NULL" is not SQL NULL
 
 ```java
-statement.setString(1, "NULL");             // Chuoi co 4 ky tu.
-statement.setString(1, "");                 // Chuoi rong.
+statement.setString(1, "NULL");             // 4-character string.
+statement.setString(1, "");                 // Empty string.
 statement.setNull(1, Types.VARCHAR);       // SQL NULL.
 ```
 
-Đây là ba thao tác **minh họa độc lập** trên một placeholder phù hợp; gọi liên tiếp lên cùng vị trí trước khi thực thi thì lệnh gọi cuối ghi đè giá trị đã bind trước đó. Với `setNull`, chọn hằng `Types` theo kiểu cột hoặc tham số mà DBMS mong đợi. Hỗ trợ và quy tắc chuyển đổi một số kiểu đặc biệt có thể khác theo driver.
+These are three **independent illustrative operations** on a suitable placeholder; calling them sequentially on the same position before execution causes the last call to overwrite the previously bound value. With `setNull`, choose the `Types` constant matching the column or parameter expected by the DBMS. Support and conversion rules for some special types may vary by driver.
 
-## 8. Đọc NULL từ ResultSet: đặc biệt lưu ý getter kiểu nguyên thủy
+## 8. Reading NULL from ResultSet: pay special attention to primitive getters
 
-Các getter trả về kiểu tham chiếu có thể trả về Java `null` nếu cột SQL là `NULL`:
+Getters returning reference types can return Java `null` if the SQL column is `NULL`:
 
 ```java
 String name = result.getString("display_name");
 if (name == null) {
     System.out.println("SQL NULL");
 } else if (name.isEmpty()) {
-    System.out.println("Chuoi rong");
+    System.out.println("Empty string");
 } else {
-    System.out.println("Ten: " + name);
+    System.out.println("Name: " + name);
 }
 ```
 
-Với `getInt()`, `getLong()`, `getBoolean()`, không có giá trị nguyên thủy `null` để trả về. JDBC quy định các getter này trả về giá trị mặc định nguyên thủy khi đọc SQL `NULL`, ví dụ **0** cho `getInt`, `false` cho `getBoolean`. Cần gọi **`ResultSet.wasNull()` ngay sau getter** nếu cột có thể `NULL`.
+For `getInt()`, `getLong()`, and `getBoolean()`, there is no primitive `null` value to return. JDBC specifies that these getters return the primitive default value when reading SQL `NULL`, such as **0** for `getInt` and `false` for `getBoolean`. You must call **`ResultSet.wasNull()` immediately after the getter** if the column can be `NULL`.
 
 ```java
 int score = result.getInt("optional_score");
@@ -364,32 +364,32 @@ boolean scoreWasNull = result.wasNull();
 Integer scoreValue = scoreWasNull ? null : score;
 ```
 
-Đoạn mã giả định query đang đọc có cột `optional_score` có thể `NULL`. Nếu gọi một getter khác trước `wasNull()`, bạn có thể nhận trạng thái SQL `NULL` của **cột vừa đọc sau cùng**, không còn của `optional_score`.
+This snippet assumes the query being read has a nullable `optional_score` column. If you call another getter before `wasNull()`, you may receive the SQL `NULL` status of the **most recently read column**, no longer that of `optional_score`.
 
-Trong ví dụ `customer_profile`, `reward_points` là `NOT NULL`, nên `pointsIsNull` theo schema phải là `false`. Với cột thực sự nullable, `wasNull()` là cách quan trọng để không nhầm SQL `NULL` với số 0.
+In the `customer_profile` example, `reward_points` is `NOT NULL`, so `pointsIsNull` per the schema must be `false`. For genuinely nullable columns, `wasNull()` is critical to avoid confusing SQL `NULL` with 0.
 
-Một số driver hỗ trợ đọc thẳng kiểu wrapper:
+Some drivers support reading wrapper types directly:
 
 ```java
 Integer nullableScore = result.getObject("optional_score", Integer.class);
 ```
 
-Khi driver hỗ trợ phép chuyển đổi JDBC `getObject(column, Class<T>)`, SQL `NULL` được biểu diễn thành Java `null` cho kiểu tham chiếu này. Hãy kiểm tra hỗ trợ của driver/kiểu cột trên môi trường triển khai.
+When the driver supports the JDBC `getObject(column, Class<T>)` conversion, SQL `NULL` is represented as Java `null` for this reference type. Verify driver/column-type support in the deployment environment.
 
-## 9. Khi nào SQL NULL, chuỗi rỗng hoặc 0 ảnh hưởng kết quả tổng hợp?
+## 9. When do SQL NULL, empty strings, or 0 affect aggregate results?
 
-Các hàm SQL thường xử lý `NULL` khác với số 0:
+SQL functions typically handle `NULL` differently from 0:
 
 ```sql
--- Dem so hang bat ke cac cot co NULL hay khong.
+-- Count rows regardless of whether columns contain NULL.
 SELECT COUNT(*) AS all_profiles FROM customer_profile;
 
--- Dem so hang co display_name KHAC NULL.
--- Chuoi rong van duoc tinh neu DBMS phan biet '' va NULL.
+-- Count rows where display_name is NOT NULL.
+-- Empty strings are still counted if the DBMS distinguishes '' from NULL.
 SELECT COUNT(display_name) AS named_values FROM customer_profile;
 ```
 
-Trong PostgreSQL, `COUNT(display_name)` đếm cả `''` vì nó là giá trị khác `NULL`. Nếu muốn đếm **tên không rỗng**, cần viết điều kiện nghiệp vụ riêng:
+In PostgreSQL, `COUNT(display_name)` counts `''` as well because it is a non-`NULL` value. If you want to count **non-empty names**, write an explicit business condition:
 
 ```sql
 SELECT COUNT(*) AS nonempty_names
@@ -398,79 +398,79 @@ WHERE display_name IS NOT NULL
   AND display_name <> '';
 ```
 
-Với số liệu có thể `NULL`:
+For numeric data that can be `NULL`:
 
-- `SUM(column)` và `AVG(column)` thường **bỏ qua** các giá trị `NULL`.
-- Số `0` là một giá trị thực: `SUM` cộng 0, còn `AVG` tính 0 vào số phần tử khác NULL, nên có thể thay đổi trung bình.
-- Khi không có giá trị khác `NULL` để cộng, `SUM` có thể trả `NULL`; `COUNT(column)` trả 0.
-- `COALESCE(SUM(column), 0)` có thể được dùng khi màn hình yêu cầu hiển thị 0, nhưng cần hiểu đây là **chuyển đổi kết quả**, không thay đổi dữ liệu nguồn.
+- `SUM(column)` and `AVG(column)` normally **ignore** `NULL` values.
+- The number `0` is a real value: `SUM` adds 0, while `AVG` includes 0 in the count of non-NULL items, which can change the average.
+- When there are no non-`NULL` values to sum, `SUM` can return `NULL`; `COUNT(column)` returns 0.
+- `COALESCE(SUM(column), 0)` can be used when the UI requires displaying 0, but understand this is a **result transformation**, not a change to source data.
 
-Ví dụ giá trị điểm là `{NULL, 0, 10}`: `COUNT(*) = 3`, `COUNT(points) = 2`, `SUM(points) = 10`, `AVG(points) = 5`. Nếu tùy tiện đổi `NULL` thành `0` trước khi tính trung bình, kết quả sẽ khác, vì số phần tử được tính tăng lên.
+For example, given score values `{NULL, 0, 10}`: `COUNT(*) = 3`, `COUNT(points) = 2`, `SUM(points) = 10`, `AVG(points) = 5`. Arbitrarily converting `NULL` to `0` before averaging would yield a different result because the divisor increases.
 
-## 10. Bài toán PATCH: phân biệt “không gửi trường” và “gửi NULL”
+## 10. The PATCH problem: distinguishing “field omitted” from “NULL sent”
 
-Trong API cập nhật từng phần, còn một khác biệt quan trọng **ngoài bốn giá trị ở cột**: người dùng có thể **không gửi trường** trong request.
+In partial-update APIs, there is another important distinction **beyond the four column values**: the caller may **omit the field** in the request.
 
-Giả sử hệ thống có thao tác cập nhật `display_name`:
+Suppose the system has an operation updating `display_name`:
 
-| Dữ liệu request | Ý nghĩa nghiệp vụ có thể chọn | SQL nên thực hiện |
+| Request data | Possible business intent | SQL to execute |
 | --- | --- | --- |
-| Không có thuộc tính `displayName` | Giữ nguyên tên đang lưu | Không đưa `display_name` vào `SET` |
-| `"displayName": null` | Xóa giá trị, lưu SQL `NULL` | `SET display_name = NULL` hoặc bind `setNull()` |
-| `"displayName": ""` | Đặt chuỗi rỗng (nếu cho phép) | `SET display_name = ?` và `setString(..., "")` |
-| `"displayName": "Linh"` | Đặt tên có nội dung | `SET display_name = ?` và `setString(..., "Linh")` |
-| Request có cờ “khôi phục tên mặc định” | Dùng default do DBMS quy định | `SET display_name = DEFAULT` nếu DBMS hỗ trợ |
+| Property `displayName` absent | Keep the currently stored name | Do not include `display_name` in `SET` |
+| `"displayName": null` | Clear value, store SQL `NULL` | `SET display_name = NULL` or bind `setNull()` |
+| `"displayName": ""` | Set empty string (if allowed) | `SET display_name = ?` and `setString(..., "")` |
+| `"displayName": "Linh"` | Set a non-empty name | `SET display_name = ?` and `setString(..., "Linh")` |
+| Request has “restore default name” flag | Use the DBMS-defined default | `SET display_name = DEFAULT` if supported by the DBMS |
 
-Nếu giải mã request vào một `String displayName` đơn lẻ, cả trường **vắng mặt** và trường **được gửi `null`** có thể cùng cho giá trị Java `null`, khiến mất ý định của người dùng. Để phân biệt, lớp tiếp nhận request cần theo dõi **sự hiện diện của trường** bằng cấu trúc phù hợp, ví dụ cờ `present` đi cùng giá trị, một kiểu tổng (*sealed type*) hoặc cơ chế của thư viện JSON.
+If the request is decoded into a single `String displayName`, both an **absent field** and a **field sent as `null`** can yield Java `null`, losing the user's intent. To distinguish them, the request-handling layer must track **field presence** using a suitable structure, such as a `present` flag paired with the value, a sum type (*sealed type*), or a JSON library mechanism.
 
-**`Optional<String>` đơn lẻ không tự biểu diễn đủ ba trạng thái** “vắng mặt”, “có mặt và `null`”, “có mặt và chuỗi” nếu các trạng thái đó đã bị gộp trong quá trình giải mã. Cần thiết kế hợp đồng API rõ ràng trước khi viết SQL.
+**A single `Optional<String>` cannot natively represent all three states** (“absent”, “present and `null`”, “present and string”) if those states were already merged during decoding. Design an explicit API contract before writing SQL.
 
-## 11. Những ràng buộc và trường hợp đặc thù nên kiểm tra
+## 11. Constraints and edge cases to check
 
-| Chủ đề | Nguy cơ khi nhầm lẫn | Cách xử lý |
+| Topic | Risk of confusion | How to handle |
 | --- | --- | --- |
-| `NOT NULL` | Truyền `NULL` rồi mong `DEFAULT` tự điền | Bỏ cột hoặc dùng cú pháp `DEFAULT` phù hợp; tuân thủ constraint |
-| `UNIQUE` | Giả định nhiều `NULL` luôn có cùng quy tắc như giá trị bình thường | Kiểm tra DBMS, định nghĩa constraint/index và cách xử lý `NULL` |
-| Cột `CHAR` và `VARCHAR` | Cách xử lý dấu cách cuối, chuỗi rỗng có thể khác | Xác nhận kiểu cột, collation và quy tắc so sánh |
-| Oracle chuỗi rỗng | `''` có thể được coi là `NULL` | Không phụ thuộc khả năng phân biệt nếu DBMS không hỗ trợ |
-| `DEFAULT CURRENT_TIMESTAMP` | Nghĩ giá trị được Java tự tính khi biến bằng `null` | Để DBMS áp dụng default trong lệnh SQL thích hợp |
-| `ResultSet.getInt()` | Cột nullable đọc ra 0 và bị xem là dữ liệu thật | Gọi `wasNull()` ngay sau getter |
-| `COUNT(column)` | Xem kết quả bằng tổng số hàng | Dùng `COUNT(*)` nếu cần đếm mọi hàng |
-| `COALESCE()` | Xem giá trị thay thế ở truy vấn là đã được lưu | Phân biệt hiển thị với giá trị trong bảng |
-| API cập nhật từng phần | Gộp không gửi trường với gửi `null` | Theo dõi sự hiện diện của trường, xác định chính sách PATCH |
+| `NOT NULL` | Passing `NULL` expecting `DEFAULT` to fill in | Omit the column or use appropriate `DEFAULT` syntax; honor constraints |
+| `UNIQUE` | Assuming multiple `NULL`s always follow the same rules as normal values | Check DBMS, constraint/index definition, and `NULL` handling |
+| `CHAR` and `VARCHAR` columns | Trailing-space and empty-string handling may differ | Confirm column type, collation, and comparison rules |
+| Oracle empty strings | `''` may be treated as `NULL` | Do not depend on distinguishing them if the DBMS does not support it |
+| `DEFAULT CURRENT_TIMESTAMP` | Thinking Java calculates the value when the variable is `null` | Let the DBMS apply the default in the appropriate SQL statement |
+| `ResultSet.getInt()` | Nullable column reads as 0 and is treated as real data | Call `wasNull()` right after the getter |
+| `COUNT(column)` | Treating the result as total row count | Use `COUNT(*)` if all rows must be counted |
+| `COALESCE()` | Treating the query fallback value as stored data | Distinguish display output from table values |
+| Partial-update API | Merging omitted fields with `null` submissions | Track field presence and define PATCH policy |
 
-Một lưu ý về **quy tắc mặc định trong DBMS**: mặc định có thể là biểu thức động (`CURRENT_TIMESTAMP`), một số tạo từ sequence, hoặc một giá trị tĩnh. Chỉ đọc schema mới biết chính xác điều gì được gán. Một trigger có thể thay đổi giá trị sau khi chèn, nên kết quả đọc lại cần được hiểu theo toàn bộ quy tắc của database.
+A note on **DBMS default rules**: a default can be a dynamic expression (`CURRENT_TIMESTAMP`), a number generated from a sequence, or a static value. Only inspecting the schema tells you exactly what is assigned. A trigger can also modify values after insertion, so read-back results must be understood against all database rules.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge self-check
 
-**Câu 1.** Bảng có cột `display_name VARCHAR(100) DEFAULT 'Anonymous'` cho phép NULL. Nếu `INSERT` truyền `display_name = NULL`, cột nhận giá trị gì?
+**Question 1.** A table has a nullable column `display_name VARCHAR(100) DEFAULT 'Anonymous'`. If `INSERT` passes `display_name = NULL`, what value does the column receive?
 
-*Gợi ý:* Trên PostgreSQL, cột lưu `NULL`. `DEFAULT` không tự thay thế SQL `NULL` được truyền tường minh.
+*Hint:* In PostgreSQL, the column stores `NULL`. `DEFAULT` does not automatically replace an explicitly passed SQL `NULL`.
 
-**Câu 2.** Nếu `ResultSet.getInt("score")` trả về 0, có chắc dữ liệu trong DB là số 0 không?
+**Question 2.** If `ResultSet.getInt("score")` returns 0, is the data in the DB guaranteed to be the number 0?
 
-*Gợi ý:* Không. Với cột nullable, SQL `NULL` cũng cho kết quả `getInt` bằng 0; phải gọi `wasNull()` ngay sau getter.
+*Hint:* No. For nullable columns, SQL `NULL` also produces 0 from `getInt`; `wasNull()` must be called immediately after the getter.
 
-**Câu 3.** Hai câu `WHERE name = ''` và `WHERE name IS NULL` có cho cùng kết quả trên PostgreSQL không?
+**Question 3.** Do `WHERE name = ''` and `WHERE name IS NULL` return the same results in PostgreSQL?
 
-*Gợi ý:* Không. Truy vấn thứ nhất kiểm tra chuỗi rỗng, truy vấn thứ hai kiểm tra SQL `NULL`.
+*Hint:* No. The first query checks for empty strings; the second checks for SQL `NULL`.
 
-**Câu 4.** Nếu bảng có `reward_points INTEGER NOT NULL DEFAULT 0`, nên gọi `setNull(index, Types.INTEGER)` để yêu cầu số 0 mặc định không?
+**Question 4.** If a table has `reward_points INTEGER NOT NULL DEFAULT 0`, should you call `setNull(index, Types.INTEGER)` to request the default 0?
 
-*Gợi ý:* Không. SQL `NULL` vi phạm `NOT NULL`; bỏ cột trong `INSERT` hoặc yêu cầu `DEFAULT` theo cú pháp DBMS.
+*Hint:* No. SQL `NULL` violates `NOT NULL`; omit the column in `INSERT` or request `DEFAULT` using DBMS syntax.
 
-**Câu 5.** `COUNT(display_name)` có tính bản ghi mà `display_name = ''` không?
+**Question 5.** Does `COUNT(display_name)` count a record where `display_name = ''`?
 
-*Gợi ý:* Có trên các hệ như PostgreSQL vì chuỗi rỗng không phải `NULL`.
+*Hint:* Yes, in systems like PostgreSQL because an empty string is not `NULL`.
 
-**Câu 6.** Với API PATCH, request không có `displayName` và request có `"displayName": null` có nên mặc định mang cùng ý nghĩa?
+**Question 6.** In a PATCH API, should a request without `displayName` and a request with `"displayName": null` carry the same meaning by default?
 
-*Gợi ý:* Không. Một quy ước phổ biến là trường vắng mặt nghĩa là “không thay đổi”, còn `null` tường minh nghĩa là “xóa giá trị”; cần định nghĩa hợp đồng API.
+*Hint:* No. A common convention is that an omitted field means “no change”, while explicit `null` means “clear value”; define the API contract clearly.
 
-**Câu 7.** Trên Oracle, có thể mặc định lưu và phân biệt `''` với `NULL` trong cột ký tự như trên PostgreSQL không?
+**Question 7.** On Oracle, can you assume by default that `''` and `NULL` are stored and distinguished in a character column just like in PostgreSQL?
 
-*Gợi ý:* Không nên giả định. Oracle thường xử lý chuỗi ký tự độ dài 0 như `NULL`; phải kiểm tra dữ liệu và kiểu cột cụ thể.
+*Hint:* Do not assume this. Oracle typically treats zero-length character strings as `NULL`; verify with actual data and column types.
 
-## Ghi nhớ
+## Key takeaways
 
-Trong JDBC, **SQL `NULL` là sự vắng mặt của giá trị**, **`''` là chuỗi có độ dài 0** trên những DBMS phân biệt được, còn **`0` là một giá trị số thật**. **`DEFAULT` là quy tắc ở schema**, thường được kích hoạt khi bỏ cột trong `INSERT` hoặc dùng cú pháp `DEFAULT` phù hợp; nó không tự thay thế giá trị SQL `NULL` truyền tường minh. Khi ghi, dùng `PreparedStatement.setNull()`, `setString()`, `setInt()` theo đúng ý nghĩa. Khi đọc, đặc biệt với getter kiểu nguyên thủy, gọi `ResultSet.wasNull()` để phân biệt `NULL` với 0. Cuối cùng, luôn xác định hợp đồng nghiệp vụ cho trường vắng mặt, rỗng, bằng 0 và phép cập nhật từng phần, đồng thời kiểm tra các khác biệt của DBMS/driver trước khi triển khai.
+In JDBC, **SQL `NULL` is the absence of a value**, **`''` is a zero-length string** on DBMSs that distinguish it, and **`0` is an actual numeric value**. **`DEFAULT` is a schema-level rule**, usually triggered by omitting the column in `INSERT` or using appropriate `DEFAULT` syntax; it does not automatically replace an explicitly passed SQL `NULL`. When writing, use `PreparedStatement.setNull()`, `setString()`, and `setInt()` according to exact intent. When reading—especially with primitive getters—call `ResultSet.wasNull()` to distinguish `NULL` from 0. Finally, always define the business contract for omitted, empty, zero, and partial-update values, and verify DBMS/driver differences before implementation.

@@ -1,38 +1,38 @@
-# Kiểm soát phạm vi và thứ tự thực thi plugin
+# Controlling Plugin Scope and Execution Order
 
-Plugin giúp đưa xử lý dùng chung vào đường thực thi MyBatis: đo thời gian, theo dõi truy vấn, kiểm tra chính sách hoặc biến đổi SQL. Nhưng một plugin đúng khi chạy riêng vẫn có thể gây lỗi khi áp dụng nhầm mapper, chạy hai lần hoặc đứng sai vị trí so với plugin khác.
+Plugins allow shared processing to be placed into the MyBatis execution path: timing, query tracing, policy checks, or SQL transformation. Yet a plugin that works correctly in isolation can still cause bugs when applied to the wrong mappers, executed twice, or positioned incorrectly relative to another plugin.
 
-Trong ứng dụng dùng MyBatis để chủ động viết SQL và ánh xạ dữ liệu về đối tượng Java, cần trả lời rõ ba câu hỏi trước khi thêm plugin:
+In an application using MyBatis to explicitly write SQL and map data to Java objects, three questions must be clearly answered before adding a plugin:
 
-1. Plugin được cài vào `SqlSessionFactory` nào và chặn phương thức nào?
-2. Trong những lời gọi đó, statement nào thật sự thuộc phạm vi xử lý?
-3. Khi nhiều plugin cùng hoạt động, plugin nào thấy dữ liệu trước, plugin nào thấy dữ liệu sau?
+1. Which `SqlSessionFactory` is the plugin installed in, and which methods does it intercept?
+2. Among those calls, which statements actually belong to its processing scope?
+3. When multiple plugins operate together, which plugin sees the data earlier and which sees it later?
 
-Bài này tập trung vào cách kiểm soát ba yếu tố đó, đồng thời nối chúng với cache, giao dịch, batch và tích hợp Spring Boot.
+This lesson focuses on controlling those three factors while connecting them to caching, transactions, batching, and Spring Boot integration.
 
-## 1. Phân biệt bốn lớp phạm vi
+## 1. Distinguishing Four Layers of Scope
 
-Không nên dùng một khái niệm “plugin áp dụng toàn cục” để mô tả mọi tình huống. Có ít nhất bốn lớp phạm vi khác nhau:
+You should not use a vague notion of a “global plugin” to describe every situation. There are at least four distinct layers of scope:
 
-| Lớp phạm vi | Điều gì quyết định? | Ví dụ |
+| Scope layer | What determines it? | Example |
 |---|---|---|
-| Factory | Plugin có trong `Configuration` của factory nào | Chỉ factory của database nghiệp vụ có plugin kiểm tra tenant |
-| Loại đối tượng và phương thức | `@Intercepts`, `@Signature` và cơ chế bọc proxy | Chặn `Executor.update`, không chặn HTTP request |
-| Lời gọi nghiệp vụ | Điều kiện trong `intercept` | Chỉ áp dụng cho statement của `OrderMapper` |
-| Thời gian và ngữ cảnh | Cấu hình khởi tạo, giao dịch và dữ liệu của invocation | Một lần xử lý SQL dùng tenant hiện tại, không dùng trạng thái của request trước |
+| Factory | Which factory's `Configuration` holds the plugin | Only the business database factory has the tenant-checking plugin |
+| Target type and method | `@Intercepts`, `@Signature`, and proxy wrapping mechanism | Intercepts `Executor.update`, does not intercept HTTP requests |
+| Business call | Conditions inside `intercept` | Applies only to statements of `OrderMapper` |
+| Time and context | Startup configuration, transaction, and invocation data | One SQL execution uses the current tenant, not state from a prior request |
 
-Phạm vi cuối cùng là phần giao nhau của các lớp trên. Một điều kiện đúng theo statement ID không có tác dụng nếu plugin chưa được đăng ký ở factory đang phục vụ mapper. Ngược lại, đăng ký đúng factory không có nghĩa mọi statement đều nên bị thay đổi.
+The effective scope is the intersection of these layers. A valid statement ID condition has no effect if the plugin is not registered on the factory serving that mapper. Conversely, registering on the right factory does not mean every statement should be altered.
 
-## 2. MyBatis chỉ cung cấp một số điểm chặn
+## 2. MyBatis Exposes Only Specific Interception Points
 
-Các hợp đồng chính hỗ trợ plugin gồm:
+The main plugin-supported contracts include:
 
-- `Executor`: điều phối query, update và các hoạt động thực thi liên quan.
-- `StatementHandler`: chuẩn bị, bind và thực thi JDBC statement theo loại handler.
-- `ParameterHandler`: đưa tham số vào JDBC statement.
-- `ResultSetHandler`: đọc kết quả JDBC và ánh xạ về Java.
+- `Executor`: coordinates queries, updates, and related execution operations.
+- `StatementHandler`: prepares, binds, and executes JDBC statements according to handler type.
+- `ParameterHandler`: sets parameters onto the JDBC statement.
+- `ResultSetHandler`: reads JDBC results and maps them back to Java.
 
-Một khai báo chặn truy vấn thường gặp:
+A common query interception declaration:
 
 ```java
 @Intercepts({
@@ -49,29 +49,29 @@ Một khai báo chặn truy vấn thường gặp:
 })
 ```
 
-Chữ ký phải khớp phương thức thật, gồm cả số lượng và kiểu tham số. `Executor.query` có nhiều overload; chặn overload bốn tham số không tự động chặn mọi overload.
+The signature must match the real method, including parameter count and types. `Executor.query` has multiple overloads; intercepting the four-parameter overload does not automatically intercept every overload.
 
-Một lời gọi nội bộ từ đối tượng đích tới phương thức khác trên chính nó cũng không nhất thiết đi lại qua proxy bên ngoài. Vì thế, thêm một signature không phải là bằng chứng rằng đường chạy mong muốn đã được bao phủ.
+An internal call from the target object to another method on itself also does not necessarily go back through the outer proxy. Therefore, adding a signature is not proof that the intended execution path is covered.
 
-Mapper interface, service và phương thức private bất kỳ không trở thành điểm chặn chỉ vì được đặt tên trong annotation. Muốn chặn tầng service cần dùng cơ chế phù hợp ở tầng đó.
+Mapper interfaces, services, and arbitrary private methods do not become interception points just by being named in an annotation. To intercept the service layer, use a mechanism appropriate for that layer.
 
-## 3. Chọn tầng chặn theo điều cần kiểm soát
+## 3. Choosing the Interception Layer by What Needs Control
 
-| Nhu cầu | Điểm bắt đầu phù hợp | Điều cần kiểm chứng |
+| Requirement | Appropriate starting point | What to verify |
 |---|---|---|
-| Áp dụng theo mapper/statement ID | `Executor` với `MappedStatement` trong arguments | Những overload và đường gọi thực tế nào đi qua plugin? |
-| Quan sát lời gọi query kể cả khi có cache | `Executor.query` | Số đo có bao gồm cache lookup, ánh xạ và plugin bên trong không? |
-| Can thiệp lúc chuẩn bị JDBC statement | `StatementHandler.prepare` | Cache hit, statement reuse và batch có bỏ qua lần prepare mới không? |
-| Quan sát bind tham số | `ParameterHandler.setParameters` | Giá trị có nhạy cảm không và bind có đồng nghĩa execute không? |
-| Quan sát ánh xạ kết quả | `ResultSetHandler` | List, cursor và output của stored procedure có đường xử lý khác nhau không? |
+| Apply by mapper/statement ID | `Executor` with `MappedStatement` in arguments | Which overloads and actual call paths go through the plugin? |
+| Observe query calls even with cache | `Executor.query` | Do measurements include cache lookup, mapping, and inner plugins? |
+| Intervene during JDBC statement preparation | `StatementHandler.prepare` | Do cache hits, statement reuse, and batching skip new prepare calls? |
+| Observe parameter binding | `ParameterHandler.setParameters` | Are values sensitive, and does binding equate to execution? |
+| Observe result mapping | `ResultSetHandler` | Do lists, cursors, and stored procedure outputs have different paths? |
 
-Ví dụ, `StatementHandler.getBoundSql()` giúp truy cập SQL của handler, nhưng API công khai này không cung cấp trực tiếp mọi metadata của `MappedStatement`. Nếu chính sách chủ yếu dựa trên statement ID, chọn `Executor` thường rõ ràng hơn việc dùng reflection tìm các trường nội bộ ở tầng thấp.
+For example, `StatementHandler.getBoundSql()` gives access to the handler's SQL, yet this public API does not directly expose all `MappedStatement` metadata. If a policy primarily depends on statement ID, choosing `Executor` is usually cleaner than using reflection to inspect internal fields at a lower layer.
 
-Điểm chặn càng thấp chưa chắc càng đầy đủ. Một truy vấn lấy kết quả từ cache có thể không tạo JDBC statement. Một statement được tái sử dụng có thể thực thi nhiều lần sau một lần chuẩn bị.
+A lower interception point is not necessarily more complete. A query served from cache may never create a JDBC statement. A reused statement may execute many times after a single preparation.
 
-## 4. Thu hẹp phạm vi bằng statement ID
+## 4. Narrowing Scope Using Statement IDs
 
-`MappedStatement.getId()` thường có dạng:
+`MappedStatement.getId()` typically has the form:
 
 ```text
 example.mapper.OrderMapper.findById
@@ -79,26 +79,26 @@ example.mapper.OrderMapper.insert
 example.mapper.OrderAuditMapper.insert
 ```
 
-Có ba cách lọc phổ biến:
+There are three common filtering approaches:
 
-| Cách lọc | Khi phù hợp | Rủi ro cần tránh |
+| Filtering approach | When suitable | Risk to avoid |
 |---|---|---|
-| Danh sách ID chính xác | Chính sách chỉ dành cho vài statement | Quên cập nhật khi đổi tên statement |
-| Namespace chính xác | Chính sách chung cho một mapper | Prefix quá rộng làm khớp mapper khác |
-| Metadata rõ ràng do ứng dụng quản lý | Phạm vi lớn hoặc nhiều nhóm statement | Metadata không đồng bộ với mapper thật |
+| Exact ID list | Policy applies only to a few statements | Forgetting to update when renaming a statement |
+| Exact namespace | Shared policy for one mapper | Overly broad prefix matching other mappers |
+| Explicit application-managed metadata | Large scope or multiple statement groups | Metadata drifting out of sync with actual mappers |
 
-Nếu lọc namespace, cần bao gồm dấu chấm phân cách:
+When filtering by namespace, include the separating dot:
 
 ```java
 String prefix = "example.mapper.OrderMapper.";
 boolean included = mappedStatement.getId().startsWith(prefix);
 ```
 
-Lọc bằng `startsWith("example.mapper.Order")` còn khớp `OrderAuditMapper` hoặc các namespace khác có tiền tố tương tự. Đó là lỗi phạm vi, dù plugin vẫn chạy và không ném ngoại lệ.
+Filtering with `startsWith("example.mapper.Order")` also matches `OrderAuditMapper` or other namespaces sharing a similar prefix. That is a scoping bug, even though the plugin keeps running without throwing exceptions.
 
-Có thể kết hợp điều kiện theo `SqlCommandType` để chỉ xử lý `SELECT`, `INSERT`, `UPDATE` hoặc `DELETE`. Không suy loại lệnh bằng cách tìm từ đầu tiên trong chuỗi SQL: comment, khoảng trắng và cú pháp như CTE có thể làm cách đó sai.
+You can combine conditions on `SqlCommandType` to handle only `SELECT`, `INSERT`, `UPDATE`, or `DELETE`. Do not deduce command types by inspecting the first word of the SQL string: comments, whitespace, and syntax like CTEs can break that approach.
 
-Khi không khớp phạm vi, plugin thường chuyển tiếp nguyên trạng:
+When out of scope, a plugin normally forwards as-is:
 
 ```java
 if (!included) {
@@ -106,11 +106,11 @@ if (!included) {
 }
 ```
 
-Bỏ qua xử lý của plugin không có nghĩa bỏ qua thực thi SQL.
+Skipping the plugin's processing does not mean skipping SQL execution.
 
-## 5. Ví dụ: plugin đo thời gian chỉ cho một namespace
+## 5. Example: A Timing Plugin Scoped to One Namespace
 
-Plugin dưới đây chặn query bốn tham số và update ở tầng `Executor`. Nó chỉ ghi nhận các statement thuộc namespace được cấu hình, đồng thời giữ nguyên kết quả hoặc ngoại lệ từ chuỗi bên trong.
+The plugin below intercepts four-parameter `query` and `update` at the `Executor` layer. It only records statements belonging to the configured namespace while preserving results or exceptions from the inner chain.
 
 ```java
 package example.mybatis.plugin;
@@ -151,7 +151,7 @@ public final class ScopedTimingPlugin implements Interceptor {
     private static final Log LOG =
         LogFactory.getLog(ScopedTimingPlugin.class);
 
-    // Chỉ cấu hình trước khi factory bắt đầu phục vụ lời gọi.
+    // Configured only before the factory begins serving calls.
     private String namespacePrefix = "example.mapper.OrderMapper.";
     private long thresholdNanos = TimeUnit.MILLISECONDS.toNanos(100L);
 
@@ -195,7 +195,7 @@ public final class ScopedTimingPlugin implements Interceptor {
             "namespace", "example.mapper.OrderMapper"
         ).trim();
         if (namespace.isEmpty()) {
-            throw new IllegalArgumentException("namespace không được rỗng");
+            throw new IllegalArgumentException("namespace cannot be empty");
         }
 
         long thresholdMillis = Long.parseLong(
@@ -203,7 +203,7 @@ public final class ScopedTimingPlugin implements Interceptor {
         );
         if (thresholdMillis < 0) {
             throw new IllegalArgumentException(
-                "thresholdMillis không được âm"
+                "thresholdMillis cannot be negative"
             );
         }
 
@@ -213,7 +213,7 @@ public final class ScopedTimingPlugin implements Interceptor {
 }
 ```
 
-Đăng ký bằng cấu hình MyBatis:
+Registering via MyBatis configuration:
 
 ```xml
 <plugins>
@@ -224,15 +224,15 @@ public final class ScopedTimingPlugin implements Interceptor {
 </plugins>
 ```
 
-Các biến `statement`, `startedAt` và `completed` thuộc từng invocation. Không đưa chúng thành trường của plugin vì một instance plugin có thể được nhiều thread sử dụng.
+The variables `statement`, `startedAt`, and `completed` belong to each invocation. Do not promote them to plugin fields because a single plugin instance can be used by multiple threads.
 
-`completed=true` chỉ có nghĩa lời gọi bên trong đã trả về bình thường. Nó không có nghĩa giao dịch đã commit. Một service vẫn có thể rollback sau khi mapper trả kết quả.
+`completed=true` only means the inner call returned normally. It does not mean the transaction committed. A service may still roll back after the mapper returns a result.
 
-Tương tự, khoảng thời gian đo ở đây là thời gian lời gọi `Executor` đi qua chuỗi bên trong; không nên gắn nhãn nó là thời gian thực thi SQL thuần tại database.
+Similarly, the duration measured here is the time the `Executor` call spends traversing the inner chain; do not label it as pure SQL execution time at the database.
 
-## 6. Chuỗi plugin được bọc theo thứ tự đăng ký
+## 6. Plugin Chain Wraps in Registration Order
 
-Mô hình rút gọn của quá trình áp dụng chuỗi interceptor là:
+A simplified model of applying the interceptor chain is:
 
 ```java
 Object target = originalTarget;
@@ -242,40 +242,40 @@ for (Interceptor interceptor : registeredInterceptors) {
 return target;
 ```
 
-Giả sử A, B và C đều dùng `Plugin.wrap`, đều phù hợp với cùng phương thức và được đăng ký theo thứ tự:
+Suppose A, B, and C all use `Plugin.wrap`, all match the same method, and are registered in order:
 
 ```text
 A, B, C
 ```
 
-Đối tượng cuối có hình dạng:
+The resulting object has the shape:
 
 ```text
 C proxy
   └─ B proxy
        └─ A proxy
-            └─ target gốc
+            └─ original target
 ```
 
-Vì vậy, với mỗi plugin gọi `proceed()` đúng một lần:
+Thus, when each plugin calls `proceed()` once:
 
 ```text
-C: trước
-B: trước
-A: trước
-target: thực thi
-A: sau
-B: sau
-C: sau
+C: before
+B: before
+A: before
+target: execute
+A: after
+B: after
+C: after
 ```
 
-**Plugin đăng ký sau cùng đứng ngoài cùng và chạy phần trước đầu tiên.** Khi kết quả đi ra, phần sau của plugin đăng ký trước chạy trước.
+**The plugin registered last sits on the outermost layer and executes its before-part first.** As the result returns outward, the after-part of the plugin registered earlier runs first.
 
-Đây là thứ tự bọc proxy, không phải một cơ chế ưu tiên dựa vào tên class. Nếu plugin tùy biến phương thức `plugin` để trả lớp bọc khác, hoặc không gọi `proceed`, cần phân tích thêm hợp đồng riêng của plugin đó.
+This is proxy wrapping order, not a priority mechanism based on class names. If a plugin customizes `plugin` to return a different wrapper, or skips calling `proceed`, that plugin's specific contract must be analyzed further.
 
-## 7. Phân biệt phần trước, phần sau và đường ngoại lệ
+## 7. Distinguishing Before, After, and Exception Paths
 
-Một interceptor có thể được nhìn như một lớp bao quanh lời gọi bên trong:
+An interceptor can be viewed as wrapping the inner call:
 
 ```java
 before();
@@ -288,167 +288,167 @@ try {
 }
 ```
 
-Các vị trí có ý nghĩa khác nhau:
+Different positions carry different semantics:
 
-- `before` chạy trước chuỗi bên trong và có thể ngăn chuỗi đó chạy nếu ném lỗi.
-- `afterSuccess` chỉ chạy khi lời gọi bên trong trả bình thường.
-- `afterCompletion` trong `finally` chạy khi phần `try` kết thúc, kể cả khi có ngoại lệ.
+- `before` runs ahead of the inner chain and can prevent that chain from running if it throws.
+- `afterSuccess` runs only when the inner call returns normally.
+- `afterCompletion` in `finally` runs when the `try` block exits, including when an exception occurs.
 
-Nếu `before` đứng trước khối `try` rồi tự ném lỗi, `finally` của chính khối `try` đó chưa được đi vào. Đừng giả định mọi hook dọn dẹp đều được chạy bất kể lỗi phát sinh ở đâu.
+If `before` sits outside the `try` block and throws on its own, the `finally` of that `try` block has not been entered yet. Do not assume every cleanup hook runs regardless of where an error originates.
 
-Nếu A ném ngoại lệ trước khi gọi `proceed`, target và những lớp nằm bên trong A không được gọi. Những lớp ngoài A đã đi vào khối `try` có thể vẫn chạy phần `finally` khi ngoại lệ đi ngược ra.
+If A throws an exception before calling `proceed`, the target and any layers inside A are not called. Layers outside A that have already entered their `try` blocks may still run their `finally` blocks as the exception propagates back out.
 
-Logic logging hoặc dọn dẹp trong `finally` cũng có thể che ngoại lệ gốc nếu nó ném thêm ngoại lệ. Với plugin quan sát, thiết kế hook ghi nhận gọn và có hành vi lỗi được xác định rõ.
+Logging or cleanup logic in `finally` can also mask the original exception if it throws another exception. For observation plugins, design recording hooks to be concise and have well-defined failure behavior.
 
-## 8. Đọc thứ tự bằng một ví dụ có hai plugin
+## 8. Reading Order Through a Two-Plugin Example
 
-Giả sử có hai plugin cùng chặn `Executor.update`:
+Suppose two plugins both intercept `Executor.update`:
 
-- `PolicyPlugin`: kiểm tra statement có được phép chạy hay không.
-- `TimingPlugin`: đo thời gian của chuỗi bên trong.
+- `PolicyPlugin`: checks whether the statement is allowed to run.
+- `TimingPlugin`: measures the duration of the inner chain.
 
-### 8.1. Đăng ký Policy trước, Timing sau
+### 8.1. Registering Policy First, Timing Second
 
 ```text
-Danh sách đăng ký: PolicyPlugin, TimingPlugin
+Registration list: PolicyPlugin, TimingPlugin
 
-Timing trước
-  Policy kiểm tra
-    Executor thực thi
-  Policy trả về
-Timing ghi thời gian
+Timing before
+  Policy check
+    Executor execute
+  Policy return
+Timing record duration
 ```
 
-Timing bao cả thời gian kiểm tra Policy. Khi Policy từ chối lời gọi bằng ngoại lệ, Timing đã bắt đầu và có thể ghi nhận thời gian của lần bị từ chối.
+Timing covers the Policy check time as well. When Policy rejects the call with an exception, Timing has already started and may record the duration of the rejected call.
 
-### 8.2. Đăng ký Timing trước, Policy sau
+### 8.2. Registering Timing First, Policy Second
 
 ```text
-Danh sách đăng ký: TimingPlugin, PolicyPlugin
+Registration list: TimingPlugin, PolicyPlugin
 
-Policy kiểm tra
-  Timing trước
-    Executor thực thi
-  Timing ghi thời gian
-Policy trả về
+Policy check
+  Timing before
+    Executor execute
+  Timing record duration
+Policy return
 ```
 
-Nếu Policy từ chối trước `proceed`, Timing không được gọi. Số đo chỉ phản ánh các lời gọi đã vượt qua Policy và không bao gồm phần kiểm tra trước đó.
+If Policy rejects before `proceed`, Timing is not called. Measurements only reflect calls that passed Policy and exclude the preceding check time.
 
-Không có thứ tự đúng cho mọi ứng dụng. Cần chọn theo nghĩa mong muốn của metric và chính sách. Tên như `TotalTiming` hay `AllowedCallTiming` chỉ có ích nếu vị trí thực tế trong chuỗi đúng với tên đó.
+There is no single right order for every application. You must choose based on the intended meaning of metrics and policies. Names like `TotalTiming` or `AllowedCallTiming` are only meaningful if their actual position in the chain matches their name.
 
-## 9. Thứ tự chỉ có ý nghĩa với những điểm chặn thật sự giao nhau
+## 9. Order Only Matters for Truly Intersecting Interception Points
 
-Giả sử A chỉ chặn `Executor.query`, còn B chỉ chặn `StatementHandler.prepare`. Không thể áp dụng máy móc câu “B đăng ký sau nên luôn chạy trước A” cho toàn bộ luồng SQL.
+Suppose A only intercepts `Executor.query`, while B only intercepts `StatementHandler.prepare`. You cannot mechanically apply “B is registered later so it always runs before A” across the entire SQL flow.
 
-Hai plugin được bọc vào hai loại đối tượng khác nhau. Luồng có thể là:
+The two plugins wrap two different types of objects. The flow may look like:
 
 ```text
-A: trước Executor.query
-  MyBatis quyết định cần thực thi JDBC
-    B: trước StatementHandler.prepare
+A: before Executor.query
+  MyBatis decides JDBC execution is needed
+    B: before StatementHandler.prepare
     JDBC prepare
-    B: sau StatementHandler.prepare
-  JDBC execute và ánh xạ kết quả
-A: sau Executor.query
+    B: after StatementHandler.prepare
+  JDBC execute and map results
+A: after Executor.query
 ```
 
-Nếu cache trả kết quả ngay ở tầng Executor, B có thể không chạy. Nếu statement được tái sử dụng, một lần execute tiếp theo cũng có thể không tạo lần prepare mới tương ứng.
+If the cache returns a result immediately at the Executor layer, B might not run. If a statement is reused, a subsequent execution may also omit a corresponding new prepare call.
 
-Do đó cần vẽ hai thứ riêng biệt:
+Therefore, diagram two things separately:
 
-1. Chuỗi bọc quanh từng loại đối tượng và từng phương thức.
-2. Luồng tạo đối tượng, gọi phương thức và các nhánh cache/batch/reuse giữa các tầng.
+1. The wrapping chain around each object type and each method.
+2. The object creation, method invocation, and cache/batch/reuse branches across layers.
 
-Thứ tự đăng ký giải thích điều thứ nhất. Nó không thay thế việc hiểu điều thứ hai.
+Registration order explains the first. It does not replace understanding the second.
 
-## 10. Chuyển một yêu cầu thứ tự thành ràng buộc đăng ký
+## 10. Translating an Ordering Requirement into Registration Constraints
 
-Giả sử yêu cầu là:
+Suppose the requirement is:
 
 ```text
-Trước khi JDBC được chuẩn bị:
-1. Áp dụng phạm vi tenant.
-2. Áp dụng phân trang.
-3. Ghi nhận SQL cuối cùng.
+Before JDBC is prepared:
+1. Apply tenant scope.
+2. Apply pagination.
+3. Log the final SQL.
 ```
 
-Nếu ba plugin thật sự chặn cùng một phương thức và đều biến đổi/quan sát SQL **trước** `proceed`, đường vào cần là:
+If all three plugins genuinely intercept the same method and all transform/observe SQL **before** `proceed`, the entry path must be:
 
 ```text
 Tenant -> Pagination -> FinalSqlLog -> target
 ```
 
-Danh sách đăng ký tương ứng sẽ là:
+The corresponding registration list will be:
 
 ```text
 FinalSqlLog, Pagination, Tenant
 ```
 
-Tuy nhiên, đây chỉ là kết quả từ mô hình proxy đã nêu. Cần đọc hợp đồng cụ thể của plugin đang dùng: một plugin có thể xử lý tại `Executor.query`, plugin khác tại `StatementHandler.prepare`; một plugin có thể tạo query đếm riêng hoặc thay SQL ở giai đoạn khác.
+However, this is only the consequence of the proxy model described above. You must read the concrete contract of each plugin in use: one plugin may act at `Executor.query`, another at `StatementHandler.prepare`; a plugin may generate a separate count query or alter SQL at a different stage.
 
-Không suy thứ tự đúng chỉ từ tên “tenant”, “pagination” hay “log”. Thứ tự hợp lệ phải dựa trên điểm chặn, giai đoạn biến đổi, dữ liệu mà plugin tiêu thụ và dữ liệu mà nó tạo ra.
+Do not deduce the right order solely from names like “tenant”, “pagination”, or “log”. Valid ordering must be based on interception points, transformation stages, data consumed by a plugin, and data it produces.
 
-Với chuỗi phức tạp, ghi yêu cầu dưới dạng quan hệ cụ thể:
+For complex chains, write requirements as explicit relationships:
 
-| Ràng buộc | Lý do |
+| Constraint | Reason |
 |---|---|
-| SQL tenant phải có trước khi tạo khóa cache liên quan | Kết quả các tenant không được dùng chung sai khóa |
-| Phân trang phải nhận SQL đã áp dụng chính sách dữ liệu | Cả dữ liệu và query đếm cần cùng phạm vi |
-| Bộ ghi SQL cuối đọc sau các phép biến đổi cần quan sát | Nội dung log cần phản ánh đúng SQL mục tiêu |
-| Bộ đo tổng thời gian bao ngoài các phần muốn tính | Metric phải có ý nghĩa ổn định |
+| Tenant SQL must exist before building the relevant cache key | Results across tenants must not share the wrong key |
+| Pagination must receive SQL with data policies already applied | Both data and count queries need the same scope |
+| Final SQL logger reads after transformations to be observed | Log content must reflect the target SQL |
+| Total duration timer wraps the parts meant to be measured | Metric must have stable semantics |
 
-Nếu các ràng buộc tạo thành vòng phụ thuộc, đổi thứ tự đăng ký không giải quyết được. Cần đổi thiết kế, điểm chặn hoặc hợp nhất phần xử lý có quan hệ chặt.
+If constraints form a dependency cycle, changing registration order will not fix it. You need to redesign, change interception points, or merge tightly coupled processing.
 
-## 11. Đừng dùng thứ tự để che lỗi đồng bộ SQL và cache
+## 11. Do Not Use Ordering to Mask SQL and Cache Sync Bugs
 
-Khi plugin thay SQL, dữ liệu liên quan không chỉ là chuỗi SQL:
+When a plugin alters SQL, the related data is not just the SQL string:
 
-- Giá trị tham số và thứ tự placeholder.
-- `ParameterMapping` cùng TypeHandler/JDBC type phù hợp.
-- Additional parameters của SQL động, chẳng hạn dữ liệu từ `<foreach>` hoặc `<bind>`.
-- `RowBounds` và ý nghĩa phân trang.
-- Khóa cache và những yếu tố phân biệt kết quả.
-- Kết quả đếm nếu plugin tạo thêm truy vấn đếm.
+- Parameter values and placeholder order.
+- `ParameterMapping` along with matching TypeHandlers/JDBC types.
+- Dynamic SQL additional parameters, such as data from `<foreach>` or `<bind>`.
+- `RowBounds` and pagination semantics.
+- Cache keys and factors distinguishing results.
+- Count results if the plugin issues an additional count query.
 
-Một plugin thêm điều kiện tenant sau khi khóa cache liên quan đã được xây dựng có thể tạo sự không nhất quán: SQL phân biệt tenant nhưng khóa cache lại không phân biệt đúng. Việc đặt nó trước plugin logging không sửa được lỗi này.
+A plugin adding a tenant condition after the relevant cache key has already been constructed can create an inconsistency: SQL filters by tenant while the cache key does not properly distinguish tenants. Placing it ahead of a logging plugin does not fix this bug.
 
-Tương tự, tạo `BoundSql` mới rồi quên additional parameters có thể làm truy vấn động lỗi bind dù SQL cuối trông hợp lệ.
+Similarly, creating a new `BoundSql` and forgetting additional parameters can break dynamic query binding even when the final SQL looks valid.
 
-Nguyên tắc là xác định thời điểm dữ liệu được tạo và tiêu thụ trước, sau đó mới chọn vị trí plugin. Kiểm thử phải chứng minh cả SQL, bind và kết quả cache cùng đúng; nhìn log SQL riêng lẻ chưa đủ.
+The rule is to determine when data is produced and consumed first, then choose plugin placement. Tests must prove SQL, binding, and cache results are all correct together; inspecting SQL logs alone is insufficient.
 
-Không biến đổi SQL bằng cách nối hoặc thay chuỗi tùy tiện khi cần hỗ trợ subquery, CTE, UNION, comment, literal và nhiều phương ngữ. Phạm vi hỗ trợ SQL phải được giới hạn và kiểm chứng rõ.
+Do not transform SQL via arbitrary string concatenation or replacement when subqueries, CTEs, UNIONs, comments, literals, and multiple dialects must be supported. Supported SQL scope must be clearly bounded and verified.
 
-## 12. Quyền quyết định khi bỏ qua, từ chối hoặc thử lại
+## 12. Decision Authority When Skipping, Rejecting, or Retrying
 
-Ba hành vi sau có hậu quả khác nhau:
+The following three behaviors have different consequences:
 
-| Hành vi | Cách thực hiện thường gặp | Hệ quả |
+| Behavior | Common implementation | Consequence |
 |---|---|---|
-| Không áp dụng logic plugin | Gọi và trả `invocation.proceed()` | Lời gọi vẫn đi qua phần chuỗi còn lại |
-| Từ chối thực thi | Ném ngoại lệ trước `proceed` | Phần chuỗi bên trong không chạy |
-| Trả kết quả thay thế | Không gọi `proceed`, trả kết quả phù hợp | Bỏ qua phần chuỗi bên trong và target |
+| Do not apply plugin logic | Call and return `invocation.proceed()` | Call still passes through the rest of the chain |
+| Reject execution | Throw exception before `proceed` | Inner chain does not run |
+| Return substitute result | Do not call `proceed`, return appropriate result | Inner chain and target are skipped |
 
-Một plugin quan sát thường cần gọi `proceed()` đúng một lần. Quên gọi có thể làm SQL không thực thi; gọi hai lần có thể làm câu lệnh ghi chạy hai lần.
+An observation plugin normally needs to call `proceed()` exactly once. Forgetting to call it can stop SQL from executing; calling it twice can execute write statements twice.
 
-Không thêm retry bằng cách gọi lại `proceed` một cách chung chung. Với câu lệnh ghi, lần trước có thể đã đến database trước khi lỗi được quan sát. Retry còn liên quan đến tính lặp an toàn, trạng thái giao dịch và loại lỗi JDBC.
+Do not add retries by generically calling `proceed` again. For write statements, the previous attempt may have reached the database before the failure was observed. Retries also involve idempotency, transaction state, and JDBC error types.
 
-Kết quả thay thế phải tuân thủ contract của phương thức được chặn. `Executor.update` và `Executor.query` không có cùng kiểu kết quả; trả `null` để “bỏ qua” không phải một quy tắc an toàn dùng chung.
+Substitute results must obey the intercepted method's contract. `Executor.update` and `Executor.query` do not share the same return type; returning `null` to “skip” is not a safe general rule.
 
-## 13. Quản lý đăng ký khi dùng Spring Boot
+## 13. Managing Registration with Spring Boot
 
-Trong ứng dụng tích hợp Spring Boot, plugin có thể đến từ bean, cấu hình XML, cấu hình factory thủ công hoặc thư viện mở rộng. Cần có một nơi quyết định danh sách và thứ tự cuối cùng.
+In a Spring Boot application, plugins may come from beans, XML configuration, manual factory configuration, or extension libraries. There must be one place deciding the final list and order.
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-1. Xác định cơ chế nào thật sự thêm interceptor vào từng factory.
-2. Tránh cùng một plugin bị thêm qua nhiều cơ chế ngoài chủ ý.
-3. Khi thứ tự có ý nghĩa nghiệp vụ, kiểm tra danh sách interceptor sau khi factory khởi tạo.
-4. Giữ đăng ký ổn định trước khi ứng dụng nhận request; không đổi chuỗi tùy hứng trong lúc đang xử lý.
+1. Identify which mechanism actually adds interceptors to each factory.
+2. Avoid having the same plugin added unintentionally through multiple mechanisms.
+3. When order carries business meaning, inspect the interceptor list after factory initialization.
+4. Keep registration stable before the application serves requests; do not mutate the chain arbitrarily during processing.
 
-Không mặc định `@Order` là quy tắc của MyBatis. MyBatis áp dụng theo danh sách interceptor mà nó nhận. Một integration có thể sắp xếp bean trước khi truyền danh sách đó; tác dụng của annotation phụ thuộc cách integration thu thập và đăng ký bean.
+Do not assume `@Order` is a MyBatis rule. MyBatis applies the interceptor list it receives. An integration may sort beans before passing that list; whether the annotation takes effect depends on how the integration collects and registers beans.
 
-Có thể kiểm tra danh sách bằng API cấu hình:
+You can inspect the list via the configuration API:
 
 ```java
 List<Interceptor> interceptors =
@@ -463,62 +463,62 @@ for (int index = 0; index < interceptors.size(); index++) {
 }
 ```
 
-Đoạn này cho biết thứ tự đăng ký. Khi cùng chặn một phương thức theo cơ chế bọc chuẩn, đọc từ cuối danh sách để biết thứ tự phần trước của interceptor.
+This shows registration order. When intercepting the same method under standard wrapping, read from the end of the list to see the order of the interceptors' before-hooks.
 
-Nếu dùng một instance `Interceptor` được Spring tạo, các field cấu hình cần được thiết lập bằng cơ chế khởi tạo tương ứng. Không giả định mọi property trong XML hoặc cấu hình tự đặt đều tự động được gọi vào `setProperties` cho một bean đã tạo ở nơi khác.
+If using an `Interceptor` instance created by Spring, configuration fields must be populated by the corresponding initialization mechanism. Do not assume XML properties or custom settings are automatically passed to `setProperties` on a bean created elsewhere.
 
-`System.out` ở ví dụ chỉ nhằm quan sát lúc phát triển. Trong ứng dụng thật, dùng cơ chế log khởi động phù hợp và tránh đưa thông tin kết nối nhạy cảm vào log.
+`System.out` in the example is only for inspection during development. In a real application, use proper startup logging and avoid logging sensitive connection details.
 
-## 14. Nhiều SqlSessionFactory: phạm vi tách theo cấu hình
+## 14. Multiple SqlSessionFactories: Scope Isolated by Configuration
 
-Một ứng dụng có thể có:
+An application may have:
 
 ```text
-OrderMapper -> orderSqlSessionFactory -> database nghiệp vụ
-AuditMapper -> auditSqlSessionFactory -> database audit
+OrderMapper -> orderSqlSessionFactory -> business database
+AuditMapper -> auditSqlSessionFactory -> audit database
 ```
 
-Plugin trong `Configuration` của factory thứ nhất không tự xuất hiện trong factory thứ hai. Cần kiểm tra việc gắn mapper, session template và transaction manager với đúng nguồn dữ liệu.
+Plugins in the first factory's `Configuration` do not automatically appear in the second factory. Verify that mappers, session templates, and transaction managers are bound to the right data sources.
 
-Cũng cần lưu ý hướng ngược lại: cấu hình tự động hoặc một đoạn đăng ký dùng chung có thể thêm cùng plugin vào cả hai factory dù chỉ một bên cần nó.
+Watch out for the opposite direction too: auto-configuration or a shared registration snippet may add the same plugin to both factories even if only one side needs it.
 
-Nếu một bean interceptor được chia sẻ giữa nhiều factory, các field của nó cũng được chia sẻ. Không lưu `currentFactory`, `currentTenant`, `currentConnection` hoặc statement hiện tại vào trường mutable rồi thay đổi theo request.
+If an interceptor bean is shared between multiple factories, its fields are also shared. Do not store `currentFactory`, `currentTenant`, `currentConnection`, or the current statement in mutable fields and mutate them per request.
 
-Khi hai factory cần cấu hình plugin khác nhau, tạo instance có cấu hình riêng hoặc thiết kế cấu hình bất biến phù hợp. Việc tách factory làm rõ phạm vi, nhưng không tự giải quyết trạng thái dùng chung trong chính plugin.
+When two factories need different plugin settings, instantiate separate configured instances or design suitable immutable settings. Separating factories clarifies scope, but does not by itself eliminate shared mutable state inside the plugin.
 
-## 15. Ngữ cảnh request và giao dịch phải được giữ đúng vòng đời
+## 15. Request and Transaction Contexts Must Have Proper Lifecycles
 
-Nếu plugin cần ngữ cảnh tenant hoặc trace, nguồn ngữ cảnh phải có vòng đời được xác định rõ. Biến cục bộ là lựa chọn phù hợp cho dữ liệu chỉ dùng trong một invocation.
+If a plugin needs tenant or trace context, the context source must have a well-defined lifecycle. Local variables are the right choice for data used within a single invocation.
 
-`ThreadLocal` không làm ngữ cảnh tự đúng. Thread có thể được tái sử dụng; lời gọi mapper có thể lồng nhau; công việc bất đồng bộ có thể chuyển thread. Khi dùng nó, ứng dụng phải thiết kế cơ chế thiết lập, phục hồi hoặc xóa ngữ cảnh trong `finally`, đồng thời xác định cách truyền ngữ cảnh qua ranh giới bất đồng bộ.
+`ThreadLocal` does not make context automatically correct. Threads can be pooled and reused; mapper calls can nest; asynchronous tasks can switch threads. When using it, the application must design setup, restoration, or clearing in `finally`, and define how context propagates across asynchronous boundaries.
 
-Một plugin chặn `Executor.query` cũng không mặc nhiên bao trọn vòng đời của cursor. Phương thức trả cursor có thể kết thúc trước khi ứng dụng đọc hết dữ liệu. Không xóa một tài nguyên cần cho lúc duyệt cursor chỉ dựa trên thời điểm phương thức tạo cursor trả về.
+A plugin intercepting `Executor.query` also does not automatically span a cursor's full lifecycle. The cursor-returning method may finish before the application reads all data. Do not clear a resource needed during cursor iteration based solely on when the cursor-creation method returns.
 
-Tương tự, interceptor thấy `Connection` trong arguments không có quyền tự ý commit, rollback hoặc đóng connection. Quyền quản lý tài nguyên và giao dịch vẫn thuộc cơ chế session/transaction đang được dùng, đặc biệt khi Spring quản lý giao dịch.
+Likewise, an interceptor seeing `Connection` in arguments has no authority to arbitrarily commit, roll back, or close the connection. Resource and transaction ownership remains with the session/transaction mechanism in use, especially when Spring manages transactions.
 
-## 16. Batch và cache làm số lần chạy plugin khác trực giác
+## 16. Batching and Caching Make Plugin Execution Counts Counterintuitive
 
-### 16.1. Cache hit
+### 16.1. Cache Hits
 
-Một interceptor ngoài `Executor.query` có thể chạy dù database không nhận SQL mới. Đây là hành vi hợp lý khi metric cần đếm lời gọi MyBatis.
+An interceptor outside `Executor.query` may run even though the database receives no new SQL. This is expected behavior when the metric aims to count MyBatis calls.
 
-Plugin ở `StatementHandler.prepare` có thể không chạy trong cùng tình huống. Do đó, số lần gọi hai plugin không bắt buộc bằng nhau.
+A plugin at `StatementHandler.prepare` might not run in that same scenario. Thus, invocation counts of the two plugins do not have to match.
 
-### 16.2. Batch
+### 16.2. Batching
 
-Với executor batch, một lần update có thể đưa thao tác vào batch đang chờ. Thời gian của lần gọi đó không đồng nghĩa thời gian database thực thi toàn bộ batch.
+With a batch executor, an `update` call may only append the operation to the pending batch. The duration of that call is not synonymous with database execution time for the whole batch.
 
-Việc flush có thể diễn ra ở các điểm khác của vòng đời session/giao dịch. Nếu quan sát phương thức flush công khai bằng plugin, vẫn cần kiểm tra các đường flush nội bộ thực tế có đi qua proxy đó hay không.
+Flushing can happen at different points in the session/transaction lifecycle. Even when observing the public flush method with a plugin, check whether actual internal flush paths go through that proxy.
 
-Đừng suy “update trả bình thường” thành “ghi đã hoàn tất và commit”. Khi lỗi chỉ xuất hiện lúc flush hoặc commit, metric và cách xử lý ngoại lệ phải phản ánh đúng giai đoạn.
+Do not equate “update returned normally” with “writes completed and committed”. When errors only surface at flush or commit, metrics and exception handling must reflect the right phase.
 
-### 16.3. Statement reuse
+### 16.3. Statement Reuse
 
-Một statement có thể được chuẩn bị rồi dùng lại. Plugin prepare đo việc chuẩn bị, plugin bind đo bind và plugin execute đo phương thức mà nó thật sự chặn. Gắn cùng nhãn “SQL execution count” cho cả ba sẽ làm số liệu khó giải thích.
+A statement can be prepared and then reused. A prepare plugin measures preparation, a bind plugin measures binding, and an execute plugin measures the method it actually intercepts. Labeling all three with the same “SQL execution count” makes metrics hard to interpret.
 
-## 17. Kiểm chứng thứ tự bằng sự kiện có chủ đích
+## 17. Verifying Order with Purposeful Events
 
-Không chỉ nhìn thứ tự bean hoặc XML. Hãy quan sát đường chạy thực tế của một statement đã biết bằng các sự kiện:
+Do not look only at bean or XML order. Observe the actual execution path of a known statement using events:
 
 ```text
 Timing.before: example.mapper.OrderMapper.insert
@@ -527,49 +527,49 @@ Policy.after:  example.mapper.OrderMapper.insert
 Timing.after:  example.mapper.OrderMapper.insert
 ```
 
-Để kiểm chứng cơ chế bọc, có thể dùng hai interceptor nhỏ cùng chặn `Executor.update`, mỗi interceptor ghi nhãn trước `proceed` và trong `finally`. Dùng nhãn cấu hình khác nhau để phân biệt instance nếu cần.
+To verify wrapping mechanics, you can use two small interceptors both intercepting `Executor.update`, each recording a label before `proceed` and in `finally`. Use different configured labels to distinguish instances if needed.
 
-Trong kiểm thử đồng thời, sự kiện từ nhiều request có thể xen kẽ. Gắn correlation ID và statement ID; không khẳng định thứ tự toàn cục chỉ từ vị trí các dòng log của nhiều thread.
+In concurrent tests, events from multiple requests can interleave. Attach a correlation ID and statement ID; do not assert global order solely from log line positions across multiple threads.
 
-Các tình huống cần kiểm chứng gồm:
+Scenarios to verify include:
 
-| Tình huống | Bằng chứng cần có |
+| Scenario | Evidence needed |
 |---|---|
-| Statement thuộc phạm vi | Logic plugin chạy đúng một lần ở đường đã thiết kế |
-| Statement ngoài phạm vi | SQL vẫn chạy, logic riêng của plugin được bỏ qua |
-| Hai namespace có tiền tố giống nhau | Bộ lọc không mở rộng sang mapper ngoài ý định |
-| Nhiều plugin cùng signature | Thứ tự trước/sau đúng với mô hình đã chọn |
-| Plugin ngoài từ chối lời gọi | Các plugin bên trong và target không chạy |
-| SQL ném ngoại lệ | Ngoại lệ được truyền ra, cleanup phù hợp vẫn chạy |
-| Query có cache hit | Số đo được giải thích đúng dù không có JDBC |
-| SQL động với foreach/bind | Tham số và additional parameters còn nguyên nghĩa |
-| Batch hoặc statement reuse | Không đánh đồng số lần prepare/update với số lần thực thi DB |
-| Nhiều factory | Mapper chỉ chịu những plugin của đúng factory |
-| Nhiều thread hoặc gọi lồng | Ngữ cảnh không bị trộn hoặc rò sang lời gọi sau |
+| Statement in scope | Plugin logic runs once along the designed path |
+| Statement out of scope | SQL still runs, plugin-specific logic is skipped |
+| Two namespaces sharing a similar prefix | Filter does not spill over to unintended mappers |
+| Multiple plugins on same signature | Before/after ordering matches chosen model |
+| Outer plugin rejects call | Inner plugins and target do not run |
+| SQL throws exception | Exception propagates out, proper cleanup still runs |
+| Query with cache hit | Measurement is explained properly despite no JDBC work |
+| Dynamic SQL with `foreach`/`bind` | Parameters and additional parameters keep their meaning |
+| Batching or statement reuse | Do not equate prepare/update counts with DB execution counts |
+| Multiple factories | Mappers are affected only by plugins of their own factory |
+| Multiple threads or nested calls | Contexts do not mix or leak into subsequent calls |
 
-Với plugin thay SQL, cần đối chiếu dữ liệu trả về và tác động ghi trong database, không chỉ kiểm tra chuỗi sự kiện hoặc SQL được log. Với tenant và phân trang, kiểm tra ít nhất hai tenant, nhiều trang và các lần truy vấn có khả năng tái sử dụng cache.
+For SQL-modifying plugins, compare returned data and database write effects, not just event sequences or logged SQL. For tenant and pagination plugins, test at least two tenants, multiple pages, and queries capable of reusing cache.
 
-## 18. Chẩn đoán một số lỗi thường gặp
+## 18. Diagnosing Common Failures
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | What to inspect |
 |---|---|
-| Plugin không chạy | Factory có plugin chưa, signature đúng chưa, `plugin` có tạo wrapper không? |
-| Chỉ một số query được quan sát | Khác overload, cache/reuse hoặc đường gọi nội bộ có bỏ qua proxy không? |
-| Plugin chạy hai lần | Có đăng ký qua nhiều cơ chế hoặc gọi `proceed` lặp không? |
-| Metric không tính thời gian policy | Timing có đứng bên trong Policy không? |
-| Bỏ qua plugin mà SQL cũng không chạy | Nhánh loại trừ có quên gọi và trả `proceed` không? |
-| Chỉ lỗi khi bật nhiều plugin | Một plugin có thay dữ liệu mà plugin khác giả định còn nguyên không? |
-| Kết quả lẫn tenant hoặc sai trang | SQL, tham số và khóa cache có còn nhất quán sau biến đổi không? |
-| Lỗi ngẫu nhiên dưới tải | Plugin có giữ trạng thái từng invocation trong field dùng chung không? |
-| Audit gọi lặp vô hạn | Plugin có gọi mapper lại qua chính chuỗi interceptor không? |
-| Thứ tự khác giữa môi trường | Danh sách đăng ký thực tế có khác do cấu hình hoặc integration không? |
+| Plugin does not run | Does the factory have the plugin, is the signature right, does `plugin` create a wrapper? |
+| Only some queries are observed | Different overloads, cache/reuse, or internal calls bypassing proxy? |
+| Plugin runs twice | Registered via multiple mechanisms or calling `proceed` twice? |
+| Metric excludes policy time | Is Timing sitting inside Policy? |
+| Skipping plugin also skips SQL | Did the exclusion branch forget to call and return `proceed`? |
+| Fails only when multiple plugins are enabled | Does one plugin mutate data that another assumes intact? |
+| Cross-tenant data or wrong page results | Are SQL, parameters, and cache key still consistent after transformation? |
+| Intermittent failures under load | Is the plugin keeping per-invocation state in shared fields? |
+| Infinite audit recursion | Is the plugin calling a mapper again through the same interceptor chain? |
+| Order differs across environments | Does the actual registration list differ due to config or integration? |
 
-Một cách điều tra hiệu quả là chọn một statement, xác nhận factory, in danh sách đăng ký một lần lúc khởi tạo, rồi theo dõi sự kiện tại đúng các chữ ký liên quan. Khi đã hiểu đường chạy đó, mới mở rộng sang cache, batch và những mapper khác.
+An effective investigation method is to pick one statement, confirm the factory, print the registration list once at startup, and then trace events at the exact relevant signatures. Once that path is understood, expand to cache, batching, and other mappers.
 
-## 19. Nguyên tắc thiết kế để chuỗi plugin dễ kiểm soát
+## 19. Design Principles for Controllable Plugin Chains
 
-Mỗi plugin nên có một trách nhiệm rõ, phạm vi statement giải thích được và contract chuyển tiếp ổn định. Hạn chế phụ thuộc ngầm như “plugin này chỉ đúng khi plugin kia đã sửa một trường nội bộ trước đó”.
+Each plugin should have one clear responsibility, an explainable statement scope, and a stable forwarding contract. Avoid implicit dependencies such as “this plugin only works if that plugin mutated an internal field earlier”.
 
-Ghi lại thứ tự cần thiết bằng hành vi cụ thể: dữ liệu nào phải được tạo trước, plugin nào phải đọc dữ liệu cuối, metric cần bao phần nào và nhánh từ chối được quan sát ở đâu. Từ đó suy ra chuỗi bọc và cơ chế đăng ký phù hợp.
+Document required ordering via concrete behavior: which data must be created first, which plugin must read the final data, what a metric should cover, and where rejection branches are observed. Derive the wrapping chain and registration mechanism from that.
 
-Khi yêu cầu chỉ thuộc vài câu SQL, giải pháp trực tiếp trong mapper hoặc service có thể dễ kiểm chứng hơn một plugin toàn cục. Khi plugin thật sự cần thiết, giữ phạm vi hẹp, cấu hình trước khi phục vụ request và kiểm tra kết quả trên những đường thực thi ứng dụng đang dùng.
+When a requirement only belongs to a few SQL statements, a direct solution in the mapper or service can be easier to verify than a global plugin. When a plugin is genuinely needed, keep scope narrow, configure before serving requests, and verify outcomes across the execution paths the application uses.

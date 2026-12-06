@@ -1,44 +1,44 @@
-# Định nghĩa khoảng tương thích và điều kiện kết thúc hỗ trợ phiên bản cũ
+# Defining Compatibility Windows and Conditions to End Support for Old Versions
 
-> **Chương: Tương thích phiên bản.** Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này hướng dẫn xác định **khoảng thời gian các phiên bản phải cùng hoạt động**, xây dựng ma trận tương thích và đặt điều kiện có thể ngừng hỗ trợ phiên bản cũ mà không làm gián đoạn người dùng hoặc phá vỡ dữ liệu.
+> **Chapter: Version Compatibility.** In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk level; and practice traffic shifting, health checks, release observation, ensuring data compatibility, and rollback on Kubernetes or cloud platforms. This lesson shows how to determine **how long versions must coexist**, build a compatibility matrix, and define conditions to retire old version support without disrupting users or corrupting data.
 
-## 1. Tương thích phiên bản là gì?
+## 1. What Is Version Compatibility?
 
-Tương thích phiên bản (version compatibility) là khả năng các thành phần ở những phiên bản khác nhau vẫn giao tiếp và phối hợp đúng theo hợp đồng đã thống nhất. Các thành phần có thể là:
+Version compatibility is the ability of components running different versions to continue communicating and collaborating accurately under an agreed contract. Components may include:
 
-- Client web/mobile/desktop và backend API.
-- Các service gọi API hoặc trao đổi message với nhau.
-- Producer và consumer trong queue/event bus.
-- Ứng dụng và database schema.
-- Agent/worker và control plane.
-- Manifest, chart, operator và Kubernetes API.
-- Cache, session, token, file format và cấu hình.
+- Web/mobile/desktop clients and backend APIs.
+- Services invoking APIs or exchanging messages with one another.
+- Producers and consumers across queues or event buses.
+- Applications and database schemas.
+- Agents/workers and control planes.
+- Manifests, charts, operators, and the Kubernetes API.
+- Caches, sessions, tokens, file formats, and configurations.
 
-Trong một lần Rolling Update, Blue-Green hoặc Canary, phiên bản cũ và mới có thể cùng tồn tại. Client cũ có thể tiếp tục gọi server mới; worker cũ có thể đọc message do producer mới phát; region chưa rollout có thể đọc dữ liệu do region đã rollout ghi. Nếu hợp đồng không tương thích, lỗi có thể xuất hiện dù từng phiên bản hoạt động tốt khi chạy riêng.
+During a Rolling Update, Blue-Green, or Canary deployment, old and new versions can coexist. Old clients may continue calling a new server; old workers may read messages emitted by a new producer; un-updated regions may read data written by updated regions. If contracts are incompatible, failures can surface even when each version works fine on its own.
 
-Tương thích không chỉ là “request không trả HTTP 500”. Hai phiên bản phải hiểu đúng ý nghĩa dữ liệu và hành vi nghiệp vụ. Ví dụ, một field vẫn là chuỗi nhưng đổi ý nghĩa từ “giá trước thuế” sang “giá sau thuế” có thể phá vỡ nghiệp vụ dù schema không đổi.
+Compatibility is not merely "requests do not return HTTP 500." Both versions must understand data meaning and business behavior properly. For example, a field that stays a string while changing meaning from "price before tax" to "price after tax" can corrupt business logic even without schema changes.
 
-## 2. Backward compatibility và forward compatibility
+## 2. Backward Compatibility and Forward Compatibility
 
-Hai khái niệm này thường bị nhầm lẫn:
+These two concepts are frequently confused:
 
-- **Backward compatibility (tương thích ngược):** phiên bản mới có thể làm việc với client, dữ liệu hoặc thành phần cũ.
-- **Forward compatibility (tương thích xuôi):** phiên bản cũ có thể xử lý đầu vào hoặc dữ liệu được tạo bởi phiên bản mới, trong phạm vi hợp đồng đã thiết kế.
+- **Backward compatibility:** a new version can work with old clients, old data, or old components.
+- **Forward compatibility:** an old version can process inputs or data created by a new version within the designed contract scope.
 
-Ví dụ khi nâng API server từ v2 lên v3:
+For example, when upgrading an API server from v2 to v3:
 
-| Kết hợp | Câu hỏi | Ý nghĩa |
+| Combination | Question | Meaning |
 | --- | --- | --- |
-| Server v3 + Client v2 | Server mới có tiếp tục hiểu request v2 không? | Backward compatibility của server |
-| Server v2 + Client v3 | Server cũ có xử lý request/response mới không? | Forward compatibility của server hoặc khả năng client mới fallback |
-| App v3 + Schema DB v2 | Code mới có chạy với schema hiện tại không? | Tương thích giữa ứng dụng và database |
-| App v2 + Schema DB v3 | Code cũ có chạy sau migration không? | Điều kiện quan trọng để rollback |
+| Server v3 + Client v2 | Does the new server still understand v2 requests? | Server backward compatibility |
+| Server v2 + Client v3 | Does the old server handle new requests/responses? | Server forward compatibility or new client's fallback capability |
+| App v3 + DB Schema v2 | Does new code run on the current schema? | Application–database compatibility |
+| App v2 + DB Schema v3 | Does old code still run after migration? | Critical condition for rollback |
 
-Một release an toàn thường cần cả hai chiều trong giai đoạn chuyển tiếp, đặc biệt khi rollout không diễn ra đồng thời ở mọi client, service và region.
+A safe release usually requires both directions during transition, especially when rollouts do not occur simultaneously across all clients, services, and regions.
 
-### 2.1. Ví dụ về field mới trong API
+### 2.1. Example of a New API Field
 
-Response cũ:
+Old response:
 
 ```json
 {
@@ -47,7 +47,7 @@ Response cũ:
 }
 ```
 
-Response mới:
+New response:
 
 ```json
 {
@@ -57,74 +57,74 @@ Response mới:
 }
 ```
 
-Nếu client cũ bỏ qua field không biết, việc thêm `currency` có thể tương thích xuôi. Nhưng nếu client cũ dùng schema validation nghiêm ngặt và từ chối field lạ, thay đổi additive vẫn có thể phá vỡ client.
+If old clients ignore unknown fields, adding `currency` can be forward-compatible. However, if old clients use strict schema validation and reject unknown fields, even an additive change can break clients.
 
-Ngược lại, nếu server mới bắt buộc request phải có `currency`, client cũ không gửi field này sẽ thất bại. Thay đổi này không backward-compatible nếu không có default hoặc quy tắc suy ra tương thích.
+Conversely, if the new server requires `currency` in requests, old clients omitting that field will fail. That change is not backward-compatible unless there is a default or compatible inference rule.
 
-Không nên giả định mọi client đều là tolerant reader. Phải kiểm tra SDK, generated client, schema validator và consumer thực tế.
+Never assume all clients are tolerant readers. Inspect SDKs, generated clients, schema validators, and real consumers.
 
-## 3. Xác định khoảng tương thích (compatibility window)
+## 3. Determining the Compatibility Window
 
-Compatibility window là khoảng thời gian mà tổ chức cam kết các phiên bản cũ và mới vẫn có thể cùng hoạt động an toàn. Khoảng này bắt đầu khi phiên bản mới hoặc thay đổi hợp đồng được đưa vào hệ thống và kết thúc khi phiên bản cũ không còn được hỗ trợ hoặc không còn được phép kết nối.
+A compatibility window is the period during which an organization commits that old and new versions can safely operate together. It begins when a new version or contract change enters the system and ends when the old version is no longer supported or allowed to connect.
 
-Một cửa sổ tương thích phải tính tới nhiều yếu tố:
+A compatibility window must account for multiple factors:
 
-- Thời gian triển khai phiên bản mới qua tất cả region/cluster.
-- Thời gian client cập nhật, bao gồm người dùng ít hoạt động.
-- Thiết bị offline hoặc không thể cập nhật ngay.
-- Session, access token, refresh token và cache còn hiệu lực.
-- Job dài, worker, consumer và message tồn tại trong queue.
-- Replica database hoặc hệ thống đồng bộ còn độ trễ.
-- Rollback window cần giữ khả năng chạy lại phiên bản trước.
-- Thời gian thông báo khách hàng và nghĩa vụ hợp đồng.
+- Time to roll out the new version across all regions/clusters.
+- Client update adoption time, including infrequent users.
+- Offline devices or devices unable to update immediately.
+- Remaining lifetimes of sessions, access tokens, refresh tokens, and caches.
+- Long-running jobs, workers, consumers, and queued messages.
+- Database replicas or synchronization systems with replication lag.
+- Rollback window needed to preserve running the previous version.
+- Customer notification lead times and contractual obligations.
 
-Có thể lập kế hoạch theo mô hình:
+You can plan with the following model:
 
 ```text
-Compatibility window tối thiểu cần xem xét =
+Minimum compatibility window to consider =
   max(
-    thời gian rollout tới toàn bộ phạm vi,
-    thời gian cập nhật client dài nhất được hỗ trợ,
-    thời gian session/token/cache cũ còn hiệu lực,
-    thời gian job/message cũ có thể tồn tại,
+    rollout duration across full scope,
+    longest supported client update time,
+    remaining lifetime of old sessions/tokens/caches,
+    maximum lifetime of old jobs/messages,
     rollback window,
-    thời gian thông báo đã cam kết
+    committed customer notice period
   )
 ```
 
-Đây là mô hình lập kế hoạch, không phải công thức tự động quyết định ngày kết thúc hỗ trợ. Một số khoảng thời gian có thể chồng lấp; một số nghĩa vụ pháp lý hoặc hợp đồng là giới hạn bắt buộc. Cần dùng số đo thực tế và chính sách sản phẩm.
+This is a planning model, not an automated formula to pick an end-of-support date. Some intervals overlap; some legal or contractual obligations are hard constraints. Use actual measurements and product policies.
 
-### 3.1. Ví dụ tính compatibility window
+### 3.1. Example Compatibility Window Calculation
 
-Một dịch vụ có các đặc điểm:
+A service has the following characteristics:
 
-| Yếu tố | Thời gian |
+| Factor | Duration |
 | --- | ---: |
-| Rollout backend qua tất cả region | 2 ngày |
-| 99% mobile client cập nhật | 21 ngày |
-| Access token tối đa | 12 giờ |
-| Job nền dài nhất | 3 ngày |
-| Rollback window sau cutover | 7 ngày |
-| Thời gian thông báo khách hàng theo chính sách | 30 ngày |
+| Backend rollout across all regions | 2 days |
+| 99% mobile client adoption | 21 days |
+| Maximum access token lifetime | 12 hours |
+| Longest background job | 3 days |
+| Rollback window after cutover | 7 days |
+| Contractual customer notice period | 30 days |
 
-Trong ví dụ này, thời gian thông báo 30 ngày là ràng buộc dài nhất. Tuy nhiên, không thể kết luận cứ sau 30 ngày là an toàn để ngừng v2: vẫn cần kiểm tra client thực tế, job/message còn tồn tại, dữ liệu và điều khoản hỗ trợ. Nếu có thiết bị offline lâu hơn 30 ngày mà sản phẩm vẫn cam kết hỗ trợ, cửa sổ phải được điều chỉnh hoặc có cơ chế bắt buộc cập nhật khi thiết bị kết nối lại.
+In this example, the 30-day customer notice period is the longest constraint. However, you cannot conclude that stopping v2 after 30 days is automatically safe: you still must verify real clients, remaining jobs/messages, data, and support terms. If offline devices stay disconnected beyond 30 days while product policy still commits to supporting them, extend the window or enforce an update flow when they reconnect.
 
-### 3.2. Compatibility window khác support window
+### 3.2. Compatibility Window Differs from Support Window
 
-- **Compatibility window:** các phiên bản được thiết kế để cùng hoạt động an toàn.
-- **Support window:** thời gian tổ chức cam kết sửa lỗi, hỗ trợ hoặc cung cấp bản vá cho phiên bản.
-- **Deprecation window:** khoảng thời gian thông báo trước khi một API/tính năng/phiên bản bị ngừng.
-- **Rollback window:** khoảng thời gian giữ khả năng quay lại release trước.
+- **Compatibility window:** versions are engineered to operate together safely.
+- **Support window:** duration the organization commits to fixing bugs, assisting, or shipping patches for a version.
+- **Deprecation window:** advance notice period before an API/feature/version is retired.
+- **Rollback window:** period preserving the ability to revert to the previous release.
 
-Các cửa sổ có liên quan nhưng không nhất thiết trùng nhau. Một API có thể vẫn tương thích nhưng đã hết hỗ trợ; một phiên bản vẫn được hỗ trợ bảo mật nhưng không còn được khuyến nghị cho client mới.
+These windows are related but need not align identically. An API may still remain compatible after support ends; a version may still receive security patches while no longer recommended for new clients.
 
-## 4. Xây dựng ma trận tương thích
+## 4. Building a Compatibility Matrix
 
-Ma trận tương thích ghi rõ những tổ hợp phiên bản nào được hỗ trợ, được phép triển khai và đã được kiểm thử.
+A compatibility matrix records which version combinations are supported, permitted to deploy, and verified by tests.
 
-### 4.1. Ma trận client-server
+### 4.1. Client–Server Matrix
 
-Ví dụ chính sách API:
+Example API policy:
 
 | Client / Server | API v2 | API v3 |
 | --- | --- | --- |
@@ -132,144 +132,144 @@ Ví dụ chính sách API:
 | Client v2 | Supported | Supported |
 | Client v3 | Not supported | Supported |
 
-Bảng này chỉ là ví dụ. Mỗi ô cần có bằng chứng contract test và phạm vi hỗ trợ. “Supported with adapter” phải chỉ rõ adapter nằm ở đâu, có giới hạn gì và khi nào bị loại bỏ.
+This table is illustrative. Every cell requires contract test evidence and clear support boundaries. "Supported with adapter" must specify where the adapter lives, its limitations, and when it will be removed.
 
-### 4.2. Ma trận ứng dụng-database
+### 4.2. Application–Database Matrix
 
-| Ứng dụng | Schema v17 | Schema v18 (expand) | Schema v19 (contract) |
+| Application | Schema v17 | Schema v18 (expand) | Schema v19 (contract) |
 | --- | --- | --- | --- |
-| App v2.4 | Supported | Supported nếu field mới additive | Not supported nếu đã xóa field cũ |
-| App v2.5 | Có thể hỗ trợ trong giai đoạn chuyển tiếp | Supported | Supported sau khi migration hoàn tất |
+| App v2.4 | Supported | Supported if new fields are additive | Not supported if old fields were dropped |
+| App v2.5 | May be supported during transition | Supported | Supported after migration completes |
 
-Điểm cần bảo đảm là app cũ vẫn chạy được với schema trong rollback window. Nếu migration contract xóa field cũ trước khi rollback window kết thúc, rollback binary có thể không còn khả thi.
+What must be guaranteed is that old apps can run on the schema throughout the rollback window. If a contract migration drops old fields before the rollback window closes, binary rollback may become impossible.
 
-### 4.3. Ma trận producer-consumer
+### 4.3. Producer–Consumer Matrix
 
-| Producer | Consumer cũ | Consumer mới | Điều kiện |
+| Producer | Old Consumer | New Consumer | Condition |
 | --- | --- | --- | --- |
-| Event v1 | Supported | Supported | Consumer mới hiểu schema cũ |
-| Event v2 additive | Chỉ supported nếu tolerant reader | Supported | Consumer cũ bỏ qua field mới hoặc có adapter |
-| Event v2 đổi semantics | Không mặc định supported | Supported | Cần version/topic mới hoặc chuyển đổi |
+| Event v1 | Supported | Supported | New consumer understands old schema |
+| Event v2 additive | Supported only if tolerant reader | Supported | Old consumer ignores new fields or uses adapter |
+| Event v2 semantic change | Not supported by default | Supported | Requires new version/topic or translation |
 
-Ma trận nên bao gồm mọi consumer đang hoạt động, kể cả batch job, analytics, webhook, data pipeline và hệ thống đối tác. Chỉ kiểm tra service trực tiếp không đủ nếu event được phát tới nhiều nhóm khác.
+The matrix should cover every active consumer, including batch jobs, analytics, webhooks, data pipelines, and partner systems. Testing only the immediate service is insufficient when events fan out to other teams.
 
-## 5. Tương thích API và giao thức
+## 5. API and Protocol Compatibility
 
-### 5.1. Những thay đổi API thường tương thích
+### 5.1. API Changes That Are Often Compatible
 
-Tùy hợp đồng và client, các thay đổi sau thường có khả năng tương thích:
+Depending on contracts and clients, the following are commonly compatible:
 
-- Thêm field response optional mà client cũ bỏ qua được.
-- Thêm endpoint mới mà không đổi endpoint cũ.
-- Thêm query parameter optional có default tương thích.
-- Mở rộng enum nếu consumer cũ có nhánh fallback cho giá trị chưa biết.
-- Thêm header không bắt buộc và không thay đổi semantics hiện có.
+- Adding optional response fields that old clients ignore.
+- Adding new endpoints without changing old endpoints.
+- Adding optional query parameters with compatible defaults.
+- Extending enums when old consumers have a fallback branch for unknown values.
+- Adding non-required headers without altering existing semantics.
 
-“Thường có khả năng” không có nghĩa luôn an toàn. Client code generation, strict schema validation, gateway policy và consumer bên thứ ba có thể làm một thay đổi additive trở thành breaking change.
+"Often compatible" does not mean always safe. Client code generation, strict schema validation, gateway policies, and third-party consumers can turn an additive change into a breaking change.
 
-### 5.2. Thay đổi có nguy cơ breaking
+### 5.2. Changes That Risk Breaking Compatibility
 
-- Xóa hoặc đổi tên field/endpoint.
-- Đổi kiểu dữ liệu hoặc format ngày/tiền tệ.
-- Biến field optional thành required.
-- Đổi ý nghĩa enum hoặc trạng thái.
-- Thay đổi semantics của HTTP status, retry hoặc idempotency.
-- Đổi thứ tự xử lý hoặc quy tắc phân trang.
-- Thay đổi authentication scope, token claim hoặc quyền mặc định.
-- Giảm rate limit hoặc timeout mà client cũ phụ thuộc.
+- Removing or renaming fields or endpoints.
+- Changing data types or date/currency formats.
+- Turning optional fields into required fields.
+- Changing the meaning of enums or statuses.
+- Altering HTTP status, retry, or idempotency semantics.
+- Changing processing order or pagination rules.
+- Changing authentication scopes, token claims, or default permissions.
+- Lowering rate limits or timeouts that old clients rely on.
 
-Trước khi triển khai, phân loại thay đổi theo contract và kiểm thử với các client còn trong support window.
+Before deploying, classify changes against the contract and test with all clients still within the support window.
 
-### 5.3. Version negotiation
+### 5.3. Version Negotiation
 
-Có thể version hóa API bằng URL path, header hoặc media type:
+APIs can be versioned via URL path, header, or media type:
 
 ```http
 GET /api/v2/orders/1001
 Accept: application/vnd.example.orders-v2+json
 ```
 
-Hoặc:
+Or:
 
 ```http
 GET /api/v3/orders/1001
 Accept: application/json
 ```
 
-Chọn một cơ chế rõ ràng và tài liệu hóa. Không nên để client tự khai một version tùy ý rồi server xử lý theo cách không được kiểm soát. Server cần xác thực version được hỗ trợ, trả lỗi có thể hiểu được khi version đã bị sunset và cung cấp thông tin migration.
+Choose one explicit mechanism and document it. Never let clients supply arbitrary version strings that servers handle inconsistently. Servers must validate supported versions, return clear errors when a version is sunset, and provide migration pointers.
 
-### 5.4. Quy tắc xử lý giá trị chưa biết
+### 5.4. Rules for Handling Unknown Values
 
-Với enum hoặc field mở rộng, client có thể:
+For extensible enums or fields, clients can:
 
-- Hiển thị trạng thái “khác/không xác định” thay vì crash.
-- Bỏ qua field không ảnh hưởng tới tính đúng đắn.
-- Từ chối thao tác nhạy cảm nếu giá trị không hiểu làm thay đổi quyền hoặc trạng thái tài chính.
+- Display an "other/unknown" state instead of crashing.
+- Ignore fields that do not affect correctness.
+- Reject sensitive operations if an unrecognized value affects permissions or financial state.
 
-Không dùng tolerant reader một cách mù quáng. Bỏ qua field mới có thể khiến client bỏ qua điều kiện quan trọng. Quy tắc phải theo semantics: có thể bỏ qua metadata phụ, nhưng không được bỏ qua một trạng thái nghiệp vụ quyết định việc thanh toán, giao hàng hoặc quyền truy cập.
+Do not apply tolerant reader blindly. Ignoring a new field might skip a critical condition. Rules must follow semantics: auxiliary metadata can be ignored, whereas a business status governing payment, shipping, or access control must not be silently bypassed.
 
-## 6. Tương thích database và migration theo giai đoạn
+## 6. Database Compatibility and Phased Migrations
 
-Trong rollout, nhiều phiên bản ứng dụng có thể dùng chung database. Cách an toàn thường là expand-contract.
+During rollout, multiple application versions may share one database. The safe approach is typically expand-contract.
 
 ### 6.1. Expand
 
-- Thêm cột nullable, bảng hoặc index mới.
-- Giữ field cũ để phiên bản trước vẫn hoạt động.
-- Tránh rename/drop ngay trong release đầu.
-- Kiểm tra lock, thời gian DDL và tác động replication.
+- Add nullable columns, new tables, or new indexes.
+- Keep old fields so the previous version keeps working.
+- Avoid renaming/dropping immediately in the first release.
+- Check locks, DDL duration, and replication impact.
 
-### 6.2. Migrate/backfill
+### 6.2. Migrate / Backfill
 
-- Deploy code có thể đọc cấu trúc cũ và mới.
-- Backfill theo batch, có checkpoint và idempotency.
-- Đối chiếu số lượng record, checksum và invariant nghiệp vụ.
-- Theo dõi replication lag, lock và lỗi.
+- Deploy code able to read both old and new structures.
+- Backfill in batches with checkpoints and idempotency.
+- Reconcile record counts, checksums, and business invariants.
+- Monitor replication lag, locks, and errors.
 
 ### 6.3. Contract
 
-Chỉ xóa cấu trúc cũ sau khi:
+Drop old structures only after:
 
-- Không còn app/worker/consumer cần field cũ.
-- Mọi region đã chuyển sang phiên bản hỗ trợ schema mới.
-- Client cũ hết support window hoặc có adapter.
-- Rollback window kết thúc và quyết định giữ release mới được phê duyệt.
-- Dữ liệu đã được backfill và đối chiếu.
+- No apps, workers, or consumers need the old field.
+- All regions have moved to versions supporting the new schema.
+- Old clients are past their support window or served via adapters.
+- The rollback window has closed and keeping the new release is approved.
+- Data has been backfilled and reconciled.
 
-Ví dụ:
+Example:
 
 ```sql
--- Release đầu: chỉ thêm field mới, giữ field cũ
+-- First release: only add the new field, retain the old field
 ALTER TABLE orders
 ADD COLUMN currency_code CHAR(3) NULL;
 
--- Backfill theo batch sau khi xác định nguồn dữ liệu đúng
+-- Backfill in batches after verifying the authoritative source data
 UPDATE orders
 SET currency_code = 'VND'
 WHERE currency_code IS NULL;
 
--- Chỉ trong một release contract sau này, khi không còn consumer cũ:
+-- Only in a later contract release, when no old consumers remain:
 -- ALTER TABLE orders DROP COLUMN legacy_currency;
 ```
 
-Lệnh backfill chỉ hợp lệ nếu mọi record thiếu currency thực sự dùng VND. Không gán giá trị mặc định để làm hết NULL khi chưa xác minh dữ liệu nguồn.
+That backfill statement is valid only if every record lacking a currency truly uses VND. Never assign a default just to eliminate NULLs without verifying source data.
 
-## 7. Tương thích event, message và worker
+## 7. Event, Message, and Worker Compatibility
 
-Queue/event bus thường làm compatibility window dài hơn API request-response vì message có thể tồn tại trong queue, retry hoặc dead-letter.
+Queues/event buses typically lengthen compatibility windows beyond synchronous API lifecycles because messages persist in queues, retries, or dead-letter queues.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Producer mới có phát schema mà consumer cũ đọc được không?
-- Consumer mới có xử lý message cũ còn trong queue không?
-- Có message được retry sau nhiều ngày không?
-- Dead-letter queue có thể replay sau khi phiên bản cũ đã hết hỗ trợ không?
-- Worker chạy dài có thể giữ code cũ sau khi API server đã nâng cấp không?
-- Event mới có thay đổi semantics, ordering hoặc idempotency key không?
+- Does the new producer emit schemas that old consumers can read?
+- Can new consumers process old messages still in the queue?
+- Can messages be retried days later?
+- Can dead-letter queues be replayed after old versions reach end of support?
+- Might long-running workers retain old code after API servers upgrade?
+- Do new events change semantics, ordering, or idempotency keys?
 
-### 7.1. Version hóa event
+### 7.1. Versioning Events
 
-Ví dụ event có version rõ:
+Example explicitly versioned event:
 
 ```json
 {
@@ -284,135 +284,135 @@ Ví dụ event có version rõ:
 }
 ```
 
-Consumer nên khai báo các schema version hỗ trợ và cách xử lý khi gặp version chưa biết. Nếu v2 đổi semantics của field, không chỉ thêm `schema_version` rồi kỳ vọng consumer cũ tự hiểu.
+Consumers should declare supported schema versions and how unknown versions are handled. If v2 changes field semantics, do not just bump `schema_version` and expect old consumers to adapt automatically.
 
-### 7.2. Queue retention kéo dài compatibility window
+### 7.2. Queue Retention Extends the Compatibility Window
 
-Nếu queue giữ message 7 ngày và dead-letter có thể replay trong 30 ngày, consumer mới cần hỗ trợ message cũ trong thời gian tương ứng hoặc phải có quy trình chuyển đổi/replay. Ngừng hỗ trợ consumer cũ không có nghĩa có thể xóa parser cũ ngay nếu message cũ vẫn còn được phép xử lý.
+If a queue retains messages for 7 days and dead-letter messages can replay for 30 days, new consumers must support old messages for the corresponding duration or have a conversion/replay workflow. Ending support for old consumers does not mean you can delete old parsers immediately if old messages are still eligible for processing.
 
-## 8. Tương thích client mobile, desktop và thiết bị offline
+## 8. Mobile, Desktop, and Offline Client Compatibility
 
-Client không cập nhật đồng thời như backend. Người dùng có thể:
+Clients do not update synchronously like backends. Users may:
 
-- Không mở ứng dụng trong nhiều tuần.
-- Tắt cập nhật tự động.
-- Dùng thiết bị cũ không còn hỗ trợ phiên bản mới.
-- Đi qua mạng không ổn định hoặc proxy giữ cache.
-- Có nhiều thiết bị cùng một tài khoản.
+- Not open the app for weeks.
+- Disable automatic updates.
+- Use older devices no longer supported by newer app builds.
+- Traverse unstable networks or caching proxies.
+- Use multiple devices on a single account.
 
-Vì vậy, support window cần dựa trên phân bố phiên bản đang hoạt động, không chỉ ngày phát hành app mới.
+Therefore, support windows must reflect the active version distribution, not merely the release date of the new app.
 
-### 8.1. Telemetry phiên bản client
+### 8.1. Client Version Telemetry
 
-Thu thập tối thiểu:
+Collect at minimum:
 
-- Phiên bản app và build number.
-- OS/device class nếu cần để đánh giá hỗ trợ.
-- Số user/device active theo phiên bản.
-- API version đang gọi.
-- Lỗi tương thích, update failure và crash rate.
-- Thời điểm hoạt động gần nhất theo chính sách retention.
+- App version and build number.
+- OS/device class if needed to assess support.
+- Active users/devices by version.
+- API version being called.
+- Compatibility errors, update failures, and crash rates.
+- Last active timestamp per retention policy.
 
-Không thu thập định danh thiết bị hoặc dữ liệu cá nhân vượt quá mục đích. Dùng aggregate và pseudonymous ID khi phù hợp.
+Do not collect device identifiers or personal data beyond what is necessary. Use aggregates and pseudonymous IDs where appropriate.
 
-### 8.2. Minimum supported version
+### 8.2. Minimum Supported Version
 
-Ứng dụng có thể đặt minimum supported version (phiên bản tối thiểu được hỗ trợ). Khi client thấp hơn ngưỡng:
+Applications can enforce a minimum supported version. When a client falls below the threshold:
 
-1. Hiển thị thông báo phiên bản không còn được hỗ trợ.
-2. Cung cấp đường dẫn cập nhật hoặc hướng dẫn nâng cấp.
-3. Nếu có thể, vẫn cho phép luồng an toàn như xem dữ liệu hoặc tải bản cập nhật.
-4. Từ chối các thao tác không còn an toàn bằng lỗi có mã và thông tin rõ.
-5. Không làm mất dữ liệu local chưa đồng bộ; cần có quy trình backup/sync trước khi chặn.
+1. Display a notice that the version is no longer supported.
+2. Provide an update link or upgrade instructions.
+3. Where possible, still allow safe flows like viewing data or downloading updates.
+4. Reject unsafe operations with stable error codes and clear details.
+5. Never lose unsynced local data; provide backup/sync before blocking.
 
-Với thiết bị offline, server chỉ có thể thực thi minimum version khi thiết bị kết nối lại. Phải xác định thời gian grace và cách xử lý dữ liệu local được tạo bằng phiên bản cũ.
+For offline devices, the server can enforce the minimum version only when the device reconnects. Define a grace period and how local data created by the old version is handled.
 
-## 9. Định nghĩa vòng đời: Current, Deprecated, End of Support và End of Life
+## 9. Lifecycle Definitions: Current, Deprecated, End of Support, and End of Life
 
-Các trạng thái vòng đời cần được phân biệt:
+Lifecycle states must be clearly distinguished:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| Current | Phiên bản hiện hành, được khuyến nghị | Nhận tính năng và hỗ trợ theo chính sách |
-| Supported | Phiên bản cũ vẫn nằm trong phạm vi hỗ trợ | Nhận bản vá/giúp đỡ theo cam kết; có thể không nhận tính năng mới |
-| Deprecated | Đã thông báo sẽ ngừng hỗ trợ hoặc ngừng sử dụng | Khuyến nghị chuyển đổi, theo dõi adoption và chuẩn bị sunset |
-| End of Support (EOS) | Hết thời gian hỗ trợ đã cam kết | Không còn cam kết sửa lỗi/hỗ trợ thông thường; cần nêu rõ ngoại lệ bảo mật nếu có |
-| End of Life (EOL) | Phiên bản/dịch vụ đã kết thúc vòng đời | Có thể bị vô hiệu hóa, gỡ bỏ hoặc không còn hoạt động |
+| Current | Active, recommended version | Receives features and support per policy |
+| Supported | Older version still within support scope | Receives fixes/assistance per SLA; may not get new features |
+| Deprecated | Announced for end of support or retirement | Recommend migration, track adoption, prepare sunset |
+| End of Support (EOS) | Committed support period ended | No regular bug fixes/support; state any security exceptions explicitly |
+| End of Life (EOL) | Version/service reached end of lifecycle | May be disabled, removed, or decommissioned |
 
-EOS và EOL đôi khi được tổ chức dùng như từ đồng nghĩa. Trong chính sách nội bộ, hãy định nghĩa rõ để khách hàng biết sau mốc nào không còn hỗ trợ, sau mốc nào endpoint hoặc binary thực sự bị ngừng.
+Organizations sometimes treat EOS and EOL as synonyms. In internal policy, define them explicitly so customers know after which date support ends and after which date endpoints or binaries are actually shut off.
 
-### 9.1. Chính sách hỗ trợ theo các thế hệ N, N-1 và N-2
+### 9.1. Generation-Based Support Policy (N, N-1, N-2)
 
-Một tổ chức có thể quy định số thế hệ được hỗ trợ thay vì chỉ nói “hỗ trợ phiên bản cũ”:
+An organization can specify how many generations are supported instead of vaguely saying "old versions are supported":
 
-| Thế hệ | Trạng thái ví dụ | Mức hỗ trợ |
+| Generation | Example State | Support Level |
 | --- | --- | --- |
-| N | Current | Tính năng mới, sửa lỗi và bản vá bảo mật |
-| N-1 | Supported maintenance | Sửa lỗi quan trọng và bản vá bảo mật |
-| N-2 | Deprecated | Chỉ hỗ trợ chuyển đổi hoặc ngoại lệ có thời hạn |
-| N-3 trở xuống | EOS/EOL | Không còn hỗ trợ thông thường; có thể bị chặn theo lịch |
+| N | Current | New features, bug fixes, security patches |
+| N-1 | Supported maintenance | Critical fixes and security patches |
+| N-2 | Deprecated | Migration support or time-boxed exceptions only |
+| N-3 and older | EOS/EOL | No regular support; eligible for scheduled blocking |
 
-Đây là một policy mẫu, không phải quy tắc chung. Một SDK công khai có thể cần hỗ trợ nhiều major version hơn; một ứng dụng nội bộ có thể chỉ hỗ trợ N và N-1. Phải xác định riêng theo sản phẩm, API, client và mức độ rủi ro. Không suy ra rằng N-1 của server tương thích với N-1 của client nếu hai thành phần có lịch phát hành khác nhau.
+This is a sample policy, not a universal rule. A public SDK may need to support more major versions; an internal app may support only N and N-1. Define this per product, API, client, and risk profile. Never assume server N-1 matches client N-1 if they release on separate schedules.
 
-### 9.2. Deprecation không phải tắt ngay
+### 9.2. Deprecation Does Not Mean Immediate Shutdown
 
-Một API có thể được đánh dấu deprecated nhưng vẫn hoạt động trong thời gian thông báo. Trong giai đoạn này:
+A deprecated API remains operational throughout the notice window. During this stage:
 
-- Tài liệu chỉ rõ API/field thay thế.
-- Log/metric đo client còn sử dụng.
-- Client mới được hướng dẫn dùng API mới.
-- Có thông báo theo kênh phù hợp với khách hàng.
-- Có ngày EOS/Sunset và người chịu trách nhiệm.
-- Có quy trình ngoại lệ cho khách hàng chưa thể chuyển đổi.
+- Documentation clearly points to replacement APIs/fields.
+- Logs/metrics measure clients still calling it.
+- New clients are directed to the new API.
+- Notices go out via channels aligned with customer agreements.
+- An EOS/Sunset date and owner are assigned.
+- An exception process exists for customers who cannot migrate yet.
 
-Có thể dùng response header `Deprecation` hoặc `Sunset` khi phù hợp với giao thức và chính sách API; đồng thời cung cấp tài liệu migration. Header không thay thế thông báo trực tiếp hoặc hợp đồng hỗ trợ.
+You can emit `Deprecation` or `Sunset` response headers when aligned with protocol and API policy alongside migration docs. Headers do not replace direct outreach or support agreements.
 
-## 10. Điều kiện kết thúc hỗ trợ phiên bản cũ
+## 10. Conditions to End Support for an Old Version
 
-Không nên kết thúc hỗ trợ chỉ vì đã phát hành phiên bản mới hoặc vì tỷ lệ sử dụng cũ “có vẻ thấp”. Cần có tiêu chí đo được và người phê duyệt.
+Do not end support simply because a new version shipped or old usage "looks low." You need measurable criteria and an approver.
 
-### 10.1. Điều kiện kỹ thuật
+### 10.1. Technical Conditions
 
-- Phiên bản thay thế đã được phát hành và vận hành ổn định.
-- Tất cả API/SDK/agent/consumer liên quan có đường nâng cấp được hỗ trợ.
-- Schema, event và config không còn yêu cầu phiên bản cũ.
-- Migration/backfill hoàn tất và dữ liệu được đối chiếu.
-- Không còn job, token, session, cache hoặc message cần parser cũ.
-- Rollback window kết thúc hoặc có phương án rollback tương thích khác.
-- Monitoring xác nhận phiên bản cũ không còn hoạt động hoặc nằm dưới ngưỡng đã duyệt.
+- Replacement version is released and running stably.
+- All related APIs, SDKs, agents, and consumers have a supported upgrade path.
+- Schemas, events, and configs no longer require the old version.
+- Migrations/backfills are complete and data is reconciled.
+- No remaining jobs, tokens, sessions, caches, or messages require the old parser.
+- Rollback window has closed or an alternative compatible rollback plan exists.
+- Monitoring confirms the old version is inactive or below approved thresholds.
 
-### 10.2. Điều kiện sản phẩm và khách hàng
+### 10.2. Product and Customer Conditions
 
-- Đã thông báo theo thời hạn trong hợp đồng/chính sách.
-- Tài liệu nâng cấp, SDK và hướng dẫn khắc phục đã sẵn sàng.
-- Khách hàng/tenant quan trọng đã được liên hệ hoặc có kế hoạch xử lý riêng.
-- Support và account team biết mốc EOS/EOL.
-- Có chính sách cho khách hàng không thể nâng cấp vì thiết bị, tích hợp hoặc ràng buộc pháp lý.
-- Có đường liên hệ để xin ngoại lệ và thời hạn ngoại lệ rõ ràng.
+- Notice provided per contractual/policy lead times.
+- Upgrade documentation, SDKs, and troubleshooting guides are ready.
+- Key customers/tenants have been contacted or have dedicated migration plans.
+- Support and account teams know the EOS/EOL dates.
+- A policy covers customers blocked by hardware, integrations, or regulatory constraints.
+- An exception request path with clear expiration dates exists.
 
-### 10.3. Điều kiện bảo mật và tuân thủ
+### 10.3. Security and Compliance Conditions
 
-Phiên bản cũ có lỗ hổng nghiêm trọng, runtime hết vòng đời hoặc không còn đáp ứng yêu cầu compliance có thể cần rút ngắn support window. Tuy nhiên, phải đánh giá:
+An old version with critical vulnerabilities, end-of-life runtimes, or compliance gaps may require shortening the support window. Still, evaluate:
 
-- Có thể backport bản vá không?
-- Có thể disable một chức năng rủi ro bằng ops/release flag không?
-- Có thể chặn endpoint cụ thể thay vì tắt toàn bộ client không?
-- Có nghĩa vụ thông báo hoặc thời gian chuyển đổi bắt buộc không?
-- Có cách bảo toàn dữ liệu local và giao dịch đang xử lý không?
+- Can a patch be backported?
+- Can a risky feature be disabled via ops/release flags?
+- Can a specific endpoint be blocked instead of shutting down the entire client?
+- Are there mandatory notification or transition obligations?
+- Can local data and in-flight transactions be preserved?
 
-Trường hợp có nguy cơ bảo mật nghiêm trọng, tổ chức có thể cần hành động khẩn cấp theo incident policy. Quyết định phải ghi rõ rủi ro, phạm vi, ngoại lệ và cách hỗ trợ người dùng bị ảnh hưởng.
+During severe security risks, an organization may act urgently under incident policy. Decisions must document risks, scope, exceptions, and how affected users are supported.
 
-## 11. Đặt ngưỡng sử dụng và thời gian quan sát trước EOS
+## 11. Setting Usage Thresholds and Observation Periods Before EOS
 
-Một chính sách có thể yêu cầu:
+A policy may require:
 
-- Tỷ lệ request từ phiên bản cũ dưới ngưỡng trong một số cửa sổ liên tiếp.
-- Không còn tenant quan trọng hoặc workflow cốt lõi chỉ hoạt động trên phiên bản cũ.
-- Không có giao dịch đang xử lý hoặc message cũ cần consumer cũ.
-- Tất cả region đã triển khai adapter/API mới.
-- Client update adoption đạt mục tiêu và số thiết bị offline đã được đánh giá.
+- Request share from the old version stays below threshold over consecutive windows.
+- No key tenants or core workflows depend exclusively on the old version.
+- No in-flight transactions or old messages require old consumers.
+- All regions have deployed the new adapter/API.
+- Client update adoption meets targets and offline devices have been assessed.
 
-Ví dụ policy:
+Example policy:
 
 ```yaml
 versionLifecycle:
@@ -436,68 +436,68 @@ versionLifecycle:
     requireExpiryDate: true
 ```
 
-Schema trên chỉ minh họa cách ghi chính sách. Ngưỡng 0,1%, 14 ngày và ngày lịch không phải khuyến nghị chung. Với API thanh toán, một request cũ dù rất hiếm vẫn có thể quan trọng; với client offline, request share hiện tại có thể bằng 0 nhưng thiết bị vẫn sẽ quay lại sau nhiều tháng.
+This schema only illustrates policy representation. The 0.1% threshold, 14-day window, and dates are not universal recommendations. For a payment API, even a rare old request can be critical; for offline clients, current request share may be 0% while devices still reconnect months later.
 
-### 11.1. Dùng cả số tuyệt đối và tỷ lệ
+### 11.1. Track Both Absolute Counts and Percentages
 
-Tỷ lệ 0,01% có thể tương ứng hàng nghìn request mỗi ngày ở hệ thống lớn. Vì vậy, cần theo dõi:
+0.01% can still equal thousands of requests per day on high-volume systems. Therefore track:
 
-- Request count tuyệt đối theo version.
-- User/device/tenant còn hoạt động.
-- Số lỗi và giao dịch nghiệp vụ.
-- Số khách hàng quan trọng chưa migrate.
-- Số message/job/token còn phụ thuộc version cũ.
+- Absolute request count by version.
+- Active users/devices/tenants.
+- Error counts and business transactions.
+- Key customers not yet migrated.
+- Messages/jobs/tokens still relying on the old version.
 
-Ngưỡng EOS cần gắn với mức rủi ro, không chỉ một phần trăm tổng hợp.
+Tie EOS thresholds to business risk rather than a single aggregate percentage.
 
-## 12. Quy trình deprecate và kết thúc hỗ trợ
+## 12. Process for Deprecation and Ending Support
 
-### Giai đoạn A — Công bố deprecation
+### Phase A — Announce Deprecation
 
-1. Xác định phiên bản/API/SDK bị ảnh hưởng.
-2. Ghi ngày thông báo, EOS và EOL dự kiến.
-3. Công bố phiên bản thay thế và migration guide.
-4. Gửi thông báo qua kênh phù hợp với hợp đồng và phân khúc khách hàng.
-5. Gắn owner, support contact và quy trình xin ngoại lệ.
+1. Identify affected versions/APIs/SDKs.
+2. Record announcement date, target EOS, and target EOL.
+3. Publish replacement version and migration guide.
+4. Notify customers through contractually appropriate channels and segments.
+5. Assign an owner, support contact, and exception workflow.
 
-### Giai đoạn B — Đo adoption và hỗ trợ chuyển đổi
+### Phase B — Measure Adoption and Assist Migration
 
-1. Thu metric theo version, user, tenant và region.
-2. Theo dõi update failure và lỗi tương thích.
-3. Hỗ trợ SDK/client migration và contract test.
-4. Kiểm tra các tenant/device offline hoặc tích hợp đặc thù.
-5. Xử lý ngoại lệ có thời hạn, không kéo dài vô hạn.
+1. Collect metrics by version, user, tenant, and region.
+2. Track update failures and compatibility errors.
+3. Support SDK/client migration and contract tests.
+4. Check offline tenants/devices or custom integrations.
+5. Manage time-boxed exceptions rather than open-ended extensions.
 
-### Giai đoạn C — Chuẩn bị EOS
+### Phase C — Prepare for EOS
 
-1. Xác nhận migration/schema/event đã hoàn tất.
-2. Xác nhận không còn consumer/job/message phụ thuộc.
-3. Kiểm tra rollback window và artifact cũ.
-4. Chạy thử policy từ chối client cũ trong staging hoặc cohort nội bộ.
-5. Chuẩn bị dashboard, alert và support runbook.
+1. Confirm migrations/schemas/events are complete.
+2. Confirm no dependent consumers/jobs/messages remain.
+3. Verify rollback window status and old artifacts.
+4. Test rejecting old clients in staging or an internal cohort.
+5. Prepare dashboards, alerts, and support runbooks.
 
-### Giai đoạn D — Ngừng hỗ trợ
+### Phase D — End of Support
 
-1. Chuyển trạng thái version sang EOS theo lịch đã công bố.
-2. Dừng nhận yêu cầu hỗ trợ thông thường theo policy.
-3. Nếu cần, từ chối request từ version cũ bằng lỗi rõ và hướng dẫn nâng cấp.
-4. Theo dõi lỗi, khách hàng còn sót và tác động dữ liệu.
-5. Giữ audit, tài liệu và artifact theo retention.
+1. Transition version status to EOS on schedule.
+2. Stop regular support requests per policy.
+3. If needed, reject requests from old versions with clear error codes and upgrade instructions.
+4. Monitor errors, straggler customers, and data impact.
+5. Retain audit logs, documentation, and artifacts per retention policy.
 
-### Giai đoạn E — End of Life
+### Phase E — End of Life
 
-1. Xác nhận không còn traffic hoặc thiết bị được phép sử dụng.
-2. Gỡ endpoint/adapter/feature path cũ.
-3. Xóa code, schema và config cũ trong release riêng.
-4. Thu hồi credential, certificate và quyền cũ theo kế hoạch.
-5. Xác minh không còn consumer hoặc dependency ẩn.
-6. Đóng lifecycle record và lưu bằng chứng.
+1. Confirm no permitted traffic or devices remain.
+2. Remove old endpoints/adapters/feature paths.
+3. Remove old code, schemas, and configs in a dedicated release.
+4. Revoke old credentials, certificates, and permissions as planned.
+5. Verify no hidden consumers or dependencies remain.
+6. Close the lifecycle record and archive evidence.
 
-EOS và EOL nên là các quyết định có thể kiểm toán, không phải thay đổi âm thầm trong cấu hình.
+EOS and EOL should be auditable decisions, not silent configuration changes.
 
-## 13. Triển khai policy minimum version trên API
+## 13. Implementing a Minimum Version Policy at the API
 
-Một API gateway hoặc service có thể kiểm tra version client trước khi cho phép thao tác. Ví dụ logic:
+An API gateway or service can check client version before permitting operations. Example logic:
 
 ```typescript
 function enforceMinimumClientVersion(request) {
@@ -516,33 +516,33 @@ function enforceMinimumClientVersion(request) {
 }
 ```
 
-Đây là pseudocode, không phải implementation đầy đủ. Trong production:
+This is pseudocode, not a production implementation. In production:
 
-- Không tin header version như bằng chứng bảo mật; client có thể giả mạo.
-- Dùng version để chọn contract/compatibility policy, không dùng để cấp quyền.
-- Có ngoại lệ cho health check, update endpoint hoặc luồng cứu hộ cần thiết.
-- Trả lỗi có mã ổn định, tài liệu và hướng dẫn cập nhật.
-- Không chặn các giao dịch đang xử lý giữa chừng.
-- Có metric để đo số request bị từ chối theo version/tenant.
-- Nếu client không gửi version, xử lý theo policy tương thích rõ ràng thay vì suy đoán.
+- Never trust a version header as security proof; clients can spoof it.
+- Use version to select contract/compatibility policy, not to grant privileges.
+- Allow exemptions for health checks, update endpoints, or recovery flows.
+- Return stable error codes, documentation links, and upgrade guidance.
+- Never block in-flight transactions mid-way.
+- Track rejected requests by version/tenant.
+- When clients omit version headers, follow an explicit compatibility policy instead of guessing.
 
-Với client cũ không thể cập nhật ngay, có thể duy trì adapter ở gateway trong thời gian giới hạn. Adapter cần được theo dõi và có kế hoạch loại bỏ.
+For old clients unable to update immediately, maintain a gateway adapter for a limited duration. Monitor adapters and schedule their removal.
 
-## 14. Tương thích Kubernetes và công cụ triển khai
+## 14. Kubernetes and Deployment Tooling Compatibility
 
-Trong Kubernetes, cần xem xét nhiều lớp version:
+In Kubernetes, evaluate multiple version layers:
 
-- Kubernetes API version trong manifest.
-- Version của control plane và node components.
-- Version của Helm chart, operator và CRD.
-- Container image và runtime dependency.
-- API giữa service trong cluster.
+- Kubernetes API versions in manifests.
+- Control plane and node component versions.
+- Helm chart, operator, and CRD versions.
+- Container images and runtime dependencies.
+- Inter-service APIs inside the cluster.
 
-Một manifest có thể còn chạy trên cluster hiện tại nhưng dùng API đã deprecated hoặc bị loại bỏ ở phiên bản Kubernetes tương lai. Cần kiểm tra API deprecation trước khi nâng cấp cluster, cập nhật manifest/CRD/operator theo thứ tự tương thích và tham khảo chính sách version skew của phiên bản Kubernetes đang vận hành.
+A manifest may still run on the current cluster while using APIs deprecated or removed in an upcoming Kubernetes version. Check API deprecations before cluster upgrades, update manifests/CRDs/operators in compatible order, and consult the version skew policy of the Kubernetes version you operate.
 
-### 14.1. Giữ metadata phiên bản trong workload
+### 14.1. Storing Version Metadata in Workloads
 
-Ví dụ Deployment ghi nhận release và contract:
+Example Deployment recording release and contract metadata:
 
 ```yaml
 apiVersion: apps/v1
@@ -575,91 +575,91 @@ spec:
               containerPort: 8080
 ```
 
-Các annotation là metadata nội bộ để truy vết, không tự enforce compatibility. Pipeline hoặc policy controller cần kiểm tra chúng với ma trận hỗ trợ. Label version cũng cần tuân thủ quy tắc label của Kubernetes.
+Annotations are internal traceability metadata; they do not enforce compatibility by themselves. Pipelines or policy controllers must validate them against the support matrix. Version labels must also adhere to Kubernetes label syntax rules.
 
-## 15. Tình huống thực tế
+## 15. Real-World Scenarios
 
-### Tình huống A — Mobile client cập nhật chậm
+### Scenario A — Slow Mobile Client Updates
 
-Backend v4 đã triển khai, nhưng 8% thiết bị vẫn dùng client v2 do người dùng ít mở ứng dụng. Client v2 gọi API v2 và vẫn tạo đơn hàng.
+Backend v4 has rolled out, yet 8% of devices still run client v2 because users open the app infrequently. Client v2 calls API v2 and still creates orders.
 
-**Đánh giá:** Không nên xóa API v2 chỉ vì backend v4 đã rollout xong. Kiểm tra request/device activity, thông báo deprecation, hỗ trợ adapter hoặc API v2 trong compatibility window, rồi đặt điều kiện EOS theo adoption và nghĩa vụ hỗ trợ.
+**Assessment:** do not delete API v2 merely because backend v4 finished rolling out. Check request/device activity, announce deprecation, maintain an adapter or API v2 throughout the compatibility window, and set EOS gates based on adoption and support commitments.
 
-### Tình huống B — Worker cũ còn message trong queue
+### Scenario B — Old Workers and Queued Messages
 
-Producer mới phát event schema v3, nhưng queue còn message v2 và một worker cũ chỉ đọc v2.
+The new producer emits event schema v3, yet the queue still holds v2 messages and an old worker reads only v2.
 
-**Đánh giá:** Consumer mới cần đọc được v2 trong thời gian message cũ còn tồn tại hoặc phải chuyển đổi/replay queue có kiểm soát. Không kết thúc hỗ trợ parser v2 chỉ dựa trên version worker đang chạy.
+**Assessment:** new consumers must read v2 while old messages remain, or the queue must undergo controlled conversion/replay. Do not end v2 parser support based solely on current worker versions.
 
-### Tình huống C — Database contract quá sớm
+### Scenario C — Database Contract Executed Too Early
 
-App v3 đã chạy ở 70% region. Migration xóa cột mà App v2 cần, trong khi 30% region còn lại chưa rollout.
+App v3 runs in 70% of regions. A migration drops a column needed by App v2 while the remaining 30% of regions have not rolled out yet.
 
-**Đánh giá:** Đây là lỗi thứ tự phát hành. Phải dừng wave, đánh giá khả năng khôi phục schema và giữ tương thích. Contract migration chỉ thực hiện sau khi toàn bộ region, worker và rollback window không còn cần cột cũ.
+**Assessment:** this is a release-ordering failure. Halt the wave, assess schema recovery, and preserve compatibility. Execute contract migrations only after all regions, workers, and rollback windows no longer need the old column.
 
-### Tình huống D — Phiên bản cũ có lỗ hổng nghiêm trọng
+### Scenario D — Old Version Has a Critical Vulnerability
 
-Một client cũ vẫn hoạt động nhưng runtime có lỗ hổng đang bị khai thác. Một số thiết bị không thể nâng cấp trong vài tuần.
+An old client remains active while its runtime has an actively exploited vulnerability. Some devices cannot update for weeks.
 
-**Đánh giá:** Cần incident/security policy để giảm thời gian hỗ trợ: có thể chặn endpoint rủi ro, giới hạn quyền, bắt buộc cập nhật khi thiết bị online hoặc tắt tính năng dễ bị khai thác. Phải đánh giá tác động tới dữ liệu local, hợp đồng và người dùng; không kéo dài phiên bản dễ bị khai thác chỉ vì adoption chưa đạt.
+**Assessment:** apply incident/security policy to shorten the support window: block risky endpoints, restrict permissions, force updates when devices come online, or disable vulnerable features. Evaluate impact on local data, contracts, and users; never keep a vulnerable version alive just because adoption targets are unmet.
 
-## 16. Bài thực hành: xác định ngày kết thúc hỗ trợ API cũ
+## 16. Practice Exercise: Setting the End-of-Support Date for an Old API
 
-### Bối cảnh
+### Context
 
-Một nền tảng SaaS có API v1 và v2. API v2 đã phục vụ 95% request. Còn lại 5% request từ 40 tenant, trong đó 5 tenant có tích hợp quan trọng. Queue giữ message cũ tối đa 14 ngày và một số client desktop có thể offline 45 ngày. Rollback window của backend là 7 ngày. Chính sách hợp đồng yêu cầu thông báo trước 60 ngày.
+A SaaS platform runs API v1 and v2. API v2 serves 95% of requests. The remaining 5% come from 40 tenants, including 5 tenants with critical integrations. Queues retain old messages for up to 14 days, and some desktop clients can stay offline for 45 days. Backend rollback window is 7 days. Contractual policy requires 60 days' advance notice.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định các thành phần kéo dài compatibility window.
-2. Phân biệt deprecation, EOS và EOL cho API v1.
-3. Đề xuất cách làm việc với 5 tenant tích hợp quan trọng.
-4. Xác định khi nào có thể dừng parser message v1.
-5. Đặt metric và điều kiện cho phép từ chối request API v1.
-6. Nêu cách xử lý client desktop offline 45 ngày.
-7. Xác định dữ liệu và artifact cần giữ cho rollback.
+1. Identify the factors that extend the compatibility window.
+2. Distinguish deprecation, EOS, and EOL for API v1.
+3. Propose an engagement plan for the 5 critical-integration tenants.
+4. Determine when the v1 message parser can be retired.
+5. Set metrics and conditions to allow rejecting API v1 requests.
+6. Specify how to handle desktop clients offline for 45 days.
+7. Identify data and artifacts to retain for rollback.
 
-### Gợi ý lời giải
+### Solution Hints
 
-Thông báo hợp đồng 60 ngày và client offline 45 ngày là hai giới hạn quan trọng; queue message cũ cần được xử lý ít nhất theo retention 14 ngày hoặc có cơ chế chuyển đổi. Không nên kết thúc API v1 chỉ vì request share đã giảm còn 5%. Cần liên hệ tenant tích hợp, cung cấp adapter/migration guide, theo dõi request theo tenant và chốt ngoại lệ có ngày hết hạn.
+The 60-day contractual notice and 45-day offline client lifetime are two key upper bounds; old queue messages must remain processable for at least the 14-day retention window or via a conversion workflow. Never terminate API v1 just because its request share dropped to 5%. Reach out to the integrated tenants, provide adapters/migration guides, track requests per tenant, and agree on time-boxed exceptions with expiry dates.
 
-Có thể đánh dấu v1 deprecated và công bố ngày EOS sau thời hạn thông báo. Chỉ từ chối request khi đã kiểm tra các tenant/clients còn lại, có đường nâng cấp và ngoại lệ được xử lý. Parser message v1 chỉ được gỡ sau khi queue, retry và dead-letter không còn message v1 hoặc có quy trình replay/transform. Client offline cần nhận thông báo/cơ chế cập nhật khi kết nối lại và không bị mất dữ liệu local. Giữ artifact/config/schema tương thích trong rollback window.
+You can mark v1 deprecated and announce the EOS date after the notice period. Reject requests only after checking remaining tenants/clients, providing upgrade paths, and closing exceptions. Remove v1 message parsers only after queues, retries, and dead-letter queues contain zero v1 messages or a replay/transform workflow exists. Offline clients should receive update prompts/mechanisms upon reconnecting without losing local data. Keep compatible artifacts/configs/schemas during the rollback window.
 
-## 17. Checklist trước khi kết thúc hỗ trợ phiên bản cũ
+## 17. Checklist Before Ending Support for an Old Version
 
 ### Compatibility
 
-- [ ] Ma trận client-server, app-database và producer-consumer đã được cập nhật.
-- [ ] Backward/forward compatibility được kiểm thử với các phiên bản còn hỗ trợ.
-- [ ] Không còn session/token/cache/job/message cần phiên bản cũ.
-- [ ] Schema và dữ liệu đã migrate/backfill, invariant được xác minh.
-- [ ] Tất cả region/cluster/worker đã chuyển khỏi contract cũ.
+- [ ] Client-server, app-database, and producer-consumer matrices updated.
+- [ ] Backward/forward compatibility tested across supported versions.
+- [ ] No sessions, tokens, caches, jobs, or messages still require the old version.
+- [ ] Schemas and data migrated/backfilled and invariants verified.
+- [ ] All regions, clusters, and workers have moved off the old contract.
 
-### Adoption và khách hàng
+### Adoption and Customers
 
-- [ ] Metric request/user/device/tenant theo version đã được kiểm tra.
-- [ ] Thiết bị offline và khách hàng tích hợp đặc thù đã được đánh giá.
-- [ ] Thông báo EOS/deprecation đáp ứng hợp đồng/chính sách.
-- [ ] Migration guide, SDK và support runbook sẵn sàng.
-- [ ] Ngoại lệ có owner, lý do và expiry date.
+- [ ] Request/user/device/tenant metrics by version checked.
+- [ ] Offline devices and custom-integrated customers assessed.
+- [ ] EOS/deprecation notices satisfy contractual/policy terms.
+- [ ] Migration guides, SDKs, and support runbooks ready.
+- [ ] Exceptions have owners, rationale, and expiry dates.
 
-### Recovery và security
+### Recovery and Security
 
-- [ ] Rollback window đã kết thúc hoặc có kế hoạch tương thích.
-- [ ] Artifact/config cũ được giữ theo retention cần thiết.
-- [ ] Forward-fix/data recovery được xác định nếu không thể rollback.
-- [ ] Lỗ hổng bảo mật và yêu cầu compliance đã được xử lý.
-- [ ] Có metric/alert cho request bị từ chối và client cũ còn hoạt động.
+- [ ] Rollback window closed or compatible recovery plan exists.
+- [ ] Old artifacts/configs retained per required retention.
+- [ ] Forward-fix/data recovery defined when rollback is impossible.
+- [ ] Security vulnerabilities and compliance requirements addressed.
+- [ ] Metrics/alerts track rejected requests and lingering old clients.
 
-### Quyết định EOS/EOL
+### EOS/EOL Decision
 
-- [ ] EOS và EOL được định nghĩa riêng trong chính sách.
-- [ ] Có người phê duyệt và ngày hiệu lực.
-- [ ] Có kế hoạch chặn request, gỡ adapter và thu hồi credential.
-- [ ] Có audit record và bằng chứng không còn dependency ẩn.
+- [ ] EOS and EOL defined separately in policy.
+- [ ] Approver and effective date recorded.
+- [ ] Plan exists to block requests, remove adapters, and revoke credentials.
+- [ ] Audit record and evidence of zero hidden dependencies archived.
 
-## Ghi nhớ
+## Key Takeaways
 
-Khoảng tương thích phải bao phủ thời gian các client, service, worker, region, message và dữ liệu cũ còn có thể xuất hiện. Backward compatibility giúp thành phần mới làm việc với thành phần cũ; forward compatibility giúp thành phần cũ xử lý đầu vào mới trong giới hạn được thiết kế. Ma trận tương thích phải được kiểm thử, không chỉ ghi trên tài liệu.
+Compatibility windows must cover the full duration during which old clients, services, workers, regions, messages, and data can still appear. Backward compatibility lets new components work with old ones; forward compatibility lets old components process new inputs within designed bounds. Compatibility matrices must be tested, not merely documented.
 
-Chỉ kết thúc hỗ trợ phiên bản cũ khi adoption, dữ liệu, queue, session, region, rollback và nghĩa vụ khách hàng đều đạt điều kiện. Phân biệt rõ deprecation, End of Support và End of Life; thông báo trước, đo mức sử dụng thực tế và có phương án cho thiết bị offline hoặc tích hợp đặc thù. Kết thúc hỗ trợ là một quyết định kỹ thuật và sản phẩm có bằng chứng, không đơn thuần là xóa code cũ.
+End support for an old version only when adoption, data, queues, sessions, regions, rollbacks, and customer obligations all satisfy their exit criteria. Clearly separate deprecation, End of Support, and End of Life; notify early, measure actual usage, and plan for offline devices or specialized integrations. Ending support is an evidence-backed technical and product decision, not simply deleting old code.

@@ -1,33 +1,33 @@
-# Kiểm soát tên trường và hướng sắp xếp do người dùng lựa chọn
+# Controlling User-Selected Sort Fields and Directions
 
-> **Chương:** An toàn dữ liệu  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — hiểu cách lưu trữ dữ liệu bền vững, mô hình dữ liệu, schema, truy vấn, chỉ mục, giao dịch, tính cô lập và kiểm soát đồng thời; thiết kế ranh giới persistence an toàn cho Java, bảo mật, xử lý lỗi, tiến hóa schema và tối ưu hiệu năng.
+> **Chapter:** Data Safety  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — understanding durable data storage, data models, schemas, queries, indexes, transactions, isolation, and concurrency control; designing safe persistence boundaries for Java, security, error handling, schema evolution, and performance optimization.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **tên cột, biểu thức trong `ORDER BY` và từ khóa `ASC`/`DESC`** không thể được bind như một giá trị SQL bằng `PreparedStatement`.
-2. Nhận diện rủi ro **SQL injection** và rủi ro lộ dữ liệu qua chức năng sắp xếp dù các điều kiện `WHERE` đã được tham số hóa.
-3. Thiết kế **allowlist trường sắp xếp và hướng sắp xếp**, ánh xạ từ tên công khai của API sang biểu thức SQL cố định do server sở hữu.
-4. Hiện thực truy vấn an toàn bằng Java/Spring JDBC, đồng thời biết cách giới hạn property cho Spring Data `Sort` và truy vấn JPA Criteria.
-5. Giữ thứ tự xác định khi phân trang, bảo vệ phạm vi tenant/quyền truy cập và đo chi phí chỉ mục khi cho phép nhiều cách sắp xếp.
+1. Explain why **column names, `ORDER BY` expressions, and `ASC`/`DESC` keywords** cannot be bound as SQL values using `PreparedStatement`.
+2. Identify **SQL injection** and data-exposure risks through sorting features even when `WHERE` conditions are already parameterized.
+3. Design **allowlists for sort fields and sort directions**, mapping public API names to fixed server-owned SQL expressions.
+4. Implement safe queries using Java/Spring JDBC, as well as restrict properties for Spring Data `Sort` and JPA Criteria queries.
+5. Preserve deterministic ordering during pagination, enforce tenant/access boundaries, and measure index costs when supporting multiple sort orders.
 
-## 1. Tình huống: API cho phép người dùng chọn thứ tự
+## 1. Scenario: An API Allowing Users to Choose Ordering
 
-Một API danh sách đơn hàng có thể nhận:
+An order-listing API might receive:
 
 ```text
 GET /orders?sortBy=createdAt&direction=desc&page=0&size=20
 GET /orders?sortBy=totalAmount&direction=asc&page=0&size=20
 ```
 
-Ở giao diện, đây là chức năng bình thường: người dùng muốn đơn mới nhất trước hoặc giá trị đơn nhỏ nhất trước. Ở tầng persistence, tham số `sortBy` điều khiển **tên cột/biểu thức SQL**, còn `direction` điều khiển **cú pháp SQL**.
+In the UI, this is a routine feature: the user wants newest orders first or lowest order totals first. At the persistence layer, `sortBy` controls **SQL column names/expressions**, while `direction` controls **SQL syntax**.
 
-Một cách ghép SQL dễ mắc:
+An easy concatenation mistake:
 
 ```java
-// KHÔNG AN TOÀN: cả hai chuỗi đều đến từ phía client.
+// UNSAFE: both strings originate from the client.
 String sql = """
     SELECT o.id, o.created_at, o.total_amount
     FROM purchase_order o
@@ -35,39 +35,39 @@ String sql = """
     ORDER BY
     """ + sortBy + " " + direction;
 
-// Dù tenantId vẫn bind bằng ?, phần ORDER BY đã bị ghép tùy ý.
+// Even though tenantId is bound with ?, the ORDER BY clause is concatenated arbitrarily.
 ```
 
-Nếu `sortBy` hoặc `direction` chứa dấu phẩy, lời gọi hàm, chú thích SQL, biểu thức có điều kiện hoặc cú pháp khác, câu lệnh thực thi không còn giống thiết kế của ứng dụng. Không nhất thiết kẻ tấn công phải chèn được nhiều statement mới gây hại: **một biểu thức SQL được chấp nhận trong `ORDER BY` cũng có thể làm tăng chi phí truy vấn, thay đổi logic sắp xếp hoặc tạo kênh suy luận thông tin**.
+If `sortBy` or `direction` contains commas, function calls, SQL comments, conditional expressions, or other syntax, the executed statement no longer matches the application's design. An attacker does not even need stacked statements to cause harm: **an arbitrary SQL expression accepted inside `ORDER BY` can inflate query cost, alter sorting logic, or create an information-inference channel**.
 
-**Nguyên tắc:** phía client được chọn từ **những lựa chọn mà API công bố**; phía client không được tự viết tên trường SQL, alias, tên hàm, biểu thức hoặc hướng sắp xếp gửi nguyên vẹn vào câu truy vấn.
+**Principle:** clients choose from **options published by the API**; clients must never supply raw SQL field names, aliases, function names, expressions, or sort directions straight into the query.
 
-### 1.1. Giá trị dữ liệu khác cấu trúc câu SQL
+### 1.1. Data Values vs. SQL Statement Structure
 
-| Thành phần | Có nên lấy trực tiếp từ client rồi ghép SQL? | Cách xử lý |
+| Component | Should it be concatenated directly from client input? | How to handle |
 | --- | --- | --- |
-| `tenant_id`, `status`, mốc thời gian lọc | Không | Bind qua `?` hoặc tham số có tên. |
-| `LIMIT` và `OFFSET` | Không | Kiểm tra khoảng số, sau đó bind làm giá trị. |
-| Tên cột trong `ORDER BY` | Không | Chọn **biểu thức cố định** từ allowlist phía server. |
-| `ASC` / `DESC` | Không | Parse thành enum và xuất ra đúng một token cố định. |
-| `NULLS FIRST` / `NULLS LAST` | Không | Định nghĩa chính sách cố định hoặc enum được giới hạn. |
-| Tên bảng, schema, alias, collation, hàm SQL | Không | Sở hữu hoàn toàn ở phía server; không truyền string tùy ý. |
-| Tên trường công khai như `createdAt` | Có thể nhận làm **dữ liệu đầu vào** | Kiểm tra khớp allowlist rồi ánh xạ sang SQL cố định. |
+| `tenant_id`, `status`, filter timestamps | No | Bind via `?` or named parameters. |
+| `LIMIT` and `OFFSET` | No | Validate numeric range, then bind as values. |
+| Column names in `ORDER BY` | No | Pick a **fixed expression** from a server-side allowlist. |
+| `ASC` / `DESC` | No | Parse into an enum and emit a single fixed token. |
+| `NULLS FIRST` / `NULLS LAST` | No | Define a fixed policy or bounded enum. |
+| Table names, schemas, aliases, collations, SQL functions | No | Owned entirely server-side; never accept arbitrary strings. |
+| Public field names like `createdAt` | Acceptable as **input data** | Match against an allowlist and map to fixed SQL. |
 
-Binding tham số phù hợp với **giá trị**, ví dụ `WHERE tenant_id = ?`. Nó không làm cho tham số trở thành một token ngôn ngữ SQL.
+Parameter binding works for **values**, such as `WHERE tenant_id = ?`. It does not turn a parameter into a SQL language token.
 
 ```sql
--- Không phải cách chọn tên cột động như mong muốn:
+-- NOT how to dynamically choose a column name:
 SELECT id, created_at
 FROM purchase_order
 ORDER BY ?;
 ```
 
-Một placeholder ở vị trí biểu thức được coi như **giá trị tham số**, không được thay bằng tên cột SQL. Nếu bind chuỗi `created_at`, database không tự diễn giải nó thành tham chiếu tới cột `created_at`. Ở một số ngữ cảnh/DBMS, câu lệnh này có thể bị từ chối hoặc chỉ sắp xếp theo một hằng số, không đạt yêu cầu.
+A placeholder in expression position is treated as a **parameter value**, not replaced by a SQL column name. Binding the string `created_at` does not make the database interpret it as a reference to the `created_at` column. Depending on context and DBMS, the statement may be rejected or simply sort by a constant, failing to achieve the desired behavior.
 
-## 2. Dữ liệu và chức năng mẫu
+## 2. Sample Data and Feature
 
-Xét một hệ thống nhiều tenant có bảng đơn hàng PostgreSQL:
+Consider a multi-tenant system with a PostgreSQL orders table:
 
 ```sql
 CREATE TABLE purchase_order (
@@ -84,52 +84,52 @@ CREATE INDEX ix_po_tenant_created_id
 ON purchase_order (tenant_id, created_at DESC, id DESC);
 ```
 
-API chỉ hỗ trợ **ba trường công khai**:
+The API supports only **three public fields**:
 
-| Tên ở API | Biểu thức SQL server cho phép | Mặc định |
+| API name | Permitted server SQL expression | Default |
 | --- | --- | --- |
 | `createdAt` | `o.created_at` | `DESC` |
-| `totalAmount` | `o.total_amount` | Theo yêu cầu, nếu không có thì `DESC` |
-| `id` | `o.id` | Theo yêu cầu, nếu không có thì `DESC` |
+| `totalAmount` | `o.total_amount` | As requested, otherwise `DESC` |
+| `id` | `o.id` | As requested, otherwise `DESC` |
 
-Các thuộc tính như `tenant_id`, token nội bộ, dữ liệu nhạy cảm hoặc biểu thức tùy ý **không nằm trong allowlist**. Nếu một trường không được phép hiển thị hay sắp xếp đối với vai trò hiện tại, không nên đưa nó vào allowlist của vai trò đó.
+Attributes such as `tenant_id`, internal tokens, sensitive data, or arbitrary expressions **are excluded from the allowlist**. If a field is not permitted to be displayed or sorted by the current role, do not include it in that role's allowlist.
 
-Hợp đồng API khuyến nghị:
+Recommended API contract:
 
-- `sortBy` chỉ nhận `createdAt`, `totalAmount` hoặc `id`; thiếu tham số dùng `createdAt`.
-- `direction` chỉ nhận `asc`/`desc`; thiếu tham số dùng `desc`.
-- Giá trị lạ, ký tự thừa, biểu thức SQL hay tên trường nội bộ phải bị **từ chối rõ ràng** (ví dụ HTTP 400), không ghép vào SQL.
-- `page` và `size` phải là số nguyên trong khoảng cho phép, tránh tràn số và truy vấn quá lớn.
-- Mọi truy vấn giữ điều kiện tenant/quyền truy cập, bất kể trường sắp xếp nào được chọn.
+- `sortBy` accepts only `createdAt`, `totalAmount`, or `id`; missing parameter defaults to `createdAt`.
+- `direction` accepts only `asc`/`desc`; missing parameter defaults to `desc`.
+- Unknown values, extra characters, SQL expressions, or internal field names must be **explicitly rejected** (e.g., HTTP 400), never spliced into SQL.
+- `page` and `size` must be integers within permitted bounds to avoid overflow and oversized queries.
+- Every query retains tenant/access predicates regardless of which sort field is selected.
 
-Không nên âm thầm chuyển mọi chuỗi lạ thành `createdAt`: việc trả về một kết quả tưởng thành công cho request không hợp lệ che giấu lỗi tích hợp, làm khó kiểm thử và theo dõi.
+Do not silently fall back to `createdAt` for unknown strings: returning an apparently successful response for an invalid request hides integration bugs and makes testing and monitoring harder.
 
-## 3. Phòng vệ chính: allowlist và ánh xạ phía server
+## 3. Primary Defense: Server-Side Allowlist and Mapping
 
-**Allowlist** là tập hữu hạn các lựa chọn có ý nghĩa nghiệp vụ, được khai báo trong mã nguồn/cấu hình được kiểm soát bởi server.
+An **allowlist** is a finite set of business-meaningful choices declared in server-controlled code or configuration.
 
 ```mermaid
 flowchart TD
-    U["sortBy/direction từ request"] --> V["Parse và validate"]
-    V --> Q{"Có trong allowlist?"}
-    Q -- "Không" --> E["400 Bad Request"]
-    Q -- "Có" --> M["Ánh xạ enum -> fragment SQL cố định"]
-    M --> P["Ghép ORDER BY chỉ từ fragment đáng tin"]
-    P --> B["Bind các giá trị WHERE/LIMIT/OFFSET"]
+    U["sortBy/direction from request"] --> V["Parse and validate"]
+    V --> Q{"In allowlist?"}
+    Q -- "No" --> E["400 Bad Request"]
+    Q -- "Yes" --> M["Map enum -> fixed SQL fragment"]
+    M --> P["Assemble ORDER BY strictly from trusted fragments"]
+    P --> B["Bind WHERE/LIMIT/OFFSET values"]
     B --> DB[("PostgreSQL")]
 ```
 
-Lợi ích của **ánh xạ**, thay vì dùng thẳng tên client:
+Benefits of **mapping**, rather than using client names directly:
 
-1. API dùng `createdAt` nhưng SQL dùng `o.created_at`. Cấu trúc bảng có thể đổi mà không buộc client gửi tên cột DB.
-2. Chỉ những trường đã review mới được sắp xếp; tránh lộ cấu trúc và dữ liệu riêng tư.
-3. Trường tính toán có thể được định nghĩa bằng **biểu thức cố định** do lập trình viên kiểm soát, không cho người dùng tự cung cấp biểu thức.
-4. Hướng và cách xử lý `NULL` được điều khiển tường minh, nhất quán với index và phân trang.
-5. Test có thể kiểm tra **toàn bộ tập lựa chọn**, thay vì cố đoán mọi cú pháp injection có thể xuất hiện.
+1. The API exposes `createdAt` while SQL uses `o.created_at`. Table structures can change without forcing clients to send DB column names.
+2. Only reviewed fields can be sorted on, preventing exposure of internal structure and private data.
+3. Computed fields can be defined via **fixed expressions** controlled by developers rather than letting users supply expressions.
+4. Direction and `NULL` handling are explicitly controlled, staying consistent with indexes and pagination.
+5. Tests can verify the **entire finite set of choices** instead of trying to anticipate every possible injection syntax.
 
-### 3.1. Enum cho trường và hướng
+### 3.1. Enums for Field and Direction
 
-Mỗi tên SQL trong enum **phải là literal được review**, không phải chuỗi được cấu thành từ dữ liệu request:
+Every SQL name inside the enum **must be a reviewed literal**, never a string constructed from request data:
 
 ```java
 import java.util.Locale;
@@ -192,23 +192,23 @@ enum OrderSortDirection {
 }
 ```
 
-Chỉ `CREATED_AT`, `TOTAL_AMOUNT`, `ID` và `ASC`/`DESC` có thể đi vào phần cấu trúc SQL. Kể cả nếu client gửi `created_at`, `o.created_at`, `createdAt DESC`, dấu phẩy hoặc biểu thức SQL, `parse` đều từ chối vì không khớp tên public.
+Only `CREATED_AT`, `TOTAL_AMOUNT`, `ID`, and `ASC`/`DESC` can enter the SQL structure. Even if a client sends `created_at`, `o.created_at`, `createdAt DESC`, commas, or SQL expressions, `parse` rejects them because they do not match public names.
 
-Quy tắc chấp nhận chữ hoa/chữ thường, khoảng trắng và giá trị mặc định là **hợp đồng của API**. Ví dụ chọn tên trường phân biệt chữ hoa/chữ thường, nhưng hướng thì không; có thể thay đổi chính sách đó nếu được mô tả rõ và vẫn dùng allowlist. Không có quy tắc bảo mật nào buộc phải dùng regex tổng quát như `[a-zA-Z_]+` để chấp nhận mọi tên cột “trông hợp lệ”.
+Case sensitivity, whitespace handling, and defaults are part of the **API contract**. For example, field names are case-sensitive while direction is case-insensitive; that policy can change if documented clearly while still using an allowlist. No security rule requires using a broad regex like `[a-zA-Z_]+` to accept any "identifier-looking" column name.
 
-### 3.2. Vì sao chỉ “lọc ký tự nguy hiểm” không đủ?
+### 3.2. Why "Filtering Dangerous Characters" Is Insufficient
 
-Một blacklist loại dấu nháy đơn, dấu chấm phẩy hoặc chuỗi `--` vẫn không biến input thành **tên trường được phép**:
+A blacklist stripping single quotes, semicolons, or `--` still does not turn input into an **authorized field name**:
 
-- `ORDER BY` nhận biểu thức, tên hàm, toán tử và nhiều cấu trúc khác, không phải chỉ một identifier trần.
-- Biến thể cú pháp, khoảng trắng, encoding và thay đổi driver/DBMS có thể vượt qua blacklist.
-- Một tên trường SQL **hợp lệ về cú pháp** vẫn có thể không được phép truy cập hoặc có chi phí rất cao.
+- `ORDER BY` accepts expressions, function names, operators, and many constructs beyond bare identifiers.
+- Syntax variants, whitespace, encodings, and driver/DBMS differences can bypass blacklists.
+- A **syntactically valid** SQL column name may still be unauthorized to access or prohibitively expensive to sort on.
 
-**Escaping/quoting identifier** là cơ chế cần thiết khi server thật sự phải xử lý tên đối tượng động trong một chức năng quản trị được thiết kế riêng; nó **không thay thế** việc quyết định client có quyền chọn đối tượng đó hay không. Với sort của ứng dụng, allowlist từ API sang SQL là lựa chọn rõ ràng và dễ kiểm tra hơn.
+**Identifier escaping/quoting** is necessary when a server genuinely must handle dynamic object names in a dedicated admin feature; it **does not replace** deciding whether the client is permitted to choose that object. For application sorting, an API-to-SQL allowlist is clearer and easier to test.
 
-## 4. Spring JDBC: ghép fragment đáng tin, bind mọi giá trị
+## 4. Spring JDBC: Assemble Trusted Fragments, Bind All Values
 
-Ví dụ repository dùng `NamedParameterJdbcTemplate`. Các trường SQL và hướng đều xuất phát từ enum ở phần 3, trong khi `tenantId`, `limit` và `offset` vẫn được bind:
+Example repository using `NamedParameterJdbcTemplate`. Both SQL fields and direction come from the enums in Section 3, while `tenantId`, `limit`, and `offset` remain bound:
 
 ```java
 import java.math.BigDecimal;
@@ -244,11 +244,11 @@ public class OrderReadRepository {
         OrderSortDirection direction =
                 OrderSortDirection.parse(rawDirection);
 
-        // Những token này chỉ đến từ enum do server sở hữu.
+        // These tokens come strictly from server-owned enums.
         String orderBy =
                 field.sqlExpression() + " " + direction.keyword();
 
-        // Bảo đảm thứ tự ổn định khi có nhiều hàng cùng giá trị.
+        // Guarantee deterministic ordering across ties.
         if (field != OrderSortField.ID) {
             orderBy += ", o.id " + direction.keyword();
         }
@@ -278,38 +278,38 @@ public class OrderReadRepository {
 }
 ```
 
-Các thành phần:
+Key parts:
 
-- `OrderSortField.parse` **không trả lại raw input**; nó chỉ trả enum có fragment cố định.
-- `OrderSortDirection.parse` chỉ cho phép `ASC` hoặc `DESC`, không cho `NULLS FIRST` hoặc một expression bất kỳ từ client.
-- `tenantId` và số phân trang là **giá trị**, nên bind bằng named parameter. Query vẫn bị giới hạn tenant.
-- `ORDER BY ..., o.id ...` bổ sung khóa duy nhất để hai hàng cùng `created_at` hoặc `total_amount` có thứ tự xác định. Khi đã sắp xếp theo `id` thì không cần thêm lần nữa.
-- Page và size được giới hạn; `offset` dùng `long` để tránh phép nhân `int` tràn số. Giới hạn `page <= 500` là chính sách minh họa, không tự bảo đảm truy vấn sâu luôn nhanh.
-- `OffsetDateTime` cần driver PostgreSQL/JDBC tương thích; mapping thực tế nên được kiểm tra bằng integration test.
+- `OrderSortField.parse` **never returns raw input**; it returns only an enum with fixed fragments.
+- `OrderSortDirection.parse` permits only `ASC` or `DESC`, never `NULLS FIRST` or arbitrary client expressions.
+- `tenantId` and paging numbers are **values**, so they bind as named parameters. The query remains tenant-scoped.
+- `ORDER BY ..., o.id ...` adds a unique tie-breaker so rows with identical `created_at` or `total_amount` sort deterministically. When already sorting by `id`, do not append it twice.
+- Page and size are bounded; `offset` uses `long` to avoid `int` multiplication overflow. The `page <= 500` limit is an illustrative policy and does not by itself ensure deep offsets are fast.
+- `OffsetDateTime` requires a compatible PostgreSQL/JDBC driver; verify actual mapping via integration tests.
 
-**Phân quyền:** trong ví dụ `tenantId` được giả định là giá trị đáng tin từ ngữ cảnh xác thực ở tầng service. Không nhận `tenantId` từ query string rồi mặc nhiên cho phép client xem dữ liệu tenant khác.
+**Authorization:** this example assumes `tenantId` is a trusted value from the service's authentication context. Never take `tenantId` from a query string and let clients view another tenant's data.
 
-**Lưu ý về mã nguồn:** Java text block đòi hỏi cú pháp xuống dòng phù hợp; chuỗi `sql` trên giữ dấu xuống dòng giữa `ORDER BY` và tên cột. Không nối thêm raw `sortBy`/`direction` ở bước nào khác của luồng.
+**Source code note:** Java text blocks require proper line-break syntax; the `sql` string above preserves a newline between `ORDER BY` and the column name. Never concatenate raw `sortBy`/`direction` anywhere else in the flow.
 
-### 4.1. Kết quả SQL cho các lựa chọn hợp lệ
+### 4.1. Resulting SQL for Valid and Invalid Choices
 
-| Input API | `ORDER BY` thực sự được tạo |
+| API input | Actual `ORDER BY` generated |
 | --- | --- |
 | `sortBy=createdAt&direction=desc` | `ORDER BY o.created_at DESC, o.id DESC` |
 | `sortBy=createdAt&direction=asc` | `ORDER BY o.created_at ASC, o.id ASC` |
 | `sortBy=totalAmount&direction=asc` | `ORDER BY o.total_amount ASC, o.id ASC` |
 | `sortBy=id&direction=desc` | `ORDER BY o.id DESC` |
-| `sortBy=created_at` | Bị từ chối; không dùng tên DB nội bộ. |
-| `sortBy=createdAt%20DESC` | Bị từ chối; không diễn giải biểu thức client. |
-| `direction=DESC%20NULLS%20LAST` | Bị từ chối; hướng không còn là một trong hai lựa chọn. |
+| `sortBy=created_at` | Rejected; internal DB column names are not accepted. |
+| `sortBy=createdAt%20DESC` | Rejected; client expressions are not parsed. |
+| `direction=DESC%20NULLS%20LAST` | Rejected; direction is no longer one of the two allowed values. |
 
-Trong log, nên ghi `sortField=CREATED_AT`/`direction=DESC` đã parse để quan sát; nếu cần ghi raw input không hợp lệ, giới hạn độ dài và loại thông tin nhạy cảm/ký tự điều khiển theo chính sách logging.
+In logs, record the parsed `sortField=CREATED_AT`/`direction=DESC` for observability; if logging invalid raw input is necessary, cap length and strip sensitive data/control characters per logging policy.
 
-## 5. Spring Data và JPA: đừng biến tên property tùy ý thành quyền truy vấn
+## 5. Spring Data and JPA: Do Not Turn Arbitrary Property Names into Query Access
 
-### 5.1. `Sort.by` của Spring Data
+### 5.1. Spring Data `Sort.by`
 
-Spring Data thường cho phép:
+Spring Data commonly allows:
 
 ```java
 Sort sort = Sort.by(
@@ -318,16 +318,16 @@ Sort sort = Sort.by(
 );
 ```
 
-Đây là API hữu ích khi property đã được **ứng dụng chọn và xác minh**. Nhưng không nên viết:
+This API is helpful when the property is **chosen and verified by the application**. However, never write:
 
 ```java
-// KHÔNG NÊN: người dùng quyết định property path không có allowlist.
+// AVOID: letting users pick property paths without an allowlist.
 Sort sort = Sort.by(userProvidedProperty);
 ```
 
-Vấn đề không chỉ là injection nguyên bản theo cách ghép SQL. Tùy module và đường truy vấn, Spring Data/JPA có cơ chế xác minh property path; nhưng nếu để client chọn tùy ý, nó có thể yêu cầu trường không công bố, quan hệ lồng nhau, trường nhạy cảm hoặc truy vấn tốn kém. Ngoài ra một số cơ chế cho phép biểu thức sort không an toàn có chủ đích, ví dụ `JpaSort.unsafe`, **không được đưa chuỗi user input vào đó**.
+The issue goes beyond raw SQL-style string injection. Depending on module and query path, Spring Data/JPA performs property path checks, yet letting clients pick freely can target unpublished fields, nested associations, sensitive attributes, or expensive joins. Moreover, certain mechanisms explicitly permit unsafe sort expressions—such as `JpaSort.unsafe`—which **must never receive raw user input**.
 
-Áp dụng allowlist trước khi tạo Spring Data `Sort`:
+Apply the allowlist before building Spring Data `Sort`:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -339,7 +339,7 @@ public final class SafeSpringSort {
         OrderSortField field = OrderSortField.parse(sortBy);
         OrderSortDirection dir = OrderSortDirection.parse(direction);
 
-        // Property name của ENTITY, không phải tên cột SQL.
+        // ENTITY property names, not SQL column names.
         String property = switch (field) {
             case CREATED_AT -> "createdAt";
             case TOTAL_AMOUNT -> "totalAmount";
@@ -358,11 +358,11 @@ public final class SafeSpringSort {
 }
 ```
 
-Trong JPA, `createdAt`/`totalAmount` phải là **tên property mapped của entity**, khác với `created_at`/`total_amount` trong SQL. Nếu entity có mapping khác, cần cập nhật **bảng ánh xạ do server quản lý**, không nhận tên thuộc tính tự do từ client.
+In JPA, `createdAt`/`totalAmount` must be **mapped entity property names**, distinct from `created_at`/`total_amount` in SQL. If entity mappings change, update the **server-managed mapping table** rather than accepting free-form attribute names from clients.
 
-### 5.2. JPA Criteria khi cần biểu thức có kiểu
+### 5.2. JPA Criteria When Typed Expressions Are Needed
 
-Với JPA Criteria API, server có thể chọn một `Path` theo enum thay vì ghép chuỗi SQL:
+With JPA Criteria API, the server can select a `Path` via enum instead of concatenating SQL strings:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -371,7 +371,7 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Root;
 
-// Bên trong phương thức service/repository có EntityManager hợp lệ.
+// Inside a service/repository method with a valid EntityManager.
 OrderSortField field = OrderSortField.parse(rawSortBy);
 OrderSortDirection direction = OrderSortDirection.parse(rawDirection);
 
@@ -410,24 +410,24 @@ List<PurchaseOrder> page =
         .getResultList();
 ```
 
-`PurchaseOrder` là entity minh họa với property `id`, `tenantId`, `createdAt` và `totalAmount`; `authorizedTenantId`, `offset` và `pageSize` phải được xác thực/giới hạn trước. Ví dụ này dùng JPA Criteria để biểu đạt mục đích truy vấn bằng API typed hơn, không dùng `SQL ORDER BY` được ghép từ string client.
+`PurchaseOrder` is an illustrative entity with properties `id`, `tenantId`, `createdAt`, and `totalAmount`; `authorizedTenantId`, `offset`, and `pageSize` must be validated/bounded beforehand. This example uses JPA Criteria to express query intent with a typed API rather than building `SQL ORDER BY` from client strings.
 
-**Đừng nhầm Criteria API với tự động phân quyền:** nếu thiếu `tenantId` hoặc cho phép client chọn một path nhạy cảm, truy vấn vẫn vi phạm yêu cầu bảo mật. Allowlist + kiểm tra scope vẫn cần thiết, dù framework có bảo vệ một số dạng cú pháp SQL injection.
+**Do not confuse Criteria API with automatic authorization:** omitting `tenantId` or letting clients select a sensitive path still violates security requirements. Allowlists and scope checks remain mandatory even when a framework guards against some forms of SQL syntax injection.
 
-## 6. Sắp xếp ổn định và phân trang
+## 6. Stable Sorting and Pagination
 
-### 6.1. Vì sao cần khóa phụ duy nhất?
+### 6.1. Why Is a Unique Tie-Breaker Needed?
 
-Giả sử có ba đơn hàng cùng `total_amount = 150000`. Query chỉ ghi:
+Suppose three orders share `total_amount = 150000`. A query writes only:
 
 ```sql
 ORDER BY total_amount DESC
 LIMIT 2 OFFSET 0;
 ```
 
-SQL không cam kết thứ tự giữa các hàng có `total_amount` bằng nhau. Trang tiếp theo với `OFFSET 2` có thể bị trùng hoặc thiếu hàng nếu thứ tự của các bản ghi đồng hạng thay đổi giữa hai lần chạy, dù dữ liệu không đổi.
+SQL makes no ordering guarantee among rows with equal `total_amount`. The next page with `OFFSET 2` can return duplicates or skip rows if tie ordering shifts between executions, even when data has not changed.
 
-Thêm khóa duy nhất `id` tạo **thứ tự toàn phần** trong một tập kết quả đã xác định:
+Adding the unique key `id` produces a **total order** across a given result set:
 
 ```sql
 SELECT id, total_amount, created_at
@@ -437,11 +437,11 @@ ORDER BY total_amount DESC, id DESC
 LIMIT 20 OFFSET 20;
 ```
 
-Lưu ý: khóa phụ giúp ổn định khi **tập dữ liệu đứng yên**. Nếu giữa hai request có đơn hàng mới, bị xóa hoặc thay giá trị sort, `OFFSET` vẫn có thể bị dịch vị trí. Để phân trang lớn, cân nhắc **keyset/seek pagination**, snapshot hoặc watermark tùy cam kết nhất quán của API.
+Note: a tie-breaker stabilizes paging when the **dataset is static**. If orders are inserted, deleted, or change sort values between two requests, `OFFSET` can still shift positions. For large datasets, consider **keyset/seek pagination**, snapshots, or watermarks depending on API consistency guarantees.
 
-### 6.2. Keyset theo một lựa chọn cụ thể
+### 6.2. Keyset Pagination for a Specific Choice
 
-Khi sort `createdAt DESC, id DESC`, con trỏ lưu cả hai trường:
+When sorting by `createdAt DESC, id DESC`, the cursor stores both fields:
 
 ```sql
 SELECT id, created_at, total_amount
@@ -452,38 +452,38 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit;
 ```
 
-Với thứ tự `ASC` tương ứng, điều kiện có thể đổi thành `(created_at, id) > (:cursorTime, :cursorId)`. **Không tự nhận chuỗi `<` hay `>` từ client**; code chọn nhánh cố định theo enum hướng. Các giá trị cursor vẫn được bind, còn kiểu/định dạng cursor cần validate trước.
+For the matching `ASC` order, the condition switches to `(created_at, id) > (:cursorTime, :cursorId)`. **Never accept `<` or `>` strings from clients**; code selects a fixed branch from the direction enum. Cursor values remain bound, and cursor types/formats must be validated beforehand.
 
-Khi cho phép sort `totalAmount` hoặc nhiều field, logic keyset phải dùng **đúng trường, hướng và thứ tự tie-breaker** đã xác nhận. Cursor nên gắn với tenant, bộ lọc, phiên bản hợp đồng sắp xếp và có thể ký/kiểm tra để chống sửa nội dung trái phép. Nếu chưa hỗ trợ keyset cho một trường, API có thể giới hạn page sâu hoặc chỉ dùng cơ chế phân trang đã kiểm chứng.
+When allowing sorting by `totalAmount` or multiple fields, keyset logic must match the **exact verified fields, directions, and tie-breaker order**. Cursors should bind to the tenant, filters, and sort contract version, and can be signed/validated to detect tampering. If keyset is not yet supported for a field, the API can cap deep pages or use only verified pagination mechanisms.
 
-### 6.3. `NULL`, collation và giá trị đặc biệt
+### 6.3. `NULL`, Collations, and Special Values
 
-Ví dụ `ORDER BY last_reviewed_at ASC` có các hàng `NULL`. PostgreSQL có chính sách thứ tự `NULL` mặc định phụ thuộc hướng; nếu nghiệp vụ muốn nhất quán, ứng dụng phải quy định rõ `NULLS FIRST` hoặc `NULLS LAST` như **fragment cố định được review**.
+Consider `ORDER BY last_reviewed_at ASC` with `NULL` rows. PostgreSQL's default `NULL` placement depends on direction; if business logic requires consistency, the app must specify `NULLS FIRST` or `NULLS LAST` explicitly as **reviewed fixed fragments**.
 
-Không để client truyền nguyên chuỗi `NULLS FIRST` hoặc tên `COLLATE` vào SQL. Với sắp xếp văn bản, collation có thể ảnh hưởng thứ tự và việc dùng index; cần thống nhất quy tắc so sánh, Unicode/case và loại index phù hợp. Đối với dữ liệu tiền, dùng `NUMERIC`/`BigDecimal` thay vì so sánh giá như chuỗi.
+Never let clients pass raw `NULLS FIRST` strings or `COLLATE` names into SQL. For text sorting, collations affect both sort order and index usability; standardize comparison rules, Unicode/casing semantics, and matching index types. For monetary data, use `NUMERIC`/`BigDecimal` rather than sorting prices as strings.
 
-## 7. Giới hạn chức năng sort để bảo vệ dữ liệu và hiệu năng
+## 7. Restricting Sort Features to Protect Data and Performance
 
-Một trường có thể hợp lệ về mặt cú pháp nhưng không nên cho sắp xếp tự do:
+A field may be syntactically valid yet unsafe to expose for free-form sorting:
 
-- **Thông tin nhạy cảm:** trường nội bộ về rủi ro tín dụng, trạng thái điều tra hoặc thuộc tính riêng tư có thể bị suy luận qua vị trí xếp hạng, ngay cả khi cột không nằm trong `SELECT`.
-- **Quan hệ nhiều bảng:** sort theo thuộc tính của bảng liên quan có thể buộc `JOIN` đắt, sinh hàng trùng hoặc gây mất ý nghĩa phân trang.
-- **Biểu thức không giới hạn:** sort theo một biểu thức tùy ý do client gửi có thể làm tăng CPU hoặc đọc dữ liệu ngoài phạm vi dự kiến.
-- **Nhiều tiêu chí tùy ý:** một danh sách `sort=a,b,c,...` không giới hạn có thể làm truy vấn và số kết hợp chỉ mục khó kiểm soát.
+- **Sensitive information:** internal credit-risk scores, investigation flags, or private attributes can be inferred from ranking positions even when the column is omitted from `SELECT`.
+- **Multi-table relations:** sorting by attributes on related tables can force expensive `JOIN`s, multiply rows, or break pagination semantics.
+- **Unbounded expressions:** sorting by client-supplied expressions can spike CPU or access unexpected data.
+- **Arbitrary multi-column lists:** an unbounded `sort=a,b,c,...` list makes query execution and index combinations hard to govern.
 
-Đối với chức năng cần nhiều tiêu chí, nên định nghĩa tập lựa chọn như:
+When multi-criteria sorting is needed, define a contract such as:
 
 ```text
 createdAt:desc,totalAmount:asc
 ```
 
-Sau khi parse, **mỗi cặp field:direction** phải qua allowlist và giới hạn **số tiêu chí tối đa**, không dùng `split(",")` rồi nối nguyên chuỗi chưa xác minh. Cần xử lý field trùng, tie-breaker và điều kiện tenant theo một thứ tự đã công bố.
+After parsing, **each `field:direction` pair** must pass the allowlist and a **maximum criteria limit**, never calling `split(",")` and splicing raw unverified strings. Handle duplicate fields, tie-breakers, and tenant predicates in a documented order.
 
-Nên giới hạn `size` và `page`, tránh khai báo một sort field mới mà không đo SQL/plan với dữ liệu thật. Với trường thông thường không có index phù hợp, `ORDER BY` có thể phải sort rất nhiều hàng rồi mới trả `LIMIT 20`.
+Cap `size` and `page`, and never add a new sort field without measuring SQL/plans on realistic data. Without a matching index, `ORDER BY` may sort huge row sets just to return `LIMIT 20`.
 
-### 7.1. Chỉ mục phải phù hợp cả lọc và thứ tự
+### 7.1. Indexes Must Match Both Filtering and Ordering
 
-Ví dụ để lấy 20 đơn mới nhất của một tenant:
+To fetch the 20 most recent orders for a tenant:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -494,122 +494,122 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Index `(tenant_id, created_at DESC, id DESC)` ở phần 2 có thể hỗ trợ lọc theo tenant và duyệt theo thứ tự mà không cần sort lớn. Nhưng việc cho phép `ORDER BY total_amount` có thể đòi hỏi một kế hoạch khác hoặc index riêng nếu workload đủ quan trọng.
+The index `(tenant_id, created_at DESC, id DESC)` from Section 2 can satisfy both tenant filtering and ordered scanning without a large sort step. Supporting `ORDER BY total_amount` may require a different plan or dedicated index if the workload warrants it.
 
-**Không tạo index cho mọi tổ hợp sort** chỉ vì API nhận nhiều lựa chọn: index tăng dung lượng, chi phí ghi, WAL và thời gian bảo trì. Xem `EXPLAIN (ANALYZE, BUFFERS)` trên môi trường phù hợp, đo latency p95/p99, số hàng và bộ nhớ sort trước khi quyết định.
+**Do not create an index for every possible sort combination** merely because the API offers options: indexes increase storage, write amplification, WAL volume, and maintenance cost. Inspect `EXPLAIN (ANALYZE, BUFFERS)` in an appropriate environment, measuring p95/p99 latency, row counts, and sort memory before deciding.
 
-`EXPLAIN ANALYZE` **thực sự chạy truy vấn**; cẩn trọng với SQL ghi hoặc hàm có tác động phụ. Truy vấn chỉ đọc minh họa ở trên phù hợp hơn để phân tích nhưng vẫn có thể tiêu thụ nhiều tài nguyên.
+`EXPLAIN ANALYZE` **actually executes the query**; be careful with write statements or functions with side effects. Read-only queries like the one above are safer to analyze yet can still consume substantial resources.
 
-## 8. Tách vấn đề injection khỏi xác thực và phân quyền
+## 8. Separating Injection Prevention from Authentication and Authorization
 
-Cho dù `ORDER BY` được allowlist, truy vấn vẫn có thể không an toàn nếu `WHERE` bị ghép chuỗi hoặc thiếu kiểm tra quyền:
+Even with an allowlisted `ORDER BY`, a query remains unsafe if `WHERE` uses string concatenation or omits access checks:
 
 ```java
-// SAI: chỉ sort đã an toàn không cứu được điều kiện lọc ghép input.
+// WRONG: safe sorting cannot rescue concatenated filter conditions.
 String unsafeWhere =
     "WHERE o.tenant_id = " + userSuppliedTenantId;
 ```
 
-Thiết kế phù hợp:
+Sound design:
 
-1. Controller parse `sortBy`/`direction` và giới hạn pagination.
-2. Service lấy **tenant và quyền** từ principal đã xác thực, không tin tenant do client tự khai báo.
-3. Service gọi repository với enum sort đã xác minh hoặc DTO đã validate.
-4. Repository dùng SQL/Criteria cố định cho phạm vi dữ liệu; bind mọi giá trị trong `WHERE`.
-5. Database thực thi constraint và quyền truy cập; có thể dùng Row-Level Security nếu phù hợp mô hình đa tenant.
-6. API chỉ trả field được phép đọc, không vô tình lộ thông tin qua error, log hoặc thời gian phản hồi có thể tránh được.
+1. Controller parses `sortBy`/`direction` and bounds pagination.
+2. Service retrieves **tenant and permissions** from the authenticated principal, never trusting client-asserted tenants.
+3. Service passes the verified sort enum or validated DTO to the repository.
+4. Repository uses fixed SQL/Criteria for data scope and binds all `WHERE` values.
+5. Database enforces constraints and privileges; use Row-Level Security if appropriate for the multi-tenant model.
+6. API returns only authorized fields without leaking details via errors, logs, or avoidable timing channels.
 
 ```mermaid
 flowchart LR
     A["HTTP input"] --> B["Validate sort, pagination"]
     B --> C["Authorize tenant/role"]
-    C --> D["Repository với sort đã chọn"]
-    D --> E["SQL fixed fragments + bound values"]
+    C --> D["Repository with selected sort"]
+    D --> E["Fixed SQL fragments + bound values"]
     E --> F[("Database")]
 ```
 
-**Defense in depth:** database user của ứng dụng chỉ nên có quyền tối thiểu; service có giới hạn truy vấn, timeout, logging phù hợp; lỗi `IllegalArgumentException` ở tầng request nên được ánh xạ thành lỗi nhập liệu thay vì trả stack trace SQL ra bên ngoài.
+**Defense in depth:** the application's DB user should hold least privilege; services enforce query limits, timeouts, and safe logging; request-layer `IllegalArgumentException`s map to input errors instead of leaking SQL stack traces externally.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Nguyên nhân/rủi ro | Cách đúng |
+| Mistake | Cause / risk | Right approach |
 | --- | --- | --- |
-| Ghép `ORDER BY ` + `sortBy` | Client điều khiển cấu trúc SQL. | Ánh xạ `sortBy` qua allowlist thành token server cố định. |
-| Dùng `ORDER BY ?` để bind tên cột | Placeholder đại diện giá trị, không phải identifier. | Chọn cột bằng enum hoặc Criteria API. |
-| Ghép trực tiếp `ASC`/`DESC` từ client | Client có thể thêm cú pháp ngoài hợp đồng. | Enum chỉ có `ASC` và `DESC`. |
-| Regex chỉ cho ký tự chữ và dấu gạch dưới | Tên hợp lệ về hình thức chưa chắc được phép. | Allowlist cả tên public và quyền truy cập field. |
-| Escaping identifier rồi xem là đã phân quyền | Escaping không quyết định field nào được công bố. | Xác thực quyền, allowlist và review expression. |
-| Truyền raw property vào Spring Data `Sort` | Có thể cho sắp xếp theo field/path không chủ đích. | Parse API field và map sang entity property cố định. |
-| Dùng `JpaSort.unsafe(userInput)` | Cho phép biểu thức tùy ý vào sort. | Không dùng với nội dung không đáng tin. |
-| Chỉ sort theo cột không unique | Kết quả nhiều trang có thể không ổn định. | Thêm tie-breaker unique, cân nhắc keyset/snapshot. |
-| Cho phép sort tất cả field vì “chỉ đọc” | Lộ thuộc tính, tải truy vấn nặng và tăng bề mặt tấn công. | Công bố một tập trường có chủ đích theo use case/role. |
-| Chỉ giới hạn `sortBy` mà bỏ qua `page/size` | Query có thể trả quá nhiều hàng hoặc phân trang sâu rất đắt. | Validate limit/offset/cursor và đo performance. |
-| Sửa sort nhưng bỏ lọc `tenant_id` | Truy cập trái phép dữ liệu tenant khác. | Giữ xác thực, phân quyền và predicate bắt buộc. |
-| Cho API tự gửi tên cột DB | Ràng buộc client vào schema và lộ cấu trúc nội bộ. | Dùng tên public ổn định, ánh xạ server-side. |
+| Concatenating `ORDER BY ` + `sortBy` | Client controls SQL structure. | Map `sortBy` via allowlist to fixed server tokens. |
+| Using `ORDER BY ?` to bind a column name | Placeholders represent values, not identifiers. | Select columns via enum or Criteria API. |
+| Concatenating client `ASC`/`DESC` directly | Client can inject syntax outside contract. | Enum containing only `ASC` and `DESC`. |
+| Regex allowing letters and underscores | Syntactically valid names need not be permitted. | Allowlist public names and field permissions. |
+| Escaping identifiers and assuming authorization | Escaping does not govern which fields are exposed. | Verify permissions, allowlists, and review expressions. |
+| Passing raw properties to Spring Data `Sort` | Can allow sorting by unintended fields/paths. | Parse API field and map to fixed entity properties. |
+| Passing user input to `JpaSort.unsafe(userInput)` | Permits arbitrary expressions in sort clauses. | Never pass untrusted content into unsafe sort APIs. |
+| Sorting solely on a non-unique column | Multi-page results become unstable. | Add a unique tie-breaker; consider keyset/snapshots. |
+| Allowing sorting on all fields because it is "read-only" | Leaks attributes, causes heavy sorts, widens attack surface. | Expose a purposeful field set per use case/role. |
+| Bounding `sortBy` while ignoring `page`/`size` | Queries return huge row counts or expensive deep offsets. | Validate limit/offset/cursor and measure performance. |
+| Refactoring sort while dropping `tenant_id` filter | Unauthorized cross-tenant data access. | Keep authentication, authorization, and mandatory predicates. |
+| Letting the API accept DB column names directly | Couples clients to schema and leaks internal structure. | Expose stable public names mapped server-side. |
 
-## 10. Kiểm thử bảo mật và tính đúng đắn
+## 10. Security and Correctness Testing
 
-**Test theo tập lựa chọn hợp lệ trước:** kiểm tra SQL được tạo cho `createdAt`, `totalAmount`, `id` theo cả `asc` và `desc`. Với mỗi trường, dùng ít nhất hai hàng có giá trị bằng nhau và xác nhận `id` làm tie-breaker.
+**Test the valid selection set first:** check generated SQL for `createdAt`, `totalAmount`, and `id` in both `asc` and `desc`. For each field, include at least two rows with tied values and verify `id` breaks ties properly.
 
-Sau đó kiểm tra đầu vào không hợp lệ:
+Then test invalid inputs:
 
-| Input | Kỳ vọng |
+| Input | Expectation |
 | --- | --- |
-| `sortBy=createdAt`, `direction=DESC` | Hợp lệ theo chính sách hướng không phân biệt hoa/thường. |
-| `sortBy=created_at` | Bị từ chối vì đây không phải tên public trong allowlist. |
-| `sortBy=createdAt DESC` | Bị từ chối; không cho thêm biểu thức. |
-| `sortBy=createdAt,price` | Bị từ chối nếu API chỉ cho một field. |
-| `sortBy=(SELECT 1)` | Bị từ chối, không đưa chuỗi này vào câu SQL. |
-| `sortBy=internalRiskScore` | Bị từ chối nếu chưa được công bố/ủy quyền. |
-| `direction=descending` | Bị từ chối; không trùng enum. |
-| `direction=desc NULLS LAST` | Bị từ chối; client không được cung cấp SQL fragment. |
-| `size=0` hoặc `size=1000000` | Bị từ chối do vượt giới hạn số hàng. |
-| `page=-1` hoặc số nguyên vượt miền hỗ trợ | Bị từ chối, không gửi số phân trang sai vào DB. |
-| Tenant A truy vấn ID/đơn của tenant B | Không trả dữ liệu thuộc tenant B, kể cả khi sort hợp lệ. |
+| `sortBy=createdAt`, `direction=DESC` | Valid under case-insensitive direction policy. |
+| `sortBy=created_at` | Rejected because it is not a public name in the allowlist. |
+| `sortBy=createdAt DESC` | Rejected; no extra expressions allowed. |
+| `sortBy=createdAt,price` | Rejected if API allows only a single field. |
+| `sortBy=(SELECT 1)` | Rejected, string never enters SQL. |
+| `sortBy=internalRiskScore` | Rejected if unpublished/unauthorized. |
+| `direction=descending` | Rejected; does not match enum. |
+| `direction=desc NULLS LAST` | Rejected; clients cannot supply SQL fragments. |
+| `size=0` or `size=1000000` | Rejected for exceeding row-count bounds. |
+| `page=-1` or out-of-range integer | Rejected, invalid paging values never reach the DB. |
+| Tenant A queries Tenant B's ID/orders | Returns zero Tenant B data even when sort is valid. |
 
-### 10.1. Kiểm thử tích hợp với PostgreSQL
+### 10.1. Integration Testing with PostgreSQL
 
-1. Chèn dữ liệu mẫu cho hai tenant, có các đơn cùng `created_at` và cùng `total_amount`.
-2. Kiểm tra kết quả đã sort đúng thứ tự của API, không chỉ kiểm tra request trả HTTP 200.
-3. Sử dụng input sắp xếp lạ và xác nhận API trả lỗi đầu vào; không có SQL nào chứa nguyên raw input sai.
-4. Bật log câu SQL có tham số trong môi trường thử nghiệm, xác nhận `WHERE tenant_id` và `LIMIT/OFFSET` được bind.
-5. Kiểm tra JPA `Sort`/Criteria thật sự tham chiếu đúng property và không truy cập field không được phép.
-6. Thử concurrent insert/update trong khi phân trang; xác nhận giới hạn của offset và cách dùng cursor/snapshot khi có yêu cầu nhất quán mạnh.
-7. Đo `EXPLAIN`/độ trễ của từng trường cho phép; thay đổi allowlist nếu một lựa chọn gây tải không chấp nhận được.
+1. Insert sample data for two tenants, including orders with identical `created_at` and identical `total_amount`.
+2. Verify results are actually sorted in the API-requested order, not merely that HTTP 200 returned.
+3. Supply unexpected sort inputs and confirm the API returns an input error; no SQL contains the raw invalid input.
+4. Enable parameterized SQL logging in the test environment and verify `WHERE tenant_id` and `LIMIT`/`OFFSET` are bound.
+5. Verify JPA `Sort`/Criteria actually reference the intended properties and never touch unauthorized fields.
+6. Test concurrent inserts/updates during pagination; confirm offset limitations and cursor/snapshot behavior under stronger consistency requirements.
+7. Measure `EXPLAIN`/latency for each permitted field; adjust the allowlist if an option creates unacceptable load.
 
-Các test bảo mật không chỉ là “gửi một chuỗi có dấu nháy rồi xem có lỗi hay không”. Một thiết kế tốt có bằng chứng **theo cấu trúc**: mọi đoạn SQL động đều xuất phát từ enum/constant đã được review, còn dữ liệu request chỉ đi qua nhánh parse hoặc bind.
+Security tests are not merely "send a string with a quote and see if it crashes". A sound design provides **structural proof**: every dynamic SQL piece comes from reviewed enums/constants, while request data only enters parsing or parameter binding.
 
-## 11. Thực hành: xây API danh sách đơn hàng an toàn
+## 11. Hands-On Lab: Building a Safe Order-Listing API
 
-**Bối cảnh:** API cần hỗ trợ sắp xếp theo thời điểm tạo, tổng tiền và ID. Người dùng thuộc một tenant cụ thể; danh sách lớn cần phân trang. Team muốn tránh SQL injection mà vẫn cho người dùng chọn chiều tăng/giảm.
+**Context:** An API must support sorting by creation time, total amount, and ID. Users belong to specific tenants, and large lists need pagination. The team wants to prevent SQL injection while still letting users choose ascending or descending order.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo bảng `purchase_order` như phần 2 và các hàng mẫu cho ít nhất hai tenant.
-2. Viết hai enum allowlist: `OrderSortField` và `OrderSortDirection`. Không enum nào nhận biểu thức SQL từ client làm thuộc tính.
-3. Viết repository Spring JDBC với `NamedParameterJdbcTemplate`: ghép `ORDER BY` chỉ từ enum, bind `tenantId`, `limit`, `offset`.
-4. Thêm tie-breaker `id` để giữ thứ tự xác định khi nhiều đơn có cùng giá trị sort.
-5. Đặt `tenantId` từ ngữ cảnh xác thực ở service, kiểm tra role nếu một trường chỉ được phép cho nhóm người dùng cụ thể.
-6. Viết unit test cho tất cả cặp field/hướng hợp lệ, và test input không nằm trong allowlist. Kiểm tra SQL được tạo không chứa chuỗi người dùng chưa xác minh.
-7. Chuyển logic sort sang Spring Data `Sort` hoặc JPA Criteria; chứng minh việc ánh xạ public field sang entity property vẫn giữ nguyên allowlist.
-8. Dùng `EXPLAIN (ANALYZE, BUFFERS)` trong môi trường phù hợp để đánh giá sort `createdAt` và `totalAmount`. Giải thích chi phí chỉ mục và giới hạn phân trang sâu.
-9. Thử trang có dữ liệu đồng hạng, dữ liệu thêm/xóa giữa hai request và tình huống cursor không phù hợp với trường sort hiện tại.
+1. Create the `purchase_order` table from Section 2 and seed rows for at least two tenants.
+2. Write two allowlist enums: `OrderSortField` and `OrderSortDirection`. Neither enum may accept SQL expressions from clients as fields.
+3. Implement a Spring JDBC repository with `NamedParameterJdbcTemplate`: build `ORDER BY` strictly from enums and bind `tenantId`, `limit`, and `offset`.
+4. Add the `id` tie-breaker for deterministic ordering when orders share sort values.
+5. Supply `tenantId` from the service's authentication context, checking roles if any field is restricted to specific user groups.
+6. Write unit tests covering every valid field/direction pair plus inputs outside the allowlist. Verify generated SQL never contains unverified user strings.
+7. Port the sort logic to Spring Data `Sort` or JPA Criteria, proving public-to-entity-property mapping preserves the allowlist.
+8. Run `EXPLAIN (ANALYZE, BUFFERS)` in an appropriate environment to evaluate `createdAt` and `totalAmount` sorts. Explain index costs and deep-pagination limits.
+9. Test tied values, rows inserted/deleted between two requests, and a cursor mismatched with the current sort field.
 
-**Câu hỏi tự đánh giá**
+**Self-Assessment Questions**
 
-1. Vì sao `PreparedStatement` bind `sortBy` vào `ORDER BY ?` không giúp chọn tên cột?
-2. Khác nhau giữa validate bằng regex tên hợp lệ và ánh xạ allowlist là gì?
-3. Vì sao `ASC`/`DESC` cần được kiểm soát tường minh dù chỉ có hai từ khóa?
-4. Trong ví dụ SQL, `o.created_at` khác `createdAt` ở API và ở JPA entity như thế nào?
-5. Nếu Spring Data `Sort` đã kiểm tra property path, tại sao vẫn cần allowlist từ góc nhìn bảo mật/nghiệp vụ?
-6. Vì sao `JpaSort.unsafe` không được nhận input từ client?
-7. Lý do cần thêm `id` vào `ORDER BY total_amount` là gì? Điều đó có giải quyết hoàn toàn khi dữ liệu thay đổi giữa các trang không?
-8. Khi dùng keyset cho `createdAt DESC`, cursor phải có những thành phần nào và điều kiện so sánh thay đổi ra sao khi chọn `ASC`?
-9. Một trường không xuất hiện trong `SELECT` có thể tạo rủi ro gì nếu cho phép client sort theo nó?
-10. Vì sao giới hạn `size`/`page` và điều kiện tenant vẫn cần thiết ngay cả khi toàn bộ `ORDER BY` đã an toàn?
+1. Why does binding `sortBy` into `ORDER BY ?` with `PreparedStatement` fail to select a column name?
+2. What is the difference between validating with a "valid identifier" regex and mapping through an allowlist?
+3. Why must `ASC`/`DESC` be controlled explicitly even though there are only two keywords?
+4. In the SQL example, how does `o.created_at` differ from `createdAt` at the API and in a JPA entity?
+5. If Spring Data `Sort` already validates property paths, why is an allowlist still needed from a security/business standpoint?
+6. Why must `JpaSort.unsafe` never receive client input?
+7. Why add `id` to `ORDER BY total_amount`? Does that fully solve issues when data changes between pages?
+8. When using keyset pagination for `createdAt DESC`, what components must the cursor contain, and how does the comparison change for `ASC`?
+9. What risk can a field absent from `SELECT` still pose if clients are allowed to sort by it?
+10. Why are `size`/`page` limits and tenant predicates still mandatory even when `ORDER BY` is completely safe?
 
-## Ghi nhớ
+## Takeaways
 
-**Tham số hóa dữ liệu là cần thiết nhưng chưa đủ cho truy vấn có thứ tự do người dùng chọn.** Tên trường, biểu thức SQL và hướng `ASC`/`DESC` là **cấu trúc câu lệnh**, không phải những giá trị có thể thay thế trực tiếp bằng placeholder. Đừng ghép raw input vào `ORDER BY`; hãy parse thành lựa chọn thuộc **allowlist** rồi ánh xạ sang fragment SQL hoặc property/Criteria cố định do server kiểm soát.
+**Data parameterization is necessary yet insufficient for user-selectable ordering.** Field names, SQL expressions, and `ASC`/`DESC` directions are **statement structure**, not values replaceable directly by placeholders. Never concatenate raw input into `ORDER BY`; parse it into an **allowlist** choice and map it to server-controlled fixed SQL fragments or entity properties/Criteria.
 
-Với ứng dụng Java, kết hợp allowlist với bind tham số, giới hạn phân trang, tie-breaker xác định, ranh giới tenant và quyền truy cập. Đo chi phí thực thi cho từng trường được phép và kiểm thử cả input bất thường lẫn dữ liệu đồng hạng. Một thiết kế tốt vừa chặn SQL injection, vừa giữ API ổn định và bảo đảm hiệu năng, tính nhất quán của dữ liệu.
+In Java applications, combine allowlists with parameter binding, pagination limits, deterministic tie-breakers, tenant boundaries, and access control. Measure execution cost for every permitted field and test both anomalous inputs and tied data. A sound design stops SQL injection, keeps the API stable, and protects performance and data consistency.

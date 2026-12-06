@@ -1,67 +1,67 @@
-# Pod scheduling gate và cách nhận diện điều kiện chưa đủ để xếp lịch
+# Pod Scheduling Gates and Identifying Pods Not Ready for Scheduling
 
-Một Pod được API server chấp nhận **không có nghĩa scheduler phải lập tức chọn node cho Pod đó**. Đôi khi tổ chức muốn trì hoãn việc xếp lịch cho tới khi một điều kiện bên ngoài được xác nhận: quota đặc biệt đã được phê duyệt, tài nguyên chuyên dụng đã được chuẩn bị, một hệ thống điều phối đã cấp phép hoặc một bước kiểm tra release đã hoàn tất. Kubernetes cung cấp **Pod scheduling gate** thông qua `spec.schedulingGates` để thể hiện rõ trạng thái “**chưa được phép bắt đầu xếp lịch**” thay vì để scheduler thử đi thử lại trên một Pod chưa sẵn sàng.
+A Pod accepted by the API server **does not automatically mean the scheduler should pick a node for it right away**. Organizations sometimes want to delay scheduling until an external precondition is confirmed: a special quota approved, dedicated hardware prepared, an external orchestrator granting an allocation, or a release check completed. Kubernetes provides **Pod scheduling gates** via `spec.schedulingGates` to explicitly signal "**not cleared to enter scheduling yet**" instead of letting the scheduler retry repeatedly on an unready Pod.
 
-Điểm quan trọng là phải phân biệt **Pod bị giữ lại có chủ đích bởi scheduling gate** với **Pod đã được scheduler xem xét nhưng không tìm được node phù hợp**. Cả hai có thể có phase `Pending`, nhưng nguyên nhân, cách điều tra và cách khắc phục **khác nhau hoàn toàn**.
+The critical distinction is separating **a Pod intentionally held back by a scheduling gate** from **a Pod already evaluated by the scheduler that found no eligible node**. Both show phase `Pending`, yet their root causes, diagnostics, and fixes are **completely different**.
 
-Bài học thuộc chương **Lập lịch Pod** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, đặt scheduling gate trong bối cảnh Kubernetes điều phối Pod, Deployment và Service cùng networking, lưu trữ, scheduling, RBAC và autoscaling. Mục tiêu là thực hành triển khai, quan sát và khắc phục sự cố workload theo **trạng thái mong muốn và nguyên tắc vận hành an toàn**.
+This lesson belongs to the **Pod Scheduling** chapter of **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, situating scheduling gates within Kubernetes orchestration of Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling. The goal is deploying, observing, and troubleshooting workloads under **desired-state and safe operational principles**.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa `spec.schedulingGates` và hành vi của scheduler khi còn ít nhất một gate.
-- Nhận diện Pod đang **SchedulingGated** qua spec, trạng thái `PodScheduled`, Events và `kubectl describe`.
-- Phân biệt scheduling gate với **readiness gate**, readiness/liveness probe, taints/tolerations, node affinity và lỗi `FailedScheduling`.
-- Nêu đúng quy tắc **thêm gate lúc tạo Pod; sau khi tạo chỉ được gỡ gate**, không dùng update để gắn thêm gate mới cho Pod đã tồn tại.
-- Thực hành tạo Pod có **hai gate độc lập**, gỡ từng gate bằng JSON Patch có kiểm tra điều kiện và quan sát Pod được đưa vào scheduling khi danh sách trống.
-- Thiết kế controller giải phóng gate, RBAC, admission và cơ chế timeout/giám sát để tránh Pod chờ vô hạn.
-- Chẩn đoán chính xác Pod Pending do gate, thiếu CPU/memory, taints, selector, topology/PVC hay sự cố **sau** khi xếp lịch.
+- Explain `spec.schedulingGates` and how the scheduler behaves while at least one gate remains.
+- Identify a **SchedulingGated** Pod via its spec, `PodScheduled` condition, Events, and `kubectl describe`.
+- Distinguish scheduling gates from **readiness gates**, readiness/liveness probes, taints/tolerations, node affinity, and `FailedScheduling` errors.
+- Apply the rule **add gates at Pod creation; afterward only remove gates**, never updating an existing Pod to attach new gates.
+- Practice creating a Pod with **two independent gates**, removing each gate conditionally with JSON Patch, and watching the scheduler pick it up once the list empties.
+- Design gate-releasing controllers, RBAC, admission, and timeouts/monitoring so Pods never wait indefinitely.
+- Accurately diagnose Pending Pods caused by gates vs. CPU/memory shortages, taints, selectors, topology/PVCs, or **post-scheduling** failures.
 
-## 1. Pod được xếp lịch như thế nào?
+## 1. How Is a Pod Scheduled?
 
-Một đường đi thông thường khi tạo Pod:
+A standard Pod creation path:
 
-1. Client hoặc workload controller (Deployment/Job/StatefulSet...) gửi Pod đến Kubernetes API server.
-2. API server xác thực, kiểm tra RBAC, admission và lưu Pod nếu yêu cầu hợp lệ.
-3. **Scheduler** quan sát Pod chưa gán node, lọc các node không phù hợp theo ràng buộc và tài nguyên, sau đó chọn một node phù hợp.
-4. Kubernetes ghi việc gán Pod vào node; kubelet trên node chuẩn bị volume, networking, image và khởi chạy container.
-5. Pod chuyển qua các trạng thái vòng đời, đạt Ready khi các điều kiện tương ứng thành công; Service có thể gửi traffic tới endpoint phù hợp.
+1. A client or workload controller (Deployment, Job, StatefulSet, etc.) submits the Pod to the Kubernetes API server.
+2. The API server authenticates, checks RBAC, runs admission, and persists the Pod if valid.
+3. The **Scheduler** watches unbound Pods, filters out nodes failing constraints or capacity, and selects a matching node.
+4. Kubernetes binds the Pod to that node; kubelet prepares volumes, networking, images, and starts containers.
+5. The Pod moves through lifecycle states toward Ready when checks succeed; Services route traffic to eligible endpoints.
 
 ```mermaid
 flowchart TD
-    A["Client / Deployment / Job"] --> API["API server: auth, admission, lưu Pod"]
-    API --> G{"spec.schedulingGates còn phần tử?"}
-    G -- "Có" --> HOLD["Giữ Pod chưa xếp lịch: SchedulingGated"]
-    HOLD --> EXT["Controller/người được phép gỡ gate"]
+    A["Client / Deployment / Job"] --> API["API server: auth, admission, persist Pod"]
+    API --> G{"Does spec.schedulingGates have entries?"}
+    G -- "Yes" --> HOLD["Hold Pod pre-scheduling: SchedulingGated"]
+    HOLD --> EXT["Authorized controller/operator removes gate"]
     EXT --> G
-    G -- "Không" --> S["Scheduler đánh giá node"]
-    S --> FIT{"Tìm được node phù hợp?"}
-    FIT -- "Không" --> FAIL["Pending, FailedScheduling và lý do cụ thể"]
+    G -- "No" --> S["Scheduler evaluates nodes"]
+    S --> FIT{"Eligible node found?"}
+    FIT -- "No" --> FAIL["Pending, FailedScheduling with specific reason"]
     FAIL --> S
-    FIT -- "Có" --> BIND["Gán Pod tới node"]
-    BIND --> K["Kubelet: volume, image, container"]
+    FIT -- "Yes" --> BIND["Bind Pod to node"]
+    BIND --> K["Kubelet: volumes, images, containers"]
     K --> READY["Readiness / Pod Ready / Service endpoints"]
 ```
 
-Sơ đồ mô tả **luồng logic**, không phải một vòng lặp đồng bộ chạy liên tục. Controller và scheduler thực tế quan sát thông tin qua API và các hàng đợi; Events, status và dataplane cập nhật bất đồng bộ.
+This diagram shows the **logical flow**, not a synchronous busy-wait loop. Controllers and the scheduler observe state via API watches and queues; Events, status, and the data plane update asynchronously.
 
-### 1.1. Phân biệt phase, trạng thái hiển thị và condition
+### 1.1. Distinguishing Phase, Displayed Status, and Conditions
 
-Kubernetes có nhiều lớp biểu diễn trạng thái:
+Kubernetes exposes status across multiple layers:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| `status.phase` | `Pending` | Pod đã được nhận nhưng một hoặc nhiều container chưa chạy; **không nói nguyên nhân** |
-| Cột `STATUS` từ `kubectl get pods` | `Pending`, `SchedulingGated`, `ContainerCreating`, `ImagePullBackOff` | Giá trị hiển thị phục vụ chẩn đoán, có thể là reason thay vì phase |
-| `status.conditions[]` | `type: PodScheduled` với `status: "False"` | Điều kiện xếp lịch hiện tại cùng reason/message nếu có |
-| `spec.nodeName` | Tên node hoặc rỗng | Pod đã được gán node hay chưa |
-| `spec.schedulingGates` | Danh sách tên gate | Còn điều kiện **chặn scheduler bắt đầu** hay không |
-| Events | `SchedulingGated`, `FailedScheduling`, `Scheduled` tùy tình huống | Dấu vết quá trình controller/scheduler xử lý; không phải log vĩnh viễn |
+| `status.phase` | `Pending` | Pod is accepted yet one or more containers haven't started; **does not state why** |
+| `STATUS` column in `kubectl get pods` | `Pending`, `SchedulingGated`, `ContainerCreating`, `ImagePullBackOff` | Diagnostic display summary; may surface a reason rather than raw phase |
+| `status.conditions[]` | `type: PodScheduled` with `status: "False"` | Current scheduling condition with reason and message if populated |
+| `spec.nodeName` | Node name or empty | Whether the Pod has been bound to a node |
+| `spec.schedulingGates` | List of gate names | Whether any condition still **blocks scheduling from starting** |
+| Events | `SchedulingGated`, `FailedScheduling`, `Scheduled` as applicable | Operational trace from controllers/scheduler; not permanent audit logs |
 
-Không kết luận “scheduler đã thử rồi thất bại” chỉ vì `phase=Pending`. Pod Pending có thể do **gate**, do **không tìm thấy node**, hoặc do **đã gán node nhưng kubelet chưa chạy được container**.
+Never conclude "the scheduler tried and failed" purely from `phase=Pending`. A Pending Pod may be blocked by a **gate**, by **no eligible node**, or by **kubelet failing to start containers after binding**.
 
-## 2. Scheduling gate là gì?
+## 2. What Is a Scheduling Gate?
 
-`spec.schedulingGates` là danh sách các gate đặt trên **Pod spec**. Mỗi phần tử mang một tên riêng:
+`spec.schedulingGates` is a list of gates defined on the **Pod spec**, each carrying a unique name:
 
 ```yaml
 apiVersion: v1
@@ -79,94 +79,94 @@ spec:
       args: ["echo 'Container started'; sleep 600"]
 ```
 
-Trong ví dụ, Pod phải được giải phóng khỏi **cả hai** gate trước khi scheduler bình thường được phép tiến hành xếp lịch. Tên `training.example.com/approval` và `training.example.com/reservation` là tên minh họa dạng **qualified name**, không phải hai chức năng Kubernetes được cài sẵn.
+In this example, **both** gates must be cleared before the normal scheduler can start scheduling the Pod. Names like `training.example.com/approval` and `training.example.com/reservation` are illustrative **qualified names**, not built-in Kubernetes services.
 
-### 2.1. Gate chỉ là tín hiệu chặn, không tự kiểm tra điều kiện
+### 2.1. Gates Are Only Blocking Signals—They Do Not Check Conditions Automatically
 
-**Kubernetes không tự tìm hệ thống tên “approval” để hỏi xem đã được duyệt chưa.** Một gate có tên phù hợp chỉ cho biết “còn bị giữ lại”. Muốn được giải phóng, phải có một actor đáng tin cậy:
+**Kubernetes will not look up a system named "approval" to ask whether approval happened.** A gate name merely signals "still held back." Releasing the Pod requires a trusted actor:
 
-- Một controller tự động kiểm tra điều kiện bên ngoài rồi **patch Pod** để gỡ gate.
-- Một pipeline phát hành có cổng phê duyệt rồi điều khiển việc gỡ gate.
-- Người vận hành được ủy quyền gỡ gate sau khi kiểm tra, như trong lab.
+- An automated controller verifying the external condition and **patching the Pod** to remove its gate.
+- A release pipeline with an approval stage triggering gate removal.
+- An authorized operator removing the gate after manual verification, as in our lab.
 
-Không có controller/actor gỡ gate, Pod có thể **Pending vô hạn**. Kubernetes không suy ra gate đã hoàn thành từ việc ConfigMap tồn tại, PVC bind, CPU node rảnh hoặc một hệ thống bên ngoài đổi trạng thái.
+Without an actor removing the gate, the Pod can stay **Pending forever**. Kubernetes will not infer gate completion from a ConfigMap appearing, a PVC binding, free node CPU, or an external state change.
 
-### 2.2. Mỗi gate có ý nghĩa nghiệp vụ riêng
+### 2.2. Each Gate Represents a Distinct Responsibility
 
-Ví dụ có hai gate:
+Example with two gates:
 
-| Gate | Bên chịu trách nhiệm | Điều kiện minh họa |
+| Gate | Responsible Party | Illustrative Condition |
 | --- | --- | --- |
-| `training.example.com/approval` | Bộ phận phê duyệt release | Workload đã qua review vận hành và bảo mật |
-| `training.example.com/reservation` | Controller tài nguyên bên ngoài | Đã có allocation/reservation trong hệ thống liên quan |
+| `training.example.com/approval` | Release approval system | Workload passed operational and security review |
+| `training.example.com/reservation` | External resource controller | Capacity allocation/reservation confirmed in external system |
 
-Scheduler **không hiểu nội dung nghiệp vụ** hai điều kiện này: nó chỉ cần biết danh sách gate còn rỗng hay không. Chỉ bên sở hữu gate mới nên được phép gỡ gate đó sau khi kiểm chứng.
+The scheduler **does not interpret the business meaning** of these conditions: it checks only whether the gate list is empty. Only the gate's owner should remove that gate once verified.
 
-### 2.3. Quy tắc bất biến một chiều
+### 2.3. One-Way Immutability Rule
 
-Đặc điểm quan trọng của API:
+Key API semantics:
 
-- Có thể khai báo **một hoặc nhiều scheduling gate khi tạo Pod**.
-- Sau khi Pod được tạo, được phép **gỡ** các gate đã tồn tại.
-- **Không được thêm gate mới** vào Pod hiện hữu hoặc sử dụng update để làm một Pod đã không còn gate quay lại trạng thái gated.
-- Tên gate phải hợp lệ theo ràng buộc của API và các phần tử trong danh sách không được trùng tên.
+- You can specify **one or more scheduling gates when creating a Pod**.
+- After Pod creation, authorized actors may **remove** existing gates.
+- **You cannot add new gates** to an existing Pod or update an ungated Pod back into a gated state.
+- Gate names must satisfy API naming rules and contain no duplicates.
 
-Điều này tạo một tiến trình **một chiều**: Pod đi từ “đang chờ đủ điều kiện” tới “đủ điều kiện để thử scheduling”. Nếu phát hiện yêu cầu mới sau khi Pod đã được scheduler gán node, muốn chặn workload cần một quy trình khác (ví dụ giới hạn admission trước lúc tạo, ngừng controller hoặc tạo lại Pod với gate đúng), không cố thêm `schedulingGates` vào Pod cũ.
+This enforces a **one-way** progression: from "waiting for prerequisites" to "eligible for scheduling." If a new requirement arises after a Pod already bound to a node, stopping or re-gating the workload requires a different mechanism (such as pre-creation admission controls, pausing the controller, or recreating the Pod with gates), rather than adding `schedulingGates` to the existing Pod.
 
-## 3. Nhận diện một Pod đang SchedulingGated
+## 3. Identifying a SchedulingGated Pod
 
-Khi còn gate và Pod chưa được gán node, những quan sát thường gặp:
+While gates remain and the Pod has no assigned node, typical observations include:
 
-- `kubectl get pods` có thể hiển thị `STATUS` là `SchedulingGated` (tùy phiên bản/CLI) hoặc Pod vẫn chỉ hiển thị Pending.
-- `status.phase` vẫn thường là **`Pending`**, không có phase riêng tên `SchedulingGated`.
-- `spec.schedulingGates` có ít nhất một phần tử.
-- `spec.nodeName` thường **chưa có giá trị**, vì scheduler chưa gán node.
-- Điều kiện `PodScheduled`, khi đã được scheduler báo, thường có `status=False` và `reason=SchedulingGated`.
-- Chưa có container trên node để chạy, vì vậy logs của container có thể chưa tồn tại, và liveness/readiness probe chưa bắt đầu.
+- `kubectl get pods` may display `STATUS` as `SchedulingGated` (depending on version/CLI) or simply `Pending`.
+- `status.phase` remains **`Pending`**; there is no separate `SchedulingGated` phase.
+- `spec.schedulingGates` contains at least one entry.
+- `spec.nodeName` is **empty**, because the scheduler has not assigned a node.
+- The `PodScheduled` condition, once reported by the scheduler, normally shows `status=False` and `reason=SchedulingGated`.
+- No containers exist on any node yet, so container logs do not exist and readiness/liveness probes have not begun.
 
-**Tham chiếu đúng nhất là `spec.schedulingGates`**, kết hợp PodScheduled condition và Events. Không dựa hoàn toàn vào cột STATUS vì phiên bản/đường hiển thị có thể khác.
+**The authoritative source is `spec.schedulingGates`**, paired with the `PodScheduled` condition and Events. Never rely solely on the `STATUS` column, which varies across client/server versions.
 
-### 3.1. Bộ lệnh chẩn đoán
+### 3.1. Diagnostic Commands
 
 ```bash
-# Thay namespace và Pod bằng tên có thật
+# Replace namespace and Pod with real names
 kubectl -n scheduling-gate-lab get pod gated-demo -o wide
 kubectl -n scheduling-gate-lab describe pod gated-demo
 
-# Danh sách các gate còn lại
+# List remaining gates
 kubectl -n scheduling-gate-lab get pod gated-demo \
   -o jsonpath='{range .spec.schedulingGates[*]}{.name}{"\n"}{end}'
 
-# Pod đã có node chưa?
+# Does the Pod have a node yet?
 kubectl -n scheduling-gate-lab get pod gated-demo \
   -o jsonpath='{.spec.nodeName}{"\n"}'
 
-# Tình trạng PodScheduled cùng reason/message (nếu condition đã được báo)
+# PodScheduled condition status, reason, and message (if populated)
 kubectl -n scheduling-gate-lab get pod gated-demo \
   -o jsonpath='{range .status.conditions[?(@.type=="PodScheduled")]}{.type}{" "}{.status}{" "}{.reason}{" "}{.message}{"\n"}{end}'
 ```
 
-Nếu JSONPath điều kiện trả **dòng rỗng**, có thể condition chưa được cập nhật. Điều đó không chứng minh Pod đã xếp lịch; hãy xem `spec.schedulingGates`, `spec.nodeName` và Events.
+If the condition JSONPath returns an **empty line**, the condition may not be populated yet. That does not mean the Pod is scheduled; inspect `spec.schedulingGates`, `spec.nodeName`, and Events.
 
-### 3.2. Vì sao không thấy `FailedScheduling` là bình thường?
+### 3.2. Why Seeing No `FailedScheduling` Events Is Normal
 
-Với Pod có scheduling gate, scheduler **không đi qua bước tìm node thông thường** cho tới khi gate được gỡ. Vì vậy có thể **không có Events `FailedScheduling` vì thiếu CPU, taint hoặc affinity**, dù những khó khăn ấy sẽ xuất hiện **sau** khi gate đã được giải phóng.
+For a gated Pod, the scheduler **skips normal node-filtering cycles** until all gates are removed. Consequently, there will be **no `FailedScheduling` Events** for CPU shortages, taints, or affinity—even if those exact issues will surface **after** the gates are cleared.
 
-Một hệ thống giám sát chỉ đếm `FailedScheduling` sẽ bỏ sót những Pod cố tình đứng chờ gate. Cần đo thời gian Pod còn gate, loại gate, số Pod Pending có gate và tình trạng actor chịu trách nhiệm.
+Monitoring systems that alert only on `FailedScheduling` miss Pods stuck waiting on gates. Track gated Pod counts, gate wait durations by gate/namespace, and the health of gate-owning controllers.
 
-## 4. Scheduling gate khác readiness gate và probe
+## 4. Scheduling Gates Differ From Readiness Gates and Probes
 
-Từ “gate” xuất hiện ở nhiều nơi nhưng tác động khác nhau:
+The word "gate" appears in multiple Kubernetes features with very different roles:
 
-| Cơ chế | Vị trí | Ngăn điều gì? | Ai giải phóng? |
+| Mechanism | Location | What It Blocks | Who Releases It? |
 | --- | --- | --- | --- |
-| **Scheduling gate** | `spec.schedulingGates` | Ngăn scheduler bắt đầu xếp lịch Pod | Controller/người được ủy quyền **gỡ phần tử** |
-| **Readiness gate** | `spec.readinessGates` | Có thể giữ **Pod Ready=False** dù container đã chạy | Controller cập nhật Pod condition tương ứng qua status |
-| **Readiness probe** | `containers[].readinessProbe` | Giữ container NotReady nếu kiểm tra thất bại; ảnh hưởng endpoint phục vụ traffic | Kubelet kiểm tra ứng dụng |
-| **Startup probe** | `containers[].startupProbe` | Cho phép thời gian khởi động, trì hoãn liveness/readiness đến khi startup thành công | Kubelet kiểm tra ứng dụng |
-| **Liveness probe** | `containers[].livenessProbe` | Nếu liên tục thất bại, kubelet yêu cầu restart container theo chính sách | Kubelet kiểm tra ứng dụng |
+| **Scheduling gate** | `spec.schedulingGates` | Blocks the scheduler from starting Pod scheduling | Controller/authorized actor **removes the entry** |
+| **Readiness gate** | `spec.readinessGates` | Can keep **Pod `Ready=False`** even after containers run | Controller updates the corresponding Pod status condition |
+| **Readiness probe** | `containers[].readinessProbe` | Marks container NotReady on failure; affects traffic endpoints | Kubelet probing the app |
+| **Startup probe** | `containers[].startupProbe` | Grants startup grace time, deferring liveness/readiness until startup passes | Kubelet probing the app |
+| **Liveness probe** | `containers[].livenessProbe` | Triggers container restart per policy on repeated failure | Kubelet probing the app |
 
-Ví dụ readiness gate:
+Readiness gate example:
 
 ```yaml
 spec:
@@ -174,118 +174,118 @@ spec:
     - conditionType: training.example.com/TrafficApproved
 ```
 
-Đây là **mảnh Pod spec**. Pod có thể vẫn được scheduler gán node và container có thể chạy; chỉ điều kiện Ready bị ảnh hưởng cho tới khi condition được công bố thành công. Không nhầm trường `readinessGates` với `schedulingGates`: một cái liên quan **khả năng nhận traffic**, cái kia liên quan **được bắt đầu xếp lịch hay chưa**.
+This is a **Pod spec snippet**. The Pod still gets scheduled onto a node and runs containers; only the `Ready` condition waits until the custom condition turns `True`. Never confuse `readinessGates` with `schedulingGates`: one governs **serving traffic**, while the other governs **entering scheduling**.
 
-### 4.1. Service và EndpointSlice chịu ảnh hưởng thế nào?
+### 4.1. How Services and EndpointSlices Are Affected
 
-Pod chưa được schedule thường chưa có Pod IP và container Ready. Nó **không trở thành backend phục vụ traffic bình thường** của một Service chỉ vì label khớp selector. Khi gate được gỡ, Pod còn phải:
+An unscheduled Pod normally lacks a Pod IP and Ready containers. It **never becomes an active serving backend** for a Service merely by matching selector labels. Once gates are cleared, the Pod must still:
 
-1. Tìm node phù hợp.
-2. Được kubelet khởi chạy container.
-3. Đạt readiness và các Pod readiness gate (nếu được cấu hình).
-4. Được cập nhật vào endpoint/routing theo cơ chế controller và dataplane.
+1. Find an eligible node.
+2. Have kubelet start its containers.
+3. Pass readiness probes and any Pod readiness gates (if configured).
+4. Propagate into EndpointSlices and Service routing.
 
-Vì vậy **gỡ scheduling gate không có nghĩa ngay lập tức có endpoint Ready**. Cần theo dõi toàn bộ đường đi từ scheduling đến Serving.
+Thus **removing a scheduling gate does not immediately yield a Ready endpoint**. Monitor the entire path from scheduling through serving.
 
-## 5. So sánh với các nguyên nhân Pod chưa được xếp lịch
+## 5. Comparing With Other Causes of Unscheduled Pods
 
-Đây là phần quan trọng nhất khi giải quyết một Pod Pending.
+This distinction is essential when triaging a Pending Pod.
 
-| Tình huống | Thường thấy ở spec/status/Events | Cách xử lý phù hợp |
+| Situation | Typical Spec/Status/Event Clues | Appropriate Action |
 | --- | --- | --- |
-| **Có `schedulingGates` chưa gỡ** | Gate list khác rỗng; có thể `SchedulingGated`, nodeName rỗng | Xác định actor phụ trách, kiểm chứng điều kiện, gỡ đúng gate |
-| **Thiếu CPU/memory request capacity** | Sau khi không còn gate: `FailedScheduling`, `Insufficient cpu`/`memory` | Xem requests, allocatable, quota, cluster autoscaler, node pool |
-| **Taint không có toleration** | `FailedScheduling` nói node có taint không được toleration | Kiểm tra taint và workload policy; chỉ thêm toleration có chủ đích |
-| **`nodeSelector`/node affinity không khớp** | Không có node thỏa yêu cầu selector/affinity | Kiểm tra labels và node pool, sửa ràng buộc/label theo quyền |
-| **Pod affinity/anti-affinity hoặc topology spread** | Scheduler báo ràng buộc topology/affinity không được đáp ứng | Kiểm tra distribution, selector, topologyKey, node count |
-| **PVC hoặc volume topology không phù hợp** | Scheduler báo volume binding/topology hoặc Pod kẹt Pending | Kiểm tra PVC, StorageClass, PV, node/zone affinity; đọc Events |
-| **Quota hoặc admission từ chối khi tạo Pod** | API request thất bại, có thể **không có Pod object** | Kiểm tra lệnh apply, ResourceQuota, admission/RBAC |
-| **Đã gán node nhưng image không pull được** | `spec.nodeName` có giá trị, `ImagePullBackOff`, Events pull image | Xử lý image, registry, imagePullSecrets, network node |
-| **Đã gán node nhưng container chưa mount/run** | `ContainerCreating`, `FailedMount`, kubelet Events | Xem CSI, Secrets, filesystem, runtime và node |
-| **Pod Running nhưng NotReady** | Container đang chạy, readiness thất bại | Kiểm tra readiness/app/dependencies, **không** gỡ scheduling gate |
+| **Unremoved `schedulingGates`** | Non-empty gate list; possibly `SchedulingGated`, empty `nodeName` | Identify gate owner, verify precondition, remove exact gate |
+| **Insufficient CPU/memory request capacity** | After gates clear: `FailedScheduling`, `Insufficient cpu`/`memory` | Inspect requests, allocatable, quotas, autoscaler, node pools |
+| **Untolerated taint** | `FailedScheduling` citing untolerated node taint | Check taint and workload policy; add toleration only intentionally |
+| **`nodeSelector`/node affinity mismatch** | No node matches selector/affinity | Check node labels and pools; fix constraints/labels per permissions |
+| **Pod affinity/anti-affinity or topology spread** | Scheduler reports unmet topology/affinity rules | Check spread, selectors, `topologyKey`, node count |
+| **Incompatible PVC or volume topology** | Scheduler reports volume binding/topology or Pod stalls | Check PVC, StorageClass, PV, node/zone affinity; read Events |
+| **Quota or admission rejected creation** | API call failed; **Pod object may not exist** | Check apply output, `ResourceQuota`, admission/RBAC |
+| **Bound to node yet image pull fails** | `spec.nodeName` populated, `ImagePullBackOff`, pull Events | Fix image, registry, `imagePullSecrets`, node network |
+| **Bound to node yet container cannot mount/run** | `ContainerCreating`, `FailedMount`, kubelet Events | Inspect CSI, Secrets, filesystems, runtime, and node |
+| **Pod Running yet NotReady** | Containers running, readiness failing | Debug readiness/app/dependencies; **never** related to scheduling gates |
 
-### 5.1. Trình tự điều tra đúng
+### 5.1. Proper Triage Sequence
 
-1. Xác nhận **Pod object đã được tạo** hay API trả lỗi ở bước admission.
-2. Xem `spec.schedulingGates`. Nếu còn gate, xác định bên sở hữu và lý do chưa hoàn tất.
-3. Khi gate đã trống, xem `status.conditions[PodScheduled]` và Events để biết scheduler có tìm được node không.
-4. Khi đã có `spec.nodeName`, kiểm tra kubelet, image pull, volume và container.
-5. Khi container chạy, kiểm tra readiness/liveness và Service/EndpointSlice.
+1. Confirm whether the **Pod object was created** or rejected by API admission.
+2. Check `spec.schedulingGates`. If gates exist, find the owning actor and why prerequisites aren't met.
+3. Once gates are empty, inspect `status.conditions[PodScheduled]` and Events to see whether the scheduler found a node.
+4. Once `spec.nodeName` is set, inspect kubelet, image pulls, volumes, and containers.
+5. Once containers run, inspect readiness/liveness and Service/EndpointSlices.
 
-**Không tăng CPU request, không thêm toleration wildcard và không xóa PVC khi Pod chỉ đang chờ gate.** Ngược lại, gỡ gate cũng không tự sửa lỗi `Insufficient cpu` hay `FailedMount`.
+**Never bump CPU requests, add wildcard tolerations, or delete PVCs while a Pod is merely waiting on a gate.** Conversely, clearing a gate won't cure `Insufficient cpu` or `FailedMount`.
 
-## 6. Khi nào nên dùng scheduling gate?
+## 6. When Should You Use Scheduling Gates?
 
-Scheduling gate phù hợp với trường hợp một Pod **được khai báo hợp lệ**, nhưng scheduler nên chờ một bước **ngoài vòng xếp lịch thông thường**.
+Scheduling gates fit scenarios where a Pod is **validly declared**, yet the scheduler should wait for an **external orchestration step**.
 
-### 6.1. Phê duyệt tài nguyên chuyên dụng
+### 6.1. Specialized Resource Reservation
 
-Một tổ chức có pool GPU hoặc accelerator được phân phối thông qua hệ thống cấp phát bên ngoài. Hệ thống muốn:
+Suppose an org allocates GPUs or accelerators via an external quota/reservation service:
 
-- Tạo Pod với gate `training.example.com/reservation`.
-- Controller kiểm tra một allocation đã được chấp thuận.
-- Chỉ khi allocation hợp lệ mới gỡ gate, cho scheduler lọc node GPU và lập lịch thực tế.
+- Create the Pod with gate `training.example.com/reservation`.
+- Controller verifies an allocation has been granted.
+- Only once allocation is confirmed does it clear the gate so the scheduler filters GPU nodes and binds the Pod.
 
-**Cần phân biệt:** gate không tự cấp GPU và không thay thế device plugin, resource requests, node affinity hoặc topology. Nó chỉ trì hoãn việc **bắt đầu scheduler xử lý** cho tới khi bước bên ngoài đã đạt.
+**Distinction:** gates do not grant GPUs or replace device plugins, resource requests, node affinity, or topology. They merely delay **starting scheduler evaluation** until the external step completes.
 
-### 6.2. Điều phối theo một policy của tổ chức
+### 6.2. Organizational Policy Coordination
 
-Một pipeline có thể tạo Pod cần ký duyệt dữ liệu/cấu hình, rồi chờ controller bảo mật hoặc vận hành gỡ gate. Thiết kế này hữu ích nếu workload thực sự được phép tồn tại trước nhưng **chưa được phép tiêu thụ tài nguyên node**.
+A pipeline can submit Pods needing data/config sign-off and wait for a security or operations controller to clear the gate. This helps when workload objects may exist upfront while **not yet permitted to consume node capacity**.
 
-Nếu đây là điều kiện **an toàn bắt buộc**, không dựa **chỉ** vào scheduling gate vì người có quyền patch Pod có thể gỡ gate nếu không được hạn chế. Cần validation/admission và RBAC rõ ràng.
+If the prerequisite is a **mandatory security control**, never rely **solely** on a scheduling gate, since anyone with `patch pods` access could remove it unless restricted. Enforce admission validation and strict RBAC.
 
-### 6.3. Tránh scheduling thử đi thử lại trước khi điều kiện ngoài sẵn sàng
+### 6.3. Avoiding Scheduling Churn Before External Prerequisites Ready
 
-Nếu một resource ngoài cluster chưa được chuẩn bị, để scheduler liên tục thử Pod có thể tạo nhiễu Events và tải không cần thiết. Gate thể hiện rõ nguyên nhân chờ thay vì làm Pod trông như “không có node”.
+If an external dependency is not provisioned yet, letting the scheduler continuously retry creates noisy Events and wasted work. Gates communicate the wait explicitly rather than looking like "no nodes available."
 
-Nhưng không dùng gate để che lỗi lâu dài: **cần owner, metric, thời gian chờ tối đa và quy trình giải phóng hoặc hủy Pod**.
+Still, never use gates to mask chronic failures: **every gate needs an owner, metrics, a max timeout, and a cleanup/cancellation policy**.
 
-### 6.4. Khi nào không nên dùng?
+### 6.4. When Not to Use Scheduling Gates
 
-- **Ứng dụng chỉ đang khởi động chậm:** dùng startup/readiness probe, không cần chặn scheduling.
-- **Pod không tìm được node do requests/taints/affinity:** giải quyết ràng buộc scheduler/cluster capacity; gate không tạo node mới.
-- **PVC dùng `WaitForFirstConsumer`:** một số bước binding/provisioning volume cần thông tin từ chính scheduling. Tạo gate chờ PVC “được bind trước” có thể gây **vòng chờ** nếu binding đang phụ thuộc scheduler.
-- **Muốn ngừng Pod đã chạy nhận traffic:** dùng readiness/drain hoặc cơ chế deployment phù hợp, không thể thêm gate sau khi Pod đã chạy.
-- **Muốn duy trì quota an toàn:** dùng ResourceQuota, LimitRange, policy và capacity planning; gate không thay thế các công cụ ấy.
+- **Slow-starting apps:** use startup/readiness probes, not scheduling blocks.
+- **Nodes unavailable due to requests/taints/affinity:** fix scheduler constraints or cluster capacity; gates don't create nodes.
+- **PVCs using `WaitForFirstConsumer`:** volume binding/provisioning needs node selection from the scheduler itself. Putting a gate to "wait until the PVC binds first" creates a **deadlock** if binding waits on the scheduler.
+- **Taking running Pods out of service:** use readiness/drains or deployment rollouts; you cannot add gates to running Pods.
+- **Enforcing capacity quotas:** use `ResourceQuota`, `LimitRange`, policies, and capacity planning; gates do not replace them.
 
-## 7. Một thiết kế controller giải phóng scheduling gate
+## 7. Designing a Scheduling Gate Controller
 
-Trong production, gate thường cần được **thêm khi tạo Pod** và **gỡ bởi controller đáng tin cậy**.
+In production, gates are normally **added at Pod creation** and **removed by a reliable controller**.
 
 ```mermaid
 sequenceDiagram
-    participant W as Workload controller / Client
+    participant W as Workload Controller / Client
     participant A as API server + admission
     participant P as Pod
-    participant C as Gate controller
-    participant E as Hệ thống xét duyệt/cấp phát
+    participant C as Gate Controller
+    participant E as Approval / Allocation System
     participant S as Scheduler
-    W->>A: Tạo Pod (có schedulingGates)
-    A->>P: Lưu Pod, chưa gán node
-    C->>P: Watch Pod còn gate của mình
-    C->>E: Kiểm tra điều kiện
-    E-->>C: Chưa đạt
-    C->>C: Đợi/reconcile, báo metric và trạng thái
-    E-->>C: Đã đạt
-    C->>A: Patch Pod, gỡ gate thuộc quyền phụ trách
-    A->>P: Danh sách gate cập nhật
-    P-->>S: Không còn gate → có thể schedule
-    S->>P: Chọn node khi mọi constraint thỏa
+    W->>A: Create Pod (with schedulingGates)
+    A->>P: Persist Pod, no node assigned
+    C->>P: Watch Pods carrying its gate
+    C->>E: Check precondition
+    E-->>C: Not ready
+    C->>C: Wait/reconcile, emit metrics & status
+    E-->>C: Approved
+    C->>A: Patch Pod, remove owned gate
+    A->>P: Gate list updated
+    P-->>S: No gates left → eligible to schedule
+    S->>P: Bind node when all constraints pass
 ```
 
-### 7.1. Gate cần được thêm tại thời điểm tạo Pod
+### 7.1. Gates Must Be Added at Pod Creation Time
 
-Ví dụ các phương án:
+Options:
 
-- Client/controller tạo Pod đã có `spec.schedulingGates`.
-- Pod template của Deployment/Job đã khai báo gate để các Pod tương lai được tạo với gate.
-- **Mutating admission webhook** được vận hành bởi nền tảng có thể bổ sung gate trong yêu cầu tạo Pod trước khi API server lưu object, nếu được cấu hình đúng và đáp ứng policy.
+- Client/controller creates the Pod directly with `spec.schedulingGates`.
+- Deployment/Job Pod template declares the gate so all generated Pods receive it.
+- A platform-operated **mutating admission webhook** injects gates on Pod creation before the API server persists the object, when properly configured and governed.
 
-**Đừng cố bổ sung gate sau khi Pod đã lưu**, vì cập nhật như vậy bị giới hạn bởi validation của Pod API. Khi triển khai chính sách qua admission, phải xét cả Pod được sinh từ Deployment/Job, không chỉ Pod người dùng tạo thủ công.
+**Never attempt to add gates after the Pod is persisted**, as Pod API validation forbids it. When enforcing gates via admission, account for Pods spawned by Deployments/Jobs as well as standalone Pods.
 
-### 7.2. Một controller nên sở hữu một gate rõ ràng
+### 7.2. One Controller Should Clearly Own One Gate
 
-Ví dụ:
+Example:
 
 ```text
 Pod schedulingGates:
@@ -293,63 +293,63 @@ Pod schedulingGates:
   - training.example.com/reservation
 
 Approval controller:
-  chỉ gỡ training.example.com/approval khi duyệt xong
+  removes only training.example.com/approval when approved
 
 Reservation controller:
-  chỉ gỡ training.example.com/reservation khi cấp phát xong
+  removes only training.example.com/reservation when reserved
 
 Scheduler:
-  chỉ bắt đầu khi không còn gate nào
+  begins only when zero gates remain
 ```
 
-Thiết kế cần tính tới **retry, cập nhật đồng thời, idempotency và failure recovery**. Nếu hai controller cùng sửa danh sách gate, patch dựa vào vị trí array đã cũ có thể gỡ sai phần tử. Khi dùng JSON Patch, có thể thêm thao tác `test` để kiểm tra đúng tên gate ở index trước khi `remove`; nếu xung đột, đọc lại Pod và thử lại với danh sách mới.
+Design for **retries, concurrent updates, idempotency, and crash recovery**. If two controllers patch the same Pod concurrently using stale array indices, one can delete the wrong element. With JSON Patch, include a `test` operation verifying the exact gate name at that index before `remove`; on conflict, re-read the Pod and retry against the updated list.
 
-### 7.3. Giám sát và giới hạn thời gian
+### 7.3. Monitoring and Operational Timeouts
 
-Vì Kubernetes không tự hoàn thành gate:
+Because Kubernetes never clears gates automatically:
 
-- Ghi nhận gate nào còn lại, chủ sở hữu, thời điểm Pod được tạo và lý do chờ.
-- Có metric “số Pod gated theo gate/namespace” và “thời gian chờ theo gate”.
-- Phát cảnh báo khi quá ngưỡng vận hành, nhất là trên Deployment có replica thiếu lâu.
-- Có chính sách xử lý khi controller phụ trách offline: repair, retry, operator review hoặc xóa Pod có kiểm soát.
-- Xác định việc **đã đạt điều kiện** bằng dữ liệu bền vững, không chỉ trạng thái cache thoáng qua.
+- Record remaining gates, owners, Pod creation times, and wait reasons.
+- Emit metrics for "gated Pods by gate/namespace" and "gate wait duration."
+- Alert when wait durations breach thresholds, especially on Deployments missing replicas.
+- Define recovery procedures if a gate controller goes offline: repair, retry, operator review, or controlled Pod cleanup.
+- Confirm preconditions against durable state, not transient in-memory caches.
 
-Một gate không có owner và không có đường giải phóng sẽ khiến Pod tồn tại dưới dạng Pending mà không phục vụ mục tiêu nào.
+An unowned gate with no release path strands Pods in Pending indefinitely while serving nothing.
 
-## 8. RBAC và bảo mật khi gỡ scheduling gate
+## 8. RBAC and Security Around Removing Scheduling Gates
 
-Quyền `patch pods` trong namespace là quyền nhạy cảm: RBAC không tự giới hạn thao tác chỉ được gỡ đúng một `schedulingGates[]`. Nếu người dùng có thể patch Pod, khả năng họ thay đổi những field được API cho phép phải được đánh giá đầy đủ, không chỉ scheduling gate.
+`patch pods` in a namespace is a sensitive permission: RBAC alone does not restrict a patch to only removing one entry in `schedulingGates[]`. Anyone allowed to patch Pods can modify whatever other Pod fields the API allows, so evaluate the full blast radius.
 
-| Nhiệm vụ | Quyền/API có thể cần | Rủi ro cần kiểm soát |
+| Task | Required API Permissions | Risks to Control |
 | --- | --- | --- |
-| Quan sát Pod đang có gate | `get/list/watch pods` | Thấy metadata/spec, cân nhắc dữ liệu nội bộ |
-| Gỡ gate qua API | `patch pods` hoặc quyền update phù hợp | Có thể tác động Pod ngoài phạm vi dự kiến nếu Role rộng |
-| Tạo Pod với gate | `create pods` hoặc quyền sửa template của controller sinh Pod | Có thể tạo workload tùy ý nếu không có policy |
-| Tự động thêm gate khi admission | Admission webhook/policy do nền tảng quản lý | Lỗi webhook có thể ảnh hưởng việc tạo Pod diện rộng |
-| Chọn node và chạy Pod | Scheduler/kubelet theo quyền và điều kiện cluster | Không nên cấp đặc quyền scheduler cho gate controller |
+| Observe gated Pods | `get/list/watch pods` | Exposes metadata/spec; consider internal details |
+| Remove gates via API | `patch pods` or appropriate update rights | Broad Roles can modify unintended Pods |
+| Create Pods with gates | `create pods` or controller template edit access | Unbounded workload creation without policies |
+| Auto-inject gates at admission | Platform-managed admission webhook/policy | Webhook outage can block Pod creation cluster-wide |
+| Bind nodes and run Pods | Scheduler/kubelet permissions and cluster rules | Never grant scheduler-level privileges to gate controllers |
 
-Các biện pháp nên áp dụng:
+Recommended controls:
 
-1. ServiceAccount chuyên dụng cho controller; giới hạn namespace và thao tác theo yêu cầu.
-2. Admission policy kiểm tra những thay đổi Pod spec được cho phép, actor hợp lệ và tên gate (nếu cần quyền ở mức field).
-3. Tránh cho người dùng phổ thông quyền `patch pods` rộng chỉ để mở một gate; dùng API trung gian/controller có kiểm soát khi phù hợp.
-4. Ghi audit về ai đã gỡ gate và dựa trên quyết định nào; không cần đưa Secret hoặc dữ liệu nhạy cảm vào tên gate.
-5. Kiểm tra controller có xử lý được delete/recreate Pod cùng tên nhưng **UID khác** không; không nhầm hai Pod theo tên.
+1. Dedicated ServiceAccount per controller, scoped strictly by namespace and verbs.
+2. Admission policies validating permitted Pod spec edits, authorized actors, and gate names (when field-level enforcement is needed).
+3. Avoid giving regular users broad `patch pods` merely to open one gate; expose a controlled intermediate API/controller where appropriate.
+4. Audit who removed each gate and why; never embed Secrets or sensitive data in gate names.
+5. Ensure controllers handle deleted/recreated Pods sharing a name with a **different UID** without confusing two Pods by name.
 
-**Scheduling gate không phải ranh giới bảo mật tự thân**. Nếu điều kiện phải bắt buộc trước khi chạy workload, cần admission/RBAC hợp lý và cơ chế giám sát, thay vì chỉ tin vào tên gate.
+**Scheduling gates are not a standalone security boundary.** When preconditions are security-mandatory, combine admission, patch restrictions, auditing, and approval workflows rather than trusting gate names alone.
 
-## 9. Thực hành: tạo Pod có hai gate và gỡ lần lượt
+## 9. Hands-On Practice: Creating a Pod With Two Gates and Clearing Them One by One
 
-Lab tập trung vào **quan sát trạng thái**, không yêu cầu cài controller, không tạo tải lớn và không cần quyền trên node. Bạn sẽ thấy:
+This lab focuses on **observing state**—no custom controller installation, minimal load, and no node permissions needed. You will see:
 
-1. Pod thông thường được xếp lịch nếu cluster đủ capacity.
-2. Pod có hai scheduling gate vẫn Pending dù image và requests hợp lệ.
-3. Gỡ **một gate** vẫn chưa giải phóng Pod.
-4. Gỡ **gate cuối** cho phép scheduler bắt đầu xử lý; Pod có thể Running/Ready nếu không có ràng buộc khác.
+1. A baseline Pod schedules normally if the cluster has capacity.
+2. A Pod with two scheduling gates stays Pending despite valid image and requests.
+3. Removing **one gate** still leaves the Pod gated.
+4. Removing the **final gate** lets the scheduler evaluate the Pod; it becomes Running/Ready if no other constraints block it.
 
-**Điều kiện:** cluster Kubernetes có hỗ trợ `spec.schedulingGates`, `kubectl`, quyền tạo namespace/Pod, quyền patch Pod trong namespace lab, và node có thể pull `busybox:1.36`. Trên cluster cũ không hỗ trợ field này hoặc admission chặn, cần báo người quản trị; **không tự bật tính năng, đổi policy hoặc sửa cluster production** chỉ để chạy lab.
+**Prerequisites:** a Kubernetes cluster supporting `spec.schedulingGates`, `kubectl`, permission to create namespaces/Pods and patch Pods in the lab namespace, and nodes able to pull `busybox:1.36`. On older clusters lacking `spec.schedulingGates` or where admission blocks it, contact admins; **never enable feature flags, weaken policies, or modify production clusters** just for a lab.
 
-### 9.1. Tạo namespace và xác nhận context
+### 9.1. Create the Namespace and Verify Context
 
 ```bash
 kubectl config current-context
@@ -361,9 +361,9 @@ kubectl auth can-i patch pods -n scheduling-gate-lab
 kubectl auth can-i get pods -n scheduling-gate-lab
 ```
 
-Nếu namespace đã tồn tại hoặc do nhóm khác sở hữu, dùng một namespace riêng được cấp phép và thay nhất quán trong các lệnh. Không xóa namespace dùng chung.
+If the namespace already exists or belongs to another team, use a dedicated authorized namespace and update commands consistently. Never delete shared namespaces.
 
-### 9.2. Lưu manifest `scheduling-gates-lab.yaml`
+### 9.2. Save Manifest `scheduling-gates-lab.yaml`
 
 ```yaml
 apiVersion: v1
@@ -444,19 +444,19 @@ spec:
           drop: ["ALL"]
 ```
 
-Lý do lựa chọn:
+Design rationale:
 
-- Hai Pod dùng cùng image và resource requests nhỏ; chỉ `gated-demo` chứa `schedulingGates`.
-- `restartPolicy: Never` khiến Pod kết thúc khi lệnh ngủ hoàn thành; đó là hành vi lab bình thường, không phải cơ chế phục hồi dài hạn.
-- Không cần ServiceAccount API token, `hostPath`, privileged hoặc network egress đặc biệt.
-- Hai gate tồn tại **ngay từ lúc tạo Pod**; không có controller ngoài nào tự gỡ chúng.
-- `NODE_NAME` dùng Downward API và được in khi container thực sự bắt đầu, giúp chứng minh nó đã được schedule.
-- `sleep 600` giữ Pod chạy khoảng 10 phút nếu image được pull và script chạy bình thường; không phải một yêu cầu hiệu năng.
+- Both Pods share the same image and tiny resource requests; only `gated-demo` sets `schedulingGates`.
+- `restartPolicy: Never` exits cleanly once the sleep ends; normal for labs, not a long-term recovery mechanism.
+- No ServiceAccount API token, `hostPath`, `privileged`, or special network egress needed.
+- Both gates exist **from Pod creation**; no external controller removes them automatically.
+- `NODE_NAME` uses Downward API and prints when the container actually starts, proving scheduling occurred.
+- `sleep 600` keeps the Pod alive ~10 minutes if pulls and startup succeed; not a performance target.
 
-### 9.3. Dry-run và áp dụng
+### 9.3. Dry-Run and Apply
 
 ```bash
-# Kiểm tra schema và admission trên API server, chưa lưu resource
+# Validate schema and admission on the API server without persisting resources
 kubectl -n scheduling-gate-lab apply --dry-run=server \
   -f scheduling-gates-lab.yaml
 
@@ -466,16 +466,16 @@ kubectl -n scheduling-gate-lab get pods \
   -l app=scheduling-gate-lab -o wide
 ```
 
-Kỳ vọng nếu scheduler/node đủ tài nguyên:
+Expected if scheduler/nodes have capacity:
 
-| Pod | `PHASE` thông thường | `STATUS` hiển thị có thể thấy | `NODE` |
+| Pod | Typical `PHASE` | Possible Displayed `STATUS` | `NODE` |
 | --- | --- | --- | --- |
-| `baseline-demo` | `Running` sau khi khởi chạy | `Running` | Một node hợp lệ |
-| `gated-demo` | `Pending` | `SchedulingGated` hoặc `Pending` | Chưa có node |
+| `baseline-demo` | `Running` once started | `Running` | An eligible node |
+| `gated-demo` | `Pending` | `SchedulingGated` or `Pending` | Empty (no node) |
 
-Đây là **kỳ vọng**, không phải output từ cluster của người học. Nếu Pod baseline cũng Pending, phải đọc nguyên nhân (node, taint, quota, image...) trước khi kết luận gate là yếu tố duy nhất.
+This is an **expectation**, not output from your specific cluster. If `baseline-demo` is also Pending, diagnose the underlying cause (nodes, taints, quota, image, etc.) before attributing anything solely to gates.
 
-### 9.4. Xác nhận hai gate và lý do chưa schedule
+### 9.4. Confirm Both Gates and Why It Has Not Scheduled
 
 ```bash
 kubectl -n scheduling-gate-lab describe pod gated-demo
@@ -493,18 +493,18 @@ kubectl -n scheduling-gate-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Danh sách gate dự kiến:
+Expected gate list:
 
 ```text
 training.example.com/approval
 training.example.com/reservation
 ```
 
-Nếu chưa có node, logs có thể trả lỗi tương tự container chưa tồn tại; đó là điều bình thường. **Chưa có scheduler attempt không đồng nghĩa kubelet hoặc image đang lỗi**.
+With no node assigned, `kubectl logs` reports the container doesn't exist yet; that is normal. **No scheduler attempt does not mean kubelet or the image is broken.**
 
-### 9.5. Chỉ gỡ gate thứ nhất
+### 9.5. Remove Only the First Gate
 
-Giả sử bước phê duyệt đã đạt trong **lab giả lập**. JSON Patch sau có thao tác `test` trước khi xóa phần tử ở vị trí 0:
+Pretend approval succeeded in this **simulated lab**. The following JSON Patch uses `test` before removing element 0:
 
 ```bash
 kubectl -n scheduling-gate-lab patch pod gated-demo \
@@ -520,19 +520,19 @@ kubectl -n scheduling-gate-lab get pod gated-demo \
 kubectl -n scheduling-gate-lab get pod gated-demo -o wide
 ```
 
-Kỳ vọng chỉ còn:
+Expected remaining gate:
 
 ```text
 training.example.com/reservation
 ```
 
-**Pod vẫn không được scheduler lập lịch vì còn một gate.** Tên gate không bắt buộc scheduler đợi đủ một khoảng thời gian; điều kiện là **danh sách phải trống**.
+**The Pod still does not get scheduled because one gate remains.** Gate names do not impose a timed wait; the requirement is simply **an empty gate list**.
 
-Nếu patch báo lỗi `test failed` hoặc xung đột, **không đổi index bừa**. Đọc lại danh sách `schedulingGates`; có thể một actor khác đã gỡ gate hoặc thay đổi đồng thời.
+If the patch fails with `test failed` or a conflict, **do not blindly change the index**. Re-read `schedulingGates`; another actor may have modified or cleared a gate concurrently.
 
-### 9.6. Gỡ gate cuối cùng và theo dõi scheduler
+### 9.6. Remove the Final Gate and Watch the Scheduler
 
-Trong lab giả lập, coi bước cấp phát đã hoàn tất:
+Simulate reservation completing:
 
 ```bash
 kubectl -n scheduling-gate-lab patch pod gated-demo \
@@ -542,16 +542,16 @@ kubectl -n scheduling-gate-lab patch pod gated-demo \
     {"op":"remove","path":"/spec/schedulingGates/0"}
   ]'
 
-# Khi danh sách trống, scheduler mới có thể xử lý Pod
+# Once the list is empty, the scheduler can evaluate the Pod
 kubectl -n scheduling-gate-lab get pod gated-demo -o wide
 kubectl -n scheduling-gate-lab describe pod gated-demo
 
-# Chờ condition PodScheduled nếu scheduler tìm được node
+# Wait for PodScheduled condition if an eligible node exists
 kubectl -n scheduling-gate-lab wait \
   --for=condition=PodScheduled pod/gated-demo --timeout=120s
 ```
 
-Nếu cluster còn node hợp lệ và image pull thành công, Pod sẽ được gán node, sau đó có thể chạy container. Xác minh:
+If an eligible node exists and image pulls work, the Pod binds to a node and starts its container. Verify:
 
 ```bash
 kubectl -n scheduling-gate-lab get pod gated-demo \
@@ -563,20 +563,20 @@ kubectl -n scheduling-gate-lab get pods \
 kubectl -n scheduling-gate-lab logs pod/gated-demo -c demo
 ```
 
-Log mong đợi khi container bắt đầu:
+Expected log when the container starts:
 
 ```text
-START pod=gated-demo node=<tên-node-được-gán>
+START pod=gated-demo node=<assigned-node-name>
 ```
 
-Đây là dòng **minh họa**, không phải log đã được chạy ở một cluster cụ thể. `kubectl wait` có thể timeout nếu scheduler vẫn không tìm được node; khi đó đọc Events để xem điều kiện **mới xuất hiện sau khi gỡ gate**.
+This line is **illustrative**, not captured from a particular cluster. `kubectl wait` may time out if the scheduler still finds no eligible node; in that case inspect Events for constraints **that surfaced after clearing the gates**.
 
-### 9.7. Thử thêm gate sau khi Pod đã tạo (không áp dụng lên Pod thật)
+### 9.7. Attempt Adding a Gate Post-Creation (Lab Pods Only)
 
-Trong namespace lab, một yêu cầu cố **thêm** gate sau khi tạo thường bị API validation từ chối:
+In the lab namespace, attempting to **add** a gate after creation is rejected by API validation:
 
 ```bash
-# Cố tình tạo lỗi validation; CHỈ dùng trên Pod lab
+# Intentionally triggers a validation error; ONLY use on lab Pods
 kubectl -n scheduling-gate-lab patch pod gated-demo \
   --type=json \
   -p='[
@@ -584,27 +584,27 @@ kubectl -n scheduling-gate-lab patch pod gated-demo \
   ]'
 ```
 
-**Kỳ vọng: API từ chối** vì Pod hiện hữu không được bổ sung scheduling gate mới. Nếu Pod đã hết gate và field `schedulingGates` bị bỏ hẳn khỏi representation, JSON Patch có thể còn thất bại từ bước tìm đường dẫn `/-`. Trong cả hai tình huống, không diễn giải đây là cách hợp lệ để đưa Pod đã chạy về trạng thái gated.
+**Expected: API rejection** because new scheduling gates cannot be added to an existing Pod. Once all gates are removed and `schedulingGates` is omitted from the stored representation, JSON Patch may also fail resolving `/-`. Either way, this confirms you cannot put a running Pod back into a gated state.
 
-Đây chỉ là kiểm chứng quy tắc API trong namespace thử nghiệm. Đừng áp dụng phép thử này với Pod production.
+This is solely an API rule verification in a test namespace. Never run this test on production Pods.
 
-### 9.8. Dọn dẹp lab
+### 9.8. Clean Up the Lab
 
 ```bash
 kubectl -n scheduling-gate-lab delete -f scheduling-gates-lab.yaml
 ```
 
-Chỉ xóa namespace nếu **chính bạn tạo riêng** và đã kiểm tra không có resource/dữ liệu của người khác:
+Delete the namespace only if **you created it exclusively** and verified no other user's resources/data remain:
 
 ```bash
 kubectl delete namespace scheduling-gate-lab
 ```
 
-Nếu Pod còn `Terminating`, điều tra kubelet/finalizer trước khi cân nhắc thao tác cưỡng bức. Không xóa bừa Pod của một controller khác trong cluster chia sẻ.
+If Pods stick in `Terminating`, investigate kubelet/finalizers before considering forced deletion. Never delete Pods belonging to another team's controller in a shared cluster.
 
-## 10. Scheduling gate trong Deployment, Job và workflow
+## 10. Scheduling Gates in Deployments, Jobs, and Workflows
 
-Một Pod thủ công là cách dễ thấy nhất trong lab, nhưng scheduling gate có thể được đặt trong **Pod template**:
+A manual Pod is easiest to see in a lab, yet scheduling gates work inside **Pod templates** too:
 
 ```yaml
 apiVersion: apps/v1
@@ -630,160 +630,160 @@ spec:
             - containerPort: 8080
 ```
 
-Manifest này **chỉ minh họa cấu trúc**; image `registry.example.com` không phải artifact có thật của lab, không apply nguyên trạng.
+This manifest is **structural only**; `registry.example.com` is not a real lab artifact, so do not apply it as-is.
 
-### 10.1. Một Pod mới sẽ có gate mới
+### 10.1. Every New Pod Receives New Gates
 
-Deployment controller tạo Pod từ template. Khi Pod đã được giải phóng gate và chạy, bản **Pod template của Deployment vẫn chứa gate**. Nếu Pod ấy bị xóa hoặc controller tạo thêm replica, **Pod mới cũng nhận gate**. Vì vậy controller phụ trách gate phải xử lý **từng Pod mới**, không chỉ giải phóng một lần cho cả Deployment.
+The Deployment controller stamps out Pods from its template. Even after an existing Pod clears its gate and runs, the **Deployment Pod template still lists the gate**. If that Pod is deleted or the controller scales up, **each replacement Pod spawns with the gate**. Thus a gate controller must reconcile **every new Pod**, not clear the Deployment once.
 
-Sửa trực tiếp gate của Pod không làm `Deployment.spec.template` tự đổi. Để dừng yêu cầu gate với các Pod tương lai, cần cập nhật Pod template qua quy trình release có kiểm soát; không trông chờ patch một Pod đã chạy thay đổi cách tạo replica sau này.
+Clearing gates on a live Pod never edits `Deployment.spec.template`. To stop gating future Pods, update the Pod template via a controlled release rather than expecting a Pod patch to alter future replicas.
 
-### 10.2. RollingUpdate có thể đứng nếu không giải phóng gate
+### 10.2. RollingUpdates Stall Until Gates Clear
 
-Khi một Deployment thay image hoặc template, Pod mới có thể Pending vì gate. Nếu Pod mới không được schedule:
+When a Deployment updates its image or template, new Pods stay Pending while gated. Until new Pods schedule:
 
-- Nó không đạt Ready/Available.
-- `maxSurge` có thể tạo thêm Pod nhưng không có thêm capacity phục vụ.
-- Controller Deployment không hoàn tất rollout theo mong muốn, tùy `maxUnavailable` và tình trạng Pod cũ.
-- `kubectl rollout status` có thể chờ đến khi timeout ở client; Deployment còn có thể báo `ProgressDeadlineExceeded` nếu vượt ngưỡng tiến độ của nó.
+- They never reach Ready/Available.
+- `maxSurge` creates extra Pods without adding serving capacity.
+- The Deployment rollout stalls per `maxUnavailable` and old Pod status.
+- `kubectl rollout status` can time out client-side; the Deployment can also report `ProgressDeadlineExceeded`.
 
-**Giải pháp đúng:** xem lý do gate chưa được gỡ, trạng thái gate controller và thời gian chờ. Đừng sửa `maxUnavailable` để “bỏ qua” bước phê duyệt hoặc xóa toàn bộ Pod cũ khi Pod mới còn gated.
+**Right fix:** inspect why gates aren't cleared, check gate controller health, and monitor wait duration. Never raise `maxUnavailable` to "skip" approvals or wipe out old Pods while new Pods are still gated.
 
-### 10.3. Job và CronJob cũng chịu tác động
+### 10.3. Impact on Jobs and CronJobs
 
-Job có Pod template gắn scheduling gate sẽ tạo Pod chưa được lập lịch; Job có thể chưa tiến triển, dù đối tượng Job đã được tạo thành công. Với CronJob, các lượt lịch mới có thể tiếp tục tạo Job có Pod gated, làm tăng số object chờ nếu không kiểm soát `concurrencyPolicy`, `startingDeadlineSeconds`, deadline và retention.
+A Job whose Pod template includes a scheduling gate spawns unscheduled Pods; the Job makes no progress even though the Job object exists. For CronJobs, new scheduled runs continue spawning gated Jobs, piling up waiting objects unless `concurrencyPolicy`, `startingDeadlineSeconds`, deadlines, and history limits are tuned.
 
-Không dùng scheduling gate để giả làm hàng đợi công việc nghiệp vụ. Nếu mục tiêu là hàng đợi batch có thứ tự, cần thiết kế queue, Job controller và dữ liệu xử lý cho phù hợp. Gate chỉ kiểm soát **điểm bắt đầu scheduling của từng Pod**.
+Never abuse scheduling gates as a general business job queue. If you need ordered batch queueing, design proper queues, Job controllers, and data pipelines. Gates control **only when individual Pods become eligible for scheduling**.
 
-## 11. Tương tác với scheduler, node resources và volumes
+## 11. Interactions With the Scheduler, Node Resources, and Volumes
 
-### 11.1. Gate không sửa ràng buộc node
+### 11.1. Gates Do Not Relax Node Constraints
 
-Sau khi gate được gỡ, scheduler vẫn đánh giá:
+Once gates are cleared, the scheduler still checks:
 
-- `requests.cpu` và `requests.memory` so với node allocatable và Pod đã được gán.
-- `nodeSelector`, required node affinity và những ràng buộc topology.
-- Taints/tolerations, Pod affinity/anti-affinity và topology spread.
-- Volume binding/topology, node readiness và những plugin scheduling khác.
+- `requests.cpu` and `requests.memory` against node allocatable and already-bound Pods.
+- `nodeSelector`, required node affinity, and topology constraints.
+- Taints/tolerations, Pod affinity/anti-affinity, and topology spread.
+- Volume binding/topology, node readiness, and enabled scheduling plugins.
 
-Nếu sau khi gỡ gate Pod báo `0/3 nodes are available: Insufficient cpu`, đó là **lỗi capacity thật**, không còn là lỗi gate. Hãy kiểm tra resource requests, node pools, cluster autoscaler và quota theo đúng nguyên nhân.
+If a Pod reports `0/3 nodes are available: Insufficient cpu` after its gate clears, that is a **real capacity shortage**, no longer a gate issue. Investigate requests, node pools, Cluster Autoscaler, and quotas.
 
-### 11.2. Gate không tự bảo vệ hoặc đặt chỗ tài nguyên
+### 11.2. Gates Do Not Reserve Resources
 
-Pod chưa được schedule không có nghĩa node đã dành CPU/RAM cho nó. Những Pod khác có thể được gán vào các node đang rảnh trong thời gian gate còn tồn tại. Khi gate được gỡ, tài nguyên có thể đã hết; scheduler vẫn từ chối cho tới khi có capacity.
+An unscheduled gated Pod reserves zero CPU/RAM on nodes. Other Pods can claim free node resources while the gate remains active. Once cleared, capacity may be gone and the scheduler rejects placement until capacity frees up.
 
-**Nếu ứng dụng cần reservation thực sự**, phải có hệ thống reservation/resource management đảm bảo phù hợp, không dùng một gate đơn lẻ làm cam kết “chắc chắn còn chỗ”.
+**If your app requires guaranteed reservations**, implement a real reservation/capacity-management system rather than relying on a bare gate as a "slot guarantee."
 
-Pod có gate **vẫn là một object API** và có thể chịu quota tạo Pod hoặc các quy tắc admission; đừng dùng scheduling gate để vượt ResourceQuota.
+A gated Pod **still exists as an API object**, so it counts toward Pod `ResourceQuota` and admission rules; never try to bypass `ResourceQuota` with scheduling gates.
 
-### 11.3. Tránh vòng chờ với PVC
+### 11.3. Avoiding Deadlocks With PVCs
 
-Ví dụ một StorageClass dùng `volumeBindingMode: WaitForFirstConsumer`. Việc chọn/provision volume có thể cần thông tin node khi scheduler xử lý Pod.
+Suppose a StorageClass uses `volumeBindingMode: WaitForFirstConsumer`. Volume selection/provisioning waits for node selection during scheduling.
 
-Nếu đặt một gate với ý nghĩa **“chỉ gỡ khi PVC đã bind trước scheduling”**, quá trình có thể bị kẹt:
+If you configure a gate to **"clear only once the PVC is Bound before scheduling"**, both sides wait on each other:
 
 ```text
-Gate controller chờ PVC Bound
+Gate controller waits for PVC Bound
              ↓
-PVC WaitForFirstConsumer chờ lựa chọn node của scheduler
+WFFC PVC waits for scheduler node choice
              ↓
-Scheduler chưa chạy vì Pod còn schedulingGate
+Scheduler skips Pod because schedulingGate remains
              ↓
-Không bước nào tiến triển
+Neither side makes progress
 ```
 
-Muốn dùng gate với storage, hãy hiểu rõ **thứ tự phụ thuộc** giữa controller ngoài, PV/PVC, scheduler và CSI. Thường phải gỡ gate ở thời điểm các điều kiện ngoài thực sự đã đạt, còn bước bind topology-dependent được để scheduler thực hiện sau đó.
+When pairing gates with storage, map the **dependency order** between external controllers, PV/PVC, scheduler, and CSI carefully. Normally, gates clear once external prerequisites finish, leaving topology-dependent volume binding to the scheduler afterward.
 
-## 12. Bảng lỗi và runbook chẩn đoán
+## 12. Error Table and Diagnostic Runbook
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 | --- | --- | --- |
-| `STATUS=SchedulingGated` kéo dài | Còn gate, chưa có actor gỡ | Xem `spec.schedulingGates`, owner, controller status, audit |
-| `phase=Pending`, không có node, không có `FailedScheduling` | Có scheduling gate hoặc scheduler chưa cập nhật status | Đọc spec gates, `PodScheduled` condition và Events |
-| Gỡ một gate nhưng Pod vẫn Pending | Còn gate khác | Liệt kê tất cả gate, không xóa nhầm của controller khác |
-| Gỡ hết gate nhưng vẫn Pending | Scheduler giờ không tìm node hoặc chưa kịp xử lý | Đọc `FailedScheduling`, constraints, requests, node readiness |
-| `kubectl patch` báo không được thêm gate | Pod đã tồn tại, API chỉ hỗ trợ gỡ | Tạo Pod mới với gate hoặc sửa template cho Pods tương lai |
-| JSON Patch `test failed` | Index thay đổi, một controller khác đã gỡ gate | Đọc lại Pod, dùng test theo tên và retry có kiểm soát |
-| Pod có nodeName, `ImagePullBackOff` | Lỗi image/registry sau scheduling | Kiểm tra image, Secrets, network và Events |
-| Pod có nodeName, `FailedMount` | Kubelet/CSI/Secret/PVC lỗi | Kiểm tra Pod Events và nguồn volume |
-| Rollout Deployment không tiến triển | Pod mới bị gate hoặc không thể schedule/Ready | Kiểm tra ReplicaSet/Pod template, gate controller, rollout conditions |
-| Job Pending, không có Pod Running | Pod template có gate hoặc thiếu node | Đọc Pod con, Job active/deadline, Events |
-| Đã gỡ gate nhưng Service vẫn không có endpoint | Pod chưa được schedule/chưa Ready hoặc selector sai | Kiểm tra PodScheduled, container Ready, labels, EndpointSlice |
-| Gate controller bị offline | Không có actor gỡ gate | Kiểm tra controller Deployment/logs/leader election và cảnh báo |
-| Pod tạo mới lại có gate dù bản cũ đã gỡ | Gate vẫn nằm trong Pod template của Deployment/Job | Cập nhật template nếu chính sách thay đổi, hoặc controller tiếp tục xử lý Pod mới |
-| Pod tạo bị API từ chối | Admission, RBAC, field schema hoặc quota | Lỗi trực tiếp của `apply`; chưa phải lỗi scheduling |
+| Prolonged `STATUS=SchedulingGated` | Gate remains, no actor cleared it | Inspect `spec.schedulingGates`, owner, controller health, audit logs |
+| `phase=Pending`, no node, no `FailedScheduling` | Gate present or scheduler hasn't updated status yet | Read spec gates, `PodScheduled` condition, Events |
+| Cleared one gate yet Pod stays Pending | Another gate remains | List all gates; never delete another controller's gate |
+| Cleared all gates yet Pod stays Pending | Scheduler now finds no eligible node or hasn't processed yet | Inspect `FailedScheduling`, constraints, requests, node readiness |
+| `kubectl patch` says adding gate forbidden | Pod already exists; API allows removal only | Recreate Pod with gates or fix template for future Pods |
+| JSON Patch `test failed` | Array index shifted; another controller patched concurrently | Re-read Pod, test by name, retry safely |
+| Bound Pod (`nodeName` set) with `ImagePullBackOff` | Post-scheduling image/registry failure | Check image, Secrets, network, Events |
+| Bound Pod (`nodeName` set) with `FailedMount` | Kubelet/CSI/Secret/PVC issue | Check Pod Events and volume state |
+| Deployment rollout stalled | New Pods gated or failing to schedule/become Ready | Check ReplicaSet/Pod template, gate controller, rollout conditions |
+| Pending Job with no Running Pods | Job Pod template has gate or nodes lack capacity | Check child Pods, Job deadlines, Events |
+| Gates cleared yet Service has no endpoints | Pod unscheduled/NotReady or selector mismatch | Check `PodScheduled`, container Ready, labels, EndpointSlice |
+| Gate controller offline | No actor clearing gates | Inspect controller Deployment, logs, leader election, alerts |
+| Newly created Pod carries gate again after old Pod cleared | Gate remains in Deployment/Job Pod template | Update template if policy changed, or ensure controller watches new Pods |
+| Pod creation rejected by API | Admission, RBAC, field schema, or quota | Direct `apply` failure; not a scheduling error |
 
-### 12.1. Quy trình kiểm tra không thay đổi cluster
+### 12.1. Non-Destructive Inspection Workflow
 
 ```bash
 kubectl config current-context
 kubectl -n scheduling-gate-lab get pods -o wide
 
-# Spec + status + events của Pod
+# Pod spec + status + events
 kubectl -n scheduling-gate-lab describe pod gated-demo
 kubectl -n scheduling-gate-lab get pod gated-demo -o yaml
 kubectl -n scheduling-gate-lab get events \
   --sort-by=.metadata.creationTimestamp
 
-# Các yếu tố môi trường (cần quyền tương ứng)
+# Cluster context (per permissions)
 kubectl get nodes -o wide
 kubectl -n scheduling-gate-lab get resourcequotas,limitranges
 kubectl -n scheduling-gate-lab get pvc
 ```
 
-Đối với Deployment thật, dùng các tên tương ứng:
+For real Deployments, substitute actual names:
 
 ```bash
-# Thay <namespace> và <deployment-name> bằng giá trị thực tế
+# Replace <namespace> and <deployment-name> with actual values
 kubectl -n <namespace> describe deployment <deployment-name>
 kubectl -n <namespace> rollout status deployment/<deployment-name>
 kubectl -n <namespace> get replicasets
 kubectl -n <namespace> get pods -o wide
 ```
 
-Những token trong dấu `<...>` là **placeholder**; không chạy nguyên văn trong shell. Lệnh `get ... -o yaml` có thể lộ thông tin cấu hình/tên Secret tham chiếu, nên kiểm tra trước khi chia sẻ ra ngoài tổ chức.
+Tokens inside `<...>` are **placeholders**; never run them literally. `get ... -o yaml` can reveal configuration details or Secret names—review before sharing outside your organization.
 
-### 12.2. Ba tình huống minh họa
+### 12.2. Three Illustrative Scenarios
 
-**Tình huống A — Pod bị SchedulingGated và không xuất hiện Events thiếu tài nguyên.** Kiểm tra còn gate nào, bên nào chịu trách nhiệm, điều kiện bên ngoài đã hoàn tất chưa. Không sửa nodeSelector để “giúp Pod chạy” khi scheduler chưa bắt đầu.
+**Scenario A — Pod shows `SchedulingGated` with zero resource-shortage Events.** Inspect remaining gates, owning actors, and whether external checks completed. Never edit `nodeSelector` to "unblock" a Pod before the scheduler has even started.
 
-**Tình huống B — Hai gate đã gỡ, nhưng giờ Pod báo `FailedScheduling: Insufficient memory`.** Đây là **bước chuyển trạng thái hợp lý**: scheduler đã bắt đầu đánh giá node và phát hiện hạn chế thật. Cần xử lý request/capacity, quota và node placement, không thêm gate lại.
+**Scenario B — Both gates cleared, and now the Pod reports `FailedScheduling: Insufficient memory`.** This is a **valid state transition**: the scheduler began evaluating nodes and surfaced a real capacity bottleneck. Fix requests/capacity, quotas, or placement instead of re-adding gates.
 
-**Tình huống C — Một Deployment liên tục thiếu Available replicas sau rollout.** Pod template chứa gate nhưng gate controller chỉ xử lý Pod ban đầu, bỏ sót Pod được ReplicaSet tạo sau đó. Cần sửa controller theo hướng watch/reconcile **mọi Pod mới** có gate, định danh bằng UID và làm thao tác idempotent.
+**Scenario C — A Deployment continuously lacks Available replicas after rollout.** The Pod template contains a gate, yet the gate controller only handled initial Pods and missed replacement Pods spawned by ReplicaSets. Fix the controller to watch/reconcile **every new gated Pod**, keying by UID and patching idempotently.
 
-## 13. Checklist vận hành và thiết kế gate production
+## 13. Production Gate Design and Operations Checklist
 
-1. **Rõ mục tiêu:** gate chặn bước nào cần hoàn thành trước scheduling, không lẫn với readiness hay giới hạn tài nguyên node.
-2. **Rõ owner:** mỗi gate có tên hợp lệ, controller phụ trách và điều kiện gỡ cụ thể.
-3. **Tạo gate từ đầu:** Pod spec ban đầu hoặc mutating admission có kiểm soát; không chờ tạo Pod rồi mới thêm gate.
-4. **Gỡ một chiều:** chỉ xóa đúng gate đã hoàn thành; dùng patch an toàn với cập nhật đồng thời.
-5. **Rõ RBAC:** controller có quyền cần thiết nhưng không được patch Pod vô hạn ngoài phạm vi; dùng admission để kiểm soát field/actor khi cần.
-6. **Có metric và deadline vận hành:** theo dõi số Pod gated/thời gian gated, cảnh báo kẹt và quy trình can thiệp.
-7. **Kiểm tra phụ thuộc:** tránh vòng chờ với PVC `WaitForFirstConsumer` hoặc controller khác đang chờ scheduler.
-8. **Đo capacity sau gate:** CPU/memory requests, taints, affinity, volume topology vẫn được đánh giá khi scheduler bắt đầu.
-9. **Tương thích workload controller:** Pods mới từ Deployment/Job/CronJob cũng phải được gate controller xử lý.
-10. **Không coi gate là security boundary độc lập:** kết hợp admission, quyền patch, audit và quy trình phê duyệt.
-11. **Kiểm tra rollout:** gate kéo dài làm Pod chưa Ready/Available, ảnh hưởng Deployment progress deadline và SLO.
-12. **Diễn tập failure:** controller offline, race patch, gỡ một phần gate, node hết capacity và cluster autoscaler chưa kịp bổ sung.
+1. **Clear purpose:** gates block pre-scheduling prerequisites, distinct from readiness or node resource limits.
+2. **Clear ownership:** every gate has a valid qualified name, owning controller, and explicit clear criteria.
+3. **Attach upfront:** declare on initial Pod spec or controlled mutating admission; never expect to add gates post-creation.
+4. **One-way removal:** delete only completed gates using concurrency-safe patches.
+5. **Tight RBAC:** grant controllers only needed permissions without unconstrained `patch pods` across unrelated scopes; enforce admission field/actor checks where needed.
+6. **Metrics and operational deadlines:** track gated Pod counts/wait times, alert on stuck Pods, and document intervention procedures.
+7. **Check dependencies:** avoid deadlocks with `WaitForFirstConsumer` PVCs or controllers waiting on the scheduler.
+8. **Size post-gate capacity:** CPU/memory requests, taints, affinity, and volume topology still apply once scheduling begins.
+9. **Controller compatibility:** ensure gate controllers reconcile new Pods spawned by Deployments, Jobs, and CronJobs.
+10. **Not a standalone security boundary:** pair with admission, patch restrictions, auditing, and approval workflows.
+11. **Rollout awareness:** prolonged gates delay Ready/Available counts, impacting Deployment progress deadlines and SLOs.
+12. **Failure drills:** test controller downtime, concurrent patch races, partial gate clearing, node exhaustion, and autoscaler lag.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `spec.schedulingGates` nằm ở cấp nào của Pod và có tác dụng gì với scheduler?
-2. Một Pod có `status.phase=Pending`. Vì sao chỉ giá trị này chưa đủ để kết luận đang thiếu CPU?
-3. Pod có hai gate, chỉ một gate được gỡ. Scheduler có được bắt đầu xếp lịch bình thường không?
-4. Có thể thêm gate vào một Pod đã tạo, hoặc đưa Pod đã chạy về trạng thái gated bằng patch không?
-5. `PodScheduled=False, reason=SchedulingGated` khác gì với `PodScheduled=False, reason=Unschedulable` và Events `FailedScheduling`?
-6. Gỡ gate có bảo đảm Pod lập tức Running và Ready không? Những bước nào vẫn có thể thất bại?
-7. Scheduling gate và readiness gate khác nhau về thời điểm và tác động tới Service thế nào?
-8. Một Pod bị gate, tại sao thường chưa có Events “Insufficient cpu” dù node đang thiếu tài nguyên?
-9. Scheduling gate có tự giữ sẵn CPU/RAM hoặc GPU cho Pod không?
-10. Vì sao dùng gate chờ PVC Bound có thể gây deadlock với `WaitForFirstConsumer`?
-11. Vì sao controller chỉ gỡ gate cho một Pod ban đầu là chưa đủ khi Deployment tạo Pod thay thế?
-12. Tại sao người có `patch pods` cần được kiểm soát quyền cẩn thận, dù chỉ định gỡ gate?
-13. Hai controller gỡ các gate khác nhau gần như đồng thời. Nên xử lý nguy cơ thay đổi vị trí phần tử trong array thế nào?
-14. Pod đã được gán node rồi xuất hiện `ImagePullBackOff`. Đây còn là vấn đề scheduling gate không?
-15. Khi thiết kế gate có ý nghĩa phê duyệt bảo mật, vì sao cần cả admission/RBAC/audit chứ không chỉ đặt tên gate?
+1. Where does `spec.schedulingGates` live on a Pod, and how does it affect the scheduler?
+2. A Pod shows `status.phase=Pending`. Why is that insufficient to conclude CPU is exhausted?
+3. A Pod has two gates, and only one has been cleared. Can normal scheduling begin?
+4. Can you add a gate to an existing Pod, or patch a running Pod back into a gated state?
+5. How does `PodScheduled=False, reason=SchedulingGated` differ from `PodScheduled=False, reason=Unschedulable` and `FailedScheduling` Events?
+6. Does clearing all gates guarantee the Pod immediately becomes Running and Ready? Which steps can still fail?
+7. How do scheduling gates and readiness gates differ in timing and Service impact?
+8. Why does a gated Pod usually show no `Insufficient cpu` Events even when nodes are out of CPU?
+9. Do scheduling gates reserve CPU, RAM, or GPUs for the waiting Pod?
+10. Why can a gate waiting for a PVC to become `Bound` deadlock with `WaitForFirstConsumer`?
+11. Why isn't clearing the gate on an initial Pod enough when a Deployment recreates Pods?
+12. Why must `patch pods` permissions be tightly governed even if intended only for gate removal?
+13. Two controllers clear different gates nearly simultaneously. How should you guard against shifted array indices?
+14. A Pod has a node assigned and hits `ImagePullBackOff`. Is this still a scheduling gate problem?
+15. When designing a gate representing security approval, why are admission/RBAC/audit needed beyond the gate name?
 
-**Gợi ý đáp án:** (1) `Pod.spec.schedulingGates`; ngăn scheduler thực hiện xếp lịch khi danh sách chưa trống. (2) Pending có thể do gate, do scheduling fail hoặc kubelet chưa khởi chạy container. (3) Không. (4) Không; chỉ được gỡ gate sau khi tạo. (5) Gated là cố ý chưa bắt đầu, Unschedulable là scheduler không tìm được node phù hợp. (6) Không; còn scheduler, kubelet, image, volume, network và readiness. (7) Scheduling gate chặn gán node, readiness gate tác động Pod Ready sau khi được chạy. (8) Scheduler chưa thử node vì gate. (9) Không. (10) PVC có thể cần scheduler chọn node mới được bind. (11) Mỗi Pod mới nhận gate từ template. (12) RBAC patch Pod không giới hạn theo field; cần policy và actor rõ ràng. (13) Đọc lại Pod, patch có `test` hoặc cơ chế concurrency có kiểm soát rồi retry idempotent. (14) Không; đó là giai đoạn kubelet sau scheduling. (15) Gate là tín hiệu, không tự xác minh ai được phép gỡ.
+**Suggested Answers:** (1) `Pod.spec.schedulingGates`; prevents the scheduler from evaluating the Pod while non-empty. (2) Pending can reflect gates, scheduling failures, or kubelet not yet starting containers. (3) No. (4) No; gates can only be removed post-creation. (5) Gated means intentionally not started yet; Unschedulable means the scheduler tried and found no eligible node. (6) No; scheduler, kubelet, image pull, volumes, networking, and readiness can still fail. (7) Scheduling gates block node assignment; readiness gates block Pod Ready after startup. (8) Scheduler hasn't evaluated nodes yet due to gates. (9) No. (10) The PVC needs the scheduler to pick a node before binding. (11) Every new Pod inherits gates from the template. (12) RBAC `patch pods` is not field-scoped; policies and strict actors are needed. (13) Re-read Pod, patch with `test` or concurrency controls, and retry idempotently. (14) No; that is a post-scheduling kubelet stage. (15) Gates are signals only and do not verify who is authorized to clear them.
 
-**Ghi nhớ:** **Scheduling gate nói “chưa được bắt đầu xếp lịch”; `FailedScheduling` nói “đã thử nhưng chưa tìm được node phù hợp”.** Hãy kiểm tra **`spec.schedulingGates` → `PodScheduled` condition → `spec.nodeName` → Events → kubelet/container/readiness** theo đúng thứ tự. Gate chỉ nên được gỡ khi điều kiện ngoài đã được xác minh; sau khi gate trống, mọi ràng buộc về CPU, memory, node, taint và volume vẫn phải được scheduler đáp ứng để Pod có thể chạy và phục vụ traffic.
+**Takeaways:** **Scheduling gates mean "not cleared to start scheduling yet"; `FailedScheduling` means "tried and found no eligible node."** Inspect **`spec.schedulingGates` → `PodScheduled` condition → `spec.nodeName` → Events → kubelet/container/readiness** in order. Clear gates only after external prerequisites are verified; once the gate list is empty, all CPU, memory, node, taint, and volume constraints still must pass for the Pod to run and serve traffic.

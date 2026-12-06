@@ -1,38 +1,38 @@
-# Kết hợp nhiều resource để mô tả một thành phần hạ tầng
+# Combining Multiple Resources to Describe an Infrastructure Component
 
-Terraform mô tả hạ tầng bằng các block khai báo. Một thành phần hạ tầng thực tế thường gồm nhiều tài nguyên có quan hệ với nhau: máy chủ cần subnet và security group; subnet thuộc về một VPC; đường đi ra Internet cần internet gateway, route table và association. Khi kết hợp các resource thành một cấu hình thống nhất, Terraform có thể xây dựng đồ thị phụ thuộc, xác định thứ tự tạo và cập nhật tài nguyên, rồi trình bày thay đổi trong kế hoạch triển khai.
+Terraform describes infrastructure using declarative blocks. A real-world infrastructure component usually consists of multiple interrelated resources: a server needs a subnet and security group; a subnet belongs to a VPC; outbound Internet access needs an internet gateway, route table, and association. When resources are combined into a unified configuration, Terraform can build a dependency graph, determine the order to create and update resources, and present changes in a deployment plan.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, resource là đơn vị khai báo và quản lý tài nguyên trên nền tảng đích. Bài thuộc chương **Tài nguyên và nguồn dữ liệu**, tập trung vào cách ghép nhiều resource để mô tả một thành phần hạ tầng hoàn chỉnh, cách thể hiện quan hệ giữa chúng và cách kiểm tra kế hoạch trước khi áp dụng.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, a resource is the unit for declaring and managing resources on the target platform. This lesson belongs to the **Resources and Data Sources** chapter and focuses on combining multiple resources to describe a complete infrastructure component, expressing relationships between them, and inspecting the plan before applying.
 
-## 1. Từ tài nguyên đơn lẻ đến thành phần hạ tầng
+## 1. From individual resources to an infrastructure component
 
-Một resource block mô tả một đối tượng mà provider có thể tạo, đọc, cập nhật hoặc xóa. Ví dụ, trên AWS, `aws_vpc` mô tả mạng ảo, `aws_subnet` mô tả subnet, `aws_security_group` mô tả nhóm quy tắc mạng và `aws_instance` mô tả máy ảo EC2.
+A resource block describes one object that a provider can create, read, update, or delete. For example, on AWS, `aws_vpc` describes a virtual network, `aws_subnet` describes a subnet, `aws_security_group` describes a group of network rules, and `aws_instance` describes an EC2 virtual machine.
 
-Một máy chủ ứng dụng có thể cần các thành phần sau:
+An application server may require the following components:
 
-| Thành phần | Resource minh họa | Vai trò |
+| Component | Illustrative resource | Role |
 |---|---|---|
-| Mạng ảo | `aws_vpc` | Tạo phạm vi mạng riêng |
-| Subnet | `aws_subnet` | Đặt tài nguyên vào một vùng địa chỉ và Availability Zone |
-| Internet gateway | `aws_internet_gateway` | Kết nối VPC với Internet |
-| Route table | `aws_route_table`, `aws_route` | Xác định đường đi của lưu lượng mạng |
-| Route association | `aws_route_table_association` | Gắn route table với subnet |
-| Security group | `aws_security_group` và các rule | Kiểm soát lưu lượng vào và ra |
-| Máy chủ | `aws_instance` | Chạy workload ứng dụng |
+| Virtual network | `aws_vpc` | Creates a private network scope |
+| Subnet | `aws_subnet` | Places resources in an address range and Availability Zone |
+| Internet gateway | `aws_internet_gateway` | Connects the VPC to the Internet |
+| Route table | `aws_route_table`, `aws_route` | Defines network traffic paths |
+| Route association | `aws_route_table_association` | Attaches the route table to a subnet |
+| Security group | `aws_security_group` and rules | Controls inbound and outbound traffic |
+| Server | `aws_instance` | Runs the application workload |
 
-Các resource trên có thể được khai báo trong nhiều tệp `.tf` thuộc cùng một module. Terraform ghép chúng thành một cấu hình duy nhất; tên tệp như `network.tf`, `compute.tf` hay `security.tf` chỉ giúp tổ chức mã nguồn.
+These resources can be declared across multiple `.tf` files within the same module. Terraform merges them into a single configuration; filenames such as `network.tf`, `compute.tf`, or `security.tf` simply organize the source code.
 
-Một thành phần hạ tầng được mô tả tốt cần thể hiện rõ:
+A well-described infrastructure component should clearly express:
 
-- Những tài nguyên nào thuộc thành phần đó.
-- Mỗi tài nguyên phụ thuộc vào tài nguyên nào.
-- Các giá trị định danh như VPC ID, subnet ID và security group ID được truyền ra sao.
-- Những tham số nào cần người dùng cung cấp.
-- Kết quả nào cần công bố cho module khác hoặc người vận hành.
+- Which resources belong to that component.
+- Which resources each resource depends on.
+- How identifier values such as VPC ID, subnet ID, and security group ID are passed along.
+- Which parameters the user must supply.
+- Which results need to be published to other modules or operators.
 
-## 2. Resource block và địa chỉ tài nguyên
+## 2. Resource blocks and resource addresses
 
-Cú pháp cơ bản của một resource:
+Basic syntax of a resource:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -44,22 +44,22 @@ resource "aws_vpc" "main" {
 }
 ```
 
-Trong đó:
+Where:
 
-- `resource` khai báo một tài nguyên được Terraform quản lý.
-- `aws_vpc` là resource type do AWS provider cung cấp.
-- `main` là tên định danh cục bộ trong module.
-- Phần thân block chứa các thuộc tính cấu hình của tài nguyên.
+- `resource` declares a resource managed by Terraform.
+- `aws_vpc` is the resource type provided by the AWS provider.
+- `main` is the local identifier name in the module.
+- The block body contains the resource's configuration attributes.
 
-Địa chỉ của resource trong root module là `aws_vpc.main`. Nếu resource nằm trong module con, địa chỉ đầy đủ có thể có dạng `module.network.aws_vpc.main`. Địa chỉ này giúp Terraform nhận diện đối tượng trong state và trong kế hoạch thay đổi.
+The resource address in the root module is `aws_vpc.main`. If the resource is inside a child module, the full address may look like `module.network.aws_vpc.main`. This address enables Terraform to identify the object in state and in change plans.
 
-Tên định danh cục bộ nên mô tả vai trò, ví dụ `main`, `public`, `web`, `logs`. Không nên đặt tên khó hiểu hoặc trùng lặp trong cùng module. Resource type phụ thuộc provider; cùng một khái niệm hạ tầng có thể có cách khai báo khác nhau giữa AWS, Azure, Google Cloud và các nền tảng khác.
+Local identifier names should describe their role, such as `main`, `public`, `web`, or `logs`. Avoid cryptic names or duplicates within the same module. Resource types depend on the provider; the same infrastructure concept can be declared differently across AWS, Azure, Google Cloud, and other platforms.
 
-## 3. Quan hệ giữa các resource tạo thành đồ thị phụ thuộc
+## 3. Relationships between resources form a dependency graph
 
-Terraform phân tích các tham chiếu trong cấu hình để xây dựng dependency graph. Khi một resource dùng thuộc tính của resource khác, Terraform hiểu rằng tài nguyên được tham chiếu phải sẵn sàng trước khi hoàn tất thao tác phụ thuộc.
+Terraform analyzes references in the configuration to build a dependency graph. When one resource uses an attribute of another resource, Terraform understands that the referenced resource must be ready before completing the dependent operation.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -72,9 +72,9 @@ resource "aws_subnet" "public" {
 }
 ```
 
-`aws_subnet.public` tham chiếu `aws_vpc.main.id`, vì vậy Terraform biết subnet phụ thuộc vào VPC. Không cần tự chỉ định thứ tự tạo bằng số thứ tự tệp hay thứ tự block trong mã.
+`aws_subnet.public` references `aws_vpc.main.id`, so Terraform knows the subnet depends on the VPC. You do not need to manually specify creation order using file numbering or block ordering in code.
 
-Đồ thị phụ thuộc của thành phần mạng mẫu có thể hình dung như sau:
+The dependency graph of the sample network component can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -99,15 +99,15 @@ flowchart TD
     SG --> RULE
     SUBNET --> EC2
     SG --> EC2
-    ROUTE -. "phụ thuộc vận hành bổ sung" .-> EC2
-    ASSOC -. "phụ thuộc vận hành bổ sung" .-> EC2
+    ROUTE -. "additional operational dependency" .-> EC2
+    ASSOC -. "additional operational dependency" .-> EC2
 ```
 
-Các mũi tên thể hiện quan hệ cần thiết trong ví dụ. Một số phụ thuộc được thể hiện bằng tham chiếu thuộc tính; một số phụ thuộc vận hành có thể không xuất hiện trực tiếp trong biểu thức và cần được xem xét riêng.
+The arrows show the required relationships in the example. Some dependencies are expressed via attribute references; some operational dependencies may not appear directly in expressions and must be considered separately.
 
-### 3.1. Phụ thuộc ngầm định qua tham chiếu
+### 3.1. Implicit dependencies via references
 
-Đây là cách ưu tiên để mô tả quan hệ. Ví dụ, subnet cần VPC ID:
+This is the preferred way to express relationships. For example, a subnet needs a VPC ID:
 
 ```hcl
 resource "aws_subnet" "public" {
@@ -117,15 +117,15 @@ resource "aws_subnet" "public" {
 }
 ```
 
-Tham chiếu `aws_vpc.main.id` tạo dependency edge từ VPC đến subnet. Terraform có thể tạo VPC trước, lấy ID rồi dùng ID đó khi tạo subnet.
+Referencing `aws_vpc.main.id` creates a dependency edge from the VPC to the subnet. Terraform can create the VPC first, retrieve its ID, and use that ID when creating the subnet.
 
-Tham chiếu cũng giúp cấu hình linh hoạt. Nếu VPC được thay thế hoặc ID thay đổi, Terraform đánh giá lại các resource sử dụng ID đó và lập kế hoạch phù hợp.
+References also make configurations flexible. If the VPC is replaced or its ID changes, Terraform re-evaluates resources using that ID and plans accordingly.
 
-### 3.2. Phụ thuộc tường minh bằng depends_on
+### 3.2. Explicit dependencies with depends_on
 
-Có trường hợp hai resource có quan hệ vận hành nhưng resource phụ thuộc không tham chiếu trực tiếp thuộc tính của resource còn lại. Khi đó, có thể dùng `depends_on` để khai báo phụ thuộc tường minh.
+There are cases where two resources have an operational relationship, yet the dependent resource does not directly reference an attribute of the other. In those situations, you can use `depends_on` to declare an explicit dependency.
 
-Ví dụ, máy chủ sử dụng subnet và security group bằng tham chiếu, nhưng không trực tiếp tham chiếu route table association. Nếu mục tiêu triển khai yêu cầu association hoàn tất trước khi tạo máy chủ, có thể khai báo:
+For instance, the server references the subnet and security group directly, but does not directly reference the route table association. If the deployment goal requires the association to complete before creating the server, you can declare:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -142,13 +142,13 @@ resource "aws_instance" "web" {
 }
 ```
 
-`depends_on` yêu cầu Terraform hoàn tất route và association trước khi thực hiện resource instance. Đây là các điều kiện vận hành của đường mạng nhưng không được biểu diễn bằng thuộc tính trực tiếp của instance. Chỉ thêm phụ thuộc tường minh khi có quan hệ thực sự mà Terraform không thể suy ra từ các tham chiếu. Dùng quá nhiều `depends_on` có thể làm đồ thị khó hiểu và hạn chế khả năng thực thi song song.
+`depends_on` instructs Terraform to complete the route and association before executing the instance resource. These are operational conditions of the network path that are not represented by direct attributes on the instance. Only add explicit dependencies when a genuine relationship exists that Terraform cannot infer from references. Overusing `depends_on` can make the graph harder to understand and limit parallel execution.
 
-## 4. Phân biệt resource và data source khi ghép thành phần
+## 4. Distinguishing resources and data sources when composing components
 
-Resource dùng để quản lý vòng đời của một đối tượng hạ tầng. Data source dùng để đọc thông tin từ đối tượng hoặc dịch vụ hiện có mà cấu hình cần tham khảo.
+A resource manages the lifecycle of an infrastructure object. A data source reads information from an existing object or service that the configuration needs to consult.
 
-Ví dụ, một module có thể tạo VPC mới nhưng đọc danh sách Availability Zone đang khả dụng từ AWS:
+For example, a module might create a new VPC while reading the list of available Availability Zones from AWS:
 
 ```hcl
 data "aws_availability_zones" "available" {
@@ -156,7 +156,7 @@ data "aws_availability_zones" "available" {
 }
 ```
 
-Sau đó dùng kết quả để chọn Availability Zone cho subnet:
+And then use the result to select an Availability Zone for the subnet:
 
 ```hcl
 resource "aws_subnet" "public" {
@@ -166,9 +166,9 @@ resource "aws_subnet" "public" {
 }
 ```
 
-Cú pháp tham chiếu data source là `data.<data_source_type>.<name>.<attribute>`. Data source không tạo hoặc sở hữu đối tượng được đọc; nó truy vấn thông tin cần thiết để cấu hình resource.
+The syntax for referencing a data source is `data.<data_source_type>.<name>.<attribute>`. A data source does not create or own the read object; it queries the information needed to configure resources.
 
-Một ví dụ khác là tra cứu AMI có sẵn theo bộ lọc thay vì viết cứng ID của image:
+Another example is looking up an existing AMI by filter instead of hard-coding the image ID:
 
 ```hcl
 data "aws_ami" "ubuntu" {
@@ -192,7 +192,7 @@ data "aws_ami" "ubuntu" {
 }
 ```
 
-Resource máy chủ có thể dùng AMI ID do data source trả về:
+The server resource can use the AMI ID returned by the data source:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -201,17 +201,17 @@ resource "aws_instance" "web" {
 }
 ```
 
-Bộ lọc trên minh họa cách tìm image Ubuntu 24.04 x86_64 do chủ sở hữu image chính thức phát hành. Kết quả phụ thuộc region, thời điểm truy vấn và image còn khả dụng hay không. Khi cần triển khai lặp lại với image bất biến, có thể truyền AMI ID đã được phê duyệt qua input variable hoặc kiểm soát kết quả tra cứu theo quy trình của nhóm.
+The filters above illustrate finding an Ubuntu 24.04 x86_64 image published by the official image owner. Results depend on the region, query time, and image availability. When repeatable deployments with immutable images are required, pass an approved AMI ID via an input variable or control lookup results through your team's workflow.
 
-Data source thường được đọc trong giai đoạn plan nếu các tham số truy vấn đã biết. Nếu truy vấn phụ thuộc vào giá trị chỉ có sau khi apply, Terraform có thể trì hoãn việc đọc đến giai đoạn apply. Dữ liệu đã đọc được ghi nhận trong state để Terraform sử dụng trong quá trình đánh giá.
+Data sources are typically read during the plan phase if query parameters are known. If a query depends on values only available after apply, Terraform can defer reading until the apply phase. Read data is recorded in state for Terraform to use during evaluation.
 
-## 5. Ví dụ tổng hợp: mạng công khai và máy chủ ứng dụng
+## 5. Comprehensive example: public network and application server
 
-Ví dụ dưới đây kết hợp nhiều resource thành một thành phần hạ tầng gồm VPC, public subnet, Internet Gateway, route table, security group và EC2 instance. Data source cung cấp Availability Zone và AMI. Ví dụ dùng AWS provider; cần có thông tin xác thực AWS phù hợp và quyền tạo các tài nguyên tương ứng.
+The example below combines multiple resources into an infrastructure component consisting of a VPC, public subnet, Internet Gateway, route table, security group, and EC2 instance. Data sources supply the Availability Zone and AMI. The example uses the AWS provider; valid AWS credentials and permissions to create the corresponding resources are required.
 
-### 5.1. Cấu trúc tệp
+### 5.1. File structure
 
-Có thể tổ chức module như sau:
+You can organize the module as follows:
 
 ```text
 terraform-web/
@@ -226,11 +226,11 @@ terraform-web/
 └── outputs.tf
 ```
 
-Terraform đọc các tệp `.tf` trong cùng một module như một cấu hình thống nhất. Việc tách tệp theo chức năng giúp người đọc tìm phần cấu hình dễ hơn, nhưng không tạo ra ranh giới thực thi riêng.
+Terraform reads all `.tf` files in the same module as a single unified configuration. Splitting files by function helps readers find sections easily, without creating separate execution boundaries.
 
-### 5.2. Khai báo Terraform và provider
+### 5.2. Declaring Terraform and provider
 
-Tệp `versions.tf`:
+File `versions.tf`:
 
 ```hcl
 terraform {
@@ -245,7 +245,7 @@ terraform {
 }
 ```
 
-Tệp `providers.tf`:
+File `providers.tf`:
 
 ```hcl
 provider "aws" {
@@ -253,11 +253,11 @@ provider "aws" {
 }
 ```
 
-Ràng buộc provider giúp nhóm kiểm soát dải phiên bản tương thích. Tệp `.terraform.lock.hcl` do `terraform init` tạo ra nên được commit để ghi nhận lựa chọn provider và checksum đã được xác nhận.
+Provider constraints help teams control compatible version ranges. The `.terraform.lock.hcl` file generated by `terraform init` should be committed to record the verified provider selection and checksums.
 
-### 5.3. Khai báo input variables
+### 5.3. Declaring input variables
 
-Tệp `variables.tf`:
+File `variables.tf`:
 
 ```hcl
 variable "region" {
@@ -307,11 +307,11 @@ variable "instance_type" {
 }
 ```
 
-`http_ingress_cidr` không có default để người triển khai phải chỉ định dải mạng được phép truy cập. Với môi trường thật, hãy chọn CIDR phù hợp với chính sách truy cập; không mở cổng quản trị cho toàn Internet.
+`http_ingress_cidr` has no default so the deployer must specify the allowed network range. In real environments, choose a CIDR matching your access policy; do not open administrative ports to the entire Internet.
 
-### 5.4. Đọc dữ liệu nền tảng và chuẩn hóa tên, tag
+### 5.4. Reading platform data and standardizing names and tags
 
-Tệp `data-sources.tf`:
+File `data-sources.tf`:
 
 ```hcl
 data "aws_availability_zones" "available" {
@@ -339,7 +339,7 @@ data "aws_ami" "ubuntu" {
 }
 ```
 
-Tệp `locals.tf`:
+File `locals.tf`:
 
 ```hcl
 locals {
@@ -357,11 +357,11 @@ locals {
 }
 ```
 
-Data source đọc thông tin nền tảng hiện có. Local value chuẩn hóa tên và tag để nhiều resource dùng chung. Hai thành phần này giúp tránh lặp lại biểu thức và giảm sự khác biệt giữa các resource thuộc cùng một thành phần hạ tầng.
+Data sources read existing platform information. Local values standardize names and tags shared across resources. Together, these two parts avoid repeating expressions and reduce discrepancies between resources in the same infrastructure component.
 
-### 5.5. Tạo VPC, subnet và đường ra Internet
+### 5.5. Creating the VPC, subnet, and Internet route
 
-Tệp `network.tf`:
+File `network.tf`:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -413,17 +413,17 @@ resource "aws_route_table_association" "public" {
 }
 ```
 
-Quan hệ được thể hiện qua tham chiếu:
+Relationships are expressed through references:
 
-- Subnet, Internet Gateway và route table cùng tham chiếu `aws_vpc.main.id`, nên phụ thuộc VPC.
-- Route tham chiếu route table ID và internet gateway ID, nên phụ thuộc cả hai.
-- Association tham chiếu subnet ID và route table ID, nên Terraform tạo subnet và route table trước khi gắn association.
+- The subnet, Internet Gateway, and route table all reference `aws_vpc.main.id`, so they depend on the VPC.
+- The route references the route table ID and internet gateway ID, so it depends on both.
+- The association references the subnet ID and route table ID, so Terraform creates the subnet and route table before attaching the association.
 
-Route `0.0.0.0/0` gửi lưu lượng IPv4 không khớp route cụ thể nào qua Internet Gateway. Một subnet có route này thường được gọi là public subnet; việc gán public IP cho instance và quy tắc security group vẫn cần được cấu hình riêng.
+The `0.0.0.0/0` route sends IPv4 traffic that does not match a more specific route through the Internet Gateway. A subnet with this route is commonly called a public subnet; public IP assignment for instances and security group rules still must be configured separately.
 
-### 5.6. Tạo security group và quy tắc lưu lượng
+### 5.6. Creating the security group and traffic rules
 
-Tệp `security.tf`:
+File `security.tf`:
 
 ```hcl
 resource "aws_security_group" "web" {
@@ -453,13 +453,13 @@ resource "aws_vpc_security_group_egress_rule" "outbound" {
 }
 ```
 
-Security group thuộc VPC và các rule tham chiếu security group ID. Quy tắc ingress chỉ cho phép HTTP trên cổng 80 từ CIDR được truyền vào. Quy tắc egress trong ví dụ cho phép lưu lượng IPv4 đi ra; môi trường thật có thể giới hạn đích và giao thức theo nhu cầu.
+The security group belongs to the VPC and the rules reference the security group ID. The ingress rule allows HTTP on port 80 only from the provided CIDR. The egress rule in the example allows outbound IPv4 traffic; real environments can restrict destinations and protocols as needed.
 
-Tách từng rule thành resource riêng giúp quản lý từng quy tắc độc lập và tránh trộn lẫn nhiều cách quản lý rule cho cùng một security group. Không nên đồng thời khai báo các rule tương đương bằng nhiều cơ chế khác nhau nếu chúng có thể xung đột quyền sở hữu.
+Separating each rule into its own resource allows managing each rule independently and avoids mixing multiple rule management mechanisms on the same security group. Do not declare equivalent rules simultaneously using multiple mechanisms if they can conflict over ownership.
 
-### 5.7. Tạo máy chủ và thể hiện phụ thuộc vận hành
+### 5.7. Creating the server and expressing operational dependencies
 
-Tệp `compute.tf`:
+File `compute.tf`:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -479,13 +479,13 @@ resource "aws_instance" "web" {
 }
 ```
 
-Instance tham chiếu AMI data source, subnet và security group, do đó Terraform suy ra các phụ thuộc tương ứng. `depends_on` bổ sung yêu cầu đợi route mặc định và route table association hoàn tất trước khi tạo instance, vì các điều kiện mạng này không được biểu diễn bằng thuộc tính trực tiếp của instance.
+The instance references the AMI data source, subnet, and security group, so Terraform infers those dependencies. `depends_on` adds a requirement to wait for the default route and route table association to finish before creating the instance, since those network conditions are not represented by direct attributes on the instance.
 
-Ví dụ chưa cài ứng dụng hoặc cấu hình web server bên trong máy. Có thể bổ sung user data, image tùy chỉnh hoặc một resource triển khai khác tùy mục tiêu thực hành. Không nên coi việc tạo EC2 instance là đồng nghĩa ứng dụng đã sẵn sàng phục vụ.
+The example does not yet install an application or configure a web server inside the machine. You can add user data, a custom image, or another deployment resource depending on your practice goals. Do not equate creating an EC2 instance with the application being ready to serve traffic.
 
-### 5.8. Công bố thông tin cần thiết
+### 5.8. Publishing necessary information
 
-Tệp `outputs.tf`:
+File `outputs.tf`:
 
 ```hcl
 output "vpc_id" {
@@ -509,11 +509,11 @@ output "web_public_ip" {
 }
 ```
 
-Output công bố các định danh và kết quả cần dùng sau triển khai. Nếu module này được gọi từ module cha, module cha có thể tham chiếu output bằng `module.<module_name>.<output_name>`. Không cần công bố mọi thuộc tính của mọi resource; chỉ nên đưa ra giao diện đầu ra phục vụ nhu cầu tích hợp.
+Outputs publish identifiers and results needed after deployment. If this module is called from a parent module, the parent module can reference outputs via `module.<module_name>.<output_name>`. You do not need to publish every attribute of every resource; only expose the output interface required for integration.
 
-## 6. Kiểm tra cấu hình và đọc dependency graph
+## 6. Validating configuration and reading the dependency graph
 
-Sau khi tạo các tệp, chạy các lệnh từ thư mục root module:
+After creating the files, run these commands from the root module directory:
 
 ```shell
 terraform fmt -recursive
@@ -522,43 +522,43 @@ terraform validate
 terraform plan -var="http_ingress_cidr=203.0.113.10/32"
 ```
 
-CIDR `203.0.113.10/32` trong lệnh là địa chỉ dành cho tài liệu và minh họa; thay bằng địa chỉ hoặc dải mạng được phép truy cập trong môi trường thực tế. Không dùng địa chỉ ví dụ này như một nguồn truy cập thực.
+The CIDR `203.0.113.10/32` in the command is an address reserved for documentation and illustration; replace it with the address or network range permitted in your actual environment. Do not use this example address as a real traffic source.
 
-Các lệnh có mục đích khác nhau:
+Each command has a distinct purpose:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `terraform fmt -recursive` | Chuẩn hóa định dạng tệp cấu hình |
-| `terraform init` | Khởi tạo thư mục làm việc và tải provider/module |
-| `terraform validate` | Kiểm tra cấu trúc và tính hợp lệ của cấu hình |
-| `terraform plan` | Tính toán và hiển thị thay đổi dự kiến |
+| `terraform fmt -recursive` | Standardize formatting of configuration files |
+| `terraform init` | Initialize the working directory and download providers/modules |
+| `terraform validate` | Check configuration structure and validity |
+| `terraform plan` | Compute and display proposed changes |
 
-Có thể xuất dependency graph bằng:
+You can export the dependency graph with:
 
 ```shell
 terraform graph
 ```
 
-Lệnh trả về biểu diễn đồ thị ở định dạng DOT. Có thể lưu kết quả ra tệp và dùng công cụ hỗ trợ DOT để hiển thị. Khi đọc đồ thị, tập trung vào các quan hệ quan trọng: VPC trước subnet, gateway và route table; route table và gateway trước route; subnet và route table trước association; subnet và security group trước instance.
+The command returns a graph representation in DOT format. You can save the output to a file and use a DOT-capable tool to visualize it. When reading the graph, focus on key relationships: VPC before subnet, gateway, and route table; route table and gateway before route; subnet and route table before association; subnet and security group before instance.
 
-Một kế hoạch tốt cần được review để xác nhận:
+A good plan should be reviewed to verify:
 
-- Tài nguyên nào sẽ được tạo, thay đổi tại chỗ hoặc thay thế.
-- Những tài nguyên nào có thể bị xóa.
-- CIDR, route, cổng mạng và quyền truy cập có đúng dự kiến không.
-- Data source có chọn đúng Availability Zone và AMI không.
-- Các giá trị output có đáp ứng nhu cầu tích hợp không.
-- Không có thay đổi ngoài phạm vi thành phần đang triển khai.
+- Which resources will be created, modified in place, or replaced.
+- Which resources might be deleted.
+- Whether CIDRs, routes, network ports, and access permissions match expectations.
+- Whether data sources selected the right Availability Zone and AMI.
+- Whether output values meet integration needs.
+- That there are no changes outside the scope of the component being deployed.
 
-Chỉ chạy `terraform apply` sau khi đã xem xét kế hoạch và có quyền thực hiện thay đổi. Với môi trường quan trọng, nên lưu plan, review theo quy trình nhóm và áp dụng đúng plan đã được phê duyệt.
+Only run `terraform apply` after reviewing the plan and having authorization to make changes. For important environments, save the plan, review it per team process, and apply the exact approved plan.
 
-## 7. Quản lý nhiều resource có kiểm soát
+## 7. Managing multiple resources in a controlled way
 
-### 7.1. Dùng count hoặc for_each khi có nhiều tài nguyên cùng loại
+### 7.1. Using count or for_each for multiple resources of the same type
 
-Nếu cần tạo nhiều resource có cấu trúc tương tự, có thể dùng `for_each` hoặc `count` thay vì sao chép nhiều block. `for_each` phù hợp khi mỗi đối tượng có khóa định danh ổn định; `count` phù hợp khi số lượng là một chỉ số và vị trí phần tử có ý nghĩa phù hợp.
+If you need to create multiple resources with similar structure, use `for_each` or `count` rather than duplicating blocks. `for_each` fits when each object has a stable identifier key; `count` fits when quantity is an index and element position makes sense.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "subnet_definitions" {
@@ -583,71 +583,71 @@ resource "aws_subnet" "private" {
 }
 ```
 
-Mỗi phần tử map tạo một instance resource có địa chỉ dạng `aws_subnet.private["app-a"]`. Dùng khóa ổn định giúp Terraform nhận diện đúng tài nguyên khi thêm hoặc bỏ một phần tử. Nếu thay đổi khóa, Terraform có thể xem đó là một instance khác và đề xuất thay thế địa chỉ resource tương ứng.
+Each map entry creates a resource instance with an address like `aws_subnet.private["app-a"]`. Using stable keys helps Terraform recognize the right resource when adding or removing an entry. If you change a key, Terraform may treat it as a different instance and propose replacing the corresponding resource address.
 
-### 7.2. Tránh xung đột giữa các resource cùng quản lý một đối tượng
+### 7.2. Avoiding conflicts between resources managing the same object
 
-Mỗi tài nguyên thực tế nên có một địa chỉ quản lý rõ ràng trong state. Không khai báo hai resource độc lập cùng cố quản lý một đối tượng từ xa, vì state và thao tác cập nhật có thể xung đột.
+Each real-world resource should have one clear management address in state. Do not declare two independent resources attempting to manage the same remote object, because state and update operations will conflict.
 
-Với AWS security group, cần chọn một cách quản lý rule nhất quán. Ví dụ này dùng resource rule độc lập `aws_vpc_security_group_ingress_rule` và `aws_vpc_security_group_egress_rule`; không thêm cùng quy tắc bằng inline `ingress` hoặc `egress` trong `aws_security_group`.
+With AWS security groups, choose a consistent way to manage rules. This example uses standalone rule resources `aws_vpc_security_group_ingress_rule` and `aws_vpc_security_group_egress_rule`; do not add the same rules using inline `ingress` or `egress` blocks inside `aws_security_group`.
 
-Khi cần nhập một tài nguyên đã tồn tại vào Terraform, hãy dùng quy trình import phù hợp thay vì tạo một resource block mới rồi kỳ vọng Terraform tự nhận diện tài nguyên đó. Import gắn đối tượng từ xa vào địa chỉ resource trong state; sau đó cần điều chỉnh cấu hình để phản ánh trạng thái mong muốn.
+When you need to bring an existing resource into Terraform, use the proper import workflow instead of creating a new resource block and expecting Terraform to recognize that resource automatically. Importing binds the remote object to a resource address in state; afterward, adjust the configuration to reflect the desired state.
 
-### 7.3. Thay đổi cấu trúc có thể dẫn tới thay thế tài nguyên
+### 7.3. Structural changes can cause resource replacement
 
-Không phải mọi thuộc tính đều có thể cập nhật tại chỗ. Một số thay đổi làm provider yêu cầu thay thế resource. Khi đó, plan thường hiển thị thao tác destroy/create hoặc create/destroy tùy thuộc quy tắc và lifecycle.
+Not every attribute can be updated in place. Some changes cause the provider to require resource replacement. In that case, the plan usually displays destroy/create or create/destroy actions depending on rules and lifecycle settings.
 
-Trước khi áp dụng, hãy xem:
+Before applying, check:
 
-- Địa chỉ resource bị thay thế.
-- Thuộc tính nào gây ra thay thế.
-- Resource phụ thuộc nào cũng có thể bị ảnh hưởng.
-- Khả năng mất dữ liệu hoặc gián đoạn dịch vụ.
-- Cách bảo vệ dữ liệu và phương án khôi phục.
+- Which resource address is being replaced.
+- Which attribute triggers the replacement.
+- Which dependent resources may also be affected.
+- Potential data loss or service disruption.
+- Data protection measures and recovery options.
 
-Không dùng `create_before_destroy` một cách máy móc. Lifecycle rule này có thể giúp giảm gián đoạn trong một số tình huống, nhưng không phải tài nguyên nào cũng cho phép tồn tại đồng thời hai đối tượng cùng tên hoặc cùng địa chỉ định danh.
+Do not apply `create_before_destroy` mechanically. This lifecycle rule can reduce downtime in some scenarios, but not every resource allows two objects with the same name or identifier to exist simultaneously.
 
-## 8. Lỗi thường gặp khi kết hợp nhiều resource
+## 8. Common errors when combining multiple resources
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Resource không tìm thấy thuộc tính được tham chiếu | Sai resource type, tên định danh hoặc thuộc tính | Đối chiếu provider schema và địa chỉ resource |
-| Subnet tạo thất bại | CIDR không thuộc VPC, bị chồng lấn hoặc Availability Zone không hợp lệ | Kiểm tra dải mạng, vùng khả dụng và region |
-| Route không tạo được | Gateway hoặc route table không thuộc cùng VPC, hoặc tham chiếu sai ID | Kiểm tra quan hệ giữa VPC, gateway và route table |
-| Instance không có kết nối dự kiến | Thiếu route, public IP, rule phù hợp hoặc association | Kiểm tra toàn bộ đường đi và security group |
-| Terraform báo dependency cycle | Các resource tham chiếu lẫn nhau tạo vòng phụ thuộc | Tách cấu hình và loại bỏ tham chiếu vòng |
-| Data source không tìm thấy kết quả | Bộ lọc không khớp hoặc dữ liệu không có trong region | Kiểm tra filter, owner, region và quyền đọc |
-| Plan đề xuất thay thế nhiều tài nguyên | Thay đổi thuộc tính bất biến hoặc thay đổi địa chỉ resource | Đọc lý do replacement và đánh giá tác động dây chuyền |
-| Nhiều block cùng quản lý một rule | Trộn inline rule và standalone rule | Chọn một cơ chế quản lý nhất quán |
+| Resource cannot find referenced attribute | Wrong resource type, identifier name, or attribute | Check provider schema and resource address |
+| Subnet creation fails | CIDR not within VPC, overlapping, or invalid Availability Zone | Check network ranges, availability zones, and region |
+| Route cannot be created | Gateway or route table not in the same VPC, or wrong ID referenced | Check relationships between VPC, gateway, and route table |
+| Instance lacks expected connectivity | Missing route, public IP, proper rule, or association | Inspect the entire network path and security group |
+| Terraform reports a dependency cycle | Resources reference each other forming a circular dependency | Split configuration and eliminate circular references |
+| Data source returns no results | Filter mismatch or data absent in region | Verify filters, owner, region, and read permissions |
+| Plan proposes replacing many resources | Immutable attribute changed or resource address changed | Read the replacement reason and assess cascading impact |
+| Multiple blocks manage the same rule | Mixing inline rules and standalone rules | Choose one consistent management mechanism |
 
-Khi lỗi xuất hiện, đọc thông báo đầu tiên và lần theo dependency graph. Một resource thất bại có thể khiến nhiều resource phụ thuộc không thể tiếp tục, nhưng nguyên nhân gốc thường nằm ở tài nguyên nền tảng hoặc giá trị đầu vào trước đó.
+When an error occurs, read the first error message and trace the dependency graph. One failing resource can prevent multiple dependent resources from continuing, though the root cause usually lies in a foundational resource or earlier input value.
 
-## 9. Nguyên tắc thiết kế một thành phần hạ tầng
+## 9. Principles for designing an infrastructure component
 
-- Chia resource theo vai trò hạ tầng, ví dụ network, security và compute.
-- Dùng tham chiếu thuộc tính để thể hiện phụ thuộc trực tiếp; chỉ dùng `depends_on` cho quan hệ ẩn thực sự cần thiết.
-- Dùng data source để tra cứu thông tin có sẵn, resource để quản lý vòng đời đối tượng.
-- Dùng local value để chuẩn hóa tên, tag và biểu thức dùng chung.
-- Dùng input variable cho những quyết định mà người triển khai cần kiểm soát.
-- Dùng output value để công bố định danh hoặc kết quả cần tích hợp.
-- Giữ cách quản lý state nhất quán; không để nhiều resource cùng sở hữu một đối tượng từ xa.
-- Review plan để phát hiện thay thế, xóa hoặc mở rộng quyền truy cập ngoài dự kiến.
-- Kiểm tra cấu hình bằng `terraform fmt`, `terraform validate`, `terraform plan` và xem graph khi cần phân tích phụ thuộc.
+- Organize resources by infrastructure role, such as network, security, and compute.
+- Use attribute references to express direct dependencies; only use `depends_on` for genuinely necessary hidden relationships.
+- Use data sources to look up existing data, and resources to manage object lifecycles.
+- Use local values to standardize names, tags, and shared expressions.
+- Use input variables for decisions the deployer needs to control.
+- Use output values to publish identifiers or results needed for integration.
+- Keep state management consistent; never let multiple resources own the same remote object.
+- Review plans to catch unexpected replacements, deletions, or broadened access permissions.
+- Validate configurations with `terraform fmt`, `terraform validate`, `terraform plan`, and inspect the graph when analyzing dependencies.
 
 ## Checklist
 
-- [ ] Đã xác định thành phần hạ tầng và liệt kê các resource cần có.
-- [ ] Mỗi resource có tên định danh rõ nghĩa và duy nhất trong module.
-- [ ] Các quan hệ giữa resource được thể hiện bằng tham chiếu thuộc tính.
-- [ ] `depends_on` chỉ dùng cho phụ thuộc ẩn có lý do cụ thể.
-- [ ] Data source được dùng để đọc dữ liệu có sẵn, không nhầm với resource tạo mới.
-- [ ] Các CIDR, route, subnet và security group rule phù hợp thiết kế mạng.
-- [ ] Không có hai resource cùng quản lý một đối tượng hoặc rule.
-- [ ] Output chỉ công bố thông tin cần thiết cho module cha hoặc người vận hành.
-- [ ] Dependency graph không có vòng phụ thuộc.
-- [ ] Plan đã được review trước khi apply.
+- [ ] Identified the infrastructure component and listed required resources.
+- [ ] Each resource has a meaningful, unique identifier name within the module.
+- [ ] Relationships between resources are expressed via attribute references.
+- [ ] `depends_on` is only used for hidden dependencies with a specific reason.
+- [ ] Data sources are used to read existing data, not confused with creating new resources.
+- [ ] CIDRs, routes, subnets, and security group rules match the network design.
+- [ ] No two resources manage the same object or rule.
+- [ ] Outputs only publish information needed by parent modules or operators.
+- [ ] Dependency graph contains no dependency cycles.
+- [ ] Plan has been reviewed before apply.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform Language: Resources](https://developer.hashicorp.com/terraform/language/resources)
 - [Terraform Language: Data Sources](https://developer.hashicorp.com/terraform/language/data-sources)

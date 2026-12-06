@@ -1,24 +1,24 @@
-# Đọc hướng dẫn nâng cấp Terraform và thay đổi schema của provider
+# Reading Terraform upgrade guides and provider schema changes
 
-Nâng cấp Terraform hoặc provider có thể thay đổi cách cấu hình được phân tích, cách provider đọc state và những hành động Terraform đề xuất trong plan. Một thay đổi phiên bản tưởng như nhỏ có thể làm xuất hiện thuộc tính bị loại bỏ, kiểu dữ liệu mới, mặc định khác, resource cần thay thế hoặc yêu cầu chuyển đổi state. Vì vậy, cần đọc hướng dẫn nâng cấp của đúng phiên bản, kiểm tra phạm vi thay đổi và thử plan trước khi áp dụng vào môi trường dùng chung.
+Upgrading Terraform or a provider can change how configurations are parsed, how providers read state, and what actions Terraform proposes in plans. A seemingly minor version bump can introduce removed attributes, new data types, different defaults, resources requiring replacement, or state conversion requirements. Therefore, read the upgrade guide for the exact versions involved, check the scope of changes, and test plans before applying to shared environments.
 
-Trong module quản lý hạ tầng bằng Terraform và HCL, cần phân biệt phiên bản Terraform CLI với phiên bản provider. Terraform CLI cung cấp ngôn ngữ, engine lập kế hoạch và định dạng state; provider cung cấp schema cùng logic gọi API cho từng nền tảng. Hai thành phần có lịch phát hành và yêu cầu tương thích riêng, nên cần quản lý và nâng cấp có chủ đích.
+In managing infrastructure with Terraform and HCL, distinguish the Terraform CLI version from provider versions. The Terraform CLI provides the language, planning engine, and state format; providers supply schemas and API-calling logic for each platform. The two components have separate release schedules and compatibility requirements, so they must be managed and upgraded intentionally.
 
-## 1. Phân biệt Terraform CLI và provider version
+## 1. Distinguishing Terraform CLI and provider versions
 
-Terraform CLI là chương trình thực thi các lệnh như init, plan, apply và state. Provider là plugin như AWS, AzureRM, Google hoặc Kubernetes provider, chịu trách nhiệm diễn giải resource/data source và giao tiếp với API tương ứng.
+The Terraform CLI is the executable running commands such as `init`, `plan`, `apply`, and `state`. Providers are plugins such as the AWS, AzureRM, Google, or Kubernetes providers, responsible for interpreting resources/data sources and communicating with their corresponding APIs.
 
-| Thành phần | Khai báo phiên bản | Vai trò | Ví dụ thay đổi khi nâng cấp |
+| Component | Version declaration | Role | Examples of changes on upgrade |
 |---|---|---|---|
-| Terraform CLI | required_version trong block terraform | HCL language, plan engine, state handling và CLI behavior | Thay đổi cú pháp được hỗ trợ, behavior của plan, yêu cầu phiên bản tối thiểu |
-| Provider | required_providers trong block terraform | Resource schema, data source và API integration | Thuộc tính bị deprecated/xóa, kiểu dữ liệu đổi, resource mới hoặc state migration |
-| Module | source và version đối với module registry | Đóng gói cấu hình Terraform | Input/output thay đổi, resource address hoặc provider requirement thay đổi |
+| Terraform CLI | `required_version` in `terraform` block | HCL language, plan engine, state handling, and CLI behavior | Changes in supported syntax, plan behavior, minimum version requirements |
+| Provider | `required_providers` in `terraform` block | Resource schemas, data sources, and API integration | Deprecated/removed attributes, changed data types, new resources, or state migrations |
+| Module | `source` and `version` for registry modules | Packaging Terraform configuration | Changed inputs/outputs, resource addresses, or provider requirements |
 
-Không nên dùng một ràng buộc phiên bản để kiểm soát cả Terraform CLI và provider. required_version giới hạn Terraform CLI; version trong required_providers giới hạn provider. Module registry có quy tắc version riêng, còn module source từ Git có thể được cố định bằng tag hoặc commit.
+Do not use a single version constraint to control both Terraform CLI and providers. `required_version` restricts the Terraform CLI; `version` inside `required_providers` restricts providers. Registry modules have their own versioning rules, while module sources from Git can be pinned with tags or commits.
 
-## 2. Khai báo ràng buộc phiên bản Terraform
+## 2. Declaring Terraform version constraints
 
-Block terraform có thể đặt giới hạn phiên bản CLI mà cấu hình hỗ trợ:
+The `terraform` block can specify the CLI version range supported by the configuration:
 
 ~~~hcl
 terraform {
@@ -26,15 +26,15 @@ terraform {
 }
 ~~~
 
-Ví dụ trên cho phép Terraform từ 1.6.0 trở lên nhưng chưa chấp nhận major version 2.x. Đây là ràng buộc minh họa; dự án cần chọn mức tối thiểu dựa trên tính năng thực sự sử dụng và phiên bản đã kiểm thử.
+The example above allows Terraform from 1.6.0 upward while not yet accepting major version 2.x. This is an illustrative constraint; projects should set the minimum based on features actually used and tested versions.
 
-Ràng buộc phiên bản không cài đặt Terraform CLI và cũng không tự nâng cấp runner. Nếu runner đang dùng phiên bản ngoài phạm vi, Terraform sẽ báo lỗi để người vận hành chọn binary phù hợp.
+Version constraints do not install the Terraform CLI and do not auto-upgrade runners. If a runner uses a version outside the range, Terraform reports an error so the operator selects an appropriate binary.
 
-Nên đồng bộ phiên bản CLI giữa máy phát triển, CI và môi trường vận hành. Nếu mỗi runner dùng một phiên bản khác nhau, kết quả validate/plan có thể khác do thay đổi ngôn ngữ hoặc hành vi giữa các bản phát hành.
+Align CLI versions across development machines, CI, and operational environments. If each runner uses a different version, `validate`/`plan` outcomes can differ due to language or behavioral changes between releases.
 
-## 3. Khai báo ràng buộc phiên bản provider
+## 3. Declaring provider version constraints
 
-Provider được khai báo trong required_providers:
+Providers are declared inside `required_providers`:
 
 ~~~hcl
 terraform {
@@ -47,23 +47,23 @@ terraform {
 }
 ~~~
 
-Ràng buộc ~> 5.0 cho phép các bản phát hành tương thích trong nhánh 5.x theo quy tắc pessimistic constraint. Một ràng buộc hẹp hơn như ~> 5.2.0 giới hạn vào nhánh patch 5.2.x. Có thể dùng khoảng phiên bản như >= 5.0.0, < 6.0.0 hoặc ghim chính xác một bản khi dự án cần kiểm soát chặt.
+The `~> 5.0` constraint allows compatible releases within the 5.x branch per pessimistic constraint rules. A narrower constraint like `~> 5.2.0` restricts to the 5.2.x patch branch. You can use ranges like `>= 5.0.0, < 6.0.0` or pin an exact release when the project needs strict control.
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| = 5.2.1 | Chỉ chấp nhận đúng phiên bản 5.2.1 |
-| >= 5.0.0 | Chấp nhận 5.0.0 trở lên nếu không có giới hạn khác |
-| >= 5.0.0, < 6.0.0 | Chấp nhận trong major version 5 |
-| ~> 5.0 | Chấp nhận các phiên bản 5.x phù hợp quy tắc pessimistic constraint |
-| ~> 5.2.0 | Chấp nhận các bản vá thuộc nhánh 5.2.x |
+| `= 5.2.1` | Accepts only version 5.2.1 |
+| `>= 5.0.0` | Accepts 5.0.0 upward if no other limits apply |
+| `>= 5.0.0, < 6.0.0` | Accepts within major version 5 |
+| `~> 5.0` | Accepts 5.x versions matching pessimistic constraint rules |
+| `~> 5.2.0` | Accepts patches belonging to the 5.2.x branch |
 
-Tránh ràng buộc quá rộng nếu chưa có quy trình kiểm thử và review upgrade. Ràng buộc quá hẹp cũng có thể làm dự án không nhận được bản vá bảo mật hoặc sửa lỗi. Chọn phạm vi cân bằng giữa khả năng cập nhật và mức độ ổn định cần thiết.
+Avoid overly wide constraints without an upgrade testing and review process. Overly narrow constraints can also prevent the project from receiving security patches or bug fixes. Pick a range balancing update flexibility and required stability.
 
-## 4. Vai trò của .terraform.lock.hcl
+## 4. Role of .terraform.lock.hcl
 
-Terraform tạo file .terraform.lock.hcl để ghi lại phiên bản provider đã chọn và checksum của các package provider. File này giúp các lần init tiếp theo cài đúng provider đã được chọn và xác minh package tải về.
+Terraform creates `.terraform.lock.hcl` to record selected provider versions and checksums of provider packages. This file ensures subsequent `init` runs install the chosen provider and verify downloaded packages.
 
-Ví dụ một phần lock file:
+Partial lock file example:
 
 ~~~hcl
 provider "registry.terraform.io/hashicorp/aws" {
@@ -75,69 +75,69 @@ provider "registry.terraform.io/hashicorp/aws" {
 }
 ~~~
 
-Checksum trong ví dụ là minh họa, không phải giá trị hợp lệ để sử dụng. Lock file thực tế được Terraform tạo hoặc cập nhật bằng lệnh init và providers lock.
+Checksums in the example are illustrative, not valid values to use. Real lock files are generated or updated by Terraform via `init` and `providers lock`.
 
-Nên commit .terraform.lock.hcl vào version control cùng cấu hình root module. Khi thành viên khác hoặc CI chạy terraform init, Terraform có thể cài cùng phiên bản provider đã khóa thay vì tự chọn bản mới nhất thỏa constraint.
+Commit `.terraform.lock.hcl` to version control alongside root module configuration. When other team members or CI run `terraform init`, Terraform installs the locked provider version instead of picking the newest version matching constraints on its own.
 
-Lock file không thay thế version constraint. Constraint xác định tập phiên bản được phép; lock file ghi nhận phiên bản cụ thể đã chọn trong tập đó. Lock file cũng không khóa phiên bản Terraform CLI và không phải lock file dành cho module source.
+The lock file does not replace version constraints. Constraints define the set of allowed versions; the lock file records the specific version chosen from that set. The lock file also does not lock the Terraform CLI version and is not a lock file for module sources.
 
-## 5. Khi nào lock file thay đổi?
+## 5. When does the lock file change?
 
-Khi chạy terraform init bình thường, Terraform cố gắng giữ phiên bản provider đã khóa nếu nó vẫn thỏa constraint. Khi thay đổi version constraint hoặc cần chọn bản mới, có thể dùng:
+When running normal `terraform init`, Terraform tries to keep the locked provider version as long as it still satisfies constraints. When changing version constraints or needing to select newer releases, you can run:
 
 ~~~bash
 terraform init -upgrade
 ~~~
 
-Tùy chọn -upgrade yêu cầu Terraform xem xét phiên bản mới nhất thỏa ràng buộc cho các provider và module dependencies. Với provider, lựa chọn mới được ghi vào .terraform.lock.hcl. Vì vậy, hãy xem diff lock file như một phần của pull request, không coi đó là file sinh ra có thể bỏ qua.
+The `-upgrade` option tells Terraform to consider the newest versions satisfying constraints for providers and module dependencies. For providers, new selections are written to `.terraform.lock.hcl`. Therefore, treat the lock file diff as part of the pull request, not as generated boilerplate to ignore.
 
-Nếu chỉ muốn bổ sung checksum cho các nền tảng runner khác nhau, có thể dùng:
+If you only want to add checksums for different runner platforms, use:
 
 ~~~bash
 terraform providers lock -platform=linux_amd64 -platform=darwin_arm64
 ~~~
 
-Lệnh trên truy vấn checksum cho các platform được chỉ định và cập nhật lock file. Chỉ khai báo các nền tảng mà nhóm thực sự cần hỗ trợ. Kiểm tra diff trước khi commit.
+This command queries checksums for the specified platforms and updates the lock file. Only declare platforms the team actually needs to support. Inspect the diff before committing.
 
-## 6. Đọc đúng upgrade guide của provider
+## 6. Reading the right provider upgrade guide
 
-Khi nâng cấp provider, hãy mở tài liệu phát hành và upgrade guide chính thức của provider đó. Chọn đúng đường nâng cấp từ phiên bản đang dùng tới phiên bản mục tiêu. Một upgrade guide có thể được tổ chức theo major version, ví dụ từ 4.x lên 5.x, hoặc theo thay đổi cụ thể trong các bản phát hành.
+When upgrading a provider, open that provider's official release notes and upgrade guide. Choose the exact upgrade path from your current version to the target version. An upgrade guide may be organized by major version—for example from 4.x to 5.x—or by specific changes across releases.
 
-Khi đọc, tập trung vào:
+When reading, focus on:
 
-1. Phiên bản nguồn và phiên bản đích mà hướng dẫn áp dụng.
-2. Yêu cầu phiên bản Terraform CLI tối thiểu.
-3. Các breaking changes và thuộc tính bị loại bỏ.
-4. Thay đổi tên, kiểu hoặc cấu trúc của argument và nested block.
-5. Thay đổi default, computed attribute và behavior của resource.
-6. Resource/data source mới, deprecated hoặc đã bị xóa.
-7. Yêu cầu migration state, import hoặc thay đổi địa chỉ resource.
-8. Các lỗi đã biết, giới hạn API và bước chuẩn bị trước khi apply.
+1. Source and target versions the guide applies to.
+2. Minimum Terraform CLI version requirements.
+3. Breaking changes and removed attributes.
+4. Changes to names, types, or structures of arguments and nested blocks.
+5. Changes to defaults, computed attributes, and resource behavior.
+6. New, deprecated, or removed resources/data sources.
+7. State migration, import, or resource address change requirements.
+8. Known issues, API limits, and preparation steps before applying.
 
-Không chỉ đọc phần release note mới nhất. Nếu nâng qua nhiều major version, cần đọc hướng dẫn của từng major version liên quan hoặc xác nhận provider có hướng dẫn nâng cấp trực tiếp được hỗ trợ. Các bước chuyển đổi trung gian có thể bắt buộc.
+Do not read only the latest release note. When upgrading across multiple major versions, read the guides for each relevant major version or confirm whether the provider supports a direct upgrade path. Intermediate conversion steps may be mandatory.
 
-## 7. Phân biệt breaking change và thay đổi tương thích
+## 7. Distinguishing breaking changes from compatible changes
 
-Không phải mọi thay đổi provider đều buộc sửa HCL. Một bản phát hành có thể bổ sung resource mới hoặc sửa lỗi mà không ảnh hưởng cấu hình hiện có. Breaking change có thể khiến cấu hình cũ không còn hợp lệ hoặc thay đổi hành vi khi apply.
+Not every provider change forces HCL edits. A release may add new resources or fix bugs without affecting existing configurations. Breaking changes can render old configurations invalid or change behavior on `apply`.
 
-| Loại thay đổi | Ví dụ | Việc cần làm |
+| Change type | Example | Required action |
 |---|---|---|
-| Thêm resource/data source | Provider bổ sung loại tài nguyên mới | Có thể dùng khi cần; kiểm tra yêu cầu CLI và quyền API |
-| Deprecated attribute | Thuộc tính cũ vẫn hoạt động nhưng có cảnh báo | Chuyển sang thuộc tính thay thế theo hướng dẫn |
-| Xóa attribute/resource | Schema mới không còn chấp nhận tên cũ | Sửa HCL và kiểm tra mọi module sử dụng |
-| Đổi kiểu dữ liệu | Một giá trị string chuyển sang object/list | Chuyển cấu trúc đầu vào và kiểm tra module interface |
-| Đổi nested block | Block cũ đổi thành argument hoặc block mới | Sửa HCL theo schema mới |
-| Đổi default hoặc computed behavior | Provider áp dụng giá trị mặc định khác | Xem plan để xác định có thay đổi tài nguyên không |
-| State schema migration | Provider thay đổi cách lưu thuộc tính trong state | Kiểm tra hướng dẫn migration, backup và thử trên state copy |
-| Sửa lỗi provider | Bản mới sửa cách đọc hoặc cập nhật API | Plan có thể phát hiện diff mới; review thay đổi thực tế |
+| Added resource/data source | Provider introduces a new resource type | Adopt when needed; verify CLI requirements and API permissions |
+| Deprecated attribute | Old attribute still works with a warning | Switch to the replacement attribute per guidance |
+| Removed attribute/resource | New schema no longer accepts the old name | Update HCL and check all modules using it |
+| Changed data type | A string value becomes an object/list | Convert input structures and check module interfaces |
+| Changed nested block | Old block becomes an argument or new block | Update HCL to match the new schema |
+| Changed default or computed behavior | Provider applies a different default value | Inspect plan to determine if resources change |
+| State schema migration | Provider changes how attributes are stored in state | Check migration guidance, back up, and test on a state copy |
+| Provider bug fix | New release fixes API reads or updates | Plan may surface new diffs; review actual changes |
 
-Một thuộc tính bị deprecated không đồng nghĩa đã bị xóa ngay. Hãy đọc thời điểm và phiên bản loại bỏ được nêu trong hướng dẫn. Không tự suy luận thời hạn từ cảnh báo trong plan.
+A deprecated attribute does not mean it was removed immediately. Read the removal timeline and version specified in the guide. Do not guess deprecation deadlines solely from plan warnings.
 
-## 8. Schema của provider ảnh hưởng tới HCL như thế nào?
+## 8. How provider schemas affect HCL
 
-Schema mô tả những resource type, data source, argument, nested block và thuộc tính mà provider hỗ trợ. Schema cũng mô tả kiểu dữ liệu, thuộc tính bắt buộc/tùy chọn/computed và một số đặc điểm như sensitive.
+A schema describes the resource types, data sources, arguments, nested blocks, and attributes a provider supports. Schemas also specify data types, required/optional/computed properties, and traits such as `sensitive`.
 
-Ví dụ một resource có thể khai báo:
+For example, a resource may be declared as:
 
 ~~~hcl
 resource "aws_instance" "app" {
@@ -151,104 +151,104 @@ resource "aws_instance" "app" {
 }
 ~~~
 
-Nếu phiên bản provider mới thay đổi cấu trúc nested block hoặc tên argument, cấu hình cũ có thể không còn validate. Nếu schema giữ nguyên nhưng provider thay đổi default hoặc logic API, HCL có thể vẫn hợp lệ nhưng plan cho thấy diff.
+If a new provider version alters nested block structure or argument names, the old configuration may fail validation. If the schema stays the same but the provider changes defaults or API logic, HCL may remain valid while `plan` shows diffs.
 
-Có thể xem schema provider đã cài bằng:
+You can inspect installed provider schemas with:
 
 ~~~bash
 terraform providers schema -json
 ~~~
 
-Đầu ra JSON hữu ích để công cụ kiểm tra tự động đọc schema của provider hiện tại. Nó không thay thế upgrade guide, không mô tả đầy đủ mọi breaking change trong release note và không chứng minh cấu hình có thể nâng cấp an toàn.
+JSON output is helpful for automated checks inspecting the current provider's schema. It does not replace upgrade guides, does not document every breaking change in release notes, and does not prove a configuration can upgrade safely.
 
-## 9. Thay đổi schema và state migration
+## 9. Schema changes and state migration
 
-State chứa dữ liệu resource theo cách provider và Terraform sử dụng để nhận diện, refresh và lập kế hoạch. Khi provider thay đổi schema lưu state, provider có thể cung cấp cơ chế chuyển đổi từ state schema cũ sang schema mới.
+State holds resource data in the way providers and Terraform use it to identify, refresh, and plan resources. When a provider changes its state storage schema, the provider may supply a mechanism to convert from the old state schema to the new schema.
 
-Quá trình này thường được provider thực hiện khi Terraform đọc state hoặc refresh resource bằng phiên bản provider mới, tùy implementation và phiên bản. Một số provider có state upgrader để chuyển dữ liệu cũ; một số thay đổi có thể yêu cầu người vận hành thực hiện bước thủ công theo upgrade guide. Nếu provider không thể đọc state cũ, plan có thể thất bại trước khi tạo ra hành động.
+This process is typically executed by the provider when Terraform reads state or refreshes resources with the new provider version, depending on implementation and version. Some providers include state upgraders to convert old data; some changes may require the operator to follow manual steps in the upgrade guide. If a provider cannot read the old state, `plan` can fail before producing actions.
 
-Phân biệt hai loại thay đổi:
+Distinguish two types of changes:
 
-- **Configuration schema:** cấu trúc HCL mà Terraform chấp nhận, gồm argument, nested block và kiểu dữ liệu.
-- **State schema:** cấu trúc dữ liệu đã lưu cho resource instance, gồm schema version và cách provider diễn giải thuộc tính.
+- **Configuration schema:** the HCL structure Terraform accepts, including arguments, nested blocks, and data types.
+- **State schema:** the stored data structure for resource instances, including schema version and how the provider interprets attributes.
 
-HCL hợp lệ không bảo đảm state cũ tự động chuyển đổi được. Ngược lại, state có thể được provider nâng cấp nhưng HCL vẫn cần sửa vì một argument đã bị loại bỏ. Hãy xử lý cả hai lớp theo hướng dẫn chính thức.
+Valid HCL does not guarantee old state converts automatically. Conversely, state may be upgraded by the provider while HCL still needs updates because an argument was removed. Handle both layers per official guidance.
 
-## 10. Kiểm tra phiên bản hiện tại và dependency
+## 10. Checking current versions and dependencies
 
-Trước khi nâng cấp, ghi nhận phiên bản Terraform CLI, provider và module đang được root module sử dụng:
+Before upgrading, record the Terraform CLI, provider, and module versions currently used by the root module:
 
 ~~~bash
 terraform version
 terraform providers
 ~~~
 
-terraform version hiển thị CLI và provider version đã cài trong working directory. terraform providers hiển thị provider requirements và nguồn dependency trong module tree, giúp xác định module nào yêu cầu provider nào.
+`terraform version` shows the CLI and installed provider versions in the working directory. `terraform providers` shows provider requirements and dependency sources across the module tree, helping identify which module requires which provider.
 
-Có thể tìm thêm phiên bản đã chọn trong .terraform.lock.hcl và constraint trong các block required_providers. Với module registry, kiểm tra version được khai báo trong module block; với module Git, kiểm tra ref/tag/commit được cố định.
+You can also inspect selected versions in `.terraform.lock.hcl` and constraints in `required_providers` blocks. For registry modules, check `version` declared in `module` blocks; for Git modules, check pinned refs/tags/commits.
 
-Đừng nâng provider ở một child module riêng lẻ mà không kiểm tra yêu cầu của root module và các module còn lại. Terraform giải quyết provider version ở phạm vi root configuration; nhiều module có thể yêu cầu các constraint khác nhau và không có phiên bản nào thỏa tất cả.
+Do not upgrade a provider in an isolated child module without checking requirements of the root module and remaining modules. Terraform resolves provider versions at the root configuration level; multiple modules may require different constraints with no single version satisfying all.
 
-## 11. Quy trình nâng cấp theo từng bước
+## 11. Step-by-step upgrade workflow
 
-Một quy trình an toàn có thể thực hiện như sau:
+A safe workflow can proceed as follows:
 
-1. Xác định phiên bản Terraform CLI, provider và module hiện tại.
-2. Chọn phiên bản đích dựa trên yêu cầu tính năng, sửa lỗi hoặc bảo mật.
-3. Đọc upgrade guide và release note từ phiên bản đang dùng tới phiên bản đích.
-4. Kiểm tra yêu cầu Terraform CLI tối thiểu và điều chỉnh required_version nếu cần.
-5. Tạo nhánh thay đổi riêng, lưu trạng thái HCL và lock file hiện tại.
-6. Backup state theo quy trình backend và xác minh có thể khôi phục.
-7. Cập nhật version constraint trong required_providers.
-8. Chạy terraform init -upgrade để chọn provider mới và cập nhật lock file.
-9. Sửa HCL theo schema mới và hướng dẫn migration.
-10. Chạy fmt, validate và các kiểm tra module phù hợp.
-11. Tạo plan, đọc kỹ diff, replacement, destroy và thay đổi computed/default.
-12. Thử trên môi trường không production trước khi triển khai production.
-13. Review lock file, plan artifact và phê duyệt trước apply.
-14. Sau apply, xác minh state, resource thực tế và các luồng vận hành quan trọng.
+1. Identify current Terraform CLI, provider, and module versions.
+2. Select target version based on feature, bug-fix, or security needs.
+3. Read upgrade guides and release notes from the current version to the target version.
+4. Check minimum Terraform CLI requirements and adjust `required_version` if needed.
+5. Create a dedicated change branch, preserving current HCL and lock file state.
+6. Back up state per backend procedures and verify recoverability.
+7. Update version constraints in `required_providers`.
+8. Run `terraform init -upgrade` to select the new provider and update the lock file.
+9. Update HCL to match the new schema and migration guidance.
+10. Run `fmt`, `validate`, and appropriate module checks.
+11. Generate a plan and carefully inspect diffs, replacements, destroys, and computed/default changes.
+12. Test in non-production environments before deploying to production.
+13. Review the lock file, plan artifact, and obtain approval before `apply`.
+14. After `apply`, verify state, actual resources, and critical operational flows.
 
-Nếu nâng cả Terraform CLI và provider, nên tách thành các thay đổi có thể review riêng khi có thể. Việc thay đổi đồng thời nhiều thành phần khiến khó xác định nguyên nhân khi validate hoặc plan thất bại.
+If upgrading both Terraform CLI and providers, split them into separately reviewable changes whenever possible. Changing multiple components simultaneously makes it harder to isolate the cause when `validate` or `plan` fails.
 
-## 12. Backup state trước khi nâng cấp
+## 12. Backing up state before upgrading
 
-Trước một nâng cấp có thể làm thay đổi state, hãy dùng cơ chế backup phù hợp với backend. Với state mà CLI có thể truy cập, có thể xuất bản sao:
+Before an upgrade that can modify state, use a backup mechanism suited to your backend. For state accessible via CLI, you can export a copy:
 
 ~~~bash
 terraform state pull > state-before-provider-upgrade.json
 ~~~
 
-File backup có thể chứa password, token, connection string và metadata nhạy cảm. Hãy lưu ở vị trí được mã hóa, giới hạn quyền đọc và không commit vào Git hoặc đưa vào log pipeline. Với remote backend, nên bật versioning hoặc snapshot theo khả năng của dịch vụ và kiểm tra quy trình restore.
+Backup files can contain passwords, tokens, connection strings, and sensitive metadata. Store them in an encrypted location, restrict read access, and never commit them to Git or print them in pipeline logs. For remote backends, enable versioning or snapshots supported by the service and test the restore procedure.
 
-Backup phải gắn với đúng backend, workspace, account và thời điểm. Một file state cũ từ workspace khác không thể dùng thay cho backup của môi trường production. Trước khi migration, cần xác định rõ cách khôi phục và người có quyền thực hiện.
+Backups must match the exact backend, workspace, account, and timestamp. An old state file from a different workspace cannot substitute for a production backup. Before migrating, clarify how recovery works and who has permission to execute it.
 
-## 13. Đọc plan sau khi thay đổi provider
+## 13. Reading the plan after changing providers
 
-Sau khi init với provider mới và sửa HCL, chạy:
+After initializing with the new provider and updating HCL, run:
 
 ~~~bash
 terraform plan -out=provider-upgrade.tfplan
 terraform show provider-upgrade.tfplan
 ~~~
 
-Khi review, phân loại từng thay đổi:
+When reviewing, categorize every change:
 
-- Update tại chỗ do giá trị cấu hình thay đổi.
-- Replacement do thuộc tính mới hoặc schema mới yêu cầu tạo lại resource.
-- Destroy/create do resource type hoặc địa chỉ thay đổi.
-- Diff do default/computed behavior thay đổi trong provider.
-- Giá trị unknown xuất hiện vì dependency hoặc data source được đánh giá muộn.
-- Drift từ hạ tầng thực tế được phát hiện trong quá trình refresh.
+- In-place update due to changed configuration values.
+- Replacement due to a new attribute or schema requiring resource recreation.
+- Destroy/create due to resource type or address changes.
+- Diff due to changed default/computed behavior in the provider.
+- Unknown values appearing because dependencies or data sources are evaluated later.
+- Drift from live infrastructure detected during refresh.
 
-Không mặc định rằng mọi diff xuất hiện sau nâng cấp đều là breaking change. Provider mới có thể sửa lỗi đọc dữ liệu hoặc trả về giá trị chính xác hơn, khiến plan phát hiện drift trước đây chưa được nhận ra. Cần đối chiếu release note, trạng thái cloud và cấu hình mong muốn để xác định nguyên nhân.
+Do not assume every diff appearing after an upgrade is a breaking change. A new provider might fix a bug in reading data or return more accurate values, causing `plan` to surface previously undetected drift. Cross-reference release notes, live cloud state, and desired configuration to determine the cause.
 
-Plan artifact có thể chứa dữ liệu nhạy cảm. Bảo vệ quyền truy cập và áp dụng đúng file plan đã được review; nếu state hoặc cấu hình thay đổi khiến plan không còn hợp lệ, hãy tạo và review plan mới.
+Plan artifacts can contain sensitive data. Protect access permissions and apply the exact reviewed plan file; if state or configuration changes invalidate the plan, generate and review a new plan.
 
-## 14. Xử lý resource bị đổi tên hoặc loại bỏ
+## 14. Handling renamed or removed resources
 
-Khi provider thay đổi resource type hoặc tổ chức module được refactor, cần phân biệt thay đổi địa chỉ Terraform với thay đổi đối tượng thực tế.
+When a provider changes a resource type or module structure is refactored, distinguish Terraform address changes from changes to the actual underlying object.
 
-Nếu chỉ đổi địa chỉ trong cùng state nhưng vẫn là cùng resource type và đối tượng, có thể dùng moved block để Terraform biết mapping địa chỉ cũ sang mới:
+If only changing the address within the same state while keeping the same resource type and object, use a `moved` block so Terraform knows the mapping from old to new address:
 
 ~~~hcl
 moved {
@@ -257,21 +257,21 @@ moved {
 }
 ~~~
 
-Moved block không phải công cụ chuyển resource giữa provider type không tương thích hoặc thay thế state schema. Nếu provider upgrade guide yêu cầu import, state move hoặc migration riêng, hãy làm theo đúng quy trình của provider.
+`moved` blocks are not tools for converting resources across incompatible provider types or replacing state schemas. If the provider upgrade guide requires `import`, state moves, or dedicated migration steps, follow the provider's exact procedure.
 
-Khi resource type bị loại bỏ, không xóa block HCL trước khi hiểu tác động tới state. Xóa block có thể khiến Terraform đề xuất destroy resource. Nếu resource cần được thay thế bằng loại mới, cần có kế hoạch chuyển dữ liệu, import hoặc cutover phù hợp và review plan của cả hai phía.
+When a resource type is removed, do not delete the HCL block before understanding state impact. Deleting the block can cause Terraform to propose destroying the resource. If the resource must be replaced with a new type, plan data migration, imports, or cutover properly and review plans on both sides.
 
-## 15. Nâng cấp provider qua major version
+## 15. Upgrading providers across major versions
 
-Major version thường là điểm có khả năng chứa breaking change cao hơn, nhưng không nên giả định mọi major version đều có cùng mức độ ảnh hưởng. Hãy đọc upgrade guide tương ứng và nâng theo lộ trình được provider hỗ trợ.
+Major versions generally carry a higher likelihood of breaking changes, though you should not assume every major version has identical impact. Read the corresponding upgrade guide and upgrade along the path supported by the provider.
 
-Ví dụ, nếu dự án đang ở provider 4.x và muốn lên 6.x, có thể cần xử lý thay đổi của 5.x trước khi chuyển sang 6.x. Nếu hướng dẫn cho phép nâng trực tiếp, vẫn cần kiểm tra điều kiện migration và các bước trung gian được nêu.
+For example, if a project is on provider 4.x and wants to move to 6.x, you may need to address 5.x changes before moving to 6.x. Even if the guide allows a direct jump, verify migration preconditions and documented intermediate steps.
 
-Không chỉ đổi constraint từ ~> 4.0 sang ~> 6.0 rồi apply ngay. Trước hết, cập nhật HCL theo từng breaking change, chạy init -upgrade trong nhánh riêng, review lock file và plan ở môi trường thử nghiệm. Nếu một major version yêu cầu phiên bản Terraform CLI mới, cần nâng CLI theo lộ trình tương thích.
+Do not simply change a constraint from `~> 4.0` to `~> 6.0` and apply immediately. First update HCL for breaking changes, run `init -upgrade` on a separate branch, and review the lock file and plan in a test environment. If a major version requires a newer Terraform CLI version, upgrade the CLI along a compatible path first.
 
-## 16. Kiểm thử và kiểm soát trong CI/CD
+## 16. Testing and controls in CI/CD
 
-Pipeline nâng cấp nên tái lập được và dùng cùng dependency selection đã review:
+Upgrade pipelines should be reproducible and use reviewed dependency selections:
 
 ~~~bash
 terraform fmt -check -recursive
@@ -279,60 +279,60 @@ terraform init -backend=false
 terraform validate
 ~~~
 
-Các lệnh trên là bước kiểm tra cú pháp và schema mà không khởi tạo backend. Để tạo plan có state thực, hãy dùng một job hoặc working directory được cấp quyền và khởi tạo đúng backend:
+These commands check syntax and schemas without initializing a backend. To generate plans against real state, use an authorized job or working directory and initialize the proper backend:
 
 ~~~bash
 terraform init
 terraform plan -out=upgrade.tfplan
 ~~~
 
-Không dùng init -backend=false như thay thế cho việc kiểm tra backend hoặc plan production. Nếu cùng working directory chuyển từ kiểm tra không backend sang plan với backend thực, hãy khởi tạo lại backend theo quy trình dự án và xác minh đúng workspace/state trước khi plan.
+Do not treat `init -backend=false` as a substitute for checking backends or production plans. If the same working directory switches from backendless validation to planning with a real backend, reinitialize the backend per project procedures and verify the right workspace/state before planning.
 
-Các kiểm tra nên bao gồm:
+Checks should include:
 
-- Terraform CLI version đúng required_version.
-- Provider version được khóa trong .terraform.lock.hcl.
-- Provider/module requirements không xung đột.
-- HCL được format và validate.
-- Plan không có destroy/replacement ngoài dự kiến.
-- Integration test hoặc acceptance test cho resource quan trọng.
-- Kiểm tra quyền IAM, endpoint, kết nối và health check sau triển khai.
-- Plan artifact gắn với commit và được bảo vệ.
+- Terraform CLI version satisfies `required_version`.
+- Provider versions are locked in `.terraform.lock.hcl`.
+- Provider/module requirements do not conflict.
+- HCL is formatted and validated.
+- Plan shows no unexpected destroys/replacements.
+- Integration or acceptance tests for critical resources.
+- Verification of IAM permissions, endpoints, connectivity, and health checks post-deployment.
+- Plan artifacts tied to commits and protected.
 
-Khi CI chạy trên nhiều hệ điều hành hoặc kiến trúc, lock file cần có checksum cho các platform được hỗ trợ. Dùng terraform providers lock với danh sách platform rõ ràng thay vì để từng runner tự sửa lock file ngoài review.
+When CI runs across multiple OSes or architectures, the lock file needs checksums for all supported platforms. Use `terraform providers lock` with an explicit platform list rather than letting individual runners edit the lock file outside review.
 
-## 17. Chiến lược rollback khi nâng cấp thất bại
+## 17. Rollback strategy when an upgrade fails
 
-Rollback provider không đơn giản chỉ là đổi version constraint về bản cũ. State có thể đã được provider mới chuyển sang schema version mới hoặc resource đã thay đổi trên cloud. Provider cũ có thể không đọc được state mới hoặc diễn giải dữ liệu khác.
+Provider rollback is not simply changing the version constraint back to the old version. State may have been converted to a new schema version by the new provider, or resources may have changed on the cloud. The old provider may fail to read the new state or interpret data differently.
 
-Trước khi nâng cấp production, cần xác định:
+Before upgrading production, identify:
 
-1. Phiên bản provider trước đó và lock file tương ứng.
-2. State backup hoặc backend version có thể khôi phục.
-3. Provider cũ có đọc được state sau migration hay không.
-4. Resource đã bị replacement hoặc thay đổi dữ liệu chưa.
-5. Có cần restore snapshot, import hoặc thao tác chuyển state không.
-6. Ai có quyền thực hiện rollback và cách kiểm tra sau phục hồi.
+1. Previous provider version and corresponding lock file.
+2. Restorable state backup or backend version.
+3. Whether the old provider can read state after migration.
+4. Whether resources were replaced or had data altered.
+5. Whether snapshot restoration, imports, or state moves are required.
+6. Who has authority to execute rollback and how recovery is verified.
 
-Nếu apply chưa diễn ra và chỉ init/plan thất bại, thường có thể quay lại constraint/lock file đã được review trước đó. Nếu đã apply và provider mới đã thay đổi state hoặc hạ tầng, cần đánh giá state và resource thực tế trước khi khôi phục. Không ghi đè state bằng backup cũ trong khi hạ tầng đã thay đổi mà chưa có kế hoạch reconcile.
+If `apply` has not run yet and only `init`/`plan` failed, you can usually revert to the previously reviewed constraints/lock file. If `apply` already ran and the new provider changed state or infrastructure, evaluate live state and resources before restoring. Never overwrite state with an old backup when live infrastructure has already changed without a reconciliation plan.
 
-## 18. Lỗi thường gặp khi nâng cấp
+## 18. Common upgrade errors
 
-| Tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Situation | Common cause | Resolution |
 |---|---|---|
-| Terraform CLI không thỏa required_version | Runner dùng binary quá cũ hoặc quá mới so với constraint | Chọn CLI version phù hợp và đồng bộ local/CI |
-| Provider không có phiên bản thỏa constraint | Constraint giữa root module và child module xung đột | Xem terraform providers và điều chỉnh constraint có chủ đích |
-| Lock file báo checksum không khớp | Package khác checksum, mirror hoặc platform chưa được ghi nhận | Xác minh nguồn package, registry/mirror và dùng providers lock đúng platform |
-| Unsupported argument sau upgrade | Argument đã đổi tên hoặc bị loại khỏi schema | Đọc upgrade guide và sửa HCL |
-| State không thể đọc sau upgrade | Provider không hỗ trợ chuyển schema state cũ hoặc có migration cần thiết | Kiểm tra hướng dẫn state migration và thử trên bản sao state |
-| Plan đề xuất replacement hàng loạt | Default/computed behavior hoặc thuộc tính ForceNew thay đổi | Phân tích từng resource, so sánh release note và thử trong môi trường riêng |
-| Init thay đổi nhiều dependency | Dùng -upgrade trên toàn bộ module/provider tree | Review từng thay đổi lock file và module selection |
-| Rollback provider cũ thất bại | State đã được nâng schema hoặc resource đã đổi | Xác minh khả năng tương thích state; dùng backup/restore có kế hoạch |
+| Terraform CLI fails `required_version` | Runner uses a binary too old or too new for the constraint | Pick a matching CLI version and align local/CI |
+| No provider version satisfies constraints | Root module and child module constraints conflict | Inspect `terraform providers` and adjust constraints intentionally |
+| Lock file reports checksum mismatch | Package hash differs, mirror mismatch, or platform missing | Verify package source, registry/mirror, and run `providers lock` for right platforms |
+| Unsupported argument after upgrade | Argument was renamed or removed from schema | Read upgrade guide and update HCL |
+| State unreadable after upgrade | Provider does not support upgrading old state schema or migration required | Check state migration docs and test on a state copy |
+| Plan proposes mass replacements | Default/computed behavior or ForceNew attribute changed | Analyze each resource, compare release notes, and test in an isolated environment |
+| `init` changes many dependencies | Used `-upgrade` across the whole module/provider tree | Review each lock file and module selection change |
+| Provider rollback fails | State schema was upgraded or resources changed | Verify state compatibility; use planned backup/restore |
 
-## 19. Thực hành tốt
+## 19. Best practices
 
-Hãy coi nâng cấp Terraform và provider là một thay đổi hạ tầng có kế hoạch. Ghi nhận phiên bản hiện tại, đọc upgrade guide từ đúng phiên bản nguồn, xác định breaking change, backup state và nâng cấp trong nhánh riêng. Giữ lock file trong version control, kiểm tra schema mới và đọc plan trước khi apply.
+Treat Terraform and provider upgrades as planned infrastructure changes. Record current versions, read the upgrade guide from the exact source version, identify breaking changes, back up state, and upgrade in a separate branch. Keep the lock file in version control, inspect new schemas, and read plans before applying.
 
-Tách nâng cấp CLI, provider và module thành các bước review được khi có thể. Thử trên môi trường ít rủi ro trước, kiểm tra replacement/destroy và chuẩn bị rollback dựa trên state compatibility. Không giả định việc quay lại version constraint sẽ tự khôi phục state hoặc tài nguyên.
+Separate CLI, provider, and module upgrades into independently reviewable steps whenever possible. Test in lower-risk environments first, inspect replacements/destroys, and prepare rollback plans grounded in state compatibility. Never assume reverting a version constraint automatically restores state or resources.
 
-Việc quản lý phiên bản có kiểm soát giúp Terraform giữ cấu hình nhất quán giữa máy phát triển và CI/CD, đồng thời giúp nhóm hiểu rõ tác động của thay đổi schema. Khi upgrade guide, lock file, state backup và plan review được xử lý cùng nhau, việc nâng cấp provider trở nên có thể kiểm tra, giải thích và khôi phục theo quy trình.
+Controlled version management keeps Terraform configurations consistent between developer machines and CI/CD while helping teams understand schema impact. When upgrade guides, lock files, state backups, and plan reviews are handled together, provider upgrades become auditable, explainable, and recoverable by process.

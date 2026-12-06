@@ -1,27 +1,27 @@
-# Phân biệt nghẽn CPU, bộ nhớ, cơ sở dữ liệu và lưu trữ
+# Distinguishing CPU, Memory, Database, and Storage Bottlenecks
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi Nexus Repository chậm, tăng CPU hoặc cấp thêm RAM ngay lập tức thường không giải quyết được nguyên nhân. Một request tải artifact có thể bị chậm do CPU xử lý metadata, JVM garbage collection, PostgreSQL query, ổ đĩa/blob store, object storage hoặc mạng giữa các thành phần. Nếu chẩn đoán sai, việc tăng tài nguyên có thể làm chi phí tăng mà throughput không cải thiện.
+When Nexus Repository is slow, immediately adding CPU or allocating more RAM often fails to fix the root cause. An artifact download request can be slowed down by CPU metadata processing, JVM garbage collection, PostgreSQL queries, disk/blob store I/O, object storage, or network links between components. With a wrong diagnosis, adding resources can increase costs without improving throughput.
 
-Bài học thuộc chương **Hiệu năng**, tập trung **phân biệt nghẽn CPU, bộ nhớ, cơ sở dữ liệu và lưu trữ**. Nội dung hướng dẫn xây baseline, dùng metrics của Nexus và hệ điều hành, đọc dấu hiệu CPU/heap/GC/database/disk/network, liên kết latency với workload, tìm bottleneck theo từng request path và tối ưu có kiểm chứng.
+This lesson belongs to the **Performance** chapter and focuses on **distinguishing CPU, memory, database, and storage bottlenecks**. It covers building a baseline, using Nexus and OS metrics, reading CPU/heap/GC/database/disk/network signals, correlating latency with workloads, tracing bottlenecks along each request path, and performing verified optimizations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt CPU saturation với I/O wait và request thread saturation.
-2. Nhận diện heap pressure, GC pause, native memory pressure và host memory exhaustion.
-3. Phân biệt database latency/connection contention với vấn đề ở Nexus application.
-4. Nhận diện blob store, disk IOPS/latency, object storage và network là nút thắt.
-5. Dùng Nexus metrics endpoint, Usage Center, Status Checks và công cụ hạ tầng đúng mục đích.
-6. Phân loại chậm ở upload, download, search, browse và background tasks.
-7. Thực hiện thay đổi nhỏ, đo trước/sau và rollback khi kết quả xấu.
-8. Xác định lúc cần scale phần cứng, tách workload hoặc nâng cấp deployment profile.
+1. Distinguish CPU saturation from I/O wait and request thread saturation.
+2. Recognize heap pressure, GC pauses, native memory pressure, and host memory exhaustion.
+3. Distinguish database latency/connection contention from Nexus application issues.
+4. Identify blob store, disk IOPS/latency, object storage, and network bottlenecks.
+5. Use the Nexus metrics endpoint, Usage Center, Status Checks, and infrastructure tools for their intended purposes.
+6. Categorize slowdowns in uploads, downloads, search, browse, and background tasks.
+7. Make small changes, measure before/after, and roll back when results degrade.
+8. Determine when to scale hardware, split workloads, or upgrade deployment profiles.
 
-> **Phạm vi:** hướng dẫn cho Nexus Repository 3 self-hosted và các nguyên tắc quan sát áp dụng cho deployment có PostgreSQL, filesystem hoặc cloud blob store. Nexus Cloud có chỉ số và giới hạn vận hành riêng; không áp dụng trực tiếp cấu hình OS/JVM của self-hosted.
+> **Scope:** Guidance for self-hosted Nexus Repository 3 and observability principles applicable to deployments with PostgreSQL, filesystem, or cloud blob stores. Nexus Cloud has its own operational metrics and limits; self-hosted OS/JVM configurations do not apply directly.
 
-## 2. Mô hình đường đi của request
+## 2. Request Path Model
 
-Một request repository thường đi qua reverse proxy/network, web container, ứng dụng Nexus, database metadata và blob store. Không phải request nào cũng dùng tất cả thành phần ở cùng mức độ.
+A repository request typically passes through a reverse proxy/network, web container, Nexus application, metadata database, and blob store. Not every request uses all components to the same degree.
 
 ~~~mermaid
 flowchart LR
@@ -35,104 +35,104 @@ flowchart LR
     U --> N["Network / DNS / TLS"]
 ~~~
 
-| Workload | Thành phần thường nổi bật |
+| Workload | Commonly Prominent Components |
 |---|---|
-| Download artifact đã cache | Network, blob store read, proxy, client bandwidth |
-| Proxy fetch lần đầu | DNS/TLS, outbound network, upstream, database metadata, blob write |
-| Maven/npm search | Database/index, CPU, heap và serialization |
-| Upload artifact lớn | Client network, proxy buffering, blob write, database metadata |
-| Docker pull nhiều layer | Network, blob store throughput, file/object concurrency |
-| Cleanup/compact/index task | Database, blob store, disk I/O, CPU và heap |
+| Cached artifact download | Network, blob store read, proxy, client bandwidth |
+| First-time proxy fetch | DNS/TLS, outbound network, upstream, database metadata, blob write |
+| Maven/npm search | Database/index, CPU, heap, and serialization |
+| Large artifact upload | Client network, proxy buffering, blob write, database metadata |
+| Multi-layer Docker pull | Network, blob store throughput, file/object concurrency |
+| Cleanup/compact/index task | Database, blob store, disk I/O, CPU, and heap |
 
-Đường đi này giúp đặt câu hỏi đúng: latency xuất hiện ở hop nào, và tài nguyên nào tăng đồng thời với latency?
+This path helps ask the right questions: at which hop does latency appear, and which resource rises concurrently with latency?
 
-## 3. Đo baseline trước khi tối ưu
+## 3. Measuring a Baseline Before Optimizing
 
-Không kết luận từ một lần kiểm tra hoặc biểu đồ CPU tại một thời điểm. Chọn cửa sổ bình thường và cửa sổ peak có workload tương đồng.
+Do not draw conclusions from a single check or a point-in-time CPU graph. Pick a normal window and a peak window with comparable workloads.
 
-### 3.1. Xác định workload
+### 3.1. Defining the Workload
 
-Ghi lại requests/second, số client đồng thời và giờ cao điểm; tỷ lệ GET/HEAD so với PUT/POST; kích thước artifact trung bình, p95 và lớn nhất; tỷ lệ cache hit/miss của Proxy repository; số component, asset, repository và blob store; tỷ lệ Search/Browse/UI/API so với download/upload; background task đang chạy; top repositories và top formats theo request/bytes.
+Record requests/second, concurrent client count, and peak hours; GET/HEAD ratio versus PUT/POST; average, p95, and max artifact sizes; Proxy repository cache hit/miss ratio; number of components, assets, repositories, and blob stores; Search/Browse/UI/API ratio versus download/upload; running background tasks; top repositories and top formats by requests/bytes.
 
-Phân loại theo format vì Maven metadata/search, npm metadata, Docker manifest/layer và raw file có profile I/O khác nhau.
+Break down by format because Maven metadata/search, npm metadata, Docker manifests/layers, and raw files have different I/O profiles.
 
-### 3.2. Bộ chỉ số tối thiểu
+### 3.2. Minimum Metric Set
 
-| Lớp | Chỉ số | Câu hỏi |
+| Layer | Metrics | Question |
 |---|---|---|
-| Service | Request rate, p50/p95/p99 latency, status 4xx/5xx | Người dùng đang chậm ở đâu? |
-| CPU | Process CPU, system CPU, run queue, CPU throttling | Có hết năng lực xử lý không? |
-| Memory | JVM heap used/committed, GC pause, process RSS, swap | Có áp lực heap hoặc host memory? |
-| Database | Query latency, active/idle connections, locks, transaction retries | Metadata có phản hồi kịp không? |
-| Storage | Read/write latency, IOPS, throughput, queue depth, free space | Blob/data directory có bị chờ I/O? |
-| Network | RTT, retransmits, throughput, DNS/TLS/connect time | Có chậm giữa các node/hop? |
-| Nexus tasks | Task duration, failures, overlap với peak | Background job có tranh tài nguyên? |
+| Service | Request rate, p50/p95/p99 latency, 4xx/5xx statuses | Where are users experiencing slowdowns? |
+| CPU | Process CPU, system CPU, run queue, CPU throttling | Is processing capacity exhausted? |
+| Memory | JVM heap used/committed, GC pause, process RSS, swap | Is there heap or host memory pressure? |
+| Database | Query latency, active/idle connections, locks, transaction retries | Is metadata responding in time? |
+| Storage | Read/write latency, IOPS, throughput, queue depth, free space | Are blob/data directories waiting on I/O? |
+| Network | RTT, retransmits, throughput, DNS/TLS/connect time | Is there slowness between nodes/hops? |
+| Nexus tasks | Task duration, failures, overlap with peak | Are background jobs competing for resources? |
 
-Đo theo cùng timestamp và timezone để liên kết log Nexus, reverse proxy, database và OS metrics. Dùng p95/p99 và phân vị theo repository/operation; average có thể che giấu một nhóm request chậm.
+Measure using the same timestamps and timezone to correlate Nexus, reverse proxy, database, and OS metrics logs. Use p95/p99 and segment by repository/operation; averages can hide a slow subset of requests.
 
-### 3.3. Baseline worksheet
+### 3.3. Baseline Worksheet
 
-| Hạng mục | Normal window | Peak window | Cảnh báo nội bộ |
+| Item | Normal Window | Peak Window | Internal Alert |
 |---|---:|---:|---:|
-| Requests/sec | Ghi nhận | Ghi nhận | Theo workload |
-| p95 download latency | Ghi nhận | Ghi nhận | Theo SLA |
-| p95 search latency | Ghi nhận | Ghi nhận | Theo SLA |
-| Process CPU | Ghi nhận | Ghi nhận | Không chỉ nhìn CPU trung bình |
-| JVM heap after GC | Ghi nhận | Ghi nhận | Không tăng dần liên tục |
-| GC pause p95 | Ghi nhận | Ghi nhận | Theo GC/SLO |
-| DB query p95 | Ghi nhận | Ghi nhận | Theo DB SLO |
-| Disk read/write latency | Ghi nhận | Ghi nhận | Theo storage SLA |
-| Disk free space | Ghi nhận | Ghi nhận | Không chạm critical reserve |
-| Blob throughput | Ghi nhận | Ghi nhận | So với capacity |
+| Requests/sec | Record | Record | Per workload |
+| p95 download latency | Record | Record | Per SLA |
+| p95 search latency | Record | Record | Per SLA |
+| Process CPU | Record | Record | Do not look at average CPU alone |
+| JVM heap after GC | Record | Record | Must not climb continuously |
+| GC pause p95 | Record | Record | Per GC/SLO |
+| DB query p95 | Record | Record | Per DB SLO |
+| Disk read/write latency | Record | Record | Per storage SLA |
+| Disk free space | Record | Record | Must not hit critical reserve |
+| Blob throughput | Record | Record | Compared against capacity |
 
-Điền bằng dữ liệu thật của deployment. Không có một ngưỡng CPU, heap hoặc disk latency duy nhất phù hợp mọi Nexus instance.
+Fill in with real data from your deployment. There is no single CPU, heap, or disk latency threshold that fits every Nexus instance.
 
-## 4. Phân biệt bốn nhóm bottleneck
+## 4. Distinguishing the Four Bottleneck Groups
 
-### 4.1. Cây quyết định ban đầu
+### 4.1. Initial Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Latency p95/p99 tăng"] --> B{"CPU process bị bão hòa?"}
-    B -->|Có| C["CPU hot path, GC, compression, indexing, thread contention"]
-    B -->|Không| D{"GC pause / heap pressure tăng?"}
-    D -->|Có| E["Heap, allocation, memory pressure"]
-    D -->|Không| F{"DB query / connection latency tăng?"}
-    F -->|Có| G["PostgreSQL, locks, pool, network DB"]
-    F -->|Không| H{"Disk/blob/network latency tăng?"}
-    H -->|Có| I["Storage, object store, network, I/O queue"]
-    H -->|Không| J["Proxy, client, upstream, thread pool, DNS/TLS, task contention"]
+    A["p95/p99 latency rising"] --> B{"Is process CPU saturated?"}
+    B -->|Yes| C["CPU hot path, GC, compression, indexing, thread contention"]
+    B -->|No| D{"Are GC pauses / heap pressure rising?"}
+    D -->|Yes| E["Heap, allocation, memory pressure"]
+    D -->|No| F{"Is DB query / connection latency rising?"}
+    F -->|Yes| G["PostgreSQL, locks, pool, DB network"]
+    F -->|No| H{"Is disk/blob/network latency rising?"}
+    H -->|Yes| I["Storage, object store, network, I/O queue"]
+    H -->|No| J["Proxy, client, upstream, thread pool, DNS/TLS, task contention"]
 ~~~
 
-Cây này chỉ để khoanh vùng. Một workload có thể đồng thời nghẽn database và storage, hoặc GC pause làm CPU tăng. Phải đối chiếu nhiều chỉ số và log trước khi đổi cấu hình.
+This tree is only for scoping. A single workload can hit both database and storage bottlenecks simultaneously, or GC pauses can drive CPU up. Always cross-check multiple metrics and logs before changing configurations.
 
-### 4.2. Bảng nhận dạng nhanh
+### 4.2. Quick Identification Table
 
-| Dấu hiệu | CPU | Memory/JVM | Database | Storage/I/O |
+| Symptom | CPU | Memory/JVM | Database | Storage/I/O |
 |---|---|---|---|---|
-| CPU process | Cao kéo dài | Có thể spike khi GC | Có thể thấp | Có thể thấp dù latency cao |
-| Heap sau GC | Có thể ổn | Cao dần hoặc sát max | Có thể ổn | Có thể ổn |
-| GC pause | Bình thường hoặc tăng do CPU | Tăng rõ, Full GC | Không phải nguyên nhân trực tiếp | Có thể kéo dài do I/O |
-| DB query latency | Có thể tăng do CPU host | Có thể tăng khi GC pause | Tăng rõ | Tăng nếu DB data disk nghẽn |
-| Disk await/queue | Có thể bình thường | Swap có thể tăng I/O | DB storage có thể cao | Tăng rõ |
-| Network | Bình thường nếu CPU thuần | Bình thường nếu memory thuần | Có thể tăng tới DB | Có thể retransmit/RTT cao |
-| Kiểu request | Search/index/serialization | Nhiều object/metadata lớn | Search/browse/write metadata | Upload/download/large blobs |
+| Process CPU | Sustained high | May spike during GC | May be low | May be low despite high latency |
+| Post-GC heap | May be stable | Rising steadily or near max | May be stable | May be stable |
+| GC pause | Normal or elevated due to CPU | Clearly rising, Full GC | Not a direct cause | May lengthen due to I/O |
+| DB query latency | May rise due to host CPU | May rise during GC pauses | Clearly rising | Rises if DB data disk is congested |
+| Disk await/queue | May be normal | Swap may increase I/O | DB storage may be high | Clearly rising |
+| Network | Normal if purely CPU | Normal if purely memory | May rise toward DB | May show high retransmits/RTT |
+| Request type | Search/index/serialization | Many large objects/metadata | Search/browse/metadata writes | Uploads/downloads/large blobs |
 
-## 5. Chẩn đoán nghẽn CPU
+## 5. Diagnosing CPU Bottlenecks
 
-### 5.1. Triệu chứng
+### 5.1. Symptoms
 
-- CPU process Nexus cao trong khi latency tăng.
-- Run queue dài, CPU idle thấp và không có tương ứng disk I/O wait.
-- Nhiều request đồng thời làm throughput không tăng thêm.
-- Search, metadata processing, checksum, compression, indexing hoặc task cụ thể tiêu tốn CPU.
-- Một hoặc vài core full trong khi các core khác rảnh có thể cho thấy hot thread/lock contention.
+- High Nexus process CPU while latency increases.
+- Long run queue, low CPU idle, and no corresponding disk I/O wait.
+- Higher concurrency does not increase throughput further.
+- Search, metadata processing, checksums, compression, indexing, or specific tasks consume CPU.
+- One or a few cores saturated while others sit idle may indicate a hot thread/lock contention.
 
-CPU cao không tự chứng minh Nexus cần thêm vCPU. GC, lock contention, thread count quá lớn, retry loop hoặc upstream response parsing cũng có thể tạo CPU pressure.
+High CPU alone does not prove Nexus needs more vCPUs. GC, lock contention, excessive thread counts, retry loops, or upstream response parsing can also generate CPU pressure.
 
-### 5.2. Thu thập bằng chứng
+### 5.2. Gathering Evidence
 
-Trên Linux, các lệnh tham khảo:
+On Linux, reference commands:
 
 ~~~bash
 top -H -p "$(pgrep -f org.sonatype.nexus.karaf.NexusMain | head -1)"
@@ -141,132 +141,132 @@ vmstat 1
 mpstat -P ALL 1
 ~~~
 
-Lệnh process match phụ thuộc cách start Nexus; xác định PID thực tế trước khi dùng. Windows Server có thể dùng Performance Monitor/Process Explorer và counters tương ứng.
+Process match commands depend on how Nexus is started; determine the actual PID before running. Windows Server can use Performance Monitor/Process Explorer and corresponding counters.
 
-Kiểm tra CPU user/system/steal/iowait, run queue/context switches, CPU theo thread/process, CPU throttling trong container/Kubernetes, request type và task tại thời điểm CPU tăng.
+Check user/system/steal/iowait CPU, run queue/context switches, CPU per thread/process, CPU throttling in containers/Kubernetes, and request types and tasks active when CPU spikes.
 
-### 5.3. Hướng xử lý
+### 5.3. Remediation Approach
 
-1. Xác định request/task tạo CPU thay vì tăng vCPU ngay.
-2. Giảm concurrency hoặc schedule heavy tasks ngoài peak.
-3. Kiểm tra retry loop, search rộng, metadata-heavy workload và client polling quá dày.
-4. Kiểm tra JVM/GC logs nếu CPU spike trùng GC.
-5. Kiểm tra thread contention trước khi thay thread pool.
-6. Scale CPU hoặc số node theo reference architecture khi CPU thực sự là bottleneck.
+1. Identify the requests/tasks generating CPU instead of immediately adding vCPUs.
+2. Reduce concurrency or schedule heavy tasks outside peak hours.
+3. Check retry loops, broad searches, metadata-heavy workloads, and overly aggressive client polling.
+4. Check JVM/GC logs if CPU spikes coincide with GC.
+5. Check thread contention before modifying thread pools.
+6. Scale CPU or node count per reference architecture when CPU is genuinely the bottleneck.
 
-**Không tăng Jetty thread pool như giải pháp mặc định.** Nhiều thread hơn có thể làm nhiều request cùng tranh database, blob store và heap, khiến tổng tải nặng hơn. Sonatype khuyến nghị thận trọng vì mỗi thread request đồng thời có thể tăng workload bên trong Nexus Repository.
+**Do not increase the Jetty thread pool as a default fix.** More threads can cause more requests to contend for the database, blob store, and heap, making overall load heavier. Sonatype advises caution because each concurrent request thread can increase internal workload inside Nexus Repository.
 
-## 6. Chẩn đoán nghẽn bộ nhớ
+## 6. Diagnosing Memory Bottlenecks
 
-### 6.1. Phân biệt heap, native memory và host RAM
+### 6.1. Distinguishing Heap, Native Memory, and Host RAM
 
-Nexus chạy trên JVM, nhưng heap chỉ là một phần memory footprint:
+Nexus runs on the JVM, but heap is only part of the memory footprint:
 
-- **JVM heap:** object ứng dụng, metadata/cache; được GC quản lý.
-- **Metaspace/code cache:** class metadata và compiled code.
-- **Direct/native buffers:** network, NIO và thư viện native.
-- **Thread stacks:** mỗi thread chiếm vùng stack riêng.
-- **Process RSS:** tổng bộ nhớ resident của process.
-- **OS cache/buffers:** cache filesystem giúp I/O.
+- **JVM heap:** application objects, metadata/caches; managed by GC.
+- **Metaspace/code cache:** class metadata and compiled code.
+- **Direct/native buffers:** network, NIO, and native libraries.
+- **Thread stacks:** each thread occupies its own stack region.
+- **Process RSS:** total resident memory of the process.
+- **OS cache/buffers:** filesystem cache that aids I/O.
 
-Heap còn trống không có nghĩa host còn đủ RAM. Ngược lại, heap gần max có thể vẫn bình thường nếu GC thu hồi ổn định và latency đáp ứng SLA.
+Free heap does not mean the host has enough RAM. Conversely, heap near max can still be healthy if GC reclaims steadily and latency meets SLA.
 
-### 6.2. Triệu chứng heap pressure
+### 6.2. Symptoms of Heap Pressure
 
-- Heap used liên tục tăng và không giảm sau GC.
-- Old generation tăng qua từng chu kỳ.
-- GC pause dài hoặc Full GC lặp lại.
-- Allocation rate cao và throughput giảm.
-- OutOfMemoryError hoặc process bị OOM killer dừng.
-- Search/index/cleanup hoặc request burst tạo object lớn.
+- Heap used rises continuously and does not drop after GC.
+- Old generation grows across cycles.
+- Long GC pauses or repeated Full GCs.
+- High allocation rate and dropping throughput.
+- `OutOfMemoryError` or process terminated by the OOM killer.
+- Search/index/cleanup or request bursts creating large objects.
 
-### 6.3. Triệu chứng host memory pressure
+### 6.3. Symptoms of Host Memory Pressure
 
-- Process RSS và tổng RAM gần giới hạn.
-- Swap-in/swap-out hoặc major page faults tăng.
-- Kernel/container OOM event.
-- Direct buffer/native allocation thất bại dù heap chưa đầy.
-- Disk I/O tăng vì swap; latency Nexus tăng theo.
+- Process RSS and total RAM near limits.
+- Swap-in/swap-out or major page faults increasing.
+- Kernel/container OOM events.
+- Direct buffer/native allocation failures even when heap is not full.
+- Disk I/O rising due to swap; Nexus latency rises accordingly.
 
-### 6.4. Quan sát JVM và cấu hình heap
+### 6.4. Observing the JVM and Configuring Heap
 
-Thu thập GC log theo cấu hình/runtime được Nexus hỗ trợ; kiểm tra heap used/committed/max, pause duration, allocation rate, Full GC count và post-GC occupancy. Có thể dùng jcmd/JFR khi được hỗ trợ và có quy trình bảo mật phù hợp.
+Collect GC logs using configurations/runtimes supported by Nexus; inspect heap used/committed/max, pause duration, allocation rate, Full GC count, and post-GC occupancy. `jcmd`/JFR can be used when supported and under proper security procedures.
 
-Tài liệu Sonatype hiện hành khuyến nghị:
+Current Sonatype documentation recommends:
 
-- Xms và Xmx nên được đặt bằng nhau.
-- Không tăng heap vượt khuyến nghị của deployment profile.
-- Nếu heap vượt 8 GiB, cần đủ RAM cho phần còn lại và G1GC phải được bật theo guidance.
-- Nexus cần RAM cho native memory, thread stack, OS và filesystem cache ngoài heap.
-- Ở mức tổng quan, Sonatype khuyến nghị phân bổ tối đa khoảng hai phần ba RAM khả dụng cho Nexus và giữ khoảng một phần ba cho system process/buffers.
+- `Xms` and `Xmx` should be set equal.
+- Do not increase heap beyond deployment profile recommendations.
+- If heap exceeds 8 GiB, ensure enough RAM for the remainder and G1GC must be enabled per guidance.
+- Nexus needs RAM for native memory, thread stacks, OS, and filesystem cache outside the heap.
+- At a high level, Sonatype recommends allocating at most roughly two-thirds of available RAM to Nexus and keeping roughly one-third for system processes/buffers.
 
-Đây là guidance sizing, không phải công thức thay cho profile/architecture. Không tăng heap chỉ để giảm GC frequency nếu host RAM không đủ. Heap quá lớn có thể kéo dài Full GC và lấy mất page cache mà blob storage cần.
+This is sizing guidance, not a formula replacing profiles/architecture. Do not increase heap just to reduce GC frequency if host RAM is insufficient. An overly large heap can lengthen Full GCs and starve the page cache needed by blob storage.
 
-Không tạo heap dump khi production thiếu disk hoặc tải cao nếu chưa dự tính dung lượng và impact; dump có thể rất lớn.
+Do not take heap dumps in production during low disk or high load without estimating size and impact; dumps can be very large.
 
-## 7. Chẩn đoán nghẽn cơ sở dữ liệu
+## 7. Diagnosing Database Bottlenecks
 
-Nexus lưu metadata/component state trong database; request có thể chậm dù CPU Nexus không cao khi query chờ database, lock hoặc connection. Database latency cũng có thể bị ảnh hưởng bởi storage của chính database.
+Nexus stores metadata/component state in the database; requests can be slow even when Nexus CPU is low if queries are waiting on the database, locks, or connections. Database latency can also be affected by the database's own storage.
 
-### 7.1. Triệu chứng
+### 7.1. Symptoms
 
-- p95/p99 của search, browse, list components hoặc upload metadata tăng.
-- Nexus request threads chờ database nhưng CPU process không bão hòa.
-- Connection count sát limit hoặc connection acquire time tăng.
-- PostgreSQL query chậm, lock wait hoặc deadlock.
-- Transaction retries/status check cảnh báo tăng.
-- Nexus node và database ở xa nhau, RTT biến động.
+- p95/p99 increases for search, browse, component listing, or metadata uploads.
+- Nexus request threads wait on the database while process CPU is not saturated.
+- Connection count near limit or connection acquire time rising.
+- Slow PostgreSQL queries, lock waits, or deadlocks.
+- Increasing transaction retries/status check warnings.
+- Nexus nodes and database located far apart with fluctuating RTT.
 
-### 7.2. Chỉ số PostgreSQL
+### 7.2. PostgreSQL Metrics
 
-Theo dõi active/idle connections và pool saturation; query latency, slow queries và query rate; lock wait, deadlocks và long-running transactions; transaction commits/rollbacks/retries; buffer cache hit, disk read/write và WAL/checkpoint behavior; CPU/RAM/storage latency của DB host; network RTT từ Nexus tới PostgreSQL.
+Monitor active/idle connections and pool saturation; query latency, slow queries, and query rate; lock waits, deadlocks, and long-running transactions; transaction commits/rollbacks/retries; buffer cache hit ratio, disk reads/writes, and WAL/checkpoint behavior; DB host CPU/RAM/storage latency; network RTT from Nexus to PostgreSQL.
 
-Khi cần query sâu, dùng pg_stat_activity, pg_stat_database, pg_stat_statements nếu extension được bật và quyền DBA cho phép. Không chạy truy vấn phân tích nặng trên database production khi đang sự cố nếu chưa đánh giá impact.
+When deep query inspection is needed, use `pg_stat_activity`, `pg_stat_database`, and `pg_stat_statements` if extensions are enabled and DBA permissions allow. Do not run heavy analytical queries against the production database during an incident without assessing impact.
 
-### 7.3. H2 hay PostgreSQL?
+### 7.3. H2 or PostgreSQL?
 
-Sonatype hiện khuyến nghị external PostgreSQL cho deployment production cần concurrency/scale. H2 embedded có giới hạn use case; tài liệu system requirements hiện nêu H2 hỗ trợ tới 200.000 requests/ngày hoặc 100.000 components, và container deployment không được hỗ trợ trên H2. Với HA, cần external PostgreSQL; không dùng embedded database.
+Sonatype currently recommends external PostgreSQL for production deployments requiring concurrency/scale. Embedded H2 has bounded use cases; current system requirements state H2 supports up to 200,000 requests/day or 100,000 components, and container deployments are not supported on H2. For HA, external PostgreSQL is required; do not use the embedded database.
 
-Nếu workload vượt scope H2, việc chỉnh heap hoặc CPU không giải quyết được vấn đề kiến trúc database. Đánh giá migration sang PostgreSQL theo đúng migration guide và support matrix.
+If workloads exceed H2's scope, tuning heap or CPU will not fix the database architecture issue. Evaluate migrating to PostgreSQL following the migration guide and support matrix.
 
-### 7.4. Database network và placement
+### 7.4. Database Network and Placement
 
-Sonatype khuyến nghị kết nối độ trễ thấp giữa Nexus và PostgreSQL; nếu dùng cloud database, node Nexus nên nằm cùng region. RTT cao làm tăng thời gian của thao tác phụ thuộc metadata.
+Sonatype recommends a low-latency connection between Nexus and PostgreSQL; when using cloud databases, Nexus nodes should reside in the same region. High RTT increases the duration of metadata-dependent operations.
 
-Kiểm tra DNS, packet loss, TLS, connection setup và firewall. Đừng chỉ đo ping; đo thời gian kết nối/query thực tế trong workload.
+Check DNS, packet loss, TLS, connection setup, and firewalls. Do not rely solely on ping; measure actual connection/query times under workload.
 
-### 7.5. Hướng xử lý
+### 7.5. Remediation Approach
 
-1. Xác nhận database latency tăng cùng request latency.
-2. Xác định slow query, lock hoặc connection saturation.
-3. Kiểm tra database storage, CPU và pool trước khi tăng pool size.
-4. Rà soát search/filter rộng và scheduled tasks gây spike.
-5. Đưa DB gần Nexus hơn nếu network latency là nguyên nhân.
-6. Tối ưu database theo hướng dẫn version và DBA review.
-7. Chọn PostgreSQL/external DB khi quy mô hoặc concurrency vượt giới hạn deployment hiện tại.
+1. Confirm database latency increases alongside request latency.
+2. Identify slow queries, locks, or connection saturation.
+3. Check database storage, CPU, and pool before increasing pool size.
+4. Review broad searches/filters and scheduled tasks causing spikes.
+5. Move the DB closer to Nexus if network latency is the cause.
+6. Optimize the database per version guidelines and DBA review.
+7. Choose PostgreSQL/external DB when scale or concurrency exceeds current deployment limits.
 
-## 8. Chẩn đoán nghẽn lưu trữ và I/O
+## 8. Diagnosing Storage and I/O Bottlenecks
 
-### 8.1. Hai nhóm storage của Nexus
+### 8.1. Nexus's Two Storage Groups
 
-Nexus cần lưu dữ liệu ứng dụng/database và blob content. Blob store chứa file artifact cùng metadata/hash/index liên quan; Nexus đổi tên/obfuscate nội dung blob. Không tự di chuyển, rename, xóa hoặc sửa file bên trong blob store bằng filesystem tool.
+Nexus needs to store application/database data and blob content. The blob store holds artifact files along with related metadata/hashes/indexes; Nexus renames/obfuscates blob contents. Do not manually move, rename, delete, or edit files inside a blob store using filesystem tools.
 
-| Storage | Vai trò | Đặc điểm hiệu năng |
+| Storage | Role | Performance Characteristics |
 |---|---|---|
-| Application/data + DB storage | Database, metadata, cấu hình và runtime data | Cần latency thấp và phản hồi ổn định |
-| Blob store | JAR, layer, package, raw assets | Cần throughput và capacity cao |
-| Object storage | S3 hoặc S3-compatible backend | Phụ thuộc network, request latency, multipart/chunk behavior |
+| Application/data + DB storage | Database, metadata, configuration, and runtime data | Requires low latency and consistent response |
+| Blob store | JARs, layers, packages, raw assets | Requires high throughput and capacity |
+| Object storage | S3 or S3-compatible backend | Depends on network, request latency, multipart/chunk behavior |
 
-### 8.2. Dấu hiệu storage bottleneck
+### 8.2. Signs of a Storage Bottleneck
 
-- CPU Nexus không cao nhưng request download/upload chậm.
-- Disk await/latency, queue depth hoặc I/O wait tăng.
-- Throughput đạt trần của volume/NAS/object store.
-- Storage free space thấp hoặc I/O error.
-- Database query latency tăng cùng lúc disk data volume chậm.
-- Docker pull/download lớn chậm hơn metadata/search.
+- Nexus CPU is not high, yet download/upload requests are slow.
+- Disk await/latency, queue depth, or I/O wait increases.
+- Throughput hits the ceiling of the volume/NAS/object store.
+- Low free storage space or I/O errors.
+- Database query latency rises simultaneously when the data volume disk slows down.
+- Large Docker pulls/downloads are slower than metadata/search.
 
-### 8.3. Linux storage diagnostics
+### 8.3. Linux Storage Diagnostics
 
 ~~~bash
 iostat -xz 1
@@ -276,227 +276,227 @@ df -i
 lsblk
 ~~~
 
-Đọc await/r_await/w_await là thời gian hoàn thành I/O; aqu-sz là queue trung bình; throughput và IOPS so với provisioned capacity; filesystem free space và inode. %util không đơn độc chứng minh storage hiện đại/RAID đã đạt trần.
+Read `await`/`r_await`/`w_await` as I/O completion time; `aqu-sz` as average queue depth; throughput and IOPS relative to provisioned capacity; filesystem free space and inodes. `%util` alone does not prove modern/RAID storage has reached its ceiling.
 
-Trên Windows, dùng Performance Monitor counters như Disk sec/Read, Disk sec/Write, Current Disk Queue Length và throughput. Trên cloud, kiểm tra volume IOPS/throughput limit, burst balance, throttling và storage service latency.
+On Windows, use Performance Monitor counters such as Disk sec/Read, Disk sec/Write, Current Disk Queue Length, and throughput. On cloud platforms, check volume IOPS/throughput limits, burst balance, throttling, and storage service latency.
 
-### 8.4. Blob store và object storage
+### 8.4. Blob Store and Object Storage
 
-Sonatype khuyến nghị blob store đặt ở vị trí có độ trễ thấp. Tài liệu Storage Planning ghi object storage có thể chậm hơn filesystem blob store tới khoảng ba lần trong một số workload; cloud object store nên ở cùng region với Nexus vì network speed/latency ảnh hưởng mạnh.
+Sonatype recommends placing blob stores in a low-latency location. Storage Planning documentation notes that object storage can be up to roughly three times slower than filesystem blob stores in some workloads; cloud object storage should be in the same region as Nexus because network speed/latency strongly affects it.
 
-Đây là cảnh báo để benchmark trên workload thật, không phải cam kết mọi object store đều chậm đúng ba lần. Đo GET/HEAD/PUT latency theo kích thước blob, request rate và concurrency, multipart/chunk behavior, network RTT/retransmit/throughput và object-store throttling/429/5xx.
+This is a warning to benchmark on real workloads, not a guarantee that every object store is exactly three times slower. Measure GET/HEAD/PUT latency by blob size, request rate and concurrency, multipart/chunk behavior, network RTT/retransmits/throughput, and object-store throttling/429/5xx.
 
-Blob store group có thể trải trên nhiều storage location; kiểm tra member chậm/unreachable và tác động lên group. Nhiều blob store có thể làm query, cleanup và indexing task tốn thêm công việc; tránh tạo số lượng lớn không có lý do.
+Blob store groups can span multiple storage locations; check slow/unreachable members and their impact on the group. Having many blob stores can add extra work to queries, cleanup, and indexing tasks; avoid creating large numbers without reason.
 
-### 8.5. Dung lượng thấp cũng là sự cố hiệu năng
+### 8.5. Low Capacity Is Also a Performance Incident
 
-Sonatype system requirements yêu cầu duy trì ít nhất 4 GB disk free; dưới mức này database có thể chuyển read-only. Theo dõi dung lượng data directory, DB volume, temp/work directory và blob store riêng.
+Sonatype system requirements mandate maintaining at least 4 GB of free disk space; below this level, the database may switch to read-only mode. Monitor free capacity separately for the data directory, DB volume, temp/work directory, and blob store.
 
-Tăng volume hoặc cleanup phải theo kế hoạch retention/backup. Không xóa trực tiếp blob files để giải phóng disk.
+Volume expansion or cleanup must follow retention/backup plans. Never delete blob files directly to free disk space.
 
-## 9. Chẩn đoán nghẽn network và upstream
+## 9. Diagnosing Network and Upstream Bottlenecks
 
-Nhiều lỗi bị hiểu nhầm là CPU hoặc storage:
+Many issues are mistaken for CPU or storage:
 
-- Reverse proxy buffering hoặc body-size limit ảnh hưởng upload.
-- DNS lookup, TLS handshake hoặc certificate validation làm tăng connect time.
-- Network RTT giữa Nexus và PostgreSQL/object store tăng.
-- Packet loss/retransmissions làm download throughput giảm.
-- Proxy repository chờ upstream Maven/npm/container registry.
-- Client giới hạn concurrency hoặc tốc độ download.
+- Reverse proxy buffering or body-size limits affecting uploads.
+- DNS lookup, TLS handshake, or certificate validation increasing connect time.
+- Rising network RTT between Nexus and PostgreSQL/object store.
+- Packet loss/retransmissions reducing download throughput.
+- Proxy repositories waiting on upstream Maven/npm/container registries.
+- Clients limiting concurrency or download speed.
 
-So sánh cùng một artifact qua network nội bộ và public path; dùng proxy access log để phân rã request duration nếu log format có upstream timing. Kiểm tra connect time, time-to-first-byte và total response time.
+Compare the same artifact over internal network vs public path; use proxy access logs to break down request duration if the log format includes upstream timing. Check connect time, time-to-first-byte, and total response time.
 
-Proxy repository chậm chỉ khi cache miss có thể do upstream chứ không phải blob store. Hosted download chậm trong giờ peak có thể là blob store/network egress.
+A proxy repository that is slow only on cache misses may point to upstream rather than the blob store. Slow hosted downloads during peak hours may point to the blob store/network egress.
 
-## 10. Metrics của Nexus và giới hạn của Status API
+## 10. Nexus Metrics and Limits of the Status API
 
-### 10.1. Metrics endpoint
+### 10.1. Metrics Endpoint
 
-Sonatype cho phép xem telemetry/metrics qua endpoint yêu cầu authentication và privilege nexus:metrics:read:
+Sonatype exposes telemetry/metrics via an endpoint requiring authentication and the `nexus:metrics:read` privilege:
 
 ~~~text
-Nexus Repository 3.81.0 trở lên:
+Nexus Repository 3.81.0 and later:
 GET /service/rest/metrics/data
 
-Trước 3.81.0:
+Before 3.81.0:
 GET /service/metrics/data
 ~~~
 
-Metrics cũng có thể có trong metrics.json của Support ZIP. Chỉ cấp privilege metrics cho monitoring principal; bảo vệ endpoint khỏi public access và không đưa dump metrics/support data ra nơi công khai nếu có metadata nội bộ.
+Metrics may also be included in `metrics.json` inside a Support ZIP. Grant the metrics privilege only to a monitoring principal; protect the endpoint from public access and do not publish metrics/support dumps externally if they contain internal metadata.
 
 ### 10.2. Usage Center
 
-Usage Center cung cấp thông tin scale như component count và request metrics, phụ thuộc edition. Hầu hết metric cập nhật trong vòng một giờ; monthly request cập nhật mỗi ngày. Đây không phải dashboard latency realtime.
+Usage Center provides scale information such as component counts and request metrics, depending on edition. Most metrics update within one hour; monthly requests update daily. It is not a real-time latency dashboard.
 
-Community Edition có hard limits theo tài liệu hiện hành: 40.000 components hoặc 100.000 requests/day; vượt giới hạn có thể chặn add component tới khi usage trở lại dưới giới hạn. Pro có cách hiển thị usage khác. Luôn kiểm tra edition/license hiện tại.
+Community Edition has hard limits per current documentation: 40,000 components or 100,000 requests/day; exceeding limits may block adding components until usage drops back below the limit. Pro has different usage display behavior. Always check your current edition/license.
 
-### 10.3. Status API không phải hardware health check
+### 10.3. Status API Is Not a Hardware Health Check
 
 ~~~text
 GET /service/rest/v1/status
 GET /service/rest/v1/status/writable
 ~~~
 
-Endpoint status xác minh server đáp ứng read request; writable xác minh read và write request hoặc instance không ở read-only mode.
+The `status` endpoint verifies the server responds to read requests; `writable` verifies read and write requests or that the instance is not in read-only mode.
 
-Hai endpoint này chỉ phản ánh trạng thái nội bộ Nexus, không xác thực phần cứng, external database hoặc disk access. Phải dùng monitoring riêng cho PostgreSQL, filesystem, network, object store, CPU, RAM và cloud volume. HTTP 200 ở status không chứng minh toàn bộ đường đi upload/download khỏe mạnh.
+These two endpoints only reflect Nexus internal status and do not validate hardware, external databases, or disk access. Dedicated monitoring must be used for PostgreSQL, filesystem, network, object store, CPU, RAM, and cloud volumes. An HTTP 200 on status does not prove the entire upload/download path is healthy.
 
-## 11. Chẩn đoán theo loại request
+## 11. Diagnosing by Request Type
 
-| Triệu chứng | Kiểm tra trước | Bottleneck có thể |
+| Symptom | Check First | Likely Bottleneck |
 |---|---|---|
-| Search chậm, download nhanh | DB query/locks, heap, indexing, filter breadth | Database/CPU/memory |
-| Download Hosted chậm | Blob read latency, network egress, proxy timing | Blob store/network |
-| Proxy cache miss chậm, cache hit nhanh | DNS/TLS/upstream RTT, remote registry latency | Upstream/network |
-| Upload lớn chậm | Request buffering, proxy timeout, blob write, DB metadata | Network/storage |
-| Docker pull chậm theo layer | Blob read, object store concurrency, network | Storage/network |
-| UI chậm nhưng repository download ổn | Browser path, UI APIs, DB search, CPU | Application/database |
-| Mọi request chậm theo đợt | GC pauses, DB, storage queue, scheduled tasks | Shared resource |
-| Background cleanup kéo dài | Blob store count, DB, I/O, concurrent tasks | Storage/database |
+| Slow search, fast download | DB queries/locks, heap, indexing, filter breadth | Database/CPU/memory |
+| Slow Hosted download | Blob read latency, network egress, proxy timing | Blob store/network |
+| Proxy cache miss slow, hit fast | DNS/TLS/upstream RTT, remote registry latency | Upstream/network |
+| Slow large upload | Request buffering, proxy timeout, blob write, DB metadata | Network/storage |
+| Slow layer-by-layer Docker pull | Blob read, object store concurrency, network | Storage/network |
+| UI slow but repo downloads fine | Browser path, UI APIs, DB search, CPU | Application/database |
+| All requests slow in waves | GC pauses, DB, storage queue, scheduled tasks | Shared resource |
+| Background cleanup drags on | Blob store count, DB, I/O, concurrent tasks | Storage/database |
 
-Đối chiếu cùng request ID/timestamp giữa reverse proxy, Nexus, PostgreSQL và host metrics. Không chỉ nhìn tổng CPU hoặc tổng RAM rồi gán nguyên nhân cho ứng dụng.
+Correlate the same request ID/timestamp across reverse proxy, Nexus, PostgreSQL, and host metrics. Do not look only at aggregate CPU or total RAM and blame the application.
 
-## 12. Quy trình điều tra có kiểm soát
+## 12. Controlled Investigation Workflow
 
-1. **Xác nhận triệu chứng:** ghi start time, user impact, endpoint/format/repository, p50/p95/p99, throughput, error codes và phạm vi node.
-2. **Xác định tầng có latency:** tách DNS/connect/TLS, proxy upstream time, Nexus processing, DB query và blob read/write.
-3. **So với tài nguyên:** trong cùng cửa sổ, so CPU/run queue, heap/GC/RSS/swap, DB query/locks/connections, disk latency/queue, network RTT/retransmits và task schedule.
-4. **Hình thành giả thuyết:** search p99 tăng cùng DB lock wait là nghiêng về DB; download tăng cùng blob disk await là nghiêng về storage; mọi endpoint chậm cùng GC pause là nghiêng về memory; CPU cao trên hot thread với DB/storage ổn là nghiêng về application CPU.
-5. **Thay một biến:** chọn thay đổi có thể đảo ngược như giảm task concurrency, đổi schedule, cải thiện DB placement hoặc tăng storage IOPS theo kiến trúc.
-6. **Đo lại và rollback:** so p95/p99, throughput, errors, CPU/heap/GC/DB/storage/network cùng workload; hoàn nguyên nếu latency không cải thiện hoặc lớp khác xấu đi.
+1. **Confirm symptoms:** record start time, user impact, endpoint/format/repository, p50/p95/p99, throughput, error codes, and node scope.
+2. **Isolate the layer with latency:** separate DNS/connect/TLS, proxy upstream time, Nexus processing, DB queries, and blob reads/writes.
+3. **Compare with resources:** in the same window, compare CPU/run queue, heap/GC/RSS/swap, DB queries/locks/connections, disk latency/queue, network RTT/retransmits, and task schedules.
+4. **Form a hypothesis:** search p99 rising with DB lock waits leans toward DB; downloads slowing with blob disk await leans toward storage; all endpoints slowing with GC pauses leans toward memory; high CPU on a hot thread with healthy DB/storage leans toward application CPU.
+5. **Change one variable:** pick a reversible change such as lowering task concurrency, shifting schedules, improving DB placement, or increasing storage IOPS per architecture.
+6. **Re-measure and roll back:** compare p95/p99, throughput, errors, and CPU/heap/GC/DB/storage/network under the same workload; revert if latency does not improve or another layer degrades.
 
-Không đổi heap, thread pool, database pool và storage cùng lúc.
+Do not change heap, thread pool, database pool, and storage at the same time.
 
-## 13. Tối ưu theo nhóm bottleneck
+## 13. Optimization by Bottleneck Group
 
-| Bottleneck | Hướng xử lý ưu tiên | Tránh |
+| Bottleneck | Priority Action | Avoid |
 |---|---|---|
-| CPU | Tìm hot operation/thread, giảm công việc không cần thiết, scale theo profile | Tăng thread pool không đo |
-| Memory | Đối chiếu heap và RSS, GC, allocation, host RAM; điều chỉnh theo profile | Cấp toàn bộ RAM cho Xmx |
-| Database | Slow query/locks/connections, low-latency placement, PostgreSQL sizing | Tăng pool khi DB đã quá tải |
-| Storage | Tách DB/data và blob workload theo thiết kế, tăng IOPS/throughput, storage latency thấp | Sửa/xóa blob trực tiếp |
-| Object storage | Cùng region, benchmark GET/PUT/HEAD, concurrency và throttling | Cho Nexus và bucket ở region xa |
-| Network | Tối ưu route/DNS/TLS/proxy và băng thông | Quy lỗi cho Nexus khi upstream chậm |
-| Task contention | Schedule cleanup/compact/index off-peak, tránh overlap | Chạy nhiều maintenance task đồng thời |
+| CPU | Find hot operations/threads, eliminate unnecessary work, scale per profile | Increasing thread pool without measurement |
+| Memory | Compare heap and RSS, GC, allocations, host RAM; tune per profile | Assigning all RAM to `Xmx` |
+| Database | Slow queries/locks/connections, low-latency placement, PostgreSQL sizing | Increasing pool when DB is overloaded |
+| Storage | Separate DB/data and blob workloads per design, increase IOPS/throughput, low-latency storage | Editing/deleting blobs directly |
+| Object storage | Same region, benchmark GET/PUT/HEAD, concurrency and throttling | Placing Nexus and bucket in distant regions |
+| Network | Optimize routes/DNS/TLS/proxy and bandwidth | Blaming Nexus when upstream is slow |
+| Task contention | Schedule cleanup/compact/index off-peak, avoid overlap | Running multiple maintenance tasks concurrently |
 
-## 14. Những thay đổi cần thận trọng
+## 14. Changes Requiring Caution
 
-### 14.1. Thread pool
+### 14.1. Thread Pool
 
-Thread pool lớn hơn không tạo thêm CPU, IOPS hoặc database capacity. Nếu downstream đang nghẽn, tăng concurrent request có thể làm queue sâu hơn, tăng heap và số connection chờ. Chỉ chỉnh thread pool theo hướng dẫn Sonatype/support sau khi có bằng chứng request threads là giới hạn và downstream đủ năng lực.
+A larger thread pool does not create extra CPU, IOPS, or database capacity. If downstream is congested, increasing concurrent requests can deepen queues, increase heap usage, and pile up waiting connections. Only adjust the thread pool per Sonatype/support guidance after proving request threads are the limit and downstream has sufficient capacity.
 
-### 14.2. JVM heap
+### 14.2. JVM Heap
 
-Heap không phải buffer storage. Tăng Xmx có thể giảm filesystem cache và native headroom. Đọc memory overview, profile sizing và GC logs trước khi đổi. Giữ Xms/Xmx bằng nhau theo khuyến nghị, không vượt sizing profile.
+Heap is not a storage buffer. Increasing `Xmx` can shrink filesystem cache and native headroom. Review memory overview, profile sizing, and GC logs before changing. Keep `Xms`/`Xmx` equal per recommendations and do not exceed sizing profiles.
 
-### 14.3. Database connection pool
+### 14.3. Database Connection Pool
 
-Tăng connection pool chỉ có ích khi database còn CPU/IO capacity và workload bị giới hạn bởi pool nhỏ. Nếu query chậm do lock hoặc DB storage, thêm connection làm contention nặng hơn.
+Increasing the connection pool only helps when the database has spare CPU/IO capacity and workloads are constrained by a small pool. If queries are slow due to locks or DB storage, adding connections worsens contention.
 
-### 14.4. Blob store và object storage
+### 14.4. Blob Store and Object Storage
 
-Không tự đổi blob store path, di chuyển file hoặc sửa metadata bên ngoài Nexus. Dùng tính năng quản trị storage/task được hỗ trợ và tuân migration procedure. Benchmark cùng kích thước blob và concurrency giống workload production.
+Do not manually alter blob store paths, move files, or edit metadata outside Nexus. Use supported storage administration/task features and follow migration procedures. Benchmark with blob sizes and concurrency matching production workloads.
 
-## 15. Capacity planning và scaling
+## 15. Capacity Planning and Scaling
 
-Sonatype System Requirements đưa sizing theo profile workload, không phải quy tắc chỉ dựa trên số user:
+Sonatype System Requirements uses workload-profile sizing rather than user-count-only rules:
 
-| Profile | Requests/second sustained | Spike tham khảo |
+| Profile | Sustained Requests/Second | Reference Spike |
 |---|---:|---:|
 | XS | 100 | 150–200 |
-| S | 500 | 900–1.200 |
-| M | 4.000 | 6.000–8.000 |
-| L | 8.000 | 12.000–16.000 |
-| XL | 15.000 | tới 50.000 |
+| S | 500 | 900–1,200 |
+| M | 4,000 | 6,000–8,000 |
+| L | 8,000 | 12,000–16,000 |
+| XL | 15,000 | up to 50,000 |
 
-Các profile có yêu cầu node/vCPU/RAM khác nhau và giả định reference architecture cụ thể. Không ngoại suy các con số thành SLA cho instance tùy biến; tham khảo profile đầy đủ, HA requirements, database và storage trước khi sizing.
+Profiles have different node/vCPU/RAM requirements and assume specific reference architectures. Do not extrapolate these numbers into SLAs for custom instances; consult full profiles, HA requirements, database, and storage before sizing.
 
-Scale out chỉ có ý nghĩa khi bottleneck là app compute/request processing và topology hỗ trợ. Nếu bottleneck là PostgreSQL writer, storage hoặc network tới object store, thêm Nexus node có thể làm downstream tải nặng hơn.
+Scaling out only makes sense when the bottleneck is app compute/request processing and the topology supports it. If the bottleneck is the PostgreSQL writer, storage, or network to the object store, adding Nexus nodes can overload downstream further.
 
-## 16. Bài thực hành: phân loại bốn incident hiệu năng
+## 16. Hands-On Lab: Classifying Four Performance Incidents
 
-**Bối cảnh:** Nexus self-hosted có Maven Hosted/Proxy, Docker Hosted, PostgreSQL và S3-compatible blob store. Trong ngày peak, consumer báo search/download/upload không ổn định.
+**Context:** Self-hosted Nexus with Maven Hosted/Proxy, Docker Hosted, PostgreSQL, and an S3-compatible blob store. During peak hours, consumers report unstable search/download/upload performance.
 
-### Tình huống A — CPU
+### Scenario A — CPU
 
-- Nexus process CPU: 95% kéo dài.
-- Heap sau GC: ổn định.
-- GC pause: thấp.
-- DB p95 và disk await: bình thường.
-- Search p99 tăng.
+- Nexus process CPU: sustained 95%.
+- Post-GC heap: stable.
+- GC pauses: low.
+- DB p95 and disk await: normal.
+- Search p99 rising.
 
-Nhiệm vụ: tìm hot thread/request, phân tích search pattern/index/task và chứng minh CPU là giới hạn trước khi scale.
+Task: find hot threads/requests, analyze search patterns/indexes/tasks, and prove CPU is the limit before scaling.
 
-### Tình huống B — Memory
+### Scenario B — Memory
 
-- Xmx sử dụng gần hết sau mỗi GC.
-- Old-gen tăng qua thời gian.
-- Full GC lặp lại và request latency spike trùng pause.
-- Host còn ít RAM, swap-in tăng.
+- `Xmx` nearly full after every GC.
+- Old-gen growing over time.
+- Repeated Full GCs and request latency spikes coinciding with pauses.
+- Host low on RAM, swap-in rising.
 
-Nhiệm vụ: tách heap pressure khỏi host memory pressure; kiểm tra allocation/GC log, RSS, swap và thread count; đề xuất sizing nằm trong profile.
+Task: separate heap pressure from host memory pressure; inspect allocation/GC logs, RSS, swap, and thread count; propose sizing within the profile.
 
-### Tình huống C — Database
+### Scenario C — Database
 
-- CPU Nexus 40%.
-- Search p99 tăng.
-- PostgreSQL active connections gần pool max, lock wait tăng.
-- Database disk latency cao.
+- Nexus CPU 40%.
+- Search p99 rising.
+- PostgreSQL active connections near pool max, lock waits rising.
+- High database disk latency.
 
-Nhiệm vụ: xác định slow query/lock/DB I/O, đo network RTT và xây kế hoạch tối ưu database; không tăng pool ngay.
+Task: identify slow queries/locks/DB I/O, measure network RTT, and build a database optimization plan; do not immediately increase the pool.
 
-### Tình huống D — Storage
+### Scenario D — Storage
 
-- DB query p95 bình thường.
-- Download Docker layer p99 tăng.
-- Blob object store GET latency và network RTT tăng.
-- CPU/heap Nexus bình thường.
+- DB query p95 normal.
+- Docker layer download p99 rising.
+- Blob object store GET latency and network RTT rising.
+- Nexus CPU/heap normal.
 
-Nhiệm vụ: đo GET/HEAD throughput, object store latency/throttling, network placement và thử workload cùng kích thước blob.
+Task: measure GET/HEAD throughput, object store latency/throttling, network placement, and test workloads with matching blob sizes.
 
-### Kết quả cần nộp
+### Deliverables
 
-| Bằng chứng | Yêu cầu |
+| Evidence | Requirement |
 |---|---|
-| Baseline | Normal/peak request profile và latency percentiles |
+| Baseline | Normal/peak request profile and latency percentiles |
 | Metrics | CPU, heap/GC/RSS, PostgreSQL, disk/blob, network |
-| Diagnosis | Một bottleneck chính và bằng chứng loại trừ lớp khác |
-| Remediation | Thay đổi ưu tiên, rủi ro và rollback |
-| Verification | Cùng workload trước/sau, latency và throughput |
-| Runbook | Dashboard, alert và owner cho incident tương tự |
+| Diagnosis | One primary bottleneck and evidence ruling out other layers |
+| Remediation | Priority change, risk, and rollback |
+| Verification | Same workload before/after, latency and throughput |
+| Runbook | Dashboards, alerts, and owner for similar incidents |
 
-**Tiêu chí đạt:** phân loại đúng CPU, memory, database hoặc storage bằng dữ liệu cùng thời điểm; không chỉnh thread/heap/pool theo phỏng đoán; giải thích được bottleneck và chứng minh cải thiện sau thay đổi.
+**Pass criteria:** correctly classify CPU, memory, database, or storage using time-aligned data; do not guess-tune threads/heap/pools; explain the bottleneck and prove improvement after the change.
 
-## 17. Checklist vận hành
+## 17. Operations Checklist
 
-- [ ] Có baseline normal/peak theo request rate và p95/p99.
-- [ ] Đã phân loại latency theo download/upload/search/proxy cache miss.
-- [ ] CPU process, run queue, throttling và I/O wait được theo dõi.
-- [ ] JVM heap, GC pause, RSS, native memory và swap được theo dõi riêng.
-- [ ] Đã kiểm tra PostgreSQL query, connection, locks, retries và storage.
-- [ ] DB nằm trong placement low-latency theo kiến trúc.
-- [ ] Blob store GET/PUT latency, IOPS, throughput và queue được theo dõi.
-- [ ] Object storage cùng region và đã benchmark với workload thật.
-- [ ] Filesystem free space còn trên reserve; data/DB/blob volume đo riêng.
-- [ ] Đã phân biệt Status API với hardware/database/disk health checks.
-- [ ] Metrics endpoint được bảo vệ bằng metrics-read permission.
-- [ ] Heavy tasks không overlap peak nếu có thể tránh.
-- [ ] Không tăng thread pool, heap hoặc DB pool nếu chưa có bằng chứng.
-- [ ] Mỗi thay đổi có baseline, expected result và rollback path.
-- [ ] Scale theo profile và xác định bottleneck downstream trước khi scale out.
+- [ ] Normal/peak baseline exists for request rate and p95/p99.
+- [ ] Latency classified by download/upload/search/proxy cache miss.
+- [ ] Process CPU, run queue, throttling, and I/O wait are monitored.
+- [ ] JVM heap, GC pauses, RSS, native memory, and swap are tracked separately.
+- [ ] PostgreSQL queries, connections, locks, retries, and storage checked.
+- [ ] DB resides in low-latency placement per architecture.
+- [ ] Blob store GET/PUT latency, IOPS, throughput, and queues are monitored.
+- [ ] Object storage is in the same region and benchmarked with real workloads.
+- [ ] Filesystem free space is above reserve; data/DB/blob volumes measured separately.
+- [ ] Status API distinguished from hardware/database/disk health checks.
+- [ ] Metrics endpoint protected by metrics-read permission.
+- [ ] Heavy tasks do not overlap peak hours if avoidable.
+- [ ] Thread pool, heap, or DB pool not increased without evidence.
+- [ ] Every change has a baseline, expected result, and rollback path.
+- [ ] Scaled per profile with downstream bottlenecks identified before scaling out.
 
-## 18. Nguồn tham khảo chính thức
+## 18. Official References
 
-1. [Sonatype — System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): CPU/I/O characteristics, sizing profiles, H2/PostgreSQL, RAM và disk reserve.
-2. [Sonatype — Nexus Repository Memory Overview](https://help.sonatype.com/en/nexus-repository-memory-overview.html): JVM heap và các loại memory.
-3. [Sonatype — Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): runtime properties, Jetty threads và storage-related tuning.
-4. [Sonatype — Storage Guide](https://help.sonatype.com/en/storage-guide.html): blob store layout, repository association và storage behavior.
-5. [Sonatype — Storage Planning](https://help.sonatype.com/en/storage-planning.html): filesystem/object storage placement và latency.
-6. [Sonatype — Metrics/Telemetry](https://help.sonatype.com/en/nexus-repository-telemetry.html): metrics endpoint, permission và metrics.json trong Support ZIP.
-7. [Sonatype — Status API](https://help.sonatype.com/en/status-api.html): read/writable status endpoints và giới hạn hardware/DB checks.
-8. [Sonatype — Status Checks](https://help.sonatype.com/en/status-checks.html): deadlock, scheduler, transaction retries và system checks.
-9. [Sonatype — Usage Metrics](https://help.sonatype.com/en/usage-metrics.html): component/request metrics và update cadence.
-10. [Sonatype — Usage Center](https://help.sonatype.com/en/usage-center.html): usage limits và deployment scale signals.
+1. [Sonatype — System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): CPU/I/O characteristics, sizing profiles, H2/PostgreSQL, RAM, and disk reserve.
+2. [Sonatype — Nexus Repository Memory Overview](https://help.sonatype.com/en/nexus-repository-memory-overview.html): JVM heap and memory types.
+3. [Sonatype — Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): runtime properties, Jetty threads, and storage-related tuning.
+4. [Sonatype — Storage Guide](https://help.sonatype.com/en/storage-guide.html): blob store layout, repository association, and storage behavior.
+5. [Sonatype — Storage Planning](https://help.sonatype.com/en/storage-planning.html): filesystem/object storage placement and latency.
+6. [Sonatype — Metrics/Telemetry](https://help.sonatype.com/en/nexus-repository-telemetry.html): metrics endpoint, permissions, and `metrics.json` in Support ZIP.
+7. [Sonatype — Status API](https://help.sonatype.com/en/status-api.html): read/writable status endpoints and hardware/DB check limitations.
+8. [Sonatype — Status Checks](https://help.sonatype.com/en/status-checks.html): deadlock, scheduler, transaction retries, and system checks.
+9. [Sonatype — Usage Metrics](https://help.sonatype.com/en/usage-metrics.html): component/request metrics and update cadence.
+10. [Sonatype — Usage Center](https://help.sonatype.com/en/usage-center.html): usage limits and deployment scale signals.
 
-**Ghi nhớ:** CPU cao, heap cao, DB chậm và blob I/O chậm tạo ra những dấu hiệu khác nhau. Đo request latency cùng OS/JVM/database/storage/network trong cùng cửa sổ; tách Status API khỏi health của phần cứng và external services. Nexus thường bị giới hạn bởi I/O, PostgreSQL cần kết nối độ trễ thấp, blob store cần storage phù hợp và heap chỉ là một phần RAM của host. Chỉ thay một biến sau khi có giả thuyết, đo lại cùng workload và giữ đường rollback.
+**Key Takeaways:** High CPU, high heap, slow DB, and slow blob I/O produce distinct symptoms. Measure request latency alongside OS/JVM/database/storage/network in the same time window; separate Status API from hardware and external service health. Nexus is frequently I/O-bound, PostgreSQL needs low-latency connectivity, blob stores need appropriate storage, and heap is only one fraction of host RAM. Change only one variable after forming a hypothesis, re-measure with the same workload, and keep a rollback path ready.

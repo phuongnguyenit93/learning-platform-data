@@ -1,37 +1,37 @@
-# Phân biệt String, luồng ký tự, CLOB và NCLOB
+# Distinguishing String, Character Streams, CLOB, and NCLOB
 
-## 1. Bốn khái niệm ở bốn tầng khác nhau
+## 1. Four Concepts at Four Different Layers
 
-Trong ứng dụng **JDBC**, dữ liệu văn bản có thể chỉ là một ghi chú vài chục ký tự, nhưng cũng có thể là nội dung tài liệu dài hàng chục MB. Khi dữ liệu tăng kích thước, việc hiểu rõ **kiểu dữ liệu Java**, **cách truyền dữ liệu qua JDBC** và **kiểu cột của cơ sở dữ liệu** quan trọng hơn việc chỉ chọn phương thức đọc trả về một chuỗi.
+In **JDBC** applications, text data can be just a note of a few dozen characters, or document content tens of MB long. As data grows in size, clearly understanding **Java data types**, **how data is transferred through JDBC**, and **database column types** matters more than simply picking a read method that returns a string.
 
-Bốn tên gọi thường gặp không cùng một loại khái niệm:
+These four commonly encountered names do not belong to the same category of concept:
 
-| Tên | Bản chất | Dùng khi |
+| Name | Nature | Used when |
 | --- | --- | --- |
-| `String` | Đối tượng chứa một chuỗi ký tự Java trong bộ nhớ | Tiêu đề, mô tả ngắn, hoặc văn bản có kích thước đã giới hạn |
-| `Reader` / luồng ký tự | API Java **đọc ký tự tuần tự** từ nguồn | Truyền hoặc xử lý văn bản lớn theo từng khối, không cần tự giữ toàn bộ chuỗi |
-| `CLOB` | Kiểu dữ liệu SQL **Character Large Object**; trong Java có giao diện `java.sql.Clob` | Lưu nội dung văn bản lớn theo bộ ký tự được DBMS quy định |
-| `NCLOB` | Kiểu dữ liệu SQL **National Character Large Object**; Java có `java.sql.NClob` | Lưu văn bản lớn theo **national character set** của DBMS khi DBMS hỗ trợ |
+| `String` | Object holding a Java character string in memory | Titles, short descriptions, or text with a bounded size |
+| `Reader` / character stream | Java API that **reads characters sequentially** from a source | Transferring or processing large text in chunks without holding the entire string yourself |
+| `CLOB` | SQL **Character Large Object** data type; in Java, the `java.sql.Clob` interface | Storing large text content using the character set defined by the DBMS |
+| `NCLOB` | SQL **National Character Large Object** data type; Java has `java.sql.NClob` | Storing large text in the DBMS's **national character set** when supported by the DBMS |
 
-Ví dụ: file `content.txt` chứa văn bản UTF-8 có thể được Java mở thành `Reader`, sau đó JDBC ghi nội dung đó vào cột `CLOB` hoặc `NCLOB`. `Reader` là **phương tiện truyền**, còn `CLOB/NCLOB` là **kiểu dữ liệu/lớp biểu diễn giá trị ở phía cơ sở dữ liệu**.
+For example: a `content.txt` file containing UTF-8 text can be opened by Java as a `Reader`, and then JDBC writes that content into a `CLOB` or `NCLOB` column. `Reader` is the **transfer medium**, whereas `CLOB/NCLOB` is the **data type/representation of the value on the database side**.
 
 ```mermaid
 flowchart LR
-    A["File văn bản UTF-8"] --> B["Java Reader"]
+    A["UTF-8 text file"] --> B["Java Reader"]
     B --> C["PreparedStatement.setClob / setNClob"]
-    C --> D["Cột SQL CLOB / NCLOB"]
+    C --> D["SQL CLOB / NCLOB column"]
     D --> E["ResultSet.getCharacterStream"]
-    E --> F["Java Reader: xử lý từng khối"]
+    E --> F["Java Reader: chunk-by-chunk processing"]
 ```
 
-**Một `String` lớn không tự biến thành CLOB**, và **một `CLOB` cũng không nhất thiết được nạp toàn bộ vào `String`**. Cách đọc/ghi, đặc tính driver và kiểu cột quyết định tài nguyên tiêu thụ.
+**A large `String` does not automatically become a CLOB**, and **a `CLOB` does not necessarily get loaded entirely into a `String`**. The read/write method, driver characteristics, and column type determine resource consumption.
 
-## 2. `String`: đơn giản nhưng có chi phí bộ nhớ
+## 2. `String`: Simple but Carries Memory Cost
 
-`String` là đối tượng bất biến chứa nội dung văn bản Java. Những thao tác sau đều làm ứng dụng có hoặc tạo ra toàn bộ nội dung trong bộ nhớ:
+`String` is an immutable object containing Java text content. Each of the following operations causes the application to hold or create the entire content in memory:
 
 ```java
-String note = "Tài liệu ngắn";
+String note = "Short document";
 
 try (PreparedStatement ps = connection.prepareStatement(
         "INSERT INTO notes (note_id, content) VALUES (?, ?)")) {
@@ -41,25 +41,25 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Đây là cách phù hợp cho văn bản nhỏ hoặc đã được giới hạn kích thước. Đối với dữ liệu vài chục MB hoặc nhiều tài liệu đồng thời:
+This is the right approach for small or size-bounded text. For data tens of MB in size or many concurrent documents:
 
-- `String` lớn phải được giữ trong heap Java trong suốt thời gian sử dụng.
-- `getString(...)` tạo ra nội dung kiểu `String` ở phía ứng dụng; việc đọc hàng loạt tài liệu vào `List<String>` có thể tiêu thụ nhiều bộ nhớ.
-- Việc chuyển đổi từ byte sang ký tự, tạo bản sao, ghép chuỗi hoặc ghi log toàn bộ nội dung có thể làm tăng thêm lượng cấp phát.
-- Driver có thể phải dùng bộ đệm riêng trong khi chuyển `String` sang định dạng mạng hoặc dạng lưu trữ của DBMS.
+- A large `String` must be retained on the Java heap for its entire usage lifetime.
+- `getString(...)` materializes a `String` on the application side; reading batches of documents into a `List<String>` can consume significant memory.
+- Converting bytes to characters, making copies, concatenating strings, or logging full contents can increase allocations further.
+- The driver may need its own buffers while converting `String` into the network or storage format of the DBMS.
 
-Không có một ngưỡng kích thước duy nhất mà tại đó `String` “sai”. Hãy đánh giá dựa trên kích thước dữ liệu tối đa, số yêu cầu đồng thời, ngân sách heap, khả năng streaming của driver và giới hạn cột SQL.
+There is no single size threshold where `String` becomes "wrong." Evaluate based on maximum data size, concurrent request count, heap budget, driver streaming support, and SQL column limits.
 
-## 3. `Reader` không phải `InputStream` và không phải một kiểu SQL
+## 3. `Reader` Is Neither `InputStream` Nor a SQL Type
 
-Java có hai họ luồng thường gặp:
+Java has two common families of streams:
 
-| API Java | Đơn vị dữ liệu | Ví dụ |
+| Java API | Data unit | Examples |
 | --- | --- | --- |
-| `Reader` / `Writer` | Ký tự Java | `FileReader`, `BufferedReader`, `InputStreamReader` |
-| `InputStream` / `OutputStream` | Byte | `FileInputStream`, `BufferedInputStream` |
+| `Reader` / `Writer` | Java characters | `FileReader`, `BufferedReader`, `InputStreamReader` |
+| `InputStream` / `OutputStream` | Bytes | `FileInputStream`, `BufferedInputStream` |
 
-Với văn bản UTF-8 ở trên đĩa, có thể chuyển **byte đã mã hóa** thành **ký tự Java** bằng:
+For UTF-8 text on disk, **encoded bytes** can be converted into **Java characters** using:
 
 ```java
 import java.io.Reader;
@@ -75,26 +75,26 @@ try (Reader reader =
     int count;
 
     while ((count = reader.read(buffer)) != -1) {
-        // Xử lý buffer[0 .. count-1], không cần String toàn bộ file.
+        // Process buffer[0 .. count-1], no need for a String of the whole file.
     }
 }
 ```
 
-`Reader` là **luồng ký tự**, nên `8192` trong đoạn mã trên là số phần tử `char`, **không phải 8192 byte UTF-8**. Nếu nguồn là dữ liệu nhị phân cần giữ nguyên từng byte, hãy dùng `InputStream` và kiểu SQL nhị phân thích hợp, thường là `BLOB`.
+`Reader` is a **character stream**, so `8192` in the snippet above is the number of `char` elements, **not 8192 UTF-8 bytes**. If the source is binary data whose exact bytes must be preserved, use `InputStream` and an appropriate binary SQL type, typically `BLOB`.
 
-Một `Reader` có thể lấy dữ liệu từ file, mạng, `StringReader`, đối tượng `Clob` hoặc `ResultSet`. Nó mô tả **cách tiêu thụ nội dung** chứ không quyết định DBMS sẽ dùng `VARCHAR`, `CLOB` hay `NCLOB` để lưu.
+A `Reader` can obtain data from a file, network, `StringReader`, a `Clob` object, or a `ResultSet`. It describes **how content is consumed**, not whether the DBMS will store it as `VARCHAR`, `CLOB`, or `NCLOB`.
 
-## 4. Unicode: `NCLOB` không đồng nghĩa “CLOB không hỗ trợ tiếng Việt”
+## 4. Unicode: `NCLOB` Does Not Mean "CLOB Does Not Support Vietnamese"
 
-Khái niệm *national character set* thuộc mô hình kiểu SQL và cách DBMS tổ chức bộ ký tự; nó **không** phải lời hứa rằng mọi `CLOB` chỉ chứa ASCII.
+The *national character set* concept belongs to the SQL type model and how a DBMS organizes character sets; it is **not** a claim that every `CLOB` only holds ASCII.
 
-- Java biểu diễn văn bản bằng `String`/`char` theo mô hình **UTF-16 code units**; một ký tự Unicode ngoài BMP có thể cần **hai `char`** (cặp surrogate).
-- `Reader` chuyển các `char` tới JDBC; driver và DBMS chịu trách nhiệm mã hóa/chuyển đổi phù hợp với cột đích.
-- `CLOB` lưu dữ liệu ký tự theo **character set của cơ sở dữ liệu** hoặc quy tắc mà DBMS sử dụng cho kiểu đó.
-- `NCLOB` lưu dữ liệu ký tự theo **national character set** ở những DBMS thực sự có phân biệt nhóm kiểu này, chẳng hạn Oracle.
-- Nếu cơ sở dữ liệu đã được cấu hình bằng character set Unicode phù hợp (ví dụ Oracle database character set `AL32UTF8`), cột `CLOB` có thể lưu tiếng Việt, emoji và các ký tự Unicode được hỗ trợ. Không cần chọn `NCLOB` chỉ vì nội dung có tiếng Việt.
+- Java represents text in `String`/`char` using **UTF-16 code units**; a Unicode character outside the BMP may require **two `char`s** (a surrogate pair).
+- `Reader` passes `char`s to JDBC; the driver and DBMS are responsible for encoding/converting appropriately for the target column.
+- `CLOB` stores character data according to the **database character set** or the rules the DBMS applies to that type.
+- `NCLOB` stores character data according to the **national character set** in DBMSs that actually distinguish this type group, such as Oracle.
+- If the database is already configured with an appropriate Unicode character set (for example, Oracle database character set `AL32UTF8`), a `CLOB` column can store Vietnamese, emoji, and supported Unicode characters. You do not need to pick `NCLOB` just because the content contains Vietnamese.
 
-Ví dụ:
+For example:
 
 ```java
 String text = "Việt Nam 🌏";
@@ -106,37 +106,37 @@ int utf8Bytes = text.getBytes(
         java.nio.charset.StandardCharsets.UTF_8).length;
 ```
 
-Ba số này có thể **khác nhau**. `length()` trên `String` đếm UTF-16 code units, không đếm byte lưu trữ hay “ký tự người dùng nhìn thấy”. Các kết quả đo độ dài của SQL `CLOB/NCLOB` cũng cần đối chiếu với quy tắc character set và DBMS cụ thể; không tự suy giới hạn byte từ số `char` Java.
+These three numbers can **differ**. `length()` on `String` counts UTF-16 code units, not storage bytes or "user-perceived characters." Length measurements of SQL `CLOB/NCLOB` must also be checked against the specific character set and DBMS rules; do not infer byte limits directly from Java `char` counts.
 
-Đối với ứng dụng đa ngôn ngữ, câu hỏi đúng là: **kiểu cột, bộ ký tự, quy tắc chuyển đổi của driver và yêu cầu truy vấn thực tế có đáp ứng nội dung không?** Không chỉ nhìn tên `CLOB` hay `NCLOB`.
+For multilingual applications, the right question is: **do the column type, character set, driver conversion rules, and actual query requirements satisfy the content?** Do not judge solely by the name `CLOB` or `NCLOB`.
 
-## 5. API JDBC đọc và ghi văn bản: chọn đúng cặp
+## 5. JDBC APIs for Reading and Writing Text: Choosing the Right Pair
 
-Các phương thức sau thường được sử dụng với `PreparedStatement`, `CallableStatement` và `ResultSet`:
+The following methods are commonly used with `PreparedStatement`, `CallableStatement`, and `ResultSet`:
 
-| Tình huống | Ghi từ Java vào SQL | Đọc từ SQL sang Java |
+| Scenario | Writing from Java to SQL | Reading from SQL to Java |
 | --- | --- | --- |
-| Chuỗi ngắn `CHAR/VARCHAR` | `setString(index, value)` | `getString(column)` |
-| Kiểu ký tự quốc gia `NCHAR/NVARCHAR` | `setNString(index, value)` | `getNString(column)` |
-| Truyền ký tự tuần tự theo cột văn bản | `setCharacterStream(index, reader)` hoặc overload có chiều dài | `getCharacterStream(column)` |
-| Truyền ký tự quốc gia tuần tự | `setNCharacterStream(index, reader)` | `getNCharacterStream(column)` |
-| Giá trị SQL `CLOB` | `setClob(index, reader)` hoặc `setClob(index, clob)` | `getClob(column)` → `Clob.getCharacterStream()` |
-| Giá trị SQL `NCLOB` | `setNClob(index, reader)` hoặc `setNClob(index, nclob)` | `getNClob(column)` → `NClob.getCharacterStream()` |
+| Short string `CHAR/VARCHAR` | `setString(index, value)` | `getString(column)` |
+| National character types `NCHAR/NVARCHAR` | `setNString(index, value)` | `getNString(column)` |
+| Streaming characters into a text column | `setCharacterStream(index, reader)` or length overloads | `getCharacterStream(column)` |
+| Streaming national characters sequentially | `setNCharacterStream(index, reader)` | `getNCharacterStream(column)` |
+| SQL `CLOB` value | `setClob(index, reader)` or `setClob(index, clob)` | `getClob(column)` → `Clob.getCharacterStream()` |
+| SQL `NCLOB` value | `setNClob(index, reader)` or `setNClob(index, nclob)` | `getNClob(column)` → `NClob.getCharacterStream()` |
 
-Một số driver cũng cho phép gọi trực tiếp `ResultSet.getCharacterStream(...)` trên cột `CLOB` và `getNCharacterStream(...)` trên cột `NCLOB`, giúp tránh phải cầm đối tượng `Clob/NClob`. Đây là cách được dùng trong ví dụ đọc ở mục 7.
+Some drivers also allow calling `ResultSet.getCharacterStream(...)` directly on a `CLOB` column and `getNCharacterStream(...)` on an `NCLOB` column, avoiding the need to hold a `Clob/NClob` object. This is the approach used in the read example in Section 7.
 
-Khi chọn:
+When choosing:
 
-1. **Theo kiểu cột SQL trước:** nếu cột thực sự là `CLOB`, `setClob` và `getClob` là các API diễn đạt ý định trực tiếp. Với `NCLOB`, cân nhắc `setNClob`/`getNClob`.
-2. **Theo nhu cầu bộ nhớ:** dùng `Reader` để xử lý từng khối thay vì chủ động tạo `String` rất lớn.
-3. **Theo hợp đồng driver:** không phải tất cả overload hoặc kiểu quốc gia được mọi driver hỗ trợ. `SQLFeatureNotSupportedException` là dấu hiệu cần kiểm tra driver, DBMS và mapping thực tế.
-4. **Theo dữ liệu gốc:** chọn đúng charset khi đọc file thành `Reader`. Nếu đọc file UTF-8 bằng charset không khớp, dữ liệu có thể sai **trước khi đến JDBC**.
+1. **Follow the SQL column type first:** if the column is genuinely `CLOB`, `setClob` and `getClob` are the APIs that express intent directly. For `NCLOB`, consider `setNClob`/`getNClob`.
+2. **Follow memory requirements:** use `Reader` to process in chunks rather than intentionally creating a huge `String`.
+3. **Follow the driver contract:** not all overloads or national types are supported by every driver. `SQLFeatureNotSupportedException` is a signal to check the driver, DBMS, and actual mapping.
+4. **Follow the source data:** choose the correct charset when reading a file as a `Reader`. Reading a UTF-8 file with a mismatched charset can corrupt data **before it even reaches JDBC**.
 
-Những overload có `long length` như `setCharacterStream(index, reader, long length)` hoặc `setClob(index, reader, long length)` hữu ích khi driver cần biết độ dài. **Chiều dài ở các API luồng ký tự được hiểu theo đơn vị ký tự của hợp đồng JDBC**, không lấy trực tiếp `Files.size(path)` (số byte của file UTF-8) làm độ dài. Nếu không biết trước độ dài, ưu tiên overload không truyền `length` khi driver hỗ trợ.
+Overloads taking `long length` such as `setCharacterStream(index, reader, long length)` or `setClob(index, reader, long length)` are useful when the driver needs to know the length. **Length in character stream APIs is interpreted in character units per the JDBC contract**, so do not pass `Files.size(path)` (the byte count of a UTF-8 file) directly as the length. If the length is not known beforehand, prefer the overload without `length` when supported by the driver.
 
-## 6. Schema ví dụ dùng cả `CLOB` và `NCLOB`
+## 6. Example Schema Using Both `CLOB` and `NCLOB`
 
-Để minh họa rõ ràng, các mục sau chọn **Oracle Database** vì Oracle phân biệt `CLOB` với `NCLOB` trong schema:
+To illustrate clearly, the following sections use **Oracle Database** because Oracle distinguishes `CLOB` from `NCLOB` in its schema:
 
 ```sql
 CREATE TABLE article_documents (
@@ -147,18 +147,18 @@ CREATE TABLE article_documents (
 );
 ```
 
-Ở đây:
+Here:
 
-- `title` là chuỗi ngắn, đọc/ghi bằng `String`.
-- `body` là tài liệu lớn lưu trong `CLOB`.
-- `localized_body` là tài liệu lớn theo *national character set* lưu trong `NCLOB`.
-- Hai cột lớn cho phép `NULL`; ứng dụng phải quyết định `NULL` khác gì một tài liệu rỗng.
+- `title` is a short string, read/written with `String`.
+- `body` is a large document stored in `CLOB`.
+- `localized_body` is a large document in the *national character set* stored in `NCLOB`.
+- Both large columns allow `NULL`; the application must decide how `NULL` differs from an empty document.
 
-Đây là **schema minh họa kỹ thuật**, không có nghĩa ứng dụng thực tế cần lưu một bản dịch vào `NCLOB`. Trong cơ sở dữ liệu Oracle dùng character set Unicode phù hợp, có thể thiết kế nhiều bản dịch trong `CLOB`. Chọn `NCLOB` khi hợp đồng dữ liệu và cấu hình DBMS yêu cầu, không phải vì “chữ nước ngoài thì bắt buộc NCLOB”.
+This is a **technical illustration schema**, not a recommendation that production applications must store translations in `NCLOB`. In an Oracle database using an appropriate Unicode character set, multiple translations can be designed in `CLOB`. Choose `NCLOB` when the data contract and DBMS configuration require it, not because "foreign text requires NCLOB."
 
-## 7. Ví dụ JDBC hoàn chỉnh: nạp từ file và xuất ra file
+## 7. Complete JDBC Example: Loading from Files and Exporting to Files
 
-Ví dụ Java 17+ sau nhận hai file **UTF-8**, ghi vào một hàng Oracle bằng `PreparedStatement` rồi cung cấp phương thức xuất các cột lớn thành file UTF-8. `DataSource` đã được cấu hình với Oracle JDBC driver; người gọi chịu trách nhiệm chọn đường dẫn file được phép truy cập.
+The following Java 17+ example takes two **UTF-8** files, writes them into an Oracle row using `PreparedStatement`, and provides a method to export the large columns into UTF-8 files. `DataSource` is pre-configured with the Oracle JDBC driver; the caller is responsible for choosing authorized file paths.
 
 ```java
 import java.io.IOException;
@@ -192,7 +192,7 @@ public final class ArticleDocumentRepository {
                 VALUES (?, ?, ?, ?)
                 """;
 
-        // Reader phải còn mở cho đến khi executeUpdate() kết thúc.
+        // Readers must remain open until executeUpdate() finishes.
         try (Reader body = Files.newBufferedReader(
                      bodyUtf8, StandardCharsets.UTF_8);
              Reader localized = Files.newBufferedReader(
@@ -208,7 +208,7 @@ public final class ArticleDocumentRepository {
 
             if (statement.executeUpdate() != 1) {
                 throw new SQLException(
-                        "Không ghi được đúng một tài liệu");
+                        "Failed to insert exactly one document");
             }
         }
     }
@@ -233,11 +233,11 @@ public final class ArticleDocumentRepository {
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
                     throw new IllegalArgumentException(
-                            "Không tìm thấy documentId: " + documentId);
+                            "documentId not found: " + documentId);
                 }
 
-                // Đọc hết stream thứ nhất trước khi gọi getter thứ hai:
-                // một số driver đóng stream cũ khi đọc cột kế tiếp.
+                // Exhaust the first stream before calling the second getter:
+                // some drivers close the previous stream when reading the next column.
                 try (Reader body = rs.getCharacterStream("body")) {
                     if (body != null) {
                         try (Writer output = Files.newBufferedWriter(
@@ -272,7 +272,7 @@ public final class ArticleDocumentRepository {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 ArticleDocumentRepository repository =
@@ -280,7 +280,7 @@ ArticleDocumentRepository repository =
 
 repository.insert(
         42L,
-        "Hướng dẫn sử dụng",
+        "User Guide",
         Path.of("content-vi-utf8.txt"),
         Path.of("content-international-utf8.txt"));
 
@@ -290,41 +290,41 @@ repository.export(
         Path.of("exported-localized.txt"));
 ```
 
-**Điều cần quan sát:**
+**What to observe:**
 
-- `setString` nhận `title` đã nằm trong bộ nhớ dưới dạng `String`, phù hợp chuỗi ngắn.
-- `Files.newBufferedReader(..., UTF_8)` chuyển nội dung file từ byte UTF-8 sang ký tự Java. `setClob`/`setNClob` nhận `Reader`; ứng dụng **không cần** gọi `Files.readString` hoặc dựng toàn bộ tài liệu thành một `String`.
-- `executeUpdate` diễn ra **khi hai `Reader` vẫn mở**. Một số driver chỉ bắt đầu đọc `Reader` lúc thực thi câu lệnh; đóng nguồn trước đó sẽ khiến thao tác thất bại hoặc ghi thiếu.
-- `getCharacterStream("body")` và `getNCharacterStream("localized_body")` cho phép đọc từng khối. Trong cùng một hàng, mã đọc xong một stream trước khi yêu cầu stream của cột còn lại để tránh tác dụng phụ khi driver đóng luồng đang mở lúc chuyển cột.
-- `copyCharacters` dùng bộ đệm cố định `char[8192]` và không chủ động giữ toàn bộ nội dung trong heap Java.
-- `try-with-resources` đóng `Reader`, `Writer`, `ResultSet`, `PreparedStatement` và `Connection` theo đúng phạm vi. Khi dùng connection pool, đóng `Connection` thường có nghĩa **trả kết nối về pool**.
+- `setString` takes `title` already in memory as a `String`, suitable for short strings.
+- `Files.newBufferedReader(..., UTF_8)` converts file content from UTF-8 bytes to Java characters. `setClob`/`setNClob` accept a `Reader`; the application **does not need** to call `Files.readString` or construct the entire document as a single `String`.
+- `executeUpdate` runs **while both `Reader`s are still open**. Some drivers only begin reading the `Reader` when executing the statement; closing the source beforehand causes the operation to fail or write incomplete data.
+- `getCharacterStream("body")` and `getNCharacterStream("localized_body")` allow chunked reading. Within the same row, the code finishes reading one stream before requesting the stream of the remaining column to avoid side effects if the driver closes an open stream when moving to another column.
+- `copyCharacters` uses a fixed `char[8192]` buffer and avoids actively holding the entire content on the Java heap.
+- `try-with-resources` closes `Reader`, `Writer`, `ResultSet`, `PreparedStatement`, and `Connection` within their proper scopes. When using a connection pool, closing `Connection` typically means **returning the connection to the pool**.
 
-Ví dụ cố ý cho phép cả hai cột lớn là `NULL`. Nếu một cột là SQL `NULL`, getter stream trả `null` và phương thức trên **không tạo file đầu ra tương ứng**. Ứng dụng thực tế có thể chọn chính sách khác (tạo file rỗng, trả mã “không có dữ liệu” hoặc bắt buộc giá trị), nhưng phải chọn rõ ràng.
+The example intentionally allows both large columns to be `NULL`. If a column is SQL `NULL`, the stream getter returns `null` and the method above **does not create the corresponding output file**. Production applications may choose another policy (create an empty file, return a "no data" status, or require a value), but must choose explicitly.
 
-**Lưu ý về tính nhất quán của file đích:** `Files.newBufferedWriter` mặc định tạo file nếu chưa tồn tại và ghi đè/truncate nội dung có sẵn. Nếu đọc LOB lỗi giữa chừng, file đích có thể chỉ chứa **một phần dữ liệu**. Khi xuất file quan trọng, nên ghi vào file tạm trong thư mục đích, xác minh hoàn tất rồi đổi tên theo cơ chế phù hợp; đồng thời kiểm tra quyền đường dẫn và giới hạn dung lượng. Mẫu trên tập trung vào API JDBC nên chưa triển khai quy trình xuất file nguyên tử.
+**Note on destination file consistency:** `Files.newBufferedWriter` by default creates the file if it does not exist and overwrites/truncates existing content. If reading the LOB fails midway, the destination file may contain only **partial data**. When exporting important files, write to a temporary file in the destination directory, verify completion, and rename it using an appropriate mechanism; also check path permissions and size limits. The sample above focuses on JDBC APIs and does not implement atomic file export.
 
-## 8. `Clob` và `NClob`: đối tượng JDBC đại diện cho LOB
+## 8. `Clob` and `NClob`: JDBC Objects Representing LOBs
 
-Bên cạnh việc lấy `Reader` trực tiếp từ `ResultSet`, JDBC có thể trả đối tượng `Clob` hoặc `NClob`:
+Besides obtaining a `Reader` directly from `ResultSet`, JDBC can return a `Clob` or `NClob` object:
 
 ```java
 import java.io.Reader;
 import java.sql.Clob;
 import java.sql.NClob;
 
-// Giả định rs đang trỏ tới đúng hàng và Connection còn mở.
+// Assumes rs is positioned on the right row and Connection is still open.
 Clob body = rs.getClob("body");
 NClob localized = rs.getNClob("localized_body");
 
 try {
     if (body != null) {
         try (Reader reader = body.getCharacterStream()) {
-            // Đọc từng khối từ reader, không gọi getSubString trên toàn LOB.
+            // Read in chunks from reader; do not call getSubString for the entire LOB.
         }
     }
     if (localized != null) {
         try (Reader reader = localized.getCharacterStream()) {
-            // Đọc dữ liệu quốc gia theo hợp đồng của driver.
+            // Read national data according to the driver contract.
         }
     }
 } finally {
@@ -337,147 +337,147 @@ try {
 }
 ```
 
-`java.sql.NClob` kế thừa giao diện `Clob`; nhiều thao tác như `length()`, `getCharacterStream()`, `getSubString(...)` và `free()` có cùng cách dùng. Sự phân biệt chủ yếu nằm ở **kiểu SQL đích và đường chuyển đổi ký tự mà driver/DBMS yêu cầu**.
+`java.sql.NClob` extends the `Clob` interface; many operations such as `length()`, `getCharacterStream()`, `getSubString(...)`, and `free()` share the same usage. The distinction lies primarily in **the target SQL type and the character conversion path required by the driver/DBMS**.
 
-Những API này có ý nghĩa:
+Meaning of these APIs:
 
-| API | Ý nghĩa và cảnh báo |
+| API | Meaning and caveat |
 | --- | --- |
-| `Clob.getCharacterStream()` | Lấy `Reader` để đọc nội dung theo từng phần |
-| `Clob.length()` | Lấy độ dài ký tự theo hợp đồng của `Clob`; trả `long`, không phải kích thước byte UTF-8 |
-| `Clob.getSubString(long pos, int length)` | Lấy một đoạn thành `String`; vị trí `pos` **bắt đầu từ 1** |
-| `Clob.free()` | Yêu cầu driver giải phóng tài nguyên của đối tượng LOB; sau đó không tiếp tục sử dụng đối tượng |
-| `Connection.createClob()` / `createNClob()` | Có thể tạo đối tượng LOB rỗng để ghi rồi truyền vào SQL; cần driver hỗ trợ |
+| `Clob.getCharacterStream()` | Obtains a `Reader` to read content incrementally |
+| `Clob.length()` | Gets character length per the `Clob` contract; returns `long`, not UTF-8 byte size |
+| `Clob.getSubString(long pos, int length)` | Fetches a slice as a `String`; position `pos` **starts at 1** |
+| `Clob.free()` | Instructs the driver to release resources of the LOB object; do not continue using the object afterward |
+| `Connection.createClob()` / `createNClob()` | Can create an empty LOB object to write into and pass to SQL; requires driver support |
 
-**`Clob` không phải lúc nào cũng là dữ liệu đã nằm trong heap.** Một số driver trả locator hoặc proxy tới dữ liệu ở DBMS; những driver khác có thể dùng bộ đệm phía client. Vì thế, đối tượng `Clob` có thể phụ thuộc kết nối và vòng đời transaction. **Đọc xong LOB trước khi commit/đóng kết nối**, trừ khi tài liệu driver bảo đảm hành vi khác.
+**`Clob` is not always data already residing on the heap.** Some drivers return a locator or proxy to data in the DBMS; others may use client-side buffering. Therefore, a `Clob` object may depend on the connection and transaction lifecycle. **Finish reading the LOB before committing/closing the connection**, unless driver documentation guarantees different behavior.
 
-Đoạn mã `free()` trên minh họa ý định giải phóng tài nguyên. Trong mã production, nếu có nhiều LOB, nên tổ chức cleanup sao cho lỗi giải phóng LOB này không ngăn giải phóng LOB còn lại, và không làm mất ngoại lệ đọc dữ liệu ban đầu. `Clob`/`NClob` không phải các tài nguyên `AutoCloseable` thông thường, nên không đưa thẳng chúng vào `try-with-resources`.
+The `free()` snippet above illustrates the intent of releasing resources. In production code, if multiple LOBs are involved, structure cleanup so that an error freeing one LOB does not prevent freeing the remaining LOB, and does not mask the initial read exception. `Clob`/`NClob` are not standard `AutoCloseable` resources, so they cannot be placed directly in `try-with-resources`.
 
-Không nên dùng `getSubString(1, (int) clob.length())` cho nội dung lớn: cách đó có thể materialize toàn bộ LOB thành một `String` và còn có nguy cơ ép `long` về `int` gây tràn hoặc cắt bớt chiều dài.
+Do not use `getSubString(1, (int) clob.length())` for large content: doing so can materialize the entire LOB into a `String` and also risks casting `long` to `int`, causing overflow or length truncation.
 
-## 9. JDBC streaming không đồng nghĩa driver luôn dùng ít bộ nhớ
+## 9. JDBC Streaming Does Not Guarantee the Driver Always Uses Little Memory
 
-Mẫu ở mục 7 làm **mức tiêu thụ bộ nhớ ở phần code Java ứng dụng** gần như không tăng theo kích thước nội dung do chỉ đọc/ghi từng khối. Tuy vậy, tổng mức tiêu thụ bộ nhớ và thời gian còn phụ thuộc:
+The pattern in Section 7 keeps **memory consumption in application Java code** nearly constant regardless of content size because it only reads/writes in chunks. However, total memory consumption and duration also depend on:
 
-1. **Driver có hỗ trợ streaming thật hay không.** Có driver cần biết trước độ dài, đệm toàn bộ nội dung hoặc ánh xạ LOB qua cơ chế locator riêng.
-2. **DBMS lưu và truyền LOB như thế nào.** Một số DBMS có cơ chế lưu riêng, phân đoạn, nén hoặc truy cập qua nhiều lượt mạng; không phải mọi truy vấn CLOB đều đọc dữ liệu theo cùng cách.
-3. **Transaction và thời gian sống kết nối.** Giữ một `ResultSet`/LOB mở lâu có thể giữ tài nguyên DBMS hoặc transaction trong thời gian đọc file lớn.
-4. **Bộ đệm mạng, charset, kiểm tra và nén.** Có thể phát sinh bản sao dữ liệu hoặc chi phí CPU ngoài vòng lặp `Reader.read`.
-5. **Số thao tác đồng thời.** Một truy vấn 20 MB có thể chạy được nhưng hàng trăm truy vấn cùng lúc có thể vượt giới hạn heap, kết nối hoặc băng thông.
+1. **Whether the driver truly supports streaming.** Some drivers need to know the length upfront, buffer the entire content, or map LOBs through a custom locator mechanism.
+2. **How the DBMS stores and transmits LOBs.** Some DBMSs use separate storage, chunking, compression, or multiple network round trips; not every CLOB query reads data the same way.
+3. **Transaction and connection lifetime.** Keeping a `ResultSet`/LOB open for a long time can hold DBMS resources or transactions while reading a large file.
+4. **Network buffers, charset conversion, validation, and compression.** Additional data copies or CPU costs can arise outside the `Reader.read` loop.
+5. **Concurrent operations.** One 20 MB query may succeed, whereas hundreds of concurrent queries may exceed heap, connection, or bandwidth limits.
 
-Nếu ứng dụng phải xử lý hàng trăm MB, hãy đo **heap, tốc độ đọc, thời gian giữ connection, số round-trip và thông lượng** trên đúng driver/DBMS thực tế. Không công bố bảo đảm “O(1) bộ nhớ toàn hệ thống” chỉ vì đã dùng `Reader`.
+If the application must process hundreds of MB, measure **heap, read speed, connection hold time, round-trip count, and throughput** on the actual driver/DBMS. Do not claim "system-wide O(1) memory" simply because `Reader` is used.
 
-### Đừng chỉ tăng `fetchSize` để giải quyết LOB
+### Do not just increase `fetchSize` to solve LOBs
 
-`Statement.setFetchSize(...)` thường là gợi ý cho driver về số **hàng** đọc mỗi đợt từ `ResultSet`, không phải kích thước từng khối ký tự của một CLOB. Với truy vấn trả nhiều hàng chứa LOB, `fetchSize` có thể ảnh hưởng cách driver phân lô hàng, nhưng **không** thay thế lựa chọn API streaming.
+`Statement.setFetchSize(...)` is typically a hint to the driver for the number of **rows** to fetch per round trip from a `ResultSet`, not the character chunk size of a single CLOB. For queries returning many rows containing LOBs, `fetchSize` can affect how the driver batches rows, but it **does not** replace choosing streaming APIs.
 
-Khi xuất hàng loạt tài liệu lớn, tránh `SELECT *` và chỉ đọc những cột cần thiết. Nếu giao diện chỉ cần tên, ngày tạo và 100 ký tự xem trước, thường nên có cột tóm tắt hoặc truy vấn cắt đoạn theo cú pháp DBMS phù hợp thay vì tải toàn bộ LOB về để tự cắt.
+When exporting batches of large documents, avoid `SELECT *` and read only the required columns. If the UI only needs a name, creation date, and a 100-character preview, it is usually better to maintain a summary column or query a substring using appropriate DBMS syntax rather than fetching the whole LOB just to truncate it yourself.
 
-## 10. Tương thích giữa các hệ quản trị
+## 10. Compatibility Across Database Management Systems
 
-Tên kiểu SQL và khả năng ánh xạ sang `Clob`/`NClob` **không đồng nhất** giữa các DBMS:
+SQL type names and mapping capabilities to `Clob`/`NClob` are **not uniform** across DBMSs:
 
-| DBMS | Lưu văn bản lớn thường gặp | Điều cần xác minh khi dùng JDBC |
+| DBMS | Common large text storage | What to verify when using JDBC |
 | --- | --- | --- |
-| **Oracle Database** | `CLOB`, `NCLOB` | Database character set vs national character set; locator LOB và phương thức `setNClob/getNClob` |
-| **PostgreSQL** | `text`, `varchar`; cơ chế large object riêng `oid` | `text` **không phải** một cột `CLOB` tiêu chuẩn; không mặc định `getClob` sẽ đọc `text` như Oracle CLOB |
-| **MySQL** | `TINYTEXT`, `TEXT`, `MEDIUMTEXT`, `LONGTEXT` | Giới hạn kích thước và charset/collation của cột; không mặc định có `NCLOB` SQL độc lập |
-| **SQL Server** | `varchar(max)`, `nvarchar(max)` | `nvarchar(max)` phục vụ dữ liệu Unicode nhưng không tương đương đơn giản với việc DBMS có kiểu `NCLOB`; kiểm tra getter/setter driver |
-| **SQLite** | Giá trị có storage class `TEXT` | Không có tách biệt kiểu `CLOB`/`NCLOB` như Oracle; kiểm tra giới hạn kích thước và mapping driver |
+| **Oracle Database** | `CLOB`, `NCLOB` | Database character set vs national character set; LOB locators and `setNClob/getNClob` methods |
+| **PostgreSQL** | `text`, `varchar`; separate `oid`-based large object mechanism | `text` is **not** a standard `CLOB` column; do not assume `getClob` reads `text` like an Oracle CLOB |
+| **MySQL** | `TINYTEXT`, `TEXT`, `MEDIUMTEXT`, `LONGTEXT` | Size limits and column charset/collation; do not assume a standalone SQL `NCLOB` exists |
+| **SQL Server** | `varchar(max)`, `nvarchar(max)` | `nvarchar(max)` serves Unicode data, but is not simply equivalent to having an `NCLOB` SQL type; check driver getters/setters |
+| **SQLite** | Values with storage class `TEXT` | No `CLOB`/`NCLOB` type separation like Oracle; check size limits and driver mapping |
 
-Trong hệ thống đa DBMS, thiết kế repository có thể cần cách truy cập khác nhau:
+In a multi-DBMS system, repository design may need different access paths:
 
-- Ở PostgreSQL, `TEXT` thường đọc/ghi thuận tiện bằng `setString/getString` hoặc các API stream được driver hỗ trợ. Cơ chế large object qua `oid` có quy tắc transaction và API riêng; không hoán đổi một cách máy móc với `text`.
-- Ở SQL Server, `nvarchar(max)` là một lựa chọn Unicode lớn thường gặp; sử dụng các API ký tự quốc gia khi driver hỗ trợ, thay vì giả định kiểu SQL `NCLOB` tồn tại.
-- Ở Oracle, phân biệt `CLOB` và `NCLOB` là khác biệt thật trong schema và bộ ký tự; tránh thay đổi kiểu cột chỉ nhằm sửa lỗi **đọc file sai charset**.
+- In PostgreSQL, `TEXT` is often conveniently read/written with `setString/getString` or stream APIs supported by the driver. The `oid`-based large object mechanism has its own transaction rules and APIs; do not swap it mechanically with `text`.
+- In SQL Server, `nvarchar(max)` is a common large Unicode option; use national character APIs when supported by the driver rather than assuming a SQL `NCLOB` type exists.
+- In Oracle, distinguishing `CLOB` and `NCLOB` reflects a real difference in schema and character sets; avoid changing column types merely to work around **reading a file with the wrong charset**.
 
-**Nguyên tắc:** quyết định dựa trên **schema cụ thể + driver cụ thể**, không chỉ trên tên phương thức JDBC. Mã `setNClob` biên dịch được trên JDK hiện tại không có nghĩa mọi DBMS sẽ xử lý cột đích đúng mong đợi.
+**Rule:** base decisions on the **specific schema + specific driver**, not just JDBC method names. The fact that `setNClob` compiles on the current JDK does not mean every DBMS handles the target column as expected.
 
-## 11. `NULL`, tài liệu rỗng và dữ liệu lỗi
+## 11. `NULL`, Empty Documents, and Corrupt Data
 
-Ba tình huống thường bị nhầm:
+Three scenarios are commonly confused:
 
-| Trường hợp | Ý nghĩa | Cách JDBC thường xử lý |
+| Case | Meaning | How JDBC typically handles it |
 | --- | --- | --- |
-| SQL `NULL` | Không có giá trị trong cột | `getString`/`getCharacterStream`/`getClob` trả `null`; ghi bằng `setNull` với kiểu SQL phù hợp |
-| Chuỗi rỗng `""` hoặc LOB độ dài 0 | Có giá trị nhưng nội dung không chứa ký tự | `Reader` có thể trả ngay `-1`; hỗ trợ phân biệt phụ thuộc DBMS |
-| Văn bản lớn hợp lệ | Có nội dung | Dùng stream, kiểm tra hết dữ liệu và lỗi I/O |
+| SQL `NULL` | No value in the column | `getString`/`getCharacterStream`/`getClob` returns `null`; write using `setNull` with the appropriate SQL type |
+| Empty string `""` or zero-length LOB | Has a value, but content contains no characters | `Reader` may immediately return `-1`; support for distinguishing them depends on the DBMS |
+| Valid large text | Has content | Use streams, check end-of-data and I/O errors |
 
-Riêng **Oracle**, chuỗi ký tự rỗng ở một số kiểu có thể được coi như `NULL`. Với `CLOB` rỗng, Oracle có thể dùng giá trị LOB rỗng thực sự theo cơ chế của DBMS; không mặc định cách biểu diễn của `VARCHAR2` và `CLOB` giống nhau. Cần thử nghiệm chính xác trên schema sử dụng.
+For **Oracle** specifically, an empty character string in certain types can be treated as `NULL`. For an empty `CLOB`, Oracle can use an actual empty LOB value per the DBMS mechanism; do not assume `VARCHAR2` and `CLOB` represent empty values identically. Test against the exact schema in use.
 
-Khi ghi `NULL` bằng `PreparedStatement`:
+When writing `NULL` with `PreparedStatement`:
 
 ```java
 import java.sql.Types;
 
-// Theo đúng kiểu SQL của cột đích.
+// Match the SQL type of the target column.
 statement.setNull(3, Types.CLOB);
 statement.setNull(4, Types.NCLOB);
 ```
 
-Nếu mục tiêu là LOB rỗng **không phải NULL**, dùng cách tạo giá trị rỗng được driver/DBMS hỗ trợ hoặc truyền `Reader` rỗng và xác minh kết quả; không giả định mọi kiểu cột/driver xem hai trường hợp là một.
+If the goal is a **non-NULL** empty LOB, use the empty-value creation method supported by the driver/DBMS or pass an empty `Reader` and verify the result; do not assume all column types/drivers treat the two cases as identical.
 
-### Tính toàn vẹn Unicode và mã hóa đầu vào
+### Unicode integrity and input encoding
 
-Với file UTF-8, hãy đọc bằng một `Reader` dùng đúng charset. Khi nguồn có byte UTF-8 không hợp lệ, hành vi báo lỗi/thay ký tự phụ thuộc decoder và cấu hình; ứng dụng yêu cầu bảo toàn nguyên bản cần thiết lập chính sách lỗi mã hóa rõ ràng.
+For UTF-8 files, read using a `Reader` configured with the proper charset. When the source contains invalid UTF-8 bytes, whether an error is thrown or replacement characters are used depends on the decoder and configuration; applications requiring verbatim preservation must configure an explicit encoding error policy.
 
-Với văn bản Java, `char` có thể chứa surrogate không ghép đôi. Nếu đầu vào có chuỗi UTF-16 không hợp lệ hoặc ranh giới cắt đi giữa cặp surrogate, driver có thể thay thế hoặc từ chối ký tự. Khi thực hiện xử lý từng khối theo `char[]`, **không coi mỗi phần tử `char` là một Unicode code point hoàn chỉnh**.
+With Java text, a `char` can contain an unpaired surrogate. If input has invalid UTF-16 sequences or a chunk boundary slices across a surrogate pair, the driver may replace or reject characters. When processing chunks via `char[]`, **do not treat every `char` element as a complete Unicode code point**.
 
-Nếu yêu cầu lưu chính xác mọi byte như chữ ký số, dữ liệu nén hoặc tệp không thuộc định dạng văn bản, **`BLOB`/`InputStream`** thường phù hợp hơn `CLOB`/`Reader`, vì chuyển mã ký tự không đảm bảo giữ nguyên chuỗi byte đầu vào.
+If exact preservation of every byte is required—such as digital signatures, compressed data, or non-text files—**`BLOB`/`InputStream`** is usually better suited than `CLOB`/`Reader`, because character transcoding does not guarantee preserving the original byte sequence.
 
-## 12. Chi phí giao dịch và lỗi giữa chừng
+## 12. Transaction Overhead and Mid-Stream Failures
 
-Streaming không loại bỏ yêu cầu quản lý transaction:
+Streaming does not eliminate transaction management requirements:
 
-- Nếu tải một tài liệu lớn và cập nhật nhiều hàng metadata, các câu SQL thuộc một nghiệp vụ cần dùng **cùng `Connection` và một transaction**; `commit` sau khi mọi bước thành công, `rollback` khi có lỗi.
-- Nếu `Reader` phát sinh `IOException` trong khi driver đang đọc dữ liệu, câu lệnh có thể thất bại; cần đánh giá trạng thái transaction và chủ động rollback khi đang quản lý thủ công.
-- Nếu mất kết nối đúng lúc `commit`, kết quả có thể chưa xác định. Với thao tác nạp lại có thể xảy ra nhiều lần, nên có **idempotency key** hoặc ràng buộc dữ liệu phù hợp để đối chiếu, không thử lại mù quáng.
-- Nếu driver dùng locator để đọc `Clob`, không nên trả đối tượng `Clob` ra khỏi repository rồi đóng `Connection`; thao tác đọc sau đó có thể lỗi vì đã mất tài nguyên mà locator phụ thuộc.
-- Với truyền dữ liệu lớn, cần quan tâm timeout câu lệnh, timeout mạng, bộ nhớ đệm, kích thước gói tin và ngưỡng lưu trữ trên DBMS.
+- If uploading a large document and updating multiple metadata rows, SQL statements belonging to a single business operation must share the **same `Connection` and a single transaction**; `commit` after all steps succeed, and `rollback` on error.
+- If `Reader` throws an `IOException` while the driver is reading data, the statement can fail; evaluate the transaction state and explicitly roll back when managing transactions manually.
+- If the connection drops right during `commit`, the outcome may be indeterminate. For upload operations that might be retried multiple times, use an **idempotency key** or appropriate data constraints for reconciliation rather than retrying blindly.
+- If the driver uses a locator to read `Clob`, do not return the `Clob` object out of the repository and then close the `Connection`; subsequent read operations may fail because the resource the locator depends on is gone.
+- For large data transfers, pay attention to statement timeouts, network timeouts, buffers, packet sizes, and DBMS storage thresholds.
 
-Ví dụ `insert` ở mục 7 dùng một `INSERT` trong chế độ `autoCommit` theo cấu hình kết nối và chỉ minh họa stream. Nếu nghiệp vụ phải tạo bản ghi, cập nhật chỉ mục tài liệu và ghi lịch sử trong một đơn vị, **không mở Connection mới riêng cho từng bước**; thay vào đó bao toàn bộ bước bằng một transaction nhất quán.
+The `insert` example in Section 7 uses a single `INSERT` in `autoCommit` mode per connection configuration and only illustrates streaming. If a business flow must create a record, update a document index, and write history as one atomic unit, **do not open a separate Connection for each step**; instead, wrap all steps in a single consistent transaction.
 
-## 13. Bảng quyết định lựa chọn API
+## 13. API Selection Decision Table
 
-| Nhu cầu | Nên bắt đầu với | Tránh |
+| Need | Prefer starting with | Avoid |
 | --- | --- | --- |
-| Lưu tiêu đề 100 ký tự | `String` + `setString` vào `VARCHAR` | LOB chỉ để lưu vài ký tự |
-| Đọc văn bản ngắn để hiển thị | `getString` | Viết hệ thống streaming phức tạp không cần thiết |
-| Ghi tài liệu lớn đã có ở file UTF-8 | `Files.newBufferedReader` + `setClob` nếu cột là `CLOB` | `Files.readString` cho toàn bộ tài liệu lớn |
-| Xuất CLOB lớn ra file | `getCharacterStream` hoặc `getClob().getCharacterStream()` | `getString` nếu không đủ ngân sách heap |
-| Ghi/đọc cột `NCLOB` thực sự | `setNClob`/`getNClob` hoặc luồng ký tự quốc gia | Giả định mọi DBMS có `NCLOB` |
-| Lưu dữ liệu Unicode trên Oracle `AL32UTF8` | Xem xét `CLOB` và yêu cầu schema thật | Tự mặc định tiếng Việt bắt buộc `NCLOB` |
-| Giữ nguyên toàn bộ byte của file | `InputStream` + kiểu `BLOB` phù hợp | Đổi byte sang `Reader` rồi hy vọng byte xuất ra y nguyên |
-| Lấy danh sách hàng có metadata + LOB | Chỉ SELECT cột cần, stream các LOB được yêu cầu | Tải tất cả LOB vào `List<String>` |
+| Store a 100-character title | `String` + `setString` into `VARCHAR` | Using a LOB just to store a few characters |
+| Read short text for display | `getString` | Writing unnecessary streaming complexity |
+| Write a large document already in a UTF-8 file | `Files.newBufferedReader` + `setClob` if column is `CLOB` | `Files.readString` for the entire large document |
+| Export a large CLOB to a file | `getCharacterStream` or `getClob().getCharacterStream()` | `getString` if heap budget is insufficient |
+| Write/read an actual `NCLOB` column | `setNClob`/`getNClob` or national character streams | Assuming every DBMS has `NCLOB` |
+| Store Unicode data on Oracle `AL32UTF8` | Consider `CLOB` and actual schema requirements | Automatically assuming Vietnamese requires `NCLOB` |
+| Preserve all bytes of a file verbatim | `InputStream` + appropriate `BLOB` type | Converting bytes to `Reader` and expecting identical bytes on export |
+| Fetch a list of rows with metadata + LOB | SELECT only needed columns, stream requested LOBs | Loading all LOBs into `List<String>` |
 
-## 14. Kiểm thử với dữ liệu và driver thật
+## 14. Testing with Real Data and the Real Driver
 
-Một bộ kiểm thử tích hợp trên chính DBMS/driver dùng trong sản phẩm nên có các trường hợp:
+An integration test suite against the exact DBMS/driver used in production should include these cases:
 
-1. **Tiếng Việt có dấu, emoji và nhiều hệ chữ:** lưu rồi đọc lại, so sánh nội dung sau khi đã áp dụng quy tắc chuẩn hóa Unicode của ứng dụng (nếu có).
-2. **Nội dung vượt ngưỡng chuỗi ngắn:** ghi/đọc file lớn hơn giới hạn `VARCHAR`, kiểm tra `CLOB/NCLOB` không bị cắt cụt và không phát sinh `OutOfMemoryError`.
-3. **Nội dung rỗng và SQL `NULL`:** xác minh cách driver phân biệt và quy tắc xuất file.
-4. **Ranh giới buffer:** thử nội dung dài hơn nhiều lần `8192` ký tự; có emoji hoặc dấu tổ hợp ngay quanh ranh giới khối đọc để phát hiện lỗi cắt ký tự khi xử lý.
-5. **Nguồn dữ liệu lỗi:** file không mở được, mất kết nối khi đang đọc stream, filesystem hết dung lượng khi xuất; đảm bảo tài nguyên được đóng.
-6. **Nhiều tài liệu đồng thời:** kiểm tra heap, số kết nối đang dùng, băng thông và tốc độ khi số request tăng.
-7. **Khác biệt driver:** xác minh `setClob(Reader)`, `setNClob(Reader)`, `getNCharacterStream`, `getNClob` và các overload có `long length` trên phiên bản triển khai.
-8. **Vòng đời locator:** thử đọc `Clob` trước/sau `commit` hoặc đóng kết nối **trong môi trường test** để hiểu giới hạn, không dựa vào giả định.
-9. **Giới hạn DBMS:** kiểm tra giới hạn kích thước cột, storage quota và thời gian xử lý cho kích thước lớn nhất được hỗ trợ.
+1. **Vietnamese with diacritics, emoji, and multiple scripts:** store and read back, comparing content after applying the application's Unicode normalization rules (if any).
+2. **Content exceeding short-string thresholds:** write/read files larger than the `VARCHAR` limit, verifying `CLOB/NCLOB` is not truncated and does not trigger `OutOfMemoryError`.
+3. **Empty content and SQL `NULL`:** verify how the driver distinguishes them and verify export rules.
+4. **Buffer boundaries:** test content many times longer than `8192` characters, with emoji or combining marks straddling read chunk boundaries to catch character-splitting bugs.
+5. **Failing data sources:** unreadable files, connection loss while streaming, out-of-disk-space during export; verify resources are closed.
+6. **Concurrent documents:** inspect heap, active connection counts, bandwidth, and throughput as request concurrency rises.
+7. **Driver differences:** verify `setClob(Reader)`, `setNClob(Reader)`, `getNCharacterStream`, `getNClob`, and overloads taking `long length` on the deployed version.
+8. **Locator lifecycle:** test reading `Clob` before/after `commit` or closing the connection **in a test environment** to understand limits rather than relying on assumptions.
+9. **DBMS limits:** test column size limits, storage quotas, and processing times for the largest supported sizes.
 
-Để kiểm tra **nội dung văn bản**, có thể băm nội dung sau khi chuẩn hóa và mã hóa theo một charset thống nhất (ví dụ UTF-8) ở cả hai đầu. Nếu mục tiêu kiểm thử là bảo toàn **byte gốc**, hãy dùng BLOB thay vì kỳ vọng CLOB giữ lại encoding byte ban đầu.
+To verify **text content**, you can hash the content after normalizing and encoding with a consistent charset (e.g., UTF-8) at both ends. If the test objective is preserving **original bytes**, use BLOB instead of expecting CLOB to retain the original byte encoding.
 
-## 15. Checklist cần nhớ
+## 15. Checklist to Remember
 
-Trước khi dùng `String`, `Reader`, `CLOB` hoặc `NCLOB` trong JDBC:
+Before using `String`, `Reader`, `CLOB`, or `NCLOB` in JDBC:
 
-1. **Xác định giới hạn kích thước thực tế** và số thao tác đồng thời.
-2. **Phân biệt Java và SQL:** `String` là giá trị trong heap; `Reader` là cách đọc; `CLOB/NCLOB` là kiểu SQL/đối tượng JDBC.
-3. **Chọn kiểu SQL theo DBMS:** có phải `CLOB`, `NCLOB`, `TEXT` hay `nvarchar(max)` thực sự hay không?
-4. **Xác định bộ ký tự và quy tắc chuyển đổi:** file UTF-8, UTF-16 Java, database charset, national character set.
-5. **Chọn đúng API:** `setString/getString` cho văn bản nhỏ; `setClob/getCharacterStream` cho CLOB lớn; `setNClob/getNCharacterStream` khi schema và driver yêu cầu.
-6. **Giữ stream và kết nối sống đủ lâu** cho đến khi đọc/ghi LOB hoàn tất; đóng tài nguyên, `free()` đối tượng LOB khi thích hợp.
-7. **Không nhầm byte và ký tự** khi truyền chiều dài luồng ký tự.
-8. **Dự kiến lỗi I/O và transaction**, cũng như file xuất chỉ được ghi một phần khi có lỗi.
-9. **Đo và kiểm thử trên driver thật**, vì `Reader` trong code không đảm bảo driver không đệm nội dung.
+1. **Identify practical size limits** and concurrent operation counts.
+2. **Distinguish Java from SQL:** `String` is a heap value; `Reader` is a read mechanism; `CLOB/NCLOB` are SQL types/JDBC objects.
+3. **Choose the SQL type per DBMS:** is it truly `CLOB`, `NCLOB`, `TEXT`, or `nvarchar(max)`?
+4. **Determine character sets and conversion rules:** UTF-8 file, Java UTF-16, database charset, national character set.
+5. **Pick the right API:** `setString/getString` for small text; `setClob/getCharacterStream` for large CLOB; `setNClob/getNCharacterStream` when schema and driver require it.
+6. **Keep streams and connections alive long enough** until LOB reading/writing completes; close resources and `free()` LOB objects when appropriate.
+7. **Do not confuse bytes with characters** when passing character stream lengths.
+8. **Plan for I/O and transaction errors**, as well as partially written export files upon failure.
+9. **Measure and test on the real driver**, because `Reader` in code does not guarantee the driver avoids buffering content.
 
-**Ghi nhớ:** `String`, luồng ký tự, `CLOB` và `NCLOB` không phải bốn tên thay thế cho cùng một kiểu. `String` biểu diễn giá trị văn bản trong Java, `Reader` truyền dữ liệu từng phần, `CLOB` lưu văn bản lớn theo bộ ký tự của DBMS và `NCLOB` là biến thể *national character* nơi được hỗ trợ. Với JDBC, kết hợp **đúng kiểu cột, đúng phương thức stream, đúng charset và đúng vòng đời transaction/kết nối** sẽ giúp xử lý văn bản lớn một cách chính xác, có kiểm soát bộ nhớ và dễ bảo trì.
+**Remember:** `String`, character streams, `CLOB`, and `NCLOB` are not four interchangeable names for the same type. `String` represents a text value in Java, `Reader` transfers data incrementally, `CLOB` stores large text in the DBMS's character set, and `NCLOB` is the *national character* variant where supported. With JDBC, combining **the right column type, the right stream method, the right charset, and the right transaction/connection lifecycle** enables accurate, memory-controlled, and maintainable processing of large text.

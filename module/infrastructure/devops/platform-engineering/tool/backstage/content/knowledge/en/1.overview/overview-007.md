@@ -1,234 +1,234 @@
-# Xác định trường hợp sử dụng và phạm vi giá trị ban đầu của Backstage
+# Defining Use Cases and Initial Value Scope for Backstage
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **vấn đề cần giải quyết**, **trường hợp sử dụng (use case)**, **tính năng Backstage** và **giá trị có thể đo lường**.
-2. Khảo sát nhu cầu của lập trình viên, nhóm nền tảng và các bên liên quan để lựa chọn những luồng công việc có ích nhất.
-3. Đề xuất phạm vi MVP (Minimum Viable Product) cho cổng thông tin lập trình viên dựa trên **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs**.
-4. Xác định các ranh giới về dữ liệu, tích hợp DevOps, danh tính, phân quyền, vận hành và mức độ tự phục vụ.
-5. Xây dựng tiêu chí nghiệm thu, chỉ số giá trị và kế hoạch thí điểm để quyết định có nên mở rộng portal hay không.
+1. Distinguish **problem to solve**, **use case**, **Backstage capability**, and **measurable value**.
+2. Survey the needs of developers, the platform team, and stakeholders to select the most impactful workflows.
+3. Propose an MVP (Minimum Viable Product) scope for a developer portal built on **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs**.
+4. Define boundaries for data, DevOps integrations, identity, authorization, operations, and self-service depth.
+5. Build acceptance criteria, value metrics, and a pilot plan to decide whether to scale the portal further.
 
-## 1. Tại sao phải xác định use case trước khi xây dựng portal?
+## 1. Why Define Use Cases Before Building the Portal?
 
-Backstage là nền tảng mở để xây dựng **developer portal**. Một portal có thể cung cấp danh mục phần mềm, tài liệu kỹ thuật, mẫu khởi tạo dự án, các plugin và điểm truy cập tới công cụ DevOps. Tuy nhiên, việc tập hợp nhiều đường dẫn trên một giao diện chưa chắc đã giúp lập trình viên hoàn thành công việc nhanh hơn.
+Backstage is an open platform for building a **developer portal**. A portal can offer a software catalog, technical docs, project templates, plugins, and links to DevOps tools. However, assembling many links into one interface does not automatically help developers finish work faster.
 
-Trong phạm vi **DEVOPS_BACKSTAGE**, mục tiêu là kết hợp Software Catalog, metadata sở hữu, Software Templates, TechDocs, phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn thành một trải nghiệm tự phục vụ có thể vận hành lâu dài. Để đạt mục tiêu này, nhóm nền tảng cần trả lời trước bốn câu hỏi:
+Within **DEVOPS_BACKSTAGE**, the goal is to combine the Software Catalog, ownership metadata, Software Templates, TechDocs, plugin development, DevOps integrations, identity management, and secure deployment into a long-term operable self-service experience. To achieve this, the platform team must first answer four questions:
 
-- **Ai** đang gặp khó khăn, trong tình huống nào?
-- **Công việc nào** hiện mất nhiều thời gian, cần chuyển giao thủ công hoặc có nguy cơ sai sót?
-- **Năng lực nào của Backstage** trực tiếp thay đổi kết quả công việc đó?
-- **Đo thế nào** để biết portal đã tạo ra giá trị, thay vì chỉ thu hút lượt truy cập?
+- **Who** is facing friction, and in what situation?
+- **Which tasks** currently take too long, require manual handoffs, or carry error risks?
+- **Which Backstage capability** directly changes the outcome of that task?
+- **How will we measure** whether the portal created real value, rather than just attracting page views?
 
-Ví dụ, yêu cầu “cài thêm plugin CI/CD” là một ý tưởng về giải pháp. Một vấn đề cụ thể hơn là: “Khi bản phát hành thất bại, lập trình viên phải mở ba hệ thống mới tìm được pipeline, log và người sở hữu dịch vụ.” Use case phù hợp có thể là “Từ trang của một dịch vụ trong Catalog, truy cập ngay pipeline và người phụ trách”. Giá trị kỳ vọng là **giảm thời gian tìm đúng thông tin khi xử lý sự cố**.
+For example, "install a CI/CD plugin" is a solution idea. A sharper problem statement is: "When a release fails, developers must open three different systems just to find the pipeline, logs, and service owner." An appropriate use case is: "From a service's Catalog page, immediately reach the pipeline and accountable team." The expected value is **reducing time to find the right information during incident response**.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ với Backstage |
+| Concept | Question to Answer | Backstage Example |
 | --- | --- | --- |
-| Vấn đề (*problem*) | Người dùng đang gặp trở ngại gì? | Không rõ nhóm nào sở hữu `payment-api`. |
-| Trường hợp sử dụng (*use case*) | Người dùng muốn hoàn tất việc gì? | Tìm chủ sở hữu và kênh hỗ trợ của `payment-api`. |
-| Năng lực (*capability*) | Dùng thành phần nào để giải quyết? | Software Catalog, `Component`, `Group`, quan hệ sở hữu. |
-| Giá trị (*outcome*) | Điều gì cải thiện sau khi áp dụng? | Giảm thời gian tìm owner; ít yêu cầu hỏi nhầm nhóm. |
-| Tín hiệu đo lường (*metric*) | Cần thu thập bằng chứng gì? | Thời gian tìm owner theo bài kiểm tra tác vụ; tỷ lệ dịch vụ có owner hợp lệ. |
+| **Problem** | What obstacle are users facing? | Unclear which team owns `payment-api`. |
+| **Use case** | What does the user want to accomplish? | Find the owner and support channel for `payment-api`. |
+| **Capability** | Which component solves it? | Software Catalog, `Component`, `Group`, ownership relations. |
+| **Outcome** | What improves after adoption? | Faster owner lookup; fewer requests sent to the wrong team. |
+| **Metric** | What evidence should be collected? | Time to find owner in a task test; % of services with a valid owner. |
 
-Một **use case tốt** mô tả được tác nhân, tình huống bắt đầu, chuỗi thao tác, kết quả mong muốn và điều kiện thành công. Nó không nên chỉ là tên một trang, plugin hay tính năng.
+A **good use case** describes the actor, trigger, sequence of steps, desired outcome, and success condition. It should never be just the name of a page, plugin, or feature.
 
-## 2. Khảo sát người dùng và hiện trạng
+## 2. Surveying Users and Current Workflows
 
-### 2.1. Xác định các nhóm người dùng
+### 2.1. Identifying User Groups
 
-Những người dùng của Backstage có động cơ khác nhau. Cần chọn nhóm sử dụng thực tế thay vì giả định mọi lập trình viên đều cần cùng một giao diện.
+Backstage users have different motivations. Select real target groups instead of assuming every developer needs the same interface.
 
-| Nhóm người dùng | Công việc thường gặp | Vấn đề cần khảo sát | Kết quả portal có thể hỗ trợ |
+| User Group | Common Tasks | Questions to Investigate | How the Portal Can Help |
 | --- | --- | --- | --- |
-| Lập trình viên ứng dụng | Tìm service, repository, API, tài liệu, tạo dự án | Không biết dịch vụ nằm ở đâu; bước khởi tạo khó lặp lại | Tìm service, xem tài liệu và dùng template được chuẩn hóa |
-| Người trực vận hành/on-call | Tìm owner, dashboard, pipeline, runbook khi có sự cố | Mất thời gian chuyển giữa các công cụ | Từ trang service tìm đúng liên kết và đầu mối chịu trách nhiệm |
-| Platform engineer | Cung cấp môi trường và quy trình tạo service | Nhiều ticket lặp lại; yêu cầu thiếu thông tin | Tự phục vụ có kiểm soát qua Software Templates |
-| Tech lead/engineering manager | Nắm hệ thống, vòng đời và trách nhiệm dịch vụ | Không có bức tranh nhất quán về danh mục phần mềm | Catalog có metadata, quan hệ và định nghĩa trạng thái rõ ràng |
-| Nhóm bảo mật/quản trị | Kiểm tra trách nhiệm và quyền truy cập | Thiếu owner, thao tác tự động vượt quyền, rò rỉ thông tin | Metadata kiểm chứng được, chính sách quyền và dấu vết thao tác |
+| Application developers | Find services, repos, APIs, docs, create projects | Don't know where services live; setup steps are hard to repeat | Search services, read docs, and use standardized templates |
+| Operations / on-call responders | Find owners, dashboards, pipelines, runbooks during incidents | Time wasted switching across tools | Navigate from service page to verified links and accountable contacts |
+| Platform engineers | Provision environments and service creation workflows | Many repetitive tickets; incomplete requests | Controlled self-service via Software Templates |
+| Tech leads / engineering managers | Track systems, lifecycles, and service accountability | No consistent picture of the software portfolio | Catalog with clear metadata, relations, and status definitions |
+| Security / governance teams | Audit accountability and access controls | Missing owners, over-privileged automation, data leaks | Verifiable metadata, permission policies, and audit trails |
 
-Hãy phỏng vấn một vài người đại diện mỗi nhóm, quan sát họ hoàn thành tác vụ thật, và thu thập ví dụ cụ thể. Thay vì hỏi “Bạn có muốn portal không?”, hãy hỏi: “Lần gần nhất bạn cần tìm chủ sở hữu một service, bạn đã làm gì, mất bao lâu và phải nhờ ai?”.
+Interview a few representatives from each group, observe them completing real tasks, and gather concrete examples. Instead of asking "Do you want a portal?", ask: "The last time you needed to find a service's owner, what did you do, how long did it take, and whom did you have to ask?"
 
-### 2.2. Dựng bản đồ luồng công việc hiện tại
+### 2.2. Mapping Current Workflows
 
-Với mỗi tác vụ, ghi lại các bước, hệ thống tham gia, điểm phải chờ người khác và cách xử lý ngoại lệ. Ví dụ:
+For each task, record the steps, systems involved, handoff wait points, and exception handling. Example:
 
-1. Lập trình viên nhận nhiệm vụ sửa `payment-api`.
-2. Tìm repository trong hệ thống Git, nhưng không chắc tên repository.
-3. Hỏi một nhóm chat để tìm người phụ trách.
-4. Mở wiki khác để đọc hướng dẫn chạy cục bộ.
-5. Tìm dashboard và pipeline qua các trang DevOps riêng.
+1. Developer receives a task to fix `payment-api`.
+2. Searches Git for the repository, unsure of the exact repository name.
+3. Asks a chat channel to find who owns it.
+4. Opens a separate wiki to read local setup instructions.
+5. Hunts down dashboards and pipelines across separate DevOps tools.
 
-Ở mỗi bước, thu thập **bằng chứng nền** (*baseline*): thời gian, số lần chuyển công cụ, số ticket nhờ hỗ trợ, tỷ lệ hoàn tất mà không cần trợ giúp và loại lỗi thường gặp. Chỉ số chưa được đo thì ghi là **chưa có baseline**, không tự ước lượng thành số liệu thực tế.
+At each step, collect **baseline evidence**: duration, number of tool switches, support tickets filed, completion rate without help, and common error types. Unmeasured indicators should be marked **no baseline yet**—never invent estimates as actual measurements.
 
-### 2.3. Kiểm kê nguồn dữ liệu và trách nhiệm
+### 2.3. Inventorying Data Sources and Responsibilities
 
-Trước khi lựa chọn công nghệ tích hợp, cần biết dữ liệu sẽ đến từ đâu và ai có quyền xác nhận nó:
+Before choosing integration technologies, identify where data comes from and who is authorized to verify it:
 
-| Loại thông tin | Nguồn thường gặp | Câu hỏi chất lượng dữ liệu |
+| Information Type | Common Sources | Data Quality Questions |
 | --- | --- | --- |
-| Tên, repository, loại service | Repository Git, manifest triển khai, hệ thống quản lý dịch vụ | Có quy tắc đặt tên chung và định danh ổn định không? |
-| Owner, nhóm, hệ thống liên quan | Nhóm trong IdP, cấu hình trong repository, danh bạ kỹ thuật | Ai duyệt và cập nhật owner khi tổ chức thay đổi? |
-| Tài liệu, runbook | Markdown trong repository, wiki, hệ thống tài liệu | Nội dung nào được phép công khai trong phạm vi portal? |
-| Pipeline, trạng thái build, deployment | Công cụ CI/CD, GitOps, CD dashboard | Có API, quyền đọc và liên kết đến đúng service không? |
-| Quyền truy cập | SSO/IdP, nhóm người dùng, chính sách hệ thống đích | Portal có thể xác thực danh tính và giới hạn thao tác đến đâu? |
+| Name, repository, service type | Git repositories, deployment manifests, service registries | Are naming conventions and stable identifiers enforced? |
+| Owner, team, parent system | Groups in IdP, repo configs, engineering directories | Who approves and updates ownership during org changes? |
+| Docs, runbooks | Markdown in repositories, wikis, doc platforms | Which content is permitted to be visible inside the portal? |
+| Pipelines, build and deploy status | CI/CD tools, GitOps, CD dashboards | Are APIs, read permissions, and accurate service mappings available? |
+| Access permissions | SSO/IdP, user groups, target system policies | How far can the portal authenticate identities and restrict actions? |
 
-Một bản ghi trong Catalog chỉ hữu ích khi metadata có **nguồn sự thật rõ ràng**, chủ sở hữu được xác nhận và có cơ chế cập nhật khi dịch vụ thay đổi. Catalog không tự làm cho dữ liệu thiếu chính xác trở nên đáng tin cậy.
+A Catalog record is only useful when metadata has a **clear source of truth**, verified owners, and an update mechanism when services change. The Catalog cannot turn inaccurate data into trustworthy information on its own.
 
-## 3. Chuyển vấn đề thành danh sách use case có thể kiểm chứng
+## 3. Turning Problems into Verifiable Use Cases
 
-### 3.1. Mẫu mô tả một use case
+### 3.1. Template for Describing a Use Case
 
-Mỗi đề xuất nên có đủ các trường sau:
+Each proposal should include these fields:
 
-| Trường | Nội dung cần điền |
+| Field | Content to Provide |
 | --- | --- |
-| Tên | Động từ + kết quả: “Tìm owner của service” |
-| Tác nhân | Ai khởi tạo? Ví dụ: developer, on-call, platform engineer |
-| Tình huống kích hoạt | Khi nào cần thực hiện tác vụ? |
-| Hiện trạng | Các bước, công cụ và khó khăn hiện nay |
-| Kết quả mong muốn | Người dùng nhận được thông tin hoặc tài nguyên nào? |
-| Phạm vi dữ liệu | Service, team, repository nào đủ điều kiện? |
-| Năng lực Backstage | Catalog, Templates, TechDocs hoặc plugin cụ thể |
-| Điều kiện phụ thuộc | Metadata, IdP, Git, CI/CD, quyền, người duy trì |
-| Tiêu chí nghiệm thu | Một kịch bản kiểm thử có thể lặp lại |
-| Cách đo giá trị | Baseline, chỉ số sau triển khai và người chịu trách nhiệm đo |
+| Name | Verb + outcome: "Find a service's owner" |
+| Actor | Who initiates it? e.g., developer, on-call engineer, platform engineer |
+| Trigger | When does the task arise? |
+| Current state | Current steps, tools, and pain points |
+| Desired outcome | What information or resource does the user receive? |
+| Data scope | Which services, teams, or repositories qualify? |
+| Backstage capability | Catalog, Templates, TechDocs, or specific plugins |
+| Dependencies | Metadata, IdP, Git, CI/CD, permissions, maintainers |
+| Acceptance criteria | A repeatable test scenario |
+| Value measurement | Baseline, post-rollout metric, and measurement owner |
 
-Ví dụ use case đầu tiên:
+First use case example:
 
-> **Tìm chủ sở hữu một dịch vụ**: Khi nhận cảnh báo của `payment-api`, người trực vận hành nhập tên dịch vụ trong portal, mở trang Component và xem được nhóm sở hữu, liên kết repository, runbook và pipeline trong phạm vi mà họ được phép truy cập. Hoàn tất khi họ tìm được đúng đầu mối kỹ thuật mà không cần hỏi một nhóm chat trung gian.
+> **Find a service's owner:** Upon receiving an alert for `payment-api`, the on-call engineer types the service name in the portal, opens its Component page, and sees the owning team, repository link, runbook, and pipeline within their permitted access scope. Complete when they locate the right technical contact without asking an intermediary chat channel.
 
-Đề bài này vừa xác định trải nghiệm người dùng, vừa buộc nhóm xây dựng portal kiểm tra sự tồn tại của metadata owner, tài liệu và liên kết phù hợp.
+This specification defines both the user experience and forces the portal team to verify the presence of owner metadata, docs, and proper links.
 
-### 3.2. Các use case điển hình cho DEVOPS_BACKSTAGE
+### 3.2. Typical Use Cases for DEVOPS_BACKSTAGE
 
-| Use case | Thành phần Backstage chủ đạo | Giá trị ban đầu | Phụ thuộc quan trọng |
+| Use Case | Primary Backstage Component | Initial Value | Key Dependencies |
 | --- | --- | --- | --- |
-| Khám phá service và owner | Software Catalog, `Component`, `Group`, `System` | Tìm thông tin nhanh và rõ trách nhiệm | Nguồn metadata, đồng nhất tên service/nhóm |
-| Đọc hướng dẫn chạy và vận hành | TechDocs, tài liệu trong repository | Giảm câu hỏi lặp lại và thời gian làm quen | Nội dung hữu ích, pipeline xuất bản TechDocs |
-| Tạo service theo mẫu được duyệt | Software Templates/Scaffolder | Giảm thao tác thiết lập thủ công, chuẩn hóa đầu ra | Quyền tạo repository, template được bảo trì, tích hợp Git/CI |
-| Xem thông tin build và deployment | Plugin/integration CI/CD | Giảm thao tác chuyển giữa các công cụ | Liên kết service–pipeline, API và quyền đọc |
-| Tra cứu quan hệ giữa hệ thống | Catalog entity relations | Nhận biết ngữ cảnh khi thay đổi dịch vụ | Dữ liệu `System`, API, dependency có chất lượng |
-| Đề nghị cấp môi trường hoặc tài nguyên | Template và tác vụ tự động được kiểm soát | Chuẩn hóa yêu cầu, rút ngắn thời gian cấp phát | Chính sách tài nguyên, phê duyệt, quota, audit |
+| Discover service and owner | Software Catalog, `Component`, `Group`, `System` | Fast lookup and clear accountability | Metadata sources, consistent service/group naming |
+| Read setup and operational guides | TechDocs, docs in repository | Fewer repeated questions and faster onboarding | Useful content, TechDocs publishing pipeline |
+| Create service from approved template | Software Templates / Scaffolder | Less manual setup, standardized outputs | Repo creation permissions, maintained templates, Git/CI integration |
+| View build and deployment status | CI/CD plugins/integrations | Reduced tool switching | Service–pipeline links, APIs, and read permissions |
+| Look up system relationships | Catalog entity relations | Context awareness before changing a service | Quality `System`, API, and dependency data |
+| Request environment or resources | Controlled templates and automated tasks | Standardized requests, shorter provisioning lead time | Resource policies, approvals, quotas, auditing |
 
-Không nhất thiết xây dựng mọi use case trên cùng một mốc phát hành. Một portal được dùng thường xuyên để **tìm đúng service, đúng owner, đúng tài liệu** có thể tạo giá trị sớm hơn một portal có nhiều plugin nhưng metadata rỗng.
+You do not need to ship every use case in the first release. A portal used daily to **find the right service, right owner, and right docs** creates value sooner than a portal loaded with plugins but empty metadata.
 
-## 4. Ưu tiên dựa trên giá trị, khả thi và rủi ro
+## 4. Prioritizing by Value, Feasibility, and Risk
 
-### 4.1. Xác định tiêu chí ưu tiên
+### 4.1. Defining Prioritization Criteria
 
-Cho mỗi use case, đánh giá theo thang 1–5, trong đó điểm cao thể hiện:
+Score each use case on a 1–5 scale, where higher scores mean:
 
-- **Tác động**: giảm rõ thời gian, lỗi hoặc sự phụ thuộc vào hỗ trợ thủ công.
-- **Tần suất**: tác vụ xảy ra thường xuyên hoặc ảnh hưởng nhiều người dùng.
-- **Sẵn sàng dữ liệu**: có nguồn đáng tin và người chịu trách nhiệm.
-- **Mức dễ triển khai**: có thể đưa vào pilot trong thời gian ngắn với ít phụ thuộc.
+- **Impact:** Significantly reduces time, errors, or manual support dependence.
+- **Frequency:** Occurs often or affects many users.
+- **Data readiness:** Trustworthy sources and clear maintainers exist.
+- **Ease of implementation:** Can enter a pilot quickly with few dependencies.
 
-Sử dụng kết quả như công cụ thảo luận, không xem tổng điểm là một “chân lý” định lượng. Các ràng buộc về bảo mật, quyền và chính xác dữ liệu là **điều kiện bắt buộc**, không thể được bù bằng điểm tác động cao.
+Use scores as a discussion aid, not a rigid quantitative truth. Constraints around security, permissions, and data accuracy are **mandatory prerequisites** that cannot be offset by a high impact score.
 
-Ví dụ chấm điểm *minh họa, chưa phải kết quả khảo sát*:
+Illustrative scoring example *(for illustration, not actual survey data)*:
 
-| Use case | Tác động | Tần suất | Dữ liệu sẵn sàng | Dễ triển khai | Quyết định gợi ý |
+| Use Case | Impact | Frequency | Data Readiness | Ease of Implementation | Suggested Decision |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Tìm service và owner | 5 | 5 | 4 | 4 | Ưu tiên pilot |
-| Đọc runbook qua TechDocs | 4 | 4 | 3 | 4 | Ưu tiên với service quan trọng |
-| Tạo service bằng một template chuẩn | 5 | 3 | 3 | 3 | Pilot có giới hạn, sau khi thống nhất metadata |
-| Hiển thị trạng thái CI/CD | 3 | 4 | 4 | 3 | Tích hợp chọn lọc nếu còn nguồn lực |
-| Tự động cấp hạ tầng production | 5 | 2 | 2 | 1 | Đưa vào giai đoạn sau; cần thiết kế kiểm soát |
+| Find service and owner | 5 | 5 | 4 | 4 | Prioritize for pilot |
+| Read runbook via TechDocs | 4 | 4 | 3 | 4 | Prioritize for critical services |
+| Create service via one standard template | 5 | 3 | 3 | 3 | Scoped pilot after aligning metadata |
+| Display CI/CD status | 3 | 4 | 4 | 3 | Selective integration if capacity allows |
+| Auto-provision production infrastructure | 5 | 2 | 2 | 1 | Defer to later phase; needs control design |
 
-Khi hai use case có giá trị tương đương, ưu tiên phương án giúp hình thành nền tảng tái sử dụng: định danh service nhất quán, owner được kiểm chứng, nhóm trong IdP được ánh xạ đúng và tài liệu có người duy trì.
+When two use cases have similar value, prioritize the one that builds reusable foundations: consistent service identifiers, verified owners, accurately mapped IdP groups, and maintained docs.
 
-### 4.2. Xác định phụ thuộc giữa các use case
+### 4.2. Identifying Dependencies Between Use Cases
 
-Không phải các năng lực độc lập hoàn toàn. Chẳng hạn, muốn tạo service mới qua Software Templates rồi tra cứu được ngay trong Catalog, luồng khởi tạo cần xuất bản metadata hợp lệ và bảo đảm quy trình đăng ký entity hoạt động. Muốn có trang hướng dẫn TechDocs, repository cần chứa tài liệu và có cơ chế xây dựng/hiển thị tài liệu phù hợp cấu hình.
+Capabilities are not completely independent. For instance, to create a service via Software Templates and find it immediately in the Catalog, the creation flow must emit valid metadata and ensure entity registration works. To render TechDocs guides, repositories must contain docs and have a matching build/serve setup.
 
 ```mermaid
 flowchart TD
-    A[Khảo sát người dùng và nguồn dữ liệu] --> B[Thống nhất định danh service, owner và lifecycle]
-    B --> C[Đăng ký Software Catalog]
-    C --> D[Tìm service và owner]
-    B --> E[Chuẩn hóa tài liệu trong repository]
-    E --> F[TechDocs và runbook]
-    C --> G[Template tạo service có metadata]
-    G --> H[Tích hợp Git và CI theo quyền]
-    C --> I[Liên kết plugin DevOps]
-    J[SSO, quyền và kiểm soát thao tác] --> C
+    A[Survey users and data sources] --> B[Align service IDs, owners, and lifecycles]
+    B --> C[Register Software Catalog]
+    C --> D[Find services and owners]
+    B --> E[Standardize docs in repositories]
+    E --> F[TechDocs and runbooks]
+    C --> G[Service template with metadata]
+    G --> H[Permissioned Git and CI integration]
+    C --> I[Link DevOps plugins]
+    J[SSO, permissions, and action controls] --> C
     J --> G
     J --> I
 ```
 
-Sơ đồ cho thấy **thỏa thuận dữ liệu** và **kiểm soát truy cập** là nền móng của trải nghiệm tự phục vụ. Đây cũng là lý do cần xác định phạm vi giá trị ban đầu trước khi phát triển nhiều plugin riêng.
+The diagram highlights that **data agreements** and **access controls** form the foundation of self-service. This is also why initial value scope should be locked before building many custom plugins.
 
-## 5. Chốt phạm vi MVP: nhỏ nhưng hoàn chỉnh từ đầu đến cuối
+## 5. Locking the MVP Scope: Small but End-to-End Complete
 
-MVP nên là một luồng công việc thực sự sử dụng được, có dữ liệu đúng, người duy trì và phép đo giá trị. “Có trang Catalog” là một mốc kỹ thuật; “người trực vận hành tìm đúng owner trong hai phút” mới là một kết quả sản phẩm.
+An MVP should be a genuinely usable workflow with accurate data, maintainers, and value measurements. "Having a Catalog page" is a technical milestone; "an on-call engineer finds the right owner within two minutes" is a product outcome.
 
-### 5.1. Kịch bản pilot giả định
+### 5.1. Hypothetical Pilot Scenario
 
-Giả sử một tổ chức có nhiều repository và công cụ DevOps, nhưng muốn thí điểm Backstage trong **hai nhóm kỹ thuật với 20 service**. Những con số sau chỉ để minh họa cách xác định phạm vi, không phải thông số tiêu chuẩn của Backstage.
+Suppose an organization has many repositories and DevOps tools and wants to pilot Backstage across **two engineering teams with 20 services**. The numbers below illustrate scoping only, not standard Backstage benchmarks.
 
-**Mục tiêu pilot:** Từ một địa chỉ portal, lập trình viên có thể tìm một service, xác định đúng owner, mở tài liệu vận hành và tạo một service thử nghiệm qua mẫu được duyệt.
+**Pilot goal:** From one portal URL, developers can find a service, identify the right owner, open operational docs, and scaffold a test service via an approved template.
 
-| Thành phần | Trong phạm vi MVP | Ngoài phạm vi MVP |
+| Component | In MVP Scope | Out of MVP Scope |
 | --- | --- | --- |
-| Software Catalog | 20 service pilot; `Component`, `Group` và `System` cần thiết; owner, type, lifecycle, repository | Đồng bộ toàn bộ tài sản công nghệ của tổ chức ngay lập tức |
-| Metadata sở hữu | Owner có nhóm chịu trách nhiệm và quy trình cập nhật | Tự suy đoán owner từ người commit gần nhất |
-| TechDocs | Tài liệu bắt đầu và runbook của 5 service trọng yếu | Di chuyển toàn bộ wiki cũ hoặc lập công cụ quản trị tài liệu mới |
-| Software Templates | Một mẫu tạo service thử nghiệm, sinh repository, khung tài liệu và metadata | Tự cấp production database, Kubernetes cluster hoặc quyền quản trị rộng |
-| Tích hợp DevOps | Liên kết repository và pipeline đang có; một plugin đọc trạng thái nếu hữu ích | Thay thế hệ thống Git, CI/CD hay observability hiện hữu |
-| Danh tính và phân quyền | Đăng nhập SSO, nhóm pilot, quyền xem và quyền thực thi template phù hợp | Cấp quyền chung cho mọi nhân viên hoặc bypass quyền công cụ đích |
-| Vận hành portal | Môi trường pilot, log, giám sát lỗi, quy trình hỗ trợ và rollback | Cam kết khả dụng production toàn tổ chức khi chưa có dữ liệu pilot |
+| Software Catalog | 20 pilot services; required `Component`, `Group`, and `System` entities; owner, type, lifecycle, repository | Syncing the entire organization's tech inventory immediately |
+| Ownership metadata | Owners with accountable teams and an update process | Guessing owners from the latest commit author |
+| TechDocs | Getting-started guides and runbooks for 5 critical services | Migrating all legacy wikis or building a new doc governance tool |
+| Software Templates | One template for creating a test service, generating repo, doc skeleton, and metadata | Auto-provisioning production databases, Kubernetes clusters, or broad admin access |
+| DevOps integrations | Links to existing repos and pipelines; one read-only status plugin if useful | Replacing existing Git, CI/CD, or observability systems |
+| Identity and authorization | SSO sign-in, pilot groups, appropriate view and template execution rights | Granting blanket access to all staff or bypassing target-tool permissions |
+| Portal operations | Pilot environment, logs, error monitoring, support and rollback procedures | Org-wide production SLA before pilot data exists |
 
-Đây là phạm vi **theo hành trình người dùng**: tìm → hiểu → hành động, cùng một mô hình ownership và các biện pháp bảo vệ tối thiểu. Nếu một template tạo thành công repository nhưng không đăng ký hoặc liên kết metadata cho service mới, hành trình vẫn chưa hoàn tất.
+This scope is **journey-driven**: find → understand → act, paired with an ownership model and minimal safeguards. If a template creates a repository successfully yet fails to register or link metadata for the new service, the journey remains incomplete.
 
-### 5.2. Tiêu chí chấp nhận của ba hành trình ưu tiên
+### 5.2. Acceptance Criteria for Three Priority Journeys
 
-**Hành trình A — Khám phá service:**
+**Journey A — Service Discovery:**
 
-1. Người dùng thuộc pilot đăng nhập bằng danh tính hợp lệ.
-2. Tìm `payment-api` bằng tên hoặc từ khóa được thống nhất.
-3. Trang Component cho thấy owner là một nhóm có thật, loại service, vòng đời, repository và các liên kết được phép xem.
-4. Mở được trang nhóm sở hữu; thay đổi owner qua nguồn metadata được phản ánh sau chu kỳ cập nhật đã công bố.
-5. Nếu owner thiếu hoặc tham chiếu không hợp lệ, có cảnh báo và cơ chế sửa dữ liệu thay vì hiển thị thông tin giả.
+1. Pilot users sign in with valid identities.
+2. Search for `payment-api` by agreed name or keywords.
+3. The Component page shows a real owning group, service type, lifecycle, repository, and permitted links.
+4. Opening the owning team's page works; owner changes in source metadata appear after the published sync cycle.
+5. If an owner is missing or references are broken, warnings and remediation paths appear instead of faked info.
 
-**Hành trình B — Đọc tài liệu vận hành:**
+**Journey B — Reading Operational Documentation:**
 
-1. Từ trang Component, mở được TechDocs của service thuộc diện pilot.
-2. Tài liệu có mục đích service, cách chạy cục bộ, đường dẫn runbook và liên hệ hỗ trợ.
-3. Quy trình cập nhật tài liệu từ repository đến bản được hiển thị được kiểm thử.
-4. Không công bố token, khóa, mật khẩu, dữ liệu nhạy cảm hoặc tài liệu chỉ dành cho nhóm không có quyền.
+1. From the Component page, open TechDocs for a pilot service.
+2. Docs cover service purpose, local run steps, runbook link, and support contact.
+3. Documentation updates from repository to rendered output are tested.
+4. No tokens, keys, passwords, sensitive data, or restricted docs are exposed to unauthorized users.
 
-**Hành trình C — Tạo service bằng template:**
+**Journey C — Creating a Service via Template:**
 
-1. Người được cấp quyền chọn một template thử nghiệm và nhập tên service, nhóm sở hữu, thông tin cần thiết.
-2. Portal xác thực dữ liệu đầu vào; quy trình tạo repository ở tổ chức/dự án được cho phép.
-3. Repository có cấu trúc chuẩn, tài liệu khởi đầu, cấu hình CI cần thiết và `catalog-info.yaml` hợp lệ.
-4. Entity xuất hiện trong Catalog sau quy trình đăng ký hoặc đồng bộ đã cấu hình.
-5. Nếu một bước thất bại, người dùng nhận được trạng thái lỗi rõ ràng; nhóm nền tảng có log đủ để xử lý và biết tài nguyên nào đã được tạo.
+1. Authorized users pick a test template and enter service name, owning team, and required fields.
+2. Portal validates inputs; repository creation runs in permitted org/project scopes.
+3. Repository includes standard structure, starter docs, required CI config, and valid `catalog-info.yaml`.
+4. The entity appears in the Catalog after configured registration or sync.
+5. If a step fails, the user sees clear error status; platform team has sufficient logs to troubleshoot and identify already-created resources.
 
-Các tiêu chí này có thể chuyển trực tiếp thành kịch bản demo, kiểm thử chấp nhận hoặc checklist nghiệm thu của pilot.
+These criteria translate directly into demo scripts, acceptance tests, or pilot sign-off checklists.
 
-## 6. Thiết kế hợp đồng metadata tối thiểu
+## 6. Designing a Minimal Metadata Contract
 
-Software Catalog là điểm nối giữa các hành trình. Với mỗi service trong MVP, cần thống nhất ít nhất:
+The Software Catalog connects journeys together. For every service in the MVP, agree on at least:
 
-| Thuộc tính | Ý nghĩa quản trị | Quy tắc cho pilot |
+| Attribute | Governance Meaning | Pilot Rule |
 | --- | --- | --- |
-| `kind` và `metadata.name` | Loại và định danh entity | Duy nhất trong phạm vi namespace/kind đã chọn |
-| `spec.type` | Phân loại service, library, website... | Chọn từ danh sách loại được thống nhất |
-| `spec.lifecycle` | Trạng thái phát triển/vận hành | Định nghĩa rõ `experimental`, `production`, `deprecated` nếu sử dụng |
-| `spec.owner` | Nhóm chịu trách nhiệm | Trỏ tới entity `Group` hợp lệ; quy định ai được sửa |
-| `spec.system` | Hệ thống nghiệp vụ/kỹ thuật chứa service | Entity `System` phải tồn tại nếu khai báo |
-| Repository và tài liệu | Điểm xuất phát để làm việc | Link sống, quyền phù hợp, có quy trình cập nhật |
+| `kind` and `metadata.name` | Entity type and identifier | Unique within chosen namespace/kind |
+| `spec.type` | Classification: service, library, website... | Selected from an agreed type list |
+| `spec.lifecycle` | Development/operational stage | Clearly define `experimental`, `production`, `deprecated` if used |
+| `spec.owner` | Accountable team | Points to a valid `Group` entity; define who may edit |
+| `spec.system` | Parent business/technical system | Corresponding `System` entity must exist if declared |
+| Repository and docs | Starting points for work | Live links, proper permissions, update workflow |
 
-Một ví dụ file `catalog-info.yaml` đặt cùng mã nguồn service:
+Example `catalog-info.yaml` stored alongside service source code:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payment-api
-  description: API xử lý nghiệp vụ thanh toán
+  description: Payment processing business API
   annotations:
     backstage.io/source-location: url:https://git.example.org/example/payment-api
     backstage.io/techdocs-ref: dir:.
@@ -239,13 +239,13 @@ spec:
   system: checkout
 ```
 
-Ví dụ này giả định tổ chức đã đăng ký nhóm `payments` và hệ thống `checkout`; repository và tài liệu là địa chỉ minh họa. Cần có cấu hình thu thập entity của Catalog, cấu trúc tài liệu và cơ chế xây dựng/hiển thị TechDocs tương ứng. **Chỉ thêm một annotation không tự tạo tài liệu, owner hoặc sự tích hợp.**
+This example assumes the organization has registered group `payments` and system `checkout`; repository and doc addresses are illustrative. Catalog entity ingestion config, documentation structure, and TechDocs build/serve setup are still required. **Adding an annotation alone does not create docs, owners, or integrations.**
 
-Quyết định quan trọng hơn cú pháp YAML là **ai duy trì bản ghi**. Chẳng hạn, quy định nhóm sở hữu cập nhật `catalog-info.yaml` cùng pull request khi đổi tên, chuyển owner hoặc nghỉ vận hành service; platform team kiểm tra schema và các tham chiếu liên quan trong quy trình CI.
+More important than YAML syntax is **who maintains the record**. For example, require the owning team to update `catalog-info.yaml` in the same pull request when renaming, transferring ownership, or retiring a service; the platform team validates schemas and references in CI.
 
-## 7. Xác định ranh giới tích hợp và tự phục vụ an toàn
+## 7. Defining Integration and Safe Self-Service Boundaries
 
-Backstage là portal kết nối nhiều hệ thống; các thao tác thực tế thường phụ thuộc API, quyền và quy trình vận hành của Git, CI/CD, cloud, hệ thống danh tính hoặc công cụ nội bộ. Cần mô tả chính xác **portal đọc dữ liệu gì** và **được phép thực thi hành động gì**.
+Backstage connects multiple systems; actual actions depend on APIs, permissions, and workflows of Git, CI/CD, cloud, identity systems, or internal tools. Clearly document **what data the portal reads** and **which actions it is allowed to execute**.
 
 ```mermaid
 flowchart LR
@@ -254,123 +254,123 @@ flowchart LR
     P --> C[Software Catalog]
     P --> D[TechDocs]
     P --> T[Software Templates / Scaffolder]
-    P --> PL[Plugin DevOps]
-    C <-->|Metadata và đăng ký| G[Git repositories]
-    D <-->|Tài liệu từ mã nguồn| G
-    T -->|Tạo tài nguyên có kiểm soát| G
-    T -->|Cấu hình pipeline theo quyền| CI[CI/CD]
-    PL -->|API đọc trạng thái| CI
+    P --> PL[DevOps Plugins]
+    C <-->|Metadata and registration| G[Git repositories]
+    D <-->|Docs from source| G
+    T -->|Controlled resource creation| G
+    T -->|Permissioned pipeline setup| CI[CI/CD]
+    PL -->|Status read APIs| CI
 ```
 
-Tối thiểu cần quyết định:
+At minimum, decide:
 
-- **Xác thực:** dùng nhà cung cấp danh tính nào; ánh xạ người dùng và nhóm sang entity Backstage ra sao; xử lý trường hợp không khớp danh tính thế nào.
-- **Phân quyền:** ai được xem entity, ai chạy template, ai sửa metadata; kiểm tra quyền cả ở portal, backend/plugin và hệ thống đích, theo thiết kế từng tích hợp.
-- **Thông tin xác thực máy:** token, credential và tài khoản dịch vụ được lưu/quản lý ở đâu; ưu tiên đặc quyền tối thiểu và luân chuyển an toàn; không chèn bí mật vào repository hay log.
-- **Dữ liệu nhạy cảm:** plugin được phép hiển thị loại metadata nào; TechDocs nào phải hạn chế; cách xử lý API trả về lỗi quyền.
-- **Tác vụ tạo tài nguyên:** có cần phê duyệt, hạn mức, naming convention hoặc sandbox hay không; ai chịu trách nhiệm dọn tài nguyên tạo dở.
-- **Vận hành:** ai xử lý đồng bộ Catalog lỗi, TechDocs build lỗi, template thất bại, portal không truy cập được; điểm quay lui của pilot.
+- **Authentication:** Which identity provider is used; how users and groups map to Backstage entities; how identity mismatches are handled.
+- **Authorization:** Who can view entities, run templates, edit metadata; enforce checks at portal, backend/plugin, and target systems as designed per integration.
+- **Machine credentials:** Where tokens, credentials, and service accounts are stored/managed; favor least privilege and safe rotation; never leak secrets in repos or logs.
+- **Sensitive data:** Which metadata types plugins may display; which TechDocs must be restricted; how API permission errors are surfaced.
+- **Resource creation tasks:** Whether approvals, quotas, naming conventions, or sandboxes apply; who cleans up partially created resources.
+- **Operations:** Who handles failed Catalog syncs, broken TechDocs builds, failed templates, or portal outages; pilot rollback points.
 
-Nguyên tắc là **tăng mức tự phục vụ từng bước theo mức kiểm soát đã kiểm chứng**. Giai đoạn đầu thường có thể mở quyền đọc thông tin được phép chia sẻ và một template thử nghiệm; quy trình có khả năng tạo chi phí, thay đổi production hay cấp đặc quyền cần đánh giá riêng.
+The rule is **expand self-service step by step alongside verified controls**. Early phases often open read access to shareable info plus one test template; flows that incur cost, alter production, or grant privileges need separate review.
 
-## 8. Xác định giá trị ban đầu bằng chỉ số có thể kiểm tra
+## 8. Proving Initial Value with Verifiable Metrics
 
-Số lượt đăng nhập và số plugin cài đặt có ích cho quan sát sử dụng, nhưng **không đủ** để khẳng định portal tạo giá trị. Hãy kết hợp chỉ số kết quả tác vụ, độ tin cậy dữ liệu và an toàn vận hành.
+Sign-in counts and installed plugin counts help observe adoption, yet are **insufficient** to prove value. Combine task outcomes, data reliability, and operational safety.
 
-| Chỉ số | Cách đo / mẫu số | Giá trị muốn kiểm chứng |
+| Metric | Measurement / Denominator | Value to Verify |
 | --- | --- | --- |
-| Độ bao phủ Catalog | Số service đủ điều kiện có entity hợp lệ / tổng service đủ điều kiện trong pilot | Bao nhiêu service thực sự tìm được? |
-| Độ đầy đủ owner | Số Component có tham chiếu owner hợp lệ / số Component trong phạm vi | Có tìm được người chịu trách nhiệm không? |
-| Thời gian tìm owner | Thời gian hoàn tất bài kiểm tra “tìm đúng nhóm sở hữu”, đo trước/sau trên tập service tương đương | Tác vụ có nhanh hơn không? |
-| Tỷ lệ hoàn thành tự phục vụ | Số yêu cầu tạo service hoàn tất theo tiêu chí chấp nhận / số lần thực hiện hợp lệ | Template có thực sự thay thế thao tác thủ công không? |
-| Chất lượng TechDocs | Tỷ lệ service trọng yếu có tài liệu truy cập được và qua kiểm tra nội dung định kỳ | Tài liệu có sử dụng được không? |
-| Yêu cầu hỗ trợ lặp lại | Số ticket hỏi owner, khởi tạo service hoặc link tài liệu trên mỗi khoảng thời gian với cùng phạm vi pilot | Khối lượng hỗ trợ có giảm không? |
-| Lỗi và an toàn | Lỗi đồng bộ, build, template; sự cố lộ dữ liệu hoặc thao tác vượt quyền | Trải nghiệm có đủ tin cậy và an toàn không? |
+| Catalog coverage | Eligible services with valid entity / total eligible services in pilot | How many services are actually discoverable? |
+| Owner completeness | Components with valid owner ref / in-scope Components | Can accountable teams be found? |
+| Time to find owner | Time to complete "find right owning team" test, measured before/after on comparable services | Is the task faster? |
+| Self-service completion rate | Service creation requests passing acceptance criteria / total valid runs | Does the template genuinely replace manual work? |
+| TechDocs quality | % of critical services with accessible docs passing periodic content reviews | Is documentation usable? |
+| Repeated support requests | Tickets asking for owner, service setup, or doc links per period in the same pilot scope | Is support load shrinking? |
+| Errors and safety | Sync, build, template failures; data leaks or unauthorized action incidents | Is the experience reliable and safe? |
 
-Ví dụ mục tiêu *giả định* sau một vòng pilot: ít nhất **18/20 service** có owner hợp lệ; thời gian trung vị tìm đúng owner từ **8 phút xuống tối đa 2 phút**; **5/5 service trọng yếu** có runbook được kiểm tra; ít nhất **80% lần chạy template hợp lệ** hoàn tất toàn bộ luồng. Các giá trị này chỉ trở thành mục tiêu chính thức sau khi nhóm xác nhận baseline, mẫu người dùng và tính khả thi.
+Hypothetical *illustrative* targets after one pilot cycle: at least **18/20 services** have valid owners; median time to find the right owner drops from **8 minutes to at most 2 minutes**; **5/5 critical services** have verified runbooks; at least **80% of valid template runs** complete end-to-end. These numbers become official targets only after the team confirms baselines, user sample, and feasibility.
 
-Khi thiết kế phép đo, lưu ý:
+When designing measurements:
 
-1. Định nghĩa mẫu số trước: “20 service trong pilot” khác với “toàn bộ service của công ty”.
-2. So sánh tác vụ tương đương và ghi lại số người tham gia; tránh kết luận nhân quả mạnh từ một thử nghiệm nhỏ.
-3. Đo cả **tỷ lệ thành công lẫn thời gian**, vì hoàn tất nhanh nhưng sai owner không mang lại giá trị.
-4. Theo dõi tình trạng metadata cũ, tài liệu không cập nhật và template thất bại, tránh chỉ đo số lượng entity hoặc lượt mở trang.
-5. Thu thập dữ liệu sử dụng ở mức cần thiết, có mục đích rõ ràng và phù hợp chính sách riêng tư của tổ chức.
+1. Define the denominator first: "20 pilot services" differs from "all company services."
+2. Compare equivalent tasks and record participant counts; avoid strong causal claims from tiny trials.
+3. Measure both **success rate and duration**, because finishing quickly with the wrong owner delivers no value.
+4. Track stale metadata, unmaintained docs, and failed templates instead of counting entities or page views alone.
+5. Collect usage data only as needed, with clear purpose and in compliance with organizational privacy policies.
 
-## 9. Kế hoạch triển khai pilot theo vòng phản hồi
+## 9. Feedback-Driven Pilot Rollout Plan
 
-Một lộ trình minh họa trong sáu tuần giúp đội ngũ giảm phạm vi mơ hồ. Thời gian thực tế phụ thuộc hệ thống danh tính, chất lượng metadata và năng lực tích hợp; không nên coi đây là cam kết cố định.
+An illustrative six-week roadmap helps teams reduce scope ambiguity. Actual timelines depend on identity systems, metadata quality, and integration capacity; do not treat this as a fixed commitment.
 
-| Giai đoạn | Hoạt động chính | Bằng chứng hoàn thành |
+| Phase | Key Activities | Evidence of Completion |
 | --- | --- | --- |
-| Tuần 1: Khám phá | Phỏng vấn các nhóm pilot, chốt ba use case, ghi baseline, liệt kê service đủ điều kiện | Hồ sơ use case, danh sách service và mục tiêu đo lường |
-| Tuần 2: Hợp đồng dữ liệu | Thống nhất `Component`, `Group`, owner, lifecycle, nguồn repository; kiểm tra quyền truy cập | Schema và quy trình sửa metadata được duyệt |
-| Tuần 3: Luồng khám phá | Tích hợp Catalog, xác thực SSO, đăng ký service và nhóm thí điểm | Demo tìm service, owner, repository và lỗi tham chiếu |
-| Tuần 4: TechDocs | Chọn service trọng yếu, chuẩn hóa tài liệu, kết nối quy trình xuất bản | Demo đọc tài liệu và kiểm tra bản cập nhật |
-| Tuần 5: Tự phục vụ | Xây một Software Template có kiểm tra đầu vào và quyền tạo tài nguyên | Demo tạo repository, metadata, tài liệu, pipeline thử nghiệm |
-| Tuần 6: Đo và quyết định | Kiểm thử tác vụ, đối chiếu chỉ số, sửa lỗi nghiêm trọng, phỏng vấn lại người dùng | Báo cáo kết quả và quyết định mở rộng/điều chỉnh/dừng |
+| Week 1: Discovery | Interview pilot teams, lock three use cases, record baselines, list eligible services | Use case docs, service list, and measurement goals |
+| Week 2: Data contract | Align on `Component`, `Group`, owner, lifecycle, repo sources; check access permissions | Approved schema and metadata update workflow |
+| Week 3: Discovery flow | Integrate Catalog, SSO auth, register pilot services and teams | Demo finding services, owners, repos, and reference errors |
+| Week 4: TechDocs | Select critical services, standardize docs, wire publishing pipeline | Demo reading docs and verifying updates |
+| Week 5: Self-service | Build one Software Template with input validation and resource creation permissions | Demo creating test repo, metadata, docs, pipeline |
+| Week 6: Measure and decide | Run task tests, compare metrics, fix critical bugs, re-interview users | Outcome report and scale / adjust / stop decision |
 
-Thiết lập nhịp đánh giá ngắn giữa nhóm nền tảng và nhóm pilot để phát hiện những vấn đề như tên service khó tìm, link sai, thiếu owner hoặc template tạo tài nguyên nhưng bỏ dở. Mọi thay đổi phạm vi nên gắn với một tác vụ người dùng và tiêu chí nghiệm thu, tránh mở rộng chỉ vì một plugin mới trông hấp dẫn.
+Establish short feedback cadences between the platform and pilot teams to catch issues like hard-to-find service names, broken links, missing owners, or half-finished template runs. Tie every scope change to a user task and acceptance criterion rather than adding features just because a plugin looks appealing.
 
-### 9.1. Điều kiện để mở rộng khỏi pilot
+### 9.1. Criteria to Scale Beyond Pilot
 
-Chỉ nên nhân rộng sau khi có bằng chứng rằng:
+Scale out only with evidence that:
 
-- Các luồng ưu tiên hoạt động từ đầu đến cuối với tỷ lệ thành công chấp nhận được.
-- Chủ sở hữu metadata và tài liệu có thể duy trì nội dung mà không cần platform team sửa tay mọi thay đổi.
-- Danh tính, quyền xem và quyền chạy template đáp ứng chính sách của tổ chức.
-- Nhóm vận hành portal có log, giám sát, hướng dẫn xử lý sự cố, quy trình sao lưu/khôi phục hoặc rollback phù hợp kiến trúc triển khai.
-- Chỉ số tác vụ có cải thiện, người dùng pilot muốn tiếp tục sử dụng và chi phí duy trì nằm trong khả năng đội ngũ.
+- Priority flows run end-to-end at an acceptable success rate.
+- Metadata and doc owners can maintain content without the platform team hand-editing every change.
+- Identity, view permissions, and template execution permissions satisfy organizational policies.
+- Portal operators have logs, monitoring, incident guides, and backup/restore or rollback procedures suited to the deployment architecture.
+- Task metrics improve, pilot users want to keep using it, and maintenance costs stay within team capacity.
 
-Nếu dữ liệu nguồn chưa đủ tin cậy, hành động phù hợp là cải thiện hợp đồng metadata và ownership trước khi tăng số service hay tích hợp thêm công cụ.
+If source data is not yet trustworthy, improve metadata and ownership contracts before adding more services or tools.
 
-## 10. Những sai lầm thường gặp khi chốt giá trị ban đầu
+## 10. Common Mistakes When Scoping Initial Value
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Bắt đầu từ danh sách plugin muốn cài | Portal có nhiều chức năng nhưng không giải quyết tác vụ cụ thể | Mỗi plugin cần có use case, người dùng và phép đo giá trị |
-| Đưa toàn bộ hệ thống vào Catalog cùng lúc | Metadata thiếu owner, khó kiểm chứng và nhanh lỗi thời | Đăng ký nhóm pilot; đặt quy tắc chất lượng, mở rộng theo từng đợt |
-| Đếm entity như một chỉ số thành công duy nhất | Có danh mục lớn nhưng khó sử dụng | Đo khả năng tìm đúng thông tin và hoàn thành tác vụ |
-| Xây template trước khi thống nhất owner và định danh | Service tạo xong nhưng không biết thuộc ai, Catalog mất nhất quán | Chuẩn hóa metadata và đầu ra của template trước |
-| Tài liệu được nhập một lần rồi bỏ quên | TechDocs trở thành nơi lưu thông tin lỗi thời | Gắn tài liệu với repository, người duy trì và kiểm tra định kỳ |
-| Nhầm xác thực portal với quyền thao tác đích | Người dùng có thể thấy hoặc thực hiện hành động vượt phạm vi | Thiết kế chính sách tại từng lớp tích hợp, kiểm tra luồng backend |
-| Bỏ qua trách nhiệm vận hành portal | Không ai xử lý đồng bộ, sự cố hoặc template lỗi | Giao owner, cảnh báo, runbook và cách rollback cho portal |
+| Starting from a wishlist of plugins to install | Portal has many widgets yet solves no concrete task | Require every plugin to map to a use case, user, and value metric |
+| Onboarding every system into Catalog at once | Missing owners, hard to verify, quickly goes stale | Onboard pilot groups; set quality rules and expand in waves |
+| Counting entities as the sole success metric | Huge directory that is still hard to use | Measure accurate info lookup and task completion |
+| Building templates before aligning owners and IDs | Created services have no clear owner, breaking Catalog consistency | Standardize metadata and template outputs first |
+| Importing docs once and forgetting them | TechDocs becomes another archive of stale info | Tie docs to repos, maintainers, and periodic reviews |
+| Confusing portal login with target-system permissions | Users see or trigger actions beyond their scope | Design policies at every integration layer and test backend flows |
+| Ignoring portal operational accountability | Nobody fixes broken syncs, outages, or template failures | Assign portal owners, alerts, runbooks, and rollback plans |
 
-## 11. Bài thực hành: viết đề xuất MVP cho tổ chức của bạn
+## 11. Practice Exercise: Drafting an MVP Proposal for Your Organization
 
-**Bối cảnh:** Một nhóm phát triển có 30 service trên nhiều repository. Người mới cần vài ngày để tìm tài liệu, nhóm on-call thường hỏi owner trên chat, còn platform team nhận nhiều ticket tạo dự án mới. Doanh nghiệp đã có Git, CI/CD và SSO nhưng chưa có developer portal.
+**Context:** An engineering group manages 30 services across multiple repositories. New hires spend days finding documentation, on-call responders regularly ask for owners in chat, and the platform team receives many tickets to create new projects. The company already has Git, CI/CD, and SSO, but no developer portal.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Chọn **hai nhóm người dùng ưu tiên** và mô tả một khó khăn quan sát được của mỗi nhóm.
-2. Viết **ba use case** theo mẫu ở mục 3.1; phải có tình huống kích hoạt, kết quả, phụ thuộc và tiêu chí nghiệm thu.
-3. Lựa chọn phạm vi pilot chỉ gồm **10–15 service**; ghi rõ entity Catalog, trường metadata bắt buộc, người duy trì và cách cập nhật.
-4. Xác định **một** hành trình TechDocs hoặc Software Templates đủ để minh họa tự phục vụ; vẽ luồng tích hợp và điểm kiểm tra quyền.
-5. Ghi **ba chỉ số giá trị** có cách đo, mẫu số và cách lấy baseline; thêm tối thiểu hai điều kiện an toàn/vận hành.
-6. Tạo một bảng **trong phạm vi / ngoài phạm vi** và đề xuất điều kiện mở rộng sau pilot.
+1. Select **two priority user groups** and describe one observed pain point for each.
+2. Write **three use cases** using the template in Section 3.1; include triggers, outcomes, dependencies, and acceptance criteria.
+3. Scope the pilot to **10–15 services** only; list Catalog entities, required metadata fields, maintainers, and update workflow.
+4. Define **one** TechDocs or Software Templates journey sufficient to demonstrate self-service; sketch the integration flow and permission check points.
+5. Specify **three value metrics** with measurement methods, denominators, and baseline collection; add at least two safety/operational conditions.
+6. Create an **in-scope / out-of-scope** table and propose post-pilot scaling criteria.
 
-Bạn có thể trình bày bằng mẫu tài liệu ngắn sau:
+You may structure it with this short template:
 
 ```text
-Tên đề xuất: Backstage Developer Portal MVP
-Người dùng pilot: ...
-Vấn đề ưu tiên: ...
-Use case 1 / 2 / 3: ...
-Dịch vụ đủ điều kiện: ...
-Nguồn metadata + người duy trì: ...
-Năng lực Backstage sử dụng: ...
-Tích hợp, danh tính và quyền cần có: ...
-Trong phạm vi: ...
-Ngoài phạm vi: ...
-Baseline và mục tiêu đo: ...
-Tiêu chí nghiệm thu: ...
-Điều kiện mở rộng: ...
+Proposal Name: Backstage Developer Portal MVP
+Pilot Users: ...
+Priority Problems: ...
+Use Case 1 / 2 / 3: ...
+Eligible Services: ...
+Metadata Source + Maintainers: ...
+Backstage Capabilities Used: ...
+Required Integrations, Identity, and Permissions: ...
+In Scope: ...
+Out of Scope: ...
+Baselines and Target Metrics: ...
+Acceptance Criteria: ...
+Scaling Criteria: ...
 ```
 
-**Tự đánh giá:** Một người khác có thể dùng bản đề xuất để xác định ai sẽ dùng portal, thực hiện demo hành trình nào, dữ liệu lấy từ đâu, ai có quyền thao tác, khi nào hoàn thành và bằng chứng nào cho thấy đã tạo giá trị hay chưa? Nếu chưa, cần làm rõ use case trước khi triển khai.
+**Self-review:** Can someone else read your proposal to tell who uses the portal, which journeys will be demoed, where data originates, who is authorized to act, when it is done, and what evidence proves value? If not, clarify the use cases before implementing.
 
-## 12. Kết nối với các chủ đề Backstage tiếp theo
+## 12. Connecting to Upcoming Backstage Topics
 
-Phạm vi giá trị ban đầu là đầu vào cho các quyết định kỹ thuật sâu hơn trong **DEVOPS_BACKSTAGE**: mô hình dữ liệu Software Catalog, quản trị ownership, quy trình viết và phát hành TechDocs, hành động của Software Templates, thiết kế plugin, tích hợp API DevOps, ánh xạ danh tính và triển khai portal an toàn.
+The initial value scope drives deeper technical decisions in **DEVOPS_BACKSTAGE**: Software Catalog data modeling, ownership governance, TechDocs authoring and publishing pipelines, Software Template actions, plugin design, DevOps API integrations, identity mapping, and secure portal deployment.
 
-Khi mỗi quyết định kỹ thuật truy ngược được về **một tác vụ người dùng và một kết quả đo được**, đội ngũ có thể tiến hóa portal theo nhu cầu thật: bắt đầu bằng tìm đúng phần mềm và người chịu trách nhiệm, mở rộng sang tài liệu đáng tin và tự phục vụ có kiểm soát, rồi mới tăng độ phức tạp của các tích hợp và tác vụ tự động.
+When every technical decision traces back to **a user task and a measurable outcome**, teams can evolve the portal around real needs: start by making software and accountable owners easy to find, expand to trustworthy documentation and controlled self-service, and only then increase integration and automation complexity.

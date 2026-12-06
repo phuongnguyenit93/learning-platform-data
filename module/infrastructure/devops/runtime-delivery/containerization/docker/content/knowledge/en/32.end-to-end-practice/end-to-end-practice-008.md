@@ -1,88 +1,88 @@
-# Tạo hai mạng và kiểm tra giao tiếp theo tên dịch vụ
+# Creating Two Networks and Testing Service-Name Communication
 
-Một ứng dụng chạy bằng Docker Compose thường có ít nhất hai nhóm lưu lượng: **phía nhận yêu cầu** từ trình duyệt hoặc máy khách và **phía nội bộ** giữa gateway, API, database hoặc worker. Khi tất cả container nằm trên một mạng, việc gọi nhau có vẻ dễ dàng, nhưng rất khó chứng minh service nào **được phép** giao tiếp trực tiếp với service nào. Bài thực hành này tạo **đúng hai mạng Docker do Compose quản lý**, nối từng service vào mạng phù hợp, rồi kiểm tra bằng **tên dịch vụ** chứ không cố định địa chỉ IP của container.
+A Docker Compose application typically has at least two traffic zones: **inbound client-facing traffic** from a browser or client, and **internal traffic** between the gateway, API, database, or worker. When every container sits on a single network, calling one another seems easy, yet it becomes hard to prove which services are **allowed** to talk directly to which services. This lab creates **two Docker-managed networks via Compose**, attaches each service to the appropriate network(s), and tests connectivity by **service name** rather than hardcoding container IP addresses.
 
-Bài thuộc chương **Thực hành tổng hợp** của mô-đun `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`: vận dụng kiến trúc Docker Engine, image/container, networking, Dockerfile, Compose, kiểm soát cấu hình và xử lý lỗi vận hành. Đề bài trực tiếp là **“Tạo hai mạng và kiểm tra giao tiếp theo tên dịch vụ”**. Mục tiêu không chỉ là chạy được một lệnh `curl`, mà là có **bằng chứng dương tính và âm tính** cho thiết kế kết nối: service được phép gọi nhau theo DNS name trên mạng chung, service khác mạng không tự kết nối trực tiếp, còn gateway có thể chủ động làm cầu nối **ở tầng ứng dụng**.
+This lesson belongs to the **End-to-End Practice** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, applying Docker Engine architecture, images/containers, networking, Dockerfiles, Compose, config validation, and operational troubleshooting. The direct prompt is **"Create two networks and test communication by service name."** The objective is not merely getting one `curl` to succeed, but gathering **positive and negative evidence** for the connectivity design: services allowed to talk resolve and reach each other via DNS on their shared network, services on separate networks cannot reach each other directly, and the gateway acts as an intentional **application-layer** bridge.
 
-**Kết quả mong đợi sau bài:**
+**Expected outcomes:**
 
-1. Tạo Compose project với hai networks `front` và `back`, không để services vô tình tham gia mạng `default`.
-2. Nối `gateway` vào cả hai mạng, `api` và `back-client` chỉ vào `back`, `front-client` chỉ vào `front`.
-3. Dùng `nslookup`/`wget` trong các container để kiểm tra DNS nội bộ `gateway`, `api` và alias `backend-api`.
-4. Chứng minh `front-client` gọi được `gateway` theo **service name** nhưng không gọi trực tiếp `api`; `back-client` gọi `api:8000` và `gateway:80`.
-5. Quan sát Docker embedded DNS `127.0.0.11`, inspect endpoint IP/network và phân biệt DNS resolution với TCP/HTTP readiness.
-6. Recreate API để thấy IP container có thể thay đổi trong khi tên dịch vụ không đổi; xử lý các lỗi thiếu network, bind loopback, sai port, Nginx upstream, DNS cache.
-7. Dọn đúng containers/networks đã tạo, không xóa data volumes hoặc tài nguyên của project khác.
+1. Create a Compose project with two networks `front` and `back`, ensuring services do not accidentally join the `default` network.
+2. Attach `gateway` to both networks, `api` and `back-client` only to `back`, and `front-client` only to `front`.
+3. Use `nslookup`/`wget` inside containers to test internal DNS for `gateway`, `api`, and the `backend-api` alias.
+4. Prove that `front-client` can reach `gateway` by **service name** yet cannot reach `api` directly, while `back-client` reaches both `api:8000` and `gateway:80`.
+5. Observe Docker's embedded DNS `127.0.0.11`, inspect endpoint IPs/networks, and distinguish DNS resolution from TCP/HTTP readiness.
+6. Recreate the API to see that the container IP may change while the service name stays stable; troubleshoot missing networks, loopback binding, wrong ports, Nginx upstreams, and DNS caching.
+7. Clean up only the created containers and networks without removing data volumes or resources belonging to other projects.
 
-> **Phạm vi thao tác:** Chỉ chạy các lệnh tạo/xóa container và networks trên **Docker Engine/lab VM do bạn sở hữu hoặc được phép sử dụng**, không phải host production hay CI runner dùng chung. Bài sử dụng image public để học; môi trường phát hành thực nên pin digests, kiểm soát nguồn image, non-root runtime, resource limits và quyền network. Không cần tắt firewall, thay Docker daemon config, mở Docker API hay dùng `--privileged`.
+> **Operational scope:** Run container and network creation/deletion commands only on a **Docker Engine/lab VM you own or are authorized to use**, never on a production host or shared CI runner. This lesson uses public images for learning; real releases should pin digests, verify image provenance, run non-root, enforce resource limits, and restrict network privileges. No firewall disabling, Docker daemon config changes, Docker API exposure, or `--privileged` mode are needed.
 
-## 1. Tư duy trước khi gõ lệnh: network membership quyết định tên nào có thể dùng
+## 1. Mental Model Before Typing: Network Membership Determines Which Names Resolve
 
-Docker user-defined bridge network cung cấp khả năng phân giải **tên container/service/alias ở phạm vi mạng đó** thông qua DNS nội bộ của Docker. Với Compose, mỗi service được kết nối vào những networks được khai báo. Khi hai service cùng ở một network, chúng thường có thể gọi nhau bằng **service name** với **container port**, ví dụ `http://api:8000`.
+A Docker user-defined bridge network provides name resolution for **container names, service names, and network aliases scoped to that network** via Docker's embedded DNS. In Compose, each service connects to the networks declared under it. When two services share a network, they can typically call each other by **service name** and **container port**, such as `http://api:8000`.
 
-Nếu service A **chỉ** ở `front` và service B **chỉ** ở `back`, A không tự có endpoint DNS/đường mạng tới B theo tên nội bộ Docker. Nhưng nếu một service khác tham gia **cả hai mạng**, nó có thể truy cập cả hai và **proxy dữ liệu** giữa chúng. Đây là thiết kế điển hình của gateway hoặc reverse proxy.
+If service A is **only** on `front` and service B is **only** on `back`, A has no internal Docker DNS endpoint or route to B. However, if another service joins **both networks**, it can reach both and **proxy traffic** between them. This is the classic gateway or reverse proxy design.
 
-### 1.1. Mô hình thực hành
+### 1.1. Practice topology
 
 ```mermaid
 flowchart LR
     H["Host browser / curl<br/>127.0.0.1:18088"] --> G
-    subgraph F["Mạng front (bridge)"]
+    subgraph F["front network (bridge)"]
         FC["front-client<br/>Alpine test shell"]
         G["gateway<br/>Nginx :80"]
     end
-    subgraph B["Mạng back (bridge, internal)"]
+    subgraph B["back network (bridge, internal)"]
         API["api<br/>Python :8000<br/>alias: backend-api"]
         BC["back-client<br/>Alpine test shell"]
     end
-    G -->|HTTP proxy tới api:8000| API
+    G -->|HTTP proxy to api:8000| API
     FC -->|HTTP gateway:80| G
     BC -->|HTTP api:8000| API
     BC -->|HTTP gateway:80| G
-    FC -. "Không có kết nối trực tiếp" .-> API
+    FC -. "No direct connection" .-> API
 ```
 
-**Quan trọng:** hộp `gateway` trong sơ đồ là **một container duy nhất tham gia hai networks**, không phải hai gateway khác nhau. Không có route trực tiếp từ `front-client` sang `api` được tạo bởi Docker Compose. **Nginx của gateway chủ động nhận HTTP request ở front và mở kết nối HTTP mới sang API ở back**, theo chính sách proxy.
+**Important:** the `gateway` box in the diagram is **a single container attached to two networks**, not two separate gateways. Docker Compose creates no direct route from `front-client` to `api`. **Nginx inside `gateway` actively accepts an HTTP request on `front` and opens a new HTTP connection to `api` on `back`**, per its proxy configuration.
 
-### 1.2. Bảng kết nối mong đợi
+### 1.2. Expected connectivity matrix
 
-| Nguồn | Đích | Có network chung? | Kỳ vọng |
+| Source | Target | Shared network? | Expectation |
 | --- | --- | --- | --- |
-| `front-client` | `gateway:80` | Có: `front` | DNS phân giải và HTTP qua proxy thành công |
-| `front-client` | `api:8000` | Không | Không truy cập trực tiếp bằng service DNS/network |
-| `front-client` | `backend-api:8000` | Không | Alias không tồn tại trong phạm vi `front` |
-| `back-client` | `api:8000` | Có: `back` | DNS phân giải và HTTP API thành công |
-| `back-client` | `backend-api:8000` | Có: `back` | Alias trỏ tới API và HTTP thành công |
-| `back-client` | `gateway:80` | Có: `back` | Gọi Nginx gateway thành công |
-| `api` | `front-client` | Không | Không có đường giao tiếp mặc định qua service DNS |
-| Host | `127.0.0.1:18088` | Host published loopback | HTTP tới gateway thành công |
-| Host | `api:8000` | Không thuộc Compose DNS | Không tự phân giải service name như container |
+| `front-client` | `gateway:80` | Yes: `front` | DNS resolves and proxied HTTP succeeds |
+| `front-client` | `api:8000` | No | No direct access via service DNS/network |
+| `front-client` | `backend-api:8000` | No | Alias does not exist in `front` scope |
+| `back-client` | `api:8000` | Yes: `back` | DNS resolves and HTTP API succeeds |
+| `back-client` | `backend-api:8000` | Yes: `back` | Alias resolves to API and HTTP succeeds |
+| `back-client` | `gateway:80` | Yes: `back` | Reaches Nginx gateway |
+| `api` | `front-client` | No | No default path via service DNS |
+| Host | `127.0.0.1:18088` | Host published loopback | HTTP to gateway succeeds |
+| Host | `api:8000` | Outside Compose DNS | Service name does not auto-resolve like a container |
 
-Hàng cuối dễ bị hiểu sai: **`api` là DNS name nội bộ của mạng Docker, không phải một public hostname trên máy host**. Nếu trong LAN tình cờ có một máy tên `api`, đó là hệ thống DNS khác, không phải Docker embedded DNS của bài.
+That last row is easy to misunderstand: **`api` is an internal Docker network DNS name, not a public hostname on the host machine**. If a LAN happens to have a machine named `api`, that belongs to a different DNS system, not this lab's Docker embedded DNS.
 
-### 1.3. Ba loại “tên” cần phân biệt
+### 1.3. Three kinds of "names" to distinguish
 
-| Tên | Ví dụ | Ai sử dụng? | Tính ổn định |
+| Name | Example | Who uses it? | Stability |
 | --- | --- | --- | --- |
-| **Service name** | `api`, `gateway` | Các containers có network chung | Ổn định qua recreate theo Compose project |
-| **Network alias** | `backend-api` | Containers trên network có alias đó | Có phạm vi theo từng network |
-| **Container IP** | `172.x.y.z` | Docker network endpoint | Có thể đổi khi recreate/reconnect |
+| **Service name** | `api`, `gateway` | Containers sharing a network | Stable across recreations within Compose project |
+| **Network alias** | `backend-api` | Containers on the network with that alias | Scoped per network |
+| **Container IP** | `172.x.y.z` | Docker network endpoint | Can change on recreate/reconnect |
 
-Đừng hard-code IP `172.x.y.z` trong application config hoặc Nginx upstream nếu có thể dùng service name. **IP là thuộc tính của endpoint hiện tại, không phải contract lâu dài của service**. Compose service name cũng có scope: nếu nhiều services/containers chia sẻ cùng một alias, kết quả resolve có thể không xác định đúng target mong muốn.
+Never hardcode IP `172.x.y.z` in application configs or Nginx upstreams when you can use the service name. **An IP is a property of the current endpoint, not a durable service contract.** Compose service names and aliases are also scoped: if multiple services/containers share the same alias, resolution may not consistently pick the intended target.
 
-## 2. DNS name, container port và published port là ba khái niệm khác nhau
+## 2. DNS Name, Container Port, and Published Port Are Three Distinct Concepts
 
-Mỗi network có cơ chế kết nối giữa các endpoints. Trên **user-defined networks**, Docker embedded DNS thường lắng nghe ở `127.0.0.11` **bên trong network namespace của container**. Tên service được Docker đăng ký theo endpoints/network; Docker tự động cấp IP cho container khi nối vào mạng.
+Every network connects endpoints in a specific way. On **user-defined networks**, Docker's embedded DNS typically listens at `127.0.0.11` **inside the container's network namespace**. Service names are registered by Docker against network endpoints; Docker automatically assigns container IPs when attaching them to a network.
 
-### 2.1. Lấy đúng cổng theo từng bối cảnh
+### 2.1. Pick the right port for each context
 
-Trong lab:
+In this lab:
 
-- Python API lắng nghe **`0.0.0.0:8000` bên trong container**.
-- Nginx gateway lắng nghe **`0.0.0.0:80` bên trong container**.
-- Host publish **`127.0.0.1:18088 → gateway:80`**.
-- Container `front-client` dùng `http://gateway:80`, **không phải** `http://gateway:18088`.
-- Container `back-client` dùng `http://api:8000`, **không phải** một host published port.
+- The Python API listens on **`0.0.0.0:8000` inside the container**.
+- The Nginx gateway listens on **`0.0.0.0:80` inside the container**.
+- The host publishes **`127.0.0.1:18088 → gateway:80`**.
+- Container `front-client` uses `http://gateway:80`, **not** `http://gateway:18088`.
+- Container `back-client` uses `http://api:8000`, **not** a host-published port.
 
 ```text
 Host:            127.0.0.1:18088
@@ -96,32 +96,32 @@ front network:     gateway:80
 back network:        api:8000
 ```
 
-**`EXPOSE 8000` trong Dockerfile chỉ là metadata**, không tự mở host port. **`ports:`** mới yêu cầu Docker publish container port lên host. Tách hai cơ chế này để backend không vô tình exposed.
+**`EXPOSE 8000` in a Dockerfile is metadata only**; it does not open a host port. **`ports:`** instructs Docker to publish a container port to the host. Separating these prevents accidentally exposing the backend.
 
-### 2.2. Vì sao API phải bind `0.0.0.0`?
+### 2.2. Why must the API bind `0.0.0.0`?
 
-Nếu Python server chỉ bind `127.0.0.1:8000` **bên trong container api**, loopback đó chỉ dùng được từ **chính container api**. Gateway ở container khác sẽ gặp `Connection refused` hoặc lỗi proxy (thường HTTP 502), dù hai containers cùng `back` network. Bind `0.0.0.0` cho phép API nhận kết nối trên interface mạng của container; việc **không publish host port** và chỉ nối vào `back` vẫn giới hạn đường đi trong lab.
+If the Python server binds only to `127.0.0.1:8000` **inside the `api` container**, that loopback address is reachable only from **within the `api` container itself**. The gateway in another container will encounter `Connection refused` or proxy errors (typically HTTP 502), even though both containers share `back`. Binding `0.0.0.0` allows the API to accept connections on the container's network interface; **omitting host port publishing** and attaching only to `back` keeps the path scoped within the lab.
 
-### 2.3. `internal: true` có ý nghĩa gì?
+### 2.3. What does `internal: true` mean?
 
-Network `back` được khai báo `internal: true` nhằm hạn chế khả năng kết nối ra ngoài của các containers **chỉ nằm trên back**. Đây là một lớp thu hẹp **external connectivity** của network, không biến Docker network thành một firewall không thể vượt qua. `gateway` nằm cả `front` lẫn `back` nên vẫn có interface `front`, và nếu ứng dụng proxy cố tình nhận/forward lưu lượng thì traffic vẫn có thể đi **theo gateway**. Docker privileged host/rootful API, host firewall, kernel/runtime và chính sách nội bộ vẫn là các tầng tin cậy riêng.
+The `back` network is declared with `internal: true` to restrict outbound external connectivity for containers **attached solely to `back`**. It narrows **external connectivity** of the network without turning a Docker network into an impenetrable firewall. `gateway` attaches to both `front` and `back`, so it retains its `front` interface; if the proxy app intentionally accepts and forwards requests, traffic still flows **through the gateway**. Rootful Docker API privileges, host firewalls, kernel/runtime isolation, and internal app policies remain separate trust layers.
 
-**Không dùng một lần `wget` thất bại tới Internet làm bằng chứng “network bảo mật tuyệt đối”**: Internet/host proxy/DNS/firewall của môi trường có thể gây thất bại ngay cả khi `internal` chưa bật. Ta sẽ dùng **network membership, DNS tests và TCP/HTTP tests**, đối chiếu thay vì suy từ một phép thử.
+**Never treat a single failed `wget` to the Internet as proof of "an airtight network"**: environment Internet access, host proxies, DNS, or firewalls can block outbound requests even when `internal` is off. We will use **network membership, DNS checks, and TCP/HTTP tests**, cross-checking them rather than relying on one probe.
 
-## 3. Chuẩn bị lab và kiểm tra quyền sở hữu
+## 3. Lab Preparation and Ownership Verification
 
-### 3.1. Điều kiện
+### 3.1. Prerequisites
 
-- Docker Engine chạy **Linux containers**; Docker Compose CLI v2 với lệnh `docker compose`.
-- Có thể pull `nginx:stable-alpine`, `python:3.13-alpine`, `alpine:3.23` và build Dockerfile.
-- Shell Bash/WSL/Linux/macOS cho các ví dụ. PowerShell/Windows CMD cần điều chỉnh quoting/loop; Docker Desktop Windows dùng Linux backend.
-- Host port **`127.0.0.1:18088`** chưa bị ứng dụng khác sử dụng.
-- CPU/RAM đủ cho Nginx, Python API và hai test containers nhỏ.
-- Không có Compose project tên `e2e008-netlab` do người khác sử dụng trong Docker context đã chọn.
+- Docker Engine running **Linux containers**; Docker Compose CLI v2 (`docker compose`).
+- Ability to pull `nginx:stable-alpine`, `python:3.13-alpine`, `alpine:3.23`, and build Dockerfiles.
+- Bash/WSL/Linux/macOS shell for the examples. PowerShell/Windows CMD requires adjusting quoting/loops; Docker Desktop on Windows uses the Linux backend.
+- Host port **`127.0.0.1:18088`** is not bound by another process.
+- Enough CPU/RAM for Nginx, Python API, and two small test containers.
+- No Compose project named `e2e008-netlab` owned by someone else in the chosen Docker context.
 
-**Không dùng** `docker compose down -v`, `docker system prune` hoặc `docker network prune` để giải phóng chỗ cho lab. Nếu port/project name đã tồn tại, chọn một tên/port khác và thay **nhất quán** trước khi chạy.
+**Never** run `docker compose down -v`, `docker system prune`, or `docker network prune` to make room for the lab. If the port or project name is taken, pick another name/port and substitute it **consistently** before running.
 
-### 3.2. Xác minh Docker context
+### 3.2. Verify Docker context
 
 ```bash
 docker context show
@@ -130,20 +130,20 @@ docker compose version
 docker info --format 'name={{.Name}} server={{.ServerVersion}}'
 ```
 
-Nếu CLI đang trỏ remote Docker Engine hoặc runner production, **không tiếp tục lab**. `docker context show` chỉ là một dấu hiệu; `DOCKER_HOST`/`DOCKER_CONTEXT` hoặc flags có thể override endpoint. Kiểm tra Docker identity thực và xin quyền nếu cần.
+If the CLI points to a remote Docker Engine or production runner, **do not proceed with the lab**. `docker context show` is only one indicator; `DOCKER_HOST`/`DOCKER_CONTEXT` or flags can override the endpoint. Verify the actual Docker daemon identity and obtain authorization if needed.
 
-### 3.3. Kiểm tra project resource names dự kiến
+### 3.3. Check expected project resource names
 
 ```bash
-# Lệnh chỉ đọc, kiểm tra tên tài nguyên được Compose tạo.
+# Read-only commands checking resource names Compose would create.
 docker network inspect e2e008-netlab_front
 docker network inspect e2e008-netlab_back
 docker ps -a --filter label=com.docker.compose.project=e2e008-netlab
 ```
 
-Nếu network không tồn tại, đó là kết quả mong đợi trước lab. Nếu đã có resources dùng tên trên, **không tự xóa/overwrite**. Đổi `name:` trong Compose và làm lại preflight, hoặc dừng để làm rõ ownership.
+Expect the networks not to exist before the lab. If resources with those names already exist, **do not delete or overwrite them**. Change `name:` in Compose and redo preflight, or stop to clarify ownership.
 
-### 3.4. Cấu trúc thư mục
+### 3.4. Directory layout
 
 ```text
 e2e008-two-networks-lab/
@@ -161,13 +161,13 @@ cd e2e008-two-networks-lab
 pwd
 ```
 
-Tất cả file trong cấu trúc này là **ví dụ bạn tự tạo trong workspace lab**; worker không ghi những files đó vào project học tập trong repository hiện tại. Người học tạo chúng trên Docker Engine thử nghiệm khi được phép.
+All files in this structure are **examples you create in your own lab workspace**; no files are written into this lesson repository. Learners create them on an authorized test Docker Engine.
 
-## 4. Tạo API Python trả thông tin service và request
+## 4. Create a Python API Returning Service and Request Metadata
 
-API không cần database thật hay thư viện bên ngoài. Nó trả JSON để bạn biết **đúng tiến trình** nào đã phục vụ request từ gateway. Việc chỉ dùng Python standard library giúp giảm biến số khi debug network.
+The API needs no real database or external dependencies. It returns JSON showing **exactly which process** served the request from the gateway. Using only the Python standard library reduces variables when debugging networking.
 
-### 4.1. File `api/server.py`
+### 4.1. `api/server.py`
 
 ```python
 import json
@@ -237,19 +237,19 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-**Giải thích các trường:**
+**Field explanations:**
 
-- `service=api` xác định ứng dụng đích; không phải tên container do người dùng đặt.
-- `instance_id` được tạo **một lần khi process bắt đầu**. Nếu recreate API, giá trị thường đổi; điều này giúp chứng minh đã có process mới.
-- `hostname` thường tương ứng hostname của container và có thể thay khi container recreation.
-- `pid` là PID trong container process namespace; không nhất thiết bằng host PID.
-- `client_ip` ở API có thể là IP của gateway trên `back` khi request đến qua Nginx, còn truy cập trực tiếp từ `back-client` sẽ có IP của client đó.
-- `host_header` và `x_forwarded_for` giúp phân biệt request đi qua proxy với request trực tiếp.
-- `x_request_id` là header được gateway thêm vào để đối chiếu logs. Trong lab, direct requests không tự có ID này.
+- `service=api` identifies the target application; not the user-assigned container name.
+- `instance_id` is generated **once when the process starts**. Recreating the API changes this value, proving a new process started.
+- `hostname` typically matches the container hostname and changes upon container recreation.
+- `pid` is the PID in the container's process namespace, not necessarily the host PID.
+- `client_ip` seen by the API is the gateway's IP on `back` when proxied through Nginx, whereas direct calls from `back-client` show that client's IP.
+- `host_header` and `x_forwarded_for` distinguish proxied requests from direct requests.
+- `x_request_id` is added by the gateway to correlate logs. Direct requests in this lab lack this header.
 
-**Không coi dữ liệu `X-Forwarded-For` là danh tính client đáng tin** nếu gateway chưa kiểm tra nguồn và chính sách trusted proxy. HTTP headers có thể bị client giả mạo. Lab chỉ dùng chúng để quan sát đường đi.
+**Never trust `X-Forwarded-For` as an authenticated client identity** unless the gateway validates request sources under a trusted-proxy policy. Clients can spoof HTTP headers. This lab uses them solely to trace traffic paths.
 
-### 4.2. File `api/Dockerfile`
+### 4.2. `api/Dockerfile`
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -261,24 +261,24 @@ ENV PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY server.py /app/server.py
 
-# Dùng UID/GID số không đặc quyền để chỉ đọc và chạy script.
+# Use an unprivileged numeric UID/GID solely to read and run the script.
 USER 65532:65532
 EXPOSE 8000
 CMD ["python", "-u", "/app/server.py"]
 ```
 
-`EXPOSE 8000` chỉ thông báo container dự kiến lắng nghe cổng 8000. **Không có `ports:` cho service api**, nên bài không publish API trực tiếp ra host. Dockerfile dùng tag public để lab dễ tái tạo; production nên pin digest đã kiểm chứng, scan image và kiểm soát base-image updates.
+`EXPOSE 8000` only documents that the container intends to listen on port 8000. **There is no `ports:` mapping on the `api` service**, so the API is never published directly to the host. The Dockerfile uses a public tag for lab convenience; production should pin verified digests, scan images, and govern base-image updates.
 
-### 4.3. API không tự tham gia hai networks
+### 4.3. The API does not join both networks
 
-Sau khi Compose tạo container, Python API sẽ chỉ nằm trên `back`. Nginx gateway sẽ tự tìm `api` bằng DNS trên mạng chung. Không cần thêm `/etc/hosts`, không cần đặt `container_name` và không cần IP tĩnh.
+Once Compose creates the containers, the Python API sits strictly on `back`. The Nginx gateway resolves `api` via DNS over the shared network. No `/etc/hosts` edits, hardcoded `container_name`, or static IPs are required.
 
-## 5. Tạo Nginx gateway truy cập backend bằng tên service
+## 5. Create an Nginx Gateway Accessing the Backend by Service Name
 
-### 5.1. File `nginx/default.conf`
+### 5.1. `nginx/default.conf`
 
 ```nginx
-# File default.conf được Nginx image include bên trong "http" context.
+# default.conf is included by the Nginx image inside the "http" context.
 log_format e2e008_trace
     'client=$remote_addr method=$request_method uri=$request_uri '
     'status=$status request_id=$request_id '
@@ -288,15 +288,15 @@ server {
     listen 80;
     server_name _;
 
-    # Docker embedded DNS trong container dùng user-defined networks.
+    # Docker embedded DNS inside containers on user-defined networks.
     resolver 127.0.0.11 ipv6=off valid=10s;
 
     access_log /dev/stdout e2e008_trace;
     error_log /dev/stderr warn;
 
     location / {
-        # Biến khiến Nginx truy vấn DNS lúc xử lý request;
-        # tránh hard-code container IP vào proxy_pass.
+        # Using a variable makes Nginx query DNS per request/TTL;
+        # avoids baking container IP into proxy_pass.
         set $backend "api:8000";
         proxy_pass http://$backend;
         proxy_http_version 1.1;
@@ -313,33 +313,33 @@ server {
 }
 ```
 
-Nginx service sẽ tham gia **front + back**. Với cấu hình trên:
+The Nginx service joins **front + back**. With this configuration:
 
-1. `front-client` gọi `http://gateway/whoami`.
-2. Nginx nhận ở port `80` qua `front`.
-3. Nginx phân giải hostname `api` qua Docker DNS mà container gateway truy cập được, rồi kết nối `api:8000` qua `back`.
-4. Python API trả JSON; Nginx trả lại client.
+1. `front-client` calls `http://gateway/whoami`.
+2. Nginx accepts the request on port `80` over `front`.
+3. Nginx resolves `api` via Docker DNS reachable by `gateway`, then connects to `api:8000` over `back`.
+4. The Python API returns JSON; Nginx relays the response to the client.
 
-**Cẩn thận với caching:** nhiều reverse proxies chỉ resolve tên upstream khi startup hoặc cache theo một thời gian. Trong lab ta dùng `resolver 127.0.0.11` và biến `$backend` với `valid=10s` để yêu cầu Nginx tái phân giải theo thời gian, giúp quá trình recreate API có thể được xử lý sau khi cache hết hạn. Điều này **không bảo đảm không có lỗi trong khoảng API restart**, vẫn cần retry/readiness/replicas cho production.
+**Watch out for caching:** many reverse proxies resolve upstream names only at startup or cache them for a TTL. This lab sets `resolver 127.0.0.11` and a `$backend` variable with `valid=10s` so Nginx re-resolves periodically, allowing recovery after recreating the API once the cache expires. That **does not guarantee zero errors during the API restart window**—production still needs retries, readiness checks, and multiple replicas.
 
-### 5.2. Vì sao không proxy trực tiếp tới IP?
+### 5.2. Why not proxy directly to an IP?
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```nginx
-# Anti-pattern minh họa: IP này là ví dụ, không được bảo đảm tồn tại.
+# Illustrative anti-pattern: this IP is an example, not guaranteed to exist.
 proxy_pass http://172.25.0.7:8000;
 ```
 
-Sau `docker compose up --force-recreate api`, Docker có thể cấp IP mới. Nginx trỏ IP cũ sẽ lỗi cho tới khi cấu hình được sửa. **Service DNS name** là hợp đồng ổn định hơn trong phạm vi network Compose.
+After `docker compose up --force-recreate api`, Docker may assign a new IP. Nginx pointing at the stale IP will fail until reconfigured. **Service DNS names** provide a much more stable contract within Compose networks.
 
-### 5.3. Nginx lắng nghe ở mạng nào?
+### 5.3. On which networks does Nginx listen?
 
-`listen 80` có nghĩa Nginx lắng nghe port 80 của container (thường trên các interfaces phù hợp). Việc container tham gia **hai networks** khiến cả clients trên `front` và `back` có thể gọi `gateway:80`. Nginx không tự tạo quy tắc “chỉ front mới được kết nối”; nếu yêu cầu nghiêm ngặt, thêm authentication/authorization, chính sách network/firewall và có thể tách ingress service theo architecture.
+`listen 80` instructs Nginx to listen on port 80 inside the container (typically across attached interfaces). Attaching the container to **two networks** means clients on both `front` and `back` can reach `gateway:80`. Nginx does not automatically enforce "only `front` may connect"; if strict separation is required, add authentication/authorization, network/firewall rules, and consider architecture changes.
 
-## 6. File Compose tạo đúng hai networks
+## 6. Compose File Creating Exactly Two Networks
 
-### 6.1. File `compose.yaml`
+### 6.1. `compose.yaml`
 
 ```yaml
 name: e2e008-netlab
@@ -400,36 +400,36 @@ networks:
     internal: true
 ```
 
-### 6.2. Giải thích từng service
+### 6.2. Explanation of each service
 
-| Service | Image | Networks | Vai trò | Published port |
+| Service | Image | Networks | Role | Published port |
 | --- | --- | --- | --- | --- |
-| `api` | Build từ `python:3.13-alpine` | `back` | Backend HTTP `:8000` | **Không có** |
-| `gateway` | `nginx:stable-alpine` | `front` và `back` | Reverse proxy nhận `:80` | **Chỉ loopback host `18088`** |
-| `front-client` | `alpine:3.23` | `front` | Máy khách giả lập phía trước | Không |
-| `back-client` | `alpine:3.23` | `back` | Máy khách giả lập phía backend | Không |
+| `api` | Built from `python:3.13-alpine` | `back` | Backend HTTP `:8000` | **None** |
+| `gateway` | `nginx:stable-alpine` | `front` and `back` | Reverse proxy listening on `:80` | **Host loopback `18088` only** |
+| `front-client` | `alpine:3.23` | `front` | Simulated frontend client | None |
+| `back-client` | `alpine:3.23` | `back` | Simulated backend client | None |
 
-### 6.3. Giải thích phần `networks:`
+### 6.3. Explanation of the `networks:` section
 
-Compose khai báo **hai network objects** là `front` và `back`. Khi không có thuộc tính `name` cho từng network, Compose tự dùng project scope — trong bài thường là `e2e008-netlab_front` và `e2e008-netlab_back`. Việc để Compose đặt tên giúp tránh đụng networks cùng tên của project khác trên cùng Docker Engine.
+Compose declares **two network objects**: `front` and `back`. Without an explicit per-network `name`, Compose scopes them to the project—typically `e2e008-netlab_front` and `e2e008-netlab_back`. Letting Compose prefix names prevents colliding with another project's networks on the same Docker Engine.
 
-**Mỗi service đều có `networks:` tường minh**, nên Compose không cần tự tạo/attach thêm `default` network cho services. Nếu bạn bỏ `networks:` của một service, Compose có thể attach nó vào mạng `default` của project, khiến topology khác sơ đồ và các phép thử phân giải tên thay đổi.
+**Every service explicitly specifies `networks:`**, so Compose does not auto-create or attach a `default` network. Omitting `networks:` on any service causes Compose to attach it to the project's `default` network, breaking the topology and changing name-resolution tests.
 
-`backend-api` là **network alias của service `api` chỉ trên `back`**. `front-client` không được hưởng alias đó; gateway/back-client có thể dùng `api` hoặc `backend-api` khi resolve. Alias không phải domain public và không phải credential/ACL.
+`backend-api` is a **network alias for service `api` strictly on `back`**. `front-client` does not see that alias; `gateway` and `back-client` can resolve either `api` or `backend-api`. Aliases are neither public domains nor security credentials/ACLs.
 
-`internal: true` của `back` giới hạn external connectivity của backend-only containers theo network semantics của Docker. **Nó không chặn traffic nội bộ giữa gateway và api trên back**; đúng như ta cần cho reverse proxy. Gateway có hai interfaces nên đừng tự coi network này là air-gap độc lập.
+`internal: true` on `back` restricts external connectivity for backend-only containers per Docker network semantics. **It does not block internal traffic between `gateway` and `api` on `back`**—exactly what we want for the reverse proxy. Because `gateway` has two interfaces, do not treat `back` as an isolated air-gap.
 
-### 6.4. Vì sao không cần `container_name` hoặc static IP?
+### 6.4. Why omit `container_name` and static IPs?
 
-Compose project có thể recreate services; container names/IDs/IP có thể đổi, nhưng service key `api` vẫn có nghĩa trong networks được attach. Đặt `container_name` làm khó scale/multiple replicas và tăng xung đột khi có nhiều project. Static IPv4 chỉ nên dùng khi có yêu cầu hợp lệ và IPAM được thiết kế; demo này chủ ý **không phụ thuộc IP cứng**.
+Compose projects recreate services; container names, IDs, and IPs can change, while service key `api` remains meaningful across attached networks. Setting `container_name` hinders scaling/multiple replicas and increases multi-project collisions. Use static IPv4 only with explicit IPAM design and valid requirements; this demo intentionally **avoids hardcoded IPs**.
 
-### 6.5. `expose` không phải network firewall
+### 6.5. `expose` is not a network firewall
 
-`expose: ["8000"]` là mô tả container port dự kiến dùng cho intra-network communication; nó **không quyết định ai được phép truy cập port** trên cùng Docker network và **không publish host port**. Nếu Python server lắng nghe cổng 9000, việc khai báo `expose: 8000` không làm server chuyển sang 8000. Ngược lại, nếu API lắng nghe 8000 và không có `expose`, container khác cùng network vẫn có thể kết nối.
+`expose: ["8000"]` documents the container port intended for intra-network communication; it **does not restrict which peers on the same Docker network can connect**, nor does it publish a host port. If Python listened on port 9000, setting `expose: 8000` would not move the server to 8000. Conversely, if the API listens on 8000 without `expose`, peers on the same network can still connect.
 
-## 7. Kiểm tra cấu hình trước khi tạo container
+## 7. Validate Configuration Before Creating Containers
 
-Trong thư mục chứa `compose.yaml`, `api/` và `nginx/`:
+Inside the directory containing `compose.yaml`, `api/`, and `nginx/`:
 
 ```bash
 docker compose config --quiet
@@ -437,9 +437,9 @@ docker compose config --services
 docker compose config
 ```
 
-`docker compose config --quiet` kiểm tra Compose model có thể parse và hợp lệ ở mức cấu hình, **chưa chứng minh image pull/build thành công** hay mạng đã kết nối được. Nếu lệnh lỗi, xử lý YAML indentation, network/service names, path mounts và version Compose trước khi `up`.
+`docker compose config --quiet` validates Compose parsing and model syntax, **without proving image builds/pulls succeed** or runtime connectivity works. Fix YAML indentation, network/service keys, mount paths, and Compose syntax before running `up`.
 
-### 7.1. Kỳ vọng đúng bốn services
+### 7.1. Expect exactly four services
 
 ```text
 api
@@ -448,9 +448,9 @@ front-client
 back-client
 ```
 
-Thứ tự hiển thị phụ thuộc Compose; điều quan trọng là có **bốn tên này**, và trong phần `networks` của resolved configuration chỉ khai báo `front`/`back` cho lab.
+Display order depends on Compose; what matters is having **these four names**, and only `front`/`back` declared under top-level `networks` in the resolved config.
 
-### 7.2. Rà lại membership bằng mắt
+### 7.2. Visually verify membership
 
 ```text
 api          -> back
@@ -461,55 +461,55 @@ back-client  -> back
 Network front: driver bridge
 Network back : driver bridge, internal=true
 
-Published port duy nhất:
+Single published port:
 gateway : container 80 -> host 127.0.0.1:18088
 ```
 
-**Nếu thấy `api.ports` hoặc `front-client` được nối thêm `back`**, kết quả âm tính của bài sẽ không còn đúng. Đó là lỗi model, không phải lỗi Docker DNS.
+**If `api.ports` appears or `front-client` is also attached to `back`**, the negative test will fail. That is a model error, not a Docker DNS bug.
 
-### 7.3. Kiểm tra file Nginx và Python có đúng đường dẫn
+### 7.3. Verify Nginx and Python file paths exist
 
 ```bash
-# Chỉ trên thư mục lab, không đọc file ứng dụng khác:
+# Only inside the lab directory; do not touch unrelated app files:
 test -f compose.yaml
 test -f api/Dockerfile
 test -f api/server.py
 test -f nginx/default.conf
 ```
 
-Bind mount đường dẫn sai có thể khiến Docker báo không mount được config Nginx hoặc tạo đường dẫn kiểu directory không mong muốn. Không tùy tiện dùng `chmod 777` hoặc `--privileged` để sửa một lỗi path.
+Bind-mounting a wrong path can cause Docker to reject the Nginx config mount or auto-create an unwanted directory. Never fix path errors with `chmod 777` or `--privileged`.
 
-## 8. Khởi chạy Compose project hai mạng
+## 8. Launch the Two-Network Compose Project
 
-### 8.1. Build API và start services
+### 8.1. Build the API and start services
 
 ```bash
-# Chỉ trên Docker Engine lab đã kiểm tra ownership:
+# Only on the ownership-verified lab Docker Engine:
 docker compose up -d --build
 
 docker compose ps
 docker compose logs --tail=50 api gateway
 ```
 
-Compose build API rồi tạo networks, containers và khởi chạy services. `gateway` có `depends_on: api: condition: service_healthy`, nên Compose **đợi API healthy tại thời điểm startup** trước khi khởi động gateway; điều đó **không phải auto-restart gateway khi API về sau unhealthy**.
+Compose builds `api`, creates the networks and containers, and starts the services. `gateway` sets `depends_on: api: condition: service_healthy`, so Compose **waits for `api` to become healthy at startup** before starting `gateway`; this **does not auto-restart `gateway` if `api` becomes unhealthy later**.
 
-Nếu API fail healthcheck, đọc `docker compose logs api` và `docker compose ps` trước khi sửa. Một container `Up` chưa chắc ở `healthy`.
+If `api` fails its healthcheck, inspect `docker compose logs api` and `docker compose ps` before editing anything. A container showing `Up` is not guaranteed to be `healthy`.
 
-### 8.2. Kỳ vọng ở `docker compose ps`
+### 8.2. Expectations in `docker compose ps`
 
-| Service | State mong đợi | Port |
+| Service | Expected state | Port |
 | --- | --- | --- |
-| `api` | Running (healthy) | `8000/tcp` nội bộ, không published |
+| `api` | Running (healthy) | `8000/tcp` internal, unpublished |
 | `gateway` | Running | `127.0.0.1:18088->80/tcp` |
-| `front-client` | Running | Không published |
-| `back-client` | Running | Không published |
+| `front-client` | Running | Unpublished |
+| `back-client` | Running | Unpublished |
 
-Đừng dựa tuyệt đối vào cách một phiên bản Compose hiển thị cột `PORTS`. Một entry `8000/tcp` **không có mũi tên host mapping** nghĩa là port nội bộ, không phải host port được publish.
+Do not rely rigidly on how a specific Compose version formats the `PORTS` column. An entry showing `8000/tcp` **with no arrow host mapping** denotes an internal port, not a host-published port.
 
-### 8.3. Kiểm tra HTTP từ host
+### 8.3. Test HTTP from the host
 
 ```bash
-# Chờ gateway thực sự nhận request; startup có thể chưa tức thì.
+# Wait for gateway to begin accepting requests; startup may take a moment.
 for n in 1 2 3 4 5; do
   if curl -fsS --max-time 2 http://127.0.0.1:18088/healthz; then
     break
@@ -521,7 +521,7 @@ curl --max-time 5 -i http://127.0.0.1:18088/healthz
 curl --max-time 5 -i http://127.0.0.1:18088/whoami
 ```
 
-Kỳ vọng `HTTP/1.1 200 OK` và body tương ứng:
+Expect `HTTP/1.1 200 OK` and a body like:
 
 ```json
 {
@@ -537,31 +537,31 @@ Kỳ vọng `HTTP/1.1 200 OK` và body tương ứng:
 }
 ```
 
-Đây là **output minh họa**, không phải JSON được copy byte-for-byte từ ứng dụng (trường `started_at` không được in trong ví dụ và giá trị thực có thể khác). `pid` trong container có thể là 1 do Python process là CMD, nhưng không cần cố định PID để chứng minh đúng service. Response có `service=api` xác nhận request đã đi qua gateway đến API.
+This is **illustrative output**, not byte-for-byte JSON copied from a live run (`started_at` is omitted above and real values differ). Container `pid` may be `1` because Python is `CMD`, though a fixed PID is not required to prove the service works. Seeing `service=api` confirms the request traversed `gateway` to `api`.
 
-### 8.4. Xác minh gateway được publish, API thì không
+### 8.4. Verify `gateway` is published while `api` is not
 
 ```bash
 docker compose port gateway 80
 docker compose ps api gateway
 ```
 
-Kỳ vọng `docker compose port gateway 80` trả `127.0.0.1:18088` hoặc mapping tương đương. Lệnh `docker compose port api 8000` nếu thử có thể báo service không publish port — đây là **kết quả mong muốn** theo thiết kế, không phải lỗi cần chữa bằng thêm `ports:`.
+Expect `docker compose port gateway 80` to return `127.0.0.1:18088` or an equivalent mapping. Running `docker compose port api 8000` is expected to report that the service does not publish that port—this is **by design**, not an error to fix by adding `ports:`.
 
-**Đừng sửa thành `"8000:8000"` để “dễ test”** nếu mục tiêu là API chỉ được truy cập qua backend network. Lab sẽ dùng `docker compose exec back-client` để kiểm tra trực tiếp API.
+**Do not add `"8000:8000"` "just to test easily"** when the goal is restricting API access to the backend network. The lab uses `docker compose exec back-client` to test the API directly.
 
-## 9. Kiểm tra mạng Docker và endpoint identity
+## 9. Inspect Docker Networks and Endpoint Identities
 
-### 9.1. Liệt kê đúng hai networks của project
+### 9.1. List the project's two networks
 
 ```bash
 docker network ls \
   --filter label=com.docker.compose.project=e2e008-netlab
 ```
 
-Kỳ vọng có **hai project networks** (tên thường `e2e008-netlab_front` và `e2e008-netlab_back`), driver `bridge`. Những networks có sẵn như `bridge`, `host`, `none` thuộc Docker Engine, **không tính là networks do Compose project này tạo**.
+Expect **two project networks** (typically `e2e008-netlab_front` and `e2e008-netlab_back`) using driver `bridge`. Built-in Engine networks (`bridge`, `host`, `none`) belong to the Docker Engine and **do not count as networks created by this Compose project**.
 
-### 9.2. Inspect cấu hình và internal flag
+### 9.2. Inspect config and the internal flag
 
 ```bash
 docker network inspect e2e008-netlab_front \
@@ -571,16 +571,16 @@ docker network inspect e2e008-netlab_back \
   --format 'name={{.Name}} driver={{.Driver}} internal={{.Internal}}'
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 front: driver=bridge, internal=false
 back : driver=bridge, internal=true
 ```
 
-Đầu ra thực có prefix `name=...`. Nếu Compose project name được đổi theo preflight, dùng **tên network thực từ `docker network ls`**, không giả định prefix cũ.
+Actual output includes the `name=...` prefix. If you changed the Compose project name during preflight, substitute the **real network names from `docker network ls`** instead of assuming the old prefix.
 
-### 9.3. Xem mỗi network có những containers nào
+### 9.3. Check which containers belong to each network
 
 ```bash
 docker network inspect e2e008-netlab_front \
@@ -590,14 +590,14 @@ docker network inspect e2e008-netlab_back \
   --format '{{json .Containers}}'
 ```
 
-Đối chiếu theo container name/ID:
+Cross-check container names/IDs:
 
-- `front` có `gateway` và `front-client`.
-- `back` có `gateway`, `api` và `back-client`.
+- `front` contains `gateway` and `front-client`.
+- `back` contains `gateway`, `api`, and `back-client`.
 
-**Không thấy `api` trong `front` là dấu hiệu đúng cấu hình**, nhưng vẫn cần thử giao tiếp; IP/network topology có thể chịu tác động của override Compose files, manual `docker network connect` hoặc context sai.
+**Not seeing `api` inside `front` confirms proper configuration**, yet you still must test live traffic; IPs/topology can be affected by Compose override files, manual `docker network connect`, or the wrong context.
 
-### 9.4. Kiểm tra gateway có hai network interfaces
+### 9.4. Verify `gateway` has two network interfaces
 
 ```bash
 docker inspect "$(docker compose ps -q gateway)" \
@@ -607,9 +607,9 @@ docker inspect "$(docker compose ps -q api)" \
   --format '{{json .NetworkSettings.Networks}}'
 ```
 
-Kết quả JSON của gateway có hai keys network `front`/`back` đã được project-prefix, mỗi endpoint có một `IPAddress`. API chỉ có một entry `back`. **Không lấy IP từ kết quả này dán cố định vào Nginx**; dùng `api` service DNS.
+`gateway`'s JSON shows two project-prefixed network keys (`front` and `back`), each with its own `IPAddress`. `api` shows only one `back` entry. **Never copy IPs from this output into Nginx**; use the `api` service DNS name.
 
-### 9.5. Đọc cấu hình DNS từ container
+### 9.5. Read DNS settings inside containers
 
 ```bash
 docker compose exec front-client cat /etc/resolv.conf
@@ -617,13 +617,13 @@ docker compose exec back-client cat /etc/resolv.conf
 docker compose exec gateway cat /etc/resolv.conf
 ```
 
-Trên các Docker user-defined networks, thường thấy `nameserver 127.0.0.11`. Địa chỉ này là **Docker embedded DNS trong container namespace**, không phải daemon DNS server công khai trên host. Nếu file có `search`/`options` khác nhau, không cần sửa theo mẫu; DNS behavior còn tùy daemon/container/resolver configuration.
+On user-defined Docker networks, you normally see `nameserver 127.0.0.11`. That address is **Docker's embedded DNS inside the container namespace**, not a public host DNS server. Differences in `search`/`options` lines do not need forcing; DNS behavior varies by daemon/container/resolver config.
 
-## 10. Kiểm tra dương tính: các services gọi nhau bằng DNS name
+## 10. Positive Tests: Services Calling Each Other by DNS Name
 
-Mọi lệnh dưới đây chạy **bên trong một container được xác định** bằng `docker compose exec`; tên `gateway`/`api` được phân giải theo networks của container đó.
+All commands below run **inside a specific container** via `docker compose exec`; names like `gateway`/`api` resolve within that container's attached networks.
 
-### 10.1. `front-client` phân giải được `gateway`
+### 10.1. `front-client` resolves `gateway`
 
 ```bash
 docker compose exec front-client nslookup gateway
@@ -631,11 +631,11 @@ docker compose exec front-client wget -qO- http://gateway/healthz
 docker compose exec front-client wget -qO- http://gateway/whoami
 ```
 
-**Kỳ vọng:** `nslookup gateway` cho IP endpoint gateway trên `front` (địa chỉ `172...` phụ thuộc Docker IPAM), và `wget` nhận body JSON `service=api`. Đây là phép thử đồng thời của DNS front và HTTP proxy qua gateway.
+**Expected:** `nslookup gateway` returns `gateway`'s IP on `front` (`172...` depending on Docker IPAM), and `wget` receives the `service=api` JSON body. This simultaneously tests frontend DNS and HTTP proxying through `gateway`.
 
-Lưu ý `front-client` không hề có đường kết nối trực tiếp tới `api`: **gateway đã thực hiện HTTP proxy**. Thành công `wget http://gateway/whoami` không chứng minh `front-client` có thể gọi `api`.
+Note that `front-client` still has no direct path to `api`: **`gateway` performed the HTTP proxy**. Success on `wget http://gateway/whoami` does not prove `front-client` can reach `api` directly.
 
-### 10.2. `back-client` phân giải và gọi trực tiếp `api`
+### 10.2. `back-client` resolves and calls `api` directly
 
 ```bash
 docker compose exec back-client nslookup api
@@ -643,56 +643,56 @@ docker compose exec back-client wget -qO- http://api:8000/healthz
 docker compose exec back-client wget -qO- http://api:8000/whoami
 ```
 
-**Kỳ vọng:** service `api` có IP trên `back` và trả JSON thành công. Response `host_header` thường là `api:8000`, `x_request_id` rỗng vì không đi qua Nginx gateway.
+**Expected:** `api` resolves to its IP on `back` and returns JSON. `host_header` is typically `api:8000`, and `x_request_id` is empty because traffic bypassed the Nginx gateway.
 
-### 10.3. `back-client` dùng network alias `backend-api`
+### 10.3. `back-client` uses the `backend-api` network alias
 
 ```bash
 docker compose exec back-client nslookup backend-api
 docker compose exec back-client wget -qO- http://backend-api:8000/whoami
 ```
 
-**Kỳ vọng:** tên `backend-api` cũng phân giải tới API endpoint trên `back` và HTTP thành công. Đó là **alias cho service api**, không phải container khác hoặc một DNS zone bên ngoài.
+**Expected:** `backend-api` also resolves to the API endpoint on `back` and HTTP succeeds. It is an **alias for service `api`**, not a separate container or external DNS zone.
 
-### 10.4. `back-client` cũng gọi được `gateway`
+### 10.4. `back-client` can also reach `gateway`
 
 ```bash
 docker compose exec back-client nslookup gateway
 docker compose exec back-client wget -qO- http://gateway/whoami
 ```
 
-**Kỳ vọng:** DNS `gateway` trong `back-client` thường cho **IP của gateway trên back**, không nhất thiết giống IP mà `front-client` thấy. Một service có hai network endpoints có thể được nhìn bằng các địa chỉ khác nhau theo phạm vi mạng người hỏi.
+**Expected:** DNS lookup for `gateway` from `back-client` returns **`gateway`'s IP on `back`**, which differs from what `front-client` saw. A dual-homed service can resolve to different addresses depending on the caller's network scope.
 
-### 10.5. Nhìn request path và headers
+### 10.5. Inspect request paths and headers
 
-So sánh hai kết quả:
+Compare both results:
 
 ```bash
-# Request qua Nginx proxy:
+# Request via Nginx proxy:
 docker compose exec front-client wget -qO- http://gateway/whoami
 
-# Request trực tiếp tới API:
+# Direct request to API:
 docker compose exec back-client wget -qO- http://api:8000/whoami
 ```
 
-Khi qua gateway, thường thấy `x_request_id` có chuỗi do Nginx sinh và `x_forwarded_for` ghi địa chỉ client trước proxy. Khi đi trực tiếp từ `back-client`, các headers proxy thường rỗng. Nhờ đó có thể chứng minh **cùng một API process có hai đường truy cập khác nhau**, thay vì chỉ nhìn HTTP 200.
+Via `gateway`, `x_request_id` carries an Nginx-generated ID and `x_forwarded_for` records the client IP before the proxy. Direct from `back-client`, proxy headers are empty. This proves **the same API process is being reached via two distinct paths**, rather than just observing HTTP 200.
 
-## 11. Kiểm tra âm tính: mạng không chung thì không gọi API trực tiếp
+## 11. Negative Tests: Separate Networks Block Direct API Calls
 
-Đây là bước bắt buộc để chứng minh hai networks thực sự có tác dụng. Nếu chỉ thử thành công ở `gateway`, có thể bạn đã nối **tất cả** services vào một mạng mà không nhận ra.
+This step is mandatory to prove the two networks actually isolate traffic. If you test only what succeeds via `gateway`, you could accidentally have placed **all** services on one network without noticing.
 
-### 11.1. `front-client` thử phân giải `api`
+### 11.1. `front-client` attempts to resolve `api`
 
 ```bash
 docker compose exec front-client nslookup api
 ```
 
-Trong lab bình thường, Docker DNS của `front-client` **không có endpoint `api` trong mạng `front`**, nên bạn thường nhận lỗi tên không phân giải được. Tùy daemon/upstream DNS, một tên ngắn không thuộc Docker scope **có thể bị forward ra resolver ngoài**, nên không coi một câu trả lời DNS lạ là IP của Docker API. Đối chiếu IP với `docker network inspect` và thử kết nối HTTP.
+In a normal lab, `front-client`'s Docker DNS **has no `api` endpoint on `front`**, so name resolution fails. Depending on daemon/upstream DNS, an unqualified name outside Docker scope **might be forwarded to an external resolver**, so never assume an arbitrary DNS answer is the Docker API's IP. Cross-check returned IPs against `docker network inspect` and test HTTP connectivity.
 
-### 11.2. `front-client` thử kết nối thẳng vào `api:8000`
+### 11.2. `front-client` attempts a direct connection to `api:8000`
 
 ```bash
-# Lệnh này được mong đợi THẤT BẠI; --timeout 2s giới hạn đợi.
+# This command is EXPECTED TO FAIL; --timeout 2s caps the wait.
 docker compose exec front-client sh -c '
   if wget -T 2 -qO- http://api:8000/healthz; then
     echo "UNEXPECTED: front-client reached api directly"
@@ -703,11 +703,11 @@ docker compose exec front-client sh -c '
 '
 ```
 
-Kỳ vọng thông điệp `EXPECTED` và không có HTTP success. **Thất bại ở DNS** thường dẫn tới `bad address`/cannot resolve, còn nếu hostname ngoài ý muốn resolve nhưng TCP timeout/refused, phải điều tra thay vì gộp tất cả thành “Docker DNS an toàn”.
+Expect `EXPECTED` and no HTTP success. **DNS failures** typically return `bad address`/cannot resolve; if a hostname unexpectedly resolves yet TCP times out or refuses, investigate rather than lumping everything under "Docker DNS is secure."
 
-**Nếu in `UNEXPECTED`, đừng lập tức xóa network.** Kiểm tra membership thực, Docker context, tên trùng DNS bên ngoài, proxies mà `wget` dùng, và Compose override files. Phép thử này là bằng chứng cho topology **trong môi trường lab**, không phải kiểm thử penetration hoặc ACL hoàn chỉnh.
+**If it prints `UNEXPECTED`, do not immediately delete the network.** Inspect actual network membership, Docker context, external DNS collisions, proxy env vars used by `wget`, and Compose override files. This test verifies topology **in the lab**, not a full penetration test or ACL audit.
 
-### 11.3. Alias `backend-api` cũng không có trên `front`
+### 11.3. Alias `backend-api` is likewise absent on `front`
 
 ```bash
 docker compose exec front-client sh -c '
@@ -720,46 +720,46 @@ docker compose exec front-client sh -c '
 '
 ```
 
-Đây là bằng chứng **alias có scope theo network**. Không có chuyện alias trên `back` tự động đăng ký lên `front` chỉ vì gateway tham gia cả hai mạng.
+This proves **aliases are scoped per network**. An alias on `back` does not leak onto `front` merely because `gateway` sits on both networks.
 
-### 11.4. `back-client` thử phân giải service chỉ ở `front`
+### 11.4. `back-client` attempts to resolve a `front`-only service
 
 ```bash
 docker compose exec back-client nslookup front-client
 ```
 
-Kỳ vọng không nhận được **IP endpoint front-client** từ Docker DNS trên `back`. Tương tự, upstream DNS có thể trả lời một tên ngoài Docker namespace; hãy kiểm tra các endpoints hiện có trước khi kết luận.
+Expect no **front-client endpoint IP** from Docker DNS on `back`. Again, upstream DNS might answer external names, so check actual endpoints before concluding.
 
-### 11.5. Vì sao Nginx vẫn là đường tới API hợp lệ?
+### 11.5. Why is Nginx still a valid path to the API?
 
-`front-client` gọi `http://gateway/whoami` và Nginx trong gateway gọi `http://api:8000/whoami`, hai request khác nhau. Mạng `front` và `back` **vẫn tách endpoints**. Gateway có **hai network attachments và chính sách proxy** cho phép request đi qua ranh giới theo đường đã chọn.
+`front-client` calls `http://gateway/whoami` and Nginx inside `gateway` opens a second request to `http://api:8000/whoami`. Networks `front` and `back` **still separate endpoints**. `gateway` holds **two network attachments and a proxy policy** allowing traffic to cross the boundary along the chosen route.
 
-Nếu proxy cho mọi path/hệ thống đích mà không auth/rate limit, gateway cũng có thể thành điểm mở rộng attack surface. **Cách ly network không thay thế bảo vệ ứng dụng tầng HTTP**.
+If the proxy exposes every path or arbitrary destinations without auth/rate limits, `gateway` itself expands the attack surface. **Network isolation does not replace HTTP application-layer protections.**
 
-### 11.6. Tổng hợp ma trận pass/fail thực nghiệm
+### 11.6. Experimental pass/fail summary matrix
 
-| Phép thử | Kỳ vọng | Diễn giải |
+| Test | Expected | Interpretation |
 | --- | --- | --- |
-| `front-client → gateway:80` | PASS | Có chung front; Nginx lắng nghe 80 |
-| `front-client → api:8000` | FAIL | Không có endpoint API trong front |
-| `front-client → backend-api:8000` | FAIL | Alias chỉ ở back |
-| `back-client → api:8000` | PASS | Có chung back và API bind đúng |
-| `back-client → backend-api:8000` | PASS | Alias network-scoped hoạt động |
-| `back-client → gateway:80` | PASS | Gateway cũng ở back |
-| `host → 127.0.0.1:18088` | PASS | Host publish gateway trên loopback |
-| `host → api:8000` | Không phải Docker DNS path | Service name không tự hiện ra ở host resolver |
+| `front-client → gateway:80` | PASS | Share `front`; Nginx listens on 80 |
+| `front-client → api:8000` | FAIL | No `api` endpoint on `front` |
+| `front-client → backend-api:8000` | FAIL | Alias exists only on `back` |
+| `back-client → api:8000` | PASS | Share `back` and API binds properly |
+| `back-client → backend-api:8000` | PASS | Network-scoped alias works |
+| `back-client → gateway:80` | PASS | `gateway` is also on `back` |
+| `host → 127.0.0.1:18088` | PASS | Host publishes `gateway` on loopback |
+| `host → api:8000` | Outside Docker DNS path | Service name does not appear in host resolver |
 
-**PASS/FAIL không phải một thước đo bảo mật tuyệt đối:** quyền Docker daemon/root, host networking, privileged containers hoặc firewall host bị thay đổi có thể tạo các đường khác. Mục tiêu là chứng minh **mô hình Compose đã khai báo**.
+**PASS/FAIL is not an absolute security metric:** rootful Docker daemon access, host networking, privileged containers, or altered host firewalls can create other paths. The goal is verifying **the declared Compose model**.
 
-## 12. Ghép bằng chứng từ HTTP request ID và logs
+## 12. Correlate Evidence Using HTTP Request IDs and Logs
 
-### 12.1. Gửi một request qua host và ghi lại header
+### 12.1. Send a host request and capture headers
 
 ```bash
 curl -i --max-time 5 http://127.0.0.1:18088/whoami
 ```
 
-Trong response headers, Nginx có thể gửi:
+In response headers, Nginx can return:
 
 ```text
 HTTP/1.1 200 OK
@@ -767,47 +767,47 @@ X-Request-ID: <nginx-generated-identifier>
 Content-Type: application/json; charset=utf-8
 ```
 
-Body JSON `x_request_id` phải khớp với identifier do gateway gửi cho API trong cùng request, nếu proxy và application đều chạy đúng config.
+JSON field `x_request_id` in the body must match the identifier `gateway` sent to `api` for that request, confirming both proxy and app configs work together.
 
-### 12.2. Đọc access log Nginx và Python logs
+### 12.2. Read Nginx access logs and Python logs
 
 ```bash
 docker compose logs --tail=60 gateway
 docker compose logs --tail=60 api
 ```
 
-Nginx `log_format e2e008_trace` ghi `request_id`, `upstream` và `upstream_status`. API log ghi request ID nhận được. So **cùng request ID** giữa hai logs; nếu gateway ghi `upstream_status=200` và Python log có request tương ứng, ta có bằng chứng request đã đi qua gateway tới API.
+Nginx `log_format e2e008_trace` records `request_id`, `upstream`, and `upstream_status`. The API log prints the received request ID. Match **the same request ID** across both logs; seeing `upstream_status=200` on the gateway alongside the matching Python log entry proves the request flowed through `gateway` to `api`.
 
-**Lưu ý:** Một response `502` với `upstream_status=-` hoặc `502` thường có nghĩa gateway không liên lạc backend; đừng suy DNS lỗi chỉ từ status. Cần thêm logs Nginx error, DNS probe, TCP probe và API listen state.
+**Note:** A `502` with `upstream_status=-` or `502` generally means the gateway failed to contact the backend; do not blame DNS from status alone. Also inspect Nginx error logs, DNS probes, TCP probes, and API listen state.
 
-### 12.3. Vì sao API `client_ip` khác địa chỉ client thật?
+### 12.3. Why does the API's `client_ip` differ from the real client address?
 
-Trên API, `client_ip` là IP của **gateway container trên back** khi request được reverse proxy. Original client IP được biểu diễn trong `X-Forwarded-For`, nhưng dữ liệu này do HTTP proxy tạo/truyền và có thể chứa giá trị client tự gửi. Production cần cấu hình **trusted proxies**, sanitize headers và observability có xác thực, không dùng giá trị header tùy ý để thực hiện kiểm soát truy cập.
+On the API, `client_ip` is the IP of the **`gateway` container on `back`** when reverse-proxied. The original client IP appears in `X-Forwarded-For`, though HTTP proxy headers can contain spoofed client-supplied entries. Production requires **trusted proxies**, header sanitization, and authenticated observability; never rely on unverified headers for access control.
 
-### 12.4. Tách các lỗi theo tầng
+### 12.4. Isolate faults by layer
 
 ```text
-Client không resolve gateway:
-  kiểm DNS và network membership của front-client.
+Client cannot resolve gateway:
+  check DNS and front-client network membership.
 
-Client resolve gateway nhưng TCP :80 fail:
-  kiểm Nginx process/listen, firewall và gateway endpoint.
+Client resolves gateway but TCP :80 fails:
+  check Nginx process/listener, firewall, and gateway endpoint.
 
-Gateway trả 502, API direct từ back-client vẫn 200:
-  kiểm gateway -> api network/DNS/upstream/cache/config.
+Gateway returns 502 while direct API from back-client returns 200:
+  check gateway -> api network/DNS/upstream/cache/config.
 
-Gateway trả 502, API direct cũng fail:
-  kiểm Python bind :8000, health/logs và API container.
+Gateway returns 502 and direct API also fails:
+  check Python bind :8000, health/logs, and API container.
 
-Gateway trả 200 nhưng body sai service:
-  kiểm upstream target, proxy route, image/version và aliases.
+Gateway returns 200 with wrong service body:
+  check upstream target, proxy route, image/version, and aliases.
 ```
 
-Đừng sửa cả DNS, network và Dockerfile trong một lần. **Mỗi phép thử phải khoanh đúng một tầng**, rồi xác minh lại bằng cả đường dương tính lẫn âm tính.
+Never change DNS, networks, and Dockerfiles all at once. **Each test must isolate a single layer**, then re-verify with both positive and negative paths.
 
-## 13. Recreate API để quan sát IP thay đổi, tên dịch vụ vẫn ổn định
+## 13. Recreate the API to Observe IP Changes While Service Name Remains Stable
 
-### 13.1. Ghi lại container ID và IP trước khi recreate
+### 13.1. Record container ID and IP before recreating
 
 ```bash
 docker inspect "$(docker compose ps -q api)" \
@@ -817,21 +817,21 @@ docker compose exec back-client nslookup api
 docker compose exec back-client wget -qO- http://api:8000/whoami
 ```
 
-Ghi lại container ID, IP của API trên `back` và `instance_id` của Python response. Không cần ghi vào file hay dùng IP đó trong cấu hình.
+Note the container ID, `api`'s IP on `back`, and Python's `instance_id`. Do not save or embed that IP in any config.
 
-### 13.2. Recreate **chỉ service api** của lab
+### 13.2. Recreate **only the lab `api` service**
 
 ```bash
-# CHỈ trên project e2e008-netlab của bạn:
+# ONLY on your e2e008-netlab project:
 docker compose up -d --force-recreate --no-deps api
 
 docker compose ps api
 docker compose logs --tail=30 api
 ```
 
-`--force-recreate` yêu cầu tạo lại container API dù image/config chưa đổi. `--no-deps` không chủ động recreate gateway; điều này giúp quan sát gateway **vẫn đang chạy** trong lúc API endpoint thay đổi. **Có thể có vài request 502 trong khoảng API dừng/khởi động**, vì lab có một replica API.
+`--force-recreate` recreates the `api` container even though image/config did not change. `--no-deps` avoids recreating `gateway`, letting us watch `gateway` **stay running** while the `api` endpoint changes. **A brief window of 502 responses may occur while `api` stops and restarts**, because the lab runs a single API replica.
 
-### 13.3. Lặp lại DNS và HTTP khi API healthy
+### 13.3. Repeat DNS and HTTP checks once `api` is healthy
 
 ```bash
 for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
@@ -849,9 +849,9 @@ docker compose exec back-client wget -qO- http://api:8000/whoami
 docker compose exec front-client wget -qO- http://gateway/whoami
 ```
 
-**Kỳ vọng:** container ID và `instance_id` thay đổi; **container IP có thể thay đổi hoặc được Docker cấp lại giống cũ**, tùy IPAM/reuse. Quan trọng hơn, `api` và `backend-api` vẫn là tên truy cập hợp lệ trên `back`, không cần sửa IP trong `front-client` hay Nginx config. Nginx có thể đợi tối đa thời gian DNS cache trong cấu hình hoặc cần retry trước khi phục hồi.
+**Expected:** the container ID and `instance_id` change; **the container IP may change or be reassigned the same address by Docker** depending on IPAM/reuse. More importantly, `api` and `backend-api` remain valid names on `back` without editing `front-client` or Nginx config. Nginx may wait up to its configured DNS cache TTL or need a retry to recover.
 
-### 13.4. Khi tái tạo API mà gateway không phục hồi
+### 13.4. When recreating the API leaves the gateway broken
 
 ```bash
 docker compose exec gateway nginx -t
@@ -860,15 +860,15 @@ docker compose logs --tail=80 gateway api
 docker compose exec back-client wget -qO- http://api:8000/healthz
 ```
 
-Nếu `back-client` gọi API thành công mà gateway vẫn 502, kiểm tra Nginx resolver, `proxy_pass`, Nginx error logs và DNS cache; không kết luận API không khỏe. Nếu cả hai fail, kiểm tra API process/port/network trước.
+If `back-client` reaches `api` while `gateway` still returns 502, inspect the Nginx resolver, `proxy_pass`, Nginx error logs, and DNS cache; do not blame the API's health. If both fail, inspect the API process, port, and network first.
 
-**Cảnh báo:** Nếu thay đổi `nginx/default.conf`, việc file bind-mounted được cập nhật không chắc tự reload Nginx config. Trên lab, chỉ khi `nginx -t` hợp lệ mới xem xét `docker compose exec gateway nginx -s reload` hoặc recreate gateway, không dùng các lệnh trên production nếu chưa có maintenance/change plan.
+**Warning:** When modifying `nginx/default.conf`, updating the bind-mounted file does not automatically reload Nginx config. In the lab, only after `nginx -t` passes should you consider `docker compose exec gateway nginx -s reload` or recreating `gateway`; never run ad-hoc reloads in production without a maintenance/change plan.
 
-## 14. Lab mở rộng A — Cố ý cắt mạng `back` khỏi gateway rồi khôi phục
+## 14. Extension Lab A — Intentionally Detach `back` from Gateway, Then Restore
 
-**Tùy chọn, chỉ dùng trên project lab disposable.** Mục tiêu là chứng minh gateway cần **cùng network với API** để DNS `api` có ý nghĩa. Không áp dụng khi gateway đang phục vụ traffic thật.
+**Optional; disposable lab projects only.** Goal: prove `gateway` must share a network with `api` for DNS `api` to resolve. Never apply to a gateway serving live traffic.
 
-### 14.1. Ghi lại baseline
+### 14.1. Record baseline
 
 ```bash
 docker compose exec front-client wget -qO- http://gateway/healthz
@@ -877,37 +877,37 @@ docker network inspect e2e008-netlab_back \
   --format '{{json .Containers}}'
 ```
 
-Kỳ vọng healthy, gateway và API đều có endpoint trên `back`.
+Expect healthy responses and both `gateway` and `api` attached to `back`.
 
-### 14.2. Cố ý sửa đúng membership của gateway
+### 14.2. Intentionally edit `gateway` membership only
 
-Trong **file `compose.yaml` của lab**, thay:
+In the **lab's `compose.yaml`**, change:
 
 ```yaml
   gateway:
-    # ... giữ nguyên image, depends_on, ports, volumes ...
+    # ... keep image, depends_on, ports, volumes ...
     networks:
       - front
       - back
 ```
 
-thành:
+to:
 
 ```yaml
   gateway:
-    # ... giữ nguyên image, depends_on, ports, volumes ...
+    # ... keep image, depends_on, ports, volumes ...
     networks:
       - front
 ```
 
-**Các đoạn trên chỉ là phần cần so sánh, không phải Compose file hoàn chỉnh.** Giữ nguyên file đầy đủ ở mục 6 và chỉ bỏ dòng membership `- back` của `gateway`; không bỏ network definition `back` vì API và back-client vẫn cần nó.
+**These snippets show only the changed section, not the full Compose file.** Keep the complete file from section 6 and remove only `- back` under `gateway`; do not remove the `back` network definition, as `api` and `back-client` still need it.
 
-### 14.3. Kiểm tra và recreate đúng gateway
+### 14.3. Validate and recreate only `gateway`
 
 ```bash
 docker compose config --quiet
 
-# CHỈ trên project lab và gateway của bạn:
+# ONLY on your lab project and gateway:
 docker compose up -d --force-recreate --no-deps gateway
 
 docker compose exec gateway nslookup api
@@ -915,17 +915,17 @@ docker compose exec front-client wget -qO- http://gateway/healthz
 docker compose logs --tail=40 gateway
 ```
 
-Kỳ vọng `gateway` không còn DNS endpoint `api` thuộc `back`; Nginx có thể trả `502 Bad Gateway` vì không resolve/kết nối upstream. `front-client` vẫn resolve được `gateway` trên `front`, nhưng **HTTP proxy tới backend thất bại**. Trong khi đó `back-client` vẫn gọi trực tiếp `api:8000` thành công:
+Expect `gateway` to lose the `api` DNS endpoint on `back`; Nginx may return `502 Bad Gateway` because it cannot resolve/connect to upstream. `front-client` still resolves `gateway` on `front`, yet **HTTP proxying to the backend fails**. Meanwhile, `back-client` still calls `api:8000` directly:
 
 ```bash
 docker compose exec back-client wget -qO- http://api:8000/healthz
 ```
 
-Đây là bằng chứng lỗi nằm ở **gateway-back network membership**, không phải API process.
+This proves the fault lies in **gateway-back network membership**, not the API process.
 
-### 14.4. Khôi phục topology ban đầu
+### 14.4. Restore the original topology
 
-Trong `compose.yaml`, thêm lại `- back` dưới `gateway.networks`, sau đó:
+In `compose.yaml`, add `- back` back under `gateway.networks`, then:
 
 ```bash
 docker compose config --quiet
@@ -934,48 +934,48 @@ docker compose exec gateway nslookup api
 docker compose exec front-client wget -qO- http://gateway/healthz
 ```
 
-Kỳ vọng HTTP 200 trở lại. **Không sửa bằng cách gắn API vào `front`**, vì như thế phá yêu cầu tách backend khỏi front.
+Expect HTTP 200 to return. **Never "fix" this by attaching `api` to `front`**, as that violates separating backend from frontend.
 
-## 15. Lab mở rộng B — API chỉ bind loopback bên trong container
+## 15. Extension Lab B — API Binds Only Loopback Inside the Container
 
-**Tùy chọn trên lab riêng**, minh họa một trường hợp đặc biệt: **API healthcheck nội bộ có thể xanh nhưng gateway vẫn 502**.
+**Optional, isolated lab only**—illustrates a subtle failure: **the internal API healthcheck stays green while the gateway returns 502**.
 
-### 15.1. Thay duy nhất bind address của Python server
+### 15.1. Change only the Python server's bind address
 
-Trong `api/server.py`, đổi dòng cuối:
+In `api/server.py`, change the last line:
 
 ```python
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-thành:
+to:
 
 ```python
-# CHỈ dùng để tạo lỗi trong lab:
+# ONLY to inject a lab fault:
 ThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
 ```
 
-### 15.2. Build lại API và recreate service
+### 15.2. Rebuild the API and recreate the service
 
 ```bash
 docker compose up -d --build --force-recreate --no-deps api
 docker compose ps api
 docker compose logs --tail=30 api gateway
 
-# Probe ở bên trong api thường vẫn thành công:
+# Probe INSIDE api still succeeds:
 docker compose exec api python -c \
   "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=2).read().decode())"
 
-# Probe từ container KHÁC sẽ không kết nối được:
+# Probes from OTHER containers fail to connect:
 docker compose exec back-client wget -T 2 -qO- http://api:8000/healthz
 curl -i --max-time 3 http://127.0.0.1:18088/healthz
 ```
 
-**Phân tích:** Compose healthcheck kiểm tra `127.0.0.1:8000` **từ chính container API**, nên có thể báo `healthy`. Nhưng Nginx/back-client kết nối tới **IP của API trên `back`**, không phải loopback bên trong API. Python chỉ listen ở loopback → kết nối bị từ chối hoặc gateway 502.
+**Analysis:** The Compose healthcheck queries `127.0.0.1:8000` **from inside the `api` container itself**, so it reports `healthy`. However, Nginx and `back-client` connect to **`api`'s IP on `back`**, not `api`'s internal loopback. Python listens only on loopback → connections are refused or gateway returns 502.
 
-### 15.3. Sửa đúng gốc
+### 15.3. Fix the root cause properly
 
-Đổi lại bind `("0.0.0.0", 8000)` trong `api/server.py` và chạy:
+Restore binding `("0.0.0.0", 8000)` in `api/server.py` and run:
 
 ```bash
 docker compose up -d --build --force-recreate --no-deps api
@@ -983,220 +983,220 @@ docker compose exec back-client wget -qO- http://api:8000/healthz
 docker compose exec front-client wget -qO- http://gateway/healthz
 ```
 
-Lần đầu gateway có thể tạm 502 nếu DNS cache giữ endpoint cũ; lặp lại sau khi API healthy và cache hết hạn. **Không giải quyết bằng cách thêm `ports: "8000:8000"` cho API**; host publishing không sửa vấn đề listener chỉ bind loopback trong container.
+The first gateway call might briefly return 502 if the DNS cache held the old endpoint; retry once `api` is healthy and cache expires. **Do not "solve" this by adding `ports: "8000:8000"` to `api`**; host publishing does not fix a container-loopback-only listener.
 
-### 15.4. Bài học về health/readiness
+### 15.4. Lesson on health and readiness
 
-Một healthcheck tốt cần kiểm tra **khả năng phục vụ thực sự**, nhưng healthcheck chạy bên trong container **không kiểm tra được toàn bộ đường client→gateway→API**. Cần thêm external/synthetic probe qua `gateway` và kiểm tra negative tests, nếu không sẽ bỏ sót lỗi kết nối giữa các namespace.
+A solid healthcheck tests **actual ability to serve traffic**, yet an in-container healthcheck **cannot verify the full client → gateway → API path**. Add external/synthetic probes through `gateway` plus negative tests; otherwise cross-namespace connectivity bugs go undetected.
 
-## 16. Các lỗi network thường gặp và cách phân tích
+## 16. Common Networking Mistakes and How to Analyze Them
 
-### 16.1. Sai cổng khi gọi từ một container
+### 16.1. Wrong port when calling from another container
 
-Sai:
+Wrong:
 
 ```bash
-# 18088 là HOST port, không phải container port của gateway.
+# 18088 is the HOST port, not gateway's container port.
 docker compose exec front-client wget -T 2 -qO- http://gateway:18088/healthz
 ```
 
-Đúng:
+Right:
 
 ```bash
 docker compose exec front-client wget -qO- http://gateway:80/healthz
 ```
 
-`127.0.0.1:18088` chỉ dùng từ host (theo mapping lab), còn container giao tiếp service-to-service bằng **service name và container port**.
+`127.0.0.1:18088` is strictly for host access (per the lab mapping); containers communicate service-to-service using **service name and container port**.
 
-### 16.2. Dùng `localhost` sai namespace
+### 16.2. Using `localhost` in the wrong namespace
 
-Trong `front-client`:
+Inside `front-client`:
 
 ```bash
 docker compose exec front-client sh -c 'wget -T 2 -qO- http://127.0.0.1:80/healthz'
 ```
 
-Địa chỉ loopback ở đây thuộc **front-client**, không phải Nginx gateway hoặc Docker host. Nếu lệnh fail, điều đó là hợp lý; dùng `http://gateway:80` mới đúng.
+Loopback here refers to **`front-client` itself**, not Nginx `gateway` or the Docker host. Failure is expected; use `http://gateway:80`.
 
-### 16.3. Truy cập tên service từ host không resolve
+### 16.3. Accessing service names from the host fails to resolve
 
 ```bash
-# Dùng DNS host; không trông đợi Docker Compose service DNS:
+# Uses host DNS; do not expect Docker Compose service DNS:
 curl --max-time 3 http://api:8000/healthz
 ```
 
-Host không mặc định tham gia Docker network-scoped DNS. **Không sửa host /etc/hosts bằng IP container** để qua lab; nó sẽ stale sau recreate. Dùng `127.0.0.1:18088` để test ingress hoặc `docker compose exec back-client` để test backend nội bộ.
+The host does not participate in Docker's network-scoped DNS by default. **Do not edit host `/etc/hosts` with container IPs** to get through the lab; they go stale after recreation. Use `127.0.0.1:18088` to test ingress or `docker compose exec back-client` to test the internal backend.
 
-### 16.4. Nginx DNS cache giữ endpoint cũ
+### 16.4. Nginx DNS cache holds a stale endpoint
 
-Sau recreate, Nginx có thể vẫn giữ một địa chỉ cũ trong thời gian cache/worker lifecycle. Lab dùng dynamic `resolver 127.0.0.11 valid=10s` nhưng **không đảm bảo mọi request ngay lúc đổi IP đều thành công**. Trong hệ thống nhiều replicas cần retries, health/readiness, service discovery phù hợp và graceful shutdown; không phải chỉ đặt TTL thật nhỏ là đủ.
+After recreation, Nginx may retain an old IP during its cache/worker lifecycle. The lab configures dynamic `resolver 127.0.0.11 valid=10s`, which **still does not guarantee every single request succeeds mid-IP-swap**. Multi-replica production systems need retries, health/readiness gates, proper service discovery, and graceful shutdown rather than just tiny TTLs.
 
-### 16.5. Dùng alias trùng giữa nhiều service
+### 16.5. Reusing the same alias across multiple services
 
-Compose cho phép đặt aliases theo network; nếu hai services sử dụng cùng alias trong một network, Docker DNS có thể trả một trong các endpoints, và **không có bảo đảm chọn đúng service mà ứng dụng mong đợi**. Không dùng alias chung không kiểm soát cho các backend chứa dữ liệu khác nhau hoặc có trust levels khác nhau.
+Compose allows per-network aliases; if two services share the same alias on one network, Docker DNS can return either endpoint with **no guarantee of picking the backend the app expects**. Never share aliases uncontrollably across backends holding different data or trust levels.
 
-### 16.6. Compose files bị override làm lộ backend
+### 16.6. Compose override files silently expose the backend
 
-`docker compose -f compose.yaml -f override.yaml up` có thể thay `networks`, `ports` hoặc service definitions. Khi debugging hoặc chạy CI, phải inspect **resolved Compose config của đúng bộ file** đang dùng, không chỉ mở `compose.yaml` gốc. Một override thêm API vào `front` có thể khiến negative test fail dù source chính vẫn đúng.
+`docker compose -f compose.yaml -f override.yaml up` can alter `networks`, `ports`, or service definitions. When debugging or running CI, always inspect **the resolved Compose config for the exact file set in use**, not just the base `compose.yaml`. An override attaching `api` to `front` breaks negative tests even when the main file looks clean.
 
-### 16.7. Docker Desktop và Native Linux không có cùng network path host
+### 16.7. Docker Desktop and native Linux differ in host network paths
 
-Linux Engine dùng Linux bridge/network namespace của host; Docker Desktop trên Windows/macOS thường chạy Linux Engine trong **backend VM** và xử lý host published ports qua forwarding. **Đừng lấy lệnh `ip addr` trên host Windows/Mac hoặc host `iptables` làm bằng chứng trực tiếp về bridge inside VM**. Ưu tiên `docker network inspect`, probes trong containers và host published port, rồi mới đi sâu backend nếu có quyền.
+Native Linux Engines use host Linux bridges and network namespaces; Docker Desktop on Windows/macOS runs a Linux Engine inside a **backend VM** and forwards host-published ports. **Do not treat `ip addr` on a Windows/Mac host or host `iptables` as direct evidence of bridges inside the VM.** Prioritize `docker network inspect`, in-container probes, and host-published ports before inspecting the backend VM if authorized.
 
-### 16.8. Hai networks này không phải multi-host overlay
+### 16.8. These two networks are not a multi-host overlay
 
-`front` và `back` đang dùng **bridge driver trên một Docker Engine**. Nếu muốn kết nối services giữa **nhiều Docker hosts**, bạn cần thiết kế mạng multi-host (ví dụ Swarm overlay hoặc networking của orchestrator khác) và tương ứng control plane/security. Tạo hai bridge networks **không biến một máy thành multi-host cluster**.
+`front` and `back` use the **bridge driver on a single Docker Engine**. Connecting services across **multiple Docker hosts** requires multi-host networking (such as Swarm overlay or another orchestrator's networking) plus matching control-plane security. Creating two bridge networks **does not turn one machine into a multi-host cluster**.
 
-## 17. Bảng chẩn đoán sự cố hai mạng / service discovery
+## 17. Two-Network / Service-Discovery Diagnostic Table
 
-| Hiện tượng | Giả thuyết đầu tiên | Bằng chứng/cách xử lý |
+| Symptom | First hypothesis | Evidence / resolution |
 | --- | --- | --- |
-| `docker compose config --quiet` lỗi | YAML sai indent, service/network key thiếu | Đọc error location; so resolved Compose model |
-| `docker compose up` không tạo networks | Compose model không khai báo/CLI trỏ nhầm project | `docker compose config`, context, output startup |
-| Có network `default` ngoài dự kiến | Service nào đó không khai báo `networks:` | Rà từng service và overrides |
-| Có nhiều hơn hai project networks | Override files hoặc resource cũ cùng project | Kiểm project labels/ownership, không prune tùy tiện |
-| `api` container unhealthy | Python lỗi, bind sai, health command lỗi | `docker compose logs api`, health details, listener |
-| Gateway không start khi API unhealthy | `depends_on: service_healthy` đang chờ | Kiểm API health; không bỏ gate mà không hiểu nguyên nhân |
-| `front-client` không resolve `gateway` | Không cùng front, container lỗi, DNS config | Inspect networks, `/etc/resolv.conf`, `nslookup` |
-| `back-client` không resolve `api` | API không ở back, service chưa tạo, wrong project | Inspect `back` membership và `docker compose ps` |
-| `backend-api` không resolve từ back | Alias chưa khai báo trên back | `docker compose config` và network endpoint aliases |
-| `backend-api` resolve từ front | Resolver ngoài trả tên trùng hoặc membership lệch | Inspect returned IP vs actual Docker endpoints |
-| `front-client` truy cập trực tiếp `api` | Front/back không còn tách, override hoặc host/proxy path | Inspect networks, test target IP/headers |
-| `gateway` trả 502, API direct thành công | Gateway mất back network, upstream sai, DNS cache | Nginx logs, `nslookup api` từ gateway |
-| `gateway` trả 502, API direct cũng fail | API process/bind/port lỗi | Python logs, API health, socket listen |
-| Gateway nhận TCP nhưng trả 404 | Path/proxy routing/application route | Kiểm `/healthz`, `/whoami` và upstream URI |
-| `docker compose port api 8000` lỗi | API không publish host port | **Đúng thiết kế**, dùng back-client |
-| `gateway:18088` refused từ front-client | Nhầm host port với container port | Gọi `gateway:80` |
-| `127.0.0.1:80` refused từ front-client | Loopback thuộc front-client | Gọi `gateway:80` |
-| Host `curl api:8000` không resolve | Host không dùng Docker embedded DNS | Host gọi `127.0.0.1:18088` |
-| Host port 18088 đã bị chiếm | Process/container khác sử dụng binding | Kiểm ownership, chọn port khác và sửa `ports` |
-| Nginx config mount lỗi | Sai path/file hay permissions | Xác minh `nginx/default.conf` là file và đọc được |
-| `nginx -t` báo error | Nginx syntax/context sai | Đặt `log_format` ở http context (file include), rà resolver |
-| Sau recreate IP API đổi, gateway tạm 502 | Re-resolution/cache/startup window | Đợi healthy, logs, retry; không hard-code IP |
-| API health xanh nhưng gateway 502 | API bind container loopback hoặc upstream lỗi | Test từ back-client, kiểm `0.0.0.0:8000` |
-| Request direct và proxy cùng hostname | Có thể cùng API container được truy cập từ hai đường | Xem request ID và client IP để phân biệt |
-| `front-client` thấy DNS 127.0.0.11 | Embedded DNS của Docker | Bình thường trên user-defined networks |
-| Backend-only container không tới Internet | `back.internal` hoặc host egress policy | Phân biệt network semantics và host policy |
-| Nginx có thể tới front và back | Gateway dual-homed | Đúng sơ đồ; security cần thêm auth/ACL |
-| Test pass trên Linux nhưng khác Docker Desktop | Backend VM/forwarding khác | Dùng `docker network inspect` và in-container probes |
-| Test DNS pass, HTTP fail | Resolver đúng nhưng port/listener/app sai | Test TCP/HTTP, health/logs, không chỉ `nslookup` |
+| `docker compose config --quiet` fails | Bad YAML indentation, missing service/network key | Check error line; compare resolved Compose model |
+| `docker compose up` creates no networks | Model lacks declarations or CLI targets wrong project | `docker compose config`, context, startup output |
+| Unexpected `default` network appears | A service omitted `networks:` | Audit every service and overrides |
+| More than two project networks exist | Override files or leftover resources with same project | Check project labels/ownership; do not prune blindly |
+| `api` container unhealthy | Python error, bad bind address, broken health command | `docker compose logs api`, health details, listener |
+| `gateway` does not start while `api` unhealthy | `depends_on: service_healthy` is waiting | Check `api` health; never drop the gate blindly |
+| `front-client` cannot resolve `gateway` | Not sharing `front`, broken container, DNS config | Inspect networks, `/etc/resolv.conf`, `nslookup` |
+| `back-client` cannot resolve `api` | `api` not on `back`, service missing, wrong project | Inspect `back` membership and `docker compose ps` |
+| `backend-api` fails to resolve from `back` | Alias not declared on `back` | Check `docker compose config` and network aliases |
+| `backend-api` resolves from `front` | External resolver answered colliding name or wrong membership | Compare returned IP against real Docker endpoints |
+| `front-client` reaches `api` directly | `front`/`back` not separated, override, or host/proxy path | Inspect networks, test target IP/headers |
+| `gateway` returns 502, direct `api` succeeds | `gateway` lost `back`, wrong upstream, DNS cache | Nginx logs, `nslookup api` inside `gateway` |
+| `gateway` returns 502, direct `api` also fails | `api` process/bind/port failure | Python logs, `api` health, listening socket |
+| `gateway` accepts TCP yet returns 404 | Path/proxy routing or application route | Check `/healthz`, `/whoami`, and upstream URI |
+| `docker compose port api 8000` errors | `api` publishes no host port | **By design**; use `back-client` |
+| `gateway:18088` refused from `front-client` | Confused host port with container port | Call `gateway:80` |
+| `127.0.0.1:80` refused from `front-client` | Loopback belongs to `front-client` | Call `gateway:80` |
+| Host `curl api:8000` fails to resolve | Host does not use Docker embedded DNS | Host calls `127.0.0.1:18088` |
+| Host port 18088 already in use | Another process/container bound it | Check ownership; pick another port in `ports` |
+| Nginx config mount fails | Wrong path/file or permissions | Verify `nginx/default.conf` is a readable file |
+| `nginx -t` reports error | Invalid Nginx syntax/context | Keep `log_format` in `http` context (included file); check resolver |
+| After API recreate IP shifts, gateway briefly 502 | Re-resolution/cache/startup window | Wait for healthy, check logs, retry; never hardcode IP |
+| API health green yet gateway 502 | API bound container loopback or upstream error | Test from `back-client`; ensure `0.0.0.0:8000` |
+| Direct and proxied requests show same hostname | Same API container reached via two paths | Compare request ID and `client_ip` to distinguish |
+| `front-client` shows DNS `127.0.0.11` | Docker embedded DNS | Normal on user-defined networks |
+| Backend-only container cannot reach Internet | `back.internal` or host egress policy | Distinguish network semantics from host policy |
+| Nginx reaches both `front` and `back` | Dual-homed gateway | Matches diagram; production security needs auth/ACLs |
+| Test passes on Linux yet differs on Docker Desktop | Backend VM/port forwarding differences | Use `docker network inspect` and in-container probes |
+| DNS passes yet HTTP fails | Resolver works while port/listener/app fails | Run TCP/HTTP tests, check health/logs, not just `nslookup` |
 
-### 17.1. Chẩn đoán theo thứ tự ít phá hủy
+### 17.1. Least-destructive diagnostic order
 
-1. **Đúng Docker context và project chưa?** Xem context, Compose project name và resource labels.
-2. **Compose model đúng không?** `docker compose config` và đúng hai network definitions.
-3. **Container còn chạy không?** `docker compose ps`, health và logs.
-4. **Hai endpoints có chung network không?** `docker network inspect`.
-5. **Tên service có resolve trong đúng container không?** `nslookup`, `/etc/resolv.conf`.
-6. **TCP/HTTP tới container port có thành công không?** `wget -T` từ service source.
-7. **Gateway có thực sự proxy đúng API không?** Response body, upstream logs, request ID.
-8. **Có cấu hình override, alias trùng hoặc DNS caching không?** Recreate/reload theo runbook lab.
+1. **Right Docker context and project?** Check context, Compose project name, and resource labels.
+2. **Valid Compose model?** Run `docker compose config` and verify exact two network definitions.
+3. **Containers running?** Check `docker compose ps`, health, and logs.
+4. **Endpoints share a network?** Run `docker network inspect`.
+5. **Service names resolve inside the right container?** Run `nslookup` and inspect `/etc/resolv.conf`.
+6. **TCP/HTTP to container port succeeds?** Run `wget -T` from the source service.
+7. **Gateway truly proxies to the right API?** Compare response body, upstream logs, and request IDs.
+8. **Any overrides, duplicate aliases, or DNS caching?** Recreate/reload per lab runbook.
 
-**Không sửa cả network, DNS, port và Dockerfile cùng lúc**: bạn sẽ mất khả năng gắn symptom với root cause.
+**Never change networks, DNS, ports, and Dockerfiles simultaneously**: you lose the ability to link symptoms to root causes.
 
-## 18. Giới hạn bảo mật của hai-network Compose topology
+## 18. Security Limits of a Two-Network Compose Topology
 
-### 18.1. Network segregation hỗ trợ least connectivity, không tự thành firewall policy đầy đủ
+### 18.1. Network segmentation supports least connectivity, not a complete firewall policy
 
-Một service chỉ ở `front` không có Docker endpoint trực tiếp tới `api` trên `back`, nhưng:
+A service on `front` only has no direct Docker endpoint to `api` on `back`, yet:
 
-- Người có **quyền Docker daemon rootful** có thể tạo/reconnect containers hoặc đổi networks.
-- Process trong `gateway` nối cả front/back có thể nhận dữ liệu và phát request vào backend.
-- Nếu host/network namespace hoặc privileged containers bị cấp quyền cao, đường liên lạc có thể khác giả định.
-- Nếu backend vô tình publish host port hoặc mount network khác qua override, mô hình isolation bị thay đổi.
-- Các service cùng `back` thường có thể kết nối bất kỳ listener ports nào của nhau, không chỉ `expose`.
+- Anyone with **rootful Docker daemon access** can spawn/reconnect containers or alter networks.
+- Processes inside `gateway` attached to both `front` and `back` can receive data and issue requests to the backend.
+- Elevated host/network namespace access or privileged containers bypass isolation assumptions.
+- An accidental host port publish on the backend or an override attaching it to another network breaks isolation.
+- Services sharing `back` can typically connect to any listening port on peers, not only `expose`d ports.
 
-Do đó, với production cần **network/firewall policy, identity/authentication, authorization, TLS theo threat model, Docker API access control và observability**. Hai mạng là một **kiến trúc phân đoạn cơ bản**, không phải chứng minh bảo mật hoàn chỉnh.
+Thus production still requires **network/firewall policies, identity/authentication, authorization, TLS per threat model, Docker API access controls, and observability**. Two networks form a **baseline segmentation architecture**, not complete security proof.
 
-### 18.2. Vì sao chỉ gateway nên publish host port trong lab?
+### 18.2. Why should only the gateway publish a host port in the lab?
 
-`api` không có `ports:`, nên người dùng host truy cập qua gateway. Điều này hạn chế một đường tiếp xúc ngoài dự kiến. Nếu backend chứa DB, metrics admin hoặc credentials API, tránh publish chúng để “debug tiện” mà không có authentication và firewall.
+`api` omits `ports:`, so host traffic enters via `gateway`. This reduces unintended exposure. If the backend holds databases, admin metrics, or credential APIs, avoid publishing them "for convenient debugging" without authentication and firewalls.
 
-`ports: ["127.0.0.1:18088:80"]` giới hạn binding về host loopback theo Docker runtime semantics, nhưng vẫn cần xét Docker Engine version, host firewall, Docker Desktop forwarding và các node/users trên chính host. **Đừng xem loopback binding là thay thế TLS/authentication hoặc cơ chế sandbox trên host không tin cậy.**
+`ports: ["127.0.0.1:18088:80"]` restricts host binding to loopback per Docker runtime semantics, though you must still account for Docker Engine version, host firewalls, Docker Desktop forwarding, and local users/processes on that host. **Never treat loopback binding as a substitute for TLS/authentication or sandboxing on an untrusted host.**
 
-### 18.3. `internal: true` không làm gateway vô hại
+### 18.3. `internal: true` does not make the gateway harmless
 
-Gateway dual-homed được cấp quyền **chủ động gọi backend**. Nếu Nginx config có open proxy hoặc cho phép arbitrary upstream URLs theo request từ client, một client có thể lợi dụng gateway để chạm tài nguyên nội bộ. Lab cố định backend `api:8000` và không nhận upstream target do client chỉ định. Trong production, phải quản lý routes, authentication, headers, rate limits, SSRF risk và egress rules.
+The dual-homed gateway is explicitly allowed to **call the backend**. If Nginx config creates an open proxy or lets clients specify arbitrary upstream URLs, a client could abuse the gateway to reach internal resources. The lab hardcodes backend `api:8000` and rejects client-supplied upstream targets. In production, enforce route allowlists, auth, header sanitization, rate limits, SSRF defenses, and egress rules.
 
-### 18.4. Service DNS không phải authentication
+### 18.4. Service DNS is not authentication
 
-Ai đó biết string `api` không có nghĩa người đó được phép gọi API; ngược lại, một container cùng network biết IP có thể gọi API ngay cả khi không dùng tên. DNS giải quyết **name→endpoint**, không phát token xác thực hoặc tạo mutual TLS. Muốn phân quyền truy cập vào dữ liệu, ứng dụng phải có cơ chế identity và authorization thích hợp.
+Knowing the string `api` does not authorize a caller; conversely, any container on the same network knowing the IP can reach the API without using DNS. DNS handles **name → endpoint** resolution, not issuing auth tokens or mutual TLS. To control data access, applications need real identity and authorization mechanisms.
 
-### 18.5. Logging và privacy
+### 18.5. Logging and privacy
 
-Lab đưa `hostname`, `client_ip` và `X-Forwarded-For` vào JSON để học networking. **Không trả những trường nội bộ này cho public clients ở production** nếu không có nhu cầu. Tránh in secrets, HTTP Authorization headers hoặc PII trong access logs. Request ID giúp correlation nhưng không được coi là secret hoặc credential.
+The lab returns `hostname`, `client_ip`, and `X-Forwarded-For` in JSON to teach networking. **Do not expose internal fields like these to public clients in production** unless required. Never print secrets, HTTP `Authorization` headers, or PII into access logs. Request IDs aid correlation and should not be treated as secrets or credentials.
 
-### 18.6. Images, resource limits và supply-chain
+### 18.6. Images, resource limits, and supply chain
 
-Image tags `nginx:stable-alpine`, `python:3.13-alpine` và `alpine:3.23` có thể được cập nhật trong registry. Khi triển khai chính thức:
+Tags `nginx:stable-alpine`, `python:3.13-alpine`, and `alpine:3.23` can update in registries. For real deployments:
 
-- Pin verified digest, kiểm soát SBOM/provenance và vulnerability scanning.
-- Chạy process non-root nếu tương thích, drop capabilities/thêm read-only rootfs một cách có kiểm thử.
-- Đặt CPU/memory/PIDs/log retention/health timeouts theo nhu cầu thật, không hard-code bừa từ lab.
-- Không cấp Docker socket, host PID/network hoặc privileged quyền cho các services này.
-- Lưu Compose configuration trong source control đã review, khóa được override/network exposure ngoài ý muốn.
+- Pin verified digests and enforce SBOM/provenance and vulnerability scanning.
+- Run non-root where compatible; test capability drops and read-only rootfs.
+- Set CPU/memory/PIDs/log retention/health timeouts to match real workloads rather than copying lab defaults.
+- Never grant Docker sockets, host PID/network namespaces, or privileged flags to these services.
+- Store Compose configs in reviewed source control to block unintended overrides/exposures.
 
-**Mục tiêu của lab là kết nối theo service DNS, không tối ưu toàn bộ baseline security**; mọi điều chỉnh hardening phải được kiểm thử lại để không gây lỗi listener, file permissions hoặc Nginx temp directories.
+**This lab focuses on service-DNS connectivity rather than full security hardening**; every hardening tweak must be re-tested so listeners, file permissions, and Nginx temp directories continue working.
 
-## 19. Cách chụp bằng chứng lab thành một báo cáo có thể review
+## 19. Capturing Lab Evidence as a Reviewable Report
 
-Tạo một bảng kết quả **trong ghi chép của riêng bạn**, không bắt buộc phát sinh file trong repository:
+Build a results table **in your own notes** (no repository files required):
 
-| Hạng mục | Bằng chứng cần thu | Điều kiện đạt |
+| Item | Evidence to collect | Passing criterion |
 | --- | --- | --- |
-| Đúng Compose project | `docker compose config` và project name | Project riêng, 4 services |
-| Đúng hai networks | `docker network ls` có project label | Đúng `front` và `back` |
-| Network internal | `docker network inspect back` | `internal=true` |
-| Đúng membership | Inspect `.Containers` trên cả hai mạng | Front: gateway/client; back: gateway/api/client |
-| Gateway hai endpoints | Container `NetworkSettings.Networks` | Có cả front/back |
-| API không publish | `docker compose ps`/`docker compose port` | Không có host mapping cho API |
-| DNS front | `front-client nslookup gateway` | Có gateway endpoint trong front |
-| HTTP front→gateway | `wget http://gateway/whoami` | 200 và body `service=api` |
-| DNS back | `back-client nslookup api` | Có API endpoint trong back |
-| Alias | `back-client nslookup backend-api` | Alias tới API endpoint |
-| HTTP back→API | `wget http://api:8000/whoami` | 200 và JSON |
-| Chặn direct front→API | Negative `wget` test | Không truy cập direct theo service DNS |
-| Request trace | X-Request-ID từ gateway/API logs | Cùng ID trên một request |
-| Recreate API | Container ID trước/sau, test name | ID đổi, name `api` vẫn hoạt động |
-| Fault injection (optional) | Gateway mất back→502, khôi phục→200 | Nhận diện đúng root cause |
-| Cleanup | `docker compose down` và network ls | Project containers/networks được dọn đúng phạm vi |
+| Exact Compose project | `docker compose config` and project name | Dedicated project, 4 services |
+| Exact two networks | `docker network ls` with project label | Only `front` and `back` |
+| Internal network | `docker network inspect back` | `internal=true` |
+| Accurate membership | Inspect `.Containers` on both networks | Front: gateway/client; back: gateway/api/client |
+| Dual-homed gateway | Container `NetworkSettings.Networks` | Both `front` and `back` present |
+| Unpublished API | `docker compose ps`/`docker compose port` | No host mapping for API |
+| Front DNS | `front-client nslookup gateway` | Gateway endpoint on `front` |
+| Front → gateway HTTP | `wget http://gateway/whoami` | 200 and body `service=api` |
+| Back DNS | `back-client nslookup api` | API endpoint on `back` |
+| Alias | `back-client nslookup backend-api` | Alias resolves to API endpoint |
+| Back → API HTTP | `wget http://api:8000/whoami` | 200 and JSON |
+| Direct front → API blocked | Negative `wget` test | No direct access via service DNS |
+| Request trace | `X-Request-ID` across gateway/API logs | Same ID for a single request |
+| API recreate | Container ID before/after, name test | ID changes, `api` name still works |
+| Fault injection (optional) | Gateway loses `back` → 502, restore → 200 | Root cause properly identified |
+| Cleanup | `docker compose down` and `network ls` | Project containers/networks cleaned in scope |
 
-### 19.1. Không chụp secrets hoặc Docker host identity công khai
+### 19.1. Do not publish secrets or Docker host identities publicly
 
-Khi chia sẻ kết quả, có thể **ẩn IP host private, domain nội bộ, Docker daemon endpoints, tokens và user-specific paths**. Tên service, model membership và HTTP status là thông tin đủ cho bài. Nếu CI hoặc server dùng chung, không đăng toàn bộ `docker inspect`/`docker compose config` mà không review.
+When sharing results, **redact private host IPs, internal domains, Docker daemon endpoints, tokens, and user-specific paths**. Service names, membership models, and HTTP statuses suffice for this lesson. On shared CI or servers, never post full `docker inspect`/`docker compose config` outputs unreviewed.
 
-### 19.2. Kết luận nên ghi theo quan sát, không theo mong muốn
+### 19.2. Record conclusions from observations, not wishful thinking
 
-Ví dụ đạt:
+Good example:
 
 ```text
-PASS: project tạo 2 mạng front/back, không có service ở default.
-PASS: gateway tham gia cả hai, api chỉ tham gia back.
-PASS: front-client gọi gateway bằng name, response từ api.
-PASS: back-client gọi api và backend-api bằng name.
-PASS: front-client không truy cập trực tiếp api:8000.
-PASS: API recreate, service name vẫn hoạt động.
-KNOWN LIMITATION: gateway là cầu nối application layer;
-                  internal network không thay identity/auth policy.
+PASS: project created 2 networks (front/back); no service on default.
+PASS: gateway attached to both; api attached only to back.
+PASS: front-client called gateway by name, received response from api.
+PASS: back-client called api and backend-api by name.
+PASS: front-client could not directly reach api:8000.
+PASS: API recreated; service name kept working.
+KNOWN LIMITATION: gateway acts as an application-layer bridge;
+                  internal network does not replace identity/auth policies.
 ```
 
-Nếu một test FAIL, nêu rõ **lệnh, container nguồn, service đích, network, HTTP/TCP error, tình trạng DNS và bước xử lý**; đừng thay “FAIL” bằng “PASS” chỉ vì bạn đã kỳ vọng điều đó.
+If any check FAILS, document **command, source container, target service, network, HTTP/TCP error, DNS behavior, and remediation**; never replace "FAIL" with "PASS" simply because you expected it to work.
 
-## 20. Dọn toàn bộ tài nguyên Compose lab đúng phạm vi
+## 20. Clean Up All Lab Compose Resources Within Scope
 
-**Chỉ dọn project `e2e008-netlab` mà bạn đã tự tạo**, sau khi chắc chắn không có người khác sử dụng. Nếu bạn đã đổi project name hoặc dùng `-p`, phải dùng **đúng project identity đang chạy**, không đoán bằng folder name. Không chạy cleanup trên Docker context production/shared.
+**Clean up only the `e2e008-netlab` project you created**, after confirming no one else uses it. If you changed the project name or used `-p`, target **that exact running project identity** rather than guessing from folder names. Never run cleanup against a production/shared Docker context.
 
-### 20.1. Đưa file lab về topology chuẩn
+### 20.1. Restore lab files to standard topology
 
-Nếu đã thực hành tạo lỗi:
+If you ran fault-injection exercises:
 
-- Khôi phục `gateway.networks: [front, back]`.
-- Khôi phục Python bind `("0.0.0.0", 8000)`.
-- Nếu muốn kiểm chứng lần cuối trước teardown, dùng `docker compose up -d --build` rồi chạy một positive và một negative test.
+- Restore `gateway.networks: [front, back]`.
+- Restore Python bind `("0.0.0.0", 8000)`.
+- For a final pre-teardown check, run `docker compose up -d --build` followed by one positive and one negative test.
 
-Việc khôi phục file mã nguồn giúp người đọc hiểu trạng thái cuối; **Docker runtime không tự cập nhật chỉ vì file `compose.yaml` hoặc `server.py` đã sửa**, nên nếu muốn chạy lại phải recreate/build theo đúng thay đổi.
+Restoring source files clarifies the final state; **Docker runtime does not auto-update merely because `compose.yaml` or `server.py` was edited**, so re-testing requires recreating/rebuilding to apply changes.
 
-### 20.2. Kiểm tra project đã tạo những gì
+### 20.2. Inspect what the project created
 
 ```bash
 docker context show
@@ -1205,45 +1205,45 @@ docker network ls --filter label=com.docker.compose.project=e2e008-netlab
 docker ps -a --filter label=com.docker.compose.project=e2e008-netlab
 ```
 
-Nếu thấy resources **không thuộc bài**, dừng và làm rõ ownership. Các lệnh tiếp theo chỉ an toàn khi các containers/networks của project đúng là tài nguyên lab được phép xóa.
+If you spot resources **unrelated to this lesson**, stop and clarify ownership. The next commands are safe only when the project's containers/networks belong strictly to the lab.
 
-### 20.3. Dừng containers và xóa networks của project
+### 20.3. Stop containers and delete project networks
 
 ```bash
-# CHỈ trong thư mục đúng compose.yaml và project của lab:
+# ONLY inside the lab directory matching compose.yaml and project:
 docker compose down
 ```
 
-`docker compose down` yêu cầu dừng/xóa các service containers và project networks được quản lý theo model. **Bài không khai báo named data volumes**, nên không cần `-v`. Không dùng `--remove-orphans` khi chưa kiểm tra những containers khác cùng project label thuộc về ai.
+`docker compose down` stops and removes service containers and Compose-managed project networks. **This lesson declares no named data volumes**, so `-v` is unnecessary. Never pass `--remove-orphans` without checking who owns any other containers carrying the project label.
 
-### 20.4. Xác minh sau cleanup
+### 20.4. Verify after cleanup
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=e2e008-netlab
 docker network ls --filter label=com.docker.compose.project=e2e008-netlab
 ```
 
-Kỳ vọng không còn lab containers/networks. `docker compose down` không mặc định xóa image đã build `e2e008-api:lab` hay các base images đã pull. **Không bắt buộc xóa cache** để hoàn thành bài.
+Expect zero lab containers/networks remaining. `docker compose down` does not delete the built `e2e008-api:lab` image or pulled base images by default. **Deleting caches is not required** to finish this lesson.
 
-Nếu muốn xóa **đúng local image lab** sau khi xác minh không có container nào dùng nó:
+If you want to remove **only the local lab image** after confirming no container references it:
 
 ```bash
-# OPTIONAL; không chạy trên image được dùng bởi project khác:
+# OPTIONAL; never run on an image shared by another project:
 # docker image inspect e2e008-api:lab
 # docker image rm e2e008-api:lab
 ```
 
-Không dùng `docker system prune`, `docker network prune` hoặc `docker volume prune` làm bước cleanup của bài; chúng có scope rộng hơn hai networks và có thể ảnh hưởng dự án khác.
+Never run `docker system prune`, `docker network prune`, or `docker volume prune` as lab cleanup; their scope exceeds these two networks and can impact other projects.
 
-### 20.5. Khi `docker compose down` không xóa được network
+### 20.5. When `docker compose down` cannot remove a network
 
-Đừng ép `docker network rm` bằng cách xóa containers không rõ. Một container khác có thể vẫn attached vào network (manual `docker network connect`/Compose override), khiến Docker báo network đang được sử dụng. Kiểm tra `docker network inspect`, container IDs và ownership; chỉ tháo endpoint sau khi được phê duyệt đúng phạm vi.
+Do not force `docker network rm` by deleting unfamiliar containers. Another container may still be attached to the network (manual `docker network connect`/Compose override), causing Docker to report the network is in use. Inspect `docker network inspect`, container IDs, and ownership; detach endpoints only with scoped approval.
 
-## 21. Tình huống thực tế cần giải thích
+## 21. Real-World Scenarios to Explain
 
-### Tình huống A — “Có hai mạng mà front vẫn vào API”
+### Scenario A — "We have two networks yet `front` still reaches `api`"
 
-Một team tạo `front`/`back` nhưng khai báo:
+A team creates `front`/`back` but writes:
 
 ```yaml
 services:
@@ -1257,270 +1257,260 @@ networks:
     internal: true
 ```
 
-**Phân tích:** API có endpoint **trực tiếp trên front**, nên client gọi `api` là hợp lệ. Số lượng network objects **không tự tạo phân đoạn nếu membership sai**. Sửa API chỉ tham gia back, rồi kiểm tra negative test.
+**Analysis:** `api` has an endpoint **directly on `front`**, so `front-client` calling `api` is allowed. Having two network objects **does not create segmentation if service membership is wrong**. Fix `api` to attach only to `back`, then verify with the negative test.
 
-### Tình huống B — “Gateway có IP nhưng 502”
+### Scenario B — "Gateway has an IP yet returns 502"
 
-`front-client` resolve được `gateway`, Nginx container Up, nhưng `/healthz` trả 502. `back-client` gọi `api:8000` 200.
+`front-client` resolves `gateway`, Nginx container is Up, yet `/healthz` returns 502. `back-client` reaches `api:8000` with 200.
 
-**Phân tích:** DNS/HTTP của front tới gateway không phải vấn đề; đường **gateway→api** lỗi. Kiểm tra gateway có `back` network hay không, `nginx -t`, `nslookup api` trong gateway, cấu hình `proxy_pass` và caching. Không thêm host port cho API như một giải pháp vô điều kiện.
+**Analysis:** `front` DNS/HTTP to `gateway` is fine; the **`gateway → api`** leg is broken. Check whether `gateway` joins `back`, `nginx -t`, `nslookup api` inside `gateway`, `proxy_pass` config, and caching. Do not publish a host port for `api` as a knee-jerk workaround.
 
-### Tình huống C — “API healthy nhưng gateway không chạm được”
+### Scenario C — "API is healthy yet gateway cannot reach it"
 
-Python API lắng nghe `127.0.0.1:8000` trong container. Healthcheck container-local trỏ loopback và báo healthy, nhưng Nginx và back-client đều fail.
+The Python API listens on `127.0.0.1:8000` inside the container. Its container-local healthcheck hits loopback and reports healthy, yet Nginx and `back-client` both fail.
 
-**Phân tích:** Listener không bind vào endpoint interface trên `back`. Sửa API bind `0.0.0.0`, giữ backend không publish host port; kiểm tra từ container khác để xác minh.
+**Analysis:** The listener did not bind the endpoint interface on `back`. Fix the API to bind `0.0.0.0`, keep the backend unpublished, and test from another container to verify.
 
-### Tình huống D — “Cùng service name mà khác địa chỉ”
+### Scenario D — "Same service name, different IP addresses"
 
-`front-client` và `back-client` cùng gọi `nslookup gateway`, mỗi bên thấy IP khác nhau.
+`front-client` and `back-client` both run `nslookup gateway` and see different IPs.
 
-**Phân tích:** `gateway` có hai network endpoints. Docker embedded DNS cung cấp kết quả theo network scope của requester. Không cần chọn “IP chuẩn duy nhất” cho gateway; dùng đúng service name và network hợp lệ.
+**Analysis:** `gateway` has two network endpoints. Docker embedded DNS returns the IP scoped to the requester's network. Do not look for a "single canonical IP" for `gateway`; rely on the valid service name and network.
 
-### Tình huống E — “Người vận hành hard-code container IP”
+### Scenario E — "Operator hardcoded a container IP"
 
-Nginx `proxy_pass` tới `172.25.0.9`. Sau recreate API, IP đổi và Nginx 502 dù API healthy.
+Nginx `proxy_pass` points to `172.25.0.9`. After recreating `api`, its IP shifts and Nginx returns 502 despite `api` being healthy.
 
-**Phân tích:** Container IP có vòng đời endpoint. Chuyển sang service DNS `api:8000` và chiến lược DNS re-resolution phù hợp với reverse proxy. Không cố giữ IP cũ bằng `ipv4_address` chỉ để tránh sửa upstream design.
+**Analysis:** Container IPs follow endpoint lifecycles. Switch to service DNS `api:8000` and an appropriate reverse-proxy DNS re-resolution strategy. Do not freeze IPs with `ipv4_address` merely to avoid fixing upstream config.
 
-### Tình huống F — “Back có internal=true nên không cần auth”
+### Scenario F — "`back` has `internal=true` so no auth is needed"
 
-API trong `back` có endpoint xóa dữ liệu không xác thực; team tin rằng `internal: true` bảo vệ hoàn toàn. Gateway lại có route chuyển bất kỳ path đến API.
+`api` on `back` exposes an unauthenticated delete endpoint; the team trusts `internal: true` for total protection. Meanwhile, `gateway` proxies any path to `api`.
 
-**Phân tích:** Client truy cập qua gateway vẫn có thể kích hoạt route xóa dữ liệu. **Network segmentation không thay authentication, authorization hay route-level policy**. Giới hạn endpoints qua gateway, dùng auth, request validation và backend least privilege.
+**Analysis:** Clients entering through `gateway` can still trigger that delete endpoint. **Network segmentation does not replace authentication, authorization, or route-level policies.** Restrict gateway routes, enforce auth, validate requests, and apply backend least privilege.
 
-### Tình huống G — “Đổi project name gây DNS collision?”
+### Scenario G — "Changing project name causes DNS collisions?"
 
-Hai project Compose khác nhau đều có service key `api`, mỗi project có user-defined networks **riêng**.
+Two separate Compose projects both have a service key `api`, each with **its own** user-defined networks.
 
-**Phân tích:** Trong điều kiện không chia sẻ networks, mỗi project có service DNS `api` ở scope riêng và không tự đụng nhau. Nhưng nếu cả hai projects cùng tham gia **một external shared network** hoặc tái sử dụng alias trùng, lookup trở nên mơ hồ. Quản lý project/networks/aliases theo ownership.
+**Analysis:** When networks are not shared, each project's `api` service DNS stays isolated to its own networks without colliding. However, if both projects attach to **a shared external network** or reuse colliding aliases, lookups become ambiguous. Manage projects/networks/aliases by ownership.
 
-### Tình huống H — “API không có expose mà vẫn kết nối”
+### Scenario H — "API has no `expose` yet peers still connect"
 
-Team xóa `expose: ["8000"]` ở service API. `back-client` vẫn `wget http://api:8000` thành công.
+A team deletes `expose: ["8000"]` from `api`. `back-client` still succeeds with `wget http://api:8000`.
 
-**Phân tích:** Đây là hành vi phù hợp: `expose` không phải firewall rule; container cùng user-defined network có thể kết nối tới listening port. Muốn hạn chế access cần network membership/policy và application authorization, không chỉ `expose`.
+**Analysis:** Expected behavior: `expose` is not a firewall rule; containers sharing a user-defined network can reach listening ports. Restricting access requires network membership/policies and application authorization, not `expose`.
 
-### Tình huống I — “Back-only container không tải được packages”
+### Scenario I — "Back-only container fails to download packages"
 
-Worker nằm chỉ trên `back` với `internal: true`, muốn tải package trực tiếp từ Internet trong runtime và lỗi.
+A worker attached solely to `back` with `internal: true` tries to download packages from the Internet at runtime and fails.
 
-**Phân tích:** Cần xác định runtime service có **thật sự cần Internet egress** không. Ưu tiên build dependencies trong Dockerfile từ registry/mirror được kiểm soát trước khi chạy, hoặc thiết kế egress proxy/policy riêng, thay vì vô hiệu hóa internal network chỉ vì một tác vụ bootstrap.
+**Analysis:** Determine whether the runtime service **genuinely needs Internet egress**. Prefer baking dependencies at Dockerfile build time from controlled registries/mirrors, or designing a dedicated egress proxy/policy, instead of turning off `internal` just for a bootstrap task.
 
-### Tình huống J — “Chạy đúng lệnh nhưng trên Docker host khác”
+### Scenario J — "Same commands run on a different Docker host"
 
-Terminal A ở local Docker context, terminal B có `DOCKER_HOST` trỏ remote Engine. Một terminal thấy networks, terminal kia báo không tồn tại.
+Terminal A uses the local Docker context; terminal B sets `DOCKER_HOST` pointing to a remote Engine. One sees the networks; the other says they do not exist.
 
-**Phân tích:** Đó có thể là hai Docker daemons khác nhau. Kiểm tra context, server identity và environment overrides; không tạo lại networks ở nơi khác khi chưa xác minh target.
+**Analysis:** Those are likely two separate Docker daemons. Check context, server identity, and environment overrides; never recreate networks elsewhere without confirming the target.
 
-## 22. Checklist hoàn thành bài học
+## 22. Lesson Completion Checklist
 
-### 22.1. Cấu hình và khởi chạy
+### 22.1. Configuration and startup
 
-- [ ] Đã xác nhận Engine/Compose target là VM hoặc host lab được phép?
-- [ ] Đã kiểm tra project/network names chưa bị người khác sử dụng?
-- [ ] `compose.yaml` khai báo **đúng hai networks** front/back?
-- [ ] **Mọi service** có `networks:` tường minh, không vô tình dùng default?
-- [ ] `gateway` tham gia cả front/back; `api`/`back-client` chỉ back; `front-client` chỉ front?
-- [ ] `back.internal=true` và `front.internal=false` theo lab?
-- [ ] `api` lắng nghe `0.0.0.0:8000`, không publish host port?
-- [ ] `gateway` publish đúng host loopback `127.0.0.1:18088` tới container 80?
-- [ ] Compose config parse thành công; API healthy, gateway running?
+- [ ] Confirmed target Engine/Compose is an authorized lab VM or host?
+- [ ] Checked project/network names do not collide with others' resources?
+- [ ] `compose.yaml` declares **exactly two networks** (`front`/`back`)?
+- [ ] **Every service** declares `networks:` explicitly without accidentally using `default`?
+- [ ] `gateway` joins both `front`/`back`; `api`/`back-client` only `back`; `front-client` only `front`?
+- [ ] `back.internal=true` and `front.internal=false` as specified?
+- [ ] `api` listens on `0.0.0.0:8000` without publishing a host port?
+- [ ] `gateway` publishes host loopback `127.0.0.1:18088` to container port 80?
+- [ ] Compose config parses cleanly; `api` is healthy and `gateway` is running?
 
-### 22.2. DNS và HTTP
+### 22.2. DNS and HTTP
 
-- [ ] `front-client nslookup gateway` thành công?
-- [ ] `front-client → gateway/whoami` trả JSON từ API?
-- [ ] `back-client nslookup api` và `backend-api` thành công?
-- [ ] `back-client → api:8000` thành công?
-- [ ] `back-client → gateway:80` thành công?
-- [ ] `front-client → api:8000` **thất bại** đúng kỳ vọng?
-- [ ] `front-client → backend-api:8000` **thất bại** đúng kỳ vọng?
-- [ ] Đã đối chiếu IP/Nginx upstream và request ID trong logs?
-- [ ] Sau recreate API, service name vẫn hoạt động; không hard-code IP?
+- [ ] `front-client nslookup gateway` succeeds?
+- [ ] `front-client → gateway/whoami` returns JSON from `api`?
+- [ ] `back-client nslookup api` and `backend-api` succeed?
+- [ ] `back-client → api:8000` succeeds?
+- [ ] `back-client → gateway:80` succeeds?
+- [ ] `front-client → api:8000` **fails** as expected?
+- [ ] `front-client → backend-api:8000` **fails** as expected?
+- [ ] Matched IPs/Nginx upstream and request IDs in logs?
+- [ ] After recreating `api`, service name still works without hardcoded IPs?
 
-### 22.3. Hiểu đúng giới hạn
+### 22.3. Understanding limits
 
-- [ ] Phân biệt service name, network alias, container hostname, container IP và host port?
-- [ ] Biết `127.0.0.1` của mỗi container khác loopback Docker host?
-- [ ] Biết `expose` không phải firewall và `ports` là publish host?
-- [ ] Biết `internal` không thay security gateway/auth/daemon permissions?
-- [ ] Biết `depends_on service_healthy` chỉ hỗ trợ thứ tự khởi chạy, không tự chữa mọi runtime outage?
-- [ ] Biết hai bridge networks **không phải multi-host overlay**?
-- [ ] Chỉ dọn đúng Compose resources, không prune ngoài phạm vi?
+- [ ] Distinguished service name, network alias, container hostname, container IP, and host port?
+- [ ] Understands `127.0.0.1` inside each container differs from Docker host loopback?
+- [ ] Understands `expose` is not a firewall and `ports` publishes to the host?
+- [ ] Understands `internal` does not replace gateway security, auth, or daemon access control?
+- [ ] Understands `depends_on service_healthy` only orders startup and does not cure later outages?
+- [ ] Understands two bridge networks are **not a multi-host overlay**?
+- [ ] Cleaned up only exact Compose resources without broad pruning?
 
-## 23. Câu hỏi và bài tập tự kiểm tra
+## 23. Self-Test Questions and Exercises
 
-**Câu 1.** Trong lab, `front` và `back` dùng Docker network driver nào? Đây có phải overlay multi-host không?
+**Question 1.** In this lab, which Docker network driver do `front` and `back` use? Is this a multi-host overlay?
 
-**Câu 2.** Bốn Compose services là gì? Service nào tham gia cả hai networks?
+**Question 2.** What are the four Compose services? Which service attaches to both networks?
 
-**Câu 3.** Vì sao `front-client` phân giải được `gateway` nhưng bình thường không phân giải được `api` bằng Docker service DNS?
+**Question 3.** Why can `front-client` resolve `gateway` yet normally cannot resolve `api` via Docker service DNS?
 
-**Câu 4.** `back-client` gọi trực tiếp API bằng URL nào?
+**Question 4.** Which URL does `back-client` use to call the API directly?
 
-**Câu 5.** `front-client` gọi backend gián tiếp qua URL nào? Ai tạo HTTP connection thứ hai?
+**Question 5.** Which URL does `front-client` use to call the backend indirectly? Who opens the second HTTP connection?
 
-**Câu 6.** Tại sao backend `api` không cần có `ports: "8000:8000"`?
+**Question 6.** Why doesn't the backend `api` need `ports: "8000:8000"`?
 
-**Câu 7.** `EXPOSE 8000` hoặc `expose: ["8000"]` có phải Docker firewall cho port 8000 không?
+**Question 7.** Is `EXPOSE 8000` or `expose: ["8000"]` a Docker firewall for port 8000?
 
-**Câu 8.** Khi gọi Nginx từ `front-client`, dùng `gateway:80` hay `gateway:18088`? Vì sao?
+**Question 8.** When calling Nginx from `front-client`, do you use `gateway:80` or `gateway:18088`? Why?
 
-**Câu 9.** `127.0.0.1` trong `front-client` có phải loopback của Docker host không?
+**Question 9.** Is `127.0.0.1` inside `front-client` the Docker host's loopback?
 
-**Câu 10.** Tên `backend-api` được khai báo ở đâu và có hiệu lực với những services nào?
+**Question 10.** Where is `backend-api` declared and which services can use it?
 
-**Câu 11.** Nếu hai services cùng khai báo alias `backend-api` trên một network, điều gì có thể xảy ra?
+**Question 11.** What can happen if two services declare the same alias `backend-api` on one network?
 
-**Câu 12.** `internal: true` trên `back` hỗ trợ điều gì? Có tự chặn `gateway` gọi API không?
+**Question 12.** What does `internal: true` on `back` provide? Does it block `gateway` from calling `api`?
 
-**Câu 13.** Vì sao không xem `internal: true` là cơ chế xác thực người dùng?
+**Question 13.** Why shouldn't `internal: true` be treated as user authentication?
 
-**Câu 14.** Service `gateway` có hai IP addresses khác nhau là lỗi hay hành vi bình thường?
+**Question 14.** Is `gateway` having two different IP addresses an error or normal behavior?
 
-**Câu 15.** Vì sao IP của `api` có thể đổi sau `docker compose up --force-recreate api` nhưng tên `api` vẫn dùng được?
+**Question 15.** Why can `api`'s IP change after `docker compose up --force-recreate api` while the name `api` still works?
 
-**Câu 16.** Có được bảo đảm container IP luôn đổi sau mỗi recreate không?
+**Question 16.** Is the container IP guaranteed to change on every recreation?
 
-**Câu 17.** Docker embedded DNS thường xuất hiện với nameserver nào trong container trên user-defined network?
+**Question 17.** Which nameserver address normally appears in `/etc/resolv.conf` inside containers on a user-defined network?
 
-**Câu 18.** Vì sao Docker embedded DNS không làm `http://api:8000` tự hoạt động trong host browser?
+**Question 18.** Why doesn't Docker embedded DNS make `http://api:8000` automatically work in a host browser?
 
-**Câu 19.** Nêu hai lý do `nslookup api` thành công nhưng HTTP `api:8000` vẫn thất bại.
+**Question 19.** Give two reasons `nslookup api` can succeed while HTTP `api:8000` still fails.
 
-**Câu 20.** `api` chỉ bind `127.0.0.1:8000` bên trong container. Vì sao `back-client` kết nối thất bại?
+**Question 20.** `api` binds only `127.0.0.1:8000` inside the container. Why does `back-client` fail to connect?
 
-**Câu 21.** Tại sao API healthcheck nội bộ có thể healthy khi Nginx vẫn trả 502?
+**Question 21.** Why can the internal API healthcheck report healthy while Nginx returns 502?
 
-**Câu 22.** `depends_on: condition: service_healthy` giải quyết điều gì, và không tự giải quyết điều gì?
+**Question 22.** What does `depends_on: condition: service_healthy` solve, and what does it not solve?
 
-**Câu 23.** Tại sao Nginx cần cơ chế DNS re-resolution khi API container bị recreate?
+**Question 23.** Why does Nginx need a DNS re-resolution mechanism when the API container is recreated?
 
-**Câu 24.** Lệnh nào giúp kiểm tra API có thật sự kết nối vào `back` network? Lệnh nào xem Docker network internal flag?
+**Question 24.** Which command checks whether `api` is truly connected to `back`? Which command checks a Docker network's `internal` flag?
 
-**Câu 25.** Cần dùng `docker compose exec` hay `docker compose run` khi test từ container `front-client` đang hoạt động?
+**Question 25.** Should you use `docker compose exec` or `docker compose run` when testing from an already running `front-client` container?
 
-**Câu 26.** Vì sao kết quả âm tính từ `front-client` tới `api:8000` quan trọng bằng kết quả dương tính tới `gateway`?
+**Question 26.** Why is the negative result from `front-client` to `api:8000` just as important as the positive result to `gateway`?
 
-**Câu 27.** Nếu `front-client` bắt đầu gọi trực tiếp `api` được sau khi thêm một Compose override file, cần kiểm tra điều gì?
+**Question 27.** If `front-client` suddenly reaches `api` directly after adding a Compose override file, what should you inspect?
 
-**Câu 28.** `docker compose config --quiet` có chứng minh container có thể truy cập Internet hoặc API không?
+**Question 28.** Does `docker compose config --quiet` prove containers can reach the Internet or the API?
 
-**Câu 29.** Vì sao `docker network ls` trên host có thêm `bridge`, `host`, `none` không có nghĩa project tạo hơn hai mạng?
+**Question 29.** Why doesn't seeing `bridge`, `host`, and `none` in `docker network ls` mean the project created more than two networks?
 
-**Câu 30.** Lệnh `docker compose port api 8000` có thể báo không có mapping. Có phải API bị lỗi không?
+**Question 30.** `docker compose port api 8000` may report no mapping. Is the API broken?
 
-**Câu 31.** Hai trường trong JSON API giúp xác định đã recreate đúng process và đã đi qua Nginx?
+**Question 31.** Which two JSON API fields help verify that the process was recreated and that traffic passed through Nginx?
 
-**Câu 32.** Có nên tin `X-Forwarded-For` làm identity xác thực nếu không có trusted proxy policy?
+**Question 32.** Should you trust `X-Forwarded-For` as authenticated identity without a trusted-proxy policy?
 
-**Câu 33.** Nếu Nginx mất network `back`, còn API vẫn healthy và back-client tới API được, fault nằm ở tầng nào?
+**Question 33.** If Nginx loses the `back` network while `api` stays healthy and `back-client` reaches `api`, at which layer is the fault?
 
-**Câu 34.** Vì sao trong production phải có authentication/authorization ngay cả khi API chỉ nằm trên back network?
+**Question 34.** Why does production still require authentication/authorization even when `api` sits solely on `back`?
 
-**Câu 35.** Chạy `docker compose down` có mặc định xóa image đã build `e2e008-api:lab` không? Có nên dùng `docker system prune` để dọn lab không?
+**Question 35.** Does `docker compose down` delete the built `e2e008-api:lab` image by default? Should you use `docker system prune` to clean up the lab?
 
-**Câu 36.** Nếu user thay `name: e2e008-netlab` thành tên khác, Docker network names và câu lệnh inspect cần đổi ra sao?
+**Question 36.** If a user changes `name: e2e008-netlab` to another name, how do Docker network names and inspect commands change?
 
-**Câu 37.** Một file `nginx/default.conf` đã sửa trên host nhưng Nginx vẫn dùng cấu hình cũ. Giải thích.
+**Question 37.** `nginx/default.conf` was edited on the host yet Nginx still uses the old config. Explain.
 
-**Câu 38.** Nếu Nginx log `status=502 upstream_status=-`, có thể kết luận chỉ là DNS failure không? Nên kiểm tra thêm gì?
+**Question 38.** If Nginx logs `status=502 upstream_status=-`, can you conclude it is solely a DNS failure? What else should you check?
 
-**Câu 39.** Tại sao tạo hai bridge networks trên một Docker Engine không cung cấp fault tolerance/multi-host scheduling?
+**Question 39.** Why doesn't creating two bridge networks on a single Docker Engine provide fault tolerance or multi-host scheduling?
 
-**Câu 40.** Hãy thiết kế một bảng bằng chứng chứng minh đồng thời: số mạng, membership, DNS scope, HTTP connectivity, API recreate và cleanup.
+**Question 40.** Design an evidence table simultaneously proving network count, membership, DNS scope, HTTP connectivity, API recreation, and cleanup.
 
-### Gợi ý đáp án
+### Guided answers
 
-1. Cả front/back dùng `bridge` của một Docker Engine, không phải Swarm overlay multi-host.
-2. `api`, `gateway`, `front-client` và `back-client`; gateway tham gia cả front/back.
-3. Gateway có endpoint front, API chỉ có endpoint back; Docker service DNS scoped theo networks.
-4. `http://api:8000` hoặc `http://backend-api:8000` trên back.
-5. `http://gateway:80`; Nginx gateway tạo HTTP connection thứ hai tới `api:8000`.
-6. Containers cùng back có thể giao tiếp bằng container port, không cần publish ra host.
-7. Không. `EXPOSE`/`expose` mô tả port, không là access-control firewall rule.
-8. `gateway:80`; `18088` là published **host** port.
-9. Không. Mỗi container có network namespace/loopback riêng, trừ trường hợp cấu hình đặc biệt.
-10. Alias được khai báo dưới `api.networks.back.aliases`, có hiệu lực cho containers có back network chung.
-11. Docker DNS có thể trả không xác định đúng endpoint/app mong muốn; nên tránh trùng alias thiếu kiểm soát.
-12. Hạn chế external connectivity của back-only endpoints; gateway vẫn giao tiếp nội bộ với API qua back.
-13. Nó là network attribute, không cấp danh tính hay quyền trên HTTP API; gateway/proxy vẫn có thể chuyển yêu cầu.
-14. Bình thường. Gateway có interface/IP riêng trên front và back; DNS trả kết quả theo scope.
-15. Service name là một logical DNS endpoint; Docker cập nhật khi service container/network endpoint được tái tạo.
-16. Không. Docker IPAM có thể cấp lại cùng địa chỉ, nhưng ID/process vẫn đổi.
-17. Thường là `127.0.0.11` trong container namespace trên user-defined networks.
-18. Host không tự dùng Docker embedded DNS của container; test host qua published loopback port.
-19. API chỉ bind loopback, listener sai port, app crash, firewall/network/health lỗi hoặc service not ready.
-20. Gateway/back-client kết nối tới API endpoint IP trên back, không phải `127.0.0.1` của container API.
-21. Healthcheck chạy inside API container có thể gọi loopback thành công; không chứng minh remote namespace connectivity.
-22. Giúp trì hoãn startup gateway cho tới lúc API healthy; không tự quản lý mọi outage hoặc hot reload DNS.
-23. API IP có thể đổi khi recreate; static cached upstream có thể stale, nên cần re-resolution/retry/availability.
-24. `docker network inspect e2e008-netlab_back` xem attached endpoints; `--format '{{.Internal}}'` xem flag.
-25. `exec` chạy lệnh trong container đang hoạt động; `run` tạo one-off container khác, cũng có thể dùng để test nhưng lifecycle khác.
-26. Positive chứng minh một đường hoạt động; negative chứng minh không có direct API access theo topology mong muốn.
-27. Đọc resolved `docker compose config` của tất cả file, network membership, aliases, DNS results và proxy paths.
-28. Không. Chỉ kiểm Compose model, chưa kiểm runtime DNS/TCP/HTTP/egress.
-29. Đây là built-in Docker networks của Engine, không thuộc Compose project label.
-30. Không. API không publish host port là đúng thiết kế; back-client vẫn gọi container port 8000.
-31. `instance_id` đổi sau recreate; `x_request_id` và `x_forwarded_for` hỗ trợ chứng minh đường Nginx proxy.
-32. Không. Headers client có thể spoof; cần trusted proxy/identity policy.
-33. Lỗi ở gateway-back membership/service discovery hoặc Nginx upstream, không phải API listener theo bằng chứng đã có.
-34. Gateway là application-layer bridge; network scope không thay authorization, secret protection, route policy hoặc Docker API security.
-35. Không mặc định xóa image; không dùng prune phạm vi rộng, chỉ cleanup Compose resources và optional đúng image lab.
-36. Tên networks thường đổi thành `<new-project>_front` và `<new-project>_back`; luôn lấy tên thực từ network list/project labels.
-37. Bind mount file thay đổi không buộc Nginx tự reload config; cần syntax check rồi reload/recreate trên môi trường được phép.
-38. Không. Có thể là DNS/network/upstream TCP/port/process; kiểm Nginx error log, `nslookup`, API direct probe và membership.
-39. Bridge networks thuộc một host Engine, không tự tạo hosts, manager scheduler hoặc replicated storage.
-40. Ghi `docker compose config`, `network ls/inspect`, positive/negative `nslookup/wget`, IDs trước/sau recreate, request IDs và status cleanup.
+1. Both `front` and `back` use `bridge` on one Docker Engine, not a multi-host Swarm overlay.
+2. `api`, `gateway`, `front-client`, and `back-client`; `gateway` joins both `front` and `back`.
+3. `gateway` has an endpoint on `front`, whereas `api` only has an endpoint on `back`; Docker service DNS is scoped per network.
+4. `http://api:8000` or `http://backend-api:8000` on `back`.
+5. `http://gateway:80`; the Nginx gateway opens the second HTTP connection to `api:8000`.
+6. Containers sharing `back` communicate via container ports without publishing to the host.
+7. No. `EXPOSE`/`expose` documents ports; it is not an access-control firewall rule.
+8. `gateway:80`; `18088` is the published **host** port.
+9. No. Each container has its own network namespace/loopback unless configured otherwise.
+10. Declared under `api.networks.back.aliases`; active for containers sharing the `back` network.
+11. Docker DNS can return an ambiguous endpoint/app; avoid uncontrolled duplicate aliases.
+12. Restricts external connectivity of `back`-only endpoints; `gateway` still reaches `api` internally over `back`.
+13. It is a network attribute, not HTTP identity or authorization; `gateway`/proxies can still forward requests.
+14. Normal. `gateway` has separate interfaces/IPs on `front` and `back`; DNS answers per caller scope.
+15. The service name is a logical DNS endpoint; Docker updates it when the service container/network endpoint is recreated.
+16. No. Docker IPAM may reuse the same IP, though container ID and process still change.
+17. Typically `127.0.0.11` in the container namespace on user-defined networks.
+18. The host does not automatically use containers' Docker embedded DNS; host tests go through the published loopback port.
+19. API bound only to loopback, listener on wrong port, crashed app, firewall/network/health failure, or service not ready.
+20. `gateway` and `back-client` connect to `api`'s endpoint IP on `back`, not `api`'s internal `127.0.0.1`.
+21. An in-container healthcheck hits loopback inside `api`, which does not prove cross-namespace connectivity.
+22. Delays `gateway` startup until `api` is healthy; does not handle later outages or live DNS reloads.
+23. `api`'s IP can shift on recreation; a static cached upstream can go stale, needing re-resolution/retries/availability.
+24. `docker network inspect e2e008-netlab_back` checks attached endpoints; `--format '{{.Internal}}'` checks the flag.
+25. `exec` runs a command inside the running container; `run` creates a separate one-off container with a different lifecycle.
+26. Positive tests prove the allowed path works; negative tests prove direct API access is absent per topology.
+27. Inspect resolved `docker compose config` across all files, network memberships, aliases, DNS outputs, and proxy paths.
+28. No. It checks only the Compose model, not runtime DNS/TCP/HTTP/egress.
+29. Those are built-in Docker Engine networks without the Compose project label.
+30. No. Not publishing a host port on `api` is by design; `back-client` calls container port 8000.
+31. `instance_id` changes after recreate; `x_request_id` and `x_forwarded_for` help verify the Nginx proxy path.
+32. No. Clients can spoof headers; a trusted-proxy/identity policy is required.
+33. The fault is in `gateway`-`back` membership/service discovery or Nginx upstream, not the API listener given the evidence.
+34. `gateway` is an application-layer bridge; network scope does not replace authorization, secret protection, route policies, or Docker API security.
+35. It does not delete the image by default; never use broad prunes—clean only Compose resources and optionally the exact lab image.
+36. Network names typically change to `<new-project>_front` and `<new-project>_back`; always pull actual names from `network ls`/project labels.
+37. Editing a bind-mounted file does not force Nginx to auto-reload config; run syntax check then reload/recreate in authorized environments.
+38. No. It could be DNS, network, upstream TCP, port, or process failure; check Nginx error logs, `nslookup`, direct API probes, and membership.
+39. Bridge networks belong to a single Engine host and provide neither multi-host scheduling nor replicated storage.
+40. Record `docker compose config`, `network ls/inspect`, positive/negative `nslookup/wget`, pre/post-recreate IDs, request IDs, and cleanup status.
 
-## 24. Tóm tắt bài thực hành trong một bảng
+## 24. Lab Summary in One Table
 
-| Thành phần | Phạm vi truy cập | Lệnh chứng minh | Kết quả đúng |
+| Component | Access scope | Verification command | Expected result |
 | --- | --- | --- | --- |
-| `front` | `gateway`, `front-client` | `docker network inspect ..._front` | Chỉ endpoints front |
-| `back` | `gateway`, `api`, `back-client` | `docker network inspect ..._back` | Chỉ endpoints back, internal |
-| `gateway` | Front và back | `docker inspect gateway ID` | Hai network attachments |
-| `api` | Chỉ back | `docker inspect api ID` | Một network attachment, port 8000 nội bộ |
-| `api` service DNS | Back network | `back-client nslookup api` | Resolve đúng API endpoint |
-| `backend-api` alias | Back network | `back-client nslookup backend-api` | Resolve tới API |
-| `front-client → api` | Không có direct route theo model | Negative `wget` | FAIL kỳ vọng |
-| `front-client → gateway → api` | Reverse proxy được phép | `wget gateway/whoami` + logs | PASS, body từ API |
+| `front` | `gateway`, `front-client` | `docker network inspect ..._front` | Only `front` endpoints |
+| `back` | `gateway`, `api`, `back-client` | `docker network inspect ..._back` | Only `back` endpoints, `internal=true` |
+| `gateway` | `front` and `back` | `docker inspect gateway ID` | Two network attachments |
+| `api` | `back` only | `docker inspect api ID` | Single network attachment, internal port 8000 |
+| `api` service DNS | `back` network | `back-client nslookup api` | Resolves to API endpoint |
+| `backend-api` alias | `back` network | `back-client nslookup backend-api` | Resolves to API |
+| `front-client → api` | No direct route in model | Negative `wget` | Expected FAIL |
+| `front-client → gateway → api` | Allowed reverse proxy | `wget gateway/whoami` + logs | PASS, body from API |
 | Host → gateway | Published loopback 18088 | `curl 127.0.0.1:18088` | PASS |
-| Recreate API | Endpoint có thể thay | `force-recreate`, `nslookup` lại | ID đổi, service DNS vẫn dùng |
+| Recreate API | Endpoint may change | `force-recreate`, repeat `nslookup` | ID changes, service DNS still works |
 
-**Đáp án cốt lõi của đề bài:** Muốn tạo hai mạng và kiểm tra giao tiếp theo tên dịch vụ, phải chứng minh **network membership + service DNS + container port + application behavior**. Việc một response HTTP trả 200 **không đủ** nếu không biết nguồn/đích nằm ở mạng nào và có đường truy cập ngoài ý muốn hay không.
+**Core answer to the prompt:** To create two networks and verify communication by service name, you must prove **network membership + service DNS + container port + application behavior**. An HTTP 200 response alone is **insufficient** if you do not know which networks source and target sit on and whether unintended direct paths exist.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Tài liệu chính thức giúp đối chiếu behavior khi Docker Engine/Compose hoặc image Nginx thay đổi theo phiên bản:
-
-- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): mạng mặc định, service discovery, IP có thể đổi khi update và service name.
+- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): default networks, service discovery, changing IPs on update, and service names.
 - [Docker Docs — Compose file networks reference](https://docs.docker.com/reference/compose-file/networks/): `driver`, `internal`, `external`, `name`, network definitions.
-- [Docker Docs — Compose file services reference](https://docs.docker.com/reference/compose-file/services/): `networks`, aliases, `ports`, `expose`, `depends_on` và healthcheck.
-- [Docker Docs — Docker Engine networking overview](https://docs.docker.com/engine/network/): container networks, published ports, DNS và network drivers.
-- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): user-defined bridge networks và embedded DNS behavior.
-- [Docker Docs — Networking driver overview](https://docs.docker.com/engine/network/drivers/): bridge, host, none, overlay và phạm vi sử dụng.
-- [Docker Docs — Docker network inspect](https://docs.docker.com/reference/cli/docker/network/inspect/): `Internal`, `Containers`, IPAM và network endpoints.
-- [Docker Docs — Docker network connect](https://docs.docker.com/reference/cli/docker/network/connect/): attach endpoints, scoped aliases và ảnh hưởng runtime.
-- [Docker Docs — Docker Compose config](https://docs.docker.com/reference/cli/docker/compose/config/): resolved model và validation.
-- [Docker Docs — Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/): build/start/recreate và service dependencies.
-- [Docker Docs — Docker Compose exec](https://docs.docker.com/reference/cli/docker/compose/exec/): chạy diagnostics bên trong service container hiện có.
-- [Docker Docs — Docker Compose run](https://docs.docker.com/reference/cli/docker/compose/run/): one-off service containers, khác lifecycle `exec`.
-- [Docker Docs — Docker Compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/): trạng thái services/containers, ports và health.
-- [Docker Docs — Docker Compose port](https://docs.docker.com/reference/cli/docker/compose/port/): host mapping cho published service port.
-- [Docker Docs — Docker Compose down](https://docs.docker.com/reference/cli/docker/compose/down/): cleanup project containers/networks và scope của volumes.
-- [Docker Docs — Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/): published ports, Docker firewall rules và hạn chế network exposure.
+- [Docker Docs — Compose file services reference](https://docs.docker.com/reference/compose-file/services/): `networks`, aliases, `ports`, `expose`, `depends_on`, and healthchecks.
+- [Docker Docs — Docker Engine networking overview](https://docs.docker.com/engine/network/): container networks, published ports, DNS, and network drivers.
+- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): user-defined bridge networks and embedded DNS behavior.
+- [Docker Docs — Networking driver overview](https://docs.docker.com/engine/network/drivers/): bridge, host, none, overlay, and usage scope.
+- [Docker Docs — Docker network inspect](https://docs.docker.com/reference/cli/docker/network/inspect/): `Internal`, `Containers`, IPAM, and network endpoints.
+- [Docker Docs — Docker network connect](https://docs.docker.com/reference/cli/docker/network/connect/): attaching endpoints, scoped aliases, and runtime effects.
+- [Docker Docs — Docker Compose config](https://docs.docker.com/reference/cli/docker/compose/config/): resolved model and validation.
+- [Docker Docs — Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/): building/starting/recreating and service dependencies.
+- [Docker Docs — Docker Compose exec](https://docs.docker.com/reference/cli/docker/compose/exec/): running diagnostics inside an existing service container.
+- [Docker Docs — Docker Compose run](https://docs.docker.com/reference/cli/docker/compose/run/): one-off service containers, distinct from `exec` lifecycle.
+- [Docker Docs — Docker Compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/): service/container states, ports, and health.
+- [Docker Docs — Docker Compose port](https://docs.docker.com/reference/cli/docker/compose/port/): host mapping for a published service port.
+- [Docker Docs — Docker Compose down](https://docs.docker.com/reference/cli/docker/compose/down/): cleaning project containers/networks and volume scope.
+- [Docker Docs — Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/): published ports, Docker firewall rules, and limiting exposure.
 - [Nginx Docs — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): `proxy_pass`, proxy headers, timeouts.
-- [Nginx Docs — HTTP core resolver](https://nginx.org/en/docs/http/ngx_http_core_module.html#resolver): DNS resolver configuration và caching trong reverse proxy.
-- [Python Docs — http.server](https://docs.python.org/3/library/http.server.html): HTTP server thư viện chuẩn dùng trong demo.
+- [Nginx Docs — HTTP core resolver](https://nginx.org/en/docs/http/ngx_http_core_module.html#resolver): DNS resolver config and caching in reverse proxies.
+- [Python Docs — http.server](https://docs.python.org/3/library/http.server.html): standard-library HTTP server used in the demo.
 
-**Kết luận:** Bài thực hành đã thiết kế **hai mạng Docker Compose tách biệt**: `front` chứa client và gateway, `back` chứa API, backend client và gateway; `gateway` có hai interfaces để thực hiện reverse proxy qua đúng service DNS `api:8000`. Tên `api` và alias `backend-api` có **phạm vi network**, không phải host DNS; container IP có thể đổi sau recreation nên không nên hard-code. Một topology đúng phải có cả **positive tests** (đường qua gateway và đường nội bộ back thành công) lẫn **negative tests** (front không gọi API trực tiếp), kèm inspect/logs, kiểm chứng sau recreate và cleanup an toàn. Cuối cùng, **network segmentation là một lớp thiết kế kết nối, không thay thế authentication, authorization, TLS, Docker daemon security hay backup**.
-
-
-
-
-
-
-
-
+**Conclusion:** This lab built **two isolated Docker Compose networks**: `front` holding the client and gateway, and `back` holding the API, backend client, and gateway; `gateway` holds two interfaces to reverse-proxy to `api:8000` via service DNS. The name `api` and alias `backend-api` are **network-scoped**, not host DNS; container IPs can shift on recreation, so avoid hardcoding them. A verified topology requires both **positive tests** (proxied gateway path and internal backend path succeed) and **negative tests** (`front` cannot reach `api` directly), backed by inspect/logs, post-recreate checks, and scoped cleanup. Finally, **network segmentation is a connectivity layer—it does not replace authentication, authorization, TLS, Docker daemon security, or backups**.

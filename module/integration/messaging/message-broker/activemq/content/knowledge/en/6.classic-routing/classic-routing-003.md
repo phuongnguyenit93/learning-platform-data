@@ -1,12 +1,12 @@
-# Wildcard của Classic và phạm vi áp dụng
+# Classic wildcards and scope of application
 
-> **Chương:** Định tuyến Classic  
-> **Hệ thống:** Apache ActiveMQ **Classic**, dùng JMS với queue, topic và các quy tắc destination trên broker.  
-> **Mục tiêu:** Đọc đúng mẫu `*` và `>`, áp dụng vào consumer, chính sách destination và phân quyền; nhận biết trường hợp wildcard **không** phải là cơ chế định tuyến/fan-out của producer.
+> **Chapter:** Classic Routing  
+> **System:** Apache ActiveMQ **Classic**, using JMS with queues, topics, and destination rules on the broker.  
+> **Goal:** Correctly interpret `*` and `>` patterns, apply them to consumers, destination policies, and authorization; recognize cases where wildcards are **not** a producer routing/fan-out mechanism.
 
-## 1. Tình huống cần wildcard
+## 1. Scenarios where wildcards are needed
 
-Một hệ thống phát sự kiện lên các topic cụ thể:
+A system publishes events to specific topics:
 
 ```text
 orders.eu.created
@@ -17,13 +17,13 @@ orders.vn.paid
 payments.eu.completed
 ```
 
-Dịch vụ kiểm toán cần nhận sự kiện **tạo đơn** từ mọi vùng, còn dịch vụ phân tích muốn nhận **mọi** loại sự kiện của miền `orders`. Thay vì tạo một subscription thủ công cho từng topic rồi cập nhật mã mỗi khi có vùng mới, ActiveMQ Classic cho phép consumer đăng ký một **mẫu tên destination**:
+The audit service needs **order-created** events from all regions, while the analytics service wants **all** event types in the `orders` domain. Instead of manually creating a subscription for every topic and updating code whenever a new region appears, ActiveMQ Classic allows a consumer to subscribe using a **destination name pattern**:
 
-- `orders.*.created`: nhận sự kiện `created` có đúng **một cấp** giữa `orders` và `created`.
-- `orders.>`: nhận các destination con thuộc namespace `orders` ở **nhiều cấp**.
-- `>`: mẫu rất rộng, dùng để khớp mọi namespace phù hợp; nên tránh trong ứng dụng nghiệp vụ vì rủi ro nhận dữ liệu ngoài ý muốn.
+- `orders.*.created`: receives `created` events with exactly **one level** between `orders` and `created`.
+- `orders.>`: receives sub-destinations under the `orders` namespace across **multiple levels**.
+- `>`: a very broad pattern matching any eligible namespace; avoid in business applications due to the risk of receiving unintended data.
 
-Đây là **wildcard destination** của ActiveMQ Classic. Nó khác hẳn việc gửi message đến một topic cụ thể, lọc bằng JMS selector, hay dùng hàng đợi để chia việc giữa nhiều worker.
+This is ActiveMQ Classic's **destination wildcard** feature. It is fundamentally different from sending messages to a concrete topic, filtering via JMS selectors, or using a queue to distribute work among multiple workers.
 
 ```mermaid
 flowchart LR
@@ -37,32 +37,32 @@ flowchart LR
     E3 --> B
 ```
 
-Hình trên minh họa **sự khớp tên destination**: subscriber A và B là hai subscription khác nhau, nên một message trên `orders.eu.created` có thể được giao cho **cả hai**. Wildcard không biến topic thành queue và không làm hai subscriber cùng nhau chia một subscription.
+The diagram illustrates **destination name matching**: subscribers A and B are two distinct subscriptions, so a message on `orders.eu.created` can be delivered to **both**. Wildcards do not turn a topic into a queue, nor do they cause two subscribers to share a single subscription.
 
-## 2. Cú pháp: dấu chấm, `*` và `>`
+## 2. Syntax: dots, `*`, and `>`
 
-Classic xem tên destination như các đoạn (*segment*) ngăn bởi dấu chấm `.`:
+Classic treats destination names as *segments* separated by dots `.`:
 
 ```text
 orders . eu . created
   ^      ^       ^
-đoạn 1  đoạn 2  đoạn 3
+seg 1  seg 2   seg 3
 ```
 
-| Ký hiệu | Cách hiểu trong mẫu Classic | Ví dụ |
+| Symbol | Interpretation in Classic patterns | Example |
 | --- | --- | --- |
-| `.` | Phân cách các cấp tên | `orders.eu.created` có 3 segment |
-| `*` | Khớp **đúng một segment** | `orders.*.created` khớp `orders.eu.created` |
-| `>` | Khớp **phần hậu tố nhiều cấp**; thường dùng ở **cuối mẫu** | `orders.>` khớp `orders.eu.created` và `orders.eu.created.audit` |
-| Tên thông thường | Khớp segment tương ứng chính xác | `orders.*.created` không khớp `payments.eu.created` |
+| `.` | Separates name hierarchy levels | `orders.eu.created` has 3 segments |
+| `*` | Matches **exactly one segment** | `orders.*.created` matches `orders.eu.created` |
+| `>` | Matches **a multi-level suffix**; typically used at the **end of a pattern** | `orders.>` matches `orders.eu.created` and `orders.eu.created.audit` |
+| Literal name | Matches the corresponding segment exactly | `orders.*.created` does not match `payments.eu.created` |
 
-Không dùng `**`, `?`, `%`, `#` hoặc biểu thức chính quy để thay cho hai wildcard trên: đó là cú pháp của hệ thống khác hoặc của cơ chế lọc khác. Tên destination và pattern **phân biệt chữ hoa/chữ thường**; `Orders.EU.Created` và `orders.eu.created` phải được coi là hai tên khác nhau.
+Do not substitute `**`, `?`, `%`, `#`, or regular expressions for these two wildcards: those belong to other systems or filtering mechanisms. Destination names and patterns are **case-sensitive**; `Orders.EU.Created` and `orders.eu.created` must be treated as two distinct names.
 
-### 2.1. Bảng đối chiếu thực tế
+### 2.1. Practical matching matrix
 
-Giả sử broker có những topic sau:
+Suppose the broker has the following topics:
 
-| Tên topic | `orders.*` | `orders.*.created` | `orders.>` | `*.eu.created` |
+| Topic name | `orders.*` | `orders.*.created` | `orders.>` | `*.eu.created` |
 | --- | :---: | :---: | :---: | :---: |
 | `orders.eu` | ✓ | – | ✓ | – |
 | `orders.eu.created` | – | ✓ | ✓ | ✓ |
@@ -72,70 +72,70 @@ Giả sử broker có những topic sau:
 | `payments.eu.created` | – | – | – | ✓ |
 | `orders.eu.created.v2` | – | – | ✓ | – |
 
-Điểm quan trọng:
+Key points:
 
-1. `orders.*` chỉ mô tả **hai segment**; nó không có nghĩa “mọi topic bắt đầu bằng orders”.
-2. `orders.*.created` có ba segment, phù hợp khi muốn giới hạn chính xác một tầng region.
-3. `orders.>` bao phủ sâu hơn nhiều; dễ vô tình nhận thêm event mới với schema khác.
-4. `*.eu.created` chỉ buộc segment thứ hai là `eu` và thứ ba là `created`; nó **không** giới hạn miền `orders`.
+1. `orders.*` describes only **two segments**; it does not mean “any topic starting with orders”.
+2. `orders.*.created` has three segments, suitable when restricting to exactly one region level.
+3. `orders.>` matches much more deeply; it can accidentally pull in new events with different schemas.
+4. `*.eu.created` only constrains the second segment to `eu` and the third to `created`; it does **not** restrict the domain to `orders`.
 
-**Lưu ý biên:** Nếu nghiệp vụ có destination gốc `orders` (không có hậu tố), đừng tự suy luận nó chắc chắn được khớp bởi `orders.>` trong mọi biến thể/configuration. Hãy thử riêng trường hợp này trên phiên bản đang dùng, hoặc đăng ký tên `orders` một cách tường minh khi bắt buộc nhận cả gốc.
+**Boundary note:** if your business has a root destination `orders` (with no suffix), do not assume it is guaranteed to match `orders.>` across every variant/configuration. Test that specific case on the exact version in use, or subscribe explicitly to `orders` if receiving the root name is required.
 
-### 2.2. Ví dụ quy ước tên ổn định
+### 2.2. Example of a stable naming convention
 
-Nếu chọn cấu trúc:
+If you choose the structure:
 
 ```text
 <domain>.<schemaVersion>.<region>.<event>
 ```
 
-thì:
+then:
 
-- `orders.v1.*.created`: tạo đơn, schema `v1`, mọi region tại một tầng.
-- `orders.v1.>`: mọi sự kiện của miền orders, schema `v1`.
-- `orders.>`: nhận cả `v1`, `v2` và mọi event/region, chỉ nên dùng khi consumer thật sự có thể xử lý tất cả.
+- `orders.v1.*.created`: order creation, schema `v1`, any single-level region.
+- `orders.v1.>`: all events in the orders domain, schema `v1`.
+- `orders.>`: receives `v1`, `v2`, and all events/regions; use only if the consumer can genuinely handle them all.
 
-Version schema trong tên giúp tránh subscriber cũ âm thầm nhận message không tương thích. Tuy nhiên không cần nhét mọi thuộc tính vào destination name: thông tin nghiệp vụ chi tiết thường thích hợp hơn trong body/header và JMS selector.
+Putting the schema version in the name prevents older subscribers from silently receiving incompatible messages. However, you do not need to cram every attribute into destination names: detailed business fields usually belong in message bodies/headers and JMS selectors.
 
-## 3. Wildcard áp dụng ở đâu?
+## 3. Where are wildcards applied?
 
-Cùng mẫu `orders.>` có thể xuất hiện ở các nơi khác nhau nhưng **ý nghĩa thao tác** không giống nhau.
+The same pattern `orders.>` can appear in different places with different **operational meanings**:
 
-| Vị trí | Mẫu được hiểu như thế nào? | Kết quả |
+| Location | How the pattern is interpreted | Result |
 | --- | --- | --- |
-| `Session.createConsumer(session.createTopic("orders.>"))` | **Subscription filter** của consumer | Consumer nhận message từ các topic có tên khớp |
-| `Session.createConsumer(session.createQueue("jobs.*"))` | **Queue destination filter** của consumer, theo hỗ trợ của Classic | Consumer cạnh tranh nhận message trên các queue khớp mẫu |
-| `<policyEntry topic="orders.>">` | **Bộ chọn destination policy** của broker | Cài đặt policy cho các topic khớp, không tự tạo subscriber |
-| `<authorizationEntry queue="jobs.*">` | **Mẫu phân quyền destination** | Quy định nhóm nào có thể read/write/admin với queue khớp |
-| Tên trong cấu hình mạng/virtual destination | Mẫu dành cho **thành phần cấu hình cụ thể** | Hành vi phụ thuộc chức năng đó; không mặc định giống consumer subscription |
+| `Session.createConsumer(session.createTopic("orders.>"))` | Consumer **subscription filter** | Consumer receives messages from topics with matching names |
+| `Session.createConsumer(session.createQueue("jobs.*"))` | Consumer **queue destination filter**, as supported by Classic | Consumer competes for messages across matching queues |
+| `<policyEntry topic="orders.>">` | Broker **destination policy selector** | Applies policies to matching topics; does not create subscribers |
+| `<authorizationEntry queue="jobs.*">` | **Destination permission pattern** | Specifies which groups can read/write/admin matching queues |
+| Name in network/virtual destination config | Pattern for that **specific config component** | Behavior depends on that feature; not identical to consumer subscriptions |
 
-Đặc điểm chung là mẫu làm việc với **tên destination thực tế**, nhưng:
+The common trait is that patterns operate on **actual destination names**, yet:
 
-- Consumer filter quyết định **consumer đăng ký nhận ở đâu**.
-- Policy filter quyết định **cấu hình vận hành nào áp dụng cho destination**.
-- Authorization filter quyết định **ai được phép thao tác**.
-- Network connector hoặc virtual destination có cơ chế routing riêng; chỉ vì tên chứa wildcard không có nghĩa hai tính năng tương đương.
+- A consumer filter determines **where a consumer subscribes**.
+- A policy filter determines **which operational configuration applies to destinations**.
+- An authorization filter determines **who is permitted to perform operations**.
+- Network connectors or virtual destinations have their own routing mechanisms; just because a name contains a wildcard does not make two features equivalent.
 
-### 3.1. Không dùng wildcard làm đích phát một-nhiều
+### 3.1. Do not use wildcards as a one-to-many publish target
 
-Đây là nhầm lẫn phổ biến:
+This is a common misconception:
 
 ```java
-// Không dùng cách này để "gửi vào mọi topic orders".
+// Do not use this to "send to all orders topics".
 producer.send(session.createTopic("orders.>"), message);
 ```
 
-Wildcard trong ví dụ subscriber **không phải** một lệnh yêu cầu broker liệt kê rồi phát đến mọi topic khớp mẫu. Khi producer muốn phát một sự kiện, nên gửi đến **tên topic cụ thể**:
+Wildcards in subscriber examples are **not** a command telling the broker to enumerate and fan out to every matching topic. When a producer wants to publish an event, it should send to a **concrete topic name**:
 
 ```java
 producer.send(session.createTopic("orders.eu.created"), message);
 ```
 
-Broker sau đó phân phối message đến các subscription có filter khớp `orders.eu.created`. Nếu muốn gửi **một bản message đến nhiều destination vật lý** một cách có chủ đích, hãy xem cơ chế riêng của Classic như **composite destinations** hoặc **virtual destinations** và kiểm thử rule tương ứng.
+The broker then delivers the message to subscriptions whose filters match `orders.eu.created`. If you intentionally want to send **one message to multiple physical destinations**, look at Classic's dedicated features such as **composite destinations** or **virtual destinations** and test their specific rules.
 
-### 3.2. Wildcard cũng không thay thế JMS selector
+### 3.2. Wildcards also do not replace JMS selectors
 
-Hai bộ lọc xử lý **hai loại dữ liệu khác nhau**:
+The two filters inspect **two different kinds of data**:
 
 ```java
 Topic topicPattern = session.createTopic("orders.*.created");
@@ -145,24 +145,24 @@ MessageConsumer consumer = session.createConsumer(
 );
 ```
 
-- `orders.*.created` chọn các **tên topic**.
-- `tenant = 'retail' AND schemaVersion = 1` chọn các **message properties** theo cú pháp SQL-92 subset của JMS selector.
-- Một message cần vừa đến từ topic phù hợp, vừa có các property thỏa selector mới được giao cho consumer.
+- `orders.*.created` selects **topic names**.
+- `tenant = 'retail' AND schemaVersion = 1` selects **message properties** using the SQL-92 subset syntax of JMS selectors.
+- A message must both come from a matching topic and satisfy the property selector to be delivered to the consumer.
 
-Không thể thay `orders.*.created` bằng `LIKE` của SQL selector trên tên destination; JMS selector không phải một cách chuẩn để dò wildcard trong tên topic.
+You cannot replace `orders.*.created` with a SQL selector `LIKE` over destination names; JMS selectors are not a standard way to match wildcards in topic names.
 
-## 4. Thực hành JMS: subscriber dùng wildcard topic
+## 4. JMS lab: subscriber using topic wildcards
 
-Để kiểm chứng, dùng **Apache ActiveMQ Classic 5.18.x** (nhánh `javax.jms`) và một broker thử nghiệm đang nghe tại `tcp://localhost:61616`. Mẫu thử:
+To verify, use **Apache ActiveMQ Classic 5.18.x** (`javax.jms` branch) and a test broker listening on `tcp://localhost:61616`. Test plan:
 
-1. Tạo wildcard subscriber **trước khi gửi**.
-2. Gửi hai message vào topic khớp mẫu.
-3. Gửi hai message vào topic không khớp.
-4. Kiểm tra chỉ nhận đúng hai ID mong đợi.
+1. Create a wildcard subscriber **before sending**.
+2. Send two messages to matching topics.
+3. Send two messages to non-matching topics.
+4. Verify only the two expected IDs are received.
 
-Nếu dự án dùng **Classic 6.x**, namespace client là `jakarta.jms`; phải chọn artifact/import đúng nhánh. Cú pháp wildcard của Classic vẫn là phần mở rộng dành cho provider, không phải contract chung của JMS.
+If your project uses **Classic 6.x**, the client namespace is `jakarta.jms`; choose the matching artifact/imports. Classic's wildcard syntax remains a provider extension, not part of the universal JMS contract.
 
-### 4.1. Dependency Maven minh họa
+### 4.1. Illustrative Maven dependency
 
 ```xml
 <dependency>
@@ -172,9 +172,9 @@ Nếu dự án dùng **Classic 6.x**, namespace client là `jakarta.jms`; phải
 </dependency>
 ```
 
-`5.18.3` chỉ là **phiên bản minh họa API**; khi xây dựng hệ thống thật hãy chọn bản Classic đã được kiểm tra bảo mật, tương thích với broker và nền tảng của dự án. Đoạn Java sau sử dụng `javax.jms` và không yêu cầu `JMSContext`.
+`5.18.3` is only an **API illustration version**; in real systems choose a Classic version vetted for security and compatible with your broker and platform. The Java snippet below uses `javax.jms` and does not require `JMSContext`.
 
-### 4.2. Chương trình có thể chạy
+### 4.2. Runnable program
 
 ```java
 import javax.jms.Connection;
@@ -218,7 +218,7 @@ public final class WildcardTopicProbe {
             Session session =
                     connection.createSession(false, Session.AUTO_ACKNOWLEDGE);
 
-            // Namespace riêng mỗi lần chạy để không lẫn message từ lần khác.
+            // Unique namespace per run so messages from different runs do not mix.
             String prefix = "lab." + UUID.randomUUID()
                     .toString().replace("-", "");
 
@@ -226,17 +226,17 @@ public final class WildcardTopicProbe {
                     prefix + ".orders.*.created");
             MessageConsumer subscriber = session.createConsumer(wildcard);
 
-            // Producer anonymous gửi tới các topic cụ thể.
+            // Anonymous producer sending to concrete topics.
             MessageProducer producer = session.createProducer(null);
             producer.setDeliveryMode(DeliveryMode.NON_PERSISTENT);
 
-            // Subscriber phải sẵn sàng trước lúc publish.
+            // Subscriber must be ready before publishing.
             connection.start();
 
             send(session, producer, prefix + ".orders.eu.created", "EU");
             send(session, producer, prefix + ".orders.vn.created", "VN");
 
-            // Hai topic dưới đây không khớp orders.*.created.
+            // These two topics do not match orders.*.created.
             send(session, producer, prefix + ".orders.eu.paid", "PAID");
             send(session, producer,
                     prefix + ".orders.eu.created.audit", "AUDIT");
@@ -246,13 +246,13 @@ public final class WildcardTopicProbe {
                 Message message = subscriber.receive(5_000);
                 if (!(message instanceof TextMessage)) {
                     throw new IllegalStateException(
-                            "Không nhận đủ hai TextMessage");
+                            "Did not receive two TextMessages");
                 }
 
                 String body = ((TextMessage) message).getText();
                 actual.add(body);
                 System.out.println(
-                        "Topic nguồn: " + message.getJMSDestination()
+                        "Source topic: " + message.getJMSDestination()
                         + ", body=" + body);
             }
 
@@ -261,13 +261,13 @@ public final class WildcardTopicProbe {
 
             if (!expected.equals(actual)) {
                 throw new IllegalStateException(
-                        "Sai tập message: " + actual);
+                        "Unexpected message set: " + actual);
             }
 
             Message unexpected = subscriber.receive(750);
             if (unexpected != null) {
                 throw new IllegalStateException(
-                        "Wildcard nhận thừa từ " +
+                        "Wildcard received extra message from " +
                         unexpected.getJMSDestination());
             }
 
@@ -279,21 +279,21 @@ public final class WildcardTopicProbe {
 }
 ```
 
-**Kết quả mong đợi:** thấy `EU`, `VN`, thông báo `PASS` và **không** thấy `PAID` hoặc `AUDIT`. Thứ tự giữa hai topic cụ thể có thể thay đổi; bài thử chỉ so sánh **tập** message. Header `JMSDestination` giúp biết message đến từ topic vật lý nào, rất hữu ích nếu consumer nhận nhiều loại event qua một wildcard.
+**Expected output:** `EU`, `VN`, `PASS`, and **neither** `PAID` nor `AUDIT`. The arrival order between the two concrete topics may vary; the test compares the **set** of messages. The `JMSDestination` header reveals which physical topic the message came from, which is very useful when a consumer handles multiple event types via a single wildcard.
 
-Đây là ví dụ non-durable topic subscriber: message được gửi **trước khi subscriber hoạt động** không phải backlog dành cho subscriber này. Nếu muốn khôi phục sau downtime, phải thiết kế durable subscription đúng cho phiên bản/provider và kiểm thử vòng đời; thêm wildcard vào tên topic **không tự tạo độ bền**.
+This is an example of a non-durable topic subscriber: messages sent **before the subscriber is active** do not become backlog for it. If you need recovery across downtime, design durable subscriptions appropriate for your version/provider and test their lifecycle; adding a wildcard to a topic name **does not create durability**.
 
-**Khi thực hành:** cần broker đã khởi động, quyền read topic khớp mẫu và quyền write/admin phù hợp đối với topic publish. Nếu broker tắt chức năng tự tạo destination, phải chuẩn bị các destination thử nghiệm trước; chỉ với mã Java thì chưa đủ. Demo dùng namespace ngẫu nhiên và không viết vào topic nghiệp vụ.
+**When running the lab:** you need a running broker, read permission on matching topics, and appropriate write/admin permission on published topics. If auto-create destinations is disabled on the broker, pre-provision the test destinations; Java code alone will not suffice. The demo uses a random namespace and does not write to business topics.
 
-### 4.3. Vì sao tạo subscriber trước producer?
+### 4.3. Why create the subscriber before the producer?
 
-Các topic ở ví dụ đều có thể mới hoàn toàn. Đăng ký wildcard trước rồi publish kiểm chứng rằng consumer không phải “liệt kê cứng những topic hiện có”. Trên hệ thống thật, tình huống xuất hiện **topic mới sau khi subscriber đã đăng ký** cần được thử trong phiên bản broker, client, topology và security hiện hành; theo dõi consumer count/advisory nếu kết quả khác mong đợi.
+All topics in the example can be brand new. Subscribing with a wildcard first and then publishing proves the consumer does not “hardcode a list of existing topics”. In real systems, the case where a **new topic appears after the subscriber has already subscribed** should be tested against your exact broker, client, topology, and security setup; check consumer counts/advisories if results differ from expectations.
 
-Một subscriber ngắt kết nối rồi kết nối lại là tình huống khác: khoảng thời gian offline của **non-durable** subscriber không được bảo vệ bởi wildcard. Nếu luồng sự kiện quan trọng, đừng coi wildcard là giải pháp thay thế durable subscription, queue backlog, retry hay DLQ.
+A subscriber disconnecting and reconnecting is a different scenario: offline periods for a **non-durable** subscriber are not protected by wildcards. For critical event streams, never treat wildcards as a replacement for durable subscriptions, queue backlogs, retries, or DLQs.
 
-## 5. Wildcard với queue: một consumer có thể khớp nhiều hàng đợi
+## 5. Wildcards with queues: one consumer can match multiple queues
 
-Ví dụ các queue:
+Example queues:
 
 ```text
 jobs.email.high
@@ -302,21 +302,21 @@ jobs.push.high
 jobs.email.retry.delayed
 ```
 
-Mẫu `jobs.email.*` khớp `jobs.email.high` và `jobs.email.low`, không khớp `jobs.push.high` hoặc `jobs.email.retry.delayed`.
+The pattern `jobs.email.*` matches `jobs.email.high` and `jobs.email.low`, and does not match `jobs.push.high` or `jobs.email.retry.delayed`.
 
-Trong ActiveMQ Classic, consumer có thể tạo bằng destination queue pattern:
+In ActiveMQ Classic, a consumer can be created using a queue destination pattern:
 
 ```java
-// ActiveMQ Classic client (javax.jms), đoạn mã nằm trong một Session.
+// ActiveMQ Classic client (javax.jms), snippet within a Session.
 javax.jms.Queue queuePattern =
         session.createQueue("jobs.email.*");
 MessageConsumer emailWorker =
         session.createConsumer(queuePattern);
 ```
 
-**Khác biệt với topic:** đối với từng **queue vật lý** khớp mẫu, worker đó cạnh tranh nhận message với các consumer khác của chính queue ấy. Nó **không** nhận thêm một bản copy của mỗi message như subscriber topic độc lập.
+**Difference from topics:** for each matching **physical queue**, that worker competes for messages with other consumers of that same queue. It **does not** receive an independent copy of every message like a topic subscriber.
 
-Giả sử hai worker cùng dùng `jobs.email.*`:
+Suppose two workers both use `jobs.email.*`:
 
 ```text
 jobs.email.high ----+-----> Worker A
@@ -325,26 +325,26 @@ jobs.email.low  ----+-----> Worker A
                     +-----> Worker B
 ```
 
-Mỗi message của `jobs.email.high` hoặc `jobs.email.low` được broker giao đến một consumer trong mỗi lần delivery, nhưng message có thể redeliver sau rollback/consumer crash. **Không bảo đảm chia đều, thứ tự tổng thể hoặc “một bản xử lý nghiệp vụ đúng một lần”**.
+Each message on `jobs.email.high` or `jobs.email.low` is delivered to one consumer per delivery attempt, though messages can be redelivered after rollback/consumer crash. **There is no guarantee of even distribution, global ordering, or “exactly-once business processing”.**
 
-### 5.1. Cần cảnh giác điều gì?
+### 5.1. What to watch out for?
 
-- Một consumer có thể đăng ký vào **nhiều queue** cùng lúc. Queue nhạy cảm như `jobs.email.high` có thể bị “hút” bởi worker tổng quát mà bạn không dự định giao việc.
-- **Prefetch**, số consumer trên từng queue, tốc độ xử lý và broker dispatch ảnh hưởng mức độ cân bằng; không coi wildcard queue consumer là bộ lập lịch ưu tiên chính xác.
-- Nếu cần ưu tiên rõ giữa `high` và `low`, dùng consumer pool/giới hạn concurrency và destination riêng cho từng mức; wildcard chỉ giúp khớp tên.
-- Một Java `Session` có quy tắc sử dụng tuần tự; không chia một session/`JMSContext` cho nhiều thread đồng thời. Nếu worker xử lý chậm, tăng số consumer với tài nguyên phiên riêng, đo broker và dịch vụ đích.
-- Không dùng `jobs.>` rộng cho một worker nếu handler chỉ biết xử lý email; event/queue mới có thể xuất hiện và bị tiêu thụ sai.
+- A consumer can attach to **multiple queues** at once. Sensitive queues like `jobs.email.high` might get drained by a generic worker you never intended to handle that work.
+- **Prefetch**, per-queue consumer counts, processing speed, and broker dispatch affect load balancing; do not treat a wildcard queue consumer as a strict priority scheduler.
+- If you need clear priority separation between `high` and `low`, use separate consumer pools/concurrency limits and separate destinations per priority; wildcards only match names.
+- A Java `Session` has sequential usage rules; do not share one session/`JMSContext` concurrently across multiple threads. If workers are slow, add consumers with dedicated sessions and measure the broker and downstream services.
+- Never give a worker broad `jobs.>` if its handler only knows how to process emails; new queues/events can appear and be consumed incorrectly.
 
-Nếu chỉ có **một queue nghiệp vụ**, việc đọc tên cụ thể rõ ràng hơn wildcard. Sự tiện lợi khi gom tên không đáng đánh đổi với việc đánh mất ranh giới ownership giữa các nhóm consumer.
+If there is only **one business queue**, naming it explicitly is clearer than using a wildcard. The convenience of grouping names is not worth losing clear ownership boundaries between consumer teams.
 
-## 6. Wildcard trong cấu hình broker ActiveMQ Classic
+## 6. Wildcards in ActiveMQ Classic broker configuration
 
-Bên cạnh JMS consumer, ActiveMQ Classic dùng destination pattern trong cấu hình broker. Các đoạn XML dưới đây là **mảnh cấu hình**, đặt vào đúng vị trí trong `activemq.xml` theo version/XBean schema của broker đang chạy, **không phải** một file broker hoàn chỉnh.
+Besides JMS consumers, ActiveMQ Classic uses destination patterns in broker configuration. The XML snippets below are **configuration fragments** to place in the right spot in `activemq.xml` matching your broker's version/XBean schema, **not** a complete broker file.
 
-### 6.1. `destinationPolicy`: chọn destination để áp chính sách
+### 6.1. `destinationPolicy`: selecting destinations for policies
 
 ```xml
-<!-- Bên trong <broker xmlns="http://activemq.apache.org/schema/core"> -->
+<!-- Inside <broker xmlns="http://activemq.apache.org/schema/core"> -->
 <destinationPolicy>
     <policyMap>
         <policyEntries>
@@ -362,19 +362,19 @@ Bên cạnh JMS consumer, ActiveMQ Classic dùng destination pattern trong cấu
 </destinationPolicy>
 ```
 
-Diễn giải:
+Interpretation:
 
-- `queue="jobs.email.*"` chọn các queue có **đúng một segment** sau `jobs.email`, chẳng hạn `jobs.email.high` và `jobs.email.low`.
-- `topic="orders.>"` chọn các topic con trong miền `orders` với độ sâu linh hoạt.
-- `producerFlowControl` và `memoryLimit` là **policy được áp dụng** lên destination phù hợp, không phải yêu cầu broker chuyển một message từ `orders.eu.created` sang `orders.vn.created`.
-- Mức `8mb` và `32mb` chỉ minh họa cú pháp; muốn chọn giá trị vận hành phải đo memory usage, paging, producer blocking và chính sách broker.
+- `queue="jobs.email.*"` selects queues with **exactly one segment** after `jobs.email`, such as `jobs.email.high` and `jobs.email.low`.
+- `topic="orders.>"` selects sub-topics under the `orders` domain at arbitrary depth.
+- `producerFlowControl` and `memoryLimit` are **policies applied** to matching destinations, not instructions for the broker to forward messages from `orders.eu.created` to `orders.vn.created`.
+- `8mb` and `32mb` illustrate syntax only; choosing operational limits requires measuring memory usage, paging, producer blocking, and broker policies.
 
-Mẫu này là công cụ cấu hình theo **namespace destination**: không tạo consumer và không tạo sẵn toàn bộ destination phù hợp. Khi có nhiều `policyEntry` chồng lấn, cần kiểm tra **effective policy** trên đúng broker/version; đừng mặc định “dòng XML viết sau sẽ thắng” như cấu hình firewall theo thứ tự.
+This pattern is a **destination-namespace configuration** tool: it neither creates consumers nor pre-creates all matching destinations. When multiple `policyEntry` rules overlap, verify the **effective policy** on your exact broker/version; do not assume “the later XML line wins” like an ordered firewall rule list.
 
-### 6.2. `authorizationEntry`: khớp tên để phân quyền
+### 6.2. `authorizationEntry`: name matching for permissions
 
 ```xml
-<!-- Fragment dưới <plugins> của broker -->
+<!-- Fragment under broker's <plugins> -->
 <authorizationPlugin>
     <map>
         <authorizationMap>
@@ -396,19 +396,19 @@ Mẫu này là công cụ cấu hình theo **namespace destination**: không t�
 </authorizationPlugin>
 ```
 
-Ví dụ trên mô tả **phạm vi tên destination của mỗi quyền**:
+The example above defines the **destination name scope of each permission**:
 
-- Nhóm `mail-workers` chỉ được đọc các queue khớp `jobs.email.*` theo entry này.
-- Nhóm `order-audit` được đọc những topic ba segment kiểu `orders.eu.created`, không mặc nhiên được đọc `orders.eu.paid`.
-- Quyền `admin` cho việc tạo/quản trị destination khác với `read`/`write`. Khi broker cần tự tạo destination, phải thiết kế đúng quyền tạo hoặc pre-provision, không chỉ cấp `write` rồi kỳ vọng auto-create luôn được phép.
+- The `mail-workers` group is allowed to read queues matching `jobs.email.*` under this entry.
+- The `order-audit` group is allowed to read three-segment topics like `orders.eu.created`, and is not implicitly permitted to read `orders.eu.paid`.
+- `admin` permission for creating/managing destinations is separate from `read`/`write`. When the broker needs to auto-create destinations, design creation permissions properly or pre-provision them rather than granting `write` alone and expecting auto-create to always succeed.
 
-Đây là ví dụ **quy tắc ACL**, không định nghĩa sẵn tài khoản, group hay authentication. Để cấu hình chạy thật cần hệ thống xác thực/nhóm tương ứng và kiểm thử cả ca **được phép** lẫn **bị từ chối**.
+This is an **ACL rule** example; it does not pre-define users, groups, or authentication. To run in reality you need matching authentication/group mapping and tests for both **allowed** and **denied** cases.
 
-**Lưu ý bảo mật:** Một entry như `topic=">" read="all-users"` có thể mở quyền đọc cả sự kiện nội bộ hoặc topic advisory. Nên ưu tiên tiền tố cụ thể, hạn chế quyền với `ActiveMQ.Advisory.>`, và không cho client tùy ý nhập pattern wildcard nếu cần phân vùng dữ liệu theo tenant.
+**Security note:** an entry like `topic=">" read="all-users"` can grant read access to internal events or advisory topics. Prefer concrete prefixes, restrict permissions on `ActiveMQ.Advisory.>`, and never let clients supply arbitrary wildcard patterns if tenant isolation is required.
 
-### 6.3. Phân biệt policy pattern và subscription pattern
+### 6.3. Distinguishing policy patterns from subscription patterns
 
-Xét hai cấu hình:
+Consider two configurations:
 
 ```xml
 <policyEntry topic="orders.>" memoryLimit="32mb"/>
@@ -420,70 +420,70 @@ MessageConsumer consumer = session.createConsumer(
 );
 ```
 
-Dù dùng cùng chuỗi `orders.>`:
+Even though both use the string `orders.>`:
 
-- Đoạn XML tác động tới **cách broker vận hành các topic tương ứng**.
-- Đoạn Java tạo **một subscription nhận message**.
+- The XML snippet affects **how the broker operates matching topics**.
+- The Java snippet creates **a subscription receiving messages**.
 
-Không nên nhầm việc “broker có policy cho `orders.>`” với việc “broker đã tự động có một subscriber nhận mọi topic orders”.
+Do not confuse “the broker has a policy for `orders.>`” with “the broker automatically has a subscriber receiving all orders topics”.
 
-## 7. Phạm vi ngoài wildcard: virtual topics, composite destinations, selector
+## 7. Beyond wildcards: virtual topics, composite destinations, selectors
 
-Khi thiết kế định tuyến ActiveMQ Classic, phải chọn đúng cơ chế:
+When designing ActiveMQ Classic routing, pick the right mechanism:
 
-| Nhu cầu | Cơ chế phù hợp | Wildcard đóng vai trò gì? |
+| Requirement | Appropriate mechanism | What role do wildcards play? |
 | --- | --- | --- |
-| Subscriber kiểm toán muốn nghe nhiều topic `orders.<region>.created` | **Wildcard topic subscription** | Khớp tên topic để nhận |
-| Worker muốn xử lý nhiều queue `jobs.email.<priority>` | **Wildcard queue consumer** | Đăng ký tiêu thụ từ nhiều queue phù hợp |
-| Producer cần phát một event sang nhiều destination xác định | **Composite destination / broker-side routing rule** | Wildcard consumer không thay thế fan-out của producer |
-| Nhiều nhóm nghiệp vụ muốn mỗi nhóm có queue riêng, nhóm nào cũng nhận event | **Virtual Topics** hoặc cấu hình virtual destination | Có thể dùng pattern trong định nghĩa/cấu hình nhưng khác việc đăng ký wildcard |
-| Chỉ nhận message có `tenant = 'north'` | **JMS selector** trên property | Wildcard không lọc property |
-| Chỉ áp policy lên những queue `jobs.email.*` | **Destination policy** | Chọn destination cho cấu hình broker |
-| Chỉ cho phép một group đọc topic `orders.*.created` | **Authorization map** | Chọn destination để kiểm tra ACL |
+| Audit subscriber wants to listen to multiple `orders.<region>.created` topics | **Wildcard topic subscription** | Matches topic names to receive |
+| Worker wants to process multiple `jobs.email.<priority>` queues | **Wildcard queue consumer** | Subscribes to consume from matching queues |
+| Producer needs to emit one event to several explicit destinations | **Composite destination / broker-side routing rule** | Wildcard consumers do not replace producer fan-out |
+| Multiple business groups each want their own queue, and every group receives the event | **Virtual Topics** or virtual destination config | Patterns may be used in definition/config, distinct from wildcard subscriptions |
+| Only receive messages with `tenant = 'north'` | **JMS selector** on properties | Wildcards do not filter properties |
+| Only apply policies to `jobs.email.*` queues | **Destination policy** | Selects destinations for broker config |
+| Only allow one group to read `orders.*.created` topics | **Authorization map** | Selects destinations for ACL checks |
 
-Ví dụ Classic Virtual Topic thường thấy:
+Common Classic Virtual Topic example:
 
 ```text
-Topic phát:            VirtualTopic.OrderEvents
-Queue cho Billing:     Consumer.Billing.VirtualTopic.OrderEvents
-Queue cho Analytics:   Consumer.Analytics.VirtualTopic.OrderEvents
+Publish topic:         VirtualTopic.OrderEvents
+Billing queue:         Consumer.Billing.VirtualTopic.OrderEvents
+Analytics queue:       Consumer.Analytics.VirtualTopic.OrderEvents
 ```
 
-Tên queue theo quy ước Virtual Topic **không có nghĩa** tự động áp dụng quy tắc `*` hoặc `>` lên producer. Broker có cơ chế virtual destination để sao chép/định tuyến message sang các queue của từng nhóm; còn một **wildcard queue consumer** chỉ đăng ký đọc các queue có tên phù hợp. Hai thao tác có thể phối hợp, nhưng không thay thế nhau.
+Queue names following the Virtual Topic convention **do not mean** `*` or `>` rules apply directly to producers. The broker uses virtual destination mechanisms to copy/route messages into each group's queue; by contrast, a **wildcard queue consumer** simply subscribes to queues with matching names. Both can work together, but they do not replace each other.
 
-Ngoài ra, composite destination (ví dụ một danh sách destination cách nhau bằng dấu phẩy theo cú pháp Classic) là **tập đích chỉ định tường minh**, không cùng nghĩa với “mọi destination có tiền tố này”. Khi cần quyền kiểm soát và danh sách nhỏ, một tập đích tường minh thường dễ kiểm thử hơn wildcard rộng.
+In addition, a composite destination (for example a comma-separated destination list in Classic syntax) is an **explicit target set**, not synonymous with “all destinations sharing this prefix”. When you need tight control over a small list, an explicit target set is usually easier to test than a broad wildcard.
 
-## 8. Giới hạn và sai lầm thường gặp
+## 8. Limitations and common pitfalls
 
-### 8.1. Wildcard Classic là mở rộng theo provider
+### 8.1. Classic wildcards are a provider extension
 
-JMS chuẩn định nghĩa `Queue`, `Topic`, producer, consumer, selector, session và transaction; **cú pháp `*`/`>` dùng cho destination name không phải tính năng JMS bảo đảm xuyên broker**.
+Standard JMS defines `Queue`, `Topic`, producers, consumers, selectors, sessions, and transactions; **`*`/`>` syntax on destination names is not a portable cross-broker JMS guarantee**.
 
-- **ActiveMQ Classic**: dấu chấm phân cấp, `*` một cấp, `>` nhiều cấp.
-- **ActiveMQ Artemis**: wildcard theo mô hình address/routing, thường dùng `*` một cấp và `#` nhiều cấp theo cấu hình mặc định của Artemis. Không bê nguyên `orders.>` từ Classic sang Artemis mà mong nghĩa giống nhau.
-- Broker khác có thể dùng regex, token riêng hoặc không cho wildcard consumer.
+- **ActiveMQ Classic**: dot hierarchy, `*` single level, `>` multi-level.
+- **ActiveMQ Artemis**: address/routing wildcards, commonly `*` single level and `#` multi-level under default Artemis configuration. Never copy `orders.>` verbatim from Classic to Artemis expecting identical semantics.
+- Other brokers may use regex, custom tokens, or disallow wildcard consumers altogether.
 
-Khi nâng từ Classic 5.x sang 6.x, cũng phải kiểm tra import `javax.jms`/`jakarta.jms` và phiên bản client. Việc đổi namespace Java **không** xác nhận cơ chế destination wildcard của broker đã được kiểm thử trên phiên bản mới.
+When upgrading from Classic 5.x to 6.x, also verify `javax.jms`/`jakarta.jms` imports and client versions. Switching Java namespaces **does not** validate that broker destination wildcard behavior has been tested on the new version.
 
-### 8.2. Wildcard không định nghĩa điều kiện lưu message
+### 8.2. Wildcards do not define message retention
 
-`orders.>` có thể là một **non-durable** topic subscription: subscriber offline thì những message mới phát thường không được lưu dành riêng cho nó.
+`orders.>` can be a **non-durable** topic subscription: while the subscriber is offline, newly published messages are generally not retained specifically for it.
 
-Với durable topic subscriber, cần thiết kế **clientID, subscription name, selector và lifecycle** phù hợp provider. Khả năng dùng wildcard trong durable/shared subscription cần được xác minh trên đúng client/broker/version và ca reconnect; không suy từ việc non-durable wildcard đã hoạt động.
+For durable topic subscribers, design **clientID, subscription name, selector, and lifecycle** appropriate to the provider. Wildcard support in durable/shared subscriptions must be verified on the exact client/broker/version and across reconnects; do not infer it just because non-durable wildcards worked.
 
-Queue có backlog riêng; wildcard queue consumer chỉ là cách đăng ký vào những queue ấy, không gộp journal hay hợp nhất transaction của mọi queue thành một hàng đợi duy nhất.
+Queues hold their own backlogs; a wildcard queue consumer merely subscribes to those queues—it does not merge journals or unify transactions across multiple queues into one single queue.
 
-### 8.3. Ký tự wildcard không phải dấu thay thế trong dữ liệu
+### 8.3. Wildcards are not placeholders inside message payloads
 
-Nếu tên topic là `orders.eu.created` nhưng bạn muốn lọc nội dung:
+If the topic name is `orders.eu.created` but you want to filter content:
 
 ```json
 {"orderId":"A1024","tenant":"north","total":150000}
 ```
 
-thì dùng JMS property/selector hoặc logic nghiệp vụ. `orders.*.created` chỉ biết **đường dẫn tên topic**; nó không nhìn vào `orderId`, `tenant` hay `total`.
+use JMS properties/selectors or business logic. `orders.*.created` only sees the **topic name path**; it never inspects `orderId`, `tenant`, or `total`.
 
-Để có selector hiệu quả, producer phải đặt property tương ứng:
+For selectors to work effectively, the producer must set the corresponding properties:
 
 ```java
 TextMessage message = session.createTextMessage(payload);
@@ -492,11 +492,11 @@ message.setIntProperty("schemaVersion", 1);
 producer.send(session.createTopic("orders.eu.created"), message);
 ```
 
-Subscriber có thể kết hợp cả pattern và selector. Nhưng filter selector **không thay** cấu hình ACL: client không được phép tự dùng một pattern rộng để truy cập tenant khác chỉ vì nó tự đặt selector đúng.
+A subscriber can combine both a pattern and a selector. However, selector filtering **does not replace** ACLs: a client must not be permitted to use a broad pattern to access another tenant just because it supplies a matching selector.
 
-### 8.4. Dùng mẫu quá rộng gây chi phí và rủi ro
+### 8.4. Overly broad patterns create cost and risk
 
-`orders.>` có thể tự động nhận cả những nhánh sau khi hệ thống mở rộng:
+`orders.>` can automatically pull in new branches as the system grows:
 
 ```text
 orders.eu.created
@@ -506,107 +506,107 @@ orders.v2.eu.created
 orders.eu.pii.exported
 ```
 
-Hậu quả có thể là:
+Possible consequences:
 
-- Consumer nhận schema lạ rồi ném lỗi, rollback liên tục hoặc đẩy message vào DLQ.
-- Băng thông/CPU dispatch tăng; subscription non-durable không giữ backlog nhưng vẫn tiêu thụ tài nguyên khi online.
-- Durable subscriber lưu lại lượng lớn message không cần thiết, làm backlog/disk tăng khi offline.
-- Lộ dữ liệu nhạy cảm nếu ACL quá rộng.
-- Consumer code tự suy đoán loại event từ body, thiếu xử lý theo `JMSDestination` hoặc schema version.
+- Consumers receive unfamiliar schemas, throw errors, roll back repeatedly, or push messages into DLQs.
+- Dispatch bandwidth/CPU rises; non-durable subscriptions do not store backlogs but still consume resources while online.
+- Durable subscribers store large volumes of unneeded messages, growing backlog/disk while offline.
+- Sensitive data leaks if ACLs are too broad.
+- Consumer code guesses event types from the body instead of dispatching properly via `JMSDestination` or schema version.
 
-Nên dùng pattern hẹp nhất phản ánh contract nghiệp vụ; với luồng nhạy cảm cần prefix dành riêng hoặc phân quyền theo từng namespace.
+Use the narrowest pattern reflecting the business contract; sensitive streams require dedicated prefixes or namespace-level authorization.
 
-### 8.5. Không có thứ tự toàn cục giữa nhiều destination
+### 8.5. No global ordering across multiple destinations
 
-Nếu wildcard consumer nhận hai topic `orders.eu.created` và `orders.vn.created`, thứ tự nhận tổng thể phụ thuộc thời điểm producer gửi, dispatch và nhiều yếu tố khác. Wildcard **không** thiết lập một global ordered stream.
+If a wildcard consumer receives from both `orders.eu.created` and `orders.vn.created`, overall receive order depends on producer send timing, dispatch, and other factors. Wildcards **do not** establish a globally ordered stream.
 
-Với queue wildcard, trộn message từ nhiều queue cũng không tạo total order. Nếu cần xử lý theo từng `orderId` đúng thứ tự, phải thiết kế quy tắc định tuyến, message group hoặc khóa nghiệp vụ và kiểm thử redelivery/failover; không suy ra thứ tự chỉ từ cấu trúc tên.
+With queue wildcards, interleaving messages from multiple queues likewise does not create total ordering. If per-`orderId` sequential processing is required, design routing rules, message groups, or business keys and test redelivery/failover; never infer ordering solely from naming structure.
 
-### 8.6. Thay đổi topology và dynamic destination
+### 8.6. Topology changes and dynamic destinations
 
-Một subscription wildcard có thể khớp destination được tạo sau lúc consumer đăng ký, nhưng bạn cần xác minh các tình huống:
+A wildcard subscription can match destinations created after the consumer subscribes, but you must verify all scenarios:
 
-1. Broker đã có destination trước khi subscriber mở.
-2. Destination được tạo **sau** khi subscriber mở.
-3. Broker/consumer reconnect sau network partition.
-4. Destination xuất hiện trên broker khác qua network connector.
-5. ACL hoặc policy mới thay đổi, destination bị xóa/tạo lại.
+1. The destination already exists on the broker before the subscriber opens.
+2. The destination is created **after** the subscriber opens.
+3. Broker/consumer reconnects after a network partition.
+4. The destination appears on another broker over a network connector.
+5. ACLs or policies change, or destinations are deleted/recreated.
 
-Không suy rộng hành vi trên một broker đơn lẻ sang network of brokers. Việc forward giữa broker còn phụ thuộc network connector, advisory, demand và chính sách về destination, độc lập với cú pháp wildcard local.
+Do not extrapolate single-broker behavior to a network of brokers. Cross-broker forwarding also depends on network connectors, advisories, demand, and destination policies, independent of local wildcard syntax.
 
-### 8.7. Thận trọng với tên và quyền do người dùng nhập
+### 8.7. Caution with user-supplied names and permissions
 
-Nếu ứng dụng nhận một chuỗi trực tiếp từ API rồi gọi:
+If an application accepts a string directly from an API and calls:
 
 ```java
 session.createTopic(userProvidedDestinationPattern);
 ```
 
-thì ký tự `>` có thể khiến ứng dụng đăng ký rộng hơn nhiều so với dự định. Thực hành tốt là **không** cho người dùng tự chọn pattern JMS; map một danh sách nghiệp vụ đã duyệt sang các tên cụ thể, whitelist domain/prefix, áp ACL broker và ghi log destination subscription hiệu lực.
+a `>` character can cause the application to subscribe far more broadly than intended. Good practice is to **never** let users supply raw JMS patterns; map an approved business catalog to concrete names, whitelist domains/prefixes, enforce broker ACLs, and log effective subscription destinations.
 
-## 9. Kiểm thử wildcard theo ca dương và âm
+## 9. Testing wildcards with positive and negative cases
 
-Chỉ kiểm tra “có nhận một message” là chưa đủ. Cần gửi ít nhất một message **khớp**, một message **không khớp**, kiểm tra topic nguồn và xác minh broker policy/ACL.
+Testing only “did it receive one message” is insufficient. You must send at least one **matching** message, one **non-matching** message, check the source topic, and verify broker policies/ACLs.
 
-### 9.1. Ma trận chấp nhận cho `orders.*.created`
+### 9.1. Acceptance matrix for `orders.*.created`
 
-| Topic phát | Kết quả mong đợi | Mục đích |
+| Published topic | Expected outcome | Purpose |
 | --- | --- | --- |
-| `orders.eu.created` | Nhận | Một region |
-| `orders.vn.created` | Nhận | Region khác |
-| `orders.created` | Không nhận | Thiếu segment |
-| `orders.eu.cancelled` | Không nhận | Sai loại event |
-| `orders.eu.created.audit` | Không nhận | Thừa segment |
-| `payments.eu.created` | Không nhận | Sai domain |
-| `Orders.eu.created` | Không nhận | Sai chữ hoa/thường |
+| `orders.eu.created` | Received | One region |
+| `orders.vn.created` | Received | Different region |
+| `orders.created` | Not received | Missing segment |
+| `orders.eu.cancelled` | Not received | Wrong event type |
+| `orders.eu.created.audit` | Not received | Extra segment |
+| `payments.eu.created` | Not received | Wrong domain |
+| `Orders.eu.created` | Not received | Case mismatch |
 
-Với pattern `orders.>`, bổ sung ca `orders.eu.created.audit` phải nhận; ca chỉ có `orders` phải được test tường minh nếu có trong hệ thống.
+For `orders.>`, add a case checking `orders.eu.created.audit` is received; a bare `orders` case must be explicitly tested if present in the system.
 
-### 9.2. Các bước kiểm tra trong lab
+### 9.2. Verification steps in the lab
 
-1. Chạy broker Classic đúng phiên bản dự kiến, bật logging/console quản trị và cấu hình quyền theo kịch bản.
-2. Mở subscriber wildcard trước khi publish; gửi vào các topic **concrete** từ bảng trên.
-3. Đối chiếu danh sách event ID đã phát với event ID đã nhận; in `JMSDestination` để truy ngược topic gốc.
-4. Tạo một topic khớp mẫu **sau** khi subscription đã hoạt động, bảo đảm subscriber nhận đúng.
-5. Ngắt subscriber rồi gửi thêm message: xác định kỳ vọng non-durable/durable; nối lại và kiểm tra.
-6. Kiểm tra tài khoản chỉ có quyền `orders.*.created` không thể đọc `payments.eu.created` hoặc `orders.eu.internal`; theo dõi lỗi authorization.
-7. Với `policyEntry`, kiểm tra mức policy có tác dụng tại destination thật (flow control, memory), không chỉ nhìn chuỗi XML.
-8. Nếu dùng network of brokers/Virtual Topics, lặp lại bài thử ở topology thật vì wildcard ở consumer chưa đủ chứng minh định tuyến xuyên broker.
+1. Run the target Classic broker version, enable logging/admin console, and configure scenario permissions.
+2. Start the wildcard subscriber before publishing; send to the **concrete** topics from the table above.
+3. Cross-check published event IDs against received event IDs; print `JMSDestination` to trace back to the origin topic.
+4. Create a matching topic **after** the subscription is already active, ensuring the subscriber receives properly.
+5. Disconnect the subscriber and send more messages: verify non-durable/durable expectations; reconnect and check.
+6. Verify an account permitted only for `orders.*.created` cannot read `payments.eu.created` or `orders.eu.internal`; inspect authorization errors.
+7. For `policyEntry`, verify the policy actually takes effect on real destinations (flow control, memory), rather than only inspecting XML strings.
+8. If using a network of brokers or Virtual Topics, repeat tests on the real topology because consumer wildcards alone do not prove cross-broker routing.
 
-**Tiêu chí PASS:** chỉ nhận đúng tập topic mong đợi, không có quyền vượt scope, không có message trùng bất thường, và policy áp dụng đúng destination. Nếu một ca fail, kiểm tra riêng syntax pattern, destination type (queue/topic), ACL, broker/client version, selector, thời điểm tạo subscriber, prefetch và topology.
+**PASS criteria:** only the expected topic set is received, no out-of-scope access occurs, no unexpected duplicate messages appear, and policies apply to the right destinations. If any case fails, isolate and check pattern syntax, destination type (queue/topic), ACLs, broker/client version, selectors, subscriber creation timing, prefetch, and topology.
 
-## 10. Checklist trước khi dùng trong production
+## 10. Pre-production checklist
 
-- [ ] Destination name thống nhất dấu chấm, chữ hoa/thường và số segment.
-- [ ] Chọn `*` cho **một cấp**; `>` cho **nhiều cấp**, dùng ở cuối mẫu với phạm vi rõ ràng.
-- [ ] Có ca thử **không khớp** để phát hiện subscription rộng quá mức.
-- [ ] Producer luôn gửi tới destination cụ thể; nếu cần fan-out thì xác định Virtual Topic/composite destination.
-- [ ] Không nhầm destination wildcard với JMS message selector.
-- [ ] Nếu dùng queue wildcard, biết rõ mọi queue bị ảnh hưởng và quyền sở hữu handler.
-- [ ] Nếu dùng policy/ACL wildcard, kiểm tra effective policy và nguyên tắc least privilege.
-- [ ] Kiểm thử destination mới, reconnect, broker failover và network connector nếu có.
-- [ ] Với topic critical, xác định rõ non-durable/durable subscription, clientID và vòng đời.
-- [ ] Khi di chuyển từ Classic sang Artemis, chuyển đổi và kiểm tra lại **cú pháp wildcard**, namespace client và routing semantics.
+- [ ] Destination names consistently enforce dots, case sensitivity, and segment counts.
+- [ ] `*` is chosen for **one level**; `>` for **multiple levels**, placed at the end of patterns with clear scope.
+- [ ] **Non-matching** test cases exist to catch overly broad subscriptions.
+- [ ] Producers always send to concrete destinations; if fan-out is needed, Virtual Topics or composite destinations are explicitly chosen.
+- [ ] Destination wildcards are not confused with JMS message selectors.
+- [ ] If using queue wildcards, every affected queue and handler ownership boundary is well known.
+- [ ] If using policy/ACL wildcards, effective policies and least-privilege rules are verified.
+- [ ] New destination creation, reconnects, broker failover, and network connectors (if any) are tested.
+- [ ] For critical topics, non-durable vs durable subscriptions, `clientID`, and lifecycle are clearly defined.
+- [ ] When migrating from Classic to Artemis, **wildcard syntax**, client namespaces, and routing semantics are converted and re-verified.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Mẫu `orders.*.created` có khớp `orders.eu.created.audit` không? Vì sao?
-2. Nếu subscriber dùng `orders.>`, điều gì xảy ra khi xuất hiện topic mới `orders.eu.internal.audit`? Cần bảo vệ quyền truy cập bằng cách nào?
-3. Gửi một message tới `orders.>` có làm message đến tất cả topic `orders.eu.created` và `orders.vn.created` không?
-4. `<policyEntry topic="orders.>">` khác `createConsumer(createTopic("orders.>"))` ở đâu?
-5. Hai worker cùng đọc `jobs.email.*` có cùng nhận bản copy của mỗi queue message không?
-6. Vì sao không được bê nguyên `orders.>` từ ActiveMQ Classic sang Artemis khi migration?
-7. Chỉ dùng JMS selector `tenant = 'north'` có đủ để chặn một client đọc dữ liệu tenant khác không?
+1. Does `orders.*.created` match `orders.eu.created.audit`? Why or why not?
+2. If a subscriber uses `orders.>`, what happens when a new topic `orders.eu.internal.audit` appears? How should access be protected?
+3. Does sending a message to `orders.>` deliver the message to all `orders.eu.created` and `orders.vn.created` topics?
+4. How does `<policyEntry topic="orders.>">` differ from `createConsumer(createTopic("orders.>"))`?
+5. Do two workers both reading `jobs.email.*` each receive a copy of every queue message?
+6. Why can you not copy `orders.>` unchanged from ActiveMQ Classic to Artemis during migration?
+7. Is a JMS selector `tenant = 'north'` alone sufficient to prevent a client from reading another tenant's data?
 
-**Gợi ý trả lời:** (1) không, dư một segment; (2) pattern rộng có thể nhận, giới hạn prefix và ACL; (3) không, wildcard consumer không phải lệnh fan-out producer; (4) policy cấu hình broker, consumer là subscription; (5) không, chúng cạnh tranh nhận trên từng queue; (6) cú pháp multi-level wildcard khác nhau; (7) không, phải có authorization ở broker.
+**Answer hints:** (1) no, one extra segment; (2) broad patterns can receive it, so restrict prefixes and ACLs; (3) no, consumer wildcards are not producer fan-out commands; (4) policy configures the broker, consumer creates a subscription; (5) no, they compete for messages on each queue; (6) multi-level wildcard syntax differs; (7) no, broker-side authorization is required.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [ActiveMQ Classic — Wildcards](https://activemq.apache.org/components/classic/documentation/wildcards): mô tả wildcard destination `*` và `>` của Classic.
-- [ActiveMQ Classic — Composite Destinations](https://activemq.apache.org/components/classic/documentation/composite-destinations): phân biệt danh sách destination với pattern.
-- [ActiveMQ Classic — Virtual Destinations](https://activemq.apache.org/components/classic/documentation/virtual-destinations): các cơ chế broker-side routing/Virtual Topics.
-- [ActiveMQ Classic — Security](https://activemq.apache.org/components/classic/documentation/security): xác thực, phân quyền và destination authorization map.
-- [ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): cách cấu hình policy theo destination.
-- [Apache ActiveMQ Artemis — Wildcard Syntax](https://artemis.apache.org/components/artemis/documentation/latest/wildcard-syntax.html): đối chiếu cú pháp, tránh nhầm `>` của Classic với `#` của Artemis.
+- [ActiveMQ Classic — Wildcards](https://activemq.apache.org/components/classic/documentation/wildcards): description of Classic `*` and `>` destination wildcards.
+- [ActiveMQ Classic — Composite Destinations](https://activemq.apache.org/components/classic/documentation/composite-destinations): distinguishing destination lists from patterns.
+- [ActiveMQ Classic — Virtual Destinations](https://activemq.apache.org/components/classic/documentation/virtual-destinations): broker-side routing / Virtual Topics mechanisms.
+- [ActiveMQ Classic — Security](https://activemq.apache.org/components/classic/documentation/security): authentication, authorization, and destination authorization maps.
+- [ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): configuring per-destination policies.
+- [Apache ActiveMQ Artemis — Wildcard Syntax](https://artemis.apache.org/components/artemis/documentation/latest/wildcard-syntax.html): syntax comparison to avoid confusing Classic `>` with Artemis `#`.
 
-> **Điểm cần nhớ:** Với ActiveMQ Classic, `*` khớp một đoạn và `>` khớp hậu tố nhiều cấp của **tên destination**. Wildcard hữu ích cho subscription và cấu hình broker theo namespace; nó **không** tự tạo fan-out từ producer, không thay thế selector hay ACL và không đảm bảo bền vững/thứ tự message.
+> **Key takeaway:** In ActiveMQ Classic, `*` matches a single segment and `>` matches a multi-level suffix of **destination names**. Wildcards are useful for subscriptions and namespace-based broker configuration; they **do not** perform producer fan-out, replace selectors or ACLs, or guarantee message durability/ordering.

@@ -1,257 +1,257 @@
-# Phân tích yêu cầu tuân thủ, phê duyệt và cửa sổ bảo trì
+# Analyzing Compliance, Approval, and Maintenance Window Requirements
 
-Chọn Recreate, Rolling Update, Blue-Green hay Canary không chỉ là bài toán kỹ thuật. Trong production, một lần phát hành còn phải tuân thủ quy trình thay đổi của tổ chức, có người chịu trách nhiệm phê duyệt, diễn ra trong khoảng thời gian được phép và để lại bằng chứng đủ để kiểm tra sau này. Một chiến lược giảm downtime vẫn có thể không được phép nếu thay đổi chưa được duyệt; ngược lại, có phê duyệt đầy đủ cũng không làm một bản phát hành thiếu health check trở nên an toàn.
+Choosing between Recreate, Rolling Update, Blue-Green, and Canary is not purely a technical problem. In production, a release must also follow the organization's change management process, have an accountable approver, happen within a permitted timeframe, and leave sufficient evidence for future audits. A strategy that minimizes downtime may still be prohibited if the change has not been approved; conversely, full approval does not make a release lacking health checks safe.
 
-Bài học này tập trung vào cách phân tích yêu cầu tuân thủ, thiết kế cổng phê duyệt và chọn cửa sổ bảo trì phù hợp với mức độ rủi ro. Các ví dụ sử dụng Kubernetes và pipeline CI/CD, nhưng nguyên tắc cũng áp dụng cho nền tảng cloud và hệ thống triển khai khác. Yêu cầu pháp lý cụ thể phụ thuộc ngành, khu vực, hợp đồng và chính sách nội bộ; cần đối chiếu với bộ phận có thẩm quyền của tổ chức.
+This lesson focuses on analyzing compliance requirements, designing approval gates, and selecting maintenance windows aligned with risk levels. Examples use Kubernetes and CI/CD pipelines, though the principles apply equally to cloud platforms and other deployment systems. Specific regulatory requirements depend on industry, region, contracts, and internal policies; always verify with your organization's authorized governance team.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Chuyển yêu cầu tuân thủ và quản trị thay đổi thành các điều kiện kiểm soát có thể kiểm tra được.
-2. Xác định ai cần đề xuất, thực hiện, phê duyệt và xác minh một lần phát hành; áp dụng nguyên tắc phân tách nhiệm vụ khi phù hợp.
-3. Chọn cửa sổ bảo trì dựa trên tác động người dùng, phụ thuộc hệ thống, rủi ro và khả năng rollback.
-4. So sánh Recreate, Rolling Update, Blue-Green và Canary trong bối cảnh có phê duyệt, giới hạn thời gian và yêu cầu lưu bằng chứng.
-5. Thiết kế pipeline có kiểm tra trước phát hành, phê duyệt, giám sát trong phát hành và đóng hồ sơ sau phát hành.
+1. Translate compliance and change governance requirements into verifiable control conditions.
+2. Identify who must propose, execute, approve, and verify a release; apply separation of duties where appropriate.
+3. Select maintenance windows based on user impact, system dependencies, risk, and rollback capability.
+4. Compare Recreate, Rolling Update, Blue-Green, and Canary in contexts involving approvals, time limits, and evidence retention.
+5. Design pipelines with pre-release checks, approvals, in-release monitoring, and post-release record closure.
 
-## 1. Phân tích yêu cầu tuân thủ trước khi chọn chiến lược
+## 1. Analyzing Compliance Requirements Before Choosing a Strategy
 
-### 1.1. Tuân thủ là tập hợp ràng buộc của tổ chức
+### 1.1. Compliance Is a Set of Organizational Constraints
 
-Yêu cầu tuân thủ có thể đến từ luật và quy định, tiêu chuẩn ngành, hợp đồng với khách hàng, chính sách an toàn thông tin, quy trình vận hành hoặc cam kết SLA/SLO. Không nên mặc định mọi tổ chức đều có cùng một bộ yêu cầu. Hãy xác định nguồn yêu cầu và người có thẩm quyền giải thích nó trước khi biến thành quy tắc triển khai.
+Compliance requirements can stem from laws and regulations, industry standards, customer contracts, information security policies, operational procedures, or SLA/SLO commitments. Never assume every organization shares the exact same requirement set. Identify the source of each requirement and who holds authority to interpret it before turning it into deployment rules.
 
-Các câu hỏi thường cần làm rõ:
+Questions that usually require clarification:
 
-- **Phạm vi thay đổi:** dịch vụ nào, môi trường nào, dữ liệu nào và nhóm người dùng nào bị ảnh hưởng?
-- **Phân loại dữ liệu:** thay đổi có tác động tới dữ liệu cá nhân, dữ liệu tài chính, dữ liệu nhạy cảm, khóa/mật khẩu hay luồng xử lý được kiểm soát không?
-- **Quyền truy cập:** ai được tạo artifact, ai được triển khai production, ai được thay đổi cấu hình định tuyến hoặc schema dữ liệu?
-- **Phê duyệt:** có cần chủ dịch vụ, vận hành, bảo mật, quản trị dữ liệu hoặc khách hàng phê duyệt không? Có yêu cầu hai người độc lập không?
-- **Thời gian:** có change window, thời gian cấm thay đổi (change freeze), giới hạn ngày/giờ hay nghĩa vụ thông báo trước không?
-- **Bằng chứng:** phải lưu ticket, kết quả kiểm thử, danh tính người phê duyệt, image digest, log triển khai, kết quả giám sát và biên bản hậu kiểm trong bao lâu?
-- **Khôi phục:** cần RTO/RPO nào, có yêu cầu backup/restore đã kiểm chứng, và ai được quyền kích hoạt rollback?
+- **Change scope:** which services, environments, data, and user groups are affected?
+- **Data classification:** does the change affect personal data, financial data, sensitive data, keys/passwords, or regulated workflows?
+- **Access rights:** who may build artifacts, deploy to production, modify traffic routing configs, or alter data schemas?
+- **Approvals:** is sign-off required from the service owner, operations, security, data governance, or customers? Is two-person independent approval required?
+- **Timing:** are there change windows, change freeze periods, day/hour restrictions, or advance notice obligations?
+- **Evidence:** how long must tickets, test results, approver identities, image digests, deployment logs, monitoring results, and post-implementation reviews be retained?
+- **Recovery:** what RTO/RPO applies, are verified backups/restores required, and who is authorized to trigger a rollback?
 
-Phân biệt ba loại điều kiện:
+Distinguish three types of conditions:
 
-| Loại điều kiện | Ý nghĩa | Ví dụ có thể kiểm tra |
+| Condition Type | Meaning | Verifiable Example |
 | --- | --- | --- |
-| **Bắt buộc trước phát hành** | Không đạt thì không được bắt đầu hoặc promote | Ticket đã duyệt; image được quét; kiểm thử bắt buộc đạt; migration có kế hoạch; nằm trong change window |
-| **Kiểm soát trong phát hành** | Phải được duy trì khi rollout đang diễn ra | Người trực theo dõi; metrics trong ngưỡng; không vượt tỷ lệ Canary; không thay đổi ngoài phạm vi được duyệt |
-| **Bằng chứng sau phát hành** | Chứng minh thay đổi diễn ra đúng quy trình và đạt kết quả | Phiên bản thực tế; thời gian; người thực hiện; kết quả health check; quyết định promote/rollback; liên kết incident nếu có |
+| **Pre-release mandatory** | Cannot start or promote if unmet | Approved ticket; image scanned; required tests passed; migration planned; inside change window |
+| **In-release controls** | Must hold throughout the rollout | On-call engineer monitoring; metrics within bounds; Canary ratio within cap; no unapproved out-of-scope edits |
+| **Post-release evidence** | Proves the change followed process and achieved outcomes | Deployed version; timestamps; executor; health check results; promote/rollback decision; incident link if any |
 
-Một yêu cầu chỉ viết trong tài liệu nhưng không có chủ sở hữu, cách kiểm tra hoặc nơi lưu kết quả sẽ khó thực thi nhất quán. Hãy diễn đạt nó thành điều kiện rõ ràng, ví dụ: “Production chỉ nhận image đã được phê duyệt theo digest và có ticket thay đổi hợp lệ”; sau đó xác định hệ thống nào kiểm tra điều kiện đó và bằng chứng nào được lưu.
+A requirement written only in documentation without an owner, verification method, or storage location is hard to enforce consistently. Express it as a concrete rule, e.g., "Production only accepts images approved by digest with a valid change ticket"; then specify which system checks that rule and what evidence is stored.
 
-### 1.2. Phân loại rủi ro thay đổi
+### 1.2. Classifying Change Risk
 
-Không phải mọi thay đổi đều cần cùng một cấp phê duyệt. Có thể dùng ma trận rủi ro nội bộ để phân loại, miễn là tiêu chí và thẩm quyền được thống nhất. Ví dụ:
+Not every change requires the same approval tier. An internal risk matrix can classify changes, provided criteria and authority are agreed upon. For example:
 
-| Mức rủi ro minh họa | Đặc điểm thay đổi | Kiểm soát thường cân nhắc |
+| Illustrative Risk Tier | Change Characteristics | Controls Typically Considered |
 | --- | --- | --- |
-| **Thấp** | Thay đổi nhỏ, phạm vi hẹp, có kiểm thử tự động, không thay schema hoặc quyền truy cập | Pipeline gate, chủ dịch vụ xác nhận theo quy trình chuẩn, giám sát sau phát hành |
-| **Trung bình** | Ảnh hưởng nhiều instance hoặc tích hợp, thay đổi cấu hình, cần kế hoạch phục hồi cụ thể | Ticket thay đổi, chủ dịch vụ và vận hành duyệt, triển khai trong khung giờ cho phép |
-| **Cao** | Tác động dữ liệu nhạy cảm, bảo mật, thanh toán, migration khó đảo ngược, ảnh hưởng diện rộng hoặc rủi ro downtime lớn | Đánh giá chuyên môn, phê duyệt độc lập theo chính sách, kiểm tra backup/restore, kế hoạch truyền thông và rollback đã diễn tập |
-| **Khẩn cấp** | Cần xử lý lỗ hổng nghiêm trọng hoặc sự cố đang ảnh hưởng dịch vụ | Quy trình emergency change được tổ chức định nghĩa, người có thẩm quyền trực, ghi nhận lý do và hậu kiểm theo thời hạn quy định |
+| **Low** | Small change, narrow scope, automated tests present, no schema or permission changes | Pipeline gates, service owner confirmation via standard workflow, post-release monitoring |
+| **Medium** | Affects multiple instances or integrations, config changes, requires explicit recovery plan | Change ticket, service owner and operations approval, deployed within permitted hours |
+| **High** | Touches sensitive data, security, payments, hard-to-reverse migrations, broad impact, or high downtime risk | Specialist review, independent policy-based approval, backup/restore verification, comms plan, and rehearsed rollback |
+| **Emergency** | Must patch a critical vulnerability or resolve an active service incident | Organization-defined emergency change process, on-call authority sign-off, rationale logged, and post-review within deadline |
 
-Đây là ví dụ phân loại, không phải chuẩn pháp lý hay quy định chung cho mọi doanh nghiệp. Mức rủi ro nên xét cả **xác suất xảy ra lỗi** và **mức độ tác động**. Một thay đổi vài dòng cấu hình có thể rủi ro cao nếu làm lộ dữ liệu hoặc khóa toàn bộ khách hàng.
+This is an illustrative classification, not a legal standard or universal rule across all enterprises. Risk tiers should weigh both **probability of failure** and **impact severity**. A few-line config change can be high risk if it exposes data or locks out all customers.
 
-### 1.3. Biến yêu cầu thành bằng chứng
+### 1.3. Turning Requirements into Evidence
 
-Một hồ sơ thay đổi có thể chứa các thông tin sau:
+A change record can capture the following information:
 
-| Trường thông tin | Nội dung cần ghi |
+| Information Field | Content to Record |
 | --- | --- |
-| Change ID | Mã ticket hoặc yêu cầu thay đổi duy nhất |
-| Mục đích và phạm vi | Lý do phát hành, dịch vụ, môi trường, khu vực và nhóm người dùng bị ảnh hưởng |
-| Phiên bản | Artifact/image digest, commit hoặc release ID; tránh chỉ ghi tag có thể bị thay đổi |
-| Phân loại rủi ro | Mức rủi ro, tác động dự kiến và căn cứ phân loại |
-| Kết quả xác minh | Test, scan, smoke test, kiểm tra tương thích dữ liệu và kết quả staging |
-| Kế hoạch thực hiện | Chiến lược triển khai, người trực, thời gian, bước chuyển traffic và tiêu chí dừng |
-| Kế hoạch phục hồi | Điều kiện rollback, thao tác, thời gian dự kiến, người quyết định và giới hạn phục hồi dữ liệu |
-| Phê duyệt | Người duyệt, vai trò, thời điểm, phạm vi phê duyệt và các ngoại lệ được chấp nhận |
-| Kết quả | Thời gian bắt đầu/kết thúc, phiên bản cuối, metrics, lỗi phát sinh và quyết định rollback/promote |
+| Change ID | Unique ticket or change request identifier |
+| Purpose and scope | Release rationale, affected services, environments, regions, and user groups |
+| Version | Artifact/image digest, commit, or release ID; avoid recording mutable tags alone |
+| Risk classification | Risk tier, expected impact, and justification |
+| Verification results | Tests, scans, smoke tests, data compatibility checks, and staging outcomes |
+| Execution plan | Deployment strategy, on-call staff, schedule, traffic shift steps, and stop criteria |
+| Recovery plan | Rollback triggers, steps, estimated time, decision owner, and data recovery limits |
+| Approvals | Approvers, roles, timestamps, approved scope, and accepted exceptions |
+| Outcome | Start/end timestamps, final version, metrics, encountered errors, and rollback/promote decision |
 
-Không đưa secret, token hoặc dữ liệu khách hàng nhạy cảm vào ticket/log chỉ để tạo bằng chứng. Dùng liên kết tới kho lưu trữ có kiểm soát truy cập và tuân theo chính sách lưu giữ của tổ chức.
+Never place secrets, tokens, or sensitive customer data into tickets or logs just to produce evidence. Use links to access-controlled repositories following your organization's retention policy.
 
-## 2. Thiết kế quy trình phê duyệt
+## 2. Designing the Approval Workflow
 
-### 2.1. Ai đề xuất, ai phê duyệt, ai thực hiện?
+### 2.1. Who Proposes, Approves, and Executes?
 
-Phân tách nhiệm vụ (separation of duties) giúp giảm nguy cơ một người tự tạo, tự phê duyệt và tự triển khai thay đổi có ảnh hưởng lớn. Mức độ phân tách phụ thuộc chính sách và quy mô đội ngũ; nhóm nhỏ có thể dùng cơ chế kiểm tra bù như phê duyệt sau bởi người độc lập, log không thể tự sửa hoặc review theo ca.
+Separation of duties reduces the risk of one person creating, approving, and deploying a high-impact change alone. The degree of separation depends on policy and team size; smaller teams may use compensating controls such as independent post-approval, immutable audit logs, or shift-based peer reviews.
 
-| Vai trò | Trách nhiệm thường gặp |
+| Role | Typical Responsibilities |
 | --- | --- |
-| Người đề xuất / kỹ sư phát triển | Mô tả thay đổi, bằng chứng kiểm thử, phạm vi, rủi ro và kế hoạch rollback |
-| Chủ dịch vụ / Product owner | Xác nhận mục đích, tác động người dùng, thời gian phù hợp và tiêu chí chấp nhận |
-| Vận hành / SRE | Xem xét capacity, health check, alert, phụ thuộc, change window và khả năng phục hồi |
-| Bảo mật / quản trị dữ liệu | Đánh giá khi thay đổi liên quan quyền truy cập, dữ liệu nhạy cảm, ranh giới tin cậy hoặc yêu cầu kiểm soát chuyên biệt |
-| Người phê duyệt thay đổi | Quyết định cho phép theo thẩm quyền; xác nhận điều kiện, phạm vi và thời gian |
-| Người triển khai / release controller | Thực hiện đúng artifact và kế hoạch đã duyệt, ghi nhận kết quả, dừng khi vi phạm tiêu chí |
-| Người xác minh sau phát hành | Kiểm tra sức khỏe, nghiệp vụ, bằng chứng và đóng hồ sơ |
+| Proposer / developer | Describes the change, test evidence, scope, risks, and rollback plan |
+| Service owner / Product owner | Confirms business purpose, user impact, suitable timing, and acceptance criteria |
+| Operations / SRE | Reviews capacity, health checks, alerts, dependencies, change window, and recoverability |
+| Security / data governance | Reviews changes involving access rights, sensitive data, trust boundaries, or specialized controls |
+| Change approver | Authorizes execution within authority; confirms conditions, scope, and timing |
+| Deployer / release controller | Executes strictly the approved artifact and plan, logs results, halts on threshold breach |
+| Post-release verifier | Checks service health, business behavior, evidence, and closes the record |
 
-Một người có thể giữ nhiều vai trò trong tổ chức nhỏ, nhưng cần nêu rõ xung đột quyền lợi và kiểm soát bù. Việc pipeline tự động triển khai không loại bỏ trách nhiệm phê duyệt: pipeline phải xác thực được quyết định cho phép và chỉ có quyền thực hiện đúng phạm vi.
+One individual may wear multiple hats in small organizations, yet conflicts of interest and compensating controls must be explicit. Having an automated deployment pipeline does not eliminate approval accountability: the pipeline must validate authorization and possess permissions strictly scoped to the target.
 
-### 2.2. Các cổng phê duyệt nên đặt ở đâu?
+### 2.2. Where Should Approval Gates Be Placed?
 
-Một luồng có thể thiết kế như sau:
+A workflow can be designed as follows:
 
 ```mermaid
 flowchart TD
-    A[Đề xuất thay đổi và Change ID] --> B[Build artifact bất biến]
-    B --> C[Test, scan, kiểm tra policy]
-    C --> D{Các kiểm tra bắt buộc đạt?}
-    D -- Không --> X[Chặn phát hành, lưu kết quả]
-    D -- Có --> E[Đánh giá rủi ro và kế hoạch phục hồi]
-    E --> F{Đủ phê duyệt theo thẩm quyền?}
-    F -- Không --> X
-    F -- Có --> G{Đang trong change window?}
-    G -- Không --> H[Chờ khung giờ hợp lệ]
+    A[Propose change and Change ID] --> B[Build immutable artifact]
+    B --> C[Test, scan, policy check]
+    C --> D{Mandatory checks passed?}
+    D -- No --> X[Block release, save results]
+    D -- Yes --> E[Assess risk and recovery plan]
+    E --> F{Authorized approvals complete?}
+    F -- No --> X
+    F -- Yes --> G{Inside change window?}
+    G -- No --> H[Wait for valid window]
     H --> G
-    G -- Có --> I[Triển khai theo chiến lược đã duyệt]
-    I --> J[Health check và quan sát metrics]
-    J --> K{Đạt tiêu chí promote?}
-    K -- Không --> L[Dừng, rollback hoặc xử lý incident]
-    K -- Có --> M[Hoàn tất phát hành và lưu bằng chứng]
+    G -- Yes --> I[Deploy per approved strategy]
+    I --> J[Health checks and metrics observation]
+    J --> K{Promote criteria met?}
+    K -- No --> L[Stop, roll back, or handle incident]
+    K -- Yes --> M[Complete release and archive evidence]
 ```
 
-Các cổng cần được đặt ở thời điểm phù hợp:
+Gates must sit at appropriate points:
 
-1. **Trước build hoặc trước khi tạo artifact production:** kiểm tra nguồn mã, dependency, secret, license và policy bảo mật theo quy trình.
-2. **Trước production:** xác nhận artifact đã kiểm thử, đúng ticket, đủ phê duyệt, đúng môi trường và còn trong thời gian được phép.
-3. **Trong rollout:** yêu cầu xác nhận hoặc tự động đánh giá trước mỗi lần tăng phạm vi nếu thay đổi có rủi ro cao.
-4. **Sau rollout:** xác minh metrics, smoke test và phiên bản thực tế; đóng change record hoặc mở incident nếu không đạt.
+1. **Pre-build or pre-production-artifact creation:** check source code, dependencies, secrets, licenses, and security policies per workflow.
+2. **Pre-production:** confirm artifact tested, matches ticket, has required approvals, targets the right environment, and falls within permitted hours.
+3. **Mid-rollout:** require manual sign-off or automated evaluation before each scope expansion for high-risk changes.
+4. **Post-rollout:** verify metrics, smoke tests, and live running version; close the change record or open an incident on failure.
 
-Phê duyệt phải gắn với **đúng artifact, môi trường, phạm vi và thời gian**. Nếu image được thay sau khi duyệt, digest thay đổi, hoặc phạm vi mở rộng sang dịch vụ khác, cần đánh giá lại theo quy trình. Không nên dùng một nút “Approve” chung chung không cho biết người duyệt đang chấp thuận điều gì.
+Approvals must bind to **the exact artifact, environment, scope, and timeframe**. If an image is rebuilt after approval, its digest changes, or scope expands to another service, re-evaluate per process. Never rely on a generic "Approve" button that hides what the approver is actually authorizing.
 
-### 2.3. Kiểm soát quyền trong Kubernetes và cloud
+### 2.3. Access Controls in Kubernetes and Cloud Platforms
 
-Các cơ chế kỹ thuật có thể hỗ trợ quy trình:
+Technical controls can reinforce the governance workflow:
 
-- **RBAC:** cấp quyền tối thiểu cho người dùng và ServiceAccount; tách quyền đọc, sửa workload, sửa traffic routing và quản trị cluster khi phù hợp.
-- **Identity và audit:** dùng danh tính cá nhân/dịch vụ có thể truy vết; lưu log API/control plane theo khả năng và cấu hình của nền tảng.
-- **Admission/policy checks:** chặn manifest không đạt policy, ví dụ image không rõ nguồn, thiếu giới hạn tài nguyên hoặc cấu hình bảo mật bắt buộc.
-- **Artifact integrity:** tham chiếu image digest, xác minh nguồn build/chữ ký nếu tổ chức áp dụng, hạn chế tag mutable cho phát hành được kiểm soát.
-- **Secrets:** dùng secret manager và cơ chế cấp quyền; không nhúng credential vào manifest, pipeline output hay ticket.
-- **GitOps hoặc pipeline:** lưu thay đổi cấu hình có review, liên kết commit với Change ID và giới hạn quyền deploy vào production.
+- **RBAC:** grant least privilege to users and ServiceAccounts; separate read, workload edit, traffic routing edit, and cluster admin permissions where appropriate.
+- **Identity and audit:** use traceable human/service identities; retain API/control-plane audit logs per platform capabilities and configs.
+- **Admission/policy checks:** block non-compliant manifests, such as unverified image sources, missing resource limits, or required security settings.
+- **Artifact integrity:** reference image digests, verify build provenance/signatures if adopted by the org, and restrict mutable tags on controlled releases.
+- **Secrets:** use secret managers and scoped access; never embed credentials in manifests, pipeline logs, or tickets.
+- **GitOps or pipelines:** store config changes under review, link commits to Change IDs, and restrict production deploy permissions.
 
-Ví dụ, pipeline có thể dùng một tài khoản triển khai chỉ được cập nhật Deployment trong namespace của dịch vụ. Một quy trình riêng có thể cấp quyền thay đổi Gateway/Ingress cho nhóm vận hành. Cấu hình cụ thể phụ thuộc mô hình cluster, cloud provider và chính sách tổ chức; RBAC Kubernetes không tự thay thế kiểm soát phê duyệt của quy trình thay đổi.
+For example, a pipeline might use a deploy identity restricted to updating Deployments inside the service's namespace. A separate workflow may grant Gateway/Ingress edit rights to operations. Exact setups depend on cluster architecture, cloud provider, and organizational policy; Kubernetes RBAC does not replace change process approvals on its own.
 
-## 3. Chọn cửa sổ bảo trì và cửa sổ phát hành
+## 3. Selecting Maintenance Windows and Release Windows
 
-### 3.1. Phân biệt các loại thời gian
+### 3.1. Distinguishing Time Window Types
 
-- **Maintenance window (cửa sổ bảo trì):** khoảng thời gian dịch vụ có thể bị gián đoạn hoặc chịu tác động vận hành đã được thông báo và chấp thuận.
-- **Change window (cửa sổ thay đổi):** khoảng thời gian được phép thực hiện thay đổi production theo quy trình quản trị; không phải thay đổi nào cũng cần downtime.
-- **Release window:** khung giờ đội phát hành có đủ người, công cụ và hỗ trợ để triển khai, quan sát và xử lý sự cố.
-- **Change freeze:** khoảng thời gian hạn chế hoặc cấm thay đổi, thường áp dụng trong kỳ cao điểm, kiểm toán, sự kiện quan trọng hoặc khi hệ thống đang thiếu ổn định.
+- **Maintenance window:** a timeframe when a service may experience downtime or operational impact that has been announced and approved.
+- **Change window:** a timeframe permitted for executing production changes under governance rules; not every change requires downtime.
+- **Release window:** hours when the release team has adequate staffing, tooling, and support to deploy, observe, and handle incidents.
+- **Change freeze:** a period restricting or banning changes, typically during peak seasons, audits, major events, or system instability.
 
-Các tổ chức có thể dùng tên gọi khác nhau. Hãy xác định rõ giờ bắt đầu/kết thúc, múi giờ, hệ thống liên quan, người trực và quy tắc ngoại lệ. Không mặc định “được triển khai” đồng nghĩa “được phép gây downtime”.
+Organizations may use varying terminology. Explicitly specify start/end times, time zones, affected systems, on-call staff, and exception rules. Never assume "permitted to deploy" equals "permitted to cause downtime."
 
-### 3.2. Cách xác định khung giờ phù hợp
+### 3.2. How to Determine the Right Timeframe
 
-Phân tích ít nhất các yếu tố sau:
+Analyze at least the following factors:
 
-1. **Mẫu sử dụng dịch vụ:** giờ cao điểm, ngày chốt sổ, batch, mùa bán hàng, lịch giao dịch hoặc sự kiện có tải đặc biệt.
-2. **Phụ thuộc:** database, queue, identity provider, DNS, API bên thứ ba, hệ thống downstream và dịch vụ dùng chung.
-3. **Tác động downtime:** có thể từ chối request, xếp hàng, chuyển sang read-only hay cần thông báo khách hàng trước?
-4. **Khả năng phục hồi:** có đủ thời gian triển khai, quan sát, rollback và xác minh trong cửa sổ không? Có người trực xuyên suốt không?
-5. **Ràng buộc bên ngoài:** SLA, hợp đồng, lịch khách hàng, quy định thông báo hoặc change freeze.
-6. **Múi giờ và phạm vi:** người dùng, đội trực và hệ thống ở nhiều khu vực có thể có giờ cao điểm khác nhau.
+1. **Service usage patterns:** peak hours, accounting closes, batch schedules, sales events, or special load windows.
+2. **Dependencies:** databases, queues, identity providers, DNS, third-party APIs, downstream systems, and shared services.
+3. **Downtime impact:** can requests be rejected, queued, switched to read-only, or do customers require advance notice?
+4. **Recoverability:** is there enough time inside the window to deploy, observe, roll back, and verify? Is on-call coverage continuous?
+5. **External constraints:** SLAs, contracts, customer schedules, notice periods, or change freezes.
+6. **Time zones and regions:** users, on-call teams, and systems across regions may have different peak hours.
 
-Đừng chỉ chọn giờ có traffic thấp nhất. Nếu lúc đó không có người hiểu hệ thống trực, không thể liên hệ nhà cung cấp hoặc không đủ thời gian rollback trước khi hết cửa sổ, đó có thể là thời điểm rủi ro hơn.
+Do not blindly pick the hour with lowest traffic. If zero engineers familiar with the system are on call then, vendors are unreachable, or insufficient time remains to roll back before the window closes, that slot may actually carry higher risk.
 
-### 3.3. Lập lịch ngược từ thời điểm kết thúc
+### 3.3. Working Backward from the End of the Window
 
-Ví dụ tổ chức cho phép thay đổi từ 01:00 đến 03:00 theo giờ Việt Nam. Kế hoạch có thể dành thời gian như sau (chỉ là ví dụ, cần điều chỉnh theo dịch vụ):
+Suppose the organization permits changes from 01:00 to 03:00 Vietnam time. A schedule might allocate time as follows (illustrative only; adjust per service):
 
-| Thời gian | Hoạt động | Điều kiện để đi tiếp |
+| Time | Activity | Condition to Proceed |
 | --- | --- | --- |
-| Trước 01:00 | Hoàn tất review, backup/restore check nếu cần, kiểm tra artifact, thông báo và xác nhận người trực | Ticket và approvals hợp lệ |
-| 01:00–01:15 | Kiểm tra trước phát hành, health baseline, capacity và dependency | Baseline bình thường; đúng image digest |
-| 01:15–02:00 | Thực hiện rollout hoặc cutover theo kế hoạch | Health/readiness đạt, không vượt ngưỡng lỗi |
-| 02:00–02:30 | Smoke test, theo dõi metrics và luồng nghiệp vụ | Không có regression vượt ngưỡng |
-| 02:30–02:45 | Dự phòng rollback hoặc xử lý sự cố | Có đủ thời gian khôi phục trước hạn |
-| 02:45–03:00 | Xác minh trạng thái, ghi nhận và kết thúc change window | Owner chấp nhận kết quả; ticket được cập nhật |
+| Before 01:00 | Finish reviews, backup/restore checks if needed, verify artifacts, send notices, confirm on-call | Valid ticket and approvals |
+| 01:00–01:15 | Pre-release checks, health baseline, capacity, and dependencies | Baseline normal; exact image digest |
+| 01:15–02:00 | Execute planned rollout or cutover | Health/readiness pass, error thresholds unbreached |
+| 02:00–02:30 | Smoke tests, monitor metrics and business flows | No regression exceeding thresholds |
+| 02:30–02:45 | Buffer for rollback or incident response | Sufficient recovery time left before deadline |
+| 02:45–03:00 | Verify state, record evidence, and close change window | Owner accepts result; ticket updated |
 
-Nếu rollout chưa hoàn tất khi đến **rollback decision deadline**, không nên cố tiếp tục chỉ vì đã bắt đầu. Kế hoạch phải nêu rõ điểm dừng an toàn, cách giữ dịch vụ ổn định và ai có quyền quyết định. Cửa sổ kết thúc không được dùng làm lý do bỏ qua kiểm tra.
+If the rollout has not finished by the **rollback decision deadline**, do not push forward merely because work already started. The plan must specify a safe stop point, how to keep the service stable, and who decides. An expiring window must never be used as an excuse to skip checks.
 
-## 4. So sánh bốn chiến lược trong bối cảnh tuân thủ
+## 4. Comparing the Four Strategies in a Compliance Context
 
-Các chiến lược đều cần ticket, kiểm tra, người chịu trách nhiệm và bằng chứng theo chính sách. Khác biệt nằm ở cách chuyển phiên bản, phạm vi tác động, tài nguyên, khả năng rollback và loại ràng buộc thời gian mà chúng phù hợp.
+All strategies require tickets, checks, accountable owners, and policy-mandated evidence. Differences lie in how versions swap, blast radius, resources, rollback capability, and which time constraints they suit.
 
 ### 4.1. Recreate
 
-Recreate dừng các instance cũ rồi khởi chạy instance mới. Đây là lựa chọn dễ hiểu khi hệ thống cho phép downtime và không thể chạy hai phiên bản cùng lúc.
+Recreate stops old instances before starting new ones. It is straightforward when downtime is allowed and two versions cannot run simultaneously.
 
-- **Downtime:** thường có khoảng gián đoạn giữa lúc dừng bản cũ và khi bản mới đạt readiness.
-- **Tài nguyên:** thấp hơn các chiến lược phải giữ hai phiên bản cùng lúc, nhưng vẫn cần capacity để khởi chạy bản mới.
-- **Rủi ro:** người dùng có thể mất khả năng truy cập trong thời gian thay thế; nếu bản mới lỗi, khởi chạy lại bản cũ tiếp tục tốn thời gian.
-- **Tuân thủ/phê duyệt:** thường cần xác nhận rõ downtime được phép, thông báo người dùng và change window nếu ảnh hưởng dịch vụ. Có thể phù hợp với ứng dụng nội bộ hoặc hệ thống có lịch bảo trì cố định.
-- **Rollback:** khởi chạy lại artifact cũ; cần dành thời gian trong cửa sổ và xác nhận dữ liệu vẫn tương thích.
+- **Downtime:** typically incurs a service gap between stopping the old version and the new version passing readiness.
+- **Resources:** lower than strategies maintaining two concurrent versions, though capacity is still needed to start the new version.
+- **Risks:** users lose access during replacement; if the new version fails, restarting the old version consumes additional time.
+- **Compliance/approval:** usually requires explicit approval for permitted downtime, user notifications, and a change window if service-impacting. Suitable for internal apps or systems with fixed maintenance schedules.
+- **Rollback:** relaunch the old artifact; budget time inside the window and confirm data remains compatible.
 
-Recreate không tự động đơn giản hóa yêu cầu tuân thủ. Thay đổi dữ liệu, quyền truy cập hoặc thành phần bảo mật vẫn cần review tương ứng.
+Recreate does not automatically simplify compliance requirements. Changes to data, access permissions, or security components still require corresponding reviews.
 
 ### 4.2. Rolling Update
 
-Rolling Update thay instance theo từng đợt, giữ một phần workload phục vụ trong khi phiên bản mới được tạo.
+Rolling Update replaces instances in batches, keeping part of the workload serving while the new version spins up.
 
-- **Downtime:** có thể gần bằng 0 nếu có đủ replica, capacity, readiness, xử lý kết nối và ứng dụng tương thích giữa hai phiên bản. Không có bảo đảm tuyệt đối.
-- **Tài nguyên:** có thể kiểm soát bằng `maxSurge` và `maxUnavailable`; cần tài nguyên bổ sung cho Pod mới trong lúc chuyển.
-- **Rủi ro:** nhiều phiên bản cùng tồn tại; lỗi có thể lan rộng khi rollout tiến triển. Cần quan sát theo phiên bản và dừng sớm khi vượt ngưỡng.
-- **Tuân thủ/phê duyệt:** phù hợp với release window khi hệ thống cần hoạt động liên tục; quy trình nên xác định rõ điều kiện pause/resume và người được quyền tiếp tục rollout.
-- **Rollback:** quay lại revision hoặc image trước đó; thao tác thay workload không hoàn tác migration hay side effect.
+- **Downtime:** can approach zero with sufficient replicas, capacity, readiness, connection handling, and cross-version app compatibility. No absolute guarantee.
+- **Resources:** controllable via `maxSurge` and `maxUnavailable`; requires extra resources for new Pods during transition.
+- **Risks:** multiple versions coexist; bugs can spread as rollout advances. Monitor per version and halt early if thresholds breach.
+- **Compliance/approval:** fits release windows when continuous operation is required; procedures should specify pause/resume criteria and who may advance rollouts.
+- **Rollback:** revert to the prior revision or image; swapping workloads does not undo migrations or side effects.
 
 ### 4.3. Blue-Green
 
-Blue-Green giữ môi trường Blue đang phục vụ và dựng Green với phiên bản mới. Sau khi kiểm tra Green, hệ thống đổi router, load balancer hoặc Service sang Green.
+Blue-Green keeps Blue serving while standing up Green with the new version. Once Green passes checks, the router, load balancer, or Service switches to Green.
 
-- **Downtime:** cutover có thể nhanh và ít gián đoạn nếu định tuyến, kết nối và capacity được chuẩn bị đúng.
-- **Tài nguyên:** thường cao vì cần chạy hai môi trường hoặc hai nhóm workload song song.
-- **Rủi ro:** phần lớn traffic có thể chuyển sang Green trong một lần; nếu lỗi lọt qua kiểm thử, phạm vi ảnh hưởng tăng nhanh.
-- **Tuân thủ/phê duyệt:** hữu ích khi cần kiểm tra độc lập trước cutover và có điểm phê duyệt rõ ràng ngay trước khi đổi traffic. Hồ sơ cần ghi ai duyệt thời điểm cutover và bằng chứng Green đã đạt tiêu chí.
-- **Rollback:** chuyển traffic về Blue nếu Blue còn hoạt động và tương thích với dữ liệu đã được Green ghi.
+- **Downtime:** cutover can be quick and low-disruption when routing, connections, and capacity are properly prepared.
+- **Resources:** usually high because two environments or workload groups run in parallel.
+- **Risks:** most traffic can shift to Green at once; if a bug slips past testing, blast radius expands rapidly.
+- **Compliance/approval:** useful when independent pre-cutover verification and a crisp approval gate right before flipping traffic are desired. Records should capture who approved cutover timing and proof Green passed criteria.
+- **Rollback:** switch traffic back to Blue if Blue remains active and compatible with data written by Green.
 
 ### 4.4. Canary
 
-Canary đưa một phần nhỏ request hoặc người dùng đến bản mới, quan sát rồi tăng dần phạm vi.
+Canary sends a small slice of requests or users to the new version, observes, and expands scope step by step.
 
-- **Downtime:** có thể gần bằng 0 nếu định tuyến và capacity tốt; vẫn có thể xảy ra lỗi cho nhóm Canary.
-- **Tài nguyên:** cần giữ Stable và Canary cùng hoạt động; có thể cần thêm service mesh, ingress/load balancer hoặc bộ điều khiển progressive delivery.
-- **Rủi ro:** giới hạn phạm vi tác động lúc đầu và tăng theo từng bước; hiệu quả phụ thuộc metrics, lượng traffic và khả năng nhận diện nhóm phiên bản.
-- **Tuân thủ/phê duyệt:** phù hợp với thay đổi rủi ro cao khi cần các điểm kiểm soát theo từng nấc. Chính sách có thể yêu cầu người duyệt xác nhận trước khi tăng tỷ lệ hoặc cho phép tự động promote trong ngưỡng đã phê duyệt.
-- **Rollback:** đưa tỷ lệ Canary về 0 và giữ Stable; cần kiểm tra dữ liệu/side effect đã phát sinh trong giai đoạn Canary.
+- **Downtime:** can approach zero with sound routing and capacity; errors can still affect the Canary cohort.
+- **Resources:** requires keeping Stable and Canary running concurrently; may require a service mesh, ingress/load balancer, or progressive delivery controller.
+- **Risks:** bounds initial blast radius and scales up in steps; effectiveness depends on metrics, traffic volume, and version attribution.
+- **Compliance/approval:** fits high-risk changes needing stepped checkpoints. Policies may require human approval before each percentage ramp or permit automated promotion within pre-approved bounds.
+- **Rollback:** drop Canary weight to 0 and keep Stable; inspect data/side effects generated during Canary.
 
-### 4.5. Bảng so sánh lựa chọn
+### 4.5. Selection Comparison Table
 
-| Tiêu chí | Recreate | Rolling Update | Blue-Green | Canary |
+| Criterion | Recreate | Rolling Update | Blue-Green | Canary |
 | --- | --- | --- | --- | --- |
-| Downtime | Thường có | Có thể rất thấp | Có thể rất thấp | Có thể rất thấp |
-| Tài nguyên bổ sung | Thấp | Thấp đến vừa, theo surge | Cao, thường gần gấp đôi workload | Vừa đến cao, tùy tỷ lệ và hạ tầng routing |
-| Phạm vi tác động ban đầu | Toàn dịch vụ trong thời gian thay | Tăng dần theo đợt | Thường chuyển phần lớn/toàn bộ tại cutover | Bắt đầu nhỏ, tăng dần |
-| Điểm phê duyệt quan trọng | Trước khi dừng bản cũ | Trước rollout và khi resume nếu cần | Trước cutover sang Green | Trước mỗi lần promote hoặc theo policy đã duyệt |
-| Phù hợp cửa sổ bảo trì | Khi downtime được chấp nhận | Khi cần giữ dịch vụ và có người theo dõi | Khi cần cutover rõ ràng, có capacity song song | Khi cần giảm rủi ro theo từng bước và đủ metrics |
-| Khả năng quay lại | Chậm hơn, khởi động bản cũ | Quay revision/image cũ | Có thể nhanh bằng đổi traffic | Có thể nhanh bằng đưa Canary về 0% |
-| Rủi ro dữ liệu | Phụ thuộc migration | Hai phiên bản có thể cùng ghi | Green có thể đã ghi dữ liệu trước khi quay Blue | Stable và Canary có thể cùng ghi |
+| Downtime | Usually present | Can be very low | Can be very low | Can be very low |
+| Extra resources | Low | Low to moderate, per surge | High, often nearly double workload | Moderate to high, per ratios and routing stack |
+| Initial blast radius | Entire service during swap | Grows batch by batch | Usually shifts most/all at cutover | Starts small, grows gradually |
+| Key approval gate | Before stopping old version | Before rollout and on resume if needed | Before cutover to Green | Before each promotion or per approved policy |
+| Maintenance window fit | When downtime is acceptable | When service must stay up with active monitoring | When crisp cutover is needed with parallel capacity | When staged risk reduction and sufficient metrics exist |
+| Revert capability | Slower, restarts old version | Reverts to old revision/image | Can be fast via traffic switch | Can be fast by dropping Canary to 0% |
+| Data risk | Depends on migration | Two versions may write concurrently | Green may have written data before reverting to Blue | Stable and Canary may write concurrently |
 
-Không chiến lược nào thay thế được change approval, kiểm thử, giám sát hoặc kế hoạch phục hồi. Một Canary không có metrics và tiêu chí dừng chỉ là phân luồng traffic; một Blue-Green không có kiểm tra dữ liệu vẫn có thể khiến rollback thất bại.
+No strategy replaces change approvals, testing, monitoring, or recovery plans. A Canary lacking metrics and stop criteria is merely traffic splitting; a Blue-Green lacking data checks can still fail to roll back.
 
-## 5. Thiết kế cổng phát hành và quan sát trên Kubernetes
+## 5. Designing Release Gates and Observability on Kubernetes
 
-### 5.1. Điều kiện trước khi triển khai
+### 5.1. Pre-Deployment Prerequisites
 
-Với một dịch vụ Kubernetes, checklist trước phát hành có thể bao gồm:
+For a Kubernetes service, a pre-release checklist may include:
 
-- Change ID còn hiệu lực, phạm vi và cửa sổ đã được duyệt.
-- Artifact đúng digest, nguồn build xác định được, scan và kiểm thử bắt buộc đã đạt.
-- Manifest đã review; namespace, cluster và context đúng môi trường production.
-- Replica, quota, node capacity và giới hạn tài nguyên đủ cho chiến lược đã chọn.
-- Readiness/startup/liveness probe phù hợp; Service/Ingress/Gateway chọn đúng workload.
-- Migration có tính tương thích ngược; backup/restore đã được kiểm tra nếu mức rủi ro yêu cầu.
-- Dashboard, alert, log/trace, người trực, tiêu chí dừng và lệnh rollback sẵn sàng.
+- Valid Change ID with approved scope and window.
+- Artifact pinned by exact digest, traceable build provenance, mandatory scans and tests passed.
+- Reviewed manifests; namespace, cluster, and context match production.
+- Replicas, quotas, node capacity, and resource limits suffice for the chosen strategy.
+- Appropriate readiness/startup/liveness probes; Service/Ingress/Gateway selects the right workload.
+- Backward-compatible migrations; backup/restore verified if risk tier requires it.
+- Dashboards, alerts, logs/traces, on-call coverage, stop criteria, and rollback commands ready.
 
-Các bước có thể được tự động hóa bằng pipeline, policy engine hoặc GitOps controller. Một người phê duyệt cần thấy các thông tin đủ để đưa ra quyết định; không nên chỉ nhận thông báo “deploy production?” mà không có change ID, digest, phạm vi và rủi ro.
+Steps can be automated via pipelines, policy engines, or GitOps controllers. An approver must see enough context to decide responsibly; never send a bare "deploy production?" prompt lacking Change ID, digest, scope, and risk.
 
-### 5.2. Ví dụ Rolling Update có kiểm soát
+### 5.2. Controlled Rolling Update Example
 
-Đoạn manifest rút gọn sau minh họa một Deployment có 4 replica, cho phép thêm tối đa một Pod và không chủ động giảm số Pod sẵn sàng dưới mức mong muốn trong quá trình rollout:
+The trimmed manifest below illustrates a 4-replica Deployment allowing at most one extra Pod while avoiding proactively dropping available Pods below desired count during rollout:
 
 ```yaml
 apiVersion: apps/v1
@@ -286,9 +286,9 @@ spec:
             periodSeconds: 5
 ```
 
-`REPLACE_WITH_APPROVED_DIGEST` là chỗ giữ chỗ; cần thay bằng digest thực đã được kiểm tra trước khi apply. Với cấu hình trên, cần tài nguyên cho Pod surge. Nếu cluster thiếu capacity hoặc Pod mới không đạt readiness, rollout có thể chờ vô thời hạn theo giới hạn progress deadline và cần được xử lý.
+`REPLACE_WITH_APPROVED_DIGEST` is a placeholder; replace it with the actual verified digest before applying. This config requires capacity for the surge Pod. If the cluster lacks capacity or new Pods fail readiness, rollout may stall until the progress deadline and require intervention.
 
-Các lệnh kiểm tra minh họa:
+Illustrative check commands:
 
 ```bash
 kubectl -n production rollout status deployment/orders-api --timeout=300s
@@ -297,191 +297,191 @@ kubectl -n production get pods -l app=orders-api
 kubectl -n production rollout history deployment/orders-api
 ```
 
-Nếu phát hiện lỗi và policy cho phép rollback:
+If bugs appear and policy permits rollback:
 
 ```bash
 kubectl -n production rollout undo deployment/orders-api
 kubectl -n production rollout status deployment/orders-api --timeout=300s
 ```
 
-Pipeline nên lưu command/result, người hoặc service identity đã thực hiện, timestamp, Change ID và digest. Không nên lưu credential trong log. `rollout status` chỉ phản ánh tiến độ rollout theo Deployment; vẫn cần smoke test và metrics nghiệp vụ.
+Pipelines should log commands/results, executing human or service identity, timestamps, Change ID, and digest. Never store credentials in logs. `rollout status` only reflects Deployment rollout progress; smoke tests and business metrics are still required.
 
-### 5.3. Pause/resume và phê duyệt giữa rollout
+### 5.3. Pause/Resume and Mid-Rollout Approvals
 
-Trong một quy trình cần kiểm tra sau một đợt cập nhật, người vận hành có thể pause Deployment rollout:
+In workflows requiring verification after an initial update batch, operators can pause a Deployment rollout:
 
 ```bash
 kubectl -n production rollout pause deployment/orders-api
 ```
 
-Sau khi xác minh theo tiêu chí được duyệt, tiếp tục:
+After verifying against approved criteria, resume:
 
 ```bash
 kubectl -n production rollout resume deployment/orders-api
 ```
 
-Pause/resume là cơ chế điều khiển tiến độ Deployment, không phải hệ thống approval đầy đủ. Cần kiểm soát ai được phép gọi lệnh, lưu lại quyết định, xác nhận đang ở đúng Change ID và có timeout/escalation nếu rollout bị pause quá lâu. Đừng để một rollout bị pause trong trạng thái không ai chịu trách nhiệm.
+Pause/resume controls Deployment progression; it is not a full approval system. Restrict who can run these commands, log decisions, verify the exact Change ID, and set timeouts/escalations if a rollout stays paused too long. Never leave a rollout paused with nobody accountable.
 
-### 5.4. Blue-Green và Canary cần kiểm soát routing
+### 5.4. Blue-Green and Canary Require Routing Control
 
-Với Blue-Green, có thể giữ hai Deployment và đổi selector của Service sau khi Green được kiểm tra. Cần ghi nhận cấu hình trước/sau, người duyệt cutover, thời điểm đổi tuyến và điều kiện chuyển lại Blue.
+With Blue-Green, maintain two Deployments and swap the Service selector after Green passes checks. Record pre/post configs, cutover approver, switch timestamp, and criteria for switching back to Blue.
 
-Với Canary, Kubernetes Service tiêu chuẩn không tự chia chính xác 5% request sang phiên bản mới. Cần thành phần routing hỗ trợ tỷ lệ hoặc nhóm người dùng, ví dụ Ingress/load balancer, service mesh hay controller progressive delivery tương thích. Việc chia số Pod không đảm bảo chia request đúng tỷ lệ do keep-alive, session affinity và tải xử lý không đồng đều.
+With Canary, standard Kubernetes Services do not automatically split exactly 5% of requests to the new version. Use a routing component supporting weights or user cohorts, such as an Ingress/load balancer, service mesh, or compatible progressive delivery controller. Splitting Pod counts does not guarantee exact request ratios due to keep-alive, session affinity, and uneven request weights.
 
-Trong cả hai trường hợp, người phê duyệt cần hiểu rõ:
+In both cases, approvers must clearly understand:
 
-- Traffic được chia theo request, connection, header, cookie hay nhóm người dùng?
-- Metrics có tách Stable và Candidate không?
-- Điều kiện promote, pause và rollback được định nghĩa ở đâu?
-- Ai được quyền thay đổi routing và ai xác minh thay đổi đó?
-- Nếu pipeline hoặc controller mất kết nối giữa chừng, trạng thái traffic cuối cùng được kiểm tra bằng cách nào?
+- Is traffic split by request, connection, header, cookie, or user cohort?
+- Do metrics separate Stable and Candidate?
+- Where are promote, pause, and rollback conditions defined?
+- Who holds permission to alter routing, and who verifies the change?
+- If the pipeline or controller disconnects mid-way, how is the final traffic state verified?
 
-## 6. Health check, dữ liệu và bằng chứng phục hồi
+## 6. Health Checks, Data, and Recovery Evidence
 
-### 6.1. Xác định tiêu chí dừng có thể đo
+### 6.1. Defining Measurable Stop Criteria
 
-Trước khi mở change window, thống nhất baseline và ngưỡng dừng. Ví dụ minh họa (không phải ngưỡng áp dụng chung):
+Before opening the change window, agree on baselines and stop thresholds. Illustrative examples (not universal thresholds):
 
-| Tín hiệu | Câu hỏi cần trả lời | Hành động nếu vượt ngưỡng đã duyệt |
+| Signal | Question to Answer | Action If Approved Threshold Breached |
 | --- | --- | --- |
-| Readiness | Pod mới có thể nhận request không? | Pause rollout, kiểm tra log và dependency |
-| Tỷ lệ 5xx/timeout | Lỗi có tăng so với baseline hoặc Stable không? | Dừng promote; rollback nếu xác nhận regression |
-| p95/p99 latency | Độ trễ có vượt SLO hoặc ngưỡng change plan? | Không tăng traffic, kiểm tra saturation và dependency |
-| CPU/memory/restart | Có OOM, throttling hoặc restart bất thường không? | Dừng rollout, điều tra resource/config |
-| KPI nghiệp vụ | Tạo đơn, thanh toán hoặc xử lý giao dịch có suy giảm không? | Kích hoạt tiêu chí dừng theo owner nghiệp vụ |
-| Database/queue | Migration, replication lag hoặc backlog có bất thường không? | Dừng bước tiếp theo, xử lý dữ liệu theo runbook |
+| Readiness | Can new Pods accept requests? | Pause rollout, inspect logs and dependencies |
+| 5xx/timeout rate | Are errors rising vs. baseline or Stable? | Stop promote; roll back if regression confirmed |
+| p95/p99 latency | Does latency breach SLO or change plan bounds? | Hold traffic, check saturation and dependencies |
+| CPU/memory/restarts | Are there abnormal OOMs, throttling, or restarts? | Halt rollout, investigate resources/config |
+| Business KPIs | Are order creation, payments, or transactions degrading? | Trigger stop criteria per business owner |
+| Database/queue | Are migrations, replication lag, or backlogs abnormal? | Halt next step, handle data per runbook |
 
-Ngưỡng phải có cửa sổ quan sát, baseline và cách xử lý khi thiếu dữ liệu. Không nên promote chỉ vì dashboard không có cảnh báo nếu pipeline mất telemetry hoặc không đủ request để kết luận.
+Thresholds require observation windows, baselines, and rules for missing data. Never promote solely because dashboards show no alerts if telemetry dropped or sample counts are insufficient.
 
-### 6.2. Tương thích dữ liệu quyết định khả năng rollback
+### 6.2. Data Compatibility Governs Rollback Feasibility
 
-Rolling Update, Blue-Green và Canary thường khiến phiên bản cũ và mới cùng chạy. Hãy dùng lộ trình **expand → migrate → contract**:
+Rolling Update, Blue-Green, and Canary often cause old and new versions to run concurrently. Follow **expand → migrate → contract**:
 
-1. **Expand:** thêm cấu trúc mới theo cách phiên bản cũ vẫn đọc/ghi được; tránh xóa hoặc đổi nghĩa cột đang dùng.
-2. **Migrate:** triển khai phiên bản hỗ trợ hợp đồng dữ liệu mới, backfill/đối soát dữ liệu và kiểm tra consumer.
-3. **Contract:** chỉ xóa cấu trúc cũ khi không còn instance/consumer dùng nó và thời hạn rollback đã kết thúc theo quyết định được duyệt.
+1. **Expand:** add new structures so the old version can still read/write; avoid dropping or repurposing active columns.
+2. **Migrate:** deploy a version supporting the new data contract, backfill/reconcile data, and verify consumers.
+3. **Contract:** drop old structures only once no instances/consumers use them and the approved rollback window has expired.
 
-Đối chiếu cả database, message/event schema, cache, session, token và API client. Rollback workload không tự đảo ngược dữ liệu đã ghi hoặc message đã phát ra. Nếu migration không thể đảo ngược, cần phương án forward-fix, restore hoặc xử lý bù được đánh giá và phê duyệt trước.
+Cross-check databases, message/event schemas, caches, sessions, tokens, and API clients. Rolling back workloads does not reverse written data or emitted messages. If a migration is irreversible, evaluate and approve a forward-fix, restore, or compensation plan upfront.
 
-### 6.3. Hồ sơ đóng phát hành
+### 6.3. Closing the Release Record
 
-Sau khi phát hành, cập nhật Change ID với:
+Post-release, update the Change ID with:
 
-- Phiên bản/digest thực tế và môi trường đã thay đổi.
-- Thời điểm bắt đầu, kết thúc, các lần pause/resume/promote và danh tính thực hiện.
-- Kết quả readiness, smoke test, metrics và xác minh nghiệp vụ.
-- Quyết định cuối: thành công, rollback, forward-fix hay mở incident; người chịu trách nhiệm.
-- Sai lệch so với kế hoạch, lý do và hành động tiếp theo.
+- Actual deployed version/digest and modified environments.
+- Start time, end time, pause/resume/promote timestamps, and executor identities.
+- Readiness, smoke test, metric, and business verification outcomes.
+- Final decision: success, rollback, forward-fix, or opened incident; accountable owner.
+- Deviations from plan, rationale, and follow-up actions.
 
-Nếu rollback, ghi lại phiên bản quay về, thời gian khôi phục, dữ liệu hoặc request bị ảnh hưởng và xác minh sau phục hồi. Bằng chứng nên đủ để người không trực tiếp tham gia có thể tái dựng điều gì đã xảy ra.
+If rolled back, record the restored version, recovery duration, impacted data or requests, and post-recovery checks. Evidence should let an uninvolved reviewer reconstruct everything that happened.
 
-## 7. Tình huống thực tế và cách ra quyết định
+## 7. Real-World Scenarios and Decision-Making
 
-### Tình huống A — Dịch vụ nội bộ có lịch bảo trì
+### Scenario A — Internal Service with Maintenance Schedule
 
-Một ứng dụng báo cáo nội bộ chỉ được sử dụng trong giờ hành chính. Chủ hệ thống cho phép gián đoạn 20 phút vào 22:00; cluster có ít tài nguyên và ứng dụng không hỗ trợ hai phiên bản cùng chạy.
+An internal reporting app is only used during business hours. The owner permits a 20-minute outage at 22:00; the cluster is resource-constrained and the app cannot run two versions concurrently.
 
-**Phân tích:** Recreate có thể phù hợp nếu kiểm thử cho thấy dừng/khởi động và smoke test nằm trong giới hạn 20 phút. Cần phê duyệt cửa sổ, thông báo người dùng, chuẩn bị image cũ và dành thời gian rollback. Nếu không thể chứng minh khôi phục trong cửa sổ, cần chọn lịch khác hoặc thiết kế lại cách triển khai.
+**Analysis:** Recreate can fit if testing confirms stop/start and smoke tests complete inside 20 minutes. Obtain window approval, notify users, stage the old image, and budget rollback time. If recovery cannot be proven inside the window, pick another schedule or redesign deployment mechanics.
 
-### Tình huống B — API giao dịch cần hoạt động liên tục
+### Scenario B — Continuously Operating Transaction API
 
-API có nhiều replica, không được phép chủ động ngắt dịch vụ, cluster còn capacity cho một Pod surge. Hai phiên bản có thể cùng hoạt động với schema hiện tại.
+The API runs multiple replicas, prohibits intentional outages, and has cluster capacity for one surge Pod. Both versions operate cleanly against the current schema.
 
-**Phân tích:** Rolling Update với `maxSurge: 1`, `maxUnavailable: 0` là ứng viên hợp lý. Cần kiểm tra readiness, xử lý graceful shutdown, connection draining, compatibility và khả năng cluster cấp phát Pod mới. Phê duyệt gắn với digest cụ thể; rollout có người trực, ngưỡng dừng và kế hoạch `rollout undo`. Không cam kết zero downtime chỉ dựa trên hai tham số này.
+**Analysis:** Rolling Update with `maxSurge: 1`, `maxUnavailable: 0` is a reasonable candidate. Verify readiness, graceful shutdown, connection draining, compatibility, and cluster scheduling headroom. Bind approval to a specific digest; staff on-call monitoring, stop thresholds, and a `rollout undo` plan. Never promise zero downtime from those two parameters alone.
 
-### Tình huống C — Dịch vụ thanh toán cần điểm cutover rõ ràng
+### Scenario C — Payment Service Needing a Crisp Cutover Gate
 
-Đội vận hành muốn kiểm tra toàn bộ phiên bản mới trên môi trường độc lập trước khi chuyển traffic; ngân sách cho phép giữ hai môi trường trong thời gian ngắn.
+Operations wants to validate the entire new version in an isolated environment prior to shifting traffic; budget allows maintaining two environments briefly.
 
-**Phân tích:** Blue-Green giúp tạo điểm phê duyệt rõ trước cutover. Cần xác minh Green đã đạt smoke test, capacity và security policy; xác định ai có quyền đổi routing; kiểm tra Blue có thể đọc dữ liệu do Green ghi trước khi dựa vào rollback. Change window phải bao gồm thời gian cutover, quan sát và quay lại nếu cần.
+**Analysis:** Blue-Green establishes a clean pre-cutover approval gate. Confirm Green passed smoke tests, capacity, and security policies; identify who may flip routing; verify Blue can read data written by Green before relying on rollback. The change window must cover cutover, observation, and revert time if needed.
 
-### Tình huống D — Thay đổi logic tính phí có rủi ro cao
+### Scenario D — High-Risk Billing Logic Change
 
-Hệ thống có lượng request đủ lớn, metrics phân tách theo phiên bản và router hỗ trợ trọng số. Chủ nghiệp vụ yêu cầu giới hạn tác động ban đầu và xem xét kết quả trước khi mở rộng.
+The system has high request volume, per-version metrics, and a weighted-routing router. The business owner requires capping initial blast radius and reviewing results before scaling up.
 
-**Phân tích:** Canary phù hợp. Hồ sơ thay đổi cần ghi các nấc traffic, thời gian quan sát, ngưỡng 5xx/latency và KPI tính phí, người có quyền promote. Nếu chỉ số vượt ngưỡng, đưa Canary về 0 và xác minh Stable; đối soát các giao dịch đã xử lý bởi Canary trước khi đóng incident/change.
+**Analysis:** Canary fits. The change record must document traffic steps, observation durations, 5xx/latency and billing KPI thresholds, and promotion authority. If metrics breach bounds, drop Canary to 0 and verify Stable; reconcile transactions processed by Canary before closing the incident/change.
 
-### Tình huống E — Lỗ hổng nghiêm trọng trong thời gian change freeze
+### Scenario E — Critical Vulnerability During a Change Freeze
 
-Một thư viện có lỗ hổng nghiêm trọng ảnh hưởng production. Chính sách tổ chức đang trong kỳ change freeze.
+A library has a critical vulnerability affecting production. Organizational policy currently enforces a change freeze.
 
-**Phân tích:** Không tự ý bỏ qua freeze. Kích hoạt quy trình emergency change đã được tổ chức định nghĩa, đánh giá phạm vi ảnh hưởng, ghi nhận lý do, xin phê duyệt từ người có thẩm quyền trực và chọn chiến lược giảm rủi ro phù hợp. Có thể cần phát hành nhanh nhưng vẫn phải giữ bằng chứng, kiểm tra sau triển khai và hậu kiểm theo thời hạn chính sách. Quyền ngoại lệ phải được định nghĩa trước, không tạo ra sau khi đã triển khai.
+**Analysis:** Do not bypass the freeze unilaterally. Trigger the organization's defined emergency change workflow, assess impact scope, log rationale, obtain approval from authorized on-call leadership, and choose a risk-reducing strategy. Even an expedited release must preserve evidence, post-deploy checks, and timely post-implementation review. Exception authority must be predefined, not invented mid-deployment.
 
-## 8. Checklist trước, trong và sau phát hành
+## 8. Pre-, Mid-, and Post-Release Checklists
 
-### Trước phát hành
+### Pre-Release
 
-- [ ] Xác định nguồn yêu cầu tuân thủ và phân loại rủi ro thay đổi.
-- [ ] Change ID mô tả đúng dịch vụ, môi trường, phạm vi và artifact digest.
-- [ ] Các kiểm thử, scan, review và kiểm tra policy bắt buộc đã đạt.
-- [ ] Đúng người đã phê duyệt đúng phạm vi, thời gian và phiên bản.
-- [ ] Change/maintenance window hợp lệ; không vi phạm change freeze hoặc nghĩa vụ thông báo.
-- [ ] Chiến lược, capacity, health check, tiêu chí dừng và người trực đã sẵn sàng.
-- [ ] Tương thích dữ liệu, backup/restore và rollback đã được đánh giá theo mức rủi ro.
+- [ ] Identified compliance sources and classified change risk tier.
+- [ ] Change ID accurately states service, environment, scope, and artifact digest.
+- [ ] Mandatory tests, scans, reviews, and policy checks passed.
+- [ ] Authorized approvers signed off on exact scope, timing, and version.
+- [ ] Change/maintenance window valid; no violation of change freeze or notice rules.
+- [ ] Strategy, capacity, health checks, stop criteria, and on-call staff ready.
+- [ ] Data compatibility, backup/restore, and rollback assessed per risk tier.
 
-### Trong phát hành
+### Mid-Release
 
-- [ ] Xác nhận cluster, namespace, image digest và Change ID trước thao tác.
-- [ ] Ghi nhận thời điểm bắt đầu, người thực hiện và các thay đổi routing/replica.
-- [ ] Theo dõi readiness, lỗi, latency, tài nguyên, dependency và KPI nghiệp vụ.
-- [ ] Chỉ promote/resume khi đạt tiêu chí và có phê duyệt theo quy trình.
-- [ ] Dừng hoặc rollback khi vượt ngưỡng; thông báo incident theo quy trình.
-- [ ] Theo dõi thời gian còn lại của change window và rollback decision deadline.
+- [ ] Confirmed cluster, namespace, image digest, and Change ID before acting.
+- [ ] Logged start time, executor, and routing/replica changes.
+- [ ] Monitored readiness, errors, latency, resources, dependencies, and business KPIs.
+- [ ] Promoted/resumed only after passing criteria and required approvals.
+- [ ] Halted or rolled back on threshold breach; raised incident per process.
+- [ ] Tracked remaining change window time and rollback decision deadline.
 
-### Sau phát hành
+### Post-Release
 
-- [ ] Smoke test và xác minh nghiệp vụ đạt; phiên bản thực tế đúng với kế hoạch.
-- [ ] Xác nhận không còn rollout hoặc thay đổi routing ở trạng thái ngoài dự kiến.
-- [ ] Lưu approvals, logs, metrics, digest, kết quả và sai lệch vào hồ sơ.
-- [ ] Nếu có rollback/incident, ghi lại thời gian phục hồi và tác động dữ liệu.
-- [ ] Chủ dịch vụ xác nhận kết quả; đóng change record hoặc chuyển sang quy trình xử lý tiếp theo.
+- [ ] Smoke tests and business verification passed; live version matches plan.
+- [ ] Confirmed no rollouts or routing edits remain in unexpected states.
+- [ ] Archived approvals, logs, metrics, digests, outcomes, and deviations in the record.
+- [ ] If rolled back or incident occurred, recorded recovery duration and data impact.
+- [ ] Service owner confirmed outcome; closed change record or handed off follow-up actions.
 
-## 9. Những lỗi thiết kế quy trình thường gặp
+## 9. Common Process Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Phê duyệt chung chung, không gắn digest hoặc phạm vi | Artifact sau cùng có thể khác artifact đã duyệt | Gắn approval với release ID, digest, môi trường và thời hạn |
-| Người triển khai tự duyệt thay đổi rủi ro cao | Thiếu kiểm tra độc lập | Phân tách nhiệm vụ hoặc áp dụng kiểm soát bù có thể kiểm toán |
-| Chọn giờ ít traffic nhưng không có người trực | Sự cố kéo dài, không đủ khả năng rollback | Lập lịch theo cả traffic, phụ thuộc và năng lực hỗ trợ |
-| Bắt đầu quá muộn trong change window | Không còn thời gian quan sát hoặc phục hồi | Lập lịch ngược, đặt deadline dừng và dành buffer rollback |
-| Coi `kubectl apply` thành công là phát hành thành công | Workload có thể chưa Ready hoặc nghiệp vụ vẫn lỗi | Kiểm tra rollout, smoke test, metrics và KPI |
-| Canary không có routing/metrics theo phiên bản | Không biết bản mới thực sự nhận bao nhiêu traffic và có lỗi gì | Dùng router hỗ trợ và telemetry tách biệt |
-| Rollback chỉ đổi image, bỏ qua schema | Bản cũ không đọc được dữ liệu mới | Thiết kế migration tương thích ngược và phương án phục hồi dữ liệu |
-| Ngoại lệ emergency không được ghi nhận | Không chứng minh được ai cho phép và vì sao | Ghi nhận ngay, hậu kiểm theo quy trình đã định nghĩa |
+| Generic approval not bound to digest or scope | Final deployed artifact may differ from approved artifact | Bind approvals to release ID, digest, environment, and expiration |
+| Deployer self-approving high-risk changes | Lacks independent verification | Enforce separation of duties or auditable compensating controls |
+| Picking low-traffic hours with zero on-call coverage | Prolonged outages, inability to roll back | Schedule around traffic, dependencies, and support availability |
+| Starting too late in the change window | Insufficient time left for observation or recovery | Work backward, set stop deadlines, and reserve rollback buffer |
+| Treating `kubectl apply` success as release success | Workloads may be unready or business logic broken | Verify rollout, smoke tests, metrics, and KPIs |
+| Canary lacking per-version routing/metrics | Unknown actual traffic share and hidden errors | Use supporting routers and segmented telemetry |
+| Rollback swapping images while ignoring schemas | Old version fails to read new data | Design backward-compatible migrations and data recovery plans |
+| Undocumented emergency exceptions | Cannot prove who authorized or why | Log immediately and complete post-review per defined process |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-### Bài tập 1 — Xác định điều kiện phê duyệt
+### Exercise 1 — Defining Approval Conditions
 
-Một bản phát hành thay đổi API và thêm cột database. Hãy viết tối thiểu năm điều kiện phải đạt trước production, chỉ rõ điều kiện nào do pipeline tự kiểm tra và điều kiện nào cần người phê duyệt.
+A release modifies an API and adds a database column. Write at least five prerequisites before production, specifying which are automated by the pipeline and which require human approval.
 
-**Gợi ý:** kiểm thử tương thích, migration plan, image digest, review quyền truy cập, ticket/change ID, chủ dịch vụ xác nhận, người duyệt theo phân loại rủi ro, cửa sổ hợp lệ và rollback plan.
+**Hint:** compatibility tests, migration plan, image digest, permission review, ticket/Change ID, service owner sign-off, risk-tiered approver, valid window, and rollback plan.
 
-### Bài tập 2 — Chọn cửa sổ bảo trì
+### Exercise 2 — Choosing a Maintenance Window
 
-Một dịch vụ phục vụ khách hàng ở Việt Nam và Singapore, có batch đối soát lúc 01:00 UTC. Đội triển khai chỉ có người trực tại Việt Nam. Hãy đề xuất cách xác định cửa sổ và những bên cần thông báo.
+A service serves customers in Vietnam and Singapore, with a reconciliation batch at 01:00 UTC. The deployment team only has on-call engineers in Vietnam. Propose how to select the window and whom to notify.
 
-**Gợi ý:** đổi và ghi rõ múi giờ; phân tích giờ cao điểm ở cả hai khu vực; tránh batch và các dependency liên quan; xác nhận người trực có thể xử lý hệ thống downstream; kiểm tra SLA và nghĩa vụ thông báo trước khi chốt.
+**Hint:** convert and state time zones explicitly; analyze peak hours in both regions; avoid batch runs and related dependencies; confirm on-call can handle downstreams; verify SLAs and notice obligations before locking.
 
-### Bài tập 3 — Chọn chiến lược với giới hạn tài nguyên
+### Exercise 3 — Selecting a Strategy Under Resource Limits
 
-Cluster chỉ đủ thêm 1 Pod, API có 4 replica và cần duy trì phục vụ. Đội muốn dùng Canary 5% nhưng chưa có traffic router hỗ trợ trọng số. Hãy đề xuất phương án trước mắt và các năng lực cần bổ sung để thực hiện Canary.
+The cluster only has room for 1 extra Pod; the API runs 4 replicas and must stay online. The team wants a 5% Canary, yet lacks a weighted traffic router. Propose an immediate approach and the capabilities needed to enable Canary.
 
-**Gợi ý:** Rolling Update có thể phù hợp với `maxSurge: 1`, `maxUnavailable: 0` nếu đủ điều kiện readiness/capacity và dữ liệu tương thích. Muốn Canary theo tỷ lệ request cần router/controller hỗ trợ, metrics theo phiên bản và tiêu chí promote/rollback. Chia replica không bảo đảm đúng 5% request.
+**Hint:** Rolling Update can fit with `maxSurge: 1`, `maxUnavailable: 0` given readiness/capacity and compatible data. Percentage-based Canary requires a supporting router/controller, per-version metrics, and promote/rollback criteria. Splitting replica counts does not guarantee 5% of requests.
 
-### Bài tập 4 — Quyết định trong change window
+### Exercise 4 — Decision Inside a Change Window
 
-Trong cửa sổ 60 phút, Canary 5% cho thấy tỷ lệ lỗi thấp hơn ngưỡng nhưng p95 latency tăng 30% so với Stable. Dashboard nghiệp vụ chưa có đủ dữ liệu. Người phê duyệt đang offline.
+Inside a 60-minute window, a 5% Canary shows error rates below threshold, yet p95 latency rose 30% over Stable. Business dashboards lack enough data. The approver is offline.
 
-Hãy quyết định có tăng lên 25% không, nêu bằng chứng cần có và hành động tiếp theo.
+Decide whether to ramp to 25%, state required evidence, and list next actions.
 
-**Gợi ý:** không tăng khi một tín hiệu quan trọng đang suy giảm và KPI chưa đủ dữ liệu. Thực hiện pause theo runbook, kiểm tra nguyên nhân/telemetry, liên hệ người có thẩm quyền hoặc áp dụng tiêu chí dừng đã được duyệt. Theo dõi rollback decision deadline; không tự tạo quyền phê duyệt mới.
+**Hint:** do not ramp while a critical signal degrades and KPIs lack sufficient data. Pause per runbook, investigate root cause/telemetry, contact an authorized delegate, or enforce pre-approved stop criteria. Watch the rollback decision deadline; never invent new approval authority on the fly.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Tuân thủ phải được chuyển thành **điều kiện kiểm tra, người chịu trách nhiệm và bằng chứng**.
-- Phê duyệt cần gắn với đúng **artifact, môi trường, phạm vi và thời gian**; thay đổi rủi ro cao có thể cần phân tách nhiệm vụ.
-- Cửa sổ bảo trì, cửa sổ thay đổi và cửa sổ phát hành có mục đích khác nhau; chọn giờ phải xét traffic, phụ thuộc, người trực và đủ thời gian rollback.
-- Recreate phù hợp khi downtime được chấp nhận; Rolling Update thay theo đợt; Blue-Green tạo điểm cutover; Canary giới hạn traffic ban đầu và tăng dần theo metrics.
-- Kubernetes và cloud cung cấp cơ chế thực thi, nhưng approval, policy, routing, giám sát và hồ sơ cần được thiết kế thành quy trình hoàn chỉnh.
-- Rollback ứng dụng không tự hoàn tác dữ liệu. Tương thích schema và kế hoạch phục hồi phải được đánh giá trước phát hành.
+- Compliance must translate into **verifiable checks, accountable owners, and retained evidence**.
+- Approvals must bind to the exact **artifact, environment, scope, and timeframe**; high-risk changes may require separation of duties.
+- Maintenance, change, and release windows serve different purposes; timing must account for traffic, dependencies, on-call coverage, and rollback buffer.
+- Recreate fits when downtime is allowed; Rolling Update replaces in batches; Blue-Green creates a cutover gate; Canary caps initial traffic and steps up by metrics.
+- Kubernetes and cloud platforms provide execution primitives, while approvals, policies, routing, monitoring, and records must be designed as an end-to-end process.
+- Application rollback does not automatically undo data changes. Schema compatibility and recovery plans must be evaluated prior to release.

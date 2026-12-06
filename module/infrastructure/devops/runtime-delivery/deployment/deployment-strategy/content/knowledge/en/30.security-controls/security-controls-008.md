@@ -1,21 +1,21 @@
-# Xử lý phát hành bản vá bảo mật khi không thể chờ đủ chu kỳ thông thường
+# Handling Emergency Security Patch Releases When Normal Cycles Cannot Wait
 
-> **Phạm vi bài học:** Bảo mật và kiểm soát trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn tổ chức một luồng phát hành khẩn cấp khi lỗ hổng đang bị khai thác, có nguy cơ ảnh hưởng lớn hoặc bản vá cần được triển khai trước chu kỳ release thông thường. Trọng tâm là phân loại rủi ro, xác định phạm vi ảnh hưởng, rút ngắn thời gian ra quyết định, giữ các kiểm soát bảo mật thiết yếu, chọn chiến lược rollout phù hợp, xác minh sau triển khai và phục hồi an toàn.
+> **Lesson Scope:** Security and Controls in the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module. This lesson guides teams on organizing an emergency release flow when a vulnerability is actively exploited, poses high impact, or requires patching ahead of normal release schedules. Emphasis is on risk triage, blast-radius scoping, shortening decision time, preserving essential security controls, choosing suitable rollout strategies, post-deploy verification, and safe recovery.
 
-## 1. Vì sao cần luồng phát hành bản vá khẩn cấp?
+## 1. Why Do We Need an Emergency Patch Release Flow?
 
-Chu kỳ release thông thường thường có lịch cố định: code freeze, kiểm thử đầy đủ, phê duyệt theo lịch, triển khai theo batch và observation window. Quy trình này phù hợp với thay đổi sản phẩm thông thường, nhưng có thể quá chậm khi:
+Standard release cycles usually follow fixed schedules: code freezes, full test suites, scheduled approvals, batched rollouts, and observation windows. This cadence suits routine product changes, yet can be too slow when:
 
-- Lỗ hổng đã có exploit công khai hoặc đang bị khai thác thực tế.
-- Một thư viện/runtime nền tảng có lỗ hổng ảnh hưởng nhiều service.
-- Secret, signing key hoặc credential bị lộ và cần thay đổi ngay.
-- Một endpoint public có thể bị truy cập trái phép hoặc thực thi mã.
-- Vendor phát hành bản vá cho thành phần quan trọng và yêu cầu cập nhật gấp.
-- Một security advisory cho thấy cấu hình hiện tại không còn biện pháp giảm thiểu đủ an toàn.
+- A vulnerability has a public exploit or is being actively exploited in the wild.
+- A core library/runtime vulnerability impacts multiple services.
+- Secrets, signing keys, or credentials are exposed and need immediate replacement.
+- A public endpoint permits unauthorized access or code execution.
+- A vendor releases a patch for a critical component requiring urgent rollout.
+- A security advisory indicates current configurations no longer provide adequate mitigation.
 
-Trong tình huống này, chờ đến release train tiếp theo có thể làm tăng thời gian phơi nhiễm. Tuy vậy, triển khai vội một artifact không xác minh nguồn gốc có thể tạo thêm sự cố hoặc mở đường cho supply-chain compromise.
+In these scenarios, waiting for the next release train prolongs exposure. However, rushing out an unverified artifact can trigger new outages or open the door to supply-chain compromise.
 
-Luồng emergency patch rút ngắn thời gian chờ bằng cách ưu tiên công việc theo rủi ro, chạy song song các bước độc lập và dùng phạm vi kiểm thử phù hợp. Các gate chứng minh artifact đáng tin cậy, đúng mục tiêu và có khả năng phục hồi vẫn cần được duy trì.
+An emergency patch flow cuts wait time by prioritizing work by risk, parallelizing independent steps, and using a risk-appropriate test scope. Gates proving the artifact is trustworthy, accurately targeted, and recoverable must still be preserved.
 
 ~~~text
 Security advisory / exploit signal
@@ -45,81 +45,81 @@ Security advisory / exploit signal
        Close exposure / retain evidence
 ~~~
 
-## 2. Phân biệt emergency patch, expedited release và compensating control
+## 2. Distinguishing Emergency Patches, Expedited Releases, and Compensating Controls
 
-Không phải mọi bản vá bảo mật đều cần cùng một quy trình. Cần phân biệt:
+Not every security patch requires the exact same workflow. Distinguish between:
 
-| Hình thức | Khi dùng | Mục tiêu |
+| Type | When Used | Objective |
 | --- | --- | --- |
-| **Emergency patch** | Exploit đang diễn ra hoặc rủi ro tức thời cao | Thay đổi artifact/runtime để loại bỏ lỗ hổng nhanh |
-| **Expedited security release** | Lỗ hổng nghiêm trọng nhưng chưa có bằng chứng khai thác trực tiếp | Đưa bản sửa qua luồng rút gọn có kiểm soát |
-| **Compensating control** | Chưa thể vá ngay hoặc cần thời gian chuẩn bị | Giảm exposure bằng WAF, network policy, disable feature, revoke access hoặc cô lập |
-| **Scheduled patch** | Rủi ro đã được kiểm soát và có thể chờ lịch | Triển khai theo release cycle bình thường |
+| **Emergency patch** | Active exploitation or high immediate risk | Update artifacts/runtimes to eliminate the vulnerability rapidly |
+| **Expedited security release** | Severe vulnerability without direct exploitation evidence yet | Move fixes through a streamlined, controlled flow |
+| **Compensating control** | Cannot patch immediately or need preparation time | Reduce exposure via WAF, network policy, feature disablement, access revocation, or isolation |
+| **Scheduled patch** | Risk is controlled and can wait for schedule | Deploy on the standard release cycle |
 
-Compensating control không thay thế bản vá lâu dài nếu thành phần vẫn dễ bị khai thác. Nó là biện pháp tạm thời có owner, thời hạn và điều kiện gỡ bỏ.
+Compensating controls do not replace long-term patches when components remain exploitable. They are temporary measures carrying an owner, expiration, and removal conditions.
 
-### 2.1. Khi nào cần xử lý ngay?
+### 2.1. When Is Immediate Action Needed?
 
-Một lỗ hổng có thể cần emergency path nếu nhiều yếu tố cùng xuất hiện:
+A vulnerability may warrant the emergency path when several factors converge:
 
-- Có exploit đang được sử dụng hoặc hướng dẫn khai thác đáng tin cậy.
-- Thành phần dễ bị tấn công có thể truy cập từ Internet hoặc mạng không tin cậy.
-- Code path dễ bị ảnh hưởng thực sự được bật và có thể đạt tới.
-- Tài sản chứa dữ liệu nhạy cảm hoặc có quyền cao.
-- Hậu quả có thể là remote code execution, auth bypass, data exfiltration hoặc privilege escalation.
-- Không có compensating control đủ mạnh.
-- Bản vá đã được vendor xác minh hoặc có cách khắc phục đáng tin cậy.
+- An active exploit or reliable exploitation guide exists.
+- The vulnerable component is reachable from the Internet or untrusted networks.
+- The vulnerable code path is enabled and reachable.
+- The asset holds sensitive data or high privileges.
+- Consequences include remote code execution, auth bypass, data exfiltration, or privilege escalation.
+- No sufficiently strong compensating control exists.
+- A vendor-verified patch or reliable fix is available.
 
-CVSS là một đầu vào hữu ích nhưng không tự quyết định urgency. Cần kết hợp exploitability, exposure, asset criticality, business impact và khả năng giảm thiểu trong môi trường thực tế.
+CVSS is a helpful input, yet it does not determine urgency alone. Combine exploitability, exposure, asset criticality, business impact, and real-world mitigation options.
 
-## 3. Phân loại mức độ ưu tiên theo rủi ro thực tế
+## 3. Prioritizing by Actual Risk
 
-Triage cần đánh giá cả mức nghiêm trọng của lỗ hổng và khả năng hệ thống của tổ chức bị ảnh hưởng.
+Triage must assess both vulnerability severity and whether your specific systems are affected.
 
-| Yếu tố | Câu hỏi cần trả lời |
+| Factor | Question to Answer |
 | --- | --- |
-| Exploit status | Có exploit in-the-wild, PoC hoặc chiến dịch tấn công đã xác nhận không? |
-| Exposure | Thành phần có public-facing hoặc reachable từ mạng không tin cậy không? |
-| Reachability | Ứng dụng có thực sự gọi code path bị lỗi không? |
-| Asset criticality | Service có xử lý payment, identity, secrets hoặc dữ liệu nhạy cảm không? |
-| Privilege | Thành phần chạy với quyền gì và có thể ảnh hưởng hệ thống nào? |
-| Impact | Có thể đọc/sửa dữ liệu, thực thi mã, vượt xác thực hoặc làm gián đoạn dịch vụ không? |
-| Patch confidence | Vendor patch có xác minh, release note và checksum/signature đáng tin cậy không? |
-| Mitigation | Có thể chặn vector khai thác trong lúc chuẩn bị patch không? |
-| Deployment risk | Patch có thay ABI, protocol, schema, runtime hoặc behavior quan trọng không? |
+| Exploit status | Are there in-the-wild exploits, PoCs, or confirmed attack campaigns? |
+| Exposure | Is the component public-facing or reachable from untrusted networks? |
+| Reachability | Does the application actually invoke the vulnerable code path? |
+| Asset criticality | Does the service handle payments, identity, secrets, or sensitive data? |
+| Privilege | With what privileges does it run, and what systems could it affect? |
+| Impact | Can attackers read/modify data, execute code, bypass auth, or disrupt service? |
+| Patch confidence | Does the vendor patch have verified notes and reliable checksums/signatures? |
+| Mitigation | Can the attack vector be blocked while preparing the patch? |
+| Deployment risk | Does the patch alter critical ABIs, protocols, schemas, runtimes, or behavior? |
 
-### 3.1. Ví dụ phân loại
+### 3.1. Triage Examples
 
-| Tình huống | Hướng xử lý điển hình |
+| Scenario | Typical Response |
 | --- | --- |
-| RCE đang bị khai thác trên public endpoint | Emergency containment và patch ngay theo rollout có kiểm soát |
-| Lỗ hổng nghiêm trọng trong package nhưng package không được load ở production | Xác minh reachability, exposure và asset; đặt deadline expedited |
-| Lỗ hổng trong thư viện dev-only, không có trong runtime artifact | Ghi nhận phạm vi, cập nhật dependency và kiểm tra build chain |
-| Credential bị lộ trên repository | Revoke/rotate credential ngay; điều tra access và phát hành config |
-| Kernel/runtime vulnerability trên fleet | Áp dụng mitigation, chia nhóm node/VM, lập lịch restart/reboot và kiểm tra live patch support |
-| Vendor chưa có patch | Cô lập/disable vector, tăng monitoring và theo dõi advisory cho đến khi có bản sửa |
+| RCE actively exploited on a public endpoint | Emergency containment and immediate controlled patch rollout |
+| Critical flaw in a package not loaded in production | Verify reachability, exposure, and assets; set an expedited deadline |
+| Vulnerability in a dev-only library absent from runtime artifacts | Document scope, update dependency, and verify build chain |
+| Credentials leaked in a repository | Revoke/rotate credentials immediately; investigate accesses and publish updated config |
+| Kernel/runtime vulnerability across a fleet | Apply mitigations, batch nodes/VMs, schedule restarts/reboots, and check live-patch support |
+| No vendor patch available yet | Isolate/disable the vector, heighten monitoring, and track advisories until fixed |
 
-Không kết luận “không ảnh hưởng” chỉ vì scanner không tìm thấy package name. Cần kiểm tra image layer, vendored dependency, static binary, runtime plugin, base image và bản sao package được đóng gói.
+Never conclude "unaffected" simply because a scanner did not list a package name. Inspect image layers, vendored dependencies, static binaries, runtime plugins, base images, and bundled package copies.
 
-## 4. Xác định phạm vi tài sản bị ảnh hưởng
+## 4. Identifying Affected Asset Scope
 
-Trước khi triển khai, cần lập danh sách nơi có thành phần dễ bị tổn thương.
+Before deploying, list every place the vulnerable component exists.
 
-Nguồn inventory có thể gồm:
+Inventory sources can include:
 
-- Software Bill of Materials (SBOM) của artifact đang chạy.
-- Container registry và image digest.
-- VM/server inventory và package manifest.
-- Function/runtime version và deployment package.
-- Kubernetes workload, DaemonSet, node image và sidecar.
-- Dependency lockfile và build provenance.
-- Cloud service, managed runtime và provider advisory.
-- CMDB/service catalog và owner của từng service.
-- Region/account/project và môi trường staging/production.
+- Software Bill of Materials (SBOM) of running artifacts.
+- Container registries and image digests.
+- VM/server inventories and package manifests.
+- Function/runtime versions and deployment packages.
+- Kubernetes workloads, DaemonSets, node images, and sidecars.
+- Dependency lockfiles and build provenance.
+- Cloud services, managed runtimes, and provider advisories.
+- CMDB/service catalogs and service owners.
+- Regions/accounts/projects and staging/production environments.
 
-### 4.1. Tìm theo artifact đang chạy
+### 4.1. Searching by Running Artifacts
 
-Danh sách source repository không đủ. Một service có thể đang chạy image được build từ commit cũ hoặc base image chứa package dễ tổn thương. Cần ánh xạ:
+Checking source repositories alone is insufficient. A service may be running an image built from an older commit or a base image containing the vulnerable package. Map end-to-end:
 
 ~~~text
 Vulnerability / package version
@@ -144,132 +144,132 @@ Vulnerability / package version
       Patch coverage / exception
 ~~~
 
-### 4.2. Xác định owner và blast radius
+### 4.2. Identifying Owners and Blast Radius
 
-Mỗi tài sản cần có owner, môi trường, mức exposure, criticality, release channel và trạng thái patch. Nếu package nằm trong base image được nhiều service dùng chung, ưu tiên cập nhật base image và lập danh sách tất cả image downstream cần rebuild.
+Each asset needs an owner, environment, exposure level, criticality, release channel, and patch status. If the vulnerable package sits in a base image shared across many services, prioritize updating the base image and list every downstream image needing a rebuild.
 
-### 4.3. Xác minh cả đường triển khai phụ
+### 4.3. Checking Secondary Deployment Paths
 
-Kiểm tra worker, cron job, migration job, admin console, sidecar, build runner, bastion, image cache và disaster-recovery region. Một API đã vá nhưng worker vẫn chạy runtime dễ tổn thương có thể để lại đường khai thác.
+Inspect workers, cron jobs, migration jobs, admin consoles, sidecars, build runners, bastions, image caches, and disaster-recovery regions. Patching an API while a worker still runs the vulnerable runtime leaves an exploitation path open.
 
-## 5. Containment trong lúc chuẩn bị bản vá
+## 5. Containment While Preparing the Patch
 
-Khi chưa thể phát hành ngay, giảm exposure trước nếu có thể làm an toàn.
+When immediate patching is impossible, reduce exposure first if it can be done safely.
 
-Các biện pháp tạm thời:
+Temporary measures:
 
-- Chặn route hoặc endpoint bị ảnh hưởng tại WAF/API Gateway.
-- Tắt tính năng hoặc protocol dễ bị khai thác.
-- Hạn chế ingress bằng firewall/security group/network policy.
-- Giảm quyền service account hoặc workload identity.
-- Cô lập workload khỏi dữ liệu/segment không cần thiết.
-- Tắt plugin/module dễ bị ảnh hưởng.
-- Chặn egress đến đích không cần thiết.
-- Tăng logging/detection cho dấu hiệu khai thác.
-- Revoke hoặc rotate credential nếu có khả năng bị lộ.
+- Block affected routes or endpoints at the WAF/API Gateway.
+- Disable vulnerable features or protocols.
+- Restrict ingress via firewalls/security groups/network policies.
+- Reduce service account or workload identity privileges.
+- Isolate workloads from unneeded data or network segments.
+- Disable vulnerable plugins/modules.
+- Block egress to unneeded destinations.
+- Increase logging/detection for exploitation indicators.
+- Revoke or rotate credentials if exposure is possible.
 
-### 5.1. Đánh giá tác động của mitigation
+### 5.1. Evaluating Mitigation Impact
 
-Một WAF rule quá rộng có thể chặn traffic hợp lệ. Network isolation có thể làm hỏng health check hoặc dependency. Disable feature có thể ảnh hưởng nghiệp vụ. Mỗi control cần owner, phạm vi, thời gian áp dụng, cách xác minh và điều kiện rollback.
+An overly broad WAF rule can block legitimate traffic. Network isolation can break health checks or dependencies. Disabling features can disrupt business operations. Every control needs an owner, scope, effective window, verification method, and rollback conditions.
 
-### 5.2. Ghi nhận thời hạn
+### 5.2. Recording Expirations
 
-Mỗi compensating control phải có:
+Every compensating control must document:
 
 - Incident/change ID.
-- Lỗ hổng và asset được bảo vệ.
-- Owner chịu trách nhiệm.
-- Ngày/giờ áp dụng.
-- Cách kiểm tra hiệu quả.
+- Vulnerability and protected assets.
+- Accountable owner.
+- Applied date/time.
+- How effectiveness is verified.
 - Expiry/review time.
-- Điều kiện gỡ bỏ sau khi patch hoàn tất.
+- Removal criteria after patching completes.
 
-Không để temporary firewall rule, feature flag hoặc exception tồn tại vô thời hạn.
+Never leave temporary firewall rules, feature flags, or exceptions active indefinitely.
 
-## 6. Emergency change: quyền quyết định và audit
+## 6. Emergency Changes: Decision Authority and Auditing
 
-Emergency release cần đường phê duyệt nhanh, nhưng vẫn phải xác định ai chịu trách nhiệm cho quyết định thay đổi production.
+An emergency release needs a fast approval path, yet must still establish who is accountable for changing production.
 
-Thông tin tối thiểu của emergency change record:
+Minimum details in an emergency change record:
 
-- Security advisory/CVE hoặc incident reference.
-- Lý do không thể chờ release cycle thông thường.
-- Service, asset, environment và region bị ảnh hưởng.
-- Risk assessment và exploit/exposure evidence.
-- Artifact/version hiện tại và version mục tiêu.
-- Test evidence và security scan result.
-- Rollout strategy, batch size và stop condition.
+- Security advisory/CVE or incident reference.
+- Why it cannot wait for the regular release cycle.
+- Affected services, assets, environments, and regions.
+- Risk assessment and exploit/exposure evidence.
+- Current artifact/version and target version.
+- Test evidence and security scan results.
+- Rollout strategy, batch sizes, and stop conditions.
 - Rollback/roll-forward plan.
-- Owner triển khai, approver và incident commander.
-- Thời điểm bắt đầu, deadline và kết quả xác minh.
+- Deployment owner, approver, and incident commander.
+- Start time, deadline, and verification results.
 
-### 6.1. Break-glass approval
+### 6.1. Break-Glass Approval
 
-Có thể dùng quy trình break-glass khi người phê duyệt thông thường không sẵn sàng và trì hoãn tạo rủi ro cao. Cần:
+Break-glass processes may be used when regular approvers are unavailable and delay creates severe risk. Require:
 
-- Quyền break-glass được cấp trước và giới hạn theo role.
-- Có ít nhất một người chịu trách nhiệm phê duyệt độc lập khi tình huống cho phép.
-- Ghi actor, lý do, timestamp và phạm vi.
-- Credential đặc quyền có thời hạn ngắn.
-- Audit log không thể bị sửa bởi người thực hiện.
-- Review hậu kiểm trong thời hạn quy định.
+- Pre-authorized, role-restricted break-glass privileges.
+- At least one independent accountable approver when circumstances permit.
+- Recorded actor, justification, timestamp, and scope.
+- Short-lived elevated credentials.
+- Audit logs immutable to the executor.
+- Post-incident review within a defined deadline.
 
-Không dùng break-glass để bỏ qua kiểm tra nguồn gốc artifact hoặc triển khai một binary không xác định. Nếu phải chấp nhận test scope rút gọn, ghi rõ phần chưa kiểm tra và biện pháp giám sát bổ sung.
+Never use break-glass to skip artifact provenance checks or deploy an unverified binary. If a reduced test scope must be accepted, explicitly record what remains untested and add compensating monitoring.
 
-### 6.2. Phân biệt approval với thông báo
+### 6.2. Distinguishing Approval from Notification
 
-Approval là quyết định có trách nhiệm và có thể kiểm toán. Thông báo cho stakeholder không thay thế approval. Emergency change vẫn cần record để các nhóm liên quan biết release nào đang chạy và ai điều phối.
+Approval is an accountable, auditable decision. Notifying stakeholders does not replace approval. Emergency changes still require records so related teams know which release is running and who is coordinating it.
 
-## 7. Những quality gate tối thiểu cần giữ
+## 7. Minimum Quality Gates to Preserve
 
-Luồng khẩn cấp có thể rút ngắn thời gian chờ, giảm test scope theo rủi ro và chạy song song các bước độc lập. Không nên bỏ các kiểm soát cốt lõi sau:
+An emergency flow can cut wait times, trim test scopes based on risk, and parallelize independent steps. Do not skip these core controls:
 
-| Gate | Bằng chứng tối thiểu |
+| Gate | Minimum Evidence |
 | --- | --- |
-| Patch authenticity | Nguồn vendor/repository tin cậy, checksum/signature khi có |
-| Scope validation | Xác nhận đúng package/version/asset bị ảnh hưởng |
-| Code/build integrity | Build từ source/commit được kiểm soát, artifact digest rõ |
-| Security scan | SCA/image scan và policy check cho artifact mới |
-| Targeted tests | Test tái hiện lỗi đã sửa và regression liên quan |
-| Compatibility | Runtime/config/schema/protocol tương thích |
-| Deployment plan | Target, batch, health gate, stop condition rõ |
-| Rollback/forward plan | Bản an toàn, dữ liệu và config phục hồi được |
-| Approval/audit | Owner, approver hoặc break-glass record |
-| Post-deploy verification | Xác nhận version đã vá và health/security signal đạt |
+| Patch authenticity | Trusted vendor/repository source, checksums/signatures where available |
+| Scope validation | Confirmation of exact affected packages/versions/assets |
+| Code/build integrity | Built from controlled source/commit with clear artifact digest |
+| Security scan | SCA/image scan and policy check on the new artifact |
+| Targeted tests | Regression reproduction proving the flaw is fixed and related paths work |
+| Compatibility | Runtime/config/schema/protocol compatibility |
+| Deployment plan | Explicit targets, batches, health gates, and stop conditions |
+| Rollback/forward plan | Safe version, recoverable data, and restorable config |
+| Approval/audit | Owner, approver, or break-glass record |
+| Post-deploy verification | Confirmed patched version and passing health/security signals |
 
-### 7.1. Những phần có thể chạy song song
+### 7.1. Steps That Can Run in Parallel
 
-- Inventory asset và xác minh advisory.
-- Chuẩn bị test environment và kiểm tra patch notes.
-- Build candidate và chuẩn bị rollout manifest.
-- Kiểm tra quota/capacity và readiness của rollback target.
-- Soạn mitigation và monitoring query.
-- Chuẩn bị change record và thông báo nội bộ.
+- Inventorying assets and verifying the advisory.
+- Preparing test environments and checking patch notes.
+- Building the candidate and preparing rollout manifests.
+- Checking quota/capacity and rollback-target readiness.
+- Drafting mitigations and monitoring queries.
+- Preparing change records and internal notifications.
 
-Không chạy song song hai thay đổi xung đột trên cùng production resource. Dùng concurrency lock cho release của cùng service/environment.
+Never execute two conflicting changes concurrently against the same production resource. Enforce concurrency locks on releases for the same service/environment.
 
-### 7.2. Test scope rút gọn có căn cứ
+### 7.2. Risk-Justified Reduced Test Scope
 
-Ưu tiên test theo đường code bị ảnh hưởng, protocol, runtime và business critical path. Nếu chưa thể chạy full regression, ghi rõ phần còn thiếu, đánh giá impact và tăng monitoring/rollout guard. Không tuyên bố test PASS cho phần chưa chạy.
+Prioritize tests along the affected code paths, protocols, runtimes, and business-critical flows. When full regression cannot run immediately, explicitly record what was skipped, assess impact, and tighten monitoring/rollout guards. Never report unexecuted tests as `PASS`.
 
-## 8. Xác minh patch và chuỗi cung ứng phần mềm
+## 8. Verifying Patches and the Software Supply Chain
 
-Bản vá khẩn cấp thường được phát hành trong thời gian áp lực cao, nên nguy cơ lấy nhầm package hoặc artifact giả mạo cũng tăng.
+Emergency patches often ship under high pressure, raising the risk of pulling wrong packages or tampered artifacts.
 
-Kiểm tra:
+Verify:
 
-- Advisory và release note đến từ vendor/maintainer chính thức.
-- Package/version đúng với hệ sinh thái và runtime đang dùng.
-- Checksum hoặc signature hợp lệ khi provider công bố.
-- Dependency lockfile được cập nhật có chủ đích.
-- Build runner và source repository được bảo vệ.
-- Artifact được gắn digest bất biến.
-- SBOM được tạo hoặc cập nhật.
-- Image/package scan đạt policy đã định.
-- Signature/provenance/attestation được lưu nếu pipeline hỗ trợ.
-- Deployment chỉ tham chiếu artifact digest đã kiểm thử.
+- Advisories and release notes come from official vendors/maintainers.
+- Package/version matches your ecosystem and runtime.
+- Checksums or signatures validate against publisher keys.
+- Dependency lockfiles are updated intentionally.
+- Build runners and source repositories are protected.
+- Artifacts carry immutable digests.
+- SBOMs are generated or updated.
+- Image/package scans pass defined policies.
+- Signatures/provenance/attestations are stored where supported by the pipeline.
+- Deployment references solely the tested artifact digest.
 
-Ví dụ release manifest:
+Example release manifest:
 
 ~~~yaml
 release:
@@ -290,116 +290,116 @@ release:
     initial_batch: 1
 ~~~
 
-Các giá trị là placeholder minh họa. Không dùng digest hoặc CVE giả trong change record thật. Release manifest cần liên kết đúng artifact, advisory và môi trường.
+Values above are illustrative placeholders. Never use placeholder digests or fake CVEs in real change records. Release manifests must accurately bind the artifact, advisory, and environment.
 
-### 8.1. Không dùng mutable tag làm bằng chứng
+### 8.1. Do Not Rely on Mutable Tags as Evidence
 
-Tag như latest, stable hoặc security-patch có thể bị di chuyển. Ghi image digest hoặc package checksum để có thể chứng minh chính xác binary nào đã được triển khai.
+Tags like `latest`, `stable`, or `security-patch` can move. Record exact image digests or package checksums to prove which binary was deployed.
 
-### 8.2. Rebuild từ base image đã vá
+### 8.2. Rebuilding from Patched Base Images
 
-Nếu lỗ hổng nằm trong OS/base image, cập nhật dependency ở application repository thôi có thể không đủ. Cần rebuild toàn bộ image downstream từ base image đã vá, scan lại và xác nhận các deployment đang chạy đã được thay.
+If the vulnerability resides in the OS/base image, updating dependencies in the application repository alone may not fix it. Rebuild all downstream images from the patched base image, rescan, and verify running deployments have been replaced.
 
-## 9. Kiểm thử bản vá theo risk-based test plan
+## 9. Risk-Based Patch Testing
 
-Một bản vá có thể sửa lỗ hổng nhưng thay đổi behavior hoặc gây regression. Chọn test theo thành phần bị ảnh hưởng.
+A patch may close a vulnerability while altering behavior or introducing regressions. Select tests according to affected components.
 
-| Loại kiểm thử | Mục tiêu |
+| Test Type | Objective |
 | --- | --- |
-| Reproduction test | Chứng minh điều kiện khai thác không còn hoạt động trong môi trường lab an toàn |
-| Unit/regression | Xác minh code path được sửa |
-| Dependency compatibility | Xác minh API/ABI/runtime version |
-| Integration | Database, queue, cache, identity, network |
-| Authentication/authorization | Không phát sinh bypass hoặc quyền dư |
-| Performance | Latency, CPU, memory và startup |
-| Startup/readiness | Process khởi động và đạt readiness |
-| Security scan | Artifact không còn component/version bị chặn theo policy |
-| Smoke test | Luồng nghiệp vụ quan trọng vẫn hoạt động |
-| Rollback/forward rehearsal | Xác nhận cách phục hồi khả thi |
+| Reproduction test | Prove the exploit condition no longer succeeds in a safe lab environment |
+| Unit/regression | Verify the patched code paths |
+| Dependency compatibility | Verify API/ABI/runtime versions |
+| Integration | Database, queue, cache, identity, and network interactions |
+| Authentication/authorization | Ensure no bypasses or excessive privileges were introduced |
+| Performance | Latency, CPU, memory, and startup times |
+| Startup/readiness | Process starts cleanly and passes readiness probes |
+| Security scan | Artifact no longer carries policy-blocked components/versions |
+| Smoke test | Critical business flows continue working |
+| Rollback/forward rehearsal | Confirm recovery paths are viable |
 
-### 9.1. Reproduction test phải an toàn
+### 9.1. Reproduction Tests Must Be Safe
 
-Tái hiện lỗ hổng trong isolated lab hoặc test harness được kiểm soát. Không chạy exploit trên production để “xác nhận” bản vá. Có thể dùng regression assertion hoặc vendor-provided test để xác minh behavior an toàn.
+Reproduce vulnerabilities only in isolated labs or controlled test harnesses. Never run exploits against production to "confirm" a patch. Use regression assertions or vendor-supplied tests to validate safe behavior.
 
-### 9.2. Test config và data compatibility
+### 9.2. Testing Config and Data Compatibility
 
-Bản vá có thể thay đổi config key, TLS default, database driver hoặc protocol. Trong rollout nhiều phiên bản, stable và patched version có thể cùng truy cập state. Kiểm tra:
+Patches may alter config keys, TLS defaults, database drivers, or protocols. During multi-version rollouts, stable and patched versions may share state simultaneously. Inspect:
 
-- Schema database và migration order.
-- Event/message schema.
-- Cache key/serialization.
-- Session/token format.
+- Database schemas and migration order.
+- Event/message schemas.
+- Cache keys/serialization.
+- Session/token formats.
 - TLS/certificate trust.
-- Secret rotation và permission.
-- API/ABI compatibility với service phụ thuộc.
+- Secret rotation and permissions.
+- API/ABI compatibility with dependent services.
 
-### 9.3. Test tối thiểu trước production
+### 9.3. Minimum Tests Before Production
 
-Ít nhất phải chứng minh candidate khởi động được, config hợp lệ, regression trọng yếu đạt, artifact đúng nguồn và có cách dừng/khôi phục. Nếu lỗ hổng đang bị khai thác nghiêm trọng, có thể rút ngắn soak time sau khi cân nhắc rủi ro, nhưng phải đặt guardrail và giám sát tăng cường.
+At minimum, prove the candidate starts, configuration validates, critical regressions pass, the artifact comes from a trusted source, and stop/recovery mechanisms exist. During active severe exploitation, soak windows may be shortened after weighing risk, provided guardrails and heightened monitoring are enabled.
 
-## 10. Chọn chiến lược rollout cho emergency patch
+## 10. Selecting a Rollout Strategy for Emergency Patches
 
-Không có một chiến lược duy nhất phù hợp cho mọi bản vá. Chọn theo blast radius, thời gian phơi nhiễm, khả năng phục hồi, capacity và mức thay đổi.
+No single strategy suits every patch. Choose based on blast radius, exposure duration, recoverability, capacity, and scope of change.
 
-| Chiến lược | Ưu điểm | Rủi ro/chi phí | Phù hợp khi |
+| Strategy | Advantages | Risks/Costs | Best Suited When |
 | --- | --- | --- | --- |
-| Recreate | Đơn giản, bảo đảm thay toàn bộ process/image | Downtime trong lúc dừng và khởi động; blast radius có thể tập trung | Service nhỏ, chấp nhận downtime hoặc cần restart toàn bộ runtime |
-| Rolling Update | Thay theo batch, giữ một phần capacity | Mixed-version, cần compatibility và đủ capacity | Workload nhiều replica, patch tương thích và cần giảm downtime |
-| Blue-Green | Có pool cũ để failback nhanh, candidate kiểm thử riêng | Chi phí chạy hai pool, dữ liệu dùng chung cần tương thích | Service quan trọng, cần chuyển traffic nhanh và có capacity |
-| Canary | Blast radius ban đầu nhỏ, quan sát dưới traffic thật | Tăng thời gian triển khai và yêu cầu metric tốt | Patch có thay đổi behavior, dependency hoặc runtime cần quan sát |
+| Recreate | Simple, guarantees replacing all old processes/images | Downtime during stop/start; concentrated blast radius | Small services, tolerable downtime, or full runtime restarts needed |
+| Rolling Update | Replaces in batches while preserving partial capacity | Mixed versions, requires compatibility and spare capacity | Multi-replica workloads, compatible patches, minimizing downtime |
+| Blue-Green | Keeps old pool for rapid failback; candidate tested separately | Cost of running two pools; shared data must be compatible | Critical services needing rapid traffic cutover with spare capacity |
+| Canary | Small initial blast radius; observed under live traffic | Longer rollout duration; demands strong metrics | Patches modifying behavior, dependencies, or runtimes needing observation |
 
-### 10.1. Khi exploit đang hoạt động
+### 10.1. When Exploitation Is Active
 
-Một Canary 1% kéo dài nhiều giờ có thể để phần lớn traffic tiếp tục chạy trên phiên bản dễ bị khai thác. Khi đó, có thể chọn:
+A 1% Canary lasting several hours leaves most traffic hitting the vulnerable version. In such cases, consider:
 
-- Áp dụng containment trước để giảm exposure.
-- Dùng batch lớn hơn sau khi candidate qua gate tối thiểu.
-- Triển khai song song theo zone/region nếu capacity cho phép.
-- Dùng Rolling Update nhanh với maxUnavailable được tính theo availability.
-- Dùng Blue-Green để cutover nhanh khi candidate đã được xác minh.
-- Giữ Canary ngắn, có stop condition và deadline rõ.
+- Applying containment first to shrink exposure.
+- Using larger batches once the candidate passes minimum gates.
+- Deploying concurrently across zones/regions if capacity permits.
+- Using a fast Rolling Update with `maxUnavailable` tuned to availability targets.
+- Using Blue-Green for fast cutover once the candidate is verified.
+- Keeping Canaries short with strict stop conditions and explicit deadlines.
 
-Quyết định phải cân bằng rủi ro tiếp tục phơi nhiễm với rủi ro triển khai. Không mặc định “Canary luôn an toàn nhất”.
+Decisions must balance ongoing exposure risk against deployment risk. Never assume "Canary is always safest."
 
-### 10.2. Thứ tự ưu tiên
+### 10.2. Priority Guidelines
 
-- Nếu patch không thay behavior và tương thích tốt: Rolling Update có thể hiệu quả.
-- Nếu cần restart toàn bộ runtime/kernel: chia node/VM thành batch và kiểm tra capacity.
-- Nếu patch có rủi ro regression cao: Canary hoặc Blue-Green.
-- Nếu bản cũ không thể tiếp tục phục vụ an toàn: cần cutover nhanh hoặc containment, không kéo dài thời gian chạy song song.
-- Nếu không có capacity cho hai pool: dùng Rolling Update có kiểm soát hoặc maintenance window.
+- Low behavior-change, compatible patch: Rolling Update is often effective.
+- Full runtime/kernel restart needed: batch nodes/VMs and verify capacity.
+- High regression risk patch: Canary or Blue-Green.
+- Old version unsafe to keep serving: fast cutover or containment rather than prolonged coexistence.
+- No capacity for two pools: controlled Rolling Update or maintenance window.
 
-## 11. Thiết lập rollout gate và stop condition
+## 11. Setting Rollout Gates and Stop Conditions
 
-Trước khi phát hành, định nghĩa các điều kiện tiếp tục, tạm dừng và rollback/forward.
+Before release, define conditions to proceed, pause, and roll back or roll forward.
 
-| Tín hiệu | Gate ví dụ | Hành động |
+| Signal | Example Gate | Action |
 | --- | --- | --- |
-| Patch coverage | Target batch chạy đúng fixed version/digest | Không chuyển batch tiếp nếu version sai |
-| Readiness/availability | Đạt ngưỡng healthy đã định | Pause khi Pod/instance không Ready |
-| Error rate | Không vượt baseline + threshold | Dừng ramp/điều tra |
-| Latency | p95/p99 không regression nghiêm trọng | Hold hoặc route back |
-| Authentication failures | Không tăng bất thường | Kiểm tra config/credential |
-| Security detection | Không còn signal khai thác đã xác định | Escalate nếu tiếp tục thấy exploit |
-| Resource saturation | CPU/memory/connection trong giới hạn | Scale hoặc giảm batch |
-| Business invariant | Không duplicate/lost transaction | Dừng ngay nếu sai |
-| Version coverage | Không còn asset vulnerable trong scope | Chỉ đóng incident khi có evidence |
+| Patch coverage | Target batch runs exact fixed version/digest | Do not advance to next batch if version mismatches |
+| Readiness/availability | Meets defined healthy threshold | Pause when Pods/instances fail Ready |
+| Error rate | Within baseline + threshold | Halt ramp and investigate |
+| Latency | No severe p95/p99 regression | Hold or route back |
+| Authentication failures | No abnormal spikes | Inspect config/credentials |
+| Security detections | Identified exploit signals cease | Escalate if exploitation persists |
+| Resource saturation | CPU/memory/connections within bounds | Scale or reduce batch size |
+| Business invariants | Zero duplicate/lost transactions | Stop immediately if violated |
+| Version coverage | Zero remaining vulnerable assets in scope | Close incident only with verified evidence |
 
-### 11.1. Đặt deadline cho từng batch
+### 11.1. Set Deadlines for Each Batch
 
-Emergency patch cần giảm exposure nhanh. Mỗi batch có timeout và owner. Nếu batch không đạt health trong thời gian định trước, dừng rollout để phân loại lỗi; không để pipeline treo không rõ trạng thái.
+Emergency patches must shrink exposure quickly. Each batch requires a timeout and owner. If a batch fails to become healthy within its deadline, halt the rollout and triage; never leave pipelines hanging indefinitely.
 
-### 11.2. Dùng cả numerator và denominator
+### 11.2. Track Both Numerator and Denominator
 
-Error ratio thấp trên vài request không đủ chứng minh an toàn. Ghi tổng request, số lỗi, observation time và traffic mix. Với patch bảo mật, cần thêm evidence version coverage và security signal, không chỉ SLI ứng dụng.
+A low error ratio across a handful of requests proves nothing. Record total requests, error counts, observation duration, and traffic mix. For security patches, also track version coverage and security signals—not just application SLIs.
 
-### 11.3. Rollout nhiều region
+### 11.3. Multi-Region Rollouts
 
-Có thể triển khai theo thứ tự region/cell để giảm blast radius, nhưng nếu vulnerability public-facing toàn cầu, không để region dễ bị khai thác tiếp tục chờ lâu mà không có mitigation. Ghi rõ thứ tự và lý do ưu tiên.
+Sequencing by region/cell limits blast radius, yet for globally exposed vulnerabilities, do not leave vulnerable regions waiting indefinitely without mitigations. Document rollout order and prioritization rationale.
 
-## 12. Ví dụ Rolling Update trên Kubernetes
+## 12. Kubernetes Rolling Update Example
 
-Ví dụ Deployment có bốn replica. Bản vá được build thành image digest mới và rollout theo batch:
+Suppose a Deployment runs four replicas. The patch is built into a new image digest and rolled out in batches:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -433,16 +433,16 @@ spec:
             failureThreshold: 2
 ~~~
 
-Trước rollout:
+Before rollout:
 
-- Xác nhận image digest đã scan và ký/verify theo policy.
-- Xác nhận config và secret reference.
-- Kiểm tra PodDisruptionBudget và node capacity.
-- Xác nhận database/event compatibility với Pod cũ.
-- Xác nhận rollback target là phiên bản an toàn.
-- Xác định batch, deadline và người điều phối.
+- Confirm the image digest is scanned and signed/verified per policy.
+- Verify config and secret references.
+- Check `PodDisruptionBudget` and node capacity.
+- Verify database/event compatibility with older Pods.
+- Confirm the rollback target is a safe version.
+- Define batches, deadlines, and coordinator.
 
-Triển khai theo GitOps hoặc pipeline release đã phê duyệt. Các lệnh dưới đây chỉ minh họa cách quan sát:
+Deploy via approved GitOps or release pipelines. The commands below illustrate observation only:
 
 ~~~bash
 kubectl -n production rollout status deployment/checkout --timeout=120s
@@ -452,372 +452,372 @@ kubectl -n production get replicasets -l app=checkout
 kubectl -n production get events --sort-by=.lastTimestamp
 ~~~
 
-Nếu rollout thất bại, kiểm tra Pod events, readiness, image pull, config và dependency. Không chỉ dựa vào trạng thái command exit code.
+If the rollout stalls, inspect Pod events, readiness probes, image pulls, configs, and dependencies. Never rely solely on command exit codes.
 
-### 12.1. PDB và Rolling Update
+### 12.1. PDB and Rolling Update
 
-PodDisruptionBudget bảo vệ voluntary eviction qua Eviction API; nó không phải giới hạn cho Deployment controller trong Rolling Update. maxUnavailable và maxSurge điều khiển rollout. Cần tính riêng capacity cho rollout và node maintenance.
+`PodDisruptionBudget` protects against voluntary evictions via the Eviction API; it does not constrain the Deployment controller during a Rolling Update. `maxUnavailable` and `maxSurge` govern the rollout. Budget capacity separately for rollouts and node maintenance.
 
-### 12.2. Không rollback mù quáng về image dễ tổn thương
+### 12.2. Never Roll Back Blindly to a Vulnerable Image
 
-Lệnh rollout undo có thể đưa Deployment về revision cũ. Chỉ làm vậy nếu revision đó không còn lỗ hổng đang xử lý hoặc có mitigation đủ mạnh được phê duyệt. Nếu revision cũ vẫn vulnerable, ưu tiên forward fix hoặc giữ workload cô lập/giảm exposure cho đến khi có bản an toàn.
+`rollout undo` reverts a Deployment to an earlier revision. Do this only if that older revision does not contain the vulnerability being patched or has strong approved mitigations. If the older revision remains vulnerable, prefer a forward fix or keep the workload isolated/mitigated until a safe build is ready.
 
-Trong GitOps, cập nhật desired state trong Git theo quy trình; thao tác imperative trên cluster có thể bị controller reconcile ghi đè.
+In GitOps, update desired state in Git per workflow; imperative cluster changes may be overwritten by controller reconciliation.
 
-## 13. Vá VM, server và hệ điều hành
+## 13. Patching VMs, Servers, and Operating Systems
 
-Bản vá OS/kernel/runtime có thể cần restart service hoặc reboot máy.
+OS/kernel/runtime patches may require service restarts or machine reboots.
 
-Quy trình:
+Workflow:
 
-1. Xác định package, kernel/runtime và image đang chạy.
-2. Tạo machine image mới hoặc cập nhật package từ repository tin cậy.
-3. Kiểm thử boot, agent, storage, network và application startup.
-4. Drain một VM/node khỏi Load Balancer.
-5. Cập nhật hoặc thay VM theo batch.
-6. Reboot nếu patch yêu cầu.
-7. Chạy preflight, readiness và smoke test.
-8. Đưa máy trở lại LB và quan sát.
-9. Tiếp tục batch tiếp theo khi gate đạt.
-10. Xác minh toàn fleet đã chạy fixed package/kernel.
+1. Identify running packages, kernels/runtimes, and machine images.
+2. Build a new machine image or update packages from trusted repositories.
+3. Test boot, agents, storage, networking, and application startup.
+4. Drain one VM/node from the Load Balancer.
+5. Update or replace VMs in batches.
+6. Reboot if required by the patch.
+7. Run preflight, readiness, and smoke checks.
+8. Return the machine to the LB and observe.
+9. Advance to the next batch once gates pass.
+10. Verify the entire fleet runs the fixed package/kernel.
 
-### 13.1. Live patching
+### 13.1. Live Patching
 
-Một số OS/kernel hỗ trợ live patch cho một số loại lỗi mà không cần reboot ngay. Phải xác minh:
+Some OS/kernels support live patching certain flaws without an immediate reboot. Verify:
 
-- Kernel/distro/version có được hỗ trợ không.
-- Advisory có nằm trong phạm vi live patch không.
-- Patch đã thực sự được áp dụng và active chưa.
-- Có cần reboot để áp dụng phần còn lại không.
-- Security scanner/inventory có nhận diện trạng thái mới không.
+- Whether the kernel/distro/version is supported.
+- Whether the advisory falls within live-patch scope.
+- Whether the patch is actually applied and active.
+- Whether a reboot is still required for remaining components.
+- Whether security scanners/inventories detect the patched state.
 
-Không coi package đã cài là kernel đang chạy đã được vá. Nếu patch yêu cầu reboot, cần ghi nhận máy nào còn pending reboot và deadline hoàn tất.
+Installing a package on disk does not prove the running kernel is patched. When a reboot is required, track hosts still pending reboot alongside completion deadlines.
 
-### 13.2. Fleet coverage
+### 13.2. Fleet Coverage
 
-Dùng inventory để xác minh từng instance/host. Không đóng incident chỉ vì image mới đã được tạo; các máy đang chạy từ image cũ vẫn có thể còn dễ tổn thương.
+Use inventory to verify every instance/host. Never close an incident merely because a new image was built; machines still running from older images remain vulnerable.
 
-## 14. Serverless và managed runtime
+## 14. Serverless and Managed Runtimes
 
-Với serverless, bản vá có thể nằm trong function package, container image, runtime version hoặc managed runtime do provider cập nhật.
+In serverless, patches may reside in function packages, container images, runtime versions, or provider-managed runtimes.
 
-Cần xác định trách nhiệm:
+Clarify responsibilities:
 
-- **Customer-managed dependency:** rebuild package/image và deploy version mới.
-- **Custom container base image:** rebuild từ base image đã vá.
-- **Managed runtime:** kiểm tra provider advisory, runtime policy và deadline migration.
-- **Layer/extension:** xác minh layer version và tất cả function sử dụng.
-- **Edge/API gateway:** cập nhật policy/routing/config nếu vector nằm ở lớp edge.
+- **Customer-managed dependencies:** rebuild packages/images and deploy a new version.
+- **Custom container base images:** rebuild from the patched base image.
+- **Managed runtimes:** check provider advisories, runtime deprecation policies, and migration deadlines.
+- **Layers/extensions:** check layer versions and every function referencing them.
+- **Edge/API gateways:** update policies/routing/configs if the vector sits at the edge.
 
-Triển khai candidate revision/version, chạy smoke test, chia traffic nếu provider hỗ trợ và xác minh version thực sự xử lý invocation. Với runtime managed, không giả định provider update đã thay ngay mọi execution environment; kiểm tra thông báo, rollout semantics và telemetry.
+Deploy a candidate revision/version, run smoke tests, shift traffic if supported by the provider, and verify the patched version handles live invocations. For managed runtimes, do not assume a provider update instantaneously replaces every execution environment; inspect provider notices, rollout semantics, and telemetry.
 
-## 15. Compensating controls và feature flag
+## 15. Compensating Controls and Feature Flags
 
-Khi patch chưa thể deploy ngay, có thể giảm rủi ro bằng control tạm thời:
+When a patch cannot deploy immediately, reduce risk with temporary controls:
 
-| Control | Trường hợp sử dụng | Cần xác minh |
+| Control | Use Case | What to Verify |
 | --- | --- | --- |
-| WAF/API rule | Chặn request pattern hoặc route khai thác | False positive và coverage |
-| Network isolation | Hạn chế nguồn truy cập | Dependency và health path |
-| Feature flag OFF | Tắt code path dễ bị ảnh hưởng | Không còn đường gọi khác |
-| IAM/role reduction | Giảm quyền khai thác sau khi xâm nhập | Quyền tối thiểu vẫn đủ cho service |
-| Disable plugin/module | Thành phần tùy chọn dễ tổn thương | Không có dependency ẩn |
-| Secret rotation/revoke | Credential có thể bị lộ | Consumer đã nhận secret mới |
-| Egress restriction | Chặn kết nối đến đích không cần thiết | Không phá outbound hợp lệ |
+| WAF/API rules | Block exploit request patterns or routes | False positives and rule coverage |
+| Network isolation | Restrict access sources | Dependencies and health-check paths |
+| Feature flag OFF | Disable vulnerable code paths | No alternate call paths remain |
+| IAM/role reduction | Limit post-compromise blast radius | Minimum permissions still suffice for service |
+| Disable plugin/module | Vulnerable optional component | No hidden dependencies |
+| Secret rotation/revocation | Potentially exposed credentials | Consumers adopted new secrets |
+| Egress restriction | Block outbound connections to unneeded destinations | Legitimate outbound traffic intact |
 
-Feature flag chỉ giảm exposure nếu mọi đường gọi tới code path đều được kiểm soát. Flag không thay thế patch nếu code dễ tổn thương vẫn reachable qua API, job nền hoặc worker khác.
+Feature flags reduce exposure only when every call path into the vulnerable code is gated. Flags do not replace patches if the vulnerable code remains reachable via other APIs, background jobs, or workers.
 
-## 16. Rollback, roll-forward và trường hợp không được quay lại bản cũ
+## 16. Rollback, Roll-Forward, and When Returning to Older Versions Is Unsafe
 
-Emergency security release có một khác biệt quan trọng: phiên bản trước có thể chính là phiên bản dễ bị khai thác. Vì vậy, rollback thông thường có thể làm mất tác dụng bảo vệ.
+Emergency security releases carry a critical nuance: the previous version may be the exact vulnerable version. Consequently, a normal rollback can re-open the vulnerability.
 
-| Tình huống | Hướng xử lý |
+| Scenario | Recommended Action |
 | --- | --- |
-| Patch gây regression, bản cũ không thuộc phạm vi lỗ hổng | Rollback về revision an toàn đã kiểm chứng |
-| Patch gây regression, bản cũ vẫn vulnerable | Forward fix, containment hoặc cô lập; không route về bản vulnerable nếu chưa có mitigation |
-| Patch thay config sai | Khôi phục config tương thích nhưng giữ fixed artifact nếu có thể |
-| Patch làm lỗi schema | Forward migration/adapter; không down migration phá dữ liệu |
-| Patch làm credential cũ không còn an toàn | Giữ credential mới, sửa consumer; không khôi phục secret đã revoke |
-| Runtime/kernel patch yêu cầu reboot | Hoàn tất reboot theo batch; không đánh dấu máy pending reboot là fixed |
-| Candidate bị compromise hoặc signature không hợp lệ | Dừng phát hành, thu hồi artifact và điều tra supply chain |
+| Patch causes regression; old version is unaffected by the flaw | Roll back to a verified safe revision |
+| Patch causes regression; old version remains vulnerable | Forward fix, containment, or isolation; do not route back to vulnerable version without mitigation |
+| Patch introduces bad config | Restore compatible config while retaining the fixed artifact if possible |
+| Patch breaks schema | Forward migration/adapter; avoid destructive down migrations |
+| Patch invalidates compromised old credentials | Keep new credentials and fix consumers; never restore revoked secrets |
+| Runtime/kernel patch requires reboot | Complete batched reboots; never mark pending-reboot hosts as fixed |
+| Candidate compromised or invalid signature | Halt release, revoke artifact, and investigate supply chain |
 
-### 16.1. Rollback target phải là bản an toàn
+### 16.1. Rollback Targets Must Be Safe
 
-Trước emergency release, ghi rõ:
+Before an emergency release, explicitly record:
 
-- Artifact digest/version có thể quay lại.
-- Bản đó có chứa lỗ hổng đang vá không.
-- Mitigation nào cần duy trì nếu phải quay lại.
-- Config/schema có tương thích không.
-- Secret/certificate có còn hiệu lực không.
-- Thời gian phục hồi và capacity cần thiết.
+- Which artifact digest/version can serve as a fallback.
+- Whether that version contains the vulnerability being patched.
+- Which mitigations must remain active if falling back.
+- Config/schema compatibility.
+- Whether secrets/certificates remain valid.
+- Recovery time and required capacity.
 
-Nếu không có rollback target an toàn, runbook phải mô tả forward recovery và containment.
+If no safe rollback target exists, the runbook must detail forward recovery and containment.
 
-### 16.2. Roll-forward có thể an toàn hơn
+### 16.2. Roll-Forward May Be Safer
 
-Nếu bản cũ dễ tổn thương, cách phục hồi thường là sửa patch mới, triển khai bản fixed tiếp theo hoặc tắt chức năng liên quan. Giữ nguyên security control và không đưa traffic về binary dễ bị khai thác chỉ để khôi phục nhanh.
+If the older version is vulnerable, recovery typically means shipping an updated patch, deploying the next fixed build, or disabling the affected feature. Keep security controls intact rather than routing traffic back to an exploitable binary for speed.
 
-### 16.3. Data compatibility
+### 16.3. Data Compatibility
 
-Không chạy down migration trong incident nếu có thể làm mất dữ liệu hoặc khiến bản fixed khác không đọc được. Dùng Expand–Migrate–Contract, giữ schema backward-compatible và tách rollback artifact khỏi rollback data.
+Never run destructive down migrations during an incident if they risk losing data or breaking compatibility with fixed builds. Use Expand–Migrate–Contract, preserve backward-compatible schemas, and separate artifact rollback from data rollback.
 
-### 16.4. RTO và RPO trong emergency patch
+### 16.4. RTO and RPO in Emergency Patching
 
-- **RTO:** đặt thời gian tối đa để khôi phục dịch vụ an toàn sau khi patch gây regression hoặc rollout bị gián đoạn. Đo từ lúc phát hiện lỗi đến khi traffic đi qua phiên bản an toàn, health gate đạt và các thao tác đang chạy được xử lý.
-- **RPO:** xác định mức mất dữ liệu nghiệp vụ có thể chấp nhận trong quá trình failback/forward recovery. Với order, payment và event đã commit, ưu tiên đối soát và compensation có audit thay vì xóa hoặc replay mù quáng.
-- Nếu bản cũ còn vulnerable, RTO phải đo theo phương án forward fix/containment đã diễn tập; không dùng thời gian route về bản cũ làm mục tiêu phục hồi.
-- Ghi rõ thời gian phát hiện, quyết định, scale/cutover, warm-up, verification và reconciliation để so sánh với mục tiêu.
+- **RTO:** set a maximum time to restore safe service if a patch causes regressions or rollout disruption. Measure from failure detection until traffic serves on a safe version, health gates pass, and in-flight operations are handled.
+- **RPO:** define acceptable business data loss during failback/forward recovery. For committed orders, payments, and events, prefer audited reconciliation and compensation over blind deletion or replay.
+- If the older version remains vulnerable, measure RTO against rehearsed forward-fix/containment plans rather than using revert-to-vulnerable timings as your target.
+- Log detection, decision, scale/cutover, warm-up, verification, and reconciliation timings to compare against objectives.
 
-## 17. Secret, certificate và credential rotation khi có sự cố
+## 17. Secret, Certificate, and Credential Rotation During Incidents
 
-Nếu vulnerability liên quan đến khả năng đọc secret hoặc credential đã có dấu hiệu bị lộ, chỉ vá code là chưa đủ.
+If a vulnerability enabled secret reading or credentials show signs of exposure, patching code alone is insufficient.
 
-Quy trình:
+Workflow:
 
-1. Xác định credential/token/certificate có thể bị ảnh hưởng.
-2. Kiểm tra audit log và access history.
-3. Tạo credential mới hoặc certificate mới.
-4. Cấp quyền tối thiểu và phân phối qua secret manager.
-5. Chuyển workload sang credential mới.
-6. Xác minh authentication/connection.
-7. Revoke credential cũ theo incident policy.
-8. Kiểm tra không còn consumer dùng secret cũ.
-9. Lưu secret version reference, không lưu secret value.
+1. Identify potentially affected credentials, tokens, and certificates.
+2. Inspect audit logs and access histories.
+3. Generate new credentials or certificates.
+4. Scope permissions to least privilege and distribute via secret manager.
+5. Switch workloads to the new credentials.
+6. Verify authentication and connections.
+7. Revoke old credentials per incident policy.
+8. Confirm zero consumers remain on old secrets.
+9. Store secret version references, never secret values.
 
-Trong trường hợp credential chắc chắn bị compromise, không giữ credential cũ chỉ để hỗ trợ rollback. Có thể cần một compatibility bridge tạm thời nhưng phải dựa trên đánh giá rủi ro và thời hạn rõ ràng.
+When credentials are confirmed compromised, never retain old credentials merely to support rollback. If a temporary compatibility bridge is unavoidable, base it on a formal risk assessment with a strict expiry.
 
-## 18. Xác minh sau triển khai
+## 18. Post-Deployment Verification
 
-Sau rollout, cần chứng minh cả hai điều: service hoạt động bình thường và lỗ hổng đã được loại bỏ trên toàn bộ phạm vi.
+After rollout, prove two facts: the service is healthy and the vulnerability is eliminated across the entire scope.
 
-### 18.1. Kiểm tra coverage
+### 18.1. Coverage Verification
 
-- Tất cả target trong scope chạy fixed package/version.
-- Không còn Pod/VM/function cũ nhận traffic hoặc chạy background job.
-- Base image và downstream image đã được rebuild.
-- Node/host đã reboot nếu patch yêu cầu.
-- Managed runtime đã ở version/policy đã xác nhận.
-- Không còn image cache hoặc autoscaling template tạo instance vulnerable.
-- Disaster recovery region và standby environment đã được cập nhật.
+- Every in-scope target runs the fixed package/version.
+- No old Pods, VMs, or functions receive traffic or run background jobs.
+- Base images and downstream images are rebuilt.
+- Nodes/hosts rebooted where required by the patch.
+- Managed runtimes reflect verified versions/policies.
+- Image caches and autoscaling templates no longer spawn vulnerable instances.
+- Disaster-recovery regions and standby environments are updated.
 
-### 18.2. Kiểm tra security
+### 18.2. Security Verification
 
-- Scanner nhận diện fixed version.
-- SBOM và artifact provenance được cập nhật.
-- Advisory/vulnerability status được đối chiếu.
-- Detection signal liên quan exploit giảm về mức mong đợi.
-- WAF/network mitigation còn hiệu lực cho đến khi patch coverage đủ.
-- Không phát hiện dấu hiệu compromise cần incident response riêng.
+- Scanners detect the fixed version.
+- SBOMs and artifact provenance are updated.
+- Advisory/vulnerability statuses are reconciled.
+- Exploit-related detection signals drop to expected levels.
+- WAF/network mitigations stay active until full patch coverage is achieved.
+- No signs of compromise requiring separate incident response are present.
 
-### 18.3. Kiểm tra service health
+### 18.3. Service Health Verification
 
 - Availability/readiness.
-- Error rate và latency.
-- CPU/memory/disk/network.
-- Database connection/query.
-- Queue lag/retry/DLQ.
-- Authentication/authorization failure.
-- Business invariant và transaction integrity.
+- Error rates and latency.
+- CPU/memory/disk/network utilization.
+- Database connections/queries.
+- Queue lag/retries/DLQ.
+- Authentication/authorization failures.
+- Business invariants and transaction integrity.
 
-Một deployment có thể thành công ở cấp orchestrator nhưng vẫn còn instance vulnerable trong fleet. Không đóng incident chỉ dựa trên “rollout complete”.
+A deployment can succeed at the orchestrator level while vulnerable instances linger in the fleet. Never close an incident based solely on "rollout complete."
 
-## 19. Theo dõi patch coverage và deadline
+## 19. Tracking Patch Coverage and Deadlines
 
-Dashboard emergency patch nên hiển thị:
+An emergency patch dashboard should surface:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Advisory/CVE | Nhận diện lỗ hổng |
+| Advisory/CVE | Identify the vulnerability |
 | Affected component | Package/runtime/base image |
-| Fixed version | Phiên bản mục tiêu |
-| Asset count | Tổng tài sản trong scope |
-| Patched count | Tài sản đã xác minh fixed |
-| Pending count | Tài sản chưa cập nhật |
-| Exception count | Tài sản chưa thể vá và lý do |
-| Mitigation status | Control tạm thời đang bật |
-| Region/environment | Phạm vi triển khai |
-| Last verified | Thời điểm xác minh gần nhất |
-| Owner/deadline | Trách nhiệm và hạn hoàn tất |
+| Fixed version | Target patched version |
+| Asset count | Total assets in scope |
+| Patched count | Assets verified fixed |
+| Pending count | Unpatched assets |
+| Exception count | Assets unable to patch yet and why |
+| Mitigation status | Active temporary controls |
+| Region/environment | Deployment scope |
+| Last verified | Timestamp of latest verification |
+| Owner/deadline | Accountability and target completion |
 
-Metric gợi ý:
+Suggested metrics:
 
-- security_patch_assets_total
-- security_patch_assets_verified
-- security_patch_assets_pending
-- security_patch_rollout_failures_total
-- security_patch_version_mismatch_total
-- security_mitigation_active
-- security_exception_age_seconds
-- security_patch_time_to_verified_seconds
+- `security_patch_assets_total`
+- `security_patch_assets_verified`
+- `security_patch_assets_pending`
+- `security_patch_rollout_failures_total`
+- `security_patch_version_mismatch_total`
+- `security_mitigation_active`
+- `security_exception_age_seconds`
+- `security_patch_time_to_verified_seconds`
 
-Không dùng CVE, host ID hoặc secret làm metric label có cardinality cao nếu không cần. Chi tiết từng asset nên nằm trong inventory/ticket/audit record.
+Avoid using CVEs, host IDs, or secrets as high-cardinality metric labels unnecessarily. Asset-level detail belongs in inventories, tickets, and audit records.
 
-## 20. Runbook emergency security patch
+## 20. Emergency Security Patch Runbook
 
-### Giai đoạn A — Triage và containment
+### Phase A — Triage and Containment
 
-1. Xác nhận advisory, fixed version và exploit status.
-2. Xác định exposure, reachability, asset criticality và blast radius.
-3. Lập inventory artifact/VM/Pod/function bị ảnh hưởng.
-4. Áp dụng mitigation tạm thời nếu patch chưa sẵn sàng.
-5. Mở emergency change/incident record và chỉ định owner.
+1. Confirm the advisory, fixed version, and exploitation status.
+2. Assess exposure, reachability, asset criticality, and blast radius.
+3. Inventory affected artifacts, VMs, Pods, and functions.
+4. Apply temporary mitigations if the patch is not yet ready.
+5. Open an emergency change/incident record and assign an owner.
 
-### Giai đoạn B — Build và verify
+### Phase B — Build and Verify
 
-1. Lấy patch từ nguồn tin cậy.
-2. Kiểm tra signature/checksum và release note.
-3. Cập nhật dependency/base image.
-4. Build artifact bất biến và tạo SBOM.
-5. Scan image/package và xác minh provenance.
-6. Chạy reproduction/regression test, integration và smoke test trọng yếu.
-7. Xác nhận config/schema compatibility.
-8. Ghi artifact digest, test evidence và rollout plan.
+1. Obtain the patch from a trusted source.
+2. Verify signatures/checksums and release notes.
+3. Update dependencies/base images.
+4. Build an immutable artifact and generate an SBOM.
+5. Scan the image/package and verify provenance.
+6. Run reproduction/regression, integration, and critical smoke tests.
+7. Confirm config/schema compatibility.
+8. Record artifact digest, test evidence, and rollout plan.
 
-### Giai đoạn C — Approve và deploy
+### Phase C — Approve and Deploy
 
-1. Xác nhận approver/break-glass authority.
-2. Chọn Recreate, Rolling, Blue-Green hoặc Canary.
-3. Đặt batch size, deadline, health gate và stop condition.
-4. Kiểm tra capacity, PDB/Deployment strategy hoặc VM fleet capacity.
-5. Deploy candidate theo scope ưu tiên.
-6. Theo dõi health, security signal và patch coverage.
-7. Dừng batch nếu gate fail; không tự động rollback về bản vulnerable.
+1. Confirm approver/break-glass authority.
+2. Choose Recreate, Rolling, Blue-Green, or Canary.
+3. Define batch sizes, deadlines, health gates, and stop conditions.
+4. Check capacity, PDB/Deployment strategy, or VM fleet headroom.
+5. Deploy candidate according to prioritized scope.
+6. Monitor health, security signals, and patch coverage.
+7. Halt batching if gates fail; never automatically roll back to a vulnerable version.
 
-### Giai đoạn D — Verify và close
+### Phase D — Verify and Close
 
-1. Xác minh fixed version/digest trên mọi target.
-2. Xác minh không còn worker/job/region dùng bản cũ.
-3. Kiểm tra scanner, SBOM và security detection.
-4. Kiểm tra business SLI và data integrity.
-5. Gỡ compensating control chỉ khi patch coverage và owner approval đạt.
-6. Ghi exception, residual risk và deadline còn lại.
-7. Lưu audit evidence và hậu kiểm emergency change.
+1. Confirm fixed version/digest across all targets.
+2. Confirm no workers, jobs, or regions still run the old version.
+3. Inspect scanners, SBOMs, and security detections.
+4. Verify business SLIs and data integrity.
+5. Remove compensating controls only after coverage and owner approval are met.
+6. Document exceptions, residual risks, and remaining deadlines.
+7. Retain audit evidence and conduct the emergency-change post-use review.
 
-## 21. Bài thực hành: phát hành bản vá cho thư viện dễ tổn thương
+## 21. Hands-On Exercise: Releasing a Patch for a Vulnerable Library
 
-### Mục tiêu
+### Objectives
 
-- Triage một advisory giả lập.
-- Tìm các artifact và workload chứa dependency dễ tổn thương.
-- Áp dụng mitigation tạm thời.
-- Build patch artifact có digest/SBOM.
-- Chạy minimum security/quality gates.
-- Triển khai theo Rolling hoặc Canary.
-- Xác minh patch coverage và quyết định rollback/forward.
+- Triage a simulated advisory.
+- Locate artifacts and workloads carrying the vulnerable dependency.
+- Apply a temporary mitigation.
+- Build a patched artifact with digest/SBOM.
+- Run minimum security/quality gates.
+- Roll out via Rolling or Canary.
+- Verify patch coverage and make rollback/forward decisions.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Repository checkout thử nghiệm.
-- Container registry sandbox.
-- Kubernetes namespace riêng hoặc VM fleet giả lập.
-- SBOM và image/package scanner.
-- Dashboard metrics theo version.
-- Test database/queue sandbox.
-- Advisory giả lập có fixed version rõ.
-- Không chạy exploit trên production hoặc dùng secret thật.
+- Test `checkout` repository.
+- Sandbox container registry.
+- Dedicated Kubernetes namespace or simulated VM fleet.
+- SBOM and image/package scanners.
+- Per-version metrics dashboard.
+- Sandbox test database/queue.
+- Simulated advisory specifying a clear fixed version.
+- Never run exploits on production or use real secrets.
 
-### Thực hành A — Triage và inventory
+### Exercise A — Triage and Inventory
 
-1. Nhận advisory giả lập cho một thư viện trong runtime.
-2. Xác định package/version và fixed version.
-3. Tìm package trong lockfile và SBOM.
-4. Ánh xạ image digest đang chạy tới Deployment/VM/function.
-5. Ghi exposure, owner, region và criticality.
-6. Phân loại emergency hoặc expedited release với lý do.
+1. Receive a simulated advisory for a runtime library.
+2. Identify the affected package/version and fixed version.
+3. Locate the package in lockfiles and SBOMs.
+4. Map running image digests to Deployments/VMs/functions.
+5. Record exposure, owner, region, and criticality.
+6. Classify as emergency or expedited release with rationale.
 
-### Thực hành B — Containment
+### Exercise B — Containment
 
-1. Xác định endpoint/code path có thể bị ảnh hưởng.
-2. Tạo WAF/network/feature flag mitigation trong lab.
-3. Chạy smoke test để phát hiện false positive.
-4. Ghi owner, thời điểm và expiry của mitigation.
-5. Xác nhận traffic/attack surface đã giảm theo kỳ vọng.
+1. Identify affected endpoints/code paths.
+2. Create a WAF/network/feature flag mitigation in the lab.
+3. Run smoke tests to check for false positives.
+4. Record owner, timestamp, and mitigation expiry.
+5. Confirm attack surface/traffic drops as expected.
 
-### Thực hành C — Build và test patch
+### Exercise C — Build and Test Patch
 
-1. Cập nhật dependency lên fixed version.
-2. Rebuild image từ base image tin cậy.
-3. Tạo SBOM và ghi digest.
-4. Verify signature/provenance theo khả năng lab.
-5. Chạy scanner và targeted regression test.
-6. Chạy integration/smoke test.
-7. Lưu test report và release manifest.
+1. Update the dependency to the fixed version.
+2. Rebuild the image from a trusted base image.
+3. Generate an SBOM and record the digest.
+4. Verify signatures/provenance per lab capabilities.
+5. Run scanners and targeted regression tests.
+6. Run integration/smoke tests.
+7. Save test reports and the release manifest.
 
-### Thực hành D — Rollout
+### Exercise D — Rollout
 
-1. Deploy candidate không nhận traffic hoặc ở batch đầu nhỏ.
-2. Xác nhận readiness và fixed version.
-3. Tăng batch/traffic theo gate.
-4. Theo dõi error, latency, restart, resource và security signal.
-5. Mô phỏng regression để kích hoạt stop condition.
-6. Nếu bản cũ vẫn vulnerable, thực hành forward fix/containment thay vì rollback mù quáng.
-7. Xác minh tất cả target trong scope.
+1. Deploy the candidate without live traffic or in a small initial batch.
+2. Verify readiness and fixed version.
+3. Advance batches/traffic per gates.
+4. Monitor errors, latency, restarts, resources, and security signals.
+5. Simulate a regression to trigger stop conditions.
+6. Because the old version remains vulnerable, practice a forward fix/containment instead of blind rollback.
+7. Verify every target in scope.
 
-### Thực hành E — Close
+### Exercise E — Close
 
-1. Đối chiếu inventory ban đầu và patched inventory.
-2. Tìm instance/image/function còn version cũ.
-3. Xác nhận worker, cron, standby region và autoscaling template đã cập nhật.
-4. Gỡ mitigation theo approval khi coverage đủ.
-5. Ghi thời gian từ advisory đến verified patch.
-6. Lưu change record, evidence và bài học.
+1. Reconcile the initial inventory against the patched inventory.
+2. Search for instances/images/functions still running the old version.
+3. Verify workers, cron jobs, standby regions, and autoscaling templates are updated.
+4. Remove mitigations per approval once coverage is sufficient.
+5. Measure elapsed time from advisory to verified patch.
+6. Preserve change records, evidence, and lessons learned.
 
-### Nhật ký lab
+### Lab Log
 
-| Mốc | Evidence | Trạng thái | Quyết định |
+| Milestone | Evidence | Status | Decision |
 | --- | --- | --- | --- |
 | Triage | Advisory, exposure, affected assets | Scoped | Emergency/expedited |
-| Containment | WAF/network/flag control | Verified | Giảm exposure |
+| Containment | WAF/network/flag controls | Verified | Reduce exposure |
 | Build | Commit, digest, SBOM, provenance | Verified | Candidate ready |
-| Test | Regression, scan, compatibility | PASS/known gap | Approve hoặc hold |
-| Rollout | Batch, target version, health | Stable/failed | Continue/stop |
-| Coverage | Patched/pending/exceptions | Measured | Close hoặc tiếp tục |
+| Test | Regression, scan, compatibility | `PASS`/known gap | Approve or hold |
+| Rollout | Batches, target version, health | Stable/failed | Continue/stop |
+| Coverage | Patched/pending/exceptions | Measured | Close or continue |
 | Mitigation | Owner, expiry, removal evidence | Active/removed | Review |
-| Close | Audit, SLI, security evidence | Complete | Hậu kiểm |
+| Close | Audit, SLIs, security evidence | Complete | Post-use review |
 
-Không điền PASS nếu chưa chạy test. Ghi rõ sample, target count, version, digest, timestamp và exception.
+Do not mark `PASS` without running the test. Record sample sizes, target counts, versions, digests, timestamps, and exceptions explicitly.
 
-## 22. Sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ dựa vào CVSS | Bỏ sót exposure và exploit thực tế | Kết hợp exploitability, reachability và asset criticality |
-| Chỉ vá source repository | Image/runtime đang chạy vẫn chứa package cũ | Inventory theo SBOM và artifact digest |
-| Tải patch từ nguồn không xác minh | Supply-chain compromise | Verify vendor source, checksum/signature và provenance |
-| Bỏ toàn bộ test vì khẩn cấp | Patch gây outage hoặc không thực sự sửa lỗi | Giữ minimum gates và targeted regression |
-| Canary quá chậm khi exploit đang active | Phần lớn hệ thống tiếp tục phơi nhiễm | Containment và rollout deadline/batch theo risk |
-| Tăng batch quá nhanh khi patch có regression risk | Blast radius lớn | Chọn strategy theo impact và khả năng phục hồi |
-| Rollback về bản vulnerable | Khôi phục lại lỗ hổng | Forward fix hoặc mitigation/containment |
-| Chỉ kiểm tra Deployment rollout complete | Worker/VM/region khác còn vulnerable | Inventory-wide patch coverage |
-| Quên autoscaling template/base image | Instance mới lại chạy bản cũ | Cập nhật image/template và cache |
-| Gỡ WAF rule quá sớm | Exposure quay lại trước khi patch đủ coverage | Gỡ theo evidence và approval |
-| Reboot chưa hoàn tất | Kernel cũ vẫn đang chạy | Theo dõi pending reboot và active kernel |
-| Không rotate credential bị lộ | Kẻ tấn công tiếp tục dùng credential cũ | Revoke/rotate và xác minh consumer |
-| Không giữ audit record | Không chứng minh được ai quyết định và bản nào chạy | Emergency change record và immutable evidence |
-| Không có expiry cho exception | Temporary risk tồn tại vô thời hạn | Owner, deadline và review |
-| Đóng incident theo số lượng deploy | Không biết asset nào đã thực sự được vá | Verify fixed version trên từng target |
+| Relying solely on CVSS | Misses real-world exposure and active exploits | Combine exploitability, reachability, and asset criticality |
+| Patching only the source repository | Running images/runtimes still carry the old package | Inventory via SBOMs and artifact digests |
+| Pulling patches from unverified sources | Supply-chain compromise | Verify vendor sources, checksums/signatures, and provenance |
+| Skipping all tests due to urgency | Patch causes outage or fails to fix the flaw | Maintain minimum gates and targeted regressions |
+| Slow Canary during active exploitation | Most of the fleet stays exposed | Containment plus risk-based batching and deadlines |
+| Expanding batches too fast on risky patches | Large blast radius | Pick strategy by impact and recoverability |
+| Rolling back to a vulnerable version | Re-introduces the vulnerability | Forward fix or mitigation/containment |
+| Checking only Deployment rollout complete | Other workers/VMs/regions stay vulnerable | Inventory-wide patch coverage checks |
+| Forgetting autoscaling templates/base images | New instances launch with the old version | Update images/templates and caches |
+| Removing WAF rules too early | Exposure returns before full patch coverage | Remove only with verified coverage and approval |
+| Incomplete reboots | Old kernel remains active | Track pending reboots and active kernels |
+| Failing to rotate exposed credentials | Attackers retain access via old secrets | Revoke/rotate and verify consumers |
+| Omitting audit records | Cannot prove who decided or which version ran | Maintain emergency change records and immutable evidence |
+| Unexpiring exceptions | Temporary risk lingers indefinitely | Assign owner, deadline, and review |
+| Closing incidents by deploy count | Unclear which assets are actually patched | Verify the fixed version on every target |
 
-## 23. Tự kiểm tra kiến thức
+## 23. Knowledge Check
 
-1. Khi nào cần dùng emergency patch thay vì chờ release cycle?
-2. Vì sao CVSS không đủ để quyết định urgency?
-3. Những thông tin nào cần có để xác định blast radius?
-4. Compensating control có vai trò gì và cần điều kiện kết thúc nào?
-5. Vì sao emergency change vẫn cần approval/audit?
-6. Những quality gate nào không nên bỏ qua?
-7. Vì sao cần xác minh signature, digest và SBOM của patch artifact?
-8. Khi nào Rolling Update phù hợp hơn Canary?
-9. Vì sao Canary nhỏ và kéo dài có thể không phù hợp khi exploit đang active?
-10. PDB và Deployment maxUnavailable khác nhau thế nào khi vá trên Kubernetes?
-11. Vì sao không được rollback mù quáng về phiên bản dễ tổn thương?
-12. Khi nào cần roll-forward thay vì rollback?
-13. Vì sao cập nhật package trên disk chưa chứng minh kernel đang chạy đã được vá?
-14. Những target nào cần kiểm tra ngoài API Pod/VM chính?
-15. Khi nào được gỡ mitigation tạm thời và đóng emergency change?
+1. When is an emergency patch needed rather than waiting for the normal release cycle?
+2. Why is CVSS alone insufficient to determine urgency?
+3. What information is needed to determine blast radius?
+4. What role do compensating controls play, and what exit conditions do they require?
+5. Why do emergency changes still require approvals and audits?
+6. Which quality gates should never be bypassed?
+7. Why verify signatures, digests, and SBOMs of patch artifacts?
+8. When is Rolling Update preferable to Canary?
+9. Why can a small, slow Canary be unsuitable during active exploitation?
+10. How do PDBs and Deployment `maxUnavailable` differ when patching on Kubernetes?
+11. Why must you never blindly roll back to a vulnerable version?
+12. When should you roll forward instead of rolling back?
+13. Why does updating a package on disk not prove the running kernel is patched?
+14. Which targets beyond primary API Pods/VMs must be checked?
+15. When may temporary mitigations be removed and the emergency change closed?
 
-**Gợi ý đối chiếu:** (1) exploit/exposure/impact cao và thời gian chờ làm tăng rủi ro; (2) CVSS không phản ánh đầy đủ exploit in-the-wild, reachability và criticality nội bộ; (3) SBOM, digest, runtime inventory, region, owner, worker, job và standby; (4) giảm exposure trong khi chuẩn bị patch, cần owner/expiry/verification; (5) để xác định trách nhiệm, scope và quyết định production có thể kiểm toán; (6) patch authenticity, artifact integrity, targeted test, compatibility, rollout/rollback plan và post-deploy verification; (7) bảo đảm artifact đến từ nguồn/build đáng tin và đúng binary đã kiểm thử; (8) patch ít behavior change, workload nhiều replica và cần thay theo batch; (9) làm phần lớn fleet tiếp tục dễ bị khai thác; (10) PDB bảo vệ eviction qua API, Deployment maxUnavailable điều khiển rollout; (11) bản cũ có thể khôi phục chính lỗ hổng; (12) khi bản cũ không an toàn hoặc data/config đã tiến về trạng thái mới; (13) kernel có thể cần reboot/live patch activation; (14) worker, cron, sidecar, base image, autoscaling template và DR region; (15) coverage đã xác minh, security signal đạt, owner phê duyệt và không còn target cần control.
+**Reference Check Answers:** (1) High exploitability/exposure/impact where waiting increases risk; (2) CVSS ignores in-the-wild exploitation, reachability, and internal criticality; (3) SBOMs, digests, runtime inventory, regions, owners, workers, jobs, and standby pools; (4) reduce exposure while preparing patches, requiring owner/expiry/verification; (5) to establish accountability, scope, and auditable production decisions; (6) patch authenticity, artifact integrity, targeted tests, compatibility, rollout/rollback plans, and post-deploy verification; (7) ensures artifacts originate from trusted sources/builds and match tested binaries; (8) patches with low behavioral change across multi-replica workloads needing batched replacement; (9) keeps most of the fleet exposed to exploitation; (10) PDB guards against API evictions, whereas Deployment `maxUnavailable` governs rollout pace; (11) older versions can re-introduce the exact vulnerability; (12) when older versions are unsafe or data/config already moved forward; (13) kernels may require reboots or live-patch activation; (14) workers, cron jobs, sidecars, base images, autoscaling templates, and DR regions; (15) coverage verified, security signals clean, owner approves, and zero targets still need the control.
 
 ---
 
-**Nguyên tắc vận hành:** emergency patch cần giảm thời gian phơi nhiễm bằng triage nhanh, inventory chính xác, build đáng tin và rollout theo blast radius. Giữ các gate chứng minh artifact và bản sửa an toàn; đặt stop condition và deadline; xác minh fixed version trên toàn bộ fleet. Nếu phiên bản cũ vẫn dễ bị khai thác, phục hồi bằng forward fix hoặc containment thay vì đưa hệ thống quay lại trạng thái không an toàn.
+**Operational Principle:** emergency patching minimizes exposure duration through rapid triage, accurate inventory, trusted builds, and blast-radius-aware rollouts. Preserve gates proving artifacts and fixes are safe; set stop conditions and deadlines; verify the fixed version across the entire fleet. When the older version remains exploitable, recover via forward fixes or containment rather than returning the system to an unsafe state.

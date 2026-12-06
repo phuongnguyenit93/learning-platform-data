@@ -1,35 +1,35 @@
-# Thiết kế annotation ánh xạ entity với tài nguyên ở công cụ ngoài
+# Designing Annotations to Map Entities to External Tool Resources
 
-## 1. Vì sao cần annotation mapping?
+## 1. Why Is Annotation Mapping Needed?
 
-Trong module **DEVOPS_BACKSTAGE**, Software Catalog giữ inventory về Component, API, Resource, System và owner. Tuy nhiên, vòng đời vận hành của một service còn diễn ra ở nhiều công cụ khác: mã nguồn trong GitHub, pipeline trong Jenkins hoặc CircleCI, workload trong Kubernetes, chất lượng mã trong SonarQube, lỗi runtime trong Sentry và quy trình release trong các hệ thống CI/CD.
+In the **DEVOPS_BACKSTAGE** module, the Software Catalog holds an inventory of Components, APIs, Resources, Systems, and owners. However, a service's operational lifecycle spans many other tools: source code in GitHub, pipelines in Jenkins or CircleCI, workloads in Kubernetes, code quality in SonarQube, runtime errors in Sentry, and release processes in CI/CD systems.
 
-Người dùng không nên phải tự tìm từng tài nguyên bằng cách đoán tên repository, job hoặc project. Backstage cho phép gắn metadata tham chiếu tài nguyên ngoài vào entity thông qua **annotations**. Plugin tương ứng đọc annotation để biết nên truy vấn hoặc hiển thị dữ liệu nào trên trang entity.
+Users should not have to manually hunt down each resource by guessing repository, job, or project names. Backstage lets you attach metadata referencing external resources to an entity through **annotations**. The corresponding plugin reads the annotation to know which data to query or display on the entity page.
 
-Ví dụ:
+For example:
 
-- Component `payment-service` ánh xạ tới repository `acme/payment-service`.
-- Component đó ánh xạ tới Jenkins job `payments/main`.
-- Kubernetes plugin tìm Deployment và Pod có label khớp với entity.
-- SonarQube plugin lấy quality metrics từ project key của service.
-- Sentry plugin hiển thị issue thuộc project của service.
+- The `payment-service` Component maps to the `acme/payment-service` repository.
+- That Component maps to the Jenkins job `payments/main`.
+- The Kubernetes plugin finds Deployments and Pods with labels matching the entity.
+- The SonarQube plugin fetches quality metrics from the service's project key.
+- The Sentry plugin displays issues belonging to the service's project.
 
-Annotation là một hợp đồng ánh xạ giữa Catalog entity và tài nguyên ngoài. Nó giúp plugin tìm đúng resource; bản thân annotation không cài plugin, không kết nối API, không cấp credential và không bảo đảm tài nguyên ngoài tồn tại.
+An annotation is a mapping contract between a Catalog entity and an external resource. It helps the plugin locate the right resource; the annotation itself does not install the plugin, connect to the API, grant credentials, or guarantee that the external resource exists.
 
-Bài học này hướng dẫn cách thiết kế annotation nhất quán, chọn đúng well-known annotation, cấu hình plugin/integration, kiểm tra quan hệ giữa entity và tài nguyên, mở rộng annotation nội bộ, quản lý thay đổi và xử lý lỗi ánh xạ trong DEVOPS_BACKSTAGE.
+This lesson guides you through designing consistent annotations, choosing the right well-known annotations, configuring plugins/integrations, verifying relationships between entities and resources, extending internal annotations, managing changes, and troubleshooting mapping errors in DEVOPS_BACKSTAGE.
 
-## 2. Annotation trong Catalog entity
+## 2. Annotations in a Catalog Entity
 
-Annotation là metadata dạng key-value gắn vào entity trong `metadata.annotations`. Cả key và value đều là string. Annotation thường được dùng để tham chiếu hệ thống ngoài, cung cấp context cho plugin hoặc cho phép automation nhận diện entity.
+Annotations are key-value metadata attached to an entity under `metadata.annotations`. Both key and value are strings. Annotations are commonly used to reference external systems, provide context for plugins, or allow automation to identify entities.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payment-service
-  description: Backend service xử lý thanh toán
+  description: Backend service for payment processing
   annotations:
     github.com/project-slug: acme/payment-service
     jenkins.io/job-full-name: payments/main
@@ -40,33 +40,33 @@ spec:
   owner: group:default/team-payments
 ~~~
 
-Các annotation trong ví dụ có ý nghĩa khác nhau:
+The annotations in the example serve different purposes:
 
-| Annotation | Plugin/hệ thống có thể dùng | Giá trị |
+| Annotation | Plugin/system that can use it | Value |
 | --- | --- | --- |
 | `github.com/project-slug` | GitHub integrations, GitHub Actions, source links | `acme/payment-service` |
 | `jenkins.io/job-full-name` | Jenkins plugin | `payments/main` |
 | `sonarqube.org/project-key` | SonarQube plugin | `payment-service` |
 
-Plugin phải được cài đặt và cấu hình tương ứng thì annotation mới tạo ra tính năng trên UI.
+The corresponding plugin must be installed and configured for the annotation to produce features in the UI.
 
-### 2.1. Quy tắc đặt key
+### 2.1. Key Naming Rules
 
-Annotation key có dạng:
+An annotation key has the form:
 
 ~~~text
 <prefix>/<name>
 ~~~
 
-Trong đó:
+Where:
 
-- Prefix nếu có phải là domain hợp lệ viết thường.
-- Name là chuỗi gồm chữ cái, chữ số, dấu gạch ngang, gạch dưới hoặc dấu chấm theo quy tắc Catalog.
-- Name không dài quá 63 ký tự.
-- Prefix có giới hạn độ dài theo descriptor format.
-- `backstage.io/` là prefix dành riêng cho Backstage core.
+- The prefix, if present, must be a valid lowercase domain.
+- The name is a string of letters, digits, hyphens, underscores, or dots following Catalog rules.
+- The name must not exceed 63 characters.
+- The prefix has a length limit according to the descriptor format.
+- `backstage.io/` is a reserved prefix for Backstage core.
 
-Ví dụ key hợp lệ:
+Examples of valid keys:
 
 ~~~yaml
 metadata:
@@ -77,11 +77,11 @@ metadata:
     platform.acme.example/deployment-ring: production
 ~~~
 
-Khi tạo annotation riêng, dùng domain mà tổ chức kiểm soát, chẳng hạn `platform.acme.example/`. Không tự đặt key dưới `backstage.io/` vì prefix đó dành cho annotation do Backstage quản lý.
+When creating custom annotations, use a domain controlled by your organization, such as `platform.acme.example/`. Do not define custom keys under `backstage.io/` because that prefix is reserved for Backstage-managed annotations.
 
-### 2.2. Quy tắc về value
+### 2.2. Value Rules
 
-Value của annotation luôn là string, dù dữ liệu gốc có thể là ID, slug, danh sách hay đường dẫn.
+An annotation value is always a string, even if the underlying data is an ID, slug, list, or path.
 
 ~~~yaml
 metadata:
@@ -91,10 +91,10 @@ metadata:
     platform.acme.example/monitoring-scope: "payments,checkout"
 ~~~
 
-Không viết value dạng YAML array hoặc object:
+Do not write values as YAML arrays or objects:
 
 ~~~yaml
-# Không phù hợp với annotation value
+# Not valid for an annotation value
 metadata:
   annotations:
     platform.acme.example/pipelines:
@@ -102,33 +102,33 @@ metadata:
       - deploy
 ~~~
 
-Nếu annotation của plugin yêu cầu danh sách trong một chuỗi phân tách bằng dấu phẩy, hãy theo đúng format của plugin đó. Nếu dữ liệu cần cấu trúc phức tạp hoặc có quan hệ nghiệp vụ, cân nhắc entity riêng, relation hoặc custom spec thay vì nhồi JSON vào annotation.
+If a plugin's annotation expects a comma-separated list in a single string, follow that plugin's exact format. If data requires complex structure or business relationships, consider separate entities, relations, or custom specs instead of stuffing JSON into an annotation.
 
-## 3. Annotation, label, relation và link khác nhau thế nào?
+## 3. How Do Annotations, Labels, Relations, and Links Differ?
 
-Các phần của Catalog descriptor có mục đích khác nhau:
+Different sections of a Catalog descriptor serve different purposes:
 
-| Cơ chế | Dùng để | Ví dụ |
+| Mechanism | Used for | Example |
 | --- | --- | --- |
-| `metadata.annotations` | Tham chiếu hoặc cung cấp metadata phi định danh cho plugin | `github.com/project-slug` |
-| `metadata.labels` | Phân loại, lọc và gắn nhãn entity | `environment: production` |
-| `spec.owner` | Khai báo ownership có ngữ nghĩa trong Catalog | `group:default/team-payments` |
-| Relations | Mô tả quan hệ có kiểu giữa entity | `dependsOn`, `providesApi` |
-| `metadata.links` | Tạo link điều hướng cho người dùng | Dashboard, runbook, website |
+| `metadata.annotations` | Referencing or providing non-identifying metadata for plugins | `github.com/project-slug` |
+| `metadata.labels` | Classifying, filtering, and tagging entities | `environment: production` |
+| `spec.owner` | Declaring semantic ownership in the Catalog | `group:default/team-payments` |
+| Relations | Describing typed relationships between entities | `dependsOn`, `providesApi` |
+| `metadata.links` | Creating navigation links for users | Dashboard, runbook, website |
 
-Không dùng annotation thay cho relation. Ví dụ, nếu Component phụ thuộc vào Resource hoặc sử dụng API khác, hãy khai báo quan hệ trong spec để Catalog tạo graph. Annotation chỉ nên giữ mã định danh mà plugin cần để truy cập hệ thống ngoài.
+Do not use annotations instead of relations. For example, if a Component depends on a Resource or consumes another API, declare the relationship in `spec` so the Catalog builds the graph. Annotations should only hold the identifiers a plugin needs to access external systems.
 
-Không dùng annotation thay cho link nếu mục đích chỉ là tạo nút điều hướng tới website. Dùng `metadata.links` giúp UI hiểu rõ title/icon và hiển thị liên kết trực tiếp.
+Do not use annotations instead of links if the goal is simply to provide a navigation button to a website. Using `metadata.links` allows the UI to understand the title/icon and render the link directly.
 
-## 4. Kiến trúc ánh xạ entity tới công cụ DevOps
+## 4. Architecture for Mapping Entities to DevOps Tools
 
-Một luồng tích hợp phổ biến:
+A common integration flow:
 
 ~~~mermaid
 flowchart TD
     YAML["catalog-info.yaml<br/>metadata.annotations"] --> CATALOG["Software Catalog"]
     CATALOG --> ENTITY["Catalog Entity"]
-    ENTITY --> PLUGIN["Frontend plugin đọc annotation"]
+    ENTITY --> PLUGIN["Frontend plugin reads annotation"]
     PLUGIN --> API["Plugin backend/API"]
     API --> AUTH["Integration config + credentials"]
     AUTH --> TOOL["Git / CI / Kubernetes / Quality / Monitoring"]
@@ -136,37 +136,37 @@ flowchart TD
     DATA --> UI["Entity page: tabs, cards, status"]
 ~~~
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Catalog descriptor | Lưu entity và external resource identifiers |
-| Catalog backend | Ingest, validate và cung cấp entity cho plugin |
-| Frontend plugin | Đọc annotation và hiển thị thông tin phù hợp |
-| Backend plugin | Gọi API của hệ thống ngoài khi cần |
-| Integration config | Khai báo host, instance và thông tin kết nối |
-| Credentials | Cấp quyền truy cập hệ thống ngoài ở backend |
-| External tool | Nguồn dữ liệu về repository, build, deployment hoặc vận hành |
+| Catalog descriptor | Stores the entity and external resource identifiers |
+| Catalog backend | Ingests, validates, and serves the entity to plugins |
+| Frontend plugin | Reads annotations and renders relevant information |
+| Backend plugin | Calls external system APIs when needed |
+| Integration config | Declares hosts, instances, and connection details |
+| Credentials | Provides backend access permissions to external systems |
+| External tool | Source of data for repositories, builds, deployments, or operations |
 
-Annotation giúp định tuyến từ entity tới tài nguyên. Plugin backend dùng cấu hình và credential của mình để lấy dữ liệu. Người dùng không cần và không được đưa token vào `catalog-info.yaml`.
+Annotations route from the entity to the resource. The backend plugin uses its own configuration and credentials to fetch data. Users do not need—and must not put—tokens into `catalog-info.yaml`.
 
-Catalog thường giữ định danh và quan hệ ở mức inventory; trạng thái build, deployment, alert hoặc metric thay đổi liên tục nên được truy vấn từ công cụ chuyên biệt qua plugin. Không nên đồng bộ mọi log/event/metric vào entity metadata. Nếu cần đồng bộ danh sách resource thành các Catalog entity độc lập, hãy dùng Entity Provider; nếu chỉ cần hiển thị trạng thái mới nhất cho một Component, plugin có thể đọc annotation rồi truy vấn API ngoài.
+The Catalog generally keeps identifiers and relationships at an inventory level; build statuses, deployments, alerts, or metrics that change continuously should be queried from specialized tools via plugins. Do not synchronize every log, event, or metric into entity metadata. If you need to sync a list of resources as independent Catalog entities, use an Entity Provider; if you only need to display the latest status for a Component, a plugin can read the annotation and query the external API.
 
-### 4.1. Ba điều kiện để integration hoạt động
+### 4.1. Three Conditions for an Integration to Work
 
-1. Entity có annotation đúng format mà plugin mong đợi.
-2. Plugin frontend/backend đã được cài và đăng ký, hoặc được bật theo cơ chế feature discovery của app.
-3. Backend có integration config, network access và credential cần thiết để truy cập hệ thống ngoài.
+1. The entity has the annotation in the exact format expected by the plugin.
+2. The frontend/backend plugin is installed and registered, or enabled via the app's feature discovery mechanism.
+3. The backend has the integration config, network access, and credentials required to reach the external system.
 
-Thiếu một trong ba điều kiện, annotation có thể vẫn xuất hiện trong Catalog nhưng tính năng tương ứng không hiển thị hoặc không tải được dữ liệu.
+If any of these three conditions is missing, the annotation may still appear in the Catalog, but the corresponding feature will not show up or load data.
 
-## 5. Thiết kế annotation mapping theo từng công cụ
+## 5. Designing Tool-Specific Annotation Mappings
 
-Không có một key chung để ánh xạ mọi hệ thống. Mỗi plugin quy định annotation key và format value riêng. Hãy sử dụng đúng key mà plugin đọc; annotation tự đặt tên sẽ không tự động được plugin nhận biết.
+There is no single universal key for mapping every system. Each plugin defines its own annotation key and value format. Use the exact key the plugin reads; self-invented annotation names will not be automatically recognized by plugins.
 
-### 5.1. GitHub repository
+### 5.1. GitHub Repository
 
-Annotation chuẩn:
+Standard annotation:
 
 ~~~yaml
 metadata:
@@ -174,19 +174,19 @@ metadata:
     github.com/project-slug: acme/payment-service
 ~~~
 
-Giá trị là slug `owner/repository`, tương ứng với đường dẫn repository trên GitHub hoặc GitHub Enterprise. Ví dụ `acme/payment-service` chỉ ra repository `payment-service` thuộc organization/owner `acme`.
+The value is the `owner/repository` slug, corresponding to the repository path on GitHub or GitHub Enterprise. For example, `acme/payment-service` points to the `payment-service` repository under the `acme` organization/owner.
 
-Annotation này có thể được dùng bởi các tính năng GitHub trong Backstage, bao gồm plugin CI/CD hoặc GitHub Actions tùy plugin được cài. Nó cũng giúp plugin xác định repository liên quan tới Component.
+This annotation can be used by GitHub features in Backstage, including CI/CD or GitHub Actions plugins depending on which plugins are installed. It also helps plugins identify the repository associated with a Component.
 
-Quy tắc:
+Rules:
 
-- Dùng slug của repository, không dùng tên hiển thị tùy ý.
-- Kiểm tra owner và repository chính xác.
-- Với GitHub Enterprise, bảo đảm integration cấu hình đúng host.
-- Backend cần credential có quyền đọc repository/workflow nếu plugin yêu cầu.
-- Không nhúng GitHub token vào annotation.
+- Use the repository slug, not an arbitrary display name.
+- Verify the exact owner and repository.
+- For GitHub Enterprise, ensure the integration configures the correct host.
+- The backend needs credentials with read access to repositories/workflows if required by the plugin.
+- Never embed GitHub tokens in annotations.
 
-Annotation `github.com/team-slug` dùng để ánh xạ Group entity tới GitHub team:
+The `github.com/team-slug` annotation maps a Group entity to a GitHub team:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -200,11 +200,11 @@ spec:
   children: []
 ~~~
 
-Annotation `github.com/user-login` hoặc `github.com/user-id` có thể liên kết User entity với tài khoản GitHub. `user-id` là global node ID ổn định hơn username có thể đổi; hãy dùng theo đúng mục đích plugin hoặc sign-in resolver.
+The `github.com/user-login` or `github.com/user-id` annotation can link a User entity to a GitHub account. `user-id` is a global node ID that is more stable than a mutable username; use whichever matches your plugin or sign-in resolver.
 
-### 5.2. Jenkins job
+### 5.2. Jenkins Job
 
-Annotation chuẩn:
+Standard annotation:
 
 ~~~yaml
 metadata:
@@ -212,9 +212,9 @@ metadata:
     jenkins.io/job-full-name: payments/main
 ~~~
 
-Giá trị là đường dẫn job trên Jenkins. Với job nằm trong folder, dùng đường dẫn đầy đủ, ví dụ `payments/main` hoặc `folder-a/folder-b/build-service`.
+The value is the job path in Jenkins. For jobs inside folders, use the full path, such as `payments/main` or `folder-a/folder-b/build-service`.
 
-Nếu có nhiều Jenkins instance, annotation có thể chứa tên instance và job path:
+If there are multiple Jenkins instances, the annotation can include the instance name and job path:
 
 ~~~yaml
 metadata:
@@ -222,11 +222,11 @@ metadata:
     jenkins.io/job-full-name: production:payments/main
 ~~~
 
-Tên instance phải khớp cấu hình instance trong backend plugin. Không dùng annotation cũ `jenkins.io/github-folder`; well-known annotations hiện hướng dẫn dùng `jenkins.io/job-full-name`.
+The instance name must match the instance configured in the backend plugin. Do not use the legacy `jenkins.io/github-folder` annotation; well-known annotations now specify `jenkins.io/job-full-name`.
 
-### 5.3. Kubernetes workload
+### 5.3. Kubernetes Workload
 
-Annotation thường dùng:
+Commonly used annotations:
 
 ~~~yaml
 metadata:
@@ -235,7 +235,7 @@ metadata:
     backstage.io/kubernetes-namespace: payments
 ~~~
 
-`backstage.io/kubernetes-id` là giá trị định danh mà Kubernetes plugin dùng để tìm resource liên quan tới entity. Kubernetes object cần có label tương ứng:
+`backstage.io/kubernetes-id` is the identifier value used by the Kubernetes plugin to locate resources related to the entity. Kubernetes objects must carry the matching label:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -261,9 +261,9 @@ spec:
           image: acme/payment-service:1.4.0
 ~~~
 
-Nếu label trên Deployment/Pod không khớp annotation của Catalog entity, Kubernetes tab có thể không tìm thấy workload.
+If the labels on the Deployment/Pod do not match the Catalog entity annotation, the Kubernetes tab may not find the workload.
 
-Có thể dùng `backstage.io/kubernetes-label-selector` để truy vấn theo Kubernetes label selector:
+You can use `backstage.io/kubernetes-label-selector` to query by Kubernetes label selector:
 
 ~~~yaml
 metadata:
@@ -271,11 +271,11 @@ metadata:
     backstage.io/kubernetes-label-selector: "app=payment-service,environment=production"
 ~~~
 
-Label selector có mức ưu tiên cao hơn cách tìm theo ID annotation/service ID. Khi dùng selector, các label trong query phải thực sự có trên Kubernetes resources.
+The label selector takes precedence over lookup by ID annotation/service ID. When using a selector, the labels in the query must actually exist on the Kubernetes resources.
 
-`backstage.io/kubernetes-namespace` giới hạn namespace được tra cứu. Nếu bỏ qua, hành vi phụ thuộc service locator/config của Kubernetes plugin và có thể truy vấn trên nhiều namespace/cluster được cấu hình.
+`backstage.io/kubernetes-namespace` restricts the namespace being queried. If omitted, behavior depends on the Kubernetes plugin's service locator/config and may query across multiple configured namespaces/clusters.
 
-Nếu Catalog cũng mô hình hóa cluster thành Resource entity, Component có thể khai báo `dependsOn` để thể hiện phụ thuộc tới cluster:
+If the Catalog also models clusters as Resource entities, a Component can declare `dependsOn` to express its dependency on a cluster:
 
 ~~~yaml
 spec:
@@ -286,11 +286,11 @@ spec:
     - resource:default/payments-cluster
 ~~~
 
-Việc khai báo relation giúp người dùng hiểu service phụ thuộc cluster nào. Annotation vẫn dùng để plugin tìm workload cụ thể.
+Declaring the relation helps users understand which cluster the service depends on. Annotations are still used by the plugin to find the specific workload.
 
-### 5.4. SonarQube và SonarCloud
+### 5.4. SonarQube and SonarCloud
 
-Annotation chuẩn:
+Standard annotation:
 
 ~~~yaml
 metadata:
@@ -298,9 +298,9 @@ metadata:
     sonarqube.org/project-key: payment-service
 ~~~
 
-Giá trị là project key của SonarQube/SonarCloud, không nhất thiết là tên project hiển thị. Lấy project key từ URL hoặc Project Settings của SonarQube.
+The value is the SonarQube/SonarCloud project key, not necessarily the project display name. Retrieve the project key from the SonarQube URL or Project Settings.
 
-Nếu backend cấu hình nhiều instance, một số phiên bản plugin/community plugin hỗ trợ prefix instance:
+If the backend configures multiple instances, some plugin/community plugin versions support an instance prefix:
 
 ~~~yaml
 metadata:
@@ -308,9 +308,9 @@ metadata:
     sonarqube.org/project-key: production/payment-service
 ~~~
 
-`production` phải khớp tên instance được khai báo trong plugin config. Khi chỉ dùng một instance mặc định, có thể chỉ ghi project key.
+`production` must match the instance name declared in the plugin config. When using only a single default instance, you can provide just the project key.
 
-Backend cần base URL và API token phù hợp. Token được lưu trong cấu hình secret của backend, không đặt trong annotation hoặc entity metadata.
+The backend needs the appropriate base URL and API token. The token is stored in the backend's secret configuration, not in annotations or entity metadata.
 
 ### 5.5. CircleCI
 
@@ -322,9 +322,9 @@ metadata:
     circleci.com/project-slug: gh/acme/payment-service
 ~~~
 
-Giá trị có thể chứa source control manager, organization và project slug, ví dụ `gh/acme/payment-service`. Một số format cho phép bỏ phần SCM prefix, nhưng nên dùng slug đầy đủ để tránh suy luận sai khi có nhiều loại SCM.
+The value can include the source control manager, organization, and project slug, such as `gh/acme/payment-service`. Some formats allow omitting the SCM prefix, but using the full slug is recommended to avoid incorrect inference when multiple SCM types are present.
 
-Lưu ý quan trọng: nếu cùng entity khai báo cả `github.com/project-slug` và `circleci.com/project-slug`, các tính năng CI/CD có thể cùng nhận diện entity và xung đột hoặc hiển thị nguồn dữ liệu ngoài dự kiến. Hãy chọn CI/CD integration chính cho entity hoặc cấu hình plugin theo cách loại trừ rõ ràng.
+Important note: if the same entity declares both `github.com/project-slug` and `circleci.com/project-slug`, CI/CD features may both match the entity and conflict or display unexpected data sources. Choose a primary CI/CD integration for the entity or configure plugins with explicit exclusion filters.
 
 ### 5.6. Sentry
 
@@ -336,15 +336,15 @@ metadata:
     sentry.io/project-slug: acme/payment-service
 ~~~
 
-Giá trị thường là `[organization]/[project-slug]`. Nếu bỏ organization, plugin có thể dùng `sentry.organization` từ cấu hình backend làm giá trị mặc định.
+The value is typically `[organization]/[project-slug]`. If the organization is omitted, the plugin may use `sentry.organization` from the backend configuration as the default.
 
-Annotation cho phép Sentry plugin xác định project để lấy issue/error data. Backend vẫn cần Sentry base URL và token có quyền đọc project phù hợp.
+This annotation enables the Sentry plugin to identify the project to fetch issue/error data. The backend still requires the Sentry base URL and a token with read access to the appropriate project.
 
 ### 5.7. Argo CD
 
-Plugin Argo CD của Backstage Community (package frontend `@backstage-community/plugin-argocd`) dùng annotation để ánh xạ entity tới một hoặc nhiều Argo CD Applications. Đây là plugin cộng đồng, không phải tính năng có sẵn của Catalog core. Có hai cách chọn application; chỉ dùng một trong hai cách trên cùng entity:
+The Backstage Community Argo CD plugin (frontend package `@backstage-community/plugin-argocd`) uses annotations to map an entity to one or more Argo CD Applications. This is a community plugin, not a built-in Catalog core feature. There are two ways to select applications; use only one of them on the same entity:
 
-Chọn một application theo tên:
+Select a single application by name:
 
 ~~~yaml
 metadata:
@@ -355,7 +355,7 @@ metadata:
     argocd/instance-name: production-argo
 ~~~
 
-Hoặc chọn nhiều application theo label selector:
+Or select multiple applications by label selector:
 
 ~~~yaml
 metadata:
@@ -366,7 +366,7 @@ metadata:
     argocd/instance-name: production-argo
 ~~~
 
-Không khai báo đồng thời argocd/app-name và argocd/app-selector trên cùng entity; plugin sẽ báo lỗi. Dùng selector khi một Component cần hiển thị nhiều Argo CD Applications. Có thể dùng argocd/instance-name để chọn instance; một số phiên bản hỗ trợ danh sách instance phân tách bằng dấu phẩy. Plugin cần được cài đặt, cấu hình Argo CD endpoint/credential và permission phù hợp.
+Do not declare both `argocd/app-name` and `argocd/app-selector` on the same entity; the plugin will report an error. Use the selector when a Component needs to display multiple Argo CD Applications. You can use `argocd/instance-name` to select an instance; some versions support a comma-separated list of instances. The plugin must be installed and configured with the Argo CD endpoint/credentials and appropriate permissions.
 
 ### 5.8. GoCD
 
@@ -378,11 +378,11 @@ metadata:
     gocd.org/pipelines: payment-build,payment-deploy
 ~~~
 
-Giá trị là danh sách pipeline name phân tách bằng dấu phẩy. Tên pipeline thường được khai báo trong file cấu hình pipeline của GoCD. Không dùng display name nếu plugin yêu cầu pipeline identifier chính xác.
+The value is a comma-separated list of pipeline names. Pipeline names are typically defined in GoCD's pipeline configuration files. Do not use a display name if the plugin requires the exact pipeline identifier.
 
-### 5.9. Rollbar và các công cụ khác
+### 5.9. Rollbar and Other Tools
 
-Rollbar dùng:
+Rollbar uses:
 
 ~~~yaml
 metadata:
@@ -390,20 +390,20 @@ metadata:
     rollbar.com/project-slug: acme/payment-service
 ~~~
 
-Một số well-known annotations khác:
+Other well-known annotations:
 
-| Hệ thống | Annotation | Ý nghĩa |
+| System | Annotation | Meaning |
 | --- | --- | --- |
 | Periskop | `periskop.io/service-name` | Project/service name |
-| Vault | `vault.io/secrets-path` | Đường dẫn secret của entity trong Vault |
-| Code coverage | `backstage.io/code-coverage` | Điều khiển cách plugin tính coverage |
-| TechDocs | `backstage.io/techdocs-ref` | Vị trí nguồn TechDocs |
+| Vault | `vault.io/secrets-path` | Path to the entity's secrets in Vault |
+| Code coverage | `backstage.io/code-coverage` | Controls how the plugin calculates coverage |
+| TechDocs | `backstage.io/techdocs-ref` | TechDocs source location |
 
-Chỉ thêm annotation khi plugin tương ứng thực sự dùng nó. Ví dụ `vault.io/secrets-path` là đường dẫn tham chiếu tới secret trong Vault; tuyệt đối không đặt secret value vào Catalog.
+Only add an annotation when the corresponding plugin actually uses it. For example, `vault.io/secrets-path` is a reference path to a secret in Vault; never put secret values into the Catalog.
 
-## 6. Ví dụ tổng hợp catalog-info.yaml
+## 6. Combined `catalog-info.yaml` Example
 
-Một Component có thể ánh xạ tới nhiều hệ thống cùng lúc:
+A Component can map to multiple systems simultaneously:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -412,7 +412,7 @@ metadata:
   name: payment-service
   namespace: default
   title: Payment Service
-  description: Backend xử lý giao dịch thanh toán
+  description: Backend processing payment transactions
   tags:
     - java
     - spring-boot
@@ -436,15 +436,15 @@ spec:
     - resource:default/payments-cluster
 ~~~
 
-Đây là descriptor minh họa. Chỉ giữ annotation của những plugin đã được cài đặt và cấu hình. Nếu entity không dùng Jenkins hoặc Sentry, bỏ annotation tương ứng để tránh metadata stale.
+This is an illustrative descriptor. Only keep annotations for plugins that are installed and configured. If an entity does not use Jenkins or Sentry, omit the corresponding annotations to avoid stale metadata.
 
-## 7. Cấu hình integration và plugin
+## 7. Configuring Integrations and Plugins
 
-Annotation không thay thế plugin setup. Mỗi integration cần frontend extension/tab hoặc card, backend plugin/API và cấu hình kết nối theo package đang dùng.
+Annotations do not replace plugin setup. Each integration requires a frontend extension/tab or card, a backend plugin/API, and connection configuration according to the package in use.
 
 ### 7.1. GitHub
 
-GitHub integration thường cần khai báo host trong app config:
+GitHub integration typically requires declaring the host in app config:
 
 ~~~yaml
 integrations:
@@ -453,11 +453,11 @@ integrations:
       token: ${GITHUB_TOKEN}
 ~~~
 
-Token nên được inject qua environment/secret manager và có quyền tối thiểu. Với GitHub Enterprise, khai báo host đúng và dùng credential tương ứng. Plugin GitHub Actions, Pull Requests hoặc repository views có thể có package và yêu cầu backend riêng.
+Tokens should be injected via environment variables or a secret manager with least-privilege permissions. For GitHub Enterprise, declare the exact host and use corresponding credentials. GitHub Actions, Pull Requests, or repository view plugins may have separate packages and backend requirements.
 
 ### 7.2. Jenkins
 
-Jenkins plugin cần biết URL instance và credential để đọc job/build data. Cấu hình instance name phải khớp prefix nếu annotation có dạng `instanceName:job-path`.
+The Jenkins plugin needs the instance URL and credentials to read job/build data. The configured instance name must match the prefix if the annotation uses the `instanceName:job-path` format.
 
 ~~~yaml
 jenkins:
@@ -468,11 +468,11 @@ jenkins:
       apiKey: ${JENKINS_API_KEY}
 ~~~
 
-Đây là cấu hình khái quát; schema config cụ thể phụ thuộc phiên bản Jenkins plugin. Hãy kiểm tra README của package đã cài để xác định tên trường, authentication mode và backend module cần đăng ký.
+This is a general configuration example; the exact config schema depends on the Jenkins plugin version. Check the installed package's README to determine field names, authentication modes, and backend modules to register.
 
 ### 7.3. Kubernetes
 
-Kubernetes plugin thường cần frontend package `@backstage/plugin-kubernetes` và backend package `@backstage/plugin-kubernetes-backend`, ngoài ra cần cấu hình cluster:
+The Kubernetes plugin typically requires the frontend package `@backstage/plugin-kubernetes` and backend package `@backstage/plugin-kubernetes-backend`, plus cluster configuration:
 
 ~~~yaml
 kubernetes:
@@ -486,13 +486,13 @@ kubernetes:
       skipTLSVerify: false
 ~~~
 
-Đây là ví dụ minh họa cấu trúc cấu hình; auth provider và các trường cluster phải theo môi trường triển khai thực tế. Không bật `skipTLSVerify` trong production nếu không có lý do và kiểm soát cụ thể.
+This illustrates the configuration structure; auth providers and cluster fields must match your actual deployment environment. Do not enable `skipTLSVerify` in production without a specific reason and controls.
 
-Nếu dùng `backstage.io/kubernetes-cluster` với `singleTenant` service locator, giá trị phải khớp cluster name đã cấu hình. Với `multiTenant`, cách chọn cluster được quyết định bởi service locator và các annotation/selector liên quan.
+If using `backstage.io/kubernetes-cluster` with the `singleTenant` service locator, the value must match a configured cluster name. With `multiTenant`, cluster selection is determined by the service locator and related annotations/selectors.
 
 ### 7.4. SonarQube
 
-Ví dụ cấu hình instance:
+Example instance configuration:
 
 ~~~yaml
 sonarqube:
@@ -502,25 +502,25 @@ sonarqube:
       apiKey: ${SONARQUBE_TOKEN}
 ~~~
 
-Annotation project key có thể chứa prefix `production/` nếu plugin hỗ trợ chọn instance theo tên. Cấu hình thực tế phụ thuộc phiên bản plugin; kiểm tra README và ví dụ config của package đang cài.
+The project key annotation can include the `production/` prefix if the plugin supports selecting instances by name. Actual configuration depends on the plugin version; check the README and config examples of the installed package.
 
-### 7.5. Cấu hình không phải lúc nào cũng giống nhau
+### 7.5. Configurations Are Not Always Identical
 
-Không sao chép nguyên config của một phiên bản plugin vào phiên bản khác. Trước khi đưa integration vào production:
+Never copy configuration verbatim from one plugin version to another. Before taking an integration to production:
 
-1. Xác định package/plugin và version đang dùng.
-2. Đọc config schema hoặc README đúng version.
-3. Cài frontend và backend packages cần thiết.
-4. Đăng ký backend plugin/module nếu plugin yêu cầu.
-5. Đưa credentials vào secret store.
-6. Kiểm tra annotation key/value theo tài liệu plugin.
-7. Mở entity page và xác minh dữ liệu tải đúng.
+1. Identify the exact package/plugin and version in use.
+2. Read the config schema or README for that exact version.
+3. Install the required frontend and backend packages.
+4. Register the backend plugin/module if required by the plugin.
+5. Place credentials in a secret store.
+6. Verify annotation keys/values against the plugin documentation.
+7. Open the entity page and verify that data loads properly.
 
-## 8. Tạo annotation riêng cho công cụ nội bộ
+## 8. Creating Custom Annotations for Internal Tools
 
-Nếu tổ chức có hệ thống build, deployment hoặc change management riêng, có thể tạo annotation theo domain do tổ chức kiểm soát.
+If your organization has internal build, deployment, or change management systems, you can create annotations under a domain controlled by your organization.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -530,11 +530,11 @@ metadata:
     platform.acme.example/change-service-id: CHG-001284
 ~~~
 
-Tên key nên thể hiện rõ domain và ý nghĩa. Value nên là ID/slug ổn định mà API của hệ thống ngoài hiểu được.
+Key names should clearly express the domain and meaning. Values should be stable IDs or slugs that the external system's API understands.
 
-### 8.1. Đọc annotation trong custom frontend plugin
+### 8.1. Reading Annotations in a Custom Frontend Plugin
 
-Frontend plugin có thể dùng `useEntity` để lấy entity hiện tại và đọc annotation:
+A frontend plugin can use `useEntity` to retrieve the current entity and read an annotation:
 
 ~~~tsx
 import { useEntity } from '@backstage/plugin-catalog-react';
@@ -547,98 +547,98 @@ export const DeploymentCard = () => {
     ];
 
   if (!deploymentId) {
-    return <p>Entity chưa được liên kết với deployment dashboard.</p>;
+    return <p>Entity is not linked to a deployment dashboard yet.</p>;
   }
 
   return <DeploymentStatusCard deploymentId={deploymentId} />;
 };
 ~~~
 
-Component `DeploymentStatusCard` là UI của plugin nội bộ. Nếu cần gọi hệ thống ngoài, hãy gọi backend API của plugin thay vì gọi trực tiếp từ trình duyệt với secret.
+The `DeploymentStatusCard` component belongs to the internal plugin's UI. If it needs to call an external system, call the plugin's backend API rather than calling directly from the browser with secrets.
 
-### 8.2. Thiết kế backend API
+### 8.2. Designing the Backend API
 
-Backend plugin nên:
+The backend plugin should:
 
-- Nhận entity ref hoặc external resource ID đã xác thực.
-- Kiểm tra annotation và format value.
-- Dùng credential server-side.
-- Kiểm tra quyền của caller trước khi trả dữ liệu.
-- Gọi API ngoài qua client có timeout và giới hạn retry.
-- Trả response đã chuẩn hóa cho frontend.
-- Ghi log có correlation ID nhưng không log token.
+- Accept a validated entity ref or external resource ID.
+- Validate the annotation and value format.
+- Use server-side credentials.
+- Check the caller's permissions before returning data.
+- Call the external API through a client with timeouts and bounded retries.
+- Return a normalized response to the frontend.
+- Log with a correlation ID without logging tokens.
 
-Không xem annotation là bằng chứng người dùng được phép truy cập resource. Annotation chỉ cho biết resource nào được liên kết với entity; authorization vẫn phải kiểm tra bằng Backstage permissions và quyền ở hệ thống đích.
+Do not treat an annotation as proof that a user is authorized to access a resource. An annotation only indicates which resource is linked to an entity; authorization must still be enforced through Backstage permissions and permissions on the target system.
 
-## 9. Chọn annotation hay entity provider?
+## 9. Choosing Annotations vs. an Entity Provider
 
-Annotation phù hợp để gắn một entity hiện có với resource ngoài. Khi cần đồng bộ một inventory lớn từ hệ thống ngoài thành Catalog entities, nên cân nhắc Entity Provider hoặc Processor.
+Annotations are suited for linking an existing entity to an external resource. When you need to sync a large inventory from an external system into Catalog entities, consider an Entity Provider or Processor.
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Suitable mechanism |
 | --- | --- |
-| Một Component trỏ tới GitHub repository | Annotation |
-| Component trỏ tới Jenkins job | Annotation |
-| Component truy vấn Kubernetes workload bằng label | Annotation + Kubernetes labels |
-| Đồng bộ tất cả cloud resources thành Resource entities | Entity Provider |
-| Đồng bộ danh sách pipeline hoặc project thành entity độc lập | Entity Provider |
-| Làm giàu metadata trong quá trình Catalog processing | Processor |
-| Hiển thị dashboard riêng dựa trên external ID | Annotation + custom plugin |
+| A Component pointing to a GitHub repository | Annotation |
+| A Component pointing to a Jenkins job | Annotation |
+| A Component querying Kubernetes workloads by label | Annotation + Kubernetes labels |
+| Syncing all cloud resources into Resource entities | Entity Provider |
+| Syncing a list of pipelines or projects into standalone entities | Entity Provider |
+| Enriching metadata during Catalog processing | Processor |
+| Displaying a custom dashboard based on an external ID | Annotation + custom plugin |
 
-Catalog entity model nên giữ những khái niệm quan trọng để hiểu software architecture. Không biến Catalog thành bản sao đầy đủ của mọi bảng, log, deployment event hoặc metrics trong hệ thống ngoài.
+The Catalog entity model should retain key concepts needed to understand software architecture. Do not turn the Catalog into a full replica of every table, log, deployment event, or metric in external systems.
 
-## 10. Quản trị annotation mapping
+## 10. Governing Annotation Mappings
 
-Khi có nhiều team và công cụ, annotation cần được quản trị như một interface contract.
+When multiple teams and tools are involved, annotations must be governed like an interface contract.
 
-### 10.1. Xác định owner và nguồn dữ liệu
+### 10.1. Defining Owners and Data Sources
 
-Mỗi annotation quan trọng nên có:
+Each critical annotation should have:
 
-- Owner chịu trách nhiệm cập nhật.
-- Hệ thống ngoài là source of truth.
-- Format và ví dụ hợp lệ.
-- Quy tắc xác minh resource tồn tại.
-- Quy trình đổi ID khi resource rename/migrate.
-- Chính sách xử lý khi resource bị xóa.
+- An owner responsible for keeping it updated.
+- An external system as the source of truth.
+- Valid formats and examples.
+- Rules for verifying that the resource exists.
+- A process for updating IDs when resources are renamed or migrated.
+- A policy for handling deleted resources.
 
-Ví dụ:
+Example:
 
-| Annotation | Owner | Source of truth | Khi thay đổi |
+| Annotation | Owner | Source of truth | On change |
 | --- | --- | --- | --- |
-| `github.com/project-slug` | Repository owner | GitHub | Cập nhật sau khi chuyển repository/organization |
-| `jenkins.io/job-full-name` | CI owner | Jenkins | Cập nhật sau khi đổi folder/job |
-| `sonarqube.org/project-key` | Code quality owner | SonarQube | Cập nhật sau khi đổi project key |
-| `backstage.io/kubernetes-id` | Service/platform owner | Kubernetes manifests | Đồng bộ annotation và labels |
+| `github.com/project-slug` | Repository owner | GitHub | Update after moving repository/organization |
+| `jenkins.io/job-full-name` | CI owner | Jenkins | Update after changing folder/job |
+| `sonarqube.org/project-key` | Code quality owner | SonarQube | Update after changing project key |
+| `backstage.io/kubernetes-id` | Service/platform owner | Kubernetes manifests | Keep annotation and labels in sync |
 
-### 10.2. Dùng identifier ổn định
+### 10.2. Using Stable Identifiers
 
-Ưu tiên project key, repository slug, resource ID hoặc pipeline ID mà hệ thống ngoài dùng chính thức. Tránh dùng tên hiển thị có thể đổi hoặc tên viết tắt chỉ có ý nghĩa với một cá nhân.
+Prefer official project keys, repository slugs, resource IDs, or pipeline IDs used by the external system. Avoid mutable display names or abbreviations meaningful only to one individual.
 
-Nếu hệ thống có nhiều instance, cần phân biệt instance trong annotation khi plugin hỗ trợ. Không để cùng một ID có thể trỏ tới hai instance khác nhau.
+If a system has multiple instances, distinguish the instance in the annotation when supported by the plugin. Never allow the same ID to point ambiguously to two different instances.
 
-### 10.3. Tránh annotation stale
+### 10.3. Avoiding Stale Annotations
 
-Annotation cũ có thể khiến plugin truy vấn tài nguyên không còn tồn tại hoặc hiển thị nhầm dữ liệu:
+Stale annotations can cause plugins to query nonexistent resources or display incorrect data:
 
-1. Khi repository/job/project được rename, cập nhật Catalog descriptor cùng pull request.
-2. Khi resource bị xóa, xóa annotation tương ứng.
-3. Khi chuyển instance, cập nhật prefix và plugin config cùng thời điểm.
-4. Khi ngừng plugin, rà soát annotation không còn consumer.
-5. Định kỳ kiểm tra các ID không resolve được.
+1. When a repository, job, or project is renamed, update the Catalog descriptor in the same pull request.
+2. When a resource is deleted, remove the corresponding annotation.
+3. When switching instances, update the prefix and plugin config at the same time.
+4. When retiring a plugin, audit annotations that no longer have a consumer.
+5. Periodically check for IDs that fail to resolve.
 
-### 10.4. Tự động hóa validation
+### 10.4. Automating Validation
 
-Có thể kiểm tra annotation trong CI trước khi merge:
+Annotations can be validated in CI before merging:
 
-- Required annotation có tồn tại với entity type phù hợp.
-- Value đúng format slug/ID.
-- Không chứa URL/credential tùy ý nếu plugin không yêu cầu.
-- Kubernetes ID khớp label trong manifest.
-- Jenkins instance prefix thuộc danh sách instance được phép.
-- Annotation key không dùng prefix dành riêng `backstage.io/` nếu là custom key.
-- Annotation không bị trùng hoặc xung đột với plugin khác.
+- Required annotations exist for the appropriate entity type.
+- Values match the expected slug/ID format.
+- No arbitrary URLs or credentials are included unless required by the plugin.
+- Kubernetes IDs match labels in manifests.
+- Jenkins instance prefixes belong to the allowlisted instances.
+- Custom annotation keys do not use the reserved `backstage.io/` prefix.
+- Annotations do not duplicate or conflict with other plugins.
 
-Ví dụ quy tắc nội bộ:
+Example internal convention:
 
 ~~~yaml
 metadata:
@@ -647,76 +647,76 @@ metadata:
     platform.acme.example/deployment-dashboard: production-payments
 ~~~
 
-Có thể dùng JSON Schema/YAML lint hoặc script kiểm tra riêng. Nếu validation cần gọi API ngoài để xác minh resource tồn tại, nên chạy trong pipeline có credential read-only và xử lý rate limit.
+You can use JSON Schema, YAML linting, or custom validation scripts. If validation needs to call external APIs to verify resource existence, run it in a pipeline with read-only credentials and handle rate limits.
 
-## 11. Annotation tự động và annotation do con người quản lý
+## 11. Automatic vs. Human-Managed Annotations
 
-Không phải mọi annotation đều nên được viết thủ công trong `catalog-info.yaml`.
+Not all annotations should be written manually in `catalog-info.yaml`.
 
-Một số annotation do Catalog tự thêm trong quá trình processing:
+Some annotations are automatically added by the Catalog during processing:
 
-| Annotation | Ý nghĩa | Có nên tự viết? |
+| Annotation | Meaning | Should you write it manually? |
 | --- | --- | --- |
-| `backstage.io/managed-by-location` | Location mà entity được lấy từ đó | Không; Catalog tự thêm |
-| `backstage.io/managed-by-origin-location` | Location gốc dẫn tới việc đăng ký entity | Không; Catalog tự thêm |
-| `backstage.io/orphan` | Entity không còn location/config giữ nó active | Không; Catalog tự thêm |
-| `backstage.io/source-location` | Location tham chiếu source code của entity | Có thể khai báo khi cần |
-| `backstage.io/view-url` | URL canonical để xem metadata | Có thể khai báo khi cần |
-| `backstage.io/edit-url` | URL để chỉnh sửa file metadata | Có thể khai báo khi cần |
+| `backstage.io/managed-by-location` | Location from which the entity was ingested | No; added automatically by Catalog |
+| `backstage.io/managed-by-origin-location` | Root location that led to registering the entity | No; added automatically by Catalog |
+| `backstage.io/orphan` | Entity no longer has an active location/config keeping it alive | No; added automatically by Catalog |
+| `backstage.io/source-location` | Location referencing the entity's source code | Can be declared when needed |
+| `backstage.io/view-url` | Canonical URL to view metadata | Can be declared when needed |
+| `backstage.io/edit-url` | URL to edit the metadata file | Can be declared when needed |
 
-`backstage.io/source-location` hữu ích khi file Catalog được quản lý ở repository khác với source code. Nếu URL trỏ tới folder, nên kết thúc bằng dấu / để relative path resolution hoạt động ổn định.
+`backstage.io/source-location` is useful when the Catalog file is managed in a different repository from the source code. If the URL points to a folder, end it with `/` so relative path resolution works reliably.
 
-Không ghi đè annotation do Catalog tự quản lý. Nếu cần thay đổi source/edit links, dùng `source-location`, `view-url` hoặc `edit-url` theo đúng semantics.
+Do not overwrite Catalog-managed annotations. If you need to customize source or edit links, use `source-location`, `view-url`, or `edit-url` with their proper semantics.
 
-## 12. Troubleshooting annotation mapping
+## 12. Troubleshooting Annotation Mappings
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| Entity page không có tab/plugin card | Frontend plugin chưa cài hoặc filter không khớp | Kiểm tra plugin registration và entity extension filter |
-| Tab hiện nhưng không có dữ liệu | Annotation thiếu/sai hoặc resource không tồn tại | Đối chiếu key/value với plugin docs và external system |
-| GitHub repository link sai | Sai owner/repository slug hoặc sai host | So sánh URL repository và integration host |
-| Jenkins không tìm thấy job | Thiếu folder path hoặc sai instance prefix | Kiểm tra job-full-name và instance config |
-| Kubernetes không tìm thấy workload | Annotation ID không khớp resource label | Kiểm tra Deployment/Pod labels và namespace |
-| Kubernetes selector không match | Label selector sai hoặc resource thiếu label | Thử query selector trực tiếp trên cluster |
-| SonarQube project không hiện | Dùng display name thay vì project key | Lấy project key từ URL/Project Settings |
-| Sentry không có issue | Sai organization/project slug hoặc thiếu quyền API | Kiểm tra annotation và backend token scope |
-| CircleCI hiển thị project sai | Project slug sai hoặc SCM prefix không rõ | Dùng slug đầy đủ và kiểm tra plugin config |
-| Dữ liệu đến từ instance khác | Annotation thiếu/nhầm instance prefix | Kiểm tra instance name và config |
-| Plugin trả 401/403 | Credential hết hạn hoặc thiếu scope | Kiểm tra secret backend và quyền API |
-| Plugin trả 404 | External resource đã đổi tên/xóa | Cập nhật annotation hoặc khôi phục resource |
-| Catalog entity có annotation nhưng UI không dùng | Plugin không đọc key đó hoặc plugin chưa được cấu hình | Kiểm tra annotation contract của đúng plugin/version |
-| Annotation custom không hoạt động | Chưa có custom plugin/backend consumer | Implement consumer đọc key và gọi API |
-| Annotation không được lưu như mong đợi | Key/value không hợp lệ hoặc entity bị processor thay đổi | Xem final entity và processing errors |
-| Hai plugin cùng dùng CI/CD data | Annotation GitHub/CircleCI cùng kích hoạt feature | Chọn nguồn CI/CD chính hoặc cấu hình filter |
+| Entity page has no tab/plugin card | Frontend plugin not installed or filter does not match | Check plugin registration and entity extension filter |
+| Tab appears but has no data | Missing/incorrect annotation or resource does not exist | Compare key/value with plugin docs and external system |
+| Wrong GitHub repository link | Wrong owner/repository slug or wrong host | Compare repository URL and integration host |
+| Jenkins cannot find job | Missing folder path or wrong instance prefix | Check `job-full-name` and instance config |
+| Kubernetes cannot find workload | Annotation ID does not match resource label | Check Deployment/Pod labels and namespace |
+| Kubernetes selector does not match | Wrong label selector or resource missing label | Test querying the selector directly on the cluster |
+| SonarQube project does not appear | Display name used instead of project key | Get project key from URL/Project Settings |
+| Sentry has no issues | Wrong organization/project slug or missing API permissions | Check annotation and backend token scope |
+| CircleCI displays wrong project | Wrong project slug or unclear SCM prefix | Use full slug and check plugin config |
+| Data comes from another instance | Missing or wrong instance prefix in annotation | Check instance name and config |
+| Plugin returns 401/403 | Expired credential or missing scope | Check backend secret and API permissions |
+| Plugin returns 404 | External resource was renamed/deleted | Update annotation or restore resource |
+| Catalog entity has annotation but UI does not use it | Plugin does not read that key or plugin is not configured | Check annotation contract for the exact plugin/version |
+| Custom annotation does not work | No custom plugin/backend consumer yet | Implement a consumer reading the key and calling the API |
+| Annotation not saved as expected | Invalid key/value or entity modified by a processor | Inspect final entity and processing errors |
+| Two plugins use CI/CD data simultaneously | Both GitHub and CircleCI annotations trigger features | Choose a primary CI/CD source or configure filters |
 
-### 12.1. Quy trình điều tra
+### 12.1. Investigation Procedure
 
-1. Mở Catalog entity và kiểm tra final metadata.annotations.
-2. Xác định plugin đang mong đợi annotation key nào.
-3. So sánh value với external resource ID thật.
-4. Kiểm tra plugin frontend có được nạp và entity filter có match.
-5. Kiểm tra backend plugin, integration host và credential.
-6. Đọc backend logs và API response code.
-7. Xác minh resource có tồn tại và caller có quyền đọc.
-8. Cập nhật annotation trong source of truth rồi refresh Catalog location.
+1. Open the Catalog entity and inspect the final `metadata.annotations`.
+2. Identify which annotation key the plugin expects.
+3. Compare the value with the actual external resource ID.
+4. Verify the frontend plugin is loaded and the entity filter matches.
+5. Verify the backend plugin, integration host, and credentials.
+6. Read backend logs and API response codes.
+7. Verify the resource exists and the caller has read permission.
+8. Update the annotation in the source of truth and refresh the Catalog location.
 
-Hãy kiểm tra final entity trong Catalog, không chỉ file YAML trong repository. Processor hoặc provider có thể làm giàu/thay đổi metadata trong quá trình ingest.
+Inspect the final entity in the Catalog, not just the YAML file in the repository. Processors or providers may enrich or modify metadata during ingestion.
 
-## 13. Bảo mật khi ánh xạ hệ thống ngoài
+## 13. Security When Mapping External Systems
 
-Annotation là metadata có thể được hiển thị trong Catalog UI và đọc bởi plugin. Vì vậy:
+Annotations are metadata that can be viewed in the Catalog UI and read by plugins. Therefore:
 
-- Không lưu API key, password, bearer token, cookie hoặc private key trong annotation.
-- Không dùng annotation làm nơi lưu secret reference nếu plugin không được thiết kế để xử lý reference đó an toàn.
-- Dùng backend credential store/secret manager cho token.
-- Chỉ cấp read scope cần thiết cho plugin hiển thị dữ liệu.
-- Kiểm tra quyền truy cập ở backend và hệ thống đích.
-- Không tin external ID do người dùng tùy ý nhập; validate format và allowlist instance.
-- Nếu plugin fetch URL từ annotation, kiểm tra host allowlist để tránh SSRF.
-- Tránh trả dữ liệu nhạy cảm từ backend plugin tới mọi người xem được entity.
-- Không dùng annotation để vượt qua permission policy.
+- Never store API keys, passwords, bearer tokens, cookies, or private keys in annotations.
+- Do not use annotations to store secret references unless the plugin is specifically designed to handle such references securely.
+- Use a backend credential store/secret manager for tokens.
+- Grant only the minimum read scopes required for plugins to display data.
+- Enforce access control in the backend and target system.
+- Do not trust arbitrary user-supplied external IDs; validate formats and allowlist instances.
+- If a plugin fetches a URL from an annotation, enforce a host allowlist to prevent SSRF.
+- Avoid exposing sensitive data from a backend plugin to everyone who can view the entity.
+- Do not use annotations to bypass permission policies.
 
-Ví dụ không an toàn:
+Insecure example:
 
 ~~~yaml
 metadata:
@@ -725,7 +725,7 @@ metadata:
     platform.acme.example/deploy-url: https://internal.example/run?token=secret
 ~~~
 
-Thay vào đó, chỉ lưu resource identifier:
+Instead, store only the resource identifier:
 
 ~~~yaml
 metadata:
@@ -733,74 +733,74 @@ metadata:
     jenkins.io/job-full-name: production:payments/main
 ~~~
 
-Token được lưu ở backend secret config và plugin sử dụng token theo quyền đã cấp.
+The token is stored in backend secret config and used by the plugin according to granted permissions.
 
-## 14. Quy trình đề xuất cho DEVOPS_BACKSTAGE
+## 14. Recommended Workflow for DEVOPS_BACKSTAGE
 
 ~~~mermaid
 flowchart TD
-    A["Service owner tạo/cập nhật catalog-info.yaml"] --> B["Chọn annotation contract"]
-    B --> C["CI kiểm tra key/value và manifest labels"]
-    C --> D{"Mapping hợp lệ?"}
-    D -->|Không| E["Sửa slug, ID, namespace hoặc labels"]
+    A["Service owner creates/updates catalog-info.yaml"] --> B["Select annotation contract"]
+    B --> C["CI validates key/value and manifest labels"]
+    C --> D{"Mapping valid?"}
+    D -->|No| E["Fix slug, ID, namespace, or labels"]
     E --> C
-    D -->|Có| F["Pull request review"]
+    D -->|Yes| F["Pull request review"]
     F --> G["Merge descriptor"]
-    G --> H["Catalog ingest và process entity"]
-    H --> I["Plugin đọc annotation"]
-    I --> J["Backend xác thực và gọi external API"]
-    J --> K["Entity page hiển thị dữ liệu"]
-    K --> L["Định kỳ kiểm tra mapping còn hợp lệ"]
+    G --> H["Catalog ingests and processes entity"]
+    H --> I["Plugin reads annotation"]
+    I --> J["Backend authenticates and calls external API"]
+    J --> K["Entity page displays data"]
+    K --> L["Periodically verify mapping validity"]
 ~~~
 
-Phân công:
+Role assignments:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Service owner | Duy trì annotation cho repository, workload và project của service |
-| Platform Engineering | Định nghĩa naming convention và plugin integrations |
-| CI/CD owner | Duy trì job/pipeline identifiers và credential |
-| SRE/Operations | Duy trì Kubernetes labels, cluster config và monitoring mapping |
-| Security | Kiểm tra credential scope, permission và external URL allowlist |
+| Service owner | Maintains annotations for the service's repository, workload, and projects |
+| Platform Engineering | Defines naming conventions and plugin integrations |
+| CI/CD owner | Maintains job/pipeline identifiers and credentials |
+| SRE/Operations | Maintains Kubernetes labels, cluster config, and monitoring mappings |
+| Security | Reviews credential scopes, permissions, and external URL allowlists |
 
-### 14.1. Checklist triển khai
+### 14.1. Implementation Checklist
 
-- [ ] Entity có owner và source of truth rõ ràng.
-- [ ] Mỗi annotation dùng đúng key mà plugin hỗ trợ.
-- [ ] Value là string và đúng format.
-- [ ] Custom annotation dùng domain prefix của tổ chức.
-- [ ] Không ghi đè annotation do Catalog tự quản lý.
-- [ ] Frontend plugin và backend plugin/module đã được cài.
-- [ ] Integration host/instance được cấu hình.
-- [ ] Credential lưu phía backend và có scope tối thiểu.
-- [ ] Kubernetes annotation khớp labels trên resources.
-- [ ] Không có annotation GitHub/CircleCI xung đột ngoài dự kiến.
-- [ ] Entity page hiển thị đúng resource.
-- [ ] CI kiểm tra mapping và định kỳ phát hiện annotation stale.
-- [ ] Permission và log không làm lộ dữ liệu nhạy cảm.
+- [ ] Entity has a clear owner and source of truth.
+- [ ] Every annotation uses the exact key supported by its plugin.
+- [ ] Values are strings and match the required format.
+- [ ] Custom annotations use the organization's domain prefix.
+- [ ] Catalog-managed annotations are not overwritten.
+- [ ] Frontend plugin and backend plugin/module are installed.
+- [ ] Integration hosts/instances are configured.
+- [ ] Credentials are stored on the backend with least-privilege scope.
+- [ ] Kubernetes annotations match labels on resources.
+- [ ] No unexpected conflicting GitHub/CircleCI annotations exist.
+- [ ] Entity page displays the correct resources.
+- [ ] CI validates mappings and periodic checks detect stale annotations.
+- [ ] Permissions and logs do not leak sensitive data.
 
-## 15. Bài thực hành định hướng
+## 15. Guided Lab Exercise
 
-Hãy ánh xạ Component `payment-service` trong DEVOPS_BACKSTAGE tới GitHub, Jenkins, Kubernetes và SonarQube.
+Map the `payment-service` Component in DEVOPS_BACKSTAGE to GitHub, Jenkins, Kubernetes, and SonarQube.
 
-1. Tạo Component entity với owner, lifecycle và system.
-2. Thêm `github.com/project-slug` với slug repository chính xác.
-3. Thêm `jenkins.io/job-full-name` với full folder/job path.
-4. Thêm `backstage.io/kubernetes-id` và namespace.
-5. Gắn label `backstage.io/kubernetes-id` vào Deployment và Pod template.
-6. Thêm `sonarqube.org/project-key` bằng project key thực tế.
-7. Cài frontend/backend plugins và cấu hình integration trong môi trường test.
-8. Đưa token vào secret config, không đặt trong Catalog YAML.
-9. Mở entity page và kiểm tra từng plugin có tìm đúng resource không.
-10. Thử sửa sai một slug, job path hoặc Kubernetes label; quan sát lỗi và khắc phục.
-11. Tạo custom annotation `platform.acme.example/deployment-dashboard` và đọc nó trong custom plugin.
-12. Viết CI validation cho annotation key/value và Kubernetes labels.
-13. Đổi repository/job/project ID và cập nhật Catalog descriptor.
-14. Rà soát annotation stale, plugin permissions và secret leakage.
+1. Create a Component entity with owner, lifecycle, and system.
+2. Add `github.com/project-slug` with the exact repository slug.
+3. Add `jenkins.io/job-full-name` with the full folder/job path.
+4. Add `backstage.io/kubernetes-id` and namespace.
+5. Attach the `backstage.io/kubernetes-id` label to the Deployment and Pod template.
+6. Add `sonarqube.org/project-key` with the actual project key.
+7. Install the frontend/backend plugins and configure integrations in a test environment.
+8. Put tokens into secret config, not in Catalog YAML.
+9. Open the entity page and verify that each plugin finds the correct resource.
+10. Intentionally break a slug, job path, or Kubernetes label; observe the error and fix it.
+11. Create a custom annotation `platform.acme.example/deployment-dashboard` and read it in a custom plugin.
+12. Write CI validation for annotation keys/values and Kubernetes labels.
+13. Change a repository/job/project ID and update the Catalog descriptor.
+14. Audit for stale annotations, plugin permissions, and secret leakage.
 
-**Kết quả mong đợi:** người học có thể thiết kế annotation contract rõ ràng, ánh xạ một Catalog entity tới đúng tài nguyên trong công cụ DevOps, cấu hình plugin/integration cần thiết, tự phát triển custom annotation consumer và duy trì mapping an toàn trong DEVOPS_BACKSTAGE.
+**Expected outcome:** learners can design clear annotation contracts, map a Catalog entity to the right resources across DevOps tools, configure required plugins/integrations, build a custom annotation consumer, and maintain secure mappings in DEVOPS_BACKSTAGE.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage – Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/)

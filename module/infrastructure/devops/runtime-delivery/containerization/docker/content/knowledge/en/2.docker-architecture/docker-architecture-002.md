@@ -1,84 +1,84 @@
-# Cơ chế client-server và giao tiếp qua Docker API
+# Client-Server Mechanism and Communication via Docker API
 
-## 1. Vì sao Docker dùng kiến trúc client-server?
+## 1. Why Does Docker Use a Client-Server Architecture?
 
-Khi gõ `docker run nginx`, người dùng có cảm giác lệnh `docker` trực tiếp tạo container. Thực tế, **Docker CLI là client**: nó tiếp nhận lệnh, tạo yêu cầu gửi đến **Docker daemon (`dockerd`)** và hiển thị kết quả. Daemon là tiến trình phía server quản lý vòng đời container, image, network và volume. Hai phía giao tiếp thông qua **Docker Engine API**, một giao diện HTTP có thể được truyền qua socket cục bộ hoặc kết nối từ xa.
+When typing `docker run nginx`, users may feel like the `docker` command creates containers directly. In reality, **Docker CLI is a client**: it accepts commands, constructs requests to send to the **Docker daemon (`dockerd`)**, and displays the results. The daemon is the server-side process managing the lifecycle of containers, images, networks, and volumes. Both sides communicate through the **Docker Engine API**, an HTTP interface that can be transported over a local socket or a remote connection.
 
-Kiến trúc này tách việc *yêu cầu một thao tác* khỏi việc *thực thi thao tác*. Một máy tính có thể cài CLI để điều khiển Docker Engine trên máy khác; nhiều client như CLI, Docker Compose, SDK hoặc công cụ CI/CD cũng có thể gửi yêu cầu đến cùng một daemon, miễn là được cấp quyền truy cập thích hợp.
+This architecture separates *requesting an operation* from *executing the operation*. One computer can install the CLI to control Docker Engine on another machine; multiple clients such as the CLI, Docker Compose, SDKs, or CI/CD tools can also send requests to the same daemon, provided they have appropriate access permissions.
 
-Trong học phần **Kiến trúc Docker** thuộc module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, cơ chế client-server là nền tảng để hiểu những phần tiếp theo: xây dựng image bằng Dockerfile/BuildKit, chạy container, quản lý network/volume, giới hạn tài nguyên, bảo mật chuỗi cung ứng và tìm nguyên nhân lỗi triển khai. Chẳng hạn, khi `docker build` thất bại, cần phân biệt lỗi ở CLI, đường kết nối đến Engine, BuildKit hay chính các bước build.
+In the **Docker Architecture** section of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, the client-server mechanism is the foundation for understanding subsequent topics: building images with Dockerfile/BuildKit, running containers, managing networks/volumes, limiting resources, securing the supply chain, and troubleshooting deployment failures. For instance, when `docker build` fails, you need to distinguish whether the error is in the CLI, the connection path to the Engine, BuildKit, or the build steps themselves.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định vai trò của Docker CLI, Docker Engine API, `dockerd`, `containerd` và OCI runtime.
-- Giải thích đường đi của một lệnh `docker` và sự khác nhau giữa kết nối cục bộ với kết nối từ xa.
-- Kiểm tra daemon, context, API version và thử gọi API ở mức cơ bản.
-- Nhận diện các rủi ro của Docker socket/TCP API và xử lý các lỗi giao tiếp thường gặp.
+- Identify the roles of the Docker CLI, Docker Engine API, `dockerd`, `containerd`, and the OCI runtime.
+- Explain the path of a `docker` command and the difference between local and remote connections.
+- Inspect the daemon, context, API version, and test calling the API at a basic level.
+- Recognize the risks of the Docker socket/TCP API and troubleshoot common communication errors.
 
-## 2. Những thành phần tham gia
+## 2. Participating Components
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Examples |
 | --- | --- | --- |
-| **Docker client** | Cung cấp giao diện để người dùng hoặc chương trình gửi yêu cầu. Không tự thực hiện việc tạo container. | `docker` CLI, Docker Compose, SDK cho Go/Python |
-| **Docker Engine API** | Hợp đồng giao tiếp HTTP: đường dẫn, phương thức, tham số, JSON, mã trạng thái và luồng dữ liệu. | `GET /containers/json`, `POST /containers/create` |
-| **Docker daemon (`dockerd`)** | Server nhận các yêu cầu API, phối hợp quản lý image, container, network, volume và các thành phần thực thi. | Tiến trình `dockerd` trên host Docker |
-| **`containerd`** | Dịch vụ quản lý vòng đời container và tương tác với runtime cấp thấp theo cơ chế mà Engine sử dụng. | Theo dõi các task/container đang chạy |
-| **OCI runtime (thường là `runc`)** | Tạo/khởi chạy tiến trình container với các cấu hình cách ly theo chuẩn OCI. | Thiết lập namespaces, cgroups và thực thi tiến trình |
-| **Hệ điều hành/host** | Cung cấp kernel, bộ nhớ, filesystem và mạng mà container sử dụng. | Linux kernel; trên Docker Desktop thường là kernel trong máy ảo Linux |
+| **Docker client** | Provides an interface for users or programs to send requests. Does not create containers itself. | `docker` CLI, Docker Compose, Go/Python SDKs |
+| **Docker Engine API** | HTTP communication contract: paths, methods, parameters, JSON, status codes, and data streams. | `GET /containers/json`, `POST /containers/create` |
+| **Docker daemon (`dockerd`)** | Server receiving API requests, coordinating management of images, containers, networks, volumes, and execution components. | `dockerd` process on the Docker host |
+| **`containerd`** | Service managing container lifecycle and interacting with the low-level runtime per the Engine's mechanism. | Tracking running tasks/containers |
+| **OCI runtime (typically `runc`)** | Creates/launches container processes with isolation settings per the OCI standard. | Setting up namespaces, cgroups, and executing processes |
+| **Operating system/host** | Provides the kernel, memory, filesystem, and networking used by containers. | Linux kernel; on Docker Desktop typically the kernel inside a Linux VM |
 
-> **Điểm dễ nhầm:** Docker Engine API là **giao diện của daemon**, không phải một dịch vụ phải cài riêng giữa CLI và `dockerd`. `containerd` và `runc` thuộc đường thực thi container ở phía server; CLI thường không gửi lệnh trực tiếp đến `runc`.
+> **Common confusion:** The Docker Engine API is **an interface of the daemon**, not a separate service that must be installed between the CLI and `dockerd`. `containerd` and `runc` belong to the server-side container execution path; the CLI normally does not send commands directly to `runc`.
 
 ```mermaid
 flowchart TB
-    User["Người dùng / CI/CD"] --> Client["Docker CLI / Compose / SDK"]
-    Client -->|"HTTP qua Unix socket, named pipe, SSH hoặc TLS"| Daemon["dockerd: Docker Engine API"]
-    Daemon --> Objects["Quản lý image, network, volume"]
+    User["User / CI/CD"] --> Client["Docker CLI / Compose / SDK"]
+    Client -->|"HTTP over Unix socket, named pipe, SSH, or TLS"| Daemon["dockerd: Docker Engine API"]
+    Daemon --> Objects["Manages images, networks, volumes"]
     Daemon --> Containerd["containerd"]
     Containerd --> Runtime["OCI runtime: runc"]
-    Runtime --> Kernel["Linux kernel: process, namespaces, cgroups"]
+    Runtime --> Kernel["Linux kernel: processes, namespaces, cgroups"]
 ```
 
-Trong sơ đồ, nhãn **HTTP** chỉ giao thức ứng dụng của Docker Engine API. Socket hoặc kết nối mạng là **phương tiện truyền** yêu cầu HTTP; chúng không làm thay đổi ý nghĩa của thao tác API. Với một số chức năng như build bằng BuildKit hoặc quản lý image, daemon còn phối hợp với các thành phần chuyên trách khác. Sơ đồ tập trung vào đường đi điển hình khi tạo và chạy container.
+In the diagram, the **HTTP** label indicates the application protocol of the Docker Engine API. The socket or network connection is the **transport medium** for HTTP requests; it does not alter the meaning of the API operation. For certain functions such as building with BuildKit or managing images, the daemon also coordinates with specialized components. The diagram focuses on the typical path when creating and running a container.
 
-## 3. Một lệnh `docker run` được xử lý thế nào?
+## 3. How Is a `docker run` Command Processed?
 
-Xét lệnh chạy dịch vụ web:
+Consider the command to run a web service:
 
 ```bash
 docker run -d --name web-demo -p 8080:80 nginx:alpine
 ```
 
-1. **CLI đọc tham số:** `-d` yêu cầu chạy nền, `--name` đặt tên và `-p 8080:80` công bố cổng 80 của container tại cổng 8080 trên host.
-2. **CLI xác định đích kết nối:** từ Docker context hiện tại, cờ kết nối và các biến môi trường liên quan. Đích có thể là daemon trên máy đang gõ lệnh hoặc daemon ở máy từ xa.
-3. **CLI gửi các yêu cầu Engine API:** nếu image chưa có sẵn, client/daemon thực hiện luồng tải image; sau đó tiến hành tạo container và khởi chạy container. Một lệnh cấp cao có thể tương ứng với **nhiều** lời gọi API.
-4. **`dockerd` xử lý yêu cầu:** kiểm tra cấu hình, chuẩn bị những tài nguyên cần thiết, phối hợp với `containerd` và runtime để thực thi container.
-5. **Daemon trả kết quả:** Engine API trả thông tin thành công hoặc lỗi; CLI chuyển kết quả đó thành văn bản mà người dùng thấy, ví dụ container ID hoặc thông báo lỗi.
+1. **CLI parses arguments:** `-d` requests running in the background, `--name` assigns a name, and `-p 8080:80` publishes container port 80 on host port 8080.
+2. **CLI determines the connection target:** from the active Docker context, connection flags, and relevant environment variables. The target can be a daemon on the machine where the command is typed or a daemon on a remote host.
+3. **CLI sends Engine API requests:** if the image is not yet available locally, the client/daemon executes the image pull flow; then it proceeds to create and start the container. One high-level command may correspond to **multiple** API calls.
+4. **`dockerd` processes the requests:** validates configuration, prepares required resources, and coordinates with `containerd` and the runtime to execute the container.
+5. **Daemon returns the result:** the Engine API returns success or error info; the CLI turns that response into text visible to the user, such as a container ID or an error message.
 
-Một chuỗi thao tác API tiêu biểu (đường dẫn minh họa được đặt sau tiền tố phiên bản `/vX.Y`) là:
+A representative sequence of API calls (illustrative paths are placed after the `/vX.Y` version prefix):
 
-| Mục đích | Phương thức và endpoint API | Lệnh CLI thường gặp |
+| Purpose | API Method and Endpoint | Common CLI Command |
 | --- | --- | --- |
-| Kiểm tra daemon có phản hồi | `GET /_ping` | Một phần của bước kiểm tra kết nối |
-| Xem phiên bản daemon | `GET /version` | `docker version` |
-| Tải image từ registry | `POST /images/create` | `docker pull nginx:alpine` |
-| Tạo cấu hình/container | `POST /containers/create` | Một bước trong `docker create` hoặc `docker run` |
-| Khởi chạy container | `POST /containers/{id}/start` | `docker start`, một bước của `docker run` |
-| Liệt kê container | `GET /containers/json` | `docker ps` |
-| Xem chi tiết container | `GET /containers/{id}/json` | `docker inspect` cho container |
-| Dừng container | `POST /containers/{id}/stop` | `docker stop` |
-| Xóa container | `DELETE /containers/{id}` | `docker rm` |
+| Check if daemon responds | `GET /_ping` | Part of connection check step |
+| View daemon version | `GET /version` | `docker version` |
+| Pull image from registry | `POST /images/create` | `docker pull nginx:alpine` |
+| Create container config/object | `POST /containers/create` | A step in `docker create` or `docker run` |
+| Start container | `POST /containers/{id}/start` | `docker start`, a step of `docker run` |
+| List containers | `GET /containers/json` | `docker ps` |
+| Inspect container details | `GET /containers/{id}/json` | `docker inspect` for a container |
+| Stop container | `POST /containers/{id}/stop` | `docker stop` |
+| Remove container | `DELETE /containers/{id}` | `docker rm` |
 
-Các endpoint mô tả giao diện Engine, **không cam kết CLI luôn gọi đúng một endpoint cho mỗi lệnh**. Tùy phiên bản, ngữ cảnh và tính năng, CLI có thể kiểm tra thêm trạng thái, thương lượng phiên bản API, kéo image hoặc gửi yêu cầu khác. Đối với `docker compose up`, client còn có thể tạo network/volume và quản lý nhiều container trong một lần chạy.
+These endpoints describe the Engine interface; they **do not guarantee the CLI always calls exactly one endpoint per command**. Depending on version, context, and features, the CLI may additionally check state, negotiate API version, pull images, or send other requests. For `docker compose up`, the client may also create networks/volumes and manage multiple containers in a single run.
 
-### Request và response chứa gì?
+### What Do Requests and Responses Contain?
 
-Docker Engine API sử dụng các phương thức HTTP phổ biến:
+The Docker Engine API uses standard HTTP methods:
 
-- `GET`: đọc trạng thái, danh sách hoặc thông tin chi tiết.
-- `POST`: yêu cầu hành động như tạo, khởi chạy, dừng, pull image hoặc build.
-- `DELETE`: xóa đối tượng được chỉ định.
+- `GET`: reads state, lists, or detailed information.
+- `POST`: requests actions such as create, start, stop, pull image, or build.
+- `DELETE`: deletes the specified object.
 
-Nhiều endpoint nhận hoặc trả về JSON. Ví dụ, request tạo container có thể mang cấu hình khái niệm như sau:
+Many endpoints accept or return JSON. For example, a container creation request can carry a conceptual configuration like:
 
 ```http
 POST /vX.Y/containers/create?name=web-demo HTTP/1.1
@@ -95,25 +95,25 @@ Content-Type: application/json
 }
 ```
 
-`vX.Y` là chỗ giữ chỗ cho **API version thực tế** do client/daemon hỗ trợ; đây không phải phiên bản hợp lệ để gửi nguyên văn. Nếu request tạo container thành công, daemon trả về thông tin như ID; client tiếp tục gọi endpoint start. Cấu hình mẫu chỉ minh họa phần cổng và image, chưa bao hàm toàn bộ tùy chọn có thể dùng cho container.
+`vX.Y` is a placeholder for the **actual API version** supported by the client/daemon; it is not a valid literal version to send. If container creation succeeds, the daemon returns info such as an ID; the client continues by calling the start endpoint. This sample config only illustrates port and image fields and does not cover all available container options.
 
-HTTP status giúp client phân loại kết quả. Ví dụ, `200 OK` thường đi với thao tác đọc thành công; `201 Created` có thể xuất hiện khi tạo tài nguyên; `204 No Content` khi một thao tác thành công và không có body; `400` biểu thị request sai; `404` có thể do không tồn tại tài nguyên; `409` thường liên quan xung đột trạng thái. Lỗi phía daemon có thể được trả dưới dạng `500` kèm thông điệp JSON. **Không suy luận nguyên nhân chỉ từ mã HTTP**: luôn đọc body lỗi và đối chiếu log daemon.
+HTTP status codes help the client classify outcomes. For example, `200 OK` usually accompanies a successful read; `201 Created` may appear when creating a resource; `204 No Content` when an operation succeeds with no body; `400` indicates a malformed request; `404` can mean a missing resource; `409` usually relates to a state conflict. Daemon-side errors may return `500` with a JSON message. **Do not infer root cause from the HTTP code alone**: always read the error body and cross-check daemon logs.
 
-Một số endpoint dùng **streaming** thay cho phản hồi JSON ngắn. Ví dụ, theo dõi event (`GET /events`), đọc log container hoặc attach/exec có thể giữ kết nối mở, truyền dữ liệu liên tục hoặc sử dụng luồng dữ liệu có khuôn dạng riêng. Vì vậy, không phải yêu cầu Docker API nào cũng kết thúc ngay sau một JSON response.
+Some endpoints use **streaming** instead of a short JSON response. For example, monitoring events (`GET /events`), reading container logs, or attach/exec may keep the connection open, stream data continuously, or use a specially framed data stream. Thus, not every Docker API request finishes immediately after a single JSON response.
 
-## 4. Docker API được truyền qua đâu?
+## 4. How Is the Docker API Transported?
 
-### 4.1. Unix domain socket trên Linux
+### 4.1. Unix Domain Socket on Linux
 
-Trong cài đặt Docker Engine thông thường trên Linux, client kết nối đến:
+In a standard Linux Docker Engine installation, the client connects to:
 
 ```text
 unix:///var/run/docker.sock
 ```
 
-Unix socket là kênh giao tiếp nội bộ của hệ điều hành; hai tiến trình có thể trao đổi HTTP qua socket mà không mở cổng TCP ra mạng. Đây là mô hình thông dụng khi CLI và daemon chạy cùng host.
+A Unix socket is an OS-internal communication channel; two processes can exchange HTTP over the socket without opening a TCP port to the network. This is the typical model when the CLI and daemon run on the same host.
 
-Kiểm tra kết nối bằng CLI:
+Check connectivity with the CLI:
 
 ```bash
 docker version
@@ -121,55 +121,55 @@ docker info
 docker ps
 ```
 
-`docker version` thường hiển thị **Client** và **Server**. Nếu chỉ có phần Client cùng lỗi kết nối Server, chương trình CLI có thể đang hoạt động bình thường nhưng chưa giao tiếp được với daemon. `docker info` cho biết thông tin server khi truy cập thành công. `docker ps` là phép kiểm tra thao tác đơn giản với API danh sách container.
+`docker version` normally prints both **Client** and **Server**. If only the Client section appears along with a Server connection error, the CLI binary itself may be working properly but cannot communicate with the daemon. `docker info` shows server information upon successful access. `docker ps` is a simple test of calling the container listing API.
 
-Trên hệ thống Docker **rootless**, socket có thể nằm tại `unix://$XDG_RUNTIME_DIR/docker.sock` thay vì đường dẫn mặc định của daemon rootful. Trên Docker Desktop, Engine thường vận hành qua môi trường Linux do Desktop quản lý; context và điểm kết nối được Desktop cấu hình, do đó không nên giả định mọi máy đều dùng cùng một socket.
+On **rootless** Docker systems, the socket may live at `unix://$XDG_RUNTIME_DIR/docker.sock` rather than the rootful daemon's default path. On Docker Desktop, the Engine typically operates through a Desktop-managed Linux environment; contexts and endpoints are configured by Desktop, so do not assume every machine uses the exact same socket.
 
-### 4.2. Named pipe trên Windows
+### 4.2. Named Pipe on Windows
 
-Docker CLI trên Windows có thể giao tiếp với Engine qua named pipe, thường được biểu diễn bằng URI:
+Docker CLI on Windows can communicate with the Engine via a named pipe, typically represented by the URI:
 
 ```text
 npipe:////./pipe/docker_engine
 ```
 
-Named pipe giữ vai trò tương tự Unix socket ở mức kênh giao tiếp cục bộ. Với Docker Desktop chạy Linux container, daemon thực tế có thể nằm trong môi trường Linux/VM phía sau cơ chế kết nối của Desktop. Không dùng đường dẫn Unix socket Linux làm mặc định cho các lệnh kiểm tra chạy trực tiếp trong PowerShell trên Windows.
+A named pipe plays a role similar to a Unix socket as a local communication channel. With Docker Desktop running Linux containers, the actual daemon may reside inside a Linux/VM environment behind Desktop's connection mechanism. Do not use Linux Unix socket paths as the default for checks run directly in PowerShell on Windows.
 
-### 4.3. SSH hoặc TCP/TLS khi điều khiển từ xa
+### 4.3. SSH or TCP/TLS for Remote Control
 
-Docker client có thể điều khiển daemon trên một host khác. Hai cách thực hành phổ biến:
+A Docker client can control a daemon on another host. Two common practices:
 
-- **SSH:** CLI thiết lập kết nối SSH đến máy từ xa và chuyển tiếp giao tiếp với Docker socket tại đó. Dùng xác thực SSH, không cần công khai cổng Docker API ra Internet.
-- **TCP có TLS:** client kết nối đến Docker API qua HTTPS với chứng chỉ phù hợp; daemon phải được cấu hình TLS và các biện pháp giới hạn truy cập tương ứng. Cổng `2376` thường được dùng theo quy ước cho TLS, nhưng cấu hình thực tế có thể khác.
+- **SSH:** The CLI establishes an SSH connection to the remote host and forwards communication to the Docker socket there. Uses SSH authentication without exposing a Docker API port to the Internet.
+- **TCP with TLS:** The client connects to the Docker API over HTTPS with appropriate certificates; the daemon must be configured with TLS and corresponding access restrictions. Port `2376` is conventionally used for TLS, though actual configurations may differ.
 
-TCP thuần, thường được nhắc đến với cổng `2375`, **không mã hóa hoặc xác thực chỉ vì sử dụng cổng đó**. Không bật TCP API không bảo vệ trên giao diện mạng có thể truy cập được. Đây là đường truy cập có quyền kiểm soát host rất cao.
+Plain TCP, often associated with port `2375`, is **not encrypted or authenticated simply by using that port**. Never enable an unprotected TCP API on an accessible network interface. This is an access path with very high control over the host.
 
-| Kênh kết nối | Tình huống | Điểm cần kiểm tra |
+| Connection Channel | Scenario | Points to Check |
 | --- | --- | --- |
-| Unix socket | CLI ↔ daemon cùng máy Linux | Đường dẫn socket, quyền của user, daemon có chạy |
-| Named pipe | CLI ↔ Engine qua giao tiếp cục bộ Windows | Docker Desktop/Engine, context, named pipe |
-| SSH | Máy quản trị/CI ↔ Docker host từ xa | Tài khoản SSH, host, quyền truy cập Docker socket ở máy đích |
-| TCP/TLS | Client/API service ↔ daemon từ xa | Chứng chỉ, xác thực, firewall, địa chỉ và port |
+| Unix socket | CLI ↔ daemon on same Linux machine | Socket path, user permissions, whether daemon is running |
+| Named pipe | CLI ↔ Engine via Windows local IPC | Docker Desktop/Engine, context, named pipe |
+| SSH | Admin machine/CI ↔ remote Docker host | SSH account, host, Docker socket permissions on target host |
+| TCP/TLS | Client/API service ↔ remote daemon | Certificates, authentication, firewall, address and port |
 
-## 5. Docker context: client đang nói chuyện với daemon nào?
+## 5. Docker Context: Which Daemon Is the Client Talking To?
 
-**Docker context** chứa cấu hình endpoint và thông tin liên quan để CLI chọn một Docker Engine đích. Khi máy có cả Docker Desktop, Engine cục bộ hoặc một host từ xa, context giúp tránh gửi lệnh nhầm nơi.
+A **Docker context** stores endpoint configurations and related info so the CLI selects a target Docker Engine. When a machine has Docker Desktop, a local Engine, or a remote host, contexts help avoid sending commands to the wrong place.
 
 ```bash
-# Hiển thị các context và context đang được chọn
+# Display available contexts and the currently selected one
 docker context ls
 
-# Xem cấu hình của context hiện tại
+# View configuration of the current context
 docker context inspect
 
-# Xem client/server đang giao tiếp thực tế
+# See the actual client/server communicating
 docker version
 
-# Chỉ định context cho riêng một lệnh
+# Specify a context for a single command
 docker --context default ps
 ```
 
-Ví dụ tạo context thông qua SSH (thay `deploy@docker-host.example` bằng tài khoản và host thực tế):
+Example creating a context over SSH (replace `deploy@docker-host.example` with a real account and host):
 
 ```bash
 docker context create prod-ssh --docker "host=ssh://deploy@docker-host.example"
@@ -177,35 +177,35 @@ docker --context prod-ssh version
 docker --context prod-ssh ps
 ```
 
-User đăng nhập từ xa cần có quyền truy cập Docker daemon tại host đích. Dùng `docker --context prod-ssh ...` trong quy trình nhạy cảm giúp thể hiện rõ đích thao tác. Chuyển context mặc định bằng `docker context use prod-ssh` chỉ phù hợp khi thực sự muốn các lệnh tiếp theo dùng host đó.
+The remote login user must have permission to access the Docker daemon on the target host. Using `docker --context prod-ssh ...` in sensitive workflows makes the target explicit. Switching the default context via `docker context use prod-ssh` is only appropriate when you genuinely want subsequent commands to target that host.
 
-Ngoài context, Docker CLI còn hỗ trợ lựa chọn endpoint bằng cờ hoặc biến môi trường, ví dụ `-H`/`--host`, `DOCKER_HOST` và `DOCKER_CONTEXT`. **Tham số dòng lệnh và biến môi trường có thể ảnh hưởng đích kết nối**, vì vậy khi kết quả bất ngờ, hãy kiểm tra cả context, các cờ đã truyền và biến môi trường đang có hiệu lực. Không nên trộn nhiều cơ chế lựa chọn đích trong cùng một script nếu không cần thiết.
+Beyond contexts, Docker CLI also supports selecting endpoints via flags or environment variables, such as `-H`/`--host`, `DOCKER_HOST`, and `DOCKER_CONTEXT`. **Command-line arguments and environment variables can affect the connection target**, so whenever results are unexpected, check the active context, passed flags, and active environment variables. Avoid mixing multiple target-selection mechanisms in the same script unnecessarily.
 
-## 6. Tự gọi Docker Engine API để hiểu giao tiếp
+## 6. Calling the Docker Engine API Directly to Understand Communication
 
-Ví dụ sau dùng Bash và `curl` trên **Linux có Docker Engine socket tại `/var/run/docker.sock`**. Người chạy cần quyền truy cập socket; nếu Docker dùng rootless hoặc context từ xa, phải điều chỉnh endpoint. Các lệnh chỉ đọc trạng thái daemon/container.
+The following example uses Bash and `curl` on **Linux with the Docker Engine socket at `/var/run/docker.sock`**. The runner needs socket access permissions; if Docker uses rootless mode or a remote context, adjust the endpoint accordingly. These commands only read daemon/container state.
 
-### Bước 1: kiểm tra daemon đang phản hồi
+### Step 1: Check That the Daemon Responds
 
 ```bash
 curl --unix-socket /var/run/docker.sock http://localhost/_ping
 ```
 
-Kết quả thường gặp là `OK`. Ở đây, `localhost` trong URL là thành phần cú pháp HTTP; giao tiếp thực tế đi qua **Unix socket** đã chọn, không phải HTTP TCP đến cổng 80 của localhost.
+The typical output is `OK`. Here, `localhost` in the URL is an HTTP syntax element; actual communication goes through the selected **Unix socket**, not HTTP over TCP to localhost port 80.
 
-### Bước 2: xem phiên bản server/API
+### Step 2: View Server/API Version
 
 ```bash
 curl --unix-socket /var/run/docker.sock http://localhost/version
 ```
 
-Phản hồi JSON chứa thông tin phiên bản Engine, API và các thông tin môi trường khác. Để chỉ lấy API version mà client Docker nhận được từ server:
+The JSON response contains Engine version, API version, and other environment details. To extract just the API version received by the Docker client from the server:
 
 ```bash
 docker version --format '{{.Server.APIVersion}}'
 ```
 
-### Bước 3: gọi endpoint có tiền tố phiên bản
+### Step 3: Call a Version-Prefixed Endpoint
 
 ```bash
 API_VERSION="$(docker version --format '{{.Server.APIVersion}}')"
@@ -214,86 +214,86 @@ curl --unix-socket /var/run/docker.sock \
   "http://localhost/v${API_VERSION}/containers/json?all=1"
 ```
 
-Endpoint trả về danh sách container dạng JSON. Tham số `all=1` yêu cầu bao gồm cả container đã dừng; nếu không đặt, endpoint danh sách thường chỉ trả container đang chạy. Đối chiếu với:
+The endpoint returns the container list as JSON. The `all=1` parameter requests including stopped containers; if omitted, the list endpoint usually returns only running containers. Compare with:
 
 ```bash
 docker ps -a
 ```
 
-CLI cung cấp cách hiển thị thân thiện, còn API trả dữ liệu có cấu trúc để phần mềm xử lý. Một chương trình dùng Docker SDK cũng đi qua hợp đồng API tương tự, dù thư viện đã đóng gói phần xây dựng HTTP request, đọc response, chọn version hoặc xử lý stream.
+The CLI provides human-friendly formatting, whereas the API returns structured data for software processing. A program using a Docker SDK goes through the same API contract, even though the library wraps HTTP request construction, response parsing, version selection, or stream handling.
 
-### API version và khả năng tương thích
+### API Version and Compatibility
 
-**Docker Engine version** (phiên bản sản phẩm) khác **Docker Engine API version** (phiên bản giao diện). Client mới và server cũ có thể hỗ trợ những phiên bản API khác nhau. Docker CLI/SDK thông thường thực hiện cơ chế thương lượng phiên bản API phù hợp khi kết nối; tuy nhiên, một tính năng mới vẫn không thể dùng nếu daemon cũ chưa hỗ trợ.
+**Docker Engine version** (product version) differs from **Docker Engine API version** (interface version). A newer client and older server may support different API versions. Standard Docker CLI/SDKs negotiate an appropriate API version upon connecting; however, a new feature still cannot be used if an older daemon does not support it.
 
-Khi gặp lỗi không tương thích:
+When encountering incompatibility errors:
 
-1. Xem cả **Client** và **Server** bằng `docker version`.
-2. Kiểm tra API version mà mỗi phía hỗ trợ.
-3. Nâng cấp client/server theo ma trận tương thích của môi trường hoặc sử dụng phiên bản API phù hợp với server cho công cụ tự viết.
-4. Chỉ dùng `DOCKER_API_VERSION` để cố định phiên bản API khi có lý do cụ thể và đã kiểm chứng. Việc đặt biến này có thể bỏ qua cơ chế thương lượng tự động của Docker CLI và làm phát sinh lỗi nếu chọn sai phiên bản.
+1. Check both **Client** and **Server** with `docker version`.
+2. Check the API versions supported by each side.
+3. Upgrade client/server per your environment's compatibility matrix, or use an API version compatible with the server in custom tools.
+4. Only use `DOCKER_API_VERSION` to pin an API version when there is a specific, verified reason. Setting this variable can bypass Docker CLI's automatic negotiation and cause errors if the wrong version is chosen.
 
-Không hard-code `/v1.xx/` từ ví dụ trên mạng vào script sản xuất mà không đối chiếu daemon đang chạy. Hai endpoint kiểm tra cơ bản `/_ping` và `/version` thường được gọi không cần tiền tố phiên bản.
+Do not hard-code `/v1.xx/` from online examples into production scripts without checking the running daemon. The two basic check endpoints `/_ping` and `/version` are commonly called without a version prefix.
 
-## 7. Bảo mật kênh Docker API
+## 7. Securing the Docker API Channel
 
-Quyền truy cập Docker API thường đồng nghĩa với **quyền quản trị container rất mạnh trên host**. Client có quyền truy cập không giới hạn có thể yêu cầu daemon tạo container đặc quyền, mount filesystem của host hoặc thực thi thao tác ảnh hưởng đáng kể đến hệ thống. Trên hệ thống Docker rootful thông thường, quyền ghi đến `/var/run/docker.sock` hoặc thành viên nhóm `docker` cần được coi là quyền tương đương mức quản trị host về mặt rủi ro.
+Access to the Docker API generally equates to **very powerful container administration privileges on the host**. A client with unrestricted access can ask the daemon to create privileged containers, mount the host filesystem, or perform operations that significantly affect the system. On a typical rootful Docker system, write access to `/var/run/docker.sock` or membership in the `docker` group must be treated as equivalent to host administrative privileges in terms of risk.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. **Giới hạn ai truy cập được socket.** Chỉ cấp quyền Docker daemon cho tài khoản/quy trình thực sự cần; không gắn `/var/run/docker.sock` vào container ứng dụng như một cách tiện lợi để điều khiển host.
-2. **Ưu tiên SSH hoặc TCP/TLS được cấu hình chặt chẽ** khi phải quản trị từ xa. Với TLS, xác minh chứng chỉ server và client theo thiết kế triển khai; hạn chế nguồn IP bằng firewall.
-3. **Không phơi Docker API qua TCP không bảo vệ**, đặc biệt trên `0.0.0.0` hoặc mạng công cộng. Thêm TLS cũng không thay thế việc phân quyền và thu hẹp phạm vi truy cập.
-4. **Tách quyền quản trị khỏi quyền ứng dụng.** CI/CD nên dùng tài khoản, host và chính sách triển khai với phạm vi cần thiết. Khi cần cơ chế ủy quyền chi tiết, tìm hiểu Docker authorization plugins hoặc một lớp kiểm soát trung gian phù hợp; không mặc định API có RBAC chi tiết cho từng thao tác.
-5. **Theo dõi thao tác và cấu hình.** Ghi nhận thay đổi endpoint, context, chứng chỉ và dấu hiệu truy cập daemon bất thường; bảo vệ thông tin xác thực trong secret manager thay vì commit vào repository.
+1. **Restrict who can access the socket.** Grant Docker daemon access only to accounts/processes that genuinely need it; do not mount `/var/run/docker.sock` into application containers as a convenience shortcut to control the host.
+2. **Prefer SSH or tightly configured TCP/TLS** when remote administration is required. With TLS, verify both server and client certificates according to deployment design; restrict source IPs with firewalls.
+3. **Never expose the Docker API over unprotected TCP**, especially on `0.0.0.0` or public networks. Adding TLS does not replace authorization and narrowing access scope.
+4. **Separate administrative privileges from application privileges.** CI/CD should use accounts, hosts, and deployment policies with only the necessary scope. When fine-grained authorization is needed, look into Docker authorization plugins or an appropriate intermediary control layer; do not assume the API has granular per-operation RBAC out of the box.
+5. **Audit operations and configuration.** Record changes to endpoints, contexts, certificates, and signs of anomalous daemon access; store credentials in a secret manager rather than committing them to a repository.
 
-Lưu ý: Docker API chạy qua Unix socket **không tự động biến mọi client cục bộ thành an toàn**. Rủi ro phụ thuộc việc tiến trình nào có thể mở socket và các quyền mà daemon có trên host.
+Note: Serving the Docker API over a Unix socket **does not automatically make every local client safe**. Risk depends on which processes can open the socket and what privileges the daemon holds on the host.
 
-## 8. Gỡ lỗi khi client không giao tiếp được với daemon
+## 8. Troubleshooting When the Client Cannot Communicate with the Daemon
 
-Đọc lỗi theo chuỗi **client → endpoint/context → transport/xác thực → daemon → thao tác container**. Một số tình huống thường gặp:
+Trace errors along the chain **client → endpoint/context → transport/auth → daemon → container operation**. Common scenarios:
 
-| Triệu chứng | Khả năng liên quan | Cách xác minh đầu tiên |
+| Symptom | Likely Cause | First Verification Step |
 | --- | --- | --- |
-| `Cannot connect to the Docker daemon` | Daemon chưa chạy, context sai hoặc socket/host không tồn tại | `docker context ls`, `docker version`; trên host Linux dùng systemd có thể kiểm tra `systemctl status docker` |
-| `permission denied` khi kết nối Unix socket | User không có quyền trên Docker socket | Kiểm tra đường dẫn/quyền socket và quyền tài khoản; chọn cơ chế cấp quyền phù hợp chính sách host |
-| Lệnh tác động đến nhầm máy/thiếu container mong đợi | CLI đang chọn context hoặc endpoint khác | `docker context ls`, `docker context inspect`, `docker info` và các biến `DOCKER_HOST`, `DOCKER_CONTEXT` |
-| Lỗi chứng chỉ hoặc SSH khi dùng Docker từ xa | Kết nối mạng, host key, chứng chỉ hoặc tài khoản chưa đúng | Kiểm tra khả năng SSH/TLS đến đích; quyền truy cập Docker ở host từ xa |
-| `client version ... too new` hoặc thông báo API version không hỗ trợ | Không tương thích client-server hoặc API bị cố định sai | `docker version`; kiểm tra `DOCKER_API_VERSION` nếu được thiết lập |
-| API trả `404`, `409` hoặc `500` | Sai đường dẫn/ID, xung đột trạng thái, hoặc lỗi phía daemon | Đọc body lỗi, xác minh ID và trạng thái đối tượng, xem log daemon khi cần |
+| `Cannot connect to the Docker daemon` | Daemon not running, wrong context, or socket/host missing | `docker context ls`, `docker version`; on systemd-based Linux hosts check `systemctl status docker` |
+| `permission denied` connecting to Unix socket | User lacks permission on the Docker socket | Check socket path/permissions and account privileges; choose an access method matching host policy |
+| Command affects the wrong machine / expected containers missing | CLI is using a different context or endpoint | `docker context ls`, `docker context inspect`, `docker info`, and `DOCKER_HOST`, `DOCKER_CONTEXT` variables |
+| Certificate or SSH errors with remote Docker | Network connectivity, host key, certificate, or account mismatch | Test SSH/TLS reachability to target; verify Docker access permissions on remote host |
+| `client version ... too new` or unsupported API version | Client-server mismatch or misconfigured pinned API | `docker version`; check `DOCKER_API_VERSION` if set |
+| API returns `404`, `409`, or `500` | Wrong path/ID, state conflict, or daemon-side error | Read error body, verify object ID and state, inspect daemon logs as needed |
 
-Quy trình kiểm tra ngắn trên Linux:
+Short diagnostic workflow on Linux:
 
 ```bash
-# (1) Kiểm tra context đang chọn
+# (1) Check the currently selected context
 docker context ls
 
-# (2) Xác định phần Client và Server, API version
+# (2) Check Client and Server sections, API version
 docker version
 
-# (3) Nếu kết nối server được, xem trạng thái daemon
+# (3) If server connects, inspect daemon state
 docker info
 
-# (4) Thử một thao tác đọc qua API client
+# (4) Test a read operation via API client
 docker ps -a
 
-# (5) Trên host Linux dùng systemd, khi nghi daemon ngừng chạy
+# (5) On systemd-based Linux hosts, if daemon appears stopped
 systemctl status docker
 ```
 
-Nếu chỉ `docker run` thất bại còn `docker ps` hoạt động, đường kết nối API có thể vẫn tốt. Khi đó nên chuyển sang kiểm tra image, tài nguyên host, port binding, quyền filesystem, network, cấu hình runtime hoặc log container. Một thông báo “container không chạy” không đồng nghĩa với “Docker API bị mất kết nối”.
+If only `docker run` fails while `docker ps` succeeds, the API connection path may still be fine. Move on to checking the image, host resources, port bindings, filesystem permissions, networking, runtime config, or container logs. A "container failed to run" message does not mean "Docker API is disconnected."
 
-## 9. Tình huống vận hành: CI triển khai nhầm Docker host
+## 9. Operational Scenario: CI Deploys to the Wrong Docker Host
 
-Giả sử máy CI có hai Docker context: `staging-ssh` và `prod-ssh`. Pipeline dự kiến triển khai thử nghiệm nhưng môi trường đang có `DOCKER_CONTEXT=prod-ssh`. Lệnh:
+Suppose a CI runner has two Docker contexts: `staging-ssh` and `prod-ssh`. The pipeline intends to deploy to staging, but the environment has `DOCKER_CONTEXT=prod-ssh` set. The command:
 
 ```bash
 docker compose up -d
 ```
 
-có thể gửi các yêu cầu tạo network, volume và container đến **Engine production** nếu endpoint được chọn theo biến môi trường đó. Các lệnh vẫn chạy thành công về mặt kỹ thuật, vì client-server không biết mục đích kinh doanh của pipeline.
+can send requests creating networks, volumes, and containers to the **production Engine** if the endpoint is selected by that environment variable. The commands still succeed technically, because the client-server mechanism has no awareness of the pipeline's business intent.
 
-Cách phòng ngừa là xác định endpoint có chủ đích, kiểm tra danh tính môi trường và phân quyền triển khai trước khi thao tác. Ví dụ, ở bước kiểm tra pipeline:
+Prevention requires specifying the endpoint intentionally, verifying environment identity, and enforcing deployment permissions before operating. For example, in a pipeline verification step:
 
 ```bash
 docker --context staging-ssh version
@@ -301,22 +301,22 @@ docker --context staging-ssh info
 docker --context staging-ssh compose config
 ```
 
-Lệnh `compose config` giúp kiểm tra cấu hình Compose đã được phân giải; nó không xác nhận quyền hoặc đích Docker thực tế bằng cách triển khai. Khi chạy thật, tiếp tục truyền context rõ ràng:
+`compose config` validates the resolved Compose configuration; it does not verify permissions or the actual Docker target on its own by deploying. When executing the deployment, continue passing the context explicitly:
 
 ```bash
 docker --context staging-ssh compose up -d
 ```
 
-Tình huống này cho thấy hiểu context, API và daemon là yêu cầu vận hành trực tiếp, không chỉ là kiến thức về cấu trúc Docker.
+This scenario shows that understanding contexts, the API, and the daemon is a direct operational requirement, not just theoretical knowledge of Docker's structure.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-1. Khi chạy `docker ps` trên laptop nhưng thấy container của server từ xa, những cấu hình nào cần kiểm tra trước?
-2. Vì sao `curl --unix-socket /var/run/docker.sock http://localhost/_ping` không nhất thiết tạo kết nối TCP đến `localhost:80`?
-3. Tại sao một lệnh `docker run` có thể cần nhiều request Engine API?
-4. Nếu `docker version` hiển thị Client nhưng không kết nối được Server, bạn đã biết được điều gì và chưa thể kết luận điều gì?
-5. Vì sao không nên mount Docker socket của host vào một container ứng dụng không tin cậy?
+1. When running `docker ps` on a laptop and seeing containers from a remote server, which configurations should you check first?
+2. Why does `curl --unix-socket /var/run/docker.sock http://localhost/_ping` not necessarily open a TCP connection to `localhost:80`?
+3. Why might a single `docker run` command require multiple Engine API requests?
+4. If `docker version` displays the Client section but cannot connect to the Server, what have you established and what can you not yet conclude?
+5. Why should you not mount the host's Docker socket into an untrusted application container?
 
-**Bài thực hành đề xuất:** Trên môi trường Docker thử nghiệm được phép sử dụng, chạy `docker context ls`, `docker version`, `docker ps -a`, sau đó thử ba lời gọi `curl` tại mục 6. So sánh các trường dữ liệu trả về từ API với kết quả CLI. Ghi lại endpoint đã kết nối, API version và kết quả để giải thích cụ thể client đã giao tiếp với daemon nào.
+**Suggested hands-on exercise:** On an authorized test Docker environment, run `docker context ls`, `docker version`, `docker ps -a`, then try the three `curl` calls in Section 6. Compare the data fields returned by the API with the CLI output. Record the connected endpoint, API version, and results to explain specifically which daemon the client communicated with.
 
-**Ghi nhớ:** CLI/Compose/SDK tạo yêu cầu; Docker Engine API định nghĩa cách trao đổi; `dockerd` nhận và điều phối thực thi; `containerd`/runtime tham gia vận hành container. Khi kết nối lỗi, hãy tìm từ client và endpoint trước; khi thao tác container lỗi, tiếp tục kiểm tra tài nguyên và các thành phần phía daemon.
+**Remember:** CLI/Compose/SDK create requests; Docker Engine API defines the exchange contract; `dockerd` receives and orchestrates execution; `containerd`/runtime participate in running containers. When connections fail, investigate from the client and endpoint first; when container operations fail, proceed to inspect resources and daemon-side components.

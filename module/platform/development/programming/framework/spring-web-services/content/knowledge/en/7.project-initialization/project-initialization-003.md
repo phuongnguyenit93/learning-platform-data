@@ -1,63 +1,63 @@
-# Khởi tạo bằng Spring Boot hoặc cấu hình Spring độc lập
+# Initializing with Spring Boot or Standalone Spring Configuration
 
-## 1. Bài toán khởi tạo một dịch vụ Spring Web Services
+## 1. The Problem of Initializing a Spring Web Services Service
 
-**Spring Web Services (Spring-WS)** là framework xây dựng và sử dụng dịch vụ **SOAP** trên nền Spring. Trong cách phát triển **contract-first**, ta thiết kế **XSD/WSDL** trước, rồi tạo Java endpoint, JAXB mapping, SOAP client và các thành phần kiểm soát lỗi/bảo mật. Bước khởi tạo dự án cần chuẩn bị đủ phần chạy ứng dụng lẫn phần xuất bản hợp đồng, để một hệ thống khác có thể đọc WSDL và gửi SOAP XML đúng quy cách.
+**Spring Web Services (Spring-WS)** is a framework for building and consuming **SOAP** services on top of Spring. In **contract-first** development, we design the **XSD/WSDL** first, then create Java endpoints, JAXB mappings, SOAP clients, and error/security controls. Project initialization needs to prepare both the runtime application and contract publication so external systems can read the WSDL and send compliant SOAP XML.
 
-Có hai hướng khởi tạo thường gặp:
+There are two common initialization paths:
 
-1. **Spring Boot:** đóng gói ứng dụng cùng máy chủ nhúng, dùng dependency management và auto-configuration của Boot, có thể chạy như một tiến trình độc lập.
-2. **Spring độc lập (không dùng Boot):** tự cấu hình Spring context, `MessageDispatcherServlet` và cách triển khai lên Servlet container, thường là một WAR.
+1. **Spring Boot:** packages the application with an embedded server, uses Boot's dependency management and auto-configuration, and can run as a standalone process.
+2. **Standalone Spring (without Boot):** manually configures the Spring context, `MessageDispatcherServlet`, and deployment to a Servlet container, typically as a WAR.
 
-Cả hai **đều dùng Spring-WS** để xử lý thông điệp SOAP. Chúng khác nhau chủ yếu ở cách bootstrap, quản lý dependency, đăng ký servlet và vận hành. Không phải Spring Boot mới hỗ trợ contract-first, cũng không phải dùng Spring thuần thì phải xây dựng SOAP bằng tay.
+Both **use Spring-WS** to process SOAP messages. They differ primarily in how bootstrapping, dependency management, servlet registration, and operations are handled. Spring Boot is not the only way to do contract-first, nor does standalone Spring require building SOAP manually.
 
-### Kết quả cần đạt sau bài
+### Outcomes After This Lesson
 
-Sau khi học và thực hành, bạn có thể:
+After studying and practicing, you will be able to:
 
-- Chọn được Boot hoặc cấu hình Spring độc lập theo yêu cầu triển khai.
-- Tạo một XSD chung và công bố WSDL thông qua `DefaultWsdl11Definition`.
-- Đăng ký `MessageDispatcherServlet` để nhận SOAP request.
-- Viết `@Endpoint` và hiểu cách ánh xạ `@PayloadRoot` tới phần tử gốc của SOAP Body.
-- Kiểm tra URL WSDL, địa chỉ SOAP thực tế và XML phản hồi.
-- Biết cách bổ sung JAXB, XSD validation, SOAP Fault và WS-Security mà không phải thay đổi nền tảng khởi tạo.
+- Choose between Boot and standalone Spring configuration based on deployment requirements.
+- Create a shared XSD and expose a WSDL via `DefaultWsdl11Definition`.
+- Register `MessageDispatcherServlet` to receive SOAP requests.
+- Write an `@Endpoint` and understand how `@PayloadRoot` maps to the root element of the SOAP Body.
+- Verify the WSDL URL, actual SOAP address, and XML response.
+- Know how to add JAXB, XSD validation, SOAP Faults, and WS-Security without changing the initialization foundation.
 
-Ví dụ xuyên suốt là dịch vụ **OrderService** với operation `GetOrder`, nhận `orderId` và trả trạng thái `FOUND`. Đây là ví dụ tối thiểu để kiểm chứng cấu hình, chưa có database hay xử lý nghiệp vụ thực.
+The running example is an **OrderService** with a `GetOrder` operation that receives `orderId` and returns status `FOUND`. This is a minimal example to verify configuration, without a database or real business processing.
 
-## 2. So sánh Spring Boot và Spring độc lập
+## 2. Comparing Spring Boot and Standalone Spring
 
-| Tiêu chí | Spring Boot | Spring không dùng Boot |
+| Criterion | Spring Boot | Spring Without Boot |
 | --- | --- | --- |
-| Cách chạy điển hình | Executable JAR với Servlet container nhúng | WAR trên Servlet container được quản lý riêng |
-| Khởi tạo context | `@SpringBootApplication` và Boot startup | `WebApplicationInitializer` hoặc `web.xml` và Spring context |
-| Đăng ký SOAP servlet | Boot có thể auto-configure; có thể đăng ký rõ để kiểm soát mapping | Phải đăng ký `MessageDispatcherServlet` |
-| Quản lý phiên bản dependency | Boot BOM/starter cung cấp bộ tương thích | Tự quản lý BOM và phiên bản Spring/WS |
-| URL WSDL và SOAP | Quy định qua servlet mapping + WSDL bean | Quy định qua servlet mapping + WSDL bean |
-| Endpoint SOAP | `@Endpoint`, `@PayloadRoot` | Vẫn dùng `@Endpoint`, `@PayloadRoot` |
-| XSD/JAXB/WS-Security | Dùng chung công nghệ Spring-WS/JAXB | Dùng chung công nghệ Spring-WS/JAXB |
-| Triển khai và cấu hình | Dễ tích hợp property, health, metrics của Boot | Linh hoạt theo nền tảng ứng dụng hiện có |
-| Phù hợp | Dịch vụ mới, triển khai container/cloud, đội muốn ít cấu hình bootstrap | Tích hợp vào hệ thống Spring truyền thống hoặc yêu cầu WAR/external Servlet container |
+| Typical packaging/run | Executable JAR with embedded Servlet container | WAR on a separately managed Servlet container |
+| Context initialization | `@SpringBootApplication` and Boot startup | `WebApplicationInitializer` or `web.xml` and Spring context |
+| SOAP servlet registration | Boot can auto-configure; can also register explicitly for mapping control | Must register `MessageDispatcherServlet` |
+| Dependency version management | Boot BOM/starters provide a compatible set | Manage BOM and Spring/WS versions yourself |
+| WSDL and SOAP URLs | Defined via servlet mapping + WSDL bean | Defined via servlet mapping + WSDL bean |
+| SOAP Endpoints | `@Endpoint`, `@PayloadRoot` | Still uses `@Endpoint`, `@PayloadRoot` |
+| XSD/JAXB/WS-Security | Shares Spring-WS/JAXB technology | Shares Spring-WS/JAXB technology |
+| Deployment and config | Easy integration with Boot properties, health, metrics | Flexible for existing application platforms |
+| Best suited for | New services, container/cloud deployments, teams wanting minimal bootstrap config | Integrating into legacy Spring web apps or requiring WAR/external Servlet containers |
 
-**Chọn Spring Boot** khi bắt đầu một dịch vụ SOAP mới và không bị ràng buộc bởi hạ tầng triển khai cũ. **Chọn Spring độc lập** khi phải nhúng vào web application Spring truyền thống, triển khai trên application server có sẵn hoặc cần kiểm soát trực tiếp vòng đời Servlet context. Đây là lựa chọn về vận hành và kiến trúc, không phải thước đo chất lượng hợp đồng SOAP.
+**Choose Spring Boot** when starting a new SOAP service free of legacy deployment constraints. **Choose standalone Spring** when embedding into a traditional Spring web application, deploying onto an existing application server, or needing direct control over the Servlet context lifecycle. This is an operational and architectural choice, not a measure of SOAP contract quality.
 
-### 2.1. Chọn bộ phiên bản tương thích
+### 2.1. Choosing a Compatible Version Set
 
-Spring Boot, Spring Framework, Spring-WS, Servlet API và JAXB có các thế hệ phụ thuộc nhau. Trước khi khởi tạo, hãy chọn một **bộ phiên bản được hỗ trợ cùng nhau** theo tài liệu của phiên bản dự án:
+Spring Boot, Spring Framework, Spring-WS, Servlet API, and JAXB have interdependent generations. Before initializing, select a **mutually supported version set** per your project's version documentation:
 
-| Thành phần | Điều cần kiểm tra |
+| Component | What to Verify |
 | --- | --- |
-| Java | JDK tương thích phiên bản Spring Boot/Spring Framework đã chọn |
-| Spring-WS | Phiên bản tương thích Spring Framework của ứng dụng |
-| Servlet API | Servlet container triển khai hỗ trợ namespace API cần dùng |
-| JAXB | Các bản dùng `javax.xml.bind.*` và `jakarta.xml.bind.*` thuộc các thế hệ khác nhau |
-| Plugin sinh code XSD | Sinh source JAXB phù hợp runtime và namespace API |
-| Maven/Gradle | Phiên bản build tool và plugin tương thích JDK |
+| Java | JDK compatible with the chosen Spring Boot/Spring Framework version |
+| Spring-WS | Version compatible with the application's Spring Framework |
+| Servlet API | Deployment Servlet container supports the required API namespace |
+| JAXB | Versions using `javax.xml.bind.*` and `jakarta.xml.bind.*` belong to different generations |
+| XSD codegen plugin | Generates JAXB sources matching the runtime and API namespace |
+| Maven/Gradle | Build tool and plugin versions compatible with the JDK |
 
-Các ví dụ Java dưới đây dùng **họ Jakarta Servlet API** (`jakarta.servlet.*`), phù hợp dự án Spring Framework 6/Spring-WS 4 và các phiên bản Boot tương ứng. Nếu đang duy trì ứng dụng cũ dùng `javax.servlet.*` và `javax.xml.bind.*`, không trộn trực tiếp import của hai thế hệ. Bài không khóa vào một số phiên bản cụ thể để tránh trình bày phiên bản không tương thích trong một project có BOM khác.
+The Java examples below use the **Jakarta Servlet API family** (`jakarta.servlet.*`), matching Spring Framework 6/Spring-WS 4 and corresponding Boot versions. If maintaining a legacy application using `javax.servlet.*` and `javax.xml.bind.*`, do not directly mix imports across the two generations. This lesson avoids locking onto a single version number so it does not present incompatible versions for a project using a different BOM.
 
-## 3. Thiết kế XSD chung trước khi viết cấu hình
+## 3. Designing the Shared XSD Before Writing Configuration
 
-Một dịch vụ contract-first nên có XSD cụ thể trước khi mở endpoint. Tạo file:
+A contract-first service should have a concrete XSD before opening an endpoint. Create the file:
 
 `src/main/resources/xsd/orders.xsd`
 
@@ -86,20 +86,20 @@ Một dịch vụ contract-first nên có XSD cụ thể trước khi mở endpo
 </xs:schema>
 ~~~
 
-Từ XSD này:
+From this XSD:
 
-- Global request element là `{urn:example:orders:v1}GetOrderRequest`.
-- Global response element là `{urn:example:orders:v1}GetOrderResponse`.
-- Hai phần tử con `orderId` và `status` thuộc cùng namespace vì `elementFormDefault="qualified"`.
-- XSD quy định hình dạng payload; không tự quy định URL endpoint, HTTP action hay logic tìm đơn hàng.
+- The global request element is `{urn:example:orders:v1}GetOrderRequest`.
+- The global response element is `{urn:example:orders:v1}GetOrderResponse`.
+- Both child elements `orderId` and `status` belong to the same namespace because `elementFormDefault="qualified"`.
+- The XSD defines payload shape; it does not prescribe the endpoint URL, HTTP action, or order lookup logic.
 
-Tên hậu tố `Request` và `Response` được chọn có chủ đích. Khi dùng `DefaultWsdl11Definition` với các quy ước mặc định, Spring-WS có thể suy ra operation `GetOrder` từ các cặp phần tử này. Các tên thực tế sinh ra phải được kiểm tra bằng cách đọc WSDL xuất bản.
+The `Request` and `Response` suffixes are intentional. When using `DefaultWsdl11Definition` with default conventions, Spring-WS can derive the `GetOrder` operation from these element pairs. Actual generated names must always be verified by reading the exposed WSDL.
 
-## 4. Khởi tạo bằng Spring Boot
+## 4. Initializing with Spring Boot
 
-### 4.1. Tạo project và chọn dependency
+### 4.1. Creating the Project and Selecting Dependencies
 
-Có thể dùng **Spring Initializr** để tạo một project Java/Maven hoặc Gradle, chọn dependency **Web Services**. Nếu dùng Maven, phần dependencies liên quan có thể được quản lý như sau (giả định POM đã dùng Spring Boot parent hoặc BOM phù hợp):
+You can use **Spring Initializr** to generate a Java/Maven or Gradle project with the **Web Services** dependency. With Maven, the relevant dependencies can be managed as follows (assuming the POM uses a suitable Spring Boot parent or BOM):
 
 ~~~xml
 <dependencies>
@@ -116,11 +116,11 @@ Có thể dùng **Spring Initializr** để tạo một project Java/Maven hoặ
 </dependencies>
 ~~~
 
-`spring-boot-starter-web-services` đưa các thành phần Spring-WS vào ứng dụng cùng hạ tầng Spring cần thiết. `spring-boot-starter-test` hỗ trợ kiểm thử thông dụng; nếu cần mock SOAP chuyên biệt thì còn phải kiểm tra các thư viện test của Spring-WS và cách phối hợp trong bộ dependency thực tế.
+`spring-boot-starter-web-services` brings Spring-WS components along with the required Spring web infrastructure. `spring-boot-starter-test` supports standard testing; if specialized SOAP mocking is needed, also check Spring-WS test libraries and how they fit into your dependency set.
 
-Không nên tự gán phiên bản riêng cho mọi dependency Spring-WS khi đã sử dụng BOM của Boot, trừ khi có nhu cầu và đã xác minh tính tương thích. Nếu cần JAXB code generation, thêm plugin sinh mã từ XSD riêng; chỉ khai báo starter **không tự sinh các lớp Java từ XSD**.
+Avoid manually pinning individual versions on Spring-WS dependencies when already using Boot's BOM, unless required and verified compatible. If JAXB code generation is needed, add an XSD codegen plugin separately; declaring the starter alone **does not auto-generate Java classes from XSD**.
 
-Một cấu trúc thư mục minh họa:
+An illustrative directory structure:
 
 ~~~text
 order-soap-service/
@@ -140,7 +140,7 @@ order-soap-service/
         └── java/...
 ~~~
 
-### 4.2. Điểm vào của Spring Boot
+### 4.2. Spring Boot Entry Point
 
 ~~~java
 package example.orders.ws;
@@ -156,11 +156,11 @@ public class OrderSoapApplication {
 }
 ~~~
 
-`@SpringBootApplication` kích hoạt cấu hình Boot và quét component trong package hiện tại cùng các package con. Ở ví dụ này, các lớp cấu hình và `@Endpoint` được đặt trong `example.orders.ws` để Spring tìm thấy.
+`@SpringBootApplication` enables Boot configuration and component scanning within the current package and subpackages. In this example, configuration classes and `@Endpoint` are placed under `example.orders.ws` so Spring discovers them.
 
-### 4.3. Đăng ký `MessageDispatcherServlet`
+### 4.3. Registering `MessageDispatcherServlet`
 
-`MessageDispatcherServlet` là thành phần nhận HTTP request và chuyển SOAP message tới Spring-WS message dispatcher. Ví dụ dưới đây đăng ký servlet một cách **tường minh** để có đường dẫn ổn định:
+`MessageDispatcherServlet` receives HTTP requests and dispatches SOAP messages to the Spring-WS message dispatcher. The example below registers the servlet **explicitly** for a predictable path:
 
 ~~~java
 package example.orders.ws;
@@ -188,22 +188,22 @@ public class SoapServletConfig {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Dòng cấu hình | Tác dụng |
+| Configuration Line | Effect |
 | --- | --- |
-| `new MessageDispatcherServlet()` | Tạo servlet để xử lý SOAP request và xuất bản WSDL |
-| `setApplicationContext(context)` | Cho servlet sử dụng Spring context chứa endpoint/WSDL bean |
-| `setTransformWsdlLocations(true)` | Cho phép điều chỉnh địa chỉ WSDL công bố dựa trên request |
-| `new ServletRegistrationBean<>(..., "/ws/*")` | Ánh xạ các URL bắt đầu bằng `/ws/` tới servlet |
+| `new MessageDispatcherServlet()` | Creates the servlet handling SOAP requests and exposing WSDLs |
+| `setApplicationContext(context)` | Connects the servlet to the Spring context containing endpoint/WSDL beans |
+| `setTransformWsdlLocations(true)` | Allows rewriting exposed WSDL addresses based on the incoming request |
+| `new ServletRegistrationBean<>(..., "/ws/*")` | Maps URLs starting with `/ws/` to this servlet |
 
-Một số cấu hình Boot có thể tự đăng ký `MessageDispatcherServlet` từ auto-configuration. **Chỉ dùng một chiến lược đăng ký servlet nhất quán**: nếu dự án đã có servlet mapping do Boot tạo và phù hợp yêu cầu, không cần thêm một servlet thứ hai tranh chấp cùng URL; nếu cần kiểm soát rõ, dùng bean tùy chỉnh và kiểm tra mapping khởi tạo thực tế.
+Some Boot setups auto-register `MessageDispatcherServlet` via auto-configuration. **Use only one consistent servlet registration strategy**: if the project already has a Boot-provided servlet mapping meeting your needs, do not add a second servlet competing for the same URL; if you need explicit control, define a custom bean and verify the actual startup mappings.
 
-`setTransformWsdlLocations(true)` là cơ chế hỗ trợ cập nhật địa chỉ công bố, **không tự tạo route HTTP trên gateway**. Sau reverse proxy, phải kiểm tra domain, scheme HTTPS, forwarded headers và context path của WSDL thực tế.
+`setTransformWsdlLocations(true)` helps update the exposed address, **it does not create HTTP routes on a gateway**. Behind a reverse proxy, verify the domain, HTTPS scheme, forwarded headers, and context path in the live WSDL.
 
-## 5. Cấu hình WSDL/XSD dùng chung cho cả hai cách khởi tạo
+## 5. Shared WSDL/XSD Configuration for Both Initialization Approaches
 
-Tạo lớp `WsContractConfig`:
+Create the `WsContractConfig` class:
 
 ~~~java
 package example.orders.ws;
@@ -250,29 +250,29 @@ public class WsContractConfig {
 }
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-1. `@EnableWs` kích hoạt các cấu hình cần thiết cho endpoint Spring-WS được khai báo bằng annotation.
-2. `@ComponentScan` bảo đảm endpoint có thể được phát hiện ngay cả khi cấu hình được dùng trong ứng dụng Spring độc lập. Với Boot, việc quét có thể đã được thực hiện bởi `@SpringBootApplication`.
-3. `SimpleXsdSchema` nạp `xsd/orders.xsd` từ classpath. Nếu đường dẫn sai hoặc file không được đóng gói, ứng dụng/WSDL bean có thể khởi tạo lỗi.
-4. Bean tên **`orders`** cung cấp WSDL sinh từ XSD. Với servlet map `/ws/*`, URL WSDL điển hình là **`/ws/orders.wsdl`** (có thể thêm host, port và context path).
-5. `setLocationUri("/ws/orders")` đặt địa chỉ SOAP endpoint được mô tả trong WSDL; cần nhất quán với servlet mapping.
-6. `setCreateSoap11Binding(true)` và `setCreateSoap12Binding(false)` chọn công bố binding SOAP 1.1 trong ví dụ. Nếu bật SOAP 1.2, phải cấu hình message factory và kiểm thử phiên bản thực sự được endpoint chấp nhận.
+1. `@EnableWs` enables configuration needed for annotation-driven Spring-WS endpoints.
+2. `@ComponentScan` ensures endpoints are discovered even when this configuration runs in a standalone Spring application. Under Boot, scanning may already be covered by `@SpringBootApplication`.
+3. `SimpleXsdSchema` loads `xsd/orders.xsd` from the classpath. If the path is wrong or the file is missing from packaging, app/WSDL bean initialization may fail.
+4. The bean named **`orders`** exposes the WSDL generated from the XSD. With servlet mapping `/ws/*`, the typical WSDL URL is **`/ws/orders.wsdl`** (plus host, port, and context path).
+5. `setLocationUri("/ws/orders")` sets the SOAP endpoint address written in the WSDL; it must align with the servlet mapping.
+6. `setCreateSoap11Binding(true)` and `setCreateSoap12Binding(false)` expose a SOAP 1.1 binding in this example. If enabling SOAP 1.2, configure the message factory and test the version actually accepted by the endpoint.
 
-`DefaultWsdl11Definition` không sinh Java DTO, không tự chạy nghiệp vụ và không tự triển khai SOAP endpoint. Nó tạo **mô tả WSDL 1.1** từ những thiết lập và XSD tương ứng. Đối với WSDL đòi hỏi cấu trúc đặc biệt, nhiều operation/fault/phần tử hoặc chính sách phức tạp, có thể quản lý **WSDL tĩnh** để kiểm soát hợp đồng chính xác hơn.
+`DefaultWsdl11Definition` does not generate Java DTOs, execute business logic, or implement SOAP endpoints by itself. It produces a **WSDL 1.1 description** from those settings and the corresponding XSD. For WSDLs requiring special structures, multiple operations/faults/parts, or complex policies, managing a **static WSDL** provides tighter contract control.
 
-### 5.1. WSDL động khác WSDL tĩnh
+### 5.1. Dynamic WSDL vs. Static WSDL
 
-| Cách công bố | Ưu điểm | Cần lưu ý |
+| Publication Approach | Advantages | Things to Note |
 | --- | --- | --- |
-| `DefaultWsdl11Definition` từ XSD | Nhanh, ít phải viết WSDL thủ công | Phụ thuộc quy ước sinh operation; phải kiểm tra WSDL đầu ra |
-| WSDL tĩnh được quản lý cùng source | Kiểm soát hoàn toàn các phần `binding`, `message`, `fault`, policy | Phải quản lý đồng bộ URL và các XSD import |
+| `DefaultWsdl11Definition` from XSD | Fast, minimal manual WSDL authoring | Relies on operation naming conventions; must inspect generated WSDL output |
+| Static WSDL managed in source | Full control over `binding`, `message`, `fault`, policies | Must keep URLs and XSD imports synchronized |
 
-Trong quy trình contract-first, **WSDL đã công bố cho đối tác là hợp đồng thực tế**. Dù sinh động hay tĩnh, thay đổi có thể ảnh hưởng client đã sinh mã. Nên có kiểm thử hoặc bản lưu so sánh WSDL/XSD khi phát hành phiên bản mới.
+In a contract-first workflow, **the WSDL exposed to partners is the actual contract**. Whether dynamic or static, changes can break code-generated clients. Maintain comparison checks or snapshots of WSDL/XSD across new releases.
 
-## 6. Tạo một `@Endpoint` tối thiểu
+## 6. Creating a Minimal `@Endpoint`
 
-Để chạy thử trước khi cấu hình JAXB code generation, có thể nhận payload dưới dạng DOM `Element` và trả `Source`. Cách này giúp tập trung vào việc servlet đã nhận đúng SOAP request và `@PayloadRoot` đã ánh xạ tới endpoint chưa.
+To smoke-test before setting up JAXB code generation, you can accept payloads as DOM `Element` and return `Source`. This lets you focus on verifying that the servlet receives SOAP requests and `@PayloadRoot` routes to the endpoint.
 
 ~~~java
 package example.orders.ws;
@@ -313,66 +313,66 @@ public class OrderEndpoint {
 }
 ~~~
 
-Ở Java 11+, `String.isBlank()` dùng để kiểm tra chuỗi toàn khoảng trắng. Những import `javax.xml.transform` và `org.w3c.dom` vẫn thuộc các API XML chuẩn của Java; chúng **không phải** lỗi trộn `javax.servlet` với `jakarta.servlet`.
+On Java 11+, `String.isBlank()` checks for whitespace-only strings. Imports from `javax.xml.transform` and `org.w3c.dom` still belong to standard Java XML APIs; they are **not** a bug mixing `javax.servlet` with `jakarta.servlet`.
 
-**Ví dụ này chỉ là smoke test cho hạ tầng Spring-WS**:
+**This example is strictly a Spring-WS infrastructure smoke test**:
 
-- `@Endpoint` khai báo một handler SOAP.
-- `@PayloadRoot` ánh xạ root QName `{urn:example:orders:v1}GetOrderRequest`.
-- `@RequestPayload Element` nhận phần tử gốc của SOAP Body.
-- `@ResponsePayload Source` trả phần tử XML response cho Spring-WS tạo SOAP Body.
-- Phương thức có đọc `orderId` để minh họa kiểm tra đầu vào, nhưng luôn trả `FOUND`. Không có truy vấn database hay kiểm tra đơn hàng thật.
+- `@Endpoint` declares a SOAP handler.
+- `@PayloadRoot` maps the root QName `{urn:example:orders:v1}GetOrderRequest`.
+- `@RequestPayload Element` receives the root element of the SOAP Body.
+- `@ResponsePayload Source` returns the response XML element for Spring-WS to wrap in a SOAP Body.
+- The method reads `orderId` to illustrate input checks, yet always returns `FOUND`. There is no database query or real order lookup.
 
-Với dịch vụ sản xuất, nên sử dụng DTO JAXB sinh từ XSD, xác thực toàn bộ payload theo XSD và chuyển ngoại lệ nghiệp vụ thành SOAP Fault đã được thiết kế trong hợp đồng. Tránh thao tác chuỗi XML thủ công khi đưa dữ liệu người dùng vào response: nếu nội suy đầu vào không escape đúng cách có thể tạo XML sai hoặc gây lỗi an toàn dữ liệu.
+For production services, use JAXB DTOs generated from XSD, validate full payloads against XSD, and map business exceptions to contract-defined SOAP Faults. Avoid manual XML string concatenation when embedding user input into responses: unescaped interpolation can produce malformed XML or data security vulnerabilities.
 
-### 6.1. Vì sao có thể chưa thấy SOAP Fault thân thiện?
+### 6.1. Why Might You Not See a Friendly SOAP Fault Yet?
 
-Một ngoại lệ Java `IllegalArgumentException` trong ví dụ không tự được mô tả thành typed SOAP Fault theo WSDL. Khi xây dựng hợp đồng đầy đủ, cần dùng cơ chế xử lý ngoại lệ của Spring-WS, chẳng hạn `SoapFaultMappingExceptionResolver` hoặc `SoapFaultAnnotationExceptionResolver`, và định nghĩa `detail` có cấu trúc phù hợp. Cấu hình ở đây chỉ chứng minh ứng dụng đã nhận và trả SOAP thành công với request hợp lệ.
+A Java `IllegalArgumentException` in this example does not automatically translate into a typed SOAP Fault per WSDL. When building the full contract, use Spring-WS exception resolution mechanisms such as `SoapFaultMappingExceptionResolver` or `SoapFaultAnnotationExceptionResolver`, and define a structured `detail` element. The setup here only proves the app receives and returns SOAP messages for valid requests.
 
-## 7. Chạy và kiểm tra ứng dụng Spring Boot
+## 7. Running and Testing the Spring Boot Application
 
-Một cấu hình khởi đầu:
+A starter configuration:
 
 ~~~properties
 # src/main/resources/application.properties
 server.port=8080
 ~~~
 
-Với Maven đã được cấu hình Spring Boot plugin phù hợp, có thể chạy:
+With Maven configured with the Spring Boot plugin, run:
 
 ~~~bash
 mvn spring-boot:run
 ~~~
 
-Hoặc sau khi package ra executable JAR:
+Or after packaging an executable JAR:
 
 ~~~bash
 java -jar target/order-soap-service.jar
 ~~~
 
-Tên JAR phụ thuộc `artifactId`, `version` và cấu hình Maven. Hai lệnh trên là hướng dẫn thực hành, không phải các lệnh đã được chạy trong bước tạo tài liệu này.
+The JAR filename depends on `artifactId`, `version`, and Maven configuration. These two commands are practice instructions, not commands executed while authoring this document.
 
-### 7.1. Kiểm tra WSDL
+### 7.1. Checking the WSDL
 
-Trong môi trường local không có context path, thử truy cập:
+Locally with no context path, try accessing:
 
 ~~~text
 http://localhost:8080/ws/orders.wsdl
 ~~~
 
-WSDL nên chứa `wsdl:service`, `wsdl:port`, `wsdl:binding`, `wsdl:portType` và các phần tử XSD tương ứng. Kiểm tra `soap:address/@location`: đây phải là địa chỉ gửi SOAP request phù hợp với môi trường đang chạy.
+The WSDL should contain `wsdl:service`, `wsdl:port`, `wsdl:binding`, `wsdl:portType`, and corresponding XSD elements. Check `soap:address/@location`: this must be the SOAP request target URL appropriate for the running environment.
 
-Nếu dùng một REST client hoặc terminal, có thể gửi HTTP GET:
+Using a REST client or terminal, send an HTTP GET:
 
 ~~~bash
 curl -i http://localhost:8080/ws/orders.wsdl
 ~~~
 
-Ở Windows PowerShell có alias `curl` tùy môi trường; khi cần dùng chương trình cURL chuẩn, có thể gọi `curl.exe`.
+In Windows PowerShell, `curl` may be aliased depending on your environment; to invoke standard cURL directly, call `curl.exe`.
 
-### 7.2. Gửi SOAP 1.1 request
+### 7.2. Sending a SOAP 1.1 Request
 
-Nội dung bản tin:
+Message content:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -388,7 +388,7 @@ Nội dung bản tin:
 </soap:Envelope>
 ~~~
 
-Nếu lưu bản tin trong file `request.xml`, gửi:
+If saved in `request.xml`, send:
 
 ~~~bash
 curl -i -X POST http://localhost:8080/ws/orders \
@@ -397,9 +397,9 @@ curl -i -X POST http://localhost:8080/ws/orders \
   --data-binary @request.xml
 ~~~
 
-Ví dụ cấu hình WSDL ở mục 5 **chưa đặt SOAPAction riêng**; header `SOAPAction: ""` được dùng cho request SOAP 1.1 minh họa. Nếu hợp đồng công bố một action cụ thể, client phải gửi đúng action đó hoặc theo yêu cầu binding/đối tác.
+The WSDL configuration example in section 5 **did not set a custom SOAPAction**; `SOAPAction: ""` is used for the illustrative SOAP 1.1 request. If the contract publishes a specific action, clients must send that exact action or follow binding/partner requirements.
 
-Phản hồi SOAP 1.1 mong đợi có dạng:
+The expected SOAP 1.1 response looks like:
 
 ~~~xml
 <soap:Envelope
@@ -413,27 +413,27 @@ Phản hồi SOAP 1.1 mong đợi có dạng:
 </soap:Envelope>
 ~~~
 
-Prefix thực tế và cách định dạng XML có thể khác, vì SOAP serializer có quyền chọn prefix. Hãy đối chiếu bằng **namespace URI + local name**, không yêu cầu response phải có đúng chữ `soap` hoặc `o`.
+Actual prefixes and XML formatting may vary, as SOAP serializers are free to choose prefixes. Compare using **namespace URI + local name**, rather than requiring the literal `soap` or `o` prefixes.
 
-### 7.3. Cách kiểm tra một ứng dụng đã khởi tạo đúng
+### 7.3. How to Verify an Application Is Initialized Correctly
 
-Tối thiểu, xác nhận:
+At minimum, confirm:
 
-1. Ứng dụng khởi động không lỗi Spring bean hoặc Servlet mapping.
-2. GET WSDL trả tài liệu hợp lệ; các QName request/response trỏ tới đúng XSD.
-3. `soap:address` trong WSDL trỏ tới URL ứng dụng thực sự tiếp nhận POST.
-4. POST SOAP request hợp lệ trả SOAP Envelope có `GetOrderResponse`.
-5. Root QName và namespace khác hợp đồng không bị ứng dụng nhầm thành operation `GetOrder`.
+1. The application starts with no Spring bean or Servlet mapping errors.
+2. GET WSDL returns a valid document; request/response QNames point to the correct XSD.
+3. `soap:address` in the WSDL points to the URL actually accepting POST requests.
+4. POSTing a valid SOAP request returns a SOAP Envelope containing `GetOrderResponse`.
+5. Root QNames and namespaces outside the contract are not mistakenly routed to the `GetOrder` operation.
 
-Nếu chưa đạt các điều này, việc bổ sung security hoặc JAXB có thể che mất lỗi khởi tạo nền tảng; nên xác minh hợp đồng và routing trước.
+Until these pass, adding security or JAXB may mask foundational initialization bugs; verify contract exposure and routing first.
 
-## 8. Khởi tạo bằng Spring độc lập, không dùng Spring Boot
+## 8. Initializing with Standalone Spring, Without Spring Boot
 
-Spring-WS có thể chạy trong một ứng dụng web Spring thông thường. Ví dụ ở đây dùng **Java configuration + `WebApplicationInitializer`** trên **Servlet container tương thích Jakarta**. Không cần `@SpringBootApplication`, executable JAR hay Spring Boot starter.
+Spring-WS can run inside a standard Spring web application. The example here uses **Java configuration + `WebApplicationInitializer`** on a **Jakarta-compatible Servlet container**. No `@SpringBootApplication`, executable JAR, or Spring Boot starters are needed.
 
-### 8.1. Dependencies cần thiết
+### 8.1. Required Dependencies
 
-Đối với Maven, ứng dụng cần có:
+For Maven, the application needs:
 
 ~~~xml
 <dependencies>
@@ -457,13 +457,13 @@ Spring-WS có thể chạy trong một ứng dụng web Spring thông thường.
 </dependencies>
 ~~~
 
-Đây là **phần dependency minh họa**, không phải POM độc lập có thể build ngay: một dự án không dùng Boot cần khai báo phiên bản tương thích thông qua `dependencyManagement`/BOM và cấu hình packaging `war`, compiler, WAR plugin theo container mục tiêu. `jakarta.servlet-api` được đánh dấu `provided` khi Servlet container bên ngoài sẽ cung cấp API đó.
+This is an **illustrative dependency snippet**, not a standalone buildable POM: a non-Boot project must declare compatible versions via `dependencyManagement`/BOM and configure `war` packaging, compiler, and WAR plugin settings for the target container. `jakarta.servlet-api` is marked `provided` when the external Servlet container supplies that API.
 
-Một số thư viện cần thiết được kéo vào qua dependency transitively; trường hợp muốn cố định phiên bản, dùng BOM tương thích thay vì chọn ngẫu nhiên từng version. Với ứng dụng truyền thống dựa trên `javax.servlet.*`, phải dùng cả hệ phiên bản tương thích với Java EE/Servlet container tương ứng, không thay trực tiếp bằng đoạn Jakarta phía trên.
+Some needed libraries are pulled in transitively; to pin versions, use a compatible BOM rather than picking individual versions arbitrarily. For traditional apps based on `javax.servlet.*`, use a compatible Java EE/Servlet container version set instead of substituting the Jakarta snippet above directly.
 
-### 8.2. Cấu trúc WAR
+### 8.2. WAR Project Structure
 
-Một layout minh họa:
+An illustrative layout:
 
 ~~~text
 order-soap-war/
@@ -481,9 +481,9 @@ order-soap-war/
             └── WEB-INF/
 ~~~
 
-Tái sử dụng **chính `WsContractConfig`, `OrderEndpoint` và `orders.xsd`** từ các mục 3, 5 và 6. Vì các lớp đó chỉ phụ thuộc Spring-WS/Spring Framework (không phụ thuộc `SpringApplication`), chúng có thể chạy trong Spring độc lập.
+Reuse **the exact same `WsContractConfig`, `OrderEndpoint`, and `orders.xsd`** from sections 3, 5, and 6. Because those classes depend only on Spring-WS/Spring Framework (not `SpringApplication`), they run unmodified in standalone Spring.
 
-### 8.3. Đăng ký servlet bằng `WebApplicationInitializer`
+### 8.3. Registering the Servlet via `WebApplicationInitializer`
 
 ~~~java
 package example.orders.ws;
@@ -518,30 +518,30 @@ public class WsInitializer implements WebApplicationInitializer {
 }
 ~~~
 
-Ý tưởng chính:
+Key concepts:
 
-- Servlet container phát hiện `WebApplicationInitializer` thông qua hạ tầng khởi tạo của Spring Web.
-- `AnnotationConfigWebApplicationContext` tải `WsContractConfig`, từ đó nhận `@EnableWs`, WSDL/XSD beans và endpoint scan.
-- `MessageDispatcherServlet` phục vụ request trên `/ws/*`, tương tự cách Boot đăng ký servlet ở mục 4.
-- Không cần Boot auto-configuration; vòng đời web application do Servlet container và Spring Web context quản lý.
+- The Servlet container discovers `WebApplicationInitializer` through Spring Web's startup infrastructure.
+- `AnnotationConfigWebApplicationContext` loads `WsContractConfig`, picking up `@EnableWs`, WSDL/XSD beans, and endpoint scanning.
+- `MessageDispatcherServlet` serves requests under `/ws/*`, just like Boot's servlet registration in section 4.
+- No Boot auto-configuration is required; the web application lifecycle is managed by the Servlet container and Spring Web context.
 
-Với WAR tên `order-soap-war.war`, context path trong container có thể là `/order-soap-war`. Khi đó URL WSDL thường tương đương:
+With a WAR named `order-soap-war.war`, the container context path may be `/order-soap-war`. The WSDL URL is then typically:
 
 ~~~text
 http://localhost:8080/order-soap-war/ws/orders.wsdl
 ~~~
 
-SOAP endpoint tương ứng:
+Corresponding SOAP endpoint:
 
 ~~~text
 http://localhost:8080/order-soap-war/ws/orders
 ~~~
 
-**Context path phụ thuộc tên WAR và cấu hình triển khai thực tế.** Không mặc định rằng WAR luôn chạy ở root `/`; cũng không suy ra URL endpoint từ tên WSDL nếu servlet mapping/locationUri đã thay đổi.
+**The context path depends on the WAR filename and actual deployment configuration.** Never assume a WAR always runs at root `/`; nor infer the endpoint URL from the WSDL name if servlet mapping or `locationUri` changed.
 
-### 8.4. Phương án Spring XML truyền thống
+### 8.4. Traditional Spring XML Option
 
-Một hệ thống cũ có thể đăng ký `MessageDispatcherServlet` trong `web.xml` và dùng file context XML thay cho Java configuration. Chẳng hạn, đoạn cấu hình servlet trong `web.xml`:
+A legacy system may register `MessageDispatcherServlet` in `web.xml` and use an XML context file instead of Java configuration. For example, a servlet snippet in `web.xml`:
 
 ~~~xml
 <servlet>
@@ -562,11 +562,11 @@ Một hệ thống cũ có thể đăng ký `MessageDispatcherServlet` trong `we
 </servlet-mapping>
 ~~~
 
-Đây là **đoạn trích bên trong `web-app`**, không phải file `web.xml` hoàn chỉnh. `spring-ws.xml` cần khai báo các bean Spring-WS tương đương `@EnableWs`, schema, WSDL definition và endpoint. Có thể dùng cấu hình namespace XML Spring-WS phù hợp phiên bản đang triển khai.
+This is a **fragment inside `web-app`**, not a complete `web.xml` file. `spring-ws.xml` must declare the Spring-WS beans equivalent to `@EnableWs`, schemas, WSDL definitions, and endpoints. You can use the Spring-WS XML namespace configuration matching your deployed version.
 
-Không nên cùng lúc khai báo servlet ở `web.xml` **và** dùng `WebApplicationInitializer` để tạo một servlet khác trên cùng `/ws/*`; Servlet container có thể báo mapping trùng hoặc cho kết quả khó dự đoán. Trong một WAR, hãy chọn một cách bootstrap và kiểm tra mapping cuối cùng.
+Do not simultaneously declare the servlet in `web.xml` **and** use `WebApplicationInitializer` to create another servlet on the same `/ws/*`; the Servlet container may report duplicate mappings or behave unpredictably. Within one WAR, choose a single bootstrap mechanism and verify the resulting mappings.
 
-## 9. So sánh luồng khởi động của hai phương án
+## 9. Comparing the Startup Flows of Both Approaches
 
 ~~~mermaid
 flowchart TB
@@ -576,8 +576,8 @@ flowchart TB
         BC["ServletRegistrationBean"]
         BA --> BB --> BC
     end
-    subgraph STANDALONE["Spring độc lập"]
-        SA["Servlet container triển khai WAR"]
+    subgraph STANDALONE["Standalone Spring"]
+        SA["Servlet container deploys WAR"]
         SB["WebApplicationInitializer"]
         SC["AnnotationConfigWebApplicationContext"]
         SA --> SB --> SC
@@ -588,25 +588,25 @@ flowchart TB
     D --> F["WSDL bean orders + XSD"]
 ~~~
 
-Điểm hội tụ của cả hai phương án là:
+Both approaches converge at:
 
-`MessageDispatcherServlet → Spring-WS endpoint mapping → xử lý SOAP request/response`
+`MessageDispatcherServlet → Spring-WS endpoint mapping → SOAP request/response processing`
 
-Điểm khác biệt là **ai tạo và cấu hình Spring context cùng servlet**. Vì thế, khi chuyển dự án giữa Boot và ứng dụng Spring truyền thống, thường không cần viết lại XSD/WSDL hay quy tắc nghiệp vụ, nhưng phải thay đổi cách bootstrap, packaging, môi trường và dependency.
+The difference lies in **who creates and wires the Spring context and servlet**. Thus, when migrating a project between Boot and a traditional Spring application, you typically do not need to rewrite XSDs/WSDLs or business rules, though you must adapt bootstrapping, packaging, environment config, and dependencies.
 
-## 10. Bổ sung JAXB theo hướng contract-first
+## 10. Adding Contract-First JAXB
 
-Sau khi xác nhận pipeline SOAP chạy được với `Element`/`Source`, bước tiếp theo thường là dùng **JAXB** để chuyển XML trong request/response thành các lớp Java.
+Once the SOAP pipeline is confirmed working with `Element`/`Source`, the next step is usually using **JAXB** to map request/response XML into Java classes.
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. Chốt XSD của operation, gồm namespace, kiểu dữ liệu, thứ tự phần tử và ràng buộc optional/nillable.
-2. Cấu hình công cụ **XJC/JAXB code generation** tương thích với phiên bản Java/Spring (Jakarta hoặc javax).
-3. Sinh các lớp Java và `ObjectFactory` theo XSD; không tự đặt lại QName khác hợp đồng.
-4. Sử dụng các lớp sinh trong endpoint, hoặc cấu hình `Jaxb2Marshaller` khi ứng dụng cần marshal/unmarshal tường minh (nhất là SOAP client).
-5. Đối chiếu XML do JAXB marshal với schema, kiểm tra namespace, loại phần tử rỗng/nil, và SOAP version.
+1. Finalize the operation XSD, including namespaces, data types, element ordering, and optional/nillable constraints.
+2. Configure **XJC/JAXB code generation** compatible with your Java/Spring generation (Jakarta or javax).
+3. Generate Java classes and `ObjectFactory` from the XSD; do not redefine QNames differently from the contract.
+4. Use generated classes in endpoints, or configure `Jaxb2Marshaller` when explicit marshalling/unmarshalling is needed (especially for SOAP clients).
+5. Validate JAXB-marshalled XML against the schema, checking namespaces, empty/nil elements, and SOAP version.
 
-Ví dụ endpoint sau khi đã sinh lớp `GetOrderRequest` và `GetOrderResponse`:
+Example endpoint after generating `GetOrderRequest` and `GetOrderResponse`:
 
 ~~~java
 @Endpoint
@@ -633,9 +633,9 @@ public class JaxbOrderEndpoint {
 }
 ~~~
 
-Đây là **biến thể minh họa để thay thế** endpoint DOM trước đó, không được đăng ký đồng thời với `OrderEndpoint` cho cùng root QName. `OrderService` và các lớp JAXB là những thành phần của ứng dụng cần triển khai/sinh từ XSD. Việc endpoint có thể trực tiếp nhận/trả DTO còn phụ thuộc kiểu JAXB được sinh (có `@XmlRootElement` hay dùng `JAXBElement`) và các argument resolver/return value handler đang được cấu hình.
+This is an **illustrative variant meant to replace** the earlier DOM endpoint; do not register it concurrently with `OrderEndpoint` for the same root QName. `OrderService` and the JAXB classes are application components to implement/generate from XSD. Whether an endpoint can accept/return DTOs directly also depends on the generated JAXB type (whether it has `@XmlRootElement` or uses `JAXBElement`) and the configured argument resolvers/return value handlers.
 
-Client dùng `WebServiceTemplate` có thể cấu hình `Jaxb2Marshaller`:
+A client using `WebServiceTemplate` can configure `Jaxb2Marshaller`:
 
 ~~~java
 import org.springframework.oxm.jaxb.Jaxb2Marshaller;
@@ -650,107 +650,107 @@ template.setMarshaller(marshaller);
 template.setUnmarshaller(marshaller);
 ~~~
 
-Đoạn trên giả định `example.orders.ws.schema` là package thực tế chứa các lớp JAXB được sinh và metadata context hợp lệ. Phải khớp package sinh ra và runtime JAXB trên classpath; đây không phải giá trị dùng được cho mọi dự án. Để gửi SOAP 1.1 với action cụ thể, có thể dùng `SoapActionCallback` và URL lấy từ `soap:address` trong WSDL; tuy nhiên WSDL/endpoint ở ví dụ tối thiểu chưa bắt buộc một action khác rỗng.
+The snippet assumes `example.orders.ws.schema` is the actual package containing generated JAXB classes and valid context metadata. Match the generated package and the JAXB runtime on the classpath; this is not a universal value for every project. To send SOAP 1.1 with a specific action, you can use `SoapActionCallback` and the URL from `soap:address` in the WSDL; however, the minimal WSDL/endpoint example does not yet require a non-empty action.
 
-Lưu ý: **chỉ thêm `Jaxb2Marshaller` vào context không bảo đảm mọi endpoint method tự chuyển đổi theo JAXB theo cách mong muốn**; cần kiểm tra annotation, JAXB class được sinh và cấu hình adapter thực tế.
+Note: **merely adding `Jaxb2Marshaller` to the context does not guarantee every endpoint method converts JAXB types as expected**; check annotations, generated JAXB classes, and actual adapter configurations.
 
-## 11. Các thành phần nên bổ sung khi chuyển từ ví dụ sang hệ thống doanh nghiệp
+## 11. Components to Add When Moving from Example to Enterprise System
 
-Khởi tạo được servlet và endpoint mới là bước đầu. Một dịch vụ SOAP tích hợp ổn định còn cần xử lý dữ liệu không hợp lệ, bảo mật, kết nối và kiểm thử.
+Getting the servlet and endpoint running is only step one. A resilient integrated SOAP service also needs invalid-data handling, security, connectivity hardening, and testing.
 
-| Thành phần | Tác dụng | Thời điểm tích hợp |
+| Component | Purpose | When to Integrate |
 | --- | --- | --- |
-| `PayloadValidatingInterceptor` | Kiểm tra request/response theo XSD | Sau khi có XSD và endpoint ổn định |
-| SOAP Fault resolver | Chuyển ngoại lệ thành SOAP Fault theo hợp đồng | Khi định nghĩa tình huống lỗi và mã lỗi |
-| JAXB/XJC | Ánh xạ XML ↔ Java có kiểu | Khi contract đã ổn định để sinh mã |
-| `WebServiceTemplate` | Viết SOAP client gọi dịch vụ đối tác | Khi ứng dụng cần gọi SOAP bên ngoài |
-| WS-Security interceptor | Xác minh/đính kèm chữ ký, timestamp, token theo policy | Khi hợp đồng yêu cầu message security |
-| TLS / mTLS | Bảo vệ kết nối, xác thực chứng chỉ máy chủ/client | Trước khi tích hợp môi trường bảo mật |
-| Timeout và retry policy | Giới hạn treo request, kiểm soát thử lại | Khi có phụ thuộc mạng và nghiệp vụ có tác dụng phụ |
-| Metrics, tracing, correlation ID | Điều tra lỗi qua proxy và nhiều dịch vụ | Trước khi đưa vào vận hành |
-| Kiểm thử tương thích WSDL/XML | Phát hiện thay đổi phá vỡ client | Trong CI và trước mỗi bản phát hành |
+| `PayloadValidatingInterceptor` | Validate requests/responses against XSD | Once XSD and endpoints are stable |
+| SOAP Fault resolver | Convert exceptions into contract-compliant SOAP Faults | When defining error cases and fault codes |
+| JAXB/XJC | Typed XML ↔ Java mapping | Once the contract is stable enough for codegen |
+| `WebServiceTemplate` | Build SOAP clients calling partner services | When the app needs outbound SOAP calls |
+| WS-Security interceptor | Verify/attach signatures, timestamps, tokens per policy | When the contract requires message security |
+| TLS / mTLS | Protect transport, authenticate server/client certificates | Before integrating secured environments |
+| Timeout and retry policy | Prevent hanging requests, control retries | When network dependencies have side effects |
+| Metrics, tracing, correlation ID | Debug issues across proxies and multiple services | Before production rollout |
+| WSDL/XML compatibility tests | Catch breaking changes for clients | In CI and before every release |
 
-### 11.1. XSD validation
+### 11.1. XSD Validation
 
-`@PayloadRoot` chỉ giúp chọn handler; **nó không thay thế xác thực toàn bộ XSD**. Nếu request có đúng root element nhưng sai kiểu dữ liệu hoặc thiếu phần tử con, endpoint DOM trong ví dụ vẫn có thể được gọi.
+`@PayloadRoot` only selects a handler; **it does not replace full XSD validation**. If a request carries the expected root element with wrong data types or missing child elements, the DOM endpoint in the example can still be invoked.
 
-Spring-WS có `PayloadValidatingInterceptor` để thực hiện validation nếu được đăng ký vào interceptor chain. Cần quyết định kiểm tra request, response hoặc cả hai, cùng chính sách lỗi khi dữ liệu không hợp lệ. Không nên khẳng định ứng dụng tự động validate chỉ vì đã nạp `XsdSchema` để sinh WSDL.
+Spring-WS provides `PayloadValidatingInterceptor` to enforce validation when registered in the interceptor chain. Decide whether to validate requests, responses, or both, along with the error policy for invalid data. Never assume the app validates payloads automatically just because `XsdSchema` is loaded for WSDL generation.
 
-### 11.2. SOAP Fault và mã lỗi HTTP
+### 11.2. SOAP Faults and HTTP Status Codes
 
-Khi phát hiện lỗi nghiệp vụ, cần định nghĩa cách biểu diễn **SOAP Fault** (SOAP 1.1: `faultcode`/`faultstring`/`detail`; SOAP 1.2: `Code`/`Reason`/`Detail`). Mã HTTP phụ thuộc SOAP version/binding và hạ tầng. Chẳng hạn SOAP 1.1 Fault qua HTTP thường đi với HTTP 500, nhưng HTTP 500 trả HTML bởi gateway **không phải** SOAP Fault.
+When business errors occur, define how **SOAP Faults** are represented (SOAP 1.1: `faultcode`/`faultstring`/`detail`; SOAP 1.2: `Code`/`Reason`/`Detail`). HTTP status codes depend on SOAP version/binding and infrastructure. For example, a SOAP 1.1 Fault over HTTP usually uses HTTP 500, whereas an HTML HTTP 500 page returned by a gateway is **not** a SOAP Fault.
 
-Các endpoint cần có cơ chế xử lý ngoại lệ rõ ràng để không làm lộ stack trace, thông tin kết nối hoặc dữ liệu nhạy cảm trong SOAP Fault trả cho client.
+Endpoints need clear exception handling so stack traces, connection strings, or sensitive data never leak inside SOAP Faults returned to clients.
 
-### 11.3. XML security, WS-Security và chứng chỉ
+### 11.3. XML Security, WS-Security, and Certificates
 
-Spring-WS có thể được cấu hình với các interceptor phục vụ xử lý bảo mật thông điệp, chẳng hạn cơ chế WS-Security dựa trên thư viện hỗ trợ. Yêu cầu chữ ký số, username token, timestamp và xác thực chứng chỉ phải dựa trên policy/hợp đồng của đối tác, không chỉ dựa vào việc endpoint dùng HTTPS.
+Spring-WS can be configured with interceptors for message-level security, such as WS-Security mechanisms backed by supporting libraries. Requirements for digital signatures, username tokens, timestamps, and certificate verification must follow the partner's policy/contract, not rely solely on HTTPS.
 
-Tránh vô hiệu hóa kiểm tra chứng chỉ TLS để vượt qua lỗi kết nối trong môi trường thử nghiệm rồi đưa nguyên cấu hình đó lên production. Cũng cần kiểm soát external entities khi tự parse XML, tránh mở truy cập tài nguyên ngoài không cần thiết.
+Avoid disabling TLS certificate verification to bypass connection errors in test environments and carrying that configuration into production. Also restrict external entities when parsing XML directly to prevent unintended external resource access.
 
-## 12. Những lỗi khởi tạo hay gặp và cách kiểm tra
+## 12. Common Initialization Errors and How to Check Them
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Where to Check |
 | --- | --- | --- |
-| Ứng dụng không khởi động do thiếu class | BOM/phiên bản Spring-WS không tương thích, thiếu dependency | Dependency tree, Java/Jakarta API, Spring versions |
-| WSDL URL trả HTTP 404 | Bean WSDL sai tên, servlet mapping sai hoặc context path khác | Bean `orders`, `/ws/*`, URL thực tế |
-| WSDL tải được nhưng POST SOAP thất bại | `soap:address` sai địa chỉ, URL dùng nhầm `.wsdl`, proxy route khác | `setLocationUri`, URL POST và gateway |
-| HTTP 405 | Gửi GET vào endpoint chỉ nhận POST hoặc sai servlet route | HTTP method và endpoint URL |
-| HTTP 415 | `Content-Type` không phù hợp SOAP version | `text/xml` cho SOAP 1.1, `application/soap+xml` cho SOAP 1.2 |
-| SOAP Fault `VersionMismatch` | SOAP Envelope namespace không đúng version | Binding công bố và message factory |
-| “No endpoint mapping found” | `@Endpoint` không được quét hoặc root QName không khớp `@PayloadRoot` | Component scan, namespace/localPart |
-| Không tìm thấy `orders.xsd` | Resource path/classpath sai hoặc file không được đóng gói | `src/main/resources/xsd/orders.xsd` và classpath |
-| JAXB marshal/unmarshal thất bại | Class sinh sai package/namespace hoặc runtime JAXB thiếu | XJC config, `@XmlRootElement`, contextPath, XML thực tế |
-| WAR chạy ở URL khác dự kiến | Context path của Servlet container thay đổi | Tên WAR, container config, reverse proxy |
-| WSDL công bố URL `http://localhost:...` | Dịch vụ chạy sau proxy nhưng address không chuyển đúng | `transformWsdlLocations`, forwarded headers, public URL |
-| Lỗi TLS handshake | Truststore, certificate chain, hostname, mTLS | Kiểm tra chứng chỉ/keystore theo môi trường |
+| App fails to start due to missing class | Incompatible BOM/Spring-WS version, missing dependency | Dependency tree, Java/Jakarta APIs, Spring versions |
+| WSDL URL returns HTTP 404 | Wrong WSDL bean name, wrong servlet mapping, or different context path | Bean `orders`, `/ws/*`, actual URL |
+| WSDL downloads but SOAP POST fails | Wrong `soap:address`, POSTing to `.wsdl`, different proxy route | `setLocationUri`, POST URL, and gateway |
+| HTTP 405 | Sending GET to a POST-only endpoint or wrong servlet route | HTTP method and endpoint URL |
+| HTTP 415 | `Content-Type` does not match SOAP version | `text/xml` for SOAP 1.1, `application/soap+xml` for SOAP 1.2 |
+| SOAP Fault `VersionMismatch` | SOAP Envelope namespace uses wrong version | Exposed binding and message factory |
+| "No endpoint mapping found" | `@Endpoint` not scanned or root QName mismatches `@PayloadRoot` | Component scan, namespace/localPart |
+| `orders.xsd` not found | Wrong resource path/classpath or file omitted from package | `src/main/resources/xsd/orders.xsd` and classpath |
+| JAXB marshal/unmarshal fails | Classes generated in wrong package/namespace or missing JAXB runtime | XJC config, `@XmlRootElement`, `contextPath`, actual XML |
+| WAR runs at unexpected URL | Servlet container context path changed | WAR name, container config, reverse proxy |
+| WSDL exposes `http://localhost:...` | Service runs behind proxy without address rewriting | `transformWsdlLocations`, forwarded headers, public URL |
+| TLS handshake failure | Truststore, certificate chain, hostname, mTLS | Inspect certificates/keystores per environment |
 
-Đừng sửa WSDL hoặc action theo cảm tính khi gặp lỗi. Hãy ghi lại **URL thực tế**, HTTP status, Content-Type, SOAP version, QName root của Body và log endpoint mapping. Nếu chỉ có lỗi DNS/TCP/TLS, thường chưa có SOAP response để phân tích.
+Do not tweak WSDLs or actions by guesswork when errors happen. Record the **actual URL**, HTTP status, Content-Type, SOAP version, Body root QName, and endpoint mapping logs. If there is only a DNS/TCP/TLS error, there is usually no SOAP response to analyze yet.
 
-## 13. Chiến lược kiểm thử ngay sau khi khởi tạo
+## 13. Testing Strategy Immediately After Initialization
 
-Nên ưu tiên các kiểm thử cho thấy project đã kết nối đúng từng tầng:
+Prioritize tests proving each layer is wired properly:
 
-| Ca kiểm thử | Spring Boot | Spring độc lập |
+| Test Case | Spring Boot | Standalone Spring |
 | --- | --- | --- |
-| Spring context khởi động | `@SpringBootApplication` quét đúng endpoint/config | `WebApplicationInitializer` tải context đúng |
-| Servlet nhận request | Mapping `/ws/*` hoạt động | Mapping `/ws/*` hoạt động trên container |
-| GET WSDL | `/ws/orders.wsdl` có hợp đồng hợp lệ | `/<context-path>/ws/orders.wsdl` có hợp đồng hợp lệ |
-| XSD được tải | Bean `ordersSchema` nạp từ classpath | Cùng bean nạp từ classpath |
-| SOAP POST hợp lệ | Chọn `@PayloadRoot` và trả SOAP response | Cùng cách chọn endpoint |
-| Sai namespace root | Không được ánh xạ nhầm sang `GetOrder` | Cùng kỳ vọng |
-| Payload sai XSD | Bị phát hiện khi interceptor validator được bật | Cùng kỳ vọng |
-| SOAP 1.2 vào SOAP 1.1 endpoint | Không giả định sẽ được chấp nhận | Cùng kỳ vọng |
-| WSDL public sau proxy | Không chứa URL nội bộ không mong muốn | Tương tự |
-| Kết nối HTTPS/mTLS | Kiểm tra hạ tầng runtime | Kiểm tra hạ tầng container |
+| Spring context starts | `@SpringBootApplication` scans endpoint/config | `WebApplicationInitializer` loads context cleanly |
+| Servlet receives requests | `/ws/*` mapping works | `/ws/*` mapping works on container |
+| GET WSDL | `/ws/orders.wsdl` returns valid contract | `/<context-path>/ws/orders.wsdl` returns valid contract |
+| XSD loaded | `ordersSchema` bean loads from classpath | Same bean loads from classpath |
+| Valid SOAP POST | Matches `@PayloadRoot` and returns SOAP response | Same endpoint selection |
+| Wrong root namespace | Not mistakenly routed to `GetOrder` | Same expectation |
+| XSD-invalid payload | Caught when validating interceptor is enabled | Same expectation |
+| SOAP 1.2 sent to SOAP 1.1 endpoint | Do not assume it will be accepted | Same expectation |
+| Public WSDL behind proxy | Contains no unintended internal URLs | Same |
+| HTTPS/mTLS connection | Verify runtime infrastructure | Verify container infrastructure |
 
-Với Spring-WS, `MockWebServiceClient` hỗ trợ kiểm thử xử lý endpoint ở mức SOAP message; kiểm thử HTTP status, TLS, servlet mapping và reverse proxy thường cần một môi trường tích hợp chạy qua HTTP(S). Một test chỉ gọi Java method trực tiếp không chứng minh WSDL, servlet hay JAXB XML trên dây đúng.
+With Spring-WS, `MockWebServiceClient` helps test endpoint handling at the SOAP message level; verifying HTTP statuses, TLS, servlet mappings, and reverse proxies usually requires an HTTP(S) integration environment. A test invoking Java methods directly does not prove WSDL, servlet, or JAXB wire XML is correct.
 
-### 13.1. Tối thiểu một bài test nội dung SOAP
+### 13.1. At Least One SOAP Content Test
 
-Tư duy kiểm thử cho operation `GetOrder`:
+Test thinking for the `GetOrder` operation:
 
 ~~~text
 Given:
-  - Đã khởi động application/context Spring-WS.
-  - SOAP Body chứa {urn:example:orders:v1}GetOrderRequest.
-  - Trường orderId = "ORD-1001".
+  - Spring-WS application/context is started.
+  - SOAP Body contains {urn:example:orders:v1}GetOrderRequest.
+  - Field orderId = "ORD-1001".
 When:
-  - Client gửi request tới SOAP endpoint.
+  - Client sends request to the SOAP endpoint.
 Then:
-  - Phản hồi là SOAP Envelope hợp lệ.
-  - SOAP Body chứa {urn:example:orders:v1}GetOrderResponse.
-  - Trường status = "FOUND".
-  - Không phát sinh SOAP Fault.
+  - Response is a valid SOAP Envelope.
+  - SOAP Body contains {urn:example:orders:v1}GetOrderResponse.
+  - Field status = "FOUND".
+  - No SOAP Fault is returned.
 ~~~
 
-Test tiếp theo nên gửi một `GetOrderRequest` thiếu `orderId` và xác nhận ứng dụng xử lý đúng theo **XSD validation và hợp đồng lỗi** đã cấu hình; ví dụ DOM tối thiểu ở mục 6 chưa đại diện cho một chính sách Fault hoàn chỉnh.
+The next test should send a `GetOrderRequest` missing `orderId` and confirm the application handles it according to the configured **XSD validation and fault contract**; the minimal DOM example in section 6 does not yet represent a complete Fault policy.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Bạn cần tạo SOAP service cung cấp operation `CheckInventory`, nhận mã sản phẩm và trả số lượng còn tồn. Hãy thực hiện **một trong hai cách khởi tạo**, sau đó thử triển khai cách còn lại với cùng XSD.
+You need to create a SOAP service providing a `CheckInventory` operation that accepts a product code and returns available stock quantity. Implement **one of the two initialization approaches**, then try deploying the other approach using the same XSD.
 
-Đầu vào đề xuất:
+Suggested input:
 
 ~~~xml
 <i:CheckInventoryRequest xmlns:i="urn:example:inventory:v1">
@@ -758,7 +758,7 @@ Bạn cần tạo SOAP service cung cấp operation `CheckInventory`, nhận mã
 </i:CheckInventoryRequest>
 ~~~
 
-Đầu ra đề xuất:
+Suggested output:
 
 ~~~xml
 <i:CheckInventoryResponse xmlns:i="urn:example:inventory:v1">
@@ -766,25 +766,25 @@ Bạn cần tạo SOAP service cung cấp operation `CheckInventory`, nhận mã
 </i:CheckInventoryResponse>
 ~~~
 
-Yêu cầu thực hành:
+Practice requirements:
 
-1. Tạo XSD có global elements `CheckInventoryRequest`/`CheckInventoryResponse`, `elementFormDefault="qualified"`; khai báo `quantity` là `xs:int`.
-2. Tạo bean `DefaultWsdl11Definition` với tên như `inventory`, target namespace đúng, SOAP 1.1 document/literal và location URI rõ ràng.
-3. Đăng ký servlet và một `@Endpoint` khớp `{urn:example:inventory:v1}CheckInventoryRequest`.
-4. Lấy WSDL qua HTTP GET, ghi lại phần tử `wsdl:portType`, `wsdl:binding` và `soap:address`.
-5. Gửi SOAP request qua POST, đối chiếu response XML với XSD.
-6. Đổi prefix `i` thành một prefix khác nhưng giữ URI; kiểm tra endpoint vẫn hiểu đúng QName.
-7. Gửi request với root sai namespace; xác nhận có lỗi ánh xạ/validation phù hợp, không đi vào nghiệp vụ sai.
-8. Triển khai lên một URL có context path hoặc qua reverse proxy; kiểm tra địa chỉ WSDL công bố không bị lệch với URL SOAP thực tế.
+1. Create an XSD with global elements `CheckInventoryRequest`/`CheckInventoryResponse`, `elementFormDefault="qualified"`; declare `quantity` as `xs:int`.
+2. Create a `DefaultWsdl11Definition` bean named `inventory`, with the right target namespace, SOAP 1.1 document/literal, and a clear location URI.
+3. Register the servlet and an `@Endpoint` matching `{urn:example:inventory:v1}CheckInventoryRequest`.
+4. Fetch the WSDL via HTTP GET and inspect `wsdl:portType`, `wsdl:binding`, and `soap:address`.
+5. Send a SOAP request via POST and compare the response XML against the XSD.
+6. Change prefix `i` to another prefix while keeping the URI; verify the endpoint still resolves the QName properly.
+7. Send a request with a wrong root namespace; verify an appropriate mapping/validation error occurs without entering the wrong business handler.
+8. Deploy under a URL with a context path or behind a reverse proxy; verify the exposed WSDL address matches the actual SOAP URL.
 
-**Tiêu chí hoàn thành:** cùng một hợp đồng XSD được phục vụ nhất quán trong cả hai cách bootstrap; client đọc được WSDL và gọi đúng endpoint; kiểm thử chứng minh namespace, servlet mapping và nội dung SOAP hoạt động theo hợp đồng.
+**Completion criteria:** the same XSD contract is served consistently across both bootstrap approaches; clients can read the WSDL and invoke the endpoint; tests prove namespaces, servlet mappings, and SOAP payloads conform to the contract.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Spring Boot** đơn giản hóa việc bootstrap, dependency và vận hành; **Spring độc lập** cho phép cấu hình context/Servlet container trực tiếp. Cả hai dùng chung Spring-WS và có thể tuân theo contract-first.
-- **XSD được thiết kế trước**, sau đó `DefaultWsdl11Definition` có thể công bố WSDL từ XSD; WSDL sinh ra phải được đọc và kiểm tra, nhất là operation, binding, namespace và address.
-- **`MessageDispatcherServlet`** là điểm vào HTTP của SOAP; servlet mapping, WSDL location và URL gửi POST phải nhất quán.
-- **`@EnableWs`**, `@Endpoint` và `@PayloadRoot` kết nối cấu hình Spring-WS với root QName của SOAP Body; việc quét component phải đúng.
-- **JAXB code generation là bước riêng**: thêm Spring-WS starter hoặc dependency không tự sinh DTO từ XSD. Chọn đúng thế hệ Jakarta/javax để tránh lỗi classpath và marshal/unmarshal.
-- **WSDL khả dụng chưa có nghĩa SOAP endpoint hoạt động**. Phải gửi request thật, kiểm tra SOAP Body/response và xác minh khi có proxy, context path hoặc TLS.
-- Sau bước khởi tạo, tiếp tục bổ sung **XSD validation, SOAP Fault, interceptor, WS-Security, chứng chỉ và kiểm thử tương thích** để dịch vụ doanh nghiệp vận hành ổn định.
+- **Spring Boot** simplifies bootstrapping, dependencies, and operations; **standalone Spring** allows direct configuration of contexts and Servlet containers. Both share Spring-WS and support contract-first development.
+- **XSD is designed first**, then `DefaultWsdl11Definition` can expose a WSDL from the XSD; the generated WSDL must be read and checked, especially operation names, bindings, namespaces, and addresses.
+- **`MessageDispatcherServlet`** is the HTTP entry point for SOAP; servlet mapping, WSDL location, and POST target URL must align.
+- **`@EnableWs`**, `@Endpoint`, and `@PayloadRoot` connect Spring-WS configuration to the SOAP Body's root QName; component scanning must be accurate.
+- **JAXB code generation is a separate step**: adding Spring-WS starters or dependencies does not automatically generate DTOs from XSD. Pick the right Jakarta/javax generation to avoid classpath and marshal/unmarshal errors.
+- **An accessible WSDL does not mean the SOAP endpoint works.** Send real requests, inspect SOAP Body/responses, and verify behind proxies, context paths, or TLS.
+- After initialization, continue adding **XSD validation, SOAP Faults, interceptors, WS-Security, certificates, and compatibility tests** so enterprise services operate reliably.

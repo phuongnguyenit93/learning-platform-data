@@ -1,197 +1,197 @@
-# Xử lý mất upstream mà không giả định mọi artifact đã được cache
+# Handling Upstream Outages Without Assuming All Artifacts Are Cached
 
-Trong chuỗi build và phát hành, Sonatype Nexus Repository thường đứng giữa công cụ build và các kho artifact bên ngoài. Với proxy repository, Nexus lưu lại những nội dung đã được yêu cầu và tải thành công từ upstream. Cơ chế này giúp giảm tải cho upstream và giữ cho một phần phụ thuộc vẫn dùng được khi upstream gặp sự cố. Tuy nhiên, cache của proxy chỉ phản ánh những gì đã được truy cập và lưu thành công. Một artifact chưa từng được tải, một file phụ trợ còn thiếu hoặc metadata cần làm mới vẫn có thể khiến build thất bại.
+In the build and release pipeline, Sonatype Nexus Repository typically sits between build tools and external artifact repositories. With proxy repositories, Nexus stores content that has already been requested and successfully downloaded from upstream. This mechanism reduces upstream load and keeps a subset of dependencies usable when upstream suffers an outage. However, a proxy cache only reflects what has actually been accessed and stored successfully. A never-downloaded artifact, a missing auxiliary file, or metadata requiring refresh can still cause builds to fail.
 
-Vì vậy, khi upstream mất kết nối, đội vận hành cần xác định chính xác phần nào đã có trong Nexus, phần nào chỉ có trong cache của máy build và phần nào vẫn phụ thuộc vào upstream. Mục tiêu là khôi phục hoặc duy trì các luồng build quan trọng bằng nguồn artifact đã được phê duyệt, đồng thời giữ nguyên tính toàn vẹn và khả năng truy vết của artifact.
+Therefore, when upstream loses connectivity, operations must pinpoint what already resides in Nexus, what only exists in build machine caches, and what still depends on upstream. The goal is to restore or sustain critical build flows using approved artifact sources while preserving artifact integrity and traceability.
 
-## 1. Hiểu đúng ranh giới của proxy cache
+## 1. Understanding Proxy Cache Boundaries
 
-Một luồng tải artifact thường đi qua các thành phần sau:
+An artifact download flow typically passes through these components:
 
 ```mermaid
 flowchart LR
-    A[Máy build hoặc runtime] --> B[Nexus group repository]
+    A[Build machine or runtime] --> B[Nexus group repository]
     B --> C[Hosted repository]
     B --> D[Proxy repository]
-    D --> E[Proxy cache trong Nexus]
-    D -. cache miss hoặc cần làm mới .-> F[Upstream bên ngoài]
+    D --> E[Proxy cache in Nexus]
+    D -. cache miss or refresh needed .-> F[External upstream]
 ```
 
-Hosted repository chứa artifact được tổ chức phát hành và quản lý trực tiếp. Proxy repository đại diện cho một nguồn từ xa, chẳng hạn Maven Central, npm registry hoặc Docker registry. Group repository cung cấp một URL chung để client truy cập nhiều repository thành viên theo cấu hình. Group giúp đơn giản hóa cấu hình client, nhưng bản thân group không biến các nguồn upstream thành một hệ thống dự phòng tự động. Thứ tự thành viên, quy tắc định tuyến và cách xử lý lỗi cần được kiểm tra trên phiên bản Nexus đang vận hành.
+Hosted repositories store artifacts published and managed directly by the organization. Proxy repositories represent a remote source, such as Maven Central, the npm registry, or Docker registry. Group repositories provide a single shared URL for clients to access multiple member repositories according to configuration. Groups simplify client configuration, yet a group itself does not turn upstream sources into an automatic failover system. Member ordering, routing rules, and error handling must be verified on your running Nexus version.
 
-Khi client yêu cầu một đường dẫn qua proxy repository, Nexus có thể trả nội dung đã lưu trong cache. Nếu nội dung chưa có, Nexus cần truy cập upstream để lấy nội dung đó. Do vậy, việc một package, image hoặc component từng được sử dụng không chứng minh rằng toàn bộ dữ liệu cần cho một build khác đã sẵn sàng.
+When a client requests a path through a proxy repository, Nexus can return content already stored in its cache. If the content is absent, Nexus must reach upstream to fetch it. Thus, the fact that a package, image, or component was used previously does not prove that all data needed for another build is ready.
 
-Một yêu cầu thực tế có thể cần nhiều phần độc lập:
+A real request often requires multiple independent pieces:
 
-- Maven cần POM, artifact chính, dependency bắc cầu, parent POM, plugin, extension và metadata liên quan.
-- npm cần thông tin package và các tarball tương ứng với dependency trong lockfile. Metadata có trong cache không đồng nghĩa mọi tarball đã có.
-- Docker cần manifest phù hợp với nền tảng, các manifest con nếu có và tất cả layer blob cần thiết. Có manifest không có nghĩa là mọi layer đều đã được tải.
+- Maven needs the POM, primary artifact, transitive dependencies, parent POMs, plugins, extensions, and associated metadata.
+- npm needs package metadata and the tarballs matching dependencies in the lockfile. Having metadata cached does not guarantee every tarball is present.
+- Docker needs the platform-specific manifest, sub-manifests if applicable, and all required layer blobs. Having a manifest does not mean all layers have been downloaded.
 
-Cache cũng có thể không đồng nhất giữa các phiên bản hoặc loại dữ liệu. Một số metadata có thời hạn làm mới riêng; proxy có thể phải kiểm tra upstream khi metadata hết hạn. Cấu hình tuổi tối đa của component, tuổi tối đa của metadata và negative cache ảnh hưởng đến cách Nexus làm mới hoặc ghi nhớ kết quả truy vấn. Các giá trị này cần được đánh giá theo mục tiêu cập nhật và khả năng chịu lỗi của từng repository.
+Caches can also be uneven across versions or data types. Certain metadata has its own refresh interval; the proxy may need to check upstream when metadata expires. Settings for maximum component age, maximum metadata age, and negative caching affect how Nexus refreshes or remembers query results. Evaluate these settings against each repository's freshness goals and fault-tolerance needs.
 
-## 2. Phân biệt ba lớp cache
+## 2. Distinguishing Three Cache Layers
 
-Khi điều tra sự cố, hãy xác định artifact đang tồn tại ở lớp nào. Ba lớp sau độc lập với nhau và không thể thay thế cho nhau.
+When investigating an incident, determine which layer holds the artifact. The following three layers are independent and cannot substitute for one another.
 
-| Lớp | Nội dung được giữ | Khi upstream mất kết nối | Cách kiểm tra |
+| Layer | Content retained | When upstream disconnects | How to check |
 |---|---|---|---|
-| Proxy cache trong Nexus | Nội dung đã được proxy tải và lưu thành công | Có thể phục vụ các nội dung đã có; yêu cầu cache miss vẫn cần upstream hoặc nguồn thay thế | Gửi yêu cầu qua URL proxy/group và đối chiếu log của Nexus |
-| Cache của công cụ build | Dependency hoặc package đã tải về máy build, ví dụ local Maven repository hay npm cache | Có thể hỗ trợ build offline nếu cache phía client chứa đủ dependency và metadata cần thiết | Chạy build offline trên đúng máy hoặc worker đó |
-| Image store của runtime | Image manifest và layer đã có trên máy hoặc node chạy container | Có thể khởi chạy image đã có; node mới hoặc image thiếu layer vẫn cần registry | Kiểm tra image trên từng node và thử chạy với chính sách không pull |
+| Proxy cache in Nexus | Content successfully fetched and saved by the proxy | Can serve existing content; cache-miss requests still require upstream or an alternate source | Request through the proxy/group URL and cross-check Nexus logs |
+| Build tool cache | Dependencies or packages downloaded to the build host, e.g., local Maven repository or npm cache | Can support offline builds if the client-side cache contains all required dependencies and metadata | Run an offline build on that exact machine or worker |
+| Runtime image store | Image manifests and layers already on the container host or node | Can start existing images; new nodes or images missing layers still require the registry | Inspect images per node and test running with a no-pull policy |
 
-Ví dụ, một worker CI đã build thành công hôm qua có thể giữ đầy đủ dependency trong thư mục local Maven. Worker mới được tạo hôm nay không có cache đó và phải hỏi Nexus. Nếu Nexus proxy cũng chưa từng tải một plugin Maven cần thiết, build trên worker mới sẽ thất bại khi upstream ngừng hoạt động. Kết quả build thành công trên worker cũ vì thế không chứng minh hệ thống có thể tạo build sạch trong thời gian mất upstream.
+For example, a CI worker that built successfully yesterday might hold all dependencies in its local Maven directory. A new worker spun up today lacks that cache and must query Nexus. If the Nexus proxy has also never downloaded a required Maven plugin, the build on the new worker will fail when upstream goes down. A passing build on an old worker therefore does not prove the system can run a clean build during an upstream outage.
 
-Tương tự, Docker image có thể đang chạy trên một node nhưng chưa tồn tại trên node vừa được mở rộng. Image store của node cũ không phải là cache dùng chung của Nexus hay của toàn bộ cluster.
+Similarly, a Docker image may be running on one node yet be absent from a newly scaled-out node. An older node's image store is not a shared cache for Nexus or the rest of the cluster.
 
-## 3. Nhận diện loại lỗi trước khi xử lý
+## 3. Identifying Failure Types Before Acting
 
-Một lỗi tải artifact không tự động có nghĩa là upstream đang ngừng hoạt động. Cần phân biệt lỗi tại Nexus, lỗi kết nối upstream, lỗi quyền truy cập và trường hợp artifact thực sự không tồn tại.
+An artifact download error does not automatically mean upstream is down. Distinguish failures at Nexus, upstream connectivity failures, permission errors, and cases where the artifact genuinely does not exist.
 
-| Dấu hiệu | Khả năng cần kiểm tra | Hướng xác minh |
+| Symptom | Possibilities to check | Verification direction |
 |---|---|---|
-| Không truy cập được URL Nexus, nhiều repository cùng lỗi | Nexus, reverse proxy, DNS nội bộ, mạng hoặc xác thực client | Kiểm tra health của dịch vụ, log truy cập và một hosted repository đã biết |
-| Artifact đã cache tải được nhưng artifact khác thất bại | Cache miss, thiếu metadata hoặc dependency chưa từng được tải | Ghi lại tọa độ/path chính xác và kiểm tra log của proxy repository tương ứng |
-| Timeout, lỗi kết nối, TLS hoặc DNS khi proxy truy cập nguồn từ xa | Upstream hoặc đường mạng từ máy Nexus đến upstream | Kiểm tra DNS, chứng thư, firewall, proxy mạng, rate limit và trạng thái nhà cung cấp |
-| HTTP 401 hoặc 403 | Credential, token, quyền truy cập hoặc chính sách upstream/Nexus | Xác định lớp phát sinh phản hồi và kiểm tra cấu hình tài khoản, quyền đọc |
-| HTTP 404 | Artifact không tồn tại, sai path/version hoặc kết quả không tìm thấy đã được negative cache | Đối chiếu tọa độ và nguồn chính thức; kiểm tra negative cache của proxy |
-| HTTP 5xx | Nexus, gateway hoặc upstream trả lỗi máy chủ | Đối chiếu response, thời điểm và log ở từng lớp |
+| Nexus URL unreachable, multiple repositories failing together | Nexus, reverse proxy, internal DNS, network, or client authentication | Check service health, access logs, and a known hosted repository |
+| Cached artifacts download while others fail | Cache miss, missing metadata, or dependency never downloaded | Record exact coordinates/paths and inspect logs of the matching proxy repository |
+| Timeouts, connection errors, TLS, or DNS issues when proxy contacts remote | Upstream or network path from the Nexus host to upstream | Check DNS, certificates, firewalls, network proxies, rate limits, and provider status |
+| HTTP 401 or 403 | Credentials, tokens, permissions, or upstream/Nexus policy | Identify which layer emitted the response and check account config and read permissions |
+| HTTP 404 | Artifact does not exist, wrong path/version, or not-found result was negatively cached | Cross-check coordinates against the authoritative source; inspect proxy negative cache |
+| HTTP 5xx | Nexus, gateway, or upstream returning server error | Compare responses, timestamps, and logs at each layer |
 
-Không kết luận chỉ từ mã HTTP phía client. Một response 404 có thể là artifact không tồn tại hoặc kết quả cũ được ghi nhớ; một response 5xx có thể phát sinh ở Nexus, gateway hay upstream. Log của Nexus và phép thử trực tiếp đến upstream từ môi trường mạng của máy chủ Nexus giúp xác định vị trí lỗi.
+Do not draw conclusions from client-side HTTP codes alone. A 404 response might mean a nonexistent artifact or a stale cached failure; a 5xx response can originate from Nexus, a gateway, or upstream. Nexus logs and direct upstream tests from the Nexus server's network environment pinpoint where the failure sits.
 
-## 4. Quy trình xử lý khi upstream ngừng hoạt động
+## 4. Workflow for Handling Upstream Outages
 
-### Bước 1: Xác nhận phạm vi sự cố
+### Step 1: Confirm Incident Scope
 
-Ghi nhận thời điểm bắt đầu, upstream bị ảnh hưởng, repository proxy liên quan, định dạng artifact và các pipeline đang lỗi. Xác minh Nexus vẫn phục vụ được bằng cách gọi một hosted repository hoặc một artifact đã biết chắc có trong proxy cache. Nếu cả hosted repository cũng không truy cập được, hãy xử lý sự cố dịch vụ Nexus hoặc đường truy cập nội bộ trước.
+Record the start time, affected upstream, relevant proxy repositories, artifact formats, and failing pipelines. Confirm Nexus is still serving by querying a hosted repository or an artifact known to exist in the proxy cache. If even hosted repositories are unreachable, troubleshoot the Nexus service or internal access path first.
 
-Kiểm tra từ chính máy chủ Nexus hoặc môi trường mạng tương đương. Một phép thử DNS hay HTTPS từ máy trạm quản trị không chứng minh máy chủ Nexus có cùng đường mạng, chứng thư và quyền truy cập. Khi kiểm tra endpoint artifact, nên dùng một đường dẫn GET nhỏ đã biết; một số upstream không xử lý HEAD giống GET.
+Test from the Nexus host itself or an equivalent network environment. A DNS or HTTPS test from an admin workstation does not prove the Nexus server shares the same network path, certificates, or permissions. When probing an artifact endpoint, use a small known GET path; some upstreams do not handle HEAD identically to GET.
 
-### Bước 2: Thu thập artifact cụ thể đang thiếu
+### Step 2: Collect the Exact Missing Artifacts
 
-Lấy thông tin từ log build hoặc request log:
+Extract details from build logs or request logs:
 
-- Maven: groupId, artifactId, version, classifier, extension và URL repository.
-- npm: tên package, phiên bản, URL tarball được lockfile tham chiếu và integrity nếu có.
-- Docker: registry, repository, tag hoặc digest, kiến trúc/nền tảng của node và lỗi manifest hay blob.
+- Maven: groupId, artifactId, version, classifier, extension, and repository URL.
+- npm: package name, version, tarball URL referenced by the lockfile, and integrity hash if present.
+- Docker: registry, repository, tag or digest, node architecture/platform, and whether the error is on the manifest or a blob.
 
-Mở rộng danh sách ra toàn bộ dependency cần thiết để hoàn thành công việc. Đừng chỉ kiểm tra artifact đầu tiên xuất hiện trong log. Một build có thể tải được dependency trực tiếp nhưng thất bại ở parent POM, plugin, dependency bắc cầu hoặc một layer image.
+Expand the list to all dependencies required to finish the job. Do not inspect only the first artifact shown in logs. A build may fetch direct dependencies yet fail on a parent POM, plugin, transitive dependency, or image layer.
 
-### Bước 3: Kiểm tra cache qua đúng repository URL
+### Step 3: Check Cache via the Exact Repository URL
 
-Thử truy cập artifact qua URL group mà client đang sử dụng. Nếu cần khoanh vùng, thử trực tiếp URL của proxy repository tương ứng bằng quyền đọc đã được cấp. Ghi nhận kết quả, thời gian phản hồi và request ID hoặc thông tin tương quan trong log nếu có.
+Attempt to access the artifact via the group URL clients use. To isolate further, test the corresponding proxy repository URL directly using authorized read credentials. Record results, response times, and request IDs or correlation info in logs if available.
 
-So sánh một artifact đã biết có trong cache với artifact đang thất bại. Nếu artifact đã biết vẫn được trả về trong khi yêu cầu mới không thành công, đây là dấu hiệu của cache miss hoặc thiếu một thành phần phụ trợ. Nếu cả hai cùng thất bại, quay lại kiểm tra dịch vụ Nexus, group membership, quyền truy cập và đường đi nội bộ.
+Compare an artifact known to be cached against the failing artifact. If the known artifact still returns while the new request fails, it points to a cache miss or a missing auxiliary component. If both fail, re-check the Nexus service, group membership, permissions, and internal routing.
 
-Không xóa toàn bộ proxy cache trong lúc điều tra. Xóa cache có thể làm mất những nội dung vẫn đang phục vụ được và khiến nhiều request chuyển thành cache miss cùng lúc.
+Never wipe the entire proxy cache during an investigation. Clearing the cache destroys content that is still servable and forces a wave of requests into cache misses simultaneously.
 
-### Bước 4: Chọn nguồn thay thế đã được phê duyệt
+### Step 4: Choose an Approved Alternate Source
 
-Ưu tiên theo thứ tự phù hợp với chính sách của tổ chức:
+Prioritize in an order matching organizational policy:
 
-1. Artifact đã được lưu trong hosted repository nội bộ và có thể xác minh checksum hoặc digest.
-2. Một repository nội bộ dự phòng đã được cấu hình, đồng bộ và kiểm thử trước sự cố.
-3. Một nguồn upstream dự phòng thông qua endpoint HA hoặc cơ chế chuyển hướng mạng đã được vận hành và kiểm soát.
-4. Trì hoãn build hoặc phát hành nếu không có nguồn đáng tin cậy cho artifact bắt buộc.
+1. Artifacts already stored in an internal hosted repository with verifiable checksums or digests.
+2. An internal backup repository configured, synced, and tested prior to the incident.
+3. A backup upstream source accessed via an HA endpoint or governed network redirection mechanism.
+4. Delaying builds or releases if no trustworthy source exists for mandatory artifacts.
 
-Không tự ý đổi build sang tải trực tiếp từ một registry công cộng khác hoặc bỏ qua Nexus. Việc đó có thể bỏ qua kiểm soát quyền, quét bảo mật, lưu vết và chính sách nguồn artifact. Nếu phải thay đổi remote URL hoặc cấu hình group, hãy ghi lại thay đổi, phạm vi ảnh hưởng và cách hoàn tác.
+Do not arbitrarily switch builds to pull straight from another public registry or bypass Nexus. Doing so can bypass access controls, security scanning, audit trails, and artifact sourcing policies. If you must change a remote URL or group configuration, document the change, blast radius, and rollback steps.
 
-### Bước 5: Giới hạn tác động lên pipeline
+### Step 5: Limit Pipeline Impact
 
-Phân loại pipeline theo mức độ quan trọng và tập dependency. Cho phép các pipeline chỉ cần artifact đã có tiếp tục chạy nếu đã kiểm chứng; tạm dừng pipeline phụ thuộc vào artifact chưa có nguồn thay thế. Với worker CI mới, không giả định cache cục bộ được chia sẻ với worker cũ.
+Classify pipelines by criticality and dependency footprint. Allow pipelines requiring only already-available artifacts to proceed once verified; pause pipelines dependent on artifacts lacking an alternate source. For new CI workers, never assume local caches are shared with older workers.
 
-Nếu dùng chế độ offline của công cụ build, hãy áp dụng trên worker có cache đầy đủ và lưu lại kết quả. Chế độ offline của client chỉ ngăn client truy cập mạng; nó không yêu cầu Nexus phục vụ từ cache và cũng không làm đầy cache Nexus. Đây là hai thao tác khác nhau.
+If using build tool offline mode, run it only on workers with complete caches and record the outcome. Client offline mode merely prevents the client from touching the network; it neither instructs Nexus to serve from cache nor populates the Nexus cache. Those are two separate operations.
 
-### Bước 6: Khôi phục và xác minh sau sự cố
+### Step 6: Recover and Verify Post-Incident
 
-Sau khi upstream hoạt động trở lại, kiểm tra DNS, TLS, xác thực và tải một artifact đã biết qua proxy. Nếu trước đó có kết quả 404 được negative cache, xem xét làm mới cache âm có mục tiêu theo hướng dẫn của phiên bản Nexus đang dùng. Chỉ thực hiện sau khi đã xác minh artifact tồn tại ở upstream.
+Once upstream returns, verify DNS, TLS, authentication, and download a known artifact through the proxy. If 404 responses were previously negatively cached, consider targeted invalidation of the negative cache per your Nexus version's instructions. Only do this after confirming the artifact exists upstream.
 
-Chạy lại pipeline lỗi trên worker sạch hoặc môi trường thử nghiệm có cache client rỗng, nhưng vẫn truy cập Nexus. Cách thử này cho biết proxy cache có đủ dữ liệu cho luồng build hay không. So sánh checksum hoặc digest với lockfile, metadata phát hành hoặc nguồn artifact đã được phê duyệt. Cuối cùng, ghi nhận artifact còn thiếu, nguyên nhân và hành động phòng ngừa.
+Re-run failing pipelines on a clean worker or test environment with an empty client cache while still pointing to Nexus. This verifies whether the proxy cache holds complete data for the build flow. Compare checksums or digests against lockfiles, release metadata, or approved artifact sources. Finally, document missing artifacts, root cause, and preventive actions.
 
-## 5. Những điểm cần kiểm tra theo định dạng repository
+## 5. Format-Specific Verification Points
 
 ### Maven
 
-Maven có thể cần nhiều thành phần hơn file JAR chính. Parent POM, dependency bắc cầu, BOM, Maven plugin, build extension và metadata đều có thể là yêu cầu riêng. Một POM đã cache nhưng một dependency hoặc plugin chưa cache vẫn khiến build thất bại.
+Maven often requires more than the primary JAR file. Parent POMs, transitive dependencies, BOMs, Maven plugins, build extensions, and metadata can all generate separate requests. A cached POM paired with an uncached dependency or plugin still breaks the build.
 
-Với release, ưu tiên phiên bản bất biến và tọa độ rõ ràng. Với snapshot, metadata có thể thay đổi theo thời gian và cần được cập nhật; do đó snapshot khó dự đoán hơn trong thời gian upstream mất kết nối. Khi thiết kế quy trình phát hành quan trọng, nên hạn chế phụ thuộc vào snapshot bên ngoài.
+For releases, prefer immutable versions and explicit coordinates. For snapshots, metadata can change over time and require refreshing; snapshots are therefore less predictable during upstream outages. When designing critical release flows, minimize reliance on external snapshots.
 
-Lệnh sau chỉ yêu cầu Maven sử dụng local repository trên máy đang chạy:
+The following command only tells Maven to use the local repository on the current host:
 
 ```bash
 mvn -o -f pom.xml verify
 ```
 
-Lệnh này không kiểm tra proxy cache của Nexus. Nếu local repository thiếu plugin, POM hoặc dependency, build vẫn thất bại. Ngược lại, khi cần kiểm chứng Nexus, hãy dùng một local repository Maven mới trong môi trường thử nghiệm và cấu hình Maven truy cập group URL nội bộ. Khi upstream bị cô lập có kiểm soát, build thành công cho thấy các yêu cầu của lần build đó đã được đáp ứng từ Nexus hoặc hosted repository.
+This command does not test Nexus's proxy cache. If the local repository lacks a plugin, POM, or dependency, the build still fails. Conversely, to validate Nexus, use a fresh local Maven repository in a test environment configured to point at the internal group URL. When upstream is isolated in a controlled manner, a passing build proves the build's requirements were satisfied by Nexus or hosted repositories.
 
 ### npm
 
-Lockfile giúp cố định phiên bản và thường ghi lại thông tin cần thiết để lấy package, nhưng không tự mang nội dung tarball vào máy build. Metadata package và tarball là những nội dung riêng; cache được metadata không chứng minh tarball đã có trong Nexus.
+Lockfiles pin versions and typically record what is needed to fetch packages, yet do not bundle tarball contents onto build machines. Package metadata and tarballs are separate payloads; cached metadata does not prove tarballs exist in Nexus.
 
-Lệnh `npm ci --offline` dùng cache của npm trên máy chạy lệnh. Nó không yêu cầu Nexus proxy trả artifact từ cache. Một worker CI mới với npm cache rỗng có thể thất bại dù worker trước đó đã cài package thành công.
+Running `npm ci --offline` uses the npm cache on the machine executing the command. It does not ask the Nexus proxy to serve artifacts from cache. A new CI worker with an empty npm cache can fail even when an earlier worker installed packages successfully.
 
-Để kiểm chứng khả năng phục vụ của Nexus, chạy `npm ci` trên worker sạch với registry được cấu hình về Nexus group. Kiểm tra log request để xác nhận tarball được lấy từ Nexus. Dùng lockfile được quản lý trong mã nguồn và kiểm tra integrity; không thay package hoặc phiên bản trong lúc ứng phó sự cố nếu chưa có quy trình phê duyệt.
+To verify Nexus availability, run `npm ci` on a clean worker with its registry pointed to the Nexus group. Check request logs to confirm tarballs came from Nexus. Use source-controlled lockfiles and verify integrity; never swap packages or versions mid-incident without an approval process.
 
-### Docker registry
+### Docker Registry
 
-Docker pull có thể cần manifest, manifest theo kiến trúc và nhiều layer blob. Một image tag đã được truy cập trước đây chưa chắc đã có đủ dữ liệu cho kiến trúc khác hoặc digest khác. Một node có image local cũng không chứng minh các node còn lại có image đó.
+A Docker pull can require manifests, architecture-specific manifests, and multiple layer blobs. An image tag accessed previously may not contain all data needed for another architecture or digest. One node holding a local image does not prove other nodes have it.
 
-Nên pin image phát hành bằng digest khi yêu cầu khả năng tái lập. Trước khi mở rộng node hoặc triển khai workload quan trọng, kiểm tra image có trên từng node hoặc kiểm tra khả năng pull qua Docker proxy của Nexus. Khi cần chạy tạm bằng image đã có, hãy xác minh đúng repository và digest trên node đó; không dựa vào tag có thể trỏ sang nội dung khác sau này.
+Pin release images by digest when reproducibility is required. Before scaling out nodes or deploying critical workloads, check image presence on each node or verify pull capability through Nexus's Docker proxy. When temporarily running with an existing image, confirm the exact repository and digest on that node; never rely on a mutable tag that might point to different content later.
 
-## 6. Thiết kế để chịu được cache miss
+## 6. Designing for Cache-Miss Resilience
 
-### Lập danh mục dependency thiết yếu
+### Maintain an Inventory of Essential Dependencies
 
-Xác định các luồng build, phát hành và runtime quan trọng, sau đó lập danh sách đầy đủ dependency của chúng. Danh sách nên bao gồm plugin và công cụ build, package bắc cầu, image nền, image theo kiến trúc, file metadata và artifact do nội bộ phát hành. Lưu lockfile, tọa độ, phiên bản và digest ở nơi có kiểm soát phiên bản.
+Identify critical build, release, and runtime flows, then compile a complete list of their dependencies. Include build plugins and tools, transitive packages, base images, architecture-specific images, metadata files, and internally published artifacts. Store lockfiles, coordinates, versions, and digests under version control.
 
-Danh mục này giúp đội vận hành biết cần chuẩn bị những gì trước một đợt bảo trì upstream hoặc một sự cố diện rộng. Chỉ ghi tên dependency trực tiếp sẽ bỏ sót các thành phần được tải gián tiếp trong quá trình build.
+This inventory tells operations what must be prepared ahead of upstream maintenance or a wide-scale outage. Listing only direct dependencies misses components fetched indirectly during builds.
 
-### Làm nóng cache bằng luồng build đại diện
+### Warm Caches Using Representative Build Flows
 
-Tạo job định kỳ truy cập các dependency thiết yếu thông qua Nexus group URL. Job cần chạy những luồng build đại diện và các nền tảng Docker thực sự được sử dụng. Một script chỉ tải một vài artifact phổ biến không đủ để chứng minh cache đã hoàn chỉnh.
+Create scheduled jobs that exercise essential dependencies via Nexus group URLs. Jobs should run representative build flows and the actual Docker platforms in use. A script pulling a handful of popular artifacts is insufficient to prove a cache is complete.
 
-Định kỳ kiểm chứng trên worker sạch, có cache client rỗng. Trong môi trường thử nghiệm, chặn có kiểm soát đường truy cập từ Nexus đến upstream nhưng vẫn cho phép client truy cập Nexus. Nếu build thất bại, bổ sung dependency còn thiếu và chạy lại bài kiểm chứng. Không thực hiện thử nghiệm chặn mạng này trên môi trường sản xuất đang phục vụ người dùng.
+Periodically verify on clean workers with empty client caches. In a test environment, block traffic from Nexus to upstream in a controlled manner while keeping client access to Nexus open. If builds fail, add the missing dependencies and rerun the verification. Never perform this network-blocking test in a live production environment serving users.
 
-### Lưu trữ artifact nội bộ quan trọng
+### Store Critical Internal Artifacts
 
-Với artifact do tổ chức tạo ra hoặc cần cho phát hành khẩn cấp, hãy lưu phiên bản đã được phê duyệt trong hosted repository. Xác minh checksum hoặc digest và duy trì bản sao lưu theo chính sách. Proxy cache giúp tăng khả năng sẵn sàng cho nội dung bên ngoài đã được truy cập; nó không thay thế kho lưu trữ có chủ đích cho artifact quan trọng.
+For organization-created artifacts or items required for emergency releases, store approved versions in hosted repositories. Verify checksums or digests and maintain backups per policy. Proxy caches improve availability for accessed external content; they do not replace intentional storage for critical artifacts.
 
-Đối với dependency bên ngoài không thể tái tạo hoặc có yêu cầu pháp lý, bảo mật hay vận hành đặc biệt, cân nhắc lưu một bản đã được phê duyệt trong kho nội bộ. Quy trình nhập phải giữ lại nguồn, phiên bản, checksum/digest và kết quả kiểm tra bảo mật.
+For external dependencies that cannot be reproduced or carry special legal, security, or operational mandates, consider importing an approved copy into an internal repository. Ingestion procedures must preserve provenance, version, checksum/digest, and security scan results.
 
-### Chuẩn bị dự phòng upstream có kiểm soát
+### Prepare Controlled Upstream Fallbacks
 
-Nếu upstream là điểm lỗi đơn, đánh giá endpoint dự phòng, mirror chính thức hoặc lớp load balancer có health check. Xác minh rằng endpoint thay thế cung cấp cùng nội dung, metadata, quyền truy cập và chính sách TLS. Kiểm tra cách Nexus xử lý timeout, lỗi kết nối và chuyển đổi endpoint trên đúng phiên bản đang chạy.
+If an upstream represents a single point of failure, evaluate standby endpoints, official mirrors, or a health-checked load-balancer layer. Verify that the alternate endpoint delivers identical content, metadata, access controls, and TLS policies. Check how Nexus handles timeouts, connection errors, and endpoint switching on your exact version.
 
-Không coi việc thêm hai proxy repository vào một group là bằng chứng tự động có failover. Group giải quyết việc hợp nhất repository; hành vi khi một thành viên lỗi còn phụ thuộc cấu hình và cách Nexus xử lý request. Hãy thử tình huống lỗi thật trong môi trường staging trước khi dựa vào cấu hình đó trong production.
+Never assume adding two proxy repositories into one group constitutes verified failover. Groups handle repository aggregation; behavior when one member fails depends on configuration and how Nexus processes requests. Test real failure cases in staging before relying on that configuration in production.
 
-### Theo dõi cache và upstream
+### Monitor Caches and Upstreams
 
-Theo dõi tỷ lệ request thành công/thất bại, độ trễ, timeout, lỗi xác thực, lỗi TLS và lỗi truy cập upstream. Kết hợp log Nexus với log CI để xác định artifact nào thường xuyên gây cache miss. Đặt cảnh báo cho upstream quan trọng và theo dõi dung lượng lưu trữ, tác vụ cleanup cũng như các thay đổi cấu hình repository.
+Track request success/failure rates, latency, timeouts, authentication failures, TLS errors, and upstream access errors. Correlate Nexus logs with CI logs to spot artifacts frequently triggering cache misses. Alert on critical upstreams and monitor storage capacity, cleanup tasks, and repository configuration changes.
 
-Các thiết lập tuổi tối đa của component và metadata điều khiển thời điểm kiểm tra lại nội dung từ xa; chúng không phải cam kết rằng mọi artifact sẽ luôn được giữ trong cache. Xem xét riêng chính sách cleanup, retention và dung lượng đĩa. Không tăng thời gian cache một cách tùy tiện để che giấu sự cố cập nhật, vì metadata cũ có thể dẫn đến kết quả build không mong muốn.
+Settings for maximum component age and metadata age govern when remote content is rechecked; they are not guarantees that every artifact stays in cache forever. Review cleanup policies, retention, and disk capacity separately. Never arbitrarily inflate cache lifetimes to mask update issues, as stale metadata can produce unintended build outcomes.
 
-## 7. Những thao tác dễ làm sự cố nặng hơn
+## 7. Actions That Often Worsen Outages
 
-- Xóa hoặc làm sạch toàn bộ proxy cache khi upstream đang lỗi, khiến các request tiếp theo trở thành cache miss.
-- Cho rằng build thành công trên worker cũ chứng minh worker mới cũng build được.
-- Chỉ kiểm tra artifact chính mà bỏ qua parent POM, plugin, tarball, metadata hoặc Docker layer.
-- Dùng `--offline` hoặc chế độ offline của Maven/npm rồi kết luận Nexus đã có đủ cache.
-- Chuyển sang registry công cộng không được phê duyệt hoặc thay đổi repository URL mà không lưu vết.
-- Dùng tag Docker có thể thay đổi khi quy trình yêu cầu nội dung bất biến; bỏ qua digest và kiến trúc image.
-- Xem việc thêm proxy member vào group như cơ chế dự phòng đã được xác minh.
-- Tắt kiểm tra TLS, bỏ qua checksum hoặc chấp nhận artifact không rõ nguồn chỉ để làm build chạy lại.
+- Clearing or purging the entire proxy cache while upstream is down, turning subsequent requests into cache misses.
+- Assuming a passing build on an older worker proves new workers can build too.
+- Checking only the primary artifact while ignoring parent POMs, plugins, tarballs, metadata, or Docker layers.
+- Running `--offline` or Maven/npm offline mode and concluding Nexus holds a sufficient cache.
+- Switching to unapproved public registries or changing repository URLs without an audit trail.
+- Relying on mutable Docker tags when workflows require immutable content; overlooking digests and image architectures.
+- Treating adding proxy members to a group as a verified failover mechanism.
+- Disabling TLS verification, skipping checksums, or accepting unverified artifacts just to make a build pass again.
 
-## 8. Diễn tập và tiêu chí sẵn sàng
+## 8. Drills and Readiness Criteria
 
-Một bài diễn tập phù hợp nên mô phỏng upstream ngừng truy cập trong môi trường staging, với một tập dependency đã biết gồm cả artifact có cache và artifact chưa cache. Chạy thử trên worker có cache cục bộ và worker sạch để quan sát khác biệt. Ghi lại artifact nào vẫn tải được, artifact nào thất bại, response của Nexus, log liên quan và thời gian cần để chuyển sang nguồn thay thế.
+A proper drill simulates an unreachable upstream in staging using a known dependency set covering both cached and uncached artifacts. Test on both a locally cached worker and a clean worker to observe the difference. Record which artifacts remain downloadable, which fail, Nexus responses, relevant logs, and the time needed to switch to an alternate source.
 
-Hệ thống chỉ nên được xem là sẵn sàng cho kịch bản mất upstream khi đội vận hành có thể trả lời rõ các câu hỏi sau:
+A system should only be deemed ready for an upstream outage scenario when operations can clearly answer:
 
-- Những pipeline và workload nào phải tiếp tục hoạt động trong thời gian upstream gián đoạn?
-- Dependency đầy đủ của chúng đã được liệt kê và kiểm chứng trên worker sạch chưa?
-- Artifact quan trọng nào đã được lưu trong hosted repository hoặc kho dự phòng?
-- Có thể phân biệt cache hit, cache miss, lỗi quyền và lỗi kết nối từ log hay không?
-- Nguồn thay thế có cùng nội dung và được kiểm soát bằng checksum hoặc digest không?
-- Ai có quyền chuyển endpoint, thay đổi group hoặc làm mới negative cache, và cách hoàn tác là gì?
-- Sau khi upstream phục hồi, quy trình xác minh và chạy lại pipeline được thực hiện như thế nào?
+- Which pipelines and workloads must stay operational during an upstream outage?
+- Have their complete dependencies been inventoried and verified on a clean worker?
+- Which critical artifacts are stored in hosted repositories or standby repositories?
+- Can logs distinguish cache hits, cache misses, permission errors, and connection errors?
+- Do alternate sources hold identical content verified by checksum or digest?
+- Who holds authority to switch endpoints, modify groups, or invalidate negative caches, and what is the rollback path?
+- Once upstream recovers, how are verification and pipeline reruns executed?
 
-Diễn tập định kỳ giúp phát hiện khoảng trống trước khi xảy ra sự cố thật. Sau mỗi lần diễn tập hoặc gián đoạn thực tế, cập nhật danh mục dependency, job làm nóng cache, cấu hình repository và runbook theo những gì đã quan sát được. Khả năng chịu lỗi của Nexus phụ thuộc vào việc tổ chức biết chính xác artifact nào đã sẵn sàng, artifact nào còn phụ thuộc upstream và cách cung cấp nguồn thay thế có thể kiểm chứng.
+Regular drills expose gaps before real outages occur. After each drill or actual incident, update the dependency inventory, cache-warming jobs, repository configs, and runbooks with observed lessons. Nexus resilience depends on knowing precisely which artifacts are already available, which still depend on upstream, and how to provide verifiable alternate sources.

@@ -1,34 +1,34 @@
-# Xử lý request-response với Mono và fire-and-forget với Mono<Void>
+# Handling Request-Response with Mono and Fire-and-Forget with Mono<Void>
 
-Trong Spring Messaging cho RSocket, kiểu reactive mà một method @MessageMapping trả về thể hiện kết quả mà handler tạo ra. Với request-response, handler thường trả Mono<T> để phát đúng một đối tượng phản hồi. Với fire-and-forget, handler trả Mono<Void> để biểu diễn quá trình xử lý bất đồng bộ mà không tạo payload phản hồi.
+In Spring Messaging for RSocket, the reactive type returned by an @MessageMapping method represents the result produced by the handler. For request-response, the handler typically returns Mono<T> to emit exactly one response object. For fire-and-forget, the handler returns Mono<Void> to represent asynchronous processing without producing a response payload.
 
-Hai kiểu này nhìn gần giống nhau vì đều dùng Mono, nhưng semantics giao thức khác nhau. Request-response cho requester nhận kết quả hoặc lỗi của tương tác. Fire-and-forget chỉ gửi một request một chiều; requester không nhận response payload để xác nhận nghiệp vụ đã hoàn tất. Bài học này hướng dẫn triển khai cả hai phía bằng Spring Boot, @MessageMapping và RSocketRequester.
+These two types look similar because both use Mono, but their protocol semantics differ. Request-response lets the requester receive the result or error of the interaction. Fire-and-forget sends only a one-way request; the requester receives no response payload confirming that business processing completed. This lesson walks through implementing both sides using Spring Boot, @MessageMapping, and RSocketRequester.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích cách Spring ánh xạ route RSocket tới method @MessageMapping.
-- Viết handler request-response trả Mono<T>.
-- Viết handler fire-and-forget trả Mono<Void>.
-- Gọi request-response bằng RSocketRequester.retrieveMono(...).
-- Gửi fire-and-forget bằng RSocketRequester.send().
-- Xử lý validation, kết quả rỗng, lỗi và timeout.
-- Phân biệt hoàn tất thao tác gửi với xác nhận nghiệp vụ phía server.
-- Thiết kế idempotency, kiểm thử và quan sát cho tương tác một chiều.
+- Explain how Spring maps an RSocket route to an @MessageMapping method.
+- Write a request-response handler returning Mono<T>.
+- Write a fire-and-forget handler returning Mono<Void>.
+- Invoke request-response with RSocketRequester.retrieveMono(...).
+- Send fire-and-forget with RSocketRequester.send().
+- Handle validation, empty results, errors, and timeouts.
+- Distinguish completion of the send operation from server-side business acknowledgement.
+- Design idempotency, testing, and observability for one-way interactions.
 
-## 1. Spring ánh xạ request tới handler như thế nào?
+## 1. How Does Spring Map Requests to Handlers?
 
-Client gửi request RSocket kèm routing metadata. Spring dùng route để tìm method được đánh dấu bằng @MessageMapping. Frame interaction type quyết định cách request được thực hiện; chữ ký method cho Spring biết handler sẽ phát kết quả theo dạng nào.
+The client sends an RSocket request with routing metadata. Spring uses the route to find the method annotated with @MessageMapping. The frame interaction type determines how the request is executed; the method signature tells Spring how the handler will emit results.
 
-| Interaction | Handler phía server | API phía client | Kết quả protocol |
+| Interaction | Server-side handler | Client-side API | Protocol outcome |
 |---|---|---|---|
-| Request-response | Mono<T> | retrieveMono(T.class) | Một response payload |
-| Fire-and-forget | Mono<Void> | send() | Không có response payload |
-| Request-stream | Flux<T> | retrieveFlux(T.class) | Nhiều response payload |
-| Request-channel | Flux<T> đầu vào và/hoặc đầu ra | requestChannel(...) | Trao đổi chuỗi payload |
+| Request-response | Mono<T> | retrieveMono(T.class) | One response payload |
+| Fire-and-forget | Mono<Void> | send() | No response payload |
+| Request-stream | Flux<T> | retrieveFlux(T.class) | Multiple response payloads |
+| Request-channel | Flux<T> input and/or output | requestChannel(...) | Exchange of payload streams |
 
-@MessageMapping gắn route với method. Ví dụ route devices.status có thể xử lý truy vấn trạng thái, còn route devices.events tiếp nhận sự kiện một chiều.
+@MessageMapping binds a route to a method. For example, the route devices.status can handle status queries, while the route devices.events accepts one-way events.
 
 ~~~mermaid
 flowchart LR
@@ -39,15 +39,15 @@ flowchart LR
     RR --> RESP[Response payload]
     RESP --> C
     TYPE -->|REQUEST_FNF| FNF[Handler Mono<Void>]
-    FNF --> DONE[Hoàn tất xử lý phía server]
-    DONE -. không có response payload .-> C
+    FNF --> DONE[Server-side processing completes]
+    DONE -. no response payload .-> C
 ~~~
 
-Điểm cần nhớ: Mono<T> và Mono<Void> đều mô tả một kết quả reactive có thể hoàn tất bất đồng bộ. Nhưng chỉ Mono<T> phát ra một giá trị để tạo response payload. Mono<Void> hoàn tất mà không phát giá trị.
+Key point to remember: both Mono<T> and Mono<Void> describe a reactive result that can complete asynchronously. However, only Mono<T> emits a value to create a response payload. Mono<Void> completes without emitting a value.
 
-## 2. Tạo DTO cho request và response
+## 2. Creating DTOs for Requests and Responses
 
-Dùng DTO rõ ràng giúp client và server thống nhất schema. Ví dụ một client hỏi trạng thái thiết bị bằng deviceId và nhận về trạng thái hiện tại:
+Using clear DTOs helps client and server agree on a schema. For example, a client queries device status by deviceId and receives the current status:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -63,7 +63,7 @@ public record DeviceStatus(
 ) {}
 ~~~
 
-Với sự kiện một chiều, nên có event ID để hỗ trợ deduplication khi producer phải gửi lại sau sự cố:
+For one-way events, include an event ID to support deduplication when the producer has to resend after a failure:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -76,13 +76,13 @@ public record DeviceEvent(
 ) {}
 ~~~
 
-eventId là định danh nghiệp vụ do ứng dụng tạo. Nó không phải RSocket stream ID. Stream ID thuộc phạm vi connection; event ID cần ổn định qua các lần retry hoặc gửi lại để consumer nhận ra một sự kiện đã được xử lý.
+eventId is an application-generated business identifier. It is not an RSocket stream ID. A stream ID is scoped to a connection; an event ID must remain stable across retries or resends so the consumer can recognize an event that has already been processed.
 
-## 3. Request-response: handler trả Mono<T>
+## 3. Request-response: Handler Returns Mono<T>
 
-Request-response phù hợp khi requester cần nhận một kết quả từ server. Handler trả Mono<T> để phát một response object sau khi công việc bất đồng bộ hoàn tất.
+Request-response fits when the requester needs to receive a result from the server. The handler returns Mono<T> to emit a response object after asynchronous work completes.
 
-Ví dụ service:
+Example service:
 
 ~~~java
 public interface DeviceStatusService {
@@ -90,7 +90,7 @@ public interface DeviceStatusService {
 }
 ~~~
 
-Handler Spring:
+Spring handler:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -119,21 +119,21 @@ public class DeviceStatusController {
 }
 ~~~
 
-Handler không chặn thread để truy vấn database. Nó trả publisher từ service; Spring subscribe và chuyển giá trị phát ra thành response payload. Khi publisher phát lỗi, request-response có thể kết thúc bằng lỗi để requester xử lý.
+The handler does not block a thread to query the database. It returns the publisher from the service; Spring subscribes and converts the emitted value into a response payload. When the publisher emits an error, request-response can terminate with an error for the requester to handle.
 
-### Vì sao cần xác định trường hợp không tìm thấy?
+### Why Should the Not-Found Case Be Explicitly Defined?
 
-Một request-response được thiết kế để trả một response payload. Nếu service có thể trả Mono.empty(), cần quyết định rõ API muốn biểu diễn trường hợp đó như thế nào:
+A request-response interaction is designed to return a response payload. If the service can return Mono.empty(), decide clearly how the API should represent that case:
 
-- Trả một DTO có trạng thái NOT_FOUND nếu đây là kết quả nghiệp vụ bình thường.
-- Phát lỗi miền như DeviceNotFoundException nếu requester cần xử lý nhánh lỗi.
-- Không để Mono.empty() vô tình trở thành một hợp đồng mơ hồ mà client không biết nên diễn giải ra sao.
+- Return a DTO with status NOT_FOUND if that is a normal business outcome.
+- Emit a domain error such as DeviceNotFoundException if the requester should handle an error branch.
+- Do not let Mono.empty() accidentally become an ambiguous contract that the client does not know how to interpret.
 
-Ví dụ khác là trả DTO bao gồm found, data và message, để mọi kết quả nghiệp vụ vẫn có cùng schema.
+Another option is returning a DTO containing found, data, and message fields so every business outcome shares the same schema.
 
-## 4. Gọi request-response bằng RSocketRequester
+## 4. Calling Request-response with RSocketRequester
 
-RSocketRequester là API Spring cấp cao để gửi request. route(...) chọn route; data(...) cung cấp payload; retrieveMono(...) khai báo kiểu response mà client muốn nhận.
+RSocketRequester is Spring's high-level API for sending requests. route(...) selects the route; data(...) supplies the payload; retrieveMono(...) declares the response type the client wants to receive.
 
 ~~~java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -161,13 +161,13 @@ public class DeviceStatusClient {
 }
 ~~~
 
-retrieveMono(DeviceStatus.class) giải mã response payload thành DeviceStatus. timeout(...) giới hạn thời gian client chờ kết quả ở tầng ứng dụng; timeout này không tự chứng minh server chưa xử lý request. Nếu timeout xảy ra sau khi server đã thực hiện side effect, retry có thể lặp lại thao tác.
+retrieveMono(DeviceStatus.class) decodes the response payload into DeviceStatus. timeout(...) bounds how long the client waits for the result at the application level; this timeout does not prove the server did not process the request. If a timeout occurs after the server has already performed a side effect, retrying may duplicate the operation.
 
-Có thể dùng onErrorResume để chuyển một lỗi kỹ thuật thành fallback có chủ đích, hoặc onErrorMap để chuẩn hóa exception. Tránh biến mọi lỗi thành dữ liệu mặc định vì điều đó có thể che giấu sự cố kết nối hoặc lỗi server.
+You can use onErrorResume to turn a technical error into an intentional fallback, or onErrorMap to standardize exceptions. Avoid turning every error into default data because that can mask connection issues or server errors.
 
-### Cấu hình requester trong Spring Boot
+### Configuring Requester in Spring Boot
 
-Có thể tạo requester từ builder được Spring Boot cấu hình:
+A requester can be created from the builder configured by Spring Boot:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -186,13 +186,13 @@ public class RSocketClientConfiguration {
 }
 ~~~
 
-Ứng dụng có thể inject bean này vào client service. Trong môi trường thật, endpoint, transport, authentication và TLS cần được cấu hình theo profile triển khai. Không tạo một requester mới cho từng message nếu có thể tái sử dụng connection lâu dài.
+The application can inject this bean into client services. In a real environment, endpoints, transport, authentication, and TLS should be configured per deployment profile. Do not create a new requester for every message when a long-lived connection can be reused.
 
-## 5. Fire-and-forget: handler trả Mono<Void>
+## 5. Fire-and-forget: Handler Returns Mono<Void>
 
-Fire-and-forget phù hợp khi client gửi một sự kiện hoặc thông điệp mà không cần response payload. Handler có thể thực hiện công việc bất đồng bộ như ghi event, đẩy vào queue hoặc cập nhật một bộ xử lý phía server.
+Fire-and-forget fits when the client sends an event or message without needing a response payload. The handler can perform asynchronous work such as persisting an event, pushing to a queue, or updating a server-side processor.
 
-Ví dụ service:
+Example service:
 
 ~~~java
 public interface DeviceEventService {
@@ -200,7 +200,7 @@ public interface DeviceEventService {
 }
 ~~~
 
-Handler Spring:
+Spring handler:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -227,7 +227,7 @@ public class DeviceEventController {
 }
 ~~~
 
-Mono<Void> biểu diễn quá trình xử lý của handler. Nếu service trả về Mono<EventRecord> sau khi lưu, có thể dùng then() để bỏ giá trị record và chỉ giữ tín hiệu hoàn tất:
+Mono<Void> represents the handler's processing. If the service returns Mono<EventRecord> after saving, then() can be used to discard the record value and keep only the completion signal:
 
 ~~~java
 @MessageMapping("devices.events")
@@ -236,17 +236,17 @@ public Mono<Void> receive(@Payload DeviceEvent event) {
 }
 ~~~
 
-Không trả Mono<EventRecord> nếu route này được gọi bằng fire-and-forget và ứng dụng không có ý định gửi response. Request FNF không có response payload; Mono<Void> làm rõ điều đó trong chữ ký method.
+Do not return Mono<EventRecord> if this route is called with fire-and-forget and the application does not intend to send a response. An FNF request has no response payload; Mono<Void> makes that clear in the method signature.
 
-### Vì sao không dùng void?
+### Why Not Use void?
 
-Một method Java trả void có thể thực hiện xử lý đồng bộ, nhưng không mô tả được một tác vụ reactive chưa hoàn tất. Mono<Void> cho phép Spring theo dõi vòng đời xử lý bất đồng bộ, nối tiếp thao tác database hoặc queue, và truyền tín hiệu complete/error trong pipeline phía server.
+A Java method returning void can perform synchronous work, but it cannot describe an incomplete reactive task. Mono<Void> allows Spring to track the asynchronous processing lifecycle, chain database or queue operations, and propagate complete/error signals in the server-side pipeline.
 
-Không tự gọi subscribe() trong handler. Hãy trả Mono<Void> cho Spring để framework quản lý subscription và vòng đời của request.
+Do not call subscribe() yourself inside the handler. Return Mono<Void> to Spring so the framework manages the subscription and request lifecycle.
 
-## 6. Gửi fire-and-forget bằng RSocketRequester.send()
+## 6. Sending Fire-and-forget with RSocketRequester.send()
 
-Ở phía client, dùng send() khi không cần response payload:
+On the client side, use send() when no response payload is needed:
 
 ~~~java
 public class DeviceEventClient {
@@ -266,35 +266,35 @@ public class DeviceEventClient {
 }
 ~~~
 
-send() trả Mono<Void> vì client không nhận response object. Khi publisher hoàn tất, thao tác gửi ở phía requester đã hoàn tất theo semantics của API. Điều đó không xác nhận service phía server đã commit database hoặc hoàn thành side effect.
+send() returns Mono<Void> because the client receives no response object. When the publisher completes, the send operation on the requester side has completed per the API's semantics. It does not confirm that the server-side service committed to the database or finished side effects.
 
-Phân biệt ba mốc:
+Distinguish three milestones:
 
-| Mốc | Có thể biết từ client FNF? |
+| Milestone | Knowable from FNF client? |
 |---|---|
-| Client đã gọi API và thao tác gửi hoàn tất | Có, theo tín hiệu của send() |
-| Server đã nhận và dispatch request | Không có response nghiệp vụ để client xác nhận |
-| Server đã hoàn tất xử lý và commit dữ liệu | Không thể suy ra từ completion của send() |
+| Client called the API and send completed | Yes, via the signal from send() |
+| Server received and dispatched the request | No business response for the client to verify |
+| Server completed processing and committed data | Cannot be inferred from send() completion |
 
-Nếu client cần biết server đã tiếp nhận hoặc xử lý thành công, hãy dùng request-response với một acknowledgement DTO hoặc xây dựng một kênh xác nhận riêng.
+If the client needs to know whether the server accepted or succeeded in processing, use request-response with an acknowledgement DTO or build a separate confirmation channel.
 
-## 7. So sánh hai chữ ký Mono
+## 7. Comparing the Two Mono Signatures
 
-| Tiêu chí | Request-response | Fire-and-forget |
+| Criterion | Request-response | Fire-and-forget |
 |---|---|---|
-| Chữ ký handler | Mono<Response> | Mono<Void> |
+| Handler signature | Mono<Response> | Mono<Void> |
 | Client API | retrieveMono(Response.class) | send() |
-| Có response payload | Có, một payload | Không |
-| Client nhận lỗi request từ server | Có thể nhận error signal | Không có response channel để trả lỗi nghiệp vụ |
-| Mục đích | Truy vấn hoặc command cần kết quả | Event/command một chiều |
-| Có thể chờ xử lý bất đồng bộ ở server | Có | Có ở phía server, nhưng client không chờ ACK nghiệp vụ |
-| Retry | Cần xem xét idempotency và trạng thái kết quả | Cần event ID/deduplication vì không biết chắc server đã xử lý tới đâu |
+| Has response payload | Yes, one payload | No |
+| Client receives request error from server | Can receive error signal | No response channel to return business errors |
+| Purpose | Query or command requiring a result | One-way event/command |
+| Can await async processing on server | Yes | Yes on server side, but client does not wait for business ACK |
+| Retry | Requires considering idempotency and result state | Requires event ID/deduplication since server progress is unknown |
 
-Đừng chọn interaction model chỉ vì muốn dùng một method trả Mono. Hãy bắt đầu từ câu hỏi: client có cần một kết quả từ server hay chỉ cần gửi một thông điệp một chiều?
+Do not pick an interaction model just because you want a method returning Mono. Start by asking: does the client need a result from the server, or does it only need to send a one-way message?
 
-## 8. Xử lý lỗi trong request-response
+## 8. Error Handling in Request-response
 
-Với request-response, lỗi từ handler có thể được truyền về requester dưới dạng error signal. Nên phân loại lỗi miền và lỗi kỹ thuật:
+With request-response, errors from the handler can be propagated to the requester as error signals. Classify domain errors and technical errors:
 
 ~~~java
 @MessageMapping("devices.status")
@@ -307,7 +307,7 @@ public Mono<DeviceStatus> status(@Payload DeviceStatusQuery query) {
 }
 ~~~
 
-Ở phía client:
+On the client side:
 
 ~~~java
 public Mono<DeviceStatus> findStatus(String deviceId) {
@@ -321,11 +321,11 @@ public Mono<DeviceStatus> findStatus(String deviceId) {
 }
 ~~~
 
-Không nên gửi stack trace, SQL hoặc thông tin nội bộ trong error message. Dùng error code hoặc kiểu lỗi miền ổn định để client quyết định hiển thị, retry hoặc yêu cầu người dùng thử lại.
+Do not send stack traces, SQL, or internal information in error messages. Use stable error codes or domain error types so the client can decide whether to display a message, retry, or ask the user to try again.
 
-## 9. Xử lý lỗi trong fire-and-forget
+## 9. Error Handling in Fire-and-forget
 
-Vì FNF không có response payload, lỗi xử lý phía server không thể trở thành một response lỗi nghiệp vụ gửi về requester qua chính tương tác đó. Handler vẫn nên xử lý error signal ở server để log, tăng metric hoặc chuyển event vào dead-letter queue:
+Because FNF has no response payload, server-side processing errors cannot become a business error response sent back to the requester through that same interaction. The handler should still handle the error signal on the server to log, increment metrics, or move the event to a dead-letter queue:
 
 ~~~java
 @MessageMapping("devices.events")
@@ -336,9 +336,9 @@ public Mono<Void> receive(@Payload DeviceEvent event) {
 }
 ~~~
 
-doOnError chỉ quan sát lỗi, không biến lỗi thành thành công. Nếu ứng dụng chủ động dùng onErrorResume để ghi dead-letter rồi hoàn tất, cần bảo đảm thao tác ghi dead-letter thực sự hoàn tất và metric phản ánh kết quả đó.
+doOnError only observes the error; it does not turn an error into success. If the application intentionally uses onErrorResume to write a dead-letter entry and then complete, ensure the dead-letter write actually completes and metrics reflect that outcome.
 
-Ở phía client, send() vẫn có thể phát lỗi nếu request không thể được gửi do connection, serialization hoặc điều kiện protocol. Hãy xử lý các lỗi gửi này:
+On the client side, send() can still emit an error if the request cannot be sent due to connection, serialization, or protocol conditions. Handle these send errors:
 
 ~~~java
 public Mono<Void> publish(DeviceEvent event) {
@@ -350,22 +350,22 @@ public Mono<Void> publish(DeviceEvent event) {
 }
 ~~~
 
-Lỗi từ send() cho biết thao tác gửi gặp vấn đề; completion của send() cũng không phải acknowledgement rằng nghiệp vụ phía server đã hoàn tất.
+An error from send() indicates a problem with the send operation; completion of send() is likewise not an acknowledgement that server-side business processing finished.
 
-## 10. Retry, idempotency và độ tin cậy
+## 10. Retry, Idempotency, and Reliability
 
-Request-response có thể timeout dù server đã xử lý request. Fire-and-forget còn khó đối soát hơn vì không có response để cho biết request đã đi tới đâu. Retry mù quáng có thể tạo side effect trùng lặp ở cả hai mô hình.
+Request-response can time out even if the server already processed the request. Fire-and-forget is even harder to reconcile because there is no response indicating how far the request got. Blind retries can cause duplicate side effects in both models.
 
-Với event có thể gửi lại, nên thiết kế:
+For events that may be resent, design:
 
-1. **Event ID ổn định:** tạo ID một lần ở producer và giữ nguyên qua các lần gửi lại.
-2. **Deduplication phía nhận:** lưu ID đã xử lý hoặc dùng unique constraint để tránh áp dụng side effect lần thứ hai.
-3. **Idempotent handler:** cùng một event được xử lý nhiều lần vẫn cho ra trạng thái cuối như nhau.
-4. **Checkpoint rõ ràng:** chỉ đánh dấu event hoàn tất sau khi nghiệp vụ đã commit.
-5. **Retry có giới hạn:** exponential backoff, jitter và phân loại lỗi retryable/non-retryable.
-6. **Dead-letter queue:** giữ event không thể xử lý để điều tra hoặc phát lại có kiểm soát.
+1. **Stable event ID:** generate the ID once at the producer and keep it unchanged across resends.
+2. **Receiver-side deduplication:** store processed IDs or use unique constraints to avoid applying side effects a second time.
+3. **Idempotent handler:** processing the same event multiple times yields the same final state.
+4. **Clear checkpoints:** only mark an event complete after business work has committed.
+5. **Bounded retries:** exponential backoff, jitter, and classification of retryable vs. non-retryable errors.
+6. **Dead-letter queue:** retain unprocessable events for investigation or controlled replay.
 
-Ví dụ client retry một event có event ID cố định:
+Example of a client retrying an event with a fixed event ID:
 
 ~~~java
 public Mono<Void> publishWithRetry(DeviceEvent event) {
@@ -378,13 +378,13 @@ public Mono<Void> publishWithRetry(DeviceEvent event) {
 }
 ~~~
 
-Ví dụ này chỉ minh họa retry có giới hạn. Trước khi dùng, consumer phải hỗ trợ deduplication theo eventId; nếu không, retry có thể lưu hoặc thực hiện event nhiều lần. Không retry các lỗi serialization, validation hoặc từ chối cố định như thể chúng là lỗi mạng tạm thời.
+This example only illustrates bounded retries. Before using it, the consumer must support deduplication by eventId; otherwise, retries could store or execute the event multiple times. Do not retry serialization, validation, or permanent rejection errors as if they were transient network errors.
 
-## 11. Điều tiết tải khi gửi nhiều FNF
+## 11. Load Throttling When Sending Many FNF Requests
 
-FNF không tạo response stream và không dùng REQUEST_N để điều tiết payload phản hồi. Vì vậy, producer có thể phát nhiều request liên tiếp nếu không có giới hạn riêng. TCP flow control chỉ điều tiết byte trên transport; nó không thay thế queue giới hạn hay quota nghiệp vụ.
+FNF does not create a response stream and does not use REQUEST_N to regulate response payloads. Therefore, a producer can emit many consecutive requests if there is no separate limit. TCP flow control only regulates bytes on the transport; it does not replace bounded queues or business quotas.
 
-Khi gửi từ một Flux, có thể giới hạn concurrency:
+When sending from a Flux, concurrency can be bounded:
 
 ~~~java
 public Mono<Void> publishAll(Flux<DeviceEvent> events) {
@@ -394,27 +394,27 @@ public Mono<Void> publishAll(Flux<DeviceEvent> events) {
 }
 ~~~
 
-Giá trị 32 là ví dụ. Hãy điều chỉnh theo năng lực server, kích thước payload và giới hạn queue. Nếu cần giữ thứ tự event, dùng concatMap hoặc phân vùng theo device/key để xử lý tuần tự.
+The value 32 is an example. Adjust it based on server capacity, payload size, and queue limits. If event ordering must be preserved, use concatMap or partition by device/key for sequential processing.
 
-Khi hệ thống bật RSocket LEASE, requester còn phải tuân thủ quota request do peer cấp. Lease giới hạn số request được khởi tạo trong khoảng thời gian cho phép; nó không xác nhận rằng từng event đã được xử lý nghiệp vụ.
+When the system enables RSocket LEASE, the requester must also respect the request quota granted by the peer. A lease limits the number of requests initiated within an allowed time window; it does not confirm that each event has been processed at the business layer.
 
-## 12. Bảo mật và validation
+## 12. Security and Validation
 
-Cả request-response và FNF đều là request ứng dụng, nên phải áp dụng cùng nguyên tắc bảo mật:
+Both request-response and FNF are application requests, so the same security principles apply:
 
-- Xác thực peer ở transport hoặc tầng ứng dụng theo kiến trúc triển khai.
-- Phân quyền theo route và resource; không tin deviceId hoặc tenant ID chỉ vì client gửi trong payload.
-- Dùng @Valid và Bean Validation cho DTO đầu vào.
-- Giới hạn kích thước payload và số request mỗi connection.
-- Không ghi token, credential hoặc payload nhạy cảm vào log.
-- Dùng TLS khi dữ liệu cần bảo vệ trên đường truyền.
-- Giới hạn concurrency và queue để giảm nguy cơ event flood.
+- Authenticate peers at the transport or application layer per deployment architecture.
+- Authorize by route and resource; do not trust deviceId or tenant ID merely because the client sent them in the payload.
+- Use @Valid and Bean Validation for input DTOs.
+- Limit payload sizes and requests per connection.
+- Do not write tokens, credentials, or sensitive payloads to logs.
+- Use TLS when data needs protection in transit.
+- Bound concurrency and queues to mitigate event floods.
 
-Validation lỗi ở request-response có thể được chuyển thành error signal cho requester. Với FNF, server cần ghi nhận và xử lý lỗi ở phía nhận; client không nhận một response lỗi cho từng event.
+Validation errors in request-response can be converted into error signals for the requester. With FNF, the server must record and handle errors on the receiving side; the client does not receive an error response per event.
 
-## 13. Kiểm thử request-response
+## 13. Testing Request-response
 
-Có thể kiểm tra client nhận đúng một DTO và publisher hoàn tất:
+You can verify that the client receives exactly one DTO and the publisher completes:
 
 ~~~java
 StepVerifier.create(client.findStatus("sensor-17"))
@@ -423,68 +423,68 @@ StepVerifier.create(client.findStatus("sensor-17"))
         .verifyComplete();
 ~~~
 
-Nên có thêm các ca:
+Additional cases to include:
 
-- Route hợp lệ trả DTO đúng schema.
-- Device không tồn tại trả kết quả hoặc lỗi theo hợp đồng đã chọn.
-- Payload thiếu field bắt buộc bị validation từ chối.
-- Service lỗi được ánh xạ thành error signal phù hợp.
-- Timeout client được kích hoạt khi server phản hồi quá chậm.
-- Client và server dùng MIME type/codec tương thích.
+- Valid route returns a DTO matching the schema.
+- Non-existent device returns a result or error per the chosen contract.
+- Payload missing required fields is rejected by validation.
+- Service errors are mapped to appropriate error signals.
+- Client timeout triggers when the server responds too slowly.
+- Client and server use compatible MIME types/codecs.
 
-## 14. Kiểm thử fire-and-forget
+## 14. Testing Fire-and-forget
 
-Kiểm thử FNF cần xác minh hai phía riêng biệt. Phía client kiểm tra send() hoàn tất hoặc phát lỗi gửi. Phía server kiểm tra service thực sự nhận event và hoàn tất xử lý.
+Testing FNF requires verifying both sides separately. On the client side, verify that send() completes or emits a send error. On the server side, verify that the service actually receives the event and completes processing.
 
-Ví dụ kiểm tra thao tác gửi:
+Example of verifying the send operation:
 
 ~~~java
 StepVerifier.create(client.publish(event))
         .verifyComplete();
 ~~~
 
-Kiểm tra trên server nên chờ tín hiệu từ service hoặc một test sink/spy để xác nhận event được dispatch. Không dùng riêng completion của client.publish(event) làm bằng chứng rằng database phía server đã ghi xong.
+Server-side verification should await a signal from the service or a test sink/spy to confirm the event was dispatched. Do not use the completion of client.publish(event) alone as proof that the server-side database write has finished.
 
-Các ca kiểm thử nên có:
+Test cases to include:
 
-- Event hợp lệ được dispatch đúng route.
-- Event ID trùng được deduplicate theo chính sách.
-- Service phía server phát lỗi và metric/dead-letter được cập nhật.
-- Connection đóng trước khi gửi thì client nhận lỗi gửi phù hợp.
-- Burst event không làm queue vượt giới hạn.
-- Retry không tạo side effect trùng lặp.
+- Valid event is dispatched to the right route.
+- Duplicate event IDs are deduplicated according to policy.
+- Server-side service emits an error and metrics/dead-letter handling are updated.
+- If the connection closes before sending, the client receives an appropriate send error.
+- Event bursts do not cause queues to exceed bounds.
+- Retries do not produce duplicate side effects.
 
-## 15. Lỗi thường gặp
+## 15. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| Request-response client không nhận được DTO | Handler trả Mono<Void> hoặc route không đúng | Trả Mono<T> và kiểm tra route |
-| Client dùng send() nhưng mong response | Chọn FNF trong khi cần acknowledgement | Dùng retrieveMono() và DTO xác nhận |
-| FNF send hoàn tất nhưng database chưa có event | Send completion không phải business ACK; server có thể đang xử lý | Theo dõi metric phía nhận hoặc dùng request-response |
-| Handler FNF trả Mono<Event> | Chữ ký không thể hiện đúng semantics một chiều | Dùng Mono<Void> và then() nếu cần bỏ giá trị |
-| Handler gọi subscribe() nội bộ | Tách xử lý khỏi vòng đời request, lỗi khó quan sát | Trả publisher cho Spring |
-| Retry làm event xuất hiện nhiều lần | Không có idempotency/deduplication | Giữ event ID ổn định và deduplicate |
-| Request-response timeout nhưng server đã thực hiện side effect | Timeout không hủy chắc chắn nghiệp vụ đã chạy | Dùng idempotency key và kiểm tra trạng thái |
-| FNF handler lỗi nhưng client không thấy lỗi | FNF không có response channel | Log/metric/dead-letter ở server hoặc dùng ACK riêng |
+| Request-response client does not receive a DTO | Handler returns Mono<Void> or route is wrong | Return Mono<T> and check the route |
+| Client uses send() but expects a response | Chose FNF when acknowledgement is needed | Use retrieveMono() and an acknowledgement DTO |
+| FNF send completes but database lacks the event | Send completion is not a business ACK; server may still be processing | Monitor receiver metrics or use request-response |
+| FNF handler returns Mono<Event> | Signature does not reflect one-way semantics | Use Mono<Void> and then() if discarding a value is needed |
+| Handler calls subscribe() internally | Detaches processing from request lifecycle, making errors hard to observe | Return the publisher to Spring |
+| Retries cause events to appear multiple times | Missing idempotency/deduplication | Keep event ID stable and deduplicate |
+| Request-response times out but server already performed side effects | Timeout does not reliably cancel business execution | Use an idempotency key and check state |
+| FNF handler errors but client sees no error | FNF has no response channel | Log/metric/dead-letter on the server or use a separate ACK |
 
-## 16. Checklist trước khi đưa vào production
+## 16. Pre-Production Checklist
 
-- [ ] Route được đặt tên rõ và thống nhất giữa client/server.
-- [ ] Request-response handler trả Mono<T> với schema response ổn định.
-- [ ] Fire-and-forget handler trả Mono<Void> và không phát response object.
-- [ ] Client dùng retrieveMono() cho request-response và send() cho FNF.
-- [ ] Trường hợp không tìm thấy dữ liệu được định nghĩa rõ.
-- [ ] Timeout và retry phù hợp với tính idempotent của thao tác.
-- [ ] Event một chiều có event ID, deduplication và chính sách dead-letter nếu cần.
-- [ ] Đã giới hạn tốc độ/concurrency và kích thước payload.
-- [ ] Đã đo riêng số request gửi, số event server xử lý và số event lỗi.
-- [ ] Đã kiểm thử lỗi transport, validation, service và shutdown.
+- [ ] Routes are clearly named and agreed upon between client and server.
+- [ ] Request-response handlers return Mono<T> with a stable response schema.
+- [ ] Fire-and-forget handlers return Mono<Void> and emit no response objects.
+- [ ] Client uses retrieveMono() for request-response and send() for FNF.
+- [ ] Not-found cases are explicitly defined.
+- [ ] Timeouts and retries match the idempotency of the operation.
+- [ ] One-way events have event IDs, deduplication, and dead-letter policies if needed.
+- [ ] Rate/concurrency limits and payload size limits are enforced.
+- [ ] Separate metrics track requests sent, events processed by server, and failed events.
+- [ ] Transport errors, validation errors, service errors, and shutdown behavior are tested.
 
-## Kết luận
+## Conclusion
 
-Trong Spring RSocket, request-response thường dùng handler trả Mono<T> và client gọi retrieveMono(...) để nhận một response payload. Fire-and-forget dùng handler trả Mono<Void> và client gọi send() để gửi một chiều. Mono<Void> cho phép server thực hiện công việc bất đồng bộ mà không tạo response; completion của send() ở client chỉ phản ánh thao tác gửi, không phải xác nhận nghiệp vụ phía server đã commit. Hãy chọn interaction model theo nhu cầu phản hồi, xử lý lỗi đúng phía, và dùng event ID cùng idempotency khi cần retry.
+In Spring RSocket, request-response typically uses a handler returning Mono<T> and a client calling retrieveMono(...) to receive one response payload. Fire-and-forget uses a handler returning Mono<Void> and a client calling send() for one-way delivery. Mono<Void> lets the server perform asynchronous work without producing a response; completion of send() on the client only reflects the send operation, not business acknowledgement that the server committed. Choose the interaction model based on response requirements, handle errors on the appropriate side, and use event IDs along with idempotency when retries are needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference – RSocket Messaging](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework Javadoc – RSocketRequester](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.html)

@@ -1,97 +1,97 @@
-# Kết hợp A/B testing với Canary hoặc feature flag đúng vai trò
+# Combining A/B Testing with Canary or Feature Flags in Their Proper Roles
 
-## 1. Hai mục tiêu khác nhau cần được phối hợp
+## 1. Two Distinct Goals That Need Coordination
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, bạn học cách so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. A/B testing, Canary và feature flag đều có thể điều khiển nhóm người dùng tiếp xúc với hành vi mới, nhưng chúng trả lời những câu hỏi khác nhau.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, you learn how to compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; and practice traffic shifting, health checks, release observability, data compatibility, and rollback on Kubernetes or in the cloud. A/B testing, Canary, and feature flags can all control which users experience new behavior, yet they answer different questions.
 
-- **Canary** giúp giới hạn rủi ro khi đưa một bản phát hành mới vào môi trường thật. Nhóm tăng dần lượng traffic tới phiên bản mới và quan sát lỗi, latency, tài nguyên, dữ liệu cùng các chỉ số nghiệp vụ an toàn.
-- **A/B testing** giúp đo tác động của một thay đổi sản phẩm bằng cách so sánh các biến thể trên những nhóm được phân bổ có kiểm soát. Mục tiêu là ước lượng tác động nhân quả lên một chỉ số đã xác định.
-- **Feature flag** là cơ chế bật/tắt hoặc chọn hành vi theo môi trường, người dùng, tenant hay cohort. Nó có thể hỗ trợ Canary và A/B assignment, nhưng bản thân flag không tạo ra một thí nghiệm có thiết kế thống kê hợp lệ.
+- **Canary** limits risk when introducing a new release into production. Teams gradually increase traffic to the new version while monitoring errors, latency, resources, data integrity, and business safety indicators.
+- **A/B testing** measures the impact of a product change by comparing variants across controlled, allocated groups. Its goal is estimating the causal impact on a defined metric.
+- **Feature flag** is a mechanism to toggle or select behavior by environment, user, tenant, or cohort. It can support Canary and A/B assignment, but a flag alone does not create a statistically valid experiment.
 
-Nếu dùng nhầm vai trò, nhóm có thể kết luận một biến thể sản phẩm tốt chỉ vì phiên bản mới được route đến nhóm người dùng khác, hoặc có thể đưa một bản phát hành chưa ổn định tới quá nhiều người vì dashboard A/B cho thấy conversion tăng. Cần tách quyết định **release có an toàn không?** khỏi quyết định **thay đổi sản phẩm có hiệu quả không?**
+Confusing their roles can lead a team to declare a product variant superior simply because the new version was routed to a different user group, or to expose an unstable release to too many users because an A/B dashboard shows higher conversion. Keep the decision **is the release safe?** separate from **is the product change effective?**.
 
-Sau bài học, bạn có thể chọn cách kết hợp A/B testing với Canary và feature flag, xác định đơn vị randomization, thiết kế cohort, chọn guardrail và metric mục tiêu, tránh confounding, đọc kết quả đúng cách và lên kế hoạch mở rộng hoặc rollback.
+After this lesson, you can choose how to combine A/B testing with Canary and feature flags, pick randomization units, design cohorts, define guardrails and target metrics, avoid confounding, interpret results properly, and plan expansion or rollback.
 
-## 2. Phân biệt vai trò của Canary, A/B testing và feature flag
+## 2. Distinguishing the Roles of Canary, A/B Testing, and Feature Flags
 
-| Cơ chế | Câu hỏi chính | Đơn vị điều khiển thường gặp | Kết quả cần quan sát |
+| Mechanism | Primary question | Common control unit | Outcomes to observe |
 | --- | --- | --- | --- |
-| Canary | Bản phát hành mới có an toàn và ổn định khi nhận traffic thật không? | Request, user, tenant, region hoặc tỷ lệ traffic | 5xx, latency, crash, saturation, lỗi nghiệp vụ, tác động dependency |
-| A/B testing | Biến thể A hay B tạo ra kết quả sản phẩm tốt hơn? | User, account, tenant, household hoặc đơn vị randomization đã chọn | Conversion, retention, doanh thu, thời gian hoàn thành, guardrail |
-| Feature flag | Ai được bật hành vi nào, ở môi trường và thời điểm nào? | User, tenant, cohort, environment, rule | Assignment, exposure, trạng thái bật/tắt, audit và fallback |
+| Canary | Is the new release safe and stable under real traffic? | Request, user, tenant, region, or traffic percentage | 5xx, latency, crashes, saturation, business errors, dependency impact |
+| A/B testing | Does variant A or B produce better product outcomes? | User, account, tenant, household, or chosen randomization unit | Conversion, retention, revenue, completion time, guardrails |
+| Feature flag | Who gets which behavior, in which environment, and when? | User, tenant, cohort, environment, rule | Assignment, exposure, toggle state, audit, and fallback |
 
-Một feature flag có thể dùng để gán người dùng vào A hoặc B. Tuy nhiên, để kết quả A/B có ý nghĩa, cần assignment ổn định, randomization đúng đơn vị, event exposure chính xác, metric được định nghĩa trước và phân tích thống kê phù hợp.
+A feature flag can assign users to A or B. However, for A/B results to be valid, you need stable assignment, randomization on the right unit, accurate exposure events, pre-defined metrics, and appropriate statistical analysis.
 
-Canary thường dùng metric vận hành để quyết định tăng traffic. A/B testing dùng metric sản phẩm để so sánh biến thể. Hai nhóm metric có thể cùng tồn tại, nhưng không nên gộp thành một điểm số duy nhất khiến lỗi an toàn bị bù trừ bởi conversion tốt.
+Canary typically uses operational metrics to decide traffic expansion. A/B testing uses product metrics to compare variants. Both metric sets can coexist, but should never be collapsed into a single score where strong conversion hides safety bugs.
 
-## 3. Mô hình phối hợp khuyến nghị
+## 3. Recommended Coordination Model
 
-Một lộ trình dễ vận hành là kiểm tra an toàn của bản phát hành trước, sau đó đánh giá tác động sản phẩm:
+An operationally straightforward path is checking release safety first, then evaluating product impact:
 
 ```mermaid
 flowchart TD
-    A[Build và kiểm thử v2] --> B[Deploy v2, flag mặc định OFF]
-    B --> C[Smoke test / shadow nếu phù hợp]
-    C --> D[Canary release: một cohort nhỏ chạy code v2]
-    D --> E{Guardrail release đạt?}
-    E -->|Không| F[Pause hoặc rollback release]
-    E -->|Có| G[Mở rộng Canary theo kế hoạch]
-    G --> H[Ổn định phiên bản v2]
-    H --> I[A/B test hành vi A và B trên cùng phiên bản code]
-    I --> J{Đủ mẫu, guardrail và kết quả hợp lệ?}
-    J -->|Không| K[Hold, tiếp tục đo hoặc kết thúc inconclusive]
-    J -->|Có| L[Chọn biến thể theo tiêu chí đã đăng ký]
-    L --> M[Rollout biến thể thắng và cleanup flag]
+    A[Build and test v2] --> B[Deploy v2, flag default OFF]
+    B --> C[Smoke test / shadow if appropriate]
+    C --> D[Canary release: small cohort runs v2 code]
+    D --> E{Release guardrails pass?}
+    E -->|No| F[Pause or roll back release]
+    E -->|Yes| G[Expand Canary as planned]
+    G --> H[Stabilize v2 release]
+    H --> I[A/B test behavior A and B on same code version]
+    I --> J{Sufficient sample, guardrails, valid data?}
+    J -->|No| K[Hold, continue measuring, or end inconclusive]
+    J -->|Yes| L[Select variant per registered criteria]
+    L --> M[Roll out winning variant and clean up flag]
 ```
 
-Trong mô hình này, Canary kiểm tra bản phát hành và A/B testing đo tác động của hành vi. Cả hai có thể dùng feature flag để điều khiển exposure, nhưng cần hai mục đích và hai bộ tiêu chí riêng.
+In this model, Canary validates the release while A/B testing measures behavioral impact. Both can use feature flags to control exposure, but require separate objectives and separate criteria.
 
-Không phải lúc nào cũng cần chờ Canary đạt 100% mới bắt đầu A/B. Có thể chạy experiment trên một phần traffic v2 nếu thiết kế cho phép, nhưng cần kiểm soát việc phiên bản code và biến thể sản phẩm có bị trộn lẫn hay không. Khi không đủ dữ liệu để tách các yếu tố, hãy tuần tự hóa hai hoạt động.
+You do not always have to wait for Canary to reach 100% before starting A/B. An experiment can run on a subset of v2 traffic if the design supports it, provided you control whether code version and product variant are confounded. When data is insufficient to separate factors, run the two activities sequentially.
 
-## 4. Cách kết hợp 1: Canary kiểm tra release, A/B chạy sau khi code ổn định
+## 4. Combination Pattern 1: Canary Validates Release, A/B Runs After Code Stabilizes
 
-Đây là mô hình phù hợp khi thay đổi kỹ thuật và thay đổi sản phẩm có thể tách riêng.
+This model fits when technical changes and product changes can be decoupled.
 
-Ví dụ checkout v42 bổ sung một API mới nhưng hành vi tính phí vẫn giống v41. Nhóm deploy v42 với feature flag `checkout.new-pricing` mặc định OFF. Canary một tỷ lệ nhỏ request tới v42 để kiểm tra startup, lỗi, latency, database, cache và khả năng tương thích. Sau khi v42 ổn định, nhóm bắt đầu A/B testing giữa thuật toán giá cũ và mới trên cùng phiên bản v42.
+For example, checkout v42 adds a new API while keeping fee calculation identical to v41. The team deploys v42 with feature flag `checkout.new-pricing` defaulted to OFF. A small share of requests is Canary-routed to v42 to verify startup, errors, latency, database, cache, and compatibility. Once v42 stabilizes, the team starts A/B testing old vs. new pricing algorithms on the same v42 release.
 
-Ưu điểm:
+Advantages:
 
-- Dễ xác định lỗi do bản phát hành hay do biến thể sản phẩm.
-- A/B control và treatment chạy trên cùng binary/config nền tảng, giảm khác biệt kỹ thuật ngoài ý muốn.
-- Có thể giữ rollback release độc lập với quyết định chọn biến thể.
-- Kết quả thí nghiệm dễ giải thích hơn vì yếu tố thay đổi được giới hạn.
+- Easy to tell whether a bug stems from the release or from the product variant.
+- A/B control and treatment run on the same underlying binary/config, minimizing unintended technical differences.
+- Release rollback remains independent of variant selection decisions.
+- Experiment results are easier to interpret because the changing factor is isolated.
 
-Hạn chế là cần thêm thời gian: release phải qua Canary trước, rồi experiment mới bắt đầu. Nếu deadline sản phẩm gấp, nhóm có thể thiết kế thử nghiệm đồng thời, nhưng phải đảm bảo đủ mẫu và tách được các yếu tố.
+The trade-off is extra time: the release must clear Canary before the experiment begins. Under tight product deadlines, teams may design concurrent tests, provided sample size is sufficient and factors remain separable.
 
-## 5. Cách kết hợp 2: A/B testing bên trong một Canary
+## 5. Combination Pattern 2: A/B Testing Inside a Canary
 
-Có thể dùng mô hình này khi phiên bản mới chứa cả thay đổi nền tảng và nhiều biến thể sản phẩm, hoặc muốn thử nghiệm sớm trên nhóm nhỏ. Ví dụ 10% người dùng được đưa vào release Canary v42; bên trong nhóm đó, một nửa nhận biến thể A và một nửa nhận biến thể B.
+This model applies when a new version bundles both platform changes and product variants, or when testing early on a small group. For instance, 10% of users are routed to Canary release v42; within that group, half receive variant A and half receive variant B.
 
 ```mermaid
 flowchart TD
-    U[Toàn bộ người dùng] --> R[Release router]
+    U[All users] --> R[Release router]
     R -->|90%| V1[Stable v41]
     R -->|10%| V2[Canary v42]
     V2 --> F[Experiment assignment]
-    F -->|50%| A[Biến thể A]
-    F -->|50%| B[Biến thể B]
+    F -->|50%| A[Variant A]
+    F -->|50%| B[Variant B]
 ```
 
-Trong ví dụ này, nhóm A và B chỉ chiếm một phần của toàn bộ người dùng. Nếu 10% traffic được route tới v42 và chia đều A/B, mỗi biến thể nhận khoảng 5% tổng traffic, giả sử tỷ lệ request phản ánh đúng tỷ lệ user và mỗi user có lưu lượng tương đương. Không được nhầm 50/50 bên trong Canary với 50/50 toàn hệ thống.
+Here, groups A and B make up only a slice of all users. If 10% of traffic routes to v42 and is split evenly between A and B, each variant gets roughly 5% of total traffic, assuming request shares reflect user shares and users generate comparable volume. Never mistake 50/50 inside a Canary for 50/50 system-wide.
 
-Mô hình này có thể cho tín hiệu ban đầu nhanh, nhưng có các giới hạn:
+This model provides quick early signals, but carries limitations:
 
-- Mẫu A/B bị giới hạn bởi lượng người dùng Canary; có thể không đủ power thống kê.
-- Người dùng được đưa vào v42 có thể khác nhóm còn lại nếu routing không randomize hoặc có rule ưu tiên tenant.
-- Nếu v42 có lỗi kỹ thuật, kết quả sản phẩm của A/B bị nhiễu.
-- Nếu A/B và release flag cùng thay đổi theo user, cần ghi rõ assignment và exposure ở cả hai lớp.
-- Nếu treatment chỉ tồn tại trên v42 còn control chạy trên v41, kết quả trộn tác động release với tác động feature.
+- A/B sample size is capped by Canary user volume; statistical power may be insufficient.
+- Users routed to v42 may differ from the rest if routing is non-random or prioritizes specific tenants.
+- Technical bugs in v42 contaminate A/B product outcomes.
+- When both A/B and release flags vary by user, assignment and exposure must be logged at both layers.
+- If treatment exists only on v42 while control runs on v41, results conflate release impact with feature impact.
 
-Chỉ dùng cách này khi nhóm có thể chứng minh randomization trong population đủ điều kiện, đo exposure chính xác và tách metric release khỏi metric experiment.
+Use this approach only when the team can prove randomization within an eligible population, measure exposure accurately, and separate release metrics from experiment metrics.
 
-## 6. Cách kết hợp 3: Feature flag làm công cụ assignment cho A/B
+## 6. Combination Pattern 3: Feature Flags as the A/B Assignment Mechanism
 
-Feature flag có thể gán user hoặc tenant vào một biến thể ổn định. Ví dụ:
+A feature flag can stably assign users or tenants to a variant. Example:
 
 ```yaml
 key: checkout.pricing-experiment
@@ -111,131 +111,131 @@ review_at: "2026-12-08T00:00:00Z"
 expires_at: "2026-12-22T00:00:00Z"
 ```
 
-Đây là metadata minh họa, không phải schema chuẩn của mọi flag provider. Trong thực tế, assignment có thể được tạo bởi experiment platform, SDK hoặc service chuyên trách; flag chỉ nhận kết quả assignment và bật đúng biến thể.
+This is illustrative metadata, not a universal schema across flag providers. In practice, assignment may be generated by an experiment platform, SDK, or dedicated service; the flag simply receives the assignment and enables the corresponding variant.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- **Stable assignment:** cùng một user/account phải giữ nguyên biến thể trong suốt experiment, trừ khi protocol cho phép đổi.
-- **Randomization:** assignment phải được phân bổ ngẫu nhiên trong population đủ điều kiện, không chọn theo hành vi sau khi treatment đã bắt đầu.
-- **Unit nhất quán:** chọn user, account, tenant hoặc thiết bị theo nơi phát sinh tác động; tránh chia theo request nếu outcome tích lũy theo user.
-- **Exposure event:** ghi nhận lúc user thực sự nhìn thấy hoặc sử dụng treatment, không chỉ lúc flag được evaluate.
-- **Audit:** lưu experiment ID, variant, assignment time, flag version và rule đã áp dụng.
-- **Default rõ ràng:** khi flag provider lỗi, hành vi fallback phải phù hợp rủi ro; không vô tình gán mọi user vào treatment.
+- **Stable assignment:** the same user/account must retain the same variant throughout the experiment unless the protocol permits switching.
+- **Randomization:** assignment must be randomized within the eligible population, never selected based on post-treatment behavior.
+- **Consistent unit:** pick user, account, tenant, or device matching where impact occurs; avoid splitting by request when outcomes accumulate per user.
+- **Exposure event:** log when the user actually sees or uses treatment, not merely when the flag is evaluated.
+- **Audit:** record experiment ID, variant, assignment time, flag version, and applied rules.
+- **Explicit default:** when the flag provider fails, fallback behavior must fit risk; never accidentally assign all users to treatment.
 
-## 7. Chọn đơn vị randomization và tránh contamination
+## 7. Choosing the Randomization Unit and Avoiding Contamination
 
-Đơn vị randomization quyết định cách phân nhóm và cách diễn giải kết quả. Chọn sai đơn vị có thể khiến một người thấy cả A lẫn B hoặc làm các nhóm ảnh hưởng lẫn nhau.
+The randomization unit governs grouping and result interpretation. Choosing the wrong unit can expose one user to both A and B or allow groups to influence each other.
 
-| Đơn vị | Khi phù hợp | Rủi ro cần kiểm soát |
+| Unit | When appropriate | Risks to control |
 | --- | --- | --- |
-| User ID | Tác động gắn với hành vi cá nhân và user đăng nhập ổn định | Người dùng đổi thiết bị/tài khoản hoặc đăng xuất |
-| Account/tenant | Nhiều người trong một tổ chức dùng chung dữ liệu hoặc workflow | Số tenant ít, kích thước tenant không đồng đều |
-| Device ID | Sản phẩm chủ yếu gắn với thiết bị | Một người có nhiều thiết bị hoặc reset ID |
-| Session | Tác động ngắn trong một phiên độc lập | Một người có thể thấy cả A và B ở các session khác nhau |
-| Request | Kiểm tra kỹ thuật/stateless, không đo outcome tích lũy theo user | Một user nhận nhiều biến thể, state bị trộn |
-| Region/cluster | Thử thay đổi hạ tầng theo vùng | Có khác biệt vùng, tải và population gây confounding |
+| User ID | Impact tied to individual behavior and stable login | Users switching devices/accounts or logging out |
+| Account/tenant | Multiple people in one org share data or workflows | Small tenant counts, uneven tenant sizes |
+| Device ID | Product is primarily tied to a device | One person having multiple devices or resetting IDs |
+| Session | Short-lived impact within an independent session | One person seeing both A and B across sessions |
+| Request | Stateless technical checks without user-accumulated outcomes | One user receives multiple variants; state gets mixed |
+| Region/cluster | Testing regional infrastructure changes | Regional, load, and population differences causing confounding |
 
-Với checkout, thường nên randomize theo user hoặc account để người dùng thấy giá và trải nghiệm nhất quán. Với B2B, tenant có thể là đơn vị phù hợp nếu các thành viên chia sẻ workflow. Nếu chỉ randomize theo request, một user có thể thấy giá vận chuyển A ở trang giỏ hàng và B ở trang thanh toán.
+For checkout, usually randomize by user or account so users see consistent pricing and flows. For B2B, tenant may fit if members share workflows. Randomizing solely by request could show a user shipping fee A on the cart page and B on the payment page.
 
-Nếu có tương tác giữa các đơn vị, ví dụ người dùng chia sẻ kho hàng hoặc cùng tham gia marketplace, randomization theo user có thể gây interference. Cân nhắc cluster randomization theo tenant/region hoặc thiết kế thử nghiệm khác, đồng thời tính đến số cluster và hiệu ứng tương quan nội cụm.
+When units interact—such as users sharing inventory or participating in a marketplace—user-level randomization can cause interference. Consider cluster randomization by tenant/region or an alternative design, accounting for cluster count and intracluster correlation.
 
-## 8. Tách release assignment khỏi experiment assignment
+## 8. Separating Release Assignment from Experiment Assignment
 
-Khi dùng đồng thời Canary và A/B, cần lưu ít nhất hai biến độc lập:
+When running Canary and A/B simultaneously, store at least two independent attributes:
 
-- `release_version`: code version mà request/user đang dùng, ví dụ v41 hoặc v42.
-- `experiment_variant`: biến thể sản phẩm, ví dụ control hoặc treatment.
+- `release_version`: the code version serving the request/user, e.g., v41 or v42.
+- `experiment_variant`: the product variant, e.g., control or treatment.
 
-Không dùng một flag duy nhất để vừa quyết định route sang v2, vừa chọn treatment A/B nếu điều đó khiến hai yếu tố không thể phân biệt trong phân tích.
+Never use a single flag to both route to v2 and toggle A/B treatment if that makes the two factors indistinguishable in analysis.
 
-Ví dụ thiết kế có bốn nhóm:
+Example four-group design:
 
-| Nhóm | Release | Biến thể sản phẩm | Mục đích |
+| Group | Release | Product variant | Purpose |
 | --- | --- | --- | --- |
-| G1 | v1 | A/control | Baseline hiện tại |
-| G2 | v1 | B/treatment | Đo feature nếu v1 hỗ trợ được |
-| G3 | v2 | A/control | Đo ảnh hưởng release mới khi không bật feature |
-| G4 | v2 | B/treatment | Đo feature trên release mới |
+| G1 | v1 | A/control | Current baseline |
+| G2 | v1 | B/treatment | Measures feature if v1 supports it |
+| G3 | v2 | A/control | Measures new release impact with feature off |
+| G4 | v2 | B/treatment | Measures feature on the new release |
 
-Đây là thiết kế factorial 2×2. Nó có thể tách tác động của release, tác động của feature và tương tác giữa hai yếu tố, nhưng cần population và cỡ mẫu lớn hơn. Nếu v1 không hỗ trợ B, hoặc v2 không thể chạy A, thiết kế bốn nhóm không khả thi. Khi đó nên ổn định release trước rồi chạy A/B trên cùng phiên bản.
+This is a 2×2 factorial design. It separates release impact, feature impact, and their interaction, though it requires a larger population and sample size. If v1 cannot support B, or v2 cannot run A, a four-group design is infeasible. In that case, stabilize the release first and then run A/B on the same version.
 
-Nếu chỉ có G1 và G4, kết quả khác biệt có thể do code release, feature, hoặc cả hai. Không thể quy toàn bộ khác biệt cho treatment A/B.
+Having only G1 and G4 means any difference could come from the code release, the feature, or both. You cannot attribute the entire difference to the A/B treatment.
 
-## 9. Định nghĩa metric, guardrail và giả thuyết trước experiment
+## 9. Defining Metrics, Guardrails, and Hypotheses Before the Experiment
 
-Trước khi bắt đầu, viết giả thuyết cụ thể và xác định metric chính. Tránh chọn metric thắng sau khi đã xem kết quả.
+Before starting, write a concrete hypothesis and specify the primary metric. Avoid picking a winning metric after seeing results.
 
-Ví dụ:
+Example:
 
-- **Giả thuyết:** cách hiển thị phí vận chuyển sớm giúp tăng tỷ lệ hoàn tất checkout.
-- **Population:** user production đủ điều kiện, loại nhân viên và traffic tự động.
-- **Control:** trải nghiệm hiện tại.
-- **Treatment:** hiển thị phí vận chuyển trước bước xác nhận.
-- **Primary metric:** tỷ lệ checkout hoàn tất trên user được phân nhóm theo định nghĩa đã đăng ký.
-- **Guardrails:** tỷ lệ thanh toán lỗi, tỷ lệ hủy/hoàn tiền, sai lệch số tiền, p95/p99 latency, lỗi API và ticket hỗ trợ.
-- **Thời gian:** đủ để bao phủ chu kỳ mua hàng và độ trễ của outcome.
-- **Quy tắc dừng:** lỗi dữ liệu hoặc thanh toán nghiêm trọng dừng ngay; guardrail khác theo ngưỡng đã định.
+- **Hypothesis:** displaying shipping fees earlier increases checkout completion rate.
+- **Population:** eligible production users, excluding employees and automated traffic.
+- **Control:** current experience.
+- **Treatment:** show shipping fees before the confirmation step.
+- **Primary metric:** checkout completion rate among grouped users per registered definition.
+- **Guardrails:** payment failure rate, cancellation/refund rate, amount discrepancies, p95/p99 latency, API errors, and support tickets.
+- **Duration:** long enough to cover purchase cycles and outcome lag.
+- **Stopping rules:** stop immediately on severe data or payment errors; other guardrails follow defined thresholds.
 
-| Nhóm metric | Ví dụ | Vai trò |
+| Metric category | Example | Role |
 | --- | --- | --- |
-| Primary outcome | Checkout conversion | Cơ sở chính để so sánh A/B |
-| Secondary outcome | Average order value, time to checkout | Bổ sung cách hiểu, cần kiểm soát multiple comparisons |
-| Safety guardrail | Payment failure, duplicate charge, refund, complaint | Bảo vệ người dùng và nghiệp vụ |
-| Release guardrail | 5xx, latency, crash, DB/cache/queue saturation | Xác định v2 có ổn định không |
-| Data quality | Assignment count, exposure event, missing event, SRM | Xác nhận phép đo đáng tin cậy |
+| Primary outcome | Checkout conversion | Main basis for comparing A/B |
+| Secondary outcome | Average order value, time to checkout | Adds context; manage multiple comparisons |
+| Safety guardrail | Payment failures, duplicate charges, refunds, complaints | Protects users and business |
+| Release guardrail | 5xx, latency, crashes, DB/cache/queue saturation | Determines whether v2 is stable |
+| Data quality | Assignment counts, exposure events, missing events, SRM | Validates measurement reliability |
 
-Một biến thể không được coi là thắng chỉ vì primary metric tăng nếu guardrail nghiêm trọng bị vi phạm. Ngược lại, release ổn định không chứng minh treatment cải thiện sản phẩm.
+A variant cannot be declared a winner solely on primary metric gains if critical guardrails fail. Conversely, a stable release does not prove the product variant improves the product.
 
-## 10. Cỡ mẫu, thời gian và phân tích thống kê
+## 10. Sample Size, Duration, and Statistical Analysis
 
-A/B testing cần đủ mẫu để phát hiện mức hiệu ứng có ý nghĩa. Trước khi chạy, xác định baseline, minimum detectable effect (MDE), mức ý nghĩa, power mong muốn, allocation ratio và phương pháp phân tích. Cỡ mẫu phụ thuộc các yếu tố này và loại metric; không dùng một con số chung cho mọi experiment.
+A/B testing needs enough samples to detect a meaningful effect size. Before launch, define baseline, minimum detectable effect (MDE), significance level, desired power, allocation ratio, and analytical method. Sample size depends on these factors and metric type; never use a single fixed number for every experiment.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- **MDE:** mức thay đổi nhỏ nhất mà tổ chức muốn có khả năng phát hiện. MDE quá nhỏ làm cỡ mẫu và thời gian tăng đáng kể.
-- **Power:** xác suất phát hiện hiệu ứng thực ở mức đã định nếu hiệu ứng đó tồn tại.
-- **Significance level:** kiểm soát xác suất false positive theo phương pháp đã chọn.
-- **Allocation ratio:** tỷ lệ user được phân bổ vào A/B; thường 50/50 để có hiệu quả thống kê tốt trong điều kiện chi phí tương đương, nhưng có thể khác nếu rủi ro treatment cao.
-- **Experiment duration:** bao phủ chu kỳ ngày/tuần, hành vi cuối tuần, mùa vụ và độ trễ outcome.
-- **Multiple comparisons:** nhiều metric hoặc nhiều biến thể làm tăng nguy cơ phát hiện nhầm; xác định primary metric và phương pháp điều chỉnh phù hợp.
+- **MDE:** smallest change the organization wants to detect. An overly small MDE sharply increases sample size and duration.
+- **Power:** probability of detecting a true effect of the specified size if it exists.
+- **Significance level:** controls false-positive probability per chosen method.
+- **Allocation ratio:** share of users assigned to A/B; often 50/50 for optimal statistical efficiency under equal costs, though adjustable when treatment risk is high.
+- **Experiment duration:** covers daily/weekly cycles, weekend behavior, seasonality, and outcome lag.
+- **Multiple comparisons:** multiple metrics or variants increase false-discovery risk; define a primary metric and appropriate adjustment methods.
 
-Không liên tục xem p-value rồi dừng ngay khi đạt ngưỡng nếu đang dùng phương pháp kiểm định cố định mẫu. Nếu cần sequential testing hoặc always-valid inference, dùng phương pháp được thiết kế cho việc xem dữ liệu liên tục.
+Do not repeatedly peek at p-values and stop immediately upon crossing a threshold if using fixed-sample testing. If sequential testing or always-valid inference is needed, use methods explicitly designed for continuous monitoring.
 
-### 10.1. Kiểm tra Sample Ratio Mismatch (SRM)
+### 10.1. Checking Sample Ratio Mismatch (SRM)
 
-Nếu dự kiến 50/50 nhưng số user được phân bổ là 70/30, có thể có lỗi assignment, event tracking, eligibility hoặc mất dữ liệu. Đây là Sample Ratio Mismatch (SRM). Không tiếp tục diễn giải uplift cho đến khi hiểu nguyên nhân.
+If 50/50 was configured but assigned user counts are 70/30, there may be bugs in assignment, event tracking, eligibility, or data loss. This is Sample Ratio Mismatch (SRM). Do not interpret uplift until the root cause is understood.
 
-Kiểm tra:
+Check:
 
-- Randomization unit có bị duplicate hoặc thay đổi ID không?
-- Flag rule có ưu tiên một nhóm user/tenant không?
-- Exposure event có bị mất ở một variant không?
-- Filter loại trừ user có được áp dụng đồng nhất không?
-- Có assignment thay đổi giữa các session hoặc thiết bị không?
+- Are randomization unit IDs duplicated or mutating?
+- Do flag rules favor one user/tenant group?
+- Are exposure events missing in one variant?
+- Are user exclusion filters applied uniformly?
+- Are assignments changing across sessions or devices?
 
-### 10.2. Phân tích theo assignment ban đầu
+### 10.2. Analyzing by Initial Assignment
 
-Thông thường, phân tích chính nên theo nhóm được phân bổ ban đầu (intention-to-treat) để tránh bias do chỉ phân tích người thực sự tương tác với treatment. Có thể bổ sung phân tích exposure/compliance để hiểu cơ chế, nhưng phải phân biệt rõ vì điều kiện “đã tiếp xúc” có thể liên quan đến hành vi người dùng.
+Usually, primary analysis should follow initial assignment (intention-to-treat) to avoid bias from analyzing only users who actively interacted with treatment. Exposure/compliance analysis can be added to understand mechanisms, but must be clearly distinguished because "being exposed" often correlates with user behavior.
 
-## 11. Quy trình phối hợp trong một release thực tế
+## 11. Coordination Workflow in a Real Release
 
-Một quy trình tham khảo cho thay đổi checkout:
+A reference workflow for a checkout change:
 
-1. **Tách mục tiêu:** ghi rõ release v42 thay đổi code gì và experiment thay đổi hành vi nào.
-2. **Tạo flag riêng:** release flag điều khiển code path mới; experiment flag/assignment điều khiển control/treatment.
-3. **Kiểm thử trước production:** unit, integration, contract, migration, load, security và test assignment ổn định.
-4. **Deploy v42 với feature OFF:** bảo đảm code mới không tự bật treatment cho toàn bộ user.
-5. **Canary release:** route một cohort nhỏ tới v42; theo dõi release guardrail, dependency và dữ liệu.
-6. **Mở rộng release:** chỉ tăng traffic khi lỗi, latency, tài nguyên và tính toàn vẹn dữ liệu đạt điều kiện.
-7. **Bắt đầu A/B:** trong population đủ điều kiện, phân bổ ngẫu nhiên A/B theo unit đã chọn; ghi assignment và exposure event.
-8. **Theo dõi hai lớp:** dashboard release theo version và dashboard experiment theo variant; không trộn hai loại metric.
-9. **Kết thúc experiment:** khi đủ mẫu/thời gian và không có guardrail vi phạm, phân tích theo protocol đã đăng ký.
-10. **Chọn và rollout:** quyết định giữ control, treatment hoặc inconclusive; mở treatment theo kế hoạch nếu thắng.
-11. **Cleanup:** xóa experiment assignment, release flag và nhánh code tạm khi hết cửa sổ rollback; giữ operational kill switch nếu cần.
+1. **Separate goals:** document what code release v42 changes and what behavior the experiment changes.
+2. **Create separate flags:** a release flag controls new code paths; an experiment flag/assignment controls control/treatment.
+3. **Pre-production testing:** unit, integration, contract, migration, load, security, and assignment-stability tests.
+4. **Deploy v42 with feature OFF:** ensure new code does not auto-enable treatment for all users.
+5. **Canary release:** route a small cohort to v42; watch release guardrails, dependencies, and data integrity.
+6. **Expand release:** increase traffic only when errors, latency, resources, and data integrity pass criteria.
+7. **Start A/B:** within the eligible population, randomly allocate A/B on the chosen unit; log assignment and exposure events.
+8. **Monitor two layers:** release dashboard by version and experiment dashboard by variant; never mix the two metric sets.
+9. **Conclude experiment:** once sample size/duration is met with no guardrail violations, analyze per registered protocol.
+10. **Select and roll out:** choose control, treatment, or inconclusive; roll out treatment gradually if it wins.
+11. **Cleanup:** delete experiment assignment, release flag, and temporary code branches after the rollback window; retain operational kill switches if needed.
 
-## 12. Ví dụ cấu hình assignment và event
+## 12. Assignment and Event Configuration Example
 
-Pseudocode minh họa một flow đơn giản. Cách triển khai thực tế phụ thuộc flag/experiment SDK.
+Illustrative pseudocode for a simple flow. Real implementation depends on the flag/experiment SDK.
 
 ```typescript
 type Variant = "control" | "treatment";
@@ -262,103 +262,103 @@ async function getCheckoutBehavior(userId: string, release: string) {
 }
 ```
 
-Ví dụ này nhấn mạnh release version và experiment variant là hai thuộc tính riêng. Trong code production, không nên phát event exposure nhiều lần cho mỗi lần render nếu định nghĩa exposure là lần đầu user thực sự nhìn thấy treatment. Cần chống duplicate event, xử lý consent/privacy và không ghi trực tiếp định danh cá nhân vào analytics nếu chính sách yêu cầu pseudonymous ID.
+This example highlights that release version and experiment variant are two separate attributes. In production code, avoid emitting duplicate exposure events on every re-render if exposure is defined as the first time a user sees treatment. Prevent duplicate events, respect consent/privacy, and avoid logging direct personal identifiers in analytics when policy requires pseudonymous IDs.
 
-### 12.1. Những trường nên ghi vào event
+### 12.1. Fields to Record in Events
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `experiment_id` | Định danh experiment |
-| `variant` | Control hoặc treatment |
-| `randomization_unit` | User/account/tenant/device đã chọn |
-| `assignment_id` | Bản ghi assignment ổn định |
-| `exposure_timestamp` | Thời điểm exposure thực sự |
-| `release_version` | Phiên bản code xử lý |
-| `flag_config_version` | Phiên bản rule/targeting đã dùng |
-| `environment` | Production/staging; phân tích chính thường chỉ dùng population được chỉ định |
-| `eligibility` | Trạng thái đủ điều kiện và lý do loại trừ nếu cần |
+| `experiment_id` | Experiment identifier |
+| `variant` | Control or treatment |
+| `randomization_unit` | Chosen user/account/tenant/device |
+| `assignment_id` | Stable assignment record |
+| `exposure_timestamp` | Actual exposure timestamp |
+| `release_version` | Serving code version |
+| `flag_config_version` | Applied rule/targeting version |
+| `environment` | Production/staging; primary analysis typically uses only the designated population |
+| `eligibility` | Eligibility status and exclusion reason if applicable |
 
-## 13. Xử lý khi Canary xấu nhưng A/B có uplift
+## 13. Handling Bad Canary with Positive A/B Uplift
 
-Đây là tình huống cần giữ rõ hai lớp quyết định. Giả sử treatment tăng conversion 3%, nhưng v42 có p99 vượt SLO, tỷ lệ 5xx tăng hoặc database connection wait vượt ngưỡng.
+This situation requires keeping the two decision layers distinct. Suppose treatment lifts conversion by 3%, yet v42 has p99 breaching SLO, rising 5xx rates, or database connection waits exceeding thresholds.
 
-Hành động:
+Actions:
 
-1. Dừng tăng traffic v42 hoặc rollback release theo guardrail đã đăng ký.
-2. Giữ nguyên dữ liệu experiment và đánh dấu kết quả chịu ảnh hưởng bởi release incident.
-3. Không tuyên bố treatment thắng nếu lỗi kỹ thuật làm thay đổi population hoặc trải nghiệm đo lường.
-4. Khắc phục release, chạy lại Canary và xác nhận ổn định.
-5. Nếu cần, chạy lại experiment trên phiên bản ổn định với protocol mới hoặc tiếp tục theo kế hoạch phân tích đã được thống nhất.
+1. Stop increasing v42 traffic or roll back the release per registered guardrails.
+2. Preserve experiment data and mark results as impacted by a release incident.
+3. Never declare treatment the winner if technical bugs altered the measured population or experience.
+4. Fix the release, re-run Canary, and confirm stability.
+5. If needed, rerun the experiment on the stabilized release under a new protocol or follow an agreed analysis plan.
 
-Uplift sản phẩm không bù trừ được lỗi an toàn, mất dữ liệu hoặc vi phạm SLO. Một experiment có thể có kết quả thống kê dương nhưng không thể phát hành treatment khi nền tảng chưa đủ ổn định.
+Product uplift never compensates for safety bugs, data loss, or SLO breaches. An experiment can show positive statistical numbers yet remain unshippable while the platform is unstable.
 
-## 14. Xử lý khi Canary tốt nhưng A/B không có kết quả rõ
+## 14. Handling Healthy Canary with Inconclusive A/B
 
-Nếu v42 ổn định nhưng A/B không có đủ mẫu, confidence interval rộng hoặc kết quả không có ý nghĩa thực tiễn, có thể giữ release v42 nhưng chưa rollout treatment. Hai quyết định độc lập:
+If v42 is stable while A/B lacks sufficient sample size, has wide confidence intervals, or lacks practical significance, keep release v42 without rolling out treatment. The two decisions are independent:
 
-- Giữ code v42 nếu release guardrail đạt và code không gây rủi ro.
-- Giữ treatment ở control hoặc kết thúc experiment là inconclusive nếu chưa có bằng chứng sản phẩm đủ mạnh.
+- Keep v42 code if release guardrails pass and code poses no risk.
+- Keep treatment at control or close the experiment as inconclusive if product evidence is insufficient.
 
-Không bật treatment 100% chỉ vì Canary thành công. Canary xác nhận release vận hành ổn định; nó không chứng minh biến thể sản phẩm tốt hơn.
+Never enable treatment at 100% simply because Canary succeeded. Canary confirms operational stability; it does not prove the product variant is better.
 
-## 15. Rollback và kết thúc experiment
+## 15. Rollback and Experiment Conclusion
 
-Rollback release và kết thúc experiment cần được xử lý riêng:
+Release rollback and experiment closure must be handled separately:
 
-| Tình huống | Hành động release | Hành động experiment/flag |
+| Scenario | Release action | Experiment/flag action |
 | --- | --- | --- |
-| v2 lỗi kỹ thuật | Đưa traffic về v1 hoặc rollback workload | Dừng exposure mới; giữ assignment/event để phân tích sự cố |
-| Treatment gây hại nghiệp vụ | Có thể giữ v2 nếu code ổn định | Đưa treatment về control; ghi thời điểm và cohort bị ảnh hưởng |
-| Experiment inconclusive | Giữ release nếu an toàn | Không tự promote; kết thúc hoặc gia hạn theo protocol và owner |
-| Treatment thắng, guardrail đạt | Giữ release ổn định | Rollout treatment dần, theo dõi sau experiment |
-| Flag provider lỗi | Dùng fallback đã thiết kế cho release | Không gán ngẫu nhiên mới; dùng assignment ổn định hoặc control theo policy |
+| v2 technical failure | Shift traffic back to v1 or roll back workload | Stop new exposures; keep assignments/events for incident analysis |
+| Treatment causes business harm | May keep v2 if code is stable | Revert treatment to control; record timestamp and affected cohort |
+| Experiment inconclusive | Keep release if safe | Do not auto-promote; close or extend per protocol and owner |
+| Treatment wins, guardrails pass | Keep release stable | Roll out treatment gradually, monitor post-experiment |
+| Flag provider outage | Use release's designed fallback | Do not assign new random variants; use stable assignment or control per policy |
 
-Trước khi cleanup:
+Before cleanup:
 
-- Chốt quyết định experiment và lưu kết quả, giả thuyết, metric, cỡ mẫu, khoảng tin cậy và giới hạn.
-- Xác nhận assignment không còn cần thiết cho người dùng đang hoạt động.
-- Chuyển hành vi thắng thành mặc định hoặc giữ control.
-- Xóa nhánh treatment/control không còn dùng, event tạm và targeting rule.
-- Giữ lại metric vận hành và audit cần thiết; không xóa dữ liệu experiment theo cách vi phạm chính sách lưu trữ.
-- Kiểm tra rollback release độc lập với việc cleanup experiment flag.
+- Finalize experiment decision and archive results, hypothesis, metrics, sample size, confidence intervals, and limitations.
+- Confirm assignments are no longer needed for active users.
+- Make the winning behavior default or retain control.
+- Remove unused treatment/control code branches, temporary events, and targeting rules.
+- Retain required operational metrics and audits; do not delete experiment data in violation of retention policies.
+- Ensure release rollback remains independent of experiment flag cleanup.
 
-## 16. Bài thực hành: Canary release kết hợp A/B cho checkout
+## 16. Practice: Canary Release Combined with Checkout A/B
 
-Một dịch vụ checkout chuẩn bị phát hành v42. v42 thay đổi framework xử lý request và thêm khả năng hiển thị phí vận chuyển sớm. Nhóm muốn biết thay đổi hiển thị có làm tăng conversion không. Gateway hỗ trợ weighted routing; feature flag provider hỗ trợ stable assignment theo user ID. Database dùng chung giữa v41 và v42.
+A checkout service is preparing release v42. v42 updates the request-handling framework and adds early shipping-fee display. The team wants to test whether early display lifts conversion. The gateway supports weighted routing; the feature flag provider supports stable assignment by user ID. v41 and v42 share the same database.
 
-Hãy lập kế hoạch:
+Create a plan covering:
 
-1. Tách release flag và experiment flag; nêu mục đích và owner của từng flag.
-2. Chọn cohort và tỷ lệ Canary để kiểm tra độ ổn định v42.
-3. Xác định khi nào A/B bắt đầu và population đủ điều kiện.
-4. Chọn randomization unit; giải thích vì sao request-level assignment có thể không phù hợp.
-5. Định nghĩa primary metric, secondary metric, release guardrail và business guardrail.
-6. Thiết kế event assignment/exposure có `experiment_id`, `variant`, `release_version`.
-7. Xác định cỡ mẫu, MDE, power, thời gian và cách phát hiện SRM.
-8. Xử lý tình huống v42 có lỗi nhưng treatment đang có uplift, và tình huống v42 ổn định nhưng A/B inconclusive.
-9. Viết kế hoạch rollout treatment thắng và cleanup flag.
+1. Separating the release flag and experiment flag; state the purpose and owner of each.
+2. Choosing the Canary cohort and traffic share to validate v42 stability.
+3. Defining when A/B starts and the eligible population.
+4. Picking the randomization unit; explain why request-level assignment is unsuitable.
+5. Defining primary metric, secondary metrics, release guardrails, and business guardrails.
+6. Designing assignment/exposure events with `experiment_id`, `variant`, and `release_version`.
+7. Specifying sample size, MDE, power, duration, and SRM detection.
+8. Handling v42 bugs when treatment shows uplift, and stable v42 when A/B is inconclusive.
+9. Planning winning-treatment rollout and flag cleanup.
 
-### Hướng giải quyết tham khảo
+### Reference Solution Approach
 
-Trước tiên deploy v42 với release flag hoặc hành vi mới ở trạng thái OFF. Canary một cohort nhỏ tới v42, theo dõi 5xx, p95/p99, crash, DB connection, lỗi checkout và tương thích dữ liệu. Nếu v42 không ổn định, dừng release; chưa bắt đầu A/B vì kết quả sẽ bị nhiễu bởi lỗi nền tảng.
+First deploy v42 with the release flag or new behavior OFF. Canary a small cohort to v42, monitoring 5xx, p95/p99, crashes, DB connections, checkout errors, and data compatibility. If v42 is unstable, halt the release; do not start A/B because platform failures will confound results.
 
-Khi v42 đạt guardrail, bắt đầu A/B trên user đủ điều kiện. Gán ổn định 50/50 theo user ID giữa control (hiển thị phí hiện tại) và treatment (hiển thị phí sớm). Ghi assignment một lần và exposure khi người dùng thực sự nhìn thấy nội dung. Theo dõi checkout conversion làm primary metric; payment failure, refund, amount mismatch, latency và support contact là guardrail. Xác định MDE và cỡ mẫu trước khi chạy; kiểm tra SRM và event loss.
+Once v42 passes guardrails, start A/B on eligible users. Stably assign 50/50 by user ID between control (current fee display) and treatment (early fee display). Log assignment once and exposure when users actually see the content. Track checkout conversion as the primary metric; payment failures, refunds, amount mismatches, latency, and support contacts serve as guardrails. Specify MDE and sample size upfront; check SRM and event loss.
 
-Nếu v42 gặp lỗi release, rollback v42 dù treatment có uplift; lưu dữ liệu experiment và đánh giá lại sau khi sửa. Nếu v42 ổn định nhưng A/B chưa đủ mẫu, giữ release nhưng không bật treatment rộng. Khi treatment thắng theo protocol và guardrail đạt, rollout treatment dần, quan sát sau khi mở rộng rồi xóa experiment flag và nhánh control sau cửa sổ rollback.
+If v42 hits release bugs, roll back v42 even if treatment shows uplift; preserve experiment data and re-evaluate after fixing. If v42 is stable but A/B lacks samples, keep the release without enabling treatment broadly. When treatment wins per protocol and guardrails pass, gradually roll out treatment, monitor post-expansion, and remove the experiment flag and control branch after the rollback window.
 
-## 17. Checklist trước khi kết hợp Canary, A/B và feature flag
+## 17. Checklist Before Combining Canary, A/B, and Feature Flags
 
-- [ ] Mục tiêu release và mục tiêu experiment được viết riêng.
-- [ ] Release flag và experiment flag có tên, owner, default và expiry riêng.
-- [ ] Canary routing được đo thực tế theo version; assignment A/B được đo theo variant.
-- [ ] Đơn vị randomization phù hợp với cách người dùng chia sẻ state.
-- [ ] Assignment ổn định và exposure event được ghi chính xác.
-- [ ] Control và treatment chỉ khác ở yếu tố đã đăng ký; các yếu tố khác được giữ tương đương.
-- [ ] Release guardrail và business guardrail được xác định trước.
-- [ ] Primary metric, MDE, power, cỡ mẫu, thời gian và phương pháp phân tích được đăng ký trước.
-- [ ] Có kiểm tra SRM, missing event, eligibility và contamination.
-- [ ] Database, cache, queue và dependency tương thích giữa các phiên bản trong thời gian overlap.
-- [ ] Có cách rollback release độc lập với cách tắt treatment.
-- [ ] Có kế hoạch rollout kết quả thắng, kết thúc experiment và cleanup flag.
+- [ ] Release goal and experiment goal are documented separately.
+- [ ] Release flag and experiment flag have separate names, owners, defaults, and expirations.
+- [ ] Canary routing is measured by version; A/B assignment is measured by variant.
+- [ ] Randomization unit matches how users share state.
+- [ ] Assignment is stable and exposure events are logged accurately.
+- [ ] Control and treatment differ only in the registered factor; other factors remain equivalent.
+- [ ] Release guardrails and business guardrails are defined upfront.
+- [ ] Primary metric, MDE, power, sample size, duration, and analysis method are pre-registered.
+- [ ] Checks cover SRM, missing events, eligibility, and contamination.
+- [ ] Databases, caches, queues, and dependencies are compatible across versions during overlap.
+- [ ] Release rollback works independently of disabling treatment.
+- [ ] Plans exist for rolling out winners, concluding the experiment, and cleaning up flags.
 
-Canary trả lời câu hỏi bản phát hành có an toàn để mở rộng hay không. A/B testing trả lời câu hỏi biến thể sản phẩm nào tạo kết quả tốt hơn. Feature flag cung cấp cơ chế điều khiển exposure và assignment, nhưng cần được thiết kế cùng randomization, telemetry, thống kê và vòng đời. Khi tách rõ ba vai trò, nhóm có thể bảo vệ hệ thống trong lúc phát hành và đo lường tác động sản phẩm mà không nhầm lỗi kỹ thuật với hiệu quả của tính năng.
+Canary answers whether a release is safe to expand. A/B testing answers which product variant yields better outcomes. Feature flags provide exposure and assignment control, but must be paired with proper randomization, telemetry, statistics, and lifecycle management. Keeping these three roles distinct allows teams to protect systems during releases and measure product impact without mistaking technical bugs for feature performance.

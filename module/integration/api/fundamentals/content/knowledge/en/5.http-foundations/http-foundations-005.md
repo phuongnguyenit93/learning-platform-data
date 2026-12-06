@@ -1,98 +1,98 @@
-# Mã hóa ký tự, percent-encoding và quy tắc xử lý ký tự đặc biệt
+# Character Encoding, Percent-Encoding, and Special Character Handling Rules
 
-Trong một API tích hợp, dữ liệu thực tế hiếm khi chỉ có chữ cái tiếng Anh và chữ số. Tên khách hàng có dấu tiếng Việt, tên sản phẩm có ký tự `&` hoặc `+`, mã tài liệu có dấu `/`, tham số tìm kiếm chứa dấu cách, dấu hỏi hoặc ký tự `#`. Nếu đưa những giá trị ấy trực tiếp vào URI hoặc xử lý sai lúc giải mã, hai hệ thống có thể **hiểu khác nhau về cùng một request**.
+In an integration API, real-world data rarely consists only of English letters and digits. Customer names contain Vietnamese diacritics, product names contain `&` or `+`, document codes contain `/`, and search parameters contain spaces, question marks, or `#` characters. Putting those values directly into a URI or decoding them incorrectly can cause two systems to **interpret the same request differently**.
 
-Ví dụ, người dùng muốn tìm sản phẩm có tên **“Cà phê & trà”**. Nếu một ứng dụng ghép chuỗi thủ công:
+For example, a user wants to search for a product named **"Cà phê & trà"**. If an application manually concatenates strings:
 
 ~~~text
 GET /v1/products?name=Cà phê & trà
 ~~~
 
-phần tên chưa được mã hóa thành dạng URI phù hợp; dấu cách và ký tự Unicode không thuộc cú pháp URI ASCII thuần, còn `&` có thể bị hiểu thành dấu phân cách giữa các query parameter. Một lời gọi có thể tìm sai sản phẩm, bị gateway từ chối hoặc cho kết quả khác nhau giữa client và server.
+the name is not encoded into a valid URI form; spaces and Unicode characters do not belong in pure ASCII URI syntax, and `&` may be interpreted as a delimiter between query parameters. A call could search for the wrong product, be rejected by a gateway, or produce different results between client and server.
 
-Vì API là **hợp đồng giao tiếp giữa các hệ thống**, bên cung cấp và bên tiêu thụ cần thống nhất các lớp xử lý:
+Because an API is a **communication contract between systems**, providers and consumers must align on each processing layer:
 
-1. **Ký tự và cách mã hóa thành byte:** thường dùng Unicode và UTF-8.
-2. **Cú pháp URI và percent-encoding:** biến byte thành chuỗi `%HH` khi cần để dữ liệu không bị hiểu là dấu phân cách.
-3. **Quy tắc riêng theo vị trí:** path segment, query parameter, fragment và form body được xử lý khác nhau.
-4. **Giải mã, chuẩn hóa và xác thực:** tránh giải mã lặp, sai charset, nhập nhằng đường dẫn và lỗi bảo mật.
-5. **Khả năng tương thích:** tài nguyên và request phải được hiểu nhất quán qua trình duyệt, thư viện HTTP, proxy và ứng dụng.
+1. **Characters and byte encoding:** typically Unicode and UTF-8.
+2. **URI syntax and percent-encoding:** turning bytes into `%HH` sequences when needed so data is not mistaken for delimiters.
+3. **Position-specific rules:** path segments, query parameters, fragments, and form bodies are handled differently.
+4. **Decoding, normalization, and validation:** avoiding double decoding, wrong charsets, path ambiguity, and security vulnerabilities.
+5. **Interoperability:** resources and requests must be interpreted consistently across browsers, HTTP libraries, proxies, and applications.
 
-## 1. Phân biệt ký tự Unicode, byte UTF-8 và chuỗi URI
+## 1. Distinguishing Unicode Characters, UTF-8 Bytes, and URI Strings
 
-**Unicode** xác định các ký tự bằng mã điểm (code point), ví dụ ký tự `é` có mã điểm `U+00E9`. **UTF-8** là cách mã hóa các mã điểm thành chuỗi **byte**. HTTP truyền byte qua mạng; percent-encoding dùng biểu diễn bằng ký tự ASCII để đặt các byte vào vị trí phù hợp trong URI.
+**Unicode** identifies characters by code point; for example, the character `é` has code point `U+00E9`. **UTF-8** is an encoding that turns code points into sequences of **bytes**. HTTP transmits bytes over the network; percent-encoding uses ASCII characters to place those bytes in appropriate URI positions.
 
-Quá trình minh họa với từ `café`:
+Illustrative process for the word `café`:
 
 ~~~text
-Chuỗi Unicode:  c   a   f   é
-Mã điểm:        U+0063 U+0061 U+0066 U+00E9
-Byte UTF-8:     63    61    66    C3 A9
-Giá trị URI:     c     a     f     %C3%A9
-Kết quả:        caf%C3%A9
+Unicode string:  c   a   f   é
+Code points:     U+0063 U+0061 U+0066 U+00E9
+UTF-8 bytes:     63    61    66    C3 A9
+URI value:       c     a     f     %C3%A9
+Result:          caf%C3%A9
 ~~~
 
-Ký tự `é` được UTF-8 mã hóa thành **hai byte `C3 A9`**, rồi từng byte cần thoát trong URI được biểu diễn thành `%C3` và `%A9`. **`%C3%A9` là biểu diễn của hai byte**, không phải phép đổi trực tiếp mã điểm `U+00E9` thành một bộ `%HH`.
+The character `é` is UTF-8 encoded into **two bytes `C3 A9`**, and each byte that needs escaping in the URI is represented as `%C3` and `%A9`. **`%C3%A9` represents two bytes**, not a direct conversion of code point `U+00E9` into a single `%HH` sequence.
 
-Một ví dụ tiếng Việt:
+A Vietnamese example:
 
 ~~~text
 Hà Nội
-↓ UTF-8 rồi percent-encoding ở vị trí cần thiết
+↓ UTF-8 then percent-encoding where needed
 H%C3%A0%20N%E1%BB%99i
 ~~~
 
-Trong đó `à` có hai byte UTF-8 `C3 A0`, `ộ` có ba byte `E1 BB 99`, còn khoảng trắng là byte `20`, thường thành `%20`.
+Here, `à` has two UTF-8 bytes `C3 A0`, `ộ` has three bytes `E1 BB 99`, and the space is byte `20`, typically encoded as `%20`.
 
-### URI và IRI
+### URI and IRI
 
-URI theo cú pháp truyền thống sử dụng các ký tự ASCII được quy định trong RFC 3986. **IRI** mở rộng cách biểu diễn để có thể hiển thị trực tiếp ký tự Unicode. Trình duyệt có thể cho người dùng nhìn thấy địa chỉ dạng `/search?q=Hà Nội`, rồi chuyển thành dạng thích hợp trước khi gửi request.
+Traditional URI syntax uses ASCII characters defined in RFC 3986. **IRIs** extend the representation so Unicode characters can be displayed directly. A browser may show the user an address like `/search?q=Hà Nội`, then convert it into an appropriate form before sending the request.
 
-Trong hợp đồng API, nên dùng cách biểu diễn có thể trao đổi nhất quán trên HTTP, chẳng hạn `/search?q=H%C3%A0%20N%E1%BB%99i`. Không dựa vào việc mọi công cụ đều tự chuyển ký tự Unicode trong địa chỉ theo cùng một quy tắc.
+In an API contract, use a representation that can be exchanged consistently over HTTP, such as `/search?q=H%C3%A0%20N%E1%BB%99i`. Do not rely on every tool converting Unicode characters in addresses according to the exact same rules.
 
-**Tên miền quốc tế hóa** là chủ đề riêng: phần host có thể cần xử lý IDNA/Punycode theo quy tắc DNS. Không áp dụng tùy tiện percent-encoding cho toàn bộ tên miền như cách xử lý path/query.
+**Internationalized domain names** are a separate topic: the host part may require IDNA/Punycode processing under DNS rules. Do not arbitrarily apply percent-encoding to an entire domain name the way path/query values are handled.
 
-## 2. Percent-encoding hoạt động như thế nào?
+## 2. How Does Percent-Encoding Work?
 
-Percent-encoding biểu diễn một byte bằng dấu phần trăm `%` cộng **hai chữ số thập lục phân**. Ví dụ:
+Percent-encoding represents one byte using a percent sign `%` followed by **two hexadecimal digits**. For example:
 
-| Byte hex | Biểu diễn | Ý nghĩa khi giải mã theo ngữ cảnh |
+| Hex Bytes | Representation | Meaning When Decoded in Context |
 | --- | --- | --- |
-| `20` | `%20` | Khoảng trắng |
-| `2F` | `%2F` | Dấu gạch chéo `/` |
-| `3F` | `%3F` | Dấu hỏi `?` |
-| `23` | `%23` | Dấu thăng `#` |
-| `26` | `%26` | Dấu và `&` |
-| `3D` | `%3D` | Dấu bằng `=` |
-| `2B` | `%2B` | Dấu cộng `+` |
-| `25` | `%25` | Chính dấu phần trăm `%` |
-| `C3 A9` | `%C3%A9` | Ký tự `é` nếu giải mã các byte bằng UTF-8 |
+| `20` | `%20` | Space |
+| `2F` | `%2F` | Forward slash `/` |
+| `3F` | `%3F` | Question mark `?` |
+| `23` | `%23` | Hash `#` |
+| `26` | `%26` | Ampersand `&` |
+| `3D` | `%3D` | Equals sign `=` |
+| `2B` | `%2B` | Plus sign `+` |
+| `25` | `%25` | Literal percent sign `%` |
+| `C3 A9` | `%C3%A9` | Character `é` when bytes are decoded as UTF-8 |
 
-`%2f` và `%2F` biểu diễn cùng byte, vì chữ số hex không phân biệt hoa/thường. Nhiều hệ thống **tạo** percent-encoding với chữ hex viết hoa để dễ nhất quán, nhưng không nên xem chữ thường là một byte khác.
+`%2f` and `%2F` represent the same byte, because hex digits are case-insensitive. Many systems **emit** percent-encoding with uppercase hex digits for consistency, though lowercase should not be treated as a different byte.
 
-Định dạng `%HH` luôn tương ứng **một byte**; ký tự có UTF-8 dài hai, ba hoặc bốn byte cần nhiều nhóm percent-encoding tương ứng.
+The `%HH` format always corresponds to **one byte**; characters whose UTF-8 encoding takes two, three, or four bytes require the corresponding number of percent-encoded groups.
 
-### Ký tự “không dành riêng” và ký tự “dành riêng”
+### "Unreserved" Characters and "Reserved" Characters
 
-Theo cú pháp URI, nhóm **unreserved** là:
+According to URI syntax, the **unreserved** set is:
 
 ~~~text
 A–Z  a–z  0–9  -  .  _  ~
 ~~~
 
-Những ký tự này thường được giữ nguyên, và biểu diễn percent-encoded của chúng có thể được chuẩn hóa về ký tự gốc ở nơi phù hợp. Tuy vậy, không được tùy tiện chuẩn hóa chuỗi có ý nghĩa bảo mật trước khi xác định ranh giới path và chính sách của toàn hệ thống.
+These characters are normally kept as-is, and percent-encoded forms of them can be normalized back to the original characters where appropriate. However, do not arbitrarily normalize security-significant strings before determining path boundaries and system-wide policies.
 
-Nhóm **reserved** gồm những ký tự có vai trò cú pháp tùy vị trí:
+The **reserved** set consists of characters that have syntactic roles depending on position:
 
 ~~~text
 : / ? # [ ] @ ! $ & ' ( ) * + , ; =
 ~~~
 
-Không phải ký tự reserved nào cũng bị cấm xuất hiện nguyên dạng. Ví dụ, `/` phân chia các đoạn path, `?` bắt đầu query, `&` thường phân chia parameter trong cú pháp query dạng biểu mẫu. **Cần giữ nguyên dấu phân cách khi nó mang chức năng cấu trúc, và mã hóa khi nó là dữ liệu bên trong một thành phần.**
+Not every reserved character is forbidden from appearing unencoded. For instance, `/` separates path segments, `?` starts the query, and `&` typically separates parameters in form-style query syntax. **Preserve delimiters when they serve a structural function, and encode them when they are data inside a component.**
 
-### Mã hóa đúng thành phần, không mã hóa cả URI một lần
+### Encode the Right Component, Never the Whole URI at Once
 
-Ví dụ có ba giá trị nghiệp vụ:
+Suppose there are three business values:
 
 ~~~text
 customerId = "cus/19"
@@ -100,86 +100,86 @@ keyword    = "áo + ấm"
 page       = "2"
 ~~~
 
-Không nên chèn `cus/19` trực tiếp thành `/customers/cus/19` nếu dấu `/` là một phần của ID, vì server có thể hiểu thành **hai path segment**. Nếu có thể, ưu tiên cấp ID an toàn và ổn định như `cus_19`. Nếu contract thực sự cho phép dấu `/` trong một giá trị path segment, client phải mã hóa thành `%2F` và kiểm tra khả năng hỗ trợ xuyên suốt các tầng gateway/router; nhiều tầng có thể từ chối hoặc giải mã slash trước khi ứng dụng nhận request.
+Do not insert `cus/19` directly as `/customers/cus/19` if `/` is part of the ID, because the server may interpret it as **two path segments**. Whenever possible, prefer issuing safe, stable IDs such as `cus_19`. If the contract genuinely allows `/` inside a path segment value, the client must encode it as `%2F` and verify support across all gateway/router layers; many layers may reject or decode slashes before the application receives the request.
 
-Quy trình đúng là:
+The correct process is:
 
 ~~~text
-Cấu trúc:  /v1/customers/{customerId}/orders?keyword={keyword}&page={page}
-Dữ liệu:   customerId = cus_19, keyword = áo + ấm, page = 2
-Kết quả:   /v1/customers/cus_19/orders?keyword=%C3%A1o%20%2B%20%E1%BA%A5m&page=2
+Structure: /v1/customers/{customerId}/orders?keyword={keyword}&page={page}
+Data:      customerId = cus_19, keyword = áo + ấm, page = 2
+Result:    /v1/customers/cus_19/orders?keyword=%C3%A1o%20%2B%20%E1%BA%A5m&page=2
 ~~~
 
-Dấu `/`, `?`, `&` và `=` vốn là **cấu trúc URI** phải được giữ lại; chỉ các **giá trị riêng lẻ** được encode theo đúng quy tắc của vị trí đó.
+The `/`, `?`, `&`, and `=` characters that form the **URI structure** must be preserved; only **individual values** are encoded according to the rules of their position.
 
-## 3. Cấu trúc URI quyết định ý nghĩa của ký tự đặc biệt
+## 3. URI Structure Determines the Meaning of Special Characters
 
-Một URI HTTPS có thể có dạng:
+An HTTPS URI may look like:
 
 ~~~text
 https://api.example.com/v1/files/report%2Bfinal?q=milk%20%26%20tea#section-2
 | scheme |     host     |         path          |       query       | fragment
 ~~~
 
-Các phần có vai trò khác nhau:
+Each part has a different role:
 
-| Thành phần | Vai trò | Quy tắc cần nhớ |
+| Component | Role | Rules to Remember |
 | --- | --- | --- |
-| Scheme | `https` cho biết cách truy cập | Không percent-encode cả scheme |
-| Authority/host | Tên máy chủ hoặc địa chỉ dịch vụ | Xử lý host theo quy tắc DNS/IDNA và URL parser |
-| Path | Định tuyến và định danh tài nguyên | `/` ngăn cách path segment; dữ liệu trong mỗi segment phải được mã hóa riêng |
-| Query | Tham số lọc, tìm kiếm, phân trang | `?` bắt đầu query; `&` và `=` thường phân tách tên/giá trị khi parser dùng quy ước đó |
-| Fragment | Vị trí trong tài liệu ở phía client | Phần sau dấu `#` **không được gửi trong HTTP request target** |
+| Scheme | `https` indicates access method | Do not percent-encode the scheme |
+| Authority/host | Server hostname or service address | Handle host per DNS/IDNA and URL parser rules |
+| Path | Routing and resource identification | `/` separates path segments; data within each segment must be encoded individually |
+| Query | Filtering, search, pagination parameters | `?` starts the query; `&` and `=` typically separate names/values when parsers follow that convention |
+| Fragment | Client-side document position | Everything after `#` **is not sent in the HTTP request target** |
 
-Trong ví dụ, `report%2Bfinal` là tên có dấu cộng, `q=milk%20%26%20tea` là giá trị tìm kiếm `milk & tea`, còn fragment `section-2` phục vụ phía client. Nếu muốn dấu `#` trở thành dữ liệu query, dùng `%23`:
+In the example, `report%2Bfinal` is a name with a plus sign, `q=milk%20%26%20tea` is the search value `milk & tea`, and the fragment `section-2` serves the client side. To make `#` part of query data, use `%23`:
 
 ~~~text
 /search?q=C%23
-→ query q có giá trị "C#"
+→ query q has value "C#"
 ~~~
 
-Ngược lại:
+Conversely:
 
 ~~~text
 /search?q=C#notes
-→ query q là "C", phần fragment là "notes"
-→ server không nhận "#notes" trong request target thông thường
+→ query q is "C", fragment is "notes"
+→ server does not receive "#notes" in a standard request target
 ~~~
 
-### Dấu hỏi và dấu và trong query
+### Question Marks and Ampersands in Queries
 
-Nếu người dùng tìm chính chuỗi `a?b&c=d`, toàn bộ chuỗi này phải được mã hóa **như một giá trị**:
+If a user searches for the exact string `a?b&c=d`, the entire string must be encoded **as a single value**:
 
 ~~~text
-Giá trị cần tìm: a?b&c=d
-Query được mã hóa: q=a%3Fb%26c%3Dd
+Search value:  a?b&c=d
+Encoded query: q=a%3Fb%26c%3Dd
 URI: /v1/search?q=a%3Fb%26c%3Dd
 ~~~
 
-Nếu gửi `/v1/search?q=a?b&c=d`, một parser query theo quy ước phổ biến có thể hiểu thành hai tham số: `q=a?b` và `c=d`. Dấu `?` thứ hai nằm trong query không nhất thiết tách một query mới theo cú pháp URI, nhưng vẫn dễ tạo bất nhất nếu mã hóa dữ liệu không đúng.
+If `/v1/search?q=a?b&c=d` is sent, a query parser following common conventions may parse two parameters: `q=a?b` and `c=d`. A second `?` inside the query does not necessarily start a new query per URI syntax, yet it easily causes inconsistencies if data is not properly encoded.
 
-### Dấu chấm, dấu chấm kép và slash trong path
+### Dots, Double Dots, and Slashes in Paths
 
-Path có các đoạn đặc biệt `.` và `..` dùng trong xử lý đường dẫn tương đối. Sử dụng các giá trị chứa `.`, `..` hoặc cách mã hóa của chúng làm ID cần cẩn trọng vì URL parser, proxy và router có thể chuẩn hóa trước khi route.
+Paths have special segments `.` and `..` used for relative path resolution. Using values containing `.`, `..`, or their encoded forms as IDs requires caution because URL parsers, proxies, and routers may normalize them before routing.
 
-Nếu ID có ký tự `/`, **không mặc định rằng `%2F` luôn an toàn qua mọi gateway**: một tầng có thể giải mã thành slash và thay đổi số path segment. Với dữ liệu tự do như đường dẫn tệp, hãy cân nhắc **opaque ID** như `file_83`, query parameter hoặc body JSON cùng hợp đồng rõ ràng, thay vì cố chèn toàn bộ đường dẫn tệp thành một path segment.
+If an ID contains `/`, **do not assume `%2F` is always safe across every gateway**: one layer may decode it into a slash and alter the number of path segments. For free-form data such as file paths, consider an **opaque ID** like `file_83`, a query parameter, or a JSON body with an explicit contract instead of cramming an entire file path into a path segment.
 
-## 4. Khoảng trắng và dấu cộng: bẫy phổ biến nhất ở query/form
+## 4. Spaces and Plus Signs: The Most Common Trap in Queries and Forms
 
-Trong cách mã hóa URI thông thường, khoảng trắng thường thành `%20`. Tuy nhiên, định dạng **`application/x-www-form-urlencoded`** có quy tắc **mã hóa khoảng trắng thành dấu `+`** trong các giá trị biểu mẫu; dấu cộng thật trong dữ liệu phải thành `%2B`.
+In standard URI encoding, a space typically becomes `%20`. However, the **`application/x-www-form-urlencoded`** format specifies **encoding spaces as `+`** in form values; a literal plus sign in data must become `%2B`.
 
-| Giá trị thực | Percent-encoding theo URI component thông thường | Form encoding |
+| Actual Value | Standard URI Component Percent-Encoding | Form Encoding |
 | --- | --- | --- |
 | `hello world` | `hello%20world` | `hello+world` |
 | `a+b` | `a%2Bb` | `a%2Bb` |
 | `a + b` | `a%20%2B%20b` | `a+%2B+b` |
 | `cà phê` | `c%C3%A0%20ph%C3%AA` | `c%C3%A0+ph%C3%AA` |
 
-Chính vì các thư viện query phổ biến dùng quy tắc form, chuỗi query `q=a+b` thường được giải mã thành giá trị **`a b`** trong những parser đó. Để truyền **dấu cộng thật** một cách nhất quán, gửi `q=a%2Bb`.
+Precisely because popular query libraries use form rules, the query string `q=a+b` is often decoded as **`a b`** by those parsers. To pass a **literal plus sign** consistently, send `q=a%2Bb`.
 
-**Không coi `+` là khoảng trắng ở mọi nơi.** Trong URI path, dấu cộng không có ngữ nghĩa “space” chung như quy tắc form. Nếu server tự áp dụng form-decoding cho path segment, có thể làm sai ID. Hợp đồng phải quy định bộ giải mã theo từng thành phần.
+**Do not treat `+` as a space everywhere.** In a URI path, a plus sign does not have general "space" semantics like form rules. If a server mistakenly applies form-decoding to a path segment, it can corrupt IDs. The contract must specify the decoder per component.
 
-### Ví dụ với form body
+### Example with a Form Body
 
 ~~~http
 POST /v1/contact-forms HTTP/1.1
@@ -189,9 +189,9 @@ Content-Type: application/x-www-form-urlencoded
 fullName=H%C3%A0+Nguy%E1%BB%85n&message=C%2B%2B+%26+API
 ~~~
 
-Trong ví dụ, `fullName` có giá trị `Hà Nguyễn` và `message` có giá trị `C++ & API`. Body dùng **form encoding vì Content-Type đã khai báo**, không vì mọi HTTP body phải percent-encode.
+In the example, `fullName` has the value `Hà Nguyễn` and `message` has the value `C++ & API`. The body uses **form encoding because of the declared `Content-Type`**, not because every HTTP body must be percent-encoded.
 
-Nếu chuyển sang JSON, dữ liệu sẽ khác:
+Switching to JSON changes the payload:
 
 ~~~http
 POST /v1/contact-forms HTTP/1.1
@@ -204,27 +204,27 @@ Content-Type: application/json
 }
 ~~~
 
-JSON truyền các ký tự Unicode dưới dạng UTF-8. Không cần thay `&` thành `%26` hoặc dấu cộng thành `%2B` trong JSON string. Việc tự percent-encode `message` trong JSON sẽ **thay đổi dữ liệu nghiệp vụ** nếu server không quy định cách giải mã thêm một lớp.
+JSON carries Unicode characters as UTF-8. There is no need to replace `&` with `%26` or plus signs with `%2B` in JSON strings. Manually percent-encoding `message` inside JSON will **alter the business data** unless the server specifies an extra decoding layer.
 
-## 5. Mã hóa URI là theo vị trí: path segment, query key và query value
+## 5. URI Encoding Is Position-Specific: Path Segment, Query Key, and Query Value
 
-Một lỗi lập trình thường gặp là lấy toàn bộ URL rồi gọi một hàm “encode” duy nhất. Hành vi đúng tùy vào **đây là cả URL, một path segment hay một query parameter value**.
+A common programming mistake is taking a full URL and calling a single "encode" function on it. Correct behavior depends on **whether this is an entire URL, a path segment, or a query parameter value**.
 
-### Path segment
+### Path Segments
 
-Với định danh `sku/red+xl`:
+With identifier `sku/red+xl`:
 
 ~~~text
-Giá trị gốc: sku/red+xl
-Một segment đã mã hóa: sku%2Fred%2Bxl
-Ví dụ URI mong muốn: /v1/products/sku%2Fred%2Bxl
+Original value:       sku/red+xl
+One encoded segment:  sku%2Fred%2Bxl
+Intended URI example: /v1/products/sku%2Fred%2Bxl
 ~~~
 
-Nhưng như đã nêu, `%2F` trong segment có thể không được hỗ trợ nhất quán bởi router/gateway. Thiết kế API nên ưu tiên một **ID opaque không chứa slash** hoặc dùng cách truyền khác nếu cần ID dạng đường dẫn. Không dựng URI bằng cách đặt dữ liệu không tin cậy vào path chưa encode.
+But as noted, `%2F` inside a segment may not be handled consistently by routers/gateways. API design should prefer an **opaque ID without slashes** or another transport mechanism when path-like IDs are needed. Do not build URIs by inserting untrusted data unencoded into paths.
 
-### Query key và value
+### Query Keys and Values
 
-Khi tạo query, **tên tham số** cũng có thể cần mã hóa nếu tên được tạo động, dù API tốt thường có tập tên cố định. Từng giá trị được encode trước khi ghép bằng `=` và `&`:
+When constructing queries, **parameter names** might also need encoding if dynamically generated, although well-designed APIs typically use a fixed set of names. Each value is encoded before joining with `=` and `&`:
 
 ~~~text
 name = "Cà phê & trà"
@@ -232,41 +232,41 @@ sort = "price+desc"
 → /v1/products?name=C%C3%A0%20ph%C3%AA%20%26%20tr%C3%A0&sort=price%2Bdesc
 ~~~
 
-Nếu dùng bộ serializer theo `application/x-www-form-urlencoded`, khoảng trắng có thể thành `+`, vẫn có thể giải mã đúng theo cùng quy tắc. Quan trọng là **bên gửi và bên nhận thống nhất serializer/parser**.
+If using an `application/x-www-form-urlencoded` serializer, spaces may become `+` and still decode properly under the same rules. What matters is that **sender and receiver agree on the serializer/parser**.
 
-### Tham số lặp, thứ tự và giá trị rỗng
+### Repeated Parameters, Order, and Empty Values
 
-Ví dụ:
+Example:
 
 ~~~text
 /v1/products?tag=coffee&tag=organic
 /v1/products?tag=coffee%2Corganic
 ~~~
 
-Hai URI trên **không mặc nhiên tương đương**. URI đầu có hai tham số `tag`; URI sau có một giá trị chứa dấu phẩy. Hợp đồng phải nêu hỗ trợ tham số lặp, danh sách phân tách bằng dấu phẩy, hay định dạng khác.
+The two URIs above are **not equivalent by default**. The first has two `tag` parameters; the second has one value containing a comma. The contract must state whether repeated parameters, comma-separated lists, or another format is supported.
 
-Tương tự, cần phân biệt:
+Similarly, distinguish:
 
 ~~~text
-?filter=    → có tham số filter với giá trị rỗng theo parser phổ biến
-             (văn bản ví dụ: "?filter=")
-(no filter) → hoàn toàn không gửi tham số filter
+?filter=    → filter parameter present with an empty string value per common parsers
+              (example text: "?filter=")
+(no filter) → filter parameter omitted entirely
 ~~~
 
-Trường hợp `?filter` không có `=` có thể được parser ứng dụng xử lý khác nhau; tránh phụ thuộc vào ngữ nghĩa chưa công bố.
+A bare `?filter` without `=` can be handled differently by application parsers; avoid relying on undocumented semantics.
 
-Thứ tự các query parameter thường **không nên ảnh hưởng ý nghĩa nghiệp vụ** trừ khi hợp đồng chỉ rõ. Tuy nhiên, byte của URI có thể ảnh hưởng đến **chữ ký request, cache key và canonicalization**; các hệ thống ký hoặc cache cần thống nhất cách sắp xếp, escape và chuẩn hóa chính xác.
+Query parameter order should normally **not affect business meaning** unless explicitly stated in the contract. However, URI bytes can affect **request signatures, cache keys, and canonicalization**; signing or caching systems must agree on exact sorting, escaping, and normalization rules.
 
-## 6. Ví dụ tạo URL an toàn bằng thư viện
+## 6. Examples of Safe URL Construction Using Standard Libraries
 
-Thư viện chuẩn thường biết xử lý percent-encoding theo từng thành phần, giúp tránh thiếu hoặc thừa một lớp escape.
+Standard libraries handle percent-encoding per component, preventing missing or duplicate escaping.
 
-### Python: `urllib.parse.quote` và `urlencode`
+### Python: `urllib.parse.quote` and `urlencode`
 
 ~~~python
 from urllib.parse import quote, urlencode, urlsplit, parse_qs
 
-# Chỉ quote một path segment, không quote cả đường dẫn.
+# Quote only a single path segment, not the entire path.
 item_id = "sku/red+xl"
 path = "/v1/products/" + quote(item_id, safe="")
 # path = "/v1/products/sku%2Fred%2Bxl"
@@ -275,7 +275,7 @@ params = {
     "name": "Cà phê & trà",
     "sort": "price+desc",
 }
-query = urlencode(params)  # quy tắc form: khoảng trắng -> +
+query = urlencode(params)  # form rules: space -> +
 url = "https://api.example.com" + path + "?" + query
 
 print(url)
@@ -285,14 +285,14 @@ parsed = urlsplit(url)
 print(parse_qs(parsed.query)["name"][0])  # Cà phê & trà
 ~~~
 
-Chú ý:
+Notes:
 
-- `quote(value, safe="")` encode slash bên trong **giá trị segment**. Mặc định của `quote` có thể giữ nguyên slash; vì vậy cần truyền `safe=""` nếu muốn bảo vệ ranh giới segment.
-- `urlencode` mã hóa query theo quy tắc form nên **space thành `+`**, khác với `quote` mặc định cho space là `%20`.
-- Khi một tham số có nhiều giá trị, có thể sử dụng `urlencode(..., doseq=True)` với dữ liệu thích hợp; hợp đồng server phải cho phép nhiều tham số trùng tên.
-- Tránh dựng URL từ phần path do người dùng nhập mà không kiểm tra và không làm rõ phạm vi. Percent-encoding giúp tránh nhập nhằng cú pháp, nhưng **không thay thế kiểm tra quyền hoặc giới hạn tài nguyên được phép truy cập**.
+- `quote(value, safe="")` encodes slashes inside a **segment value**. By default, `quote` may leave slashes unencoded, so pass `safe=""` to protect segment boundaries.
+- `urlencode` encodes queries using form rules so **spaces become `+`**, unlike `quote` which defaults spaces to `%20`.
+- When a parameter has multiple values, `urlencode(..., doseq=True)` can be used with appropriate data; the server contract must permit repeated parameter names.
+- Avoid building URLs from user-supplied path parts without validation and scoping. Percent-encoding prevents syntax ambiguity, yet **does not replace authorization checks or restricting accessible resources**.
 
-### JavaScript: `encodeURIComponent` và `URLSearchParams`
+### JavaScript: `encodeURIComponent` and `URLSearchParams`
 
 ~~~javascript
 const itemId = "sku+red";
@@ -303,42 +303,42 @@ const params = new URLSearchParams({
   name: "Cà phê & trà",
   sort: "price+desc",
 });
-// params.toString() dùng form semantics cho query values:
+// params.toString() uses form semantics for query values:
 // "name=C%C3%A0+ph%C3%AA+%26+tr%C3%A0&sort=price%2Bdesc"
 
 const url = new URL(path + "?" + params.toString(), "https://api.example.com");
 console.log(url.toString());
 ~~~
 
-`encodeURIComponent` phù hợp với **một thành phần dữ liệu** của URI, còn `URLSearchParams` phù hợp với query parameter. Không dùng `encodeURIComponent` trên cả chuỗi `https://api.example.com/v1/products?id=...`, vì nó sẽ mã hóa cả `:`, `/`, `?` và `=` vốn là cấu trúc.
+`encodeURIComponent` fits **a single data component** of a URI, while `URLSearchParams` fits query parameters. Do not call `encodeURIComponent` on the entire string `https://api.example.com/v1/products?id=...`, because it will encode `:`, `/`, `?`, and `=`, which are structural.
 
-Lưu ý thêm: hàm `encodeURIComponent` giữ nguyên một số ký tự mà RFC 3986 xếp vào nhóm reserved, chẳng hạn `!` hoặc dấu nháy đơn. Điều này không nhất thiết làm URL sai; nếu một hệ thống đòi hỏi **một dạng canonical encoding cụ thể** (đặc biệt khi ký request), phải sử dụng đúng thuật toán canonicalization của hợp đồng thay vì giả định mọi thư viện tạo chuỗi byte giống hệt nhau.
+Additional note: `encodeURIComponent` leaves certain characters unencoded that RFC 3986 classifies as reserved, such as `!` or single quotes. This does not necessarily make a URL invalid; if a system requires **a specific canonical encoding** (especially for request signing), use the exact canonicalization algorithm from the contract rather than assuming all libraries emit identical byte strings.
 
-### Tránh double encoding
+### Avoiding Double Encoding
 
-Giả sử dữ liệu đã encode là:
+Suppose data is already encoded as:
 
 ~~~text
 caf%C3%A9
 ~~~
 
-Nếu encode lần nữa như thể đó là văn bản chưa encode, dấu `%` bị encode thành `%25`:
+If encoded a second time as though it were unencoded text, `%` is encoded into `%25`:
 
 ~~~text
 caf%25C3%25A9
 ~~~
 
-Server giải mã một lần sẽ thấy chuỗi văn bản **`caf%C3%A9`**, không phải `café`. Muốn tránh lỗi, cần phân định rõ biến nào lưu **dữ liệu thô** và biến nào lưu **URI đã serialize**; tốt nhất chỉ encode ở một ranh giới tạo request.
+A server that decodes once sees the literal text **`caf%C3%A9`**, not `café`. To avoid this bug, clearly separate variables holding **raw data** from variables holding a **serialized URI**; ideally encode only at a single request-building boundary.
 
-Đồng thời, không giải mã dữ liệu nhiều lần một cách tự động để “sửa lỗi” của client. Việc giải mã lần hai có thể thay đổi ý nghĩa, mở đường cho bypass bộ lọc bảo mật.
+At the same time, do not automatically decode data multiple times to "fix" client mistakes. A second decoding pass can alter meaning and open paths to bypassing security filters.
 
-## 7. Quy tắc xử lý ký tự đặc biệt trong HTTP request target và body
+## 7. Special Character Handling in HTTP Request Targets and Bodies
 
-HTTP có các lớp dữ liệu khác nhau. Việc thấy dấu `%` trong URL không có nghĩa phải áp dụng cùng cơ chế cho body hoặc header.
+HTTP has distinct data layers. Seeing `%` in a URL does not mean the same mechanism applies to bodies or headers.
 
-### HTTP request target
+### HTTP Request Target
 
-Một request HTTP/1.1 kiểu thông thường dùng path và query trong request target:
+A typical HTTP/1.1 request uses path and query in the request target:
 
 ~~~http
 GET /v1/products?name=caf%C3%A9&tag=a%2Bb HTTP/1.1
@@ -346,15 +346,15 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Ở đây:
+Here:
 
-- `/v1/products` là đường dẫn đến tài nguyên tập hợp.
-- `name=caf%C3%A9` mã hóa tên `café`.
-- `tag=a%2Bb` bảo đảm dấu `+` là dữ liệu trong query value, không bị parser form hiểu là space.
+- `/v1/products` is the path to the collection resource.
+- `name=caf%C3%A9` encodes the name `café`.
+- `tag=a%2Bb` ensures `+` is treated as data in the query value, not interpreted as a space by form parsers.
 
-Trong HTTP/2, đường dẫn và query thường được chuyển bằng pseudo-header `:path`; ý nghĩa của việc encode các thành phần URI vẫn cần nhất quán.
+In HTTP/2, the path and query are typically transmitted in the `:path` pseudo-header; encoding semantics of URI components must still remain consistent.
 
-### JSON body không dùng percent-encoding theo mặc định
+### JSON Bodies Do Not Use Percent-Encoding by Default
 
 ~~~http
 POST /v1/products HTTP/1.1
@@ -362,183 +362,183 @@ Content-Type: application/json
 
 {
   "name": "Cà phê & trà",
-  "description": "Đóng gói 1kg / túi"
+  "description": "Packed 1kg / bag"
 }
 ~~~
 
-JSON trong giao tiếp giữa các hệ thống mở dùng UTF-8. Ký tự đặc biệt trong **JSON string** phải được escape theo **cú pháp JSON**, chẳng hạn dấu nháy kép `\"`, dấu gạch chéo ngược `\\` và ký tự điều khiển dưới dạng escape tương ứng. Dấu `/`, `&` và chữ tiếng Việt trong JSON không cần percent-encode.
+JSON in open system communication uses UTF-8. Special characters inside a **JSON string** must be escaped according to **JSON syntax**, such as double quotes `\"`, backslashes `\\`, and control characters via their corresponding escapes. Forward slashes `/`, `&`, and Vietnamese diacritics in JSON do not need percent-encoding.
 
-Ví dụ cùng một giá trị có thể viết:
+For example, the same value can be written:
 
 ~~~json
-{ "name": "café", "quote": "Anh ấy nói: \"OK\"" }
+{ "name": "café", "quote": "He said: \"OK\"" }
 ~~~
 
-hoặc một số ký tự Unicode được diễn đạt bằng escape `\uXXXX` tương đương trong JSON. Đừng nhầm escape của JSON với percent-encoding của URI.
+or certain Unicode characters may be expressed using equivalent `\uXXXX` escapes in JSON. Do not confuse JSON escaping with URI percent-encoding.
 
-### Form body dùng quy tắc riêng
+### Form Bodies Follow Their Own Rules
 
-Khi `Content-Type: application/x-www-form-urlencoded`, body thường có dạng:
+When `Content-Type: application/x-www-form-urlencoded`, the body typically takes the form:
 
 ~~~text
 name=C%C3%A0+ph%C3%AA&note=C%2B%2B+%26+API
 ~~~
 
-Đây là **cú pháp biểu mẫu**: `&` và `=` phân tách cặp key/value theo quy ước, `+` đại diện space trong form, `%2B` đại diện dấu cộng thật.
+This is **form syntax**: `&` and `=` separate key/value pairs by convention, `+` represents a space in forms, and `%2B` represents a literal plus sign.
 
-### Header và tên tệp tải xuống
+### Headers and Download Filenames
 
-HTTP header cũng có cú pháp và giới hạn riêng. Không mặc định rằng có thể gắn bất kỳ chuỗi Unicode nào vào một header value rồi trông chờ mọi proxy hiểu đúng. Với một số tham số header cần hỗ trợ tên tệp Unicode, có chuẩn mã hóa mở rộng, ví dụ:
+HTTP headers also have their own syntax and limits. Do not assume any arbitrary Unicode string can be placed directly into a header value and understood identically by every proxy. For certain header parameters that need Unicode filenames, extended encoding standards exist, for example:
 
 ~~~http
 Content-Disposition: attachment; filename="bao-cao.pdf"; filename*=UTF-8''b%C3%A1o-c%C3%A1o.pdf
 ~~~
 
-`filename*` minh họa cách dùng RFC 8187 cho tham số mở rộng với charset và percent-encoding; `filename` ở đây là giá trị thay thế ASCII. Đây là **quy tắc của tham số header cụ thể**, không phải lời mời tự percent-encode toàn bộ header.
+`filename*` illustrates RFC 8187 extended parameter syntax with charset and percent-encoding; `filename` here provides an ASCII fallback. This is a **rule for specific header parameters**, not an invitation to percent-encode all headers.
 
-### Độ dài byte khác độ dài ký tự
+### Byte Length Differs from Character Length
 
-`Content-Length`, khi được dùng, là **số byte của message content**, không phải số ký tự Unicode trong văn bản. Ví dụ chuỗi `é` là một ký tự nhưng gồm hai byte UTF-8; `Hà` có hai ký tự nhưng ba byte UTF-8.
+`Content-Length`, when used, is the **byte count of the message content**, not the number of Unicode characters in the text. For example, `é` is one character but two UTF-8 bytes; `Hà` is two characters but three UTF-8 bytes.
 
-Khi tạo HTTP request/response, nên để thư viện tính độ dài từ byte thực tế thay vì lấy số ký tự rồi gán `Content-Length` thủ công.
+When generating HTTP requests/responses, let the library compute length from actual bytes rather than counting characters and setting `Content-Length` manually.
 
-## 8. Unicode normalization và tính nhất quán của danh tính
+## 8. Unicode Normalization and Identity Consistency
 
-Hai chuỗi trông giống nhau không nhất thiết có cùng các mã điểm Unicode. Ví dụ chữ `é` có thể biểu diễn bằng:
+Two strings that look identical do not necessarily share the same Unicode code points. For instance, `é` can be represented as:
 
 ~~~text
-Dạng dựng sẵn (precomposed):
+Precomposed form:
 "é" = U+00E9
 UTF-8 bytes: C3 A9
 URI representation: %C3%A9
 
-Dạng ký tự cơ sở + dấu kết hợp (decomposed):
+Decomposed form (base character + combining mark):
 "e" + U+0301
 UTF-8 bytes: 65 CC 81
 URI representation: e%CC%81
 ~~~
 
-Hai chuỗi có thể **hiển thị giống nhau**, nhưng byte khác nhau và percent-encoding khác nhau. Nếu backend dùng tên người, tên tệp hoặc từ khóa để đối chiếu, cần định nghĩa rõ:
+Two strings can **render identically** yet differ in bytes and percent-encoding. If a backend uses person names, filenames, or keywords for matching, clearly define:
 
-- Có chuẩn hóa Unicode về một dạng như **NFC** trước khi lưu/so sánh không?
-- So sánh có phân biệt hoa thường và dấu tiếng Việt không?
-- Có cắt khoảng trắng đầu/cuối hoặc gộp các khoảng trắng không?
-- Quy tắc này áp dụng trước hay sau bước kiểm tra tính duy nhất?
-- Việc chuẩn hóa có làm đổi dữ liệu gốc mà người dùng mong muốn giữ lại không?
+- Is Unicode normalized to a form like **NFC** before storing/comparing?
+- Is comparison case-sensitive and diacritic-sensitive in Vietnamese?
+- Are leading/trailing spaces trimmed or consecutive spaces collapsed?
+- Are these rules applied before or after uniqueness checks?
+- Does normalization alter original data the user expects to preserve?
 
-**Percent-encoding không giải quyết vấn đề tương đương Unicode.** Nó chỉ biểu diễn byte ở vị trí URI cần thiết.
+**Percent-encoding does not solve Unicode equivalence.** It only represents bytes in URI positions where needed.
 
-Đối với ID tài nguyên, nên ưu tiên **opaque identifier** được cấp bởi server, ổn định theo thời gian và tránh thông tin cá nhân. Nếu hợp đồng cho phép ID dựa trên chuỗi Unicode, cần quy định rõ chuẩn hóa để client, gateway và server không nhìn cùng một đối tượng thành hai danh tính.
+For resource IDs, prefer server-issued **opaque identifiers** that are stable over time and avoid personal data. If the contract permits Unicode-based IDs, clearly specify normalization so client, gateway, and server do not treat the same object as two distinct identities.
 
-### Không nhầm chuẩn hóa URL với chuẩn hóa dữ liệu nghiệp vụ
+### Do Not Confuse URL Normalization with Business Data Normalization
 
-Việc biến chữ hex trong `%2f` thành `%2F`, chuẩn hóa một số ký tự unreserved, chuẩn hóa Unicode về NFC và chuyển email sang chữ thường là **những phép biến đổi khác nhau**. Chúng không thể tùy tiện hoán đổi thứ tự hoặc áp dụng cho mọi trường. Đặc biệt, không được thay đổi tính phân biệt của các ID được bên cung cấp định nghĩa là case-sensitive.
+Uppercasing hex digits from `%2f` to `%2F`, normalizing certain unreserved characters, normalizing Unicode to NFC, and lowercasing email addresses are **distinct transformations**. They cannot be arbitrarily reordered or applied across all fields. In particular, never alter the case of IDs defined as case-sensitive by the provider.
 
-## 9. Giải mã ở ranh giới tin cậy: đúng một lớp và đúng ngữ cảnh
+## 9. Decoding at the Trust Boundary: Exactly One Layer and the Right Context
 
-Quy trình lý tưởng từ request tới giá trị nghiệp vụ:
+Ideal pipeline from request to business value:
 
 ~~~mermaid
 flowchart LR
-    A["Dữ liệu Unicode của client"] --> B["Encode UTF-8"]
-    B --> C["Percent-encode một URI component"]
-    C --> D["Thư viện HTTP gửi request target"]
-    D --> E["Gateway / router xác định cấu trúc URI"]
-    E --> F["Decode component theo parser thống nhất"]
-    F --> G["Kiểm tra hợp lệ / phân quyền / nghiệp vụ"]
+    A["Client Unicode data"] --> B["UTF-8 encode"]
+    B --> C["Percent-encode one URI component"]
+    C --> D["HTTP library sends request target"]
+    D --> E["Gateway / router determines URI structure"]
+    E --> F["Decode component with unified parser"]
+    F --> G["Validate / authorize / execute business logic"]
 ~~~
 
-Điểm cốt lõi là **cấu trúc URI phải được xác định bằng quy tắc thống nhất trước khi biến dữ liệu thành đường dẫn mới**. Nếu gateway decode theo một cách và ứng dụng decode theo cách khác, cùng một request có thể được định tuyến/phân quyền dưới một đường dẫn nhưng thực thi dưới đường dẫn khác.
+The core point is that **URI structure must be determined using consistent rules before turning data into a new path**. If the gateway decodes one way and the application decodes another way, the same request can be routed/authorized under one path while executing under another.
 
-### Double decoding và path traversal
+### Double Decoding and Path Traversal
 
-Một chuỗi có thể bị encode hai lần:
+A string can be encoded twice:
 
 ~~~text
 Raw request segment: %252e%252e%252f
-Decode một lần:     %2e%2e%2f
-Decode hai lần:     ../
+Decoded once:        %2e%2e%2f
+Decoded twice:       ../
 ~~~
 
-Nếu gateway cho rằng segment là dữ liệu thông thường sau một lần decode, nhưng ứng dụng tiếp tục decode rồi xử lý như đường dẫn tệp, input có thể biến thành **`../`** và vượt ngoài thư mục được phép. Đây là một lớp nguy cơ **path traversal/route confusion**.
+If the gateway treats the segment as ordinary data after one decoding pass, while the application decodes again and treats it as a file path, the input can turn into **`../`** and escape the allowed directory. This is a class of **path traversal / route confusion** risk.
 
-Bảo vệ cần nhiều lớp:
+Defense requires multiple layers:
 
-1. Xác định rõ ở đâu việc percent-decoding được thực hiện và tránh giải mã lặp ngoài hợp đồng.
-2. Xác thực path segment theo schema/allowlist phù hợp trước khi dùng làm tên tệp, route, truy vấn cơ sở dữ liệu hay khóa tài nguyên.
-3. Nếu làm việc với tệp, dùng ID đại diện hoặc API lưu trữ an toàn; chuẩn hóa và kiểm tra đường dẫn nằm trong thư mục cho phép sau khi resolve bằng cơ chế của hệ điều hành.
-4. Phân quyền theo **tài nguyên đã được xác định chuẩn**, không theo chuỗi URL chưa qua cùng quy tắc canonicalization.
-5. Kiểm thử cách proxy, gateway, router và framework xử lý `%2F`, `%2E`, dấu gạch chéo ngược, dấu chấm và chuỗi encode lồng nhau.
+1. Clearly define where percent-decoding happens and avoid extra decoding passes outside the contract.
+2. Validate path segments against an appropriate schema/allowlist before using them as filenames, routes, database queries, or resource keys.
+3. When working with files, use surrogate IDs or safe storage APIs; canonicalize and verify that the resolved path stays inside the allowed directory using OS-level mechanisms.
+4. Enforce authorization against the **canonically resolved resource**, not a raw URL string that has not undergone the same canonicalization rules.
+5. Test how proxies, gateways, routers, and frameworks handle `%2F`, `%2E`, backslashes, dots, and nested encoded sequences.
 
-### Ký tự điều khiển, NUL và CRLF
+### Control Characters, NUL, and CRLF
 
-Các byte `00`, `0D` và `0A` tương ứng với NUL, carriage return và line feed. Dưới dạng percent encoding, chúng là `%00`, `%0D`, `%0A`. Chúng **không nên được coi là dữ liệu vô hại trong mọi ngữ cảnh**. Khi decode và đưa vào log, HTTP header, đường dẫn tệp hoặc truy vấn nội bộ mà không kiểm tra, có thể gây lỗi parsing hoặc chèn dữ liệu vào ranh giới dòng.
+Bytes `00`, `0D`, and `0A` correspond to NUL, carriage return, and line feed. In percent-encoded form, they are `%00`, `%0D`, and `%0A`. They **must not be treated as harmless data in every context**. When decoded and inserted without validation into logs, HTTP headers, file paths, or internal queries, they can cause parsing failures or inject data across line boundaries.
 
-Hợp đồng cần xác định ký tự nào được phép trong từng trường, giới hạn độ dài và ứng xử khi phát hiện ký tự điều khiển. Percent-encoding không thay thế validation, escaping theo đầu ra hoặc parameterized query.
+The contract should specify allowed characters per field, length limits, and behavior when control characters are detected. Percent-encoding does not replace input validation, output escaping, or parameterized queries.
 
-### Đầu vào percent-encoding không hợp lệ
+### Invalid Percent-Encoded Input
 
-Ví dụ:
+Examples:
 
 ~~~text
-%       (thiếu hai chữ số hex)
-%G1     (chữ số hex không hợp lệ)
-%C3%28  (byte sequence không tạo UTF-8 hợp lệ)
+%       (missing two hex digits)
+%G1     (invalid hex digit)
+%C3%28  (byte sequence does not form valid UTF-8)
 ~~~
 
-Parser nên từ chối hoặc xử lý theo **chính sách được định nghĩa rõ**, thay vì âm thầm biến dữ liệu thành ký tự thay thế rồi dùng như ID. Với API yêu cầu dữ liệu UTF-8 hợp lệ, phản hồi `400 Bad Request` kèm mã lỗi có cấu trúc thường hợp lý khi nhận percent-encoding sai hoặc byte UTF-8 không hợp lệ.
+Parsers should reject or handle these according to a **well-defined policy**, rather than silently turning invalid bytes into replacement characters and treating them as IDs. For APIs requiring valid UTF-8, returning `400 Bad Request` with a structured error code is typically appropriate when invalid percent-encoding or invalid UTF-8 bytes are received.
 
-Những quy tắc như “tự sửa chuỗi bị encode sai” dễ tạo sự khác biệt giữa client, gateway và ứng dụng, đặc biệt trong kiểm tra chữ ký và phân quyền.
+Policies that "auto-correct malformed encodings" easily create discrepancies between client, gateway, and application, especially in signature verification and authorization.
 
-## 10. Liên quan đến cache, chữ ký request và khả năng tương thích
+## 10. Impact on Caching, Request Signatures, and Interoperability
 
-Các URI khác nhau về byte nhưng tương đương theo một số quy tắc chuẩn hóa có thể làm phát sinh nhiều cache key hoặc khác kết quả xác thực chữ ký.
+URIs that differ in raw bytes yet are equivalent under certain normalization rules can produce multiple cache keys or different signature verification outcomes.
 
-Ví dụ các biểu diễn dưới đây có thể được hiểu giống nhau **ở mức giá trị một query parameter** khi cùng bộ parser được dùng:
+For example, the representations below may be interpreted identically **at the level of a query parameter value** when the same parser is used:
 
 ~~~text
 ?q=hello%20world
-?q=hello+world       (theo parser form query)
+?q=hello+world       (under a form query parser)
 ~~~
 
-Nhưng **chuỗi request target trên dây không giống nhau**. Nếu hệ thống ký request dựa trên byte thô, chữ ký sẽ khác. Nếu hệ thống cache theo chuỗi URL thô, chúng có thể tạo hai entry. Nếu proxy chuẩn hóa một kiểu nhưng server ký theo kiểu khác, yêu cầu có thể bị từ chối hoặc bị diễn giải lệch.
+Yet the **request target strings on the wire are not identical**. If a system signs requests over raw bytes, the signatures will differ. If a cache keys on raw URL strings, it may create two entries. If a proxy normalizes one way while the server signs another way, requests may be rejected or misinterpreted.
 
-Vì vậy, khi cần canonical request/signature, hợp đồng phải quy định rõ:
+Therefore, when canonical requests or signatures are needed, the contract must specify:
 
-- Dùng byte UTF-8 của những thành phần nào.
-- Khi nào percent-encode; những byte nào được escape; viết hoa chữ hex hay không.
-- Có sắp xếp query parameter không, sắp xếp theo tên hay tên và giá trị.
-- Xử lý tham số trùng tên, tham số rỗng và dấu `+` thế nào.
-- Dùng path raw hay normalized; quy tắc đối với `%2F`, `.` và `..`.
-- Body được băm/ký ở dạng byte nào, trước hay sau nén/biến đổi.
-- Những header nào được đưa vào chuỗi canonical.
+- Which components' UTF-8 bytes are included.
+- When to percent-encode; which bytes are escaped; whether hex letters are uppercase.
+- Whether query parameters are sorted, and whether sorting is by name only or by name and value.
+- How duplicate parameter names, empty parameters, and `+` signs are handled.
+- Whether paths are raw or normalized; rules for `%2F`, `.`, and `..`.
+- Which byte form of the body is hashed/signed—before or after compression/transformation.
+- Which headers are included in the canonical string.
 
-**Không phát minh thuật toán canonicalization riêng khi tích hợp với một nhà cung cấp có chuẩn ký đã công bố.** Mỗi phía cần làm đúng đặc tả đó, vì việc “hợp lý hóa” encoding theo trực giác có thể làm lệch byte và phá chữ ký.
+**Do not invent your own canonicalization algorithm when integrating with a provider that publishes a signing spec.** Each side must follow that exact specification, because intuitively "tidying up" encoding can alter bytes and break signatures.
 
-### Tính ổn định của URI tài nguyên
+### Stability of Resource URIs
 
-Khi chuyển từ hệ thống cũ sang hệ thống mới, việc thay charset hoặc cách xử lý path không nên âm thầm thay ID/URI mà đối tác đã lưu. Nếu cần thay quy tắc, nên có phiên bản, tài liệu chuyển đổi, phương án hỗ trợ URI cũ và cơ chế đối chiếu tài nguyên.
+When migrating from a legacy system to a new one, changing charsets or path handling should not silently change IDs/URIs that partners have stored. If rules must change, provide versioning, migration guides, legacy URI compatibility plans, and resource mapping mechanisms.
 
-Ví dụ, nếu trước đây ID chứa ký tự slash được chấp nhận theo một router đặc thù, chuyển sang gateway mới có thể chặn `%2F`. Cách khắc phục lâu dài thường là **định nghĩa ID chuẩn không phụ thuộc dấu phân cách** và công bố đường chuyển đổi, thay vì cố dùng thêm một lần encode để “qua mặt” gateway.
+For example, if slash-containing IDs were previously accepted by a bespoke router and a new gateway blocks `%2F`, the long-term fix is usually **defining canonical delimiter-free IDs** and publishing a migration path, rather than adding another layer of encoding to "sneak past" the gateway.
 
-## 11. Thiết kế hợp đồng API với các trường có ký tự đặc biệt
+## 11. Designing API Contracts for Fields with Special Characters
 
-Khi thiết kế một endpoint, cần quyết định **dữ liệu đi ở đâu** và quy tắc encode tương ứng:
+When designing an endpoint, decide **where data goes** and its corresponding encoding rules:
 
-| Dữ liệu | Vị trí thường phù hợp | Lưu ý |
+| Data | Typical Suitable Location | Notes |
 | --- | --- | --- |
-| ID ổn định `ord_517` | Path segment `/orders/ord_517` | Encode riêng segment; không ghép dữ liệu thô |
-| Từ khóa tìm kiếm `Cà phê & trà` | Query value `?q=...` | Serializer chuẩn, phân biệt `&` cấu trúc và dữ liệu |
-| Danh sách nhãn `coffee`, `organic` | Query trùng tham số hoặc body có mảng | Hợp đồng nêu rõ cú pháp; không suy diễn dấu phẩy |
-| Mô tả sản phẩm nhiều câu, Unicode | JSON body | UTF-8, escape theo JSON, không percent-encode dữ liệu văn bản |
-| Token bảo mật | Header phù hợp theo cơ chế auth | Tránh query/path và log; không dùng encoding thay bảo mật |
-| Tên tệp để tải xuống | Tham số header như `filename*` nếu phù hợp | Theo quy tắc header cụ thể; có fallback |
-| Đường dẫn lưu trữ do người dùng nhập | Body JSON hoặc mapping qua opaque ID | Không dùng thẳng làm path server/file system |
-| Chuỗi sự kiện cần ký | Canonical representation theo đặc tả | Byte của URL/headers/body phải được thống nhất |
+| Stable ID `ord_517` | Path segment `/orders/ord_517` | Encode segment individually; never concatenate raw data |
+| Search keyword `Cà phê & trà` | Query value `?q=...` | Standard serializer; distinguish structural `&` from data |
+| Tag list `coffee`, `organic` | Repeated query param or array in body | Contract explicitly states syntax; do not assume comma splitting |
+| Multi-sentence Unicode product description | JSON body | UTF-8, escaped per JSON, never percent-encode text fields |
+| Security token | Appropriate header per auth mechanism | Avoid query/path and logs; encoding is not security |
+| Download filename | Header parameter such as `filename*` if suitable | Follow specific header rules; include fallback |
+| User-supplied storage path | JSON body or mapping via opaque ID | Never use directly as a server/filesystem path |
+| String-to-sign | Canonical representation per spec | Bytes of URL/headers/body must match identically |
 
-### Ví dụ một API tìm kiếm sản phẩm
+### Example: A Product Search API
 
-Yêu cầu người dùng: tìm các sản phẩm có tên gần `“sữa & bánh”`, sắp xếp theo `name+asc`.
+User requirement: search for products matching `"sữa & bánh"`, sorted by `name+asc`.
 
 ~~~http
 GET /v1/products?q=s%E1%BB%AFa%20%26%20b%C3%A1nh&sort=name%2Basc HTTP/1.1
@@ -546,7 +546,7 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Server giải mã **giá trị**:
+The server decodes the **values**:
 
 ~~~json
 {
@@ -557,9 +557,9 @@ Server giải mã **giá trị**:
 }
 ~~~
 
-JSON này chỉ minh họa kết quả parsing, không phải một response bắt buộc của endpoint. Server phải xác thực `sort` có thuộc danh sách được phép hay không; không được coi một chuỗi đã percent-encode/decoded là giá trị đáng tin để chèn trực tiếp vào `ORDER BY` SQL. Khi lọc dữ liệu thực tế, cần dùng parameterization hoặc mapping trường sắp xếp theo allowlist.
+This JSON only illustrates the parsing result, not a mandatory endpoint response. The server must validate whether `sort` belongs to the allowed list; never treat a percent-encoded/decoded string as trusted input to interpolate directly into a SQL `ORDER BY`. When filtering real data, use parameterization or map sort fields via an allowlist.
 
-### Một mô tả hợp đồng ngắn, dễ kiểm thử
+### A Short, Testable Contract Specification
 
 ~~~yaml
 endpoint: GET /v1/products
@@ -567,14 +567,14 @@ queryParameters:
   q:
     type: string
     required: false
-    description: Từ khóa Unicode; gửi qua query serializer dùng UTF-8.
+    description: Unicode keyword; sent via a UTF-8 query serializer.
   sort:
     type: string
     required: false
     allowedValues:
       - name_asc
       - name_desc
-    description: Không dùng dấu + như ký hiệu sắp xếp mơ hồ.
+    description: Avoid using + as an ambiguous sort symbol.
 errors:
   - httpStatus: 400
     code: INVALID_QUERY_ENCODING
@@ -582,70 +582,70 @@ errors:
     code: INVALID_SORT
 ~~~
 
-Đây là ví dụ mô tả hợp đồng **có tính minh họa**, không phải cú pháp OpenAPI hoàn chỉnh. Nó làm rõ quy tắc mà client cần biết: chuỗi UTF-8, encoder đúng thành phần, tập giá trị `sort` và lỗi có mã ổn định. Trong một API thực, nên thể hiện bằng OpenAPI và ví dụ request/response tương ứng.
+This is an **illustrative contract snippet**, not complete OpenAPI syntax. It clarifies the rules the client needs to know: UTF-8 strings, component-appropriate encoding, allowed `sort` values, and errors with stable codes. In a real API, express this via OpenAPI with corresponding request/response examples.
 
-## 12. Kiểm thử khả năng tương tác giữa các hệ thống
+## 12. Interoperability Testing Across Systems
 
-Cần kiểm tra nhiều hơn việc request ASCII cơ bản chạy thành công. Một bộ test hữu ích:
+Testing must go beyond basic ASCII happy paths. A useful test matrix:
 
-| Giá trị đầu vào | Vị trí thử | Kỳ vọng/điểm cần xác minh |
+| Input Value | Test Location | Expectation / Verification Point |
 | --- | --- | --- |
-| `café` | Query | Byte UTF-8 và giá trị nhận sau decode khớp |
-| `Hà Nội` | Query | Khoảng trắng và chữ Unicode được giữ đúng |
-| `a+b` | Query | Dấu cộng thật còn nguyên sau parse (phải encode `%2B` theo form parser) |
-| `milk & tea` | Query | `&` không tạo thêm tham số ngoài ý muốn |
-| `C#` | Query | `#` trở thành dữ liệu khi gửi `%23` |
-| `a/b` | Path segment | Router/gateway có chính sách rõ với encoded slash |
-| `100%` | Query/body | Dấu phần trăm trong URI là `%25`; trong JSON được giữ nguyên |
-| `é` và `e` + dấu kết hợp | Trường tên/slug | Quy tắc NFC và so sánh có nhất quán không |
-| `%252e%252e%252f` | Path segment | Không double-decode thành traversal |
-| `%G1`, `%C3%28` | Request target | Phản hồi lỗi theo chính sách, không diễn giải nhập nhằng |
-| Hai query param cùng tên | Query | Có nhận danh sách, nhận giá trị cuối, hay từ chối? |
-| Query rỗng và query vắng mặt | Query | Hợp đồng phân biệt rõ và test được |
-| JSON chứa `\"`, `\\`, chữ có dấu | Body | JSON parser giữ đúng dữ liệu theo escaping của JSON |
+| `café` | Query | UTF-8 bytes and decoded received value match |
+| `Hà Nội` | Query | Spaces and Unicode characters preserved properly |
+| `a+b` | Query | Literal plus sign preserved after parsing (must encode as `%2B` for form parsers) |
+| `milk & tea` | Query | `&` does not create unintended extra parameters |
+| `C#` | Query | `#` becomes data when sent as `%23` |
+| `a/b` | Path segment | Router/gateway has explicit policy for encoded slashes |
+| `100%` | Query/body | Percent sign in URI is `%25`; kept literal in JSON |
+| `é` and `e` + combining mark | Name/slug field | Are NFC normalization and comparison consistent? |
+| `%252e%252e%252f` | Path segment | Does not double-decode into path traversal |
+| `%G1`, `%C3%28` | Request target | Error response per policy, no ambiguous interpretation |
+| Two query params with same name | Query | Accepts list, takes last value, or rejects? |
+| Empty query vs. absent query | Query | Contract distinguishes clearly and tests both |
+| JSON containing `\"`, `\\`, accented chars | Body | JSON parser preserves data accurately per JSON escaping |
 
-### Tự kiểm tra 1
+### Self-Check 1
 
-Muốn tìm chuỗi **`C++ & API`**, query nào phù hợp nếu server dùng parser form?
+To search for the string **`C++ & API`**, which query is appropriate if the server uses a form parser?
 
 A. `?q=C++ & API`  
 B. `?q=C%2B%2B+%26+API`  
 C. `?q=C%20%20%20%26%20API`
 
-**Đáp án: B.** Hai dấu cộng thật phải thành `%2B%2B`, khoảng trắng thành `+` trong form encoding, dấu `&` thành `%26`. A dễ bị hiểu nhầm về khoảng trắng và ranh giới tham số; C đã làm mất dấu cộng thật.
+**Answer: B.** The two literal plus signs must become `%2B%2B`, spaces become `+` in form encoding, and `&` becomes `%26`. A causes ambiguity around spaces and parameter boundaries; C drops the literal plus signs.
 
-### Tự kiểm tra 2
+### Self-Check 2
 
-Chuỗi gốc `caf%C3%A9` là **dữ liệu cần lưu nguyên văn** trong một query parameter, client cần gửi gì?
+The original string `caf%C3%A9` is **literal data to be stored** in a query parameter; what should the client send?
 
-**Đáp án:** `caf%25C3%25A9` (nếu dùng serializer percent-encode giá trị). Đây không phải lỗi double encoding nếu dấu `%` thật sự thuộc **dữ liệu gốc**. Điều quan trọng là phân biệt giá trị raw `café` với raw `caf%C3%A9`.
+**Answer:** `caf%25C3%25A9` (when using a serializer that percent-encodes the value). This is not a double-encoding bug if the `%` sign genuinely belongs to the **original data**. The key is distinguishing raw value `café` from raw value `caf%C3%A9`.
 
-### Tự kiểm tra 3
+### Self-Check 3
 
-Server nhận request target `/v1/files/%252e%252e%252fsecret.txt`. Gateway decode một lần, ứng dụng decode thêm lần nữa rồi ghép với thư mục lưu trữ. Rủi ro gì?
+A server receives request target `/v1/files/%252e%252e%252fsecret.txt`. The gateway decodes once, and the application decodes a second time before joining with the storage directory. What is the risk?
 
-**Gợi ý:** Giải mã lần hai tạo `../secret.txt`; nếu không kiểm tra đường dẫn sau resolve, có nguy cơ path traversal. Cần thống nhất bước decode, kiểm tra path segment và chỉ truy cập tài nguyên trong phạm vi cho phép.
+**Hint:** The second decoding produces `../secret.txt`; without path validation after resolution, there is a path traversal risk. Decoding must be unified, path segments validated, and access restricted to the permitted scope.
 
-### Tự kiểm tra 4
+### Self-Check 4
 
-Một JSON body có trường `{"name":"Hà Nội"}`. Có phải viết `{"name":"H%C3%A0%20N%E1%BB%99i"}` mới đúng không?
+A JSON body has `{"name":"Hà Nội"}`. Should it be written as `{"name":"H%C3%A0%20N%E1%BB%99i"}`?
 
-**Đáp án:** Không. JSON dùng encoding của JSON trên byte UTF-8 và escape các ký tự theo cú pháp JSON. Percent-encoding dành cho thành phần URI hoặc các định dạng cụ thể như form encoding; chuyển dữ liệu JSON như vậy sẽ đổi giá trị string nếu server không có quy tắc decode riêng.
+**Answer:** No. JSON uses JSON encoding over UTF-8 bytes and escapes characters per JSON syntax. Percent-encoding is for URI components or specific formats such as form encoding; altering JSON data this way changes the string value unless the server specifies custom decoding.
 
-## 13. Checklist trước khi công bố API
+## 13. Pre-Release API Checklist
 
-- [ ] Đã xác định Unicode/UTF-8 làm quy tắc trao đổi cho dữ liệu văn bản và nêu ngoại lệ nếu có.
-- [ ] Client mã hóa **từng URI component**, không encode toàn bộ URL như một giá trị.
-- [ ] Path segment không dùng trực tiếp giá trị chứa slash, `.`/`..` hoặc dữ liệu không tin cậy mà thiếu kiểm tra; có phương án opaque ID.
-- [ ] Query được serialize/parse nhất quán; nêu quy tắc dấu `+`, space, dấu `&`, tham số trùng và giá trị rỗng.
-- [ ] JSON body, form body và header được xử lý theo **Content-Type/cú pháp riêng**, không dùng percent-encoding vô điều kiện.
-- [ ] Có chính sách Unicode normalization, so sánh chuỗi và danh tính tài nguyên nếu dữ liệu Unicode ảnh hưởng đến đối chiếu.
-- [ ] Không tự decode lặp; gateway, router và ứng dụng cùng hiểu encoded slash/dot/percent.
-- [ ] Request URI percent-encoding hoặc UTF-8 sai được xử lý nhất quán bằng lỗi rõ ràng.
-- [ ] Có xác thực ký tự điều khiển, giới hạn độ dài, phân quyền và cách ghi log an toàn.
-- [ ] Nếu ký request hoặc dùng cache, có canonicalization byte-level chính xác và test xuyên suốt.
-- [ ] Đã kiểm thử ký tự tiếng Việt, khoảng trắng, cộng, phần trăm, dấu thăng, slash và chuỗi encode lồng nhau trên toàn bộ chuỗi client–gateway–server.
+- [ ] Unicode/UTF-8 is defined as the exchange rule for text data, with any exceptions stated.
+- [ ] Clients encode **each URI component**, never encoding a whole URL as a single value.
+- [ ] Path segments do not directly take values containing slashes, `.`/`..`, or untrusted data without validation; opaque IDs are used where appropriate.
+- [ ] Queries are serialized/parsed consistently; rules for `+`, space, `&`, duplicate params, and empty values are documented.
+- [ ] JSON bodies, form bodies, and headers follow their **own `Content-Type`/syntax**, not blanket percent-encoding.
+- [ ] Policies exist for Unicode normalization, string comparison, and resource identity if Unicode data affects matching.
+- [ ] No unintended repeated decoding; gateway, router, and application agree on encoded slash/dot/percent handling.
+- [ ] Malformed URI percent-encoding or invalid UTF-8 is handled consistently with clear errors.
+- [ ] Control character validation, length limits, authorization, and safe logging are in place.
+- [ ] If signing requests or caching, exact byte-level canonicalization is specified and tested end-to-end.
+- [ ] Tested with Vietnamese diacritics, spaces, plus signs, percent signs, hashes, slashes, and nested encoded strings across the full client–gateway–server chain.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Unicode định nghĩa ký tự, UTF-8 định nghĩa byte, percent-encoding biểu diễn byte trong URI khi cần.** Ký tự như `/`, `?`, `#`, `&` và `=` có thể điều khiển cấu trúc URI nên phải được mã hóa khi là **dữ liệu**; dấu `+` có ý nghĩa space trong **form encoding**, không phải ở mọi thành phần URL. Thiết kế API tin cậy yêu cầu **encode đúng thành phần, decode nhất quán đúng một lớp, kiểm tra dữ liệu và phân quyền sau khi xác định tài nguyên**, đồng thời thống nhất quy tắc chuẩn hóa cho cache, chữ ký và các hệ thống tích hợp.
+**Unicode defines characters, UTF-8 defines bytes, and percent-encoding represents bytes in URIs where needed.** Characters such as `/`, `?`, `#`, `&`, and `=` can control URI structure and must be encoded when used as **data**; `+` means space in **form encoding**, not in every URL component. Reliable API design requires **encoding the right component, decoding consistently at exactly one layer, validating input and enforcing authorization after resolving the resource**, and aligning normalization rules for caches, signatures, and integrated systems.

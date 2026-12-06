@@ -1,87 +1,87 @@
-# Gửi metadata phạm vi kết nối bằng metadataPush
+# Sending Connection-Scoped Metadata with metadataPush
 
-Trong một kết nối RSocket, ứng dụng có thể cần cập nhật ngữ cảnh dùng chung cho nhiều tương tác đang chạy, chẳng hạn locale, phiên bản cấu hình, trạng thái đăng ký hoặc thông tin tracing cấp kết nối. Nếu gắn cùng metadata vào từng request, ứng dụng phải gửi lặp lại dữ liệu và có thể khiến các stream đang hoạt động nhìn thấy những giá trị không đồng nhất. RSocket cung cấp **Metadata Push** để gửi một thông báo metadata bất đồng bộ gắn với toàn bộ connection.
+Within an RSocket connection, an application may need to update shared context for multiple running interactions, such as locale, configuration version, subscription state, or connection-level tracing information. Attaching the same metadata to every single request requires sending duplicate data and can cause active streams to see inconsistent values. RSocket provides **Metadata Push** to send an asynchronous metadata notification tied to the entire connection.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, Java và Spring Boot thường dùng `RSocketRequester`, Reactor và composite metadata để giao tiếp qua TCP hoặc WebSocket. API `metadataPush(Payload)` của RSocket Java và `sendMetadata()` của Spring giúp gửi loại thông báo này. Phía nhận có thể xử lý bằng `@ConnectMapping`, vì annotation này tiếp nhận cả frame `SETUP` ban đầu lẫn các thông báo `METADATA_PUSH` về sau.
+In the `INTEGRATION_REALTIME_RSOCKET` module, Java and Spring Boot commonly use `RSocketRequester`, Reactor, and composite metadata to communicate over TCP or WebSocket. RSocket Java's `metadataPush(Payload)` API and Spring's `sendMetadata()` send this kind of notification. The receiving side can handle it with `@ConnectMapping`, as this annotation accepts both the initial `SETUP` frame and subsequent `METADATA_PUSH` notifications.
 
-## 1. Metadata Push là gì?
+## 1. What Is Metadata Push?
 
-Metadata Push là một kiểu thông điệp một chiều ở phạm vi kết nối. Requester hoặc responder đều có thể gửi metadata cho peer sau khi connection đã được thiết lập. Thông điệp không thuộc về một request-response, request-stream hay request-channel cụ thể.
+Metadata Push is a one-way message type scoped to the connection. Either the requester or responder can send metadata to the peer after the connection has been established. The message does not belong to a specific request-response, request-stream, or request-channel.
 
-Một số ví dụ phù hợp:
+Suitable examples include:
 
-- Client cập nhật locale hoặc múi giờ được dùng chung cho các tương tác tiếp theo.
-- Client thông báo phiên bản cấu hình giao diện hoặc bộ lọc đăng ký hiện tại.
-- Server gửi chính sách kết nối mới hoặc thông báo thay đổi ngữ cảnh cho client.
-- Một phía cập nhật trace context hoặc thông tin chẩn đoán gắn với connection.
+- Client updates locale or timezone shared across subsequent interactions.
+- Client notifies the server of the current UI configuration version or subscription filter.
+- Server sends a new connection policy or context change notification to the client.
+- One side updates trace context or diagnostic information bound to the connection.
 
-Metadata Push không mang data payload nghiệp vụ. Nó truyền metadata để peer cập nhật ngữ cảnh hoặc thực hiện hành động cấp kết nối. Nếu cần gửi một đối tượng dữ liệu thông thường, hãy chọn mô hình tương tác phù hợp như request-response, fire-and-forget hoặc stream.
+Metadata Push does not carry a business data payload. It transmits metadata so the peer can update context or perform a connection-level action. If you need to send a normal data object, choose an appropriate interaction model such as request-response, fire-and-forget, or stream.
 
-## 2. Cấu trúc METADATA_PUSH trong giao thức
+## 2. METADATA_PUSH Structure in the Protocol
 
-Frame `METADATA_PUSH` có các đặc điểm quan trọng:
+The `METADATA_PUSH` frame has key characteristics:
 
-- Frame type là `0x0C`.
-- Stream ID luôn bằng `0`, vì thông điệp gắn với toàn bộ connection.
-- Cờ `M` (Metadata) được bật.
-- Frame chỉ chứa metadata, không có phần data.
-- Vì đây là frame chỉ có metadata, wire format không có trường Metadata Length như frame hỗ trợ cả metadata và data.
-- Frame được gửi bất đồng bộ và không mở một stream ứng dụng riêng.
+- Frame type is `0x0C`.
+- Stream ID is always `0`, because the message applies to the entire connection.
+- The `M` (Metadata) flag is set.
+- The frame contains only metadata, with no data section.
+- Because it is a metadata-only frame, the wire format has no Metadata Length field unlike frames supporting both metadata and data.
+- The frame is sent asynchronously and does not open a separate application stream.
 
 ```mermaid
 sequenceDiagram
-    participant A as Requester hoặc Responder
+    participant A as Requester or Responder
     participant B as Peer
-    Note over A,B: Connection RSocket đã được SETUP
+    Note over A,B: RSocket connection has completed SETUP
     A->>B: METADATA_PUSH (stream ID = 0)
-    Note right of B: Đọc metadata và cập nhật ngữ cảnh connection
+    Note right of B: Read metadata and update connection context
     A->>B: REQUEST_RESPONSE (stream ID = 1)
     B-->>A: PAYLOAD response (stream ID = 1)
 ```
 
-Frame Metadata Push không có stream ID riêng để ghép với request đang chạy. Nó cũng không làm thay đổi payload đã gửi trước đó. Ứng dụng nhận thông báo và quyết định cách áp dụng metadata cho trạng thái connection hiện tại hoặc các tương tác tiếp theo.
+A Metadata Push frame has no separate stream ID to correlate with an in-flight request. Nor does it retroactively alter previously sent payloads. The application receives the notification and decides how to apply the metadata to current connection state or subsequent interactions.
 
-## 3. Phân biệt SETUP metadata, request metadata và Metadata Push
+## 3. Distinguishing SETUP Metadata, Request Metadata, and Metadata Push
 
-Ba cách gửi metadata có phạm vi và thời điểm khác nhau:
+The three ways of sending metadata differ in scope and timing:
 
-| Cơ chế | Thời điểm | Phạm vi | Ví dụ |
+| Mechanism | Timing | Scope | Example |
 | --- | --- | --- | --- |
-| SETUP metadata | Khi tạo connection | Khởi tạo connection một lần | Thông tin nhận diện client hoặc ngữ cảnh ban đầu. |
-| Request metadata | Cùng từng request hoặc payload của stream | Một tương tác hoặc một payload cụ thể | Route, correlation ID, tenant context cho request. |
-| Metadata Push | Sau khi connection được thiết lập | Toàn bộ connection | Cập nhật locale, cấu hình hoặc ngữ cảnh dùng chung. |
+| SETUP metadata | When creating the connection | One-time connection initialization | Client identification or initial context. |
+| Request metadata | With each request or stream payload | One interaction or specific payload | Route, correlation ID, per-request tenant context. |
+| Metadata Push | After the connection is established | Entire connection | Updating locale, configuration, or shared context. |
 
-Ví dụ: khi client kết nối, nó gửi locale ban đầu trong `SETUP`. Khi gọi `orders.find`, client có thể gửi correlation ID riêng trong metadata của request. Nếu người dùng đổi locale trong lúc connection vẫn mở và ứng dụng muốn cập nhật ngữ cảnh chung, client có thể gửi Metadata Push.
+For example: when a client connects, it sends an initial locale in `SETUP`. When calling `orders.find`, the client might send a dedicated correlation ID in the request metadata. If the user changes locale while the connection remains open and the application wants to update shared context, the client can send a Metadata Push.
 
-Không dùng Metadata Push chỉ để tránh viết lại metadata cho từng request nếu giá trị đó thực sự khác nhau theo request. Ngược lại, không nên gửi một thông tin cấp connection trong mọi payload nếu hợp đồng ứng dụng xác định nó là ngữ cảnh dùng chung và có thể cập nhật riêng.
+Do not use Metadata Push merely to avoid rewriting metadata on every request if that value genuinely varies per request. Conversely, do not send connection-level info on every payload if the application contract defines it as shared, independently updatable context.
 
-## 4. Khi nào nên dùng Metadata Push?
+## 4. When Should You Use Metadata Push?
 
-Metadata Push phù hợp khi thông tin có các đặc điểm sau:
+Metadata Push fits when information has the following properties:
 
-1. Nó mô tả hoặc cập nhật trạng thái của connection, không phải kết quả của một request cụ thể.
-2. Peer có thể tiếp nhận bất đồng bộ mà không cần trả response nghiệp vụ ngay.
-3. Thông tin đủ nhỏ để đặt trong metadata và có cấu trúc đã thống nhất.
-4. Ứng dụng có cách xử lý trường hợp thông báo bị lỗi, bị bỏ qua hoặc trạng thái không được cập nhật như mong muốn.
+1. It describes or updates connection state rather than being the result of a specific request.
+2. The peer can accept it asynchronously without returning an immediate business response.
+3. The information is small enough to fit in metadata and has an agreed structure.
+4. The application handles cases where the notification fails, is ignored, or state is not updated as expected.
 
-Không nên dùng Metadata Push cho các trường hợp sau:
+Do not use Metadata Push in the following cases:
 
-- Dữ liệu có tần suất cao hoặc một dòng sự kiện dài; dùng request-stream hoặc request-channel.
-- Lệnh cần biết kết quả xử lý; dùng request-response hoặc một giao thức acknowledgement riêng.
-- Metadata chỉ có ý nghĩa cho một request; gắn nó vào request tương ứng.
-- Dữ liệu lớn hoặc chứa nội dung nghiệp vụ chính; dùng phần data của payload ở mô hình tương tác phù hợp.
+- High-frequency data or a long stream of events; use request-stream or request-channel.
+- Commands requiring processing outcomes; use request-response or a dedicated acknowledgement protocol.
+- Metadata meaningful only to a single request; attach it to that request.
+- Large data or primary business content; use the data region of payloads in an appropriate interaction model.
 
-Một ví dụ tốt là thông báo `connection.preferences.changed` khi người dùng đổi locale và múi giờ. Một ví dụ không phù hợp là gửi từng mẫu nhiệt độ cảm biến qua Metadata Push; trường hợp đó nên dùng request-stream.
+A good example is notifying `connection.preferences.changed` when a user changes locale and timezone. An unsuitable example is sending individual sensor temperature readings via Metadata Push; that case should use request-stream.
 
-## 5. MIME type và composite metadata
+## 5. MIME Types and Composite Metadata
 
-Metadata Push sử dụng quy ước metadata MIME type đã khai báo trong `SETUP` của connection. Trong nhiều ứng dụng Spring, metadata MIME type mặc định là composite metadata:
+Metadata Push follows the metadata MIME type convention declared in the connection's `SETUP`. In many Spring applications, the default metadata MIME type is composite metadata:
 
 ```text
 message/x.rsocket.composite-metadata.v0
 ```
 
-Composite metadata cho phép một frame chứa nhiều entry, mỗi entry có MIME type riêng. Ví dụ, một Metadata Push có thể gồm route và một đối tượng ngữ cảnh JSON:
+Composite metadata allows a single frame to carry multiple entries, each with its own MIME type. For instance, a Metadata Push might include a route and a JSON context object:
 
 ```text
 Composite metadata
@@ -94,15 +94,15 @@ Composite metadata
       Value: { "locale": "vi-VN", "timeZone": "Asia/Ho_Chi_Minh" }
 ```
 
-Route giúp Spring chọn `@ConnectMapping` phù hợp. Entry JSON mang dữ liệu ngữ cảnh. Nếu dùng metadata MIME type đơn thay cho composite metadata, ứng dụng phải tuân thủ định dạng đơn đó; không thể tùy ý ghép route và nhiều entry có MIME type khác nhau.
+The route helps Spring select the matching `@ConnectMapping`. The JSON entry carries the context data. If a single metadata MIME type is used instead of composite metadata, the application must adhere to that single format; you cannot arbitrarily mix routes and entries with different MIME types.
 
-MIME type chỉ mô tả cách giải mã byte. Encoder và decoder tương ứng vẫn phải được cấu hình ở hai phía. Metadata nhận từ peer cũng phải được kiểm tra cấu trúc và giá trị trước khi cập nhật trạng thái ứng dụng.
+The MIME type only describes how bytes are decoded. Matching encoders and decoders must still be configured on both sides. Metadata received from a peer must also be validated for structure and values before updating application state.
 
-## 6. Gửi Metadata Push bằng RSocketRequester
+## 6. Sending Metadata Push with RSocketRequester
 
-Trong Spring, `RSocketRequester.RequestSpec.sendMetadata()` thực hiện Metadata Push và trả về `Mono<Void>`. Ta có thể tạo một request spec với route và metadata rồi gọi `sendMetadata()` thay vì `send()`, `retrieveMono()` hoặc `retrieveFlux()`.
+In Spring, `RSocketRequester.RequestSpec.sendMetadata()` executes a Metadata Push and returns `Mono<Void>`. You can build a request spec with a route and metadata, then call `sendMetadata()` instead of `send()`, `retrieveMono()`, or `retrieveFlux()`.
 
-Ví dụ client gửi cập nhật ngữ cảnh:
+Example of a client sending a context update:
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -126,21 +126,21 @@ Mono<Void> pushPreferences(
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `route(...)` thêm routing metadata để responder chọn handler.
-- `metadata(...)` thêm entry JSON vào composite metadata.
-- `sendMetadata()` gửi frame Metadata Push; không có phần data và không khai báo response type.
+- `route(...)` adds routing metadata so the responder selects the handler.
+- `metadata(...)` adds a JSON entry into composite metadata.
+- `sendMetadata()` sends the Metadata Push frame; there is no data section and no declared response type.
 
-`RSocketRequester` phải được tạo với `RSocketStrategies` có encoder JSON phù hợp. Với cấu hình Spring Web thông dụng, có thể đăng ký `Jackson2JsonEncoder` và `Jackson2JsonDecoder`. Nếu dùng MIME type tùy chỉnh, encoder/decoder phải hỗ trợ chính MIME type đó.
+`RSocketRequester` must be created with `RSocketStrategies` containing a suitable JSON encoder. With standard Spring Web configuration, you can register `Jackson2JsonEncoder` and `Jackson2JsonDecoder`. If using a custom MIME type, the encoder/decoder must support that exact MIME type.
 
-`sendMetadata()` trả `Mono<Void>`, vì vậy cần subscribe hoặc compose Mono này trong pipeline để thao tác được thực thi. Không gọi `block()` trên event loop hoặc trong một handler reactive. Mono hoàn tất không phải response nghiệp vụ từ peer; nếu cần xác nhận rằng peer đã áp dụng thay đổi, hãy thiết kế acknowledgement riêng.
+`sendMetadata()` returns `Mono<Void>`, so you must subscribe to or compose this Mono in a pipeline for the operation to execute. Do not call `block()` on an event loop or inside a reactive handler. Mono completion is not a business response from the peer; if confirmation that the peer applied the change is required, design a separate acknowledgement.
 
-## 7. Nhận Metadata Push bằng @ConnectMapping
+## 7. Receiving Metadata Push with @ConnectMapping
 
-Spring dùng `@ConnectMapping` để xử lý frame `SETUP` khi connection bắt đầu và các thông báo Metadata Push sau đó. Annotation có thể khai báo route pattern để chỉ nhận các connection event phù hợp; nếu không khai báo pattern, handler có thể khớp với mọi connection.
+Spring uses `@ConnectMapping` to handle the `SETUP` frame when a connection starts as well as subsequent Metadata Push notifications. The annotation can declare a route pattern to accept only matching connection events; if no pattern is declared, the handler can match every connection.
 
-Ví dụ handler nhận cập nhật preferences:
+Example handler receiving preferences updates:
 
 ```java
 import org.springframework.messaging.handler.annotation.Header;
@@ -166,13 +166,13 @@ class ConnectionMetadataHandler {
 }
 ```
 
-Phương thức `@ConnectMapping` không trả dữ liệu cho bên gửi. Kiểu trả về phải là `void` hoặc `Mono<Void>`. Trong ví dụ, `connectionPreferences` là tên metadata đã được đăng ký trong `MetadataExtractor`; Spring giải mã entry JSON thành `ConnectionPreferences` trước khi truyền vào handler.
+A `@ConnectMapping` method does not return data to the sender. Its return type must be `void` or `Mono<Void>`. In this example, `connectionPreferences` is the metadata name registered in `MetadataExtractor`; Spring decodes the JSON entry into `ConnectionPreferences` before passing it to the handler.
 
-`@ConnectMapping` cũng xử lý `SETUP`. Vì vậy, nếu ứng dụng có handler xử lý cả setup và metadata push, cần thiết kế route và tham số sao cho dữ liệu có thể vắng mặt ở một trong hai loại frame. Có thể tách các handler theo route hoặc kiểm tra rõ entry metadata cần thiết.
+`@ConnectMapping` also handles `SETUP`. Therefore, if the application has a handler processing both setup and metadata push, design routes and parameters so data may be absent in one of the two frame types. You can separate handlers by route or explicitly check for required metadata entries.
 
-## 8. Đăng ký decoder cho metadata tùy chỉnh
+## 8. Registering a Decoder for Custom Metadata
 
-Để Spring chuyển một entry JSON thành kiểu Java, cấu hình `RSocketStrategies` với encoder, decoder và đăng ký MIME type trong `MetadataExtractor`:
+To let Spring convert a JSON entry into a Java type, configure `RSocketStrategies` with encoders, decoders, and register the MIME type in `MetadataExtractor`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -200,100 +200,100 @@ class RSocketCodecConfiguration {
 }
 ```
 
-Tên `connectionPreferences` trong đăng ký phải khớp với tên dùng ở `@Header`. Cả requester lẫn responder cần cấu hình codec tương thích. Nếu nhiều loại metadata JSON khác nhau cùng xuất hiện, nên dùng các MIME type riêng hoặc thiết kế một envelope có trường phân biệt loại để tránh giải mã nhầm kiểu.
+The name `connectionPreferences` in the registration must match the name used in `@Header`. Both requester and responder must configure compatible codecs. If multiple distinct JSON metadata types coexist, use distinct MIME types or design an envelope with a discriminator field to avoid decoding into the wrong type.
 
-Trong một ứng dụng Spring Boot, bean `RSocketStrategies` được dùng để cấu hình requester hoặc message handler tùy cách khởi tạo. Hãy xác nhận cả client và server thực sự sử dụng bean đã cấu hình; chỉ khai báo bean mà không gắn nó vào thành phần RSocket tương ứng sẽ không tự đăng ký decoder cho mọi connection.
+In a Spring Boot application, the `RSocketStrategies` bean is used to configure the requester or message handler depending on how it is initialized. Verify that both client and server actually use the configured bean; simply declaring a bean without wiring it into the corresponding RSocket component will not automatically register the decoder for every connection.
 
-## 9. Metadata Push theo cả hai chiều
+## 9. Bidirectional Metadata Push
 
-RSocket là giao thức hai chiều. Cả requester lẫn responder đều có thể gửi Metadata Push cho peer. Vì vậy, client có thể cập nhật ngữ cảnh trên server, và server cũng có thể gửi chính sách hoặc trạng thái connection mới về client.
+RSocket is a bidirectional protocol. Both requester and responder can send Metadata Push to the peer. Thus, the client can update context on the server, and the server can also send new connection policies or status back to the client.
 
-Ở phía server, Spring cung cấp `RSocketRequester` gắn với connection trong các phương thức `@ConnectMapping` và `@MessageMapping`. Có thể lưu requester theo session sau khi setup hoàn tất và dùng nó để gửi thông báo về client khi cần. Phía client cần đăng ký responder có `@ConnectMapping` để tiếp nhận metadata push từ server; Spring hỗ trợ annotated responders đối xứng ở client và server.
+On the server side, Spring provides the `RSocketRequester` tied to the connection inside `@ConnectMapping` and `@MessageMapping` methods. You can store the requester per session after setup finishes and use it to push notifications back to the client when needed. The client side must register a responder with `@ConnectMapping` to receive metadata pushes from the server; Spring supports symmetric annotated responders on both client and server.
 
-Khi lưu requester theo connection, hãy quản lý vòng đời cẩn thận:
+When storing requesters per connection, manage their lifecycle carefully:
 
-- Gắn requester với một connection/session đã xác thực.
-- Xóa requester khỏi registry khi connection đóng.
-- Không dùng requester đã dispose hoặc thuộc session cũ sau reconnect.
-- Nếu gửi đồng thời nhiều cập nhật, dùng revision hoặc sequence để peer phát hiện dữ liệu cũ.
+- Bind the requester to an authenticated connection/session.
+- Remove the requester from the registry when the connection closes.
+- Do not use a disposed requester or one belonging to an old session after reconnect.
+- If sending multiple updates concurrently, include a revision or sequence so the peer can detect stale data.
 
-Không nên gọi ngược requester để gửi request khác trong lúc handler `@ConnectMapping` đang xử lý `SETUP`. Handler setup phải hoàn tất trước khi các request ứng dụng bắt đầu; hãy đưa công việc gửi ngược sang giai đoạn sau khi connection đã sẵn sàng.
+Do not call back on the requester to send other requests while a `@ConnectMapping` handler is still processing `SETUP`. Setup handlers must complete before application requests begin; defer reverse sends until after the connection is ready.
 
-## 10. Vòng đời và thứ tự cập nhật
+## 10. Lifecycle and Update Ordering
 
-Metadata Push là thông báo connection-level, không tạo subscription stream riêng và không dùng `REQUEST_N` để điều tiết từng thông báo. Nếu ứng dụng gửi nhiều cập nhật, cần quản lý tốc độ và thứ tự ở tầng ứng dụng.
+Metadata Push is a connection-level notification; it does not create a separate stream subscription and does not use `REQUEST_N` to throttle individual notifications. If the application sends frequent updates, manage rate and ordering at the application layer.
 
-Ví dụ, client gửi hai thay đổi preferences gần nhau:
+For example, a client sends two preference changes close together:
 
 ```text
 revision 10: locale = en-US
 revision 11: locale = vi-VN
 ```
 
-Nếu các lệnh gửi được tạo và subscribe đồng thời từ nhiều luồng, ứng dụng không nên dựa vào thứ tự gọi hàm để suy ra thứ tự xử lý ở peer. Có thể tuần tự hóa việc gửi trên mỗi connection và đưa `revision` vào metadata. Peer chỉ áp dụng revision mới hơn revision hiện tại, nhờ đó một cập nhật cũ đến trễ không ghi đè trạng thái mới.
+If send commands are created and subscribed concurrently from multiple threads, the application should not rely on call order to infer processing order at the peer. You can serialize sends per connection and include `revision` in the metadata. The peer applies only a revision newer than its current revision, preventing a delayed older update from overwriting newer state.
 
-Metadata Push không tự tạo lịch sử hay lưu trạng thái bền vững. Nếu peer mất connection hoặc ứng dụng khởi động lại, trạng thái đã gửi có thể không còn. Hãy gửi lại snapshot hiện tại trong connection mới hoặc dùng một request đồng bộ trạng thái sau khi kết nối.
+Metadata Push does not automatically maintain history or durable state. If a peer loses its connection or the application restarts, previously sent state may be gone. Resend the current snapshot on a new connection or use a state-sync request after connecting.
 
-## 11. Metadata Push không có acknowledgement nghiệp vụ
+## 11. Metadata Push Has No Business Acknowledgement
 
-Metadata Push được thiết kế như thông báo bất đồng bộ, không phải request-response. Bên gửi không nhận một payload phản hồi từ handler để chứng minh ứng dụng phía nhận đã cập nhật thành công.
+Metadata Push is designed as an asynchronous notification, not request-response. The sender does not receive a response payload from the handler proving the receiving application updated successfully.
 
-`Mono<Void>` từ `sendMetadata()` cho phép compose và quan sát việc gửi ở API Spring. Tuy nhiên, ứng dụng không nên xem việc Mono hoàn tất như xác nhận nghiệp vụ rằng peer đã lưu dữ liệu, cập nhật session hoặc thực hiện xong side effect.
+`Mono<Void>` from `sendMetadata()` lets you compose and observe sending in Spring's API. However, the application should not treat Mono completion as business confirmation that the peer persisted data, updated the session, or finished side effects.
 
-Nếu cần xác nhận, có thể chọn một trong các cách:
+If confirmation is needed, choose one of these approaches:
 
-1. Dùng request-response với một route cập nhật và nhận kết quả xử lý.
-2. Gửi Metadata Push kèm `updateId`, sau đó peer gửi acknowledgement qua một route request-response hoặc một stream riêng.
-3. Duy trì version/revision và cung cấp endpoint truy vấn trạng thái hiện tại để sender đối chiếu.
+1. Use request-response with an update route and receive a processing result.
+2. Send Metadata Push with an `updateId`, then have the peer send an acknowledgement via a request-response route or a separate stream.
+3. Maintain a version/revision and provide a query endpoint for current state so the sender can reconcile.
 
-Chọn cách phù hợp với mức độ quan trọng của cập nhật. Locale hiển thị có thể chấp nhận eventual consistency; thay đổi quyền truy cập hoặc trạng thái thanh toán cần xác nhận và kiểm tra chặt chẽ hơn.
+Choose the approach matching the criticality of the update. Display locale may accept eventual consistency; access permission changes or payment state require stricter confirmation and verification.
 
-## 12. Bảo mật và xác thực metadata nhận được
+## 12. Security and Validation of Received Metadata
 
-Metadata Push có thể thay đổi ngữ cảnh dùng chung cho nhiều request, nên một thông báo giả mạo hoặc không hợp lệ có thể ảnh hưởng toàn bộ connection. Cần áp dụng các nguyên tắc sau:
+Metadata Push can alter context shared across many requests, so a forged or invalid notification can impact the entire connection. Apply the following principles:
 
-- Chỉ chấp nhận thông báo trên connection đã được xác thực và gắn với principal phù hợp.
-- Không coi `tenantId`, `userId`, `role` hoặc quyền do peer tự gửi là sự thật nếu chưa được kiểm tra.
-- Kiểm tra schema, kích thước, revision và các giá trị cho phép trước khi cập nhật context.
-- Không dùng Metadata Push để âm thầm nâng quyền; thay đổi quyền cần được xác minh qua nguồn tin cậy.
-- Dùng TLS trên mạng không đáng tin cậy và tránh ghi token hoặc dữ liệu nhạy cảm vào log.
-- Giới hạn tần suất gửi, kích thước metadata và số lượng cập nhật chờ xử lý.
+- Accept notifications only on authenticated connections bound to an appropriate principal.
+- Do not treat self-reported `tenantId`, `userId`, `role`, or permissions sent by the peer as truth without verification.
+- Validate schema, size, revision, and allowed values before updating context.
+- Do not use Metadata Push to silently escalate privileges; permission changes must be verified through a trusted source.
+- Use TLS over untrusted networks and avoid logging tokens or sensitive data.
+- Limit send frequency, metadata size, and pending update counts.
 
-Nếu metadata chứa credential, hãy dùng định dạng xác thực đã thống nhất và chính sách xoay vòng/thu hồi. Metadata MIME type chỉ xác định cách giải mã; nó không mã hóa, ký hoặc xác thực nội dung.
+If metadata carries credentials, use an agreed authentication format along with rotation/revocation policies. The metadata MIME type only specifies how to decode bytes; it does not encrypt, sign, or authenticate content.
 
-## 13. Điều tiết tải và xử lý lỗi
+## 13. Load Throttling and Error Handling
 
-Do Metadata Push không phải stream có demand riêng, ứng dụng cần tránh dùng nó như một kênh truyền dữ liệu tần suất cao. Khi có nhiều thay đổi liên tiếp, có thể:
+Because Metadata Push is not a stream with dedicated demand, applications should avoid using it as a high-frequency data channel. When rapid consecutive changes occur, you can:
 
-- Gộp nhiều thay đổi thành một snapshot mới nhất.
-- Debounce hoặc throttle các cập nhật không cần gửi ngay.
-- Tuần tự hóa các lần gửi trên mỗi connection.
-- Giới hạn hàng đợi và loại bỏ các cập nhật cũ đã bị snapshot mới thay thế.
-- Theo dõi số lần gửi lỗi, số lần handler từ chối và độ trễ cập nhật.
+- Coalesce multiple changes into the latest snapshot.
+- Debounce or throttle updates that do not need immediate sending.
+- Serialize sends on each connection.
+- Bound queues and drop stale updates superseded by a newer snapshot.
+- Monitor send failures, handler rejections, and update latency.
 
-Khi peer đóng connection, Mono gửi metadata có thể kết thúc bằng lỗi. Client cần xử lý lỗi này như lỗi connection hoặc lỗi gửi, sau đó đồng bộ lại trạng thái trên connection mới. Không retry vô hạn cùng một metadata cũ nếu đã có revision mới hơn.
+When the peer closes the connection, the metadata send Mono may terminate with an error. The client must handle this as a connection or send error, then resynchronize state on a new connection. Do not retry the same stale metadata indefinitely if a newer revision already exists.
 
-Nếu handler nhận metadata phát sinh lỗi, ứng dụng cần ghi nhận và quyết định trạng thái context. Với thông tin quan trọng, không nên âm thầm bỏ qua lỗi rồi tiếp tục xử lý request như thể cập nhật đã thành công. Có thể đánh dấu context cần đồng bộ lại hoặc yêu cầu sender gửi snapshot qua một request có acknowledgement.
+If the handler receiving metadata throws an error, the application must log it and decide the context state. For critical information, do not silently ignore errors and continue handling requests as if the update succeeded. You can mark the context as needing resynchronization or require the sender to push a snapshot via an acknowledged request.
 
-## 14. Kiểm thử Metadata Push
+## 14. Testing Metadata Push
 
-Kiểm thử cần xác nhận cả frame được gửi, handler nhận đúng metadata và trạng thái connection được cập nhật đúng.
+Tests should verify that the frame is sent, the handler receives the right metadata, and connection state updates properly.
 
-Các trường hợp nên có:
+Cases to cover:
 
-- Metadata Push dùng stream ID `0` và chỉ mang metadata.
-- Sender dùng composite metadata với route và entry JSON; receiver giải mã đúng route và DTO.
-- `@ConnectMapping` nhận Metadata Push sau khi `SETUP` đã hoàn tất.
-- Handler có route pattern chỉ xử lý đúng loại thông báo.
-- `Mono<Void>` gửi hoàn tất nhưng test không nhầm nó với acknowledgement nghiệp vụ.
-- Metadata thiếu trường, sai kiểu hoặc vượt giới hạn bị từ chối an toàn.
-- Revision cũ đến sau revision mới không ghi đè context hiện tại.
-- Nhiều lần push liên tiếp được tuần tự hóa hoặc coalesce theo policy.
-- Connection đóng giữa lúc gửi được xử lý và đồng bộ lại sau reconnect.
-- Client và server đều có thể gửi Metadata Push nếu ứng dụng sử dụng hai chiều.
-- Metadata nhạy cảm không xuất hiện trong log và quyền cập nhật được xác minh.
+- Metadata Push uses stream ID `0` and carries only metadata.
+- Sender uses composite metadata with route and JSON entry; receiver decodes route and DTO accurately.
+- `@ConnectMapping` receives Metadata Push after `SETUP` completes.
+- Handlers with route patterns process only matching notification types.
+- Send `Mono<Void>` completes, without tests mistaking it for a business acknowledgement.
+- Metadata with missing fields, wrong types, or exceeding limits is safely rejected.
+- Stale revisions arriving after newer revisions do not overwrite current context.
+- Rapid consecutive pushes are serialized or coalesced per policy.
+- Connection closing mid-send is handled and resynchronized after reconnect.
+- Both client and server can send Metadata Push if the application uses bidirectional pushes.
+- Sensitive metadata does not appear in logs and update permissions are verified.
 
-Ví dụ kiểm tra sender bằng `StepVerifier`:
+Example testing the sender with `StepVerifier`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -328,41 +328,41 @@ class MetadataPushSenderTest {
 }
 ```
 
-Đây là test đơn vị cho việc xây dựng và thực thi lời gọi `sendMetadata()`; nó không kiểm tra frame trên mạng hoặc handler ở peer. Kiểm thử tích hợp nên khởi chạy hai endpoint RSocket thật, gửi metadata push qua TCP hoặc WebSocket và xác minh một `Sinks.One`/`StepVerifier` ở phía nhận quan sát được cập nhật context.
+This is a unit test for constructing and executing the `sendMetadata()` call; it does not test frames on the wire or peer handlers. Integration tests should start two real RSocket endpoints, send metadata push over TCP or WebSocket, and verify via a `Sinks.One`/`StepVerifier` on the receiving side that the context update is observed.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-**Nhầm Metadata Push với metadata của request.** Metadata request gắn với một stream hoặc payload; Metadata Push gắn với toàn connection và dùng stream ID `0`.
+**Confusing Metadata Push with request metadata.** Request metadata belongs to a single stream or payload; Metadata Push applies to the entire connection and uses stream ID `0`.
 
-**Gửi data trong Metadata Push.** Frame `METADATA_PUSH` chỉ mang metadata. Dữ liệu nghiệp vụ chính cần dùng payload của mô hình tương tác phù hợp.
+**Sending data in Metadata Push.** The `METADATA_PUSH` frame carries only metadata. Primary business data must use the payload of an appropriate interaction model.
 
-**Mong đợi response từ peer.** Metadata Push không có response payload. Nếu cần xác nhận nghiệp vụ, hãy dùng request-response hoặc acknowledgement riêng.
+**Expecting a response from the peer.** Metadata Push has no response payload. If business confirmation is needed, use request-response or a separate acknowledgement.
 
-**Dùng `send()` thay cho `sendMetadata()`.** `send()` thực hiện Fire-and-Forget; `sendMetadata()` thực hiện Metadata Push. Hai API có frame và phạm vi khác nhau.
+**Using `send()` instead of `sendMetadata()`.** `send()` performs Fire-and-Forget; `sendMetadata()` performs Metadata Push. The two APIs have different frames and scopes.
 
-**Quên đăng ký decoder.** Có MIME type trong composite metadata chưa đủ; Spring cần encoder/decoder để chuyển DTO thành byte và ngược lại.
+**Forgetting to register a decoder.** Having a MIME type in composite metadata is not enough; Spring needs encoders/decoders to convert between DTOs and bytes.
 
-**Dùng `@MessageMapping` để nhận Metadata Push.** `@MessageMapping` xử lý request theo stream; `@ConnectMapping` xử lý connection setup và metadata push.
+**Using `@MessageMapping` to receive Metadata Push.** `@MessageMapping` handles per-stream requests; `@ConnectMapping` handles connection setup and metadata push.
 
-**Đưa dữ liệu tần suất cao vào metadata push.** Không có demand theo stream cho từng thông báo; dùng stream interaction và backpressure khi dữ liệu liên tục.
+**Putting high-frequency data into metadata push.** There is no per-stream demand for individual notifications; use stream interactions and backpressure for continuous data.
 
-**Xem Mono hoàn tất là peer đã commit.** `Mono<Void>` không phải acknowledgement nghiệp vụ. Cần cơ chế xác nhận nếu cập nhật quan trọng.
+**Treating Mono completion as peer commit.** `Mono<Void>` is not a business acknowledgement. Use a confirmation mechanism if updates are critical.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Metadata Push là thông báo metadata bất đồng bộ gắn với connection, có thể gửi từ requester hoặc responder.
-- Frame `METADATA_PUSH` có type `0x0C`, stream ID `0`, cờ metadata bật và không chứa data.
-- SETUP metadata khởi tạo connection; request metadata gắn với từng tương tác; Metadata Push cập nhật ngữ cảnh connection sau khi setup.
-- Spring gửi bằng `RSocketRequester.RequestSpec.sendMetadata()` và nhận bằng `@ConnectMapping`.
-- Composite metadata có thể kết hợp route với entry JSON hoặc định dạng khác; cần cấu hình encoder/decoder và `MetadataExtractor`.
-- `@ConnectMapping` chỉ trả `void` hoặc `Mono<Void>`; handler cần xử lý nhanh và không trả response payload.
-- Metadata Push không có acknowledgement nghiệp vụ và không thay thế request-response.
-- Hãy kiểm tra danh tính, quyền, schema, revision, kích thước và tần suất cập nhật.
-- Với dữ liệu liên tục hoặc cần backpressure, dùng request-stream/request-channel; với cập nhật cần xác nhận, dùng acknowledgement riêng.
+- Metadata Push is an asynchronous connection-bound metadata notification that can be sent by either requester or responder.
+- Frame `METADATA_PUSH` has type `0x0C`, stream ID `0`, metadata flag enabled, and contains no data.
+- SETUP metadata initializes the connection; request metadata attaches to individual interactions; Metadata Push updates connection context after setup.
+- Spring sends with `RSocketRequester.RequestSpec.sendMetadata()` and receives with `@ConnectMapping`.
+- Composite metadata can combine a route with JSON or other format entries; configure encoders/decoders and `MetadataExtractor`.
+- `@ConnectMapping` returns only `void` or `Mono<Void>`; handlers should run quickly and return no response payload.
+- Metadata Push has no business acknowledgement and does not replace request-response.
+- Validate identity, permissions, schema, revision, size, and update rate.
+- For continuous data or when backpressure is needed, use request-stream/request-channel; for updates requiring confirmation, use explicit acknowledgements.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — Metadata Push Frame](https://rsocket.io/about/protocol/)
-- [Spring Framework — RSocket, @ConnectMapping và RSocketRequester](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework — RSocket, @ConnectMapping and RSocketRequester](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework — RSocketRequester.RequestSpec API](https://docs.spring.io/spring-framework/docs/6.0.19/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.RequestSpec.html)
 - [RSocket Java — RSocket.metadataPush(Payload)](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/RSocket.html)

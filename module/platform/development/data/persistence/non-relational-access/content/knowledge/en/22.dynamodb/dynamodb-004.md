@@ -1,39 +1,39 @@
-# Chỉ mục phụ toàn cục, chỉ mục phụ cục bộ và dữ liệu được chiếu
+# Global Secondary Indexes, Local Secondary Indexes, and Projected Data
 
-## 1. Vì sao DynamoDB cần chỉ mục phụ?
+## 1. Why Does DynamoDB Need Secondary Indexes?
 
-Một ứng dụng Java quản lý đơn hàng. Đường đọc phổ biến nhất là **liệt kê đơn của một khách theo thời gian**, nhưng màn hình vận hành còn cần **lọc đơn đang chờ xử lý của một tenant**, và trang khách hàng có chức năng **xem đơn có giá trị cao trong cùng khách**.
+A Java application manages orders. Its most frequent read path **lists a customer's orders chronologically**, while an operations screen also needs to **filter pending orders of a tenant**, and the customer page offers a feature to **view high-value orders for the same customer**.
 
-Nếu bảng DynamoDB có khóa chính theo khách hàng:
+If the DynamoDB table uses a customer-based primary key:
 
 ~~~text
 PK = TENANT#t1#CUSTOMER#c19
 SK = ORDER#2026-11-29T09:10:00Z#o108
 ~~~
 
-thì `Query` theo `PK` và một điều kiện trên `SK` phục vụ đường đọc đầu tiên hiệu quả. Tuy nhiên, `status = PENDING` không phải khóa chính: dùng `Scan` toàn bảng rồi `FilterExpression` để tìm đơn theo trạng thái thường dẫn đến chi phí và độ trễ rất lớn. Tương tự, muốn sắp xếp đơn trong **cùng khách** theo số tiền mà không quét/sắp xếp ở Java, ta cần một khóa sắp xếp thay thế.
+then `Query` on `PK` with an `SK` condition serves the first path efficiently. However, `status = PENDING` is not part of the primary key: scanning the whole table with `FilterExpression` to find orders by status typically leads to huge cost and latency. Similarly, to sort orders **within the same customer** by amount without scanning/sorting in Java, we need an alternate sort key.
 
-**Secondary index** là cách DynamoDB cung cấp những *access pattern* bổ sung trên một bảng. Nhưng GSI và LSI không hoán đổi được: chúng khác ở partition key, thời điểm tạo, nhất quán khi đọc, giới hạn dung lượng và chi phí.
+**Secondary indexes** are DynamoDB's mechanism for providing additional *access patterns* on a table. Still, GSIs and LSIs are not interchangeable: they differ in partition key, creation timing, read consistency, storage limits, and cost.
 
-Trong chương **DynamoDB** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, bài học này liên hệ với mục tiêu chung của module: tìm hiểu ứng dụng Java truy cập các mô hình NoSQL document, key–value, wide-column, graph qua MongoDB, Redis, Cassandra và Neo4j; chọn driver, thiết kế đọc/ghi, chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. DynamoDB được dùng làm một ví dụ managed key–value/document store để đào sâu thiết kế **chỉ mục theo truy vấn**, không xem chỉ mục là bản sao luôn đồng bộ tức thời.
+Within the **DynamoDB** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, this lesson connects to the module's broader goal: exploring how Java applications access NoSQL document, key–value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j; choosing drivers, designing reads/writes, indexes, consistency, transactions, scaling, and error handling. DynamoDB serves as a managed key–value/document example to deepen **query-driven index design**, rather than treating indexes as instantly synchronized replicas.
 
-Sau bài, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt **global secondary index (GSI)** và **local secondary index (LSI)** theo khóa, consistency và vận hành.
-2. Thiết kế khóa chính, khóa chỉ mục và *sparse index* dựa trên câu hỏi nghiệp vụ.
-3. Chọn projection `KEYS_ONLY`, `INCLUDE` hoặc `ALL` để cân bằng dữ liệu được trả, dung lượng và write amplification.
-4. Hiểu vì sao `ProjectionExpression`, `FilterExpression` và `Limit` **không** thay thế một index key đúng.
-5. Viết Java với **AWS SDK for Java 2.x**: tạo schema có GSI/LSI, `Query` theo index, phân trang và xử lý read-after-write.
-6. Đánh giá RCU/WCU hoặc request units, hot partition, GSI back-pressure, giới hạn 10 GB của item collection khi có LSI và việc backfill khi thêm GSI.
-7. Kiểm thử index lag, kiểu dữ liệu sai, index không còn đồng bộ tức thời và migration schema.
+1. Distinguish **global secondary indexes (GSI)** and **local secondary indexes (LSI)** by keys, consistency, and operations.
+2. Design primary keys, index keys, and *sparse indexes* based on business queries.
+3. Choose `KEYS_ONLY`, `INCLUDE`, or `ALL` projections to balance returned data, storage, and write amplification.
+4. Understand why `ProjectionExpression`, `FilterExpression`, and `Limit` **do not** replace a proper index key.
+5. Write Java with **AWS SDK for Java 2.x**: create schemas with GSI/LSI, `Query` by index, paginate, and handle read-after-write.
+6. Evaluate RCU/WCU or request units, hot partitions, GSI back-pressure, the 10 GB item collection limit with LSIs, and backfill when adding a GSI.
+7. Test index lag, wrong data types, stale index state, and schema migrations.
 
-> **Nguyên tắc:** Chọn **khóa theo câu truy vấn trước**, sau đó mới chọn GSI/LSI và projection. Một chỉ mục không phải công cụ làm cho mọi bộ lọc đều rẻ; dữ liệu được chiếu vào chỉ mục cũng không phải một bản sao được cam kết đồng bộ cho mọi nhu cầu đọc.
+> **Principle:** Choose **keys from the query first**, then select GSI/LSI and projections. An index is not a magic tool that makes every filter cheap, and projected data is not guaranteed synchronously fresh for every read need.
 
-## 2. Bảng gốc, khóa và sơ đồ hai loại chỉ mục
+## 2. Base Table, Keys, and Diagram of the Two Index Types
 
-### 2.1. Một item nguồn là gì?
+### 2.1. What Is a Source Item?
 
-DynamoDB lưu item gồm các thuộc tính. Khóa chính có thể chỉ là partition key hoặc gồm **partition key + sort key**. Ví dụ dùng bảng `Orders` có khóa chính tổng hợp:
+DynamoDB stores items composed of attributes. A primary key can be a partition key alone or **partition key + sort key**. Consider table `Orders` with a composite primary key:
 
 ~~~json
 {
@@ -46,56 +46,56 @@ DynamoDB lưu item gồm các thuộc tính. Khóa chính có thể chỉ là pa
   "amountMinor": 255000,
   "gsiStatusPk": "TENANT#t1#STATUS#PAID",
   "gsiStatusSk": "2026-11-29T09:10:00Z#o108",
-  "deliveryNote": "Giao sau 18:00",
+  "deliveryNote": "Deliver after 18:00",
   "version": 8
 }
 ~~~
 
-JSON này là **biểu diễn logic dễ đọc**, không phải payload JSON trực tiếp của DynamoDB low-level API: SDK low-level biểu diễn mỗi giá trị bằng `AttributeValue` và kiểu `S`/`N`/`B`/`M`,...; ví dụ `amountMinor` sử dụng DynamoDB Number với giá trị văn bản `"255000"` trên wire.
+This JSON is a **human-readable logical representation**, not the raw wire payload of the low-level DynamoDB API: the low-level SDK represents each value using `AttributeValue` and types like `S`/`N`/`B`/`M`,...; for instance, `amountMinor` uses a DynamoDB Number with wire string `"255000"`.
 
-Các trường sử dụng ở bài:
+Fields used in this lesson:
 
-| Thuộc tính | Kiểu DynamoDB | Vai trò |
+| Attribute | DynamoDB Type | Role |
 |---|---|---|
-| `PK` | String | Partition key của bảng, gộp tenant và customer |
-| `SK` | String | Sort key của bảng, sắp theo thời gian trong khách |
-| `gsiStatusPk` | String | **Partition key của GSI**, có thể khác `PK` |
-| `gsiStatusSk` | String | **Sort key của GSI**, hỗ trợ truy vấn theo thời gian trong trạng thái |
-| `amountMinor` | Number | **Sort key của LSI**, theo giá trị đơn trong cùng `PK` |
-| `orderId`, `status`, `version` | Các kiểu phù hợp | Thông tin có thể đưa vào projection hoặc chỉ giữ ở bảng |
-| `deliveryNote` | String | Dữ liệu ít được đọc, ví dụ không đưa vào projection |
+| `PK` | String | Table partition key, combining tenant and customer |
+| `SK` | String | Table sort key, ordered chronologically within customer |
+| `gsiStatusPk` | String | **GSI partition key**, can differ from `PK` |
+| `gsiStatusSk` | String | **GSI sort key**, supports time queries within status |
+| `amountMinor` | Number | **LSI sort key**, by order value within the same `PK` |
+| `orderId`, `status`, `version` | Appropriate types | Data that may be projected or kept only on the table |
+| `deliveryNote` | String | Infrequently read data, e.g., omitted from projection |
 
-**Ghi chú thiết kế:** `SK` chứa timestamp theo UTC và `orderId` để bảo đảm không trùng khóa nếu hai đơn cùng timestamp. `gsiStatusSk` có thêm orderId để việc phân trang/sắp theo thời gian ổn định hơn về mặt định danh. Nếu cần sắp giảm dần, dùng `ScanIndexForward=false`, không tự đảo timestamp trừ khi đã có contract riêng.
+**Design note:** `SK` combines a UTC timestamp and `orderId` to avoid key collisions if two orders share a timestamp. `gsiStatusSk` also includes orderId to keep pagination/sorting stable by identity. For descending order, use `ScanIndexForward=false` rather than inverting timestamps manually unless an explicit contract dictates it.
 
-### 2.2. GSI và LSI nhìn cùng item khác nhau
+### 2.2. GSI and LSI View the Same Item Differently
 
 ~~~mermaid
 flowchart LR
-    B["Bảng Orders\nPK + SK\nitem đầy đủ"]
+    B["Orders Table\nPK + SK\nfull item"]
     G["GSI_ByStatus\nGSI PK=gsiStatusPk\nGSI SK=gsiStatusSk\nkeys + orderId + amountMinor"]
-    L["LSI_ByAmount\nPK giống bảng\nLSI SK=amountMinor\nKEYS_ONLY"]
-    Q1["Hỏi: đơn PAID trong tenant?\nQuery GSI"]
-    Q2["Hỏi: đơn giá trị cao\ncủa đúng khách?\nQuery LSI"]
-    B -->|"Cập nhật index dẫn xuất\nbất đồng bộ"| G
-    B -->|"Cấu trúc index cục bộ\ncùng partition key"| L
+    L["LSI_ByAmount\nPK same as table\nLSI SK=amountMinor\nKEYS_ONLY"]
+    Q1["Query: PAID orders in tenant?\nQuery GSI"]
+    Q2["Query: high-value orders\nof a specific customer?\nQuery LSI"]
+    B -->|"Updates derived index\nasynchronously"| G
+    B -->|"Local index structure\nsame partition key"| L
     G --> Q1
     L --> Q2
 ~~~
 
-Trong sơ đồ:
+In the diagram:
 
-- **Bảng gốc** lưu item đầy đủ và là đối tượng nhận `PutItem`/`UpdateItem`/`DeleteItem`.
-- **GSI** có thể nhóm các item theo partition key khác hoàn toàn khóa chính của bảng. DynamoDB duy trì GSI **bất đồng bộ**; kết quả đọc GSI chỉ eventual consistent.
-- **LSI** giữ **cùng partition key với bảng** nhưng dùng một sort key thay thế. Query LSI có thể chọn eventually consistent hoặc strongly consistent.
-- Ứng dụng không gọi `PutItem` trực tiếp vào GSI/LSI. Nó **ghi bảng**, DynamoDB cập nhật các index tương ứng.
+- **Base table** stores full items and receives `PutItem`/`UpdateItem`/`DeleteItem`.
+- **GSI** can group items by a partition key completely different from the base table's primary key. DynamoDB maintains GSIs **asynchronously**; GSI reads are strictly eventual consistent.
+- **LSI** keeps the **same partition key as the base table** while using an alternate sort key. LSI queries can choose eventually consistent or strongly consistent reads.
+- Applications never call `PutItem` directly on a GSI/LSI. They **write to the table**, and DynamoDB updates the corresponding indexes.
 
-## 3. GSI: truy vấn theo partition key khác bảng
+## 3. GSI: Querying by a Partition Key Different from the Table
 
-### 3.1. Định nghĩa và tính chất
+### 3.1. Definition and Properties
 
-**Global secondary index** có partition key và sort key tùy chọn; partition key của GSI **có thể khác** partition key bảng gốc, nên Query GSI có thể tìm dữ liệu trên nhiều partition gốc.
+A **Global Secondary Index** has a partition key and optional sort key; the GSI's partition key **can differ** from the base table's partition key, allowing a GSI Query to span items across multiple base partitions.
 
-Với bảng `Orders`:
+On table `Orders`:
 
 ~~~text
 Base table:
@@ -107,26 +107,26 @@ GSI_ByStatus:
   gsiStatusSk = 2026-11-29T09:10:00Z#o108
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~text
-Tìm tất cả đơn PAID của tenant t1 trong khoảng ngày,
-không cần biết customerId trước.
+Find all PAID orders for tenant t1 in a date range,
+without knowing customerId upfront.
 ~~~
 
-Đây là lý do cần GSI: khóa `PK` của bảng không thể phục vụ trực tiếp truy vấn theo `tenant + status` trên toàn khách.
+This is why a GSI is needed: the table's `PK` cannot directly serve a `tenant + status` query across all customers.
 
-### 3.2. `gsiStatusPk` có thể tạo hot key
+### 3.2. `gsiStatusPk` Can Create a Hot Key
 
-Nếu dùng `status` đơn lẻ (`PENDING`, `PAID`, `CANCELLED`) làm partition key GSI, toàn bộ đơn đang `PAID` có thể tập trung thành một khóa rất nóng. Việc có nhiều tenant không tự giúp phân tán nếu index key bỏ qua tenant.
+If you use `status` alone (`PENDING`, `PAID`, `CANCELLED`) as the GSI partition key, every `PAID` order across the system concentrates on one very hot key. Having many tenants does not help distribute traffic if the index key omits the tenant.
 
-Một thiết kế có phạm vi tenant:
+A tenant-scoped design:
 
 ~~~text
 gsiStatusPk = TENANT#t1#STATUS#PAID
 ~~~
 
-giúp phân chia phần nào giữa tenant, nhưng một tenant lớn vẫn có thể có key rất nóng. Khi thực sự cần throughput cao, có thể **write shard** theo một số bucket:
+partitions across tenants to some degree, yet a single large tenant can still have a very hot key. When high throughput is genuinely required, you can **write shard** across buckets:
 
 ~~~text
 TENANT#t1#STATUS#PAID#SHARD#00
@@ -135,17 +135,17 @@ TENANT#t1#STATUS#PAID#SHARD#01
 TENANT#t1#STATUS#PAID#SHARD#07
 ~~~
 
-Hệ quả: phải `Query` nhiều shard song song có giới hạn, hợp nhất theo `gsiStatusSk` và duy trì cursor riêng cho từng shard. Sharding tăng độ phức tạp và chi phí đọc; chỉ dùng khi có số liệu hotspot, không mặc định thêm tám shard cho mọi tenant.
+Consequence: readers must `Query` multiple shards in bounded parallel, merge by `gsiStatusSk`, and maintain a separate cursor per shard. Sharding adds complexity and read cost; use it only with hotspot metrics rather than adding eight shards for every tenant by default.
 
-### 3.3. GSI có thể được thêm vào bảng đang tồn tại
+### 3.3. GSIs Can Be Added to an Existing Table
 
-Khác LSI, **GSI có thể tạo sau khi bảng đã hoạt động**, cũng có thể xóa theo quy trình AWS. Khi thêm GSI vào bảng có dữ liệu, DynamoDB thực hiện **backfill** để xây các index entries từ item hiện hữu. Index có trạng thái tạo/indexing; không triển khai reader production như thể index đã có đầy đủ ngay sau request tạo thành công.
+Unlike LSIs, **GSIs can be created after a table is already live**, and can also be deleted via AWS workflows. When adding a GSI to a populated table, DynamoDB performs a **backfill** to build index entries from existing items. The index transitions through creating/indexing states; never route production readers to it as if it were complete right after the create request succeeds.
 
-Trong quá trình tạo GSI, cần theo dõi tiến độ, capacity và errors. Các item đang ghi mới/cập nhật cũng tạo chi phí duy trì index; hot key hoặc thiếu capacity có thể gây throttling ngay cả khi bảng gốc có capacity dư.
+During GSI creation, monitor progress, capacity, and errors. Ongoing writes/updates also incur index maintenance cost; hot keys or insufficient capacity can trigger throttling even when the base table has spare capacity.
 
-### 3.4. Chỉ đọc eventual consistency
+### 3.4. Eventual Consistency Reads Only
 
-GSI không hỗ trợ `ConsistentRead=true`. Sau khi ghi bảng thành công:
+GSIs do not support `ConsistentRead=true`. After a successful table write:
 
 ~~~mermaid
 sequenceDiagram
@@ -154,27 +154,27 @@ sequenceDiagram
     participant I as GSI_ByStatus
     A->>T: Update status PENDING -> PAID
     T-->>A: Write success
-    Note over T,I: GSI cập nhật bất đồng bộ
-    A->>I: Query PAID ngay
-    I-->>A: Có thể chưa thấy đơn mới
-    Note over T,I: GSI bắt kịp sau đó
-    A->>I: Query lại
-    I-->>A: Quan sát projection mới
+    Note over T,I: GSI updates asynchronously
+    A->>I: Query PAID immediately
+    I-->>A: May not see new order yet
+    Note over T,I: GSI catches up later
+    A->>I: Query again
+    I-->>A: Observes new projection
 ~~~
 
-Một GSI query thành công trả tập rỗng **không phải** bằng chứng bảng gốc chưa có item. Nếu endpoint yêu cầu đọc thấy lần ghi vừa commit, dùng `GetItem`/`Query` trên bảng với strong consistency khi có đủ primary key, hoặc một cơ chế đọc/đối soát theo mốc trạng thái thích hợp. Không cố bật `ConsistentRead=true` cho GSI: yêu cầu đó không được hỗ trợ.
+A successful GSI query returning an empty set **is not** proof the base table lacks matching items. If an endpoint must read its just-committed write, use `GetItem`/`Query` on the base table with strong consistency when full primary keys are known, or an appropriate state-barrier/reconciliation flow. Never try to enable `ConsistentRead=true` on a GSI: the request is unsupported.
 
-## 4. LSI: giữ cùng partition key, thay sort key
+## 4. LSI: Keeping the Partition Key, Swapping the Sort Key
 
-### 4.1. Điều kiện bắt buộc
+### 4.1. Mandatory Requirements
 
-**Local secondary index** phải có:
+A **Local Secondary Index** must have:
 
-- Partition key **giống hệt** partition key của bảng.
-- Một sort key **khác** sort key bảng, lấy từ một thuộc tính scalar String/Number/Binary phù hợp.
-- LSI được khai báo **khi tạo bảng**; không thêm LSI vào bảng đã tồn tại theo thao tác cập nhật index thông thường.
+- A partition key **identical** to the base table's partition key.
+- A **different** sort key from the table's sort key, taken from a suitable scalar String/Number/Binary attribute.
+- An LSI declared **at table creation time**; you cannot add an LSI to an existing table via a standard index update operation.
 
-Ví dụ:
+Example:
 
 ~~~text
 Base:
@@ -182,86 +182,86 @@ Base:
   SK = ORDER#2026-11-29T09:10:00Z#o108
 
 LSI_ByAmount:
-  PK = TENANT#t1#CUSTOMER#c19   (giữ nguyên)
-  amountMinor = 255000          (sort key thay thế)
+  PK = TENANT#t1#CUSTOMER#c19   (unchanged)
+  amountMinor = 255000          (alternate sort key)
 ~~~
 
-Query theo LSI giúp tìm đơn giá trị từ 200.000 đến 500.000 **trong một khách đã biết**. Không thể dùng LSI để tìm tất cả đơn theo status của mọi khách/tenant nếu không biết `PK` bảng: muốn thay đổi ranh giới partition cần GSI hoặc thiết kế bảng khác.
+Querying the LSI lets you find orders between 200,000 and 500,000 **for a known customer**. You cannot use an LSI to find all orders by status across all customers/tenants without knowing the table `PK`: changing the partition boundary requires a GSI or another table design.
 
-### 4.2. LSI hỗ trợ strongly consistent read
+### 4.2. LSIs Support Strongly Consistent Reads
 
-Khi Query LSI, có thể chọn `ConsistentRead=true` hoặc `false`. Điều này hữu ích cho những query theo một partition cần dữ liệu mới nhất đã được ghi thành công, với các điều kiện consistency thông thường của DynamoDB trong phạm vi Region/table.
+When querying an LSI, you can choose `ConsistentRead=true` or `false`. This helps single-partition queries that need the latest successfully written data within standard DynamoDB consistency boundaries for the Region/table.
 
-LSI **không đồng nghĩa** snapshot/giao dịch ACID bao trùm nhiều lần Query hoặc một giao dịch nhiều item. Nếu cập nhật nhiều items độc lập rồi đọc qua LSI, yêu cầu atomicity của toàn nhóm cần một thiết kế giao dịch riêng.
+An LSI **does not mean** an ACID snapshot spanning multiple Queries or a multi-item transaction. Updating multiple independent items and reading via an LSI still requires a separate transactional design if whole-group atomicity is required.
 
-### 4.3. Giới hạn item collection 10 GB
+### 4.3. The 10 GB Item Collection Limit
 
-Nếu một bảng có **bất kỳ LSI nào**, một *item collection* gồm các item của bảng và các index entries của LSI có cùng giá trị **base partition key**, với giới hạn **10 GB cho mỗi giá trị partition key**.
+If a table has **any LSI**, an *item collection* consists of the base table items plus all LSI entries sharing the same **base partition key** value, subject to a **10 GB limit per partition key value**.
 
 ~~~text
 PK = TENANT#t1#CUSTOMER#c19
   Base table items:        7.5 GB
-  LSI_ByAmount entries:   1.2 GB
-  LSI khác:               0.7 GB
-  Tổng item collection:   9.4 GB
+  LSI_ByAmount entries:    1.2 GB
+  Other LSIs:              0.7 GB
+  Total item collection:   9.4 GB
 ~~~
 
-Những con số trên chỉ minh họa. Khi vượt giới hạn, DynamoDB có thể trả `ItemCollectionSizeLimitExceededException` khiến thao tác tăng collection không hoàn tất. Dữ liệu của các partition key khác vẫn có thể được ghi nếu không vướng giới hạn của chúng.
+These figures are purely illustrative. Once exceeded, DynamoDB can throw `ItemCollectionSizeLimitExceededException`, failing operations that grow the collection. Data under other partition keys can still be written if within their limits.
 
-**Không áp giới hạn item collection 10 GB của LSI cho GSI hoặc mọi bảng DynamoDB.** Nó là ràng buộc thiết kế **của bảng có LSI**. Nếu một partition key có thể lớn vô hạn, hãy xét lại key/bucket, phân vùng dữ liệu theo thời gian hoặc chọn GSI thay vì LSI.
+**Do not apply the LSI 10 GB item collection limit to GSIs or to every DynamoDB table.** It is a design constraint specific to **tables with LSIs**. If a partition key can grow without bound, revisit key/bucket design, partition data by time, or choose a GSI over an LSI.
 
-### 4.4. Chọn LSI hay GSI khi đã có bảng production?
+### 4.4. Choosing LSI vs GSI on an Existing Production Table
 
-LSI phải được khai báo lúc `CreateTable`. Nếu bảng đang tồn tại chưa có LSI, bạn **không thể chỉ gọi `UpdateTable` để thêm LSI**. Cần cân nhắc:
+LSIs must be declared during `CreateTable`. If an existing table lacks an LSI, you **cannot simply call `UpdateTable` to add one**. You must consider:
 
-- Thiết kế GSI có partition key phù hợp, nếu các bảo đảm eventual consistency được chấp nhận.
-- Tạo bảng mới và migration/backfill sang schema có LSI, rồi chuyển traffic có kiểm soát.
-- Đổi access pattern hoặc tổ chức lại khóa chính nếu yêu cầu strong consistency quá quan trọng.
+- Designing a GSI with an appropriate partition key, if eventual consistency guarantees are acceptable.
+- Creating a new table, migrating/backfilling to a schema with an LSI, and cutting over traffic carefully.
+- Changing access patterns or reorganizing the primary key if strong consistency is essential.
 
-Quyết định này phải được tính **trước khi triển khai bảng mới**, không chỉ khi ứng dụng đã có dữ liệu lớn.
+This decision must be evaluated **before launching a new table**, not after the application accumulates massive data.
 
-## 5. So sánh GSI và LSI theo tiêu chí vận hành
+## 5. Comparing GSI and LSI by Operational Criteria
 
-| Tiêu chí | GSI | LSI |
+| Criterion | GSI | LSI |
 |---|---|---|
-| Partition key | Có thể khác bảng gốc | **Phải giống** bảng gốc |
-| Sort key | Tùy chọn, có thể khác bảng | **Bắt buộc khác** sort key bảng |
-| Phạm vi truy vấn | Trên các partition của bảng, theo GSI key | Bên trong một base partition key |
-| Thời điểm tạo | Khi tạo bảng hoặc thêm sau | **Chỉ lúc tạo bảng** |
-| Có thể xóa riêng index? | Có, theo quy trình quản lý GSI | Không thể xóa riêng khỏi bảng đã có |
-| Nhất quán đọc | **Eventual only** | Eventual hoặc strong |
-| Thuộc tính chưa projected | **Không được DynamoDB tự fetch từ bảng** | Có thể tự fetch từ bảng, phát sinh RCU/latency |
-| Capacity provisioned | GSI có năng lực đọc/ghi riêng | Hoạt động index tính vào capacity của bảng |
-| Chế độ on-demand | Theo capacity mode của bảng và đơn vị yêu cầu phù hợp | Theo mode của bảng |
-| Hotspot | Theo GSI partition key, có thể khác base | Cùng base partition key, vẫn có giới hạn item collection |
-| 10 GB item collection | Không áp giới hạn này cho GSI | **Áp cho từng base PK của bảng có LSI** |
-| Số lượng phổ biến | Mặc định tối đa 20 GSI/table, có thể thay đổi theo quota | Tối đa 5 LSI/table |
-| Ghi vào index | Không trực tiếp; cập nhật từ bảng | Không trực tiếp; cập nhật từ bảng |
+| Partition key | Can differ from base table | **Must match** base table |
+| Sort key | Optional, can differ from table | **Must differ** from table sort key |
+| Query scope | Across table partitions, by GSI key | Within a single base partition key |
+| Creation timing | At table creation or added later | **Only at table creation** |
+| Can index be deleted alone? | Yes, via GSI management workflow | Cannot be deleted separately from an existing table |
+| Read consistency | **Eventual only** | Eventual or strong |
+| Unprojected attributes | **Not auto-fetched by DynamoDB from table** | Can auto-fetch from table, incurring RCU/latency |
+| Provisioned capacity | GSI has dedicated read/write capacity | Index operations draw from the table's capacity |
+| On-demand mode | Follows table capacity mode and applicable request units | Follows table mode |
+| Hotspots | Follows GSI partition key, may differ from base | Shares base partition key, still subject to item collection limit |
+| 10 GB item collection | Limit does not apply to GSIs | **Applies per base PK on tables with LSIs** |
+| Common count limit | Default max 20 GSIs/table, adjustable by quota | Max 5 LSIs/table |
+| Writing to index | Not direct; updated from base table | Not direct; updated from base table |
 
-Các quota, billing và khả năng cụ thể nên kiểm tra theo Region/account/phiên bản dịch vụ tại thời điểm triển khai. Không trộn **local secondary index** với “index nằm trong cùng application process”: local nói về **cùng partition key của bảng**, không có nghĩa không tốn storage/throughput.
+Specific quotas, billing, and capabilities should be checked per Region/account/service version at deployment time. Do not confuse **local secondary index** with "an index living inside the application process": local refers to **sharing the base table's partition key**, not zero storage/throughput cost.
 
-## 6. Projection: dữ liệu nào thực sự có trong index?
+## 6. Projection: What Data Actually Lives in the Index?
 
-### 6.1. Projection là bản sao thuộc tính, không phải Query projection expression
+### 6.1. Index Projection Is Attribute Copying, Not a Query Projection Expression
 
-Khi tạo GSI/LSI, bạn chọn **projection type** để xác định thuộc tính được lưu trong index entry.
+When creating a GSI/LSI, you choose a **projection type** specifying which attributes are stored in index entries.
 
-**Luôn được chiếu tự động:** partition key và sort key của bảng gốc (nếu bảng có sort key), cùng với các thuộc tính làm index key. Những thuộc tính khác tùy cấu hình.
+**Always projected automatically:** the base table's partition key and sort key (if the table has a sort key), plus the index key attributes. Other attributes depend on configuration.
 
-| `ProjectionType` | Dữ liệu được chứa trong index | Đánh đổi |
+| `ProjectionType` | Data Stored in Index | Trade-off |
 |---|---|---|
-| `KEYS_ONLY` | Base primary keys và index key attributes | Index nhỏ, cập nhật non-key nhẹ hơn, không có dữ liệu hiển thị khác |
-| `INCLUDE` | `KEYS_ONLY` + các `NonKeyAttributes` chỉ định | Trả được vài field hay dùng mà không cần đọc bảng; phải quản lý danh sách |
-| `ALL` | Tất cả thuộc tính từ item bảng | Query index linh hoạt nhưng storage/write cost có thể tăng mạnh |
+| `KEYS_ONLY` | Base primary keys and index key attributes | Small index, lighter non-key updates, no extra display data |
+| `INCLUDE` | `KEYS_ONLY` + specified `NonKeyAttributes` | Returns common fields without reading base table; list must be managed |
+| `ALL` | All attributes from the base item | Flexible index queries, but storage/write cost can surge |
 
-Với `GSI_ByStatus`:
+For `GSI_ByStatus`:
 
 ~~~text
 ProjectionType = INCLUDE
 NonKeyAttributes = ["orderId", "amountMinor"]
 ~~~
 
-Một entry GSI cho item minh họa có:
+A GSI entry for the sample item holds:
 
 ~~~json
 {
@@ -274,109 +274,109 @@ Một entry GSI cho item minh họa có:
 }
 ~~~
 
-Trong index này **không có** `deliveryNote`, `version` hoặc `status` trừ khi chúng cũng được đưa vào projection. Dù `status` đã được mã hóa trong `gsiStatusPk`, service không được suy rằng có một attribute độc lập tên `status` trong GSI entry.
+This index **does not contain** `deliveryNote`, `version`, or `status` unless they are also projected. Even though `status` is encoded inside `gsiStatusPk`, the service should not assume a standalone attribute named `status` exists in the GSI entry.
 
-### 6.2. Giới hạn projection với INCLUDE
+### 6.2. Projection Limits with INCLUDE
 
-DynamoDB giới hạn số `NonKeyAttributes` trong cấu hình `INCLUDE` (cần chú ý **tổng qua các secondary indexes**; theo tài liệu API, tổng các tên được liệt kê không vượt 100 và một tên được INCLUDE ở hai index được tính hai lần). Với một index, danh sách `NonKeyAttributes` có giới hạn riêng; kiểm tra quota hiện hành khi tạo.
+DynamoDB caps the number of `NonKeyAttributes` in `INCLUDE` configurations (note the **total across secondary indexes**; per API docs, the sum of listed names cannot exceed 100 and an attribute included in two indexes counts twice). A single index's `NonKeyAttributes` list also has limits; check current quotas when creating.
 
-Giới hạn này **không áp cho** `ALL` hoặc `KEYS_ONLY` theo cùng cách. Đừng dùng `ALL` chỉ để “né” giới hạn INCLUDE mà không ước tính kích thước index, chi phí ghi và mức lộ dữ liệu.
+This limit **does not apply in the same way** to `ALL` or `KEYS_ONLY`. Do not pick `ALL` just to "bypass" the INCLUDE limit without estimating index size, write costs, and data exposure.
 
-### 6.3. Projection có phải là lựa chọn tiết kiệm tuyệt đối không?
+### 6.3. Is Projection Always a Pure Cost Savings?
 
-Không. Mọi index entry chiếm lưu trữ, mỗi update liên quan index có thể tiêu thụ write capacity. Nếu chọn `ALL` cho item có payload lớn, những thay đổi của các thuộc tính được chiếu có thể làm index phải cập nhật thường xuyên.
+No. Every index entry consumes storage, and every index-relevant update consumes write capacity. Choosing `ALL` on items with large payloads causes updates to projected attributes to trigger frequent index updates.
 
-Nhưng cũng không nên máy móc chọn `KEYS_ONLY` nếu mỗi lần hiển thị danh sách đều phải truy vấn thêm 50 item từ bảng để lấy các field nhỏ. Cần đo:
-
-~~~text
-Chi phí tổng =
-  đọc index
-  + đọc bảng bổ sung (nếu cần)
-  + ghi/duy trì index
-  + lưu trữ
-  + chi phí latency/network và vận hành
-~~~
-
-Đây là công thức khái niệm, không phải biểu phí chính thức. Giá thực tế phụ thuộc Region, billing mode, số byte/item, consistency và lượng truy cập.
-
-### 6.4. `ProjectionExpression` trong Query không sửa projection của index
-
-Ví dụ:
+Conversely, do not mechanically pick `KEYS_ONLY` if every list view must then fetch 50 items from the base table for a few small fields. Measure:
 
 ~~~text
-Query GSI với ProjectionExpression="orderId, amountMinor"
+Total cost =
+  index reads
+  + extra table reads (if needed)
+  + index writes/maintenance
+  + storage
+  + latency/network and operational cost
 ~~~
 
-chỉ chọn một phần của **các field đã có thể được trả từ index**. Nó **không yêu cầu DynamoDB tự lấy `deliveryNote` từ bảng** khi query GSI, và không làm index nhỏ đi trên đĩa. Với bảng/LSI, projection expression cũng không phải công cụ giảm RCU một cách tương ứng với số trường trả về; chi phí đọc thường dựa trên kích thước item được đọc, không phải số byte response sau khi lọc thuộc tính.
+This is a conceptual formula, not an official pricing schedule. Actual costs depend on Region, billing mode, bytes/item, consistency, and traffic volume.
 
-Nhầm lẫn quan trọng cần tránh:
+### 6.4. `ProjectionExpression` in Query Does Not Alter Index Projection
 
-- **Index projection:** thuộc tính được lưu/cập nhật trong GSI/LSI từ lúc cấu hình.
-- **ProjectionExpression:** thuộc tính client yêu cầu trả trong một lần `GetItem`/`Query`/`Scan`.
-- **FilterExpression:** điều kiện lọc **sau khi DynamoDB đã đọc** tập item phù hợp với key condition.
+Example:
 
-Ba khái niệm khác nhau về mục đích, thời điểm và chi phí.
+~~~text
+Query GSI with ProjectionExpression="orderId, amountMinor"
+~~~
 
-## 7. Quy tắc Query: KeyCondition khác FilterExpression
+merely selects a subset of **fields already available from the index**. It **does not tell DynamoDB to fetch `deliveryNote` from the base table** during a GSI query, nor does it shrink the index on disk. On tables/LSIs, projection expressions also do not scale down RCUs proportionally to returned fields; read costs normally derive from read item sizes, not response bytes after attribute filtering.
 
-### 7.1. Một index chỉ hiệu quả khi Query dùng index key
+Crucial distinction to avoid:
 
-Với GSI `GSI_ByStatus`:
+- **Index projection:** attributes stored/maintained inside the GSI/LSI from configuration time.
+- **ProjectionExpression:** attributes the client asks to return in a single `GetItem`/`Query`/`Scan`.
+- **FilterExpression:** filtering **after DynamoDB has read** the items matching the key condition.
+
+These three concepts differ in purpose, timing, and cost.
+
+## 7. Query Rules: KeyCondition vs FilterExpression
+
+### 7.1. An Index Only Helps When Query Uses the Index Key
+
+For GSI `GSI_ByStatus`:
 
 ~~~text
 GSI partition key = gsiStatusPk
 GSI sort key      = gsiStatusSk
 ~~~
 
-Một `Query` hiệu quả có điều kiện:
+An efficient `Query` uses:
 
 ~~~text
 gsiStatusPk = "TENANT#t1#STATUS#PAID"
 AND begins_with(gsiStatusSk, "2026-11")
 ~~~
 
-Điều kiện khóa cần có **phép bằng trên partition key** của index; sort key có thể dùng phép so sánh/range hoặc `begins_with` phù hợp kiểu dữ liệu. Query không thể thay key condition bằng “WHERE status = PAID” trên mọi item mà vẫn tự trở thành một lookup theo index.
+The key condition requires an **equality match on the index partition key**; the sort key can use comparisons/ranges or `begins_with` matching its data type. Query cannot swap the key condition for "WHERE status = PAID" across all items and turn it into an index lookup automatically.
 
-### 7.2. FilterExpression không giảm tập item được đọc trước
+### 7.2. FilterExpression Does Not Shrink the Pre-Read Item Set
 
-Giả sử query theo:
+Suppose you query:
 
 ~~~text
 gsiStatusPk = "TENANT#t1#STATUS#PAID"
 FilterExpression: amountMinor > 1000000
 ~~~
 
-DynamoDB đọc các index entries theo điều kiện khóa rồi **mới lọc**. Những entry bị filter loại vẫn có thể tiêu thụ read capacity. Vì thế:
+DynamoDB reads index entries matching the key condition **before filtering**. Filtered-out entries can still consume read capacity. Therefore:
 
-- `FilterExpression` hữu ích để loại các kết quả ít phù hợp khi tập dữ liệu theo key đã nhỏ.
-- Nó không phải index mới cho `amountMinor`; nếu lọc giá trị đơn liên tục trên tập lớn, cần thiết kế index key khác, bucket hoặc mô hình truy vấn riêng.
-- Một trang Query có thể trả **0 items nhưng vẫn có `LastEvaluatedKey`** khi filter loại hết item trong trang đã đọc.
+- `FilterExpression` is handy for trimming infrequent outliers when the key-matched set is already small.
+- It is not a new index for `amountMinor`; if filtering by amount constantly over large sets, design another index key, bucket, or dedicated query model.
+- A Query page can return **0 items yet still have `LastEvaluatedKey`** when the filter eliminates every item on the read page.
 
-### 7.3. `Limit` và giới hạn trang 1 MB
+### 7.3. `Limit` and the 1 MB Page Cap
 
-DynamoDB `Query` trả tối đa khoảng **1 MB dữ liệu được đánh giá trong một phản hồi**. `Limit=50` giới hạn **số item được đánh giá trước khi lọc**, không cam kết “50 items sau FilterExpression”, cũng không cam kết tải toàn bộ 50 khi đạt giới hạn byte.
+DynamoDB `Query` evaluates up to about **1 MB of data per response**. `Limit=50` caps **items evaluated before filtering**, promising neither "50 items after FilterExpression" nor loading all 50 if the byte limit is hit first.
 
-Để phân trang đúng:
+To paginate properly:
 
-1. Gọi `Query` với cùng `tableName/indexName/keyConditionExpression`.
-2. Đọc `response.items()`; không suy ra đã hết chỉ vì trang trả ít item.
-3. Lấy `response.lastEvaluatedKey()`.
-4. Nếu map này còn phần tử, gọi Query tiếp với `exclusiveStartKey` đúng map đó.
-5. Chỉ kết thúc khi không còn `LastEvaluatedKey`.
+1. Call `Query` with the same `tableName/indexName/keyConditionExpression`.
+2. Read `response.items()`; do not assume exhaustion just because few items came back.
+3. Read `response.lastEvaluatedKey()`.
+4. If this map is non-empty, issue the next Query with `exclusiveStartKey` set to that exact map.
+5. Finish only when `LastEvaluatedKey` is absent.
 
-Một `LastEvaluatedKey` không rỗng có nghĩa **đã dừng tại ranh giới trang**, không bảo đảm chắc chắn còn một item match ở trang sau. Mỗi trang cần xử lý deadline, cursor và giới hạn số request.
+A non-empty `LastEvaluatedKey` means **stopped at a page boundary**, not a guarantee that the next page holds a matching item. Every page must handle deadlines, cursors, and request limits.
 
-### 7.4. Secondary index không phải `GetItem`
+### 7.4. Secondary Indexes Do Not Use `GetItem`
 
-`GetItem` yêu cầu **khóa chính của bảng**. Để đọc theo GSI/LSI, dùng `Query` (hoặc `Scan` khi thật cần và có ngân sách), đặt `indexName`. Không gọi `GetItem` với `gsiStatusPk` và hy vọng DynamoDB tự đoán index.
+`GetItem` requires the **table's primary key**. To read a GSI/LSI, use `Query` (or `Scan` when truly necessary and budgeted) with `indexName`. Never call `GetItem` with `gsiStatusPk` expecting DynamoDB to guess the index.
 
-Nếu GSI projection có base PK và SK, ứng dụng có thể lấy chúng để `GetItem` bảng gốc. Cách này hợp lý cho một số luồng “GSI làm locator”, nhưng đọc bảng bổ sung tạo network round-trips và chi phí, đồng thời **không khắc phục item thiếu hoàn toàn khỏi GSI vì replication lag**.
+If a GSI projection includes base PK and SK, the application can use them to `GetItem` from the base table. That works for "GSI as locator" flows, though extra table reads add network round-trips and cost, and **do not fix items missing from the GSI altogether due to replication lag**.
 
-## 8. AWS SDK for Java 2.x: lifecycle của client và schema
+## 8. AWS SDK for Java 2.x: Client and Schema Lifecycle
 
-### 8.1. Client dùng chung, đóng lúc shutdown
+### 8.1. Share the Client, Close on Shutdown
 
-Ví dụ dùng low-level SDK v2 để thao tác tường minh với `AttributeValue`:
+Example using the low-level SDK v2 to work explicitly with `AttributeValue`:
 
 ~~~java
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
@@ -404,13 +404,13 @@ public final class DynamoDbProvider implements AutoCloseable {
 }
 ~~~
 
-`AP_SOUTHEAST_1` là Region minh họa, không mặc định phù hợp mọi dự án. Sử dụng credentials chain/IAM role của deployment, tránh hardcode access key/secret hoặc log toàn bộ request. `DynamoDbClient` là đối tượng dùng chung cho nhiều request theo lifecycle ứng dụng; không tạo một client HTTP/AWS SDK mới cho mỗi lệnh Query.
+`AP_SOUTHEAST_1` is an illustrative Region, not universally suitable for every project. Use your deployment's credentials chain/IAM role, avoiding hardcoded keys/secrets or logging full requests. `DynamoDbClient` is shared across requests over the application lifecycle; never construct a new HTTP/AWS SDK client per Query call.
 
-Nếu ứng dụng dùng `DynamoDbEnhancedClient`, hãy hiểu việc mapping entity/index schema của enhanced client vẫn phải phù hợp đúng key attributes; Enhanced Client **không tự tạo** một GSI theo bất kỳ thuộc tính nào được đánh dấu bằng annotation khi bảng đã tồn tại.
+If using `DynamoDbEnhancedClient`, remember entity/index schema mappings must match real key attributes; Enhanced Client **does not automatically create** a GSI from annotations on an existing table.
 
-### 8.2. Tạo bảng có một GSI và một LSI
+### 8.2. Creating a Table with One GSI and One LSI
 
-Đoạn sau minh họa **tạo bảng mới trên môi trường thử** bằng AWS SDK for Java 2.x. Không chạy trực tiếp trên AWS account production nếu chưa có quyền và kế hoạch hạ tầng.
+The following illustrates **creating a new table in a test environment** with AWS SDK for Java 2.x. Never run this directly on a production AWS account without proper permissions and infrastructure planning.
 
 ~~~java
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -472,42 +472,42 @@ public final class OrdersSchema {
                 .build();
 
         client.createTable(request);
-        // Đợi table và các index tới trạng thái thích hợp
-        // trước khi triển khai Query; không dùng sleep cố định.
+        // Wait for the table and indexes to reach active state
+        // before running Queries; avoid fixed sleep.
     }
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `attributeDefinitions(...)` chỉ liệt kê những thuộc tính **tham gia key schema của bảng/index**, không phải mọi thuộc tính của item. DynamoDB không cần bạn khai báo schema cố định cho `deliveryNote`.
-- Bảng có `PK+SK`. LSI **bắt buộc** cùng `PK` và dùng `amountMinor` làm sort key khác.
-- GSI có `gsiStatusPk` và `gsiStatusSk` tách biệt.
-- Với mode `PAY_PER_REQUEST`, không truyền `ProvisionedThroughput` riêng. Với mode provisioned, cần thiết lập capacity phù hợp cho bảng và GSI.
-- `ProjectionType.KEYS_ONLY` cho LSI nghĩa là key bảng/index tự được chiếu, không có `deliveryNote`.
-- `ProjectionType.INCLUDE` cho GSI copy thêm `orderId` và `amountMinor`. Base keys và GSI keys **đã tự động có**.
-- GSI/LSI phải có tên duy nhất trong bảng; index key attributes phải dùng loại String, Number hoặc Binary đúng khai báo.
-- Lệnh tạo bảng là thao tác hạ tầng có độ trễ; nên quản lý qua IaC/deployment process và chờ trạng thái **ACTIVE** phù hợp trước khi đưa traffic vào.
+- `attributeDefinitions(...)` lists only attributes **participating in table/index key schemas**, not every item attribute. DynamoDB requires no upfront schema declaration for `deliveryNote`.
+- The table has `PK+SK`. The LSI **must** share `PK` and uses `amountMinor` as its alternate sort key.
+- The GSI has independent `gsiStatusPk` and `gsiStatusSk`.
+- With `PAY_PER_REQUEST`, omit `ProvisionedThroughput`. In provisioned mode, configure appropriate capacity for both the table and GSI.
+- `ProjectionType.KEYS_ONLY` on the LSI means table/index keys are automatically projected, excluding `deliveryNote`.
+- `ProjectionType.INCLUDE` on the GSI copies `orderId` and `amountMinor`. Base keys and GSI keys are **included automatically**.
+- GSI/LSI names must be unique within the table; index key attributes must use declared String, Number, or Binary types.
+- Creating a table is an asynchronous infrastructure operation; manage via IaC/deployment pipelines and wait for **ACTIVE** status before routing traffic.
 
-**Không áp logic này để “thêm LSI” trên bảng đã tồn tại:** yêu cầu đó cần thiết kế bảng/migration mới. Cũng không được tạo các index chỉ vì có tên thuộc tính: mọi index phải phục vụ query thật và có capacity budget.
+**Do not reuse this logic to "add an LSI" to an existing table:** that requires creating a new table and migrating. Nor should you create indexes just because attributes exist: every index must serve a real query and carry a capacity budget.
 
-### 8.3. Tài nguyên, retry và timeouts của SDK
+### 8.3. SDK Resources, Retries, and Timeouts
 
-`DynamoDbClient` mặc định sử dụng cơ chế retry của AWS SDK cho lỗi phù hợp. Với throughput throttling, dùng retry có exponential backoff/jitter theo cấu hình và ngân sách end-to-end. Một request write có thể đã đến DynamoDB nhưng response bị mất; **retry không tự biến mọi thao tác thành idempotent**, nhất là cập nhật bộ đếm, tạo ID mới hoặc gọi dịch vụ ngoài.
+`DynamoDbClient` uses AWS SDK retry mechanisms by default for eligible errors. For throughput throttling, configure exponential backoff with jitter aligned with end-to-end budgets. A write request can reach DynamoDB while its response is lost; **retries do not automatically make every operation idempotent**, especially counter increments, new ID generation, or external calls.
 
-Trong production:
+In production:
 
-- Tạo client theo application scope, đóng khi shutdown.
-- Dùng IAM least privilege cho đúng bảng/index, tách quyền mô tả schema khỏi quyền đọc/ghi.
-- Đặt API call timeout và attempt timeout phù hợp SLA, đồng thời giám sát SDK retries.
-- Không dùng `Scan` thường xuyên rồi chỉ tăng retry khi bị throttling; sửa access pattern hoặc capacity.
-- Với DynamoDB Local/test endpoint, có thể dùng endpoint override **chỉ trong cấu hình test**, không ghi cấu hình giả đó vào production.
+- Create the client at application scope and close it on shutdown.
+- Use least-privilege IAM scoped to exact tables/indexes, separating schema-management permissions from read/write permissions.
+- Set API call timeouts and attempt timeouts aligned with SLAs while monitoring SDK retries.
+- Never run frequent `Scan` operations and merely raise retries on throttling; fix the access pattern or capacity.
+- For DynamoDB Local/test endpoints, use endpoint overrides **strictly in test configuration**, never leaking test settings into production.
 
-## 9. Java Query GSI: chỉ đọc các thuộc tính được chiếu
+## 9. Java Querying a GSI: Reading Only Projected Attributes
 
-### 9.1. DTO của danh sách đơn hàng
+### 9.1. Order List DTO
 
-GSI projection `INCLUDE(orderId, amountMinor)` đủ cho một giao diện danh sách:
+A GSI projection `INCLUDE(orderId, amountMinor)` suffices for a list view:
 
 ~~~java
 import java.math.BigInteger;
@@ -520,9 +520,9 @@ public record OrderCard(
 ) {}
 ~~~
 
-`BigInteger` trong DTO biểu diễn đơn vị tiền nhỏ nhất (integer) mà không có mất chính xác do `double`. Nếu hợp đồng tiền tệ giới hạn ở Java `long`, có thể parse long với validation và xử lý overflow. Tên field `amountMinor` chỉ hợp lệ nếu thống nhất currency/unit với API; không suy ra currency từ một số nguyên.
+`BigInteger` represents integer minor currency units without `double` precision loss. If currency contracts fit within Java `long`, you can parse long with validation and overflow checks. Naming `amountMinor` assumes a consistent currency/unit contract; never infer currency from a bare integer.
 
-### 9.2. Repository Java Query theo status và tháng
+### 9.2. Java Repository Querying by Status and Month
 
 ~~~java
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -603,26 +603,26 @@ public final class OrderStatusIndexReader {
 }
 ~~~
 
-Giả định:
+Assumptions:
 
-1. `authenticatedTenantId` đã được xác minh ở tầng HTTP/service. Nên validate/encode định dạng ID trước khi ghép key.
-2. `yearMonthPrefix` khớp dạng đầu của `gsiStatusSk` theo UTC và dữ liệu đã được writer chuẩn hóa. Reader yêu cầu tháng YYYY-MM nhưng không kiểm tra tháng hợp lệ 01–12; production cần validation đầy đủ.
-3. Chỉ các item có **đủ GSI key attributes đúng kiểu** mới hiện trong chỉ mục này. Nếu writer quên `gsiStatusPk` hoặc `gsiStatusSk`, Query có thể thiếu đơn.
-4. `orderId` và `amountMinor` được cấu hình projected; `PK` và `SK` luôn được tự động chiếu. Vì vậy code có thể map đủ `OrderCard` mà không gọi bảng.
-5. `consistentRead(false)` thể hiện rõ GSI chỉ eventual; **không** thay bằng `true`.
-6. `lastEvaluatedKey()` được giữ nguyên khi gọi trang kế tiếp. Đừng tạo cursor chỉ từ `gsiStatusSk` vì GSI có thể có nhiều items trùng sort key và cursor DynamoDB còn chứa thông tin key gốc.
-7. `Query` là hoạt động có tính phí/throughput; `limit(50)` và 1 MB cap buộc caller xử lý tiếp nếu muốn tải hết trang nghiệp vụ.
+1. `authenticatedTenantId` has been verified at the HTTP/service layer. Validate/encode ID formats before constructing keys.
+2. `yearMonthPrefix` matches the prefix of `gsiStatusSk` in UTC normalized by writers. This reader validates YYYY-MM shape without verifying months 01–12; production needs full validation.
+3. Only items with **all GSI key attributes of the right types** appear in this index. If a writer omits `gsiStatusPk` or `gsiStatusSk`, the Query can miss orders.
+4. `orderId` and `amountMinor` are configured as projected; `PK` and `SK` are projected automatically. Thus the code maps a complete `OrderCard` without touching the base table.
+5. `consistentRead(false)` makes explicit that GSIs are eventual only; **never** change it to `true`.
+6. `lastEvaluatedKey()` is preserved intact for the next page. Never build a cursor from `gsiStatusSk` alone because multiple GSI items can share sort keys and DynamoDB's cursor also carries base key attributes.
+7. `Query` consumes billed capacity/throughput; `limit(50)` and the 1 MB cap require the caller to paginate if loading further business pages.
 
-Đây là mẫu low-level SDK: Java compiler cần dependency `software.amazon.awssdk:dynamodb` và Java phiên bản hỗ trợ `record`/`Stream.toList()`. Các snippets được coi là các file Java cùng package hoặc cần import kiểu record tương ứng.
+This uses the low-level SDK: the Java compiler needs `software.amazon.awssdk:dynamodb` and a Java version supporting `record` and `Stream.toList()`. Snippets assume placement in appropriate Java files/packages with imports.
 
-### 9.3. Không gửi raw `LastEvaluatedKey` từ trình duyệt mà không kiểm soát
+### 9.3. Never Send Raw `LastEvaluatedKey` from Browsers Unchecked
 
-`LastEvaluatedKey` chứa thông tin key/cursor của truy vấn. API nên đóng gói nó thành **opaque token** có kiểm tra tính toàn vẹn và ràng buộc:
+`LastEvaluatedKey` reveals query keys/cursors. APIs should wrap it in an **opaque token** with integrity and scope checks:
 
 ~~~text
 Token payload:
   indexName
-  tenantId từ auth context
+  tenantId from auth context
   status + YYYY-MM
   scanIndexForward
   LastEvaluatedKey
@@ -632,15 +632,15 @@ Token payload:
 Token = encode(payload) + integrity protection (HMAC/signature)
 ~~~
 
-Trước khi dùng cursor, kiểm tra signature, TTL, scope tenant và query parameters để chống việc client sửa key/cursor hoặc dùng token của tenant khác. Nếu token có thông tin nhạy cảm, cần mã hóa theo policy thay vì chỉ Base64.
+Before using a cursor, validate the signature, TTL, tenant scope, and query parameters to prevent clients from tampering with keys/cursors or reusing another tenant's token. If the token holds sensitive info, encrypt it per policy rather than plain Base64.
 
-Đối với Query nhiều shard, một token duy nhất phải chứa **trạng thái cursor của mỗi shard** cùng quy tắc merge/sort. Token không nên chứa AWS credentials.
+For multi-shard Queries, a single token must store the **cursor state of every shard** alongside merge/sort rules. Tokens must never contain AWS credentials.
 
-## 10. Java Query LSI: có thể đọc mạnh và fetch từ bảng
+## 10. Java Querying an LSI: Strong Reads and Table Fetches
 
-### 10.1. Query theo `PK` và khoảng số tiền
+### 10.1. Query by `PK` and Amount Range
 
-Với `LSI_ByAmount`, index sort key là `amountMinor` (Number). Ví dụ muốn xem các đơn từ 200.000 đến 500.000 đơn vị tiền nhỏ nhất trong **đúng khách**:
+In `LSI_ByAmount`, the index sort key is `amountMinor` (Number). Suppose we want orders between 200,000 and 500,000 minor units for **a specific customer**:
 
 ~~~java
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -699,11 +699,11 @@ public final class CustomerAmountIndexReader {
 }
 ~~~
 
-**Lưu ý:** Kết quả ở đây chỉ bao gồm những attributes được project vào LSI (với `KEYS_ONLY` gồm base PK, base SK và `amountMinor`), vì Query chưa yêu cầu bổ sung khác. Nếu muốn `deliveryNote`, LSI có thể đọc từ bảng gốc, nhưng phát sinh latency/read cost.
+**Note:** Results here include only attributes projected into the LSI (`KEYS_ONLY` gives base PK, base SK, and `amountMinor`), since the Query requests nothing else. Fetching `deliveryNote` via the LSI causes extra reads from the base table, adding latency and read cost.
 
-### 10.2. LSI có thể yêu cầu field chưa projected
+### 10.2. An LSI Can Request Unprojected Fields
 
-Ví dụ ở một màn hình hiếm khi dùng `deliveryNote`:
+For an infrequent screen needing `deliveryNote`:
 
 ~~~java
 QueryRequest request = QueryRequest.builder()
@@ -725,61 +725,61 @@ QueryRequest request = QueryRequest.builder()
         .build();
 ~~~
 
-Vì `deliveryNote` không được chiếu vào LSI, DynamoDB có thể tự **fetch item từ bảng** để trả field này. Do vậy:
+Because `deliveryNote` is not projected into the LSI, DynamoDB can automatically **fetch the item from the base table** to return it. Consequently:
 
-- Truy vấn không chỉ tính đến bytes của LSI entry.
-- Chi phí đọc và độ trễ có thể tăng; việc fetch item gốc tốn read capacity.
-- Nếu màn hình cần field này trong mọi request, cân nhắc projection `INCLUDE` khi **tạo bảng** (không đổi projection LSI đã tồn tại bằng UpdateTable).
-- Nếu chỉ cần field thỉnh thoảng, projection `KEYS_ONLY` + fetch có thể hợp lý.
+- The query no longer reads only the bytes of the LSI entry.
+- Read cost and latency can rise; fetching base items consumes read capacity.
+- If a screen needs this field on every request, consider `INCLUDE` projection at **table creation time** (you cannot alter an existing LSI's projection via UpdateTable).
+- If only needed occasionally, `KEYS_ONLY` + table fetch may be reasonable.
 
-**Đối lập quan trọng:** Nếu thêm `#note` vào `ProjectionExpression` của **GSI_ByStatus** mà field không nằm trong projection của GSI, DynamoDB không tự fetch từ bảng; truy vấn không thể lấy field chưa được chiếu theo cách đó. Muốn đọc thông tin này, `GetItem` theo base PK/SK hoặc thay chiến lược GSI/projection.
+**Crucial contrast:** Adding `#note` to `ProjectionExpression` on **GSI_ByStatus** when that field is absent from the GSI projection does not make DynamoDB fetch it from the base table; the query cannot retrieve unprojected fields that way. To read it, `GetItem` by base PK/SK or revise the GSI/projection strategy.
 
-### 10.3. Khi nào strong consistency ở LSI không giải quyết bài toán?
+### 10.3. When Does LSI Strong Consistency Not Solve the Problem?
 
-Nếu một item được ghi vào bảng và LSI trong cùng Region, `ConsistentRead=true` là một lựa chọn đúng cho query LSI. Nhưng:
+If an item is written to the table and LSI in the same Region, `ConsistentRead=true` is a valid option for LSI queries. However:
 
-- Nó không tạo một transaction nhiều lần đọc độc lập.
-- Nó không giúp truy vấn **cross-partition** nếu bạn chưa biết base `PK`.
-- Nó không sửa lỗi application tính sai `amountMinor` hoặc ghép sai tenant key.
-- Nó không bảo đảm replica của **global tables xuyên Region** đều quan sát ngay một write theo mọi chế độ replication; cần xem consistency mode của global tables riêng.
-- Nó không làm cho `GSI_ByStatus` trở thành strongly consistent.
+- It does not create a transaction spanning multiple independent reads.
+- It does not enable **cross-partition** queries when base `PK` is unknown.
+- It does not fix application bugs computing wrong `amountMinor` or tenant keys.
+- It does not guarantee replicas of **cross-Region global tables** immediately observe writes under all replication modes; inspect the global tables consistency mode separately.
+- It does not make `GSI_ByStatus` strongly consistent.
 
-Chọn LSI vì đúng access pattern và consistency contract, không phải vì “local = rẻ hơn GSI” trong mọi trường hợp.
+Choose an LSI for matching access patterns and consistency contracts, not because "local = always cheaper than GSI".
 
-## 11. Sparse index: chỉ đưa những item đủ điều kiện vào GSI
+## 11. Sparse Index: Indexing Only Qualifying Items in a GSI
 
-### 11.1. Một item không bắt buộc xuất hiện trong mọi GSI
+### 11.1. Items Do Not Have to Appear in Every GSI
 
-GSI chỉ chứa entry của item khi các thuộc tính index key bắt buộc hiện diện và có kiểu dữ liệu hợp lệ. Nếu GSI gồm partition key và sort key, item thiếu một trong hai sẽ không có entry.
+A GSI holds an entry for an item only when all required index key attributes are present with valid data types. If a GSI has both partition and sort keys, an item missing either has no entry.
 
-Giả sử màn hình vận hành chỉ cần danh sách **đơn đang mở**. Ta có thể xây chỉ mục:
+Suppose an operations screen only needs a list of **open orders**. We can define:
 
 ~~~text
 GSI_OpenOrders:
   openPk = TENANT#t1#OPEN
   openSk = 2026-11-29T09:10:00Z#o108
 
-Chỉ item PENDING/PROCESSING có openPk và openSk.
-Item PAID/CANCELLED không có hai thuộc tính ấy.
+Only PENDING/PROCESSING items have openPk and openSk.
+PAID/CANCELLED items lack those two attributes.
 ~~~
 
-Khi đơn chuyển sang `PAID`, writer **REMOVE** hai thuộc tính `openPk` và `openSk` trên item bảng; DynamoDB cập nhật GSI dẫn xuất để loại entry cũ. Đây là **sparse GSI**, giúp chỉ mục nhỏ hơn nếu tập item cần truy vấn chiếm một tỷ lệ thấp.
+When an order becomes `PAID`, the writer **REMOVEs** `openPk` and `openSk` from the base item; DynamoDB updates the derived GSI to drop the old entry. This is a **sparse GSI**, keeping the index smaller when queried items form a small subset.
 
-Ví dụ 2% trong 100 triệu đơn đang mở:
+Example with 2% of 100 million orders open:
 
-| Phương án | Tập index logic | Đánh đổi |
+| Option | Logical Index Set | Trade-off |
 |---|---|---|
-| GSI cho mọi trạng thái | Gần 100 triệu item có index key | Hỗ trợ mọi trạng thái nhưng storage/write amplification cao |
-| GSI chỉ đơn mở | Khoảng 2 triệu item theo giả định | Nhỏ hơn, thích hợp dashboard vận hành |
-| `Scan` và filter | Đọc nhiều item rồi loại phần lớn | Thường đắt/chậm khi gọi thường xuyên |
+| GSI for all statuses | Nearly 100M items carry index keys | Supports all statuses, high storage/write amplification |
+| GSI for open orders only | Roughly 2M items per assumption | Smaller, suited to operations dashboards |
+| `Scan` and filter | Reads many items then drops most | Usually expensive/slow if called often |
 
-Con số là ví dụ, chi phí thực phụ thuộc item size, số lần đổi trạng thái và throughput. **Sparse không tạo strong consistency**: đơn vừa mở có thể chưa xuất hiện, đơn vừa đóng có thể còn tạm trong index do độ trễ cập nhật. Với quyết định trừ tồn kho/cấp quyền, kiểm tra/ghi điều kiện ở bảng nguồn.
+Numbers are illustrative; real cost depends on item size, state-transition frequency, and throughput. **Sparse does not give strong consistency**: newly opened orders may lag before appearing, and newly closed ones may linger briefly due to update propagation. For inventory deduction or permission checks, validate/write conditionally on the source table.
 
-### 11.2. Key attributes phải ổn định và hợp kiểu
+### 11.2. Key Attributes Must Be Stable and Correctly Typed
 
-GSI/LSI key attributes phải dùng scalar key type String, Number hoặc Binary. Không đặt List/Map/Set trực tiếp làm partition/sort key. Nếu writer ghi `gsiStatusSk` dạng Number trong khi key schema yêu cầu String, có thể gặp lỗi schema/validation.
+GSI/LSI key attributes must use scalar String, Number, or Binary key types. Never use a List, Map, or Set directly as a partition/sort key. If a writer stores `gsiStatusSk` as Number when the key schema expects String, schema/validation errors can occur.
 
-Nên dùng key codec/mapper đã kiểm thử:
+Use a tested key codec/mapper:
 
 ~~~text
 statusPk(tenantId, status) -> "TENANT#t1#STATUS#PAID"
@@ -787,24 +787,24 @@ statusSk(instant, orderId) -> "2026-11-29T09:10:00Z#o108"
 amountMinor(number) -> DynamoDB Number "255000"
 ~~~
 
-Nếu cần lập chỉ mục từng phần tử của một List hoặc Set, thiết kế item/key scalar dẫn xuất theo access pattern; DynamoDB secondary index không phải search index tự động trên mọi phần tử collection.
+To index elements of a List or Set, model derived scalar item/key entries per access pattern; DynamoDB secondary indexes are not automatic inverted indexes over collection elements.
 
-## 12. Cập nhật trạng thái và khóa GSI trong cùng một item mutation
+## 12. Updating Status and GSI Keys in the Same Item Mutation
 
-### 12.1. Lỗi denormalization khi ghi tách rời
+### 12.1. Denormalization Bug When Splitting Writes
 
-Sai:
+Wrong:
 
 ~~~text
 UpdateItem #1: SET status = "PAID"
 UpdateItem #2: SET gsiStatusPk = "TENANT#t1#STATUS#PAID"
 ~~~
 
-Nếu Java service chết giữa hai request, bảng có `status=PAID` nhưng vẫn mang `gsiStatusPk` của `PENDING`. Đây là **lỗi ứng dụng**, không chỉ là propagation lag của GSI.
+If the Java service crashes between requests, the table holds `status=PAID` while still carrying `gsiStatusPk` for `PENDING`. That is an **application bug**, not merely GSI propagation lag.
 
-Nếu hai thuộc tính nằm trong **cùng item**, cập nhật `status`, GSI keys và `version` trong **một `UpdateItem` có điều kiện** để tránh trạng thái trung gian trong item nguồn.
+When both attributes live on **the same item**, update `status`, GSI keys, and `version` inside **one conditional `UpdateItem`** to avoid intermediate states on the source item.
 
-### 12.2. Java `UpdateItem` với optimistic concurrency
+### 12.2. Java `UpdateItem` with Optimistic Concurrency
 
 ~~~java
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -871,72 +871,72 @@ public final class OrderStatusWriter {
 }
 ~~~
 
-Các giới hạn cần nhớ:
+Constraints to remember:
 
-- `newStatusPk` và `newStatusSk` phải được xây từ **identity đã xác thực, status và timestamp thống nhất**, không nhận raw key tùy ý từ HTTP.
-- `ConditionExpression` chạy trên bảng nguồn; nếu version/status đã đổi, `ConditionalCheckFailedException` thể hiện precondition conflict, không tự là lỗi hạ tầng.
-- `UpdateItem` sửa nhiều thuộc tính **trong cùng item** theo ranh giới atomicity DynamoDB; GSI được duy trì **bất đồng bộ** sau đó nên Query vẫn có thể thấy trạng thái trước.
-- Khi GSI key đổi, index có thể phải xóa entry cũ và thêm entry mới; có thêm write cost.
-- Lệnh chưa quản lý idempotency của thanh toán/việc gửi sự kiện ngoài DynamoDB.
+- `newStatusPk` and `newStatusSk` must be built from **authenticated identity, status, and consistent timestamps**, never accepting arbitrary raw keys from HTTP.
+- `ConditionExpression` executes on the source table; if version/status changed, `ConditionalCheckFailedException` signals a precondition conflict, not an infrastructure failure.
+- `UpdateItem` updates multiple attributes **within the same item** under DynamoDB's atomicity boundary; the GSI is maintained **asynchronously** afterward so Queries may still observe the prior state briefly.
+- When a GSI key changes, the index may have to delete the old entry and insert a new entry, adding write cost.
+- This command does not by itself manage payment idempotency or external event publishing outside DynamoDB.
 
-### 12.3. Phân biệt conflict và timeout
+### 12.3. Distinguishing Conflicts from Timeouts
 
 ~~~java
 try {
     writer.markPaid(pk, sk, paidPk, paidSk, expectedVersion);
-    // Base UpdateItem đã được chấp nhận.
+    // Base UpdateItem was accepted.
 } catch (ConditionalCheckFailedException conflict) {
-    // Reload theo PK/SK để phân loại stale version,
-    // state transition sai, hoặc retry đã áp dụng trước đó.
+    // Reload by PK/SK to classify stale version,
+    // invalid state transition, or already-applied retry.
 }
 ~~~
 
-Nếu SDK gặp network timeout **sau khi gửi request**, outcome có thể chưa rõ: đọc item theo base key, so version/request ID và đối soát. Không sinh ID mới hoặc tự nâng expectedVersion cho tới khi update thành công.
+If the SDK encounters a network timeout **after sending the request**, the outcome can be unknown: read the item by base key, compare version/request ID, and reconcile. Do not generate a new ID or bump expectedVersion blindly until the update is verified.
 
-### 12.4. Xóa key của sparse index khi đóng đơn
+### 12.4. Removing Sparse Index Keys on Order Closure
 
-Một `UpdateExpression` có thể dùng cả `SET` và `REMOVE`:
+An `UpdateExpression` can combine `SET` and `REMOVE`:
 
 ~~~text
 SET status = "PAID", version = version + 1
 REMOVE openPk, openSk
 ~~~
 
-Đoạn trên là **pseudocode diễn giải**, không phải update expression chạy được nguyên văn nếu tên trường cần alias và version cần điều kiện. Việc bỏ `openPk/openSk` ngăn entry mới trong sparse index sau khi GSI đồng bộ. Khi đơn mở lại, thêm cả hai key. Nếu chỉ xóa một key, index có thể không lập entry nhưng item có metadata thừa; hãy định nghĩa invariant nhất quán.
+This is **explanatory pseudocode**, not a literal runnable update expression where field names need aliases and version needs conditions. Removing `openPk/openSk` drops the item from the sparse index once the GSI syncs. When reopening an order, restore both keys. Removing only one key may omit the index entry while leaving stale metadata on the item; enforce consistent invariants.
 
-## 13. Chi phí: index storage, read capacity và write amplification
+## 13. Cost: Index Storage, Read Capacity, and Write Amplification
 
-### 13.1. Kích thước index
+### 13.1. Index Size
 
-GSI/LSI lưu bản sao key và các thuộc tính được chiếu, cộng overhead. `ALL` có thể làm index to gần bằng bảng hoặc hơn tùy dataset; `KEYS_ONLY` nhỏ nhất; `INCLUDE` nằm giữa theo số field và kích thước.
+GSI/LSI stores copies of keys and projected attributes plus overhead. `ALL` can make the index nearly as large as or larger than the table depending on dataset; `KEYS_ONLY` is smallest; `INCLUDE` falls in between depending on included field count and size.
 
 ~~~text
-storageIndex ≈ số index entries ×
-  (bytes của base keys + index keys
+storageIndex ≈ index entry count ×
+  (bytes of base keys + index keys
    + projected attributes + overhead)
 ~~~
 
-Đây là phép ước lượng khái niệm, không phải công thức hóa đơn AWS. Không dùng `sizeof(Java object)` để thay số byte thực lưu trong DynamoDB.
+This is a conceptual estimate, not an AWS billing formula. Never use `sizeof(Java object)` as a proxy for actual bytes stored in DynamoDB.
 
-### 13.2. Mỗi base write có thể gây nhiều index writes
+### 13.2. One Base Write Can Trigger Multiple Index Writes
 
 ~~~text
 Update base item
   -> base table write
-  -> GSI_ByStatus update nếu key/projected attrs đổi
-  -> LSI_ByAmount update nếu key/projected attrs đổi
-  -> sparse GSI_OpenOrders insert/delete nếu membership đổi
+  -> GSI_ByStatus update if key/projected attrs changed
+  -> LSI_ByAmount update if key/projected attrs changed
+  -> sparse GSI_OpenOrders insert/delete if membership changed
 ~~~
 
-Đổi GSI key từ `PENDING` sang `PAID` có thể cần xóa entry cũ và thêm entry mới. Thay một field không được chiếu và không tham gia index key có thể không làm thay đổi GSI entry, dù base table vẫn có write cost.
+Changing a GSI key from `PENDING` to `PAID` can require removing the old entry and inserting the new one. Changing an unprojected attribute that is not an index key may leave the GSI entry untouched, even though the base table still incurs a write cost.
 
-WCU/write request units được làm tròn theo kích thước item/index entry phù hợp (thường theo bước 1 KB cho standard writes). Nếu projected fields mới chỉ thêm ít byte mà entry vẫn nằm dưới cùng ngưỡng capacity, chi phí ghi của một entry có thể không thay đổi; nhưng storage, network và số lần index update vẫn cần đo.
+WCU/write request units round up by item/index entry size steps (typically 1 KB steps for standard writes). If adding small projected fields leaves entries under the same capacity threshold, per-entry write units might not change; still measure storage, network, and index update frequency.
 
-### 13.3. GSI read capacity khác LSI
+### 13.3. GSI Read Capacity Differs from LSI
 
-Query GSI tính read capacity từ **GSI**; với provisioned mode GSI có read/write throughput riêng. Query LSI và việc fetch nonprojected attributes từ bảng được tính trên capacity **của bảng** theo cơ chế tương ứng.
+GSI Queries consume read capacity from the **GSI**; in provisioned mode a GSI has separate read/write throughput. LSI Queries and fetches of unprojected attributes from the base table consume **table** capacity accordingly.
 
-AWS SDK có thể yêu cầu thông tin consumption:
+The AWS SDK can request consumption details:
 
 ~~~java
 QueryRequest request = QueryRequest.builder()
@@ -953,116 +953,116 @@ QueryRequest request = QueryRequest.builder()
 
 QueryResponse response = client.query(request);
 ConsumedCapacity consumed = response.consumedCapacity();
-// Đối chiếu capacity bảng/index với AWS metrics và billing.
+// Reconcile table/index capacity against AWS metrics and billing.
 ~~~
 
-Không lấy một test với 10 items rồi ngoại suy thẳng cho hàng trăm triệu items; cần đo theo phân bố kích thước, read consistency, filter, item collection và số lần cập nhật index.
+Never extrapolate linearly from a 10-item test to hundreds of millions of items; measure across item-size distributions, read consistency, filters, item collections, and index update rates.
 
-### 13.4. GSI back-pressure có thể throttle bảng gốc
+### 13.4. GSI Back-Pressure Can Throttle the Base Table
 
-**GSI thiếu capacity hoặc có hot partition có thể làm write lên bảng gốc bị throttling** ngay cả khi base table còn dư throughput.
+**Insufficient GSI capacity or a hot GSI partition can cause base-table writes to be throttled** even when the base table itself has plenty of spare throughput.
 
 ~~~mermaid
 flowchart LR
     API["Java UpdateItem Orders"]
-    T["Base table\nPK phân bố đều"]
-    G["GSI_ByStatus\nstatusPk nóng"]
-    X["Write bị throttle\nGSI back-pressure"]
+    T["Base table\nevenly distributed PK"]
+    G["GSI_ByStatus\nhot statusPk"]
+    X["Write throttled\nGSI back-pressure"]
     API --> T --> G --> X
 ~~~
 
-Nếu index key chỉ là `PAID`, tất cả đơn PAID có thể tập trung rất lớn; partition distribution của GSI **độc lập** với distribution của bảng. Theo dõi throttling reason (index write provisioned, on-demand max, key-range/hot partition, account limit) và index metrics chứ không chỉ nhìn tổng WCU bảng.
+If an index key is just `PAID`, all paid orders concentrate heavily; a GSI's partition distribution is **independent** of the base table's distribution. Monitor throttling reasons (index write provisioned, on-demand max, key-range/hot partition, account limit) and index metrics rather than inspecting only total base table WCU.
 
-### 13.5. Bảng chọn projection bằng workload
+### 13.5. Choosing Projection by Workload
 
-| Workload | Projection nên thử | Cần đo |
+| Workload | Projection to Test | What to Measure |
 |---|---|---|
-| Dashboard cần orderId + amountMinor | `INCLUDE` hai trường | Extra write/storage vs số lượt GET bảng tiết kiệm |
-| Chỉ cần base PK/SK làm locator | `KEYS_ONLY` | Chi phí GET bổ sung nếu phải hiển thị nhiều field |
-| Gần như mọi query cần toàn item nhỏ | `ALL` có thể hợp lý | Storage/write amplification, consistency |
-| Item có payload lớn, API cần 2 field | `INCLUDE`/`KEYS_ONLY` | Bytes index/network, latency |
-| LSI chỉ thỉnh thoảng cần deliveryNote | `KEYS_ONLY` và fetch lúc cần | Read cost/latency của table fetch |
+| Dashboard needs orderId + amountMinor | `INCLUDE` two fields | Extra write/storage vs saved table GETs |
+| Only needs base PK/SK as locator | `KEYS_ONLY` | Extra GET cost if displaying many fields |
+| Almost every query needs small whole items | `ALL` may fit | Storage/write amplification, consistency |
+| Items have large payloads, API needs 2 fields | `INCLUDE`/`KEYS_ONLY` | Index/network bytes, latency |
+| LSI occasionally needs deliveryNote | `KEYS_ONLY` + fetch when needed | Read cost/latency of table fetches |
 
-Không có loại projection luôn tối ưu. Với GSI, nếu không project field thì **không thể fetch tự động**; với LSI, có thể fetch nhưng có chi phí. Đây là một đánh đổi kiến trúc, không chỉ là tùy chọn hiển thị.
+No projection type is universally optimal. On a GSI, unprojected fields **cannot be auto-fetched**; on an LSI, they can be fetched at a cost. This is an architectural trade-off, not just a display toggle.
 
-## 14. Thêm GSI vào bảng đang chạy: backfill và migration
+## 14. Adding a GSI to a Live Table: Backfill and Migration
 
-### 14.1. Một quá trình online nhưng không phải tức thời
+### 14.1. An Online Process, Yet Not Instantaneous
 
 ~~~mermaid
 flowchart TD
-    A["Xác định access pattern và projection"]
-    B["Chuẩn bị writer/key schema/metrics"]
-    C["UpdateTable tạo GSI"]
-    D["Index CREATING\nDynamoDB backfill"]
-    E{"Index ACTIVE\nvà dữ liệu đạt kiểm tra?"}
-    F["Reader tiếp tục đường cũ\nhoặc fallback có kiểm soát"]
-    G["Canary Query theo GSI"]
-    H["Chuyển traffic từng phần"]
-    I["Theo dõi throttle/lag/cost"]
+    A["Define access pattern and projection"]
+    B["Prepare writers/key schema/metrics"]
+    C["UpdateTable creates GSI"]
+    D["Index CREATING\nDynamoDB backfills"]
+    E{"Index ACTIVE\nand data passes checks?"}
+    F["Readers stay on old path\nor controlled fallback"]
+    G["Canary Query via GSI"]
+    H["Shift traffic gradually"]
+    I["Monitor throttle/lag/cost"]
     A --> B --> C --> D --> E
-    E -->|"Chưa"| F --> E
-    E -->|"Rồi"| G --> H --> I
+    E -->|"No"| F --> E
+    E -->|"Yes"| G --> H --> I
 ~~~
 
-Trong giai đoạn backfill cần theo dõi `IndexStatus`, index throughput và trạng thái dữ liệu. Không đưa query production vào GSI ngay khi request tạo index được chấp nhận. Việc ACTIVE là điều kiện cần nhưng migration còn phải kiểm tra writer đã có key đúng và dữ liệu cũ đã backfill như mong đợi.
+During backfill, monitor `IndexStatus`, index throughput, and data completeness. Do not switch production queries onto the GSI immediately when the create-index request is accepted. Reaching ACTIVE is necessary, and migration must also verify writers populate valid keys and old items backfilled as expected.
 
-### 14.2. Dữ liệu cũ có thể vi phạm index key schema
+### 14.2. Legacy Data Can Violate the Index Key Schema
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Item cũ có `gsiStatusSk` là Number trong khi GSI key khai báo String.
-- Một số item cũ chưa có `gsiStatusPk` nên **không có entry** (sparse theo dữ liệu).
-- Writer cũ dùng timezone cục bộ, writer mới dùng UTC, khiến sort order khác.
-- Thuộc tính `amountMinor` có chỗ là String, chỗ là Number, làm decoder thất bại.
-- Item key attribute vượt giới hạn loại/kích thước, khiến backfill có trường hợp vi phạm.
+- Legacy items have `gsiStatusSk` as Number while the GSI key expects String.
+- Some legacy items lack `gsiStatusPk`, so **no entry is indexed** (data-driven sparsity).
+- Old writers used local timezones while new writers use UTC, skewing sort order.
+- Attribute `amountMinor` is String in some items and Number in others, breaking decoders.
+- Item key attributes exceed type/size limits, causing backfill violations.
 
-Cần rà soát/sửa dữ liệu, đồng bộ writer version và sử dụng công cụ kiểm tra index key violation nếu phù hợp. Index không tự sinh `gsiStatusPk` từ `status` cho tất cả dữ liệu lịch sử.
+Audit and repair data, align writer versions, and run index key violation checks where appropriate. An index will not auto-generate `gsiStatusPk` from `status` for historical items.
 
-### 14.3. Đổi projection hoặc LSI
+### 14.3. Changing Projection or LSI
 
-Không xem `ProjectionType`/`NonKeyAttributes` của GSI đã tồn tại như một setting có thể đổi ngay tại chỗ. Nếu cần thêm `deliveryNote`:
+Do not treat `ProjectionType`/`NonKeyAttributes` on an existing GSI as mutable in place. To add `deliveryNote`:
 
-1. Tạo GSI mới `GSI_ByStatus_v2` với projection đã kiểm thử.
-2. Chờ backfill/ACTIVE, đo read/write cost và chạy canary.
-3. Chuyển reader sang v2 theo từng phần, giữ fallback phù hợp.
-4. Khi không còn phụ thuộc, xóa GSI cũ theo kế hoạch.
+1. Create a new GSI `GSI_ByStatus_v2` with the tested projection.
+2. Wait for backfill/ACTIVE, measure read/write cost, and run canaries.
+3. Shift readers gradually to v2, keeping a valid fallback.
+4. Once unreferenced, delete the old GSI per plan.
 
-LSI thì **không thêm/xóa riêng trên bảng hiện hữu**: thường cần thiết kế bảng mới và migration. Nếu dùng DynamoDB Streams để copy các cập nhật trong khi migrate, consumer phải idempotent, có checkpoint, xử lý retry/ordering và đối soát cuối cùng.
+LSIs **cannot be added or removed independently on an existing table**: you generally need a new table design and migration. If using DynamoDB Streams to copy updates during migration, consumers must be idempotent, checkpointed, handle retries/ordering, and reconcile at the end.
 
-## 15. Điều chỉ mục không bảo đảm: uniqueness, transaction và RYW
+## 15. What Indexes Do Not Guarantee: Uniqueness, Transactions, and RYW
 
-### 15.1. GSI không phải unique constraint
+### 15.1. A GSI Is Not a Unique Constraint
 
-Hai base items khác nhau có thể có cùng giá trị GSI key. Vì vậy:
+Two different base items can share the same GSI key value. Thus:
 
 ~~~text
 GSI_ByEmail:
   emailNormalized = "user@example.test"
 
-Hai base items khác nhau vẫn có thể cùng emailNormalized.
+Two distinct base items can still share emailNormalized.
 ~~~
 
-Không thực hiện `Query GSI nếu rỗng thì PutItem` để bảo vệ unique email/username: GSI eventual, đồng thời có race giữa lần kiểm tra và ghi.
+Never implement `Query GSI; if empty then PutItem` to enforce unique email/username: GSIs are eventual, and there is a race between check and write.
 
-Với business key phải duy nhất, có thể dùng một **claim/sentinel item** theo canonical email với `ConditionExpression=attribute_not_exists(PK)` ở bảng có key phù hợp, hoặc `TransactWriteItems` tạo claim cùng entity trong ranh giới transaction DynamoDB được hỗ trợ. Cần xử lý retry, quyền sở hữu, đổi email và thu hồi claim.
+For business keys that must be unique, use a **claim/sentinel item** keyed by canonical email with `ConditionExpression=attribute_not_exists(PK)` on an appropriately keyed table, or `TransactWriteItems` creating the claim alongside the entity within supported DynamoDB transaction limits. Handle retries, ownership, email changes, and claim cleanup.
 
-### 15.2. Read-after-write phải biết đang đọc nguồn nào
+### 15.2. Read-After-Write Must Know Which Source It Reads
 
 ~~~text
 PUT /orders/O-108/status
-   -> UpdateItem trên bảng theo PK/SK và version
+   -> UpdateItem on table by PK/SK and version
 
 GET /orders/O-108
-   -> GetItem ConsistentRead=true theo PK/SK
+   -> GetItem ConsistentRead=true by PK/SK
 
 GET /operations/orders?status=PAID
-   -> Query GSI eventual, có thể trễ
+   -> Query GSI eventual, may lag
 ~~~
 
-Hai API có consistency contract khác nhau dù cùng sử dụng DynamoDB. Một Query GSI rỗng không chứng minh `UpdateItem` trước đã thất bại.
+The two APIs have different consistency contracts despite using the same DynamoDB table. An empty GSI Query does not prove the earlier `UpdateItem` failed.
 
-### 15.3. Java `GetItem` với strong read trên bảng
+### 15.3. Java `GetItem` with Strong Read on the Table
 
 ~~~java
 import software.amazon.awssdk.services.dynamodb.model.*;
@@ -1077,119 +1077,119 @@ GetItemRequest request = GetItemRequest.builder()
 
 GetItemResponse response = client.getItem(request);
 if (response.hasItem()) {
-    // Đọc status/version và kiểm tra tenant/authorization.
+    // Read status/version and verify tenant/authorization.
 } else {
-    // Key không tồn tại theo lần đọc thành công, khác lỗi network.
+    // Key absent on a successful read, distinct from network errors.
 }
 ~~~
 
-Strong consistency ở đây áp dụng cho **bảng gốc** trong phạm vi tính năng DynamoDB hỗ trợ, không phải GSI. Nếu caller biết base PK/SK, đây là đường đọc thích hợp khi cần xác nhận phiên bản mới nhất sau write.
+Strong consistency here applies to the **base table** within DynamoDB-supported capabilities, not GSIs. If the caller knows base PK/SK, this is the proper read path when confirming the latest committed version after a write.
 
-### 15.4. Transaction trên bảng không biến GSI thành strongly consistent
+### 15.4. Table Transactions Do Not Make GSIs Strongly Consistent
 
-`TransactWriteItems` có thể thực hiện một tập thao tác trên **các item của bảng** một cách atomic trong những giới hạn dịch vụ. GSI là cấu trúc được DynamoDB duy trì dẫn xuất; transaction lên base table **không** làm cho `Query` GSI trở thành strong read.
+`TransactWriteItems` executes a set of operations on **table items** atomically within service limits. GSIs are derived structures maintained by DynamoDB; a transaction on the base table **does not** turn a GSI `Query` into a strong read.
 
-Khi MongoDB là nguồn và DynamoDB chỉ giữ projection, transaction DynamoDB cũng không tự commit nguyên tử với MongoDB, Redis, Cassandra hoặc Neo4j. Cần outbox, consumer idempotent, checkpoint và reconciliation cho kiến trúc nhiều kho.
+When MongoDB is the source and DynamoDB holds a projection, DynamoDB transactions also do not commit atomically with MongoDB, Redis, Cassandra, or Neo4j. Multi-store architectures require outbox, idempotent consumers, checkpoints, and reconciliation.
 
-## 16. Lỗi thường gặp: phân biệt lỗi index và thiếu dữ liệu
+## 16. Common Errors: Distinguishing Index Issues from Missing Data
 
-### 16.1. Bảng phân loại khi dùng Java SDK
+### 16.1. Classification Table When Using the Java SDK
 
-| Triệu chứng / nhóm lỗi | Ý nghĩa có thể có | Hành động đúng |
+| Symptom / Error Category | Possible Meaning | Correct Action |
 |---|---|---|
-| `Query GSI` trả không có item ngay sau `UpdateItem` | GSI chưa bắt kịp hoặc item thiếu index key | Xem consistency contract, kiểm tra bảng nguồn và index keys |
-| `ValidationException` khi `ConsistentRead=true` trên GSI | GSI không hỗ trợ strong read | Dùng eventual GSI hoặc base table/LSI khi phù hợp |
-| `ValidationException` vì sort key/index key type | Writer dùng sai String/Number/Binary | Sửa mapper và dữ liệu, không retry y nguyên |
-| GSI Query yêu cầu field không projected | Không được fetch nonprojected attribute từ GSI | Project từ đầu, dùng `GetItem` hoặc GSI mới |
-| `ItemCollectionSizeLimitExceededException` | Item collection của bảng có LSI có thể vượt 10 GB | Phân bucket/archiving, đánh giá migration schema |
-| `ProvisionedThroughputExceededException`/`ThrottlingException` | Bảng hoặc GSI bị giới hạn capacity/hot partition | Đọc throttling reasons/ARN, backoff/jitter, sửa key/capacity |
-| `ConditionalCheckFailedException` | ConditionExpression không còn thỏa | Xử lý conflict/replay, không coi là timeout |
-| `ResourceNotFoundException` | Table/index chưa tồn tại, chưa khả dụng hoặc sai tên/Region | Kiểm tra deployment, status, config và quyền |
-| `AccessDeniedException`/lỗi IAM tương đương | Role không đủ quyền để Query index/bảng | Sửa least-privilege policy, không retry mù |
-| `DynamoDbException` sau timeout/network | Chưa chắc biết write đã áp dụng chưa | Truy vấn base item/ledger theo stable ID để reconcile |
-| `Query` trả 0 sau filter nhưng có cursor | Filter loại hết trong trang đã đọc | Tiếp tục theo `LastEvaluatedKey` hoặc thay access pattern |
-| Query LSI rất chậm khi trả `deliveryNote` | LSI fetch nonprojected data từ bảng | Đo consumed capacity, cân nhắc projection/schema |
-| Index mới `CREATING` | Backfill chưa hoàn tất | Chờ index `ACTIVE` và kiểm tra dữ liệu trước khi chuyển reader |
+| `Query GSI` returns nothing right after `UpdateItem` | GSI has not caught up or item lacks index key | Check consistency contract, verify source table and index keys |
+| `ValidationException` with `ConsistentRead=true` on GSI | GSIs do not support strong reads | Use eventual GSI or base table/LSI where suitable |
+| `ValidationException` on sort/index key type | Writer used wrong String/Number/Binary | Fix mapper and data, do not retry unchanged |
+| GSI Query requests unprojected field | Unprojected attributes cannot be fetched from GSI | Project upfront, use `GetItem`, or create a new GSI |
+| `ItemCollectionSizeLimitExceededException` | Item collection on an LSI table may exceed 10 GB | Bucket/archive data, evaluate schema migration |
+| `ProvisionedThroughputExceededException`/`ThrottlingException` | Table or GSI hit capacity limit or hot partition | Inspect throttling reasons/ARN, backoff/jitter, fix key/capacity |
+| `ConditionalCheckFailedException` | ConditionExpression no longer met | Handle conflict/replay, do not treat as timeout |
+| `ResourceNotFoundException` | Table/index missing, unavailable, or wrong name/Region | Verify deployment, status, config, and permissions |
+| `AccessDeniedException`/IAM errors | Role lacks permission to Query index/table | Fix least-privilege policy, do not retry blindly |
+| `DynamoDbException` after timeout/network | Uncertain whether write was applied | Query base item/ledger by stable ID to reconcile |
+| `Query` returns 0 after filter with cursor remaining | Filter dropped all items on read page | Continue via `LastEvaluatedKey` or revise access pattern |
+| LSI Query very slow returning `deliveryNote` | LSI fetches unprojected data from base table | Measure consumed capacity, reconsider projection/schema |
+| New index `CREATING` | Backfill incomplete | Wait for index `ACTIVE` and validate data before switching readers |
 
-Tên exception/response cụ thể có thể khác theo AWS SDK/phiên bản và nguyên nhân. Mấu chốt là **không gom “index chưa trả item” với “item nguồn không tồn tại”**, cũng không biến hết mọi lỗi thành `404`.
+Exact exception/response names vary by AWS SDK/version and cause. The key rule is **never conflate "index did not return item" with "source item does not exist"**, and never turn every error into `404`.
 
-### 16.2. Một runbook ngắn để debug GSI query miss
+### 16.2. Short Runbook for Debugging a GSI Query Miss
 
-Giả sử API vừa ghi đơn `o108` thành công nhưng `GSI_ByStatus` không hiển thị nó:
+Suppose the API successfully wrote order `o108`, yet `GSI_ByStatus` does not list it:
 
-1. Xác nhận app đang truy vấn **đúng Region, account, table và indexName**.
-2. Kiểm tra base item bằng `GetItem` theo `PK/SK` thật; xác nhận tenant và quyền.
-3. Kiểm tra `gsiStatusPk`, `gsiStatusSk` **có đủ, đúng type và đúng codec** hay không.
-4. So điều kiện `begins_with` và timezone/case của `gsiStatusSk` với chuỗi lưu thực tế.
-5. Kiểm tra index trạng thái `ACTIVE`; nếu mới tạo, xem tiến độ backfill và key violations.
-6. Xem GSI replication lag / trạng thái throttling qua metric có sẵn; đọc eventual có thể chậm.
-7. Kiểm tra projection: nếu item được tìm thấy nhưng field thiếu, đó có thể là `INCLUDE` không chứa field cần thiết.
-8. Kiểm tra logic phân trang: client đã dùng tiếp `LastEvaluatedKey` chưa, có FilterExpression lọc hết một trang không?
-9. Nếu tìm bằng tenant/status từ UI, không sử dụng base GetItem để suy ra **tính đầy đủ của toàn danh sách GSI**.
-10. Ghi lại trace với query pattern và index name, tránh log toàn bộ PK/PII/token nhạy cảm.
+1. Verify the app queries the **right Region, account, table, and indexName**.
+2. Inspect the base item via `GetItem` by real `PK/SK`; verify tenant and authorization.
+3. Verify `gsiStatusPk` and `gsiStatusSk` are **present, properly typed, and encoded correctly**.
+4. Compare `begins_with` prefixes and timezone/case of `gsiStatusSk` against the stored string.
+5. Check index status is `ACTIVE`; if newly created, inspect backfill progress and key violations.
+6. Check GSI replication lag/throttling metrics; eventual reads can lag.
+7. Check projection: if the item appears but fields are missing, `INCLUDE` probably omits them.
+8. Check pagination logic: did the client follow `LastEvaluatedKey`, or did FilterExpression drop a full page?
+9. When searching by tenant/status from the UI, do not use base GetItem to infer **completeness of the whole GSI list**.
+10. Record traces with query pattern and index name, avoiding logging full PKs/PII/sensitive tokens.
 
-### 16.3. Không xử lý throttling bằng retry vô hạn
+### 16.3. Never Handle Throttling with Infinite Retries
 
-Throttling là tín hiệu cần backoff/jitter và nhìn lại capacity/hot partition. Một retry storm của hàng nghìn Java instances có thể làm tình huống xấu hơn.
+Throttling signals the need for backoff/jitter and reviewing capacity/hot partitions. A retry storm across thousands of Java instances worsens the outage.
 
-Các biện pháp:
+Remedies:
 
-- Giới hạn concurrency và tổng số attempts theo deadline.
-- Dùng cơ chế retry chuẩn của AWS SDK v2 với backoff phù hợp.
-- Điều tra **bảng hay GSI** là nguồn throttling bằng metadata lý do; nâng capacity đúng đối tượng nếu cần.
-- Với hot GSI key, cân nhắc sharding, giảm write frequency, bucket lại key theo access pattern.
-- Đo p95/p99 và tỷ lệ lỗi sau khi thay đổi; không mặc định tăng WCU giải quyết hot key cục bộ.
+- Cap concurrency and total attempts within deadlines.
+- Use AWS SDK v2's standard retry mechanisms with appropriate backoff.
+- Determine whether the **table or GSI** is throttling via reason metadata; raise capacity on the right resource if needed.
+- For hot GSI keys, consider sharding, lowering write rate, or re-bucketing keys to match access patterns.
+- Measure p95/p99 and error rates after changes; do not assume raising WCU fixes a localized hot key.
 
-### 16.4. Giới hạn index projection có thể thành lỗi nghiệp vụ
+### 16.4. Index Projection Limits Can Become Business Bugs
 
-Nếu màn hình “Chi tiết đơn” dùng Query GSI `INCLUDE(orderId, amountMinor)` rồi cố hiển thị `deliveryNote`, không được xem absence của field trong projection là “khách không có ghi chú giao hàng”. Nó chỉ nghĩa **dữ liệu chưa được đưa vào index**.
+If the "Order Details" screen uses `GSI_ByStatus` with `INCLUDE(orderId, amountMinor)` and tries to display `deliveryNote`, never interpret the missing field in the projection as "customer left no delivery note". It simply means **the data was not projected into the index**.
 
-Phải phân biệt:
+Distinguish:
 
 ~~~text
-Không tồn tại trong bảng nguồn
+Absent from base table
    !=
-Không xuất hiện trong GSI do lag/sparse key
+Absent from GSI due to lag/sparse key
    !=
-Không được chiếu vào GSI
+Not projected into GSI
    !=
-Thuộc tính thật sự không được đặt trên item nguồn
+Attribute genuinely unset on source item
 ~~~
 
-Mỗi trường hợp có hành động và cách trả lỗi khác nhau; khi liên quan đến quyền, chi phí hoặc thanh toán, sai phân loại có thể gây hậu quả thực tế.
+Each case requires a different action and error response; when permissions, pricing, or payments are involved, misclassification causes real incidents.
 
-## 17. Kiểm thử GSI, LSI và projection
+## 17. Testing GSIs, LSIs, and Projections
 
-### 17.1. Ma trận test bắt buộc
+### 17.1. Mandatory Test Matrix
 
-| Kịch bản | Thiết lập | Kết quả mong đợi |
+| Scenario | Setup | Expected Result |
 |---|---|---|
-| Query base table | Có nhiều đơn cùng `PK` | Sắp theo base `SK`, hỗ trợ range trên SK |
-| GSI theo status | Các khách khác nhau cùng tenant/status | Query được bằng GSI `gsiStatusPk` không cần biết customer |
-| LSI theo amount | Một khách có nhiều mức `amountMinor` | Query theo same `PK` + range/ordering amount |
-| GSI read ngay sau ghi | Update status rồi query lập tức | Chấp nhận index có thể trễ; không hứa strong |
-| LSI strong read | Update source rồi Query LSI `ConsistentRead=true` | Quan sát theo strong consistency contract trong phạm vi hỗ trợ |
-| GSI `ConsistentRead=true` | Cố bật trên Query GSI | Request bị từ chối đúng, không silently đổi mode |
-| Projection `KEYS_ONLY` | Query LSI/GSI chỉ yêu cầu keys | Base keys và index key có mặt |
-| GSI `INCLUDE` | Query `orderId, amountMinor` | Các field projected trả đúng, không tự fetch `deliveryNote` |
-| LSI nonprojected field | Yêu cầu `deliveryNote` từ LSI `KEYS_ONLY` | Có table fetch và chi phí/latency có thể tăng |
-| Sparse GSI membership | Item thiếu `openPk` hoặc `openSk` | Không được index; khi bổ sung thì xuất hiện sau propagation |
-| Thay GSI key | PENDING → PAID | Entry cũ dần bị xóa, entry mới xuất hiện, không định nghĩa strong handover |
-| GSI key type sai | `gsiStatusPk` Number thay vì String | Write validation/violation được phát hiện, không phá reader |
-| Trang Query 1 MB | Nhiều items và payload size lớn | Có cursor, đọc tiếp đúng tới hết |
-| Filter loại toàn bộ trang | `FilterExpression` không có item match | Có thể items rỗng và cursor vẫn tồn tại |
-| Hot GSI partition | Rất nhiều writes chung `gsiStatusPk` | Đo throttling/latency, đánh giá sharding |
-| GSI back-pressure | GSI thiếu capacity trong thử nghiệm | Base writes có thể bị throttle, log được nguồn lỗi |
-| GSI online backfill | Tạo GSI khi bảng đã có data | Chờ ACTIVE, kiểm tra dữ liệu/violation trước switch |
-| LSI gần 10 GB | Mô phỏng/ước lượng item collection lớn | Có cảnh báo trước ngưỡng, kế hoạch archiving/bucket |
-| Conditional update | Hai writer cùng expected version | Một writer thắng, writer khác conflict |
-| Timeout sau base write | Response bị mất dù write được server áp dụng | Reconcile theo base PK/SK/version, không nhân đôi side effect |
-| IAM hạn chế | Role chỉ được Query index được chọn | Phân quyền đúng; không dùng credentials admin trong API |
-| Tenant boundary | Client cố dùng cursor/PK của tenant khác | Reject cursor và tenant scope, không rò dữ liệu |
+| Base table Query | Multiple orders sharing `PK` | Sorted by base `SK`, supports SK range |
+| GSI by status | Different customers same tenant/status | Queryable by GSI `gsiStatusPk` without knowing customer |
+| LSI by amount | One customer with multiple `amountMinor` values | Query by same `PK` + amount range/order |
+| GSI read right after write | Update status then query immediately | Tolerates index lag; never promises strong |
+| LSI strong read | Update source then Query LSI `ConsistentRead=true` | Observes strong consistency contract within supported scope |
+| GSI `ConsistentRead=true` | Attempt to enable on GSI Query | Request rejected cleanly, never silently downgraded |
+| `KEYS_ONLY` projection | Query LSI/GSI requesting keys only | Base keys and index key present |
+| GSI `INCLUDE` | Query `orderId, amountMinor` | Projected fields returned; `deliveryNote` not auto-fetched |
+| LSI unprojected field | Request `deliveryNote` from `KEYS_ONLY` LSI | Table fetch occurs; cost/latency rise can be observed |
+| Sparse GSI membership | Item missing `openPk` or `openSk` | Not indexed; appears after keys added and propagated |
+| Changing GSI key | PENDING → PAID | Old entry removed gradually, new entry appears, no instant handover assumed |
+| Wrong GSI key type | `gsiStatusPk` Number instead of String | Write validation/violation caught, reader does not crash |
+| 1 MB Query page | Many items and large payloads | Cursor returned, paginates cleanly to end |
+| Filter drops whole page | `FilterExpression` matches nothing | Empty items yet cursor still present |
+| Hot GSI partition | Heavy writes sharing `gsiStatusPk` | Measure throttling/latency, evaluate sharding |
+| GSI back-pressure | Under-provisioned GSI in test | Base writes can throttle; error source logged |
+| GSI online backfill | Create GSI on populated table | Wait for ACTIVE, verify data/violations before cutover |
+| LSI near 10 GB | Simulate/estimate large item collection | Alert prior to threshold, archival/bucketing plan |
+| Conditional update | Two writers same expected version | One writer wins, other gets conflict |
+| Timeout after base write | Drop response after server applies write | Reconcile by base PK/SK/version, no duplicate side effects |
+| Restricted IAM | Role permitted to Query only chosen index | Least privilege enforced; no admin credentials in API |
+| Tenant boundary | Client attempts to use another tenant's cursor/PK | Cursor and tenant scope rejected, no leak |
 
-### 17.2. Unit test key codec trước khi viết vào DynamoDB
+### 17.2. Unit Testing Key Codecs Before Writing to DynamoDB
 
-Để tránh sai format GSI, tách key builder thành hàm thuần:
+To prevent GSI formatting mistakes, isolate key builders as pure functions:
 
 ~~~java
 import java.time.Instant;
@@ -1202,8 +1202,8 @@ public final class OrderIndexKeys {
     public static String statusPk(String tenantId, String status) {
         Objects.requireNonNull(tenantId);
         Objects.requireNonNull(status);
-        // Trước khi gọi, application phải validate charset/length
-        // và lấy tenantId từ authenticated context.
+        // Before calling, the application must validate charset/length
+        // and obtain tenantId from the authenticated context.
         return "TENANT#" + tenantId + "#STATUS#" + status;
     }
 
@@ -1213,8 +1213,8 @@ public final class OrderIndexKeys {
     ) {
         Objects.requireNonNull(createdAt);
         Objects.requireNonNull(orderId);
-        // Contract ví dụ chỉ hỗ trợ timestamp nguyên giây,
-        // để chuỗi ISO UTC luôn có cùng độ phân giải/kích thước.
+        // Sample contract supports whole-second timestamps only,
+        // keeping ISO UTC strings at fixed precision/width.
         if (createdAt.getNano() != 0) {
             throw new IllegalArgumentException(
                     "createdAt must have whole-second precision");
@@ -1225,9 +1225,9 @@ public final class OrderIndexKeys {
 }
 ~~~
 
-**Điểm cần kiểm thử:** Hàm trên cố ý **từ chối thời gian có phần dưới giây** để mọi writer cùng dùng một độ phân giải, nhất quán với các key minh họa trong bài. Nếu hệ cần thứ tự mili-giây/micro-giây, phải thay **cả writer lẫn reader** bằng một contract fixed-width UTC tương ứng (ví dụ ISO với đúng ba chữ số mili-giây, hoặc epoch milliseconds đã chuẩn hóa độ rộng). Không dùng `ISO_INSTANT` với số chữ số phần thập phân biến đổi rồi mặc định thứ tự từ điển của key chính xác ở mọi cặp timestamp.
+**Point to test:** This function intentionally **rejects sub-second timestamps** so every writer uses one resolution matching the illustrative keys in this lesson. If a system requires millisecond/microsecond ordering, change **both writers and readers** to a matching fixed-width UTC contract (e.g., ISO with exactly three millisecond digits, or zero-padded epoch milliseconds). Never use `ISO_INSTANT` with variable fractional digits and assume lexicographic key order holds across every pair of timestamps.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1269,215 +1269,215 @@ public class OrderIndexKeysTest {
 }
 ~~~
 
-Hai test cuối xác nhận thứ tự ở độ phân giải **giây** và từ chối dữ liệu không khớp contract. Nếu sản phẩm cần sub-second ordering, triển khai codec fixed-width mới và thêm test cho các mốc `09:10:00.000Z`, `09:10:00.100Z`, `09:10:00.100500Z` trước khi rollout; không tự truncate rồi mất độ chính xác nghiệp vụ.
+The final two tests verify ordering at **second** precision and reject data breaking the contract. If sub-second ordering is needed, implement a fixed-width codec and test timestamps like `09:10:00.000Z`, `09:10:00.100Z`, and `09:10:00.100500Z` before rollout instead of silently truncating business precision.
 
-### 17.3. Integration test với DynamoDB Local
+### 17.3. Integration Testing with DynamoDB Local
 
-Trong môi trường test cô lập, có thể dùng DynamoDB Local hoặc môi trường AWS thử nghiệm (để kiểm tra đặc tính phân tán/latency thật):
+In an isolated test environment, you can use DynamoDB Local or an AWS test environment (to verify real distributed characteristics/latency):
 
-1. Khởi tạo bảng `Orders` với base keys, `GSI_ByStatus` và `LSI_ByAmount` đúng schema.
-2. Đợi table/index sẵn sàng; ghi nhiều items cùng base PK, khác sort key.
-3. Query base, GSI và LSI với đúng `indexName` và kiểm tra thuộc tính projected.
-4. Đọc GSI chỉ những field projected, thử yêu cầu nonprojected và phân loại lỗi.
-5. Query LSI với `consistentRead(true)` và field chưa projected; xác nhận response/capacity trong môi trường có hỗ trợ.
-6. Thử item thiếu GSI sort key (sparse), sau đó thêm key và kiểm tra trạng thái index.
-7. Cập nhật status/gsiStatusPk trong một `UpdateItem`; so base item và GSI sau propagation.
-8. Phân trang bằng `lastEvaluatedKey` đến cuối; test cả trường hợp FilterExpression trả 0 items.
-9. Test hai writer cùng version bằng conditional update và kiểm tra chỉ một winner hợp lệ.
-10. Test key codec trên timestamp/Unicode/tenant scope và bảo vệ cursor API.
+1. Create table `Orders` with base keys, `GSI_ByStatus`, and `LSI_ByAmount` matching the schema.
+2. Wait for table/indexes to become ready; write multiple items sharing base PK with distinct sort keys.
+3. Query base, GSI, and LSI with the proper `indexName` and verify projected attributes.
+4. Read projected fields from GSI, test requesting unprojected fields, and classify errors.
+5. Query LSI with `consistentRead(true)` and an unprojected field; check response/capacity where supported.
+6. Test an item missing a GSI sort key (sparse), then add the key and inspect index state.
+7. Update status/gsiStatusPk in one `UpdateItem`; compare base item and GSI post-propagation.
+8. Paginate with `lastEvaluatedKey` to the end; also test FilterExpression returning 0 items.
+9. Test two writers sharing a version via conditional update and verify only one wins.
+10. Test key codecs on timestamps/Unicode/tenant scope and cursor API protection.
 
-**Giới hạn môi trường:** DynamoDB Local hữu ích cho logic/API, nhưng không mô phỏng đầy đủ production partitioning, GSI replication lag, autoscaling, throttling, hot keys, latency cross-Region hoặc chi phí. Những tính chất này phải được đánh giá trên môi trường AWS thử có quyền phù hợp, giới hạn ngân sách và kế hoạch hủy tài nguyên sau test.
+**Environment limits:** DynamoDB Local helps verify logic/APIs, yet does not fully simulate production partitioning, GSI replication lag, autoscaling, throttling, hot keys, cross-Region latency, or cost. Evaluate these on an appropriately permissioned, budgeted AWS test environment with cleanup automation.
 
-### 17.4. Fault injection có ý nghĩa gì?
+### 17.4. Meaningful Fault Injection
 
-Một số lỗi cần tự tạo trong test:
+Faults worth injecting in tests:
 
-- Giảm capacity GSI trong môi trường provisioned thử để nhận diện back-pressure.
-- Cho writer ghi thiếu `gsiStatusSk`, hoặc dùng kiểu key sai rồi sửa.
-- Dùng một index đang `CREATING` trong deployment staging để xác minh code không chuyển traffic sớm.
-- Làm mất response sau `UpdateItem` đã commit, để kiểm tra unknown outcome/retry.
-- Tạo page 1 MB hoặc FilterExpression loại nhiều items để test cursor.
-- Cho một tenant có lượng status writes cao bất thường để quan sát hot key.
+- Lower GSI capacity in a provisioned test environment to observe back-pressure.
+- Have a writer omit `gsiStatusSk` or use a wrong key type, then repair it.
+- Test against a `CREATING` index in staging to confirm readers do not switch early.
+- Drop the response after a committed `UpdateItem` to test unknown outcome/retries.
+- Create a 1 MB page or a FilterExpression dropping many items to test cursors.
+- Drive abnormally high status writes for one tenant to observe hot keys.
 
-Không làm các bài kiểm thử phá tải trên production hoặc gọi `Scan` toàn bảng lớn chỉ để thí nghiệm.
+Never run destructive load tests against production or run full-table `Scan` on huge tables just to experiment.
 
-## 18. Ra quyết định GSI hay LSI theo access pattern
+## 18. Deciding GSI vs LSI by Access Pattern
 
-### 18.1. Ma trận lựa chọn
+### 18.1. Decision Matrix
 
-| Nhu cầu | Cơ chế thường phù hợp để đánh giá | Lý do |
+| Need | Suitable Mechanism to Evaluate | Reason |
 |---|---|---|
-| Đọc một đơn theo PK/SK đã biết, cần thấy ghi mới | `GetItem` bảng với strong consistency | Không cần secondary index |
-| Liệt kê đơn của một khách theo ngày | `Query` bảng theo `PK` và range/prefix trên `SK` | Access pattern đã khớp khóa gốc |
-| Sắp đơn trong cùng khách theo số tiền, cần strong read | **LSI** với cùng PK + sort amount | Chỉ khi bảng được tạo với LSI và chấp nhận 10 GB item collection |
-| Liệt kê mọi đơn PENDING của một tenant | **GSI** theo tenant/status + sort timestamp | Cần thay partition key so với base table |
-| Danh sách chỉ các đơn “mở” (tỷ lệ rất nhỏ) | **Sparse GSI** | Giảm số index entries cho workload chuyên biệt |
-| Tra cứu tên người dùng/email duy nhất | Claim item + conditional write/transaction trên bảng | GSI không là unique constraint |
-| Truy vấn full-text theo ghi chú giao hàng | Search solution phù hợp, không dựa vào GSI key đơn giản | GSI không phải full-text inverted index |
-| Tìm đơn theo nhiều điều kiện tự do | Thiết kế query/index chiến lược hoặc search analytics | Mỗi access pattern cần đánh đổi; không dùng scan vô hạn |
-| Truy vấn GSI nhưng phải thấy write ngay | Đường base-key strong read, barrier hoặc thiết kế khác | GSI eventual only |
-| Bảng đã tồn tại và cần sort key thứ hai | Thường xét GSI hoặc table migration | Không thêm LSI trực tiếp vào bảng cũ |
+| Read one order by known PK/SK, must see fresh writes | Table `GetItem` with strong consistency | No secondary index needed |
+| List one customer's orders by date | Table `Query` by `PK` and `SK` range/prefix | Access pattern already matches base key |
+| Sort one customer's orders by amount, strong read needed | **LSI** with same PK + amount sort | Only if table was created with LSI and 10 GB item collection fits |
+| List all PENDING orders of a tenant | **GSI** by tenant/status + timestamp sort | Needs a different partition key from base table |
+| List only "open" orders (tiny subset) | **Sparse GSI** | Shrinks index entries for targeted workload |
+| Unique username/email lookup | Claim item + conditional write/transaction on table | GSIs do not enforce uniqueness |
+| Full-text search on delivery notes | Proper search solution, not simple GSI keys | GSIs are not full-text inverted indexes |
+| Free-form multi-criteria order search | Strategic query/index design or search analytics | Each access pattern carries trade-offs; avoid unbounded scans |
+| GSI query yet must see writes immediately | Base-key strong read path, barrier, or alternate design | GSIs are eventual only |
+| Existing table needs a second sort key | Usually evaluate GSI or table migration | Cannot add LSI directly to existing table |
 
-### 18.2. Case: một tenant có hàng triệu đơn PAID
+### 18.2. Case: A Tenant with Millions of PAID Orders
 
-Đội vận hành dự định tạo:
+The operations team plans to create:
 
 ~~~text
 gsiStatusPk = status        (PAID)
 gsiStatusSk = createdAt
 ~~~
 
-Vấn đề:
+Problems:
 
-- `PAID` là partition key cardinality rất thấp.
-- Update status của mọi tenant về `PAID` có thể tạo hotspot trên GSI.
-- Query “đơn PAID của tenant t1” phải lọc tenant sau khi đọc nhiều item nếu tenant không nằm trong GSI key.
+- `PAID` is an extremely low-cardinality partition key.
+- Updating statuses to `PAID` across all tenants creates a GSI hotspot.
+- Querying "PAID orders of tenant t1" must filter out other tenants after reading many items because tenant is missing from the GSI key.
 
-Một hướng tốt hơn:
+A better direction:
 
 ~~~text
 gsiStatusPk = TENANT#t1#STATUS#PAID
 gsiStatusSk = fixed-width UTC timestamp#orderId
 ~~~
 
-Nếu một tenant vẫn nóng, xem xét shard/bucket theo thời gian và routing đa shard. Nhưng phải tính lại pagination, chi phí hợp nhất và yêu cầu tính đầy đủ của danh sách.
+If a single tenant is still hot, evaluate time-based bucketing/sharding and multi-shard routing. Re-evaluate pagination, merge overhead, and list completeness requirements accordingly.
 
-### 18.3. Case: LSI làm partition key không thể tăng vô hạn
+### 18.3. Case: LSI Prevents Unbounded Partition Key Growth
 
-Một bảng nhóm **mọi sự kiện của khách hàng trong toàn bộ lịch sử** vào `PK=CUSTOMER#c19` và có LSI theo `eventScore`. Nếu một khách có hàng chục triệu sự kiện, item collection có thể tiếp cận 10 GB.
+A table groups **a customer's entire lifetime event history** under `PK=CUSTOMER#c19` with an LSI on `eventScore`. If a customer generates tens of millions of events, the item collection can approach 10 GB.
 
-Cách thiết kế lại:
+Redesign:
 
 ~~~text
 PK = TENANT#t1#CUSTOMER#c19#MONTH#2026-11
 SK = EVENT#timestamp#eventId
 ~~~
 
-Với bucket tháng, cần truy vấn nhiều bucket cho một lịch sử dài; bù lại từng partition key có cơ hội giữ bounded size. Chọn bucket kích thước đủ hợp lý bằng số liệu thực, không coi monthly bucket bảo đảm dưới 10 GB cho mọi tenant/customer.
+With monthly buckets, long-history queries span multiple buckets; in exchange, each partition key stays bounded in size. Pick bucket granularity using real numbers rather than assuming monthly buckets stay under 10 GB for every tenant/customer.
 
-### 18.4. Case: projection rẻ về write nhưng đắt về read
+### 18.4. Case: Write-Cheap Projection That Is Read-Expensive
 
-Một `GSI_ByStatus` dùng `KEYS_ONLY`, dashboard hiển thị 50 đơn và cần tên khách, tổng tiền, thời gian giao. Ứng dụng Query GSI rồi gọi 50 `GetItem` từ bảng.
+`GSI_ByStatus` uses `KEYS_ONLY`, while a dashboard displays 50 orders needing customer name, total amount, and delivery window. The app Queries the GSI and then executes 50 `GetItem` calls against the table.
 
-Giải pháp có thể là `INCLUDE` một số field nhỏ, giảm số round-trips. Tuy nhiên, những field này đổi thường xuyên có thể tăng index writes. Nên benchmark:
+`INCLUDE` with a few small fields can eliminate those round-trips. However, if those fields update frequently, index writes increase. Benchmark:
 
 ~~~text
 Cost A = Query KEYS_ONLY + N GetItem + network round-trips
 Cost B = Query INCLUDE + storage + write amplification
 ~~~
 
-Nếu dữ liệu thay đổi ít nhưng đọc rất nhiều, `INCLUDE` thường đáng xem. Nếu dữ liệu ghi liên tục nhưng dashboard ít dùng, `KEYS_ONLY` + fetch khi cần có thể tốt hơn. Cả hai vẫn cần hiểu GSI eventual read.
+For read-heavy, infrequently mutated data, `INCLUDE` often pays off. For write-heavy data backing a rarely used dashboard, `KEYS_ONLY` + fetch on demand can win. Both still operate under GSI eventual consistency.
 
-## 19. Bài tập và đáp án định hướng
+## 19. Exercises and Guided Answers
 
-### Bài tập 1 — Khác partition key thì chọn gì?
+### Exercise 1 — Different Partition Key: What to Choose?
 
-Bảng `Orders` có `PK=CustomerId`. Bạn cần Query mọi đơn `PENDING` của một tenant mà không biết CustomerId trước. Nên chọn LSI hay GSI?
+Table `Orders` uses `PK=CustomerId`. You need to Query all `PENDING` orders of a tenant without knowing CustomerId upfront. Should you choose an LSI or a GSI?
 
-**Đáp án:** GSI, vì cần partition key thay thế theo tenant/status. LSI bắt buộc giữ base PK và không phục vụ cross-customer query trực tiếp.
+**Answer:** GSI, because an alternate partition key by tenant/status is needed. LSIs must share the base PK and cannot directly serve cross-customer queries.
 
-### Bài tập 2 — Thứ tự theo số tiền của một khách
+### Exercise 2 — Sorting by Amount for One Customer
 
-Bạn biết CustomerId, muốn các đơn từ 200.000 đến 500.000 và phải có strong read. LSI có phù hợp không?
+You know CustomerId, want orders between 200,000 and 500,000, and require strong reads. Does an LSI fit?
 
-**Đáp án:** Có thể phù hợp nếu bảng được tạo ngay từ đầu có LSI theo amount và item collection không vượt 10 GB. Query LSI với base PK, range amount và `ConsistentRead=true`. Nếu bảng hiện hữu chưa có LSI, cần thiết kế khác/migration.
+**Answer:** Potentially, if the table was created with an amount LSI upfront and the item collection stays under 10 GB. Query the LSI with base PK, amount range, and `ConsistentRead=true`. If the existing table lacks an LSI, you need another design or migration.
 
-### Bài tập 3 — Vì sao GSI không có ghi mới?
+### Exercise 3 — Why Is the GSI Missing a New Write?
 
-`UpdateItem` trên bảng trả success, `Query` GSI theo trạng thái mới trả rỗng. Có phải ghi chắc chắn thất bại?
+`UpdateItem` on the table succeeds, and a `Query` on the GSI for the new status returns empty. Did the write definitely fail?
 
-**Đáp án:** Không. GSI được cập nhật bất đồng bộ, chỉ eventual reads. Đọc base item bằng PK/SK và strong consistency nếu cần xác nhận. Kiểm tra thêm GSI key có được writer đặt đúng chưa.
+**Answer:** No. GSIs update asynchronously and only offer eventual reads. Read the base item by PK/SK with strong consistency to confirm. Also verify the writer populated GSI keys properly.
 
-### Bài tập 4 — GSI projection thiếu field
+### Exercise 4 — GSI Projection Missing a Field
 
-GSI `INCLUDE(orderId, amountMinor)`, query muốn `deliveryNote`. Có thể thêm `ProjectionExpression=deliveryNote` để DynamoDB tự fetch base item không?
+GSI is `INCLUDE(orderId, amountMinor)` and a query wants `deliveryNote`. Can you pass `ProjectionExpression=deliveryNote` so DynamoDB fetches the base item automatically?
 
-**Đáp án:** Không. GSI không fetch nonprojected attributes. Dùng `GetItem` theo PK/SK hoặc tạo projection/GSI mới theo kế hoạch.
+**Answer:** No. GSIs do not fetch unprojected attributes. Use `GetItem` by PK/SK or build a new projection/GSI via plan.
 
-### Bài tập 5 — LSI không projected có khác không?
+### Exercise 5 — Are Unprojected LSI Fields Different?
 
-LSI `KEYS_ONLY`, Query yêu cầu `deliveryNote`. DynamoDB có thể trả không?
+LSI is `KEYS_ONLY` and a Query requests `deliveryNote`. Can DynamoDB return it?
 
-**Đáp án:** Có, LSI có thể fetch từ base table, nhưng tăng read capacity/latency. Nếu field rất hay cần, cân nhắc projection lúc tạo schema.
+**Answer:** Yes, LSIs can fetch from the base table, at the cost of extra read capacity and latency. If the field is frequently needed, consider projecting it at schema creation time.
 
-### Bài tập 6 — `Limit=50` nhưng chỉ nhận 3 items
+### Exercise 6 — `Limit=50` Yet Only 3 Items Returned
 
-Query GSI có FilterExpression và Limit 50, response trả 3 items và một `LastEvaluatedKey`. Có được xem trang cuối không?
+A GSI Query with FilterExpression and Limit 50 returns 3 items and a `LastEvaluatedKey`. Can you treat this as the last page?
 
-**Đáp án:** Không. Limit áp trước filter và còn giới hạn 1 MB. Phải dùng cursor tới khi empty; một trang có thể trả 0 items mà vẫn còn cursor.
+**Answer:** No. Limit applies pre-filter alongside the 1 MB limit. Follow the cursor until empty; a page can return 0 items and still carry a cursor.
 
-### Bài tập 7 — GSI key chỉ có ba trạng thái
+### Exercise 7 — GSI Key with Only Three Statuses
 
-GSI partition key là `status` với tập `PENDING,PAID,CANCELLED`. Nêu hai rủi ro.
+A GSI partition key is `status` with values `PENDING,PAID,CANCELLED`. State two risks.
 
-**Đáp án:** Cardinality thấp gây hot partition/throttling; query theo tenant cần lọc các item nhiều tenant sau khi đọc. Nên xem xét composite tenant/status và sharding khi có bằng chứng tải.
+**Answer:** Low cardinality causes hot partitions/throttling; tenant queries must post-filter across many tenants after reading. Consider composite tenant/status keys and sharding when justified by load data.
 
-### Bài tập 8 — LSI đã chạm 10 GB
+### Exercise 8 — LSI Hits 10 GB
 
-Một customer partition của bảng có LSI đã chạm item collection 10 GB. Thêm WCU có giải quyết không?
+A customer partition on a table with an LSI reaches the 10 GB item collection limit. Will adding WCU solve it?
 
-**Đáp án:** Không. Đây là giới hạn kích thước trên một base partition key của bảng có LSI. Cần giảm/archiving dữ liệu, phân bucket/thiết kế lại schema hoặc migration; tăng WCU không làm item collection lớn hơn được.
+**Answer:** No. That is a storage size limit per base partition key on tables with LSIs. Reduce/archive data, bucket/redesign the schema, or migrate; adding WCU does not allow a larger item collection.
 
-### Bài tập 9 — GSI có enforce uniqueness không?
+### Exercise 9 — Does a GSI Enforce Uniqueness?
 
-Ứng dụng Query GSI email, nếu không thấy thì tạo user. Hai request đồng thời có thể tạo hai email giống nhau không?
+An app Queries an email GSI, sees no match, and creates a user. Can two concurrent requests create duplicate emails?
 
-**Đáp án:** Có. GSI không phải unique constraint và query eventual còn tạo race. Dùng claim item có conditional put/transaction phù hợp theo canonical email.
+**Answer:** Yes. GSIs are not unique constraints, and eventual queries create a race condition. Use a claim item with conditional put/transaction keyed by canonical email.
 
-### Bài tập 10 — Backfill GSI production
+### Exercise 10 — Production GSI Backfill
 
-Bạn vừa tạo GSI trên bảng 50 triệu items. API có thể chuyển 100% sang Query GSI ngay sau `UpdateTable` trả success không?
+You just created a GSI on a 50-million-item table. Can the API immediately shift 100% of reads to Query the GSI once `UpdateTable` succeeds?
 
-**Đáp án:** Không. Theo dõi CREATING/ACTIVE, kiểm tra dữ liệu cũ/violation, capacity, canary và chuyển traffic theo từng giai đoạn. Cần fallback hoặc degrade mode theo hợp đồng.
+**Answer:** No. Monitor CREATING/ACTIVE, inspect legacy data/violations, watch capacity, run canaries, and shift traffic gradually. Keep a fallback or degraded mode per contract.
 
-### Bài tập 11 — Sparse GSI và bảo đảm nghiệp vụ
+### Exercise 11 — Sparse GSI and Business Guarantees
 
-Một đơn đã PAID nhưng vẫn còn trong GSI_OpenOrders trong một khoảng ngắn. Có được giao hàng hai lần chỉ vì index còn entry không?
+A PAID order remains briefly in GSI_OpenOrders. Should a worker ship the order twice just because the index still has an entry?
 
-**Đáp án:** Không. Sparse GSI cũng eventual. Worker cần check/claim trạng thái bằng base-key conditional update hoặc transaction/ledger có thẩm quyền.
+**Answer:** No. Sparse GSIs are also eventual. Workers must check/claim state via base-key conditional updates or an authoritative transaction/ledger.
 
-### Bài tập 12 — Chọn projection bằng chi phí tổng
+### Exercise 12 — Choosing Projection by Total Cost
 
-Một item có 20 KB ghi chú, dashboard chỉ cần 100 byte. `ALL` có luôn tốt hơn `INCLUDE` vì giảm GET không?
+An item has a 20 KB note while a dashboard needs 100 bytes. Is `ALL` always better than `INCLUDE` because it avoids extra GETs?
 
-**Đáp án:** Không. Chiếu toàn item làm tăng index storage/write costs và có thể lộ dữ liệu không cần. `INCLUDE` các field nhỏ thường là lựa chọn để đánh giá, cần đo theo tần suất đọc/ghi, size và latency.
+**Answer:** No. Projecting the full item raises index storage/write costs and can expose unnecessary data. `INCLUDE` on small fields is usually worth evaluating against read/write frequencies, sizes, and latency.
 
-## 20. Checklist thiết kế secondary indexes trong Java/DynamoDB
+## 20. Secondary Index Design Checklist in Java/DynamoDB
 
-1. **Access pattern:** Có truy vấn cụ thể nào cần secondary index hay base `Query/GetItem` đã đủ?
-2. **Base key:** PK/SK có ổn định, đủ độ phân tán, có tenant scope và codec nhất quán?
-3. **GSI vs LSI:** Có cần đổi partition key hay chỉ thay sort key trong cùng PK?
-4. **LSI lifecycle:** Có khai báo LSI ngay khi `CreateTable` và kế hoạch tránh item collection 10 GB?
-5. **GSI consistency:** API chấp nhận eventual read hay cần base strongly consistent read/read barrier?
-6. **Index key types:** String/Number/Binary và timestamp/canonicalization có đúng schema không?
-7. **Hot key:** GSI partition key có cardinality/thông lượng đủ tốt, có cần shard/bucket không?
-8. **Sparse index:** Chỉ item đúng điều kiện được đặt index key; writer có xóa key khi item rời tập?
-9. **Projection type:** `KEYS_ONLY`/`INCLUDE`/`ALL` được chọn theo field thật sự đọc và tổng chi phí?
-10. **GSI nonprojected:** Code không yêu cầu field chưa projected hoặc coi thiếu field là “không tồn tại”?
-11. **LSI table fetch:** Có đo chi phí đọc bảng khi lấy thuộc tính chưa projected?
-12. **Query semantics:** Có đúng indexName, key condition, range, 1 MB page, Limit trước FilterExpression và cursor?
-13. **Read capacity:** Có đo consumed capacity trên bảng/index với consistency và workload đúng?
-14. **Write amplification:** Mỗi mutation có thể cập nhật bao nhiêu GSI/LSI, bao gồm chuyển index key cũ→mới?
-15. **Back-pressure:** Có theo dõi GSI throttling reasons, partition hotspots và capacity riêng?
-16. **Atomic update:** Status, business version và GSI keys được cập nhật trong cùng mutation item khi cần?
-17. **Uniqueness:** Không dùng eventual GSI lookup làm unique constraint; có conditional claim/transaction?
-18. **Online changes:** Có quy trình backfill GSI, kiểm tra ACTIVE/violations, canary, dual-read và rollback?
-19. **SDK lifecycle:** `DynamoDbClient` dùng chung, IAM least privilege, retry/backoff/deadline rõ ràng?
-20. **Test:** Có test sparse keys, eventual lag, LSI strong read, missing projection, pagination, hot key, 10 GB collection và unknown write?
-21. **Data authority:** DynamoDB là source hay projection từ MongoDB/Redis/Cassandra/Neo4j? Có outbox/checkpoint/reconciliation?
+1. **Access pattern:** Which concrete query needs a secondary index rather than base `Query/GetItem`?
+2. **Base key:** Are PK/SK stable, well-distributed, tenant-scoped, and using a consistent codec?
+3. **GSI vs LSI:** Do you need a different partition key or only an alternate sort key within the same PK?
+4. **LSI lifecycle:** Was the LSI declared at `CreateTable` with a plan to stay under the 10 GB item collection limit?
+5. **GSI consistency:** Does the API tolerate eventual reads, or does it need a base strongly consistent read/read barrier?
+6. **Index key types:** Are String/Number/Binary types and timestamp/canonicalization rules consistent with the schema?
+7. **Hot keys:** Does the GSI partition key have adequate cardinality/throughput, or does it need sharding/bucketing?
+8. **Sparse index:** Do only qualifying items carry index keys, and do writers remove keys when items leave the set?
+9. **Projection type:** Is `KEYS_ONLY`/`INCLUDE`/`ALL` chosen based on actually read fields and total cost?
+10. **GSI unprojected fields:** Does code avoid requesting unprojected fields or mistaking missing projection for "absent"?
+11. **LSI table fetch:** Did you measure table read costs when fetching unprojected attributes?
+12. **Query semantics:** Are indexName, key conditions, ranges, 1 MB pages, pre-filter Limit, and cursors handled accurately?
+13. **Read capacity:** Did you measure consumed capacity on both table and index with realistic consistency and workloads?
+14. **Write amplification:** How many GSIs/LSIs does each mutation touch, including old-to-new index key shifts?
+15. **Back-pressure:** Are GSI throttling reasons, partition hotspots, and separate capacity monitored?
+16. **Atomic updates:** Are status, business version, and GSI keys updated in the same item mutation when required?
+17. **Uniqueness:** Avoid eventual GSI lookups as unique constraints; use conditional claims/transactions?
+18. **Online changes:** Is there a process for GSI backfill, ACTIVE/violation verification, canary, dual-read, and rollback?
+19. **SDK lifecycle:** Shared `DynamoDbClient`, least-privilege IAM, clear retries/backoff/deadlines?
+20. **Testing:** Tested sparse keys, eventual lag, LSI strong reads, missing projections, pagination, hot keys, 10 GB collections, and unknown writes?
+21. **Data authority:** Is DynamoDB authoritative or a projection from MongoDB/Redis/Cassandra/Neo4j? Are outbox/checkpoints/reconciliation in place?
 
-## 21. Tài liệu tham khảo chính thức để đối chiếu khi triển khai
+## 21. Official References to Cross-Check During Implementation
 
-Các quy định/quota và API AWS có thể thay đổi. Khi triển khai, kiểm tra tài liệu chính thức và thiết lập của AWS account/Region đang dùng:
+AWS rules, quotas, and APIs can evolve. Before deploying, check official documentation and the settings of your target AWS account/Region:
 
-- [Secondary indexes trong DynamoDB](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/SecondaryIndexes.html): đối chiếu GSI/LSI về khóa, read consistency và capacity.
-- [Global Secondary Indexes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GSI.html): projection, update behavior, sparse index và read constraints.
-- [Local Secondary Indexes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/LSI.html): same partition key, strong read, fetching nonprojected, 10 GB item collection.
-- [General guidelines for secondary indexes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-indexes-general.html): hạn chế projection và lựa chọn index theo workload.
-- [Secondary index projection API](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Projection.html): `KEYS_ONLY`/`INCLUDE`/`ALL` và giới hạn `NonKeyAttributes`.
-- [Query pagination](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Query.Pagination.html): 1 MB, `LastEvaluatedKey`, `ExclusiveStartKey` và filter.
-- [DynamoDB read consistency](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html): GSI eventual, LSI/table strong và các giới hạn liên quan.
-- [GSI write throttling/back-pressure](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/gsi-throttling.html): nguyên nhân index throttle có thể ảnh hưởng base writes.
-- [Managing global secondary indexes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GSI.OnlineOps.html): thêm GSI online, backfill, progress và capacity.
+- [Secondary indexes in DynamoDB](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/SecondaryIndexes.html): comparing GSI/LSI on keys, read consistency, and capacity.
+- [Global Secondary Indexes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GSI.html): projection, update behavior, sparse indexes, and read constraints.
+- [Local Secondary Indexes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/LSI.html): same partition key, strong reads, fetching unprojected attributes, 10 GB item collections.
+- [General guidelines for secondary indexes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-indexes-general.html): keeping projections lean and choosing indexes by workload.
+- [Secondary index projection API](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Projection.html): `KEYS_ONLY`/`INCLUDE`/`ALL` and `NonKeyAttributes` limits.
+- [Query pagination](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Query.Pagination.html): 1 MB, `LastEvaluatedKey`, `ExclusiveStartKey`, and filters.
+- [DynamoDB read consistency](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html): GSI eventual, LSI/table strong, and related limits.
+- [GSI write throttling/back-pressure](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/gsi-throttling.html): how index throttling affects base writes.
+- [Managing global secondary indexes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GSI.OnlineOps.html): online GSI creation, backfill, progress, and capacity.
 
-**Kết luận:** **GSI** là chỉ mục cho truy vấn với partition key có thể khác bảng, cập nhật bất đồng bộ, hỗ trợ eventual reads, có capacity/throughput riêng trong provisioned mode và có thể được thêm sau khi bảng hoạt động. **LSI** giữ cùng partition key nhưng đổi sort key, có thể strongly consistent, được tạo cùng bảng và áp giới hạn item collection 10 GB theo base PK. **Projection `KEYS_ONLY`, `INCLUDE`, `ALL`** quyết định những byte thực sự được sao vào index, không phải chỉ là chọn trường trong response. Một thiết kế tốt bắt đầu từ access pattern, phân biệt field projected với nonprojected, tính cả write amplification/read cost, giữ key codec và version nhất quán, kiểm thử pagination, throttling và eventual lag — thay vì kỳ vọng index tự biến mọi query thành rẻ, tức thời và đầy đủ.
+**Conclusion:** A **GSI** allows querying by a partition key that can differ from the base table, updates asynchronously, supports eventual reads, has independent read/write throughput in provisioned mode, and can be added after table creation. An **LSI** retains the base partition key while changing the sort key, supports strong consistency, must be defined at table creation, and imposes a 10 GB item collection limit per base PK. **Projections `KEYS_ONLY`, `INCLUDE`, and `ALL`** determine which bytes are physically copied into the index, rather than merely filtering fields in a response. Strong design starts from access patterns, separates projected from unprojected fields, accounts for write amplification and read cost, keeps key codecs and versions consistent, and thoroughly tests pagination, throttling, and eventual lag—instead of expecting indexes to make every query cheap, instantaneous, and complete.

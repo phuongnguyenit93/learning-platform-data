@@ -1,27 +1,27 @@
-# Tiếp tục flow bằng một sự kiện
+# Resuming a Flow with an Event
 
-## 1. Mô phỏng một lượt tiếp tục flow
+## 1. Simulating a Flow Resume Turn
 
-Spring Web Flow (SWF) quản lý một hành trình nhiều bước bằng `FlowExecution`. Khi flow được khởi chạy, engine vào state ban đầu và thường dừng ở một `view-state` để chờ người dùng. Khi người dùng gửi form, request tiếp theo mang theo execution key và một **event ID** như `next`, `back` hoặc `confirm`. Web Flow khôi phục execution, phát event cho state đang hoạt động rồi tìm transition phù hợp.
+Spring Web Flow (SWF) manages a multi-step journey using `FlowExecution`. When a flow starts, the engine enters the initial state and usually pauses at a `view-state` waiting for the user. When the user submits a form, the subsequent request carries the execution key and an **event ID** such as `next`, `back`, or `confirm`. Web Flow restores the execution, signals the event to the active state, and resolves a matching transition.
 
-Một kiểm thử tiếp tục flow cần mô phỏng đúng chuỗi:
+A flow resume test must faithfully simulate this sequence:
 
-1. Khởi chạy flow.
-2. Xác nhận state ban đầu.
-3. Đặt event ID.
-4. Tiếp tục execution hiện tại.
-5. Xác nhận state mới hoặc outcome cuối.
-6. Lặp lại với event tiếp theo nếu flow còn hoạt động.
+1. Start the flow.
+2. Assert the initial state.
+3. Set the event ID.
+4. Resume the current execution.
+5. Assert the new state or final outcome.
+6. Repeat with the next event if the flow is still active.
 
-Spring Web Flow Test cung cấp `AbstractXmlFlowExecutionTests`, `MockExternalContext` và các helper như `startFlow(...)`, `resumeFlow(...)`, `assertCurrentStateEquals(...)`. Nhờ đó, ta có thể kiểm tra state machine mà không cần mở trình duyệt thật.
+Spring Web Flow Test provides `AbstractXmlFlowExecutionTests`, `MockExternalContext`, and helpers such as `startFlow(...)`, `resumeFlow(...)`, and `assertCurrentStateEquals(...)`. This allows verifying the state machine without opening a real browser.
 
-Trong module `SPRING_WEB_FLOW`, cách kiểm thử này giúp xác nhận event và transition hoạt động đúng trong hành trình nhiều bước có form binding, validation, subflow và phục hồi execution.
+In the `SPRING_WEB_FLOW` module, this testing style verifies that events and transitions behave properly across multi-step journeys involving form binding, validation, subflows, and execution recovery.
 
-## 2. Event ID là hợp đồng giữa view và flow
+## 2. Event ID as the Contract Between View and Flow
 
-Một event là tín hiệu gửi đến state hiện tại. Trong view-state, event thường được phát khi người dùng nhấn nút hoặc gửi form. Event ID phải khớp với thuộc tính `on` của transition trong flow definition.
+An event is a signal sent to the current state. In a view-state, events are typically fired when the user clicks a button or submits a form. The event ID must match the `on` attribute of a transition in the flow definition.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="enterDetails">
@@ -30,24 +30,24 @@ Ví dụ:
 </view-state>
 ```
 
-Hai event hợp lệ trong state này là `next` và `cancel`. Khi người dùng nhấn Next, view gửi event ID `next`. Engine tìm transition có `on="next"` rồi chuyển sang state `review`.
+The two valid events in this state are `next` and `cancel`. When the user clicks Next, the view sends event ID `next`. The engine looks up the transition with `on="next"` and moves to state `review`.
 
-Trong Spring MVC integration, tên request parameter chứa event ID mặc định là `_eventId`. Một form HTML có thể gửi:
+In Spring MVC integration, the default request parameter name carrying the event ID is `_eventId`. An HTML form might send:
 
 ```html
 <form method="post">
-    <button type="submit" name="_eventId" value="next">Tiếp tục</button>
-    <button type="submit" name="_eventId" value="cancel">Hủy</button>
+    <button type="submit" name="_eventId" value="next">Continue</button>
+    <button type="submit" name="_eventId" value="cancel">Cancel</button>
 </form>
 ```
 
-Tên parameter này có thể được thay đổi bằng `eventIdParameterName` của `MvcViewFactoryCreator`. Trong test, `MockExternalContext.setEventId("next")` đặt event trực tiếp, vì vậy test tập trung vào hợp đồng giữa event và transition mà không cần kiểm tra trình duyệt serialize nút bấm ra sao.
+This parameter name can be changed via `eventIdParameterName` on `MvcViewFactoryCreator`. In tests, `MockExternalContext.setEventId("next")` sets the event directly, keeping the test focused on the contract between events and transitions without testing how a browser serializes buttons.
 
-**Event ID phân biệt chữ hoa/chữ thường.** Nếu transition khai báo `on="next"`, test cần phát đúng `next`, không phải `Next` hoặc `continue`.
+**Event IDs are case-sensitive.** If a transition declares `on="next"`, the test must dispatch `next`, not `Next` or `continue`.
 
-## 3. Flow mẫu để thực hành
+## 3. Sample Flow for Practice
 
-Ta dùng flow đặt hàng tối giản với ba bước: nhập thông tin, xem lại và kết thúc.
+We will use a minimal order flow with three steps: entering details, reviewing, and finishing.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -73,7 +73,7 @@ Ta dùng flow đặt hàng tối giản với ba bước: nhập thông tin, xem
 </flow>
 ```
 
-Flow có hai end-state để test phân biệt kết quả hoàn tất và hủy. Một execution có thể đi qua:
+The flow has two end-states so tests can distinguish completion from cancellation. An execution can traverse:
 
 ```mermaid
 stateDiagram-v2
@@ -86,11 +86,11 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Các view template tương ứng phải được cấu hình nếu chạy qua MVC thật. Với kiểm thử execution, điều quan trọng là flow definition được nạp và transition có event ID đúng.
+Corresponding view templates must be configured when running through real MVC. For execution tests, what matters is that the flow definition loads and transitions use the right event IDs.
 
-## 4. Thêm Spring Web Flow Test vào test classpath
+## 4. Adding Spring Web Flow Test to the Test Classpath
 
-Với Maven, thêm module test cùng phiên bản với Spring Web Flow đang sử dụng:
+With Maven, add the test module matching your Spring Web Flow version:
 
 ```xml
 <dependency>
@@ -101,15 +101,15 @@ Với Maven, thêm module test cùng phiên bản với Spring Web Flow đang s�
 </dependency>
 ```
 
-Nếu dự án chưa quản lý JUnit qua dependency khác, thêm JUnit theo phiên bản phù hợp với cấu hình build. Các lớp test base của Web Flow 2.x được thiết kế theo phong cách JUnit 3; ví dụ bên dưới dùng phương thức `test...` để tương thích với cách chạy đó.
+If the project does not already manage JUnit via another dependency, add JUnit in a version matching your build setup. Web Flow 2.x test base classes follow the JUnit 3 style; the examples below use `test...` methods for compatibility with that runner model.
 
-Không trộn phiên bản `spring-webflow` và `spring-webflow-test`. Hai artifact cần cùng dòng phiên bản để tránh `NoSuchMethodError`, `ClassNotFoundException` hoặc khác biệt contract của test helper.
+Do not mix versions of `spring-webflow` and `spring-webflow-test`. Both artifacts must share the same version line to avoid `NoSuchMethodError`, `ClassNotFoundException`, or test helper contract mismatches.
 
-## 5. Tạo test class bằng AbstractXmlFlowExecutionTests
+## 5. Creating a Test Class with AbstractXmlFlowExecutionTests
 
-`AbstractXmlFlowExecutionTests` giúp nạp flow definition từ XML. Test class cung cấp đường dẫn file thông qua `getResource(...)`, sau đó dùng helper để khởi chạy và tiếp tục execution.
+`AbstractXmlFlowExecutionTests` loads flow definitions from XML. The test class provides the file path via `getResource(...)`, then uses helpers to start and resume executions.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.webflow.test.MockExternalContext;
@@ -130,13 +130,13 @@ public class CheckoutFlowExecutionTests
 }
 ```
 
-Đường dẫn trên là ví dụ cho ứng dụng WAR có flow XML trong `src/main/webapp`. Nếu dự án lưu flow trong classpath, dùng resource factory phù hợp, chẳng hạn classpath resource. Test cần trỏ đúng file flow definition đang được kiểm tra.
+The path above is an example for a WAR application keeping XML flows in `src/main/webapp`. If the project stores flows on the classpath, use the matching resource factory method, such as a classpath resource. Tests must point to the exact flow definition file under test.
 
-Khi flow cần bean, converter hoặc service, có thể cấu hình flow builder context trong test fixture bằng hook `configureFlowBuilderContext(...)` của lớp base hoặc dùng registry phù hợp với dự án. Không nên vô tình thay service thật bằng mock nếu mục tiêu là kiểm thử integration với service thật.
+When a flow requires beans, converters, or services, configure the flow builder context in the test fixture via the base class's `configureFlowBuilderContext(...)` hook or use a registry suited to your project. Avoid accidentally replacing a real service with a mock if your goal is integration testing with the real service.
 
-## 6. Khởi chạy flow và xác nhận state ban đầu
+## 6. Starting the Flow and Asserting the Initial State
 
-Trước khi gửi event, test phải khởi chạy execution. `startFlow(context)` bắt đầu flow với `MockExternalContext` được cung cấp.
+Before sending an event, the test must start the execution. `startFlow(context)` launches the flow with the supplied `MockExternalContext`.
 
 ```java
 public void testStartAtEnterDetails() {
@@ -148,11 +148,11 @@ public void testStartAtEnterDetails() {
 }
 ```
 
-Test này xác nhận flow definition được nạp, start state được chọn đúng và execution dừng ở state mong đợi. Nếu flow khởi chạy sai state hoặc lỗi trong action `on-start`, test sẽ thất bại trước khi phát event. Điều này giúp tách lỗi khởi tạo khỏi lỗi transition.
+This test confirms the flow definition loads, the right start state is selected, and execution pauses at the expected state. If the flow starts in the wrong state or fails inside an `on-start` action, the test fails before any event is sent. This separates startup errors from transition errors.
 
-## 7. Gửi một event và tiếp tục execution
+## 7. Sending an Event and Resuming Execution
 
-Đây là chuỗi quan trọng nhất:
+This is the core sequence:
 
 ```java
 public void testNextEventMovesToReview() {
@@ -168,19 +168,19 @@ public void testNextEventMovesToReview() {
 }
 ```
 
-Ý nghĩa từng bước:
+Meaning of each step:
 
-1. `new MockExternalContext()` tạo external context giả cho lượt tương tác.
-2. `startFlow(context)` khởi chạy root flow và execution dừng tại `enterDetails`.
-3. `setEventId("next")` mô phỏng người dùng gửi event `next`.
-4. `resumeFlow(context)` tiếp tục execution đã khởi chạy và xử lý event.
-5. `assertCurrentStateEquals("review", context)` xác nhận transition đã đưa flow tới state đích.
+1. `new MockExternalContext()` creates a mock external context for the interaction turn.
+2. `startFlow(context)` launches the root flow and execution pauses at `enterDetails`.
+3. `setEventId("next")` simulates the user sending the `next` event.
+4. `resumeFlow(context)` resumes the started execution and processes the event.
+5. `assertCurrentStateEquals("review", context)` confirms the transition moved the flow to the target state.
 
-`resumeFlow(...)` không phải khởi chạy một flow mới. Nó tiếp tục execution mà test fixture đã tạo. Nếu gọi `startFlow(...)` lần nữa, test sẽ tạo hành trình mới và không còn kiểm tra transition của execution trước.
+`resumeFlow(...)` does not start a new flow. It continues the execution already created by the test fixture. Calling `startFlow(...)` again creates a brand-new journey and stops testing the previous execution's transition.
 
-## 8. Tiếp tục nhiều lần qua nhiều event
+## 8. Resuming Multiple Times Across Multiple Events
 
-Một hành trình có thể cần nhiều request. Hãy gửi event theo đúng thứ tự và kiểm tra state sau mỗi lần resume:
+A journey can span multiple requests. Send events in the right sequence and assert the state after each resume:
 
 ```java
 public void testCompleteBookingJourney() {
@@ -207,18 +207,18 @@ public void testCompleteBookingJourney() {
 }
 ```
 
-Test này kiểm tra cả hai chiều điều hướng:
+This test exercises navigation in both directions:
 
-- `next` đưa flow từ `enterDetails` sang `review`.
-- `back` đưa flow trở lại `enterDetails`.
-- Người dùng có thể gửi `next` lần nữa sau khi chỉnh sửa.
-- `confirm` kết thúc root execution với outcome `completed`.
+- `next` moves the flow from `enterDetails` to `review`.
+- `back` moves the flow back to `enterDetails`.
+- The user can send `next` again after making edits.
+- `confirm` terminates the root execution with outcome `completed`.
 
-Đừng chỉ assert state cuối. Nếu flow có nhiều transition, assert sau mỗi event giúp xác định chính xác event nào dẫn tới sai state.
+Do not assert only at the very end. When a flow has multiple transitions, asserting after each event pinpoints which exact event sent the flow down the wrong branch.
 
-## 9. Kiểm tra outcome khi flow kết thúc
+## 9. Verifying the Outcome When the Flow Ends
 
-Khi event dẫn tới end-state, dùng `assertFlowExecutionEnded(...)` để xác nhận execution đã kết thúc với outcome mong đợi.
+When an event leads to an end-state, use `assertFlowExecutionEnded(...)` to confirm the execution terminated with the expected outcome.
 
 ```java
 public void testCancelEndsFlowWithCancelledOutcome() {
@@ -232,15 +232,15 @@ public void testCancelEndsFlowWithCancelledOutcome() {
 }
 ```
 
-Outcome là ID của end-state. Trong ví dụ, `cancelled` và `completed` đều kết thúc flow nhưng mang ý nghĩa khác nhau. Kiểm thử outcome giúp tránh trường hợp flow đi nhầm nhánh nhưng vẫn kết thúc mà test chỉ kiểm tra execution đã ended.
+The outcome is the end-state's ID. In this example, `cancelled` and `completed` both end the flow but carry different meanings. Checking the outcome prevents a bug where the flow takes the wrong branch yet still terminates, passing a test that only checks whether execution ended.
 
-Nếu cần kiểm tra dữ liệu flow trả ra, hãy dùng assertion/API phù hợp của test fixture hoặc kiểm tra output mapping qua execution context. Đừng suy ra dữ liệu output chỉ từ tên outcome.
+If you need to verify output data returned by the flow, use the test fixture's assertion/API or inspect output mapping via the execution context. Do not infer output data solely from the outcome name.
 
-## 10. Truyền request parameter cùng với event
+## 10. Passing Request Parameters Together with an Event
 
-Event ID chỉ cho biết người dùng chọn hành động nào. Form thường gửi thêm dữ liệu như mã đơn hàng, ngày nhận phòng hoặc lựa chọn giao hàng.
+An event ID only tells the flow which action the user chose. Forms typically also send data such as order IDs, check-in dates, or delivery options.
 
-`MockExternalContext` cho phép thêm request parameter để mô phỏng dữ liệu gửi trong request:
+`MockExternalContext` allows adding request parameters to simulate request payload data:
 
 ```java
 public void testNextEventWithOrderId() {
@@ -256,7 +256,7 @@ public void testNextEventWithOrderId() {
 }
 ```
 
-Flow có thể đọc tham số qua biến `requestParameters` hoặc bind vào model của view-state. Ví dụ:
+The flow can read parameters via `requestParameters` or bind them to the view-state's model. Example:
 
 ```xml
 <transition on="next" to="review">
@@ -265,33 +265,33 @@ Flow có thể đọc tham số qua biến `requestParameters` hoặc bind vào 
 </transition>
 ```
 
-Nếu `orderId` là kiểu domain, kiểm thử thêm conversion và validation để xác nhận dữ liệu đầu vào được xử lý đúng. Chỉ assert state `review` chưa đủ chứng minh giá trị đã được bind chính xác.
+If `orderId` is a domain type, also test conversion and validation to confirm incoming data is processed properly. Merely asserting state `review` does not prove the value bound properly.
 
-Khi kiểm thử form binding, dùng đúng tên parameter mà view thực tế gửi. Với Spring MVC view, tên field có thể chịu ảnh hưởng của model binding và cấu hình binder; đừng tự đặt tên request parameter khác với markup đang triển khai.
+When testing form binding, use the exact parameter names sent by the real view. With Spring MVC views, field names may be affected by model binding and binder configuration; do not invent request parameter names that differ from the deployed markup.
 
-## 11. Mỗi lần resume là một lượt xử lý mới
+## 11. Each Resume Is a New Processing Turn
 
-Trong ứng dụng thật, các bước thường diễn ra qua nhiều HTTP request:
+In a real application, steps typically happen over multiple HTTP requests:
 
-- Request đầu tiên launch flow.
-- Request sau mang execution key và event ID.
-- Repository tìm conversation/snapshot tương ứng.
-- Engine khôi phục execution, phát event và xử lý transition.
-- Response trả view mới cùng continuation key cho lần tiếp theo.
+- The first request launches the flow.
+- Subsequent requests carry an execution key and event ID.
+- The repository locates the corresponding conversation/snapshot.
+- The engine restores the execution, signals the event, and processes the transition.
+- The response renders the new view along with the continuation key for the next step.
 
-Test helper `startFlow(...)` và `resumeFlow(...)` trừu tượng hóa phần quản lý execution key để test tập trung vào hành vi flow.
+The `startFlow(...)` and `resumeFlow(...)` test helpers abstract away execution key management so tests can focus on flow behavior.
 
-Khi tự viết test ở tầng `FlowExecutor` hoặc repository, cần bảo đảm request tiếp theo dùng đúng execution key được phát ra. Nếu tạo `MockExternalContext` mới cho mỗi request, phải giữ session map/conversation context cần thiết để repository tìm lại execution. Một context mới hoàn toàn với session map khác có thể mô phỏng một người dùng/session khác và làm resume thất bại vì không tìm thấy conversation.
+When writing tests at the `FlowExecutor` or repository layer directly, make sure subsequent requests use the exact execution key returned by the previous response. If you construct a fresh `MockExternalContext` for each request, preserve the session map/conversation context needed by the repository to locate the execution. A completely fresh context with a different session map can simulate a different user/session and cause resume to fail because the conversation cannot be found.
 
-Không dùng lại execution key đã kết thúc để giả lập request tiếp theo hợp lệ. Sau root end-state, execution đã hoàn tất; request dùng key cũ thuộc trường hợp stale/expired execution.
+Never reuse an execution key that has already terminated to simulate a valid follow-up request. Once the root end-state is reached, the execution is finished; requests carrying an old key represent stale/expired execution scenarios.
 
-## 12. Kiểm thử event không khớp transition
+## 12. Testing an Event That Matches No Transition
 
-Nếu event ID không khớp transition nào của state hiện tại, flow không thể tự đoán hành động mà người dùng muốn thực hiện. Tùy cấu hình và exception handler, engine có thể phát sinh `NoMatchingTransitionException` hoặc đi vào nhánh xử lý lỗi đã cấu hình.
+If an event ID matches no transition on the current state, the flow cannot guess what the user intended. Depending on configuration and exception handlers, the engine may throw `NoMatchingTransitionException` or enter a configured error-handling branch.
 
-Ví dụ, state `review` chỉ khai báo `back` và `confirm`. Nếu test gửi `delete`, không nên kỳ vọng flow tự chuyển về `enterDetails`.
+For example, `review` only declares `back` and `confirm`. If a test sends `delete`, do not expect the flow to automatically jump back to `enterDetails`.
 
-Một test âm nên xác nhận chính sách của ứng dụng:
+A negative test should verify the application's policy:
 
 ```java
 import org.springframework.webflow.engine.NoMatchingTransitionException;
@@ -309,18 +309,18 @@ public void testUnknownEventIsRejected() {
         resumeFlow(context);
         fail("Expected an unmatched event to be rejected");
     } catch (NoMatchingTransitionException expected) {
-        // Flow không có transition cho event delete ở state review.
+        // Flow has no transition for event delete in state review.
     }
 }
 ```
 
-Đoạn test trên giả định ứng dụng để exception không có transition đi ra ngoài. Nếu flow có exception handler hoặc transition xử lý event không hợp lệ, hãy assert state/outcome theo chính sách đó thay vì bắt exception trực tiếp.
+This test assumes the application lets unmatched-transition exceptions propagate outward. If the flow defines an exception handler or a fallback transition for invalid events, assert the resulting state/outcome per that policy instead of catching the exception directly.
 
-## 13. Kiểm thử validation khi event được gửi
+## 13. Testing Validation When an Event Is Dispatched
 
-Một form có thể gửi event `next` nhưng dữ liệu không hợp lệ. Khi validation thất bại, flow thường ở lại view-state để người dùng sửa dữ liệu. Test cần xác nhận cả state và lỗi, không chỉ xác nhận event đã được phát.
+A form may send the `next` event with invalid data. When validation fails, the flow typically stays in the view-state so the user can fix the input. Tests must assert both the state and the errors, not just that the event was fired.
 
-Ví dụ view-state:
+Example view-state:
 
 ```xml
 <view-state id="enterDetails" model="booking">
@@ -328,20 +328,20 @@ Ví dụ view-state:
 </view-state>
 ```
 
-Nếu binder/validator phát hiện lỗi, transition tới `review` không được hoàn tất theo đường thành công. Test nên xác nhận:
+If the binder/validator detects errors, the transition to `review` must not complete along the success path. Tests should verify:
 
-- State hiện tại vẫn là `enterDetails`.
-- `MessageContext` có lỗi tương ứng với field.
-- Model không chứa giá trị sai đã được chuyển kiểu một cách âm thầm.
-- Event `next` tiếp theo với dữ liệu hợp lệ có thể tiếp tục tới `review`.
+- The current state remains `enterDetails`.
+- `MessageContext` contains errors corresponding to the invalid fields.
+- The model does not hold an invalid value silently converted to a fallback.
+- A subsequent `next` event with valid data can proceed to `review`.
 
-Đối với validator custom, kiểm thử riêng validator và thêm flow execution test để xác nhận validator thực sự được gọi trong lifecycle của view-state. Đừng chỉ mock validator và assert nó được gọi nếu chưa kiểm tra state cuối.
+For custom validators, unit test the validator separately and add a flow execution test confirming the validator is actually invoked during the view-state lifecycle. Do not merely mock the validator and assert it was called without checking the resulting state.
 
-## 14. Kiểm thử subflow: event của con và outcome trả về cha
+## 14. Testing Subflows: Child Events and Parent Outcomes
 
-Subflow có flow session riêng bên trong execution của flow cha. Khi subflow kết thúc ở end-state, outcome của nó được gửi về `subflow-state` để flow cha chọn transition tương ứng.
+A subflow has its own flow session inside the parent flow's execution. When the subflow reaches an end-state, its outcome is returned to the `subflow-state` so the parent flow can select the matching transition.
 
-Ví dụ flow cha:
+Example parent flow:
 
 ```xml
 <subflow-state id="takePayment" subflow="payment">
@@ -356,7 +356,7 @@ Ví dụ flow cha:
 <end-state id="completed" />
 ```
 
-Flow con `payment`:
+Subflow `payment`:
 
 ```xml
 <flow start-state="authorize">
@@ -370,75 +370,75 @@ Flow con `payment`:
 </flow>
 ```
 
-Test có thể thực hiện lần lượt:
+A test can proceed step by step:
 
-1. Launch root flow và gửi event dẫn tới `takePayment`.
-2. Xác nhận active state thuộc subflow `authorize`.
-3. Gửi event `success` cho subflow.
-4. Xác nhận subflow kết thúc với outcome `paid`.
-5. Xác nhận flow cha tiếp tục tại `receipt`.
-6. Gửi event `finish` và xác nhận root execution kết thúc với `completed`.
+1. Launch the root flow and send events leading to `takePayment`.
+2. Assert the active state belongs to the subflow (`authorize`).
+3. Send event `success` to the subflow.
+4. Assert the subflow ends with outcome `paid`.
+5. Assert the parent flow resumes at `receipt`.
+6. Send event `finish` and assert the root execution ends with `completed`.
 
-Không nhầm event `success` của flow con với event `paid` mà flow cha nhận. Flow cha nhận outcome từ end-state của subflow, sau đó mới chọn transition `on="paid"`.
+Do not confuse the child flow's `success` event with the `paid` event received by the parent flow. The parent receives the outcome from the subflow's end-state, and then selects the `on="paid"` transition.
 
-## 15. Các lỗi thường gặp khi viết test
+## 15. Common Mistakes When Writing Tests
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to resolve |
 |---|---|---|
-| `resumeFlow(...)` không tiếp tục được | Chưa gọi `startFlow(...)` hoặc execution không còn active | Khởi chạy flow trước và kiểm tra key/session |
-| State không đổi sau event | Event ID không khớp `transition on` | So sánh chính xác tên event và state hiện tại |
-| Test luôn đi qua flow mới | Gọi `startFlow(...)` thay vì `resumeFlow(...)` | Tiếp tục execution hiện tại |
-| Không tìm thấy execution | Test request mới không giữ session/conversation cần thiết | Giữ cùng session map hoặc dùng test helper đúng lifecycle |
-| Không tìm thấy flow definition | Sai đường dẫn trong `getResource(...)` | Kiểm tra resource path và registry |
-| Event không hợp lệ làm test vỡ | Không có transition hoặc exception handler cho event | Assert exception hoặc cấu hình nhánh lỗi rõ ràng |
-| Test kết thúc nhưng không biết outcome | Chỉ assert execution ended | Dùng `assertFlowExecutionEnded(outcome, context)` |
-| Validation test vẫn sang state kế tiếp | Validator chưa được gắn vào view-state hoặc test gửi dữ liệu hợp lệ | Kiểm tra binder, validator và request parameters |
-| Subflow không trả đúng nhánh | Nhầm event bên con với outcome end-state | Assert state con, outcome và state cha theo thứ tự |
-| Test chạy khác môi trường | Dependency test khác version runtime | Đồng bộ `spring-webflow-test` với `spring-webflow` |
+| `resumeFlow(...)` fails to resume | Forgot `startFlow(...)` or execution is no longer active | Start the flow first and check key/session |
+| State unchanged after event | Event ID doesn't match `transition on` | Compare exact event name and current state |
+| Test always runs a brand-new flow | Called `startFlow(...)` instead of `resumeFlow(...)` | Resume the existing execution |
+| Execution not found | New test request dropped required session/conversation state | Reuse the same session map or lifecycle-appropriate test helper |
+| Flow definition not found | Wrong path in `getResource(...)` | Check resource path and registry |
+| Invalid event crashes test | No transition or exception handler for event | Assert the exception or configure an explicit error branch |
+| Test ends but outcome unknown | Only asserted execution ended | Use `assertFlowExecutionEnded(outcome, context)` |
+| Validation test still moves to next state | Validator not wired to view-state or test sent valid data | Check binder, validator, and request parameters |
+| Subflow takes wrong parent branch | Confused child event with end-state outcome | Assert child state, outcome, and parent state in sequence |
+| Test behaves differently across environments | Test dependency version differs from runtime | Align `spring-webflow-test` with `spring-webflow` |
 
-## 16. Bộ test tối thiểu cho một flow nhiều bước
+## 16. Minimal Test Suite for a Multi-Step Flow
 
-Với flow đặt hàng ở phần 3, một bộ test có thể bao gồm:
+For the order flow in section 3, a test suite can include:
 
-| Test case | Event | Kết quả mong đợi |
+| Test case | Event | Expected result |
 |---|---|---|
-| Launch | Không có event | `enterDetails` |
-| Tiếp tục | `next` | `review` |
-| Quay lại | `back` | `enterDetails` |
-| Xác nhận | `confirm` | Outcome `completed` |
-| Hủy | `cancel` | Outcome `cancelled` |
-| Event không khớp | `delete` | Exception hoặc nhánh lỗi theo cấu hình |
-| Request parameter | `next` + `orderId` | State và dữ liệu đầu vào đúng |
-| Validation thất bại | `next` + dữ liệu sai | Ở lại view-state và có message lỗi |
-| Subflow thành công | `success` trong payment | Parent nhận outcome `paid` |
-| Subflow từ chối | `failure` trong payment | Parent nhận outcome `declined` |
+| Launch | No event | `enterDetails` |
+| Continue | `next` | `review` |
+| Back | `back` | `enterDetails` |
+| Confirm | `confirm` | Outcome `completed` |
+| Cancel | `cancel` | Outcome `cancelled` |
+| Unmatched event | `delete` | Exception or error branch per configuration |
+| Request parameter | `next` + `orderId` | Expected state and input data |
+| Validation failure | `next` + invalid data | Stay in view-state with error messages |
+| Subflow success | `success` in payment | Parent receives outcome `paid` |
+| Subflow decline | `failure` in payment | Parent receives outcome `declined` |
 
-Một test suite tốt xác nhận cả đường thành công, quay lại, hủy, validation và lỗi. Nó cũng kiểm tra side effect nghiệp vụ không bị gọi lặp khi cùng một hành động được gửi nhiều lần.
+A strong test suite covers happy paths, backward navigation, cancellation, validation, and errors. It also verifies business side effects are not invoked repeatedly when the same action is submitted multiple times.
 
-## 17. Kiểm thử event lặp và side effect
+## 17. Testing Repeated Events and Side Effects
 
-Một người dùng có thể nhấn nút hai lần hoặc trình duyệt gửi lại request. Flow test nên mô phỏng tình huống event lặp để xác định state machine phản ứng ra sao.
+A user might double-click a button or the browser might resubmit a request. Flow tests should simulate repeated events to verify how the state machine responds.
 
-Ví dụ: sau khi `next` đưa flow tới `review`, gửi `next` lần nữa. Nếu `review` không có transition `next`, engine sẽ từ chối event theo cấu hình hiện tại. Đây là hành vi điều khiển flow, không phải cơ chế idempotency cho service.
+For example, after `next` moves the flow to `review`, send `next` again. If `review` has no `next` transition, the engine rejects the event per current configuration. This is flow control behavior, not service-layer idempotency.
 
-Với thao tác có side effect như tạo đơn hàng, giữ chỗ hoặc thanh toán:
+For operations with side effects like creating orders, reserving inventory, or charging payments:
 
-- Dùng idempotency key hoặc unique business reference ở service.
-- Kiểm tra trạng thái nghiệp vụ trước khi ghi lại.
-- Test số lần service được gọi khi event được gửi lặp.
-- Không giả định repository lock hoặc transition guard thay thế transaction database.
-- Không dùng test flow đơn thuần để chứng minh xử lý đồng thời an toàn; cần test service/repository ở mức phù hợp.
+- Use an idempotency key or unique business reference in the service.
+- Check business status before persisting again.
+- Test service call counts when events are sent repeatedly.
+- Never assume repository locks or transition guards replace database transactions.
+- Never rely solely on flow tests to prove concurrency safety; add service/repository-level tests as appropriate.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Để tiếp tục flow bằng một sự kiện trong kiểm thử, hãy khởi chạy execution bằng `startFlow(...)`, đặt event ID trên `MockExternalContext` bằng `setEventId(...)`, rồi gọi `resumeFlow(...)`. Dùng `assertCurrentStateEquals(...)` để kiểm tra state sau từng event và `assertFlowExecutionEnded(...)` để xác nhận outcome khi root flow kết thúc.
+To resume a flow with an event in tests, start the execution with `startFlow(...)`, set the event ID on `MockExternalContext` with `setEventId(...)`, and call `resumeFlow(...)`. Use `assertCurrentStateEquals(...)` to verify the state after each event and `assertFlowExecutionEnded(...)` to assert the outcome when the root flow finishes.
 
-Mỗi event phải khớp transition của state đang hoạt động. Request parameter có thể được gửi cùng event; validation có thể giữ flow ở view-state; subflow phát event riêng và trả outcome qua end-state cho flow cha. Hãy kiểm tra từng bước trong hành trình để phát hiện chính xác event nào làm flow đi sai nhánh.
+Every event must match a transition on the active state. Request parameters can accompany events; validation can hold the flow on a view-state; subflows handle their own events and return outcomes via end-states to the parent flow. Verify every step of the journey to pinpoint the exact event that sends a flow down the wrong branch.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 2.5.1 — Testing](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/testing.html) — test support, flow execution tests và mô phỏng event.
-- [Spring Web Flow 2.5.1 — AbstractXmlFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html) — nạp flow definition XML cho test.
-- [Spring Web Flow 2.5.1 — AbstractFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html) — helper launch/resume và assertion state/outcome.
-- [Spring Web Flow 2.5.1 — MockExternalContext API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/test/MockExternalContext.html) — đặt event ID, request parameter và session context trong test.
-- [Spring Web Flow 2.5.1 — FlowExecution API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/execution/FlowExecution.html) — vòng đời execution và trạng thái active/ended.
+- [Spring Web Flow 2.5.1 — Testing](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/testing.html) — test support, flow execution tests, and event simulation.
+- [Spring Web Flow 2.5.1 — AbstractXmlFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html) — loading XML flow definitions for tests.
+- [Spring Web Flow 2.5.1 — AbstractFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html) — launch/resume helpers and state/outcome assertions.
+- [Spring Web Flow 2.5.1 — MockExternalContext API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/test/MockExternalContext.html) — setting event IDs, request parameters, and session context in tests.
+- [Spring Web Flow 2.5.1 — FlowExecution API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/execution/FlowExecution.html) — execution lifecycle and active/ended states.

@@ -1,149 +1,149 @@
-# Phân biệt named volume, anonymous volume, bind mount và tmpfs
+# Distinguishing Named Volumes, Anonymous Volumes, Bind Mounts, and tmpfs
 
-Khi tạo container từ cùng một Docker image, ứng dụng có thể cần lưu database, đọc source code trên máy lập trình viên, ghi file tạm hoặc giữ dữ liệu sau khi container bị xóa rồi tạo lại. Những nhu cầu đó **không nên được giải quyết bằng cách ghi hết vào writable layer của container**: lớp ghi này gắn với vòng đời container và biến mất khi container bị xóa.
+When creating containers from the same Docker image, an application may need to store a database, read source code on a developer's machine, write temporary files, or retain data after a container is deleted and recreated. Those needs **should not be solved by writing everything into the container's writable layer**: this writable layer is tied to the container's lifecycle and disappears when the container is removed.
 
-Docker cung cấp nhiều cơ chế mount, trong đó bốn kiểu rất dễ nhầm là **named volume**, **anonymous volume**, **bind mount** và **tmpfs**. Chúng đều có thể xuất hiện như một thư mục bình thường ở trong container, nhưng khác nhau về **nguồn dữ liệu**, **ai quản lý**, **khả năng tái sử dụng**, **thời điểm dữ liệu mất** và **rủi ro bảo mật**.
+Docker provides several mount mechanisms, among which four frequently confused types are **named volumes**, **anonymous volumes**, **bind mounts**, and **tmpfs**. All of them can appear as ordinary directories inside a container, yet they differ in **data source**, **who manages them**, **reusability**, **when data is lost**, and **security risks**.
 
-Bài thuộc chương **Dữ liệu bền vững** của module Docker. Mục tiêu là giúp người học lựa chọn cơ chế lưu trữ đúng khi dùng Docker Engine, Dockerfile, Compose và triển khai ứng dụng, đồng thời tránh lỗi mất dữ liệu khi recreate container hoặc dọn tài nguyên.
+This lesson belongs to the **Persistent Storage** chapter of the Docker module. Its goal is to help learners choose the right storage mechanism when using Docker Engine, Dockerfiles, Compose, and application deployments, while avoiding data-loss mistakes during container recreation or resource cleanup.
 
-> **Môi trường bài tập:** Các ví dụ chính dùng Linux container `busybox:1.36` và Docker Engine hoặc Docker Desktop. Lệnh chuẩn bị file ở host viết cho Bash/Linux/macOS/WSL; người dùng PowerShell cần chuyển cách viết `$(pwd)`, `printf` và biến shell. Các bài thực hành chỉ tạo tên bắt đầu bằng `storage-lab-`.
+> **Lab environment:** The main examples use the Linux container `busybox:1.36` and Docker Engine or Docker Desktop. Host file preparation commands are written for Bash/Linux/macOS/WSL; PowerShell users need to adapt `$(pwd)`, `printf`, and shell variable syntax. The hands-on exercises only create names starting with `storage-lab-`.
 
-## 1. Vì sao cần storage mount ngoài writable layer?
+## 1. Why Are Storage Mounts Needed Outside the Writable Layer?
 
-Image chứa các layer nội dung ban đầu. Mỗi container thường có **writable layer riêng** để ghi những thay đổi filesystem trong suốt vòng đời container. Dữ liệu chỉ nằm trong writable layer vẫn tồn tại khi **restart cùng container**, nhưng không còn khi container đó bị **xóa**. Một container mới tạo từ image cũ không tự thừa hưởng file của writable layer đã bị xóa.
+An image contains the initial content layers. Each container typically has its **own writable layer** to record filesystem changes throughout the container's lifecycle. Data residing only in the writable layer still exists when **restarting the same container**, but is gone once that container is **removed**. A new container created from the old image does not automatically inherit files from a deleted writable layer.
 
-Mount được gắn vào một đường dẫn bên trong container để ứng dụng sử dụng dữ liệu ở một nơi khác:
+A mount is attached at a path inside the container so the application uses data stored elsewhere:
 
 ```mermaid
 flowchart LR
     IMG["Image layers<br/>read-only"] --> CTR["Container filesystem"]
-    WR["Writable layer<br/>theo vòng đời container"] --> CTR
-    NV["Named volume<br/>Docker quản lý, có tên"] -->|"mount /data"| CTR
-    AV["Anonymous volume<br/>Docker quản lý, tên ngẫu nhiên"] -->|"mount /scratch"| CTR
-    BM["Bind mount<br/>đường dẫn trên Docker host"] -->|"mount /workspace"| CTR
-    TMP["tmpfs<br/>bộ nhớ của host"] -->|"mount /run/cache"| CTR
+    WR["Writable layer<br/>tied to container lifecycle"] --> CTR
+    NV["Named volume<br/>Docker-managed, named"] -->|"mount /data"| CTR
+    AV["Anonymous volume<br/>Docker-managed, random name"] -->|"mount /scratch"| CTR
+    BM["Bind mount<br/>path on Docker host"] -->|"mount /workspace"| CTR
+    TMP["tmpfs<br/>host memory"] -->|"mount /run/cache"| CTR
 ```
 
-**Cần phân biệt hai khái niệm:** *Persistence* là dữ liệu còn sau một sự kiện như stop/remove/recreate. *Backup và durability ở cấp hệ thống* là bảo vệ dữ liệu trước mất ổ đĩa, hỏng host, thao tác xóa nhầm, lỗi ứng dụng hoặc cần khôi phục tại thời điểm xác định. Một named volume có tính persistent **không tự động là backup, replication hay high availability**.
+**Distinguish two concepts:** *Persistence* means data survives an event such as stop/remove/recreate. *System-level backup and durability* protect data against disk loss, host failure, accidental deletion, application bugs, or the need for point-in-time recovery. A persistent named volume **is not automatically backup, replication, or high availability**.
 
-## 2. Bảng so sánh bốn loại mount
+## 2. Comparison Table of the Four Mount Types
 
-| Tiêu chí | Named volume | Anonymous volume | Bind mount | tmpfs |
+| Criterion | Named volume | Anonymous volume | Bind mount | tmpfs |
 | --- | --- | --- | --- | --- |
-| **Nguồn dữ liệu** | Volume do Docker quản lý, có tên được chọn | Volume do Docker quản lý, tên ngẫu nhiên | File hoặc thư mục cụ thể trên Docker daemon host | Filesystem tạm trên bộ nhớ của host |
-| **Cách chỉ định** | `-v mydata:/data` | `-v /data` | `-v /host/path:/data` | `--tmpfs /run/cache` |
-| **Có tên để tái sử dụng?** | Có, tên ổn định | Có tên ngẫu nhiên để tra cứu, **không tự gắn lại** | Dùng đường dẫn host | Không có volume name |
-| **Qua stop/start cùng container** | Còn dữ liệu | Còn dữ liệu | Còn nếu dữ liệu host vẫn có | **Mất dữ liệu tmpfs sau stop** |
-| **Qua xóa container** | Thường còn; có thể bị xóa bởi lệnh quản lý volume | Thường còn nếu không dùng cơ chế xóa anonymous volume | Còn trên host nếu không bị xóa riêng | **Mất** |
-| **Qua recreate** | Dễ gắn lại theo cùng tên | Không tự nhận lại nếu không chỉ rõ ID/tên ngẫu nhiên | Gắn lại cùng đường dẫn host | Mỗi container nhận một tmpfs mới |
-| **Thích hợp chia sẻ giữa container** | Có thể gắn cùng volume; phải kiểm soát truy cập/ghi đồng thời | Có thể nếu biết tên ngẫu nhiên, nhưng ít thuận tiện | Có thể nếu cùng host/path | Không dùng để chia sẻ tmpfs trực tiếp giữa các container |
-| **Truy cập trực tiếp từ host** | Không phải giao diện quản lý khuyến nghị; dùng Docker/container hỗ trợ | Tương tự named volume | Thuận tiện vì host giữ nguồn | Không phải một đường dẫn dữ liệu persistent trên host |
-| **Tình huống phù hợp** | Database, uploads, dữ liệu cần tái sử dụng | Dữ liệu tách writable layer nhưng không cần tên quản lý sẵn | Source code dev, config, artifact host | Cache tạm, file trung gian, dữ liệu không cần giữ |
+| **Data source** | Volume managed by Docker with a chosen name | Volume managed by Docker with a random name | Specific file or directory on the Docker daemon host | Temporary filesystem in host memory |
+| **How specified** | `-v mydata:/data` | `-v /data` | `-v /host/path:/data` | `--tmpfs /run/cache` |
+| **Has a reusable name?** | Yes, stable name | Has a random name for lookup, **not automatically reattached** | Uses host path | No volume name |
+| **Across stop/start of same container** | Data remains | Data remains | Remains if host data still exists | **tmpfs data is lost after stop** |
+| **Across container removal** | Usually remains; can be deleted by volume management commands | Usually remains unless an anonymous-volume removal option is used | Remains on host unless deleted separately | **Lost** |
+| **Across recreate** | Easily reattached by the same name | Not automatically reattached unless random ID/name is explicitly passed | Reattached via the same host path | Each container gets a fresh tmpfs |
+| **Suitable for sharing between containers** | Same volume can be mounted; must control concurrent access/writes | Possible if random name is known, though inconvenient | Possible if same host/path | Not for sharing tmpfs directly between containers |
+| **Direct access from host** | Not a recommended management interface; use Docker/helper container | Same as named volume | Convenient because host holds the source | Not a persistent data path on the host |
+| **Suitable scenarios** | Databases, uploads, data needing reuse | Data separated from writable layer without needing a pre-managed name | Dev source code, configs, host artifacts | Temporary cache, intermediate files, non-retained data |
 
-**Một câu ghi nhớ:**
+**One sentence to remember each:**
 
-- **Named volume:** “Docker giữ dữ liệu và tôi biết tên để dùng lại”.
-- **Anonymous volume:** “Docker giữ dữ liệu nhưng tự đặt tên; tôi phải chủ động tìm và quản lý nếu muốn dùng lại”.
-- **Bind mount:** “Tôi chỉ thẳng đường dẫn có thật trên host cho container”.
-- **tmpfs:** “Tôi muốn thư mục tạm trong bộ nhớ; dừng container là mất”.
+- **Named volume:** "Docker keeps the data and I know the name to reuse it."
+- **Anonymous volume:** "Docker keeps the data but picks the name itself; I must actively track and manage it if I want to reuse it."
+- **Bind mount:** "I point directly to an actual path on the host for the container."
+- **tmpfs:** "I want a temporary directory in memory; stopping the container clears it."
 
-## 3. Đọc cú pháp -v và --mount không bị nhầm
+## 3. Reading `-v` and `--mount` Syntax Without Confusion
 
-Hai kiểu CLI thông dụng là `-v` (viết tắt của `--volume`) và `--mount`. `--mount` thường dễ đọc hơn khi có nhiều tùy chọn vì nêu rõ `type`, `source` và `target`.
+Two common CLI forms are `-v` (short for `--volume`) and `--mount`. `--mount` is usually easier to read when there are multiple options because it explicitly states `type`, `source`, and `target`.
 
-### 3.1. Ví dụ tương đương
+### 3.1. Equivalent Examples
 
 ```bash
-# Named volume (Docker quản lý)
+# Named volume (Docker-managed)
 docker run --rm -v storage-lab-data:/data busybox:1.36 ls /data
 docker run --rm --mount type=volume,source=storage-lab-data,target=/data \
   busybox:1.36 ls /data
 
-# Anonymous volume (không chỉ định source)
+# Anonymous volume (no source specified)
 docker run --rm -v /scratch busybox:1.36 ls /scratch
 docker run --rm --mount type=volume,target=/scratch busybox:1.36 ls /scratch
 
-# Bind mount (ví dụ với đường dẫn host có sẵn)
+# Bind mount (example with an existing host path)
 docker run --rm -v "$(pwd)/storage-lab-bind:/workspace" busybox:1.36 ls /workspace
 docker run --rm --mount "type=bind,source=$(pwd)/storage-lab-bind,target=/workspace" \
   busybox:1.36 ls /workspace
 
-# tmpfs (không có source)
+# tmpfs (no source)
 docker run --rm --tmpfs /run/work:size=16m busybox:1.36 ls /run/work
 docker run --rm --mount type=tmpfs,target=/run/work,tmpfs-size=16777216 \
   busybox:1.36 ls /run/work
 ```
 
-**Các lệnh bind mount trên giả định** `./storage-lab-bind` đã tồn tại tại máy có Docker daemon phù hợp. Hãy tạo nó trước bằng `mkdir -p ./storage-lab-bind` trong Bash. Dấu hai chấm ở `-v` có thể ngăn cách **source : target : options**; nhưng `-v /scratch` chỉ có target nên tạo **anonymous volume**, không có nghĩa bind đường dẫn host `/scratch`.
+**The bind mount commands above assume** `./storage-lab-bind` already exists on the machine with the relevant Docker daemon. Create it first with `mkdir -p ./storage-lab-bind` in Bash. Colons in `-v` can separate **source : target : options**; however, `-v /scratch` only has a target, so it creates an **anonymous volume**, not a bind mount of the host path `/scratch`.
 
-### 3.2. So sánh cú pháp nhanh
+### 3.2. Quick Syntax Comparison
 
-| Kiểu | `-v` | `--mount` |
+| Type | `-v` | `--mount` |
 | --- | --- | --- |
 | Named | `-v appdata:/var/lib/app` | `--mount type=volume,src=appdata,dst=/var/lib/app` |
 | Anonymous | `-v /var/lib/app` | `--mount type=volume,dst=/var/lib/app` |
 | Bind read-only | `-v /srv/config:/config:ro` | `--mount type=bind,src=/srv/config,dst=/config,readonly` |
-| tmpfs | **Không phải volume bằng `-v`** | `--mount type=tmpfs,dst=/run/temp` hoặc `--tmpfs /run/temp` |
+| tmpfs | **Not a volume with `-v`** | `--mount type=tmpfs,dst=/run/temp` or `--tmpfs /run/temp` |
 
-Chỗ dễ gây mất thời gian: `-v /srv/missing:/config` ở trường hợp bind thường **tự tạo thư mục source bị thiếu** trên Docker host (chứ không tự tạo một file cấu hình). Trong khi đó, `--mount type=bind,source=/srv/missing,target=/config` mặc định **báo lỗi nếu source không tồn tại**, trừ khi có tùy chọn tạo source như `bind-create-src` ở phiên bản hỗ trợ. Với file cấu hình, nên **tạo/kiểm tra đúng file trước** và ưu tiên cú pháp có kiểm tra nguồn, tránh vô tình mount một thư mục trống đè lên file cần đọc.
+A common time-waster: `-v /srv/missing:/config` in the bind case often **automatically creates the missing source directory** on the Docker host (instead of creating a config file). By contrast, `--mount type=bind,source=/srv/missing,target=/config` fails by default if the source does not exist, unless a source-creation option such as `bind-create-src` is used in a supported version. For configuration files, **create/verify the exact file first** and prefer syntax that validates the source to avoid accidentally mounting an empty directory over a required file.
 
-## 4. Named volume: dữ liệu có tên, dễ sử dụng lại
+## 4. Named Volume: Named Data, Easy to Reuse
 
-Named volume được quản lý thông qua Docker Engine và một tên ổn định do người sử dụng chọn. Docker có thể dùng driver `local` mặc định hoặc driver/plugin khác theo cấu hình. Mặc dù dữ liệu nằm trên storage của host/driver, cách tương tác được khuyến nghị là qua Docker CLI và container được cấp mount, **không sửa trực tiếp thư mục nội bộ của Docker**.
+Named volumes are managed through Docker Engine with a stable name chosen by the user. Docker may use the default `local` driver or another driver/plugin depending on configuration. Although data resides on host/driver storage, the recommended way to interact with it is via the Docker CLI and containers granted the mount—**not directly editing Docker's internal directories**.
 
-### 4.1. Thực hành: tạo, ghi, xóa container rồi đọc lại
+### 4.1. Practice: Create, Write, Remove Container, Then Read Back
 
 ```bash
-# Tạo volume có tên thuộc phạm vi bài lab.
+# Create a volume scoped to the lab.
 docker volume create storage-lab-named
 
-# Container thứ nhất ghi file rồi tự xóa khi thoát.
+# First container writes a file and removes itself on exit.
 docker run --rm \
   --mount type=volume,source=storage-lab-named,target=/data \
   busybox:1.36 sh -c 'printf "named-survives\n" > /data/proof.txt'
 
-# Container thứ hai gắn LẠI chính volume đó và đọc file.
+# Second container reattaches THAT SAME volume and reads the file.
 docker run --rm \
   --mount type=volume,source=storage-lab-named,target=/data \
   busybox:1.36 cat /data/proof.txt
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 named-survives
 ```
 
-Đây là bằng chứng quan trọng: container tạo file đã bị xóa nhờ `--rm`, nhưng **named volume không bị xóa bởi --rm**. Một container khác vẫn đọc được file vì đã gắn **cùng volume name**.
+This is key proof: the container that created the file was removed by `--rm`, yet **the named volume was not removed by `--rm`**. Another container can still read the file because it attached the **same volume name**.
 
-Xem metadata:
+Inspect metadata:
 
 ```bash
 docker volume ls
 docker volume inspect storage-lab-named
 ```
 
-`docker volume inspect` thường cho biết `Name`, `Driver`, `Scope` và `Mountpoint`. Trên Docker Desktop, mountpoint có thể nằm trong Linux VM; trong Docker context từ xa, đây là dữ liệu do daemon/builder quản lý, không nhất thiết là thư mục trực tiếp truy cập được trên máy đang chạy CLI.
+`docker volume inspect` typically shows `Name`, `Driver`, `Scope`, and `Mountpoint`. On Docker Desktop, the mountpoint may live inside a Linux VM; with a remote Docker context, this data is managed by the daemon/builder and is not necessarily a directory directly accessible on the machine running the CLI.
 
-### 4.2. Trường hợp sử dụng
+### 4.2. Use Cases
 
-- Dữ liệu cơ sở dữ liệu hoặc hàng đợi có yêu cầu lưu giữa những lần recreate container.
-- Dữ liệu người dùng tải lên, trạng thái ứng dụng hoặc artifact cần tiếp tục dùng sau deployment.
-- Dữ liệu được một service khác truy cập theo chủ đích; cần cơ chế đồng bộ và quản lý quyền nếu có nhiều tiến trình cùng ghi.
-- Quy trình backup/restore hoặc migration đã định nghĩa tên volume rõ ràng.
+- Database or queue data that must persist across container recreations.
+- User-uploaded data, application state, or artifacts that must continue to be used after deployment.
+- Data intentionally accessed by another service; requires synchronization and permission management if multiple processes write concurrently.
+- Backup/restore or migration workflows with clearly defined volume names.
 
-**Named volume không tự đồng bộ sang host khác.** Nếu chuyển container từ Docker host A sang Docker host B, cùng tên `storage-lab-named` không đảm bảo nó chứa cùng dữ liệu. Cần backup/restore, volume driver/storage dùng chung hoặc cơ chế sao chép phù hợp với kiến trúc triển khai.
+**Named volumes do not automatically sync to other hosts.** Moving a container from Docker host A to Docker host B with the same name `storage-lab-named` does not guarantee it contains the same data. You need backup/restore, a shared volume driver/storage, or a copy mechanism matching the deployment architecture.
 
-## 5. Anonymous volume: có volume thật, nhưng tên do Docker sinh
+## 5. Anonymous Volume: A Real Volume, but Named by Docker
 
-Anonymous volume vẫn là một **Docker-managed volume**, không phải folder tạm nằm trong writable layer. Khác biệt là **người tạo không đặt source name**. Docker sinh một tên/ID ngẫu nhiên; volume vẫn có thể tồn tại sau khi container bị xóa nếu không sử dụng tùy chọn xóa volume tương ứng.
+An anonymous volume is still a **Docker-managed volume**, not a temporary folder inside the writable layer. The difference is that **the creator does not specify a source name**. Docker generates a random name/ID; the volume can still exist after the container is removed if no corresponding volume-removal option is used.
 
-### 5.1. Thực hành: lưu tên ngẫu nhiên, xóa container và gắn lại
+### 5.1. Practice: Save the Random Name, Remove Container, and Reattach
 
-Chạy các lệnh dưới đây **trong cùng terminal Bash**, vì biến `ANON_NAME` được lưu trong shell hiện tại:
+Run the commands below **in the same Bash terminal**, because the `ANON_NAME` variable is stored in the current shell:
 
 ```bash
-# Không dùng --rm ở container này: ta muốn quan sát volume sau khi xóa.
+# Do not use --rm on this container: we want to observe the volume after removal.
 docker run -d --name storage-lab-anon \
   -v /scratch \
   busybox:1.36 sleep 3600
@@ -151,47 +151,47 @@ docker run -d --name storage-lab-anon \
 docker exec storage-lab-anon sh -c \
   'printf "anonymous-survives\n" > /scratch/proof.txt'
 
-# Tìm tên volume đang gắn vào đúng target /scratch.
+# Find the name of the volume attached to the exact target /scratch.
 ANON_NAME="$(docker inspect --format \
   '{{range .Mounts}}{{if eq .Destination "/scratch"}}{{.Name}}{{end}}{{end}}' \
   storage-lab-anon)"
 printf 'Anonymous volume name: %s\n' "$ANON_NAME"
 
-# Xóa container NHƯNG không dùng -v.
+# Remove the container WITHOUT using -v.
 docker rm -f storage-lab-anon
 
-# Chỉ định tường minh ID/tên volume cũ để gắn lại.
+# Explicitly specify the old volume ID/name to reattach.
 docker run --rm \
   --mount "type=volume,source=$ANON_NAME,target=/scratch" \
   busybox:1.36 cat /scratch/proof.txt
 ```
 
-Kết quả kỳ vọng: `anonymous-survives`. Volume được quản lý bởi Docker vẫn tồn tại sau `docker rm -f` không có `-v`. Vì ta đã lưu tên ngẫu nhiên, có thể gắn lại nó theo tên như một volume thông thường.
+Expected output: `anonymous-survives`. The Docker-managed volume still exists after `docker rm -f` without `-v`. Because we saved the random name, we can reattach it by name like a normal volume.
 
-Dọn riêng anonymous volume đã xác minh của bài lab:
+Clean up only the verified lab anonymous volume:
 
 ```bash
 docker volume rm "$ANON_NAME"
 ```
 
-**Cảnh báo:** Không chạy `docker volume rm "$ANON_NAME"` khi biến rỗng hoặc chưa chắc đang chỉ đúng volume của bài lab. Xem `docker volume inspect "$ANON_NAME"` trước khi xóa trong môi trường dùng chung. Nếu anonymous volume đang được container khác sử dụng, Docker có thể từ chối xóa.
+**Warning:** Do not run `docker volume rm "$ANON_NAME"` if the variable is empty or you are unsure it points to the right lab volume. Check `docker volume inspect "$ANON_NAME"` before deleting in a shared environment. If the anonymous volume is being used by another container, Docker may refuse to remove it.
 
-### 5.2. Sự khác biệt giữa --rm, docker rm và docker rm -v
+### 5.2. Difference Between `--rm`, `docker rm`, and `docker rm -v`
 
-| Hành động | Tác động lên anonymous volume |
+| Action | Effect on anonymous volume |
 | --- | --- |
-| `docker stop CONTAINER` | Không xóa volume |
-| `docker start CONTAINER` | Container cũ dùng tiếp volume đã gắn |
-| `docker rm CONTAINER` | Mặc định không xóa anonymous volume |
-| `docker rm -v CONTAINER` | Yêu cầu xóa anonymous volumes gắn với container khi có thể; không xóa named volumes chỉ vì dùng `-v` |
-| `docker run --rm -v /scratch ...` | Khi container kết thúc và được tự xóa, anonymous volume **do container tạo** thường được xóa cùng |
-| `docker volume rm VOLUME_NAME` | Xóa volume được chỉ định, khi không còn container sử dụng |
+| `docker stop CONTAINER` | Does not delete the volume |
+| `docker start CONTAINER` | The old container continues using the attached volume |
+| `docker rm CONTAINER` | Does not delete anonymous volumes by default |
+| `docker rm -v CONTAINER` | Requests removal of anonymous volumes attached to the container when possible; does not delete named volumes just from `-v` |
+| `docker run --rm -v /scratch ...` | When the container exits and is auto-removed, the anonymous volume **created by the container** is usually removed with it |
+| `docker volume rm VOLUME_NAME` | Removes the specified volume when no container uses it |
 
-Vì mỗi lần `docker run -v /scratch` mới có thể tạo **một volume mới**, anonymous volume không thuận tiện cho dữ liệu bắt buộc phải nối tiếp qua các lần recreate. Nó có thể tích tụ thành volume không còn được sử dụng nếu thiếu quy trình dọn dẹp.
+Because each new `docker run -v /scratch` can create **a new volume**, anonymous volumes are inconvenient for data that must continue seamlessly across recreations. They can accumulate as unused volumes without a cleanup process.
 
-### 5.3. Dockerfile VOLUME và anonymous volume
+### 5.3. Dockerfile `VOLUME` and Anonymous Volumes
 
-Dockerfile có thể khai báo:
+A Dockerfile can declare:
 
 ```dockerfile
 FROM busybox:1.36
@@ -199,44 +199,44 @@ VOLUME ["/var/lib/app"]
 CMD ["sleep", "3600"]
 ```
 
-`VOLUME` là metadata về đường dẫn volume của image. Khi container được tạo và không có mount phù hợp ghi đè ở đường dẫn đó, Docker thường tạo **anonymous volume** cho đường dẫn `/var/lib/app`. **VOLUME không đặt tên volume theo tên ứng dụng** và cũng không thay thế khai báo named volume cụ thể khi triển khai.
+`VOLUME` is metadata about a volume path in the image. When a container is created without a matching mount overriding that path, Docker typically creates an **anonymous volume** for `/var/lib/app`. **`VOLUME` does not name the volume after the application** and does not replace explicit named volume declarations at deployment time.
 
-Trong Compose hoặc `docker run`, nên gắn named volume được quản lý rõ nếu dữ liệu đó phải được dùng lại sau recreate. Với image của bên thứ ba, cần xem các đường dẫn VOLUME được khai báo để tránh anonymous volumes không ngờ tới.
+In Compose or `docker run`, explicitly attach a managed named volume if that data must be reused after recreate. For third-party images, inspect declared `VOLUME` paths to avoid unexpected anonymous volumes.
 
-## 6. Bind mount: dùng file/thư mục từ Docker host
+## 6. Bind Mount: Using Files/Directories From the Docker Host
 
-Bind mount gắn **một đường dẫn host cụ thể** vào container. Nó thường phù hợp khi phát triển phần mềm (sửa code ở host và nhìn thấy trong container), đọc cấu hình do host quản lý, hoặc xuất file kết quả ra thư mục đã chọn.
+A bind mount attaches **a specific host path** into a container. It is commonly suited for software development (editing code on the host and seeing it inside the container), reading host-managed configs, or writing output files to a chosen directory.
 
-**Khác với volume:** Docker không quản lý toàn bộ vòng đời của source path. Thư mục/file nằm trên host và còn sau khi container bị xóa **nếu bản thân file host không bị xóa**. Nếu di chuyển service sang máy khác, cần bảo đảm host mới có đường dẫn và dữ liệu tương ứng.
+**Unlike volumes:** Docker does not manage the full lifecycle of the source path. The directory/file resides on the host and remains after the container is removed **as long as the host file itself is not deleted**. When moving the service to another machine, ensure the new host has the corresponding path and data.
 
-### 6.1. Thực hành: thay đổi qua lại host ↔ container
+### 6.1. Practice: Two-Way Changes Between Host ↔ Container
 
-Trên Bash/Linux/macOS/WSL, chuẩn bị nguồn **chỉ trong thư mục lab**:
+On Bash/Linux/macOS/WSL, prepare the source **only inside the lab directory**:
 
 ```bash
 mkdir -p ./storage-lab-bind
 printf 'written-by-host\n' > ./storage-lab-bind/proof.txt
 
-# Container xem file host và tạo thêm file trên host qua bind mount.
+# Container reads the host file and creates an additional file on the host via the bind mount.
 docker run --rm \
   --mount "type=bind,source=$(pwd)/storage-lab-bind,target=/workspace" \
   busybox:1.36 sh -c \
   'cat /workspace/proof.txt; printf "written-by-container\n" > /workspace/from-container.txt'
 
-# Kiểm tra từ host sau khi container đã bị xóa.
+# Check from the host after the container has been removed.
 cat ./storage-lab-bind/from-container.txt
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 written-by-host
 written-by-container
 ```
 
-Hai file nằm trong thư mục host `./storage-lab-bind`, nên không biến mất khi container demo bị xóa. Đây là **cùng dữ liệu được chia sẻ**, không phải bản copy một lần như `docker cp`.
+Both files reside in the host directory `./storage-lab-bind`, so they do not disappear when the demo container is removed. This is **the same shared data**, not a one-time copy like `docker cp`.
 
-### 6.2. Đọc file host ở chế độ read-only
+### 6.2. Reading Host Files in Read-Only Mode
 
 ```bash
 docker run --rm \
@@ -244,30 +244,30 @@ docker run --rm \
   busybox:1.36 cat /workspace/proof.txt
 ```
 
-Sử dụng `readonly`/`ro` khi ứng dụng không cần sửa cấu hình hoặc source. Chú ý `readonly` chỉ áp dụng cho mount trong container; người dùng/process khác trên host vẫn có thể sửa file theo quyền của họ.
+Use `readonly`/`ro` when the application does not need to modify configs or source code. Note that `readonly` applies only to the mount inside the container; other users/processes on the host can still modify the file according to their permissions.
 
-### 6.3. Vấn đề remote daemon và Docker Desktop
+### 6.3. Remote Daemon and Docker Desktop Considerations
 
-**Bind mount được tạo trên máy chạy Docker daemon**, không phải một cơ chế tự upload file từ máy có CLI đến server remote. Khi Docker context trỏ tới Engine ở máy khác, đường dẫn `/srv/app` trong `--mount type=bind,source=/srv/app` nói về filesystem **của host chạy daemon**.
+**Bind mounts are resolved on the machine running the Docker daemon**, not an automatic file-upload mechanism from the CLI machine to a remote server. When a Docker context points to an Engine on another machine, the `/srv/app` path in `--mount type=bind,source=/srv/app` refers to the filesystem **of the host running the daemon**.
 
-Docker Desktop có cơ chế chia sẻ filesystem giữa máy người dùng và Linux VM của daemon, giúp các đường dẫn host thường dùng hoạt động. Tuy nhiên, quyền chia sẻ, hiệu năng I/O và cú pháp path của Windows/PowerShell khác Bash; cần kiểm tra đúng đường dẫn ở môi trường đang sử dụng.
+Docker Desktop has a filesystem sharing mechanism between the user's machine and the daemon's Linux VM, allowing common host paths to work. However, sharing permissions, I/O performance, and Windows/PowerShell path syntax differ from Bash; verify the exact path in the environment being used.
 
-### 6.4. Rủi ro quyền và bảo mật
+### 6.4. Permission and Security Risks
 
-Bind mount mặc định có thể ghi. Nếu mount `/`, thư mục hệ thống, credential hoặc Docker socket từ host một cách bất cẩn, tiến trình trong container có thể đọc/sửa tài nguyên nhạy cảm theo các quyền được cấp. **Không mount nguyên cây filesystem host chỉ để xem một file**.
+Bind mounts are writable by default. Carelessly mounting `/`, system directories, credentials, or the Docker socket from the host can allow a container process to read or modify sensitive resources according to the granted permissions. **Do not mount the entire host filesystem tree just to view one file.**
 
-Khi ứng dụng cần đọc file cấu hình, ưu tiên mount đúng file hoặc thư mục ở chế độ read-only. Với Linux dùng SELinux, có thể cần thiết lập nhãn mount tương ứng như `:z`/`:Z` khi được phép và phù hợp với chính sách; không vô hiệu hóa cơ chế bảo vệ của host một cách tùy tiện.
+When an application needs to read a config file, prefer mounting that exact file or directory in read-only mode. On Linux using SELinux, appropriate mount labels like `:z`/`:Z` may be required when permitted and aligned with policy; do not disable host protection mechanisms indiscriminately.
 
-## 7. tmpfs: dữ liệu tồn tại trong lúc container chạy
+## 7. tmpfs: Data Existing Only While the Container Runs
 
-`tmpfs` là filesystem tạm dựa trên bộ nhớ được kernel Linux cung cấp. Docker gắn tmpfs vào một đường dẫn trong container, phù hợp dữ liệu **không cần tồn tại sau khi container dừng** như cache tạm, file trung gian hoặc một số secret tạm thời khi được cấp bởi cơ chế phù hợp.
+`tmpfs` is a temporary memory-based filesystem provided by the Linux kernel. Docker mounts tmpfs at a path inside the container, suitable for data **that does not need to persist after the container stops**, such as temporary caches, intermediate files, or certain temporary secrets when supplied by an appropriate mechanism.
 
-Khác với named/anonymous volumes hay bind mount, tmpfs **không dùng một thư mục persistent trên host** để tiếp tục dùng qua vòng đời container; dữ liệu bị mất khi container stop. Với Docker, tmpfs được hỗ trợ cho Linux container và không phải một volume dùng chung giữa nhiều container.
+Unlike named/anonymous volumes or bind mounts, tmpfs **does not use a persistent host directory** to survive across container lifecycle transitions; data is lost when the container stops. In Docker, tmpfs is supported for Linux containers and is not a volume shared across multiple containers.
 
-### 7.1. Thực hành: dữ liệu mất sau stop/start
+### 7.1. Practice: Data Is Lost After Stop/Start
 
 ```bash
-# Container chỉ chạy sleep, KHÔNG tự tạo lại file khi startup.
+# Container only runs sleep, does NOT recreate the file at startup.
 docker run -d --name storage-lab-tmpfs \
   --mount type=tmpfs,target=/run/work,tmpfs-size=16777216 \
   busybox:1.36 sleep 3600
@@ -276,52 +276,52 @@ docker exec storage-lab-tmpfs sh -c \
   'printf "temporary-data\n" > /run/work/proof.txt'
 docker exec storage-lab-tmpfs cat /run/work/proof.txt
 
-# Stop làm mất nội dung tmpfs.
+# Stop clears the tmpfs contents.
 docker stop storage-lab-tmpfs
 docker start storage-lab-tmpfs
 
-# Lúc này mount tmpfs mới không còn file trước đó.
+# Now the fresh tmpfs mount no longer has the previous file.
 docker exec storage-lab-tmpfs sh -c \
   'test ! -e /run/work/proof.txt && echo "tmpfs-cleared-after-stop"'
 
 docker rm -f storage-lab-tmpfs
 ```
 
-Kết quả mong đợi: trước stop có `temporary-data`, sau start có `tmpfs-cleared-after-stop`. Bài lab cố ý để chương trình chính chỉ chạy `sleep` và dùng `docker exec` ghi file, tránh tình huống lệnh startup tự tạo lại file khiến bạn tưởng dữ liệu tmpfs đã tồn tại.
+Expected output: before stop it prints `temporary-data`, after start it prints `tmpfs-cleared-after-stop`. The lab deliberately makes the main process run `sleep` and uses `docker exec` to write the file, avoiding a startup command recreating the file and making you think tmpfs data survived.
 
-### 7.2. tmpfs không có nghĩa “miễn phí bộ nhớ” hay “không bao giờ chạm đĩa”
+### 7.2. tmpfs Does Not Mean "Free Memory" or "Never Touches Disk"
 
-- Bộ nhớ dùng bởi tmpfs được tính vào tài nguyên memory/cgroup của container trên Linux. Nếu đầy tmpfs hoặc vượt memory limit, ứng dụng có thể ghi thất bại, bị OOM hoặc ảnh hưởng workload khác.
-- `tmpfs-size` đặt giới hạn dung lượng mount; nó **không cấp thêm RAM** ngoài giới hạn memory đã cấu hình.
-- Kernel có thể ghi một phần dữ liệu tmpfs ra **swap** nếu cấu hình host cho phép. Vì thế đừng tuyên bố mọi byte của tmpfs chắc chắn không bao giờ xuất hiện trên storage vật lý.
-- Dữ liệu tmpfs mất khi container stop, nhưng **không phải cơ chế xóa bí mật có chứng thực**. Với secret, cần giải pháp quản lý và cấp phát secret phù hợp, policy swap/memory và quyền truy cập.
-- Tmpfs không được thiết kế để chia sẻ cùng một mount giữa nhiều container như named volume.
+- Memory used by tmpfs counts toward the container's memory/cgroup resource limits on Linux. If tmpfs fills up or exceeds the memory limit, the application may fail writes, get OOM-killed, or affect other workloads.
+- `tmpfs-size` sets a capacity limit for the mount; it **does not allocate extra RAM** beyond the configured memory limit.
+- The kernel may write part of tmpfs data out to **swap** if host configuration allows it. Therefore, never claim every byte of tmpfs is guaranteed never to appear on physical storage.
+- tmpfs data disappears when the container stops, but **it is not a certified secret-erasure mechanism**. For secrets, use proper secret management/delivery solutions, swap/memory policies, and access controls.
+- tmpfs is not designed to share the same mount across multiple containers like a named volume.
 
-Nếu ứng dụng muốn file tạm chỉ tồn tại khi chạy, chọn tmpfs có giới hạn kích thước hợp lý. Với dữ liệu audit, database hoặc upload cần bảo toàn, **không dùng tmpfs làm nơi lưu duy nhất**.
+If the application wants temporary files that exist only while running, choose tmpfs with a reasonable size limit. For audit data, databases, or uploads that must be preserved, **do not use tmpfs as the sole storage location**.
 
-## 8. Mount che dữ liệu sẵn có và cơ chế copy-up
+## 8. Mounts Obscuring Existing Data and the Copy-Up Mechanism
 
-Đây là một trong những nguyên nhân làm người học tưởng file “biến mất”.
+This is one of the reasons learners think files "disappeared."
 
-Giả sử image đã có `/app/config/default.json`. Nếu gắn **bind mount hoặc volume đã có dữ liệu** lên `/app/config`, nội dung thư mục từ image thường **bị che** bởi mount. Nó không tự bị xóa khỏi image, nhưng tiến trình trong container nhìn thấy dữ liệu ở nguồn mount tại đường dẫn đó.
+Suppose an image already contains `/app/config/default.json`. If you attach a **bind mount or a non-empty volume** onto `/app/config`, the directory contents from the image are normally **obscured** by the mount. They are not deleted from the image, but processes inside the container see the data from the mount source at that path.
 
 ```mermaid
 flowchart TD
-    I["Image có /app/config/default.json"] --> M{"Mount vào /app/config"}
-    M -->|"Bind mount / volume đã có nội dung"| H["File từ source mount che nội dung image"]
-    M -->|"Empty volume, copy-up mặc định"| V["Docker copy dữ liệu image ở target vào volume mới"]
-    M -->|"Empty volume với volume-nocopy"| E["Không copy, target nhìn như volume rỗng"]
-    M -->|"tmpfs"| T["Target dùng filesystem tạm, che nội dung image"]
+    I["Image has /app/config/default.json"] --> M{"Mount onto /app/config"}
+    M -->|"Bind mount / volume with existing content"| H["Files from mount source obscure image contents"]
+    M -->|"Empty volume, default copy-up"| V["Docker copies image target data into the new volume"]
+    M -->|"Empty volume with volume-nocopy"| E["No copy, target appears as an empty volume"]
+    M -->|"tmpfs"| T["Target uses temporary filesystem, obscuring image contents"]
 ```
 
-### 8.1. Named/anonymous volume mới có thể được khởi tạo từ image
+### 8.1. New Named/Anonymous Volumes Can Be Initialized From the Image
 
-Khi **volume rỗng** được mount vào một đường dẫn **đã có file trong image**, Docker mặc định có thể **copy các file đó từ image vào volume** để khởi tạo. Điều này áp dụng cho cả named và anonymous volume. Khi volume **không rỗng**, dữ liệu hiện có trong volume chiếm quyền hiển thị tại target.
+When an **empty volume** is mounted onto a path that **already has files in the image**, Docker by default can **copy those files from the image into the volume** to initialize it. This applies to both named and anonymous volumes. When the volume is **not empty**, existing data in the volume takes precedence at the target.
 
-Nếu không muốn hành vi copy-up, dùng `volume-nocopy`:
+If you do not want this copy-up behavior, use `volume-nocopy`:
 
 ```bash
-# Ví dụ cú pháp: không copy file sẵn có ở /etc trong image vào volume mới.
+# Syntax example: do not copy existing files from /etc in the image into the new volume.
 docker volume create storage-lab-nocopy
 docker run --rm \
   --mount type=volume,source=storage-lab-nocopy,target=/etc,volume-nocopy \
@@ -329,37 +329,37 @@ docker run --rm \
 docker volume rm storage-lab-nocopy
 ```
 
-**Lưu ý:** Ví dụ chỉ để minh họa tùy chọn; mount đè lên `/etc` có thể làm thiếu file cấu hình hệ thống đối với ứng dụng phức tạp. Trong thực tế, nên dùng target dữ liệu ứng dụng như `/var/lib/app` và kiểm soát nội dung từ image hoặc initializer.
+**Note:** This example only illustrates the option; mounting over `/etc` can cause missing system configuration files for complex applications. In practice, use an application data target such as `/var/lib/app` and control contents via the image or an initializer.
 
-Bind mount **không tự copy** file sẵn có trong image vào thư mục host. Vì vậy nếu bạn bind một thư mục host rỗng vào `/app/config` mà ứng dụng mong chờ `default.json` trong image, ứng dụng có thể báo “file not found”. Giải pháp đúng là cung cấp file ở host hoặc thiết kế đường dẫn mount phù hợp, không phải giả định Docker đã xóa dữ liệu image.
+A bind mount **does not automatically copy** existing files from the image into the host directory. Therefore, if you bind an empty host directory onto `/app/config` while the application expects `default.json` from the image, the application may report "file not found." The proper fix is supplying the file on the host or designing an appropriate mount path, not assuming Docker deleted image data.
 
-## 9. Vòng đời dữ liệu: restart, remove, recreate, prune
+## 9. Data Lifecycle: Restart, Remove, Recreate, Prune
 
-| Hành động | Writable layer | Named volume | Anonymous volume | Bind mount | tmpfs |
+| Action | Writable layer | Named volume | Anonymous volume | Bind mount | tmpfs |
 | --- | --- | --- | --- | --- | --- |
-| `docker restart` cùng container | Còn | Còn | Còn | File host còn | **Mất dữ liệu tmpfs** vì có stop |
-| `docker stop` rồi `start` | Còn | Còn | Còn | File host còn | **Mất** |
-| `docker rm` mặc định | **Mất** | Còn | Thường còn | File host còn | Mất |
-| Recreate từ image, gắn cùng source | Layer mới, không thừa hưởng layer cũ | **Còn** nếu mount lại đúng tên | Không tự nối volume cũ nếu không chỉ ID | **Còn** nếu host path vẫn giữ | Tmpfs mới rỗng |
-| Xóa volume / xóa file host / dọn theo chính sách | Không liên quan | **Có thể mất** | **Có thể mất** | **Có thể mất** | Không có dữ liệu persistent |
-| Mất Docker host/disk mà không có bản sao | Có nguy cơ mất | **Có nguy cơ mất** | **Có nguy cơ mất** | **Có nguy cơ mất** | Mất |
+| `docker restart` same container | Remains | Remains | Remains | Host files remain | **tmpfs data lost** due to stop |
+| `docker stop` then `start` | Remains | Remains | Remains | Host files remain | **Lost** |
+| Default `docker rm` | **Lost** | Remains | Usually remains | Host files remain | Lost |
+| Recreate from image, attach same source | New layer, does not inherit old layer | **Remains** if reattached with exact name | Does not auto-reconnect old volume unless ID is specified | **Remains** if host path is preserved | New empty tmpfs |
+| Remove volume / delete host file / policy cleanup | Not applicable | **Can be lost** | **Can be lost** | **Can be lost** | No persistent data |
+| Loss of Docker host/disk without backup | Risk of loss | **Risk of loss** | **Risk of loss** | **Risk of loss** | Lost |
 
-Đây là bảng theo **hành vi mặc định** của một Docker Engine thông thường, với cùng storage còn khỏe mạnh và không có ứng dụng chủ động xóa dữ liệu. Một container hoặc tiến trình có quyền ghi vẫn có thể xóa dữ liệu trong named volume và bind mount. Vì vậy “persistent” không đồng nghĩa “immutable”.
+This table reflects the **default behavior** of a typical Docker Engine, assuming the underlying storage remains healthy and no application actively deletes data. A container or process with write permission can still delete data inside named volumes and bind mounts. Therefore, "persistent" does not mean "immutable."
 
-### 9.1. Các lệnh dọn dẹp có thể phá hủy dữ liệu
+### 9.1. Cleanup Commands That Can Destroy Data
 
-- `docker volume rm NAME` xóa volume được chỉ định nếu không còn bị sử dụng. Chỉ dùng khi đã xác nhận dữ liệu không cần.
-- `docker rm -v CONTAINER` yêu cầu xóa các anonymous volumes gắn với container. Named volumes không bị xóa chỉ vì có tham số này.
-- `docker volume prune` (và các tùy chọn theo phiên bản Docker) xóa những volume không còn được sử dụng theo phạm vi lệnh/filter; trên host chung phải **kiểm tra chính xác đối tượng sẽ bị ảnh hưởng**.
-- `docker compose down` mặc định xóa container và mạng trong project, **không tự xóa named volumes** do project định nghĩa.
-- `docker compose down -v` xóa **named volumes khai báo trong Compose** và anonymous volumes gắn với container project; external volumes không bị xóa theo cơ chế này.
-- Xóa thư mục bind mount trên host hoặc xóa/định dạng ổ đĩa chứa nó là **thao tác host**, Docker không thể tự cứu dữ liệu.
+- `docker volume rm NAME` deletes the specified volume if it is no longer in use. Only use once you confirm the data is no longer needed.
+- `docker rm -v CONTAINER` requests removal of anonymous volumes attached to the container. Named volumes are not deleted solely because of this flag.
+- `docker volume prune` (and options depending on Docker version) removes unused volumes matching the command scope/filters; on a shared host you must **verify the exact objects that will be affected**.
+- `docker compose down` by default removes containers and networks in the project, **without deleting named volumes** defined by the project.
+- `docker compose down -v` deletes **named volumes declared in Compose** and anonymous volumes attached to project containers; external volumes are not removed by this mechanism.
+- Deleting a bind-mount directory on the host or wiping/formatting the disk holding it is a **host operation**; Docker cannot recover the data on its own.
 
-**Trong production:** Không chạy lệnh `prune` hoặc `down -v` như bước “dọn dẹp thông thường” khi chưa đánh giá tên volume, backup, retention, rollback và chủ sở hữu dữ liệu.
+**In production:** Never run `prune` or `down -v` as a "routine cleanup" step without evaluating volume names, backups, retention, rollback, and data ownership.
 
-## 10. Docker Compose: biểu diễn cả bốn kiểu
+## 10. Docker Compose: Representing All Four Types
 
-Giả sử dự án có `compose.yaml` và thư mục `./storage-lab-config` đã được tạo trước:
+Suppose the project has `compose.yaml` and the `./storage-lab-config` directory has already been created:
 
 ```yaml
 services:
@@ -367,16 +367,16 @@ services:
     image: busybox:1.36
     command: ["sleep", "3600"]
     volumes:
-      # Named volume: tồn tại và dùng lại qua tên (Compose quản lý).
+      # Named volume: persists and is reused by name (Compose-managed).
       - app-data:/var/lib/app
 
-      # Anonymous volume: Docker sinh tên khi container được tạo.
+      # Anonymous volume: Docker generates a name when the container is created.
       - /scratch
 
-      # Bind mount: thư mục host, chỉ đọc trong container.
+      # Bind mount: host directory, read-only inside the container.
       - ./storage-lab-config:/config:ro
 
-    # tmpfs: dữ liệu tạm, mất khi service dừng.
+    # tmpfs: temporary data, lost when the service stops.
     tmpfs:
       - /run/cache:size=16m
 
@@ -384,7 +384,7 @@ volumes:
   app-data:
 ```
 
-Chuẩn bị và kiểm tra:
+Prepare and test:
 
 ```bash
 mkdir -p ./storage-lab-config
@@ -395,23 +395,23 @@ docker compose up -d
 docker compose exec demo sh -c 'echo persisted > /var/lib/app/value.txt'
 docker compose exec demo sh -c 'cat /config/app.conf; cat /var/lib/app/value.txt'
 
-# Xem nguồn mount thực tế của service.
+# Inspect the service's actual mount sources.
 docker compose ps -q demo
 docker inspect --format '{{json .Mounts}}' "$(docker compose ps -q demo)"
 ```
 
-**Hành vi quan trọng:**
+**Important behaviors:**
 
-- `app-data` là **tên logic** trong Compose; tên volume thực tế thường có tiền tố tên project, ví dụ `myproject_app-data`. Xem `docker volume ls` / `docker volume inspect` để xác nhận.
-- `- /scratch` là **anonymous volume**; sau `docker compose down` thường không bị xóa ngay, nhưng lần `up` kế tiếp **không tự gắn lại volume cũ** vì không có tên ổn định trong cấu hình.
-- `./storage-lab-config` là **bind mount**; file ở host còn và chỉ đọc khi nhìn từ container.
-- `/run/cache` là **tmpfs**, không phải thư mục lưu dữ liệu bền vững.
+- `app-data` is the **logical name** in Compose; the actual volume name typically has a project-name prefix, e.g., `myproject_app-data`. Check `docker volume ls` / `docker volume inspect` to confirm.
+- `- /scratch` is an **anonymous volume**; after `docker compose down` it is typically not removed immediately, yet the next `up` **does not automatically reattach the old volume** because it lacks a stable name in the configuration.
+- `./storage-lab-config` is a **bind mount**; files remain on the host and are read-only as seen from inside the container.
+- `/run/cache` is **tmpfs**, not a persistent data directory.
 
-Kết thúc bài tập Compose bằng `docker compose down` trong đúng thư mục lab. **Không dùng `docker compose down -v` chỉ để dọn bình thường** khi còn cần dữ liệu. Đối với lab riêng có thể xóa named volume sau khi xác nhận tên thực tế và dữ liệu không còn cần; anonymous volumes cũng phải được thu dọn có chủ đích theo tên đã kiểm tra.
+End the Compose exercise with `docker compose down` inside the exact lab directory. **Do not use `docker compose down -v` just for routine cleanup** when data is still needed. For a dedicated lab you can delete the named volume after confirming the actual name and that the data is no longer needed; anonymous volumes should also be cleaned up intentionally by their inspected names.
 
-### 10.1. External named volume trong Compose
+### 10.1. External Named Volume in Compose
 
-Khi nhiều Compose projects cần cùng một volume đã tạo từ trước, có thể khai báo:
+When multiple Compose projects need the same pre-created volume, you can declare:
 
 ```yaml
 services:
@@ -427,25 +427,25 @@ volumes:
     name: approved-shared-data
 ```
 
-Đây là **ví dụ mẫu**, yêu cầu volume `approved-shared-data` tồn tại trước; Compose không tự tạo một external volume không tồn tại. Tên volume này không có tiền tố project như volume tự quản lý thông thường. Khi `docker compose down -v`, external volume vẫn được bảo vệ khỏi việc xóa bởi chính lệnh down của project, nhưng **không có nghĩa không ai có thể xóa nó** bằng các thao tác quản trị trực tiếp.
+This is a **sample configuration** requiring the `approved-shared-data` volume to already exist; Compose does not automatically create a non-existent external volume. This volume name does not receive a project prefix like normal Compose-managed volumes. On `docker compose down -v`, the external volume is protected from deletion by the project's down command, **though that does not mean nobody can delete it** via direct administrative operations.
 
-## 11. Backup và restore: volume không thay thế chính sách dữ liệu
+## 11. Backup and Restore: Volumes Do Not Replace a Data Policy
 
-Named volume thường phù hợp với dữ liệu bền vững, nhưng không tự chống xóa nhầm, lỗi phần cứng, corrupt filesystem, ransomware hoặc lỗi logic của ứng dụng. Cần xác định **RPO/RTO**, tần suất backup, vị trí lưu độc lập và bài kiểm tra restore.
+Named volumes are generally suited for persistent data, but they do not protect against accidental deletion, hardware failure, filesystem corruption, ransomware, or application logic bugs. You must define **RPO/RTO**, backup frequency, independent storage locations, and restore tests.
 
-Ví dụ backup **một volume test có file văn bản**, chỉ dùng để minh họa cơ chế; không dùng `tar` trực tiếp thay thế cơ chế backup nhất quán của cơ sở dữ liệu đang ghi:
+Backup example for **a test volume with text files**, purely to illustrate the mechanism; do not use `tar` directly to replace consistent backup mechanisms for a live database:
 
 ```bash
 mkdir -p ./storage-lab-backup
 
-# Đọc named volume ở chế độ readonly và ghi archive ra thư mục host lab.
+# Read the named volume in readonly mode and write an archive to the lab host directory.
 docker run --rm \
   --mount type=volume,source=storage-lab-named,target=/data,readonly \
   --mount "type=bind,source=$(pwd)/storage-lab-backup,target=/backup" \
   busybox:1.36 tar -czf /backup/named-backup.tar.gz -C /data .
 ```
 
-Thử restore vào **một volume riêng** (không ghi đè dữ liệu gốc):
+Test restoring into a **separate volume** (without overwriting original data):
 
 ```bash
 docker volume create storage-lab-restore
@@ -459,35 +459,35 @@ docker run --rm \
   busybox:1.36 cat /data/proof.txt
 ```
 
-File `/data/proof.txt` từ bước named volume phải còn nguyên nội dung nếu bạn đã thực hiện mục 4 và chưa xóa volume nguồn. Nếu là PostgreSQL, MySQL hoặc hệ thống có nhiều tiến trình ghi, phải dùng backup logic/physical snapshot, lock/quiesce hoặc chiến lược được phần mềm hỗ trợ để bảo đảm **application-consistent backup**. Archive của một volume đang ghi liên tục có thể không thể khôi phục chính xác.
+The `/data/proof.txt` file from the named volume step should still contain its contents if you completed Section 4 and have not deleted the source volume. For PostgreSQL, MySQL, or systems with multiple writing processes, use logical backups/physical snapshots, lock/quiesce, or software-supported strategies to guarantee an **application-consistent backup**. An archive of a continuously written volume may fail to restore cleanly.
 
-Sau khi xác nhận restore bài lab:
+After confirming the lab restore:
 
 ```bash
 docker volume rm storage-lab-restore
 docker volume rm storage-lab-named
 ```
 
-Giữ file backup ở host để tự kiểm tra hoặc xóa **đúng thư mục `./storage-lab-backup` của bài tập** khi không còn cần; không xóa dữ liệu ngoài thư mục lab.
+Keep the backup file on the host for self-verification or delete **only the exercise's `./storage-lab-backup` directory** when no longer needed; do not delete data outside the lab directory.
 
-## 12. Bảo mật, quyền truy cập và giới hạn tài nguyên
+## 12. Security, Permissions, and Resource Limits
 
-### 12.1. Quyền UID/GID và filesystem
+### 12.1. UID/GID and Filesystem Permissions
 
-- Khi mount volume hoặc bind mount, quyền đọc/ghi phụ thuộc **UID/GID, mode/ACL, user namespace, SELinux/AppArmor và quyền ở filesystem nguồn**. Không thể suy rằng chạy `USER 10001` sẽ tự sở hữu mọi volume.
-- Với named volume mới, việc khởi tạo dữ liệu từ image có thể ảnh hưởng owner/mode. Khi chạy bằng user không phải root, kiểm tra quyền trên target và dùng cơ chế init/chown thích hợp **trước khi vận hành**.
-- Bind mount có thể ghi file ra host với UID/GID không trùng tài khoản người dùng; đây là nguyên nhân phổ biến gây `permission denied` trong local development.
-- Đặt `readonly` cho mount chỉ cần đọc; không cấp đặc quyền root hoặc mount Docker socket chỉ để sửa một lỗi permission chưa được chẩn đoán.
+- When mounting a volume or bind mount, read/write permissions depend on **UID/GID, mode/ACL, user namespaces, SELinux/AppArmor, and permissions on the source filesystem**. You cannot assume running `USER 10001` will automatically own every volume.
+- With a new named volume, initializing data from the image can affect owner/mode. When running as a non-root user, verify permissions on the target and use an appropriate init/chown mechanism **before operating**.
+- Bind mounts can write files to the host with a UID/GID that does not match the user's account; this is a common cause of `permission denied` in local development.
+- Set `readonly` on mounts that only need to be read; do not grant root privileges or mount the Docker socket just to work around an undiagnosed permission error.
 
-### 12.2. Bảo vệ host và dữ liệu nhạy cảm
+### 12.2. Protecting the Host and Sensitive Data
 
-- Tránh bind các đường dẫn chứa SSH key, token, database file production hoặc thư mục cấu hình quan trọng nếu không thật sự cần.
-- Với secret, ưu tiên hệ quản lý secret/Compose secrets phù hợp; chỉ dùng tmpfs khi yêu cầu lưu tạm đã được đánh giá, không coi nó là giải pháp tự động mã hóa hay không thể bị truy xuất.
-- Khi nhiều container cùng mount một named volume ở chế độ ghi, **Docker không tự đồng bộ transaction**; cơ sở dữ liệu hoặc ứng dụng phải hỗ trợ cơ chế chia sẻ dữ liệu tương ứng.
-- Dùng backup, phân quyền, mã hóa lưu trữ và chính sách retention ở cấp host/driver/storage khi dữ liệu có giá trị hoặc thuộc phạm vi tuân thủ.
-- Với tmpfs, giới hạn dung lượng mount và memory container. Dữ liệu tmpfs có thể góp phần gây OOM nếu ứng dụng ghi vượt khả năng chịu tải.
+- Avoid bind-mounting paths containing SSH keys, tokens, production database files, or critical configuration directories unless truly necessary.
+- For secrets, prefer proper secret managers/Compose secrets; only use tmpfs when temporary storage requirements have been evaluated, and never treat it as automatically encrypted or inaccessible.
+- When multiple containers mount the same named volume in write mode, **Docker does not synchronize transactions automatically**; the database or application must support the corresponding data-sharing mechanism.
+- Apply backups, access control, storage encryption, and retention policies at the host/driver/storage tier when data is valuable or subject to compliance.
+- With tmpfs, bound both the mount size and container memory. tmpfs data can contribute to OOM kills if the application writes beyond capacity.
 
-### 12.3. Quan sát mount thực tế
+### 12.3. Observing Actual Mounts
 
 ```bash
 docker inspect --format '{{json .Mounts}}' storage-lab-tmpfs
@@ -495,71 +495,71 @@ docker volume ls
 docker volume inspect storage-lab-named
 ```
 
-Những lệnh này là **mẫu xem thông tin**; chỉ có ý nghĩa khi container/volume ví dụ còn tồn tại. Trong `.Mounts`, xem `Type`, `Source`, `Destination`, `RW` và `Name` (với volume) để phân biệt mount thật, thay vì chỉ đọc đường dẫn ở trong container.
+These commands are **inspection examples**; they are only meaningful while the example container/volume still exists. In `.Mounts`, inspect `Type`, `Source`, `Destination`, `RW`, and `Name` (for volumes) to distinguish actual mounts instead of merely checking paths inside the container.
 
-## 13. Xử lý lỗi thường gặp
+## 13. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible cause | Check / Resolution |
 | --- | --- | --- |
-| File có lúc chạy rồi mất sau khi `docker rm` | File chỉ nằm ở writable layer | Kiểm tra `docker inspect .Mounts`, dùng volume/bind nếu cần persist |
-| Dữ liệu tmpfs mất sau restart | Hành vi đúng của tmpfs: mất khi stop | Dùng named volume/bind nếu cần lưu |
-| Anonymous volume vẫn chiếm ổ đĩa sau xóa container | `docker rm` không mặc định xóa volume | Xác định volume không sử dụng rồi xóa có kiểm soát |
-| Container mới không thấy dữ liệu anonymous cũ | Lần create mới gắn volume ngẫu nhiên khác | Lưu tên cũ hoặc chuyển sang named volume |
-| `--mount type=bind` báo source path không tồn tại | File/thư mục source trên Docker daemon host chưa có | Tạo/kiểm tra đường dẫn thật ở host đúng, không nhầm với host của CLI |
-| `-v /srv/config/app.conf:/app/config.json` làm đích thành thư mục | Source file `/srv/config/app.conf` chưa có và `-v` tự tạo directory trên host | Tạo file cấu hình thật trước, dùng `--mount type=bind` để fail sớm |
-| Mount làm file sẵn có trong image “biến mất” | Mount che dữ liệu image ở target | Kiểm tra mount source; với empty volume xem copy-up/volume-nocopy |
-| Named volume rỗng trên host khác | Cùng tên volume không đồng nghĩa cùng dữ liệu giữa host | Dùng backup/restore hoặc storage backend có chia sẻ/replication |
-| `permission denied` ở mounted path | UID/GID/ACL/SELinux, mount read-only | Xem `docker inspect .Mounts`, owner, mode, security policy |
-| Không ghi được tmpfs, container OOM | Vượt size hoặc memory limit | Giới hạn dung lượng, đo memory/cgroup, tránh lưu file quá lớn |
-| `docker compose down -v` làm mất database | Lệnh được dùng với tùy chọn xóa volumes | Chỉ dùng khi được phép và backup đã kiểm tra; kiểm tra chính xác project |
-| Backup tar đọc được nhưng database không restore được | Snapshot không nhất quán lúc DB đang ghi | Dùng công cụ backup của DB, transaction/checkpoint/quiesce phù hợp |
-| Bind mount chạy trên máy A nhưng lỗi trên máy B | Host path/permission khác hoặc Docker context trỏ đến daemon khác | Kiểm tra source trên host chạy daemon, mapping và quyền |
+| File exists while running, then lost after `docker rm` | File was only in the writable layer | Check `docker inspect .Mounts`, use volume/bind if persistence is needed |
+| tmpfs data lost after restart | Expected tmpfs behavior: cleared on stop | Use named volume/bind if retention is needed |
+| Anonymous volume still uses disk after container removal | `docker rm` does not delete volumes by default | Identify unused volume and remove in a controlled way |
+| New container cannot see old anonymous data | New create attached a different random volume | Save the old name or switch to a named volume |
+| `--mount type=bind` reports source path does not exist | Source file/directory on the Docker daemon host does not exist | Create/verify actual path on the right host, do not confuse with CLI host |
+| `-v /srv/config/app.conf:/app/config.json` turns target into a directory | Source file `/srv/config/app.conf` was missing and `-v` created a directory on host | Create the real config file first, use `--mount type=bind` to fail fast |
+| Mount makes existing image file "disappear" | Mount obscured image data at the target | Check mount source; for empty volumes check copy-up/volume-nocopy |
+| Named volume is empty on another host | Same volume name does not mean same data across hosts | Use backup/restore or a shared/replicated storage backend |
+| `permission denied` on mounted path | UID/GID/ACL/SELinux, read-only mount | Check `docker inspect .Mounts`, owner, mode, security policy |
+| Cannot write to tmpfs, container OOM | Exceeded tmpfs size or memory limit | Bound size, measure memory/cgroup, avoid storing large files |
+| `docker compose down -v` wiped the database | Command ran with volume-removal option | Use only when authorized and backups are verified; check exact project |
+| tar backup is readable, but database cannot restore | Inconsistent snapshot taken while DB was writing | Use DB's backup tools and proper transaction/checkpoint/quiesce |
+| Bind mount works on machine A, fails on machine B | Different host path/permissions or Docker context points to another daemon | Check source on daemon host, mapping, and permissions |
 
-## 14. Sơ đồ lựa chọn và câu hỏi tự đánh giá
+## 14. Selection Flowchart and Self-Assessment Questions
 
 ```mermaid
 flowchart TD
-    Q["Bạn muốn lưu loại dữ liệu nào?"] --> A{"Có cần giữ sau khi container bị xóa?"}
-    A -->|"Không"| B{"Dữ liệu cần nằm trên filesystem bộ nhớ tạm?"}
-    B -->|"Có"| T["tmpfs<br/>giới hạn memory/size"]
-    B -->|"Không"| W["Writable layer hoặc anonymous volume<br/>đánh giá vòng đời/dọn dẹp"]
-    A -->|"Có"| C{"Host cần trực tiếp xem/sửa file theo path?"}
-    C -->|"Có"| H["Bind mount<br/>kiểm soát path và quyền"]
-    C -->|"Không"| V["Named volume<br/>gắn lại theo tên, có backup/restore"]
-    V --> D["Xác minh backup, host failure và quyền truy cập"]
+    Q["What type of data do you want to store?"] --> A{"Must it survive container removal?"}
+    A -->|"No"| B{"Does data belong in a temporary memory filesystem?"}
+    B -->|"Yes"| T["tmpfs<br/>bound memory/size"]
+    B -->|"No"| W["Writable layer or anonymous volume<br/>evaluate lifecycle/cleanup"]
+    A -->|"Yes"| C{"Does the host need direct path access to view/edit files?"}
+    C -->|"Yes"| H["Bind mount<br/>control path and permissions"]
+    C -->|"No"| V["Named volume<br/>reattach by name, with backup/restore"]
+    V --> D["Verify backups, host failure handling, and permissions"]
     H --> D
 ```
 
-### Bài tập vận dụng
+### Hands-On Exercises
 
-1. Tạo named volume `storage-lab-named`, ghi file bằng container A, xóa A, rồi đọc lại bằng container B. Giải thích vì sao dữ liệu còn.
-2. Tạo anonymous volume bằng `-v /scratch`, xem tên thực qua `docker inspect`, xóa container **không có -v** và gắn lại theo ID/tên đã lưu.
-3. Dùng bind mount chia sẻ thư mục `./storage-lab-bind`, xác nhận file tạo trong container hiện diện ở host; thử thêm tùy chọn `readonly`.
-4. Dùng tmpfs ở `/run/work`, ghi file bằng `docker exec`, stop/start **cùng container** và xác minh file không còn.
-5. Khai báo bốn loại trong một Compose project thử nghiệm; giải thích sự khác nhau giữa `docker compose down` và `docker compose down -v` đối với named/anonymous volumes.
-6. Thử backup và restore **named volume test** sang volume mới; ghi chú vì sao cách tar đơn giản không tương đương backup nhất quán cho database đang hoạt động.
+1. Create named volume `storage-lab-named`, write a file with container A, remove A, then read it back with container B. Explain why the data remains.
+2. Create an anonymous volume with `-v /scratch`, view its actual name via `docker inspect`, remove the container **without `-v`**, and reattach using the saved ID/name.
+3. Use a bind mount to share `./storage-lab-bind`, verify that a file created inside the container appears on the host; try adding the `readonly` option.
+4. Use tmpfs at `/run/work`, write a file via `docker exec`, stop/start **the same container**, and verify the file is gone.
+5. Declare all four types in a test Compose project; explain the difference between `docker compose down` and `docker compose down -v` for named and anonymous volumes.
+6. Test backing up and restoring a **test named volume** to a new volume; note why a simple tar is not equivalent to a consistent backup for an active database.
 
-### Câu hỏi suy luận
+### Review Questions
 
-1. Named volume và anonymous volume khác nhau chủ yếu ở dữ liệu lưu ở đâu, hay ở **cách đặt tên và sử dụng lại**?
-2. Vì sao `-v /data` không phải bind mount của host path `/data`?
-3. `docker run --rm` tác động ra sao đến anonymous volume mới và named volume đã chỉ định?
-4. Vì sao ghi file vào writable layer rồi restart cùng container vẫn thấy file, nhưng recreate container mới lại mất?
-5. Khi chạy Docker context remote, đường dẫn host của bind mount được tính từ máy nào?
-6. Vì sao gắn bind mount rỗng vào thư mục có file trong image có thể làm ứng dụng báo thiếu config, còn empty volume có thể được Docker copy-up?
-7. Named volume có cần backup không? Nếu host bị hỏng hoặc volume bị xóa nhầm, Docker có tự phục hồi dữ liệu không?
-8. Vì sao không nên dùng tmpfs để lưu file upload hoặc transaction logs cần khôi phục?
-9. `docker compose down -v` khác `docker compose down` như thế nào? External volumes có bị xóa bởi Compose down không?
-10. Khi một container dùng `USER 10001` không ghi được volume, bạn cần kiểm tra những gì trước khi chuyển container sang root?
+1. Do named volumes and anonymous volumes differ mainly in where data is stored, or in **naming and reusability**?
+2. Why is `-v /data` not a bind mount of the host path `/data`?
+3. How does `docker run --rm` affect a newly created anonymous volume versus a specified named volume?
+4. Why does writing a file to the writable layer and restarting the same container still show the file, whereas recreating a new container loses it?
+5. When using a remote Docker context, from which machine is a bind mount's host path resolved?
+6. Why can mounting an empty bind mount onto an image directory containing files cause an application to report missing configs, whereas an empty volume may be copied up by Docker?
+7. Does a named volume need backups? If the host fails or the volume is accidentally deleted, does Docker automatically recover the data?
+8. Why should you not use tmpfs to store user uploads or transaction logs that need recovery?
+9. How does `docker compose down -v` differ from `docker compose down`? Are external volumes deleted by Compose down?
+10. When a container running as `USER 10001` cannot write to a volume, what should you check before switching the container to root?
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Storage overview](https://docs.docker.com/engine/storage/): writable layer, volumes, bind mounts và tmpfs.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): named/anonymous volumes, copy-up, volume-nocopy, vòng đời và quản lý.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): path trên Docker daemon host, read-only, quyền và sự khác nhau giữa `-v` và `--mount`.
-- [Docker Docs — tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): dữ liệu tạm, memory limit, swap và tùy chọn size/mode.
+- [Docker Docs — Storage overview](https://docs.docker.com/engine/storage/): writable layer, volumes, bind mounts, and tmpfs.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): named/anonymous volumes, copy-up, volume-nocopy, lifecycle, and management.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): paths on the Docker daemon host, read-only, permissions, and differences between `-v` and `--mount`.
+- [Docker Docs — tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): temporary data, memory limits, swap, and size/mode options.
 - [Docker CLI — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--mount`, `--volume`, `--tmpfs`, `--rm`.
-- [Docker CLI — docker container rm](https://docs.docker.com/reference/cli/docker/container/rm/): xóa container và xử lý anonymous volumes bằng `-v`.
-- [Docker Compose — Volumes](https://docs.docker.com/reference/compose-file/volumes/): top-level named/external volumes và chia sẻ qua services.
-- [Docker Compose — Services](https://docs.docker.com/reference/compose-file/services/): `volumes`, `tmpfs` và mount configuration.
-- [Docker CLI — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/): mặc định giữ volume và tác động của `-v`.
+- [Docker CLI — docker container rm](https://docs.docker.com/reference/cli/docker/container/rm/): removing containers and handling anonymous volumes with `-v`.
+- [Docker Compose — Volumes](https://docs.docker.com/reference/compose-file/volumes/): top-level named/external volumes and sharing across services.
+- [Docker Compose — Services](https://docs.docker.com/reference/compose-file/services/): `volumes`, `tmpfs`, and mount configuration.
+- [Docker CLI — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/): keeping volumes by default and the impact of `-v`.

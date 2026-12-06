@@ -1,17 +1,17 @@
-# Khai báo configs và cấp cho từng service cần đọc
+# Declaring Configs and Granting Them to Each Service That Needs to Read Them
 
-Một ứng dụng nhiều container thường có các tệp cấu hình như quy tắc xử lý request, tính năng đang bật, ngưỡng retry hoặc lịch chạy worker. Không phải service nào cũng cần cùng một tệp: `api` cần cấu hình HTTP, `worker` cần cấu hình hàng đợi, còn một số thiết lập chung được dùng bởi cả hai. Docker Compose có cơ chế **`configs`** để khai báo các nguồn cấu hình và gắn đúng tệp vào từng service cần đọc.
+A multi-container application typically has configuration files such as request handling rules, enabled features, retry thresholds, or worker schedules. Not every service needs the same file: `api` needs HTTP settings, `worker` needs queue settings, and some shared settings are used by both. Docker Compose provides the **`configs`** mechanism to declare configuration sources and attach the right files to each service that needs to read them.
 
-Điểm quan trọng nhất của bài: **khai báo `configs:` ở cấp cao nhất không tự cấp cấu hình cho mọi container**. Service phải liệt kê config trong `services.<service>.configs`. Cấu hình được cấp sẽ xuất hiện dưới dạng tệp bên trong container, thường được mount chỉ đọc. Đây là một cách phân phối cấu hình **không nhạy cảm**, tách khỏi image, nhưng không thay cho hệ thống lưu secrets, quyền truy cập Docker daemon hay sao lưu dữ liệu.
+The most important point of this lesson: **declaring `configs:` at the top level does not automatically grant configuration to every container**. A service must list the config under `services.<service>.configs`. A granted config appears as a file inside the container, usually mounted read-only. This is a way to distribute **non-sensitive** configuration separated from the image, though it does not replace a secrets store, Docker daemon access controls, or data backups.
 
-Bài thuộc chương **Configs và secrets** của module **DEVOPS_DOCKER_COMPOSE**. Sau khi học, bạn có thể đọc và viết cấu hình Compose có `configs`, chỉ cấp tệp cần thiết cho mỗi service, kiểm tra mount thực tế, phân biệt configs với environment, volumes và secrets, và xử lý việc thay đổi cấu hình khi xây dựng stack phát triển/kiểm thử tích hợp có network, healthcheck, phụ thuộc và dữ liệu bền vững.
+This lesson belongs to the **Configs and secrets** chapter of the **DEVOPS_DOCKER_COMPOSE** module. After studying it, you will be able to read and write Compose configurations with `configs`, grant only the required files to each service, verify actual mounts, distinguish configs from environment variables, volumes, and secrets, and handle configuration changes when building reproducible development/integration testing stacks with networks, healthchecks, dependencies, and persistent data.
 
-## 1. Vì sao dùng `configs` thay vì đóng gói tệp vào image?
+## 1. Why Use `configs` Instead of Baking Files into the Image?
 
-Giả sử cùng một image ứng dụng được dùng cho dev và integration test. Nếu Dockerfile `COPY` trực tiếp mọi cấu hình vào image, thay một ngưỡng retry có thể buộc build lại image, và image dễ mang các giá trị đặc thù của môi trường. Khi khai báo `configs`, image giữ nguyên, còn Compose cấp tệp cấu hình phù hợp tại lúc tạo container.
+Suppose the same application image is used for dev and integration tests. If the Dockerfile uses `COPY` to bake every config into the image, changing a retry threshold can force an image rebuild, and the image easily becomes coupled to environment-specific values. When `configs` are declared, the image stays unchanged, and Compose supplies the appropriate configuration files at container creation time.
 
 ```text
-     File cấu hình trên host / nền tảng triển khai
+     Config files on host / deployment platform
                 │                   │
                 ▼                   ▼
        configs: common_cfg    configs: api_cfg
@@ -21,25 +21,25 @@ Giả sử cùng một image ứng dụng được dùng cho dev và integration
            service api        service worker
          common + api_cfg     common + worker_cfg
                 │                   │
-                └── network nội bộ ─┘
+                └── internal network ┘
 ```
 
-Trong hình, `api` và `worker` dùng chung `common_cfg` nhưng chỉ nhận tệp riêng của mình. Việc chúng cùng network không tự cho phép container này đọc filesystem của container kia.
+In the diagram, `api` and `worker` share `common_cfg` while each receives only its own specific file. Being on the same network does not allow one container to read the other's filesystem.
 
-| Cách cấp cấu hình | Dạng dữ liệu bên trong container | Phù hợp nhất |
+| Delivery Method | Data Form Inside Container | Best Suited For |
 | --- | --- | --- |
-| Dockerfile `COPY config ...` | Tệp nằm trong layer image | Cấu hình cố định, là một phần của artifact ứng dụng. |
-| `environment` / `env_file` | Biến môi trường của tiến trình | Giá trị ngắn như cổng, feature flag hoặc URL; tránh bí mật trong env. |
-| Compose `configs` | Tệp cấu hình được cấp cho service | Tệp văn bản/JSON/YAML/INI không nhạy cảm, cần tách khỏi image và giới hạn theo service. |
-| Bind mount `volumes:` | Tệp hoặc thư mục host gắn vào container | Phát triển/hot reload hoặc dữ liệu host quản lý; có thể read-write tùy cấu hình. |
-| Compose `secrets` | Tệp secret được cấp cho service | Password, token, certificate key; vẫn cần bảo vệ nguồn và quyền trên host. |
-| Named volume | Không gian lưu dữ liệu do Docker quản lý | Database, uploads, dữ liệu có trạng thái cần giữ qua recreate. |
+| Dockerfile `COPY config ...` | File inside an image layer | Fixed configuration that is part of the application artifact. |
+| `environment` / `env_file` | Process environment variables | Short values such as ports, feature flags, or URLs; avoid secrets in env. |
+| Compose `configs` | Config file granted to a service | Non-sensitive text/JSON/YAML/INI files separated from the image and scoped per service. |
+| Bind mount `volumes:` | Host file or directory mounted into container | Development/hot reload or host-managed data; can be read-write depending on settings. |
+| Compose `secrets` | Secret file granted to a service | Passwords, tokens, certificate keys; still requires protecting host sources and permissions. |
+| Named volume | Docker-managed data storage | Databases, uploads, stateful data that must survive container recreation. |
 
-`configs` và `secrets` có cú pháp cấp tệp khá giống nhau, nhưng **phải phân loại nội dung trước khi chọn**: config là dữ liệu cấu hình không bí mật; secret là thông tin nhạy cảm cần biện pháp bảo vệ riêng. Một tệp có nội dung như `DB_PASSWORD=...` không trở nên an toàn chỉ vì được gọi là config.
+`configs` and `secrets` have very similar file-granting syntax, but **you must classify the content before choosing**: configs are non-secret configuration data; secrets are sensitive information requiring dedicated protection measures. A file containing `DB_PASSWORD=...` does not become safe merely by calling it a config.
 
-## 2. Hai vị trí của `configs` trong Compose
+## 2. Two Places for `configs` in Compose
 
-Compose dùng cùng từ khóa `configs` ở **hai cấp khác nhau**, với ý nghĩa khác nhau:
+Compose uses the same `configs` keyword at **two different levels**, with distinct meanings:
 
 ```yaml
 services:
@@ -47,22 +47,22 @@ services:
     image: alpine:3.20
     command: ["sh", "-c", "sleep 3600"]
     configs:
-      - api_settings             # CẤP config cho service api
+      - api_settings             # GRANTS config to service api
 
 configs:
-  api_settings:                 # KHAI BÁO nguồn config
+  api_settings:                 # DECLARES config source
     file: ./config/api.conf
 ```
 
-Đọc từ dưới lên:
+Reading bottom-up:
 
-1. `configs.api_settings.file` ở cấp cao nhất chọn tệp nguồn `./config/api.conf` từ máy có Compose project. Tệp đó phải tồn tại khi Compose cần triển khai nguồn cấu hình.
-2. `services.api.configs` đưa config `api_settings` vào **container của service `api`**.
-3. Nếu có service `worker` nhưng không liệt kê `api_settings`, worker **không nhận mount config này** chỉ vì config đã tồn tại ở cấp cao nhất.
+1. `configs.api_settings.file` at the top level selects the source file `./config/api.conf` from the machine holding the Compose project. That file must exist when Compose needs to deploy the configuration source.
+2. `services.api.configs` injects the `api_settings` config into **the container of service `api`**.
+3. If there is a `worker` service that does not list `api_settings`, worker **does not receive this config mount** just because the config exists at the top level.
 
-Nếu service tham chiếu một config chưa khai báo hoặc không tồn tại trên nền tảng, việc tạo stack sẽ không hợp lệ hoặc thất bại. Nếu chỉ khai báo top-level config nhưng không có service nào dùng, không được suy rằng các container vẫn sẽ có tệp đó.
+If a service references a config that is undeclared or missing on the platform, stack creation will be invalid or fail. If a top-level config is declared without any service using it, do not assume containers will still receive that file.
 
-### Cú pháp ngắn: tên config đồng thời xác định đích mặc định
+### Short Syntax: Config Name Also Determines Default Destination
 
 ```yaml
 services:
@@ -77,9 +77,9 @@ configs:
     file: ./config/api.conf
 ```
 
-Với container Linux theo Compose Specification, cú pháp ngắn thường mount config dưới `/api_settings`. Trên Windows containers, vị trí mặc định có quy tắc khác. Vì ứng dụng thực tế thường đòi một đường dẫn rõ ràng như `/etc/app/config.yaml`, dạng dài sau đây dễ kiểm soát hơn.
+For Linux containers under the Compose Specification, short syntax typically mounts the config at `/api_settings`. On Windows containers, the default location follows different rules. Because real applications usually expect a specific path like `/etc/app/config.yaml`, the following long syntax is easier to control.
 
-### Cú pháp dài: chỉ rõ `source` và `target`
+### Long Syntax: Explicitly Specifying `source` and `target`
 
 ```yaml
 services:
@@ -95,18 +95,18 @@ configs:
     file: ./config/api.conf
 ```
 
-- `source` là **tên config logic** đã khai báo ở top-level, không phải đường dẫn host.
-- `target` là **đường dẫn tệp trong container**, nơi ứng dụng có thể đọc bằng filesystem API.
-- `file` là **đường dẫn nguồn** bên phía máy/nền tảng triển khai; đừng nhầm với `target`.
-- Tệp được cấp theo cơ chế config là **read-only theo thiết kế**. Đừng để ứng dụng cố ghi sửa config này ngay trong container; nên thay nguồn và có quy trình áp dụng thay đổi thích hợp.
+- `source` is the **logical config name** declared at the top level, not a host path.
+- `target` is the **file path inside the container** where the application can read it via filesystem APIs.
+- `file` is the **source path** on the deployment machine/platform; do not confuse it with `target`.
+- Files granted via the config mechanism are **read-only by design**. Do not let the application try to modify this config from inside the container; change the source and follow a proper rollout process instead.
 
-Có thể đặt `target` khác nhau cho cùng một config ở các service khác nhau nếu mỗi ứng dụng kỳ vọng đường dẫn riêng. Chọn đường dẫn có tên rõ ràng, không chồng lên file quan trọng đã có trong image nếu chưa xác minh hậu quả của mount.
+You can set different `target` paths for the same config across different services if each application expects its own path. Choose clear target names and avoid shadowing important files already present in the image without verifying the impact of the mount.
 
-## 3. Phòng lab: hai service nhận ba tệp cấu hình theo nguyên tắc tối thiểu
+## 3. Lab: Two Services Receiving Three Configuration Files Under Least Privilege
 
-Lab này dùng Alpine, không cần Dockerfile, registry riêng hoặc thông tin bí mật. Mỗi service chạy nền để ta `exec` vào kiểm tra. Các tệp `.conf` chỉ chứa dữ liệu mẫu công khai, không phải mật khẩu.
+This lab uses Alpine and requires no Dockerfile, private registry, or secret data. Each service stays running in the background so we can `exec` in and inspect. The `.conf` files contain only public sample data, not passwords.
 
-Tạo một thư mục mới với cấu trúc:
+Create a new directory with this structure:
 
 ```text
 configs-grants-lab/
@@ -117,34 +117,34 @@ configs-grants-lab/
     └── worker.conf
 ```
 
-Đừng dùng một thư mục chứa dữ liệu thật vì một số lệnh trong các bài lab Docker khác có thể thay đổi/xóa tài nguyên ngoài ý muốn. Phần thực hành ở đây chỉ dùng project riêng và không publish cổng host.
+Do not use a directory containing real data, since commands in other Docker labs might alter or remove resources unexpectedly. This exercise uses an isolated project and publishes no host ports.
 
-### Bước 1 — Tạo ba tệp nguồn
+### Step 1 — Create Three Source Files
 
-Nội dung `config/common.conf`:
+Contents of `config/common.conf`:
 
 ```ini
 APP_ENV=integration
 RETRY_LIMIT=3
 ```
 
-Nội dung `config/api.conf`:
+Contents of `config/api.conf`:
 
 ```ini
 HTTP_PORT=8080
 API_FEATURE=enabled
 ```
 
-Nội dung `config/worker.conf`:
+Contents of `config/worker.conf`:
 
 ```ini
 WORKER_CONCURRENCY=2
 QUEUE_NAME=jobs
 ```
 
-Cả ba là **tệp thường** trên máy đang chứa project; đây không phải biến môi trường được Compose tự đọc để đặt vào container. Ứng dụng phải **tự đọc tệp được mount** hoặc được chỉ đường dẫn qua một biến env. Trong lab, ta dùng `cat` để xem nội dung; không tự động `source` các tệp `.conf` như shell script vì cấu hình thực tế có thể không phải cú pháp shell và file từ nguồn không tin cậy.
+All three are **regular files** on the machine hosting the project; these are not environment variables automatically read by Compose into the container. Applications must **read the mounted file themselves** or be pointed to its path via an env variable. In this lab, we use `cat` to inspect contents; do not blindly `source` `.conf` files as shell scripts, since real configs may not be valid shell syntax and files from untrusted sources can execute arbitrary code.
 
-### Bước 2 — Viết `compose.yaml`
+### Step 2 — Write `compose.yaml`
 
 ```yaml
 services:
@@ -185,17 +185,17 @@ configs:
     file: ./config/worker.conf
 ```
 
-Lưu ý:
+Notes:
 
-- `api` được cấp `common_cfg` và `api_cfg`; **không** được cấp `worker_cfg`.
-- `worker` được cấp `common_cfg` và `worker_cfg`; **không** được cấp `api_cfg`.
-- Cả hai đều có target `/tmp/common.conf` nhưng đây là **hai filesystem/container khác nhau**, không phải một file chung có thể sửa từ container.
-- Tên file `/tmp/*.conf` được dùng để dễ kiểm tra trên Alpine; trong một ứng dụng thật, có thể đổi sang đường dẫn mà ứng dụng hỗ trợ, ví dụ `/etc/myapp/config.yaml`.
-- Healthcheck chỉ xác nhận tệp có thể được đọc bằng quyền của lệnh kiểm tra; nó **không xác nhận cú pháp và ngữ nghĩa cấu hình hợp lệ**. Một ứng dụng thật nên bổ sung bước parse/validate config.
+- `api` is granted `common_cfg` and `api_cfg`; it is **not** granted `worker_cfg`.
+- `worker` is granted `common_cfg` and `worker_cfg`; it is **not** granted `api_cfg`.
+- Both have target `/tmp/common.conf`, yet these are **two separate container filesystems**, not a single shared file writable from inside a container.
+- `/tmp/*.conf` paths are chosen for easy inspection on Alpine; in a real application, use a path the app supports, such as `/etc/myapp/config.yaml`.
+- The healthcheck only verifies that the files are readable under the check command's privileges; it **does not validate configuration syntax or semantics**. A real application should add a parse/validation step.
 
-### Bước 3 — Kiểm tra mô hình hiệu lực
+### Step 3 — Validate the Effective Model
 
-Từ thư mục `configs-grants-lab`, chạy:
+From the `configs-grants-lab` directory, run:
 
 ```bash
 docker context show
@@ -204,29 +204,29 @@ docker compose -p configs-grants-lab -f compose.yaml config --quiet
 docker compose -p configs-grants-lab -f compose.yaml config
 ```
 
-Ở output, hãy tìm `services.api.configs` và `services.worker.configs`. Kết quả mong đợi là mỗi service nhận **hai** config với `source` và `target` như trong ví dụ. Phần `configs:` cấp cao nhất có **ba** nguồn file; không phải cả ba đều được cấp cho mỗi service.
+In the output, locate `services.api.configs` and `services.worker.configs`. The expected result is that each service receives **two** configs with `source` and `target` as defined. The top-level `configs:` section has **three** file sources; not all three are granted to every service.
 
-`docker compose config --quiet` có thể giúp phát hiện lỗi cú pháp hoặc tham chiếu config không hợp lệ, nhưng **không chứng minh rằng Docker daemon có thể mount tệp và ứng dụng đọc được**. Muốn kiểm chứng runtime phải dựng service và thử đọc trong container.
+`docker compose config --quiet` helps catch syntax errors or invalid config references, but it **does not prove the Docker daemon can mount the file or that the application can read it**. Runtime verification requires starting the services and reading from inside the containers.
 
-### Bước 4 — Dựng service và xem trạng thái
+### Step 4 — Start the Services and Check Status
 
 ```bash
 docker compose -p configs-grants-lab -f compose.yaml up -d
 docker compose -p configs-grants-lab -f compose.yaml ps
 ```
 
-Với Docker Compose V2 và Docker Engine tương thích, hai service có thể khởi động và đạt trạng thái healthy sau một vài chu kỳ healthcheck. Nếu gặp lỗi, kiểm tra `docker compose ... ps -a` và `docker compose ... logs`. Docker có thể phải pull image Alpine nếu chưa có trong cache.
+With Docker Compose V2 and a compatible Docker Engine, both services should start and become healthy after a few healthcheck intervals. If errors occur, inspect `docker compose ... ps -a` and `docker compose ... logs`. Docker may need to pull the Alpine image if not already cached.
 
-### Bước 5 — Đọc đúng các config đã cấp
+### Step 5 — Read Only the Granted Configs
 
-Trong service `api`:
+In the `api` service:
 
 ```bash
 docker compose -p configs-grants-lab -f compose.yaml exec -T api \
   sh -c 'cat /tmp/common.conf /tmp/api.conf; if test -e /tmp/worker.conf; then echo "UNEXPECTED: worker config mounted"; else echo "worker config not mounted"; fi'
 ```
 
-Kỳ vọng thấy:
+Expected output:
 
 ```text
 APP_ENV=integration
@@ -236,14 +236,14 @@ API_FEATURE=enabled
 worker config not mounted
 ```
 
-Trong service `worker`:
+In the `worker` service:
 
 ```bash
 docker compose -p configs-grants-lab -f compose.yaml exec -T worker \
   sh -c 'cat /tmp/common.conf /tmp/worker.conf; if test -e /tmp/api.conf; then echo "UNEXPECTED: api config mounted"; else echo "api config not mounted"; fi'
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
 APP_ENV=integration
@@ -253,36 +253,36 @@ QUEUE_NAME=jobs
 api config not mounted
 ```
 
-Kết quả chứng minh phạm vi **mount config theo service**: service không được khai báo config thì không thấy tệp tại target đó. Đây là cơ chế phân phối file và giảm quyền truy cập ở mức thiết kế Compose; **không phải ranh giới bảo mật tuyệt đối** đối với người có quyền Docker daemon hoặc quyền đọc nguồn file trên host.
+These results demonstrate **per-service config mount scoping**: a service without a config declared does not see the file at that target. This is a file distribution and privilege-reduction mechanism at the Compose design level; it is **not an absolute security boundary** against someone with Docker daemon privileges or host file read access.
 
-### Bước 6 — Đọc metadata để xác minh đường dẫn mount
+### Step 6 — Inspect Metadata to Verify Mount Paths
 
 ```bash
 docker compose -p configs-grants-lab -f compose.yaml ps -q api
 docker compose -p configs-grants-lab -f compose.yaml ps -q worker
 ```
 
-Lấy container ID trả về và thay vào lệnh sau:
+Take the returned container IDs and substitute them into:
 
 ```bash
 docker inspect CONTAINER_ID --format '{{json .Mounts}}'
 ```
 
-Trong output của mỗi container, tìm các mount có `Destination` tương ứng `/tmp/common.conf` và tệp riêng. Với triển khai **Docker Compose local và file-backed configs**, tệp config có thể được hiện thực thông qua bind mount; kiểu trong `docker inspect` có thể được báo là `bind`. Điều này **không biến khai báo `configs` thành `volumes` về mặt ý định và phạm vi cấp tệp**, nhưng cho thấy bản chất của cơ chế hiện thực trên nền tảng này.
+In each container's output, find the mounts with `Destination` matching `/tmp/common.conf` and the service-specific file. In **local Docker Compose with file-backed configs**, config files may be implemented via bind mounts; the type reported in `docker inspect` may appear as `bind`. This **does not turn a `configs` declaration into `volumes` in terms of intent and grant scope**, though it shows the underlying implementation mechanism on this platform.
 
-`CONTAINER_ID` là placeholder phải thay bằng ID thật. Không dán nguyên văn vào shell. Đừng sử dụng lệnh inspect này để suy ra volume dữ liệu đã được backup hoặc config đã được mã hóa: inspect chỉ cho biết Docker đã tạo mount ra sao.
+`CONTAINER_ID` is a placeholder that must be replaced with an actual ID. Do not paste it literally into your shell. Do not use this inspect output to assume data volumes are backed up or configs are encrypted: `inspect` only shows how Docker created the mounts.
 
-### Bước 7 — Dọn lab
+### Step 7 — Clean Up the Lab
 
 ```bash
 docker compose -p configs-grants-lab -f compose.yaml down
 ```
 
-Compose dừng/xóa container và network của project; các tệp `config/common.conf`, `config/api.conf`, `config/worker.conf` vẫn là **tệp trên host** và không bị `down` xóa. Bài lab không có named volume; khi làm việc trong stack thật, tránh `down --volumes` nếu database/ứng dụng cần giữ dữ liệu.
+Compose stops and removes the project's containers and networks; `config/common.conf`, `config/api.conf`, and `config/worker.conf` remain **files on the host** and are not removed by `down`. This lab has no named volumes; in real stacks, avoid `down --volumes` if databases or applications need to retain data.
 
-## 4. Kiểm soát phạm vi: top-level config không đồng nghĩa quyền đọc của service
+## 4. Scope Control: Top-Level Config Does Not Mean Service Read Access
 
-Xét cấu hình ngắn:
+Consider this short configuration:
 
 ```yaml
 services:
@@ -301,7 +301,7 @@ configs:
     file: ./config/public.conf
 ```
 
-Trong mô hình này, `api` được cấp `public_settings`; `worker` không có `configs:` nên không được cấp mount. Khi chỉ cần thêm config cho `worker`, sửa **cấu hình cấp quyền của worker**:
+In this model, `api` is granted `public_settings`; `worker` has no `configs:` section so it receives no mount. When you only need to add the config to `worker`, edit **worker's grant configuration**:
 
 ```yaml
 services:
@@ -310,29 +310,29 @@ services:
       - public_settings
 ```
 
-Đoạn sau chỉ minh họa **phần khai báo bổ sung** trong Compose, không phải một file độc lập đủ để chạy nếu thiếu khai báo service/image và nguồn config. Cần xác minh output `docker compose config` sau khi hợp nhất các tệp Compose.
+The snippet above only illustrates the **additional declaration** in Compose, not a standalone runnable file missing service/image and config source declarations. Verify `docker compose config` output after merging Compose files.
 
-Phạm vi cấp tệp nên bám nguyên tắc **least privilege**: service chỉ có những config cần dùng. Tuy nhiên, service được cấp config có thể đọc nội dung theo quyền filesystem bên trong container; một process có quyền thích hợp trong container đó có thể đọc toàn bộ file. Không nên dựa vào config mount để phân quyền giữa hai tiến trình **cùng container**.
+File grant scope should follow the **least privilege** principle: a service receives only the configs it needs. However, a granted service can read the contents according to filesystem permissions inside the container; a process with suitable privileges inside that container can read the entire file. Do not rely on config mounts to isolate access between two processes **within the same container**.
 
-### Không nhầm mạng với quyền đọc config
+### Do Not Confuse Network Access with Config Read Access
 
-Hai service cùng network có thể kết nối qua tên service và cổng nội bộ, nhưng không mặc nhiên có mount hoặc quyền đọc file của nhau. Ngược lại, một service được cấp file config không cần publish `ports` để đọc file đó. Tài nguyên mạng và filesystem là hai lớp độc lập:
+Two services on the same network can connect via service names and internal ports, yet do not automatically share mounts or file read permissions. Conversely, a service granted a config file does not need to publish `ports` to read that file. Network resources and filesystem mounts are two independent layers:
 
-| Thuộc tính | Điều khiển | Không điều khiển |
+| Attribute | Controls | Does Not Control |
 | --- | --- | --- |
-| `services.api.networks` | Network mà API tham gia | File configs có được cấp hay không |
-| `services.api.ports` | Cổng được publish ra host | Quyền đọc config nội bộ |
-| `services.api.configs` | Config nào được mount vào API | Khả năng network route tới database |
-| `services.api.secrets` | Secret nào được cấp cho API | Quyền đọc config khác chưa cấp |
-| `volumes` | Mount nguồn dữ liệu với vòng đời tương ứng | Mặc định phân loại dữ liệu thành secret an toàn |
+| `services.api.networks` | Networks that API joins | Whether config files are granted |
+| `services.api.ports` | Ports published to the host | Internal config read permissions |
+| `services.api.configs` | Which configs are mounted into API | Network routing to the database |
+| `services.api.secrets` | Which secrets are granted to API | Read access to other ungranted configs |
+| `volumes` | Mounts data sources with their respective lifecycles | Automatically classifying data as a secure secret |
 
-Nếu một tệp cấu hình chỉ cần cho `worker`, không nên cấp cho `api` chỉ vì “hai service cùng một project”. Giảm mount thừa giúp giảm phạm vi ảnh hưởng khi ứng dụng có lỗi hoặc bị xâm nhập, dù vẫn cần quyền host/daemon và chính sách vận hành chặt chẽ.
+If a configuration file is only needed by `worker`, do not grant it to `api` simply because "both services belong to the same project." Reducing unnecessary mounts limits the blast radius if an application has bugs or is compromised, though strict host/daemon permissions and operational policies remain necessary.
 
-## 5. Khi cần thay đổi đường dẫn, quyền truy cập và dạng nguồn config
+## 5. Changing Paths, Access Permissions, and Config Source Types
 
-### Đường dẫn nguồn `file` được giải quyết ở phía Compose
+### `file` Source Paths Are Resolved on the Compose Side
 
-Với:
+Given:
 
 ```yaml
 configs:
@@ -340,13 +340,13 @@ configs:
     file: ./config/api.conf
 ```
 
-`./config/api.conf` là đường dẫn **tệp nguồn** theo ngữ cảnh Compose; trong dự án dùng nhiều `-f`, đường dẫn tương đối thường được giải quyết theo thư mục cơ sở của tệp Compose đầu tiên hoặc `--project-directory` nếu được chỉ định. Nếu CI chạy từ workspace khác hoặc dùng Docker context khác, phải xác minh file nguồn thực sự tồn tại và có thể được nền tảng sử dụng.
+`./config/api.conf` is the **source file** path in the Compose context; in projects using multiple `-f` flags, relative paths are normally resolved from the base directory of the first Compose file or `--project-directory` if specified. If CI runs from a different workspace or uses a remote Docker context, verify that the source file actually exists and is accessible to the platform.
 
-Một lỗi thường gặp là container có đường dẫn `/tmp/api.conf` trong Compose file nhưng file `./config/api.conf` trên máy không tồn tại: cú pháp YAML có thể hợp lệ, nhưng quá trình tạo container sẽ thất bại. Tạo đúng tệp nguồn hoặc sửa `file:`, **không** thay target bên trong container để chữa lỗi đường dẫn host.
+A common mistake is having `/tmp/api.conf` in the Compose file when `./config/api.conf` does not exist on the machine: YAML syntax may be valid, yet container creation will fail. Create the actual source file or fix `file:`, **do not** change the container's `target` to work around a host path mistake.
 
-### `uid`, `gid`, `mode` trong cú pháp dài
+### `uid`, `gid`, and `mode` in Long Syntax
 
-Compose Specification cho phép các trường truy cập trong dạng dài, ví dụ:
+The Compose Specification allows access fields in long syntax, for example:
 
 ```yaml
 services:
@@ -365,13 +365,13 @@ configs:
     file: ./config/api.conf
 ```
 
-Tuy nhiên, **đừng giả định các thuộc tính này được thực thi giống nhau trên mọi nền tảng**. Với Docker Compose local dùng config nguồn từ `file:`, tài liệu Docker nêu `uid`, `gid` và `mode` không được thực thi đầy đủ theo khai báo vì cơ chế bind mount không hỗ trợ remapping quyền sở hữu theo cách config store chuyên dụng. Hãy kiểm tra UID/GID/mode thực tế **bên trong container** bằng công cụ phù hợp trước khi phụ thuộc vào chúng. Giá trị `mode` trong spec không nên được xem là thay thế cho bảo vệ quyền tệp nguồn trên host.
+However, **do not assume these attributes are enforced identically across all platforms**. With local Docker Compose using `file:` configs, Docker documentation notes that `uid`, `gid`, and `mode` are not fully enforced as declared because bind mounts do not support ownership remapping the way a dedicated config store does. Check actual UID/GID/mode **inside the container** using appropriate tools before depending on them. Specifying `mode` should not be treated as a substitute for protecting source file permissions on the host.
 
-Tệp config có thể mặc định khả dụng cho tiến trình trong container dưới quyền đọc thông thường; nó không phải nơi phù hợp để đặt mật khẩu chỉ vì bạn ghi `mode: 0400`. Nếu app chạy non-root, kiểm tra quyền đọc file, quyền truy cập thư mục đích và filesystem backend.
+Config files may be readable by processes in the container under standard read permissions by default; they are not an appropriate place to put passwords just because you wrote `mode: 0400`. If the app runs non-root, verify file read permissions, parent directory traversal permissions, and filesystem backend behavior.
 
-### Dạng nguồn `external`
+### `external` Source Form
 
-Ngoài file source, một cấu hình có thể tham chiếu **config đã tồn tại trên nền tảng triển khai**:
+Besides file sources, a configuration can reference an **existing config on the deployment platform**:
 
 ```yaml
 services:
@@ -388,18 +388,18 @@ configs:
     name: organization-policy-v3
 ```
 
-`external: true` có nghĩa Compose **không tạo config từ file này**; nền tảng phải có đối tượng config `organization-policy-v3` trước khi deploy. Nếu không có, quá trình triển khai sẽ thất bại. **Hỗ trợ external configs phụ thuộc backend/đích triển khai**: ví dụ Docker Swarm có cơ chế quản lý config objects, trong khi Docker Compose local với file-based configs có cơ chế triển khai khác. Đừng lấy ví dụ này làm lệnh chắc chắn chạy trên một standalone daemon không hỗ trợ external config store.
+`external: true` means Compose **does not create the config from a file**; the platform must already have the `organization-policy-v3` config object before deployment. If absent, deployment fails. **Support for external configs depends on the deployment backend/target**: for example, Docker Swarm manages config objects, whereas local Docker Compose with file-based configs behaves differently. Do not treat this example as a command guaranteed to work on a standalone daemon without an external config store.
 
-External config có chủ sở hữu/vòng đời ngoài Compose project hiện tại; cần quy định ai được tạo, cập nhật và xóa nó. Trong hệ thống lưu config bất biến, thay nội dung thường cần **tạo phiên bản config mới**, cập nhật tham chiếu rồi redeploy thay vì ghi đè đối tượng đang dùng.
+An external config has an owner and lifecycle outside the current Compose project; define who is allowed to create, update, and delete it. In systems with immutable config objects, updating content typically requires **creating a new config version**, updating references, and redeploying rather than overwriting the active object in place.
 
-## 6. Thay đổi config đã cấp: reload, restart hay recreate?
+## 6. Changing Granted Configs: Reload, Restart, or Recreate?
 
-Có hai loại thay đổi cần phân biệt:
+Two kinds of changes must be distinguished:
 
-1. **Thay nội dung tệp nguồn:** đối với file-backed config trong Docker Compose local, tệp có thể được bind mount, nên có thể thấy thay đổi nội dung khi file nguồn được sửa *tại chỗ*. Tuy nhiên, hành vi khi công cụ editor thay thế file bằng inode mới, cách đồng bộ giữa Docker Desktop/daemon từ xa và khả năng reload của ứng dụng có thể khác nhau. Đừng dựa vào việc thay file trên host tự động cập nhật mọi tiến trình đang chạy.
-2. **Thay danh sách config được cấp hoặc `target`:** đây là thay đổi **định nghĩa container**. `docker compose restart` chỉ restart container hiện có; nó không bổ sung mount mới hay đổi target. Cần dùng `docker compose up -d` để Compose áp dụng cấu hình mới, có thể recreate service; dùng `--force-recreate` nếu cần chắc chắn tạo mới.
+1. **Changing source file content:** for file-backed configs in local Docker Compose, the file may be bind-mounted, so content edits *in place* may become visible. However, behavior when editors replace files via a new inode, synchronization across Docker Desktop/remote daemons, and application reload support all vary. Do not rely on host file edits automatically updating running processes.
+2. **Changing the granted config list or `target`:** this changes the **container definition**. `docker compose restart` only restarts the existing container; it does not add new mounts or change targets. You must run `docker compose up -d` so Compose applies the new definition and recreates the service as needed; use `--force-recreate` if you need to guarantee recreation.
 
-Ví dụ sau khi sửa file `config/api.conf` trong lab:
+Example after editing `config/api.conf` in the lab:
 
 ```bash
 docker compose -p configs-grants-lab -f compose.yaml config --quiet
@@ -407,21 +407,21 @@ docker compose -p configs-grants-lab -f compose.yaml up -d --force-recreate --no
 docker compose -p configs-grants-lab -f compose.yaml exec -T api cat /tmp/api.conf
 ```
 
-Chỉ chạy đoạn này nếu lab còn hoạt động hoặc sau khi dựng lại. `--no-deps` cố gắng giới hạn thao tác vào service `api`; trong lab nó không có dependency. Với stack production, đừng bỏ qua phụ thuộc khi cần cập nhật service có liên quan.
+Run this snippet only while the lab is active or after bringing it back up. `--no-deps` limits the operation to the `api` service; in the lab it has no dependencies. In production stacks, do not bypass dependencies when related services also need updates.
 
-Nếu ứng dụng cần nạp lại cấu hình, phải dùng cơ chế thích hợp của ứng dụng: gửi tín hiệu reload, reload endpoint hoặc tạo lại container. **Recreate không tự chứng minh ứng dụng đã parse đúng file mới**; kiểm tra log, healthcheck hoặc hành vi thật sau khi áp dụng.
+If the application needs to reload its configuration, use the application's proper mechanism: send a reload signal, call a reload endpoint, or recreate the container. **Recreation alone does not prove the application parsed the new file properly**; check logs, healthchecks, or actual behavior after applying.
 
-### Các điểm cần xem trước khi đổi config
+### Things to Check Before Changing Configs
 
-- **Giá trị nhạy cảm:** nếu tệp đã chứa token/password, phải chuyển sang secrets/secret store, không tiếp tục phân phối như config công khai.
-- **Tính nhất quán:** thay nhiều file riêng lẻ có thể tạo khoảng thời gian các service đọc các phiên bản không tương thích. Nên version hóa cấu hình, kiểm thử rồi cập nhật có kế hoạch.
-- **Rolling update:** Docker Compose local không tự triển khai cơ chế rolling/zero-downtime cho mọi ứng dụng. Recreate có thể ngắt kết nối; chuẩn bị retry và khả năng rollback.
-- **Dữ liệu:** đổi tệp config không phải lý do xóa named volume. Nếu config thay database schema hoặc thư mục lưu dữ liệu, cần kế hoạch migration và backup riêng.
-- **Nguồn quyền truy cập:** người có quyền sửa file config trên host có thể làm thay đổi hành vi container được mount file đó; cần kiểm soát Git review và filesystem permissions.
+- **Sensitive values:** if a file already contains tokens or passwords, move them to secrets/a secret store instead of continuing to distribute them as open configs.
+- **Consistency:** changing multiple files independently can create a window where services read incompatible versions. Version configurations, test them, and roll out changes in a planned order.
+- **Rolling updates:** local Docker Compose does not automatically provide rolling/zero-downtime updates for every app. Recreation can drop connections; prepare retries and rollback capability.
+- **Data:** changing a config file is not a reason to delete a named volume. If a config changes database schemas or data directories, plan migrations and backups separately.
+- **Source access permissions:** anyone able to edit a host config file can alter the behavior of containers mounting it; enforce Git reviews and filesystem permissions.
 
-## 7. Phân biệt `configs` với `secrets`, `environment` và `volumes`
+## 7. Distinguishing `configs` from `secrets`, `environment`, and `volumes`
 
-Trong stack Compose, các cơ chế có thể cùng tồn tại:
+In a Compose stack, these mechanisms can coexist:
 
 ```yaml
 services:
@@ -451,37 +451,37 @@ volumes:
   api_data:
 ```
 
-Đoạn cấu hình này **minh họa sự khác nhau**, không phải lab tiếp theo: nếu muốn chạy phải tạo nguồn config và tệp secret, đảm bảo ứng dụng đọc đúng các đường dẫn. Các lớp có vai trò riêng:
+This configuration **illustrates the differences**, not a follow-up lab: running it would require creating the config source and secret file, and ensuring the app reads those paths. Each layer has a distinct role:
 
-| Cơ chế | Đích sử dụng | Lưu ý |
+| Mechanism | Intended Use | Notes |
 | --- | --- | --- |
-| `environment.CONFIG_PATH` | Chuỗi chỉ ra vị trí config | Không tự mount hay tạo tệp config. |
-| `configs.api_cfg` | File cấu hình không nhạy cảm | Chỉ cấp cho service đã liệt kê; ứng dụng cần tự đọc file. |
-| `secrets.db_password` | Tệp chứa mật khẩu do service được cấp | Tránh in nội dung qua `cat`/log; bảo vệ file nguồn, quyền và secret store. |
-| `volumes.api_data` | Dữ liệu ghi bền vững của ứng dụng | Tồn tại qua recreate/down thông thường; cần backup. |
+| `environment.CONFIG_PATH` | String pointing to the config location | Does not mount or create the config file itself. |
+| `configs.api_cfg` | Non-sensitive configuration file | Granted only to listed services; app must read the file. |
+| `secrets.db_password` | File containing a password for granted services | Avoid printing contents via `cat`/logs; protect source file, permissions, and secret store. |
+| `volumes.api_data` | Persistent application write data | Survives recreation and normal `down`; requires backups. |
 
-Một secret được cấp trong Compose thường có đường dẫn mặc định kiểu `/run/secrets/<secret_name>` trên Linux hoặc target được cấu hình, nhưng cách bảo mật **khác nhau giữa Docker Compose local và nền tảng orchestration**. Không nên cho rằng secret file trên host đã được mã hóa bởi Docker chỉ vì dùng khóa `secrets`. Với môi trường production, áp dụng chính sách quản lý bí mật phù hợp và quyền cấp theo từng service.
+A granted secret in Compose typically defaults to `/run/secrets/<secret_name>` on Linux or a configured target, yet security guarantees **differ between local Docker Compose and orchestration platforms**. Do not assume a host secret file is encrypted by Docker simply because `secrets` is used. For production environments, apply proper secrets management policies and per-service grants.
 
-Nếu config của ứng dụng là file YAML dài, việc biến mọi dòng thành environment sẽ làm review khó hơn. Nếu ứng dụng chỉ cần `LOG_LEVEL`, `DATABASE_HOST` và vài giá trị đơn giản, environment có thể thuận tiện hơn một file config riêng. Chọn theo nhu cầu của chương trình, nhưng không trộn secrets nhạy cảm vào configs không bảo vệ.
+If an application's configuration is a long YAML file, converting every line into environment variables makes reviews harder. If an application only needs `LOG_LEVEL`, `DATABASE_HOST`, and a few simple values, environment variables can be more convenient than a separate config file. Choose according to program requirements, without mixing sensitive secrets into unprotected configs.
 
-## 8. Tích hợp vào stack nhiều service, network và healthcheck
+## 8. Integrating into a Multi-Service Stack with Networks and Healthchecks
 
-Configs chỉ là lớp **cấp nội dung file**, không điều phối kết nối tới service khác. Ví dụ `api` nhận `/tmp/api.conf` với `DB_HOST=db` bên trong, nhưng việc đọc được file không bảo đảm tên `db` phân giải được, PostgreSQL đã chạy hoặc mật khẩu chính xác.
+Configs are solely the **file content delivery** layer; they do not orchestrate connections to other services. For example, `api` receives `/tmp/api.conf` with `DB_HOST=db` inside, yet being able to read the file does not guarantee `db` resolves, PostgreSQL is running, or the password is correct.
 
-Khi xây một stack hoàn chỉnh, kiểm tra theo thứ tự:
+When building a complete stack, check in order:
 
-1. **Nguồn config có tồn tại không?** Đúng `file`, đúng thư mục cơ sở, tên logic không trùng hoặc thiếu.
-2. **Service được cấp đúng config không?** Xem `services.<service>.configs` trong output `docker compose config`.
-3. **Container thấy file ở đâu?** Dùng `exec`/`inspect` để xác nhận `target` và quyền đọc trong đúng container.
-4. **Ứng dụng có parse và sử dụng file không?** Kiểm tra startup log, validation, healthcheck; không đồng nhất “file tồn tại” với “cấu hình đã được áp dụng”.
-5. **Network và phụ thuộc có đúng không?** Dùng service name/port nội bộ, kiểm tra `depends_on` và healthcheck, không nhầm lỗi ứng dụng chưa ready thành lỗi mount.
-6. **Dữ liệu và secrets có tách riêng không?** File config không nên ghi đè named volume, password không nên chứa trong config công khai.
+1. **Does the config source exist?** Correct `file`, correct base directory, no duplicate or missing logical names.
+2. **Is the right config granted to the service?** Inspect `services.<service>.configs` in `docker compose config` output.
+3. **Where does the container see the file?** Use `exec`/`inspect` to confirm `target` and read permissions in the right container.
+4. **Does the application parse and use the file?** Check startup logs, validation, and healthchecks; do not equate "file exists" with "config applied."
+5. **Are networks and dependencies right?** Use service names/internal ports, verify `depends_on` and healthchecks, and do not mistake an unready app for a mount error.
+6. **Are data and secrets separated?** Config files should not overwrite named volumes, and passwords should not be stored in public configs.
 
-Trong CI, lệnh `docker compose config --quiet` có thể dùng để bắt lỗi cấu hình sớm; nhưng việc mount, quyền đọc và ứng dụng khởi động chỉ được xác nhận sau `up` và smoke test. Mỗi job chạy trên daemon riêng hoặc project name riêng cần tự tạo các file config nguồn cần thiết: chúng **không được build vào image chỉ vì đã có top-level configs**.
+In CI, `docker compose config --quiet` catches configuration errors early; however, actual mounting, read permissions, and application startup can only be confirmed after `up` and smoke tests. Each job running on its own daemon or project name must provide the required source config files: they are **not built into the image simply because top-level configs exist**.
 
-### Cấu hình theo môi trường và tính tái tạo
+### Per-Environment Configuration and Reproducibility
 
-Một dự án có thể có `config/dev.conf` và `config/integration.conf`, sau đó chọn file thông qua nhiều Compose files hoặc một biến nội suy. Ví dụ:
+A project can have `config/dev.conf` and `config/integration.conf`, then select the file via multiple Compose files or an interpolated variable. For example:
 
 ```yaml
 configs:
@@ -489,51 +489,51 @@ configs:
     file: "./config/${APP_ENV:-dev}.conf"
 ```
 
-Đây là ví dụ chỉ minh họa **phần top-level**. Cần chắc chắn biến `APP_ENV` đã được kiểm soát, tệp đích tồn tại và service cấp config `api_cfg`. Không dùng một giá trị biến không được kiểm soát để trỏ file config vào đường dẫn tùy ý chứa dữ liệu nhạy cảm. Khi review CI, xem `docker compose config` để biết đường dẫn file cuối cùng.
+This snippet illustrates **only the top-level section**. Ensure `APP_ENV` is controlled, the target file exists, and the service grants `api_cfg`. Do not allow an uncontrolled variable value to point a config file at an arbitrary path containing sensitive data. During CI review, inspect `docker compose config` to see the resolved file path.
 
-Với config file source, việc định phiên bản nội dung bằng Git, checksum hoặc quy trình release giúp tái tạo môi trường tốt hơn việc sửa tay file trực tiếp trên một server. Cần tránh commit thông tin bí mật cùng những file cấu hình công khai này.
+For file-based config sources, versioning content in Git, using checksums, or managing via release pipelines makes environments far more reproducible than manually editing files on a server. Avoid committing secret information alongside these public configuration files.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and Diagnostics
 
-| Biểu hiện | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Container không thấy `/tmp/api.conf` | Service chưa có `configs:`, source/target sai hoặc đã dùng project khác | Xem `docker compose config`, `ps` và đúng `services.api.configs`; inspect mount. |
-| File khai báo top-level nhưng service không đọc được | Top-level chỉ định nghĩa nguồn, chưa cấp cho service | Thêm config ở `services.<name>.configs` cho đúng service. |
-| `config not found` / undefined config | Tên `source` sai hoặc chưa khai báo top-level | So khớp tên logic và output `docker compose config --quiet`. |
-| Lỗi mount vì source không tồn tại | `file: ./config/...` trỏ nhầm đường dẫn hoặc CI không có file | Xác nhận path cơ sở và file trên host/runner đúng context. |
-| `Permission denied` khi app đọc config | UID/GID/mode thực tế của file mount không cho phép đọc | Kiểm tra quyền nguồn và quyền trong container; đừng dựa duy nhất vào `uid/gid/mode` khai báo. |
-| Ứng dụng báo config invalid dù tệp tồn tại | YAML/JSON/INI sai, đường dẫn app đọc khác, key không được hỗ trợ | Validate định dạng và kiểm tra log ứng dụng. |
-| Sửa file config trên host nhưng app giữ giá trị cũ | App cache config hoặc file mount chưa cập nhật như mong đợi | Kiểm tra file thực trong container; reload app hoặc recreate theo kế hoạch. |
-| Sau `restart` vẫn thiếu config mới được thêm vào YAML | Restart không thêm mount vào container hiện có | Dùng `docker compose up -d`, nếu cần `--force-recreate` để tạo mới. |
-| `external config does not exist` | Dùng `external: true` nhưng đối tượng config chưa có hoặc backend không hỗ trợ | Kiểm tra đích triển khai và chủ sở hữu config; không trộn tùy tiện local Compose/Swarm. |
-| Config được cấp cho service không cần | Copy-paste `configs` từ service khác | Rà soát least privilege và xóa grant thừa. |
-| Password xuất hiện trong config hoặc log | Nhầm configs với secrets hoặc in file để debug | Phân loại lại dữ liệu, thu hồi secret đã lộ, chuyển sang secret store phù hợp. |
-| Local chạy được nhưng CI báo không tìm thấy config | Tệp host không có trong checkout, path khác, bind mount/daemon từ xa | Bảo đảm source file được cấp trong CI và kiểm tra đường dẫn hiệu lực. |
+| Container cannot see `/tmp/api.conf` | Service missing `configs:`, wrong source/target, or wrong project | Check `docker compose config`, `ps`, and `services.api.configs`; inspect mounts. |
+| File declared at top level but service cannot read it | Top level only defines source, not granted to service | Add the config under `services.<name>.configs` for the right service. |
+| `config not found` / undefined config | Typo in `source` name or missing top-level declaration | Match logical names against `docker compose config --quiet` output. |
+| Mount error because source does not exist | `file: ./config/...` points to wrong path or missing in CI | Verify base path and host/runner file in the right context. |
+| `Permission denied` when app reads config | Effective UID/GID/mode on mounted file disallows reading | Check source and in-container permissions; do not rely solely on declared `uid/gid/mode`. |
+| App reports invalid config even though file exists | Invalid YAML/JSON/INI, app reads a different path, unsupported key | Validate format and check application logs. |
+| Edited config file on host but app keeps old values | App caches config or mount did not update as expected | Inspect actual file in container; reload app or recreate as planned. |
+| After `restart`, newly added config in YAML is still missing | Restart does not add mounts to existing containers | Run `docker compose up -d`, using `--force-recreate` if needed. |
+| `external config does not exist` | `external: true` used but config object absent or unsupported by backend | Check deployment target and config owner; do not mix local Compose/Swarm carelessly. |
+| Config granted to a service that does not need it | Copy-pasted `configs` from another service | Review least privilege and remove unnecessary grants. |
+| Password appears in config or logs | Confused configs with secrets or printed file for debugging | Reclassify data, revoke exposed secret, move to a proper secret store. |
+| Works locally but CI reports config not found | Host file missing from checkout, different path, bind mount/remote daemon | Ensure source file is provisioned in CI and check effective path. |
 
-Đừng khắc phục lỗi config bằng cách mở cổng công khai, cấp `privileged` hoặc xóa volume. Những thao tác đó không sửa quyền cấp file đúng service và có thể làm tăng rủi ro bảo mật hoặc mất dữ liệu.
+Never fix config errors by opening public ports, granting `privileged`, or deleting volumes. Those actions do not fix per-service file grants and can increase security risks or cause data loss.
 
-## 10. Checklist triển khai và câu hỏi tự kiểm tra
+## 10. Implementation Checklist and Self-Test Questions
 
-- [ ] Đã phân loại file: **config không nhạy cảm** hay **secret** cần bảo vệ.
-- [ ] Mỗi config được khai báo ở top-level `configs` với nguồn phù hợp.
-- [ ] Mỗi service chỉ liệt kê những configs nó thực sự cần trong `services.<name>.configs`.
-- [ ] Biết phân biệt `source` (tên config logic), `file` (đường dẫn nguồn) và `target` (đường dẫn trong container).
-- [ ] Hiểu cú pháp ngắn và dài, đồng thời chọn target tường minh khi ứng dụng cần đường dẫn ổn định.
-- [ ] Kiểm tra tồn tại của file nguồn và quyền đọc trên môi trường Docker thực.
-- [ ] Không mặc định `uid/gid/mode` được thực thi với file-backed configs của Docker Compose local.
-- [ ] Dùng `docker compose config` để xác minh grant và `exec`/`inspect` để kiểm tra file mount thực tế.
-- [ ] Biết cần recreate khi thay danh sách configs hoặc target; cập nhật nội dung file có thể cần reload ứng dụng riêng.
-- [ ] Không nhầm configs với runtime environment, named volumes hoặc secrets.
-- [ ] Bảo vệ dữ liệu bền vững và không dùng `down --volumes` chỉ để cập nhật config.
+- [ ] Classified files: **non-sensitive config** vs. **secret** requiring protection.
+- [ ] Each config declared in top-level `configs` with an appropriate source.
+- [ ] Each service lists only the configs it actually needs in `services.<name>.configs`.
+- [ ] Understand the difference between `source` (logical config name), `file` (source path), and `target` (path inside container).
+- [ ] Understand short and long syntax, and choose explicit targets when the application needs a stable path.
+- [ ] Verified source file existence and read permissions in the actual Docker environment.
+- [ ] Do not assume `uid/gid/mode` are enforced on local Docker Compose file-backed configs.
+- [ ] Use `docker compose config` to verify grants and `exec`/`inspect` to inspect actual file mounts.
+- [ ] Know that changing the config list or target requires recreation; updating file content may require a separate application reload.
+- [ ] Do not confuse configs with runtime environment, named volumes, or secrets.
+- [ ] Protect persistent data and never run `down --volumes` just to update a config.
 
-**Câu hỏi 1:** Tệp Compose khai báo `configs.api_cfg.file` nhưng không service nào có `configs: [api_cfg]`. Container `api` có tự nhận file không? **Không.** Top-level chỉ khai báo nguồn, service phải được cấp rõ ràng.
+**Question 1:** A Compose file declares `configs.api_cfg.file`, yet no service has `configs: [api_cfg]`. Does the `api` container receive the file automatically? **No.** Top-level only declares the source; the service must be explicitly granted it.
 
-**Câu hỏi 2:** Trong lab, vì sao `worker` không nhìn thấy `/tmp/api.conf` dù `api` và `worker` thuộc cùng project? **Vì `worker` không được cấp `api_cfg`.** Network/project chung không đồng nghĩa dùng chung toàn bộ mount.
+**Question 2:** In the lab, why can't `worker` see `/tmp/api.conf` even though `api` and `worker` belong to the same project? **Because `worker` was not granted `api_cfg`.** A shared network or project does not imply shared mounts.
 
-**Câu hỏi 3:** `source: api_cfg` trong `services.api.configs` có trỏ tới `./config/api.conf` trên host không? **Gián tiếp có, qua định nghĩa top-level `configs.api_cfg.file`.** `source` là tên logic, `file` mới là đường dẫn thực trên host.
+**Question 3:** Does `source: api_cfg` in `services.api.configs` point directly to `./config/api.conf` on the host? **Indirectly yes, via the top-level `configs.api_cfg.file` definition.** `source` is the logical name; `file` is the actual host path.
 
-**Câu hỏi 4:** Bạn thêm `worker_cfg` vào service `api` trong Compose file rồi chỉ chạy `docker compose restart api`. Mount mới có xuất hiện không? **Không nên kỳ vọng.** Restart giữ cấu hình container cũ; cần `docker compose up -d` để áp dụng và recreate khi cần.
+**Question 4:** You add `worker_cfg` to the `api` service in the Compose file and only run `docker compose restart api`. Will the new mount appear? **Do not expect it to.** Restart preserves the old container configuration; you need `docker compose up -d` to apply changes and recreate as needed.
 
-**Câu hỏi 5:** Có nên để private API token trong `configs` rồi bảo vệ bằng `mode: 0400`? **Không.** Config file không phải cơ chế quản lý secrets; quyền của file-backed configs local có giới hạn và không thay bảo vệ nguồn. Dùng `secrets`/secret store phù hợp.
+**Question 5:** Should you put a private API token inside `configs` and protect it with `mode: 0400`? **No.** Config files are not a secrets management mechanism; permissions on local file-backed configs are limited and do not replace source protection. Use `secrets` or an appropriate secret store.
 
-**Kết luận:** Với Docker Compose, quy tắc cơ bản là **khai báo nguồn ở top-level `configs`, rồi cấp tệp có chọn lọc trong `services.<name>.configs`**. Cú pháp dài giúp định rõ đường dẫn ứng dụng đọc; công cụ `config` và `inspect` giúp kiểm chứng thiết kế và mount thực. Tách file config khỏi image tạo thuận lợi cho phát triển/kiểm thử tái tạo, nhưng cần quản lý nguồn, quyền đọc, phiên bản và vòng đời cập nhật như một phần của quy trình vận hành nhiều container.
+**Conclusion:** In Docker Compose, the fundamental rule is to **declare sources at top-level `configs`, then selectively grant files under `services.<name>.configs`**. Long syntax clearly defines the path the application reads; `config` and `inspect` verify both design and actual mounts. Separating config files from images enables reproducible development and testing, provided you manage sources, read permissions, versions, and update lifecycles as part of multi-container operations.

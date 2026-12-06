@@ -1,61 +1,61 @@
-# Đọc `results` khi `register` được dùng với vòng lặp trong Ansible
+# Reading `results` When `register` Is Used with Loops in Ansible
 
-Một playbook Ansible thường phải kiểm tra trạng thái của nhiều dịch vụ, nhiều thư mục hoặc nhiều địa chỉ trước khi quyết định bước cấu hình tiếp theo. Ta có thể dùng `loop` để chạy cùng một task trên từng phần tử và dùng `register` để lưu kết quả. Tuy nhiên, kết quả của **một task có vòng lặp** có cấu trúc khác với kết quả của task chỉ chạy một lần.
+An Ansible playbook often has to check the status of multiple services, directories, or addresses before deciding the next configuration step. You can use `loop` to run the same task over each item and use `register` to store the outcome. However, the result of **a looped task** has a different structure from the result of a task that runs only once.
 
-Điểm cốt lõi là: **`register` kết hợp `loop` tạo biến chứa danh sách `results`**, trong đó mỗi phần tử là kết quả của **một lượt lặp**. Muốn đọc `stdout`, `rc`, `changed`, `failed` hoặc `skipped` cho từng phần tử, cần đi vào danh sách này thay vì chỉ truy cập một trường ở cấp ngoài.
+The key point is: **`register` combined with `loop` creates a variable containing a `results` list**, where each element is the result of **one loop iteration**. To read `stdout`, `rc`, `changed`, `failed`, or `skipped` for each item, you must traverse this list instead of accessing a single top-level field.
 
-Trong chương *Điều kiện và vòng lặp*, hiểu cấu trúc kết quả giúp bạn áp dụng `when`, kiểm tra lệnh trả về, lọc các mục thành công/thất bại, tạo báo cáo và quyết định thay đổi trên nhiều máy có thể kiểm soát được.
+In the *Conditionals and Loops* chapter, understanding this result structure helps you apply `when`, inspect command exit codes, filter succeeded/failed entries, build reports, and make controlled changes across multiple machines.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `register` khi không có `loop` và khi có `loop`.
-- Đọc cấu trúc `registered_var.results` và tìm kết quả tương ứng với từng phần tử ban đầu.
-- Phân biệt trạng thái tổng hợp `changed`/`failed`/`skipped` với trạng thái từng lượt lặp.
-- Sử dụng `when`, `default`, `is skipped`, `selectattr`, `rejectattr` và `map` để xử lý kết quả an toàn.
-- Hiểu tác động của `loop_control.loop_var`, `loop_control.label`, `until`, `ignore_errors` và dữ liệu `register` trên từng host.
-- Thực hành đọc, lọc và kiểm chứng kết quả vòng lặp trên `localhost` mà không thay đổi hệ thống.
+- Distinguish `register` without `loop` from `register` with `loop`.
+- Read the `registered_var.results` structure and locate the result corresponding to each original element.
+- Distinguish aggregate `changed`/`failed`/`skipped` statuses from per-iteration statuses.
+- Use `when`, `default`, `is skipped`, `selectattr`, `rejectattr`, and `map` to process results safely.
+- Understand the impact of `loop_control.loop_var`, `loop_control.label`, `until`, `ignore_errors`, and per-host `register` data.
+- Practice reading, filtering, and verifying loop results on `localhost` without modifying the system.
 
-## 1. Ôn lại `loop` và `register`
+## 1. Reviewing `loop` and `register`
 
-**`loop`** đưa từng phần tử của một danh sách vào một task. Theo mặc định, phần tử hiện tại được truy cập qua biến `item`:
+**`loop`** passes each element of a list into a task. By default, the current element is accessed via the `item` variable:
 
 ```yaml
-- name: In tung ten dich vu
+- name: Print each service name
   ansible.builtin.debug:
-    msg: "Dich vu: {{ item }}"
+    msg: "Service: {{ item }}"
   loop:
     - nginx
     - ssh
     - cron
 ```
 
-Task trên được lặp ba lần và tạo ba thông báo.
+The task above iterates three times and emits three messages.
 
-**`register`** lưu kết quả một task vào biến để các task tiếp theo có thể tham chiếu:
+**`register`** saves a task's result into a variable so subsequent tasks can reference it:
 
 ```yaml
-- name: Lay ten tai khoan hien tai
+- name: Get current account name
   ansible.builtin.command: id -un
   register: account_check
   changed_when: false
 
-- name: Hien thi stdout cua task don
+- name: Display stdout of single task
   ansible.builtin.debug:
     msg: "{{ account_check.stdout }}"
 ```
 
-Với task không có vòng lặp, biến `account_check` thường là một dictionary chứa trực tiếp các trường `stdout`, `rc`, `stderr`, `changed`... (tùy module). Vì vậy `account_check.stdout` có ý nghĩa.
+For a non-looped task, `account_check` is typically a dictionary containing fields such as `stdout`, `rc`, `stderr`, and `changed` directly at the top level (depending on the module). Thus `account_check.stdout` is valid.
 
-Khi thêm `loop`, một task tạo **nhiều kết quả**. Không nên suy luận rằng biến đăng ký có một `stdout` đại diện cho mọi lần chạy.
+When `loop` is added, one task produces **multiple results**. Do not assume the registered variable has a single `stdout` representing every iteration.
 
-## 2. Cấu trúc `results` khi `register` đi cùng `loop`
+## 2. The `results` Structure When `register` Accompanies `loop`
 
-Xét ví dụ chỉ đọc trên hệ điều hành POSIX:
+Consider a read-only example on a POSIX operating system:
 
 ```yaml
-- name: In tung gia tri qua lenh printf
+- name: Print each value via printf command
   ansible.builtin.command:
     argv:
       - printf
@@ -68,7 +68,7 @@ Xét ví dụ chỉ đọc trên hệ điều hành POSIX:
   changed_when: false
 ```
 
-Ansible chạy lệnh `printf` hai lần, rồi lưu một cấu trúc có dạng khái quát:
+Ansible runs `printf` twice, then stores a structure with this general shape:
 
 ```yaml
 echo_batch:
@@ -82,151 +82,151 @@ echo_batch:
       stderr: ""
       changed: false
       failed: false
-      # ... có thể có cmd, stdout_lines, delta...
+      # ... may also include cmd, stdout_lines, delta...
     - item: beta
       rc: 0
       stdout: beta
       stderr: ""
       changed: false
       failed: false
-      # ... có thể có cmd, stdout_lines, delta...
+      # ... may also include cmd, stdout_lines, delta...
 ```
 
-Đây là **sơ đồ minh họa**, không phải bản ghi byte-for-byte của Ansible. Các trường được trả về phụ thuộc module, tình huống, phiên bản và cấu hình callback; không phải lần chạy nào cũng có mọi khóa trong bảng minh họa.
+This is a **conceptual diagram**, not a byte-for-byte Ansible transcript. Returned fields depend on the module, situation, version, and callback configuration; not every run contains every key shown in the illustration.
 
 ```text
 echo_batch
   |
-  +-- changed / failed / skipped      <- trạng thái tổng hợp của task
+  +-- changed / failed / skipped      <- aggregate task status
   |
-  +-- results                         <- DANH SÁCH kết quả từng lượt
+  +-- results                         <- LIST of per-iteration results
        |
        +-- [0] { item: alpha, stdout: alpha, rc: 0, ... }
        |
        +-- [1] { item: beta,  stdout: beta,  rc: 0, ... }
 ```
 
-| Đường dẫn | Kiểu dữ liệu | Ý nghĩa |
+| Path | Data Type | Meaning |
 | --- | --- | --- |
-| `echo_batch` | Dictionary | Kết quả tổng hợp của task có vòng lặp. |
-| `echo_batch.results` | List | Danh sách các kết quả của từng lượt lặp. |
-| `echo_batch.results[0]` | Dictionary | Kết quả của lượt lặp đầu tiên. |
-| `echo_batch.results[0].item` | String trong ví dụ | Giá trị đầu vào `alpha` của lượt lặp đầu tiên. |
-| `echo_batch.results[0].stdout` | String | Chuỗi đầu ra của lệnh `printf`. |
-| `echo_batch.results[0].rc` | Integer | Mã trả về của lệnh, thông thường `0` khi thành công. |
-| `echo_batch.changed` | Boolean | Trạng thái thay đổi **tổng hợp** của task. |
+| `echo_batch` | Dictionary | Aggregate result of the looped task. |
+| `echo_batch.results` | List | List of results from each loop iteration. |
+| `echo_batch.results[0]` | Dictionary | Result of the first loop iteration. |
+| `echo_batch.results[0].item` | String in this example | Input value `alpha` of the first iteration. |
+| `echo_batch.results[0].stdout` | String | Output string from `printf`. |
+| `echo_batch.results[0].rc` | Integer | Command return code, normally `0` on success. |
+| `echo_batch.changed` | Boolean | **Aggregate** changed status of the task. |
 
-### 2.1. Cách đọc đúng và cách đọc sai
+### 2.1. Right and Wrong Ways to Read It
 
 ```yaml
-- name: In stdout cua muc dau tien
+- name: Print stdout of the first item
   ansible.builtin.debug:
     msg: "{{ echo_batch.results[0].stdout }}"
 ```
 
-Hoặc, để xử lý tất cả phần tử, lặp lại trên `results`:
+Or, to process all items, loop over `results`:
 
 ```yaml
-- name: In tat ca ket qua theo tung muc
+- name: Print all results per item
   ansible.builtin.debug:
     msg: "Input={{ item.item }}; output={{ item.stdout }}; rc={{ item.rc }}"
   loop: "{{ echo_batch.results }}"
 ```
 
-Ở task thứ hai, **`item` của vòng lặp mới là một dictionary kết quả**; còn `item.item` bên trong nó chính là phần tử của vòng lặp ban đầu. Đây là điểm dễ gây nhầm:
+In the second task, **`item` of the new loop is a result dictionary**; `item.item` inside it is the element from the original loop. This is a common point of confusion:
 
 ```text
-Vòng lặp ban đầu:        item = "alpha"
-Vòng lặp đọc kết quả:    item = {item: "alpha", stdout: "alpha", rc: 0, ...}
+Original loop:           item = "alpha"
+Result-reading loop:     item = {item: "alpha", stdout: "alpha", rc: 0, ...}
                          item.item    = "alpha"
                          item.stdout  = "alpha"
 ```
 
-Ngược lại, `echo_batch.stdout` thường **không tồn tại** đối với task đã sử dụng `loop`; việc truy cập trường này dễ gây lỗi biến không có thuộc tính `stdout`.
+By contrast, `echo_batch.stdout` normally **does not exist** for a task that used `loop`; accessing it raises a missing attribute error for `stdout`.
 
-### 2.2. Khi nào có thể dựa vào chỉ số?
+### 2.2. When Can You Rely on Numeric Indices?
 
-`results[0]`, `results[1]` hữu ích để quan sát dữ liệu đơn giản, nhưng không nên mặc định rằng phần tử thứ hai **luôn** tương ứng một dịch vụ cố định trong mọi lần chạy. Danh sách đầu vào có thể thay đổi, có phần tử bị skip hoặc được sinh động từ inventory/API.
+`results[0]` and `results[1]` are handy for inspecting simple data, yet you should not assume the second element **always** corresponds to a fixed service on every run. The input list may change, have skipped items, or be generated dynamically from inventory/APIs.
 
-Khi phân tích, ưu tiên đọc lại định danh ban đầu qua `item`, ví dụ `result.item.name`, thay vì gắn ý nghĩa nghiệp vụ vào chỉ số. Với bài kiểm tra hai phần tử cố định, truy cập theo chỉ số vẫn hợp lệ nếu đã chắc chắn danh sách có đủ phần tử.
+When analyzing results, prefer reading the original identifier via `item`, e.g., `result.item.name`, rather than tying business meaning to an index. For a fixed two-element check, indexing remains valid once you are certain the list has enough elements.
 
-## 3. Các trường trong kết quả của từng lượt lặp
+## 3. Fields Inside Each Iteration's Result
 
-Không phải module nào cũng trả cùng một cấu trúc. `ansible.builtin.command`/`shell` thường có `rc`, `stdout`, `stderr`; module quản lý tệp như `file` hoặc `stat` trả về những thuộc tính khác.
+Not all modules return the same structure. `ansible.builtin.command`/`shell` usually provide `rc`, `stdout`, and `stderr`; file management modules such as `file` or `stat` return different attributes.
 
-| Trường thường gặp | Khi nào hữu ích? | Lưu ý |
+| Common Field | When Useful? | Notes |
 | --- | --- | --- |
-| `item` | Liên hệ kết quả với giá trị đã đưa vào `loop`. | Có thể đổi tên nếu dùng `loop_control.loop_var`. |
-| `rc` | Xét mã thoát của lệnh `command`/`shell`. | Không có ở mọi module hoặc mục bị skip. |
-| `stdout`, `stdout_lines` | Phân tích đầu ra lệnh. | Không nên kỳ vọng ở `debug`, `stat`, mục skip. |
-| `stderr` | Điều tra lỗi lệnh. | Có thể là chuỗi rỗng dù task thất bại vì lý do khác. |
-| `changed` | Xem một lượt lặp có báo thay đổi không. | Phụ thuộc module và `changed_when`. |
-| `failed` | Xem một lượt lặp có thất bại không. | Có thể được biểu diễn dưới dạng flag hoặc suy từ kết quả tùy tình huống. |
-| `skipped` | Phân biệt mục bị bỏ qua bởi `when`. | Mục skip thường không có `stdout`/`rc`. |
-| `msg` | Thông điệp chi tiết từ module hoặc cơ chế skip/lỗi. | Nội dung có thể khác giữa các module. |
-| `attempts` | Số lần thử khi kết hợp với retry/`until`. | Chỉ có khi cơ chế retry tương ứng áp dụng. |
+| `item` | Correlate result with the value passed to `loop`. | May be renamed if `loop_control.loop_var` is used. |
+| `rc` | Check exit code of `command`/`shell`. | Absent on many modules and skipped items. |
+| `stdout`, `stdout_lines` | Parse command output. | Do not expect on `debug`, `stat`, or skipped items. |
+| `stderr` | Investigate command errors. | May be empty even if task failed for another reason. |
+| `changed` | See if an iteration reported a change. | Depends on module and `changed_when`. |
+| `failed` | See if an iteration failed. | May appear as a flag or be inferred from result depending on context. |
+| `skipped` | Distinguish items skipped by `when`. | Skipped items normally lack `stdout`/`rc`. |
+| `msg` | Detailed message from module or skip/failure mechanism. | Content varies across modules. |
+| `attempts` | Attempt count when combined with retry/`until`. | Present only when corresponding retry mechanism applies. |
 
-Nên xem phần **Return Values** trong tài liệu module bạn đang dùng. Ví dụ, `stat` đặt thông tin tệp trong `stat`, không tự nhiên tạo `stdout`. Cũng không nên ép kiểu `rc` của một module không có mã thoát chỉ để sử dụng cùng biểu thức với `command`.
+Always check **Return Values** in the documentation for the module you use. For instance, `stat` puts file details under `stat` and does not generate `stdout`. Nor should you coerce `rc` on a module lacking an exit code just to share an expression with `command`.
 
-Một cách truy cập an toàn khi kiểm tra tổng quát:
+A safe access pattern for general inspection:
 
 ```yaml
-- name: Tom tat ket qua tung muc
+- name: Summarize per-item results
   ansible.builtin.debug:
     msg:
-      - "Input={{ item.item | default('khong-co-item') }}"
-      - "rc={{ item.rc | default('khong-co-rc') }}"
-      - "stdout={{ item.stdout | default('khong-co-stdout') }}"
+      - "Input={{ item.item | default('no-item') }}"
+      - "rc={{ item.rc | default('no-rc') }}"
+      - "stdout={{ item.stdout | default('no-stdout') }}"
       - "skipped={{ item.skipped | default(false) }}"
   loop: "{{ echo_batch.results | default([]) }}"
 ```
 
-`default` phù hợp để hiển thị một trạng thái chưa có dữ liệu. Khi viết logic thay đổi hệ thống, không nên dùng giá trị dự phòng tùy tiện nếu việc thiếu `rc` hoặc `stdout` thật ra là lỗi cần điều tra.
+`default` is suitable for displaying missing status fields. When writing system-changing logic, do not use arbitrary fallback values if a missing `rc` or `stdout` is actually an error that needs investigation.
 
-## 4. Phân biệt trạng thái tổng hợp và trạng thái từng lượt
+## 4. Distinguishing Aggregate Status from Per-Iteration Status
 
-Theo cách Ansible tổng hợp kết quả một task có vòng lặp:
+In how Ansible aggregates results for a looped task:
 
-- `registered_var.changed` thường `true` nếu **ít nhất một** lượt báo `changed`.
-- `registered_var.failed` thường `true` nếu **ít nhất một** lượt thất bại.
-- `registered_var.skipped` chỉ `true` khi **tất cả** lượt lặp bị skip (hoặc task được bỏ qua theo cơ chế phù hợp); nếu một lượt có chạy, trạng thái tổng hợp thường không phải skipped.
+- `registered_var.changed` is normally `true` if **at least one** iteration reported `changed`.
+- `registered_var.failed` is normally `true` if **at least one** iteration failed.
+- `registered_var.skipped` is only `true` when **all** iterations were skipped (or the task was skipped via a matching mechanism); if even one iteration ran, the aggregate status is usually not skipped.
 
-Ví dụ, với ba phần tử và điều kiện chỉ chạy hai phần tử:
+For example, with three items where conditions run only two:
 
 ```text
-results[0]    alpha    chạy thành công
+results[0]    alpha    ran successfully
 results[1]    beta     skipped
-results[2]    gamma    chạy thành công
------------------------------------
-Trạng thái task tổng hợp: không phải toàn bộ skipped
+results[2]    gamma    ran successfully
+---------------------------------------
+Aggregate task status: not wholly skipped
 ```
 
-Vì vậy:
+Therefore:
 
 ```yaml
 when: echo_batch is skipped
 ```
 
-không có nghĩa là "đã có ít nhất một phần tử bị skip". Muốn tìm những phần tử bị skip, phải kiểm tra các phần tử của `echo_batch.results`.
+does not mean "at least one item was skipped." To find skipped items, inspect individual elements of `echo_batch.results`.
 
-Tương tự, nếu tổng hợp `failed: true`, điều đó không cho biết **mục nào** thất bại. Hãy xem `results` và nhận diện `item` tương ứng. Khi task thất bại mà không có `ignore_errors` hoặc xử lý lỗi phù hợp, các task tiếp theo trên host ấy có thể không tiếp tục; không thể mặc định một task báo cáo đặt sau đó luôn được thực thi.
+Similarly, if the aggregate shows `failed: true`, that does not tell you **which item** failed. Inspect `results` and identify the corresponding `item`. When a task fails without `ignore_errors` or error handling, subsequent tasks on that host may not execute; you cannot assume a reporting task placed afterward will always run.
 
-### 4.1. Cách xem kết quả trong quá trình học
+### 4.1. Viewing Results While Learning
 
 ```yaml
-- name: Xem toan bo bien dang ky
+- name: Inspect full registered variable
   ansible.builtin.debug:
     var: echo_batch
 ```
 
-Khi học cấu trúc, `debug: var` giúp quan sát danh sách `results`, `item` và các khóa thực tế. Trong môi trường thật, dữ liệu trả về có thể chứa đường dẫn nội bộ, tham số module, token hoặc đầu ra nhạy cảm; không in toàn bộ biến đăng ký ra log công khai. Dùng `no_log: true` cho tác vụ chứa bí mật khi thích hợp.
+While learning the structure, `debug: var` helps inspect the `results` list, `item`, and actual keys. In real environments, returned data may contain internal paths, module parameters, tokens, or sensitive output; do not print entire registered variables to public logs. Use `no_log: true` for tasks handling secrets where appropriate.
 
-## 5. Kết hợp `when` với `loop`: đọc cả mục bị skip
+## 5. Combining `when` with `loop`: Reading Skipped Items Too
 
-`when` được đánh giá **riêng cho từng phần tử** trong vòng lặp. Do đó, các mục không thỏa điều kiện thường được ghi nhận là skipped, thay vì biến mất khỏi cấu trúc kết quả.
+`when` is evaluated **separately for each item** in a loop. Consequently, items not meeting the condition are normally recorded as skipped rather than disappearing from the result structure.
 
 ```yaml
-- name: Chi kiem tra cac dich vu da duoc bat
+- name: Check only enabled services
   ansible.builtin.command:
     argv:
       - printf
@@ -241,7 +241,7 @@ Khi học cấu trúc, `debug: var` giúp quan sát danh sách `results`, `item`
   changed_when: false
 ```
 
-Hình dạng dữ liệu dự kiến:
+Expected data shape:
 
 ```yaml
 checks:
@@ -259,21 +259,21 @@ checks:
       changed: false
 ```
 
-Nội dung `skip_reason` có thể khác theo phiên bản; các trường `rc` và `stdout` **không nên được truy cập trực tiếp** đối với mục bị skip.
+The `skip_reason` text may vary across versions; `rc` and `stdout` **should not be accessed directly** on skipped items.
 
-### 5.1. Xử lý riêng mục đã chạy
+### 5.1. Processing Only Items That Ran
 
 ```yaml
-- name: Chi in output cua muc co stdout
+- name: Print output only for items with stdout
   ansible.builtin.debug:
     msg: "{{ item.item.name }} => {{ item.stdout }}"
   loop: "{{ checks.results | selectattr('stdout', 'defined') | list }}"
 ```
 
-`selectattr('stdout', 'defined')` giữ những dictionary có khóa `stdout`. Đối với ví dụ `command`, đây là cách đơn giản để lấy những lượt đã thực thi và có kết quả lệnh. Tuy nhiên, đây **không phải một định nghĩa phổ quát về thành công**: một lệnh có thể có `stdout` mà vẫn trả mã lỗi. Nếu cần lọc thành công, nên kiểm tra cả trạng thái lỗi hoặc `rc`.
+`selectattr('stdout', 'defined')` retains dictionaries containing the `stdout` key. For the `command` example, this is a simple way to pick iterations that executed and returned command output. However, this is **not a universal definition of success**: a command can produce `stdout` while still returning a non-zero exit code. To filter for success, also check error status or `rc`.
 
 ```yaml
-- name: Chi in muc command tra ve ma 0
+- name: Print only command items returning code 0
   ansible.builtin.debug:
     msg: "{{ item.item.name }} => {{ item.stdout | default('') }}"
   loop: "{{ checks.results }}"
@@ -282,42 +282,42 @@ Nội dung `skip_reason` có thể khác theo phiên bản; các trường `rc` 
     - item.rc == 0
 ```
 
-Nếu cần xử lý mục bị skip:
+If you need to process skipped items:
 
 ```yaml
-- name: Liet ke cac muc bi bo qua
+- name: List skipped items
   ansible.builtin.debug:
     msg: "Skipped: {{ item.item.name }}"
   loop: "{{ checks.results }}"
   when: item is skipped
 ```
 
-Test `is skipped` của Ansible phù hợp để kiểm tra một dictionary kết quả đã bị skip. Với những module trả cấu trúc khác, hãy kiểm tra kết quả thật trước khi chọn thuộc tính để lọc.
+Ansible's `is skipped` test works well for checking whether a result dictionary was skipped. For modules returning different structures, inspect actual results before choosing attributes to filter on.
 
-### 5.2. Lọc hoặc đếm bằng Jinja2
+### 5.2. Filtering or Counting with Jinja2
 
 ```yaml
-- name: Thong ke cac ket qua
+- name: Summarize results
   ansible.builtin.debug:
     msg:
-      - "Tong so muc={{ checks.results | length }}"
-      - "So muc skip={{ checks.results | selectattr('skipped', 'defined') | selectattr('skipped') | list | length }}"
-      - "Cac stdout={{ checks.results | selectattr('stdout', 'defined') | map(attribute='stdout') | list }}"
+      - "Total items={{ checks.results | length }}"
+      - "Skipped count={{ checks.results | selectattr('skipped', 'defined') | selectattr('skipped') | list | length }}"
+      - "Outputs={{ checks.results | selectattr('stdout', 'defined') | map(attribute='stdout') | list }}"
 ```
 
-Trong ví dụ, tổng cộng có ba mục, một mục được skip và hai chuỗi stdout. `selectattr` tạo bộ lọc trên list kết quả; `map` trích một thuộc tính của mỗi phần tử. **Dùng `| list`** khi cần hiện thực hóa iterator thành danh sách để đếm hoặc in rõ ràng.
+In this example, there are three items total, one skipped item, and two stdout strings. `selectattr` filters the result list; `map` extracts an attribute from each element. **Use `| list`** to materialize an iterator into a list for counting or clean printing.
 
-Nếu muốn đếm kết quả `changed: true`, có thể dùng:
+To count `changed: true` results, you can use:
 
 ```jinja2
 {{ checks.results | selectattr('changed', 'defined') | selectattr('changed') | list | length }}
 ```
 
-Đừng kết luận một mục đã thay đổi hệ thống chỉ vì có `stdout`: `changed` mới là trường mô tả trạng thái thay đổi do module/task báo cáo. Trong ví dụ, `changed_when: false` ghi nhận lệnh `printf` là thao tác chỉ đọc.
+Do not conclude an item modified the system simply because it has `stdout`: `changed` is the field describing change status reported by the module/task. In the example, `changed_when: false` marks `printf` as a read-only operation.
 
-## 6. Khi phần tử đầu vào là dictionary
+## 6. When Input Elements Are Dictionaries
 
-Trong môi trường quản lý nhiều máy, mỗi phần tử của `loop` thường là một dictionary mô tả dịch vụ:
+In multi-machine management environments, each element of `loop` is often a dictionary describing a service:
 
 ```yaml
 vars:
@@ -330,32 +330,32 @@ vars:
       enabled: false
 ```
 
-Khi thực thi với `loop: "{{ service_checks }}"`, kết quả của từng lượt chứa **toàn bộ dictionary đầu vào** trong `result.item`, ví dụ:
+When executing with `loop: "{{ service_checks }}"`, each iteration's result contains **the entire input dictionary** inside `result.item`, for example:
 
 ```yaml
-- name: Xem cong theo gia tri item ban dau
+- name: View port from original item value
   ansible.builtin.debug:
     msg: "Name={{ item.item.name }}, port={{ item.item.port }}"
   loop: "{{ service_result.results }}"
 ```
 
-Điều này đặc biệt hữu ích khi một lệnh trả về chuỗi đầu ra không có tên dịch vụ. Dựa vào `result.item.name` có thể ghép kết quả với đúng đối tượng đã được kiểm tra.
+This is especially helpful when a command returns output without the service name. Using `result.item.name`, you can match the result back to the exact object checked.
 
-Để tránh truy cập mơ hồ, cú pháp ngoặc vuông cũng hợp lệ:
+To avoid ambiguous attribute lookups, bracket notation is also valid:
 
 ```jinja2
 {{ result['item']['name'] }}
 {{ result['stdout'] | default('') }}
 ```
 
-Với tên khóa có thể trùng phương thức của dictionary như `items`, `keys`, `values`, cú pháp `['key']` thường rõ ràng và an toàn hơn dấu chấm.
+For key names that might collide with dictionary methods such as `items`, `keys`, or `values`, bracket syntax `['key']` is clearer and safer than dot notation.
 
-## 7. `loop_control`: đổi tên biến lặp và đọc kết quả
+## 7. `loop_control`: Renaming the Loop Variable and Reading Results
 
-Ansible cho phép đổi biến lặp mặc định `item` thành tên khác bằng `loop_control.loop_var`. Điều này hữu ích khi dùng vòng lặp lồng nhau hoặc muốn tên biến mô tả rõ ý nghĩa.
+Ansible lets you rename the default loop variable `item` via `loop_control.loop_var`. This helps with nested loops or when you want a more descriptive variable name.
 
 ```yaml
-- name: Kiem tra cac nhan
+- name: Check labels
   ansible.builtin.command:
     argv:
       - printf
@@ -371,7 +371,7 @@ Ansible cho phép đổi biến lặp mặc định `item` thành tên khác b�
   changed_when: false
 ```
 
-Ở đây, `target` được dùng thay cho `item` trong task đầu tiên. Kết quả từng lượt thường mang thông tin tên biến lặp `ansible_loop_var: target` và dữ liệu đầu vào dưới khóa `target`:
+Here, `target` replaces `item` in the first task. Each iteration result carries `ansible_loop_var: target` and stores the input data under the `target` key:
 
 ```yaml
 renamed_checks:
@@ -386,27 +386,27 @@ renamed_checks:
       rc: 0
 ```
 
-Khi đọc kết quả ở task sau, dùng `item.target.name` nếu vòng lặp **đọc kết quả** vẫn dùng tên mặc định `item`:
+When reading results in a later task, use `item.target.name` if the **result-reading loop** still uses the default name `item`:
 
 ```yaml
-- name: In ket qua cua tung target
+- name: Print result for each target
   ansible.builtin.debug:
     msg: "{{ item.target.name }} => {{ item.stdout }}"
   loop: "{{ renamed_checks.results }}"
 ```
 
-**`loop_control.label` chỉ thay nhãn hiển thị** của từng lượt lặp, không đổi bản thân dictionary đầu vào hay khiến dữ liệu biến mất khỏi kết quả `register`. Không dùng `label` như một cơ chế che bí mật: muốn bảo vệ thông tin nhạy cảm cần sử dụng `no_log` và giới hạn log.
+**`loop_control.label` only changes the display label** of each iteration; it does not modify the input dictionary itself or remove data from `register` results. Never use `label` as a secret-masking mechanism: protecting sensitive info requires `no_log` and log restrictions.
 
-Khi dùng `loop_control.index_var`, có thể đặt tên cho chỉ số của vòng lặp. Tuy nhiên, nếu muốn quyết định hành động theo dịch vụ cụ thể, hãy ưu tiên định danh trong `item` thay vì suy luận từ chỉ số, vì thứ tự danh sách có thể thay đổi.
+With `loop_control.index_var`, you can name a loop index variable. However, when deciding actions for a specific service, prefer identifiers inside `item` rather than inferring from indices, since list order can change.
 
-## 8. Xử lý kết quả lỗi và `until` theo từng lượt
+## 8. Handling Error Results and `until` per Iteration
 
-### 8.1. Mã trả về khác 0 và tác vụ thất bại
+### 8.1. Non-Zero Return Codes and Failed Tasks
 
-Một lệnh có `rc != 0` thường bị module `command` đánh dấu thất bại. Nếu muốn **thu thập đầy đủ kết quả để phân tích sau**, có thể thử nghiệm với `ignore_errors: true`, nhưng phải nắm rõ rằng nó cho phép play tiếp tục **sau những lỗi task có thể bỏ qua**, không biến lần kiểm tra thất bại thành thành công.
+A command returning `rc != 0` is normally marked failed by `command`. If you want to **collect all results for later analysis**, you can test with `ignore_errors: true`, remembering that it lets the play continue **past ignorable task errors**, without turning a failed check into a successful one.
 
 ```yaml
-- name: Kiem tra cac duong dan tren localhost
+- name: Check paths on localhost
   ansible.builtin.command:
     argv:
       - test
@@ -414,28 +414,28 @@ Một lệnh có `rc != 0` thường bị module `command` đánh dấu thất b
       - "{{ item }}"
   loop:
     - /etc/hosts
-    - /duong-dan-khong-ton-tai-vi-du
+    - /nonexistent-example-path
   register: path_checks
   changed_when: false
   ignore_errors: true
 
-- name: Bao cao muc kiem tra that bai
+- name: Report failed check entries
   ansible.builtin.debug:
     msg: "Path={{ item.item }}, rc={{ item.rc | default('N/A') }}"
   loop: "{{ path_checks.results }}"
   when: item is failed
 ```
 
-Nếu `/etc/hosts` tồn tại và đường dẫn ví dụ không tồn tại, lượt đầu có mã `0`, lượt sau thường có mã khác `0`. Kết quả thất bại có thể hiện `failed: true`; trạng thái tổng hợp của `path_checks` cũng có thể là failed dù `ignore_errors` cho phép thực thi task kế tiếp.
+If `/etc/hosts` exists and the example path does not, the first iteration gets code `0` and the second gets non-zero. The failed entry may show `failed: true`; `path_checks`'s aggregate status may also be failed even though `ignore_errors` allows the next task to run.
 
-Đây là mẫu để **quan sát** và báo cáo có chủ đích. Trong quy trình triển khai quan trọng, không nên dùng `ignore_errors: true` rộng rãi rồi bỏ qua bước đánh giá kết quả. Có thể dùng `ansible.builtin.assert` hoặc `ansible.builtin.fail` để dừng theo điều kiện nghiệp vụ sau khi đã thu thập bằng chứng.
+This pattern is for deliberate **observation** and reporting. In critical deployment workflows, do not apply `ignore_errors: true` broadly and skip evaluating outcomes. Use `ansible.builtin.assert` or `ansible.builtin.fail` to halt on policy violations after collecting evidence.
 
-### 8.2. `failed_when` và `changed_when`
+### 8.2. `failed_when` and `changed_when`
 
-Hai từ khóa được đánh giá cho từng lượt lặp, nên chúng ảnh hưởng các trường trạng thái trong `results`:
+Both keywords are evaluated per loop iteration, so they affect the status fields inside `results`:
 
 ```yaml
-- name: Kiem tra khong thay doi
+- name: Check without reporting changes
   ansible.builtin.command:
     argv: [printf, "%s", "{{ item }}"]
   loop:
@@ -445,14 +445,14 @@ Hai từ khóa được đánh giá cho từng lượt lặp, nên chúng ảnh 
   changed_when: false
 ```
 
-`changed_when: false` có lý khi task chỉ đọc; nó **không** thay đổi `rc` hoặc `stdout`. Còn `failed_when` cho phép định nghĩa riêng điều kiện thất bại, nhưng phải thiết kế cẩn thận để không che lỗi hệ thống. Các điều kiện dựa trên biến `register` khi đang lặp có thể nhìn thấy kết quả của **lượt hiện tại** theo cơ chế Ansible; sau khi task hoàn thành, biến đó trở thành tập kết quả tổng hợp.
+`changed_when: false` makes sense for read-only tasks; it **does not** alter `rc` or `stdout`. `failed_when` lets you define custom failure conditions, though it must be crafted carefully so system errors are not masked. Conditions referencing the `register` variable during the loop observe **the current iteration's** result per Ansible semantics; once the task finishes, that variable holds the aggregated result set.
 
-### 8.3. Kết hợp với `until`
+### 8.3. Combining with `until`
 
-Một task có thể retry mỗi phần tử cho đến khi đạt điều kiện:
+A task can retry each item until a condition is met:
 
 ```yaml
-- name: Thu lenh kiem tra cho tung muc
+- name: Retry check command for each item
   ansible.builtin.command:
     argv: [printf, "%s", "{{ item }}"]
   loop:
@@ -465,20 +465,20 @@ Một task có thể retry mỗi phần tử cho đến khi đạt điều kiệ
   changed_when: false
 ```
 
-Ở thời điểm đánh giá `until` của **mỗi lượt**, biến `retried_checks` đại diện cho kết quả lượt đang được thử; còn **sau khi toàn bộ task hoàn thành**, `retried_checks.results` là danh sách kết quả từng phần tử. Một số lượt có thể có trường `attempts` để chỉ số lần thử. Đừng viết `until: retried_checks.results[0].rc == 0` như thể danh sách tổng hợp đã tồn tại ngay từ lượt đầu.
+When `until` is evaluated for **each iteration**, `retried_checks` represents the result of the iteration currently being tried; **after the entire task finishes**, `retried_checks.results` is the list of per-item results. Iterations may include an `attempts` field indicating attempt count. Do not write `until: retried_checks.results[0].rc == 0` as if the aggregated list existed during the first iteration.
 
-Khi nhiều lần retry xuất hiện, kết quả cuối cùng của mỗi phần tử trong `results` không nhất thiết lưu mọi chi tiết của từng lần thử; muốn điều tra từng lần retry có thể phải xem log ở độ chi tiết phù hợp, tránh làm lộ dữ liệu nhạy cảm.
+When multiple retries occur, each item's final entry in `results` does not necessarily retain full details from every intermediate attempt; investigating individual retries may require running at a suitable verbosity level while avoiding leaking sensitive data.
 
-## 9. Registered results phụ thuộc host và chỉ tồn tại trong lần chạy
+## 9. Registered Results Are Host-Scoped and Ephemeral
 
-Khi play áp dụng cho nhiều máy qua inventory:
+When a play targets multiple machines via inventory:
 
 ```yaml
-- name: Kiem tra tai khoan tren cac may web
+- name: Check accounts on web servers
   hosts: web
   gather_facts: false
   tasks:
-    - name: Lay ten tai khoan voi tung gia tri
+    - name: Run check for each value
       ansible.builtin.command:
         argv: [printf, "%s", "{{ item }}"]
       loop: [a, b]
@@ -486,17 +486,17 @@ Khi play áp dụng cho nhiều máy qua inventory:
       changed_when: false
 ```
 
-Mỗi host được chọn sẽ có **biến `web_checks` riêng trong ngữ cảnh host đó**. `web01` và `web02` có thể cùng một tên biến nhưng chứa các kết quả thực thi riêng. `register` **không tự gom** mọi kết quả từ mọi host thành một list chung duy nhất ở máy điều khiển.
+Each selected host maintains **its own `web_checks` variable in that host's context**. `web01` and `web02` share the variable name while holding independent execution results. `register` **does not automatically merge** results from all hosts into one shared list on the control node.
 
-Nếu cần truy cập kết quả của một host khác, có thể dùng `hostvars['web01']['web_checks']` khi biến tồn tại và được phép truy cập. Tuy nhiên, không nên giả định tất cả host đều đã chạy task, còn hoạt động hoặc có cùng trường kết quả. Khi cần báo cáo tổng hợp nhiều máy, nên thiết kế bước gom dữ liệu rõ ràng và xử lý trường hợp host unreachable hoặc skipped.
+If you need another host's results, use `hostvars['web01']['web_checks']` when the variable exists and is accessible. However, do not assume every host ran the task, remained reachable, or returned identical result keys. For multi-machine summary reports, design an explicit aggregation step and handle unreachable or skipped hosts.
 
-Các biến được tạo bởi `register` phục vụ **lần chạy playbook hiện tại**; chúng không tự được lưu bền vững cho các lần chạy sau. Nếu cần dữ liệu liên phiên, cần cơ chế lưu trữ riêng có kiểm soát, không nhầm với fact cache hoặc một file trạng thái bên ngoài.
+Variables created by `register` serve the **current playbook run**; they are not automatically persisted across runs. If cross-run state is needed, use an explicit, controlled storage mechanism rather than confusing it with fact caches or external state files.
 
-## 10. Thực hành đầy đủ: kiểm tra, lọc và kiểm chứng `results`
+## 10. Full Practice: Inspecting, Filtering, and Verifying `results`
 
-Bài thực hành dưới đây dùng `localhost` trên Linux/macOS hoặc môi trường POSIX có Ansible, Python và chương trình `printf`. Không cần SSH tới máy bên ngoài, không tạo hoặc xóa tệp và không cần đặc quyền `root`.
+The practice lab below uses `localhost` on Linux/macOS or a POSIX environment with Ansible, Python, and `printf`. No external SSH is required, no files are created or deleted, and `root` privileges are unnecessary.
 
-### Bước 1 — Tạo playbook minh họa
+### Step 1 — Create the Demonstration Playbook
 
 ```bash
 mkdir -p ~/ansible-loop-results-lab
@@ -504,7 +504,7 @@ cd ~/ansible-loop-results-lab
 
 cat > loop-results.yml <<'EOF'
 ---
-- name: Doc results cua register trong loop
+- name: Read register results in a loop
   hosts: localhost
   connection: local
   gather_facts: false
@@ -514,7 +514,7 @@ cat > loop-results.yml <<'EOF'
       - {name: beta, enabled: false}
       - {name: gamma, enabled: true}
   tasks:
-    - name: Kiem tra tung candidate duoc bat
+    - name: Check each enabled candidate
       ansible.builtin.command:
         argv:
           - printf
@@ -527,7 +527,7 @@ cat > loop-results.yml <<'EOF'
       register: probe_batch
       changed_when: false
 
-    - name: In dang du lieu va ket qua tong hop
+    - name: Print data types and aggregate results
       ansible.builtin.debug:
         msg:
           - "results type={{ probe_batch.results | type_debug }}"
@@ -535,7 +535,7 @@ cat > loop-results.yml <<'EOF'
           - "changed={{ probe_batch.changed | default(false) }}"
           - "skipped={{ probe_batch.skipped | default(false) }}"
 
-    - name: In cac muc da thuc thi thanh cong
+    - name: Print items that executed successfully
       ansible.builtin.debug:
         msg: "{{ item.item.name }} => {{ item.stdout }} (rc={{ item.rc }})"
       loop: "{{ probe_batch.results }}"
@@ -545,7 +545,7 @@ cat > loop-results.yml <<'EOF'
         - item.rc is defined
         - item.rc == 0
 
-    - name: In cac muc bi skip
+    - name: Print skipped items
       ansible.builtin.debug:
         msg: "Skipped: {{ item.item.name }}"
       loop: "{{ probe_batch.results }}"
@@ -553,13 +553,13 @@ cat > loop-results.yml <<'EOF'
         label: "{{ item.item.name }}"
       when: item is skipped
 
-    - name: Thong ke bang bo loc Jinja2
+    - name: Summarize using Jinja2 filters
       ansible.builtin.debug:
         msg:
           - "skipped={{ probe_batch.results | selectattr('skipped', 'defined') | selectattr('skipped') | list | length }}"
           - "outputs={{ probe_batch.results | selectattr('stdout', 'defined') | map(attribute='stdout') | list }}"
 
-    - name: Kiem tra so luong ket qua
+    - name: Verify result counts
       ansible.builtin.assert:
         that:
           - probe_batch.results | length == 3
@@ -569,40 +569,40 @@ cat > loop-results.yml <<'EOF'
 EOF
 ```
 
-### Bước 2 — Kiểm tra và chạy
+### Step 2 — Check and Run
 
 ```bash
 ansible-playbook -i 'localhost,' loop-results.yml --syntax-check
 ansible-playbook -i 'localhost,' loop-results.yml
 ```
 
-**Kỳ vọng:** `probe_batch.results` là list có ba phần tử; `alpha` và `gamma` có `stdout` tương ứng, `beta` bị skip. Tổng trạng thái `changed` là false vì task `command` được đánh dấu chỉ đọc bằng `changed_when: false`. Các phép `assert` dự kiến thành công.
+**Expectation:** `probe_batch.results` is a list of three items; `alpha` and `gamma` have corresponding `stdout`, while `beta` is skipped. Overall `changed` status is false because the `command` task is marked read-only via `changed_when: false`. All `assert` checks should pass.
 
-Task `debug` có `when` sẽ hiển thị trạng thái skipped cho các lượt không khớp điều kiện của **vòng lặp đọc kết quả**; điều đó không làm thay đổi dữ liệu `probe_batch.results` đã được ghi nhận ở task đầu.
+The `debug` tasks with `when` will show skipped status for iterations not matching the **result-reading loop's** condition; that does not alter the `probe_batch.results` data recorded in the first task.
 
-### Bước 3 — Truy cập riêng một phần tử để hiểu đường dẫn
+### Step 3 — Access a Single Element to Understand Paths
 
-Thêm một task `debug` sau task `Kiem tra so luong ket qua`:
+Add a `debug` task after `Verify result counts`:
 
 ```yaml
-- name: Hien thi ket qua dau tien
+- name: Display first result
   ansible.builtin.debug:
     msg:
       - "{{ probe_batch.results[0].item.name }}"
       - "{{ probe_batch.results[0].stdout }}"
 ```
 
-Chú ý dấu `-` của task mới phải cùng cấp với các task khác trong danh sách `tasks`. Cách đọc theo chỉ số này phù hợp vì bài lab biết trước `alpha` là phần tử đầu tiên.
+Ensure the `-` of the new task aligns at the same level as the other tasks under `tasks`. Index access is valid here because the lab knows `alpha` is the first element.
 
-### Bước 4 — Thử lỗi thường gặp
+### Step 4 — Try Common Mistakes
 
-Trong một task `debug`, thử thay `probe_batch.results[0].stdout` bằng `probe_batch.stdout` rồi chạy lại. Quan sát lỗi truy cập thuộc tính không tồn tại. Khôi phục đường dẫn đúng sau khi thực hành.
+In a `debug` task, try replacing `probe_batch.results[0].stdout` with `probe_batch.stdout` and re-run. Observe the missing attribute error. Restore the correct path afterward.
 
-Tiếp đó, thử thay `item.item.name` bằng `item.name` ở task đọc kết quả. Vì `item` lúc này là **dictionary kết quả**, nó thường không có khóa `name` ở cấp ngoài; tên nằm trong `item.item.name`.
+Next, try replacing `item.item.name` with `item.name` in a result-reading task. Because `item` is now a **result dictionary**, it normally has no top-level `name` key; the name lives at `item.item.name`.
 
-### Bước 5 — Thử `loop_control.loop_var` (nâng cao)
+### Step 5 — Try `loop_control.loop_var` (Advanced)
 
-Ở task đầu tiên, có thể đổi biến lặp thành `candidate`:
+In the first task, switch the loop variable to `candidate`:
 
 ```yaml
 loop: "{{ candidates }}"
@@ -612,54 +612,54 @@ loop_control:
 when: candidate.enabled | bool
 ```
 
-Đồng thời thay `"{{ item.name }}"` trong tham số `argv` bằng `"{{ candidate.name }}"`. Khi đọc `results` ở các task tiếp theo, dùng `item.candidate.name` thay cho `item.item.name`. Sự thay đổi này giúp bạn nhận thấy cấu trúc kết quả chịu tác động của tên biến lặp.
+Also change `"{{ item.name }}"` in `argv` to `"{{ candidate.name }}"`. When reading `results` in subsequent tasks, use `item.candidate.name` instead of `item.item.name`. This change shows how the result structure reflects the chosen loop variable name.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `'dict object' has no attribute 'stdout'` | Đọc `batch.stdout` của task có loop. | Dùng `batch.results` rồi đọc `result.stdout` cho từng lượt. |
-| `'list object' has no attribute 'stdout'` | Đọc `batch.results.stdout` như một dict. | `results` là list; lặp hoặc chọn một phần tử trước. |
-| `item.item` không có `name` | Phần tử đầu vào không phải dict có `name`, hoặc task dùng `loop_var` khác. | Xem cấu trúc thật trong `results`; dùng đúng tên khóa. |
-| Lỗi `rc` hoặc `stdout` ở một mục | Mục đó bị skip, module không trả trường hoặc xảy ra lỗi trước khi chạy. | Dùng `is defined`, `is skipped` và kiểm tra Return Values của module. |
-| `registered.failed` là true nhưng không biết mục lỗi | Đang chỉ xem trạng thái tổng hợp. | Duyệt `results`, tìm `item is failed` hoặc mã `rc` phù hợp. |
-| `registered.skipped` là false dù có mục skip | Không phải mọi lượt đều bị skip. | Lọc `results` theo từng mục có `skipped`. |
-| Kết quả của `beta` xuất hiện trong list nhưng không có stdout | `when` bỏ qua một lượt, không xóa dữ liệu đầu vào. | Kiểm tra `skipped`; tránh đọc stdout của mục bỏ qua. |
-| `item` đột nhiên là một dict phức tạp | Vòng lặp mới duyệt các kết quả đã đăng ký. | Phân biệt `item` hiện tại và `item.item` của vòng lặp ban đầu. |
-| Kết quả thiếu toàn bộ trên một host | Host không được chọn, unreachable hoặc task không được chạy. | Kiểm tra `hosts`, `--limit`, trạng thái host, điều kiện và biến có được định nghĩa. |
-| Task xử lý kết quả không chạy sau một mục lỗi | Lỗi không được xử lý làm dừng luồng task của host. | Xem cơ chế `ignore_errors`/`block`/`rescue` khi cần, vẫn phải đánh giá lỗi thực tế. |
-| `changed: true` cho lệnh chỉ đọc | Module `command` mặc định không tự biết lệnh có thay đổi hay không. | Dùng `changed_when: false` khi chắc chắn lệnh chỉ đọc; ưu tiên module idempotent. |
-| Log hiển thị dữ liệu nhạy cảm trong kết quả | `debug: var` hoặc `loop_control.label` in thông tin không nên công khai. | Không ghi secrets vào `item`, dùng `no_log` và quản lý quyền xem log. |
+| `'dict object' has no attribute 'stdout'` | Reading `batch.stdout` on a looped task. | Use `batch.results` and read `result.stdout` per iteration. |
+| `'list object' has no attribute 'stdout'` | Reading `batch.results.stdout` as if it were a dict. | `results` is a list; loop over it or index an element first. |
+| `item.item` has no `name` | Input item is not a dict with `name`, or task uses a custom `loop_var`. | Inspect actual structure inside `results`; use the right key name. |
+| Error accessing `rc` or `stdout` on an entry | Entry was skipped, module does not return that field, or failed pre-run. | Use `is defined`, `is skipped`, and check module Return Values. |
+| `registered.failed` is true yet failing item is unknown | Looking only at aggregate status. | Iterate `results`, check `item is failed` or inspect `rc`. |
+| `registered.skipped` is false despite skipped entries | Not all iterations were skipped. | Filter `results` per entry for `skipped`. |
+| `beta`'s result appears in list without stdout | `when` skips an iteration without removing input items. | Check `skipped`; avoid reading stdout of skipped entries. |
+| `item` suddenly becomes a complex dict | New loop is iterating over registered results. | Distinguish current `item` from `item.item` of the original loop. |
+| All results missing on one host | Host not targeted, unreachable, or task never ran. | Check `hosts`, `--limit`, host state, conditions, and defined variables. |
+| Downstream result task did not run after one item failed | Unhandled error halted the host's task flow. | Use `ignore_errors`/`block`/`rescue` if needed, while still evaluating real errors. |
+| `changed: true` on read-only command | `command` cannot know whether a command changes state. | Set `changed_when: false` when sure it is read-only; prefer idempotent modules. |
+| Logs reveal sensitive data from results | `debug: var` or `loop_control.label` prints private info. | Never put secrets in `item`, use `no_log`, and control log access. |
 
-## 12. Những nguyên tắc nên áp dụng trong playbook thực tế
+## 12. Principles to Apply in Real Playbooks
 
-1. **Thiết kế dữ liệu đầu vào có định danh rõ.** Nếu kiểm tra nhiều dịch vụ, list các dict chứa `name`, `port`, `enabled` giúp liên hệ kết quả với nguồn gốc hơn một list chuỗi không có ngữ cảnh.
-2. **Luôn phân biệt mức tổng hợp và từng lượt.** `batch.failed` trả lời có lượt nào lỗi; `batch.results` mới cho biết lượt nào, với kết quả gì.
-3. **Không suy đoán trường luôn tồn tại.** Kiểm tra `rc is defined`, `item is skipped` hoặc `stdout is defined` trước khi dùng với dữ liệu đến từ nhiều module.
-4. **Giữ kết quả có thể giải thích.** Trong task quan sát, dùng `changed_when: false`; khi đã cần thay đổi hệ thống, dựa vào module hỗ trợ idempotency và trạng thái thực tế.
-5. **Kiểm tra từng host riêng.** Cùng một playbook chạy trên nhiều máy có thể tạo các danh sách `results` khác nhau do điều kiện, quyền hoặc trạng thái máy.
-6. **Không che các lỗi quan trọng.** `ignore_errors` hữu ích cho phép tổng hợp báo cáo nhưng không thay thế quyết định dừng hoặc xử lý lỗi; không dùng `failed_when: false` vô điều kiện để đánh dấu thành công.
-7. **Bảo vệ dữ liệu trong kết quả.** Log, biến `register` và callback có thể chứa tham số lệnh, đường dẫn nội bộ hoặc bí mật. Dùng Ansible Vault cho secrets lúc lưu và `no_log` thích hợp trong quá trình xử lý.
+1. **Design input data with clear identifiers.** When checking multiple services, a list of dicts containing `name`, `port`, and `enabled` correlates results to their source much better than a contextless list of strings.
+2. **Always separate aggregate and per-iteration levels.** `batch.failed` answers whether any iteration failed; `batch.results` tells you which one and with what output.
+3. **Never assume fields always exist.** Check `rc is defined`, `item is skipped`, or `stdout is defined` before consuming data across different modules.
+4. **Keep results explainable.** In observation tasks, use `changed_when: false`; when modifying systems, rely on idempotent modules and real state.
+5. **Inspect each host individually.** The same playbook running across multiple machines can produce different `results` lists due to conditions, permissions, or machine state.
+6. **Do not hide critical errors.** `ignore_errors` helps compile summary reports, yet does not replace stopping or handling errors; never use `failed_when: false` unconditionally to mark tasks successful.
+7. **Protect data inside results.** Logs, `register` variables, and callbacks can capture command arguments, internal paths, or secrets. Use Ansible Vault for secrets at rest and `no_log` appropriately during execution.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Khi `register: run_info` được dùng trong một task có `loop`, vì sao `run_info.stdout` có thể gây lỗi?
-2. `run_info.results` có kiểu dữ liệu gì và mỗi phần tử đại diện cho điều gì?
-3. Nếu một item bị skip, có chắc nó sẽ biến mất khỏi `results` không?
-4. `run_info.skipped` ở cấp ngoài có ý nghĩa gì khi chỉ một phần tử bị skip?
-5. Một lượt lặp `command` có `rc: 0` và `stdout: abc`. Làm sao đọc hai giá trị này khi đang lặp lại trên `run_info.results`?
-6. Nếu đầu vào là dict `{name: web, port: 80}`, nên tìm `name` ở đâu trong kết quả?
-7. `selectattr('stdout','defined')` có đủ chứng minh mọi lệnh đều thành công không? Vì sao?
-8. Khi task đầu dùng `loop_control.loop_var: target`, dữ liệu phần tử đầu vào trong mỗi kết quả nằm dưới khóa nào?
-9. `until` với `loop` khác cách đọc `results` sau khi toàn bộ task hoàn thành như thế nào?
-10. Vì sao không nên xem `debug: var: run_info` là an toàn tuyệt đối trên production?
+1. When `register: run_info` is used on a looped task, why can `run_info.stdout` cause an error?
+2. What data type is `run_info.results`, and what does each element represent?
+3. If an item is skipped, is it guaranteed to disappear from `results`?
+4. What does top-level `run_info.skipped` mean when only one item was skipped?
+5. A `command` iteration has `rc: 0` and `stdout: abc`. How do you read both values while looping over `run_info.results`?
+6. If an input item is `{name: web, port: 80}`, where do you find `name` inside the result?
+7. Does `selectattr('stdout','defined')` suffice to prove all commands succeeded? Why?
+8. When the first task uses `loop_control.loop_var: target`, under which key is the input element stored in each result?
+9. How does `until` with `loop` differ from reading `results` after the entire task completes?
+10. Why shouldn't `debug: var: run_info` be considered unconditionally safe in production?
 
-**Gợi ý trả lời:** (1) vì `stdout` nằm trong từng phần tử `results`; (2) list các dictionary kết quả; (3) không, lượt skip thường có bản ghi với `skipped: true`; (4) không phải toàn bộ lượt bị skip; (5) `item.rc`, `item.stdout`; (6) `item.item.name` khi lặp lại kết quả; (7) không, cần xét `rc`/`failed`; (8) khóa `target`; (9) `until` đánh giá kết quả lượt hiện tại, sau task mới có danh sách tổng hợp; (10) kết quả có thể chứa metadata hoặc bí mật nhạy cảm.
+**Suggested Answers:** (1) Because `stdout` resides inside each `results` element; (2) a list of result dictionaries; (3) no, skipped iterations usually produce an entry with `skipped: true`; (4) not all iterations were skipped; (5) `item.rc`, `item.stdout`; (6) `item.item.name` when looping over results; (7) no, you must check `rc`/`failed`; (8) the `target` key; (9) `until` evaluates the current iteration's result, whereas the aggregate list exists after the task finishes; (10) results may contain metadata or sensitive secrets.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Loops: Registering variables with a loop](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html)
-- [Ansible — Conditionals: registered variables và vòng lặp](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html)
+- [Ansible — Conditionals: registered variables and loops](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html)
 - [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)
 - [Ansible — `ansible.builtin.command` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/command_module.html)
 - [Ansible — Handling errors in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)

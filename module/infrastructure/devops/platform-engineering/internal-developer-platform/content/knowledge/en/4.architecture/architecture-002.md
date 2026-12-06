@@ -1,91 +1,91 @@
-# Phân biệt mặt phẳng điều khiển nền tảng với nơi ứng dụng thực thi
+# Distinguishing the Platform Control Plane from Where Applications Execute
 
-## 1. Vì sao phải phân biệt hai mặt phẳng?
+## 1. Why Must the Two Planes Be Distinguished?
 
-Một **Internal Developer Platform (IDP)** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn (*golden paths*). Để IDP hoạt động như một sản phẩm nội bộ đáng tin cậy, cần phân biệt hai phần có trách nhiệm và nhịp hoạt động khác nhau:
+An **Internal Developer Platform (IDP)** enables developers to self-serve services, provision resources, and deploy through standardized *golden paths*. For an IDP to operate as a reliable internal product, it is necessary to distinguish two parts that have different responsibilities and operational rhythms:
 
-- **Mặt phẳng điều khiển nền tảng (*platform control plane*)**: nhận ý định từ lập trình viên, xác minh quyền và chính sách, lập kế hoạch thay đổi, điều phối việc cấp phát và theo dõi trạng thái mong muốn.
-- **Nơi ứng dụng thực thi (*application runtime*, thường bao gồm *data plane* hoặc *workload plane*)**: chạy tiến trình của ứng dụng, tiếp nhận lưu lượng người dùng, đọc/ghi dữ liệu nghiệp vụ và sử dụng những tài nguyên đã được cấp.
+- **Platform control plane**: receives developer intent, verifies permissions and policies, plans changes, orchestrates provisioning, and tracks desired state.
+- **Application runtime** (often including the *data plane* or *workload plane*): runs application processes, serves user traffic, reads/writes business data, and uses provisioned resources.
 
-Hãy tưởng tượng nhóm phát triển chọn template để tạo `orders-api`, cấp một PostgreSQL instance và triển khai lên `staging`. Lúc đó IDP cần nhận yêu cầu, tạo repository, chuẩn bị cấu hình, kiểm tra policy, yêu cầu Kubernetes/cloud cấp tài nguyên và xác nhận kết quả. Sau khi triển khai, một khách hàng gửi `GET /orders/123`; request ấy đi qua ingress/load balancer đến ứng dụng và cơ sở dữ liệu. **Không cần đi qua portal hay API tự phục vụ của IDP** cho mỗi lần khách hàng truy cập.
+Imagine a development team selects a template to create `orders-api`, provisions a PostgreSQL instance, and deploys to `staging`. At that time, the IDP must accept the request, create a repository, prepare configuration, evaluate policies, instruct Kubernetes/cloud to provision resources, and verify the outcome. After deployment, a customer sends `GET /orders/123`; that request flows through an ingress/load balancer to the application and database. **There is no need to pass through the IDP portal or self-service API** for every customer access.
 
-Phân biệt này quyết định cách đặt ranh giới bảo mật, thiết kế API, lựa chọn điểm giám sát, xử lý sự cố và đặt mục tiêu độ tin cậy. Nếu nhầm lẫn, đội nền tảng dễ đưa các thành phần quản trị vào đường xử lý lưu lượng khách hàng hoặc cho rằng portal hoạt động bình thường thì ứng dụng cũng phải khỏe mạnh.
+This distinction determines how security boundaries are placed, APIs are designed, monitoring points are chosen, incidents are handled, and reliability targets are set. If confused, platform teams easily put management components into the customer traffic path or assume that because the portal is healthy, applications must also be healthy.
 
-> **Phạm vi thuật ngữ:** Trong bài này, “control plane” luôn được ghi rõ **platform control plane** khi nói về IDP. Kubernetes, cloud, service mesh và các hệ thống khác cũng có control plane riêng. “Nơi ứng dụng thực thi” là cách gọi rộng; “data plane” chính xác hơn khi nói về xử lý request, packet, thông điệp và dữ liệu của ứng dụng. Một job build hoặc job migration có thể là công việc thực thi do nền tảng điều phối nhưng không nhất thiết là data plane phục vụ người dùng cuối.
+> **Terminology scope:** In this article, "control plane" is always written explicitly as **platform control plane** when referring to the IDP. Kubernetes, clouds, service meshes, and other systems also have their own control planes. "Where applications execute" is a broad term; "data plane" is more precise when referring to handling application requests, packets, messages, and data. A build job or migration job may be execution work orchestrated by the platform, though not necessarily a data plane serving end users.
 
-## 2. Hai mặt phẳng trả lời hai nhóm câu hỏi khác nhau
+## 2. The Two Planes Answer Different Sets of Questions
 
-Platform control plane trả lời: **Ai được yêu cầu thay đổi gì, thay đổi ấy nên diễn ra thế nào, tiến độ ra sao và có tuân thủ chính sách không?**
+The platform control plane answers: **Who is allowed to request what change, how should that change proceed, what is its progress, and does it comply with policy?**
 
-Application runtime trả lời: **Ứng dụng có chạy, phục vụ yêu cầu đúng, kết nối được các phụ thuộc và đáp ứng chất lượng dịch vụ không?**
+The application runtime answers: **Is the application running, serving requests correctly, reaching its dependencies, and meeting service quality targets?**
 
-| Khía cạnh | Platform control plane | Application runtime / data plane |
+| Aspect | Platform Control Plane | Application Runtime / Data Plane |
 | --- | --- | --- |
-| Đối tượng phục vụ trực tiếp | Lập trình viên, nhóm sản phẩm, platform engineer, công cụ tự động | Khách hàng, hệ thống gọi API, consumer của message queue |
-| Hoạt động chính | Tạo dịch vụ, yêu cầu môi trường, phê duyệt, triển khai, cập nhật cấu hình, thu hồi tài nguyên | Xử lý HTTP/gRPC request, background job, message, dữ liệu nghiệp vụ |
-| Kiểu đầu vào | Ý định tự phục vụ, template, policy, desired state, thao tác vận hành | Request/response nghiệp vụ, event, stream, query |
-| Thành phần tiêu biểu | Developer portal, service catalog, template registry, self-service API, workflow engine, policy engine, GitOps/controller | Load balancer, ingress, application pod/VM, runtime process, cache, database, queue consumer |
-| Nhịp hoạt động | Theo event thay đổi và các chu kỳ reconcile; thường bất đồng bộ | Liên tục, theo lưu lượng; thường nhạy với độ trễ từng request |
-| Trạng thái phải lưu | Operation, desired spec, version, owner, policy decision, resource binding, audit | Dữ liệu nghiệp vụ, session, message, runtime health, trạng thái tài nguyên |
-| Thành công được hiểu là | Yêu cầu được áp dụng đúng chính sách; tài nguyên đạt điều kiện hoàn tất đã định | Giao dịch/request thành công, đúng kết quả và trong SLO nghiệp vụ |
-| Cách đo | Provisioning lead time, action success rate, queue lag, số bước cần hỗ trợ | Availability, request latency, error rate, throughput, data correctness |
-| Lỗi điển hình | Workflow kẹt, policy từ chối, quota thiếu, credentials cấp phát hết hạn | 5xx, độ trễ tăng, crash loop, mất kết nối database, message backlog |
-| Quyền truy cập | Quyền quản lý metadata/cấu hình và quyền cấp phát có giới hạn | Quyền runtime tối thiểu để ứng dụng truy cập phụ thuộc |
+| Primary audience | Developers, product teams, platform engineers, automation tools | End customers, API callers, message queue consumers |
+| Core activities | Creating services, requesting environments, approvals, deployments, config updates, resource teardown | Handling HTTP/gRPC requests, background jobs, messages, business data |
+| Input types | Self-service intent, templates, policies, desired state, operational actions | Business requests/responses, events, streams, queries |
+| Typical components | Developer portal, service catalog, template registry, self-service API, workflow engine, policy engine, GitOps/controllers | Load balancers, ingress, application pods/VMs, runtime processes, caches, databases, queue consumers |
+| Operational cadence | Driven by change events and reconciliation loops; typically asynchronous | Continuous, traffic-driven; typically sensitive to per-request latency |
+| State to persist | Operations, desired specs, versions, owners, policy decisions, resource bindings, audit logs | Business data, sessions, messages, runtime health, resource state |
+| Definition of success | Requests applied according to policy; resources meet defined completion criteria | Transactions/requests succeed accurately within business SLOs |
+| How it is measured | Provisioning lead time, action success rate, queue lag, steps requiring manual support | Availability, request latency, error rate, throughput, data correctness |
+| Typical failures | Stuck workflows, policy denials, insufficient quota, expired provisioning credentials | 5xx errors, latency spikes, crash loops, lost database connections, message backlog |
+| Access permissions | Metadata/config management permissions and scoped provisioning permissions | Least-privilege runtime permissions for the application to reach dependencies |
 
-Về kiến trúc, đây là **ranh giới trách nhiệm logic**, không bắt buộc là hai mạng, hai cluster hay hai nhóm server vật lý. Platform controller có thể được cài trong một cluster đang chạy workload; chức năng của nó vẫn thuộc mặt phẳng điều khiển. Ngược lại, một ứng dụng có thể chạy ở nhiều cloud hoặc cluster mà không cần mang theo portal của IDP.
+Architecturally, this is a **logical boundary of responsibility**, not necessarily two separate networks, clusters, or physical server groups. A platform controller may be installed inside a cluster running workloads; its function still belongs to the control plane. Conversely, an application can run across multiple clouds or clusters without carrying the IDP portal along with it.
 
-## 3. Xác định thành phần nào thuộc mặt phẳng nào
+## 3. Identifying Which Component Belongs to Which Plane
 
-### 3.1. Bên trong platform control plane
+### 3.1. Inside the Platform Control Plane
 
-Một IDP điển hình có thể tổ chức các năng lực điều khiển như sau:
+A typical IDP organizes control capabilities as follows:
 
-1. **Developer portal / CLI / IDE integration:** giúp khám phá service catalog, tìm template, yêu cầu hành động tự phục vụ và xem trạng thái. Chúng là các kênh truy cập vào control plane.
-2. **Service catalog:** chứa metadata về service, owner, repository, tài liệu, liên kết môi trường, dependencies và trạng thái vòng đời. Catalog là bản đồ khám phá chứ không thay thế kiểm tra runtime thực tế.
-3. **Template registry và golden paths:** quy định cách tạo dịch vụ/môi trường theo cấu hình chuẩn, phiên bản template, input schema và các bước cần thực thi.
-4. **Self-service API:** xác thực danh tính, phân quyền, kiểm tra dữ liệu, áp policy, lưu operation và cung cấp giao diện ổn định cho mọi client.
-5. **Workflow/orchestration engine:** theo dõi các bước dài, chờ phê duyệt, xử lý retry/timeout, ghi checkpoint và phối hợp nhiều hệ thống cung cấp tài nguyên.
-6. **Resource adapters/controllers:** gọi API cloud, Git, CI/CD, Terraform/OpenTofu, Kubernetes hoặc hệ thống bí mật để áp dụng thay đổi; quan sát trạng thái thực.
-7. **Audit, policy và operation state:** lưu đủ bằng chứng người yêu cầu, ai duyệt, policy nào áp dụng, điều gì thực sự được gửi và trạng thái cuối.
+1. **Developer portal / CLI / IDE integration:** enables exploring the service catalog, finding templates, triggering self-service actions, and viewing status. These are access channels into the control plane.
+2. **Service catalog:** holds metadata about services, owners, repositories, documentation, environment links, dependencies, and lifecycle state. The catalog is a discovery map, not a substitute for actual runtime checks.
+3. **Template registry and golden paths:** defines how services/environments are created with standard configurations, template versions, input schemas, and execution steps.
+4. **Self-service API:** authenticates identity, checks authorization, validates inputs, enforces policies, persists operations, and provides a stable interface for all clients.
+5. **Workflow/orchestration engine:** tracks multi-step flows, waits for approvals, handles retries/timeouts, records checkpoints, and coordinates multiple provisioning systems.
+6. **Resource adapters/controllers:** calls cloud, Git, CI/CD, Terraform/OpenTofu, Kubernetes, or secret management APIs to apply changes; observes actual state.
+7. **Audit, policy, and operation state:** retains sufficient evidence of who requested, who approved, which policy applied, what was actually sent, and the final state.
 
-Một triển khai nhỏ có thể gom nhiều chức năng trong một backend có các module rõ ràng. Tách thành microservice chỉ nên làm khi khối lượng công việc, quyền sở hữu, mức cô lập lỗi hoặc nhu cầu triển khai độc lập yêu cầu.
+A small implementation can group several capabilities inside one backend with clear modules. Splitting into microservices should only be done when workload volume, ownership, fault isolation, or independent deployment needs require it.
 
-### 3.2. Bên trong nơi ứng dụng thực thi
+### 3.2. Inside the Application Runtime
 
-Môi trường chạy ứng dụng thường bao gồm:
+The application execution environment typically includes:
 
-- **Compute:** pod/container, VM, serverless function hoặc job thực thi logic ứng dụng.
-- **Đường lưu lượng:** DNS, load balancer, ingress, gateway, service mesh proxy và mạng giữa các workload.
-- **Phụ thuộc dữ liệu:** database, cache, object storage, message broker và các dịch vụ downstream.
-- **Runtime identity và configuration:** danh tính workload, secret reference, cấu hình đã được phân phối phù hợp.
-- **Cơ chế bảo đảm vận hành:** health check, autoscaling tại runtime, circuit breaker, retry nghiệp vụ, telemetry và backup/restore phù hợp.
+- **Compute:** pods/containers, VMs, serverless functions, or jobs executing application logic.
+- **Traffic path:** DNS, load balancers, ingress, gateways, service mesh proxies, and inter-workload networking.
+- **Data dependencies:** databases, caches, object storage, message brokers, and downstream services.
+- **Runtime identity and configuration:** workload identities, secret references, and properly distributed configurations.
+- **Operational safeguards:** health checks, runtime autoscaling, circuit breakers, business retries, telemetry, and appropriate backup/restore.
 
-Nơi thực thi không nhất thiết nằm trong cùng cluster với IDP. Chẳng hạn, control plane có thể quản lý cả ứng dụng Kubernetes ở hai vùng và một managed database; traffic nghiệp vụ vẫn đi trực tiếp đến các runtime tương ứng.
+The execution environment does not need to reside in the same cluster as the IDP. For instance, the control plane can manage both Kubernetes applications across two regions and a managed database; business traffic still flows directly to the respective runtimes.
 
-### 3.3. Những thành phần nằm gần ranh giới
+### 3.3. Components Near the Boundary
 
-| Thành phần | Phân loại theo *vai trò đang thực hiện* | Cách hiểu chính xác |
+| Component | Classification by *Role Being Performed* | Accurate Understanding |
 | --- | --- | --- |
-| Kubernetes API server, scheduler, controller manager | **Kubernetes control plane** | Điều khiển trạng thái workload trong cluster; không đồng nghĩa toàn bộ platform control plane của IDP |
-| Kubernetes kubelet / container runtime trên worker node | **Workload execution** và agent quản lý node | Chạy container, giám sát trạng thái local; có thể hoạt động ở mức nhất định khi API server gián đoạn |
-| GitOps controller | **Controller/reconciler** | Đọc desired state từ Git, áp vào cluster; có thể được cài ngay trong cluster chứa ứng dụng |
-| Service mesh control plane | **Control plane của mesh** | Phân phối route/certificate/policy; proxy chuyển lưu lượng thuộc data plane của mesh |
-| CI/CD runner | **Execution worker cho tác vụ build/deploy** | Thực thi lệnh do workflow yêu cầu, nhưng không mặc nhiên là data plane phục vụ khách hàng |
-| Terraform/OpenTofu runner | **Execution worker cho cấp phát** | Chạy kế hoạch hạ tầng, quản lý state và gọi API cloud; là một phần đường thực thi của control plane IDP |
-| Cloud resource management API | **Control plane API của cloud** | Tạo/sửa/xóa instance, database, mạng; khác endpoint đọc/ghi dữ liệu của dịch vụ cloud |
-| Database service | **Phần data plane của ứng dụng** khi xử lý query | Thao tác tạo instance/backup/scale qua management API lại là công việc điều khiển |
-| Monitoring agent | **Thu thập/quan sát** | Chuyển telemetry về hệ thống giám sát; không biến tất cả monitoring thành nơi ứng dụng thực thi |
+| Kubernetes API server, scheduler, controller manager | **Kubernetes control plane** | Controls workload state within a cluster; not synonymous with the entire IDP platform control plane |
+| Kubernetes kubelet / container runtime on worker nodes | **Workload execution** and node management agent | Runs containers, monitors local state; can continue operating to some extent when the API server is disrupted |
+| GitOps controller | **Controller/reconciler** | Reads desired state from Git and applies it to the cluster; may be installed inside the cluster hosting applications |
+| Service mesh control plane | **Mesh control plane** | Distributes routes/certificates/policies; proxies forwarding traffic belong to the mesh data plane |
+| CI/CD runner | **Execution worker for build/deploy tasks** | Executes commands requested by workflows, though not inherently a data plane serving end customers |
+| Terraform/OpenTofu runner | **Provisioning execution worker** | Runs infrastructure plans, manages state, and calls cloud APIs; part of the IDP control plane's execution path |
+| Cloud resource management API | **Cloud control plane API** | Creates/modifies/deletes instances, databases, networks; distinct from data read/write endpoints of cloud services |
+| Database service | **Part of the application data plane** when processing queries | Creating/backing up/scaling instances via the management API is control work |
+| Monitoring agent | **Collection/observability** | Forwards telemetry to monitoring systems; does not turn all monitoring into application runtime |
 
-**Phân loại dựa vào chức năng, không dựa vào tên sản phẩm hay vị trí máy chủ.** Đây là điểm cốt lõi khi trao đổi kiến trúc IDP với nhóm SRE và nhóm phát triển.
+**Classify based on function, not product name or server location.** This is the core principle when discussing IDP architecture with SRE and development teams.
 
-## 4. Hai con đường kiến trúc: thay đổi hạ tầng và phục vụ lưu lượng
+## 4. Two Architectural Paths: Infrastructure Changes and Serving Traffic
 
-### 4.1. Sơ đồ tổng quan
+### 4.1. Overview Diagram
 
 ```mermaid
 flowchart TB
-    subgraph CP["Platform control plane của IDP"]
-        Dev["Lập trình viên"] --> Portal["Portal / CLI"]
+    subgraph CP["IDP Platform Control Plane"]
+        Dev["Developers"] --> Portal["Portal / CLI"]
         Portal --> API["Self-service API + authz + policy"]
         Catalog["Service catalog & templates"] <--> API
         API --> State["Operation store / desired state"]
@@ -93,20 +93,20 @@ flowchart TB
         WF --> Adapter["Resource adapters / GitOps config"]
     end
 
-    subgraph PlatformTarget["Nền tảng đích"]
+    subgraph PlatformTarget["Target Platform"]
         Adapter --> CAPI["Cloud / Kubernetes management API"]
         Adapter --> Git["Git configuration / deployment pipeline"]
         Git --> Reconcile["GitOps / resource controller"]
-        CAPI --> Resources["Resource thực tế"]
+        CAPI --> Resources["Actual resources"]
         Reconcile --> Resources
     end
 
-    subgraph Runtime["Application runtime / data plane"]
-        Client["Khách hàng / hệ thống khác"] --> LB["Load balancer / ingress"]
+    subgraph Runtime["Application Runtime / Data Plane"]
+        Client["Customers / external systems"] --> LB["Load balancer / ingress"]
         LB --> App["orders-api replicas"]
         App --> DB["PostgreSQL / cache"]
-        Resources -. "Cấp hoặc cấu hình" .-> App
-        Resources -. "Cấp hoặc cấu hình" .-> DB
+        Resources -. "Provisions or configures" .-> App
+        Resources -. "Provisions or configures" .-> DB
     end
 
     App -. "Health & metrics" .-> Obs["Observability"]
@@ -114,22 +114,22 @@ flowchart TB
     Obs -. "Observed state" .-> State
 ```
 
-Các mũi tên nét liền thể hiện đường yêu cầu và tác vụ điều khiển; đường lưu lượng khách hàng nằm trong khu vực runtime. Các mũi tên quan sát diễn tả phản hồi bất đồng bộ. Sơ đồ mang tính logic: có thể hiện thực bằng queue, API polling, event, controller hoặc kết hợp.
+Solid arrows show control requests and tasks; customer traffic sits inside the runtime region. Observation arrows depict asynchronous feedback. The diagram is logical: it can be realized with queues, API polling, events, controllers, or a combination.
 
-### 4.2. Luồng A: lập trình viên tạo dịch vụ
+### 4.2. Flow A: Developer Creates a Service
 
-Ví dụ nhóm `fulfillment` muốn tạo `orders-api` ở `staging`:
+For example, the `fulfillment` team wants to create `orders-api` in `staging`:
 
-1. **Developer portal:** lập trình viên chọn template `java-web-api`, chỉ định owner team, môi trường và database profile; giao diện kiểm tra input cơ bản.
-2. **Self-service API:** xác thực người yêu cầu, kiểm tra team ownership, quota, policy và input schema; ghi một operation có ID và phiên bản template.
-3. **Orchestrator:** lấy operation từ queue, tạo repository, chuẩn bị namespace, workload identity, cấu hình GitOps và database theo thứ tự phụ thuộc.
-4. **Resource providers:** gọi các management API hoặc tạo pull request cấu hình. Mỗi bước lưu external resource ID để tránh tạo trùng nếu retry.
-5. **Observer/reconciler:** kiểm tra deployment, database và endpoint đã đạt điều kiện sẵn sàng theo định nghĩa của golden path.
-6. **Control plane:** cập nhật operation, resource bindings, catalog và trả liên kết đến dashboard, repository, môi trường cho lập trình viên.
+1. **Developer portal:** the developer selects the `java-web-api` template, specifies the owner team, environment, and database profile; the UI validates basic inputs.
+2. **Self-service API:** authenticates the requester, checks team ownership, quota, policy, and input schema; records an operation with an ID and template version.
+3. **Orchestrator:** pulls the operation from the queue, creates the repository, prepares the namespace, workload identity, GitOps config, and database in dependency order.
+4. **Resource providers:** call management APIs or create configuration pull requests. Each step stores external resource IDs to avoid duplicates on retry.
+5. **Observer/reconciler:** verifies that the deployment, database, and endpoints meet readiness conditions defined by the golden path.
+6. **Control plane:** updates the operation, resource bindings, and catalog, and returns links to the dashboard, repository, and environment to the developer.
 
-Luồng này thường kéo dài từ vài giây đến nhiều phút tùy action, nên phù hợp với API **bất đồng bộ**, idempotency và giao diện theo dõi tiến trình.
+This flow typically lasts from several seconds to many minutes depending on the action, making an **asynchronous** API, idempotency, and a progress-tracking UI appropriate.
 
-Ví dụ hợp đồng API mang tính minh họa:
+Illustrative API contract example:
 
 ```http
 POST /v1/services HTTP/1.1
@@ -159,39 +159,39 @@ Content-Type: application/json
 }
 ```
 
-**`202 Accepted` có nghĩa yêu cầu đã được ghi nhận, chưa có nghĩa dịch vụ đã Ready.** API và worker phải làm rõ khi nào operation được coi là `SUCCEEDED`: sau khi manifest được tạo, sau khi pipeline hoàn tất, hay sau khi ứng dụng thực sự vượt qua readiness check. Định nghĩa này phải được công bố cho người sử dụng.
+**`202 Accepted` means the request has been persisted, not that the service is Ready.** The API and workers must clarify when an operation is considered `SUCCEEDED`: after manifests are generated, after the pipeline completes, or after the application passes readiness checks. This definition must be published to users.
 
-### 4.3. Luồng B: khách hàng gọi ứng dụng
+### 4.3. Flow B: Customer Calls the Application
 
-Khi `orders-api` đã chạy, một khách hàng truy cập:
+Once `orders-api` is running, a customer accesses it:
 
 ```mermaid
 sequenceDiagram
-    actor Customer as Khách hàng
+    actor Customer as Customer
     participant Edge as DNS / Load balancer
     participant App as orders-api
     participant Database as PostgreSQL
 
     Customer->>Edge: GET /orders/123
-    Edge->>App: Chuyển request
-    App->>Database: SELECT theo quyền của ứng dụng
-    Database-->>App: Dữ liệu đơn hàng
+    Edge->>App: Forward request
+    App->>Database: SELECT using application permissions
+    Database-->>App: Order data
     App-->>Edge: 200 OK + response
-    Edge-->>Customer: Kết quả
+    Edge-->>Customer: Result
 ```
 
-Đường request này **không gọi service catalog, không chạy golden path và không cần hỏi workflow engine** để xử lý từng giao dịch. IDP chỉ gián tiếp hỗ trợ bằng cách đã tạo và cấu hình đúng workload. Việc triển khai mới hoặc đổi capacity có thể làm control plane hoạt động trở lại, nhưng đó là thay đổi quản trị, không phải xử lý từng request nghiệp vụ.
+This request path **does not call the service catalog, does not run a golden path, and does not query the workflow engine** to process each transaction. The IDP only supports it indirectly by having created and properly configured the workload. A new deployment or capacity change may reactivate the control plane, but that is an administrative change, not per-request business processing.
 
-> **Lưu ý về dependency:** Một ứng dụng có thể sử dụng dịch vụ dùng chung do nhóm platform vận hành như API gateway, identity provider, secret manager hoặc service mesh. Những phụ thuộc runtime đó vẫn có thể ảnh hưởng đến request nếu bị lỗi. Ranh giới đúng cần dựa vào đường gọi thực tế, không suy luận rằng mọi dịch vụ mang nhãn “platform” đều nằm ngoài đường xử lý.
+> **Note on dependencies:** An application may rely on shared services operated by the platform team such as an API gateway, identity provider, secret manager, or service mesh. Those runtime dependencies can still affect requests if they fail. The true boundary must be based on the actual call path, rather than assuming every service labeled "platform" sits outside the request-handling path.
 
-## 5. Desired state và observed state: chiếc cầu giữa hai mặt phẳng
+## 5. Desired State and Observed State: The Bridge Between the Two Planes
 
-IDP thường lưu **trạng thái mong muốn** (*desired state*): dịch vụ nào cần tồn tại, version nào được triển khai, tài nguyên và giới hạn ra sao. Các controller và adapter quan sát **trạng thái thực tế** (*observed state*) ở Kubernetes/cloud/GitOps rồi cố gắng đưa nó về gần desired state.
+An IDP typically persists **desired state**: which services should exist, which version is deployed, and what resources and limits apply. Controllers and adapters observe **observed state** in Kubernetes/cloud/GitOps and attempt to converge it toward the desired state.
 
-Ví dụ một ý định logic, **không phải một CRD có sẵn**:
+Example of a logical intent, **not a built-in CRD**:
 
 ```yaml
-# Minh họa đặc tả nội bộ do API lưu và workflow xử lý
+# Illustrates an internal specification stored by the API and processed by workflows
 apiVersion: idp.example.internal/v1
 kind: ServiceRequest
 metadata:
@@ -208,10 +208,10 @@ spec:
   policyProfile: standard-staging
 ```
 
-Controller có thể quan sát các kết quả tương ứng:
+The controller can observe corresponding outcomes:
 
 ```yaml
-# Minh họa projection trạng thái, không phải output chuẩn của Kubernetes
+# Illustrates a status projection, not standard Kubernetes output
 operationId: op-5821
 phase: WAITING_FOR_READY
 desiredRevision: rev-17
@@ -230,57 +230,57 @@ resources:
   databaseRef: db-6b1
 ```
 
-Ở thời điểm này, **API có thể đã áp dụng mọi thay đổi cấu hình nhưng ứng dụng vẫn chưa sẵn sàng**. Nếu UI chỉ đọc “job deploy đã chạy thành công”, nó dễ báo sai. Cần hiển thị rõ *configuration applied*, *resource provisioned* và *application ready* tùy mục tiêu của action.
+At this point, **the API may have applied all configuration changes while the application is still not ready**. If the UI only reads "deploy job succeeded", it can easily misreport. It must distinguish *configuration applied*, *resource provisioned*, and *application ready* depending on the action's objective.
 
-### 5.1. Vòng lặp reconciliation
+### 5.1. The Reconciliation Loop
 
 ```mermaid
 flowchart LR
-    Desired["Desired state / version"] --> Compare{"Có khác observed state?"}
-    Observe["Quan sát trạng thái thực"] --> Compare
-    Compare -->|"Không"| Healthy["Ghi nhận điều kiện đạt"]
-    Compare -->|"Có"| Plan["Kiểm tra policy và lập hành động hợp lệ"]
-    Plan --> Apply["Gọi provider / apply manifest"]
-    Apply --> Backoff["Đợi thay đổi hoặc sự kiện"]
+    Desired["Desired state / version"] --> Compare{"Differs from observed state?"}
+    Observe["Observe actual state"] --> Compare
+    Compare -->|"No"| Healthy["Record satisfied conditions"]
+    Compare -->|"Yes"| Plan["Check policy and plan valid action"]
+    Plan --> Apply["Call provider / apply manifest"]
+    Apply --> Backoff["Wait for change or event"]
     Backoff --> Observe
-    Compare -->|"Lỗi không thể tự khắc phục"| Alert["Ghi lỗi / yêu cầu can thiệp"]
+    Compare -->|"Unrecoverable error"| Alert["Record error / require intervention"]
 ```
 
-Vòng lặp này cần được thiết kế với các quy tắc:
+This loop should be designed with the following rules:
 
-- **Idempotency:** cùng desired state được xử lý lại không tạo bản sao tài nguyên. Dùng tên/ID ổn định và truy vấn thực tế khi không chắc lần gọi trước đã thành công.
-- **Durability:** giữ operation/checkpoint trong kho bền vững; worker restart không khiến cả chuỗi bắt đầu lại một cách mù quáng.
-- **Backoff và timeout:** không polling liên tục, không retry vô hạn trước lỗi policy hoặc lỗi dữ liệu không hợp lệ.
-- **Quyền sở hữu trường cấu hình:** xác định GitOps, Terraform, Kubernetes controller và người vận hành được thay đổi thuộc tính nào để tránh các controller liên tục ghi đè nhau.
-- **Eventual consistency:** trạng thái báo từ provider, catalog và UI có thể đến khác thời điểm. Trình bày thời điểm quan sát và trạng thái đang xử lý.
-- **Drift detection:** nhận biết thay đổi thủ công hoặc thay đổi ngoài luồng; xác định khi nào tự sửa, tạo cảnh báo hoặc yêu cầu phê duyệt.
+- **Idempotency:** processing the same desired state repeatedly does not create duplicate resources. Use stable names/IDs and query actual state when unsure whether a prior call succeeded.
+- **Durability:** keep operations/checkpoints in durable storage; worker restarts should not cause the entire sequence to start over blindly.
+- **Backoff and timeouts:** no continuous tight polling, and no infinite retries on policy or invalid-data errors.
+- **Configuration field ownership:** specify which attributes GitOps, Terraform, Kubernetes controllers, and operators may modify to prevent controllers from continuously overwriting each other.
+- **Eventual consistency:** states reported by providers, the catalog, and the UI may arrive at different times. Display the observation timestamp and in-progress states.
+- **Drift detection:** detect manual or out-of-band changes; define when to self-heal, raise alerts, or require approval.
 
-### 5.2. Control plane ra lệnh, runtime cung cấp bằng chứng
+### 5.2. Control Plane Issues Commands, Runtime Provides Evidence
 
-Không được coi **thành công của một lệnh điều khiển** là **thành công của workload**. Chẳng hạn, cloud API trả về ID của database mới có thể chỉ có nghĩa đã bắt đầu cấp phát. Kubernetes Deployment được tạo không chứng minh mọi pod khỏe, và một pod Ready không chứng minh chuỗi giao dịch nghiệp vụ đầy đủ đã hoạt động.
+Never treat **the success of a control command** as **workload success**. For example, a cloud API returning a new database ID may only mean provisioning has started. A created Kubernetes Deployment does not prove all pods are healthy, and a Ready pod does not prove the full business transaction chain works.
 
-Nên đặt *completion criteria* theo cấp độ:
+Set *completion criteria* by level:
 
-| Mức xác nhận | Ví dụ bằng chứng | Phù hợp với action nào? |
+| Verification Level | Example Evidence | Appropriate for Which Action? |
 | --- | --- | --- |
-| Request accepted | Operation được ghi vào store | API tiếp nhận tác vụ |
-| Configuration accepted | PR merge hoặc manifest được API chấp nhận | Yêu cầu cập nhật cấu hình |
-| Resource provisioned | Database/namespace/endpoint tồn tại với ID ổn định | Yêu cầu cấp tài nguyên |
-| Runtime ready | Readiness checks và điều kiện phụ thuộc đạt | Golden path tuyên bố môi trường sẵn sàng |
-| Business healthy | Synthetic transaction và SLO nghiệp vụ đạt | Xác nhận chất lượng sau triển khai, nếu được định nghĩa trong action |
+| Request accepted | Operation persisted in store | API intake of a task |
+| Configuration accepted | PR merged or manifest accepted by API | Configuration update requests |
+| Resource provisioned | Database/namespace/endpoint exists with stable ID | Resource provisioning requests |
+| Runtime ready | Readiness checks and dependency conditions met | Golden path declaring an environment ready |
+| Business healthy | Synthetic transactions and business SLOs met | Post-deployment quality verification, if defined by the action |
 
-Một IDP không nhất thiết phải đợi mọi cấp độ trong tất cả workflow. Điều cần thiết là **không gộp các cấp độ lại thành một nhãn thành công mơ hồ**.
+An IDP does not have to wait for every level in every workflow. What matters is **not collapsing these levels into a single ambiguous success label**.
 
-## 6. Phân biệt platform control plane với Kubernetes control plane
+## 6. Distinguishing the Platform Control Plane from the Kubernetes Control Plane
 
-Hai tên gọi này dễ bị đánh đồng khi ứng dụng chạy trên Kubernetes.
+These two terms are easily conflated when applications run on Kubernetes.
 
-- **Platform control plane của IDP** quan tâm “team nào được tạo service gì, theo template và chính sách nào, ai duyệt, trạng thái yêu cầu và trải nghiệm developer ra sao?”.
-- **Kubernetes control plane** gồm các thành phần như `kube-apiserver`, `etcd`, `kube-scheduler`, `kube-controller-manager`; nó quản lý trạng thái đối tượng và lên lịch workload trong một cluster.
-- **Kubernetes worker nodes** chạy kubelet, container runtime, pod ứng dụng; chúng là nơi tiến trình ứng dụng tiêu thụ CPU/memory và nhận lưu lượng.
-- **GitOps/IDP controller** có thể gửi desired state qua Kubernetes API hoặc đồng bộ từ Git. Nó không thay Kubernetes scheduler và không cần nằm trên đường HTTP request đến pod.
+- **IDP platform control plane** cares about "which team may create which service, under what template and policy, who approves, what is the request status, and what is the developer experience?"
+- **Kubernetes control plane** consists of components like `kube-apiserver`, `etcd`, `kube-scheduler`, and `kube-controller-manager`; it manages object state and schedules workloads within a cluster.
+- **Kubernetes worker nodes** run kubelet, container runtime, and application pods; they are where application processes consume CPU/memory and receive traffic.
+- **GitOps/IDP controller** may send desired state via the Kubernetes API or sync from Git. It does not replace the Kubernetes scheduler and does not need to sit on the HTTP request path to pods.
 
-Ví dụ tạo deployment:
+Example of creating a deployment:
 
 ```text
 Developer
@@ -289,10 +289,10 @@ Developer
 IDP portal + API --- policy / template / operation
    |
    v
-Workflow + GitOps change  (điều khiển theo sản phẩm nội bộ)
+Workflow + GitOps change  (internal product control)
    |
    v
-GitOps controller --> Kubernetes API server (điều khiển theo cluster)
+GitOps controller --> Kubernetes API server (cluster control)
    |                         |
    |                         v
    |                    Scheduler / controllers
@@ -301,168 +301,167 @@ GitOps controller --> Kubernetes API server (điều khiển theo cluster)
 Desired manifests        Worker nodes / pods
                               |
                               v
-                    Traffic nghiệp vụ đến ứng dụng
+                    Business traffic to application
 ```
 
-Nếu IDP được triển khai **ngay trên Kubernetes**, các pod của portal và orchestrator cũng là workload chạy trên cluster theo góc nhìn Kubernetes. Nhưng về **vai trò trong kiến trúc IDP**, chúng vẫn là thành phần control plane của sản phẩm nền tảng. Vì vậy phải xác định rõ **đang vẽ ranh giới của hệ thống nào**.
+If the IDP itself is deployed **on Kubernetes**, the portal and orchestrator pods are also workloads running on the cluster from Kubernetes's perspective. However, in terms of **role within the IDP architecture**, they remain control plane components of the platform product. Therefore, one must clearly state **which system's boundary is being drawn**.
 
-## 7. Kiến trúc triển khai: tập trung, phân tán hay kết hợp?
+## 7. Deployment Architecture: Centralized, Distributed, or Hybrid?
 
-### 7.1. Control plane tập trung
+### 7.1. Centralized Control Plane
 
-Một IDP có portal, API, catalog, workflow và policy tập trung, quản lý nhiều cluster/môi trường. Mô hình này có ưu điểm về giao diện nhất quán, quản lý template và audit tập trung, nhưng cần xử lý đa tenant, phân tách quyền và tác động khi một thành phần trung tâm gặp lỗi.
+An IDP has a centralized portal, API, catalog, workflow, and policy managing multiple clusters/environments. This model offers a consistent interface, centralized template management, and centralized auditing, but requires handling multi-tenancy, permission isolation, and impact if a central component fails.
 
-**Phù hợp khi:** cần một điểm tiếp cận thống nhất cho nhiều team và các lộ trình tạo dịch vụ tương đối giống nhau.
+**Suitable when:** a unified entry point is needed for many teams and service-creation paths are relatively uniform.
 
-### 7.2. Controller/agent gần runtime
+### 7.2. Controllers/Agents Near Runtime
 
-Control plane trung tâm phát desired state hoặc yêu cầu, trong khi agent/controller ở mỗi cluster hoặc account chịu trách nhiệm áp dụng thay đổi tại địa phương. Agent có thể **pull** cấu hình từ Git hoặc hàng đợi được phân quyền, giúp giảm nhu cầu mở kết nối quản trị trực tiếp từ trung tâm đến từng cluster.
+The central control plane issues desired state or requests, while agents/controllers in each cluster or account apply changes locally. Agents can **pull** configuration from Git or authorized queues, reducing the need to open direct management connections from the center to every cluster.
 
-**Phù hợp khi:** quản lý nhiều cluster, nhiều khu vực, môi trường mạng cô lập hoặc cần giới hạn blast radius theo account/cluster.
+**Suitable when:** managing many clusters, multiple regions, isolated network environments, or needing to limit blast radius per account/cluster.
 
-### 7.3. Mô hình kết hợp
+### 7.3. Hybrid Model
 
-Mô hình phổ biến về mặt nguyên tắc:
+A common pattern in principle:
 
-- **Tập trung:** service catalog, giao diện, hợp đồng API, template version, danh tính người yêu cầu, chính sách cấp sản phẩm và lịch sử operation.
-- **Phân tán:** provider adapter, GitOps reconciler, cluster-level controller và workload runtime tại từng môi trường.
-- **Đồng bộ qua ranh giới:** event, Git commit/PR, resource reference, status report và telemetry; tất cả có xác thực, phiên bản hóa và chống lặp.
+- **Centralized:** service catalog, interface, API contracts, template versions, requester identity, product-level policies, and operation history.
+- **Distributed:** provider adapters, GitOps reconcilers, cluster-level controllers, and workload runtimes in each environment.
+- **Cross-boundary sync:** events, Git commits/PRs, resource references, status reports, and telemetry; all authenticated, versioned, and deduplicated.
 
-Không có mô hình mặc định tốt nhất cho mọi tổ chức. Cần cân nhắc **mức độ độc lập khi mất kết nối**, yêu cầu pháp lý/vị trí dữ liệu, quyền quản trị mỗi cluster, độ trễ thay đổi và công sức vận hành agent.
+There is no single default best model for every organization. Consider **autonomy during network partitions**, regulatory/data-residency requirements, per-cluster administrative authority, change latency, and agent operational overhead.
 
-### 7.4. Ranh giới mạng và quyền
+### 7.4. Network and Permission Boundaries
 
-Khi control plane điều khiển tài nguyên ở môi trường đích, hãy giới hạn đường quản trị:
+When the control plane manages resources in target environments, restrict the management paths:
 
-1. Portal và CLI chỉ gọi API với danh tính người dùng, không nhận cloud admin token.
-2. API áp dụng RBAC/ABAC và policy cho team, environment, resource profile và action.
-3. Workflow sử dụng service identity riêng; mỗi provider adapter chỉ có quyền tối thiểu đối với scope mục tiêu.
-4. Agent/controller nhận cấu hình từ kênh đáng tin cậy; kiểm tra nguồn, chữ ký hoặc cơ chế xác thực theo hệ thống.
-5. Runtime identity của `orders-api` chỉ có quyền cần thiết để truy cập dữ liệu và dependency của ứng dụng.
-6. Secret được cung cấp bằng secret manager/workload identity; không nhúng vào template output, catalog hoặc operation log.
+1. Portal and CLI call the API only with user identity, never receiving cloud admin tokens.
+2. API enforces RBAC/ABAC and policies for team, environment, resource profile, and action.
+3. Workflows use dedicated service identities; each provider adapter holds least-privilege permissions for its target scope.
+4. Agents/controllers receive configuration from trusted channels; verify source, signatures, or system-appropriate authentication.
+5. The runtime identity of `orders-api` holds only the permissions needed to access its application data and dependencies.
+6. Secrets are delivered via secret managers/workload identity; never embedded in template outputs, the catalog, or operation logs.
 
-**Tách quyền điều khiển tài nguyên khỏi quyền đọc/ghi dữ liệu nghiệp vụ.** Quyền tạo database instance không nên đồng thời cho phép đọc mọi bảng dữ liệu khách hàng. Tương tự, việc developer được tạo `staging` không có nghĩa họ được cấp quyền triển khai production.
+**Separate resource-control permissions from business data read/write permissions.** Permission to create a database instance must not simultaneously grant permission to read all customer data tables. Similarly, a developer's permission to create `staging` does not mean they are authorized to deploy to production.
 
-## 8. Điều gì xảy ra khi một mặt phẳng bị lỗi?
+## 8. What Happens When One Plane Fails?
 
-Một trong những lợi ích của phân tách là có thể giữ **đường phục vụ lưu lượng** độc lập ở mức phù hợp khỏi **đường quản lý thay đổi**. Tuy nhiên, không được khẳng định rằng control plane hỏng thì ứng dụng luôn chạy bình thường: điều đó còn tùy dependency và trạng thái hạ tầng.
+One benefit of separation is keeping the **traffic-serving path** appropriately independent from the **change-management path**. However, one must not claim that applications always run normally when the control plane breaks: that depends on actual dependencies and infrastructure state.
 
-| Sự cố | Ảnh hưởng đến điều khiển | Ảnh hưởng runtime cần đánh giá | Phản ứng phù hợp |
+| Incident | Control Impact | Runtime Impact to Evaluate | Appropriate Response |
 | --- | --- | --- | --- |
-| Developer portal không truy cập được | Developer khó tạo môi trường và theo dõi operation | Request nghiệp vụ đang chạy thường không đi qua portal | Giám sát, khôi phục portal; cung cấp đường truy cập vận hành đã được kiểm soát |
-| API tự phục vụ lỗi | Không nhận thêm action, CLI/portal bị gián đoạn | Workload đang phục vụ có thể tiếp tục nếu không phụ thuộc API IDP | Khôi phục API; không đưa API IDP vào hot path ứng dụng |
-| Workflow queue/worker dừng | Operation mới hoặc đang chạy bị chậm/kẹt | Ứng dụng đang chạy có thể vẫn xử lý traffic; rollout mới bị ảnh hưởng | Khôi phục từ checkpoint; xử lý message lặp an toàn |
-| GitOps controller ngừng | Cấu hình mới chưa được reconcile; drift có thể không được sửa | Workload hiện hữu có thể chạy; thay đổi/khôi phục bị chậm | Kiểm tra đồng bộ và health; chạy lại reconciliation an toàn |
-| Kubernetes API server gặp lỗi | Khó triển khai/scale hoặc điều chỉnh trạng thái cluster | Pod hiện hữu có thể tiếp tục phục vụ trong điều kiện nhất định; scheduling và controller có thể bị ảnh hưởng | Phục hồi cluster control plane và đánh giá runtime phụ thuộc |
-| Worker node/ingress ứng dụng lỗi | IDP có thể vẫn nhận yêu cầu | Khách hàng có thể nhận lỗi/timeout; mất capacity | Ưu tiên phục hồi runtime, điều hướng traffic và xử lý HA |
-| Database của ứng dụng lỗi | IDP catalog có thể vẫn hoạt động | Giao dịch nghiệp vụ có thể lỗi dù API cấp phát khỏe | Chạy runbook database, failover/restore theo thiết kế |
-| Secret/identity provider runtime gián đoạn | Control plane có thể không rotate/cấp mới | Ứng dụng có thể tiếp tục hoặc lỗi khi cần token/secret mới | Kiểm tra cache/TTL và đường làm mới quyền truy cập |
+| Developer portal unreachable | Developers struggle to create environments and track operations | In-flight business requests usually do not traverse the portal | Monitor and restore portal; provide controlled operational access paths |
+| Self-service API fails | Cannot accept new actions; CLI/portal disrupted | Running workloads can continue if they do not depend on the IDP API | Restore API; keep IDP API out of application hot paths |
+| Workflow queue/worker stops | New or in-progress operations slow/stall | Running applications can still serve traffic; new rollouts are affected | Recover from checkpoints; handle duplicate messages safely |
+| GitOps controller stops | New configs are not reconciled; drift may go uncorrected | Existing workloads can run; changes/recovery are delayed | Check sync and health; re-run reconciliation safely |
+| Kubernetes API server fails | Hard to deploy/scale or adjust cluster state | Existing pods may continue serving under certain conditions; scheduling and controllers may be affected | Recover cluster control plane and assess dependent runtimes |
+| Application worker node/ingress fails | IDP may still accept requests | Customers may see errors/timeouts; capacity lost | Prioritize runtime recovery, traffic rerouting, and HA handling |
+| Application database fails | IDP catalog may still work | Business transactions fail even though the provisioning API is healthy | Run database runbooks, failover/restore as designed |
+| Runtime secret/identity provider disrupted | Control plane may fail to rotate/issue new credentials | Applications may continue or fail when needing new tokens/secrets | Check cache/TTL and access-refresh paths |
 
-Mục tiêu thiết kế là **giảm sự phụ thuộc đồng bộ không cần thiết**, tránh một lần lỗi portal hoặc workflow làm dừng mọi request khách hàng. Không nên chỉ dựa vào tách mạng hay tách cluster để mặc định đạt mục tiêu này. Phải kiểm tra dependency thực tế: ứng dụng có gọi tới dịch vụ policy tập trung trên mỗi request? có cần token từ hệ thống đang lỗi? endpoint DNS và proxy có khả dụng? autoscaler có hoạt động khi Kubernetes API gặp sự cố?
+The design goal is to **reduce unnecessary synchronous dependencies**, preventing a portal or workflow outage from halting all customer requests. Do not rely solely on network or cluster separation to assume this goal is met by default. Audit actual runtime dependencies: does the application call a centralized policy service on every request? Does it need tokens from a failing system? Are DNS endpoints and proxies available? Does the autoscaler work when the Kubernetes API has issues?
 
-### 8.1. Blast radius và các cấp độ cô lập
+### 8.1. Blast Radius and Isolation Levels
 
-Một lỗi trong template hoặc provider adapter có thể tác động đồng loạt nhiều team nếu control plane được chia sẻ. Các biện pháp có thể gồm:
+A bug in a template or provider adapter can impact multiple teams simultaneously if the control plane is shared. Mitigations may include:
 
-- Phân vùng queue/worker và hạn mức concurrency theo tenant, môi trường hoặc nhà cung cấp.
-- Dùng least privilege, giới hạn phạm vi resource và policy riêng cho production.
-- Version template, rollout dần theo nhóm thử nghiệm và có đường rollback/khôi phục cấu hình.
-- Thiết lập quota, rate limit và circuit breaker cho từng provider.
-- Phân biệt lỗi cục bộ của một workflow với sự cố toàn bộ API điều khiển.
-- Duy trì cách tra cứu tài nguyên, runbook và quyền khắc phục sự cố đã được kiểm soát ngay cả khi portal lỗi.
+- Partitioning queues/workers and concurrency limits by tenant, environment, or provider.
+- Using least privilege, scoped resource boundaries, and dedicated policies for production.
+- Versioning templates, rolling out gradually to pilot groups, and maintaining config rollback/recovery paths.
+- Setting quotas, rate limits, and circuit breakers per provider.
+- Isolating a localized workflow failure from an entire control API outage.
+- Maintaining controlled resource lookup, runbooks, and incident remediation access even when the portal is down.
 
-Thao tác rollback hạ tầng cần xét an toàn dữ liệu. Không tự xóa database đã chứa dữ liệu chỉ vì một bước deploy thất bại; nên ghi **partial success**, xác định tài nguyên nào đã cấp và yêu cầu quy trình dọn dẹp phù hợp.
+Infrastructure rollback operations must account for data safety. Never automatically delete a database containing data just because a deploy step failed; record **partial success**, identify which resources were provisioned, and require an appropriate cleanup process.
 
-## 9. Chính sách, audit và bảo mật theo hai đường
+## 9. Policies, Audits, and Security Along Both Paths
 
-Sự khác biệt giữa **thay đổi cấu hình** và **giao dịch nghiệp vụ** đòi hỏi hai loại kiểm soát:
+The difference between **configuration changes** and **business transactions** demands two types of controls:
 
-| Câu hỏi | Nơi ra quyết định chính | Ví dụ |
+| Question | Primary Decision Point | Example |
 | --- | --- | --- |
-| Ai có quyền tạo môi trường? | API/policy của IDP | Team A được cấp resource trên `staging`, production cần approval |
-| Bản triển khai có đủ kiểm thử và kiểm duyệt? | CI/CD gate, policy kiểm tra tại workflow | Image phải đáp ứng tiêu chí release |
-| Worker nào được tạo database? | Cloud IAM / workload identity / provider policy | Service account chỉ được quản lý profile được cấp |
-| Ứng dụng nào được query bảng dữ liệu? | Database IAM/ACL và identity của workload | `orders-api` chỉ truy cập schema cần thiết |
-| Ai được gọi endpoint nghiệp vụ? | API gateway, authN/authZ của ứng dụng | Người dùng chỉ xem đơn hàng thuộc quyền truy cập |
-| Khi nào có thể xóa tài nguyên? | IDP policy, approval, retention rule | Cần xác nhận với database production có dữ liệu |
+| Who may create an environment? | IDP API/policy | Team A can provision resources in `staging`; production requires approval |
+| Does the deployment pass testing and review? | CI/CD gate, workflow policy checks | Image must meet release criteria |
+| Which worker may create databases? | Cloud IAM / workload identity / provider policy | Service account may only manage approved profiles |
+| Which application may query data tables? | Database IAM/ACLs and workload identity | `orders-api` accesses only its required schema |
+| Who may call business endpoints? | API gateway, application authN/authZ | Users only view orders within their access rights |
+| When can a resource be deleted? | IDP policy, approval, retention rules | Confirmation required for production databases holding data |
 
-IDP không thể thay toàn bộ cơ chế bảo mật tại runtime. Một API tự phục vụ đã chấp nhận request không có nghĩa ứng dụng tự động có quyền truy cập mọi dữ liệu. Ngược lại, service chạy tốt không chứng minh quy trình tạo nó đã tuân thủ chính sách.
+The IDP cannot replace all runtime security mechanisms. A self-service API accepting a request does not mean the application automatically gains permission to access all data. Conversely, a healthy running service does not prove its creation process complied with policy.
 
-Audit của control plane nên lưu: actor, team, action, thời điểm, resource target, template version, policy decision, người phê duyệt, operation ID và kết quả provider. Audit runtime nên tập trung vào thao tác truy cập nghiệp vụ, quyền và dữ liệu phù hợp với quy định. **Không chuyển secret hoặc dữ liệu nhạy cảm qua event và log** chỉ để tiện nối hai nguồn audit.
+Control plane audits should record: actor, team, action, timestamp, target resource, template version, policy decision, approver, operation ID, and provider outcome. Runtime audits should focus on business access operations, permissions, and regulatory data compliance. **Never pass secrets or sensitive data through events and logs** just to link the two audit sources conveniently.
 
-## 10. Giám sát và SLO: hai loại “thành công” khác nhau
+## 10. Monitoring and SLOs: Two Different Kinds of "Success"
 
-Nếu chỉ giám sát HTTP 200 của portal, đội platform có thể bỏ qua một hàng đợi đang kẹt. Nếu chỉ xem CPU và độ trễ của ứng dụng, đội đó có thể bỏ lỡ trải nghiệm tạo dịch vụ đang rất tệ.
+If the platform team only monitors portal HTTP 200 responses, they may miss a queue stuck for hours. If they only watch application CPU and latency, they may miss a terrible service-creation experience.
 
-### 10.1. Đo sức khỏe control plane
+### 10.1. Measuring Control Plane Health
 
-Các chỉ số nên cân nhắc:
+Metrics to consider:
 
-- **Self-service completion rate:** tỷ lệ action hoàn tất theo đúng định nghĩa, chia theo template, môi trường, team và nguyên nhân lỗi.
-- **Provisioning lead time:** thời gian từ request được chấp nhận đến resource đủ điều kiện sử dụng; báo percentile thay vì chỉ trung bình.
-- **Queue age / workflow stuck duration:** tác vụ cũ nhất chưa chạy, bước nào chờ ngoài dự kiến, tỷ lệ retry hoặc dead-letter.
-- **Policy rejection và approval wait:** loại yêu cầu bị chặn, lý do, thời gian chờ; phân biệt lỗi hệ thống với từ chối có chủ đích.
-- **Catalog freshness / drift:** độ trễ đồng bộ metadata, tỷ lệ resource thiếu owner hoặc cấu hình lệch mong muốn.
-- **Developer experience:** tỷ lệ dùng golden path, thời gian đến lần deploy đầu tiên, số ticket cần đội platform can thiệp, mức hài lòng theo hành trình.
+- **Self-service completion rate:** percentage of actions completing per definition, segmented by template, environment, team, and failure cause.
+- **Provisioning lead time:** time from request acceptance to resource meeting usable conditions; report percentiles rather than averages alone.
+- **Queue age / workflow stuck duration:** oldest unstarted task, steps waiting longer than expected, retry or dead-letter rates.
+- **Policy rejections and approval wait time:** types of blocked requests, reasons, wait duration; distinguish system errors from intentional denials.
+- **Catalog freshness / drift:** metadata sync lag, percentage of resources missing owners or deviating from desired config.
+- **Developer experience:** golden path adoption rate, time to first deploy, number of tickets requiring platform intervention, journey satisfaction.
 
-### 10.2. Đo sức khỏe runtime
+### 10.2. Measuring Runtime Health
 
-Các chỉ số thường gồm:
+Common metrics include:
 
-- **Availability và error rate:** tỷ lệ request/giao dịch thành công từ góc nhìn người dùng.
-- **Latency:** p50/p95/p99 theo endpoint hoặc giao dịch quan trọng.
-- **Traffic và saturation:** request rate, queue backlog, CPU/memory, connection pool.
-- **Data correctness và dependency health:** lỗi kết nối database, độ trễ hàng đợi, kết quả giao dịch, tốc độ phục hồi sau lỗi.
-- **Khả năng phục hồi:** thời gian phát hiện, khôi phục, failover, restore và kiểm chứng lại.
+- **Availability and error rate:** percentage of successful requests/transactions from the user's perspective.
+- **Latency:** p50/p95/p99 by endpoint or critical transaction.
+- **Traffic and saturation:** request rate, queue backlog, CPU/memory, connection pools.
+- **Data correctness and dependency health:** database connection errors, queue lag, transaction outcomes, recovery speed after errors.
+- **Recoverability:** time to detect, recover, failover, restore, and re-verify.
 
-Ví dụ, **mục tiêu** control plane có thể là “ít nhất 95% yêu cầu tạo preview environment hoàn tất dưới 10 phút” trong điều kiện đã xác định. **Mục tiêu** ứng dụng có thể là “99,9% request đọc đơn hàng thành công trong cửa sổ đo được thỏa thuận”. Đây chỉ là các con số ví dụ để minh họa cách tách SLO; ngưỡng thật phải được chọn từ mức kỳ vọng người dùng, năng lực hệ thống và dữ liệu vận hành.
+For example, a control plane **target** might be "at least 95% of preview environment creation requests complete under 10 minutes" under defined conditions. An application **target** might be "99.9% of order-read requests succeed within an agreed measurement window." These are only illustrative examples to show how SLOs are separated; real thresholds must be chosen from user expectations, system capacity, and operational data.
 
-### 10.3. Nối hai loại quan sát mà không trộn trách nhiệm
+### 10.3. Connecting Both Observability Streams Without Mixing Responsibilities
 
-Gắn `operationId`, `serviceId`, `environment`, `deploymentRevision`, `resourceId` vào log và telemetry **ở phạm vi phù hợp**. Từ trang operation, developer có thể đi tới pipeline, manifest, deployment, dashboard runtime và runbook. Từ một lỗi runtime, SRE có thể xác định phiên bản nào được deploy, bởi operation nào, nhưng request của khách hàng không cần truyền hoặc gọi IDP để truy vấn lịch sử ấy.
+Attach `operationId`, `serviceId`, `environment`, `deploymentRevision`, and `resourceId` to logs and telemetry **at the appropriate scope**. From an operation page, a developer can navigate to pipelines, manifests, deployments, runtime dashboards, and runbooks. From a runtime error, an SRE can determine which version was deployed and by which operation, without customer requests needing to pass or call the IDP to query that history.
 
-## 11. Các quyết định kiến trúc cần thống nhất
+## 11. Architectural Decisions to Align On
 
-Trước khi xây một IDP hoặc bổ sung golden path mới, nhóm platform và nhóm sản phẩm cần trả lời:
+Before building an IDP or adding a new golden path, platform and product teams must answer:
 
-1. **Ranh giới logic:** thành phần nào nhận ý định, thành phần nào quản lý trạng thái, thành phần nào chạy ứng dụng, thành phần nào chỉ quan sát?
-2. **Đường dữ liệu:** một request nghiệp vụ đi qua những dependency nào? Có vô tình phải gọi API control plane IDP không?
-3. **Nguồn sự thật:** Git, operation store, service catalog hay cloud/Kubernetes là nơi quyết định cho từng loại thuộc tính?
-4. **Hợp đồng thành công:** request accepted, configuration applied, resource ready hay business healthy? UI thể hiện cấp độ nào?
-5. **Cơ chế thực thi:** push từ trung tâm, agent pull, GitOps reconciliation hay pipeline? Retry, timeout và external resource ID được quản lý ở đâu?
-6. **Cô lập lỗi:** portal/workflow/cluster lỗi có ảnh hưởng workload hiện hữu và tác vụ triển khai mới như thế nào? Có giới hạn blast radius không?
-7. **Ranh giới quyền:** người yêu cầu, worker cấp tài nguyên và ứng dụng runtime dùng danh tính nào? Có vi phạm nguyên tắc quyền tối thiểu không?
-8. **Vận hành:** ai xử lý workflow kẹt, ai xử lý ứng dụng 5xx, ai phụ trách drift và metadata lỗi thời?
-9. **Đo lường:** theo dõi cả hiệu quả self-service của IDP lẫn chất lượng phục vụ của ứng dụng bằng chỉ số đúng mục đích.
+1. **Logical boundaries:** which component receives intent, which manages state, which runs applications, and which only observes?
+2. **Data path:** which dependencies does a business request traverse? Does it accidentally call the IDP control plane API?
+3. **Source of truth:** is Git, the operation store, the service catalog, or cloud/Kubernetes authoritative for each attribute type?
+4. **Success contract:** request accepted, configuration applied, resource ready, or business healthy? Which level does the UI show?
+5. **Execution mechanism:** central push, agent pull, GitOps reconciliation, or pipeline? Where are retries, timeouts, and external resource IDs managed?
+6. **Fault isolation:** how do portal/workflow/cluster failures impact existing workloads and new deployment tasks? Are blast radius limits in place?
+7. **Permission boundaries:** which identities do requesters, provisioning workers, and runtime applications use? Is least privilege violated anywhere?
+8. **Operations:** who handles stuck workflows, who handles application 5xx errors, and who handles drift and stale metadata?
+9. **Measurement:** track both IDP self-service effectiveness and application service quality with purpose-built metrics.
 
-### Những sai lầm cần tránh
+### Mistakes to Avoid
 
-- **Dùng tên máy/cluster để xác định mặt phẳng:** control plane và runtime là cách phân vai theo trách nhiệm; chúng có thể cùng tồn tại vật lý.
-- **Dùng control plane như proxy bắt buộc cho mọi request khách hàng:** tăng latency và mở rộng phạm vi lỗi mà không cần thiết.
-- **Đồng nhất các control plane:** Kubernetes API server khác service catalog/API điều khiển của IDP; mesh control plane khác proxy mesh data plane.
-- **Coi gửi lệnh cấp phát là tài nguyên đã khỏe:** cần quan sát state thực tế và tiêu chí hoàn tất.
-- **Gộp mọi quyền vào một service account của IDP:** khiến một lỗi adapter có thể tác động trên phạm vi rộng.
-- **Chỉ đo uptime của portal hoặc chỉ đo uptime ứng dụng:** bỏ qua chất lượng và độ tin cậy của quá trình cấp phát.
-- **Giả định ứng dụng luôn độc lập khi control plane lỗi:** phải rà soát các runtime dependency, token rotation, DNS, scaling và policy thực tế.
+- **Using machine/cluster names to define planes:** control plane and runtime are role-based separations of responsibility; they can coexist physically.
+- **Using the control plane as a mandatory proxy for every customer request:** increases latency and unnecessarily widens failure scope.
+- **Equating all control planes:** the Kubernetes API server differs from the IDP's service catalog/control API; a mesh control plane differs from mesh data plane proxies.
+- **Treating a sent provisioning command as a healthy resource:** actual state and completion criteria must be observed.
+- **Consolidating all permissions into one IDP service account:** lets a single adapter bug impact a wide blast radius.
+- **Measuring only portal uptime or only application uptime:** overlooks the quality and reliability of the provisioning process.
+- **Assuming applications are always independent when the control plane fails:** real runtime dependencies, token rotation, DNS, scaling, and policies must be audited.
 
-## 12. Bài tập tình huống
+## 12. Case Study Exercise
 
-**Bối cảnh:** Công ty có ba nhóm phát triển cùng dùng IDP. Nền tảng cung cấp golden path tạo ứng dụng trên Kubernetes, kèm cache và database. Buổi sáng portal bị ngừng 30 phút; đồng thời một cluster đang chạy `checkout-api` gặp lỗi ingress. Đội vận hành nhận hai loại phản ánh: “không tạo được service mới” và “khách hàng không thanh toán được”.
+**Context:** A company has three development teams sharing an IDP. The platform provides a golden path to create applications on Kubernetes with cache and database. One morning, the portal goes down for 30 minutes; simultaneously, a cluster running `checkout-api` experiences an ingress failure. Operations receives two types of reports: "cannot create new services" and "customers cannot complete payments."
 
-**Yêu cầu thực hành:**
+**Practice requirements:**
 
-1. Vẽ đường đi cho **developer self-service request** và đường đi cho **customer payment request**. Xác định thành phần nào thuộc platform control plane, Kubernetes control plane và application runtime.
-2. Phân loại các sự cố, nêu tín hiệu tối thiểu cần kiểm tra: API error rate, queue age, ingress 5xx, application health, database connectivity.
-3. Đề xuất ưu tiên xử lý theo tác động: làm sao phục hồi thanh toán mà không cần đợi portal chạy lại, nếu các thành phần phụ thuộc thực tế cho phép?
-4. Thiết kế cách khôi phục các operation còn dở khi portal/API hoạt động lại. Giải thích chống lặp nếu developer đã bấm “Tạo” nhiều lần.
-5. Nêu chính sách quyền cho ba danh tính: developer, workflow worker và ứng dụng `checkout-api`.
-6. Chọn một SLO cho trải nghiệm cấp phát và một SLO cho request thanh toán; giải thích vì sao không dùng chung một chỉ số.
+1. Trace the path for a **developer self-service request** and the path for a **customer payment request**. Identify which components belong to the platform control plane, Kubernetes control plane, and application runtime.
+2. Classify the incidents and list minimum signals to inspect: API error rate, queue age, ingress 5xx, application health, database connectivity.
+3. Propose impact-based remediation priority: how to restore payments without waiting for the portal to come back up, if actual dependencies allow?
+4. Design recovery for in-flight operations when the portal/API returns. Explain deduplication if developers clicked "Create" multiple times.
+5. Specify permission policies for three identities: developer, workflow worker, and the `checkout-api` application.
+6. Choose one SLO for the provisioning experience and one SLO for payment requests; explain why a single shared metric cannot be used.
 
-**Gợi ý đáp án:** sự cố portal thuộc đường điều khiển self-service, còn lỗi ingress nằm trên đường phục vụ giao dịch. Hai lỗi cần được theo dõi và ưu tiên theo tác động riêng. Cần xác minh các phụ thuộc chung (ví dụ identity, network, secret manager) trước khi kết luận chúng hoàn toàn độc lập. Workflow nên có operation ID bền vững và resource bindings để tiếp tục an toàn. Người dùng không phải nắm cloud admin credentials, và workload không cần quyền cấp phát hạ tầng.
+**Reference solution hints:** the portal outage belongs to the self-service control path, whereas the ingress failure sits on the transaction-serving path. The two incidents must be tracked and prioritized by their separate impacts. Verify shared dependencies (such as identity, network, secret manager) before concluding they are completely independent. Workflows should have durable operation IDs and resource bindings to resume safely. Users must not hold cloud admin credentials, and workloads must not hold infrastructure provisioning permissions.
 
-## 13. Tổng kết kiến thức
+## 13. Knowledge Summary
 
-Trong kiến trúc **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, mặt phẳng điều khiển của IDP tiếp nhận và điều phối ý định của lập trình viên thông qua **service catalog, template, self-service API, workflow và policy**. Nơi ứng dụng thực thi chạy workload, phục vụ lưu lượng và thao tác dữ liệu nghiệp vụ trên tài nguyên đã được tạo. Hai phần liên hệ qua desired state, provider, controller và quan sát kết quả; chúng có mục tiêu vận hành, quyền và SLO khác nhau.
+Within the **DEVOPS_INTERNAL_DEVELOPER_PLATFORM** architecture, the IDP control plane receives and orchestrates developer intent through the **service catalog, templates, self-service API, workflows, and policies**. The application runtime executes workloads, serves traffic, and operates on business data using provisioned resources. The two sides interact through desired state, providers, controllers, and outcome observation; they have distinct operational goals, permissions, and SLOs.
 
-Ranh giới tốt giúp thay đổi quy trình nền tảng mà không buộc từng giao dịch khách hàng phải phụ thuộc vào portal, đồng thời giúp developer tự phục vụ theo golden path và đội platform kiểm soát hạ tầng có thể truy vết. Khi thiết kế thực tế, hãy luôn kiểm chứng **đường request, nguồn trạng thái, quyền thực thi và mức cô lập lỗi** thay vì chỉ dựa vào sơ đồ triển khai vật lý.
-
+Clean boundaries allow platform workflows to evolve without forcing every customer transaction to depend on the portal, while enabling developers to self-serve along golden paths and platform teams to maintain traceable control over infrastructure. In practical design, always verify **request paths, state sources, execution permissions, and fault isolation** rather than relying solely on physical deployment diagrams.

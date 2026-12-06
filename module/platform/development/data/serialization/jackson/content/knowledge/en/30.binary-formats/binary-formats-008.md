@@ -1,23 +1,23 @@
-# Kiểm thử hợp đồng giữa các ngôn ngữ và công cụ khác nhau
+# Contract Testing Across Different Languages and Tools
 
-Khi một hệ thống Java dùng Jackson để ghi dữ liệu nhị phân, file hoặc message tạo ra có thể được đọc bởi một service viết bằng Python, Go, JavaScript, Rust hay một công cụ phân tích dữ liệu. Việc Java đọc lại được chính output của Java chỉ chứng minh hai chiều serialize/deserialize trong cùng một stack tương thích với nhau. Nó chưa chứng minh các consumer khác hiểu cùng cấu trúc, kiểu dữ liệu, null, enum, timestamp và quy tắc version.
+When a Java system uses Jackson to write binary data, the resulting file or message may be read by a service written in Python, Go, JavaScript, Rust, or a data analytics tool. Being able to read Java's own output back in Java only proves that serialization and deserialization within the same stack are mutually compatible. It does not prove that other consumers understand the same structure, data types, nulls, enums, timestamps, and versioning rules.
 
-Để bảo đảm interoperability, cần kiểm thử **wire contract**: định dạng byte thực tế mà producer gửi và consumer nhận, cùng các quy tắc diễn giải dữ liệu ở mọi ngôn ngữ và công cụ tham gia hệ thống.
+To ensure interoperability, you must test the **wire contract**: the actual byte format sent by the producer and received by the consumer, along with the data interpretation rules across every language and tool participating in the system.
 
-Trong hệ sinh thái Jackson, hai định dạng nhị phân thường gặp là **CBOR** và **Smile**. CBOR được chuẩn hóa trong RFC 8949 và có thư viện cho nhiều ngôn ngữ, nên phù hợp khi cần trao đổi dữ liệu với nhiều nền tảng. Smile là định dạng binary JSON được thiết kế cho Jackson; nó hữu ích trong hệ sinh thái hỗ trợ Smile, nhưng cần xác nhận thư viện và công cụ ở các ngôn ngữ khác trước khi chọn làm contract liên hệ thống.
+In the Jackson ecosystem, two common binary formats are **CBOR** and **Smile**. CBOR is standardized in RFC 8949 and has libraries for many languages, making it suitable when exchanging data across multiple platforms. Smile is a binary JSON format designed for Jackson; it is useful in ecosystems supporting Smile, though libraries and tools in other languages must be verified before choosing it as a cross-system contract.
 
-Một bộ kiểm thử contract tốt không chỉ chạy `writeValueAsBytes()` rồi `readValue()` bằng cùng `ObjectMapper`. Nó cần fixture byte độc lập, consumer/decoder khác implementation, kiểm tra schema evolution, dữ liệu biên và cách xử lý message không hợp lệ.
+A good contract test suite does more than run `writeValueAsBytes()` followed by `readValue()` on the same `ObjectMapper`. It requires independent byte fixtures, consumers/decoders from different implementations, schema evolution checks, boundary data, and handling of invalid messages.
 
-## 1. Interoperability là gì?
+## 1. What Is Interoperability?
 
-Hai ứng dụng interoperable khi chúng hiểu cùng một wire format và diễn giải dữ liệu theo cùng contract. Có ít nhất bốn lớp cần kiểm tra:
+Two applications are interoperable when they understand the same wire format and interpret data under the same contract. There are at least four layers to test:
 
-1. **Encoding:** byte stream có đúng định dạng và framing mà consumer mong đợi không?
-2. **Structure:** object, array, field name, tag, map key và nested value có được hiểu giống nhau không?
-3. **Semantics:** null, field bị thiếu, số, enum, timestamp, binary data và Unicode có cùng ý nghĩa không?
-4. **Evolution:** producer và consumer ở các version khác nhau có tiếp tục giao tiếp được không?
+1. **Encoding:** does the byte stream match the format and framing the consumer expects?
+2. **Structure:** are objects, arrays, field names, tags, map keys, and nested values understood identically?
+3. **Semantics:** do nulls, missing fields, numbers, enums, timestamps, binary data, and Unicode carry the same meaning?
+4. **Evolution:** can producers and consumers on different versions continue communicating?
 
-Ví dụ Java ghi một event:
+Example Java event write:
 
 ```java
 public class OrderCreated {
@@ -28,49 +28,49 @@ public class OrderCreated {
     private BigDecimal total;
     private byte[] document;
 
-    // Constructor, getter và setter
+    // Constructors, getters, and setters
 }
 ```
 
-Một consumer Python có thể đọc cùng message thành dictionary. Nhưng nếu Java gửi `createdAtEpochMillis` theo milliseconds trong khi Python hiểu là seconds, cả hai bên đều parse thành công nhưng lại diễn giải sai thời gian. Đây là lỗi contract, không phải lỗi cú pháp.
+A Python consumer can read the same message into a dictionary. Yet if Java sends `createdAtEpochMillis` in milliseconds while Python interprets it as seconds, both sides parse without error but misinterpret the time. That is a contract error, not a syntax error.
 
-Vì vậy, kiểm thử cross-language phải xác nhận cả byte format lẫn ý nghĩa từng field.
+Therefore, cross-language testing must verify both the byte format and the meaning of every field.
 
-## 2. Chọn định dạng nhị phân có hệ sinh thái phù hợp
+## 2. Choosing a Binary Format with a Suitable Ecosystem
 
-Jackson hỗ trợ nhiều data format thông qua các module riêng. Với trao đổi dữ liệu giữa nhiều ngôn ngữ, cần phân biệt định dạng self-describing với định dạng phụ thuộc schema/IDL.
+Jackson supports multiple data formats through separate modules. For cross-language data exchange, distinguish self-describing formats from formats that depend on schemas/IDL.
 
-| Định dạng | Đặc điểm | Khi cân nhắc |
+| Format | Characteristics | When to consider |
 |---|---|---|
-| CBOR | Binary data model, có cấu trúc map/array/scalar/tag; được chuẩn hóa trong RFC 8949 | Khi cần binary representation và thư viện đa ngôn ngữ |
-| Smile | Binary JSON do Jackson phát triển; có token và cấu trúc tương tự JSON nhưng ở dạng byte | Khi producer/consumer đều có implementation Smile tương thích, đặc biệt trong hệ Java/Jackson |
-| Avro | Schema-based binary format, có writer/reader schema và quy tắc resolution | Khi hệ thống cần schema evolution và ecosystem Avro |
-| Protocol Buffers | Schema/IDL và generated message types; binary wire format có quy tắc field number | Khi contract được quản lý bằng `.proto` và generated code ở nhiều ngôn ngữ |
+| CBOR | Binary data model with map/array/scalar/tag structures; standardized in RFC 8949 | When a binary representation and multi-language libraries are needed |
+| Smile | Binary JSON developed by Jackson; has JSON-like tokens and structures in byte form | When producer/consumer both have compatible Smile implementations, especially in Java/Jackson stacks |
+| Avro | Schema-based binary format with writer/reader schemas and resolution rules | When the system needs schema evolution and the Avro ecosystem |
+| Protocol Buffers | Schema/IDL and generated message types; binary wire format with field number rules | When contracts are managed via `.proto` and generated code across multiple languages |
 
-CBOR và Smile có thể được dùng với `ObjectMapper` thông qua dataformat module. Avro và Protocol Buffers có schema compiler/runtime riêng; không nên giả định một `ObjectMapper` thông thường tự tạo ra byte stream Avro hoặc Protobuf tương thích.
+CBOR and Smile can be used with `ObjectMapper` via dataformat modules. Avro and Protocol Buffers have their own schema compilers/runtimes; do not assume an ordinary `ObjectMapper` automatically generates compatible Avro or Protobuf byte streams.
 
-### 2.1. CBOR thường phù hợp hơn khi consumer đa ngôn ngữ
+### 2.1. CBOR Is Usually Better Suited for Polyglot Consumers
 
-CBOR có chuẩn công khai và implementation ở nhiều hệ sinh thái. Các công cụ độc lập có thể decode CBOR mà không cần chạy cùng Jackson version với producer.
+CBOR has an open standard and implementations across many ecosystems. Independent tools can decode CBOR without running the same Jackson version as the producer.
 
-CBOR hỗ trợ các kiểu dữ liệu như integer, floating point, byte string, text string, array, map, boolean, null và semantic tags. Những khả năng này phong phú hơn một số mô hình JSON đơn giản. Tuy nhiên, producer và consumer vẫn phải thống nhất cách sử dụng chúng. Ví dụ, một bên có thể gửi timestamp dưới dạng text ISO-8601 trong khi bên kia mong đợi epoch number hoặc CBOR tag.
+CBOR supports data types such as integers, floating-point numbers, byte strings, text strings, arrays, maps, booleans, null, and semantic tags. These capabilities are richer than some simple JSON models. Still, producer and consumer must agree on how to use them. For example, one side might send timestamps as ISO-8601 text while the other expects epoch numbers or CBOR tags.
 
-### 2.2. Smile cần xác nhận khả năng hỗ trợ ở từng consumer
+### 2.2. Smile Requires Confirming Support in Every Consumer
 
-Smile tiết kiệm dung lượng và có thể serialize/deserialize hiệu quả trong các ứng dụng dùng Jackson. Nhưng không nên chọn Smile chỉ vì Java producer tạo được file.
+Smile saves space and can serialize/deserialize efficiently in Jackson-based applications. However, do not choose Smile just because the Java producer can write the file.
 
-Trước khi đưa Smile thành contract giữa các ngôn ngữ, hãy xác nhận:
+Before making Smile a cross-language contract, confirm:
 
-- Mỗi ngôn ngữ consumer có thư viện Smile đang được bảo trì hay không.
-- Thư viện đó hỗ trợ đúng phiên bản/tính năng Smile cần dùng hay không.
-- Công cụ quan sát, replay, kiểm tra message và data pipeline có đọc được Smile hay không.
-- Team vận hành có thể debug payload mà không phụ thuộc vào ứng dụng Java gốc hay không.
+- Whether each consumer language has an actively maintained Smile library.
+- Whether that library supports the exact Smile version/features needed.
+- Whether observability, replay, message inspection, and data pipeline tools can read Smile.
+- Whether operations teams can debug payloads without depending on the original Java application.
 
-Nếu một consumer không có decoder đáng tin cậy, contract chưa đạt interoperability dù Java round-trip thành công.
+If a consumer lacks a reliable decoder, the contract is not interoperable even if Java round-trips succeed.
 
-## 3. Thiết lập Jackson CBOR mapper
+## 3. Setting Up the Jackson CBOR Mapper
 
-Thêm module CBOR cùng version line với Jackson Core/Databind:
+Add the CBOR module matching the Jackson Core/Databind version line:
 
 **Maven:**
 
@@ -88,14 +88,14 @@ Thêm module CBOR cùng version line với Jackson Core/Databind:
 implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-cbor:${jacksonVersion}")
 ```
 
-Tạo mapper:
+Create the mapper:
 
 ```java
 CBORFactory factory = new CBORFactory();
 ObjectMapper cborMapper = new ObjectMapper(factory);
 ```
 
-Serialize thành byte array:
+Serialize to a byte array:
 
 ```java
 byte[] payload = cborMapper.writeValueAsBytes(event);
@@ -107,11 +107,11 @@ Deserialize:
 OrderCreated restored = cborMapper.readValue(payload, OrderCreated.class);
 ```
 
-Đây là Java round-trip cơ bản. Nó hữu ích để kiểm tra mapper configuration và model, nhưng chưa phải cross-language contract test. Bước tiếp theo phải đưa chính `payload` này qua một decoder độc lập hoặc consumer viết bằng ngôn ngữ khác.
+This is a basic Java round-trip. It is useful for checking mapper configuration and the model, but it is not yet a cross-language contract test. The next step must pass that exact `payload` through an independent decoder or a consumer written in another language.
 
-### 3.1. Dùng CBOR tree để quan sát cấu trúc
+### 3.1. Using a CBOR Tree to Inspect Structure
 
-Có thể đọc CBOR thành `JsonNode`:
+You can read CBOR into a `JsonNode`:
 
 ```java
 JsonNode tree = cborMapper.readTree(payload);
@@ -120,17 +120,17 @@ assertEquals("ORD-100", tree.path("orderId").asText());
 assertEquals("CREATED", tree.path("status").asText());
 ```
 
-Tree model giúp test field và nested structure mà không cần bind ngay vào DTO. Tuy nhiên, `JsonNode` là mô hình cây của Jackson; nó không thể hiện mọi semantic tag hoặc chi tiết CBOR chuyên biệt. Với tag hoặc kiểu CBOR đặc biệt, cần kiểm tra bằng API/tool hiểu CBOR đầy đủ.
+The tree model helps test fields and nested structures without immediately binding to a DTO. However, `JsonNode` is Jackson's tree model; it does not expose all semantic tags or specialized CBOR details. For special CBOR tags or types, verify using APIs/tools with full CBOR support.
 
-### 3.2. Byte string và dữ liệu nhị phân
+### 3.2. Byte Strings and Binary Data
 
-Java `byte[]` thường được Jackson CBOR biểu diễn bằng CBOR byte string. Đây là một khác biệt đáng chú ý so với JSON, nơi byte array thường được biểu diễn thành Base64 text theo cấu hình Jackson.
+Java `byte[]` is typically represented by Jackson CBOR as a CBOR byte string. This is a notable difference from JSON, where byte arrays are typically represented as Base64 text under Jackson configuration.
 
-Consumer khác phải biết field này là byte string, không phải UTF-8 text. Nếu contract yêu cầu Base64 string vì tương thích JSON, hãy encode thành string rõ ràng trước khi serialize. Đừng để mỗi ngôn ngữ tự đoán encoding của byte array.
+Other consumers must know this field is a byte string, not UTF-8 text. If the contract requires a Base64 string for JSON compatibility, encode it explicitly to a string before serializing. Do not leave each language to guess the encoding of byte arrays.
 
-## 4. Thiết lập Jackson Smile mapper
+## 4. Setting Up the Jackson Smile Mapper
 
-Thêm module Smile:
+Add the Smile module:
 
 ```xml
 <dependency>
@@ -140,14 +140,14 @@ Thêm module Smile:
 </dependency>
 ```
 
-Tạo mapper:
+Create the mapper:
 
 ```java
 SmileFactory factory = new SmileFactory();
 ObjectMapper smileMapper = new ObjectMapper(factory);
 ```
 
-Serialize và deserialize:
+Serialize and deserialize:
 
 ```java
 byte[] payload = smileMapper.writeValueAsBytes(event);
@@ -155,44 +155,44 @@ byte[] payload = smileMapper.writeValueAsBytes(event);
 OrderCreated restored = smileMapper.readValue(payload, OrderCreated.class);
 ```
 
-Smile là binary format, vì vậy không thể đọc trực tiếp bằng text editor như JSON. Khi debug, cần dùng Smile-aware decoder hoặc công cụ Java nhỏ để chuyển payload về JSON/tree có thể quan sát.
+Smile is a binary format, so it cannot be read directly in a text editor like JSON. When debugging, use a Smile-aware decoder or a small Java utility to convert payloads into observable JSON/trees.
 
-### 4.1. Không nhầm Smile với CBOR
+### 4.1. Do Not Confuse Smile with CBOR
 
-Cả hai đều là binary data format có thể được dùng thông qua Jackson, nhưng byte stream của chúng không tương thích với nhau. Một CBOR decoder không thể đọc Smile payload và ngược lại.
+Both are binary data formats usable through Jackson, yet their byte streams are incompatible with one another. A CBOR decoder cannot read a Smile payload and vice versa.
 
-Hãy ghi rõ format trong protocol, content type hoặc message metadata. Không nên dựa vào file extension hoặc việc consumer “thử đọc” nhiều decoder để đoán format.
+Specify the format explicitly in the protocol, content type, or message metadata. Do not rely on file extensions or having consumers "try reading" with multiple decoders to guess the format.
 
-### 4.2. Smile không phải JSON nén
+### 4.2. Smile Is Not Compressed JSON
 
-Smile thay đổi representation thành binary token format; nó không đơn giản là JSON text được gzip. Không thể bỏ qua bước Smile decoding rồi đưa bytes vào JSON parser. Nếu cần compression, hãy định nghĩa thêm compression layer và thứ tự giải nén/giải mã rõ ràng.
+Smile changes the representation into a binary token format; it is not simply gzipped JSON text. You cannot skip Smile decoding and pass the bytes to a JSON parser. If compression is needed, define an explicit compression layer and decompression/decoding order.
 
-## 5. Wire contract cần định nghĩa những gì?
+## 5. What Must a Wire Contract Define?
 
-Một binary message contract nên ghi rõ ít nhất các mục sau:
+A binary message contract should specify at least the following items:
 
-| Hạng mục | Ví dụ contract |
+| Item | Contract example |
 |---|---|
-| Format | CBOR hoặc Smile; không suy đoán từ payload |
-| Format version | Version/feature set được các bên hỗ trợ |
-| Framing | Một message mỗi body, length-prefix, record framing hoặc container cụ thể |
-| Root type | Map/object, array hay scalar |
+| Format | CBOR or Smile; never inferred from payload |
+| Format version | Version/feature set supported by all sides |
+| Framing | One message per body, length-prefix, record framing, or specific container |
+| Root type | Map/object, array, or scalar |
 | Field names | `orderId`, `createdAtEpochMillis`, `status` |
-| Field presence | Required, optional, default, absent và null khác nhau thế nào |
+| Field presence | Required, optional, default, how absent and null differ |
 | Numeric semantics | Integer width/range, decimal precision, float policy |
-| Enum representation | Stable string identifier, không phụ thuộc ordinal |
-| Time semantics | ISO-8601 UTC, epoch seconds hay epoch milliseconds |
-| Binary fields | Byte string, Base64 hoặc encoding khác |
-| Unknown fields | Reject, ignore hay preserve extension fields |
-| Evolution | Quy tắc thêm, đổi tên, bỏ field và enum value |
+| Enum representation | Stable string identifier, independent of ordinal |
+| Time semantics | ISO-8601 UTC, epoch seconds, or epoch milliseconds |
+| Binary fields | Byte string, Base64, or another encoding |
+| Unknown fields | Reject, ignore, or preserve extension fields |
+| Evolution | Rules for adding, renaming, removing fields and enum values |
 | Limits | Message size, string length, nesting depth, collection count |
 | Error handling | Decode failure, unsupported version, invalid field |
 
-Nếu không có schema file riêng, contract vẫn cần tài liệu hoặc test fixture có thể thực thi. “Đây là một object Java” chưa đủ để các ngôn ngữ khác biết cách giải mã.
+Even without a separate schema file, the contract still needs documentation or executable test fixtures. "It is a Java object" is not enough for other languages to know how to decode it.
 
-## 6. Kiểm thử bằng fixture nhị phân độc lập
+## 6. Testing with Independent Binary Fixtures
 
-Golden fixture là các payload byte được lưu trong repository, ví dụ:
+Golden fixtures are byte payloads stored in the repository, for example:
 
 ```text
 src/test/resources/contracts/cbor/order-created-v1.cbor
@@ -200,18 +200,18 @@ src/test/resources/contracts/cbor/order-created-v2.cbor
 src/test/resources/contracts/smile/order-created-v1.smile
 ```
 
-Fixture nên được tạo từ một nguồn độc lập với test đang xác minh. Ví dụ:
+Fixtures should be generated from a source independent of the test verifying them. For example:
 
-- CBOR fixture được tạo bởi Python `cbor2` hoặc một tool CBOR độc lập.
-- Java test đọc fixture và deserialize thành DTO.
-- Java producer tạo payload; một consumer Python/Go test đọc payload đó.
-- Consumer khác tạo fixture; Java test đọc fixture đó.
+- A CBOR fixture generated by Python `cbor2` or an independent CBOR tool.
+- A Java test reads the fixture and deserializes it into a DTO.
+- A Java producer creates a payload; a Python/Go consumer test reads that payload.
+- Another consumer generates a fixture; the Java test reads that fixture.
 
-Nếu fixture luôn được tạo bằng đúng `ObjectMapper` và đúng serializer đang test, lỗi tương thích có thể bị che giấu vì producer và consumer cùng chia sẻ một giả định sai.
+If fixtures are always generated by the exact `ObjectMapper` and serializer under test, compatibility bugs can remain hidden because producer and consumer share the same wrong assumption.
 
-### 6.1. Lưu fixture dưới dạng binary resource
+### 6.1. Storing Fixtures as Binary Resources
 
-Đọc fixture từ classpath:
+Reading a fixture from the classpath:
 
 ```java
 byte[] fixture;
@@ -226,7 +226,7 @@ try (InputStream input = getClass().getResourceAsStream(
 OrderCreated event = cborMapper.readValue(fixture, OrderCreated.class);
 ```
 
-Kiểm tra semantics:
+Verifying semantics:
 
 ```java
 assertEquals("evt-100", event.getEventId());
@@ -235,38 +235,38 @@ assertEquals("CREATED", event.getStatus());
 assertEquals(1_798_000_000_000L, event.getCreatedAtEpochMillis());
 ```
 
-Fixture nên có README hoặc metadata đi kèm ghi rõ:
+Fixtures should have an accompanying README or metadata documenting:
 
-- Ai tạo fixture và bằng tool/version nào.
-- Format và version contract.
+- Who generated the fixture and with which tool/version.
+- Format and contract version.
 - Schema/event version.
-- Giá trị mong đợi sau decode.
-- Những edge case fixture đại diện.
+- Expected values after decoding.
+- Edge cases represented by the fixture.
 
-### 6.2. Không mặc định so sánh byte array chính xác
+### 6.2. Do Not Assert Exact Byte Array Equality by Default
 
-Hai encoder có thể tạo ra byte stream khác nhau nhưng biểu diễn cùng dữ liệu, do map ordering, lựa chọn integer encoding, floating-point representation hoặc tùy chọn encoder. Nếu contract không yêu cầu canonical byte representation, test nên decode và so sánh semantics thay vì assert toàn bộ byte array giống hệt.
+Two encoders can produce different byte streams representing the same data due to map ordering, integer encoding choices, floating-point representations, or encoder options. Unless the contract requires a canonical byte representation, tests should decode and compare semantics rather than asserting identical byte arrays.
 
-Nếu chữ ký số, content-addressed storage hoặc deduplication yêu cầu byte ổn định, cần chọn canonical encoding profile và test chính xác quy tắc canonicalization. Chỉ khi contract quy định deterministic/canonical bytes mới nên dùng golden byte-for-byte như assertion chính.
+If digital signatures, content-addressed storage, or deduplication require stable bytes, choose a canonical encoding profile and test the canonicalization rules precisely. Only when the contract specifies deterministic/canonical bytes should golden byte-for-byte assertions be the primary check.
 
-## 7. Kiểm thử hai chiều giữa producer và consumer
+## 7. Bidirectional Testing Between Producer and Consumer
 
-Một test interoperability nên bao phủ cả hai chiều:
+An interoperability test should cover both directions:
 
 ```mermaid
 flowchart TD
     A[Java producer + Jackson] -->|binary payload| B[Python / Go consumer]
-    B --> C[Kiểm tra field và semantics]
+    B --> C[Verify fields and semantics]
     D[Python / Go producer] -->|binary payload| E[Java consumer + Jackson]
-    E --> F[Kiểm tra DTO và semantics]
-    G[Independent decoder / CLI] --> H[Đọc fixture và xác nhận format]
+    E --> F[Verify DTO and semantics]
+    G[Independent decoder / CLI] --> H[Read fixture and verify format]
 ```
 
-Chiều Java → Python chỉ kiểm tra producer Java có tạo payload mà Python hiểu được. Chiều Python → Java kiểm tra Java consumer có đọc đúng payload do implementation khác tạo ra. Cả hai đều cần thiết vì một implementation có thể ghi đúng nhưng đọc sai hoặc ngược lại.
+The Java → Python direction only tests whether the Java producer writes payloads Python understands. The Python → Java direction tests whether the Java consumer reads payloads created by another implementation. Both are required because an implementation can write correctly yet read incorrectly, or vice versa.
 
-### 7.1. Ví dụ consumer Python với CBOR
+### 7.1. Python Consumer Example with CBOR
 
-Một consumer Python có thể dùng thư viện `cbor2` để decode CBOR:
+A Python consumer can use the `cbor2` library to decode CBOR:
 
 ```python
 import cbor2
@@ -279,9 +279,9 @@ assert event["orderId"] == "ORD-100"
 assert event["status"] == "CREATED"
 ```
 
-Ví dụ này giả định Java producer ghi các field thành CBOR map với text keys. Nếu contract dùng integer map keys, tags hoặc byte strings, Python test phải kiểm tra đúng kiểu tương ứng.
+This example assumes the Java producer writes fields as a CBOR map with text keys. If the contract uses integer map keys, tags, or byte strings, the Python test must verify the corresponding types.
 
-### 7.2. Tạo fixture CBOR từ Python để Java đọc
+### 7.2. Generating a CBOR Fixture from Python for Java to Read
 
 ```python
 import cbor2
@@ -298,31 +298,31 @@ with open("order-created-python.cbor", "wb") as target:
     cbor2.dump(event, target)
 ```
 
-Java test đọc file này bằng `CBORFactory`/`ObjectMapper` rồi xác nhận các giá trị. Nếu `total` trong contract là decimal string, Java DTO nên nhận String hoặc custom conversion phù hợp. Nếu contract dùng CBOR decimal fraction tag, cả hai phía phải hỗ trợ tag đó một cách nhất quán.
+The Java test reads this file with `CBORFactory`/`ObjectMapper` and verifies the values. If `total` in the contract is a decimal string, the Java DTO should accept `String` or use an appropriate custom conversion. If the contract uses a CBOR decimal fraction tag, both sides must support that tag consistently.
 
-### 7.3. Độc lập implementation quan trọng hơn độc lập ngôn ngữ
+### 7.3. Implementation Independence Matters More Than Language Independence
 
-Hai ứng dụng viết bằng hai ngôn ngữ khác nhau nhưng dùng chung một thư viện C wrapper hoặc cùng một encoder bug vẫn có thể chia sẻ cùng lỗi. Khi rủi ro cao, dùng decoder độc lập thứ ba hoặc test vectors từ tiêu chuẩn/nhà cung cấp để xác minh wire format.
+Two applications written in different languages that wrap the same C library or share the same encoder bug can still share the same defect. When risk is high, use a third independent decoder or standard/vendor test vectors to verify the wire format.
 
-## 8. Kiểm thử Smile bằng consumer/tool khác
+## 8. Testing Smile with Other Consumers/Tools
 
-Với Smile, test đầu tiên là xác nhận tất cả consumer cần thiết có implementation đọc được format. Sau đó dùng fixture độc lập tương tự CBOR:
+For Smile, the first test is confirming that all required consumers have an implementation capable of reading the format. Then use independent fixtures similarly to CBOR:
 
-1. Java producer ghi một Smile fixture.
-2. Decoder Smile khác implementation đọc fixture và kiểm tra cấu trúc.
-3. Consumer ngoài tạo Smile fixture nếu thư viện của nó hỗ trợ.
-4. Java `SmileFactory` đọc fixture và kiểm tra DTO.
-5. Kiểm tra version header/feature nếu contract dựa vào các tính năng Smile cụ thể.
+1. The Java producer writes a Smile fixture.
+2. A Smile decoder from a different implementation reads the fixture and verifies the structure.
+3. The external consumer creates a Smile fixture if its library supports writing.
+4. Java `SmileFactory` reads the fixture and verifies the DTO.
+5. Verify header/feature versions if the contract relies on specific Smile features.
 
-Nếu không có decoder khác implementation được duy trì, có thể tạo integration test bằng tool/SDK chính thức của consumer thực tế. Không nên gọi một test Java-to-Java là cross-language verification.
+If no maintained decoder from another implementation exists, create an integration test using the official tool/SDK of the actual consumer. Never call a Java-to-Java test cross-language verification.
 
-Nếu consumer đa ngôn ngữ là yêu cầu cứng nhưng Smile không có toolchain phù hợp, cân nhắc CBOR hoặc một schema-based format có code generator/runtime ở các ngôn ngữ cần hỗ trợ.
+If polyglot consumers are a hard requirement yet Smile lacks an adequate toolchain, consider CBOR or a schema-based format with code generators/runtimes across the required languages.
 
-## 9. So sánh semantics thay vì chỉ so sánh JSON text
+## 9. Comparing Semantics Instead of Only Comparing JSON Text
 
-Một cách hữu ích là dùng JSON tree làm mô hình kiểm tra logic chung, nhưng phải hiểu giới hạn của nó.
+A useful technique is using a JSON tree as a common logical check model, while understanding its limitations.
 
-Ví dụ:
+Example:
 
 ```java
 JsonNode expected = jsonMapper.readTree(expectedJson);
@@ -334,26 +334,26 @@ assertEquals(expected.path("status").asText(),
              actual.path("status").asText());
 ```
 
-Đây là cách so sánh field cụ thể. Với số, null, byte string, tags và kiểu thời gian, hãy assert type/value rõ ràng thay vì chỉ gọi `asText()` hoặc chuyển mọi thứ thành String.
+This compares specific fields. For numbers, nulls, byte strings, tags, and time types, assert types/values explicitly rather than calling `asText()` or converting everything to `String`.
 
-Ví dụ kiểm tra null khác với missing:
+Example checking `null` separately from missing:
 
 ```java
 assertTrue(actual.has("comment"));
 assertTrue(actual.get("comment").isNull());
 ```
 
-Hai assertion này khác với:
+These two assertions differ from:
 
 ```java
 assertFalse(actual.has("comment"));
 ```
 
-Trong một số binary formats, semantic tags hoặc native binary types không được thể hiện đầy đủ trong JSON tree. Khi chúng thuộc contract, cần test bằng API format-specific hoặc decoder độc lập.
+In some binary formats, semantic tags or native binary types are not fully represented in a JSON tree. When they belong to the contract, test them with format-specific APIs or independent decoders.
 
-## 10. Định nghĩa schema và version của message
+## 10. Defining Message Schema and Version
 
-Ngay cả format self-describing như CBOR, message vẫn cần một contract version. Có thể đưa version vào payload:
+Even for a self-describing format like CBOR, messages still need a contract version. The version can be placed inside the payload:
 
 ```json
 {
@@ -364,28 +364,28 @@ Ngay cả format self-describing như CBOR, message vẫn cần một contract v
 }
 ```
 
-Hoặc truyền version qua message header/envelope của transport. Cần chọn một nguồn sự thật và bảo đảm consumer luôn biết version nào đang đọc.
+Or the version can be passed in transport message headers/envelopes. Pick a single source of truth and ensure consumers always know which version they are reading.
 
-### 10.1. Version trong payload hay transport metadata?
+### 10.1. Version in Payload or Transport Metadata?
 
-Version trong payload giúp file/message tự mô tả khi được lưu trữ hoặc replay độc lập. Version ở transport header giúp broker/router định tuyến mà không cần decode body. Một số hệ thống dùng cả hai để hỗ trợ routing và audit.
+Putting the version in the payload makes stored files/messages self-describing when archived or replayed independently. Putting the version in transport headers lets brokers/routers route without decoding the body. Some systems use both to support routing and auditing.
 
-Nếu version chỉ tồn tại trong một registry bên ngoài, fixture lưu lâu dài cần lưu kèm schema ID/version để có thể giải mã lại sau này.
+If the version exists only in an external registry, long-lived stored fixtures must store the schema ID/version alongside the payload so they can be decoded later.
 
-### 10.2. Contract phải có owner
+### 10.2. Contracts Must Have Owners
 
-Một schema không có owner hoặc quy trình thay đổi sẽ nhanh chóng lệch giữa producer và consumer. Nên xác định:
+A schema without an owner or change process will quickly drift between producer and consumer. Define:
 
-- Team sở hữu contract.
-- Cách đề xuất thay đổi field/enum.
-- Quy tắc tương thích ngược/tiến.
+- The team owning the contract.
+- How field/enum changes are proposed.
+- Backward/forward compatibility rules.
 - Versioning policy.
-- Thời gian consumer cũ được hỗ trợ.
-- Cách cập nhật fixture và consumer contract tests.
+- How long old consumers are supported.
+- How fixtures and consumer contract tests are updated.
 
-## 11. Kiểm thử schema evolution
+## 11. Testing Schema Evolution
 
-Giả sử version 1 có:
+Suppose version 1 has:
 
 ```java
 public class OrderCreatedV1 {
@@ -395,7 +395,7 @@ public class OrderCreatedV1 {
 }
 ```
 
-Version 2 bổ sung field:
+Version 2 adds a field:
 
 ```java
 public class OrderCreatedV2 {
@@ -406,16 +406,16 @@ public class OrderCreatedV2 {
 }
 ```
 
-Các tình huống cần test:
+Scenarios to test:
 
-| Writer | Reader | Câu hỏi |
+| Writer | Reader | Question |
 |---|---|---|
-| V1 | V1 | Baseline có hoạt động không? |
-| V2 | V2 | Version mới có hoạt động không? |
-| V1 | V2 | Reader mới xử lý field thiếu/default thế nào? |
-| V2 | V1 | Reader cũ xử lý field mới ra sao? |
+| V1 | V1 | Does the baseline work? |
+| V2 | V2 | Does the new version work? |
+| V1 | V2 | How does the new reader handle missing/default fields? |
+| V2 | V1 | How does the old reader handle new fields? |
 
-Với Jackson POJO thông thường, reader cũ có thể fail khi gặp field mới nếu `FAIL_ON_UNKNOWN_PROPERTIES` đang bật. Nếu contract yêu cầu forward compatibility, có thể cấu hình ignore/capture unknown properties có chủ đích:
+With ordinary Jackson POJOs, the old reader may fail on new fields if `FAIL_ON_UNKNOWN_PROPERTIES` is enabled. If the contract requires forward compatibility, configure ignoring or capturing unknown properties intentionally:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -426,11 +426,11 @@ public class OrderCreatedV1 {
 }
 ```
 
-Hoặc dùng `@JsonAnySetter` nếu cần giữ extension fields. Không nên tắt unknown-property failure toàn hệ thống mà không đánh giá ảnh hưởng; một field gõ sai cũng có thể bị bỏ qua.
+Or use `@JsonAnySetter` if extension fields must be retained. Do not disable unknown-property failures system-wide without evaluating the impact; a misspelled field could also be silently ignored.
 
-### 11.1. Thêm field mới
+### 11.1. Adding New Fields
 
-Thêm field optional thường ít rủi ro hơn field required. Nhưng reader mới phải có default rõ khi đọc message cũ:
+Adding optional fields is usually less risky than adding required fields. However, new readers must have explicit defaults when reading old messages:
 
 ```java
 public class OrderCreatedV2 {
@@ -438,11 +438,11 @@ public class OrderCreatedV2 {
 }
 ```
 
-Giá trị khởi tạo có thể được giữ khi field vắng mặt trong một số kiểu binding; constructor/creator, setter, null và mapper configuration có thể làm thay đổi behavior. Hãy kiểm thử fixture V1 với reader V2 thay vì dựa vào giả định.
+Field initializers may be preserved when a field is absent in some binding modes; constructors/creators, setters, null values, and mapper settings can alter behavior. Test V1 fixtures against V2 readers rather than relying on assumptions.
 
-### 11.2. Đổi tên field
+### 11.2. Renaming Fields
 
-Đổi tên field có thể làm consumer cũ hoặc mới không nhận diện property. Một chiến lược migration là reader mới tạm chấp nhận cả tên cũ và mới:
+Renaming a field can prevent old or new consumers from recognizing the property. One migration strategy is for the new reader to temporarily accept both old and new names:
 
 ```java
 public class OrderCreatedV2 {
@@ -451,15 +451,15 @@ public class OrderCreatedV2 {
 }
 ```
 
-`@JsonAlias` hỗ trợ tên thay thế khi deserialize; khi serialize, tên property chính vẫn được dùng theo cấu hình. Hãy xác nhận alias hoạt động với Jackson version và dataformat module đang sử dụng.
+`@JsonAlias` supports alternative names during deserialization; during serialization, the primary property name is still used as configured. Confirm that aliases work with the Jackson version and dataformat module in use.
 
-### 11.3. Xóa field
+### 11.3. Removing Fields
 
-Khi bỏ field, cần biết consumer cũ có còn cần nó hay không và dữ liệu lịch sử có được replay không. Nếu event đã lưu lâu dài, giữ reader tương thích hoặc versioned DTO/migration path để có thể đọc message cũ.
+When removing a field, determine whether older consumers still need it and whether historical data will be replayed. If events are stored long-term, keep compatible readers or versioned DTOs/migration paths so old messages can still be read.
 
-### 11.4. Enum evolution
+### 11.4. Enum Evolution
 
-Không nên serialize enum theo ordinal. Thứ tự constant có thể thay đổi giữa phiên bản Java, gây hiểu sai dữ liệu. Dùng string identifier ổn định:
+Do not serialize enums by ordinal. Constant order can change across Java versions, causing data misinterpretation. Use stable string identifiers:
 
 ```java
 public enum OrderStatus {
@@ -470,57 +470,57 @@ public enum OrderStatus {
 }
 ```
 
-Consumer cũ cần chính sách khi gặp enum mới: từ chối, map về `UNKNOWN`, giữ raw string hoặc chuyển message vào dead-letter flow. `UNKNOWN` chỉ an toàn khi nghiệp vụ có thể tiếp tục mà không cần biết trạng thái thật.
+Older consumers need a policy when encountering a new enum: reject, map to `UNKNOWN`, keep raw string, or route the message to a dead-letter flow. `UNKNOWN` is only safe when business logic can continue without knowing the exact state.
 
-### 11.5. Numeric evolution
+### 11.5. Numeric Evolution
 
-Không đổi một field từ integer sang decimal hoặc từ milliseconds sang seconds mà không version hóa semantics. Cả hai representation có thể parse thành số hợp lệ nhưng có ý nghĩa khác.
+Do not change a field from integer to decimal or from milliseconds to seconds without versioning semantics. Both representations may parse as valid numbers while having different meanings.
 
-Hãy ghi rõ:
+Document explicitly:
 
-- Unit của số đo.
-- Signed/unsigned range nếu format/consumer có khác biệt.
-- Precision/scale với tiền và decimal.
-- Có chấp nhận exponent notation không.
-- Overflow được từ chối hay xử lý thế nào.
+- Measurement units.
+- Signed/unsigned range if format/consumer differs.
+- Precision/scale for money and decimals.
+- Whether exponent notation is accepted.
+- Whether overflow is rejected or how it is handled.
 
-## 12. Những trường hợp biên cần có trong contract tests
+## 12. Edge Cases Required in Contract Tests
 
-Một bộ test cross-language nên có fixture cho:
+A cross-language test suite should have fixtures for:
 
-- Field bắt buộc đầy đủ.
-- Optional field bị thiếu.
-- Field hiện diện với null.
-- Chuỗi rỗng và chuỗi chỉ có whitespace.
-- Unicode ngoài ASCII, emoji và ký tự kết hợp dấu.
-- Integer nhỏ, integer gần giới hạn, số âm nếu được phép.
-- Decimal có precision/scale đáng kể.
-- Boolean true/false.
-- Array rỗng, một phần tử và nhiều phần tử.
-- Object lồng nhau.
-- Map có key Unicode hoặc key đặc biệt nếu được hỗ trợ.
-- Byte string và dữ liệu binary rỗng/lớn.
-- Timestamp ở biên timezone và epoch unit.
-- Enum value không biết.
-- Unknown field.
-- Payload bị cắt cụt hoặc hỏng.
-- Message vượt giới hạn size/depth/token.
+- All required fields present.
+- Missing optional fields.
+- Fields present with `null`.
+- Empty strings and whitespace-only strings.
+- Non-ASCII Unicode, emoji, and combining marks.
+- Small integers, boundary integers, and negative numbers if permitted.
+- Decimals with significant precision/scale.
+- Boolean `true`/`false`.
+- Empty, single-element, and multi-element arrays.
+- Nested objects.
+- Maps with Unicode keys or special keys if supported.
+- Byte strings and empty/large binary data.
+- Timestamps at timezone boundaries and epoch units.
+- Unknown enum values.
+- Unknown fields.
+- Truncated or corrupted payloads.
+- Messages exceeding size/depth/token limits.
 
-Không cần mọi event type có toàn bộ fixture nếu contract chung đã có test format. Nhưng các field semantics quan trọng của từng message cần được kiểm tra ít nhất một lần ở mỗi chiều producer/consumer.
+Not every event type needs every fixture if shared contract tests already cover format rules. However, important field semantics of each message should be verified at least once in each producer/consumer direction.
 
-## 13. Timestamp, timezone và precision
+## 13. Timestamps, Timezones, and Precision
 
-Timestamp là nguồn lỗi cross-language phổ biến vì Java, Python, JavaScript và database có các API/thói quen khác nhau.
+Timestamps are a common source of cross-language bugs because Java, Python, JavaScript, and databases have different APIs and habits.
 
-Không ghi một số thời gian mà không định nghĩa unit. Ví dụ:
+Do not write a numeric timestamp without defining its unit. For example:
 
 ```java
 private long createdAtEpochMillis;
 ```
 
-Tên property gợi ý milliseconds, nhưng contract nên ghi rõ epoch milliseconds UTC. Nếu consumer hiểu thành epoch seconds, kết quả lệch một nghìn lần.
+The property name suggests milliseconds, yet the contract should explicitly state UTC epoch milliseconds. If a consumer interprets it as epoch seconds, the result is off by a factor of a thousand.
 
-Với timestamp dạng string, chọn format tường minh như ISO-8601 với offset/UTC:
+For string timestamps, pick an explicit format such as ISO-8601 with offset/UTC:
 
 ```text
 2026-11-12T10:30:00Z
@@ -529,26 +529,26 @@ Với timestamp dạng string, chọn format tường minh như ISO-8601 với o
 Test:
 
 - UTC `Z`.
-- Offset khác UTC.
+- Non-UTC offsets.
 - Fractional seconds.
-- Timestamp trước/sau epoch nếu hợp lệ.
-- Leap second policy nếu hệ thống có yêu cầu đặc biệt.
-- Precision được giữ hoặc làm tròn như thế nào.
+- Pre-epoch and post-epoch timestamps if valid.
+- Leap second policy if the system has special requirements.
+- How precision is preserved or rounded.
 
-CBOR có semantic tags liên quan đến date/time, nhưng không phải mọi thư viện đều biểu diễn chúng thành cùng kiểu host language. Nếu dùng tag, ghi rõ tag và representation mong đợi trong contract, rồi kiểm tra decoder của từng ngôn ngữ.
+CBOR has semantic tags related to date/time, but not every library maps them to the same host-language type. If using tags, specify the tag and expected representation in the contract, then verify every language's decoder.
 
-## 14. Decimal, floating point và tiền tệ
+## 14. Decimals, Floating-Point, and Currency
 
-Không dùng binary floating point (`float`/`double`) cho giá trị tiền cần decimal precision chính xác nếu contract yêu cầu scale cố định.
+Do not use binary floating-point (`float`/`double`) for monetary amounts requiring exact decimal precision if the contract requires fixed scale.
 
-Các lựa chọn cần thống nhất:
+Options to agree on:
 
-- Integer minor units, ví dụ số cent.
-- Decimal text với scale rõ ràng.
-- Decimal type/tag được định nghĩa trong binary format.
-- Một cấu trúc gồm amount và currency.
+- Integer minor units, such as cents.
+- Decimal text with explicit scale.
+- A decimal type/tag defined in the binary format.
+- A structure containing amount and currency.
 
-Ví dụ contract dễ tương thích:
+Example interoperable contract:
 
 ```json
 {
@@ -557,7 +557,7 @@ Ví dụ contract dễ tương thích:
 }
 ```
 
-Nếu dùng decimal string:
+If using decimal strings:
 
 ```json
 {
@@ -566,50 +566,50 @@ Nếu dùng decimal string:
 }
 ```
 
-Không để một consumer parse thành float rồi làm tròn còn consumer khác giữ decimal chính xác. Golden fixture nên bao gồm các giá trị có nhiều chữ số thập phân và trường hợp rounding.
+Do not let one consumer parse as `float` and round while another keeps exact decimals. Golden fixtures should include values with multiple decimal places and rounding cases.
 
-## 15. Null, absent và default values
+## 15. Null, Absent, and Default Values
 
-Trong một contract, ba trạng thái này có thể mang ý nghĩa khác nhau:
+In a contract, these three states can have different meanings:
 
-- **Absent:** field không xuất hiện trong payload.
-- **Null:** field xuất hiện với giá trị null.
-- **Default:** consumer gán giá trị mặc định khi field absent hoặc null theo quy tắc đã định.
+- **Absent:** the field does not appear in the payload.
+- **Null:** the field appears with value `null`.
+- **Default:** the consumer assigns a default value when the field is absent or `null` per defined rules.
 
-Ví dụ trong message cập nhật:
+For example, in an update message:
 
 ```json
 {}
 ```
 
-có thể có nghĩa “không thay đổi comment”, trong khi:
+may mean "do not change comment", whereas:
 
 ```json
 {"comment": null}
 ```
 
-có thể có nghĩa “xóa comment”. Nếu consumer chuyển cả hai thành Java `null`, thông tin presence bị mất.
+may mean "clear comment". If a consumer turns both into Java `null`, presence information is lost.
 
-Khi semantics quan trọng, dùng wrapper/presence marker hoặc DTO patch chuyên biệt. Đưa cả hai trường hợp vào binary fixture và kiểm tra consumer ở mọi ngôn ngữ.
+When presence semantics matter, use wrappers/presence markers or dedicated patch DTOs. Include both cases in binary fixtures and verify consumers in all languages.
 
-## 16. Framing và message boundaries
+## 16. Framing and Message Boundaries
 
-Một binary encoder có thể tạo một CBOR/Smile document, nhưng khi truyền qua TCP, file stream hoặc broker, consumer vẫn cần biết ranh giới message.
+A binary encoder can produce one CBOR/Smile document, yet when transmitted over TCP, file streams, or brokers, consumers still need to know message boundaries.
 
-Contract cần xác định:
+The contract must define:
 
-- Mỗi transport message chứa đúng một binary document hay nhiều document nối tiếp?
-- Có length prefix hay envelope không?
-- Nếu stream bị cắt giữa payload, consumer phát hiện lỗi thế nào?
-- Có checksum, compression hoặc encryption layer không?
-- Thứ tự decode/verify/decompress là gì?
-- Content-Type hoặc message header nào xác định format?
+- Does each transport message contain exactly one binary document or multiple concatenated documents?
+- Is there a length prefix or envelope?
+- If the stream is truncated mid-payload, how does the consumer detect the error?
+- Are there checksum, compression, or encryption layers?
+- What is the order of decode/verify/decompress?
+- Which `Content-Type` or message header identifies the format?
 
-Không nên nối nhiều binary payload vào cùng stream rồi giả định mọi decoder sẽ tự tìm đúng ranh giới. Dùng framing rõ ràng như broker message boundary, length prefix hoặc container format đã quy định.
+Do not concatenate multiple binary payloads into one stream and assume every decoder will find boundaries on its own. Use explicit framing such as broker message boundaries, length prefixes, or a defined container format.
 
-### 16.1. Content type và format identifier
+### 16.1. Content Type and Format Identifier
 
-Ở HTTP, dùng content type/contract header được thống nhất. Với message broker, có thể dùng header như:
+Over HTTP, use the agreed content type/contract headers. With message brokers, headers such as:
 
 ```text
 content-type: application/cbor
@@ -617,51 +617,51 @@ schema-version: 2
 event-type: OrderCreated
 ```
 
-Tên content type cụ thể phải theo hệ thống/registry đã chọn. Đừng tự tạo identifier rồi mong mọi tool hiểu nó.
+can be used. Exact content type names must follow the chosen system/registry. Do not invent identifiers and expect all tools to understand them.
 
-### 16.2. Compression là lớp riêng
+### 16.2. Compression Is a Separate Layer
 
-Nếu payload được gzip/zstd trước khi truyền, contract cần ghi rõ compression algorithm và thứ tự xử lý. Consumer phải giải nén trước khi decode CBOR/Smile. Đặt giới hạn cả compressed size lẫn decompressed size để tránh payload nén nhỏ nhưng giải nén rất lớn.
+If payloads are compressed with gzip/zstd before transmission, the contract must specify the compression algorithm and processing order. Consumers must decompress before decoding CBOR/Smile. Bound both compressed size and decompressed size to prevent small compressed payloads from expanding enormously.
 
-## 17. Dùng tool độc lập để debug binary payload
+## 17. Using Independent Tools to Debug Binary Payloads
 
-Một contract test cần công cụ quan sát ngoài producer gốc.
+Contract tests need inspection tools outside the original producer.
 
-Với CBOR:
+With CBOR:
 
-- Dùng thư viện CBOR của ngôn ngữ consumer để decode.
-- Dùng tool có hỗ trợ CBOR diagnostic notation để quan sát structure.
-- Giữ raw `.cbor` fixture cùng expected semantic JSON/description.
-- Dùng hex dump chỉ để điều tra byte-level khi cần; không đọc thủ công thay cho decoder.
+- Use the consumer language's CBOR library to decode.
+- Use tools supporting CBOR diagnostic notation to inspect structure.
+- Keep raw `.cbor` fixtures alongside expected semantic JSON/descriptions.
+- Use hex dumps only for byte-level investigation when needed; do not read them manually instead of a decoder.
 
-Với Smile:
+With Smile:
 
-- Dùng decoder Smile tương thích với phiên bản producer.
-- Nếu ecosystem không có CLI, tạo một utility độc lập nhỏ dùng Smile implementation đã chọn.
-- Kiểm tra payload trong pipeline CI bằng consumer thật thay vì chỉ một helper dùng chung mapper.
+- Use a Smile decoder compatible with the producer version.
+- If the ecosystem lacks a CLI, build a small independent utility using the chosen Smile implementation.
+- Verify payloads in CI pipelines using real consumers rather than only a helper sharing the same mapper.
 
-JSON diagnostic representation là cách trình bày thuận tiện, nhưng có thể làm mất chi tiết như CBOR tags hoặc binary-specific values. Khi contract dùng các tính năng đó, lưu expected representation riêng.
+A JSON diagnostic representation is a convenient presentation, yet it can drop details such as CBOR tags or binary-specific values. When contracts use those features, store separate expected representations.
 
-## 18. Negative contract tests
+## 18. Negative Contract Tests
 
-Không chỉ kiểm tra message hợp lệ. Consumer phải xử lý input lỗi một cách có dự đoán:
+Do not test only valid messages. Consumers must handle invalid inputs predictably:
 
-- Payload không đúng format (ví dụ đưa Smile bytes vào CBOR decoder).
-- Payload bị truncate.
-- Header/version không hỗ trợ.
-- Required field bị thiếu.
-- Field có sai kiểu.
-- Enum value không biết.
-- Integer vượt range.
-- Nested structure vượt giới hạn.
-- Message có trailing bytes ngoài framing cho phép.
-- Compression flag không khớp với body.
+- Wrong-format payload (for example, feeding Smile bytes to a CBOR decoder).
+- Truncated payload.
+- Unsupported header/version.
+- Missing required field.
+- Field with wrong type.
+- Unknown enum value.
+- Out-of-range integer.
+- Nested structure exceeding limits.
+- Message with trailing bytes beyond allowed framing.
+- Compression flag mismatching the body.
 
-Kết quả mong đợi có thể là reject, dead-letter, retry theo chính sách hoặc chuyển sang versioned handler. Không nên âm thầm deserialize thành object mặc định rồi tiếp tục xử lý giao dịch.
+Expected outcomes may be reject, dead-letter, retry per policy, or route to a versioned handler. Do not silently deserialize into a default object and continue processing transactions.
 
-## 19. Tổ chức test suite trong repository
+## 19. Organizing the Test Suite in the Repository
 
-Một cấu trúc có thể dùng:
+A structure you can use:
 
 ```text
 src/test/
@@ -685,48 +685,48 @@ src/test/
       README.md
 ```
 
-`README.md` của fixtures nên ghi rõ nguồn tạo, tool/version, contract version và cách regenerate. Không tự động regenerate golden fixtures mỗi lần test chạy; điều đó sẽ làm test cập nhật expected output theo implementation đang được kiểm tra và mất khả năng phát hiện breaking change.
+The fixtures `README.md` should document the generator source, tool/version, contract version, and how to regenerate them. Never automatically regenerate golden fixtures on every test run; doing so updates expected output to match the implementation under test and loses the ability to catch breaking changes.
 
-### 19.1. CI matrix
+### 19.1. CI Matrix
 
-Với nhiều consumer, chạy contract tests theo ma trận:
+With multiple consumers, run contract tests as a matrix:
 
-| Producer | Consumer | Kiểm tra |
+| Producer | Consumer | Verification |
 |---|---|---|
-| Java/Jackson CBOR | Python CBOR library | Java bytes decode đúng semantics |
-| Python CBOR library | Java/Jackson CBOR | Java đọc được fixture độc lập |
-| Java/Jackson CBOR | Go/Rust consumer | Consumer thực tế đọc được payload |
-| Java/Jackson Smile | Smile consumer/tool | Smile implementation tương thích |
+| Java/Jackson CBOR | Python CBOR library | Java bytes decode with exact semantics |
+| Python CBOR library | Java/Jackson CBOR | Java reads independent fixture |
+| Java/Jackson CBOR | Go/Rust consumer | Real consumer reads payload |
+| Java/Jackson Smile | Smile consumer/tool | Smile implementations are compatible |
 | V1 producer | V2 consumer | Backward compatibility |
-| V2 producer | V1 consumer | Forward compatibility hoặc reject có chủ đích |
+| V2 producer | V1 consumer | Forward compatibility or intentional rejection |
 
-Nếu consumer nằm ở repository khác, có thể publish fixture package hoặc chạy consumer contract test qua CI pipeline liên kết. Bảo đảm fixture version được pin để test có thể tái lập.
+If consumers live in separate repositories, publish fixture packages or run consumer contract tests via linked CI pipelines. Pin fixture versions so tests are reproducible.
 
-## 20. Kiểm tra schema-based formats riêng biệt
+## 20. Testing Schema-Based Formats Separately
 
-Nếu hệ thống cần schema evolution mạnh, cân nhắc Avro hoặc Protocol Buffers. Các định dạng này có schema/IDL và quy tắc compatibility riêng.
+If the system needs strong schema evolution, consider Avro or Protocol Buffers. These formats have their own schemas/IDL and compatibility rules.
 
-Với Avro:
+With Avro:
 
-- Kiểm thử writer schema và reader schema resolution.
-- Test field default, field thêm/bỏ và union/null.
-- Giữ schema ID/version đi kèm payload nếu dùng schema registry.
-- Dùng Avro runtime/tooling chính thức để tạo fixture và decode.
+- Test writer schema and reader schema resolution.
+- Test field defaults, added/removed fields, and unions/nulls.
+- Keep schema ID/version attached to payloads if using a schema registry.
+- Use official Avro runtimes/tooling to generate fixtures and decode.
 
-Với Protocol Buffers:
+With Protocol Buffers:
 
-- Dùng field number ổn định; không tái sử dụng field number đã xóa.
-- Đánh dấu field đã xóa bằng `reserved` theo quy tắc Protobuf.
-- Test old/new generated code đọc payload của nhau.
-- Kiểm tra unknown fields và semantics của scalar/default/presence theo syntax/version.
+- Use stable field numbers; never reuse removed field numbers.
+- Mark removed fields as `reserved` per Protobuf rules.
+- Test old/new generated code reading each other's payloads.
+- Check unknown fields and scalar/default/presence semantics by syntax/version.
 
-Jackson vẫn có thể được dùng để chuyển dữ liệu Java sang JSON hoặc `JsonNode` ở ranh giới ứng dụng, nhưng codec/schema contract của Avro/Protobuf nên do runtime tương ứng quản lý. Không serialize POJO thành CBOR rồi gọi đó là Avro/Protobuf chỉ vì cả hai đều là binary.
+Jackson can still be used to convert Java data to JSON or `JsonNode` at application boundaries, but Avro/Protobuf codec/schema contracts should be managed by their respective runtimes. Do not serialize a POJO to CBOR and call it Avro/Protobuf merely because both are binary.
 
-## 21. Security và giới hạn tài nguyên
+## 21. Security and Resource Limits
 
-Binary không có nghĩa payload an toàn hoặc nhỏ. Một payload hợp lệ có thể chứa string lớn, map nhiều entry, array lớn hoặc nesting sâu.
+Binary does not mean a payload is safe or small. A valid payload can contain huge strings, maps with many entries, huge arrays, or deep nesting.
 
-Với Jackson, cấu hình parser constraints trên factory thực sự được dùng:
+With Jackson, configure parser constraints on the factory actually in use:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -742,60 +742,60 @@ CBORFactory factory = CBORFactory.builder()
 ObjectMapper cborMapper = new ObjectMapper(factory);
 ```
 
-API giới hạn có thể khác theo Jackson Core version; ví dụ trên cần version hỗ trợ các builder methods tương ứng. Ngoài parser constraints, giới hạn tổng message size, decompressed size, số record và thời gian xử lý ở transport/application.
+Constraint APIs can vary by Jackson Core version; the example above requires a version supporting the corresponding builder methods. Beyond parser constraints, limit total message size, decompressed size, record counts, and processing time at the transport/application layer.
 
-Không bật polymorphic default typing rộng cho payload không tin cậy chỉ để tăng tiện lợi. Dùng type allowlist và contract discriminator ổn định khi cần polymorphism.
+Do not enable broad polymorphic default typing for untrusted payloads just for convenience. Use type allowlists and stable contract discriminators when polymorphism is required.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-**Chỉ test Java serialize rồi Java deserialize.** Hai phía dùng chung implementation có thể cùng hiểu sai contract. Thêm fixture độc lập và consumer/tool khác.
+**Only testing Java serialize followed by Java deserialize.** Both sides using the same implementation can share a misunderstanding of the contract. Add independent fixtures and other consumers/tools.
 
-**Cho rằng mọi binary JSON format tương thích với nhau.** CBOR, Smile và các format khác có wire encoding riêng. Xác định format rõ trong protocol.
+**Assuming all binary JSON formats are mutually compatible.** CBOR, Smile, and other formats have distinct wire encodings. Specify the format clearly in the protocol.
 
-**Chọn Smile mà không kiểm tra decoder của consumer khác ngôn ngữ.** Tạo được byte stream không chứng minh consumer có thể đọc. Xác nhận toolchain trước khi chốt contract.
+**Choosing Smile without checking other languages' decoders.** Producing a byte stream does not prove consumers can read it. Confirm toolchains before finalizing the contract.
 
-**So sánh byte array chính xác trong khi encoder không canonical.** Byte khác nhau có thể mang cùng semantics. So sánh sau decode, trừ khi canonical bytes là một phần contract.
+**Asserting exact byte array equality when the encoder is not canonical.** Different bytes can carry identical semantics. Compare after decoding, unless canonical bytes are part of the contract.
 
-**Dùng JSON tree làm bằng chứng cho mọi CBOR feature.** Tree có thể không giữ CBOR tags hoặc binary-specific semantics. Test format-specific value bằng decoder/API tương ứng.
+**Using a JSON tree as proof for all CBOR features.** Trees may drop CBOR tags or binary-specific semantics. Test format-specific values with matching decoders/APIs.
 
-**Không định nghĩa null, absent và default.** Các ngôn ngữ có thể ánh xạ chúng khác nhau. Đưa từng trạng thái vào fixture và assertion.
+**Failing to define null, absent, and default.** Languages can map them differently. Include each state in fixtures and assertions.
 
-**Dùng enum ordinal.** Thứ tự constant thay đổi có thể làm dữ liệu cũ bị diễn giải sai. Dùng string ID ổn định hoặc field number theo schema format.
+**Using enum ordinals.** Changing constant order can cause old data to be misinterpreted. Use stable string IDs or schema field numbers.
 
-**Không ghi rõ timestamp unit.** Seconds và milliseconds đều là số hợp lệ nhưng khác ý nghĩa. Định nghĩa UTC, epoch unit và precision.
+**Omitting timestamp units.** Seconds and milliseconds are both valid numbers with different meanings. Define UTC, epoch units, and precision.
 
-**Không quản lý framing.** Nối các binary document không có boundary có thể làm consumer đọc sai message. Dùng transport boundary hoặc length prefix rõ ràng.
+**Not managing framing.** Concatenating binary documents without boundaries can cause consumers to misread messages. Use explicit transport boundaries or length prefixes.
 
-**Regenerate fixture tự động bằng code đang test.** Golden test mất độc lập. Chỉ cập nhật fixture qua review có chủ đích và ghi nguồn tạo.
+**Auto-regenerating fixtures with the code under test.** Golden tests lose independence. Update fixtures only through deliberate review while recording their generator source.
 
-**Cho rằng Jackson POJO mapping tự tương thích Avro/Protobuf.** Hai định dạng có codec/schema riêng. Dùng runtime và contract tooling chính thức của chúng.
+**Assuming Jackson POJO mapping is automatically compatible with Avro/Protobuf.** Both formats have their own codecs and schemas. Use their official runtimes and contract tooling.
 
-## 23. Quy trình triển khai contract test
+## 23. Process for Implementing Contract Tests
 
-1. Xác định các producer, consumer, ngôn ngữ và tool cần hỗ trợ.
-2. Chọn format có decoder/runtime phù hợp ở tất cả hệ thống; ưu tiên chuẩn đa ngôn ngữ nếu cần interoperability rộng.
-3. Định nghĩa wire contract: field, kiểu, presence, null, enum, timestamp, numeric precision, binary data và framing.
-4. Ghi format/version/schema identifier vào payload hoặc transport metadata.
-5. Tạo fixture bằng implementation độc lập và lưu trong repository/package có version.
-6. Test Java producer → consumer khác ngôn ngữ.
-7. Test producer khác ngôn ngữ → Java/Jackson consumer.
-8. Dùng decoder/tool độc lập để kiểm tra cấu trúc và debug fixture.
-9. Test V1/V2 compatibility theo cả hai chiều.
-10. Test Unicode, null/absent, number boundary, byte string, timestamp, enum mới và payload lỗi.
-11. Chỉ assert byte-for-byte khi contract yêu cầu canonical/deterministic encoding.
-12. Chạy contract matrix trong CI và review mọi thay đổi fixture/schema.
-13. Giới hạn message size, parser depth/token và compression expansion.
-14. Giữ consumer cũ trong thời gian migration và xác định cách xử lý message version không hỗ trợ.
+1. Identify all producers, consumers, languages, and tools to support.
+2. Select a format with suitable decoders/runtimes across all systems; prefer multi-language standards when broad interoperability is required.
+3. Define the wire contract: fields, types, presence, nulls, enums, timestamps, numeric precision, binary data, and framing.
+4. Record format/version/schema identifiers in payloads or transport metadata.
+5. Generate fixtures using independent implementations and store them in a versioned repository/package.
+6. Test Java producer → non-Java consumer.
+7. Test non-Java producer → Java/Jackson consumer.
+8. Use independent decoders/tools to inspect structure and debug fixtures.
+9. Test V1/V2 compatibility in both directions.
+10. Test Unicode, null/absent, number boundaries, byte strings, timestamps, new enums, and malformed payloads.
+11. Assert byte-for-byte equality only when the contract requires canonical/deterministic encoding.
+12. Run the contract matrix in CI and review all fixture/schema changes.
+13. Limit message size, parser depth/tokens, and compression expansion.
+14. Keep older consumers during migration and define how unsupported message versions are handled.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử hợp đồng giữa các ngôn ngữ cần xác nhận wire bytes, cấu trúc và semantics bằng implementation độc lập. Với Jackson, CBOR phù hợp khi cần chuẩn nhị phân có hệ sinh thái đa ngôn ngữ; Smile chỉ nên chọn khi mọi consumer và tool cần thiết có decoder tương thích. Hãy kết hợp Java round-trip với golden binary fixtures, test hai chiều producer/consumer, decoder độc lập, schema evolution matrix và các trường hợp biên như null, absent, enum, timestamp, decimal, byte string, framing và payload hỏng. Không mặc định byte array phải giống nhau nếu format không yêu cầu canonical encoding; hãy so sánh semantics sau decode. Contract cần được version hóa, có owner, có test chạy trong CI và có giới hạn tài nguyên cho dữ liệu không tin cậy.
+Cross-language contract testing must verify wire bytes, structure, and semantics using independent implementations. With Jackson, CBOR fits when a binary standard with a multi-language ecosystem is needed; Smile should be chosen only when all required consumers and tools have compatible decoders. Combine Java round-trips with golden binary fixtures, bidirectional producer/consumer tests, independent decoders, a schema evolution matrix, and edge cases such as nulls, absent fields, enums, timestamps, decimals, byte strings, framing, and corrupted payloads. Do not assume byte arrays must match unless the format requires canonical encoding; compare semantics after decoding. Contracts must be versioned, owned, run in CI, and protected by resource limits for untrusted data.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 8949 — Concise Binary Object Representation (CBOR)](https://www.rfc-editor.org/rfc/rfc8949) — định nghĩa CBOR data model, encoding, tags và diagnostic notation.
-- [Jackson Dataformats](https://github.com/FasterXML/jackson-dataformats-binary) — các module binary dataformat của Jackson, bao gồm CBOR và Smile.
-- [Jackson CBOR module](https://github.com/FasterXML/jackson-dataformats-binary/tree/2.x/cbor) — cấu hình và cách sử dụng CBOR với Jackson.
-- [Jackson Smile module](https://github.com/FasterXML/jackson-dataformats-binary/tree/2.x/smile) — cách sử dụng Smile và đặc điểm format.
-- [Apache Avro Specification](https://avro.apache.org/docs/) — schema resolution và binary encoding của Avro.
-- [Protocol Buffers Documentation](https://protobuf.dev/) — schema/IDL, wire format và quy tắc tương thích của Protobuf.
+- [RFC 8949 — Concise Binary Object Representation (CBOR)](https://www.rfc-editor.org/rfc/rfc8949) — defines the CBOR data model, encoding, tags, and diagnostic notation.
+- [Jackson Dataformats](https://github.com/FasterXML/jackson-dataformats-binary) — Jackson's binary dataformat modules, including CBOR and Smile.
+- [Jackson CBOR module](https://github.com/FasterXML/jackson-dataformats-binary/tree/2.x/cbor) — configuring and using CBOR with Jackson.
+- [Jackson Smile module](https://github.com/FasterXML/jackson-dataformats-binary/tree/2.x/smile) — using Smile and format characteristics.
+- [Apache Avro Specification](https://avro.apache.org/docs/) — Avro schema resolution and binary encoding.
+- [Protocol Buffers Documentation](https://protobuf.dev/) — Protobuf schema/IDL, wire format, and compatibility rules.

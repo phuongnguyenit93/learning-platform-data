@@ -1,69 +1,69 @@
-# Áp dụng postcondition để kiểm tra kết quả sau khi đọc hoặc tạo
+# Applying Postconditions to Verify Results After Reading or Creating
 
-Terraform có thể kiểm tra điều kiện trước khi thực hiện một thao tác và kiểm tra lại kết quả sau khi provider đọc hoặc tạo tài nguyên. `postcondition` dùng cho bước kiểm tra sau: nó xác nhận dữ liệu provider trả về hoặc thuộc tính của resource sau thao tác có đáp ứng yêu cầu hay không. Nhờ đó, cấu hình có thể thể hiện các bất biến quan trọng như AMI phải thuộc publisher được chấp thuận, database phải bật encryption hoặc resource phải nằm trong subnet đúng.
+Terraform can check conditions before performing an operation and check results again after a provider reads or creates resources. `postcondition` is used for the post-check step: it confirms whether data returned by the provider or attributes of a resource after an operation meet requirements. Through this, configurations can express important invariants such as ensuring an AMI comes from an approved publisher, a database has encryption enabled, or a resource resides in the right subnet.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, các điều kiện là một phần của quy trình triển khai có kiểm soát. Bài học này tập trung vào `postcondition` trong resource và data source, cách tham chiếu `self`, thời điểm Terraform đánh giá điều kiện, hành vi khi điều kiện thất bại và cách phân biệt postcondition với precondition cùng `check` block.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, conditions are part of a controlled deployment workflow. This lesson focuses on `postcondition` in resources and data sources, how to reference `self`, when Terraform evaluates conditions, what happens when a condition fails, and how to distinguish postconditions from preconditions and `check` blocks.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của postcondition trong việc xác minh kết quả provider.
-- Khai báo postcondition trong `lifecycle` của resource và data source.
-- Dùng `self` để kiểm tra thuộc tính của đối tượng vừa được đọc hoặc tạo.
-- Xác định thời điểm điều kiện được đánh giá khi giá trị chỉ biết sau apply.
-- Hiểu ảnh hưởng của postcondition thất bại tới resource và các dependency phía sau.
-- Phân biệt postcondition, precondition và `check` block.
-- Thiết kế thông báo lỗi hữu ích và quy trình xử lý sau khi kiểm tra thất bại.
+- Explain the role of postconditions in verifying provider results.
+- Declare postconditions inside `lifecycle` of resources and data sources.
+- Use `self` to inspect attributes of the object just read or created.
+- Identify when a condition is evaluated if values are only known after apply.
+- Understand the impact of a failed postcondition on the resource and downstream dependencies.
+- Distinguish postconditions, preconditions, and `check` blocks.
+- Design useful error messages and remediation procedures after a check fails.
 
-## 1. Postcondition là gì?
+## 1. What Is a Postcondition?
 
-Postcondition là điều kiện mà Terraform đánh giá sau khi có kết quả từ provider. Điều kiện phải trả về giá trị boolean:
+A postcondition is a condition that Terraform evaluates after receiving a result from the provider. The condition must return a boolean value:
 
-- `true`: kết quả đáp ứng yêu cầu đã khai báo.
-- `false`: kết quả không đáp ứng yêu cầu; Terraform báo lỗi với nội dung `error_message`.
+- `true`: the result meets the declared requirement.
+- `false`: the result does not meet the requirement; Terraform reports an error with the `error_message` text.
 
-Postcondition phù hợp để xác minh những thuộc tính mà provider trả về sau khi đọc hoặc tạo resource. Ví dụ:
+Postconditions are suitable for verifying attributes returned by the provider after reading or creating a resource. For example:
 
-- AMI được chọn phải thuộc đúng AWS account/publisher đã phê duyệt.
-- AMI phải có kiến trúc `x86_64`.
-- Database được tạo phải bật mã hóa lưu trữ.
-- Instance phải nằm trong subnet đã chỉ định.
-- Endpoint hoặc định danh trả về phải đáp ứng quy tắc của hệ thống.
+- The selected AMI must belong to an approved AWS account/publisher.
+- The AMI must have the `x86_64` architecture.
+- The created database must have storage encryption enabled.
+- The instance must be placed in the designated subnet.
+- The returned endpoint or identifier must satisfy system rules.
 
-Postcondition biến các yêu cầu sau thao tác thành một phần của cấu hình Terraform. Khi người khác thay đổi input, provider hoặc môi trường, các điều kiện này tiếp tục được đánh giá trong các lần plan/apply phù hợp.
+Postconditions turn post-operation requirements into part of the Terraform configuration. When others change inputs, providers, or environments, these conditions continue to be evaluated during subsequent plan/apply runs as appropriate.
 
-## 2. Cấu trúc postcondition trong lifecycle
+## 2. Postcondition Structure in lifecycle
 
-Postcondition được khai báo bên trong block `lifecycle` của resource hoặc data source. Một block có hai thuộc tính quan trọng:
+A postcondition is declared inside the `lifecycle` block of a resource or data source. A block has two key attributes:
 
-- `condition`: biểu thức boolean mô tả yêu cầu cần thỏa mãn.
-- `error_message`: thông báo Terraform hiển thị khi điều kiện trả về `false`.
+- `condition`: a boolean expression describing the requirement to satisfy.
+- `error_message`: the message Terraform displays when the condition returns `false`.
 
-Ví dụ tổng quát:
+General example:
 
 ```hcl
 resource "example_resource" "sample" {
-  # Các thuộc tính cấu hình resource
+  # Resource configuration attributes
 
   lifecycle {
     postcondition {
       condition     = self.status == "ready"
-      error_message = "Resource phải ở trạng thái ready sau khi tạo."
+      error_message = "Resource must be in ready state after creation."
     }
   }
 }
 ```
 
-Trong postcondition, `self` đại diện cho đối tượng mà provider vừa cung cấp thông tin. Với resource, đó là resource đang được quản lý; với data source, đó là kết quả được đọc từ hệ thống đích.
+Inside a postcondition, `self` represents the object for which the provider just supplied information. For a resource, it is the resource being managed; for a data source, it is the result read from the target system.
 
-Ví dụ trên chỉ minh họa cấu trúc. Khi dùng resource/provider thật, hãy chọn thuộc tính có trong schema của resource và có ý nghĩa với yêu cầu vận hành.
+The example above only illustrates structure. When using real resources/providers, choose attributes present in the resource schema that matter to operational requirements.
 
-## 3. Dùng postcondition để xác minh data source
+## 3. Using Postconditions to Verify Data Sources
 
-Data source đọc thông tin từ hệ thống đích thay vì tạo resource. Postcondition có thể xác minh kết quả đọc trước khi các resource phụ thuộc sử dụng dữ liệu đó.
+A data source reads information from a target system rather than creating a resource. A postcondition can verify the read result before dependent resources consume that data.
 
-Ví dụ chọn AMI đã được phê duyệt:
+Example selecting an approved AMI:
 
 ```hcl
 variable "expected_ami_owner_id" {
@@ -82,31 +82,31 @@ data "aws_ami" "approved" {
   lifecycle {
     postcondition {
       condition     = self.owner_id == var.expected_ami_owner_id
-      error_message = "AMI được đọc phải thuộc owner đã được phê duyệt."
+      error_message = "Read AMI must belong to the approved owner."
     }
 
     postcondition {
       condition     = self.architecture == "x86_64"
-      error_message = "AMI phải sử dụng kiến trúc x86_64."
+      error_message = "AMI must use the x86_64 architecture."
     }
   }
 }
 ```
 
-Hai postcondition xác minh:
+The two postconditions verify:
 
-1. `owner_id` của AMI đọc được phải trùng với owner ID đã cấu hình.
-2. Kiến trúc AMI phải là `x86_64`.
+1. `owner_id` of the read AMI must match the configured owner ID.
+2. The AMI architecture must be `x86_64`.
 
-Nếu data source trả về AMI không thỏa mãn một trong các điều kiện, Terraform báo lỗi thay vì tiếp tục dùng dữ liệu đó như một kết quả hợp lệ. Resource phụ thuộc vào `data.aws_ami.approved` sẽ không được xử lý tiếp khi điều kiện hậu kiểm thất bại.
+If the data source returns an AMI failing either condition, Terraform reports an error instead of continuing to treat that data as a valid result. Resources depending on `data.aws_ami.approved` will not proceed when the post-check fails.
 
-Điều kiện bổ sung giúp bảo vệ cấu hình khỏi việc chọn nhầm image do filter quá rộng, thay đổi catalog hoặc sai input. Tuy vậy, điều kiện chỉ xác minh thuộc tính được khai báo; nó không thay thế việc review nguồn AMI, quy trình cập nhật image và chính sách bảo mật.
+Additional conditions help protect configurations from accidentally picking the wrong image due to overly broad filters, catalog changes, or bad inputs. However, conditions only verify declared attributes; they do not replace reviewing AMI sources, image update processes, or security policies.
 
-## 4. Dùng postcondition để xác minh resource sau khi tạo
+## 4. Using Postconditions to Verify Resources After Creation
 
-Với managed resource, postcondition kiểm tra kết quả sau khi provider thực hiện thao tác tạo hoặc cập nhật và cung cấp thuộc tính tương ứng.
+For managed resources, a postcondition checks results after the provider executes a create or update operation and supplies the corresponding attributes.
 
-Ví dụ tạo database có mã hóa lưu trữ:
+Example creating a database with storage encryption:
 
 ```hcl
 resource "aws_db_instance" "orders" {
@@ -123,26 +123,26 @@ resource "aws_db_instance" "orders" {
   lifecycle {
     postcondition {
       condition     = self.storage_encrypted
-      error_message = "Database phải bật storage encryption sau khi tạo."
+      error_message = "Database must have storage encryption enabled after creation."
     }
 
     postcondition {
       condition     = self.engine == "postgres"
-      error_message = "Database được tạo phải sử dụng PostgreSQL."
+      error_message = "Created database must use PostgreSQL."
     }
   }
 }
 ```
 
-Terraform đánh giá thuộc tính mà provider trả về để xác minh database đáp ứng yêu cầu. Điều này hữu ích khi một thuộc tính quan trọng cần được xác nhận ở kết quả thực tế, không chỉ dựa vào việc HCL đã khai báo giá trị mong muốn.
+Terraform evaluates the attributes returned by the provider to verify the database meets requirements. This is useful when a critical attribute needs confirmation in the actual result rather than relying solely on HCL declaring the desired value.
 
-Không đưa password hoặc secret vào `error_message`. Thông báo lỗi có thể xuất hiện trong terminal, log CI hoặc hệ thống quan sát; chỉ nên cung cấp thông tin cần thiết để xác định điều kiện thất bại.
+Do not put passwords or secrets into `error_message`. Error messages may appear in terminals, CI logs, or observability systems; include only the information needed to identify the failed condition.
 
-## 5. self trong postcondition
+## 5. self in Postconditions
 
-`self` là đối tượng hiện tại mà postcondition đang xác minh. Nó cho phép điều kiện truy cập các thuộc tính do provider cung cấp mà không phải tham chiếu lại resource bằng địa chỉ đầy đủ.
+`self` is the current object that the postcondition is verifying. It lets the condition access provider-supplied attributes without referencing the resource again by its full address.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -153,28 +153,28 @@ resource "aws_instance" "application" {
   lifecycle {
     postcondition {
       condition     = self.subnet_id == var.private_subnet_id
-      error_message = "Instance phải nằm trong private subnet đã chọn."
+      error_message = "Instance must be placed in the selected private subnet."
     }
 
     postcondition {
       condition     = self.ami == data.aws_ami.approved.id
-      error_message = "Instance phải sử dụng AMI đã được xác minh."
+      error_message = "Instance must use the verified AMI."
     }
   }
 }
 ```
 
-Trong mỗi điều kiện:
+In each condition:
 
-- `self.subnet_id` là subnet ID của instance đang được kiểm tra.
-- `self.ami` là AMI ID mà provider ghi nhận cho instance.
-- `var.private_subnet_id` và `data.aws_ami.approved.id` là các giá trị đầu vào/đầu ra dùng để so sánh.
+- `self.subnet_id` is the subnet ID of the instance being checked.
+- `self.ami` is the AMI ID recorded by the provider for the instance.
+- `var.private_subnet_id` and `data.aws_ami.approved.id` are the input/output values used for comparison.
 
-`self` chỉ có ý nghĩa trong ngữ cảnh postcondition, nơi Terraform đã có đối tượng để xác minh. Precondition được đánh giá trước thao tác nên không dùng `self` để tham chiếu kết quả chưa tồn tại.
+`self` only has meaning in a postcondition context, where Terraform already has an object to verify. Preconditions are evaluated before the operation and therefore cannot use `self` to reference results that do not yet exist.
 
-## 6. Nhiều postcondition trong cùng một resource
+## 6. Multiple Postconditions in One Resource
 
-Một resource có thể có nhiều postcondition để kiểm tra các yêu cầu độc lập. Mỗi điều kiện cần có `error_message` rõ ràng.
+A resource can have multiple postconditions to check independent requirements. Each condition needs a clear `error_message`.
 
 ```hcl
 resource "aws_s3_bucket" "audit" {
@@ -188,69 +188,69 @@ resource "aws_s3_bucket" "audit" {
   lifecycle {
     postcondition {
       condition     = self.bucket == var.audit_bucket_name
-      error_message = "Tên bucket thực tế phải khớp tên đã cấu hình."
+      error_message = "Actual bucket name must match the configured name."
     }
 
     postcondition {
       condition     = self.tags["DataClass"] == "restricted"
-      error_message = "Bucket audit phải có DataClass=restricted."
+      error_message = "Audit bucket must have DataClass=restricted."
     }
   }
 }
 ```
 
-Terraform cần tất cả postcondition liên quan phải đạt. Khi một điều kiện thất bại, thông báo của điều kiện đó giúp người vận hành biết yêu cầu nào không được đáp ứng.
+Terraform requires all relevant postconditions to pass. When one condition fails, its message tells the operator which requirement was not met.
 
-Nên chia điều kiện theo từng invariant có ý nghĩa. Tránh gộp quá nhiều phép so sánh vào một biểu thức dài vì thông báo lỗi sẽ khó chỉ ra nguyên nhân.
+Split conditions by meaningful invariant. Avoid combining too many comparisons into one long expression because the error message will struggle to pinpoint the cause.
 
-## 7. Khi nào Terraform đánh giá postcondition?
+## 7. When Does Terraform Evaluate Postconditions?
 
-Postcondition chỉ có thể được đánh giá khi các giá trị cần thiết đã sẵn sàng.
+A postcondition can only be evaluated once the necessary values are ready.
 
-- Với data source, provider đọc đối tượng rồi Terraform đánh giá postcondition trên dữ liệu trả về.
-- Với resource, Terraform đánh giá postcondition sau khi có kết quả từ thao tác provider và các thuộc tính liên quan đã biết.
-- Nếu biểu thức phụ thuộc vào thuộc tính chỉ được xác định khi apply, việc đánh giá có thể được trì hoãn tới apply.
-- Nếu giá trị đã biết ở plan time, Terraform có thể phát hiện điều kiện không thỏa mãn sớm hơn, tùy dependency và dữ liệu có sẵn.
+- For a data source, the provider reads the object and Terraform evaluates the postcondition against the returned data.
+- For a resource, Terraform evaluates the postcondition after receiving results from the provider operation and once relevant attributes are known.
+- If the expression depends on attributes determined only during apply, evaluation may be deferred until apply.
+- If values are already known at plan time, Terraform may detect unsatisfied conditions earlier, depending on dependencies and available data.
 
-Ví dụ `self.id`, `self.endpoint` hoặc thuộc tính computed có thể chưa biết khi plan. Terraform không thể kết luận điều kiện cho tới khi provider trả về giá trị.
+For example, `self.id`, `self.endpoint`, or computed attributes may be unknown during plan. Terraform cannot conclude the condition until the provider returns the value.
 
 ```hcl
 resource "aws_db_instance" "orders" {
-  # Các thuộc tính tạo database
+  # Database creation attributes
 
   lifecycle {
     postcondition {
       condition     = self.endpoint != ""
-      error_message = "Database phải trả về endpoint sau khi tạo."
+      error_message = "Database must return an endpoint after creation."
     }
   }
 }
 ```
 
-Trong ví dụ, endpoint thường chỉ được provider biết sau khi database được tạo. Terraform sẽ kiểm tra khi giá trị có thể đánh giá được.
+In the example, the endpoint is typically only known by the provider after the database is created. Terraform performs the check once the value can be evaluated.
 
-## 8. Điều gì xảy ra khi postcondition thất bại?
+## 8. What Happens When a Postcondition Fails?
 
-Postcondition thất bại là lỗi trong quá trình plan/apply, không phải một cảnh báo thông thường. Terraform báo `error_message` và ngăn các thao tác phụ thuộc phía sau tiếp tục khi kết quả cần thiết chưa vượt qua điều kiện.
+A failed postcondition is an error during plan/apply, not an ordinary warning. Terraform displays `error_message` and stops downstream dependent operations from continuing while the required result has not passed the check.
 
-Với data source:
+For a data source:
 
-- Provider đã thực hiện thao tác đọc.
-- Kết quả đọc không đạt điều kiện.
-- Terraform báo lỗi và không tiếp tục xử lý các resource phụ thuộc vào kết quả không hợp lệ.
+- The provider has executed the read operation.
+- The read result failed the condition.
+- Terraform reports an error and does not continue processing resources depending on the invalid result.
 
-Với managed resource:
+For a managed resource:
 
-- Provider có thể đã tạo hoặc cập nhật resource thành công ở hệ thống đích.
-- Sau đó postcondition mới phát hiện kết quả không đạt yêu cầu.
-- Terraform báo lỗi và ngăn các dependency phía sau tiếp tục.
-- Terraform không tự động rollback hoặc xóa resource chỉ vì postcondition thất bại.
+- The provider may have already created or updated the resource successfully on the target system.
+- Afterward, the postcondition discovers the result does not meet the requirement.
+- Terraform reports an error and prevents downstream dependencies from continuing.
+- Terraform does not automatically roll back or delete the resource just because a postcondition failed.
 
-Vì thao tác tạo có thể đã thành công trước khi hậu kiểm thất bại, không nên giả định rằng không có resource nào tồn tại. Hãy kiểm tra state và hệ thống đích trước khi chạy lại apply hoặc thực hiện cleanup.
+Because creation may have succeeded before the post-check failed, do not assume no resource exists. Inspect state and the target system before re-running apply or performing cleanup.
 
-## 9. Ví dụ luồng phụ thuộc bị chặn bởi postcondition
+## 9. Example of a Dependency Flow Blocked by a Postcondition
 
-Giả sử module ứng dụng cần database endpoint. Database được tạo trước, sau đó Terraform kiểm tra encryption và endpoint trước khi xử lý resource phụ thuộc.
+Suppose an application module needs a database endpoint. The database is created first, then Terraform checks encryption and the endpoint before processing dependent resources.
 
 ```hcl
 resource "aws_db_instance" "orders" {
@@ -266,7 +266,7 @@ resource "aws_db_instance" "orders" {
   lifecycle {
     postcondition {
       condition     = self.storage_encrypted
-      error_message = "Không tiếp tục triển khai nếu database chưa được mã hóa."
+      error_message = "Do not proceed with deployment if the database is not encrypted."
     }
   }
 }
@@ -278,23 +278,23 @@ resource "aws_ssm_parameter" "database_endpoint" {
 }
 ```
 
-Resource parameter tham chiếu endpoint từ database, nên phụ thuộc vào database. Nếu postcondition database thất bại, Terraform không tiếp tục xử lý resource phụ thuộc như thể database đã đạt yêu cầu.
+The parameter resource references the endpoint from the database and therefore depends on the database. If the database postcondition fails, Terraform does not proceed with the dependent resource as if the database met requirements.
 
-Tuy nhiên, database có thể đã được tạo. Người vận hành cần xác minh resource và state, sau đó quyết định sửa cấu hình, điều chỉnh chính sách hoặc xử lý resource đã tồn tại theo quy trình an toàn.
+However, the database may already have been created. The operator needs to verify the resource and state, then decide whether to fix the configuration, adjust policies, or handle the existing resource through a safe procedure.
 
-## 10. Phân biệt postcondition và precondition
+## 10. Distinguishing Postconditions and Preconditions
 
-Precondition xác minh điều kiện đầu vào trước khi Terraform thực hiện thao tác. Postcondition xác minh kết quả sau khi provider đọc hoặc tạo đối tượng.
+Preconditions verify input conditions before Terraform performs an operation. Postconditions verify results after the provider reads or creates an object.
 
-| Tiêu chí | `precondition` | `postcondition` |
+| Criterion | `precondition` | `postcondition` |
 | --- | --- | --- |
-| Thời điểm | Trước thao tác hoặc trước khi dùng kết quả | Sau khi provider đọc/tạo/cập nhật và có kết quả để kiểm tra |
-| Mục tiêu | Kiểm tra giả định và đầu vào | Kiểm tra invariant của kết quả |
-| Dữ liệu thường dùng | Variable, local, thuộc tính dependency đã biết | `self` và thuộc tính do provider trả về |
-| Khi thất bại | Ngăn thao tác tương ứng bắt đầu/tiếp tục | Báo lỗi sau khi có kết quả, chặn dependency phía sau |
-| Ví dụ | CIDR phải nằm trong dải cho phép | Instance thực tế phải nằm trong subnet được chọn |
+| Timing | Before the operation or before using results | After the provider reads/creates/updates and returns results to check |
+| Purpose | Check assumptions and inputs | Check invariants of results |
+| Typical data used | Variables, locals, known dependency attributes | `self` and attributes returned by the provider |
+| On failure | Prevents the corresponding operation from starting/continuing | Reports error after results arrive, blocks downstream dependencies |
+| Example | CIDR must fall within an allowed range | Actual instance must reside in the chosen subnet |
 
-Ví dụ kết hợp:
+Combined example:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -305,24 +305,24 @@ resource "aws_instance" "application" {
   lifecycle {
     precondition {
       condition     = contains(["t3.small", "t3.medium"], var.instance_type)
-      error_message = "Instance type phải thuộc danh sách được phê duyệt."
+      error_message = "Instance type must be in the approved list."
     }
 
     postcondition {
       condition     = self.subnet_id == var.private_subnet_id
-      error_message = "Instance được tạo phải nằm trong private subnet đã chọn."
+      error_message = "Created instance must reside in the selected private subnet."
     }
   }
 }
 ```
 
-Precondition xác minh input instance type trước khi tạo. Postcondition xác minh subnet ID mà provider trả về sau khi tạo.
+The precondition verifies the instance type input before creation. The postcondition verifies the subnet ID returned by the provider after creation.
 
-## 11. Phân biệt postcondition với check block
+## 11. Distinguishing Postconditions from Check Blocks
 
-`check` block là cơ chế assertion ở cấp cấu hình, thường dùng để theo dõi hoặc kiểm tra các giả định rộng hơn. `check` block có thể chứa một hoặc nhiều `assert` block.
+A `check` block is a configuration-level assertion mechanism, typically used to monitor or check broader assumptions. A `check` block can contain one or more `assert` blocks.
 
-Ví dụ kiểm tra region đang sử dụng:
+Example checking the active region:
 
 ```hcl
 variable "expected_region" {
@@ -334,48 +334,48 @@ data "aws_region" "current" {}
 check "deployment_region" {
   assert {
     condition     = data.aws_region.current.name == var.expected_region
-    error_message = "AWS provider đang dùng region khác region mong đợi."
+    error_message = "AWS provider is using a region different from the expected region."
   }
 }
 ```
 
-Điểm khác biệt quan trọng là khi assertion trong `check` block thất bại, Terraform phát ra warning và vẫn có thể tiếp tục các thao tác khác. Postcondition thất bại tạo lỗi và ngăn các dependency phía sau tiếp tục.
+The key difference is that when an assertion in a `check` block fails, Terraform emits a warning and can still continue other operations. A failed postcondition creates an error and stops downstream dependencies from proceeding.
 
-| Cơ chế | Thời điểm | Khi điều kiện sai | Phạm vi thường dùng |
+| Mechanism | Timing | When Condition Is False | Typical Scope |
 | --- | --- | --- | --- |
-| Precondition | Trước thao tác | Error, chặn thao tác | Đầu vào hoặc giả định của resource/data source |
-| Postcondition | Sau khi đọc/tạo/cập nhật | Error, chặn dependency phía sau | Kết quả cụ thể của resource/data source |
-| `check` block | Cuối plan/apply theo cơ chế check | Warning, không chặn toàn bộ workflow | Giám sát và xác minh giả định rộng hơn |
+| Precondition | Before operation | Error, blocks operation | Inputs or assumptions of a resource/data source |
+| Postcondition | After read/create/update | Error, blocks downstream dependencies | Specific results of a resource/data source |
+| `check` block | End of plan/apply per check mechanism | Warning, does not block the entire workflow | Monitoring and verifying broader assumptions |
 
-`check` block được giới thiệu trong Terraform 1.5. Precondition và postcondition được hỗ trợ từ Terraform 1.2. Hãy khai báo `required_version` phù hợp nếu cấu hình sử dụng các tính năng này.
+The `check` block was introduced in Terraform 1.5. Preconditions and postconditions have been supported since Terraform 1.2. Declare an appropriate `required_version` if your configuration uses these features.
 
-## 12. Chọn thuộc tính phù hợp để hậu kiểm
+## 12. Choosing Suitable Attributes to Post-Check
 
-Một postcondition tốt kiểm tra thuộc tính có ý nghĩa và có thể xác minh bằng dữ liệu provider trả về.
+A good postcondition checks meaningful attributes verifiable using provider-returned data.
 
-Ví dụ yêu cầu phù hợp:
+Examples of suitable requirements:
 
-- `self.storage_encrypted == true` để xác minh database đã bật encryption.
-- `self.subnet_id == var.private_subnet_id` để xác minh instance nằm trong subnet mong muốn.
-- `self.owner_id == var.expected_ami_owner_id` để xác minh nguồn image.
-- `self.architecture == "x86_64"` để xác minh kiến trúc image.
-- `self.tags["Environment"] == var.environment` để xác minh metadata quan trọng.
+- `self.storage_encrypted == true` to verify the database has encryption enabled.
+- `self.subnet_id == var.private_subnet_id` to verify the instance is in the intended subnet.
+- `self.owner_id == var.expected_ami_owner_id` to verify the image source.
+- `self.architecture == "x86_64"` to verify the image architecture.
+- `self.tags["Environment"] == var.environment` to verify critical metadata.
 
-Tránh những điều kiện:
+Avoid conditions that:
 
-- Luôn đúng hoặc chỉ kiểm tra giá trị đã biết từ chính input mà không xác minh kết quả.
-- Phụ thuộc vào thuộc tính không có trong schema provider.
-- Dùng giá trị ngẫu nhiên hoặc thời gian làm điều kiện khó tái lập.
-- Kiểm tra một trạng thái dịch vụ bên ngoài mà provider không thực sự quan sát được.
-- Đưa secret hoặc thông tin nhạy cảm vào thông báo lỗi.
+- Are always true or only check values already known from inputs without verifying results.
+- Depend on attributes absent from the provider schema.
+- Use random values or time, making conditions hard to reproduce.
+- Check an external service state that the provider cannot actually observe.
+- Put secrets or sensitive information into error messages.
 
-Postcondition chỉ xác minh các thuộc tính Terraform/provider có thể cung cấp. Ví dụ, `self.endpoint != ""` xác nhận endpoint có giá trị, nhưng không chứng minh ứng dụng có thể kết nối thành công hoặc database đã sẵn sàng phục vụ truy vấn. Kiểm tra readiness cần health check hoặc cơ chế kiểm thử phù hợp ở tầng ứng dụng.
+Postconditions only verify attributes Terraform/providers can supply. For instance, `self.endpoint != ""` confirms the endpoint has a value, but does not prove the application can connect successfully or that the database is ready to serve queries. Readiness checks require health checks or appropriate application-layer testing mechanisms.
 
-## 13. Thiết kế error_message hữu ích
+## 13. Designing Useful error_message Values
 
-Thông báo lỗi nên giúp người vận hành biết invariant nào thất bại và cần kiểm tra ở đâu.
+Error messages should help operators know which invariant failed and where to investigate.
 
-Thông báo quá chung:
+Overly generic message:
 
 ```hcl
 postcondition {
@@ -384,48 +384,48 @@ postcondition {
 }
 ```
 
-Thông báo cụ thể hơn:
+More specific message:
 
 ```hcl
 postcondition {
   condition     = self.storage_encrypted
-  error_message = "Database orders phải bật storage encryption theo chính sách dữ liệu."
+  error_message = "Database orders must have storage encryption enabled per data policy."
 }
 ```
 
-Một thông báo tốt nên:
+A good message should:
 
-- Nêu yêu cầu bị vi phạm.
-- Chỉ rõ resource hoặc thuộc tính liên quan khi có ích.
-- Gợi ý hướng điều tra, ví dụ kiểm tra provider, account, region hoặc policy.
-- Không tiết lộ password, token, private key hoặc dữ liệu nhạy cảm.
-- Tránh đổ lỗi cho người vận hành hoặc dùng nội dung khó hiểu.
+- State the violated requirement.
+- Specify the relevant resource or attribute when helpful.
+- Suggest investigation paths, such as checking the provider, account, region, or policy.
+- Not reveal passwords, tokens, private keys, or sensitive data.
+- Avoid blaming operators or using unclear wording.
 
-## 14. Postcondition và dependency graph
+## 14. Postconditions and the Dependency Graph
 
-Postcondition có thể làm thay đổi tiến trình xử lý dependency graph. Terraform phải đánh giá điều kiện trước khi cho các resource phụ thuộc tiếp tục.
+Postconditions can affect how the dependency graph progresses. Terraform must evaluate the condition before letting dependent resources continue.
 
 ```mermaid
 flowchart TD
-    A[Đọc AMI bằng data source] --> B[Postcondition xác minh owner và architecture]
-    B --> C{Kết quả hợp lệ?}
-    C -->|Có| D[Tạo EC2 instance]
-    C -->|Không| E[Báo lỗi, không xử lý resource phụ thuộc]
-    D --> F[Postcondition xác minh subnet]
-    F --> G{Subnet đúng?}
-    G -->|Có| H[Tiếp tục resource phụ thuộc]
-    G -->|Không| I[Báo lỗi, chặn dependency phía sau]
+    A[Read AMI via data source] --> B[Postcondition verifies owner and architecture]
+    B --> C{Result valid?}
+    C -->|Yes| D[Create EC2 instance]
+    C -->|No| E[Report error, do not process dependent resources]
+    D --> F[Postcondition verifies subnet]
+    F --> G{Correct subnet?}
+    G -->|Yes| H[Continue dependent resources]
+    G -->|No| I[Report error, block downstream dependencies]
 ```
 
-Khi điều kiện tham chiếu thuộc tính của một resource khác, các tham chiếu đó cũng có thể tạo dependency ngầm. Hãy tránh tạo vòng phụ thuộc khi thiết kế điều kiện.
+When a condition references attributes of another resource, those references can also create implicit dependencies. Avoid creating dependency cycles when designing conditions.
 
-Ví dụ không nên để postcondition của resource A tham chiếu output của resource B trong khi B lại phụ thuộc A. Nếu xuất hiện cycle, hãy tách trách nhiệm hoặc chuyển invariant tới nơi có đủ dữ liệu mà không tạo dependency vòng.
+For example, do not let a postcondition on resource A reference an output of resource B while B depends on A. If a cycle appears, separate responsibilities or move the invariant to where enough data is available without creating a circular dependency.
 
-## 15. Giá trị unknown và thời điểm đánh giá
+## 15. Unknown Values and Evaluation Timing
 
-Trong plan, nhiều thuộc tính chỉ biết sau khi provider tạo resource. Terraform biểu diễn chúng là giá trị chưa biết (unknown) cho tới khi apply.
+During plan, many attributes are only known after the provider creates the resource. Terraform represents them as unknown values until apply.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -435,70 +435,70 @@ resource "aws_instance" "application" {
   lifecycle {
     postcondition {
       condition     = self.private_ip != ""
-      error_message = "Instance phải có private IP sau khi tạo."
+      error_message = "Instance must have a private IP after creation."
     }
   }
 }
 ```
 
-Nếu private IP chưa có trong plan, Terraform không thể kết luận điều kiện ngay. Khi provider trả về private IP sau thao tác tạo, Terraform mới đánh giá được.
+If the private IP is not yet present during plan, Terraform cannot resolve the condition immediately. Only after the provider returns the private IP following creation can Terraform evaluate it.
 
-Do đó, một plan không báo lỗi postcondition chưa chắc đã chứng minh mọi điều kiện sẽ đạt ở apply nếu giá trị cần thiết vẫn unknown. Reviewer cần đọc plan để biết điều kiện nào có thể được xác minh trước và điều kiện nào sẽ được kiểm tra trong apply.
+Therefore, a plan without postcondition errors does not necessarily prove all conditions will pass during apply if required values remain unknown. Reviewers should read the plan to see which conditions have already been verified and which will be checked during apply.
 
-## 16. Xử lý khi postcondition thất bại
+## 16. Handling a Failed Postcondition
 
-Khi Terraform báo postcondition failed:
+When Terraform reports a failed postcondition:
 
-1. Đọc chính xác resource address và `error_message`.
-2. Xác định điều kiện đang kiểm tra thuộc tính nào.
-3. Kiểm tra output plan/apply và provider diagnostic.
-4. Xác minh resource thực tế trên cloud hoặc hệ thống đích.
-5. Kiểm tra state bằng `terraform state list` và `terraform state show ADDRESS` khi phù hợp.
-6. Xác định lỗi do input, provider, API, eventual consistency hay resource thực tế không đạt chính sách.
-7. Sửa nguyên nhân hoặc điều chỉnh điều kiện sau khi xác minh yêu cầu nghiệp vụ.
-8. Chạy plan mới để hiểu tác động tiếp theo.
-9. Chỉ apply lại sau khi biết resource hiện có và state đang ở trạng thái nào.
-10. Xử lý resource đã tạo dở theo quy trình cleanup/recovery được phê duyệt nếu cần.
+1. Read the exact resource address and `error_message`.
+2. Identify which attribute the condition is checking.
+3. Inspect the plan/apply output and provider diagnostics.
+4. Verify the actual resource on the cloud or target system.
+5. Inspect state using `terraform state list` and `terraform state show ADDRESS` when appropriate.
+6. Determine whether the failure came from inputs, provider, API, eventual consistency, or the actual resource violating policy.
+7. Fix the root cause or adjust the condition after verifying business requirements.
+8. Run a new plan to understand subsequent impacts.
+9. Re-apply only after knowing what resources exist and what state is recording.
+10. Handle partially created resources via approved cleanup/recovery procedures if needed.
 
-Không xóa state hoặc chạy import/remove chỉ để làm mất thông báo lỗi. Những thao tác state có thể làm Terraform mất liên kết với resource đang tồn tại.
+Do not delete state or run import/remove just to make the error message disappear. Those state operations can break Terraform's link to existing resources.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and Remedies
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remedy |
 | --- | --- | --- |
-| `self` không hợp lệ | Đang dùng self ngoài postcondition hoặc sai block context | Dùng self trong postcondition của resource/data source tương ứng. |
-| Condition không trả về boolean | Biểu thức có kiểu dữ liệu không phải bool | Viết phép so sánh hoặc biểu thức boolean rõ ràng. |
-| Postcondition thất bại sau khi resource được tạo | Provider đã tạo resource nhưng thuộc tính thực tế không đạt invariant | Kiểm tra remote object và state; không giả định Terraform đã rollback. |
-| Data source không đạt postcondition | Kết quả đọc không thuộc phạm vi được chấp nhận | Kiểm tra filter, provider/account/region và chính sách dữ liệu. |
-| Condition unknown trong plan | Thuộc tính chỉ biết khi apply | Đọc plan và chờ Terraform đánh giá khi provider trả kết quả. |
-| Resource phụ thuộc không được tạo | Postcondition của dependency thất bại | Sửa nguyên nhân ở resource trước, sau đó plan/apply lại. |
-| Check block chỉ phát warning | `check` assertion không phải postcondition | Dùng postcondition nếu invariant cần chặn dependency khi sai. |
-| Condition tạo dependency cycle | Tham chiếu vòng giữa resource | Tách invariant hoặc điều chỉnh module/resource boundary. |
-| Error message làm lộ dữ liệu | Chèn secret hoặc thuộc tính nhạy cảm vào thông báo | Dùng thông báo tĩnh, chỉ nêu invariant và resource phù hợp. |
-| Hậu kiểm endpoint đạt nhưng ứng dụng không hoạt động | Có endpoint không đồng nghĩa service healthy | Bổ sung health check ở tầng ứng dụng hoặc hệ thống giám sát. |
+| Invalid `self` | Using self outside a postcondition or in the wrong block context | Use self inside the postcondition of the corresponding resource/data source. |
+| Condition does not return boolean | Expression has a non-bool data type | Write a clear comparison or boolean expression. |
+| Postcondition fails after resource creation | Provider created the resource but actual attributes failed the invariant | Check remote object and state; do not assume Terraform rolled back. |
+| Data source fails postcondition | Read result is outside the accepted scope | Check filters, provider/account/region, and data policies. |
+| Condition unknown during plan | Attribute only known at apply time | Read plan and wait for Terraform to evaluate when the provider returns results. |
+| Dependent resource not created | Dependency's postcondition failed | Fix the cause on the upstream resource, then re-run plan/apply. |
+| Check block only emits warning | `check` assertion is not a postcondition | Use postcondition if the invariant must block dependencies when false. |
+| Condition creates dependency cycle | Circular references between resources | Split invariants or adjust module/resource boundaries. |
+| Error message leaks data | Inserting secrets or sensitive attributes into the message | Use static messages naming only the invariant and relevant resource. |
+| Endpoint post-check passes yet app fails | Having an endpoint does not mean the service is healthy | Add application-level health checks or monitoring systems. |
 
-## 18. Quy trình review postcondition
+## 18. Postcondition Review Process
 
-Khi review pull request có postcondition, kiểm tra:
+When reviewing a pull request containing postconditions, check:
 
-- Điều kiện có diễn đạt một invariant nghiệp vụ hoặc bảo mật cụ thể không?
-- Thuộc tính được tham chiếu có trong schema của provider/resource không?
-- `self` đang trỏ tới đúng resource/data source không?
-- Giá trị điều kiện có thể biết ở plan hay chỉ biết sau apply?
-- Nếu điều kiện sai, resource có thể đã được tạo hoặc thay đổi chưa?
-- Các resource phụ thuộc nào sẽ bị chặn?
-- `error_message` có đủ rõ và không chứa secret không?
-- Điều kiện có trùng lặp với precondition hoặc `check` block không?
-- Có tạo dependency cycle không?
-- Có cần health check ở tầng ứng dụng thay vì chỉ kiểm tra thuộc tính provider không?
+- Does the condition express a concrete business or security invariant?
+- Does the referenced attribute exist in the provider/resource schema?
+- Does `self` point to the right resource/data source?
+- Is the condition's value knowable at plan time or only after apply?
+- If the condition fails, could the resource already have been created or modified?
+- Which dependent resources will be blocked?
+- Is `error_message` clear enough and free of secrets?
+- Does the condition duplicate a precondition or `check` block?
+- Does it create a dependency cycle?
+- Is an application-level health check needed instead of checking only provider attributes?
 
-Postcondition nên được dùng cho các yêu cầu có thể xác minh và có hậu quả rõ ràng khi không đạt. Nếu một kiểm tra chỉ mang tính cảnh báo hoặc giám sát, `check` block có thể phù hợp hơn.
+Postconditions should be used for verifiable requirements that have clear consequences when unmet. If a check is purely informational or monitoring-oriented, a `check` block may be more suitable.
 
-## 19. Bài thực hành
+## 19. Hands-On Exercise
 
-Tạo một data source đọc AMI và một resource EC2 trong môi trường lab. Mục tiêu là xác minh kết quả đọc trước khi tạo instance và kiểm tra thuộc tính sau khi tạo.
+Create a data source reading an AMI and an EC2 resource in a lab environment. The goal is to verify the read result before creating the instance and verify attributes after creation.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```hcl
 variable "expected_ami_owner_id" {
@@ -521,12 +521,12 @@ data "aws_ami" "approved" {
   lifecycle {
     postcondition {
       condition     = self.owner_id == var.expected_ami_owner_id
-      error_message = "AMI phải thuộc owner đã được phê duyệt."
+      error_message = "AMI must belong to the approved owner."
     }
 
     postcondition {
       condition     = self.architecture == "x86_64"
-      error_message = "AMI phải có kiến trúc x86_64."
+      error_message = "AMI must have the x86_64 architecture."
     }
   }
 }
@@ -539,36 +539,36 @@ resource "aws_instance" "application" {
   lifecycle {
     postcondition {
       condition     = self.subnet_id == var.private_subnet_id
-      error_message = "Instance phải nằm trong private subnet đã chọn."
+      error_message = "Instance must reside in the selected private subnet."
     }
   }
 }
 ```
 
-Thực hiện:
+Steps:
 
-1. Khai báo `expected_ami_owner_id` và `private_subnet_id` cho môi trường lab.
-2. Chạy `terraform init` và `terraform validate`.
-3. Chạy `terraform plan`, xác định thuộc tính nào đã biết và thuộc tính nào còn unknown.
-4. Thay filter hoặc owner ID trong lab để quan sát data source postcondition thất bại.
-5. Khôi phục owner ID hợp lệ và apply trong môi trường lab được phép.
-6. Quan sát postcondition của EC2 sau khi provider trả về subnet ID.
-7. Thử tạo một điều kiện sai có chủ đích trong lab; kiểm tra thông báo lỗi và xác minh resource/state trước khi sửa.
-8. Viết thêm precondition để xác minh input subnet ID không rỗng.
-9. Viết một `check` block để kiểm tra region và so sánh warning với lỗi postcondition.
-10. Dùng `terraform destroy` trong state lab để dọn resource thử nghiệm.
+1. Declare `expected_ami_owner_id` and `private_subnet_id` for the lab environment.
+2. Run `terraform init` and `terraform validate`.
+3. Run `terraform plan`, identifying which attributes are known and which are still unknown.
+4. Change the filter or owner ID in the lab to observe the data source postcondition fail.
+5. Restore the valid owner ID and apply in an authorized lab environment.
+6. Observe the EC2 postcondition after the provider returns the subnet ID.
+7. Try creating an intentionally failing condition in the lab; inspect the error message and verify the resource/state before fixing it.
+8. Add a precondition verifying that the subnet ID input is non-empty.
+9. Write a `check` block to check the region and compare its warning against a postcondition error.
+10. Use `terraform destroy` in the lab state to clean up test resources.
 
-Nếu không có tài khoản AWS lab, có thể hoàn thành bài bằng cách phân tích plan giả định, mô tả thời điểm đánh giá từng điều kiện và giải thích vì sao postcondition thất bại không tự rollback resource.
+If you do not have a lab AWS account, you can complete the exercise by analyzing a hypothetical plan, describing when each condition is evaluated, and explaining why a failed postcondition does not automatically roll back the resource.
 
-## Tự kiểm tra
+## Self-Check
 
-- Postcondition xác minh điều gì sau khi provider đọc hoặc tạo đối tượng?
-- `condition` và `error_message` có vai trò gì?
-- `self` đại diện cho đối tượng nào trong resource và data source?
-- Khi nào postcondition có thể được đánh giá ở apply thay vì plan?
-- Điều gì xảy ra với resource phụ thuộc khi postcondition thất bại?
-- Vì sao không được giả định Terraform tự rollback resource đã tạo?
-- Precondition khác postcondition ở thời điểm và mục đích như thế nào?
-- `check` block khác postcondition ở cách xử lý assertion thất bại ra sao?
-- Vì sao endpoint tồn tại chưa đủ chứng minh dịch vụ khỏe mạnh?
-- Cần kiểm tra gì trước khi chạy lại apply sau một postcondition failure?
+- What does a postcondition verify after the provider reads or creates an object?
+- What are the roles of `condition` and `error_message`?
+- Which object does `self` represent in resources and data sources?
+- When might a postcondition be evaluated at apply instead of plan?
+- What happens to dependent resources when a postcondition fails?
+- Why must you not assume Terraform automatically rolls back created resources?
+- How do preconditions differ from postconditions in timing and purpose?
+- How do `check` blocks differ from postconditions in handling failed assertions?
+- Why is an endpoint existing insufficient to prove a service is healthy?
+- What should be checked before re-running apply after a postcondition failure?

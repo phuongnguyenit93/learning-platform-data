@@ -1,21 +1,21 @@
-# Phân biệt trường không tồn tại, null và giá trị mặc định
+# Distinguishing Absent Fields, Null, and Default Values
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chính xác **trường không tồn tại** (*missing/absent*), **trường hiện diện với giá trị `null`** (*explicit null*) và **trường có giá trị mặc định** (*default value*).
-- Giải thích tại sao `0`, `false`, chuỗi rỗng và danh sách rỗng thường là **giá trị thực**, không đồng nghĩa với thiếu dữ liệu.
-- Thiết kế hợp đồng tạo mới, thay thế và cập nhật một phần để không vô tình ghi đè hay xóa dữ liệu.
-- Ánh xạ đúng các trạng thái này khi dùng Java với MongoDB, Redis, Cassandra và Neo4j.
-- Nhận diện những trường hợp một kho lưu trữ **không thể biểu diễn đủ ba trạng thái**, từ đó chọn cách mã hóa rõ ràng.
-- Tổ chức schema evolution, migration, kiểm thử và quan sát lỗi để không làm sai ý nghĩa dữ liệu.
+- Accurately distinguish an **absent/missing field** (*missing/absent*), a **present field with `null`** (*explicit null*), and a **field with a default value** (*default value*).
+- Explain why `0`, `false`, empty strings, and empty lists are usually **real values**, not synonymous with missing data.
+- Design create, replace, and partial update contracts so they do not accidentally overwrite or delete data.
+- Map these states accurately when using Java with MongoDB, Redis, Cassandra, and Neo4j.
+- Identify cases where a storage engine **cannot represent all three states**, and choose an explicit encoding accordingly.
+- Organize schema evolution, migrations, testing, and error observability without corrupting data semantics.
 
-## 1. Ba trạng thái nhìn giống nhau nhưng mang ý nghĩa khác nhau
+## 1. Three States That Look Similar but Carry Different Meanings
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập nhiều mô hình NoSQL: document của MongoDB, key-value của Redis, wide-column của Cassandra và graph của Neo4j. Trước khi chọn driver, cần thống nhất một câu hỏi tưởng đơn giản: **nếu một thuộc tính không có giá trị, hệ thống đang muốn diễn đạt điều gì?**
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access multiple NoSQL models: MongoDB's document model, Redis's key-value model, Cassandra's wide-column model, and Neo4j's graph model. Before choosing a driver, you need to agree on a seemingly simple question: **if an attribute has no value, what is the system trying to express?**
 
-Xét hồ sơ người dùng với thuộc tính tùy chọn `nickname`:
+Consider a user profile with an optional `nickname` attribute:
 
 ~~~json
 {}
@@ -29,71 +29,71 @@ Xét hồ sơ người dùng với thuộc tính tùy chọn `nickname`:
 {"nickname": ""}
 ~~~
 
-Ba JSON trên không giống nhau:
+These three JSON payloads are not equivalent:
 
-1. **Không tồn tại:** tài liệu không chứa khóa `nickname`; với yêu cầu cập nhật một phần, điều này thường có nghĩa **không yêu cầu thay đổi**.
-2. **Hiện diện với `null`:** khóa có mặt, giá trị JSON là `null`; trong một API PATCH được thiết kế theo quy ước này, người gọi có thể muốn **xóa thông tin nickname**.
-3. **Hiện diện với chuỗi rỗng:** khóa có mặt và giá trị là chuỗi `""`; đây là giá trị có kiểu `string`, có thể hợp lệ hoặc bị validation từ chối theo quy tắc nghiệp vụ, nhưng **không phải `null` hay thiếu khóa**.
+1. **Absent:** the document does not contain the `nickname` key; in a partial update request, this usually means **no change requested**.
+2. **Present with `null`:** the key is present and its JSON value is `null`; in a PATCH API designed around this convention, the caller may want to **clear/delete the nickname**.
+3. **Present with an empty string:** the key is present and its value is `""`; this is a `string`-typed value that may be valid or rejected by business validation, but it is **neither `null` nor an absent key**.
 
-**Giá trị mặc định** là một khái niệm khác: ứng dụng hoặc schema quy định giá trị được sử dụng khi điều kiện nhất định xảy ra, chẳng hạn `notificationEnabled = true` cho người dùng mới. Giá trị mặc định có thể chỉ tồn tại trong bộ nhớ lúc đọc, hoặc đã được **ghi thật** vào kho dữ liệu.
+A **default value** is a different concept: the application or schema defines a value to be used when a specific condition occurs, such as `notificationEnabled = true` for a new user. A default value may exist only in memory at read time, or it may have been **physically written** to the data store.
 
-| Biểu diễn JSON | Trạng thái | Ý nghĩa có thể có trong PATCH | Có dữ liệu thực không? |
+| JSON Representation | State | Possible Meaning in PATCH | Is There Real Data? |
 | --- | --- | --- | --- |
-| `{}` | Thiếu trường | Giữ nguyên giá trị hiện có | Không có field trong payload |
-| `{"nickname":null}` | `null` tường minh | Xóa nickname nếu hợp đồng cho phép | Có field, giá trị null |
-| `{"nickname":""}` | Chuỗi rỗng | Gán nickname thành chuỗi rỗng | Có |
-| `{"retryCount":0}` | Số 0 | Đặt bộ đếm bằng 0 | Có |
-| `{"enabled":false}` | Boolean false | Tắt chức năng | Có |
-| `{"tags":[]}` | Danh sách rỗng | Thay danh sách thành rỗng | Có |
+| `{}` | Missing field | Keep existing value | No field in payload |
+| `{"nickname":null}` | Explicit `null` | Clear nickname if contract allows | Field present, value is null |
+| `{"nickname":""}` | Empty string | Set nickname to empty string | Yes |
+| `{"retryCount":0}` | Number 0 | Set counter to 0 | Yes |
+| `{"enabled":false}` | Boolean false | Disable feature | Yes |
+| `{"tags":[]}` | Empty list | Replace list with empty list | Yes |
 
-Hợp đồng phải **quy định** ý nghĩa của từng trạng thái; không có quy tắc phổ quát rằng `null` luôn mang nghĩa “xóa”. Ví dụ trong một trường dữ liệu nhập thiếu, `null` có thể diễn đạt “chưa biết”; trong một endpoint khác, null có thể bị cấm hoàn toàn.
+The contract must **define** the meaning of each state; there is no universal rule that `null` always means "delete." For example, in an incomplete input form, `null` may express "unknown"; in another endpoint, `null` may be disallowed altogether.
 
-### 1.1. Mô hình ba trạng thái trong bộ nhớ
+### 1.1. Three-State Model in Memory
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
-                   Field ở payload
-                         |
-             +-----------+-----------+
-             |                       |
-         Không có                 Có trường
-             |                       |
-           ABSENT           +---------+---------+
-                            |                   |
-                           null             Non-null value
-                            |                   |
-                      EXPLICIT_NULL           VALUE
+                   Field in payload
+                          |
+              +-----------+-----------+
+              |                       |
+           Absent                  Present
+              |                       |
+           ABSENT            +---------+---------+
+                             |                   |
+                            null           Non-null value
+                             |                   |
+                       EXPLICIT_NULL           VALUE
 ~~~
 
-**Default không phải trạng thái thứ tư của đầu vào.** Nó là **quy tắc xử lý** có thể áp dụng cho một hoặc nhiều trạng thái, tùy use case. Ví dụ khi tạo tài khoản, thiếu `enabled` có thể khiến ứng dụng chọn `true`; khi cập nhật tài khoản, thiếu `enabled` có thể giữ nguyên giá trị cũ.
+**Default is not a fourth input state.** It is a **processing rule** that may apply to one or more states depending on the use case. For instance, when creating an account, an absent `enabled` field may cause the application to choose `true`; when updating an account, an absent `enabled` field may preserve the existing value.
 
-## 2. Phân biệt ý nghĩa ở create, replace và patch
+## 2. Distinguishing Semantics Across Create, Replace, and Patch
 
-Giả sử hồ sơ có ba thuộc tính:
+Suppose a profile has three attributes:
 
-- `nickname`: tùy chọn, cho phép xóa.
-- `enabled`: bắt buộc, người dùng mới mặc định được bật.
-- `tags`: danh sách nhãn, mặc định rỗng **khi tạo mới**.
+- `nickname`: optional, allowed to be cleared.
+- `enabled`: required, enabled by default for new users.
+- `tags`: list of labels, defaulting to empty **on creation**.
 
-Một cách thiết kế API hợp lý:
+A consistent API design:
 
-| Trường trong request | Tạo mới (Create) | Cập nhật một phần (PATCH) | Thay thế đầy đủ (Replace) |
+| Field in Request | Create | Partial Update (PATCH) | Full Replace (PUT) |
 | --- | --- | --- | --- |
-| Thiếu `nickname` | Không lưu nickname | Giữ nickname cũ | Áp chính sách tài nguyên đầy đủ: thường bỏ nickname cũ |
-| `nickname: null` | Không gán nickname hoặc từ chối, theo contract | Xóa nickname | Áp nghĩa của null được contract cho phép |
-| `nickname: ""` | Kiểm tra chuỗi rỗng có hợp lệ không | Gán chuỗi rỗng nếu hợp lệ | Gán chuỗi rỗng nếu hợp lệ |
-| Thiếu `enabled` | Đặt mặc định `true` | Giữ nguyên trạng thái hiện có | Có thể từ chối vì thiếu trường bắt buộc |
-| `enabled: null` | Từ chối vì sai contract | Từ chối vì không cho xóa | Từ chối |
-| `enabled: false` | Lưu `false` | Gán `false` | Lưu `false` |
-| Thiếu `tags` | Gán `[]` | Giữ danh sách cũ | Quy định mặc định hoặc yêu cầu trường |
-| `tags: []` | Lưu danh sách rỗng | Xóa mọi nhãn bằng cách thay với `[]` | Lưu danh sách rỗng |
+| Absent `nickname` | Do not store nickname | Keep old nickname | Apply full-resource policy: usually drops old nickname |
+| `nickname: null` | Do not assign nickname or reject, per contract | Clear nickname | Apply contract-permitted meaning of null |
+| `nickname: ""` | Check whether empty string is valid | Set empty string if valid | Set empty string if valid |
+| Absent `enabled` | Set default `true` | Keep current status | May reject due to missing required field |
+| `enabled: null` | Reject as contract violation | Reject because clearing is disallowed | Reject |
+| `enabled: false` | Store `false` | Set `false` | Store `false` |
+| Absent `tags` | Set `[]` | Keep old list | Specify default or require field |
+| `tags: []` | Store empty list | Clear all tags by replacing with `[]` | Store empty list |
 
-Không áp dụng bảng như quy tắc tự động cho mọi API: bảng minh họa một **hợp đồng nhất quán**. Cần mô tả rõ đặc biệt với `PUT`, vì thay thế đầy đủ có thể khiến thuộc tính cũ bị loại bỏ nếu người gọi bỏ quên nó.
+Do not apply this table mechanically to every API: it illustrates a **consistent contract**. Document `PUT` especially carefully, because full replacement can drop old attributes if the caller omits them.
 
-### 2.1. Không nhầm hai chuẩn PATCH phổ biến
+### 2.1. Do Not Confuse Two Common PATCH Standards
 
-Nếu API công bố sử dụng **JSON Merge Patch** (RFC 7396), `null` trong patch object được dùng để **xóa member**, nên phương thức này không thuận tiện để biểu diễn việc đặt một trường thành JSON null như một giá trị tách biệt. Nếu cần phân biệt **đặt thành null** và **xóa member**, **JSON Patch** (RFC 6902) có thao tác rõ ràng:
+If an API declares that it uses **JSON Merge Patch** (RFC 7396), `null` in the patch object is used to **remove a member**, making it inconvenient for expressing setting a field to JSON `null` as a distinct value. If you need to distinguish **setting to null** from **removing a member**, **JSON Patch** (RFC 6902) provides explicit operations:
 
 ~~~json
 [
@@ -101,7 +101,7 @@ Nếu API công bố sử dụng **JSON Merge Patch** (RFC 7396), `null` trong p
 ]
 ~~~
 
-So với:
+Compared with:
 
 ~~~json
 [
@@ -109,17 +109,17 @@ So với:
 ]
 ~~~
 
-Trong JSON Patch, `remove` đòi hỏi đường dẫn đích tồn tại theo quy định của chuẩn; thiết kế xử lý lỗi nếu đường dẫn vắng mặt phải được xác định. Khi xây endpoint PATCH riêng không theo hai chuẩn này, vẫn có thể quy định `null = clear` nhưng phải công bố rõ trong hợp đồng API.
+In JSON Patch, `remove` requires the target path to exist per the specification; error handling when the path is absent must be defined. When building a custom PATCH endpoint outside these two standards, you can still define `null = clear`, provided it is clearly documented in the API contract.
 
-### 2.2. Các lỗi nghiệp vụ do mất thông tin hiện diện
+### 2.2. Business Bugs Caused by Losing Presence Information
 
-Một DTO nhận vào như sau **không đủ** nếu cần phân biệt ba trạng thái:
+An input DTO like the following is **insufficient** if you need to distinguish all three states:
 
 ~~~java
 record EditProfileRequest(String nickname, Boolean enabled) {}
 ~~~
 
-Khi một bộ giải mã JSON biến cả `{}` và `{"nickname":null}` thành `nickname == null`, ứng dụng đã mất thông tin người gọi có cung cấp trường hay không. Việc viết:
+When a JSON deserializer turns both `{}` and `{"nickname":null}` into `nickname == null`, the application loses whether the caller provided the field. Writing:
 
 ~~~java
 if (request.nickname() != null) {
@@ -127,23 +127,23 @@ if (request.nickname() != null) {
 }
 ~~~
 
-nghĩa là **không thể xóa nickname bằng null**. Ngược lại, cập nhật toàn bộ bằng `profile.setNickname(request.nickname())` có thể vô ý xóa nickname khi client chỉ muốn đổi `enabled`.
+means **you cannot clear `nickname` using `null`**. Conversely, updating unconditionally with `profile.setNickname(request.nickname())` can accidentally wipe `nickname` when the client only meant to change `enabled`.
 
-Không có cách khôi phục chính xác sự khác nhau giữa missing và explicit null sau khi đã dùng cùng một biến Java `null` cho cả hai. Phải giữ thông tin hiện diện ngay tại bước parse.
+There is no reliable way to recover the difference between missing and explicit null once both map to the same Java `null` reference. Presence information must be preserved during parsing.
 
-## 3. Java: biểu diễn presence trước khi ánh xạ sang domain
+## 3. Java: Representing Presence Before Mapping to the Domain
 
-### 3.1. Java primitive cũng có mặc định, nhưng mặc định đó không nói lên ý định
+### 3.1. Java Primitives Have Defaults Too, but Those Defaults Do Not Express Intent
 
-Biến instance `boolean` mặc định là `false`, `int` mặc định là `0`; kiểu tham chiếu thường mặc định là Java `null`. Đây là quy tắc khởi tạo đối tượng Java, **không phải** quy tắc cho dữ liệu người dùng.
+An instance field of type `boolean` defaults to `false`, `int` defaults to `0`, and reference types default to Java `null`. These are Java object initialization rules, **not** rules for user data.
 
-Nếu `enabled` là primitive `boolean` trong DTO được tạo bằng quá trình binding không theo dõi presence, một field `enabled` vắng mặt có thể dẫn đến `false`. Nếu `false` là quyết định **tắt chức năng**, hệ thống đã đổi nghĩa dữ liệu chỉ vì cấu trúc DTO.
+If `enabled` is a primitive `boolean` in a DTO populated by binding without presence tracking, an absent `enabled` field can turn into `false`. If `false` means **disable feature**, the system has altered the data's meaning solely because of DTO structure.
 
-`Optional<T>` hữu ích để biểu diễn **có hoặc không có kết quả truy vấn** trong Java, nhưng `Optional.empty()` cũng không tự phân biệt “JSON không có field” với “JSON có field null”. Để xử lý PATCH, cần mang theo **presence**.
+`Optional<T>` is useful for representing **presence or absence of a query result** in Java, yet `Optional.empty()` also fails to distinguish "field missing in JSON" from "field present with null in JSON." For PATCH handling, you need to carry **presence** explicitly.
 
-### 3.2. Đọc JsonNode giữ đủ ba trạng thái
+### 3.2. Reading `JsonNode` to Preserve All Three States
 
-Ví dụ sử dụng Jackson tree model (Java 17):
+Example using the Jackson tree model (Java 17):
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -194,17 +194,17 @@ final class ProfilePatchParser {
 }
 ~~~
 
-Với `JsonNode`:
+With `JsonNode`:
 
-- `root.get("nickname") == null` cho biết **không có field** trong JSON object.
-- `root.get("nickname").isNull()` cho biết field có mặt với **JSON null**.
-- `root.get("nickname").isTextual()` cho biết có chuỗi; `""` vẫn là chuỗi hợp lệ về kiểu.
-- `root.path("nickname")` trả một *MissingNode* nếu field không có. Không dùng `path(...).asText()` vô điều kiện vì ép kiểu/lấy mặc định có thể che mất trạng thái gốc.
-- `root.has("nickname")` kiểm tra field hiện diện, kể cả khi giá trị là null; `hasNonNull(...)` chỉ đúng khi hiện diện **và không null**.
+- `root.get("nickname") == null` indicates the **field is absent** from the JSON object.
+- `root.get("nickname").isNull()` indicates the field is present with **JSON null**.
+- `root.get("nickname").isTextual()` indicates a string is present; `""` is still type-valid as a string.
+- `root.path("nickname")` returns a *MissingNode* if the field is absent. Never call `path(...).asText()` unconditionally, because coercion/defaulting can mask the original state.
+- `root.has("nickname")` checks whether the field is present, even if its value is null; `hasNonNull(...)` is true only when present **and non-null**.
 
-Trước khi dựng domain object, hãy kiểm tra thêm quy tắc: nickname có được là chuỗi rỗng không, dài bao nhiêu ký tự, được chứa những ký tự nào và khi nào xóa được.
+Before constructing the domain object, enforce additional rules: whether `nickname` may be empty, its length limits, allowed characters, and when clearing is permitted.
 
-### 3.3. `Map.get`, record DTO và primitive đều có bẫy
+### 3.3. `Map.get`, Record DTOs, and Primitives All Have Traps
 
 ~~~java
 import java.util.HashMap;
@@ -217,17 +217,17 @@ boolean present = values.containsKey("nickname"); // true
 Object value = values.get("nickname");             // null
 ~~~
 
-Nếu chỉ gọi `get()` và kiểm tra `null`, bạn không biết key thực sự vắng mặt hay tồn tại với null. `containsKey()` cần được dùng khi thông tin này có ý nghĩa. Với `Map` không cho null như một số implementation đặc biệt, phải kiểm tra hợp đồng của chính loại map đó.
+If you only call `get()` and check for `null`, you cannot tell whether the key is truly absent or present with `null`. Use `containsKey()` when that distinction matters. For `Map` implementations that forbid `null` values, check the contract of that specific map type.
 
-Đối với DTO tạo mới, bạn có thể quyết định chuẩn hóa thành các giá trị miền đã hoàn chỉnh sau bước validation. Đối với PATCH, nên giữ mô hình `FieldInput` cho đến khi đã quyết định **giữ nguyên, xóa hay gán**.
+For create DTOs, you may normalize into complete domain values right after validation. For PATCH, keep the `FieldInput` model until you decide whether to **keep, clear, or set** the value.
 
-## 4. MongoDB: trường không tồn tại và BSON null là hai trạng thái lưu trữ
+## 4. MongoDB: Absent Fields and BSON Null Are Two Distinct Storage States
 
-MongoDB document cho phép **không có field** hoặc có field với giá trị BSON `null`. Điều này giúp mô hình document biểu diễn cả hai trạng thái, nhưng rất dễ viết câu truy vấn nhầm.
+A MongoDB document allows a field to be **omitted** or present with BSON `null`. This lets the document model represent both states, though it also makes it easy to write misleading queries.
 
-### 4.1. Truy vấn ba trường hợp
+### 4.1. Querying the Three Cases
 
-Giả sử collection `users` có:
+Suppose the `users` collection contains:
 
 ~~~javascript
 { _id: 1, tenantId: "shop-a" }
@@ -236,52 +236,52 @@ Giả sử collection `users` có:
 { _id: 4, tenantId: "shop-a", nickname: "An" }
 ~~~
 
-Các truy vấn sau có ý nghĩa khác nhau:
+The following queries have different meanings:
 
 ~~~javascript
-// Chỉ document hoàn toàn thiếu field nickname.
+// Only documents completely missing the nickname field.
 db.users.find({
   tenantId: "shop-a",
   nickname: { $exists: false }
 });
 
-// Chỉ document có field nickname với BSON null.
+// Only documents that have the nickname field set to BSON null.
 db.users.find({
   tenantId: "shop-a",
   nickname: { $type: "null" }
 });
 
-// Cả document thiếu nickname và có nickname: null.
+// Both documents missing nickname and documents with nickname: null.
 db.users.find({
   tenantId: "shop-a",
   nickname: null
 });
 
-// Mọi document có field nickname: null, "", "An", ...
+// All documents that have the nickname field: null, "", "An", ...
 db.users.find({
   tenantId: "shop-a",
   nickname: { $exists: true }
 });
 ~~~
 
-**Điểm cần nhớ:** điều kiện `{ nickname: null }` trong truy vấn equality của MongoDB khớp cả **null** lẫn **missing**. Nếu báo cáo hoặc migration cần tách hai nhóm, phải dùng `$exists` và `$type` phù hợp.
+**Key takeaway:** `{ nickname: null }` in a MongoDB equality query matches both **null** and **missing**. If reports or migrations need to separate the two groups, use `$exists` and `$type` appropriately.
 
-### 4.2. Ghi null khác với xóa field
+### 4.2. Writing Null vs. Removing a Field
 
 ~~~javascript
-// Ghi field hiện diện với null.
+// Write the field as present with null.
 db.users.updateOne(
   { _id: 3, tenantId: "shop-a" },
   { $set: { nickname: null } }
 );
 
-// Bỏ hẳn field khỏi document.
+// Remove the field completely from the document.
 db.users.updateOne(
   { _id: 3, tenantId: "shop-a" },
   { $unset: { nickname: "" } }
 );
 
-// Chỉ áp dụng mặc định khi thao tác upsert tạo document mới.
+// Apply defaults only when an upsert inserts a new document.
 db.users.updateOne(
   { _id: 5, tenantId: "shop-a" },
   {
@@ -294,9 +294,9 @@ db.users.updateOne(
 );
 ~~~
 
-`$setOnInsert` không làm đầy tự động các field thiếu ở mọi document đã tồn tại; nó chỉ áp dụng khi upsert thực sự thực hiện insert. Khi sử dụng `$setOnInsert`, các trường xác định identity cần được chọn và quản lý nhất quán để tránh tạo document ngoài ý muốn.
+`$setOnInsert` does not backfill missing fields across existing documents; it applies only when an upsert actually performs an insert. When using `$setOnInsert`, identity-defining fields must be chosen and managed consistently to avoid creating unintended documents.
 
-MongoDB còn có `$ifNull` trong biểu thức aggregation. Hàm này có thể trả fallback khi input null hoặc missing:
+MongoDB also provides `$ifNull` in aggregation expressions, which returns a fallback when the input is null or missing:
 
 ~~~javascript
 db.users.aggregate([
@@ -310,9 +310,9 @@ db.users.aggregate([
 ]);
 ~~~
 
-Kết quả `enabledForDisplay = true` chỉ là **giá trị trong kết quả truy vấn**, không có nghĩa trường `enabled` đã được lưu. Nếu cần phân biệt null và missing để làm sạch dữ liệu, không nên dùng `$ifNull` trước khi kiểm tra presence.
+The result `enabledForDisplay = true` is only a **value in the query output**; it does not mean `enabled` is stored on disk. If you need to separate null from missing for data cleanup, do not apply `$ifNull` before checking presence.
 
-### 4.3. Đọc bằng Java Document mà không làm mất presence
+### 4.3. Reading with Java `Document` Without Losing Presence
 
 ~~~java
 import org.bson.Document;
@@ -333,34 +333,34 @@ final class MongoPresence {
 }
 ~~~
 
-`Document.get(...)` một mình không phân biệt missing và explicit null. Nếu sử dụng POJO codec hoặc Spring Data mapping trực tiếp, cần kiểm tra cách thư viện xử lý null/field thiếu; một DTO có `String nickname` mặc định null có thể đã làm mất trạng thái trước khi nghiệp vụ nhận được kết quả.
+`Document.get(...)` alone cannot distinguish missing from explicit null. If using POJO codecs or Spring Data mapping directly, inspect how the library handles null and missing fields; a DTO with `String nickname` defaulting to null may erase that distinction before business logic sees the result.
 
-**Unique index và field tùy chọn:** một unique index thông thường trên một field MongoDB có thể coi document thiếu field và document có null là cùng một giá trị index, gây xung đột khi có nhiều bản ghi tương tự. Nếu tính duy nhất chỉ cần áp dụng cho nickname/email đã gán, hãy cân nhắc **partial unique index** theo kiểu trường hoặc điều kiện nghiệp vụ, sau khi kiểm tra dữ liệu và phiên bản MongoDB. Không dùng `sparse` hoặc `partial` một cách máy móc vì điều kiện lọc quyết định bất biến nào được bảo vệ.
+**Unique indexes and optional fields:** a standard unique index on a MongoDB field treats documents missing the field and documents with `null` as having the same indexed value, causing collisions across multiple such records. If uniqueness should apply only when a nickname or email is assigned, consider a **partial unique index** filtered by field type or business criteria after checking existing data and your MongoDB version. Do not use `sparse` or `partial` blindly, because the filter expression determines which invariant is enforced.
 
-## 5. Redis: missing key và null của payload là hai lớp khác nhau
+## 5. Redis: Missing Keys and Payload Nulls Live at Two Different Layers
 
-Redis lõi định danh giá trị bằng key, không có một loại giá trị Redis chung mang ngữ nghĩa JSON `null` cho mọi cấu trúc.
+Core Redis identifies values by key and has no universal Redis value type carrying JSON `null` semantics across all structures.
 
 ~~~redis
 GET nra:prod:profile:shop-a:u-7
 ~~~
 
-Khi key không tồn tại hoặc đã hết TTL, `GET` trả **nil**. Khi key tồn tại với giá trị chuỗi rỗng, `GET` trả **chuỗi rỗng**, không phải nil:
+When a key does not exist or its TTL has expired, `GET` returns **nil**. When a key exists with an empty string value, `GET` returns an **empty string**, not nil:
 
 ~~~redis
 SET nra:prod:profile:shop-a:u-7 ""
 GET nra:prod:profile:shop-a:u-7
 ~~~
 
-Nếu lưu JSON string:
+If storing a JSON string:
 
 ~~~json
 {"nickname": null, "enabled": false}
 ~~~
 
-thì Redis chỉ thấy các byte của value, còn **JSON null** là khái niệm mà codec của ứng dụng giải mã. Nếu sử dụng RedisJSON hoặc module bổ sung có hỗ trợ kiểu JSON, phải kiểm tra semantics của module đó theo phiên bản. Đừng giả định Redis `GET`/`HGET` tự trả một loại “explicit null” tương đương BSON null.
+Redis sees only the bytes of the value, while **JSON null** is a concept decoded by the application's codec. If using RedisJSON or an extension module that supports JSON types, check that module's semantics for your specific version. Never assume Redis `GET`/`HGET` natively returns an "explicit null" equivalent to BSON null.
 
-### 5.1. Hash field vắng mặt
+### 5.1. Absent Hash Fields
 
 ~~~redis
 HSET nra:prod:user:shop-a:u-7 enabled false
@@ -368,20 +368,20 @@ HEXISTS nra:prod:user:shop-a:u-7 nickname
 HGET nra:prod:user:shop-a:u-7 nickname
 ~~~
 
-`HEXISTS` trả thông tin field có tồn tại trong hash hay không. `HGET` trả nil khi field không có, kể cả lúc key hash chưa tồn tại. Core Redis hash không lưu field với value kiểu null riêng; nếu dùng chuỗi `"null"` thì đây chỉ là **chuỗi ký tự**, có thể trùng dữ liệu người dùng thật.
+`HEXISTS` reports whether a field exists in the hash. `HGET` returns nil when the field is absent, including when the hash key itself does not exist. Core Redis hashes cannot store a field with a distinct null value type; storing the literal string `"null"` is just a **character string** that can collide with real user data.
 
-Trong một môi trường cạnh tranh cập nhật, gọi `HEXISTS` rồi `HGET` là hai thao tác riêng, dữ liệu có thể đổi ở giữa. Khi cần kết quả nhất quán hơn, cân nhắc đọc cả hash bằng một lệnh phù hợp, dùng Lua hoặc một quy ước value có version cùng thao tác nguyên tử, tùy yêu cầu.
+Under concurrent updates, calling `HEXISTS` followed by `HGET` is two separate operations, and data can change in between. When stronger consistency is needed, consider reading the whole hash in a single command, using Lua, or using a versioned value convention with atomic operations, depending on requirements.
 
-### 5.2. Cache miss không có nghĩa dữ liệu nguồn thiếu
+### 5.2. A Cache Miss Does Not Mean the Source Record Is Missing
 
-Một cache tốt cần phân biệt tối thiểu:
+A well-designed cache should distinguish at least:
 
-- **MISS:** Redis không có key; phải tra nguồn nếu nghiệp vụ cần.
-- **HIT_VALUE:** có key chứa payload hợp lệ, kể cả payload có field JSON null.
-- **HIT_NEGATIVE:** hệ thống cố ý cache một kết quả “không tìm thấy” bằng sentinel có cấu trúc và TTL giới hạn.
-- **FAILURE:** Redis timeout, mất kết nối hoặc payload sai schema; đây là lỗi, không phải cache miss hợp lệ.
+- **MISS:** Redis has no key; query the source of truth if the use case requires it.
+- **HIT_VALUE:** key exists with a valid payload, even if that payload contains JSON null fields.
+- **HIT_NEGATIVE:** the system intentionally cached a "not found" result using a structured sentinel and bounded TTL.
+- **FAILURE:** Redis timeout, connection loss, or invalid payload schema; this is an error, not a valid cache miss.
 
-Ví dụ sentinel negative cache:
+Example negative-cache sentinel:
 
 ~~~json
 {
@@ -390,7 +390,7 @@ Ví dụ sentinel negative cache:
 }
 ~~~
 
-Một payload bình thường:
+A normal payload:
 
 ~~~json
 {
@@ -403,15 +403,15 @@ Một payload bình thường:
 }
 ~~~
 
-Khi nguồn vừa tạo một bản ghi mới, negative cache có thể trở nên **lỗi thời** cho đến khi TTL hết hoặc có cơ chế vô hiệu hóa. Chính sách TTL, cache invalidation và độ mới phải dựa trên tính chất nghiệp vụ.
+When the source creates a new record, a negative cache entry can become **stale** until its TTL expires or it is explicitly invalidated. TTL, cache invalidation, and freshness policies must match business requirements.
 
-Không được dùng `Optional.empty()` duy nhất cho cả MISS, HIT_NEGATIVE và Redis FAILURE nếu các trạng thái đó cần hành động khác nhau. Có thể dùng kiểu kết quả riêng như `CacheLookup<T>` với các variant, còn lỗi hạ tầng đi qua exception có phân loại.
+Do not use a single `Optional.empty()` to represent MISS, HIT_NEGATIVE, and Redis FAILURE when each requires different handling. Use a dedicated result type such as `CacheLookup<T>` with explicit variants, and surface infrastructure failures through categorized exceptions.
 
-## 6. Cassandra: null trong write có thể xóa dữ liệu
+## 6. Cassandra: Writing Null Can Delete Data
 
-Cassandra có mô hình wide-column với **schema cột** cho bảng CQL, nhưng không tương đương MongoDB về khả năng lưu một thuộc tính hiện diện với null như một giá trị thông thường.
+Cassandra uses a wide-column model with a **columnar schema** for CQL tables, which is not equivalent to MongoDB's ability to store a present attribute with `null` as an ordinary value.
 
-Giả sử:
+Suppose:
 
 ~~~sql
 CREATE TABLE users_by_id (
@@ -423,11 +423,11 @@ CREATE TABLE users_by_id (
 );
 ~~~
 
-Trong một hàng CQL, một cột không có giá trị và một cột đã bị xóa thường được nhìn thấy bằng **`null` khi đọc**. Nếu muốn lưu trạng thái “nickname được đặt thành null một cách tường minh” để phân biệt với “chưa từng có nickname”, phải dùng thêm trạng thái nghiệp vụ riêng; không dựa vào CQL null như một giá trị tồn tại độc lập.
+In a CQL row, a column with no value and a deleted column are both observed as **`null` when read**. If you need to store "nickname was explicitly set to null" separately from "user has never had a nickname," add an explicit business state column; do not rely on CQL null as a standalone present value.
 
-### 6.1. `NULL` khác `UNSET` trong thao tác ghi
+### 6.1. `NULL` vs. `UNSET` in Write Operations
 
-Giả sử ứng dụng chỉ muốn cập nhật `enabled`, còn `nickname` phải giữ nguyên. Khi bind prepared statement, không nên gán `nickname` thành CQL null:
+Suppose the application only wants to update `enabled` while keeping `nickname` unchanged. When binding a prepared statement, do not bind `nickname` to CQL null:
 
 ~~~sql
 UPDATE users_by_id
@@ -435,18 +435,18 @@ SET nickname = ?, enabled = ?
 WHERE tenant_id = ? AND user_id = ?;
 ~~~
 
-Hai cách bind tham số `nickname` có nghĩa khác nhau:
+The two ways of binding `nickname` have different meanings:
 
-| Giá trị tham số trong CQL prepared statement | Hệ quả thường gặp |
+| Parameter Value in CQL Prepared Statement | Common Effect |
 | --- | --- |
-| **UNSET** | Không thực hiện cập nhật cột đó |
-| **NULL** | Xóa giá trị cột đó, tạo tombstone |
-| `"An"` | Ghi giá trị `"An"` |
-| `""` | Ghi chuỗi rỗng nếu kiểu và quy tắc dữ liệu cho phép |
+| **UNSET** | Performs no update on that column |
+| **NULL** | Deletes the column's value, creating a tombstone |
+| `"An"` | Writes the value `"An"` |
+| `""` | Writes an empty string if the type and data rules allow |
 
-Khái niệm **UNSET** được hỗ trợ qua driver khi binding biến; nó không phải một giá trị string literal `"UNSET"` gửi vào database. Trong DataStax/Apache Cassandra Java Driver, cần dùng API **unset** phù hợp với vị trí/tên biến trong prepared statement; không tự coi Java null và unset là một.
+The **UNSET** concept is supported through the driver during variable binding; it is not a literal string `"UNSET"` sent to the database. In the DataStax/Apache Cassandra Java Driver, use the appropriate **unset** API for the parameter index or name in the prepared statement; never equate Java null with unset.
 
-Ví dụ câu CQL để chủ động xóa giá trị:
+Example CQL statement to explicitly delete a column value:
 
 ~~~sql
 DELETE nickname
@@ -455,17 +455,17 @@ WHERE tenant_id = 'shop-a'
   AND user_id = 550e8400-e29b-41d4-a716-446655440000;
 ~~~
 
-Hoặc dùng `UPDATE ... SET nickname = null ...` để xóa cột theo semantics của CQL. Việc xóa tạo **tombstone** và có ảnh hưởng đến đọc, compaction, gc và hiệu năng, đặc biệt nếu nhiều lần liên tiếp ghi null/xóa trên những cột thường xuyên cập nhật.
+Or use `UPDATE ... SET nickname = null ...` to delete the column under CQL semantics. Deletions create **tombstones**, which affect reads, compaction, garbage collection, and performance—especially if nulls or deletes are repeatedly written to frequently updated columns.
 
-### 6.2. Hệ quả khi đọc
+### 6.2. Implications on Read
 
 ~~~java
-// row đã được truy vấn SELECT nickname, enabled ...
+// row was queried via SELECT nickname, enabled ...
 String nickname = row.getString("nickname");
 Boolean enabled = row.getBoolean("enabled");
 ~~~
 
-Đoạn trên chỉ mang tính minh họa; **`Row.getBoolean(...)` trong Java Driver trả primitive `boolean` và không nên dùng để suy ra presence**. Để nhận diện cột CQL null, hãy kiểm tra `row.isNull("enabled")` trước khi đọc giá trị boolean. Với `nickname`, `getString(...)` có thể trả `null` khi cột không có giá trị.
+The snippet above is only illustrative; **`Row.getBoolean(...)` in the Java Driver returns a primitive `boolean` and must not be used to infer presence**. To detect a CQL null column, check `row.isNull("enabled")` before reading the boolean value. For `nickname`, `getString(...)` may return `null` when the column has no value.
 
 ~~~java
 if (row.isNull("enabled")) {
@@ -475,11 +475,11 @@ if (row.isNull("enabled")) {
 boolean enabledValue = row.getBoolean("enabled");
 ~~~
 
-Một cột **không được SELECT** khác với cột trong projection có giá trị null; truy cập cột chưa được chọn có thể gây lỗi lookup/index, không được âm thầm coi là dữ liệu thiếu.
+A column **not included in SELECT** is different from a projected column whose value is null; accessing an unselected column can raise a lookup/index error and must not be silently treated as missing data.
 
-### 6.3. Khi nghiệp vụ cần phân biệt “chưa biết” và “đã xóa”
+### 6.3. When the Business Needs to Distinguish "Unknown" from "Cleared"
 
-Nếu phải giữ ba trạng thái riêng trong Cassandra, có thể mô hình hóa thêm cột:
+If you must preserve all three states separately in Cassandra, model an extra state column:
 
 ~~~sql
 CREATE TABLE user_nickname_by_id (
@@ -491,23 +491,23 @@ CREATE TABLE user_nickname_by_id (
 );
 ~~~
 
-Quy tắc miền chẳng hạn:
+For example, domain rules might be:
 
-| nickname_state | nickname_value | Ý nghĩa |
+| nickname_state | nickname_value | Meaning |
 | --- | --- | --- |
-| `UNSPECIFIED` | null/không có | Chưa cung cấp thông tin |
-| `CLEARED` | null/không có | Người dùng đã chủ động xóa |
-| `SET` | chuỗi hợp lệ | Đã gán nickname |
+| `UNSPECIFIED` | null/absent | Information never provided |
+| `CLEARED` | null/absent | User explicitly cleared it |
+| `SET` | valid string | Nickname assigned |
 
-`nickname_state` cần được ghi nhất quán cùng giá trị nickname trong cùng partition theo semantics ghi và chính sách đồng thời của ứng dụng. Nếu `SET` nhưng value null, mapper phải báo dữ liệu không hợp lệ. Không để chuỗi `"NULL"` đóng vai trò sentinel vì có thể trùng một nickname hợp lệ.
+`nickname_state` must be written consistently alongside `nickname_value` in the same partition according to the application's write semantics and concurrency policy. If `SET` has a null value, the mapper must report invalid data. Never use the string `"NULL"` as a sentinel, because it can collide with a valid nickname.
 
-Tương tự, một cột có TTL hết hạn có thể được đọc như không có giá trị; ứng dụng không thể suy ra từ giá trị rỗng rằng người dùng chưa bao giờ nhập dữ liệu.
+Similarly, a column whose TTL has expired reads back as having no value; the application cannot infer from an empty read that the user never entered data.
 
-## 7. Neo4j: property null thực chất là bỏ property
+## 7. Neo4j: Setting a Property to Null Actually Removes the Property
 
-Ở mô hình graph property của Neo4j, một node/relationship có thể **không có property**; không thể lưu **property có giá trị Cypher `null`** như một trạng thái tồn tại riêng trên node.
+In Neo4j's property graph model, a node or relationship may **lack a property**; you cannot store a **property with a Cypher `null` value** as a distinct present state on a node.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 CREATE (u:User {
@@ -517,7 +517,7 @@ CREATE (u:User {
 });
 ~~~
 
-Đặt property về `null` làm property bị xóa:
+Setting a property to `null` removes the property:
 
 ~~~cypher
 MATCH (u:User {tenantId: 'shop-a', uid: 'u-7'})
@@ -525,7 +525,7 @@ SET u.nickname = null
 RETURN u;
 ~~~
 
-Tương đương về mục đích xóa property:
+Equivalent for explicitly removing a property:
 
 ~~~cypher
 MATCH (u:User {tenantId: 'shop-a', uid: 'u-7'})
@@ -533,7 +533,7 @@ REMOVE u.nickname
 RETURN u;
 ~~~
 
-Kiểm tra property vắng mặt:
+Checking for an absent property:
 
 ~~~cypher
 MATCH (u:User {tenantId: $tenantId})
@@ -541,35 +541,35 @@ WHERE u.nickname IS NULL
 RETURN u.uid;
 ~~~
 
-Vì property null không thể được lưu như một trạng thái tách biệt, `u.nickname IS NULL` ở đây chỉ ra property **không có giá trị**, không chứng minh rằng người dùng đã **chủ động xóa**. Nếu cần phân biệt lý do, dùng thuộc tính phụ `nicknameState` hoặc node/sự kiện lịch sử phù hợp.
+Because a null property cannot be stored as a separate state, `u.nickname IS NULL` only indicates that the property **has no value**, not that the user **explicitly cleared** it. If you need to distinguish the reason, use an auxiliary property like `nicknameState` or an appropriate history node/event.
 
-### 7.1. Cẩn thận khi dùng `OPTIONAL MATCH` và `coalesce`
+### 7.1. Be Careful with `OPTIONAL MATCH` and `coalesce`
 
 ~~~cypher
 MATCH (u:User {tenantId: $tenantId, uid: $uid})
 OPTIONAL MATCH (u)-[:MEMBER_OF]->(team:Team)
 RETURN u.uid AS userId,
        team.name AS teamName,
-       coalesce(team.name, 'Chưa gán nhóm') AS teamDisplay;
+       coalesce(team.name, 'No team assigned') AS teamDisplay;
 ~~~
 
-`teamName` có thể null vì **không tìm thấy node Team phù hợp**, hoặc vì node Team tồn tại nhưng không có property `name`. Hai tình huống khác nhau ở nghiệp vụ. Có thể trả thêm `team IS NOT NULL AS teamPresent` để phân biệt không có quan hệ với có node nhưng thiếu tên.
+`teamName` may be null either because **no matching Team node was found** or because the Team node exists without a `name` property. Those two situations differ in business meaning. You can also return `team IS NOT NULL AS teamPresent` to distinguish a missing relationship from a node missing its name.
 
-`coalesce` tạo một **giá trị trong kết quả query**, không ghi giá trị `"Chưa gán nhóm"` vào graph. Nếu ứng dụng cần ràng buộc tên nhóm bắt buộc, phải dùng schema/validation và xử lý dữ liệu không hợp lệ, không che mọi trường hợp bằng fallback.
+`coalesce` produces a **value in the query result**; it does not write `"No team assigned"` into the graph. If the application requires every team to have a name, enforce that with schema/validation and handle invalid data rather than masking every case with a fallback.
 
-Trong Neo4j Driver cho Java, `Record` và `Value` có khả năng biểu diễn kết quả null của query. Nhưng null của projection **không tương đương** “property null đã được lưu”. Mapper phải hiểu câu Cypher đang trả về giá trị trực tiếp, property hay kết quả từ `OPTIONAL MATCH`.
+In the Neo4j Java Driver, `Record` and `Value` can represent null query results. However, a null in a projection **does not mean** "a null property is stored." Mappers must understand whether a Cypher query returns a literal value, a property, or an `OPTIONAL MATCH` result.
 
-## 8. Quy tắc mặc định: ở tầng nào và khi nào?
+## 8. Default Rules: At Which Layer and When?
 
-**Default** cần được trả lời bằng ba câu hỏi:
+**Defaults** require answering three questions:
 
-1. Ai tạo mặc định: domain/application, API mapper, database hay query projection?
-2. Mặc định áp dụng khi nào: chỉ thiếu trường, cả thiếu và null, chỉ tạo mới hay cả khi đọc bản ghi cũ?
-3. Mặc định có được ghi bền vững không, và nếu quy tắc thay đổi trong tương lai thì dữ liệu cũ có thay đổi ý nghĩa không?
+1. Who generates the default: domain/application, API mapper, database, or query projection?
+2. When does the default apply: only when absent, for both absent and null, only on create, or also when reading legacy records?
+3. Is the default persisted durably, and if the rule changes in the future, will old records change meaning?
 
-### 8.1. Default khi ghi (*write-time default*)
+### 8.1. Write-Time Default
 
-Khi tạo người dùng, nếu request không có `enabled`, nghiệp vụ có thể ghi `enabled = true`. Kết quả database thật sự có trường hoặc cột mang giá trị `true`. Nếu về sau quy tắc mặc định đổi thành `false`, bản ghi đã lưu `true` vẫn giữ giá trị cũ.
+When creating a user, if the request omits `enabled`, the business logic may write `enabled = true`. The database record physically stores `true` in that field or column. If the default rule later changes to `false`, previously stored records retain `true`.
 
 ~~~text
 Request: { "nickname": "An" }
@@ -577,54 +577,54 @@ Create policy: if enabled ABSENT -> true
 Stored: { nickname: "An", enabled: true }
 ~~~
 
-Không được áp `true` lên request có `enabled: false`: `false` là lựa chọn rõ ràng của người gọi.
+Do not overwrite `enabled: false` with `true`: `false` is an explicit choice from the caller.
 
-### 8.2. Default chỉ khi đọc (*read-time fallback*)
+### 8.2. Read-Time Fallback
 
-Với document cũ thiếu `enabled`, một reader có thể trả `enabled = true` cho giao diện nếu có quy tắc tương thích. Nhưng dữ liệu nguồn vẫn thiếu field. Nếu API cho phép sửa rồi ghi lại, hãy cẩn trọng: việc ghi một DTO có giá trị đã fallback có thể **materialize mặc định** mà không có ý định rõ ràng.
+For legacy documents missing `enabled`, a reader may return `enabled = true` to the UI under a compatibility rule, while the underlying record still lacks the field. If an API allows editing and saving back, be careful: writing a DTO containing a fallback value can **materialize the default** unintentionally.
 
 ~~~text
 Stored v1: { nickname: "An" }
 Reader v2: enabledForDisplay = true
-Stored v1 vẫn không có enabled.
+Stored v1 still has no enabled field.
 ~~~
 
-MongoDB `$ifNull` và Cypher `coalesce` có thể che cả thiếu trường lẫn null; khi domain cần phân biệt, đừng đặt fallback trước khi kiểm tra trạng thái.
+MongoDB `$ifNull` and Cypher `coalesce` can mask both missing fields and null values; when the domain needs to distinguish them, do not apply fallbacks before checking state.
 
-### 8.3. Default chỉ cho legacy record theo schema version
+### 8.3. Defaults Scoped to Legacy Records by Schema Version
 
-Giả sử tài liệu phiên bản 1 chưa có `notificationEnabled`, còn bản ghi phiên bản 2 bắt buộc phải có. Một reader an toàn:
+Suppose version 1 documents did not have `notificationEnabled`, whereas version 2 records require it. A safe reader:
 
 ~~~text
-Nếu schemaVersion = 1 và notificationEnabled thiếu:
-    diễn giải theo quy tắc cũ đã công bố.
-Nếu schemaVersion = 2 và notificationEnabled thiếu:
-    báo BAD_DATA; không tự coi là false.
-Nếu notificationEnabled = false:
-    giữ false ở mọi phiên bản cho phép.
+If schemaVersion = 1 and notificationEnabled is missing:
+    interpret per the documented legacy rule.
+If schemaVersion = 2 and notificationEnabled is missing:
+    report BAD_DATA; do not assume false.
+If notificationEnabled = false:
+    preserve false across all allowed versions.
 ~~~
 
-Một fallback dựa trên phiên bản rõ ràng tốt hơn việc luôn gọi `getOrDefault("notificationEnabled", false)` cho mọi document: cách sau có thể che dữ liệu phiên bản mới bị hỏng.
+An explicit version-aware fallback is far safer than calling `getOrDefault("notificationEnabled", false)` on every document: the latter can hide corrupted version 2 records.
 
-### 8.4. Khi nào nên materialize default?
+### 8.4. When Should a Default Be Materialized?
 
-| Cách áp dụng | Ưu điểm | Rủi ro |
+| Approach | Advantages | Risks |
 | --- | --- | --- |
-| Ghi mặc định khi create | Bản ghi tự chứa, query/filter rõ nghĩa | Cần migrate dữ liệu cũ nếu semantics thay đổi |
-| Fallback khi đọc | Dễ tương thích bản ghi cũ | Query DB, cache và ứng dụng có thể hiểu khác nhau |
-| Computed field/projection | Không đổi dữ liệu nguồn | Không bảo đảm unique, index hoặc filter theo giá trị mặc định |
-| Backfill qua migration | Chuẩn hóa dữ liệu cũ thành schema mới | Cần batch, checkpoint, chống ghi đè cập nhật đồng thời |
+| Write default on create | Records are self-contained; queries/filters have clear meaning | Requires migrating old records if semantics change |
+| Read-time fallback | Easy compatibility with legacy records | DB queries, caches, and application logic may disagree |
+| Computed field/projection | Does not modify source data | Cannot guarantee uniqueness, indexes, or filters on the default value |
+| Backfill via migration | Standardizes old records to the new schema | Requires batching, checkpointing, and protection against overwriting concurrent updates |
 
-Nếu nghiệp vụ tìm **mọi người dùng đang bật thông báo**, dữ liệu cũ thiếu field nhưng được fallback thành `true` ở Java có thể **không xuất hiện** trong query database `enabled = true`. Cần đồng bộ semantics của query, projection và migration trước khi tin kết quả.
+If a business query searches for **all users with notifications enabled**, legacy records missing the field—even if defaulted to `true` in Java—may **not match** a database query for `enabled = true`. Align query, projection, and migration semantics before trusting results.
 
-## 9. Triển khai PATCH Java → MongoDB không mất ba trạng thái
+## 9. Implementing Java -> MongoDB PATCH Without Losing the Three States
 
-Đây là một ví dụ xuyên suốt từ `FieldInput<String>` đã parse ở mục 3 đến MongoDB update. Quy ước API:
+Here is an end-to-end example connecting the `FieldInput<String>` parsed in Section 3 to a MongoDB update. API contract:
 
-- Thiếu `nickname`: không thay đổi.
-- `nickname: null`: xóa field khỏi document.
-- `nickname: "An"`: gán giá trị mới.
-- Chuỗi rỗng: phải được kiểm tra hợp lệ theo quy tắc ứng dụng trước khi ghi.
+- `nickname` absent: no change.
+- `nickname: null`: remove field from document.
+- `nickname: "An"`: set new value.
+- Empty string: must be validated against application rules before writing.
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -647,7 +647,7 @@ final class ProfilePatchAdapter {
             long expectedVersion, FieldInput<String> patch) {
 
         if (patch.state() == FieldState.ABSENT) {
-            return false; // No-op: không tăng version.
+            return false; // No-op: do not increment version.
         }
 
         Bson change = switch (patch.state()) {
@@ -670,15 +670,15 @@ final class ProfilePatchAdapter {
 }
 ~~~
 
-Ví dụ giả định `_id` lưu dạng UUID string, `version` kiểu số nguyên, và validation/auth đã hoàn thành ở tầng ứng dụng. **Trả `false` khi `getMatchedCount() == 0` không đủ để xác định lý do**: có thể không có bản ghi, tenant không đúng hoặc version đã bị thay đổi. Service cần tra cứu/đối soát theo hợp đồng để trả `404`, `403/404` theo chính sách che thông tin hay `409` do optimistic locking. Không được gán bừa mọi trường hợp thành “không tìm thấy”.
+This example assumes `_id` is stored as a UUID string, `version` is an integer, and validation/authorization happened at the application layer. **Returning `false` when `getMatchedCount() == 0` is not enough to identify the reason**: the record may not exist, the tenant may not match, or the version may have changed. The service must inspect/reconcile per contract to return `404`, `403/404` per information-disclosure policy, or `409` for an optimistic-locking conflict. Never blindly treat every non-match as "not found."
 
-Một API PATCH nhiều field có thể thu thập các cập nhật non-ABSENT vào danh sách `Updates.combine(...)`. Nếu mọi field đều ABSENT, quyết định no-op hoặc từ chối request rỗng phải được nêu rõ. Khi nhiều cập nhật thuộc **cùng document**, MongoDB hỗ trợ tính nguyên tử ở mức single-document; điều đó không biến mọi thao tác cập nhật ở Redis, Cassandra hay Neo4j thành một transaction xuyên hệ.
+A multi-field PATCH API can collect non-ABSENT updates into a list for `Updates.combine(...)`. If every field is ABSENT, explicitly decide whether to treat it as a no-op or reject an empty request. When multiple updates target **the same document**, MongoDB provides single-document atomicity; that does not turn updates across Redis, Cassandra, or Neo4j into a cross-store transaction.
 
-## 10. Schema evolution, dữ liệu cũ và xử lý đồng thời
+## 10. Schema Evolution, Legacy Data, and Concurrency
 
-### 10.1. Tại sao migration cần lưu trạng thái thật?
+### 10.1. Why Migrations Must Preserve True State
 
-Một tập dữ liệu cũ có thể chứa:
+A legacy dataset might contain:
 
 ~~~json
 {"id":"u1"}
@@ -687,99 +687,99 @@ Một tập dữ liệu cũ có thể chứa:
 {"id":"u4","nickname":"An"}
 ~~~
 
-Nếu migration gán `nickname = "Anonymous"` cho cả missing, null và empty, đã hợp nhất ba trạng thái ban đầu. Về sau không thể biết `u2` đã chủ động xóa nickname, `u3` cố ý để trống hay `u1` chưa từng nhập.
+If a migration sets `nickname = "Anonymous"` across missing, null, and empty values, it collapses all three initial states. Afterward, you can no longer tell whether `u2` actively cleared their nickname, `u3` intentionally saved an empty value, or `u1` never entered one.
 
-Trước khi migrate, cần thống nhất mục đích:
+Before migrating, align on the goal:
 
-- Muốn **hiển thị fallback**: có thể chỉ thay đổi mapper/projection, giữ nguyên dữ liệu.
-- Muốn **chuẩn hóa dữ liệu nguồn**: xác định trạng thái nào được backfill và ghi nhận version.
-- Muốn **loại bỏ null không hợp lệ**: phân loại null do dữ liệu cũ, lỗi ghi hoặc biểu diễn nghiệp vụ hợp lệ.
+- For **display fallback**: adjust only the mapper/projection and leave stored data untouched.
+- For **standardizing source data**: specify which states get backfilled and record the version.
+- For **removing invalid nulls**: classify nulls caused by legacy bugs, write errors, or valid business semantics.
 
-Quy trình gợi ý: kiểm kê dữ liệu theo missing/null/value, định nghĩa chính sách, thực hiện backfill có thể chạy lại an toàn, xử lý dữ liệu thay đổi đồng thời, đo chênh lệch trước/sau rồi mới siết validation hoặc constraint.
+Recommended process: audit data across missing/null/value, define the policy, run an idempotent backfill, handle concurrent updates, verify counts before and after, and only then tighten validation or constraints.
 
-### 10.2. Đồng thời cập nhật cùng field
+### 10.2. Concurrent Updates to the Same Field
 
-Giả sử hai request đọc cùng phiên bản hồ sơ:
+Suppose two requests read the same profile version:
 
 ~~~text
 Version 12: nickname = "An"
-Request A: nickname = null   (xóa)
-Request B: nickname = "Bình" (đổi)
+Request A: nickname = null   (clear)
+Request B: nickname = "Bình" (change)
 ~~~
 
-Không có kiểm soát đồng thời, kết quả tùy thao tác cuối cùng ghi vào database. Nếu nghiệp vụ không chấp nhận mất cập nhật, hãy dùng `version`/compare-and-set hoặc cơ chế transaction/condition phù hợp với từng kho:
+Without concurrency control, whichever write arrives last wins. If the business cannot tolerate lost updates, use `version`/compare-and-set or store-appropriate transaction/conditional primitives:
 
-- **MongoDB:** filter theo `_id`, `tenantId`, `version`, sau đó `$inc` version trong cùng update document.
-- **Redis:** kiểm tra và ghi theo version bằng transaction/Lua hoặc thiết kế command phù hợp; `GET` rồi `SET` riêng lẻ có race.
-- **Cassandra:** LWT/CAS với điều kiện được mô hình hóa đúng theo khóa và chi phí chấp nhận được.
-- **Neo4j:** transaction cùng thuộc tính version/điều kiện ghi phù hợp.
+- **MongoDB:** filter by `_id`, `tenantId`, and `version`, then `$inc` version in the same document update.
+- **Redis:** check and write version via transaction/Lua or a suitable command design; separate `GET` then `SET` has a race condition.
+- **Cassandra:** LWT/CAS with conditions properly modeled around keys and acceptable cost.
+- **Neo4j:** transaction with version properties and matching write conditions.
 
-Null và missing cũng cần hiện diện trong **sự kiện đồng bộ**. Nếu một event chỉ có `nickname: null` mà consumer không biết đó là xóa hay “không có thông tin thay đổi”, projection có thể bị sai. Event schema nên dùng operation rõ ràng, `fieldMask` hoặc trạng thái `ABSENT/SET/CLEAR` tùy contract.
+Null and missing states also matter in **synchronization events**. If an event emits only `nickname: null` and the consumer cannot tell whether that means "clear" or "not included in change," projections can drift. Event schemas should use explicit operations, a `fieldMask`, or `ABSENT/SET/CLEAR` states per contract.
 
-### 10.3. Cache và bản sao có thể hiểu default khác nhau
+### 10.3. Caches and Replicas Can Interpret Defaults Differently
 
-Ví dụ, MongoDB thiếu `enabled`; Java reader fallback `true`, còn Redis lưu JSON serialization theo cấu hình bỏ field null. Nếu codec biến fallback thành giá trị thật, cache có thể trả enabled `true` trong khi truy vấn trực tiếp MongoDB theo `enabled:true` không chọn document đó.
+For example, MongoDB omits `enabled`; a Java reader falls back to `true`, while Redis stores JSON serialized with null-omitting settings. If a codec turns a fallback into a stored value, the cache may return `enabled = true` while a direct MongoDB query for `enabled: true` excludes the document.
 
-Lúc thiết kế mô hình đọc, cần xác định nơi áp dụng default và nơi chịu trách nhiệm đồng bộ. Không dùng cache làm nguồn quyết định schema hoặc quyền truy cập; dữ liệu từ cache phải được đọc theo hợp đồng rõ ràng và có chiến lược invalidation khi migration.
+When designing read models, define where defaults apply and who owns synchronization. Never use a cache as the authoritative source for schema or authorization rules; read cached data under an explicit contract with an invalidation strategy during migrations.
 
-## 11. Kiểm thử các trạng thái có ý nghĩa nghiệp vụ
+## 11. Testing Semantically Meaningful States
 
-Một bộ kiểm thử nên bao gồm **ít nhất ba trạng thái gốc** cùng những giá trị dễ bị nhầm với vắng mặt:
+A test suite should cover **at least the three core states** plus values commonly confused with absence:
 
-| Kịch bản | Mong đợi |
+| Scenario | Expectation |
 | --- | --- |
-| PATCH `{}` | Không thay đổi trường; không phát sự kiện sửa field nếu no-op |
-| PATCH `{"nickname":null}` | Xóa field/tạo trạng thái cleared theo contract |
-| PATCH `{"nickname":""}` | Giá trị rỗng được ghi hoặc bị validation từ chối minh bạch |
-| PATCH `{"enabled":false}` | Lưu false; không thay bằng default true |
-| PATCH `{"retryCount":0}` | Lưu 0; không bị coi là thiếu |
-| Tạo mới thiếu `enabled` | Ghi default do nghiệp vụ đã quy định |
-| Tạo mới `enabled:null` | Từ chối nếu field bắt buộc không nullable |
-| MongoDB `{field:null}` | Nhận diện query khớp cả null và missing |
-| Redis GET key hết TTL | Cache miss, không kết luận nguồn không có |
-| Redis value JSON field null | Phân biệt payload null với key thiếu |
-| Cassandra bind UNSET và NULL | UNSET không sửa cột; NULL xóa cột |
-| Neo4j SET property = null | Property bị loại bỏ |
-| Bản ghi schema v1 thiếu field | Áp quy tắc tương thích của v1 |
-| Bản ghi schema v2 thiếu field bắt buộc | Báo lỗi dữ liệu, không che bằng default |
-| Hai PATCH cùng version | Một cập nhật thành công, cập nhật còn lại bị phát hiện xung đột |
+| PATCH `{}` | Field unchanged; no field-modification event emitted if no-op |
+| PATCH `{"nickname":null}` | Field removed / cleared state recorded per contract |
+| PATCH `{"nickname":""}` | Empty value stored or transparently rejected by validation |
+| PATCH `{"enabled":false}` | Stores false; does not replace with default true |
+| PATCH `{"retryCount":0}` | Stores 0; not treated as missing |
+| Create missing `enabled` | Writes business-defined default |
+| Create `enabled:null` | Rejected if required field is non-nullable |
+| MongoDB `{field:null}` | Recognizes query matches both null and missing |
+| Redis GET expired key | Cache miss; does not conclude source record is missing |
+| Redis value JSON field null | Distinguishes null inside payload from missing key |
+| Cassandra bind UNSET vs. NULL | UNSET leaves column unchanged; NULL deletes column |
+| Neo4j SET property = null | Property is removed |
+| Schema v1 record missing field | Applies v1 compatibility rule |
+| Schema v2 record missing required field | Reports data error; does not mask with default |
+| Two PATCHes with same version | One update succeeds; the other is detected as a conflict |
 
-Các bài thử mapper có thể chạy với dữ liệu mẫu. Tuy nhiên semantics của `$exists`, `$type`, Redis TTL, Cassandra tombstones/LWT và Cypher property removal cần được kiểm chứng trên database/driver tương ứng; mock không chứng minh đầy đủ các bảo đảm đó.
+Mapper unit tests can run with sample payloads. However, the semantics of `$exists`, `$type`, Redis TTL, Cassandra tombstones/LWT, and Cypher property removal must be verified against the real database and driver; mocks do not fully prove those guarantees.
 
-**Quan sát vận hành:** thu thập tỷ lệ bản ghi thiếu field bắt buộc, số lỗi mapping theo schema version, lỗi cập nhật có điều kiện và độ trễ migration. Không log toàn bộ payload chứa dữ liệu cá nhân chỉ để chẩn đoán trường missing/null; có thể log tên field, trạng thái hiện diện, schema version và correlation ID theo chính sách bảo mật.
+**Operational observability:** track rates of records missing required fields, mapping errors by schema version, conditional update failures, and migration lag. Do not log full payloads containing personal data just to diagnose missing/null fields; log field names, presence state, schema version, and correlation IDs in line with security policies.
 
-## 12. Bài tập thiết kế
+## 12. Design Exercise
 
-Một ứng dụng Java quản lý thiết bị của nhiều nhà máy, với bản ghi có `tenantId`, `deviceId`, `displayName`, `isEnabled`, `thresholdC` và `tags`.
+A Java application manages devices across multiple factories, with records containing `tenantId`, `deviceId`, `displayName`, `isEnabled`, `thresholdC`, and `tags`.
 
-Hợp đồng nghiệp vụ:
+Business contract:
 
-- `displayName` tùy chọn; thiếu khi cập nhật nghĩa là giữ nguyên, null nghĩa là xóa.
-- `isEnabled` bắt buộc; khi tạo mới thiếu trường thì mặc định `true`, nhưng PATCH null bị từ chối.
-- `thresholdC` là số thập phân cho phép giá trị `0`; chưa cài ngưỡng nghĩa là thiếu thông tin, không phải 0.
-- `tags` là danh sách: `[]` nghĩa là xóa toàn bộ nhãn, còn thiếu trường nghĩa là không đổi.
-- MongoDB giữ dữ liệu nguồn, Redis cache trạng thái thiết bị, Cassandra lưu phép đo và Neo4j lưu quan hệ giữa thiết bị và khu vực.
+- `displayName` is optional; omitted on update means keep unchanged, null means clear.
+- `isEnabled` is required; omitted on create defaults to `true`, but PATCH null is rejected.
+- `thresholdC` is a decimal number where `0` is a valid value; an unconfigured threshold means missing information, not `0`.
+- `tags` is a list: `[]` clears all tags, whereas omitting the field leaves tags unchanged.
+- MongoDB holds the source data, Redis caches device status, Cassandra stores measurements, and Neo4j stores relationships between devices and zones.
 
-**Hãy giải quyết các câu hỏi:**
+**Solve the following questions:**
 
-1. Với ba payload PATCH `{}`, `{"displayName":null}` và `{"displayName":""}`, mapper Java phải tạo ba trạng thái nào?
-2. Nếu tạo mới với `{"isEnabled":false,"thresholdC":0}`, tại sao không được áp mặc định `true` hoặc coi ngưỡng chưa có?
-3. Với MongoDB, cần dùng `$set` hay `$unset` để biểu diễn thao tác xóa `displayName`? Query nào tách missing và null?
-4. Nếu Redis không có key cache, ứng dụng có được kết luận thiết bị không tồn tại không? Khi payload JSON có `displayName:null`, trạng thái đó khác cache miss thế nào?
-5. Khi cập nhật Cassandra, ý nghĩa khác nhau của UNSET và NULL đối với một cột đã có giá trị là gì?
-6. Khi chạy `SET d.displayName = null` ở Neo4j, property có còn tồn tại không? Nếu muốn ghi lại rằng người dùng đã xóa tên, cần biểu diễn ở đâu?
-7. Nếu nhiều request PATCH cùng một thiết bị, cơ chế nào ngăn ghi đè giá trị mới bằng dữ liệu từ một phiên bản cũ?
+1. For the three PATCH payloads `{}`, `{"displayName":null}`, and `{"displayName":""}`, which three states must the Java mapper produce?
+2. On create with `{"isEnabled":false,"thresholdC":0}`, why must the application neither apply the `true` default nor treat the threshold as unconfigured?
+3. For MongoDB, should you use `$set` or `$unset` to clear `displayName`? Which queries separate missing from null?
+4. If Redis does not have the cache key, can the application conclude the device does not exist? When a JSON payload has `displayName:null`, how does that differ from a cache miss?
+5. When updating Cassandra, what is the difference between `UNSET` and `NULL` for a column that already holds a value?
+6. After running `SET d.displayName = null` in Neo4j, does the property still exist? If you need to record that the user cleared the name, where must it be represented?
+7. If multiple PATCH requests target the same device concurrently, what mechanism prevents overwriting newer values with data from an older version?
 
-**Gợi ý hướng giải:**
+**Solution hints:**
 
-- Giữ `FieldInput` với ba trạng thái `ABSENT`, `EXPLICIT_NULL`, `VALUE`; không đưa thẳng request PATCH vào POJO chỉ có các field nullable.
-- `false`, `0`, `""` và `[]` là các giá trị hiện diện; phải validation theo đúng ý nghĩa từng field.
-- MongoDB dùng `$unset` để bỏ field, `$set: {field:null}` để lưu BSON null; dùng `$exists:false` và `$type:"null"` để phân biệt.
-- Redis key vắng mặt là cache miss; JSON null là một phần của payload khi value tồn tại. Có thể dùng sentinel/version rõ ràng nếu cần cache kết quả âm.
-- Cassandra `UNSET` là bỏ qua cập nhật cột; CQL `NULL` diễn đạt xóa giá trị và có thể tạo tombstone.
-- Neo4j `SET property = null` loại bỏ property; nếu phải lưu trạng thái “đã xóa”, dùng một thuộc tính trạng thái hoặc sự kiện audit.
-- Dùng version/conditional update khi cần optimistic locking; khi đồng bộ đa kho, dùng sự kiện có nghĩa SET/CLEAR rõ ràng và consumer idempotent.
+- Keep `FieldInput` with the three states `ABSENT`, `EXPLICIT_NULL`, and `VALUE`; do not bind PATCH requests directly into a POJO with plain nullable fields.
+- `false`, `0`, `""`, and `[]` are present values; validate each according to its field semantics.
+- MongoDB uses `$unset` to remove a field and `$set: {field:null}` to store BSON null; use `$exists:false` and `$type:"null"` to distinguish them.
+- An absent Redis key is a cache miss; JSON null is part of a payload when a value exists. Use an explicit sentinel/versioned structure if negative caching is needed.
+- Cassandra `UNSET` skips updating the column; CQL `NULL` deletes the value and can create a tombstone.
+- Neo4j `SET property = null` removes the property; if a "cleared" state must be persisted, use a state property or audit event.
+- Use version/conditional updates for optimistic locking; when syncing across stores, emit events with explicit SET/CLEAR semantics and idempotent consumers.
 
-## Kết luận
+## Conclusion
 
-**Trường không tồn tại** nói rằng không có dữ liệu tại vị trí đó; **null tường minh** là một tín hiệu có mặt trong JSON/BSON nhưng có thể được kho khác biểu diễn bằng xóa hoặc vắng giá trị; **giá trị mặc định** là một chính sách ứng dụng hoặc schema, có thể được tính khi đọc hay ghi thật. Trong ứng dụng Java truy cập MongoDB, Redis, Cassandra và Neo4j, phải giữ rõ ba ý nghĩa từ API đến adapter và biết chính xác semantics của từng driver. Làm đúng điều này giúp các thao tác PATCH, migration, cache, truy vấn, xử lý lỗi và đồng bộ đa kho không vô tình thay đổi dữ liệu nghiệp vụ.
+An **absent field** means there is no data at that position; an **explicit null** is a signal present in JSON/BSON that other stores may represent via deletion or absence; a **default value** is an application or schema policy that may be computed on read or physically written. In a Java application accessing MongoDB, Redis, Cassandra, and Neo4j, you must preserve these three meanings from API to adapter and know each driver's exact semantics. Getting this right ensures PATCH operations, migrations, caching, queries, error handling, and multi-store synchronization never alter business data by accident.

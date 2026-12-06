@@ -1,52 +1,52 @@
-# Giới hạn chia sẻ SqlSession độc lập giữa các luồng
+# Limits on Sharing Standalone SqlSessions Across Threads
 
-Một `SqlSession` được mở trực tiếp từ `SqlSessionFactory` là đối tượng có trạng thái và không an toàn để nhiều luồng dùng chung. Với tác vụ chạy song song, nguyên tắc thực hành là mỗi tác vụ sở hữu session của mình, thực hiện đơn vị công việc rồi đóng session trong chính phạm vi đó.
+A `SqlSession` opened directly from `SqlSessionFactory` is a stateful object and is not safe to share across multiple threads. For tasks running concurrently, the practical rule is that each task owns its own session, performs its unit of work, and closes the session within that same scope.
 
-Có thể chia sẻ một `SqlSessionFactory` đã cấu hình xong để tạo các session. Mapper lấy từ một raw session vẫn gắn với session đó, nên chuyển mapper cho luồng khác không loại bỏ vấn đề chia sẻ session.
+A configured `SqlSessionFactory` can be shared to create sessions. A Mapper obtained from a raw session remains tied to that session, so passing the mapper to another thread does not eliminate the session-sharing problem.
 
-## 1. Các đối tượng có phạm vi khác nhau
+## 1. Objects with different scopes
 
-| Đối tượng | Phạm vi dùng thông thường | Chia sẻ giữa các tác vụ đồng thời |
+| Object | Typical usage scope | Sharing across concurrent tasks |
 | --- | --- | --- |
-| `SqlSessionFactory` đã khởi tạo | Vòng đời ứng dụng | Có thể tái sử dụng để mở session |
-| Raw `SqlSession` từ `openSession` | Một đơn vị công việc | Không dùng chung |
-| Mapper từ `rawSession.getMapper(...)` | Cùng phạm vi với raw session | Không dùng để chia sẻ raw session gián tiếp |
-| JDBC `Connection` bên dưới raw session | Theo giao dịch/session | Không cho các tác vụ độc lập tự thao tác chung |
-| `SqlSessionTemplate` trong MyBatis–Spring | Thành phần tích hợp quản lý session theo ngữ cảnh | Có hợp đồng dùng chung khác với raw session |
+| Initialized `SqlSessionFactory` | Application lifecycle | Can be reused to open sessions |
+| Raw `SqlSession` from `openSession` | One unit of work | Do not share |
+| Mapper from `rawSession.getMapper(...)` | Same scope as the raw session | Do not use to indirectly share a raw session |
+| JDBC `Connection` beneath a raw session | Per transaction/session | Do not let independent tasks operate on it together |
+| `SqlSessionTemplate` in MyBatis–Spring | Integration component managing sessions by context | Has a different sharing contract from a raw session |
 
-“Factory dùng chung” nghĩa là nhiều tác vụ có thể gọi factory để lấy session riêng, không phải factory trả một session duy nhất rồi mọi tác vụ dùng lại.
+"Shared factory" means multiple tasks can call the factory to obtain their own sessions, not that the factory hands out a single session for every task to reuse.
 
-Nên hoàn thành việc xây cấu hình, đăng ký mapper và tạo factory trước khi chia sẻ nó cho các luồng làm việc. Không kết hợp các truy vấn đồng thời với việc tự sửa cấu hình MyBatis tùy tiện trong lúc ứng dụng đang hoạt động.
+Finish building the configuration, registering mappers, and creating the factory before sharing it across worker threads. Do not mix concurrent queries with arbitrary modifications to the MyBatis configuration while the application is running.
 
-## 2. Vì sao raw SqlSession có trạng thái?
+## 2. Why is a raw SqlSession stateful?
 
-Một session phối hợp nhiều thành phần liên quan với nhau:
+A session coordinates several interconnected components:
 
 ```text
 SqlSession
-    -> Executor và các statement đang sử dụng
+    -> Executor and active statements
     -> Local cache
-    -> Trạng thái giao dịch / thay đổi chưa commit
+    -> Transaction state / uncommitted changes
     -> JDBC Connection
-    -> Tài nguyên đọc dữ liệu, nếu có
+    -> Data-reading resources, if any
 ```
 
-Hai tác vụ không chỉ tranh nhau một method Java. Chúng còn có thể đụng cùng một kết nối và cùng ranh giới giao dịch.
+Two tasks do not merely contend over a Java method. They can also collide on the same connection and the same transaction boundary.
 
-Ví dụ:
+Example:
 
 ```text
-Tác vụ A: update sản phẩm A
-Tác vụ B: update sản phẩm B
-Tác vụ A: commit
-Tác vụ B: phát sinh lỗi và rollback
+Task A: updates product A
+Task B: updates product B
+Task A: commits
+Task B: encounters an error and rolls back
 ```
 
-Nếu cả hai dùng cùng một session, commit của A có thể đã xác nhận cả phần ghi của B trên cùng giao dịch. Rollback ở B sau đó không thể được hiểu là chỉ hủy phần việc riêng của B.
+If both use the same session, A's commit may already have confirmed B's write on the same transaction. B's rollback afterward cannot be understood as canceling only B's work.
 
-Ngay cả khi chỉ đọc, session vẫn có local cache, executor và tài nguyên JDBC. Không nên suy luận rằng “không gọi update” làm raw session trở nên an toàn cho nhiều luồng.
+Even when read-only, a session still holds a local cache, executor, and JDBC resources. Do not infer that "not calling update" makes a raw session thread-safe.
 
-## 3. Mẫu sai: giữ session ở trường của service dùng chung
+## 3. Anti-pattern: storing a session in a shared service field
 
 ```java
 public final class ProductService {
@@ -63,9 +63,9 @@ public final class ProductService {
 }
 ```
 
-Nếu `ProductService` là một đối tượng dùng chung cho nhiều request, các request có thể chạy trên cùng session. Ngoài vấn đề đồng thời, session còn sống quá lâu, giữ cache và tài nguyên không đúng phạm vi.
+If `ProductService` is an object shared across multiple requests, requests can run on the same session. Besides concurrency issues, the session lives too long, holding caches and resources outside proper scope.
 
-Trường cần giữ ở đây thường là factory, còn session được mở trong phương thức hoặc đơn vị công việc cụ thể:
+The field to retain here is usually the factory, while the session is opened inside the specific method or unit of work:
 
 ```java
 public final class ProductService {
@@ -84,11 +84,11 @@ public final class ProductService {
 }
 ```
 
-Ví dụ đọc đơn lẻ này đóng session sau mỗi lời gọi. Với một nghiệp vụ gồm nhiều mapper call cần cùng giao dịch, mở một session cho toàn bộ đơn vị công việc trong cùng luồng, thay vì mở session mới cho từng câu lệnh một cách máy móc.
+This single-read example closes the session after each call. For an operation with multiple mapper calls needing a shared transaction, open one session for the whole unit of work on the same thread instead of mechanically opening a new session for every single statement.
 
-## 4. Mapper proxy không tách khỏi session đã tạo nó
+## 4. A Mapper proxy is not detached from the session that created it
 
-Mẫu sau vẫn chia sẻ raw session dù chỉ truyền mapper:
+The following pattern still shares a raw session even though only the mapper is passed:
 
 ```java
 ProductMapper mapper = sharedSession.getMapper(ProductMapper.class);
@@ -96,9 +96,9 @@ executor.submit(() -> mapper.countByCategoryId(10L));
 executor.submit(() -> mapper.countByCategoryId(20L));
 ```
 
-Mapper proxy chuyển lời gọi tới session mà nó được tạo từ đó. Không thể coi mapper là một API thuần không trạng thái rồi bỏ qua đối tượng session bên dưới.
+The mapper proxy delegates calls to the session from which it was created. You cannot treat the mapper as a pure stateless API and ignore the underlying session object.
 
-Cách đúng cho tác vụ độc lập là lấy mapper bên trong phạm vi session của tác vụ:
+The right approach for independent tasks is obtaining the mapper inside the task's own session scope:
 
 ```java
 executor.submit(() -> {
@@ -109,9 +109,9 @@ executor.submit(() -> {
 });
 ```
 
-Không lưu mapper này để sử dụng sau khi session đóng. Điều tương tự áp dụng với cursor hoặc các đối tượng còn phụ thuộc vào việc tải dữ liệu khi session đang mở.
+Do not store this mapper for use after the session closes. The same applies to cursors or objects that still depend on loading data while the session is open.
 
-## 5. Ví dụ đầy đủ: mỗi tác vụ đọc bằng một session riêng
+## 5. Complete example: each read task uses its own session
 
 Mapper:
 
@@ -128,7 +128,7 @@ public interface ProductMapper {
 }
 ```
 
-Bộ đọc đồng thời:
+Concurrent reader:
 
 ```java
 package example.service;
@@ -179,27 +179,27 @@ public final class ConcurrentProductReader {
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- Factory và executor được inject để ứng dụng quản lý vòng đời.
-- Mỗi lambda tự mở session và tự đóng bằng `try-with-resources`.
-- Mapper không được đưa ra ngoài lambda.
-- Các future được đọc theo thứ tự đầu vào nên danh sách số đếm tương ứng với thứ tự các nhóm, dù thứ tự hoàn tất có thể khác.
+- The factory and executor are injected so the application manages their lifecycles.
+- Each lambda opens its own session and closes it with `try-with-resources`.
+- The mapper is not leaked outside the lambda.
+- Futures are read in input order, so the list of counts corresponds to the order of categories, even though completion order may differ.
 
-Lớp này không tự đóng executor vì không sở hữu vòng đời của executor được truyền vào. Ứng dụng cần cấu hình số luồng, hàng đợi, timeout và cách kết thúc phù hợp.
+This class does not shut down the executor because it does not own the passed-in executor's lifecycle. The application should configure thread count, queue, timeout, and shutdown appropriately.
 
-Nếu một future thất bại, các tác vụ đã gửi khác có thể vẫn đang chạy; việc một lần `get()` ném lỗi không tự hủy chúng. Khi thiết kế hủy tác vụ, cũng không nên giả định `cancel(true)` luôn lập tức hủy được câu SQL mà driver đang thực thi. Các tác vụ vẫn phải có phạm vi đóng tài nguyên riêng như ví dụ.
+If one future fails, other submitted tasks may still be running; a single `get()` throwing an exception does not automatically cancel them. When designing task cancellation, also do not assume `cancel(true)` will always immediately abort a SQL statement currently executing in the driver. Tasks must still have their own resource-closing scope as in the example.
 
-## 6. Tác vụ ghi cần giao dịch riêng nếu chúng độc lập
+## 6. Write tasks need separate transactions if they are independent
 
-Mỗi worker có thể dùng mẫu sau cho một đơn vị công việc ghi độc lập:
+Each worker can use this pattern for an independent write unit of work:
 
 ```java
 executor.submit(() -> {
     try (org.apache.ibatis.session.SqlSession session = factory.openSession(false)) {
         try {
             ProductMapper mapper = session.getMapper(ProductMapper.class);
-            // Gọi các câu lệnh ghi của cùng đơn vị công việc tại đây.
+            // Call write statements for the same unit of work here.
 
             session.commit();
             return null;
@@ -211,17 +211,17 @@ executor.submit(() -> {
 });
 ```
 
-Đoạn này minh họa phạm vi transaction; mapper cần có các method ghi thực tế của ứng dụng.
+This snippet illustrates transaction scope; the mapper needs the application's actual write methods.
 
-Nếu A commit còn B rollback, đó là hai kết quả riêng. Mẫu này chỉ đúng khi nghiệp vụ cho phép các tác vụ hoàn tất độc lập.
+If A commits and B rolls back, those are two separate outcomes. This pattern is only valid when business logic allows tasks to complete independently.
 
-Nó không cung cấp yêu cầu “tất cả tác vụ cùng commit hoặc cùng rollback”. Gọi `Future.get()` để đợi mọi tác vụ xong chỉ đồng bộ việc chờ, không hợp nhất các transaction cơ sở dữ liệu đã tồn tại trên những connection khác nhau.
+It does not provide an "all tasks commit together or roll back together" requirement. Calling `Future.get()` to wait for all tasks to finish only synchronizes waiting; it does not merge database transactions that already exist on different connections.
 
-Nếu nhiều cập nhật phải nguyên tử trong một cơ sở dữ liệu, một hướng đơn giản là thực hiện chúng trong một giao dịch, một session và một luồng. Có thể song song hóa phần tính toán không truy cập dữ liệu trước đó, rồi thực hiện phần ghi trong ranh giới giao dịch rõ ràng. Một thiết kế batch cũng có thể phù hợp hơn việc chia nhiều giao dịch song song.
+If multiple updates must be atomic in one database, a straightforward approach is performing them in one transaction, one session, and one thread. You can parallelize non-data-access computation beforehand, then execute the writes within a clear transaction boundary. A batch design may also suit better than splitting across multiple parallel transactions.
 
-## 7. synchronized không tạo ra các giao dịch độc lập
+## 7. synchronized does not create independent transactions
 
-Bọc từng method bằng khóa:
+Wrapping each method call with a lock:
 
 ```java
 synchronized (sharedSession) {
@@ -229,109 +229,109 @@ synchronized (sharedSession) {
 }
 ```
 
-có thể tuần tự hóa một đoạn gọi, nhưng không tự chia local cache, connection hoặc transaction thành phạm vi riêng cho từng request. Nếu commit/rollback và các câu lệnh khác không nằm trong cùng một hợp đồng khóa đầy đủ, các thao tác vẫn có thể xen kẽ không đúng ý định.
+may serialize a call segment, but it does not automatically split the local cache, connection, or transaction into separate scopes per request. Unless commit/rollback and all other statements are inside one full locking contract, operations can still interleave unexpectedly.
 
-Ngay cả khi khóa toàn bộ đơn vị công việc, việc giữ một session sống qua nhiều request làm quản lý cache, lỗi và đóng tài nguyên khó hơn. Nó cũng loại bỏ phần lớn mục đích thực hiện đồng thời.
+Even when locking the entire unit of work, keeping one session alive across multiple requests makes managing caches, errors, and resource closing harder. It also eliminates most of the purpose of running concurrently.
 
-Không dùng khóa như một cách biến raw session dùng chung thành kiến trúc session theo tác vụ. Thay vào đó, mở session riêng ở đúng phạm vi.
+Do not use locks as a way to turn a shared raw session into a per-task session architecture. Instead, open a separate session in the right scope.
 
-## 8. ThreadLocal không tự giải quyết vòng đời session
+## 8. ThreadLocal does not automatically solve session lifecycle
 
-`ThreadLocal<SqlSession>` chỉ lưu một tham chiếu theo luồng. Nó không tự mở, commit, rollback hay đóng session đúng lúc.
+`ThreadLocal<SqlSession>` only stores a per-thread reference. It does not automatically open, commit, rollback, or close the session at the right time.
 
-Trong thread pool, một worker thread được tái sử dụng cho nhiều request hoặc job. Nếu quên xóa `ThreadLocal`, request sau có thể gặp session đã đóng, transaction cũ hoặc tài nguyên bị giữ quá lâu.
+In a thread pool, a worker thread is reused across multiple requests or jobs. Forgetting to clear `ThreadLocal` can cause a later request to encounter a closed session, a stale transaction, or a resource held too long.
 
-Cũng không dùng `InheritableThreadLocal` để truyền session sang luồng con. Việc kế thừa cùng một tham chiếu vẫn là chia sẻ cùng raw session; nó không tạo một giao dịch mới cho luồng con.
+Also do not use `InheritableThreadLocal` to pass a session to child threads. Inheriting the same reference is still sharing the same raw session; it does not create a new transaction for the child thread.
 
-Nếu một framework đã quản lý session theo ngữ cảnh, nên dùng đúng cơ chế đó. Không dựng thêm một lớp ThreadLocal thủ công chỉ để chuyển session qua ranh giới async.
+If a framework already manages sessions by context, use that mechanism. Do not build a manual ThreadLocal layer just to pass a session across async boundaries.
 
-## 9. Ranh giới với SqlSessionTemplate trong Spring
+## 9. Boundary with SqlSessionTemplate in Spring
 
-`SqlSessionTemplate` của MyBatis–Spring được thiết kế để phối hợp lời gọi với session thích hợp theo ngữ cảnh giao dịch và có thể được dùng như thành phần dùng chung. Mapper bean do tích hợp Spring tạo không có cùng hợp đồng vòng đời với mapper lấy từ một raw session mà ứng dụng tự mở.
+MyBatis–Spring's `SqlSessionTemplate` is designed to coordinate calls with the appropriate session per transaction context and can be used as a shared component. Mapper beans created by Spring integration do not have the same lifecycle contract as mappers obtained from an application-opened raw session.
 
-Vì vậy, hai nhận định sau đều cần đúng phạm vi:
+Therefore, both statements below need proper scope:
 
-| Đối tượng đang xét | Cách dùng |
+| Object under consideration | Usage |
 | --- | --- |
-| Mapper từ `rawSession.getMapper(...)` | Gắn với raw session, không chia sẻ nó cho các tác vụ đồng thời |
-| Mapper được MyBatis–Spring quản lý đúng cấu hình | Có thể inject vào service dùng chung; thành phần tích hợp quản lý session của từng ngữ cảnh |
+| Mapper from `rawSession.getMapper(...)` | Bound to the raw session; do not share it across concurrent tasks |
+| Properly configured MyBatis–Spring managed Mapper | Can be injected into a shared service; the integration component manages sessions per context |
 
-Không vì mapper Spring dùng được trong singleton service mà suy ra raw mapper proxy nào cũng an toàn để chia sẻ. Cũng không tự gọi `close()` hoặc commit thủ công trên session do thành phần tích hợp quản lý.
+Do not conclude from a Spring mapper working in a singleton service that any raw mapper proxy is safe to share. Nor should you manually call `close()` or commit on a session managed by the integration component.
 
-## 10. Transaction của luồng gọi không tự đi sang async
+## 10. The calling thread's transaction does not automatically flow into async
 
-Một service có `@Transactional` ở luồng gọi không mặc nhiên truyền cùng giao dịch tới các tác vụ executor:
+A service with `@Transactional` on the calling thread does not automatically propagate the same transaction to executor tasks:
 
 ```text
-Luồng request có transaction T1
-    -> submit worker A
-    -> submit worker B
+Request thread has transaction T1
+    -> submits worker A
+    -> submits worker B
 ```
 
-A và B không tự tham gia T1 chỉ vì được submit trong thân phương thức đó. Cơ chế transaction thông thường của Spring gắn với ngữ cảnh luồng hiện tại; async tạo ranh giới cần được thiết kế rõ.
+A and B do not automatically join T1 merely because they were submitted in that method's body. Spring's standard transaction mechanism binds to the current thread's context; async creates a boundary that must be designed explicitly.
 
-Nếu mỗi worker cần một transaction riêng, worker nên gọi một phương thức dịch vụ được proxy transaction quản lý phù hợp, hoặc dùng một cơ chế transaction tường minh trong worker. Các lời gọi phải thực sự đi qua cấu hình/proxy có hiệu lực của ứng dụng.
+If each worker needs its own transaction, the worker should invoke a service method properly managed by a transaction proxy, or use an explicit transaction mechanism inside the worker. Calls must actually pass through the application's active proxy/configuration.
 
-Nếu worker dùng mapper Spring nhưng không có transaction nghiệp vụ bao quanh, nhiều mapper call có thể không được gom thành một giao dịch như người viết mong muốn. Inject mapper không thay việc xác định ranh giới transaction.
+If a worker uses a Spring mapper without an enclosing business transaction, multiple mapper calls may not be grouped into one transaction as the author wishes. Injecting a mapper does not replace defining transaction boundaries.
 
-Một rollback ở luồng request không tự hủy các transaction riêng mà worker đã commit.
+A rollback on the request thread does not automatically undo separate transactions already committed by workers.
 
-## 11. Session riêng không đồng nghĩa snapshot dữ liệu chung
+## 11. Separate sessions do not mean a shared data snapshot
 
-Hai session độc lập có local cache và giao dịch riêng. Chúng có thể đọc các trạng thái dữ liệu khác nhau nếu bắt đầu ở thời điểm khác nhau hoặc quan sát các commit khác nhau.
+Two independent sessions have separate local caches and transactions. They can read different data states if they start at different times or observe different commits.
 
-Ngay cả khi tất cả session dùng cùng tên isolation level, điều đó không mặc nhiên tạo một snapshot chung cho toàn bộ báo cáo song song. Nếu báo cáo yêu cầu nhất quán trên nhiều truy vấn, cần thiết kế dựa trên bảo đảm thực tế của cơ sở dữ liệu và ranh giới giao dịch, thay vì chỉ đặt cùng một tham số isolation cho mọi worker.
+Even if all sessions use the same isolation level name, that does not automatically create a shared snapshot for an entire parallel report. If a report requires consistency across multiple queries, design based on actual database guarantees and transaction boundaries rather than merely setting the same isolation parameter for every worker.
 
-Cache cấp hai nếu được cấu hình là một cơ chế khác. Nó không phải lý do để chia sẻ raw session, và không tự biến các giao dịch độc lập thành một đơn vị nhất quán.
+Second-level cache, if configured, is a separate mechanism. It is not a reason to share a raw session, and it does not automatically turn independent transactions into a single consistent unit.
 
-## 12. Kiểm soát số tác vụ và số kết nối
+## 12. Controlling task count and connection count
 
-Mỗi session đang thực thi thường cần một connection trong khoảng thời gian làm việc. Tăng số luồng vượt xa khả năng connection pool có thể làm nhiều tác vụ chờ, tăng timeout hoặc đẩy tải lên cơ sở dữ liệu.
+Each executing session typically needs a connection during its work window. Increasing thread count far beyond the connection pool's capacity can leave many tasks waiting, increase timeouts, or push load onto the database.
 
-Các yếu tố cần phối hợp:
+Factors to coordinate:
 
-| Yếu tố | Ý nghĩa |
+| Factor | Meaning |
 | --- | --- |
-| Số worker đồng thời | Giới hạn số công việc truy cập dữ liệu song song |
-| Kích thước connection pool | Giới hạn kết nối ứng dụng có thể sử dụng |
-| Thời gian giữ transaction | Ảnh hưởng thời gian giữ connection và khóa |
-| Hàng đợi tác vụ | Ảnh hưởng bộ nhớ, độ trễ và khả năng từ chối tải |
-| Cách phân lô | Có thể giảm overhead mở/đóng tài nguyên cho công việc nhỏ |
+| Concurrent worker count | Limits how much work accesses data in parallel |
+| Connection pool size | Limits connections the application can use |
+| Transaction hold time | Affects how long connections and locks are held |
+| Task queue | Affects memory, latency, and load rejection capability |
+| Chunking/batching strategy | Can reduce open/close resource overhead for small work items |
 
-Không có yêu cầu một session cho mỗi phần tử dữ liệu nếu một tác vụ xử lý một lô hợp lý. Điều cần giữ là một tác vụ sở hữu phạm vi session và transaction của nó; không để nhiều tác vụ độc lập cùng thao tác trên session đó.
+There is no requirement for one session per data element if a task processes a reasonable batch. What must be preserved is that one task owns its session and transaction scope; do not let multiple independent tasks operate concurrently on that session.
 
-Giữ session mở trong lúc chờ một API mạng chậm hoặc một tác vụ không liên quan còn làm tăng thời gian giữ tài nguyên. Nên giới hạn phạm vi giao dịch theo phần việc cần nhất quán.
+Keeping a session open while waiting on a slow network API or an unrelated task also increases resource hold time. Limit transaction scope to the work that requires consistency.
 
-## 13. Các biểu hiện lỗi và cách kiểm tra
+## 13. Failure symptoms and what to check
 
-| Biểu hiện | Điều cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Session/connection đã đóng khi worker chạy | Luồng gọi đóng session trước khi tác vụ thực thi |
-| Commit của tác vụ này ảnh hưởng tác vụ khác | Các tác vụ đang dùng chung session/connection/giao dịch |
-| Hành vi không ổn định dưới tải | Raw session hoặc mapper gắn raw session bị chia sẻ |
-| Worker dùng lại trạng thái cũ | Session sống quá lâu hoặc ThreadLocal không được dọn |
-| Transaction async không rollback như kỳ vọng | Giao dịch của luồng gọi không bao quanh worker |
-| Chờ connection kéo dài | Số tác vụ, thời gian giữ session hoặc pool chưa phù hợp |
+| Session/connection closed when worker runs | Calling thread closed the session before the task executed |
+| One task's commit affects another task | Tasks are sharing the same session/connection/transaction |
+| Erratic behavior under load | Raw session or raw-session-bound mapper is being shared |
+| Worker reuses stale state | Session lives too long or ThreadLocal was not cleaned up |
+| Async transaction does not rollback as expected | Calling thread's transaction does not enclose the worker |
+| Prolonged connection waiting | Task count, session hold time, or pool sizing is unsuitable |
 
-Không phải mọi timeout connection đều do chia sẻ session; có thể đơn giản là quá nhiều session độc lập đang giữ connection. Cần quan sát đồng thời định danh tác vụ, thời gian mở/đóng session và trạng thái pool.
+Not every connection timeout is caused by session sharing; it may simply be too many independent sessions holding connections. Observe task IDs, session open/close times, and pool state together.
 
-Việc chạy thử một lần không gặp lỗi không chứng minh raw session an toàn để chia sẻ. Race có thể chỉ xuất hiện ở một thứ tự chạy khác, còn lỗi giao dịch có thể âm thầm làm dữ liệu sai mà không ném ngoại lệ.
+A single error-free test run does not prove a raw session is safe to share. Races may only appear under a different execution order, and transaction errors can silently corrupt data without throwing an exception.
 
-## 14. Kiểm thử phạm vi session theo tác vụ
+## 14. Testing per-task session scope
 
-Một kiểm thử tích hợp phù hợp nên xác nhận:
+An appropriate integration test should verify:
 
-1. Các tác vụ đồng thời mở session riêng và chỉ dùng mapper trong phạm vi đó.
-2. Session được đóng cả khi truy vấn thành công lẫn khi worker ném lỗi.
-3. Một worker rollback không làm rollback dữ liệu của worker khác đã commit theo hợp đồng độc lập.
-4. Luồng gọi không đóng tài nguyên mà worker vẫn cần.
-5. Số kết nối được trả về pool sau khi tác vụ hoàn tất hoặc lỗi.
-6. Với Spring, worker thực sự có hoặc không có transaction đúng với thiết kế.
+1. Concurrent tasks open separate sessions and use mappers only within that scope.
+2. Sessions are closed both when queries succeed and when a worker throws an error.
+3. One worker rolling back does not roll back another worker's committed data under the independent contract.
+4. The calling thread does not close resources that a worker still needs.
+5. Connection counts return to the pool after tasks finish or fail.
+6. With Spring, workers actually have or lack transactions as designed.
 
-Nếu kiểm thử nhất quán dữ liệu, bổ sung các điểm đồng bộ giữa worker để kiểm soát thứ tự đọc/ghi. Đừng dùng chung một session trong bài test vì tiện truyền biến; điều đó thay đổi chính mô hình giao dịch cần kiểm tra.
+When testing data consistency, add synchronization points between workers to control read/write order. Do not share a single session in the test for convenience in passing variables; that alters the very transaction model under test.
 
-## 15. Giữ quyền sở hữu tài nguyên rõ ràng
+## 15. Keep resource ownership clear
 
-Chia sẻ factory, mở raw session tại đơn vị công việc và đóng nó tại cùng phạm vi. Lấy mapper từ session đó rồi dùng trong tác vụ sở hữu session. Khi dùng Spring, để `SqlSessionTemplate` và transaction manager thực hiện hợp đồng quản lý của chúng.
+Share the factory, open a raw session at the unit of work, and close it in the same scope. Obtain mappers from that session and use them within the session-owning task. When using Spring, let `SqlSessionTemplate` and the transaction manager enforce their management contract.
 
-Ranh giới luồng còn là ranh giới cần xem lại về transaction, cache và tài nguyên. Khi các tác vụ thật sự độc lập, session riêng làm quyền sở hữu rõ ràng; khi nghiệp vụ cần tính nguyên tử chung, hãy thiết kế một ranh giới giao dịch phù hợp thay vì chuyển cùng một raw session qua nhiều luồng.
+Thread boundaries are also boundaries where transactions, caches, and resources must be re-examined. When tasks are truly independent, separate sessions keep ownership clear; when business logic requires shared atomicity, design a suitable transaction boundary instead of passing a single raw session across multiple threads.

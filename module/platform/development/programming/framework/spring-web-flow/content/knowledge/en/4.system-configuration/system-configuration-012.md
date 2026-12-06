@@ -1,35 +1,35 @@
-# Kiểm tra cấu hình bằng một yêu cầu khởi chạy tối giản
+# Verifying Configuration with a Minimal Launch Request
 
-Trong chương **Cấu hình hệ thống**, bài này dùng một yêu cầu HTTP nhỏ để xác nhận Spring Web Flow đã được nối đúng với Spring MVC. Mục tiêu là kiểm tra đường đi từ URL khởi chạy, bộ đăng ký định nghĩa flow, bộ thực thi flow đến view đầu tiên. Đây là bước kiểm tra nền tảng cho module **SPRING_WEB_FLOW**: mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow, sau đó mới mở rộng sang form binding, validation, scope, phiên và xử lý lỗi.
+In the **System Configuration** chapter, this lesson uses a minimal HTTP request to confirm Spring Web Flow is properly wired to Spring MVC. The goal is to verify the end-to-end path from launch URL, flow definition registry, and flow executor through to the first view. This is the foundational check for the **SPRING_WEB_FLOW** module: modeling multi-step web journeys with states, events, transitions, and subflows before expanding into form binding, validation, scopes, sessions, and error handling.
 
-Một ứng dụng có thể khởi động thành công nhưng flow vẫn không chạy vì registry không tìm thấy định nghĩa, handler không nhận URL hoặc view resolver không tìm thấy view. Vì vậy, hãy kiểm tra bằng một request thực tế thay vì chỉ dựa vào việc ứng dụng đã khởi động.
+An application can start up cleanly yet still fail to run flows because the registry cannot find a definition, the handler mapping misses the URL, or the view resolver cannot locate the view. Always verify with a real request rather than relying solely on successful application startup.
 
-## Kết quả cần đạt
+## Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đăng ký một flow XML trong **FlowDefinitionRegistry**.
-- Kết nối **FlowExecutor**, **FlowHandlerMapping** và **FlowHandlerAdapter** với Spring MVC.
-- Tạo một flow có view-state đầu tiên để kiểm tra đường khởi chạy.
-- Gửi **GET /checkout** và nhận biết phản hồi cho biết flow đã được khởi chạy.
-- Phân biệt lỗi định tuyến, lỗi nạp flow và lỗi phân giải view.
+- Register a flow XML file in **FlowDefinitionRegistry**.
+- Connect **FlowExecutor**, **FlowHandlerMapping**, and **FlowHandlerAdapter** to Spring MVC.
+- Create a flow with an initial view-state to test the launch path.
+- Send **GET /checkout** and recognize the response indicating the flow has launched.
+- Distinguish routing errors, flow-loading errors, and view-resolution errors.
 
-## Một request khởi chạy kiểm tra những gì?
+## What Does a Launch Request Verify?
 
-Với cấu hình mặc định, URL chứa flow ID. Ví dụ, **GET /checkout** yêu cầu Spring Web Flow khởi chạy flow có ID **checkout**.
+Under default configuration, the URL carries the flow ID. For example, **GET /checkout** asks Spring Web Flow to launch the flow with ID **checkout**.
 
-1. **DispatcherServlet** nhận request.
-2. **FlowHandlerMapping** nhận diện URL và chọn flow handler tương ứng.
-3. **FlowHandlerAdapter** chuyển request cho **FlowExecutor**.
-4. **FlowExecutor** yêu cầu **FlowDefinitionRegistry** tìm định nghĩa flow **checkout**, sau đó tạo một flow execution mới.
-5. Flow đi vào state đầu tiên. Trong ví dụ này, đó là một **view-state**.
-6. Spring Web Flow tạo URL thực thi có execution key để những request tiếp theo có thể tiếp tục đúng flow execution. View đầu tiên được phân giải và hiển thị theo cấu hình MVC.
+1. **DispatcherServlet** receives the request.
+2. **FlowHandlerMapping** recognizes the URL and selects the matching flow handler.
+3. **FlowHandlerAdapter** passes the request to **FlowExecutor**.
+4. **FlowExecutor** asks **FlowDefinitionRegistry** for the **checkout** flow definition, then creates a new flow execution.
+5. The flow enters its first state. In this example, that is a **view-state**.
+6. Spring Web Flow generates an execution URL containing an execution key so subsequent requests can resume the exact same flow execution. The initial view is resolved and rendered per your MVC configuration.
 
-Luồng khái quát:
+Overview flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant D as DispatcherServlet
     participant M as FlowHandlerMapping
     participant A as FlowHandlerAdapter
@@ -38,25 +38,25 @@ sequenceDiagram
     participant V as ViewResolver
 
     B->>D: GET /checkout
-    D->>M: Tìm handler
-    M-->>D: Flow handler cho checkout
-    D->>A: Chuyển request
-    A->>R: Tìm định nghĩa checkout
+    D->>M: Find handler
+    M-->>D: Flow handler for checkout
+    D->>A: Dispatch request
+    A->>R: Look up checkout definition
     R-->>A: Flow definition
-    A->>E: Khởi chạy flow
-    E-->>A: Execution tạm dừng tại view-state
-    A-->>B: Redirect có execution key
-    B->>D: GET URL thực thi
-    D->>A: Tiếp tục execution
-    A->>V: Phân giải flow/start
-    V-->>B: Nội dung view
+    A->>E: Launch flow
+    E-->>A: Execution pauses at view-state
+    A-->>B: Redirect with execution key
+    B->>D: GET execution URL
+    D->>A: Resume execution
+    A->>V: Resolve flow/start
+    V-->>B: View content
 ~~~
 
-Execution key gắn với một flow execution cụ thể. Khi kiểm tra thủ công bằng trình duyệt hoặc **curl**, cần giữ cookie phiên giữa request khởi chạy và request tiếp theo. Nếu mất phiên, ứng dụng có thể không tìm thấy execution tương ứng.
+The execution key is tied to a specific flow execution. When testing manually with a browser or **curl**, preserve the session cookie between the launch request and the follow-up request. If the session is lost, the application may no longer find the corresponding execution.
 
-## 1. Chuẩn bị dependency và vị trí flow
+## 1. Preparing Dependencies and Flow Location
 
-Ứng dụng cần có Spring MVC và Spring Web Flow trên classpath. Ví dụ dependency Maven cho Spring Web Flow:
+The application needs Spring MVC and Spring Web Flow on the classpath. Example Maven dependency for Spring Web Flow:
 
 ~~~xml
 <dependency>
@@ -66,9 +66,9 @@ Execution key gắn với một flow execution cụ thể. Khi kiểm tra thủ 
 </dependency>
 ~~~
 
-Khai báo property hoặc dependency management để cung cấp phiên bản cụ thể. Phiên bản Spring Web Flow phải tương thích với phiên bản Spring Framework/Spring MVC đang dùng; không chọn phiên bản tùy ý chỉ để làm cho dependency được tải xuống.
+Declare a property or dependency management entry to specify the exact version. The Spring Web Flow version must be compatible with the Spring Framework/Spring MVC version in use; do not pick an arbitrary version just to make the dependency resolve.
 
-Trong ví dụ này, đặt flow tại:
+In this example, place the flow at:
 
 ~~~text
 src/main/webapp/
@@ -80,11 +80,11 @@ src/main/webapp/
             └── start.jsp
 ~~~
 
-Tên **checkout-flow.xml** được dùng để đăng ký flow ID **checkout** với cấu hình registry bên dưới. Nếu dự án đặt flow trong thư mục khác, **basePath** và location pattern phải khớp với vị trí thực tế.
+The filename **checkout-flow.xml** registers flow ID **checkout** under the registry configuration below. If your project stores flows in another directory, **basePath** and the location pattern must match the actual location.
 
-## 2. Kết nối Spring Web Flow với Spring MVC
+## 2. Connecting Spring Web Flow to Spring MVC
 
-Có thể dùng Java configuration thông qua **AbstractFlowConfiguration**:
+You can use Java configuration via **AbstractFlowConfiguration**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -128,18 +128,18 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
 }
 ~~~
 
-Bốn bean đảm nhiệm bốn phần việc liên quan:
+Four beans handle four connected responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| **FlowDefinitionRegistry** | Tìm và cung cấp định nghĩa flow theo ID. |
-| **FlowExecutor** | Tạo mới, tiếp tục và quản lý việc thực thi flow. |
-| **FlowHandlerMapping** | Ánh xạ URL đến flow handler. |
-| **FlowHandlerAdapter** | Chuyển request của Spring MVC thành thao tác khởi chạy hoặc tiếp tục flow. |
+| **FlowDefinitionRegistry** | Locates and supplies flow definitions by ID. |
+| **FlowExecutor** | Creates, resumes, and manages flow executions. |
+| **FlowHandlerMapping** | Maps URLs to flow handlers. |
+| **FlowHandlerAdapter** | Translates Spring MVC requests into flow launch or resume operations. |
 
-**mapping.setOrder(-1)** đặt flow handler mapping ở thứ tự ưu tiên cao để URL của flow được xem xét trước các handler mapping có độ ưu tiên thấp hơn. Nếu một controller khác cũng nhận **/checkout**, hãy kiểm tra thứ tự mapping và phạm vi URL để tránh xung đột.
+**mapping.setOrder(-1)** gives the flow handler mapping high priority so flow URLs are evaluated ahead of lower-priority handler mappings. If another controller also handles **/checkout**, review mapping order and URL scopes to prevent conflicts.
 
-**WebFlowConfig** phải được nạp vào web application context phục vụ **DispatcherServlet**. Đồng thời, ứng dụng cần có cấu hình Spring MVC và view resolver phù hợp. Ví dụ, nếu dùng JSP:
+**WebFlowConfig** must be loaded into the web application context serving **DispatcherServlet**. At the same time, the application needs appropriate Spring MVC configuration and a view resolver. For example, with JSP:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -162,11 +162,11 @@ public class WebMvcConfig {
 }
 ~~~
 
-Với cấu hình trên, view name **flow/start** được phân giải thành **/WEB-INF/views/flow/start.jsp**. Nếu dự án dùng Thymeleaf hoặc một view technology khác, hãy giữ nguyên nguyên tắc: view name trong flow phải được bộ phân giải view đang cấu hình xử lý được.
+With the configuration above, view name **flow/start** resolves to **/WEB-INF/views/flow/start.jsp**. If the project uses Thymeleaf or another view technology, apply the same principle: flow view names must be resolvable by the configured view resolver.
 
-## 3. Tạo flow tối giản
+## 3. Creating a Minimal Flow
 
-Tạo **checkout-flow.xml**:
+Create **checkout-flow.xml**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -184,35 +184,35 @@ Tạo **checkout-flow.xml**:
 </flow>
 ~~~
 
-State đầu tiên là **start**. Khi flow được khởi chạy, Spring Web Flow đi vào **view-state** này và yêu cầu MVC phân giải view **flow/start**. Transition **continue** minh họa cách một event chuyển flow sang state kết thúc **done**. Event này chưa cần thiết cho phép thử khởi chạy; nó chỉ cho thấy flow có một đường đi tiếp theo hợp lệ.
+The first state is **start**. When the flow launches, Spring Web Flow enters this **view-state** and asks MVC to resolve view **flow/start**. The **continue** transition illustrates how an event moves the flow to the end state **done**. That event is not required for the launch test itself; it simply ensures the flow has a valid outgoing path.
 
-Tạo view đầu tiên tại **WEB-INF/views/flow/start.jsp**:
+Create the initial view at **WEB-INF/views/flow/start.jsp**:
 
 ~~~jsp
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <title>Spring Web Flow startup check</title>
 </head>
 <body>
-    <h1>Flow checkout đã khởi chạy</h1>
-    <p>Ứng dụng đã tìm thấy flow definition và phân giải được view đầu tiên.</p>
+    <h1>Checkout flow launched</h1>
+    <p>The application located the flow definition and resolved the initial view.</p>
 </body>
 </html>
 ~~~
 
-Nếu muốn thử transition sau khi phép thử khởi chạy đã thành công, tạo thêm **WEB-INF/views/flow/done.jsp** và gửi event **continue** từ view đầu tiên. Có thể dùng form của Spring MVC/Spring Web Flow để gửi event; khi đó cần kiểm tra thêm tên event, binding và token execution. Những phần đó thuộc bước kiểm tra tương tác tiếp theo, không phải điều kiện để xác nhận request khởi chạy đầu tiên.
+If you want to test transitions after the launch test passes, create **WEB-INF/views/flow/done.jsp** and send the **continue** event from the first view. You can use a Spring MVC/Spring Web Flow form to fire the event; in that case, also verify event naming, binding, and execution tokens. Those belong to the next interactive testing step, not the baseline requirement for verifying the initial launch request.
 
-## 4. Gửi request khởi chạy
+## 4. Sending the Launch Request
 
-Khởi động ứng dụng và gửi request đến flow ID:
+Start the application and send a request to the flow ID:
 
 ~~~bash
 curl -i -c cookies.txt http://localhost:8080/app/checkout
 ~~~
 
-Thay **/app** bằng context path thực tế của ứng dụng. Với cấu hình mặc định và flow đang dừng ở **view-state**, response đầu tiên thường là một redirect đến URL có execution key. Ví dụ minh họa:
+Replace **/app** with your application's actual context path. With default configuration and a flow pausing at a **view-state**, the first response is normally a redirect to a URL carrying an execution key. Illustrative example:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -220,19 +220,19 @@ Location: /app/checkout?execution=e1s1
 Set-Cookie: JSESSIONID=...
 ~~~
 
-Giá trị execution key và session ID thay đổi theo từng lần chạy. Hãy đọc **Location** thực tế trong response, không cố định **e1s1** trong script kiểm thử.
+The execution key and session ID vary on every run. Read the actual **Location** header in the response rather than hardcoding **e1s1** in test scripts.
 
-Tiếp tục request đến URL trong header **Location**, đồng thời gửi lại cookie phiên:
+Follow up with a request to the URL in the **Location** header while sending back the session cookie:
 
 ~~~bash
 curl -i -b cookies.txt "http://localhost:8080/app/checkout?execution=<execution-key>"
 ~~~
 
-Kết quả mong đợi là nội dung HTML của **start.jsp**. Nếu muốn **curl** tự đi theo redirect, có thể dùng tùy chọn **-L** và giữ cookie bằng **-c cookies.txt -b cookies.txt**; tuy nhiên, gửi riêng request đầu tiên sẽ giúp quan sát rõ status và header **Location**.
+The expected result is the HTML content of **start.jsp**. To let **curl** follow redirects automatically, add **-L** while preserving cookies via **-c cookies.txt -b cookies.txt**; however, issuing the first request separately makes the status code and **Location** header easy to inspect.
 
-## 5. Tự động hóa phép thử bằng MockMvc
+## 5. Automating the Check with MockMvc
 
-Một kiểm thử tích hợp nhỏ giúp phát hiện sớm lỗi ánh xạ URL hoặc khởi chạy flow. Ví dụ dưới đây giả định **WebMvcConfig** và **WebFlowConfig** đã được nạp trong cùng web application context:
+A small integration test catches URL mapping or flow-launch bugs early. The example below assumes **WebMvcConfig** and **WebFlowConfig** are loaded in the same web application context:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -277,27 +277,27 @@ class CheckoutFlowStartupTest {
 }
 ~~~
 
-Kiểm thử này xác nhận URL được xử lý như một request khởi chạy flow và response chứa execution key theo hành vi redirect mặc định. Nếu ứng dụng tùy biến **FlowUrlHandler**, cách redirect hoặc điểm kết thúc flow, hãy điều chỉnh assertion theo hợp đồng URL thực tế của cấu hình đó.
+This test verifies that the URL is handled as a flow launch request and that the response includes an execution key under default redirect behavior. If your application customizes **FlowUrlHandler**, redirect behavior, or the flow endpoint, adjust the assertions to match that configuration's URL contract.
 
-Có thể mở rộng kiểm thử bằng cách giữ lại **MockHttpSession** giữa request đầu tiên và request tiếp theo, rồi xác nhận view đầu tiên được trả về. Khi kiểm tra chuỗi request, hãy dùng cùng session để mô phỏng trình duyệt; nếu mỗi request tạo một session mới, flow execution có thể không còn được tìm thấy.
+You can extend the test by reusing the **MockHttpSession** between the first and second requests and asserting that the initial view is returned. When testing request sequences, reuse the same session to simulate a browser; if each request creates a fresh session, the flow execution may no longer be found.
 
-## 6. Đọc kết quả và xử lý lỗi thường gặp
+## 6. Interpreting Results and Troubleshooting Common Errors
 
-| Biểu hiện | Vị trí cần kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| **404 Not Found** tại **/checkout** | **FlowHandlerMapping** chưa được nạp, URL không khớp flow ID, hoặc flow chưa được đăng ký trong registry. |
-| Lỗi khi phân tích flow XML | Kiểm tra cú pháp XML, namespace, schema và tên state/transition. |
-| **500 Internal Server Error** khi vào view đầu tiên | Kiểm tra view name, prefix/suffix của view resolver, đường dẫn JSP và cấu hình web context. |
-| Redirect không có execution key | Xem flow có kết thúc ngay hay không, kiểm tra **FlowHandler**/**FlowUrlHandler** tùy biến và response thực tế. |
-| Request tiếp theo báo không tìm thấy execution | Gửi lại cookie phiên, giữ nguyên session và dùng đúng execution key từ response khởi chạy. |
-| **/checkout** bị controller khác xử lý | Kiểm tra thứ tự **HandlerMapping**, URL mapping của controller và cấu hình **FlowHandlerMapping**. |
+| **404 Not Found** at **/checkout** | **FlowHandlerMapping** not loaded, URL does not match flow ID, or flow not registered in the registry. |
+| Error parsing flow XML | Check XML syntax, namespaces, schema, and state/transition names. |
+| **500 Internal Server Error** entering the initial view | Check view name, view resolver prefix/suffix, JSP path, and web context setup. |
+| Redirect lacks an execution key | Check whether the flow ends immediately, and inspect custom **FlowHandler**/**FlowUrlHandler** and actual responses. |
+| Follow-up request reports execution not found | Resubmit the session cookie, preserve the session, and use the exact execution key from the launch response. |
+| **/checkout** handled by another controller | Check **HandlerMapping** order, controller URL mappings, and **FlowHandlerMapping** configuration. |
 
-Nên đọc log theo thứ tự từ ngoài vào trong: request có đến **DispatcherServlet** không, handler nào được chọn, flow ID có được resolve không, flow có vào state đầu tiên không, cuối cùng view name có được phân giải không. Cách lần theo này giúp khoanh vùng đúng lớp cấu hình thay vì sửa đồng thời nhiều thành phần.
+Read logs from the outside in: did the request reach **DispatcherServlet**, which handler was selected, did the flow ID resolve, did the flow enter its initial state, and finally did the view name resolve? Tracing in that order isolates the exact configuration layer instead of changing multiple components at once.
 
-## 7. Giới hạn của phép thử khởi chạy
+## 7. Limits of the Launch Check
 
-Một request khởi chạy thành công chứng minh được đường tích hợp cơ bản giữa Spring MVC và Spring Web Flow: URL được định tuyến, flow definition được tìm thấy, execution được tạo và state đầu tiên có thể được xử lý. Khi view đầu tiên hiển thị được, cấu hình view resolver cũng đã tham gia thành công.
+A successful launch request proves the basic integration path between Spring MVC and Spring Web Flow: the URL is routed, the flow definition is found, an execution is created, and the first state can run. Once the initial view renders, your view resolver setup is confirmed working as well.
 
-Phép thử này chưa chứng minh form binding, validation, event transition, subflow, phạm vi **viewScope**/**flowScope**/**conversationScope**, hay khả năng phục hồi khi lỗi xảy ra giữa hành trình. Các phần đó cần request và assertion riêng. Đặc biệt, khi kiểm thử nhiều bước, phải giữ session và execution key xuyên suốt các request để kiểm tra đúng một flow execution.
+This test does not yet prove form binding, validation, event transitions, subflows, **viewScope**/**flowScope**/**conversationScope** lifetimes, or mid-journey error recovery. Those require dedicated requests and assertions. In particular, when testing multi-step journeys, preserve both the session and execution key across requests so you test a single continuous flow execution.
 
-Hãy giữ request **GET /checkout** như một smoke test nhỏ sau mỗi lần thay đổi registry, executor, handler mapping hoặc view resolver. Khi phép thử này ổn định, có thể thêm kiểm thử cho event **continue**, dữ liệu form, validation lỗi và việc gọi subflow để xác nhận toàn bộ hành trình web nhiều bước.
+Keep the **GET /checkout** request as a quick smoke test after every change to the registry, executor, handler mapping, or view resolver. Once this check is solid, you can layer on tests for the **continue** event, form data, validation errors, and subflow invocations to verify the entire multi-step web journey.

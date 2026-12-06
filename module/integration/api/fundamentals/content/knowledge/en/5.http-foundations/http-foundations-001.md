@@ -1,10 +1,10 @@
-# Cấu trúc URI và vai trò của scheme, authority, path, query và fragment
+# URI Structure and the Roles of Scheme, Authority, Path, Query, and Fragment
 
-## 1. Vì sao người thiết kế API cần hiểu URI?
+## 1. Why Do API Designers Need to Understand URIs?
 
-Trong tích hợp hệ thống, một bên cần chỉ ra **tài nguyên hoặc đích giao tiếp** mà bên kia sẽ truy cập. URI (*Uniform Resource Identifier*, định danh tài nguyên thống nhất) cung cấp cách biểu diễn định danh đó theo cú pháp nhất quán. Với API HTTP, URI xuất hiện trong tài liệu endpoint, liên kết giữa tài nguyên, yêu cầu từ client, cơ chế định tuyến, bộ nhớ đệm, chữ ký yêu cầu và nhật ký truy cập.
+In system integration, one party needs to point to the **resource or communication target** that the other party will access. A URI (*Uniform Resource Identifier*) provides a way to represent that identifier using a consistent syntax. For HTTP APIs, URIs appear in endpoint documentation, links between resources, client requests, routing mechanisms, caches, request signatures, and access logs.
 
-Hãy xét địa chỉ minh họa:
+Consider the illustrative address:
 
 ```text
 https://api.shop.example:8443/v1/orders/ORD-1042?fields=id%2Ctotal&expand=items#payment
@@ -12,164 +12,164 @@ https://api.shop.example:8443/v1/orders/ORD-1042?fields=id%2Ctotal&expand=items#
 scheme           authority             path                  query                 fragment
 ```
 
-| Thành phần | Giá trị trong ví dụ | Trả lời câu hỏi gì? |
+| Component | Value in Example | What Question Does It Answer? |
 | --- | --- | --- |
-| **Scheme** | `https` | Sử dụng cơ chế truy cập nào? |
-| **Authority** | `api.shop.example:8443` | Đích mạng nào tiếp nhận yêu cầu? |
-| **Path** | `/v1/orders/ORD-1042` | Định danh tài nguyên/đường dẫn nào trên đích đó? |
-| **Query** | `fields=id%2Ctotal&expand=items` | Client truyền thêm tham số nào? |
-| **Fragment** | `payment` | Client tham chiếu phần nào của biểu diễn? |
+| **Scheme** | `https` | Which access mechanism is used? |
+| **Authority** | `api.shop.example:8443` | Which network target receives the request? |
+| **Path** | `/v1/orders/ORD-1042` | Which resource/path identifier on that target? |
+| **Query** | `fields=id%2Ctotal&expand=items` | Which additional parameters does the client pass? |
+| **Fragment** | `payment` | Which part of the representation does the client reference? |
 
-`api.shop.example` và `ORD-1042` chỉ là dữ liệu minh họa. Trong một ứng dụng thực tế, **client gửi path và query đến API**, còn fragment được xử lý ở phía client và **không nằm trong HTTP request target**.
+`api.shop.example` and `ORD-1042` are illustrative data only. In a real application, **the client sends the path and query to the API**, while the fragment is handled on the client side and **is not included in the HTTP request target**.
 
-## 2. Cú pháp tổng quát: không phải URI nào cũng trông như URL web
+## 2. General Syntax: Not Every URI Looks Like a Web URL
 
-Theo RFC 3986, dạng khái quát của một URI là:
+According to RFC 3986, the generic form of a URI is:
 
 ```abnf
 URI = scheme ":" hier-part [ "?" query ] [ "#" fragment ]
 ```
 
-Với URI HTTP(S) thường gặp, ta có thể đọc thành:
+For common HTTP(S) URIs, this can be read as:
 
 ```text
 scheme://[userinfo@]host[:port]/path?query#fragment
 ```
 
-Các dấu `:`, `//`, `/`, `?`, `#`, `@` ở vị trí phù hợp đóng vai trò **phân cách cú pháp**. Ví dụ trên giúp đọc URI HTTP(S), nhưng không phải khuôn bắt buộc cho mọi URI. `mailto:help@example.org` hay `urn:isbn:9780131103627` là các URI không có cụm `//host` như HTTP(S).
+The characters `:`, `//`, `/`, `?`, `#`, and `@` in their appropriate positions serve as **syntax delimiters**. The example above helps read HTTP(S) URIs, but it is not a mandatory template for all URIs. `mailto:help@example.org` or `urn:isbn:9780131103627` are URIs without the `//host` structure found in HTTP(S).
 
-Phân biệt hai khái niệm thường được dùng chung trong tài liệu kỹ thuật:
+Distinguish two terms often used together in technical documentation:
 
-- **URI**: chuỗi định danh tài nguyên theo cú pháp chung.
-- **URL** (*Uniform Resource Locator*): cách gọi thông dụng cho URI cho biết cách hoặc nơi truy cập tài nguyên, chẳng hạn `https://api.example.org/v1/orders`.
+- **URI**: a string identifying a resource according to the generic syntax.
+- **URL** (*Uniform Resource Locator*): a common term for a URI that indicates how or where to access a resource, such as `https://api.example.org/v1/orders`.
 
-Trong thiết kế API HTTP, nói “URL endpoint” thường phù hợp về giao tiếp, còn hiểu các **thành phần URI** giúp phân tích chính xác hơn. Một chuỗi như `/v1/orders?limit=10` là **URI reference tương đối**; nó cần URI cơ sở để xác định đầy đủ scheme và authority.
+In HTTP API design, saying "endpoint URL" is often suitable for communication, while understanding **URI components** helps analyze things more precisely. A string like `/v1/orders?limit=10` is a **relative URI reference**; it needs a base URI to fully determine its scheme and authority.
 
-## 3. Scheme: xác định cách diễn giải và truy cập
+## 3. Scheme: Determining How to Interpret and Access
 
-Scheme là phần đứng trước dấu `:` đầu tiên. Nó quyết định quy tắc diễn giải phần còn lại của URI và thường liên quan đến phương thức truy cập.
+The scheme is the part before the first `:` character. It determines the rules for interpreting the rest of the URI and is usually associated with the access method.
 
-| Ví dụ | Ý nghĩa khi tích hợp |
+| Example | Integration Meaning |
 | --- | --- |
-| `http://api.example.org/orders` | HTTP; không tự cung cấp bảo vệ TLS. |
-| `https://api.example.org/orders` | HTTP qua kết nối bảo mật TLS; thường là lựa chọn chuẩn cho API qua mạng. |
-| `mailto:support@example.org` | URI có scheme `mailto`, không phải endpoint HTTP. |
+| `http://api.example.org/orders` | HTTP; does not inherently provide TLS protection. |
+| `https://api.example.org/orders` | HTTP over a TLS-secured connection; usually the standard choice for APIs over a network. |
+| `mailto:support@example.org` | A URI with the `mailto` scheme, not an HTTP endpoint. |
 
-Với HTTP(S), cổng mặc định thường là **80** cho `http` và **443** cho `https`; có thể chỉ định cổng khác bằng `:port`. `https://api.example.org:8443/...` vẫn dùng HTTPS nhưng đến cổng 8443.
+For HTTP(S), the default port is usually **80** for `http` and **443** for `https`; a different port can be specified using `:port`. `https://api.example.org:8443/...` still uses HTTPS, but targets port 8443.
 
-Điểm cần nhớ: `https` không mô tả endpoint trả JSON, dùng GET hay POST, hoặc yêu cầu xác thực bằng phương thức nào. Những điều đó thuộc **hợp đồng API** và HTTP request. Đồng thời, sử dụng HTTPS không thay thế kiểm soát phân quyền hoặc xác thực ứng dụng.
+Point to remember: `https` does not describe whether an endpoint returns JSON, uses GET or POST, or requires authentication via a specific method. Those belong to the **API contract** and the HTTP request. At the same time, using HTTPS does not replace authorization checks or application authentication.
 
-## 4. Authority: xác định đích giao tiếp
+## 4. Authority: Identifying the Communication Target
 
-Với dạng URI có `//`, authority là phần nằm sau `//` và trước `/`, `?` hoặc `#` tiếp theo. Dạng tổng quát:
+For URI forms with `//`, the authority is the part after `//` and before the next `/`, `?`, or `#`. Generic form:
 
 ```text
 [userinfo@]host[:port]
 ```
 
-Trong các API HTTP(S), thường dùng **host** và có thể có **port**:
+In HTTP(S) APIs, **host** is commonly used, optionally with **port**:
 
-| Ví dụ authority | Host | Port |
+| Authority Example | Host | Port |
 | --- | --- | --- |
-| `api.example.org` | `api.example.org` | Mặc định theo scheme |
+| `api.example.org` | `api.example.org` | Default for the scheme |
 | `api.example.org:8443` | `api.example.org` | `8443` |
 | `[2001:db8::10]:8080` | `2001:db8::10` (IPv6) | `8080` |
 
-Dấu ngoặc vuông bao IPv6 nhằm phân biệt dấu `:` trong địa chỉ IPv6 với dấu `:` trước port. Host có thể là tên miền, địa chỉ IP, hoặc dạng tên được biểu diễn theo các quy tắc URI/URL tương ứng. Host của HTTP thường không phân biệt chữ hoa chữ thường; **path không được tự động xem là không phân biệt hoa thường**.
+Square brackets around IPv6 addresses distinguish the `:` characters inside the IPv6 address from the `:` preceding the port. The host can be a domain name, an IP address, or a name represented according to the corresponding URI/URL rules. HTTP hosts are generally case-insensitive; **paths must not automatically be assumed case-insensitive**.
 
-`userinfo@` tồn tại trong cú pháp URI tổng quát, nhưng **không nên nhúng tên đăng nhập, mật khẩu hoặc token vào URL HTTP(S)**. Ngoài rủi ro lộ bí mật, cách viết này còn dễ gây nhầm lẫn về host thực:
+`userinfo@` exists in generic URI syntax, but **usernames, passwords, or tokens should not be embedded in HTTP(S) URLs**. Beyond the risk of secret exposure, this notation can also cause confusion about the actual host:
 
 ```text
 https://trusted.example@evil.example/v1/orders
         └─ userinfo ─┘└─ host ──┘
 ```
 
-Ở đây host là `evil.example`, không phải `trusted.example`. Khi API nhận URL từ bên ngoài (ví dụ URL callback hay URL cần tải dữ liệu), phải phân tích URL bằng thư viện chuẩn rồi kiểm tra scheme, host, port và chính sách đích đến, thay vì dò chuỗi bằng `contains` hoặc `startsWith`.
+Here, the host is `evil.example`, not `trusted.example`. When an API receives an external URL (such as a callback URL or a URL to fetch data from), it must parse the URL using a standard library and validate the scheme, host, port, and destination policy, rather than scanning strings with `contains` or `startsWith`.
 
-**Thiết kế API:** authority thường xác định môi trường và dịch vụ (`api.example.org`, `sandbox-api.example.org`); không nên khiến client phải tự ghép host từ dữ liệu thiếu kiểm soát.
+**API Design:** The authority usually identifies the environment and service (`api.example.org`, `sandbox-api.example.org`); clients should not be forced to assemble the host from untrusted data.
 
-## 5. Path: định danh tài nguyên và cấu trúc phân cấp
+## 5. Path: Resource Identification and Hierarchical Structure
 
-Path biểu diễn vị trí theo quy ước của dịch vụ. Ví dụ:
+The path represents a location according to the service's conventions. For example:
 
 ```text
-/v1/orders                 # tập đơn hàng
-/v1/orders/ORD-1042        # một đơn hàng
-/v1/orders/ORD-1042/items  # các dòng hàng của đơn hàng
+/v1/orders                 # orders collection
+/v1/orders/ORD-1042        # a single order
+/v1/orders/ORD-1042/items  # line items of the order
 ```
 
-Trong API REST hoặc API hướng tài nguyên, path thường dùng **danh từ số nhiều** cho collection và mã định danh cho phần tử. Tuy nhiên RFC về URI không quy định `/orders` phải là collection hay `/orders/42` phải là một bản ghi: đó là lựa chọn của hợp đồng API.
+In REST or resource-oriented APIs, paths typically use **plural nouns** for collections and an identifier for an item. However, URI RFCs do not mandate that `/orders` must be a collection or `/orders/42` must be a single record: that is a choice of the API contract.
 
-Một vài chi tiết có thể ảnh hưởng đến hoạt động thực tế:
+A few details can affect real-world behavior:
 
-- `/v1/orders` và `/v1/orders/` là hai path khác nhau về mặt cú pháp; máy chủ có thể xử lý giống nhau, chuyển hướng, hoặc định tuyến khác nhau.
-- `/Orders/42` và `/orders/42` không được mặc định là tương đương. Thiết kế một quy ước thống nhất để tránh lỗi ở client, proxy và cache.
-- Một path segment có dữ liệu động (mã đơn, tên tệp, ID bên ngoài) cần được **mã hóa như một segment**. Nếu ID chứa dấu `/`, việc ghép thẳng ID vào path có thể tạo thêm cấp đường dẫn ngoài ý muốn.
-- `.` và `..` có ý nghĩa khi chuẩn hóa đường dẫn phân cấp. Gateway, ứng dụng và proxy cần thống nhất cách xử lý để tránh định tuyến sai hoặc vượt thư mục.
+- `/v1/orders` and `/v1/orders/` are two syntactically distinct paths; a server may handle them identically, redirect, or route them differently.
+- `/Orders/42` and `/orders/42` must not be assumed equivalent by default. Design a consistent convention to avoid bugs across clients, proxies, and caches.
+- A path segment containing dynamic data (order code, filename, external ID) needs to be **encoded as a single segment**. If an ID contains `/`, concatenating the ID directly into the path can create an unintended extra path level.
+- `.` and `..` have meaning when normalizing hierarchical paths. Gateways, applications, and proxies need to agree on how they are handled to prevent misrouting or directory traversal.
 
-**Path không xác định HTTP method.** Cùng URI `/v1/orders/ORD-1042` có thể nhận `GET` để đọc, `PATCH` để cập nhật, `DELETE` để xóa nếu hợp đồng API hỗ trợ và phân quyền cho phép.
+**The path does not determine the HTTP method.** The same URI `/v1/orders/ORD-1042` can accept `GET` to read, `PATCH` to update, and `DELETE` to delete if the API contract supports them and permissions allow.
 
-## 6. Query: tham số bổ sung cho yêu cầu
+## 6. Query: Additional Parameters for the Request
 
-Query bắt đầu sau dấu `?` đầu tiên trong URI và kết thúc trước `#` (nếu có). Với API HTTP, thường dùng nó để **lọc, phân trang, sắp xếp, chọn trường hoặc mở rộng dữ liệu liên quan**.
+The query begins after the first `?` in the URI and ends before `#` (if present). In HTTP APIs, it is commonly used for **filtering, pagination, sorting, field selection, or expanding related data**.
 
 ```http
 GET /v1/orders?status=paid&limit=20&sort=-createdAt HTTP/1.1
 Host: api.shop.example
 ```
 
-Ứng dụng thường diễn giải query thành các cặp `key=value` phân tách bởi `&`, nhưng **RFC 3986 không bắt buộc query phải có cấu trúc key–value**. Dịch vụ và client phải thống nhất cách phân tích và ý nghĩa tham số.
+Applications typically interpret the query as `key=value` pairs separated by `&`, but **RFC 3986 does not require a query to have a key–value structure**. The service and client must agree on how parameters are parsed and interpreted.
 
-| Query | Cách hiểu *nếu hợp đồng API quy định* |
+| Query | Interpretation *if specified by the API contract* |
 | --- | --- |
-| `status=paid` | Lọc đơn hàng đã thanh toán. |
-| `limit=20&offset=40` | Phân trang với kích thước 20 và vị trí bắt đầu 40. |
-| `sort=-createdAt` | Sắp xếp giảm dần theo thời điểm tạo. |
-| `fields=id%2Ctotal` | Chỉ chọn trường `id,total` (`%2C` là dấu phẩy được mã hóa). |
-| `tag=urgent&tag=international` | Hai giá trị cho cùng khóa; cách xử lý phụ thuộc hợp đồng. |
+| `status=paid` | Filter for paid orders. |
+| `limit=20&offset=40` | Pagination with page size 20 and starting offset 40. |
+| `sort=-createdAt` | Sort descending by creation time. |
+| `fields=id%2Ctotal` | Select only the `id,total` fields (`%2C` is an encoded comma). |
+| `tag=urgent&tag=international` | Two values for the same key; handling depends on the contract. |
 
-Không được tự giả định `?tag=a&tag=b` tương đương `?tag=b&tag=a`, hoặc khóa lặp sẽ lấy giá trị đầu tiên/cuối cùng. Tương tự, thứ tự tham số đôi khi không ảnh hưởng kết quả nghiệp vụ nhưng có thể ảnh hưởng **cache key, chữ ký yêu cầu hoặc cách máy chủ diễn giải**. Hãy quy định rõ khi thiết kế API.
+Do not automatically assume `?tag=a&tag=b` is equivalent to `?tag=b&tag=a`, or that repeated keys take the first/last value. Similarly, parameter order may sometimes not affect business results, but it can affect **cache keys, request signatures, or how the server interprets them**. Specify this clearly when designing an API.
 
-Đặc biệt, **đừng đặt mật khẩu, access token, khóa API nhạy cảm hoặc dữ liệu cá nhân nhạy cảm trong query**. URL có thể xuất hiện ở lịch sử trình duyệt, nhật ký máy chủ, proxy, công cụ giám sát và một số ngữ cảnh chuyển tiếp. Token truy cập thông thường nên được truyền qua cơ chế xác thực thích hợp, ví dụ header `Authorization` qua HTTPS.
+In particular, **do not place passwords, access tokens, sensitive API keys, or sensitive personal data in the query**. URLs can appear in browser history, server logs, proxies, monitoring tools, and certain forwarding contexts. Access tokens should normally be passed via an appropriate authentication mechanism, such as the `Authorization` header over HTTPS.
 
-## 7. Fragment: tham chiếu nội bộ của client
+## 7. Fragment: Client-Internal Reference
 
-Fragment bắt đầu sau `#` và là phần còn lại của URI. Nó giúp client định vị một vùng của tài liệu hoặc trạng thái giao diện, ví dụ:
+The fragment begins after `#` and runs to the end of the URI. It helps the client locate a region of a document or UI state, for example:
 
 ```text
 https://docs.example.org/api/orders#authentication
 https://app.example.org/orders/ORD-1042#timeline
 ```
 
-Với trình duyệt, `#authentication` có thể chỉ phần nội dung có ID tương ứng; ứng dụng một trang có thể dùng fragment làm trạng thái điều hướng. **Fragment không được truyền trong request target của HTTP**. Vì vậy:
+In a browser, `#authentication` may point to a section with a matching ID; a single-page application may use the fragment for navigation state. **Fragments are not transmitted in the HTTP request target.** Therefore:
 
 ```text
 https://api.shop.example/v1/orders?status=paid#page-2
 ```
 
-máy chủ nhận path `/v1/orders` và query `status=paid`, **không nhận `page-2` qua URI request target**. Nếu muốn phân trang ở API, hãy thiết kế tham số do máy chủ xử lý, chẳng hạn `?page=2` hoặc một cursor theo hợp đồng API. Đừng dùng `#page=2` làm bộ lọc phía máy chủ.
+the server receives the path `/v1/orders` and the query `status=paid`, and **does not receive `page-2` via the URI request target**. If you want pagination in an API, design a server-processed parameter such as `?page=2` or a cursor per the API contract. Do not use `#page=2` as a server-side filter.
 
-## 8. Percent-encoding: giữ dữ liệu không bị hiểu thành dấu phân cách
+## 8. Percent-Encoding: Preventing Data from Being Misinterpreted as Delimiters
 
-Trong URI, một số ký tự có vai trò cú pháp. Khi một ký tự cần xuất hiện **như dữ liệu** và có thể gây nhập nhằng, ta dùng *percent-encoding*: `%` theo sau là hai chữ số thập lục phân biểu diễn **một byte**. Với văn bản Unicode, thường chuyển thành bytes UTF-8 rồi mã hóa những byte cần thiết.
+In a URI, certain characters have syntactic roles. When a character needs to appear **as data** and might cause ambiguity, *percent-encoding* is used: `%` followed by two hexadecimal digits representing **one byte**. For Unicode text, it is usually converted into UTF-8 bytes and the necessary bytes are encoded.
 
-| Dữ liệu | Giá trị mã hóa | Lưu ý |
+| Data | Encoded Value | Notes |
 | --- | --- | --- |
-| Khoảng trắng | `%20` | Trong biểu mẫu `application/x-www-form-urlencoded`, khoảng trắng thường được biểu diễn bằng `+`. |
-| Dấu `&` nằm trong giá trị query | `%26` | Tránh bị tách thành tham số mới. |
-| Dấu `#` nằm trong giá trị query | `%23` | Tránh bắt đầu fragment. |
-| Dấu `/` nằm trong một path segment | `%2F` | Máy chủ/proxy có thể có chính sách riêng về encoded slash. |
-| Chữ `đ` | `%C4%91` | Hai byte UTF-8 của ký tự Unicode. |
+| Space | `%20` | In `application/x-www-form-urlencoded` forms, space is often represented as `+`. |
+| `&` inside a query value | `%26` | Prevents splitting into a new parameter. |
+| `#` inside a query value | `%23` | Prevents starting a fragment. |
+| `/` inside a path segment | `%2F` | Servers/proxies may have specific policies regarding encoded slashes. |
+| Letter `đ` | `%C4%91` | Two UTF-8 bytes of the Unicode character. |
 
-Ví dụ, muốn tìm chuỗi `R&D #1`, một cách biểu diễn an toàn là:
+For example, to search for the string `R&D #1`, a safe representation is:
 
 ```text
 https://api.shop.example/v1/search?q=R%26D%20%231
 ```
 
-Nếu viết `?q=R&D #1` trực tiếp, `&` có thể bị hiểu là dấu ngăn tham số, `#` bắt đầu fragment và khoảng trắng không phù hợp trong URI chuẩn.
+If written directly as `?q=R&D #1`, `&` may be interpreted as a parameter separator, `#` starts a fragment, and spaces are invalid in standard URIs.
 
-**Không mã hóa toàn bộ URL như một giá trị duy nhất** khi ý định là giữ scheme, authority và dấu phân cách. Hãy mã hóa từng thành phần cần chứa dữ liệu; khi lập trình, dùng thư viện tạo URL và query thay vì nối chuỗi thủ công:
+**Do not encode an entire URL as a single value** when the intent is to preserve the scheme, authority, and delimiters. Encode each component that contains data; when programming, use URL and query builder libraries instead of manual string concatenation:
 
 ```javascript
 const url = new URL("https://api.shop.example/v1/search");
@@ -180,19 +180,19 @@ console.log(url.toString());
 // https://api.shop.example/v1/search?q=R%26D+%231&limit=20
 ```
 
-Kết quả dùng `+` cho khoảng trắng vì `URLSearchParams` tuần tự hóa query theo quy tắc form URL-encoded. Ở lớp ứng dụng dùng quy tắc tương ứng, `+` được giải mã thành khoảng trắng; nếu một hệ thống diễn giải query theo quy tắc khác, **`+` có thể mang nghĩa dấu cộng thực**. Ví dụ để truyền giá trị `C++` qua `URLSearchParams`, kết quả sẽ có dạng `C%2B%2B`.
+The result uses `+` for space because `URLSearchParams` serializes the query according to form URL-encoded rules. At an application layer using matching rules, `+` is decoded into a space; if a system interprets queries according to different rules, **`+` may mean a literal plus sign**. For example, passing the value `C++` through `URLSearchParams` yields `C%2B%2B`.
 
-Một lỗi dễ gặp là **mã hóa hoặc giải mã hai lần**: `%2F` bị biến thành `%252F`, hoặc một proxy và backend diễn giải khác nhau sau nhiều lần giải mã. Hợp đồng và gateway cần thống nhất việc decode, normalize và ký xác thực URL. Chỉ giải mã ở đúng lớp và đúng số lần cần thiết.
+A common bug is **double encoding or double decoding**: `%2F` becomes `%252F`, or a proxy and backend interpret a path differently after multiple decoding passes. The contract and gateway must agree on URL decoding, normalization, and signature verification. Decode only at the right layer and the exact number of times required.
 
-## 9. URI xuất hiện thế nào trong thông điệp HTTP?
+## 9. How Do URIs Appear in HTTP Messages?
 
-Người dùng thường thấy URL đầy đủ trong trình duyệt hoặc SDK:
+Users usually see full URLs in browsers or SDKs:
 
 ```text
 https://api.shop.example:8443/v1/orders/ORD-1042?expand=items#summary
 ```
 
-Với kết nối trực tiếp đến origin server qua HTTP/1.1, request thường dùng **origin-form**: request target chứa path và query, còn authority được gửi qua `Host`:
+With a direct connection to an origin server over HTTP/1.1, the request typically uses **origin-form**: the request target contains the path and query, while the authority is sent via `Host`:
 
 ```http
 GET /v1/orders/ORD-1042?expand=items HTTP/1.1
@@ -202,14 +202,14 @@ Authorization: Bearer <access-token>
 
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `https` được xác định bởi URL đích và kết nối mà client thiết lập.
-- `api.shop.example:8443` xuất hiện trong trường `Host`.
-- `/v1/orders/ORD-1042?expand=items` là request target ở dạng thường dùng cho origin server.
-- `#summary` **không có trong yêu cầu HTTP**.
+- `https` is determined by the target URL and the connection established by the client.
+- `api.shop.example:8443` appears in the `Host` field.
+- `/v1/orders/ORD-1042?expand=items` is the request target in the form commonly used for origin servers.
+- `#summary` **is not present in the HTTP request**.
 
-Một số trường hợp HTTP/1.1 khác, chẳng hạn proxy, dùng dạng request target khác; không nên khẳng định mọi request line HTTP/1.1 đều chỉ có path và query. Với HTTP/2 và HTTP/3, thông tin tương ứng thường được biểu diễn bởi các pseudo-header `:scheme`, `:authority` và `:path` (có ngoại lệ theo phương thức và kiểu yêu cầu). Ví dụ về ý nghĩa:
+Some other HTTP/1.1 scenarios, such as proxies, use different request target forms; one should not assert that every HTTP/1.1 request line contains only path and query. In HTTP/2 and HTTP/3, the corresponding information is typically represented by the pseudo-headers `:scheme`, `:authority`, and `:path` (with exceptions depending on method and request type). Conceptual example:
 
 ```text
 :method    GET
@@ -218,11 +218,11 @@ Một số trường hợp HTTP/1.1 khác, chẳng hạn proxy, dùng dạng req
 :path      /v1/orders/ORD-1042?expand=items
 ```
 
-Một endpoint HTTP vì thế không chỉ là chuỗi URL: **method + URI + headers + body (nếu có)** cùng quy tắc xử lý và cấu trúc response tạo nên hợp đồng giao tiếp. URI định vị đích và tài nguyên; method, header và body truyền thêm ngữ nghĩa của thao tác.
+An HTTP endpoint is therefore not just a URL string: **method + URI + headers + body (if any)** along with processing rules and response structure form the communication contract. The URI locates the target and resource; the method, headers, and body convey the semantics of the operation.
 
-## 10. URI tương đối và việc giải quyết theo base URI
+## 10. Relative URIs and Resolution Against a Base URI
 
-Client hoặc tài liệu API có thể dùng URI reference tương đối. Khi đó, kết quả phụ thuộc URI cơ sở (*base URI*):
+Clients or API documentation may use relative URI references. In that case, the result depends on the *base URI*:
 
 ```javascript
 const base = "https://api.shop.example/v1/customers/42/profile?lang=vi";
@@ -237,11 +237,11 @@ console.log(new URL("#contact", base).href);
 // https://api.shop.example/v1/customers/42/profile?lang=vi#contact
 ```
 
-Để lý giải ví dụ đầu: `/v1/customers/42/profile` là path của tài nguyên cơ sở; `..` lùi một cấp từ thư mục chứa `profile`, rồi nối `orders`. Thay đổi base có thể thay đổi tài nguyên mà cùng một URI tương đối trỏ đến. Trong tài liệu tích hợp, cần công bố `base URL` rõ ràng; khi tạo liên kết hoặc gọi SDK nên dùng cơ chế resolve URL chuẩn.
+To explain the first example: `/v1/customers/42/profile` is the path of the base resource; `..` steps up one level from the directory containing `profile`, then appends `orders`. Changing the base can change the resource that the same relative URI points to. In integration documentation, publish the `base URL` clearly; when generating links or calling SDKs, use a standard URL resolution mechanism.
 
-## 11. Áp dụng vào thiết kế API tích hợp
+## 11. Applying to Integration API Design
 
-Giả sử hệ thống bán hàng cho đối tác truy vấn danh sách đơn. Một thiết kế dễ đọc là:
+Suppose a sales system allows partners to query an order list. A readable design is:
 
 ```http
 GET /v1/orders?status=paid&createdFrom=2026-01-01&limit=50 HTTP/1.1
@@ -249,59 +249,59 @@ Host: api.shop.example
 Accept: application/json
 ```
 
-Trong hợp đồng API, có thể quy định:
+In the API contract, you can specify:
 
-| Thành phần | Quy ước cần công bố |
+| Component | Conventions to Publish |
 | --- | --- |
-| Scheme và authority | Base URL cho production/sandbox; yêu cầu HTTPS; cổng nếu không mặc định. |
-| Path | Tên collection, định danh phần tử, quy tắc chữ hoa/chữ thường, dấu `/` cuối. |
-| Query | Danh sách khóa, kiểu giá trị, mặc định, giới hạn, khóa lặp, cách mã hóa. |
-| Fragment | Chỉ dùng cho tài liệu hoặc giao diện client; không dùng làm tham số backend. |
-| HTTP bổ sung | Method, header xác thực, mã lỗi, phân trang, cache, timeout và phiên bản API. |
+| Scheme and authority | Base URL for production/sandbox; HTTPS requirement; port if non-default. |
+| Path | Collection names, item identifiers, case-sensitivity rules, trailing `/`. |
+| Query | Parameter key list, value types, defaults, limits, repeated keys, encoding rules. |
+| Fragment | Used only for documentation or client UI; not used as a backend parameter. |
+| Additional HTTP details | Method, authentication headers, error codes, pagination, caching, timeouts, and API versioning. |
 
-Cấu trúc URI ảnh hưởng trực tiếp đến các yêu cầu phi chức năng trong tích hợp:
+URI structure directly affects non-functional requirements in integration:
 
-1. **Bảo mật:** kiểm tra scheme/host trước khi server gọi URL bên ngoài để hạn chế SSRF, không tin path/query chưa được kiểm tra và không để bí mật trong URL.
-2. **Độ tin cậy:** thống nhất encode/decode giữa client, load balancer, API gateway và backend; tránh mỗi tầng hiểu một path khác nhau.
-3. **Hiệu năng và cache:** xác định tham số query nào ảnh hưởng nội dung trả về, quy định query chuẩn khi dùng cache hoặc chữ ký; không giả định mọi hoán vị query tương đương.
-4. **Tương thích:** giữ quy ước path/query ổn định, ghi rõ thay đổi của `/v1` hay phiên bản mới; tham số mới không nên vô tình đổi nghĩa request cũ.
+1. **Security:** validate scheme/host before the server calls external URLs to mitigate SSRF, do not trust unvalidated path/query values, and do not put secrets in URLs.
+2. **Reliability:** align encoding/decoding across client, load balancer, API gateway, and backend; avoid having each layer interpret a different path.
+3. **Performance and caching:** identify which query parameters affect the returned content, standardize canonical queries when using caches or signatures; do not assume all query permutations are equivalent.
+4. **Compatibility:** keep path/query conventions stable, clearly document changes in `/v1` or new versions; new parameters should not unintentionally alter the meaning of old requests.
 
-Các lỗi thường gặp và cách sửa:
+Common mistakes and how to fix them:
 
-| Lỗi | Vì sao sai hoặc rủi ro | Cách làm phù hợp |
+| Mistake | Why It Is Wrong or Risky | Appropriate Approach |
 | --- | --- | --- |
-| `/v1/orders#status=paid` để lọc đơn | Fragment không đến backend qua HTTP request target. | `/v1/orders?status=paid` nếu API hỗ trợ. |
-| Ghép trực tiếp `?q=C++` | Bộ phân tích query theo form có thể biến `+` thành khoảng trắng. | Encode giá trị, ví dụ `q=C%2B%2B`. |
-| So sánh `url.startsWith("https://api.example.org")` | Có thể chấp nhận host giả như `api.example.org.evil.example`. | Parse URL, kiểm tra `.protocol`, `.hostname`, `.port` và quy tắc đích. |
-| Đặt `access_token=...` trong query | URL dễ bị ghi log hoặc lưu lịch sử. | Dùng cơ chế xác thực được quy định, thông thường `Authorization` qua HTTPS. |
-| Tự động gộp `/orders` và `/orders/` | Hai path có thể được máy chủ định tuyến khác nhau. | Chọn path chuẩn và định nghĩa rõ chuyển hướng/tương thích. |
+| `/v1/orders#status=paid` to filter orders | The fragment does not reach the backend via the HTTP request target. | `/v1/orders?status=paid` if supported by the API. |
+| Directly concatenating `?q=C++` | Form-based query parsers may turn `+` into a space. | Encode the value, e.g., `q=C%2B%2B`. |
+| Checking `url.startsWith("https://api.example.org")` | Can accept spoofed hosts like `api.example.org.evil.example`. | Parse the URL, check `.protocol`, `.hostname`, `.port`, and destination policy. |
+| Putting `access_token=...` in the query | URLs are easily logged or stored in history. | Use the designated authentication mechanism, typically `Authorization` over HTTPS. |
+| Automatically merging `/orders` and `/orders/` | The two paths may be routed differently by the server. | Choose a canonical path and clearly define redirects/compatibility. |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Bài 1.** Phân tách URI sau thành năm phần và cho biết thành phần nào không được gửi trong HTTP request target:
+**Exercise 1.** Break the following URI into its five components and indicate which component is not sent in the HTTP request target:
 
 ```text
 https://gateway.example.org:9443/v2/payments/P-101?include=history&lang=vi#refunds
 ```
 
-**Bài 2.** Client muốn tìm chính xác chuỗi `M&A #2026` bằng tham số `q`. Hãy tạo query không làm hỏng cấu trúc URL.
+**Exercise 2.** A client wants to search for the exact string `M&A #2026` using the `q` parameter. Construct a query that does not break the URL structure.
 
-**Bài 3.** Một backend chỉ cho phép tải dữ liệu từ `https://partner.example.org`. Vì sao kiểm tra URL bắt đầu bằng chuỗi đó là không đủ?
+**Exercise 3.** A backend only allows fetching data from `https://partner.example.org`. Why is checking whether the URL starts with that string insufficient?
 
 <details>
-<summary>Đáp án tham khảo</summary>
+<summary>Reference Answers</summary>
 
-1. Scheme: `https`; authority: `gateway.example.org:9443`; path: `/v2/payments/P-101`; query: `include=history&lang=vi`; fragment: `refunds`. Fragment không đi cùng HTTP request target.
-2. `?q=M%26A%20%232026` là một biểu diễn hợp lệ; `URLSearchParams` có thể tạo `?q=M%26A+%232026` theo quy tắc form URL-encoded. Server và client cần thống nhất bộ giải mã.
-3. Chuỗi `https://partner.example.org.evil.example` cũng bắt đầu bằng tiền tố trên nhưng host thực là `partner.example.org.evil.example`. Cần parse và xác thực host/port/scheme cùng chính sách truy cập đích.
+1. Scheme: `https`; authority: `gateway.example.org:9443`; path: `/v2/payments/P-101`; query: `include=history&lang=vi`; fragment: `refunds`. The fragment is not sent in the HTTP request target.
+2. `?q=M%26A%20%232026` is a valid representation; `URLSearchParams` may produce `?q=M%26A+%232026` under form URL-encoded rules. Server and client must agree on the decoder.
+3. The string `https://partner.example.org.evil.example` also starts with that prefix, yet the actual host is `partner.example.org.evil.example`. You must parse and validate host/port/scheme alongside destination access policies.
 
 </details>
 
-## 13. Tài liệu chuẩn để tra cứu
+## 13. Standards References
 
-- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): thành phần cú pháp, URI tương đối, percent-encoding và normalization.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa URI `http`/`https`, tài nguyên, method và trường header.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): cú pháp request line và request target.
-- [WHATWG URL Standard](https://url.spec.whatwg.org/): thuật toán URL trong trình duyệt và các API như `URL`, `URLSearchParams`.
+- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): syntax components, relative URIs, percent-encoding, and normalization.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `http`/`https` URI semantics, resources, methods, and header fields.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line syntax and request target.
+- [WHATWG URL Standard](https://url.spec.whatwg.org/): URL algorithms in browsers and APIs such as `URL` and `URLSearchParams`.
 
-Khi thiết kế API cho các hệ thống tích hợp, hãy luôn tự hỏi: **URI này xác định đích nào, tài nguyên nào, phần nào được server nhận, và client/server có cùng cách diễn giải từng ký tự không?** Đó là cơ sở để xây dựng hợp đồng API có thể triển khai, bảo mật và duy trì tương thích.
+When designing APIs for integrated systems, always ask: **Which target does this URI identify, which resource, which parts does the server receive, and do the client and server interpret every character the same way?** That is the foundation for building an API contract that can be implemented, secured, and kept compatible.

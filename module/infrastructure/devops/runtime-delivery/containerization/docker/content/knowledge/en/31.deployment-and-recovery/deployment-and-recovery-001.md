@@ -1,60 +1,60 @@
-# Chuẩn bị máy đích, registry, cấu hình, dữ liệu và quyền truy cập
+# Preparing the Target Host, Registry, Configuration, Data, and Access Permissions
 
-Một nhóm đã đóng gói ứng dụng Spring Boot thành Docker image và chạy thành công bằng `docker compose up` trên laptop. Họ chuẩn bị triển khai lên máy Linux phục vụ khách hàng. Nhưng ở máy đích, cổng 443 đã có reverse proxy khác sử dụng; tài khoản triển khai không được pull private image; thư mục bind mount chỉ tồn tại trên laptop; database nằm trong named volume của host cũ; file cấu hình chứa mật khẩu được lưu cùng repository; và không ai biết khôi phục dữ liệu nếu migration lỗi.
+A team packaged their Spring Boot application into a Docker image and ran it successfully with `docker compose up` on a laptop. They prepared to deploy it to a Linux host serving customers. However, on the target host, port 443 was already in use by another reverse proxy; the deployment account could not pull the private image; the bind mount directory only existed on the laptop; the database lived in a named volume on the old host; the configuration file containing passwords was stored alongside the repository; and nobody knew how to restore the data if a migration failed.
 
-Image **đã build và chạy được** không có nghĩa môi trường đích **đã sẵn sàng tiếp nhận nó**. Lỗi triển khai nguy hiểm thường nằm ở ranh giới giữa Docker Engine, registry, cấu hình runtime, tài nguyên host, quyền truy cập và dữ liệu bền vững. Chuẩn bị đầy đủ những thành phần này là điều kiện cho một lần triển khai **đúng đối tượng, kiểm chứng được và có đường phục hồi**.
+An image **that builds and runs** does not mean the target environment **is ready to receive it**. Dangerous deployment failures often lie at the boundary between the Docker Engine, the registry, runtime configuration, host resources, access permissions, and persistent data. Thoroughly preparing all of these components is a prerequisite for a deployment that is **properly targeted, verifiable, and recoverable**.
 
-Bài thuộc chương **Triển khai và phục hồi** trong module Docker, nối với kiến thức Docker Engine, image/container, network, volume, Dockerfile, BuildKit, Compose, giới hạn tài nguyên, bảo mật chuỗi cung ứng và troubleshooting. Trọng tâm là **giai đoạn chuẩn bị trước khi triển khai**: xác định máy đích, kiểm khả năng truy cập registry, cung cấp config/secrets, bảo vệ dữ liệu và xác định quyền của người, pipeline và process container.
+This lesson belongs to the **Deployment and Recovery** chapter in the Docker module, connecting knowledge of Docker Engine, images/containers, networks, volumes, Dockerfile, BuildKit, Compose, resource limits, supply-chain security, and troubleshooting. The focus is on the **pre-deployment preparation phase**: identifying the target host, verifying registry access, providing configs/secrets, protecting data, and defining permissions for humans, pipelines, and container processes.
 
-**Sau bài học**, người học có thể xây bảng preflight host/registry/config/data/IAM; phân biệt client host và daemon host; kiểm digest và platform; chuẩn bị secret/volume với quyền phù hợp; xác định backup, restore, RPO/RTO; triển khai có stop conditions; và chuẩn bị rollback/DR trước khi ứng dụng thực sự thay đổi.
+**After this lesson**, learners will be able to build a preflight checklist for host/registry/config/data/IAM; distinguish between the client host and daemon host; verify digests and platforms; prepare secrets/volumes with appropriate permissions; define backups, restores, and RPO/RTO; deploy with stop conditions; and prepare rollback/DR before the application actually changes.
 
-> **Quy tắc:** Đừng bắt đầu bằng `docker compose up -d`. Bắt đầu bằng chứng cứ cho biết **artifact nào sẽ chạy, trên Docker Engine nào, với cấu hình/dữ liệu nào, do identity nào kiểm soát**, cùng điều kiện dừng và phục hồi.
+> **Rule:** Do not start with `docker compose up -d`. Start with evidence showing **which artifact will run, on which Docker Engine, with what configuration/data, controlled by which identity**, along with stop conditions and recovery paths.
 
-## 1. Năm hợp đồng đầu vào của một deployment
+## 1. Five Input Contracts of a Deployment
 
-Một lần triển khai thực tế cần tối thiểu năm hợp đồng tương thích:
+A real deployment requires at least five compatible contracts:
 
-1. **Máy đích:** hostname, Docker context, OS/architecture, Engine/Compose, disk, CPU/RAM và network.
-2. **Registry/image:** registry/namespace, publisher, tag/digest, platform, registry authentication và khả năng pull.
-3. **Runtime configuration:** Compose model, environment, configs, secrets, DNS, TLS, host/container ports và resource limits.
-4. **Dữ liệu:** volume, bind mount, ownership, database schema, backup/restore và migration.
-5. **Quyền:** ai có thể build/push/pull/deploy/restore, quyền Docker API/socket và UID/capabilities của app.
+1. **Target host:** hostname, Docker context, OS/architecture, Engine/Compose, disk, CPU/RAM, and network.
+2. **Registry/image:** registry/namespace, publisher, tag/digest, platform, registry authentication, and pull capability.
+3. **Runtime configuration:** Compose model, environment, configs, secrets, DNS, TLS, host/container ports, and resource limits.
+4. **Data:** volumes, bind mounts, ownership, database schema, backup/restore, and migrations.
+5. **Permissions:** who can build/push/pull/deploy/restore, Docker API/socket permissions, and the app's UID/capabilities.
 
 ~~~mermaid
 flowchart TB
-    R["Release request + risk profile"] --> HOST["Máy đích / Engine / capacity"]
+    R["Release request + risk profile"] --> HOST["Target host / Engine / capacity"]
     R --> IMG["Registry / image digest / platform"]
     R --> CFG["Config / secrets / network / TLS"]
     R --> DATA["Volumes / backup / migration"]
     R --> IAM["IAM / Docker API / runtime permissions"]
-    HOST --> G{"Đủ bằng chứng preflight?"}
+    HOST --> G{"Sufficient preflight evidence?"}
     IMG --> G
     CFG --> G
     DATA --> G
     IAM --> G
-    G -->|"Không"| HOLD["HOLD: không triển khai"]
-    G -->|"Có"| PLAN["Deployment plan + rollback + approval"]
-    PLAN --> DEPLOY["Triển khai có kiểm soát"]
-    DEPLOY --> TEST["Kiểm health, dữ liệu, nghiệp vụ"]
-    TEST -->|"Fail"| REC["Khôi phục theo runbook"]
+    G -->|"No"| HOLD["HOLD: do not deploy"]
+    G -->|"Yes"| PLAN["Deployment plan + rollback + approval"]
+    PLAN --> DEPLOY["Controlled deployment"]
+    DEPLOY --> TEST["Verify health, data, business logic"]
+    TEST -->|"Fail"| REC["Recover per runbook"]
 ~~~
 
-`docker info` không thể biết database đã được backup; `docker compose config` không tự verify image signature; `docker image inspect` không chứng minh file chứa secret được bảo vệ. Cần **bằng chứng từ nhiều công cụ và người chịu trách nhiệm**.
+`docker info` cannot know whether the database has been backed up; `docker compose config` does not automatically verify image signatures; `docker image inspect` does not prove that secret files are protected. You need **evidence from multiple tools and accountable owners**.
 
-### 1.1. Mức rủi ro theo môi trường
+### 1.1. Risk Levels by Environment
 
-| Môi trường | Rủi ro | Yêu cầu chuẩn bị nổi bật |
+| Environment | Risk | Key Preparation Requirements |
 |---|---|---|
-| Laptop dev | Cổng/config phụ thuộc máy, dữ liệu thử | Host loopback và không dùng prod secrets |
-| CI/CD runner | Lộ credential, build context, token | Credential scope, ephemeral secrets, provenance |
-| Staging | Drift cấu hình, dữ liệu gần production | Test đúng digest và migration rehearsal |
-| Production | SLA, PII, giao dịch, HA | Approval, backup restore test, giới hạn quyền |
-| Docker Engine quản trị database/CI | Quản lý hạ tầng nhạy cảm | Isolation, audit, disk/backup và recovery |
-| DR site | Không khớp state/config/keys | Registry artifact, backup và DNS cutover |
+| Dev laptop | Machine-dependent ports/configs, test data | Host loopback and no prod secrets |
+| CI/CD runner | Credential exposure, build context, tokens | Credential scope, ephemeral secrets, provenance |
+| Staging | Configuration drift, production-like data | Test the exact digest and migration rehearsal |
+| Production | SLA, PII, transactions, HA | Approval, backup restore test, least-privilege permissions |
+| Docker Engine managing DB/CI | Managing sensitive infrastructure | Isolation, audit, disk/backup, and recovery |
+| DR site | Mismatched state/config/keys | Registry artifacts, backups, and DNS cutover |
 
-Môi trường gọi là `staging` vẫn có thể nhạy cảm nếu chứa dữ liệu hoặc credential production.
+An environment labeled `staging` can still be sensitive if it contains production data or credentials.
 
-### 1.2. Hồ sơ triển khai mẫu
+### 1.2. Sample Deployment Record
 
 ~~~yaml
 release_id: REL-2026-EXAMPLE
@@ -81,31 +81,31 @@ rollback:
   owner: oncall-team
 ~~~
 
-Đây là **mẫu hồ sơ chứ không phải bằng chứng thật**. Để `decision: HOLD` tới khi mọi yêu cầu cần thiết đạt; không đặt token/password trực tiếp vào record. Digest ở trên là placeholder không thể pull.
+This is a **sample record, not real evidence**. Keep `decision: HOLD` until all required conditions pass; never put tokens/passwords directly into the record. The digests above are non-pullable placeholders.
 
-## 2. Hiểu đúng client host, daemon host, registry và nơi giữ dữ liệu
+## 2. Understanding Client Host, Daemon Host, Registry, and Where Data Lives
 
 ~~~mermaid
 flowchart LR
-    LAP["Laptop / CD runner<br/>Docker CLI + Compose files"] -->|"SSH / mTLS"| D["Máy đích<br/>Docker Engine"]
+    LAP["Laptop / CD runner<br/>Docker CLI + Compose files"] -->|"SSH / mTLS"| D["Target host<br/>Docker Engine"]
     REG["Private registry"] -->|"Pull image manifest/layers"| D
     D --> CT["Containers / images / networks"]
     D --> VOL["Host disks / Docker volumes / bind mounts"]
     CT --> DB["Database / external services"]
-    SEC["Secret manager / PKI"] -.->|"Cấp secrets theo IAM"| CT
-    USER["Người dùng"] --> ING["Ingress / TLS / firewall"]
+    SEC["Secret manager / PKI"] -.->|"Provide secrets via IAM"| CT
+    USER["Users"] --> ING["Ingress / TLS / firewall"]
     ING --> CT
 ~~~
 
-- Compose YAML và `.env` thường được đọc và nội suy **bởi Compose CLI trên máy chạy lệnh**.
-- Engine API và container hoạt động **ở daemon host đích**, kể cả khi Docker context trỏ qua SSH.
-- **Runtime bind mount** tham chiếu filesystem do **daemon host** nhìn thấy. Nó không đồng bộ một path trên laptop tới server.
-- Named volumes thuộc Engine/volume driver cụ thể. Cùng tên ở hai host có thể là hai tập dữ liệu khác nhau.
-- Image ở local Engine không tự có trên remote Engine dù tag giống nhau.
-- Published ports thuộc host cung cấp network path của Engine, không phải mặc nhiên laptop.
-- Build context có thể được gửi từ client tới BuildKit builder; khác với bind mount runtime.
+- Compose YAML and `.env` are typically read and interpolated **by the Compose CLI on the machine running the command**.
+- The Engine API and containers operate **on the target daemon host**, even when the Docker context points over SSH.
+- **Runtime bind mounts** reference the filesystem seen by the **daemon host**. They do not synchronize a path from your laptop to the server.
+- Named volumes belong to a specific Engine/volume driver. The same name on two hosts can represent two completely different datasets.
+- An image in a local Engine is not automatically present on a remote Engine even if the tag name is identical.
+- Published ports belong to the host providing the Engine's network path, not automatically your laptop.
+- A build context can be sent from the client to the BuildKit builder; this is different from a runtime bind mount.
 
-### 2.1. Xác minh Engine trước một lệnh có hiệu ứng
+### 2.1. Verifying the Engine Before Any State-Changing Command
 
 ~~~bash
 docker context ls
@@ -114,34 +114,34 @@ docker version
 docker info --format 'engine={{.Name}} os={{.OperatingSystem}} arch={{.Architecture}}'
 ~~~
 
-Với production nên chỉ rõ endpoint trong từng câu lệnh:
+For production, explicitly specify the endpoint in every command:
 
 ~~~bash
-# MẪU — thay context bằng tên thật trong inventory đã được cấp quyền.
+# SAMPLE — replace the context with a real authorized name from inventory.
 docker --context prod-app-01 info \
   --format 'engine={{.Name}} os={{.OperatingSystem}} arch={{.Architecture}}'
 ~~~
 
-**Không tin tên context là đủ**. Kiểm hostname/name và inventory chính thức. Lệnh `compose down --volumes` trên context nhầm có thể phá dữ liệu đúng như lệnh trên host đích; không có lớp “bảo vệ vì chạy từ laptop”.
+**Do not rely on the context name alone.** Verify the hostname/name and official inventory. Running `compose down --volumes` on the wrong context can destroy data just as easily as running it directly on the target host; there is no "safety shield because it ran from a laptop."
 
-## 3. Preflight máy đích: OS, Docker Engine và năng lực vận hành
+## 3. Target Host Preflight: OS, Docker Engine, and Operational Capacity
 
-### 3.1. Danh sách kiểm host
+### 3.1. Host Checklist
 
-| Nhóm | Nội dung kiểm | Vì sao quan trọng |
+| Category | What to Check | Why It Matters |
 |---|---|---|
-| OS/kernel | Linux distro, kernel, supported cgroups | Engine/feature/security behavior khác |
-| Docker Engine | Version, daemon status, API compatibility | Support Compose, network, storage |
-| Docker CLI/Compose | `docker version`, `docker compose version` | Parser/flags có thể khác |
-| Architecture | `linux/amd64`, `linux/arm64` | Image cần manifest platform phù hợp |
-| Rootless/rootful | Socket, user namespace, cgroup/net limitations | Permissions khác |
-| Disk/inodes | Trống/khả năng tăng dung lượng/quotas | Pull layer, log, DB và rollback image |
+| OS/kernel | Linux distro, kernel, supported cgroups | Engine/feature/security behavior differs |
+| Docker Engine | Version, daemon status, API compatibility | Compose, network, and storage support |
+| Docker CLI/Compose | `docker version`, `docker compose version` | Parsers/flags may differ |
+| Architecture | `linux/amd64`, `linux/arm64` | Image needs a matching platform manifest |
+| Rootless/rootful | Socket, user namespace, cgroup/net limitations | Permissions differ |
+| Disk/inodes | Free space/growth capacity/quotas | Pulling layers, logs, DB, and rollback images |
 | CPU/RAM | Baseline/peak/spare capacity | OOM, throttling, downtime |
-| Đồng hồ/CA | NTP, trusted root CA, cert validity | TLS registry, auth và secrets |
-| Host access | SSH/mTLS, bastion, Docker socket permission | Identity và quyền |
-| Fault domain | Host, AZ, hypervisor, storage | Đánh giá HA và disaster recovery |
+| Clock/CA | NTP, trusted root CA, cert validity | Registry TLS, auth, and secrets |
+| Host access | SSH/mTLS, bastion, Docker socket permissions | Identity and authorization |
+| Fault domain | Host, AZ, hypervisor, storage | Evaluating HA and disaster recovery |
 
-Các lệnh Docker quan sát:
+Observational Docker commands:
 
 ~~~bash
 docker version
@@ -150,9 +150,9 @@ docker info
 docker system df
 ~~~
 
-Chúng **không tự chứng minh** còn đủ tài nguyên vật lý hay quota disk của filesystem. `docker info` có thể hiển thị metadata nhạy cảm; hạn chế chia sẻ log đầy đủ.
+These **do not prove** that sufficient physical resources or filesystem disk quotas remain. `docker info` can display sensitive metadata; restrict sharing full logs.
 
-Trên máy Linux được phép truy cập:
+On an authorized Linux host:
 
 ~~~bash
 uname -a
@@ -161,60 +161,60 @@ df -i
 free -h
 ~~~
 
-Chạy các lệnh trên **đúng host**. Với Docker Desktop, Engine nằm trong Linux VM/WSL và có thêm giới hạn CPU/RAM/disk của VM. Đặt `mem_limit` cho container không tăng RAM vật lý.
+Run these commands on the **right host**. With Docker Desktop, the Engine runs inside a Linux VM/WSL and has additional VM CPU/RAM/disk limits. Setting `mem_limit` on a container does not increase physical RAM.
 
-### 3.2. Dự toán tài nguyên trước khi pull và recreate
+### 3.2. Estimating Resources Before Pulling and Recreating
 
-Cần dự trù đồng thời:
+You must budget simultaneously for:
 
-- Image layers mới, layers/image cũ để rollback và registry cache.
-- Container writable layers, JSON/journald logs và rotation.
-- Volume dữ liệu, DB temp/WAL, backup/snapshot và migration.
-- App v1 **và** app v2 nếu blue-green/start-first.
-- Java heap lẫn metaspace, native memory, thread stacks và page cache.
-- CPU peak, PID/file descriptors, network bandwidth đến registry/DB.
-- Số replicas, auto-restart và capacity khi một host thất bại.
+- New image layers, old layers/images for rollback, and registry cache.
+- Container writable layers, JSON/journald logs, and rotation.
+- Data volumes, DB temp/WAL, backups/snapshots, and migrations.
+- App v1 **and** app v2 if using blue-green or start-first.
+- Java heap as well as metaspace, native memory, thread stacks, and page cache.
+- CPU peaks, PID/file descriptors, and network bandwidth to the registry/DB.
+- Replica counts, auto-restart, and capacity when a host fails.
 
-Một container đang `Up` không chứng minh có đủ RAM để khởi động thêm một bản v2. Khả năng phục hồi phụ thuộc headroom và fault domains, không chỉ `docker stats` tại một thời điểm.
+A container in the `Up` state does not prove there is enough RAM to start an additional v2 instance. Recoverability depends on headroom and fault domains, not just `docker stats` at a single point in time.
 
-### 3.3. Kiểm kiến trúc image
+### 3.3. Checking Image Architecture
 
 ~~~bash
-# Chỉ truy vấn registry đã được phép.
+# Only query authorized registries.
 docker buildx imagetools inspect \
   registry.example.com/payments/api:RELEASE_TAG
 ~~~
 
-Cú pháp là mẫu; cần repo/tag thật, Buildx plugin và quyền truy cập registry. Xác minh manifest/index có biến thể đúng OS/architecture, không giả định AMD64 image sẽ chạy trực tiếp trên ARM64. Emulation có hạn chế và chi phí, cần thiết kế/test trước.
+The syntax is a sample; you need a real repo/tag, the Buildx plugin, and registry access. Verify that the manifest/index includes the right OS/architecture variant—do not assume an AMD64 image will run natively on ARM64. Emulation has limitations and overhead and must be designed/tested beforehand.
 
-### 3.4. Engine rootless và host-level security
+### 3.4. Rootless Engine and Host-Level Security
 
-Rootless Docker giảm một số đặc quyền daemon nhưng có giới hạn khác nhau về cgroup, network/port và storage. Rootful Engine có socket/API với quyền quản lý host rất cao. Ghi rõ mode đang dùng, SELinux/AppArmor/seccomp, user namespaces, firewall và người được phép thao tác Docker; **không chuyển daemon mode ngay trong ngày release** chỉ để chữa lỗi quyền.
+Rootless Docker reduces some daemon privileges but has different limitations regarding cgroups, networking/ports, and storage. A rootful Engine exposes a socket/API with very high host-management privileges. Document the mode in use, SELinux/AppArmor/seccomp, user namespaces, firewalls, and who is allowed to operate Docker; **do not switch daemon modes on release day** just to work around a permissions error.
 
-## 4. Preflight network: các tuyến đường cần tồn tại
+## 4. Network Preflight: Required Connectivity Paths
 
 ~~~mermaid
 flowchart TD
     ADMIN["CLI / CI"] -->|"SSH / mTLS"| ENG["Docker Engine"]
     ENG -->|"HTTPS / DNS / auth"| REG["Registry"]
-    CLIENT["Client thật"] --> IN["Ingress / LB / TLS"]
+    CLIENT["Real clients"] --> IN["Ingress / LB / TLS"]
     IN -->|"Host port / service network"| APP["App container"]
     APP -->|"DNS/TLS/secrets"| DEP["DB / broker / dependencies"]
     APP -->|"Logs / metrics"| OBS["Observability"]
     ENG -->|"Network/credentials"| BK["Backup destination"]
 ~~~
 
-| Đường | Cần kiểm | Bằng chứng |
+| Path | What to Check | Evidence |
 |---|---|---|
-| CI → Engine | SSH host key hoặc mTLS CA/SAN, VPN/bastion, ACL | Engine identity khớp |
-| Engine → Registry | DNS, HTTPS, authentication, proxy, egress | Pull đúng digest |
-| Client → Ingress | DNS public, TLS, inbound ACL, LB health | Smoke từ đúng client |
+| CI → Engine | SSH host key or mTLS CA/SAN, VPN/bastion, ACL | Engine identity matches |
+| Engine → Registry | DNS, HTTPS, authentication, proxy, egress | Pull exact digest |
+| Client → Ingress | Public DNS, TLS, inbound ACL, LB health | Smoke test from real client path |
 | Ingress → API | Container name/IP, listener/bind, port | HTTP endpoint/health |
-| App → DB | Private DNS, port, TLS, credential | Integration probe không lộ secret |
-| App → Log/metrics | Endpoint, quyền, retention | Log/metric thuộc release |
+| App → DB | Private DNS, port, TLS, credentials | Integration probe without leaking secrets |
+| App → Log/metrics | Endpoint, permissions, retention | Logs/metrics tied to the release |
 | Backup → Storage | Route, key, quota/bandwidth | Backup + restore test |
 
-### 4.1. Phân biệt published host port và container port
+### 4.1. Distinguishing Published Host Ports from Container Ports
 
 ~~~yaml
 services:
@@ -224,83 +224,83 @@ services:
       - "127.0.0.1:18088:8080"
 ~~~
 
-Host loopback 18088 chuyển tới **container port 8080**. Một service khác cùng Compose user-defined network thường gọi `api:8080`; `localhost` trong container luôn là loopback **của chính container**, không tự là API/DB container khác.
+Host loopback 18088 forwards to **container port 8080**. Another service on the same user-defined Compose network usually calls `api:8080`; `localhost` inside a container is always **that container's own** loopback, not automatically another API or DB container.
 
-Nếu máy đích là remote Engine, published port `127.0.0.1:18088` thuộc **remote host**, không phải localhost laptop.
+If the target machine is a remote Engine, the published port `127.0.0.1:18088` belongs to the **remote host**, not the laptop's localhost.
 
-### 4.2. Không nới bảo mật để chữa network
+### 4.2. Do Not Weaken Security to Fix Networking
 
-- Không mở plaintext Docker API TCP `2375` ra mạng.
-- Không tắt firewall/cloud security group hoặc TLS verify để “thử”.
-- Không publish API lên mọi interface nếu chỉ cần ingress/loopback.
-- Không gắn Docker socket vào container web để debug.
-- Kiểm IPv4/IPv6, DNS và proxy env khi lỗi chỉ xảy ra ở một nơi.
-- Với Docker Desktop, cân nhắc VM/WSL port forwarding; với remote Engine, kiểm đúng host.
+- Do not expose plaintext Docker API TCP `2375` over the network.
+- Do not disable firewalls/cloud security groups or TLS verification to "test."
+- Do not publish APIs on all interfaces if only ingress/loopback is needed.
+- Do not mount the Docker socket into a web container to debug.
+- Check IPv4/IPv6, DNS, and proxy environment variables when errors occur only in one location.
+- With Docker Desktop, account for VM/WSL port forwarding; with a remote Engine, inspect the right host.
 
-Chứng chỉ registry, DB và ingress có thể hỏng do CA không hợp lệ, SAN sai hoặc clock lệch. Sửa **certificate/trust/clock** theo PKI chứ không bỏ xác thực.
+Registry, DB, and ingress certificates can fail due to an invalid CA, wrong SAN, or clock skew. Fix **certificates/trust/clocks** according to PKI instead of disabling verification.
 
-## 5. Registry và image: nguồn, digest và quyền pull
+## 5. Registry and Image: Source, Digest, and Pull Permissions
 
-### 5.1. Định danh artifact cuối cùng
+### 5.1. Identifying the Final Artifact
 
 ~~~text
 registry.example.com/payments/api:2.7.0
 registry.example.com/payments/api@sha256:<64-hex-digest>
 ~~~
 
-Chuỗi `<64-hex-digest>` là placeholder. Với production quan trọng, hồ sơ release cần **registry/repository@sha256 digest thật**, vì tag có thể thay đổi nếu registry cho phép. Image ID ở local Engine là hash của image config, **không tự đồng nhất** với registry manifest/index digest.
+The `<64-hex-digest>` string is a placeholder. For critical production workloads, the release record needs the **real registry/repository@sha256 digest**, because tags can be mutated if the registry allows it. The Image ID in the local Engine is the hash of the image config, **not automatically identical** to the registry manifest/index digest.
 
-Ghi registry hostname, namespace/repository, publisher identity, tag cho con người, digest được duyệt, OS/architecture và các attestations/scan tương ứng.
+Record the registry hostname, namespace/repository, publisher identity, human-readable tag, approved digest, OS/architecture, and corresponding attestations/scans.
 
-### 5.2. Image phải có nguồn tin cậy và bằng chứng đúng digest
+### 5.2. Images Must Have a Trusted Source and Digest-Bound Evidence
 
-- Registry/publisher được phép theo policy, không dựa duy nhất vào tên `official` hoặc số pull.
-- Source commit và CI builder/provenance liên hệ đúng image digest.
-- Signature được verify bằng trust anchor được thiết lập **trước** từ nguồn độc lập.
-- SBOM, CVE/EOL, secret scan và license review đủ mới, đúng platform.
-- Không dùng một report của image `amd64` làm bằng chứng cho `arm64` nếu phần mềm/layers khác.
-- Có quy trình quarantine/revoke khi signing key hoặc publisher compromise.
-- Có approval record; missing evidence không tự thành PASS.
+- Registry/publisher is permitted by policy; do not rely solely on the `official` name or pull count.
+- Source commit and CI builder/provenance map to the exact image digest.
+- Signature is verified using a trust anchor established **in advance** from an independent source.
+- SBOM, CVE/EOL, secret scan, and license review are sufficiently fresh and match the target platform.
+- Do not use an `amd64` image report as evidence for `arm64` if software/layers differ.
+- Have a quarantine/revocation process if a signing key or publisher is compromised.
+- Have an approval record; missing evidence does not automatically become PASS.
 
-### 5.3. Đăng nhập registry bằng quyền tối thiểu
+### 5.3. Logging In to the Registry with Least Privilege
 
 ~~~bash
 docker login registry.example.com
 ~~~
 
-Với CI/CD, dùng token ngắn hạn/pull-only theo repository và credential helper/secret manager. Mẫu `--password-stdin`:
+For CI/CD, use short-lived/pull-only repository-scoped tokens and a credential helper/secret manager. `--password-stdin` pattern:
 
 ~~~bash
-# PSEUDOCODE: SECRET_PROVIDER_COMMAND chưa tồn tại, phải thay bằng
-# provider nội bộ không in secret ra log hoặc command history.
+# PSEUDOCODE: SECRET_PROVIDER_COMMAND does not exist; replace with
+# an internal provider that does not print secrets to logs or command history.
 SECRET_PROVIDER_COMMAND | docker login registry.example.com \
   --username CI_PULL_IDENTITY --password-stdin
 ~~~
 
-**Không chạy nguyên văn**. Token được đưa từ secret manager bảo vệ, không echo vào terminal/log. Nếu Docker client không dùng credential store, `~/.docker/config.json` có thể chứa auth material ở dạng base64 có thể giải mã; base64 **không phải mã hóa bảo mật**.
+**Do not run verbatim.** Tokens should be passed from a protected secret manager without echoing to the terminal/logs. If the Docker client does not use a credential store, `~/.docker/config.json` may store auth material in decodable base64; base64 **is not secure encryption**.
 
-| Identity | Nên có | Không nên có |
+| Identity | Should Have | Should Not Have |
 |---|---|---|
-| CI builder | Push đúng repo/release path | Admin toàn registry |
-| CD runner | Pull image đã phê duyệt | Push/overwrite production tags |
-| Security verifier | Read manifest/signature/SBOM | Quyền sửa artifact |
-| Developer | Pull/test image sandbox | Push vào production repository |
-| Registry admin | Quản lý access/retention theo audit | Admin token trong app runtime |
+| CI builder | Push to the specific repo/release path | Registry-wide admin |
+| CD runner | Pull approved images | Push/overwrite production tags |
+| Security verifier | Read manifest/signature/SBOM | Permission to modify artifacts |
+| Developer | Pull/test sandbox images | Push to production repository |
+| Registry admin | Manage access/retention with audit | Admin token in app runtime |
 
-### 5.4. Khả năng lấy image khi khôi phục
+### 5.4. Availability to Pull Images During Recovery
 
-Cần kiểm registry HA, DNS/TLS, egress, quotas/rate limits, retention, approved mirror và khả năng pull **cả digest mới lẫn digest rollback**. Mirror có thể yêu cầu re-verify digest/artifact cuối nếu quá trình đồng bộ thay nội dung. Không thay bằng image `latest` từ một nguồn ngẫu nhiên chỉ vì registry chính lỗi.
+Verify registry HA, DNS/TLS, egress, quotas/rate limits, retention, approved mirrors, and the ability to pull **both the new digest and the rollback digest**. Mirrors may require re-verifying the final digest/artifact if syncing alters content. Never substitute a `latest` image from an arbitrary source just because the primary registry is down.
 
-Sau khi được phép và đã có digest thật:
+Once authorized and holding a real digest:
 
 ~~~bash
-# IMAGE_REF và TARGET_CONTEXT là giá trị được cấp quyền, không phải literal.
+# IMAGE_REF and TARGET_CONTEXT are authorized values, not literals.
 docker --context TARGET_CONTEXT pull IMAGE_REF
 ~~~
 
-`pull` tải manifest/layers về Engine đích, không chạy application entrypoint, nhưng sử dụng network/disk và có thể làm thay đổi local image store. Không pull image lạ lên production chỉ để “xem thử”.
+`pull` downloads the manifest/layers to the target Engine without running the application entrypoint, though it uses network/disk and can mutate the local image store. Do not pull unfamiliar images onto production just to "inspect."
 
-## 6. Build một lần, promote đúng artifact được kiểm thử
+## 6. Build Once, Promote the Exact Tested Artifact
 
 ~~~mermaid
 flowchart LR
@@ -313,32 +313,32 @@ flowchart LR
     CD --> ACT["Verify actual running image"]
 ~~~
 
-Build lại riêng cho staging và production có thể tạo digest khác nhau do base image, dependencies, build metadata hoặc toolchain. **Build once, promote validated artifact** giữ liên kết giữa source, test, approval và production.
+Rebuilding separately for staging and production can produce different digests due to base images, dependencies, build metadata, or toolchains. **Build once, promote validated artifact** preserves the link between source, tests, approval, and production.
 
-Nếu rebase/rebuild/mirror làm thay đổi artifact digest thì phải **đánh giá lại artifact cuối** thay vì coi report của image cũ là bằng chứng hợp lệ.
+If a rebase/rebuild/mirror changes the artifact digest, you must **re-evaluate the final artifact** instead of treating the old image's report as valid evidence.
 
-### 6.1. Đánh giá Dockerfile trước promotion
+### 6.1. Evaluating the Dockerfile Before Promotion
 
-- Multi-stage build để tránh mang toolchain/cache vào final runtime khi phù hợp.
-- Base image có version/EOL/digest và platform được xét.
-- Non-root UID/GID, giới hạn quyền theo nhu cầu.
-- Không copy `.env`, registry tokens, SSH keys hoặc build secrets vào layer.
-- BuildKit secret mount thay vì `ARG PASSWORD` cho credential lúc build.
-- `ENTRYPOINT`/`CMD` và xử lý `SIGTERM`/graceful shutdown đúng.
-- Temp/log paths tương thích read-only rootfs.
-- JVM heap/native memory không vượt giới hạn cgroup.
-- Healthcheck/readiness phù hợp ứng dụng, không chỉ loopback port.
-- Artifact có SBOM/provenance/scan evidence như yêu cầu.
+- Multi-stage builds to avoid carrying toolchains/caches into the final runtime when appropriate.
+- Base image has reviewed version/EOL/digest and platform.
+- Non-root UID/GID with least-privilege permissions.
+- No copying of `.env`, registry tokens, SSH keys, or build secrets into layers.
+- BuildKit secret mounts instead of `ARG PASSWORD` for build-time credentials.
+- Proper `ENTRYPOINT`/`CMD` and `SIGTERM`/graceful shutdown handling.
+- Temp/log paths compatible with a read-only rootfs.
+- JVM heap/native memory within cgroup limits.
+- Application-meaningful healthcheck/readiness, not just a loopback port check.
+- Artifact includes required SBOM/provenance/scan evidence.
 
-## 7. Cấu hình Compose: interpolation khác runtime environment
+## 7. Compose Configuration: Interpolation vs. Runtime Environment
 
-### 7.1. Ba lớp giá trị riêng
+### 7.1. Three Distinct Layers of Values
 
-1. **Interpolation:** Compose CLI đọc `${APP_IMAGE}` hoặc `${HOST_PORT}` khi render `compose.yaml`.
-2. **Container environment:** giá trị ở service `environment:` hoặc `env_file:` có mặt khi process chạy.
-3. **File-based config/secret:** nội dung file được mount vào container qua volumes/configs/secrets theo backend.
+1. **Interpolation:** The Compose CLI reads `${APP_IMAGE}` or `${HOST_PORT}` when rendering `compose.yaml`.
+2. **Container environment:** Values in the service's `environment:` or `env_file:` present when the process runs.
+3. **File-based config/secret:** File contents mounted into the container via volumes/configs/secrets depending on the backend.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -351,18 +351,18 @@ services:
       LOG_LEVEL: "INFO"
 ~~~
 
-`APP_IMAGE` được Compose dùng để chọn image, **không tự xuất hiện** như biến môi trường trong container. `SPRING_PROFILES_ACTIVE` là runtime environment. `HOST_PORT` là **port host** chứ không làm app thay listener 8080.
+`APP_IMAGE` is used by Compose to choose the image and **does not automatically appear** as an environment variable inside the container. `SPRING_PROFILES_ACTIVE` is part of the runtime environment. `HOST_PORT` is the **host port** and does not make the app change its port 8080 listener.
 
-### 7.2. `.env` khác service `env_file`
+### 7.2. `.env` Differs from Service `env_file`
 
-File `.env` của Compose cung cấp biến **để nội suy Compose model**, không tự đưa mọi biến trong file vào container.
+Compose's `.env` file supplies variables **for interpolating the Compose model**, not for automatically injecting every variable in the file into the container.
 
 ~~~dotenv
 APP_IMAGE=registry.example.com/payments/api@sha256:REPLACE_WITH_REAL_DIGEST
 HOST_PORT=18088
 ~~~
 
-Trong khi:
+Whereas:
 
 ~~~yaml
 services:
@@ -371,9 +371,9 @@ services:
       - ./config/api.runtime.env
 ~~~
 
-cung cấp container environment từ file được chỉ định, với precedence và file path semantics theo Compose. `docker compose --env-file ...` là một nguồn cho **interpolation**, không đồng nhất với service `env_file:`. Có nhiều mức ưu tiên shell, Compose `environment`, `env_file` và image `ENV`; kiểm đúng cả **interpolation precedence** và **runtime precedence** theo tài liệu.
+provides the container environment from the specified file, with Compose precedence and file path semantics. `docker compose --env-file ...` is a source for **interpolation**, not identical to service `env_file:`. Multiple precedence levels exist across shell, Compose `environment`, `env_file`, and image `ENV`; verify both **interpolation precedence** and **runtime precedence** against documentation.
 
-### 7.3. Fail-fast thay vì chấp nhận biến rỗng
+### 7.3. Fail-Fast Instead of Accepting Empty Variables
 
 ~~~yaml
 services:
@@ -383,9 +383,9 @@ services:
       APP_ENV: "${APP_ENV:?Select deployment environment}"
 ~~~
 
-Cú pháp `:?` yêu cầu biến tồn tại và không rỗng. Nó **không tự kiểm** digest thuộc registry/publisher allowlist hoặc `APP_ENV` là giá trị được phép; cần policy CI riêng.
+The `:?` syntax requires the variable to exist and be non-empty. It **does not verify** that the digest belongs to an allowed registry/publisher or that `APP_ENV` is an allowed value; separate CI policy checks are needed.
 
-### 7.4. Render model mà không triển khai
+### 7.4. Rendering the Model Without Deploying
 
 ~~~bash
 docker compose config --quiet
@@ -394,25 +394,25 @@ docker compose config --services
 docker compose config --volumes
 ~~~
 
-`config --quiet` kiểm cấu trúc và tính hợp lệ của model theo parser; **không** kiểm backup, image signature, host bind path hay application readiness. `config --images` liệt kê reference để xem xét; không chứng minh artifact an toàn.
+`config --quiet` checks structure and model validity per the parser; it **does not** check backups, image signatures, host bind paths, or application readiness. `config --images` lists references for review; it does not prove an artifact is safe.
 
-**Cảnh báo:** `docker compose config` và `config --environment` có thể in giá trị env nhạy cảm. Dùng `--quiet`/danh sách hẹp trong CI và redaction khi cần chia sẻ bằng chứng.
+**Warning:** `docker compose config` and `config --environment` can print sensitive env values. Use `--quiet`/narrow lists in CI and redact when sharing evidence.
 
-## 8. Configs và secrets phải có nguồn, quyền và thời hạn sống rõ
+## 8. Configs and Secrets Need Clear Sources, Permissions, and Lifetimes
 
-### 8.1. Phân loại thay vì đưa mọi thứ vào `environment`
+### 8.1. Classify Instead of Putting Everything in `environment`
 
-| Dữ liệu | Cơ chế thường phù hợp | Giới hạn |
+| Data | Usually Suitable Mechanism | Limitations |
 |---|---|---|
-| Port, log level, feature flags không nhạy cảm | Config/environment | Có thể kiểm tra và version |
-| File cấu hình không bí mật | Read-only bind mount/config | Đúng source/owner/path |
-| DB password, API token, private key | Secrets/secret manager, file hạn chế quyền | Không commit/in logs |
-| Registry pull token | CI credential helper/secret store | Không cấp cho app |
-| SSH key/mTLS client key quản trị Docker | IAM/PKI vault | Đặc quyền daemon, không mount app |
-| CA certificate public | Trusted config | Phải có đúng nguồn và rotation |
-| Database data | Volumes/DB/backup | Không coi là file config |
+| Ports, log levels, non-sensitive feature flags | Config/environment | Inspectable and versioned |
+| Non-secret configuration files | Read-only bind mount/config | Correct source/owner/path |
+| DB passwords, API tokens, private keys | Secrets/secret manager, restricted-permission files | Do not commit/print in logs |
+| Registry pull tokens | CI credential helper/secret store | Do not grant to the app |
+| Docker admin SSH keys/mTLS client keys | IAM/PKI vault | Daemon privilege; do not mount into app |
+| Public CA certificates | Trusted config | Must have valid source and rotation |
+| Database data | Volumes/DB/backup | Do not treat as config files |
 
-### 8.2. Ví dụ Compose secret
+### 8.2. Compose Secret Example
 
 ~~~yaml
 services:
@@ -428,39 +428,39 @@ secrets:
     file: ./secrets/db-password.txt
 ~~~
 
-File `./secrets/db-password.txt` phải được provision an toàn và **không commit Git**. Process/app phải hỗ trợ đọc `/run/secrets/db_password` (hoặc có entrypoint được đánh giá); Docker không tự ép thư viện Java đọc mọi biến `*_FILE`.
+The file `./secrets/db-password.txt` must be provisioned securely and **never committed to Git**. The process/app must support reading `/run/secrets/db_password` (or use a reviewed entrypoint); Docker does not force Java libraries to read every `*_FILE` variable.
 
-**Quan trọng:** trong Compose local, file-based secrets không tự có mọi tính chất bảo mật của **Swarm secrets** do Raft quản lý. File nguồn vẫn cần kiểm host/client permissions và vòng đời; không khẳng định luôn được mã hóa at rest theo cùng cách. Với secret manager ngoài, cần kiểm IAM/network/availability.
+**Important:** In local Compose, file-based secrets do not automatically have all the security properties of Raft-managed **Swarm secrets**. Source files still require host/client permission and lifecycle controls; never assume they are encrypted at rest in the same way. With external secret managers, verify IAM/network/availability.
 
-### 8.3. Quy tắc trước khi cấp secrets
+### 8.3. Rules Before Provisioning Secrets
 
-- Provision theo **release và environment**, không dùng credential staging cho prod.
-- Identity runtime chỉ đọc secret cần thiết, không nhận toàn bộ secret store.
-- Không đưa secret vào Dockerfile `ARG`/`ENV`, image, history hoặc CI stdout.
-- Không đưa DB password qua CLI argument nếu dễ lộ trong process listing/history.
-- Có quy trình rotation/expiry và thu hồi khi lộ.
-- Kiểm quyền file/owner/mount, SELinux/AppArmor và path trong container.
-- Nếu secret mới không tương thích với app v1, rollback cần kế hoạch secret version.
-- Không copy context export chứa TLS private key lên ticket.
+- Provision per **release and environment**; do not use staging credentials for prod.
+- Runtime identity reads only needed secrets, not the entire secret store.
+- Do not put secrets in Dockerfile `ARG`/`ENV`, images, history, or CI stdout.
+- Do not pass DB passwords via CLI arguments where they can leak in process listings/history.
+- Have rotation/expiry and compromise revocation procedures.
+- Check file/owner/mount permissions, SELinux/AppArmor, and container paths.
+- If a new secret is incompatible with app v1, rollback requires a secret versioning plan.
+- Do not paste context exports containing TLS private keys into tickets.
 
-### 8.4. Compose local và Swarm là hai mô hình khác
+### 8.4. Local Compose and Swarm Are Two Different Models
 
-Docker Compose quản lý containers trên một Engine; Swarm service/stack có cơ chế quản lý secrets/configs và manager quorum riêng. Một YAML định nghĩa `secrets` có thể có semantics khác theo backend/phiên bản. Không suy rằng `docker compose up` trên một Engine tự kích hoạt Raft encryption hoặc có RBAC như secret manager chuyên dụng.
+Docker Compose manages containers on a single Engine; Swarm services/stacks have their own secrets/configs management and manager quorum mechanisms. A YAML defining `secrets` can have different semantics depending on backend/version. Do not infer that `docker compose up` on one Engine automatically enables Raft encryption or provides RBAC like a dedicated secret manager.
 
-## 9. Identity và quyền: ai có thể làm gì?
+## 9. Identity and Permissions: Who Can Do What?
 
-| Identity | Phạm vi hợp lý | Tránh |
+| Identity | Reasonable Scope | Avoid |
 |---|---|---|
-| Developer/CI | Build/test image, push repo được giao | Docker production socket |
-| CD deployer | Triển khai đúng digest theo change approval | Admin registry và mọi host |
-| Registry pull account | Đọc image thuộc allowlist | Push/delete |
-| Runtime app UID | Đọc config, ghi đúng data/temp | Root/privileged, Docker socket |
-| Backup operator | Backup/restore storage đúng phạm vi | Truy cập mọi volume không kiểm soát |
-| Platform admin | Quản trị Engine/network theo audit | Shared credential vô thời hạn |
+| Developer/CI | Build/test images, push to assigned repo | Production Docker socket |
+| CD deployer | Deploy exact digest per change approval | Registry-wide admin and all hosts |
+| Registry pull account | Read allowlisted images | Push/delete |
+| Runtime app UID | Read configs, write to specific data/temp paths | Root/privileged, Docker socket |
+| Backup operator | Back up/restore storage in assigned scope | Uncontrolled access to all volumes |
+| Platform admin | Manage Engine/network under audit | Perpetual shared credentials |
 
-**Docker socket/API ở Engine rootful thường trao đặc quyền gần tương đương root host.** Không cấp nhóm `docker` cho người muốn chỉ xem logs mà không có tầng authorization thích hợp. Với remote Engine, SSH phải xác minh host key và quyền user/socket; TCP phải dùng **mTLS xác thực cả client/server**, firewall/VPN và credential management, không mở daemon plaintext ra Internet.
+**The Docker socket/API on a rootful Engine typically grants privileges nearly equivalent to host root.** Do not add users to the `docker` group if they only need to view logs without an appropriate authorization layer. For a remote Engine, SSH must verify host keys and user/socket permissions; TCP must use **mutual TLS (mTLS) authenticating both client and server**, firewalls/VPNs, and credential management—never expose a plaintext daemon to the Internet.
 
-### 9.1. Runtime hardening cần kiểm trên chính image
+### 9.1. Runtime Hardening to Verify on the Image Itself
 
 ~~~yaml
 services:
@@ -478,51 +478,52 @@ services:
     mem_limit: 512m
 ~~~
 
-Đây là **baseline mẫu**: không bảo đảm Java/Node/Python app bất kỳ chạy được ngay. Cần test temp paths, file permissions, memory overhead, capabilities và logging. Không tự bỏ ràng buộc hoặc thêm `privileged: true` chỉ vì startup lỗi.
+This is a **sample baseline**: it does not guarantee any arbitrary Java/Node/Python app will run immediately. Test temp paths, file permissions, memory overhead, capabilities, and logging. Do not drop constraints or add `privileged: true` just because startup failed.
 
-### 9.2. UID/GID và host filesystem
+### 9.2. UID/GID and the Host Filesystem
 
-`user: "10001:10001"` không tự làm chủ files trong bind mount; owner/mode/ACL/SELinux labels của **daemon host** vẫn áp dụng. Cần biết:
+`user: "10001:10001"` does not automatically grant ownership of files in a bind mount; **daemon host** owner/mode/ACL/SELinux labels still apply. You need to know:
 
-- UID/GID của app và file host, access read/write cần thiết.
-- Read-only config vs writable data path, temp/cache/log directories.
-- User namespace/rootless Docker và Docker Desktop VM file sharing.
-- Không `chmod -R 777` dữ liệu production để chữa lỗi permission.
-- Không chown toàn bộ DB volume khi chưa có backup/owner mapping.
+- The app's UID/GID, host file ownership, and required read/write access.
+- Read-only config vs. writable data paths, temp/cache/log directories.
+- User namespace/rootless Docker and Docker Desktop VM file sharing.
+- Never `chmod -R 777` production data to fix permission errors.
+- Never `chown` an entire DB volume without backups/owner mapping.
 
-**Tách người có quyền deploy Docker khỏi process chạy trong container**: người triển khai có thể cần quyền Engine cao, nhưng process app thường không cần và không nên nhận quyền đó.
-## 10. Lập inventory dữ liệu trước khi tạo container mới
+**Separate the identity authorized to deploy Docker from the process running inside the container**: the deployer may need high Engine privileges, whereas the app process usually does not and should not receive them.
 
-### 10.1. Writable layer không phải chỗ giữ dữ liệu quan trọng
+## 10. Inventorying Data Before Creating a New Container
 
-Container writable layer có thể biến mất khi container bị xóa/recreate. Một ứng dụng có dữ liệu cần sống qua lần thay image phải dùng **named volume, bind mount, external database/storage** hoặc cơ chế persistence phù hợp.
+### 10.1. The Writable Layer Is Not the Place for Important Data
+
+A container's writable layer can vanish when the container is removed/recreated. Any application with data that must survive an image replacement must use a **named volume, bind mount, external database/storage**, or an appropriate persistence mechanism.
 
 ~~~mermaid
 flowchart LR
-    OLD["App container v1"] -.->|"Đã dùng"| VOL["Named volume / host bind"]
-    NEW["App container v2"] -->|"Sẽ dùng"| VOL
-    VOL --> HOST["Storage của daemon host / volume driver"]
-    HOST --> BACKUP["Backup đã test restore"]
+    OLD["App container v1"] -.->|"Previously used"| VOL["Named volume / host bind"]
+    NEW["App container v2"] -->|"Will use"| VOL
+    VOL --> HOST["Daemon host storage / volume driver"]
+    HOST --> BACKUP["Restore-tested backup"]
     NEW --> DB["External database"]
     DB --> DBBACKUP["DB-consistent backup"]
 ~~~
 
-Trước deploy, phải ghi rõ **data source**, **owner**, **driver**, **mount target**, **permission**, **schema** và **recovery plan**. Đừng chỉ ghi “Docker tự lưu volume”.
+Before deploying, document the **data source**, **owner**, **driver**, **mount target**, **permissions**, **schema**, and **recovery plan**. Never just write "Docker saves the volume automatically."
 
-### 10.2. So sánh kiểu lưu trữ
+### 10.2. Comparing Storage Types
 
-| Kiểu | Source được hiểu theo | Vấn đề cần chuẩn bị |
+| Type | How Source Is Resolved | Preparation Issues |
 |---|---|---|
-| Named volume | Engine/volume driver ở host đích | Volume cùng tên ở host khác có thể không có data |
-| Bind mount | Path thực từ **daemon host** | Thiếu path, sai kiểu file/dir, UID/GID, SELinux |
-| tmpfs | Memory của runtime | Mất khi container dừng/recreate |
-| Remote DB | Server/cluster database | TLS/IAM, network, schema, migration, backup |
-| Object storage | API/storage tách biệt | Credentials, versioning, retention, consistency |
+| Named volume | Engine/volume driver on target host | Same-named volume on another host may lack data |
+| Bind mount | Actual path on **daemon host** | Missing path, wrong file/dir type, UID/GID, SELinux |
+| tmpfs | Runtime memory | Lost when container stops/recreates |
+| Remote DB | Database server/cluster | TLS/IAM, network, schema, migration, backup |
+| Object storage | Separate API/storage | Credentials, versioning, retention, consistency |
 | Distributed volume driver | Driver/plugin/storage backend | Plugin health, mount semantics, failover testing |
 
-Không giả định Docker Swarm/Compose tự đồng bộ local named volumes giữa hosts. Nếu chuyển workload sang máy khác mà dùng volume local cùng tên, dữ liệu có thể khác hoặc trống.
+Do not assume Docker Swarm/Compose automatically synchronizes local named volumes between hosts. Moving a workload to another machine using the same local volume name can result in different or empty data.
 
-### 10.3. Kiểm volumes bằng các lệnh chỉ đọc
+### 10.3. Inspecting Volumes with Read-Only Commands
 
 ~~~bash
 docker volume ls
@@ -530,9 +531,9 @@ docker volume inspect APP_DATA_VOLUME
 docker compose config --volumes
 ~~~
 
-`APP_DATA_VOLUME` là placeholder. `inspect` cho biết driver/options/mountpoint, **không chứng minh backup hay dữ liệu đã nhất quán**. Dùng đúng Docker context: volume của remote daemon không nằm trên filesystem laptop.
+`APP_DATA_VOLUME` is a placeholder. `inspect` reports driver/options/mountpoint, **not backup status or data consistency**. Use the right Docker context: a remote daemon's volume does not live on your laptop's filesystem.
 
-### 10.4. Dùng external volume để tránh tự tạo nhầm
+### 10.4. Using External Volumes to Prevent Accidental Creation
 
 ~~~yaml
 services:
@@ -548,11 +549,11 @@ volumes:
     external: true
 ~~~
 
-`external: true` yêu cầu volume đã được provision bên ngoài Compose project. Khi không có, Compose báo lỗi thay vì tạo mới như volume do project quản lý. Điều này có ích để **fail closed** trong production, nhưng **không tự tạo backup hoặc kiểm data integrity**.
+`external: true` requires the volume to be provisioned outside the Compose project. If missing, Compose errors out rather than creating a new project-managed volume. This helps **fail closed** in production, though it **does not create backups or check data integrity**.
 
-Nếu giữ data quan trọng trong named volume do Compose quản lý, phải có lifecycle/runbook riêng và **không dùng `docker compose down --volumes` trong quy trình deploy/rollback thông thường**.
+If critical data is kept in a Compose-managed named volume, maintain a dedicated lifecycle/runbook and **never run `docker compose down --volumes` in routine deploy/rollback procedures**.
 
-### 10.5. Bind mount: không tự tạo folder thay file cấu hình
+### 10.5. Bind Mounts: Do Not Auto-Create a Directory Instead of a Config File
 
 ~~~yaml
 services:
@@ -567,124 +568,124 @@ services:
           create_host_path: false
 ~~~
 
-Với Compose/runtime hỗ trợ `create_host_path: false`, cấu hình yêu cầu source path phải tồn tại thay vì tự tạo đường dẫn thiếu. Điều này giúp nhận ra typo trước khi container khởi động sai. File `/srv/payments/config/application.yml` phải tồn tại **trên daemon host**, đúng kiểu file, nội dung, owner/mode và nhãn bảo mật.
+Where Compose/runtime supports `create_host_path: false`, this requires the source path to already exist rather than auto-creating a missing path. This catches typos before a container starts misconfigured. The file `/srv/payments/config/application.yml` must exist **on the daemon host**, with the right file type, contents, owner/mode, and security labels.
 
-Cẩn trọng với Windows/macOS Docker Desktop và remote Docker Engine: path được dịch/chia sẻ theo backend tương ứng. Không suy rằng `./config` trên laptop tự là file của server khi Compose trỏ remote.
+Be careful with Windows/macOS Docker Desktop and remote Docker Engines: paths are translated/shared per their respective backends. Do not assume `./config` on a laptop becomes the server's file when Compose targets a remote daemon.
 
-### 10.6. Quyền ghi, mount point và Java app
+### 10.6. Write Permissions, Mount Points, and Java Apps
 
-Nếu app chạy UID 10001 nhưng thư mục `/var/lib/app` do root sở hữu với mode không cho ghi, có thể gặp `Permission denied`. Quy trình chuẩn bị:
+If an app runs as UID 10001 while `/var/lib/app` is owned by root without write permissions, `Permission denied` can occur. Preparation procedure:
 
-1. Xác định UID/GID app sẽ chạy.
-2. Kiểm volume chứa data cũ và quyền hiện hữu.
-3. Kiểm mount target/driver đúng path mà app thực sự ghi.
-4. Đánh giá ACL/SELinux/AppArmor/rootless/user namespace.
-5. Nếu phải thay ownership, có backup và thủ tục migration/chown **giới hạn scope**.
-6. Kiểm app đọc/ghi được trong môi trường lab/test bằng identity thực.
-7. Không `chmod 777` và không dùng root/privileged làm giải pháp mặc định.
+1. Identify the UID/GID the app will run under.
+2. Check existing data volumes and current permissions.
+3. Verify the mount target/driver matches the actual path the app writes to.
+4. Evaluate ACL/SELinux/AppArmor/rootless/user namespaces.
+5. If ownership must change, ensure backups exist and perform a **scoped** migration/`chown`.
+6. Verify app read/write behavior in a lab/test environment under the real identity.
+7. Never `chmod 777` and never use root/privileged as the default workaround.
 
-### 10.7. Disk persistence và sự cố full disk
+### 10.7. Disk Persistence and Disk-Full Incidents
 
-Khi disk đầy, Docker pull/extract có thể fail, DB WAL có thể ngừng ghi, container log tăng liên tục, image cũ bị xóa làm mất phương án rollback. Cần dự tính **dung lượng cho release mới, release cũ, logs và backup tạm**, có cảnh báo disk/inodes và kế hoạch mở rộng dung lượng.
+When disk fills up, Docker pull/extract can fail, DB WAL writes can stall, container logs can grow unchecked, and old images may be evicted—destroying rollback options. Budget **space for the new release, old release, logs, and temporary backups**, configure disk/inode alerts, and plan capacity expansion.
 
-Không tự chạy `docker system prune -a --volumes` để lấy chỗ trống trên production, vì lệnh có thể phá volumes không được sử dụng theo đánh giá tức thời nhưng vẫn cần phục hồi.
+Never run `docker system prune -a --volumes` to free space in production, as it can destroy volumes that appear unused at that moment but are still needed for recovery.
 
-## 11. Backup phải đủ nhất quán và có thể restore
+## 11. Backups Must Be Consistent and Restorable
 
-### 11.1. Hai loại backup khác nhau
+### 11.1. Two Different Types of Backups
 
-**Backup cấu hình/điều phối:** Compose files, release record, Docker context policy (không lưu private keys tùy tiện), image digests, hạ tầng IaC, network/port plan, certificates/config revisions và quyền IAM.
+**Configuration/orchestration backup:** Compose files, release records, Docker context policy (without arbitrarily storing private keys), image digests, IaC, network/port plans, certificates/config revisions, and IAM permissions.
 
-**Backup dữ liệu nghiệp vụ:** Database snapshots/dumps/WAL, named volumes, bind mounts, object storage state, offsets, event logs và encryption keys theo hệ thống.
+**Business data backup:** Database snapshots/dumps/WAL, named volumes, bind mounts, object storage state, offsets, event logs, and system encryption keys.
 
-Một bản backup `compose.yaml` không khôi phục database; một bản sao volume không tái tạo access policies/registry credentials.
+A backup of `compose.yaml` does not restore a database; a volume copy does not recreate access policies or registry credentials.
 
-### 11.2. RPO và RTO định hình phương án backup
+### 11.2. RPO and RTO Shape the Backup Strategy
 
-- **RPO (Recovery Point Objective):** khoảng mất dữ liệu tối đa chấp nhận, ví dụ 5 phút.
-- **RTO (Recovery Time Objective):** khoảng thời gian mục tiêu để phục hồi dịch vụ, ví dụ 30 phút.
+- **RPO (Recovery Point Objective):** Maximum acceptable data loss window, e.g., 5 minutes.
+- **RTO (Recovery Time Objective):** Target time to restore service availability, e.g., 30 minutes.
 
-Nếu DB chỉ backup mỗi 24 giờ và không có WAL/binlog/replication, nó **không thể chứng minh** đáp ứng RPO 5 phút. Nếu bản backup mất 3 giờ để tải/restore, nó khó đáp ứng RTO 30 phút dù file backup tồn tại.
+If a DB is backed up only every 24 hours without WAL/binlog/replication, it **cannot prove** it meets a 5-minute RPO. If a backup takes 3 hours to download/restore, it is unlikely to meet a 30-minute RTO even if the backup file exists.
 
-### 11.3. Backup dữ liệu ứng dụng thường và database khác nhau
+### 11.3. Backing Up Regular App Data vs. Databases
 
-Đối với một volume chỉ chứa static files/asset đã **dừng ghi**, có thể sao lưu qua snapshot/copy/archive và verify checksum/restore. Với PostgreSQL/MySQL đang ghi, **tar volume trực tiếp trong lúc DB hoạt động** có thể tạo backup không nhất quán.
+For a volume containing only static files/assets where **writes have stopped**, you can back up via snapshot/copy/archive and verify checksums/restore. For an actively writing PostgreSQL/MySQL instance, **tarring the volume directly while the DB is live** can produce an inconsistent backup.
 
-Cần dùng quy trình phù hợp engine:
+Use engine-appropriate procedures:
 
-- Logical dump hoặc physical backup có consistency.
-- Quiesce/transaction checkpoint hoặc filesystem snapshot phối hợp DB.
-- WAL/binlog/PITR khi yêu cầu RPO thấp.
-- Backup encryption, retention và bản sao tách host/availability zone.
-- Restore test ở môi trường cách ly, kiểm row count/checksum/nghiệp vụ.
-- Version compatibility và quy trình phục hồi khóa.
+- Logical dumps or physically consistent backups.
+- Quiesce/transaction checkpoints or DB-coordinated filesystem snapshots.
+- WAL/binlog/PITR when low RPO is required.
+- Backup encryption, retention, and off-host/cross-AZ copies.
+- Restore tests in an isolated environment verifying row counts/checksums/business integrity.
+- Version compatibility and key recovery procedures.
 
-**Backup job báo SUCCESS không đủ:** phải chứng minh có thể **restore dữ liệu** và app thực sự sử dụng được.
+**A backup job reporting SUCCESS is not enough:** you must prove the data can be **restored** and actually used by the app.
 
-### 11.4. Bảng kiểm backup/restore
+### 11.4. Backup/Restore Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 |---|---|
-| Backup gần nhất là của dữ liệu nào? | Volume/DB identifier, timestamp và size |
-| Consistency theo ứng dụng ra sao? | Phương thức DB backup/snapshot |
-| Backup nằm cùng host hay off-host? | Storage location và failure-domain |
-| File có còn đọc/giải mã được? | Checksum, key access, restore rehearsal |
-| Restore mất bao lâu? | RTO test trên data size thực tế |
-| Mất dữ liệu tối đa bao nhiêu? | RPO đo được và transaction log coverage |
-| Ai được restore/xóa backup? | IAM, approval và audit |
-| Có dữ liệu nhạy cảm trong backup? | Encryption/retention/secure disposal |
-| Có cần restore schema/secret/config cùng nhau? | Release-compatible recovery plan |
+| Which data does the latest backup cover? | Volume/DB identifier, timestamp, and size |
+| How is application consistency ensured? | DB backup/snapshot method |
+| Is the backup on the same host or off-host? | Storage location and failure domain |
+| Is the file still readable/decryptable? | Checksum, key access, restore rehearsal |
+| How long does restore take? | RTO test on realistic data size |
+| What is the maximum potential data loss? | Measured RPO and transaction log coverage |
+| Who can restore/delete backups? | IAM, approval, and audit |
+| Does the backup contain sensitive data? | Encryption/retention/secure disposal |
+| Do schema/secrets/configs need to be restored together? | Release-compatible recovery plan |
 
-Không dùng thông tin nhạy cảm thật làm dữ liệu diễn tập trên laptop cá nhân hoặc trong CI artifact công khai.
+Never use real sensitive data as drill data on personal laptops or in public CI artifacts.
 
-## 12. Database migration không thể rollback bằng image một cách tự động
+## 12. Database Migrations Cannot Be Automatically Rolled Back via Image
 
-### 12.1. Schema và artifact là hai trạng thái khác nhau
+### 12.1. Schema and Artifact Are Two Separate States
 
 ~~~mermaid
 flowchart TD
-    PRE["Preflight + approval"] --> BK["Backup DB-consistent + restore test"]
-    BK --> COMP["Kiểm schema compatibility / migration plan"]
-    COMP --> MIG["Migration có kiểm soát"]
-    MIG --> NEW["Release image mới"]
+    PRE["Preflight + approval"] --> BK["DB-consistent backup + restore test"]
+    BK --> COMP["Check schema compatibility / migration plan"]
+    COMP --> MIG["Controlled migration"]
+    MIG --> NEW["New image release"]
     NEW --> TEST["Business + data integrity checks"]
-    TEST -->|"Pass"| CLOSE["Theo dõi và đóng change"]
-    TEST -->|"Fail"| DEC["Quyết định app rollback / schema repair / restore"]
-    DEC --> REST["Phục hồi có RPO/RTO và approval"]
+    TEST -->|"Pass"| CLOSE["Monitor and close change"]
+    TEST -->|"Fail"| DEC["Decide app rollback / schema repair / restore"]
+    DEC --> REST["Recovery within RPO/RTO and approval"]
 ~~~
 
-Một migration xóa cột/biến đổi dữ liệu có thể khiến app v1 **không tương thích** dù người vận hành đưa image v1 trở lại. Rollback image, rollback config và restore data phải được đánh giá **riêng biệt**.
+A migration that drops columns or transforms data can make app v1 **incompatible** even if operators revert to image v1. Image rollback, config rollback, and data restore must be evaluated **separately**.
 
-### 12.2. Expand–migrate–contract
+### 12.2. Expand–Migrate–Contract
 
-Với hệ thống cần giảm downtime, có thể dùng:
+For systems needing minimal downtime, consider:
 
-1. **Expand:** thêm cột/index/schema mới tương thích với app cũ.
-2. **Migrate:** xử lý dữ liệu/backfill an toàn, test app cũ và mới khi cần.
-3. **Deploy:** chuyển app theo chiến lược rollout/traffic phù hợp.
-4. **Contract:** bỏ thành phần cũ **ở release sau** khi xác nhận không ai còn dùng.
+1. **Expand:** add new columns/indexes/schema compatible with the old app.
+2. **Migrate:** backfill/process data safely, testing both old and new apps as needed.
+3. **Deploy:** switch the app using an appropriate rollout/traffic strategy.
+4. **Contract:** drop legacy components **in a later release** once confirmed unused.
 
-Không phải mọi migration đều có thể chạy theo mô hình này, nhưng nó giúp tránh tình huống release mới ép DB không thể rollback. Cần kiểm transaction/idempotency/lock và khối lượng dữ liệu thực.
+Not every migration fits this pattern, but it helps avoid a new release forcing the DB into a state that cannot roll back. Verify transactions/idempotency/locks and real data volumes.
 
-### 12.3. Phiếu migration bắt buộc
+### 12.3. Mandatory Migration Worksheet
 
-| Mục | Câu hỏi |
+| Item | Question |
 |---|---|
-| Schema hiện tại/mới | Version nào, ứng dụng nào dùng? |
-| Tính phá vỡ | Additive hay destructive? |
-| Mixed-version | App v1 và v2 có thể cùng truy cập DB không? |
-| Dung lượng/tải | Migration mất bao lâu trên dataset thật? |
-| Quyền | Ai được phép đổi schema? |
-| Backup | Backup nào và restore đã test chưa? |
-| Lỗi nửa chừng | Migration idempotent/transactional hay cần repair? |
-| Rollback | Chỉ app rollback hay data restore? |
-| Side effects | Event đã gửi/external writes có thể hoàn tác không? |
+| Current/new schema | Which version, and which applications use it? |
+| Breaking nature | Additive or destructive? |
+| Mixed-version | Can app v1 and v2 access the DB simultaneously? |
+| Volume/load | How long will the migration take on the real dataset? |
+| Permissions | Who is authorized to change the schema? |
+| Backup | Which backup exists, and has restore been tested? |
+| Partial failure | Is the migration idempotent/transactional, or does it need repair? |
+| Rollback | App-only rollback or data restore? |
+| Side effects | Can emitted events/external writes be undone? |
 
-Nếu migration cần downtime, phải có maintenance window và business communication; đừng tuyên bố zero-downtime chỉ vì Docker hỗ trợ restart policy.
+If a migration requires downtime, schedule a maintenance window and business communication; do not claim zero downtime just because Docker supports restart policies.
 
-## 13. Mẫu Compose cho deployment đã chuẩn bị
+## 13. Sample Compose Template for a Prepared Deployment
 
-Đây là **bản tham khảo có placeholders**, không phải Compose file có thể chạy nguyên văn. Mục tiêu là cho thấy năm hợp đồng đầu vào được thể hiện trong runtime model; mỗi service thực cần thêm image/port/health/permissions đúng ứng dụng.
+This is a **reference template with placeholders**, not a Compose file runnable verbatim. Its goal is to show how the five input contracts map into the runtime model; each real service must supply application-specific image/ports/health/permissions.
 
 ~~~yaml
 name: payment-api
@@ -737,24 +738,24 @@ secrets:
     file: "${APP_SECRET_FILE:?Provide secure source path}"
 ~~~
 
-### 13.1. Các giả định phải được chứng minh
+### 13.1. Assumptions That Must Be Proven
 
-| Khai báo | Điều kiện trước deploy |
+| Declaration | Pre-Deploy Condition |
 |---|---|
-| `APP_IMAGE` | Registry/repository@sha256 digest có thật, trust/scan đạt |
-| `pull_policy: always` | Được phép pull, network/registry khả dụng; digest vẫn phải được duyệt |
-| `user: "10001:10001"` | App image và volume/config có đúng quyền đọc/ghi |
-| `127.0.0.1:HOST_PORT:8080` | Có ingress/TLS thích hợp, port host rảnh |
-| Bind `APP_CONFIG_DIR` | Path **daemon host** có file đúng version/permissions |
-| `app_data external` | Volume tồn tại đúng Engine/driver và đã backup |
-| Secret file | Được cấp qua kênh tin cậy, không nằm trong Git |
-| `read_only + tmpfs` | App chỉ ghi đúng temp/data paths; health/probe test đạt |
-| `mem_limit / pids_limit` | Đủ tài nguyên để chạy dưới peak và rollback |
-| `stop_grace_period` | App hỗ trợ SIGTERM/stop graceful, traffic draining |
+| `APP_IMAGE` | Real registry/repository@sha256 digest; trust/scans pass |
+| `pull_policy: always` | Pull allowed, network/registry available; digest still must be approved |
+| `user: "10001:10001"` | App image and volume/config have proper read/write permissions |
+| `127.0.0.1:HOST_PORT:8080` | Appropriate ingress/TLS exists; host port is free |
+| Bind `APP_CONFIG_DIR` | **Daemon host** path has the file with right version/permissions |
+| `app_data external` | Volume exists on the right Engine/driver and is backed up |
+| Secret file | Provisioned via trusted channel, never in Git |
+| `read_only + tmpfs` | App writes only to intended temp/data paths; health/probe tests pass |
+| `mem_limit / pids_limit` | Sufficient resources under peak load and rollback |
+| `stop_grace_period` | App handles SIGTERM/graceful stop and traffic draining |
 
-**Không có `healthcheck` chung cho mọi Java app.** Trước release thật phải bổ sung probe được app cung cấp, kiểm cả readiness từ ingress. Nếu dùng endpoint có auth, thiết kế probe không làm lộ credential.
+**There is no universal `healthcheck` for every Java app.** Before a real release, add a probe provided by the app and verify readiness from ingress as well. If the endpoint requires auth, design the probe so it does not expose credentials.
 
-### 13.2. Nội suy không thay validation
+### 13.2. Interpolation Does Not Replace Validation
 
 ~~~bash
 docker compose config --quiet
@@ -763,93 +764,93 @@ docker compose config --images
 docker compose config --volumes
 ~~~
 
-Với mô hình trên, `config --quiet` có thể đòi biến đã được cấp; điều đó **không chứng minh** file bind path trên remote Engine hay volume external tồn tại. Bước preflight phải kiểm đúng host/registry/storage/IAM.
+With the model above, `config --quiet` may require the variables to be supplied; that **does not prove** the bind path on the remote Engine or the external volume exists. Preflight must verify the actual host/registry/storage/IAM.
 
-### 13.3. Đừng nhầm Compose local và Swarm
+### 13.3. Do Not Confuse Local Compose with Swarm
 
-`docker compose up` tạo containers trên Engine đã chọn. `docker stack deploy` triển khai services vào Docker Swarm với tập thuộc tính được hỗ trợ khác và yêu cầu manager/quorum. Không giả định tất cả `pull_policy`, local secrets và Compose model mới có semantics như nhau trong Stack deploy. Nếu dùng Swarm, cần kế hoạch placement, registry auth distribution, manager quorum và volumes đa host riêng.
+`docker compose up` creates containers on the selected Engine. `docker stack deploy` deploys services into Docker Swarm with a different set of supported attributes and requires managers/quorum. Do not assume all `pull_policy`, local secrets, and newer Compose model features behave identically in Stack deploy. If using Swarm, plan placement, registry auth distribution, manager quorum, and multi-host volumes separately.
 
-## 14. Review quyền, mạng và dữ liệu theo nguyên tắc ít nhất
+## 14. Reviewing Permissions, Network, and Data Under Least Privilege
 
-### 14.1. Ranh giới bảo mật khi triển khai
+### 14.1. Security Boundaries During Deployment
 
 ~~~mermaid
 flowchart LR
     DEV["Developer"] -->|"Review source"| CI["CI build identity"]
-    CI -->|"Push theo scope"| REG["Registry"]
+    CI -->|"Scoped push"| REG["Registry"]
     CD["CD identity"] -->|"Pull+deploy approved digest"| ENGINE["Docker Engine"]
-    ENGINE --> APP["App UID không-root"]
-    APP --> DATA["Data volume đúng scope"]
-    APP --> SEC["Chỉ secret thuộc service"]
+    ENGINE --> APP["Non-root app UID"]
+    APP --> DATA["Scoped data volume"]
+    APP --> SEC["Only service-owned secrets"]
     ADMIN["Platform admin"] -->|"Host/rootful daemon admin"| ENGINE
 ~~~
 
-CI, CD và runtime app **không cần có cùng credentials hoặc quyền**. Hạn chế khả năng một repo compromise cho attacker quyền đọc volume/secret production.
+CI, CD, and the runtime app **do not need the same credentials or permissions**. Limit the blast radius so a compromised repo does not give an attacker read access to production volumes/secrets.
 
-### 14.2. Tác vụ cần owner riêng
+### 14.2. Tasks Requiring Separate Owners
 
-| Tác vụ | Owner có thẩm quyền | Bằng chứng |
+| Task | Accountable Owner | Evidence |
 |---|---|---|
-| Cho phép registry/publisher | Security/platform | Trust policy |
+| Allow registry/publisher | Security/platform | Trust policy |
 | Push release artifact | CI identity | Build/provenance/signature |
-| Pull/deploy image | CD/deployment identity | Change approval và audit |
-| Provision config/secrets | Platform/secret owner | Config version và access log |
-| Tạo volume/path/backup | Storage/DB operator | Backup + restore test |
-| DB migration | DBA/application owner | Migration plan và validation |
-| Đổi firewall/DNS/TLS | Network/PKI owner | ACL/cert/route approval |
-| Restore dữ liệu | Incident/DB owner | RPO/RTO và restore log |
+| Pull/deploy image | CD/deployment identity | Change approval and audit |
+| Provision config/secrets | Platform/secret owner | Config version and access log |
+| Create volume/path/backup | Storage/DB operator | Backup + restore test |
+| DB migration | DBA/application owner | Migration plan and validation |
+| Change firewall/DNS/TLS | Network/PKI owner | ACL/cert/route approval |
+| Restore data | Incident/DB owner | RPO/RTO and restore log |
 
-Một tài khoản có thể có nhiều vai trò ở môi trường nhỏ, nhưng vẫn nên ghi rõ **ai sở hữu quyền nào**, không cấp credential dùng chung vô thời hạn.
+One account may hold multiple roles in small environments, but **who owns which permission** should still be documented without granting perpetual shared credentials.
 
-### 14.3. Không mở rộng quyền để tránh lỗi startup
+### 14.3. Do Not Broaden Permissions to Bypass Startup Errors
 
-Những cách chữa ngẫu hứng cần tránh:
+Improvised fixes to avoid:
 
 ~~~text
 chmod -R 777 /srv/production-data
 docker run --privileged ...
-mount /var/run/docker.sock vào application container
-mở Docker API TCP 2375 không xác thực
-publish database lên 0.0.0.0 mà không firewall
-tắt xác minh TLS cho registry/DB
-đổi sang token registry admin khi pull-only token lỗi
+mount /var/run/docker.sock into an application container
+open unauthenticated Docker API TCP 2375
+publish a database on 0.0.0.0 without a firewall
+disable TLS verification for registry/DB
+switch to a registry admin token when a pull-only token fails
 ~~~
 
-Danh sách trên chỉ mô tả **anti-pattern**. Sửa sai UID/GID, path, TLS, registry scope và policy theo đúng chủ sở hữu, không vượt quyền rồi để đó.
+The list above describes **anti-patterns**. Fix the wrong UID/GID, path, TLS, registry scope, and policy with the proper owner—do not escalate privileges and leave them open.
 
-## 15. Giai đoạn preflight: kết quả PASS/HOLD/REJECT
+## 15. Preflight Phase: PASS / HOLD / REJECT Outcomes
 
-### 15.1. Gate không thể thay bằng “chạy thử trên production”
+### 15.1. Gates Cannot Be Replaced by "Testing in Production"
 
-| Gate | Điều kiện đạt | Khi thiếu/sai |
+| Gate | Pass Condition | When Missing/Wrong |
 |---|---|---|
-| Target identity | Context và Engine thực khớp inventory | HOLD |
-| Host capacity | Disk/CPU/RAM/port/VM policy đủ | HOLD |
-| Image | Digest/platform, signature/evidence và registry policy đạt | HOLD/REJECT |
-| Registry auth | Pull-only identity, TLS và network hoạt động | HOLD |
-| Configuration | Model đã render, review, không thiếu biến/secret | HOLD |
-| IAM/runtime | User/caps/mounts/network được duyệt | HOLD/REJECT |
-| Data | Đúng volume/path/owner/schema, không rỗng nhầm | HOLD |
-| Backup | Có backup nhất quán, kiểm restore theo policy | HOLD |
-| Migration | Có compatibility, rollback/repair plan | HOLD |
-| Release | Smoke/end-to-end tests và người phê duyệt | HOLD |
-| Recovery | Bản cũ/digest/config/secret và data strategy sẵn sàng | HOLD |
+| Target identity | Context and actual Engine match inventory | HOLD |
+| Host capacity | Disk/CPU/RAM/port/VM policy sufficient | HOLD |
+| Image | Digest/platform, signature/evidence, and registry policy pass | HOLD/REJECT |
+| Registry auth | Pull-only identity, TLS, and network work | HOLD |
+| Configuration | Model rendered, reviewed, no missing vars/secrets | HOLD |
+| IAM/runtime | User/caps/mounts/network approved | HOLD/REJECT |
+| Data | Correct volume/path/owner/schema, not accidentally empty | HOLD |
+| Backup | Consistent backup exists, restore tested per policy | HOLD |
+| Migration | Compatibility and rollback/repair plan exist | HOLD |
+| Release | Smoke/end-to-end tests and approver present | HOLD |
+| Recovery | Old release/digest/config/secrets and data strategy ready | HOLD |
 
-**APPROVED chỉ khi các gate bắt buộc đạt**. Một image chạy được trong development không miễn việc xác định đúng Engine/dữ liệu/secret production.
+**APPROVED only when mandatory gates pass.** An image running in development does not waive verifying the right production Engine/data/secrets.
 
-### 15.2. Tách ba pha kiểm tra
+### 15.2. Separating Three Verification Phases
 
-**Pha 1 — Đọc cấu hình/metadata:** `docker info`, `docker compose config --quiet`, `docker volume inspect`, manifest info, access review. Không tạo container/volume.
+**Phase 1 — Read config/metadata:** `docker info`, `docker compose config --quiet`, `docker volume inspect`, manifest info, access review. Creates no containers/volumes.
 
-**Pha 2 — Kiểm kết nối và quyền có kiểm soát:** registry pull trên môi trường phù hợp, test DNS/ingress/DB ở staging, xác minh config path/secret availability, backup restore rehearsal. Có thể tạo artifact/cache/test workload.
+**Phase 2 — Controlled connectivity and permission checks:** registry pull in an appropriate environment, DNS/ingress/DB tests in staging, verifying config path/secret availability, backup restore rehearsal. May create artifacts/cache/test workloads.
 
-**Pha 3 — Deploy có approval:** tạo/recreate containers, migration, traffic switch và rollback nếu fail. Chỉ thực hiện khi người có thẩm quyền đã xác nhận scope/timing.
+**Phase 3 — Approved deploy:** create/recreate containers, migrations, traffic switch, and rollback on failure. Execute only after authorized owners confirm scope/timing.
 
-Không coi pha 1 PASS là bằng chứng pha 2/3 tự thành công.
+Do not treat Phase 1 PASS as proof that Phases 2 and 3 will succeed automatically.
 
-## 16. Chuẩn bị quy trình triển khai và kiểm chứng sau thay đổi
+## 16. Preparing the Deployment Flow and Post-Change Verification
 
-### 16.1. Thứ tự triển khai mẫu
+### 16.1. Sample Deployment Sequence
 
 ~~~mermaid
 flowchart TD
@@ -859,97 +860,98 @@ flowchart TD
     CFG --> DATA["Volume/data integrity + backups + migration plan"]
     DATA --> TEST["Staging smoke + recovery rehearsal"]
     TEST --> APPROVE{"Approval + change window?"}
-    APPROVE -->|"Không"| HOLD["HOLD"]
-    APPROVE -->|"Có"| PULL["Pull approved digest trên target"]
-    PULL --> DEPLOY["Apply changes có giới hạn"]
+    APPROVE -->|"No"| HOLD["HOLD"]
+    APPROVE -->|"Yes"| PULL["Pull approved digest on target"]
+    PULL --> DEPLOY["Apply scoped changes"]
     DEPLOY --> VERIFY["Verify running digest, health, logs, business"]
-    VERIFY -->|"Fail"| ROLLBACK["Rollback/restore theo runbook"]
+    VERIFY -->|"Fail"| ROLLBACK["Rollback/restore per runbook"]
     VERIFY -->|"Pass"| MON["Monitor + close change"]
 ~~~
 
-Giai đoạn chuẩn bị phải hoàn thành **trước** khi biến `up -d` hoặc migration thành hành động cuối cùng của pipeline. Không nên “đoán còn chỗ” và pull image mới rồi mới kiểm disk.
+Preparation must finish **before** `up -d` or a migration becomes the pipeline's final action. Do not "assume space is left," pull a new image, and only then check disk space.
 
-### 16.2. Những lệnh thay đổi trạng thái có hiệu ứng khác nhau
+### 16.2. State-Changing Commands Have Different Effects
 
-| Lệnh | Hiệu ứng cần biết |
+| Command | Effect to Know |
 |---|---|
-| `docker compose config --quiet` | Phân tích/kiểm model, không tạo container |
-| `docker compose config --images` | Hiển thị image references; không chạy image |
-| `docker compose pull` | Kéo image về Engine, không recreate service |
-| `docker compose up -d` | Tạo/recreate/start containers theo model |
-| `docker compose restart` | Restart container đã có, **không** áp dụng env/port mappings mới kiểu recreate |
-| `docker compose down` | Dừng/xóa containers và networks thuộc project; giữ named volumes mặc định |
-| `docker compose down --volumes` | Có thể xóa volumes do project quản lý; nguy cơ mất dữ liệu |
-| `docker volume rm` / `prune` | Xóa dữ liệu/lưu trữ theo phạm vi lệnh; không là cách “debug mạng” |
-| `docker compose logs` / `ps` | Quan sát trạng thái, không thay ứng dụng |
-| `docker inspect` | Đọc metadata; không tự xác minh nghiệp vụ |
+| `docker compose config --quiet` | Parses/validates model; creates no containers |
+| `docker compose config --images` | Lists image references; does not run images |
+| `docker compose pull` | Pulls images to the Engine; does not recreate services |
+| `docker compose up -d` | Creates/recreates/starts containers per model |
+| `docker compose restart` | Restarts existing containers; **does not** apply new env/port mappings like recreate |
+| `docker compose down` | Stops/removes project containers and networks; preserves named volumes by default |
+| `docker compose down --volumes` | Can remove project-managed volumes; risk of data loss |
+| `docker volume rm` / `prune` | Deletes data/storage per command scope; not a way to "debug networking" |
+| `docker compose logs` / `ps` | Observes state; does not modify the application |
+| `docker inspect` | Reads metadata; does not verify business logic |
 
-Lệnh `down` cũng có thể gây downtime với một ứng dụng đơn replica. Đừng hứa `up -d` cung cấp rolling update zero-downtime. Muốn giảm gián đoạn cần blue-green/canary/HA proxy/ingress hoặc nền tảng orchestration và capacity phù hợp.
+`down` can also cause downtime for a single-replica application. Do not promise that `up -d` gives zero-downtime rolling updates. Reducing disruption requires blue-green/canary/HA proxy/ingress or an appropriate orchestration platform and capacity.
 
-### 16.3. Sau triển khai phải kiểm **artifact thực**
+### 16.3. Post-Deploy Must Verify the **Actual Artifact**
 
-Không chỉ kiểm tag trong Compose file; hãy đối chiếu **container đang chạy với digest được phê duyệt** và Image ID/reference thích hợp theo metadata Engine/registry. Chú ý `.Image` của container thường là image configuration hash, **không phải manifest/index digest registry**; cần lưu mapping từ approved digest → pulled image → running container ID để có bằng chứng chính xác.
+Do not just check the tag in the Compose file; compare the **running container against the approved digest** and appropriate Image ID/reference via Engine/registry metadata. Note that a container's `.Image` is typically the image configuration hash, **not the registry manifest/index digest**; retain the mapping from approved digest → pulled image → running container ID for accurate evidence.
 
-Kiểm đồng thời:
+Check concurrently:
 
-- Đúng Docker Engine và Compose project.
-- Đúng image/digest/platform/config version.
-- Health/readiness từ proxy hoặc client thật, không chỉ container local healthcheck.
-- Database queries/migrations và quyền ghi đúng data path.
-- Logs/metrics/traces và resource consumption.
-- TLS/ingress, DNS, ports, network ACL và authentication.
-- Backup/recovery vẫn hợp lệ sau thay đổi.
-- Không có container cũ lạc project hoặc secrets cũ còn hiệu lực ngoài ý muốn.
+- Correct Docker Engine and Compose project.
+- Correct image/digest/platform/config version.
+- Health/readiness from a proxy or real client, not just the container's local healthcheck.
+- Database queries/migrations and write permissions on the right data path.
+- Logs/metrics/traces and resource consumption.
+- TLS/ingress, DNS, ports, network ACLs, and authentication.
+- Backup/recovery remains valid after the change.
+- No orphaned old-project containers or unintentionally still-valid old secrets.
 
-## 17. Rollback và phục hồi phải được chuẩn bị như một release thứ hai
+## 17. Rollback and Recovery Must Be Prepared Like a Second Release
 
-### 17.1. Artifact và cấu hình của release cũ
+### 17.1. Artifacts and Configuration of the Previous Release
 
-Cần lưu:
+Record:
 
-- Image digest v1, nơi pull và kết quả security revalidation nếu cần.
-- Compose revision v1 cùng variable values **không nhạy cảm** và link tới secret versions.
-- Host/volume/path layout v1, user/group permissions.
-- DNS/ingress/load balancer routes và feature flag states.
-- DB schema/backup compatible và migration reversal hoặc restore plan.
-- Monitoring/smoke tests để biết rollback đạt hay không.
-- Người có thẩm quyền quyết định rollback vs continue-forward.
+- Image digest v1, pull location, and security revalidation results if required.
+- Compose revision v1 along with **non-sensitive** variable values and links to secret versions.
+- Host/volume/path layout v1 and user/group permissions.
+- DNS/ingress/load balancer routes and feature flag states.
+- DB schema/backup compatibility and migration reversal or restore plan.
+- Monitoring/smoke tests to verify whether rollback succeeded.
+- Authorized decision maker for rollback vs. continue-forward.
 
-Một image cũ từng hoạt động có thể **không còn an toàn** vì CVE/EOL/key compromise; cần cân nhắc chính sách an ninh khi chọn rollback.
+An old image that previously worked may **no longer be safe** due to CVEs/EOL/key compromise; weigh security policy when choosing rollback.
 
-### 17.2. Rollback app không có nghĩa restore DB
+### 17.2. App Rollback Does Not Mean DB Restore
 
-| Thay đổi thất bại | Cách phục hồi có thể cần | Lưu ý |
+| Failed Change | Recovery That May Be Needed | Notes |
 |---|---|---|
-| Image logic lỗi, schema không đổi | Deploy lại digest v1 | Kiểm CVE và data compatibility |
-| Runtime config sai | Khôi phục config revision và recreate | Không lộ secret values |
-| Secret hết hạn/thu hồi | Provision/rotate đúng secret | Không hard-code token |
-| DB migration phá schema | Repair/restore theo DBA plan | Image rollback không đủ |
-| Volume bị hỏng/xóa | Restore dữ liệu từ backup hợp lệ | Không giải bằng `docker build` |
-| Host hỏng hoàn toàn | DR Engine + volumes + registry + IAM + DNS | Volume local không tự chuyển host |
-| Registry outage | Cache/mirror đã phê duyệt | Không dùng tag/source ngẫu nhiên |
+| Buggy image logic, unchanged schema | Redeploy digest v1 | Check CVEs and data compatibility |
+| Wrong runtime config | Restore config revision and recreate | Do not expose secret values |
+| Expired/revoked secret | Provision/rotate right secret | Do not hard-code tokens |
+| Schema-breaking DB migration | Repair/restore per DBA plan | Image rollback is insufficient |
+| Corrupted/deleted volume | Restore data from valid backup | Cannot be solved with `docker build` |
+| Total host failure | DR Engine + volumes + registry + IAM + DNS | Local volumes do not auto-move hosts |
+| Registry outage | Approved cache/mirror | Do not use arbitrary tags/sources |
 
-### 17.3. Stop conditions và bằng chứng sau recovery
+### 17.3. Stop Conditions and Post-Recovery Evidence
 
-Dừng rollout và kích hoạt runbook khi gặp:
+Halt the rollout and trigger the runbook when encountering:
 
-- Container liên tục restart/OOM, không đạt readiness trong ngưỡng.
-- Số lỗi nghiệp vụ/latency vượt SLO canary/production.
-- DB migration fail hoặc phát hiện bất nhất dữ liệu.
-- Bind mount trỏ nhầm thư mục/volume rỗng ngoài dự kiến.
-- Registry artifact/digest không khớp hồ sơ.
-- Secret/TLS/identity thiếu hoặc bị lộ.
-- Disk/capacity tụt dưới ngưỡng an toàn.
-- Application không thể graceful stop hoặc rollback path chưa xác thực.
+- Containers continuously restarting/OOMing or failing readiness within threshold.
+- Business error counts/latency breaching canary/production SLOs.
+- Failed DB migration or detected data inconsistency.
+- Bind mount pointing to an unexpectedly empty directory/volume.
+- Registry artifact/digest mismatch against the record.
+- Missing or exposed secret/TLS/identity.
+- Disk/capacity dropping below safe thresholds.
+- Application unable to gracefully stop or unverified rollback path.
 
-Sau rollback/restore, kiểm **business request**, dữ liệu thực, performance, logs và audit record. Đừng đóng incident chỉ vì `docker compose ps` hiển thị `Up`.
-## 18. Lab A — Lập phiếu preflight chỉ đọc trên Docker Engine được phép
+After rollback/restore, verify **business requests**, actual data, performance, logs, and audit records. Never close an incident simply because `docker compose ps` shows `Up`.
 
-**Mục tiêu:** nhận biết Engine mục tiêu, phiên bản, tài nguyên Docker, volumes và image list mà **không** pull, tạo hay xóa container.
+## 18. Lab A — Read-Only Preflight Worksheet on an Authorized Docker Engine
 
-**Điều kiện:** có Docker CLI/Compose plugin, Engine lab hoặc staging được cấp quyền. Không dùng production làm nơi thử nghiệm nếu không có authorization. Nếu Engine chưa chạy hoặc không được cấp quyền, dừng tại phần đọc kết quả mẫu.
+**Goal:** identify the target Engine, versions, Docker resources, volumes, and image list **without** pulling, creating, or deleting containers.
 
-### 18.1. Xác minh danh tính đích
+**Prerequisites:** Docker CLI/Compose plugin, an authorized lab or staging Engine. Do not use production as a testbed without authorization. If the Engine is not running or you lack permission, stop at reading the sample outputs.
+
+### 18.1. Verify Target Identity
 
 ~~~bash
 docker context ls
@@ -959,20 +961,20 @@ docker compose version
 docker info --format 'engine={{.Name}} os={{.OperatingSystem}} arch={{.Architecture}}'
 ~~~
 
-Viết:
+Write down:
 
 ~~~text
-Target context: [điền]
-Expected Engine identity: [điền từ inventory]
-Observed Engine name: [điền từ docker info]
-OS / architecture: [điền]
-Engine version / Compose version: [điền]
-Kết luận target identity: PASS / HOLD
+Target context: [fill in]
+Expected Engine identity: [fill in from inventory]
+Observed Engine name: [fill in from docker info]
+OS / architecture: [fill in]
+Engine version / Compose version: [fill in]
+Target identity conclusion: PASS / HOLD
 ~~~
 
-Nếu thấy Engine name khác hồ sơ, **HOLD** thay vì chuyển sang một context khác theo cảm tính.
+If the Engine name differs from the record, **HOLD** rather than switching to another context by guesswork.
 
-### 18.2. Kiểm storage/capacity theo phạm vi được cấp
+### 18.2. Check Storage/Capacity Within Authorized Scope
 
 ~~~bash
 docker system df
@@ -981,9 +983,9 @@ docker network ls
 docker image ls
 ~~~
 
-Đây là các lệnh chủ yếu chỉ đọc nhưng output có thể lộ tên workload/registry nội bộ. Không in `docker inspect` của container chứa env secrets hoặc copy log toàn bộ sang nơi công khai.
+These commands are mostly read-only, but output can reveal internal workload/registry names. Do not print `docker inspect` of containers holding env secrets or copy full logs to public places.
 
-Nếu có quyền SSH tới Linux host lab:
+If you have SSH access to the Linux lab host:
 
 ~~~bash
 df -h
@@ -991,43 +993,43 @@ df -i
 free -h
 ~~~
 
-So sánh disk host với Docker image usage; còn chỗ trong image store không có nghĩa volume storage có đủ dung lượng. Với Docker Desktop cần xét thêm VM disk/resource limits.
+Compare host disk against Docker image usage; free space in the image store does not mean volume storage has sufficient space. With Docker Desktop, also check VM disk/resource limits.
 
-### 18.3. Tính liệu còn chỗ cho rollback không
+### 18.3. Calculate Whether Room Remains for Rollback
 
-Dữ kiện giả định:
+Hypothetical data:
 
 ~~~text
-VM/host còn trống: 12 GiB
-Image v2 cần thêm 3 GiB
-Logs và temp trong release window: 2 GiB
+VM/host free space: 12 GiB
+New v2 image requires: 3 GiB
+Logs and temp during release window: 2 GiB
 Temporary backup/migration: 5 GiB
-Buffer tối thiểu theo policy: 4 GiB
-Tổng cần: 14 GiB
+Minimum policy buffer: 4 GiB
+Total needed: 14 GiB
 ~~~
 
-12 GiB nhỏ hơn 14 GiB → **HOLD** dù `docker compose config` có thể PASS. Không chạy prune để tự ý tạo chỗ; cần tăng capacity, chuyển backup temp theo plan hoặc giảm phạm vi ở cấp thiết kế.
+12 GiB is less than 14 GiB → **HOLD** even if `docker compose config` passes. Do not run prune arbitrarily to make room; expand capacity, relocate temporary backups per plan, or reduce scope at the design level.
 
-### 18.4. Phiếu chấm điều kiện máy đích
+### 18.4. Target Host Readiness Scorecard
 
-| Gate | Bằng chứng | PASS/HOLD |
+| Gate | Evidence | PASS/HOLD |
 |---|---|---|
-| Engine identity | `docker info .Name` khớp inventory | ... |
-| Platform | OS/arch được image hỗ trợ | ... |
-| Engine/Compose version | Trong support matrix | ... |
-| Disk/inodes | Đủ release + rollback + backup buffer | ... |
-| CPU/RAM/PIDs | Capacity và limits phù hợp | ... |
-| Registry reachability | Network/DNS/TLS trong policy | ... |
-| Ingress/egress | Firewall/port/TLS được duyệt | ... |
-| Backup & restore | Restore test còn hiệu lực | ... |
+| Engine identity | `docker info .Name` matches inventory | ... |
+| Platform | OS/arch supported by image | ... |
+| Engine/Compose version | Within support matrix | ... |
+| Disk/inodes | Sufficient for release + rollback + backup buffer | ... |
+| CPU/RAM/PIDs | Capacity and limits appropriate | ... |
+| Registry reachability | Network/DNS/TLS within policy | ... |
+| Ingress/egress | Firewall/ports/TLS approved | ... |
+| Backup & restore | Restore test still valid | ... |
 
-Bài lab hoàn thành khi có **một bảng trạng thái rõ ràng**, không nhất thiết mọi gate phải PASS. Ghi HOLD đúng thời điểm là kết quả tốt.
+The lab is complete when you have **a clear status table**, not necessarily all gates PASS. Recording HOLD at the right time is a good result.
 
-## 19. Lab B — Kiểm thử Compose interpolation mà không tạo container
+## 19. Lab B — Testing Compose Interpolation Without Creating Containers
 
-**Mục tiêu:** thấy khác biệt giữa file cấu hình được render và container runtime; phát hiện biến thiếu hoặc host port không phù hợp trước khi chạy `up`.
+**Goal:** observe the difference between the rendered config file and container runtime; catch missing variables or unsuitable host ports before running `up`.
 
-Chỉ tạo hai file **trong thư mục lab riêng của người học**, không phải trong thư mục module này. Mẫu dùng image public để phân tích cấu hình, **không coi image là đủ điều kiện production**, và lab **không pull/run image**.
+Create the two files **only in your own dedicated lab directory**, not inside this module directory. The sample uses a public image to analyze configuration, **does not treat the image as production-ready**, and the lab **does not pull/run the image**.
 
 ### 19.1. File `compose.lab.yaml`
 
@@ -1050,7 +1052,7 @@ services:
       - no-new-privileges:true
 ~~~
 
-Mẫu này dùng để **render model**, không bảo đảm image `busybox` có HTTP server trên port 8080. `ports` là một yêu cầu publish, không tự tạo listener.
+This sample is for **rendering the model**, not guaranteeing that the `busybox` image runs an HTTP server on port 8080. `ports` is a publish request and does not create a listener.
 
 ### 19.2. File `.env.lab`
 
@@ -1060,9 +1062,9 @@ LAB_HOST_PORT=18088
 APP_MODE=lab
 ~~~
 
-Không chứa secret. Với deployment thật, `APP_IMAGE` phải là digest đã kiểm duyệt; không dùng tag mutable này làm mẫu production.
+Contains no secrets. In real deployments, `APP_IMAGE` must be a vetted digest; do not use this mutable tag as a production pattern.
 
-### 19.3. Render mà không chạy
+### 19.3. Render Without Running
 
 ~~~bash
 docker compose --env-file .env.lab -f compose.lab.yaml config --quiet
@@ -1070,38 +1072,38 @@ docker compose --env-file .env.lab -f compose.lab.yaml config --images
 docker compose --env-file .env.lab -f compose.lab.yaml config --services
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
-config --quiet: exit code 0 nếu YAML/variables hợp lệ
+config --quiet: exit code 0 if YAML/variables are valid
 config --images: busybox:1.36
 config --services: demo
 ~~~
 
-Không có container nào được tạo. Nếu không có Docker Engine đang chạy, một số lệnh `config` vẫn có thể xử lý file cục bộ theo khả năng plugin; đừng suy chúng đã kiểm Engine target hoặc quyền registry.
+No containers are created. If no Docker Engine is running, some `config` commands can still process local files depending on plugin behavior; do not infer that they checked the target Engine or registry permissions.
 
-### 19.4. Diễn tập fail-fast
+### 19.4. Fail-Fast Drill
 
-Xóa dòng `APP_MODE=lab` khỏi `.env.lab` (ở file lab), rồi chạy lại `config --quiet`. Với mẫu dùng `${APP_MODE:?APP_MODE required}`, Compose cần báo lỗi vì biến thiếu/rỗng. Đó là **kết quả mong muốn**: chặn trước khi deploy.
+Remove the `APP_MODE=lab` line from `.env.lab` (in the lab file) and re-run `config --quiet`. With `${APP_MODE:?APP_MODE required}`, Compose should report an error for the missing/empty variable. That is the **desired outcome**: blocking before deploy.
 
-Đặt lại dòng, sau đó giả sử operator chọn `LAB_HOST_PORT=443` mà chưa kiểm port conflict/ingress. `config --quiet` có thể vẫn PASS, vì nó **không chứng minh cổng 443 trên host thực đã trống**. Kết luận: parse PASS không thay preflight host/network.
+Restore the line, then suppose an operator sets `LAB_HOST_PORT=443` without checking port conflicts/ingress. `config --quiet` can still PASS because it **does not prove port 443 on the real host is free**. Conclusion: a passing parse does not replace host/network preflight.
 
-### 19.5. Câu hỏi kết thúc lab
+### 19.5. End-of-Lab Questions
 
-- `APP_IMAGE` có tự xuất hiện trong container environment không? **Không**, trừ khi được khai báo rõ.
-- `.env.lab` có tự trở thành secret store không? **Không**.
-- Có `ports` là app tự listen port 8080 không? **Không**.
-- `config --quiet` có kiểm registry token hoặc signature không? **Không**.
-- `LAB_HOST_PORT` làm đổi port app trong container không? **Không**; container vẫn tham chiếu port 8080 trong mapping.
-- Nếu remote context được chọn thì bind path/host port thuộc máy nào? **Daemon host**, không mặc nhiên laptop.
+- Does `APP_IMAGE` automatically appear in the container environment? **No**, unless explicitly declared.
+- Does `.env.lab` automatically become a secret store? **No**.
+- Does having `ports` make the app automatically listen on port 8080? **No**.
+- Does `config --quiet` check registry tokens or signatures? **No**.
+- Does `LAB_HOST_PORT` change the app's port inside the container? **No**; the container still references port 8080 in the mapping.
+- If a remote context is selected, which machine do bind paths and host ports belong to? The **daemon host**, not automatically the laptop.
 
-## 20. Lab C — Backup/restore một volume **thử nghiệm**, không dùng dữ liệu production
+## 20. Lab C — Backing Up and Restoring a **Test** Volume Without Production Data
 
-**Mục tiêu:** phân biệt volume của Engine và việc chứng minh có thể restore. Lab tạo **ba volumes mang tên riêng** trên Engine lab được phép: một volume dữ liệu, một volume giữ bản tar, một volume phục hồi. Cả ba đều thuộc **cùng một Engine**, do đó **bài lab chưa chứng minh off-host DR**.
+**Goal:** distinguish an Engine volume from proving it can be restored. The lab creates **three distinctly named volumes** on an authorized lab Engine: one data volume, one tar backup volume, and one restore volume. All three reside on the **same Engine**, so **this lab does not prove off-host DR**.
 
-**Điều kiện:** chỉ chạy trên Engine lab, không chạy production; có quyền tạo volumes và chạy image `busybox:1.36` được môi trường cho phép. Trước khi chạy, kiểm không có volume trùng tên thuộc ứng dụng khác. Nếu không được phép tạo volumes, làm bài như tình huống trên giấy.
+**Prerequisites:** run only on a lab Engine, never production; permission to create volumes and run the permitted `busybox:1.36` image. Before running, verify no volume with the same name belongs to another app. If not allowed to create volumes, complete this as a paper exercise.
 
-### 20.1. Kiểm tên không trùng
+### 20.1. Check for Non-Conflicting Names
 
 ~~~bash
 docker context show
@@ -1111,12 +1113,12 @@ docker volume inspect preflight-lab-backup-v1
 docker volume inspect preflight-lab-restored-v1
 ~~~
 
-Nếu `inspect` báo không tồn tại, đó là kết quả hợp lý trước lab. **Nếu một tên đã tồn tại, dừng và chọn ba tên lab khác**, không ghi đè hoặc xóa nó.
+If `inspect` reports not found, that is the expected pre-lab state. **If a name already exists, stop and choose three different lab names**—do not overwrite or delete it.
 
-### 20.2. Tạo volumes test và một file dữ liệu giả
+### 20.2. Create Test Volumes and a Dummy Data File
 
 ~~~bash
-# CHỈ TRONG ENGINE LAB ĐƯỢC PHÉP.
+# ONLY ON AN AUTHORIZED LAB ENGINE.
 docker volume create preflight-lab-data-v1
 docker volume create preflight-lab-backup-v1
 
@@ -1125,9 +1127,9 @@ docker run --rm \
   busybox:1.36 sh -c 'printf "release-test-data\n" > /data/check.txt'
 ~~~
 
-Không có password, database, dữ liệu cá nhân hoặc đường host production trong lab này. `docker run` tạo và xóa một container tạm, **không xóa named volume**.
+There are no passwords, databases, personal data, or production host paths in this lab. `docker run` creates and removes a temporary container **without deleting the named volume**.
 
-### 20.3. Archive dữ liệu **đã dừng ghi**
+### 20.3. Archive Data Where **Writes Have Stopped**
 
 ~~~bash
 docker run --rm \
@@ -1136,9 +1138,9 @@ docker run --rm \
   busybox:1.36 sh -c 'cd /data && tar -czf /backup/data.tar.gz .'
 ~~~
 
-Không có writer đang hoạt động nên file thử nghiệm nhất quán ở mức đơn giản. Đối với PostgreSQL/MySQL/Redis production đang ghi, **không dùng lệnh tar đơn giản này làm database-consistent backup**.
+No active writer is running, so the test file is consistent at a simple level. For live PostgreSQL/MySQL/Redis in production, **do not use this simple tar command as a database-consistent backup**.
 
-### 20.4. Restore sang volume **khác**, không đè dữ liệu nguồn
+### 20.4. Restore to a **Different** Volume Without Overwriting Source Data
 
 ~~~bash
 docker volume create preflight-lab-restored-v1
@@ -1149,7 +1151,7 @@ docker run --rm \
   busybox:1.36 sh -c 'cd /restore && tar -xzf /backup/data.tar.gz'
 ~~~
 
-Xác minh:
+Verify:
 
 ~~~bash
 docker run --rm \
@@ -1157,61 +1159,61 @@ docker run --rm \
   busybox:1.36 cat /restore/check.txt
 ~~~
 
-Kỳ vọng in:
+Expected output:
 
 ~~~text
 release-test-data
 ~~~
 
-**Bài học chính:** có bản backup chưa đủ; phải restore được và kiểm đúng dữ liệu. Backup volume test vẫn nằm **trên cùng Engine/storage fault domain**; nếu host mất, cả backup cũng có thể mất. Production cần off-host/off-site copy, encryption, policy retention và restore rehearsal.
+**Key takeaway:** having a backup file is not enough; you must be able to restore it and verify the exact data. The test backup volume still lives **on the same Engine/storage fault domain**; if the host is lost, the backup can be lost too. Production requires off-host/off-site copies, encryption, retention policies, and restore rehearsals.
 
-### 20.5. Dọn tài nguyên lab có giới hạn
+### 20.5. Scoped Lab Resource Cleanup
 
-Chỉ sau khi xác minh ba volume là **do chính bạn tạo**, không có container nào đang dùng và không cần giữ chứng cứ:
+Only after verifying all three volumes were **created by you**, no container is using them, and evidence no longer needs to be kept:
 
 ~~~bash
-# MẪU DỌN DẸP — xác nhận rõ đúng ba tên volume lab.
+# CLEANUP SAMPLE — explicitly confirm the three lab volume names.
 docker volume rm preflight-lab-data-v1 \
   preflight-lab-backup-v1 preflight-lab-restored-v1
 ~~~
 
-**Không chạy `docker volume prune` hoặc `docker compose down --volumes` để dọn lab**. Xóa volume xóa dữ liệu trong volume; trên Engine chung, luôn kiểm đúng context và scope.
+**Do not run `docker volume prune` or `docker compose down --volumes` to clean up the lab.** Removing volumes deletes their data; on shared Engines, always verify context and scope.
 
-## 21. Lab D — Tabletop: quyết định có được đưa release vào production?
+## 21. Lab D — Tabletop: Deciding Whether a Release Can Enter Production
 
-**Tình huống:** một nhóm có image Java v2. Registry tư nhân còn truy cập được từ CI nhưng production host chưa được cấp pull token. Image tag `2.7.0` chưa pin digest. Host production gần đầy disk, còn 5 GiB. Database schema migration đổi tên cột, rollback v1 có thể fail. Named volume `db-data` tồn tại trên host staging, chưa thấy trên production. Compose bind `./config/application.yml` nhưng CLI chạy từ laptop và Engine là remote. File `.env` của nhóm có DB password thật, chưa có secret management; app chạy root vì UID non-root không ghi được log directory.
+**Scenario:** a team has a Java v2 image. The private registry is reachable from CI, but the production host has not been issued a pull token. The image tag `2.7.0` is not pinned by digest. The production host is nearly out of disk, with 5 GiB left. The database schema migration renames a column, so v1 rollback may fail. The named volume `db-data` exists on the staging host but has not been seen on production. Compose bind-mounts `./config/application.yml`, yet the CLI runs from a laptop targeting a remote Engine. The team's `.env` file holds the real DB password with no secret management; the app runs as root because the non-root UID cannot write to the log directory.
 
-### 21.1. Đánh giá từng hợp đồng
+### 21.1. Evaluating Each Contract
 
-| Gate | Bằng chứng hiện có | Quyết định hợp lý |
+| Gate | Available Evidence | Reasonable Decision |
 |---|---|---|
-| Target identity | Chưa xác nhận Engine hostname/context | HOLD |
-| Host capacity | 5 GiB, chưa tính layers/backup/rollback | HOLD |
-| Image identity | Chỉ tag, chưa có digest/verification | HOLD |
-| Registry auth | Host production chưa có pull identity | HOLD |
-| Config/bind path | Source path không được kiểm trên daemon host | HOLD |
-| Secret | DB password trong `.env` và workflow không được bảo vệ | HOLD/REJECT theo policy |
-| Runtime UID | App chưa chạy được non-root; root dùng như workaround | HOLD |
-| Data volume | Chỉ có volume staging; prod data chưa rõ | HOLD |
-| DB migration | Chưa có backward-compatibility/restore plan | HOLD |
-| Rollback | V1 có thể không dùng schema mới | HOLD |
+| Target identity | Engine hostname/context not yet verified | HOLD |
+| Host capacity | 5 GiB, excluding layers/backup/rollback | HOLD |
+| Image identity | Tag only, no digest/verification | HOLD |
+| Registry auth | Production host lacks pull identity | HOLD |
+| Config/bind path | Source path not verified on daemon host | HOLD |
+| Secret | DB password in `.env` and workflow unprotected | HOLD/REJECT per policy |
+| Runtime UID | App cannot run non-root; root used as workaround | HOLD |
+| Data volume | Only staging volume exists; prod data unclear | HOLD |
+| DB migration | No backward-compatibility/restore plan | HOLD |
+| Rollback | V1 may not work with new schema | HOLD |
 
-**Kết luận mẫu:** không triển khai. Tạo issue/ticket cho từng owner, đừng giải quyết bằng một lệnh `compose up -d` hoặc copy password trực tiếp vào YAML.
+**Sample conclusion:** do not deploy. Open issues/tickets for each owner rather than resolving it with `compose up -d` or copying passwords directly into YAML.
 
-### 21.2. Người học cần đề xuất bước sửa tối thiểu
+### 21.2. Minimum Remediation Steps Learners Should Propose
 
-1. Kiểm đúng Docker context và inventory production host.
-2. Kiểm disk/capacity, phương án image cache/rollback.
-3. Verify publisher, manifest digest/platform và supply-chain evidence.
-4. Provision identity **pull-only** ở production qua credential store/runner.
-5. Đưa secrets vào cơ chế được duyệt, rotate password nếu đã lộ.
-6. Provision config file đúng path **daemon host** hoặc configs phù hợp.
-7. Xác định DB/volume thật, backup-consistent và restore test.
-8. Thiết kế migration expand–contract hoặc kế hoạch phục hồi dữ liệu.
-9. Sửa permissions UID/GID/write path theo least privilege.
-10. Render Compose model, thử trên staging với đúng artifact, rồi mới xem xét approval.
+1. Verify the exact Docker context and production host inventory.
+2. Check disk/capacity and image cache/rollback space.
+3. Verify publisher, manifest digest/platform, and supply-chain evidence.
+4. Provision a **pull-only** identity in production via a credential store/runner.
+5. Move secrets into an approved mechanism and rotate the password if exposed.
+6. Provision the config file at the right **daemon host** path or appropriate configs.
+7. Identify the real DB/volume, DB-consistent backup, and restore test.
+8. Design an expand–contract migration or data recovery plan.
+9. Fix UID/GID/write-path permissions under least privilege.
+10. Render the Compose model, test on staging with the exact artifact, and only then consider approval.
 
-### 21.3. Phiếu quyết định mẫu
+### 21.3. Sample Decision Record
 
 ~~~yaml
 release: payment-api-v2
@@ -1229,166 +1231,166 @@ decision: HOLD
 approver: NOT_ASSIGNED
 ~~~
 
-Đây không phải policy engine thực. **Boolean do người dùng tự khai báo không thay bằng chứng xác thực** từ CI/registry/backup/PKI/owner.
+This is not a real policy engine. **Self-reported user booleans do not replace verified evidence** from CI/registry/backup/PKI/owners.
 
-## 22. Bảng lỗi preflight và hướng điều tra
+## 22. Preflight Failure Table and Investigation Guide
 
-| Triệu chứng | Lớp lỗi thường gặp | Hành động phù hợp |
+| Symptom | Common Failure Class | Appropriate Action |
 |---|---|---|
-| `Cannot connect to Docker daemon` | Context, socket, daemon service, SSH/mTLS | Xác định Engine/identity/socket thay vì chmod tùy tiện |
-| `permission denied /var/run/docker.sock` | User không có quyền Engine | IAM/authorization review; không cấp rộng nhóm docker |
-| `unauthorized: authentication required` khi pull | Registry credentials/scope | Pull-only token, credential helper, expiry |
-| `denied: requested access` | Repository/scope không được phép | Kiểm registry path và IAM |
-| `manifest unknown` | Tag/digest/reference sai hoặc artifact bị xóa | Đối chiếu release record |
-| `no matching manifest for linux/arm64` | Image không hỗ trợ platform | Build/publish đúng platform; không assume emulation |
-| `x509: certificate signed by unknown authority` | CA/trust chain không đúng | Quản lý CA hợp lệ, không tắt TLS |
-| `no space left on device` | Disk hoặc inodes đầy | Capacity plan, xem Docker df/host disk, không prune bừa |
-| `bind: address already in use` | Host port conflict | Kiểm process/port/ingress, chọn port theo policy |
-| `bind source path does not exist` | Bind mount source thiếu ở daemon host | Provision đúng path/owner, không tự tạo thư mục rỗng |
-| `permission denied` trên volume | UID/GID/ACL/SELinux/readonly | Review ownership và write paths |
-| File config chỉ có trên laptop | Remote Engine bind semantics | Provision host path hoặc dùng configs/secrets phù hợp |
-| `compose config` PASS nhưng app crash | Parser không kiểm runtime logic | Logs, health, resource limits, secrets, DB |
+| `Cannot connect to Docker daemon` | Context, socket, daemon service, SSH/mTLS | Verify Engine/identity/socket instead of arbitrary chmod |
+| `permission denied /var/run/docker.sock` | User lacks Engine permissions | IAM/authorization review; do not broadly grant the docker group |
+| `unauthorized: authentication required` on pull | Registry credentials/scope | Pull-only token, credential helper, expiry |
+| `denied: requested access` | Repository/scope not permitted | Check registry path and IAM |
+| `manifest unknown` | Wrong tag/digest/reference or deleted artifact | Cross-check release record |
+| `no matching manifest for linux/arm64` | Image does not support platform | Build/publish right platform; do not assume emulation |
+| `x509: certificate signed by unknown authority` | Invalid CA/trust chain | Manage valid CA; do not disable TLS |
+| `no space left on device` | Disk or inodes full | Capacity plan, inspect Docker df/host disk, do not prune blindly |
+| `bind: address already in use` | Host port conflict | Check process/port/ingress, choose port per policy |
+| `bind source path does not exist` | Missing bind mount source on daemon host | Provision right path/owner; do not auto-create empty dirs |
+| `permission denied` on volume | UID/GID/ACL/SELinux/readonly | Review ownership and write paths |
+| Config file only exists on laptop | Remote Engine bind semantics | Provision host path or use suitable configs/secrets |
+| `compose config` PASSES but app crashes | Parser does not check runtime logic | Logs, health, resource limits, secrets, DB |
 | `OOMKilled` / exit 137 | Memory/limit/native JVM/host pressure | Metrics, heap/native sizing, limits/capacity |
-| Container healthy nhưng client fail | Ingress/DNS/bind/port/proxy | Probe theo đúng client path |
-| DB rỗng sau recreate | Volume name/path/Engine khác | Dừng ghi, kiểm inventory/restore; không migrate bừa |
-| Migration fail nửa chừng | Schema incompatibility/lock/transaction | DBA runbook, stop rollout, backup evidence |
-| Rollback image cũ không chạy | DB/config/secret version không còn phù hợp | Schema/config recovery plan, không chỉ đổi image |
-| Pull được nhưng container không start | Runtime UID, mounts, secrets, command | Inspect/logs đúng artifact |
-| Private registry outage | Network/availability/retention/rate limit | Approved mirror/cache, không bỏ verification |
+| Container healthy but client fails | Ingress/DNS/bind/port/proxy | Probe along the real client path |
+| DB empty after recreate | Different volume name/path/Engine | Stop writes, inspect inventory/restore; do not migrate blindly |
+| Migration fails mid-way | Schema incompatibility/lock/transaction | DBA runbook, stop rollout, backup evidence |
+| Rollback to old image fails to run | DB/config/secret version no longer fits | Schema/config recovery plan, not just swapping image |
+| Pull succeeds but container won't start | Runtime UID, mounts, secrets, command | Inspect/logs of the exact artifact |
+| Private registry outage | Network/availability/retention/rate limit | Approved mirror/cache; do not skip verification |
 
-**Đừng khắc phục lỗi đầu tiên bằng cách nới quyền root/privileged hoặc xóa volumes.** Ghi rõ nguyên nhân, thay một thành phần, kiểm lại đường nghiệp vụ và giữ khả năng quay lại.
+**Never fix the first error by granting root/privileged permissions or deleting volumes.** Record the root cause, change one component at a time, re-test the business path, and preserve the ability to revert.
 
-## 23. Checklist chuẩn bị triển khai sẵn để áp dụng
+## 23. Ready-to-Use Deployment Preparation Checklist
 
-### 23.1. Host và Engine
+### 23.1. Host and Engine
 
-- [ ] Docker context/host identity chính xác, có người chịu trách nhiệm.
-- [ ] OS/architecture/Engine/Compose phù hợp và còn trong support matrix.
-- [ ] Disk/inodes/CPU/RAM/PIDs đủ cho release mới, release cũ và backup.
-- [ ] Docker data-root, logs/rotation và VM quotas được kiểm.
-- [ ] Firewall/VPN/SSH/mTLS/TLS/DNS/clock có điều kiện hoạt động.
-- [ ] Cổng publish/ingress/reverse proxy không conflict và không mở ngoài phạm vi.
-- [ ] Có host access khôi phục ngoài băng khi Docker daemon hoặc mạng lỗi.
+- [ ] Docker context/host identity is exact and has an accountable owner.
+- [ ] OS/architecture/Engine/Compose match and are within the support matrix.
+- [ ] Disk/inodes/CPU/RAM/PIDs suffice for the new release, old release, and backups.
+- [ ] Docker data-root, log rotation, and VM quotas checked.
+- [ ] Firewall/VPN/SSH/mTLS/TLS/DNS/clock operational.
+- [ ] Published ports/ingress/reverse proxy have no conflicts and no over-exposure.
+- [ ] Out-of-band host recovery access exists if Docker daemon or network fails.
 
-### 23.2. Image và registry
+### 23.2. Image and Registry
 
-- [ ] Registry/publisher/repository được tin cậy và xác minh danh tính.
-- [ ] Full image digest và OS/platform được ghi trong release record.
-- [ ] Image đã test/scan, provenance/signature/SBOM/CVE/license theo policy.
-- [ ] Registry TLS/DNS/egress đạt, token pull-only có scope/expiry phù hợp.
-- [ ] Có thể pull **digest rollback** qua registry/mirror được phê duyệt.
-- [ ] CI không rebuild production artifact ngoài quy trình promotion.
+- [ ] Registry/publisher/repository trusted and identity verified.
+- [ ] Full image digest and OS/platform recorded in the release record.
+- [ ] Image tested/scanned with provenance/signature/SBOM/CVE/license per policy.
+- [ ] Registry TLS/DNS/egress pass; pull-only token has proper scope/expiry.
+- [ ] **Rollback digest** is pullable via an approved registry/mirror.
+- [ ] CI does not rebuild production artifacts outside the promotion flow.
 
-### 23.3. Cấu hình/secrets và quyền
+### 23.3. Config/Secrets and Permissions
 
-- [ ] Compose files/project/profiles/`--env-file` đúng với deploy dự kiến.
-- [ ] `docker compose config --quiet` và image/volume/service list hợp lệ.
-- [ ] Từng env/config value có source, owner, revision và quy tắc precedence rõ.
-- [ ] Password/token/private keys không nằm trong image/Git/log/CLI arguments.
-- [ ] Secrets được provision/rotate đúng environment và app đọc đúng file/path.
-- [ ] Runtime UID/GID, capabilities, read-only/tmpfs và mounts đã test.
-- [ ] Không cấp `privileged`, Docker socket, host network/PID hay host mounts ngoài nhu cầu.
-- [ ] Identity deploy, registry pull, secret provider, DB admin có scope/audit khác nhau.
+- [ ] Compose files/project/profiles/`--env-file` match the planned deploy.
+- [ ] `docker compose config --quiet` and image/volume/service lists are valid.
+- [ ] Every env/config value has a clear source, owner, revision, and precedence rule.
+- [ ] Passwords/tokens/private keys are absent from images/Git/logs/CLI arguments.
+- [ ] Secrets are provisioned/rotated per environment and the app reads the right file/path.
+- [ ] Runtime UID/GID, capabilities, read-only/tmpfs, and mounts tested.
+- [ ] No `privileged`, Docker socket, host network/PID, or unnecessary host mounts.
+- [ ] Deploy, registry pull, secret provider, and DB admin identities have distinct scopes/audits.
 
-### 23.4. Dữ liệu và phục hồi
+### 23.4. Data and Recovery
 
-- [ ] Volume/bind mount đúng Engine, path, driver, owner, loại dữ liệu và không rỗng nhầm.
-- [ ] Data retention, backups và restore rehearsal có bằng chứng.
-- [ ] RPO/RTO khả thi theo data size và phương thức backup.
-- [ ] Migration/schema compatibility và kế hoạch rollback/repair được phê duyệt.
-- [ ] Image digest/config/secrets/ingress versions cũ còn có thể phục hồi.
-- [ ] Dự phòng capacity cho rollback/blue-green nếu chiến lược cần.
-- [ ] Có stop conditions, người phê duyệt rollback và thời điểm escalation.
+- [ ] Volume/bind mount has the right Engine, path, driver, owner, data type, and is not accidentally empty.
+- [ ] Data retention, backups, and restore rehearsal have evidence.
+- [ ] RPO/RTO achievable given data size and backup method.
+- [ ] Migration/schema compatibility and rollback/repair plan approved.
+- [ ] Old image digest/config/secrets/ingress versions remain recoverable.
+- [ ] Capacity reserved for rollback/blue-green if required by strategy.
+- [ ] Stop conditions, rollback approver, and escalation timing defined.
 
-### 23.5. Kiểm sau release
+### 23.5. Post-Release Verification
 
-- [ ] Actual running image/container đúng release artifact đã phê duyệt.
-- [ ] Health/readiness và request nghiệp vụ từ client thật đạt.
-- [ ] Database và volume được đọc/ghi đúng, không có mất/bất nhất dữ liệu.
-- [ ] TLS/DNS/network/ingress và auth hoạt động đúng scope.
-- [ ] Logs/metrics/alerts hoạt động, không rò rỉ secrets.
-- [ ] Backup và rollback vẫn khả dụng sau thay đổi.
-- [ ] Hồ sơ release ghi digest, target, config revision, data state và approvers.
+- [ ] Actual running image/container matches the approved release artifact.
+- [ ] Health/readiness and real client business requests pass.
+- [ ] Database and volumes read/written properly with no data loss or inconsistency.
+- [ ] TLS/DNS/network/ingress and auth operate within scope.
+- [ ] Logs/metrics/alerts active with no secret leakage.
+- [ ] Backups and rollback remain usable after the change.
+- [ ] Release record logs digest, target, config revision, data state, and approvers.
 
-**Quy tắc:** Một gate bắt buộc còn `UNKNOWN` không phải `PASS`. Chuyển trạng thái thành HOLD/REJECT theo policy, không “cho chạy thử” trên production như cách thay thế preflight.
+**Rule:** A mandatory gate still at `UNKNOWN` is not `PASS`. Transition it to HOLD/REJECT per policy rather than "trying it in production" as a substitute for preflight.
 
-## 24. Bài tập tổng hợp và câu hỏi tự đánh giá
+## 24. Comprehensive Exercise and Self-Assessment Questions
 
-**Bối cảnh:** một ứng dụng Spring Boot chạy trên Docker Engine remote bằng Compose. Team muốn release v3, đổi database schema và chuyển config sang secrets. Docker host Linux/ARM64, trong khi CI chỉ build image AMD64; registry private và chỉ CI có push token. Host còn 6 GiB disk; image v3 mới lớn 3 GiB, image v2 cần giữ để rollback, DB backup tạm 4 GiB. Compose file dùng `./config/application.yml` bind mount, secret được để ở `.env`, container chạy root để ghi `/var/log/app`. Database là named volume trên host cũ, chưa có restore test; RPO mục tiêu 15 phút, RTO mục tiêu 1 giờ. Team muốn chạy ngay `docker compose up -d` vì deadline.
+**Context:** a Spring Boot app runs on a remote Docker Engine using Compose. The team wants to release v3, change the database schema, and move configs to secrets. The Docker host is Linux/ARM64, while CI only builds an AMD64 image; the registry is private and only CI has a push token. The host has 6 GiB of disk left; the new v3 image is 3 GiB, v2 must be kept for rollback, and a temporary DB backup needs 4 GiB. The Compose file uses a `./config/application.yml` bind mount, secrets sit in `.env`, and the container runs as root to write `/var/log/app`. The database is a named volume on an old host with no restore test; target RPO is 15 minutes and target RTO is 1 hour. The team wants to run `docker compose up -d` immediately because of a deadline.
 
-### 24.1. Bài tập theo chuỗi bằng chứng
+### 24.1. Evidence-Chain Exercise
 
-| Bước | Người học phải giải quyết | Vì sao quan trọng |
+| Step | What the Learner Must Resolve | Why It Matters |
 |---|---|---|
-| 1 | Kiểm target Engine/arch | ARM64 cần artifact phù hợp |
-| 2 | Kiểm manifest index và digest | Không dùng AMD64 tag sai |
-| 3 | Đánh giá disk cho v2+v3+backup | Không có đủ buffer |
-| 4 | Provision registry pull-only token | Không dùng CI push token cho runtime |
-| 5 | Render đúng Compose files/env | Tìm biến thiếu và host port |
-| 6 | Provision config trên daemon host | `./config` laptop có thể không tồn tại remote |
-| 7 | Đưa password khỏi `.env` lộ | Rotation và secret manager |
-| 8 | Kiểm UID/GID và writable dirs | Không dùng root làm workaround chung |
-| 9 | Inventory named volume/driver | Dữ liệu không tự chuyển host |
-| 10 | Chọn DB-consistent backup và restore | Tar DB live có thể hỏng |
-| 11 | Kiểm RPO/RTO 15m/1h | Phương thức backup/restore phải đáp ứng |
-| 12 | Thiết kế schema expand–migrate–contract | V2 và v3 còn có thể rollback |
-| 13 | Đề xuất ingress/TLS/ports | Không mở public cổng bất kỳ |
-| 14 | Ghi stop conditions và approvers | Không release bằng cảm tính |
-| 15 | Lập phương án rollback/DR | Không chỉ thay image tag |
-| 16 | Chứng minh post-deploy health/data | Up khác business ready |
+| 1 | Check target Engine/arch | ARM64 needs a matching artifact |
+| 2 | Check manifest index and digest | Do not use a mismatched AMD64 tag |
+| 3 | Evaluate disk for v2+v3+backup | Insufficient buffer |
+| 4 | Provision registry pull-only token | Do not use CI push token for runtime |
+| 5 | Render exact Compose files/env | Catch missing vars and host ports |
+| 6 | Provision config on daemon host | Laptop `./config` may not exist remotely |
+| 7 | Remove password from exposed `.env` | Rotation and secret manager |
+| 8 | Fix UID/GID and writable dirs | Do not use root as a blanket workaround |
+| 9 | Inventory named volume/driver | Data does not auto-move between hosts |
+| 10 | Choose DB-consistent backup and restore | Live DB tar can corrupt data |
+| 11 | Check 15m/1h RPO/RTO | Backup/restore method must meet targets |
+| 12 | Design expand–migrate–contract schema | V2 and v3 remain rollback-capable |
+| 13 | Propose ingress/TLS/ports | Do not expose arbitrary public ports |
+| 14 | Document stop conditions and approvers | Do not release on gut feeling |
+| 15 | Create rollback/DR plan | Not just changing an image tag |
+| 16 | Prove post-deploy health/data | Up differs from business ready |
 
-### 24.2. Đáp án định hướng
+### 24.2. Reference Answer Direction
 
-Cần **HOLD** release cho tới khi có image ARM64 đúng digest, đủ disk, secret/registry IAM và data/restore plan. Cấp quyền và đường dẫn **đúng host**, không mở Docker API/plaintext hoặc dùng root/privileged để che lỗi. Backup database phải nhất quán và có bằng chứng đáp ứng RPO/RTO; migration không được phá rollback v2 nếu chưa có kế hoạch data restore.
+**HOLD** the release until there is an ARM64 image with a verified digest, enough disk space, proper secret/registry IAM, and a data/restore plan. Provision permissions and paths on the **right host** without exposing plaintext Docker APIs or using root/privileged to mask errors. Database backups must be consistent with evidence meeting RPO/RTO; migrations must not break v2 rollback without a data restore plan.
 
-### 24.3. Câu hỏi nhanh
+### 24.3. Quick Questions
 
-- **Image chạy trên laptop có chắc chạy trên host ARM64?** Không; phải kiểm platform.
-- **`docker compose config --quiet` có kiểm registry token không?** Không.
-- **Dockerfile `EXPOSE 8080` có publish port không?** Không.
-- **Tag `latest` có là artifact identity đáng tin không?** Không; có thể mutable.
-- **Digest có thay signature/provenance/CVE review không?** Không.
-- **Có private registry thì mọi image đã an toàn chưa?** Chưa.
-- **CI push token có nên đưa sang production deployer?** Không; cần pull-only credential phù hợp.
-- **`.env` có tự vào container không?** Không; Compose interpolation và runtime env khác nhau.
-- **Service-level `env_file` có đồng nghĩa secret encryption không?** Không.
-- **`docker compose config` có thể làm lộ env values không?** Có; cần tránh log nhạy cảm.
-- **Compose local secret có tự giống Swarm encrypted secret không?** Không.
-- **Bind path ở remote Docker Engine thuộc laptop hay daemon host?** Daemon host.
-- **Named volume cùng tên trên hai hosts có cùng dữ liệu không?** Không bảo đảm.
-- **`external: true` có tạo backup tự động không?** Không.
-- **Root trong container có phải cách sửa permission tốt nhất không?** Không.
-- **Quyền Docker socket rootful có thường rất cao không?** Có.
-- **Cgroup limit có tăng RAM host không?** Không.
-- **Tar DB volume khi đang ghi có đảm bảo consistency không?** Không.
-- **Có backup file thì đã đáp ứng RTO chưa?** Chưa; phải restore test.
-- **Rollback image có tự undo schema migration không?** Không.
-- **`docker compose restart` có áp dụng env/ports mới như recreate không?** Không.
-- **`docker compose down --volumes` có an toàn cho DB volume không?** Không nên dùng trong rollback thường ngày.
-- **Host publish `127.0.0.1` có cho Internet truy cập theo mặc định không?** Không theo mục tiêu loopback-only.
-- **Healthcheck healthy có thay end-to-end test không?** Không.
-- **Khi gate bắt buộc UNKNOWN, nên làm gì?** HOLD/REJECT theo policy, không mặc định PASS.
-- **Tài liệu phục hồi cần gì ngoài image digest cũ?** Config, secrets, schema/data backup, access/ingress và owner.
-- **Khi nào coi deployment thành công?** Khi đúng artifact chạy trên đúng Engine, ứng dụng/DB/network phục vụ yêu cầu và có rollback/monitoring.
+- **Is an image that runs on a laptop guaranteed to run on an ARM64 host?** No; platform must be checked.
+- **Does `docker compose config --quiet` check registry tokens?** No.
+- **Does Dockerfile `EXPOSE 8080` publish a port?** No.
+- **Is the `latest` tag a reliable artifact identity?** No; it can be mutable.
+- **Does a digest replace signature/provenance/CVE review?** No.
+- **If you have a private registry, are all images automatically safe?** Not yet.
+- **Should a CI push token be handed to the production deployer?** No; use a properly scoped pull-only credential.
+- **Does `.env` automatically enter the container?** No; Compose interpolation and runtime env are distinct.
+- **Does service-level `env_file` imply secret encryption?** No.
+- **Can `docker compose config` expose env values?** Yes; avoid logging sensitive output.
+- **Is a local Compose secret automatically like a Swarm encrypted secret?** No.
+- **On a remote Docker Engine, does a bind path belong to the laptop or the daemon host?** The daemon host.
+- **Do same-named named volumes on two hosts necessarily hold the same data?** Not guaranteed.
+- **Does `external: true` create automatic backups?** No.
+- **Is running as root in a container the best way to fix permissions?** No.
+- **Are rootful Docker socket permissions generally very high?** Yes.
+- **Does a cgroup limit increase host RAM?** No.
+- **Does tarring a DB volume while writes occur guarantee consistency?** No.
+- **Does having a backup file mean RTO is met?** Not yet; a restore test is required.
+- **Does rolling back an image automatically undo schema migrations?** No.
+- **Does `docker compose restart` apply new env/ports like recreate?** No.
+- **Is `docker compose down --volumes` safe for DB volumes?** It should not be used in routine rollbacks.
+- **Does host-publishing `127.0.0.1` allow Internet access by default?** No, per loopback-only intent.
+- **Does a healthy healthcheck replace end-to-end tests?** No.
+- **When a mandatory gate is UNKNOWN, what should you do?** HOLD/REJECT per policy; never default to PASS.
+- **What does recovery documentation need besides the old image digest?** Config, secrets, schema/data backups, access/ingress, and owners.
+- **When is a deployment considered successful?** When the right artifact runs on the right Engine, app/DB/network serve requirements, and rollback/monitoring are in place.
 
-**Kết luận:** **Chuẩn bị máy đích, registry, cấu hình, dữ liệu và quyền truy cập là một chuỗi kiểm soát có bằng chứng trước khi tạo container**, không phải vài dòng `docker compose up`. Host phải đủ tài nguyên/đúng kiến trúc, Engine đúng identity, image được pin digest và truy xuất từ registry có trust/IAM, config/secrets có nguồn/phiên bản và quyền tối thiểu, volumes/DB có backup nhất quán và kế hoạch migration/restore. Một release chỉ sẵn sàng khi các gate bắt buộc đạt, deployment có giới hạn tác động, và rollback/DR đã được chuẩn bị cho **cả artifact lẫn dữ liệu**.
+**Conclusion:** **Preparing the target host, registry, configuration, data, and access permissions is an evidence-backed control chain before creating any container**, not a few lines of `docker compose up`. The host must have adequate resources and the right architecture, the Engine must match its identity, the image must be digest-pinned and pulled from a trusted/IAM-controlled registry, configs/secrets must have clear sources/versions and least privilege, and volumes/DBs must have consistent backups plus migration/restore plans. A release is ready only when mandatory gates pass, deployment blast radius is bounded, and rollback/DR are prepared for **both artifacts and data**.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Docker Engine overview](https://docs.docker.com/engine/): kiến trúc daemon và vận hành Docker Engine.
-- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): chọn và kiểm đúng Engine local/remote.
-- [Docker Docs — Docker Compose production](https://docs.docker.com/compose/how-tos/production/): triển khai Compose cho môi trường production.
-- [Docker Docs — Compose config CLI](https://docs.docker.com/reference/cli/docker/compose/config/): parse/merge/interpolation và kiểm model cuối.
-- [Docker Docs — Compose environment interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/): `.env`, `--env-file` và precedence.
-- [Docker Docs — Set environment variables](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/): service `env_file` và runtime environment.
-- [Docker Docs — Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/): khai báo và tiêu thụ secrets qua Compose.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): persistence, volume lifecycle và backup/restore.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): đường dẫn daemon host và quyền file.
-- [Docker Docs — Docker login](https://docs.docker.com/reference/cli/docker/login/): registry auth, credential helpers và keychain.
-- [Docker Docs — Build attestations](https://docs.docker.com/build/metadata/attestations/): provenance/SBOM trong chuỗi build.
-- [Docker Docs — Security](https://docs.docker.com/engine/security/): quyền quản trị daemon và runtime boundaries.
-- [Docker Docs — Runtime resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): memory/CPU/cgroups, OOM và giới hạn.
-- [Docker Docs — Networking and published ports](https://docs.docker.com/engine/network/): network topology và ingress.
-- [NIST SP 800-218 — Secure Software Development Framework](https://csrc.nist.gov/pubs/sp/800/218/final): kiểm soát SDLC và artifact provenance.
+- [Docker Docs — Docker Engine overview](https://docs.docker.com/engine/): daemon architecture and Docker Engine operations.
+- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): selecting and verifying local/remote Engines.
+- [Docker Docs — Docker Compose production](https://docs.docker.com/compose/how-tos/production/): deploying Compose for production environments.
+- [Docker Docs — Compose config CLI](https://docs.docker.com/reference/cli/docker/compose/config/): parsing/merging/interpolation and checking the final model.
+- [Docker Docs — Compose environment interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/): `.env`, `--env-file`, and precedence.
+- [Docker Docs — Set environment variables](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/): service `env_file` and runtime environment.
+- [Docker Docs — Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/): declaring and consuming secrets in Compose.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): persistence, volume lifecycle, and backup/restore.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): daemon host paths and file permissions.
+- [Docker Docs — Docker login](https://docs.docker.com/reference/cli/docker/login/): registry auth, credential helpers, and keychains.
+- [Docker Docs — Build attestations](https://docs.docker.com/build/metadata/attestations/): provenance/SBOM in the build chain.
+- [Docker Docs — Security](https://docs.docker.com/engine/security/): daemon administrative privileges and runtime boundaries.
+- [Docker Docs — Runtime resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): memory/CPU/cgroups, OOM, and limits.
+- [Docker Docs — Networking and published ports](https://docs.docker.com/engine/network/): network topology and ingress.
+- [NIST SP 800-218 — Secure Software Development Framework](https://csrc.nist.gov/pubs/sp/800/218/final): SDLC controls and artifact provenance.
 
-Docker Engine, Docker Desktop, Docker Compose, Buildx, registry và storage drivers thay đổi theo phiên bản và môi trường. Khi áp dụng thật, **đối chiếu tài liệu đúng phiên bản, dùng inventory/credential/approval của tổ chức và diễn tập khôi phục trên môi trường cách ly**; không lấy một lệnh `config` thành công hoặc container `Up` làm bằng chứng duy nhất rằng deployment an toàn và có thể phục hồi.
+Docker Engine, Docker Desktop, Docker Compose, Buildx, registries, and storage drivers evolve across versions and environments. In real practice, **verify against version-specific documentation, use your organization's inventory/credentials/approvals, and rehearse recovery in an isolated environment**; never treat a single successful `config` command or an `Up` container as sole proof that a deployment is safe and recoverable.

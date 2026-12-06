@@ -1,14 +1,14 @@
-# Tùy chỉnh VaultClient trên các phiên bản có hỗ trợ
+# Customizing VaultClient on Supported Versions
 
-Trong chương **Cấu hình Java** của **SPRING_VAULT**, `VaultTemplate` cho phép ứng dụng Java làm việc với HashiCorp Vault qua API cấp cao như KV secrets, Transit encryption và PKI. Khi cần kiểm soát chi tiết kết nối HTTP, timeout, TLS, namespace hoặc một API Vault chưa được bao phủ bởi operations, **`VaultClient`** là lớp trung gian phù hợp ở những phiên bản Spring Vault đã hỗ trợ.
+In the **Java Configuration** chapter of **SPRING_VAULT**, `VaultTemplate` lets Java applications work with HashiCorp Vault via high-level APIs such as KV secrets, Transit encryption, and PKI. When you need fine-grained control over HTTP connections, timeouts, TLS, namespaces, or a Vault API not yet covered by operations interfaces, **`VaultClient`** is the right intermediate layer in Spring Vault versions that support it.
 
-Bài này hướng dẫn cấu hình và tùy chỉnh `VaultClient` bằng Java, cách nối nó với `VaultTemplate` và `ClientAuthentication`/`SessionManager`, cũng như cách mở rộng cấu hình có sẵn bằng `VaultClientCustomizer`. Các ví dụ dùng **Spring Vault 4.1 trở lên**, vì `org.springframework.vault.client.VaultClient` và `VaultClientCustomizer` được giới thiệu từ **4.1**. Nếu dự án đang dùng 4.0 hoặc 3.x, hãy làm theo hướng tương thích ở mục 3 thay vì sao chép class không tồn tại vào code.
+This lesson explains how to configure and customize `VaultClient` in Java, how to wire it into `VaultTemplate` and `ClientAuthentication`/`SessionManager`, and how to extend existing configurations with `VaultClientCustomizer`. Examples use **Spring Vault 4.1 or later**, because `org.springframework.vault.client.VaultClient` and `VaultClientCustomizer` were introduced in **4.1**. If your project is still on 4.0 or 3.x, follow the compatible path in section 3 instead of copying non-existent classes into your code.
 
-Mục tiêu là tạo một client dùng được, hiểu các điểm tùy chỉnh, giữ authentication và policy đúng, và kiểm tra kết nối bằng secret KV v2 mà không làm lộ dữ liệu nhạy cảm.
+The goal is to build a working client, understand its customization points, keep authentication and policies accurate, and verify connectivity with a KV v2 secret without exposing sensitive data.
 
-## 1. VaultClient đứng ở đâu trong kiến trúc?
+## 1. Where Does VaultClient Fit in the Architecture?
 
-`VaultClient` là HTTP client đồng bộ, có fluent API dựa trên `RestClient` của Spring Framework và bổ sung quy ước dành riêng cho Vault. `ReactiveVaultClient` phục vụ trường hợp reactive dựa trên `WebClient`; bài này dùng bản đồng bộ.
+`VaultClient` is a synchronous HTTP client with a fluent API built on Spring Framework's `RestClient` and tailored with Vault-specific conventions. `ReactiveVaultClient` serves reactive use cases built on `WebClient`; this lesson uses the synchronous client.
 
 ~~~mermaid
 flowchart LR
@@ -18,50 +18,50 @@ flowchart LR
     D --> E
     E --> F["VaultOperations"]
     F --> G["KV / Transit / PKI"]
-    B --> H["Fluent HTTP request<br/>API chưa có operations"]
+    B --> H["Fluent HTTP request<br/>APIs without operations"]
 ~~~
 
-So sánh trách nhiệm:
+Responsibility comparison:
 
-| Thành phần | Chịu trách nhiệm | Ví dụ |
+| Component | Responsible for | Example |
 | --- | --- | --- |
-| `VaultEndpoint` | Địa chỉ server | `https://vault.internal:8200` |
-| `VaultClient` | Tạo và gửi HTTP request Vault, chuyển đổi response, xử lý lỗi HTTP | `client.get().path("sys/health")...` |
-| `ClientAuthentication` | Login hoặc cung cấp Vault token từ workload | `TokenAuthentication`, AppRole, Kubernetes |
-| `SessionManager` | Cấp token cho các request, có thể quản lý vòng đời token tùy triển khai | `SimpleSessionManager`, `LifecycleAwareSessionManager` |
-| `VaultTemplate` | API cấp cao, tích hợp session và các operations Vault | `opsForKeyValue("secret", KV_2)` |
-| Vault policy | Cấp hoặc từ chối quyền theo token và path | `read` tại `secret/data/orders/app` |
+| `VaultEndpoint` | Server address | `https://vault.internal:8200` |
+| `VaultClient` | Building and sending Vault HTTP requests, converting responses, handling HTTP errors | `client.get().path("sys/health")...` |
+| `ClientAuthentication` | Logging in or supplying a Vault token from the workload | `TokenAuthentication`, AppRole, Kubernetes |
+| `SessionManager` | Supplying tokens for requests, optionally managing token lifecycle per implementation | `SimpleSessionManager`, `LifecycleAwareSessionManager` |
+| `VaultTemplate` | High-level API integrating sessions and Vault operations | `opsForKeyValue("secret", KV_2)` |
+| Vault policy | Granting or denying access by token and path | `read` at `secret/data/orders/app` |
 
-**Điểm quan trọng:** `VaultClient` tự thân không biết biến môi trường `VAULT_TOKEN` và không tự thực hiện lifecycle login. Nếu gọi trực tiếp qua fluent API, ứng dụng phải cung cấp credential khi cần (chẳng hạn `.token(vaultToken)`). Khi bọc bằng `VaultTemplate(client, authentication)` hoặc `VaultTemplate(client, sessionManager)`, template phối hợp với tầng authentication/session để gửi token.
+**Key point:** `VaultClient` by itself knows nothing about the `VAULT_TOKEN` environment variable and does not perform login lifecycles on its own. When calling it directly via the fluent API, the application must supply credentials when needed (such as `.token(vaultToken)`). When wrapped in `VaultTemplate(client, authentication)` or `VaultTemplate(client, sessionManager)`, the template coordinates with the authentication/session layer to send tokens.
 
-### Vì sao nên dùng VaultClient thay vì RestClient thuần?
+### Why Use VaultClient Instead of Raw RestClient?
 
-Với `RestClient` thuần, ứng dụng phải tự quản lý base URL, `/v1`, HTTP headers, body và response theo cấu trúc Vault. `VaultClient` cung cấp:
+With raw `RestClient`, the application must manage the base URL, `/v1`, HTTP headers, bodies, and Vault-structured responses itself. `VaultClient` provides:
 
-- `get()`, `post()`, `put()`, `delete()` và fluent `path(...)` để diễn đạt request.
-- `token(VaultToken)` và `namespace(...)` thay vì tự ghép các header tương ứng.
-- `retrieve().body()`/`requiredBody()`, `toEntity()` và `onStatus(...)` cho response.
-- Endpoint được cấu hình sẵn để dùng đường dẫn tương đối và giúp hạn chế gửi request sai server.
-- Thông báo lỗi HTTP qua loại `VaultClientResponseException`, có mã trạng thái và metadata phù hợp để xử lý có kiểm soát.
+- `get()`, `post()`, `put()`, `delete()`, and fluent `path(...)` to express requests.
+- `token(VaultToken)` and `namespace(...)` instead of manually assembling the corresponding headers.
+- `retrieve().body()`/`requiredBody()`, `toEntity()`, and `onStatus(...)` for responses.
+- A pre-configured endpoint for relative paths, helping prevent requests from being sent to the wrong server.
+- HTTP error reporting via `VaultClientResponseException`, carrying status codes and metadata for controlled handling.
 
-Mặc dù vậy, **`VaultTemplate` thường vẫn là lựa chọn thuận tiện nhất cho KV v1/v2, Transit và PKI** vì operations cấp cao giúp tránh tự dựng đường dẫn API hoặc tự giải mã cấu trúc dữ liệu của từng engine.
+Even so, **`VaultTemplate` usually remains the most convenient option for KV v1/v2, Transit, and PKI** because high-level operations avoid manually constructing API paths or unwrapping each engine's payload structure.
 
-## 2. Khả năng hỗ trợ theo phiên bản
+## 2. Version Support Matrix
 
-| Nhu cầu/API | Spring Vault 3.2.x | Spring Vault 4.0.x | Spring Vault 4.1.x trở lên |
+| Feature/API | Spring Vault 3.2.x | Spring Vault 4.0.x | Spring Vault 4.1.x and later |
 | --- | --- | --- | --- |
-| `VaultTemplate` và `VaultOperations` | Có | Có | Có |
-| HTTP nền `RestTemplate` và `RestTemplateBuilder` | Có | Có | Có nhưng nhiều API cũ đã deprecated |
-| `RestClientBuilder` của Spring Vault | Chưa có | Có | Có |
-| `VaultClient` đồng bộ | **Chưa có** | **Chưa có** | **Có** |
-| `VaultClient.Builder` | Chưa có | Chưa có | Có |
-| `VaultClientCustomizer` | Chưa có | Chưa có | Có |
-| `ReactiveVaultClient`/customizer tương ứng | Chưa có | Chưa có | Có |
-| Constructor `VaultTemplate(VaultClient, SessionManager)` | Chưa có | Chưa có | Có |
+| `VaultTemplate` and `VaultOperations` | Yes | Yes | Yes |
+| `RestTemplate` and `RestTemplateBuilder` HTTP base | Yes | Yes | Yes, though many old APIs are deprecated |
+| Spring Vault's `RestClientBuilder` | Not available | Yes | Yes |
+| Synchronous `VaultClient` | **Not available** | **Not available** | **Yes** |
+| `VaultClient.Builder` | Not available | Not available | Yes |
+| `VaultClientCustomizer` | Not available | Not available | Yes |
+| `ReactiveVaultClient`/matching customizer | Not available | Not available | Yes |
+| `VaultTemplate(VaultClient, SessionManager)` constructor | Not available | Not available | Yes |
 
-Các lớp có tên gần giống nhau **không thể tự thay cho nhau**. Ví dụ, `org.springframework.vault.client.RestClientBuilder` đã có từ 4.0; `org.springframework.vault.client.VaultClient` chỉ bắt đầu từ 4.1.
+Similarly named classes **cannot be swapped arbitrarily**. For instance, `org.springframework.vault.client.RestClientBuilder` arrived in 4.0; `org.springframework.vault.client.VaultClient` starts only in 4.1.
 
-Trong dự án Maven, dependency cần phù hợp BOM/Spring Framework:
+In a Maven project, the dependency must match the BOM/Spring Framework:
 
 ~~~xml
 <dependency>
@@ -70,13 +70,13 @@ Trong dự án Maven, dependency cần phù hợp BOM/Spring Framework:
 </dependency>
 ~~~
 
-Đoạn XML giả định version đã được quản lý. Nếu BOM chưa khai báo `spring-vault-core`, phải chọn version phù hợp với Spring Framework/Boot của ứng dụng. Để xem version thực tế:
+This XML snippet assumes the version is already managed. If your BOM does not declare `spring-vault-core`, pick a version compatible with your application's Spring Framework/Boot version. To inspect the resolved version:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.vault:spring-vault-core
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -84,27 +84,27 @@ Với Gradle:
   --configuration runtimeClasspath
 ~~~
 
-Nếu IDE báo `Cannot resolve symbol VaultClient`, hãy kiểm tra dependency đã resolve **trước khi** đổi import hoặc sửa business code.
+If your IDE reports `Cannot resolve symbol VaultClient`, verify the resolved dependency **before** altering imports or business code.
 
-## 3. Nếu dự án chưa có VaultClient thì làm gì?
+## 3. What If Your Project Does Not Have VaultClient Yet?
 
 ### Spring Vault 3.2.x
 
-Giữ `VaultTemplate` và tùy chỉnh HTTP qua `ClientHttpRequestFactory`/`RestTemplateBuilder` theo API tương ứng. Ví dụ `VaultTemplate(VaultEndpoint, ClientHttpRequestFactory, SessionManager)` có thể dùng khi cần timeout, TLS và session manager riêng.
+Keep `VaultTemplate` and customize HTTP via `ClientHttpRequestFactory`/`RestTemplateBuilder` using the corresponding APIs. For example, `VaultTemplate(VaultEndpoint, ClientHttpRequestFactory, SessionManager)` can be used when custom timeouts, TLS, and a session manager are needed.
 
 ### Spring Vault 4.0.x
 
-Có thể dùng `RestClientBuilder` và `VaultTemplate(RestClientBuilder, SessionManager)`. Tuy nhiên `RestClientBuilder` **không phải `VaultClient.Builder`**; không có `.defaultNamespace(...)` hoặc phương thức fluent `VaultClient.get().path(...)` trên API `VaultClient` khi chưa ở 4.1.
+You can use `RestClientBuilder` and `VaultTemplate(RestClientBuilder, SessionManager)`. However, `RestClientBuilder` **is not `VaultClient.Builder`**; there is no `.defaultNamespace(...)` or fluent `VaultClient.get().path(...)` API prior to 4.1.
 
 ### Spring Vault 4.1.x+
 
-Sử dụng `VaultClient.create(endpoint)` khi cần nhanh; sử dụng `VaultClient.builder()` khi cần cấu hình HTTP và namespace. Với code mới, constructor `VaultTemplate(VaultClient, ClientAuthentication)` hoặc `VaultTemplate(VaultClient, SessionManager)` giúp kết nối cấu hình HTTP mới với API nghiệp vụ. Một số overload kiểu `VaultTemplate(VaultEndpoint, ClientHttpRequestFactory, SessionManager)` và `RestTemplateBuilder` bị deprecated từ 4.1 nhưng không có nghĩa lập tức bị xóa.
+Use `VaultClient.create(endpoint)` for quick setups; use `VaultClient.builder()` when configuring HTTP settings and namespaces. For new code, `VaultTemplate(VaultClient, ClientAuthentication)` or `VaultTemplate(VaultClient, SessionManager)` connects the new HTTP configuration to business APIs. Overloads like `VaultTemplate(VaultEndpoint, ClientHttpRequestFactory, SessionManager)` and `RestTemplateBuilder` are deprecated as of 4.1, though not immediately removed.
 
-**Quy tắc nâng cấp:** nâng dependency tương thích, biên dịch, kiểm tra connection/auth/policy/TLS, rồi mới thay cấu hình HTTP. Không giả định việc đổi constructor sẽ sửa lỗi 403 hay token hết hạn.
+**Upgrade rule:** upgrade compatible dependencies, compile, verify connection/auth/policy/TLS, and only then refactor HTTP configuration. Never assume swapping a constructor will fix a 403 or an expired token.
 
-## 4. Tạo VaultClient: các factory và tùy chọn Builder
+## 4. Creating VaultClient: Factories and Builder Options
 
-Một client đơn giản:
+A simple client:
 
 ~~~java
 VaultEndpoint endpoint =
@@ -114,7 +114,7 @@ endpoint.setScheme("https");
 VaultClient client = VaultClient.create(endpoint);
 ~~~
 
-Khi cần tùy chỉnh, dùng builder:
+When customization is needed, use the builder:
 
 ~~~java
 VaultClient client = VaultClient.builder()
@@ -122,48 +122,48 @@ VaultClient client = VaultClient.builder()
         .build();
 ~~~
 
-`VaultClient.Builder` trong Spring Vault 4.1+ cung cấp các điểm tùy chỉnh sau:
+`VaultClient.Builder` in Spring Vault 4.1+ offers the following customization points:
 
-| Phương thức | Dùng khi nào | Lưu ý |
+| Method | When to use | Notes |
 | --- | --- | --- |
-| `endpoint(VaultEndpoint)` | Endpoint cố định | Là base URL Vault, không chứa secret path |
-| `endpoint(VaultEndpointProvider)` | Cần cấp endpoint từ provider | Phù hợp thiết kế endpoint động có kiểm soát |
-| `requestFactory(ClientHttpRequestFactory)` | Timeout, proxy, TLS, kết nối HTTP riêng | HTTP factory phải được cấu hình đúng và quản lý tài nguyên |
-| `defaultNamespace(String)` | Vault Enterprise namespaces | Không đặt nếu server không dùng namespace |
-| `defaultHeader(String, String...)` | Header bổ sung dùng chung | Không hardcode `X-Vault-Token` hoặc header nhạy cảm |
-| `configureRestClient(Consumer<RestClient.Builder>)` | Tùy chỉnh các tính năng của Spring `RestClient` | Không phá vỡ đường đi/token của Vault |
-| `uriBuilderFactory(UriBuilderFactory)` | Quy tắc tạo URI đặc biệt | Ghi đè hành vi endpoint shortcut; cần kiểm soát rất chặt |
-| `apply(Consumer<VaultClient.Builder>)` | Áp dụng nhóm cấu hình tái sử dụng | Tránh áp dụng tùy chỉnh xung đột |
-| `build()` | Tạo client cuối cùng | Sau khi tạo có thể dùng an toàn giữa nhiều luồng |
+| `endpoint(VaultEndpoint)` | Fixed endpoint | Must be the Vault base URL, without a secret path |
+| `endpoint(VaultEndpointProvider)` | Supplying endpoint from a provider | Suitable for controlled dynamic endpoint designs |
+| `requestFactory(ClientHttpRequestFactory)` | Timeouts, proxies, TLS, custom HTTP transport | HTTP factory must be properly configured and resource-managed |
+| `defaultNamespace(String)` | Vault Enterprise namespaces | Omit if the server does not use namespaces |
+| `defaultHeader(String, String...)` | Shared extra headers | Never hardcode `X-Vault-Token` or sensitive headers |
+| `configureRestClient(Consumer<RestClient.Builder>)` | Customizing underlying Spring `RestClient` features | Do not break Vault routing or token headers |
+| `uriBuilderFactory(UriBuilderFactory)` | Special URI construction rules | Overrides endpoint shortcut behavior; requires strict control |
+| `apply(Consumer<VaultClient.Builder>)` | Applying a reusable group of settings | Avoid applying conflicting customizations |
+| `build()` | Builds the final client | Once built, safe to share across threads |
 
-`VaultClient.builder(restClient)` hoặc `builder(restTemplate)` có thể bắt đầu từ cấu hình HTTP đã có. Cần bảo đảm message converters và base URL phù hợp cho JSON/string/bytes của Vault. Tránh vô tình tái sử dụng một `RestClient` dành cho dịch vụ khác có interceptors hoặc authentication headers không phù hợp.
+`VaultClient.builder(restClient)` or `builder(restTemplate)` can start from an existing HTTP configuration. Ensure message converters and the base URL fit Vault's JSON/string/byte payloads. Avoid accidentally reusing a `RestClient` meant for another service that carries incompatible interceptors or authentication headers.
 
-### Giới hạn an toàn của đường dẫn tương đối
+### Safety Boundaries for Relative Paths
 
-`VaultClient` được thiết kế để làm việc với **đường dẫn tương đối** khi có `VaultEndpoint`. Tuy nhiên API vẫn có các cách cung cấp URI đã dựng sẵn, có thể trỏ tới URL tuyệt đối. Do đó:
+`VaultClient` is designed to work with **relative paths** when a `VaultEndpoint` is configured. Still, the API provides ways to supply pre-built URIs that could point to absolute URLs. Therefore:
 
-- Luôn cấp `endpoint(...)` khi ứng dụng chỉ cần gọi một Vault server xác định.
-- Với `path("secret/data/orders/app")`, sử dụng chuỗi đường dẫn Vault do ứng dụng kiểm soát, không nhận nguyên URL từ HTTP request của người dùng.
-- Không dùng `VaultClient.create()` không endpoint chỉ để tránh phải cấu hình base URL: khi không có endpoint, caller cần cung cấp URL tuyệt đối cho mỗi request.
-- Nếu buộc phải xây URI tùy chỉnh hoặc nhận path từ bên ngoài, kiểm tra whitelist host/scheme/path và quyền truy cập.
+- Always configure `endpoint(...)` when the application targets a known Vault server.
+- With `path("secret/data/orders/app")`, pass application-controlled Vault path strings, never raw URLs from user HTTP requests.
+- Do not call `VaultClient.create()` without an endpoint just to skip base URL configuration: without an endpoint, callers must supply absolute URLs on every request.
+- If you must build custom URIs or accept external path segments, enforce a host/scheme/path allowlist and access checks.
 
-Việc dùng client chuyên biệt giúp giảm nguy cơ sai URL nhưng **không thay thế validation input, Vault policy hoặc cấu hình mạng**.
+Using a dedicated client lowers the risk of URL mistakes, yet **does not replace input validation, Vault policies, or network controls**.
 
-## 5. Ví dụ Java hoàn chỉnh: tùy chỉnh HTTP timeout và namespace
+## 5. Complete Java Example: Customizing HTTP Timeouts and Namespace
 
-Giả sử ứng dụng `orders-api` cần đọc secret KV v2 tại mount `secret`, path `orders/app`. Ta dùng **Spring Vault 4.1+** và cấu hình thủ công ba bean: `VaultEndpoint`, `VaultClient`, `VaultTemplate`.
+Suppose the `orders-api` application needs to read a KV v2 secret at mount `secret`, path `orders/app`. We use **Spring Vault 4.1+** and manually configure three beans: `VaultEndpoint`, `VaultClient`, and `VaultTemplate`.
 
-Đây là một phương án Spring Boot dựa trên Java 17+. Không dùng thêm một cấu hình `AbstractVaultConfiguration` khác trong cùng context để tránh tạo bean `VaultTemplate` trùng lặp.
+This is a Spring Boot setup targeting Java 17+. Do not add another `AbstractVaultConfiguration` class in the same context, to avoid duplicate `VaultTemplate` beans.
 
-### 5.1. Biến môi trường chạy lab
+### 5.1. Lab Environment Variables
 
-Khởi động Vault dev server trong terminal thứ nhất:
+Start the Vault dev server in the first terminal:
 
 ~~~bash
 vault server -dev -dev-root-token-id=dev-only-token
 ~~~
 
-Terminal khác (Bash):
+Another terminal (Bash):
 
 ~~~bash
 export VAULT_ADDR=http://127.0.0.1:8200
@@ -180,11 +180,11 @@ $env:VAULT_TOKEN = "dev-only-token"
 vault kv put secret/orders/app apiKey=demo-key
 ~~~
 
-Dev server thường gắn `secret` làm KV v2. Kiểm tra bằng `vault secrets list -detailed` nếu môi trường được cấu hình khác. Dev root token và kết nối HTTP ở `127.0.0.1` **chỉ dùng cho thực hành**, không mang sang production.
+The dev server typically mounts `secret` as KV v2. Verify with `vault secrets list -detailed` if your environment differs. The dev root token and HTTP on `127.0.0.1` are **for practice only**, never for production.
 
-### 5.2. Tạo bean với VaultClient.Builder
+### 5.2. Creating Beans with VaultClient.Builder
 
-Tạo `OrdersVaultConfig.java`:
+Create `OrdersVaultConfig.java`:
 
 ~~~java
 package com.example.vault;
@@ -222,7 +222,7 @@ public class OrdersVaultConfig {
                     && !uri.getRawPath().isEmpty()
                     && !"/".equals(uri.getRawPath()))) {
             throw new IllegalArgumentException(
-                    "VAULT_ADDR phải là base URL http(s)://host[:port]");
+                    "VAULT_ADDR must be an http(s)://host[:port] base URL");
         }
 
         VaultEndpoint endpoint = VaultEndpoint.from(uri);
@@ -235,8 +235,8 @@ public class OrdersVaultConfig {
             VaultEndpoint endpoint,
             @Value("${VAULT_NAMESPACE:}") String namespace) {
 
-        // HTTP factory minh họa timeout; với HTTPS dùng TLS/CA
-        // đáng tin cậy từ JVM hoặc HTTP stack.
+        // HTTP factory illustrates timeouts; for HTTPS use trusted
+        // TLS/CA from the JVM or HTTP stack.
         SimpleClientHttpRequestFactory factory =
                 new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(3_000);
@@ -250,7 +250,7 @@ public class OrdersVaultConfig {
                         rest.defaultHeader(
                                 "X-Client-Component", "orders-api"));
 
-        // Namespace chỉ áp dụng khi Vault Enterprise được cấu hình.
+        // Namespace applies only when Vault Enterprise is configured.
         if (!namespace.isBlank()) {
             builder.defaultNamespace(namespace);
         }
@@ -265,7 +265,7 @@ public class OrdersVaultConfig {
 
         if (token.isBlank()) {
             throw new IllegalArgumentException(
-                    "VAULT_TOKEN không được rỗng");
+                    "VAULT_TOKEN must not be blank");
         }
 
         ClientAuthentication auth = new TokenAuthentication(token);
@@ -274,20 +274,20 @@ public class OrdersVaultConfig {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `vaultEndpoint(...)` chỉ nhận **base URL**, không nhận `/v1/secret/...`. Việc validate cấu trúc URI giúp phát hiện lỗi sớm nhưng không chứng minh TLS/permission đúng.
-2. `vaultClient(...)` cấu hình factory để timeout thay vì phụ thuộc vào giá trị mặc định của hệ thống. `3_000` và `5_000` là thời gian minh họa tính bằng mili giây; chọn giá trị thực theo độ trễ, SLA và chiến lược retry.
-3. `defaultHeader(...)` minh họa header ứng dụng không nhạy cảm. Nếu hạ tầng không sử dụng các header tùy chọn này, có thể bỏ cả hai. **Không dùng `defaultHeader("X-Vault-Token", token)`** vì token cần được quản lý đúng theo session/request.
-4. `configureRestClient(...)` cho phép điều chỉnh `RestClient.Builder` nằm dưới `VaultClient`. Nếu muốn nhiều tùy chỉnh HTTP, đặt chúng ở một chỗ và kiểm tra tác động của interceptors.
-5. `defaultNamespace(...)` chỉ thêm khi `VAULT_NAMESPACE` có giá trị. Namespace là header được Vault hỗ trợ ở môi trường tương ứng; không tự gắn namespace vào đường dẫn secret.
-6. `VaultTemplate(client, auth)` kết nối client HTTP đã được cấu hình với nguồn token. Để quản lý token trong workload dài hạn, có thể dùng overload nhận `SessionManager` thay cho overload nhận `ClientAuthentication`.
+1. `vaultEndpoint(...)` accepts only a **base URL**, not `/v1/secret/...`. Validating URI structure catches typos early but does not prove TLS or permissions are right.
+2. `vaultClient(...)` configures a factory with explicit timeouts rather than relying on system defaults. `3_000` and `5_000` are illustrative millisecond values; choose real values based on latency, SLAs, and retry strategy.
+3. `defaultHeader(...)` illustrates non-sensitive application headers. If your infrastructure does not use these optional headers, remove both. **Never set `defaultHeader("X-Vault-Token", token)`** because tokens must be managed properly by session/request lifecycle.
+4. `configureRestClient(...)` lets you tweak the `RestClient.Builder` underneath `VaultClient`. If you add multiple HTTP customizations, keep them in one place and verify interceptor effects.
+5. `defaultNamespace(...)` is added only when `VAULT_NAMESPACE` has a value. A namespace is a Vault-supported header in the target environment; never bake the namespace into secret paths yourself.
+6. `VaultTemplate(client, auth)` connects the configured HTTP client with the token source. To manage tokens in long-running workloads, use the overload taking `SessionManager` instead of `ClientAuthentication`.
 
-**Bảo mật transport:** `SimpleClientHttpRequestFactory` ở đây chỉ minh họa timeout. Với production, dùng `https://...`, CA/trust store đáng tin cậy, hostname verification và HTTP factory thích hợp cho TLS/mTLS/proxy nếu cần. Thay đổi scheme thành HTTPS mà không cấu hình trust không bảo đảm kết nối thành công.
+**Transport security:** `SimpleClientHttpRequestFactory` here only demonstrates timeouts. In production, use `https://...`, a trusted CA/trust store, hostname verification, and an HTTP factory suited for TLS/mTLS/proxies if needed. Changing the scheme to HTTPS without configuring trust does not guarantee a working connection.
 
-### 5.3. Nếu muốn dùng SessionManager đã được quản lý
+### 5.3. If You Want to Use a Managed SessionManager
 
-Khi Spring Context đã có bean `SessionManager` được cấu hình phù hợp, có thể thay phương thức `vaultTemplate(...)` ở trên bằng:
+When the Spring Context already holds a properly configured `SessionManager` bean, you can replace the `vaultTemplate(...)` method above with:
 
 ~~~java
 @Bean
@@ -298,11 +298,11 @@ VaultTemplate vaultTemplate(
 }
 ~~~
 
-Cần import `org.springframework.vault.authentication.SessionManager`. Đây là **phương án thay thế**, không thêm song song hai bean `VaultTemplate` cùng tên. Một `LifecycleAwareSessionManager` với `TaskScheduler` có thể quản lý renew token trong các điều kiện Vault và auth method cho phép. Cần đưa session manager và scheduler vào Spring lifecycle đúng cách; không tự tạo manager có tác vụ nền trong một local variable rồi bỏ mặc khi shutdown.
+Requires importing `org.springframework.vault.authentication.SessionManager`. This is an **alternative**; do not define two `VaultTemplate` beans side by side. A `LifecycleAwareSessionManager` with a `TaskScheduler` can manage token renewal when Vault and the auth method permit it. Wire the session manager and scheduler into Spring's lifecycle properly; do not instantiate a manager with background tasks in a local variable and abandon it on shutdown.
 
-## 6. Kiểm tra bằng VaultTemplate: đọc một secret KV v2
+## 6. Verifying with VaultTemplate: Reading a KV v2 Secret
 
-Tạo `OrdersSecretReader.java`:
+Create `OrdersSecretReader.java`:
 
 ~~~java
 package com.example.vault;
@@ -328,24 +328,24 @@ public class OrdersSecretReader {
                 .opsForKeyValue("secret", KeyValueBackend.KV_2)
                 .get("orders/app");
 
-        Map<String, Object> data =
+        Map<String, Object> fields =
                 response == null ? null : response.getData();
 
-        return data != null
-                && data.get("apiKey") instanceof String key
+        return fields != null
+                && fields.get("apiKey") instanceof String key
                 && !key.isBlank();
     }
 }
 ~~~
 
-Phần business chỉ biết `VaultOperations`, nên không phụ thuộc `VaultClient.Builder` đã được tùy chỉnh ra sao. Spring inject `VaultTemplate` qua interface. Khi đọc KV v2:
+The business service only knows `VaultOperations`, so it is insulated from how `VaultClient.Builder` was customized. Spring injects `VaultTemplate` through the interface. When reading KV v2:
 
-- `secret` là **mount**.
-- `orders/app` là **đường dẫn secret tương đối**.
-- Spring Vault tự chuyển thành request `GET /v1/secret/data/orders/app`.
-- `response.getData()` trong `VaultKeyValueOperations` cho phép truy cập các field logic đã được unwrapped.
+- `secret` is the **mount**.
+- `orders/app` is the **relative secret path**.
+- Spring Vault translates this into `GET /v1/secret/data/orders/app`.
+- `response.getData()` in `VaultKeyValueOperations` gives access to the unwrapped logical fields.
 
-Một policy HCL chỉ đọc:
+A read-only HCL policy:
 
 ~~~hcl
 path "secret/data/orders/app" {
@@ -353,9 +353,9 @@ path "secret/data/orders/app" {
 }
 ~~~
 
-Policy thực tế cần được gắn vào danh tính/token của ứng dụng. Token hợp lệ mà thiếu `read` trên path KV v2 vẫn có thể trả 403.
+The actual policy must be attached to the application's identity/token. A valid token missing `read` on the KV v2 path will still return 403.
 
-Trong lớp Spring Boot application, có thể thêm phương thức kiểm tra khi khởi động:
+In the Spring Boot application class, you can add a startup check method:
 
 ~~~java
 @Bean
@@ -363,20 +363,20 @@ CommandLineRunner verifyVault(OrdersSecretReader reader) {
     return args -> {
         if (!reader.hasApiKey()) {
             throw new IllegalStateException(
-                    "Không thấy apiKey hợp lệ tại secret/orders/app");
+                    "No valid apiKey found at secret/orders/app");
         }
-        System.out.println("VaultTemplate đọc KV v2 thành công");
+        System.out.println("VaultTemplate read KV v2 secret successfully");
     };
 }
 ~~~
 
-Đoạn trên nằm trong class `@SpringBootApplication`, cần import `org.springframework.boot.CommandLineRunner` và `org.springframework.context.annotation.Bean`. Không ghi token, `apiKey` hay `VaultResponse` ra log. Một phép đọc thành công tại startup không chứng minh token sẽ còn hợp lệ mãi hoặc failover Vault HA đã được xử lý.
+This snippet sits inside the `@SpringBootApplication` class and requires importing `org.springframework.boot.CommandLineRunner` and `org.springframework.context.annotation.Bean`. Never log tokens, `apiKey`, or `VaultResponse`. One successful read at startup does not prove the token will remain valid forever or that Vault HA failover is handled.
 
-## 7. Gọi trực tiếp VaultClient: khi nào và như thế nào?
+## 7. Calling VaultClient Directly: When and How?
 
-`VaultClient` có ích khi cần gửi request tới Vault API chưa có abstraction cấp cao tương ứng. Khi gọi trực tiếp, ứng dụng cần biết **đường dẫn API thực tế**, cách giải mã response và cách cung cấp token.
+`VaultClient` is useful when sending requests to a Vault API that lacks a corresponding high-level abstraction. When calling directly, the application must know the **exact API path**, how to decode the response, and how to pass the token.
 
-Ví dụ đọc cùng secret KV v2 bằng fluent API:
+Example reading the same KV v2 secret with the fluent API:
 
 ~~~java
 import org.springframework.vault.client.VaultClient;
@@ -390,11 +390,11 @@ VaultResponse rawResponse = client.get()
         .requiredBody();
 ~~~
 
-Ở đây `client` là `VaultClient` 4.1+ đã cấu hình `endpoint`; `token` là chuỗi credential được cấp hợp lệ cho request. `.token(...)` thêm token vào request này, nhưng **không phải cơ chế tự động renew token**. Không tạo token mới từ một chuỗi hằng trong code production.
+Here `client` is a 4.1+ `VaultClient` configured with `endpoint`; `token` is a validly issued credential string for the request. `.token(...)` attaches the token to this request, yet **is not an automatic token renewal mechanism**. Never construct tokens from hardcoded constant strings in production code.
 
-### KV v2 trả thêm lớp bao dữ liệu
+### KV v2 Returns an Extra Data Wrapper
 
-Khi dùng `VaultTemplate.opsForKeyValue(..., KV_2)`, library xử lý cấu trúc KV v2 để service dễ lấy field. Khi gọi HTTP trực tiếp bằng `VaultClient`, JSON logic tương ứng thường có dạng:
+When using `VaultTemplate.opsForKeyValue(..., KV_2)`, the library unwraps the KV v2 structure so services can read fields easily. When calling HTTP directly via `VaultClient`, the logical JSON typically looks like:
 
 ~~~json
 {
@@ -409,19 +409,19 @@ Khi dùng `VaultTemplate.opsForKeyValue(..., KV_2)`, library xử lý cấu trú
 }
 ~~~
 
-Đây là cấu trúc rút gọn để minh họa: Vault thực tế có thêm metadata, timestamps và các field khác. `rawResponse.getData()` chứa lớp `data`/`metadata` của KV v2; không thể coi `rawResponse.getData().get("apiKey")` là field secret trực tiếp. Để đọc KV hằng ngày, dùng `VaultKeyValueOperations` sẽ dễ bảo trì hơn.
+This is a simplified structure for illustration: real Vault responses include extra metadata, timestamps, and other fields. `rawResponse.getData()` holds KV v2's `data`/`metadata` layer; you cannot read `rawResponse.getData().get("apiKey")` directly as a secret field. For routine KV reads, `VaultKeyValueOperations` is much easier to maintain.
 
-### Chỉ gọi retrieve() đã gửi HTTP chưa?
+### Does Calling retrieve() Alone Send the HTTP Request?
 
-Chưa. `retrieve()` trả về `ResponseSpec`; request được thực thi khi gọi terminal method như `requiredBody()`, `body(...)` hoặc `toBodilessEntity()`. Nếu bỏ terminal method, ví dụ sẽ không thực hiện request như mong muốn.
+No. `retrieve()` returns a `ResponseSpec`; the request executes when you invoke a terminal method such as `requiredBody()`, `body(...)`, or `toBodilessEntity()`. Omitting the terminal method means the request will not run as expected.
 
-Có thể lấy status/headers bằng `retrieve().toEntity()`, hoặc map lỗi bằng `retrieve().onStatus(...)`. Không nên in toàn bộ response body/headers, vì một số header hoặc giá trị có thể chứa thông tin nhạy cảm.
+You can retrieve status/headers with `retrieve().toEntity()`, or map errors with `retrieve().onStatus(...)`. Avoid printing full response bodies/headers, as certain headers or values may contain sensitive data.
 
-## 8. Sử dụng VaultClientCustomizer trong AbstractVaultConfiguration
+## 8. Using VaultClientCustomizer in AbstractVaultConfiguration
 
-Nếu ứng dụng đã cấu hình bằng `AbstractVaultConfiguration`, **không cần tự tạo thêm `@Bean VaultClient` và `@Bean VaultTemplate`**. Từ Spring Vault **4.1**, cấu hình cơ sở đã cung cấp `vaultClient()` và `vaultTemplate()`; `VaultClientCustomizer` là một callback được framework áp dụng vào `VaultClient.Builder` khi tạo client. Đây là điểm mở rộng thuận tiện để thay đổi HTTP/headers mà không ghi đè cả luồng tạo bean.
+If the application already configures Vault via `AbstractVaultConfiguration`, **there is no need to manually create `@Bean VaultClient` and `@Bean VaultTemplate`**. Starting in Spring Vault **4.1**, the base configuration provides `vaultClient()` and `vaultTemplate()`; `VaultClientCustomizer` is a callback applied by the framework to `VaultClient.Builder` when building the client. This is a convenient extension point to tweak HTTP settings/headers without overriding the entire bean creation flow.
 
-Ví dụ bạn đã có `AppVaultConfiguration extends AbstractVaultConfiguration` với hai phương thức bắt buộc `vaultEndpoint()` và `clientAuthentication()`. Có thể bổ sung một lớp cấu hình riêng:
+Suppose you already have `AppVaultConfiguration extends AbstractVaultConfiguration` with the two required methods `vaultEndpoint()` and `clientAuthentication()`. You can add a separate configuration class:
 
 ~~~java
 package com.example.vault;
@@ -444,17 +444,17 @@ public class VaultClientCustomization {
 }
 ~~~
 
-Khi Spring Vault **đang tạo client thông qua hạ tầng hỗ trợ customizer**, bean này được áp dụng. Đảm bảo `VaultClientCustomization` nằm trong component scan hoặc được `@Import` đúng cách.
+When Spring Vault **builds the client through infrastructure that supports customizers**, this bean is applied. Ensure `VaultClientCustomization` is covered by component scanning or explicitly `@Import`ed.
 
-**Phân biệt hai cách:**
+**Distinguishing two ways:**
 
-| Cách tạo client | Customizer có được tự áp dụng? |
+| How the client is built | Is the customizer automatically applied? |
 | --- | --- |
-| `AbstractVaultConfiguration.vaultClient()` từ Spring Vault 4.1 | Có, khi bean `VaultClientCustomizer` được phát hiện |
-| Một tích hợp Spring Cloud Vault có hỗ trợ customizer tương ứng | Kiểm tra khả năng tích hợp và version đang dùng |
-| `VaultClient.builder().build()` do ứng dụng gọi trực tiếp | **Không tự quét bean customizer**; caller phải gọi customizer hoặc áp dụng cùng logic trực tiếp |
+| `AbstractVaultConfiguration.vaultClient()` in Spring Vault 4.1 | Yes, when `VaultClientCustomizer` beans are discovered |
+| A Spring Cloud Vault integration supporting the customizer | Check integration support and exact version |
+| `VaultClient.builder().build()` called manually by the application | **Does not auto-scan customizer beans**; caller must invoke the customizer or apply the logic directly |
 
-Có thể tự áp dụng một customizer vào builder thủ công nếu thực sự muốn dùng chung:
+You can apply a customizer manually to a builder if you genuinely want to share it:
 
 ~~~java
 VaultClient.Builder builder = VaultClient.builder().endpoint(endpoint);
@@ -462,29 +462,29 @@ customizer.customize(builder);
 VaultClient client = builder.build();
 ~~~
 
-Ở đây `customizer` là một instance `VaultClientCustomizer` đã được inject vào cấu hình; đây là snippet minh họa, không phải bean hoàn chỉnh độc lập.
+Here `customizer` is an injected `VaultClientCustomizer` instance in the configuration; this is an illustrative snippet, not a standalone complete bean.
 
-Đừng sử dụng cả override `vaultClient()` và bean customizer để thiết lập cùng một giá trị xung đột. Nếu hệ thống đã dùng `AbstractVaultConfiguration`, ưu tiên customizer để giữ SessionManager và VaultTemplate mặc định nhất quán.
+Do not use both an overridden `vaultClient()` and a customizer bean to set conflicting values. If your system already uses `AbstractVaultConfiguration`, prefer a customizer to keep the default `SessionManager` and `VaultTemplate` consistent.
 
-### Vì sao RestClientCustomizer không giống VaultClientCustomizer?
+### Why Is RestClientCustomizer Not the Same as VaultClientCustomizer?
 
-`RestClientCustomizer` can thiệp vào `RestClient.Builder` của tầng HTTP; `VaultClientCustomizer` can thiệp trực tiếp vào builder của client Vault, nên có thể cấu hình endpoint, namespace, default headers hoặc request factory. Từ 4.1, Spring khuyến nghị di chuyển những tùy chỉnh dành riêng cho Vault từ `RestTemplateCustomizer` sang `VaultClientCustomizer`; những tùy chỉnh HTTP phổ thông có thể đi qua `RestClientCustomizer` hoặc `configureRestClient(...)`.
+`RestClientCustomizer` hooks into the HTTP-layer `RestClient.Builder`; `VaultClientCustomizer` hooks directly into Vault's client builder, allowing it to configure endpoints, namespaces, default headers, or request factories. Starting in 4.1, Spring recommends migrating Vault-specific customizations from `RestTemplateCustomizer` to `VaultClientCustomizer`; general HTTP adjustments can go through `RestClientCustomizer` or `configureRestClient(...)`.
 
-Không giả định một customizer dành cho RestClient ứng dụng khác sẽ tự được áp vào `VaultClient` nếu hạ tầng không đăng ký nó.
+Do not assume a `RestClientCustomizer` defined for another application HTTP client will automatically apply to `VaultClient` unless the infrastructure registers it.
 
-## 9. Namespace và header: cấu hình có chủ đích
+## 9. Namespaces and Headers: Intentional Configuration
 
-Ở Vault Enterprise, namespace xác định phạm vi quản lý các tài nguyên Vault. Có hai cách thường dùng:
+In Vault Enterprise, namespaces define administrative boundaries for Vault resources. Two common ways to set them:
 
 ~~~java
-// Mặc định cho mọi request từ client:
+// Default for every request from this client:
 VaultClient client = VaultClient.builder()
         .endpoint(endpoint)
         .defaultNamespace("team-a")
         .build();
 ~~~
 
-Hoặc ở từng request:
+Or per request:
 
 ~~~java
 VaultResponse response = client.get()
@@ -494,54 +494,54 @@ VaultResponse response = client.get()
         .requiredBody();
 ~~~
 
-Hai đoạn là minh họa dành cho hệ thống có Vault namespace; đường dẫn `sys/health` và quyền truy cập của từng môi trường cần được kiểm tra. Ở hệ thống không dùng namespaces, không cần đặt header này.
+Both snippets are illustrative for setups using Vault namespaces; verify the `sys/health` path and permissions per environment. In systems without namespaces, do not set this header.
 
-**Không đồng nhất namespace với path của KV:** namespace là ngữ cảnh request (thường thông qua header); mount `secret` và path `orders/app` nằm trong namespace đã chọn. Nếu 404 xuất hiện khi thêm namespace, cần kiểm tra namespace, auth role, mount và policy cùng nhau.
+**Do not conflate namespaces with KV paths:** a namespace is request context (usually sent via header); the `secret` mount and `orders/app` path live inside the selected namespace. If 404 appears after adding a namespace, inspect the namespace, auth role, mount, and policy together.
 
-Không nên đưa token vào default header của client dùng chung. Token có TTL, có thể được rotate và mỗi workload có identity riêng. Với `VaultTemplate`, giao phần này cho `ClientAuthentication`/`SessionManager`; khi gọi trực tiếp, sử dụng `token(VaultToken)` cho request cụ thể.
+Do not put tokens in the default headers of a shared client. Tokens have TTLs, can rotate, and each workload has its own identity. With `VaultTemplate`, delegate this to `ClientAuthentication`/`SessionManager`; when calling directly, use `token(VaultToken)` per request.
 
-Header nhận diện ứng dụng không nhạy cảm có thể giúp truy vết theo quy định vận hành, nhưng header mặc định nên ít và nhất quán; không cho user input chưa kiểm soát ghi đè các header liên quan auth/namespace.
+Non-sensitive application identification headers can aid operational tracing, though default headers should stay minimal and consistent; never allow untrusted user input to override auth/namespace headers.
 
-## 10. HTTP client, TLS và endpoint trong môi trường production
+## 10. HTTP Client, TLS, and Endpoints in Production Environments
 
-Các tùy chỉnh thường liên quan đến `ClientHttpRequestFactory` hoặc `RestClient.Builder`:
+Common customizations involve `ClientHttpRequestFactory` or `RestClient.Builder`:
 
-| Nhu cầu | Điểm tùy chỉnh | Kiểm tra thực tế |
+| Need | Customization point | Practical verification |
 | --- | --- | --- |
-| Kết nối quá lâu | `requestFactory(...)` và connect timeout | Timeout phát huy tác dụng khi DNS/network/Vault chậm |
-| Đọc response quá lâu | Read/response timeout của HTTP stack | Không treo thread nghiệp vụ vô hạn |
-| CA nội bộ hoặc mTLS | Factory/SSL context/trust store | Chứng chỉ tin cậy và hostname khớp SAN |
-| Proxy hoặc load balancer | HTTP factory và `endpoint(...)` | Request thực sự tới Vault đúng môi trường |
-| Vault HA và failover | `VaultEndpointProvider`, DNS/service/LB ổn định | Không hardcode IP node active |
-| Header nghiệp vụ | `defaultHeader(...)`/`configureRestClient(...)` | Không ghi credential hoặc header không cần thiết |
-| Namespace | `defaultNamespace(...)` hoặc `namespace(...)` | Role/policy/mount đúng namespace |
-| URI encoding | `uriBuilderFactory(...)` | Không tạo URL vượt ra khỏi Vault endpoint |
+| Connection takes too long | `requestFactory(...)` and connect timeout | Timeout triggers when DNS/network/Vault stalls |
+| Response read takes too long | HTTP stack read/response timeout | Prevents business threads from hanging indefinitely |
+| Internal CA or mTLS | Factory/SSL context/trust store | Certificate trusted and hostname matches SAN |
+| Proxy or load balancer | HTTP factory and `endpoint(...)` | Requests actually reach the intended environment's Vault |
+| Vault HA and failover | `VaultEndpointProvider`, stable DNS/service/LB | Never hardcode the active node's IP |
+| Business headers | `defaultHeader(...)`/`configureRestClient(...)` | Never write credentials or unnecessary headers |
+| Namespace | `defaultNamespace(...)` or `namespace(...)` | Role/policy/mount align with the namespace |
+| URI encoding | `uriBuilderFactory(...)` | Must not produce URLs escaping the Vault endpoint |
 
-Với staging/production, sử dụng HTTPS và CA tin cậy; **không tắt TLS validation để sửa lỗi chứng chỉ**. `VaultEndpoint` chỉ mô tả đích kết nối; nó không tự tải CA hoặc cung cấp client private key.
+In staging/production, use HTTPS and a trusted CA; **never disable TLS validation to fix certificate errors**. `VaultEndpoint` only describes the connection target; it does not load a CA or provide a client private key.
 
-Nên gắn URL Vault theo môi trường triển khai (ví dụ `VAULT_ADDR`) và dùng DNS/Service/LB ổn định. Trong Docker/Kubernetes, `127.0.0.1` thường chỉ container/pod hiện tại; không trỏ tới Vault nằm ở host hoặc service khác.
+Bind Vault URLs from the deployment environment (such as `VAULT_ADDR`) and use stable DNS/Service/LB names. Inside Docker/Kubernetes, `127.0.0.1` usually refers to the current container/pod; it will not reach Vault on another host or service.
 
-Nếu cần thay client theo runtime, phương thức `client.mutate()` trả về builder dựa trên cấu hình hiện tại, nhưng **không tự làm các bean hoặc request đang dùng client cũ chuyển sang instance mới**. Việc refresh/redeploy phải được thiết kế rõ, đặc biệt với token lifecycle và connection resources.
+If you need to swap clients at runtime, `client.mutate()` returns a builder initialized from the current configuration, yet **it does not automatically switch existing beans or in-flight callers to the new instance**. Refresh/redeploy behavior must be designed explicitly, especially regarding token lifecycles and connection resources.
 
-## 11. Xử lý lỗi sau khi tùy chỉnh VaultClient
+## 11. Handling Errors After Customizing VaultClient
 
-`VaultClient` map lỗi HTTP và I/O vào hệ thống exception của Spring Vault; 4xx/5xx thường được biểu diễn bằng subclass của `VaultClientResponseException`. Đừng vội xem mọi lỗi đều do HTTP timeout.
+`VaultClient` maps HTTP and I/O failures into Spring Vault's exception hierarchy; 4xx/5xx responses are typically represented by subclasses of `VaultClientResponseException`. Do not assume every error is an HTTP timeout.
 
-| Biểu hiện | Tầng lỗi thường gặp | Hướng kiểm tra |
+| Symptom | Common error layer | How to check |
 | --- | --- | --- |
-| Không import được `VaultClient` | Dependency quá cũ | Xác nhận `spring-vault-core` >= 4.1 và version Spring Framework tương thích |
-| Không có `VaultClientCustomizer` | Dự án dùng 4.0/3.x hoặc sai import | Chỉ dùng customizer khi version hỗ trợ |
-| `NoUniqueBeanDefinitionException` | Có hai cấu hình tạo `VaultClient`/`VaultTemplate` | Chọn một nguồn cấu hình hoặc qualifier rõ |
-| DNS/connection refused/timeout | Endpoint, NetworkPolicy, firewall, Vault listener | Kiểm tra kết nối từ đúng workload |
-| `SSLHandshakeException`/PKIX | Trust store, CA, hostname, mTLS | Sửa chứng chỉ và HTTP factory |
-| HTTP 401/403 | Token/role/policy hoặc auth mount | Xác nhận danh tính thực tế và policy ở path API |
-| HTTP 404/response rỗng | Mount, namespace, path hoặc KV version sai | Kiểm tra `secret`, `orders/app`, KV v2 và namespace |
-| Đọc KV trực tiếp nhưng không thấy `apiKey` | KV v2 trả về nested `data.data` | Dùng `VaultKeyValueOperations` hoặc giải mã đúng cấu trúc |
-| Token tĩnh hết hạn | Không có cơ chế refresh từ nguồn credential | Dùng auth workload và quản lý session phù hợp |
-| Thêm `defaultHeader` khiến request lỗi | Header sai hoặc interceptor xung đột | Loại header tùy chọn, kiểm tra cấu hình client |
-| Bean customizer không có tác dụng | Dùng builder thủ công không áp dụng callback | Sử dụng hạ tầng Spring Vault hoặc áp dụng customizer thủ công |
+| Cannot import `VaultClient` | Dependency too old | Confirm `spring-vault-core` >= 4.1 and compatible Spring Framework version |
+| Missing `VaultClientCustomizer` | Project uses 4.0/3.x or wrong import | Only use the customizer when supported by the version |
+| `NoUniqueBeanDefinitionException` | Two configurations creating `VaultClient`/`VaultTemplate` | Choose one configuration source or explicit qualifiers |
+| DNS / connection refused / timeout | Endpoint, NetworkPolicy, firewall, Vault listener | Verify connectivity from inside the actual workload |
+| `SSLHandshakeException` / PKIX | Trust store, CA, hostname, mTLS | Fix certificates and the HTTP factory |
+| HTTP 401/403 | Token/role/policy or auth mount | Verify actual identity and policy at the API path |
+| HTTP 404 / empty response | Wrong mount, namespace, path, or KV version | Verify `secret`, `orders/app`, KV v2, and namespace |
+| Direct KV read lacks `apiKey` | KV v2 returns nested `data.data` | Use `VaultKeyValueOperations` or unwrap the structure properly |
+| Static token expired | No refresh mechanism from credential source | Use workload auth and proper session management |
+| Adding `defaultHeader` breaks requests | Bad header or conflicting interceptor | Remove optional headers and inspect client configuration |
+| Customizer bean has no effect | Using manual builder without applying callback | Use Spring Vault infrastructure or apply the customizer manually |
 
-Ví dụ bắt lỗi HTTP status khi gọi fluent API:
+Example catching HTTP status errors when using the fluent API:
 
 ~~~java
 import org.springframework.vault.client.VaultClientResponseException;
@@ -555,54 +555,54 @@ try {
 } catch (VaultClientResponseException ex) {
     int status = ex.getStatusCode().value();
 
-    // Chỉ ghi nhận nhóm lỗi/trạng thái; không log token,
-    // body lỗi hoặc dữ liệu secret.
+    // Record only error category/status; never log token,
+    // error body, or secret data.
     throw new IllegalStateException(
-            "Vault request thất bại với HTTP " + status, ex);
+            "Vault request failed with HTTP " + status, ex);
 }
 ~~~
 
-Đoạn này giả định `client`, `token` và import `VaultToken` đã có trong ngữ cảnh; nó mô tả cách dùng exception, không phải một class độc lập. Khi đưa vào production, kiểm soát cả logging của cause/stack trace vì thư viện có thể chứa nội dung request hoặc response trong thông điệp lỗi. Không lặp vô hạn request 403 hay lỗi URI cấu hình cố định.
+This snippet assumes `client`, `token`, and `VaultToken` are already in scope; it demonstrates exception handling rather than a standalone class. In production, also control logging of causes/stack traces since libraries can embed request or response details in error messages. Never retry 403s or invalid static URIs indefinitely.
 
-## 12. Kiểm thử tích hợp và giám sát
+## 12. Integration Testing and Observability
 
-Để xác minh `VaultClient` tùy chỉnh thật sự hoạt động, cần một Vault test instance hoặc Testcontainers phù hợp. Mock `VaultTemplate` chỉ kiểm tra logic service, không chứng minh custom header, TLS, endpoint hay quyền đọc.
+To verify a customized `VaultClient` actually works, use a Vault test instance or appropriate Testcontainers setup. Mocking `VaultTemplate` only exercises service logic and does not prove custom headers, TLS, endpoints, or read permissions.
 
-| Kịch bản kiểm thử | Điều cần thấy |
+| Test scenario | What to observe |
 | --- | --- |
-| `VaultClient.builder().endpoint(endpoint)` | Relative path đi tới Vault dự kiến |
-| Timeout connect/read | Request vượt giới hạn được chấm dứt theo HTTP factory |
-| Thêm default namespace ở Vault Enterprise | Request được xử lý trong namespace hợp lệ |
-| Cấu hình customizer qua `AbstractVaultConfiguration` | Bean `VaultClient` có thiết lập đúng, `VaultTemplate` dùng client đó |
-| Builder thủ công không áp customizer | Không có thay đổi cho tới khi caller áp dụng callback |
-| `VaultTemplate(client, auth)` đọc KV v2 | Có dữ liệu `apiKey` hợp lệ, đúng mount/secret path |
-| Gọi trực tiếp `client.get()` | Có token request phù hợp và hiểu nested response KV v2 |
-| Policy thiếu `read` | Bị từ chối, không bị chuyển thành secret rỗng giả |
-| Token hết TTL/bị revoke | Lỗi được ghi nhận, lifecycle/session xử lý theo thiết kế |
-| TLS CA không đáng tin | Handshake lỗi, không được vô hiệu hóa TLS |
-| Không có Vault server | Timeout/kết nối lỗi có giới hạn, không treo vô hạn |
-| Spring Context đóng | Các HTTP resource/session quản lý đúng lifecycle |
+| `VaultClient.builder().endpoint(endpoint)` | Relative paths route to the expected Vault |
+| Connect/read timeouts | Requests exceeding limits terminate per HTTP factory config |
+| Adding default namespace in Vault Enterprise | Requests are processed in the expected namespace |
+| Customizer configured via `AbstractVaultConfiguration` | `VaultClient` bean reflects settings; `VaultTemplate` uses it |
+| Manual builder without applying customizer | No changes take effect until the caller applies the callback |
+| `VaultTemplate(client, auth)` reading KV v2 | Valid `apiKey` retrieved for right mount/secret path |
+| Direct `client.get()` call | Proper request token attached and KV v2 nested response handled |
+| Policy missing `read` | Denied cleanly, not turned into a fake empty secret |
+| Token hits TTL / revoked | Error captured; lifecycle/session reacts per design |
+| Untrusted TLS CA | Handshake fails; TLS validation is not bypassed |
+| Vault server unreachable | Bounded timeout/connection failure, does not hang forever |
+| Spring Context shutdown | HTTP resources/sessions managed cleanly through lifecycle |
 
-Giám sát nên có latency, lỗi DNS/TLS/timeout, HTTP 4xx/5xx, authentication và token renewal. Khi điều tra cần ưu tiên audit log Vault có kiểm soát. **Không ghi token, Kubernetes JWT, AppRole SecretID, khóa Transit, private key PKI hoặc secret KV vào logs/traces/metric labels**.
+Observability should capture latency, DNS/TLS/timeout errors, HTTP 4xx/5xx counts, authentication, and token renewals. Prefer controlled Vault audit logs during investigations. **Never write tokens, Kubernetes JWTs, AppRole SecretIDs, Transit keys, PKI private keys, or KV secrets into logs, traces, or metric labels**.
 
-Cần phân biệt giới hạn của từng test: test đơn vị có thể xác minh callback builder; test tích hợp mới cho thấy credential, policy và Vault HTTP server cùng hoạt động.
+Know the limits of each test level: unit tests can verify builder callbacks; integration tests prove credentials, policies, and the Vault HTTP server work together.
 
-## 13. Câu hỏi tự luyện
+## 13. Self-Assessment Questions
 
-1. `VaultClient` xuất hiện từ Spring Vault phiên bản nào? `RestClientBuilder` xuất hiện từ phiên bản nào?
-2. `VaultClient` khác `VaultTemplate` về mức độ trừu tượng và quản lý token ra sao?
-3. Khi cấu hình `VaultClient.builder()`, vì sao phải cấp `endpoint(...)` rõ ràng?
-4. Điểm khác nhau giữa `requestFactory(...)`, `defaultNamespace(...)` và `configureRestClient(...)` là gì?
-5. Tại sao không nên đặt `X-Vault-Token` vào `defaultHeader(...)`?
-6. Trong Spring Vault 4.1, khi đã dùng `AbstractVaultConfiguration`, bean `VaultClientCustomizer` có lợi gì?
-7. Nếu tự gọi `VaultClient.builder().build()`, callback customizer trong ApplicationContext có tự động chạy không?
-8. Vì sao `VaultClient.get().path("secret/data/orders/app")` và `VaultTemplate.opsForKeyValue("secret", KV_2).get("orders/app")` cùng đọc một secret nhưng dữ liệu nhận về có cấu trúc khác?
-9. Chỉ gọi `retrieve()` có thực hiện HTTP request không? Cần thêm bước nào?
-10. Nếu một request trả HTTP 403, vì sao tăng timeout hoặc đổi TLS factory không sửa được lỗi policy?
+1. From which Spring Vault version did `VaultClient` appear? From which version did `RestClientBuilder` appear?
+2. How does `VaultClient` differ from `VaultTemplate` in abstraction level and token management?
+3. When configuring `VaultClient.builder()`, why must `endpoint(...)` be provided explicitly?
+4. What are the differences between `requestFactory(...)`, `defaultNamespace(...)`, and `configureRestClient(...)`?
+5. Why should `X-Vault-Token` not be placed in `defaultHeader(...)`?
+6. In Spring Vault 4.1, when already using `AbstractVaultConfiguration`, what benefit does a `VaultClientCustomizer` bean provide?
+7. If you call `VaultClient.builder().build()` manually, will a customizer callback bean in the ApplicationContext run automatically?
+8. Why do `VaultClient.get().path("secret/data/orders/app")` and `VaultTemplate.opsForKeyValue("secret", KV_2).get("orders/app")` read the same secret yet return differently structured data?
+9. Does calling `retrieve()` alone execute the HTTP request? What extra step is required?
+10. If a request returns HTTP 403, why will increasing timeouts or swapping the TLS factory not fix the policy error?
 
-**Kết quả mong đợi:** bạn có thể tùy chỉnh `VaultClient` trên Spring Vault 4.1+, áp dụng `VaultClientCustomizer` đúng ngữ cảnh, tạo `VaultTemplate` với nguồn xác thực/session rõ ràng, và kiểm chứng việc đọc KV v2. Bạn cũng phân biệt được giới hạn của 3.x/4.0, của token tĩnh và của direct HTTP API để phát triển các phần tiếp theo về Transit encryption, PKI, token/lease lifecycle, xử lý lỗi, giám sát và kiểm thử tích hợp trong SPRING_VAULT.
+**Expected outcome:** you can customize `VaultClient` on Spring Vault 4.1+, apply `VaultClientCustomizer` in the right context, build `VaultTemplate` with a clear authentication/session source, and verify KV v2 reads. You also understand the boundaries of 3.x/4.0, static tokens, and the direct HTTP API as you move into Transit encryption, PKI, token/lease lifecycles, error handling, observability, and integration testing in SPRING_VAULT.
 
-### Tài liệu chính thức để đối chiếu API
+### Official Documentation for API Reference
 
 - [Spring Vault 4.1: Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
 - [Javadoc: VaultClient](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClient.html)
@@ -611,4 +611,3 @@ Cần phân biệt giới hạn của từng test: test đơn vị có thể xá
 - [Javadoc: AbstractVaultConfiguration](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractVaultConfiguration.html)
 - [Javadoc: VaultTemplate](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html)
 - [Spring Blog: Evolving Spring Vault — Introducing VaultClient](https://spring.io/blog/2025/12/26/evolving-spring-vault/)
-

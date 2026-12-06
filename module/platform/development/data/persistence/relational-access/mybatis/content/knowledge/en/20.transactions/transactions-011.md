@@ -1,73 +1,73 @@
-# Kết quả chưa rõ khi mất kết nối trong lúc commit
+# Ambiguous outcomes when connection drops during commit
 
-Nếu ứng dụng mất kết nối trong lúc commit, một ngoại lệ ở phía Java không luôn cho biết giao dịch đã được commit hay chưa. Cơ sở dữ liệu có thể đã xác nhận thay đổi nhưng phản hồi bị mất trước khi ứng dụng nhận được.
+If the application loses its connection during commit, a Java-side exception does not always indicate whether the transaction was committed or not. The database may have confirmed the changes while the response was lost before reaching the application.
 
-Đây là trạng thái kết quả chưa rõ, khác với một thất bại đã biết là rollback. Cách xử lý cần kết hợp bảo toàn thông tin lỗi, đóng tài nguyên không còn tin cậy, đối chiếu kết quả trên nguồn dữ liệu có thẩm quyền và cơ chế idempotency để việc thử lại không lặp tác động nghiệp vụ.
+This is an ambiguous outcome state, distinct from a failure known to have rolled back. Handling it requires combining preservation of error details, closing untrusted resources, reconciling state against an authoritative data source, and an idempotency mechanism so retries do not duplicate business effects.
 
-## 1. Hai lịch thực thi có cùng biểu hiện phía ứng dụng
+## 1. Two execution timelines with the same application symptom
 
-### Trường hợp A: COMMIT chưa được thực hiện
+### Case A: COMMIT was not executed
 
 ```text
-Ứng dụng                    Cơ sở dữ liệu
+Application                  Database
     |                             |
-    | Các statement chưa commit   |
+    | Uncommitted statements      |
     |---------------------------->|
     |                             |
-    | Mất kết nối trước khi       |
-    | COMMIT được thực hiện       |
+    | Connection lost before      |
+    | COMMIT executes             |
     X                             |
 ```
 
-Giao dịch chưa được xác nhận và sẽ được xử lý theo cơ chế kết thúc kết nối/transaction của hệ quản trị. Ứng dụng vẫn cần xác minh trạng thái phù hợp; nó không quan sát trực tiếp mọi thời điểm phía server.
+The transaction was not confirmed and will be handled by the DBMS's connection/transaction termination mechanism. The application still must verify state appropriately; it does not directly observe every moment server-side.
 
-### Trường hợp B: COMMIT thành công nhưng mất phản hồi
+### Case B: COMMIT succeeded but response was lost
 
 ```text
-Ứng dụng                    Cơ sở dữ liệu
+Application                  Database
     | COMMIT                      |
     |---------------------------->|
-    |                             | Ghi nhận commit
-    |      Phản hồi thành công    |
+    |                             | Records commit
+    |      Success response       |
     |<----------------------------|
-    X Phản hồi bị mất             |
+    X Response lost               |
 ```
 
-Ứng dụng có thể nhận lỗi kết nối hoặc timeout, trong khi dữ liệu đã được commit. Nhìn riêng ngoại lệ truyền thông không đủ phân biệt hai lịch này.
+The application may receive a connection error or timeout while the data has already been committed. Looking solely at the communication exception cannot distinguish these two timelines.
 
-Điểm cần nhớ là có một khoảng cách giữa “server đã thực hiện quyết định” và “client đã nhận xác nhận quyết định”.
+The key point is that there is a gap between "server executed the decision" and "client received confirmation of the decision."
 
-## 2. Ba loại kết quả nên phân biệt
+## 2. Three outcome categories to distinguish
 
-| Kết quả | Bằng chứng điển hình | Hành vi ứng dụng |
+| Outcome | Typical evidence | Application behavior |
 | --- | --- | --- |
-| Đã commit | Nhận xác nhận thành công hoặc đối chiếu được kết quả đã commit đúng yêu cầu | Trả kết quả đã xác nhận |
-| Thất bại đã biết | Có bằng chứng phù hợp rằng transaction không được commit và đã bị hủy | Xử lý thất bại hoặc thử lại theo chính sách |
-| Chưa rõ | Lỗi xảy ra ở ranh giới commit mà chưa biết quyết định phía server | Giữ trạng thái cần đối chiếu, không kết luận tùy tiện |
+| Committed | Success confirmation received or committed result reconciled matching request | Return confirmed result |
+| Known failure | Sufficient evidence that transaction did not commit and was aborted | Handle failure or retry per policy |
+| Ambiguous | Error occurred at commit boundary without knowing server decision | Hold state requiring reconciliation; do not jump to conclusions |
 
-Không gán mọi ngoại lệ từ `commit()` vào cùng một nhóm. Chẳng hạn, với batch, lỗi có thể phát sinh khi flush các statement trước bước commit thực tế. Một lỗi server xác nhận transaction bị hủy cũng khác với mất kết nối sau khi gửi COMMIT.
+Do not lump every exception from `commit()` into one bucket. For example, with batch, errors can arise while flushing statements before the actual commit step. A server error confirming transaction abort also differs from a connection drop after sending COMMIT.
 
-Ngược lại, một SQLState biểu diễn lỗi kết nối giúp phân loại vấn đề truyền thông nhưng không tự mã hóa kết luận “đã commit” hoặc “chưa commit”. Cần xét đúng driver, nguyên nhân và giai đoạn thất bại.
+Conversely, an SQLState representing a connection error helps classify the communication issue but does not automatically encode "committed" or "uncommitted." You must examine the exact driver, cause, and failure phase.
 
-## 3. Vì sao rollback sau đó không giải quyết được mọi trường hợp?
+## 3. Why calling rollback afterward does not solve every case
 
-Nếu connection vẫn hoạt động và giao dịch chưa commit, rollback có thể hủy phần việc đang chờ. Nhưng nếu COMMIT đã thành công, rollback không làm những thay đổi đó trở lại chưa commit.
+If the connection is still alive and the transaction has not committed, rollback can cancel pending work. However, if COMMIT already succeeded, rollback cannot revert those changes to uncommitted.
 
-Một lời gọi rollback trên connection bị mất cũng có thể thất bại. Mở một connection mới rồi gọi rollback chỉ tác động tới giao dịch của connection mới, không quay lại transaction cũ đã có kết quả ở server.
+Calling rollback on a lost connection can also fail. Opening a new connection and calling rollback affects only the new connection's transaction, not the old transaction whose outcome already settled on the server.
 
-Vì vậy:
+Therefore:
 
 ```text
-commit ném lỗi
-    -> thử cleanup/rollback theo khả năng
-    -> không tự suy ra nghiệp vụ chắc chắn chưa xảy ra
+commit throws error
+    -> attempt cleanup/rollback as possible
+    -> do not infer the business operation definitely did not happen
 ```
 
-Một cleanup thành công về tài nguyên cũng không nhất thiết là bằng chứng của trạng thái nghiệp vụ. Cần giữ riêng hai câu hỏi: tài nguyên đã được kết thúc đúng chưa và giao dịch ban đầu đã commit chưa?
+Successful resource cleanup is not necessarily proof of business state either. Keep two questions separate: were resources properly terminated, and did the original transaction commit?
 
-## 4. Bảo toàn nguyên nhân lỗi trong mã MyBatis trực tiếp
+## 4. Preserving failure causes in direct MyBatis code
 
-Một lỗi rollback không nên che mất lỗi commit ban đầu:
+A rollback error should not obscure the original commit error:
 
 ```java
 public static void commitPreservingFailure(
@@ -85,61 +85,61 @@ public static void commitPreservingFailure(
 }
 ```
 
-Đây là helper bảo toàn thông tin lỗi cho raw session do ứng dụng quản lý. Nó không phân loại mọi lỗi commit thành kết quả chưa rõ và không chứng minh rollback đã hủy được giao dịch ban đầu.
+This is a helper preserving error details for an application-managed raw session. It does not classify every commit error as an ambiguous outcome, nor does it prove rollback canceled the original transaction.
 
-Session vẫn cần nằm trong `try-with-resources` hoặc một phạm vi đóng phù hợp. Sau lỗi kết nối, không tiếp tục dùng cùng session như một đối tượng còn tin cậy để chạy lại nghiệp vụ hoặc đối chiếu kết quả. Việc phát hiện/loại bỏ connection hỏng còn phải phối hợp với driver và connection pool.
+The session must still reside in `try-with-resources` or an appropriate closing scope. After a connection error, do not keep using the same session as a trusted object to rerun business logic or reconcile results. Detecting/evicting broken connections must also coordinate with the driver and connection pool.
 
-Khi chẩn đoán, giữ nguyên chuỗi nguyên nhân, các ngoại lệ suppressed và giai đoạn đã đi tới. Một thông báo mới chỉ ghi “thất bại” rồi bỏ cause làm mất bằng chứng quan trọng.
+For diagnostics, preserve the cause chain, suppressed exceptions, and phase reached. Wrapping into a new message saying only "failed" while dropping the cause destroys vital evidence.
 
-## 5. Ví dụ nghiệp vụ: giảm tồn kho và tạo đơn
+## 5. Business example: decrementing stock and creating an order
 
-Giả sử một transaction thực hiện:
+Suppose a transaction performs:
 
 ```text
-Giảm tồn kho 3 sản phẩm
-Tạo đơn hàng 9001
+Decrease stock of 3 items
+Create order 9001
 Commit
 ```
 
-Nếu commit ném lỗi do mất phản hồi, tự động chạy lại bằng một mã đơn khác có thể giảm tồn kho thêm 3 và tạo một đơn mới, trong khi đơn 9001 đã được commit ở lần đầu.
+If commit throws an error due to a lost response, automatically retrying with a new order ID could deduct another 3 items and create a new order, even though order 9001 committed on the first attempt.
 
-Cũng không thể nhìn tồn kho hiện tại rồi suy ra chính xác lần gọi trước có thành công không. Giao dịch khác có thể đã làm thay đổi tồn kho trong thời gian đối chiếu.
+Nor can you inspect current inventory and deduce accurately whether the previous call succeeded. Other transactions may have changed inventory during reconciliation.
 
-Ứng dụng cần một cách định danh yêu cầu nghiệp vụ ổn định để tìm lại kết quả và để thử lại có kiểm soát.
+The application needs a stable business request identifier to look up the outcome and retry under control.
 
-## 6. Request idempotency phải được lưu cùng transaction
+## 6. Request idempotency must be persisted in the same transaction
 
-Một mô hình tối thiểu là có bản ghi đánh dấu yêu cầu và kết quả:
+A minimal model includes a record marking the request and result:
 
 ```text
 request_execution
-    request_id       khóa duy nhất
-    payload_hash     dấu vân tay của nội dung nghiệp vụ
-    order_id         mã đơn kết quả
+    request_id       unique key
+    payload_hash     fingerprint of business content
+    order_id         resulting order ID
 ```
 
-Khóa cần có phạm vi phù hợp với caller/tenant của ứng dụng; việc tra cứu phải kiểm tra đúng quyền và chủ thể tương ứng. Có thể dùng khóa ghép theo phạm vi nếu hệ thống định danh như vậy.
+The key must be scoped appropriately to the caller/tenant; lookups must enforce proper authorization and ownership. A composite key by scope can be used if the system identifies requests that way.
 
-Một transaction có thể thực hiện:
+A transaction can execute:
 
 ```text
-1. Chiếm request_id bằng insert có ràng buộc duy nhất.
-2. Giảm tồn kho bằng điều kiện nguyên tử.
-3. Tạo đơn hàng.
-4. Chỉ commit nếu toàn bộ phần việc hoàn tất.
+1. Claim request_id via insert with unique constraint.
+2. Deduct stock via atomic conditional update.
+3. Insert order.
+4. Commit only if all work completes.
 ```
 
-Bản ghi yêu cầu và dữ liệu nghiệp vụ phải cùng transaction trên các tài nguyên có bảo đảm nguyên tử tương ứng. Nếu lưu marker ở một transaction riêng, marker có thể tồn tại dù đơn chưa được tạo hoặc đơn đã có nhưng marker chưa được lưu.
+The request record and business data must share the same transaction on resources providing corresponding atomicity guarantees. If the marker is stored in a separate transaction, the marker could exist while the order was not created, or the order could exist without the marker saved.
 
-Khi chỉ commit sau khi hoàn tất, một marker đã commit có thể là bằng chứng cho kết quả của toàn bộ đơn vị công việc. Một marker đang chưa commit không phải bằng chứng đã hoàn tất mà các transaction khác được phép dựa vào.
+When committing only after completion, a committed marker serves as evidence for the entire unit of work's outcome. An uncommitted marker is not completion evidence that other transactions may rely on.
 
-`payload_hash` cần được tạo từ biểu diễn nghiệp vụ ổn định, chuẩn hóa phù hợp. Không dùng một `hashCode()` Java tạm thời làm hợp đồng đối chiếu lâu dài. Cùng một request id với nội dung khác phải được phát hiện và từ chối thay vì âm thầm trả kết quả của yêu cầu cũ.
+`payload_hash` should be generated from a stable, properly normalized business representation. Do not use a transient Java `hashCode()` as a long-term reconciliation contract. The same request ID with a different payload must be detected and rejected rather than silently returning the old request's outcome.
 
-## 7. Đối chiếu trên nguồn dữ liệu có thẩm quyền
+## 7. Reconciling against an authoritative data source
 
-Sau lỗi chưa rõ, dùng một session/transaction mới để tìm kết quả theo request id hoặc khóa nghiệp vụ ổn định.
+After an ambiguous error, use a new session/transaction to look up the result by request ID or stable business key.
 
-Một query minh họa:
+Illustrative query:
 
 ```sql
 SELECT request_id, payload_hash, order_id
@@ -147,133 +147,133 @@ FROM request_execution
 WHERE request_id = #{requestId}
 ```
 
-Cần xét những điều kiện sau:
+Consider the following conditions:
 
-| Điều kiện | Vì sao cần |
+| Condition | Why needed |
 | --- | --- |
-| Đọc đúng primary/nguồn có thẩm quyền | Replica lag có thể làm một kết quả đã commit trông như chưa có |
-| Transaction đọc mới với mức nhất quán phù hợp | Snapshot cũ có thể không thấy commit mới |
-| Kiểm soát cache ứng dụng/MyBatis | Cache cũ có thể che trạng thái thật |
-| Đối chiếu nội dung và chủ thể | Không nhầm một key tái sử dụng với cùng yêu cầu |
-| Kiểm tra dữ liệu kết quả liên quan | Marker phải thuộc hợp đồng đã thiết kế, không chỉ là một dòng bất kỳ |
+| Read from authoritative primary/source | Replica lag can make a committed result look absent |
+| New read transaction with proper consistency | An old snapshot may miss recent commits |
+| Control application/MyBatis caches | Stale cache can hide actual state |
+| Reconcile payload and principal | Do not confuse a reused key with the same request |
+| Verify linked outcome data | Marker must belong to the designed contract, not an arbitrary row |
 
-Tìm thấy marker đã commit với nội dung phù hợp cho phép trả lại kết quả đã xác nhận của lần gọi trước, theo bảo đảm nguyên tử của mô hình.
+Finding a committed marker with matching payload allows returning the confirmed outcome of the earlier call, under the model's atomicity guarantee.
 
-Không tìm thấy marker trong một lần đọc chưa chắc chứng minh giao dịch cũ sẽ không commit. Nó có thể còn đang kết thúc, hoặc bước đọc đang bị ảnh hưởng bởi snapshot/định tuyến chưa đúng. Vì vậy, không đổi sang request id mới chỉ vì lần đối chiếu đầu tiên trả rỗng.
+Not finding the marker in a single read does not necessarily prove the old transaction will not commit. It may still be finishing, or the read may be affected by snapshots or misrouted reads. Therefore, do not switch to a new request ID just because the first reconciliation read returned empty.
 
-## 8. Thử lại bằng cùng khóa và để ràng buộc phân xử
+## 8. Retrying with the same key and letting constraints arbitrate
 
-Một workflow tổng quát có thể là:
+A general workflow can be:
 
 ```text
-Nhận request_id và nội dung
-    -> Tìm kết quả đã xác nhận nếu có
-    -> Nếu chưa có, thực hiện trong transaction với cùng request_id
-    -> Unique constraint phân xử các lần thực hiện trùng
-    -> Nếu gặp trùng đúng request_id, kết thúc lần thử hiện tại
-       rồi đọc kết quả đã có bằng transaction phù hợp
+Receive request_id and payload
+    -> Look up confirmed result if present
+    -> If absent, execute in transaction with the same request_id
+    -> Unique constraint arbitrates concurrent/duplicate executions
+    -> If hitting duplicate on exact request_id, end current attempt
+       and read existing outcome in an appropriate transaction
 ```
 
-Nếu transaction ban đầu còn hoạt động, một lần insert cùng khóa có thể phải chờ kết quả khóa/giao dịch đó. Khi giao dịch trước commit hoặc rollback, cơ sở dữ liệu giúp phân xử quyền thực hiện theo ràng buộc duy nhất.
+If the original transaction is still active, an insert with the same key may block waiting for that lock/transaction's outcome. Once the earlier transaction commits or rolls back, the database arbitrates execution rights via the unique constraint.
 
-Đây là lý do không được bỏ ràng buộc duy nhất rồi chỉ dựa vào một SELECT kiểm tra trước. Hai request có thể cùng không thấy bản ghi và cùng bắt đầu thao tác nếu không có bảo vệ tại DB.
+This is why you must not drop the unique constraint and rely solely on a pre-check SELECT before inserting. Two requests can both see no record and both start executing without DB-level protection.
 
-Không coi mọi lỗi trùng khóa là “yêu cầu này đã thành công”. Chỉ một lỗi được xác định đúng là trùng khóa request tương ứng mới tham gia nhánh đối chiếu đó. Một ràng buộc duy nhất khác bị vi phạm có thể là lỗi nghiệp vụ hoàn toàn khác.
+Do not treat every duplicate-key error as "this request already succeeded." Only an error accurately identified as matching the request-key conflict participates in that reconciliation branch. Violating a different unique constraint can be an entirely different business error.
 
-Sau một lỗi constraint, không mặc định transaction hiện tại vẫn cho phép SELECT bình thường. Một số hệ quản trị đánh dấu transaction lỗi; cần rollback/kết thúc lần thử rồi đọc lại trong một phạm vi mới thích hợp.
+After a constraint error, do not assume the current transaction still permits normal SELECTs. Some DBMSs mark the transaction aborted; roll back/end the attempt and re-read in an appropriate new scope.
 
-## 9. Những điều một lần retry phải giữ nguyên
+## 9. What a retry must preserve
 
-| Thành phần | Quy tắc |
+| Element | Rule |
 | --- | --- |
-| Request id | Giữ cùng id cho cùng một ý định nghiệp vụ |
-| Nội dung | Đối chiếu bằng fingerprint/các trường chuẩn hóa phù hợp |
-| Phạm vi chủ thể | Giữ đúng tenant/caller và kiểm tra quyền |
-| Ranh giới transaction | Mỗi lần thử cần transaction mới, không dùng transaction đã lỗi |
-| Điều kiện DB | Vẫn dựa vào unique constraint và các điều kiện dữ liệu cần thiết |
-| Kết quả trả | Lần trùng trả lại kết quả đã xác nhận, không tạo tác động mới |
+| Request ID | Keep the same ID for the same business intent |
+| Payload | Verify via fingerprint/properly normalized fields |
+| Principal scope | Keep exact tenant/caller and verify authorization |
+| Transaction boundary | Each attempt needs a new transaction; do not reuse failed transactions |
+| DB conditions | Still rely on unique constraints and required data predicates |
+| Returned result | Duplicate returns confirmed outcome without creating new effects |
 
-Retry phải có giới hạn và cơ chế chờ phù hợp với tải hệ thống. Khi chưa liên hệ được nguồn dữ liệu để đối chiếu, có thể giữ trạng thái `PENDING` hoặc `UNKNOWN` theo API thay vì khẳng định thất bại vĩnh viễn.
+Retries must have limits and wait mechanisms suited to system load. When the authoritative data source cannot be reached to reconcile, you can keep a `PENDING` or `UNKNOWN` state per API contract instead of asserting permanent failure.
 
-Một kết quả cần xử lý tiếp có thể được đặt vào quy trình đối soát có lưu trạng thái. Không bắt người dùng tạo một yêu cầu mới với key mới chỉ để thoát khỏi trạng thái chưa rõ, vì điều đó làm mất cơ chế chống lặp.
+An outcome needing further processing can be placed into a stateful reconciliation workflow. Do not force users to create a new request with a new key just to escape an ambiguous state, as that defeats duplicate protection.
 
-## 10. Khóa sinh tự động không chứng minh commit
+## 10. Auto-generated keys do not prove commit
 
-MyBatis có thể gán generated key vào đối tượng Java trước khi transaction được commit. Sau một lỗi commit, việc `order.getId()` có giá trị không chứng minh dòng đã được lưu bền vững.
+MyBatis can assign a generated key onto the Java object before the transaction commits. After a commit error, `order.getId()` having a value does not prove the row was durably persisted.
 
-Tương tự, việc ứng dụng đã đọc lại bản ghi trong chính transaction trước commit chỉ chứng minh transaction đó đã quan sát thay đổi của mình. Nó không giải quyết được chuyện quyết định commit sau đó có hoàn tất hay không.
+Similarly, having re-read the record inside the same transaction before commit only proves that transaction observed its own change. It does not resolve whether the subsequent commit decision completed.
 
-Một khóa sinh ra có thể hỗ trợ tra cứu, nhưng request id ổn định vẫn hữu ích để liên kết đúng ý định của caller, đặc biệt khi phản hồi chứa mã kết quả chưa kịp đến caller.
+A generated key can assist lookup, yet a stable request ID remains useful for linking caller intent, especially when a response containing the result ID never reached the caller.
 
-Không dùng `MAX(id)`, số lượng dòng hoặc biến động tổng số dư làm bằng chứng duy nhất của một yêu cầu cụ thể. Các chỉ số đó có thể bị thay đổi bởi công việc khác.
+Do not use `MAX(id)`, row counts, or aggregate balance changes as sole proof of a specific request. Those metrics can be altered by concurrent work.
 
-## 11. Lưu ý khi Spring thực hiện commit
+## 11. Notes when Spring performs commit
 
-Với `@Transactional`, commit thường được transaction interceptor thực hiện sau khi thân service method trả về bình thường. Một khối catch chỉ nằm trong thân method có thể không bắt được lỗi commit xảy ra sau thời điểm đó.
+With `@Transactional`, commit is usually executed by the transaction interceptor after the service method body returns normally. A catch block solely inside the method body may miss commit errors occurring after that point.
 
-Luồng cần được hình dung là:
+Visualize the flow as:
 
 ```text
 Caller
-    -> Transaction proxy bắt đầu transaction
-    -> Thân service chạy các mapper call
-    -> Thân service trả kết quả tạm thời
-    -> Proxy commit
-    -> Caller nhận kết quả hoặc lỗi commit
+    -> Transaction proxy starts transaction
+    -> Service body runs mapper calls
+    -> Service body returns tentative result
+    -> Proxy commits
+    -> Caller receives result or commit error
 ```
 
-Ranh giới xử lý kết quả chưa rõ có thể cần nằm ở coordinator/caller bên ngoài lời gọi service qua proxy. Một cơ chế retry cũng phải bảo đảm mỗi lần thử đi vào transaction mới; không lặp SQL bên trong một transaction đã bị đánh dấu rollback-only rồi kỳ vọng nó trở lại bình thường.
+The boundary handling ambiguous outcomes may need to sit in a coordinator/caller outside the proxied service call. A retry mechanism must also ensure each attempt enters a fresh transaction; do not loop SQL inside a transaction already marked rollback-only expecting it to recover.
 
-Thứ tự kết hợp proxy retry và transaction cần được kiểm tra trong cấu hình thực tế. Chỉ đặt hai annotation không tự chứng minh các lần thử có đúng phạm vi mong muốn.
+Proxy ordering between retry and transaction annotations must be verified in actual configuration. Placing two annotations alone does not prove attempts receive the intended scopes.
 
-## 12. Thông báo và tác động bên ngoài transaction
+## 12. Notifications and side effects outside the transaction
 
-Nếu nghiệp vụ còn gọi hệ thống khác, lỗi commit chưa rõ làm việc chạy lại càng cần kỷ luật định danh. Transaction DB không tự rollback một thông báo hoặc yêu cầu mạng đã được bên kia xử lý.
+If the business operation also calls other systems, ambiguous commit errors make identification discipline even more critical. A DB transaction does not automatically roll back a notification or network request already processed by another party.
 
-Một outbox được ghi cùng transaction có thể giúp đối chiếu rằng ý định phát sự kiện đã được commit cùng đơn hàng. Worker phát sự kiện vẫn cần cơ chế retry và chống xử lý trùng ở ranh giới phù hợp.
+An outbox written in the same transaction helps verify that event-emission intent committed along with the order. The event-publishing worker still needs retries and duplicate handling at the appropriate boundary.
 
-Không gửi lại mọi tác động ngoài DB chỉ vì phía gọi nhận ngoại lệ commit. Cần xác định trạng thái của đơn vị công việc và hợp đồng idempotency của từng hệ thống liên quan.
+Do not resend every off-DB side effect simply because the caller received a commit exception. Determine the state of the unit of work and the idempotency contract of each involved system.
 
-## 13. Bằng chứng cần giữ khi xảy ra sự cố
+## 13. Evidence to preserve when an incident occurs
 
-Các thông tin hữu ích gồm:
+Useful details include:
 
-- Request id, phạm vi nghiệp vụ và định danh kết quả dự kiến nếu đã có.
-- Giai đoạn cuối cùng đã quan sát: trước commit, đã bắt đầu gọi commit, hay commit đã trả về.
-- Loại lỗi, SQLState/vendor information phù hợp và chuỗi nguyên nhân.
-- Thời gian, instance ứng dụng và thông tin đối chiếu transaction nếu môi trường cung cấp.
-- Trạng thái đối soát và kết quả đọc xác nhận từ nguồn có thẩm quyền.
+- Request ID, business scope, and expected result identifier if available.
+- Last observed phase: before commit, commit initiated, or commit returned.
+- Error type, relevant SQLState/vendor information, and cause chain.
+- Timestamp, application instance, and transaction correlation info if provided by the environment.
+- Reconciliation state and confirmation read results from the authoritative source.
 
-“Đã gọi commit” trong log chỉ chứng minh ứng dụng đã tới một dòng mã, không chứng minh cơ sở dữ liệu đã xác nhận. Một log sau khi `commit()` trả bình thường có giá trị khác, nhưng API vẫn cần định danh để xử lý trường hợp caller không nhận phản hồi.
+"Calling commit" in logs only proves the application reached a line of code, not that the database confirmed it. A log after `commit()` returns normally has different value, yet the API still needs identification to handle cases where the caller never received the response.
 
-Giữ dữ liệu chẩn đoán vừa đủ theo quy ước ứng dụng; không cần ghi toàn bộ nội dung nhạy cảm để có khả năng liên kết một yêu cầu.
+Keep diagnostic data sufficient per application conventions; avoid logging full sensitive payloads just to correlate a request.
 
-## 14. Kiểm thử trạng thái chưa rõ
+## 14. Testing ambiguous states
 
-Một test chỉ mock `commit()` ném lỗi trước khi có commit thật chưa kiểm tra được nhánh “server đã commit nhưng client tưởng lỗi”. Cần bao phủ cả hai phía của ranh giới:
+A test that merely mocks `commit()` to throw an error before any real commit occurs does not test the branch "server committed but client saw an error." Cover both sides of the boundary:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Giao dịch chưa commit và bị hủy | Lần thử cùng key có thể thực hiện đúng sau khi đối chiếu/phân xử |
-| DB đã commit nhưng ứng dụng nhận lỗi mô phỏng mất xác nhận | Lần gọi lại cùng key trả kết quả cũ, không giảm tồn kho lần hai |
-| Transaction cũ còn đang kết thúc | Không coi một lần đọc rỗng là bằng chứng đủ để tạo key mới |
-| Hai lần retry cùng key đồng thời | Có một kết quả nghiệp vụ được xác nhận theo ràng buộc |
-| Cùng key nhưng nội dung khác | Bị từ chối theo hợp đồng |
-| Đọc qua replica/cache cũ | Không dùng kết quả đó để kết luận rollback |
-| Rollback cleanup cũng lỗi | Lỗi commit gốc vẫn được giữ cùng lỗi suppressed |
+| Transaction uncommitted and aborted | Retry with same key executes properly after reconciliation/arbitration |
+| DB committed but app receives simulated lost-ack error | Repeat call with same key returns old outcome without deducting stock twice |
+| Old transaction still finishing | An empty read is not treated as proof to generate a new key |
+| Two concurrent retries with same key | Exactly one business outcome is confirmed per constraints |
+| Same key with different payload | Rejected per contract |
+| Read via stale replica/cache | Not used to conclude rollback occurred |
+| Rollback cleanup also fails | Original commit error preserved with suppressed error |
 
-Có thể dùng fault injection hoặc môi trường mạng thử nghiệm để gây gián đoạn quanh thời điểm commit. Một mô phỏng ném lỗi sau khi DB đã commit cũng hữu ích để kiểm tra workflow nghiệp vụ xử lý kết quả mơ hồ, nhưng không thay thế mọi kiểm thử hành vi driver/mạng thực tế.
+Fault injection or test network proxies can disrupt connectivity around commit time. A simulation throwing an error after DB commit is also useful to test business reconciliation workflows, though it does not replace all real driver/network behavior tests.
 
-Kết quả quan trọng cần kiểm tra là số tác động nghiệp vụ, không chỉ số lần service được gọi hoặc số ngoại lệ xuất hiện.
+The key outcome to verify is the count of actual business effects, not just service call counts or exception counts.
 
-## 15. Quy trình xử lý ở ranh giới commit
+## 15. Handling workflow at the commit boundary
 
-1. Xác định lỗi có làm kết quả commit chưa rõ hay có bằng chứng thất bại rõ ràng.
-2. Bảo toàn lỗi gốc và đóng session/connection theo cơ chế quản lý tài nguyên.
-3. Không tiếp tục dùng session lỗi để thực hiện lại nghiệp vụ.
-4. Đối chiếu bằng request id trên nguồn dữ liệu có thẩm quyền, với transaction đọc phù hợp.
-5. Nếu kết quả đã xác nhận và nội dung khớp, trả lại kết quả đó.
-6. Nếu cần thử lại, giữ cùng key và sử dụng transaction mới cùng ràng buộc chống trùng.
-7. Nếu vẫn chưa xác nhận được, giữ trạng thái cần xử lý tiếp và lịch sử đối soát thay vì khẳng định tùy tiện.
+1. Determine whether the error leaves commit outcome ambiguous or provides clear failure evidence.
+2. Preserve the original error and close the session/connection per resource-management mechanics.
+3. Do not reuse the failed session to re-execute the business operation.
+4. Reconcile using the request ID against the authoritative data source with an appropriate read transaction.
+5. If a matching outcome is confirmed and payload matches, return that outcome.
+6. If retrying is required, keep the same key and use a fresh transaction with duplicate-prevention constraints.
+7. If still unconfirmed, retain state for continued reconciliation and audit trail rather than asserting arbitrarily.
 
-Mất kết nối lúc commit là một vấn đề về thông tin của caller, không chỉ là một exception cần bắt. Thiết kế định danh yêu cầu và kết quả cùng ranh giới transaction giúp ứng dụng phục hồi mà không phải đoán xem nghiệp vụ đã xảy ra hay chưa.
+Connection loss during commit is a caller-knowledge problem, not merely an exception to catch. Designing request and outcome identification alongside transaction boundaries lets the application recover without guessing whether the business operation took place.

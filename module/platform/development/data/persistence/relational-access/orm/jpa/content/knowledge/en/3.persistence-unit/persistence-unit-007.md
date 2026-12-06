@@ -1,23 +1,23 @@
-# Phân biệt ngữ cảnh theo giao dịch và ngữ cảnh mở rộng trong JPA
+# Distinguishing Transaction-Scoped and Extended Contexts in JPA
 
-Trong Jakarta Persistence (JPA), **persistence context** (ngữ cảnh bền vững) là tập hợp những **entity instance đang được quản lý** bởi JPA provider. Context giúp bảo đảm cùng một entity identity được biểu diễn bằng cùng một managed instance trong phạm vi context, theo dõi thay đổi thuộc tính (dirty checking) và đồng bộ dữ liệu sang cơ sở dữ liệu quan hệ khi cần.
+In Jakarta Persistence (JPA), a **persistence context** is the set of **entity instances currently managed** by the JPA provider. The context ensures that the same entity identity is represented by the same managed instance within the context scope, tracks attribute changes (dirty checking), and synchronizes data to the relational database when needed.
 
-Khi dùng **container-managed EntityManager** trong Jakarta EE, có hai kiểu persistence context chính:
+When using a **container-managed EntityManager** in Jakarta EE, there are two main persistence context types:
 
-- **Transaction-scoped persistence context**: gắn với một giao dịch JTA; thường kết thúc khi giao dịch kết thúc.
-- **Extended persistence context**: có vòng đời kéo dài qua nhiều lời gọi và nhiều giao dịch; thường gắn với một **stateful session bean**.
+- **Transaction-scoped persistence context**: bound to a JTA transaction; typically ends when the transaction ends.
+- **Extended persistence context**: has a lifecycle spanning multiple calls and multiple transactions; typically bound to a **stateful session bean**.
 
-Chúng có thể cùng dùng **một persistence unit**, cùng nguồn dữ liệu và cùng lớp `@Entity`. Điều khác biệt là **thời gian entity tiếp tục ở trạng thái managed**, chứ không phải hai cách ánh xạ bảng khác nhau.
+Both can use **the same persistence unit**, the same data source, and the same `@Entity` classes. The difference is **how long entities remain in the managed state**, rather than two different ways of mapping tables.
 
-## 1. Persistence unit, EntityManager và persistence context liên hệ thế nào?
+## 1. How Do Persistence Unit, EntityManager, and Persistence Context Relate?
 
-| Thành phần | Nó xác định điều gì? | Khái niệm cần phân biệt |
+| Component | What Does It Define? | Concept to Distinguish |
 | --- | --- | --- |
-| **Persistence unit (PU)** | Tập entity metadata, nguồn dữ liệu và các thiết lập JPA/provider có tên, ví dụ `shopPU` | Cấu hình persistence, không phải tập entity instance hiện thời |
-| **EntityManagerFactory** | Tạo `EntityManager` theo cấu hình PU | Factory, không phải transaction hay connection JDBC đơn lẻ |
-| **EntityManager** | API `find`, `persist`, `merge`, `remove`, `flush`… | Cách ứng dụng thao tác với context |
-| **Persistence context** | Những instance đang managed, trạng thái cần ghi, identity map | Trạng thái runtime; có thể ngắn hoặc dài hơn một transaction |
-| **DataSource** | Nơi cấp JDBC connection tới database | Không quyết định vòng đời managed entity |
+| **Persistence unit (PU)** | Named set of entity metadata, data source, and JPA/provider settings, e.g., `shopPU` | Persistence configuration, not the current set of entity instances |
+| **EntityManagerFactory** | Creates `EntityManager` instances per PU configuration | Factory, not a single transaction or JDBC connection |
+| **EntityManager** | API for `find`, `persist`, `merge`, `remove`, `flush`, ... | How the application interacts with the context |
+| **Persistence context** | Currently managed instances, pending state to write, identity map | Runtime state; can be shorter or longer than a single transaction |
+| **DataSource** | Supplies JDBC connections to the database | Does not determine managed entity lifecycle |
 
 ~~~text
                        Persistence unit "shopPU"
@@ -29,41 +29,41 @@ Chúng có thể cùng dùng **một persistence unit**, cùng nguồn dữ li�
                        /                 \
                       /                   \
             TRANSACTION-SCOPED            EXTENDED
-               theo T1, T2...          theo vòng đời
-                                      stateful bean
+             per T1, T2...             per stateful bean
+                                          lifecycle
 ~~~
 
-Không đồng nhất **persistence context**, **transaction** và **JDBC connection**. Extended context có thể sống khi không có transaction; provider có thể lấy/trả connection theo nhu cầu thay vì giữ một connection mở từ đầu đến cuối hội thoại.
+Do not equate **persistence context**, **transaction**, and **JDBC connection**. An extended context can live when no transaction is active; the provider can acquire/release connections as needed rather than holding a single connection open from start to finish of a conversation.
 
-## 2. Transaction-scoped persistence context
+## 2. Transaction-Scoped Persistence Context
 
-### 2.1. Định nghĩa và vòng đời
+### 2.1. Definition and Lifecycle
 
-Transaction-scoped context là mặc định của `@PersistenceContext` với container-managed EntityManager. Khi một phương thức làm việc trong giao dịch JTA T1, context được gắn với T1. Các instance `find()` trả về trong context đó là **managed**; thay đổi trên chúng có thể được đồng bộ với DB khi flush hoặc commit.
+Transaction-scoped context is the default for `@PersistenceContext` with a container-managed EntityManager. When a method executes within JTA transaction T1, the context is bound to T1. Instances returned by `find()` in that context are **managed**; changes to them can be synchronized with the DB on flush or commit.
 
-Khi T1 kết thúc, transaction-scoped context cũng kết thúc, và các entity instance do context đó quản lý trở thành **detached**. Một giao dịch T2 sau đó sẽ có context gắn với T2; object Java giữ từ T1 không tự trở thành managed trong T2.
+When T1 ends, the transaction-scoped context ends too, and the entity instances managed by that context become **detached**. A subsequent transaction T2 gets a context bound to T2; Java objects kept from T1 do not automatically become managed in T2.
 
 ~~~text
-    Bắt đầu T1           Đọc/sửa                 Commit T1
-         |                 |                         |
-         +-----------------+-------------------------+
+      Start T1           Read/modify              Commit T1
+         |                    |                       |
+         +--------------------+-----------------------+
                   Persistence context PC1
                   Customer#10 = managed
-                                                   -> detached
+                                                  -> detached
 
-                                               Bắt đầu T2    Commit T2
-                                                   |            |
-                                                   +------------+
+                                               Start T2     Commit T2
+                                                  |             |
+                                                  +-------------+
                                                         PC2
 ~~~
 
-**Phạm vi theo giao dịch không có nghĩa là theo phương thức.** Nếu nhiều lời gọi EJB tham gia cùng một JTA transaction được truyền qua các component phù hợp, chúng có thể chia sẻ context của transaction đó. Ngược lại, hai lần gọi một phương thức trong hai transaction khác nhau sẽ không mặc nhiên dùng chung context.
+**Transaction-scoped does not mean method-scoped.** If multiple EJB calls participate in the same JTA transaction propagated across compatible components, they can share that transaction's context. Conversely, two calls to a method in two separate transactions do not automatically share a context.
 
-Khi không có transaction hiện hành, container-managed transaction-scoped EntityManager không duy trì một managed context xuyên các lời gọi như extended context. Chẳng hạn, entity đọc ở một thao tác không có transaction không nên được giả định là còn managed để ghi dữ liệu trong thao tác sau.
+When no transaction is active, a container-managed transaction-scoped EntityManager does not maintain a managed context across calls like an extended context does. For instance, an entity read in a non-transactional operation should not be assumed to remain managed for writes in a later operation.
 
-### 2.2. Ví dụ trên một stateless service
+### 2.2. Example on a Stateless Service
 
-Giả sử đã có entity `Customer` với các trường `id` và `name` cùng phương thức `setName`. Trong Jakarta EE:
+Assume a `Customer` entity already exists with fields `id` and `name` plus a `setName` method. In Jakarta EE:
 
 ~~~java
 package com.example.shop;
@@ -88,49 +88,49 @@ public class CustomerService {
         }
 
         customer.setName(newName);
-        // Entity đang managed; JPA theo dõi thay đổi trong transaction.
+        // Entity is managed; JPA tracks changes within the transaction.
     }
 }
 ~~~
 
-EJB container-managed transaction mặc định thường sử dụng `REQUIRED`. Với một giao dịch đang hoạt động, lệnh `rename()` sẽ:
+Default EJB container-managed transactions typically use `REQUIRED`. With an active transaction, `rename()` will:
 
-1. Lấy `Customer` từ DB hoặc context hiện hành.
-2. Đưa instance vào trạng thái managed trong context của transaction.
-3. Ghi nhận thay đổi `name`; không nhất thiết chạy SQL ngay khi gọi setter.
-4. Flush các cập nhật cần thiết khi thích hợp và commit nếu lời gọi thành công.
-5. Kết thúc context theo giao dịch khi transaction hoàn tất.
+1. Retrieve `Customer` from the DB or active context.
+2. Put the instance in the managed state inside the transaction's context.
+3. Record the `name` change; SQL does not necessarily execute immediately on the setter call.
+4. Flush required updates when appropriate and commit if the call succeeds.
+5. End the transaction-scoped context when the transaction finishes.
 
-`type = PersistenceContextType.TRANSACTION` là giá trị mặc định; có thể viết đơn giản `@PersistenceContext(unitName = "shopPU")`.
+`type = PersistenceContextType.TRANSACTION` is the default value; you can simply write `@PersistenceContext(unitName = "shopPU")`.
 
-### 2.3. Trường hợp sử dụng
+### 2.3. Use Cases
 
-Phạm vi này phù hợp với CRUD, REST endpoint, cập nhật một đơn hàng, tính tiền, thay đổi trạng thái nghiệp vụ, xử lý event và những thao tác trong **một transaction ngắn, rõ ràng**. Vì context không giữ managed object qua những lượt tương tác dài, ứng dụng dễ quản lý tài nguyên và giảm nguy cơ dữ liệu cũ trong memory.
+This scope fits CRUD, REST endpoints, updating an order, calculating totals, changing business status, event handling, and operations running in **a short, well-defined transaction**. Because the context does not hold managed objects across long interactions, the application manages resources more easily and reduces the risk of stale data in memory.
 
-## 3. Extended persistence context
+## 3. Extended Persistence Context
 
-### 3.1. Định nghĩa
+### 3.1. Definition
 
-Extended context tồn tại **xuyên nhiều transaction**. Trong mô hình Jakarta EE container-managed, nó thường được tạo cùng **stateful session bean** và tiếp tục tồn tại tới khi bean bị hủy hoặc vòng đời của nó kết thúc.
+An extended context survives **across multiple transactions**. In the Jakarta EE container-managed model, it is typically created alongside a **stateful session bean** and continues existing until the bean is removed or its lifecycle ends.
 
 ~~~text
-Tạo stateful bean                                       Hủy bean
-       |                                                    |
-       +----------------------------------------------------+
+Create stateful bean                                    Destroy bean
+       |                                                     |
+       +-----------------------------------------------------+
                         Extended context PCx
-       |                |                 |                 |
-      T1             không TX             T2                T3
-  find(Order)      sửa Order         flush/commit         find(Item)
-       |                |                 |
-       +----------------+-----------------+
-       Order vẫn có thể là managed instance trong PCx
+       |                |                  |                 |
+      T1             no TX                 T2                T3
+  find(Order)      edit Order         flush/commit       find(Item)
+       |                |                  |
+       +----------------+------------------+
+       Order can remain a managed instance in PCx
 ~~~
 
-Context dài hơn giao dịch **không có nghĩa** giao dịch được giữ mở trong suốt phiên người dùng. Ví dụ một form nhiều bước có thể giữ đối tượng đang managed trong context, trong khi mỗi bước không mở transaction ghi. Đến lúc xác nhận, context mới tham gia transaction để flush.
+A context outliving transactions **does not mean** a transaction stays open throughout the user's session. For example, a multi-step form can keep an object managed in the context while intermediate steps do not open write transactions. At confirmation, the context joins a transaction to flush.
 
-Extended context cũng không tự bảo đảm rằng các thay đổi chỉ được lưu ở nút “Save”. Nếu nó tham gia một transaction trước đó, dirty checking/flush tại transaction đó **đã có thể ghi dữ liệu**. Thiết kế ranh giới transaction vẫn là yếu tố quyết định.
+Nor does an extended context guarantee by itself that changes are saved only at the "Save" button. If it participates in an earlier transaction, dirty checking/flush during that transaction **could already write data**. Designing transaction boundaries remains the deciding factor.
 
-### 3.2. Cách khai báo
+### 3.2. How to Declare
 
 ~~~java
 import jakarta.ejb.Stateful;
@@ -148,11 +148,11 @@ public class OrderEditor {
 }
 ~~~
 
-Khác với `@Stateless`, stateful bean có vòng đời gắn với một phiên hội thoại/đơn vị làm việc cụ thể. Container-managed extended persistence context được khởi tạo trong phạm vi stateful session bean; không thể chuyển nguyên ví dụ sang stateless bean rồi kỳ vọng vẫn giữ managed entity qua mỗi request.
+Unlike `@Stateless`, a stateful bean has a lifecycle bound to a specific conversation/unit of work. A container-managed extended persistence context is initialized within the scope of a stateful session bean; you cannot copy the example verbatim into a stateless bean and expect managed entities to survive across requests.
 
-### 3.3. Ví dụ: sửa đơn hàng nhiều bước
+### 3.3. Example: Multi-Step Order Editing
 
-Giả sử entity `PurchaseOrder` đã có `getId()` và `setShippingAddress(String)`. Người dùng mở đơn hàng, sửa địa chỉ, sau đó chọn **Lưu** hoặc **Hủy**. Đây là ví dụ EJB minh họa extended context:
+Assume the `PurchaseOrder` entity has `getId()` and `setShippingAddress(String)`. The user opens an order, edits the address, and then chooses **Save** or **Cancel**. Here is an EJB example illustrating an extended context:
 
 ~~~java
 package com.example.shop;
@@ -189,7 +189,7 @@ public class OrderEditor {
             throw new IllegalStateException("Open an order first");
         }
         current.setShippingAddress(address);
-        // Đối tượng còn managed; chưa mở transaction ghi.
+        // Object remains managed; no write transaction opened yet.
     }
 
     @Remove
@@ -199,132 +199,132 @@ public class OrderEditor {
             throw new IllegalStateException("Open an order first");
         }
         em.flush();
-        // Container commit nếu lời gọi và transaction thành công.
+        // Container commits if the call and transaction succeed.
     }
 
     @Remove
     @TransactionAttribute(TransactionAttributeType.NOT_SUPPORTED)
     public void cancelAndClose() {
-        em.clear(); // Hủy các thay đổi chưa flush và detach entity.
+        em.clear(); // Discards unflushed changes and detaches entities.
     }
 }
 ~~~
 
-Đường đi qua các bước:
+Step-by-step path:
 
-1. Container tạo một stateful `OrderEditor` và extended context PCx của nó.
-2. `open()` không mở transaction; `find()` tải đối tượng vào PCx. Nếu chưa có đơn hàng, phương thức báo lỗi.
-3. `changeAddress()` sửa instance vẫn managed trong PCx, dù không có giao dịch ghi.
-4. `saveAndClose()` mở/tham gia transaction `REQUIRED`; PCx tham gia transaction theo chế độ đồng bộ mặc định, rồi `flush()` thực hiện SQL cần thiết. Container commit khi xử lý thành công và kết thúc bean được đánh dấu `@Remove`.
-5. Nếu chọn `cancelAndClose()`, context được clear và bean bị hủy; những thay đổi **chưa được flush/commit** sẽ không được lưu.
+1. The container creates a stateful `OrderEditor` and its extended context PCx.
+2. `open()` does not start a transaction; `find()` loads the object into PCx. If the order does not exist, the method throws an error.
+3. `changeAddress()` modifies the instance that remains managed in PCx, even without a write transaction.
+4. `saveAndClose()` starts/joins a `REQUIRED` transaction; PCx joins the transaction under the default synchronization mode, then `flush()` executes required SQL. The container commits on success and removes the bean marked `@Remove`.
+5. If `cancelAndClose()` is chosen, the context is cleared and the bean is destroyed; **unflushed/uncommitted** changes are not persisted.
 
-Đoạn code có ý nghĩa minh họa vòng đời, không bắt buộc mọi giao diện chỉnh sửa phải dùng EJB stateful. Nếu một bước trước đó đã mở transaction và commit thay đổi, gọi “Cancel” ở bước sau **không đảo ngược** transaction đã commit.
+The code illustrates the lifecycle and does not require every editing UI to use stateful EJBs. If an earlier step opened a transaction and committed changes, calling "Cancel" in a later step **cannot undo** an already committed transaction.
 
-## 4. Bảng so sánh trực tiếp
+## 4. Direct Comparison Table
 
-| Tiêu chí | Transaction-scoped | Extended |
+| Criterion | Transaction-Scoped | Extended |
 | --- | --- | --- |
-| Gắn với | Một transaction JTA | Vòng đời stateful component/conversation |
-| Khai báo | `@PersistenceContext(type = TRANSACTION)` | `@PersistenceContext(type = EXTENDED)` |
-| Mặc định | Có | Không |
-| Component thường gặp | Stateless service, component container-managed | Stateful session bean |
-| Sau khi transaction kết thúc | Context giao dịch kết thúc, entity trở thành detached | Entity có thể tiếp tục managed trong cùng extended context |
-| Transaction mới | Dùng context theo transaction mới; `find` hoặc `merge` khi cần | Context đang có có thể tham gia transaction mới |
-| Dirty checking | Trong context của transaction | Có thể theo dõi entity qua nhiều bước |
-| Thời điểm ghi DB | Khi context flush trong transaction | Khi extended context tham gia transaction và flush |
-| Bộ nhớ | Thường giữ entity trong thời gian ngắn | Có thể giữ nhiều entity/collection lâu hơn |
-| Phù hợp | Nghiệp vụ độc lập, transaction ngắn | Hội thoại nhiều bước cần giữ managed state |
-| Cần chú ý | Detached entity, lazy loading ngoài context | Dữ liệu cũ, xung đột đồng thời, chi phí bộ nhớ, commit sớm |
+| Bound to | A single JTA transaction | Stateful component/conversation lifecycle |
+| Declaration | `@PersistenceContext(type = TRANSACTION)` | `@PersistenceContext(type = EXTENDED)` |
+| Default | Yes | No |
+| Typical components | Stateless service, container-managed components | Stateful session bean |
+| After transaction ends | Transaction context ends, entities become detached | Entities can remain managed in the same extended context |
+| New transaction | Uses new transaction's context; `find` or `merge` as needed | Existing context can join the new transaction |
+| Dirty checking | Within the transaction's context | Can track entities across multiple steps |
+| When DB writes occur | When context flushes inside transaction | When extended context joins a transaction and flushes |
+| Memory | Usually holds entities for a short time | Can hold many entities/collections longer |
+| Suitable for | Independent operations, short transactions | Multi-step conversations needing managed state |
+| Watch out for | Detached entities, lazy loading outside context | Stale data, concurrency conflicts, memory cost, premature commits |
 
-**Ví dụ với cùng đơn hàng số 10:**
+**Example with the same order #10:**
 
 ~~~text
                   TRANSACTION                     EXTENDED
 
-T1                PC1                              PCx
-                  find(Order#10)                   find(Order#10)
-                  Order managed                    Order managed
+T1                PC1                             PCx
+                  find(Order#10)                  find(Order#10)
+                  Order managed                   Order managed
 
-T1 kết thúc       PC1 kết thúc                     PCx vẫn còn
-                  Order detached                   Order vẫn managed
+T1 ends           PC1 ends                        PCx remains
+                  Order detached                  Order still managed
 
-T2                PC2                              PCx
-                  find/merge khi cần               tiếp tục sửa Order
-                  flush/commit                     flush/commit
+T2                PC2                             PCx
+                  find/merge as needed            continue editing Order
+                  flush/commit                    flush/commit
 
-Sau T2            PC2 kết thúc                     PCx tiếp tục
-                                                   tới khi bean kết thúc
+After T2          PC2 ends                        PCx continues
+                                                  until bean ends
 ~~~
 
-Một persistence unit có thể phục vụ nhiều context. Hai stateful bean có thể sử dụng cùng `shopPU` mà vẫn có các extended context riêng. Việc chia sẻ/propagate context giữa stateful component, nếu có, phải tuân theo quy tắc container và chuỗi lời gọi; không suy ra chỉ từ tên PU.
+One persistence unit can serve many contexts. Two stateful beans can use the same `shopPU` while still having separate extended contexts. Context sharing/propagation between stateful components, if any, must obey container rules and call chains; never infer it from the PU name alone.
 
-## 5. Managed, detached và `merge()`
+## 5. Managed, Detached, and `merge()`
 
-### 5.1. Các trạng thái entity
+### 5.1. Entity States
 
-- **New/transient**: object mới tạo, chưa được persistence context quản lý.
-- **Managed**: object nằm trong context; thay đổi được provider theo dõi.
-- **Detached**: object không còn thuộc context, ví dụ context theo transaction kết thúc hoặc gọi `clear()`.
-- **Removed**: entity đang managed và được đánh dấu xóa để xử lý khi flush.
+- **New/transient**: newly instantiated object, not yet managed by a persistence context.
+- **Managed**: object resides in a context; changes are tracked by the provider.
+- **Detached**: object no longer belongs to a context, e.g., when a transaction-scoped context ends or `clear()` is called.
+- **Removed**: entity is managed and marked for deletion when flushed.
 
-Ví dụ cùng một `@Entity` nhưng ở hai transaction khác nhau:
+Example with the same `@Entity` across two different transactions:
 
 ~~~java
-// Giả định từng đoạn chạy trong transaction riêng.
+// Assume each snippet runs in a separate transaction.
 
 // T1
 Customer customerInT1 = em.find(Customer.class, 10L);
 customerInT1.setName("Mai");
-// T1 commit -> context theo T1 kết thúc.
+// T1 commits -> T1's context ends.
 
 // T2
-customerInT1.setName("Mai Anh"); // Sửa detached object.
+customerInT1.setName("Mai Anh"); // Modify detached object.
 Customer customerInT2 = em.merge(customerInT1);
-// Sử dụng customerInT2: instance managed trong context của T2.
+// Use customerInT2: managed instance in T2's context.
 ~~~
 
-Đoạn mã biểu diễn **ý tưởng trạng thái**, không phải toàn bộ chương trình tạo transaction. Với `merge`, provider **sao chép trạng thái** từ detached object sang managed instance và trả về instance đó. Đối số đầu vào không tự biến thành managed.
+This snippet expresses **the state concept**, not a full transaction-creating program. With `merge`, the provider **copies state** from the detached object into a managed instance and returns that instance. The input argument itself does not become managed.
 
-Trong nhiều nghiệp vụ, nếu client chỉ gửi ID và vài thuộc tính cần cập nhật thì phương án rõ ràng hơn là `find(id)` trong transaction mới, xác thực quyền và áp dụng từng thuộc tính được phép sửa. Tránh merge mù quáng cả một detached graph cũ.
+In many business cases, if a client only sends an ID and a few updatable fields, a clearer approach is calling `find(id)` in the new transaction, checking permissions, and applying only permitted field changes. Avoid blindly merging an entire stale detached graph.
 
-### 5.2. Extended context giữ managed state lâu hơn
+### 5.2. Extended Context Keeps Managed State Longer
 
-Trong extended context, instance tải ở T1 có thể tiếp tục managed sau T1, được chỉnh sửa trước T2 và đồng bộ trong T2. Vì thế không cần `merge` lại **chính instance vẫn đang managed**. Tuy nhiên, vì object có thể tồn tại lâu, thông tin trong memory có thể cũ so với dữ liệu do transaction khác cập nhật.
+In an extended context, an instance loaded in T1 can remain managed after T1, be edited before T2, and be synchronized in T2. Thus you do not need to `merge` **the same instance that is still managed**. However, because the object can live for a long time, in-memory data may become stale compared to data updated by other transactions.
 
-## 6. Flush, commit và transaction boundary
+## 6. Flush, Commit, and Transaction Boundaries
 
-Để phân biệt đúng, cần hiểu ba hành động:
+To distinguish them properly, understand three actions:
 
-1. **Thay đổi managed entity**: sửa trường trong Java; provider ghi nhận thay đổi, chưa chắc đã tạo SQL ngay.
-2. **Flush**: đồng bộ thay đổi đang chờ thành SQL trong transaction phù hợp. Flush không có nghĩa transaction đã commit.
-3. **Commit**: kết thúc transaction thành công để thay đổi trở nên bền vững theo cơ chế DB.
+1. **Modifying a managed entity**: changing fields in Java; the provider notes the changes without necessarily generating SQL immediately.
+2. **Flush**: synchronizing pending changes into SQL within an active transaction. Flush does not mean the transaction has committed.
+3. **Commit**: successfully concluding the transaction so changes become durable per DB rules.
 
-| Tình huống | Điều có thể xảy ra |
+| Scenario | What Can Happen |
 | --- | --- |
-| Transaction-scoped, T1 sửa entity rồi commit | Flush trong T1, commit, PC1 kết thúc |
-| Extended, bước 1 không có transaction, bước 2 mới mở T2 | Thay đổi vẫn được theo dõi, rồi flush/commit trong T2 nếu context tham gia |
-| Extended, bước 1 có T1 và commit | Thay đổi có thể đã được ghi và commit ở T1 dù UI chưa bấm “Save cuối cùng” |
-| Bất kỳ context nào, flush xong nhưng transaction rollback | SQL đã flush không được commit |
+| Transaction-scoped, T1 modifies entity then commits | Flushes in T1, commits, PC1 ends |
+| Extended, step 1 has no transaction, step 2 opens T2 | Changes remain tracked, then flush/commit in T2 if context joins |
+| Extended, step 1 has T1 and commits | Changes may already be written and committed in T1 even though UI hasn't clicked "Final Save" |
+| Any context, flushed but transaction rolls back | Flushed SQL is not committed |
 
-Vì thế, câu “extended context chỉ ghi khi người dùng nhấn Save” **không đúng trong mọi thiết kế**. Muốn triển khai Save/Cancel thực sự, cần kiểm soát rõ transaction nào được phép ghi và transaction nào không.
+Therefore, the statement "an extended context only writes when the user clicks Save" **is not true in every design**. To implement real Save/Cancel semantics, explicitly control which transactions are allowed to write and which are not.
 
-### 6.1. Hai kịch bản đối chiếu
+### 6.1. Contrasting Two Scenarios
 
-**Kịch bản A — mỗi bước có transaction:**
+**Scenario A — every step has a transaction:**
 
 ~~~text
-T1: đọc Order -> sửa tên -> commit      (có thể UPDATE)
-T2: sửa địa chỉ        -> commit      (có thể UPDATE)
-T3: người dùng bấm Save -> commit
+T1: read Order -> edit name -> commit     (may UPDATE)
+T2: edit address           -> commit     (may UPDATE)
+T3: user clicks Save       -> commit
 ~~~
 
-Trong kịch bản này, nhấn Cancel sau T2 không thể tự hủy các commit trước. Extended context không mang lại tính nguyên tử qua các transaction đã commit.
+In this scenario, clicking Cancel after T2 cannot automatically undo earlier commits. Extended context does not provide atomicity across already committed transactions.
 
-**Kịch bản B — các bước sửa chỉ tác động vào context, transaction ghi ở bước cuối:**
+**Scenario B — edit steps affect only the context; the write transaction happens at the final step:**
 
 ~~~text
-Mở hội thoại -> đọc Order -> sửa field A -> sửa field B
-                  (không có transaction ghi)
+Open conversation -> read Order -> edit field A -> edit field B
+                  (no write transaction)
                                      |
                                  Save -> T2
                                      |
@@ -333,11 +333,11 @@ Mở hội thoại -> đọc Order -> sửa field A -> sửa field B
                                 flush/commit
 ~~~
 
-Đây mới là cách phối hợp context và transaction phù hợp với ví dụ lưu một lần. Đổi lại, context dài hạn có chi phí bộ nhớ và rủi ro dữ liệu cũ.
+Only this coordination of context and transactions fits the single-save example. The trade-off is that long-lived contexts carry memory cost and stale-data risk.
 
-### 6.2. Synchronized và unsynchronized context
+### 6.2. Synchronized and Unsynchronized Contexts
 
-Jakarta Persistence còn cho phép khai báo:
+Jakarta Persistence also lets you declare:
 
 ~~~java
 @PersistenceContext(
@@ -348,38 +348,38 @@ Jakarta Persistence còn cho phép khai báo:
 private EntityManager em;
 ~~~
 
-- `SYNCHRONIZED` (mặc định): container-managed context được đồng bộ với transaction mà nó tham gia.
-- `UNSYNCHRONIZED`: context chưa tự động tham gia JTA transaction; khi muốn đồng bộ trong transaction thích hợp phải gọi `em.joinTransaction()`.
+- `SYNCHRONIZED` (default): the container-managed context automatically synchronizes with transactions it joins.
+- `UNSYNCHRONIZED`: the context does not automatically join JTA transactions; to synchronize inside an appropriate transaction, you must call `em.joinTransaction()`.
 
-**Phạm vi sống** (TRANSACTION/EXTENDED) và **chế độ tham gia transaction** (SYNCHRONIZED/UNSYNCHRONIZED) là hai chiều cấu hình khác nhau. `UNSYNCHRONIZED` không thay thế việc thiết kế transaction và quy tắc Save/Cancel hợp lý.
+**Lifespan** (`TRANSACTION`/`EXTENDED`) and **transaction participation mode** (`SYNCHRONIZED`/`UNSYNCHRONIZED`) are two orthogonal configuration dimensions. `UNSYNCHRONIZED` does not replace sound transaction design and proper Save/Cancel rules.
 
-## 7. Khác với application-managed EntityManager
+## 7. Difference from Application-Managed EntityManager
 
-Khai báo `@PersistenceContext(type = ...)` ở trên mô tả **container-managed context**. Trong Java SE hoặc khi ứng dụng tự tạo EntityManager bằng factory:
+The `@PersistenceContext(type = ...)` declarations above describe **container-managed contexts**. In Java SE, or when an application creates an EntityManager from a factory itself:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
 try {
-    // Ứng dụng điều khiển transaction và vòng đời EntityManager.
-    // Context gắn với EntityManager này đến khi đóng nó.
+    // Application controls transactions and EntityManager lifecycle.
+    // Context stays bound to this EntityManager until it is closed.
 } finally {
     em.close();
 }
 ~~~
 
-Đây là **application-managed EntityManager**. Ứng dụng tự quyết định khi nào tạo/đóng nó. Một application-managed EM có thể tồn tại qua nhiều transaction nếu được giữ mở, nhưng điều đó không đồng nghĩa với việc nó được container inject bằng `@PersistenceContext(type = EXTENDED)`.
+This is an **application-managed EntityManager**. The application decides when to create and close it. An application-managed EM can span multiple transactions if kept open, but that is not the same as being container-injected via `@PersistenceContext(type = EXTENDED)`.
 
-`EntityManager` **không thread-safe**. Không chia sẻ một EM đang managed qua nhiều request/thread song song. Thường có thể dùng chung `EntityManagerFactory` rồi tạo EntityManager theo phạm vi công việc thích hợp.
+`EntityManager` is **not thread-safe**. Never share a single managed EM across parallel requests/threads. Typically you share `EntityManagerFactory` and create an `EntityManager` per appropriate unit of work.
 
-Trong Spring Data JPA, proxy EntityManager/transaction manager thường quản lý context theo transaction; không nên suy luận rằng inject một field EntityManager sẽ giữ nguyên một persistence context cho mọi request.
+In Spring Data JPA, an EntityManager proxy and transaction manager typically manage contexts per transaction; do not assume injecting an EntityManager field keeps a single persistence context across all requests.
 
-## 8. Tác động lên tính nhất quán và tài nguyên
+## 8. Impact on Consistency and Resources
 
-### 8.1. Entity giữ lâu có thể bị cũ
+### 8.1. Long-Lived Entities Can Go Stale
 
-Người dùng A mở đơn hàng bằng extended context. Sau đó B sửa cùng đơn hàng và commit. Instance trong context của A có thể vẫn mang giá trị cũ; JPA không tự refresh mọi managed entity khi database thay đổi.
+User A opens an order using an extended context. Then B updates the same order and commits. The instance in A's context may still hold old values; JPA does not automatically refresh every managed entity when the database changes.
 
-Đối với cập nhật cạnh tranh, dùng **optimistic locking** với `@Version` khi phù hợp:
+For concurrent updates, use **optimistic locking** with `@Version` where appropriate:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -394,81 +394,81 @@ public class PurchaseOrder {
     @Version
     private long version;
 
-    // Các trường nghiệp vụ, getters/setters...
+    // Business fields, getters/setters...
 }
 ~~~
 
-Provider có thể dựa trên version để phát hiện cập nhật xung đột khi ghi. Ứng dụng cần bắt lỗi optimistic locking, yêu cầu người dùng tải lại hoặc thực hiện quy trình giải quyết xung đột.
+The provider can use the version column to detect conflicting updates when writing. The application must catch optimistic locking exceptions and ask the user to reload or execute a conflict-resolution workflow.
 
-### 8.2. Extended context giữ nhiều managed object
+### 8.2. Extended Contexts Retain Many Managed Objects
 
-Một hội thoại tải thêm hàng trăm entity và collection có thể làm context lớn lên, khiến bộ nhớ và việc theo dõi thay đổi tốn kém. Nên giới hạn dữ liệu giữ lâu, tải đúng những gì cần thiết và chấm dứt stateful conversation khi hoàn thành/hủy.
+A conversation loading hundreds of entities and collections can cause the context to grow large, making memory usage and dirty checking expensive. Limit long-retained data, load only what is needed, and terminate the stateful conversation when finished or canceled.
 
-`em.detach(entity)` tách một entity khỏi context. `em.clear()` tách toàn bộ managed entities; sau đó những thay đổi chưa đồng bộ trên các detached object không còn được provider tự theo dõi.
+`em.detach(entity)` detaches a single entity from the context. `em.clear()` detaches all managed entities; afterwards, unsynchronized changes on detached objects are no longer tracked automatically by the provider.
 
-### 8.3. Rollback không phải “undo” Java object
+### 8.3. Rollback Is Not an "Undo" for Java Objects
 
-Rollback hủy tác động của transaction ở database, nhưng **không tự đảo ngược các lệnh gán thuộc tính đã chạy trong Java**. Sau khi transaction thất bại, không nên coi trạng thái trong memory vẫn chắc chắn khớp database; cần xử lý vòng đời context và tải lại dữ liệu theo yêu cầu nghiệp vụ/provider.
+Rollback cancels the transaction's effects in the database, but **does not automatically revert property assignments already executed in Java**. After a failed transaction, do not assume in-memory state still reliably matches the database; manage the context lifecycle and reload data per business/provider rules.
 
-### 8.4. Không giữ database transaction mở suốt một form
+### 8.4. Do Not Hold a Database Transaction Open Across an Entire Form
 
-Một transaction kéo dài khi người dùng nhập liệu có thể giữ lock và tài nguyên DB quá lâu. Extended persistence context cho phép lưu trạng thái nghiệp vụ qua nhiều bước **mà không cần duy trì một transaction hoặc connection liên tục**. Transaction ghi nên được mở ở điểm commit nghiệp vụ thích hợp.
+A transaction held open while a user fills out a form can hold DB locks and resources for far too long. An extended persistence context allows keeping business state across multiple steps **without keeping a transaction or connection open continuously**. Write transactions should open at the appropriate business commit point.
 
-## 9. Chọn loại context theo bài toán
+## 9. Choosing Context Type by Problem
 
-**Ưu tiên transaction-scoped** khi nghiệp vụ có transaction ngắn và rõ: tạo khách hàng, đặt hàng, thanh toán, cập nhật profile, xử lý REST API. Đây là lựa chọn phổ biến vì ít giữ state lâu, dễ kiểm soát lỗi và dễ mở rộng theo request độc lập.
+**Prefer transaction-scoped** when operations have short, clear transactions: creating customers, placing orders, processing payments, updating profiles, handling REST APIs. This is the most common choice because it avoids retaining state long, keeps error handling clear, and scales well across independent requests.
 
-**Dùng extended** khi thật sự có một **hội thoại nghiệp vụ nhiều bước** ở tầng stateful component, trong đó cần giữ managed entity identity qua nhiều transaction và có kế hoạch rõ cho lưu/hủy, timeout, xung đột concurrent update.
+**Use extended** when there is genuinely a **multi-step business conversation** in a stateful component that needs to preserve managed entity identity across transactions, with a clear plan for save/cancel, timeouts, and concurrent update conflicts.
 
-Trong ứng dụng web stateless, một cách tiếp cận khác thường đơn giản là giữ **DTO draft** thay cho extended context:
+In stateless web applications, an often simpler alternative is keeping a **draft DTO** instead of an extended context:
 
 ~~~text
-Request 1: GET Order -> ánh xạ thành EditOrderDto -> hiển thị form
-Người dùng sửa DTO trong giao diện qua nhiều bước
-Request 2: POST DTO -> bắt đầu transaction ngắn
-                 -> find Order trong context hiện hành
-                 -> kiểm tra quyền/validate/áp dụng trường cần đổi
+Request 1: GET Order -> map to EditOrderDto -> display form
+User edits DTO in the UI across multiple steps
+Request 2: POST DTO -> start short transaction
+                 -> find Order in current context
+                 -> check permissions/validate/apply editable fields
                  -> commit
 ~~~
 
-Cách này không đòi hỏi duy trì managed entity lâu trong phiên người dùng, đồng thời giúp backend quyết định chính xác những dữ liệu nào được cập nhật.
+This approach avoids retaining managed entities across a user session while letting the backend decide precisely which fields get updated.
 
-## 10. Các hiểu lầm thường gặp
+## 10. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Một persistence unit có đúng một persistence context.” | Một PU có thể phục vụ rất nhiều context ở những transaction/conversation khác nhau. |
-| “Transaction-scoped tức là một context cho một Java method.” | Gắn theo transaction; nhiều method có thể cùng tham gia transaction. |
-| “Extended là giao dịch rất dài.” | Extended là context dài; transaction không cần kéo dài. |
-| “Extended tự động trì hoãn commit cho tới nút Save.” | Nếu context tham gia transaction trước, thay đổi có thể đã commit trước đó. |
-| “Có object Java trong biến thì chắc chắn nó managed.” | Trạng thái managed phụ thuộc context hiện hành và vòng đời context. |
-| “`merge()` biến đối số detached thành managed.” | `merge()` trả về managed instance khác (hoặc managed instance phù hợp), đối số vẫn detached. |
-| “Transaction kết thúc thì field EntityManager được inject biến mất.” | Container có thể giữ proxy/reference EntityManager; context gắn với transaction mới là thứ kết thúc. |
-| “Giữ extended context giúp dữ liệu luôn mới.” | Entity có thể stale; phải cân nhắc refresh, versioning và cập nhật cạnh tranh. |
+| "One persistence unit has exactly one persistence context." | One PU can serve many contexts across different transactions/conversations. |
+| "Transaction-scoped means one context per Java method." | Bound to the transaction; multiple methods can participate in the same transaction. |
+| "Extended means a very long transaction." | Extended means a long-lived context; transactions do not need to stay open long. |
+| "Extended automatically defers commit until the Save button." | If the context joins an earlier transaction, changes may already have committed. |
+| "Having a Java object in a variable guarantees it is managed." | Managed state depends on the active context and its lifecycle. |
+| "`merge()` turns the detached argument into a managed object." | `merge()` returns another managed instance (or the matching managed instance); the argument stays detached. |
+| "When the transaction ends, the injected EntityManager field disappears." | The container may hold an EntityManager proxy/reference; it is the transaction-bound context that ends. |
+| "Keeping an extended context keeps data always up to date." | Entities can become stale; consider refresh, versioning, and concurrent updates. |
 
-## 11. Bài tập tình huống có lời giải
+## 11. Scenario Exercises with Solutions
 
-**Tình huống 1.** Stateless `CustomerService` sử dụng `TRANSACTION`. T1 tải `Customer#5`, sửa tên và commit. T2 cần chỉnh số điện thoại. T2 có được tự động theo dõi instance Java giữ từ T1 không?
+**Scenario 1.** Stateless `CustomerService` uses `TRANSACTION`. T1 loads `Customer#5`, changes the name, and commits. T2 needs to update the phone number. Will T2 automatically track the Java instance kept from T1?
 
-**Trả lời:** Không. Context của T1 đã kết thúc, object từ T1 đã detached. Trong T2, thường nên truy vấn lại `Customer#5` bằng `find()` rồi cập nhật, hoặc sử dụng `merge()` khi có lý do phù hợp.
+**Answer:** No. T1's context ended and the object from T1 is detached. In T2, you should normally query `Customer#5` again with `find()` and update it, or use `merge()` when appropriate.
 
-**Tình huống 2.** Stateful `OrderEditor` dùng `EXTENDED`, T1 tải đơn hàng và kết thúc. Sau đó người dùng sửa địa chỉ ngoài transaction, rồi T2 lưu. Entity có còn managed ở T2 không?
+**Scenario 2.** Stateful `OrderEditor` uses `EXTENDED`. T1 loads an order and ends. Then the user edits the address outside a transaction, and T2 saves. Is the entity still managed in T2?
 
-**Trả lời:** Có thể vẫn managed trong extended context, nếu bean/context chưa kết thúc và object chưa bị detach/clear. Context tham gia T2 để đồng bộ thay đổi.
+**Answer:** It can still be managed in the extended context, provided the bean/context has not ended and the object was not detached/cleared. The context joins T2 to synchronize changes.
 
-**Tình huống 3.** Cũng với extended context, bước đầu đã sửa thông tin và commit trong T1. Bước sau người dùng chọn Cancel. Cancel có tự khôi phục DB về trước T1 không?
+**Scenario 3.** Still with an extended context, an early step edited data and committed in T1. Later the user selects Cancel. Does Cancel automatically restore the DB to before T1?
 
-**Trả lời:** Không. Commit T1 đã hoàn tất; phải thiết kế lại ranh giới transaction/draft hoặc dùng thao tác bù trừ nếu nghiệp vụ yêu cầu.
+**Answer:** No. T1's commit already completed; you must redesign transaction/draft boundaries or use compensating actions if business rules require it.
 
-**Tình huống 4.** Hai stateful bean cùng sử dụng persistence unit `shopPU`. Chúng có luôn chia sẻ một extended context không?
+**Scenario 4.** Two stateful beans both use persistence unit `shopPU`. Do they always share one extended context?
 
-**Trả lời:** Không thể suy ra điều đó từ tên PU. Mỗi bean có thể giữ context riêng; propagation giữa stateful beans chỉ có khi thỏa điều kiện trong quy tắc container và chuỗi lời gọi tương ứng.
+**Answer:** You cannot infer that from the PU name. Each bean may keep its own context; propagation between stateful beans occurs only when container rules and call-chain conditions are met.
 
-## 12. Ghi nhớ theo một câu hỏi
+## 12. Remember with One Question
 
-Khi muốn biết đối tượng `Order` còn được JPA theo dõi sau khi giao dịch kết thúc hay không, hãy hỏi: **persistence context của nó sống đến khi nào?**
+When you want to know whether an `Order` object is still tracked by JPA after a transaction finishes, ask: **how long does its persistence context live?**
 
-- Với **transaction-scoped**, context gắn với transaction vừa kết thúc; entity của context đó không còn managed.
-- Với **extended**, context có thể tiếp tục tồn tại sau transaction; entity có thể vẫn managed tới khi stateful conversation kết thúc.
+- With **transaction-scoped**, the context is tied to the transaction that just ended; entities from that context are no longer managed.
+- With **extended**, the context can survive past the transaction; entities can stay managed until the stateful conversation ends.
 
-Trong cả hai cách, **persistence unit** vẫn định nghĩa entity mapping và nguồn dữ liệu, còn **transaction** quyết định ranh giới đồng bộ/commit dữ liệu. Chọn phạm vi context theo vòng đời nghiệp vụ, đồng thời thiết kế transaction rõ ràng để tránh lưu sớm, giữ state quá lâu hoặc cập nhật bằng dữ liệu đã cũ.
+In both approaches, the **persistence unit** still defines entity mappings and data sources, while **transactions** determine synchronization/commit boundaries. Choose context scope to match the business lifecycle, while designing transactions explicitly to avoid premature writes, excessive state retention, or updates based on stale data.

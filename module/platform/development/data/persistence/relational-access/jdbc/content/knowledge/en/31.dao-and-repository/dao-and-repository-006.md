@@ -1,30 +1,30 @@
-# Biểu diễn lỗi không tìm thấy, trùng khóa và xung đột cập nhật trong JDBC DAO/Repository
+# Representing Not Found, Duplicate Key, and Update Conflict in JDBC DAOs/Repositories
 
-Trong chương **DAO và Repository**, lớp truy cập dữ liệu không chỉ có nhiệm vụ chạy `SELECT`, `INSERT`, `UPDATE` hoặc `DELETE`. Nó còn phải trả lời một câu hỏi quan trọng cho tầng nghiệp vụ: **thao tác không thực hiện được vì lý do gì?** Không tìm thấy bản ghi, vi phạm khóa duy nhất, dữ liệu đã bị người khác sửa, hay hệ thống đang gặp sự cố kết nối là những tình huống khác nhau, không nên bị gom thành một giá trị `false` hoặc một ngoại lệ chung không rõ nguyên nhân.
+In the **DAO and Repository** chapter, the data access layer does more than run `SELECT`, `INSERT`, `UPDATE`, or `DELETE`. It must also answer an essential question for the business layer: **why did the operation not succeed?** A missing record, a unique-key violation, concurrent modification by someone else, and a database connectivity outage are completely different situations and should never be collapsed into a bare `false` or a vague generic exception.
 
-Ví dụ, API sửa email khách hàng có thể nhận kết quả `UPDATE` bằng 0 dòng vì ID không tồn tại, vì bản ghi thuộc tenant khác hoặc vì `version` người dùng gửi đã cũ. Trong khi đó, một `INSERT` có thể thất bại vì email trùng ràng buộc `UNIQUE`. Nếu repository luôn trả `null` cho mọi lỗi hoặc bắt mọi `SQLException` để trả “không tìm thấy”, ứng dụng có thể hiển thị sai thông báo, retry sai, che khuất lỗi hạ tầng hoặc vô tình làm lộ sự tồn tại của dữ liệu tenant khác.
+For instance, an API updating a customer's email can see `UPDATE` affect 0 rows because the ID does not exist, because the record belongs to another tenant, or because the client's `version` is stale. Meanwhile, an `INSERT` can fail because the email collides with a `UNIQUE` constraint. If the repository returns `null` for all failures or catches every `SQLException` to report "not found," the app can display wrong messages, retry inappropriately, hide infrastructure failures, or accidentally leak data belonging to another tenant.
 
-Bài này thiết kế hợp đồng rõ ràng giữa **DAO/Repository** và tầng service trong ứng dụng JDBC: dùng `Optional` cho truy vấn không thấy bản ghi, phân loại **duplicate key** bằng mã lỗi được driver/DB xác nhận, phát hiện **optimistic locking conflict** qua số dòng cập nhật và cột phiên bản, giữ nguyên những lỗi SQL không thuộc ba nhóm trên, đồng thời xử lý transaction và kiểm thử các nhánh thực tế. Ví dụ dùng `DataSource`, `Connection`, `PreparedStatement` và `ResultSet` theo API JDBC chuẩn; những mã SQLState của PostgreSQL được ghi rõ là **phụ thuộc hệ quản trị**.
+This lesson designs clear contracts between **DAO/Repository** and the service layer in JDBC applications: using `Optional` for missing lookups, classifying **duplicate key** via driver/DB-verified error codes, detecting **optimistic locking conflicts** through affected row counts and version columns, propagating SQL errors outside those three categories untouched, while managing transactions and testing real branches. Examples use standard JDBC APIs (`DataSource`, `Connection`, `PreparedStatement`, `ResultSet`); PostgreSQL SQLState codes are explicitly noted as **DBMS-dependent**.
 
-## 1. Đừng đồng nhất ba tình huống lỗi
+## 1. Do not conflate three failure situations
 
-Ba trường hợp thường cần biểu diễn trong một repository:
+Three cases commonly need distinct representation in a repository:
 
-| Tình huống | Ví dụ | Nguồn tín hiệu phổ biến | Cách phản hồi ở tầng nghiệp vụ |
+| Situation | Example | Common Signal | Business-Layer Response |
 | --- | --- | --- | --- |
-| **Không tìm thấy** (*not found*) | `SELECT` theo ID không trả hàng; `DELETE` không xóa hàng | `ResultSet.next() == false` hoặc `executeUpdate() == 0` với điều kiện phù hợp | Trả kết quả vắng mặt; có thể là HTTP 404 tùy API và chính sách bảo mật |
-| **Trùng khóa** (*duplicate key*) | Tạo khách hàng có `(tenant_id,email)` đã tồn tại | DB từ chối `INSERT`/`UPDATE` vì `UNIQUE` hoặc `PRIMARY KEY` | Trả lỗi trùng dữ liệu với mã nghiệp vụ rõ ràng; thường HTTP 409 |
-| **Xung đột cập nhật** (*update conflict*) | Hai người cùng đọc `version=5`, người ghi sau dựa trên bản cũ | `UPDATE ... WHERE version=?` tác động 0 hàng | Yêu cầu tải lại dữ liệu và quyết định hợp nhất/thử lại; thường HTTP 409 |
+| **Not found** | `SELECT` by ID returns no row; `DELETE` removes no row | `ResultSet.next() == false` or `executeUpdate() == 0` under matching predicates | Return absent result; may map to HTTP 404 per API and security policy |
+| **Duplicate key** | Creating a customer whose `(tenant_id,email)` already exists | DB rejects `INSERT`/`UPDATE` due to `UNIQUE` or `PRIMARY KEY` | Return duplicate-data error with clear business code; typically HTTP 409 |
+| **Update conflict** | Two users read `version=5`; the second writes based on stale state | `UPDATE ... WHERE version=?` affects 0 rows | Ask caller to reload data and merge/retry; typically HTTP 409 |
 
-Thực tế còn có lỗi **kết nối, timeout, khóa ngoại, vi phạm `CHECK`, deadlock, lỗi câu SQL và cấu hình driver**. Đây không phải “không tìm thấy” hoặc “trùng khóa”; phải được phân loại riêng hoặc đưa ra kênh lỗi hạ tầng để điều tra.
+Real systems also hit **connection drops, timeouts, foreign-key violations, `CHECK` violations, deadlocks, bad SQL, and driver misconfigurations**. Those are neither "not found" nor "duplicate key"; they must be classified separately or surfaced on the infrastructure error path for investigation.
 
-### Vì sao API trả `boolean` có thể không đủ?
+### Why a `boolean` return API may not suffice
 
 ```java
-boolean save(Customer customer); // false có nghĩa là gì?
+boolean save(Customer customer); // What does false mean?
 ```
 
-Với chữ ký như trên, `false` có thể bị hiểu nhầm là không tìm thấy, xung đột phiên bản hoặc lỗi DB. Thay vào đó, hãy định nghĩa kết quả có tên:
+With that signature, `false` is ambiguous between not found, version conflict, and DB failure. Define named outcomes instead:
 
 ```java
 enum CreateOutcome {
@@ -39,16 +39,16 @@ enum UpdateOutcome {
 }
 ```
 
-`STALE_OR_MISSING` là trạng thái **có chủ đích**: khi một câu `UPDATE` có cả `id` và `version` ảnh hưởng 0 hàng, thường chưa thể kết luận chính xác bản ghi đã bị xóa hay phiên bản đã thay đổi. Phần 6 sẽ giải thích cách phân biệt khi nghiệp vụ thật sự cần.
+`STALE_OR_MISSING` is **deliberately named**: when an `UPDATE` filtering on both `id` and `version` affects 0 rows, you cannot immediately tell whether the row was deleted or its version advanced. Section 6 explains how to distinguish them when business requirements truly demand it.
 
-Hợp đồng kết quả nên mô tả **sự kiện đã được xác minh**, không mô tả một nguyên nhân do code tự đoán.
+Outcome contracts should describe **verified facts**, not guessed root causes.
 
-## 2. Định nghĩa schema và các bất biến trước khi viết DAO
+## 2. Define schema and invariants before writing the DAO
 
-Giả sử ứng dụng quản lý khách hàng theo tenant trên PostgreSQL:
+Assume a multi-tenant customer management schema on PostgreSQL:
 
 ```sql
--- DDL minh họa theo PostgreSQL, thực thi bằng migration identity.
+-- Illustrative PostgreSQL DDL, applied via migration identity.
 CREATE SCHEMA app;
 
 CREATE TABLE app.customer (
@@ -61,40 +61,40 @@ CREATE TABLE app.customer (
 );
 ```
 
-Ở đây `id` được cung cấp bởi tầng gọi để giữ ví dụ tập trung vào biểu diễn lỗi; trong hệ thống thật có thể dùng `IDENTITY` hoặc generated keys và phải kiểm tra khả năng driver. `tenant_id` là phạm vi phân quyền của từng truy vấn. `version` tăng khi bản ghi được sửa, cho phép phát hiện bản đọc cũ.
+Here `id` is supplied by the caller to keep the example focused on error representation; real systems can use `IDENTITY` or generated keys after verifying driver support. `tenant_id` scopes authorization on every query. `version` increments on updates, enabling detection of stale reads.
 
-Hai ràng buộc quan trọng:
+Two key constraints:
 
-- **`PRIMARY KEY(id)`:** không tồn tại hai khách hàng có cùng ID. Một lỗi trùng khóa có thể xuất phát từ ID, không chỉ từ email.
-- **`UNIQUE(tenant_id,email)`:** trong cùng tenant, email không được trùng. Hai tenant khác nhau **có thể** dùng cùng email nếu nghiệp vụ cho phép.
+- **`PRIMARY KEY(id)`:** no two customers share an ID. A duplicate-key error can originate from the ID, not solely the email.
+- **`UNIQUE(tenant_id,email)`:** within a tenant, emails cannot repeat. Two different tenants **can** use the same email if business rules permit.
 
-Đừng chỉ viết câu `SELECT` kiểm tra email tồn tại trước khi `INSERT` rồi coi đó là bảo vệ duy nhất. Khi hai transaction chạy đồng thời, cả hai đều có thể thấy “chưa tồn tại” trước khi một trong hai ghi. **Ràng buộc duy nhất ở DB** mới là nguồn xác thực cuối cùng.
+Do not rely solely on a `SELECT` checking whether an email exists before `INSERT`. When two transactions run concurrently, both can observe "not found" before either writes. **The DB unique constraint** is the final source of truth.
 
-### Lịch chạy gây trùng khóa
+### Interleaving causing a duplicate key
 
 ```text
 Transaction A                         Transaction B
 -------------                         -------------
-SELECT email -> chưa có               SELECT email -> chưa có
+SELECT email -> not found             SELECT email -> not found
 INSERT tenant=7,email=x@example.com
-                                      INSERT cùng tenant/email
-COMMIT thành công                      DB từ chối do UNIQUE
+                                      INSERT same tenant/email
+COMMIT succeeds                       DB rejects due to UNIQUE
 ```
 
-Thứ tự thực thi, khóa và thời điểm báo lỗi có thể khác tùy DB/isolation. Nguyên tắc vẫn là: **điều kiện duy nhất phải được DB cưỡng chế**, và DAO cần chuyển lỗi vi phạm đúng loại thành kết quả mà tầng nghiệp vụ hiểu được.
+Exact execution order, locking, and error timing vary by DB and isolation level. The rule remains: **uniqueness must be enforced by the DB**, and the DAO translates the right violation into a business-meaningful outcome.
 
-## 3. Không tìm thấy: dùng `Optional` cho truy vấn một hàng
+## 3. Not found: use `Optional` for single-row queries
 
-Đối với `SELECT` theo khóa, một hợp đồng dễ hiểu là:
+For keyed `SELECT`s, a clear contract is:
 
 ```java
 Optional<Customer> findById(long trustedTenantId, long id)
         throws SQLException;
 ```
 
-`Optional.empty()` nghĩa là **không có hàng phù hợp điều kiện truy vấn** tại thời điểm đọc. Nó không nói rằng DB gặp lỗi, cũng không tự phân biệt ID không tồn tại với ID thuộc tenant khác.
+`Optional.empty()` means **no row matched the query criteria** at read time. It does not indicate a DB error, nor does it distinguish a missing ID from an ID belonging to another tenant.
 
-Ví dụ:
+Example:
 
 ```java
 String sql = """
@@ -122,38 +122,38 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đoạn minh họa là **thân phương thức** trong lớp có `dataSource` và các import thích hợp; `Customer` là record được định nghĩa trong ví dụ repository ở phần 5.
+This snippet is a **method body** inside a class with `dataSource` and proper imports; `Customer` is the record defined in Section 5's repository example.
 
-**Không dùng `null` hoặc `Optional.empty()` trong `catch(SQLException)`.** Nếu mất kết nối, sai tên bảng hoặc lỗi quyền truy cập xảy ra, caller cần biết rằng truy vấn không hoàn tất chứ không phải “khách hàng không tồn tại”.
+**Never return `null` or `Optional.empty()` inside `catch(SQLException)`.** On dropped connections, bad table names, or permission errors, the caller must know the query failed rather than thinking "customer does not exist."
 
-Trong hệ thống multi-tenant, `trustedTenantId` phải được lấy từ danh tính đã xác thực ở server, không tin nguyên giá trị client gửi. Trả `Optional.empty()` cho bản ghi tenant khác có thể là lựa chọn bảo mật có chủ đích để không tiết lộ sự tồn tại của đối tượng; chính sách đó cần được thiết kế ở tầng authorization.
+In multi-tenant systems, `trustedTenantId` must come from server-verified identity, never raw client-supplied values. Returning `Optional.empty()` for another tenant's record can be an intentional security choice to avoid revealing object existence; design that policy in the authorization layer.
 
-## 4. Trùng khóa: đừng kiểm tra bằng chuỗi thông báo lỗi
+## 4. Duplicate key: never inspect error message strings
 
-Trong JDBC, `executeUpdate()` có thể ném `SQLException` khi DB từ chối thao tác vì ràng buộc duy nhất. Những thông tin thường dùng để phân loại:
+In JDBC, `executeUpdate()` can throw `SQLException` when the DB rejects an operation due to a unique constraint. Signals typically used for classification:
 
-- `SQLException.getSQLState()`: mã trạng thái SQL; PostgreSQL dùng `23505` cho `unique_violation`.
-- `SQLException.getErrorCode()`: mã riêng của nhà cung cấp; chẳng hạn driver MySQL thường báo mã `1062` cho duplicate entry.
-- `SQLIntegrityConstraintViolationException`: lớp ngoại lệ cho một số lỗi ràng buộc dữ liệu, nhưng **không** đồng nghĩa với trùng khóa duy nhất; các driver cũng không nhất thiết ném đúng lớp này.
-- `SQLException.getNextException()`: các lỗi SQL có thể được xâu chuỗi. Cần duyệt khi driver cung cấp chi tiết dưới dạng chuỗi.
+- `SQLException.getSQLState()`: standard SQL state code; PostgreSQL uses `23505` for `unique_violation`.
+- `SQLException.getErrorCode()`: vendor-specific code; for example, MySQL drivers typically report `1062` for duplicate entry.
+- `SQLIntegrityConstraintViolationException`: an exception subclass for certain constraint failures, though **not** exclusively duplicate keys; drivers are not guaranteed to throw this exact subclass either.
+- `SQLException.getNextException()`: SQL errors can be chained. Traverse the chain when drivers attach details on linked exceptions.
 
-Không viết:
+Do not write:
 
 ```java
-// SAI: thông điệp có thể thay đổi theo DB, driver, phiên bản và ngôn ngữ.
+// WRONG: messages change across DBs, drivers, versions, and locales.
 if (error.getMessage().contains("duplicate key")) {
     return CreateOutcome.DUPLICATE_KEY;
 }
 
-// SAI: mọi SQLState bắt đầu bằng "23" không phải unique violation.
+// WRONG: not every SQLState starting with "23" is a unique violation.
 if (error.getSQLState().startsWith("23")) {
     return CreateOutcome.DUPLICATE_KEY;
 }
 ```
 
-Lớp SQLState `23` biểu thị nhóm **vi phạm tính toàn vẹn**, có thể bao gồm khóa ngoại, `NOT NULL`, `CHECK` và nhiều lỗi khác. Câu `error.getSQLState()` còn có thể trả `null`, nên đoạn so `startsWith` phía trên có thể ném thêm `NullPointerException` và che lỗi ban đầu.
+SQLState class `23` denotes **integrity constraint violations** broadly, including foreign keys, `NOT NULL`, `CHECK`, and more. Also, `error.getSQLState()` can return `null`, so calling `startsWith` directly can throw a `NullPointerException` masking the original failure.
 
-### Bộ phân loại riêng cho PostgreSQL
+### PostgreSQL-specific error classifier
 
 ```java
 import java.sql.SQLException;
@@ -174,13 +174,13 @@ public final class PostgresSqlErrorClassifier {
 }
 ```
 
-Đây là **adapter cho PostgreSQL**, không phải logic khả chuyển tuyệt đối. Khi cần hỗ trợ MySQL, SQL Server hoặc Oracle, viết adapter riêng dựa trên **kết hợp SQLState, vendor code và tài liệu driver đã kiểm chứng**. Không lấy một mã phổ biến ở DB này rồi áp dụng cho mọi DB.
+This is a **PostgreSQL adapter**, not universally portable logic. To support MySQL, SQL Server, or Oracle, write separate adapters based on **verified combinations of SQLState, vendor codes, and driver docs**. Never copy one DBMS's error code blindly to all databases.
 
-Một điểm quan trọng: `23505` chỉ cho biết **có một ràng buộc duy nhất bị vi phạm**, không cho biết ràng buộc ấy chắc chắn là `uq_customer_tenant_email`. Nếu bảng còn `PRIMARY KEY(id)`, lỗi cũng có thể do ID trùng. Khi nghiệp vụ cần thông báo “email đã tồn tại” thay vì “trùng dữ liệu”, cần nhận diện **tên constraint** qua API/metadata đặc thù nhà cung cấp (nếu hỗ trợ) và đối chiếu với allowlist tên constraint đã định nghĩa. Không đoán tên constraint bằng cách parse `getMessage()`.
+Crucially, `23505` only tells you **some unique constraint failed**, not that it was definitely `uq_customer_tenant_email`. Because the table also has `PRIMARY KEY(id)`, an ID collision triggers it too. When business logic needs "email already exists" rather than generic "duplicate data," inspect the **constraint name** via vendor-specific APIs/metadata (if supported) matched against an allowlist of known constraints. Never guess constraint names by parsing `getMessage()`.
 
-## 5. Ví dụ repository: ba kết quả có kiểu và lỗi hạ tầng tách riêng
+## 5. Repository example: three typed outcomes with infrastructure errors kept separate
 
-Repository dưới đây dùng **PostgreSQL** và bảng `app.customer` ở phần 2. Đây là một lớp Java tự chứa, chỉ phụ thuộc các API JDBC chuẩn cùng helper `PostgresSqlErrorClassifier` đã giới thiệu. Kết quả nghiệp vụ được biểu diễn bằng `Optional` hoặc enum; lỗi SQL **không được nhận diện chắc chắn** vẫn được ném ra dưới dạng `SQLException`.
+The repository below targets **PostgreSQL** and `app.customer` from Section 2. It is a self-contained Java class relying only on standard JDBC APIs plus `PostgresSqlErrorClassifier`. Business outcomes use `Optional` or enums; **unrecognized SQL errors** continue propagating as `SQLException`.
 
 ```java
 import java.sql.Connection;
@@ -265,7 +265,7 @@ public final class CustomerJdbcRepository {
                 int count = ps.executeUpdate();
                 if (count != 1) {
                     throw new SQLException(
-                            "INSERT phải tác động đúng một dòng: " + count);
+                            "INSERT must affect exactly one row: " + count);
                 }
                 return CreateOutcome.CREATED;
             } catch (SQLException failure) {
@@ -306,7 +306,7 @@ public final class CustomerJdbcRepository {
                     return UpdateOutcome.STALE_OR_MISSING;
                 }
                 throw new SQLException(
-                        "UPDATE không được tác động nhiều hơn một dòng");
+                        "UPDATE must not affect more than one row");
             } catch (SQLException failure) {
                 if (PostgresSqlErrorClassifier.isUniqueViolation(failure)) {
                     return UpdateOutcome.DUPLICATE_KEY;
@@ -318,155 +318,155 @@ public final class CustomerJdbcRepository {
 }
 ```
 
-Ví dụ dùng Java 16+ cho `record` và SQL text block; phiên bản Java cũ có thể thay bằng lớp dữ liệu và chuỗi SQL thông thường. `DataSource` trong ví dụ được giả định cấp kết nối mới ở `autoCommit=true`: mỗi `INSERT` hoặc `UPDATE` là **một statement** được DB xử lý theo ranh giới transaction của nó. Khi một nghiệp vụ yêu cầu thêm ghi lịch sử, tạo bản ghi phụ hoặc cập nhật nhiều bảng cùng lúc, tầng service phải sở hữu **một transaction cho tất cả các bước**, không gọi từng phương thức tự mượn kết nối rồi tưởng rằng chúng cùng transaction.
+The example uses Java 16+ for `record` and SQL text blocks; older Java versions can use standard data classes and regular string literals. `DataSource` here is assumed to supply fresh connections with `autoCommit=true`: each `INSERT` or `UPDATE` runs as **a single statement** within its own transaction boundary. When a workflow needs to write audit history, secondary rows, or update multiple tables together, the service must own **one transaction spanning all steps**, rather than calling per-method connection borrowers and assuming they share a transaction.
 
-**Giới hạn cố ý của kết quả:**
+**Intentional contract boundaries:**
 
-- `DUPLICATE_KEY` nghĩa là PostgreSQL báo trùng một khóa/unique constraint nào đó. Nó **không khẳng định email đã bị trùng** nếu chưa kiểm tra constraint cụ thể.
-- `STALE_OR_MISSING` nghĩa là không có hàng khớp **đồng thời** `tenant_id`, `id` và `expectedVersion` trong lúc cập nhật. Không khẳng định riêng “không tìm thấy” hay “phiên bản cũ”.
-- `SQLException` khác vẫn được truyền lên. Không che timeout, sai SQL, lỗi quyền, mất kết nối hoặc lỗi ràng buộc khác dưới một trong hai enum.
-- Với `UPDATE`, dù `newEmail` giống email hiện tại, biểu thức `version = version + 1` vẫn tạo thay đổi khi hàng khớp; nhờ đó `count=0` không bị nhầm với “giá trị không đổi” trong cấu hình driver đếm số hàng thực sự thay đổi. Hành vi affected-row vẫn cần được kiểm thử trên DB/driver được chọn.
-- Phần ví dụ không tự kiểm tra quyền tenant. `trustedTenantId` phải được lấy từ ngữ cảnh xác thực ở server.
+- `DUPLICATE_KEY` means PostgreSQL reported some unique constraint violation. It **does not assert the email collided** unless the specific constraint is verified.
+- `STALE_OR_MISSING` means no row matched `tenant_id`, `id`, and `expectedVersion` **simultaneously** during the update. It does not distinguish "missing" from "stale version."
+- Other `SQLException`s propagate upward. Timeouts, SQL errors, permission failures, lost connections, and other constraint failures are never masked behind either enum.
+- For `UPDATE`, even if `newEmail` equals the current email, `version = version + 1` still modifies the row when matched; thus `count=0` is not confused with "unchanged values" on drivers configured to report changed rows. Always test affected-row semantics on your chosen DB/driver.
+- The example does not verify tenant authorization itself; `trustedTenantId` must originate from server-side authentication context.
 
-## 6. Xung đột cập nhật: tại sao `UPDATE count = 0` chưa đủ để báo 404?
+## 6. Update conflict: why `UPDATE count = 0` is not enough for 404
 
-**Optimistic locking** là chiến lược không giữ khóa trong toàn bộ thời gian người dùng đọc và chỉnh sửa. Khi tải bản ghi, ứng dụng đọc cả `version`; lúc ghi, nó yêu cầu DB chỉ cập nhật nếu phiên bản vẫn đúng:
+**Optimistic locking** avoids holding database locks while a user reads and edits data. When loading a record, the application reads `version`; on write, it asks the DB to apply the change only if `version` still matches:
 
 ```sql
 SELECT id, email, version
 FROM app.customer
 WHERE tenant_id = ? AND id = ?;
 
--- Sau khi người dùng sửa, gửi lại expectedVersion đã đọc:
+-- After the user edits, send back the expectedVersion that was read:
 UPDATE app.customer
 SET email = ?, version = version + 1
 WHERE tenant_id = ? AND id = ? AND version = ?;
 ```
 
-Giả sử cả A và B đọc `version=7`:
+Suppose both A and B read `version=7`:
 
-| Bước | Yêu cầu A | Yêu cầu B | Trạng thái DB |
+| Step | Request A | Request B | DB State |
 | --- | --- | --- | --- |
 | 1 | `SELECT` → version 7 | | version 7 |
 | 2 | | `SELECT` → version 7 | version 7 |
-| 3 | `UPDATE ... WHERE version=7` → 1 hàng | | version 8 |
-| 4 | | `UPDATE ... WHERE version=7` → 0 hàng | version 8 |
+| 3 | `UPDATE ... WHERE version=7` → 1 row | | version 8 |
+| 4 | | `UPDATE ... WHERE version=7` → 0 rows | version 8 |
 
-Nếu B cứ dùng `UPDATE ... SET email=? WHERE id=?` mà không kiểm tra phiên bản, B có thể ghi đè email do A vừa sửa. Với điều kiện phiên bản, B nhận được tín hiệu **không áp dụng được thay đổi dựa trên bản cũ**.
+If B ran `UPDATE ... SET email=? WHERE id=?` without checking `version`, B could silently overwrite A's email edit. With the version predicate, B learns **the update could not be applied against stale state**.
 
-Nhưng kết quả 0 hàng cũng có thể đến từ những tình huống sau:
+Yet 0 affected rows can stem from any of these cases:
 
-| Tình huống | Kết quả của `UPDATE ... WHERE tenant_id=? AND id=? AND version=?` |
+| Situation | Result of `UPDATE ... WHERE tenant_id=? AND id=? AND version=?` |
 | --- | --- |
-| ID không tồn tại | 0 |
-| ID tồn tại nhưng thuộc tenant khác | 0 |
-| ID đúng tenant nhưng đã bị xóa | 0 |
-| ID đúng tenant, version đã tăng | 0 |
-| ID đúng tenant, version khớp | Thường 1, nếu SQL/driver và constraint cho phép |
+| ID does not exist | 0 |
+| ID exists under another tenant | 0 |
+| ID in same tenant was deleted | 0 |
+| ID in same tenant has higher version | 0 |
+| ID in same tenant, version matches | Usually 1, if SQL/driver and constraints permit |
 
-Vì vậy, hợp đồng repository trung thực nên trả **`STALE_OR_MISSING`** hoặc một loại `NOT_APPLIED` tương tự, **không tự động đổi mọi 0 hàng thành 404**.
+Accordingly, an honest repository contract returns **`STALE_OR_MISSING`** or a similar `NOT_APPLIED` outcome, **never turning every 0-row result into 404 automatically**.
 
-### Có thể đọc lại để phân biệt không?
+### Can you re-read to tell them apart?
 
-Tầng service có thể chạy `findById(...)` sau khi `UPDATE` trả 0:
+The service can run `findById(...)` after `UPDATE` returns 0:
 
-- Nếu đọc lại thấy bản ghi trong tenant, nhiều khả năng phiên bản đã thay đổi.
-- Nếu không thấy, có thể bản ghi đã bị xóa, không tồn tại hoặc không thuộc tenant hiện tại.
+- If re-reading finds the record within the tenant, the version likely changed.
+- If missing, the record was deleted, never existed, or belongs to another tenant.
 
-Nhưng **đây không phải kết luận nguyên tử tuyệt đối**: một transaction khác có thể xóa hoặc thêm dữ liệu giữa lần `UPDATE` và lần `SELECT` kiểm tra. Nếu nghiệp vụ bắt buộc phân biệt chính xác 404/409 trong cùng một quyết định, cần thiết kế giao dịch, khóa/điều kiện và mức cô lập theo DB; thí dụ khóa hàng bằng `SELECT ... FOR UPDATE` (nếu DB hỗ trợ) trong cùng transaction rồi xác minh bản ghi và phiên bản trước khi ghi. Ngay cả khi đó, phải xét quyền tenant, timeout, deadlock và cách báo lỗi concurrent.
+However, **this is not strictly atomic**: another transaction can delete or insert rows between the `UPDATE` and the follow-up `SELECT`. If the business requires an exact 404 vs. 409 decision within one atomic check, design the transaction, locking/conditions, and isolation level for your DB—for example, locking the row with `SELECT ... FOR UPDATE` (if supported) within the same transaction and verifying record and version before writing. Even then, account for tenant permissions, timeouts, deadlocks, and concurrent error handling.
 
-Với API công khai, việc không phân biệt tenant khác và ID không tồn tại đôi khi còn là lựa chọn **an toàn** để tránh rò rỉ thông tin. Không chạy một query không lọc tenant chỉ để tạo thông báo 404/409 “chính xác hơn”.
+For public APIs, not distinguishing cross-tenant records from non-existent IDs is often an intentional **security choice** to prevent existence disclosure. Never run an unfiltered cross-tenant query just to craft a "more accurate" 404/409 message.
 
-## 7. Khóa duy nhất và phiên bản có thể xung đột cùng lúc
+## 7. Unique keys and versions can conflict at the same time
 
-Hai cơ chế bảo vệ **hai bất biến khác nhau**:
+These two mechanisms guard **two different invariants**:
 
-1. `UNIQUE(tenant_id,email)` bảo đảm một email không được gán cho hai hàng khác nhau trong cùng tenant.
-2. `WHERE version = ?` bảo đảm thao tác ghi không dựa trên phiên bản cũ của **chính hàng đang sửa**.
+1. `UNIQUE(tenant_id,email)` ensures an email is not assigned to two different rows in the same tenant.
+2. `WHERE version = ?` ensures a write does not overwrite concurrent edits to **the same row**.
 
-Ví dụ, A và B sửa **hai khách hàng khác nhau** để có cùng email. Cả hai có thể có phiên bản khớp, nhưng một câu `UPDATE` vẫn bị DB từ chối vì `UNIQUE`. Trường hợp này là **duplicate key**, không phải optimistic conflict.
+For example, A and B edit **two different customers** to the same email. Both have matching versions, yet one `UPDATE` is rejected by `UNIQUE`. That is a **duplicate key**, not an optimistic conflict.
 
-Ngược lại, A và B cùng sửa một khách hàng, dùng chung expectedVersion: người đến sau thường nhận `STALE_OR_MISSING` mà không nhất thiết phát sinh lỗi unique.
+Conversely, A and B edit the same customer using the same `expectedVersion`: the later writer receives `STALE_OR_MISSING` without necessarily hitting a unique violation.
 
-### Vì sao kiểm tra “email đã tồn tại chưa?” trước khi ghi không đủ?
+### Why pre-checking "does email exist?" before writing is not enough
 
 ```java
-// Cách kiểm tra trước chỉ phục vụ thông báo sớm:
+// Pre-checks only serve early user feedback:
 if (!emailAlreadyExists(tenantId, email)) {
     insertCustomer(tenantId, email);
 }
 ```
 
-Đoạn minh họa có thể gặp **race condition**: một request khác chèn cùng email sau lúc `emailAlreadyExists` trả false. Cần giữ ràng buộc `UNIQUE` trong DB và vẫn xử lý lỗi duplicate khi câu `INSERT/UPDATE` thực sự chạy. Tương tự, đọc `version` trước khi cập nhật mà không đưa `version` vào `WHERE` cũng không bảo vệ khỏi lost update.
+This snippet has a **race condition**: another request can insert the same email after `emailAlreadyExists` returns false. Keep the DB `UNIQUE` constraint and still handle duplicate errors when `INSERT/UPDATE` executes. Likewise, reading `version` before updating without including `version` in `WHERE` fails to prevent lost updates.
 
-**Tránh retry mù quáng:** Khi email đã trùng theo bất biến nghiệp vụ, chạy lại ngay cùng dữ liệu sẽ thường thất bại tiếp. Khi `version` cũ, cần **đọc lại, tính lại quyết định nghiệp vụ và hỏi cách xử lý xung đột nếu cần**, không tự động gửi lại lệnh ghi với dữ liệu cũ.
+**Avoid blind retries:** when an email duplicates a business invariant, retrying the same payload immediately will keep failing. When `version` is stale, **reload, recompute the business decision, and resolve the conflict** rather than re-submitting stale writes automatically.
 
-## 8. Thiết kế hợp đồng trả lỗi từ DAO đến service và HTTP API
+## 8. Designing error contracts from DAO to service and HTTP API
 
-Một repository tốt tách ba tầng thông tin:
+A clean repository separates three tiers of information:
 
 ```text
 PostgreSQL / JDBC
    |
-   +-- ResultSet không có hàng -------------------> Optional.empty()
+   +-- ResultSet has no rows -------------------> Optional.empty()
    |
-   +-- executeUpdate() == 0 khi check version ----> STALE_OR_MISSING
+   +-- executeUpdate() == 0 with version check -> STALE_OR_MISSING
    |
-   +-- SQLState 23505 ----------------------------> DUPLICATE_KEY
+   +-- SQLState 23505 --------------------------> DUPLICATE_KEY
    |
-   +-- SQLException khác ------------------------> kênh lỗi kỹ thuật
-                                                      |
-                                                      v
-DAO/Repository kết quả có nghĩa rõ ràng ---> Service: chính sách nghiệp vụ
-                                                      |
-                                                      v
-                                       API: mã lỗi công khai, thông điệp an toàn
+   +-- Other SQLException ----------------------> technical error channel
+                                                     |
+                                                     v
+DAO/Repository clear typed outcomes -------> Service: business policy
+                                                     |
+                                                     v
+                                      API: public error code, safe message
 ```
 
-Ở tầng service, dùng mã có tên rõ ràng thay vì trả nguyên ngoại lệ JDBC cho HTTP client:
+In the service layer, map to named codes instead of leaking raw JDBC exceptions to HTTP clients:
 
-| Tín hiệu repository | Service nên quyết định | HTTP thường dùng (tham khảo) |
+| Repository Signal | Service Decision | Common HTTP Status (Reference) |
 | --- | --- | --- |
-| `findById` trả `Optional.empty()` | Không thấy bản ghi theo phạm vi quyền đã xét | 404 hoặc cách biểu diễn không lộ tồn tại |
-| `create` trả `DUPLICATE_KEY` | Phân loại ràng buộc cụ thể; nếu thật sự trùng nghiệp vụ thì báo conflict | 409; đôi khi 422 theo hợp đồng API |
-| `updateEmail` trả `STALE_OR_MISSING` | Tải lại trạng thái hoặc trả conflict tổng quát; chỉ phân biệt 404/409 khi có cơ sở | 409 hoặc 404 theo chính sách |
-| `updateEmail` trả `DUPLICATE_KEY` | Thông báo trường duy nhất không hợp lệ khi đã xác định đúng constraint | 409/422 |
-| `SQLException` do mất kết nối, timeout | Ghi log có kiểm soát, giám sát, cân nhắc retry có điều kiện | 500/503/504 tùy ngữ cảnh |
-| `SQLException` do lỗi SQL, schema, quyền | Lỗi triển khai/vận hành cần xử lý, không báo “không tìm thấy” | 500 và cảnh báo nội bộ |
+| `findById` returns `Optional.empty()` | Record absent within authorized scope | 404 or non-disclosing representation |
+| `create` returns `DUPLICATE_KEY` | Classify constraint; report business conflict if genuine duplicate | 409; sometimes 422 per API contract |
+| `updateEmail` returns `STALE_OR_MISSING` | Reload state or return general conflict; distinguish 404/409 only when warranted | 409 or 404 per policy |
+| `updateEmail` returns `DUPLICATE_KEY` | Report unique field conflict once constraint is identified | 409/422 |
+| `SQLException` from lost connection, timeout | Controlled logging, monitoring, conditional retry | 500/503/504 depending on context |
+| `SQLException` from bad SQL, schema, permissions | Deployment/ops bug to fix; never report "not found" | 500 with internal alert |
 
-Ví dụ định dạng lỗi công khai mang mã ổn định:
+Example public error payload with a stable code:
 
 ```json
 {
   "code": "CUSTOMER_UPDATE_CONFLICT",
-  "message": "Dữ liệu đã thay đổi hoặc không còn khả dụng. Hãy tải lại.",
+  "message": "The record changed or is no longer available. Please reload.",
   "requestId": "example-correlation-id"
 }
 ```
 
-Không trả `SQLException.getMessage()` trực tiếp ra HTTP response: thông điệp driver có thể chứa tên bảng, SQL, giá trị dữ liệu, constraint hoặc thông tin kết nối. Log nội bộ nên lưu correlation ID, tên thao tác, SQLState, vendor code và stack trace có kiểm soát quyền truy cập; cần che dữ liệu cá nhân và credential.
+Never return `SQLException.getMessage()` directly in HTTP responses: driver messages can expose table names, SQL text, data values, constraint names, or connection details. Internal logs should record correlation ID, operation name, SQLState, vendor code, and stack trace under proper access control, masking personal data and credentials.
 
-**Có thể chọn kiểu trả khác enum:** Java có thể dùng `sealed interface`/`record` cho các biến thể kết quả có payload, chẳng hạn `Created(id)`, `DuplicateKey(constraintCode)` và `Conflict(currentVersion)`. Chỉ đính kèm `currentVersion` nếu đã đọc nó hợp lệ, đúng tenant và có quyền tiết lộ; đừng dựng một giá trị phiên bản giả từ số dòng cập nhật 0. Quan trọng là caller không phải đoán lỗi từ chuỗi thông báo.
+**Other return styles beyond enums:** Java can use `sealed interface`/`record` variants carrying payloads, such as `Created(id)`, `DuplicateKey(constraintCode)`, and `Conflict(currentVersion)`. Attach `currentVersion` only if legitimately read within tenant scope and safe to disclose; never fabricate a fake version from a 0-row update count. What matters is that callers do not parse error messages.
 
-## 9. Lỗi hạ tầng, constraint khác và chính sách retry
+## 9. Infrastructure errors, other constraints, and retry policy
 
-JDBC có nhiều lớp ngoại lệ: `SQLIntegrityConstraintViolationException`, `SQLTransientException`, `SQLTransactionRollbackException`, `SQLTimeoutException`... Tuy vậy, mapping thực tế phụ thuộc driver và điều kiện. Không nên viết quy tắc “mọi `SQLException` đều có thể thử lại” hoặc “mọi `SQLIntegrityConstraintViolationException` đều là duplicate key”.
+JDBC provides subclasses like `SQLIntegrityConstraintViolationException`, `SQLTransientException`, `SQLTransactionRollbackException`, and `SQLTimeoutException`. However, actual mapping depends on the driver and conditions. Never adopt naive rules like "all `SQLException`s are retryable" or "all `SQLIntegrityConstraintViolationException`s are duplicate keys."
 
-### Những nhóm lỗi cần tách
+### Error categories to keep distinct
 
-| Dấu hiệu | Ý nghĩa cần xem xét | Hành động thường phù hợp |
+| Indicator | Likely Meaning | Appropriate Action |
 | --- | --- | --- |
-| PostgreSQL `23505` | Unique violation | Trả duplicate theo constraint đã xác định, không retry cùng dữ liệu mù quáng |
-| PostgreSQL `23503` | Foreign-key violation | Phân biệt tham chiếu không hợp lệ với duplicate |
-| PostgreSQL `23502` | Not-null violation | Xem validation hoặc hợp đồng schema |
-| PostgreSQL `23514` | Check violation | Xử lý điều kiện bất biến không thỏa |
-| PostgreSQL `40001` | Serialization failure | Có thể retry **toàn bộ transaction** theo chính sách |
-| PostgreSQL `40P01` | Deadlock detected | Rollback và cân nhắc retry toàn bộ transaction |
-| Lỗi mạng/connection/timeout | Kết quả thao tác có thể chưa rõ | Điều tra, cân nhắc idempotency và trạng thái commit |
+| PostgreSQL `23505` | Unique violation | Return duplicate for identified constraint; do not blindly retry same data |
+| PostgreSQL `23503` | Foreign-key violation | Distinguish invalid reference from duplicate |
+| PostgreSQL `23502` | Not-null violation | Inspect validation or schema contract |
+| PostgreSQL `23514` | Check violation | Handle unsatisfied invariant |
+| PostgreSQL `40001` | Serialization failure | Can retry **entire transaction** per policy |
+| PostgreSQL `40P01` | Deadlock detected | Roll back and consider retrying entire transaction |
+| Network/connection/timeout error | Operation outcome may be unknown | Investigate; check idempotency and commit state |
 
-Các mã PostgreSQL ở bảng chỉ là **ví dụ cho DB cụ thể**. Với DB khác, tra cứu SQLState và mã vendor thực tế, ghi lại trong contract test. Một nhóm SQLState rộng như `23` hoặc `40` có thể dùng để định hướng chẩn đoán, không đủ để quyết định chính sách nghiệp vụ chi tiết.
+The PostgreSQL codes above are **examples for one specific DB**. For other DBs, consult actual SQLStates and vendor codes and capture them in contract tests. Broad classes like `23` or `40` help narrow diagnostics but are insufficient for fine-grained business policy.
 
-Để không bỏ qua những lỗi xâu chuỗi:
+To avoid missing chained exceptions:
 
 ```java
 static void logSqlErrors(SQLException first) {
@@ -482,23 +482,23 @@ static void logSqlErrors(SQLException first) {
 }
 ```
 
-Mã minh họa không ghi raw SQL và giá trị tham số, nhưng ứng dụng thực tế phải có logger/correlation ID và chính sách kiểm soát log phù hợp. Không cho phép một logger bị lỗi làm che lỗi nghiệp vụ ban đầu.
+This illustration omits raw SQL and parameter values; real applications should use a proper logger, correlation IDs, and log-sanitization policies. Never allow a failing logger to mask the original business/database exception.
 
-### Retry phải có điều kiện
+### Retries must be conditional
 
-- **Optimistic conflict:** không retry nguyên lệnh với `expectedVersion` cũ; phải đọc và tính lại từ dữ liệu mới, có giới hạn số lần hoặc chuyển quyết định cho người dùng.
-- **Serialization/deadlock:** nếu DB hủy transaction, có thể thực hiện lại **toàn bộ transaction** với dữ liệu được đọc lại, khi thao tác không tạo side effect ngoài DB chưa được bảo vệ.
-- **Duplicate key:** chỉ thử lại khi nghiệp vụ có phương án hợp lệ như chọn khóa/giá trị mới hoặc idempotency key đã được kiểm soát; không thay đổi dữ liệu âm thầm.
-- **Mất kết nối khi `commit()`:** có thể không biết transaction đã commit hay chưa. Không tự phát lại lệnh chuyển tiền/tạo đơn khi thiếu khóa chống trùng hoặc truy vấn xác minh trạng thái.
+- **Optimistic conflict:** never retry the exact write with the stale `expectedVersion`; reload fresh data and recompute, with bounded retries or user resolution.
+- **Serialization/deadlock:** when the DB aborts the transaction, you may rerun **the entire transaction** from fresh reads, provided operations have no unprotected external side effects.
+- **Duplicate key:** retry only when business logic has a valid path such as generating a new key or reconciling a controlled idempotency key; never silently mutate data.
+- **Connection loss during `commit()`:** you may not know whether the transaction committed. Never automatically reissue transfers or order creations without deduplication keys or status lookup.
 
-Lưu ý đặc biệt với **PostgreSQL**: sau khi một câu SQL gây lỗi trong transaction thủ công, transaction thường ở trạng thái lỗi cho tới khi `ROLLBACK`. Vì vậy, repository bắt `23505` rồi trả enum **không có nghĩa** service được tiếp tục chạy các statement khác trên cùng transaction như thể chưa xảy ra gì. Nếu cần xử lý lỗi mà vẫn tiếp tục trong cùng transaction, phải thiết kế `Savepoint` hoặc đơn vị công việc thích hợp và kiểm chứng trên DB.
+Special note on **PostgreSQL**: after a SQL statement errors inside a manual transaction, the transaction usually enters an aborted state until `ROLLBACK`. Thus catching `23505` in a repository and returning an enum **does not mean** the service can keep executing more statements in the same transaction as if nothing failed. To recover and continue within one transaction, design explicit `Savepoint`s or separate units of work and test them on the DB.
 
-## 10. Quyền sở hữu transaction quyết định cách biểu diễn lỗi
+## 10. Transaction ownership determines error representation
 
-Các phương thức trong `CustomerJdbcRepository` mượn connection riêng cho **một statement**. Mô hình này hợp lý khi thao tác độc lập và `autoCommit=true`, nhưng một nghiệp vụ tạo khách hàng rồi ghi audit event cần **cùng một transaction**:
+The methods in `CustomerJdbcRepository` borrow their own connection for **a single statement**. That works for independent operations with `autoCommit=true`, whereas creating a customer and writing an audit event needs **one shared transaction**:
 
 ```text
-Service sở hữu transaction
+Service owns transaction
         |
         v
 DataSource.getConnection()
@@ -509,17 +509,17 @@ DataSource.getConnection()
         |
         +-- auditDao.insert(connection, ...)
         |
-        +-- commit() nếu mọi bước hợp lệ
+        +-- commit() if all steps valid
         |
-        +-- rollback() khi một bước thất bại/xung đột
+        +-- rollback() if any step fails/conflicts
         |
         v
-Connection.close() -> trả về pool
+Connection.close() -> return to pool
 ```
 
-DAO nhận `Connection` từ service **không được tự đóng** kết nối đó và không được tự `commit`/`rollback`. Tầng sở hữu transaction quyết định các bước này. Nếu dùng Spring/JTA hoặc transaction manager, không tự thay đổi `autoCommit` hay đóng connection mà framework đang quản lý.
+A DAO receiving `Connection` from a service **must never close** that connection and must never self-`commit`/`rollback`. The transaction owner controls those steps. With Spring/JTA or a transaction manager, never toggle `autoCommit` or close framework-managed connections.
 
-Một mẫu transaction thủ công dành cho một đơn vị công việc nhiều bước:
+Manual transaction pattern for a multi-step unit of work:
 
 ```java
 import java.sql.Connection;
@@ -530,14 +530,14 @@ public static void runUnitOfWork(DataSource source) throws SQLException {
     try (Connection connection = source.getConnection()) {
         if (!connection.getAutoCommit()) {
             throw new SQLException(
-                    "Ví dụ yêu cầu một connection mới ở autoCommit=true");
+                    "Example requires a fresh connection with autoCommit=true");
         }
         connection.setAutoCommit(false);
         boolean transactionEnded = false;
 
         try {
-            // Chạy các thao tác bằng chính connection này.
-            // Mỗi DAO nhận connection từ bên ngoài, không tự close/commit.
+            // Run operations using this exact connection.
+            // Each DAO borrows from caller; never closes or commits.
             performCustomerMutation(connection);
             insertAuditRecord(connection);
 
@@ -557,41 +557,41 @@ public static void runUnitOfWork(DataSource source) throws SQLException {
             if (transactionEnded) {
                 connection.setAutoCommit(true);
             }
-            // Nếu rollback thất bại, trạng thái DB có thể chưa rõ;
-            // không bật autoCommit vì có thể commit ngoài ý muốn.
+            // If rollback failed, DB state may be unclear;
+            // do not re-enable autoCommit as it could commit unintentionally.
         }
     }
 }
 ```
 
-`performCustomerMutation` và `insertAuditRecord` trong ví dụ là **các phương thức minh họa** do ứng dụng triển khai. Chúng phải kiểm tra kết quả `INSERT/UPDATE` và ném hoặc báo lỗi để service rollback khi cần. Khi `commit()` ném lỗi do mất kết nối, trạng thái commit có thể không xác định; đây không phải bằng chứng chắc chắn rằng giao dịch chưa ghi dữ liệu.
+`performCustomerMutation` and `insertAuditRecord` are **illustrative application methods**. They must inspect `INSERT/UPDATE` results and throw or signal errors so the service rolls back when needed. When `commit()` throws due to lost connection, commit state may be unknown; that is never proof nothing persisted.
 
-**Không được trả `DUPLICATE_KEY` như thành công rồi commit audit event của một thao tác thất bại.** Nếu service muốn biến duplicate thành một kết quả nghiệp vụ bình thường, vẫn phải quyết định rollback đơn vị công việc hoặc dùng savepoint đã thiết kế. Quyền sở hữu transaction là một phần của hợp đồng lỗi, không phải chi tiết tùy ý.
+**Never return `DUPLICATE_KEY` as a success and commit an audit record for a failed operation.** Even if the service turns a duplicate into a normal business outcome, it must still roll back the unit of work or use a well-designed savepoint. Transaction ownership is part of the error contract, not an optional detail.
 
-## 11. Kiểm thử tích hợp những nhánh không tìm thấy, trùng và stale
+## 11. Integration testing not-found, duplicate, and stale branches
 
-Unit test với mock có thể kiểm tra mapper và kết quả enum, nhưng không chứng minh DB báo đúng mã lỗi hoặc `version` cập nhật đúng khi có nhiều connection. Nên có integration test chạy trên **PostgreSQL và driver đúng phiên bản** trong môi trường cô lập.
+Unit tests with mocks can check mappers and enum mapping, yet cannot prove the DB emits the right error codes or updates `version` under multiple connections. Write integration tests running against the **exact PostgreSQL and driver versions** in an isolated environment.
 
-### Ma trận ca kiểm thử
+### Test case matrix
 
-| Ca | Điều kiện chuẩn bị | Kỳ vọng |
+| Case | Setup Condition | Expected Result |
 | --- | --- | --- |
-| Tìm khách hàng tồn tại | ID và tenant đúng | `Optional.of(Customer)`, email/version đúng |
-| Tìm ID không tồn tại | ID chưa có | `Optional.empty()` |
-| Tìm ID thuộc tenant khác | ID có thật nhưng tenant sai | `Optional.empty()`, không tiết lộ dữ liệu |
-| Tạo khách hàng mới | `(tenant_id,email)` chưa tồn tại | `CREATED`, đọc lại có 1 hàng |
-| Tạo trùng khóa chính | Đổi email nhưng giữ nguyên ID | `DUPLICATE_KEY`, dữ liệu cũ không bị ghi đè |
-| Tạo trùng email trong cùng tenant | ID mới, email đã có | `DUPLICATE_KEY`, không có hàng mới |
-| Cùng email ở tenant khác | ID mới, tenant khác | Thành công nếu schema/authorization cho phép |
-| Cập nhật phiên bản đúng | expectedVersion bằng DB | `UPDATED` và `version` tăng 1 |
-| Cập nhật với phiên bản cũ | expectedVersion từ bản đọc trước | `STALE_OR_MISSING` và giá trị mới không ghi đè |
-| Cập nhật ID không có | ID không tồn tại | `STALE_OR_MISSING` |
-| Cập nhật email thành email trùng | Version đúng, email đích đã dùng | `DUPLICATE_KEY`, transaction xử lý theo policy |
-| Lỗi schema/quyền/connection | DB từ chối vì lý do khác unique | `SQLException` được giữ nguyên, không biến thành 404 |
+| Find existing customer | Valid ID and tenant | `Optional.of(Customer)` with expected email/version |
+| Find missing ID | Non-existent ID | `Optional.empty()` |
+| Find ID of another tenant | Existing ID, wrong tenant | `Optional.empty()`, no data disclosed |
+| Create new customer | Unused `(tenant_id,email)` | `CREATED`, re-read shows 1 row |
+| Create duplicate primary key | Different email, existing ID | `DUPLICATE_KEY`, existing record untouched |
+| Create duplicate email in same tenant | New ID, existing email | `DUPLICATE_KEY`, no new row created |
+| Same email in different tenant | New ID, different tenant | Succeeds if schema/authorization permit |
+| Update with matching version | `expectedVersion` equals DB | `UPDATED` and `version` increments by 1 |
+| Update with stale version | `expectedVersion` from older read | `STALE_OR_MISSING` and newer value preserved |
+| Update missing ID | Non-existent ID | `STALE_OR_MISSING` |
+| Update email to colliding email | Matching version, target email already taken | `DUPLICATE_KEY`, transaction handled per policy |
+| Schema/permission/connection failure | DB fails for non-unique reason | `SQLException` preserved, not turned into 404 |
 
-### Ví dụ test trạng thái stale bằng JUnit 5
+### JUnit 5 stale-version test example
 
-Giả sử test fixture đã tạo `CustomerJdbcRepository dao` và khách hàng `(tenant_id=7, id=42, version=0)`. Test sau kiểm chứng cơ chế bảo vệ **khi dùng lại phiên bản cũ**:
+Assume a fixture created `CustomerJdbcRepository dao` and customer `(tenant_id=7, id=42, version=0)`. This test verifies protection **when reusing a stale version**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -616,54 +616,54 @@ void staleVersionDoesNotOverwriteNewerEmail() throws Exception {
 }
 ```
 
-Đây là **phương thức test minh họa**, đặt trong class JUnit 5 có field `dao` và fixture riêng. Hai lần cập nhật tuần tự đã đủ chứng minh câu `WHERE version=?` không chấp nhận một version cũ. Để kiểm chứng cạnh tranh thực sự, cho hai request độc lập đọc cùng phiên bản rồi dùng hai connection/luồng để ghi theo lịch có kiểm soát. Có thể dùng `CountDownLatch` và timeout; không chỉ dựa vào `Thread.sleep` ngẫu nhiên rồi kết luận không có race condition.
+This is an **illustrative test method** inside a JUnit 5 test class with `dao` and its own fixture. Two sequential updates suffice to prove `WHERE version=?` rejects a stale version. To test real concurrency, let two independent requests read the same version and use two connections/threads under controlled coordination. Use `CountDownLatch` and timeouts rather than relying on arbitrary `Thread.sleep` to claim no race condition exists.
 
-### Kiểm thử unique và cách báo lỗi theo driver
+### Testing uniqueness and driver error reporting
 
-Sử dụng hai khách hàng có cùng `tenant_id` và email nhưng ID khác nhau. Lệnh `create` thứ nhất phải thành công; lệnh thứ hai phải trả `DUPLICATE_KEY` qua bộ phân loại PostgreSQL. Tạo tiếp một khách hàng cùng email ở tenant khác để xác minh ràng buộc `UNIQUE(tenant_id,email)` đúng phạm vi. Ngoài ra, cố ý chèn ID trùng với email khác để chứng minh `DUPLICATE_KEY` **không đủ xác định trường bị trùng**.
+Test two customers sharing `tenant_id` and email with different IDs. The first `create` must succeed; the second must return `DUPLICATE_KEY` via the PostgreSQL classifier. Create another customer with the same email under a different tenant to verify `UNIQUE(tenant_id,email)` scope. Also insert a duplicate ID with a distinct email to demonstrate `DUPLICATE_KEY` **alone does not identify which field collided**.
 
-Test không nên chạy bằng tài khoản quản trị, trừ phần migration/fixture; tài khoản runtime cần có quyền thao tác như production. Dữ liệu test nên được dọn bằng transaction rollback hoặc schema/database cô lập, tránh phụ thuộc các hàng đang dùng bởi test khác. Với PostgreSQL, không nên tiếp tục chạy statement trong cùng transaction sau unique violation mà chưa rollback hoặc xử lý savepoint.
+Tests should not run under admin credentials except for migrations/fixtures; the runtime account should mirror production privileges. Isolate test cleanup via transaction rollbacks or dedicated schemas/databases rather than sharing rows across tests. On PostgreSQL, do not continue running statements on the same transaction after a unique violation without rolling back or using a savepoint.
 
-## 12. Lỗi thiết kế thường gặp trong DAO/Repository
+## 12. Common DAO/Repository design mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `catch(SQLException) { return null; }` | Che lỗi kết nối/schema thành không tìm thấy | Dùng `Optional.empty()` chỉ khi `ResultSet` thật sự không có hàng |
-| `UPDATE` tác động 0 hàng ⇒ luôn 404 | Nhầm optimistic conflict thành không tồn tại | Trả `STALE_OR_MISSING` hoặc kiểm tra thêm theo transaction |
-| `SELECT` kiểm tra trùng rồi `INSERT` không bắt lỗi | Race condition giữa hai yêu cầu | Đặt `UNIQUE` trong DB và dịch lỗi đúng loại |
-| Coi mọi SQLState `23xxx` là duplicate | Nhầm FK/`NOT NULL`/`CHECK` | Dùng mã đặc thù hoặc adapter từng DB |
-| Phân loại lỗi bằng `getMessage().contains(...)` | Dễ hỏng khi đổi ngôn ngữ/phiên bản driver | Dùng SQLState/vendor code/constraint metadata đáng tin |
-| Biến mọi `SQLException` thành HTTP 409 | Che timeout, sai SQL và mất kết nối | Phân biệt business outcome với lỗi hạ tầng |
-| Không tăng cột `version` ở mọi đường ghi | Optimistic lock có thể không phát hiện thay đổi | Mọi `UPDATE` hợp lệ phải tuân thủ chính sách version |
-| Retry nguyên bản ghi cũ khi conflict | Có thể ghi đè thay đổi mới nếu bỏ điều kiện version | Tải lại và tính lại nghiệp vụ, giới hạn retry |
-| Trả message SQL nội bộ cho HTTP client | Lộ tên bảng, dữ liệu và thông tin hạ tầng | Mã lỗi công khai an toàn; log bảo mật nội bộ |
-| DAO tự close `Connection` nhận từ service | Phá transaction nhiều bước | Tách rõ người sở hữu connection/transaction |
-| Bắt `23505` trong transaction rồi chạy tiếp | PostgreSQL có thể giữ transaction ở trạng thái lỗi | Rollback hoặc dùng savepoint thiết kế rõ |
-| Test với mock rồi kết luận mapping SQLState đúng | Driver/DB thật có thể trả mã/lớp khác | Integration/contract test trên driver đích |
-| Query kiểm tra tenant khác không lọc tenant | Có thể lộ dữ liệu mà client không được phép biết | Kiểm tra authorization và giữ phạm vi tenant |
+| `catch(SQLException) { return null; }` | Masks connection/schema errors as not found | Return `Optional.empty()` only when `ResultSet` truly has no rows |
+| `UPDATE` affecting 0 rows ⇒ always 404 | Confuses optimistic conflict with missing record | Return `STALE_OR_MISSING` or perform transactional follow-up check |
+| `SELECT` duplicate check then `INSERT` without handling errors | Race condition between concurrent requests | Enforce `UNIQUE` in DB and translate constraint failures |
+| Treating all `23xxx` SQLStates as duplicates | Confuses FK/`NOT NULL`/`CHECK` violations | Match vendor-specific codes/states per DB adapter |
+| Classifying errors via `getMessage().contains(...)` | Fragile across locales and driver versions | Use reliable SQLState/vendor codes/constraint metadata |
+| Mapping every `SQLException` to HTTP 409 | Hides timeouts, bad SQL, and outages | Separate business outcomes from infrastructure errors |
+| Failing to increment `version` on every write path | Optimistic lock misses concurrent edits | Enforce version policy on all valid `UPDATE`s |
+| Retrying stale payloads on conflict | Overwrites newer edits if version check is skipped | Reload and recompute business logic with bounded retries |
+| Exposing raw SQL messages to HTTP clients | Leaks table names, data, and infrastructure details | Use safe public codes; keep secure internal logs |
+| DAO closes `Connection` passed from service | Breaks multi-step transactions | Clarify connection/transaction ownership |
+| Catching `23505` inside a transaction and continuing | PostgreSQL leaves transaction in aborted state | Roll back or use explicit savepoints |
+| Testing only with mocks to verify SQLState mapping | Real driver/DB may emit different codes or classes | Run integration/contract tests on target driver |
+| Cross-tenant lookup query omitting tenant filter | May disclose records client cannot access | Enforce authorization and maintain tenant scoping |
 
-## 13. Bài thực hành: thiết kế hợp đồng lỗi cho đơn hàng
+## 13. Practice exercise: designing an error contract for orders
 
-Cho bảng `orders(id, tenant_id, external_code, status, version)`, trong đó `id` là khóa chính, `(tenant_id, external_code)` là khóa duy nhất và `version` bắt đầu từ 0:
+Given `orders(id, tenant_id, external_code, status, version)` where `id` is primary key, `(tenant_id, external_code)` is unique, and `version` starts at 0:
 
-1. Thiết kế `Optional<Order> findById(tenantId,id)`. Phân biệt không có hàng phù hợp với lỗi SQL; bảo đảm tenant lấy từ ngữ cảnh tin cậy.
-2. Thiết kế `createOrder(...)` trả `CREATED` hoặc `DUPLICATE_KEY`. Thử cùng `external_code` ở hai tenant và hai mã khác nhau trong cùng tenant.
-3. Viết `UPDATE orders SET status=?, version=version+1 WHERE tenant_id=? AND id=? AND version=?`. Khi update count bằng 0, trả kết quả chưa áp dụng có tên rõ ràng, không tự kết luận ID mất.
-4. Tạo hai bản đọc cùng `version`, cho request thứ nhất cập nhật thành công, request thứ hai cập nhật với phiên bản cũ. Assert bản ghi mới nhất không bị ghi đè.
-5. Cố tình vi phạm `UNIQUE` khi đổi `external_code`, xác nhận đây là duplicate key **khác** stale version.
-6. Thử một ràng buộc `CHECK` hoặc khóa ngoại thất bại. Xác nhận classifier không nhận nhầm thành duplicate chỉ vì mã lỗi bắt đầu bằng `23`.
-7. Bổ sung câu ghi `order_audit` trong cùng transaction; thử lỗi ở bước thứ hai và xác nhận rollback cả hai bước.
-8. Xây bảng ánh xạ kết quả DAO sang mã lỗi API. Không trả raw SQL message; kiểm tra 404/409 không làm lộ sự tồn tại của đơn hàng tenant khác.
-9. Ghi lại SQLState/vendor code của DB/driver đang thử, sau đó chạy contract test tương ứng nếu dự án hỗ trợ driver khác.
+1. Design `Optional<Order> findById(tenantId,id)`. Separate absent rows from SQL errors; ensure tenant comes from a trusted context.
+2. Design `createOrder(...)` returning `CREATED` or `DUPLICATE_KEY`. Test the same `external_code` across two tenants and two distinct codes within the same tenant.
+3. Write `UPDATE orders SET status=?, version=version+1 WHERE tenant_id=? AND id=? AND version=?`. When update count is 0, return a clearly named not-applied outcome instead of assuming the ID is missing.
+4. Read the same `version` twice; let the first request update successfully, and let the second update with the stale version. Assert the newer record is not overwritten.
+5. Intentionally violate `UNIQUE` while changing `external_code` and verify this produces duplicate key **distinct from** stale version.
+6. Trigger a `CHECK` or foreign-key failure. Confirm the classifier does not misidentify it as a duplicate merely because SQLState starts with `23`.
+7. Add an `order_audit` write in the same transaction; force an error on the second step and verify both steps roll back.
+8. Build a mapping table from DAO outcomes to API error codes. Never expose raw SQL messages; verify 404/409 responses never leak existence of another tenant's orders.
+9. Record the SQLState/vendor codes of your target DB/driver, and run matching contract tests if supporting additional drivers.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao `Optional.empty()` khác với bắt `SQLException` rồi trả `null`?
-- `UNIQUE(tenant_id,email)` bảo vệ điều gì mà một câu `SELECT` trước `INSERT` không bảo vệ được?
-- SQLState `23505` có chứng minh email trùng, hay chỉ chứng minh một ràng buộc unique bị vi phạm?
-- Vì sao `UPDATE ... WHERE id=? AND version=?` ảnh hưởng 0 hàng chưa đủ kết luận 404?
-- Một lỗi `23505` trong PostgreSQL transaction thủ công ảnh hưởng gì tới statement tiếp theo?
-- Khi mất kết nối lúc commit, vì sao không nên retry một lệnh tạo đơn chưa có idempotency?
-- Vì sao DAO không được tự đóng `Connection` mà tầng service đã cấp cho một transaction nhiều bước?
+- Why does `Optional.empty()` differ from catching `SQLException` and returning `null`?
+- What does `UNIQUE(tenant_id,email)` protect against that a `SELECT` before `INSERT` cannot?
+- Does SQLState `23505` prove the email collided, or only that some unique constraint was violated?
+- Why isn't `UPDATE ... WHERE id=? AND version=?` affecting 0 rows enough to conclude 404?
+- How does a `23505` error inside a manual PostgreSQL transaction affect subsequent statements?
+- When connection drops during commit, why shouldn't you retry an order-creation command lacking idempotency?
+- Why must a DAO never close a `Connection` passed by the service layer for a multi-step transaction?
 
-**Ghi nhớ:** Trong JDBC DAO/Repository, hãy biểu diễn **không tìm thấy** bằng một kết quả vắng mặt có chủ đích như `Optional.empty()`; **trùng khóa** bằng tín hiệu ràng buộc duy nhất do DB xác nhận và bộ phân loại lỗi đúng driver; **xung đột cập nhật** bằng kiểm tra phiên bản trong `WHERE` cùng số hàng bị ảnh hưởng. Không gộp những tình huống ấy với `SQLException` về kết nối, SQL hay transaction. Kết quả có tên rõ ràng, quyền sở hữu transaction và integration test trên DB thật giúp service đưa ra phản hồi đúng mà không làm mất dữ liệu hoặc che giấu sự cố.
+**Remember:** In JDBC DAOs/Repositories, represent **not found** with an intentional absence type such as `Optional.empty()`; **duplicate key** with DB-enforced uniqueness and a driver-accurate error classifier; and **update conflict** with version predicates in `WHERE` plus affected row counts. Never lump those together with `SQLException`s from connectivity, SQL bugs, or transaction failures. Clear named outcomes, explicit transaction ownership, and real-DB integration tests enable the service layer to respond accurately without losing data or hiding outages.

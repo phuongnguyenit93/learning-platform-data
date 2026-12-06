@@ -1,79 +1,79 @@
-# An toàn luồng và quy tắc chia sẻ tài nguyên của từng driver
+# Thread Safety and Resource-Sharing Rules per Driver
 
-## 1. Vì sao cùng là “kết nối NoSQL” nhưng cách chia sẻ lại khác nhau?
+## 1. Why Do Resource-Sharing Rules Differ Even Though All Are "NoSQL Connections"?
 
-Một ứng dụng Java xử lý nhiều request cùng lúc: các request đồng thời đọc đơn hàng trong MongoDB, lấy cache từ Redis, truy vấn lịch sử sự kiện ở Cassandra và tìm quan hệ trong Neo4j. Nếu mỗi request tự tạo một client mới, ứng dụng tốn chi phí khởi tạo, mở quá nhiều kết nối và khó kiểm soát tải. Nếu mọi request cùng dùng một đối tượng **không an toàn luồng**, kết quả có thể lẫn trạng thái giao dịch, trả sai dữ liệu hoặc gây lỗi khó tái hiện.
+A Java application handles many concurrent requests: requests simultaneously read orders in MongoDB, fetch caches from Redis, query event history in Cassandra, and traverse relationships in Neo4j. If each request creates a new client, the application pays initialization overhead, opens too many connections, and loses load control. If all requests share an object that is **not thread-safe**, results can mix transaction states, return wrong data, or cause hard-to-reproduce bugs.
 
-Đây là nội dung nền tảng của chương **Kết nối và cấu hình** trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**: khảo sát cách ứng dụng Java truy cập NoSQL dạng document, key-value, wide-column và graph bằng driver MongoDB, Redis, Cassandra, Neo4j; đồng thời thiết kế đọc/ghi có cân nhắc chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.
+This is foundational material in the **Connection and Configuration** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module: examining how Java applications access document, key-value, wide-column, and graph NoSQL stores using MongoDB, Redis, Cassandra, and Neo4j drivers, while designing reads/writes with attention to indexing, consistency, transactions, scaling, and error handling.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-- Phân biệt **thread safety của đối tượng driver**, **vòng đời tài nguyên** và **tính nguyên tử của thao tác nghiệp vụ**.
-- Biết đối tượng nào nên dùng chung trong toàn ứng dụng, đối tượng nào phải tạo/mượn riêng cho từng request hay transaction.
-- Sử dụng MongoDB Java Driver, Jedis/Lettuce, Cassandra Java Driver và Neo4j Java Driver mà không chia sẻ sai cursor, session hoặc transaction.
-- Cấu hình và vận hành connection pool theo tải thực tế, tránh mở kết nối mới mỗi lần gọi hoặc sử dụng pool quá tải.
-- Xử lý timeout, retry, thao tác bất đồng bộ và shutdown mà không làm thất thoát kết nối hay sai dữ liệu.
+- Distinguish **driver object thread safety**, **resource lifecycle**, and **atomicity of business operations**.
+- Know which objects should be shared application-wide and which must be created/borrowed per request or transaction.
+- Use MongoDB Java Driver, Jedis/Lettuce, Cassandra Java Driver, and Neo4j Java Driver without improperly sharing cursors, sessions, or transactions.
+- Configure and operate connection pools for real workloads, avoiding opening new connections per call or overloading pools.
+- Handle timeouts, retries, async operations, and shutdown without leaking connections or corrupting data.
 
-> **Nguyên tắc mở đầu:** “Một client được phép gọi đồng thời từ nhiều luồng” **không có nghĩa** “mọi đối tượng được tạo từ client đều được phép chia sẻ giữa các luồng”, càng không có nghĩa hai thao tác liên tiếp của ứng dụng tự biến thành một giao dịch nguyên tử.
+> **Opening principle:** "A client may be called concurrently from multiple threads" **does not mean** "every object created from that client may be shared across threads," nor does it mean two consecutive application operations automatically form an atomic transaction.
 
-## 2. Cần phân biệt những loại đối tượng nào?
+## 2. Which Object Categories Must Be Distinguished?
 
-Khi đọc tài liệu của driver, nên phân loại rõ:
+When reading driver documentation, classify objects clearly:
 
-| Loại đối tượng | Trách nhiệm | Vòng đời thường gặp |
+| Object Type | Responsibility | Typical Lifecycle |
 |---|---|---|
-| **Client / driver / cluster session** | Quản lý cấu hình, topology, kết nối và định tuyến tới database | Tạo khi ứng dụng khởi động, dùng lại cho nhiều request, đóng lúc shutdown |
-| **Pool** | Giữ và tái sử dụng các kết nối vật lý; giới hạn lượng kết nối đồng thời | Tạo một lần cho nhóm endpoint/cấu hình tương ứng |
-| **Connection / lease** | Đường thực thi lệnh; có thể là kết nối tự quản hoặc tài nguyên mượn từ pool | Tùy driver: có loại chia sẻ được, có loại phải mượn riêng rồi trả |
-| **Database / collection handle** | Đối tượng tham chiếu tới database, collection hoặc bảng | Thường có thể dùng lại nếu tài liệu driver xác nhận an toàn luồng |
-| **Logical session / transaction** | Lưu trạng thái ngữ cảnh đọc/ghi, bookmark, transaction hoặc causality | Thường gắn với một đơn vị công việc, không được đưa cho nhiều luồng dùng đồng thời |
-| **Cursor / result stream / builder** | Trạng thái duyệt từng kết quả hoặc chuẩn bị câu lệnh | Thường cục bộ của một thao tác; không chia sẻ tùy tiện |
+| **Client / driver / cluster session** | Manages config, topology, connections, and database routing | Created at app startup, reused across requests, closed at shutdown |
+| **Pool** | Holds and reuses physical connections; limits concurrent connections | Created once per endpoint group / corresponding configuration |
+| **Connection / lease** | Command execution channel; may be self-managed or borrowed from a pool | Driver-dependent: some are shareable, others must be borrowed and returned |
+| **Database / collection handle** | Reference object to a database, collection, or table | Usually reusable if driver docs confirm thread safety |
+| **Logical session / transaction** | Holds read/write context state, bookmarks, transaction, or causality | Usually bound to one unit of work; must not be used concurrently by multiple threads |
+| **Cursor / result stream / builder** | Iteration state over results or statement-building state | Usually local to one operation; do not share arbitrarily |
 
-Hai khái niệm hay bị lẫn:
+Two concepts that are often confused:
 
-**An toàn luồng (thread-safe):** đối tượng hỗ trợ nhiều luồng truy cập đồng thời mà không làm hỏng trạng thái nội bộ của chính nó, trong phạm vi bảo đảm của API.
+**Thread-safe:** an object supports concurrent access by multiple threads without corrupting its own internal state, within the guarantees of its API.
 
-**An toàn nghiệp vụ:** toàn bộ quy trình “đọc số dư → kiểm tra → trừ tiền”, hay “đọc tồn kho → giữ hàng”, vẫn phải đúng khi hai request chạy song song. Một connection an toàn luồng **không tự bảo đảm** điều này; cần cập nhật có điều kiện, transaction, idempotency hoặc cơ chế nhất quán được thiết kế riêng.
+**Business-safe:** an entire workflow such as "read balance → check → deduct" or "read inventory → reserve stock" must still remain correct when two requests run in parallel. A thread-safe connection **does not automatically guarantee** this; conditional updates, transactions, idempotency, or explicitly designed consistency mechanisms are required.
 
-Ví dụ, một `MongoCollection` có thể chia sẻ để hai luồng cùng gọi `updateOne`; nhưng nếu cả hai luồng đều “đọc phiên bản 7 rồi ghi phiên bản 8” mà không có điều kiện về phiên bản, chúng vẫn có thể gây mất cập nhật ở mức nghiệp vụ.
+For instance, a `MongoCollection` can be shared so two threads both call `updateOne`; however, if both threads "read version 7 and write version 8" without a version condition, they can still cause a lost update at the business level.
 
-## 3. Bảng quy tắc nhanh cho bốn hệ NoSQL
+## 3. Quick Rule Table for the Four NoSQL Systems
 
-Các quy tắc sau áp dụng cho những **API Java thông dụng** của từng driver, không phải khẳng định chung cho mọi phiên bản hoặc mọi wrapper tự viết.
+The following rules apply to the **common Java APIs** of each driver and are not blanket claims for every version or custom wrapper.
 
-| Công nghệ / đối tượng | Chia sẻ đồng thời? | Quy tắc sử dụng |
+| Technology / Object | Concurrent Sharing? | Usage Rule |
 |---|---|---|
-| **MongoDB `MongoClient`** (sync driver) | **Có** | Tạo một lần cho mỗi cấu hình/cluster logic, dùng lại; client tự quản lý pool |
-| MongoDB `MongoDatabase`, `MongoCollection` | **Có** | Có thể lưu trong repository, gọi từ nhiều request |
-| MongoDB `ClientSession`, transaction | **Không** | Tạo session riêng cho đơn vị công việc; không dùng đồng thời một session trên nhiều luồng |
-| MongoDB `MongoCursor` | **Không** | Duyệt trong phạm vi thao tác; đóng cursor khi không tiêu thụ hết |
-| **Jedis `JedisPool`** | **Có** | Dùng chung pool; mượn `Jedis` riêng cho mỗi lượt làm việc, đóng để trả pool |
-| Jedis `Jedis` truyền thống | **Không** | Không đưa cùng một instance cho nhiều thread chạy lệnh |
-| Jedis `JedisPooled` | **Có** | API quản lý pool nội bộ; dùng chung đối tượng và đóng khi shutdown |
-| **Lettuce `RedisClient`, `RedisClusterClient`** | **Có** | Dùng chung client, quản lý tài nguyên I/O tập trung |
-| Lettuce `StatefulRedisConnection` | **Có, trong phạm vi API thông thường** | Có thể dùng chung cho lệnh độc lập; transaction, lệnh blocking và Pub/Sub cần xem xét connection chuyên biệt |
-| **Cassandra `CqlSession`** (Java Driver 4.x API) | **Có** | Tạo một lần cho cấu hình/cluster logic; driver quản lý kết nối tới các node |
-| Cassandra `PreparedStatement` | **Có** | Prepare một lần, tái sử dụng; tạo bound values riêng cho lần thực thi |
-| Cassandra `BoundStatementBuilder`, trạng thái duyệt kết quả | **Không nên chia sẻ** | Xây câu lệnh và duyệt kết quả trong luồng xử lý riêng |
-| **Neo4j `Driver`** | **Có** | Một `Driver` dùng chung, giữ pool, đóng lúc shutdown |
-| Neo4j `Session`, `Transaction`, `Result` | **Không** | Mỗi request/đơn vị công việc tự tạo session; tiêu thụ result trước khi đóng transaction/session |
+| **MongoDB `MongoClient`** (sync driver) | **Yes** | Create once per logical cluster/config and reuse; client manages pools internally |
+| MongoDB `MongoDatabase`, `MongoCollection` | **Yes** | Can be stored in repositories and called from multiple requests |
+| MongoDB `ClientSession`, transaction | **No** | Create a dedicated session per unit of work; never use one session concurrently on multiple threads |
+| MongoDB `MongoCursor` | **No** | Iterate within the operation scope; close cursor if not fully exhausted |
+| **Jedis `JedisPool`** | **Yes** | Share the pool; borrow a dedicated `Jedis` per unit of work and close to return to pool |
+| Traditional Jedis `Jedis` | **No** | Never pass the same instance to multiple threads to run commands |
+| Jedis `JedisPooled` | **Yes** | API managing an internal pool; share the object and close at shutdown |
+| **Lettuce `RedisClient`, `RedisClusterClient`** | **Yes** | Share the client, centralize I/O resource management |
+| Lettuce `StatefulRedisConnection` | **Yes, within standard API bounds** | Shareable for independent commands; transactions, blocking commands, and Pub/Sub require evaluating dedicated connections |
+| **Cassandra `CqlSession`** (Java Driver 4.x API) | **Yes** | Create once per logical cluster/config; driver manages connections to nodes |
+| Cassandra `PreparedStatement` | **Yes** | Prepare once and reuse; create separate bound values per execution |
+| Cassandra `BoundStatementBuilder`, result iteration state | **Should not be shared** | Build statements and iterate results within the dedicated processing flow |
+| **Neo4j `Driver`** | **Yes** | One shared `Driver`, holds the pool, closed at shutdown |
+| Neo4j `Session`, `Transaction`, `Result` | **No** | Each request/unit of work creates its own session; consume results before closing transaction/session |
 
-**Cần xem lại tài liệu driver đúng phiên bản đang dùng** khi chọn API async/reactive, pool config và khi nâng cấp major version. Thread safety của một driver thường được công bố theo **lớp cụ thể**, không phải theo tên sản phẩm MongoDB, Redis, Cassandra hoặc Neo4j nói chung.
+**Review the documentation for the exact driver version in use** when selecting async/reactive APIs, pool configs, and during major version upgrades. Thread safety in a driver is generally documented **per specific class**, not for MongoDB, Redis, Cassandra, or Neo4j as a whole product.
 
-## 4. MongoDB Java Driver: dùng chung `MongoClient`, tách `ClientSession`
+## 4. MongoDB Java Driver: Share `MongoClient`, Isolate `ClientSession`
 
-### 4.1. `MongoClient` đã quản lý pool
+### 4.1. `MongoClient` Already Manages Pools
 
-Với **MongoDB Java Sync Driver**, `MongoClient` là đối tượng dùng chung an toàn luồng. Nó quản lý kết nối, topology và định tuyến; `MongoDatabase` và `MongoCollection` cũng là các handle an toàn để repository giữ và dùng lại.
+With the **MongoDB Java Sync Driver**, `MongoClient` is a thread-safe shared object. It manages connections, topology, and routing; `MongoDatabase` and `MongoCollection` are also safe handles for repositories to retain and reuse.
 
 ~~~mermaid
 flowchart TB
-    A["Khởi động ứng dụng Java"]
-    B["MongoClient dùng chung\ncùng pool bên trong driver"]
+    A["Java application starts"]
+    B["Shared MongoClient\nwith internal driver pools"]
     C["OrderRepository: MongoCollection"]
     D1["Request A: find/update"]
     D2["Request B: find/update"]
-    D3["Request C: transaction + ClientSession riêng"]
+    D3["Request C: transaction + dedicated ClientSession"]
     P["MongoDB server / replica set"]
     A --> B --> C
     C --> D1
@@ -84,7 +84,7 @@ flowchart TB
     D3 --> P
 ~~~
 
-Ví dụ tạo client một lần ở composition root (điểm khởi tạo tài nguyên):
+Example creating the client once at the composition root:
 
 ~~~java
 import com.mongodb.ConnectionString;
@@ -108,9 +108,9 @@ public final class MongoResources {
 }
 ~~~
 
-Giá trị `80` và `2 giây` chỉ là **tham số minh họa**, không phải ngưỡng được khuyến nghị cho mọi hệ thống. Trên replica set hay sharded cluster, pool/connection có thể được quản lý theo các server tương ứng; đừng lấy giới hạn pool trong một client làm “tổng số kết nối MongoDB cho toàn bộ cụm”.
+The values `80` and `2 seconds` are **illustrative parameters only**, not recommended thresholds for every system. On a replica set or sharded cluster, pools/connections may be managed per corresponding server; do not treat one client's pool limit as "the total MongoDB connections across the whole cluster."
 
-Một repository có thể giữ handle collection:
+A repository can retain collection handles:
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -135,7 +135,7 @@ public final class OrderRepository {
 }
 ~~~
 
-Repository này có thể được gọi từ nhiều request. Khi truy vấn đơn giản bằng `first()`, driver xử lý tài nguyên cho thao tác đó. Với cursor dài hoặc cursor có thể chưa được duyệt hết, hãy **đóng tường minh**:
+This repository can be called from multiple requests. For simple queries via `first()`, the driver handles resources for that operation. For long cursors or cursors that might not be fully exhausted, **close them explicitly**:
 
 ~~~java
 import com.mongodb.client.MongoCursor;
@@ -144,16 +144,16 @@ import org.bson.Document;
 try (MongoCursor<Document> cursor = orders.find().iterator()) {
     while (cursor.hasNext()) {
         Document order = cursor.next();
-        // Xử lý order ở phạm vi này.
+        // Process order within this scope.
     }
 }
 ~~~
 
-Đối tượng `MongoCursor` có trạng thái “đang ở phần tử thứ mấy”; không đưa cùng cursor vào nhiều tác vụ để cùng gọi `next()`. Nếu cần xử lý song song, hãy chia việc bằng truy vấn/phân vùng rõ ràng và kiểm soát số request, không chia sẻ cursor.
+`MongoCursor` holds "current element position" state; do not pass the same cursor into multiple tasks to call `next()` concurrently. If parallel processing is needed, partition work via explicit queries/ranges and bound request concurrency rather than sharing a cursor.
 
-### 4.2. Session/transaction có phạm vi riêng
+### 4.2. Sessions/Transactions Have Dedicated Scope
 
-`ClientSession` lưu trạng thái transaction, causal consistency và thông tin phiên. **Không thực hiện các thao tác song song trên cùng một session/transaction**. Một request có thể tạo session riêng, dùng hết nó rồi đóng:
+`ClientSession` stores transaction state, causal consistency, and session metadata. **Never execute concurrent operations on the same session/transaction.** A request can create its own session, use it completely, and close it:
 
 ~~~java
 import com.mongodb.client.ClientSession;
@@ -192,17 +192,17 @@ public final class OrderCommand {
 }
 ~~~
 
-Mục đích của đoạn mã là minh họa **scope của session** và cập nhật có điều kiện; trong sản phẩm thực cần xác định hành vi khi transaction được retry, tính idempotency của lệnh nghiệp vụ và cách xử lý lỗi commit không rõ kết quả. Giao dịch MongoDB cần triển khai hỗ trợ transaction; nếu chỉ cập nhật một document đơn lẻ thì một thao tác ghi trên document đó vốn đã có tính nguyên tử, chưa chắc cần mở transaction.
+This code illustrates **session scoping** and conditional updates; production systems also need to define retry behavior, business command idempotency, and handling for unknown commit outcomes. MongoDB transactions require a deployment supporting transactions; if updating only a single document, a single-document write is already atomic and may not need a multi-document transaction.
 
-Không giữ `ClientSession` trong field singleton của service. Nếu cần chuyển công việc sang luồng khác hoặc dùng API async, phải quản lý toàn bộ chuỗi thực thi theo hợp đồng của driver; không chia sẻ cùng session cho các lệnh chạy chồng nhau.
+Do not store `ClientSession` in a singleton service field. If work must hop threads or use an async API, manage the entire execution chain per the driver contract; never share the same session across overlapping commands.
 
-## 5. Redis: Jedis và Lettuce có hai mô hình chia sẻ khác nhau
+## 5. Redis: Jedis and Lettuce Have Two Different Sharing Models
 
-### 5.1. Jedis: mượn `Jedis` từ pool rồi trả lại
+### 5.1. Jedis: Borrow `Jedis` from the Pool and Return It
 
-Trong cách sử dụng Jedis truyền thống, `Jedis` đại diện cho một kết nối có trạng thái và **không nên dùng đồng thời bởi nhiều luồng**. Nếu nhiều request cùng gọi `get` và `set` trên một instance này, nguy cơ lỗi giao thức/lẫn câu trả lời hoặc tình trạng kết nối khó kiểm soát có thể xuất hiện.
+In traditional Jedis usage, `Jedis` represents a stateful connection and **should not be used concurrently by multiple threads**. If multiple requests call `get` and `set` on the same instance concurrently, protocol errors, mismatched responses, or unpredictable connection states can occur.
 
-Mô hình phù hợp là giữ một `JedisPool` ở cấp ứng dụng và mượn resource theo từng thao tác hoặc đơn vị làm việc:
+The proper model is to keep a `JedisPool` at the application level and borrow a resource per operation or unit of work:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -211,7 +211,7 @@ import redis.clients.jedis.JedisPool;
 public final class RedisCache {
     private final JedisPool pool;
 
-    // Pool được tạo một lần ở cấu hình ứng dụng.
+    // Pool is created once in application configuration.
     public RedisCache(JedisPool pool) {
         this.pool = pool;
     }
@@ -219,7 +219,7 @@ public final class RedisCache {
     public String get(String key) {
         try (Jedis jedis = pool.getResource()) {
             return jedis.get(key);
-        } // close() trả kết nối về pool.
+        } // close() returns the connection to the pool.
     }
 
     public void put(String key, String value) {
@@ -230,13 +230,13 @@ public final class RedisCache {
 }
 ~~~
 
-**Không đóng `JedisPool` sau mỗi thao tác**: chỉ đóng pool khi shutdown hoặc khi thay cấu hình tài nguyên. Trong mã này, `try-with-resources` đóng lease `Jedis` ngay cả khi lệnh ném exception, tránh rò rỉ kết nối.
+**Do not close `JedisPool` after every operation**: close the pool only at shutdown or when reconfiguring resources. Here, `try-with-resources` closes the `Jedis` lease even when a command throws an exception, preventing connection leaks.
 
-Nếu dùng API `JedisPooled` của Jedis hiện đại, đối tượng pooled có thể **dùng chung** cho nhiều luồng và tự quản lý pool; lúc đó không cần tự mượn một `Jedis` cho từng `get`. Phải phân biệt `JedisPooled` (chia sẻ được) và một `Jedis` connection raw (không chia sẻ được).
+If using modern Jedis's `JedisPooled` API, the pooled object can be **shared** across threads and manages pooling internally; you then do not manually borrow a `Jedis` for each `get`. Distinguish `JedisPooled` (shareable) from a raw `Jedis` connection (not shareable).
 
-### 5.2. Lettuce: client và stateful connection có thể chia sẻ cho lệnh độc lập
+### 5.2. Lettuce: Client and Stateful Connection Can Be Shared for Independent Commands
 
-Lettuce dựa trên cơ chế I/O bất đồng bộ (Netty). `RedisClient` được thiết kế an toàn luồng; `StatefulRedisConnection` cũng có thể chia sẻ giữa nhiều luồng cho **những lệnh Redis độc lập thông thường**, vì connection thực hiện multiplex các lệnh.
+Lettuce is built on asynchronous I/O (Netty). `RedisClient` is designed to be thread-safe; `StatefulRedisConnection` can also be shared across threads for **ordinary independent Redis commands**, because the connection multiplexes commands.
 
 ~~~java
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -254,9 +254,9 @@ public final class LettuceCache {
 }
 ~~~
 
-Tuy nhiên, “connection chia sẻ được” **không có nghĩa mọi chuỗi lệnh ghép với nhau đều độc lập**. Với `MULTI/EXEC`, `WATCH`, lệnh chặn như `BLPOP`, Pub/Sub hoặc chế độ đặc biệt có state, hãy dùng **connection riêng** và giao thức xử lý đúng cho chế độ đó. Các lệnh từ hai request đi chung một connection có thể bị xen kẽ trong chuỗi transaction nếu ứng dụng không cô lập chúng.
+However, "shareable connection" **does not mean every interleaved command sequence is independent**. For `MULTI/EXEC`, `WATCH`, blocking commands such as `BLPOP`, Pub/Sub, or special stateful modes, use a **dedicated connection** and the appropriate protocol handling for that mode. Commands from two requests sharing one connection can interleave inside a transaction sequence if the application does not isolate them.
 
-Chẳng hạn, không nên để hai request bất kỳ thay phiên gửi:
+For example, two arbitrary requests must not interleave like this:
 
 ~~~text
 Request A: MULTI
@@ -265,28 +265,28 @@ Request A: INCR counter:A
 Request A: EXEC
 ~~~
 
-Ở đây, transaction state thuộc connection, nên thao tác của request B có thể ảnh hưởng/đi vào transaction sai ngữ cảnh. Khắc phục bằng connection chuyên dụng cho chuỗi transaction, hoặc dùng một script/primitive phù hợp để thực hiện nguyên tử khi cần.
+Here, transaction state belongs to the connection, so Request B's operation can affect or enter the wrong transaction context. Fix this with a dedicated connection for the transaction sequence, or use an appropriate script/atomic primitive when needed.
 
-**Luồng I/O và blocking:** với Lettuce async/reactive, callback hoặc chuỗi xử lý không nên chặn event-loop bằng `Thread.sleep`, gọi HTTP blocking hoặc `Future.get()` không phù hợp. Nếu ứng dụng dùng API synchronous, cũng cần tách nó khỏi event-loop của framework reactive. Phân biệt *thread-safe* với *non-blocking*: một API có thể dùng chung an toàn nhưng vẫn khiến thread gọi phải chờ kết quả.
+**I/O threads and blocking:** with Lettuce async/reactive, callbacks or processing pipelines must not block the event loop with `Thread.sleep`, blocking HTTP calls, or improper `Future.get()`. If an application uses the synchronous API, keep it off a reactive framework's event loop as well. Distinguish *thread-safe* from *non-blocking*: an API can be safe for concurrent sharing while still blocking the calling thread until a response arrives.
 
-### 5.3. So sánh nhanh
+### 5.3. Quick Comparison
 
-| Câu hỏi | Jedis truyền thống | JedisPooled | Lettuce |
+| Question | Traditional Jedis | JedisPooled | Lettuce |
 |---|---|---|---|
-| Đối tượng chia sẻ chính | `JedisPool` | `JedisPooled` | `RedisClient`; stateful connection thông thường |
-| Mỗi request lấy kết nối ra sao? | `pool.getResource()`, xong `close()` | Pooled API mượn/trả nội bộ | Có thể chia sẻ một connection cho lệnh độc lập; dùng riêng cho các chế độ cần state |
-| Kỹ thuật I/O thường dùng | Đồng bộ | Đồng bộ qua pool | Sync, async, reactive |
-| Rủi ro đặc trưng | Chia sẻ raw `Jedis`; quên trả resource | Đóng pooled client quá sớm; pool quá tải | Chặn event-loop; dùng chung connection cho transaction/blocking |
+| Primary shared object | `JedisPool` | `JedisPooled` | `RedisClient`; standard stateful connection |
+| How each request gets a connection? | `pool.getResource()`, then `close()` | Pooled API borrows/returns internally | Can share one connection for independent commands; use dedicated ones for stateful modes |
+| Typical I/O model | Synchronous | Synchronous via pool | Sync, async, reactive |
+| Characteristic risks | Sharing raw `Jedis`; forgetting to return resource | Closing pooled client too early; overloaded pool | Blocking event loop; sharing connection for transactions/blocking |
 
-Không lựa chọn Jedis hay Lettuce chỉ dựa trên nhận xét “driver nào thread-safe hơn”. Cần xét mô hình framework (servlet hoặc reactive), lượng request đồng thời, pool, loại lệnh và cách quản lý tài nguyên.
+Do not choose between Jedis and Lettuce based solely on "which driver is more thread-safe." Evaluate the framework model (servlet vs. reactive), concurrency level, pooling needs, command types, and resource management.
 
-## 6. Cassandra Java Driver: `CqlSession` chia sẻ, câu lệnh mỗi request tự dựng
+## 6. Cassandra Java Driver: Shared `CqlSession`, Per-Request Statements
 
-### 6.1. Một `CqlSession` xử lý nhiều request đồng thời
+### 6.1. One `CqlSession` Serves Many Concurrent Requests
 
-Trong **Apache Cassandra Java Driver 4.x API**, `CqlSession` là đối tượng an toàn luồng, đủ cho nhiều luồng gọi `execute` hoặc `executeAsync` song song. Driver quản lý kết nối và khả năng multiplex request đến các node. Tạo một `CqlSession` mỗi HTTP request gây tốn chi phí khám phá topology, thiết lập kết nối và làm số lượng tài nguyên tăng khó kiểm soát.
+In **Apache Cassandra Java Driver 4.x API**, `CqlSession` is thread-safe and supports multiple threads calling `execute` or `executeAsync` in parallel. The driver manages connections and request multiplexing to nodes. Creating a `CqlSession` per HTTP request incurs topology discovery and connection setup costs and causes uncontrolled resource growth.
 
-`PreparedStatement` có thể chuẩn bị lúc khởi tạo repository và chia sẻ. Mỗi lời gọi tạo một `BoundStatement` với bộ tham số riêng; nếu cần dùng builder thì tạo `BoundStatementBuilder` **riêng cho mỗi request**, tránh sửa cùng builder từ nhiều luồng.
+`PreparedStatement` instances can be prepared at repository startup and shared. Each invocation creates a `BoundStatement` with its own parameter set; if using a builder, create a **separate `BoundStatementBuilder` per request** rather than mutating one builder from multiple threads.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -297,8 +297,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 public final class EventRepository {
-    private final CqlSession session; // Được inject ở cấp ứng dụng.
-    private final PreparedStatement findById; // Chuẩn bị một lần.
+    private final CqlSession session; // Injected at application level.
+    private final PreparedStatement findById; // Prepared once.
 
     public EventRepository(CqlSession session) {
         this.session = session;
@@ -316,32 +316,32 @@ public final class EventRepository {
 }
 ~~~
 
-Ví dụ giả định bảng `events_by_id` có primary key `event_id`. Driver và bảng phải được cấu hình trước trong ứng dụng. Phần ánh xạ dữ liệu, retry và logging là trách nhiệm riêng của chương trình thực tế.
+The example assumes table `events_by_id` has primary key `event_id`. The driver and table must be configured in the application beforehand. Data mapping, retries, and logging belong to the actual program.
 
-### 6.2. Async không có nghĩa tùy ý chia sẻ trạng thái request
+### 6.2. Async Does Not Mean Sharing Request State Arbitrarily
 
-`session.executeAsync(...)` trả về kết quả bất đồng bộ, cho phép ứng dụng phối hợp nhiều thao tác mà không chiếm một thread chỉ để chờ I/O. Nhưng cần:
+`session.executeAsync(...)` returns results asynchronously, enabling the application to coordinate multiple operations without tying up a thread just waiting for I/O. Still, you must:
 
-- Giữ `CqlSession` sống cho đến khi các tác vụ sử dụng nó hoàn tất; không đóng giữa chừng khi request còn tác vụ.
-- Không dùng chung builder đang thay đổi tham số giữa các tác vụ.
-- Không đưa đối tượng duyệt kết quả có trạng thái sang nhiều luồng và giả định việc phân trang tự an toàn.
-- Giới hạn số thao tác đồng thời và số trang đang nạp; xử lý timeout, hủy request và các trạng thái lỗi.
+- Keep `CqlSession` alive until tasks using it finish; do not close it mid-flight while requests still have active tasks.
+- Never share a builder whose parameters are being mutated across tasks.
+- Never pass stateful result-iteration objects across threads assuming pagination is automatically thread-safe.
+- Cap concurrent operations and buffered pages; handle timeouts, cancellations, and error states.
 
-Async chỉ thay đổi cách chờ I/O; nó không biến thao tác `INSERT`/`UPDATE` của nhiều request thành giao dịch trên nhiều partition.
+Async only changes how I/O is awaited; it does not turn `INSERT`/`UPDATE` operations from multiple requests into a multi-partition transaction.
 
-### 6.3. Một session dùng chung không đồng nghĩa một kết nối vật lý
+### 6.3. One Shared Session Does Not Mean One Physical Connection
 
-Cassandra driver có thể mở các kết nối đến nhiều node và gửi nhiều request qua mỗi connection. Pool size, connection count, giới hạn in-flight request và queue phụ thuộc cấu hình/phiên bản driver. Vì vậy không nên mặc định “100 request đồng thời cần 100 `CqlSession`”.
+The Cassandra driver can open connections to multiple nodes and send multiple requests over each connection. Pool size, connection count, in-flight request limits, and queues depend on driver version/configuration. Thus, never assume "100 concurrent requests require 100 `CqlSession` instances."
 
-Trước khi tăng pool, cần kiểm tra query có đi đúng partition key, giới hạn đọc/ghi, replication factor, consistency level, thời gian phản hồi của node và số thao tác đang chờ. Session dùng chung giúp giảm overhead kết nối; hiệu quả truy vấn vẫn phụ thuộc mô hình dữ liệu wide-column và phân phối partition.
+Before increasing pool size, check whether queries hit the proper partition key, read/write limits, replication factor, consistency level, node response times, and pending operation counts. Sharing a session reduces connection overhead; query efficiency still depends on wide-column data modeling and partition distribution.
 
-## 7. Neo4j Java Driver: chia sẻ `Driver`, tạo `Session` theo công việc
+## 7. Neo4j Java Driver: Share `Driver`, Create `Session` per Unit of Work
 
-### 7.1. Driver khác session
+### 7.1. Driver vs. Session
 
-`org.neo4j.driver.Driver` an toàn luồng và quản lý connection pool. Ứng dụng thường tạo một `Driver` cho database endpoint/cấu hình bảo mật rồi giữ tới shutdown.
+`org.neo4j.driver.Driver` is thread-safe and manages the connection pool. Applications typically create one `Driver` per database endpoint/security config and retain it until shutdown.
 
-Ngược lại, `Session` là ngữ cảnh logic **không thread-safe**. Nó nhẹ hơn driver, được tạo theo request hoặc đơn vị công việc. `Transaction` và `Result` cũng gắn vào phạm vi thực thi; không chuyển cùng một session/transaction cho hai thread cùng thao tác.
+Conversely, `Session` is a **non-thread-safe** logical context. It is lighter than the driver and created per request or unit of work. `Transaction` and `Result` are also scoped to the execution; never hand the same session/transaction to two threads concurrently.
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -352,7 +352,7 @@ import org.neo4j.driver.SessionConfig;
 import static org.neo4j.driver.Values.parameters;
 
 public final class ProductGraphRepository {
-    private final Driver driver; // Dùng chung toàn ứng dụng.
+    private final Driver driver; // Shared across the entire application.
 
     public ProductGraphRepository(Driver driver) {
         this.driver = driver;
@@ -376,36 +376,36 @@ public final class ProductGraphRepository {
 }
 ~~~
 
-`executeRead` / `executeWrite` là API transaction quản lý của Neo4j Java Driver 5.x; callback có thể được driver **chạy lại** khi gặp lỗi transient thuộc diện retry. Vì vậy callback không được thực hiện tác dụng bên ngoài không idempotent (ví dụ gửi email, trừ tiền ở hệ khác) mà không có cơ chế an toàn khi chạy lại.
+`executeRead` / `executeWrite` are managed transaction APIs in Neo4j Java Driver 5.x; the driver may **re-run** the callback when encountering retryable transient errors. Therefore, the callback must not trigger non-idempotent external side effects (such as sending emails or charging external systems) without retry-safe mechanisms.
 
-Lưu ý thêm:
+Additional notes:
 
-- Với query cần consistency sau một ghi ở session trước, cần xem xét **bookmark manager** hoặc cơ chế causal consistency thích hợp; không mặc định đọc từ một session bất kỳ đã thấy mọi ghi mới nhất.
-- Kết quả có thể được tải theo luồng. Nếu trả ra một `Result` sau khi session/transaction đã đóng, phía gọi có thể không đọc được như mong muốn. Hãy materialize kết quả cần dùng trong scope.
-- Nếu gọi async/reactive, session phải sống đến khi các future/stream kết thúc. `try-with-resources` kiểu blocking không thể bọc quanh thao tác async rồi đóng ngay trước khi tương lai hoàn tất.
-- Đặt rõ database đích khi có nhiều database để tránh truy cập sai nơi hoặc chi phí định tuyến không cần thiết.
+- For queries needing consistency after a write in a prior session, consider a **bookmark manager** or appropriate causal consistency mechanism; do not assume a read from an arbitrary new session automatically sees every recent write.
+- Results can be streamed. Returning a `Result` after its session/transaction has closed may prevent the caller from reading it as intended. Materialize needed results within the scope.
+- When using async/reactive calls, the session must live until the futures/streams finish. A blocking `try-with-resources` cannot wrap an async operation and close immediately before the future completes.
+- Explicitly specify the target database when multiple databases exist to avoid accessing the wrong one or incurring unnecessary routing overhead.
 
-### 7.2. Vì sao không dùng `ThreadLocal<Session>`?
+### 7.2. Why Not Use `ThreadLocal<Session>`?
 
-`ThreadLocal` không bảo đảm vòng đời một request khi dùng servlet async, thread pool, virtual thread hoặc reactive flow. Một worker thread có thể xử lý nhiều request liên tiếp, khiến session chưa được dọn dẹp bị dùng lại sai ngữ cảnh; luồng xử lý cũng có thể chuyển thread.
+`ThreadLocal` fails to guarantee per-request lifecycles with async servlets, thread pools, virtual threads, or reactive flows. A worker thread can serve multiple consecutive requests, leaving an uncleaned session reused in the wrong context; execution flow can also hop threads.
 
-Mô hình dễ kiểm soát hơn là **session nằm trong phạm vi phương thức hoặc trong một unit of work có vòng đời tường minh**, được đóng sau khi dữ liệu/kết quả đã xử lý xong.
+A more controllable pattern is **scoping the session to a method or an explicit unit of work**, closed once data/results are fully processed.
 
-## 8. Mô hình vòng đời tài nguyên trong ứng dụng Java
+## 8. Resource Lifecycle Model in a Java Application
 
-Một cấu trúc gợi ý:
+Suggested structure:
 
 ~~~mermaid
 flowchart TD
     START["Application startup"]
     RES["Resource registry / Dependency Injection"]
     M["MongoClient"]
-    R["JedisPool / JedisPooled\nhoặc RedisClient + Lettuce connection"]
+    R["JedisPool / JedisPooled\nor RedisClient + Lettuce connection"]
     C["CqlSession"]
     N["Neo4j Driver"]
-    SERVICE["Repository / Service dùng chung"]
-    REQ["Request hoặc tác vụ"]
-    SCOPE["Tài nguyên cục bộ: Jedis lease,\nMongo ClientSession, Neo4j Session,\ncursor, transaction, builder"]
+    SERVICE["Shared Repository / Service"]
+    REQ["Request or task"]
+    SCOPE["Local resources: Jedis lease,\nMongo ClientSession, Neo4j Session,\ncursor, transaction, builder"]
     END["Graceful shutdown"]
     START --> RES
     RES --> M
@@ -420,16 +420,16 @@ flowchart TD
     RES --> END
 ~~~
 
-Tư duy vận hành:
+Operational mindset:
 
-1. **Startup:** đọc URI, chứng thực, TLS, timeout, pool settings; tạo và kiểm tra client/session dùng chung. Không ghi password hoặc URI chứa credentials ra log.
-2. **Request:** service/repository dùng client/pool chung; chỉ mượn hoặc tạo các đối tượng ngắn hạn mà driver yêu cầu.
-3. **Complete/failure:** đóng cursor/session/lease trong `finally` hoặc `try-with-resources`, kể cả khi exception; với async, chỉ đóng sau khi future/stream kết thúc.
-4. **Shutdown:** ngừng nhận công việc mới, cho công việc đang chạy kết thúc trong thời hạn đã đặt, sau đó đóng client, pool và session dùng chung **một lần**.
+1. **Startup:** load URIs, credentials, TLS, timeouts, pool settings; create and verify shared clients/sessions. Never log passwords or URIs containing credentials.
+2. **Request:** services/repositories use shared clients/pools; only borrow or create short-lived objects required by the driver.
+3. **Completion/failure:** close cursors/sessions/leases in `finally` or `try-with-resources`, even on exceptions; for async, close only after futures/streams complete.
+4. **Shutdown:** stop accepting new work, allow in-flight work to finish within a configured deadline, then close shared clients, pools, and sessions **once**.
 
-Nếu dùng Spring, có thể đăng ký `MongoClient`, `JedisPool`/`JedisPooled` hoặc `RedisClient`, `CqlSession` và `Driver` thành các bean singleton có lifecycle shutdown tương ứng. **Singleton của dependency injection chỉ nói có một instance trong container**: không tự biến `ClientSession` hay `Neo4j Session` thành an toàn luồng. Không đăng ký những đối tượng này thành singleton.
+If using Spring, register `MongoClient`, `JedisPool`/`JedisPooled` or `RedisClient`, `CqlSession`, and `Driver` as singleton beans with appropriate shutdown hooks. **Dependency injection singleton scope only means one instance in the container**: it does not magically make `ClientSession` or `Neo4j Session` thread-safe. Never register those objects as singletons.
 
-### 8.1. Ví dụ quản lý một pool Jedis với Spring
+### 8.1. Example: Managing a Jedis Pool with Spring
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -441,132 +441,132 @@ import redis.clients.jedis.JedisPool;
 public class CacheConfiguration {
     @Bean(destroyMethod = "close")
     public JedisPool jedisPool() {
-        // localhost:6379 chỉ là ví dụ chạy local;
-        // production cần URI/credentials/TLS từ cấu hình bảo mật.
+        // localhost:6379 is only a local execution example;
+        // production requires URI/credentials/TLS from secure configuration.
         return new JedisPool(new HostAndPort("localhost", 6379));
     }
 }
 ~~~
 
-Ở deployment thực, cấu hình host, chứng thực, TLS, pool size, connect/read timeout qua cơ chế configuration/secret của hệ thống. Không hardcode endpoint production trong mã nguồn. Nếu dùng Spring Data hoặc framework khác, lớp trừu tượng có thể quản lý pool thay ứng dụng; cần hiểu ownership để tránh tạo thêm driver song song không chủ ý.
+In real deployments, configure hosts, credentials, TLS, pool size, and connect/read timeouts via the system's configuration/secret mechanism. Never hardcode production endpoints in source code. When using Spring Data or another framework, an abstraction layer may manage pools on the app's behalf; understand ownership to avoid unintentionally creating parallel drivers.
 
-### 8.2. Tính toán pool theo workload
+### 8.2. Sizing Pools for the Workload
 
-Phép gần đúng từ Little's Law:
+An approximation from Little's Law:
 
 \[
-\text{Số request đang thực hiện đồng thời trung bình}
+\text{Average concurrent in-flight requests}
 \approx
-\text{throughput (request/giây)}
+\text{throughput (requests/second)}
 \times
-\text{thời gian xử lý (giây)}
+\text{processing time (seconds)}
 \]
 
-Ví dụ: 250 request/giây và mỗi thao tác phụ thuộc Redis mất trung bình 0,04 giây, số thao tác đang chờ hoàn tất trung bình khoảng `250 × 0,04 = 10`. Đây **không phải** công thức đặt `maxPoolSize=10`: tải dồn cục, p99, blocking, số lệnh/request, multiplex và số instance ứng dụng có thể làm nhu cầu khác đi rất nhiều.
+For example: 250 requests/second where each Redis-dependent operation averages 0.04 seconds gives roughly `250 × 0.04 = 10` average in-flight operations. This is **not** a formula for setting `maxPoolSize=10`: burstiness, p99, blocking, commands per request, multiplexing, and application instance count can change requirements significantly.
 
-Trước khi thay cấu hình pool, phải xem:
+Before changing pool configuration, inspect:
 
-- **Pool wait time:** bao lâu phải đợi mượn connection; có timeout hay số request bị từ chối không?
-- **Active/idle connections:** có lãng phí kết nối hoặc rò rỉ resource không?
-- **In-flight commands / queue:** các lệnh có bị dồn hàng chờ hoặc vượt khả năng downstream không?
-- **Số instance và số node:** 20 instance, mỗi instance có pool kết nối tới nhiều node, có thể tạo tổng kết nối lớn hơn tưởng tượng.
-- **Latency theo percentile:** tăng pool khi database đã chậm có thể chỉ làm tải dồn xuống database và giảm ổn định.
+- **Pool wait time:** how long operations wait to borrow a connection; are there timeouts or rejected requests?
+- **Active/idle connections:** are connections wasted or leaking?
+- **In-flight commands / queues:** are commands piling up or exceeding downstream capacity?
+- **Instance count and node count:** 20 instances, each maintaining pools to multiple nodes, can produce far more total connections than expected.
+- **Latency percentiles:** enlarging a pool when the database is already slow can just push more load onto the database and reduce stability.
 
-Không tăng pool một cách vô hạn để tránh timeout. Cần điều chỉnh đồng thời concurrency limit ở ứng dụng, tốc độ request, timeout, cache, query/index và năng lực của database.
+Never raise pool sizes unboundedly to avoid timeouts. Simultaneously tune application concurrency limits, request rate, timeouts, caching, queries/indexes, and database capacity.
 
-## 9. Các lỗi phổ biến khi chia sẻ tài nguyên
+## 9. Common Resource-Sharing Mistakes
 
-| Mẫu sai | Vì sao rủi ro | Mẫu đúng hơn |
+| Anti-pattern | Why It Is Risky | Better Pattern |
 |---|---|---|
-| Gọi `MongoClients.create(...)` mỗi HTTP request | Tạo pool/topology mới liên tục, tăng kết nối và chi phí khởi tạo | Tạo `MongoClient` một lần và inject vào repository |
-| Giữ `ClientSession` làm field singleton | Các request có thể cùng dùng một session/transaction | Session riêng cho mỗi transaction hoặc đơn vị công việc |
-| Dùng cùng một `Jedis` raw cho tất cả luồng | Instance raw không bảo đảm an toàn dùng đồng thời | Dùng chung `JedisPool`, mượn `Jedis` per operation; hoặc `JedisPooled` |
-| Mượn `Jedis` nhưng quên `close()` khi lỗi | Rò rỉ lease, pool cạn và request phải chờ | `try-with-resources` bao quanh scope |
-| Dùng chung Lettuce connection để chạy `MULTI/EXEC` của nhiều request | Lệnh có thể xen kẽ trong transaction state của connection | Connection chuyên biệt hoặc thao tác nguyên tử thay thế |
-| Chạy gọi blocking trong callback event-loop | Chặn xử lý nhiều tác vụ I/O không liên quan | Dùng async/nonblocking xuyên suốt hoặc chuyển sang executor thích hợp |
-| Tạo `CqlSession` mới cho mỗi câu CQL | Quá nhiều kết nối/topology handshake | Tạo một session lâu dài, dùng chung |
-| Giữ `BoundStatementBuilder` dùng lại giữa các request | Hai luồng sửa tham số builder gây lẫn dữ liệu | Bound/builder cục bộ mỗi lần gọi |
-| Dùng một `Neo4j Session` làm field repository | Session không an toàn luồng, transaction lẫn nhau | Chia sẻ `Driver`, mở session mới theo unit of work |
-| Trả `Neo4j Result` khỏi method sau khi đóng session | Result còn phụ thuộc session/transaction để nạp dữ liệu | Ánh xạ sang DTO/collection trong scope |
-| Đóng client/pool chung sau mỗi operation | Request khác đang dùng bị cắt kết nối | Chỉ đóng resource chung khi graceful shutdown |
-| Tự retry mọi lệnh ghi khi timeout | Có thể ghi trùng dù lần trước đã thành công | Idempotency key, điều kiện phiên bản, xử lý lỗi theo semantics |
+| Calling `MongoClients.create(...)` per HTTP request | Continuously creates pools/topology monitors, increases connections and startup cost | Create `MongoClient` once and inject into repositories |
+| Holding `ClientSession` as a singleton field | Multiple requests may concurrently share one session/transaction | Dedicated session per transaction or unit of work |
+| Using the same raw `Jedis` across all threads | Raw instance is not safe for concurrent use | Share `JedisPool`, borrow `Jedis` per operation; or use `JedisPooled` |
+| Borrowing `Jedis` but forgetting `close()` on error | Lease leaks, pool exhausts, and requests stall | Wrap scope in `try-with-resources` |
+| Sharing one Lettuce connection to run `MULTI/EXEC` across requests | Commands can interleave inside the connection's transaction state | Dedicated connection or atomic alternative |
+| Running blocking calls in event-loop callbacks | Blocks unrelated I/O processing | Stay async/non-blocking end-to-end or offload to an appropriate executor |
+| Creating a new `CqlSession` per CQL statement | Excessive connections/topology handshakes | Create one long-lived shared session |
+| Reusing a `BoundStatementBuilder` across requests | Two threads mutating builder parameters corrupt data | Local bound statement/builder per call |
+| Storing a `Neo4j Session` as a repository field | Session is not thread-safe; transactions collide | Share `Driver`, open new session per unit of work |
+| Returning `Neo4j Result` after closing the session | Result still depends on session/transaction to stream records | Map to DTOs/collections within the scope |
+| Closing shared client/pool after every operation | Cuts off connections used by other active requests | Close shared resources only during graceful shutdown |
+| Retrying all writes on timeout | May write duplicates if the prior attempt already succeeded | Idempotency keys, version conditions, semantic error handling |
 
-## 10. Luồng, kết nối và giao dịch là ba ranh giới riêng
+## 10. Threads, Connections, and Transactions Are Three Separate Boundaries
 
-### 10.1. Một request có thể dùng nhiều luồng
+### 10.1. One Request Can Span Multiple Threads
 
-Các framework Java hiện đại có thể chạy request trên servlet thread, worker pool, virtual thread hoặc reactive event-loop. Một request bắt đầu ở luồng A không bắt buộc kết thúc tại luồng A. Vì vậy, quản lý vòng đời resource bằng **phạm vi logic** (request, transaction, async pipeline), thay vì mặc định một thread đại diện vĩnh viễn cho một request.
+Modern Java frameworks execute requests across servlet threads, worker pools, virtual threads, or reactive event loops. A request starting on thread A is not guaranteed to finish on thread A. Therefore, manage resource lifecycles by **logical scope** (request, transaction, async pipeline) rather than assuming a thread permanently represents a request.
 
-Một executor với nhiều luồng giúp tăng concurrency, nhưng không làm đối tượng driver không an toàn luồng trở nên an toàn. Ngược lại, một client an toàn luồng có thể chia sẻ ngay cả khi luồng xử lý chuyển đổi.
+A multi-threaded executor increases concurrency, but it does not make a non-thread-safe driver object safe. Conversely, a thread-safe client can be shared even as execution switches threads.
 
-### 10.2. Một transaction cần nguyên tử, không chỉ thread-safe
+### 10.2. A Transaction Requires Atomicity, Not Just Thread Safety
 
-Ví dụ: service thực hiện:
+For example, a service executes:
 
 ~~~text
 1. GET stock:SKU-42 -> 5
-2. Nếu >= 1 thì trừ đi 1
+2. If >= 1 then subtract 1
 3. UPDATE stock:SKU-42 -> 4
 ~~~
 
-Hai request có thể cùng đọc `5` rồi cùng ghi `4`, làm mất một lần trừ dù toàn bộ network client đều thread-safe. Cách sửa phụ thuộc kho có thẩm quyền: MongoDB `updateOne` với điều kiện tồn kho và `$inc`, Redis Lua/primitive nguyên tử cho thao tác phù hợp, Cassandra conditional update khi cần và chấp nhận chi phí LWT, Neo4j transaction với quy tắc concurrency cần thiết.
+Two requests can both read `5` and both write `4`, losing one decrement even when every network client is thread-safe. The fix depends on the authoritative store: MongoDB `updateOne` with a stock condition and `$inc`, Redis Lua/atomic primitives for suitable operations, Cassandra conditional updates when needed while accepting LWT cost, or Neo4j transactions with required concurrency rules.
 
-**Không thể suy diễn:** “Tôi dùng thread-safe `MongoClient` nên cả quy trình này an toàn”. Thread safety giải quyết trạng thái của **đối tượng Java**, còn invariant nghiệp vụ giải quyết bằng hợp đồng ghi của **database**.
+**Never infer:** "I use a thread-safe `MongoClient`, so this entire workflow is safe." Thread safety protects the state of **Java objects**, while business invariants are enforced by the **database's write contract**.
 
-### 10.3. Gọi nhiều database không tạo giao dịch chung
+### 10.3. Calling Multiple Databases Does Not Form a Joint Transaction
 
-MongoDB `ClientSession` không bao trùm Redis, Cassandra và Neo4j. Neo4j transaction không tự rollback một lệnh Cassandra vừa thành công. Một dịch vụ Java dùng chung bốn driver có thể có bốn cơ chế commit riêng.
+MongoDB `ClientSession` does not cover Redis, Cassandra, or Neo4j. A Neo4j transaction does not automatically roll back a Cassandra statement that just succeeded. A Java service sharing four drivers has four separate commit mechanisms.
 
-Nếu nghiệp vụ cần đồng bộ dữ liệu dẫn xuất sang nhiều nơi, có thể dùng transactional outbox, CDC, hàng đợi, idempotent consumer và đối soát; phải chấp nhận/giám sát độ trễ đồng bộ theo thiết kế. Việc chọn một client/pool dùng chung **không thay thế** thiết kế nhất quán xuyên hệ thống.
+If the business requires synchronizing derived data across stores, use patterns like transactional outbox, CDC, queues, idempotent consumers, and reconciliation; accept and monitor synchronization lag by design. Sharing a client/pool **does not replace** cross-system consistency design.
 
-## 11. Timeout, retry, backpressure và shutdown
+## 11. Timeouts, Retries, Backpressure, and Shutdown
 
-### 11.1. Phân biệt các loại timeout
+### 11.1. Distinguishing Timeout Types
 
-| Tình huống | Ý nghĩa | Hướng xử lý |
+| Situation | Meaning | How to Handle |
 |---|---|---|
-| **Connect timeout** | Chưa tạo được connection đến server | Xem mạng/TLS/DNS/availability; giới hạn thời gian thử |
-| **Pool acquisition timeout** | Đợi quá lâu để được mượn connection | Tìm nguyên nhân rò rỉ lease, pool cạn hoặc concurrency vượt khả năng |
-| **Request/read timeout** | Lệnh đã gửi nhưng chưa có phản hồi trong hạn | Phân biệt query chậm, mạng lỗi, server quá tải; không mặc định ghi chưa xảy ra |
-| **Application deadline** | Toàn bộ request không còn thời gian phục vụ | Chặn chuỗi retry kéo dài; hủy/giải phóng tác vụ đúng khả năng API |
-| **Graceful shutdown deadline** | Ứng dụng có giới hạn thời gian để dừng | Ngừng nhận request mới, drain công việc, rồi đóng shared resources |
+| **Connect timeout** | Could not establish connection to server | Inspect network/TLS/DNS/availability; cap retry window |
+| **Pool acquisition timeout** | Waited too long to borrow a connection | Look for lease leaks, pool exhaustion, or excess concurrency |
+| **Request/read timeout** | Command sent, no response within limit | Distinguish slow query, network fault, overloaded server; never assume write did not occur |
+| **Application deadline** | Whole request has no remaining time budget | Halt prolonged retry chains; cancel/release tasks as API supports |
+| **Graceful shutdown deadline** | Application has bounded time to stop | Stop accepting new requests, drain work, then close shared resources |
 
-**Timeout khi ghi không nói chắc được lệnh đã ghi hay chưa.** Lệnh có thể đã commit ở server nhưng response bị mất. Retry mù quáng có thể tạo đơn hai lần hoặc trừ tiền nhiều lần.
+**A write timeout does not tell you whether the write occurred.** The server may have committed the command while the response was lost. Blind retries can duplicate orders or charge payments multiple times.
 
-### 11.2. Retry chỉ an toàn khi thao tác có semantics rõ ràng
+### 11.2. Retries Are Only Safe When Operation Semantics Are Clear
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-- Với **đọc**, retry có giới hạn thường dễ kiểm soát hơn, nhưng vẫn phải xét tải, mức nhất quán và deadline.
-- Với **ghi**, xác định idempotency key, điều kiện phiên bản hoặc API hỗ trợ retryable writes/transaction retry trong phạm vi tương ứng.
-- Không gắn retry vòng ngoài một cách tùy tiện lên callback mà driver có thể tự retry; phải hiểu số lần thực thi và tác dụng phụ bên ngoài.
-- Dùng backoff có jitter, giới hạn số retry và giữ một deadline chung; tránh “retry storm” khi database đã quá tải.
-- Nếu pool đã cạn, dừng nhận hoặc giảm concurrency ở tầng ứng dụng thường là giải pháp an toàn hơn tăng vô hạn hàng chờ.
+- For **reads**, bounded retries are usually easier to control, though load, consistency level, and deadlines still apply.
+- For **writes**, use idempotency keys, version conditions, or driver retryable writes/transaction retries within their supported scope.
+- Do not arbitrarily wrap an outer retry loop around callbacks that the driver already retries internally; understand total execution counts and external side effects.
+- Use backoff with jitter, cap attempt counts, and maintain a shared deadline; avoid "retry storms" when the database is already overloaded.
+- If the pool is saturated, rejecting or shedding concurrency at the application layer is usually safer than growing an unbounded queue.
 
-### 11.3. Quản lý bất đồng bộ có sở hữu rõ ràng
+### 11.3. Managing Async Lifecycles With Clear Ownership
 
-Trong Java, đoạn sau là một **lỗi vòng đời** khi sử dụng resource ngắn hạn:
+In Java, the following is a **lifecycle bug** when using short-lived resources:
 
 ~~~java
-// Sai về ý tưởng: future vẫn chạy sau khi scope đã đóng.
+// Conceptually broken: the future keeps running after the scope closes.
 try (Session session = driver.session()) {
     return startAsyncWorkUsing(session);
 }
 ~~~
 
-Khi rời khỏi `try`, session bị đóng trong khi công việc async có thể chưa chạy xong. Cách đúng là quản lý session trong callback/finalizer của chuỗi async, đóng nó sau completion/error/cancel; dùng API async/reactive của driver cùng hình thức cleanup phù hợp. Với Neo4j Sync `Session`, tránh dùng nó tùy tiện để thực hiện tác vụ song song trong nhiều thread.
+Upon leaving `try`, the session closes while the async work may not have finished. The right approach is managing the session in the async chain's completion/finalizer handler, closing it upon completion/error/cancellation, using the driver's async/reactive APIs and matching cleanup hooks. With Neo4j's synchronous `Session`, avoid running parallel tasks on it across multiple threads.
 
-Nếu cần chuyển đổi giữa blocking và reactive, phải có lớp chuyển đổi rõ ràng và biết ai chịu trách nhiệm giải phóng resource; không giữ một connection mượn từ pool trong hàng chờ async kéo dài mà không có giới hạn.
+If bridging between blocking and reactive code, establish clear boundary adapters and ownership of resource release; never hold a pool-borrowed connection inside an unbounded async queue.
 
-## 12. Thiết kế cấu hình và vận hành an toàn
+## 12. Designing Safe Configuration and Operations
 
-### 12.1. Cấu hình theo tài nguyên, không rải rác trong mỗi repository
+### 12.1. Centralize Configuration by Resource, Not Scattered Across Repositories
 
-Một cấu hình nên có tên/đơn vị rõ ràng:
+Configurations should use clear names and units:
 
 ~~~yaml
-# Ví dụ khái niệm: key do ứng dụng tự định nghĩa, không phải
-# cấu hình chuẩn dùng chung cho mọi driver.
+# Conceptual example: application-defined keys, not a standard
+# configuration shared natively by all drivers.
 nosql:
   mongo:
     uri: "${MONGO_URI}"
@@ -584,68 +584,68 @@ nosql:
     acquisition-timeout-ms: 2000
 ~~~
 
-Các giá trị thời gian/pool chỉ để minh họa cách biểu diễn **đơn vị cấu hình**. Muốn áp dụng phải ánh xạ từng key sang API cấu hình driver cụ thể, kiểm tra phiên bản và đo tải. Đặc biệt, driver thường có tên timeout khác nhau và có thể cần đồng thời connect, request, acquisition và overall deadline.
+Time/pool values only illustrate how to express **configuration units**. To apply them, map each key to the exact driver configuration API, verify the version, and load-test. In particular, drivers use different timeout names and may require configuring connect, request, acquisition, and overall deadlines together.
 
-Bảo vệ URI, username, password, certificate/TLS và authentication token qua secret manager hoặc cơ chế cấu hình an toàn; không in toàn bộ connection string trong log hay exception báo ra API. Tài nguyên được chia sẻ phải được tạo theo đúng **phạm vi xác thực/tenant**: một client có quyền rất rộng có thể bị dùng nhầm nếu không kiểm tra quyền truy cập ở tầng nghiệp vụ.
+Protect URIs, usernames, passwords, TLS certificates, and authentication tokens via a secret manager or secure configuration mechanism; never print full connection strings in logs or API error payloads. Shared resources must align with the right **authentication/tenant scope**: a broadly privileged client can be misused if business-layer authorization checks are missing.
 
-### 12.2. Các chỉ số để xác minh chia sẻ tài nguyên hiệu quả
+### 12.2. Metrics to Verify Effective Resource Sharing
 
-| Chỉ số | Cách diễn giải |
+| Metric | How to Interpret |
 |---|---|
-| Connection/pool utilization | Bao nhiêu connection hoạt động/rảnh, bao nhiêu yêu cầu đang đợi? |
-| Connection acquisition time | Nếu tăng, có thể pool thiếu, connection rò rỉ hoặc backend chậm |
-| Command latency p50/p95/p99 | Đo phân phối, không chỉ thời gian trung bình |
-| Error/timeout/retry counts | Giúp phân biệt lỗi hạ tầng, lỗi query và retry storm |
-| Cassandra in-flight requests / node latency | Xác định điểm nghẽn ở node hoặc client thay vì tạo thêm session |
-| MongoDB pool checkout wait / command metrics | Theo dõi các pool và thao tác chờ, đối chiếu server-side |
-| Redis slowlog/latency, active leases | Chẩn đoán lệnh nặng và thiếu kết nối |
-| Neo4j connection acquisition / query profile | Đối chiếu pool wait với query/transaction kéo dài |
-| Resource leak / shutdown errors | Phát hiện cursor, session, lease chưa đóng hoặc client bị đóng quá sớm |
+| Connection/pool utilization | How many connections are active/idle, and how many requests are waiting? |
+| Connection acquisition time | If rising, the pool may be undersized, leaking connections, or backend is slow |
+| Command latency p50/p95/p99 | Measure distribution, not just averages |
+| Error/timeout/retry counts | Separates infrastructure errors, query bugs, and retry storms |
+| Cassandra in-flight requests / node latency | Pinpoints node vs. client bottlenecks instead of creating extra sessions |
+| MongoDB pool checkout wait / command metrics | Tracks per-pool behavior and wait times alongside server metrics |
+| Redis slowlog/latency, active leases | Diagnoses heavy commands and connection starvation |
+| Neo4j connection acquisition / query profile | Correlates pool waits with long-running queries/transactions |
+| Resource leak / shutdown errors | Catches unclosed cursors/sessions/leases or clients closed prematurely |
 
-Ngoài chỉ số ở client, cần theo dõi server: số connection, CPU, memory, slow query, saturation và lỗi replication. **Pool là công cụ kiểm soát tài nguyên, không phải bộ tăng tốc giải quyết mọi query chậm.**
+Alongside client metrics, monitor server metrics: connection counts, CPU, memory, slow queries, saturation, and replication errors. **A pool is a resource-control mechanism, not an accelerator that fixes slow queries.**
 
-## 13. Tình huống tự luyện và đáp án
+## 13. Practice Scenarios and Answers
 
-**Tình huống 1 — MongoDB:** Spring singleton `OrderService` giữ một field `MongoCollection` và một field `ClientSession`, nhiều request gọi song song. Phần nào không phù hợp?
+**Scenario 1 — MongoDB:** A Spring singleton `OrderService` holds a `MongoCollection` field and a `ClientSession` field, and multiple requests invoke it concurrently. Which part is inappropriate?
 
-**Đáp án:** `MongoCollection` có thể dùng chung; `ClientSession` cần tạo riêng trong scope của công việc/transaction, không để singleton chia sẻ đồng thời.
+**Answer:** `MongoCollection` can be shared; `ClientSession` must be created locally within the scope of a unit of work/transaction and never held as a concurrently shared singleton.
 
-**Tình huống 2 — Jedis:** 100 thread gọi `cache.get` trên một `JedisPool`. Mỗi lần lấy `Jedis` bằng `getResource()` rồi đóng qua try-with-resources. Cách này có hợp lý không?
+**Scenario 2 — Jedis:** 100 threads call `cache.get` against one `JedisPool`. Each call obtains `Jedis` via `getResource()` and closes it via try-with-resources. Is this sound?
 
-**Đáp án:** Hợp lý về vòng đời và an toàn luồng của kiểu API này. Vẫn phải kiểm tra max pool size, wait timeout, kích thước queue và độ trễ server; 100 thread có thể cùng đợi một pool nhỏ.
+**Answer:** Sound in terms of lifecycle and thread safety for this API style. Still verify max pool size, wait timeout, queue limits, and server latency; 100 threads can queue behind a small pool.
 
-**Tình huống 3 — Lettuce:** Dùng một `StatefulRedisConnection` cho các lệnh `GET` độc lập và một luồng khác bắt đầu `MULTI`. Có cần thay đổi gì?
+**Scenario 3 — Lettuce:** One `StatefulRedisConnection` is used for independent `GET` commands while another thread starts `MULTI`. Does anything need to change?
 
-**Đáp án:** Có. Các lệnh độc lập có thể chia sẻ connection, nhưng transaction có state trên connection; nên dùng connection chuyên biệt cho transaction để lệnh của request khác không xen kẽ.
+**Answer:** Yes. Independent commands can share a connection, whereas transactions maintain state on the connection; use a dedicated connection for the transaction so commands from other requests cannot interleave.
 
-**Tình huống 4 — Cassandra:** Mỗi HTTP request gọi `CqlSession.builder().build()` rồi `close()` sau một `SELECT`. Có tối ưu không?
+**Scenario 4 — Cassandra:** Every HTTP request calls `CqlSession.builder().build()` and then `close()` after one `SELECT`. Is this optimal?
 
-**Đáp án:** Không. `CqlSession` là đối tượng chia sẻ an toàn luồng và quản lý kết nối/topology; tạo nó một lần khi startup, dùng lại và đóng lúc shutdown.
+**Answer:** No. `CqlSession` is a thread-safe shared object managing connections and topology; create it once at startup, reuse it, and close it at shutdown.
 
-**Tình huống 5 — Neo4j:** Một repository singleton giữ `Driver` và mỗi method tạo `Session` riêng bằng `try-with-resources`. Có đúng không?
+**Scenario 5 — Neo4j:** A singleton repository holds `Driver`, and each method creates its own `Session` using `try-with-resources`. Is this valid?
 
-**Đáp án:** Đúng cho luồng xử lý đồng bộ. Kết quả cần được đọc/ánh xạ trong scope session, và callback giao dịch có thể bị retry nên phải tránh tác dụng ngoài không idempotent.
+**Answer:** Valid for synchronous execution flows. Results must be read/mapped within the session scope, and transaction callbacks may be retried so non-idempotent external side effects must be avoided.
 
-**Tình huống 6 — Giao dịch:** Hai request cùng gọi `stock = read(); write(stock - 1)` qua một client an toàn luồng. Kết quả có luôn đúng không?
+**Scenario 6 — Transactions:** Two requests both call `stock = read(); write(stock - 1)` over a thread-safe client. Is the result always correct?
 
-**Đáp án:** Không. Thread safety của client không đảm bảo đọc–sửa–ghi nguyên tử. Cần cập nhật có điều kiện hoặc thao tác nguyên tử phù hợp, quản lý retry và invariant nghiệp vụ.
+**Answer:** No. Client thread safety does not guarantee atomic read–modify–write. Conditional updates or appropriate atomic operations, retry management, and business invariants are required.
 
-### Bài tập thực hành
+### Practical Exercise
 
-Hãy xây dựng một dịch vụ Java có bốn repository (MongoDB, Redis, Cassandra, Neo4j) và kiểm tra:
+Build a Java service with four repositories (MongoDB, Redis, Cassandra, Neo4j) and verify:
 
-1. Tạo client/driver/pool chỉ ở startup, đóng khi shutdown; dùng repository từ nhiều request mà không tạo thêm pool.
-2. Gửi 200 yêu cầu đồng thời để đọc bằng MongoDB và Cassandra; theo dõi connection count, timeout và response p95/p99.
-3. Với Jedis, xác nhận mọi lượt `getResource()` đều có `close()` ngay cả khi ném lỗi; với Lettuce, chạy lệnh bình thường tách khỏi connection transaction.
-4. Với Neo4j, tạo session riêng cho từng call; cố tình throw exception trong transaction rồi xem tài nguyên có được đóng và hành vi retry có đúng kỳ vọng.
-5. Gây mất kết nối tạm thời, quan sát acquisition timeout, retry và thời gian shutdown; kiểm tra không có task async còn dùng tài nguyên đã đóng.
+1. Create clients/drivers/pools only at startup and close them at shutdown; invoke repositories across many requests without creating extra pools.
+2. Send 200 concurrent read requests using MongoDB and Cassandra; observe connection counts, timeouts, and p95/p99 response times.
+3. With Jedis, verify every `getResource()` calls `close()` even when exceptions are thrown; with Lettuce, keep normal commands separate from transaction connections.
+4. With Neo4j, create a separate session per call; intentionally throw exceptions inside a transaction and verify resource closure and expected retry behavior.
+5. Simulate temporary disconnections, observe acquisition timeouts, retries, and shutdown duration; verify no async tasks attempt to use already-closed resources.
 
-Không cần dùng số lượng request hoặc kích thước pool cố định từ ví dụ cho production. Đặt mục tiêu theo SLA, lưu lượng và giới hạn của môi trường thật.
+Do not copy fixed request counts or pool sizes from examples straight into production. Set targets according to real SLAs, traffic, and environment constraints.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **MongoDB:** dùng chung `MongoClient`, `MongoDatabase`, `MongoCollection`; `ClientSession` và `MongoCursor` ở phạm vi riêng.
-- **Redis Jedis:** dùng chung `JedisPool` hoặc `JedisPooled`; raw `Jedis` được mượn và trả theo thao tác. **Redis Lettuce:** client và connection thông thường có thể chia sẻ, nhưng transaction/blocking/Pub-Sub cần quản lý đặc thù.
-- **Cassandra:** dùng chung `CqlSession` và `PreparedStatement`; tạo bound values/builder theo request, không phát sinh session trên từng câu CQL.
-- **Neo4j:** dùng chung `Driver`; mở `Session`/`Transaction` theo đơn vị công việc, đọc hết `Result` trước khi đóng.
-- **Thread safety, connection pooling và transaction là ba trách nhiệm khác nhau**. Muốn hệ NoSQL Java đúng và mở rộng tốt cần thiết kế cả ba: phạm vi tài nguyên, giới hạn tải và quy tắc nhất quán nghiệp vụ.
+- **MongoDB:** share `MongoClient`, `MongoDatabase`, and `MongoCollection`; scope `ClientSession` and `MongoCursor` locally.
+- **Redis Jedis:** share `JedisPool` or `JedisPooled`; borrow and return raw `Jedis` per operation. **Redis Lettuce:** client and normal connections can be shared, while transactions/blocking/Pub-Sub require dedicated management.
+- **Cassandra:** share `CqlSession` and `PreparedStatement`; create bound values/builders per request rather than creating sessions per CQL statement.
+- **Neo4j:** share `Driver`; open `Session`/`Transaction` per unit of work and consume `Result` before closing.
+- **Thread safety, connection pooling, and transactions are three distinct responsibilities.** Building a correct, scalable Java NoSQL layer requires designing all three: resource scope, load bounds, and business consistency rules.

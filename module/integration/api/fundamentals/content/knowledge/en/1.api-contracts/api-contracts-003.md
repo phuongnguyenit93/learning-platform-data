@@ -1,26 +1,26 @@
-# Hợp đồng cú pháp, ngữ nghĩa và hành vi mà phía gọi có thể dựa vào
+# Syntactic, Semantic, and Behavioral Contracts Callers Can Rely On
 
-## 1. Vì sao JSON hợp lệ vẫn có thể là một API sai?
+## 1. Why Can Valid JSON Still Be a Broken API?
 
-Một ứng dụng đặt hàng gọi API giữ hàng trong kho và nhận HTTP `201 Created` cùng JSON có đầy đủ trường được mô tả. Tuy nhiên, hệ thống kho lại lưu số **thùng** được giữ, trong khi ứng dụng đặt hàng tưởng đó là số **sản phẩm**. Yêu cầu đúng định dạng, phản hồi cũng đúng định dạng, nhưng kết quả nghiệp vụ sai.
+An ordering application calls an inventory reservation API and receives HTTP `201 Created` along with JSON containing every documented field. However, the inventory system records the number of **cartons** reserved, whereas the ordering application assumes it is the number of **individual items**. The request is well-formed and the response is well-formed, yet the business outcome is wrong.
 
-Một lỗi khác: API giữ hàng thông báo thành công, sau đó khách hàng gửi lại đúng yêu cầu vì kết nối mạng bị ngắt. Máy chủ tạo thêm một lần giữ hàng. Nếu bên gọi được hướng dẫn có thể gửi lại yêu cầu với cùng khóa chống trùng, đây là lỗi **hành vi**, dù cả hai phản hồi đều là JSON hợp lệ và mỗi phản hồi riêng lẻ đều có ý nghĩa rõ ràng.
+Another failure: the reservation API reports success, then the client resends the exact same request because the network connection dropped. The server creates a second reservation. If the caller was instructed that it could resend the request with the same deduplication key, this is a **behavioral** bug, even though both responses are valid JSON and each individual response has a clear meaning.
 
-Trong thiết kế API cho tích hợp, **hợp đồng API** là các quy tắc mà bên cung cấp cam kết thực hiện và bên tiêu thụ được phép dựa vào. Để hiểu hợp đồng, có thể tách thành ba lớp bổ sung cho nhau:
+In integration API design, an **API contract** consists of the rules the provider commits to uphold and the consumer is permitted to rely on. To understand a contract, it can be divided into three complementary layers:
 
-| Lớp hợp đồng | Câu hỏi trả lời | Ví dụ ở API giữ hàng |
+| Contract Layer | Question Answered | Example in Reservation API |
 | --- | --- | --- |
-| **Cú pháp (syntax)** | Gửi và nhận thông điệp **có hình dạng như thế nào**? | `POST /v1/reservations`, JSON có `sku`, `quantity` dạng số nguyên, `orderId` dạng chuỗi. |
-| **Ngữ nghĩa (semantics)** | Các trường, mã và thao tác **có ý nghĩa gì**? | `quantity = 3` nghĩa là giữ **3 sản phẩm đơn lẻ**, không phải 3 thùng; `409` kèm `INSUFFICIENT_STOCK` là kho không đủ hàng. |
-| **Hành vi (behavior)** | Với điều kiện, trạng thái và chuỗi yêu cầu cụ thể, hệ thống **sẽ phản ứng ra sao**? | Chỉ tạo giữ hàng khi đủ số lượng; giữ hàng thành công làm giảm tồn khả dụng; gọi lại cùng khóa trong thời hạn cam kết không tạo giữ hàng thứ hai. |
+| **Syntax** | What **shape** do sent and received messages have? | `POST /v1/reservations`, JSON containing `sku`, integer `quantity`, string `orderId`. |
+| **Semantics** | What do the fields, codes, and operations **mean**? | `quantity = 3` means reserve **3 individual items**, not 3 cartons; `409` with `INSUFFICIENT_STOCK` means the warehouse lacks sufficient stock. |
+| **Behavior** | Under specific conditions, states, and request sequences, how **will the system react**? | Reserve only when sufficient quantity exists; successful reservation reduces available stock; resending with the same key within the committed window does not create a second reservation. |
 
-**Cú pháp cho phép hai chương trình hiểu cấu trúc thông điệp; ngữ nghĩa giúp hiểu đúng nội dung; hành vi giúp dự đoán kết quả khi các hệ thống tương tác theo thời gian.** Ba lớp có liên hệ nhưng không thay thế nhau. Một bản hợp đồng có thể còn quy định xác thực, phân quyền, giới hạn tải, phiên bản và các đặc tính vận hành quan trọng.
+**Syntax lets two programs understand message structure; semantics ensures they interpret the content correctly; behavior makes outcomes predictable as systems interact over time.** The three layers are related, but do not substitute for one another. A contract may also specify authentication, authorization, load limits, versioning, and key operational properties.
 
-## 2. Hợp đồng cú pháp: phần nào máy có thể kiểm tra bằng cấu trúc?
+## 2. Syntactic Contract: What Can Machines Verify Structurally?
 
-Hợp đồng cú pháp mô tả bề mặt trao đổi: phương thức HTTP, URL, path/query parameters, header, media type, cấu trúc phần thân, kiểu dữ liệu và các điều kiện hình dạng có thể kiểm chứng.
+The syntactic contract describes the exchange surface: HTTP methods, URLs, path/query parameters, headers, media types, body structure, data types, and verifiable structural constraints.
 
-Giả sử một dịch vụ kho công bố thao tác tạo giữ hàng như sau:
+Suppose an inventory service publishes a reservation creation operation as follows:
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -38,15 +38,15 @@ Accept: application/json
 }
 ```
 
-Trong ví dụ này, các cam kết cú pháp bao gồm:
+In this example, syntactic commitments include:
 
-- Dùng `POST` tới `/v1/reservations`; không thay bằng `GET` hoặc gửi sang một URL khác.
-- `Content-Type: application/json` thể hiện phần thân là JSON; `Accept: application/json` cho biết định dạng phản hồi mong muốn.
-- `orderId`, `sku`, `warehouseId` là chuỗi không rỗng; `quantity` là **số nguyên lớn hơn hoặc bằng 1**; các trường này đều bắt buộc.
-- Header `Idempotency-Key` là một chuỗi không rỗng, bắt buộc cho thao tác này theo hợp đồng minh họa.
-- Khi thành công, phản hồi có các trường được khai báo rõ kiểu, chẳng hạn `reservationId` dạng chuỗi và `expiresAt` dạng ngày giờ RFC 3339.
+- Use `POST` to `/v1/reservations`; do not substitute `GET` or send to another URL.
+- `Content-Type: application/json` indicates the body is JSON; `Accept: application/json` states the desired response format.
+- `orderId`, `sku`, and `warehouseId` are non-empty strings; `quantity` is an **integer greater than or equal to 1**; all of these fields are required.
+- The `Idempotency-Key` header is a non-empty string, required for this operation per the illustrative contract.
+- On success, the response includes explicitly typed fields, such as string `reservationId` and RFC 3339 date-time `expiresAt`.
 
-Một phản hồi thành công có thể là:
+A successful response might be:
 
 ```http
 HTTP/1.1 201 Created
@@ -64,11 +64,11 @@ Location: /v1/reservations/RSV-9027
 }
 ```
 
-Sự khác biệt giữa `quantity: 3` và `quantity: "3"` là khác biệt về **kiểu dữ liệu**; thiếu trường bắt buộc là khác biệt về **cấu trúc**; ngày giờ `expiresAt` sai định dạng đã công bố là khác biệt về **cú pháp**.
+The difference between `quantity: 3` and `quantity: "3"` is a **data type** difference; omitting a required field is a **structural** difference; an `expiresAt` timestamp violating the published format is a **syntactic** difference.
 
-### 2.1. Schema diễn tả được đến đâu?
+### 2.1. How Far Can Schemas Go?
 
-Có thể dùng JSON Schema, OpenAPI hoặc một ngôn ngữ mô tả thông điệp thích hợp để biểu đạt phần lớn quy tắc hình dạng. Một đoạn OpenAPI 3.0.3 minh họa **một phần** yêu cầu:
+JSON Schema, OpenAPI, or an appropriate message description language can express most shape rules. An OpenAPI 3.0.3 snippet illustrates **part** of the requirement:
 
 ```yaml
 openapi: 3.0.3
@@ -78,7 +78,7 @@ info:
 paths:
   /v1/reservations:
     post:
-      summary: Tạo một lượt giữ hàng
+      summary: Create a stock reservation
       security:
         - bearerAuth: []
       parameters:
@@ -100,10 +100,10 @@ paths:
                 quantity: { type: integer, minimum: 1 }
       responses:
         '201':
-          description: Đã tạo lượt giữ hàng
+          description: Reservation created
           headers:
             Location:
-              description: Đường dẫn của lượt giữ hàng mới
+              description: Path of the newly created reservation
               schema: { type: string }
           content:
             application/json:
@@ -119,9 +119,9 @@ paths:
                   status: { type: string, enum: [ACTIVE] }
                   expiresAt: { type: string, format: date-time }
         '400':
-          description: Yêu cầu không hợp lệ
+          description: Invalid request
         '409':
-          description: Xung đột trạng thái hoặc khóa chống trùng
+          description: State conflict or idempotency key conflict
 components:
   securitySchemes:
     bearerAuth:
@@ -129,54 +129,54 @@ components:
       scheme: bearer
 ```
 
-Đây là **đặc tả rút gọn để học**: muốn dùng trong sản phẩm thực tế còn cần bổ sung schema lỗi, những phản hồi khác, ví dụ, chính sách và mô tả ngữ nghĩa. Những ràng buộc như `minimum: 1` kiểm tra **giá trị số đầu vào** nhưng không thể chứng minh kho thực sự có đủ hàng hay giữ đúng số lượng.
+This is a **condensed specification for learning**: production use still requires error schemas, other responses, examples, policies, and semantic descriptions. Constraints like `minimum: 1` validate the **numeric input value**, but cannot prove that the warehouse actually has enough stock or reserved the right quantity.
 
-### 2.2. Những điều schema không thể tự quyết định
+### 2.2. Things Schemas Cannot Decide on Their Own
 
-Schema biết `reservedQuantity` là số nguyên; schema không biết số nguyên ấy đo bằng đơn vị nào, đã trừ tồn đang giữ chưa, hoặc có phải là lượng giữ thật trong hệ thống kho hay không. Schema cũng không chứng minh tính nguyên tử của thao tác đặt giữ hoặc quyết định khi hai khách hàng cùng lấy sản phẩm cuối cùng.
+A schema knows `reservedQuantity` is an integer; it does not know which unit that integer uses, whether existing reservations were subtracted, or whether it represents an actual hold in the warehouse system. Nor does a schema prove atomicity of the reservation operation or determine what happens when two customers claim the last item at the same time.
 
-Vì thế, **validation theo schema là cần thiết nhưng chưa đủ**. API có thể vượt mọi bài kiểm tra cấu trúc mà vẫn vi phạm hợp đồng ngữ nghĩa hoặc hành vi.
+Therefore, **schema validation is necessary but not sufficient**. An API can pass every structural check while still violating semantic or behavioral contracts.
 
-## 3. Hợp đồng ngữ nghĩa: dữ liệu và trạng thái thực sự nói điều gì?
+## 3. Semantic Contract: What Do the Data and States Actually Mean?
 
-Hợp đồng ngữ nghĩa xác định **cách hiểu đúng** về các đối tượng và giá trị mà API trao đổi. Nếu hai bên cùng biết một trường là `integer` nhưng hiểu đơn vị hoặc cách tính khác nhau, tích hợp vẫn sai.
+The semantic contract defines the **correct interpretation** of the objects and values exchanged by the API. Even if both sides know a field is an `integer`, if they interpret its unit or calculation differently, the integration still fails.
 
-Với ví dụ giữ hàng, cần công bố rõ:
+For the reservation example, the following must be published clearly:
 
-| Thành phần | Diễn giải ngữ nghĩa trong ví dụ |
+| Element | Semantic Interpretation in Example |
 | --- | --- |
-| `orderId` | Mã đơn hàng do bên tiêu thụ cấp, dùng đối chiếu lượt giữ hàng với đơn. |
-| `sku` | Mã định danh một loại sản phẩm bán được theo cách hệ thống kho định nghĩa. |
-| `warehouseId` | Mã kho được yêu cầu giữ hàng; thao tác chỉ được phép trong phạm vi quyền truy cập của bên gọi. |
-| `quantity` | Số **sản phẩm đơn lẻ** cần giữ, là số nguyên dương. |
-| `reservedQuantity` | Số sản phẩm đã giữ **thành công** cho lượt giữ hàng này, không phải tổng tồn hoặc số lượng dự kiến. |
-| `status: ACTIVE` | Lượt giữ hàng đang còn hiệu lực tại thời điểm tạo, trước khi được xác nhận, hủy hoặc hết hạn. |
-| `expiresAt` | Mốc UTC mà quyền giữ hàng dự kiến hết hiệu lực nếu chưa có hành động hoàn tất theo hợp đồng. |
-| `201 Created` | Dịch vụ đã tạo một tài nguyên giữ hàng mới; `Location` cho biết nơi định danh tài nguyên đó. |
-| `409` / `INSUFFICIENT_STOCK` | Yêu cầu hợp lệ về hình dạng, nhưng không thể giữ đủ hàng do xung đột với tồn khả dụng hiện tại. |
+| `orderId` | Order identifier provided by the consumer, used to correlate the reservation with the order. |
+| `sku` | Identifier for a sellable product type as defined by the inventory system. |
+| `warehouseId` | Warehouse code requested for reservation; the operation is only permitted within the caller's access scope. |
+| `quantity` | Number of **individual items** to reserve, a positive integer. |
+| `reservedQuantity` | Number of items **successfully** reserved for this reservation, not total stock or requested quantity. |
+| `status: ACTIVE` | The reservation is currently in effect at creation time, prior to being confirmed, cancelled, or expired. |
+| `expiresAt` | UTC timestamp at which the reservation hold is expected to expire if no completion action occurs per the contract. |
+| `201 Created` | The service created a new reservation resource; `Location` indicates where that resource is identified. |
+| `409` / `INSUFFICIENT_STOCK` | Request is valid in shape, but sufficient stock cannot be reserved due to conflict with currently available inventory. |
 
-### 3.1. Kiểu dữ liệu giống nhau, ý nghĩa khác nhau
+### 3.1. Same Data Type, Different Meaning
 
-Ví dụ, `quantity: 3` có thể bị diễn giải thành ba thùng, ba chiếc hoặc ba kiện. Cả ba đều thỏa mãn schema `integer` nhưng dẫn đến kết quả khác nhau. Ngữ nghĩa cần làm rõ **đơn vị**, **quy tắc tính**, **giá trị đặc biệt** (`0`, `null`, trường vắng mặt) và **thời điểm có hiệu lực**.
+For example, `quantity: 3` could be interpreted as three cartons, three pieces, or three packs. All three satisfy the `integer` schema yet yield different outcomes. Semantics must clarify **units**, **calculation rules**, **special values** (`0`, `null`, omitted fields), and **effective timestamps**.
 
-Trong API thanh toán, `amount: 100000` cần ghi rõ loại tiền và đơn vị nhỏ nhất; trong API đo lường, `temperature: 25` cần ghi rõ độ C hay độ F. Nếu đổi nghĩa một trường mà giữ nguyên tên và kiểu dữ liệu, client cũ có thể xử lý thành công về mặt kỹ thuật nhưng sai nghiệp vụ.
+In a payment API, `amount: 100000` must specify the currency and minor unit; in a telemetry API, `temperature: 25` must specify Celsius or Fahrenheit. Changing a field's meaning while preserving its name and data type allows older clients to succeed technically while failing functionally.
 
-### 3.2. Mã trạng thái HTTP và mã lỗi nghiệp vụ
+### 3.2. HTTP Status Codes and Business Error Codes
 
-HTTP cung cấp ngữ nghĩa chung cho các mã trạng thái, nhưng một dịch vụ vẫn cần quy định rõ **lỗi nghiệp vụ nào thuộc trường hợp nào**. Ví dụ quy ước của API minh họa:
+HTTP provides general semantics for status codes, yet a service still must specify clearly **which business error maps to which case**. Example conventions for the illustrative API:
 
-| Trường hợp | HTTP | `error.code` gợi ý | Bên gọi nên hiểu |
+| Case | HTTP | Suggested `error.code` | How the Caller Should Interpret |
 | --- | --- | --- | --- |
-| Thiếu `sku`, JSON sai cú pháp hoặc sai kiểu `quantity` | `400` | `INVALID_REQUEST` | Sửa yêu cầu trước khi gọi lại. |
-| Thiếu hoặc hết hiệu lực thông tin xác thực | `401` | `UNAUTHENTICATED` | Cần xác thực lại phù hợp. |
-| Không có quyền giữ hàng ở kho yêu cầu | `403` | `WAREHOUSE_FORBIDDEN` | Không tiếp tục với quyền hiện tại. |
-| SKU không tồn tại | `404` | `SKU_NOT_FOUND` | Dữ liệu định danh sản phẩm không tìm thấy. |
-| SKU có tồn tại nhưng không đủ tồn khả dụng | `409` | `INSUFFICIENT_STOCK` | Cần giảm số lượng, chọn kho khác hoặc thay đổi quyết định nghiệp vụ. |
-| Dùng lại cùng khóa chống trùng với payload khác | `409` | `IDEMPOTENCY_KEY_CONFLICT` | Không được gán hai thao tác khác nhau cho cùng khóa. |
-| Vượt giới hạn yêu cầu đã công bố | `429` | `RATE_LIMITED` | Chờ theo chính sách retry, có thể dựa vào `Retry-After`. |
-| Dịch vụ tạm thời không khả dụng | `503` | `SERVICE_UNAVAILABLE` | Có thể cân nhắc thử lại an toàn theo chính sách. |
+| Missing `sku`, malformed JSON, or wrong type for `quantity` | `400` | `INVALID_REQUEST` | Fix the request before calling again. |
+| Missing or expired credentials | `401` | `UNAUTHENTICATED` | Re-authenticate appropriately. |
+| Lacks permission to reserve stock at the requested warehouse | `403` | `WAREHOUSE_FORBIDDEN` | Do not continue with current permissions. |
+| SKU does not exist | `404` | `SKU_NOT_FOUND` | Product identifier could not be found. |
+| SKU exists but available stock is insufficient | `409` | `INSUFFICIENT_STOCK` | Must reduce quantity, choose another warehouse, or change business decision. |
+| Reusing the same idempotency key with a different payload | `409` | `IDEMPOTENCY_KEY_CONFLICT` | Two distinct operations must not share the same key. |
+| Exceeded published request rate limit | `429` | `RATE_LIMITED` | Wait per retry policy, potentially using `Retry-After`. |
+| Service temporarily unavailable | `503` | `SERVICE_UNAVAILABLE` | May consider safe retry per policy. |
 
-Một lỗi mẫu:
+A sample error:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -185,189 +185,189 @@ Content-Type: application/json
 {
   "error": {
     "code": "INSUFFICIENT_STOCK",
-    "message": "Không đủ tồn khả dụng để giữ 3 sản phẩm",
+    "message": "Insufficient available stock to reserve 3 items",
     "requestId": "req-a731"
   }
 }
 ```
 
-Trong hợp đồng minh họa, lỗi này có nghĩa **không có lượt giữ hàng mới nào được tạo bởi yêu cầu thất bại**. Đây là một lời hứa về *hành vi* liên quan trực tiếp tới ngữ nghĩa của lỗi. Bên tiêu thụ nên xử lý dựa vào `error.code` ổn định, không nên so khớp chuỗi `message`, vì thông báo có thể được dịch hoặc thay đổi.
+In the illustrative contract, this error means **no new reservation was created by the failed request**. That is a *behavioral* promise tied directly to the semantics of the error. Consumers should branch on the stable `error.code`, not string-match `message`, since messages may be translated or reworded.
 
-## 4. Hợp đồng hành vi: điều gì xảy ra với trạng thái và theo thời gian?
+## 4. Behavioral Contract: What Happens to State and Over Time?
 
-Cú pháp mô tả thông điệp; ngữ nghĩa diễn giải nó. Hợp đồng **hành vi** xác định mối liên hệ giữa yêu cầu, trạng thái trước đó, kết quả sau đó và những sự kiện xảy ra theo thời gian. Trong một API có thao tác ghi dữ liệu, lớp này thường quyết định độ tin cậy thật sự của tích hợp.
+Syntax describes messages; semantics interprets them. The **behavioral** contract defines the relationship between a request, prior state, resulting state, and events occurring over time. In an API with write operations, this layer often determines the true reliability of the integration.
 
-### 4.1. Tiền điều kiện, hậu điều kiện và bất biến
+### 4.1. Preconditions, Postconditions, and Invariants
 
-Có thể sử dụng tư duy **design by contract**:
+You can apply **design by contract** thinking:
 
-- **Tiền điều kiện (precondition):** điều gì phải đúng trước khi thực hiện? Ví dụ: token hợp lệ, người dùng có quyền tại kho, SKU tồn tại và `quantity >= 1`.
-- **Hậu điều kiện (postcondition):** khi thao tác báo thành công, trạng thái nào phải đúng? Ví dụ: có đúng một lượt giữ hàng mới cho yêu cầu, lượng tồn khả dụng đã được trừ đi tương ứng, lượt giữ hàng có mã để đối chiếu.
-- **Bất biến (invariant):** điều gì phải được duy trì qua mọi thao tác? Ví dụ: số lượng giữ hàng không vượt quá tồn có thể phân bổ theo quy tắc kho; không được đồng thời phân bổ cùng một đơn vị tồn cho hai lượt giữ hàng còn hiệu lực.
+- **Preconditions:** what must be true before execution? Example: valid token, user has warehouse permission, SKU exists, and `quantity >= 1`.
+- **Postconditions:** when the operation reports success, what state must hold? Example: exactly one new reservation exists for the request, available stock has decreased accordingly, and the reservation has a reference ID.
+- **Invariants:** what must hold across all operations? Example: reserved quantity does not exceed allocatable stock under warehouse rules; the same unit of stock must never be simultaneously allocated to two active reservations.
 
-Từng điều kiện cần được diễn đạt sao cho có thể kiểm chứng. Chẳng hạn, nếu hệ thống cho phép bán vượt tồn theo một chính sách đặc biệt thì chính sách đó phải được nêu rõ, thay vì áp dụng bất biến “không âm” một cách mù quáng.
+Each condition must be stated in a verifiable way. For instance, if the system permits overselling under a special policy, that policy must be stated explicitly instead of blindly asserting a "non-negative" invariant.
 
-### 4.2. Hai yêu cầu đến đồng thời
+### 4.2. Two Requests Arriving Concurrently
 
-Giả sử kho chỉ còn 3 sản phẩm khả dụng. Hai client gần như đồng thời gửi yêu cầu giữ mỗi bên 3 sản phẩm. Nếu cả hai cùng thành công, hệ thống đã phân bổ 6 sản phẩm dù chỉ có 3; đó là lỗi hành vi liên quan tới **tính đồng thời**, dù mỗi request/response có thể hợp lệ về cú pháp.
+Suppose a warehouse has only 3 available items left. Two clients almost simultaneously send requests to reserve 3 items each. If both succeed, the system has allocated 6 items when only 3 existed; that is a behavioral bug related to **concurrency**, even if every request and response is syntactically valid.
 
-Với hợp đồng ví dụ có cam kết không giữ vượt tồn, kết quả đúng phải là chỉ một yêu cầu được cấp đủ 3 sản phẩm, yêu cầu còn lại nhận `409 INSUFFICIENT_STOCK` (trừ trường hợp lượng hàng thực tế được bổ sung giữa hai thao tác). Bên cung cấp có thể dùng giao dịch, khóa, điều kiện cập nhật nguyên tử hoặc cơ chế khác để thực hiện lời hứa; **client được dựa vào kết quả đã cam kết, không phải cách triển khai bên trong**.
+Under an example contract committing not to over-reserve stock, the correct outcome must be that only one request gets the 3 items, while the other receives `409 INSUFFICIENT_STOCK` (unless inventory was actually replenished between the two operations). The provider can use database transactions, locks, atomic conditional updates, or another mechanism to uphold the promise; **the client relies on the committed outcome, not the internal implementation**.
 
-### 4.3. Gọi lại khi mất phản hồi: idempotency có điều kiện
+### 4.3. Retrying on Lost Responses: Conditional Idempotency
 
-`POST` theo ngữ nghĩa HTTP **không mặc nhiên idempotent**. Trong ví dụ này, hợp đồng có thể bổ sung một cơ chế do ứng dụng định nghĩa:
+Under HTTP semantics, `POST` is **not inherently idempotent**. In this example, the contract can add an application-defined mechanism:
 
-1. Bên tiêu thụ tạo một `Idempotency-Key` duy nhất cho **một ý định giữ hàng**, ví dụ `order-5831-stock-1`.
-2. Máy chủ đặt phạm vi của khóa theo danh tính bên gọi và endpoint. Trong **24 giờ tính từ lần xử lý đầu tiên**, các yêu cầu có cùng khóa và cùng payload trả lại **kết quả tạo ban đầu** và không tạo lượt giữ hàng thứ hai.
-3. Nếu cùng khóa nhưng payload khác, máy chủ trả `409 IDEMPOTENCY_KEY_CONFLICT`.
-4. Nếu sau 24 giờ khóa hết hiệu lực, bên gọi **không được giả định** gửi lại sẽ an toàn; cần tra cứu trạng thái đơn/lượt giữ hàng qua cơ chế đối chiếu được cung cấp trước khi quyết định tạo mới.
+1. The consumer generates a unique `Idempotency-Key` for **one reservation intent**, e.g., `order-5831-stock-1`.
+2. The server scopes the key to the caller identity and endpoint. Within **24 hours of first processing**, requests with the same key and same payload return the **original creation result** and do not create a second reservation.
+3. If the same key is sent with a different payload, the server returns `409 IDEMPOTENCY_KEY_CONFLICT`.
+4. Once the key expires after 24 hours, the caller **must not assume** resending is safe; it should look up the order/reservation status via a provided reconciliation mechanism before deciding to create a new one.
 
-**Hai mốc thời gian khác nhau:** lượt giữ hàng trong ví dụ có thể hết hạn sau 10 phút; còn khóa chống trùng được lưu 24 giờ. Việc phát lại kết quả tạo ban đầu không có nghĩa lượt giữ hàng vẫn còn `ACTIVE` ở thời điểm gọi lại. Nếu cần trạng thái hiện tại, bên tiêu thụ phải gọi một endpoint tra cứu trạng thái, chẳng hạn `GET /v1/reservations/{reservationId}` khi dịch vụ có công bố endpoint đó.
+**Two different time windows:** the reservation in the example may expire after 10 minutes, while the idempotency key is retained for 24 hours. Replaying the original creation result does not mean the reservation is still `ACTIVE` at retry time. If current state is needed, the consumer must call a status lookup endpoint, such as `GET /v1/reservations/{reservationId}` when the service publishes one.
 
 ```mermaid
 sequenceDiagram
-    participant C as Bên tiêu thụ
-    participant P as API giữ hàng
+    participant C as Consumer
+    participant P as Reservation API
     C->>P: POST /reservations, key=K, quantity=3
-    P->>P: Kiểm tra tồn, tạo lượt giữ RSV-9027
-    P--xC: 201 Created (mất phản hồi trên mạng)
-    Note over C: Không biết server đã xử lý hay chưa
-    C->>P: POST giống hệt, key=K
-    P-->>C: Trả lại kết quả tạo ban đầu, không tạo lần hai
-    C->>P: GET /reservations/RSV-9027 (nếu cần)
-    P-->>C: Trạng thái hiện tại của lượt giữ
+    P->>P: Check stock, create reservation RSV-9027
+    P--xC: 201 Created (response lost on network)
+    Note over C: Unsure whether server processed it
+    C->>P: Identical POST, key=K
+    P-->>C: Return original creation result, do not create twice
+    C->>P: GET /reservations/RSV-9027 (if needed)
+    P-->>C: Current state of the reservation
 ```
 
-Mô hình chỉ là **hợp đồng được đề xuất cho ví dụ**, không phải hành vi mặc định của mọi hệ thống hỗ trợ header `Idempotency-Key`. Nếu công bố cơ chế chống trùng, API phải nói rõ phạm vi nhận diện khóa, thời gian lưu, cách so sánh payload và cách trả lỗi.
+This model is only a **proposed contract for the example**, not the default behavior of every system supporting an `Idempotency-Key` header. If publishing an idempotency mechanism, the API must clarify key scope, retention window, payload comparison rules, and error responses.
 
-### 4.4. Trạng thái và thứ tự sự kiện
+### 4.4. States and Event Ordering
 
-Một lượt giữ hàng có thể có vòng đời được công bố:
+A reservation may have a published lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Tạo thành công
-    ACTIVE --> CONFIRMED: Xác nhận hợp lệ
-    ACTIVE --> CANCELLED: Hủy hợp lệ
-    ACTIVE --> EXPIRED: Quá hạn mà chưa xác nhận/hủy
+    [*] --> ACTIVE: Created successfully
+    ACTIVE --> CONFIRMED: Valid confirmation
+    ACTIVE --> CANCELLED: Valid cancellation
+    ACTIVE --> EXPIRED: Timed out without confirm/cancel
     CONFIRMED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ```
 
-Các trạng thái và chuyển trạng thái ở đây chỉ mang tính minh họa. Hợp đồng cần quy định rõ: sau khi `EXPIRED` có được `CONFIRMED` nữa không, gọi `CANCELLED` nhiều lần có gây lỗi không, và khi hệ thống xử lý hết hạn trễ thì kết quả quan sát được được xác định thế nào. Với một API bất đồng bộ, còn cần nêu khi nào xử lý hoàn tất, làm sao truy vấn tiến độ và những trạng thái trung gian nào có thể xuất hiện. Chỉ riêng schema của trường `status` không trả lời đủ các câu hỏi đó.
+The states and transitions here are illustrative only. The contract must specify clearly: can an `EXPIRED` reservation still become `CONFIRMED`, does calling `CANCELLED` multiple times cause an error, and how is observable outcome defined when expiration processing runs late. For an asynchronous API, it must also state when processing completes, how progress is queried, and which intermediate states may appear. The schema of the `status` field alone does not answer those questions.
 
-## 5. Ba lớp cùng tạo nên một hợp đồng đáng tin cậy
+## 5. Three Layers Together Form a Reliable Contract
 
-Có thể hình dung luồng kiểm tra như sau:
+You can picture the validation flow as follows:
 
 ```mermaid
 flowchart TD
-    R["Request từ consumer"] --> S{"Cú pháp hợp lệ?"}
-    S -- Không --> E400["4xx: mô tả lỗi đầu vào"]
-    S -- Có --> M{"Ngữ nghĩa và điều kiện nghiệp vụ hợp lệ?"}
-    M -- Không --> E4xx["4xx thích hợp: quyền, không tồn tại, xung đột..."]
-    M -- Có --> B["Thực hiện hành vi đã cam kết"]
-    B --> O["Response + trạng thái nhất quán với hợp đồng"]
+    R["Request from consumer"] --> S{"Valid syntax?"}
+    S -- No --> E400["4xx: describe input error"]
+    S -- Yes --> M{"Valid semantics and business rules?"}
+    M -- No --> E4xx["Appropriate 4xx: permissions, not found, conflict..."]
+    M -- Yes --> B["Execute committed behavior"]
+    B --> O["Response + state consistent with contract"]
 ```
 
-Đây là cách **phân tích trách nhiệm**, không nhất thiết phản ánh thứ tự kiểm tra nội bộ ở mọi máy chủ. Ví dụ, dịch vụ có thể xác thực trước khi đọc toàn bộ request; điều đó không làm thay đổi yêu cầu phải trả phản hồi phù hợp với hợp đồng công khai.
+This is a **separation of responsibilities**, not necessarily the exact internal check order in every server. For example, a service may authenticate before reading the entire request; that does not change the requirement to return responses matching the public contract.
 
-| Kiểu vi phạm | Ví dụ | Hậu quả phía gọi |
+| Violation Type | Example | Consequence on Caller Side |
 | --- | --- | --- |
-| **Cú pháp** | API trả `reservedQuantity` là chuỗi thay vì số nguyên. | Bộ giải mã hoặc validator thất bại. |
-| **Ngữ nghĩa** | API trả số lượng theo thùng thay vì đơn vị sản phẩm. | Client tính sai số lượng dù parse thành công. |
-| **Hành vi** | API xử lý cùng khóa chống trùng thành hai lượt giữ hàng. | Đặt giữ trùng, sai tồn kho hoặc sai đơn hàng. |
-| **Hành vi vận hành đã cam kết** | API từng công bố tối đa 15 giây trễ dữ liệu nhưng trả số liệu cũ hơn giới hạn đó. | Client đưa quyết định dựa vào dữ liệu không đúng độ tươi đã thỏa thuận. |
+| **Syntax** | API returns `reservedQuantity` as a string instead of an integer. | Deserializer or validator fails. |
+| **Semantics** | API returns quantity in cartons instead of individual items. | Client computes wrong quantities despite parsing successfully. |
+| **Behavior** | API processes the same idempotency key into two reservations. | Duplicate reservation, wrong inventory, or corrupted orders. |
+| **Committed operational behavior** | API published a maximum 15-second data lag but returns data older than that limit. | Client makes decisions on data violating agreed freshness. |
 
-## 6. Hợp đồng giao tiếp phải tính tới HTTP, bảo mật và vận hành
+## 6. Communication Contracts Must Account for HTTP, Security, and Operations
 
-Một API không chỉ trao đổi đối tượng JSON. Bên tiêu thụ còn cần biết cách gọi an toàn, xử lý lỗi mạng, và dùng dịch vụ trong giới hạn có thể đáp ứng.
+An API does not merely exchange JSON objects. Consumers also need to know how to call safely, handle network failures, and use the service within sustainable limits.
 
-### 6.1. HTTP tạo ra các kỳ vọng có sẵn
+### 6.1. HTTP Establishes Built-In Expectations
 
-- `GET` có ngữ nghĩa đọc an toàn và idempotent; điều này **không bảo đảm** hai phản hồi ở hai thời điểm có cùng dữ liệu, vì trạng thái hệ thống có thể đổi.
-- `PUT` và `DELETE` được định nghĩa là idempotent về tác động dự kiến, dù mã trạng thái hoặc phần thân trả về sau các lần gọi có thể khác nhau.
-- `POST` không mặc nhiên idempotent; nếu cần retry an toàn cho thao tác tạo tài nguyên, thiết kế thêm cơ chế phù hợp và công bố rõ.
-- `200`, `201`, `202`, `204` mang các ngữ nghĩa khác nhau: thành công có nội dung, tạo tài nguyên, tiếp nhận xử lý nhưng chưa hoàn tất, hoặc thành công không có phần thân. Không nên tùy tiện thay thế chúng nếu bên gọi đang dựa vào sự khác biệt đó.
-- `400`, `401`, `403`, `404`, `409`, `429`, `503` phản ánh nhóm nguyên nhân khác nhau. Mã lỗi nghiệp vụ nên cung cấp chi tiết bổ sung ổn định để client lựa chọn cách xử lý.
+- `GET` has safe and idempotent read semantics; this **does not guarantee** two responses at different times contain identical data, because system state can change.
+- `PUT` and `DELETE` are defined as idempotent in intended effect, even though status codes or response bodies across calls may differ.
+- `POST` is not inherently idempotent; if safe retries are needed for resource creation, design an appropriate mechanism and publish it explicitly.
+- `200`, `201`, `202`, and `204` carry distinct semantics: success with content, resource created, accepted for processing but not yet complete, or success with no body. Do not substitute them arbitrarily if callers rely on the distinction.
+- `400`, `401`, `403`, `404`, `409`, `429`, and `503` reflect different cause categories. Business error codes should supply stable additional detail so clients can choose how to react.
 
-### 6.2. Bảo mật là một phần của hành vi được phép
+### 6.2. Security Is Part of Permitted Behavior
 
-Hợp đồng cần xác định cơ chế xác thực, phạm vi quyền và khả năng nhìn thấy tài nguyên. Ví dụ, cùng một request hợp lệ về cú pháp có thể được phép với kho `HCM-01` nhưng bị từ chối với kho khác. **Server phải thực thi kiểm tra quyền**, kể cả khi client đã ẩn nút thao tác. Bên tiêu thụ không được suy diễn có quyền truy cập chỉ vì biết URL hoặc mã định danh tài nguyên.
+The contract needs to define authentication mechanisms, permission scopes, and resource visibility. For instance, the same syntactically valid request might be allowed for warehouse `HCM-01` but denied for another warehouse. **The server must enforce authorization checks**, even if the client hides action buttons. Consumers must not assume access rights merely because they know a URL or resource identifier.
 
-Những thông tin như access token, dữ liệu cá nhân hoặc chi tiết nội bộ không nên xuất hiện trong thông báo lỗi có thể chia sẻ công khai. Khi cần truy vết, dùng `requestId` hoặc mã tương quan và cơ chế logging phù hợp.
+Information such as access tokens, personal data, or internal details should not appear in publicly shareable error messages. When tracing is needed, use `requestId` or correlation IDs and appropriate logging mechanisms.
 
-### 6.3. Độ tin cậy, độ trễ và giới hạn phải có phạm vi rõ
+### 6.3. Reliability, Latency, and Limits Must Have Clear Scope
 
-Đôi khi hợp đồng nêu **rate limit**, kích thước payload tối đa, phân trang, độ tươi dữ liệu, timeout và khả năng retry. Chỉ tiêu độ trễ hoặc tính sẵn sàng cần kèm cách đo và phạm vi áp dụng nếu được xem là cam kết; một câu như “API rất nhanh” không đủ để client thiết kế hệ thống.
+Contracts often specify **rate limits**, maximum payload sizes, pagination, data freshness, timeouts, and retryability. Latency or availability targets must include measurement methods and scope if treated as commitments; a statement like "the API is very fast" is insufficient for designing client systems.
 
-Khi gặp `429` hoặc `503`, bên gọi nên tôn trọng `Retry-After` nếu có và áp dụng backoff, giới hạn retry, timeout. Nhưng timeout hay lỗi mạng **không chứng minh server chưa xử lý request**; đặc biệt với thao tác ghi, cần dựa vào tính idempotent được công bố hoặc cơ chế đối chiếu trạng thái để tránh tác dụng phụ lặp.
+When encountering `429` or `503`, callers should honor `Retry-After` if present and apply backoff, retry limits, and timeouts. Yet a timeout or network error **does not prove the server did not process the request**; especially for writes, rely on published idempotency or state reconciliation mechanisms to avoid duplicate side effects.
 
-## 7. Thay đổi gì làm phá vỡ hợp đồng?
+## 7. What Changes Break a Contract?
 
-**Tương thích ngược** trong API nghĩa là các client đang tuân thủ hợp đồng cũ vẫn có thể hoạt động đúng với phiên bản mới trong phạm vi bảo đảm trước đó. Phải đánh giá ở cả ba lớp, không chỉ so sánh hai tệp schema.
+**Backward compatibility** in an API means clients complying with the old contract can still operate properly against the new version within prior guarantees. It must be evaluated across all three layers, not only by comparing two schema files.
 
-| Thay đổi | Lớp bị ảnh hưởng | Rủi ro tương thích |
+| Change | Affected Layer | Compatibility Risk |
 | --- | --- | --- |
-| Đổi `quantity` từ `integer` sang `string` | Cú pháp | Client đọc/kiểm tra kiểu cũ có thể thất bại. |
-| Xóa `orderId` khỏi phản hồi bắt buộc | Cú pháp | Client phụ thuộc trường này không còn dữ liệu để đối chiếu. |
-| Giữ `quantity` là số nhưng chuyển từ **sản phẩm** sang **thùng** | Ngữ nghĩa | Client parse được nhưng đặt sai lượng hàng. |
-| Đổi `409 INSUFFICIENT_STOCK` thành `200` với `status: FAILED` mà không thông báo | Ngữ nghĩa và hành vi | Client cũ hiểu nhầm thất bại thành thành công. |
-| Thay cơ chế giữ hàng từ nguyên tử sang xử lý cuối cùng có thể bán vượt tồn | Hành vi | Phá vỡ bất biến đã công bố ngay cả khi response không đổi. |
-| Rút thời hạn khóa chống trùng từ 24 giờ còn 1 phút | Hành vi | Client retry sau 1 phút có thể tạo thao tác trùng. |
-| Đổi cơ sở dữ liệu nhưng giữ chính xác các cam kết quan sát được | Triển khai nội bộ | Thường tương thích với bên gọi. |
-| Thêm một trường **tùy chọn** vào response | Cú pháp mở rộng | Thường tương thích nếu hợp đồng cho phép consumer bỏ qua trường lạ; client kiểm tra quá chặt vẫn có thể bị ảnh hưởng. |
+| Change `quantity` from `integer` to `string` | Syntax | Clients reading/checking the old type may fail. |
+| Remove `orderId` from a required response | Syntax | Clients relying on this field lose reconciliation data. |
+| Keep `quantity` numeric but switch from **items** to **cartons** | Semantics | Clients parse it yet order the wrong amount. |
+| Change `409 INSUFFICIENT_STOCK` to `200` with `status: FAILED` without notice | Semantics and behavior | Old clients mistake failure for success. |
+| Switch reservation mechanism from atomic to eventual, allowing overselling | Behavior | Breaks the published invariant even if the response is unchanged. |
+| Shorten idempotency key retention from 24 hours to 1 minute | Behavior | Clients retrying after 1 minute may create duplicate operations. |
+| Change database while preserving exact observable commitments | Internal implementation | Usually compatible for callers. |
+| Add an **optional** field to the response | Extensible syntax | Usually compatible if the contract permits consumers to ignore unknown fields; overly strict clients may still be affected. |
 
-Đối với thay đổi không tương thích, có thể phát hành phiên bản mới, hỗ trợ song song theo một thời hạn, cung cấp hướng dẫn chuyển đổi và kiểm thử với bên tiêu thụ. **Thêm `/v2` không tự làm thay đổi an toàn**; cần ghi rõ những cam kết nào thay đổi, client nào bị ảnh hưởng và khi nào phiên bản cũ kết thúc hỗ trợ.
+For incompatible changes, you can release a new version, support both in parallel for a defined window, provide a migration guide, and test with consumers. **Adding `/v2` does not automatically make a change safe**; you must document which commitments changed, which clients are affected, and when support for the old version ends.
 
-## 8. Biến hợp đồng thành những phép kiểm tra cụ thể
+## 8. Turning the Contract into Concrete Tests
 
-Kiểm thử hợp đồng không nên chỉ so khớp JSON với một ví dụ thành công. Với API giữ hàng, có thể lập ma trận sau:
+Contract testing should not merely match JSON against one happy-path example. For the reservation API, you can build the following matrix:
 
-| Kiểm thử | Lớp bảo vệ | Kỳ vọng |
+| Test | Layer Protected | Expectation |
 | --- | --- | --- |
-| Thiếu `sku`, `quantity` là chuỗi hoặc JSON sai định dạng | Cú pháp | Nhận `400 INVALID_REQUEST`, không tạo lượt giữ. |
-| `quantity = 3` trong phản hồi | Ngữ nghĩa | Hệ thống hiểu và lưu **3 sản phẩm đơn lẻ**, không phải 3 thùng. |
-| Kho có 5 sản phẩm, giữ 3 thành công | Hành vi | Tạo một lượt giữ; tồn khả dụng giảm theo đúng quy tắc. |
-| Kho có 2 sản phẩm, yêu cầu giữ 3 | Ngữ nghĩa + hành vi | `409 INSUFFICIENT_STOCK`; không có lượt giữ mới. |
-| Hai client đồng thời yêu cầu giữ toàn bộ 3 sản phẩm đang có | Hành vi | Không xảy ra phân bổ quá 3 sản phẩm theo bất biến đã công bố. |
-| Sau khi tạo thành công nhưng mất phản hồi, gửi lại cùng payload và key trong 24 giờ | Hành vi | Không tạo thêm lượt giữ; nhận lại kết quả tạo ban đầu. |
-| Dùng lại key với payload khác | Cú pháp hợp lệ; ngữ nghĩa + hành vi không hợp lệ | `409 IDEMPOTENCY_KEY_CONFLICT`. |
-| Token không có quyền với kho chỉ định | Bảo mật + hành vi | `403`; không có tác dụng phụ. |
-| Lượt giữ đã hết hạn rồi gọi xác nhận | Trạng thái + hành vi | Theo quy tắc chuyển trạng thái đã công bố; không âm thầm xác nhận lượt giữ hết hiệu lực. |
+| Missing `sku`, `quantity` is a string, or malformed JSON | Syntax | Receive `400 INVALID_REQUEST`, no reservation created. |
+| `quantity = 3` in response | Semantics | System interprets and stores **3 individual items**, not 3 cartons. |
+| Warehouse has 5 items, reserve 3 succeeds | Behavior | One reservation created; available stock decreases per rules. |
+| Warehouse has 2 items, request to reserve 3 | Semantics + behavior | `409 INSUFFICIENT_STOCK`; no new reservation. |
+| Two clients concurrently request to reserve all 3 available items | Behavior | No allocation exceeding 3 items occurs per published invariant. |
+| After creation succeeds with lost response, resend same payload and key within 24 hours | Behavior | No extra reservation created; original creation result returned. |
+| Reuse key with different payload | Valid syntax; invalid semantics + behavior | `409 IDEMPOTENCY_KEY_CONFLICT`. |
+| Token lacks permission for specified warehouse | Security + behavior | `403`; no side effects. |
+| Reservation expired, then confirm is called | State + behavior | Follows published state transition rules; does not silently confirm an expired reservation. |
 
-Ba cấp kiểm tra thường bổ sung cho nhau:
+Three levels of verification typically complement one another:
 
-1. **Kiểm tra cấu trúc:** xác nhận request/response phù hợp OpenAPI/schema, header và mã trạng thái được hỗ trợ.
-2. **Kiểm tra ví dụ nghiệp vụ:** xác nhận ý nghĩa và kết quả với dữ liệu biết trước, trường hợp biên, đơn vị đo, quyền và lỗi nghiệp vụ.
-3. **Kiểm tra chuỗi tương tác:** kiểm tra retry, concurrency, timeout, chuyển trạng thái, idempotency, dữ liệu trễ và những điều kiện vượt ngoài một request đơn lẻ.
+1. **Structural checks:** verify requests/responses conform to OpenAPI/schemas, supported headers, and status codes.
+2. **Business example checks:** verify meaning and outcomes with known data, edge cases, units of measure, permissions, and business errors.
+3. **Interaction sequence checks:** test retries, concurrency, timeouts, state transitions, idempotency, delayed data, and conditions spanning more than a single request.
 
-Phía cung cấp có thể chạy kiểm thử hợp đồng trong pipeline trước khi triển khai; phía tiêu thụ có thể lưu các kỳ vọng quan trọng và thực hiện kiểm thử tích hợp hoặc consumer-driven contract tests. Chúng là công cụ phát hiện sai khác sớm, nhưng không thể thay thế việc thống nhất những quy tắc chưa được ghi rõ.
+Providers can run contract tests in their pre-deployment pipeline; consumers can capture key expectations and run integration or consumer-driven contract tests. They catch discrepancies early, but cannot replace aligning on undocumented rules.
 
-## 9. Cách viết một hợp đồng đủ rõ để người khác dựa vào
+## 9. How to Write a Contract Clear Enough for Others to Rely On
 
-Khi chuẩn bị công bố một endpoint cho hệ thống khác, hãy diễn đạt bằng ngôn ngữ có thể kiểm tra:
+When preparing to publish an endpoint for another system, phrase commitments in testable language:
 
-1. **Định danh thao tác.** Công bố phương thức HTTP, URL, định dạng yêu cầu/phản hồi và điều kiện xác thực.
-2. **Định nghĩa dữ liệu.** Nêu từng trường bắt buộc, kiểu dữ liệu, miền giá trị, đơn vị đo, quy tắc làm tròn, ý nghĩa `null` và thời điểm dữ liệu có hiệu lực nếu liên quan.
-3. **Quy định điều kiện và kết quả.** Mô tả khi nào thao tác thành công, điều kiện từ chối, ý nghĩa mã HTTP/mã lỗi và những tác động lên trạng thái hệ thống.
-4. **Mô tả trường hợp khó.** Làm rõ yêu cầu đồng thời, retry, timeout, khóa chống trùng, chuyển trạng thái, tính nhất quán và độ tươi dữ liệu khi chúng có ảnh hưởng nghiệp vụ.
-5. **Công bố ranh giới vận hành.** Xác thực, phân quyền, giới hạn tải, phân trang, SLA/SLO nếu có thỏa thuận, tương thích và chính sách phiên bản.
-6. **Chứng minh bằng ví dụ và kiểm thử.** Có request/response thành công, lỗi, trường hợp biên và những kiểm thử hành vi để cả bên cung cấp lẫn bên gọi xác nhận cùng một cách hiểu.
+1. **Identify the operation.** Publish the HTTP method, URL, request/response format, and authentication requirements.
+2. **Define the data.** State each required field, data type, value domain, unit of measure, rounding rules, meaning of `null`, and data effective timestamp if relevant.
+3. **Specify conditions and outcomes.** Describe when the operation succeeds, rejection criteria, HTTP status/error code meanings, and effects on system state.
+4. **Describe hard cases.** Clarify concurrency, retries, timeouts, idempotency keys, state transitions, consistency, and data freshness when they affect business logic.
+5. **Publish operational boundaries.** Authentication, authorization, load limits, pagination, SLA/SLO if agreed, compatibility, and versioning policy.
+6. **Prove with examples and tests.** Include success, error, and edge-case requests/responses plus behavioral tests so both provider and caller confirm a shared understanding.
 
-Một cách kiểm tra câu chữ hữu ích là hỏi: *“Nếu thay hẳn database và ngôn ngữ lập trình phía máy chủ, bên tiêu thụ có thể dựa vào phát biểu này để tiếp tục hoạt động đúng không?”* Nếu có, đó nhiều khả năng là một cam kết quan sát được cần ghi trong hợp đồng. Nếu chỉ nói đến cách lưu bảng hay chia thread bên trong mà client không được bảo đảm, đó thường là chi tiết triển khai.
+A helpful wording check is to ask: *"If the server's database and programming language were completely replaced, could the consumer rely on this statement to keep working properly?"* If yes, it is likely an observable commitment that belongs in the contract. If it only mentions internal table layouts or thread pools not guaranteed to clients, it is usually an implementation detail.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Tình huống 1.** API vẫn trả `200` và trường `price` kiểu số, nhưng trước đây giá là VND còn bây giờ là USD. Đây là lỗi lớp nào? **Ngữ nghĩa**: kiểu dữ liệu và HTTP có thể vẫn đúng, nhưng đơn vị tiền tệ thay đổi làm sai cách sử dụng dữ liệu.
+**Scenario 1.** The API still returns `200` and a numeric `price` field, but previously the price was in VND and now it is in USD. Which layer is this bug in? **Semantics**: the data type and HTTP status may still be valid, yet changing the currency unit corrupts data usage.
 
-**Tình huống 2.** API bắt buộc thêm header mới mà client cũ không có. Đây là thay đổi gì? Chủ yếu là thay đổi **hợp đồng cú pháp/điều kiện gọi**, có thể gây phá vỡ tương thích vì yêu cầu cũ không còn được chấp nhận.
+**Scenario 2.** The API makes a new header mandatory that old clients omit. What kind of change is this? Primarily a **syntactic/invocation-condition contract** change, potentially breaking compatibility since old requests are no longer accepted.
 
-**Tình huống 3.** Hai request giữ cùng 3 sản phẩm, kho chỉ có 3, nhưng cả hai đều nhận `201`. Lỗi nào quan trọng nhất? **Hành vi**: hệ thống không giữ bất biến về tồn kho và xử lý đồng thời như cam kết.
+**Scenario 3.** Two requests each reserve 3 items when the warehouse only has 3, yet both receive `201`. What is the most critical defect? **Behavior**: the system fails to uphold its committed inventory invariant and concurrency handling.
 
-**Tình huống 4.** Client gửi `POST` rồi gặp timeout. Có thể kết luận yêu cầu không được thực thi và gửi lại vô điều kiện không? **Không.** Timeout chỉ cho biết client không nhận phản hồi đúng hạn. Phải xem hợp đồng idempotency hoặc cơ chế tra cứu trạng thái trước khi quyết định thử lại.
+**Scenario 4.** A client sends `POST` and hits a timeout. Can it conclude the request did not execute and resend unconditionally? **No.** A timeout only tells the client it did not receive a response in time. It must check the idempotency contract or state lookup mechanism before deciding to retry.
 
-**Tình huống 5.** API thêm trường response mới trong khi không thay đổi trường cũ. Có chắc tương thích ngược không? **Không chắc.** Cần biết hợp đồng cũ có cho phép trường mở rộng và các client có bỏ qua trường không biết hay không.
+**Scenario 5.** The API adds a new response field without changing old fields. Is it guaranteed backward-compatible? **Not necessarily.** You must know whether the old contract permitted extensible fields and whether clients ignore unknown fields.
 
-Một API thực sự có thể được sử dụng làm **hợp đồng giao tiếp giữa các hệ thống** khi bên gọi biết rõ **gửi gì** (cú pháp), **hiểu kết quả thế nào** (ngữ nghĩa) và **được quyền trông đợi điều gì theo trạng thái, thời gian và lỗi** (hành vi). Phần triển khai có thể thay đổi, nhưng những cam kết đã công bố phải được giữ hoặc được chuyển đổi có kiểm soát khi phát hành hợp đồng mới.
+An API can truly serve as a **communication contract between systems** when callers clearly know **what to send** (syntax), **how to interpret results** (semantics), and **what to expect across states, time, and errors** (behavior). Implementations may change, but published commitments must be upheld or transitioned in a controlled manner when releasing a new contract.

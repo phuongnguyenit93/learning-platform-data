@@ -1,38 +1,38 @@
-# Tạo job template với playbook và execution environment
+# Creating Job Templates with Playbooks and Execution Environments
 
-> **Chương:** AWX và Controller  
-> **Phạm vi module:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — làm chủ tự động hóa cấu hình hạ tầng bằng Ansible: inventory, kết nối, playbook, module, biến Jinja2, roles, collections, Ansible Vault, kiểm tra thay đổi và vận hành nhiều máy nhất quán.
+> **Chapter:** AWX and Controller  
+> **Module scope:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — mastering infrastructure configuration automation with Ansible: inventories, connectivity, playbooks, modules, Jinja2 variables, roles, collections, Ansible Vault, checking changes, and operating many machines consistently.
 
-## 1. Tình huống: biến playbook thành công việc có thể chạy và kiểm soát
+## 1. Scenario: turning a playbook into an executable, controlled job
 
-Một nhóm DevOps đã có repository chứa playbook cấu hình Linux và role triển khai ứng dụng. Trên laptop của tác giả, lệnh `ansible-playbook -i inventory ...` chạy thành công. Tuy nhiên, khi nhiều người cùng vận hành, nhóm cần trả lời các câu hỏi:
+A DevOps team already has a repository containing Linux configuration playbooks and an application deployment role. On the author's laptop, `ansible-playbook -i inventory ...` succeeds. However, when multiple people operate together, the team needs answers to these questions:
 
-- Ai được phép chạy playbook, trên những máy nào, bằng tài khoản nào?
-- Người chạy có chọn đúng phiên bản mã nguồn, collection và thư viện Python không?
-- Kết nối SSH/WinRM và mật khẩu Vault được cấp như thế nào mà không lộ vào Git?
-- Có thể chạy thử ở một host canary, xem log và xác nhận trước khi mở rộng không?
-- Có lưu được lịch sử công việc để điều tra lỗi hoặc thực hiện lại một lượt triển khai không?
+- Who is allowed to run playbooks, on which machines, using which accounts?
+- Is the operator using the right source code revision, collections, and Python libraries?
+- How are SSH/WinRM credentials and Vault passwords provided without leaking into Git?
+- Can we test on a canary host, review logs, and verify before expanding?
+- Is job history preserved to investigate failures or repeat a deployment?
 
-**AWX** là dự án điều phối Ansible với giao diện web và API; **Red Hat Ansible Automation Controller** là thành phần controller thương mại trong Ansible Automation Platform. Các phiên bản và nhãn UI có thể khác nhau, nhưng cùng áp dụng mô hình **Project → Inventory → Credentials + Execution Environment → Job Template → Job**.
+**AWX** is the Ansible orchestration project with a web UI and API; **Red Hat Ansible Automation Controller** is the commercial controller component in Ansible Automation Platform. Versions and UI labels may vary, yet both apply the model **Project → Inventory → Credentials + Execution Environment → Job Template → Job**.
 
-**Job Template** là bản khai báo *cách chạy một playbook*: sử dụng project nào, inventory nào, playbook nào, execution environment (EE) nào, credential nào và các tùy chọn thực thi ra sao. Mỗi lần bấm **Launch**, controller tạo ra một **Job** cụ thể với trạng thái, log, thời gian và kết quả riêng.
+A **Job Template** declares *how to run a playbook*: which project, which inventory, which playbook, which execution environment (EE), which credentials, and which runtime options. Every time someone clicks **Launch**, the controller creates a specific **Job** with its own status, logs, timestamps, and outcome.
 
-> **Điểm mấu chốt:** Job Template không phải bản thân playbook, cũng không phải container image. Nó **liên kết** mã automation với môi trường thực thi, danh sách máy và quyền truy cập để những người được ủy quyền chạy công việc một cách nhất quán.
+> **Key takeaway:** A Job Template is neither the playbook itself nor a container image. It **binds** automation code to an execution environment, host list, and access credentials so authorized users can run jobs consistently.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt Organization, Project, Inventory, Credential, Execution Environment, Job Template và Job.
-2. Chuẩn bị playbook trong source control và một EE image chứa dependency cần thiết.
-3. Tạo Job Template bằng giao diện AWX/Controller, chọn đúng Project, Inventory, Playbook và EE.
-4. Gắn Machine Credential, Vault Credential hoặc cloud credential theo đúng mục đích.
-5. Chạy thử read-only, dùng giới hạn host/canary và check mode cho task thay đổi.
-6. Đọc kết quả Job, xác định SCM revision, host được chọn, trạng thái `changed` và nguyên nhân lỗi.
-7. Quản lý RBAC, biến đầu vào, prompt-on-launch, logs và quyền tối thiểu.
-8. Hiểu cách quản lý Job Template theo kiểu khai báo qua collection `awx.awx` khi quy mô hệ thống tăng.
+1. Distinguish Organization, Project, Inventory, Credential, Execution Environment, Job Template, and Job.
+2. Prepare a playbook in source control and an EE image containing required dependencies.
+3. Create a Job Template in the AWX/Controller UI, selecting the right Project, Inventory, Playbook, and EE.
+4. Attach Machine Credentials, Vault Credentials, or cloud credentials for their exact intended roles.
+5. Run read-only tests, apply host/canary limits, and use check mode for state-changing tasks.
+6. Read Job results, identify the SCM revision, targeted hosts, `changed` states, and failure causes.
+7. Manage RBAC, input variables, prompt-on-launch, logs, and least privilege.
+8. Understand how to manage Job Templates declaratively via the `awx.awx` collection as scale grows.
 
-## 2. Hiểu đối tượng của AWX/Controller trước khi tạo Template
+## 2. Understanding AWX/Controller objects before creating a Template
 
 ~~~mermaid
 flowchart TD
@@ -43,42 +43,42 @@ flowchart TD
     PROJECT --> JT
     INVENTORY --> JT
     CREDS --> JT
-    JT -->|"Launch"| JOB["Job cụ thể\nTrạng thái + Job Events + logs"]
+    JT -->|"Launch"| JOB["Specific Job\nStatus + Job Events + logs"]
     JOB --> HOSTS["Managed nodes / cloud APIs"]
 ~~~
 
-| Đối tượng | Vai trò chính | Ví dụ |
+| Object | Primary role | Example |
 |---|---|---|
-| **Organization** | Phân tách phạm vi sở hữu và cấp quyền trong controller | `Platform Engineering` |
-| **Project** | Liên kết mã Ansible với repository SCM hoặc nguồn project khác được cho phép | `infra-config` từ Git |
-| **Inventory** | Tập hợp host, group, biến inventory hoặc dynamic inventory sources | `Linux Lab` |
-| **Credential** | Cấp danh tính/kênh xác thực cho SCM, host, Vault hoặc cloud | `Linux Lab SSH`, `Lab Vault` |
-| **Execution Environment (EE)** | Container image chứa Ansible, collections, Python SDK và tiện ích điều khiển | `platform-ee-linux:1.0` |
-| **Job Template** | Cấu hình tái sử dụng để gọi một playbook với các đối tượng trên | `Verify Linux - Lab` |
-| **Job** | Một lần thực thi cụ thể của Job Template | Job ID, trạng thái, output, thời gian |
-| **Schedule/Workflow** | Đặt lịch hoặc phối hợp nhiều công việc và điều kiện | Kiểm tra định kỳ, approval rồi deploy |
+| **Organization** | Partition ownership and access grants in the controller | `Platform Engineering` |
+| **Project** | Link Ansible code to an SCM repository or allowed project source | `infra-config` from Git |
+| **Inventory** | Collection of hosts, groups, inventory vars, or dynamic inventory sources | `Linux Lab` |
+| **Credential** | Provide identity/auth channel for SCM, hosts, Vault, or cloud | `Linux Lab SSH`, `Lab Vault` |
+| **Execution Environment (EE)** | Container image containing Ansible, collections, Python SDKs, and control utilities | `platform-ee-linux:1.0` |
+| **Job Template** | Reusable configuration invoking a playbook with the objects above | `Verify Linux - Lab` |
+| **Job** | One specific execution of a Job Template | Job ID, status, output, timestamps |
+| **Schedule / Workflow** | Schedule runs or coordinate multiple jobs and conditions | Periodic checks, approval then deploy |
 
-**Quan hệ một-nhiều:** Một Project có thể chứa nhiều playbook; một EE phục vụ nhiều Job Template; một Job Template có thể được Launch nhiều lần và tạo ra nhiều Job. Không cần nhân bản repository cho từng host.
+**One-to-many relationships:** One Project can hold many playbooks; one EE serves many Job Templates; one Job Template can be Launched many times to spawn many Jobs. You do not need to duplicate repositories for every host.
 
-### 2.1. Project khác với Inventory
+### 2.1. Project differs from Inventory
 
-**Project** trả lời: “Lấy mã playbook/role từ đâu?”. **Inventory** trả lời: “Chạy trên host nào?”. Trong AWX, Inventory có thể được nhập thủ công hoặc đồng bộ từ một nguồn động; không được giả định rằng mọi file inventory trong Git sẽ tự trở thành đối tượng Inventory của AWX.
+**Project** answers: "Where do playbooks/roles come from?". **Inventory** answers: "Which hosts do we run against?". In AWX, an Inventory can be entered manually or synced from a dynamic source; do not assume every inventory file in Git automatically becomes an AWX Inventory object.
 
-Ví dụ playbook khai báo `hosts: linux_lab` nhưng Inventory được chọn trong Job Template không có group `linux_lab`. Controller có thể báo “no hosts matched” dù Git Project và EE đều hợp lệ. Vì vậy cần kiểm tra cả **tên group trong playbook** và **các host thuộc inventory mà job thực sự sử dụng**.
+For instance, a playbook declares `hosts: linux_lab`, yet the Inventory selected on the Job Template lacks group `linux_lab`. Controller will report "no hosts matched" even though the Git Project and EE are valid. Therefore verify both **the group name in the playbook** and **the hosts present in the job's actual inventory**.
 
-### 2.2. Project, Job Template và Job khác nhau ở thời điểm nào?
+### 2.2. When do Project, Job Template, and Job differ?
 
-- **Project:** đại diện mã nguồn được đồng bộ từ SCM, có thể ghi lại trạng thái/lần đồng bộ và revision.
-- **Job Template:** lưu lựa chọn playbook, inventory, EE, credentials và cấu hình cho các lần chạy sau.
-- **Job:** là ảnh chụp cấu hình có hiệu lực của một lượt thực thi cụ thể và trạng thái thực hiện. Job có thể thành công hoặc thất bại mà không làm thay đổi định nghĩa Job Template.
+- **Project:** represents SCM-synced source code, tracking sync runs/statuses and revisions.
+- **Job Template:** stores the chosen playbook, inventory, EE, credentials, and settings for future runs.
+- **Job:** is the snapshot of the effective config and execution outcome of one specific run. A Job can succeed or fail without modifying the Job Template definition.
 
-Cần kiểm tra **SCM revision của Job**, không chỉ tên branch trong Project, khi muốn biết một job đã chạy từ mã nguồn nào.
+Always inspect **the Job's SCM revision**, not just the Project's branch name, to know which code a job actually executed.
 
-## 3. Ví dụ xuyên suốt: kiểm tra host Linux trước khi cấu hình
+## 3. End-to-end example: checking Linux hosts before configuring
 
-Giả sử nhóm muốn tạo Job Template **Verify Linux - Lab** để kiểm tra kết nối đến các máy Linux qua SSH, rồi tạo một template riêng cho tác vụ thay đổi cấu hình.
+Suppose the team wants to build Job Template **Verify Linux - Lab** to verify SSH connectivity to Linux hosts, and then build a separate template for configuration changes.
 
-Ví dụ repository:
+Example repository:
 
 ~~~text
 infra-config/
@@ -93,22 +93,22 @@ infra-config/
     └── requirements.yml
 ~~~
 
-Repository này được đồng bộ thành **Project `infra-config`** trong AWX. Hai playbook nằm tương đối so với thư mục gốc của Project: `playbooks/verify-linux.yml` và `playbooks/prepare-app-dir.yml`.
+This repository is synced as **Project `infra-config`** in AWX. The two playbooks sit relative to the Project root: `playbooks/verify-linux.yml` and `playbooks/prepare-app-dir.yml`.
 
-### 3.1. Playbook kiểm tra chỉ đọc
+### 3.1. Read-only verification playbook
 
 ~~~yaml
 # playbooks/verify-linux.yml
 ---
-- name: Kiểm tra máy Linux trong lab
+- name: Verify Linux hosts in lab
   hosts: linux_lab
   gather_facts: false
 
   tasks:
-    - name: Xác minh Ansible chạy được module trên host
+    - name: Verify Ansible can execute modules on host
       ansible.builtin.ping:
 
-    - name: Đọc danh tính đang thực thi task
+    - name: Read identity executing the task
       ansible.builtin.command:
         argv:
           - /usr/bin/id
@@ -116,29 +116,29 @@ Repository này được đồng bộ thành **Project `infra-config`** trong AW
       register: remote_user
       changed_when: false
 
-    - name: Hiển thị thông tin kiểm tra không nhạy cảm
+    - name: Display non-sensitive check information
       ansible.builtin.debug:
         msg:
           - "Inventory host: {{ inventory_hostname }}"
-          - "User thực thi: {{ remote_user.stdout }}"
+          - "Executing user: {{ remote_user.stdout }}"
 ~~~
 
-`ansible.builtin.ping` **không phải ICMP ping**; nó xác minh Ansible kết nối và có thể thực thi module trên máy Linux, thường cần Python phù hợp ở managed node. Task `id -un` là read-only nên đặt `changed_when: false`.
+`ansible.builtin.ping` **is not ICMP ping**; it verifies Ansible can connect and execute a module on the Linux host, usually requiring a compatible Python on the managed node. The `id -un` task is read-only, so `changed_when: false` is set.
 
-Bài thử này không cài gói, không ghi file và không khởi động service. Nó rất phù hợp cho **Job Template đầu tiên** vì phân biệt lỗi kết nối/credential với lỗi cấu hình ứng dụng.
+This test installs no packages, writes no files, and starts no services. It is ideal as a **first Job Template** because it isolates connectivity/credential errors from application config errors.
 
-### 3.2. Một playbook thay đổi cấu hình để dùng ở giai đoạn sau
+### 3.2. A configuration-changing playbook for a later stage
 
 ~~~yaml
 # playbooks/prepare-app-dir.yml
 ---
-- name: Tạo thư mục ứng dụng có kiểm soát
+- name: Create application directory with control
   hosts: linux_lab
   gather_facts: false
   become: true
 
   tasks:
-    - name: Bảo đảm thư mục ứng dụng tồn tại
+    - name: Ensure application directory exists
       ansible.builtin.file:
         path: /opt/demo-app
         state: directory
@@ -147,16 +147,16 @@ Bài thử này không cài gói, không ghi file và không khởi động serv
         mode: "0755"
 ~~~
 
-Đây là ví dụ task khai báo có tính idempotent: lần đầu có thể tạo thư mục; các lần sau với cùng trạng thái phải không cần tạo lại. Nó **có thay đổi máy đích**, do đó chỉ dùng sau khi đã xác minh nhóm host, quyền nâng đặc quyền và quy trình phê duyệt.
+This is an idempotent declarative task example: the first run may create the directory; subsequent runs in the same state should require no changes. It **modifies target machines**, so run it only after verifying the host group, privilege escalation, and approval process.
 
-**Không nhét hai playbook vào cùng một nút Launch.** Một Job Template chuẩn chọn **một playbook**. Nhóm có thể tạo một template riêng cho `prepare-app-dir.yml`, hoặc dùng Workflow Job Template để phối hợp nhiều template.
+**Do not cram two playbooks behind a single Launch button.** A standard Job Template selects **one playbook**. Create a separate template for `prepare-app-dir.yml`, or use a Workflow Job Template to coordinate multiple templates.
 
-### 3.3. Inventory tương ứng
+### 3.3. Corresponding Inventory
 
-Trong AWX, người quản trị tạo Inventory `Linux Lab` và group `linux_lab` có các host:
+In AWX, the administrator creates Inventory `Linux Lab` and group `linux_lab` with these hosts:
 
 ~~~yaml
-# Minh họa nội dung inventory tương đương
+# Illustrative equivalent inventory content
 all:
   children:
     linux_lab:
@@ -165,47 +165,47 @@ all:
         lab-web-02.example.net:
 ~~~
 
-Hostname là ví dụ. Nếu nhóm sử dụng dynamic inventory, phải đồng bộ inventory source và kiểm tra tập host được tạo ra. Không dùng Inventory production cho bài lab.
+Hostnames are illustrative. If using dynamic inventory, sync the inventory source first and inspect generated hosts. Never use a production Inventory for lab exercises.
 
-Tên group `linux_lab` trong Inventory phải khớp biểu thức `hosts: linux_lab` trong hai playbook. Khi người dùng chọn `Limit: lab-web-01.example.net`, job chỉ chạy trên giao của playbook host pattern, Inventory được chọn và Limit được áp dụng.
+Group `linux_lab` in the Inventory must match `hosts: linux_lab` in both playbooks. When a user selects `Limit: lab-web-01.example.net`, the job runs only on the intersection of the playbook host pattern, selected Inventory, and applied Limit.
 
-## 4. Chuẩn bị Execution Environment có thể tái lập
+## 4. Preparing a reproducible Execution Environment
 
-### 4.1. EE là gì trong một Job Template?
+### 4.1. What is an EE in a Job Template?
 
-EE là **container image dùng để chạy Ansible**. Nó thường gồm các thành phần:
+An EE is **the container image used to run Ansible**. It typically includes:
 
-- `ansible-core`/Ansible Runner tương thích với controller.
-- Collections được dùng bởi playbook và các plugin kết nối/inventory.
-- Python packages như `boto3`, `pywinrm` hoặc `jmespath` khi module cần.
-- OS packages và công cụ như SSH client, Git hoặc thư viện hệ thống phù hợp.
+- `ansible-core` / Ansible Runner compatible with the controller.
+- Collections required by playbooks and connection/inventory plugins.
+- Python packages like `boto3`, `pywinrm`, or `jmespath` when modules need them.
+- OS packages and tools such as an SSH client, Git, or system libraries.
 
-**EE không phải container chạy ứng dụng `demo-app`** trên máy đích. Controller dùng EE để điều phối các task. Một task Linux chạy từ xa vẫn cần điều kiện trên managed node, ví dụ Python interpreter và quyền truy cập filesystem.
+**The EE is not a container running `demo-app`** on target hosts. Controller uses the EE to orchestrate tasks. Remote Linux tasks still require managed-node prerequisites such as a Python interpreter and filesystem permissions.
 
-Nếu dùng cloud module `amazon.aws.ec2_instance_info` với `hosts: localhost`, AWS SDK thường cần có trong EE. Nếu dùng WinRM để quản lý Windows, `pywinrm` cần ở EE còn PowerShell/WinRM endpoint ở Windows host.
+When using cloud module `amazon.aws.ec2_instance_info` with `hosts: localhost`, the AWS SDK generally needs to be in the EE. When using WinRM to manage Windows, `pywinrm` belongs in the EE while the PowerShell/WinRM endpoint lives on the Windows host.
 
-### 4.2. Chọn image đã được kiểm thử
+### 4.2. Choosing a tested image
 
-Ví dụ đội Platform đã phát hành image:
+Suppose the Platform team published an image:
 
 ~~~text
 registry.example.net/automation/platform-linux-ee:1.0
 ~~~
 
-Đây chỉ là **tên image minh họa**, không phải registry có thể truy cập mặc định. Trong môi trường thật, ưu tiên image có nguồn đáng tin cậy, được quản trị, quét lỗ hổng và kiểm thử tương thích. Lý tưởng là lưu và sử dụng image theo **digest bất biến**:
+This is only an **illustrative image name**, not a publicly reachable registry. In real environments, prefer images from trusted, governed registries that undergo vulnerability scanning and compatibility testing. Ideally, store and reference images by **immutable digest**:
 
 ~~~text
 registry.example.net/automation/platform-linux-ee@sha256:<DIGEST_THAT_WAS_VERIFIED>
 ~~~
 
-Phần trong ngoặc nhọn là placeholder, **không phải digest hợp lệ để sao chép chạy**. Tag `:1.0` có thể bị ghi đè; digest xác định nội dung image đã phát hành. Chọn platform/architecture đúng với execution node sẽ chạy job.
+The bracketed part is a placeholder, **not a valid digest to copy and run**. Tag `:1.0` can be overwritten; a digest identifies the exact published image content. Match the platform/architecture to the execution nodes running the job.
 
-### 4.3. Khi tự xây EE bằng Ansible Builder
+### 4.3. Building a custom EE with Ansible Builder
 
-Một definition tham khảo theo schema Builder v3:
+Reference definition using Builder v3 schema:
 
 ~~~yaml
-# execution-environment.yml (nguồn xây EE, không phải Job Template)
+# execution-environment.yml (EE build source, not a Job Template)
 ---
 version: 3
 
@@ -218,11 +218,11 @@ dependencies:
   python:
     - jmespath
 
-# Các package/phiên bản ansible-core, runner, Python và OS
-# cần được khóa phù hợp bởi image nền hoặc definition của nhóm.
+# Versions of ansible-core, runner, Python, and OS packages
+# must be properly locked by the base image or team definition.
 ~~~
 
-Image nền nội bộ trong ví dụ phải tồn tại và chứa môi trường thích hợp; đoạn này không phải công thức production hoàn chỉnh. Nhóm cần khóa các phiên bản Ansible, Python, collection, SDK và base image, rồi xác minh bằng smoke test. Với bộ Builder v3, một cách xây image mẫu là:
+The internal base image in the example must exist and provide a compatible environment; this snippet is not a complete production recipe. Lock Ansible, Python, collection, SDK, and base image versions, then verify with smoke tests. With Builder v3, a sample build command is:
 
 ~~~bash
 ansible-builder build \
@@ -231,11 +231,11 @@ ansible-builder build \
   --container-runtime podman
 ~~~
 
-Sau khi kiểm tra image, nhóm được ủy quyền đẩy image lên registry và cấu hình controller dùng image đã phát hành. **Job Template không tự build EE** từ `execution-environment.yml` mỗi lần chạy.
+After testing the image, authorized personnel push it to the registry and configure the controller to use the published image. **Job Templates do not rebuild the EE** from `execution-environment.yml` on each run.
 
-### 4.4. Kiểm tra trước khi đăng ký EE
+### 4.4. Verifying before registering the EE
 
-Kiểm chứng tối thiểu trên môi trường có quyền chạy container:
+Minimal check on a host permitted to run containers:
 
 ~~~bash
 podman run --rm \
@@ -244,205 +244,205 @@ podman run --rm \
   -c 'ansible --version && ansible-galaxy collection list'
 ~~~
 
-Với image dùng cho AWS/Windows, có thể thêm kiểm tra import SDK và tài liệu module FQCN. Đừng cài thư viện thủ công vào container đang chạy rồi cho rằng đã sửa image: lần chạy sau tạo container mới sẽ mất thay đổi. Sửa **definition**, rebuild, kiểm thử và phát hành digest mới.
+For images targeting AWS/Windows, add import checks for SDKs and FQCN module documentation. Never install libraries manually inside a running container and assume the image is fixed: the next job creates a fresh container and loses the change. Edit the **definition**, rebuild, test, and publish a new digest.
 
-## 5. Chuẩn bị các đối tượng trong Controller theo thứ tự
+## 5. Preparing Controller objects in order
 
-Một thứ tự thực tế để tránh chọn thiếu dữ liệu khi tạo Job Template:
+A practical order to prevent missing references when creating a Job Template:
 
 ~~~mermaid
 flowchart TD
-    A["Organization và RBAC"] --> B["Execution Environment: image registry"]
-    B --> C["Credential lấy source code (nếu repo private)"]
+    A["Organization and RBAC"] --> B["Execution Environment: image registry"]
+    B --> C["Source control credential (if private repo)"]
     C --> D["Project: SCM + update"]
     D --> E["Inventory + groups + hosts"]
     E --> F["Machine/Vault/Cloud Credentials"]
-    F --> G["Job Template: chọn project/playbook/inventory/EE"]
-    G --> H["Launch read-only trên canary"]
-    H --> I["Review, mở rộng hoặc tạo template thay đổi riêng"]
+    F --> G["Job Template: choose project/playbook/inventory/EE"]
+    G --> H["Launch read-only on canary"]
+    H --> I["Review, expand, or create separate change template"]
 ~~~
 
-Trên giao diện AWX/Automation Controller, menu và cách trình bày có thể khác nhau theo phiên bản. Các nhóm chức năng phổ biến là **Resources / Projects / Inventories / Credentials / Templates / Execution Environments**. Khi thao tác, tìm chức năng tương ứng thay vì phụ thuộc tuyệt đối vào tên menu của một bản UI.
+In the AWX/Automation Controller UI, menus and layouts vary by version. Common sections are **Resources / Projects / Inventories / Credentials / Templates / Execution Environments**. Look for the corresponding function rather than relying strictly on one UI version's menu label.
 
-### 5.1. Organization và quyền của người tạo
+### 5.1. Organization and creator permissions
 
-Ví dụ có Organization `Platform Engineering`. Người quản trị cấp quyền quản lý Project, Inventory, Credentials, EE và Job Template cho nhóm tương ứng. Một người chỉ được phép **Launch** job không nhất thiết được phép sửa template, xem bí mật hoặc gắn credential mới.
+Suppose Organization `Platform Engineering` exists. The administrator grants rights to manage Projects, Inventories, Credentials, EEs, and Job Templates to appropriate groups. Someone permitted only to **Launch** jobs does not automatically have rights to edit templates, read secrets, or attach new credentials.
 
-Trước khi tạo Template, cần xác định:
+Before creating a Template, clarify:
 
-- Ai sở hữu Project và chịu trách nhiệm review mã playbook?
-- Ai quản lý Inventory và danh sách host được phép thay đổi?
-- Ai cấp/thu hồi Machine và Vault credentials?
-- Ai được chỉnh Job Template, ai chỉ được launch, ai được xem kết quả?
-- Những tài nguyên nào thuộc lab, staging, production?
+- Who owns the Project and reviews playbook code?
+- Who manages the Inventory and the list of modifiable hosts?
+- Who provisions/revokes Machine and Vault credentials?
+- Who can edit Job Templates, who can only launch, and who can view results?
+- Which resources belong to lab, staging, and production?
 
-Tách organization/team và role theo chức năng để tránh việc bất kỳ thành viên nào cũng có quyền sửa template production hoặc chạy job với credential rộng.
+Separate organizations/teams and roles by function so not every member can modify production templates or launch jobs with broad credentials.
 
-### 5.2. Đăng ký Execution Environment
+### 5.2. Registering an Execution Environment
 
-Trong phần quản lý **Execution Environments**, tạo một EE mới với thông tin:
+Under **Execution Environments**, create a new EE entry:
 
-| Thuộc tính | Giá trị minh họa |
+| Property | Illustrative value |
 |---|---|
 | **Name** | `platform-linux-ee-1.0` |
-| **Image** | `registry.example.net/automation/platform-linux-ee:1.0` hoặc digest đã xác minh |
-| **Organization** | `Platform Engineering` nếu controller hỗ trợ phạm vi này |
-| **Pull policy** | Theo chiến lược registry/cache đã được phê duyệt |
-| **Registry credential** | Credential chỉ để pull image private, nếu cần |
+| **Image** | `registry.example.net/automation/platform-linux-ee:1.0` or verified digest |
+| **Organization** | `Platform Engineering` if controller supports scoping |
+| **Pull policy** | Per approved registry/cache strategy |
+| **Registry credential** | Credential solely for pulling private images, if needed |
 
-**Registry credential khác Machine credential.** Credential dùng pull image cho execution node không tự cấp SSH vào host Linux. Nếu một node không thể pull image do TLS, DNS hoặc authentication, job có thể thất bại **trước khi playbook chạy**.
+**Registry credentials differ from Machine credentials.** A credential allowing execution nodes to pull container images does not grant SSH access to Linux hosts. If a node fails to pull the image due to TLS, DNS, or authentication, the job can fail **before the playbook starts**.
 
-Chọn EE trực tiếp trên Job Template khi nhóm cần thể hiện rõ dependency được sử dụng. Một số controller có thể kế thừa EE mặc định ở cấp tổ chức, Project hoặc cấu hình toàn cục; kế thừa làm tiện vận hành nhưng cần kiểm tra **EE hiệu lực của Job** để bảo đảm tái lập.
+Select the EE explicitly on the Job Template when the team wants dependencies clearly declared. Some controllers inherit a default EE at the organization, Project, or global level; inheritance is convenient, yet you must verify **the job's effective EE** to ensure reproducibility.
 
-### 5.3. Tạo Project từ repository Git
+### 5.3. Creating a Project from a Git repository
 
-Trong **Projects**, tạo:
+Under **Projects**, create:
 
 ~~~text
 Name:           infra-config
 Organization:   Platform Engineering
 Source Control: Git
 Source URL:     https://git.example.net/platform/infra-config.git
-SCM Credential: <chỉ khi repo cần xác thực>
-Branch/Tag:     <release hoặc nhánh được quản trị>
+SCM Credential: <only if repo requires auth>
+Branch/Tag:     <governed release or branch>
 ~~~
 
-Đây là các giá trị minh họa. Khi lưu, **Sync** Project và kiểm tra trạng thái cập nhật trước khi tạo Template. Controller cần đọc được playbook `playbooks/verify-linux.yml` tại revision đã đồng bộ.
+These are illustrative values. Upon saving, **Sync** the Project and verify update status before creating the Template. Controller must be able to read `playbooks/verify-linux.yml` at the synced revision.
 
-Một Project Sync bị lỗi có thể do repository URL sai, credential Git thiếu quyền, TLS CA không tin cậy, nhánh không tồn tại hoặc dependency không tải được. Không khắc phục bằng cách đặt SSH private key Git trực tiếp trong repository.
+A failed Project Sync may stem from a wrong repository URL, insufficient Git credential permissions, untrusted TLS CA, nonexistent branch, or failed dependency download. Never work around this by putting Git SSH private keys directly inside the repository.
 
-**Tính tái lập:** nếu Project luôn lấy đầu nhánh `main` ở mỗi lần Launch, các lần chạy cùng Job Template có thể dùng những commit khác nhau. Với môi trường quan trọng, dùng quy trình release/nhánh hoặc tag được bảo vệ, ghi rõ **SCM revision trong Job Details** và thiết lập chính sách cập nhật Project phù hợp.
+**Reproducibility:** if a Project always pulls the tip of `main` on every Launch, consecutive runs of the same Job Template can execute different commits. For critical environments, use a protected release/branch or tag workflow, record the **SCM revision in Job Details**, and configure appropriate Project update policies.
 
-### 5.4. Tạo Inventory và group host
+### 5.4. Creating an Inventory and host group
 
-Trong **Inventories**, tạo `Linux Lab` thuộc organization tương ứng. Tạo group `linux_lab` và hai host minh họa. Nếu dùng dynamic inventory source, Sync trước và kiểm tra các host thực tế.
+Under **Inventories**, create `Linux Lab` in the target organization. Create group `linux_lab` and the two illustrative hosts. If using a dynamic inventory source, Sync first and inspect actual hosts.
 
-Với playbook `hosts: linux_lab`, khi group rỗng hoặc không tồn tại, Job không có host để chạy. Điều này khác với SSH thất bại: ở lỗi không khớp host, playbook chưa thử kết nối tới bất kỳ managed node nào.
+For `hosts: linux_lab`, if the group is empty or missing, the Job has zero hosts to target. This differs from SSH failures: on a host-matching miss, the playbook never even attempts to reach any managed node.
 
-Tránh lưu `ansible_password` bản rõ trong biến inventory; đặt thông tin xác thực ở Credential. Các biến không nhạy cảm như `ansible_python_interpreter`, `app_env` hoặc cổng dịch vụ có thể đặt ở group/host vars khi cần và phải kiểm soát ưu tiên biến.
+Avoid storing plaintext `ansible_password` in inventory variables; place authentication data in Credentials. Non-sensitive variables like `ansible_python_interpreter`, `app_env`, or service ports can live in group/host vars when needed while respecting variable precedence.
 
-### 5.5. Tạo Machine Credential
+### 5.5. Creating a Machine Credential
 
-Trong **Credentials**, tạo credential loại **Machine** cho máy Linux lab:
+Under **Credentials**, create a **Machine** credential for lab Linux hosts:
 
 ~~~text
 Name:        Linux Lab SSH
 Type:        Machine
 Username:    automation
-SSH key:     <được nhập bằng cơ chế bí mật của controller>
-Privilege escalation: chỉ cấu hình nếu task thực sự cần
+SSH key:     <entered via controller secret field>
+Privilege escalation: configure only if tasks actually need it
 ~~~
 
-SSH private key, passphrase và become password nếu có được lưu trong hệ thống credential của controller; không đặt trong `verify-linux.yml` hay `group_vars` bản rõ.
+The SSH private key, passphrase, and optional become password are stored in the controller's credential store; never place them in `verify-linux.yml` or plaintext `group_vars`.
 
-Một số tác vụ đọc như `ansible.builtin.ping` không cần `become`. Playbook `prepare-app-dir.yml` dùng `become: true` sẽ cần tài khoản được ủy quyền nâng quyền và chính sách sudo phù hợp trên managed node.
+Read-only tasks like `ansible.builtin.ping` do not require `become`. Playbook `prepare-app-dir.yml` uses `become: true`, so it requires an authorized user with matching sudo privileges on managed nodes.
 
-### 5.6. Thêm Vault Credential hoặc cloud credential khi cần
+### 5.6. Adding Vault or cloud credentials when needed
 
-Nếu Project chứa file mã hóa bằng Ansible Vault, tạo **Vault Credential** theo Vault ID và password source phù hợp. Controller cấp mật khẩu để Ansible mở file Vault trong Job; mật khẩu Vault **khác với** mật khẩu SSH hoặc secret của ứng dụng chứa bên trong tệp Vault.
+If the Project contains Ansible Vault-encrypted files, create a **Vault Credential** matching the Vault ID and password source. Controller supplies the password so Ansible decrypts Vault files during the Job; the Vault password **differs from** the SSH password or application secrets inside the Vault file.
 
-Nếu playbook cần gọi AWS API, dùng cloud credential/workload identity theo mô hình controller hỗ trợ và giới hạn IAM role tương ứng. Không cấp credential Administrator cloud cho Job Template chỉ cần kiểm tra SSH.
+If the playbook calls AWS APIs, use a cloud credential/workload identity supported by the controller and scope down the IAM role. Never attach cloud Administrator credentials to a Job Template that only checks SSH.
 
-**Không phải mọi Job Template cần nhiều credential.** Bài thử `verify-linux.yml` chỉ cần Machine Credential, trừ khi inventory hoặc project có cơ chế đặc thù yêu cầu nguồn xác thực khác.
+**Not every Job Template needs multiple credentials.** The `verify-linux.yml` test needs only the Machine Credential, unless the inventory or project has special authentication requirements.
 
-## 6. Tạo Job Template trên giao diện AWX/Controller
+## 6. Creating the Job Template in the AWX/Controller UI
 
-Sau khi Project đã Sync, Inventory có host, EE truy cập được và Credential đã sẵn sàng, vào **Templates → Add → Job Template** (tên thao tác có thể thay đổi theo bản UI). Điền các trường theo mẫu:
+Once the Project has Synced, Inventory has hosts, EE is accessible, and Credentials are ready, go to **Templates → Add → Job Template** (exact action names depend on UI version). Fill in fields as follows:
 
-| Trường trong Job Template | Giá trị minh họa | Mục đích |
+| Job Template field | Illustrative value | Purpose |
 |---|---|---|
-| **Name** | `Verify Linux - Lab` | Tên công việc rõ môi trường và nhiệm vụ |
-| **Job Type** | `Run` | Thực thi playbook kiểm tra read-only |
-| **Organization** | `Platform Engineering` nếu hiện trường này | Phạm vi quản trị |
-| **Inventory** | `Linux Lab` | Danh sách host được phép chọn |
-| **Project** | `infra-config` | Nguồn playbook từ Git |
-| **Playbook** | `playbooks/verify-linux.yml` | Một playbook cụ thể trong Project |
-| **Execution Environment** | `platform-linux-ee-1.0` | Image Ansible đã kiểm thử |
-| **Credentials** | `Linux Lab SSH` | Xác thực tới máy Linux |
-| **Limit** | `lab-web-01.example.net` | Chạy trên một canary trước |
-| **Verbosity** | `0` hoặc `1` khi thử | Giảm output và nguy cơ log nhạy cảm |
-| **Job Tags/Skip Tags** | Để trống cho bài này | Chỉ lọc task khi playbook có tag rõ |
-| **Extra Variables** | Không cần cho `verify-linux.yml` | Chỉ thêm biến có hợp đồng rõ |
-| **Timeout/Forks** | Theo chính sách lab | Kiểm soát thời gian và mức song song |
+| **Name** | `Verify Linux - Lab` | Clear name stating environment and task |
+| **Job Type** | `Run` | Execute read-only verification playbook |
+| **Organization** | `Platform Engineering` if field shown | Administrative scope |
+| **Inventory** | `Linux Lab` | Eligible target host list |
+| **Project** | `infra-config` | Git playbook source |
+| **Playbook** | `playbooks/verify-linux.yml` | Specific playbook inside Project |
+| **Execution Environment** | `platform-linux-ee-1.0` | Tested Ansible image |
+| **Credentials** | `Linux Lab SSH` | Auth to Linux hosts |
+| **Limit** | `lab-web-01.example.net` | Run on one canary first |
+| **Verbosity** | `0` or `1` when testing | Limit output volume and sensitive log exposure |
+| **Job Tags / Skip Tags** | Leave blank here | Filter tasks only when playbooks define clear tags |
+| **Extra Variables** | Not needed for `verify-linux.yml` | Add only variables with an explicit contract |
+| **Timeout / Forks** | Per lab policy | Bound runtime and parallelism |
 
-Ở bản controller không có trường Organization trực tiếp trong form Job Template, quan hệ tổ chức có thể được suy từ Project/Inventory hoặc chính sách của hệ thống. Tên field và thứ tự form thay đổi theo phiên bản; nguyên tắc là **Job phải có đúng Project, Inventory, Playbook, EE và Credential cần thiết**.
+On controllers without a direct Organization field on the Job Template form, organization membership is inferred from the Project/Inventory or system policy. Field names and ordering vary by version; the principle is **the Job must bind the right Project, Inventory, Playbook, EE, and Credentials**.
 
-### 6.1. Một lần Launch thực sự dùng những gì?
+### 6.1. What does a single Launch actually target?
 
-Giả sử có ba lớp chọn host:
+Suppose three host selection layers exist:
 
 ~~~text
 Playbook hosts:        linux_lab
 Inventory Linux Lab:   lab-web-01, lab-web-02
 Template Limit:        lab-web-01
 
-Kết quả: chỉ lab-web-01 thuộc tập host được chạy.
+Result: only lab-web-01 is targeted for execution.
 ~~~
 
-`Limit` làm giảm host được chọn **trong phạm vi inventory và playbook**, không tự tạo quyền truy cập host hoặc cho phép tác vụ chạy ngoài inventory. Đối với production, đặt Limit cụ thể và quy trình phê duyệt trước khi mở rộng.
+`Limit` narrows selected hosts **within the inventory and playbook scope**; it does not grant host permissions or allow tasks to run outside the inventory. For production, set explicit Limits and require approval before expanding.
 
-### 6.2. Job Type: Run và Check
+### 6.2. Job Type: Run vs. Check
 
-- **Run:** gọi playbook thực sự; task có thể thay đổi hệ thống nếu module và quyền cho phép.
-- **Check:** yêu cầu Ansible mô phỏng thay đổi theo check mode. Các module không hỗ trợ đầy đủ check mode có thể bỏ qua hoặc cho kết quả không phản ánh hoàn toàn lúc chạy thật.
+- **Run:** executes the playbook normally; tasks can modify systems if modules and permissions allow.
+- **Check:** asks Ansible to simulate changes in check mode. Modules lacking full check-mode support may skip or yield results differing from a real run.
 
-Một Job Template có thể dùng `Job Type: Check` cho giai đoạn xem trước; sau khi review, nên có cơ chế vận hành rõ để chạy thật, chẳng hạn Template `Run` riêng hoặc thay đổi Job Type theo quy trình được phép.
+A Job Template can use `Job Type: Check` for a preview stage; after review, provide a clean operational path to run for real—such as a dedicated `Run` Template or changing Job Type via an authorized process.
 
-**Job Type Check không thay thế kiểm tra an toàn trên canary.** Có module cần kết nối, đọc dữ liệu từ host hoặc cloud API; log vẫn có thể chứa thông tin nhạy cảm. Nếu bật diff hoặc verbosity cao, cần xem xét nguồn secret và `no_log`.
+**Job Type Check does not replace safe canary testing.** Modules still connect and read data from hosts or cloud APIs; logs may still contain sensitive details. If enabling diff or high verbosity, audit secret sources and `no_log`.
 
-### 6.3. Prompt on Launch và Survey
+### 6.3. Prompt on Launch and Surveys
 
-Một số trường có thể được phép **Prompt on Launch**: Inventory, Credentials, Limit, Extra Variables, Tags hoặc Job Type tùy chức năng và phiên bản. Không nên bật tất cả vì nó làm thay đổi bản hợp đồng của Job Template ở mỗi lượt.
+Several fields can allow **Prompt on Launch**: Inventory, Credentials, Limit, Extra Variables, Tags, or Job Type depending on features and version. Avoid enabling all of them, as that changes the Job Template's contract on every run.
 
-Ví dụ khi nhóm muốn người vận hành chọn môi trường:
+For example, when allowing operators to pick an environment:
 
 ~~~yaml
-# Extra Variables minh họa cho playbook có hỗ trợ biến này
+# Illustrative Extra Variables for a playbook supporting them
 app_environment: staging
 app_release: "2026.12.01"
 ~~~
 
-Trong bài `verify-linux.yml`, các biến trên **chưa được sử dụng**. Không thêm biến chỉ để làm đẹp UI. Nếu dùng Survey, khai báo câu hỏi, kiểu dữ liệu, choices, required và mặc định phù hợp; validate lại trong playbook/role bằng `assert` khi có thể.
+In `verify-linux.yml`, those variables are **not yet used**. Never add variables purely to decorate the UI. When using a Survey, define questions, types, choices, required flags, and safe defaults; re-validate inside the playbook/role with `assert` whenever possible.
 
-**Bảo mật Prompt:** Extra Vars có độ ưu tiên cao trong Ansible và có thể ghi đè biến từ inventory/role. Hạn chế ai được cung cấp Extra Vars, không cho tùy ý đổi các biến nguy hiểm như đường dẫn xóa, endpoint production hoặc user quản trị. Cần xem xét vai trò/permission của người Launch và thiết kế hợp đồng đầu vào chặt chẽ.
+**Prompt security:** Extra Vars have very high precedence in Ansible and can override inventory/role variables. Restrict who can supply Extra Vars, and prevent arbitrary overrides of dangerous variables like deletion paths, production endpoints, or admin users. Review Launch user roles/permissions and design strict input contracts.
 
-### 6.4. Tags, forks và concurrency
+### 6.4. Tags, forks, and concurrency
 
-`Job Tags`/`Skip Tags` chỉ có ý nghĩa khi task/role được gắn tag có chủ đích. Nếu tất cả task không được gắn tag, nhập tag tùy tiện có thể làm Job chạy ít hoặc không chạy task mong đợi.
+`Job Tags`/`Skip Tags` are meaningful only when tasks/roles are intentionally tagged. Entering arbitrary tags on untagged playbooks can cause the Job to run fewer tasks or none at all.
 
-`Forks` kiểm soát số host Ansible xử lý song song; mức quá cao có thể gây áp lực SSH, API hoặc dịch vụ đích. Một số controller còn có tùy chọn concurrent jobs, instance groups hoặc job slicing; đây là các khía cạnh nâng cao, phải dựa trên khả năng execution node và giới hạn quyền/tài nguyên. Đừng tăng concurrency để khắc phục lỗi kết nối.
+`Forks` controls how many hosts Ansible processes in parallel; excessive values can strain SSH, APIs, or target services. Some controllers also support concurrent jobs, instance groups, or job slicing; these are advanced controls governed by execution node capacity and resource/permission limits. Never crank up concurrency to work around connection failures.
 
-## 7. Chạy thử Job Template theo từng vòng
+## 7. Testing the Job Template iteratively
 
-### 7.1. Vòng đầu: read-only trên canary
+### 7.1. First round: read-only on a canary
 
-Thực hiện:
+Steps:
 
-1. Kiểm tra Project Sync báo thành công, đúng Git source/branch/revision.
-2. Kiểm tra Inventory có group `linux_lab` và `lab-web-01.example.net`.
-3. Kiểm tra Machine Credential `Linux Lab SSH` thuộc lab.
-4. Kiểm tra Job Template chọn đúng EE và Playbook `verify-linux.yml`.
-5. Bấm **Launch** và nhập Limit/biến nếu được phép prompt, rồi xác nhận phạm vi.
-6. Mở Job mới trong danh sách Jobs để xem status và stdout/events.
+1. Verify Project Sync succeeded with the right Git source/branch/revision.
+2. Verify Inventory contains group `linux_lab` and `lab-web-01.example.net`.
+3. Verify Machine Credential `Linux Lab SSH` belongs to lab.
+4. Verify Job Template points to the right EE and Playbook `verify-linux.yml`.
+5. Click **Launch**, supply Limit/prompted variables if enabled, and confirm scope.
+6. Open the new Job in the Jobs list to inspect status and stdout/events.
 
-Kết quả mong đợi trên canary:
+Expected output on canary:
 
 ~~~text
-TASK [Xác minh Ansible chạy được module trên host] ******
+TASK [Verify Ansible can execute modules on host] *******
 ok: [lab-web-01.example.net]
 
-TASK [Đọc danh tính đang thực thi task] *****************
+TASK [Read identity executing the task] *****************
 ok: [lab-web-01.example.net]
 
 PLAY RECAP **********************************************
 lab-web-01.example.net : ok=3 changed=0 unreachable=0 failed=0
 ~~~
 
-Số `ok` thực tế có thể khác tùy phiên bản, callback và cách tính task. Điều cần xem là **host được chọn đúng, kết nối chạy được, task read-only không gây thay đổi và Job kết thúc thành công**.
+Exact `ok` counts vary by version, callback, and task counting. What matters is **the right host was targeted, connectivity worked, read-only tasks caused zero changes, and the Job finished successfully**.
 
-### 7.2. Vòng hai: xem trước playbook có thay đổi
+### 7.2. Second round: previewing a state-changing playbook
 
-Tạo Job Template thứ hai, ví dụ `Prepare App Directory - Lab`:
+Create a second Job Template, e.g., `Prepare App Directory - Lab`:
 
 ~~~text
 Project:                infra-config
@@ -454,71 +454,71 @@ Job Type:               Check
 Limit:                  lab-web-01.example.net
 ~~~
 
-Chạy trong **check mode** để xem liệu Ansible dự kiến tạo `/opt/demo-app` hay không. Nếu giao diện cho phép bật Diff và chính sách bảo mật đồng ý, kiểm tra output dự kiến; không bật Diff với dữ liệu có chứa mật khẩu, token hoặc khóa riêng.
+Run in **check mode** to see whether Ansible plans to create `/opt/demo-app`. If the UI allows enabling Diff and security policy permits, inspect the predicted diff; never enable Diff on data holding passwords, tokens, or private keys.
 
-Sau review, dùng template dành cho **Run** theo quy trình thay đổi được phê duyệt. Lần chạy thật đầu có thể báo `changed=1`. Chạy lại với cùng đầu vào, nếu không có drift, task `file` thường báo `ok` và không thay đổi nữa. Đây là kiểm tra idempotence ở phạm vi lab.
+After review, use the **Run** template per approved change workflow. The first real run may report `changed=1`. Running again with identical inputs, absent drift, should report `ok` on the `file` task with zero changes. This tests idempotence in the lab scope.
 
-### 7.3. Mở rộng ra host khác
+### 7.3. Expanding to additional hosts
 
-Chỉ sau khi canary đạt:
+Only after canary passes:
 
-- Kiểm tra host thứ hai có cùng điều kiện kết nối/OS.
-- Giữ đúng Project revision, EE image digest và credential.
-- Mở rộng Limit từng bước hoặc tạo Workflow/Template có `serial` trong playbook khi cần.
-- Theo dõi task failures và trạng thái ứng dụng, không chỉ recap.
-- Không chọn Inventory production chỉ vì job lab chạy thành công.
+- Verify the second host shares OS/connectivity prerequisites.
+- Keep the exact Project revision, EE image digest, and credentials.
+- Expand Limit step by step or use a Workflow/Template with playbook `serial` when needed.
+- Monitor task failures and application health, not just recap counts.
+- Never select the production Inventory merely because the lab job succeeded.
 
-Nếu playbook thay đổi dịch vụ, cần cơ chế health check và rollback/forward fix riêng. Job thành công không tự chứng minh hệ thống ứng dụng đáp ứng yêu cầu nghiệp vụ.
+If a playbook modifies services, include dedicated health checks and rollback/forward-fix plans. A successful Job does not prove the application satisfies business requirements.
 
-## 8. Cách đọc kết quả Job và truy vết một lượt chạy
+## 8. Reading Job results and tracing a run
 
-Một Job thường cung cấp các thông tin phục vụ kiểm toán:
+A Job typically provides these fields for auditing:
 
-| Thông tin | Câu hỏi cần trả lời |
+| Information | Question answered |
 |---|---|
-| **Status** | Pending, Waiting, Running, Successful, Failed, Canceled hay trạng thái tương ứng |
-| **Started/Finished** | Job chạy lúc nào, mất bao lâu? |
-| **Launched by** | Ai hoặc lịch/workflow nào khởi tạo? |
-| **Job Template** | Template nào được dùng? |
-| **Project / SCM Revision** | Commit nào chứa playbook đã chạy? |
-| **Inventory / Limit** | Nhóm máy nào và host nào thực sự được chọn? |
-| **Execution Environment** | Image nào, version/digest nào đang hiệu lực? |
-| **Credentials** | Loại credential nào được gắn, không hiển thị secret |
-| **Extra Variables** | Giá trị đầu vào nào được cung cấp (cẩn trọng với dữ liệu nhạy cảm)? |
-| **Job Events / stdout** | Task nào ok, changed, skipped, failed, unreachable và lý do? |
+| **Status** | Pending, Waiting, Running, Successful, Failed, Canceled, or equivalent state |
+| **Started / Finished** | When did the job run and how long did it take? |
+| **Launched by** | Which user, schedule, or workflow triggered it? |
+| **Job Template** | Which template was executed? |
+| **Project / SCM Revision** | Which commit supplied the executed playbook? |
+| **Inventory / Limit** | Which host group and which hosts were actually targeted? |
+| **Execution Environment** | Which image and version/digest took effect? |
+| **Credentials** | Which credential types were attached (without revealing secrets) |
+| **Extra Variables** | Which input values were passed (guard sensitive data)? |
+| **Job Events / stdout** | Which tasks were ok, changed, skipped, failed, unreachable, and why? |
 
-### 8.1. Các trạng thái thường gặp
+### 8.1. Common statuses
 
-- **Pending/Waiting:** job chưa được thực thi; có thể đang chờ execution capacity, dependency, hoặc điều kiện điều phối.
-- **Running:** Ansible đang thực hiện tác vụ.
-- **Successful:** quá trình kết thúc không có lỗi làm Job thất bại theo cấu hình hiện tại.
-- **Failed:** có task hoặc bước điều phối thất bại.
-- **Canceled:** bị người dùng hoặc cơ chế quản lý hủy.
+- **Pending / Waiting:** job has not started yet; may be waiting on execution capacity, dependencies, or orchestration gates.
+- **Running:** Ansible is executing tasks.
+- **Successful:** execution completed without errors causing Job failure under current settings.
+- **Failed:** a task or orchestration step failed.
+- **Canceled:** stopped by a user or management mechanism.
 
-Một Job có `Successful` nhưng không chạy task nào vì host pattern không khớp vẫn chưa đạt mục tiêu vận hành. Vì vậy kiểm tra **Host Summary** và các task thực sự thực thi, không chỉ nhìn màu trạng thái.
+A Job marked `Successful` after running zero tasks due to a host-pattern mismatch has not achieved the operational goal. Always inspect **Host Summary** and actually executed tasks, not just the green badge.
 
-### 8.2. Dữ liệu log nhạy cảm
+### 8.2. Sensitive log data
 
-Biến nhạy cảm có thể lộ qua `ansible.builtin.debug`, thông báo lỗi module, stdout command hoặc `--diff`. Với task xử lý secret, dùng `no_log: true` đúng nơi; đồng thời cấu hình quyền xem Job output, thời gian lưu log và bộ phận được truy cập.
+Sensitive variables can leak via `ansible.builtin.debug`, module error messages, command stdout, or `--diff`. On tasks handling secrets, set `no_log: true` appropriately; also restrict permissions to view Job output, log retention, and access scope.
 
-Không cho người dùng có quyền xem log toàn bộ production nếu họ không được phép tiếp cận dữ liệu nhạy cảm. `no_log` giảm thông tin hiện trong kết quả task, nhưng không thay thế quản lý an toàn cho nội dung pipeline, callback, file tạm, lịch sử và hệ thống thu thập log.
+Do not grant users read access to all production logs if they are unauthorized to see sensitive data. `no_log` reduces task result exposure, yet does not replace proper secret handling across pipeline contents, callbacks, temp files, history, and log aggregators.
 
-## 9. Tạo Job Template bằng mã khai báo với collection `awx.awx`
+## 9. Creating Job Templates declaratively with the `awx.awx` collection
 
-Khi tổ chức có nhiều template, cấu hình hoàn toàn bằng thao tác GUI dễ sinh khác biệt giữa môi trường. Collection `awx.awx` cung cấp module để quản lý đối tượng của AWX/Controller thông qua API, trong đó có module `awx.awx.job_template`.
+When an organization manages many templates, configuring everything manually in the GUI breeds environment drift. The `awx.awx` collection provides modules to manage AWX/Controller objects via API, including `awx.awx.job_template`.
 
-**Ví dụ cấu hình theo mã** (chạy từ môi trường quản trị có quyền thao tác controller, không phải một job vô danh tự cấp quyền):
+**Declarative code example** (run from an admin context authorized to manage the controller, not an anonymous self-elevating job):
 
 ~~~yaml
 # playbooks/manage-controller-template.yml
 ---
-- name: Đảm bảo Job Template lab tồn tại
+- name: Ensure lab Job Template exists
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Tạo hoặc cập nhật Template kiểm tra Linux
+    - name: Create or update Linux check Template
       awx.awx.job_template:
         name: "Verify Linux - Lab"
         organization: "Platform Engineering"
@@ -532,160 +532,159 @@ Khi tổ chức có nhiều template, cấu hình hoàn toàn bằng thao tác G
         state: present
 ~~~
 
-**Điều kiện:** collection `awx.awx` và Python client/dependency cần thiết phải có ở môi trường chạy playbook quản trị. Controller endpoint và API token/credential phải được cung cấp theo cơ chế cấu hình được collection hỗ trợ (chẳng hạn controller config/environment hoặc credential manager), **không hardcode token vào YAML**. Trước khi dùng, kiểm tra tham số `ansible-doc awx.awx.job_template` của đúng phiên bản collection.
+**Prerequisites:** the `awx.awx` collection and required Python client/dependencies must exist in the runtime executing the management playbook. The controller endpoint and API token/credential must be supplied via collection-supported mechanisms (such as controller config/environment variables or a credential manager); **never hardcode tokens in YAML**. Before use, inspect parameters via `ansible-doc awx.awx.job_template` for your exact collection version.
 
-Module này giúp đưa cấu hình Job Template vào quy trình code review và idempotence. Nhưng **nó không tự tạo** Project, Inventory, EE, Machine Credential nếu chưa tồn tại. Có thể khai báo các đối tượng phụ thuộc ở bước riêng, bảo đảm thứ tự và quyền tạo tài nguyên rõ ràng.
+This module brings Job Template config into code review and idempotence workflows. However, **it does not auto-create** the Project, Inventory, EE, or Machine Credential if they do not exist yet. Declare prerequisite objects in prior steps with clear ordering and creation permissions.
 
-### 9.1. Tránh tự chạy template quản trị bằng quyền quá rộng
+### 9.1. Avoid running self-management templates with overly broad rights
 
-Nếu dùng một Job Template để tự quản lý chính controller, phải kiểm soát:
+If using a Job Template to manage the controller itself, govern:
 
-- Danh tính API có quyền quản trị **chỉ những đối tượng cần thiết**.
-- Danh sách tổ chức/tên template mà code được phép sửa.
-- Người được phép thay đổi source code và Launch job.
-- Khả năng khóa/chỉnh credential và quyền chạy job production.
-- Thay đổi có kiểm thử, review, history và kế hoạch phục hồi.
+- An API identity permitted to administer **only the necessary objects**.
+- The list of organizations/template names the code may edit.
+- Who can modify source code and Launch the job.
+- Restrictions on locking/editing credentials and production job permissions.
+- Testing, review, history, and recovery plans for changes.
 
-Một tài khoản có quyền sửa Template production và gắn credential mạnh có thể gây tác động lớn. Phân quyền ở controller phải được xem là một phần của bảo mật hạ tầng, không chỉ là cài đặt UI.
+An account able to edit production Templates and attach powerful credentials carries huge blast radius. Controller access control must be treated as part of infrastructure security, not merely a UI setting.
 
-## 10. Security model: RBAC, credentials và giới hạn biến đầu vào
+## 10. Security model: RBAC, credentials, and input constraints
 
-**Job Template giúp tiêu chuẩn hóa lựa chọn, nhưng an toàn còn phụ thuộc các quyền xung quanh nó.**
+**Job Templates standardize choices, yet security still depends on surrounding permissions.**
 
-### 10.1. Phân chia trách nhiệm
+### 10.1. Separation of duties
 
-| Vai trò | Có thể làm | Không nên mặc nhiên được làm |
+| Role | Allowed to do | Should not do by default |
 |---|---|---|
-| **Platform admin** | Quản lý EE, registry, tổ chức và quyền | Không nhất thiết sử dụng credential production cho mọi job |
-| **Project maintainer** | Review/sync source automation theo chính sách | Không tự ý đổi inventory/credential production |
-| **Inventory owner** | Quản lý nhóm host và nguồn inventory | Không mặc nhiên sửa playbook |
-| **Credential owner** | Cấp/thu hồi credential đúng mục đích | Không đưa secret vào Git hoặc job output |
-| **Job operator** | Launch và theo dõi template được cấp quyền | Không tự đổi EE, Project, credential, Limit hoặc Extra Vars ngoài phạm vi cho phép |
-| **Auditor** | Xem lịch sử, trạng thái, dữ liệu được phép | Không được mặc nhiên xem plaintext secrets |
+| **Platform admin** | Manage EEs, registries, organizations, and permissions | Should not routinely use production credentials for every job |
+| **Project maintainer** | Review/sync automation source per policy | Should not arbitrarily alter production inventories/credentials |
+| **Inventory owner** | Manage host groups and inventory sources | Should not edit playbooks by default |
+| **Credential owner** | Provision/revoke credentials for intended scopes | Must not put secrets in Git or job output |
+| **Job operator** | Launch and monitor authorized templates | Must not swap EE, Project, credentials, Limit, or Extra Vars outside allowed scope |
+| **Auditor** | Inspect history, statuses, and permitted metadata | Must not view plaintext secrets by default |
 
-**Quyền Launch/Execute cần được giới hạn theo môi trường.** Tránh thiết kế một template chung có thể thay Inventory, Credential và Extra Vars tùy ý để người dùng chỉ có quyền vận hành lab chuyển sang production.
+**Launch/Execute permissions must be scoped per environment.** Avoid designing one generic template that allows swapping Inventory, Credentials, and Extra Vars freely so lab-only operators could switch targets to production.
 
-### 10.2. Bảo vệ bí mật đúng lớp
+### 10.2. Protecting secrets at the right layer
 
-| Bí mật/đầu vào | Nên nằm ở đâu? | Lưu ý |
+| Secret / input | Where should it live? | Note |
 |---|---|---|
-| Git private repository credential | SCM credential | Chỉ phục vụ Project Sync |
-| SSH key hoặc mật khẩu kết nối host | Machine Credential | Không lưu trong playbook |
-| Password mở file Ansible Vault | Vault Credential | Khác với mật khẩu trong Vault |
-| Token cloud | Cloud credential/workload identity | Giới hạn IAM/RBAC theo job |
-| Registry token | Registry credential | Chỉ để pull EE image |
-| Biến config thông thường | Inventory vars/Extra Vars có kiểm soát | Xác minh kiểu và giá trị |
-| Dữ liệu nhạy cảm của ứng dụng | Vault hoặc secret manager | Không đưa vào stdout/diff |
+| Git private repo credential | SCM credential | Used solely for Project Sync |
+| SSH key or host login password | Machine Credential | Never store in playbooks |
+| Password unlocking Ansible Vault | Vault Credential | Distinct from secrets stored inside Vault |
+| Cloud tokens | Cloud credential / workload identity | Scope IAM/RBAC per job |
+| Registry token | Registry credential | Only for pulling EE images |
+| Regular config variables | Inventory vars / controlled Extra Vars | Validate types and values |
+| Sensitive application data | Vault or secret manager | Keep out of stdout/diffs |
 
-Bật khảo sát `Survey` cho input của người vận hành khi cần, nhưng tránh dùng nó như kênh cấp secret không kiểm soát. Với tham số nhạy cảm hoặc nguy hiểm, nên có validation, allowlist, ràng buộc môi trường và review riêng.
+Enable `Survey` prompts for operator inputs when needed, but avoid treating it as an uncontrolled secret channel. For sensitive or risky parameters, enforce validation, allowlists, environment constraints, and dedicated reviews.
 
-### 10.3. Kiểm soát thay đổi nguồn và EE
+### 10.3. Controlling source and EE changes
 
-**Tái lập một Job cần ít nhất hai định danh:** SCM revision của Project và image digest của EE. Một branch Git hoặc image tag `latest` có thể thay đổi độc lập, khiến một Job Template chạy khác nhau theo thời gian.
+**Reproducing a Job requires at least two identifiers:** the Project's SCM revision and the EE's image digest. A Git branch or `:latest` image tag can shift independently, causing one Job Template to behave differently over time.
 
-Đối với production, thiết lập policy cho việc đổi revision, nâng version collection, cập nhật Python SDK và thay EE image. Sau khi thay đổi, chạy smoke test trên lab rồi canary production trước khi mở rộng.
+For production, establish policies for bumping revisions, upgrading collection versions, updating Python SDKs, and rotating EE images. After changes, run smoke tests in lab and then a production canary before expanding.
 
-## 11. Sự cố thường gặp khi tạo và chạy Job Template
+## 11. Common troubleshooting when creating and running Job Templates
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/xử lý |
+| Symptom | Possible cause | Check / resolution |
 |---|---|---|
-| Không thấy playbook trong dropdown | Project chưa Sync, YAML không phải playbook hợp lệ hoặc đường dẫn chưa đúng | Sync Project, xem repository revision và đường dẫn tương đối |
-| Project Sync thất bại | Git URL/branch sai, thiếu SCM credential hoặc lỗi mạng/TLS | Xem output của Project Update và quyền repository |
-| Không chọn được Inventory | Thiếu quyền hoặc Inventory ở phạm vi tổ chức khác | Kiểm tra Organization/RBAC và quyền trên đối tượng |
-| Job không chạy host nào | `hosts` không khớp group hoặc Limit quá hẹp | Xem Inventory host/group và Host Summary |
-| Job báo `UNREACHABLE` | SSH/WinRM credential, DNS, firewall, host key hoặc connection vars sai | Chạy read-only canary và xem lỗi kết nối |
-| Job thất bại trước khi bắt đầu playbook | EE image pull lỗi, execution capacity, registry hoặc runtime lỗi | Kiểm tra Job Details, execution node, registry credential và event đầu |
-| `couldn't resolve module/action` | Collection chưa có trong EE hoặc FQCN sai | Kiểm tra collection trong image Job thực sự dùng |
-| `ModuleNotFoundError` | Python package thiếu ở EE hoặc managed node | Xác định module chạy nơi nào, thêm dependency đúng chỗ |
-| `sudo/become password is required` | Task cần đặc quyền, credential không cấp đủ hoặc sudo policy hạn chế | Kiểm tra Machine Credential và quyền user trên host |
-| `Failed to decrypt` Vault | Thiếu Vault Credential, sai password/Vault ID | Đối chiếu file Vault, credential và nhãn |
-| Job có status Successful nhưng không có cấu hình mong đợi | Task bị skip, check mode, tag filter hoặc no hosts matched | Đọc Job Events, Job Type, tag/limit và Verify thực tế |
-| Check Job báo pass nhưng Run thất bại | Module không mô phỏng đầy đủ hoặc thiếu điều kiện runtime | Thử trên canary, kiểm tra tài liệu check mode và trạng thái host |
-| Job khác kết quả dù cùng Template | Project Sync revision, EE tag, inventory hoặc credentials thay đổi | So sánh SCM revision, EE digest và input từng Job |
-| Job chờ lâu ở trạng thái pending | Thiếu capacity, instance group/queue hoặc phụ thuộc chưa sẵn sàng | Kiểm tra trạng thái execution nodes và điều phối controller |
-| Output làm lộ nội dung cấu hình | Debug/diff/verbosity hoặc task không bảo vệ secret | Sửa task `no_log`, hạn chế log và quyền xem lịch sử |
+| Playbook missing from dropdown | Project not Synced, invalid YAML playbook, or wrong relative path | Sync Project, inspect repo revision and relative paths |
+| Project Sync fails | Bad Git URL/branch, missing SCM credential, or network/TLS issue | Check Project Update output and repository permissions |
+| Cannot select Inventory | Missing permissions or Inventory sits in another organization | Check Organization/RBAC and object grants |
+| Job targets zero hosts | `hosts` pattern mismatches group or Limit too narrow | Inspect Inventory hosts/groups and Host Summary |
+| Job fails with `UNREACHABLE` | Wrong SSH/WinRM credential, DNS, firewall, host key, or connection vars | Run read-only canary and inspect connection error |
+| Job fails before playbook starts | EE image pull failed, execution capacity, registry, or runtime error | Inspect Job Details, execution node, registry credential, and first events |
+| `couldn't resolve module/action` | Collection missing in EE or wrong FQCN | Check collections inside the EE image the Job actually used |
+| `ModuleNotFoundError` | Missing Python package in EE or on managed node | Identify where module executes; add dependency in the right place |
+| `sudo/become password is required` | Task requires elevation; credential lacks password or sudo policy blocks it | Check Machine Credential and user sudo rights on host |
+| `Failed to decrypt` Vault | Missing Vault Credential, wrong password/Vault ID | Cross-check Vault file, credential, and ID label |
+| Job Successful yet expected config missing | Tasks skipped, check mode, tag filter, or no hosts matched | Read Job Events, Job Type, tags/limit, and run real Verify |
+| Check Job passes yet Run fails | Module lacks full simulation or runtime prerequisites missing | Test on canary, inspect check-mode docs and host state |
+| Identical Template yields different Job results | Project Sync revision, EE tag, inventory, or credentials changed | Compare SCM revision, EE digest, and inputs of each Job |
+| Job stays pending for a long time | Insufficient capacity, instance group/queue, or unready dependencies | Check execution node status and controller orchestration |
+| Output leaks configuration contents | Debug/diff/verbosity or unprotected secret task | Fix task with `no_log`, limit logs and history view rights |
 
-### 11.1. Chẩn đoán theo luồng trước–trong–sau Job
+### 11.1. Pre–during–post Job diagnostic flow
 
 ~~~mermaid
 flowchart TD
-    A["Launch Job Template"] --> B{"Project có playbook đúng revision?"}
-    B -->|Không| P["Kiểm tra SCM Project Sync"]
-    B -->|Có| C{"EE image kéo và chạy được?"}
-    C -->|Không| E["Kiểm tra registry/EE/execution node"]
-    C -->|Có| D{"Inventory chọn được host?"}
-    D -->|Không| I["Kiểm tra group, hosts và Limit"]
-    D -->|Có| F{"Kết nối và xác thực thành công?"}
-    F -->|Không| K["SSH/WinRM, credentials, network"]
-    F -->|Có| G{"Playbook chạy đúng và Verify PASS?"}
-    G -->|Không| T["Module/vars/permission/check mode"]
-    G -->|Có| H["Ghi nhận revision, image và kết quả"]
+    A["Launch Job Template"] --> B{"Project has playbook at right revision?"}
+    B -->|No| P["Inspect SCM Project Sync"]
+    B -->|Yes| C{"EE image pulls and runs?"}
+    C -->|No| E["Inspect registry/EE/execution node"]
+    C -->|Yes| D{"Inventory resolves hosts?"}
+    D -->|No| I["Inspect groups, hosts, and Limit"]
+    D -->|Yes| F{"Connection and auth succeed?"}
+    F -->|No| K["SSH/WinRM, credentials, network"]
+    F -->|Yes| G{"Playbook runs cleanly and Verify PASS?"}
+    G -->|No| T["Module/vars/permissions/check mode"]
+    G -->|Yes| H["Record revision, image, and results"]
 ~~~
 
-Đi theo luồng này tránh sửa nhầm nơi: không tăng quyền SSH khi lỗi thật là image thiếu Python SDK; không thay EE khi lỗi là Inventory group sai.
+Following this flow prevents fixing the wrong layer: do not loosen SSH privileges when the image lacks a Python SDK; do not rebuild the EE when the Inventory group name is wrong.
 
-## 12. Checklist xác nhận trước khi triển khai
+## 12. Pre-deployment verification checklist
 
-### Checklist khi tạo Job Template
+### Checklist when creating a Job Template
 
-- [ ] Project đã Sync thành công và playbook tồn tại ở đường dẫn chọn.
-- [ ] Inventory có đúng group `linux_lab` và host lab, không chọn nhầm production.
-- [ ] EE image có Ansible, collections, SDK phù hợp và truy cập được từ execution node.
-- [ ] Machine Credential cấp đúng user/quyền cho các host lab.
-- [ ] Vault/SCM/registry/cloud credentials được phân biệt, không có secret trong Git.
-- [ ] Job Template chọn đúng Project, Playbook, Inventory, EE và Job Type.
-- [ ] Limit mặc định chỉ một canary cho lượt thử đầu tiên.
-- [ ] Prompt on Launch/Survey chỉ cho phép những trường thật sự cần và đã được validate.
-- [ ] RBAC giới hạn người sửa template, người Launch và người xem output.
-- [ ] Có người chịu trách nhiệm xem Job Events và xác minh trạng thái sau chạy.
+- [ ] Project Synced cleanly and playbook exists at the selected path.
+- [ ] Inventory contains the right `linux_lab` group and lab hosts, not production by mistake.
+- [ ] EE image contains matching Ansible, collections, and SDKs and is pullable from execution nodes.
+- [ ] Machine Credential provides the right user/privileges for lab hosts.
+- [ ] Vault/SCM/registry/cloud credentials are separated, with zero secrets in Git.
+- [ ] Job Template selects the right Project, Playbook, Inventory, EE, and Job Type.
+- [ ] Default Limit targets only a single canary for the first test run.
+- [ ] Prompt on Launch/Surveys expose only truly required fields and validate inputs.
+- [ ] RBAC restricts who edits templates, who Launches, and who views output.
+- [ ] Someone is assigned to review Job Events and verify post-run state.
 
-### Checklist khi một Job vừa hoàn tất
+### Checklist when a Job finishes
 
-- [ ] Status thành công và các host mong đợi **thực sự có task chạy**.
-- [ ] Không có unexpected `failed`, `unreachable`, `skipped` hoặc `changed`.
-- [ ] SCM revision, EE image và cấu hình input được ghi nhận để tái lập.
-- [ ] Không lộ mật khẩu hoặc token trong stdout/Job Events.
-- [ ] Với playbook thay đổi, có bằng chứng verify trạng thái máy hoặc ứng dụng.
-- [ ] Nếu chạy canary, có quyết định rõ ràng trước khi mở rộng host.
-- [ ] Nếu có lỗi, đã phân loại đúng lớp Project/EE/Inventory/Connection/Task.
+- [ ] Status succeeded and expected hosts **actually executed tasks**.
+- [ ] No unexpected `failed`, `unreachable`, `skipped`, or `changed` counts.
+- [ ] SCM revision, EE image, and input settings recorded for reproducibility.
+- [ ] No passwords or tokens leaked in stdout/Job Events.
+- [ ] For state-changing playbooks, verified host or application state with evidence.
+- [ ] For canary runs, made an explicit decision before expanding to more hosts.
+- [ ] On errors, categorized cleanly across Project/EE/Inventory/Connection/Task layers.
 
-## 13. Bài tập thực hành: tạo template từ đầu đến khi chạy thành công
+## 13. Hands-on exercise: creating a template from scratch to successful run
 
-**Bối cảnh:** Nhóm Platform có hai host Linux lab trong group `linux_lab`. Repository `infra-config` chứa `playbooks/verify-linux.yml` và `playbooks/prepare-app-dir.yml`. Controller có một EE image đã được Platform kiểm thử và một Machine Credential chỉ truy cập hai host lab.
+**Context:** The Platform team has two Linux lab hosts in group `linux_lab`. Repository `infra-config` holds `playbooks/verify-linux.yml` and `playbooks/prepare-app-dir.yml`. Controller has a Platform-tested EE image and a Machine Credential scoped solely to those two lab hosts.
 
-**Yêu cầu thực hành:**
+**Practice tasks:**
 
-1. Vẽ sơ đồ các đối tượng Project, Inventory, Machine Credential, EE, Job Template và Job, chỉ ra mối liên hệ của chúng.
-2. Tạo Project `infra-config` từ repository Git và xác nhận đúng playbook được đồng bộ.
-3. Tạo Inventory `Linux Lab`, group `linux_lab` và hai host lab, xác nhận playbook chọn được host.
-4. Đăng ký EE `platform-linux-ee-1.0`, kiểm tra registry credential khi image không public và mô tả lý do cần ghi digest.
-5. Tạo Machine Credential `Linux Lab SSH` cho user `automation`; không đưa SSH key vào repository.
-6. Tạo Job Template `Verify Linux - Lab` với `Job Type: Run`, playbook `verify-linux.yml` và Limit một host.
-7. Launch job, tìm trong Job Details các mục status, SCM revision, Inventory, EE và stdout; xác nhận `changed=0`.
-8. Cố tình dùng group `does_not_exist` trong một bản playbook thử riêng và mô tả kết quả “no hosts matched”. Giải thích vì sao không nên quy lỗi đó cho SSH.
-9. Tạo Template thứ hai `Prepare App Directory - Lab` với `Job Type: Check` và Limit canary; giải thích giới hạn của check mode trước khi Run.
-10. Thiết kế một Survey chỉ cho chọn môi trường `lab`/`staging` bằng allowlist; nêu cách tránh để biến Extra Vars tự ý chọn production.
-11. Nêu các yêu cầu RBAC nếu nhóm Helpdesk chỉ được Launch Template kiểm tra nhưng không được sửa Inventory hoặc xem secrets.
-12. Viết playbook dùng `awx.awx.job_template` để bảo đảm Template thử nghiệm tồn tại; mô tả cách cấp API credential mà không commit token.
-13. Giả sử job chạy thành công tuần trước nhưng hôm nay thiếu module: nêu cách kiểm tra Project revision, EE digest, collection và Python dependencies.
+1. Diagram the objects Project, Inventory, Machine Credential, EE, Job Template, and Job, showing how they link together.
+2. Create Project `infra-config` from the Git repository and verify playbooks synced accurately.
+3. Create Inventory `Linux Lab`, group `linux_lab`, and two lab hosts; verify the playbook targets them.
+4. Register EE `platform-linux-ee-1.0`, inspect registry credential requirements for private images, and explain why digests should be recorded.
+5. Create Machine Credential `Linux Lab SSH` for user `automation`; do not place the SSH key in the repository.
+6. Create Job Template `Verify Linux - Lab` with `Job Type: Run`, playbook `verify-linux.yml`, and Limit set to one host.
+7. Launch the job, locate status, SCM revision, Inventory, EE, and stdout in Job Details; confirm `changed=0`.
+8. Intentionally target group `does_not_exist` in a separate test playbook and observe the "no hosts matched" output. Explain why you should not blame SSH.
+9. Create a second Template `Prepare App Directory - Lab` with `Job Type: Check` and canary Limit; explain check-mode limits before switching to Run.
+10. Design a Survey permitting only `lab`/`staging` via an allowlist; explain how to prevent Extra Vars from arbitrarily choosing production.
+11. List RBAC requirements if a Helpdesk group may Launch the verification Template yet cannot edit Inventory or view secrets.
+12. Write a playbook using `awx.awx.job_template` to ensure the test Template exists; describe how to pass API credentials without committing tokens.
+13. Suppose a job passed last week yet fails today with a missing module: outline how to check Project revision, EE digest, collections, and Python dependencies.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Job Template khác Job ở điểm nào?
-- Tại sao một Project Sync thành công chưa bảo đảm playbook sẽ kết nối được managed node?
-- Điều gì xảy ra nếu `hosts: linux_lab` không tồn tại trong Inventory được chọn?
-- Vì sao credential pull image không thay thế Machine Credential?
-- EE có tự cung cấp mật khẩu Vault hoặc SSH key cho job không?
-- Vì sao `Job Type: Check` không thể thay thế hoàn toàn canary?
-- Điều gì khác nhau giữa giới hạn host bằng `Limit` và giới hạn quyền tài khoản SSH/IAM?
-- Khi một Job báo Successful, cần đọc thêm thông tin gì để chứng minh mục tiêu đã hoàn thành?
-- Vì sao SCM revision và EE digest quan trọng cho một lượt triển khai có thể tái lập?
+- How does a Job Template differ from a Job?
+- Why does a successful Project Sync not guarantee the playbook will connect to managed nodes?
+- What happens if `hosts: linux_lab` does not exist in the selected Inventory?
+- Why does an image-pull registry credential not substitute for a Machine Credential?
+- Does an EE automatically supply Vault passwords or SSH keys to a job?
+- Why can `Job Type: Check` not completely replace canary testing?
+- What differs between narrowing hosts with `Limit` and restricting SSH/IAM account permissions?
+- When a Job reports Successful, what additional details must you read to confirm the objective was met?
+- Why are SCM revision and EE digest important for a reproducible deployment?
 
-**Tiêu chí đạt:** Người học tạo được Job Template với đối tượng liên kết đúng, chạy thành công `verify-linux.yml` trên một host lab, đọc được log và cấu hình thực thi, phân biệt các lớp lỗi, và biết tách read-only validation khỏi task thay đổi trạng thái.
+**Pass criteria:** The learner creates a Job Template with properly linked objects, runs `verify-linux.yml` successfully on a lab host, reads execution logs and configuration details, isolates error layers, and separates read-only verification from state-changing tasks.
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Job Template là giao diện vận hành của playbook trong AWX/Controller.** Nó buộc người tạo xác định rõ nguồn mã (Project), danh sách máy (Inventory), cách xác thực (Credentials), công cụ chạy (Execution Environment) và chính sách thực thi. Một lần Launch tạo Job có log và lịch sử để theo dõi, không sửa trực tiếp nội dung playbook trong Git.
+**A Job Template is the operational interface for a playbook in AWX/Controller.** It forces creators to explicitly bind the code source (Project), target machines (Inventory), authentication (Credentials), execution runtime (Execution Environment), and run policy. Each Launch creates a Job with traceable logs and history without directly modifying Git playbook content.
 
-Muốn dùng Job Template nhất quán trên nhiều máy, hãy bắt đầu từ **read-only trên canary**, kiểm tra SCM revision và EE image digest, quản lý credentials theo quyền tối thiểu và chỉ mở rộng sau khi đọc Job Events/Verify. Kết hợp RBAC, Vault, roles, collections, dynamic inventory và check mode đúng cách giúp Ansible automation chuyển từ lệnh chạy thủ công thành quy trình vận hành có thể tái lập, kiểm soát và kiểm toán.
-
+To use Job Templates consistently across many machines, start **read-only on a canary**, verify SCM revisions and EE image digests, enforce least-privilege credentials, and expand only after inspecting Job Events/Verification checks. Combining RBAC, Vault, roles, collections, dynamic inventory, and check mode properly turns Ansible automation from ad-hoc CLI commands into a reproducible, controlled, and auditable operational workflow.

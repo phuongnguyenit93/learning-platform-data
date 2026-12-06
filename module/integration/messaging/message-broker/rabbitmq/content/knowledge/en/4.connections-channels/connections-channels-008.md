@@ -1,82 +1,82 @@
-# Xử lý thông báo đóng kết nối, đóng channel và consumer bị hủy
+# Handling Connection Close, Channel Close, and Consumer Cancellation Notifications
 
-> **Chương:** Kết nối và channel  
-> **Chủ đề:** Xử lý thông báo đóng kết nối, đóng channel và consumer bị hủy  
-> **Phạm vi module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, kết nối qua Java/Spring AMQP, định tuyến exchange–queue–binding, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue và vận hành hệ thống.
+> **Chapter:** Connections and Channels  
+> **Topic:** Handling connection close, channel close, and consumer cancellation notifications  
+> **Module Scope:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — building asynchronous messaging systems with RabbitMQ, connecting via Java/Spring AMQP, exchange–queue–binding routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, and system operations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **connection shutdown**, **channel shutdown** và **consumer cancellation** trong AMQP 0-9-1/RabbitMQ; biết phạm vi ảnh hưởng và hậu quả của từng sự kiện.
-2. Đăng ký callback đúng chỗ với RabbitMQ Java Client: `ShutdownListener`, `Consumer.handleCancel(...)`, `Consumer.handleCancelOk(...)` và `Consumer.handleShutdownSignal(...)`.
-3. Đọc `ShutdownSignalException` để phân biệt đóng chủ động, lỗi giao thức và lỗi kết nối; không xử lý nhầm một lần broker hủy consumer thành lỗi toàn bộ connection.
-4. Xây dựng hướng phục hồi có kiểm soát: tạo channel mới khi channel bị đóng do lỗi; để thư viện khôi phục connection khi lỗi mạng; khởi tạo lại consumer khi queue được khôi phục và subscription thực sự đã bị hủy.
-5. Quan sát tín hiệu trên Management UI, log, CLI; đánh giá rủi ro message chưa ACK, publisher confirm chưa có kết quả và thao tác nghiệp vụ bị lặp.
-6. Nhận biết cách Spring AMQP quản lý lifecycle thông qua connection factory, listener container và sự kiện liên quan.
+1. Distinguish **connection shutdown**, **channel shutdown**, and **consumer cancellation** in AMQP 0-9-1/RabbitMQ; understand the impact scope and consequences of each event.
+2. Register callbacks in the right places with the RabbitMQ Java Client: `ShutdownListener`, `Consumer.handleCancel(...)`, `Consumer.handleCancelOk(...)`, and `Consumer.handleShutdownSignal(...)`.
+3. Inspect `ShutdownSignalException` to distinguish intentional closes, protocol errors, and connection failures; avoid mistaking a broker-canceled consumer for a full connection failure.
+4. Build controlled recovery flows: create a new channel when a channel closes due to an error; let the library recover connections on network failures; reinitialize consumers when queues are restored and subscriptions were actually canceled.
+5. Observe signals in the Management UI, logs, and CLI; assess risks of unacked messages, unresolved publisher confirms, and duplicate business operations.
+6. Recognize how Spring AMQP manages lifecycle through connection factories, listener containers, and related events.
 
-## 1. Vì sao cần xử lý những thông báo này?
+## 1. Why Handle These Notifications?
 
-Một hệ thống nhắn tin bất đồng bộ không chỉ cần publisher gửi và consumer nhận message thành công lúc khởi động. Trong thực tế, broker có thể ngắt kết nối do mất mạng, administrator có thể đóng connection, một channel có thể bị đóng vì thao tác AMQP không hợp lệ, hoặc consumer có thể bị broker hủy khi queue bị xóa.
+An asynchronous messaging system does not only need publishers to send and consumers to receive messages at startup. In practice, the broker can drop a connection due to network loss, an administrator can close a connection, a channel can close due to an invalid AMQP operation, or a consumer can be canceled by the broker when its queue is deleted.
 
-Nếu ứng dụng chỉ log lỗi rồi tiếp tục dùng đối tượng cũ:
+If an application merely logs the error and continues using the stale object:
 
-- Publisher có thể thất bại ở các lần `basicPublish` tiếp theo; các publish chưa được confirm có kết quả **chưa biết**.
-- Consumer có thể ngừng nhận message dù ứng dụng vẫn đang chạy.
-- Message đã delivery nhưng chưa ACK có thể được đưa lại queue và **giao lại**.
-- Một vòng reconnect/re-subscribe không có giới hạn có thể gây quá tải, tạo hàng nghìn channel hoặc log liên tục.
-- Việc vội vàng ACK hoặc phát lại không kiểm soát có thể dẫn đến mất message hay xử lý trùng nghiệp vụ.
+- Publishers may fail on subsequent `basicPublish` calls; unconfirmed publishes remain in an **unknown** outcome state.
+- Consumers may silently stop receiving messages while the application remains running.
+- Messages already delivered but unacked may be returned to the queue and **redelivered**.
+- An unbounded reconnect/re-subscribe loop can cause overload, spawn thousands of channels, or flood logs.
+- Rushing to ACK or replaying uncontrollably can cause message loss or duplicate business execution.
 
-Cần xác định **đúng đối tượng đã đóng/hủy**, **ai khởi xướng**, **lý do**, và **trách nhiệm phục hồi** của tầng client/framework trước khi hành động.
+You must identify **the exact entity that closed or was canceled**, **who initiated it**, **the reason**, and **which client/framework layer owns recovery** before taking action.
 
-## 2. Connection, channel và consumer: ba phạm vi sự cố
+## 2. Connection, Channel, and Consumer: Three Incident Scopes
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng Java"] --> C["Connection: một kết nối TCP/TLS"]
+    A["Java Application"] --> C["Connection: one TCP/TLS connection"]
     C --> CH1["Channel #1\nPublisher"]
     C --> CH2["Channel #2\nConsumer A"]
     C --> CH3["Channel #3\nConsumer B"]
     CH1 --> X["Exchange"]
     CH2 --> Q1[("Queue A")]
     CH3 --> Q2[("Queue B")]
-    N1["Connection đóng"] -.->|"Ảnh hưởng mọi channel trên connection"| C
-    N2["Channel #2 đóng"] -.->|"Chỉ channel #2 và consumer trên đó"| CH2
-    N3["Consumer A bị hủy"] -.->|"Subscription ngừng; channel có thể vẫn mở"| Q1
+    N1["Connection closed"] -.->|"Affects every channel on the connection"| C
+    N2["Channel #2 closed"] -.->|"Only channel #2 and its consumers"| CH2
+    N3["Consumer A canceled"] -.->|"Subscription stops; channel may remain open"| Q1
 ```
 
-| Sự kiện | Phạm vi | Tín hiệu phía Java | Kết quả thường gặp |
+| Event | Scope | Java-Side Signal | Typical Outcome |
 |---|---|---|---|
-| **Connection bị đóng** | Connection và **mọi channel** nằm trên đó | `Connection.addShutdownListener`; các channel/consumer liên quan cũng nhận shutdown | Mất đường truyền, các delivery chưa ACK có thể được requeue; kết nối cần được thiết lập/phục hồi. |
-| **Một channel bị đóng** | Channel và các consumer trên **channel đó** | `Channel.addShutdownListener`; `Consumer.handleShutdownSignal` | Connection còn sống, các channel khác có thể tiếp tục hoạt động; channel đã đóng không thể tái sử dụng. |
-| **Một consumer bị server hủy** | Một subscription, thường gắn với một queue | `Consumer.handleCancel` | **Channel có thể vẫn mở**; consumer bị hủy không tự nhận message nữa. |
-| **Ứng dụng yêu cầu hủy consumer** | Subscription được xác định bằng consumer tag | `basicCancel(consumerTag)` → `Consumer.handleCancelOk` | Hủy có chủ đích; không nên tự động đăng ký lại khi đây là thao tác dừng bình thường. |
+| **Connection closed** | Connection and **all channels** on it | `Connection.addShutdownListener`; associated channels/consumers also receive shutdown | Transport lost; unacked deliveries may requeue; connection must be re-established/recovered. |
+| **Single channel closed** | Channel and consumers on **that channel** | `Channel.addShutdownListener`; `Consumer.handleShutdownSignal` | Connection remains alive; other channels can keep working; closed channel cannot be reused. |
+| **Consumer canceled by server** | One subscription, usually tied to a queue | `Consumer.handleCancel` | **Channel may remain open**; canceled consumer no longer automatically receives messages. |
+| **Application requests consumer cancel** | Subscription identified by consumer tag | `basicCancel(consumerTag)` → `Consumer.handleCancelOk` | Intentional cancellation; do not automatically re-subscribe during a normal stop. |
 
-**Phân biệt:** trong tài liệu và log, “shutdown” thường chỉ connection/channel đóng; “cancel” thường là **hủy đăng ký consumer**. Hai sự kiện có thể xảy ra gần nhau nhưng không đồng nghĩa. Một connection bị đóng có thể kéo theo nhiều channel shutdown; một channel lỗi kéo theo consumer shutdown; broker hủy một consumer đơn lẻ **không nhất thiết** đóng channel.
+**Distinction:** in documentation and logs, "shutdown" generally refers to connection/channel closure; "cancel" refers to **canceling a consumer subscription**. Both events may occur close together but are not synonymous. A closed connection triggers multiple channel shutdowns; a failed channel triggers consumer shutdowns; the broker canceling a single consumer **does not necessarily** close the channel.
 
-### 2.1 Ai có thể khởi xướng?
+### 2.1 Who Can Initiate It?
 
-- **Ứng dụng:** gọi `connection.close()`, `channel.close()` hoặc `basicCancel(consumerTag)` khi dừng dịch vụ, tái cấu hình hoặc bảo trì.
-- **Broker:** gửi `connection.close`/`channel.close` với reply code phù hợp khi phát hiện lỗi, quá giới hạn hoặc có thao tác quản trị.
-- **Hệ thống mạng/tiến trình:** TCP reset, firewall/proxy, thiếu heartbeat, node lỗi hoặc restart làm connection mất mà không kịp trao đổi chuỗi đóng AMQP bình thường.
-- **Broker hủy consumer:** ví dụ queue được xóa khi consumer đang subscribe; RabbitMQ có thể gửi thông báo `basic.cancel` cho client đã thương lượng capability `consumer_cancel_notify`.
+- **Application:** calls `connection.close()`, `channel.close()`, or `basicCancel(consumerTag)` during service shutdown, reconfiguration, or maintenance.
+- **Broker:** sends `connection.close`/`channel.close` with a matching reply code upon detecting an error, limit breach, or administrative action.
+- **Network/process:** TCP reset, firewall/proxy drops, missed heartbeats, node crashes, or restarts cause connection loss without completing the normal AMQP close sequence.
+- **Broker consumer cancellation:** for example, when a queue is deleted while a consumer is subscribed; RabbitMQ can send a `basic.cancel` notification to clients that negotiated the `consumer_cancel_notify` capability.
 
-Không phải mọi shutdown đều là lỗi cần khôi phục. Đóng có chủ đích khi ứng dụng dừng là luồng bình thường.
+Not every shutdown is an error requiring recovery. An intentional close during application shutdown is a normal flow.
 
-## 3. Bản đồ callback trong RabbitMQ Java Client
+## 3. Callback Map in the RabbitMQ Java Client
 
-| Nhu cầu | API/callback | Khi nào nhận? | Hành động chính |
+| Need | API / Callback | When Is It Triggered? | Primary Action |
 |---|---|---|---|
-| Biết connection đóng | `connection.addShutdownListener(listener)` | Connection đóng chủ động, bị broker đóng hoặc mất đường truyền | Ghi lý do và chuyển trạng thái connectivity; cho recovery layer xử lý nếu phù hợp. |
-| Biết channel đóng | `channel.addShutdownListener(listener)` | Channel đóng do ứng dụng, lỗi giao thức hoặc do connection đóng | Xác định có phải lỗi riêng của channel; dừng sử dụng channel đó. |
-| Biết consumer bị broker hủy | `Consumer.handleCancel(tag)` | Broker gửi `basic.cancel` cho subscription | Ghi consumer tag/queue; lên lịch đánh giá đăng ký lại nếu không phải dừng có chủ đích. |
-| Biết yêu cầu hủy của client đã hoàn tất | `Consumer.handleCancelOk(tag)` | Broker xác nhận `basic.cancel` do client gửi | Kết thúc subscription đã hủy; giải phóng state. |
-| Biết consumer ngừng do channel/connection shutdown | `Consumer.handleShutdownSignal(tag, cause)` | Channel/connection liên quan đóng | Không xử lý như broker cancel thông thường; xét shutdown nguyên nhân gốc. |
-| Biết connection bắt đầu và hoàn tất tự phục hồi | `RecoveryListener` trên đối tượng `Recoverable` | Automatic recovery được bật và gặp lỗi connection có thể phục hồi | Ghi trạng thái và chờ topology/consumer recovery, tránh tạo trùng subscription. |
+| Know when connection closes | `connection.addShutdownListener(listener)` | Connection closed intentionally, by broker, or via transport loss | Log reason and update connectivity state; let recovery layer handle if applicable. |
+| Know when channel closes | `channel.addShutdownListener(listener)` | Channel closed by application, protocol error, or connection closure | Determine whether it is a channel-only error; stop using that channel. |
+| Know when consumer is canceled by broker | `Consumer.handleCancel(tag)` | Broker sends `basic.cancel` for the subscription | Log consumer tag/queue; schedule re-subscribe evaluation if not an intentional stop. |
+| Know when client cancel request finishes | `Consumer.handleCancelOk(tag)` | Broker confirms client-sent `basic.cancel` | Finalize canceled subscription; release state. |
+| Know when consumer stops due to channel/connection shutdown | `Consumer.handleShutdownSignal(tag, cause)` | Associated channel/connection closes | Do not treat as a routine broker cancel; inspect root shutdown cause. |
+| Know when connection starts and completes auto-recovery | `RecoveryListener` on `Recoverable` | Automatic recovery enabled and a recoverable connection error occurs | Record state and wait for topology/consumer recovery; avoid creating duplicate subscriptions. |
 
-RabbitMQ Java Client cung cấp `DefaultConsumer` để kế thừa và override các phương thức consumer trên. Nếu dùng overload `basicConsume` nhận `DeliverCallback` và `CancelCallback`, bạn nhận được callback giao message và broker cancel nhưng nên **đăng ký thêm shutdown listeners** trên connection/channel nếu muốn theo dõi cả nguyên nhân đóng.
+The RabbitMQ Java Client provides `DefaultConsumer` to subclass and override the consumer methods above. If you use the `basicConsume` overload taking `DeliverCallback` and `CancelCallback`, you receive delivery and broker cancel callbacks, yet you should **still register shutdown listeners** on the connection/channel to observe closure causes as well.
 
-### 3.1 `ShutdownSignalException` có những thông tin nào?
+### 3.1 What Information Does `ShutdownSignalException` Contain?
 
 ```java
 connection.addShutdownListener(signal -> {
@@ -94,14 +94,14 @@ channel.addShutdownListener(signal -> {
 });
 ```
 
-| Thuộc tính | Diễn giải |
+| Property | Interpretation |
 |---|---|
-| `isHardError()` | Lỗi/đóng ở cấp **connection** (`true`) hay cấp **channel** (`false`). Chữ *hard* chỉ **phạm vi**, không phải thước đo mức độ nghiêm trọng của nghiệp vụ. |
-| `isInitiatedByApplication()` | Dấu hiệu đóng do ứng dụng/client chủ động, cần phân biệt với đóng từ broker hoặc mất kết nối. |
-| `getReason()` | Method AMQP đóng từ phía giao thức nếu có, chẳng hạn `AMQP.Channel.Close` hoặc `AMQP.Connection.Close`; một số lỗi mất mạng có thể **không có** method đóng từ broker. |
-| `getCause()` / `toString()` | Thông tin ngoại lệ/chuỗi mô tả để điều tra, chẳng hạn lỗi I/O hoặc nguyên nhân liên quan. |
+| `isHardError()` | Error/closure is at **connection** level (`true`) or **channel** level (`false`). *Hard* denotes **scope**, not business severity. |
+| `isInitiatedByApplication()` | Indicates closure initiated by the application/client, distinguishing it from broker-initiated closure or connection loss. |
+| `getReason()` | Protocol-level AMQP close method if present, such as `AMQP.Channel.Close` or `AMQP.Connection.Close`; some sudden network failures may **have no** broker close method. |
+| `getCause()` / `toString()` | Underlying exception/descriptive string for investigation, such as I/O errors or related causes. |
 
-Nếu `getReason()` là `AMQP.Channel.Close` hoặc `AMQP.Connection.Close`, có thể đọc `replyCode` và `replyText`:
+If `getReason()` is `AMQP.Channel.Close` or `AMQP.Connection.Close`, you can read `replyCode` and `replyText`:
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -124,26 +124,26 @@ static void describeShutdown(ShutdownSignalException s) {
 }
 ```
 
-**Không chỉ dựa vào exception class.** Ví dụ `ShutdownSignalException` có thể xuất hiện trong nhiều tình huống khác nhau; cần kết hợp phạm vi, nguồn khởi xướng, reply code và ngữ cảnh sự kiện.
+**Do not rely solely on the exception class.** `ShutdownSignalException` appears across many different situations; combine scope, initiator, reply code, and event context.
 
-### 3.2 Những reply code phổ biến
+### 3.2 Common Reply Codes
 
-| Reply code | Tên thường thấy | Ngữ cảnh gợi ý | Cách xử lý |
+| Reply Code | Common Name | Suggested Context | How to Handle |
 |---|---|---|---|
-| `404` | `NOT_FOUND` | Dùng `queue.declare-passive` với queue chưa tồn tại, consume queue không tồn tại hoặc truy cập tài nguyên thiếu. | Sửa topology/tên queue; channel bị đóng cần tạo **channel mới**. |
-| `403` | `ACCESS_REFUSED` | User không có quyền cần thiết với exchange/queue/vhost. | Sửa phân quyền/configuration trước khi retry; không loop liên tục. |
-| `405` | `RESOURCE_LOCKED` | Tài nguyên exclusive đang thuộc kết nối khác. | Kiểm tra quyền sở hữu queue và hợp đồng exclusive; không cố chiếm tài nguyên bằng reconnect liên tục. |
-| `406` | `PRECONDITION_FAILED` | Khai báo queue/exchange cùng tên nhưng khác thuộc tính; ACK sai delivery tag hoặc lỗi điều kiện protocol. | Sửa cấu hình và logic; thay channel sau lỗi. |
-| `320` | `CONNECTION_FORCED` | Broker/admin yêu cầu đóng connection. | Xác định lý do vận hành và chính sách reconnect phù hợp. |
-| `541` | `INTERNAL_ERROR` | Broker báo lỗi nội bộ. | Kiểm tra log node, cảnh báo và khả năng phục hồi; ghi sự kiện để điều tra. |
+| `404` | `NOT_FOUND` | `queue.declare-passive` on a missing queue, consuming a missing queue, or accessing a missing resource. | Fix topology/queue name; create a **new channel** to replace the closed one. |
+| `403` | `ACCESS_REFUSED` | User lacks required permissions on exchange/queue/vhost. | Fix permissions/configuration before retrying; do not loop continuously. |
+| `405` | `RESOURCE_LOCKED` | Exclusive resource currently belongs to another connection. | Check queue ownership and exclusive contract; do not try to steal it via tight reconnects. |
+| `406` | `PRECONDITION_FAILED` | Redeclaring a queue/exchange with different properties; ACKing an invalid delivery tag or protocol precondition error. | Fix configuration and logic; replace channel after error. |
+| `320` | `CONNECTION_FORCED` | Broker/admin forced connection closure. | Determine operational reason and apply appropriate reconnect policy. |
+| `541` | `INTERNAL_ERROR` | Broker reported an internal error. | Check node logs, alarms, and recovery ability; log event for investigation. |
 
-Những reply code là **ví dụ thường gặp**, không phải bảng ánh xạ duy nhất giữa lỗi và tầng đóng. Phân tích chính xác dựa trên dữ liệu `ShutdownSignalException`, log broker và thao tác thực tế. Với mất mạng đột ngột, bạn có thể không nhận được một `replyText` chuẩn từ broker.
+These reply codes are **common examples**, not an exclusive mapping between errors and close layers. Base exact diagnosis on `ShutdownSignalException` details, broker logs, and actual operations. On sudden network drops, you may not receive a standard `replyText` from the broker.
 
-## 4. Ba dòng sự kiện khác nhau
+## 4. Three Distinct Event Flows
 
-### 4.1 Đóng channel do lỗi giao thức
+### 4.1 Channel Closed Due to Protocol Error
 
-Ví dụ ứng dụng cố khai báo thụ động một queue không tồn tại:
+Example where the application passively declares a nonexistent queue:
 
 ```mermaid
 sequenceDiagram
@@ -154,13 +154,13 @@ sequenceDiagram
     CH->>B: queue.declare(passive=true)
     B-->>CH: channel.close(404 NOT_FOUND)
     CH-->>A: ShutdownListener / ShutdownSignalException
-    Note over A,B: Connection còn mở, channel cũ đóng
-    A->>A: Sửa nguyên nhân + tạo channel mới khi cần
+    Note over A,B: Connection stays open, old channel closed
+    A->>A: Fix cause + create new channel when needed
 ```
 
-Channel lỗi không tự hồi sinh khi connection vẫn đang mở. Bất kỳ lời gọi tiếp theo trên channel đã đóng có thể ném `AlreadyClosedException`. Không bắt exception rồi lặp lại cùng lời gọi trên **chính channel cũ**.
+A failed channel does not revive while the connection stays open. Any further call on the closed channel may throw `AlreadyClosedException`. Never catch the exception and retry the same call on **the same old channel**.
 
-### 4.2 Connection bị đóng hoặc mất mạng
+### 4.2 Connection Closed or Network Lost
 
 ```mermaid
 sequenceDiagram
@@ -168,20 +168,20 @@ sequenceDiagram
     participant C as AMQP Connection
     participant B as RabbitMQ
     A->>C: channel + active consumers
-    Note over C,B: Mất mạng / node restart / broker đóng connection
+    Note over C,B: Network loss / node restart / broker closes connection
     C-->>A: Connection shutdown callback
     C-->>A: Channel / consumer shutdown callbacks
-    Note over A: Delivery chưa ACK có thể được requeue
-    opt Automatic recovery được bật và điều kiện phục hồi được đáp ứng
-        A->>B: Kết nối lại sau khoảng retry
+    Note over A: Unacked deliveries may be requeued
+    opt Automatic recovery enabled and recovery conditions met
+        A->>B: Reconnect after retry interval
         B-->>A: RecoveryListener callbacks
-        Note over A,B: Khôi phục channel/topology/consumer theo cấu hình
+        Note over A,B: Recover channels/topology/consumers per config
     end
 ```
 
-Sự kiện connection shutdown và các channel shutdown liên quan có thể sinh **nhiều log cho cùng một lỗi gốc**. Hệ thống giám sát nên phân biệt nguyên nhân gốc ở connection với hệ quả ở các channel.
+A connection shutdown and its related channel shutdowns can emit **multiple logs for one root failure**. Monitoring systems should distinguish the root connection event from cascading channel effects.
 
-### 4.3 Broker hủy consumer, channel vẫn mở
+### 4.3 Broker Cancels Consumer, Channel Remains Open
 
 ```mermaid
 sequenceDiagram
@@ -190,23 +190,23 @@ sequenceDiagram
     participant Q as Queue
     A->>B: basic.consume(queue)
     B-->>A: basic.consume-ok(consumerTag)
-    Note over B,Q: Queue bị xóa / broker hủy subscription
+    Note over B,Q: Queue deleted / broker cancels subscription
     B-->>A: basic.cancel(consumerTag)
     A->>A: Consumer.handleCancel(tag)
-    Note over A,B: Channel có thể còn mở; không có connection shutdown
-    A->>A: Ghi nhận consumer INACTIVE
-    A->>A: Chờ topology hợp lệ rồi đăng ký lại nếu cần
+    Note over A,B: Channel may remain open; no connection shutdown
+    A->>A: Mark consumer INACTIVE
+    A->>A: Wait for valid topology then re-subscribe if needed
 ```
 
-Để nhận thông báo hủy từ broker, client cần thương lượng **consumer cancellation notifications** với RabbitMQ (`consumer_cancel_notify`). RabbitMQ Java Client hỗ trợ tính năng này. Nếu ứng dụng **tự** gọi `basicCancel(tag)`, luồng xác nhận bình thường đi qua `handleCancelOk`, không phải `handleCancel`.
+To receive cancellation notices from the broker, the client must negotiate **consumer cancellation notifications** with RabbitMQ (`consumer_cancel_notify`). The RabbitMQ Java Client supports this feature. If the application **itself** calls `basicCancel(tag)`, the normal confirmation goes through `handleCancelOk`, not `handleCancel`.
 
-## 5. Ví dụ Java hoàn chỉnh: quan sát cả ba nhóm thông báo
+## 5. Complete Java Example: Observing All Three Notification Groups
 
-Ví dụ sau dùng **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`), Java 17+, một queue dành riêng cho bài lab, và một connection/channel. Có thể dùng dependency 5.x đã được xác thực tương thích với môi trường RabbitMQ của bạn. Đoạn code độc lập giúp quan sát callback; trong hệ thống production nên tích hợp lifecycle với một thành phần giám sát, logging và retry tập trung.
+The example below uses the **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`), Java 17+, a dedicated lab queue, and one connection/channel. Use a 5.x dependency verified compatible with your RabbitMQ environment. This standalone code lets you observe callbacks; in production systems, integrate lifecycle handling with centralized monitoring, logging, and retry components.
 
-**Chuẩn bị:** RabbitMQ đang chạy tại `127.0.0.1:5672` (hoặc thay bằng biến môi trường), có user với quyền configure/read/write trên vhost `/`. Đảm bảo queue tên `lab.lifecycle.events.q` chưa chứa dữ liệu cần giữ.
+**Preparation:** RabbitMQ running at `127.0.0.1:5672` (or override via environment variables), with a user having configure/read/write permissions on vhost `/`. Ensure queue `lab.lifecycle.events.q` does not contain data you need to keep.
 
-### 5.1 Mã nguồn `LifecycleDemo.java`
+### 5.1 Source Code `LifecycleDemo.java`
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -269,7 +269,7 @@ public class LifecycleDemo {
         factory.setUsername(env("RABBITMQ_USER", "guest"));
         factory.setPassword(env("RABBITMQ_PASS", "guest"));
 
-        // Bật tường minh để người học thấy vai trò recovery.
+        // Explicitly enabled so learners can observe recovery's role.
         factory.setAutomaticRecoveryEnabled(true);
         factory.setTopologyRecoveryEnabled(true);
         factory.setNetworkRecoveryInterval(5000);
@@ -297,7 +297,7 @@ public class LifecycleDemo {
                 });
             }
 
-            // Queue chỉ dùng cho bài lab, cần tồn tại khi subscribe.
+            // Lab-only queue; must exist when subscribing.
             channel.queueDeclare(QUEUE, true, false, false, null);
 
             DefaultConsumer consumer = new DefaultConsumer(channel) {
@@ -309,21 +309,21 @@ public class LifecycleDemo {
                     String text = new String(body, StandardCharsets.UTF_8);
                     System.out.println("[DELIVERY] " + text);
 
-                    // Đơn giản hóa nghiệp vụ: coi việc in payload là xử lý xong.
-                    // Với ứng dụng thực, ACK sau khi transaction đã thành công.
+                    // Simplified business logic: printing counts as done.
+                    // In real apps, ACK after the transaction succeeds.
                     getChannel().basicAck(envelope.getDeliveryTag(), false);
                 }
 
                 @Override
                 public void handleCancel(String consumerTag) throws IOException {
-                    // Hủy do broker gửi tới; channel chưa chắc đã đóng.
+                    // Broker-sent cancel; channel is not necessarily closed.
                     System.out.println("[SERVER CANCEL] tag=" + consumerTag);
                     System.out.println("  Consumer no longer subscribed.");
                 }
 
                 @Override
                 public void handleCancelOk(String consumerTag) {
-                    // Broker phản hồi yêu cầu basicCancel của client.
+                    // Broker response to client's basicCancel request.
                     System.out.println("[CLIENT CANCEL OK] tag=" + consumerTag);
                 }
 
@@ -344,11 +344,11 @@ public class LifecycleDemo {
                     System.out.println("Requested client-side cancellation.");
                 }
                 case "channel-close" -> {
-                    channel.close();   // Đóng có chủ đích.
+                    channel.close();   // Intentional close.
                     System.out.println("Channel closed by application.");
                 }
                 case "connection-close" -> {
-                    connection.close(); // Đóng có chủ đích.
+                    connection.close(); // Intentional close.
                     System.out.println("Connection closed by application.");
                 }
                 case "channel-error" -> {
@@ -375,59 +375,59 @@ public class LifecycleDemo {
 }
 ```
 
-**Điểm cần chú ý trong code:**
+**Key points in the code:**
 
-- `connection.addShutdownListener` và `channel.addShutdownListener` quan sát **hai đối tượng khác nhau**. Một sự kiện connection mất có thể kích hoạt cả hai listener.
-- `handleCancel` là notification từ broker. Handler chỉ ghi nhận consumer không còn được đăng ký; trong ứng dụng thật cần chuyển trạng thái, báo health và lên kế hoạch sửa topology/re-subscribe.
-- `handleCancelOk` xác nhận yêu cầu `basicCancel` do client gửi. Không tự hồi phục một consumer đã bị ứng dụng chủ động hủy.
-- `handleShutdownSignal` nhận lý do consumer bị ngừng do channel/connection shutdown. Tránh nhầm với broker cancel riêng lẻ.
-- `RecoveryListener` quan sát vòng khôi phục của connection tự động. Không khởi tạo một publisher/consumer thứ hai một cách mù quáng khi **topology recovery** đã được bật.
-- `queueDeclarePassive(missing)` **cố ý** gây lỗi `404 NOT_FOUND` và đóng channel để quan sát; chỉ chạy trong môi trường thử nghiệm. Channel sau lỗi không thể tái sử dụng.
-- Trong chế độ `channel-close` hoặc `connection-close`, đóng bởi ứng dụng là **hành vi bình thường**; tự động phục hồi connection không nhằm đảo ngược lệnh đóng có chủ đích.
+- `connection.addShutdownListener` and `channel.addShutdownListener` observe **two distinct objects**. A single connection drop can trigger both listeners.
+- `handleCancel` is a notification from the broker. The handler merely notes the consumer is no longer registered; real applications should update state, report health, and schedule topology fixes/re-subscription.
+- `handleCancelOk` confirms a client-sent `basicCancel`. Never automatically revive a consumer the application intentionally canceled.
+- `handleShutdownSignal` receives the reason a consumer stopped due to channel/connection shutdown. Avoid confusing it with an isolated broker cancel.
+- `RecoveryListener` observes the automatic connection recovery cycle. Do not blindly spin up a second publisher/consumer when **topology recovery** is already enabled.
+- `queueDeclarePassive(missing)` **intentionally** triggers `404 NOT_FOUND` and closes the channel for observation; run only in a test environment. The channel cannot be reused after the error.
+- In `channel-close` or `connection-close` modes, application-initiated closure is **normal behavior**; automatic connection recovery is not meant to undo intentional closes.
 
-**Lưu ý về đồng thời:** Java AMQP `Channel` không nên được dùng đồng thời tùy tiện từ nhiều thread. Lab này thực hiện các thao tác đóng/hủy khi queue rỗng; nếu có message đang xử lý, hãy phối hợp shutdown với luồng xử lý và tránh ACK hay publish đồng thời trên cùng channel chưa được đồng bộ. Handler callback cần kết thúc nhanh, tránh chặn I/O lâu hay sleep trực tiếp.
+**Concurrency note:** A Java AMQP `Channel` must not be used arbitrarily from multiple threads at once. This lab runs close/cancel operations while the queue is empty; if messages are in flight, coordinate shutdown with worker threads and avoid concurrent ACKs or publishes on the same unsynchronized channel. Callback handlers should finish quickly without blocking on long I/O or sleeping directly.
 
-### 5.2 Chạy lần lượt những tình huống nào?
+### 5.2 Which Scenarios to Run in Order?
 
-Dùng dependency `com.rabbitmq:amqp-client` trong dự án Maven/Gradle hiện có, hoặc chuẩn bị một Java project nhỏ với Maven. Ví dụ nếu cấu hình `exec-maven-plugin` và đặt lớp vào package `demo`, sửa khai báo package phù hợp rồi chạy các mode qua `-Dexec.args`; cũng có thể compile/run theo công cụ build của bạn.
+Use the `com.rabbitmq:amqp-client` dependency in an existing Maven/Gradle project, or prepare a small Java project with Maven. For example, if configuring `exec-maven-plugin` and placing the class in package `demo`, adjust the package declaration accordingly and run modes via `-Dexec.args`; you can also compile/run with your preferred build tool.
 
-| Mode | Lệnh/điều kiện | Dấu hiệu cần quan sát |
+| Mode | Command / Condition | Signals to Observe |
 |---|---|---|
-| `watch` | Khởi động; queue còn tồn tại, consumer đang nghe | Không có shutdown/cancel bất thường. |
-| `cancel` | Client gọi `channel.basicCancel(tag)` | `[CLIENT CANCEL OK]`; connection/channel vẫn mở cho tới khi dừng demo. |
-| `channel-close` | Client gọi `channel.close()` | `[CHANNEL SHUTDOWN]` và consumer shutdown; `byApp=true` ở tín hiệu chủ động. |
-| `connection-close` | Client gọi `connection.close()` | Connection shutdown; các channel phụ thuộc cũng đóng. |
-| `channel-error` | Passive declare queue ngẫu nhiên không tồn tại | Lỗi `404`, channel shutdown; không nhất thiết có connection shutdown. |
-| `watch` + xóa queue lab | Xóa queue `lab.lifecycle.events.q` từ node khác/Management UI | `[SERVER CANCEL]`; có thể không có channel shutdown. |
+| `watch` | Start up; queue exists, consumer listening | No unexpected shutdown/cancel. |
+| `cancel` | Client calls `channel.basicCancel(tag)` | `[CLIENT CANCEL OK]`; connection/channel remain open until demo exits. |
+| `channel-close` | Client calls `channel.close()` | `[CHANNEL SHUTDOWN]` and consumer shutdown; `byApp=true` for intentional close. |
+| `connection-close` | Client calls `connection.close()` | Connection shutdown; child channels also close. |
+| `channel-error` | Passive declare of random nonexistent queue | `404` error, channel shutdown; not necessarily a connection shutdown. |
+| `watch` + delete lab queue | Delete `lab.lifecycle.events.q` from another terminal/Management UI | `[SERVER CANCEL]`; channel shutdown may not occur. |
 
-Để chạy mode `watch` với queue lab dùng riêng và gửi message vào queue khi consumer còn hoạt động, có thể publish qua Management UI vào **default exchange**, routing key `lab.lifecycle.events.q`. Khi message được xử lý xong, consumer gửi `basicAck`.
+To run `watch` mode with the dedicated lab queue and send messages while the consumer is active, publish via Management UI to the **default exchange** with routing key `lab.lifecycle.events.q`. Once processed, the consumer sends `basicAck`.
 
-### 5.3 Mô phỏng broker cancel bằng thao tác an toàn
+### 5.3 Simulating Broker Cancel Safely
 
-Chỉ thao tác với queue **riêng cho lab**, không xóa queue production.
+Operate strictly on the **lab-dedicated queue**; never delete production queues.
 
-1. Chạy chương trình với mode `watch`, giữ terminal mở.
-2. Vào RabbitMQ Management UI → **Queues and Streams** → `lab.lifecycle.events.q` và xác nhận đó là queue thử nghiệm, không còn dữ liệu cần giữ.
-3. Xóa queue thử nghiệm từ UI, hoặc dùng CLI trên node:
+1. Run the program in `watch` mode and keep the terminal open.
+2. Open RabbitMQ Management UI → **Queues and Streams** → `lab.lifecycle.events.q` and confirm it is the test queue with no data worth keeping.
+3. Delete the test queue from the UI, or via CLI on the node:
 
    ```bash
    rabbitmqctl delete_queue -p / lab.lifecycle.events.q
    ```
 
-   Nếu RabbitMQ trong Docker:
+   If RabbitMQ runs in Docker:
 
    ```bash
    docker exec rabbitmq-lab rabbitmqctl delete_queue -p / lab.lifecycle.events.q
    ```
 
-4. Quan sát callback `[SERVER CANCEL]` của consumer. Connection và channel có thể vẫn hoạt động; không kỳ vọng có `[CONNECTION SHUTDOWN]`.
-5. Nhấn Enter để đóng demo, sau đó chạy lại `watch` nếu muốn tạo lại queue mới bằng `queueDeclare`.
+4. Observe the consumer's `[SERVER CANCEL]` callback. Connection and channel may still stay open; do not expect `[CONNECTION SHUTDOWN]`.
+5. Press Enter to close the demo, then run `watch` again if you want `queueDeclare` to recreate the queue.
 
-Lệnh `delete_queue` sẽ **xóa queue và các message còn nằm trong queue**. Bởi vậy phải kiểm tra tên queue, vhost và nội dung trước khi thực hiện. Đây là tình huống nhân tạo để học callback, không phải giải pháp vận hành khi một consumer không nhận được message.
+`delete_queue` **deletes the queue and any messages still inside it**. Always verify queue name, vhost, and contents beforehand. This is an artificial exercise to study callbacks, not an operational fix when a consumer stops receiving messages.
 
-### 5.4 Cách tạo lỗi channel mà không đóng connection
+### 5.4 Triggering a Channel Error Without Closing the Connection
 
-Chạy mode `channel-error`. Lời gọi `queueDeclarePassive` trên tên queue ngẫu nhiên không tồn tại làm broker trả `channel.close` với `404 NOT_FOUND`. Bạn sẽ thấy:
+Run `channel-error` mode. Calling `queueDeclarePassive` on a random nonexistent queue causes the broker to return `channel.close` with `404 NOT_FOUND`. You will see:
 
 ```text
 [CHANNEL SHUTDOWN] hard=false, byApp=false
@@ -437,88 +437,88 @@ Expected failure: queue does not exist.
 Observe channel shutdown; connection can remain open.
 ```
 
-Đây là **ví dụ diễn giải**, thứ tự callback và nội dung log có thể khác đôi chút theo client, thư viện và lịch thực thi. Quan trọng nhất: **connection có thể còn sống, channel đã đóng**. Ứng dụng muốn tiếp tục gửi/nhận trên connection này phải tạo một channel khác và thiết lập lại những subscription cần thiết sau khi sửa nguyên nhân.
+This is an **illustrative example**; callback order and log lines may vary slightly depending on client, library, and thread scheduling. Most importantly: **the connection can stay alive while the channel closed**. To continue sending/receiving on this connection, the application must create another channel and re-establish needed subscriptions after fixing the cause.
 
-## 6. Chiến lược phục hồi đúng theo loại sự kiện
+## 6. Recovery Strategies by Event Type
 
-Dùng cây quyết định sau trước khi bắt đầu reconnect hoặc re-subscribe:
+Use the following decision tree before initiating a reconnect or re-subscribe:
 
 ```mermaid
 flowchart TD
-    A["Nhận lifecycle event"] --> B{"Connection thực sự đã đóng?"}
-    B -->|"Có"| C{"Do ứng dụng chủ động dừng?"}
-    C -->|"Có"| D["Đóng tài nguyên, ghi log mức phù hợp\nKhông reconnect"]
-    C -->|"Không"| E["Đánh dấu degraded\nDùng automatic recovery hoặc reconnect có backoff"]
-    E --> F["Đánh giá recovery hoàn tất\nXác minh channel, consumer và topology"]
-    B -->|"Không"| G{"Channel đã đóng?"}
-    G -->|"Có"| H["Phân tích reply code, sửa nguyên nhân\nTạo channel mới + đăng ký lại nếu cần"]
-    G -->|"Không"| I{"Consumer bị broker cancel?"}
-    I -->|"Có"| J["Đánh dấu subscription đã hủy\nKiểm tra queue/topology và chính sách resubscribe"]
-    I -->|"Không"| K["Có thể là client basicCancel thành công\nhoặc sự kiện khác: không suy đoán lỗi"]
+    A["Receive lifecycle event"] --> B{"Did the connection actually close?"}
+    B -->|"Yes"| C{"Initiated intentionally by the application?"}
+    C -->|"Yes"| D["Close resources, log at info level\nDo not reconnect"]
+    C -->|"No"| E["Mark degraded\nUse automatic recovery or reconnect with backoff"]
+    E --> F["Verify recovery completed\nCheck channels, consumers, and topology"]
+    B -->|"No"| G{"Did the channel close?"}
+    G -->|"Yes"| H["Inspect reply code, fix root cause\nCreate new channel + re-register if needed"]
+    G -->|"No"| I{"Was consumer canceled by broker?"}
+    I -->|"Yes"| J["Mark subscription canceled\nCheck queue/topology and re-subscribe policy"]
+    I -->|"No"| K["Likely successful client basicCancel\nor other event: do not assume error"]
 ```
 
-### 6.1 Khi mất connection
+### 6.1 When the Connection Drops
 
-Các bước hợp lý:
+Sensible steps:
 
-1. Ghi **một sự kiện gốc** cho connection (node/host/vhost, tên connection, lý do và thời điểm), giảm log trùng từ nhiều channel.
-2. Chuyển trạng thái health của publisher/consumer phù hợp, tránh tuyên bố ứng dụng đang nhận message bình thường.
-3. Nếu dùng RabbitMQ Java Client với **automatic recovery**, để thư viện thiết lập lại connection, channel, topology và consumer theo cấu hình. Theo dõi `RecoveryListener` để biết lúc bắt đầu và kết thúc.
-4. Đừng tạo vòng reconnect thứ hai song song lên chính đối tượng/consumer được tự động phục hồi. Nếu tự quản lý kết nối thủ công, tắt auto recovery ở tầng tương ứng để có một đơn vị sở hữu lifecycle rõ ràng.
-5. Sau khi hồi phục, xác minh exchange/queue/binding thực sự tồn tại và consumer đang hoạt động. Đừng coi callback recovery complete là bằng chứng mọi queue/quorum/đầu cuối đã đủ điều kiện phục vụ.
-6. Dùng retry **có giới hạn tốc độ, backoff và jitter**; phân biệt mất mạng tạm thời với lỗi cấu hình quyền/vhost hoặc topology.
+1. Log **one root event** for the connection (node/host/vhost, connection name, reason, and timestamp), avoiding noisy duplicate logs from every child channel.
+2. Update publisher/consumer health state appropriately instead of reporting the app as healthy.
+3. If using RabbitMQ Java Client with **automatic recovery**, let the library re-establish connection, channels, topology, and consumers per config. Watch `RecoveryListener` for start and completion.
+4. Do not run a second parallel reconnect loop on the same auto-recovered objects/consumers. If managing connections manually, disable auto-recovery at that layer so there is one clear lifecycle owner.
+5. After recovery, verify exchanges/queues/bindings actually exist and consumers are active. Never treat a recovery-complete callback as proof that every queue/quorum/downstream endpoint is ready to serve.
+6. Use **rate-limited retries with backoff and jitter**; distinguish transient network drops from permission/vhost or topology misconfigurations.
 
-**Phạm vi automatic recovery:** cơ chế này thường được kích hoạt bởi lỗi connection có thể khôi phục; **không** tự sửa một channel-level protocol exception như `406 PRECONDITION_FAILED` hoặc một consumer bị broker hủy độc lập khi connection vẫn khỏe. Nó cũng không khởi tạo lại connection mà ứng dụng đã chủ động đóng.
+**Automatic recovery scope:** this mechanism is typically triggered by recoverable connection failures; it **does not** fix a channel-level protocol exception like `406 PRECONDITION_FAILED` or an independent broker-initiated consumer cancellation while the connection remains healthy. Nor does it reopen a connection intentionally closed by the application.
 
-### 6.2 Khi channel đóng do lỗi giao thức
+### 6.2 When a Channel Closes Due to a Protocol Error
 
-- Xác định `replyCode` và thao tác gần nhất. `404` khi queue thiếu có cách xử lý khác `406` vì sai thuộc tính queue hoặc ACK không hợp lệ.
-- Không sử dụng lại channel đã đóng. Sau khi sửa lỗi, tạo **channel mới** từ connection còn sống hoặc để connection factory/framework quản lý.
-- Nếu channel trước đó đang chứa consumer, cần khôi phục đăng ký phù hợp; nếu là channel publisher, cần xem những publish chưa được confirm là **chưa xác định kết quả**.
-- Tránh đổ lỗi cho broker hoặc restart toàn node nếu nguyên nhân là topology/ứng dụng sai. Reconnect không thay được việc sửa `queueDeclare` với sai kiểu, durable flag hay arguments.
+- Identify `replyCode` and the latest operation. A `404` for a missing queue requires different handling from a `406` caused by mismatched queue attributes or an invalid ACK.
+- Do not reuse the closed channel. After fixing the error, create a **new channel** from the live connection or let the connection factory/framework manage it.
+- If the previous channel held consumers, restore subscriptions appropriately; if it was a publisher channel, treat unconfirmed publishes as having **unknown outcome**.
+- Avoid blaming the broker or restarting whole nodes when the cause is wrong topology or application code. Reconnecting does not substitute for fixing `queueDeclare` with wrong type, durable flag, or arguments.
 
-Ví dụ sai dễ lặp:
+Common mistake that repeats the failure:
 
 ```java
 try {
     channel.queueDeclarePassive("missing.q");
 } catch (Exception ignored) {
-    // SAI: channel có thể đã bị broker đóng.
+    // WRONG: the channel may already be closed by the broker.
 }
-channel.basicPublish("", "real.q", null, payload); // có thể AlreadyClosedException
+channel.basicPublish("", "real.q", null, payload); // may throw AlreadyClosedException
 ```
 
-Hướng tiếp cận đúng: xử lý nguyên nhân và **tạo channel khác** nếu connection vẫn mở; xây dựng lại phần topology/subscription cần thiết.
+Right approach: fix the root cause and **create another channel** if the connection is still open; rebuild the required topology/subscriptions.
 
-### 6.3 Khi broker hủy consumer
+### 6.3 When the Broker Cancels a Consumer
 
-Một callback `handleCancel` có thể đến mà không có lỗi connection. Hướng xử lý:
+A `handleCancel` callback can arrive without any connection error. How to handle it:
 
-1. Đánh dấu consumer tag/queue đã **inactive**; cập nhật metric về số subscription đang hoạt động.
-2. Kiểm tra queue còn tồn tại hay bị xóa, chính sách vận hành có cho phép ứng dụng tự tạo lại queue hay không, và có việc bảo trì/chuyển trạng thái đang diễn ra không.
-3. Nếu queue phải do hạ tầng quản lý, **chờ** hệ thống tạo lại topology trước khi subscribe. Nếu ứng dụng được quyền quản lý queue, khai báo lại với thuộc tính đồng nhất.
-4. Re-subscribe qua channel hợp lệ (channel cũ nếu vẫn mở, hoặc channel mới nếu đã đóng), lưu lại **consumer tag mới** nếu broker cấp mới.
-5. Đặt thời gian chờ và giới hạn số lần thử; nhiều lần `basicConsume` mà không quản lý tag có thể tạo trùng consumer cùng xử lý một queue.
+1. Mark the consumer tag/queue **inactive**; update metrics tracking active subscriptions.
+2. Check whether the queue still exists or was deleted, whether operational policy allows the app to recreate the queue, and whether maintenance/migration is underway.
+3. If infrastructure owns the queue, **wait** for the system to recreate topology before subscribing. If the application owns the queue, redeclare it with consistent properties.
+4. Re-subscribe on a valid channel (the old channel if still open, or a new channel if closed), saving the **new consumer tag** if the broker assigns a fresh one.
+5. Bound delays and attempt counts; calling `basicConsume` repeatedly without tracking tags can spawn duplicate consumers reading the same queue.
 
-**Tránh tạo queue khi đang có thay đổi chủ đích:** nếu hạ tầng xóa queue vì migrate/chuyển ứng dụng, tự tái tạo ngay có thể đi ngược quy trình vận hành. Chính sách resubscribe cần do nhóm sở hữu topology quyết định.
+**Avoid recreating queues during intentional changes:** if operations deleted a queue for migration or cutover, immediately recreating it can conflict with operational procedures. Re-subscribe policy should be decided by the team owning the topology.
 
-### 6.4 Khi ứng dụng chủ động hủy hoặc đóng
+### 6.4 When the Application Intentionally Cancels or Closes
 
-Trong shutdown bình thường:
+During normal shutdown:
 
-- Dừng nhận tác vụ mới theo cơ chế listener/container, chờ xử lý message đang thực hiện theo deadline hợp lý.
-- ACK các message **đã xử lý thành công**; với message chưa hoàn thành, theo chiến lược nghiệp vụ phù hợp, tránh ACK trước.
-- Gọi `basicCancel` cho consumer cần dừng; đóng channel, rồi đóng connection sau khi hoàn tất.
-- Ghi log “normal shutdown” thay vì bắn cảnh báo lỗi cho `isInitiatedByApplication=true`.
-- Không restart một consumer ngay sau khi đã nhận `handleCancelOk` vì chính ứng dụng muốn dừng nó.
+- Stop accepting new work per listener/container mechanics, waiting for in-flight messages to finish within a reasonable deadline.
+- ACK messages that **succeeded**; for unfinished messages, follow business policy and avoid premature ACKing.
+- Call `basicCancel` for consumers to stop; close channels, then close the connection after completion.
+- Log "normal shutdown" rather than firing error alerts when `isInitiatedByApplication=true`.
+- Never immediately restart a consumer right after receiving `handleCancelOk` when the application itself requested the stop.
 
-## 7. Ảnh hưởng đến độ tin cậy message
+## 7. Impact on Message Reliability
 
-### 7.1 Consumer acknowledgement chưa gửi
+### 7.1 Unsent Consumer Acknowledgements
 
-RabbitMQ giữ delivery trong trạng thái `Unacked` khi sử dụng manual acknowledgement (`autoAck=false`). Nếu channel/connection đóng trước khi broker nhận ACK, broker có thể **requeue** và giao lại message cho consumer khác hoặc cho chính ứng dụng sau khi hồi phục.
+RabbitMQ keeps deliveries in the `Unacked` state under manual acknowledgement (`autoAck=false`). If a channel/connection closes before the broker receives an ACK, the broker can **requeue** and redeliver the message to another consumer or to the same app after recovery.
 
-Tình huống:
+Scenario:
 
 ```mermaid
 sequenceDiagram
@@ -526,49 +526,49 @@ sequenceDiagram
     participant C as Consumer
     participant DB as Database
     B->>C: deliver(eventId=evt-123)
-    C->>DB: Commit thay đổi nghiệp vụ
+    C->>DB: Commit business change
     DB-->>C: Commit OK
-    Note over C,B: Connection mất trước khi ACK tới broker
-    B->>B: Requeue delivery chưa ACK
-    B->>C: Redeliver(evt-123) sau khi consumer phục hồi
-    C->>DB: Kiểm tra eventId đã xử lý
-    DB-->>C: Đã xử lý - bỏ qua tác dụng phụ
+    Note over C,B: Connection drops before ACK reaches broker
+    B->>B: Requeue unacked delivery
+    B->>C: Redeliver(evt-123) after consumer recovers
+    C->>DB: Check if eventId already processed
+    DB-->>C: Already processed - skip side effects
     C-->>B: basic.ack
 ```
 
-**Hệ quả:** cơ chế thường đạt **at-least-once delivery**, không bảo đảm xử lý nghiệp vụ đúng một lần. Muốn tránh trừ tiền/gửi email hai lần cần **idempotency** theo `eventId`/`messageId`, ví dụ đánh dấu event đã xử lý trong cùng transaction với tác vụ nghiệp vụ.
+**Consequence:** this mechanism typically achieves **at-least-once delivery**, not guaranteed exactly-once business processing. To avoid charging twice or emailing twice, enforce **idempotency** via `eventId`/`messageId`, such as recording processed event IDs in the same database transaction as the business work.
 
-Không ACK một message vừa nhận nếu chưa biết nghiệp vụ thành công. Nếu xử lý thất bại, dùng NACK/reject và cơ chế retry, DLX, backoff được thiết kế riêng; không requeue lập tức vô hạn.
+Never ACK a newly received message before knowing business processing succeeded. If processing fails, use NACK/reject and a dedicated retry, DLX, and backoff design; never requeue immediately in an infinite loop.
 
-### 7.2 Publisher confirm chưa có kết quả
+### 7.2 Unresolved Publisher Confirms
 
-Khi connection/channel publisher đóng trong lúc còn publish **chưa được confirm**, không thể mặc định tất cả publish ấy đều thất bại hoặc đều đã vào queue. Có thể broker đã ghi nhận message nhưng ACK confirm chưa tới publisher.
+When a publisher connection/channel closes while publishes remain **unconfirmed**, you cannot assume all of them failed or all of them reached the queue. The broker may have persisted the message while the confirm ACK never reached the publisher.
 
-Quy trình gửi đáng tin cậy thường gồm:
+A reliable publishing flow typically includes:
 
-- Theo dõi publish sequence number, confirm ACK/NACK và các message chưa có confirm, trong phạm vi **channel gửi**.
-- Khi mất connection, coi những publish chưa xác nhận là **trạng thái chưa biết** và retry có kiểm soát với định danh message/event ổn định.
-- Nếu dùng `mandatory=true`, theo dõi thêm `basic.return` cho trường hợp không được định tuyến; publisher confirm ACK không đồng nghĩa có consumer nhận hoặc xử lý.
-- Consumer phải chịu được message trùng; tại giao điểm với DB, có thể cần transactional outbox/inbox tùy yêu cầu nhất quán.
+- Tracking publish sequence numbers, confirm ACKs/NACKs, and pending unconfirmed messages scoped to the **sending channel**.
+- On connection loss, treating unconfirmed publishes as **unknown state** and retrying in a controlled manner with a stable message/event identifier.
+- When using `mandatory=true`, also watching `basic.return` for unroutable messages; a publisher confirm ACK does not guarantee a consumer received or processed it.
+- Making consumers tolerant of duplicate messages; at database boundaries, a transactional outbox/inbox may be required depending on consistency needs.
 
-Không chuyển message trong `Unacked` sang `Ready` bằng cách can thiệp quản trị chỉ để làm đẹp dashboard khi chưa hiểu tác động của việc đóng consumer/channel.
+Never force `Unacked` messages back to `Ready` via administrative intervention just to make a dashboard look clean without understanding the impact of closing consumers/channels.
 
-### 7.3 Tình huống nhiều consumer cùng queue
+### 7.3 Multiple Consumers on the Same Queue
 
-Nếu có ba consumer cạnh tranh nhận message trên một queue và một consumer bị hủy:
+If three competing consumers read from one queue and one consumer is canceled:
 
-- Hai consumer còn lại có thể tiếp tục nhận message.
-- Nếu consumer bị hủy do channel/connection đóng, delivery chưa ACK của nó có thể được requeue để consumer khác xử lý.
-- Nếu broker chủ động cancel subscription trong khi channel còn mở, cần kiểm tra nguyên nhân và trạng thái delivery trước khi kết luận requeue; không mặc định mọi `handleCancel` đều tạo lại connection.
-- RabbitMQ management có thể cho thấy consumer count giảm, trong khi channel count vẫn chưa giảm.
+- The remaining two consumers can continue receiving messages.
+- If the consumer stopped due to channel/connection closure, its unacked deliveries can be requeued for other consumers to process.
+- If the broker canceled the subscription while the channel remained open, inspect the cause and delivery state before assuming requeue; do not assume every `handleCancel` recreates connections.
+- RabbitMQ management may show consumer count drop while channel count has not yet dropped.
 
-Với **Single Active Consumer**, khi consumer active biến mất, broker có thể chuyển quyền nhận cho consumer standby. Cần hiểu cơ chế này theo queue type và cấu hình hiện tại; nó không thay thế logic xử lý callback ở ứng dụng.
+With **Single Active Consumer**, when the active consumer disappears, the broker can hand delivery over to a standby consumer. Understand this behavior for your specific queue type and configuration; it does not replace application-level callback handling.
 
-## 8. Triển khai với Spring AMQP
+## 8. Implementation with Spring AMQP
 
-Spring AMQP thường quản lý `Connection`, `Channel` và vòng đời listener qua `CachingConnectionFactory`, `SimpleRabbitListenerContainerFactory` hoặc `DirectRabbitListenerContainerFactory`.
+Spring AMQP typically manages `Connection`, `Channel`, and listener lifecycles via `CachingConnectionFactory`, `SimpleRabbitListenerContainerFactory`, or `DirectRabbitListenerContainerFactory`.
 
-Ví dụ listener nghiệp vụ:
+Business listener example:
 
 ```java
 @Component
@@ -576,102 +576,102 @@ public class PaymentListener {
 
     @RabbitListener(queues = "payments.events.q")
     public void onMessage(String payload) {
-        // Thực hiện nghiệp vụ idempotent.
-        // Listener container quản lý việc gọi và ACK theo acknowledge mode.
+        // Execute idempotent business logic.
+        // Listener container manages invocation and ACK per acknowledge mode.
         System.out.println(payload);
     }
 }
 ```
 
-Điểm khác khi dùng Spring:
+Differences when using Spring:
 
-1. **Không tự đóng** connection/channel do `CachingConnectionFactory` và container đang quản lý từ bên trong `@RabbitListener`.
-2. Theo dõi health, connection lifecycle, consumer failures và các **ApplicationEvent** mà container phát ra (tùy phiên bản Spring AMQP và loại container). Có thể dùng `ConnectionListener`/`ChannelListener` nếu cần theo dõi lifecycle chi tiết.
-3. Listener container thường có cơ chế khởi động lại consumer/kết nối với chính sách recovery của Spring. Tránh xây thêm một loop `basicConsume`/`newConnection` trên cùng tài nguyên khi framework đã sở hữu việc phục hồi.
-4. Khi queue thiếu, kiểm tra cấu hình về hành vi thiếu queue, ví dụ `missingQueuesFatal` và retry/recovery interval của listener container. Chỉ chọn tự khôi phục khi phù hợp trách nhiệm quản lý topology.
-5. Trong Spring, ACK **có thể** do framework tự thực hiện tùy acknowledge mode (`AUTO`, `MANUAL`, `NONE`). Với `MANUAL`, listener phải ACK/NACK thông qua channel theo quy tắc phù hợp; với `AUTO`, callback xử lý lỗi có thể ảnh hưởng requeue/reject theo chính sách container và error handler.
-6. Dùng Micrometer/Actuator và event/log của framework để giám sát consumer hoạt động; không suy diễn mọi Spring event thành native `ShutdownListener` một-một.
+1. **Do not manually close** connections/channels managed by `CachingConnectionFactory` and containers from inside `@RabbitListener`.
+2. Observe health, connection lifecycles, consumer failures, and **ApplicationEvents** emitted by containers (depending on Spring AMQP version and container type). You can use `ConnectionListener`/`ChannelListener` when detailed lifecycle visibility is required.
+3. Listener containers typically have Spring's own consumer/connection restart and recovery policies. Avoid building another `basicConsume`/`newConnection` loop on the same resources when the framework already owns recovery.
+4. When a queue is missing, check missing-queue configuration such as `missingQueuesFatal` and the listener container's retry/recovery interval. Only opt into auto-recovery when it aligns with topology ownership.
+5. In Spring, ACKs **may** be handled automatically by the framework depending on acknowledge mode (`AUTO`, `MANUAL`, `NONE`). With `MANUAL`, the listener must ACK/NACK via the channel under proper rules; with `AUTO`, error callbacks can affect requeue/reject per container policy and error handlers.
+6. Use Micrometer/Actuator and framework events/logs to monitor active consumers; do not assume every Spring event maps one-to-one to a native `ShutdownListener`.
 
-**Ví dụ khái niệm:** khi listener container phát sự kiện consumer thất bại do queue mất, cần ghi nhận queue, consumer và nguyên nhân, rồi để **container** thực hiện recovery theo cấu hình. Nếu đội vận hành cố ý xóa queue phục vụ migration, cần phối hợp chính sách thay vì để ứng dụng liên tục tạo lại.
+**Conceptual example:** when a listener container emits a consumer-failure event because a queue went missing, record the queue, consumer, and cause, and let the **container** execute recovery per configuration. If operations intentionally deleted the queue for a migration, coordinate policies rather than having the app endlessly recreate it.
 
-## 9. Quan sát trên broker và hệ thống giám sát
+## 9. Observing on the Broker and Monitoring Systems
 
-Các tín hiệu quan trọng:
+Key signals:
 
-| Nguồn | Quan sát | Giúp trả lời |
+| Source | Observation | Helps Answer |
 |---|---|---|
-| Java log của `ShutdownListener` | `hard`, `initiatedByApplication`, `replyCode`, `replyText` | Connection hay channel? lỗi cấu hình/giao thức hay dừng chủ động? |
-| Java log của `handleCancel` | Queue, consumer tag, thời điểm, recovery state | Broker đã hủy subscription nào? |
-| Java log của `RecoveryListener` | Bắt đầu/kết thúc recovery | Connection đã qua vòng khôi phục chưa? |
-| Management UI → Connections | Số connection, thời gian, client, trạng thái | Connection có mất hàng loạt hay chỉ một client? |
-| Management UI → Channels | Số channel, số consumer, Unacked | Một channel bị đóng hoặc tăng bất thường? |
-| Management UI → Queues and Streams | Consumers, Ready, Unacked, redelivery | Queue còn tồn tại, consumer count và backlog thay đổi thế nào? |
-| Broker logs | Protocol close, auth/access, network/heartbeat, alarms | Broker báo nguyên nhân gì? |
+| Java logs from `ShutdownListener` | `hard`, `initiatedByApplication`, `replyCode`, `replyText` | Connection or channel? Config/protocol error or intentional stop? |
+| Java logs from `handleCancel` | Queue, consumer tag, timestamp, recovery state | Which subscription did the broker cancel? |
+| Java logs from `RecoveryListener` | Recovery started/completed | Has the connection gone through a recovery cycle? |
+| Management UI → Connections | Connection count, duration, client, state | Did connections drop en masse or just one client? |
+| Management UI → Channels | Channel count, consumer count, Unacked | Did a channel close or grow abnormally? |
+| Management UI → Queues and Streams | Consumers, Ready, Unacked, redelivery | Does the queue still exist, and how did consumer count and backlog change? |
+| Broker logs | Protocol close, auth/access, network/heartbeat, alarms | What reason did the broker report? |
 
-Một số lệnh CLI để đối chiếu từ **node RabbitMQ**:
+Useful CLI commands from a **RabbitMQ node**:
 
 ```bash
-# Liệt kê consumer trong vhost "/"
+# List consumers in vhost "/"
 rabbitmqctl list_consumers -p /
 
-# Số consumer và message của các queue
+# Consumer counts and message counts for queues
 rabbitmqctl list_queues -p / name consumers messages_ready messages_unacknowledged
 
-# Trạng thái node và listener
+# Node status and listeners
 rabbitmq-diagnostics -q check_running
 rabbitmq-diagnostics -s listeners
 ```
 
-Với Docker, thêm `docker exec rabbitmq-lab` trước lệnh nếu đó là tên container của bạn. Nếu không có quyền truy cập node, Management HTTP API có các nhóm endpoint dành cho connections, channels và consumers, nhưng phải dùng tài khoản đủ quyền và tránh truy vấn dồn dập.
+With Docker, prepend `docker exec rabbitmq-lab` if that is your container name. If you lack node shell access, the Management HTTP API provides endpoints for connections, channels, and consumers, though you must use properly authorized accounts and avoid aggressive polling.
 
-### Những metric nên thiết kế ở ứng dụng
+### Metrics to Instrument in the Application
 
-- `rabbitmq_connection_recovery_attempts_total` và thời gian từ lỗi tới phục hồi.
-- Số **active consumers** theo queue/service và tổng số broker cancel.
-- Số channel shutdown theo `replyCode`, phân biệt đóng chủ động.
-- Số publish chưa confirm và thời gian confirm.
-- Backlog Ready/Unacked, tỷ lệ redelivery, tốc độ xử lý và retry/DLQ.
-- Ngưỡng cảnh báo khi consumer dự kiến là 1 nhưng hiện tại là 0 quá khoảng chờ chấp nhận được.
+- `rabbitmq_connection_recovery_attempts_total` and time from failure to recovery.
+- Count of **active consumers** per queue/service and total broker cancellations.
+- Channel shutdown counts by `replyCode`, separating intentional closes.
+- Unconfirmed publish counts and confirm latency.
+- Ready/Unacked backlog, redelivery rate, processing throughput, and retry/DLQ counts.
+- Alert threshold when expected consumer count is 1 yet actual is 0 beyond an acceptable wait window.
 
-**Bảo mật log:** ghi tên node, vhost, channel/consumer tag và reply code để điều tra; tránh ghi mật khẩu, tokens hoặc toàn bộ payload chứa dữ liệu nhạy cảm.
+**Log security:** log node name, vhost, channel/consumer tag, and reply code for investigation; avoid logging passwords, tokens, or full payloads containing sensitive data.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Approach |
 |---|---|---|
-| Thấy consumer không nhận message rồi restart cả broker ngay | Gây gián đoạn các dịch vụ khác và che mất lỗi topology. | Kiểm tra consumer tag, queue, channel, connection và callback trước. |
-| Trong `handleCancel` lập tức gọi `basicConsume` liên tục | Vòng lặp khi queue chưa tồn tại; có thể tạo consumer trùng. | Lên lịch phục hồi với backoff, kiểm tra topology và state. |
-| Bắt `AlreadyClosedException` rồi retry trên cùng channel | Channel đã đóng vĩnh viễn theo vòng đời của nó. | Sửa nguyên nhân và tạo channel mới. |
-| Dùng auto recovery của client đồng thời tự tạo nhiều connection mới | Duplicated subscriptions, leak channel/connection, xung đột ownership. | Một tầng duy nhất chịu trách nhiệm recovery. |
-| Coi `handleCancelOk` là lỗi broker | Application vừa hủy consumer đúng ý định. | Phân biệt client cancel với server cancel. |
-| Coi `isHardError=true` là lỗi nghiệp vụ nghiêm trọng hơn | Phân loại sai; mất root cause. | Đọc đây là phạm vi connection-level. |
-| Coi connection recovery complete là end-to-end ready | Topology/queue/quorum/consumer có thể vẫn không khả dụng. | Kiểm tra subscription thực và readiness nghiệp vụ. |
-| ACK ngay trong callback khi chưa xử lý xong | Có nguy cơ mất công việc sau lỗi ứng dụng. | ACK sau nghiệp vụ thành công; idempotency cho redelivery. |
-| Tự re-publish mọi message khi connection đứt | Những publish đã tới broker có thể bị gửi trùng. | Theo dõi confirms và trạng thái chưa biết; idempotency. |
-| Logging từng sự kiện hậu quả của một connection mất như lỗi riêng | Bão log và cảnh báo trùng khi hàng trăm channel cùng đóng. | Gom sự kiện theo connection/recovery attempt và gắn correlation ID. |
+| Seeing a consumer not receive messages and immediately restarting the whole broker | Disrupts other services and hides topology errors. | Check consumer tag, queue, channel, connection, and callbacks first. |
+| Inside `handleCancel`, immediately calling `basicConsume` in a tight loop | Tight loop while the queue does not exist; risks duplicate consumers. | Schedule recovery with backoff; inspect topology and state. |
+| Catching `AlreadyClosedException` and retrying on the same channel | The channel is permanently closed for its lifecycle. | Fix the cause and create a new channel. |
+| Using client auto-recovery while manually spawning new connections | Duplicate subscriptions, channel/connection leaks, ownership conflicts. | Let a single layer own recovery. |
+| Treating `handleCancelOk` as a broker error | The application itself just canceled the consumer intentionally. | Distinguish client cancel from server cancel. |
+| Treating `isHardError=true` as a more severe business error | Misclassification; loses root cause. | Read it as connection-level scope. |
+| Treating connection recovery completion as end-to-end readiness | Topology/queue/quorum/consumers may still be unavailable. | Verify actual subscriptions and business readiness. |
+| ACKing inside the callback before processing finishes | Risks losing work after an application crash. | ACK after business work succeeds; use idempotency for redeliveries. |
+| Automatically re-publishing all messages on connection loss | Publishes that already reached the broker may be duplicated. | Track confirms and unknown states; use idempotency. |
+| Logging every cascading channel shutdown from one connection loss as separate incidents | Log storms and duplicate alerts when hundreds of channels close together. | Group events by connection/recovery attempt with a correlation ID. |
 
-## 11. Bài thực hành đánh giá xử lý sự kiện
+## 11. Hands-On Event Handling Evaluation Lab
 
-Làm từng tình huống trên broker lab có queue `lab.lifecycle.events.q` riêng. Ghi lại callback và kết quả broker. Không cần cố tình gây sự cố lên môi trường dùng chung.
+Run each scenario on a lab broker with a dedicated `lab.lifecycle.events.q` queue. Record callbacks and broker outcomes. Do not intentionally induce failures in shared environments.
 
-| Thí nghiệm | Thao tác | Kết quả mong đợi | Kết luận phải giải thích |
+| Experiment | Action | Expected Result | Conclusion to Explain |
 |---|---|---|---|
-| A. Dừng bình thường | `channel-close` | Channel shutdown, chủ động bởi client | Không tự recovery channel. |
-| B. Dừng cả connection | `connection-close` | Connection shutdown và các channel liên quan kết thúc | Phạm vi ảnh hưởng lớn hơn channel. |
-| C. Lỗi giao thức | `channel-error` | `404 NOT_FOUND`, channel đóng, connection còn sống | Phải sửa lý do và thay channel, không đơn thuần reconnect. |
-| D. Client cancel | `cancel` | `handleCancelOk` | Dừng có chủ đích, không tự subscribe lại. |
-| E. Broker cancel | `watch`, xóa queue lab có kiểm soát | `handleCancel` | Channel có thể còn mở; subscription không còn hợp lệ. |
-| F. Mất mạng tạm thời (tùy chọn) | Thử trong mạng lab cô lập | Shutdown + recovery callbacks khi điều kiện phục hồi phù hợp | Phân biệt auto recovery với khởi tạo thủ công và lưu ý Unacked. |
+| A. Normal stop | `channel-close` | Channel shutdown, initiated by client | No automatic channel recovery. |
+| B. Close whole connection | `connection-close` | Connection shutdown and child channels terminate | Blast radius is wider than a single channel. |
+| C. Protocol error | `channel-error` | `404 NOT_FOUND`, channel closes, connection stays alive | Must fix the cause and replace the channel, not merely reconnect. |
+| D. Client cancel | `cancel` | `handleCancelOk` | Intentional stop; do not auto-resubscribe. |
+| E. Broker cancel | `watch`, controlled deletion of lab queue | `handleCancel` | Channel may stay open; subscription is no longer valid. |
+| F. Temporary network loss (optional) | Test in an isolated lab network | Shutdown + recovery callbacks when recovery conditions are met | Distinguish auto-recovery from manual setup and note Unacked messages. |
 
-**Mẫu biên bản:**
+**Report template:**
 
 ```text
-Ngày thực hiện:
+Execution date:
 RabbitMQ node / vhost:
-Tên connection:
-Tên queue / consumer tag:
-Tình huống:
-Callback nhận được:
+Connection name:
+Queue name / consumer tag:
+Scenario:
+Callbacks received:
   Connection ShutdownListener: ...
   Channel ShutdownListener: ...
   Consumer handleCancel: ...
@@ -680,42 +680,41 @@ Callback nhận được:
   RecoveryListener: ...
 isHardError / isInitiatedByApplication:
 AMQP reply code / reply text:
-Queue consumers trước/sau:
-Unacked/Ready trước/sau:
-Phương án phục hồi:
-Kết luận PASS / FAIL:
+Queue consumers before/after:
+Unacked/Ready before/after:
+Recovery plan:
+Verdict PASS / FAIL:
 ```
 
-**Tiêu chí đạt:** phân loại đúng từng thí nghiệm, giải thích phạm vi tác động, nêu được callback tương ứng và không đề xuất một vòng reconnect vô hạn cho mọi sự kiện. Với thí nghiệm F, cần thực hiện trên môi trường kiểm soát để không ảnh hưởng hệ thống khác.
+**Passing criteria:** correctly classify each experiment, explain impact scope, identify corresponding callbacks, and never propose an unbounded reconnect loop for every event. For Experiment F, run only in a controlled environment to avoid impacting other systems.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Một channel nhận `406 PRECONDITION_FAILED`, còn connection hoạt động: có thể dùng lại channel đó không? Phải sửa điều gì?
-2. Vì sao mất một connection có thể khiến hàng chục consumer cùng phát sinh callback shutdown?
-3. `handleCancel` khác `handleCancelOk` về bên khởi xướng thế nào?
-4. Broker xóa queue; consumer nhận `handleCancel` nhưng không nhận connection shutdown: có mâu thuẫn không?
-5. `ShutdownSignalException.isHardError()` có phải nói lỗi nghiêm trọng hơn hay nói phạm vi connection/channel?
-6. Khi client Java bật automatic recovery, nó có tự sửa một lần `queueDeclarePassive` trả `404` trong connection vẫn mở không?
-7. Vì sao ứng dụng không nên khởi tạo thêm consumer ngay mỗi khi `RecoveryListener` báo hoàn tất mà chưa xem topology recovery?
-8. Consumer đã commit dữ liệu nhưng mất connection trước ACK có thể gây hệ quả gì? Thiết kế xử lý thế nào?
-9. Publisher chưa nhận confirm trước khi connection mất: có chắc message chưa tới broker không?
-10. Với Spring AMQP, thành phần nào thường quản lý việc khởi tạo lại listener và đóng channel?
-11. Khi consumer count giảm còn 0 nhưng channel count không giảm, sự kiện nào có thể giải thích?
-12. Thông tin tối thiểu nên ghi log để điều tra broker cancel là gì?
+1. A channel receives `406 PRECONDITION_FAILED` while the connection stays active: can that channel be reused? What must be fixed?
+2. Why can losing a single connection cause dozens of consumers to emit shutdown callbacks simultaneously?
+3. How do `handleCancel` and `handleCancelOk` differ regarding who initiated them?
+4. The broker deletes a queue; the consumer receives `handleCancel` without a connection shutdown: is that contradictory?
+5. Does `ShutdownSignalException.isHardError()` indicate higher severity or connection-vs-channel scope?
+6. When the Java client enables automatic recovery, will it automatically fix a `queueDeclarePassive` returning `404` on an otherwise open connection?
+7. Why should an application not immediately spawn additional consumers every time `RecoveryListener` reports completion without checking topology recovery?
+8. A consumer commits data but loses the connection before ACK: what can happen? How should this be handled by design?
+9. A publisher has not received a confirm before connection loss: is it guaranteed the message never reached the broker?
+10. In Spring AMQP, which components typically manage listener restart and channel closing?
+11. When consumer count drops to 0 while channel count does not drop, which event could explain it?
+12. What minimum details should be logged to investigate a broker cancellation?
 
-**Gợi ý đáp án:** (1) Không; sửa topology/điều kiện gây `406` rồi tạo channel mới. (2) Các channel phụ thuộc connection cùng bị ảnh hưởng. (3) `handleCancel` thường do broker; `handleCancelOk` xác nhận client `basicCancel`. (4) Không; hủy subscription riêng lẻ không nhất thiết đóng channel. (5) Phạm vi. (6) Không; channel-level protocol error không được connection auto recovery sửa. (7) Có thể tạo đăng ký trùng. (8) Redelivery và xử lý trùng; idempotency. (9) Không; trạng thái chưa biết. (10) Connection factory/listener container. (11) Broker cancel hoặc client cancel subscription. (12) Queue, vhost, consumer tag, connection/channel, thời điểm, trạng thái và nguyên nhân liên quan.
+**Answer hints:** (1) No; fix the topology/condition causing `406` and create a new channel. (2) Dependent channels on the connection are all affected together. (3) `handleCancel` is usually broker-initiated; `handleCancelOk` confirms client `basicCancel`. (4) No; canceling an individual subscription does not necessarily close the channel. (5) Scope. (6) No; channel-level protocol errors are not fixed by connection auto-recovery. (7) May create duplicate subscriptions. (8) Redelivery and duplicate processing; idempotency. (9) No; status is unknown. (10) Connection factory/listener container. (11) Broker cancel or client subscription cancel. (12) Queue, vhost, consumer tag, connection/channel, timestamp, state, and related cause.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-Tài liệu nền tảng để tiếp tục tìm hiểu (kiểm tra phiên bản API với dependency đang dùng):
+Foundational documentation for further study (check API version against your dependency):
 
-- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — channel, consumers, shutdown listener và automatic recovery.
-- [RabbitMQ Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — delivery acknowledgement và publish confirm.
+- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — channels, consumers, shutdown listeners, and automatic recovery.
+- [RabbitMQ Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — delivery acknowledgements and publish confirms.
 - [RabbitMQ Consumers](https://www.rabbitmq.com/docs/consumers) — consumer cancellation, consumer lifecycle, exclusive/single active consumer.
-- [RabbitMQ AMQP 0-9-1 Protocol Extensions](https://www.rabbitmq.com/docs/extensions) — consumer cancel notify và các phần mở rộng giao thức.
-- [RabbitMQ Reliability Guide](https://www.rabbitmq.com/docs/reliability) — kết nối, sự cố, redelivery và phục hồi.
-- [RabbitMQ Monitoring](https://www.rabbitmq.com/docs/monitoring) — health, metrics, log và trạng thái vận hành.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — connection factory, listener container và recovery.
+- [RabbitMQ AMQP 0-9-1 Protocol Extensions](https://www.rabbitmq.com/docs/extensions) — consumer cancel notify and protocol extensions.
+- [RabbitMQ Reliability Guide](https://www.rabbitmq.com/docs/reliability) — connections, failures, redelivery, and recovery.
+- [RabbitMQ Monitoring](https://www.rabbitmq.com/docs/monitoring) — health, metrics, logs, and operational state.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — connection factory, listener containers, and recovery.
 
-> **Kết nối với kiến trúc hệ thống:** một connection, một channel và một consumer là ba thực thể có vòng đời riêng. Xử lý đúng thông báo shutdown/cancellation giúp các publisher/consumer Java hoặc Spring AMQP hồi phục có kiểm soát, không làm mất tín hiệu lỗi gốc và giữ được ý nghĩa của confirm, ACK, retry, dead-letter trong hệ thống nhắn tin bất đồng bộ.
-
+> **Connection to system architecture:** a connection, a channel, and a consumer are three entities with distinct lifecycles. Properly handling shutdown/cancellation notifications enables Java or Spring AMQP publishers/consumers to recover cleanly, preserve root error signals, and maintain the integrity of confirms, ACKs, retries, and dead-lettering in an asynchronous messaging system.

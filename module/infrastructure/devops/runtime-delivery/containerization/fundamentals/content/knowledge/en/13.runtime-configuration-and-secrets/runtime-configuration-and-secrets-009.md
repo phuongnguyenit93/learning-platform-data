@@ -1,46 +1,46 @@
-# Thay hoặc xoay vòng secret và xác định khi nào cần tạo lại container
+# Rotating or Replacing Secrets and Knowing When to Recreate Containers
 
-Secret như database password, API token, private key và chứng chỉ có thể hết hạn, bị lộ hoặc cần thay theo chính sách bảo mật. Khi thay secret, việc cập nhật file nguồn chưa chắc làm ứng dụng trong container sử dụng giá trị mới. Kết quả phụ thuộc cách secret được đưa vào container, ứng dụng đọc secret lúc nào và nền tảng có hỗ trợ cập nhật trực tiếp hay không.
+Secrets such as database passwords, API tokens, private keys, and certificates can expire, become compromised, or require replacement under security policies. When rotating a secret, updating the source file does not automatically make the containerized application use the new value. The outcome depends on how the secret is supplied to the container, when the application reads the secret, and whether the platform supports live updates.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu image, runtime, cấu hình và vòng đời container. Bài học này giải thích cách thay secret an toàn, phân biệt restart với recreate, xác định khi nào ứng dụng có thể reload mà không cần tạo container mới và cách kiểm chứng quá trình rotation.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study images, runtimes, configuration, and the container lifecycle. This lesson explains how to rotate secrets safely, distinguishes restarting from recreating, identifies when applications can reload without creating a new container, and shows how to verify the rotation process.
 
-## 1. Phân biệt secret, cấu hình và image
+## 1. Distinguishing Secrets, Configuration, and Images
 
-Image chứa ứng dụng cùng runtime và dependency. Khi tạo container, Docker gắn cấu hình runtime như environment variables, mount, network và user vào cấu hình của container. Secret là dữ liệu nhạy cảm được cung cấp cho ứng dụng theo một trong các cơ chế:
+An image contains the application along with its runtime and dependencies. When creating a container, Docker attaches runtime configuration—such as environment variables, mounts, networks, and user settings—to the container configuration. Secrets are sensitive data supplied to the application through one of these mechanisms:
 
-- Environment variable.
-- File được bind mount hoặc volume mount.
-- Docker secret trong Swarm.
-- Secret manager hoặc nền tảng bên ngoài cấp file/credential động.
+- Environment variables.
+- Bind-mounted or volume-mounted files.
+- Docker secrets in Swarm.
+- Secret managers or external platforms provisioning dynamic files/credentials.
 
-Secret không nên được đóng gói trong image hoặc ghi vào Dockerfile. Một image có thể được dùng ở nhiều môi trường; mỗi môi trường cấp secret riêng lúc triển khai.
+Secrets should never be packaged into images or written into Dockerfiles. One image can be used across multiple environments; each environment supplies its own secrets at deployment time.
 
-| Cách cấp secret | Ứng dụng đọc ở đâu | Khi đổi giá trị cần làm gì? |
+| Secret Delivery Mechanism | Where the App Reads It | What to Do When Value Changes |
 |---|---|---|
-| Environment variable lúc tạo container | Environment của tiến trình | Tạo container mới để nhận giá trị mới; restart container cũ vẫn giữ environment cũ |
-| File qua bind mount | Đường dẫn file trong container | Tùy cách mount và ứng dụng đọc lại; có thể cần reload, restart hoặc recreate |
-| File qua Docker Compose secret (file source) | Thường dưới `/run/secrets/<name>` | Cập nhật file nguồn rồi recreate container để chắc chắn container mới nhận mount/nội dung mới |
-| Docker Swarm secret | File trong `/run/secrets/` | Tạo secret object mới và cập nhật service; Swarm thay task/container |
-| Secret agent/volume driver | Đường dẫn do agent/driver cung cấp | Theo cơ chế refresh và reload của nền tảng; xác minh file mới đã tới container |
+| Environment variable at container creation | Process environment | Create a new container to receive the new value; restarting the old container keeps the old environment |
+| File via bind mount | File path inside container | Depends on mount behavior and application re-reading; may require reload, restart, or recreate |
+| File via Docker Compose secret (file source) | Typically under `/run/secrets/<name>` | Update source file and recreate container to guarantee new container receives updated mount/content |
+| Docker Swarm secret | File in `/run/secrets/` | Create a new secret object and update the service; Swarm replaces tasks/containers |
+| Secret agent/volume driver | Path provided by agent/driver | Follow platform refresh and reload mechanisms; verify new file reached the container |
 
-Điểm quan trọng là **thay nguồn secret**, **đưa secret mới vào container** và **làm ứng dụng sử dụng secret mới** là ba bước riêng. Cần xác nhận cả ba bước.
+The key point is that **replacing the secret source**, **delivering the new secret into the container**, and **having the application use the new secret** are three separate steps. Verify all three.
 
-## 2. Restart và recreate khác nhau thế nào?
+## 2. How Restart Differs from Recreate
 
-Restart dừng rồi khởi động lại cùng một container. Recreate xóa hoặc thay container cũ và tạo container mới từ image cùng cấu hình hiện tại.
+Restarting stops and starts the exact same container again. Recreating removes or replaces the old container and creates a new container from the image and current configuration.
 
 ~~~mermaid
 flowchart TD
-    A[Thay secret ở nguồn] --> B{Cơ chế cấp secret}
-    B -->|Environment variable| C[Container config vẫn giữ giá trị cũ]
+    A[Replace secret at source] --> B{Secret delivery mechanism}
+    B -->|Environment variable| C[Container config retains old value]
     C --> D[Recreate container]
-    B -->|File mount có cập nhật| E[Kiểm tra file trong container]
-    E --> F{Ứng dụng tự reload được?}
-    F -->|Có| G[Trigger reload và xác minh]
-    F -->|Không| H[Restart hoặc recreate theo mount/config]
-    B -->|Swarm secret| I[Tạo secret object mới]
+    B -->|File mount updated| E[Check file inside container]
+    E --> F{Can app reload on its own?}
+    F -->|Yes| G[Trigger reload and verify]
+    F -->|No| H[Restart or recreate per mount/config]
+    B -->|Swarm secret| I[Create new secret object]
     I --> J[Update service]
-    J --> K[Swarm thay task/container]
+    J --> K[Swarm replaces tasks/containers]
 ~~~
 
 ### 2.1. Restart
@@ -49,19 +49,19 @@ flowchart TD
 docker restart payments-api
 ~~~
 
-Lệnh này khởi động lại container đã tồn tại. Nó giữ nguyên cấu hình đã được ghi nhận khi container được tạo, bao gồm environment variables, command, image reference và mount definition. Nếu container được tạo với `DB_PASSWORD=old-value`, sửa file `env_file` trên host rồi chạy `docker restart` không làm Docker đọc lại file đó.
+This command restarts an existing container. It preserves the configuration recorded when the container was created, including environment variables, command, image reference, and mount definitions. If the container was created with `DB_PASSWORD=old-value`, editing the `env_file` on the host and running `docker restart` does not make Docker re-read that file.
 
-Restart có thể hữu ích khi:
+Restarting can be useful when:
 
-- Ứng dụng đọc secret từ file đã được cập nhật qua một mount có thể nhìn thấy nội dung mới.
-- Ứng dụng chỉ đọc cấu hình khi khởi động và cần khởi động lại để nạp file mới.
-- Cần khởi động lại tiến trình sau khi thay đổi trạng thái phụ thuộc.
+- The application reads secrets from a file that has been updated through a mount reflecting the new contents.
+- The application reads configuration only at startup and needs a restart to load the new file.
+- The process needs to restart after a dependency state change.
 
-Tuy nhiên, restart không thay đổi cấu hình environment hoặc mount đã lưu trong container.
+However, restarting does not alter environment configuration or mount definitions stored on the container.
 
 ### 2.2. Recreate
 
-Tạo container mới khiến Docker áp dụng cấu hình runtime mới. Với Docker CLI, có thể dừng và xóa container cũ rồi tạo lại từ lệnh hoặc script triển khai đã cập nhật:
+Creating a new container causes Docker to apply updated runtime configuration. With the Docker CLI, you can stop and remove the old container, then recreate it using updated run commands or deployment scripts:
 
 ~~~bash
 docker stop payments-api
@@ -72,19 +72,19 @@ docker run -d --name payments-api \
   registry.example.com/team/payments-api:2.4.0
 ~~~
 
-Ví dụ này minh họa cách tạo lại container; cần giữ nguyên các tùy chọn network, port, volume, resource limit, restart policy và user mà workload thực tế yêu cầu. Nếu container cũ đang mount named volume, xóa container không tự xóa named volume. Không dùng `docker rm -v` khi chưa xác nhận dữ liệu volume có thể bị xóa.
+This example illustrates recreating a container; preserve all network, port, volume, resource limit, restart policy, and user options required by the actual workload. If the old container mounted a named volume, removing the container does not automatically remove the named volume. Do not use `docker rm -v` unless you have confirmed volume data can be deleted.
 
-Với Compose, lệnh thường dùng là:
+With Compose, the usual command is:
 
 ~~~bash
 docker compose up -d --force-recreate payments-api
 ~~~
 
-Compose tạo lại container của service theo cấu hình hiện tại. Nếu chỉ chạy `docker compose restart payments-api`, container được restart nhưng các environment variables được resolve từ lần tạo trước không tự cập nhật.
+Compose recreates the service container according to the current configuration. Running only `docker compose restart payments-api` restarts the container while keeping environment variables resolved from when it was previously created.
 
-## 3. Environment variable không tự thay đổi trong container đang chạy
+## 3. Environment Variables Do Not Change Automatically in Running Containers
 
-Environment variable được truyền cho tiến trình khi container được tạo. Ví dụ:
+Environment variables are passed to the process when the container is created. Example:
 
 ~~~bash
 docker run -d --name api \
@@ -93,9 +93,9 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Nếu thay `DB_PASSWORD` trong file cấu hình hoặc terminal bên ngoài, tiến trình đang chạy không tự nhận giá trị mới. Lệnh `docker exec api sh` mở một tiến trình con; export biến trong shell đó cũng không thay đổi environment của PID 1 hoặc tiến trình ứng dụng đang chạy.
+Changing `DB_PASSWORD` in a config file or external terminal does not update the running process. Running `docker exec api sh` opens a child process; exporting variables inside that shell does not change the environment of PID 1 or the running application process.
 
-Docker không cung cấp lệnh `docker update` để thay environment variables của container hiện có. Cần tạo container mới với giá trị mới:
+Docker does not provide a `docker update` command to alter environment variables of an existing container. You must create a new container with the new values:
 
 ~~~bash
 docker stop api
@@ -105,29 +105,29 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Nếu dùng Compose:
+If using Compose:
 
 ~~~bash
 docker compose --env-file ./config/production.env up -d --force-recreate api
 ~~~
 
-Lưu ý: `--env-file` của lệnh Compose cung cấp biến cho quá trình interpolation trong file Compose; `env_file:` ở cấp service hoặc `environment:` quyết định environment được đưa vào container. Dù dùng cách nào, khi cần áp dụng giá trị environment mới cho container đã tồn tại, phải recreate container.
+Note: `--env-file` on the Compose CLI provides variables for interpolation within the Compose file; service-level `env_file:` or `environment:` determines the environment injected into the container. Either way, to apply new environment values to an existing container, you must recreate the container.
 
-Environment variables có thể xuất hiện trong `docker inspect` và các công cụ quản trị có quyền đọc cấu hình container. Vì vậy, với secret nhạy cảm, file mount hoặc secret manager thường phù hợp hơn. Không đưa secret thật vào lệnh shell có thể lưu trong history hoặc log CI.
+Environment variables can appear in `docker inspect` and management tools authorized to read container config. Therefore, for sensitive secrets, file mounts or a secret manager are usually preferable. Never put real secrets into shell commands that may be saved in history or CI logs.
 
-## 4. Thay secret được mount dưới dạng file
+## 4. Replacing Secrets Mounted as Files
 
-Ứng dụng có thể đọc password từ file thay vì environment variable. Ví dụ ứng dụng dùng biến không nhạy cảm để chỉ đường dẫn:
+Applications can read passwords from files rather than environment variables. For example, an application uses a non-sensitive variable to specify the path:
 
 ~~~text
 DB_PASSWORD_FILE=/run/secrets/db_password
 ~~~
 
-Tiến trình mở file `/run/secrets/db_password` để đọc credential. Cách này giúp secret không xuất hiện trực tiếp trong environment của ứng dụng, dù vẫn phải bảo vệ quyền truy cập file, Docker host và công cụ quản trị.
+The process opens `/run/secrets/db_password` to read credentials. This keeps the secret out of the application's environment, though file access permissions, the Docker host, and management tools still must be protected.
 
-### 4.1. Bind mount một thư mục secret
+### 4.1. Bind Mounting a Secret Directory
 
-Có thể mount thư mục trên host vào container ở chế độ read-only:
+You can mount a directory on the host into the container in read-only mode:
 
 ~~~bash
 docker run -d --name api \
@@ -136,39 +136,39 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Host có file:
+The host has the file:
 
 ~~~text
 /opt/payments/secrets/
 └── db_password
 ~~~
 
-Khi ứng dụng mở `/run/secrets/db_password`, nó đọc nội dung được mount từ host. Read-only ở đây ngăn container ghi qua mount; nó không ngăn quản trị viên hoặc hệ thống quản lý secret cập nhật file nguồn trên host.
+When the application opens `/run/secrets/db_password`, it reads contents mounted from the host. Read-only here prevents the container from writing via the mount; it does not prevent administrators or a secret management system from updating the source file on the host.
 
-### 4.2. Cập nhật file và yêu cầu ứng dụng đọc lại
+### 4.2. Updating the File and Having the Application Re-Read It
 
-Nếu ứng dụng chỉ đọc password lúc khởi động, thay file trên host chưa đủ. Cần trigger cơ chế reload mà ứng dụng hỗ trợ hoặc restart/recreate container để ứng dụng mở file lại.
+If the application reads the password only at startup, updating the file on the host is not enough. You must trigger a reload mechanism supported by the application or restart/recreate the container so the application reopens the file.
 
-Nếu ứng dụng giữ file descriptor đang mở, descriptor đó có thể tiếp tục tham chiếu nội dung cũ sau khi file trên host được thay thế. Nếu ứng dụng cache credential trong bộ nhớ, file mới cũng không tự cập nhật cache đó. Hãy xác minh hành vi reload của ứng dụng thay vì chỉ kiểm tra file đã đổi.
+If the application holds an open file descriptor, that descriptor may keep referencing the old contents after the file on the host is replaced. If the application caches credentials in memory, a new file does not automatically update that cache either. Verify the application's reload behavior rather than checking only that the file changed.
 
-### 4.3. Cẩn trọng khi mount một file đơn lẻ
+### 4.3. Caution When Mounting a Single File
 
-Bind mount trực tiếp một file trên host vào một file trong container có thể tiếp tục tham chiếu inode cũ nếu công cụ rotation thay file bằng thao tác atomic rename. Khi đó, đường dẫn trên host trỏ đến file mới nhưng mount đang tồn tại có thể vẫn thấy file cũ.
+Directly bind-mounting a single host file onto a single file path inside the container can keep pointing to the old inode if a rotation tool replaces the file via atomic rename. In that case, the host path points to the new file while the existing mount inside the container may still see the old file.
 
-Một cách triển khai dễ kiểm soát hơn là mount cả thư mục secret và thay file bên trong thư mục đó. Ứng dụng cần mở lại đường dẫn sau khi file được thay. Nếu ứng dụng hỗ trợ reload, gửi tín hiệu hoặc gọi endpoint reload sau khi xác nhận file mới đã xuất hiện.
+A more controllable approach is mounting the secret directory and replacing files inside that directory. The application must reopen the path after the file is replaced. If the application supports reloading, send the reload signal or call the reload endpoint after confirming the new file is in place.
 
-Ví dụ thay file bằng file tạm rồi rename trên cùng filesystem của host:
+Example replacing a file via a temporary file and rename on the same host filesystem:
 
 ~~~bash
 install -m 0400 /secure/input/db_password.new /opt/payments/secrets/.db_password.next
 mv -f /opt/payments/secrets/.db_password.next /opt/payments/secrets/db_password
 ~~~
 
-Lệnh trên chỉ minh họa cập nhật file nguồn trong thư mục đã mount; cần kiểm tra owner, group, ACL, filesystem và chính sách secret của môi trường. Không ghi secret ra terminal hoặc hiển thị nội dung file. Nếu ứng dụng không thể reload hoặc không đọc được file mới, recreate container là phương án rõ ràng hơn.
+The commands above only illustrate updating a source file inside a mounted directory; verify owner, group, ACLs, filesystem, and secret policies for your environment. Never write secrets to the terminal or print file contents. If the application cannot reload or fails to read the new file, recreating the container is the clearer option.
 
-## 5. Docker Compose secrets và recreate container
+## 5. Docker Compose Secrets and Recreating Containers
 
-Compose có thể khai báo secret từ file nguồn:
+Compose can declare secrets from source files:
 
 ~~~yaml
 services:
@@ -184,46 +184,46 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Trong container, ứng dụng đọc secret tại `/run/secrets/db_password`. Với Compose chạy không dùng Swarm, file-backed secret được triển khai dựa trên cơ chế mount của nền tảng; các tùy chọn owner/mode có thể có giới hạn tùy cách triển khai và hệ điều hành.
+Inside the container, the application reads the secret at `/run/secrets/db_password`. With Compose running without Swarm, file-backed secrets are implemented using the platform's mount mechanisms; owner/mode options may have limitations depending on the implementation and OS.
 
-Khi thay file nguồn, để bảo đảm container được tạo lại theo trạng thái hiện tại:
+When replacing the source file, to guarantee the container is recreated with the current state:
 
 ~~~bash
 docker compose up -d --force-recreate api
 ~~~
 
-Sau khi recreate, xác nhận:
+After recreating, verify:
 
-- Container mới đã được tạo và đang chạy.
-- Secret file tồn tại tại đúng đường dẫn.
-- Quyền file cho phép user ứng dụng đọc.
-- Ứng dụng đã nạp credential mới và kết nối được tới dependency.
-- Log không chứa nội dung secret.
+- The new container was created and is running.
+- The secret file exists at the expected path.
+- File permissions allow the application user to read it.
+- The application loaded the new credential and connects to dependencies.
+- Logs do not contain secret contents.
 
-Không dùng `docker compose restart` như một cách cập nhật environment hoặc mount definition. Restart chỉ khởi động lại container hiện tại.
+Do not use `docker compose restart` as a way to update environment or mount definitions. Restarting merely restarts the existing container.
 
-Compose file-backed secret không giống hoàn toàn Docker Swarm secret. Không giả định rằng file nguồn của Compose có các thuộc tính bất biến, phân phối và quản lý vòng đời giống secret object của Swarm.
+Compose file-backed secrets are not identical to Docker Swarm secrets. Do not assume Compose source files share the immutability, distribution, and lifecycle management properties of Swarm secret objects.
 
-## 6. Xoay vòng Docker Swarm secret
+## 6. Rotating Docker Swarm Secrets
 
-Docker Swarm secret là đối tượng bất biến sau khi tạo. Không sửa nội dung một secret đã tồn tại; khi cần đổi giá trị, tạo secret mới với tên/version mới rồi cập nhật service sử dụng secret đó.
+Docker Swarm secrets are immutable objects once created. You do not edit the contents of an existing secret; when a value needs changing, create a new secret with a new name/version and update services using that secret.
 
-Tạo secret phiên bản mới:
+Create the new secret version:
 
 ~~~bash
 docker secret create db_password_v2 ./secure/db_password_v2.txt
 ~~~
 
-Kiểm tra metadata secret:
+Check secret metadata:
 
 ~~~bash
 docker secret ls
 docker secret inspect db_password_v2
 ~~~
 
-Các lệnh inspect hiển thị metadata, không phải nội dung secret. Bảo vệ quyền truy cập Docker manager và file đầu vào; không in secret ra log.
+Inspect commands show metadata, not secret contents. Protect Docker manager access and input files; never print secrets to logs.
 
-Cập nhật service để dùng secret mới nhưng giữ đường dẫn mà ứng dụng đang đọc:
+Update the service to use the new secret while keeping the path the application reads:
 
 ~~~bash
 docker service update \
@@ -234,90 +234,90 @@ docker service update \
   payments_api
 ~~~
 
-Ứng dụng tiếp tục đọc tại `/run/secrets/db_password`, nhưng task mới nhận nội dung từ secret object `db_password_v2`. Service update thay các task theo chính sách cập nhật; container mới được tạo để áp dụng secret reference mới.
+The application continues reading `/run/secrets/db_password`, yet new tasks receive contents from the `db_password_v2` secret object. Service updates replace tasks according to update policy; new containers are created to apply the new secret reference.
 
-Kiểm tra trạng thái rollout:
+Monitor rollout status:
 
 ~~~bash
 docker service ps payments_api
 docker service inspect payments_api
 ~~~
 
-Chỉ xóa secret cũ sau khi không còn service nào tham chiếu và đã xác nhận không cần rollback:
+Delete the old secret only after no service references it and you have confirmed rollback is unnecessary:
 
 ~~~bash
 docker secret rm db_password_v1
 ~~~
 
-Nếu service vẫn tham chiếu secret cũ, Swarm sẽ từ chối xóa. Giữ secret cũ trong thời gian chuyển đổi có thể hỗ trợ rollback, nhưng credential cũ ở hệ thống đích cũng phải còn hiệu lực trong khoảng thời gian đó.
+If a service still references the old secret, Swarm refuses the deletion. Keeping the old secret during the transition window can support rollback, provided the old credential on the target system also remains valid during that window.
 
-## 7. Rotation an toàn với thời gian gián đoạn thấp
+## 7. Safe Rotation with Minimal Disruption
 
-Không nên thu hồi credential cũ trước khi tất cả consumer đã chuyển sang credential mới. Nếu database chỉ cho phép một password tại một thời điểm, việc đổi password có thể làm những container chưa recreate mất kết nối.
+Do not revoke old credentials before all consumers have switched to the new credential. If a database allows only one password at a time, changing the password can break connections for containers not yet recreated.
 
-Quy trình an toàn thường có giai đoạn overlap:
+A safe workflow typically includes an overlap period:
 
 ~~~mermaid
 flowchart TD
-    A[Kiểm kê consumer đang dùng secret cũ] --> B[Tạo credential mới trong hệ thống đích]
-    B --> C[Phát hành secret version mới]
-    C --> D[Deploy/recreate từng consumer]
-    D --> E[Kiểm tra kết nối bằng credential mới]
-    E --> F{Tất cả consumer đã chuyển?}
-    F -->|Chưa| D
-    F -->|Rồi| G[Thu hồi credential cũ]
-    G --> H[Loại bỏ secret object/file cũ]
-    H --> I[Ghi nhận và đóng rotation]
+    A[Inventory consumers using old secret] --> B[Create new credential in target system]
+    B --> C[Publish new secret version]
+    C --> D[Deploy/recreate consumers incrementally]
+    D --> E[Verify connectivity with new credential]
+    E --> F{All consumers switched?}
+    F -->|No| D
+    F -->|Yes| G[Revoke old credential]
+    G --> H[Remove old secret object/file]
+    H --> I[Record and close rotation]
 ~~~
 
-Các bước thực hiện:
+Execution steps:
 
-1. Kiểm kê tất cả workload sử dụng credential: API, worker, cron job, migration job, công cụ vận hành và tác vụ backup.
-2. Tạo credential mới ở database hoặc dịch vụ đích. Nếu hệ thống hỗ trợ hai credential cùng tồn tại, giữ credential cũ còn hiệu lực trong thời gian chuyển đổi.
-3. Lưu credential mới vào secret manager hoặc file nguồn được bảo vệ.
-4. Tạo secret object/version mới nếu nền tảng yêu cầu.
-5. Cập nhật workload theo từng nhóm hoặc rolling update để giới hạn số instance bị thay cùng lúc.
-6. Xác minh ứng dụng mới kết nối thành công và không còn dùng credential cũ.
-7. Theo dõi lỗi xác thực, connection pool, retry và health check.
-8. Thu hồi credential cũ sau khi mọi consumer đã chuyển.
-9. Xóa secret cũ khỏi nền tảng sau khi hết nhu cầu rollback và hoàn tất lưu vết.
+1. Inventory all workloads using the credential: APIs, workers, cron jobs, migration jobs, operational tools, and backup tasks.
+2. Create the new credential on the database or target service. If the system supports two simultaneous credentials, keep the old credential active during cutover.
+3. Save the new credential in a secret manager or protected source file.
+4. Create a new secret object/version if required by the platform.
+5. Update workloads in batches or via rolling update to limit how many instances are replaced simultaneously.
+6. Verify new applications connect successfully and no longer use the old credential.
+7. Monitor authentication errors, connection pools, retries, and health checks.
+8. Revoke the old credential once all consumers have transitioned.
+9. Remove the old secret from the platform once rollback is no longer needed and audit trails are complete.
 
-Nếu hệ thống đích không hỗ trợ hai credential đồng thời, cần một kế hoạch phối hợp chặt hơn: dừng hoặc drain workload, đổi credential, cập nhật secret và recreate/restart đúng thứ tự. Có thể cần maintenance window để tránh các consumer dùng giá trị cũ trong lúc dịch vụ đã đổi password.
+If the target system does not support two simultaneous credentials, plan tighter coordination: stop or drain workloads, swap the credential, update the secret, and recreate/restart in strict order. A maintenance window may be required to prevent consumers from using the old value after the target service changes its password.
 
-## 8. Khi nào cần reload, restart hoặc recreate?
+## 8. When Do You Need Reload, Restart, or Recreate?
 
-Quyết định phụ thuộc nguồn cấu hình và khả năng reload của ứng dụng:
+The decision depends on the configuration source and the application's reload capability:
 
-| Thay đổi | Restart/reload có đủ không? | Recreate có cần không? |
+| Change | Is Restart/Reload Enough? | Is Recreate Required? |
 |---|---|---|
-| Environment variable truyền lúc tạo container | Restart không đọc lại giá trị mới | Có, cần container mới |
-| File `env_file` trên host thay đổi | Restart không đọc lại file để cập nhật environment | Có, cần container mới |
-| Image hoặc command/entrypoint thay đổi | Restart vẫn dùng image và command của container cũ | Có, cần container mới |
-| Mount definition hoặc secret reference thay đổi | Restart không thay cấu hình mount | Có, cần container mới |
-| Nội dung file trong mounted directory thay đổi, app hỗ trợ reload | Có thể chỉ cần reload | Không nhất thiết |
-| Nội dung file đổi nhưng app chỉ đọc lúc startup | Restart tiến trình/container để đọc lại có thể đủ nếu mount đã thấy file mới | Recreate nếu cần thay mount/config hoặc muốn chắc chắn dùng container config mới |
-| Swarm secret object mới được gắn vào service | Service update thay task để áp dụng secret mới | Task/container mới được tạo bởi Swarm |
-| Credential được agent refresh và app tự reload | Có thể không cần restart nếu cơ chế được hỗ trợ và kiểm chứng | Không nhất thiết |
+| Environment variable passed at container creation | Restart does not re-read new value | Yes, a new container is required |
+| Host `env_file` changed | Restart does not re-read file to update environment | Yes, a new container is required |
+| Image or command/entrypoint changed | Restart still uses the old container's image and command | Yes, a new container is required |
+| Mount definition or secret reference changed | Restart does not alter mount configuration | Yes, a new container is required |
+| File content inside mounted directory changed; app supports reload | Reload alone may suffice | Not necessarily |
+| File content changed; app reads only at startup | Restarting process/container to re-read may suffice if mount sees new file | Recreate if mount/config changed or to guarantee fresh container config |
+| New Swarm secret object attached to service | Service update replaces tasks to apply new secret | New tasks/containers are created by Swarm |
+| Credential refreshed by agent and app auto-reloads | May not need restart if supported and verified | Not necessarily |
 
-Một nguyên tắc thực tế:
+A practical rule of thumb:
 
-- **Reload** khi ứng dụng có cơ chế chính thức để đọc lại cấu hình/credential từ nguồn mới và xác nhận được trạng thái sau reload.
-- **Restart** khi cấu hình file đã có thể đọc từ container hiện tại nhưng tiến trình chỉ nạp lúc khởi động.
-- **Recreate** khi cần thay environment variables, image, command, mount definition, secret reference hoặc các thuộc tính cấu hình chỉ được chốt lúc tạo container.
+- **Reload** when the application has an official mechanism to re-read configuration/credentials from the new source and confirm post-reload state.
+- **Restart** when the configuration file is already readable from the current container but the process loads it only at startup.
+- **Recreate** when changing environment variables, image, command, mount definitions, secret references, or configuration attributes locked at container creation time.
 
-Nếu không chắc file mount có được cập nhật đúng hay không, hãy xác minh file trong container và thử trên môi trường staging. Recreate giúp áp dụng lại mount và cấu hình container, nhưng vẫn cần kiểm tra ứng dụng đã dùng credential mới.
+If unsure whether a mounted file updates properly, verify the file inside the container and test in staging. Recreating reapplies mounts and container configuration, though you still must verify the application uses the new credential.
 
-## 9. Rolling recreate để hạn chế downtime
+## 9. Rolling Recreate to Minimize Downtime
 
-Một container đơn lẻ nếu bị recreate có thể tạo khoảng gián đoạn giữa lúc container cũ dừng và container mới sẵn sàng. Với service có nhiều replica, có thể thay từng nhóm:
+Recreating a single standalone container can cause a brief outage between stopping the old container and the new container becoming ready. For services with multiple replicas, replace them incrementally:
 
-- Đặt health check/readiness phù hợp để chỉ nhận traffic khi ứng dụng đã kết nối dependency.
-- Khởi tạo container mới với secret mới trước khi loại bỏ instance cũ nếu kiến trúc cho phép.
-- Dùng rolling update của Swarm hoặc nền tảng điều phối.
-- Giới hạn update parallelism và theo dõi lỗi trong thời gian monitor.
-- Chỉ thu hồi credential cũ sau khi toàn bộ instance đã chuyển.
+- Configure proper health/readiness checks so traffic flows only once the application connects to dependencies.
+- Start new containers with the new secret before removing old instances if the architecture permits.
+- Use rolling updates in Swarm or your orchestration platform.
+- Limit update parallelism and monitor for errors during the watch window.
+- Revoke the old credential only after all instances have transitioned.
 
-Ví dụ cấu hình update của Swarm có thể đặt trong service:
+Example Swarm update options on a service:
 
 ~~~bash
 docker service update \
@@ -327,23 +327,23 @@ docker service update \
   payments_api
 ~~~
 
-Đây là ví dụ tùy chọn rollout; service phải có đủ replica, health check và tài nguyên để duy trì khả năng phục vụ trong khi cập nhật. Nếu chỉ có một replica, update vẫn có thể gây gián đoạn tùy cấu hình và trạng thái ứng dụng.
+These are example rollout options; the service must have sufficient replicas, health checks, and resources to maintain availability during updates. With only one replica, updates can still cause interruption depending on configuration and application state.
 
-Với Docker Compose trên một host, `--force-recreate` thay container service theo cấu hình Compose nhưng không tự cung cấp rolling update như một orchestrator. Có thể cần scale nhiều replica, reverse proxy/load balancer và quy trình triển khai riêng; không giả định recreate đơn lẻ là zero-downtime.
+With Docker Compose on a single host, `--force-recreate` replaces service containers per Compose configuration, but does not automatically provide rolling updates like an orchestrator. Scaling multiple replicas, using a reverse proxy/load balancer, and a separate deployment workflow may be necessary; never assume a single-container recreate is zero-downtime.
 
-## 10. Kiểm chứng ứng dụng đã sử dụng secret mới
+## 10. Verifying the Application Uses the New Secret
 
-Không in secret để so sánh. Hãy kiểm tra bằng dấu hiệu vận hành:
+Never print secrets to compare them. Verify via operational signals:
 
-- Ứng dụng xác thực thành công với database/API.
-- Kết nối mới được tạo sau thời điểm rotation.
-- Không còn lỗi authentication như HTTP 401/403 hoặc lỗi xác thực database.
-- Health/readiness và smoke test thành công.
-- Secret version hoặc reference được ghi nhận trong release metadata, không ghi giá trị secret.
-- Các worker nền, cron job và tiến trình phụ cũng đã chuyển.
-- Hệ thống đích ghi nhận credential mới được sử dụng nếu có audit log phù hợp.
+- Application authenticates successfully with the database/API.
+- New connections are established after the rotation timestamp.
+- Authentication errors such as HTTP 401/403 or database auth failures stop occurring.
+- Health/readiness checks and smoke tests pass.
+- Secret version or reference is recorded in release metadata without recording secret values.
+- Background workers, cron jobs, and side processes have also transitioned.
+- Target system records the new credential in use if suitable audit logs exist.
 
-Kiểm tra container mới:
+Inspect the new container:
 
 ~~~bash
 docker inspect --format '{{.Id}} {{.Created}} {{.Image}}' payments-api
@@ -351,29 +351,29 @@ docker inspect --format '{{json .Mounts}}' payments-api
 docker logs --since 10m payments-api
 ~~~
 
-Các lệnh trên cho biết container identity, thời điểm tạo và mount. Log cần được kiểm tra theo chính sách che dữ liệu nhạy cảm. Không xuất toàn bộ `docker inspect` nếu cấu hình có environment chứa secret.
+These commands report container identity, creation time, and mounts. Review logs under sensitive-data redaction policies. Never output full `docker inspect` if configuration contains secrets in environment variables.
 
-Với Swarm, kiểm tra task:
+With Swarm, inspect tasks:
 
 ~~~bash
 docker service ps payments_api
 docker service logs --since 10m payments_api
 ~~~
 
-Nếu ứng dụng hỗ trợ endpoint kiểm tra trạng thái cấu hình, chỉ trả về tên/version secret hoặc trạng thái đã nạp, tuyệt đối không trả về nội dung credential.
+If the application provides a configuration status endpoint, return only the secret name/version or loaded status—never return credential contents.
 
-## 11. Rollback khi secret mới không hoạt động
+## 11. Rolling Back When a New Secret Fails
 
-Rollback phải xét cả secret ở container và credential ở hệ thống đích:
+Rollback must account for both the secret in the container and the credential on the target system:
 
-1. Dừng rollout nếu có lỗi xác thực hoặc health check.
-2. Giữ credential cũ còn hiệu lực trong giai đoạn kiểm chứng nếu chính sách cho phép.
-3. Chuyển workload về secret version cũ hoặc credential dự phòng.
-4. Recreate/redeploy workload để mọi instance dùng cùng version đã chọn.
-5. Xác minh kết nối và theo dõi lỗi.
-6. Phân tích nguyên nhân: sai nội dung, sai quyền file, sai đường dẫn, cache, thứ tự rotation hay credential bị thu hồi sớm.
+1. Halt the rollout if authentication errors or health check failures occur.
+2. Keep the old credential active during the verification phase if policy allows.
+3. Switch workloads back to the old secret version or fallback credential.
+4. Recreate/redeploy workloads so all instances use the chosen version.
+5. Verify connectivity and monitor for errors.
+6. Perform root-cause analysis: wrong content, wrong file permissions, wrong path, caching, rotation order, or premature credential revocation.
 
-Với Swarm, có thể cập nhật service quay lại secret cũ nếu secret object cũ vẫn tồn tại:
+With Swarm, you can update the service back to the old secret if the old secret object still exists:
 
 ~~~bash
 docker service update \
@@ -382,27 +382,27 @@ docker service update \
   payments_api
 ~~~
 
-Nếu credential cũ đã bị thu hồi ở database, việc mount lại secret cũ không khôi phục kết nối. Vì vậy, chỉ thu hồi credential cũ sau khi đã hoàn tất rollout và xác minh tất cả consumer.
+If the old credential was already revoked on the database, remounting the old secret will not restore connectivity. Therefore, revoke old credentials only after the rollout finishes and all consumers are verified.
 
-Rollback không có nghĩa giữ secret đã bị lộ hoạt động vô thời hạn. Nếu rotation được thực hiện do nghi ngờ compromise, cần ưu tiên thu hồi credential bị lộ và có kế hoạch khôi phục bằng credential mới đã được kiểm tra.
+Rollback does not mean keeping a compromised secret active indefinitely. If rotation occurred due to suspected compromise, prioritize revoking the exposed credential and recover using a newly issued, verified credential.
 
-## 12. Bảo vệ secret trong suốt quá trình rotation
+## 12. Protecting Secrets Throughout Rotation
 
-- Không commit secret thật vào Git hoặc file cấu hình chung.
-- Không truyền secret qua command-line argument nếu có thể tránh, vì có thể lộ trong shell history, process listing hoặc log CI.
-- Không in secret bằng `cat`, `echo`, debug log hoặc output của pipeline.
-- Giới hạn quyền đọc file và quyền quản trị Docker/Swarm.
-- Dùng đường dẫn mount read-only cho ứng dụng chỉ cần đọc.
-- Cấp mỗi workload đúng secret nó cần, tránh chia sẻ một credential rộng cho nhiều service.
-- Ghi nhận version, thời điểm tạo, consumer và trạng thái rotation thay vì ghi nội dung.
-- Xóa file tạm và bản sao secret theo quy trình an toàn sau khi hoàn tất.
-- Đảm bảo backup, snapshot và log không vô tình giữ credential cũ lâu hơn chính sách.
+- Do not commit real secrets to Git or shared config files.
+- Avoid passing secrets via command-line arguments whenever possible, as they can leak in shell history, process listings, or CI logs.
+- Never print secrets using `cat`, `echo`, debug logs, or pipeline output.
+- Restrict file read permissions and Docker/Swarm administrative access.
+- Use read-only mount paths for applications that only need read access.
+- Give each workload only the secrets it needs; avoid sharing one broad credential across many services.
+- Record version, creation time, consumers, and rotation status rather than recording contents.
+- Securely delete temporary files and secret copies once finished.
+- Ensure backups, snapshots, and logs do not retain old credentials beyond policy.
 
-Environment variables thuận tiện nhưng có thể được đọc qua metadata container bởi người có quyền Docker. File mount cũng không tự an toàn nếu host path, backup hoặc quyền filesystem bị lộ. Bảo mật secret cần kiểm soát cả nguồn, đường truyền, quyền truy cập, tiến trình sử dụng và vòng đời thu hồi.
+Environment variables are convenient, yet readable via container metadata by anyone with Docker privileges. File mounts are also not automatically secure if host paths, backups, or filesystem permissions are exposed. Secret security requires controlling the source, transit, access permissions, consuming processes, and revocation lifecycle.
 
-## 13. Thực hành: thay secret file và recreate bằng Compose
+## 13. Hands-On: Replacing a Secret File and Recreating with Compose
 
-Giả sử service Compose khai báo secret từ file:
+Suppose a Compose service declares a file-sourced secret:
 
 ~~~yaml
 services:
@@ -418,64 +418,64 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Quy trình thử nghiệm:
+Test workflow:
 
-1. Dùng credential thử nghiệm để tạo file `./secrets/db_password.txt` với quyền truy cập hạn chế.
-2. Chạy `docker compose up -d api`.
-3. Xác nhận ứng dụng khởi động và kết nối thành công.
-4. Cấp credential thử nghiệm phiên bản mới ở database hoặc dịch vụ giả lập.
-5. Cập nhật file nguồn bằng kênh bảo mật, không in nội dung.
-6. Chạy `docker compose up -d --force-recreate api`.
-7. Xác nhận container có thời điểm tạo mới, secret file đọc được và ứng dụng kết nối bằng credential mới.
-8. Chỉ sau khi test thành công mới thu hồi credential cũ.
+1. Create `./secrets/db_password.txt` with a test credential and restricted permissions.
+2. Run `docker compose up -d api`.
+3. Confirm the application starts and connects successfully.
+4. Issue a new test credential version on the test database or mock service.
+5. Update the source file over a secure channel without printing contents.
+6. Run `docker compose up -d --force-recreate api`.
+7. Confirm the container has a new creation timestamp, the secret file is readable, and the application connects using the new credential.
+8. Only after testing succeeds, revoke the old credential.
 
-Có thể xem thời điểm tạo container:
+You can check the container creation timestamp:
 
 ~~~bash
 docker inspect --format '{{.Created}}' "$(docker compose ps -q api)"
 ~~~
 
-Nếu ứng dụng có thể reload file an toàn, thử quy trình reload riêng ở môi trường thử nghiệm và so sánh với recreate. Ghi rõ ứng dụng mở lại file như thế nào, cần tín hiệu nào và cách xác minh credential mới được sử dụng.
+If the application can reload files safely, test the reload workflow separately in a test environment and compare it with recreate. Document how the application reopens files, which signals it needs, and how to verify the new credential is active.
 
-## 14. Lỗi thường gặp
+## 14. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Đã sửa env file nhưng ứng dụng vẫn dùng password cũ | Container giữ environment từ lần tạo trước | Recreate container bằng cấu hình mới |
-| Chạy `docker restart` nhưng secret env không đổi | Restart chỉ khởi động lại cùng container | Dùng recreate hoặc Compose `up --force-recreate` |
-| File trên host mới nhưng ứng dụng vẫn xác thực bằng credential cũ | Ứng dụng cache secret hoặc giữ file descriptor cũ | Kiểm tra mount, mở lại file và trigger reload/restart |
-| Đổi file nguồn nhưng file trong container không đổi | Mount file đơn lẻ vẫn gắn inode cũ hoặc backend không refresh | Mount thư mục, kiểm tra nội dung qua ứng dụng hoặc recreate |
-| Compose secret mới có trên host nhưng container chưa nhận | Container chưa được tạo lại hoặc secret source chưa đúng | Kiểm tra Compose config và recreate service |
-| Swarm báo không thể sửa secret | Swarm secret bất biến | Tạo secret object version mới và update service |
-| Một số replica kết nối được, số khác lỗi | Rotation chưa hoàn tất trên mọi consumer hoặc rollout không đồng đều | Kiểm tra từng task/container và secret version |
-| Rollback mount secret cũ nhưng kết nối vẫn lỗi | Credential cũ đã bị thu hồi ở hệ thống đích | Khôi phục credential hợp lệ theo quy trình của hệ thống đích |
-| Container mới không đọc được secret | UID/GID hoặc file mode không phù hợp | Kiểm tra owner, group, quyền và user trong container |
+| Edited env file, yet app still uses old password | Container retains environment from creation time | Recreate container with new configuration |
+| Ran `docker restart`, yet secret env did not change | Restart merely restarts the same container | Use recreate or Compose `up --force-recreate` |
+| Host file updated, yet app still authenticates with old credential | App caches secret or holds old file descriptor | Check mount, reopen file, and trigger reload/restart |
+| Source file replaced, yet file inside container unchanged | Single-file mount still points to old inode or backend did not refresh | Mount a directory, verify contents via app, or recreate |
+| New Compose secret on host, yet container did not receive it | Container not recreated or secret source is wrong | Check Compose config and recreate service |
+| Swarm reports secret cannot be modified | Swarm secrets are immutable | Create new versioned secret object and update service |
+| Some replicas connect while others fail | Rotation incomplete across consumers or uneven rollout | Check individual tasks/containers and secret versions |
+| Rolled back to old secret mount, yet connection still fails | Old credential already revoked on target system | Restore valid credential per target system workflow |
+| New container cannot read secret | Mismatched UID/GID or file mode | Check owner, group, permissions, and container user |
 
-## 15. Checklist hoàn tất một lần rotation
+## 15. Checklist for Completing a Rotation
 
-- [ ] Xác định mọi service, worker và job đang dùng secret cũ.
-- [ ] Biết secret được cấp qua environment, file mount, Compose hay Swarm.
-- [ ] Xác định ứng dụng đọc secret lúc startup hay hỗ trợ reload.
-- [ ] Tạo credential mới và giữ overlap nếu hệ thống cho phép.
-- [ ] Cập nhật secret source/object và cấp cho đúng consumer.
-- [ ] Recreate/redeploy khi environment, mount hoặc secret reference cần thay.
-- [ ] Xác minh tất cả instance đã dùng secret mới mà không in giá trị secret.
-- [ ] Kiểm tra health, kết nối mới, log và audit record.
-- [ ] Thu hồi credential cũ sau khi không còn consumer sử dụng.
-- [ ] Xóa secret object/file cũ khi không còn nhu cầu rollback.
-- [ ] Lưu version, thời điểm, người/phương tiện thực hiện và kết quả rotation.
+- [ ] Identified all services, workers, and jobs using the old secret.
+- [ ] Identified whether the secret is supplied via environment, file mount, Compose, or Swarm.
+- [ ] Determined whether the application reads secrets at startup or supports reload.
+- [ ] Created the new credential and maintained overlap if the system allows.
+- [ ] Updated the secret source/object and granted it to the right consumers.
+- [ ] Recreated/redeployed when environment, mounts, or secret references changed.
+- [ ] Verified all instances use the new secret without printing secret values.
+- [ ] Checked health, new connections, logs, and audit records.
+- [ ] Revoked the old credential once no consumers remain.
+- [ ] Removed old secret objects/files when rollback is no longer needed.
+- [ ] Logged version, timestamp, operator/automation identity, and rotation outcome.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Environment variables được chốt khi tạo container; sửa file nguồn rồi restart không cập nhật environment cũ.
-- Recreate tạo container mới với image, environment, mount và secret reference hiện tại.
-- File mount có thể cập nhật mà không recreate, nhưng ứng dụng phải đọc lại; file descriptor hoặc cache có thể vẫn giữ giá trị cũ.
-- Mount cả thư mục secret giúp tránh một số vấn đề inode khi thay file bằng atomic rename; cần xác minh trên nền tảng thật.
-- Compose file-backed secret và Docker Swarm secret có cơ chế triển khai khác nhau.
-- Swarm secret bất biến: tạo version mới, cập nhật service và để Swarm thay task.
-- Rotation an toàn nên tạo credential mới, chuyển tất cả consumer, xác minh rồi mới thu hồi credential cũ.
-- Dùng reload khi ứng dụng hỗ trợ và đã kiểm chứng; restart khi cần nạp lại file; recreate khi thay environment, image, command, mount hoặc secret reference.
-- Rolling update có thể giảm downtime khi có nhiều replica và health check phù hợp; recreate một container đơn lẻ không tự bảo đảm zero-downtime.
-- Không in, commit hoặc đưa secret vào image; kiểm chứng rotation bằng version, health và kết nối thay vì hiển thị giá trị.
+- Environment variables are locked at container creation; editing source files and restarting does not update the old environment.
+- Recreating creates a new container with the current image, environment, mounts, and secret references.
+- File mounts can update without recreating, yet the application must re-read them; open file descriptors or caches can still retain old values.
+- Mounting the secret directory avoids certain inode issues during atomic rename updates; verify on the actual platform.
+- Compose file-backed secrets and Docker Swarm secrets have different implementation mechanisms.
+- Swarm secrets are immutable: create a new version, update the service, and let Swarm replace tasks.
+- Safe rotation creates the new credential, transitions all consumers, verifies, and only then revokes the old credential.
+- Use reload when supported and verified by the app; restart when re-reading files at startup; recreate when changing environment, image, command, mounts, or secret references.
+- Rolling updates can reduce downtime with multiple replicas and proper health checks; recreating a single standalone container does not guarantee zero downtime.
+- Never print, commit, or put secrets into images; verify rotation via version, health, and connectivity rather than displaying values.
 
-Xoay vòng secret là một thay đổi cấu hình có vòng đời. Khi hiểu cách secret được cấp, cách ứng dụng nạp lại và cấu hình container được chốt ở thời điểm nào, người vận hành có thể quyết định chính xác giữa reload, restart và recreate, đồng thời giảm nguy cơ downtime hoặc để credential cũ tiếp tục được sử dụng.
+Secret rotation is a configuration change with a lifecycle. By understanding how secrets are supplied, how applications reload them, and when container configuration is locked in, operators can choose accurately between reload, restart, and recreate while minimizing downtime and preventing old credentials from lingering in use.

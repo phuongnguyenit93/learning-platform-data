@@ -1,56 +1,56 @@
-# Cấu hình transaction manager dùng cùng DataSource
+# Configuring the Transaction Manager to Use the Same DataSource
 
-Trong một ứng dụng MyBatis tích hợp Spring, `@Transactional` chỉ điều phối đúng các thao tác Mapper khi transaction manager và `SqlSessionFactory` cùng tham gia một tài nguyên `DataSource` phù hợp. Cùng địa chỉ cơ sở dữ liệu hoặc cùng tài khoản đăng nhập chưa đủ để bảo đảm điều đó.
+In a MyBatis application integrated with Spring, `@Transactional` coordinates Mapper operations properly only when the transaction manager and `SqlSessionFactory` share a compatible `DataSource` resource. Having the same database address or the same login credentials is not enough to guarantee that.
 
-Mục tiêu của cấu hình là để transaction manager mở giao dịch trên một kết nối, còn MyBatis lấy đúng kết nối đang gắn với giao dịch ấy. Khi cấu hình đúng, nhiều statement trong một đơn vị nghiệp vụ có thể commit hoặc rollback cùng nhau mà service không phải quản lý `SqlSession` thủ công.
+The goal of the configuration is for the transaction manager to open a transaction on a connection, while MyBatis obtains the exact connection bound to that transaction. When configured correctly, multiple statements within one business unit can commit or roll back together without the service managing `SqlSession` manually.
 
-## 1. Vì sao phải dùng cùng DataSource?
+## 1. Why Must They Use the Same DataSource?
 
-Với giao dịch JDBC cục bộ, Spring quản lý kết nối theo nguồn dữ liệu. Transaction manager lấy kết nối từ `DataSource`, thiết lập trạng thái giao dịch và gắn tài nguyên đó với ngữ cảnh thực thi hiện tại.
+With local JDBC transactions, Spring manages connections per data source. The transaction manager obtains a connection from the `DataSource`, configures its transaction state, and binds that resource to the current execution context.
 
-Khi MyBatis-Spring chạy Mapper, cơ chế transaction tích hợp tìm kết nối phù hợp thông qua Spring. Muốn gặp đúng tài nguyên đang được transaction manager quản lý, factory của MyBatis phải dùng nguồn dữ liệu được liên kết nhất quán với manager.
+When MyBatis-Spring executes a Mapper, the integrated transaction mechanism looks up the appropriate connection through Spring. To find the exact resource managed by the transaction manager, MyBatis's factory must use a data source wired consistently with the manager.
 
 ```text
-                           DataSource chung
-                           /              \
-                          /                \
-             transaction manager      SqlSessionFactory
+                           Shared DataSource
+                           /               \
+                          /                 \
+             transaction manager       SqlSessionFactory
                        |                     |
-                       |               Mapper qua MyBatis-Spring
+                       |               Mapper via MyBatis-Spring
                        |                     |
-                       +---- kết nối giao dịch được dùng chung ----+
+                       +---- shared transactional connection ----+
 ```
 
-Nếu transaction manager dùng pool A nhưng Mapper dùng pool B, một annotation ở service không tự hợp nhất hai kết nối thành một giao dịch JDBC duy nhất.
+If the transaction manager uses pool A while the Mapper uses pool B, an annotation on the service cannot automatically merge two connections into a single JDBC transaction.
 
-### 1.1. Cùng URL không đồng nghĩa cùng tài nguyên giao dịch
+### 1.1. Same URL Does Not Mean Same Transaction Resource
 
-Hai bean sau có thể kết nối tới cùng cơ sở dữ liệu nhưng vẫn là hai pool độc lập:
+Two beans can connect to the same database and still be two independent pools:
 
 ```text
 poolA --> jdbc:.../application_db
 poolB --> jdbc:.../application_db
 ```
 
-Nếu manager quản lý pool A và MyBatis lấy kết nối từ pool B, rollback trên kết nối của A không tự rollback lệnh ghi đã thực thi trên kết nối của B.
+If the manager governs pool A and MyBatis obtains connections from pool B, rolling back on A's connection will not roll back write statements already executed on B's connection.
 
-Với cấu hình thông thường, cách rõ ràng nhất là inject cùng một bean `DataSource` vào cả hai thành phần. Khi dùng proxy hoặc routing datasource, cần hiểu tài nguyên đích và quy tắc liên kết của Spring; không chỉ so sánh chuỗi URL.
+In typical configurations, the clearest approach is to inject the exact same `DataSource` bean into both components. When using proxy or routing data sources, understand the target resource and Spring's resource-binding rules; do not merely compare URL strings.
 
-## 2. Các thành phần phải liên kết đúng
+## 2. Components That Must Be Wired Consistently
 
-| Thành phần | Vai trò | Cấu hình cần nhất quán |
+| Component | Role | Required Consistency |
 |---|---|---|
-| `DataSource` | Cung cấp kết nối | Là nguồn dữ liệu được chọn cho đơn vị công việc |
-| `SqlSessionFactory` | Tạo phiên và thực thi Mapper | Dùng nguồn dữ liệu phù hợp và cơ chế transaction tích hợp Spring |
-| `SqlSessionTemplate` hoặc Mapper proxy | Điểm gọi MyBatis trong ứng dụng Spring | Dùng đúng factory, không tự mở một đường phiên độc lập |
-| Transaction manager | Bắt đầu, commit và rollback giao dịch | Quản lý nguồn dữ liệu tương ứng |
-| `@Transactional` | Chọn ranh giới và chính sách giao dịch | Chọn đúng manager khi có nhiều manager |
+| `DataSource` | Supplies connections | Must be the chosen data source for the unit of work |
+| `SqlSessionFactory` | Creates sessions and executes Mappers | Must use the matching data source and Spring-integrated transaction mechanism |
+| `SqlSessionTemplate` or Mapper proxy | Entry point for MyBatis calls in Spring | Uses the right factory without opening a separate session path |
+| Transaction manager | Begins, commits, and rolls back transactions | Manages the corresponding data source |
+| `@Transactional` | Selects transaction boundary and policy | Selects the right manager when multiple managers exist |
 
-Đây là một chuỗi liên kết. Chọn đúng manager nhưng Mapper bị scan vào factory khác vẫn có thể sai; chọn đúng factory nhưng service chọn manager khác cũng chưa đạt mục tiêu.
+This is a single chain of links. Picking the right manager while the Mapper is scanned into another factory can still fail; picking the right factory while the service selects another manager also misses the goal.
 
-## 3. Cấu hình Java cho một nguồn dữ liệu
+## 3. Java Configuration for a Single Data Source
 
-Ví dụ dưới đây giả định ứng dụng đã có bean `DataSource` tên `appDataSource`, được cấu hình kết nối theo môi trường. Các thư viện Spring JDBC, MyBatis và MyBatis-Spring phải tương thích với dự án.
+The example below assumes the application already has a `DataSource` bean named `appDataSource`, configured for the environment. Spring JDBC, MyBatis, and MyBatis-Spring libraries must be compatible with the project.
 
 ```java
 package example.config;
@@ -98,48 +98,48 @@ public class PersistenceConfig {
 }
 ```
 
-Cả hai phương thức bean đều nhận `@Qualifier("appDataSource")`. Đây là điểm cần nhìn rõ khi đọc cấu hình, thay vì suy luận từ tên biến `dataSource`.
+Both bean methods accept `@Qualifier("appDataSource")`. This makes the binding obvious when reading the configuration instead of guessing from the parameter name `dataSource`.
 
-`SqlSessionFactoryBean` dùng cơ chế transaction tích hợp Spring theo mặc định; ví dụ đặt `SpringManagedTransactionFactory` tường minh để thể hiện chủ đích. Không thay nó bằng chiến lược JDBC tự quản lý giao dịch rồi kỳ vọng phối hợp Spring giữ nguyên.
+`SqlSessionFactoryBean` uses Spring's integrated transaction mechanism by default; the example sets `SpringManagedTransactionFactory` explicitly to make the intent clear. Do not swap it out for a standalone JDBC transaction strategy and expect Spring coordination to remain intact.
 
-`@MapperScan` gắn các interface trong package với factory đã đặt tên. Mapper được inject sẽ đi qua cơ chế MyBatis-Spring; service không cần gọi `openSession()`.
+`@MapperScan` binds interfaces in the package to the named factory. Injected Mappers go through MyBatis-Spring; services never need to call `openSession()`.
 
-Lớp cấu hình và các service cần được Spring nạp thực sự. Chỉ có annotation trong một lớp nằm ngoài context chưa tạo ra hạ tầng giao dịch hoạt động.
+Both the configuration class and services must actually be loaded by Spring. Simply having annotations on a class outside the context does not produce working transaction infrastructure.
 
-## 4. Chọn transaction manager ở service
+## 4. Selecting the Transaction Manager in a Service
 
-Khi tên manager không phải quy ước mặc định hoặc khi ứng dụng có nhiều manager, chọn tường minh:
+When the manager name does not follow a default convention or when the application has multiple managers, select it explicitly:
 
 ```java
 @Transactional(transactionManager = "appTransactionManager")
 public void placeOrder(long stockId, int quantity, String orderCode) {
-    // Các thao tác Mapper trong đơn vị nghiệp vụ.
+    // Mapper operations within the business unit.
 }
 ```
 
-Tên trong annotation là tên bean Spring, không phải tên lớp transaction manager hay tên nguồn dữ liệu.
+The name in the annotation is the Spring bean name, not the transaction manager class name or the data source name.
 
-Giả sử lời gọi đến từ một bean khác thông qua proxy Spring, luồng thực thi mong muốn là:
+Assuming the call comes from another bean through the Spring proxy, the intended execution flow is:
 
 ```text
-Proxy giao dịch chọn appTransactionManager
+Transaction proxy selects appTransactionManager
     |
-    +-- manager lấy kết nối từ appDataSource và bắt đầu giao dịch
+    +-- manager obtains connection from appDataSource and starts transaction
     |
-    +-- service gọi Mapper của appSqlSessionFactory
+    +-- service invokes Mappers of appSqlSessionFactory
     |
-    +-- MyBatis-Spring dùng kết nối tham gia giao dịch đó
+    +-- MyBatis-Spring uses the connection participating in that transaction
     |
-    +-- kết thúc service --> commit hoặc rollback theo quy tắc
+    +-- service finishes --> commit or roll back per rules
 ```
 
-Không tự gọi `commit()`, `rollback()` hoặc `close()` trên phiên do hạ tầng MyBatis-Spring quản lý. Ranh giới hoàn tất ở đây thuộc transaction manager của Spring.
+Do not manually call `commit()`, `rollback()`, or `close()` on sessions managed by MyBatis-Spring infrastructure. Completion boundaries here belong to Spring's transaction manager.
 
-## 5. Ví dụ hai Mapper cần rollback cùng nhau
+## 5. Example: Two Mappers That Must Roll Back Together
 
-Giả sử khi đặt đơn hàng, ứng dụng phải giảm tồn kho và ghi đơn. Cả hai bảng nằm trong cùng nguồn dữ liệu và dùng transaction manager đã cấu hình.
+Suppose placing an order requires reducing stock and inserting the order. Both tables reside in the same data source and use the configured transaction manager.
 
-### 5.1. Mapper tồn kho
+### 5.1. Stock Mapper
 
 ```java
 public interface StockMapper {
@@ -159,7 +159,7 @@ public interface StockMapper {
 </mapper>
 ```
 
-### 5.2. Mapper đơn hàng
+### 5.2. Order Mapper
 
 ```java
 public interface OrderMapper {
@@ -178,9 +178,9 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Các interface trên nằm trong package đã quét; các XML nằm ở vị trí factory nạp và có namespace khớp tên đầy đủ. `@Param` thuộc `org.apache.ibatis.annotations.Param`.
+These interfaces reside in the scanned package; the XML files sit where the factory loads them and have namespaces matching the fully qualified interface names. `@Param` belongs to `org.apache.ibatis.annotations.Param`.
 
-### 5.3. Service điều phối
+### 5.3. Coordinating Service
 
 ```java
 @Service
@@ -196,54 +196,54 @@ public class OrderService {
     @Transactional(transactionManager = "appTransactionManager")
     public void placeOrder(long stockId, int quantity, String orderCode) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
 
         if (stockMapper.decrease(stockId, quantity) != 1) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
 
         if (orderMapper.insert(orderCode, stockId, quantity) != 1) {
-            throw new IllegalStateException("Không tạo được đơn hàng");
+            throw new IllegalStateException("Failed to create order");
         }
     }
 }
 ```
 
-Nếu bước ghi đơn gặp lỗi runtime và lỗi được truyền ra ngoài service, quy tắc rollback mặc định của Spring áp dụng. Khi hai Mapper thật sự dùng cùng tài nguyên giao dịch, phần giảm tồn kho chưa commit cũng được rollback.
+If inserting the order raises a runtime error and that error propagates out of the service, Spring's default rollback rules apply. When both Mappers truly share the same transaction resource, the uncommitted stock deduction is rolled back as well.
 
-Nếu manager dùng nguồn dữ liệu khác, annotation vẫn có thể tồn tại nhưng phần giảm tồn kho không được bảo đảm rollback theo giao dịch mà ta tưởng đang quản lý. Đó là lý do cần kiểm chứng bằng hành vi ghi thực tế.
+If the manager uses a different data source, the annotation may still be present, yet the stock deduction is not guaranteed to roll back under the transaction we thought was managing it. That is why verification with real write behavior is essential.
 
-## 6. DataSourceTransactionManager hay JdbcTransactionManager?
+## 6. DataSourceTransactionManager or JdbcTransactionManager?
 
-`DataSourceTransactionManager` là lựa chọn quen thuộc cho giao dịch JDBC cục bộ trên một nguồn dữ liệu. `JdbcTransactionManager` cũng thuộc hạ tầng Spring JDBC và bổ sung cách dịch exception ở các bước commit/rollback trong những phiên bản Spring hỗ trợ nó.
+`DataSourceTransactionManager` is the familiar choice for local JDBC transactions on a single data source. `JdbcTransactionManager` also belongs to Spring JDBC infrastructure and adds exception translation during commit/rollback steps in Spring versions that support it.
 
-Lựa chọn lớp cụ thể phụ thuộc phiên bản Spring và quy ước của dự án. Nguyên tắc không đổi: manager được chọn phải quản lý nguồn dữ liệu mà MyBatis thực sự dùng trong đơn vị công việc đó.
+The specific class choice depends on the Spring version and project conventions. The unchanging principle is that the chosen manager must govern the data source that MyBatis actually uses in that unit of work.
 
-Không chọn một transaction manager chỉ vì nó đã có sẵn trong context. Ví dụ một manager của hạ tầng khác hoặc một manager dùng nguồn dữ liệu khác cần được đánh giá theo tài nguyên mà nó thật sự quản lý.
+Do not pick a transaction manager merely because one already exists in the context. For example, a manager from another infrastructure layer or a manager using a different data source must be evaluated by the exact resource it governs.
 
-Với môi trường JTA hoặc giao dịch phân tán, mô hình phối hợp tài nguyên có yêu cầu riêng. Cấu hình một manager JDBC cục bộ cho mỗi nguồn không tự tạo ra một giao dịch nguyên tử xuyên nhiều nguồn dữ liệu.
+In JTA or distributed transaction environments, resource coordination has its own requirements. Configuring one local JDBC manager per source does not automatically produce an atomic transaction spanning multiple data sources.
 
-## 7. Spring Boot: xác định bean tự cấu hình trước khi ghi đè
+## 7. Spring Boot: Identify Auto-Configured Beans Before Overriding
 
-Khi dùng MyBatis Spring Boot starter cùng hạ tầng JDBC của Boot, nhiều bean có thể được tạo tự động dựa trên các bean hiện diện và điều kiện tự cấu hình.
+When using the MyBatis Spring Boot starter together with Boot's JDBC infrastructure, many beans may be created automatically based on present beans and auto-configuration conditions.
 
-Trong trường hợp một nguồn dữ liệu đơn giản, có thể không cần sao chép toàn bộ cấu hình Java ở trên. Tuy nhiên, cần xác nhận factory và transaction manager thực tế được tạo từ nguồn dữ liệu nào.
+In a simple single-datasource setup, copying the entire Java configuration above may not be necessary. Still, confirm which data source the auto-created factory and transaction manager actually use.
 
-Khi ứng dụng tự tạo factory, có nhiều `DataSource` hoặc có nhiều transaction manager, đừng suy luận rằng cấu hình mặc định vẫn tự chọn đúng mọi thứ. Dùng tên bean, qualifier và cấu hình scan để thể hiện liên kết rõ ràng.
+When the application creates its own factory, has multiple `DataSource` beans, or has multiple transaction managers, do not assume default configuration automatically selects everything properly. Use bean names, qualifiers, and scan configurations to make bindings explicit.
 
-`@Primary` có thể giúp chọn bean mặc định khi inject theo kiểu, nhưng không phải một cơ chế liên kết giao dịch. Nếu factory được cấu hình tường minh với nguồn A còn manager mặc định nhận nguồn B, có `@Primary` ở nơi khác không tự sửa mối liên kết sai đó.
+`@Primary` can help pick a default bean when injecting by type, but it is not a transaction-binding mechanism. If the factory is explicitly configured with source A while the default manager receives source B, putting `@Primary` elsewhere will not fix that mismatched wiring.
 
-## 8. Nhiều nguồn dữ liệu: lập bản đồ trước khi cấu hình
+## 8. Multiple Data Sources: Map Everything Before Configuring
 
-Một ứng dụng có thể tổ chức như sau:
+An application might be organized as follows:
 
-| Nhóm | DataSource | SqlSessionFactory | Transaction manager |
+| Group | DataSource | SqlSessionFactory | Transaction Manager |
 |---|---|---|---|
-| Bán hàng | `salesDataSource` | `salesSqlSessionFactory` | `salesTransactionManager` |
-| Báo cáo | `reportDataSource` | `reportSqlSessionFactory` | `reportTransactionManager` |
+| Sales | `salesDataSource` | `salesSqlSessionFactory` | `salesTransactionManager` |
+| Reporting | `reportDataSource` | `reportSqlSessionFactory` | `reportTransactionManager` |
 
-Với từng nhóm, tạo factory và manager từ cùng nguồn dữ liệu tương ứng, rồi quét Mapper vào đúng factory:
+For each group, build the factory and manager from the same corresponding data source, then scan Mappers into the matching factory:
 
 ```java
 @MapperScan(
@@ -259,47 +259,47 @@ Với từng nhóm, tạo factory và manager từ cùng nguồn dữ liệu tư
 )
 ```
 
-Service ghi bán hàng chọn:
+The sales write service selects:
 
 ```java
 @Transactional(transactionManager = "salesTransactionManager")
 ```
 
-Nếu service này đồng thời gọi Mapper báo cáo dùng nguồn dữ liệu khác, lời gọi đó không tự trở thành một phần nguyên tử của giao dịch bán hàng. Cần thiết kế cách phối hợp phù hợp với yêu cầu; không đặt thêm tên manager vào một chỗ rồi coi hai kết nối đã hợp nhất.
+If this service simultaneously invokes a reporting Mapper backed by a different data source, that call does not automatically become an atomic part of the sales transaction. Design coordination appropriate to requirements; do not simply put a manager name in one place and assume two connections are merged.
 
-Cũng tránh phạm vi `@MapperScan` chồng lấn khiến cùng interface bị gắn nhầm factory. Khi nhìn vào một Mapper, nhóm phát triển nên xác định được nó đi đến nguồn dữ liệu và manager nào.
+Also avoid overlapping `@MapperScan` scopes that cause an interface to be bound to the wrong factory. Looking at any Mapper, developers should be able to tell which data source and manager it uses.
 
-## 9. Proxy và routing DataSource
+## 9. Proxy and Routing DataSources
 
-Trong cấu hình có `TransactionAwareDataSourceProxy`, `LazyConnectionDataSourceProxy` hoặc routing datasource, những bean nhìn thấy ở các tầng có thể là wrapper. Cần hiểu wrapper nào Spring tháo ra hoặc dùng làm tài nguyên liên kết.
+In setups using `TransactionAwareDataSourceProxy`, `LazyConnectionDataSourceProxy`, or a routing data source, the beans visible across layers may be wrappers. Understand which wrapper Spring unwraps or uses as the binding resource key.
 
-Nguyên tắc thực hành là cấu hình theo đúng mô hình tích hợp của các proxy đang dùng, để MyBatis và transaction manager cùng gặp một tài nguyên giao dịch nhất quán. Một phép so sánh tham chiếu đơn giản chỉ là gợi ý chẩn đoán khi không có wrapper đặc biệt.
+The practical rule is to follow the exact integration model of the proxies in use so MyBatis and the transaction manager encounter a consistent transaction resource. Simple reference comparison is only a diagnostic hint when no special wrapper is present.
 
-Với routing datasource, lựa chọn tuyến cần nhất quán trong suốt giao dịch. Đổi ngữ cảnh định tuyến giữa hai statement không có nghĩa kết nối đã được gắn với giao dịch sẽ tự chuyển sang cơ sở dữ liệu khác.
+With a routing data source, the route selection must remain consistent throughout the transaction. Switching the routing context between two statements does not mean a connection already bound to the transaction will switch to a different database.
 
-Đặc biệt, nếu manager lấy kết nối khi bắt đầu giao dịch thì thiết lập tuyến bên trong thân phương thức `@Transactional` có thể đã quá muộn. Cần xác định thời điểm chọn tuyến theo thiết kế proxy và cách lấy kết nối của ứng dụng.
+In particular, if the manager obtains a connection when the transaction starts, setting the route inside the `@Transactional` method body may already be too late. Determine when routing is selected according to the application's proxy design and connection-acquisition timing.
 
-## 10. Kết hợp MyBatis với JdbcTemplate
+## 10. Combining MyBatis with JdbcTemplate
 
-Một service có thể dùng cả MyBatis Mapper và `JdbcTemplate` trong cùng giao dịch JDBC cục bộ nếu cả hai được cấu hình với tài nguyên nguồn dữ liệu tương ứng và tham gia hạ tầng Spring đúng cách.
+A service can use both MyBatis Mappers and `JdbcTemplate` within the same local JDBC transaction if both are configured with the matching data source resource and participate properly in Spring infrastructure.
 
 ```text
-Spring transaction trên appDataSource
+Spring transaction on appDataSource
     |
-    +-- MyBatis Mapper --> kết nối giao dịch
+    +-- MyBatis Mapper --> transactional connection
     |
-    +-- JdbcTemplate(appDataSource) --> cùng tài nguyên giao dịch
+    +-- JdbcTemplate(appDataSource) --> same transaction resource
 ```
 
-Không tự gọi `DriverManager.getConnection(...)` chỉ vì URL giống nguồn dữ liệu đang dùng. Kết nối lấy trực tiếp theo đường độc lập không tự được gắn vào giao dịch Spring hiện tại.
+Do not manually call `DriverManager.getConnection(...)` just because the URL matches the active data source. A connection obtained independently is not automatically bound to the current Spring transaction.
 
-Tương tự, một `SqlSessionFactory` khác được tạo riêng trong service không tự tham gia đúng cấu hình chỉ vì nó đọc cùng thông tin kết nối. Hãy sử dụng hạ tầng đã được container liên kết.
+Similarly, another `SqlSessionFactory` created separately inside a service does not automatically participate properly just because it reads the same connection settings. Always use the infrastructure wired by the container.
 
-## 11. Kiểm tra cấu hình và kiểm chứng rollback
+## 11. Checking Configuration and Verifying Rollback
 
-### 11.1. Đối chiếu tài nguyên ở cấu hình đơn giản
+### 11.1. Comparing Resources in Simple Configurations
 
-Trong cấu hình không dùng wrapper đặc biệt, có thể kiểm tra nguồn dữ liệu mà factory và manager đang giữ:
+In a configuration without special wrappers, you can inspect the data sources held by the factory and manager:
 
 ```java
 DataSource mapperSource = appSqlSessionFactory
@@ -312,39 +312,39 @@ DataSource transactionSource = appTransactionManager.getDataSource();
 System.out.println(mapperSource == transactionSource);
 ```
 
-Kết quả `true` là một xác nhận hữu ích cho cấu hình cùng instance trong trường hợp đơn giản. Nó không thay thế kiểm thử giao dịch và không phải quy tắc tổng quát để kết luận mọi cấu hình proxy đều đúng hoặc sai.
+A `true` result is a helpful confirmation for same-instance setups in simple cases. It does not replace transaction tests and is not a universal rule for judging every proxy configuration right or wrong.
 
-### 11.2. Kiểm chứng bằng lỗi sau lần ghi đầu
+### 11.2. Verifying with an Error After the First Write
 
-Với ví dụ tồn kho và đơn hàng, có thể dùng một ràng buộc `UNIQUE` trên `purchase_order.order_code` để tạo lỗi có kiểm soát:
+Using the stock and order example, a `UNIQUE` constraint on `purchase_order.order_code` can produce a controlled failure:
 
-1. Chuẩn bị sản phẩm có tồn kho xác định và một đơn đã có mã `ORDER-EXISTS`.
-2. Gọi service qua bean Spring để đặt thêm đơn với cùng mã đó.
-3. Bước giảm tồn kho chạy trước; bước insert đơn vi phạm ràng buộc và phát sinh lỗi.
-4. Để lỗi truyền ra ngoài ranh giới service, khiến giao dịch rollback theo quy tắc phù hợp.
-5. Sau khi giao dịch kết thúc, đọc lại bằng một giao dịch/kết nối độc lập và xác nhận tồn kho không bị giảm.
+1. Prepare a product with a known stock level and an existing order with code `ORDER-EXISTS`.
+2. Call the service through the Spring bean to place another order with that same code.
+3. Stock deduction runs first; order insertion violates the constraint and raises an error.
+4. Let the error propagate past the service boundary, rolling back the transaction under the appropriate rules.
+5. After the transaction finishes, read back using an independent transaction/connection and verify stock has not decreased.
 
-Kiểm thử này xác nhận hành vi nguyên tử của đơn vị công việc, thay vì chỉ xác nhận annotation tồn tại. Nếu test method tự bao toàn bộ kịch bản trong một giao dịch lớn, cần kiểm soát ranh giới đó để không che khuất hành vi service khi chạy thật.
+This test verifies the atomicity of the unit of work rather than merely checking that an annotation exists. If the test method itself wraps the entire scenario in one outer transaction, control that boundary so it does not mask how the service behaves in real execution.
 
-Kiểm tra thêm đường thành công: mã đơn mới được insert và tồn kho giảm đúng lượng. Nếu chỉ thử rollback mà không thử commit, có thể bỏ sót cấu hình khiến dữ liệu không bao giờ được hoàn tất như dự kiến.
+Also test the success path: a new order code is inserted and stock decreases by the exact amount. Testing only rollback without testing commit can miss configurations where data is never finalized as expected.
 
-## 12. Khi rollback không như mong đợi
+## 12. When Rollback Does Not Behave as Expected
 
-| Điểm cần kiểm tra | Vì sao liên quan |
+| What to Check | Why It Matters |
 |---|---|
-| Factory và manager dùng nguồn dữ liệu nào | Sai tài nguyên khiến rollback không điều khiển các statement mong muốn |
-| Mapper được scan vào factory nào | Scan nhầm có thể đưa truy vấn sang pool hoặc cơ sở dữ liệu khác |
-| `@Transactional` chọn manager nào | Nhiều manager làm lựa chọn mặc định dễ bị hiểu sai |
-| Service có được gọi qua proxy không | Self-invocation hoặc đối tượng tạo bằng `new` có thể không mở giao dịch như dự kiến |
-| Exception có bị bắt và nuốt không | Proxy giao dịch có thể không nhận được tín hiệu thất bại |
-| Exception là checked hay runtime | Quy tắc rollback mặc định có khác biệt; có thể cần cấu hình cụ thể |
-| Có lệnh mở kết nối hoặc phiên thủ công không | Đường tài nguyên độc lập có thể nằm ngoài giao dịch mong muốn |
-| Có chuyển sang luồng khác không | Ngữ cảnh giao dịch không tự truyền sang mọi tác vụ bất đồng bộ |
+| Which data sources the factory and manager use | Mismatched resources prevent rollback from governing the intended statements |
+| Which factory the Mapper is scanned into | Misconfigured scanning can route queries to another pool or database |
+| Which manager `@Transactional` selects | Multiple managers make default selection easy to misinterpret |
+| Whether the service is called through a proxy | Self-invocation or objects created with `new` may not start transactions as expected |
+| Whether exceptions are caught and swallowed | The transaction proxy may never receive a failure signal |
+| Whether the exception is checked or runtime | Default rollback rules differ; explicit configuration may be needed |
+| Whether connections or sessions are opened manually | Independent resource paths may fall outside the intended transaction |
+| Whether work switches to another thread | Transaction context does not propagate automatically to arbitrary async tasks |
 
-Đừng sửa bằng cách thêm `rollbackFor=Exception.class` ngay lập tức nếu nguyên nhân là sai nguồn dữ liệu. Quy tắc rollback chỉ quyết định khi nào manager rollback; nó không khiến manager điều khiển được một kết nối ngoài phạm vi của mình.
+Do not jump straight to adding `rollbackFor=Exception.class` if the root cause is a mismatched data source. Rollback rules only decide when the manager rolls back; they do not give the manager control over a connection outside its scope.
 
-## 13. Nguyên tắc cấu hình dễ kiểm tra
+## 13. Principles for Easily Verifiable Configuration
 
-Với một nguồn dữ liệu, inject cùng bean vào factory và transaction manager, để Mapper đi qua MyBatis-Spring và đặt giao dịch ở service. Với nhiều nguồn, đặt tên rõ ràng cho từng bộ `DataSource`–factory–manager rồi liên kết bằng qualifier và tham chiếu bean tường minh.
+With a single data source, inject the same bean into both the factory and transaction manager, route Mappers through MyBatis-Spring, and place transactions on services. With multiple sources, name each `DataSource`–factory–manager set clearly and wire them with qualifiers and explicit bean references.
 
-Sau cấu hình, kiểm chứng bằng một luồng có ít nhất hai thao tác ghi và một lỗi phát sinh sau thao tác đầu. Cấu hình đúng cần thể hiện ở dữ liệu cuối cùng: toàn bộ đơn vị nghiệp vụ được commit hoặc các thay đổi thuộc giao dịch được rollback theo chính sách đã chọn.
+After configuring, verify with a flow containing at least two write operations and an error raised after the first write. Proper configuration must show in the final persisted data: either the entire business unit commits, or changes within the transaction roll back according to the chosen policy.

@@ -1,117 +1,117 @@
-# Giới hạn thời gian dừng và công việc cần hoàn tất trước khi thoát
+# Stop Timeouts and Work to Complete Before Exiting
 
-Khi dừng hoặc thay thế một Docker container, hệ thống cần cho ứng dụng cơ hội **kết thúc công việc đang xử lý, ghi dữ liệu quan trọng và giải phóng tài nguyên**. Docker hỗ trợ cơ chế dừng có kiểm soát (*graceful shutdown*): gửi tín hiệu dừng cho tiến trình chính, chờ trong một khoảng thời gian giới hạn, rồi buộc kết thúc nếu container vẫn chưa thoát.
+When stopping or replacing a Docker container, the system must give the application a chance to **finish in-progress work, persist critical data, and release resources**. Docker supports controlled termination (*graceful shutdown*): send a stop signal to the main process, wait for a bounded period, and force termination only if the container has still not exited.
 
-Bài học thuộc chương **Tiến trình và tín hiệu** của module Docker. Hiểu đúng cơ chế dừng giúp triển khai và cập nhật ứng dụng bằng Docker Engine, Docker Compose, kiểm soát dữ liệu trên volume, xử lý tác vụ hàng đợi, giới hạn thời gian gián đoạn và chẩn đoán lỗi khi vận hành.
+This lesson belongs to the **Processes and Signals** chapter of the Docker module. Understanding the stop mechanism helps deploy and update applications with Docker Engine and Docker Compose, protect data on volumes, handle queued jobs, limit service disruption, and troubleshoot operational errors.
 
-> **Phạm vi:** Các ví dụ thực hành hướng tới **Linux container** trên Docker Engine/Docker Desktop. Windows container có cách xử lý tín hiệu và giá trị timeout mặc định khác. Chỉ sử dụng container thử nghiệm, không dừng service đang phục vụ người dùng để làm bài tập.
+> **Scope:** Hands-on examples target **Linux containers** on Docker Engine or Docker Desktop. Windows containers have different signal handling and default timeout values. Use only test containers; never stop user-facing services for exercises.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt dừng **có kiểm soát** với việc bị kết thúc cưỡng bức, giải thích vai trò của `SIGTERM` và `SIGKILL`.
-2. Xác định ảnh hưởng của `docker stop`, `--stop-timeout`, `--stop-signal`, `STOPSIGNAL` và hai cấu hình tương ứng trong Compose.
-3. Hiểu vì sao tiến trình **PID 1**, dạng `ENTRYPOINT` và việc chuyển tiếp tín hiệu quyết định khả năng shutdown.
-4. Thiết kế danh sách việc cần làm khi dừng web server, worker hoặc tác vụ ghi dữ liệu, trong một **ngân sách thời gian hữu hạn**.
-5. Quan sát trạng thái, mã thoát và log để phân biệt ứng dụng kết thúc chủ động với container bị kill do vượt thời gian chờ.
+1. Distinguish **controlled** shutdown from forced termination, explaining the roles of `SIGTERM` and `SIGKILL`.
+2. Identify the effects of `docker stop`, `--stop-timeout`, `--stop-signal`, `STOPSIGNAL`, and their two corresponding Compose settings.
+3. Understand why **PID 1**, `ENTRYPOINT` form, and signal forwarding determine shutdown capability.
+4. Design a shutdown checklist for web servers, workers, or data-writing tasks within a **finite time budget**.
+5. Inspect container status, exit codes, and logs to distinguish an application exiting voluntarily from a container killed due to timeout expiration.
 
-## 2. Điều gì xảy ra khi gọi docker stop?
+## 2. What Happens When Calling docker stop?
 
-Trong tình huống thông thường, Docker không lập tức hủy một container đang chạy. Lệnh `docker stop` kích hoạt quá trình dừng theo thứ tự:
+Under normal circumstances, Docker does not immediately destroy a running container. The `docker stop` command triggers an ordered shutdown sequence:
 
 ```mermaid
 sequenceDiagram
-    participant O as Người vận hành / Compose
+    participant O as Operator / Compose
     participant E as Docker Engine
-    participant P as PID 1 của container
+    participant P as Container PID 1
     O->>E: docker stop CONTAINER
-    E->>P: Gửi tín hiệu dừng đã cấu hình
-    Note over E,P: Mặc định trên Linux là SIGTERM
-    alt Tiến trình thoát trước hạn
-        P->>P: Drain, hoàn tất công việc, cleanup
-        P-->>E: Thoát (exit code)
-        E-->>O: Lệnh stop hoàn tất
-    else Hết thời gian chờ
-        E->>P: Cưỡng bức dừng bằng SIGKILL
-        Note over P: Không chạy thêm cleanup handler
-        E-->>O: Container đã dừng
+    E->>P: Send configured stop signal
+    Note over E,P: Default on Linux is SIGTERM
+    alt Process exits before deadline
+        P->>P: Drain, finish work, clean up
+        P-->>E: Exit (exit code)
+        E-->>O: Stop command completes
+    else Timeout expires
+        E->>P: Force stop with SIGKILL
+        Note over P: No further cleanup handlers run
+        E-->>O: Container stopped
     end
 ```
 
-Luồng này mô tả một lần dừng container Linux tiêu chuẩn. Docker gửi **tín hiệu dừng đã cấu hình cho tiến trình chính (PID 1 trong PID namespace của container)**. Nếu tiến trình chính vẫn còn sống sau thời gian chờ, Docker buộc dừng các tiến trình thuộc container. Những bước Docker làm với cgroups, shim và kernel là cơ chế triển khai; ứng dụng chỉ nên dựa trên hợp đồng về **tín hiệu**, **thời hạn**, và **thoát tiến trình**.
+This flow describes a standard Linux container stop. Docker sends the **configured stop signal to the main process (PID 1 in the container's PID namespace)**. If the main process remains alive after the wait period, Docker forcibly terminates the processes belonging to the container. The exact steps Docker performs with cgroups, shims, and the kernel are implementation details; applications should rely only on the contract of **signals**, **deadlines**, and **process exit**.
 
-| Thuật ngữ | Ý nghĩa thực tế |
+| Term | Practical meaning |
 | --- | --- |
-| **Stop signal** | Tín hiệu thông báo ứng dụng nên bắt đầu kết thúc, mặc định thường là `SIGTERM` với Linux container |
-| **Grace period / stop timeout** | Khoảng Docker chờ sau khi gửi tín hiệu dừng trước khi cưỡng bức kết thúc |
-| `SIGTERM` | Tín hiệu Linux có thể được ứng dụng bắt và xử lý để thoát có kiểm soát |
-| `SIGKILL` | Tín hiệu buộc tiến trình kết thúc; ứng dụng **không thể bắt, bỏ qua hay trì hoãn** để chạy cleanup |
-| **Exit code** | Giá trị kết thúc tiến trình chính; hữu ích để phân tích nguyên nhân, nhưng phải đọc cùng log và ngữ cảnh |
+| **Stop signal** | Signal notifying the application to begin terminating; default is usually `SIGTERM` for Linux containers |
+| **Grace period / stop timeout** | Window Docker waits after sending the stop signal before forcing termination |
+| `SIGTERM` | Linux signal an application can catch and handle for controlled exit |
+| `SIGKILL` | Signal forcing process termination; application **cannot catch, ignore, or delay** it to run cleanup |
+| **Exit code** | Termination value of the main process; useful for root-cause analysis, but must be read alongside logs and context |
 
-Trên Linux, thời gian chờ mặc định của `docker stop` thường là **10 giây** nếu không có cấu hình ghi đè; Docker tài liệu hóa mặc định **30 giây** cho Windows container. Khi timeout kết thúc, ứng dụng không còn thời gian để ghi nốt dữ liệu trong bộ nhớ, đóng giao dịch hay xác nhận message của hàng đợi.
+On Linux, `docker stop`'s default wait time is usually **10 seconds** unless overridden; Docker documents a **30-second** default for Windows containers. Once the timeout expires, the application has no more time to flush in-memory data, close transactions, or acknowledge queue messages.
 
-### 2.1. Đừng nhầm những lệnh có vẻ giống nhau
+### 2.1. Do Not Confuse Similar-Looking Commands
 
-| Lệnh | Thao tác | Có khoảng chờ graceful? |
+| Command | Action | Has graceful wait window? |
 | --- | --- | --- |
-| `docker stop CONTAINER` | Yêu cầu container dừng theo stop signal và stop timeout | **Có** |
-| `docker restart CONTAINER` | Dừng rồi khởi động lại chính container đó | **Có** ở bước dừng |
-| `docker kill CONTAINER` | Mặc định gửi `SIGKILL` cho container | **Không** có quá trình chờ của `docker stop` |
-| `docker kill --signal=SIGTERM CONTAINER` | Gửi một tín hiệu `SIGTERM` | **Chỉ gửi tín hiệu**; không tự triển khai cùng cơ chế deadline/kill của `docker stop` |
-| `docker rm -f CONTAINER` | Buộc dừng nếu đang chạy rồi xóa container | Không nên dùng khi cần shutdown có kiểm soát |
-| `docker pause CONTAINER` | Đóng băng việc thực thi tiến trình | **Không phải stop** và không giải phóng tiến trình |
+| `docker stop CONTAINER` | Requests container stop according to stop signal and stop timeout | **Yes** |
+| `docker restart CONTAINER` | Stops and then restarts the same container | **Yes**, during the stop step |
+| `docker kill CONTAINER` | Sends `SIGKILL` to the container by default | **No** `docker stop` wait phase |
+| `docker kill --signal=SIGTERM CONTAINER` | Sends a single `SIGTERM` signal | **Only sends the signal**; does not implement `docker stop`'s deadline/kill sequence |
+| `docker rm -f CONTAINER` | Force-stops if running and deletes the container | Avoid when controlled shutdown is required |
+| `docker pause CONTAINER` | Freezes process execution | **Not a stop** and does not terminate processes |
 
-Một ứng dụng kết thúc quá chậm có thể vẫn bị kill khi operator dùng lệnh phù hợp như `docker stop`: tín hiệu dừng chỉ mở **cơ hội** cleanup, không bảo đảm cleanup sẽ được hoàn tất.
+An application that exits too slowly can still be killed even when an operator uses the right command like `docker stop`: the stop signal only opens a **window** for cleanup, not a guarantee that cleanup will finish.
 
-## 3. Đặt giới hạn thời gian dừng
+## 3. Setting Stop Time Limits
 
-### 3.1. Đặt timeout cho một lần dừng
+### 3.1. Setting a Timeout for a Single Stop
 
 ```bash
 docker stop --timeout 30 my-container
 ```
 
-Lệnh yêu cầu Docker dành tối đa khoảng **30 giây** chờ tiến trình kết thúc sau tín hiệu dừng. Cú pháp hiện hành là `--timeout` hoặc `-t`; tên cũ `--time` đã bị đánh dấu không nên dùng từ Docker 28.0, dù vẫn được giữ để tương thích với lệnh cũ. Cách dùng ngắn thông dụng:
+This command tells Docker to wait up to roughly **30 seconds** for the process to exit after the stop signal. The current flags are `--timeout` or `-t`; the older `--time` flag was deprecated starting in Docker 28.0, though retained for backward compatibility with older scripts. Common shorthand:
 
 ```bash
 docker stop -t 30 my-container
 ```
 
-`-t 30` **không bắt ứng dụng chờ đủ 30 giây**. Nếu ứng dụng hoàn tất sau 2 giây, container có thể dừng sau khoảng 2 giây. Timeout là **giới hạn tối đa cho thời gian xử lý graceful**, không phải thời gian nghỉ cố định.
+`-t 30` **does not force the application to wait a full 30 seconds**. If the application finishes after 2 seconds, the container can stop after about 2 seconds. The timeout is a **maximum upper bound on graceful processing time**, not a fixed sleep delay.
 
-Trên Linux, cấu hình `docker stop -t -1` cho phép chờ vô hạn. Cách này chỉ thích hợp khi người vận hành có chủ đích và cơ chế giám sát độc lập; trên production, một tiến trình bị kẹt có thể khiến dừng/deploy treo vô hạn. `-t 0` khiến thời gian chờ rất ngắn, dễ làm ứng dụng bị cưỡng bức kết thúc.
+On Linux, `docker stop -t -1` waits indefinitely. This is appropriate only when an operator intentionally supervises it with independent monitoring; in production, a stuck process can hang stops or deployments indefinitely. `-t 0` creates a near-zero wait window, easily causing forced termination.
 
-### 3.2. Đặt stop timeout khi tạo container
+### 3.2. Setting Stop Timeout at Container Creation
 
-Docker CLI hỗ trợ đặt thời gian chờ mặc định riêng cho container:
+Docker CLI supports setting a container-specific default wait timeout:
 
 ```bash
 docker run -d --name report-worker --stop-timeout 30 \
   busybox:1.36 sh -c 'while :; do sleep 60; done'
 ```
 
-Khi container được dừng mà không chỉ định thời gian khác, Docker có thể sử dụng `--stop-timeout 30`. Lệnh `docker stop -t 5 report-worker` cho phép chỉ định **giới hạn cho riêng lần dừng đó**, khác với cấu hình đã đặt lúc tạo.
+When stopped without specifying another duration, Docker can use `--stop-timeout 30`. Running `docker stop -t 5 report-worker` sets a **limit for that specific stop call**, different from the creation-time setting.
 
-Xem cấu hình đã lưu:
+Inspect the stored settings:
 
 ```bash
 docker inspect --format '{{.HostConfig.StopTimeout}}' report-worker
 docker inspect --format '{{.Config.StopSignal}}' report-worker
 ```
 
-Một số trường có thể hiển thị `<nil>` hoặc giá trị rỗng khi sử dụng mặc định, tùy phiên bản và cấu hình. Cấu hình có timeout dài **không giúp được gì** nếu ứng dụng bỏ qua tín hiệu dừng hoặc không thực hiện cleanup.
+Some fields may print `<nil>` or empty values when defaults are in use, depending on version and configuration. Configuring a long timeout **helps nothing** if the application ignores stop signals or lacks cleanup logic.
 
-Ví dụ kiểm tra dùng `report-worker` chỉ nhằm minh họa cờ timeout. Nếu đã tạo container này, dọn bằng:
+The `report-worker` test example only illustrates the timeout flag. If you created it, clean it up with:
 
 ```bash
 docker stop -t 30 report-worker
 docker rm report-worker
 ```
 
-### 3.3. Cấu hình stop signal
+### 3.3. Configuring the Stop Signal
 
-Mặc định Linux thường dùng `SIGTERM`, nhưng một số ứng dụng có giao ước tín hiệu riêng. Docker cho phép khai báo trong Dockerfile:
+Linux containers typically default to `SIGTERM`, though some applications use custom signal conventions. Docker lets you declare this in a Dockerfile:
 
 ```dockerfile
 FROM alpine:3.21
@@ -119,19 +119,19 @@ STOPSIGNAL SIGTERM
 CMD ["sh", "-c", "exec sleep 3600"]
 ```
 
-Hoặc ghi đè tại lúc tạo container:
+Or override at container creation time:
 
 ```bash
 docker run --stop-signal SIGINT --stop-timeout 20 IMAGE
 ```
 
-Trong trường hợp đó Docker gửi `SIGINT` thay cho `SIGTERM`. **Chỉ đổi stop signal khi ứng dụng thực sự được thiết kế xử lý tín hiệu đó.** `STOPSIGNAL` là metadata trong image, còn `--stop-signal` là lựa chọn của container khi chạy.
+In that case Docker sends `SIGINT` instead of `SIGTERM`. **Change the stop signal only when the application is explicitly designed to handle that signal.** `STOPSIGNAL` is image metadata, whereas `--stop-signal` is a runtime container option.
 
-Một lưu ý kỹ thuật: `SIGTERM` hoặc `SIGINT` là tín hiệu có thể bị PID 1 bỏ qua theo hành vi của tiến trình; `SIGKILL` không có handler. Ví dụ Dockerfile dùng `exec sleep` chỉ để minh họa tín hiệu trực tiếp đến tiến trình; `sleep` không có logic cleanup ứng dụng.
+One technical note: `SIGTERM` or `SIGINT` can be ignored by PID 1 depending on process behavior; `SIGKILL` has no handler. The Dockerfile example uses `exec sleep` merely to show direct signal delivery to the process; `sleep` has no application cleanup logic.
 
-### 3.4. Cấu hình với Docker Compose
+### 3.4. Configuring with Docker Compose
 
-Trong `compose.yaml`, đặt trên từng service:
+In `compose.yaml`, set these per service:
 
 ```yaml
 services:
@@ -143,132 +143,132 @@ services:
       - "8080:8080"
 ```
 
-Đây là **đoạn cấu hình minh họa**: image `example/api:1.0.0` cần được thay bằng image ứng dụng thực. Thuộc tính `stop_signal` chỉ tín hiệu dừng, còn `stop_grace_period` là khoảng chờ trước khi buộc dừng. Compose mặc định chờ khoảng **10 giây** khi không khai báo `stop_grace_period` theo quy tắc của Compose.
+This is an **illustrative snippet**: replace `example/api:1.0.0` with a real application image. `stop_signal` specifies the stop signal, and `stop_grace_period` sets the wait window before forced termination. Compose defaults to roughly **10 seconds** when `stop_grace_period` is omitted, per Compose rules.
 
-Các lệnh `docker compose stop`, `docker compose down` và thao tác thay thế container khi `docker compose up` có thể đi qua quá trình dừng service; xem cấu hình và tùy chọn timeout của lệnh Compose đang dùng. Ví dụ `docker compose stop -t 30` yêu cầu timeout **cho thao tác dừng đó**.
+`docker compose stop`, `docker compose down`, and container replacement during `docker compose up` can trigger service shutdown; check the configuration and timeout options of the Compose commands you run. For example, `docker compose stop -t 30` requests a timeout **for that stop action**.
 
-Khi cần tránh gián đoạn request, chỉ tăng `stop_grace_period` **chưa đủ**: ứng dụng phải ngừng nhận request mới, service discovery/load balancer phải ngừng chuyển traffic sang instance đang thoát và còn đủ instance khác phục vụ người dùng.
+To avoid dropped requests, increasing `stop_grace_period` alone **is not enough**: the application must stop accepting new requests, service discovery / load balancers must stop routing traffic to the exiting instance, and enough other instances must remain to serve users.
 
-## 4. Vì sao PID 1 và ENTRYPOINT quyết định khả năng nhận tín hiệu?
+## 4. Why Do PID 1 and ENTRYPOINT Determine Signal Delivery?
 
-Docker chủ yếu thông báo dừng cho **tiến trình chính** của container (PID 1 trong PID namespace). Nếu PID 1 không chuyển tiếp tín hiệu cho tiến trình ứng dụng, việc dừng có kiểm soát có thể thất bại dù code ứng dụng có handler đúng.
+Docker primarily notifies the container's **main process** (PID 1 in the PID namespace) to stop. If PID 1 does not forward the signal to the application process, controlled shutdown can fail even when the application code has a valid handler.
 
-### 4.1. Shell form và exec form của Dockerfile
+### 4.1. Dockerfile Shell Form and Exec Form
 
-**Dạng shell form**:
+**Shell form**:
 
 ```dockerfile
 CMD python app.py
 ```
 
-Trong Linux container, shell form thường được chạy thông qua `/bin/sh -c`. Shell có thể trở thành PID 1 và tiến trình Python là con. Nếu shell không chuyển tiếp tín hiệu như kỳ vọng, Python không nhận được SIGTERM trực tiếp và Docker sẽ dùng SIGKILL khi hết timeout.
+In a Linux container, shell form normally runs via `/bin/sh -c`. The shell may become PID 1 with Python as a child. If the shell does not forward signals as expected, Python never receives SIGTERM directly and Docker sends SIGKILL when the timeout expires.
 
-**Dạng exec form**:
+**Exec form**:
 
 ```dockerfile
 CMD ["python", "-u", "app.py"]
 ```
 
-Đây là JSON array được Docker chạy trực tiếp; nếu không có wrapper khác, Python là PID 1 và có thể nhận tín hiệu dừng. Với `ENTRYPOINT` cũng nên dùng exec form:
+This JSON array is executed directly by Docker; without another wrapper, Python becomes PID 1 and can receive stop signals. Use exec form for `ENTRYPOINT` as well:
 
 ```dockerfile
 ENTRYPOINT ["python", "-u", "app.py"]
 ```
 
-Nếu cần dùng script `entrypoint.sh` để chuẩn bị môi trường, script có thể kết thúc bằng:
+If an `entrypoint.sh` script is needed to prepare the environment, end the script with:
 
 ```sh
 #!/bin/sh
 set -eu
-# Chuẩn bị cấu hình, kiểm tra điều kiện khởi động...
+# Prepare configuration, check startup preconditions...
 exec "$@"
 ```
 
-`exec "$@"` **thay thế shell** bằng tiến trình ứng dụng, giúp tín hiệu được gửi trực tiếp cho ứng dụng. Nếu script còn phải làm cleanup riêng, cần thiết kế handler, chuyển tiếp tín hiệu và đợi tiến trình con rõ ràng; một script chỉ gọi `python app.py` mà không `exec` dễ khiến tín hiệu bị xử lý ở sai tiến trình.
+`exec "$@"` **replaces the shell** with the application process, allowing signals to be delivered straight to the application. If the script must also perform its own cleanup, explicitly design handlers, signal forwarding, and waiting on child processes; a script that merely runs `python app.py` without `exec` easily leaves signals trapped at the wrong process.
 
-### 4.2. PID 1 có hành vi đặc biệt
+### 4.2. PID 1 Has Special Behavior
 
-Trên Linux, PID 1 trong PID namespace có quy tắc xử lý tín hiệu đặc biệt: một số tín hiệu có hành vi mặc định kết thúc tiến trình có thể bị bỏ qua khi không có handler được cài đặt. Vì vậy **đừng giả định** một ứng dụng không đăng ký handler sẽ luôn thoát đúng cách khi nhận SIGTERM nếu chạy như PID 1.
+On Linux, PID 1 in a PID namespace has special signal-handling rules: certain signals whose default action is termination may be ignored if no handler is installed. Therefore, **never assume** an application without a registered handler will exit normally on SIGTERM when running as PID 1.
 
-Khi một ứng dụng tạo nhiều tiến trình con, PID 1 cũng cần quản lý và thu gom tiến trình đã kết thúc để tránh zombie. Docker có lựa chọn `--init` để chèn một init process nhỏ làm PID 1, hỗ trợ chuyển tiếp tín hiệu và dọn tiến trình con:
+When an application spawns multiple child processes, PID 1 must also manage and reap terminated children to avoid zombies. Docker offers `--init` to insert a tiny init process as PID 1, aiding signal forwarding and child reaping:
 
 ```bash
 docker run --init IMAGE
 ```
 
-`--init` có ích với một số ứng dụng nhiều process, nhưng **không thay thế handler shutdown** của ứng dụng: nếu ứng dụng cần hoàn tất giao dịch hoặc checkpoint, nó vẫn phải tự thực hiện khi nhận tín hiệu.
+`--init` helps multi-process applications, yet **does not replace the application's shutdown handler**: if the application needs to finish transactions or checkpoints, it still must do so itself upon receiving the signal.
 
-## 5. Cần làm gì trước khi ứng dụng thoát?
+## 5. What Should an Application Do Before Exiting?
 
-Khi có tín hiệu dừng, ứng dụng nên **chuyển từ trạng thái nhận việc mới sang trạng thái hoàn thành việc cũ**, và có thời hạn rõ ràng cho từng hoạt động.
+Upon receiving a stop signal, the application should **transition from accepting new work to finishing existing work**, with clear deadlines for every operation.
 
 ```mermaid
 flowchart TD
-    A["Nhận stop signal"] --> B["Đánh dấu đang shutdown"]
-    B --> C["Ngừng nhận request/job mới"]
-    C --> D["Cho request/job đang chạy cơ hội hoàn tất"]
-    D --> E["Commit/rollback, checkpoint, ack đúng thứ tự"]
-    E --> F["Flush dữ liệu cần thiết, đóng kết nối và tài nguyên"]
-    F --> G["Thoát tiến trình, trả exit code"]
-    D --> H{"Sắp hết deadline?"}
-    H -->|Có| I["Hủy việc an toàn, ghi trạng thái để retry"]
+    A["Receive stop signal"] --> B["Mark shutting down"]
+    B --> C["Stop accepting new requests/jobs"]
+    C --> D["Allow in-flight requests/jobs to finish"]
+    D --> E["Commit/rollback, checkpoint, ack in order"]
+    E --> F["Flush critical data, close connections and resources"]
+    F --> G["Process exits, returns exit code"]
+    D --> H{"Approaching deadline?"}
+    H -->|Yes| I["Cancel work safely, save state for retry"]
     I --> E
-    H -->|Chưa| D
+    H -->|No| D
 ```
 
-| Loại công việc | Hành động shutdown phù hợp | Nếu bỏ qua |
+| Workload type | Appropriate shutdown action | If skipped |
 | --- | --- | --- |
-| HTTP/API server | Ngừng tiếp nhận kết nối mới; cho request đang xử lý hoàn tất trong giới hạn; đóng listener | Request bị cắt giữa chừng, client nhận timeout hoặc lỗi 5xx |
-| Worker nhận job từ queue | Ngừng nhận job mới; hoàn tất job đang làm hoặc đưa về trạng thái có thể retry | Job bị mất, xử lý trùng hoặc queue treo |
-| Giao dịch cơ sở dữ liệu | Commit các giao dịch thành công hoặc rollback giao dịch dở dang; đóng connection pool | Lock tồn đọng, ghi dở, dữ liệu không nhất quán ở cấp ứng dụng |
-| Ghi file/volume | Flush buffer, đảm bảo atomic write và đồng bộ xuống đĩa khi yêu cầu độ bền cao | File hỏng, dữ liệu chỉ ở bộ đệm bị mất |
-| Kết nối ngoài | Hủy/đóng stream, socket, session và lease có thể trả lại được | Tài nguyên phía ngoài tiếp tục bị chiếm hoặc timeout chậm |
-| Log, tracing, metrics | Flush những hàng đợi xuất dữ liệu quan trọng trong giới hạn | Mất sự kiện cuối, khó điều tra lần triển khai lỗi |
-| Khóa phân tán/leader | Chuyển quyền hoặc giải phóng lease đúng giao thức | Nhiều instance cùng nhận trách nhiệm, lỗi đồng bộ |
+| HTTP/API server | Stop accepting new connections; allow active requests to finish within limits; close listener | Requests cut mid-flight, clients see timeouts or 5xx errors |
+| Queue worker | Stop pulling new jobs; finish current job or return it to a retryable state | Jobs lost, processed twice, or queue stalls |
+| Database transactions | Commit succeeded transactions or roll back incomplete ones; close connection pool | Lingering locks, partial writes, application-level data inconsistency |
+| File/volume writes | Flush buffers, perform atomic writes, and sync to disk when high durability is required | Corrupted files, buffered data lost |
+| External connections | Cancel/close streams, sockets, sessions, and releasable leases | External resources remain held or time out slowly |
+| Logs, tracing, metrics | Flush critical telemetry export queues within limits | Trailing events lost, harder to debug bad deployments |
+| Distributed locks / leader | Hand over leadership or release leases per protocol | Split-brain ownership, synchronization errors |
 
-**Nguyên tắc dữ liệu:** Nếu ứng dụng xử lý message từ queue, chỉ xác nhận thành công (**ack**) **sau khi** hiệu ứng nghiệp vụ đã được ghi bền vững. Nếu job đang làm dở khi deadline tới, để message có thể được giao lại hoặc nộp lại tùy queue. Thiết kế handler **idempotent** (lặp lại an toàn) và dùng khóa định danh tránh chạy trùng hiệu ứng nghiệp vụ.
+**Data principle:** If an application processes queue messages, acknowledge completion (**ack**) **only after** business side effects are durably persisted. If a job is still unfinished when the deadline arrives, let the message be redelivered or requeued depending on queue semantics. Design handlers to be **idempotent** (safe to repeat) and use deduplication keys to prevent duplicate business effects.
 
-**Nguyên tắc về dọn tài nguyên:** Việc Docker đóng container, gỡ mount và xóa network namespace là trách nhiệm của Engine/kernel. Ứng dụng nên ưu tiên đóng file/socket/giao dịch do **chính ứng dụng quản lý**, không cần cố gỡ mount của Docker bằng lệnh trong handler.
+**Resource-cleanup principle:** Closing the container, unmounting volumes, and tearing down the network namespace are the Engine/kernel's responsibilities. Applications should focus on closing files, sockets, and transactions **managed by the application itself**, rather than trying to unmount Docker mounts inside a handler.
 
-### 5.1. Đặt ngân sách thời gian rõ ràng
+### 5.1. Setting Clear Time Budgets
 
-Giả sử tổ chức cho phép dừng container trong **30 giây**. Đừng để mỗi bước cleanup chờ tối đa 30 giây; tổng các bước sẽ vượt timeout. Có thể phân bổ ví dụ:
+Suppose your organization allows **30 seconds** to stop a container. Do not let each cleanup step wait up to 30 seconds; the sum of all steps would exceed the timeout. An example allocation:
 
-| Pha | Ngân sách mẫu |
+| Phase | Sample budget |
 | --- | ---: |
-| Chặn nhận việc mới và báo đang dừng | 2 giây |
-| Cho request/job đang chạy hoàn tất | 18 giây |
-| Rollback/checkpoint, flush, đóng kết nối | 6 giây |
-| Dự phòng độ trễ runtime và I/O | 4 giây |
-| **Tổng** | **30 giây** |
+| Stop accepting new work and report shutting down | 2 seconds |
+| Allow active requests/jobs to finish | 18 seconds |
+| Rollback/checkpoint, flush, close connections | 6 seconds |
+| Buffer for runtime and I/O jitter | 4 seconds |
+| **Total** | **30 seconds** |
 
-Đây chỉ là **ví dụ phân bổ**, không phải giá trị chuẩn cho mọi hệ thống. Hãy đo thời gian xử lý thực tế, tail latency, thời gian timeout của dependency và yêu cầu vận hành để chọn `stop_grace_period`. Nếu tác vụ có thể chạy hàng giờ, không thể giải quyết chỉ bằng cách tăng Docker stop timeout: cần checkpoint, resume và cơ chế giao việc có thể tiếp tục sau khi container bị thay thế.
+This is only a **sample breakdown**, not a universal standard. Measure real processing times, tail latency, dependency timeouts, and operational constraints to pick `stop_grace_period`. If tasks can run for hours, you cannot solve shutdown simply by raising the Docker stop timeout: you need checkpoints, resumption, and job handoff across container replacements.
 
-Trong code, nên ghi nhận một **deadline chung** khi nhận tín hiệu dừng, sau đó truyền thời gian còn lại vào timeout của từng dependency. Việc timeout ở chính ứng dụng trước vài giây so với Docker là cần thiết để kịp flush log và trả mã thoát.
+In code, record an **overall deadline** when receiving the stop signal, then pass remaining time budgets to each dependency's timeout. Having the application time out a few seconds before Docker's limit ensures time to flush logs and return a clean exit code.
 
-## 6. Thực hành quan sát graceful shutdown
+## 6. Hands-On Observation of Graceful Shutdown
 
-Ví dụ dưới đây có thể chạy trên terminal **Bash** của Linux/macOS hoặc trong Linux shell. Nó dùng BusyBox và chỉ ghi log; không đụng tới dữ liệu thật.
+The examples below can run in a **Bash** terminal on Linux/macOS or inside a Linux shell. They use BusyBox and only write logs, touching no real data.
 
-### 6.1. Trường hợp cleanup hoàn tất trước hạn
+### 6.1. Case Where Cleanup Finishes Before the Deadline
 
-Tạo một shell làm PID 1, khai báo handler cho SIGTERM và giả lập dọn dẹp trong 3 giây:
+Start a shell as PID 1, register a SIGTERM handler, and simulate 3 seconds of cleanup:
 
 ```bash
 docker run -d --name graceful-demo --stop-timeout 8 \
   busybox:1.36 sh -c 'trap "echo SIGTERM_received; sleep 3; echo cleanup_completed; exit 0" TERM; while :; do sleep 1 & wait $!; done'
 ```
 
-Lệnh `sleep 1 & wait $!` khiến shell đợi tiến trình ngủ ở nền; khi có SIGTERM, lệnh `wait` có thể bị ngắt để shell xử lý trap. Vòng lặp này chỉ phục vụ bài demo; trong ứng dụng production phải dùng cơ chế shutdown của ngôn ngữ/framework đang chạy.
+`sleep 1 & wait $!` makes the shell wait on a background sleep; when SIGTERM arrives, `wait` can be interrupted so the shell runs its trap. This loop is purely for demonstration; production applications must use the shutdown mechanisms of their language/framework.
 
-Quan sát trạng thái trước khi dừng:
+Check status before stopping:
 
 ```bash
 docker ps --filter name=graceful-demo
 docker inspect --format 'status={{.State.Status}} pid={{.State.Pid}} timeout={{.HostConfig.StopTimeout}}' graceful-demo
 ```
 
-Dừng và xem kết quả:
+Stop and inspect results:
 
 ```bash
 docker stop -t 8 graceful-demo
@@ -277,18 +277,18 @@ docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}}' grac
 docker rm graceful-demo
 ```
 
-Nếu hoạt động bình thường, log có thể chứa:
+When working normally, logs should show:
 
 ```text
 SIGTERM_received
 cleanup_completed
 ```
 
-Và trạng thái cuối cùng là `exited` với `exit=0`. Điểm cần hiểu: Docker **không** cần chờ hết 8 giây; tiến trình hoàn thành cleanup và tự thoát sau khoảng 3 giây.
+And the final state is `exited` with `exit=0`. Key takeaway: Docker **does not** wait the full 8 seconds; the process finishes cleanup and exits voluntarily after about 3 seconds.
 
-### 6.2. Trường hợp cleanup vượt quá thời gian chờ
+### 6.2. Case Where Cleanup Exceeds the Timeout
 
-Thử một biến thể cố ý dọn dẹp chậm, vẫn trên container thử nghiệm:
+Try a deliberately slow-cleanup variant, again on a test container:
 
 ```bash
 docker run -d --name timeout-demo --stop-timeout 2 \
@@ -299,23 +299,23 @@ docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={
 docker rm timeout-demo
 ```
 
-Thường chỉ thấy `begin_cleanup` mà không thấy `cleanup_completed`, vì quá hạn 2 giây và Docker buộc dừng container. Exit code thường là `137` (tương ứng tiến trình bị SIGKILL), nhưng **không suy ra container bị hết RAM chỉ vì có mã 137**. Cần kiểm tra thêm `.State.OOMKilled`, log Engine và sự kiện khác để phân biệt timeout, OOM hoặc kill thủ công.
+Typically you will see `begin_cleanup` without `cleanup_completed`, because 2 seconds elapsed and Docker forcibly stopped the container. Exit code is usually `137` (matching a SIGKILL termination), yet **never deduce out-of-memory solely from code 137**. Inspect `.State.OOMKilled`, Engine logs, and other events to distinguish timeout, OOM, or manual kill.
 
-**Lưu ý khi tự chạy:** Kết quả và thời gian có thể khác đôi chút theo scheduler, phiên bản Docker và shell BusyBox. Đừng lấy thời gian thực đo ở container giả lập làm SLO shutdown của ứng dụng production.
+**Note when running yourself:** Timing and outputs can vary slightly depending on scheduler, Docker version, and BusyBox shell. Never treat timing measured on a simulated container as a production application's shutdown SLO.
 
-### 6.3. Quan sát sự kiện dừng
+### 6.3. Observing Stop Events
 
-Trong một terminal khác, **trước khi** gọi `docker stop`, chạy:
+In another terminal, **before** calling `docker stop`, run:
 
 ```bash
 docker events --filter type=container --filter container=graceful-demo
 ```
 
-Khi lệnh dừng được thực hiện, Docker phát các sự kiện liên quan tới container. Có thể đọc thêm `docker inspect` (trạng thái, mã thoát) và `docker logs` (log ứng dụng) để ghép diễn biến. Dùng `Ctrl+C` để kết thúc theo dõi. Nếu đã xóa container thử nghiệm ở mục 6.1, hãy tạo lại nó trước khi thực hành với events.
+When the stop command runs, Docker emits container lifecycle events. You can combine `docker inspect` (status, exit code) and `docker logs` (app logs) to reconstruct the sequence. Press `Ctrl+C` to stop watching events. If you already removed the test container from Section 6.1, recreate it before practicing with events.
 
-## 7. Mẫu xử lý SIGTERM ở cấp ứng dụng
+## 7. Application-Level SIGTERM Handling Pattern
 
-Đây là ví dụ Python đơn giản để minh họa cách tiếp nhận SIGTERM, **ngừng sinh công việc mới**, hoàn tất nhiệm vụ ngắn và dọn tài nguyên. Chương trình chỉ chạy với Python 3 trong container Linux. Đặt nội dung vào `app.py` trong bài tập của bạn:
+This simple Python example demonstrates receiving SIGTERM, **stopping creation of new work**, finishing a short task, and cleaning up resources. It runs on Python 3 inside a Linux container. Place the contents in `app.py` in your exercise directory:
 
 ```python
 import signal
@@ -337,19 +337,19 @@ print("worker started", flush=True)
 
 try:
     while not stopping:
-        # Giả lập xử lý một đơn vị việc nhỏ có thời gian giới hạn.
+        # Simulate processing a small, bounded unit of work.
         time.sleep(0.2)
 
     print("stop accepting new jobs", flush=True)
-    # Trong hệ thực: đợi job hiện hành, commit/rollback, flush,
-    # đóng connection; từng việc phải có deadline riêng.
+    # In a real system: wait for current job, commit/rollback, flush,
+    # close connections; each step should have its own deadline.
     time.sleep(1)
     print("cleanup completed", flush=True)
 finally:
     print("worker exited", flush=True)
 ```
 
-Với Dockerfile ở cùng thư mục:
+With a Dockerfile in the same directory:
 
 ```dockerfile
 FROM python:3.12-slim
@@ -358,7 +358,7 @@ COPY app.py .
 CMD ["python", "-u", "app.py"]
 ```
 
-Ví dụ chạy trong **môi trường học tập**:
+Running in a **learning environment**:
 
 ```bash
 docker build -t graceful-python-demo:local .
@@ -369,40 +369,40 @@ docker inspect --format 'exit={{.State.ExitCode}}' graceful-python
 docker rm graceful-python
 ```
 
-Với vòng lặp demo đơn giản, handler chỉ đổi cờ `stopping` rồi trả về; vòng lặp chính mới chạy cleanup. Cách này tránh thực hiện tác vụ I/O phức tạp ngay trong signal handler. Với web framework, message consumer hoặc process manager thật, cần dùng **API shutdown chính thức** của framework để dừng listener, chờ request hoặc đóng worker pool.
+For a simple demo loop, the handler just flips the `stopping` flag and returns; the main loop runs cleanup. This avoids performing complex I/O inside a signal handler. In real web frameworks, message consumers, or process managers, use the framework's **official shutdown API** to close listeners, wait on requests, or drain worker pools.
 
-**Bẫy thường gặp:** Một handler chỉ gọi `print("Stopping")` nhưng không yêu cầu vòng lặp chính thoát, không đóng listener hoặc không kiểm soát công việc nền sẽ khiến ứng dụng vẫn chạy và bị SIGKILL khi timeout hết.
+**Common pitfall:** A handler that only calls `print("Stopping")` without signaling the main loop to exit, closing listeners, or stopping background work leaves the process running until SIGKILL hits on timeout.
 
-## 8. Liên hệ đến triển khai nhiều instance và dữ liệu bền vững
+## 8. Connection to Multi-Instance Deployments and Durable Storage
 
-Trong một lần cập nhật dịch vụ bằng Compose hoặc công cụ điều phối, việc dừng tiến trình không đồng nghĩa hệ thống đã dừng chuyển lưu lượng:
+During a service update via Compose or an orchestrator, stopping a process does not mean the system has already stopped routing traffic to it:
 
-1. **Ngừng nhận việc mới:** Đánh dấu instance đang shutdown; loại nó ra khỏi đường phân phối request/job theo cơ chế load balancer, service discovery hoặc queue.
-2. **Drain việc hiện hữu:** Đợi những request còn xử lý hoặc job đã lấy khỏi queue, có giới hạn tổng thời gian.
-3. **Ghi trạng thái đủ để retry:** Các hoạt động quá lâu cần checkpoint, idempotency key và cơ chế giao lại; tránh ack sớm trước khi commit.
-4. **Kết thúc và thay thế:** Ứng dụng thoát, Docker báo trạng thái; instance mới được kiểm tra khả năng phục vụ qua cơ chế health/readiness phù hợp.
+1. **Stop taking new work:** mark the instance as shutting down; remove it from request/job distribution via load balancer, service discovery, or queue mechanisms.
+2. **Drain existing work:** wait for in-flight requests or already-dequeued jobs within a bounded total timeout.
+3. **Persist enough state for retries:** long-running work needs checkpoints, idempotency keys, and redelivery mechanisms; avoid acknowledging early before commit.
+4. **Exit and replace:** the application exits, Docker reports status; the new instance is verified through appropriate health/readiness checks.
 
-Một Docker healthcheck báo `healthy` chỉ đo phép thử cấu hình, không mặc nhiên đưa container ra khỏi load balancer khi đang shutdown. Docker Engine độc lập cũng không tự bảo đảm zero-downtime rolling update chỉ nhờ `--stop-timeout`. Muốn giảm gián đoạn cần thiết kế quy trình chuyển traffic, số lượng replica và chiến lược cập nhật tương ứng.
+A Docker healthcheck reporting `healthy` only reflects the configured probe; it does not automatically remove a container from a load balancer during shutdown. Standalone Docker Engine also does not guarantee zero-downtime rolling updates merely via `--stop-timeout`. Minimizing disruption requires designing traffic shifting, replica counts, and update strategies.
 
-Khi ứng dụng dùng **named volume** hoặc **bind mount**, dữ liệu trên storage có thể tồn tại sau khi container bị xóa. Tuy nhiên, điều đó không thay thế việc commit transaction, flush buffer hoặc ghi file theo phương thức atomic. Một container bị kill giữa lúc cập nhật file vẫn có thể để lại dữ liệu chưa hoàn chỉnh trên storage bền vững.
+When an application uses **named volumes** or **bind mounts**, data on storage can survive container deletion. However, that does not replace committing transactions, flushing buffers, or performing atomic file writes. A container killed mid-write can still leave incomplete files on persistent storage.
 
-Đối với ứng dụng có job dài, cấu trúc dữ liệu bền vững và hàng đợi nên hỗ trợ **at-least-once delivery** hoặc quy tắc khôi phục phù hợp. Sau restart, ứng dụng phải biết job nào chưa xác nhận, thao tác nào có thể thực hiện lại và làm thế nào tránh tác động nghiệp vụ lặp.
+For applications running long jobs, durable storage and queues should support **at-least-once delivery** or suitable recovery rules. Upon restart, the application must know which jobs remain unconfirmed, which operations can be safely retried, and how to prevent duplicate business effects.
 
-## 9. Chẩn đoán khi container không dừng sạch
+## 9. Diagnosing Containers That Fail to Stop Cleanly
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh và khắc phục |
+| Symptom | Possible causes | Verification and resolution |
 | --- | --- | --- |
-| `docker stop` chờ hết timeout rồi mới dừng | PID 1 không xử lý tín hiệu; cleanup quá lâu; có tiến trình/lock bị kẹt | Xem `docker logs`, `docker inspect`, entrypoint và thời gian cleanup; bổ sung handler/deadline |
-| Ứng dụng không ghi log `SIGTERM received` | Shell wrapper nuốt tín hiệu; handler chưa đăng ký; tín hiệu đến PID 1 khác | Kiểm tra `ENTRYPOINT`/`CMD`, `docker top`; dùng exec form, `exec "$@"` hoặc init phù hợp |
-| Có log bắt đầu cleanup nhưng thiếu log kết thúc | Cleanup vượt timeout hoặc deadlock | Đo các pha drain/commit/flush, đặt timeout cho dependency, tăng stop timeout trong giới hạn hợp lý |
-| Thấy `exit=137` | Có thể do SIGKILL sau timeout, OOM hoặc kill thủ công | Kiểm tra `.State.OOMKilled`, sự kiện Docker, log và lịch sử lệnh |
-| `running` vẫn nhận request khi sắp dừng | Không có cơ chế drain/mark readiness | Thêm trạng thái shutdown, ngừng accept job mới và phối hợp load balancer |
-| Worker xử lý lại job sau restart | Job chưa ack hoặc chưa checkpoint | Thiết kế idempotency, ghi kết quả trước ack, chuẩn bị retry |
-| Dừng xong nhưng file bị hỏng | Ghi file không atomic, buffer chưa flush, storage không bảo đảm durability | Ghi file tạm rồi rename atomic khi phù hợp, flush/fsync theo yêu cầu |
-| Cấu hình `stop_grace_period` dài mà stop vẫn rất nhanh | Ứng dụng tự thoát trước hạn | Đây là bình thường: timeout là **giới hạn tối đa**, không phải delay bắt buộc |
-| Lệnh `docker rm -f` làm mất log cleanup | Container bị buộc dừng và xóa ngay | Dùng quy trình `stop` có hạn và thu log trước khi xóa nếu cần điều tra |
+| `docker stop` waits for full timeout before stopping | PID 1 ignores signals; cleanup takes too long; stuck process/lock | Check `docker logs`, `docker inspect`, entrypoint, and cleanup duration; add handler/deadlines |
+| App never logs `SIGTERM received` | Shell wrapper swallowed signal; handler unregistered; signal went to a different PID 1 | Check `ENTRYPOINT`/`CMD`, `docker top`; use exec form, `exec "$@"`, or an appropriate init |
+| Cleanup start logged, but completion missing | Cleanup exceeded timeout or deadlocked | Measure drain/commit/flush phases, set dependency timeouts, raise stop timeout reasonably |
+| `exit=137` observed | Could be SIGKILL after timeout, OOM, or manual kill | Check `.State.OOMKilled`, Docker events, logs, and command history |
+| `running` container still receives requests when stopping | No drain/readiness withdrawal mechanism | Add shutdown state, stop accepting new jobs, and coordinate with load balancer |
+| Worker reprocesses job after restart | Job was unacked or lacked checkpointing | Design idempotency, persist results before ack, prepare retries |
+| Corrupted file after stopping | Non-atomic writes, unflushed buffers, storage lacks durability | Write temp file then atomic rename where suitable; flush/fsync as required |
+| Long `stop_grace_period` configured yet stops quickly | Application exited voluntarily before deadline | Normal: timeout is a **maximum limit**, not a mandatory delay |
+| `docker rm -f` lost cleanup logs | Container was force-stopped and immediately deleted | Use bounded `stop` workflow and collect logs before removal when debugging |
 
-Một quy trình điều tra gọn cho container **còn tồn tại**:
+A concise investigation workflow for an **existing** container:
 
 ```bash
 docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' CONTAINER
@@ -411,27 +411,27 @@ docker inspect --format 'started={{.State.StartedAt}} finished={{.State.Finished
 docker logs --tail 100 CONTAINER
 ```
 
-Có thể bổ sung `docker top CONTAINER` lúc nó còn đang chạy để xem tiến trình chính và các process con. Khi phân tích sự cố, cần quan sát **trước và trong lúc dừng**, vì sau khi tiến trình đã bị kill nhiều thông tin động không còn.
+You can add `docker top CONTAINER` while it is still running to inspect the main process and child processes. When analyzing incidents, observe **before and during shutdown**, because once processes are killed much runtime state is lost.
 
-## 10. Câu hỏi tự kiểm tra và bài tập
+## 10. Self-Check Questions and Exercises
 
-1. Vì sao `docker stop -t 30` không bắt buộc container phải dừng sau đúng 30 giây? Khi nào Docker gửi SIGKILL?
-2. Đâu là khác biệt thực tế giữa `docker stop`, `docker kill` và `docker kill --signal SIGTERM`?
-3. Vì sao image dùng shell form `CMD python app.py` có thể không chuyển tiếp SIGTERM đến ứng dụng, dù Python đã đăng ký signal handler?
-4. Với worker hàng đợi, vì sao cần commit dữ liệu trước khi ack message? Điều gì xảy ra khi deadline tới mà job vẫn chưa xong?
-5. Hãy đề xuất ngân sách dừng 30 giây cho API server có các pha ngừng accept, drain request, đóng database pool và flush telemetry.
-6. Khi thấy `exit=137`, tại sao không thể kết luận ngay là OOM? Cần thêm những bằng chứng gì?
-7. Trong Compose, phân biệt `stop_signal` và `stop_grace_period`. Nếu ứng dụng không bắt tín hiệu, tăng thời gian chờ có giải quyết tận gốc không?
-8. Khi nào cần checkpoint cho job dài thay vì tăng Docker stop timeout lên hàng phút hoặc hàng giờ?
+1. Why does `docker stop -t 30` not force a container to take exactly 30 seconds to stop? When does Docker send SIGKILL?
+2. What are the practical differences among `docker stop`, `docker kill`, and `docker kill --signal SIGTERM`?
+3. Why might an image using shell form `CMD python app.py` fail to forward SIGTERM to the application even when Python registered a signal handler?
+4. For a queue worker, why must data be committed before acknowledging the message? What happens if the deadline arrives while a job is still unfinished?
+5. Propose a 30-second shutdown budget for an API server covering stop accepting connections, request draining, closing the database pool, and flushing telemetry.
+6. When seeing `exit=137`, why can you not immediately conclude OOM? What additional evidence is required?
+7. In Compose, distinguish `stop_signal` and `stop_grace_period`. If an application ignores signals, does increasing the wait period fix the root cause?
+8. When should you add checkpointing for long jobs instead of increasing the Docker stop timeout to minutes or hours?
 
-**Bài tập thực hành:** Chạy lần lượt hai ví dụ `graceful-demo` và `timeout-demo` ở mục 6, ghi `docker logs` và `.State.ExitCode` sau khi dừng. Giải thích vì sao ví dụ thứ nhất hoàn tất cleanup, còn ví dụ thứ hai có thể bị kill trước khi in dòng cuối. Sau đó thay `--stop-timeout 2` thành `--stop-timeout 8` trong ví dụ thứ hai và dự đoán sự khác biệt **trước khi chạy**.
+**Hands-on exercise:** Run both `graceful-demo` and `timeout-demo` from Section 6 in order, recording `docker logs` and `.State.ExitCode` after stopping. Explain why the first finishes cleanup while the second may be killed before printing its final line. Then change `--stop-timeout 2` to `--stop-timeout 8` in the second example and predict the difference **before running it**.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker CLI — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): tín hiệu mặc định, thời gian chờ, `--time`/`-t` và dừng cưỡng bức khi quá hạn.
-- [Docker CLI — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--stop-signal`, `--stop-timeout` và `--init`.
-- [Dockerfile reference — STOPSIGNAL, ENTRYPOINT, CMD](https://docs.docker.com/reference/dockerfile/): tín hiệu dừng của image, exec form và shell form.
-- [Docker Compose — Container specification / stop_grace_period](https://docs.docker.com/reference/compose-file/container-spec/#stop_grace_period): thời gian cho service hoàn tất shutdown.
-- [Docker Compose — Container specification / stop_signal](https://docs.docker.com/reference/compose-file/container-spec/#stop_signal): tín hiệu Compose gửi khi dừng container.
-- [Docker CLI — docker container kill](https://docs.docker.com/reference/cli/docker/container/kill/): khác biệt giữa gửi một tín hiệu và dừng có timeout.
-- [Docker Docs — Multi-process containers](https://docs.docker.com/engine/containers/multi-service_container/): chuyển tiếp tín hiệu, init process và xử lý tiến trình con.
+- [Docker CLI — docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): default signal, timeout, `--time`/`-t`, and forced stop on expiration.
+- [Docker CLI — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--stop-signal`, `--stop-timeout`, and `--init`.
+- [Dockerfile reference — STOPSIGNAL, ENTRYPOINT, CMD](https://docs.docker.com/reference/dockerfile/): image stop signal, exec form, and shell form.
+- [Docker Compose — Container specification / stop_grace_period](https://docs.docker.com/reference/compose-file/container-spec/#stop_grace_period): time allowed for a service to finish shutdown.
+- [Docker Compose — Container specification / stop_signal](https://docs.docker.com/reference/compose-file/container-spec/#stop_signal): signal Compose sends when stopping a container.
+- [Docker CLI — docker container kill](https://docs.docker.com/reference/cli/docker/container/kill/): difference between sending a signal and stopping with a timeout.
+- [Docker Docs — Multi-process containers](https://docs.docker.com/engine/containers/multi-service_container/): signal forwarding, init processes, and handling child processes.

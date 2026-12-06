@@ -1,25 +1,25 @@
-# Bộ lọc ORM không thay thế phân quyền hoặc phân lập dữ liệu hoàn chỉnh
+# ORM Filters Do Not Replace Authorization or Complete Data Isolation
 
-Trong Hibernate ORM, các cơ chế như `@Filter`, `@SQLRestriction` và `@SoftDelete` rất hữu ích để hạn chế dữ liệu ứng dụng thường nhìn thấy. Một hệ thống quản lý tài liệu có thể chỉ lấy những bản ghi thuộc tổ chức hiện tại, chưa bị xóa mềm, hoặc còn hiệu lực. Nhờ khai báo tập trung ở tầng mapping, nhiều truy vấn HQL/Criteria và thao tác tải association trở nên gọn hơn.
+In Hibernate ORM, mechanisms like `@Filter`, `@SQLRestriction`, and `@SoftDelete` are very helpful for narrowing the data an application normally sees. A document management system can fetch only records belonging to the current organization, not soft-deleted, or currently effective. Centralizing these rules at the mapping layer keeps many HQL/Criteria queries and association loads concise.
 
-Tuy nhiên, **lọc hàng ở tầng ORM không đồng nghĩa với phân quyền (*authorization*)**, và cũng không tự tạo một ranh giới phân lập dữ liệu (*tenant isolation*) đầy đủ. Nếu chỉ dựa vào annotation để bảo vệ dữ liệu, ứng dụng có thể gặp các đường vòng như:
+However, **row filtering at the ORM layer is not equivalent to authorization**, nor does it establish complete data isolation (*tenant isolation*) on its own. Relying solely on annotations to protect data leaves bypass paths such as:
 
-- Một `EntityManager.find()` theo khóa chính, `getReference()` hoặc entity đã nằm trong persistence context trả kết quả khác đường truy vấn có filter, tùy loại filter và phiên bản Hibernate.
-- Một request bật filter sau khi entity đã được load, hoặc dùng lại Session mang trạng thái filter của request khác.
-- `@Filter` chỉ diễn đạt điều kiện SQL, không xác minh JWT, membership, role, quyền ở cấp tài liệu hoặc việc user được phép chọn tenant.
-- Một câu native SQL/JDBC, bulk DML, stored procedure hay job bên ngoài Hibernate không nhất thiết chịu cùng quy tắc lọc như entity loading.
-- Dữ liệu đã vào cache, DTO, API response hoặc search index vẫn có thể được trả lại mà không chạy câu SELECT có filter.
-- Soft delete chỉ điều chỉnh cách nhìn và vòng đời dữ liệu; không thay thế kiểm soát quyền đọc, ghi, khôi phục, xóa vĩnh viễn, quản trị retention và backup.
+- `EntityManager.find()` by primary key, `getReference()`, or entities already sitting in the persistence context can return different results from filtered queries depending on filter type and Hibernate version.
+- A request enables a filter after an entity was already loaded, or reuses a Session carrying leftover filter state from another request.
+- `@Filter` only expresses a SQL condition; it does not verify JWTs, memberships, roles, document-level permissions, or whether a user is allowed to select a tenant.
+- Native SQL/JDBC, bulk DML, stored procedures, or jobs outside Hibernate do not necessarily honor the same filtering rules as entity loading.
+- Data already in caches, DTOs, API responses, or search indexes can still be served without executing a filtered SELECT.
+- Soft delete only governs visibility and data lifecycle; it does not replace access control over reads, writes, restores, permanent purges, retention, or backups.
 
-Bài học này phân tích ranh giới của các bộ lọc Hibernate, cách dùng chúng đúng mục đích, những giới hạn theo API/mapping/version và một thiết kế nhiều lớp để bảo vệ dữ liệu: **authentication → chọn tenant được phép → authorization theo resource/action → ORM query/mapping → database constraints/RLS → kiểm thử tất cả đường truy cập**.
+This lesson analyzes the boundaries of Hibernate filters, how to use them properly, limits across APIs/mappings/versions, and a layered protection design: **authentication → verified tenant selection → resource/action authorization → ORM queries/mappings → database constraints/RLS → testing across all access paths**.
 
-Đối tượng chính là ứng dụng Java dùng Hibernate ORM/Jakarta Persistence, thường tích hợp Spring, với mô hình nhiều tổ chức và soft delete.
+The target audience is Java applications using Hibernate ORM/Jakarta Persistence, typically integrated with Spring, in multi-organization and soft-delete systems.
 
 ---
 
-## 1. Ba khái niệm thường bị đánh đồng
+## 1. Three Concepts Often Conflated
 
-Giả sử hệ thống có hai tổ chức, mỗi tổ chức sở hữu tài liệu:
+Suppose a system has two organizations, each owning documents:
 
 ```text
 Organization A
@@ -33,33 +33,33 @@ Organization B
     Document 201: private to organization B
 ```
 
-Cần giải quyết ba câu hỏi độc lập.
+Three independent questions must be answered.
 
-**1. Trạng thái hiển thị (*visibility rule*).** Tài liệu đã xóa mềm có còn xuất hiện trong danh sách “đang hoạt động” không?
+**1. Visibility rule.** Should soft-deleted documents still appear in "active" lists?
 
-**2. Phân lập tổ chức (*tenant isolation*).** Request của A có thể lấy Document 201 của B hay không?
+**2. Tenant isolation.** Can a request for A retrieve Organization B's Document 201?
 
-**3. Phân quyền (*authorization*).** Bob là thành viên A nhưng có được đọc Document 102 chỉ dành cho ADMIN không?
+**3. Authorization.** Bob is a member of A, yet is he allowed to read ADMIN-only Document 102?
 
-Một điều kiện `deleted_at is null` giải quyết câu hỏi thứ nhất. Một điều kiện `organization_id = :orgId` có thể đóng góp vào câu hỏi thứ hai. Nhưng chỉ hai điều kiện ấy **không đủ** để trả lời câu hỏi thứ ba, và thậm chí câu hỏi thứ hai còn cần xác minh `orgId` thực sự là tổ chức người dùng được phép truy cập.
+A `deleted_at is null` predicate answers the first question. An `organization_id = :orgId` predicate contributes to the second. Yet those two conditions alone **cannot** answer the third, and even the second still requires verifying that `orgId` is actually an organization the user is permitted to access.
 
-### 1.1. Bảng phân trách nhiệm
+### 1.1. Responsibility Split Table
 
-| Cơ chế | Bảo vệ điều gì? | Không tự bảo vệ điều gì? |
+| Mechanism | What does it protect? | What does it NOT protect on its own? |
 |---|---|---|
-| `@SQLRestriction("deleted_at is null")` | Giới hạn một số đường đọc ORM bằng điều kiện cố định | Quyền user, ngoại lệ quản trị, raw SQL, cache ngoài ORM |
-| `@Filter` có `organization_id` | Giới hạn câu truy vấn ở những đường được filter áp dụng | Xác minh membership, mọi primary-key load, mọi writers |
-| Hibernate multi-tenancy | Giữ tenant identity/routing theo Session và mapping | ACL/role của từng user trong tenant |
-| `@SoftDelete` | Hỗ trợ lifecycle và visibility xóa mềm theo mapping | Quyền xóa/restore, retention, raw SQL, cross-tenant authorization |
-| Service authorization policy | Kiểm tra actor có quyền thao tác resource hay không | Database integrity nếu bị bỏ qua bởi writer khác |
-| Database FK/unique/check constraints | Bảo đảm một số invariant dữ liệu | Mọi quy tắc authorization động |
-| Database Row-Level Security | Giới hạn row access trong database khi role/context được thiết lập đúng | Cache response đã có, sai database role, các đường có bypass RLS |
+| `@SQLRestriction("deleted_at is null")` | Restricts certain ORM read paths with a fixed condition | User permissions, admin exceptions, raw SQL, external caches |
+| `@Filter` with `organization_id` | Restricts queries on paths where the filter applies | Membership checks, all primary-key loads, all writers |
+| Hibernate multi-tenancy | Ties tenant identity/routing to Session and mappings | Per-user ACL/roles inside a tenant |
+| `@SoftDelete` | Supports soft-delete lifecycle and visibility per mapping | Delete/restore permissions, retention, raw SQL, cross-tenant authz |
+| Service authorization policy | Checks whether actor is allowed to act on resource | DB integrity if bypassed by other writers |
+| Database FK/unique/check constraints | Enforces certain data invariants | Dynamic authorization rules |
+| Database Row-Level Security | Restricts row access in DB when roles/context are set cleanly | Already-cached responses, wrong DB roles, RLS-bypassing paths |
 
-Một hệ thống an toàn cần ghép những lớp phù hợp, không biến một annotation thành lời hứa bao trùm mọi tầng.
+A secure system layers complementary controls instead of treating one annotation as an all-encompassing promise.
 
-## 2. Mô hình dữ liệu minh họa
+## 2. Illustrative Data Model
 
-Bảng tài liệu:
+Documents table:
 
 ```sql
 CREATE TABLE documents (
@@ -75,7 +75,7 @@ CREATE TABLE documents (
 );
 ```
 
-Bảng phân quyền dự án:
+Project permissions table:
 
 ```sql
 CREATE TABLE project_memberships (
@@ -88,20 +88,20 @@ CREATE TABLE project_memberships (
 );
 ```
 
-Một tài liệu được nhận diện bởi ID; có thuộc tính organization, project, classification và thời điểm xóa mềm. Từ đây có các yêu cầu:
+A document is identified by ID and carries organization, project, classification, and soft-delete timestamp attributes. Requirements include:
 
-- Danh sách thông thường chỉ xem `deleted_at is null`.
-- User phải thuộc organization được chọn.
-- User phải có quyền đọc project, trừ khi policy cho phép phạm vi rộng hơn.
-- Tài liệu classification `RESTRICTED` có thể yêu cầu role đặc biệt.
-- Xóa/restore phải có permission riêng.
-- Truy vấn từ background job cũng cần tenant scope và audit phù hợp.
+- Ordinary lists view only `deleted_at is null`.
+- Users must belong to the chosen organization.
+- Users must hold read access to the project unless policy grants broader scope.
+- `RESTRICTED` documents may require special roles.
+- Delete/restore require dedicated permissions.
+- Background jobs also need tenant scoping and auditing.
 
-Không thể diễn đạt đầy đủ các yêu cầu ấy chỉ bằng `@Filter(condition = "deleted_at is null")`.
+None of these can be expressed completely using only `@Filter(condition = "deleted_at is null")`.
 
-## 3. @FilterDef và @Filter: điều kiện ORM động
+## 3. `@FilterDef` and `@Filter`: Dynamic ORM Conditions
 
-Hibernate hỗ trợ dynamic filters bằng `@FilterDef` và `@Filter`. Có thể định nghĩa filter cần parameter:
+Hibernate supports dynamic filters via `@FilterDef` and `@Filter`. A parameterized filter can be defined:
 
 ```java
 import org.hibernate.annotations.Filter;
@@ -142,9 +142,9 @@ public class Document {
 }
 ```
 
-Đây là ví dụ theo kiểu annotation của Hibernate ORM hiện đại. Cú pháp `@ParamDef`, kiểu tham số, các option như `autoEnabled`, `applyToLoadByKey` và khả năng filter aliasing có thay đổi giữa major versions; cần đối chiếu với dependencies thực tế.
+This uses modern Hibernate ORM annotation style. `@ParamDef` syntax, parameter types, options like `autoEnabled` and `applyToLoadByKey`, and filter aliasing change across major versions; verify against your actual dependencies.
 
-Để bật filter trong một Session:
+To enable the filter in a Session:
 
 ```java
 import org.hibernate.Session;
@@ -155,7 +155,7 @@ session.enableFilter("organizationScope")
     .setParameter("organizationId", authorizedOrganizationId);
 ```
 
-Khi áp dụng, Hibernate có thể đưa predicate tương ứng vào những SQL được tạo từ mapping/query chịu filter:
+When applied, Hibernate injects the predicate into SQL generated from mappings/queries subject to the filter:
 
 ```sql
 select d.id, d.organization_id, d.title
@@ -163,37 +163,37 @@ from documents d
 where d.organization_id = ?
 ```
 
-### 3.1. Filter là trạng thái của Session
+### 3.1. Filters Are Session State
 
-`enableFilter(...)` không phải khai báo authorization trên từng API request. Đó là **cấu hình lọc của Session hiện tại**.
+`enableFilter(...)` is not an authorization declaration per API request. It is **filter configuration on the current Session**.
 
-- Khi mở Session mới, cần biết những filter nào sẽ được bật.
-- Khi tắt filter bằng `disableFilter(...)`, các query sau có thể không còn điều kiện đó.
-- Filter parameter phải được thiết lập đúng trước lúc query thực thi.
-- Thay đổi filter khi Session đã có managed entities không làm những entities cũ biến mất.
-- Nếu dùng Session chung sai phạm vi, dữ liệu và filter state có thể rò qua các lời gọi khác nhau.
+- When opening a new Session, track which filters must be enabled.
+- Calling `disableFilter(...)` removes that condition from subsequent queries.
+- Filter parameters must be populated before queries run.
+- Changing filters while the Session already holds managed entities does not evict older entities.
+- Reusing a Session across improper boundaries can leak data and filter state across calls.
 
-### 3.2. Bật filter không đồng nghĩa mọi query đều bị lọc
+### 3.2. Enabling a Filter Does Not Filter Every Query
 
-Một số đường truy cập đặc biệt, trong đó có primary-key loading, lazy to-one associations, native SQL và bulk operations, có semantics khác nhau theo Hibernate version/mapping. Đừng suy luận từ một test HQL `getResultList()` rằng mọi API đã được bảo vệ.
+Special access paths—including primary-key loading, lazy to-one associations, native SQL, and bulk operations—have version/mapping-specific semantics. Never infer from one passing HQL `getResultList()` test that all APIs are safe.
 
-### 3.3. Filter parameter phải đến từ nguồn đã xác minh
+### 3.3. Filter Parameters Must Come from Verified Sources
 
-Nếu client gửi:
+If a client sends:
 
 ```http
 X-Organization-Id: <organization-b>
 ```
 
-backend không thể mặc định lấy header làm `authorizedOrganizationId`. Trước đó phải xác minh authenticated user có membership phù hợp ở B và được phép chuyển tổ chức.
+the backend cannot blindly pass that header as `authorizedOrganizationId`. First verify the authenticated user holds valid membership in B and is allowed to switch organizations.
 
-`@Filter` không tự đọc JWT, kiểm tra chữ ký hoặc suy luận role.
+`@Filter` does not parse JWTs, validate signatures, or evaluate roles.
 
-## 4. Vì sao filter không phải authorization?
+## 4. Why Are Filters Not Authorization?
 
-Một user thuộc Organization A vẫn có thể có các mức quyền khác nhau trên tài liệu A.
+Even within Organization A, users can hold different permission levels across A's documents.
 
-Ví dụ:
+Example:
 
 ```text
 Document#101:
@@ -212,43 +212,43 @@ User Bob:
   no access to project P2
 ```
 
-Bộ lọc:
+Filter:
 
 ```sql
 organization_id = 'A'
   and deleted_at is null
 ```
 
-vẫn có thể cho cả Document#101 lẫn Document#102 đi vào truy vấn. Nó chỉ biết tenant và trạng thái xóa; nó **không biết project membership và classification policy**.
+lets both Document#101 and Document#102 enter the query. It knows only tenant and deletion status; it **knows nothing about project memberships or classification policies**.
 
-### 4.1. Authorization là một quyết định có ngữ cảnh
+### 4.1. Authorization Is a Context-Sensitive Decision
 
-Có thể phụ thuộc:
+It can depend on:
 
-- Ai đang thực hiện request (principal).
-- Tenant hiện tại và membership đã xác minh.
-- Resource cụ thể, owner và project.
+- Who is making the request (principal).
+- Current tenant and verified membership.
+- Specific resource, owner, and project.
 - Action: `READ`, `EDIT`, `DELETE`, `RESTORE`, `EXPORT`.
-- Role/group/ACL của actor.
-- Classification và trạng thái resource.
-- Policy thời gian, mạng, thiết bị hoặc yếu tố ABAC khác.
+- Actor's roles, groups, and ACLs.
+- Resource classification and status.
+- Time, network, device, or other ABAC policies.
 
-Một SQL predicate cố định không phải nơi phù hợp để quyết định mọi yếu tố ấy, đặc biệt khi chúng đổi theo thời gian hoặc nằm ở dịch vụ quyền bên ngoài.
+A static SQL predicate is the wrong place to decide all of those factors, especially when they vary dynamically or live in external authorization services.
 
-### 4.2. Filter có thể hỗ trợ nhưng không thay thế chính sách
+### 4.2. Filters Support Policies, Yet Never Replace Them
 
-Một query ứng dụng có thể lọc trước các resource ứng viên theo tenant/visibility, sau đó service kiểm tra quyền theo resource/action. Hoặc query có thể join ACL để chỉ trả resources được phép đọc. Nhưng dù chọn cách nào, **authorization policy phải được sở hữu và kiểm thử như một yêu cầu bảo mật độc lập**, không phải một hiệu ứng tình cờ của Hibernate.
+Application queries can pre-filter candidate resources by tenant/visibility, after which services enforce resource/action permissions. Or queries can join ACL tables to fetch only readable resources. Either way, **authorization policies must be owned and tested as an independent security requirement**, never treated as an accidental side effect of Hibernate.
 
-## 5. Ranh giới tin cậy: xác thực, chọn tenant và quyền
+## 5. Trust Boundaries: Authentication, Tenant Selection, and Permissions
 
-Một workflow đọc tài liệu an toàn có thể là:
+A secure document-reading workflow:
 
 ```text
 HTTP request
     |
     v
 Authentication
-    |  -> actorId đã xác thực
+    |  -> verified actorId
     v
 Verify organization selection
     |  -> authorizedOrganizationId
@@ -260,10 +260,10 @@ Application service
     +-- permissionPolicy.requireCanRead(actor, document)
     |
     v
-Document DTO đã qua policy/redaction
+Policy-checked / redacted Document DTO
 ```
 
-### 5.1. Ví dụ application service
+### 5.1. Application Service Example
 
 ```java
 @Service
@@ -299,22 +299,22 @@ public class ReadDocumentService {
 }
 ```
 
-Các class `AuthenticatedActor`, `DocumentPolicy` và DTO là abstraction ứng dụng. Ý nghĩa quan trọng:
+`AuthenticatedActor`, `DocumentPolicy`, and DTOs are application abstractions. Key principles:
 
-1. **Xác minh membership** trước khi dùng organization từ request.
-2. **Scope query** theo organization và xóa mềm.
-3. **Kiểm tra quyền resource/action** sau khi nhận candidate.
-4. **Map response theo quyền** nếu có field-level redaction.
+1. **Verify membership** before accepting the requested organization.
+2. **Scope the query** by organization and soft delete.
+3. **Check resource/action permissions** on the candidate.
+4. **Map response by permissions** when field-level redaction applies.
 
-### 5.2. Không nhầm “không nhìn thấy” và “không được phép”
+### 5.2. Do Not Confuse "Not Visible" with "Not Permitted"
 
-Khi một resource không tồn tại hoặc không thuộc tenant, ứng dụng có thể trả lỗi 404 nhằm tránh tiết lộ sự tồn tại. Khi user thuộc tenant nhưng thiếu quyền, API có thể trả 403 hoặc 404 tùy threat model.
+When a resource does not exist or belongs to another tenant, APIs often return 404 to avoid existence disclosure. When a user belongs to the tenant yet lacks permission, APIs return 403 or 404 depending on the threat model.
 
-Sự lựa chọn HTTP status **không thay đổi** yêu cầu phải kiểm tra quyền thật sự trước khi trả dữ liệu.
+The choice of HTTP status code **never relaxes** the requirement to verify permissions before returning data.
 
-## 6. Primary-key loading: một điểm cần kiểm thử riêng
+## 6. Primary-Key Loading: Requires Dedicated Testing
 
-Một lập trình viên thấy filter hoạt động trên HQL:
+A developer sees a filter working on HQL:
 
 ```java
 List<Document> docs = em.createQuery("""
@@ -323,23 +323,23 @@ List<Document> docs = em.createQuery("""
     .getResultList();
 ```
 
-rồi suy luận:
+and assumes:
 
 ```java
 Document doc = em.find(Document.class, foreignDocumentId);
 ```
 
-chắc chắn chịu cùng filter. Đây là suy luận không an toàn.
+must enforce the exact same filter. That assumption is unsafe.
 
-### 6.1. Filter và load-by-key không luôn có cùng semantics
+### 6.1. Filters and Load-by-Key Do Not Always Share Semantics
 
-Trong các phiên bản Hibernate trước đây, `@Filter` được thiết kế chủ yếu cho những truy vấn lọc và không mặc định áp cho `find`/`get` theo primary key. Các phiên bản mới có những option như `applyToLoadByKey` dành cho một số tình huống filter, nhưng behavior/caveats cần đối chiếu chính xác với phiên bản, nhất là khi filtered row nằm ở association to-one bắt buộc.
+In earlier Hibernate versions, `@Filter` targeted queries primarily and did not apply by default to primary-key `find`/`get`. Newer versions add options like `applyToLoadByKey` for certain cases, yet exact behavior and caveats must be verified for your version—especially when filtered rows sit behind mandatory to-one associations.
 
-**Vì vậy không lấy HQL test làm bảo đảm rằng `find()` và association load-by-key luôn tenant-safe.**
+**Never treat HQL tests as a guarantee that `find()` and association load-by-key are tenant-safe.**
 
-### 6.2. Repository scoped query
+### 6.2. Scoped Repository Queries
 
-Nếu tổ chức được biểu diễn bằng cột bình thường, một lựa chọn rõ ràng:
+When organization is mapped as a normal column, an explicit option is:
 
 ```java
 public Optional<Document> findVisibleInOrganization(
@@ -362,31 +362,31 @@ public Optional<Document> findVisibleInOrganization(
 }
 ```
 
-Với `id` là PK toàn cục, query tối đa một row theo database constraint. Predicate `organizationId` không nên chỉ nằm trong một filter có thể quên bật hoặc có behavior load-by-key khác.
+When `id` is a global PK, the query matches at most one row per DB constraints. The `organizationId` predicate should not live solely inside a filter that someone could forget to enable or that behaves differently on load-by-key.
 
-### 6.3. getReference() càng không phải xác minh quyền
+### 6.3. `getReference()` Even Less Proves Authorization
 
 ```java
 Document reference =
     em.getReference(Document.class, documentId);
 ```
 
-`getReference()` có thể trả proxy mà chưa chạy SELECT; nó không nhất thiết kiểm tra resource tồn tại, thuộc tenant hay user được phép đọc.
+`getReference()` may return a proxy without executing a SELECT; it checks neither existence, tenant ownership, nor read permissions.
 
-Không dùng một reference thành công như chứng cứ đã authorization. Muốn gán FK tới resource, cũng phải bảo đảm FK/tenant/policy phù hợp trước thao tác.
+Never treat obtaining a reference as proof of authorization. Even before assigning an FK to a resource, validate FK, tenant, and policy rules.
 
-### 6.4. Nếu dùng Hibernate multi-tenancy thật
+### 6.4. Using True Hibernate Multi-Tenancy
 
-Với `@TenantId` hoặc database/schema-per-tenant được cấu hình đúng, Hibernate có cơ chế riêng gắn tenant identity với Session và những đường truy cập tương ứng. Điều này mạnh hơn việc tự bật một arbitrary filter theo request, nhưng **vẫn không thay resource-level authorization**.
+With properly configured `@TenantId` or database/schema-per-tenant, Hibernate ties tenant identity to the Session and relevant access paths. That is stronger than manually toggling an arbitrary filter per request, yet **still does not replace resource-level authorization**.
 
-## 7. Entity đã ở L1 cache trước khi bật filter
+## 7. Entities Already in L1 Cache Before Enabling a Filter
 
-Ví dụ:
+Example:
 
 ```java
 Document before = em.find(Document.class, documentId);
 
-// Muộn hơn mới bật filter.
+// Enable the filter later.
 Session session = em.unwrap(Session.class);
 session.enableFilter("organizationScope")
     .setParameter("organizationId", orgA);
@@ -394,29 +394,29 @@ session.enableFilter("organizationScope")
 Document after = em.find(Document.class, documentId);
 ```
 
-Nếu `before` là managed entity, `after` có thể được trả từ **first-level cache** mà không chạy SELECT mới. Filter chỉ tác động đến những đường SQL được phát sinh và không “lọc lại” mọi object đã được load vào persistence context.
+If `before` is already managed, `after` can return from the **first-level cache** without executing a new SELECT. Filters only modify newly generated SQL and do not "refilter" objects already resident in the persistence context.
 
-### 7.1. Identity map không phải danh sách quyền truy cập
+### 7.1. The Identity Map Is Not an Access Control List
 
-Hibernate dùng persistence context để bảo đảm entity identity và dirty checking, không để đại diện cho tập resources actor hiện tại được phép xem.
+Hibernate uses the persistence context for entity identity and dirty checking, not to represent the set of resources the current actor may view.
 
-Bật filter mới không có nghĩa:
+Enabling a new filter does not:
 
-- Những objects cũ bị detach.
-- Lazy collections đã initialized bị làm mới.
-- Dữ liệu hiện có tự bị loại khỏi DTO.
-- Permission cache được invalidate.
-- Tenant của Session được thay đổi hợp lệ.
+- Detach older objects.
+- Refresh already-initialized lazy collections.
+- Strip existing data from DTOs.
+- Invalidate permission caches.
+- Safely switch the Session's tenant.
 
-### 7.2. Không chuyển actor/tenant giữa chừng trong một EntityManager
+### 7.2. Never Switch Actors or Tenants Mid-EntityManager
 
-Một service không nên phục vụ user A rồi chuyển biến `currentTenant` sang B mà giữ cùng Session. EntityManager không thread-safe; còn identity map, filter state và loaded associations có thể không khớp actor mới.
+A service must never serve user A, then flip a `currentTenant` variable to B while reusing the same Session. `EntityManager` is not thread-safe, and identity maps, filter state, and loaded associations would no longer match the new actor.
 
-Giữ effective tenant cố định trong một unit of work; mở context thích hợp khi chuyển tenant. Không lưu EntityManager singleton dùng chung across requests.
+Keep the effective tenant immutable within each unit of work; open an appropriate fresh context when switching tenants. Never store a singleton `EntityManager` shared across requests.
 
-## 8. Session filter state: bật và tắt đúng phạm vi
+## 8. Session Filter State: Enable and Disable in Proper Scope
 
-Đây là code minh họa:
+Illustrative code:
 
 ```java
 Session session = em.unwrap(Session.class);
@@ -431,35 +431,35 @@ try {
 }
 ```
 
-Có thể hữu ích khi tự quản lý một Session cho một hoạt động đặc biệt. Tuy nhiên **không đủ** nếu áp dụng như quy ước phân quyền chung:
+This helps when managing a Session manually for a specific operation, yet is **insufficient** as a general authorization convention:
 
-- Một call khác đã dùng Session trước khi filter bật.
-- Một asynchronous path không bật filter.
-- Một repository direct primary-key lookup có semantics khác.
-- Dùng chung Session sai transaction hoặc thread.
-- Error handling có thể giữ entity đã load.
-- Disable filter trước lazy loading có thể đổi tập nhìn thấy.
+- Another call may have used the Session before the filter was enabled.
+- An async path skips enabling the filter.
+- Direct primary-key lookups in repositories follow different semantics.
+- Sharing a Session across transactions or threads breaks isolation.
+- Error paths may leave entities loaded.
+- Disabling the filter before lazy loading can widen visibility.
 
-### 8.1. Ưu tiên cấu hình tenant cố định theo Session
+### 8.1. Prefer Fixed Tenant Configuration Per Session
 
-Nếu đây là tenant isolation bắt buộc cho mọi query, giải pháp thích hợp hơn thường là **Hibernate multi-tenancy được cấu hình chặt** hoặc database-level isolation, thay vì mỗi service method tự nhớ bật filter.
+When tenant isolation is mandatory across all queries, **strictly configured Hibernate multi-tenancy** or database-level isolation is usually far safer than expecting every service method to remember to enable a filter.
 
-### 8.2. Dynamic filter cho nghiệp vụ ít nhạy cảm
+### 8.2. Dynamic Filters for Lower-Risk Business Filtering
 
-Filter vẫn rất hữu ích cho những lựa chọn linh hoạt như:
+Filters remain valuable for flexible views such as:
 
-- Chỉ hiển thị các bản ghi còn hiệu lực tại thời điểm X.
-- Bỏ qua bản ghi archived trong một báo cáo.
-- Chỉ lấy một loại trạng thái theo context nghiệp vụ.
-- Áp điều kiện lọc tùy chọn cho association.
+- Showing records effective at time X.
+- Hiding archived records in a report.
+- Selecting a status subset per business context.
+- Applying optional association filters.
 
-Nhưng những filter này không nên được coi là chốt kiểm soát quyền duy nhất.
+Still, never rely on those filters as the sole permission checkpoint.
 
-## 9. @SQLRestriction: restriction tĩnh không có parameter runtime
+## 9. `@SQLRestriction`: Static Restrictions Without Runtime Parameters
 
-Hibernate có annotation `@SQLRestriction` cho SQL restriction được áp qua mapping, trong các phiên bản hỗ trợ.
+Hibernate offers `@SQLRestriction` for mapping-applied static SQL restrictions in supported versions.
 
-Ví dụ:
+Example:
 
 ```java
 import org.hibernate.annotations.SQLRestriction;
@@ -472,41 +472,41 @@ public class Document {
 }
 ```
 
-Ý nghĩa: những đường đọc ORM liên quan mapping này có thể được gắn restriction cố định `deleted_at is null`.
+Meaning: ORM read paths tied to this mapping receive the fixed restriction `deleted_at is null`.
 
-### 9.1. Khác @Filter ở đâu?
+### 9.1. How Does It Differ from `@Filter`?
 
-| Điểm | `@Filter` | `@SQLRestriction` |
+| Aspect | `@Filter` | `@SQLRestriction` |
 |---|---|---|
-| Tính linh hoạt | Có thể enable/disable theo Session | Điều kiện tĩnh theo mapping |
-| Parameter động | Có thể có filter parameters | Không phải cơ chế parameter runtime |
-| Dùng cho | Filter theo context nghiệp vụ | Restriction cố định |
-| Soft delete | Có thể dùng, nhưng phải bật đúng | Thường dùng cho visibility “active” |
-| Authentication/ACL | Không tự làm | Không tự làm |
-| Đường SQL ngoài ORM | Không tự bao phủ | Không tự bao phủ |
-| Tính portable | Hibernate-specific | Hibernate-specific |
+| Flexibility | Enabled/disabled per Session | Static condition on mapping |
+| Dynamic parameters | Supports filter parameters | Not a runtime parameter mechanism |
+| Typical use | Context-dependent filtering | Fixed restrictions |
+| Soft delete | Usable, requires proper enabling | Common for "active" visibility |
+| Authentication/ACL | Does not perform | Does not perform |
+| SQL paths outside ORM | Does not cover | Does not cover |
+| Portability | Hibernate-specific | Hibernate-specific |
 
-### 9.2. “Không thể tắt” không có nghĩa “bảo mật tuyệt đối”
+### 9.2. "Cannot Be Disabled" Does Not Mean "Absolute Security"
 
-Một restriction tĩnh khó bị tắt như filter động trong cùng mapping, nhưng:
+A static restriction cannot be turned off as easily as a dynamic filter on the same mapping, yet:
 
-- Native SQL/JDBC có thể truy cập bảng trực tiếp.
-- Có thể có entity mapping khác tới cùng bảng không có restriction.
-- Cache từ trước hoặc application cache có thể trả dữ liệu đã lưu.
-- Session khác/persistence unit khác có cấu hình khác.
-- Database administrators/tools không chịu restriction của Hibernate.
+- Native SQL/JDBC can still query the table directly.
+- Another entity mapping without the restriction may target the same table.
+- Prior caches or application caches can serve saved data.
+- Different Sessions or persistence units can carry different configs.
+- DBAs and admin tools are unaffected by Hibernate restrictions.
 
-Vì vậy `@SQLRestriction` phù hợp biểu đạt **quy tắc hiển thị mặc định**, không phải chính sách phân quyền duy nhất.
+Therefore `@SQLRestriction` is suited for expressing **default visibility rules**, never as the sole authorization policy.
 
-### 9.3. Không thích hợp cho orgId động
+### 9.3. Unsuitable for Dynamic `orgId`
 
-`@SQLRestriction("organization_id = 'org-a'")` gắn cứng một tenant vào mapping, không phải multi-tenancy thực tế. Nếu cần tenant thay theo Session, dùng cơ chế tenant-aware hoặc query scope có parameter.
+`@SQLRestriction("organization_id = 'org-a'")` hard-codes one tenant into the mapping—unusable for real multi-tenancy. When tenants vary per Session, use tenant-aware mechanisms or parameterized query scopes.
 
-## 10. @SoftDelete: lifecycle xóa mềm hỗ trợ ở Hibernate mới
+## 10. `@SoftDelete`: Soft-Delete Lifecycle Support in Modern Hibernate
 
-Trong Hibernate ORM hỗ trợ `@SoftDelete` (được giới thiệu ở nhánh 6.4), có thể biểu đạt xóa mềm trực tiếp tại mapping.
+In Hibernate versions supporting `@SoftDelete` (introduced in 6.4), soft deletion can be declared directly in the mapping.
 
-Ví dụ giản lược:
+Simplified example:
 
 ```java
 import org.hibernate.annotations.SoftDelete;
@@ -523,40 +523,40 @@ public class Document {
 }
 ```
 
-Thông thường, với strategy `DELETED`, giá trị indicator thể hiện bản ghi đã bị đánh dấu xóa. Hibernate có thể chuyển entity removal thành update indicator và thêm predicate loại deleted rows cho các đường truy cập ORM được hỗ trợ.
+Normally with `DELETED`, the indicator value marks whether the record is deleted. Hibernate converts entity removals into indicator updates and adds predicates excluding deleted rows on supported ORM paths.
 
-### 10.1. Không đồng nhất @SoftDelete và @SQLDelete + @Where
+### 10.1. Do Not Equate `@SoftDelete` with `@SQLDelete` + `@Where`
 
-Các hệ thống cũ có thể dùng:
+Legacy systems may use:
 
 ```java
 @SQLDelete(sql = "update documents set deleted = true where id = ?")
 @Where(clause = "deleted = false")
 ```
 
-Đây là pattern legacy/phiên bản phụ thuộc. `@Where` bị deprecated ở các phiên bản mới hơn; `@SoftDelete` cung cấp cơ chế chuyên biệt hơn khi có thể dùng.
+This is a legacy, version-dependent pattern. `@Where` is deprecated in newer releases; `@SoftDelete` provides a dedicated mechanism where available.
 
-Không copy annotation cũ và mới vào cùng entity mà không hiểu SQL/predicate/column management. Hãy đối chiếu Hibernate major/minor version và migration schema.
+Do not copy legacy and modern annotations onto the same entity without understanding SQL/predicate/column ownership. Align with your Hibernate major/minor version and schema migrations.
 
-### 10.2. Soft delete không phải “restore API”
+### 10.2. Soft Delete Is Not a "Restore API"
 
-`@SoftDelete` giúp ORM quản lý việc đánh dấu xóa và visibility theo mapping. Nó **không tự cung cấp nghiệp vụ restore** hoàn chỉnh:
+`@SoftDelete` helps the ORM mark deletions and manage mapping visibility. It **does not supply a full restoration workflow**:
 
-- Ai được restore?
-- Có được restore khi parent đã xóa?
-- Unique key trước đây có bị tài khoản mới chiếm?
-- Audit/retention có cho phép không?
-- Sau restore, cache/search index phải cập nhật ra sao?
+- Who is allowed to restore?
+- Is restoring allowed when the parent is deleted?
+- Was an earlier unique key claimed by a new account?
+- Do auditing and retention rules permit it?
+- How must caches and search indexes refresh post-restore?
 
-Khôi phục là một use case riêng, có thể cần repository/native SQL có kiểm soát và quyền `RESTORE`.
+Restoration is a dedicated use case requiring controlled repositories/native SQL and a `RESTORE` permission.
 
-### 10.3. Xóa mềm không phải xóa vĩnh viễn
+### 10.3. Soft Delete Is Not Permanent Erasure
 
-Record có thể vẫn tồn tại trong database, backup và audit/history. Nếu cần thực thi policy xóa vĩnh viễn hoặc ẩn danh, phải có retention/purge workflow riêng, không chỉ đặt `deleted=true`.
+Records remain in databases, backups, and audit history. Enforcing permanent erasure or anonymization requires a dedicated retention/purge workflow beyond setting `deleted=true`.
 
-## 11. Một model soft delete thủ công rõ ràng
+## 11. An Explicit Manual Soft-Delete Model
 
-Không phải project nào cũng dùng `@SoftDelete`. Có thể dùng field:
+Not every project uses `@SoftDelete`. You can model an explicit field:
 
 ```java
 @Entity
@@ -591,7 +591,7 @@ public class Document {
 }
 ```
 
-Rồi service áp business rules:
+Then services enforce business rules:
 
 ```java
 @Transactional
@@ -615,48 +615,48 @@ public void delete(
 }
 ```
 
-Các kiểu `Actor`, `orgAccess`, `policy` và `clock` là thành phần ứng dụng.
+`Actor`, `orgAccess`, `policy`, and `clock` are application components.
 
-### 11.1. Điều gì được bảo vệ ở đây?
+### 11.1. What Is Protected Here?
 
-- Query tìm resource có scope tổ chức.
-- Actor phải có membership.
-- Service kiểm tra permission DELETE.
-- Entity method biểu đạt chuyển trạng thái.
-- `@Version` có thể phát hiện một số conflict optimistic locking.
-- Khi transaction commit, Hibernate dirty checking cập nhật `deletedAt`.
+- The lookup query is organization-scoped.
+- The actor must hold membership.
+- The service checks `DELETE` permission.
+- The entity method enforces state transition rules.
+- `@Version` helps detect optimistic locking conflicts.
+- Upon commit, Hibernate dirty checking updates `deletedAt`.
 
-Nhưng nếu có SQL ngoài ORM được chạy bởi admin tool, những quy tắc Java vẫn có thể bị bỏ qua. Database constraints/grants/RLS có thể hỗ trợ bảo vệ bổ sung.
+Still, SQL run outside the ORM by an admin tool bypasses these Java rules. Database constraints, grants, and RLS provide extra defense.
 
-## 12. Thêm filter soft-delete không làm dữ liệu thực sự biến mất
+## 12. Adding a Soft-Delete Filter Does Not Erase Data
 
-Một màn hình thông thường có thể chỉ hiển thị:
+An ordinary screen may show only:
 
 ```sql
 where deleted_at is null
 ```
 
-Nhưng bản ghi bị xóa mềm vẫn:
+Yet soft-deleted records still:
 
-- Chiếm row trong bảng.
-- Có thể được tham chiếu bởi FK.
-- Có thể xuất hiện trong query archive/admin.
-- Có thể ảnh hưởng unique constraints.
-- Có thể nằm trong L2/application cache.
-- Có thể được thấy bởi CDC, backup và data warehouse.
-- Có thể vẫn thuộc kết quả của native SQL.
+- Occupy rows in the table.
+- Remain referenced by FKs.
+- Appear in archive/admin queries.
+- Affect unique constraints.
+- Live inside L2/application caches.
+- Flow to CDC, backups, and data warehouses.
+- Appear in raw native SQL results.
 
-### 12.1. Đổi soft delete state ảnh hưởng invariant
+### 12.1. Soft-Delete State Changes Affect Invariants
 
-Nếu email là unique theo organization, user đã soft delete có được đăng ký lại cùng email?
+If emails are unique per organization, can a soft-deleted user re-register the same email?
 
-Một unique constraint đơn giản:
+A simple unique constraint:
 
 ```sql
 UNIQUE (organization_id, normalized_email)
 ```
 
-vẫn bao gồm deleted rows. Nếu business muốn “chỉ unique với active rows”, một số database hỗ trợ **partial/filtered unique index**. Ví dụ PostgreSQL:
+still covers deleted rows. When business rules require "unique only among active rows", some DBs support **partial/filtered unique indexes**, e.g., PostgreSQL:
 
 ```sql
 CREATE UNIQUE INDEX ux_active_customer_email
@@ -664,15 +664,15 @@ ON customers (organization_id, normalized_email)
 WHERE deleted_at IS NULL;
 ```
 
-Đây là design database-specific. Phải xác định rõ case normalization, null semantics, restore conflict và concurrency, không chỉ thêm filter ở ORM.
+This is a database-specific design. Define case normalization, null semantics, restore conflicts, and concurrency—never just add an ORM filter.
 
-### 12.2. FK tới deleted parent
+### 12.2. FKs Pointing to Deleted Parents
 
-Một Order có thể vẫn tham chiếu Customer đã soft delete. Database FK không tự từ chối row được đánh dấu deleted. Nếu nghiệp vụ cấm tạo đơn với customer đã xóa, service phải kiểm tra state hoặc dùng design/constraint bổ sung phù hợp.
+An Order can still reference a soft-deleted Customer. Database FKs do not reject rows marked deleted. If business rules forbid placing orders for deleted customers, services must validate state or use fitting DB constraints.
 
-## 13. Native SQL là đường vòng quan trọng
+## 13. Native SQL Is a Major Bypass Path
 
-Ví dụ service dùng Hibernate ORM cho phần lớn thao tác, nhưng repository có query native:
+Suppose a service uses Hibernate ORM mostly, yet one repository has a native query:
 
 ```java
 List<?> rows = em.createNativeQuery("""
@@ -683,9 +683,9 @@ List<?> rows = em.createNativeQuery("""
     .getResultList();
 ```
 
-Nếu SQL không có điều kiện tổ chức hoặc xóa mềm, đừng mặc định `@Filter`/`@SQLRestriction` trên entity sẽ tự được đưa vào câu native SQL raw.
+Without organization or soft-delete conditions in this SQL, never assume entity `@Filter`/`@SQLRestriction` gets injected into raw native SQL.
 
-### 13.1. Native SQL cần scope cụ thể
+### 13.1. Native SQL Needs Explicit Scoping
 
 ```java
 List<?> rows = em.createNativeQuery("""
@@ -699,21 +699,21 @@ List<?> rows = em.createNativeQuery("""
     .getResultList();
 ```
 
-Ở đây `authorizedOrganizationId` phải đến từ context đã xác minh. Query còn cần permission rule nếu dữ liệu không public-to-org.
+Here `authorizedOrganizationId` comes from a verified context. Permission rules are still needed if data is not public to the entire organization.
 
-### 13.2. JDBC bypass
+### 13.2. JDBC Bypass
 
-`JdbcTemplate`, plain JDBC, stored procedure hoặc library SQL khác cũng không tự dùng Hibernate filter state. Mọi đường dữ liệu phải được đặt dưới quy ước scoping hoặc bảo vệ bằng database-level policies.
+`JdbcTemplate`, plain JDBC, stored procedures, and other SQL libraries do not automatically pick up Hibernate filter state either. Every data path needs scoping conventions or database-level policies.
 
-### 13.3. SQL injection khác với thiếu scoping
+### 13.3. SQL Injection Differs from Missing Scoping
 
-Dùng `:organizationId` parameter giúp tránh tự nối giá trị vào SQL và giảm nguy cơ injection. Nhưng một query **đúng cú pháp, không bị injection** vẫn có thể lộ dữ liệu nếu thiếu authorization/tenant predicate.
+Using `:organizationId` parameters prevents concatenating values into SQL and mitigates injection. Yet a **syntactically clean, injection-free** query still leaks data if it omits authorization/tenant predicates.
 
-Đây là hai lớp bảo vệ độc lập.
+Those are two separate security layers.
 
-## 14. Bulk HQL/Criteria UPDATE/DELETE cần xem riêng
+## 14. Bulk HQL/Criteria UPDATE/DELETE Require Separate Review
 
-Một job muốn archive tài liệu quá hạn:
+A job wants to archive expired documents:
 
 ```java
 int updated = em.createQuery("""
@@ -724,9 +724,9 @@ int updated = em.createQuery("""
     .executeUpdate();
 ```
 
-Nếu project dùng một filter session-level cho tenant, không nên mặc định mọi bulk DML/version/mapping sẽ chịu restriction y hệt entity SELECT trên mọi Hibernate version.
+If a project uses a session-level tenant filter, never assume all bulk DML/versions/mappings enforce restrictions identically to entity SELECTs across all Hibernate versions.
 
-### 14.1. Với manual scoping, thêm predicate tường minh
+### 14.1. With Manual Scoping, Add Explicit Predicates
 
 ```java
 int updated = em.createQuery("""
@@ -742,35 +742,35 @@ int updated = em.createQuery("""
     .executeUpdate();
 ```
 
-Ví dụ giả định `DocumentStatus` là enum được mapping phù hợp.
+This assumes `DocumentStatus` is mapped appropriately.
 
-### 14.2. Bulk DML khác entity lifecycle
+### 14.2. Bulk DML Differs from Entity Lifecycles
 
-Ngoài scoping:
+Beyond scoping:
 
-- Bulk update không gọi setter/domain method per-entity.
-- `@PreUpdate` và dirty checking per-entity không chạy theo cách thông thường.
-- `@Version` có thể không tự tăng như update managed entity.
-- Persistence context đã load có thể stale.
-- Envers entity listeners và các cơ chế audit có thể không ghi revision từng entity.
-- Một số cascades/orphan removal không được thực hiện như `em.remove(entity)`.
+- Bulk updates skip per-entity setters/domain methods.
+- `@PreUpdate` and per-entity dirty checking do not execute normally.
+- `@Version` may not increment like managed entity updates.
+- Loaded persistence context objects can go stale.
+- Envers entity listeners and audit hooks may not record per-entity revisions.
+- Cascades and orphan removal do not execute like `em.remove(entity)`.
 
-Nếu DELETE cần soft-delete semantics của `@SoftDelete`, phải kiểm tra **chính xác cách mutation được hỗ trợ trong version/provider và câu lệnh thực tế**; đừng giả định một bulk DELETE luôn tương đương gọi `remove` cho mọi entity.
+If `DELETE` needs `@SoftDelete` semantics, verify **exactly how mutations behave in your version/provider and inspect emitted SQL** rather than assuming bulk DELETE equals calling `remove` per entity.
 
-### 14.3. Trường hợp DELETE native
+### 14.3. Native DELETE Case
 
 ```sql
 DELETE FROM documents
 WHERE status = 'EXPIRED';
 ```
 
-có thể xóa vật lý mọi tenant nếu được cấp quyền. `@SoftDelete` trong Hibernate không biến native SQL ấy thành xóa mềm.
+can physically delete across all tenants if permitted. Hibernate `@SoftDelete` never converts that native SQL into a soft delete.
 
-Các quyền database, kiểm soát chạy job và backup/migration policies là cần thiết.
+Database permissions, job controls, and backup/migration policies are essential.
 
-## 15. Đường đọc từ association: to-one và to-many
+## 15. Read Paths Through Associations: To-One and To-Many
 
-Xét:
+Consider:
 
 ```java
 @Entity
@@ -784,25 +784,25 @@ public class Comment {
 }
 ```
 
-Một Query lấy comments rồi truy cập `comment.getDocument()` có thể tải Document qua association to-one. Nếu Document đã deleted hoặc thuộc tenant khác, behavior có thể khác giữa HQL join và load-by-key, tùy filter/restriction/soft delete mapping.
+Querying comments and calling `comment.getDocument()` can load `Document` via a to-one association. When `Document` is deleted or belongs to another tenant, HQL joins and load-by-key can diverge depending on filter/restriction/soft-delete mapping.
 
-### 15.1. Hibernate không thể tự suy luận business outcome
+### 15.1. Hibernate Cannot Deduce Business Outcomes Automatically
 
-Nếu một association bắt buộc trỏ đến row bị filter ẩn, provider có thể gặp tình huống:
+If a mandatory association points to a row hidden by filters, the provider can encounter:
 
-- Association được trả proxy rồi không initialize.
-- Khi initialize, target không được tìm thấy theo restrictions.
-- Một số mapping dẫn tới `EntityNotFoundException`/`ObjectNotFoundException`.
-- Một số đường load hoặc phiên bản có thể không áp filter như bạn mong.
-- Join với predicate khiến parent/child bị loại khỏi result.
+- A returned proxy that fails on initialization.
+- Target missing under restrictions upon initialization.
+- `EntityNotFoundException`/`ObjectNotFoundException` on certain mappings.
+- Paths or versions that skip applying the filter as expected.
+- Joins whose predicates drop parent/child rows from results.
 
-Không nên xây logic quyền dựa trên exception behavior tình cờ.
+Never build permission logic around accidental exception behavior.
 
-### 15.2. Kiểm tra integrity của association theo tenant
+### 15.2. Verify Association Integrity per Tenant
 
-Ở shared schema, một Comment thuộc Organization A không được trỏ đến Document của B. FK chỉ theo `document_id` có thể **không đủ** nếu schema cho phép cross-tenant association.
+In shared schemas, a Comment in Organization A must never point to a Document in B. A foreign key solely on `document_id` may be **insufficient** if the schema permits cross-tenant links.
 
-Một thiết kế có thể dùng composite tenant-aware keys/FK:
+A design can use composite tenant-aware keys/FKs:
 
 ```sql
 CREATE TABLE documents (
@@ -823,17 +823,17 @@ CREATE TABLE comments (
 );
 ```
 
-Ví dụ schema mới này minh họa ý tưởng, không phải migration trực tiếp cho bảng đã có PK khác; mapping `@EmbeddedId`/`@JoinColumns` cần tương ứng.
+This fresh schema snippet illustrates the idea, not a direct migration for tables with existing PKs; `@EmbeddedId`/`@JoinColumns` mappings must match.
 
-### 15.3. Không coi mọi child của resource là public
+### 15.3. Never Assume Every Child of a Resource Is Public
 
-Comment có thể có visibility riêng, chẳng hạn private note của moderator. Một Document hợp lệ trong tenant và user được phép đọc **không có nghĩa** mọi association của nó được phép serialize qua JSON.
+Comments may carry their own visibility, such as moderator-only private notes. Just because a user can read a Document in their tenant **does not mean** every association on it may be serialized to JSON.
 
-DTO mapping và policy cần xét nested resources.
+DTO mapping and policies must evaluate nested resources.
 
-## 16. Filter và JOIN FETCH: giữ đúng cardinality
+## 16. Filters and `JOIN FETCH`: Preserving Cardinality
 
-Ví dụ:
+Example:
 
 ```java
 List<Document> docs = em.createQuery("""
@@ -846,60 +846,60 @@ List<Document> docs = em.createQuery("""
     .getResultList();
 ```
 
-Nếu association `comments` có filter riêng, các rows được join có thể chỉ là tập được phép/đang hoạt động theo mapping. Nhưng cần phân biệt:
+If `comments` has its own filter, joined rows may contain only permitted/active subsets per mapping. Still distinguish:
 
-- Filter trên root entity.
-- Filter trên collection.
-- Filter trên target entity.
-- Join condition `ON` và `WHERE`.
-- Left join có thể biến semantics thành inner-like khi predicate đặt sai vị trí.
-- Hibernate version xử lý duplicate root entities và fetch-join pagination khác nhau.
+- Filter on root entity.
+- Filter on collection.
+- Filter on target entity.
+- Join condition `ON` vs `WHERE`.
+- Left joins turning inner-like if predicates land in the wrong spot.
+- Hibernate version differences handling duplicate roots and fetch-join pagination.
 
-### 16.1. Không dùng fetch join để thay authorization
+### 16.1. Never Use Fetch Joins to Replace Authorization
 
-Ngay cả khi query chỉ trả comments không deleted, user có thể thiếu quyền đọc một comment “internal”. ORM visibility predicate và ACL vẫn phải được thiết kế riêng.
+Even when a query excludes deleted comments, a user might lack permission to read an "internal" comment. ORM visibility predicates and ACLs must still be enforced independently.
 
-### 16.2. Pagination với collection fetch join
+### 16.2. Pagination with Collection Fetch Joins
 
-Fetch join to-many cùng `setMaxResults` có thể khiến Hibernate paginate trong memory hoặc cảnh báo/lỗi tùy cấu hình, vì một root có nhiều SQL rows.
+To-many fetch joins paired with `setMaxResults` can force Hibernate into in-memory pagination or warnings/errors, because one root multiplies into many SQL rows.
 
-Với danh sách nhạy cảm theo quyền, nên query IDs/DTO trong scope trước, sau đó fetch association theo IDs và policy phù hợp. Không “khắc phục” pagination bằng cách loại bớt predicates bảo mật.
+For permission-sensitive lists, query scoped IDs/DTOs first, then fetch associations for those IDs under matching policies. Never "fix" pagination by dropping security predicates.
 
-## 17. L1 và L2 cache không phải policy engine
+## 17. L1 and L2 Caches Are Not Policy Engines
 
-Hibernate có:
+Hibernate includes:
 
-- **L1 cache** gắn với một Session/EntityManager.
-- **L2 cache** tùy cấu hình gắn với SessionFactory/cache provider.
-- **Query cache** tùy cấu hình cho cacheable queries.
+- **L1 cache** attached to a Session/EntityManager.
+- **L2 cache** optionally configured on SessionFactory/cache provider.
+- **Query cache** optionally enabled for cacheable queries.
 
-Một cache hit có thể tránh SQL SELECT mới, đồng nghĩa những điều kiện chỉ được thực thi khi Hibernate tạo SQL **không tự chạy lại**.
+A cache hit avoids issuing a new SQL SELECT, meaning conditions evaluated only when Hibernate generates SQL **do not re-run**.
 
-### 17.1. L1: entity đã managed trước khi đổi filter
+### 17.1. L1: Entities Managed Before Enabling a Filter
 
-Nếu EntityManager chứa Document#201, bật filter Organization A sau đó không làm object kia tự biến mất. L1 không phải danh sách “resources mà actor hiện tại được phép đọc”.
+If the EntityManager already holds Document#201, enabling an Organization A filter afterward does not make that object vanish. L1 is not a list of "resources the current actor is permitted to read".
 
-### 17.2. L2: dữ liệu hợp lệ không có nghĩa quyền hợp lệ
+### 17.2. L2: Valid Data Does Not Equal Valid Permissions
 
-L2 entity state có thể được sử dụng cho nhiều users cùng tenant. Nếu một user có quyền thấp hơn, Hibernate không tự kiểm tra RBAC/ACL mỗi khi lấy entity state từ L2.
+L2 entity state can be shared across users within a tenant. If one user holds lower permissions, Hibernate does not recheck RBAC/ACLs every time it reads entity state from L2.
 
-Cần kiểm tra authorization tại service boundary cho request hiện tại, dù data đến từ cache hay database.
+Enforce authorization at the service boundary for every request, whether data comes from cache or database.
 
-### 17.3. Tenant-aware keys trong Hibernate multi-tenancy
+### 17.3. Tenant-Aware Keys in Hibernate Multi-Tenancy
 
-Khi Hibernate multi-tenancy được cấu hình đúng, cache identity có cơ chế phân biệt tenant identifier trong những cache keys liên quan. Nhưng một `@Filter` tùy chọn do ứng dụng bật thủ công **không đồng nghĩa** Hibernate entity identity và custom cache của bạn đều tenant-aware theo cùng cách.
+When Hibernate multi-tenancy is configured properly, cache identities separate tenant identifiers inside relevant cache keys. By contrast, an application-toggled `@Filter` **does not automatically make** Hibernate entity identities or custom caches tenant-aware.
 
-Nếu mô hình shared-table dùng `organizationId` như một field bình thường, phải thiết kế identity/scoping đúng; không tưởng rằng mọi cache keys tự mang org ID chỉ vì có field đó.
+If a shared-table model treats `organizationId` as an ordinary field, design identity/scoping cleanly rather than imagining every cache key encodes `orgId` automatically.
 
-### 17.4. Query cache và permission-dependent results
+### 17.4. Query Cache and Permission-Dependent Results
 
-Một query cache có thể xét parameters/filter state theo Hibernate rules. Nhưng nó không biết ACL được lưu trong external IAM, role claims vừa bị revoke, hoặc ứng dụng đã bypass policy tại cache layer khác.
+The query cache can factor parameters/filter state per Hibernate rules. However, it knows nothing about ACLs stored in an external IAM, recently revoked role claims, or policy bypasses in another cache layer.
 
-Không coi “query cache phân biệt filter parameter” là chứng minh security. Test cache nóng sau khi role/ACL/tenant membership thay đổi.
+Never treat "the query cache separates filter parameters" as security proof. Test warm caches right after role/ACL/membership revocations.
 
-## 18. @Cacheable, Redis và cache DTO nằm ngoài Hibernate
+## 18. `@Cacheable`, Redis, and DTO Caches Outside Hibernate
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Cacheable(
@@ -912,11 +912,11 @@ public DocumentDetail getDocument(Long documentId) {
 }
 ```
 
-Khi Spring Cache có hit, method body có thể không chạy. Nếu kiểm tra quyền chỉ nằm trong body, cache hit có thể **bỏ qua authorization**.
+When Spring Cache hits, the method body does not run. If permission checks live inside the method body, cache hits **bypass authorization**.
 
-### 18.1. Tách policy khỏi cached data
+### 18.1. Separate Policy Checks from Cached Data
 
-Một cấu trúc rõ hơn:
+Cleaner structure:
 
 ```java
 public DocumentDetail read(
@@ -934,56 +934,56 @@ public DocumentDetail read(
 }
 ```
 
-Cached component chứa **dữ liệu chung sau khi xác định tenant**, còn policy được kiểm tra trên mọi request. Nếu DTO có field-level visibility khác nhau theo user, không cache chung một representation đã redacted cho actor khác.
+The cached layer stores **shared tenant-verified content**, while policies run on every request. If DTOs have per-user field-level visibility, never share one redacted representation across different actors.
 
-### 18.2. Key phải đủ scope
+### 18.2. Keys Must Be Sufficiently Scoped
 
-Một custom cache key có thể là:
+A custom cache key might look like:
 
 ```text
 document-content:org-A:201:v3
 ```
 
-Nếu kết quả phụ thuộc actor/role/permissions, key cần bao phủ dependencies hoặc không cache authorized view. Chỉ đưa org ID vào key **không tự kiểm tra user có quyền vào org đó**.
+If results vary by actor/role/permissions, include those dependencies in the key or do not cache authorized views. Putting only `orgId` in the key **does not verify the user belongs to that org**.
 
-### 18.3. Cache HTTP/CDN/client
+### 18.3. HTTP/CDN/Client Caching
 
-Một response private được CDN lưu theo URL không chứa actor context có thể rò dữ liệu dù Hibernate có tenant filter đúng. Với dữ liệu nhạy cảm, cân nhắc `Cache-Control: private, no-store` và cấu hình gateway/CDN có kiểm chứng; client cũng cần reset query cache khi đổi organization.
+A private response cached by a CDN under a URL lacking actor context leaks data regardless of Hibernate tenant filters. For sensitive data, use `Cache-Control: private, no-store` and verified gateway/CDN config; clients must also clear query caches when switching organizations.
 
-## 19. Filter không làm thay đổi các quyền của database account
+## 19. Filters Do Not Change Database Account Privileges
 
-Giả sử ứng dụng kết nối database bằng role có quyền:
+Suppose the app connects using a role granted:
 
 ```sql
 SELECT, INSERT, UPDATE, DELETE
 ON ALL TABLES
 ```
 
-Nếu một bug gọi JDBC trực tiếp, database vẫn có thể cho đọc/ghi mọi row theo role đó, không biết `@Filter` của Hibernate đang bật hay không.
+If a bug invokes JDBC directly, the database still allows reading/writing all rows under that role, oblivious to Hibernate's `@Filter`.
 
-### 19.1. Least privilege
+### 19.1. Least Privilege
 
-Dùng database account có privileges tối thiểu cần thiết:
+Use database accounts with minimum needed privileges:
 
-- App đọc/ghi các bảng phù hợp, không có quyền quản trị vô hạn.
-- Migration account riêng cho schema changes.
-- Read-only reporting account khi phù hợp.
-- Background admin job có phạm vi đặc quyền và audit riêng.
-- Không dùng superuser/database owner cho app request thường.
+- App reads/writes only required tables without broad admin privileges.
+- Separate migration account for schema changes.
+- Read-only reporting account where suitable.
+- Background admin jobs scoped and audited separately.
+- Never run regular app requests as superuser or database owner.
 
-### 19.2. Kiểm soát lớp business
+### 19.2. Enforce Business-Level Controls
 
-Database grants thường không phân biệt quyền `VIEW_DOC` và `RESTORE_DOC` ở mức ứng dụng. Vì vậy service authorization vẫn cần thiết ngay cả khi DB account có least privileges.
+Database grants rarely distinguish application-level `VIEW_DOC` from `RESTORE_DOC`. Service authorization remains mandatory even with least-privilege DB accounts.
 
-### 19.3. Defense in depth
+### 19.3. Defense in Depth
 
-Cách mạnh hơn là thêm DB-level row security hoặc constraints để một câu SQL thiếu predicate cũng không thể truy cập trái phạm vi, tùy DB hỗ trợ và mô hình triển khai.
+A stronger safeguard adds DB-level row security or constraints so even a SQL query missing a predicate cannot cross boundaries, depending on DB support and deployment topology.
 
-## 20. Database Row-Level Security: phòng tuyến bổ sung
+## 20. Database Row-Level Security: An Extra Line of Defense
 
-PostgreSQL hỗ trợ **Row-Level Security (RLS)** cho một số mô hình shared schema.
+PostgreSQL supports **Row-Level Security (RLS)** for shared-schema models.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```sql
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
@@ -1006,21 +1006,21 @@ WITH CHECK (
 );
 ```
 
-Ý tưởng là truy cập rows được database kiểm soát theo organization context, không chỉ một WHERE ứng dụng viết.
+The idea is enforcing row access inside the database based on organization context, rather than solely an app-generated `WHERE`.
 
-### 20.1. Điều kiện để RLS có ý nghĩa
+### 20.1. Conditions for RLS to Be Effective
 
-- Database role thường phải **chịu RLS**; owner/superuser/BYPASSRLS và FORCE RLS có semantics riêng.
-- Context `app.organization_id` phải được set từ tenant đã xác minh, không phải raw client header.
-- Pooled connection không được giữ tenant context của request trước.
-- `USING` và `WITH CHECK` cần tương ứng với SELECT/UPDATE/DELETE và INSERT/UPDATE.
-- Không để missing tenant context được hiểu thành “xem mọi tổ chức”.
-- DDL/policy phải được kiểm thử cả quyền và availability.
-- Nếu có admin cross-tenant mode, thiết kế tài khoản/quy trình đặc quyền riêng được audit.
+- The DB role must **be subject to RLS**; owner/superuser/`BYPASSRLS` and `FORCE ROW LEVEL SECURITY` carry distinct semantics.
+- `app.organization_id` must be populated from a verified tenant, never raw client headers.
+- Pooled connections must never carry over a prior request's tenant context.
+- `USING` and `WITH CHECK` must cover `SELECT`/`UPDATE`/`DELETE` and `INSERT`/`UPDATE`.
+- A missing tenant context must never evaluate to "see all organizations".
+- Test DDL/policies for both security and availability.
+- Cross-tenant admin modes need separate audited roles/workflows.
 
-### 20.2. SET LOCAL và transaction scope
+### 20.2. `SET LOCAL` and Transaction Scope
 
-Ở PostgreSQL, một hướng phổ biến là thiết lập tenant bằng transaction-local configuration:
+In PostgreSQL, a standard pattern sets tenant via transaction-local configuration:
 
 ```sql
 BEGIN;
@@ -1029,55 +1029,55 @@ SELECT ... FROM documents;
 COMMIT;
 ```
 
-`SET LOCAL` có tác dụng trong transaction tương ứng. Việc thiết lập đúng trước SQL đầu tiên phải được tích hợp ở connection/transaction boundary; không chỉ gọi SQL trong một repository sau khi một số queries đã chạy.
+`SET LOCAL` applies only for that transaction. Setting it reliably before the first SQL statement must happen at the connection/transaction boundary—not inside a repository method after earlier queries already ran.
 
-### 20.3. RLS cũng không thay authorization tổng thể
+### 20.3. RLS Still Does Not Replace Full Authorization
 
-Một policy chỉ lọc organization vẫn cho mọi user trong tổ chức nhìn các rows nếu database không được cung cấp principal/resource ACL phù hợp. Có thể đưa nhiều thuộc tính vào RLS, nhưng phải cân nhắc complexity và integration.
+An org-filtering policy still exposes all org rows to every user in that org unless principal/resource ACLs are also fed to the DB. Adding complex ACLs into RLS carries complexity and integration trade-offs.
 
-**RLS không chạy khi API trả response trực tiếp từ Redis hoặc HTTP cache**, nên authorization ở tầng ứng dụng vẫn cần.
+**RLS never executes when an API serves directly from Redis or an HTTP cache**, so application-layer authorization remains essential.
 
-## 21. Constraint của database bảo vệ cross-tenant references
+## 21. Database Constraints Protect Cross-Tenant References
 
-Một SQL filter không ngăn row sai được insert nếu schema thiếu constraints.
+A SQL filter does not prevent inserting bad rows if the schema lacks constraints.
 
-Ví dụ:
+Example:
 
 ```text
 Comment.organization_id = A
-Comment.document_id     = Document của B
+Comment.document_id     = Document from B
 ```
 
-Một FK chỉ theo `document_id` có thể chấp nhận nếu Document ID tồn tại, dù tenant khác.
+An FK solely on `document_id` accepts it as long as that Document ID exists, even in another tenant.
 
-### 21.1. Composite tenant-aware FK
+### 21.1. Composite Tenant-Aware FKs
 
-Mô hình:
+Pattern:
 
 ```sql
 FOREIGN KEY (organization_id, document_id)
 REFERENCES documents (organization_id, id)
 ```
 
-giúp DB từ chối association cross-tenant, khi parent có khóa unique/PK phù hợp.
+lets the DB reject cross-tenant associations when the parent carries a matching PK/unique constraint.
 
-### 21.2. Application validation không thay constraint
+### 21.2. Application Validation Does Not Replace Constraints
 
-Hai threads/transactions có thể chạy concurrent, và không phải mọi writer đều đi qua validation Java. Constraints thực thi tại database là lớp cuối bảo vệ invariant như uniqueness, referential integrity, check status hoặc tenant-aware associations.
+Concurrent threads/transactions race, and not every writer runs through Java validation. DB constraints are the final guardian for uniqueness, referential integrity, status checks, and tenant-aware associations.
 
-### 21.3. Không áp dụng schema ví dụ máy móc
+### 21.3. Do Not Apply Example Schemas Mechanically
 
-Nếu ID global unique và data model có lý do riêng, có thể thiết kế FK/check triggers/policies khác. Điều quan trọng là **phân lập dữ liệu phải có invariant rõ ở mức storage**, không dựa hoàn toàn vào bộ lọc đọc.
+If IDs are globally unique and your data model has good reasons, FKs, check triggers, or policies may be designed differently. What matters is **enforcing clear isolation invariants at the storage layer**, never relying solely on read filters.
 
-## 22. Hibernate @TenantId và multi-tenancy khác filter thủ công
+## 22. Hibernate `@TenantId` and Multi-Tenancy vs Manual Filters
 
-Hibernate hỗ trợ các chiến lược multi-tenancy tùy version:
+Hibernate supports multi-tenancy strategies depending on version:
 
 - Database-per-tenant.
 - Schema-per-tenant.
-- Shared-table discriminator-based tenant scoping, ví dụ `@TenantId` trong nhánh hỗ trợ.
+- Shared-table discriminator tenant scoping, e.g., `@TenantId` in supported versions.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 import org.hibernate.annotations.TenantId;
@@ -1097,29 +1097,29 @@ public class Document {
 }
 ```
 
-Tenant ID ở đây gắn với Session theo mechanism Hibernate, không phải parameter tùy chọn mà từng service nhớ `enableFilter`.
+Here tenant ID binds to the Session via Hibernate's multi-tenancy mechanism rather than an optional parameter that services must remember to pass to `enableFilter`.
 
-### 22.1. Độ mạnh của cơ chế
+### 22.1. Strength of This Mechanism
 
-Một multi-tenancy implementation đúng có thể giúp thống nhất tenant scoping và cache identity ở nhiều đường ORM hơn filter thủ công. Nhưng nếu resolver trả sai tenant hoặc Session lifecycle sai, Hibernate không thể suy luận tenant thực sự từ business context.
+A properly configured multi-tenancy setup aligns tenant scoping and cache identity across far more ORM paths than manual filters. Still, if the tenant resolver returns the wrong tenant or Session lifecycle is broken, Hibernate cannot infer the real tenant from business context.
 
-### 22.2. Tenant selection là một thao tác được cấp quyền
+### 22.2. Tenant Selection Is an Authorized Operation
 
-User thuộc cả A và B có thể chọn active organization. Server phải xác minh membership và role trong organization đó trước khi mở Session/tải data.
+A user belonging to both A and B can choose an active organization. The server must verify membership and role inside that organization before opening the Session or loading data.
 
-Không dùng `tenantId = request.getParameter("orgId")` mà thiếu kiểm tra.
+Never do `tenantId = request.getParameter("orgId")` without authorization.
 
-### 22.3. Multi-tenancy không phải RBAC
+### 22.3. Multi-Tenancy Is Not RBAC
 
-Hai users trong cùng tenant dùng cùng tenant identifier nhưng có ACL khác nhau. `@TenantId` không tự giải quyết chuyện một VIEWER không được sửa tài liệu của ADMIN.
+Two users inside the same tenant share the same tenant identifier yet have different ACLs. `@TenantId` does not prevent a `VIEWER` from editing an `ADMIN`'s document.
 
-### 22.4. Khác biệt chiến lược database/schema
+### 22.4. Differences in Database/Schema Strategies
 
-Nếu mỗi tenant có database/schema khác, cần connection provider/routing bảo đảm pool connection được trỏ đúng và reset đúng. Đó là một lớp khác so với SQL predicate trên shared table.
+When each tenant has its own database or schema, connection providers/routing must target and reset pool connections accurately. That is a different layer from SQL predicates on shared tables.
 
-## 23. Authorization ở application service thay vì chỉ ở repository filter
+## 23. Authorization in Application Services Instead of Only Repository Filters
 
-Một use case sửa tài liệu:
+A document-editing use case:
 
 ```java
 @Transactional
@@ -1141,34 +1141,34 @@ public void rename(
 }
 ```
 
-### 23.1. Vì sao kiểm tra quyền trong use case?
+### 23.1. Why Check Permissions Inside the Use Case?
 
-Nếu nhiều endpoints gọi `DocumentRepository.find...`, authorization có thể khác theo action. Một query đọc được Document không có nghĩa user được:
+When multiple endpoints call `DocumentRepository.find...`, authorization varies by action. Being allowed to read a Document does not mean the user may:
 
-- Đổi tên.
-- Xóa mềm.
-- Restore.
-- Chuyển ownership.
-- Export.
-- Chia sẻ cho user khác.
+- Rename it.
+- Soft-delete it.
+- Restore it.
+- Transfer ownership.
+- Export it.
+- Share it with other users.
 
-Application service biết **hành động cụ thể** và có thể gọi policy tương ứng.
+The application service knows the **exact action** and invokes the matching policy.
 
-### 23.2. Tránh “authorized repository” mơ hồ
+### 23.2. Avoid Ambiguous "Authorized Repository" Names
 
-Method tên `findAuthorized` cần nói rõ authorized cho actor/action nào. Một query chỉ giới hạn tenant nên đặt tên `findInOrganization` hoặc `findVisibleCandidate`, không gọi nó là permission check hoàn chỉnh.
+A method named `findAuthorized` must state authorized for which actor and action. A query scoping only by tenant should be named `findInOrganization` or `findVisibleCandidate`—never call it a complete permission check.
 
-### 23.3. Việc kiểm tra quyền cũng có race
+### 23.3. Permission Checks Also Face Races
 
-Sau khi policy chấp nhận một trạng thái, transaction khác có thể thay đổi owner/status/membership. Khi invariant bảo mật yêu cầu quyết định và mutation nguyên tử theo state, cần locks, version checks, conditional updates hoặc DB policies phù hợp.
+After a policy approves a state, another transaction can change owner, status, or membership. When security invariants require atomic state validation and mutation, use locks, version checks, conditional updates, or DB policies.
 
-Một `@Transactional` đơn lẻ với isolation mặc định không bảo đảm mọi TOCTOU race bị loại bỏ.
+A plain `@Transactional` at default isolation does not eliminate all TOCTOU races.
 
-## 24. Truy vấn ACL trực tiếp trong SQL
+## 24. Querying ACLs Directly in SQL
 
-Thay vì tải tất cả documents rồi lọc trong Java, có thể đưa ACL predicate vào query.
+Instead of loading all documents and filtering in Java, embed the ACL predicate in the query.
 
-Ví dụ mang tính ý tưởng:
+Conceptual example:
 
 ```java
 List<Document> visible = em.createQuery("""
@@ -1191,44 +1191,44 @@ List<Document> visible = em.createQuery("""
     .getResultList();
 ```
 
-Entity `ProjectMembership` và field mappings là thành phần minh họa.
+`ProjectMembership` and its fields are illustrative components.
 
-### 24.1. Lợi ích
+### 24.1. Benefits
 
-- Trả ít data hơn, không lọc bỏ hàng nghìn entity sau khi đã tải.
-- Pagination/count có thể dựa trên tập được phép thực sự.
-- Dễ đo bằng query plan và index.
+- Returns less data instead of loading thousands of entities only to discard them in memory.
+- Pagination and counts reflect the genuinely authorized dataset.
+- Easier to tune using query plans and indexes.
 
-### 24.2. Giới hạn
+### 24.2. Limitations
 
-- Query này mới kiểm tra project membership, chưa chắc xử lý classification, owner, deny ACE, time-based policy.
-- Quyền có thể phụ thuộc dữ liệu ngoài database.
-- Query cần đúng tenant scope trên cả hai bảng.
-- Khi membership thay đổi giữa count/page, cần chính sách consistency.
+- This query checks only project membership—it does not cover classification, ownership, deny ACEs, or time-based policies.
+- Permissions may depend on data outside the database.
+- Queries must apply tenant scope to both tables accurately.
+- If memberships change between count and page queries, define consistency semantics.
 
-### 24.3. Đừng chỉ dựa vào in-memory post-filter khi phân trang
+### 24.3. Never Rely on In-Memory Post-Filtering for Pagination
 
-Nếu query lấy 20 documents rồi Java lọc theo ACL còn 3, UI có thể hiển thị trang thiếu dữ liệu và tổng trang sai. Với list có paging, nên áp principal visibility tại query/data access layer theo policy đã xác định, hoặc chấp nhận semantics cụ thể và thiết kế paging khác.
+If a query loads 20 documents and Java filters them down to 3 by ACL, UI pages display short pages and wrong total counts. For paginated lists, enforce principal visibility at the query/data-access layer per policy, or accept explicit semantics with a different pagination design.
 
-## 25. Soft delete ảnh hưởng câu hỏi "có tồn tại hay không?"
+## 25. Soft Delete Affects the Question "Does It Exist?"
 
-Xét:
+Consider:
 
 ```java
 boolean exists = em.find(Document.class, id) != null;
 ```
 
-Trong hệ thống có soft delete, “tồn tại” có thể mang nhiều nghĩa:
+In a soft-delete system, "exists" can mean several things:
 
-1. Row có tồn tại vật lý ở DB?
-2. Row chưa bị xóa mềm?
-3. Row thuộc organization hiện tại?
-4. Actor có quyền xem row?
-5. Actor có quyền khôi phục row đã xóa?
+1. Does the row physically exist in the DB?
+2. Is the row not soft-deleted?
+3. Does the row belong to the current organization?
+4. Is the actor permitted to view the row?
+5. Is the actor permitted to restore the deleted row?
 
-Một Boolean `exists` chung không phản ánh đủ.
+A generic boolean `exists` does not distinguish these.
 
-### 25.1. Đặt tên method rõ
+### 25.1. Use Explicit Method Names
 
 ```java
 existsActiveInOrganization(orgId, id)
@@ -1237,24 +1237,24 @@ canActorRead(actor, orgId, id)
 findRestorableInOrganization(orgId, id)
 ```
 
-Đây là các hợp đồng khác nhau. Không cho code path của người dùng thường gọi `existsPhysicalForAdmin`.
+These are distinct contracts. Never let ordinary user code paths call `existsPhysicalForAdmin`.
 
-### 25.2. Không dùng existence leak làm nguồn dò IDs
+### 25.2. Avoid Existence Leaks Enabling ID Enumeration
 
-Một endpoint trả 403 cho resource của tenant khác nhưng 404 cho ID không tồn tại có thể tiết lộ resource tồn tại. Chính sách status/response phải được xác định theo threat model, đồng nhất với authorization.
+Returning 403 for another tenant's resource vs 404 for a nonexistent ID reveals resource existence. Align status codes/responses with your threat model and authorization rules.
 
-## 26. Restore soft-deleted entity: use case đặc biệt
+## 26. Restoring Soft-Deleted Entities: A Special Use Case
 
-Khi row đã bị filter ẩn, repository thông thường có thể không tìm thấy nó:
+When a row is hidden by filters, ordinary repositories cannot find it:
 
 ```java
 Document doc = repository.findActive(id);
-// empty vì deleted_at != null
+// empty because deleted_at != null
 ```
 
-Điều này không có nghĩa không thể khôi phục. Nhưng restore phải là **đường truy cập có đặc quyền riêng**.
+That does not mean it cannot be restored—only that restoration must use a **dedicated privileged access path**.
 
-### 26.1. Một workflow có kiểm soát
+### 26.1. Controlled Workflow
 
 ```text
 POST /documents/{id}/restore
@@ -1267,126 +1267,126 @@ POST /documents/{id}/restore
     +-- Commit + invalidate caches/search views
 ```
 
-### 26.2. Không “disable tất cả filters” cho toàn request
+### 26.2. Do Not "Disable All Filters" for an Entire Request
 
-Nếu application tắt filter tenant để tìm deleted document rồi quên bật lại, các queries tiếp theo có thể có phạm vi rộng hơn. Tốt hơn, tách truy cập admin/restoration qua scoped query/mapping/transaction riêng và bảo đảm tenant predicate không bị gỡ cùng soft-delete predicate.
+If an application turns off the tenant filter to look up a deleted document and forgets to restore it, subsequent queries run over broadened scope. Isolate admin/restoration access inside a scoped query/mapping/transaction and ensure tenant predicates are never dropped alongside soft-delete predicates.
 
-### 26.3. Ưu tiên tách hai điều kiện
+### 26.3. Keep the Two Conditions Separate
 
-`deleted_at is null` và `organization_id = :orgId` có ý nghĩa khác nhau:
+`deleted_at is null` and `organization_id = :orgId` carry different meanings:
 
-- Admin có thể cần **bỏ** điều kiện deleted để restore.
-- Admin **không nên tự động bỏ** điều kiện tenant.
+- Admins may need to **omit** the deleted condition to restore.
+- Admins **should not automatically omit** the tenant condition.
 
-Khi gộp cả hai vào một filter và chỉ có nút tắt toàn filter, nguy cơ nâng phạm vi query ngoài ý định lớn hơn.
+Merging both into a single filter with one disable switch increases the risk of accidental scope escalation.
 
-## 27. Xóa parent và association trong soft-delete model
+## 27. Deleting Parents and Associations in Soft-Delete Models
 
-Giả sử Project có Documents, Documents có Comments.
+Suppose a Project has Documents, and Documents have Comments.
 
-Khi soft-delete Project:
+When soft-deleting a Project:
 
-- Có muốn soft-delete mọi Documents không?
-- Có cho phép người dùng đọc Documents trực tiếp bằng ID không?
-- Comments riêng lẻ có giữ lịch sử không?
-- Restore Project có tự restore mọi children không?
-- Unique names trong project được xử lý thế nào?
-- Cascade REMOVE có đang kích hoạt physical deletion hay soft deletion theo mapping không?
+- Should all Documents be soft-deleted too?
+- Are users still allowed to read Documents directly by ID?
+- Should individual Comments preserve history?
+- Should restoring a Project restore all children?
+- How are unique names within the project handled?
+- Does cascade `REMOVE` trigger physical deletion or soft deletion per mappings?
 
-### 27.1. Cascade là vấn đề lifecycle, không chỉ visibility
+### 27.1. Cascading Is a Lifecycle Issue, Not Just Visibility
 
-JPA `CascadeType.REMOVE` và `orphanRemoval` có semantics cụ thể với entity lifecycle. Khi kết hợp `@SoftDelete`, cần test các associations và mappings để biết Hibernate chuyển thành SQL gì, không tự tin rằng mọi children đều được soft delete.
+JPA `CascadeType.REMOVE` and `orphanRemoval` define entity lifecycle semantics. When pairing them with `@SoftDelete`, test associations and mappings to verify what SQL Hibernate generates—never blindly assume all children soft-delete.
 
-### 27.2. Parent bị filter ẩn nhưng child còn active
+### 27.2. Hidden Parent with Active Child
 
-Nếu Document active trỏ vào Project đã deleted, API có thể lấy Document nhưng khi truy cập Project lại gặp missing/lazy load behavior. Đây là vấn đề consistency của domain; filter không tự định nghĩa policy.
+If an active Document points to a deleted Project, APIs can load the Document yet hit missing/lazy-load anomalies when accessing Project. That is a domain consistency issue; filters do not define the policy automatically.
 
-### 27.3. Constraint thay thế
+### 27.3. Alternative Constraints
 
-Để bảo đảm children không vượt vòng đời parent, có thể dùng application orchestration, status/invariant checks và database constraints/triggers tùy domain. Không chỉ trông chờ `@SQLRestriction` trên Project.
+To prevent children from outliving parents, use application orchestration, status/invariant checks, and DB constraints/triggers as needed—never rely solely on `@SQLRestriction` on Project.
 
-## 28. Background jobs, scheduler và async workers
+## 28. Background Jobs, Schedulers, and Async Workers
 
-Một ứng dụng có thể có:
+An application may run:
 
-- HTTP request có JWT và selected org.
-- Scheduled job dọn dữ liệu.
-- Kafka consumer đồng bộ tài liệu.
-- Batch import tài liệu.
-- Admin reconciliation command.
+- HTTP requests carrying JWTs and selected organizations.
+- Scheduled cleanup jobs.
+- Kafka consumers syncing documents.
+- Batch document imports.
+- Admin reconciliation commands.
 
-Không phải đường nào cũng có HTTP principal hoặc filter state giống nhau.
+Not every path has the same HTTP principal or filter state.
 
-### 28.1. Không cho thiếu tenant context nghĩa là "all tenants"
+### 28.1. Missing Tenant Context Must Never Mean "All Tenants"
 
-Một resolver trả org default hoặc dùng giá trị còn sót trong `ThreadLocal` của pooled thread có thể gây đọc/ghi sai tenant.
+A resolver falling back to a default org or reading stale `ThreadLocal` values left on pooled threads causes cross-tenant reads/writes.
 
-Nên fail closed hoặc sử dụng privileged cross-tenant execution mode được định nghĩa riêng.
+Fail closed, or define an explicit privileged cross-tenant execution mode.
 
-### 28.2. Async không tự kế thừa context chính xác
+### 28.2. Async Execution Does Not Inherit Context Automatically
 
-`@Async` hoặc `CompletableFuture` có thể chạy thread khác, và `ThreadLocal` tenant/principal không được truyền tự động trong mọi cấu hình.
+`@Async` or `CompletableFuture` can run on another thread, and `ThreadLocal` tenant/principal data is not propagated automatically in all setups.
 
-Truyền một **verified tenant context** qua job message hoặc request-scoped abstraction với propagation/cleanup phù hợp; worker mở transaction/Session theo tenant ấy.
+Pass a **verified tenant context** explicitly via job messages or request-scoped propagation with clean teardown; workers open transactions/Sessions scoped to that tenant.
 
-### 28.3. Không dùng một EntityManager cho tất cả tenants
+### 28.3. Never Reuse One EntityManager Across All Tenants
 
-EntityManager không thread-safe và có identity/filter state theo lifecycle. Chạy loop:
+`EntityManager` is non-thread-safe and holds stateful identity/filter context. Running a loop:
 
 ```text
 tenant A -> enable A -> process
 tenant B -> enable B -> process
 ```
 
-trong cùng long-lived EntityManager dễ gây retained managed state, stale associations và sai quyền. Mỗi tenant/unit nên có Session/transaction rõ, và các data structures ngoài ORM cũng cần scope.
+inside one long-lived `EntityManager` risks retained managed state, stale associations, and permission leaks. Give each tenant/unit its own Session/transaction, and scope non-ORM data structures too.
 
-## 29. Admin "xem tất cả" phải là khả năng được thiết kế
+## 29. Admin "View All" Must Be Explicitly Designed
 
-Có những nghiệp vụ thật sự cần cross-tenant reads:
+Legitimate cross-tenant operations exist:
 
-- Báo cáo vận hành toàn hệ thống.
-- Khắc phục lỗi data migration.
-- Dò dữ liệu trùng giữa tenants.
-- Thống kê tổng hợp không chứa PII.
-- Job retention/purge.
+- System-wide operational reports.
+- Data migration remediation.
+- Cross-tenant duplicate detection.
+- PII-free aggregate statistics.
+- Retention/purge jobs.
 
-Không giải quyết bằng cách cho controller nhận `?disableTenantFilter=true`.
+Never implement this by letting controllers accept `?disableTenantFilter=true`.
 
-### 29.1. Privileged mode
+### 29.1. Privileged Mode
 
-Một cách thiết kế:
+Design cleanly:
 
-- Endpoint/command chỉ dành cho system admin/service principal chuyên biệt.
-- Quyền admin được xác thực và audit.
-- Data access path riêng, hạn chế fields/rows.
-- Tenant targeting, approval hoặc change ticket khi cần.
-- Không reuse kết quả admin vào cache của users thường.
-- Database role/connection có quyền tương ứng trong scope nhỏ nhất.
+- Endpoints/commands restricted to dedicated system admins or service principals.
+- Authenticated and audited admin permissions.
+- Dedicated data access paths limiting rows and fields.
+- Tenant targeting, approvals, or change tickets where appropriate.
+- Never share admin results in regular user caches.
+- Least-privilege DB roles/connections scoped tightly.
 
-### 29.2. Thống kê tổng hợp và PII
+### 29.2. Aggregate Statistics and PII
 
-Một báo cáo tổng toàn hệ thống có thể chỉ cần `count`/aggregate theo org, không cần tải từng Document và bỏ filter để serialize toàn bộ history.
+A system-wide summary report may only need per-org `count`/aggregates rather than disabling filters to load every Document and serialize full histories.
 
-Hãy giảm dữ liệu được xử lý ở privileged path.
+Minimize data accessed on privileged paths.
 
-## 30. Search index, exports và dữ liệu sao chép
+## 30. Search Indexes, Exports, and Replicated Data
 
-Một ORM filter chỉ áp ở runtime Hibernate query. Nhưng dữ liệu có thể được copy sang:
+ORM filters run only inside Hibernate queries. Yet data frequently copies into:
 
 - Elasticsearch/OpenSearch.
-- Data warehouse.
+- Data warehouses.
 - CSV exports.
-- Analytics service.
-- Email attachment.
+- Analytics services.
+- Email attachments.
 - Browser local storage.
 - S3/object storage.
-- Read replicas/materialized views.
+- Read replicas and materialized views.
 
-Nếu một job xuất toàn bộ Documents sang search index mà không giữ tenant/ACL metadata, API search có thể trả tài liệu đã deleted hoặc thuộc tổ chức khác dù repository JPA luôn lọc đúng.
+If an indexing job exports all Documents without tenant/ACL metadata, search APIs can expose deleted or cross-tenant documents even though JPA repositories filter correctly.
 
-### 30.1. Thiết kế search index
+### 30.1. Search Index Design
 
-Một search document có thể cần:
+A search document may need:
 
 ```text
 document_id
@@ -1398,65 +1398,65 @@ permission_version
 ...searchable fields
 ```
 
-Search API vẫn phải áp query scope theo tenant và permission, với dữ liệu từ authenticated context, không chỉ dựa vào Hibernate.
+Search APIs must enforce tenant and permission scopes using authenticated context rather than relying on Hibernate.
 
-### 30.2. Đồng bộ thay đổi
+### 30.2. Propagating Changes
 
-Soft delete, restore, ACL/role changes cần invalidation hoặc cập nhật search index, frontend caches và các authorized views. Một transaction commit ở database không tự đảm bảo external index đồng bộ tức thì.
+Soft delete, restore, and ACL/role updates require invalidating or updating search indexes, frontend caches, and authorized views. A DB commit does not sync external indexes instantaneously.
 
-Outbox/CDC/events cùng retry/idempotency thường phù hợp cho đồng bộ bền vững.
+Outbox/CDC/events with retries and idempotency usually fit durable sync.
 
-### 30.3. Quyền hồi tố
+### 30.3. Revoking Permissions Retroactively
 
-Khi user bị revoke, documents có thể vẫn nằm trong index và cached results. Nếu search API chỉ dùng quyền được cache từ trước, có thể tiếp tục lộ kết quả. Xác định revoke consistency SLA và kiểm tra quyền tại request boundary.
+When a user loses access, documents may still sit in indexes and cached results. If search APIs check stale cached permissions, leaks persist. Define revocation consistency SLAs and verify permissions at request boundaries.
 
-## 31. Query cache và soft-delete mutation
+## 31. Query Cache and Soft-Delete Mutations
 
-Giả sử Hibernate query cache đã lưu danh sách active Documents. Sau đó một Document bị soft delete.
+Suppose Hibernate's query cache holds a list of active Documents, and one Document is soft-deleted.
 
-Nếu mutation đi qua Hibernate entity lifecycle, provider/cache integration có cơ chế invalidation/region management phù hợp. Nhưng nếu thay đổi đến từ native SQL, ETL hoặc service khác, ORM cache có thể không biết.
+When mutated through Hibernate's entity lifecycle, provider/cache integrations manage region invalidation appropriately. Yet changes via native SQL, ETLs, or external services bypass ORM cache awareness.
 
-### 31.1. L2 entity cache không phải source of truth bảo mật
+### 31.1. L2 Entity Cache Is Not a Security Source of Truth
 
-Một cached Document có `deletedAt=null` cũ có thể được service dùng nếu cache invalidation không theo kịp. Với operation nhạy cảm, cần policy/check dựa trên freshness contract rõ hoặc kiểm chứng trạng thái cần thiết qua database.
+A cached Document with stale `deletedAt=null` can be served if cache invalidation lags. For sensitive operations, check freshness contracts explicitly or verify critical state against the database.
 
-### 31.2. Quản lý TTL không thay việc invalidate
+### 31.2. TTL Does Not Replace Invalidation
 
-TTL 10 phút nghĩa dữ liệu có thể stale tới giới hạn đó, không có bảo đảm “đã xóa thì lập tức không ai xem”. Nếu yêu cầu revoke ngay, không để một cache entry cũ quyết định authorization.
+A 10-minute TTL means data can stay stale up to that limit—never guaranteeing "deleted means immediately invisible". For immediate revocation, never let stale cache entries govern authorization.
 
-### 31.3. Không sử dụng filter state như custom cache key
+### 31.3. Never Treat Filter State as a Custom Cache Key
 
-Hibernate cache keys có cấu trúc riêng; Spring Cache/Redis keys do ứng dụng thiết kế. Đừng giả định custom key `document:{id}` được phân biệt tenant/soft-delete chỉ vì Hibernate filter đang bật.
+Hibernate manages its own cache key structures; Spring Cache/Redis keys are designed by developers. Never assume a custom key `document:{id}` separates tenants or soft-delete states simply because a Hibernate filter is enabled.
 
-## 32. Testing: kiểm thử an ninh phải bao nhiều đường đi
+## 32. Testing: Security Testing Must Span Multiple Paths
 
-Một integration test chỉ làm:
+An integration test doing only:
 
 ```java
 enableFilterForOrgA();
 assertThat(repository.list()).containsOnlyDocumentsFromA();
 ```
 
-là cần thiết nhưng **chưa đủ**.
+is necessary yet **insufficient**.
 
-Cần test một ma trận gồm các dimensions:
+Test across a matrix of dimensions:
 
-| Trục | Trường hợp |
+| Axis | Scenarios |
 |---|---|
-| Tenant | A/B, cùng ID ở DB/schema riêng, ID khác ở shared table |
+| Tenant | A/B, identical IDs in separate DBs/schemas, distinct IDs in shared table |
 | Actor | Admin, viewer, revoked member, non-member |
 | Resource | Active, deleted, restricted, archived |
-| API | HQL, Criteria, find, getReference, lazy association |
-| Write | persist, dirty-check update, remove, bulk DML, native SQL |
-| Cache | Cold L1/L2, warm L1/L2, Redis/HTTP cache hit |
-| Lifecycle | Session mới, Session đã load trước filter, chuyển tenant |
-| Execution | HTTP, scheduled job, async consumer |
-| Concurrency | Role revoke và update, soft-delete và read đồng thời |
-| Storage | FK cross-tenant, RLS context, unique constraint |
+| API | HQL, Criteria, `find`, `getReference`, lazy associations |
+| Write | `persist`, dirty-check update, `remove`, bulk DML, native SQL |
+| Cache | Cold L1/L2, warm L1/L2, Redis/HTTP cache hits |
+| Lifecycle | Fresh Session, entity loaded pre-filter, tenant switch |
+| Execution | HTTP, scheduled jobs, async consumers |
+| Concurrency | Role revocation vs update, concurrent soft-delete and read |
+| Storage | Cross-tenant FKs, RLS context, unique constraints |
 
-Không nhất thiết tạo mọi tổ hợp Cartesian, nhưng những đường critical phải có adversarial tests.
+You do not need every Cartesian product, yet all critical paths need adversarial tests.
 
-## 33. Test HQL/Criteria và primary-key lookup
+## 33. Testing HQL/Criteria and Primary-Key Lookups
 
 Fixture:
 
@@ -1465,36 +1465,36 @@ org A: Document 101 (active), Document 102 (deleted)
 org B: Document 201 (active)
 ```
 
-Test:
+Tests:
 
-1. Mở context org A đúng policy.
-2. HQL list chỉ trả active A.
-3. Criteria query cũng chỉ trả active A.
-4. `em.find(Document.class, 201L)` không được làm lộ B qua application service.
-5. `getReference(Document.class, 201L)` không được dùng để bypass policy.
-6. Load document trước khi bật filter, rồi bật filter: ghi nhận behavior L1 và đảm bảo service không trả resource trái quyền.
-7. Lazy to-one/to-many load không expose B hoặc deleted data.
-8. Tắt/mở filter và Session mới để xác nhận lifecycle assumptions.
+1. Open org A context per policy.
+2. HQL list returns only active A.
+3. Criteria query returns only active A.
+4. `em.find(Document.class, 201L)` never leaks B through the application service.
+5. `getReference(Document.class, 201L)` cannot bypass policy.
+6. Load a document before enabling the filter, then enable it: observe L1 behavior and ensure services never return unauthorized resources.
+7. Lazy to-one/to-many loads never expose B or deleted data.
+8. Toggle filters and fresh Sessions to verify lifecycle assumptions.
 
-### 33.1. Không chỉ assert exception
+### 33.1. Do Not Assert Only Exception Types
 
-Khi không có quyền, điều quan trọng là API không trả dữ liệu và không mutate resource. Exception `EntityNotFoundException`, `NoResultException` hay `AccessDeniedException` có thể khác theo path; API contract cần được kiểm thử, không chỉ trông chờ một exception class ORM cụ thể.
+When unauthorized, what matters is that the API neither returns data nor mutates the resource. Whether a path throws `EntityNotFoundException`, `NoResultException`, or `AccessDeniedException` varies; test the API contract rather than expecting one specific ORM exception class.
 
-## 34. Test query native và bulk DML
+## 34. Testing Native Queries and Bulk DML
 
-Tạo test tenant A, tenant B và records deleted. Sau đó:
+Seed tenant A, tenant B, and deleted records. Then:
 
-- Gọi repository native SELECT.
-- Gọi bulk HQL/Criteria UPDATE.
-- Gọi native UPDATE qua EntityManager hoặc JdbcTemplate.
-- Kiểm tra rows B giữ nguyên.
-- Kiểm tra deleted rows không bị thay đổi ngoài policy.
-- Kiểm tra record không có permission không bị edit.
-- Kiểm tra generated SQL/DB constraints nếu cần.
+- Execute native repository SELECTs.
+- Execute bulk HQL/Criteria UPDATEs.
+- Execute native UPDATEs via EntityManager or JdbcTemplate.
+- Verify tenant B rows remain untouched.
+- Verify deleted rows are not modified outside policy.
+- Verify unauthorized records remain unmodified.
+- Inspect generated SQL and DB constraints where needed.
 
-### 34.1. Quan trọng: số rows affected
+### 34.1. Watch Affected Row Counts
 
-Một update scoped:
+A scoped update:
 
 ```java
 int updated = em.createQuery("""
@@ -1510,59 +1510,59 @@ int updated = em.createQuery("""
     .executeUpdate();
 ```
 
-Có thể kỳ vọng `updated == 1` nếu resource tồn tại, thuộc org và hợp lệ; `updated == 0` cần xử lý rõ (not found, stale state hoặc trái scope). Với concurrency/invariants khác, có thể cần `@Version`/conditional predicates.
+expects `updated == 1` when valid and in scope; handle `updated == 0` explicitly (not found, stale state, or out of scope). For concurrency/invariants, add `@Version`/conditional predicates.
 
-### 34.2. Không dùng bulk update làm authorization query
+### 34.2. Never Use Bulk Updates as an Authorization Query
 
-`UPDATE ... WHERE id=:id AND organization_id=:orgId` chỉ bảo vệ tenant scope, chưa chắc actor có quyền EDIT. Permission phải được xác minh hoặc đưa vào SQL condition phù hợp.
+`UPDATE ... WHERE id=:id AND organization_id=:orgId` scopes by tenant, yet does not verify the actor holds `EDIT` rights. Verify permissions or incorporate them into SQL conditions cleanly.
 
-## 35. Test cache nóng sau khi thu hồi quyền
+## 35. Testing Warm Caches After Permission Revocation
 
-Kịch bản:
+Scenario:
 
 ```text
-T0: Alice (ADMIN) đọc Document#102, làm nóng cache.
-T1: Bob (VIEWER) yêu cầu đọc Document#102.
-T2: Admin cấp Bob quyền READ.
-T3: Bob đọc thành công.
-T4: Admin thu hồi quyền READ.
-T5: Bob lại yêu cầu đọc ngay khi cache còn nóng.
+T0: Alice (ADMIN) reads Document#102, warming caches.
+T1: Bob (VIEWER) requests Document#102.
+T2: Admin grants Bob READ permission.
+T3: Bob reads successfully.
+T4: Admin revokes READ permission.
+T5: Bob requests again while caches are still warm.
 ```
 
-Yêu cầu:
+Expectations:
 
-- Ở T1 Bob bị từ chối.
-- T3 kết quả đúng khi quyền được cấp.
-- T5 Bob bị từ chối theo SLA revoke đã xác định, **bất kể L2/Redis/HTTP cache hit**.
+- At T1, Bob is denied.
+- At T3, Bob succeeds once granted.
+- At T5, Bob is denied within the defined revocation SLA, **regardless of L2/Redis/HTTP cache hits**.
 
-### 35.1. Kiểm tra membership thay đổi
+### 35.1. Testing Membership Changes
 
-User bị loại khỏi Organization A. Nếu ứng dụng chỉ lưu `organizationId` ở cookie và filter dùng cookie đó, user có thể tiếp tục đọc A. Server cần kiểm tra membership hiện hành hoặc phiên bản/epoch được invalidate phù hợp.
+A user is removed from Organization A. If an app stores `organizationId` in a cookie and feeds filters from it, the user could keep reading A. Servers must check active membership or invalidate session epochs properly.
 
-### 35.2. Kiểm tra concurrent requests
+### 35.2. Testing Concurrent Requests
 
-Hai requests chạy song song ở tenants A và B sẽ giúp tìm lỗi singleton `currentTenant`, ThreadLocal cleanup và reused Session dễ hơn test tuần tự.
+Two requests running concurrently in tenants A and B uncover singleton `currentTenant`, `ThreadLocal` cleanup, and Session reuse bugs far more reliably than sequential tests.
 
-## 36. Test RLS và pooled connections
+## 36. Testing RLS and Pooled Connections
 
-Nếu có PostgreSQL RLS:
+If using PostgreSQL RLS:
 
-1. Request A mở transaction với tenant context A.
-2. SELECT/UPDATE bị giới hạn ở A.
-3. Connection trả pool.
-4. Request B dùng connection tái sử dụng, set context B.
-5. B không nhìn thấy A.
-6. Thiếu tenant context phải fail closed theo policy.
-7. Admin role/BYPASSRLS behavior được kiểm tra và audit.
-8. Async/failed transactions không để context sót lại.
+1. Request A opens a transaction with tenant context A.
+2. SELECT/UPDATE stay restricted to A.
+3. Connection returns to pool.
+4. Request B acquires the reused connection and sets context B.
+5. B cannot see A.
+6. Missing tenant context fails closed per policy.
+7. Admin role/`BYPASSRLS` behavior is verified and audited.
+8. Async/failed transactions never leave leftover context.
 
-### 36.1. Test trên database thực tế
+### 36.1. Test on a Real Database
 
-Một in-memory database có thể không hỗ trợ cùng RLS, isolation, partial indexes hoặc connection-scoped settings như production. Security-critical integration tests nên chạy trên DB engine/version tương đương production khi có thể.
+In-memory databases may lack production RLS, isolation, partial indexes, or connection-scoped settings. Run security-critical integration tests on a DB engine/version matching production whenever feasible.
 
-## 37. Transaction và lỗi khi filter được dùng làm policy
+## 37. Transactions and Bugs When Filters Are Used as Policy
 
-Giả sử service:
+Suppose a service:
 
 ```java
 @Transactional
@@ -1571,80 +1571,80 @@ public void transferDocument(
         UUID destinationOrg,
         Long id) {
 
-    // Một số code disable filter để xử lý cross-tenant...
+    // Code disables filter to handle cross-tenant transfer...
 }
 ```
 
-Chuyển tổ chức ownership là một thao tác cực nhạy cảm. Nếu code tắt tenant filter rồi thực hiện một số HQL, có thể thay đổi nhiều rows hơn dự định.
+Transferring organization ownership is highly sensitive. Disabling tenant filters and executing HQL can accidentally touch far more rows than intended.
 
-### 37.1. Không trộn privileged scope vào transaction người dùng thường
+### 37.1. Never Mix Privileged Scope into Ordinary User Transactions
 
-Một privileged operation nên có:
+Privileged operations need:
 
-- Quyền/approval rõ ràng.
-- Transaction/session strategy dành riêng.
-- SQL predicates cụ thể cho source và destination.
-- Database constraints ngăn FK cross-tenant.
-- Audit và outbox events nếu cần.
-- Kiểm thử rollback/concurrency.
+- Explicit permissions and approvals.
+- Dedicated transaction/session strategies.
+- Explicit SQL predicates for both source and destination.
+- DB constraints preventing cross-tenant FKs.
+- Auditing and outbox events where needed.
+- Rollback and concurrency tests.
 
-### 37.2. @Transactional không tự thêm tenant WHERE
+### 37.2. `@Transactional` Does Not Add Tenant `WHERE` Clauses
 
-Transaction đảm bảo atomicity những statement cùng resource, nhưng **một transaction nguyên tử vẫn có thể xóa sai dữ liệu của nhiều tenants** nếu SQL thiếu scope.
+Transactions provide atomicity across statements on a resource, yet **an atomic transaction can still corrupt multiple tenants** if SQL omits scoping.
 
-### 37.3. Các thao tác bên ngoài transaction
+### 37.3. Operations Outside the Transaction
 
-Email, event broker và search index không tự rollback theo local DB transaction. Xóa mềm hoặc đổi quyền cần đồng bộ downstream bằng outbox/CDC/compensation và idempotency phù hợp.
+Emails, event brokers, and search indexes do not automatically roll back with a local DB transaction. Sync soft deletes or permission changes downstream using outbox/CDC/compensation and idempotency.
 
-## 38. Giới hạn của filters với audit và Envers
+## 38. Limits of Filters with Auditing and Envers
 
-Envers có thể ghi lịch sử của audited entities khi thay đổi qua Hibernate entity lifecycle. Nhưng:
+Envers records history for `@Audited` entities mutated through the Hibernate entity lifecycle. However:
 
-- `@Filter` hiện tại không được xem là permission policy cho mọi AuditReader query.
-- Historical row có thể chứa dữ liệu đã bị xóa mềm hoặc thay đổi quyền ở hiện tại.
-- Bulk HQL/native SQL không mặc định sinh audit revisions per-entity.
-- Dữ liệu lịch sử có thể có organization khác sau một lần chuyển ownership.
-- Access to history thường cần quyền riêng `VIEW_HISTORY`.
-- Retention/anonymization của audit table phải được thiết kế độc lập.
+- Current `@Filter` annotations are not permission policies for `AuditReader` queries.
+- Historical rows may contain data that was later soft-deleted or restricted.
+- Bulk HQL/native SQL does not generate per-entity audit revisions by default.
+- Historical revisions may carry a different organization after an ownership transfer.
+- Accessing history usually requires a dedicated `VIEW_HISTORY` permission.
+- Retention/anonymization of audit tables must be designed independently.
 
-### 38.1. Không dùng filter current entity để suy luận historical visibility
+### 38.1. Do Not Infer Historical Visibility from Current Entity Filters
 
-User được phép xem Document hiện tại chưa chắc được xem owner, status, nội dung hoặc ACL tại revision cũ. Historical data có thể nhạy cảm hơn.
+A user permitted to read a Document today is not automatically allowed to view old owners, statuses, contents, or ACLs from older revisions. Historical data can be more sensitive.
 
-### 38.2. Auditor admin khác viewer bình thường
+### 38.2. Auditors Differ from Ordinary Viewers
 
-Audit reader hoặc privileged reporting job cần policy riêng. Đừng bật một `disableFilter("deleted")` để mở toàn bộ history cho mọi user.
+Audit readers and privileged reporting jobs need their own policies. Never expose `disableFilter("deleted")` to unlock full revision history for ordinary users.
 
-## 39. Các sai lầm thường gặp
+## 39. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Right approach |
 |---|---|---|
-| Coi `@Filter` là authorization | Thiếu kiểm tra actor/role/resource | Service policy và scoped repositories |
-| Lấy `orgId` từ request rồi bật filter ngay | Cross-tenant access | Xác minh membership trước |
-| Bật filter sau khi entity đã load | L1 vẫn giữ resource | Cố định tenant ngay từ Session start |
-| Suy luận filter HQL áp cho mọi `find` | IDOR qua load-by-key tùy version | Kiểm thử từng path, query scoped/multi-tenancy |
-| Dùng `getReference` để chứng minh tồn tại/quyền | Chưa SELECT và chưa authz | Validate scope/policy |
-| Dùng Session chung nhiều requests | Race, cache/filter state leak | Session/transaction đúng lifetime |
-| Giả định `@SQLRestriction` bảo vệ raw SQL | Data leak qua JDBC/native | DB RLS/SQL scope |
-| Chỉ lọc `deleted=false` | Vẫn đọc dữ liệu tenant khác | Scope tenant và ACL |
-| Coi `@SoftDelete` là restore/retention | Không có nghiệp vụ khôi phục/purge | Use case và policy riêng |
-| Dùng native DELETE rồi mong soft delete | Physical deletion | Dùng đường phù hợp, kiểm soát DML |
-| Dùng bulk UPDATE không scope org | Ghi nhiều tenants | Điều kiện SQL + authorization + RLS |
-| Không kiểm tra rights trên association | Lộ comment/child nội bộ | Field/resource-level policy |
-| Tin L2 cache hit là user được phép đọc | ACL bị bỏ qua | Check quyền mỗi request |
-| Cache DTO với key chỉ bằng ID | Data leak giữa tenants/users | Namespace key và kiểm tra actor |
-| `@Cacheable` kiểm quyền bên trong body | Cache hit bỏ qua body | Authorization ngoài cached method |
-| Dùng RLS nhưng Redis trả thẳng dữ liệu | DB policy không chạy | Service authorization trước cache |
-| Không reset PostgreSQL tenant session setting | Pool leak | Transaction-local context/cleanup |
-| FK không mang tenant identity | Cross-tenant references | Composite FK hoặc invariant DB khác |
-| Soft delete nhưng index vẫn hiển thị | Search leak | Đồng bộ index và check policy |
-| Dùng filter current state để xem Envers history | Historical data leak | History policy riêng |
-| Xóa record với `deleted=true` rồi coi đã quên dữ liệu | PII còn trong backups/audit | Retention/purge plan |
-| Chỉ test HQL list | Bỏ sót native/find/cache/bulk | Ma trận integration security tests |
-| Tin `@Transactional` tự bảo vệ tenant | Atomic nhưng có thể sai rows | Security scoping độc lập |
-| Dùng filter để bảo đảm mỗi update hợp lệ | Race/TOCTOU | Constraints/locking/version/policy |
+| Treating `@Filter` as authorization | Skips actor/role/resource checks | Service policies and scoped repositories |
+| Passing raw request `orgId` straight to filter | Cross-tenant access | Verify membership first |
+| Enabling filter after entity loaded | L1 retains the resource | Pin tenant at Session start |
+| Assuming HQL filter covers all `find` calls | IDOR via load-by-key depending on version | Test all paths; use scoped queries/multi-tenancy |
+| Using `getReference` to prove existence/authz | Skips SELECT and authz | Validate scope and policy |
+| Sharing one Session across requests | Races, cache/filter state leaks | Proper Session/transaction lifetimes |
+| Assuming `@SQLRestriction` protects raw SQL | Data leaks via JDBC/native | DB RLS and explicit SQL scopes |
+| Filtering only `deleted=false` | Still reads other tenants' data | Scope tenant and ACLs |
+| Treating `@SoftDelete` as restore/retention | Missing restore/purge logic | Dedicated workflows and policies |
+| Running native DELETE expecting soft delete | Physical deletion | Use proper path; guard DML |
+| Bulk UPDATE without org scope | Mutates across tenants | SQL predicates + authz + RLS |
+| Ignoring permissions on associations | Leaks internal comments/children | Field/resource-level policies |
+| Treating L2 cache hit as read permission | Bypasses ACLs | Check permissions per request |
+| Keying DTO cache solely by ID | Cross-tenant/user leaks | Namespace keys and check actor |
+| Checking authz inside `@Cacheable` body | Cache hits skip body | Enforce authz outside cached method |
+| Relying on RLS while Redis serves data directly | DB policies never run | Service authz before cache hits |
+| Failing to reset PostgreSQL tenant setting | Connection pool leaks | Transaction-local context/cleanup |
+| FKs lacking tenant identity | Cross-tenant links | Composite FKs or DB invariants |
+| Soft-deleted docs still in search index | Search leaks | Sync indexes and filter queries |
+| Using current-state filters for Envers history | Historical data leaks | Separate history policy |
+| Assuming `deleted=true` erases data | PII remains in backups/audits | Retention and purge plans |
+| Testing only HQL lists | Misses native/find/cache/bulk | Full security integration test matrix |
+| Assuming `@Transactional` isolates tenants | Atomic yet touches wrong rows | Independent security scoping |
+| Using filters to guarantee valid updates | Races/TOCTOU | Constraints, locking, versions, policies |
 
-## 40. Bài tập 1: lọc organization nhưng thiếu permission
+## 40. Exercise 1: Organization Filter Without Permission Checks
 
 ```java
 session.enableFilter("organizationScope")
@@ -1654,13 +1654,13 @@ Document doc = repository.findById(102L).orElseThrow();
 return mapper.toDetail(doc);
 ```
 
-Bob thuộc org A nhưng không có quyền trên Document#102.
+Bob belongs to org A, yet lacks access to Document#102.
 
-**Câu hỏi:** Bộ lọc organization có đủ để cho Bob xem hay không?
+**Question:** Is the organization filter enough to let Bob view it?
 
-**Giải thích:** Không. Tenant scope chỉ giới hạn tập dữ liệu của A, không kiểm tra project ACL hoặc classification. Service phải gọi policy cho actor/action/resource và kiểm chứng đường `findById` có áp restriction hay không theo mapping/version.
+**Explanation:** No. Tenant scoping narrows A's dataset without checking project ACLs or classification. Services must enforce actor/action/resource policies and verify whether `findById` even applies restrictions on that mapping/version.
 
-## 41. Bài tập 2: một field deleted là đủ?
+## 41. Exercise 2: Is a `deleted` Field Enough?
 
 ```java
 @Entity
@@ -1670,17 +1670,17 @@ class Document {
 }
 ```
 
-Có native query:
+Native query:
 
 ```sql
 select * from documents where id = :id
 ```
 
-**Câu hỏi:** Annotation có chắc chặn native query lấy row deleted?
+**Question:** Does the annotation stop the native query from fetching deleted rows?
 
-**Đáp án:** Không. Native SQL raw không mặc định nhận ORM mapping restriction. Native query phải tự áp visibility/tenant policy hoặc chịu một database security layer phù hợp.
+**Answer:** No. Raw native SQL does not inherit ORM mapping restrictions by default. Native queries must enforce visibility/tenant policies explicitly or sit behind a database security layer.
 
-## 42. Bài tập 3: đổi filter giữa Session
+## 42. Exercise 3: Switching Filters Mid-Session
 
 ```java
 Document a = em.find(Document.class, 101L);
@@ -1691,25 +1691,25 @@ session.enableFilter("organizationScope")
 Document b = em.find(Document.class, 101L);
 ```
 
-**Câu hỏi:** Có chắc `b` là object thuộc org B?
+**Question:** Is `b` guaranteed to be an object belonging to org B?
 
-**Đáp án:** Không. Entity đã managed có thể được trả từ L1, và thay filter không đổi entity identity. Không chuyển tenant giữa vòng đời EntityManager như vậy; cần context theo tenant đúng.
+**Answer:** No. An already-managed entity can return from L1, and changing filters does not alter entity identity. Never switch tenants mid-EntityManager lifecycle; open an isolated tenant context.
 
-## 43. Bài tập 4: soft delete và unique constraint
+## 43. Exercise 4: Soft Delete and Unique Constraints
 
-Bảng `customers` có:
+Table `customers` has:
 
 ```sql
 UNIQUE (organization_id, normalized_email)
 ```
 
-Một customer đã deleted; business muốn đăng ký người mới cùng email.
+A customer was deleted; business rules allow a new registration with the same email.
 
-**Câu hỏi:** Chỉ thêm filter `deleted_at is null` có cho insert duplicate email không?
+**Question:** Does adding a `deleted_at is null` filter permit inserting the duplicate email?
 
-**Đáp án:** Không. Unique constraint vẫn tồn tại ở database và có thể từ chối insert. Cần quyết định uniqueness semantics và thiết kế partial index/restore conflict phù hợp với DB.
+**Answer:** No. The database unique constraint remains active and rejects the insert. Define uniqueness semantics and build partial indexes / restore conflict handling per DB capabilities.
 
-## 44. Bài tập 5: @Cacheable
+## 44. Exercise 5: `@Cacheable`
 
 ```java
 @Cacheable(cacheNames = "docs", key = "#id")
@@ -1719,11 +1719,11 @@ DocumentDetail load(Long id) {
 }
 ```
 
-**Câu hỏi:** Nếu Alice đã cache result, Bob bị từ chối có thể vẫn nhận cached result không?
+**Question:** If Alice warmed the cache, can unauthorized Bob receive the cached result?
 
-**Đáp án:** Có nguy cơ, vì cache hit có thể bỏ qua method body và policy check. Chuyển authorization ra boundary luôn chạy và/hoặc scope authorized views theo actor/permission version.
+**Answer:** Yes, there is a real risk because a cache hit skips the method body and policy check. Move authorization to a boundary that always executes and/or scope authorized views by actor/permission version.
 
-## 45. Bài tập 6: xóa qua HQL bulk
+## 45. Exercise 6: Deleting via Bulk HQL
 
 ```java
 em.createQuery("""
@@ -1732,88 +1732,88 @@ em.createQuery("""
     """).executeUpdate();
 ```
 
-**Câu hỏi:** Có bảo đảm chỉ soft-delete current organization không?
+**Question:** Is this guaranteed to soft-delete only the current organization?
 
-**Đáp án:** Không được giả định. Phải kiểm tra Hibernate version/mapping về bulk DML và soft-delete semantics, giới hạn org/visibility/permission rõ ràng, tránh native/physical DELETE ngoài ý định, và dùng DB permissions/constraints phù hợp.
+**Answer:** Never assume so. Verify Hibernate version/mapping behavior for bulk DML and soft-delete semantics, explicitly constrain org/visibility/permissions, prevent accidental native/physical deletes, and back it up with DB permissions/constraints.
 
-## 46. Bài tập 7: restore nhưng không mở toàn bộ tenant
+## 46. Exercise 7: Restoring Without Opening the Entire Tenant
 
-Admin muốn khôi phục Document#102 đã deleted.
+An admin needs to restore deleted Document#102.
 
-**Câu hỏi:** Tắt cả filter tenant và deleted cho mọi query trong request có phù hợp không?
+**Question:** Should you disable both tenant and deleted filters for all queries in the request?
 
-**Đáp án:** Không. Khôi phục nên có privileged, tenant-scoped data access path riêng. Chỉ nới điều kiện deleted cần thiết, vẫn kiểm tra organization và quyền RESTORE. Không cho filter state rộng hơn lan ra các queries khác.
+**Answer:** No. Restoration needs a dedicated, privileged, tenant-scoped access path. Relax only the deleted predicate needed while still verifying organization and `RESTORE` permission, preventing widened filter state from leaking to other queries.
 
-## 47. Bài tập 8: RLS và cache
+## 47. Exercise 8: RLS and Caching
 
-PostgreSQL RLS đã được cấu hình chính xác nhưng Spring Cache trả DocumentDetail từ Redis mà không gọi repository.
+PostgreSQL RLS is configured properly, yet Spring Cache returns `DocumentDetail` directly from Redis without hitting the repository.
 
-**Câu hỏi:** RLS đã bảo vệ response đó chưa?
+**Question:** Did RLS protect that response?
 
-**Đáp án:** Không. Database không được truy vấn trong request cache-hit, nên RLS không được thực thi lại. Server phải kiểm tra quyền và dùng cache key phù hợp trước khi trả data.
+**Answer:** No. The database was never queried during the cache-hit request, so RLS never ran. The server must check permissions and scope cache keys before serving cached data.
 
-## 48. Quy trình thiết kế bộ lọc đúng trách nhiệm
+## 48. Process for Designing Filters with Clear Responsibilities
 
-Một quy trình thực dụng cho hệ thống nhiều tổ chức:
+A practical workflow for multi-organization systems:
 
-1. **Xác định security invariant:** actor nào được đọc/ghi resource nào?
-2. **Phân biệt tenant và resource policy:** membership khác ACL/RBAC.
-3. **Xác định tenant từ authenticated context:** không tin tham số client trực tiếp.
-4. **Mở Session/transaction cho effective tenant:** không chuyển tenant giữa chừng.
-5. **Chọn ORM mapping:** `@TenantId`/multi-tenancy, `@Filter`, `@SQLRestriction`, `@SoftDelete` theo version/mục đích.
-6. **Đóng gói repository scoped operations:** direct lookup, list, mutation, restore.
-7. **Thực thi authorization theo action:** READ/EDIT/DELETE/RESTORE/EXPORT.
-8. **Kiểm tra mọi đường truy cập:** HQL, Criteria, find, getReference, association, native, JDBC, bulk.
-9. **Bảo vệ data invariants ở DB:** FK, unique, check, RLS/grants nếu phù hợp.
-10. **Tách privileged admin mode:** không có “disable all filters” cho user thường.
-11. **Bảo vệ caches và search index:** key theo tenant, quyền trước cache hit, invalidation sau đổi trạng thái/quyền.
-12. **Định nghĩa transaction/concurrency:** version, locks, status checks và retry đúng.
-13. **Kiểm thử adversarial:** users khác quyền, tenants khác nhau, deleted rows, cache nóng, context đổi tenant.
-14. **Đo và vận hành:** audit truy cập, logging an toàn, kiểm tra SQL/DB policies khi upgrade Hibernate.
-15. **Quản trị retention:** soft delete không thay purge, anonymization hoặc backup lifecycle.
+1. **Define security invariants:** which actors may read/write which resources?
+2. **Separate tenant and resource policies:** membership differs from ACLs/RBAC.
+3. **Resolve tenant from authenticated context:** never trust raw client parameters.
+4. **Open Session/transaction per effective tenant:** never switch tenants mid-flight.
+5. **Choose ORM mappings:** `@TenantId`/multi-tenancy, `@Filter`, `@SQLRestriction`, `@SoftDelete` per version and purpose.
+6. **Encapsulate scoped repository operations:** direct lookups, lists, mutations, restores.
+7. **Enforce action-based authorization:** `READ`/`EDIT`/`DELETE`/`RESTORE`/`EXPORT`.
+8. **Verify all access paths:** HQL, Criteria, `find`, `getReference`, associations, native, JDBC, bulk.
+9. **Enforce storage invariants in DB:** FKs, unique indexes, checks, RLS/grants as needed.
+10. **Isolate privileged admin modes:** never expose "disable all filters" to regular users.
+11. **Protect caches and search indexes:** tenant-scoped keys, authz before cache hits, invalidation on state/role changes.
+12. **Define transaction/concurrency handling:** versions, locks, status checks, proper retries.
+13. **Write adversarial tests:** differing user roles, distinct tenants, deleted rows, warm caches, tenant switches.
+14. **Monitor and operate:** access audits, safe logging, re-verifying SQL/DB policies on Hibernate upgrades.
+15. **Govern retention:** soft delete never replaces purging, anonymization, or backup lifecycles.
 
-Không có một annotation đơn lẻ nào thay được toàn bộ chuỗi này.
+No single annotation replaces this entire chain.
 
-## 49. Các câu hỏi khi review security của repository
+## 49. Questions for Reviewing Repository Security
 
-Trước khi chấp nhận một repository method, hãy hỏi:
+Before approving a repository method, ask:
 
-- Method đọc hay ghi?
-- Actor/tenant context lấy từ đâu?
-- Có thể bị gọi trực tiếp từ controller hoặc job khác không?
-- Đường query có dựa vào filter chưa chắc được enable không?
-- Nếu entity đã ở L1, kết quả có còn đúng policy không?
-- `findById` hoặc `getReference` có khác list-query path không?
-- Có native SQL, `JdbcTemplate` hoặc stored procedure không?
-- Có query trả data trước khi kiểm tra quyền không?
-- Có dùng filter mềm để che resource đã bị revoked/deleted không?
-- Có action-specific permissions không?
-- Quan hệ child/parent có tenant-aware FK không?
-- Query count/pagination có cùng ACL scope với danh sách không?
-- Cache có thể trả response cũ/bỏ qua policy không?
-- Bulk operations có scope org và giữ invariant đúng không?
-- Khi user đổi org, Session/cache/client state có reset không?
-- Có test cùng dữ liệu nhưng actors/tenants khác nhau không?
-- Khi soft-delete/restore, audit/outbox/search index có cập nhật không?
+- Does this method read or write?
+- Where does actor/tenant context originate?
+- Can it be invoked directly by controllers or other jobs?
+- Do queries rely on filters that might not be enabled?
+- If the entity is already in L1, does the outcome still honor policy?
+- Do `findById` or `getReference` diverge from list-query paths?
+- Are native SQL, `JdbcTemplate`, or stored procedures involved?
+- Does any query return data before checking permissions?
+- Are soft filters hiding revoked/deleted resources?
+- Are action-specific permissions enforced?
+- Do child/parent relations enforce tenant-aware FKs?
+- Do count/pagination queries share the exact ACL scope as list queries?
+- Can caches serve stale responses or skip policies?
+- Do bulk operations scope by org and preserve invariants?
+- When users switch orgs, do Sessions/caches/client state reset?
+- Are there tests running the same data with differing actors/tenants?
+- On soft delete/restore, do audits/outbox/search indexes update?
 
-Những câu hỏi ấy phục vụ thiết kế, không phải chỉ kiểm tra code annotation tồn tại.
+These questions guide architecture, not merely checking whether an annotation exists.
 
-## 50. Ghi nhớ
+## 50. Key Takeaways
 
-- **`@Filter` là SQL restriction động trong Hibernate**, không phải authentication hay authorization. Filter parameter phải đến từ tenant/user context đã được xác minh.
-- **Filter là trạng thái của Session**; bật muộn không xóa managed entities đã tải trước đó. Không tái sử dụng một EntityManager giữa tenants/threads.
-- **Primary-key loads và associations** có behavior filter khác HQL list theo mapping/version; cần test `find`, `getReference`, lazy loading và cache.
-- **`@SQLRestriction` là điều kiện tĩnh**; giúp default visibility nhưng không tự áp cho mọi SQL nằm ngoài ORM.
-- **`@SoftDelete`** (trên các Hibernate versions hỗ trợ) giúp quản lý xóa mềm theo entity mapping; không tự giải quyết restore, quyền DELETE, retention và purge.
-- **Tenant isolation khác authorization**: thuộc org A không có nghĩa mọi user của A được xem mọi tài liệu A.
-- **Native SQL, JdbcTemplate, stored procedure và bulk DML** là các đường đặc biệt cần explicit scoping/kiểm thử; không dựa hoàn toàn vào filters.
-- **Application service** nên kiểm tra membership và resource/action policy trước khi trả DTO hoặc ghi dữ liệu.
-- **Database constraints và RLS** có thể tạo phòng tuyến độc lập; RLS cần connection/transaction context đúng và không bảo vệ cache nằm trước DB.
-- **Cache hit có thể bỏ qua SQL và method body có `@Cacheable`**; quyền cần được kiểm tra theo request, cache keys phải đủ scope.
-- **Xóa mềm không xóa row vật lý**, không đổi unique constraint thành “unique chỉ active”, không tự xóa backups/audit data.
-- **Soft-delete/restore và ACL changes** cần chính sách đồng bộ cache, search index và authorized views.
-- **Background jobs và async execution** cần effective tenant context riêng; không giả định ThreadLocal filter/Session tự propagate đúng.
-- **Kiểm thử tất cả critical access paths** ở cache lạnh/nóng, tenant A/B, admin/viewer, active/deleted, direct IDs, native/bulk và concurrent requests.
-- **Không dùng filter như security boundary duy nhất**; kết hợp framework authorization, repository/query scope, database integrity/RLS và audit/monitoring.
+- **`@Filter` is a dynamic SQL restriction in Hibernate**, neither authentication nor authorization. Filter parameters must originate from verified tenant/user contexts.
+- **Filters are Session state**; enabling late does not evict already-loaded managed entities. Never reuse an EntityManager across tenants or threads.
+- **Primary-key loads and associations** differ from HQL lists in filter behavior by mapping/version; test `find`, `getReference`, lazy loads, and caches.
+- **`@SQLRestriction` is a static condition**; useful for default visibility, yet never automatically applies to SQL outside the ORM.
+- **`@SoftDelete`** (in supported Hibernate versions) manages entity-mapping soft deletion; it never handles restores, `DELETE` permissions, retention, or purges on its own.
+- **Tenant isolation differs from authorization:** belonging to org A does not mean every user in A can view all of A's documents.
+- **Native SQL, `JdbcTemplate`, stored procedures, and bulk DML** are special paths needing explicit scoping and testing; never rely solely on filters.
+- **Application services** should verify membership and resource/action policies before returning DTOs or mutating data.
+- **Database constraints and RLS** offer an independent line of defense; RLS requires clean connection/transaction contexts and cannot protect caches sitting in front of the DB.
+- **Cache hits can skip SQL and `@Cacheable` method bodies**; enforce permissions per request and scope cache keys thoroughly.
+- **Soft delete does not remove physical rows**, convert unique constraints into "active-only unique", or automatically purge backups/audit history.
+- **Soft deletes, restores, and ACL changes** need synchronized updates across caches, search indexes, and authorized views.
+- **Background jobs and async tasks** require explicit effective tenant context; never assume `ThreadLocal` filters/Sessions propagate automatically.
+- **Test all critical access paths** with cold/warm caches, tenant A/B, admin/viewer, active/deleted, direct IDs, native/bulk, and concurrent requests.
+- **Never use filters as the sole security boundary**; combine framework authorization, scoped queries, database integrity/RLS, and auditing/monitoring.
 
-**Kết luận:** Bộ lọc Hibernate là công cụ mạnh để biểu đạt cách nhìn dữ liệu ở tầng ORM, đặc biệt với trạng thái xóa mềm và những điều kiện truy vấn lặp lại. Tuy nhiên, sự an toàn của ứng dụng nhiều tổ chức không thể dựa vào việc mọi developer luôn bật đúng `@Filter` hoặc mọi đường truy cập đều đi qua cùng một SQL predicate. Phân quyền phải quyết định theo **actor, tenant, resource và action**; phân lập dữ liệu cần được bảo vệ từ Session/repository đến database, kể cả khi có raw SQL và concurrent jobs; những tầng cache/search phải tuân theo cùng chính sách. Hãy xem filter là **một lớp hỗ trợ**, không phải thay thế cho thiết kế bảo mật và tính toàn vẹn dữ liệu hoàn chỉnh.
+**Conclusion:** Hibernate filters are powerful for expressing ORM-layer data views, especially for soft-deleted state and repeated query predicates. However, multi-tenant application security cannot depend on every developer remembering to enable `@Filter` or every path running the same SQL predicate. Authorization must evaluate **actor, tenant, resource, and action**; data isolation must be defended from Sessions/repositories down through the database—even across raw SQL and concurrent jobs—and caching/search layers must uphold the same policies. Treat filters as **a supporting layer**, never a substitute for complete security and data-integrity design.

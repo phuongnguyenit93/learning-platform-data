@@ -1,109 +1,109 @@
-# Bài đánh giá giải thích ranh giới cô lập và rủi ro của cấu hình container đã cho
+# Assessment Explaining Isolation Boundaries and Risks of a Given Container Configuration
 
-## 1. Mục tiêu đánh giá
+## 1. Assessment Objectives
 
-Container giúp đóng gói và chạy ứng dụng trong một môi trường có filesystem, process, network và giới hạn tài nguyên riêng. Tuy nhiên, mức cô lập phụ thuộc trực tiếp vào cấu hình runtime. Một container chạy với namespace riêng, capability bị giới hạn và filesystem được quản lý có ranh giới khác hẳn một container được cấp quyền privileged, dùng host namespace, mount thư mục gốc của host và truy cập Docker socket.
+Containers package and run applications with isolated filesystems, processes, networking, and resource limits. However, the strength of that isolation depends directly on runtime configuration. A container running with dedicated namespaces, restricted capabilities, and a controlled filesystem maintains a vastly different boundary than a container granted `privileged` mode, host namespaces, a mount of the host root directory, and access to the Docker socket.
 
-Bài đánh giá yêu cầu người học đọc một cấu hình Docker Compose, xác định cơ chế cô lập nào vẫn còn, cơ chế nào đã bị chia sẻ hoặc nới lỏng, sau đó giải thích đường tác động đến host và đề xuất biện pháp giảm thiểu. Trọng tâm là hiểu ranh giới thực tế của container, không chỉ nhận diện tên tùy chọn.
+This assessment asks learners to read a Docker Compose configuration, identify which isolation mechanisms remain intact and which have been shared or relaxed, explain impact paths to the host, and propose mitigations. The focus is on understanding a container's *actual* boundaries rather than merely recognizing option names.
 
-Bài học thuộc chương **Bài thực hành tổng hợp và đánh giá năng lực nền tảng** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Đánh giá cấu hình cần kết nối các khái niệm này để nhận diện quyền mà tiến trình container thực sự có trên host.
+This lesson belongs to the **Comprehensive Hands-On Labs and Fundamental Competency Assessment** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and practice building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. Assessing configurations ties these concepts together to determine the real privileges a container process holds on the host.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt container với máy ảo và xác định kernel mà container sử dụng.
-- Giải thích vai trò của PID, network, mount, IPC, UTS, user và cgroup namespaces.
-- Phân biệt namespaces với cgroups: cô lập góc nhìn và giới hạn tài nguyên.
-- Đọc các tùy chọn privileged, cap_add, user, pid, network_mode, security_opt và volumes.
-- Đánh giá rủi ro khi chia sẻ host PID/network namespace.
-- Nhận diện tác động của bind mount host root và Docker socket.
-- Giải thích rủi ro của secret trong environment và filesystem ghi được.
-- Đề xuất cấu hình giảm quyền, giới hạn tài nguyên và bảo vệ dữ liệu.
-- Dùng Docker CLI để kiểm chứng cấu hình thực tế thay vì chỉ dựa vào file Compose.
-- Trình bày kết luận theo bằng chứng, mức độ rủi ro và biện pháp xử lý.
+- Distinguish containers from virtual machines and identify the kernel a container uses.
+- Explain the roles of PID, network, mount, IPC, UTS, user, and cgroup namespaces.
+- Distinguish namespaces from cgroups: view isolation vs. resource limits.
+- Interpret `privileged`, `cap_add`, `user`, `pid`, `network_mode`, `security_opt`, and `volumes`.
+- Assess the risks of sharing host PID/network namespaces.
+- Identify the impact of bind-mounting the host root and the Docker socket.
+- Explain the risks of secrets in environment variables and writable filesystems.
+- Propose configurations for least privilege, resource limits, and data protection.
+- Use the Docker CLI to verify actual runtime settings instead of relying solely on Compose files.
+- Present findings backed by evidence, risk severity, and remediation controls.
 
-## 2. Ranh giới cô lập của container
+## 2. Container Isolation Boundaries
 
-### 2.1. Container chia sẻ kernel host
+### 2.1. Containers Share the Host Kernel
 
-Container không khởi động một kernel riêng. Trên Linux, các tiến trình container sử dụng kernel Linux của host và được cô lập bằng những cơ chế của kernel như namespaces, cgroups, capabilities, seccomp, LSM và filesystem mount.
+Containers do not boot a separate kernel. On Linux, container processes run on the host's Linux kernel and are isolated using kernel mechanisms such as namespaces, cgroups, capabilities, seccomp, LSMs, and filesystem mounts.
 
-Máy ảo truyền thống có guest kernel riêng chạy trên phần cứng ảo do hypervisor cung cấp. Container dùng chung kernel với host, vì vậy một lỗ hổng kernel hoặc một cấu hình cấp quyền quá rộng có thể làm ranh giới giữa container và host yếu đi.
+Traditional virtual machines run a dedicated guest kernel on virtualized hardware provided by a hypervisor. Because containers share the host kernel, a kernel vulnerability or overly permissive configuration can weaken the boundary between container and host.
 
 ~~~mermaid
 flowchart TB
-    subgraph VM["Mô hình máy ảo"]
-        V1["Ứng dụng guest"] --> V2["Guest user space"]
+    subgraph VM["Virtual Machine Model"]
+        V1["Guest application"] --> V2["Guest user space"]
         V2 --> V3["Guest kernel"]
         V3 --> V4["Hypervisor"]
-        V4 --> V5["Phần cứng"]
+        V4 --> V5["Hardware"]
     end
-    subgraph CT["Mô hình container Linux"]
-        C1["Ứng dụng A"] --> C3["Kernel Linux dùng chung"]
-        C2["Ứng dụng B"] --> C3
+    subgraph CT["Linux Container Model"]
+        C1["Application A"] --> C3["Shared Linux Kernel"]
+        C2["Application B"] --> C3
         C3 --> C4["Host hardware"]
-        C5["Namespaces, cgroups, capabilities, LSM"] -. "Áp dụng chính sách" .-> C3
+        C5["Namespaces, cgroups, capabilities, LSM"] -. "Enforce policy" .-> C3
     end
 ~~~
 
-Container vẫn có ranh giới hữu ích khi được cấu hình đúng. Nhưng không nên xem container như một VM có kernel riêng hoặc giả định mọi tiến trình trong container đều bị giới hạn tuyệt đối khỏi host.
+Containers still provide meaningful boundaries when configured properly. However, a container should never be treated as a VM with an isolated kernel, nor should every process inside a container be assumed completely cut off from the host.
 
-### 2.2. Namespace cô lập góc nhìn
+### 2.2. Namespaces Isolate Views
 
-Namespaces tạo các góc nhìn riêng cho một nhóm tài nguyên của tiến trình. Một số namespace quan trọng:
+Namespaces provide isolated views of specific resource groups for processes. Key namespaces include:
 
-| Namespace | Góc nhìn được cô lập | Ví dụ |
+| Namespace | Isolated View | Example |
 |---|---|---|
-| PID | Cây process và PID | Process trong container có PID 1 riêng |
-| Network | Interface, route, port, network stack | Container có network namespace riêng |
-| Mount | Cây mount và filesystem mount | Container nhìn thấy root filesystem riêng |
-| IPC | System V IPC và POSIX message queues | Tách vùng giao tiếp IPC |
-| UTS | Hostname và domain name | Container có hostname riêng |
-| User | UID/GID và ánh xạ user | Root trong container có thể được map sang UID khác trên host |
-| Cgroup | Góc nhìn về hierarchy cgroup | Tiến trình thấy cgroup namespace riêng khi được bật |
+| PID | Process tree and PIDs | Container processes get their own PID 1 |
+| Network | Interfaces, routes, ports, network stack | Container has its own network namespace |
+| Mount | Mount tree and filesystem mounts | Container sees its own root filesystem |
+| IPC | System V IPC and POSIX message queues | Separates IPC communication spaces |
+| UTS | Hostname and domain name | Container has its own hostname |
+| User | UID/GID and user mappings | Container `root` can map to a non-root host UID |
+| Cgroup | View of cgroup hierarchy | Process sees its own cgroup namespace when enabled |
 
-Namespace chỉ thay đổi phạm vi tài nguyên mà tiến trình nhìn thấy hoặc quản lý. Nó không tự đặt hạn mức CPU, RAM hay số process; nhiệm vụ đó thuộc cgroups và chính sách liên quan.
+Namespaces change only the scope of resources a process can see or manage. They do not impose CPU, RAM, or process-count quotas; that role belongs to cgroups and related policies.
 
-### 2.3. Cgroups quản lý tài nguyên
+### 2.3. Cgroups Manage Resources
 
-Control groups (cgroups) cho phép kernel tổ chức, đo lường và áp dụng giới hạn tài nguyên cho nhóm tiến trình. Tùy phiên bản kernel, cgroup version và runtime, có thể kiểm soát:
+Control groups (cgroups) allow the kernel to organize, meter, and limit resource usage for process groups. Depending on kernel version, cgroup version, and runtime, cgroups can control:
 
-- CPU quota hoặc mức phân bổ CPU.
-- Bộ nhớ và hành vi khi vượt giới hạn.
-- Số lượng process/thread qua pids controller.
-- I/O của thiết bị block khi controller và driver hỗ trợ.
-- Một số chỉ số sử dụng và thống kê.
+- CPU quotas or CPU allocation weights.
+- Memory and out-of-limit behavior.
+- Process/thread counts via the `pids` controller.
+- Block device I/O when supported by controller and driver.
+- Usage metrics and statistics.
 
-Nếu không cấu hình giới hạn, container có thể tiêu thụ phần lớn tài nguyên host trong phạm vi những gì host cho phép. Namespace riêng không ngăn một process tạo nhiều thread, cấp phát RAM lớn hoặc sử dụng CPU liên tục.
+Without configured limits, a container can consume most host resources up to whatever the host permits. Separate namespaces do not prevent a process from spawning excessive threads, allocating vast RAM, or saturating CPU continuously.
 
-### 2.4. Capabilities chia nhỏ quyền của root
+### 2.4. Capabilities Partition Root Privileges
 
-Linux capabilities tách một số quyền quản trị truyền thống của root thành các quyền riêng, ví dụ:
+Linux capabilities split traditional monolithic root privileges into finer-grained permissions, for example:
 
-- **CAP_NET_ADMIN:** quản lý cấu hình mạng.
-- **CAP_SYS_ADMIN:** nhóm quyền rất rộng liên quan đến nhiều thao tác quản trị kernel.
-- **CAP_SYS_PTRACE:** hỗ trợ ptrace và quan sát/điều khiển process theo các kiểm soát khác.
-- **CAP_CHOWN:** thay đổi owner của file.
-- **CAP_SETUID** và **CAP_SETGID:** thay đổi UID/GID của tiến trình.
+- **`CAP_NET_ADMIN`:** manage network configurations.
+- **`CAP_SYS_ADMIN`:** very broad set of privileges spanning many kernel administrative operations.
+- **`CAP_SYS_PTRACE`:** perform `ptrace` and inspect/control processes subject to other controls.
+- **`CAP_CHOWN`:** change file ownership.
+- **`CAP_SETUID` and `CAP_SETGID`:** change process UID/GID.
 
-Docker thường bỏ nhiều capability khỏi container mặc định và giữ một tập giới hạn. **cap_add** bổ sung quyền; **cap_drop** loại bỏ quyền. Không nên cấp **SYS_ADMIN** hoặc **NET_ADMIN** chỉ để xử lý một lỗi chưa được chẩn đoán.
+Docker typically drops many capabilities from default containers and retains a restricted subset. `cap_add` grants additional privileges; `cap_drop` removes privileges. Never grant `SYS_ADMIN` or `NET_ADMIN` simply to silence an undiagnosed error.
 
-### 2.5. Các lớp bảo vệ bổ sung
+### 2.5. Additional Defense Layers
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| Seccomp | Lọc system call mà process được phép gọi |
-| AppArmor/SELinux | Áp dụng chính sách kiểm soát truy cập bắt buộc |
-| no-new-privileges | Ngăn tiến trình tăng đặc quyền qua cơ chế như setuid/file capabilities khi exec |
-| Read-only root filesystem | Hạn chế ghi vào root filesystem của container |
-| User namespace/remapping | Ánh xạ UID/GID container sang ID khác trên host |
-| Device restrictions | Giới hạn thiết bị mà container có thể truy cập |
-| Resource limits | Hạn chế tác động về CPU, memory, PID và I/O |
+| Seccomp | Filters system calls a process may invoke |
+| AppArmor/SELinux | Enforces mandatory access control policies |
+| `no-new-privileges` | Prevents processes from escalating privileges via setuid/file capabilities on `exec` |
+| Read-only root filesystem | Restricts writes to the container's root filesystem |
+| User namespace/remapping | Maps container UID/GIDs to different host IDs |
+| Device restrictions | Limits device nodes accessible to the container |
+| Resource limits | Caps impact on CPU, memory, PIDs, and I/O |
 
-Các cơ chế này bổ sung cho nhau. Không một tùy chọn đơn lẻ nào thay thế toàn bộ mô hình phòng thủ nhiều lớp.
+These mechanisms complement each other. No single setting replaces an entire defense-in-depth model.
 
-## 3. Cấu hình cần đánh giá
+## 3. Configuration to Evaluate
 
-Giả sử nhóm vận hành nhận được file Compose sau trong một môi trường Linux chạy Docker Engine rootful:
+Suppose the operations team receives the following Compose file in a Linux environment running a rootful Docker Engine:
 
 ~~~yaml
 services:
@@ -132,279 +132,279 @@ services:
     restart: unless-stopped
 ~~~
 
-Đây là cấu hình minh họa có chủ đích chứa nhiều rủi ro để phục vụ đánh giá. Không triển khai cấu hình này trên máy thật hoặc môi trường có dữ liệu quan trọng.
+This is an illustrative configuration intentionally packed with risks for assessment purposes. Never deploy this configuration on a real machine or in an environment containing important data.
 
-### 3.1. Bối cảnh giả định
+### 3.1. Assumed Context
 
-- Docker Engine chạy trên Linux host với daemon rootful.
-- Ứng dụng API chỉ cần nhận request và truy cập database qua mạng.
-- Dữ liệu nghiệp vụ cần ghi vào một thư mục dữ liệu riêng.
-- Ứng dụng không cần quản trị network host, đọc process host, truy cập thiết bị hay điều khiển Docker daemon.
-- Database password trong ví dụ là giá trị giả định dùng để nhận diện cách secret được truyền.
+- Docker Engine runs on a Linux host with a rootful daemon.
+- The API application only needs to serve requests and connect to a database over the network.
+- Business data needs to be written to a dedicated data directory.
+- The application has no need to administer host networking, read host processes, access hardware devices, or control the Docker daemon.
+- The database password in the example is a dummy value illustrating how secrets are passed.
 
-Nếu yêu cầu nghiệp vụ khác, người đánh giá phải nêu rõ yêu cầu nào thực sự cần quyền đặc biệt và tại sao. Không suy luận rằng mọi quyền đang có đều cần thiết chỉ vì cấu hình hiện tại đã khai báo chúng.
+If business requirements differ, the assessor must specify exactly which requirement genuinely demands special privileges and why. Never assume every granted privilege is necessary merely because the current configuration declares it.
 
-## 4. Phân tích từng thiết lập rủi ro
+## 4. Analysis of Each Risky Setting
 
-### 4.1. privileged: true
+### 4.1. `privileged: true`
 
-**privileged: true** yêu cầu Docker tạo container với mức quyền rất rộng. Trên Docker Engine Linux, chế độ này cấp tập capabilities rộng hơn đáng kể, cho phép truy cập nhiều thiết bị host và nới lỏng một số lớp bảo vệ mặc định như seccomp, AppArmor hoặc device restrictions tùy môi trường.
+**`privileged: true`** directs Docker to create the container with very broad privileges. On Linux Docker Engine, this mode grants a substantially expanded set of capabilities, allows access to many host devices, and relaxes default protections such as seccomp, AppArmor, or device restrictions depending on the environment.
 
-Tác động:
+Impact:
 
-- Tiến trình có nhiều quyền kernel hơn nhu cầu thông thường của ứng dụng.
-- Một lỗi trong ứng dụng có thể trở thành điểm tựa để thực hiện thao tác quản trị host.
-- Các giới hạn thiết bị và chính sách mặc định bị suy giảm.
-- Khó chứng minh ứng dụng chỉ có quyền tối thiểu cần thiết.
+- Processes hold far more kernel privileges than a typical application needs.
+- A vulnerability in the application can serve as a foothold for host administrative actions.
+- Default device limits and security profiles are weakened.
+- It becomes difficult to demonstrate least-privilege compliance.
 
-privileged không có nghĩa container tự trở thành một máy ảo hoặc chắc chắn đã thoát container. Tuy nhiên, nó làm giảm mạnh các rào cản bảo vệ và tăng hậu quả nếu ứng dụng hoặc dependency bị khai thác.
+`privileged` does not turn a container into a VM or mean the process has automatically escaped the container. However, it drastically lowers protective barriers and magnifies consequences if the app or a dependency is exploited.
 
-Hướng xử lý: bỏ privileged; chỉ cấp capability cụ thể hoặc device cụ thể nếu có yêu cầu đã được xác minh. Với API thông thường, thường không cần privileged.
+Remediation: remove `privileged`; grant only specific capabilities or specific devices if a verified requirement exists. Standard APIs rarely need `privileged`.
 
-### 4.2. user: "0:0"
+### 4.2. `user: "0:0"`
 
-Thiết lập này chạy tiến trình chính dưới UID 0 và GID 0 bên trong container. Trên daemon rootful không bật user namespace remapping, UID 0 trong container thường được ánh xạ trực tiếp tới root trên host ở lớp user ID.
+This runs the main process as UID 0 and GID 0 inside the container. On a rootful daemon without user namespace remapping, container UID 0 generally maps directly to host `root` at the user-ID layer.
 
-Không nên kết luận rằng root trong container mặc định có toàn bộ quyền root host: namespaces, capabilities, seccomp, LSM và mount vẫn có thể giới hạn thao tác. Tuy vậy, khi kết hợp với privileged, Docker socket hoặc bind mount host root ghi được, chạy UID 0 làm tác động của lỗi nghiêm trọng hơn.
+Do not conclude that `root` inside a container automatically holds full host root power: namespaces, capabilities, seccomp, LSMs, and mounts can still restrict operations. Nevertheless, when combined with `privileged`, the Docker socket, or a writable host root bind mount, running as UID 0 makes errors far more severe.
 
-Hướng xử lý:
+Remediation:
 
-- Chạy bằng UID/GID không đặc quyền, ví dụ **10001:10001**.
-- Chỉ cấp quyền đọc/ghi trên thư mục dữ liệu cần thiết.
-- Cân nhắc user namespace remapping hoặc rootless mode khi phù hợp.
-- Kiểm tra image có hỗ trợ chạy non-root và thư mục runtime có quyền phù hợp.
+- Run with an unprivileged UID/GID, such as **`10001:10001`**.
+- Grant read/write permissions only on required data directories.
+- Consider user namespace remapping or rootless mode where appropriate.
+- Verify the image supports non-root execution and runtime directories have proper permissions.
 
-### 4.3. pid: host
+### 4.3. `pid: host`
 
-Container chia sẻ PID namespace với host. Tiến trình có thể nhìn thấy cây process host theo góc nhìn PID và có thể tương tác với process khác trong phạm vi quyền Linux cho phép.
+The container shares the host's PID namespace. Processes can view the host process tree in PID space and interact with other processes within Linux permission limits.
 
-Rủi ro:
+Risks:
 
-- Lộ tên process, command line hoặc metadata tiến trình host.
-- Tăng khả năng quan sát và nhắm mục tiêu process nhạy cảm.
-- Kết hợp với CAP_SYS_PTRACE có thể mở rộng khả năng debug hoặc can thiệp process, tùy các kiểm soát ptrace, UID và LSM.
-- Làm suy yếu kỳ vọng rằng process trong container chỉ nhìn thấy process thuộc container.
+- Exposes host process names, command lines, and process metadata.
+- Increases visibility and targeting of sensitive host processes.
+- Combined with `CAP_SYS_PTRACE`, can broaden debugging or process interference capabilities subject to ptrace, UID, and LSM controls.
+- Breaks the expectation that container processes only see processes belonging to that container.
 
-pid: host không tự động cho phép mọi thao tác với mọi process. Quyền thực tế vẫn phụ thuộc UID, capabilities, ptrace policy và các lớp bảo vệ khác. Tuy nhiên, API thông thường không cần chia sẻ PID namespace với host.
+`pid: host` does not automatically permit arbitrary actions against every process; effective access still depends on UID, capabilities, ptrace policy, and other controls. Still, typical APIs have no reason to share the host PID namespace.
 
-Hướng xử lý: bỏ pid: host, giữ PID namespace riêng. Nếu cần giám sát host, dùng agent chuyên dụng với quyền tối thiểu và giao diện thu thập metrics được thiết kế riêng.
+Remediation: remove `pid: host` and keep a separate PID namespace. If host monitoring is required, use a dedicated least-privilege agent with purpose-built metrics interfaces.
 
-### 4.4. network_mode: host
+### 4.4. `network_mode: host`
 
-Container dùng network namespace của host thay vì network namespace riêng. Trên Linux, process container có thể sử dụng interface, địa chỉ IP, route và port của host theo quyền được cấp.
+The container uses the host's network namespace instead of its own. On Linux, container processes can use host interfaces, IP addresses, routes, and ports subject to granted permissions.
 
-Rủi ro:
+Risks:
 
-- Ứng dụng có thể bind port trực tiếp trên host.
-- Không còn lớp cô lập network namespace riêng cho container.
-- Dịch vụ nội bộ chỉ lắng nghe trên loopback host có thể trở thành mục tiêu truy cập từ container.
-- Xung đột port giữa ứng dụng host và container.
-- Kết hợp CAP_NET_ADMIN có thể cho phép thay đổi cấu hình mạng nếu các kiểm soát còn lại cho phép.
+- The application can bind ports directly on the host.
+- Dedicated container network namespace isolation is lost.
+- Internal services listening only on host loopback become reachable from the container.
+- Port conflicts between host services and container workloads.
+- Combined with `CAP_NET_ADMIN`, can allow modifying host network settings if remaining controls allow.
 
-Với host network mode, Docker không thực hiện port mapping theo cách bridge network. Không nên thêm ports để kỳ vọng giới hạn địa chỉ publish khi đã chọn host mode.
+With host network mode, Docker does not perform bridge-style port mapping. Do not rely on `ports` directives to restrict published addresses once host network mode is selected.
 
-Hướng xử lý: dùng bridge network mặc định hoặc network riêng do Compose quản lý. Publish đúng port cần thiết, giới hạn host binding vào interface phù hợp và không cấp NET_ADMIN nếu ứng dụng không quản trị mạng.
+Remediation: use the default bridge or a Compose-managed user-defined network. Publish only necessary ports, restrict host bindings to appropriate interfaces, and omit `NET_ADMIN` unless the app administers networking.
 
-### 4.5. cap_add: SYS_ADMIN, NET_ADMIN, SYS_PTRACE
+### 4.5. `cap_add: SYS_ADMIN, NET_ADMIN, SYS_PTRACE`
 
-Các capability này mở rộng quyền của tiến trình:
+These capabilities expand process privileges:
 
-| Capability | Quyền liên quan | Rủi ro trong cấu hình |
+| Capability | Related Privileges | Risk in Configuration |
 |---|---|---|
-| SYS_ADMIN | Nhiều thao tác quản trị kernel, mount và namespace tùy ngữ cảnh | Tăng đáng kể bề mặt tấn công |
-| NET_ADMIN | Thay đổi interface, route, firewall và cấu hình network trong phạm vi namespace được phép | Có thể tác động network host khi kết hợp host network và quyền tương ứng |
-| SYS_PTRACE | Thực hiện ptrace theo các kiểm soát khác | Tăng khả năng quan sát hoặc can thiệp process |
+| `SYS_ADMIN` | Broad kernel administration, mounts, and namespace operations depending on context | Greatly expands attack surface |
+| `NET_ADMIN` | Modify interfaces, routes, firewalls, and network settings within allowed namespace | Can affect host networking when paired with host network and matching rights |
+| `SYS_PTRACE` | Perform `ptrace` subject to other controls | Increases ability to inspect or tamper with processes |
 
-SYS_ADMIN thường được xem là capability rất rộng và cần tránh cấp cho ứng dụng thông thường. Nếu một chức năng thật sự cần capability, phải xác định system call và thao tác cụ thể, thử nghiệm trong môi trường cô lập và chỉ cấp quyền nhỏ nhất.
+`SYS_ADMIN` is widely considered overly broad and should be avoided for normal applications. If a feature genuinely requires a capability, pinpoint the exact system call and operation, test in isolation, and grant only the minimum privilege.
 
-Hướng xử lý: bắt đầu từ **cap_drop: [ALL]**, sau đó chỉ bổ sung capability có bằng chứng về nhu cầu. Một API web thông thường thường không cần ba capability trong ví dụ.
+Remediation: start with **`cap_drop: [ALL]`**, then add back only capabilities backed by documented proof of necessity. A typical web API needs none of these three capabilities.
 
-### 4.6. seccomp:unconfined và apparmor:unconfined
+### 4.6. `seccomp:unconfined` and `apparmor:unconfined`
 
-**seccomp:unconfined** yêu cầu không áp dụng profile seccomp mặc định cho container. Process có thể gọi nhiều system call hơn so với khi dùng profile lọc mặc định.
+**`seccomp:unconfined`** disables the default seccomp profile for the container. Processes can invoke more system calls than allowed under the default filter profile.
 
-**apparmor:unconfined** tắt profile AppArmor cho container trên host có AppArmor hỗ trợ. Khi không có profile LSM phù hợp, một lớp bảo vệ bổ sung bị loại bỏ.
+**`apparmor:unconfined`** disables the AppArmor profile for the container on hosts supporting AppArmor. Without an LSM profile, an important defense layer is removed.
 
-Rủi ro tăng lên khi ứng dụng hoặc thư viện bị khai thác, vì tiến trình có ít hạn chế hơn khi gọi kernel hoặc truy cập tài nguyên.
+Risk rises when the application or a library is exploited, as the process faces fewer restrictions when invoking kernel interfaces or accessing resources.
 
-Hướng xử lý:
+Remediation:
 
-- Bỏ các giá trị unconfined.
-- Giữ profile seccomp mặc định của Docker trừ khi có lý do cụ thể.
-- Dùng profile AppArmor/SELinux phù hợp với workload.
-- Kiểm tra log từ kernel/LSM khi ứng dụng cần quyền bị từ chối.
-- Tránh tắt toàn bộ lớp bảo vệ chỉ để làm cho một lệnh chạy được.
+- Remove `unconfined` settings.
+- Retain Docker's default seccomp profile unless there is a specific, justified exception.
+- Apply an AppArmor/SELinux profile suited to the workload.
+- Inspect kernel/LSM logs if legitimate operations are denied.
+- Avoid disabling entire protection layers merely to make a command work.
 
-### 4.7. Bind mount /:/host:rw
+### 4.7. Bind Mount `/:/host:rw`
 
-Mount thư mục gốc / của host vào /host trong container ở chế độ read-write. Điều này đưa gần như toàn bộ cây filesystem host vào phạm vi nhìn thấy của container.
+Mounts the host root `/` directory into `/host` inside the container in read-write mode. This brings virtually the entire host filesystem tree into the container's view.
 
-Rủi ro:
+Risks:
 
-- Ứng dụng có thể đọc file cấu hình, metadata và dữ liệu host mà quyền filesystem cho phép.
-- Khi chạy rootful, privileged và UID 0, tiến trình có thể sửa hoặc xóa nhiều file quan trọng.
-- Có thể truy cập dữ liệu của workload khác, file cấu hình hệ thống hoặc credential lưu trên host.
-- Một thao tác ghi nhầm có thể làm hỏng host.
+- The application can read host configuration files, metadata, and data allowed by filesystem permissions.
+- When running rootful, `privileged`, and UID 0, processes can modify or delete critical files.
+- Can access data of other workloads, system configs, or host-stored credentials.
+- An accidental write can damage the host.
 
-Mount namespace riêng không cứu được tình huống này: container vẫn có mount namespace riêng, nhưng bind mount đã đưa một cây filesystem host vào namespace đó.
+A separate mount namespace does not rescue this setup: the container still has its own mount namespace, yet the bind mount explicitly projects the host filesystem tree into that namespace.
 
-Hướng xử lý: bỏ mount /. Chỉ mount thư mục dữ liệu chuyên biệt, ví dụ named volume tại /var/lib/orders. Nếu cần file cấu hình, mount đúng file ở chế độ read-only. Không mount toàn bộ host root cho API.
+Remediation: remove the `/` mount. Mount only dedicated data directories, such as a named volume at `/var/lib/orders`. If configuration files are needed, mount only specific files read-only. Never mount the entire host root into an API container.
 
-### 4.8. Mount /var/run/docker.sock
+### 4.8. Mounting `/var/run/docker.sock`
 
-Docker socket cung cấp quyền gọi Docker Engine API. Người có quyền truy cập socket có thể yêu cầu daemon tạo, chạy, xóa container và thao tác với image, network, volume theo quyền daemon.
+The Docker socket exposes access to the Docker Engine API. Anyone able to access the socket can instruct the daemon to create, run, or remove containers and manipulate images, networks, and volumes with the daemon's privileges.
 
-Trên daemon rootful, quyền điều khiển Docker socket thường tương đương mức kiểm soát rất cao đối với host. Một tiến trình có thể yêu cầu daemon tạo container mới với bind mount host root hoặc cấu hình đặc quyền. Vì vậy, Docker socket thường là một đường dẫn leo thang quyền quan trọng.
+On a rootful daemon, controlling the Docker socket generally equates to very high control over the host. A process can ask the daemon to launch a new container with a host root bind mount or privileged flags. Thus, mounting the Docker socket is a major privilege-escalation path.
 
-Rủi ro:
+Risks:
 
-- Ứng dụng bị khai thác có thể điều khiển Docker daemon.
-- Có thể tạo container mới với quyền cao hơn.
-- Có thể đọc hoặc sửa volume, image và network của daemon.
-- Có thể tác động các workload khác trên cùng host.
+- A compromised app can control the Docker daemon.
+- Can spawn new containers with higher privileges.
+- Can read or modify daemon volumes, images, and networks.
+- Can disrupt other workloads on the same host.
 
-Hướng xử lý:
+Remediation:
 
-- Không mount Docker socket vào ứng dụng nghiệp vụ.
-- Nếu cần điều khiển Docker, tách thành dịch vụ quản lý có xác thực, phân quyền và API hẹp.
-- Dùng socket proxy chỉ khi hiểu rõ API được cho phép; proxy không tự biến daemon thành an toàn.
-- Cân nhắc rootless daemon và phân quyền theo phạm vi workload.
+- Never mount the Docker socket into business applications.
+- If Docker control is needed, isolate it into a dedicated management service with authentication, authorization, and a narrow API.
+- Use a socket proxy only when you understand exact allowed APIs; a proxy does not automatically make the daemon safe.
+- Consider rootless daemons and workload-scoped permissions.
 
-### 4.9. Bind mount ./orders-data:/var/lib/orders
+### 4.9. Bind Mount `./orders-data:/var/lib/orders`
 
-Đây là bind mount tương đối từ thư mục orders-data trên host vào /var/lib/orders trong container. Mount cho phép ghi vì không có tùy chọn read-only.
+This is a relative bind mount from host directory `orders-data` into `/var/lib/orders` inside the container. It is writable because no read-only option is set.
 
-Bind mount có thể là lựa chọn đúng khi cần dữ liệu nằm ở thư mục host cụ thể, nhưng cần xác minh:
+A bind mount can be valid when data must live at a specific host directory, yet requires verifying:
 
-- Đường dẫn source được Compose phân giải thành đâu.
-- Owner, group và permission của thư mục.
-- Thư mục có chứa dữ liệu nhạy cảm hoặc file ngoài phạm vi ứng dụng không.
-- Backup, retention và dung lượng filesystem.
-- Ứng dụng có thực sự cần ghi vào source hay chỉ cần đọc.
+- Where Compose resolves the source path.
+- Directory owner, group, and permissions.
+- Whether the directory contains sensitive data or files outside the app's scope.
+- Backups, retention, and filesystem capacity.
+- Whether the app genuinely needs write access or only read access.
 
-Nếu dữ liệu là trạng thái ứng dụng cần tồn tại qua recreate, named volume có thể dễ quản lý hơn. Nếu dùng bind mount, nên dùng đường dẫn rõ ràng và giới hạn quyền truy cập ở host.
+If the data represents application state that must survive recreates, a named volume may be easier to manage. If using a bind mount, specify an explicit path and restrict host access permissions.
 
-### 4.10. Secret trong environment
+### 4.10. Secrets in Environment Variables
 
-DB_PASSWORD được khai báo trực tiếp trong environment. Giá trị có thể xuất hiện trong cấu hình triển khai, metadata inspect hoặc môi trường của tiến trình tùy cách chạy và quyền truy cập.
+`DB_PASSWORD` is declared directly in `environment`. Values may appear in deployment configs, `inspect` metadata, or process environments depending on execution and access permissions.
 
-Rủi ro:
+Risks:
 
-- Lộ secret qua file Compose, repository hoặc CI log.
-- Người có quyền inspect container có thể đọc cấu hình environment.
-- Secret có thể bị in ra log do ứng dụng hoặc script ghi toàn bộ environment.
-- Secret khó luân chuyển nếu bị hard-code trong nhiều nơi.
+- Secret leaks via Compose files, repositories, or CI logs.
+- Users with `inspect` permissions can read environment configuration.
+- Secrets can be printed into logs if an application or script dumps its full environment.
+- Harder to rotate secrets when hardcoded in multiple locations.
 
-Hướng xử lý:
+Remediation:
 
-- Dùng secret manager hoặc cơ chế secrets phù hợp với nền tảng.
-- Trong Compose, dùng secrets file được bảo vệ hoặc nguồn secret được quản lý bên ngoài.
-- Cho ứng dụng đọc secret từ file mount tại runtime khi image hỗ trợ.
-- Giới hạn quyền đọc file và không ghi secret vào log.
-- Luân chuyển secret nếu đã bị commit hoặc lộ.
+- Use a secret manager or platform-appropriate secrets mechanism.
+- In Compose, use protected secret files or externally managed secret sources.
+- Have the application read secrets from mounted runtime files when supported by the image.
+- Restrict file read permissions and never log secrets.
+- Rotate credentials if committed or exposed.
 
-Docker Compose secrets dạng file có thể được mount thành file trong container; cơ chế bảo vệ và khả năng tích hợp phụ thuộc cách triển khai. Không nên coi file secret trong repository là an toàn chỉ vì service khai báo secrets.
+File-based Docker Compose secrets are mounted as files inside the container; actual protection and integration depend on implementation. Do not treat a secret file stored inside a repository as safe merely because the service declares `secrets`.
 
-## 5. Rủi ro tài nguyên: thiếu giới hạn cgroups
+## 5. Resource Risks: Missing Cgroup Limits
 
-Cấu hình ví dụ không khai báo giới hạn CPU, memory hoặc PID. Cgroups vẫn có thể được runtime sử dụng để tổ chức tiến trình, nhưng nếu không đặt quota/limit phù hợp, workload có thể tiêu thụ nhiều tài nguyên host.
+The example configuration declares no CPU, memory, or PID limits. The runtime may still place processes in cgroups for organization, but without configured quotas/limits, the workload can consume excessive host resources.
 
 ### 5.1. CPU
 
-Process có thể sử dụng CPU liên tục, làm tăng latency của workload khác. Cấu hình giới hạn CPU cần phù hợp với số core và đặc điểm tải. Trong Compose, cpus có thể đặt giới hạn tương đối rõ ràng cho service.
+Processes can saturate CPU continuously, raising latency for neighboring workloads. CPU limits must align with core counts and load patterns. In Compose, `cpus` sets a clear relative quota for a service.
 
 ### 5.2. Memory
 
-Nếu không giới hạn memory, tiến trình có thể tăng cấp phát cho đến khi host thiếu RAM. Khi có memory limit, container có thể bị OOM kill khi vượt ngưỡng. Cần chọn mức phù hợp với working set, cache và đỉnh tải; limit quá thấp cũng gây restart hoặc lỗi xử lý request.
+Without memory limits, a process can allocate RAM until the host runs short. With a memory limit, a container exceeding the cap can be OOM-killed. Pick a limit matching working set, cache, and peak load; setting limits too low causes restarts or request failures.
 
-### 5.3. PID
+### 5.3. PIDs
 
-Không giới hạn số process có thể khiến ứng dụng hoặc dependency tạo quá nhiều process/thread. Điều này làm cạn PID trên host hoặc ảnh hưởng workload khác. pids_limit giới hạn số process/task trong cgroup theo khả năng của runtime/kernel.
+Unbounded process counts allow an application or dependency to spawn excessive processes/threads, exhausting host PIDs or starving other workloads. `pids_limit` caps processes/tasks within the cgroup per runtime/kernel capabilities.
 
-### 5.4. I/O và dung lượng đĩa
+### 5.4. I/O and Disk Capacity
 
-Giới hạn I/O phụ thuộc kernel, cgroup version, storage driver và thiết bị. Cần kiểm tra khả năng hỗ trợ thực tế. Cgroup không tự áp hạn mức dung lượng cho named volume hay bind mount; dung lượng filesystem cần được giám sát và quản lý bằng cơ chế storage riêng.
+I/O limits depend on kernel, cgroup version, storage driver, and underlying devices; verify actual support. Cgroups do not automatically enforce disk quotas on named volumes or bind mounts; filesystem capacity must be monitored and managed through separate storage controls.
 
-### 5.5. Rủi ro trong cấu hình đã cho
+### 5.5. Resource Risks in the Given Configuration
 
-| Tài nguyên | Cấu hình | Hậu quả có thể |
+| Resource | Setting | Potential Consequence |
 |---|---|---|
-| CPU | Không có quota rõ ràng | Một workload chiếm nhiều CPU |
-| Memory | Không có memory limit rõ ràng | Host thiếu RAM, OOM ảnh hưởng tiến trình khác |
-| PID | Không có pids limit | Cạn PID hoặc tạo quá nhiều process |
-| I/O | Không có policy được nêu | I/O contention với workload khác |
-| Disk | Bind mount ghi được, không có quota trong cấu hình | Dữ liệu/log tăng đến khi filesystem đầy |
+| CPU | No explicit quota | One workload monopolizes CPU |
+| Memory | No explicit memory limit | Host runs out of RAM; OOM affects other processes |
+| PID | No `pids_limit` | PID exhaustion or runaway process creation |
+| I/O | No policy stated | I/O contention with neighboring workloads |
+| Disk | Writable bind mount with no configured quota | Data/logs grow until filesystem fills |
 
-## 6. Tổng hợp ranh giới nào còn và ranh giới nào đã bị nới lỏng
+## 6. Summary of Intact vs. Relaxed Boundaries
 
-| Cơ chế | Trạng thái trong cấu hình | Nhận định |
+| Mechanism | Status in Configuration | Assessment |
 |---|---|---|
-| PID namespace | Chia sẻ host qua pid: host | Mất góc nhìn process riêng |
-| Network namespace | Chia sẻ host qua network_mode: host | Mất network stack riêng |
-| Mount namespace | Vẫn có namespace riêng, nhưng bind mount / đưa host root vào | Ranh giới filesystem bị suy giảm nghiêm trọng |
-| User namespace | Không khai báo remapping; daemon rootful giả định | UID 0 có thể tương ứng root host |
-| IPC namespace | Không khai báo ipc: host | Thường vẫn riêng theo mặc định |
-| UTS namespace | Không khai báo uts: host | Thường vẫn riêng theo mặc định |
-| Cgroup namespace | Phụ thuộc cấu hình/runtime | Không thể kết luận chỉ từ Compose snippet |
-| Cgroup limits | Không khai báo CPU/memory/PID limit | Thiếu hạn mức tài nguyên rõ ràng |
-| Capabilities | privileged và cap_add rộng | Quyền tiến trình được mở rộng mạnh |
-| Seccomp | unconfined | Mất lọc system call mặc định |
-| AppArmor | unconfined | Mất profile AppArmor cho container nếu host hỗ trợ |
-| Docker daemon API | Docker socket được mount | Container có đường điều khiển daemon |
-| Host filesystem | / được mount read-write | Tiến trình có thể truy cập cây filesystem host |
-| Secret | Password trong environment | Tăng nguy cơ lộ qua config/inspect/log |
+| PID namespace | Shared with host via `pid: host` | Loss of isolated process view |
+| Network namespace | Shared with host via `network_mode: host` | Loss of isolated network stack |
+| Mount namespace | Separate namespace remains, but `/` bind mount injects host root | Filesystem boundary severely weakened |
+| User namespace | No remapping declared; rootful daemon assumed | UID 0 likely maps to host `root` |
+| IPC namespace | `ipc: host` not declared | Typically remains separate by default |
+| UTS namespace | `uts: host` not declared | Typically remains separate by default |
+| Cgroup namespace | Depends on config/runtime | Cannot be concluded solely from Compose snippet |
+| Cgroup limits | No CPU/memory/PID limits declared | Lacks explicit resource caps |
+| Capabilities | `privileged` and broad `cap_add` | Process privileges heavily expanded |
+| Seccomp | `unconfined` | Default system-call filtering disabled |
+| AppArmor | `unconfined` | AppArmor profile disabled if host supports it |
+| Docker daemon API | Docker socket mounted | Container has path to control daemon |
+| Host filesystem | `/` mounted read-write | Processes can access host filesystem tree |
+| Secrets | Password in `environment` | Elevated exposure via config/`inspect`/logs |
 
-Không được kết luận IPC, UTS hoặc cgroup namespace đã chia sẻ host nếu cấu hình không thể hiện điều đó. Người đánh giá phải phân biệt rõ dữ kiện được cung cấp với giả định cần kiểm tra.
+Do not conclude that IPC, UTS, or cgroup namespaces are shared with the host if the configuration does not state it. Assessors must distinguish stated facts from assumptions needing verification.
 
-## 7. Phân tích đường tác động và kịch bản sự cố
+## 7. Analyzing Impact Paths and Incident Scenarios
 
-### 7.1. Ứng dụng API bị khai thác
+### 7.1. API Application Exploited
 
-Giả sử một endpoint có lỗ hổng thực thi lệnh. Kẻ tấn công có thể chạy lệnh dưới quyền tiến trình trong container. Khi cấu hình có privileged, Docker socket, host root bind mount và UID 0, tiến trình có nhiều đường tiếp cận tài nguyên host hơn.
+Suppose an endpoint suffers from a command-execution vulnerability. An attacker can run commands under the container's process privileges. When configured with `privileged`, the Docker socket, a host root bind mount, and UID 0, the process gains multiple paths toward host resources.
 
 ~~~mermaid
 flowchart TD
-    A["Lỗ hổng trong API"] --> B["Thực thi lệnh trong container"]
-    B --> C["Đọc Docker socket hoặc host mount"]
-    C --> D["Yêu cầu Docker daemon tạo workload khác / sửa host file"]
-    D --> E["Ảnh hưởng workload và host"]
+    A["Vulnerability in API"] --> B["Command execution in container"]
+    B --> C["Access Docker socket or host mount"]
+    C --> D["Instruct Docker daemon to launch workload / edit host files"]
+    D --> E["Impact host and other workloads"]
 ~~~
 
-Đây là mô hình rủi ro, không phải khẳng định mọi khai thác đều thành công. Khả năng thực tế phụ thuộc daemon rootful/rootless, quyền socket, user namespace, LSM, filesystem và các kiểm soát host.
+This is a risk model, not a claim that every exploit succeeds automatically. Actual feasibility depends on rootful/rootless daemon mode, socket permissions, user namespaces, LSMs, filesystems, and host controls.
 
-### 7.2. Secret bị lộ
+### 7.2. Exposed Secrets
 
-Nếu process có thể đọc environment, log debug hoặc endpoint diagnostics, password database có thể bị lộ. Nếu cùng container còn có Docker socket và host mount, phạm vi tác động có thể rộng hơn một credential database đơn lẻ.
+If a process can read environment variables, debug logs, or diagnostics endpoints, the database password can leak. Combined with the Docker socket and host mounts in the same container, the blast radius can extend well beyond a single database credential.
 
-Biện pháp:
+Mitigations:
 
-- Không hard-code secret.
-- Hạn chế quyền inspect và truy cập container.
-- Dùng secret file/manager.
-- Không ghi environment hoặc secret vào log.
-- Luân chuyển credential nếu nghi ngờ lộ.
+- Never hardcode secrets.
+- Restrict `inspect` and container access permissions.
+- Use secret files/managers.
+- Never log environment variables or secrets.
+- Rotate credentials if exposure is suspected.
 
-### 7.3. Process host bị quan sát hoặc tác động
+### 7.3. Host Processes Observed or Targeted
 
-pid: host làm process host xuất hiện trong góc nhìn container. CAP_SYS_PTRACE làm tăng quyền debug/ptrace, nhưng vẫn còn các kiểm soát khác. Kết hợp với quyền cao và LSM bị tắt, khả năng tác động process nhạy cảm tăng lên.
+`pid: host` exposes host processes to container view. `CAP_SYS_PTRACE` expands debugging/ptrace capability, subject to remaining controls. Combined with elevated privileges and disabled LSMs, the risk to sensitive processes grows.
 
-Biện pháp: dùng PID namespace riêng, không cấp SYS_PTRACE, dùng công cụ quan sát host qua metrics/log/API được kiểm soát.
+Mitigations: keep a separate PID namespace, omit `SYS_PTRACE`, and use controlled host monitoring metrics/logs/APIs.
 
-### 7.4. Network host bị lộ
+### 7.4. Host Network Exposed
 
-Host network làm ứng dụng chia sẻ network namespace. Một service chỉ bind trên loopback host có thể trở thành đích truy cập từ process container. Ứng dụng cũng có thể bind port host và gây xung đột.
+Host networking shares the host's network namespace. Services bound only to host loopback become reachable from container processes. The application can also bind host ports and cause conflicts.
 
-Biện pháp: bridge network, publish đúng port, firewall, network segmentation và chỉ cấp quyền quản trị mạng khi thực sự cần.
+Mitigations: use bridge networks, publish only exact ports, enforce firewalls and network segmentation, and grant network admin privileges only when truly needed.
 
-### 7.5. Host hoặc workload khác bị ảnh hưởng do cạn tài nguyên
+### 7.5. Host or Neighboring Workloads Impacted by Resource Exhaustion
 
-Một request bất thường hoặc vòng lặp lỗi có thể tạo process, cấp phát RAM hoặc dùng CPU liên tục. Thiếu giới hạn cgroups làm tăng nguy cơ ảnh hưởng toàn host.
+An anomalous request or buggy loop can spawn processes, allocate RAM, or consume CPU continuously. Missing cgroup limits raise the risk of host-wide disruption.
 
-Biện pháp: CPU/memory/PID limits, request timeout, queue bound, concurrency limit, monitoring và autoscaling theo nền tảng.
+Mitigations: enforce CPU/memory/PID limits, request timeouts, queue bounds, concurrency caps, monitoring, and platform autoscaling.
 
-## 8. Cấu hình giảm thiểu cho ứng dụng API
+## 8. Mitigated Configuration for the API Application
 
-Ví dụ dưới đây thể hiện cấu hình chặt chẽ hơn cho một API thông thường. Cần điều chỉnh UID, đường dẫn dữ liệu, secret source và giới hạn tài nguyên theo ứng dụng thật.
+The example below illustrates a tighter configuration for a typical API. Adjust UIDs, data paths, secret sources, and resource limits to match your actual application.
 
 ~~~yaml
 services:
@@ -442,43 +442,43 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Các điểm chính:
+Key highlights:
 
-- Không dùng privileged.
-- Không chia sẻ PID hoặc network namespace của host.
-- Không cấp thêm capabilities nếu chưa có nhu cầu.
-- Giữ seccomp và LSM profile mặc định của host/runtime.
-- Chạy non-root.
-- Root filesystem read-only; /tmp là tmpfs riêng.
-- Chỉ mount named volume cho dữ liệu ứng dụng.
-- Không mount Docker socket hoặc host root.
-- Publish port trên loopback trong ví dụ; thay bằng interface phù hợp nếu cần nhận traffic từ bên ngoài.
-- Giới hạn memory, CPU và PID.
-- Đưa password qua secret file và yêu cầu ứng dụng đọc DB_PASSWORD_FILE.
+- No `privileged`.
+- No host PID or host network namespace sharing.
+- No extra capabilities granted without justification.
+- Retains default seccomp and host/runtime LSM profiles.
+- Runs non-root.
+- Read-only root filesystem; `/tmp` is a dedicated `tmpfs`.
+- Mounts only a named volume for application data.
+- No Docker socket or host root mounts.
+- Port published on loopback in the example; adjust to an appropriate interface if external traffic is required.
+- Enforces memory, CPU, and PID limits.
+- Supplies password via secret file and expects the app to read `DB_PASSWORD_FILE`.
 
-read_only: true không làm mọi mount trở thành read-only. Named volume orders-data vẫn ghi được; tmpfs /tmp cũng cho phép ghi theo cấu hình. Nếu ứng dụng cần ghi thêm thư mục cache hoặc runtime, khai báo tmpfs hoặc volume riêng cho đúng đường dẫn.
+`read_only: true` does not make every mount read-only. The `orders-data` named volume remains writable, and `/tmp` `tmpfs` accepts writes as configured. If the app needs additional writable cache or runtime directories, declare dedicated `tmpfs` or volumes for those exact paths.
 
-Docker Compose secrets dạng file thường được mount thành file read-only trong container theo cơ chế của Compose. Bảo vệ file nguồn trên host và không commit secret thật vào repository.
+File-based Docker Compose secrets are typically mounted as read-only files inside the container by Compose. Protect source files on the host and never commit real secrets to repositories.
 
-## 9. Kiểm chứng cấu hình thực tế
+## 9. Verifying Actual Runtime Configuration
 
-File Compose chỉ là đầu vào. Runtime có thể áp dụng default, override hoặc cấu hình khác. Sau khi triển khai lab an toàn, kiểm tra container thực tế.
+A Compose file is merely an input. The runtime may apply defaults, overrides, or other configurations. After deploying a safe lab stack, inspect the actual container.
 
-### 9.1. Xem cấu hình đã được Compose phân giải
+### 9.1. Inspecting Rendered Compose Configuration
 
 ~~~bash
 docker compose config
 ~~~
 
-Kiểm tra các trường privileged, pid, network_mode, cap_add, security_opt, user, volumes, secrets và giới hạn tài nguyên. Không đưa secret thật vào output được chia sẻ hoặc log CI.
+Check `privileged`, `pid`, `network_mode`, `cap_add`, `security_opt`, `user`, `volumes`, `secrets`, and resource limits. Never place real secrets in shared output or CI logs.
 
-### 9.2. Xem cấu hình container
+### 9.2. Inspecting Container Configuration
 
 ~~~bash
 docker inspect orders-api
 ~~~
 
-Có thể trích xuất một số trường:
+Extract specific fields:
 
 ~~~bash
 docker inspect orders-api --format '{{.HostConfig.Privileged}}'
@@ -493,156 +493,156 @@ docker inspect orders-api --format '{{.HostConfig.NanoCpus}}'
 docker inspect orders-api --format '{{.HostConfig.PidsLimit}}'
 ~~~
 
-Tên trường hoặc cách thể hiện có thể khác theo phiên bản Docker. Kiểm tra cấu hình thực tế trên daemon đang chạy.
+Field names or formatting may vary across Docker versions. Verify actual settings on the running daemon.
 
-### 9.3. Kiểm tra process và namespace
+### 9.3. Inspecting Processes and Namespaces
 
-Trên Linux host, có thể kiểm tra PID host của container và namespace link:
+On a Linux host, check the container's host PID and namespace links:
 
 ~~~bash
 docker inspect --format '{{.State.Pid}}' orders-api
 lsns
 ~~~
 
-Lấy PID host từ inspect, sau đó so sánh /proc/<pid>/ns/* của process container với process host phù hợp. Nếu cùng namespace inode, chúng đang tham chiếu cùng namespace. Cần quyền host phù hợp để đọc thông tin này.
+Take the host PID from `inspect`, then compare `/proc/<pid>/ns/*` of the container process with appropriate host processes. Matching namespace inodes indicate shared namespaces. Host permissions are required to read this data.
 
-### 9.4. Kiểm tra cgroups
+### 9.4. Checking Cgroups
 
-Trên Linux, kiểm tra cgroup của process:
+On Linux, inspect the process's cgroup:
 
 ~~~bash
 cat /proc/<pid>/cgroup
 ~~~
 
-Cgroup v2 thường hiển thị hierarchy thống nhất. Đọc các file controller phù hợp trong cgroup filesystem để xem memory.max, cpu.max, pids.max hoặc các giá trị runtime đã áp dụng. Đường dẫn cụ thể phụ thuộc systemd, cgroup driver và cấu hình host.
+Cgroup v2 usually displays a unified hierarchy. Read matching controller files in the cgroup filesystem to inspect `memory.max`, `cpu.max`, `pids.max`, or applied runtime values. Exact paths depend on systemd, the cgroup driver, and host configuration.
 
-### 9.5. Quan sát sử dụng tài nguyên
+### 9.5. Observing Resource Usage
 
 ~~~bash
 docker stats orders-api
 ~~~
 
-docker stats cho biết mức sử dụng hiện tại, không thay thế cấu hình hạn mức. Đối chiếu số liệu quan sát với memory limit, CPU quota và pids limit đã cấu hình.
+`docker stats` reports current usage; it does not replace configured limits. Compare observed metrics against configured memory limits, CPU quotas, and PID limits.
 
-## 10. Bài đánh giá
+## 10. Assessment Questions
 
-Đọc lại cấu hình ở mục 3 và trả lời các câu hỏi sau. Mỗi câu cần nêu bằng chứng từ một trường cấu hình, cơ chế Linux liên quan, hậu quả có thể và biện pháp giảm thiểu.
+Re-read the configuration in Section 3 and answer the following questions. Each answer must cite evidence from a configuration field, the related Linux mechanism, potential consequences, and mitigations.
 
-### Câu 1 — Ranh giới kernel
+### Question 1 — Kernel Boundary
 
-Container trong cấu hình có kernel riêng không? Nếu không, điều đó tạo ra hệ quả gì khi ứng dụng bị khai thác?
+Does the container in the configuration have its own kernel? If not, what consequences arise if the application is exploited?
 
-### Câu 2 — PID và network
+### Question 2 — PID and Network
 
-pid: host và network_mode: host thay đổi những góc nhìn nào? Nêu ít nhất hai rủi ro vận hành hoặc bảo mật cho mỗi tùy chọn.
+What views do `pid: host` and `network_mode: host` alter? State at least two operational or security risks for each option.
 
-### Câu 3 — Quyền tiến trình
+### Question 3 — Process Privileges
 
-Phân tích tổ hợp user: "0:0", privileged: true và ba capability được thêm. Vì sao không thể đánh giá từng tùy chọn hoàn toàn độc lập?
+Analyze the combination of `user: "0:0"`, `privileged: true`, and the three added capabilities. Why can these options not be evaluated in complete isolation?
 
-### Câu 4 — Mount host
+### Question 4 — Host Mount
 
-Bind mount /:/host:rw làm thay đổi ranh giới filesystem ra sao? Nêu hai loại dữ liệu hoặc tài nguyên host có thể bị ảnh hưởng.
+How does bind-mounting `/:/host:rw` alter filesystem boundaries? Name two types of host data or resources that could be impacted.
 
-### Câu 5 — Docker socket
+### Question 5 — Docker Socket
 
-Vì sao mount /var/run/docker.sock vào API có thể tạo đường điều khiển host? Trình bày một kịch bản tác động có thể xảy ra khi API bị khai thác.
+Why can mounting `/var/run/docker.sock` into the API create a path to control the host? Walk through a plausible impact scenario if the API is exploited.
 
-### Câu 6 — Secret
+### Question 6 — Secrets
 
-Secret trong environment có thể lộ qua những bề mặt nào? Đề xuất cách truyền và luân chuyển credential.
+Across which surfaces can secrets in `environment` leak? Propose a secure way to inject and rotate credentials.
 
-### Câu 7 — Cgroups
+### Question 7 — Cgroups
 
-Cấu hình thiếu những giới hạn tài nguyên nào? Nêu tác động của CPU, memory và PID exhaustion đến workload khác.
+Which resource limits are missing from the configuration? Explain the impact of CPU, memory, and PID exhaustion on neighboring workloads.
 
-### Câu 8 — Phần bảo vệ còn lại
+### Question 8 — Remaining Protections
 
-Những namespace nào vẫn có thể riêng theo cấu hình đã cho? Vì sao phải nói rõ điều chưa thể kết luận thay vì gán mọi namespace thành host-shared?
+Which namespaces may still remain separate under the given configuration? Why is it important to state what cannot be concluded instead of labeling every namespace host-shared?
 
-### Câu 9 — Ưu tiên xử lý
+### Question 9 — Remediation Priorities
 
-Chọn năm thay đổi cần thực hiện đầu tiên trước khi triển khai ứng dụng API này. Giải thích thứ tự dựa trên mức độ tác động và khả năng giảm rủi ro.
+Pick the top five changes to make first before deploying this API application. Justify your ordering based on impact and risk reduction.
 
-### Câu 10 — Kiểm chứng
+### Question 10 — Verification
 
-Nêu ít nhất năm lệnh hoặc nguồn bằng chứng dùng để xác nhận cấu hình thực tế sau khi triển khai.
+List at least five commands or evidence sources used to verify the actual runtime configuration after deployment.
 
-## 11. Rubric chấm điểm
+## 11. Grading Rubric
 
-Tổng điểm đề xuất: 100.
+Suggested total points: 100.
 
-| Tiêu chí | Điểm | Yêu cầu đạt |
+| Criterion | Points | Passing Requirement |
 |---|---:|---|
-| Hiểu container và kernel | 10 | Giải thích đúng container chia sẻ kernel host |
-| Namespaces | 20 | Phân tích PID, network, mount và không suy diễn namespace không được khai báo |
-| Capabilities và privileged | 15 | Nêu tác động của privileged, UID 0 và capability bổ sung |
-| Host mount và Docker socket | 20 | Nhận diện đúng hai đường truy cập host có mức độ nghiêm trọng cao |
-| Secrets và dữ liệu | 10 | Nêu bề mặt lộ secret và cách bảo vệ |
-| Cgroups và tài nguyên | 10 | Nhận diện thiếu CPU, memory, PID limits |
-| Biện pháp giảm thiểu | 10 | Đề xuất cấu hình phù hợp với API thông thường |
-| Bằng chứng kiểm chứng | 5 | Nêu lệnh và trường inspect phù hợp |
+| Understanding containers and kernels | 10 | Accurately explains that containers share the host kernel |
+| Namespaces | 20 | Analyzes PID, network, mount, without inferring undeclared namespaces |
+| Capabilities and `privileged` | 15 | Explains impact of `privileged`, UID 0, and added capabilities |
+| Host mounts and Docker socket | 20 | Identifies both high-severity host access paths |
+| Secrets and data | 10 | Identifies secret exposure surfaces and protection controls |
+| Cgroups and resources | 10 | Identifies missing CPU, memory, and PID limits |
+| Mitigations | 10 | Proposes a configuration suited for a standard API |
+| Verification evidence | 5 | Lists appropriate commands and `inspect` fields |
 
-Mức đánh giá:
+Performance tiers:
 
-- **90–100:** Phân tích đúng cơ chế, chỉ ra quan hệ giữa các quyền, có ưu tiên xử lý và bằng chứng kiểm chứng rõ.
-- **75–89:** Nhận diện được phần lớn rủi ro và đưa ra biện pháp phù hợp, còn thiếu một số chi tiết về tương tác giữa cơ chế.
-- **60–74:** Hiểu các tùy chọn chính nhưng còn nhầm namespace với cgroups hoặc chưa giải thích được đường tác động.
-- **Dưới 60:** Chỉ liệt kê tùy chọn mà chưa giải thích hậu quả, hoặc đề xuất biện pháp không xử lý nguyên nhân.
+- **90–100:** Accurately analyzes mechanisms, highlights interactions between privileges, prioritizes fixes clearly, and specifies verification evidence.
+- **75–89:** Identifies most risks and proposes sensible mitigations; misses a few details on mechanism interactions.
+- **60–74:** Understands primary flags but confuses namespaces with cgroups or leaves impact paths unclear.
+- **Below 60:** Merely lists flags without explaining consequences, or proposes mitigations that miss root causes.
 
-## 12. Đáp án tham khảo và giải thích
+## 12. Reference Answers and Explanations
 
-### Câu 1 — Ranh giới kernel
+### Question 1 — Kernel Boundary
 
-Container không có kernel riêng. Nó dùng kernel Linux host; namespaces và cgroups tạo góc nhìn, giới hạn và accounting cho tiến trình. Nếu ứng dụng bị khai thác, tiến trình vẫn có thể gọi system call của kernel trong phạm vi được cho phép. Cấu hình privileged, seccomp unconfined, AppArmor unconfined, host mount và Docker socket làm tăng tác động tiềm tàng của lỗi.
+The container has no separate kernel. It uses the host's Linux kernel; namespaces and cgroups provide isolated views, limits, and accounting for processes. If exploited, the process can still invoke kernel system calls within allowed boundaries. `privileged`, `seccomp:unconfined`, `apparmor:unconfined`, host mounts, and the Docker socket heighten the potential impact of vulnerabilities.
 
-### Câu 2 — PID và network
+### Question 2 — PID and Network
 
-pid: host chia sẻ PID namespace, khiến tiến trình container nhìn thấy process host. Rủi ro gồm lộ metadata process và tăng khả năng nhắm mục tiêu hoặc ptrace process khi quyền khác cho phép.
+`pid: host` shares the PID namespace, allowing container processes to see host processes. Risks include leaking process metadata and enabling targeting or `ptrace` of processes when other permissions permit.
 
-network_mode: host chia sẻ network namespace, khiến container dùng network stack của host. Rủi ro gồm bind port trực tiếp trên host, truy cập dịch vụ loopback host và mất lớp phân tách network namespace. Với host network, port mapping không hoạt động theo cách bridge network.
+`network_mode: host` shares the network namespace, putting the container on the host's network stack. Risks include binding host ports directly, reaching host loopback-only services, and losing network namespace segmentation. Under host networking, bridge-style port mapping does not apply.
 
-### Câu 3 — Quyền tiến trình
+### Question 3 — Process Privileges
 
-user: "0:0" chạy process với UID/GID 0 trong container. Trên daemon rootful không remap user, UID 0 thường map trực tiếp với root host. privileged: true cấp quyền rộng và nới lỏng nhiều hạn chế. SYS_ADMIN, NET_ADMIN, SYS_PTRACE mở rộng thêm khả năng quản trị, network và ptrace.
+`user: "0:0"` runs processes with UID/GID 0 inside the container. On a rootful daemon without user remapping, UID 0 usually maps directly to host `root`. `privileged: true` grants broad privileges and relaxes many restrictions. `SYS_ADMIN`, `NET_ADMIN`, and `SYS_PTRACE` further extend administrative, networking, and ptrace powers.
 
-Các tùy chọn tương tác với nhau. Ví dụ, NET_ADMIN có tác động lớn hơn khi container dùng host network; SYS_PTRACE đáng lo hơn khi dùng host PID namespace; UID 0 và privileged làm tăng hậu quả khi có bind mount host root hoặc Docker socket.
+These options interact. For example, `NET_ADMIN` carries far greater impact when paired with host networking; `SYS_PTRACE` is far riskier alongside the host PID namespace; and UID 0 with `privileged` amplifies the damage of a writable host root mount or Docker socket.
 
-### Câu 4 — Mount host
+### Question 4 — Host Mount
 
-/:/host:rw đưa cây filesystem root của host vào container ở chế độ ghi. Tiến trình có thể đọc/sửa file theo quyền thực tế, đặc biệt nguy hiểm khi kết hợp rootful privileged. Tài nguyên có thể bị ảnh hưởng gồm file cấu hình hệ điều hành, dữ liệu workload khác, credential, thư mục hệ thống hoặc file runtime. Mount namespace vẫn tồn tại nhưng không ngăn truy cập vào cây filesystem đã bind mount.
+`/:/host:rw` projects the host's root filesystem tree into the container with write access. Processes can read and modify files subject to effective permissions, which is especially hazardous alongside rootful `privileged` mode. Impacted resources include OS configs, other workloads' data, credentials, system directories, and runtime files. The mount namespace still exists yet does not block access to the bind-mounted tree.
 
-### Câu 5 — Docker socket
+### Question 5 — Docker Socket
 
-Docker socket là giao diện điều khiển Docker daemon. Với daemon rootful, quyền gọi API thường cho phép thao tác ở mức kiểm soát rất cao. Nếu API bị khai thác, kẻ tấn công có thể gọi Docker API tạo container khác, yêu cầu bind mount host root hoặc chạy workload với quyền cao, rồi tác động host. Không mount socket vào API nghiệp vụ.
+The Docker socket is the control interface for the Docker daemon. With a rootful daemon, API access typically grants sweeping host control. If the API is exploited, an attacker can invoke the Docker API to launch another container mounting the host root or running privileged workloads, affecting the host. Never mount the socket into business APIs.
 
-### Câu 6 — Secret
+### Question 6 — Secrets
 
-Environment có thể bị đọc qua inspect, quyền truy cập Docker daemon, process environment hoặc log/debug do ứng dụng tạo. Đưa secret vào secret manager hoặc secret file được bảo vệ; giới hạn quyền đọc, không in secret, không commit file thật và luân chuyển credential khi có dấu hiệu lộ.
+Environment variables can leak via `inspect`, Docker daemon access, process environment dumps, or application debug logs. Move secrets to a secret manager or protected secret file; restrict read permissions, avoid logging secrets, never commit real files, and rotate credentials upon suspected exposure.
 
-### Câu 7 — Cgroups
+### Question 7 — Cgroups
 
-Cấu hình không nêu CPU quota, memory limit hoặc pids limit. CPU exhaustion làm tăng latency; memory exhaustion có thể kích hoạt OOM và ảnh hưởng host; PID exhaustion làm tiến trình khác không tạo được process/thread. Cần đặt cpus, mem_limit, pids_limit phù hợp và theo dõi bằng docker stats.
+The configuration omits CPU quotas, memory limits, and `pids_limit`. CPU exhaustion drives up latency; memory exhaustion can trigger OOM and impact the host; PID exhaustion prevents other processes from spawning processes or threads. Set appropriate `cpus`, `mem_limit`, and `pids_limit` and monitor with `docker stats`.
 
-### Câu 8 — Phần bảo vệ còn lại
+### Question 8 — Remaining Protections
 
-Mount namespace có thể vẫn riêng nhưng bị suy giảm vì bind mount host root. IPC và UTS không được khai báo chia sẻ host nên thường vẫn riêng theo mặc định. Cgroup namespace phụ thuộc runtime/kernel/config; không đủ dữ kiện để kết luận chỉ từ snippet. Phải phân biệt tùy chọn hiện diện với default của nền tảng và kiểm chứng trên host.
+The mount namespace may remain separate yet is compromised by the host root bind mount. IPC and UTS are not declared host-shared, so they typically stay separate by default. Cgroup namespace behavior depends on runtime/kernel/config; the snippet alone lacks sufficient data to conclude. Distinguish declared options from platform defaults and verify directly on the host.
 
-### Câu 9 — Ưu tiên xử lý
+### Question 9 — Remediation Priorities
 
-Một thứ tự hợp lý:
+A sensible priority order:
 
-1. Bỏ mount Docker socket và host root /, vì chúng tạo đường truy cập/điều khiển host rất lớn.
-2. Bỏ privileged, pid: host, network_mode: host và các capability rộng không cần thiết.
-3. Chuyển process sang non-root và áp dụng cap_drop: ALL, chỉ bổ sung quyền có căn cứ.
-4. Khôi phục seccomp/LSM profile, thêm no-new-privileges và read-only root filesystem.
-5. Đưa secret ra khỏi environment, giới hạn mount dữ liệu và đặt CPU/memory/PID limits.
+1. Remove the Docker socket and host root `/` mounts because they open massive host access/control paths.
+2. Remove `privileged`, `pid: host`, `network_mode: host`, and unnecessary broad capabilities.
+3. Switch the process to non-root and apply `cap_drop: ALL`, adding back only justified privileges.
+4. Restore seccomp/LSM profiles, add `no-new-privileges`, and enable a read-only root filesystem.
+5. Remove secrets from `environment`, scope data mounts properly, and set CPU/memory/PID limits.
 
-Thứ tự có thể điều chỉnh theo môi trường và threat model. Điều quan trọng là loại bỏ trước những đường tác động trực tiếp tới host, rồi thu hẹp quyền và bổ sung kiểm soát dữ liệu/tài nguyên.
+Order can vary by environment and threat model. What matters is eliminating direct host-control paths first, then narrowing privileges and tightening data/resource controls.
 
-### Câu 10 — Kiểm chứng
+### Question 10 — Verification
 
-Có thể dùng:
+Useful commands include:
 
 ~~~bash
 docker compose config
@@ -658,77 +658,77 @@ docker inspect orders-api --format '{{.HostConfig.PidsLimit}}'
 docker stats orders-api
 ~~~
 
-Trên Linux host có thể bổ sung kiểm tra /proc/<pid>/ns/*, lsns và /proc/<pid>/cgroup. Không đưa output chứa secret hoặc thông tin host nhạy cảm vào báo cáo công khai.
+On a Linux host, supplement with `/proc/<pid>/ns/*`, `lsns`, and `/proc/<pid>/cgroup`. Never place outputs containing secrets or sensitive host details into public reports.
 
-## 13. Những kết luận sai cần tránh
+## 13. Common Misconceptions to Avoid
 
-### 13.1. Container luôn an toàn vì có namespace
+### 13.1. Containers Are Always Safe Because They Have Namespaces
 
-Namespace chỉ cô lập một số góc nhìn. Quyền, mount, kernel, capability, LSM, seccomp và cgroups đều ảnh hưởng đến ranh giới thực tế.
+Namespaces isolate only specific views. Permissions, mounts, the kernel, capabilities, LSMs, seccomp, and cgroups all shape the real boundary.
 
-### 13.2. Root trong container luôn là root host
+### 13.2. Root Inside a Container Is Always Host Root
 
-Không phải lúc nào cũng đúng. User namespace remapping và rootless mode có thể ánh xạ UID/GID khác. Tuy nhiên, trên daemon rootful không remap, UID 0 thường tương ứng root host; cấu hình privileged và host mount càng làm rủi ro tăng.
+Not always. User namespace remapping and rootless mode can map UID/GIDs differently. On a rootful daemon without remapping, however, UID 0 generally aligns with host `root`; `privileged` mode and host mounts escalate risk further.
 
-### 13.3. Có cgroups nghĩa là tài nguyên đã được giới hạn
+### 13.3. Having Cgroups Means Resources Are Already Limited
 
-Cgroups có thể được runtime dùng để tổ chức process và đo lường. Nếu không đặt limit, không thể mặc định CPU, memory hoặc PID đã bị giới hạn ở mức phù hợp.
+Runtimes can use cgroups merely to organize and meter processes. Unless explicit limits are configured, never assume CPU, memory, or PIDs are appropriately capped.
 
-### 13.4. Mount namespace riêng nghĩa là không thể truy cập host filesystem
+### 13.4. A Separate Mount Namespace Means Host Filesystem Access Is Impossible
 
-Một bind mount có thể đưa thư mục host vào container. Ranh giới mount namespace vẫn tồn tại nhưng container nhìn thấy mount được cấp. Quyền truy cập phụ thuộc permission, user mapping, mount flags và lớp bảo vệ khác.
+A bind mount can inject a host directory into the container. The mount namespace boundary remains, yet the container sees the granted mount. Access depends on permissions, user mapping, mount flags, and other protection layers.
 
-### 13.5. Docker socket chỉ là một file socket bình thường
+### 13.5. The Docker Socket Is Just an Ordinary Socket File
 
-Socket là giao diện điều khiển daemon. Quyền truy cập socket có thể tương đương quyền quản trị rất cao trên host rootful. Không cấp socket cho workload không đáng tin cậy.
+The socket is the daemon control plane. Socket access can equate to very high administrative control on a rootful host. Never expose the socket to untrusted workloads.
 
-### 13.6. Read-only root filesystem bảo vệ mọi dữ liệu
+### 13.6. A Read-Only Root Filesystem Protects All Data
 
-read_only chỉ làm root filesystem của container read-only. Volume, bind mount hoặc tmpfs có thể vẫn ghi được theo cấu hình. Cần kiểm tra từng mount và quyền của nó.
+`read_only` makes only the container's root filesystem read-only. Volumes, bind mounts, and `tmpfs` can remain writable depending on configuration. Audit each mount and its permissions individually.
 
-## 14. Quy trình đánh giá cấu hình container
+## 14. Container Configuration Assessment Workflow
 
-Khi nhận một file Compose hoặc lệnh docker run, có thể dùng quy trình sau:
+When reviewing a Compose file or `docker run` command, follow this process:
 
-1. **Xác định môi trường:** Linux host hay Docker Desktop, daemon rootful hay rootless, user namespace remapping có bật không.
-2. **Đọc quyền đặc biệt:** privileged, cap_add, devices, security_opt và user.
-3. **Đọc namespace mode:** pid, network, ipc, uts, user và cgroup namespace nếu có.
-4. **Đọc mount:** source, destination, read/write, propagation và loại volume.
-5. **Đọc quyền điều khiển runtime:** Docker socket, containerd socket hoặc API quản trị.
-6. **Đọc secrets:** environment, file, secret manager và quyền đọc.
-7. **Đọc resource policy:** CPU, memory, PID, I/O và disk quota.
-8. **Đọc network exposure:** published port, host mode, network segmentation và firewall.
-9. **Đối chiếu nhu cầu ứng dụng:** mỗi quyền đặc biệt phải gắn với một yêu cầu cụ thể.
-10. **Ưu tiên khắc phục:** loại bỏ quyền host rộng, giảm privilege, giới hạn dữ liệu và tài nguyên.
-11. **Kiểm chứng runtime:** dùng Compose config, inspect, stats và thông tin namespace/cgroup trên host.
-12. **Ghi nhận ngoại lệ:** nêu lý do, chủ sở hữu, phạm vi, thời hạn và biện pháp giám sát cho mọi quyền cần giữ.
+1. **Identify the environment:** Linux host or Docker Desktop, rootful or rootless daemon, whether user namespace remapping is enabled.
+2. **Inspect special privileges:** `privileged`, `cap_add`, `devices`, `security_opt`, and `user`.
+3. **Inspect namespace modes:** `pid`, `network`, `ipc`, `uts`, `user`, and cgroup namespaces if set.
+4. **Inspect mounts:** sources, destinations, read/write modes, propagation, and volume types.
+5. **Inspect runtime control paths:** Docker socket, containerd socket, or management APIs.
+6. **Inspect secrets:** environment variables, files, secret managers, and read permissions.
+7. **Inspect resource policies:** CPU, memory, PID, I/O, and disk quotas.
+8. **Inspect network exposure:** published ports, host mode, network segmentation, and firewalls.
+9. **Map against application needs:** every special privilege must tie back to a concrete requirement.
+10. **Prioritize remediations:** strip broad host permissions, reduce privileges, and constrain data and resources.
+11. **Verify at runtime:** use `compose config`, `inspect`, `stats`, and host namespace/cgroup checks.
+12. **Document exceptions:** state rationale, owner, scope, expiration, and monitoring controls for any retained privilege.
 
-## 15. Checklist đánh giá ranh giới cô lập
+## 15. Isolation Boundary Review Checklist
 
-Trước khi chấp nhận cấu hình container, xác nhận:
+Before approving a container configuration, confirm:
 
-- Container dùng kernel host và threat model đã tính đến rủi ro kernel chung.
-- Không bật privileged nếu workload không có nhu cầu đặc biệt đã được phê duyệt.
-- PID, network, IPC và UTS namespace không chia sẻ host ngoài chủ đích.
-- Không mount / hoặc thư mục nhạy cảm của host.
-- Không mount Docker socket vào ứng dụng nghiệp vụ.
-- Tiến trình chạy non-root khi có thể.
-- cap_drop: ALL được áp dụng và chỉ bổ sung capability cần thiết.
-- Seccomp và AppArmor/SELinux không bị tắt tùy tiện.
-- no-new-privileges được bật khi phù hợp.
-- Root filesystem read-only và chỉ mở các vùng ghi cần thiết.
-- Secret không hard-code trong Compose hoặc image.
-- Volume và bind mount có source, destination, owner và retention rõ.
-- CPU, memory và PID limits phù hợp với tải.
-- Port chỉ publish trên interface cần thiết.
-- Có logging, monitoring và quy trình cập nhật image.
-- Runtime config đã được kiểm tra bằng inspect.
-- Ngoại lệ bảo mật có lý do, người sở hữu và thời hạn xem xét.
+- The container shares the host kernel and the threat model accounts for shared-kernel risks.
+- `privileged` is disabled unless an approved special requirement exists.
+- PID, network, IPC, and UTS namespaces are not unintentionally shared with the host.
+- `/` and sensitive host directories are not mounted.
+- The Docker socket is not mounted into business applications.
+- Processes run non-root wherever possible.
+- `cap_drop: ALL` is applied and only verified required capabilities are added.
+- Seccomp and AppArmor/SELinux are not casually disabled.
+- `no-new-privileges` is enabled where appropriate.
+- The root filesystem is read-only, opening only needed writable areas.
+- Secrets are not hardcoded in Compose files or images.
+- Volumes and bind mounts define explicit sources, destinations, owners, and retention.
+- CPU, memory, and PID limits fit the workload.
+- Ports are published only on necessary interfaces.
+- Logging, monitoring, and image update processes are in place.
+- Runtime config has been verified via `inspect`.
+- Any security exceptions document justification, owner, and review date.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Ranh giới cô lập của container được tạo bởi nhiều cơ chế phối hợp. Namespaces giới hạn góc nhìn về process, network, mount, IPC, UTS và user; cgroups tổ chức và giới hạn tài nguyên; capabilities, seccomp, AppArmor/SELinux và user mapping kiểm soát những thao tác tiến trình có thể thực hiện. Container vẫn chia sẻ kernel Linux của host, vì vậy cấu hình quyền và mount có ảnh hưởng trực tiếp đến mức độ an toàn.
+A container's isolation boundary emerges from multiple cooperating mechanisms. Namespaces scope views of processes, networking, mounts, IPC, UTS, and users; cgroups organize and cap resources; capabilities, seccomp, AppArmor/SELinux, and user mappings govern allowed actions. Because containers share the host's Linux kernel, privilege and mount settings directly determine security posture.
 
-Cấu hình đánh giá đã nới lỏng nhiều ranh giới cùng lúc: privileged, UID 0, host PID, host network, capability rộng, seccomp/AppArmor unconfined, bind mount host root ghi được và Docker socket. Secret được đặt trong environment, còn CPU, memory và PID limits không được nêu. Các thiết lập này kết hợp tạo đường tác động lớn từ ứng dụng tới host và workload khác.
+The evaluated configuration relaxed several boundaries simultaneously: `privileged`, UID 0, host PID, host networking, broad capabilities, `seccomp`/`AppArmor` `unconfined`, a writable host root bind mount, and the Docker socket. Secrets sat in `environment`, while CPU, memory, and PID limits were omitted. Together, these settings create substantial impact paths to the host and neighboring workloads.
 
-Với API thông thường, hãy bỏ quyền host không cần thiết, chạy non-root, giữ namespace riêng, drop capabilities, dùng profile bảo vệ mặc định, mount đúng thư mục dữ liệu, quản lý secret riêng và đặt resource limits. Cuối cùng, kiểm chứng cấu hình thực tế bằng Compose config, Docker inspect, stats và thông tin namespace/cgroup trên host. Một đánh giá tốt luôn phân biệt dữ kiện đã thấy, giả định môi trường và điều cần kiểm tra thêm.
+For standard APIs, drop unneeded host privileges, run non-root, keep dedicated namespaces, drop capabilities, preserve default security profiles, mount only scoped data directories, manage secrets separately, and enforce resource limits. Finally, verify actual runtime settings via `compose config`, Docker `inspect`, `stats`, and host namespace/cgroup inspection. A thorough assessment always distinguishes observed facts, environmental assumptions, and items requiring further verification.

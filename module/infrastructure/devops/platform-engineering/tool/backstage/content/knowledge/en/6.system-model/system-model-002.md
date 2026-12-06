@@ -1,90 +1,90 @@
-# Mô hình hóa service, website, thư viện và tác vụ dữ liệu bằng Component
+# Modeling Services, Websites, Libraries, and Data Jobs with Component
 
-## 1. Component là gì trong Software Catalog?
+## 1. What Is a Component in the Software Catalog?
 
-Trong Backstage, **Component** là một loại entity dùng để mô tả một đơn vị phần mềm được phát triển, sở hữu hoặc quản lý như một phần của hệ thống. Component có thể là service chạy độc lập, website, thư viện dùng chung, worker hoặc pipeline xử lý dữ liệu. Vì vậy, không nên hiểu Component chỉ là một microservice có HTTP endpoint.
+In Backstage, **Component** is an entity kind used to describe a unit of software developed, owned, or managed as part of a system. A Component can be a standalone service, a website, a shared library, a worker, or a data processing pipeline. Therefore, a Component should not be understood merely as a microservice with HTTP endpoints.
 
-Trong module **DEVOPS_BACKSTAGE**, Software Catalog cung cấp bản đồ các phần mềm và mối quan hệ ownership để người phát triển tìm đúng service, tài liệu TechDocs, API, tài nguyên và nhóm chịu trách nhiệm. Khi mô hình hóa đúng Component, Software Templates có thể sinh metadata nhất quán; plugin DevOps có thể gắn trạng thái triển khai hoặc pipeline vào đúng đơn vị phần mềm.
+In the **DEVOPS_BACKSTAGE** module, the Software Catalog provides a map of software and ownership relationships so developers can find the right service, TechDocs documentation, APIs, resources, and responsible teams. When Components are modeled accurately, Software Templates can generate consistent metadata; DevOps plugins can attach deployment or pipeline statuses to the right software unit.
 
-Một entity Component có ba lớp thông tin cần phân biệt:
+A Component entity has three layers of information to distinguish:
 
-- `kind: Component` xác định **loại entity Catalog**.
-- `spec.type` mô tả **dạng phần mềm** theo taxonomy mà tổ chức thống nhất, ví dụ `service`, `website`, `library`, `data-pipeline` hoặc `worker`.
-- Các trường metadata và spec khác xác định tên, mô tả, owner, lifecycle, System, dependency và API liên quan.
+- `kind: Component` identifies the **Catalog entity kind**.
+- `spec.type` describes the **software form** according to the organization's agreed taxonomy, such as `service`, `website`, `library`, `data-pipeline`, or `worker`.
+- Other metadata and spec fields specify the name, description, owner, lifecycle, System, dependencies, and related APIs.
 
-Điểm quan trọng: `service`, `website`, `library` hay `data-pipeline` không phải các `kind` riêng trong Catalog. Chúng là các giá trị của `spec.type` trên cùng một `Component`. Backstage cho phép tổ chức định nghĩa taxonomy type phù hợp; vì thế, cần thống nhất cách đặt tên giữa các nhóm và plugin thay vì tạo một type mới tùy tiện cho từng repository.
+Key point: `service`, `website`, `library`, or `data-pipeline` are not separate `kind`s in the Catalog. They are values of `spec.type` on the same `Component` kind. Backstage allows organizations to define an appropriate type taxonomy; therefore, teams and plugins should agree on naming conventions rather than inventing a new type arbitrarily per repository.
 
-## 2. Phân biệt kind, type và các entity liên quan
+## 2. Distinguishing Kind, Type, and Related Entities
 
-Catalog có nhiều kind, mỗi kind diễn đạt một vai trò khác nhau. Component là đơn vị phần mềm; những entity khác mô tả hợp đồng, nhóm tổ chức, phạm vi hệ thống hoặc tài nguyên mà phần mềm sử dụng.
+The Catalog has multiple kinds, each expressing a different role. Component is the software unit; other entities describe contracts, organizational groups, system scopes, or resources used by the software.
 
-| Entity kind | Dùng để mô tả | Ví dụ |
+| Entity kind | Used to describe | Examples |
 | --- | --- | --- |
-| `Component` | Phần mềm được phát triển hoặc quản lý như một đơn vị | Service, website, thư viện, data pipeline |
-| `API` | Hợp đồng giao tiếp mà Component cung cấp hoặc tiêu thụ | REST API, GraphQL API, event schema |
-| `Resource` | Tài nguyên hạ tầng hoặc dữ liệu mà phần mềm phụ thuộc | Database, bucket, message queue, cluster |
-| `System` | Nhóm các Component, API và Resource cùng tạo nên một hệ thống | Commerce Platform, Data Platform |
-| `Domain` | Phạm vi năng lực nghiệp vụ lớn hơn, có thể bao gồm nhiều System | Commerce, Customer Experience |
-| `Group` / `User` | Nhóm và cá nhân chịu trách nhiệm hoặc tham gia sở hữu | Platform Team, Data Engineering |
+| `Component` | Software developed or managed as a unit | Service, website, library, data pipeline |
+| `API` | Communication contract provided or consumed by a Component | REST API, GraphQL API, event schema |
+| `Resource` | Infrastructure or data resource that software depends on | Database, bucket, message queue, cluster |
+| `System` | Group of Components, APIs, and Resources forming a system | Commerce Platform, Data Platform |
+| `Domain` | Larger business capability scope that may include multiple Systems | Commerce, Customer Experience |
+| `Group` / `User` | Teams and individuals holding responsibility or ownership | Platform Team, Data Engineering |
 
-Một số ví dụ phân loại:
+Classification examples:
 
-- `checkout-api` là Component kiểu `service`; hợp đồng HTTP của nó là một entity `API` riêng.
-- `storefront` là Component kiểu `website`; database mà website truy cập là `Resource`.
-- `shared-design-system` là Component kiểu `library`; nó không cần chạy như một service để được quản lý trong Catalog.
-- `daily-sales-aggregation` là Component kiểu `data-pipeline` nếu mã pipeline được phát triển, version và sở hữu như một sản phẩm phần mềm. Data warehouse mà pipeline đọc/ghi là `Resource`.
+- `checkout-api` is a Component of type `service`; its HTTP contract is a separate `API` entity.
+- `storefront` is a Component of type `website`; the database accessed by the website is a `Resource`.
+- `shared-design-system` is a Component of type `library`; it does not need to run as a service to be managed in the Catalog.
+- `daily-sales-aggregation` is a Component of type `data-pipeline` if the pipeline code is developed, versioned, and owned as a software product. The data warehouse read/written by the pipeline is a `Resource`.
 
-Không nên tạo một Component cho mỗi function, bảng dữ liệu, lần chạy job hoặc pod. Hãy chọn đơn vị có danh tính và vòng đời quản lý thực sự. Một pipeline có thể là Component, còn từng lần chạy của pipeline thường là dữ liệu vận hành của hệ thống orchestration, không phải entity Catalog mới.
+Do not create a Component for every function, database table, job run, or pod. Choose units with genuine identity and management lifecycles. A pipeline can be a Component, whereas individual runs of the pipeline are typically operational data in the orchestration system, not new Catalog entities.
 
-## 3. Quy ước chung của một Component descriptor
+## 3. Common Conventions of a Component Descriptor
 
-Thông tin Component thường được khai báo trong `catalog-info.yaml` đặt trong repository hoặc location mà Catalog có thể đọc. Một descriptor tối thiểu có cấu trúc:
+Component information is usually declared in `catalog-info.yaml` placed in a repository or location readable by the Catalog. A minimal descriptor has the structure:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payment processing API
 spec:
   type: service
   lifecycle: production
   owner: group:default/platform-team
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Vai trò | Lưu ý |
+| Field | Role | Notes |
 | --- | --- | --- |
-| `apiVersion` | Phiên bản schema entity | Thường dùng `backstage.io/v1alpha1` với descriptor chuẩn |
-| `kind` | Loại entity | Ở bài này luôn là `Component` |
-| `metadata.name` | Tên định danh Component | Chọn tên ổn định, dễ hiểu; tránh đưa môi trường vào tên nếu không phải entity riêng |
-| `metadata.namespace` | Không gian tên | Nếu bỏ qua, Catalog dùng namespace mặc định `default` |
-| `metadata.title` | Tên hiển thị thân thiện, nếu cần | Không thay thế `metadata.name` trong quan hệ máy |
-| `metadata.description` | Mô tả chức năng | Viết ngắn gọn theo góc nhìn người dùng developer portal |
-| `metadata.tags` | Nhãn phân loại/tìm kiếm | Ví dụ `payments`, `critical`, `data` |
-| `metadata.annotations` | Metadata tích hợp theo quy ước annotation | Key/value dạng chuỗi, thường có namespace của hệ thống sở hữu |
-| `spec.type` | Phân loại loại phần mềm | Theo taxonomy thống nhất của tổ chức |
-| `spec.lifecycle` | Giai đoạn vòng đời | Thường dùng `experimental`, `production`, `deprecated` |
-| `spec.owner` | Entity chịu trách nhiệm | Nên trỏ tới `Group` hoặc `User` đã được Catalog nhận diện |
-| `spec.system` | System chứa Component | Giúp duyệt các thành phần theo hệ thống |
+| `apiVersion` | Entity schema version | Typically `backstage.io/v1alpha1` for standard descriptors |
+| `kind` | Entity kind | Always `Component` in this lesson |
+| `metadata.name` | Component identifier name | Choose a stable, understandable name; avoid embedding environment names unless it is a separate entity |
+| `metadata.namespace` | Namespace | If omitted, the Catalog uses the default namespace `default` |
+| `metadata.title` | Friendly display name, if needed | Does not replace `metadata.name` in machine relations |
+| `metadata.description` | Functional description | Write concisely from a developer portal user's perspective |
+| `metadata.tags` | Classification/search labels | E.g., `payments`, `critical`, `data` |
+| `metadata.annotations` | Integration metadata following annotation conventions | String key/value pairs, usually namespaced to the owning system |
+| `spec.type` | Software classification | Follows the organization's agreed taxonomy |
+| `spec.lifecycle` | Lifecycle stage | Commonly `experimental`, `production`, `deprecated` |
+| `spec.owner` | Responsible entity | Should point to a `Group` or `User` recognized by the Catalog |
+| `spec.system` | System containing the Component | Helps browse components by system |
 
-`spec.type` và `spec.lifecycle` là hai khái niệm khác nhau. `type: service` cho biết đây là loại phần mềm nào; `lifecycle: production` cho biết nó đang ở giai đoạn nào. Một website có thể ở lifecycle `experimental`, một thư viện có thể ở `production`, và một pipeline có thể được đánh dấu `deprecated` khi đang chờ thay thế.
+`spec.type` and `spec.lifecycle` are two distinct concepts. `type: service` indicates what kind of software it is; `lifecycle: production` indicates what stage it is in. A website can have lifecycle `experimental`, a library can be `production`, and a pipeline can be marked `deprecated` while awaiting replacement.
 
-Giá trị lifecycle là quy ước vòng đời thường gặp, không phải trạng thái triển khai tự động. Đánh dấu `production` không chứng minh ứng dụng đang healthy; trạng thái vận hành cần được cung cấp bởi hệ thống monitoring/deployment và plugin tích hợp tương ứng.
+Lifecycle values are common lifecycle conventions, not automated deployment statuses. Marking `production` does not prove the application is healthy; operational status must be supplied by monitoring/deployment systems and corresponding integration plugins.
 
-## 4. Mô hình hóa service bằng Component
+## 4. Modeling a Service with Component
 
-Service là một trường hợp phổ biến của Component. Service có thể cung cấp REST/GraphQL API, xử lý nghiệp vụ hoặc chạy nền. Hãy mô tả service bằng một descriptor có owner, lifecycle, System và các dependency quan trọng.
+Services are a common Component use case. A service may expose REST/GraphQL APIs, process business logic, or run in the background. Describe a service with a descriptor containing owner, lifecycle, System, and key dependencies.
 
-Ví dụ `catalog-info.yaml` của `checkout-api`:
+Example `catalog-info.yaml` for `checkout-api`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: checkout-api
-  description: Service xử lý giỏ hàng và thanh toán
+  description: Shopping cart and payment processing service
   tags:
     - commerce
     - payments
@@ -99,18 +99,18 @@ spec:
     - resource:default/payments-db
 ```
 
-Ở ví dụ này, service cung cấp API `checkout-http` và phụ thuộc vào database `payments-db`. Reference rút gọn `checkout-http` trong `providesApis` được phân giải theo quy tắc entity reference của Catalog; khi dữ liệu được trao đổi qua nhiều hệ thống hoặc ngữ cảnh không rõ, có thể ghi đầy đủ `api:default/checkout-http` để dễ đọc và tránh nhầm lẫn.
+In this example, the service provides API `checkout-http` and depends on database `payments-db`. The short reference `checkout-http` in `providesApis` is resolved according to Catalog entity reference rules; when data is shared across systems or context is unclear, you can write the full form `api:default/checkout-http` for readability and to avoid ambiguity.
 
-Nếu API là một hợp đồng cần được quản lý độc lập, hãy khai báo entity `API` riêng và tham chiếu từ Component. Không nhồi OpenAPI document, endpoint hoặc toàn bộ schema vào `metadata.description` của service. Entity API giúp Catalog thể hiện ai cung cấp và ai tiêu thụ hợp đồng đó.
+If the API is a contract that needs independent management, declare a separate `API` entity and reference it from the Component. Do not stuff OpenAPI documents, endpoints, or entire schemas into the service's `metadata.description`. An API entity enables the Catalog to show who provides and who consumes that contract.
 
-Ví dụ descriptor API dùng OpenAPI:
+Example API descriptor using OpenAPI:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: checkout-http
-  description: Hợp đồng HTTP của Checkout service
+  description: HTTP contract of the Checkout service
 spec:
   type: openapi
   lifecycle: production
@@ -123,20 +123,20 @@ spec:
     paths: {}
 ```
 
-Phần `paths` rỗng chỉ là placeholder cho ví dụ cấu trúc; descriptor thật phải chứa định nghĩa API hợp lệ hoặc tham chiếu tới nội dung được quản lý theo cách phù hợp. Component `checkout-api` có thể tham chiếu entity này qua `providesApis`, còn website `storefront` dùng `consumesApis`.
+The empty `paths` section is only a placeholder for the structural example; a real descriptor must contain a valid API definition or reference content managed appropriately. Component `checkout-api` can reference this entity via `providesApis`, while website `storefront` uses `consumesApis`.
 
-## 5. Mô hình hóa website bằng Component
+## 5. Modeling a Website with Component
 
-Website là một Component dù nó có thể được build thành static assets và phân phối qua CDN thay vì chạy một backend riêng. Dùng type thống nhất như `website` để người dùng lọc và nhận biết loại ứng dụng.
+A website is a Component even if it is built into static assets and distributed via a CDN rather than running a dedicated backend. Use a consistent type such as `website` so users can filter and identify application types.
 
-Ví dụ website `storefront` thuộc Commerce Platform:
+Example website `storefront` belonging to Commerce Platform:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: storefront
-  description: Website thương mại điện tử dành cho khách hàng
+  description: Customer-facing e-commerce website
   tags:
     - commerce
     - frontend
@@ -151,24 +151,24 @@ spec:
     - api:default/checkout-http
 ```
 
-`consumesApis` diễn tả website sử dụng hợp đồng API. Nếu cần thể hiện phụ thuộc vào một Component cụ thể hoặc Resource như CDN, storage bucket hay backend service, có thể dùng `dependsOn` với entity reference phù hợp. Chỉ khai báo quan hệ mà nhóm có thể duy trì chính xác.
+`consumesApis` expresses that the website uses the API contract. If you need to express a dependency on a specific Component or Resource such as a CDN, storage bucket, or backend service, you can use `dependsOn` with the appropriate entity reference. Only declare relations that the team can maintain accurately.
 
-Annotation `backstage.io/techdocs-ref` ở ví dụ trên là tùy chọn và chỉ phù hợp khi repository thực sự chứa tài liệu TechDocs ở vị trí tương ứng. Nếu tài liệu nằm ở repository hoặc location khác, cấu hình TechDocs cần trỏ tới nguồn thật; không sao chép annotation theo ví dụ một cách máy móc.
+The `backstage.io/techdocs-ref` annotation in the example above is optional and only appropriate when the repository actually contains TechDocs documentation at the corresponding location. If documentation resides in another repository or location, the TechDocs configuration must point to the real source; do not copy annotations from examples mechanically.
 
-Trong một portal lớn, frontend website và backend API thường là hai Component khác nhau vì có repository, owner, pipeline, lifecycle hoặc quyền vận hành riêng. Nếu chúng được phát triển và phát hành như một đơn vị duy nhất, có thể cân nhắc mô hình hóa theo ranh giới sản phẩm thực tế. Catalog nên phản ánh cách tổ chức quản lý phần mềm, không áp đặt một Component cho mỗi container hay một Component cho mỗi route.
+In a large portal, a frontend website and a backend API are usually two different Components because they have separate repositories, owners, pipelines, lifecycles, or operational permissions. If they are developed and released as a single unit, you can consider modeling according to actual product boundaries. The Catalog should reflect how the organization manages software, not impose one Component per container or one Component per route.
 
-## 6. Mô hình hóa thư viện dùng chung bằng Component
+## 6. Modeling a Shared Library with Component
 
-Thư viện (library) thường không có endpoint hoặc tiến trình chạy riêng. Nó vẫn là một đơn vị phần mềm có source code, version, owner, dependency và vòng đời phát hành, vì vậy có thể được biểu diễn bằng Component với `spec.type: library`.
+A library typically has no endpoint or standalone running process. It is still a unit of software with source code, versions, an owner, dependencies, and a release lifecycle, so it can be represented by a Component with `spec.type: library`.
 
-Ví dụ `shared-design-system`:
+Example `shared-design-system`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: shared-design-system
-  description: Bộ component và token giao diện dùng chung cho portal
+  description: Shared UI component and token kit for the portal
   tags:
     - frontend
     - ui
@@ -180,27 +180,27 @@ spec:
   system: system:default/developer-experience
 ```
 
-Khi mô hình hóa library, nên quan tâm tới:
+When modeling a library, pay attention to:
 
-- **Owner:** nhóm chịu trách nhiệm phát hành, xử lý lỗ hổng và hỗ trợ consumer.
-- **Lifecycle:** thư viện đang thử nghiệm, được dùng chính thức hay đã ngừng khuyến nghị.
-- **Dependency:** những Component nào phụ thuộc vào thư viện, nếu tổ chức duy trì quan hệ này trong Catalog.
-- **Repository và docs:** liên kết tới source code, hướng dẫn sử dụng, changelog hoặc TechDocs qua metadata/annotation phù hợp.
+- **Owner:** the team responsible for releasing, addressing vulnerabilities, and supporting consumers.
+- **Lifecycle:** whether the library is experimental, officially in use, or deprecated.
+- **Dependency:** which Components depend on the library, if the organization maintains this relation in the Catalog.
+- **Repository and docs:** links to source code, usage guides, changelogs, or TechDocs via appropriate metadata/annotations.
 
-Không cần khai báo một `API` entity chỉ vì thư viện export function. API entity trong Catalog thường mô tả hợp đồng giao tiếp giữa các phần mềm, đặc biệt là API có thể được cung cấp/tiêu thụ. Với library, thông tin package/version và tài liệu có thể được quản lý qua metadata, liên kết repository hoặc tích hợp chuyên biệt.
+You do not need to declare an `API` entity just because a library exports functions. API entities in the Catalog typically describe communication contracts between software pieces, specifically APIs that can be provided/consumed. For libraries, package/version details and documentation can be managed via metadata, repository links, or specialized integrations.
 
-## 7. Mô hình hóa tác vụ dữ liệu và pipeline bằng Component
+## 7. Modeling Data Jobs and Pipelines with Component
 
-Các tác vụ dữ liệu thường có mã nguồn, lịch chạy, đầu vào, đầu ra, owner và phụ thuộc hạ tầng. Nếu một pipeline hoặc job là phần mềm được phát triển và quản lý độc lập, hãy biểu diễn nó bằng Component. Tổ chức có thể chuẩn hóa type như `data-pipeline`, `data-job`, `batch-job` hoặc `stream-processor`.
+Data jobs typically have source code, schedules, inputs, outputs, owners, and infrastructure dependencies. If a pipeline or job is independently developed and managed software, represent it with a Component. The organization can standardize types such as `data-pipeline`, `data-job`, `batch-job`, or `stream-processor`.
 
-Ví dụ pipeline tổng hợp doanh thu hàng ngày:
+Example daily sales aggregation pipeline:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: daily-sales-aggregation
-  description: Tổng hợp dữ liệu đơn hàng thành chỉ số doanh thu mỗi ngày
+  description: Aggregates order data into daily revenue metrics
   tags:
     - data
     - batch
@@ -217,46 +217,46 @@ spec:
     - resource:default/sales-metrics-bucket
 ```
 
-Annotation `example.com/schedule` chỉ là ví dụ minh họa cho metadata tùy chỉnh của tổ chức. Catalog không tự hiểu hoặc thực thi cron expression từ annotation này. Một plugin tích hợp với Airflow, Argo Workflows, Dagster hoặc scheduler thực tế phải đọc thông tin từ hệ thống nguồn và cung cấp trạng thái chạy, lịch, lần chạy gần nhất hoặc liên kết tới giao diện vận hành.
+The `example.com/schedule` annotation is only an illustrative example for custom organizational metadata. The Catalog does not interpret or execute cron expressions from this annotation. A plugin integrating with Airflow, Argo Workflows, Dagster, or the actual scheduler must read information from the source system and provide run status, schedule, last run, or links to the operational UI.
 
-Phân biệt ba đối tượng thường bị nhầm:
+Distinguish three commonly confused objects:
 
-1. **Pipeline code/job definition:** mã nguồn và cấu hình workflow được version, có owner và lifecycle — thường là Component kiểu `data-pipeline` hoặc `data-job`.
-2. **Tài nguyên dữ liệu/hạ tầng:** warehouse, database, bucket, queue, cluster — thường là entity `Resource`.
-3. **Một lần thực thi:** run ID, trạng thái, thời gian bắt đầu/kết thúc, log và output — thường thuộc hệ thống orchestration/observability; không tạo entity Component mới cho mỗi lần chạy.
+1. **Pipeline code/job definition:** versioned source code and workflow configuration with an owner and lifecycle — typically a Component of type `data-pipeline` or `data-job`.
+2. **Data/infrastructure resources:** warehouses, databases, buckets, queues, clusters — typically `Resource` entities.
+3. **Individual execution runs:** run ID, status, start/end times, logs, and outputs — typically belong to orchestration/observability systems; do not create a new Component entity for every run.
 
-Nếu một data job chỉ là một bước nội bộ trong pipeline lớn và không có ownership hay lifecycle riêng, không nhất thiết phải tạo Component riêng. Có thể giữ nó trong mô hình workflow của công cụ điều phối và liên kết pipeline tổng thể với các Resource đầu vào/đầu ra.
+If a data job is merely an internal step within a larger pipeline and has no separate ownership or lifecycle, it does not necessarily require a separate Component. You can keep it within the orchestrator's workflow model and link the overall pipeline to its input/output Resources.
 
-Ví dụ Resource đại diện cho warehouse mà pipeline sử dụng:
+Example Resource representing the warehouse used by the pipeline:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: orders-warehouse
-  description: Kho dữ liệu đơn hàng phục vụ phân tích
+  description: Order data warehouse for analytics
 spec:
   type: data-warehouse
   owner: group:default/data-engineering
   system: system:default/analytics-platform
 ```
 
-`Resource` mô tả tài nguyên được sử dụng hoặc vận hành; nó không thay thế Component chứa mã pipeline. Giá trị `spec.type: data-warehouse` cũng là taxonomy do tổ chức lựa chọn cho Resource.
+`Resource` describes resources that are used or operated; it does not replace the Component containing the pipeline code. The value `spec.type: data-warehouse` is also a taxonomy choice made by the organization for Resources.
 
-## 8. Kết nối Component với System, API, Resource và owner
+## 8. Connecting Component with System, API, Resource, and Owner
 
-Một Component có thể thuộc System, do Group sở hữu, tiêu thụ API và phụ thuộc Resource. Các trường quan hệ phổ biến trong `spec` gồm:
+A Component can belong to a System, be owned by a Group, consume APIs, and depend on Resources. Common relation fields in `spec` include:
 
-| Trường Component | Ý nghĩa | Quan hệ thường được Catalog tạo |
+| Component Field | Meaning | Relation Typically Created by Catalog |
 | --- | --- | --- |
-| `owner` | Group hoặc User chịu trách nhiệm | `ownedBy` / `ownerOf` |
-| `system` | System mà Component thuộc về | `partOf` / `hasPart` |
-| `subcomponentOf` | Component cha nếu có cấu trúc phân cấp | `partOf` / `hasPart` |
-| `dependsOn` | Component hoặc Resource mà nó phụ thuộc | `dependsOn` / `dependencyOf` |
-| `providesApis` | API mà Component cung cấp | `providesApi` / `apiProvidedBy` |
-| `consumesApis` | API mà Component tiêu thụ | `consumesApi` / `apiConsumedBy` |
+| `owner` | Responsible Group or User | `ownedBy` / `ownerOf` |
+| `system` | System to which the Component belongs | `partOf` / `hasPart` |
+| `subcomponentOf` | Parent Component if hierarchical | `partOf` / `hasPart` |
+| `dependsOn` | Component or Resource it depends on | `dependsOn` / `dependencyOf` |
+| `providesApis` | APIs provided by the Component | `providesApi` / `apiProvidedBy` |
+| `consumesApis` | APIs consumed by the Component | `consumesApi` / `apiConsumedBy` |
 
-Ví dụ, Commerce Platform có thể bao gồm website, checkout service, library dùng chung và các resource dữ liệu. Các Component cùng khai báo `system: system:default/commerce-platform` để Catalog nhóm chúng vào cùng một System.
+For example, Commerce Platform may include a website, checkout service, shared library, and data resources. The Components declare `system: system:default/commerce-platform` so the Catalog groups them into the same System.
 
 ```mermaid
 flowchart TB
@@ -274,127 +274,127 @@ flowchart TB
     JOB -->|depends on| WH[Resource: orders-warehouse]
 ```
 
-Sơ đồ minh họa các quan hệ logic; entity đích phải tồn tại trong Catalog để các relation được phân giải. `spec.system` là cách nhóm Component theo System; không dùng `subcomponentOf` chỉ để gom các Component không có quan hệ cha-con thực sự.
+The diagram illustrates logical relations; target entities must exist in the Catalog for relations to resolve. `spec.system` is the way to group Components by System; do not use `subcomponentOf` just to group Components that have no real parent-child relationship.
 
-### Ví dụ descriptor System
+### Example System Descriptor
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: System
 metadata:
   name: commerce-platform
-  description: Hệ thống hỗ trợ trải nghiệm mua hàng và thanh toán
+  description: System supporting shopping and payment experiences
 spec:
   owner: group:default/commerce-team
 ```
 
-Descriptor System cần được đăng ký/ingest cùng các Component tham chiếu tới nó. Tương tự, Group owner, API và Resource được tham chiếu cũng cần được Catalog nhận diện. Một chuỗi reference hợp lệ về cú pháp chưa bảo đảm entity đích đã tồn tại.
+The System descriptor must be registered/ingested along with the Components referencing it. Similarly, the owner Group, APIs, and Resources referenced must be recognized by the Catalog. A syntactically valid reference string does not guarantee that the target entity exists.
 
-## 9. Thiết kế taxonomy `spec.type` nhất quán
+## 9. Designing a Consistent `spec.type` Taxonomy
 
-Backstage không áp đặt một danh sách type duy nhất cho mọi tổ chức. Vì vậy, nhóm platform nên công bố taxonomy nội bộ, ví dụ:
+Backstage does not enforce a single type list for all organizations. Therefore, the platform team should publish an internal taxonomy, for example:
 
-| Type khuyến nghị | Ý nghĩa | Trường hợp sử dụng |
+| Recommended Type | Meaning | Use Cases |
 | --- | --- | --- |
-| `service` | Phần mềm cung cấp năng lực backend hoặc xử lý nghiệp vụ | REST service, worker service |
-| `website` | Ứng dụng giao diện web | Developer portal, storefront, admin UI |
-| `library` | Package/thư viện được consumer tái sử dụng | SDK, shared UI library, domain package |
-| `data-pipeline` | Workflow xử lý/di chuyển/tổng hợp dữ liệu | Batch/ETL pipeline |
-| `data-job` | Job dữ liệu độc lập, có owner và vòng đời riêng | Scheduled reconciliation job |
-| `stream-processor` | Thành phần xử lý dữ liệu luồng | Consumer/processor sự kiện |
-| `worker` | Thành phần xử lý nền không được mô tả tốt hơn bằng type cụ thể | Background worker |
+| `service` | Software providing backend capabilities or business logic | REST service, worker service |
+| `website` | Web interface application | Developer portal, storefront, admin UI |
+| `library` | Package/library reused by consumers | SDK, shared UI library, domain package |
+| `data-pipeline` | Data processing/movement/aggregation workflow | Batch/ETL pipeline |
+| `data-job` | Standalone data job with its own owner and lifecycle | Scheduled reconciliation job |
+| `stream-processor` | Stream data processing component | Event consumer/processor |
+| `worker` | Background processing component not better described by a specific type | Background worker |
 
-Đây là taxonomy gợi ý; không phải enum bắt buộc của Backstage. Tổ chức có thể chọn ít type hơn hoặc dùng tên khác. Điều quan trọng là:
+This is a suggested taxonomy, not a mandatory Backstage enum. Organizations may choose fewer types or use different names. What matters is:
 
-- Dùng một type cho cùng một ý nghĩa trên toàn Catalog; tránh lúc `web`, lúc `website`, lúc `frontend-app` nếu chúng không biểu đạt khác biệt nghiệp vụ rõ ràng.
-- Không dùng type để biểu diễn môi trường (`dev`, `staging`, `prod`), trạng thái triển khai (`healthy`, `failed`) hoặc team sở hữu. Các thông tin đó thuộc lifecycle, metadata, relation hoặc hệ thống vận hành phù hợp.
-- Không tạo type quá rộng như `other` cho mọi trường hợp chưa phân loại; hãy xác định xem Component có thực sự thuộc taxonomy hiện tại hay cần bổ sung có kiểm soát.
-- Ghi lại định nghĩa và ví dụ của mỗi type trong tài liệu platform, đồng thời cập nhật Software Templates để người tạo service chọn đúng giá trị.
+- Use one type for the same meaning across the entire Catalog; avoid mixing `web`, `website`, and `frontend-app` if they do not express clear business differences.
+- Do not use type to represent environments (`dev`, `staging`, `prod`), deployment statuses (`healthy`, `failed`), or owning teams. Those belong in lifecycle, metadata, relations, or appropriate operational systems.
+- Do not create an overly broad type like `other` for every unclassified case; determine whether the Component actually fits the current taxonomy or needs a controlled addition.
+- Document definitions and examples of each type in platform documentation, and update Software Templates so service creators choose the right values.
 
-## 10. Metadata và tích hợp vận hành
+## 10. Metadata and Operational Integrations
 
-Component descriptor nên chứa metadata ổn định giúp developer tìm kiếm và điều hướng. Các thông tin thay đổi liên tục như CPU, số replica, trạng thái deployment hoặc lần chạy pipeline gần nhất nên lấy từ hệ thống nguồn thông qua plugin, không ghi thủ công vào `catalog-info.yaml`.
+Component descriptors should contain stable metadata that helps developers search and navigate. Continuously changing data such as CPU, replica counts, deployment status, or latest pipeline runs should be fetched from source systems via plugins, not manually written in `catalog-info.yaml`.
 
-| Thông tin | Cách mô hình hóa phù hợp |
+| Information | Appropriate Modeling Approach |
 | --- | --- |
-| Mô tả và nhãn tìm kiếm | `metadata.description`, `metadata.tags` |
-| Repository source | Annotation/link theo quy ước tích hợp source control của tổ chức |
-| TechDocs | Annotation `backstage.io/techdocs-ref` khi có cấu hình TechDocs tương ứng |
-| Owner và System | `spec.owner`, `spec.system` |
-| API contract | Entity `API` và `providesApis`/`consumesApis` |
-| Database, bucket, queue | Entity `Resource` và `dependsOn` |
-| Deployment status, build status | Plugin tích hợp CI/CD, Kubernetes hoặc hệ thống observability |
-| Schedule và trạng thái data pipeline | Plugin tích hợp scheduler/orchestrator; annotation chỉ dùng cho metadata tĩnh cần thiết |
+| Description and search labels | `metadata.description`, `metadata.tags` |
+| Source repository | Annotations/links per the organization's source control integration conventions |
+| TechDocs | `backstage.io/techdocs-ref` annotation when corresponding TechDocs config exists |
+| Owner and System | `spec.owner`, `spec.system` |
+| API contract | `API` entity and `providesApis`/`consumesApis` |
+| Database, bucket, queue | `Resource` entity and `dependsOn` |
+| Deployment status, build status | CI/CD, Kubernetes, or observability integration plugins |
+| Data pipeline schedule and status | Scheduler/orchestrator integration plugin; annotations only for necessary static metadata |
 
-Không đặt password, access token hoặc credential vào annotation, tags hay `metadata.description`. Những trường này có thể được đọc bởi người dùng Catalog và được đồng bộ qua nhiều hệ thống.
+Do not place passwords, access tokens, or credentials into annotations, tags, or `metadata.description`. These fields can be read by Catalog users and synchronized across multiple systems.
 
-Nếu cần metadata tùy chỉnh, dùng annotation có prefix thuộc quyền kiểm soát của tổ chức, tài liệu hóa schema/ý nghĩa và giữ giá trị đơn giản. Với dữ liệu động, có cấu trúc phức tạp hoặc cần truy vấn, hãy xây dựng API/plugin phù hợp thay vì biến `catalog-info.yaml` thành database vận hành.
+If custom metadata is needed, use annotations with a prefix under the organization's control, document the schema/meaning, and keep values simple. For dynamic, richly structured, or queryable data, build an appropriate API/plugin rather than turning `catalog-info.yaml` into an operational database.
 
-## 11. Lỗi mô hình hóa thường gặp
+## 11. Common Modeling Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo kind riêng như `Website` hoặc `Library` thay vì Component | Đi lệch mô hình Catalog phổ biến và khó dùng plugin sẵn có | Dùng `kind: Component`, phân loại qua `spec.type` |
-| Mọi thứ đều đặt `type: service` | Khó lọc website, library và pipeline; taxonomy mất ý nghĩa | Thống nhất type cụ thể theo bản chất phần mềm |
-| Dùng `spec.type` làm trạng thái vận hành | Type thay đổi theo từng lần deploy và không còn mô tả loại phần mềm | Dùng integration/annotation phù hợp cho trạng thái động |
-| Tạo Component cho từng lần chạy job | Catalog phình to, entity thay đổi liên tục | Một Component cho job/pipeline được quản lý; run nằm ở orchestration system |
-| Khai báo database như Component | Không phân biệt phần mềm với tài nguyên hạ tầng | Dùng `Resource` cho database, bucket, queue, cluster |
-| Dùng display name làm owner reference | Catalog không phân giải được quan hệ | Dùng entity reference như `group:default/commerce-team` |
-| Bỏ owner hoặc system khỏi metadata | Khó xác định trách nhiệm và phạm vi hệ thống | Xác định owner/System và đưa vào quy trình template/review |
-| Khai báo API trong description | Không tạo relation cung cấp/tiêu thụ API | Tạo entity `API`, dùng `providesApis`/`consumesApis` |
-| Dùng `subcomponentOf` để gom mọi thứ | Quan hệ cha-con không phản ánh kiến trúc thật | Dùng `spec.system` để nhóm theo System |
-| Ghi deployment status thủ công trong YAML | Metadata nhanh chóng lỗi thời | Đồng bộ trạng thái từ CI/CD, Kubernetes hoặc monitoring plugin |
+| Creating separate kinds like `Website` or `Library` instead of Component | Diverges from common Catalog model and makes built-in plugins hard to use | Use `kind: Component`, classify via `spec.type` |
+| Setting `type: service` for everything | Difficult to filter websites, libraries, and pipelines; taxonomy loses meaning | Standardize specific types matching software nature |
+| Using `spec.type` as operational status | Type changes with deployments and stops describing software type | Use appropriate integrations/annotations for dynamic status |
+| Creating a Component for every job run | Catalog bloats, entities churn constantly | One Component per managed job/pipeline; runs live in the orchestration system |
+| Declaring a database as a Component | Fails to distinguish software from infrastructure resources | Use `Resource` for databases, buckets, queues, clusters |
+| Using display name as owner reference | Catalog cannot resolve the relation | Use an entity reference such as `group:default/commerce-team` |
+| Omitting owner or system from metadata | Hard to determine accountability and system scope | Define owner/System and include in template/review workflows |
+| Describing APIs in description | Does not create API provide/consume relations | Create `API` entities, use `providesApis`/`consumesApis` |
+| Using `subcomponentOf` to group everything | Parent-child relations do not reflect real architecture | Use `spec.system` to group by System |
+| Manually writing deployment status in YAML | Metadata quickly becomes stale | Sync status from CI/CD, Kubernetes, or monitoring plugins |
 
-### Phân biệt một pipeline và một Resource
+### Distinguishing a Pipeline from a Resource
 
-Giả sử nhóm có pipeline `daily-sales-aggregation` chạy trên Airflow và ghi kết quả vào `sales-metrics-bucket`:
+Suppose a team has pipeline `daily-sales-aggregation` running on Airflow and writing output to `sales-metrics-bucket`:
 
-- Mã DAG, logic chuyển đổi và cấu hình pipeline có repository, owner, version, lifecycle: mô hình là **Component** kiểu `data-pipeline`.
-- Bucket lưu kết quả: mô hình là **Resource**.
-- Airflow scheduler, cluster hoặc warehouse có thể được biểu diễn thành Resource nếu cần quản lý như hạ tầng.
-- DAG run với trạng thái `success` hoặc `failed` là dữ liệu vận hành được plugin lấy từ Airflow, không phải Component mới.
+- DAG code, transformation logic, and pipeline configuration have a repository, owner, version, and lifecycle: model as a **Component** of type `data-pipeline`.
+- Output bucket: model as a **Resource**.
+- Airflow scheduler, cluster, or warehouse can be represented as Resources if they need to be managed as infrastructure.
+- DAG runs with status `success` or `failed` are operational data fetched by a plugin from Airflow, not new Components.
 
-Cách tách này giúp người dùng biết ai chịu trách nhiệm với pipeline, pipeline phụ thuộc tài nguyên nào và trạng thái chạy hiện tại được lấy từ đâu.
+This separation helps users know who is accountable for the pipeline, which resources the pipeline depends on, and where current run status comes from.
 
-## 12. Thực hành mô hình hóa một hệ thống nhỏ
+## 12. Practice: Modeling a Small System
 
-Thực hành xây dựng Catalog cho một hệ thống thương mại điện tử giả định. Mục tiêu là tạo các Component có type khác nhau và thể hiện quan hệ của chúng trong một System.
+Practice building a Catalog for a hypothetical e-commerce system. The goal is to create Components of different types and express their relations within a System.
 
-1. Tạo hoặc xác định Group `commerce-team` làm owner và System `commerce-platform`.
-2. Tạo Component `checkout-api` với `type: service`, owner là `commerce-team`, System là `commerce-platform`, cung cấp API `checkout-http`.
-3. Tạo Component `storefront` với `type: website`, cùng System và tiêu thụ `checkout-http`.
-4. Tạo Component `shared-design-system` với `type: library`, owner là nhóm chịu trách nhiệm design platform; quyết định có thuộc cùng System hay được Catalog quản lý trong System riêng.
-5. Tạo Component `daily-sales-aggregation` với `type: data-pipeline`, owner là Data Engineering và liên kết tới Resource warehouse/bucket.
-6. Khai báo entity API và Resource được tham chiếu, sau đó đăng ký các descriptor vào Catalog.
-7. Mở trang Catalog và xác minh từng Component có type, owner, lifecycle, System và relations chính xác.
-8. Thử lọc theo `type` hoặc tag để kiểm tra taxonomy có hỗ trợ nhu cầu tìm kiếm của developer.
-9. Xác định thông tin nào là metadata tĩnh và thông tin nào cần plugin lấy động từ Git, CI/CD, Kubernetes hoặc scheduler.
+1. Create or identify Group `commerce-team` as owner and System `commerce-platform`.
+2. Create Component `checkout-api` with `type: service`, owner `commerce-team`, System `commerce-platform`, providing API `checkout-http`.
+3. Create Component `storefront` with `type: website`, in the same System and consuming `checkout-http`.
+4. Create Component `shared-design-system` with `type: library`, owned by the team responsible for design platform; decide whether it belongs to the same System or is managed in a separate System in the Catalog.
+5. Create Component `daily-sales-aggregation` with `type: data-pipeline`, owned by Data Engineering and linked to warehouse/bucket Resources.
+6. Declare the referenced API and Resource entities, then register the descriptors in the Catalog.
+7. Open the Catalog page and verify that each Component has accurate type, owner, lifecycle, System, and relations.
+8. Test filtering by `type` or tags to check whether the taxonomy supports developer search needs.
+9. Identify which information is static metadata and which information requires plugins to fetch dynamically from Git, CI/CD, Kubernetes, or schedulers.
 
-Ví dụ ma trận kết quả mong đợi:
+Example expected result matrix:
 
-| Component | `spec.type` | Owner | System | Quan hệ chính |
+| Component | `spec.type` | Owner | System | Key Relations |
 | --- | --- | --- | --- | --- |
-| `checkout-api` | `service` | `commerce-team` | `commerce-platform` | Cung cấp `checkout-http`, phụ thuộc `payments-db` |
-| `storefront` | `website` | `commerce-team` | `commerce-platform` | Tiêu thụ `checkout-http` |
-| `shared-design-system` | `library` | `design-platform-team` | Theo quyết định ownership | Được frontend Component sử dụng |
-| `daily-sales-aggregation` | `data-pipeline` | `data-engineering` | `analytics-platform` | Phụ thuộc warehouse và metrics bucket |
+| `checkout-api` | `service` | `commerce-team` | `commerce-platform` | Provides `checkout-http`, depends on `payments-db` |
+| `storefront` | `website` | `commerce-team` | `commerce-platform` | Consumes `checkout-http` |
+| `shared-design-system` | `library` | `design-platform-team` | Per ownership decision | Used by frontend Components |
+| `daily-sales-aggregation` | `data-pipeline` | `data-engineering` | `analytics-platform` | Depends on warehouse and metrics bucket |
 
-Sau thực hành, hãy kiểm tra một Component có reference tới entity chưa tồn tại. Quan sát Catalog xử lý relation chưa phân giải và xác nhận rằng việc sửa descriptor/ingest entity đích là cần thiết. Không coi việc YAML hợp lệ là bằng chứng toàn bộ đồ thị Catalog đã đầy đủ.
+After the exercise, test a Component with a reference to a non-existent entity. Observe how the Catalog handles unresolved relations and confirm that fixing the descriptor/ingesting the target entity is required. Do not treat valid YAML alone as proof that the entire Catalog graph is complete.
 
-## 13. Checklist và tiêu chí hoàn thành
+## 13. Checklist and Completion Criteria
 
-Trước khi đưa Component vào Software Catalog, hãy xác nhận:
+Before adding a Component to the Software Catalog, confirm:
 
-- [ ] Đơn vị được mô hình hóa có danh tính, owner hoặc vòng đời quản lý đủ rõ để tồn tại như một entity.
-- [ ] `kind` là `Component`; `spec.type` mô tả đúng dạng phần mềm.
-- [ ] Type tuân thủ taxonomy của tổ chức và không dùng thay cho môi trường hoặc trạng thái triển khai.
-- [ ] `metadata.name` ổn định, dễ nhận biết và không bị nhầm với display name.
-- [ ] `spec.owner` trỏ tới Group/User phù hợp đã được Catalog ingest.
-- [ ] `spec.lifecycle` phản ánh giai đoạn phát triển/phát hành, không giả làm health status.
-- [ ] `spec.system` và `subcomponentOf` được dùng đúng ý nghĩa; không tạo quan hệ phân cấp giả.
-- [ ] API và Resource được mô hình hóa thành entity phù hợp, với relation `providesApis`, `consumesApis`, `dependsOn` khi cần.
-- [ ] Data pipeline/job được phân biệt với Resource hạ tầng và từng lần thực thi.
-- [ ] Metadata không chứa secret hoặc dữ liệu vận hành thay đổi liên tục.
-- [ ] Các descriptor đã được đăng ký/ingest và relation tới entity đích được xác minh trong Catalog.
+- [ ] The modeled unit has a clear enough identity, owner, or management lifecycle to exist as an entity.
+- [ ] `kind` is `Component`; `spec.type` accurately describes the software form.
+- [ ] Type adheres to the organization's taxonomy and is not used instead of environment or deployment status.
+- [ ] `metadata.name` is stable, recognizable, and not confused with display name.
+- [ ] `spec.owner` points to an appropriate Group/User already ingested by the Catalog.
+- [ ] `spec.lifecycle` reflects development/release stage, not acting as a health status.
+- [ ] `spec.system` and `subcomponentOf` are used with their true meaning; no artificial hierarchies are created.
+- [ ] APIs and Resources are modeled as appropriate entities, with `providesApis`, `consumesApis`, and `dependsOn` relations as needed.
+- [ ] Data pipelines/jobs are distinguished from infrastructure Resources and individual execution runs.
+- [ ] Metadata does not contain secrets or continuously changing operational data.
+- [ ] Descriptors are registered/ingested and relations to target entities are verified in the Catalog.
 
-Người học hoàn thành chủ đề **Mô hình hệ thống — Mô hình hóa service, website, thư viện và tác vụ dữ liệu bằng Component** khi có thể chọn đúng ranh giới Component, phân loại bằng `spec.type`, mô tả owner/lifecycle/System và kết nối API/Resource bằng entity reference. Đây là nền tảng để Software Catalog trong **DEVOPS_BACKSTAGE** trở thành bản đồ phần mềm đáng tin cậy cho Software Templates, TechDocs và các tích hợp DevOps.
+Learners complete the topic **System Model — Modeling Services, Websites, Libraries, and Data Jobs with Component** when they can choose appropriate Component boundaries, classify using `spec.type`, describe owner/lifecycle/System, and connect APIs/Resources with entity references. This forms the foundation for the Software Catalog in **DEVOPS_BACKSTAGE** to serve as a reliable software map for Software Templates, TechDocs, and DevOps integrations.

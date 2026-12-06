@@ -1,45 +1,45 @@
-# Kiểm thử entity descriptor, quan hệ và quy tắc catalog
+# Testing Entity Descriptors, Relations, and Catalog Rules
 
-## 1. Mục tiêu kiểm thử Software Catalog
+## 1. Objectives of Testing the Software Catalog
 
-Software Catalog là nguồn dữ liệu trung tâm mô tả phần mềm, API, tài nguyên, hệ thống, domain và tổ chức. Dữ liệu đi vào Catalog từ `catalog-info.yaml`, static locations, SCM providers hoặc hệ thống nội bộ. Trước khi frontend và plugin sử dụng, Catalog phải đọc descriptor, áp dụng quy tắc, xác thực entity, chạy processors, tạo relations và stitch dữ liệu thành entity cuối cùng.
+The Software Catalog is the central data source describing software, APIs, resources, systems, domains, and organizations. Data enters the Catalog from `catalog-info.yaml`, static locations, SCM providers, or internal systems. Before the frontend and plugins consume it, the Catalog must read descriptors, apply rules, validate entities, run processors, generate relations, and stitch data into the final entity.
 
-Một descriptor có thể parse thành YAML hợp lệ nhưng vẫn không hợp lệ theo schema. Một entity có thể đúng schema nhưng bị từ chối bởi quy tắc ingestion. Một entity được chấp nhận nhưng relation trỏ tới target chưa tồn tại. Một processor có thể bổ sung annotation hoặc relation sai mà chỉ lộ ra khi đọc entity đã được stitch.
+A descriptor can parse as valid YAML and still fail schema validation. An entity can pass schema validation yet be rejected by ingestion rules. An entity can be accepted while a relation points to a target that does not exist yet. A processor can inject an invalid annotation or relation that only surfaces when reading the stitched entity.
 
-Trong module **DEVOPS_BACKSTAGE**, kiểm thử Catalog cần xác nhận được:
+In the **DEVOPS_BACKSTAGE** module, Catalog testing needs to verify:
 
-- Descriptor có đúng cấu trúc, kind, apiVersion, metadata và spec.
-- Entity references được chuẩn hóa đúng namespace/kind.
-- Catalog Rules cho phép đúng loại entity từ đúng location.
-- Processor validation, enrichment và relation generation hoạt động như thiết kế.
-- Relations được trả về đúng chiều, đúng `targetRef` và có inverse relation khi phù hợp.
-- Entity được truy vấn qua Catalog API sau khi processing và stitching hoàn tất.
-- Dữ liệu lỗi, duplicate, dangling relation và cập nhật từ nguồn ngoài có hành vi dự kiến.
+- Descriptors have valid structure, kind, `apiVersion`, metadata, and spec.
+- Entity references are normalized properly for namespace and kind.
+- Catalog Rules allow the right entity kinds from the right locations.
+- Processor validation, enrichment, and relation generation behave as designed.
+- Relations are returned with the right direction, `targetRef`, and inverse relations where applicable.
+- Entities can be queried through the Catalog API after processing and stitching complete.
+- Malformed data, duplicates, dangling relations, and external updates behave predictably.
 
-## 2. Phân biệt các tầng cần kiểm thử
+## 2. Distinguishing the Layers to Test
 
-Không dùng một bài test duy nhất để kết luận toàn bộ Catalog đúng. Mỗi tầng có hợp đồng và lỗi riêng:
+Do not rely on a single test to conclude the entire Catalog works. Each layer has its own contract and failure modes:
 
-| Tầng | Nội dung kiểm tra | Công cụ/điểm kiểm tra |
+| Layer | What to Verify | Tools / Checkpoints |
 | --- | --- | --- |
-| YAML parsing | Cú pháp YAML, nhiều document, placeholder và parse errors | Parser test hoặc Catalog location dry-run |
-| Entity schema | Envelope, metadata, kind, apiVersion và spec | `POST /validate-entity` |
-| Catalog Rules | Kind nào được ingest từ location nào | `catalog.rules`, location rules, `POST /locations?dryRun=true` |
-| Entity Policy | Field format, namespace mặc định và schema policy | Unit test policy hoặc validate endpoint |
-| Processor | Enrichment, custom kind validation, emitted entities/relations | Unit test processor |
-| Processing/stitching | Entity cuối cùng, status và relations | Catalog backend integration test |
-| Catalog API | Query, entity reference, `relations.targetRef`, pagination | `supertest` hoặc API contract test |
-| Regression | Thay đổi descriptor, processor hoặc config không phá graph cũ | Fixture catalog và regression suite |
+| YAML parsing | YAML syntax, multi-document files, placeholders, and parse errors | Parser test or Catalog location dry-run |
+| Entity schema | Envelope, metadata, kind, `apiVersion`, and spec | `POST /validate-entity` |
+| Catalog Rules | Which kinds can be ingested from which locations | `catalog.rules`, location rules, `POST /locations?dryRun=true` |
+| Entity Policy | Field format, default namespace, and schema policy | Policy unit tests or validate endpoint |
+| Processor | Enrichment, custom kind validation, emitted entities/relations | Processor unit tests |
+| Processing/stitching | Final entity, status, and relations | Catalog backend integration test |
+| Catalog API | Queries, entity references, `relations.targetRef`, pagination | `supertest` or API contract tests |
+| Regression | Descriptor, processor, or config changes do not break existing graph | Catalog fixtures and regression suite |
 
-Một YAML parse thành công chưa chứng minh entity sẽ được Catalog chấp nhận. Tương tự, `POST /validate-entity` kiểm tra schema của entity được gửi lên; nó không thay thế bài test ingestion location, provider, processor và quan hệ cuối cùng.
+Successfully parsing YAML does not prove the Catalog will accept the entity. Likewise, `POST /validate-entity` validates the submitted entity schema; it does not replace testing location ingestion, providers, processors, and final relations.
 
-## 3. Vòng đời entity và vị trí đặt assertion
+## 3. Entity Lifecycle and Where to Place Assertions
 
-Catalog xử lý entity theo ba giai đoạn lớn:
+The Catalog processes entities in three major stages:
 
-1. **Ingestion:** Entity provider hoặc location reader đưa raw entity vào hệ thống.
-2. **Processing:** Policies và processors xác thực, làm giàu, biến đổi entity, phát sinh child entities, errors và relations.
-3. **Stitching:** Catalog tổng hợp dữ liệu do processors phát ra và tạo final entity phục vụ API.
+1. **Ingestion:** An entity provider or location reader brings the raw entity into the system.
+2. **Processing:** Policies and processors validate, enrich, and transform the entity, emitting child entities, errors, and relations.
+3. **Stitching:** The Catalog aggregates data emitted by processors and constructs the final entity served by the API.
 
 ~~~mermaid
 flowchart TD
@@ -55,18 +55,18 @@ flowchart TD
     ERR --> API
 ~~~
 
-Entity chưa xuất hiện trong Catalog API ngay khi provider gửi raw data. Vì vậy:
+Entities do not appear in the Catalog API the instant a provider submits raw data. Therefore:
 
-- Test parser/schema ngay sau khi tạo descriptor.
-- Test processor trực tiếp để xác minh logic thuần.
-- Test relations qua final entity sau khi Catalog processing/stitching hoàn tất.
-- Không giả định `POST /locations` trả về nghĩa là toàn bộ entity đã sẵn sàng để query.
+- Test parsing/schema directly after constructing descriptors.
+- Test processors directly to verify pure logic.
+- Test relations via the final entity after Catalog processing/stitching completes.
+- Do not assume `POST /locations` returning means every entity is immediately ready to query.
 
-Catalog có tính eventual consistency. Trong integration test, dùng polling có deadline để chờ entity hoặc relation đạt trạng thái mong đợi, không dùng một khoảng sleep cố định rồi giả định backend đã xử lý xong.
+The Catalog is eventually consistent. In integration tests, use polling with a deadline to wait for the entity or relation to reach the expected state—never use a fixed sleep assuming the backend has finished processing.
 
-## 4. Entity descriptor có cấu trúc gì?
+## 4. What Is the Structure of an Entity Descriptor?
 
-Descriptor YAML và entity JSON có cùng semantics. Một descriptor cơ bản có envelope:
+YAML descriptors and entity JSON share the same semantics. A basic descriptor has an envelope:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -86,65 +86,65 @@ spec:
   system: payments-platform
 ~~~
 
-Các field cần kiểm tra:
+Fields to verify:
 
-| Field | Mục đích | Assertion điển hình |
+| Field | Purpose | Typical Assertions |
 | --- | --- | --- |
-| `apiVersion` | Phiên bản model của kind | Đúng version được hỗ trợ |
-| `kind` | Loại entity | Nằm trong tập kind được phép |
-| `metadata.name` | Định danh entity | Có giá trị và đúng quy tắc tên |
-| `metadata.namespace` | Phân vùng định danh | Được chuẩn hóa hoặc mặc định đúng |
-| `metadata.labels` | Dữ liệu phân loại | Key/value là string và đúng format |
-| `metadata.annotations` | Metadata tích hợp | Key hợp lệ, value là string |
-| `spec` | Dữ liệu riêng của kind | Đủ field bắt buộc và đúng kiểu |
+| `apiVersion` | Model version for the kind | Matches supported version |
+| `kind` | Entity kind | Within allowed set of kinds |
+| `metadata.name` | Entity identifier | Present and follows naming rules |
+| `metadata.namespace` | Identity partition | Normalized or defaulted properly |
+| `metadata.labels` | Classification metadata | String keys/values and valid format |
+| `metadata.annotations` | Integration metadata | Valid keys, string values |
+| `spec` | Kind-specific data | Contains required fields with valid types |
 
-Không đưa `relations`, `status` hoặc `metadata.uid` vào descriptor như dữ liệu do người viết quản lý. Relations và status là output read-only do Catalog processors tạo; UID được Catalog gán và không phải định danh ổn định để dùng trong fixture hoặc external reference.
+Do not include `relations`, `status`, or `metadata.uid` in descriptors as author-managed data. Relations and status are read-only outputs generated by Catalog processors; UID is assigned by the Catalog and is not a stable identifier for fixtures or external references.
 
-## 5. Kiểm thử schema theo từng kind
+## 5. Testing Schemas by Kind
 
-Mỗi kind có schema và yêu cầu riêng. Không kiểm tra mọi entity chỉ bằng một bộ field chung:
+Each kind has its own schema and requirements. Do not validate all entities against a single generic set of fields:
 
-| Kind | Những field thường cần kiểm tra |
+| Kind | Fields Commonly Checked |
 | --- | --- |
 | `Component` | `spec.type`, `spec.lifecycle`, `spec.owner` |
 | `API` | `spec.type`, `spec.lifecycle`, `spec.owner`, `spec.definition` |
 | `Resource` | `spec.type`, `spec.owner` |
-| `System` | `spec.owner`; `spec.domain` nếu khai báo |
-| `Domain` | `spec.owner`; `spec.subdomainOf` nếu khai báo |
-| `Group` | `spec.type`, `spec.children`; `spec.members` nếu khai báo |
-| `User` | `spec.memberOf`; profile nếu có |
-| `Template` | API version và các field Scaffolder tương ứng |
+| `System` | `spec.owner`; `spec.domain` if declared |
+| `Domain` | `spec.owner`; `spec.subdomainOf` if declared |
+| `Group` | `spec.type`, `spec.children`; `spec.members` if declared |
+| `User` | `spec.memberOf`; `profile` if present |
+| `Template` | API version and corresponding Scaffolder fields |
 
-Hãy lấy schema theo Backstage version đang sử dụng. Ví dụ, `Template` có API version riêng so với Component; không copy nguyên `apiVersion` của Component sang mọi kind.
+Verify schemas against the Backstage version in use. For example, `Template` uses a different API version than `Component`; do not blindly copy `Component`'s `apiVersion` to every kind.
 
-Một số field như `spec.type` là taxonomy do tổ chức quy định. Catalog có thể chấp nhận nhiều giá trị, nhưng plugin có thể bật hành vi riêng theo type. Nên có test cho taxonomy được phép của tổ chức ở tầng policy/processor hoặc lint riêng.
+Some fields such as `spec.type` use organization-defined taxonomies. The Catalog may accept arbitrary strings, while plugins enable specific behaviors based on type. Add tests for the organization's allowed taxonomy at the policy/processor layer or via dedicated linting.
 
-## 6. Kiểm thử metadata và quy tắc định danh
+## 6. Testing Metadata and Identity Rules
 
-`metadata.name` là một phần của entity reference và phải duy nhất theo bộ ba kind, namespace, name. Quy tắc mặc định không phân biệt hoa thường và giới hạn ký tự/độ dài; organization có thể thay đổi một số field validators.
+`metadata.name` is part of the entity reference and must be unique across the `(kind, namespace, name)` tuple. Default rules are case-insensitive and restrict characters/length; organizations may customize certain field validators.
 
-Các ca kiểm thử nên có:
+Test cases to include:
 
-- Tên hợp lệ ở giới hạn độ dài tối thiểu/tối đa.
-- Tên có chữ hoa và kiểm tra uniqueness không phân biệt hoa thường.
-- Tên có dấu cách, slash hoặc colon.
-- Namespace bị bỏ trống và trường hợp namespace mặc định.
-- Hai entity cùng name nhưng khác kind.
-- Hai entity cùng kind/name nhưng khác namespace.
-- Hai descriptor cùng định danh được ingest từ hai location khác nhau.
+- Valid names at minimum/maximum length boundaries.
+- Names with uppercase letters and verifying case-insensitive uniqueness.
+- Names containing spaces, slashes, or colons.
+- Omitted namespace and default namespace handling.
+- Two entities with the same name but different kinds.
+- Two entities with the same kind/name but different namespaces.
+- Two descriptors with the same identity ingested from two different locations.
 
-Không dùng `metadata.uid` làm khóa fixture ổn định. Unregister rồi register lại cùng descriptor có thể tạo UID khác. Dùng entity reference dạng `component:default/payments-api` để truy vấn và so sánh.
+Do not use `metadata.uid` as a stable fixture key. Unregistering and re-registering the same descriptor can produce a different UID. Use the entity reference such as `component:default/payments-api` for queries and comparisons.
 
-## 7. Kiểm thử labels, annotations, links và tags
+## 7. Testing Labels, Annotations, Links, and Tags
 
-Labels và annotations đều là key/value string nhưng phục vụ mục đích khác nhau:
+Labels and annotations are both string key/value maps, yet serve different purposes:
 
-- Labels phù hợp với phân loại và lọc entity.
-- Annotations phù hợp với metadata tích hợp, URL hoặc identifier của hệ thống ngoài.
-- Links là đường dẫn hiển thị cho người dùng, không nên được dùng làm nguồn quyền hoặc logic nghiệp vụ nếu không có contract riêng.
-- Tags là các chuỗi phục vụ phân loại/tìm kiếm.
+- Labels are suited for classifying and filtering entities.
+- Annotations are suited for integration metadata, URLs, or external system identifiers.
+- Links are user-facing URLs and should not be used as an authorization source or business logic trigger without an explicit contract.
+- Tags are strings used for categorization and search.
 
-Ví dụ descriptor:
+Example descriptor:
 
 ~~~yaml
 metadata:
@@ -165,22 +165,22 @@ metadata:
 
 Test:
 
-- Label/annotation key có prefix và name hợp lệ.
-- Value đúng kiểu string.
-- Prefix dành riêng `backstage.io/` không bị dùng sai mục đích.
-- Link có URL hợp lệ và title/type đúng contract của tổ chức.
-- Processor thêm annotation mà không xóa metadata có sẵn.
-- Processor chạy lại nhiều lần không tạo giá trị lặp hoặc ghi đè dữ liệu người dùng ngoài ý muốn.
+- Label/annotation keys have valid prefixes and names.
+- Values are strings.
+- The reserved `backstage.io/` prefix is not misused.
+- Links have valid URLs and titles/types matching the organization's contract.
+- Processors add annotations without wiping existing metadata.
+- Running a processor multiple times does not duplicate values or unintentionally overwrite user-provided data.
 
-## 8. Kiểm thử entity references
+## 8. Testing Entity References
 
-Entity reference là định danh chuẩn của entity, thường có dạng:
+An entity reference is an entity's canonical identifier, typically formatted as:
 
 ~~~text
 kind:namespace/name
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 component:default/payments-api
@@ -189,15 +189,15 @@ resource:default/payments-db
 api:default/payments-api
 ~~~
 
-Các field như `spec.owner`, `spec.system`, `spec.dependsOn`, `spec.providesApis`, `spec.consumesApis`, `spec.parent` hoặc `spec.members` có thể chứa reference. Reference rút gọn có semantics mặc định về kind hoặc namespace; vì vậy nên dùng full reference trong fixture tích hợp để assertion rõ ràng.
+Fields like `spec.owner`, `spec.system`, `spec.dependsOn`, `spec.providesApis`, `spec.consumesApis`, `spec.parent`, or `spec.members` may hold references. Shorthand references imply default kind or namespace semantics; therefore, use full references in integration fixtures so assertions stay unambiguous.
 
-Khi kiểm thử code xử lý entity reference, dùng helper trong `@backstage/catalog-model` như `parseEntityRef`, `stringifyEntityRef` hoặc helper tương ứng của version đang cài. Không tự tách chuỗi bằng dấu slash hoặc colon vì entity reference có quy tắc normalize và default namespace.
+When testing code that processes entity references, use helpers from `@backstage/catalog-model` such as `parseEntityRef`, `stringifyEntityRef`, or the equivalent helpers for the installed version. Do not split strings manually on slashes or colons, because entity references have specific normalization and default-namespace rules.
 
-## 9. Kiểm thử quan hệ: descriptor không chứa relations
+## 9. Testing Relations: Descriptors Do Not Contain `relations`
 
-`relations` là root field read-only trong final entity JSON. Descriptor YAML không khai báo `relations`; Catalog processors đọc các field như `spec.owner`, `spec.system`, `spec.dependsOn` rồi suy ra relation và gắn chúng vào entity cuối cùng.
+`relations` is a read-only root field in the final entity JSON. YAML descriptors do not declare `relations`; Catalog processors read fields such as `spec.owner`, `spec.system`, and `spec.dependsOn`, derive relations, and attach them to the final entity.
 
-Ví dụ descriptor khai báo:
+Example descriptor declaration:
 
 ~~~yaml
 spec:
@@ -209,7 +209,7 @@ spec:
     - api:default/payments-api
 ~~~
 
-Sau processing, API có thể trả:
+After processing, the API may return:
 
 ~~~json
 {
@@ -234,13 +234,13 @@ Sau processing, API có thể trả:
 }
 ~~~
 
-Test cần đọc `relations` từ Catalog API và so sánh `type` cùng `targetRef`. Relation response hiện hành dùng `targetRef`; không dựa vào field `target` cũ hoặc compatibility setting đã bị loại bỏ.
+Tests should read `relations` from the Catalog API and compare `type` and `targetRef`. The current relation response uses `targetRef`; do not rely on the legacy `target` field or removed compatibility settings.
 
-## 10. Các well-known relations cần kiểm thử
+## 10. Well-Known Relations to Test
 
-Catalog có một số cặp relation phổ biến:
+The Catalog defines several common relation pairs:
 
-| Relation từ entity nguồn | Relation ngược | Field descriptor thường tạo ra |
+| Relation from Source Entity | Inverse Relation | Descriptor Field Typically Producing It |
 | --- | --- | --- |
 | `ownedBy` | `ownerOf` | `spec.owner` |
 | `partOf` | `hasPart` | `spec.system`, `spec.domain` |
@@ -250,26 +250,26 @@ Catalog có một số cặp relation phổ biến:
 | `parentOf` | `childOf` | `spec.parent`, `spec.children` |
 | `memberOf` | `hasMember` | `spec.memberOf` |
 
-Quan hệ có hướng: `A.ownedBy.B` và `B.ownerOf.A` là hai relation ở hai entity khác nhau. Khi test inverse relation, query cả source và target entity sau stitching; đừng chỉ kiểm tra một phía.
+Relations are directional: `A.ownedBy.B` and `B.ownerOf.A` are two separate relations on two different entities. When testing inverse relations, query both source and target entities after stitching; do not inspect only one side.
 
-Không phải mọi cặp relation đều có thể suy ra từ một field đơn giản hoặc áp dụng cho mọi kind. Dùng descriptor format và well-known relations docs để chọn assertion đúng cho từng kind.
+Not every relation pair can be inferred from a simple field or applies to all kinds. Consult descriptor format and well-known relations documentation to pick the right assertions per kind.
 
-Relation `ownedBy` chủ yếu thể hiện trách nhiệm sở hữu để hiển thị trong Backstage. Không dùng riêng relation này làm cơ chế cấp quyền trong hệ thống runtime; authorization cần được kiểm tra bằng policy và quyền của hệ thống đích.
+The `ownedBy` relation primarily represents ownership responsibility for display in Backstage. Do not use this relation alone as a runtime authorization mechanism; authorization must be tested against policies and target system permissions.
 
-## 11. Fixture graph cho DEVOPS_BACKSTAGE
+## 11. Graph Fixture for DEVOPS_BACKSTAGE
 
-Một fixture nhỏ nhưng có nhiều cạnh giúp kiểm tra entity graph tốt hơn một Component đơn lẻ. Có thể dùng các entity:
+A small fixture with multiple edges tests the entity graph much better than a single isolated Component. You can use these entities:
 
-| Entity ref | Kind | Quan hệ mong đợi |
+| Entity Ref | Kind | Expected Relations |
 | --- | --- | --- |
-| `domain:default/commerce` | Domain | Được sở hữu bởi payments-team |
-| `group:default/payments-team` | Group | Sở hữu System, Component, API và Resource |
-| `system:default/payments-platform` | System | Thuộc domain commerce |
-| `component:default/payments-api` | Component | Thuộc System, cung cấp API, phụ thuộc Resource |
-| `api:default/payments-api` | API | Được Component cung cấp |
-| `resource:default/payments-db` | Resource | Là dependency của Component |
+| `domain:default/commerce` | Domain | Owned by `payments-team` |
+| `group:default/payments-team` | Group | Owns System, Component, API, and Resource |
+| `system:default/payments-platform` | System | Part of domain `commerce` |
+| `component:default/payments-api` | Component | Part of System, provides API, depends on Resource |
+| `api:default/payments-api` | API | Provided by Component |
+| `resource:default/payments-db` | Resource | Dependency of Component |
 
-Ví dụ `catalog-info.yaml` nhiều document:
+Example multi-document `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -335,25 +335,25 @@ spec:
     - resource:default/payments-db
 ~~~
 
-Fixture này có thể được dùng cho schema, ingestion, relation, query và regression tests. Nếu test chạy với Catalog Rules tùy chỉnh, phải allow các kind có trong fixture.
+This fixture can be reused across schema, ingestion, relation, query, and regression tests. If tests run with custom Catalog Rules, make sure all kinds in the fixture are allowed.
 
-## 12. Kiểm thử YAML parsing và nhiều documents
+## 12. Testing YAML Parsing and Multi-Document Files
 
-Một file Catalog có thể chứa một hoặc nhiều YAML documents, được phân tách bằng `---`. Kiểm thử parsing cần bao gồm:
+A Catalog file may contain one or more YAML documents separated by `---`. Parsing tests should cover:
 
-- YAML hợp lệ với một entity.
-- YAML hợp lệ với nhiều entity.
-- Thiếu `apiVersion`, `kind`, `metadata` hoặc `metadata.name`.
-- Sai indentation, scalar/list/object sai cấu trúc.
-- Nhiều YAML document nhưng một document bị lỗi.
-- Placeholder `$text`, `$json`, `$yaml` nếu location/processor hỗ trợ.
-- File include/reference tương đối nếu nguồn có cấu trúc nhiều file.
+- Valid YAML with a single entity.
+- Valid YAML with multiple entities.
+- Missing `apiVersion`, `kind`, `metadata`, or `metadata.name`.
+- Invalid indentation, mismatched scalar/list/object structures.
+- Multiple YAML documents where one document is invalid.
+- `$text`, `$json`, `$yaml` placeholders if supported by the location/processor.
+- Relative file includes/references if the source uses a multi-file structure.
 
-Đừng chỉ parse YAML bằng một thư viện generic rồi kết luận descriptor hợp lệ. YAML parser chỉ xác nhận cú pháp; Catalog schema và processor mới kiểm tra semantics của entity.
+Do not parse YAML with a generic library alone and conclude the descriptor is valid. A YAML parser checks only syntax; Catalog schemas and processors validate entity semantics.
 
-## 13. Kiểm thử schema bằng Catalog API
+## 13. Testing Schemas via the Catalog API
 
-Catalog API cung cấp `POST /validate-entity` để kiểm tra entity gửi lên có lỗi schema hay không. Request gồm `location` và `entity`:
+The Catalog API exposes `POST /validate-entity` to test whether a submitted entity has schema errors. The request contains `location` and `entity`:
 
 ~~~ts
 import request from 'supertest';
@@ -381,15 +381,15 @@ it('validates a valid Component descriptor', async () => {
 });
 ~~~
 
-`startCatalogTestBackend` là helper của test suite do nhóm dự án tạo để khởi động Catalog backend bằng `startTestBackend`; helper này không phải API built-in của Backstage. Trong test thực tế, đăng ký `catalogPlugin()` và các module/config cần thiết trong `features`.
+`startCatalogTestBackend` is a test-suite helper created by the project team to boot the Catalog backend via `startTestBackend`; it is not a built-in Backstage API. In actual tests, register `catalogPlugin()` and the required modules/config in `features`.
 
-Viết thêm ca invalid entity: bỏ `metadata.name`, đặt `spec.owner` thành object hoặc thiếu field bắt buộc của kind. Xác minh status và lỗi validation theo contract của Backstage version đang dùng. Endpoint này không chứng minh entity đã được ingest, rules đã cho phép hoặc relations đã được stitch.
+Add invalid entity cases: omit `metadata.name`, set `spec.owner` to an object, or omit required fields for the kind. Verify status codes and validation errors against the Backstage version in use. This endpoint does not prove the entity has been ingested, that rules permit it, or that relations have been stitched.
 
-## 14. Kiểm thử Catalog Rules
+## 14. Testing Catalog Rules
 
-Catalog Rules kiểm soát kind nào được phép ingest. Mặc định Catalog cho phép `Component`, `API` và `Location`. Khi khai báo `catalog.rules`, cấu hình mới thay thế default rules; cần đưa các kind mặc định trở lại nếu vẫn muốn dùng.
+Catalog Rules control which kinds are permitted for ingestion. By default, the Catalog allows `Component`, `API`, and `Location`. When `catalog.rules` is configured, it replaces the default rules; you must explicitly re-include the default kinds if you still want them.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 catalog:
@@ -409,22 +409,22 @@ catalog:
 
 Test matrix:
 
-| Input | Rule | Kết quả mong đợi |
+| Input | Rule | Expected Result |
 | --- | --- | --- |
-| Component từ location thường | Global allow Component | Được ingest |
-| Template từ location thường | Global allow Template | Được ingest |
-| Group từ `org-data.yaml` | Location-specific allow Group | Được ingest |
-| Group từ location khác | Không có rule cho Group | Bị từ chối |
-| User từ location thường | Không có rule cho User | Bị từ chối |
-| Bất kỳ kind nào | `catalog.rules: []` | Không kind nào được phép |
+| Component from regular location | Global allow `Component` | Ingested |
+| Template from regular location | Global allow `Template` | Ingested |
+| Group from `org-data.yaml` | Location-specific allow `Group` | Ingested |
+| Group from another location | No rule allowing `Group` | Rejected |
+| User from regular location | No rule allowing `User` | Rejected |
+| Any kind | `catalog.rules: []` | No kinds allowed |
 
-Test riêng trường hợp quên thêm `Component`, `API`, `Location` khi cấu hình global rules; đây là lỗi cấu hình phổ biến khiến các descriptor trước đó hợp lệ đột nhiên không còn được ingest.
+Explicitly test forgetting to include `Component`, `API`, and `Location` when configuring global rules; this is a common misconfiguration that causes previously valid descriptors to stop ingesting.
 
-Rule khai báo trực tiếp dưới một entry trong `catalog.locations` áp dụng cho static location đó. Hãy test trường hợp này bằng cách khởi động test backend với đúng config location và xác nhận entity được/không được ingest từ location tương ứng; đừng suy luận kết quả chỉ từ một request đăng ký location động.
+Rules declared directly under an entry in `catalog.locations` apply to that static location. Test this case by starting the test backend with the actual location config and confirming entities are or are not ingested from that location; do not infer results solely from a dynamic location registration request.
 
-## 15. Dry-run location trước khi ghi Catalog
+## 15. Dry-Run Locations Before Writing to the Catalog
 
-Catalog API hỗ trợ `POST /locations?dryRun=true`. Endpoint thực hiện validation location nhưng không ghi location vào database. Nếu validation thành công, response có thể chứa `entities` được đọc từ location.
+The Catalog API supports `POST /locations?dryRun=true`. This endpoint validates the location without writing it to the database. If validation succeeds, the response may contain `entities` read from the location.
 
 ~~~ts
 it('accepts a location containing the expected entity kinds', async () => {
@@ -447,28 +447,28 @@ it('accepts a location containing the expected entity kinds', async () => {
 });
 ~~~
 
-Ví dụ cần có URL reader/integration test double phục vụ nội dung fixture ở URL giả. `dryRun=true` giúp kiểm tra location và nội dung mà không để lại registration trong database; vẫn cần test ingestion thật ở một số integration cases để kiểm tra processing và stitching.
+This example requires a URL reader or integration test double serving fixture contents at the fake URL. `dryRun=true` lets you check locations and contents without leaving registrations in the database; you still need real ingestion tests in several integration cases to verify processing and stitching.
 
-## 16. Kiểm thử location analysis và quyền truy cập
+## 16. Testing Location Analysis and Access Permissions
 
-`POST /analyze-location` cho phép Catalog phân tích location, chạy location analyzers và có thể thực hiện một phần pipeline ở chế độ dry-run để gợi ý entity files hoặc field cần nhập.
+`POST /analyze-location` allows the Catalog to analyze a location, run location analyzers, and optionally run part of the pipeline in dry-run mode to suggest entity files or fields to enter.
 
-Khi Permission Framework được bật, caller cần quyền `catalog.location.analyze`. Bài test cần kiểm tra:
+When the Permission Framework is enabled, the caller needs the `catalog.location.analyze` permission. Tests should verify:
 
-- Caller được cấp permission có thể phân tích location.
-- Caller thiếu permission bị từ chối.
-- URL ngoài allowlist không được đọc.
-- Analyzer nhận đúng SCM integration và file name.
-- `existingEntityFiles` phản ánh entity đã đăng ký hoặc chưa đăng ký.
-- Phân tích không ghi entity/location ngoài ý muốn.
+- Callers granted the permission can analyze locations.
+- Callers lacking the permission are denied.
+- URLs outside the allowlist are not read.
+- Analyzers receive the right SCM integration and file name.
+- `existingEntityFiles` reflects already registered vs. unregistered entities.
+- Analysis does not write unexpected entities or locations.
 
-Location analysis có thể dùng UrlReader và integration trong service context. Giới hạn `backend.reading.allow` và test allowlist host để không biến test location thành một SSRF path.
+Location analysis may use `UrlReader` and integrations within the service context. Restrict `backend.reading.allow` and test host allowlists so location testing does not become an SSRF path.
 
-## 17. Kiểm thử custom EntityPolicy
+## 17. Testing Custom EntityPolicy
 
-`EntityPolicy` áp dụng validation hoặc mutation cho entity khi đi vào Catalog. `enforce(entity)` trả entity đã kiểm tra/biến đổi, `undefined` nếu policy không xử lý hoặc throw nếu entity phải bị từ chối.
+`EntityPolicy` applies validation or mutation to an entity entering the Catalog. `enforce(entity)` returns the checked/transformed entity, `undefined` if the policy does not apply, or throws if the entity must be rejected.
 
-Các policy built-in thường gặp:
+Common built-in policies:
 
 - `SchemaValidEntityPolicy`
 - `FieldFormatEntityPolicy`
@@ -476,7 +476,7 @@ Các policy built-in thường gặp:
 - `GroupDefaultParentEntityPolicy`
 - `NoForeignRootFieldsEntityPolicy`
 
-Nếu tổ chức có custom policy, test policy như pure function:
+If the organization defines custom policies, test them as pure functions:
 
 ~~~ts
 describe('CompanyEntityPolicy', () => {
@@ -503,19 +503,19 @@ describe('CompanyEntityPolicy', () => {
 });
 ~~~
 
-Giữ thứ tự policy phù hợp với contract: schema validation cần chạy trước policy phụ thuộc vào cấu trúc TypeScript hợp lệ. Khi thay đổi field validators hoặc policy mặc định, thêm regression fixture cho dữ liệu cũ đang tồn tại trong Catalog.
+Keep policy ordering consistent with the contract: schema validation must run before policies that rely on a valid TypeScript structure. When changing field validators or default policies, add regression fixtures for older data already existing in the Catalog.
 
-## 18. Kiểm thử custom Catalog Processor
+## 18. Testing Custom Catalog Processors
 
-Processor chạy trên mọi entity trong processing loop. Ba method thường có vai trò:
+Processors run on every entity inside the processing loop. Three methods typically play key roles:
 
-| Method | Vị trí | Kiểm thử |
+| Method | Position | What to Test |
 | --- | --- | --- |
-| `preProcessEntity` | Trước schema/kind validation | Enrichment không làm mất field cũ |
-| `validateEntityKind` | Sau pre-processing và basic validation | Kind được nhận diện, schema custom đúng/sai |
-| `postProcessEntity` | Sau khi entity hợp lệ | Relations, metadata hoặc child entities được phát ra đúng |
+| `preProcessEntity` | Before schema/kind validation | Enrichment preserves existing fields |
+| `validateEntityKind` | After pre-processing and basic validation | Kind recognized, custom schema accepts/rejects properly |
+| `postProcessEntity` | After entity is valid | Relations, metadata, or child entities emitted properly |
 
-Ví dụ processor validation:
+Example validation processor:
 
 ~~~ts
 async validateEntityKind(entity: Entity): Promise<boolean> {
@@ -536,34 +536,34 @@ async validateEntityKind(entity: Entity): Promise<boolean> {
 }
 ~~~
 
-Unit test nên bao gồm:
+Unit tests should include:
 
-- Kind không thuộc processor trả `false`, không chiếm quyền xử lý kind khác.
-- Kind được hỗ trợ và hợp lệ trả `true`.
-- Kind được hỗ trợ nhưng sai schema throw lỗi rõ ràng.
-- `preProcessEntity` giữ nguyên annotations/labels đã có.
-- `postProcessEntity` chỉ phát relation/child entity cho đúng kind và apiVersion.
-- Processor có tính deterministic và idempotent qua nhiều processing cycles.
+- Kinds outside the processor's scope return `false` without claiming other kinds.
+- Supported and valid kinds return `true`.
+- Supported kinds failing custom schema throw a clear error.
+- `preProcessEntity` preserves existing annotations and labels.
+- `postProcessEntity` emits relations/child entities only for matching `kind` and `apiVersion`.
+- The processor is deterministic and idempotent across multiple processing cycles.
 
-Không kiểm tra processor bằng cách gọi Catalog API trong chính processor. Processor được gọi liên tục cho mọi entity; gọi ngược Catalog trong vòng xử lý có thể gây tải lớn, race condition và dữ liệu dao động.
+Do not test a processor by calling the Catalog API from inside the processor itself. Processors are called continuously for every entity; calling back into the Catalog during the processing loop causes heavy load, race conditions, and oscillating data.
 
-## 19. Kiểm thử thứ tự processor và priority
+## 19. Testing Processor Order and Priority
 
-Processor có priority mặc định là `20`; số nhỏ hơn chạy trước. Nếu processor A bổ sung annotation mà processor B đọc, phải xác định thứ tự và test nó.
+Processors have a default priority of `20`; lower numbers execute earlier. If processor A adds an annotation that processor B reads, you must define and test their order.
 
 Test:
 
-- Hai processor có priority khác nhau chạy đúng thứ tự.
-- Processor không có priority dùng default.
-- Cấu hình `catalog.processorOptions.<processorName>.priority` thay đổi thứ tự như mong đợi.
-- Processor bị disable không chạy.
-- Processor trả entity mới nhưng giữ các field không liên quan.
+- Two processors with different priorities execute in the expected order.
+- Processors without an explicit priority use the default.
+- `catalog.processorOptions.<processorName>.priority` config changes ordering as expected.
+- Disabled processors do not run.
+- Processors return a new entity while retaining unrelated fields.
 
-Không phụ thuộc thứ tự registration giữa các module khác nhau nếu framework không bảo đảm thứ tự đó. Nếu có dependency, dùng priority có chủ đích và integration test toàn bộ module set.
+Do not rely on registration order across separate modules unless the framework guarantees it. When dependencies exist, assign explicit priorities and run integration tests across the full module set.
 
-## 20. Kiểm thử relations và inverse relations
+## 20. Testing Relations and Inverse Relations
 
-Trong fixture graph, kiểm tra ít nhất hai phía:
+In the graph fixture, check at least both sides:
 
 ~~~ts
 expect(component.relations).toEqual(
@@ -593,92 +593,92 @@ expect(group.relations).toContainEqual({
 });
 ~~~
 
-Thêm assertion tương ứng cho `ownerOf`, `hasPart`, `dependencyOf`, `apiProvidedBy`, `apiConsumedBy`, `parentOf`/`childOf` và `memberOf`/`hasMember` khi fixture có các quan hệ đó.
+Add corresponding assertions for `ownerOf`, `hasPart`, `dependencyOf`, `apiProvidedBy`, `apiConsumedBy`, `parentOf`/`childOf`, and `memberOf`/`hasMember` when present in fixtures.
 
-Dùng matcher không phụ thuộc thứ tự mảng relation. Catalog không cam kết relation list được sắp theo thứ tự mà descriptor khai báo.
+Use order-independent array matchers for relations. The Catalog does not guarantee relations are ordered as declared in the descriptor.
 
-## 21. Kiểm thử dangling relations và eventual consistency
+## 21. Testing Dangling Relations and Eventual Consistency
 
-Một relation có thể trỏ tới entity chưa tồn tại trong Catalog. Ví dụ Component khai báo `spec.owner: group:default/payments-team` trước khi Group được ingest. Đây là dangling relation; bản thân việc target chưa xuất hiện không nhất thiết làm entity nguồn invalid.
+A relation can point to an entity that does not yet exist in the Catalog. For instance, a Component declares `spec.owner: group:default/payments-team` before the Group is ingested. This is a dangling relation; the target's absence does not inherently make the source entity invalid.
 
-Không viết processor hard validation bằng cách query Catalog để kiểm tra target tồn tại. Catalog là hệ thống eventually consistent; nếu entity thay đổi theo thời gian, hard-fail có thể khiến descriptor cũ đột nhiên không được ingest và gây race condition.
+Do not write hard validation in a processor by querying the Catalog to verify whether a target exists. The Catalog is eventually consistent; as entities change over time, hard failures can suddenly prevent previously valid descriptors from ingesting and cause race conditions.
 
-Test nên tách hai kỳ vọng:
+Tests should separate two expectations:
 
-- Relation source được tạo với `targetRef` chính xác, kể cả khi target chưa có trong index.
-- Khi target được ingest và stitching hoàn tất, entity đích có inverse relation nếu model/processor hỗ trợ.
+- The source relation is created with the exact `targetRef`, even if the target is not in the index yet.
+- Once the target is ingested and stitching finishes, the target entity receives the inverse relation if supported by the model/processor.
 
-Nếu tổ chức muốn cảnh báo relation bị dangling, thực hiện ở reporting/health check hoặc lint pipeline riêng, thay vì chặn ingestion cho lỗi tham chiếu mềm. Chỉ hard-fail khi shape sai đến mức consumer không thể xử lý an toàn, ví dụ `spec.owner` là number thay vì string.
+If the organization wants warnings for dangling relations, implement them in reporting/health checks or a separate lint pipeline instead of blocking ingestion on soft reference errors. Hard-fail only when the shape is malformed enough that consumers cannot process it safely, such as `spec.owner` being a number instead of a string.
 
-## 22. Kiểm thử custom relations và custom kinds
+## 22. Testing Custom Relations and Custom Kinds
 
-Nếu cần kind riêng như `Technology`, có thể viết custom processor với schema validator và relation emission. Dùng `apiVersion` thuộc namespace của tổ chức, ví dụ `example.com/v1alpha1`; không tạo version mới trong namespace `backstage.io`.
+If a custom kind such as `Technology` is needed, you can write a custom processor with a schema validator and relation emission. Use an organization-owned `apiVersion`, such as `example.com/v1alpha1`; do not invent new versions under the `backstage.io` namespace.
 
-Test custom processor:
+Test the custom processor:
 
-- `validateEntityKind` chỉ nhận đúng `apiVersion` + `kind`.
-- JSON Schema từ chối field sai kiểu hoặc field bắt buộc bị thiếu.
-- `postProcessEntity` phát relation đúng source/target reference.
-- Relation type không xung đột với well-known relation.
-- Consumer plugin có thể đọc custom kind và relation contract.
+- `validateEntityKind` accepts only the matching `apiVersion` + `kind`.
+- JSON Schema rejects mistyped or missing required fields.
+- `postProcessEntity` emits relations with accurate source/target references.
+- Relation types do not conflict with well-known relations.
+- Consumer plugins can read the custom kind and relation contract.
 
-Một lựa chọn khác là Catalog Model Layers, nhưng đây là alpha feature và API có thể thay đổi giữa releases. Model layer cho phép khai báo JSON Schema và relation pairs. Nếu dùng, pin package versions, kiểm tra compatibility khi nâng cấp và test inverse relation cho từng kind pair. Model layer không tự động mở rộng `allowedKinds` của relation field.
+Another option is Catalog Model Layers, though this is an alpha feature whose API may change between releases. Model layers allow declaring JSON Schemas and relation pairs. If used, pin package versions, test compatibility during upgrades, and verify inverse relations for each kind pair. Model layers do not automatically expand `allowedKinds` on relation fields.
 
-## 23. Kiểm thử Entity Provider và Processor đúng vai trò
+## 23. Testing Entity Providers and Processors in Their Proper Roles
 
-Entity provider và processor đều tham gia Catalog ingestion nhưng có trách nhiệm khác nhau:
+Both entity providers and processors participate in Catalog ingestion, yet they carry distinct responsibilities:
 
-| Thành phần | Nên dùng khi | Kiểm thử trọng tâm |
+| Component | When to Use | Testing Focus |
 | --- | --- | --- |
-| Entity provider | Đồng bộ entity từ hệ thống nguồn theo lịch hoặc webhook | Full snapshot, delta, add/update/remove, duplicate ownership |
-| Processor | Đọc location type riêng, enrich, validate hoặc tạo relation | Transform, validation, emitted data, deterministic behavior |
-| Static location | Nguồn cố định trong app config | Location rules, file/url read, duplicate descriptors |
+| Entity provider | Syncing entities from an authoritative source on a schedule or via webhook | Full snapshot, delta, add/update/remove, duplicate ownership |
+| Processor | Reading custom location types, enriching, validating, or emitting relations | Transformations, validation, emitted data, deterministic behavior |
+| Static location | Fixed sources in app config | Location rules, file/URL reading, duplicate descriptors |
 
-Nếu nguồn ngoài đã có hệ thống authoritative và cần đồng bộ định kỳ, ưu tiên Entity Provider thay vì viết processor đi gọi API bên ngoài ở mỗi processing cycle. Provider cần test add/update/delete và đảm bảo hai provider không cùng sở hữu một entity reference.
+If an external source is already authoritative and needs periodic synchronization, prefer an Entity Provider over writing a processor that calls external APIs on every processing cycle. Providers must be tested for add/update/delete and to verify two providers do not claim ownership of the same entity reference.
 
-## 24. Kiểm thử duplicate entities và location lifecycle
+## 24. Testing Duplicate Entities and Location Lifecycle
 
-Catalog theo dõi nguồn sở hữu entity. Các trường hợp cần test:
+The Catalog tracks entity ownership by source. Scenarios to test:
 
-- Hai descriptor cùng `kind/namespace/name` từ hai location.
-- Hai lần register cùng location.
-- Location bị unregister và entity con được xóa.
-- Location bị thay đổi target.
-- Provider báo remove entity.
-- Processor ngừng emit child entity và child trở thành orphan.
-- Orphan cleanup theo `catalog.orphanStrategy`.
+- Two descriptors with the same `kind/namespace/name` from two locations.
+- Registering the same location twice.
+- Unregistering a location removes child entities.
+- Changing a location's target.
+- Provider emitting an entity removal.
+- Processor stopping emission of a child entity so it becomes an orphan.
+- Orphan cleanup per `catalog.orphanStrategy`.
 
-`POST /locations` trả `409 Conflict` khi location đã tồn tại. Với entity được location/provider quản lý, không nên chỉ xóa entity trực tiếp rồi kỳ vọng nó biến mất vĩnh viễn; nguồn authoritative có thể khiến entity xuất hiện lại. Hãy unregister location hoặc yêu cầu provider loại entity khỏi tập dữ liệu của nó.
+`POST /locations` returns `409 Conflict` when a location already exists. For entities managed by a location or provider, do not merely delete the entity directly and expect it to stay gone permanently; the authoritative source can re-create it. Unregister the location or have the provider remove the entity from its dataset.
 
-## 25. Kiểm thử readonly mode và cấu hình Catalog
+## 25. Testing Readonly Mode and Catalog Configuration
 
-Khi `catalog.readonly: true`, Catalog không cho đăng ký hoặc xóa locations qua Catalog API. Đây là cấu hình thường dùng khi Backstage chỉ mirror một nguồn dữ liệu authoritative.
+When `catalog.readonly: true`, the Catalog disallows registering or deleting locations via the Catalog API. This configuration is commonly used when Backstage strictly mirrors an authoritative source.
 
-Test cấu hình:
+Test configuration:
 
-- `readonly: false` hoặc không khai báo: registration flow hoạt động theo policy.
-- `readonly: true`: location register/delete API bị chặn theo contract.
-- Static locations vẫn được đọc từ config.
-- Provider có thể đồng bộ dữ liệu theo cơ chế của provider.
-- Không có plugin khác phụ thuộc vào API register/delete location bị vô hiệu hóa.
+- `readonly: false` or omitted: registration flow works per policy.
+- `readonly: true`: location register/delete APIs are blocked per contract.
+- Static locations are still read from config.
+- Providers can still sync data via their mechanisms.
+- No other plugin depends on the disabled location register/delete APIs.
 
-Kiểm tra cấu hình `catalog.processorOptions`, `catalog.providerOptions`, `catalog.rules`, `catalog.locations` và `catalog.orphanStrategy` trong test backend bằng `mockServices.rootConfig` hoặc config fixture riêng.
+Verify `catalog.processorOptions`, `catalog.providerOptions`, `catalog.rules`, `catalog.locations`, and `catalog.orphanStrategy` in the test backend using `mockServices.rootConfig` or dedicated config fixtures.
 
-## 26. Kiểm thử Catalog API và entity query
+## 26. Testing the Catalog API and Entity Queries
 
-Catalog API trả về final entities sau processing và stitching. Những endpoint thường dùng trong test:
+The Catalog API returns final entities after processing and stitching. Endpoints commonly used in tests:
 
-| Endpoint | Mục đích |
+| Endpoint | Purpose |
 | --- | --- |
-| `GET /entities/by-name/{kind}/{namespace}/{name}` | Đọc một entity theo reference |
-| `GET /entities/by-query` | Query entities theo filter |
-| `POST /entities/by-refs` | Lấy nhiều entity theo refs |
-| `POST /validate-entity` | Validate entity schema |
-| `POST /locations?dryRun=true` | Validate location mà không ghi DB |
-| `POST /refresh` | Yêu cầu refresh entity |
-| `GET /locations` | Kiểm tra location đã đăng ký |
+| `GET /entities/by-name/{kind}/{namespace}/{name}` | Fetch a single entity by reference |
+| `GET /entities/by-query` | Query entities with filters |
+| `POST /entities/by-refs` | Fetch multiple entities by refs |
+| `POST /validate-entity` | Validate an entity schema |
+| `POST /locations?dryRun=true` | Validate a location without writing to the DB |
+| `POST /refresh` | Request entity refresh |
+| `GET /locations` | Inspect registered locations |
 
-Ví dụ truy vấn entity:
+Example entity query:
 
 ~~~ts
 const response = await request(server)
@@ -696,11 +696,11 @@ expect(response.body.relations).toEqual(
 );
 ~~~
 
-Khi query nhiều entity, dùng `fields` để chỉ lấy phần cần assertion và `limit`/cursor cho dữ liệu lớn. Không viết test phụ thuộc vào thứ tự mặc định của kết quả nếu không truyền `orderField`.
+When querying multiple entities, use `fields` to retrieve only what is needed for assertions, and use `limit`/cursors for large datasets. Do not write tests that depend on default ordering unless `orderField` is specified.
 
-## 27. Integration test bằng startTestBackend và supertest
+## 27. Integration Testing with `startTestBackend` and `supertest`
 
-`@backstage/backend-test-utils` cung cấp `startTestBackend` để khởi động backend harness cùng mock core services. Server trả về có thể được gọi bằng `supertest`.
+`@backstage/backend-test-utils` provides `startTestBackend` to boot a backend harness with mocked core services. The returned server can be called using `supertest`.
 
 ~~~ts
 import { startTestBackend, mockServices } from '@backstage/backend-test-utils';
@@ -756,17 +756,17 @@ describe('Catalog API integration', () => {
 });
 ~~~
 
-Đây là khung test minh họa; tên export và cách đăng ký feature cần khớp package version của Backstage app. Test schema endpoint không phải integration test relation. Để kiểm thử relations, thêm fixture location/provider và custom modules cần thiết, chờ final entity xuất hiện rồi query `relations` qua API.
+`startCatalogTestBackend` is an illustrative test-suite helper; export names and feature registration must match the Backstage app's package versions. Testing the schema endpoint is not a relation integration test. To test relations, add fixture locations/providers and required custom modules, wait for the final entity to appear, and query `relations` through the API.
 
-## 28. Chờ processing hoàn tất trong integration tests
+## 28. Waiting for Processing to Complete in Integration Tests
 
-Không nên dùng:
+Avoid using:
 
 ~~~ts
 await new Promise(resolve => setTimeout(resolve, 5000));
 ~~~
 
-Khoảng chờ cố định làm test chậm khi backend nhanh và flaky khi backend chậm. Dùng `waitFor` với timeout và polling interval rõ ràng:
+Fixed waits slow tests down when the backend is fast and make them flaky when the backend is slow. Use `waitFor` with an explicit timeout and polling interval:
 
 ~~~ts
 import { waitFor } from '@testing-library/react';
@@ -793,124 +793,124 @@ await waitFor(
 );
 ~~~
 
-Nếu test thất bại, lấy thêm `/entities/by-name/...` hoặc query processing status để biết entity chưa xuất hiện, bị reject hay processing error. Không tăng timeout vô hạn để che lỗi processor.
+If the test fails, inspect `/entities/by-name/...` or query processing status to see whether the entity never appeared, was rejected, or hit a processing error. Do not raise timeouts indefinitely to mask processor failures.
 
-## 29. Kiểm tra processing status và error reporting
+## 29. Checking Processing Status and Error Reporting
 
-Entity có thể mang `status.items` để phản ánh thông tin từ processing pipeline. Lỗi Catalog thường xuất hiện dưới type `backstage.io/catalog-processing`, với level như `error` hoặc `warning`.
+Entities may carry `status.items` reflecting information from the processing pipeline. Catalog errors commonly appear under type `backstage.io/catalog-processing` with levels such as `error` or `warning`.
 
 Test:
 
-- Descriptor hợp lệ không có processing error.
-- Descriptor sai schema có processing error/status theo contract.
-- Processor throw lỗi có message có thể chẩn đoán.
-- Entity trước đó hợp lệ không bị thay bằng phiên bản lỗi không hoàn chỉnh theo semantics Catalog.
-- Sau khi sửa descriptor và refresh, lỗi được giải quyết.
-- Warning không bị hiểu nhầm thành entity schema failure.
+- Valid descriptors have no processing errors.
+- Descriptors failing schema validation carry processing errors/status per contract.
+- Processors throwing errors produce diagnosable messages.
+- Previously valid entities are not overwritten with broken partial versions per Catalog semantics.
+- After fixing the descriptor and refreshing, the error clears.
+- Warnings are not mistaken for entity schema failures.
 
-Không đưa `status` root vào descriptor fixture. Status là dữ liệu read-only do processing pipeline gắn vào final entity.
+Do not add root `status` fields to descriptor fixtures. `status` is read-only data attached to the final entity by the processing pipeline.
 
-## 30. Regression matrix cho thay đổi Catalog
+## 30. Regression Matrix for Catalog Changes
 
-Khi thay schema, processor, Catalog Rules hoặc model layer, chạy lại các nhóm test:
+When modifying schemas, processors, Catalog Rules, or model layers, re-run these test groups:
 
-| Thay đổi | Regression bắt buộc |
+| Change | Required Regression |
 | --- | --- |
-| Đổi schema của Component | Fixture cũ, field bắt buộc, type, lifecycle và owner |
-| Đổi entity name/namespace validators | Name boundary, URL-safe refs, case-insensitive uniqueness |
-| Đổi `catalog.rules` | Default kinds, custom kinds, location-specific allowlist |
-| Đổi processor | Pre-process idempotency, validation, priority, errors |
-| Đổi relation generation | Forward/inverse relation, targetRef, dangling refs |
-| Đổi entity provider | Add/update/remove, duplicate ownership, orphan cleanup |
-| Đổi model layer | JSON Schema, relation pairs, allowedKinds và version compatibility |
-| Đổi Catalog API consumer | targetRef, fields/filter/pagination và error contract |
+| Component schema change | Existing fixtures, required fields, type, lifecycle, and owner |
+| Entity name/namespace validator change | Name boundaries, URL-safe refs, case-insensitive uniqueness |
+| `catalog.rules` change | Default kinds, custom kinds, location-specific allowlists |
+| Processor change | Pre-process idempotency, validation, priority, errors |
+| Relation generation change | Forward/inverse relations, `targetRef`, dangling refs |
+| Entity provider change | Add/update/remove, duplicate ownership, orphan cleanup |
+| Model layer change | JSON Schema, relation pairs, `allowedKinds`, and version compatibility |
+| Catalog API consumer change | `targetRef`, fields/filter/pagination, and error contracts |
 
-Nếu đang có dữ liệu Catalog production, thêm fixture lấy từ những descriptor đại diện đã được ẩn thông tin nhạy cảm. Mục tiêu là phát hiện thay đổi schema khiến entity cũ hợp lệ trước đây bắt đầu lỗi khi được processing lại.
+If production Catalog data exists, maintain anonymized fixtures taken from representative descriptors. The goal is to catch schema changes that cause previously valid entities to fail upon reprocessing.
 
 ## 31. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| YAML parse được nhưng không xuất hiện trong Catalog | Kind không được allow, location không đọc được hoặc processing fail | Kiểm tra dry-run, location rules và processing status |
-| `POST /validate-entity` pass nhưng entity không được ingest | Endpoint chỉ kiểm tra schema; rule/location/provider còn fail | Test `POST /locations?dryRun=true` và ingestion thật |
-| Group bị từ chối dù entity đúng schema | Global `catalog.rules` không allow Group | Thêm Group vào global hoặc location-specific rule |
-| Component/API mặc định không được ingest sau khi cấu hình rules | `catalog.rules` thay thế defaults | Khôi phục Component, API và Location trong allowlist |
-| Relation không xuất hiện trong YAML | Relations là output của processors | Query final entity sau processing |
-| Relation có `target` nhưng không có `targetRef` | Consumer dùng API contract cũ | Cập nhật assertion sang `targetRef` |
-| Inverse relation không có | Kind pair không được hỗ trợ hoặc model layer chưa khai báo pair | Kiểm tra well-known relation/model layer |
-| Relation target chưa tồn tại | Entity chưa được ingest hoặc reference sai | Phân biệt dangling reference với processing error |
-| Processor làm Catalog chậm | Gọi Catalog/upstream cho từng entity trong mỗi cycle | Giảm công việc, cache hoặc chuyển sync sang Entity Provider |
-| Test relation chập chờn | Assertion trước khi stitching hoàn tất | Poll API với deadline |
-| Entity xuất hiện lại sau khi delete | Location/provider vẫn sở hữu entity | Unregister location hoặc provider emit removal |
-| UID fixture thay đổi | Entity bị unregister/register lại | Dùng entityRef thay UID |
-| Duplicate entity bị skip | Nhiều descriptor cùng định danh | Kiểm tra kind/namespace/name và source locations |
-| Custom kind không được nhận | Processor không nhận đúng apiVersion/kind hoặc schema sai | Kiểm tra `validateEntityKind` và JSON Schema |
+| YAML parses yet entity never appears in Catalog | Kind disallowed, unreadable location, or processing failed | Inspect dry-run, location rules, and processing status |
+| `POST /validate-entity` passes yet entity is not ingested | Endpoint only checks schema; rules/location/provider still failing | Test `POST /locations?dryRun=true` and real ingestion |
+| Group rejected despite valid schema | Global `catalog.rules` does not allow `Group` | Add `Group` to global or location-specific rules |
+| Default Component/API stops ingesting after configuring rules | `catalog.rules` overrides defaults | Restore `Component`, `API`, and `Location` in the allowlist |
+| Relations missing in YAML | Relations are processor outputs | Query final entity after processing |
+| Relation has `target` instead of `targetRef` | Consumer using legacy API contract | Update assertions to `targetRef` |
+| Inverse relation missing | Kind pair unsupported or model layer omits pair | Check well-known relations/model layer |
+| Relation target does not exist yet | Entity not yet ingested or wrong reference | Distinguish dangling references from processing errors |
+| Processor slows down Catalog | Calling Catalog/upstream per entity on each cycle | Reduce work, cache, or move sync to an Entity Provider |
+| Relation test is flaky | Asserting before stitching finishes | Poll API with a deadline |
+| Entity reappears after deletion | Location/provider still owns the entity | Unregister location or have provider emit removal |
+| Fixture UID changes | Entity was unregistered/re-registered | Use `entityRef` instead of UID |
+| Duplicate entity skipped | Multiple descriptors share the same identity | Inspect kind/namespace/name and source locations |
+| Custom kind not recognized | Processor fails to match `apiVersion`/`kind` or invalid schema | Check `validateEntityKind` and JSON Schema |
 
-Thứ tự điều tra nên là **YAML parse → location/source → Catalog Rules → entity schema/policy → processor → processing status → stitching/relations → Catalog API**.
+The investigation order should be **YAML parse → location/source → Catalog Rules → entity schema/policy → processor → processing status → stitching/relations → Catalog API**.
 
-## 32. Bài thực hành
+## 32. Hands-On Exercise
 
-Xây dựng bộ kiểm thử Catalog cho DEVOPS_BACKSTAGE:
+Build a Catalog test suite for DEVOPS_BACKSTAGE:
 
-1. Tạo fixture graph gồm Group, Domain, System, Component, API và Resource.
-2. Viết descriptor tests cho envelope, metadata, labels, annotations và spec.
-3. Tạo ca invalid: thiếu owner, sai kind, sai apiVersion, metadata.name không hợp lệ và reference sai format.
-4. Gọi `POST /validate-entity` để kiểm tra schema.
-5. Cấu hình `catalog.rules` cho các kind cần thiết và kiểm tra location-specific rules.
-6. Gọi `POST /locations?dryRun=true` để kiểm tra location mà không ghi DB.
-7. Viết unit tests cho custom processor `preProcessEntity` và `validateEntityKind`.
-8. Ingest fixture vào Catalog test backend.
-9. Poll final entity qua Catalog API.
-10. Kiểm tra `ownedBy`, `ownerOf`, `partOf`, `hasPart`, `dependsOn`, `dependencyOf`, `providesApi` và `apiProvidedBy`.
-11. Thử relation trỏ tới target chưa tồn tại và xác nhận đây là dangling relation, không phải hard schema error.
-12. Thêm target entity, chờ stitching và kiểm tra inverse relation.
-13. Thử duplicate location, duplicate entity reference, unregister và orphan cleanup.
-14. Viết regression suite cho thay đổi Catalog Rules hoặc processor.
+1. Create a fixture graph containing Group, Domain, System, Component, API, and Resource.
+2. Write descriptor tests for envelope, metadata, labels, annotations, and spec.
+3. Add invalid cases: missing owner, invalid kind, invalid `apiVersion`, invalid `metadata.name`, and malformed reference.
+4. Call `POST /validate-entity` to verify schema validation.
+5. Configure `catalog.rules` for required kinds and test location-specific rules.
+6. Call `POST /locations?dryRun=true` to check a location without writing to the DB.
+7. Write unit tests for a custom processor's `preProcessEntity` and `validateEntityKind`.
+8. Ingest the fixture into the Catalog test backend.
+9. Poll the final entity via the Catalog API.
+10. Verify `ownedBy`, `ownerOf`, `partOf`, `hasPart`, `dependsOn`, `dependencyOf`, `providesApi`, and `apiProvidedBy`.
+11. Test a relation pointing to a non-existent target and confirm it is treated as a dangling relation rather than a hard schema error.
+12. Add the target entity, wait for stitching, and check the inverse relation.
+13. Test duplicate locations, duplicate entity references, unregistering, and orphan cleanup.
+14. Write a regression suite for changes to Catalog Rules or processors.
 
-Bảng ghi nhận:
+Recording table:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to Verify | Recorded Result |
 | --- | --- | --- |
-| Descriptor schema | Field bắt buộc và kiểu dữ liệu được kiểm tra | ... |
-| Entity reference | Kind/namespace/name được chuẩn hóa đúng | ... |
-| Catalog Rules | Kind/location được allow hoặc reject đúng | ... |
-| Policy | Entity policy trả đúng kết quả | ... |
-| Processor | Enrichment và validation deterministic | ... |
-| Relations | Forward/inverse relation đúng targetRef | ... |
-| Dangling refs | Không hard-fail chỉ vì target chưa tồn tại | ... |
-| Stitching | Final entity có đủ metadata/relations | ... |
-| Catalog API | Query/filter/fields trả đúng contract | ... |
-| Lifecycle | Duplicate, unregister và orphan cleanup đúng | ... |
-| Regression | Fixture cũ vẫn hợp lệ sau thay đổi | ... |
+| Descriptor schema | Required fields and data types checked | ... |
+| Entity reference | Kind/namespace/name normalized properly | ... |
+| Catalog Rules | Kinds/locations allowed or rejected properly | ... |
+| Policy | Entity policy returns expected results | ... |
+| Processor | Enrichment and validation are deterministic | ... |
+| Relations | Forward/inverse relations have accurate `targetRef` | ... |
+| Dangling refs | Do not hard-fail merely because target does not exist yet | ... |
+| Stitching | Final entity includes complete metadata/relations | ... |
+| Catalog API | Query/filter/fields follow contract | ... |
+| Lifecycle | Duplicates, unregistration, and orphan cleanup work properly | ... |
+| Regression | Legacy fixtures remain valid after changes | ... |
 
-## 33. Checklist trước khi merge Catalog changes
+## 33. Checklist Before Merging Catalog Changes
 
-- [ ] Fixture dùng đúng `apiVersion` và `kind` cho từng entity.
-- [ ] `metadata.name` và namespace có test boundary/uniqueness.
-- [ ] Required fields của từng kind được kiểm tra.
-- [ ] Labels, annotations, links và tags có test format.
-- [ ] Entity references dùng full refs trong integration fixtures.
-- [ ] Descriptor không chứa `relations`, `status` hoặc `metadata.uid`.
-- [ ] `POST /validate-entity` được dùng đúng phạm vi schema validation.
-- [ ] `POST /locations?dryRun=true` kiểm tra location mà không ghi database.
-- [ ] Catalog Rules giữ lại default kinds khi khai báo global allowlist.
-- [ ] Location-specific rules chỉ cấp kind cần thiết.
-- [ ] Custom policy/processor có unit tests.
-- [ ] Processor không query Catalog trong processing loop.
-- [ ] Processor deterministic và idempotent.
-- [ ] Relation tests đọc final entity sau stitching.
-- [ ] Assertion dùng `targetRef`, không dùng relation `target` cũ.
-- [ ] Forward/inverse relations được kiểm tra ở cả hai entity.
-- [ ] Dangling relation không bị nhầm với schema invalid.
-- [ ] Provider tests bao phủ add/update/remove và ownership.
-- [ ] Integration tests dùng polling có deadline thay vì sleep cố định.
-- [ ] Processing errors/status được kiểm tra và có thể chẩn đoán.
-- [ ] Regression fixtures bao phủ dữ liệu cũ trước khi thay schema/rules.
-- [ ] Alpha Catalog Model Layer APIs được pin version và có compatibility tests nếu sử dụng.
+- [ ] Fixtures use accurate `apiVersion` and `kind` for each entity.
+- [ ] `metadata.name` and namespace have boundary/uniqueness tests.
+- [ ] Required fields for each kind are verified.
+- [ ] Labels, annotations, links, and tags have format tests.
+- [ ] Entity references use full refs in integration fixtures.
+- [ ] Descriptors do not contain `relations`, `status`, or `metadata.uid`.
+- [ ] `POST /validate-entity` is used within its schema-validation scope.
+- [ ] `POST /locations?dryRun=true` validates locations without writing to the database.
+- [ ] Catalog Rules retain default kinds when declaring a global allowlist.
+- [ ] Location-specific rules grant only necessary kinds.
+- [ ] Custom policies/processors have unit tests.
+- [ ] Processors do not query the Catalog inside the processing loop.
+- [ ] Processors are deterministic and idempotent.
+- [ ] Relation tests read the final entity after stitching.
+- [ ] Assertions use `targetRef`, not legacy relation `target`.
+- [ ] Forward/inverse relations are verified on both entities.
+- [ ] Dangling relations are not confused with invalid schemas.
+- [ ] Provider tests cover add/update/remove and ownership.
+- [ ] Integration tests use polling with a deadline instead of fixed sleeps.
+- [ ] Processing errors/status are inspected and diagnosable.
+- [ ] Regression fixtures cover existing data before changing schemas/rules.
+- [ ] Alpha Catalog Model Layer APIs are version-pinned and have compatibility tests if used.
 
-Người học hoàn thành chủ đề **Kiểm thử — Kiểm thử entity descriptor, quan hệ và quy tắc catalog** khi có thể kiểm tra descriptor từ cú pháp đến schema, phân biệt policy với Catalog Rules và processor, xác minh relation được tạo sau processing/stitching, xử lý đúng dangling references và xây dựng integration tests ổn định cho Catalog API. Đây là nền tảng để **DEVOPS_BACKSTAGE** giữ Software Catalog nhất quán khi số lượng Component, API, Resource, Group và tích hợp DevOps tăng lên.
+Learners complete the **Testing — Testing Entity Descriptors, Relations, and Catalog Rules** topic when they can verify descriptors from syntax through schema, distinguish policies from Catalog Rules and processors, verify relations generated after processing/stitching, handle dangling references properly, and build stable integration tests for the Catalog API. This provides the foundation for **DEVOPS_BACKSTAGE** to keep the Software Catalog consistent as the number of Components, APIs, Resources, Groups, and DevOps integrations grows.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/)

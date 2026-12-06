@@ -1,19 +1,19 @@
-# Truy vấn theo thành phần của khóa ghép trong JPA
+# Querying by Components of a Composite Key in JPA
 
-Trong cơ sở dữ liệu quan hệ, **khóa chính ghép (composite primary key)** gồm từ hai cột trở lên. Ví dụ, mỗi dòng đơn hàng được xác định bằng cặp **(mã đơn hàng, số thứ tự dòng)**. Không thể dùng riêng `order_id` hoặc `line_no` để định danh duy nhất mọi dòng, nhưng ứng dụng vẫn thường cần lấy **tất cả các dòng của một đơn hàng**, tức truy vấn chỉ bằng **một thành phần của khóa ghép**.
+In relational databases, a **composite primary key** consists of two or more columns. For instance, each order line is identified by the pair **(order ID, line sequence number)**. Neither `order_id` nor `line_no` alone uniquely identifies every row, yet applications frequently need to fetch **all lines belonging to an order**—in other words, querying by **one component of the composite key**.
 
-Trong Jakarta Persistence (JPA), cách viết truy vấn phụ thuộc vào **cách ánh xạ khóa ghép**:
+In Jakarta Persistence (JPA), query syntax depends on **how the composite key is mapped**:
 
-- Với `@EmbeddedId`, các thành phần của khóa nằm trong một object nhúng; truy vấn dùng đường dẫn như `line.id.orderId`.
-- Với `@IdClass`, các trường mang `@Id` được khai báo trực tiếp trên entity; truy vấn dùng `line.orderId`.
-- `EntityManager.find(...)` tìm **đúng một entity theo toàn bộ khóa**, không phải cơ chế tìm theo một phần khóa.
-- JPQL, Criteria API hoặc phương thức truy vấn của Spring Data JPA có thể lọc theo **một hoặc nhiều thành phần** và trả về tập kết quả.
+- With `@EmbeddedId`, key components live inside an embedded object; queries use paths like `line.id.orderId`.
+- With `@IdClass`, `@Id`-annotated fields are declared directly on the entity; queries use `line.orderId`.
+- `EntityManager.find(...)` retrieves **exactly one entity by the full key**, not a partial-key lookup mechanism.
+- JPQL, the Criteria API, or Spring Data JPA query methods can filter by **one or more components** and return a result collection.
 
-Bài học dùng ví dụ đơn hàng để giải thích cú pháp, cách ánh xạ sang SQL, vấn đề số lượng kết quả, chỉ mục và những lỗi thường gặp.
+This lesson uses an order example to explain query syntax, SQL translation, result cardinality, indexing, and common pitfalls.
 
-## 1. Ví dụ dữ liệu có khóa chính ghép
+## 1. Sample Data with a Composite Primary Key
 
-Giả sử hệ thống bán hàng lưu danh sách mặt hàng thuộc đơn hàng trong bảng `order_lines`:
+Suppose a sales system stores order line items in the `order_lines` table:
 
 ~~~sql
 CREATE TABLE order_lines (
@@ -26,7 +26,7 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Dữ liệu minh họa:
+Sample data:
 
 | `order_id` | `line_no` | `product_code` | `quantity` |
 | ---: | ---: | --- | ---: |
@@ -36,47 +36,47 @@ Dữ liệu minh họa:
 | 1002 | 1 | BOOK-01 | 1 |
 | 1002 | 2 | NOTE-02 | 3 |
 
-Cặp `(1001, 1)` chỉ một dòng cụ thể. Nhưng điều kiện `order_id = 1001` trả về **ba dòng**. Điều kiện `line_no = 1` trả về **hai dòng** vì nhiều đơn hàng đều có dòng số 1.
+The pair `(1001, 1)` identifies one specific line. However, `order_id = 1001` returns **three rows**. `line_no = 1` returns **two rows** because multiple orders have a line number 1.
 
 ~~~text
-Khóa ghép của OrderLine = (orderId, lineNo)
-                         /               \
-                        /                 \
-               orderId = 1001           lineNo = 1
-               -> nhiều dòng             -> nhiều dòng
-                        \                 /
-                         \               /
-                     (1001, 1)
-                -> một dòng duy nhất
+Composite key of OrderLine = (orderId, lineNo)
+                             /               \
+                            /                 \
+                   orderId = 1001           lineNo = 1
+                   -> multiple rows         -> multiple rows
+                            \                 /
+                             \               /
+                             (1001, 1)
+                         -> one unique row
 ~~~
 
-Tính duy nhất được bảo đảm trên **toàn bộ tổ hợp khóa**, không được suy ra cho từng thành phần riêng lẻ.
+Uniqueness is guaranteed across **the entire key combination**, not inferred for any individual component on its own.
 
-### 1.1. Ba yêu cầu truy vấn khác nhau
+### 1.1. Three Distinct Query Requirements
 
 ~~~sql
--- Tìm chính xác một dòng theo toàn bộ khóa:
+-- Find exactly one line by the full key:
 SELECT * FROM order_lines
 WHERE order_id = 1001 AND line_no = 2;
 
--- Tìm nhiều dòng theo thành phần order_id:
+-- Find multiple lines by the order_id component:
 SELECT * FROM order_lines
 WHERE order_id = 1001
 ORDER BY line_no;
 
--- Tìm những dòng đầu tiên của các đơn hàng:
+-- Find the first lines across orders:
 SELECT * FROM order_lines
 WHERE line_no = 1
 ORDER BY order_id;
 ~~~
 
-JPA cho phép thực hiện cả ba, nhưng đường dẫn thuộc tính Java sẽ khác tên cột SQL và khác nhau giữa `@EmbeddedId` với `@IdClass`.
+JPA supports all three, though Java property paths differ from SQL column names and differ between `@EmbeddedId` and `@IdClass`.
 
-## 2. Biểu diễn khóa ghép bằng @EmbeddedId
+## 2. Representing a Composite Key with @EmbeddedId
 
-### 2.1. Tạo lớp khóa @Embeddable
+### 2.1. Creating the @Embeddable Key Class
 
-Sử dụng Jakarta Persistence 3.x với các import thuộc `jakarta.persistence.*`:
+Using Jakarta Persistence 3.x with imports from `jakarta.persistence.*`:
 
 ~~~java
 package com.example.shop.domain;
@@ -98,7 +98,7 @@ public class OrderLineId implements Serializable {
     private Integer lineNo;
 
     protected OrderLineId() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public OrderLineId(Long orderId, Integer lineNo) {
@@ -133,11 +133,11 @@ public class OrderLineId implements Serializable {
 }
 ~~~
 
-`OrderLineId` là **kiểu giá trị chứa cả hai thành phần khóa**. Nó không phải entity độc lập, không cần `@Entity` và không có bảng riêng. Lớp khóa cần đáp ứng yêu cầu khóa chính JPA, trong đó có constructor không tham số phù hợp, `Serializable` và các phương thức `equals/hashCode` nhất quán với ý nghĩa bằng nhau của hai khóa.
+`OrderLineId` is a **value type holding both key components**. It is not a standalone entity, needs no `@Entity`, and has no separate table. The key class must satisfy JPA primary key requirements, including an appropriate no-arg constructor, `Serializable`, and `equals/hashCode` consistent with key equality.
 
-Khi entity đang được quản lý, **không thay đổi giá trị khóa chính** của nó. Việc đổi `orderId` hoặc `lineNo` sau khi persist không phải cách cập nhật ID an toàn; nếu cần thay định danh, thường phải thực hiện nghiệp vụ xóa/tạo hoặc thiết kế lại định danh.
+While the entity is managed, **never modify its primary key values**. Changing `orderId` or `lineNo` after persisting is not a safe ID update; if identity must change, perform a business delete/recreate or redesign the identifier.
 
-### 2.2. Nhúng khóa vào entity
+### 2.2. Embedding the Key into the Entity
 
 ~~~java
 package com.example.shop.domain;
@@ -187,27 +187,27 @@ public class OrderLine {
     public void changeQuantity(int newQuantity) {
         if (newQuantity <= 0) {
             throw new IllegalArgumentException(
-                "Số lượng phải lớn hơn 0");
+                "Quantity must be greater than 0");
         }
         this.quantity = newQuantity;
     }
 }
 ~~~
 
-Ánh xạ tương ứng:
+Corresponding mapping:
 
-| Đường dẫn Java | Cột SQL | Có thuộc khóa chính? |
+| Java Path | SQL Column | Part of Primary Key? |
 | --- | --- | --- |
-| `line.id.orderId` | `order_id` | Có |
-| `line.id.lineNo` | `line_no` | Có |
-| `line.productCode` | `product_code` | Không |
-| `line.quantity` | `quantity` | Không |
+| `line.id.orderId` | `order_id` | Yes |
+| `line.id.lineNo` | `line_no` | Yes |
+| `line.productCode` | `product_code` | No |
+| `line.quantity` | `quantity` | No |
 
-Entity `OrderLine` có **một thuộc tính `id`** ở tầng Java, bên trong nó chứa **hai trường khóa**. Vì thế truy vấn JPQL đi qua `id` để truy cập từng thành phần.
+At the Java layer, `OrderLine` has **one `id` attribute**, which holds **two key fields** inside it. Therefore, JPQL queries traverse through `id` to reach each component.
 
-## 3. Truy vấn @EmbeddedId bằng JPQL
+## 3. Querying @EmbeddedId with JPQL
 
-JPQL làm việc với **entity và thuộc tính Java**, không sử dụng trực tiếp tên bảng/cột SQL. Nếu truy vấn muốn lọc theo mã đơn hàng `1001`:
+JPQL operates on **entities and Java attributes**, not directly on SQL table or column names. To filter by order ID `1001`:
 
 ~~~java
 List<OrderLine> lines = em.createQuery(
@@ -223,16 +223,16 @@ List<OrderLine> lines = em.createQuery(
 .getResultList();
 ~~~
 
-Đọc từng đoạn:
+Line by line:
 
-- `FROM OrderLine l`: dùng tên entity `OrderLine`, không phải tên bảng `order_lines`.
-- `l.id`: truy cập trường `@EmbeddedId` trong entity.
-- `l.id.orderId`: truy cập **thành phần `orderId` của khóa ghép**.
-- `:orderId`: tham số được bind bằng `setParameter`, tránh ghép chuỗi trực tiếp vào query.
-- `ORDER BY l.id.lineNo`: sắp theo phần khóa `lineNo`, làm thứ tự danh sách ổn định trong một đơn hàng.
-- `getResultList()`: trả về **danh sách** vì một `orderId` có thể tương ứng nhiều `OrderLine`.
+- `FROM OrderLine l`: uses the entity name `OrderLine`, not the table name `order_lines`.
+- `l.id`: accesses the `@EmbeddedId` field on the entity.
+- `l.id.orderId`: accesses **the `orderId` component of the composite key**.
+- `:orderId`: parameter bound via `setParameter`, avoiding string concatenation in queries.
+- `ORDER BY l.id.lineNo`: sorts by the `lineNo` key component for deterministic ordering within an order.
+- `getResultList()`: returns a **list** because one `orderId` can correspond to multiple `OrderLine` rows.
 
-Provider có thể phát sinh SQL tương đương:
+The provider can generate equivalent SQL:
 
 ~~~sql
 SELECT order_id, line_no, product_code, quantity
@@ -241,9 +241,9 @@ WHERE order_id = ?
 ORDER BY line_no;
 ~~~
 
-Cú pháp `l.id.orderId` là **đường dẫn thuộc tính**, còn `order_id` là **tên cột vật lý** do `@Column(name = "order_id")` quyết định.
+`l.id.orderId` is the **property path**, while `order_id` is the **physical column name** specified by `@Column(name = "order_id")`.
 
-### 3.1. Truy vấn theo thành phần thứ hai
+### 3.1. Querying by the Second Component
 
 ~~~java
 List<OrderLine> firstLines = em.createQuery(
@@ -259,9 +259,9 @@ List<OrderLine> firstLines = em.createQuery(
 .getResultList();
 ~~~
 
-Kết quả có thể bao gồm dòng đầu tiên của nhiều đơn hàng. Không nên gọi `getSingleResult()` với giả định `lineNo = 1` là duy nhất.
+Results can include the first line from multiple orders. Never call `getSingleResult()` assuming `lineNo = 1` is unique.
 
-### 3.2. Kết hợp hai thành phần khóa trong điều kiện WHERE
+### 3.2. Combining Both Key Components in WHERE
 
 ~~~java
 List<OrderLine> result = em.createQuery(
@@ -278,11 +278,11 @@ List<OrderLine> result = em.createQuery(
 .getResultList();
 ~~~
 
-Với tổ hợp đầy đủ, ràng buộc primary key bảo đảm kết quả có **tối đa một dòng**. Tuy vậy, khi đã có cả hai giá trị khóa và chỉ cần lấy entity, `EntityManager.find` thường rõ ý định hơn (xem mục 4).
+With the full combination, the primary key constraint guarantees **at most one row**. Even so, when you already have both key values and simply want the entity, `EntityManager.find` usually expresses intent more clearly (see section 4).
 
-### 3.3. Kết hợp một thành phần khóa với thuộc tính thông thường
+### 3.3. Combining a Key Component with a Regular Attribute
 
-Ví dụ tìm mặt hàng `BOOK-01` trong một đơn hàng:
+For example, finding item `BOOK-01` within an order:
 
 ~~~java
 List<OrderLine> books = em.createQuery(
@@ -300,9 +300,9 @@ List<OrderLine> books = em.createQuery(
 .getResultList();
 ~~~
 
-Thành phần khóa được truy cập bằng `l.id.orderId`, còn trường thường chỉ cần `l.productCode`. Không cần và không nên tạo một `OrderLineId` giả có `lineNo = null` để lọc theo đơn hàng.
+The key component is accessed via `l.id.orderId`, while the regular field simply uses `l.productCode`. You do not need—and should not construct—a fake `OrderLineId` with `lineNo = null` to filter by order.
 
-### 3.4. Truy vấn khoảng của một thành phần khóa
+### 3.4. Range Query on a Key Component
 
 ~~~java
 List<OrderLine> range = em.createQuery(
@@ -321,46 +321,46 @@ List<OrderLine> range = em.createQuery(
 .getResultList();
 ~~~
 
-Điều kiện `BETWEEN` áp dụng cho trường `lineNo` có kiểu số. Đây là ví dụ về việc sử dụng **một hoặc nhiều thành phần khóa ghép như thuộc tính truy vấn bình thường**, miễn giữ đúng tên đường dẫn và kiểu dữ liệu.
+The `BETWEEN` predicate applies to the numeric `lineNo` field. This demonstrates using **one or more composite key components as ordinary query properties**, provided paths and data types match.
 
-## 4. Phân biệt EntityManager.find với truy vấn theo một phần khóa
+## 4. Distinguishing EntityManager.find from Partial-Key Queries
 
-`EntityManager.find(Class<T>, Object primaryKey)` tìm entity bằng **toàn bộ định danh**. Với `@EmbeddedId`:
+`EntityManager.find(Class<T>, Object primaryKey)` looks up an entity using **the entire identifier**. With `@EmbeddedId`:
 
 ~~~java
 OrderLineId key = new OrderLineId(1001L, 2);
 OrderLine line = em.find(OrderLine.class, key);
 
 if (line == null) {
-    System.out.println("Không tìm thấy dòng (1001, 2)");
+    System.out.println("Line (1001, 2) not found");
 }
 ~~~
 
-JPA có thể lấy entity từ persistence context hiện hành hoặc thực hiện SQL nếu cần. Điều cần phân biệt là `find` trả về **một entity hoặc null**, vì key được cung cấp là khóa đầy đủ.
+JPA may retrieve the entity from the active persistence context or issue SQL if needed. The distinction is that `find` returns **one entity or null**, because the supplied key is complete.
 
-Trường hợp **sai tư duy**:
+**Flawed mental model**:
 
 ~~~java
-// Không dùng null để biểu thị "không lọc theo lineNo":
+// Do not use null to mean "do not filter by lineNo":
 OrderLineId partialKey = new OrderLineId(1001L, null);
 OrderLine line = em.find(OrderLine.class, partialKey);
 ~~~
 
-Ngoài việc constructor ví dụ chủ động không chấp nhận null, về mô hình dữ liệu, `(1001, null)` không phải primary key hoàn chỉnh. JPA không diễn giải trường null thành wildcard.
+Aside from the sample constructor intentionally rejecting null, in the data model `(1001, null)` is not a complete primary key. JPA does not interpret null fields as wildcards.
 
-Dùng JPQL/Criteria khi muốn lọc từng phần, dùng `find` khi đã có **đúng toàn bộ khóa**:
+Use JPQL/Criteria for partial filtering, and `find` when you already possess the **exact full key**:
 
-| Nhu cầu | Công cụ phù hợp | Kết quả dự kiến |
+| Requirement | Appropriate Tool | Expected Result |
 | --- | --- | --- |
-| Tìm `(1001, 2)` | `em.find(OrderLine.class, new OrderLineId(1001L, 2))` | Một entity hoặc null |
-| Tìm mọi dòng của đơn 1001 | JPQL/Criteria `l.id.orderId = :orderId` | Danh sách, có thể rỗng |
-| Tìm mọi dòng số 1 | JPQL/Criteria `l.id.lineNo = :lineNo` | Danh sách ở nhiều đơn hàng |
-| Đếm số dòng của đơn | JPQL `COUNT(l)` với `l.id.orderId` | Một số lượng |
-| Trả màn hình chỉ vài trường | JPQL projection | Danh sách DTO, không nhất thiết tạo managed entity |
+| Find `(1001, 2)` | `em.find(OrderLine.class, new OrderLineId(1001L, 2))` | Single entity or null |
+| Find all lines of order 1001 | JPQL/Criteria `l.id.orderId = :orderId` | List, possibly empty |
+| Find all line number 1s | JPQL/Criteria `l.id.lineNo = :lineNo` | List across multiple orders |
+| Count lines in an order | JPQL `COUNT(l)` with `l.id.orderId` | A scalar count |
+| Return only a few fields to a screen | JPQL projection | List of DTOs, avoiding managed entities unnecessarily |
 
-## 5. Chỉ lấy các cột cần thiết từ khóa ghép
+## 5. Selecting Only Needed Columns from a Composite Key
 
-Không phải lúc nào màn hình cũng cần entity đầy đủ. Có thể chọn từng thuộc tính bằng JPQL:
+A screen does not always need the full entity. You can select individual attributes with JPQL:
 
 ~~~java
 List<Integer> lineNumbers = em.createQuery(
@@ -376,7 +376,7 @@ List<Integer> lineNumbers = em.createQuery(
 .getResultList();
 ~~~
 
-Nếu muốn kết quả có cấu trúc rõ ràng, dùng DTO record:
+For structured results, use a DTO record:
 
 ~~~java
 package com.example.shop.dto;
@@ -390,7 +390,7 @@ public record OrderLineRow(
 }
 ~~~
 
-JPQL constructor expression tạo record bằng đúng các giá trị chọn:
+A JPQL constructor expression instantiates the record directly with the selected values:
 
 ~~~java
 List<OrderLineRow> rows = em.createQuery(
@@ -411,9 +411,9 @@ List<OrderLineRow> rows = em.createQuery(
 .getResultList();
 ~~~
 
-`OrderLineRow` không phải entity JPA. Bản thân record không được quản lý bởi persistence context và không tự động cập nhật cơ sở dữ liệu khi thay đổi dữ liệu nguồn. Đường dẫn tới các thành phần khóa vẫn là `l.id.orderId` và `l.id.lineNo` dù kết quả không phải entity.
+`OrderLineRow` is not a JPA entity. The record itself is not managed by the persistence context and does not synchronize updates back to the database. Key component paths remain `l.id.orderId` and `l.id.lineNo` even when the result is not an entity.
 
-### 5.1. Đếm hoặc tổng hợp theo thành phần khóa
+### 5.1. Counting or Aggregating by a Key Component
 
 ~~~java
 Long count = em.createQuery(
@@ -428,7 +428,7 @@ Long count = em.createQuery(
 .getSingleResult();
 ~~~
 
-Hoặc đếm số dòng theo từng đơn hàng:
+Or counting lines per order:
 
 ~~~java
 List<Object[]> counts = em.createQuery(
@@ -442,13 +442,13 @@ List<Object[]> counts = em.createQuery(
 ).getResultList();
 ~~~
 
-`COUNT` trả về `Long`. Với truy vấn nhóm, mỗi phần tử `Object[]` có giá trị đầu là `orderId` và giá trị thứ hai là số dòng. Trong ứng dụng lớn, có thể thay `Object[]` bằng DTO constructor projection để tránh ép kiểu thủ công.
+`COUNT` returns `Long`. In the grouped query, each `Object[]` holds `orderId` first and the line count second. In larger applications, replace `Object[]` with a DTO constructor projection to avoid manual casting.
 
-## 6. Truy vấn theo thành phần khóa bằng Criteria API
+## 6. Querying by Key Components with the Criteria API
 
-Criteria API hữu ích khi bộ lọc được dựng động từ đầu vào người dùng hoặc khi muốn viết một query builder tái sử dụng.
+The Criteria API is helpful when filters are constructed dynamically from user input or inside reusable query builders.
 
-Với `@EmbeddedId`, đường dẫn Criteria phải đi qua `id`:
+With `@EmbeddedId`, Criteria paths must traverse through `id`:
 
 ~~~java
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -472,11 +472,11 @@ List<OrderLine> result =
     em.createQuery(query).getResultList();
 ~~~
 
-Ở đây, `line.get("id").get("orderId")` tương ứng JPQL `l.id.orderId`. Các chuỗi `"id"`, `"orderId"` và `"lineNo"` là **tên thuộc tính Java**, không phải `"order_id"` hoặc `"line_no"` ở database.
+Here, `line.get("id").get("orderId")` corresponds to JPQL `l.id.orderId`. Strings `"id"`, `"orderId"`, and `"lineNo"` are **Java attribute names**, not `"order_id"` or `"line_no"` in the database.
 
-### 6.1. Bộ lọc động nhiều điều kiện
+### 6.1. Dynamic Multi-Condition Filters
 
-Ví dụ tùy chọn lọc theo `orderId`, dải `lineNo` hoặc `productCode`:
+Example optionally filtering by `orderId`, `lineNo` minimum, or `productCode`:
 
 ~~~java
 import jakarta.persistence.criteria.Predicate;
@@ -523,25 +523,25 @@ public List<OrderLine> searchLines(
 }
 ~~~
 
-Nếu không có điều kiện lọc, ví dụ trên sẽ trả toàn bộ dòng có trong bảng. Ở API thực tế cần **quy tắc kiểm soát quyền, giới hạn số kết quả và phân trang**; đặc biệt không nên vô tình cho phép người dùng truy vấn dữ liệu của các đơn hàng không thuộc phạm vi họ được truy cập.
+If no filters are supplied, the example returns every row in the table. Real APIs need **authorization rules, result limits, and pagination**; take special care never to let users query lines of orders outside their authorized scope.
 
-### 6.2. Sử dụng static metamodel nếu có
+### 6.2. Using the Static Metamodel When Available
 
-Nếu dự án tạo JPA static metamodel, ví dụ `OrderLine_` và `OrderLineId_`, việc truy cập có thể trở thành:
+If the project generates the JPA static metamodel, such as `OrderLine_` and `OrderLineId_`, paths can be written as:
 
 ~~~java
 root.get(OrderLine_.id).get(OrderLineId_.orderId)
 ~~~
 
-Lợi ích là giảm lỗi đánh sai tên thuộc tính, đồng thời IDE/compiler kiểm tra kiểu tốt hơn. Việc sinh metamodel cần annotation processor/build configuration phù hợp, và đây là lựa chọn thêm; query dùng tên chuỗi vẫn hợp lệ.
+This prevents typos in attribute names and gives stronger compile-time type checking in IDEs. Generating the metamodel requires appropriate annotation-processor/build setup and is optional; string-based queries remain valid.
 
-## 7. Khi dùng @IdClass: đường dẫn truy vấn khác gì?
+## 7. With @IdClass: How Do Query Paths Differ?
 
-`@IdClass` là cách ánh xạ khóa ghép khác trong JPA. Thay vì một field `@EmbeddedId`, entity khai báo **nhiều thuộc tính `@Id` trực tiếp**.
+`@IdClass` is JPA's alternative way of mapping composite keys. Instead of an `@EmbeddedId` field, the entity declares **multiple `@Id` attributes directly**.
 
-Giả sử tồn kho được xác định bởi hai trường `warehouseCode` và `sku`.
+Suppose inventory stock is identified by `warehouseCode` and `sku`.
 
-### 7.1. Lớp khóa cho @IdClass
+### 7.1. Key Class for @IdClass
 
 ~~~java
 package com.example.shop.domain;
@@ -583,9 +583,9 @@ public class InventoryStockId implements Serializable {
 }
 ~~~
 
-Tên và kiểu các trường khóa trong `InventoryStockId` phải tương ứng với thuộc tính `@Id` của entity. Ở ví dụ này, cả hai là `String`.
+Key field names and types in `InventoryStockId` must match the entity's `@Id` attributes. In this example, both are `String`.
 
-### 7.2. Entity dùng @IdClass
+### 7.2. Entity Using @IdClass
 
 ~~~java
 package com.example.shop.domain;
@@ -629,7 +629,7 @@ public class InventoryStock {
 }
 ~~~
 
-SQL schema tương ứng:
+Corresponding SQL schema:
 
 ~~~sql
 CREATE TABLE inventory_stock (
@@ -640,9 +640,9 @@ CREATE TABLE inventory_stock (
 );
 ~~~
 
-### 7.3. JPQL theo từng trường của @IdClass
+### 7.3. JPQL by Individual Fields with @IdClass
 
-Do các trường khóa nằm **trực tiếp trên entity**, JPQL không đi qua `id`:
+Because key fields sit **directly on the entity**, JPQL does not traverse through `id`:
 
 ~~~java
 List<InventoryStock> stocks = em.createQuery(
@@ -658,7 +658,7 @@ List<InventoryStock> stocks = em.createQuery(
 .getResultList();
 ~~~
 
-Để tìm theo `sku` trên mọi kho:
+To look up by `sku` across all warehouses:
 
 ~~~java
 List<InventoryStock> inWarehouses = em.createQuery(
@@ -674,14 +674,14 @@ List<InventoryStock> inWarehouses = em.createQuery(
 .getResultList();
 ~~~
 
-Với Criteria API:
+With the Criteria API:
 
 ~~~java
 Root<InventoryStock> root = query.from(InventoryStock.class);
 query.where(cb.equal(root.get("warehouseCode"), "HCM-01"));
 ~~~
 
-Với khóa đầy đủ, `find` vẫn nhận một **instance của lớp ID**:
+With a full key, `find` still takes an **instance of the ID class**:
 
 ~~~java
 InventoryStockId key =
@@ -691,24 +691,24 @@ InventoryStock stock =
     em.find(InventoryStock.class, key);
 ~~~
 
-### 7.4. Bảng đối chiếu cú pháp
+### 7.4. Syntax Comparison Table
 
-| Nhu cầu | `@EmbeddedId`: OrderLine | `@IdClass`: InventoryStock |
+| Requirement | `@EmbeddedId`: OrderLine | `@IdClass`: InventoryStock |
 | --- | --- | --- |
-| Khai báo khóa trên entity | `@EmbeddedId private OrderLineId id` | `@Id` đặt ở từng trường |
-| Đường dẫn thành phần thứ nhất | `l.id.orderId` | `s.warehouseCode` |
-| Đường dẫn thành phần thứ hai | `l.id.lineNo` | `s.sku` |
-| Criteria thành phần | `root.get("id").get("orderId")` | `root.get("warehouseCode")` |
-| Truy vấn theo toàn bộ khóa | `find(OrderLine.class, new OrderLineId(...))` | `find(InventoryStock.class, new InventoryStockId(...))` |
-| Lọc theo một phần khóa | JPQL/Criteria trả tập entity | JPQL/Criteria trả tập entity |
+| Key declaration on entity | `@EmbeddedId private OrderLineId id` | `@Id` placed on each field |
+| First component path | `l.id.orderId` | `s.warehouseCode` |
+| Second component path | `l.id.lineNo` | `s.sku` |
+| Criteria component path | `root.get("id").get("orderId")` | `root.get("warehouseCode")` |
+| Query by full key | `find(OrderLine.class, new OrderLineId(...))` | `find(InventoryStock.class, new InventoryStockId(...))` |
+| Filter by partial key | JPQL/Criteria returning entity list | JPQL/Criteria returning entity list |
 
-Điểm cần nhớ là **tên thuộc tính trong mô hình Java quyết định đường dẫn truy vấn**, không phải việc hai cách này đều ánh xạ tới khóa chính SQL có nhiều cột.
+Remember that **attribute names in the Java model govern query paths**, regardless of whether both approaches map to the exact same multi-column SQL primary key.
 
-## 8. Spring Data JPA: truy vấn theo thành phần khóa từ repository
+## 8. Spring Data JPA: Querying by Key Components from Repositories
 
-**Spring Data JPA** là thư viện xây dựng trên JPA, bổ sung repository abstraction và phương thức truy vấn theo tên. Những phương thức `findBy...` sau đây **không phải API của JPA tiêu chuẩn**.
+**Spring Data JPA** is a library built on top of JPA providing repository abstractions and derived query methods. The `findBy...` methods below **are not part of the standard JPA API**.
 
-### 8.1. Repository cho @EmbeddedId
+### 8.1. Repository for @EmbeddedId
 
 ~~~java
 package com.example.shop.repository;
@@ -723,10 +723,10 @@ import org.springframework.data.repository.query.Param;
 public interface OrderLineRepository
         extends JpaRepository<OrderLine, OrderLineId> {
 
-    // "id.orderId" là đường dẫn tới thành phần của EmbeddedId.
+    // "id.orderId" navigates to the component inside EmbeddedId.
     List<OrderLine> findById_OrderId(Long orderId);
 
-    // Truy vấn tường minh khi cần thứ tự rõ ràng.
+    // Explicit query when clear ordering is desired.
     @Query("""
            SELECT l
            FROM OrderLine l
@@ -738,23 +738,23 @@ public interface OrderLineRepository
 }
 ~~~
 
-Trong `findById_OrderId`, dấu gạch dưới giúp Spring Data phân tách đường dẫn nested property: `id` → `orderId`. Điều này giảm nhầm lẫn khi tên thuộc tính có thể được diễn giải theo nhiều cách.
+In `findById_OrderId`, the underscore helps Spring Data split the nested property path: `id` → `orderId`. This avoids ambiguity when property names could be parsed multiple ways.
 
-Sử dụng:
+Usage:
 
 ~~~java
 List<OrderLine> lines =
     orderLineRepository.findById_OrderId(1001L);
 
-// Khi có toàn bộ khóa, dùng chức năng repository theo ID:
+// When the full key is known, use standard ID-based repository methods:
 Optional<OrderLine> one = orderLineRepository.findById(
     new OrderLineId(1001L, 2)
 );
 ~~~
 
-Tham số generic thứ hai của `JpaRepository<OrderLine, OrderLineId>` là **kiểu khóa đầy đủ** `OrderLineId`. Không đổi nó thành `Long` chỉ vì thường xuyên lọc theo `orderId`.
+The second generic argument of `JpaRepository<OrderLine, OrderLineId>` is the **full key type** `OrderLineId`. Do not change it to `Long` simply because you frequently filter by `orderId`.
 
-### 8.2. Repository cho @IdClass
+### 8.2. Repository for @IdClass
 
 ~~~java
 package com.example.shop.repository;
@@ -773,11 +773,11 @@ public interface InventoryStockRepository
 }
 ~~~
 
-Do hai thành phần khóa là các field trực tiếp trên entity, tên phương thức cũng tham chiếu trực tiếp `WarehouseCode` và `Sku`.
+Because both key components are direct fields on the entity, method names reference `WarehouseCode` and `Sku` directly.
 
-### 8.3. Phân trang theo một thành phần khóa
+### 8.3. Paginating by One Key Component
 
-Với danh sách rất dài, dùng truy vấn có phân trang:
+For very long lists, use paginated queries:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -791,7 +791,7 @@ public interface PagedOrderLineRepository
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Pageable firstPage = PageRequest.of(
@@ -804,15 +804,15 @@ Page<OrderLine> page =
     repository.findById_OrderId(1001L, firstPage);
 ~~~
 
-Ví dụ này giả định các import Spring Data cho `PageRequest` và `Sort` đã có. Khi lọc chỉ theo một `orderId`, `lineNo` là duy nhất trong phạm vi đơn hàng nên dùng nó để sắp thứ tự ổn định.
+This assumes Spring Data imports for `PageRequest` and `Sort`. When filtering by a single `orderId`, `lineNo` is unique within that order and provides a stable sort order.
 
-Nếu phân trang qua **nhiều orderId**, nên thêm `orderId` rồi `lineNo` vào thứ tự sắp xếp để không có nhiều hàng có khóa sort bằng nhau. Phân trang offset có thể thay đổi kết quả khi dữ liệu được thêm/xóa giữa các trang; yêu cầu nhất quán cao có thể cần keyset pagination hoặc cơ chế snapshot phù hợp.
+When paginating across **multiple orderIds**, sort by both `orderId` and then `lineNo` so multiple rows never tie on sort keys. Offset pagination can shift results if rows are inserted or deleted between page reads; strict consistency requirements may warrant keyset pagination or snapshot isolation.
 
-## 9. Truy vấn khi một thành phần khóa cũng là khóa ngoại: @MapsId
+## 9. Querying When a Key Component Is Also a Foreign Key: @MapsId
 
-Trong mô hình thực tế, `order_id` thường là khóa ngoại từ `order_lines` sang bảng `purchase_orders`. Khi muốn `OrderLine` có quan hệ JPA tới `PurchaseOrder` mà vẫn dùng khóa ghép, có thể kết hợp `@EmbeddedId` và `@MapsId`.
+In real models, `order_id` is often a foreign key from `order_lines` to `purchase_orders`. When `OrderLine` needs a JPA association to `PurchaseOrder` while keeping its composite key, combine `@EmbeddedId` and `@MapsId`.
 
-Giả sử `PurchaseOrder` đã được ánh xạ thành entity có `Long id`. Đây là **biến thể thay thế** cho mapping `OrderLine` ở mục 2, không thêm nguyên đoạn này vào class cũ nếu chưa điều chỉnh các khai báo:
+Assume `PurchaseOrder` is mapped as an entity with `Long id`. This is an **alternative variant** of `OrderLine` from section 2; do not paste it into the old class without adjusting declarations:
 
 ~~~java
 @Entity
@@ -833,62 +833,62 @@ public class OrderLineWithOrder {
     protected OrderLineWithOrder() {
     }
 
-    // Constructor/getters/thuộc tính khác khi cần.
+    // Constructors/getters/other attributes as needed.
 }
 ~~~
 
-`@MapsId("orderId")` cho biết quan hệ `order` dùng thành phần `orderId` trong `OrderLineId` làm khóa ngoại/khóa chính. Dữ liệu cùng cột `order_id` không cần được ánh xạ thành một field số độc lập có khả năng ghi trùng nhau.
+`@MapsId("orderId")` states that the `order` association shares the `orderId` component of `OrderLineId` as both foreign key and primary key. The underlying `order_id` column does not need a separate numeric field that could cause duplicate writes.
 
-Có hai đường truy vấn hữu ích:
+Two useful query paths exist:
 
 ~~~jpql
--- Truy cập thành phần của khóa ghép:
+-- Access composite key component:
 SELECT l
 FROM OrderLineWithOrder l
 WHERE l.id.orderId = :orderId
 
--- Truy cập quan hệ tới entity cha:
+-- Access association to parent entity:
 SELECT l
 FROM OrderLineWithOrder l
 WHERE l.order.id = :orderId
 ~~~
 
-Cả hai có thể diễn đạt điều kiện lọc cùng một mã đơn hàng trong mô hình này. Tuy nhiên, chúng là **đường dẫn khác nhau**; cách provider phát sinh SQL hoặc join còn tùy truy vấn và mapping.
+Both express filtering on the same order ID in this model. However, they are **different paths**; how the provider generates SQL or joins can vary by query and mapping.
 
-Dùng đường dẫn `l.id.orderId` phù hợp khi quan tâm tới thành phần khóa. Dùng `l.order` thích hợp khi muốn truy cập thuộc tính khác của entity cha hoặc join theo quan hệ.
+Use `l.id.orderId` when you care only about the key component. Use `l.order` when accessing other parent attributes or joining through the association.
 
-Không cần thiết phải khai báo `@MapsId` chỉ để truy vấn theo một thành phần khóa. Nếu entity chỉ cần `orderId` dưới dạng giá trị, mô hình `@EmbeddedId` thuần ở mục 2 vẫn hoạt động.
+You do not have to declare `@MapsId` merely to query by one key component. If the entity only needs `orderId` as a value, the plain `@EmbeddedId` model in section 2 works fine.
 
-## 10. Hiệu năng: chỉ mục trên khóa ghép và thứ tự các cột
+## 10. Performance: Composite Key Indexes and Column Order
 
-Khóa chính SQL `PRIMARY KEY (order_id, line_no)` thường tạo hoặc sử dụng cấu trúc chỉ mục hỗ trợ ràng buộc duy nhất. Đối với chỉ mục B-tree nhiều cột, **thứ tự cột** ảnh hưởng đến những điều kiện lọc có thể tận dụng hiệu quả phần đầu của index.
+SQL `PRIMARY KEY (order_id, line_no)` normally creates or uses an index enforcing uniqueness. For multi-column B-tree indexes, **column order** determines which predicates can leverage the leading prefix of the index effectively.
 
-Với chỉ mục khóa ghép theo thứ tự:
+With a composite key index ordered as:
 
 ~~~sql
 PRIMARY KEY (order_id, line_no)
 ~~~
 
-Một số truy vấn tiêu biểu:
+Typical queries:
 
-| Điều kiện | Khả năng tận dụng chỉ mục có thứ tự `(order_id, line_no)` |
+| Predicate | Ability to Use Index Ordered `(order_id, line_no)` |
 | --- | --- |
-| `order_id = 1001` | Thường thuận lợi vì lọc theo cột đứng đầu |
-| `order_id = 1001 AND line_no = 2` | Thường thuận lợi vì biết cả hai thành phần |
-| `order_id = 1001 ORDER BY line_no` | Thường thuận lợi cho cả lọc và thứ tự |
-| `line_no = 1` | Không có lợi thế tiền tố `order_id`; có thể cần scan hoặc chỉ mục bổ sung |
-| `line_no BETWEEN 1 AND 5` | Phụ thuộc dữ liệu/optimizer; không nên mặc định tận dụng hiệu quả chỉ mục trên `(order_id, line_no)` |
+| `order_id = 1001` | Usually favorable because it filters on the leading column |
+| `order_id = 1001 AND line_no = 2` | Usually favorable because both components are given |
+| `order_id = 1001 ORDER BY line_no` | Usually favorable for both filtering and ordering |
+| `line_no = 1` | Lacks the `order_id` leading prefix; may scan or benefit from a dedicated index |
+| `line_no BETWEEN 1 AND 5` | Depends on data/optimizer; do not assume efficient use of `(order_id, line_no)` |
 
-Tùy cơ sở dữ liệu và kế hoạch thực thi, optimizer vẫn có thể chọn những cách dùng index khác nhau. Đây là **nguyên tắc thiết kế phổ biến**, không phải bảo đảm hiệu năng cho mọi DB.
+Depending on the database and execution plan, the optimizer may still pick different index strategies. These are **general design principles**, not performance guarantees for every DB.
 
-Nếu nghiệp vụ hay truy vấn theo `line_no` độc lập, có thể cân nhắc:
+If the business frequently queries solely by `line_no`, consider adding:
 
 ~~~sql
 CREATE INDEX idx_order_lines_line_no
     ON order_lines (line_no);
 ~~~
 
-Trước khi thêm index, nên kiểm tra số lượng bản ghi, phân bố dữ liệu và kế hoạch truy vấn. Với PostgreSQL:
+Before adding indexes, check row volume, data distribution, and query plans. In PostgreSQL:
 
 ~~~sql
 EXPLAIN ANALYZE
@@ -898,11 +898,11 @@ WHERE order_id = 1001
 ORDER BY line_no;
 ~~~
 
-`EXPLAIN ANALYZE` chạy câu truy vấn để đo kế hoạch, nên thận trọng với dữ liệu hoặc truy vấn nặng trên production. Truy vấn theo một thành phần khóa có thể làm lượng dữ liệu trả về lớn; luôn cân nhắc giới hạn số dòng và phân trang.
+`EXPLAIN ANALYZE` actually executes the query to measure the plan, so use caution on production data or heavy queries. Partial-key queries can return large result sets; always consider row limits and pagination.
 
-## 11. Số lượng kết quả, thứ tự và trường hợp không có dữ liệu
+## 11. Result Cardinality, Ordering, and Empty Results
 
-### 11.1. Vì sao nên dùng getResultList?
+### 11.1. Why Use getResultList?
 
 ~~~java
 List<OrderLine> result = em.createQuery(
@@ -916,13 +916,13 @@ List<OrderLine> result = em.createQuery(
  .getResultList();
 ~~~
 
-Truy vấn theo `orderId` có thể có 0, 1 hoặc nhiều dòng. `getResultList()` trả về danh sách (có thể rỗng). `getSingleResult()` dành cho truy vấn được kỳ vọng đúng một kết quả; nó có thể ném exception nếu không có hoặc có nhiều kết quả.
+Querying by `orderId` can return 0, 1, or many rows. `getResultList()` returns a list (which may be empty). `getSingleResult()` is meant for queries expected to yield exactly one row; it throws an exception if zero or multiple rows match.
 
-### 11.2. Không có ORDER BY thì thứ tự không được bảo đảm
+### 11.2. Without ORDER BY, Order Is Not Guaranteed
 
-Khóa chính ghép không tự làm cho kết quả JPQL được trả theo thứ tự tăng dần. Dù SQL planner có thể dùng chỉ mục theo cặp `(order_id, line_no)`, ứng dụng chỉ nên dựa vào thứ tự khi truy vấn có `ORDER BY` rõ ràng.
+A composite primary key does not automatically guarantee JPQL results arrive in ascending order. Even if the SQL planner happens to scan an index ordered `(order_id, line_no)`, applications must only rely on order when an explicit `ORDER BY` is specified.
 
-Ví dụ danh sách dòng trong một đơn hàng:
+For example, listing lines in one order:
 
 ~~~jpql
 SELECT l
@@ -931,7 +931,7 @@ WHERE l.id.orderId = :orderId
 ORDER BY l.id.lineNo ASC
 ~~~
 
-Nếu lọc theo `lineNo` xuyên nhiều đơn hàng:
+When filtering by `lineNo` across multiple orders:
 
 ~~~jpql
 SELECT l
@@ -940,22 +940,22 @@ WHERE l.id.lineNo = :lineNo
 ORDER BY l.id.orderId ASC
 ~~~
 
-### 11.3. Tham số phải có đúng kiểu
+### 11.3. Parameters Must Match Expected Types
 
-`OrderLineId.orderId` là `Long` và `lineNo` là `Integer`. Khi binding:
+`OrderLineId.orderId` is `Long` and `lineNo` is `Integer`. When binding:
 
 ~~~java
 .setParameter("orderId", 1001L) // Long
 .setParameter("lineNo", 2)      // Integer
 ~~~
 
-Việc đưa `"1001"` dạng `String` thay cho giá trị số có thể gây lỗi bind hoặc chuyển đổi tùy provider; không nên dựa vào ép kiểu ngầm. Với HTTP API, nên parse/validate input thành kiểu Java dự kiến **trước khi** gọi truy vấn.
+Passing `"1001"` as a `String` instead of a numeric value can cause binding or conversion errors depending on the provider; never rely on implicit coercion. In HTTP APIs, parse and validate inputs into expected Java types **before** executing the query.
 
-## 12. Quy tắc phân quyền khi lọc theo một phần khóa
+## 12. Authorization Rules When Filtering by Part of a Key
 
-Lọc theo một thành phần của khóa chỉ là **điều kiện dữ liệu**, không phải điều kiện phân quyền. Trong hệ thống nhiều tenant, việc truy vấn theo khóa chưa đầy đủ có thể vô tình trả dữ liệu ngoài phạm vi người dùng.
+Filtering by a key component is merely a **data predicate**, not an authorization check. In multi-tenant systems, querying with an incomplete key can inadvertently return rows outside a user's permitted scope.
 
-Ví dụ bảng hóa đơn có khóa ghép:
+For example, an invoice table with a composite key:
 
 ~~~sql
 CREATE TABLE tenant_invoices (
@@ -966,19 +966,19 @@ CREATE TABLE tenant_invoices (
 );
 ~~~
 
-Nếu chỉ truy vấn `invoice_no` mà không lọc `tenant_id`, có thể có các hóa đơn trùng số giữa nhiều tenant:
+Querying only `invoice_no` without filtering `tenant_id` can match duplicate invoice numbers across tenants:
 
 ~~~sql
--- Có thể trả dữ liệu từ nhiều tenant:
+-- Can return data from multiple tenants:
 SELECT * FROM tenant_invoices
 WHERE invoice_no = 'INV-001';
 
--- Phạm vi tenant được xác định rõ:
+-- Tenant scope explicitly constrained:
 SELECT * FROM tenant_invoices
 WHERE tenant_id = :tenantId AND invoice_no = :invoiceNo;
 ~~~
 
-Ở tầng JPA, với entity dùng `@EmbeddedId InvoiceId(tenantId, invoiceNo)`, điều kiện tương ứng sẽ là:
+At the JPA layer, for an entity using `@EmbeddedId InvoiceId(tenantId, invoiceNo)`, the matching query is:
 
 ~~~jpql
 SELECT i
@@ -987,32 +987,32 @@ WHERE i.id.tenantId = :tenantId
   AND i.id.invoiceNo = :invoiceNo
 ~~~
 
-Tên entity/ID ở đoạn này minh họa cách đặt đường dẫn; ứng dụng cần định nghĩa chúng theo schema. `tenantId` phải được lấy từ **ngữ cảnh người dùng đã xác thực và được cấp quyền**, không tin hoàn toàn một tham số người dùng tự gửi. Định danh composite không tự thay thế row-level security hoặc authorization ở service/database.
+Entity/ID names here illustrate path structure; define them to match your schema. `tenantId` must come from an **authenticated, authorized user context**, never blindly trusting a client-supplied parameter. Composite identifiers do not replace row-level security or service/database authorization.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| JPQL báo “could not resolve property: orderId” | Entity dùng `@EmbeddedId` nhưng viết `l.orderId` | Dùng `l.id.orderId` |
-| JPQL báo không tìm thấy thuộc tính `id` | Entity dùng `@IdClass`, không có field `id` | Dùng field `@Id` trực tiếp, ví dụ `s.warehouseCode` |
-| `find(...)` không trả các dòng cùng `orderId` | `find` luôn làm việc với toàn bộ primary key | Dùng JPQL/Criteria `WHERE l.id.orderId = ...` |
-| `getSingleResult()` báo nhiều kết quả | Một phần khóa không duy nhất | Dùng `getResultList()` hoặc bổ sung điều kiện |
-| JPQL dùng `order_id` | Nhầm tên cột SQL với tên thuộc tính Java | Dùng `orderId` trong đường dẫn `l.id.orderId` |
-| Spring Data báo không tìm thấy property | Method name không biểu diễn đúng nested path | Dùng `findById_OrderId` hoặc `@Query` tường minh |
-| JPA không nhận diện khóa ghép | Class ID thiếu `Serializable`/`equals/hashCode` hoặc mapping không đúng | Khai báo key class đúng quy tắc JPA |
-| Kết quả phân trang bị đảo thứ tự | Thiếu `ORDER BY` đủ ổn định | Sắp theo các thành phần khóa hoặc bộ khóa duy nhất |
-| Truy vấn theo `lineNo` chậm | Chỉ mục `(order_id, line_no)` không thuận lợi cho lọc chỉ bằng cột thứ hai | Xem plan, cân nhắc index riêng theo workload |
-| Kết quả chứa đơn hàng/tenant khác | Điều kiện lọc chưa giới hạn quyền truy cập | Áp dụng tenant/owner scope ở tầng truy vấn và service |
-| Sửa một phần khóa trên managed entity rồi gặp lỗi | Thay đổi primary key của entity sau khi persist | Giữ ID ổn định; dùng quy trình dữ liệu phù hợp nếu cần đổi định danh |
-| Query trả rỗng nhưng SQL thủ công có dữ liệu | Sai kiểu tham số, mapping cột/schema hoặc ID bị viết nhầm | Kiểm tra đường dẫn Java, parameter và schema tương ứng |
+| JPQL reports "could not resolve property: orderId" | Entity uses `@EmbeddedId` yet query wrote `l.orderId` | Use `l.id.orderId` |
+| JPQL reports attribute `id` not found | Entity uses `@IdClass`, which has no `id` field | Use `@Id` fields directly, e.g. `s.warehouseCode` |
+| `find(...)` fails to return all lines sharing `orderId` | `find` always requires the complete primary key | Use JPQL/Criteria `WHERE l.id.orderId = ...` |
+| `getSingleResult()` reports multiple results | A single key component is not unique | Use `getResultList()` or add predicates |
+| JPQL uses `order_id` | Confused SQL column name with Java property name | Use `orderId` in path `l.id.orderId` |
+| Spring Data reports property not found | Method name fails to express nested path | Use `findById_OrderId` or an explicit `@Query` |
+| JPA does not recognize composite key | Key class missing `Serializable`/`equals/hashCode` or misconfigured mapping | Implement key class per JPA rules |
+| Paginated results shuffle order across pages | Missing a deterministic `ORDER BY` | Sort by all key components or a unique sort tuple |
+| Queries filtering by `lineNo` are slow | Index `(order_id, line_no)` does not optimize trailing-column filters | Check execution plan; consider a dedicated index per workload |
+| Results include other orders or tenants | Query predicates omit access-scope boundaries | Enforce tenant/owner scope in queries and service layers |
+| Mutating part of a managed entity's key fails | Modified primary key after persisting | Keep IDs immutable; use proper data workflows when identity must change |
+| Query returns empty even though manual SQL sees rows | Wrong parameter type, column/schema mapping, or typoed ID | Verify Java paths, bound parameters, and schema alignment |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1. Viết JPQL cho @EmbeddedId
+### Exercise 1. Writing JPQL for @EmbeddedId
 
-Cho entity có `@EmbeddedId private OrderLineId id`, với `OrderLineId` gồm `Long orderId` và `Integer lineNo`. Hãy lấy tất cả dòng của đơn hàng `500L`.
+Given an entity with `@EmbeddedId private OrderLineId id`, where `OrderLineId` holds `Long orderId` and `Integer lineNo`, retrieve all lines of order `500L`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 List<OrderLine> lines = em.createQuery(
@@ -1026,9 +1026,9 @@ List<OrderLine> lines = em.createQuery(
  .getResultList();
 ~~~
 
-### Bài 2. Chọn đúng cú pháp cho @IdClass
+### Exercise 2. Choosing the Right Syntax for @IdClass
 
-`InventoryStock` được khai báo với hai field `@Id`: `warehouseCode` và `sku`. Câu JPQL nào đúng?
+`InventoryStock` declares two `@Id` fields: `warehouseCode` and `sku`. Which JPQL query is correct?
 
 ~~~jpql
 -- A
@@ -1038,31 +1038,31 @@ SELECT s FROM InventoryStock s WHERE s.id.warehouseCode = :warehouse
 SELECT s FROM InventoryStock s WHERE s.warehouseCode = :warehouse
 ~~~
 
-**Đáp án:** B. Với `@IdClass` của ví dụ, entity không có thuộc tính nhúng `id`. Trường `warehouseCode` nằm trực tiếp trên entity.
+**Answer:** B. With this `@IdClass` design, the entity has no embedded `id` attribute. `warehouseCode` resides directly on the entity.
 
-### Bài 3. Dùng find khi chỉ biết orderId?
+### Exercise 3. Using find When Only orderId Is Known?
 
-Bạn chỉ biết `orderId = 1001L` và không biết `lineNo`. Có nên gọi `em.find(OrderLine.class, new OrderLineId(1001L, null))` không?
+You know `orderId = 1001L` but not `lineNo`. Should you call `em.find(OrderLine.class, new OrderLineId(1001L, null))`?
 
-**Đáp án:** Không. Đây không phải khóa đầy đủ; `find` không truy vấn theo wildcard. Dùng JPQL hoặc Criteria lọc `l.id.orderId` và nhận danh sách.
+**Answer:** No. That is not a complete key; `find` does not support wildcard queries. Use JPQL or Criteria filtering on `l.id.orderId` to receive a list.
 
-### Bài 4. Tiêu chí sắp xếp cho phân trang
+### Exercise 4. Sort Criteria for Pagination
 
-API cần hiển thị dòng sản phẩm của **mọi đơn hàng**, phân trang 20 dòng, không có điều kiện lọc. Nếu chỉ sắp theo `lineNo`, kết quả có ổn định không?
+An API needs to list order lines across **all orders**, paginated at 20 lines per page, with no filter criteria. If you sort only by `lineNo`, is the ordering deterministic?
 
-**Đáp án:** Chưa đủ vì nhiều đơn hàng cùng có `lineNo = 1`. Nên sắp theo cả `orderId` và `lineNo` (hoặc một bộ thuộc tính tạo thứ tự duy nhất) để hạn chế thứ tự không xác định giữa những dòng có giá trị sort giống nhau.
+**Answer:** No, because many orders share `lineNo = 1`. Sort by both `orderId` and `lineNo` (or a unique sort tuple) to eliminate non-deterministic ordering across tied sort values.
 
-### Bài 5. Khóa ghép có cột tenant
+### Exercise 5. Composite Key with a Tenant Column
 
-Khóa hóa đơn là `(tenantId, invoiceNo)`. Người dùng gõ số hóa đơn `INV-001`. Truy vấn chỉ theo `invoiceNo` có an toàn không?
+Invoice keys are `(tenantId, invoiceNo)`. A user types invoice number `INV-001`. Is querying solely by `invoiceNo` safe?
 
-**Đáp án:** Chưa đủ nếu dữ liệu chứa nhiều tenant. Cần thêm điều kiện tenant được xác định từ phiên đã xác thực và áp dụng kiểm tra quyền phù hợp. Tính duy nhất của cặp khóa không giúp `invoiceNo` đơn lẻ xác định một bản ghi trên toàn hệ thống.
+**Answer:** No, when data holds multiple tenants. You must add a tenant filter obtained from an authenticated session and enforce proper authorization checks. Uniqueness of the key pair does not make `invoiceNo` alone globally unique across the system.
 
-### Bài 6. Viết Criteria cho thành phần thứ hai
+### Exercise 6. Writing Criteria for the Second Component
 
-Với `@EmbeddedId OrderLineId`, viết điều kiện lấy những dòng có `lineNo >= 5`.
+With `@EmbeddedId OrderLineId`, write a predicate fetching lines where `lineNo >= 5`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1078,11 +1078,11 @@ cq.select(root)
 List<OrderLine> result = em.createQuery(cq).getResultList();
 ~~~
 
-### Bài 7. Đếm số dòng của một đơn hàng
+### Exercise 7. Counting Lines of an Order
 
-Viết câu JPQL trả về số dòng của `orderId = 700L`.
+Write a JPQL query returning the line count for `orderId = 700L`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 Long count = em.createQuery(
@@ -1092,17 +1092,17 @@ Long count = em.createQuery(
  .getSingleResult();
 ~~~
 
-`getSingleResult()` phù hợp ở đây vì `COUNT` không có `GROUP BY` trả về một giá trị tổng hợp, kể cả khi không có bản ghi khớp (giá trị bằng 0).
+`getSingleResult()` is appropriate here because `COUNT` without `GROUP BY` always returns a single aggregate value, even when no rows match (returning 0).
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Khóa ghép** định danh một entity bằng **tổ hợp nhiều thành phần**; từng thành phần riêng lẻ thường không duy nhất.
-- Với **`@EmbeddedId`**, truy vấn theo một phần khóa bằng **đường dẫn lồng** như `l.id.orderId` và `l.id.lineNo`.
-- Với **`@IdClass`**, các thành phần khóa là **thuộc tính trực tiếp** của entity như `s.warehouseCode` và `s.sku`.
-- **`EntityManager.find` yêu cầu toàn bộ khóa**. Muốn lọc theo một phần khóa, dùng JPQL, Criteria API hoặc repository query.
-- **JPQL dùng tên thuộc tính Java**; `@Column(name = "...")` quyết định tên cột SQL mà provider sẽ sử dụng.
-- **Truy vấn theo một phần khóa có thể trả nhiều bản ghi**; cần lựa chọn API kết quả, thứ tự sắp xếp và phân trang phù hợp.
-- **Thứ tự các cột trong chỉ mục composite có ảnh hưởng hiệu năng**, đặc biệt với truy vấn chỉ theo thành phần ở phía sau.
-- **Không coi một phần khóa là điều kiện cấp quyền**. Với ứng dụng nhiều tenant, phải ràng buộc truy vấn vào tenant/owner được xác thực.
+- A **composite key** identifies an entity via a **combination of multiple components**; individual components alone are usually not unique.
+- With **`@EmbeddedId`**, query partial keys using **nested paths** such as `l.id.orderId` and `l.id.lineNo`.
+- With **`@IdClass`**, key components are **direct attributes** of the entity such as `s.warehouseCode` and `s.sku`.
+- **`EntityManager.find` requires the complete key**. To filter by part of a key, use JPQL, the Criteria API, or repository queries.
+- **JPQL uses Java property names**; `@Column(name = "...")` dictates the SQL column names the provider emits.
+- **Partial-key queries can return multiple records**; pick the right result API, deterministic sorting, and pagination.
+- **Column order in a composite index impacts performance**, especially for queries filtering solely on trailing components.
+- **Never treat a key component as an authorization check**. In multi-tenant applications, constrain queries to the authenticated tenant/owner.
 
-Một cách nhớ ngắn gọn: **khóa ghép là một định danh gồm nhiều trường; JPA cho phép lọc theo từng trường như các thuộc tính bình thường, nhưng cú pháp phụ thuộc cấu trúc ánh xạ `@EmbeddedId` hay `@IdClass`**.
+A brief summary to remember: **a composite key is a multi-field identifier; JPA lets you filter on each field like ordinary properties, while the exact path syntax depends on whether it is mapped with `@EmbeddedId` or `@IdClass`**.

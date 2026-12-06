@@ -1,8 +1,8 @@
-# Thiết kế chính sách khi gặp giá trị enum không nhận diện
+# Designing Policies for Unrecognized Enum Values
 
-Enum thường được dùng để biểu diễn trạng thái, loại sự kiện, phương thức thanh toán hoặc một tập giá trị có tên xác định. Khi Jackson đọc JSON thành enum, chuỗi trong JSON phải ánh xạ được tới một constant mà Java đã khai báo.
+Enums are commonly used to represent states, event types, payment methods, or a named set of values. When Jackson reads JSON into an enum, the string in JSON must map to a constant declared in Java.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum OrderStatus {
@@ -21,13 +21,13 @@ JSON:
 }
 ~~~
 
-Payload này ánh xạ được sang OrderStatus.PROCESSING. Nhưng nếu producer gửi "IN_TRANSIT" trong khi consumer chưa có constant tương ứng, Jackson phải áp dụng một chính sách đã được thiết kế: từ chối dữ liệu, chuyển thành null, dùng một constant mặc định hoặc giữ nguyên mã gốc trong một kiểu dữ liệu có khả năng mở rộng.
+This payload maps to `OrderStatus.PROCESSING`. However, if a producer sends `"IN_TRANSIT"` while the consumer does not yet have a matching constant, Jackson must apply a designed policy: reject the data, convert to null, use a default constant, or preserve the original code in an extensible data type.
 
-Đây là vấn đề tương thích hợp đồng giữa producer và consumer. **Không có một cách xử lý unknown enum đúng cho mọi hệ thống.** Chính sách phải dựa trên ý nghĩa nghiệp vụ, khả năng mở rộng phiên bản và việc consumer có cần giữ lại giá trị chưa biết để xử lý sau hay không.
+This is a contract compatibility issue between producer and consumer. **There is no single way to handle unknown enums that is right for every system.** The policy must be based on business semantics, version extensibility, and whether the consumer needs to retain unrecognized values for later processing.
 
-## 1. Vì sao enum có thể không nhận diện được?
+## 1. Why can an enum go unrecognized?
 
-Enum Java là một tập constant được khai báo trước khi chương trình chạy. Ví dụ:
+A Java enum is a set of constants declared before the program runs. Example:
 
 ~~~java
 public enum PaymentMethod {
@@ -37,7 +37,7 @@ public enum PaymentMethod {
 }
 ~~~
 
-Consumer chỉ nhận biết ba giá trị trên. Nếu JSON gửi:
+The consumer only recognizes these three values. If JSON sends:
 
 ~~~json
 {
@@ -45,22 +45,22 @@ Consumer chỉ nhận biết ba giá trị trên. Nếu JSON gửi:
 }
 ~~~
 
-Jackson không tìm được constant WALLET và mặc định sẽ báo lỗi mapping khi deserialize.
+Jackson cannot find the `WALLET` constant and by default reports a mapping error during deserialization.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Producer thêm enum constant mới nhưng consumer chưa được nâng phiên bản.
-- Hai hệ thống dùng mã enum khác nhau, ví dụ BANK_TRANSFER và BANK.
-- Giá trị JSON sai chính tả hoặc sai casing.
-- Producer thay đổi tên constant mà không giữ alias cũ.
-- Một hệ thống gửi mã nghiệp vụ bên ngoài, trong khi Java enum dùng tên nội bộ.
-- Dữ liệu lịch sử chứa giá trị không còn được phiên bản hiện tại hỗ trợ.
+- The producer adds a new enum constant, but the consumer has not been upgraded yet.
+- Two systems use different enum codes, such as `BANK_TRANSFER` and `BANK`.
+- The JSON value has a typo or wrong casing.
+- The producer changes a constant name without keeping the old alias.
+- One system sends an external business code while the Java enum uses internal names.
+- Historical data contains values no longer supported by the current version.
 
-Cần phân biệt unknown enum với JSON sai cú pháp. JSON có thể hoàn toàn hợp lệ nhưng giá trị enum không nằm trong tập mà consumer hiểu.
+You must distinguish unknown enums from malformed JSON. The JSON can be completely syntactically valid while the enum value falls outside the set understood by the consumer.
 
-## 2. Hành vi mặc định của Jackson
+## 2. Default behavior of Jackson
 
-Với enum:
+Given the enum:
 
 ~~~java
 public enum OrderStatus {
@@ -70,7 +70,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Jackson mặc định ánh xạ chuỗi JSON theo tên enum:
+Jackson maps JSON strings to enum names by default:
 
 ~~~json
 {
@@ -78,7 +78,7 @@ Jackson mặc định ánh xạ chuỗi JSON theo tên enum:
 }
 ~~~
 
-Nếu nhận:
+If it receives:
 
 ~~~json
 {
@@ -86,30 +86,30 @@ Nếu nhận:
 }
 ~~~
 
-Jackson thường ném lỗi dạng InvalidFormatException (một subclass của JsonMappingException), cho biết giá trị không thể chuyển thành kiểu enum đích.
+Jackson typically throws an `InvalidFormatException` (a subclass of `JsonMappingException`), indicating that the value cannot be converted to the target enum type.
 
-Đây là hành vi strict có ích cho các hợp đồng mà mọi giá trị phải được consumer hiểu. Nó giúp phát hiện producer và consumer không đồng bộ thay vì âm thầm biến trạng thái mới thành một giá trị khác.
+This strict behavior is helpful for contracts where every value must be understood by the consumer. It detects out-of-sync producers and consumers rather than silently turning a new state into a different value.
 
-Tuy nhiên, với event stream hoặc tích hợp cần tương thích tiến, việc từ chối toàn bộ event chỉ vì một enum mới có thể làm gián đoạn consumer. Khi đó cần chọn một chính sách fallback hoặc giữ nguyên mã gốc.
+However, for event streams or integrations requiring forward compatibility, rejecting an entire event solely because of a new enum can disrupt the consumer. In such cases, you need to choose a fallback policy or preserve the original code.
 
-## 3. Bốn hướng xử lý unknown enum
+## 3. Four approaches to handling unknown enums
 
-Có bốn chiến lược thường gặp:
+There are four common strategies:
 
-| Chính sách | Cách thực hiện | Khi phù hợp |
+| Policy | Implementation | When appropriate |
 |---|---|---|
-| Strict: từ chối | Giữ hành vi mặc định | Giá trị lạ có thể làm sai nghiệp vụ hoặc cần phát hiện ngay |
-| Chuyển thành null | READ_UNKNOWN_ENUM_VALUES_AS_NULL | Field tùy chọn và null có ý nghĩa an toàn |
-| Dùng constant mặc định | @JsonEnumDefaultValue và READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE | Có một trạng thái fallback nghiệp vụ rõ ràng |
-| Giữ mã gốc | Dùng String hoặc value object thay cho enum đóng | Cần forward, lưu trữ hoặc xử lý lại giá trị chưa biết |
+| Strict: reject | Keep default behavior | Unknown values could break business logic or must be detected immediately |
+| Convert to null | READ_UNKNOWN_ENUM_VALUES_AS_NULL | Field is optional and null has safe semantics |
+| Use default constant | @JsonEnumDefaultValue and READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE | There is a clear business fallback state |
+| Preserve original code | Use String or value object instead of a closed enum | Need to forward, store, or reprocess unknown values |
 
-Không nên chọn fallback chỉ để tránh exception. Một giá trị unknown có thể mang ý nghĩa quan trọng mà consumer chưa hiểu.
+Do not choose a fallback merely to avoid exceptions. An unknown value may carry important meaning that the consumer does not yet understand.
 
-## 4. Chính sách strict: từ chối giá trị không nhận diện
+## 4. Strict policy: rejecting unrecognized values
 
-Nếu consumer cần hiểu mọi trạng thái trước khi xử lý, giữ hành vi mặc định là lựa chọn an toàn.
+If the consumer must understand every state before processing, keeping the default behavior is the safe choice.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record PaymentEvent(
@@ -125,7 +125,7 @@ public enum PaymentStatus {
 }
 ~~~
 
-Payload hợp lệ:
+Valid payload:
 
 ~~~json
 {
@@ -134,7 +134,7 @@ Payload hợp lệ:
 }
 ~~~
 
-Payload có giá trị chưa biết:
+Payload with an unrecognized value:
 
 ~~~json
 {
@@ -143,23 +143,23 @@ Payload có giá trị chưa biết:
 }
 ~~~
 
-Jackson sẽ báo lỗi khi không thể ánh xạ REVERSED sang PaymentStatus.
+Jackson will report an error when it cannot map `REVERSED` to `PaymentStatus`.
 
-Strict phù hợp khi:
+Strict mode is suitable when:
 
-- Enum quyết định quyền hoặc luồng bảo mật.
-- Enum điều khiển trạng thái thanh toán, hoàn tiền hoặc giao dịch.
-- Mọi giá trị cần có nhánh xử lý nghiệp vụ cụ thể.
-- Consumer phải từ chối event không hiểu để producer sửa hoặc gửi lại sau khi nâng phiên bản.
-- Hợp đồng yêu cầu producer và consumer triển khai cùng version.
+- The enum determines permissions or security flows.
+- The enum controls payment, refund, or transaction state.
+- Every value needs a specific business processing branch.
+- The consumer must reject unrecognized events so the producer fixes them or resends after an upgrade.
+- The contract requires producer and consumer to be deployed at the same version.
 
-Ở tầng API, có thể chuyển lỗi mapping thành response 400 với thông báo validation phù hợp. Không trả stack trace hoặc thông tin nội bộ của Jackson cho client.
+At the API layer, mapping errors can be translated into a 400 response with an appropriate validation message. Do not return stack traces or Jackson internals to clients.
 
-Strict không có nghĩa mọi enum đều phải từ chối. Đây là lựa chọn theo ranh giới và mức độ rủi ro của từng hợp đồng.
+Strict does not mean every enum must reject unknown values. It is a choice based on the boundary and risk level of each contract.
 
-## 5. Chuyển unknown enum thành null
+## 5. Converting unknown enums to null
 
-Jackson có DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL. Khi bật feature này, giá trị enum không nhận diện được sẽ được chuyển thành null thay vì ném lỗi.
+Jackson has `DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL`. When this feature is enabled, unrecognized enum values are converted to `null` instead of throwing an error.
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -169,7 +169,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Với enum:
+Given the enum:
 
 ~~~java
 public enum NotificationChannel {
@@ -187,40 +187,40 @@ JSON:
 }
 ~~~
 
-Sau khi deserialize, channel có thể là null.
+After deserialization, `channel` can be `null`.
 
-### 5.1. Khi nào dùng null fallback?
+### 5.1. When to use null fallback?
 
-Có thể cân nhắc khi:
+Consider it when:
 
-- Field thực sự tùy chọn.
-- Consumer không cần thực hiện hành động theo giá trị unknown.
-- null đã có ý nghĩa rõ ràng trong mô hình dữ liệu.
-- Tầng xử lý tiếp theo có thể phân biệt và xử lý trạng thái không xác định.
-- Việc bỏ qua giá trị không làm sai nghiệp vụ.
+- The field is genuinely optional.
+- The consumer does not need to act on unknown values.
+- `null` already has clear semantics in the data model.
+- Downstream processing can distinguish and handle the undefined state.
+- Ignoring the value does not corrupt business logic.
 
-Ví dụ một trường display channel chỉ phục vụ giao diện phụ. Nếu consumer không biết channel mới, có thể không hiển thị thông tin đó.
+For example, a display channel field used solely for secondary UI. If the consumer does not know the new channel, it can skip displaying that detail.
 
-### 5.2. Rủi ro của null fallback
+### 5.2. Risks of null fallback
 
-Chuyển unknown thành null làm mất giá trị gốc. Consumer không biết producer đã gửi IN_APP, MOBILE_APP hay một mã khác.
+Converting unknown to `null` loses the original value. The consumer does not know whether the producer sent `IN_APP`, `MOBILE_APP`, or another code.
 
-Ngoài ra, null có thể bị hiểu nhầm là:
+Additionally, `null` can be misinterpreted as:
 
-- Field bị thiếu.
-- Producer gửi explicit null.
-- Giá trị thực sự không có.
-- Giá trị unknown đã bị Jackson chuyển thành null.
+- The field was omitted.
+- The producer sent an explicit `null`.
+- No value actually exists.
+- An unknown value was converted to `null` by Jackson.
 
-Nếu nghiệp vụ cần phân biệt các trường hợp này, null fallback không đủ thông tin.
+If business logic needs to distinguish these cases, null fallback does not provide enough information.
 
-Cần lưu ý rằng null không thể được đưa vào một số cấu trúc enum chuyên biệt như EnumSet hoặc làm key hợp lệ trong EnumMap. Vì vậy, chính sách unknown-to-null cần được kiểm thử riêng nếu enum nằm trong các cấu trúc đó.
+Note that `null` cannot be placed in specialized enum structures such as `EnumSet` or used as a valid key in `EnumMap`. Therefore, an unknown-to-null policy must be tested separately if the enum resides in those structures.
 
-## 6. Dùng constant mặc định với @JsonEnumDefaultValue
+## 6. Using a default constant with @JsonEnumDefaultValue
 
-Nếu muốn consumer nhận một giá trị đại diện cho trạng thái unknown, Jackson hỗ trợ @JsonEnumDefaultValue.
+If you want the consumer to receive a value representing an unknown state, Jackson supports `@JsonEnumDefaultValue`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
@@ -236,7 +236,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Bật feature:
+Enable the feature:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -246,7 +246,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi JSON gửi:
+When JSON sends:
 
 ~~~json
 {
@@ -254,13 +254,13 @@ Khi JSON gửi:
 }
 ~~~
 
-Jackson ánh xạ status thành OrderStatus.UNKNOWN.
+Jackson maps `status` to `OrderStatus.UNKNOWN`.
 
-### 6.1. Ý nghĩa của UNKNOWN phải được định nghĩa
+### 6.1. The meaning of UNKNOWN must be defined
 
-UNKNOWN là một constant trong mô hình Java, nhưng không nên tự động coi nó là trạng thái nghiệp vụ có thể thực hiện mọi thao tác.
+`UNKNOWN` is a constant in the Java model, but it should not automatically be treated as a business state eligible for every operation.
 
-Ví dụ:
+Example:
 
 ~~~java
 switch (event.status()) {
@@ -272,23 +272,23 @@ switch (event.status()) {
 }
 ~~~
 
-Nhánh UNKNOWN có thể ghi nhận event, phát cảnh báo hoặc đưa vào luồng xử lý thủ công. Không nên mặc định UNKNOWN tương đương NEW, FAILED hoặc CANCELLED nếu chưa có quy tắc nghiệp vụ.
+The `UNKNOWN` branch can log the event, raise an alert, or route it to a manual handling flow. Do not default `UNKNOWN` to mean `NEW`, `FAILED`, or `CANCELLED` without explicit business rules.
 
-### 6.2. Không mất cảnh giác khi dùng default enum
+### 6.2. Stay cautious when using a default enum
 
-Default enum giúp consumer tiếp tục đọc payload, nhưng nó cũng làm mất mã unknown ban đầu. Nếu cần chẩn đoán hoặc chuyển tiếp event, chỉ lưu UNKNOWN là chưa đủ.
+A default enum lets the consumer keep reading payloads, but it also loses the original unknown code. If diagnostics or event forwarding are needed, storing only `UNKNOWN` is insufficient.
 
-Một lựa chọn là lưu thêm raw payload hoặc mã enum gốc trong một trường riêng. Tốt hơn nữa, nếu hệ thống cần giữ nguyên mọi mã tương lai, hãy dùng String hoặc value object có raw code.
+One option is storing the raw payload or original enum code in a separate field. Better yet, if the system must preserve every future code, use a `String` or a value object holding the raw code.
 
-### 6.3. Feature cần có enum default được đánh dấu
+### 6.3. The feature requires a marked default enum
 
-READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE cần một enum constant được đánh dấu @JsonEnumDefaultValue để Jackson biết phải dùng giá trị nào.
+`READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` requires an enum constant annotated with `@JsonEnumDefaultValue` so Jackson knows which value to use.
 
-Nếu enum không có default constant, không nên dựa vào feature này để tạo một fallback tự động. Hãy định nghĩa constant mặc định và test cấu hình đó.
+If the enum has no default constant, do not rely on this feature to produce an automatic fallback. Define the default constant and test that configuration.
 
-## 7. Phân biệt unknown enum với khác biệt chữ hoa/chữ thường
+## 7. Distinguishing unknown enums from letter casing differences
 
-Các giá trị sau có thể biểu diễn cùng ý nghĩa theo một số hợp đồng:
+The following values may represent the same meaning under some contracts:
 
 ~~~json
 "PAID"
@@ -296,7 +296,7 @@ Các giá trị sau có thể biểu diễn cùng ý nghĩa theo một số hợ
 "Paid"
 ~~~
 
-Jackson mặc định thường phân biệt casing khi ánh xạ tên enum. Nếu hợp đồng cho phép không phân biệt hoa thường, có thể bật MapperFeature.ACCEPT_CASE_INSENSITIVE_ENUMS:
+By default, Jackson is normally case-sensitive when mapping enum names. If the contract permits case-insensitivity, you can enable `MapperFeature.ACCEPT_CASE_INSENSITIVE_ENUMS`:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -304,17 +304,17 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi đó, các biến thể casing có thể ánh xạ tới cùng constant.
+Then casing variants can map to the same constant.
 
-Tuy nhiên, case-insensitive không giải quyết giá trị hoàn toàn chưa biết. "IN_TRANSIT" vẫn là unknown nếu enum không có constant tương ứng.
+However, case-insensitivity does not solve completely unknown values. `"IN_TRANSIT"` remains unknown if the enum has no matching constant.
 
-Không nên bật case-insensitive nếu casing là một phần của mã định danh có ý nghĩa phân biệt. Với mã từ hệ thống đối tác, tốt hơn nên quy định rõ casing trong hợp đồng hoặc chuẩn hóa tại adapter tích hợp.
+Do not enable case-insensitivity if casing is part of a meaningful distinguishing identifier. For codes from partner systems, it is better to specify casing explicitly in the contract or normalize in the integration adapter.
 
-## 8. Ánh xạ mã bên ngoài bằng @JsonCreator và @JsonValue
+## 8. Mapping external codes with @JsonCreator and @JsonValue
 
-Tên enum Java không nhất thiết phải giống mã JSON.
+Java enum names do not have to match JSON codes.
 
-Ví dụ hệ thống muốn Java dùng tên dễ đọc, còn JSON dùng mã ngắn:
+For example, a system wants Java to use readable names while JSON uses short codes:
 
 ~~~java
 public enum PaymentMethod {
@@ -353,25 +353,25 @@ Serialization:
 PaymentMethod.CARD
 ~~~
 
-được biểu diễn thành:
+is represented as:
 
 ~~~json
 "CC"
 ~~~
 
-Deserialization nhận "CC" và gọi factory fromCode.
+Deserialization receives `"CC"` and invokes the `fromCode` factory.
 
-Với enum, @JsonValue có thể được Jackson sử dụng để tìm lại constant khi deserialize trong các trường hợp được hỗ trợ. Tuy nhiên, khi cần custom alias, chuẩn hóa casing hoặc chính sách unknown riêng, static factory @JsonCreator làm ý định rõ hơn.
+For enums, `@JsonValue` can be used by Jackson to look up the constant during deserialization in supported cases. However, when custom aliases, casing normalization, or a dedicated unknown policy are needed, a static `@JsonCreator` factory makes the intent clearer.
 
-Nếu factory ném IllegalArgumentException cho mã không biết, lỗi sẽ được Jackson bọc thành lỗi mapping. Đây là cách strict. Có thể thay bằng fallback UNKNOWN nếu hợp đồng cho phép, nhưng khi đó raw code sẽ bị mất trừ khi lưu riêng.
+If the factory throws `IllegalArgumentException` for unknown codes, the error will be wrapped by Jackson into a mapping error. This is the strict approach. It can be replaced with an `UNKNOWN` fallback if the contract permits, though the raw code will be lost unless stored separately.
 
-Không nên dùng tên enum Java làm mã giao tiếp lâu dài nếu việc đổi tên constant có thể phá vỡ client. Một code ổn định như "BANK" hoặc "CC" tách hợp đồng bên ngoài khỏi tên triển khai nội bộ.
+Do not use Java enum names as long-term wire codes if renaming constants could break clients. A stable code such as `"BANK"` or `"CC"` decouples the external contract from internal implementation names.
 
-## 9. Khi cần giữ nguyên giá trị enum chưa biết
+## 9. When unrecognized enum values must be preserved
 
-Enum Java là kiểu đóng: tập constant được xác định tại compile time. Nếu consumer phải giữ nguyên mọi mã mà producer gửi, enum đơn thuần không đủ.
+Java enums are closed types: the constant set is fixed at compile time. If the consumer must retain every code sent by the producer, a plain enum is not enough.
 
-Có thể dùng String:
+You can use `String`:
 
 ~~~java
 public record PartnerEvent(
@@ -380,7 +380,7 @@ public record PartnerEvent(
 ) {}
 ~~~
 
-Tầng nghiệp vụ chuyển các mã đã biết sang enum:
+The business layer converts known codes into an enum:
 
 ~~~java
 public enum KnownStatus {
@@ -398,15 +398,15 @@ public Optional<KnownStatus> knownStatus(String code) {
 }
 ~~~
 
-Cách này giữ được raw statusCode. Consumer có thể:
+This preserves the raw `statusCode`. The consumer can:
 
-- Xử lý các mã đã biết theo enum.
-- Ghi nhận mã chưa biết để quan sát.
-- Lưu lại event nguyên bản.
-- Forward event đến consumer khác.
-- Chờ cập nhật mapping khi hiểu mã mới.
+- Process known codes using the enum.
+- Record unknown codes for observability.
+- Persist the original event verbatim.
+- Forward the event to other consumers.
+- Wait to update the mapping once the new code is understood.
 
-Có thể đóng gói thành value object:
+It can be encapsulated in a value object:
 
 ~~~java
 public record StatusCode(String value) {
@@ -427,13 +427,13 @@ public record StatusCode(String value) {
 }
 ~~~
 
-Value object có thể bổ sung quy tắc chuẩn hóa, validation và mapping. Quan trọng là nó giữ raw code thay vì thay mọi giá trị lạ thành một constant chung.
+A value object can add normalization, validation, and mapping rules. Crucially, it retains the raw code instead of replacing every unrecognized value with one generic constant.
 
-Không nên dùng String cho mọi enum nội bộ nếu tập giá trị thật sự đóng và compiler có thể giúp phát hiện thiếu nhánh xử lý. Hãy dùng enum cho tập giá trị được kiểm soát; dùng String/value object cho mã ngoài có thể mở rộng độc lập với phiên bản consumer.
+Do not use `String` for all internal enums if the value set is truly closed and the compiler can help detect missing switch branches. Use enums for controlled value sets; use `String`/value objects for external codes that can evolve independently of the consumer version.
 
-## 10. Enum trong collection và Map
+## 10. Enums in collections and Maps
 
-Chính sách unknown enum cũng cần được xem xét khi enum nằm trong collection:
+Unknown enum policies must also be considered when enums reside inside collections:
 
 ~~~java
 public record BatchRequest(
@@ -449,17 +449,17 @@ JSON:
 }
 ~~~
 
-Nếu dùng READ_UNKNOWN_ENUM_VALUES_AS_NULL, phần tử unknown có thể được chuyển thành null. Consumer phải xác định có chấp nhận phần tử null trong List hay không.
+If `READ_UNKNOWN_ENUM_VALUES_AS_NULL` is used, the unknown element may be converted to `null`. The consumer must decide whether `null` elements inside the `List` are acceptable.
 
-Nếu dùng READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE, phần tử unknown có thể trở thành UNKNOWN. Điều này cho phép collection tiếp tục chứa một enum constant hợp lệ, nhưng raw code vẫn mất.
+If `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` is used, the unknown element can become `UNKNOWN`. This lets the collection continue holding valid enum constants, though the raw code is still lost.
 
-Với EnumSet, null không phải phần tử hợp lệ. Vì vậy, chế độ chuyển unknown enum thành null không phù hợp với cấu trúc này; hãy dùng strict hoặc default enum có chủ đích và test trực tiếp.
+For `EnumSet`, `null` is not a valid element. Therefore, converting unknown enums to `null` does not fit this structure; use strict mode or a deliberate default enum and test directly.
 
-Với Map<OrderStatus, Integer>, enum là key. Key JSON được biểu diễn bằng tên property dạng chuỗi. Hành vi unknown key có thể khác với enum value trong field hoặc collection vì Jackson dùng key deserializer. Hãy viết test riêng cho Map/EnumMap nếu hợp đồng sử dụng enum key; đừng suy luận rằng feature xử lý enum value chắc chắn áp dụng giống hệt cho key.
+For `Map<OrderStatus, Integer>`, the enum is the key. JSON keys are represented as string property names. Unknown key behavior may differ from enum values in fields or collections because Jackson uses a key deserializer. Write dedicated tests for `Map`/`EnumMap` if the contract uses enum keys; do not assume enum-value features necessarily apply identically to keys.
 
-## 11. Unknown enum và tương thích phiên bản producer/consumer
+## 11. Unknown enums and producer/consumer version compatibility
 
-Giả sử producer phát hành version 2 với enum mới:
+Suppose a producer releases version 2 with a new enum constant:
 
 ~~~java
 public enum DeliveryStatus {
@@ -470,7 +470,7 @@ public enum DeliveryStatus {
 }
 ~~~
 
-Consumer version 1 chỉ biết:
+Consumer version 1 only knows:
 
 ~~~java
 public enum DeliveryStatus {
@@ -480,55 +480,55 @@ public enum DeliveryStatus {
 }
 ~~~
 
-Producer version 2 gửi DELIVERED. Consumer version 1 có thể:
+Producer version 2 sends `DELIVERED`. Consumer version 1 can:
 
-- Từ chối event: an toàn khi không hiểu trạng thái có ảnh hưởng nghiệp vụ.
-- Chuyển thành null: phù hợp nếu field phụ và null có ý nghĩa rõ.
-- Chuyển thành UNKNOWN: phù hợp nếu consumer có nhánh xử lý unknown an toàn.
-- Giữ raw code: phù hợp nếu consumer cần lưu/forward hoặc xử lý sau.
+- Reject the event: safe when not understanding the state impacts business logic.
+- Convert to null: suitable if the field is secondary and null has clear meaning.
+- Convert to `UNKNOWN`: suitable if the consumer has a safe unknown-handling branch.
+- Preserve raw code: suitable if the consumer needs to store/forward or process later.
 
-Đây là bài toán forward compatibility: consumer cũ nhận dữ liệu từ producer mới.
+This is a forward compatibility problem: an older consumer receives data from a newer producer.
 
-Backward compatibility là chiều ngược lại: producer mới vẫn gửi dữ liệu mà consumer cũ có thể hiểu. Khi thêm enum constant, producer cần xem xét liệu consumer cũ có chịu được giá trị đó không.
+Backward compatibility is the reverse direction: a newer producer still sends data that older consumers can understand. When adding an enum constant, the producer must consider whether older consumers can tolerate that value.
 
-Một quy trình phát hành an toàn có thể là:
+A safe rollout workflow might be:
 
-1. Nâng consumer để nhận biết hoặc xử lý unknown trước.
-2. Triển khai chính sách fallback/forwarding phù hợp.
-3. Sau khi consumer đã sẵn sàng, producer mới phát hành enum value mới.
-4. Theo dõi số lượng unknown value để biết các phiên bản đang giao tiếp.
-5. Chỉ bỏ fallback khi tất cả producer/consumer đã chuyển sang hợp đồng mới và có bằng chứng vận hành.
+1. Upgrade consumers to recognize or handle unknown values first.
+2. Deploy the appropriate fallback/forwarding policy.
+3. Once consumers are ready, the producer releases the new enum value.
+4. Monitor the volume of unknown values to observe which versions are communicating.
+5. Only remove fallbacks once all producers/consumers have moved to the new contract and operational evidence confirms it.
 
-Không phải hệ thống nào cũng cần rollout theo thứ tự này. Nhưng với event hoặc trạng thái tài chính, thay đổi enum cần được quản lý như thay đổi schema, không phải chỉ là thêm một dòng vào enum Java.
+Not every system needs this rollout order. Yet for events or financial states, enum changes should be managed as schema changes, not just adding a line to a Java enum.
 
-## 12. Không nhầm unknown enum với null hoặc missing
+## 12. Do not confuse unknown enums with null or missing
 
-Ba trạng thái cần được phân biệt:
+Three states need to be distinguished:
 
-| JSON | Ý nghĩa |
+| JSON | Meaning |
 |---|---|
-| Không có field status | Producer không gửi thuộc tính |
-| "status": null | Producer gửi explicit null |
-| "status": "FUTURE_STATE" | Producer gửi giá trị enum chưa được consumer biết |
+| `status` field absent | Producer omitted the property |
+| `"status": null` | Producer sent an explicit null |
+| `"status": "FUTURE_STATE"` | Producer sent an enum value not yet known to the consumer |
 
-READ_UNKNOWN_ENUM_VALUES_AS_NULL chỉ xử lý giá trị enum không nhận diện trong quá trình chuyển đổi; nó không làm cho missing và explicit null trở thành một trạng thái có presence riêng.
+`READ_UNKNOWN_ENUM_VALUES_AS_NULL` only handles unrecognized enum values during conversion; it does not give missing and explicit null a distinct presence state.
 
-Nếu tất cả đều trở thành null trong DTO, ứng dụng không thể biết producer đã gửi null hay một mã enum lạ đã bị chuyển thành null.
+If all of them turn into `null` in the DTO, the application cannot tell whether the producer sent `null` or an unrecognized enum code was converted to `null`.
 
-Khi sự phân biệt này quan trọng, có thể:
+When this distinction matters, you can:
 
-- Dùng JsonNode để kiểm tra field có tồn tại và có phải null không trước khi chuyển đổi.
-- Dùng String/value object để giữ mã gốc.
-- Dùng một wrapper biểu diễn presence/value/unknown.
-- Lưu raw payload hoặc raw enum code cho audit.
+- Use `JsonNode` to check whether the field exists and whether it is null before converting.
+- Use `String`/value object to keep the original code.
+- Use a wrapper representing presence/value/unknown.
+- Store the raw payload or raw enum code for audit.
 
-Đừng chọn null fallback nếu sau đó nghiệp vụ cần biết chính xác mã nào đã được gửi.
+Do not choose null fallback if business logic subsequently needs to know the exact code that was sent.
 
-## 13. Kiểm thử chính sách unknown enum
+## 13. Testing unknown enum policies
 
-Một contract test nên kiểm tra tất cả các nhánh mà hợp đồng công bố.
+A contract test should verify all branches published by the contract.
 
-Ví dụ enum:
+Example enum:
 
 ~~~java
 public enum OrderStatus {
@@ -541,7 +541,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Mapper fallback:
+Fallback mapper:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -551,7 +551,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Test giá trị đã biết:
+Test known value:
 
 ~~~java
 @Test
@@ -565,7 +565,7 @@ void readsKnownEnumValue() throws Exception {
 }
 ~~~
 
-Test giá trị chưa biết:
+Test unknown value:
 
 ~~~java
 @Test
@@ -592,7 +592,7 @@ void rejectsUnknownEnumWhenStrict() {
 }
 ~~~
 
-Test casing nếu hợp đồng cho phép:
+Test casing if the contract allows it:
 
 ~~~java
 @Test
@@ -610,43 +610,42 @@ void acceptsDifferentEnumCasingWhenConfigured() throws Exception {
 }
 ~~~
 
-Ngoài unit test cho enum đơn, nên test enum trong DTO, List, Map key và các cấu trúc thực tế của API.
+Beyond unit tests for a single enum, test enums inside DTOs, Lists, Map keys, and actual API structures.
 
-### 13.1. Ma trận test đề xuất
+### 13.1. Recommended test matrix
 
-| Trường hợp | Strict | Unknown-to-null | Default enum |
+| Case | Strict | Unknown-to-null | Default enum |
 |---|---|---|---|
-| Giá trị đã biết | Enum tương ứng | Enum tương ứng | Enum tương ứng |
-| Giá trị chưa biết | Mapping exception | null | Constant mặc định |
-| JSON null | Theo null policy | Theo null policy | Theo null policy |
-| Field missing | Theo creator/default | Theo creator/default | Theo creator/default |
-| Sai kiểu JSON | Mapping exception hoặc coercion policy | Không tự động coi là unknown enum | Không tự động coi là unknown enum |
-| Casing khác | Theo case policy | Theo case policy | Theo case policy |
+| Known value | Matching enum | Matching enum | Matching enum |
+| Unknown value | Mapping exception | null | Default constant |
+| JSON null | Per null policy | Per null policy | Per null policy |
+| Missing field | Per creator/default | Per creator/default | Per creator/default |
+| Wrong JSON type | Mapping exception or coercion policy | Not automatically treated as unknown enum | Not automatically treated as unknown enum |
+| Different casing | Per case policy | Per case policy | Per case policy |
 
-Điểm quan trọng: unknown enum, null, missing và sai kiểu JSON là bốn trường hợp riêng. Test không nên gộp chúng vào một trường hợp "invalid input".
+Key point: unknown enum, null, missing, and wrong JSON type are four distinct cases. Tests should not lump them together into one "invalid input" case.
 
-## 14. Quan sát và vận hành khi dùng fallback
+## 14. Observability and operations when using fallbacks
 
-Nếu chọn UNKNOWN hoặc null fallback, hãy có cách quan sát tần suất xuất hiện:
+If choosing `UNKNOWN` or null fallback, establish visibility into occurrence frequency:
 
-- Đếm unknown code theo producer hoặc integration.
-- Ghi nhận mã raw ở log có kiểm soát, tránh log dữ liệu nhạy cảm.
-- Gắn version producer/schema nếu có.
-- Tạo cảnh báo khi một giá trị mới xuất hiện nhiều bất thường.
-- Theo dõi thời gian tồn tại của mã unknown để quyết định cập nhật enum.
+- Count unknown codes by producer or integration.
+- Log raw codes in a controlled manner, avoiding logging sensitive data.
+- Attach producer/schema version if available.
+- Alert when a new value appears unexpectedly frequently.
+- Track how long unknown codes persist to decide when to update the enum.
 
-Không nên chỉ ghi log chuỗi "Unknown enum" mà bỏ mất mã thực tế. Nếu không có raw code hoặc payload gốc, đội vận hành sẽ khó xác định producer đã gửi gì.
+Do not simply log the string `"Unknown enum"` and drop the actual code. Without the raw code or original payload, operations teams will struggle to determine what the producer sent.
 
-Cũng không nên ghi toàn bộ raw payload vào log một cách mặc định. Payload có thể chứa thông tin cá nhân, token hoặc dữ liệu nhạy cảm. Chỉ ghi field cần thiết, đã được kiểm soát và có chính sách lưu trữ phù hợp.
+Also do not log entire raw payloads by default. Payloads may contain personal information, tokens, or sensitive data. Log only necessary fields, properly sanitized and governed by an appropriate retention policy.
 
-## 15. Nguyên tắc lựa chọn
+## 15. Selection principles
 
-- **Strict** khi mọi enum đều có ý nghĩa nghiệp vụ bắt buộc phải hiểu.
-- **Unknown-to-null** khi field tùy chọn và null là fallback an toàn, không cần giữ raw code.
-- **Default enum** khi có một nhánh UNKNOWN được xử lý rõ ràng và việc mất mã gốc chấp nhận được.
-- **String/value object** khi phải giữ nguyên mã chưa biết, forward event hoặc xử lý sau.
-- **Case-insensitive** chỉ khi hợp đồng cho phép khác casing.
-- **Versioned rollout** khi producer/consumer có thể được nâng cấp độc lập.
+- **Strict** when every enum has mandatory business meaning that must be understood.
+- **Unknown-to-null** when the field is optional and null is a safe fallback without needing to retain the raw code.
+- **Default enum** when an `UNKNOWN` branch is explicitly handled and losing the original code is acceptable.
+- **String/value object** when unrecognized codes must be preserved, forwarded, or processed later.
+- **Case-insensitive** only when the contract permits casing differences.
+- **Versioned rollout** when producer/consumer can be upgraded independently.
 
-Giá trị enum không nhận diện được là tín hiệu về sự khác biệt giữa hợp đồng mà producer phát hành và khả năng hiểu của consumer. Jackson cung cấp các cơ chế để từ chối, fallback hoặc ánh xạ mã, nhưng quyết định cuối cùng thuộc thiết kế nghiệp vụ và khả năng tương thích. Hãy chọn chính sách cho từng ranh giới, kiểm thử cả giá trị đã biết lẫn chưa biết, và giữ raw code khi hệ thống cần bảo toàn thông tin.
-
+An unrecognized enum value signals a divergence between the contract emitted by the producer and the consumer's understanding. Jackson provides mechanisms to reject, fall back, or map codes, yet the final decision belongs to business design and compatibility requirements. Choose a policy for each boundary, test both known and unknown values, and retain the raw code when the system must preserve information.

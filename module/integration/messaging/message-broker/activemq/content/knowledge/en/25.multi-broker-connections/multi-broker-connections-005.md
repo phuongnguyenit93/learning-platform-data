@@ -1,28 +1,28 @@
-# Artemis cluster connection, khám phá node và phân phối tải
+# Artemis Cluster Connections, Node Discovery, and Load Distribution
 
-> **Chương:** Kết nối nhiều broker  
-> **Phạm vi:** Apache ActiveMQ **Artemis**, Core cluster connections, static connectors, broadcast/discovery groups, message load balancing và message redistribution; thực hành bằng Java/Jakarta Messaging.  
-> **Kết quả học tập:** Cấu hình được cluster nhiều node có data directories độc lập; giải thích topology được lan truyền như thế nào; chọn đúng `ON_DEMAND`, `STRICT`, `OFF` hay `OFF_WITH_REDISTRIBUTION`; phân biệt phân phối message với phân phối kết nối client và với replication HA; kiểm chứng được các tình huống thiếu consumer, thay đổi topology và lỗi node.
+> **Chapter:** Multi-Broker Connections  
+> **Scope:** Apache ActiveMQ **Artemis**, Core cluster connections, static connectors, broadcast/discovery groups, message load balancing, and message redistribution; hands-on with Java/Jakarta Messaging.  
+> **Learning outcomes:** Configure a multi-node cluster with independent data directories; explain how topology propagates; choose correctly among `ON_DEMAND`, `STRICT`, `OFF`, and `OFF_WITH_REDISTRIBUTION`; distinguish message distribution from client connection distribution and HA replication; verify missing-consumer, topology-change, and node-failure scenarios.
 
-## 1. Bài toán: producer nối broker A, consumer chạy ở broker B
+## 1. Problem: Producer Connects to Broker A, Consumer Runs on Broker B
 
-Giả sử ba Artemis brokers đang chạy độc lập:
+Suppose three Artemis brokers are running independently:
 
-- **Broker A:** `broker-a:61616` — `Order API` gửi lệnh vào `orders.work`.
-- **Broker B:** `broker-b:61616` — một nhóm `Order Worker` đang consume queue `orders.work`.
-- **Broker C:** `broker-c:61616` — một nhóm worker khác, có thể tăng/giảm theo tải.
+- **Broker A:** `broker-a:61616` — `Order API` sends commands to `orders.work`.
+- **Broker B:** `broker-b:61616` — a group of `Order Worker`s consumes queue `orders.work`.
+- **Broker C:** `broker-c:61616` — another worker group that scales up/down with load.
 
-Nếu chúng **không có cluster connection**, việc đặt cùng tên queue `orders.work` trên cả ba broker **không khiến message tự chuyển từ A sang B**. Message được lưu và phân phối theo địa chỉ/queue của broker A; consumer nối B chỉ thấy dữ liệu thuộc broker B.
+If they **have no cluster connection**, configuring the same queue name `orders.work` on all three brokers **does not cause messages to move from A to B**. Messages are stored and delivered on broker A's address/queue; consumers on B only see data belonging to broker B.
 
 ```mermaid
 flowchart LR
     API["Order API"] --> A["Broker A<br/>orders.work"]
-    A -. "không có cluster connection" .- B["Broker B<br/>orders.work"]
+    A -. "no cluster connection" .- B["Broker B<br/>orders.work"]
     B --> W["Order Worker"]
-    A --> Q["Message pending ở A"]
+    A --> Q["Messages pending on A"]
 ```
 
-Artemis cluster connection cho các broker trao đổi **thông tin topology, queue bindings và consumer demand**, rồi tạo các **Core bridges nội bộ** để chuyển message giữa các node khi chính sách cho phép.
+An Artemis cluster connection lets brokers exchange **topology information, queue bindings, and consumer demand**, then create **internal Core bridges** to forward messages between nodes when policy permits.
 
 ```mermaid
 flowchart LR
@@ -30,36 +30,36 @@ flowchart LR
     A <-->|"Core cluster links<br/>bindings + topology"| B["Broker B"]
     A <-->|"Core cluster links"| C["Broker C"]
     B <-->|"Core cluster links"| C
-    A -->|"forward khi có demand"| QB["orders.work ở B"]
+    A -->|"forward on demand"| QB["orders.work on B"]
     QB --> W["Order Worker"]
-    C --> QC["orders.work ở C"]
+    C --> QC["orders.work on C"]
     QC --> WC["Order Worker C"]
 ```
 
-**Phải tách ba cơ chế:**
+**Three mechanisms must be separated:**
 
-1. **Broker-side message load balancing:** message đã đi vào **một broker** có thể được route tiếp sang **broker khác** qua cluster connection.
-2. **Client-side connection load balancing:** Java client chọn **broker nào để mở connection/session**. Chọn kết nối không đồng nghĩa dịch chuyển message đã lưu.
-3. **HA replication:** primary/backup giữ **bản sao durable state** để takeover khi broker chết. Cluster connection **không tự nhân bản toàn bộ journal** hay biến ba active brokers thành một storage chung.
+1. **Broker-side message load balancing:** messages that enter **one broker** can be routed onward to **another broker** via a cluster connection.
+2. **Client-side connection load balancing:** the Java client picks **which broker to open a connection/session to**. Choosing a connection does not move already stored messages.
+3. **HA replication:** primary/backup keep a **copy of durable state** to take over if a broker dies. Cluster connections **do not replicate the entire journal** or merge three active brokers into shared storage.
 
-Một cluster nhiều active nodes giúp chia tải; nếu node A chết trong khi còn message chỉ được lưu ở A, các node B/C **không mặc nhiên có bản sao của chúng**. Muốn HA cho dữ liệu của A phải cấu hình **HA policy riêng** hoặc một chiến lược khôi phục đáp ứng yêu cầu.
+A multi-active-node cluster helps split load; if node A dies while holding messages stored only on A, nodes B/C **do not inherently have copies of them**. Data HA for A requires a **dedicated HA policy** or recovery strategy meeting requirements.
 
-## 2. Mô hình Artemis cluster: mỗi node vẫn là một broker độc lập
+## 2. Artemis Cluster Model: Each Node Remains an Independent Broker
 
-Một node có:
+A node has:
 
-- **Core acceptor:** cổng nhận kết nối client và inter-broker Core.
-- **Connector:** địa chỉ outbound/public mà broker quảng bá cho các node và client.
-- **Cluster connection:** quy tắc tạo liên kết với các node khác, chọn dải address, forwarding policy và số hops.
-- **Local addresses/queues:** queue thật có journal, pending/in-flight message và consumer riêng tại node.
-- **Cluster topology:** danh sách active/backup endpoints và bindings được trao đổi giữa nodes.
+- **Core acceptor:** port accepting client and inter-broker Core connections.
+- **Connector:** outbound/public address the broker advertises to peers and clients.
+- **Cluster connection:** rules for linking with other nodes, selecting the address range, forwarding policy, and hop limit.
+- **Local addresses/queues:** real queues with their own journal, pending/in-flight messages, and consumers on that node.
+- **Cluster topology:** list of active/backup endpoints and bindings exchanged among nodes.
 
 ```text
 Artemis node A
   broker.xml
-    acceptor :61616       <- nhận client/cluster traffic
-    connector broker-a     -> địa chỉ quảng bá cho peer
-    cluster-connection     -> phạm vi address + peer discovery
+    acceptor :61616       <- accepts client/cluster traffic
+    connector broker-a     -> address advertised to peers
+    cluster-connection     -> address scope + peer discovery
     address orders.work
        queue orders.work   -> local queue, local storage
 
@@ -69,46 +69,46 @@ Artemis node B
     connector broker-b
     cluster-connection
     address orders.work
-       queue orders.work   -> một queue khác cùng tên, local storage khác
+       queue orders.work   -> different queue same name, different local storage
 ```
 
-Khi một message đi từ A đến B, Artemis dùng các liên kết **store-and-forward** nội bộ; message có thể tạm nằm trên node nguồn nếu kết nối tới B gặp lỗi. `use-duplicate-detection` ở cluster bridge giúp tránh chuyển tiếp trùng trong một số kịch bản bridge resend, nhưng **không thay** idempotency của business consumer.
+When a message travels from A to B, Artemis uses internal **store-and-forward** links; messages can temporarily remain on the source node if connectivity to B fails. `use-duplicate-detection` on cluster bridges helps avoid duplicate forwarding in certain bridge-resend cases, but **does not replace** business consumer idempotency.
 
-### 2.1. Sự khác nhau giữa topology và destination
+### 2.1. Difference Between Topology and Destination
 
-- Node discovery giúp biết **có những broker nào**, không tạo queue nghiệp vụ.
-- Cluster connection giúp biết **queues/bindings nào có ở các node**, không đồng nghĩa có quyền gửi mọi nơi.
-- Địa chỉ `orders.work` và queue `orders.work` cần được **provision phù hợp** trên các node tham gia. Đừng suy rằng hai queue trùng tên đã là một queue vật lý chung.
-- Cluster có thể route message qua nhiều hop; `max-hops` giới hạn mức lan truyền/ứng viên phân phối trong topology, không phải độ dài đường DNS hay số lần client retry.
+- Node discovery reveals **which brokers exist**, without creating business queues.
+- Cluster connections share **which queues/bindings exist on each node**, without granting permission to send everywhere.
+- Address `orders.work` and queue `orders.work` must be **properly provisioned** on participating nodes. Do not assume two same-named queues are one shared physical queue.
+- A cluster can route messages across multiple hops; `max-hops` limits propagation/distribution candidates in the topology, not DNS path length or client retry counts.
 
-### 2.2. Vì sao node ID phải khác nhau?
+### 2.2. Why Must Node IDs Differ?
 
-Mỗi Artemis instance ghi **node ID** vào data directory/journal. Nếu clone **nguyên cả data directory** của A sang B để tạo cluster, hai broker có thể có cùng node ID, làm topology không hình thành đúng hoặc gây các hành vi nguy hiểm.
+Each Artemis instance writes a **node ID** into its data directory/journal. If you clone A's **entire data directory** to B to form a cluster, both brokers may share the same node ID, preventing topology from forming properly or causing dangerous behavior.
 
-**Chỉ sao chép cấu hình đã rà soát**, không sao chép thư mục `journal`, `bindings`, `paging` và `large-messages` của một active instance như cách sinh node mới. Mỗi node có storage độc lập.
+**Copy only reviewed configuration**, never copy `journal`, `bindings`, `paging`, and `large-messages` directories from an active instance to spawn a new node. Each node owns independent storage.
 
-## 3. Lab ba broker với static connectors
+## 3. Three-Broker Lab with Static Connectors
 
-Để kiểm chứng message distribution một cách tái lập, trước tiên dùng **static connectors**. Tránh multicast trong lab đầu vì nhiều mạng Docker/Kubernetes/VPC không chuyển tiếp UDP multicast.
+To verify message distribution reproducibly, start with **static connectors**. Avoid multicast in the first lab because many Docker/Kubernetes/VPC networks do not forward UDP multicast.
 
-### 3.1. Topology thử nghiệm
+### 3.1. Test Topology
 
-| Node | Host/port trong lab một máy | Connector name | Data directory |
+| Node | Single-Host Lab Host/Port | Connector Name | Data Directory |
 |---|---|---|---|
 | A | `127.0.0.1:61616` | `node-a` | `/lab/artemis-a/data` |
 | B | `127.0.0.1:61617` | `node-b` | `/lab/artemis-b/data` |
 | C | `127.0.0.1:61618` | `node-c` | `/lab/artemis-c/data` |
 
-Mỗi hàng là một **Artemis broker instance** riêng với `etc/broker.xml` và data directory riêng. Cùng một máy chỉ đủ dạy **routing và phân phối tải**, không phải minh chứng HA chống hỏng máy.
+Each row is a separate **Artemis broker instance** with its own `etc/broker.xml` and data directory. Running on one host suffices to demonstrate **routing and load distribution**, not host-failure HA.
 
-**Production:** thay localhost bằng hostname/IP **peer và JMS client đều truy cập được**; không quảng bá `127.0.0.1` từ container/VM cho các máy khác vì chúng sẽ kết nối về localhost của chính mình.
+**Production:** replace localhost with hostnames/IPs **reachable by both peers and JMS clients**; never advertise `127.0.0.1` from containers/VMs to other machines, or they will connect to their own loopback.
 
-### 3.2. Cấu hình chung: connectors, credentials, queue
+### 3.2. Shared Configuration: Connectors, Credentials, Queue
 
-Trong `<core>` của **cả ba** `broker.xml`, mỗi broker có thể định nghĩa bộ connectors dùng để tham chiếu bằng tên:
+Inside `<core>` of **all three** `broker.xml` files, each broker can define the connector set referenced by name:
 
 ```xml
-<!-- Fragment chung: <core> / broker.xml, Artemis -->
+<!-- Shared fragment: <core> / broker.xml, Artemis -->
 <connectors>
     <connector name="node-a">tcp://127.0.0.1:61616</connector>
     <connector name="node-b">tcp://127.0.0.1:61617</connector>
@@ -127,23 +127,23 @@ Trong `<core>` của **cả ba** `broker.xml`, mỗi broker có thể định ng
 </addresses>
 ```
 
-Trong phần `<acceptors>` hiện có của từng broker, bảo đảm acceptor Core nghe đúng **cổng local**:
+Inside each broker's existing `<acceptors>`, ensure the Core acceptor listens on the right **local port**:
 
 ```xml
-<!-- A: 61616; B: đổi thành 61617; C: đổi thành 61618 -->
+<!-- A: 61616; B: change to 61617; C: change to 61618 -->
 <acceptors>
     <acceptor name="core">tcp://127.0.0.1:61616?protocols=CORE</acceptor>
 </acceptors>
 ```
 
-Không chép đè toàn bộ `<acceptors>` hoặc `<addresses>` đang được ứng dụng dùng; đây là **fragments để ghép có kiểm soát**. Giữ đúng một vùng cấu hình cho mỗi phần tử theo schema. Những brokers khác nhau dùng **cùng cluster credentials** trong lab và phải có quyền kết nối inter-broker.
+Do not overwrite existing `<acceptors>` or `<addresses>` used by applications; these are **fragments to merge carefully**. Keep a single configuration block per schema element. Brokers share the **same cluster credentials** in the lab and must be permitted inter-broker connections.
 
-**Lưu ý bảo mật:** `REPLACE_WITH_SHARED_CLUSTER_SECRET` là placeholder, không phải cú pháp lấy secret tự động. Với production, inject bí mật từ hệ thống quản lý secrets, bảo vệ file, bật TLS và giới hạn network cho cluster traffic; không dùng admin password của JMS client làm cluster password.
+**Security note:** `REPLACE_WITH_SHARED_CLUSTER_SECRET` is a placeholder, not an auto-fetch secret syntax. In production, inject secrets from a secret manager, protect files, enable TLS, and restrict network access for cluster traffic; do not reuse JMS client admin passwords as the cluster password.
 
-### 3.3. Cluster connection tại node A
+### 3.3. Cluster Connection on Node A
 
 ```xml
-<!-- Node A: đặt trong <core> / <cluster-connections> -->
+<!-- Node A: place in <core> / <cluster-connections> -->
 <cluster-connections>
     <cluster-connection name="orders-cluster">
         <address>orders.</address>
@@ -162,17 +162,17 @@ Không chép đè toàn bộ `<acceptors>` hoặc `<addresses>` đang được �
 </cluster-connections>
 ```
 
-### 3.4. Cluster connection tại B và C
+### 3.4. Cluster Connections on B and C
 
-Giữ các phần `<address>`, retry, duplicate detection, balancing và max-hops như trên; thay local `connector-ref` và static peer list **chính xác** như sau:
+Keep `<address>`, retry, duplicate detection, balancing, and max-hops as above; update local `connector-ref` and the static peer list **exactly** as follows:
 
-| Broker | `connector-ref` ở root cluster connection | `static-connectors` |
+| Broker | `connector-ref` on Root Cluster Connection | `static-connectors` |
 |---|---|---|
 | A | `node-a` | `node-b`, `node-c` |
 | B | `node-b` | `node-a`, `node-c` |
 | C | `node-c` | `node-a`, `node-b` |
 
-Đoạn dành cho B:
+Snippet for B:
 
 ```xml
 <cluster-connections>
@@ -193,64 +193,64 @@ Giữ các phần `<address>`, retry, duplicate detection, balancing và max-hop
 </cluster-connections>
 ```
 
-Tại C, đổi local `node-b` thành `node-c`; trong static list đổi `node-c` thành `node-b`. Mỗi broker phải có **connector riêng được quảng bá chính xác**. Khi ba node kết nối trực tiếp với nhau, đây là **symmetric/full-mesh cluster**, nên `max-hops=1` đủ cho các node nhìn thấy nhau.
+On C, change local `node-b` to `node-c`; in the static list change `node-c` to `node-b`. Each broker must have its **own accurately advertised connector**. When all three nodes connect directly to one another, this is a **symmetric/full-mesh cluster**, so `max-hops=1` suffices for all nodes to see each other.
 
-### 3.5. Tại sao dùng `<address>orders.</address>`?
+### 3.5. Why `<address>orders.</address>`?
 
-Trong cluster connection, `address` là **lọc prefix**, không phải Artemis wildcard:
+In a cluster connection, `address` is a **prefix filter**, not an Artemis wildcard:
 
-- `orders.` khớp `orders.work`, `orders.events` nếu có.
-- `orders.` **không** có nghĩa biểu thức `orders.#` của `address-settings`.
-- `<address/>` rỗng nghĩa là có thể cân bằng **tất cả addresses** được cluster connection xét, nên rộng hơn ý đồ của lab.
-- Có thể dùng danh sách prefix/ngăn exclude theo cú pháp cluster connection, nhưng không viết chuỗi wildcard `orders.#` vào trường này rồi mong hoạt động như security/address settings.
-- Nếu hai cluster connections có prefix chồng lên nhau, có nguy cơ cùng message chịu xử lý chuyển tiếp qua nhiều cluster connections. Phải thiết kế dải address không chồng chéo hoặc test rất chặt.
+- `orders.` matches `orders.work`, and `orders.events` if present.
+- `orders.` **does not** mean the `orders.#` expression used in `address-settings`.
+- An empty `<address/>` balances **all addresses** considered by the cluster connection, broader than the lab's intent.
+- Prefix lists/exclusions can follow cluster-connection syntax, but do not put `orders.#` here expecting security/address-settings wildcard behavior.
+- If two cluster connections have overlapping prefixes, the same message risks forwarding across multiple cluster connections. Design non-overlapping address ranges or test thoroughly.
 
-Trong ví dụ chỉ có queue `orders.work`; nếu hệ thống có `billing.#` hoặc management/expiry addresses không thuộc cluster thì **không** thêm chúng vào prefix `orders.`.
+In the example only queue `orders.work` exists; if the system has `billing.#` or management/expiry addresses outside the cluster, **do not** place them under the `orders.` prefix.
 
-## 4. Broker biết node khác bằng cách nào?
+## 4. How Do Brokers Learn About Other Nodes?
 
-Cần tách **bootstrap discovery** và **topology update sau khi kết nối**.
+Separate **bootstrap discovery** from **post-connect topology updates**.
 
-1. Broker A cần **địa chỉ ban đầu** của ít nhất một peer (từ static connector list hoặc dynamic discovery).
-2. Core cluster link được xác lập và các broker trao đổi topology, queue bindings và trạng thái consumers cần cho routing.
-3. Peer được thêm/bớt, connection lỗi hoặc consumer tăng/giảm thì thông tin có thể được cập nhật qua các kết nối cluster.
-4. Cấu hình `message-load-balancing` quyết định message mới được phân phối như thế nào từ node đang nhận.
+1. Broker A needs the **initial address** of at least one peer (via static connector list or dynamic discovery).
+2. Core cluster links are established and brokers exchange topology, queue bindings, and consumer state needed for routing.
+3. As peers join/leave, links drop, or consumers scale, updates propagate across cluster connections.
+4. `message-load-balancing` determines how incoming messages are distributed from the receiving node.
 
 ```text
 Initial contact
-    +-- static-connectors  -> thử một hoặc nhiều known peers
+    +-- static-connectors  -> try one or more known peers
     |
-    +-- discovery-group-ref -> nghe broadcast / JGroups
+    +-- discovery-group-ref -> listen to broadcast / JGroups
 
 Established Core cluster links
     -> topology advertisements
     -> queue binding/consumer demand updates
-    -> message routing qua internal bridges
+    -> message routing via internal bridges
 ```
 
-**Discovery không phải replication.** Nhìn thấy node C trong topology không chứng minh node C có journal copy của A. Cũng không chứng minh một consumer đã được tạo trên C.
+**Discovery is not replication.** Seeing node C in the topology does not prove C has a copy of A's journal. Nor does it prove a consumer exists on C.
 
-### 4.1. Static connectors: lựa chọn dễ kiểm soát
+### 4.1. Static Connectors: The Easiest Option to Control
 
-Ưu điểm:
+Advantages:
 
-- Không cần multicast và thường dễ chạy trên VM/Kubernetes có DNS ổn định.
-- Peer endpoints nằm rõ trong deployment/config review.
-- Chỉ cần một số bootstrap connectors khả dụng để học topology rộng hơn qua broker đã kết nối.
+- Requires no multicast and generally runs smoothly on VMs/Kubernetes with stable DNS.
+- Peer endpoints are explicit in deployment/config reviews.
+- Only a subset of bootstrap connectors need to be reachable to learn wider topology from connected brokers.
 
-Giới hạn:
+Limitations:
 
-- Địa chỉ quảng bá sai host/port khiến peer/clients reconnect thất bại.
-- Khi thay đổi topology hoàn toàn, cần cập nhật DNS, config hoặc cơ chế bootstrap.
-- Cluster chứ không phải DNS chịu trách nhiệm trao đổi bindings/consumer topology sau kết nối.
-- Static list **không tự giới hạn topology ở đúng các tên đã khai báo** trừ khi dùng tùy chọn kiểm soát topology cụ thể. Nếu muốn **chỉ được nối trực tiếp tới peer trong list**, Artemis có `allow-direct-connections-only="true"` cho `static-connectors`, cần cấu hình và test riêng.
+- Advertising a wrong host/port causes peer/client reconnects to fail.
+- Completely replacing topology requires updating DNS, config, or bootstrap mechanisms.
+- The cluster, not DNS, exchanges bindings/consumer topology after connection.
+- A static list **does not automatically restrict topology strictly to listed names** unless a specific topology option is used. To **connect directly only to peers in the list**, Artemis offers `allow-direct-connections-only="true"` for `static-connectors`, which must be configured and tested separately.
 
-### 4.2. Dynamic discovery qua UDP: broadcast và discovery group
+### 4.2. Dynamic Discovery via UDP: Broadcast and Discovery Groups
 
-Artemis có thể broadcast connector của mỗi broker và nghe các broadcast khác:
+Artemis can broadcast each broker's connector and listen for peer broadcasts:
 
 ```xml
-<!-- Trong <core> của broker.xml, minh họa broker A -->
+<!-- Inside <core> of broker.xml, illustrating broker A -->
 <broadcast-groups>
     <broadcast-group name="orders-broadcast">
         <group-address>231.7.7.7</group-address>
@@ -269,114 +269,114 @@ Artemis có thể broadcast connector của mỗi broker và nghe các broadcast
 </discovery-groups>
 ```
 
-Trong cluster connection, **thay** `<static-connectors>` bằng:
+In the cluster connection, **replace** `<static-connectors>` with:
 
 ```xml
 <discovery-group-ref discovery-group-name="orders-discovery"/>
 ```
 
-Trên B/C, khai báo cùng multicast group/port nhưng `broadcast-group` phát **connector của chính node đó** (`node-b` hoặc `node-c`). Discovery group nhận các connector advertisements, từ đó lấy initial peer; khi đã kết nối, broker trao đổi topology qua link thông thường.
+On B/C, declare the same multicast group/port, while each `broadcast-group` advertises **that node's own connector** (`node-b` or `node-c`). The discovery group collects connector advertisements to obtain initial peers; once connected, brokers exchange topology over regular links.
 
-**Yêu cầu bảo mật ở Artemis hiện đại:** server discovery có thể **bị vô hiệu theo mặc định** vì nguy cơ broadcast giả. Khi thực sự chọn discovery, cấu hình `-Dartemis.discovery.enabled=true` hoặc `ARTEMIS_DISCOVERY_ENABLED=true` cho **JVM broker/client liên quan**, theo hướng dẫn của phiên bản đang dùng. Nếu tạo instance bằng CLI, kiểm tra lựa chọn tạo instance/profile có bật discovery tương ứng. Đừng bật trên production mà chưa kiểm soát trust boundary.
+**Security requirement in modern Artemis:** server discovery may be **disabled by default** due to spoofed broadcast risks. When intentionally choosing discovery, set `-Dartemis.discovery.enabled=true` or `ARTEMIS_DISCOVERY_ENABLED=true` on **relevant broker/client JVMs**, per your version's documentation. If creating instances via CLI, check instance creation/profile flags for discovery. Never enable in production without securing the trust boundary.
 
-### 4.3. UDP hay JGroups?
+### 4.3. UDP or JGroups?
 
-| Tiêu chí | Static connectors | UDP broadcast/discovery | JGroups discovery |
+| Criterion | Static Connectors | UDP Broadcast/Discovery | JGroups Discovery |
 |---|---|---|---|
-| Bootstrap | Danh sách connector | Multicast address/port | Channel/stack JGroups |
-| Cần multicast network? | Không | Có | Tùy stack JGroups |
-| Thêm node | Có thể discover qua topology khi đã join | Broadcast nhận động | Theo stack/discovery |
-| Kiểm soát peer source | Cấu hình endpoints/DNS | UDP **không tự xác thực người gửi** | Có thể dùng JGroups `AUTH`/TLS đúng stack |
-| Phù hợp VPC/Kubernetes | Thường dễ kiểm soát nhất | Thường bị chặn hoặc khó vận hành | Cần platform-aware stack và security |
-| Rủi ro | Peer stale/DNS sai | Spoofed discovery/topology injection | Stack cấu hình sai/quyền join lỏng |
+| Bootstrap | Connector list | Multicast address/port | JGroups channel/stack |
+| Requires multicast network? | No | Yes | Depends on JGroups stack |
+| Adding nodes | Discoverable via topology once joined | Dynamic via broadcast | Per JGroups stack/discovery |
+| Peer source control | Endpoint/DNS configuration | UDP **does not inherently authenticate senders** | Can use JGroups `AUTH`/TLS with proper stack |
+| VPC/Kubernetes fit | Usually easiest to control | Often blocked or hard to operate | Requires platform-aware stack and security |
+| Risk | Stale peers/bad DNS | Spoofed discovery/topology injection | Misconfigured stack/loose join permissions |
 
-Không dùng **UDP multicast chưa xác thực** qua một mạng nhiều tenant/không tin cậy. Môi trường production cần TLS, ACL cluster credentials, network policies và cho phép đúng các nút tham gia.
+Do not use **unauthenticated UDP multicast** across a multi-tenant/untrusted network. Production requires TLS, cluster ACL credentials, network policies, and admission of only authorized nodes.
 
-## 5. Bốn chế độ `message-load-balancing` khác nhau như thế nào?
+## 5. How Do the Four `message-load-balancing` Modes Differ?
 
-Tùy chọn nằm trong `<cluster-connection>`, **không** phải một thuộc tính của JMS `MessageProducer`:
+This option lives in `<cluster-connection>`, **not** on a JMS `MessageProducer`:
 
 ```xml
 <message-load-balancing>ON_DEMAND</message-load-balancing>
 ```
 
-| Giá trị | Initial routing khi message vào node | Nếu node đích không có consumer | Khi nào phù hợp |
+| Value | Initial Routing When Message Enters a Node | If Target Node Lacks Consumers | When Suitable |
 |---|---|---|---|
-| **`OFF`** | **Không forward** message sang broker khác | Message ở local broker | Cố ý cô lập xử lý theo node |
-| **`ON_DEMAND`** | Chỉ forward tới queue ở node có **consumer phù hợp** (có xét selector) | Không forward sang queue không có matching consumer | Hạn chế backlog rơi vào node không có worker; lựa chọn khởi đầu thường hợp lý |
-| **`STRICT`** | Phân phối round-robin giữa các **matching queues** trên nodes, kể cả không có consumer | Có thể forward và tạo backlog ở node không có worker | Muốn phân phối sẵn, có kế hoạch worker luôn sẵn sàng hoặc redistribution phù hợp |
-| **`OFF_WITH_REDISTRIBUTION`** | Ưu tiên giữ message mới tại local node, không phân phối ban đầu | Nếu bật redistribution và không có consumer phù hợp ở local, message có thể chuyển đi sau | Ưu tiên local consumer, chỉ chuyển message tồn khi cần |
+| **`OFF`** | **Does not forward** messages to other brokers | Message stays on local broker | Intentionally isolating processing per node |
+| **`ON_DEMAND`** | Forwards only to queues on nodes with **matching consumers** (respecting selectors) | Does not forward to queues lacking matching consumers | Avoids stranding backlog on nodes without workers; usually a sensible starting choice |
+| **`STRICT`** | Round-robins across **matching queues** on nodes, even without consumers | May forward and create backlog on workerless nodes | Want pre-distribution with plans for always-ready workers or proper redistribution |
+| **`OFF_WITH_REDISTRIBUTION`** | Prefers keeping new messages on the local node, no initial distribution | If redistribution is enabled and no local matching consumer exists, messages can move later | Prefer local consumers, move stranded backlog only when needed |
 
-**Chốt điều kiện:** `STRICT` **không** forward message tới broker mà **không có queue cùng tên** với queue đích, dù node đó tồn tại trong cluster. `ON_DEMAND` cần queue **và** consumer phù hợp; có selector thì selector cần match. Các giá trị được Artemis hỗ trợ tùy version, vì vậy hãy đặt **tường minh** thay vì dựa vào default từ blog/cấu hình cũ.
+**Key nuance:** `STRICT` does **not** forward messages to a broker **lacking a queue with the matching name**, even if that node is in the cluster. `ON_DEMAND` requires both the queue **and** a matching consumer; if selectors exist, they must match. Supported modes depend on Artemis version, so set the mode **explicitly** rather than relying on defaults from old blogs/configs.
 
-### 5.1. Ví dụ với consumers chỉ ở B và C
+### 5.1. Example with Consumers Only on B and C
 
 ```text
-Node A: Queue orders.work có 0 consumer
-Node B: Queue orders.work có 3 consumers
-Node C: Queue orders.work có 1 consumer
+Node A: Queue orders.work has 0 consumers
+Node B: Queue orders.work has 3 consumers
+Node C: Queue orders.work has 1 consumer
 
-Producer nối Node A, gửi 12 messages.
+Producer connects to Node A, sends 12 messages.
 ```
 
-- `ON_DEMAND`: A có thể forward đến B/C dựa trên bindings/demand; **không bảo đảm chia theo tỷ lệ 3:1** chỉ vì số consumer khác nhau.
-- `STRICT`: A vẫn có thể là một đích nhận message local dù A không có consumer; message có thể tồn trong queue A cho đến khi xuất hiện consumer hoặc có redistribution thích hợp.
-- `OFF`: cả 12 messages ở A, B/C không nhận chúng chỉ nhờ cluster membership.
-- `OFF_WITH_REDISTRIBUTION`: message ban đầu ở A; nếu địa chỉ được bật redistribution và A không có consumer, Artemis có thể chuyển messages sang node có demand.
+- `ON_DEMAND`: A can forward to B/C based on bindings/demand; **does not guarantee a 3:1 split** merely because consumer counts differ.
+- `STRICT`: A can still be a local target even with 0 consumers; messages may sit in queue A until a consumer arrives or redistribution runs.
+- `OFF`: all 12 messages remain on A; B/C do not receive them merely by cluster membership.
+- `OFF_WITH_REDISTRIBUTION`: messages start on A; if redistribution is enabled on the address and A has no consumers, Artemis can move messages to nodes with demand.
 
-**Không xem các tỷ lệ ở ví dụ là kết quả benchmark định lượng.** Round-robin và routing phụ thuộc thứ tự node, matching queues, consumers/selectors, queue filters, group handling và trạng thái links.
+**Do not treat ratios in examples as quantitative benchmark guarantees.** Round-robin and routing depend on node order, matching queues, consumers/selectors, queue filters, group handling, and link states.
 
-### 5.2. Selector ảnh hưởng `ON_DEMAND`
+### 5.2. Selectors Affect `ON_DEMAND`
 
-Giả sử consumer ở B tạo selector:
+Suppose the consumer on B sets a selector:
 
 ```java
 MessageConsumer consumer = session.createConsumer(
     session.createQueue("orders.work"), "region = 'VN'");
 ```
 
-Khi producer gửi `region="SG"`, consumer đó không match. Với `ON_DEMAND`, Artemis không coi consumer B là **demand phù hợp** cho message này chỉ vì “B có một consumer”. Nếu C có consumer match, C là ứng viên; nếu không có node match, message có thể ở nguồn.
+When a producer sends `region="SG"`, that consumer does not match. With `ON_DEMAND`, Artemis does not treat B's consumer as **matching demand** for this message just because "B has a consumer." If C has a matching consumer, C is eligible; if no node matches, the message may stay at the source.
 
-Dùng selector làm cách lọc delivery, **không** làm tường bảo mật giữa tenants. Những quyền truy cập queue vẫn phải được broker phân quyền độc lập.
+Use selectors for delivery filtering, **not** as a security wall between tenants. Queue access still requires independent broker authorization.
 
-### 5.3. `use-duplicate-detection` không phải exactly-once nghiệp vụ
+### 5.3. `use-duplicate-detection` Is Not Business Exactly-Once
 
 ```xml
 <use-duplicate-detection>true</use-duplicate-detection>
 ```
 
-Artemis sử dụng duplicate detection cho các internal cluster bridges để hạn chế duplicate khi node nguồn resend sau mất confirmation của node đích. Đây là tính chất **store-and-forward**, không phải tuyên bố rằng một consumer sẽ không bao giờ thấy event trùng.
+Artemis uses duplicate detection on internal cluster bridges to reduce duplicates when a source node resends after losing target confirmation. This is a **store-and-forward** property, not a guarantee that a consumer will never see duplicate events.
 
-- Producer có thể retry sau khi `session.commit()` trả outcome chưa rõ.
-- Consumer có thể commit DB rồi crash trước JMS ack.
-- Message có thể redeliver sau rollback/broker restart.
-- Duplicate detection dùng cache/ID semantics và không thay DB unique constraint lâu dài.
+- Producers can retry after `session.commit()` returns an uncertain outcome.
+- Consumers can commit DB work and crash before JMS ACK.
+- Messages can redeliver after rollback/broker restart.
+- Duplicate detection uses a cache/ID semantics and does not replace durable DB unique constraints.
 
-Luồng nghiệp vụ quan trọng cần `eventId` ổn định và idempotency ở nơi ghi business state.
+Critical business flows need a stable `eventId` and idempotency where business state is written.
 
-## 6. Redistribution: cứu backlog đã nằm sai node
+## 6. Redistribution: Rescuing Backlog Stuck on the Wrong Node
 
-**Initial distribution** xét khi message mới được route vào queue. **Redistribution** xét **message đã ở một queue** nhưng queue đó hiện không còn matching consumers trong khi node khác có demand.
+**Initial distribution** runs when a new message is routed to a queue. **Redistribution** acts on **messages already in a queue** when that queue no longer has matching consumers while another node has demand.
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
     participant A as Broker A
     participant B as Broker B
-    participant C as Consumer ở B
-    P->>A: send M1 khi chưa có consumer phù hợp
-    A->>A: M1 đang pending local
-    Note over A,B: Consumer sau đó đăng ký ở B
-    B->>C: Consumer hoạt động
-    A->>A: redistribution-delay hết hạn
-    A->>B: Internal bridge chuyển M1
+    participant C as Consumer on B
+    P->>A: send M1 when no matching consumer exists
+    A->>A: M1 is pending locally
+    Note over A,B: Consumer later subscribes on B
+    B->>C: Consumer active
+    A->>A: redistribution-delay expires
+    A->>B: Internal bridge moves M1
     B->>C: Dispatch M1
 ```
 
-Không phải mọi cluster đều tự redistribution: Artemis để `redistribution-delay=-1` (disabled) trong cấu hình mặc định thường gặp. Để bật trên một dải address, cấu hình **`address-settings`**:
+Not every cluster redistributes automatically: Artemis commonly defaults to `redistribution-delay=-1` (disabled). To enable it on an address range, configure **`address-settings`**:
 
 ```xml
-<!-- Trong <core> / <address-settings> của broker.xml -->
+<!-- Inside <core> / <address-settings> of broker.xml -->
 <address-settings>
     <address-setting match="orders.#">
         <redistribution-delay>1000</redistribution-delay>
@@ -384,97 +384,97 @@ Không phải mọi cluster đều tự redistribution: Artemis để `redistrib
 </address-settings>
 ```
 
-- `1000`: chờ khoảng 1 giây sau khi phát hiện cần redistribution.
-- `0`: cố gắng chuyển ngay, có thể tăng churn khi consumers đóng/mở nhanh.
-- `-1`: không redistribution.
-- `match="orders.#"` là **wildcard của address settings**, khác với prefix `<cluster-connection><address>orders.</address>`.
-- Để redistribution hoạt động, `message-load-balancing` phải là **`ON_DEMAND` hoặc `OFF_WITH_REDISTRIBUTION`** theo Artemis cluster policy, và phải có matching consumer/queue ở node khác.
+- `1000`: wait about 1 second after detecting redistribution need.
+- `0`: try moving immediately, which can increase churn when consumers cycle rapidly.
+- `-1`: disable redistribution.
+- `match="orders.#"` is an **address-settings wildcard**, distinct from `<cluster-connection><address>orders.</address>` prefix.
+- For redistribution to work, `message-load-balancing` must be **`ON_DEMAND` or `OFF_WITH_REDISTRIBUTION`** per Artemis cluster policy, with a matching consumer/queue on another node.
 
-### 6.1. Khi nào nên đặt delay khác 0?
+### 6.1. When Should Delay Be Non-Zero?
 
-Một consumer rolling restart có thể biến mất vài trăm mili giây rồi quay lại cùng node. Nếu đặt `redistribution-delay=0`, Artemis có thể chuyển message sang node khác ngay, gây thêm network I/O và đảo thứ tự.
+A rolling consumer restart may disconnect for a few hundred milliseconds and return to the same node. With `redistribution-delay=0`, Artemis may immediately move messages to another node, adding network I/O and reordering.
 
-Với `1000–5000 ms` (chỉ là **khoảng để thử nghiệm**, không phải giá trị chuẩn), queue local có cơ hội được consumer mới bám vào trước khi redistribution. Chọn theo thời gian restart/rebalance thực tế, latency SLO và mức độ chấp nhận reorder.
+With `1000–5000 ms` (a **range to experiment with**, not a universal constant), local queues get a chance for replacement consumers to attach before redistribution fires. Choose based on real restart/rebalance times, latency SLOs, and reorder tolerance.
 
-### 6.2. Khi nào redistribution không cứu được?
+### 6.2. When Can Redistribution Not Rescue Backlog?
 
-- Không có queue cùng tên/matching routing trên node đích.
-- Không có consumer phù hợp hoặc selector không match message.
-- `redistribution-delay=-1` hoặc balancing mode không cho redistribution.
-- Cluster links đứt/quyền cluster sai/node topology không đầy đủ.
-- Message nằm ở **broker đã chết** và node đó không có HA backup; các node còn sống **không có bản sao** để chuyển.
-- Message expired, bị ack hợp lệ hoặc thuộc một workflow/destination khác.
+- No queue with the same name/matching routing on the target node.
+- No matching consumer, or selector rejects the messages.
+- `redistribution-delay=-1` or balancing mode forbids redistribution.
+- Cluster links down/bad cluster credentials/incomplete node topology.
+- Messages reside on a **dead broker** lacking an HA backup; surviving nodes **have no copy** to redistribute.
+- Messages expired, were validly ACKed, or belong to another workflow/destination.
 
-**Lỗi thường gặp:** nhìn B có consumer nhưng không nhận message tồn ở A, rồi tăng `max-hops`. Cần kiểm tra **redistribution-delay, demand và matching queue** trước; max-hops không tự bật redistribution.
+**Common mistake:** seeing a consumer on B not receiving old messages on A, and raising `max-hops`. Check **`redistribution-delay`, demand, and matching queues** first; `max-hops` does not turn on redistribution.
 
-## 7. Client-side connection load balancing: ai chọn broker để kết nối?
+## 7. Client-Side Connection Load Balancing: Who Picks the Broker?
 
-Artemis client có thể chọn node từ initial connectors hoặc topology nhận từ cluster. Điều này **khác hoàn toàn** với message routing ở phần 5.
+An Artemis client can pick nodes from initial connectors or topology received from the cluster. This is **completely different** from server-side message routing in section 5.
 
 ```mermaid
 flowchart TB
     CF["Artemis JMS ConnectionFactory"] --> LB["Client connection load balancing policy"]
-    LB --> A["Connection đến A"]
-    LB --> B["Connection đến B"]
-    LB --> C["Connection đến C"]
-    A --> R["Mỗi broker tự route message<br/>theo cluster connection policy"]
+    LB --> A["Connection to A"]
+    LB --> B["Connection to B"]
+    LB --> C["Connection to C"]
+    A --> R["Each broker routes messages<br/>per cluster connection policy"]
     B --> R
     C --> R
 ```
 
-Trong Artemis Core/JMS, các policy điển hình:
+Typical policies in Artemis Core/JMS:
 
-| Policy | Mục tiêu | Lưu ý |
+| Policy | Goal | Note |
 |---|---|---|
-| `RoundRobinConnectionLoadBalancingPolicy` | Rải những lựa chọn connection/session theo vòng | Vòng đầu có thể chọn ngẫu nhiên; không suy là phân phối CPU chính xác |
-| `RandomConnectionLoadBalancingPolicy` | Chọn ngẫu nhiên từ các nodes | Có dao động ngắn hạn |
-| `RandomStickyConnectionLoadBalancingPolicy` | Chọn ngẫu nhiên rồi giữ một node | Giảm dao động, không cân bằng liên tục |
-| `FirstElementConnectionLoadBalancingPolicy` | Ưu tiên phần tử đầu | Có thể dồn tải vào một node |
+| `RoundRobinConnectionLoadBalancingPolicy` | Spread connection/session choices round-robin | First selection may be random; does not imply exact CPU balancing |
+| `RandomConnectionLoadBalancingPolicy` | Pick randomly across nodes | Short-term skew possible |
+| `RandomStickyConnectionLoadBalancingPolicy` | Pick randomly, then stick to one node | Cuts churn, does not continuously balance |
+| `FirstElementConnectionLoadBalancingPolicy` | Prefer the first element | Can concentrate load on one node |
 
-Đây là **client policy**. Trong khi đó `message-load-balancing=ON_DEMAND` là **broker policy** về message forwarding. Hai policy có thể được cấu hình đồng thời và phải đo riêng.
+This is a **client policy**. Meanwhile `message-load-balancing=ON_DEMAND` is a **broker policy** for message forwarding. Both can be active simultaneously and must be measured independently.
 
-### 7.1. URL Artemis cho danh sách initial nodes
+### 7.1. Artemis URL for a List of Initial Nodes
 
-Ví dụ URL dùng được với Artemis JMS client tương thích:
+Example URL valid for compatible Artemis JMS clients:
 
 ```text
 (tcp://127.0.0.1:61616,tcp://127.0.0.1:61617,tcp://127.0.0.1:61618)?ha=false&useTopologyForLoadBalancing=false
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Ba TCP endpoints là các **initial connectors**; không phải ba bản sao HA của một journal.
-- `useTopologyForLoadBalancing=false` yêu cầu dùng danh sách tĩnh làm nguồn lựa chọn cho client load balancing thay vì mở rộng lựa chọn từ cluster topology.
-- `ha=false` ở lab nhấn mạnh rằng cluster **active/active không backup**; không tạo bảo đảm tự takeover state của broker hỏng.
-- Khi muốn dùng topology do cluster cung cấp, bỏ `useTopologyForLoadBalancing=false` và kiểm chứng các connectors broker quảng bá đều reachable.
+- The three TCP endpoints are **initial connectors**; not three HA replicas of one journal.
+- `useTopologyForLoadBalancing=false` restricts client load balancing to the static list rather than expanding choices from cluster topology.
+- `ha=false` in the lab emphasizes an **active/active cluster without backups**; no automatic state takeover guarantee for failed brokers.
+- When intending to use cluster-provided topology, omit `useTopologyForLoadBalancing=false` and verify all broker-advertised connectors are reachable.
 
-Có thể chọn policy qua URI `connectionLoadBalancingPolicyClassName`. Ví dụ cấu hình đơn một endpoint để minh họa tên class:
+You can set the policy via the URI parameter `connectionLoadBalancingPolicyClassName`. Single-endpoint example showing the class name:
 
 ```text
 tcp://127.0.0.1:61616?connectionLoadBalancingPolicyClassName=org.apache.activemq.artemis.api.core.client.loadbalance.RoundRobinConnectionLoadBalancingPolicy
 ```
 
-**Đừng trộn client Artemis Core/JMS URL với ActiveMQ Classic `failover:(...)`.** Cú pháp và cách xử lý failover/topology khác nhau.
+**Do not mix Artemis Core/JMS client URLs with ActiveMQ Classic `failover:(...)`.** Syntax and failover/topology handling differ.
 
-### 7.2. Client đổi broker không tự di chuyển pending messages
+### 7.2. Client Broker Switching Does Not Move Pending Messages
 
-Nếu producer gửi vào A rồi A bị crash, việc client reconnect sang B chỉ giúp những **lệnh mới** có thể tiếp tục (nếu cấu hình cho phép). Message persistent còn nằm trên journal của A **không xuất hiện ở B** chỉ vì client đã chuyển endpoint.
+If a producer sends to A and A crashes, reconnecting the client to B only allows **new commands** to proceed (if configured). Persistent messages still sitting in A's journal **do not appear on B** merely because the client changed endpoints.
 
-Phải phân biệt ba thao tác:
+Distinguish three operations:
 
-1. **Reconnection:** đổi socket/Session endpoint.
-2. **Message load balancing:** chuyển một message giữa active brokers khi node nguồn đang hoạt động và có cluster bridge.
-3. **HA failover:** backup giữ bản sao state của một primary để tiếp quản khi primary chết.
+1. **Reconnection:** switching the socket/session endpoint.
+2. **Message load balancing:** forwarding a message between active brokers while the source node is alive and a cluster bridge exists.
+3. **HA failover:** a backup holding a copy of a primary's state taking over when the primary dies.
 
-Khi một `send`/`commit` đứt kết nối, app phải xử lý **kết quả chưa rõ**, retry cùng `eventId` và consumer idempotent. Không gộp chúng thành “client tự recover nên không lặp hoặc mất message”.
+When `send`/`commit` drops mid-call, the application must handle **unknown outcomes**, retrying with the same `eventId` and idempotent consumers. Never collapse these into "the client auto-recovers so no duplicates or losses occur."
 
-## 8. Ví dụ Java JMS gửi vào A, nhận từ B
+## 8. Java JMS Example: Send to A, Receive from B
 
-Để chứng minh **broker-side forwarding** thay vì client-side balancing, phép thử đầu tiên dùng **hai factory trỏ cố định tới hai brokers**. Nếu dùng URL nhiều endpoints ngay, sẽ khó biết message đến B do client nối B trực tiếp hay do cluster bridge.
+To prove **broker-side forwarding** rather than client-side balancing, the first test uses **two factories pinned to two brokers**. Using a multi-endpoint URL upfront would obscure whether B received the message via direct client connection or cluster bridge.
 
-### 8.1. Producer nối cố định A
+### 8.1. Producer Pinned to A
 
-Ví dụ dùng **Jakarta Messaging** (`jakarta.jms`) và Artemis JMS client phù hợp Spring Boot 3/Jakarta. Nếu dùng client đời cũ `javax.jms` thì đổi cả artifact và imports, không pha trộn.
+Example using **Jakarta Messaging** (`jakarta.jms`) and the Artemis JMS client suitable for Spring Boot 3/Jakarta. For legacy `javax.jms` clients, swap both artifact and imports without mixing.
 
 ```java
 import jakarta.jms.Connection;
@@ -528,9 +528,9 @@ public final class ClusterOrderPublisher {
 }
 ```
 
-`JMS MessageProducer.send`/`Session.commit` không bảo đảm consumer đã hoàn thành nghiệp vụ. Khi broker A có `ON_DEMAND` và node B có matching consumer, cluster có thể forward message từ A tới B.
+`JMS MessageProducer.send`/`Session.commit` does not guarantee the consumer finished business work. When broker A has `ON_DEMAND` and node B has a matching consumer, the cluster can forward messages from A to B.
 
-### 8.2. Consumer nối cố định B
+### 8.2. Consumer Pinned to B
 
 ```java
 import jakarta.jms.Connection;
@@ -573,7 +573,7 @@ public final class ClusterOrderWorker {
                             "Received on B: eventId=%s orderId=%s%n",
                             eventId, orderId);
 
-                        // Production: xử lý DB idempotent trước commit JMS.
+                        // Production: run idempotent DB work before JMS commit.
                         session.commit();
                     } catch (JMSException | RuntimeException failure) {
                         try {
@@ -594,40 +594,40 @@ public final class ClusterOrderWorker {
 }
 ```
 
-**Trình tự thực hành:**
+**Execution order:**
 
-1. Khởi động A/B/C và xác nhận Core cluster topology đã ổn định.
-2. Provision queue `orders.work` trên cả ba node theo phần 3.
-3. Chạy `ClusterOrderWorker.receiveFromB()` trước để consumer ở B đăng ký demand.
-4. Gửi `ClusterOrderPublisher.sendToA("evt-42","ORD-42")`.
-5. Quan sát B nhận message, trong khi producer **chỉ nối TCP tới A**.
-6. Nếu B không nhận, kiểm tra topology, matching queue, consumer demand, selector, địa chỉ được cluster connection bao phủ và inter-broker credentials.
+1. Start A/B/C and verify Core cluster topology is stable.
+2. Provision queue `orders.work` on all three nodes per section 3.
+3. Run `ClusterOrderWorker.receiveFromB()` first so consumer B registers demand.
+4. Call `ClusterOrderPublisher.sendToA("evt-42","ORD-42")`.
+5. Observe B receiving the message while the producer **only connected via TCP to A**.
+6. If B does not receive, check topology, matching queue, consumer demand, selector, cluster-covered addresses, and inter-broker credentials.
 
-Dùng client fixed-endpoint để kiểm chứng A→B đã, sau đó mới so sánh với factory nhiều endpoints ở phần 7.
+Verify A→B with fixed-endpoint clients first, then compare against the multi-endpoint factory in section 7.
 
-## 9. Thứ tự, message groups, backpressure và giới hạn tốc độ
+## 9. Ordering, Message Groups, Backpressure, and Rate Limits
 
-Cluster tăng khả năng chia tải nhưng có thêm network hop và concurrency:
+Clustering boosts load-sharing capacity but adds network hops and concurrency:
 
-- **Send order** tại một producer không đồng nghĩa **business completion order** trên ba brokers.
-- `ON_DEMAND` có thể điều hướng các messages sang B/C theo demand thay đổi.
-- `STRICT` có thể đưa message vào node chưa có consumer và tạo backlog.
-- Redistributor có thể chuyển message đã chờ sang node khác sau một delay.
-- Prefetch/consumer window, nhiều consumers và rollback/redelivery có thể làm kết quả xử lý đến không theo FIFO toàn cluster.
+- **Send order** from one producer does not mean **business completion order** across three brokers.
+- `ON_DEMAND` can shift routing between B/C as demand changes.
+- `STRICT` can place messages on nodes lacking consumers and create backlogs.
+- Redistributor can move waiting messages to another node after a delay.
+- Prefetch/consumer windows, multiple consumers, and rollback/redelivery can yield non-FIFO cluster-wide completion.
 
-### 9.1. Message grouping
+### 9.1. Message Grouping
 
-Nếu mọi update của một `orderId` phải được xử lý theo thứ tự, hãy xem xét `JMSXGroupID` và cơ chế grouping/handler mà Artemis hỗ trợ cho cluster; kiểm chứng group ownership, failover và consumer disconnect.
+If all updates for an `orderId` must be processed sequentially, examine `JMSXGroupID` and the grouping/handler mechanisms Artemis supports for clusters; verify group ownership, failover, and consumer disconnects.
 
 ```java
 msg.setStringProperty("JMSXGroupID", "ORDER-" + orderId);
 ```
 
-Tuy nhiên **chỉ gắn `JMSXGroupID` không đủ để khẳng định mọi message cùng group sẽ giữ thứ tự đúng xuyên nhiều node dưới mọi kiểu failover**. Cần cấu hình grouping handler cho cluster nếu kiến trúc cần grouping tập trung và kiểm thử cụ thể. Ở DB, dùng `aggregateVersion`/optimistic locking để từ chối update cũ.
+However, **setting `JMSXGroupID` alone is not enough to assert every message in a group preserves exact order across multiple nodes under every failover scenario**. Configure a cluster grouping handler if centralized grouping is required, and test explicitly. At the DB, use `aggregateVersion`/optimistic locking to reject stale updates.
 
-### 9.2. Store-and-forward có chi phí
+### 9.2. Store-and-Forward Has Overhead
 
-Một message A→B cần:
+An A→B message incurs:
 
 ```text
 Producer -> A (routing + local handling)
@@ -636,66 +636,66 @@ Producer -> A (routing + local handling)
                -> consumer ack / transaction
 ```
 
-Chi phí thêm có thể gồm network RTT, broker journal I/O, internal store-and-forward queues và flow control. Nếu producer và matching consumer **cùng node**, route local thường có chi phí thấp hơn việc buộc message qua broker khác.
+Extra cost can include network RTT, broker journal I/O, internal store-and-forward queues, and flow control. When producer and matching consumer are on the **same node**, local routing usually costs less than forcing messages to another broker.
 
-Đừng chọn `STRICT` chỉ vì “round-robin nghe cân bằng hơn”; hãy tối ưu **throughput, broker disk usage, backlog age và end-to-end latency**, không chỉ phân phối số message.
+Do not pick `STRICT` merely because "round-robin sounds more balanced"; optimize **throughput, broker disk usage, backlog age, and end-to-end latency**, not just message count symmetry.
 
-### 9.3. Cluster-wide capacity không phải phép cộng tuyệt đối
+### 9.3. Cluster-Wide Capacity Is Not Simple Addition
 
-Ba broker mỗi node có khả năng xử lý 10.000 message/s trong isolation **không đảm bảo** cluster xử lý 30.000 message/s:
+Three brokers each handling 10,000 messages/s in isolation **does not guarantee** the cluster handles 30,000 messages/s:
 
-- Producer chỉ nối A, A phải forward lớn qua mạng.
-- Consumers tập trung B/C, lệch demand hoặc selector.
-- Internal bridge/window và link băng thông giới hạn.
-- Storage/journal fsync trên node đích.
-- Broker cluster topology notification/redistribution quá nhiều.
-- Một queue nghiệp vụ đòi thứ tự nghiêm ngặt, không cho parallelism.
+- Producers connect only to A, forcing A to forward heavily over the network.
+- Consumers concentrate on B/C, skewing demand or selectors.
+- Internal bridge/window limits and link bandwidth bottlenecks.
+- Storage/journal fsync on target nodes.
+- Excessive cluster topology notifications/redistribution.
+- A business queue demanding strict ordering that prevents parallelism.
 
-Đo từ đầu cuối, cân bằng client connections trước khi dùng cluster bridges để sửa hiện tượng producer/consumer quá lệch node.
+Measure end-to-end, and balance client connections before relying on cluster bridges to fix skewed producer/consumer nodes.
 
-## 10. Một số knob kỹ thuật cần hiểu trước khi chỉnh
+## 10. Technical Knobs to Understand Before Tuning
 
-| Option | Nằm ở đâu | Mục đích | Cảnh báo |
+| Option | Location | Purpose | Warning |
 |---|---|---|---|
-| `<address>` | `cluster-connection` | Lọc prefix address được cluster route | Không dùng wildcard của address-settings |
-| `<connector-ref>` | `cluster-connection` | Connector **local** quảng bá | Sai hostname làm topology không reachable |
-| `<static-connectors>` | Cluster connection | Bootstrap peers | Không đồng nghĩa hạn chế topology trừ cấu hình riêng |
-| `<discovery-group-ref>` | Cluster connection | Bootstrap qua discovery | UDP/JGroups cần được bảo vệ |
+| `<address>` | `cluster-connection` | Address prefix filter routed by cluster | Do not use `address-settings` wildcards |
+| `<connector-ref>` | `cluster-connection` | Advertised **local** connector | Wrong hostname makes topology unreachable |
+| `<static-connectors>` | Cluster connection | Bootstrap peers | Does not restrict topology unless explicitly configured |
+| `<discovery-group-ref>` | Cluster connection | Bootstrap via discovery | UDP/JGroups must be secured |
 | `message-load-balancing` | Cluster connection | Initial forwarding mode | `ON_DEMAND` ≠ `STRICT` |
-| `max-hops` | Cluster connection | Giới hạn các node có thể tham gia qua topology hops | Không tự mở redistribution |
-| `use-duplicate-detection` | Cluster connection | Bảo vệ bridge resend ở mức nội bộ | Không thay DB idempotency |
-| `initial-connect-attempts` | Cluster connection | Retry tìm peer lần đầu | `-1` không đảm bảo node đủ quyền/kết nối |
-| `reconnect-attempts` | Cluster connection | Retry khi inter-broker link mất | Không nhân bản message khi node chết |
-| `redistribution-delay` | `address-setting` | Hoãn chuyển messages đã local-queued không có consumer phù hợp | `-1` disable; cần mode hỗ trợ |
-| `useTopologyForLoadBalancing` | **Client URI** | Chọn topology động hay static list cho client | Không thay server message routing |
-| `connectionLoadBalancingPolicyClassName` | **Client URI** | Policy chọn broker cho connection/session | Không đồng nghĩa HA takeover |
-| `cluster-user/password` | Broker | Xác thực inter-broker connection | Khác service JMS user/password |
+| `max-hops` | Cluster connection | Bounds nodes reachable via topology hops | Does not enable redistribution |
+| `use-duplicate-detection` | Cluster connection | Internal bridge resend protection | Does not replace DB idempotency |
+| `initial-connect-attempts` | Cluster connection | Initial peer discovery retries | `-1` does not fix missing permissions/connectivity |
+| `reconnect-attempts` | Cluster connection | Retries when inter-broker link drops | Does not replicate messages when a node dies |
+| `redistribution-delay` | `address-setting` | Delay before moving locally queued messages lacking matching consumers | `-1` disables; requires compatible mode |
+| `useTopologyForLoadBalancing` | **Client URI** | Choose dynamic topology vs. static list for client | Does not replace server message routing |
+| `connectionLoadBalancingPolicyClassName` | **Client URI** | Policy choosing broker for connection/session | Does not imply HA takeover |
+| `cluster-user/password` | Broker | Inter-broker authentication | Separate from service JMS user/password |
 
-### 10.1. `max-hops` trong ring/chain
+### 10.1. `max-hops` in a Ring/Chain
 
-Với topology A–B–C nhưng A **không kết nối trực tiếp** C, `max-hops=1` trên A không mở rộng ứng viên sang các node quá một hop. Nếu cần forwarding tới C, phải cấu hình phù hợp topology và `max-hops` trên các cluster connections liên quan.
+In an A–B–C topology where A **does not connect directly** to C, `max-hops=1` on A will not extend candidates to nodes beyond one hop. If forwarding to C is required, configure topology and `max-hops` appropriately on relevant cluster connections.
 
-Ở full-mesh lab A/B/C đã có direct connections nên `max-hops=1` là đủ. Tăng lên 2 không phải cách sửa phổ biến cho **thiếu consumer demand**, **queue không tồn tại** hoặc **redistribution disabled**.
+In the full-mesh lab A/B/C already has direct links, so `max-hops=1` suffices. Raising it to 2 is rarely the right fix for **missing consumer demand**, **nonexistent queues**, or **disabled redistribution**.
 
-### 10.2. Lỗi cấu hình phần tử chồng nhau
+### 10.2. Overlapping Configuration Pitfall
 
-Tránh để hai cluster connections cùng route address prefix `orders.` nếu bạn không chủ định cho message đi qua hai tập bridges. Khi cần nhiều clusters khác nhau, dùng prefixes phân tách và exclusions được Artemis hỗ trợ, rồi test duplicate/redistribution dưới load.
+Avoid letting two cluster connections route the same `orders.` prefix unless you deliberately intend messages to traverse two bridge sets. When multiple clusters are needed, use disjoint prefixes and Artemis-supported exclusions, then test duplicates/redistribution under load.
 
-## 11. Quan sát cluster: node xuất hiện khác queue có demand
+## 11. Observing the Cluster: Seeing a Node Differs from Having Queue Demand
 
-Một dashboard clustering cần tách ít nhất bốn tầng:
+A clustering dashboard should separate at least four layers:
 
-| Tầng | Quan sát | Ý nghĩa khi lỗi |
+| Layer | Observation | Meaning When Failing |
 |---|---|---|
-| **Broker discovery** | Node IDs, advertised connectors, topology members | Thiếu node hoặc quảng bá địa chỉ sai |
-| **Cluster link** | Cluster connection / bridge state, auth errors, reconnects | Không forward được dù đã nhìn thấy peer |
-| **Binding/demand** | Queue cùng tên trên từng node, consumer count, selectors | Không có matching destination để route |
-| **Routing/redistribution** | Local vs forwarded enqueue, internal SF queues, redistribution events | Message kẹt local hoặc mạng nghẽn |
-| **Business** | `eventId`, xử lý/ack, DB side effects, latency | Nghiệp vụ lặp hoặc chậm dù cluster healthy |
+| **Broker discovery** | Node IDs, advertised connectors, topology members | Missing node or wrong advertised address |
+| **Cluster link** | Cluster connection / bridge state, auth errors, reconnects | Cannot forward despite seeing peer |
+| **Binding/demand** | Same-named queue per node, consumer counts, selectors | No matching destination to route to |
+| **Routing/redistribution** | Local vs. forwarded enqueues, internal SF queues, redistribution events | Messages stuck locally or network congested |
+| **Business** | `eventId`, processing/ack, DB side effects, latency | Business logic duplicated or slow despite healthy cluster |
 
-**Không suy rằng “ba nodes đều connected” là message chắc chắn được cân đều.** Matching queues/consumer selectors mới quyết định nhiều trường hợp forwarding.
+**Do not conclude "all three nodes are connected" means messages are evenly balanced.** Matching queues and consumer selectors govern many forwarding paths.
 
-### 11.1. Checklist log cho một message
+### 11.1. Per-Message Log Checklist
 
 ```text
 eventId=evt-42
@@ -711,167 +711,167 @@ consumerBroker=B
 businessOutcome=COMMITTED
 ```
 
-Đây là **các trường quan sát tự thiết kế**, không phải log mặc định Artemis tự xuất đủ mọi trường. Có thể lấy từng phần từ broker management/JMX, tracing application và broker logs tùy phiên bản.
+These are **custom-designed observation fields**, not a single default log automatically emitted by Artemis. You can gather pieces from broker management/JMX, application tracing, and broker logs depending on version.
 
-### 11.2. Đo “load balancing” thế nào cho đúng?
+### 11.2. How to Measure "Load Balancing" Properly
 
-Chạy 3 nhóm test độc lập:
+Run 3 independent test suites:
 
-1. **Server message distribution:** producer **cố định vào A**, consumers ở B/C; đo số messages/queue mỗi node.
-2. **Client connection distribution:** nhiều JMS connections từ một factory multi-endpoint; đo socket/connection count theo node, **không lấy số message làm bằng chứng**.
-3. **HA recovery:** kill node đang có pending messages; kiểm tra **có backup/state replication thật** hay không. Không tính đây là load-balancing test.
+1. **Server message distribution:** producer **pinned to A**, consumers on B/C; measure per-node queue/message counts.
+2. **Client connection distribution:** many JMS connections from one multi-endpoint factory; measure socket/connection counts per node, **never using message counts as proof**.
+3. **HA recovery:** kill a node holding pending messages; verify **whether real backup/state replication exists**. Never count this as a load-balancing test.
 
-Ba phép đo tách biệt ngăn việc “client kết nối B” bị hiểu nhầm là broker A đã forward message qua cluster.
+Separate measurements prevent mistaking "client connected to B" for broker A forwarding messages across the cluster.
 
-## 12. Bộ bài thực hành có đối chứng
+## 12. Controlled Hands-On Lab Suite
 
-Chạy tất cả trên **Artemis staging độc lập**, ba brokers khác data directories. Tạo queue `orders.work` mỗi node, dùng persistent messages mang `eventId` duy nhất; bật metrics/management để đếm queue depth, consumers, cluster links. Không chạy stress hoặc network-partition test trên production.
+Run everything on **isolated Artemis staging**, three brokers with separate data directories. Create queue `orders.work` on every node, use persistent messages with unique `eventId`, and enable metrics/management to count queue depths, consumers, and cluster links. Never run stress or network-partition tests in production.
 
-### Bài A — Chứng minh cluster connection mới làm message đi A→B
+### Exercise A — Prove Cluster Connection Enables A→B Movement
 
-1. Tắt/loại cluster connection trên lab A/B (giữ queue trùng tên).
-2. Producer gửi `evt-A1` vào A; consumer chỉ nối B.
-3. Kiểm tra message pending ở A, B không nhận.
-4. Bật cluster connection `ON_DEMAND`, khởi động lại lab theo quy trình.
-5. Gửi **message mới** `evt-A2` vào A khi B đã có consumer.
+1. Disable/remove cluster connections on lab A/B (keep matching queue names).
+2. Producer sends `evt-A1` to A; consumer connects only to B.
+3. Verify message remains pending on A, and B receives nothing.
+4. Enable `ON_DEMAND` cluster connections and restart the lab per procedure.
+5. Send a **new message** `evt-A2` to A while B already has a consumer.
 
-**PASS:** `evt-A2` có thể đi đến B, chứng minh Core cluster forwarding. Với `evt-A1` đã tồn trước, cần redistribution nếu muốn chuyển; bật cluster connection không tự chứng minh backlog tự rời A.
+**PASS:** `evt-A2` reaches B, proving Core cluster forwarding. Moving pre-existing `evt-A1` requires redistribution; enabling a cluster connection alone does not automatically drain prior backlog off A.
 
-### Bài B — `ON_DEMAND` với consumer matching/unmatching
+### Exercise B — `ON_DEMAND` with Matching/Non-Matching Consumers
 
-1. A không consumer, B có consumer selector `region='VN'`, C không consumer.
-2. Gửi một message `region='VN'` và một message `region='SG'` vào A.
-3. Theo dõi queue pending và route ở A/B/C.
-4. Thêm consumer selector `region='SG'` ở C.
-5. Bật `redistribution-delay=0` riêng trong test backlog; quan sát message đang đợi được chuyển.
+1. A has no consumer, B has consumer selector `region='VN'`, C has no consumer.
+2. Send one `region='VN'` message and one `region='SG'` message to A.
+3. Watch queue pending and routing across A/B/C.
+4. Add a consumer with selector `region='SG'` on C.
+5. Enable `redistribution-delay=0` specifically in a backlog test; observe waiting messages moving.
 
-**PASS:** hiểu ON_DEMAND dựa trên **selector match**, không chỉ consumer count.
+**PASS:** understands `ON_DEMAND` relies on **selector matches**, not mere consumer counts.
 
-### Bài C — So sánh `STRICT` với `ON_DEMAND`
+### Exercise C — Comparing `STRICT` and `ON_DEMAND`
 
-1. Queue cùng tên tồn tại A/B/C; chỉ B có consumer.
-2. Chạy batch 30 messages với `ON_DEMAND`, commit từng message hoặc một transaction rõ ràng.
-3. Reset queue test theo runbook; đổi `STRICT` và chạy batch khác.
-4. Đếm queue depth từng node và message chưa có consumer.
-5. Bật redistribution trong test riêng nếu cần, kiểm tra backlog có được giải phóng không.
+1. Matching queues exist on A/B/C; only B has a consumer.
+2. Send a batch of 30 messages under `ON_DEMAND`, committing per message or in an explicit transaction.
+3. Reset the test queue per runbook; switch to `STRICT` and run another batch.
+4. Count queue depths per node and messages sitting without consumers.
+5. Enable redistribution in a separate test if needed; check if backlog drains.
 
-**PASS:** với `STRICT` có thể có message tồn ở A/C dù B có consumer; `ON_DEMAND` ưu tiên node có demand phù hợp. Không yêu cầu một tỷ lệ round-robin đúng tuyệt đối.
+**PASS:** under `STRICT`, messages can sit on A/C despite B having consumers; `ON_DEMAND` favors nodes with matching demand. Exact round-robin ratios are not required.
 
-### Bài D — Phân biệt `OFF` và `OFF_WITH_REDISTRIBUTION`
+### Exercise D — Distinguishing `OFF` and `OFF_WITH_REDISTRIBUTION`
 
-1. Producer cố định A, consumer chỉ B; cấu hình redistribution delay 1000ms.
-2. Với `OFF`, gửi 10 messages và kiểm tra A giữ local.
-3. Reset test; với `OFF_WITH_REDISTRIBUTION`, gửi 10 messages vào A.
-4. Theo dõi message ban đầu ở A rồi có thể chuyển sang B sau delay.
-5. Nếu kết quả khác kỳ vọng, kiểm tra matching queue/demand, delay, inter-broker link và version.
+1. Producer pinned to A, consumer only on B; configure `redistribution-delay=1000` ms.
+2. Under `OFF`, send 10 messages and confirm A keeps them locally.
+3. Reset test; under `OFF_WITH_REDISTRIBUTION`, send 10 messages to A.
+4. Observe messages initially landing on A and then moving to B after the delay.
+5. If results differ from expected, check matching queues/demand, delay, inter-broker links, and version.
 
-**PASS:** hai mode đều không initial-forward, nhưng **chỉ một mode cho phép redistribution** khi cấu hình đáp ứng.
+**PASS:** neither mode initial-forwards, yet **only one permits redistribution** when conditions match.
 
-### Bài E — Học topology qua static connectors
+### Exercise E — Learning Topology via Static Connectors
 
-1. A chỉ biết B ở bootstrap list; B có links tới C.
-2. Quan sát node topology mà A học được sau khi kết nối B.
-3. Test `max-hops=1` rồi `max-hops=2` trong chain/ring có chủ ý.
-4. Đặt `allow-direct-connections-only=true` ở static connectors trong test riêng nếu cần kiểm soát links.
-5. Kiểm tra node nào đủ điều kiện nhận forwarded message theo hops.
+1. A knows only B in its bootstrap list; B links to C.
+2. Observe the node topology A learns after connecting to B.
+3. Test `max-hops=1` and then `max-hops=2` in a controlled chain/ring.
+4. Set `allow-direct-connections-only=true` on static connectors in a separate test if link restriction is needed.
+5. Check which nodes become eligible to receive forwarded messages per hop limit.
 
-**PASS:** không nhầm số **initial connectors** với số node cluster có thể discover và số hops eligible để balance.
+**PASS:** does not confuse the number of **initial connectors** with the number of discoverable cluster nodes or eligible balancing hops.
 
-### Bài F — Dynamic discovery: UDP bị chặn và mở lại
+### Exercise F — Dynamic Discovery: Blocking and Reopening UDP
 
-1. Trên lab network tin cậy, bật discovery được phép và cấu hình broadcast/discovery group.
-2. Chặn UDP multicast group/port trong môi trường test.
-3. Quan sát cluster bootstrap thất bại hoặc topology không đầy đủ.
-4. Mở lại multicast và kiểm tra peers được phát hiện.
-5. So với static connectors để chọn giải pháp production.
+1. On a trusted lab network, enable permitted discovery and configure broadcast/discovery groups.
+2. Block the UDP multicast group/port in the test environment.
+3. Observe cluster bootstrap failing or incomplete topology.
+4. Reopen multicast and verify peers are discovered.
+5. Compare against static connectors to choose a production approach.
 
-**PASS:** hiểu UDP discovery cần network path và kiểm soát bảo mật; không dùng auto-discovery mù trong mạng không tin cậy.
+**PASS:** understands UDP discovery requires network path and security controls; never uses blind auto-discovery in untrusted networks.
 
-### Bài G — Client balancing khác broker balancing
+### Exercise G — Client Balancing vs. Broker Balancing
 
-1. Dùng producer fixed-A và consumer fixed-B: xác nhận message forwarding A→B.
-2. Dùng factory multi-endpoint `useTopologyForLoadBalancing=false`, tạo nhiều connections/sessions.
-3. Đếm connections theo node và so sánh với số forwarded messages.
-4. Đổi broker `message-load-balancing=OFF`, giữ client factory không đổi.
-5. Đối chiếu kết quả: connections vẫn có thể được phân phối, nhưng broker không initial-forward.
+1. Use fixed-A producer and fixed-B consumer: confirm message forwarding A→B.
+2. Use a multi-endpoint factory with `useTopologyForLoadBalancing=false`, opening multiple connections/sessions.
+3. Count connections per node and compare against forwarded message counts.
+4. Switch broker `message-load-balancing=OFF` while keeping the client factory unchanged.
+5. Compare outcomes: connections may still distribute across nodes, yet the broker stops initial-forwarding.
 
-**PASS:** chứng minh client connection policy và server message routing độc lập.
+**PASS:** proves client connection policy and server message routing operate independently.
 
-### Bài H — Node chết và thông điệp còn ở local journal
+### Exercise H — Dead Node with Messages Remaining in Local Journal
 
-1. Bật cluster routing nhưng **không** cấu hình replication HA.
-2. Gửi message persistent được giữ ở queue node A, chưa consume/ack.
-3. Crash node A trong staging; cho client reconnect sang B/C.
-4. Kiểm tra B/C có tự chứa message pending của A hay không.
-5. Khôi phục A từ **đúng data directory**, rồi đọc message.
+1. Enable cluster routing **without** HA replication.
+2. Send persistent messages kept in node A's queue, unconsumed/un-ACKed.
+3. Crash node A in staging; let clients reconnect to B/C.
+4. Check whether B/C automatically hold A's pending messages.
+5. Recover A from **its exact data directory**, then read the messages.
 
-**PASS:** nhận ra cluster membership không nhân bản journal; message chỉ nằm tại A không tự chuyển sang node khác khi A đã chết. Không tuyên bố RPO=0 cho active/active cluster chỉ nhờ cluster connection.
+**PASS:** recognizes cluster membership does not replicate journals; messages residing only on A do not transfer to other nodes after A dies. Never claim `RPO=0` for an active/active cluster solely via cluster connections.
 
-### Mẫu báo cáo
+### Report Template
 
-| Case | Message mode | Consumers | Redistribution | Kỳ vọng quan sát | Kết quả |
+| Case | Message Mode | Consumers | Redistribution | Expected Observation | Result |
 |---|---|---|---|---|---|
-| A1 | No cluster | B | Off | A giữ pending | |
-| A2 | ON_DEMAND | B | Off | A có thể forward sang B | |
-| B | ON_DEMAND | B filter VN | 0 sau test | Chỉ matching VN chuyển đúng demand | |
-| C | STRICT | Chỉ B | Off | Một số message có thể đợi ở A/C | |
-| D1 | OFF | Chỉ B | 1000ms | Không forward | |
-| D2 | OFF_WITH_REDISTRIBUTION | Chỉ B | 1000ms | Local trước, chuyển khi cần | |
-| F | Discovery UDP | Tùy | Tùy | Phụ thuộc multicast reachability | |
-| G | Client multi-endpoint | B/C | Off | Connections và message routing đo riêng | |
-| H | Cluster không HA | B/C | Off | Không tự recovery journal A trên B/C | |
+| A1 | No cluster | B | Off | A holds pending | |
+| A2 | ON_DEMAND | B | Off | A can forward to B | |
+| B | ON_DEMAND | B filter VN | 0 after test | Only matching VN moves per demand | |
+| C | STRICT | Only B | Off | Some messages may wait on A/C | |
+| D1 | OFF | Only B | 1000ms | No forwarding | |
+| D2 | OFF_WITH_REDISTRIBUTION | Only B | 1000ms | Local first, moves when needed | |
+| F | UDP Discovery | Varies | Varies | Depends on multicast reachability | |
+| G | Multi-endpoint client | B/C | Off | Connections and message routing measured separately | |
+| H | Cluster without HA | B/C | Off | No automatic recovery of A's journal on B/C | |
 
-Ghi **Artemis version, client artifact, broker node IDs, connector URLs, cluster config, queue/binding info, selector, timestamp, eventId inventory, broker logs**. Đừng kết luận chỉ từ việc `JMS receive(3000)==null`: có thể queue trống, message đang chờ forward hoặc consumer không match.
+Record **Artemis version, client artifact, broker node IDs, connector URLs, cluster config, queue/binding info, selectors, timestamps, `eventId` inventory, and broker logs**. Never conclude solely from `JMS receive(3000)==null`: the queue might be empty, messages awaiting forwarding, or consumers mismatching.
 
-## 13. Troubleshooting theo dấu hiệu thực tế
+## 13. Troubleshooting by Real Symptoms
 
-| Hiện tượng | Khả năng nguyên nhân | Bước kiểm tra |
+| Symptom | Possible Causes | Checks |
 |---|---|---|
-| A/B/C đều chạy nhưng không thành cluster | Sai `cluster-user/password`, connector-ref, firewall, Core acceptor, node ID trùng | Cluster logs, peer connection, journal directories |
-| Broker thấy peer nhưng không forward message | `<address>` prefix không match, `OFF`, thiếu queue đồng tên, selector không match | Cluster connection policy, bindings, consumer counts |
-| `STRICT` vẫn không gửi sang C | C không có queue **cùng tên** hoặc link/topology không hợp lệ | Queue definitions, hops, bridge status |
-| `ON_DEMAND` khi B có consumer nhưng không nhận | Consumer selector không match; message đang local/redistributor disabled | Selector, message property, redistribution-delay |
-| A còn pending sau khi consumer chuyển tới B | Message được route từ trước, chưa bật redistribution | `redistribution-delay`, ON_DEMAND/OFF_WITH_REDISTRIBUTION |
-| Redistributor không chạy dù delay=0 | Balancing mode `OFF`/`STRICT` hoặc không có matching consumer | Mode, demand, address-setting match |
-| Broadcast nhận được từ node lạ | UDP discovery không xác thực | Tắt discovery chưa bảo vệ, dùng static/JGroups AUTH/TLS |
-| Discovery không chạy dù XML có nhóm | Discovery feature disabled, UDP multicast bị chặn | System property, group addr/port, firewall |
-| Client nối broker “không đúng node” | Policy client round-robin, topology dynamic hoặc URI static config | Client factory URI, policy, topology, broker conn count |
-| Client reconnect được nhưng queue message trên A mất | Cluster không replication/HA | Kiểm tra data dir A/HA policy, không suy mất vì client đổi node |
-| Internal store-and-forward backlog tăng | Remote broker/bridge lỗi, target slow/disk full | SF queues, flow control, bridge reconnect metrics |
-| Throughput thấp hơn một broker | Forward network hops, consumer demand lệch, storage bottleneck | Benchmark client balance vs message balance, disk/network |
-| Client gửi trùng sau network timeout | Commit outcome chưa rõ; producer retry event mới | Giữ eventId, duplicate detection và DB idempotency |
-| Cluster có consumer nhưng thứ tự sai | Multi-node routing, selector, prefetch, redistributor, rollback | Sequence/version ở DB, grouping policy |
-| Node B/C có cùng node ID | Đã clone journal/data directories | Tạo instance mới với storage riêng, không copy data của active node |
+| A/B/C all running, no cluster formed | Wrong `cluster-user/password`, `connector-ref`, firewall, Core acceptor, duplicate node IDs | Cluster logs, peer connections, journal directories |
+| Broker sees peer, does not forward messages | `<address>` prefix mismatch, `OFF`, missing same-named queue, selector mismatch | Cluster connection policy, bindings, consumer counts |
+| `STRICT` still does not send to C | C lacks a **same-named** queue or invalid link/topology | Queue definitions, hops, bridge status |
+| `ON_DEMAND` with consumer on B receives nothing | Consumer selector mismatch; message local with redistributor disabled | Selectors, message properties, `redistribution-delay` |
+| A still has pending after consumer moved to B | Messages routed earlier, redistribution not enabled | `redistribution-delay`, `ON_DEMAND`/`OFF_WITH_REDISTRIBUTION` |
+| Redistributor does not run even with `delay=0` | Balancing mode `OFF`/`STRICT` or no matching consumer | Mode, demand, `address-setting` match |
+| Broadcasts received from unknown node | Unauthenticated UDP discovery | Disable unprotected discovery; use static/JGroups `AUTH`/TLS |
+| Discovery inactive despite XML groups | Discovery feature disabled, UDP multicast blocked | System property, group addr/port, firewall |
+| Client connects to "wrong node" | Client round-robin policy, dynamic topology, or static URI config | Client factory URI, policy, topology, broker conn counts |
+| Client reconnects, queue messages on A missing | Cluster lacks replication/HA | Check A's data dir/HA policy; do not assume lost due to client switch |
+| Internal store-and-forward backlog grows | Remote broker/bridge error, target slow/disk full | SF queues, flow control, bridge reconnect metrics |
+| Throughput lower than single broker | Network forwarding hops, skewed consumer demand, storage bottleneck | Benchmark client balance vs. message balance, disk/network |
+| Client sends duplicates after network timeout | Unknown commit outcome; producer retries new event | Keep `eventId`, duplicate detection, and DB idempotency |
+| Clustered consumers get wrong order | Multi-node routing, selectors, prefetch, redistributor, rollbacks | DB sequence/version, grouping policy |
+| Nodes B/C share identical node ID | Cloned journal/data directories | Provision fresh instances with separate storage; never copy active data |
 
-## 14. Checklist production và tài liệu tham khảo
+## 14. Production Checklist and References
 
 ### Checklist
 
-- [ ] Mỗi Artemis node dùng **data directory/node ID riêng**; không clone journal của active broker.
-- [ ] Cluster connector quảng bá hostname/port **peer và client truy cập được**.
-- [ ] `cluster-user/password`, TLS, ACL/firewall giữa brokers được bảo vệ riêng.
-- [ ] `<address>` trong cluster connection được hiểu là **prefix**, không nhầm wildcard `address-settings`.
-- [ ] Mỗi broker có queue/routing type phù hợp cho những messages cần phân phối.
-- [ ] Đã chọn và test `ON_DEMAND`/`STRICT`/`OFF`/`OFF_WITH_REDISTRIBUTION` theo nhu cầu consumer.
-- [ ] Nếu cần cứu backlog node không còn consumer, bật `redistribution-delay` rõ ràng và đúng mode.
-- [ ] Static connectors hoặc discovery group được chọn theo network constraints; UDP/JGroups discovery phải được kiểm soát bảo mật.
-- [ ] Có thông tin broker topology, inter-broker link health, matching bindings và consumer demand trong monitoring.
-- [ ] Client connection load balancing và broker message load balancing được cấu hình/đo **riêng**.
-- [ ] Không nhầm cluster forwarding với HA replication hoặc khả năng thay thế journal node đã chết.
-- [ ] Chọn `max-hops` theo topology thật, không tăng tùy tiện để chữa lỗi selector/queue.
-- [ ] `use-duplicate-detection` và business `eventId` được dùng có chủ đích; consumer vẫn idempotent.
-- [ ] Thứ tự per-aggregate/ordering được kiểm thử khi có nhiều nodes, redistribution và worker restart.
-- [ ] Có phép thử mất link, node restart, backlog/consumer migration, forwarding delay và connection reconnect.
-- [ ] Có runbook khi internal SF queues kẹt, node ID trùng, discovery injection hoặc data bị giữ trên broker down.
+- [ ] Each Artemis node uses **its own data directory/node ID**; never clone an active broker's journal.
+- [ ] Cluster connectors advertise hostnames/ports **reachable by peers and clients**.
+- [ ] `cluster-user/password`, TLS, and inter-broker ACLs/firewalls are protected independently.
+- [ ] `<address>` in cluster connections is treated as a **prefix**, not confused with `address-settings` wildcards.
+- [ ] Every broker has matching queues/routing types for messages to be distributed.
+- [ ] Selected and tested `ON_DEMAND`/`STRICT`/`OFF`/`OFF_WITH_REDISTRIBUTION` per consumer needs.
+- [ ] If rescuing backlog from consumerless nodes, enable `redistribution-delay` explicitly with a compatible mode.
+- [ ] Static connectors or discovery groups chosen for network constraints; UDP/JGroups discovery security-controlled.
+- [ ] Monitoring covers broker topology, inter-broker link health, matching bindings, and consumer demand.
+- [ ] Client connection load balancing and broker message load balancing configured/measured **separately**.
+- [ ] Do not confuse cluster forwarding with HA replication or surviving a dead node's journal.
+- [ ] Choose `max-hops` to fit actual topology, rather than raising it blindly to fix selector/queue issues.
+- [ ] `use-duplicate-detection` and business `eventId` applied intentionally; consumers remain idempotent.
+- [ ] Per-aggregate ordering tested across multiple nodes, redistribution, and worker restarts.
+- [ ] Tested link drops, node restarts, backlog/consumer migration, forwarding delays, and connection reconnects.
+- [ ] Runbooks exist for stuck internal SF queues, duplicate node IDs, discovery injection, or data stranded on a down broker.
 
-### Nguồn chính thức
+### Official Sources
 
-1. [Apache ActiveMQ Artemis — Clusters](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): cluster connection, Core bridges, static/dynamic discovery, bốn message balancing modes, client policies, redistribution và topology.
-2. [Apache ActiveMQ Artemis — Configuring Transports](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): Core acceptors/connectors, advertised endpoints và transport options.
-3. [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): `cluster-connection` options, retries và hop count.
-4. [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): ANYCAST/MULTICAST và cách address/queue ảnh hưởng routing.
-5. [Apache ActiveMQ Artemis — Duplicate Detection](https://artemis.apache.org/components/artemis/documentation/latest/duplicate-detection.html): duplicate IDs trong broker/bridges.
-6. [Apache ActiveMQ Artemis — High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): replication/shared-store là khả năng **khác** cluster connection.
-7. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): JMS send/receive, acknowledgment và transactions.
+1. [Apache ActiveMQ Artemis — Clusters](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): cluster connections, Core bridges, static/dynamic discovery, four message balancing modes, client policies, redistribution, and topology.
+2. [Apache ActiveMQ Artemis — Configuring Transports](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): Core acceptors/connectors, advertised endpoints, and transport options.
+3. [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): `cluster-connection` options, retries, and hop counts.
+4. [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): ANYCAST/MULTICAST and how addresses/queues affect routing.
+5. [Apache ActiveMQ Artemis — Duplicate Detection](https://artemis.apache.org/components/artemis/documentation/latest/duplicate-detection.html): duplicate IDs in brokers/bridges.
+6. [Apache ActiveMQ Artemis — High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): replication/shared-store as a capability **distinct from** cluster connections.
+7. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): JMS send/receive, acknowledgment, and transactions.
 
-> **Ghi nhớ:** `<cluster-connection>` nối các **active Artemis brokers** và cho phép **message load balancing** giữa các local queues khi matching address/queue/consumer demand đáp ứng policy. `static-connectors` hoặc `discovery-group-ref` chỉ giúp **tìm peer ban đầu**; `message-load-balancing` quyết định **initial forwarding**; `redistribution-delay` giúp chuyển **messages tồn trên node không còn matching consumer**. Chọn broker của JMS client là quyết định khác, còn dữ liệu cần sống khi một node chết phải có **HA replication/shared-store riêng**. Không coi một cluster nhiều node là một queue vật lý duy nhất hay một bản sao journal tự động.
+> **Key takeaway:** `<cluster-connection>` joins **active Artemis brokers** and enables **message load balancing** across local queues when matching addresses/queues/consumer demand satisfy policy. `static-connectors` or `discovery-group-ref` only handle **initial peer discovery**; `message-load-balancing` governs **initial forwarding**; `redistribution-delay` moves **messages sitting on a node that no longer has matching consumers**. JMS client broker selection is a separate decision, and data needing to survive node death requires **dedicated HA replication/shared-store**. Never treat a multi-node cluster as a single physical queue or automatic journal replica.

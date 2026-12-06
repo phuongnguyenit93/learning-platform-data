@@ -1,49 +1,49 @@
-# Chọn target trong Dockerfile nhiều giai đoạn
+# Selecting a Target in a Multi-Stage Dockerfile
 
-Trong chương **Xây dựng image**, một khả năng quan trọng của Docker Compose là chọn **stage đích (target)** khi build image từ **Dockerfile nhiều giai đoạn (multi-stage build)**. Cùng một mã nguồn có thể có image dành cho phát triển, một stage chạy kiểm thử khi build và một image gọn hơn để chạy ứng dụng. Với Compose, trường `build.target` cho biết phải build đến stage nào trong Dockerfile.
+In the **Image Builds** chapter, an important capability of Docker Compose is selecting a **target stage** when building an image from a **multi-stage Dockerfile**. The same source code can have a development image, a stage that runs tests during the build, and a leaner image for running the application. With Compose, the `build.target` field specifies which stage in the Dockerfile to build up to.
 
-Điểm cốt lõi: **`build.target` chọn kết quả của quá trình xây dựng image, còn `docker compose up` vận hành container từ image đã tạo**. Chọn sai target có thể làm container thiếu lệnh chạy, chứa công cụ phát triển không cần thiết, hoặc vô tình bỏ qua bước kiểm thử dự định. Bài này hướng dẫn phân biệt stage và target, cấu hình chính xác trong Compose, kiểm tra image được chọn và xử lý các lỗi khi chuyển giữa môi trường phát triển và kiểm thử tích hợp.
+Core point: **`build.target` selects the output of the image build process, while `docker compose up` runs containers from the built image**. Choosing the wrong target can leave a container without a startup command, include unnecessary development tools, or unintentionally skip intended test steps. This lesson covers distinguishing stages from targets, configuring targets accurately in Compose, inspecting the selected image, and troubleshooting issues when switching between development and integration testing environments.
 
-## 1. Vì sao một Dockerfile có nhiều stage?
+## 1. Why Does a Dockerfile Have Multiple Stages?
 
-Với Dockerfile đơn giản, các câu lệnh `FROM`, `RUN`, `COPY` và `CMD` thường xây dựng một image cuối cùng. Nhưng môi trường xây dựng có thể cần trình biên dịch, công cụ test, source code hay gói phụ thuộc mà image chạy thực tế không cần. **Multi-stage build** cho phép chia quá trình này thành các stage có tên.
+In a simple Dockerfile, instructions like `FROM`, `RUN`, `COPY`, and `CMD` usually build a single final image. However, the build environment may need compilers, test tools, source code, or dependencies that the runtime image does not need. **Multi-stage builds** split this process into named stages.
 
 ~~~dockerfile
 FROM python:3.12-slim AS base
-# Thiết lập nền chung
+# Shared base setup
 
 FROM base AS development
-# Cấu hình phục vụ phát triển
+# Development-oriented configuration
 
 FROM base AS test
-# Chạy bộ kiểm thử trong lúc build
+# Run the test suite during the build
 
 FROM base AS production
-# Cấu hình để chạy ứng dụng
+# Runtime application configuration
 ~~~
 
-Mỗi dòng `FROM ... AS <stage-name>` mở đầu một stage mới. Tên `base`, `development`, `test` và `production` là **bí danh stage**, không phải tên service trong Compose. Một stage có thể kế thừa stage trước qua `FROM base` hoặc lấy artifact từ stage khác bằng `COPY --from=...`. Docker build ra **target được chỉ định** và các stage mà target phụ thuộc; các stage không nằm trong chuỗi phụ thuộc không nhất thiết phải được build.
+Each `FROM ... AS <stage-name>` line starts a new stage. Names like `base`, `development`, `test`, and `production` are **stage aliases**, not Compose service names. One stage can inherit from a previous stage via `FROM base` or copy artifacts from another stage via `COPY --from=...`. Docker builds the **specified target** and the stages it depends on; stages outside that dependency chain do not necessarily get built.
 
-Không chọn target, một Dockerfile nhiều stage thông thường dùng **stage cuối cùng** làm đầu ra. Do đó, nếu Dockerfile kết thúc bằng `production`, lệnh `docker build .` cho đầu ra stage production; nếu Compose chọn `build.target: development`, image dành cho Compose là stage development dù stage đó không nằm cuối Dockerfile.
+Without a specified target, a multi-stage Dockerfile normally uses the **final stage** as its output. Therefore, if the Dockerfile ends with `production`, `docker build .` outputs the production stage; if Compose specifies `build.target: development`, the image built for Compose is the development stage even though it is not at the end of the Dockerfile.
 
-### Phân biệt các thuật ngữ
+### Distinguishing Terminology
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| `stage` | Một giai đoạn trong Dockerfile bắt đầu bằng `FROM` | `FROM base AS test` |
-| `target` | Stage được chọn làm đầu ra khi build | `--target test` hoặc `build.target: test` |
-| `build.context` | Thư mục nguồn Docker được phép truy cập để build | `./api` |
-| `build.dockerfile` | Đường dẫn đến Dockerfile tương ứng context | `Dockerfile` |
-| `build.args` | Giá trị cho Dockerfile `ARG`; thường điều chỉnh cách build | `PYTHON_VERSION: "3.12"` |
-| `image` | Tên/tag của image được tạo hoặc dùng khi chạy container | `target-lab-api:production` |
-| `service` | Định nghĩa thành phần ứng dụng trong Compose | `services.api` |
-| `container` | Thực thể được tạo và chạy từ một image | `target-lab-api-1` |
+| `stage` | A phase in a Dockerfile starting with `FROM` | `FROM base AS test` |
+| `target` | The stage selected as the build output | `--target test` or `build.target: test` |
+| `build.context` | Source directory Docker is permitted to access for the build | `./api` |
+| `build.dockerfile` | Path to the Dockerfile relative to the context | `Dockerfile` |
+| `build.args` | Values for Dockerfile `ARG` instructions; typically adjust build behavior | `PYTHON_VERSION: "3.12"` |
+| `image` | Name/tag of the image built or used when running containers | `target-lab-api:production` |
+| `service` | Application component definition in Compose | `services.api` |
+| `container` | Instance created and run from an image | `target-lab-api-1` |
 
-Một **target không phải tên image tag**. `build.target: production` chọn stage `production`, còn `image: example-api:prod` đặt tên/tag cho image được build. Bạn có thể đặt hai giá trị khác nhau; nên có quy ước rõ để người vận hành dễ kiểm tra.
+A **target is not an image tag name**. `build.target: production` selects the `production` stage, while `image: example-api:prod` sets the name/tag of the resulting image. These two values can differ; establish a clear convention so operators can inspect images easily.
 
-## 2. `build.target` trong Compose hoạt động ra sao?
+## 2. How Does `build.target` Work in Compose?
 
-Cú pháp tiêu biểu:
+Typical syntax:
 
 ~~~yaml
 services:
@@ -55,55 +55,55 @@ services:
       target: development
 ~~~
 
-Khi chạy `docker compose build api`, Compose dùng thư mục `./api` làm build context, đọc `Dockerfile` trong context và yêu cầu Docker builder build đến stage `development`. Nếu thành công, image được tag là `example-api:dev`. **Lệnh `build` chỉ xây dựng image; nó không tự thay container đang chạy.**
+When you run `docker compose build api`, Compose uses `./api` as the build context, reads `Dockerfile` inside that context, and instructs the Docker builder to build up to the `development` stage. If successful, the resulting image is tagged `example-api:dev`. **The `build` command only builds the image; it does not automatically replace running containers.**
 
-Muốn áp dụng image và chạy service, dùng:
+To apply the image and run the service, use:
 
 ~~~bash
 docker compose up -d --build api
 ~~~
 
-Tùy chọn `--build` yêu cầu build image trước khi `up`. `up` sau đó tạo/khởi động hoặc tạo lại container liên quan nếu cấu hình hoặc image thay đổi. Nếu ứng dụng còn phụ thuộc vào các service khác, Compose cũng xử lý phụ thuộc theo mô hình.
+The `--build` flag requests building the image before `up`. `up` then creates, starts, or recreates the affected container if the configuration or image changed. If the application also depends on other services, Compose handles those dependencies according to the model.
 
-### Chọn target bằng Docker CLI và Compose CLI
+### Selecting a Target via Docker CLI vs. Compose CLI
 
-| Cách | Cú pháp | Phạm vi |
+| Method | Syntax | Scope |
 | --- | --- | --- |
-| Docker CLI | `docker build --target development -t example-api:dev ./api` | Chọn stage cho **một lệnh build trực tiếp**. |
-| Compose YAML | `build: { context: ./api, target: development }` | Khai báo stage cho **service** khi Compose build. |
-| Compose kết hợp biến | `target: ${BUILD_TARGET:-development}` | Nội suy tên stage trước khi build service. |
+| Docker CLI | `docker build --target development -t example-api:dev ./api` | Selects a stage for **one direct build command**. |
+| Compose YAML | `build: { context: ./api, target: development }` | Declares the stage for a **service** when Compose builds. |
+| Compose with variable | `target: ${BUILD_TARGET:-development}` | Interpolates the stage name before building the service. |
 
-Lưu ý: cờ `--target` thuộc `docker build`; với `docker compose build`, hãy khai báo `build.target` trong mô hình Compose thay vì mặc định giả định có cùng cờ CLI.
+Note: the `--target` flag belongs to `docker build`; with `docker compose build`, declare `build.target` in the Compose model rather than assuming the same CLI flag exists.
 
-### Mô hình phụ thuộc stage
+### Stage Dependency Graph
 
 ~~~mermaid
 flowchart TD
-    B["base: Python + thư viện + app.py"]
-    B --> D["development: CMD chạy API, APP_MODE=development"]
+    B["base: Python + libraries + app.py"]
+    B --> D["development: CMD runs API, APP_MODE=development"]
     B --> T["test: COPY tests + RUN unittest"]
-    B --> P["production: CMD chạy API, USER không đặc quyền"]
-    D --> R1["Build target=development → image dev"]
-    T --> R2["Build target=test → image đã chạy test lúc build"]
-    P --> R3["Build target=production → image runtime"]
+    B --> P["production: CMD runs API, non-privileged USER"]
+    D --> R1["Build target=development → dev image"]
+    T --> R2["Build target=test → image with tests run at build time"]
+    P --> R3["Build target=production → runtime image"]
 ~~~
 
-Trong sơ đồ, `production` chỉ kế thừa `base`, **không kế thừa `test`**. Vì vậy build target production **không tự chạy** `RUN unittest` của stage test. Đây là khác biệt quan trọng: có một stage tên `test` trong Dockerfile không đồng nghĩa mọi target được kiểm thử.
+In this diagram, `production` only inherits from `base`, **not from `test`**. Therefore, building the `production` target **does not automatically run** `RUN unittest` from the `test` stage. This is an important distinction: having a stage named `test` in the Dockerfile does not mean every target gets tested.
 
-Để bảo đảm kiểm thử trước khi xuất bản, một pipeline có thể build `--target test` và chỉ tiếp tục build production khi test thành công. Cách khác là thiết kế đồ thị phụ thuộc stage sao cho target cuối thực sự phụ thuộc artifact/kiểm tra cần thiết. Với lab này, hai bước build tách biệt giúp dễ quan sát.
+To ensure tests run before publishing, a pipeline can build `--target test` and proceed to build `production` only if tests pass. Another approach is designing the stage dependency graph so the final target genuinely depends on the required artifact or verification step. For this lab, two separate builds make observation straightforward.
 
-## 3. Lab: một Dockerfile, ba target và stack hai container
+## 3. Lab: One Dockerfile, Three Targets, and a Two-Container Stack
 
-Ta dựng ứng dụng Python HTTP nhỏ (service `api`) dùng Redis (service `redis`) để đếm lượt truy cập. Phần **multi-stage** chỉ áp dụng cho image `api`; Redis dùng image có sẵn. Stack có network nội bộ, named volume giữ dữ liệu Redis và healthcheck hỗ trợ kiểm thử tích hợp.
+We will build a small Python HTTP application (service `api`) using Redis (service `redis`) to count visits. **Multi-stage builds** apply only to the `api` image; Redis uses a pre-built image. The stack includes an internal network, a named volume persisting Redis data, and healthchecks supporting integration testing.
 
-Mục tiêu học được:
+Learning goals:
 
-1. Build target `development` để chạy API và nhận biết môi trường.
-2. Build target `test` để chạy unit test **trong giai đoạn build**.
-3. Build target `production` để chạy API bằng user không đặc quyền.
-4. Đổi target qua `.env`, quan sát image/ID container thay đổi trong khi dữ liệu Redis tiếp tục tồn tại.
+1. Build the `development` target to run the API and verify the environment.
+2. Build the `test` target to run unit tests **during the build phase**.
+3. Build the `production` target to run the API under a non-privileged user.
+4. Switch targets via `.env` and observe the image and container ID change while Redis data remains intact.
 
-Cần Docker Engine/Docker Desktop và Docker Compose CLI v2. Kiểm tra bằng `docker compose version`. Tạo các tệp trong thư mục mới:
+You need Docker Engine/Docker Desktop and Docker Compose CLI v2. Verify with `docker compose version`. Create these files in a new directory:
 
 ~~~text
 target-lab/
@@ -117,7 +117,7 @@ target-lab/
         └── test_app.py
 ~~~
 
-### 3.1. Ứng dụng và phụ thuộc
+### 3.1. Application and Dependencies
 
 `api/requirements.txt`:
 
@@ -186,7 +186,7 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-API có hai endpoint: `/health` trả trạng thái máy chủ HTTP, còn `/` kết nối Redis và tăng biến `visits`. Health endpoint minh họa khả năng tiến trình HTTP trả lời, **không phải healthcheck toàn diện của kết nối Redis**. Ứng dụng trả HTTP 503 nếu Redis không kết nối được. Trong production thực tế cần thêm auth, kiểm soát tải, logging và chiến lược retry phù hợp.
+The API has two endpoints: `/health` returns HTTP server status, while `/` connects to Redis and increments `visits`. The health endpoint demonstrates HTTP process responsiveness, **not a comprehensive check of Redis connectivity**. The app returns HTTP 503 if Redis is unreachable. Real production services require auth, load control, logging, and proper retry strategies.
 
 `api/tests/test_app.py`:
 
@@ -214,11 +214,11 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-Các unit test này không cần kết nối Redis. Chúng minh họa việc tạo target có `RUN` kiểm thử ngay trong quá trình xây dựng image. Một bộ kiểm thử tích hợp thực tế vẫn cần chạy API và Redis cùng nhau để xác nhận endpoint `/`.
+These unit tests do not require a Redis connection. They demonstrate creating a target with a `RUN` test step right inside the image build. A real integration test suite still needs to run API and Redis together and verify `/`.
 
-### 3.2. Dockerfile nhiều stage
+### 3.2. Multi-Stage Dockerfile
 
-Nội dung `api/Dockerfile`:
+Contents of `api/Dockerfile`:
 
 ~~~dockerfile
 FROM python:3.12-slim AS base
@@ -245,20 +245,20 @@ USER 10001:10001
 CMD ["python", "app.py"]
 ~~~
 
-**Đọc Dockerfile theo từng stage:**
+**Reading the Dockerfile stage by stage:**
 
-- **`base`**: dùng Python, đặt working directory, cài thư viện Redis và copy mã ứng dụng. Những stage `FROM base` dùng chung kết quả của các bước này, nhờ cache build.
-- **`development`**: kế thừa `base`, đặt `APP_MODE=development`, và có `CMD` khởi động server. Đây là target chạy được.
-- **`test`**: kế thừa `base`, copy tests và chạy `unittest` khi builder thực thi `RUN`. Nếu test thất bại, build target test thất bại. Đây là **target kiểm thử tại thời điểm build**, không được thiết kế để chạy như service HTTP lâu dài.
-- **`production`**: kế thừa `base`, đặt `APP_MODE=production`, chuyển sang user ID không đặc quyền và có `CMD` chạy server. Stage này **không** mang thư mục `tests` đã copy riêng trong stage test.
+- **`base`**: uses Python, sets the working directory, installs the Redis library, and copies application code. Stages using `FROM base` share the results of these steps through the build cache.
+- **`development`**: inherits from `base`, sets `APP_MODE=development`, and defines `CMD` to start the server. This is a runnable target.
+- **`test`**: inherits from `base`, copies tests, and runs `unittest` when the builder executes `RUN`. If tests fail, building the `test` target fails. This is a **build-time verification target**, not designed to run as a long-lived HTTP service.
+- **`production`**: inherits from `base`, sets `APP_MODE=production`, switches to a non-privileged user ID, and defines `CMD` to run the server. This stage **does not** contain the `tests` folder copied into the `test` stage.
 
-Các stage hiện dùng cùng runtime Python và thư viện vì bài tập tập trung vào **chọn target**. Trong ứng dụng biên dịch, stage build thường có compiler, còn stage runtime có thể chỉ chứa binary và thư viện tối thiểu; `COPY --from=build` được dùng để mang artifact sang stage runtime. Việc đặt tên `production` tự nó không làm image nhỏ hay an toàn hơn; chất lượng image phụ thuộc nội dung Dockerfile.
+All stages currently share the same Python runtime and libraries because this exercise focuses on **selecting a target**. For compiled applications, the build stage typically contains compilers while the runtime stage holds only the binary and minimal libraries; `COPY --from=build` transfers artifacts to the runtime stage. Naming a stage `production` does not automatically make the image smaller or safer; image quality depends on the Dockerfile contents.
 
-**Lưu ý về cache:** đổi `app.py` làm layer `COPY app.py` và các bước phụ thuộc cần xây lại. Đổi `tests/test_app.py` tác động stage `test` nhưng không nhất thiết làm target `production` thay đổi, vì production không phụ thuộc test. Builder hiện đại như BuildKit đánh giá đồ thị phụ thuộc của target và thường bỏ qua các stage không cần.
+**Caching note:** Modifying `app.py` invalidates `COPY app.py` and its dependent steps. Modifying `tests/test_app.py` affects the `test` stage, yet does not invalidate the `production` target because `production` does not depend on `test`. Modern builders like BuildKit evaluate the target's dependency graph and typically skip unneeded stages.
 
-### 3.3. Tệp Compose chọn target
+### 3.3. Compose File Selecting the Target
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ~~~yaml
 name: target-lab
@@ -311,20 +311,20 @@ volumes:
   redis_data: {}
 ~~~
 
-Nội dung `.env` ban đầu:
+Initial `.env` contents:
 
 ~~~dotenv
 BUILD_TARGET=development
 API_PORT=8000
 ~~~
 
-Ở đây `BUILD_TARGET` đồng thời nội suy vào **`build.target`** và **tag của `image`**. Mục đích là giúp quan sát rõ image nào được build và chạy: `target-lab-api:development`, `target-lab-api:production` hoặc `target-lab-api:test`. Đây là **quy ước của bài lab**, không phải quy định bắt buộc rằng tên stage phải giống tag image.
+Here `BUILD_TARGET` is interpolated into both **`build.target`** and the **`image` tag**. This makes it easy to observe which image was built and run: `target-lab-api:development`, `target-lab-api:production`, or `target-lab-api:test`. This is a **lab convention**, not a mandatory rule requiring stage names to match image tags.
 
-`build.context: ./api` làm Docker chỉ gửi các file cần thiết trong thư mục ứng dụng cho builder, không gửi toàn bộ thư mục lab. `dockerfile: Dockerfile` được hiểu theo build context. Nếu Dockerfile được đặt nơi khác, phải khai báo đường dẫn đúng. `redis` không có `build` nên Compose dùng image từ registry/cache; lựa chọn target của `api` không thay Dockerfile hoặc image của `redis`.
+`build.context: ./api` ensures Docker only sends the required files inside the application directory to the builder rather than the entire lab folder. `dockerfile: Dockerfile` is resolved relative to the build context. If the Dockerfile is placed elsewhere, declare the proper path. `redis` has no `build` section, so Compose pulls/uses its image from the registry/cache; changing the `api` target does not alter `redis`.
 
-Các mục network và volume cho phép API truy cập Redis qua DNS service name `redis` mà không cần publish cổng 6379 ra host. Named volume `redis_data` giữ dữ liệu Redis ngoài vòng đời container. `depends_on.condition: service_healthy` đợi Redis healthy trong giai đoạn khởi động API. Đây không phải cơ chế liên tục sửa lỗi runtime khi Redis mất kết nối sau đó.
+The network and volume let the API reach Redis via the service DNS name `redis` without publishing port 6379 to the host. The named volume `redis_data` persists Redis data beyond container lifecycles. `depends_on.condition: service_healthy` waits for Redis to become healthy during API startup; it is not a runtime recovery mechanism if Redis drops connection later.
 
-Sơ đồ logic:
+Logic diagram:
 
 ~~~mermaid
 flowchart LR
@@ -337,16 +337,16 @@ flowchart LR
     C --> D
     C --> T
     C --> P
-    D --> API["Container api khi dùng dev target"]
-    P --> API2["Container api khi dùng prod target"]
-    API --> R["Service redis"]
+    D --> API["api container when using dev target"]
+    P --> API2["api container when using prod target"]
+    API --> R["redis service"]
     API2 --> R
     R --> V[("Named volume redis_data")]
 ~~~
 
-## 4. Chọn development target và xác minh image đang chạy
+## 4. Selecting the `development` Target and Verifying the Running Image
 
-Đứng trong thư mục `target-lab` và kiểm tra mô hình:
+From inside the `target-lab` directory, validate the model:
 
 ~~~bash
 docker compose version
@@ -354,9 +354,9 @@ docker compose config -q
 docker compose config
 ~~~
 
-Trong phần `api.build.target` của `docker compose config`, mong đợi `development`. Trường `api.image` mong đợi `target-lab-api:development`. Lệnh `config` **chưa build image và chưa tạo container**. Nó giúp phát hiện sai tên biến, sai YAML hoặc sai trường Compose.
+Under `api.build.target` in `docker compose config`, expect `development`. Under `api.image`, expect `target-lab-api:development`. The `config` command **neither builds images nor creates containers**. It catches variable typos, invalid YAML, or incorrect Compose fields.
 
-Build và chạy:
+Build and run:
 
 ~~~bash
 docker compose build api
@@ -365,12 +365,12 @@ docker compose up -d --wait
 docker compose ps
 ~~~
 
-- `docker compose build api` dùng target development để tạo image API. Nó không khởi động ứng dụng.
-- `docker compose images` cho biết image của các container hiện có thuộc project; trước `up`, nếu chưa có container thì đầu ra này có thể chưa liệt kê image API vừa build. Muốn kiểm tra image local ngay, dùng `docker image ls target-lab-api`.
-- `docker compose up -d --wait` tạo/khởi động API và Redis. Nếu Compose chưa hỗ trợ `--wait`, dùng `up -d` và kiểm tra `ps`/`logs`; `--wait` chỉ đợi trạng thái running/healthy theo khả năng healthcheck, chưa phải test nghiệp vụ.
-- `docker compose ps` cho trạng thái các service; Redis cần healthy để điều kiện `depends_on` được thỏa trong giai đoạn khởi động API.
+- `docker compose build api` uses the `development` target to create the API image. It does not start the application.
+- `docker compose images` displays images used by existing project containers; before `up`, if no containers exist yet, this output might not list the newly built API image. To inspect local images immediately, use `docker image ls target-lab-api`.
+- `docker compose up -d --wait` creates/starts API and Redis. If your Compose version lacks `--wait`, use `up -d` and check `ps`/`logs`; `--wait` only waits for running/healthy status per healthchecks and is not a functional test.
+- `docker compose ps` shows service statuses; Redis must be healthy to satisfy `depends_on` during API startup.
 
-Mở **http://localhost:8000/** trong trình duyệt hoặc gửi HTTP GET bằng công cụ của bạn. Với Redis hoạt động, JSON gần như sau (giá trị `visits` thay đổi theo số lần truy cập):
+Open **http://localhost:8000/** in a browser or send an HTTP GET request. With Redis running, the JSON looks like this (`visits` increments on each request):
 
 ~~~json
 {
@@ -379,9 +379,9 @@ Mở **http://localhost:8000/** trong trình duyệt hoặc gửi HTTP GET bằn
 }
 ~~~
 
-Thử `http://localhost:8000/health` sẽ thấy `{"status":"ok"}`. Trường `message` chứng minh ứng dụng đang đọc `APP_MODE` do **Dockerfile stage development** cấu hình; đây không phải bằng chứng duy nhất cho image provenance, nên kết hợp kiểm tra image tag và container inspect.
+Checking `http://localhost:8000/health` returns `{"status":"ok"}`. The `message` field proves the app is reading `APP_MODE` configured by the **Dockerfile `development` stage**; because this is not sole proof of image provenance, combine it with image tag checks and container inspection.
 
-Quan sát:
+Inspect:
 
 ~~~bash
 docker compose ps -a
@@ -391,85 +391,85 @@ docker compose exec api python -c "import os; print(os.getenv('APP_MODE'))"
 docker image ls target-lab-api
 ~~~
 
-Kết quả lệnh `exec` với API dev là `development`. Với Compose v2, container API mặc định thường có tên `target-lab-api-1` và network `target-lab_backend`; hãy dùng `docker compose ps` để xác nhận vì tên có thể thay đổi theo tên project hoặc tùy chọn chạy.
+The `exec` command prints `development` for the dev API. With Compose v2, default names are typically `target-lab-api-1` for the API container and `target-lab_backend` for the network; use `docker compose ps` to confirm since names can vary with project name or run flags.
 
-### Image ID và container ID khác nhau
+### Image ID vs. Container ID
 
-**Image** là kết quả build của target, có ID và các layer riêng. **Container** là đối tượng được tạo từ image, có ID riêng. Khi đổi target và áp dụng lại bằng `up`, container API có thể bị tạo lại với image khác; ID container thường thay đổi, còn Redis và named volume có thể tiếp tục được dùng.
+An **image** is the build output of a target, with its own ID and layers. A **container** is an instance created from an image, with its own ID. When you switch targets and reapply with `up`, the API container is recreated using the new image; the container ID typically changes, while Redis and its named volume continue running.
 
-Bạn có thể dùng lệnh sau để quan sát image/tag cụ thể:
+You can inspect the specific image and container IDs using:
 
 ~~~bash
 docker image inspect target-lab-api:development
 docker compose ps -q api
 ~~~
 
-Trong `docker image inspect`, tìm `Id`, `RepoTags`, `Config.Env` và `Config.Cmd`. Nếu muốn so với container đang chạy, lấy tên/ID từ `docker compose ps` rồi dùng `docker container inspect <container-id>`. Image tag là tên có thể gắn lại cho image khác khi rebuild; không phải bất biến như digest.
+In `docker image inspect`, look at `Id`, `RepoTags`, `Config.Env`, and `Config.Cmd`. To compare with the running container, take the name/ID from `docker compose ps` and run `docker container inspect <container-id>`. An image tag can be reassigned to a new image upon rebuild; it is not immutable like a digest.
 
-## 5. Build target test: kiểm thử diễn ra lúc nào?
+## 5. Building the `test` Target: When Do Tests Run?
 
-Với Dockerfile ở mục 3, stage `test` kế thừa `base`, copy thư mục `tests` và chạy:
+In the Dockerfile from Section 3, the `test` stage inherits from `base`, copies `tests`, and runs:
 
 ~~~dockerfile
 RUN python -m unittest discover -s tests -v
 ~~~
 
-Để kiểm tra stage test trực tiếp qua Docker CLI, chạy tại thư mục `target-lab`:
+To test the `test` stage directly via Docker CLI, run from `target-lab`:
 
 ~~~bash
 docker build --target test -t target-lab-api:test ./api
 ~~~
 
-Nếu các unit test thành công, lệnh build kết thúc thành công và tạo image `target-lab-api:test`. Nếu một assertion thất bại, `RUN` trả mã lỗi và build thất bại. Mục đích của stage test là **chặn pipeline khi test lỗi**, không phải cung cấp một server HTTP cần chạy liên tục.
+If all unit tests pass, the build succeeds and creates `target-lab-api:test`. If an assertion fails, `RUN` returns a non-zero exit code and the build fails. The purpose of the `test` stage is to **gate the pipeline when tests fail**, not to provide a long-running HTTP server.
 
-Muốn Compose thực hiện cùng việc chọn test stage:
+To select the `test` stage through Compose:
 
-1. Sửa `BUILD_TARGET=test` trong `.env`.
-2. Chạy `docker compose config` và xác nhận `api.build.target: test` cùng tag `target-lab-api:test`.
-3. Chạy `docker compose build api` để thực thi build test.
-4. Sau khi xác nhận test PASS, **đổi `BUILD_TARGET` về `development` hoặc `production` trước khi chạy `docker compose up`**.
+1. Change `BUILD_TARGET=test` in `.env`.
+2. Run `docker compose config` and verify `api.build.target: test` and tag `target-lab-api:test`.
+3. Run `docker compose build api` to execute the test build.
+4. After confirming tests PASS, **change `BUILD_TARGET` back to `development` or `production` before running `docker compose up`**.
 
-Stage test ở lab không khai báo `CMD` chạy server, vì nó được dùng cho bước kiểm thử build. Nếu dùng `up` trực tiếp với `BUILD_TARGET=test`, container không phục vụ HTTP như target development/production và healthcheck API sẽ không thể hoạt động như mong đợi.
+The `test` stage in this lab declares no server `CMD` because it is intended for build-time verification. Running `up` directly with `BUILD_TARGET=test` results in a container that does not serve HTTP like `development` or `production`, and the API healthcheck will fail as expected.
 
-### Test stage có tự chạy khi build production không?
+### Does the `test` Stage Run Automatically When Building `production`?
 
-**Không, với Dockerfile này.** `production` dùng `FROM base`, không dùng `FROM test` và không `COPY --from=test`. Vì vậy việc chạy:
+**Not with this Dockerfile.** `production` uses `FROM base`, not `FROM test`, and does not `COPY --from=test`. Therefore running:
 
 ~~~bash
 docker build --target production -t target-lab-api:production ./api
 ~~~
 
-không bảo đảm `RUN unittest` đã diễn ra. Việc đặt stage `test` trước `production` trong file không tạo phụ thuộc tự động. Docker builder như BuildKit chỉ cần xây các stage thuộc đồ thị phụ thuộc của target.
+does not guarantee `RUN unittest` executed. Placing the `test` stage above `production` in the file creates no automatic dependency. Builders like BuildKit only need to build stages in the target's dependency graph.
 
-Trong CI, có thể đặt một chuỗi tuần tự:
+In CI, you can chain them sequentially:
 
 ~~~bash
 docker build --target test -t target-lab-api:test ./api
 docker build --target production -t target-lab-api:production ./api
 ~~~
 
-Bước thứ hai chỉ được thực hiện nếu bước thứ nhất thành công theo cấu hình của pipeline. Để đảm bảo việc này khi chạy thủ công, hãy kiểm tra mã thoát của lệnh test trước khi chạy tiếp. Đây là kiểm thử **một phần logic**, còn kiểm thử tích hợp API + Redis cần chạy stack và gọi endpoint `/`.
+The second step executes only if the first succeeds according to pipeline rules. When running manually, check the exit code of the test command before continuing. This covers **unit logic**; integration testing API + Redis still requires running the stack and calling `/`.
 
-### Nếu muốn production phụ thuộc trực tiếp vào test?
+### What If You Want `production` to Depend Directly on `test`?
 
-Có thể thiết kế Dockerfile khác để target production kế thừa hoặc copy artifact từ một stage đã chạy kiểm thử, qua `FROM test AS ...` hoặc `COPY --from=test`. Nhưng khi đó cần chủ động tránh mang test files, toolchain hay secret build vào image cuối. Lựa chọn phụ thuộc stage là quyết định kiến trúc Dockerfile, không phải tác dụng tự động của `build.target`.
+You can structure the Dockerfile differently so `production` inherits from or copies an artifact from a stage that ran tests, using `FROM test AS ...` or `COPY --from=test`. However, you must deliberately avoid carrying test files, toolchains, or build secrets into the final image. Stage dependency design is a Dockerfile architecture choice, not an automatic side effect of `build.target`.
 
-## 6. Chuyển sang production target bằng Compose
+## 6. Switching to the `production` Target with Compose
 
-Đổi `.env` thành:
+Update `.env` to:
 
 ~~~dotenv
 BUILD_TARGET=production
 API_PORT=8000
 ~~~
 
-Xem cấu hình đã nội suy:
+Inspect the interpolated configuration:
 
 ~~~bash
 docker compose config
 ~~~
 
-Kiểm tra hai trường của `api`:
+Verify two fields on `api`:
 
 ~~~yaml
 image: target-lab-api:production
@@ -479,7 +479,7 @@ build:
   target: production
 ~~~
 
-Đoạn trên chỉ trích phần liên quan, đầu ra thực tế của `config` có thể chuẩn hóa đường dẫn và các trường khác. Giờ áp dụng target mới:
+This snippet shows only the relevant portion; actual `config` output normalizes paths and includes other fields. Now apply the new target:
 
 ~~~bash
 docker compose up -d --build --wait
@@ -488,15 +488,15 @@ docker compose exec api python -c "import os; print(os.getenv('APP_MODE'))"
 docker image ls target-lab-api
 ~~~
 
-Khi build target `production`, image mới mang tag `target-lab-api:production`. Vì image/cấu hình service `api` đã thay đổi, `up` có thể tạo lại container API. Redis không cần được xây lại do service này dùng `image: redis:7-alpine` và không phụ thuộc build target API. Named volume `redis_data` vẫn được gắn cho Redis.
+Building the `production` target produces a new image tagged `target-lab-api:production`. Because the `api` image/config changed, `up` recreates the API container. Redis does not rebuild because it uses `image: redis:7-alpine` and does not depend on the API build target. The named volume `redis_data` remains attached to Redis.
 
-Lệnh `exec` lúc này dự kiến in `production`. Endpoint `http://localhost:8000/` trả message `Hello from production` và số lần truy cập tiếp tục tăng, nếu Redis và volume dữ liệu cũ còn được giữ.
+The `exec` command now prints `production`. Calling `http://localhost:8000/` returns `Hello from production` and the visit counter continues incrementing, assuming Redis and its existing volume were preserved.
 
-**Chú ý:** `docker compose build api` sau khi sửa target sẽ xây image mới nhưng **không tự thay container API đang chạy**. Muốn container sử dụng image vừa build, chạy `docker compose up -d`. Có thể kết hợp bằng `docker compose up -d --build` để tránh bỏ quên bước cập nhật.
+**Attention:** Running `docker compose build api` after changing the target builds the new image, yet **does not replace the running API container**. To switch the container to the newly built image, run `docker compose up -d`. You can combine both with `docker compose up -d --build` to avoid forgetting the update step.
 
-### Dùng hai cấu hình Compose độc lập thay vì chỉnh `.env` liên tục
+### Using Separate Compose Configs Instead of Repeatedly Editing `.env`
 
-Trong dự án lớn, bạn có thể giữ một cấu hình chung và thêm tệp override riêng cho phát triển/kiểm thử/production. Ví dụ một override chỉ cần:
+In larger projects, you can keep a shared base config and add dedicated override files for development, testing, and production. For instance, an override file might only need:
 
 ~~~yaml
 services:
@@ -506,62 +506,62 @@ services:
     image: target-lab-api:production
 ~~~
 
-Khi chạy với nhiều tệp `-f`, Compose hợp nhất các mô hình theo thứ tự chỉ định. Cần kiểm tra bằng `docker compose -f compose.yaml -f compose.prod.yaml config`. Đây là một **lựa chọn tổ chức cấu hình**, không phải yêu cầu bắt buộc; bài lab đang dùng `.env` để giữ ví dụ gọn và giúp thấy rõ nội suy target.
+When invoked with multiple `-f` files, Compose merges the models in order. Always verify with `docker compose -f compose.yaml -f compose.prod.yaml config`. This is a **configuration organization choice**, not a strict requirement; this lab uses `.env` to keep the example compact and highlight target interpolation.
 
-Nếu dùng override production như trên, cũng cần tránh để giá trị `BUILD_TARGET` trong `.env` mâu thuẫn với các trường khác. Trong thực tế nên duy trì một nguồn quyết định target rõ ràng.
+If using a production override like the one above, avoid letting `BUILD_TARGET` in `.env` conflict with other fields. In practice, maintain a single clear source of truth for the target.
 
-## 7. Khi nào nên chọn mỗi target?
+## 7. When Should You Choose Each Target?
 
-| Target | Nhu cầu | Nội dung image cần có | Điều không nên giả định |
+| Target | Purpose | Required Image Contents | What Not to Assume |
 | --- | --- | --- | --- |
-| `development` | Chạy local, debug nhanh | Công cụ và cấu hình phát triển cần thiết | Không tự đạt mức tối ưu/bảo mật production. |
-| `test` | Chạy unit test, kiểm tra build trong CI | Mã ứng dụng, dependency và test | Build stage test không có nghĩa image là server sẵn sàng chạy. |
-| `production` | Chạy ứng dụng sau khi đã qua quy trình kiểm thử | Runtime và artifact thực sự cần | Tên stage production không tự làm image gọn, an toàn hoặc đã qua test. |
+| `development` | Local execution, fast debugging | Required development tools and config | Does not automatically meet production optimization/security standards. |
+| `test` | Unit tests, CI build checks | Application code, dependencies, and tests | Building the `test` stage does not make the image a ready-to-run server. |
+| `production` | Running the app after passing verification | Runtime and only truly required artifacts | Naming a stage `production` does not automatically make it small, secure, or tested. |
 
-Đối với môi trường kiểm thử tích hợp, thường chạy API + Redis bằng target gần với production, sau đó gọi HTTP endpoint và xác nhận dữ liệu. Nếu chỉ build test stage, bạn mới biết bộ unit test chạy trong build thành công; chưa biết network, volume, healthcheck hay khả năng kết nối Redis tại runtime.
+For integration testing environments, you typically run API + Redis using a production-like target, then call HTTP endpoints and verify data. Building only the `test` stage proves unit tests passed at build time; it does not verify networking, volumes, healthchecks, or runtime Redis connectivity.
 
-### Một cách tổ chức pipeline hợp lý
+### A Sound Pipeline Organization
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn + Dockerfile + Compose YAML"]
+    A["Source code + Dockerfile + Compose YAML"]
     A --> T["Build --target test"]
-    T --> Q{"Unit test đạt?"}
-    Q -->|Không| X["Dừng pipeline, xem log build"]
-    Q -->|Có| P["Build production target"]
+    T --> Q{"Unit tests pass?"}
+    Q -->|No| X["Stop pipeline, inspect build logs"]
+    Q -->|Yes| P["Build production target"]
     P --> U["Compose up -d --build"]
     U --> H{"API + Redis healthy?"}
-    H -->|Không| L["Đọc ps / logs / healthcheck"]
-    H -->|Có| I["Gọi API và kiểm thử tích hợp"]
+    H -->|No| L["Check ps / logs / healthcheck"]
+    H -->|Yes| I["Call API and run integration tests"]
 ~~~
 
-Tùy dự án, pipeline có thể bổ sung quét lỗ hổng image, pin digest, ký image, migration database và quản lý secrets. `build.target` chỉ giải quyết việc **chọn stage đầu ra**, không thay thế những bước đó.
+Depending on the project, a pipeline may add image vulnerability scanning, digest pinning, image signing, database migrations, and secret management. `build.target` only solves **selecting the output stage**, not those additional steps.
 
-## 8. Tùy chọn build và những điều dễ nhầm
+## 8. Build Options and Common Confusions
 
-| Thuộc tính/lệnh | Tác dụng | Nhầm lẫn cần tránh |
+| Property / Command | Effect | Misconception to Avoid |
 | --- | --- | --- |
-| `build.context` | Chọn thư mục nguồn cho builder. | Không phải tên Dockerfile hay stage. |
-| `build.dockerfile` | Chỉ định Dockerfile để đọc. | Không phải target. |
-| `build.target` | Chọn stage đầu ra trong Dockerfile. | Không phải `command` khi container chạy. |
-| `build.args` | Truyền giá trị Dockerfile `ARG` vào build. | Không tự thay đổi target nếu Dockerfile không dùng arg cho mục đích đó. |
-| `image` | Đặt tên/tag cho image dùng bởi service. | Image tag không tự chứng minh stage đã được chọn đúng. |
-| `docker compose build api` | Build image của service. | Không khởi động/tạo lại container đang chạy. |
-| `docker compose up -d --build` | Build rồi áp dụng service đang chạy. | Không tự chạy stage test độc lập nếu target không phụ thuộc test. |
-| `docker compose pull` | Tải image theo chính sách/kịch bản phù hợp. | Không thay cho build từ source local khi service dùng `build`. |
-| `docker compose build --no-cache api` | Bỏ cache build để xây lại các bước. | Không phải cách chọn stage mới; target vẫn lấy từ Compose. |
-| `docker compose down` | Xóa container/network do project quản lý. | Mặc định vẫn giữ named volume và image. |
+| `build.context` | Selects the source directory for the builder. | Not the Dockerfile name or stage name. |
+| `build.dockerfile` | Specifies the Dockerfile to read. | Not the target stage. |
+| `build.target` | Selects the output stage in the Dockerfile. | Not the container's runtime `command`. |
+| `build.args` | Passes Dockerfile `ARG` values into the build. | Does not change the target unless the Dockerfile uses an arg for that purpose. |
+| `image` | Sets the name/tag of the image used by the service. | An image tag does not prove the intended stage was built. |
+| `docker compose build api` | Builds the service's image. | Does not start or recreate running containers. |
+| `docker compose up -d --build` | Builds and applies changes to running services. | Does not automatically execute an independent `test` stage if the target doesn't depend on it. |
+| `docker compose pull` | Pulls images according to policy/scenario. | Does not replace building from local source when a service uses `build`. |
+| `docker compose build --no-cache api` | Bypasses build cache to rebuild steps. | Not a way to choose a new stage; target still comes from Compose. |
+| `docker compose down` | Removes project-managed containers and networks. | Preserves named volumes and images by default. |
 
-### Thay `build.args` có tương đương thay `build.target`?
+### Is Changing `build.args` Equivalent to Changing `build.target`?
 
-Không. Xét:
+No. Consider:
 
 ~~~dockerfile
 ARG PYTHON_VERSION=3.12
 FROM python:${PYTHON_VERSION}-slim AS base
 ~~~
 
-và trong Compose:
+and in Compose:
 
 ~~~yaml
 build:
@@ -571,27 +571,27 @@ build:
   target: production
 ~~~
 
-`args.PYTHON_VERSION` thay giá trị build argument mà Dockerfile dùng để chọn base image; `target: production` chọn stage đầu ra. Cần khai báo `ARG` trước `FROM` nếu tham chiếu argument đó trong dòng `FROM` như ví dụ. Không dùng build args để chứa mật khẩu hoặc token: giá trị có thể xuất hiện trong metadata/history, logs hoặc cơ chế cache tùy cách dùng.
+`args.PYTHON_VERSION` changes the build argument the Dockerfile uses to select a base image; `target: production` selects the output stage. Declare `ARG` before `FROM` when referencing that argument in a `FROM` line as shown. Never store passwords or tokens in build args: values can leak in metadata/history, logs, or caches depending on usage.
 
-### Còn secrets ở thời điểm build?
+### What About Build-Time Secrets?
 
-Secret dùng khi **build** (ví dụ lấy dependency từ registry riêng) khác secret cấp cho container khi **runtime**. Với BuildKit, một cách phù hợp là dùng cơ chế secret mount cho câu lệnh `RUN --mount=type=secret,...` và khai báo nguồn phù hợp qua `build.secrets` trong Compose. Secret runtime thường khai báo bằng `services.<service>.secrets`. Không đưa token vào `ARG` hoặc `ENV` chỉ để builder truy cập.
+Secrets needed during **build** (such as fetching dependencies from a private registry) differ from secrets provided to containers at **runtime**. With BuildKit, an appropriate pattern is using a secret mount with `RUN --mount=type=secret,...` and declaring the secret source via `build.secrets` in Compose. Runtime secrets are typically declared via `services.<service>.secrets`. Never put tokens in `ARG` or `ENV` just so the builder can access them.
 
-Lab API + Redis ở trên không cần build secret; không cần thêm token giả vào YAML để minh họa.
+The API + Redis lab above requires no build secrets; do not add fake tokens to the YAML just for illustration.
 
-### Cache và bản build có lặp lại được không?
+### Caching and Reproducible Builds
 
-Nếu source và dependency không đổi, builder có thể tái sử dụng layer cache, giúp build nhanh. Chạy `docker compose build --no-cache api` khi cần kiểm chứng một bản build sạch, nhưng lưu ý việc chạy lại có thể tải dependency mới nếu không pin phiên bản/digest. Để tăng khả năng tái tạo giữa máy phát triển và CI:
+If source code and dependencies do not change, the builder can reuse cached layers, speeding up builds. Run `docker compose build --no-cache api` when verifying a clean build, keeping in mind that re-running may fetch newer dependencies if versions/digests are unpinned. To improve reproducibility between dev machines and CI:
 
-- Pin base image bằng tag phù hợp hoặc digest khi cần độ chính xác cao.
-- Pin phiên bản thư viện và dùng lockfile/kiểm soát dependency phù hợp.
-- Dùng `.dockerignore` để loại file không cần gửi vào build context, đặc biệt file chứa secrets, dữ liệu test cồng kềnh và artifact build local.
-- Bảo đảm tên target được chọn có trong Dockerfile đang dùng.
-- Kiểm tra kết quả build bằng test và image/container inspect, không chỉ dựa vào tên tag.
+- Pin base images with explicit tags or digests when high precision is required.
+- Pin library versions and use lockfiles/dependency controls.
+- Use `.dockerignore` to exclude unnecessary files from the build context, especially secret files, bulky test data, and local build artifacts.
+- Ensure the selected target name exists in the active Dockerfile.
+- Verify build outputs with tests and image/container inspection rather than relying solely on tag names.
 
-## 9. Xử lý sự cố khi build target sai
+## 9. Troubleshooting When Building the Wrong Target
 
-Khi gặp lỗi, trước tiên đối chiếu **target mong muốn** với **target Compose đã nội suy**, sau đó xem **image được build** và **container đang chạy**.
+When encountering errors, first compare the **intended target** against the **interpolated Compose target**, then inspect the **built image** and **running container**.
 
 ~~~bash
 docker compose config
@@ -601,26 +601,26 @@ docker compose logs --tail=100 api
 docker image ls target-lab-api
 ~~~
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh/khắc phục |
+| Symptom | Possible Cause | Verification / Fix |
 | --- | --- | --- |
-| Build báo không tìm thấy target | `build.target` không khớp tên stage sau `AS` | Kiểm tra Dockerfile và `docker compose config`; dùng đúng tên stage. |
-| Build đến stage sai | `BUILD_TARGET` từ shell/`.env` hoặc override file khác dự kiến | Đọc cấu hình đã nội suy; kiểm tra tên project và danh sách `-f`. |
-| Build thành công nhưng API không chạy | Đã chọn `test`, stage không có CMD phù hợp | Dùng target development/production cho service runtime. |
-| API vẫn in “development” sau khi chọn production | Chỉ `build` mà chưa `up`, hoặc container còn image cũ | Chạy `docker compose up -d --build`; kiểm tra `exec`/image inspect. |
-| Đổi Dockerfile nhưng không thấy khác biệt | Cache build hoặc thay đổi không nằm trong đồ thị phụ thuộc target | Đọc log build; xác nhận `COPY` và stage phụ thuộc; chỉ dùng `--no-cache` khi có lý do. |
-| Unit test không chạy khi build production | `production` không phụ thuộc `test` | Build target test riêng trước production hoặc tổ chức lại stage graph. |
-| API healthy nhưng endpoint `/` trả 503 | API HTTP chạy, Redis không kết nối được | Kiểm tra `docker compose ps`, log Redis, network, tên host và ứng dụng. |
-| Redis mất dữ liệu sau khi chạy lại | Đã dùng `down --volumes`, đổi project hoặc thay mount | Kiểm tra `docker volume ls`/`inspect`; không xóa volume có dữ liệu cần giữ. |
-| Build lỗi vì không thấy `requirements.txt` hoặc `tests/` | Sai `build.context` hay `COPY` | Kiểm tra thư mục `./api`, file cần copy và `.dockerignore`. |
-| Image production vẫn chứa file test | Dockerfile stage production kế thừa/copy từ stage có tests | Xem phụ thuộc `FROM`/`COPY --from` và nội dung image. |
+| Build fails saying target not found | `build.target` does not match any stage name after `AS` | Check the Dockerfile and `docker compose config`; use the exact stage name. |
+| Built the wrong stage | `BUILD_TARGET` from shell/`.env` or an override file differs from expected | Inspect interpolated config; check project name and `-f` file list. |
+| Build succeeds, yet API does not run | Selected `test`, a stage lacking a server `CMD` | Use `development` or `production` target for the runtime service. |
+| API still prints "development" after switching to production | Only ran `build` without `up`, or container still uses old image | Run `docker compose up -d --build`; check with `exec` / image inspect. |
+| Edited Dockerfile with no apparent effect | Build cache or edit lies outside the target's dependency graph | Read build logs; check `COPY` and stage dependencies; use `--no-cache` only with reason. |
+| Unit tests did not run when building `production` | `production` does not depend on `test` | Build `test` target separately before `production` or restructure the stage graph. |
+| API is healthy, yet `/` returns 503 | API HTTP server is up, Redis is unreachable | Check `docker compose ps`, Redis logs, network, hostname, and app config. |
+| Redis lost data after re-running | Ran `down --volumes`, changed project name, or altered mounts | Check `docker volume ls`/`inspect`; never delete volumes holding needed data. |
+| Build fails missing `requirements.txt` or `tests/` | Wrong `build.context` or `COPY` path | Check `./api` directory, copied files, and `.dockerignore`. |
+| Production image still contains test files | Production stage inherits or copies from a stage containing tests | Review `FROM`/`COPY --from` dependencies and image contents. |
 
-Khi một container dùng image tag có vẻ đúng nhưng hành vi sai, xem `docker container inspect` để kiểm tra `Image`, `Config.Env` và `Config.Cmd`. Nếu Compose đang dùng project khác (do `-p`, `COMPOSE_PROJECT_NAME`, `name` hoặc thư mục làm việc), có thể bạn đang quan sát container của stack khác. Hãy xác minh trước khi xóa/tạo lại.
+When a container shows the expected image tag yet behaves unexpectedly, run `docker container inspect` to check `Image`, `Config.Env`, and `Config.Cmd`. If Compose is operating on a different project (due to `-p`, `COMPOSE_PROJECT_NAME`, `name`, or working directory), you may be inspecting containers from a different stack. Always verify before removing or recreating.
 
-## 10. Vòng đời dữ liệu khi đổi target
+## 10. Data Lifecycle When Switching Targets
 
-Đổi target của image API tác động đến **container API**, không có nghĩa dữ liệu Redis phải xóa. Trong lab, named volume `redis_data` gắn vào `/data` của Redis; Redis bật AOF qua `--appendonly yes`. Khi chuyển development → production bằng `up -d --build`, Redis có thể tiếp tục chạy cùng volume, nên biến đếm `visits` thường còn nguyên và tiếp tục tăng.
+Switching the API image target affects the **API container**, not Redis data deletion. In this lab, the named volume `redis_data` is mounted at `/data` in Redis, with AOF persistence enabled via `--appendonly yes`. When switching `development` → `production` with `up -d --build`, Redis can continue running with the same volume, so the `visits` counter stays intact and keeps incrementing.
 
-Để xác minh, quan sát:
+To verify, inspect:
 
 ~~~bash
 docker compose exec redis redis-cli GET visits
@@ -628,38 +628,38 @@ docker compose ps -a
 docker volume ls --filter "label=com.docker.compose.project=target-lab"
 ~~~
 
-Nếu API vẫn chạy, có thể truy cập `/` thêm vài lần, rồi đọc `visits` lại. Trong trường hợp Redis được tạo lại, dữ liệu vẫn có thể được giữ nếu tên project, volume và cấu hình mount không đổi.
+If the API is running, hit `/` a few more times and read `visits` again. Even if the Redis container is recreated, data is preserved as long as the project name, volume, and mount configuration stay unchanged.
 
-Đối chiếu các lệnh:
+Command comparison:
 
-| Lệnh | Ảnh hưởng chính | Dữ liệu Redis ở named volume |
+| Command | Primary Impact | Redis Data in Named Volume |
 | --- | --- | --- |
-| `docker compose build api` | Xây image API | Không đụng dữ liệu volume trực tiếp. |
-| `docker compose up -d --build` | Build và áp dụng các service | Thường giữ volume Redis hiện có. |
-| `docker compose stop` | Dừng container | Giữ volume. |
-| `docker compose down` | Xóa container và network project | **Giữ named volume theo mặc định.** |
-| `docker compose down --volumes` | Xóa thêm named volume khai báo và anonymous volume liên quan | **Xóa dữ liệu chưa sao lưu.** |
+| `docker compose build api` | Builds the API image | Does not touch volume data directly. |
+| `docker compose up -d --build` | Builds and applies services | Typically preserves the existing Redis volume. |
+| `docker compose stop` | Stops containers | Preserves volumes. |
+| `docker compose down` | Removes project containers and networks | **Preserves named volumes by default.** |
+| `docker compose down --volumes` | Also removes declared named volumes and associated anonymous volumes | **Deletes unbacked-up data.** |
 
-Không dùng `down --volumes` để “sửa target” khi dữ liệu có giá trị. Với môi trường test cần dữ liệu sạch, hãy quy định rõ thời điểm reset và cách tạo lại fixture; với môi trường cần giữ trạng thái, sao lưu volume và dữ liệu ứng dụng theo yêu cầu.
+Do not run `down --volumes` to "fix a target" when data matters. For test environments needing clean state, define explicitly when to reset and re-seed fixtures; for stateful environments, back up volumes and application data as required.
 
-## 11. Bài tập áp dụng và tự kiểm tra
+## 11. Practice Exercises and Self-Assessment
 
-**Bài 1 – Đọc đồ thị stage.** Từ Dockerfile lab, vẽ quan hệ `base → development`, `base → test`, `base → production`. Khi build target production, có chạy `RUN unittest` không? Vì sao? Nếu muốn đảm bảo test chạy, bạn sẽ thay đổi pipeline ra sao?
+**Exercise 1 – Read the Stage Graph.** From the lab Dockerfile, sketch the relationships `base → development`, `base → test`, and `base → production`. When building the `production` target, does `RUN unittest` execute? Why or why not? How would you change the pipeline to guarantee tests run?
 
-**Bài 2 – Chọn target đúng.** Giữ `BUILD_TARGET=development`, chạy `docker compose config`, `docker compose build api` và `docker compose up -d --wait`. Ghi lại tag image API, container ID, `APP_MODE` và JSON từ endpoint `/`.
+**Exercise 2 – Select the Right Target.** Keep `BUILD_TARGET=development`, and run `docker compose config`, `docker compose build api`, and `docker compose up -d --wait`. Record the API image tag, container ID, `APP_MODE`, and JSON from `/`.
 
-**Bài 3 – Kiểm thử lúc build.** Chạy `docker build --target test -t target-lab-api:test ./api`. Sau đó tạm đổi một assertion trong file test để test thất bại, chạy lại build và quan sát mã thoát/log. Hoàn nguyên assertion. Vì sao chạy `up` trực tiếp với target test không đáp ứng mục tiêu service HTTP lâu dài?
+**Exercise 3 – Build-Time Testing.** Run `docker build --target test -t target-lab-api:test ./api`. Temporarily alter an assertion in the test file to make it fail, rebuild, and observe the exit code and logs. Revert the assertion. Why does running `up` directly with the `test` target fail to serve as a long-lived HTTP service?
 
-**Bài 4 – Chuyển sang production.** Đổi `BUILD_TARGET=production` trong `.env`, chạy `docker compose up -d --build --wait`. So image tag/container ID và `APP_MODE` với development. Số đếm Redis có tiếp tục tăng không? Giải thích sự khác nhau giữa vòng đời container API và volume Redis.
+**Exercise 4 – Switch to Production.** Set `BUILD_TARGET=production` in `.env` and run `docker compose up -d --build --wait`. Compare the image tag, container ID, and `APP_MODE` against `development`. Does the Redis counter keep incrementing? Explain the lifecycle difference between the API container and the Redis volume.
 
-**Bài 5 – Dự đoán khi chỉ build.** Với API đang chạy development, đổi target sang production và chỉ chạy `docker compose build api`. Điều gì sẽ xảy ra với container đang chạy? Lệnh nào cần thêm để áp dụng image mới?
+**Exercise 5 – Predict Build-Only Behavior.** With the API running `development`, change the target to `production` and run only `docker compose build api`. What happens to the running container? Which command is needed next to apply the new image?
 
-**Bài 6 – Phân tích lỗi.** Một pipeline có Dockerfile chứa stage test nhưng build thẳng target production. Build thành công, sau đó integration test thất bại vì kết nối Redis. Chỉ ra hai giới hạn: (a) vì sao unit test ở stage test có thể chưa chạy; (b) vì sao unit test thành công cũng không thay thế phép kiểm tra mạng/dịch vụ Redis ở runtime.
+**Exercise 6 – Error Analysis.** A pipeline has a Dockerfile containing a `test` stage, yet builds straight to `production`. The build succeeds, and later integration tests fail on Redis connectivity. Identify two limitations: (a) why the unit tests in `test` may not have run; (b) why passing unit tests does not replace runtime Redis network/service checks.
 
-**Bài 7 – Tổ chức cấu hình.** So sánh hai cách chọn target: (a) biến `BUILD_TARGET` trong `.env`; (b) tệp override Compose riêng. Nêu cách dùng `docker compose config` để tránh deploy sai target và lý do không nên dựa duy nhất vào tag image làm bằng chứng.
+**Exercise 7 – Configuration Organization.** Compare two ways of selecting a target: (a) `BUILD_TARGET` in `.env`; (b) a dedicated Compose override file. Explain how `docker compose config` prevents deploying the wrong target and why you should not rely solely on an image tag as proof.
 
-**Đạt yêu cầu khi bạn có thể:** nhận diện các stage `FROM ... AS ...` và đồ thị phụ thuộc của chúng; cấu hình đúng `build.context`/`dockerfile`/`target`; phân biệt target với image tag, service và container; chuyển môi trường bằng `up -d --build`; kiểm tra bằng `config`, image/container inspect và endpoint ứng dụng; giữ dữ liệu Redis khi tạo lại container API; biết lúc nào cần thực hiện stage test riêng trước production.
+**Completion criteria:** You can identify `FROM ... AS ...` stages and their dependency graph; configure `build.context`/`dockerfile`/`target` accurately; distinguish target from image tag, service, and container; switch environments using `up -d --build`; verify via `config`, image/container inspect, and app endpoints; preserve Redis data when recreating the API container; and know when to run the `test` stage separately before `production`.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`build.target` là cách Docker Compose chọn một stage trong Dockerfile nhiều giai đoạn để tạo image cho service.** Target quyết định các chỉ dẫn Dockerfile và stage phụ thuộc nào góp vào image, còn `image` chỉ là tên/tag để nhận diện kết quả. `docker compose build` xây image nhưng không cập nhật container đang chạy; `docker compose up -d --build` vừa xây vừa áp dụng stack. Stage `test` chỉ được thực thi khi có mặt trong đồ thị build đã chọn hoặc được build riêng. Trong ứng dụng nhiều container, việc thay target API không tự xóa network/volume hay thay đổi logic quản trị dữ liệu Redis. Cần kiểm tra cả kết quả build, trạng thái runtime, healthcheck và dữ liệu để dựng môi trường phát triển hoặc kiểm thử tích hợp có thể tái tạo.
+**`build.target` is how Docker Compose selects a specific stage in a multi-stage Dockerfile to create a service's image.** The target determines which Dockerfile instructions and dependent stages contribute to the image, whereas `image` is only the identifying name/tag for the result. `docker compose build` creates the image without updating running containers; `docker compose up -d --build` both builds and applies the stack. The `test` stage only executes when included in the selected build graph or built explicitly. In multi-container applications, switching the API target does not automatically delete networks/volumes or change Redis data management logic. Verify build results, runtime state, healthchecks, and data persistence together to build reproducible development and integration testing environments.

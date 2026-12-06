@@ -1,178 +1,178 @@
-# Kiểm chứng phiên bản mới trước khi mở lại truy cập
+# Verifying the New Version Before Reopening Access
 
-> **Phạm vi bài học:** Triển khai Recreate trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn chuẩn bị cửa sổ gián đoạn, dừng phiên bản cũ, triển khai phiên bản mới, kiểm tra sức khỏe và nghiệp vụ trong khi người dùng vẫn được giữ ở trang bảo trì, sau đó mới mở lại truy cập. Nội dung thực hành trên Kubernetes và có thể áp dụng tương tự với VM, container service hoặc cloud load balancer.
+> **Lesson scope:** Recreate deployment in the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module. This lesson guides preparing an outage window, stopping the old version, deploying the new version, verifying health and business logic while users remain on a maintenance page, and only then reopening access. Hands-on examples run on Kubernetes and apply similarly to VMs, container services, or cloud load balancers.
 
-## 1. Recreate giải quyết điều gì?
+## 1. What Does Recreate Solve?
 
-Recreate là chiến lược thay phiên bản theo thứ tự **dừng bản cũ trước, sau đó mới tạo bản mới**. Với Kubernetes Deployment, khi Pod template thay đổi và chiến lược là \`Recreate\`, Deployment controller scale nhóm Pod thuộc ReplicaSet cũ xuống trước khi scale nhóm Pod mới lên. Trong giai đoạn chuyển tiếp, dịch vụ có thể không còn backend ứng dụng sẵn sàng.
+Recreate is a version replacement strategy following the order **stop the old version first, then create the new version**. With a Kubernetes Deployment, when the Pod template changes and the strategy is `Recreate`, the Deployment controller scales down the old ReplicaSet's Pod group before scaling up the new Pod group. During the transition, the service may have no ready application backends remaining.
 
-Ví dụ dịch vụ checkout có ba Pod v1. Khi phát hành v2:
+Example: a checkout service has three v1 Pods. When releasing v2:
 
 ~~~text
-Trước phát hành:
+Before release:
   Client → Service → [v1] [v1] [v1]
 
-Bắt đầu Recreate:
-  Client → Service → [đang dừng v1] [đang dừng v1] [đang dừng v1]
+Start Recreate:
+  Client → Service → [stopping v1] [stopping v1] [stopping v1]
 
-Khởi tạo v2:
-  Client → Service → [v2 khởi động] [v2 khởi động] [v2 khởi động]
+Initialize v2:
+  Client → Service → [v2 starting] [v2 starting] [v2 starting]
 
-Kiểm chứng:
-  Người dùng → Maintenance page
-  Kỹ sư       → Candidate endpoint → [v2 Ready] → smoke test
+Verification:
+  Users       → Maintenance page
+  Engineers   → Candidate endpoint → [v2 Ready] → smoke test
 
-Mở lại truy cập:
+Reopen access:
   Client → Service / Gateway → [v2] [v2] [v2]
 ~~~
 
-Điểm quan trọng của bài học là **Pod Ready chưa đồng nghĩa với việc nên mở lại truy cập cho người dùng**. Readiness probe chỉ xác nhận điều kiện sẵn sàng do ứng dụng khai báo. Trước khi kết thúc maintenance, nhóm còn cần kiểm tra phiên bản trả về, luồng nghiệp vụ, dependency, quyền truy cập, metric và các ràng buộc dữ liệu.
+The key point of this lesson is that **Pod Ready does not mean user access should be reopened yet**. Readiness probes only verify readiness conditions declared by the application. Before ending maintenance, the team still needs to verify the returned version, business flows, dependencies, permissions, metrics, and data constraints.
 
-Recreate phù hợp với hệ thống chấp nhận downtime có kế hoạch, ứng dụng cần tránh hai phiên bản cùng chạy, hoặc môi trường đơn giản không cần giữ hai thế hệ Pod song song. Nó thường cần ít tài nguyên chồng lấp hơn Rolling Update có surge hay Blue-Green, nhưng đánh đổi bằng thời gian gián đoạn và phạm vi ảnh hưởng có thể bao trùm toàn bộ người dùng.
+Recreate suits systems that accept planned downtime, applications needing to avoid running two versions concurrently, or simple environments that do not need two parallel generations of Pods. It usually requires fewer overlapping resources than Rolling Update with surge or Blue-Green, trading off against an outage duration and a blast radius that can encompass all users.
 
-## 2. Vòng đời một lần triển khai Recreate
+## 2. Lifecycle of a Recreate Deployment
 
-Một lần phát hành có kiểm soát nên có các giai đoạn rõ ràng:
+A controlled release should have clear phases:
 
-1. **Chuẩn bị:** chốt artifact, cửa sổ bảo trì, người chịu trách nhiệm, kiểm tra capacity, backup và tương thích dữ liệu.
-2. **Đóng truy cập:** đưa Gateway/load balancer sang maintenance hoặc trang thông báo; ngừng nhận công việc mới và drain request đang xử lý.
-3. **Ghi nhận trạng thái cũ:** lưu image digest, revision, cấu hình, số replica, metric và trạng thái dữ liệu để đối chiếu.
-4. **Triển khai Recreate:** cập nhật Pod template; controller dừng Pod v1 rồi mới tạo Pod v2.
-5. **Chờ khởi động và health:** theo dõi scheduling, image pull, startup probe, readiness, restart và endpoint.
-6. **Kiểm chứng ứng dụng:** chạy smoke test, synthetic test, kiểm tra dependency và các luồng nghiệp vụ quan trọng qua đường candidate nội bộ.
-7. **Quyết định:** nếu tất cả gate đạt, chuyển public route sang v2; nếu không đạt, giữ maintenance và điều tra hoặc rollback.
-8. **Mở lại và theo dõi:** mở truy cập, kiểm tra request thật, error rate, latency và chỉ số nghiệp vụ trong cửa sổ quan sát.
-9. **Đóng release:** ghi nhật ký, bàn giao và chỉ giải phóng artifact/nguồn lực cũ khi hết thời hạn giữ rollback.
+1. **Preparation:** finalize artifacts, maintenance window, accountable owners, capacity checks, backups, and data compatibility.
+2. **Close access:** switch the Gateway/load balancer to maintenance or a notice page; stop accepting new work and drain in-flight requests.
+3. **Record old state:** save image digest, revision, configuration, replica count, metrics, and data state for comparison.
+4. **Execute Recreate:** update the Pod template; the controller stops v1 Pods before creating v2 Pods.
+5. **Wait for startup and health:** monitor scheduling, image pull, startup probes, readiness, restarts, and endpoints.
+6. **Verify application:** run smoke tests, synthetic tests, dependency checks, and critical business flows through an internal candidate path.
+7. **Decision:** if all gates pass, route public traffic to v2; if not, keep maintenance active and investigate or roll back.
+8. **Reopen and monitor:** open access, inspect live requests, error rate, latency, and business metrics during an observation window.
+9. **Close release:** document logs, hand over, and release old artifacts/resources only after the rollback retention window expires.
 
 ~~~text
                     PRE-FLIGHT
                         |
                         v
-               Bật maintenance mode
+               Enable maintenance mode
                         |
                         v
-                Drain request cũ
+                Drain old requests
                         |
                         v
-             Recreate: dừng Pod v1
+             Recreate: stop v1 Pods
                         |
                         v
-              Tạo và khởi động Pod v2
+              Create & start v2 Pods
                         |
                         v
                 Pod Ready + Endpoint
                         |
                         v
-              Smoke test / kiểm chứng
+               Smoke test / verification
                    /          \
                 FAIL          PASS
                  |              |
                  v              v
-          Giữ maintenance    Mở public route
-          Điều tra/rollback       |
-                 |                v
-                 +----------> Quan sát production
-                                  |
-                                  v
-                              COMPLETE
+          Keep maintenance   Open public route
+          Investigate/rollback     |
+                 |                 v
+                 +----------> Monitor production
+                                   |
+                                   v
+                               COMPLETE
 ~~~
 
-Không nên coi các bước là một chuỗi lệnh máy móc. Nếu phát hiện lỗi dữ liệu nghiêm trọng hoặc dấu hiệu bảo mật, phải dừng ngay và kích hoạt quy trình sự cố phù hợp.
+Do not treat the steps as a blind script. If a severe data error or security issue is detected, stop immediately and trigger the appropriate incident process.
 
-## 3. Chuẩn bị trước khi đóng truy cập
+## 3. Preparing Before Closing Access
 
-### 3.1. Chốt phạm vi phát hành
+### 3.1. Lock Down Release Scope
 
-Trước khi lên lịch, cần xác nhận:
+Before scheduling, confirm:
 
-- Dịch vụ, namespace/cluster, môi trường, region và nhóm người dùng chịu ảnh hưởng.
-- Phiên bản hiện tại và phiên bản đích, image digest bất biến, commit hoặc release ID.
-- Thay đổi cấu hình, Secret, certificate, quyền truy cập, network policy và feature flag.
-- Thời gian bảo trì dự kiến, thời gian tối đa cho phép và người có quyền quyết định tiếp tục hoặc rollback.
-- Những API, job, queue consumer, scheduled task và hệ thống downstream có liên quan.
-- Kênh thông báo và nội dung hướng dẫn người dùng nếu downtime ảnh hưởng nghiệp vụ.
+- Affected service, namespace/cluster, environment, region, and user groups.
+- Current and target versions, immutable image digest, commit, or release ID.
+- Configuration changes, Secrets, certificates, permissions, network policies, and feature flags.
+- Expected maintenance duration, maximum allowed duration, and who holds authority to proceed or roll back.
+- Related APIs, jobs, queue consumers, scheduled tasks, and downstream systems.
+- Notification channels and user guidance if downtime affects business operations.
 
-Cần phân biệt thời gian bảo trì dự kiến với cam kết khôi phục. Ước lượng phải bao gồm thời gian dừng Pod, kéo image, khởi động ứng dụng, chạy migration được phép, smoke test và mở lại route.
+Distinguish expected maintenance duration from recovery commitments. Estimates must include Pod stop time, image pull, application startup, permitted migrations, smoke tests, and route reopening.
 
-### 3.2. Kiểm tra artifact và cấu hình
+### 3.2. Verify Artifacts and Configuration
 
-- Image v2 đã được build, scan và kiểm thử trong pipeline.
-- Registry có thể truy cập từ cluster; image digest đúng với bản được duyệt.
-- ConfigMap, Secret, biến môi trường và certificate có đủ, đúng môi trường.
-- Resource requests/limits, service account, port, volume mount và quyền truy cập đã review.
-- Có artifact v1 và cấu hình tương ứng để phục hồi.
-- Không dùng tag có thể thay đổi như \`latest\` làm căn cứ duy nhất để rollback.
+- The v2 image has been built, scanned, and tested in the pipeline.
+- Registry is reachable from the cluster; image digest matches the approved build.
+- ConfigMaps, Secrets, environment variables, and certificates are present and match the environment.
+- Resource requests/limits, service accounts, ports, volume mounts, and permissions have been reviewed.
+- v1 artifacts and corresponding configuration exist for recovery.
+- Do not rely on mutable tags like `latest` as the sole basis for rollback.
 
-### 3.3. Kiểm tra hạ tầng và phụ thuộc
+### 3.3. Check Infrastructure and Dependencies
 
-- Node còn đủ CPU, memory, ephemeral storage và Pod capacity để tạo toàn bộ replica mới.
-- Quota, IP, volume, registry, DNS, network và load balancer đang hoạt động.
-- Database, cache, queue, identity provider và downstream services có sức khỏe bình thường.
-- Không có sự cố hoặc đợt thay đổi khác làm tăng rủi ro.
-- Có quyền thao tác cần thiết trên Kubernetes/cloud và đường truy cập quản trị dự phòng.
+- Nodes have enough CPU, memory, ephemeral storage, and Pod capacity to create all new replicas.
+- Quotas, IPs, volumes, registry, DNS, network, and load balancers are healthy.
+- Databases, caches, queues, identity providers, and downstream services are healthy.
+- No concurrent incidents or other changes elevate risk.
+- Required Kubernetes/cloud permissions and backup administrative access paths exist.
 
-Dù Recreate không yêu cầu chạy hai thế hệ Pod cùng lúc, vẫn phải có capacity để tạo toàn bộ Pod mới. Nếu ứng dụng cần nhiều tài nguyên khi khởi động hoặc cache warm-up, capacity thấp có thể kéo dài downtime.
+Even though Recreate does not require running two Pod generations simultaneously, capacity must still suffice to create all new Pods. If the application needs heavy resources during startup or cache warm-up, low capacity can prolong downtime.
 
-### 3.4. Tương thích dữ liệu và tác vụ nền
+### 3.4. Data Compatibility and Background Tasks
 
-Đây là điều kiện quan trọng nhất của rollback. Recreate ngăn v1 và v2 chạy đồng thời trong Deployment, nhưng không ngăn các hệ thống khác tiếp tục đọc/ghi cùng dữ liệu.
+This is the most critical condition for rollback. Recreate prevents v1 and v2 from running concurrently inside the Deployment, but does not stop other systems from reading/writing the same data.
 
-Cần kiểm tra:
+Verify:
 
-- Migration có tương thích với phiên bản cũ nếu phải rollback không?
-- Dữ liệu v2 ghi ra có định dạng mà v1 hiểu được không?
-- Message mới trong queue có được consumer cũ xử lý không?
-- Cache key, session, token và serialization có thay đổi không?
-- Job đang chạy có được dừng an toàn, tiếp tục hoặc chạy lại mà không tạo side effect trùng không?
-- Giao dịch đang xử lý có thể hoàn tất, đối soát hoặc bù trừ không?
+- Are migrations compatible with the old version if rollback is needed?
+- Does data written by v2 use a format v1 can understand?
+- Can new messages in queues be processed by old consumers?
+- Have cache keys, sessions, tokens, or serialization formats changed?
+- Can running jobs be safely stopped, resumed, or rerun without duplicate side effects?
+- Can in-flight transactions be completed, reconciled, or compensated?
 
-Ưu tiên mô hình **Expand → Migrate → Contract**: mở rộng schema theo hướng tương thích trước, chuyển đổi dữ liệu theo giai đoạn, chỉ loại bỏ cấu trúc cũ sau khi hết nhu cầu rollback. Nếu migration phá hủy hoặc không thể đảo ngược, phải có kế hoạch forward fix/restore dữ liệu được duyệt; không giả định \`rollout undo\` sẽ đảo ngược DB.
+Prefer the **Expand → Migrate → Contract** model: expand schemas compatibly first, convert data in stages, and drop old structures only after rollback is no longer needed. If a migration is destructive or irreversible, an approved forward-fix or data-restore plan is required; do not assume `rollout undo` reverses the DB.
 
-### 3.5. Xác định RTO và tiêu chí chấp nhận downtime
+### 3.5. Define RTO and Downtime Acceptance Criteria
 
-- **RTO (Recovery Time Objective):** mục tiêu thời gian khôi phục dịch vụ sau gián đoạn.
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận trong sự cố.
+- **RTO (Recovery Time Objective):** target time to restore the service after an outage.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss in an incident.
 
-Ví dụ, nhóm có thể đặt mục tiêu dịch vụ trở lại trong 10 phút và không mất giao dịch đã xác nhận. Đây chỉ là ví dụ: RTO/RPO thực tế phải được service owner và business owner xác nhận dựa trên kiến trúc và năng lực phục hồi.
+For example, a team might set targets to restore service within 10 minutes and lose zero confirmed transactions. This is only an example: actual RTO/RPO must be confirmed by the service owner and business owner based on architecture and recovery capabilities.
 
-Đừng tính RTO chỉ bằng thời gian container khởi động. RTO thực tế còn gồm phát hiện lỗi, quyết định, thao tác phục hồi, kiểm tra dữ liệu và xác minh request thành công.
+Do not calculate RTO solely from container startup time. Actual RTO includes failure detection, decision-making, recovery execution, data verification, and confirming successful requests.
 
-## 4. Đóng truy cập an toàn trước khi Recreate
+## 4. Safely Closing Access Before Recreate
 
-### 4.1. Vì sao phải có maintenance gate?
+### 4.1. Why Is a Maintenance Gate Needed?
 
-Khi Pod v1 bị dừng, Service có thể không còn endpoint khỏe. Nếu người dùng tiếp tục gửi request, họ có thể nhận lỗi kết nối, 503 hoặc timeout. Vì vậy, cần đóng hoặc chuyển public traffic trước khi bắt đầu Recreate.
+When v1 Pods are stopped, the Service may have no healthy endpoints left. If users keep sending requests, they may hit connection errors, 503s, or timeouts. Therefore, close or redirect public traffic before starting Recreate.
 
-Có thể thực hiện bằng:
+This can be done by:
 
-- Gateway/Ingress chuyển route sang trang maintenance.
-- Load balancer chuyển target sang trang bảo trì hoặc backend dự phòng.
-- API gateway trả mã trạng thái bảo trì có nội dung và retry guidance phù hợp.
-- Tạm ngừng nhận job mới ở scheduler/queue producer theo runbook.
-- Với hệ thống nội bộ, thông báo rõ thời điểm đóng và mở dịch vụ.
+- Gateway/Ingress switching routes to a maintenance page.
+- Load balancer shifting targets to a maintenance page or standby backend.
+- API gateway returning a maintenance status code with clear content and retry guidance.
+- Pausing new job intake at schedulers/queue producers per runbook.
+- For internal systems, clearly announcing stop and reopen times.
 
-Không nên chỉ dựa vào việc Service hết endpoint để làm cơ chế bảo trì. Khi không có backend, hành vi hiển thị cho người dùng tùy thuộc Gateway, Ingress, load balancer và client; có thể là lỗi khó hiểu thay vì thông báo bảo trì có kiểm soát.
+Do not rely solely on a Service running out of endpoints as your maintenance mechanism. When no backend exists, user-facing behavior depends on the Gateway, Ingress, load balancer, and client; it may show confusing errors instead of a controlled maintenance notice.
 
-### 4.2. Drain request và tác vụ đang chạy
+### 4.2. Draining In-Flight Requests and Tasks
 
-Trước khi dừng Pod:
+Before stopping Pods:
 
-1. Ngừng nhận request mới hoặc đưa hệ thống vào maintenance.
-2. Cho phép request đang xử lý hoàn tất trong thời hạn đã định.
-3. Dừng nhận công việc mới từ queue/scheduler.
-4. Chờ worker hoàn thành hoặc bàn giao tác vụ theo cơ chế của ứng dụng.
-5. Xác nhận không còn giao dịch quan trọng ở trạng thái không xác định.
-6. Sau đó mới bắt đầu thay Pod.
+1. Stop accepting new requests or put the system into maintenance.
+2. Allow in-flight requests to complete within the defined deadline.
+3. Stop pulling new work from queues/schedulers.
+4. Wait for workers to finish or hand over tasks per application design.
+5. Confirm no critical transactions remain in an indeterminate state.
+6. Only then begin replacing Pods.
 
-Ứng dụng Kubernetes nên xử lý SIGTERM, dùng \`terminationGracePeriodSeconds\` phù hợp và có logic graceful shutdown. \`preStop\` hook có thể hỗ trợ drain trong một số trường hợp, nhưng không thay thế việc ứng dụng chủ động ngừng nhận công việc và đóng kết nối đúng cách.
+Kubernetes applications should handle SIGTERM, set an appropriate `terminationGracePeriodSeconds`, and implement graceful shutdown logic. A `preStop` hook can assist draining in some cases, but does not replace the application actively stopping new work and closing connections cleanly.
 
-Đối với WebSocket, gRPC streaming hoặc kết nối lâu dài, cần có chính sách thông báo client reconnect, drain hoặc giới hạn thời gian. Không phải mọi kết nối sẽ biến mất ngay khi Pod bắt đầu terminating.
+For WebSockets, gRPC streaming, or long-lived connections, define a policy for notifying clients to reconnect, draining, or capping duration. Not all connections disappear immediately when a Pod enters terminating state.
 
-## 5. Cấu hình Kubernetes cho Recreate
+## 5. Kubernetes Configuration for Recreate
 
-### 5.1. Deployment với chiến lược Recreate
+### 5.1. Deployment with Recreate Strategy
 
-Ví dụ dưới đây giả định ứng dụng checkout cung cấp các endpoint \`/startupz\`, \`/healthz\`, \`/readyz\` và \`/version\`. Các image là placeholder, cần thay bằng image đã được build và kiểm thử.
+The example below assumes the checkout app exposes `/startupz`, `/healthz`, `/readyz`, and `/version` endpoints. Images are placeholders and must be replaced with built, tested images.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -229,23 +229,23 @@ spec:
               memory: 768Mi
 ~~~
 
-Ý nghĩa các trường quan trọng:
+Meaning of key fields:
 
-- \`strategy.type: Recreate\`: dừng Pod của ReplicaSet cũ trước khi tạo Pod từ template mới.
-- \`replicas: 3\`: số Pod mong muốn sau triển khai.
-- \`revisionHistoryLimit: 5\`: giữ một số ReplicaSet cũ để có thể xem lịch sử và rollback; không phải backup dữ liệu.
-- \`minReadySeconds: 10\`: Pod cần giữ trạng thái Ready đủ thời gian trước khi được tính là Available.
-- \`progressDeadlineSeconds: 300\`: giới hạn thời gian theo dõi tiến độ; quá hạn có thể làm Deployment báo ProgressDeadlineExceeded nhưng không tự rollback.
-- \`startupProbe\`: cho phép ứng dụng có thời gian khởi động trước khi áp dụng liveness/readiness.
-- \`readinessProbe\`: quyết định Pod có thể nhận traffic qua Service hay không.
-- \`livenessProbe\`: phát hiện container bị kẹt cần restart; không nên dùng nó để kiểm tra mọi dependency bên ngoài.
-- \`terminationGracePeriodSeconds\`: thời gian ứng dụng được phép shutdown có trật tự.
+- `strategy.type: Recreate`: stops Pods of the old ReplicaSet before creating Pods from the new template.
+- `replicas: 3`: desired Pod count after deployment.
+- `revisionHistoryLimit: 5`: retains several old ReplicaSets for history viewing and rollback; not a data backup.
+- `minReadySeconds: 10`: Pods must remain Ready for enough time before being counted as Available.
+- `progressDeadlineSeconds: 300`: progress tracking time limit; exceeding it can trigger `ProgressDeadlineExceeded` but does not auto-rollback.
+- `startupProbe`: gives the application time to boot before applying liveness/readiness.
+- `readinessProbe`: determines whether the Pod can receive traffic via the Service.
+- `livenessProbe`: detects a stuck container needing restart; should not be used to check every external dependency.
+- `terminationGracePeriodSeconds`: duration the application is allowed for orderly shutdown.
 
-Với Recreate, không dùng \`maxSurge\` và \`maxUnavailable\` như các tham số RollingUpdate. Nếu muốn tạo nhóm Pod mới song song để kiểm tra trong khi nhóm cũ vẫn phục vụ, đó là một mô hình triển khai khác và cần được thiết kế rõ.
+With Recreate, do not use `maxSurge` and `maxUnavailable` as RollingUpdate parameters. If you want to create a new Pod group concurrently for testing while the old group still serves, that is a different deployment model and must be designed explicitly.
 
-### 5.2. Tách public Service và candidate Service
+### 5.2. Separating Public Service and Candidate Service
 
-Để kiểm chứng phiên bản mới trước khi mở lại public traffic, có thể gắn nhãn release cho Pod và dùng một Service nội bộ riêng cho candidate.
+To verify the new version before reopening public traffic, you can label Pods by release and use a separate internal Service for the candidate.
 
 ~~~yaml
 apiVersion: v1
@@ -278,23 +278,23 @@ spec:
       targetPort: http
 ~~~
 
-Mẫu này cần được triển khai cùng cơ chế Gateway/Ingress maintenance đã chuẩn bị:
+This pattern must be deployed alongside the prepared Gateway/Ingress maintenance mechanism:
 
-- Public route đang trỏ vào \`checkout-public\`, và Gateway được cấu hình trả maintenance trong cửa sổ thay đổi.
-- \`checkout-candidate\` chỉ dùng nội bộ để kỹ sư kiểm tra phiên bản mới.
-- Trong lúc Recreate, Pod v1 bị dừng nên \`checkout-public\` tạm thời không có endpoint v1.
-- Pod v2 mới mang nhãn \`release: v2\`; khi Ready, \`checkout-candidate\` có endpoint để smoke test.
-- Chỉ sau khi kiểm chứng đạt, đổi selector của \`checkout-public\` sang v2 rồi bỏ maintenance.
+- The public route currently points to `checkout-public`, and the Gateway is configured to serve maintenance during the change window.
+- `checkout-candidate` is used strictly internally for engineers to test the new version.
+- During Recreate, v1 Pods are stopped, so `checkout-public` temporarily has no v1 endpoints.
+- New v2 Pods carry label `release: v2`; when Ready, `checkout-candidate` gains endpoints for smoke testing.
+- Only after verification passes is `checkout-public`'s selector switched to v2 and maintenance disabled.
 
-Service selector là cơ chế chọn Pod, không phải công cụ weighted routing. Hai Service trong ví dụ có mục đích tách public traffic khỏi candidate traffic; cần đảm bảo Gateway thực sự đang giữ public route ở maintenance trước khi dừng v1.
+Service selectors are Pod-selection mechanisms, not weighted routing tools. The two Services in this example serve to isolate public traffic from candidate traffic; ensure the Gateway actually holds the public route in maintenance before stopping v1.
 
-### 5.3. Lưu ý về selector của Deployment
+### 5.3. Note on Deployment Selector
 
-Trong ví dụ, selector của Deployment chỉ chọn \`app: checkout\`, còn nhãn \`release\` nằm trên Pod template để phân biệt Service. Khi cập nhật Pod template từ v1 sang v2, selector Deployment vẫn giữ nguyên và không bị thay đổi. Không thay đổi \`spec.selector\` của Deployment sau khi tạo vì trường này là immutable trong các phiên bản Kubernetes hiện hành.
+In this example, the Deployment's selector only selects `app: checkout`, while the `release` label sits on the Pod template to distinguish Services. When updating the Pod template from v1 to v2, the Deployment selector stays unchanged. Do not modify a Deployment's `spec.selector` after creation because this field is immutable in current Kubernetes versions.
 
-## 6. Thực hiện triển khai theo từng bước
+## 6. Step-by-Step Deployment Execution
 
-### Bước 1 — Ghi nhận trạng thái trước release
+### Step 1 — Record Pre-Release State
 
 ~~~bash
 kubectl create namespace demo-recreate
@@ -306,19 +306,19 @@ kubectl -n demo-recreate get endpointslices
 kubectl -n demo-recreate get events --sort-by=.lastTimestamp
 ~~~
 
-Namespace chỉ cần tạo một lần. Trước khi bắt đầu, cần xác nhận Deployment v1 và các Service đã được tạo, ba Pod v1 Ready, public route đang phục vụ v1 và candidate Service chưa có endpoint.
+The namespace only needs to be created once. Before starting, verify the v1 Deployment and Services are created, three v1 Pods are Ready, the public route is serving v1, and the candidate Service has no endpoints yet.
 
-Lưu lại image, revision, replicas, thời điểm, metric baseline và trạng thái dependency. Nếu hệ thống dùng GitOps hoặc CI/CD, ghi lại commit và release ID thay vì chỉ dựa vào output terminal.
+Save the image, revision, replicas, timestamp, baseline metrics, and dependency status. If using GitOps or CI/CD, record the commit and release ID rather than relying solely on terminal output.
 
-### Bước 2 — Bật maintenance và drain
+### Step 2 — Enable Maintenance and Drain
 
-Thực hiện theo cơ chế Gateway/Ingress/load balancer của môi trường. Xác nhận từ góc nhìn client rằng người dùng nhận thông báo bảo trì, request mới không còn đi vào checkout v1, và các request/job quan trọng đã drain hoặc được bàn giao.
+Execute according to the environment's Gateway/Ingress/load balancer mechanism. Confirm from a client perspective that users see the maintenance notice, new requests no longer hit checkout v1, and critical requests/jobs have drained or been handed over.
 
-Đây là bước phụ thuộc nền tảng. Không có một lệnh Kubernetes chung có thể bật maintenance đúng cho mọi Ingress controller hoặc cloud load balancer.
+This step is platform-dependent. No single generic Kubernetes command enables maintenance identically across all Ingress controllers or cloud load balancers.
 
-### Bước 3 — Áp dụng Pod template v2
+### Step 3 — Apply the v2 Pod Template
 
-Lưu manifest Deployment v2 đã review vào repository/release artifact rồi apply:
+Save the reviewed v2 Deployment manifest in the repository/release artifacts, then apply:
 
 ~~~bash
 kubectl -n demo-recreate apply -f checkout-deployment-v2.yaml
@@ -326,18 +326,18 @@ kubectl -n demo-recreate rollout status deployment/checkout --timeout=300s
 kubectl -n demo-recreate get pods -l app=checkout -w
 ~~~
 
-Khi template thay đổi, Deployment với Recreate sẽ dừng Pod cũ trước khi tạo Pod mới. Theo dõi trạng thái để xác định:
+When the template changes, the Recreate Deployment stops old Pods before creating new Pods. Watch states to verify:
 
-- Pod cũ đã terminating/terminated.
-- ReplicaSet mới đã được tạo.
-- Pod mới được schedule và pull image thành công.
-- Startup probe thành công.
-- Readiness đạt và số Available replicas tiến đến 3.
-- Không có CrashLoopBackOff, OOMKilled, ImagePullBackOff hoặc probe failure lặp lại.
+- Old Pods are terminating/terminated.
+- The new ReplicaSet is created.
+- New Pods are scheduled and pull the image successfully.
+- Startup probes succeed.
+- Readiness passes and Available replicas advance toward 3.
+- No CrashLoopBackOff, OOMKilled, ImagePullBackOff, or repeated probe failures appear.
 
-Nếu image pull lỗi, node thiếu tài nguyên hoặc ứng dụng không khởi động, downtime có thể kéo dài. Giữ maintenance trong suốt quá trình điều tra.
+If image pull fails, nodes lack resources, or the app fails to start, downtime may lengthen. Keep maintenance enabled throughout the investigation.
 
-### Bước 4 — Kiểm tra endpoint candidate
+### Step 4 — Verify Candidate Endpoints
 
 ~~~bash
 kubectl -n demo-recreate get pods -l app=checkout,release=v2
@@ -346,54 +346,54 @@ kubectl -n demo-recreate get endpointslices \
 kubectl -n demo-recreate describe service checkout-candidate
 ~~~
 
-Kết quả mong đợi là candidate Service có endpoint trỏ tới Pod v2 Ready. Nếu endpoint rỗng, không mở public route. Kiểm tra selector, nhãn Pod, readiness và port/targetPort.
+The expected result is that the candidate Service has endpoints pointing to Ready v2 Pods. If endpoints are empty, do not open the public route. Check selectors, Pod labels, readiness, and port/targetPort.
 
-### Bước 5 — Smoke test qua candidate
+### Step 5 — Smoke Test via Candidate
 
-Có thể port-forward Service candidate từ máy vận hành:
+You can port-forward the candidate Service from an operator workstation:
 
 ~~~bash
 kubectl -n demo-recreate port-forward service/checkout-candidate 18080:80
 ~~~
 
-Trong terminal khác, gọi endpoint:
+In another terminal, call the endpoints:
 
 ~~~bash
 curl.exe -i http://127.0.0.1:18080/readyz
 curl.exe -i http://127.0.0.1:18080/version
 ~~~
 
-Lệnh \`curl.exe\` phù hợp Windows PowerShell; trên Linux/macOS có thể dùng \`curl\`. Kiểm tra version phải trả về v2 hoặc build ID mong đợi.
+The `curl.exe` command fits Windows PowerShell; on Linux/macOS, use `curl`. Verify `/version` returns v2 or the expected build ID.
 
-Smoke test nên bao gồm:
+Smoke tests should cover:
 
-- Health endpoint trả mã thành công và nội dung đúng.
-- Ứng dụng nạp được cấu hình và Secret.
-- Xác thực và phân quyền hoạt động đúng.
-- Đọc/ghi một bản ghi thử an toàn, không gây side effect ngoài ý muốn.
-- Kết nối database, cache và dependency thiết yếu.
-- Các API quan trọng trả response đúng schema.
-- Queue producer/consumer hoạt động theo chính sách; không phát sinh xử lý trùng.
-- Log, metric và trace có version/release label để đối chiếu.
+- Health endpoints returning success codes and accurate bodies.
+- Application loading configuration and Secrets properly.
+- Authentication and authorization working correctly.
+- Safe reading/writing of a test record without unintended side effects.
+- Connections to database, cache, and essential dependencies.
+- Key APIs returning responses matching the expected schema.
+- Queue producers/consumers operating per policy with no duplicate processing.
+- Logs, metrics, and traces carrying version/release labels for correlation.
 
-Smoke test cần đủ nhỏ, có thể lặp lại và có cleanup. Không chạy thử thanh toán thật, gửi email thật hoặc tạo giao dịch không thể hoàn tác chỉ để xác nhận endpoint hoạt động.
+Smoke tests should be small, repeatable, and include cleanup. Do not run live payments, send real emails, or create irreversible transactions just to verify an endpoint works.
 
-### Bước 6 — Quyết định mở lại truy cập
+### Step 6 — Decide to Reopen Access
 
-Chỉ mở public traffic khi các điều kiện sau đạt:
+Open public traffic only when the following conditions pass:
 
-| Điều kiện | Bằng chứng cần có |
+| Condition | Required Evidence |
 | --- | --- |
-| Pod mới khỏe | Desired/Ready/Available replicas đạt; không restart bất thường |
-| Candidate endpoint | EndpointSlice có endpoint v2 Ready |
-| Phiên bản chính xác | \`/version\` hoặc metadata trả đúng release ID |
-| Health và dependency | Readiness, smoke test và kiểm tra dependency thành công |
-| Nghiệp vụ | Luồng quan trọng và dữ liệu thử cho kết quả đúng |
-| Quan sát | Dashboard, log, alert và metric đang hoạt động |
-| Dữ liệu | Migration và tương thích rollback được xác nhận |
-| Quyết định | Service owner/release owner chấp thuận mở truy cập |
+| New Pods healthy | Desired/Ready/Available replicas met; no abnormal restarts |
+| Candidate endpoints | EndpointSlice contains Ready v2 endpoints |
+| Exact version | `/version` or metadata returns the expected release ID |
+| Health and dependencies | Readiness, smoke tests, and dependency checks pass |
+| Business logic | Critical flows and test data return accurate results |
+| Observability | Dashboards, logs, alerts, and metrics are active |
+| Data | Migrations and rollback compatibility confirmed |
+| Decision | Service owner/release owner approves opening access |
 
-Khi đạt, đổi selector của public Service sang release v2:
+Once met, switch the public Service selector to release v2:
 
 ~~~bash
 kubectl -n demo-recreate patch service checkout-public --type=merge \
@@ -403,62 +403,62 @@ kubectl -n demo-recreate get endpointslices \
   -l kubernetes.io/service-name=checkout-public
 ~~~
 
-Sau đó chuyển Gateway/Ingress/load balancer từ maintenance về public route. Thứ tự và thao tác route cần khớp với kiến trúc thực tế; không mở public route trước khi endpoint v2 sẵn sàng.
+Next, switch the Gateway/Ingress/load balancer from maintenance back to the public route. Route order and operations must match the actual architecture; never open the public route before v2 endpoints are ready.
 
-Việc patch Service cập nhật selector trong Kubernetes API, nhưng EndpointSlice và thành phần dataplane cần thời gian đồng bộ. Kết nối đang tồn tại, DNS cache hoặc proxy connection pool có thể khiến quá trình chuyển đổi không tức thời. Xác minh bằng request thực tế sau khi mở.
+Patching the Service updates the selector in the Kubernetes API, but EndpointSlices and dataplane components need time to sync. Existing connections, DNS caches, or proxy connection pools can make cutover non-instantaneous. Verify with real requests after opening.
 
-### Bước 7 — Theo dõi sau khi mở
+### Step 7 — Monitor After Reopening
 
-Trong cửa sổ quan sát, kiểm tra:
+During the observation window, check:
 
-- Request rate và tỷ lệ 4xx/5xx theo endpoint.
-- p50/p95/p99 latency, timeout và retry.
-- Tỷ lệ giao dịch nghiệp vụ thành công.
-- CPU, memory, connection pool, DB lock và queue lag.
-- Pod restart, readiness/liveness failure và event mới.
-- Log/trace có exception hoặc dữ liệu bất thường.
+- Request rate and 4xx/5xx rates by endpoint.
+- p50/p95/p99 latency, timeouts, and retries.
+- Business transaction success rate.
+- CPU, memory, connection pools, DB locks, and queue lag.
+- Pod restarts, readiness/liveness failures, and new events.
+- Logs/traces for exceptions or anomalous data.
 
-Nếu có lỗi vượt ngưỡng, đưa Gateway về maintenance và thực hiện rollback theo runbook. Không chờ hết cửa sổ soak khi có lỗi dữ liệu, bảo mật hoặc giao dịch nghiêm trọng.
+If errors exceed thresholds, switch the Gateway back to maintenance and roll back per the runbook. Do not wait for the soak window to finish when severe data, security, or transaction errors occur.
 
-## 7. Kiểm chứng health đúng cách
+## 7. Verifying Health Properly
 
-### 7.1. Ba probe có vai trò khác nhau
+### 7.1. Three Probes Have Different Roles
 
-| Probe | Câu hỏi | Khi thất bại |
+| Probe | Question | On Failure |
 | --- | --- | --- |
-| Startup | Ứng dụng đã khởi động lần đầu xong chưa? | Container có thể bị restart nếu vượt ngưỡng thất bại |
-| Readiness | Pod đã có thể xử lý request hữu ích chưa? | Pod không được xem là endpoint sẵn sàng của Service |
-| Liveness | Tiến trình có bị kẹt và cần restart không? | Kubelet restart container |
+| Startup | Has the application finished initial startup? | Container may be restarted if failure threshold exceeded |
+| Readiness | Can the Pod handle useful requests yet? | Pod is excluded from ready Service endpoints |
+| Liveness | Is the process stuck and in need of restart? | Kubelet restarts container |
 
-Readiness nên kiểm tra cấu hình đã nạp, listener đã mở và các dependency thực sự bắt buộc cho request. Tuy nhiên, probe không nên tạo truy vấn nặng hoặc làm tăng tải DB mỗi vài giây. Liveness không nên thất bại chỉ vì một dependency bên ngoài tạm thời mất kết nối; nếu tất cả Pod restart cùng lúc, sự cố có thể nặng hơn.
+Readiness should check loaded configuration, opened listeners, and truly mandatory request dependencies. However, probes must not run heavy queries or overload the DB every few seconds. Liveness should not fail just because an external dependency briefly drops; if all Pods restart together, the outage can worsen.
 
-### 7.2. Ready không có nghĩa là mọi nghiệp vụ đúng
+### 7.2. Ready Does Not Mean All Business Logic Is Correct
 
-Một Pod có thể Ready nhưng vẫn:
+A Pod can be Ready yet still:
 
-- Trả giá hoặc thuế sai.
-- Có lỗi authorization trên một nhóm endpoint.
-- Không đọc được một loại bản ghi cũ.
-- Gửi message sai schema.
-- Gặp lỗi chỉ xuất hiện khi có tải hoặc khi cache đã warm.
-- Có latency cao trên endpoint hiếm khi được readiness gọi.
+- Return incorrect prices or taxes.
+- Have authorization bugs on a subset of endpoints.
+- Fail to read a type of legacy record.
+- Emit messages with the wrong schema.
+- Hit bugs that only appear under load or with warmed caches.
+- Have high latency on an endpoint rarely hit by readiness.
 
-Do đó cần kiểm chứng theo nhiều lớp: health, synthetic request, test nghiệp vụ, metric và log. Với Recreate, nhóm có thể kiểm tra candidate trong khi public route còn đóng; đó là lợi ích vận hành quan trọng của việc tách candidate endpoint và public route.
+Therefore, multi-layer verification is needed: health checks, synthetic requests, business tests, metrics, and logs. With Recreate, the team can test the candidate while the public route remains closed; that is a major operational benefit of separating candidate endpoints from the public route.
 
-### 7.3. Phát hiện rollout bị kẹt
+### 7.3. Detecting a Stalled Rollout
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| Pod Pending | Thiếu CPU/memory, quota, node affinity, volume | \`describe pod\`, event, quota và node capacity |
-| ImagePullBackOff | Sai tag/digest, registry auth, network | Image reference, imagePullSecret và registry |
-| CrashLoopBackOff | App crash, config sai, thiếu Secret, migration lỗi | Container logs, previous logs, config và event |
-| Readiness fail | Endpoint sai, dependency chưa sẵn sàng, app chưa nạp xong | Probe path/port, log và readiness condition |
-| Endpoint candidate rỗng | Selector không khớp hoặc Pod chưa Ready | Pod labels, Service selector, EndpointSlice |
-| ProgressDeadlineExceeded | Deployment không tiến triển trong thời hạn | Deployment condition, event, Pod status |
+| Pod Pending | Insufficient CPU/memory, quota, node affinity, volumes | `describe pod`, events, quota, and node capacity |
+| ImagePullBackOff | Wrong tag/digest, registry auth, network | Image reference, imagePullSecret, and registry |
+| CrashLoopBackOff | App crash, bad config, missing Secret, migration error | Container logs, previous logs, config, and events |
+| Readiness fail | Wrong endpoint, dependency unready, app not done loading | Probe path/port, logs, and readiness condition |
+| Empty candidate endpoints | Mismatched selector or Pod not Ready | Pod labels, Service selector, EndpointSlice |
+| ProgressDeadlineExceeded | Deployment made no progress within deadline | Deployment conditions, events, Pod status |
 
-Lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 kubectl -n demo-recreate describe deployment checkout
@@ -468,48 +468,48 @@ kubectl -n demo-recreate get events --sort-by=.lastTimestamp
 kubectl -n demo-recreate rollout status deployment/checkout --timeout=300s
 ~~~
 
-Nếu cần log của container vừa restart, có thể dùng \`kubectl logs POD_NAME --previous\` sau khi xác định Pod cụ thể. Không đưa Secret hoặc dữ liệu nhạy cảm vào log khi điều tra.
+If logs from a recently restarted container are needed, run `kubectl logs POD_NAME --previous` after identifying the specific Pod. Never print Secrets or sensitive data into logs while investigating.
 
-## 8. Rollback khi phiên bản mới không đạt
+## 8. Rollback When the New Version Fails Verification
 
-### 8.1. Khi nào phải rollback?
+### 8.1. When Must You Roll Back?
 
-- Pod v2 không khởi động hoặc không thể đạt readiness trong giới hạn thời gian.
-- Smoke test thất bại ở chức năng cốt lõi.
-- Dependency hoặc database bị ảnh hưởng nghiêm trọng.
-- Chỉ số nghiệp vụ sai, dữ liệu mất/trùng hoặc authorization bị lỗi.
-- Phiên bản mới không thể phục vụ trong RTO đã thống nhất.
-- Không đủ bằng chứng để mở truy cập nhưng không thể khắc phục trong cửa sổ bảo trì.
+- v2 Pods fail to start or cannot achieve readiness within the time limit.
+- Smoke tests fail on core functionality.
+- Dependencies or databases are severely impacted.
+- Business metrics are wrong, data is lost/duplicated, or authorization fails.
+- The new version cannot serve within the agreed RTO.
+- Insufficient evidence exists to reopen access and issues cannot be fixed within the maintenance window.
 
-Giữ maintenance cho đến khi bản phục hồi đã được kiểm tra. Không mở lại truy cập chỉ vì Pod v1 đã Running; phải xác minh endpoint và nghiệp vụ.
+Keep maintenance enabled until the recovered version has been verified. Do not reopen access solely because v1 Pods are Running; endpoints and business logic must be verified.
 
-### 8.2. Quy trình rollback
+### 8.2. Rollback Workflow
 
-1. Giữ public route ở maintenance.
-2. Lưu log, event, metric, image digest, revision và thời điểm lỗi.
-3. Kiểm tra migration/data change v2 đã thực hiện đến đâu.
-4. Xác nhận v1 còn tương thích với schema, message, cache và dữ liệu mới.
-5. Nếu an toàn, rollback Deployment về revision trước.
-6. Chờ Pod v1 Ready/Available; kiểm tra candidate endpoint v1.
-7. Chạy smoke test và đối soát nghiệp vụ.
-8. Chuyển public Service về release v1, sau đó bỏ maintenance.
-9. Theo dõi và ghi nhận kết quả phục hồi.
+1. Keep the public route in maintenance.
+2. Save logs, events, metrics, image digest, revision, and failure timestamp.
+3. Check how far v2 migrations/data changes progressed.
+4. Confirm v1 remains compatible with schemas, messages, caches, and new data.
+5. If safe, roll back the Deployment to the previous revision.
+6. Wait for v1 Pods to be Ready/Available; verify v1 candidate endpoints.
+7. Run smoke tests and business reconciliation.
+8. Switch the public Service back to release v1, then disable maintenance.
+9. Monitor and record recovery outcomes.
 
-Ví dụ lệnh:
+Example commands:
 
 ~~~bash
-# Xem lịch sử để xác định revision trước
+# View history to identify the previous revision
 kubectl -n demo-recreate rollout history deployment/checkout
 
-# Chỉ thực hiện sau khi xác nhận rollback tương thích dữ liệu
+# Run only after confirming data-compatible rollback
 kubectl -n demo-recreate rollout undo deployment/checkout
 
-# Theo dõi đến khi bản cũ phục hồi
+# Watch until the old version recovers
 kubectl -n demo-recreate rollout status deployment/checkout --timeout=300s
 kubectl -n demo-recreate get pods -l app=checkout
 ~~~
 
-Sau khi rollback, Pod template và nhãn release quay về revision trước (ví dụ v1). Nếu candidate Service đang chọn release v2, cần đổi selector candidate về v1 để kiểm tra bản phục hồi:
+After rolling back, the Pod template and release label revert to the previous revision (e.g., v1). If the candidate Service is selecting release v2, patch the candidate selector back to v1 to verify the recovered version:
 
 ~~~bash
 kubectl -n demo-recreate patch service checkout-candidate --type=merge \
@@ -519,212 +519,212 @@ kubectl -n demo-recreate get endpointslices \
   -l kubernetes.io/service-name=checkout-candidate
 ~~~
 
-Sau khi kiểm chứng v1, đổi public Service về v1:
+After verifying v1, switch the public Service back to v1:
 
 ~~~bash
 kubectl -n demo-recreate patch service checkout-public --type=merge \
   -p '{"spec":{"selector":{"app":"checkout","release":"v1"}}}'
 ~~~
 
-Chỉ sau khi endpoint public v1 khỏe và smoke test đạt mới chuyển Gateway/Ingress ra khỏi maintenance.
+Only after public v1 endpoints are healthy and smoke tests pass should Gateway/Ingress exit maintenance.
 
-### 8.3. Khi nào không nên rollback ứng dụng?
+### 8.3. When Should You Not Roll Back the Application?
 
-Nếu v2 đã thực hiện migration phá hủy hoặc ghi dữ liệu mà v1 không thể đọc, rollback image có thể khiến hệ thống lỗi nặng hơn. Khi đó cần chọn một trong các hướng đã được chuẩn bị:
+If v2 executed a destructive migration or wrote data that v1 cannot read, rolling back the image can worsen failures. Choose one of the prepared alternatives instead:
 
-- **Forward fix:** sửa v2 để tương thích và khôi phục chức năng.
-- **Data repair/compensation:** sửa dữ liệu hoặc bù trừ giao dịch theo quy trình được duyệt.
-- **Restore:** khôi phục backup/PITR theo RPO/RTO, hiểu rõ dữ liệu phát sinh sau thời điểm backup.
-- **Migration ngược:** chỉ thực hiện khi đã thiết kế, kiểm thử và chứng minh tính an toàn; không tự viết một lệnh reverse migration trong lúc sự cố.
+- **Forward fix:** patch v2 to restore compatibility and functionality.
+- **Data repair/compensation:** repair data or compensate transactions per approved procedure.
+- **Restore:** restore a backup/PITR per RPO/RTO, understanding data generated after the backup timestamp.
+- **Reverse migration:** execute only if pre-designed, tested, and proven safe; never ad-lib a reverse migration command mid-incident.
 
-Rollback Kubernetes chỉ thay Pod template/ReplicaSet. Nó không tự đảo ngược database, message đã phát, email, giao dịch thanh toán hoặc side effect ở dịch vụ ngoài.
+Kubernetes rollback only changes Pod templates/ReplicaSets. It does not automatically revert databases, emitted messages, emails, payment transactions, or external service side effects.
 
-## 9. Quản lý dữ liệu và tác vụ nền trong Recreate
+## 9. Managing Data and Background Tasks in Recreate
 
 ### 9.1. Expand – Migrate – Contract
 
-Giả sử v2 đổi tên cột \`customer_name\` thành \`display_name\`:
+Suppose v2 renames column `customer_name` to `display_name`:
 
-1. **Expand:** thêm \`display_name\` nhưng vẫn giữ \`customer_name\`; bảo đảm v1 tiếp tục hoạt động.
-2. **Migrate:** v2 đọc dữ liệu theo quy tắc tương thích; backfill dữ liệu cũ sang cột mới, có checkpoint và khả năng chạy lại an toàn.
-3. **Observe:** đối chiếu số bản ghi, giá trị null, lỗi chuyển đổi và kết quả nghiệp vụ.
-4. **Contract:** chỉ gỡ \`customer_name\` ở một release sau khi hết thời hạn rollback về v1.
+1. **Expand:** add `display_name` while keeping `customer_name`; ensure v1 continues working.
+2. **Migrate:** v2 reads data using compatibility rules; backfill old rows to the new column with checkpoints and safe idempotent reruns.
+3. **Observe:** reconcile row counts, null counts, conversion errors, and business results.
+4. **Contract:** drop `customer_name` only in a later release after the rollback window to v1 expires.
 
-Với Recreate, v1 và v2 không cùng phục vụ trong Deployment trong giai đoạn thay thế, nhưng việc tương thích vẫn cần thiết cho rollback và cho các service khác đang dùng DB.
+With Recreate, v1 and v2 do not serve concurrently inside the Deployment during replacement, yet compatibility remains essential for rollback and for other services sharing the DB.
 
-### 9.2. Queue, scheduler và worker
+### 9.2. Queues, Schedulers, and Workers
 
-Trước khi dừng:
+Before stopping:
 
-- Pause producer hoặc lịch tạo công việc mới nếu runbook yêu cầu.
-- Chờ worker hoàn thành message đang xử lý hoặc để visibility timeout/lease hết theo thiết kế.
-- Dùng idempotency key để tránh xử lý trùng khi retry.
-- Kiểm tra dead-letter queue và số message đang pending.
-- Đảm bảo v2 có thể đọc message chưa xử lý do v1 tạo ra.
-- Sau khi mở lại, theo dõi queue lag và tỷ lệ retry.
+- Pause producers or job creation schedules if required by the runbook.
+- Wait for workers to finish in-flight messages or let visibility timeouts/leases expire per design.
+- Use idempotency keys to prevent duplicate processing on retries.
+- Check dead-letter queues and pending message counts.
+- Ensure v2 can read unprocessed messages created by v1.
+- After reopening, monitor queue lag and retry rates.
 
-Không scale worker v2 lên và để worker v1 tiếp tục xử lý cùng queue nếu hệ thống không có cơ chế phối hợp. Recreate có thể giảm rủi ro chạy hai phiên bản worker cùng lúc, nhưng không tự bảo đảm message đã được xử lý đúng một lần.
+Do not scale up v2 workers while leaving v1 workers processing the same queue without coordination. Recreate reduces the risk of two worker versions running concurrently, but does not guarantee exactly-once message processing by itself.
 
-## 10. So sánh Recreate với các chiến lược khác
+## 10. Comparing Recreate with Other Strategies
 
-| Tiêu chí | Recreate | Rolling Update | Blue-Green | Canary |
+| Criterion | Recreate | Rolling Update | Blue-Green | Canary |
 | --- | --- | --- | --- | --- |
-| Cách thay thế | Dừng cũ rồi tạo mới | Thay Pod theo đợt | Hai môi trường cùng tồn tại, đổi route | Mở traffic dần cho bản mới |
-| Downtime | Có thể đáng kể trong lúc dừng/khởi động | Có thể gần 0 nếu đủ replica và readiness | Có thể gần 0 nếu route và backend sẵn sàng | Có thể gần 0 nếu route ổn định |
-| Tài nguyên chồng lấp | Thấp trong Deployment | Vừa, theo surge | Cao, thường gần hai môi trường | Vừa đến cao tùy Canary |
-| Phạm vi ảnh hưởng | Có thể toàn bộ người dùng khi mở lại | Tăng dần theo Pod đã thay | Có thể rộng khi chuyển route | Ban đầu giới hạn theo cohort/tỷ lệ |
-| Kiểm tra trước traffic | Cần maintenance/candidate path riêng | Có thể kiểm tra Pod mới qua readiness và test | Có thể test Green riêng | Test bằng traffic nhỏ và metric |
-| Rollback | Có thể cần dừng v2 rồi dựng lại v1 | Thay Pod về revision trước | Đổi route về môi trường cũ | Đưa trọng số Canary về 0 |
-| Phù hợp | Downtime chấp nhận được, không cần hai bản cùng chạy | Ứng dụng tương thích giữa các phiên bản | Cần chuyển nhanh và có đủ capacity | Có telemetry và routing theo cohort |
+| Replacement method | Stop old then create new | Replace Pods in batches | Two environments coexist, switch route | Gradually shift traffic to new version |
+| Downtime | Can be significant during stop/startup | Can be near-zero with enough replicas and readiness | Can be near-zero if routes and backends ready | Can be near-zero if routes stable |
+| Overlapping resources | Low within Deployment | Moderate, by surge | High, often nearly two environments | Moderate to high depending on Canary |
+| Blast radius | Can affect all users upon reopening | Grows gradually with replaced Pods | Can be wide on route cutover | Initially limited by cohort/percentage |
+| Pre-traffic verification | Needs separate maintenance/candidate path | Can test new Pods via readiness and tests | Can test Green separately | Tested via small traffic slice and metrics |
+| Rollback | May need to stop v2 then bring v1 back up | Roll Pods back to previous revision | Switch route back to old environment | Set Canary weight to 0 |
+| Best fit | Downtime acceptable, no concurrent runs needed | Versions compatible with each other | Need fast cutover and sufficient capacity | Have telemetry and cohort-based routing |
 
-Recreate là lựa chọn hợp lý khi đơn giản hóa vận hành và chấp nhận cửa sổ gián đoạn. Nếu yêu cầu bắt buộc không gián đoạn, cần xem xét Rolling Update, Blue-Green hoặc Canary và đánh giá năng lực, tính tương thích, khả năng routing tương ứng.
+Recreate is reasonable when simplifying operations and accepting an outage window. If zero interruption is mandatory, evaluate Rolling Update, Blue-Green, or Canary and assess capacity, compatibility, and routing capabilities accordingly.
 
-## 11. Bài thực hành: kiểm chứng v2 trước khi mở public route
+## 11. Practice Lab: Verifying v2 Before Opening the Public Route
 
-### Mục tiêu
+### Objectives
 
-- Cấu hình Deployment với Recreate.
-- Duy trì maintenance trong lúc thay Pod.
-- Xác nhận candidate endpoint chỉ trỏ tới v2 Ready.
-- Chạy smoke test trước khi mở public route.
-- Mô phỏng readiness thất bại và thực hiện rollback an toàn.
+- Configure a Deployment with Recreate.
+- Maintain maintenance mode during Pod replacement.
+- Confirm candidate endpoints point only to Ready v2 Pods.
+- Run smoke tests before opening the public route.
+- Simulate readiness failure and perform a safe rollback.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Có Kubernetes cluster thử nghiệm và \`kubectl\`.
-- Có image v1/v2 của ứng dụng demo với các endpoint health/version.
-- Có namespace \`demo-recreate\`.
-- Có Gateway/Ingress hoặc cơ chế maintenance mô phỏng.
-- Có Deployment, \`checkout-public\` và \`checkout-candidate\` theo mẫu trong bài.
-- Không chạy bài thực hành này trên production nếu chưa có quy trình release được duyệt.
+- A test Kubernetes cluster and `kubectl`.
+- v1/v2 images of a demo app with health/version endpoints.
+- Namespace `demo-recreate`.
+- Gateway/Ingress or simulated maintenance mechanism.
+- Deployment, `checkout-public`, and `checkout-candidate` following the lesson's templates.
+- Do not run this lab in production without an approved release process.
 
-### Thực hành A — Phát hành thành công
+### Lab A — Successful Release
 
-1. Triển khai v1 và xác nhận 3 Pod Ready, public Service có endpoint v1.
-2. Gửi request baseline và ghi lại version, error rate, latency.
-3. Bật maintenance tại Gateway/Ingress; xác nhận client nhận trang bảo trì.
-4. Drain request và tác vụ nền theo runbook.
-5. Apply Deployment v2 có \`strategy.type: Recreate\`.
-6. Theo dõi Pod cũ dừng và Pod mới khởi động; xác nhận không có v1 và v2 cùng tồn tại trong Deployment trong giai đoạn chuyển.
-7. Xác nhận candidate Service có endpoint v2 Ready.
-8. Port-forward candidate, kiểm tra health, version, dependency và các luồng nghiệp vụ thử.
-9. Patch public Service selector sang v2; xác nhận EndpointSlice cập nhật.
-10. Chuyển Gateway/Ingress ra khỏi maintenance, gửi request thật và theo dõi metric.
+1. Deploy v1 and confirm 3 Pods Ready and public Service has v1 endpoints.
+2. Send baseline requests and record version, error rate, and latency.
+3. Enable maintenance at Gateway/Ingress; confirm clients receive the maintenance page.
+4. Drain requests and background tasks per runbook.
+5. Apply the v2 Deployment with `strategy.type: Recreate`.
+6. Watch old Pods stop and new Pods start; confirm v1 and v2 do not coexist in the Deployment during transition.
+7. Confirm the candidate Service has Ready v2 endpoints.
+8. Port-forward candidate, verify health, version, dependencies, and test business flows.
+9. Patch the public Service selector to v2; confirm EndpointSlice updates.
+10. Take Gateway/Ingress out of maintenance, send live requests, and monitor metrics.
 
-**Kết quả cần ghi:** thời điểm bật maintenance, lúc Pod v1 kết thúc, lúc Pod v2 Ready, thời gian smoke test, lúc mở route, tổng downtime và kết quả request sau mở.
+**Results to record:** maintenance start time, when v1 Pods terminated, when v2 Pods became Ready, smoke test duration, route open time, total downtime, and post-open request results.
 
-### Thực hành B — Readiness thất bại
+### Lab B — Readiness Failure
 
-1. Dùng image thử nghiệm có readiness endpoint trả lỗi hoặc cấu hình probe sai trong môi trường lab.
-2. Bật maintenance và bắt đầu Recreate.
-3. Quan sát Pod mới không Ready, candidate Service không có endpoint sẵn sàng.
-4. Xác nhận public route vẫn ở maintenance.
-5. Đọc event, log và Deployment condition để tìm nguyên nhân.
-6. Nếu không thể khắc phục trong giới hạn, xác nhận v1 tương thích dữ liệu và rollback.
-7. Chờ v1 Ready, đổi candidate selector về v1, chạy smoke test rồi mới mở public route.
+1. Use a test image whose readiness endpoint returns errors or misconfigure the probe in the lab environment.
+2. Enable maintenance and start Recreate.
+3. Observe new Pods failing Ready and candidate Service having no ready endpoints.
+4. Confirm the public route remains in maintenance.
+5. Inspect events, logs, and Deployment conditions to identify the root cause.
+6. If unfixable within limits, verify v1 data compatibility and roll back.
+7. Wait for v1 Ready, switch candidate selector back to v1, run smoke tests, and only then open the public route.
 
-**Kết quả cần ghi:** nguyên nhân readiness fail, thời gian phát hiện, thời gian rollback, trạng thái dữ liệu và thời điểm dịch vụ hoạt động lại.
+**Results to record:** readiness failure root cause, time to detection, rollback duration, data state, and when service resumed.
 
-### Thực hành C — Kiểm tra tương thích dữ liệu
+### Lab C — Data Compatibility Check
 
-1. Chuẩn bị migration mở rộng schema nhưng vẫn giữ field cũ.
-2. Triển khai v2 và ghi một bản ghi thử bằng định dạng mới.
-3. Xác minh v1 có thể đọc bản ghi đó trong môi trường thử nghiệm.
-4. Thực hiện rollback về v1 và kiểm tra lại bản ghi.
-5. Ghi nhận các field/message/cache cần giữ tương thích trong toàn bộ thời hạn rollback.
+1. Prepare a schema-expansion migration that retains old fields.
+2. Deploy v2 and write a test record using the new format.
+3. Verify v1 can read that record in the test environment.
+4. Roll back to v1 and re-verify the record.
+5. Document fields/messages/caches that must remain compatible throughout the rollback retention period.
 
-Không thực hiện migration phá hủy trên dữ liệu thật trong bài lab. Mục tiêu là chứng minh khả năng rollback trước khi có release production.
+Do not run destructive migrations on real data in this lab. The goal is to prove rollback capability before a production release.
 
-### Mẫu nhật ký thực hành
+### Lab Log Template
 
-| Mốc | Trạng thái | Số Pod Ready | Public route | Candidate | Bằng chứng |
+| Milestone | State | Ready Pods | Public Route | Candidate | Evidence |
 | --- | --- | ---: | --- | --- | --- |
-| Baseline | v1 ổn định | 3 | v1 | — | Health, version, metric |
-| Maintenance | Đóng truy cập | 3 hoặc đang drain | Maintenance | — | Client nhận thông báo |
-| Recreate | Thay Pod | 0 → 3 | Maintenance | v2 khởi động | Pod/event |
-| Validation | Kiểm chứng | 3 | Maintenance | v2 | Smoke test, dependency |
-| Open | Phục vụ lại | 3 | v2 | v2 | Request thật, SLI |
-| Soak | Theo dõi | 3 | v2 | v2 | Error, latency, nghiệp vụ |
+| Baseline | v1 stable | 3 | v1 | — | Health, version, metrics |
+| Maintenance | Access closed | 3 or draining | Maintenance | — | Client receives notice |
+| Recreate | Replacing Pods | 0 → 3 | Maintenance | v2 starting | Pods/events |
+| Validation | Verifying | 3 | Maintenance | v2 | Smoke tests, dependencies |
+| Open | Resumed serving | 3 | v2 | v2 | Live requests, SLI |
+| Soak | Monitoring | 3 | v2 | v2 | Errors, latency, business |
 
-Nếu xảy ra rollback, ghi thêm các mốc v2 lỗi, bắt đầu undo, v1 Ready, candidate test pass và public route mở lại.
+If rollback occurs, also record milestones for v2 failure, undo start, v1 Ready, candidate test pass, and public route reopen.
 
-## 12. Runbook rút gọn cho lần triển khai thật
+## 12. Abbreviated Runbook for Production Deployment
 
-**Trước cửa sổ bảo trì**
+**Before maintenance window**
 
-- Xác nhận release ID, artifact digest, cấu hình và người quyết định.
-- Kiểm tra cluster, capacity, dependency, backup và tương thích dữ liệu.
-- Kiểm tra health probe, candidate Service, maintenance route và rollback.
-- Xác nhận RTO/RPO, cửa sổ downtime và thông báo người dùng.
+- Confirm release ID, artifact digest, configuration, and decision-maker.
+- Check cluster, capacity, dependencies, backups, and data compatibility.
+- Verify health probes, candidate Service, maintenance route, and rollback.
+- Confirm RTO/RPO, downtime window, and user notifications.
 
-**Bắt đầu**
+**Start**
 
-- Bật maintenance, xác minh từ client.
-- Drain request, queue và job theo kế hoạch.
-- Lưu trạng thái cũ và bắt đầu Recreate.
-- Theo dõi Pod, event, image pull, probe và EndpointSlice.
+- Enable maintenance, verify from client side.
+- Drain requests, queues, and jobs per plan.
+- Record old state and begin Recreate.
+- Monitor Pods, events, image pull, probes, and EndpointSlices.
 
-**Kiểm chứng**
+**Verify**
 
-- Chờ toàn bộ replica mới Ready/Available.
-- Kiểm tra candidate endpoint và version.
-- Chạy smoke test, synthetic test, dependency test và kiểm tra dữ liệu.
-- Đối chiếu metric kỹ thuật và nghiệp vụ.
-- Ghi quyết định GO/NO-GO cùng người phê duyệt.
+- Wait for all new replicas Ready/Available.
+- Check candidate endpoints and version.
+- Run smoke tests, synthetic tests, dependency tests, and data checks.
+- Cross-check technical and business metrics.
+- Record GO/NO-GO decision with approver.
 
-**Mở lại**
+**Reopen**
 
-- Đổi public selector/target sang phiên bản mới.
-- Xác minh endpoint và request thực tế.
-- Bỏ maintenance.
-- Theo dõi trong cửa sổ soak đã định.
+- Switch public selector/target to new version.
+- Verify endpoints and live requests.
+- Disable maintenance.
+- Monitor during defined soak window.
 
-**Nếu thất bại**
+**If failed**
 
-- Giữ maintenance.
-- Lưu bằng chứng.
-- Kiểm tra khả năng tương thích dữ liệu.
-- Rollback v1 hoặc forward fix theo runbook.
-- Chạy smoke test bản phục hồi trước khi mở lại.
+- Keep maintenance active.
+- Save evidence.
+- Check data compatibility.
+- Roll back to v1 or forward fix per runbook.
+- Run smoke tests on recovered version before reopening.
 
-**Sau phát hành**
+**Post-release**
 
-- Ghi thời gian downtime thực tế và so với RTO.
-- Xác nhận nghiệp vụ và đối soát dữ liệu.
-- Bàn giao dashboard, alert và runbook.
-- Giữ artifact/revision cũ trong thời hạn rollback.
-- Chỉ dọn tài nguyên và hoàn tất release sau khi owner xác nhận.
+- Record actual downtime and compare against RTO.
+- Confirm business operations and reconcile data.
+- Hand over dashboards, alerts, and runbook.
+- Retain old artifacts/revisions for the rollback retention period.
+- Clean up resources and close release only after owner confirmation.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Bắt đầu Recreate trước khi bật maintenance | Người dùng gặp lỗi khi Pod cũ dừng | Đóng public route và xác minh trước |
-| Coi Pod Running là đã khỏe | App có thể chưa sẵn sàng nhận request | Dùng startup/readiness và kiểm tra nghiệp vụ |
-| Mở public route ngay khi Pod Ready | Lỗi nghiệp vụ hoặc cấu hình có thể chưa được phát hiện | Dùng candidate endpoint và smoke test |
-| Không kiểm tra capacity | Pod mới Pending, downtime kéo dài | Kiểm tra node, quota, requests và image pull |
-| Quên selector Service sau khi đổi label release | Public Service không có endpoint | Kiểm tra selector và EndpointSlice trước khi mở |
-| Dùng liveness để kiểm tra mọi dependency | Pod restart hàng loạt khi DB/network chập chờn | Tách readiness, liveness và dependency monitoring |
-| Chỉ rollback image sau migration phá hủy | Phiên bản cũ không đọc được dữ liệu | Expand–Migrate–Contract và kiểm tra tương thích |
-| Không drain queue/job | Tác vụ bị bỏ dở hoặc xử lý trùng | Graceful shutdown, idempotency và đối soát |
-| Mở route rồi xóa maintenance ngay mà không quan sát | Lỗi production không được phát hiện kịp thời | Smoke test qua public path và cửa sổ soak |
-| Xóa revision cũ quá sớm | Mất khả năng rollback ứng dụng | Giữ revision/artifact theo chính sách |
+| Starting Recreate before enabling maintenance | Users hit errors when old Pods stop | Close public route and verify first |
+| Treating Pod Running as healthy | App may not be ready for requests yet | Use startup/readiness and business checks |
+| Opening public route as soon as Pod is Ready | Business or config bugs may go undetected | Use candidate endpoints and smoke tests |
+| Not checking capacity | New Pods stay Pending, downtime extends | Check nodes, quotas, requests, and image pull |
+| Forgetting Service selector after changing release label | Public Service has no endpoints | Verify selector and EndpointSlice before opening |
+| Using liveness to check all dependencies | Mass Pod restarts when DB/network flakes | Separate readiness, liveness, and dependency monitoring |
+| Rolling back image only after a destructive migration | Old version cannot read data | Expand–Migrate–Contract and compatibility checks |
+| Not draining queues/jobs | Tasks aborted or processed twice | Graceful shutdown, idempotency, and reconciliation |
+| Opening route and clearing maintenance without watching | Production bugs aren't caught early | Smoke test via public path and soak window |
+| Deleting old revisions too early | Losing ability to roll back app | Retain revisions/artifacts per policy |
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-1. Kubernetes Deployment dùng \`strategy.type: Recreate\`. Controller thay Pod cũ và mới theo thứ tự nào?
-2. Vì sao cần bật maintenance trước khi bắt đầu Recreate?
-3. Pod v2 đã Ready nhưng smoke test thanh toán thất bại. Public route nên ở trạng thái nào?
-4. Candidate Service có selector \`release: v2\` nhưng EndpointSlice rỗng. Cần kiểm tra những gì?
-5. Vì sao \`progressDeadlineSeconds\` không thể thay thế quy trình rollback?
-6. Khi nào rollback image có thể gây lỗi dữ liệu nghiêm trọng?
-7. Vì sao cần drain queue và request đang xử lý trước khi dừng Pod?
-8. Sau khi patch public Service sang v2, vì sao vẫn cần kiểm tra request thực tế?
-9. Nếu v2 không Ready và RTO sắp hết, nhóm cần những điều kiện nào trước khi rollback v1?
-10. Khi nào được phép bỏ maintenance và đánh dấu release hoàn tất?
+1. A Kubernetes Deployment uses `strategy.type: Recreate`. In what order does the controller replace old and new Pods?
+2. Why is it necessary to enable maintenance before starting Recreate?
+3. v2 Pods are Ready, but the payment smoke test fails. What state should the public route remain in?
+4. The candidate Service has selector `release: v2` but EndpointSlice is empty. What should you check?
+5. Why can't `progressDeadlineSeconds` replace a rollback procedure?
+6. When can rolling back an image cause severe data errors?
+7. Why must queues and in-flight requests be drained before stopping Pods?
+8. After patching the public Service to v2, why must live requests still be verified?
+9. If v2 fails to become Ready and RTO is nearly exhausted, what conditions does the team need before rolling back to v1?
+10. When is it permissible to turn off maintenance and mark the release complete?
 
-**Gợi ý đối chiếu:** (1) dừng Pod thuộc ReplicaSet cũ trước rồi mới tạo Pod mới; (2) tránh người dùng gửi request vào khoảng không có backend khỏe; (3) giữ maintenance, điều tra hoặc rollback; (4) nhãn Pod, selector, readiness, port và targetPort; (5) Kubernetes báo rollout không tiến triển nhưng không tự rollback Deployment; (6) khi schema/message/state mới không tương thích v1; (7) tránh mất hoặc xử lý trùng tác vụ; (8) EndpointSlice và dataplane cần thời gian đồng bộ, kết nối cũ có thể tồn tại; (9) xác nhận dữ liệu tương thích, revision/artifact cũ và khả năng phục hồi; (10) toàn bộ Pod mới khỏe, candidate test và nghiệp vụ đạt, public route trỏ đúng, metric ổn định theo cửa sổ soak.
+**Reference answers:** (1) stops Pods belonging to the old ReplicaSet first, then creates new Pods; (2) prevents users from sending requests during a period with no healthy backends; (3) keep maintenance active, investigate or roll back; (4) Pod labels, selector, readiness, port, and targetPort; (5) Kubernetes reports stalled rollout progress but does not auto-rollback the Deployment; (6) when new schemas/messages/state are incompatible with v1; (7) avoids losing or duplicating tasks; (8) EndpointSlices and the dataplane need time to sync, and old connections may persist; (9) confirm data compatibility, old revision/artifact availability, and recoverability; (10) all new Pods healthy, candidate tests and business checks pass, public route points properly, and metrics stabilize over the soak window.
 
 ---
 
-**Nguyên tắc vận hành:** Recreate chỉ nên bắt đầu sau khi đã chuẩn bị cửa sổ downtime, maintenance gate, artifact phục hồi và điều kiện dữ liệu. Giữ public traffic đóng trong lúc thay Pod và kiểm chứng candidate; chỉ mở lại khi có bằng chứng rằng phiên bản mới khỏe, đúng chức năng và có thể vận hành an toàn.
+**Operational principle:** Recreate should begin only after preparing the downtime window, maintenance gate, recovery artifacts, and data conditions. Keep public traffic closed while replacing Pods and verifying the candidate; reopen only when evidence confirms the new version is healthy, functionally correct, and safe to operate.

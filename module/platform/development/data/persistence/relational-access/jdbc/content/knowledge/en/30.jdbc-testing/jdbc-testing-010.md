@@ -1,50 +1,50 @@
-# Kiểm thử rò rỉ tài nguyên khi thao tác thất bại
+# Testing Resource Leaks When Operations Fail
 
-Một thao tác **JDBC** không chỉ thất bại khi câu SQL sai. Lỗi có thể xảy ra ngay lúc `DataSource.getConnection()`, khi tạo `PreparedStatement`, bind tham số, gọi `executeQuery()`, đọc `ResultSet.next()`, chuyển dữ liệu thành đối tượng Java, `commit()`, `rollback()` hoặc chính lúc `close()`. Nếu code chỉ đóng kết nối trong nhánh thành công, một lượng nhỏ request lỗi cũng có thể làm **cạn connection pool**, giữ cursor/statement lâu hơn cần thiết và khiến các request không liên quan bị timeout.
+A **JDBC** operation does not fail only when SQL syntax is wrong. Failures can happen right at `DataSource.getConnection()`, while creating a `PreparedStatement`, binding parameters, calling `executeQuery()`, reading `ResultSet.next()`, mapping rows into Java objects, `commit()`, `rollback()`, or inside `close()` itself. If code closes connections only along the happy path, even a small burst of failing requests can **exhaust the connection pool**, keep cursors/statements open too long, and cause unrelated requests to time out.
 
-Bài học thuộc chương **Kiểm thử JDBC** của module **JDBC**. Mục tiêu là kiểm chứng một cách có hệ thống rằng `Connection`, `PreparedStatement` và `ResultSet` được giải phóng **ở mọi đường đi**, kể cả khi lỗi lồng lỗi. Chúng ta sẽ viết DAO có ownership rõ ràng, xây dựng ma trận chèn lỗi (fault injection), dùng **JUnit 5 + Mockito** để kiểm tra thứ tự đóng, kiểm thử transaction và ngoại lệ bị suppressed, rồi thử trên **JDBC driver + connection pool + database thật** để phát hiện những rò rỉ mà mock không thể chứng minh.
+This lesson belongs to the **JDBC Testing** chapter of the **JDBC** module. Its goal is to systematically verify that `Connection`, `PreparedStatement`, and `ResultSet` are released **along every path**, including nested failures. We will write a DAO with clear resource ownership, build a fault-injection matrix, use **JUnit 5 + Mockito** to verify close ordering, test transactions and suppressed exceptions, and run against a **real JDBC driver + connection pool + database** to catch leaks that mocks cannot prove.
 
-Điểm cần nhớ: một unit test xác nhận `Connection.close()` được gọi **không đủ** để chứng minh physical connection được pool trả/loại đúng hoặc DB đã giải phóng cursor. Test tốt cần kết hợp **lời gọi cleanup, trạng thái tài nguyên, thời gian giải phóng và dữ liệu cuối trong DB**.
+Keep in mind: a unit test verifying `Connection.close()` was called **does not prove** the pool reclaimed/evicted the physical connection or that the DB freed server cursors. Thorough tests combine **cleanup calls, resource state, release timing, and final DB data**.
 
-## 1. Rò rỉ tài nguyên JDBC là gì?
+## 1. What Is a JDBC Resource Leak?
 
-Một tài nguyên bị rò rỉ khi ứng dụng **không kết thúc vòng đời sử dụng đúng lúc**, khiến tài nguyên tiếp tục bị giữ dù không còn nhiệm vụ hợp lệ. Với JDBC, có nhiều tầng:
+A resource leaks when the application **fails to end its usage lifecycle on time**, leaving it held even when no valid work remains. JDBC has multiple layers:
 
-| Tài nguyên | Ai tạo ra? | Cách kết thúc bình thường | Nếu quên hoặc thất bại |
+| Resource | Who Creates It? | Normal End of Lifecycle | If Forgotten or Failing |
 | --- | --- | --- | --- |
-| `Connection` | `DataSource.getConnection()` / `DriverManager` | `Connection.close()` | Pool giữ connection ở trạng thái mượn; socket/session có thể tồn tại |
-| `PreparedStatement` / `Statement` | `Connection.prepareStatement()` / `createStatement()` | `Statement.close()` | Cursor/server-side statement, bộ nhớ hoặc handle không được dọn đúng lúc |
-| `ResultSet` | `executeQuery()` / `getGeneratedKeys()` | `ResultSet.close()` | Cursor, bộ nhớ đệm và tài nguyên driver còn giữ |
-| `InputStream` / `Reader` từ BLOB/CLOB | `ResultSet.getBinaryStream()` / `getCharacterStream()` | Đóng stream đúng scope trước khi đóng `ResultSet` | Đọc dữ liệu lớn có thể kẹt hoặc giữ buffer/stream |
-| Transaction đang mở | `setAutoCommit(false)` rồi thực thi SQL | `commit()` hoặc `rollback()` theo kết quả | Giữ lock/snapshot, trạng thái mơ hồ khi trả về pool |
-| Pool/`DataSource` được quản lý | Lifecycle ứng dụng/container | API đóng của **pool provider** khi ứng dụng dừng | Thread/socket của pool có thể sống quá vòng đời ứng dụng |
+| `Connection` | `DataSource.getConnection()` / `DriverManager` | `Connection.close()` | Pool keeps connection marked borrowed; socket/session may linger |
+| `PreparedStatement` / `Statement` | `Connection.prepareStatement()` / `createStatement()` | `Statement.close()` | Server-side cursor/statement, memory, or handles stay uncollected |
+| `ResultSet` | `executeQuery()` / `getGeneratedKeys()` | `ResultSet.close()` | Cursors, buffers, and driver resources remain held |
+| `InputStream` / `Reader` from BLOB/CLOB | `ResultSet.getBinaryStream()` / `getCharacterStream()` | Close stream in proper scope before closing `ResultSet` | Large reads can stall or keep buffers/streams open |
+| Open transaction | `setAutoCommit(false)` followed by SQL | `commit()` or `rollback()` per outcome | Holds locks/snapshots; ambiguous state when returned to pool |
+| Managed pool / `DataSource` | Application/container lifecycle | **Pool provider** shutdown API when app stops | Pool threads/sockets can outlive application lifecycle |
 
-Với pooled `Connection`, `close()` thường trả **logical connection** về pool, không nhất thiết đóng physical socket. Vì vậy, không nên kiểm tra “số socket bằng 0” sau **mỗi request**; điều cần kiểm tra là **không còn connection bị mượn trái phép**. Khi ứng dụng shutdown, lifecycle owner mới đóng cả pool theo API của implementation.
+With a pooled `Connection`, `close()` normally returns the **logical connection** to the pool rather than closing the physical socket. Therefore, do not assert "socket count equals 0" after **each request**; verify **no connections remain improperly borrowed**. Only the lifecycle owner shuts down the whole pool at application shutdown using the implementation's API.
 
-Các vấn đề liên quan nhưng không đồng nhất:
+Related issues that are distinct from leaks:
 
-- **Resource leak:** đường xử lý không đóng hoặc không trả tài nguyên đúng hạn.
-- **Long-running legitimate work:** connection vẫn đang làm việc hợp lệ; không phải leak chỉ vì vượt một ngưỡng ngắn.
-- **Connection bị hỏng:** code có thể đã gọi `close()` nhưng pool/driver không khôi phục đúng; cần kiểm tra khả năng loại physical connection.
-- **Transaction leak:** connection được trả mà transaction chưa được kết thúc rõ ràng; `close()` không phải bằng chứng chắc chắn `rollback()` đã thành công.
-- **DB-side resource retention:** dù client gọi close, driver/network có thể trì hoãn cleanup cursor ở server; phải quan sát cả DB khi cần.
+- **Resource leak:** an execution path skips closing or fails to return a resource on time.
+- **Long-running legitimate work:** a connection is still performing valid work; exceeding a short threshold does not automatically mean a leak.
+- **Broken connection:** code called `close()`, yet the pool/driver failed to recover cleanly; verify physical connection eviction.
+- **Transaction leak:** a connection returns without explicitly ending its transaction; `close()` is no guarantee `rollback()` succeeded.
+- **DB-side resource retention:** even after client `close()`, drivers/networks can delay server cursor cleanup; observe the DB directly when needed.
 
-## 2. Quy tắc sở hữu tài nguyên và thứ tự đóng
+## 2. Resource Ownership Rules and Close Order
 
-Một truy vấn thông thường có chuỗi sở hữu:
+A typical query forms an ownership chain:
 
 ```text
 DataSource
-  └─ Connection                    mượn từ pool
-       └─ PreparedStatement        tạo từ connection
-            └─ ResultSet           tạo từ executeQuery()
-                 └─ BLOB stream    nếu đọc dữ liệu lớn
+  └─ Connection                    borrowed from pool
+       └─ PreparedStatement        created from connection
+            └─ ResultSet           created from executeQuery()
+                 └─ BLOB stream    when streaming large values
 
-Thứ tự kết thúc:
+Closing order:
 BLOB stream → ResultSet → PreparedStatement → Connection
 ```
 
-Phạm vi `try-with-resources` thực thi `close()` theo **thứ tự ngược** với thứ tự khai báo. Nếu một resource chưa tạo thành công, Java chỉ đóng **những resource đã khởi tạo**. Đây là thuộc tính quan trọng khi chèn lỗi vào `prepareStatement()` hoặc `executeQuery()`.
+`try-with-resources` calls `close()` in **reverse** declaration order. If one resource fails to initialize, Java closes **only the resources already created**. This property matters when injecting faults into `prepareStatement()` or `executeQuery()`.
 
 ```java
 try (Connection con = source.getConnection();
@@ -52,26 +52,26 @@ try (Connection con = source.getConnection();
     ps.setLong(1, id);
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            // Đọc và xử lý hàng.
+            // Read and process rows.
         }
     }
 }
 ```
 
-Với cấu trúc trên:
+With this structure:
 
-1. `getConnection()` lỗi → chưa có `Connection` hợp lệ để đóng.
-2. `prepareStatement()` lỗi → `Connection` đã tạo **vẫn được đóng**.
-3. `setLong()` hoặc `executeQuery()` lỗi → `PreparedStatement` và `Connection` được đóng.
-4. `rs.next()`, `rs.getXxx()` hoặc mapper lỗi → `ResultSet`, `PreparedStatement` và `Connection` được đóng.
-5. Thoát vòng lặp bằng `break` hoặc `return` → cleanup vẫn được thực hiện.
-6. `close()` của một tài nguyên cũng lỗi → Java **vẫn thử đóng các tài nguyên còn lại**; cấu trúc lỗi được bảo toàn bằng suppressed exceptions.
+1. `getConnection()` fails → no valid `Connection` exists to close.
+2. `prepareStatement()` fails → the acquired `Connection` **still closes**.
+3. `setLong()` or `executeQuery()` fails → `PreparedStatement` and `Connection` close.
+4. `rs.next()`, `rs.getXxx()`, or mapper fails → `ResultSet`, `PreparedStatement`, and `Connection` close.
+5. Exiting the loop via `break` or `return` → cleanup still runs.
+6. One resource's `close()` also fails → Java **still attempts to close remaining resources**, preserving error structure via suppressed exceptions.
 
-`try-with-resources` bảo đảm **gọi** `close()` theo quy tắc Java; nó không bảo đảm mọi lời gọi dọn dẹp bên trong driver luôn thành công. Kiểm thử phải phân biệt hai điều đó.
+`try-with-resources` guarantees **invoking** `close()` per Java rules; it does not guarantee every driver cleanup call succeeds. Tests must separate those two facts.
 
-## 3. Mẫu repository làm đối tượng cần kiểm thử
+## 3. Sample Repository as the Subject Under Test
 
-Giả sử bảng quan hệ:
+Suppose a relational table:
 
 ```sql
 CREATE TABLE accounts (
@@ -81,7 +81,7 @@ CREATE TABLE accounts (
 );
 ```
 
-Một DAO dùng `DataSource` và `PreparedStatement` để đọc một tài khoản bằng khóa chính. Không trả `ResultSet` ra ngoài phạm vi sở hữu:
+A DAO using `DataSource` and `PreparedStatement` to read an account by primary key without leaking `ResultSet` outside its ownership scope:
 
 ```java
 import java.math.BigDecimal;
@@ -122,7 +122,7 @@ public final class AccountReader {
                 BigDecimal balance = rs.getBigDecimal("balance");
                 if (ownerName == null || balance == null) {
                     throw new SQLException(
-                            "Dữ liệu accounts không thỏa ràng buộc NOT NULL");
+                            "accounts data violates NOT NULL constraint");
                 }
                 return Optional.of(
                         new Account(accountId, ownerName, balance));
@@ -132,43 +132,43 @@ public final class AccountReader {
 }
 ```
 
-Mẫu có các tính chất có thể kiểm chứng:
+Testable properties of this pattern:
 
-- Dùng SQL tham số hóa với `?`, không ghép `id` vào chuỗi SQL.
-- Một `Connection` được mượn cho **một** lần gọi và đóng sau khi mọi statement/result set đã được đóng.
-- Trường hợp **không có hàng** trả `Optional.empty()`, khác với trường hợp SQL hoặc mapper thất bại: khi lỗi, ném ngoại lệ.
-- Giá trị trả về là Java record độc lập với tài nguyên JDBC.
-- Lỗi tạo statement, thực thi, đọc cột hoặc chuyển dữ liệu đều đi qua `try-with-resources`.
+- Uses parameterized SQL with `?`, never concatenating `id` into SQL strings.
+- Borrows one `Connection` for **one** call and closes it after all statements and result sets close.
+- **No row found** returns `Optional.empty()`, distinct from SQL or mapping failures, which throw exceptions.
+- Returns a Java record decoupled from JDBC resources.
+- Statement creation, execution, column reads, and mapping failures all pass through `try-with-resources`.
 
-**Lưu ý:** `findById()` là truy vấn chỉ đọc, không tự thay đổi `autoCommit`. Phần transaction nhiều bước sẽ được kiểm thử riêng ở mục 9.
+**Note:** `findById()` is a read-only query and does not alter `autoCommit`. Multi-step transactions are tested separately in Section 9.
 
-## 4. Ma trận fault injection: gây lỗi ở từng đường đi
+## 4. Fault-Injection Matrix: Triggering Errors Along Every Path
 
-Đừng chỉ viết test “truy vấn thành công và có hàng”. Các điểm lỗi khác nhau quyết định **resource nào đã được tạo** và do đó resource nào phải được đóng:
+Do not test only "query succeeds and returns a row." Different failure points decide **which resources were created** and therefore which must close:
 
-| Điểm chèn lỗi | Resource đã được tạo | Cleanup kỳ vọng | Dữ liệu/ngoại lệ |
+| Fault Injection Point | Resources Already Created | Expected Cleanup | Data / Exception |
 | --- | --- | --- | --- |
-| `DataSource.getConnection()` | Chưa có connection | Không gọi close trên một connection không tồn tại | Ném nguyên `SQLException` |
-| `Connection.prepareStatement()` | `Connection` | Đóng connection | Không tự gọi close một statement chưa được trả về |
-| `PreparedStatement.setLong()` | Connection + statement | Đóng statement rồi connection | Bảo toàn lỗi bind |
-| `PreparedStatement.executeQuery()` | Connection + statement | Đóng statement rồi connection | Bảo toàn lỗi execute |
-| `ResultSet.next()` | Cả ba | Đóng result set, statement, connection | Bảo toàn lỗi fetch |
-| `ResultSet.getString()/getBigDecimal()` | Cả ba | Đóng cả ba | Bảo toàn lỗi đọc cột |
-| Mapper ném `RuntimeException` | Cả ba | Đóng cả ba | Không nuốt lỗi mapper |
-| `ResultSet.close()` | Cả ba | Vẫn đóng statement, connection | Lỗi close nổi lên nếu không có lỗi chính; nếu có thì suppressed |
-| `PreparedStatement.close()` | Connection + statement | Vẫn đóng connection | Lỗi close được báo/đính kèm |
-| `Connection.close()` | Connection | Không còn resource khác để đóng | Lỗi close được báo/đính kèm; không mặc định pool đã nhận connection |
-| `Statement.executeBatch()` | Connection + statement | Đóng statement, connection, rollback nếu có transaction | Đọc `BatchUpdateException` khi phù hợp |
-| `Connection.commit()` | Connection/transaction | Xử lý ngoại lệ và đóng/loại connection theo chính sách | **Commit có thể đã thành công** dù client nhận lỗi |
-| `Connection.rollback()` | Connection/transaction | Giữ lỗi chính, thử close an toàn | Không báo “rollback thành công” khi nó ném lỗi |
+| `DataSource.getConnection()` | No connection yet | Never call close on a nonexistent connection | Propagates exact `SQLException` |
+| `Connection.prepareStatement()` | `Connection` | Close connection | Never call close on an unreturned statement |
+| `PreparedStatement.setLong()` | Connection + statement | Close statement then connection | Preserves bind failure |
+| `PreparedStatement.executeQuery()` | Connection + statement | Close statement then connection | Preserves execute failure |
+| `ResultSet.next()` | All three | Close result set, statement, connection | Preserves fetch failure |
+| `ResultSet.getString()/getBigDecimal()` | All three | Close all three | Preserves column-read failure |
+| Mapper throws `RuntimeException` | All three | Close all three | Never swallows mapper exception |
+| `ResultSet.close()` | All three | Still close statement and connection | Close error surfaces if no prior error; otherwise suppressed |
+| `PreparedStatement.close()` | Connection + statement | Still close connection | Close error reported/attached |
+| `Connection.close()` | Connection | No remaining resources to close | Close error reported/attached; do not assume pool received it |
+| `Statement.executeBatch()` | Connection + statement | Close statement, connection, roll back if transactional | Read `BatchUpdateException` when relevant |
+| `Connection.commit()` | Connection/transaction | Handle exception and close/evict connection per policy | **Commit may have succeeded** even though client threw |
+| `Connection.rollback()` | Connection/transaction | Preserve primary error, attempt safe close | Never report "rollback succeeded" when it throws |
 
-Ma trận là **hợp đồng quan sát**. Test cần xác minh đúng số lần gọi và thứ tự cleanup, nhưng cũng phải bảo đảm kết quả nghiệp vụ không bị thay đổi thành “thành công” giả khi cleanup lỗi.
+This matrix is an **observable contract**. Tests must verify exact close call counts and order, while also ensuring business results never turn into false "successes" when cleanup fails.
 
-## 5. Unit test với JUnit 5 và Mockito
+## 5. Unit Testing with JUnit 5 and Mockito
 
-Để chủ động gây lỗi tại từng phương thức, dùng mock của `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`. Test không cần database thật và có thể kiểm tra thứ tự `close()`.
+To inject faults deterministically at each method, mock `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`. These tests need no real database and can assert `close()` ordering.
 
-Ví dụ dưới đây dành cho **JUnit Jupiter 5** và **Mockito**. Dự án phải có dependencies test phù hợp. Các static imports được khai báo đầy đủ để dễ tách thành file `AccountReaderTest.java`.
+The example below uses **JUnit Jupiter 5** and **Mockito**. The project must include matching test dependencies. Static imports are shown in full so it can be placed directly in `AccountReaderTest.java`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -273,18 +273,18 @@ class AccountReaderTest {
 }
 ```
 
-Các assertion quan trọng:
+Key assertions:
 
-- `assertSame(original, received)` xác nhận DAO **không thay lỗi gốc bằng lỗi giả**.
-- `InOrder` xác nhận thứ tự đóng `ResultSet → PreparedStatement → Connection`.
-- `verify(...).close()` chứng minh phương thức được gọi, **không** chứng minh physical connection đã được pool trả.
-- Test “không có hàng” quan trọng ngang test lỗi: `return` sớm cũng phải đóng tài nguyên.
+- `assertSame(original, received)` verifies the DAO **did not replace the original exception with a synthetic one**.
+- `InOrder` verifies close ordering `ResultSet → PreparedStatement → Connection`.
+- `verify(...).close()` proves the method was called, **not** that the pool reclaimed the physical connection.
+- The "no row found" test is just as critical as error tests: early `return` paths must still close resources.
 
-Nếu dùng một framework khác để mock, ý tưởng vẫn tương tự: tạo một lỗi được kiểm soát, gọi phương thức thật của repository, rồi kiểm tra mọi resource được đóng và lỗi không bị che.
+With any other mocking framework, the idea stays identical: inject a controlled fault, invoke the real repository method, and assert every created resource closed and the original failure remained intact.
 
-## 6. Lỗi lúc khởi tạo: đừng đóng resource chưa tồn tại
+## 6. Initialization Failures: Never Close Uncreated Resources
 
-Với `try-with-resources`, Java chỉ đóng những giá trị đã được khởi tạo thành công. Kiểm thử riêng hai trường hợp:
+With `try-with-resources`, Java closes only values that were successfully initialized. Test these cases explicitly:
 
 ```java
 @Test
@@ -346,16 +346,16 @@ void executeFailureClosesStatementAndConnection()
 }
 ```
 
-Đây là **các phương thức test bổ sung** để đặt bên trong lớp `AccountReaderTest` ở mục 5, nơi đã có các field, `@BeforeEach` và static imports. Không ghép code trực tiếp bên ngoài một lớp Java.
+These are **additional test methods** placed inside `AccountReaderTest` from Section 5, where fields, `@BeforeEach`, and static imports are already declared. Never place code outside a Java class directly.
 
-Trường hợp `getConnection()` thất bại khác với “pool đã cấp connection nhưng statement lỗi”. Khi chưa có connection, không có gì để `Connection.close()`. Còn khi đã lấy thành công connection, dù statement chưa được tạo, **caller vẫn sở hữu trách nhiệm trả connection**. Test giúp phát hiện một refactor vô tình chuyển `prepareStatement()` ra trước scope quản lý tài nguyên.
+A `getConnection()` failure differs from "the pool issued a connection and statement creation failed." When no connection was obtained, nothing exists for `Connection.close()`. Once a connection is acquired, even if statement preparation fails, **the caller still owns returning the connection**. These tests catch accidental refactors that pull `prepareStatement()` outside the resource-management block.
 
-## 7. Ngoại lệ bị suppressed khi chính close cũng thất bại
+## 7. Suppressed Exceptions When `close()` Itself Fails
 
-Một lỗi JDBC có thể kéo theo nhiều lỗi khác. Ví dụ `ResultSet.next()` ném `SQLException A`; sau đó `rs.close()` ném B, `ps.close()` ném C và `con.close()` ném D.
+One JDBC failure can trigger cascading failures. For example, `ResultSet.next()` throws `SQLException A`; then `rs.close()` throws B, `ps.close()` throws C, and `con.close()` throws D.
 
 ```text
-rs.next()      → A, lỗi chính
+rs.next()      → A, primary failure
 rs.close()     → B
 ps.close()     → C
 con.close()    → D
@@ -366,9 +366,9 @@ throw A
   └─ suppressed: D
 ```
 
-`try-with-resources` của Java không bỏ qua cleanup chỉ vì một lần `close()` đã ném lỗi. Lỗi chính được bảo toàn; lỗi đóng được gắn thông qua `Throwable.addSuppressed()`.
+Java's `try-with-resources` does not skip remaining cleanup just because one `close()` threw. The primary failure stays on top, while close failures attach via `Throwable.addSuppressed()`.
 
-### Kiểm thử ba lỗi close đồng thời
+### Testing Three Simultaneous Close Failures
 
 ```java
 @Test
@@ -398,7 +398,7 @@ void keepsMainFailureAndAllCloseFailures() throws SQLException {
 }
 ```
 
-Vì `readFailure` xảy ra trước các lần close, nó là ngoại lệ chính. Nếu *không có lỗi đọc* mà `rs.close()` thất bại, lỗi close đầu tiên có thể trở thành ngoại lệ chính; những lỗi close sau được suppressed. Cả hai tình huống đều cần test.
+Because `readFailure` happened before closing began, it is the primary exception. If *no read error occurred* and `rs.close()` fails, the first close failure becomes the primary exception and subsequent close failures become suppressed. Test both scenarios.
 
 ```java
 @Test
@@ -416,36 +416,36 @@ void closeFailureAfterSuccessIsReported() throws SQLException {
 }
 ```
 
-Các test trên thuộc cùng `AccountReaderTest` của mục 5. **Không giả định rằng đóng thất bại nghĩa là tài nguyên chắc chắn còn mở**, cũng không giả định ngược lại rằng đã giải phóng xong. Với driver/pool thật, cần quan sát trạng thái session và khả năng mượn connection mới.
+These tests belong in `AccountReaderTest` from Section 5. **Never assume a failed close guarantees the resource stayed open**, nor assume the opposite—that release completed. With real drivers and pools, inspect session state and verify new borrows succeed.
 
-## 8. Chống phản mẫu finally che mất ngoại lệ ban đầu
+## 8. Avoiding the `finally`-Masks-Original-Exception Anti-Pattern
 
-Code dạng sau khó bảo toàn đầy đủ thông tin lỗi:
+Code shaped like this loses root failure details:
 
 ```java
 Connection con = source.getConnection();
 try {
-    // SQL có thể ném SQLException gốc.
+    // SQL may throw original SQLException.
     runSql(con);
 } finally {
-    con.close();  // Nếu lỗi, có thể thay thế SQLException gốc.
+    con.close();  // If this throws, it can overwrite the original SQLException.
 }
 ```
 
-Một trường hợp khác:
+Another mistake:
 
 ```java
 try {
     runSql(con);
 } catch (SQLException e) {
     logger.warning(e.getMessage());
-    return false; // Nuốt lỗi SQL và có thể che việc transaction chưa kết thúc.
+    return false; // Swallows the SQL error and may hide an open transaction.
 }
 ```
 
-Hướng tốt hơn là **đặt tài nguyên ngay trong `try-with-resources`**, dùng `catch` chỉ khi cần chuyển thành lỗi nghiệp vụ có cause hoặc quyết định rollback/retry theo chính sách. Không cần tạo quá nhiều khối `finally` đóng lồng nhau nếu cú pháp Java đã làm được.
+A better approach is **declaring resources directly in `try-with-resources`**, using `catch` only when translating into a domain exception with cause or deciding rollback/retry per policy. Avoid deeply nested manual `finally` blocks when Java syntax handles it cleanly.
 
-Khi ứng dụng cố ý bọc lỗi:
+When wrapping exceptions intentionally:
 
 ```java
 public final class DataAccessFailure extends RuntimeException {
@@ -454,30 +454,30 @@ public final class DataAccessFailure extends RuntimeException {
     }
 }
 
-// Ở ranh giới repository/service có chính sách bọc lỗi:
+// At a repository/service boundary with an exception-wrapping policy:
 try {
     performJdbcOperation();
 } catch (SQLException sqlFailure) {
     throw new DataAccessFailure(
-            "Không thể hoàn tất thao tác dữ liệu", sqlFailure);
+            "Unable to complete data operation", sqlFailure);
 }
 ```
 
-`performJdbcOperation()` là tên minh họa cho phương thức đã thực hiện đầy đủ cleanup; đoạn code không phải một class chạy độc lập. **Luôn giữ `cause`** để có thể kiểm tra SQLState, vendor code và suppressed của lỗi SQL gốc ở tầng xử lý được phép. Với log production, cân nhắc việc message/stack trace của driver có thể chứa giá trị SQL hoặc dữ liệu nhạy cảm; không vì cần debug mà tự động dump mọi exception ra sink rộng quyền.
+`performJdbcOperation()` is an illustrative method name that already handles complete resource cleanup; this snippet is not a standalone class. **Always preserve `cause`** so authorized handlers can inspect SQLState, vendor code, and suppressed exceptions on the underlying SQL failure. For production logging, remember driver messages/stack traces can contain SQL parameters or sensitive data; never dump raw exceptions indiscriminately to broad-access sinks.
 
-## 9. Transaction: kiểm thử cả rollback, commit và reset trạng thái
+## 9. Transactions: Testing Rollback, Commit, and State Reset
 
-Test tài nguyên cho truy vấn chỉ đọc chưa đủ. Với `setAutoCommit(false)`, ứng dụng còn phải quản lý **trạng thái transaction** trước khi trả connection về pool:
+Testing resources on read-only queries is not enough. With `setAutoCommit(false)`, code must also manage **transaction state** before returning a connection to the pool:
 
-1. Đọc trạng thái `autoCommit` ban đầu.
-2. Bắt đầu transaction.
-3. Chạy nhiều câu SQL trên **cùng một connection**.
-4. `commit()` nếu thành công; `rollback()` nếu thất bại và transaction đã bắt đầu.
-5. Giữ lỗi chính khi rollback hoặc khôi phục trạng thái connection lỗi.
-6. Chỉ khôi phục trạng thái khi transaction đã kết thúc an toàn theo tín hiệu driver; nếu không, connection có thể cần được loại khỏi pool.
-7. Đóng connection dù transaction thành công hay lỗi.
+1. Read the initial `autoCommit` state.
+2. Start the transaction.
+3. Execute multiple SQL statements on **the same connection**.
+4. `commit()` on success; `rollback()` on failure if the transaction started.
+5. Preserve the primary error when rollback or state restoration fails.
+6. Restore connection state only after the transaction safely ended per driver signals; otherwise, the connection may need pool eviction.
+7. Close the connection whether the transaction succeeded or failed.
 
-Ví dụ DAO cập nhật trạng thái đơn hàng trong transaction:
+Example DAO updating order status transactionally:
 
 ```java
 import java.sql.Connection;
@@ -549,26 +549,26 @@ public final class OrderStatusWriter {
 }
 ```
 
-Đây là ví dụ về **đường cleanup có thể kiểm thử**, không phải transaction helper production đầy đủ. Một `commit()` ném `SQLException` do mất kết nối **có thể đã commit hoặc chưa**; thử `rollback()` sau đó không chứng minh đã hoàn tác. Nếu yêu cầu có tác động nghiệp vụ quan trọng, phải dùng khóa idempotency, trạng thái và đối soát khi commit không rõ kết quả.
+This illustrates a **testable cleanup path**, not a complete production transaction framework. A `commit()` throwing `SQLException` due to a lost connection **may or may not have committed**; calling `rollback()` afterward does not prove it rolled back. Critical business mutations require idempotency keys, explicit statuses, and reconciliation on indeterminate commits.
 
-Một số trường hợp nghiêm trọng (`setAutoCommit(false)` thất bại sau khi đã thay state phía driver, `rollback()` lỗi, connection mất mạng) cần pool/driver **loại physical connection**. Ví dụ tránh khôi phục `autoCommit` nếu rollback thất bại; nhưng `close()` trên logical connection **không tự bảo đảm mọi pool loại connection hỏng**. Cần kiểm chứng chính sách invalidate/evict của pool và driver.
+Severe failures (`setAutoCommit(false)` failing after driver state changed, `rollback()` failing, dropped socket) require the pool/driver to **evict the physical connection**. The sample avoids restoring `autoCommit` if rollback failed; yet `close()` on a logical connection **does not guarantee every pool evicts broken connections**. Verify your pool and driver's invalidation/eviction policies.
 
-## 10. Unit test transaction và lỗi cleanup kết hợp
+## 10. Unit Testing Transactions Combined with Cleanup Failures
 
-Với `OrderStatusWriter`, mock các trạng thái transaction:
+For `OrderStatusWriter`, mock each transaction state:
 
-| Tình huống | Điều phải xác minh |
+| Scenario | What Must Be Verified |
 | --- | --- |
-| Thực thi thành công và `commit()` thành công | Gọi `commit()` một lần, không rollback, reset `autoCommit` và close |
-| `executeUpdate()` ném `SQLException` | Gọi rollback, reset chỉ sau rollback thành công, statement/connection đóng |
-| `PreparedStatement.close()` ném lỗi trước commit | Không commit, rollback, giữ lỗi close làm lỗi chính nếu không có lỗi trước |
-| `rollback()` cũng thất bại | Lỗi execute chính, lỗi rollback suppressed, không tự bật lại autoCommit |
-| `Connection.close()` cũng thất bại | Lỗi chính vẫn được giữ, close suppressed |
-| `commit()` ném lỗi | Có đường xử lý kết quả không rõ, không đánh dấu thành công nghiệp vụ |
-| `setAutoCommit(false)` ném lỗi | Không mặc định rollback đã bắt đầu; vẫn đóng/loại connection |
-| `setAutoCommit(original)` ném lỗi | Không mất exception trước; caller nhận cleanup failure nếu không có lỗi chính |
+| Execution and `commit()` succeed | `commit()` called once, no rollback, `autoCommit` reset and closed |
+| `executeUpdate()` throws `SQLException` | Rollback called, reset runs only after rollback succeeds, statement/connection closed |
+| `PreparedStatement.close()` throws before commit | No commit, rollback runs, close error stays primary if no earlier error |
+| `rollback()` also fails | Execute error primary, rollback suppressed, `autoCommit` never re-enabled |
+| `Connection.close()` also fails | Primary error preserved, close failure suppressed |
+| `commit()` throws | Indeterminate-outcome path runs; never returns business success |
+| `setAutoCommit(false)` throws | Do not assume rollback started; connection still closed/evicted |
+| `setAutoCommit(original)` throws | Prior exceptions preserved; caller sees cleanup error if no earlier failure |
 
-Ví dụ JUnit 5 + Mockito:
+JUnit 5 + Mockito example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -622,22 +622,22 @@ class OrderStatusWriterTest {
 }
 ```
 
-Lưu ý thứ tự: `PreparedStatement.close()` được thực thi trước khi khối `catch` của transaction chạy rollback (vì statement có scope nội bộ). Lỗi statement close có thể chính là nguyên nhân kích hoạt rollback, ngay cả khi `executeUpdate()` thành công.
+Note the execution order: `PreparedStatement.close()` executes before the outer transaction `catch` block runs rollback (because the statement has an inner scope). A statement close error can itself trigger rollback even when `executeUpdate()` succeeded.
 
-Với lỗi `commit()`, test unit có thể kiểm tra rằng DAO **không trả kết quả thành công** và giải phóng tài nguyên, nhưng không thể dựa vào mock để kết luận transaction ngoài DB đã commit hay rollback. Cần test integration hoặc cơ chế đối soát theo request ID để xác minh kết quả nghiệp vụ.
+When `commit()` throws, unit tests can check that the DAO **does not return success** and releases resources, yet mocks cannot prove whether the database committed or rolled back. Use integration tests or request-ID reconciliation to confirm business state.
 
-## 11. Test với database thật và connection pool thật
+## 11. Testing Against a Real Database and Real Connection Pool
 
-Mocks xác minh lời gọi; **integration test** xác minh cách driver/pool vận hành. Những thứ khó chứng minh chỉ bằng Mockito:
+Mocks verify calls; **integration tests** verify how the driver and pool actually behave. Things Mockito alone cannot prove:
 
-- Sau một lỗi SQL, pooled connection có được trả về pool và được mượn lại không?
-- Tình huống connection hỏng có được phát hiện/evict thay vì cấp lại cho request khác không?
-- Cursor phía server có được giải phóng khi ResultSet đóng sớm không?
-- Transaction đã rollback hay vẫn giữ lock/snapshot?
-- Truy vấn timeout/cancel có giải phóng connection trong deadline thực tế không?
-- Driver có ném lỗi ở `close()`, hoặc `getConnection()` đợi pool thế nào khi tải đồng thời?
+- After an SQL error, does the pooled connection return cleanly and serve subsequent borrows?
+- Are broken connections detected and evicted rather than handed to another request?
+- Are server-side cursors freed when a `ResultSet` closes early?
+- Did the transaction roll back instead of holding locks/snapshots?
+- Do timed-out or canceled queries release connections within real deadlines?
+- Does the driver throw in `close()`, or how does `getConnection()` wait on the pool under concurrent load?
 
-Một test thực tế có thể dùng **Testcontainers PostgreSQL** + **HikariCP** + **JUnit 5**. Đoạn dưới đây minh họa kiểm tra pool trở về trạng thái không còn connection đang được mượn sau các lỗi cố ý. Cần dependencies cho JUnit Jupiter, Testcontainers PostgreSQL/JUnit Jupiter, HikariCP và PostgreSQL JDBC driver.
+A practical test can pair **Testcontainers PostgreSQL** + **HikariCP** + **JUnit 5**. The code below checks that the pool returns to zero active borrowed connections after intentional SQL failures. Dependencies are needed for JUnit Jupiter, Testcontainers PostgreSQL/JUnit Jupiter, HikariCP, and the PostgreSQL JDBC driver.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -686,7 +686,7 @@ class JdbcPoolLeakIT {
                     () -> pool.getHikariPoolMXBean()
                             .getActiveConnections() == 0);
 
-            // Pool vẫn còn phục vụ được sau nhiều truy vấn SQL lỗi.
+            // Pool remains healthy after repeated failing SQL queries.
             try (Connection con = pool.getConnection()) {
                 assertTrue(con.isValid(2));
             }
@@ -698,61 +698,61 @@ class JdbcPoolLeakIT {
 }
 ```
 
-### Cách đọc test integration này
+### How to Read This Integration Test
 
-1. Tạo PostgreSQL test container và pool có kích thước nhỏ để dễ thấy tình huống cạn connection.
-2. Lặp lại lỗi SQL cố ý ở `executeQuery()`. Mỗi lần borrow phải đi qua `try-with-resources` và trả connection.
-3. Dùng **Awaitility** để chờ một điều kiện metric đạt yêu cầu trong thời hạn, thay vì `Thread.sleep(1000)` rồi giả định pool đã cập nhật số đếm.
-4. Xác minh sau nhiều lỗi vẫn có thể mượn một connection hợp lệ.
-5. Đóng pool khi hết scope `try (HikariDataSource pool = ...)`; đây là **lifecycle của test**, không phải DAO tự tắt pool.
+1. Launches a PostgreSQL test container and a small pool so connection exhaustion would surface quickly.
+2. Repeats intentional SQL errors in `executeQuery()`. Every borrow runs through `try-with-resources` and returns the connection.
+3. Uses **Awaitility** to wait for the metric condition within a deadline rather than calling `Thread.sleep(1000)` and assuming pool counters updated.
+4. Verifies that after repeated failures, a valid connection can still be borrowed.
+5. Closes the pool at `try (HikariDataSource pool = ...)` scope exit; this is the **test lifecycle**, never something a DAO does on its own.
 
-**Lưu ý:** `HikariPoolMXBean.getActiveConnections()` phản ánh số connection đang được pool tính là active tại thời điểm lấy mẫu. Nó không chứng minh tất cả cursor phía DB đã đóng, mọi transaction đã rollback, hoặc physical connections về 0. Với các rủi ro đó cần test và quan sát bổ sung.
+**Note:** `HikariPoolMXBean.getActiveConnections()` reports how many connections the pool counts as active when sampled. It does not prove every DB-side cursor closed, every transaction rolled back, or physical connections dropped to 0. Test and monitor those risks separately.
 
-Version tag `postgres:16-alpine` là ví dụ cho môi trường test; lựa chọn version phù hợp với DB production và chạy test trên driver tương ứng. Testcontainers cần runtime container; Awaitility là dependency **bổ sung**. Đừng để integration test mặc định dùng credential/data production.
+The `postgres:16-alpine` tag is an example for test environments; pick the version matching production and run with your target driver. Testcontainers needs a container runtime; Awaitility is an **additional** test dependency. Never point integration tests at production credentials or data.
 
-## 12. Đo pool exhaustion bằng kiểm thử có kiểm soát
+## 12. Measuring Pool Exhaustion with Controlled Tests
 
-Một cách phát hiện rõ leak là dùng pool nhỏ và tạo tải vừa đủ để nếu một connection bị giữ, lần mượn kế tiếp sẽ timeout.
+A reliable leak detector uses a small pool with enough concurrent demand that any unreturned connection causes subsequent borrows to time out.
 
-Ví dụ với pool `maximumPoolSize=1` trong **test riêng**, giữ một connection rồi cố mượn connection thứ hai:
+Example with `maximumPoolSize=1` in an **isolated test**, holding one connection while trying to borrow a second:
 
 ```java
 try (Connection borrowed = pool.getConnection()) {
-    // Pool chỉ có một connection active.
+    // Pool has only one active connection.
     assertThrows(SQLException.class, pool::getConnection);
-    // Cần đặt connectionTimeout ngắn ở HikariConfig của test.
+    // Requires a short connectionTimeout on the test HikariConfig.
 }
 
-// Sau khi close() logical connection, borrow lại phải thành công.
+// Once the logical connection closes, borrowing succeeds again.
 try (Connection afterReturn = pool.getConnection()) {
     assertTrue(afterReturn.isValid(2));
 }
 ```
 
-**Đây là phép thử cho hành vi pool khi hết connection**, không phải code ứng dụng nên giữ connection cố tình. Với pool `maximumPoolSize=1`, nếu configuration có minimum idle hoặc những connection khác đang hoạt động, phải khởi tạo fixture độc lập để test deterministic.
+**This tests pool behavior when connections run out**, not an example of application code holding connections deliberately. With `maximumPoolSize=1`, if configuration uses minimum idle or other active tasks exist, build an isolated fixture so the test stays deterministic.
 
-Không thực hiện kiểu “giữ connection để gây timeout” trên production. Dùng container DB riêng, pool test nhỏ và deadline chặt chẽ.
+Never run "hold connections to trigger timeouts" against production. Use a dedicated DB container, tiny test pool, and tight deadlines.
 
-Để phân biệt leak và truy vấn chậm:
+To distinguish leaks from slow queries:
 
-- **Leak:** active connections không giảm ngay cả khi request/job đã hoàn tất.
-- **Truy vấn hợp lệ chạy lâu:** active connections vẫn tăng trong khi công việc thực sự đang chạy.
-- **Pool đang mở nhiều physical connections nhưng idle:** không phải leak của logical connection; pool thường giữ idle connection để tái sử dụng.
+- **Leak:** active connections stay elevated even after requests/jobs finish.
+- **Legitimate slow queries:** active connections stay up while real work is actively executing.
+- **Pool keeping multiple idle physical connections:** not a logical leak; pools keep idle physical connections open for reuse.
 
-Phải liên kết pool metrics với ranh giới công việc và thời điểm `close()`; chỉ nhìn đồ thị `active > 0` chưa đủ kết luận có leak.
+Correlate pool metrics with job boundaries and `close()` timestamps; looking at `active > 0` alone does not prove a leak.
 
-## 13. Kiểm thử kết thúc sớm, streaming và cancel
+## 13. Testing Early Exit, Streaming, and Cancellation
 
-Các thao tác đọc nhiều hàng có nguy cơ rò rỉ khi bên gọi dừng sớm. Cần kiểm thử cả:
+Multi-row reads risk leaking when callers exit early. Test all of these:
 
-1. Caller yêu cầu tối đa N hàng rồi `break`/`return`.
-2. Mapper phát hiện dữ liệu bất hợp lệ và ném `RuntimeException`.
-3. `ResultSet.next()` ném `SQLException` sau khi đã đọc một phần.
-4. Đang đọc stream từ BLOB/CLOB thì `InputStream.read()`/`Reader.read()` lỗi.
-5. HTTP client disconnect hoặc deadline request hết, worker được yêu cầu dừng.
-6. Driver không đáp ứng kịp `Statement.cancel()` hoặc `setQueryTimeout(...)`.
+1. Caller stops after N rows via `break`/`return`.
+2. Mapper detects invalid row data and throws `RuntimeException`.
+3. `ResultSet.next()` throws `SQLException` midway through fetching.
+4. Reading a BLOB/CLOB stream throws in `InputStream.read()`/`Reader.read()`.
+5. HTTP client disconnects or request deadline expires, prompting worker cancellation.
+6. Driver responds slowly to `Statement.cancel()` or `setQueryTimeout(...)`.
 
-Mẫu bảo vệ scope:
+Scope-guarding pattern:
 
 ```java
 public static long readAtMost(DataSource source, int limit)
@@ -765,7 +765,7 @@ public static long readAtMost(DataSource source, int limit)
                  sql,
                  ResultSet.TYPE_FORWARD_ONLY,
                  ResultSet.CONCUR_READ_ONLY)) {
-        // Cấu hình statement TRƯỚC lúc executeQuery().
+        // Configure statement BEFORE calling executeQuery().
         ps.setFetchSize(100);
         ps.setQueryTimeout(10);
 
@@ -781,25 +781,25 @@ public static long readAtMost(DataSource source, int limit)
 }
 ```
 
-Đoạn mã là một ví dụ **đặt bên trong lớp có import** `java.sql.*` và `javax.sql.DataSource`. Nó cố tình cấu hình `setFetchSize(100)` và `setQueryTimeout(10)` **trước** khi gọi `executeQuery()`; khi thoát sớm khỏi vòng lặp, `try-with-resources` vẫn đóng đủ các tài nguyên.
+This snippet sits **inside a class importing** `java.sql.*` and `javax.sql.DataSource`. It sets `setFetchSize(100)` and `setQueryTimeout(10)` **before** `executeQuery()`; when the loop exits early, `try-with-resources` still closes every resource.
 
-Nếu chỉ cần N hàng, tốt hơn là đặt giới hạn trong SQL (ví dụ `LIMIT ?` ở DB hỗ trợ) để tránh DB tạo nhiều hàng không cần thiết. `setFetchSize` chỉ là gợi ý, không phải bằng chứng server streaming đúng số hàng.
+If you only need N rows, pushing the limit into SQL (such as `LIMIT ?` where supported) is better so the DB does not generate unneeded rows. `setFetchSize` is only a hint, not proof of exact server streaming behavior.
 
-### Kiểm thử cancel
+### Testing Cancellation
 
-`Statement.cancel()` là **yêu cầu** gửi tới driver/DB, không cam kết statement dừng tức thì. Với test concurrency:
+`Statement.cancel()` is a **request** sent to the driver/DB, with no promise the statement halts instantly. In concurrency tests:
 
-- Dùng `CountDownLatch` để biết lúc nào worker đã bắt đầu query.
-- Trên thread khác, gửi tín hiệu cancel phù hợp và gọi `Statement.cancel()` khi có statement đang hoạt động.
-- Đợi worker kết thúc **có deadline**, xác minh nó đóng `ResultSet`, `Statement` và `Connection`.
-- Kiểm tra pool active giảm; nếu DB còn query đang chạy, thu thập bằng chứng từ server theo khả năng test.
-- Không giả định `Thread.interrupt()` hoặc `Future.cancel(true)` một mình sẽ hủy JDBC I/O đang chờ.
+- Use `CountDownLatch` to track when the worker started the query.
+- On another thread, signal cancel and invoke `Statement.cancel()` while a statement is active.
+- Wait for worker termination **with a deadline**, asserting it closes `ResultSet`, `Statement`, and `Connection`.
+- Inspect active pool counts; if the DB keeps running the query, collect server-side evidence as test privileges allow.
+- Never assume `Thread.interrupt()` or `Future.cancel(true)` alone aborts blocking JDBC I/O.
 
-Với streaming dưới transaction `autoCommit=false`, đóng ResultSet **không đồng nghĩa transaction đã kết thúc**. Test phải xác nhận `commit()`/`rollback()` và trạng thái connection trước khi trả pool.
+With streaming under `autoCommit=false`, closing `ResultSet` **does not end the transaction**. Tests must assert `commit()`/`rollback()` and connection state before returning to the pool.
 
-## 14. Batch và generated keys cũng tạo ResultSet cần đóng
+## 14. Batches and Generated Keys Also Create ResultSets That Need Closing
 
-Một lỗi thường bị bỏ qua là `Statement.getGeneratedKeys()` trả về **ResultSet**. Khi chèn dữ liệu, resource này cũng cần được đóng:
+An often missed bug is that `Statement.getGeneratedKeys()` returns a **`ResultSet`**. On inserts, this resource also must close:
 
 ```java
 String sql = "INSERT INTO customers(full_name) VALUES (?)";
@@ -811,15 +811,15 @@ try (Connection con = source.getConnection();
     try (ResultSet keys = ps.getGeneratedKeys()) {
         if (keys.next()) {
             long id = keys.getLong(1);
-            // Sử dụng id.
+            // Use id.
         }
     }
 }
 ```
 
-Nếu `getGeneratedKeys()` hoặc `keys.next()` ném lỗi, test phải xác nhận statement và connection vẫn được đóng. Việc generated keys được hỗ trợ và kiểu ID được trả phụ thuộc DB/driver; không cần dựa vào cấu trúc SQL này để kết luận mọi DB đều tự sinh ID giống nhau.
+If `getGeneratedKeys()` or `keys.next()` throws, tests must verify the statement and connection still close. Generated-key support and returned ID types depend on DB and driver; do not rely on this SQL snippet alone to assume identical auto-ID behavior across all engines.
 
-Với `executeBatch()`:
+With `executeBatch()`:
 
 ```java
 try (Connection con = source.getConnection();
@@ -834,46 +834,46 @@ try (Connection con = source.getConnection();
 }
 ```
 
-Ví dụ dùng kiểu nghiệp vụ `AccountChange` và danh sách `changes` do caller cung cấp; cần khai báo chúng ở lớp dùng mẫu. Đây chỉ là **cấu trúc scope tài nguyên**; khi cần atomicity cho cả batch phải mở transaction và rollback nếu `BatchUpdateException` xảy ra. Test cần bảo đảm `ps.close()` và `con.close()` ngay cả khi batch báo thất bại giữa chừng, đồng thời đọc `getUpdateCounts()`/`getLargeUpdateCounts()` để đánh giá trạng thái theo driver.
+This example references domain type `AccountChange` and list `changes` provided by the caller; declare them in your class when using this pattern. It shows **resource scoping** only; when full-batch atomicity is needed, start a transaction and roll back on `BatchUpdateException`. Tests must ensure `ps.close()` and `con.close()` run even on mid-batch failure, and inspect `getUpdateCounts()`/`getLargeUpdateCounts()` per driver behavior.
 
-Nếu dùng `Clob`, `Blob`, `SQLXML` hoặc các tài nguyên JDBC khác, hãy kiểm tra API cleanup riêng như `free()` khi phù hợp với đối tượng và driver; không giả định đóng statement tự thay thế mọi lời gọi cleanup cần thiết của một tài nguyên đã lấy ra.
+When using `Clob`, `Blob`, `SQLXML`, or similar JDBC objects, check dedicated cleanup APIs such as `free()` where supported by your object and driver; do not assume closing the statement always replaces explicit cleanup of an extracted LOB resource.
 
-## 15. Kiểm thử đồng thời và phát hiện race khi thất bại
+## 15. Concurrency Testing and Catching Failure-Time Races
 
-Một repository có thể hoạt động đúng với một thread nhưng rò rỉ trong stress test khi hàng chục tác vụ cùng gặp lỗi.
+A repository may behave cleanly under single-thread tests yet leak in stress tests when dozens of concurrent tasks fail simultaneously.
 
-Ví dụ điều phối test:
+Test coordination example:
 
 ```text
-Khởi tạo pool maximumPoolSize = 3
+Initialize pool maximumPoolSize = 3
   |
-  +-- Worker A: borrow connection → SQL lỗi ở execute
-  +-- Worker B: borrow connection → lỗi ở mapper
-  +-- Worker C: borrow connection → cancel khi đang fetch
-  +-- Worker D: chờ pool vì đang đủ 3 active
+  +-- Worker A: borrow connection → SQL error at execute
+  +-- Worker B: borrow connection → error inside mapper
+  +-- Worker C: borrow connection → canceled mid-fetch
+  +-- Worker D: waits on pool since all 3 slots are active
   |
-  +-- Thả latch cho A/B/C kết thúc
-  +-- A/B/C đóng resource ở finally / try-with-resources
-  +-- D được cấp connection trước deadline
-  +-- Pool active → 0 khi tất cả work đã hoàn tất
+  +-- Release latch for A/B/C to finish
+  +-- A/B/C close resources in finally / try-with-resources
+  +-- D acquires a connection before deadline
+  +-- Pool active → 0 once all work completes
 ```
 
-Nên dùng `CountDownLatch`, `CyclicBarrier` hoặc công cụ đồng bộ tương ứng để tạo **điểm lỗi tái hiện được**. Dùng `Thread.sleep()` tùy tiện thường tạo test flakey và có thể che một race thực sự.
+Use `CountDownLatch`, `CyclicBarrier`, or equivalent synchronizers to create **reproducible failure points**. Arbitrary `Thread.sleep()` calls cause flaky tests and can mask real races.
 
-Kiểm tra ít nhất:
+Verify at least:
 
-- Không chia sẻ cùng một `Connection`/`PreparedStatement` mutable giữa request song song.
-- Số connection active không vượt giới hạn pool, và trở về mức phù hợp sau khi task hoàn tất.
-- Tác vụ chờ borrow không bị treo vô hạn sau khi những tác vụ trước gặp lỗi.
-- Khi một task bị cancel, nó không đóng connection của task khác.
-- Nếu pool chủ động evict connection hỏng, task sau nhận một connection dùng được thay vì tái sử dụng vật lý không an toàn.
-- Không có thread ngầm/queue tiếp tục giữ reference đến result set đã đóng.
+- No mutable `Connection` or `PreparedStatement` is shared across concurrent requests.
+- Active connections never exceed pool limits and drop back once tasks complete.
+- Tasks waiting to borrow never hang indefinitely after prior tasks fail.
+- Canceling one task never closes another task's connection.
+- When the pool evicts broken connections, subsequent tasks receive healthy connections rather than unsafe physical ones.
+- No background thread or queue retains references to closed result sets.
 
-Điều kiện đạt không nên chỉ là “test chạy xong không timeout”: kiểm tra **metric pool, kết quả từng worker, số lần cleanup và dữ liệu cuối**.
+Acceptance criteria should go beyond "test finished without timing out": check **pool metrics, individual worker results, cleanup counts, and final data**.
 
-## 16. Leak detection: công cụ hỗ trợ, không phải bằng chứng duy nhất
+## 16. Leak Detection: Diagnostic Aid, Not Proof on Its Own
 
-Connection pool thường có thống kê và cơ chế phát hiện việc mượn connection quá lâu. Ví dụ HikariCP có cấu hình **leak detection threshold** cho mục đích chẩn đoán:
+Connection pools often provide statistics and long-borrow detection. For instance, HikariCP exposes a **leak detection threshold** for diagnostics:
 
 ```java
 HikariConfig config = new HikariConfig();
@@ -881,81 +881,81 @@ config.setJdbcUrl(jdbcUrl);
 config.setUsername(user);
 config.setPassword(password);
 config.setMaximumPoolSize(4);
-config.setLeakDetectionThreshold(10_000); // milliseconds, chỉ minh họa.
+config.setLeakDetectionThreshold(10_000); // milliseconds, illustrative only.
 ```
 
-Ngưỡng này giúp pool **cảnh báo** nếu một connection được mượn lâu hơn mức đã đặt. Nó không biến lời gọi `Connection.close()` sai thành đúng, không tự rollback giao dịch và không thể phân biệt hoàn toàn giữa leak thật và một truy vấn hợp lệ đang chạy lâu. Trong production, chọn ngưỡng dựa trên phân phối thời gian giữ connection thực tế và chính sách logging/bảo mật.
+This threshold makes the pool **warn** if a connection stays borrowed longer than configured. It does not fix wrong `Connection.close()` calls, never rolls back transactions automatically, and cannot reliably distinguish real leaks from legitimate long queries. In production, base thresholds on actual connection-hold latency distributions and logging/security policies.
 
-Khi kiểm thử, quan sát:
+When testing, monitor:
 
-| Chỉ số | Ý nghĩa khi kiểm thử lỗi |
-| --- | --- |
-| Active connections | Có logical connection bị mượn mà không được trả? |
-| Idle connections | Pool còn connection sẵn sàng hay đã bị tiêu thụ hết? |
-| Pending/awaiting borrow | Có tác vụ bị kẹt vì thiếu connection? |
-| Borrow/usage duration | Tài nguyên được giữ bao lâu sau khi request lỗi? |
-| Connection timeout count | Các request khác bắt đầu chịu ảnh hưởng chưa? |
-| Leak detection warnings | Có đường code mượn connection bất thường? |
-| DB active sessions/cursors | Tài nguyên phía server có được giải phóng? |
-| Transaction state/locks | Có transaction chưa kết thúc giữ khóa/snapshot? |
+| Metric | Meaning During Fault Testing |
+|---|---|
+| Active connections | Are logical connections borrowed without being returned? |
+| Idle connections | Are healthy connections still available, or depleted? |
+| Pending / awaiting borrow | Are tasks stuck waiting for a connection? |
+| Borrow / usage duration | How long are resources held after request failure? |
+| Connection timeout count | Are unrelated requests starting to suffer? |
+| Leak detection warnings | Did any path hold a connection unusually long? |
+| DB active sessions / cursors | Were server-side resources released? |
+| Transaction state / locks | Is an unclosed transaction holding locks or snapshots? |
 
-**Pool active về 0 là điều kiện quan sát hữu ích nhưng không đủ**: mock test còn phải chứng minh thứ tự close và lỗi được giữ, integration test cần xác minh dữ liệu/transaction, còn DB-side cursor/session có thể cần công cụ giám sát riêng.
+**Pool active returning to 0 is useful evidence yet incomplete:** mock tests must still prove close order and exception preservation, integration tests must verify data/transactions, and DB-side cursors/sessions may need dedicated inspection.
 
-Không log nguyên `PreparedStatement.toString()`, bind values, SQL có PII hay toàn bộ message ngoại lệ khi test leak. Chỉ cần query ID, trace ID, SQLState, thời gian borrow và số connection. Nếu test dùng canary data, xác minh log của driver/pool không vô tình chứa dữ liệu nhạy cảm.
+Never log raw `PreparedStatement.toString()`, bind values, SQL with PII, or full exception messages during leak tests. Log only query IDs, trace IDs, SQLState, borrow duration, and connection counts. If tests use canary data, ensure driver/pool logs do not accidentally emit sensitive values.
 
-## 17. Những phản mẫu nên tránh
+## 17. Anti-Patterns to Avoid
 
-| Phản mẫu | Vì sao thất bại | Thay thế |
-| --- | --- | --- |
-| Chỉ test query thành công | Không có bằng chứng cleanup khi ném lỗi | Chèn lỗi ở mọi giai đoạn |
-| Đóng connection trong nhánh `if (success)` | Lỗi bị bỏ qua cleanup | `try-with-resources` quanh connection |
-| Gọi `close()` trong `finally` không bảo toàn suppressed | Lỗi close có thể che lỗi SQL chính | `try-with-resources` hoặc `addSuppressed()` đúng |
-| Mock `Connection.close()` rồi tuyên bố không leak pool | Mock không chứng minh physical connection | Integration test pool/driver thật |
-| Chỉ assert không có exception | Code có thể nuốt lỗi/đóng sai | Assert lỗi chính, suppressed, close order |
-| Dùng `Thread.sleep()` để ép race | Test không ổn định | Latch/barrier, deadline hữu hạn |
-| Kiểm tra socket vật lý về 0 sau mỗi request | Pool cố ý giữ idle connections | Đo active/borrowed; close pool ở lifecycle |
-| Sau `rollback()` lỗi vẫn reset `autoCommit(true)` | Có thể tạo trạng thái transaction không an toàn | Tách trạng thái transaction, loại connection nghi hỏng |
-| Cho rằng `commit()` timeout nghĩa rollback | Commit có thể đã xảy ra | Request ID/idempotency và đối soát |
-| Đóng `ResultSet` nhưng để transaction mở | Lock/snapshot còn giữ | Kết thúc transaction rõ ràng |
-| Trả `ResultSet` ra ngoài repository | Không rõ ai đóng statement và connection | Trả DTO hoặc callback sở hữu scope |
-| Đóng pool trong DAO khi một query thất bại | Làm hỏng request không liên quan | DAO chỉ trả logical connection |
-| Bỏ qua `getGeneratedKeys()` ResultSet | Dễ quên cursor phụ | Đóng generated keys bằng `try-with-resources` |
-| Báo test PASS chỉ vì leak warning không xuất hiện | Threshold có thể quá cao hoặc không bật | Assert resource counts/close behavior |
-| Test lỗi bằng cách làm rơi DB production | Ảnh hưởng người dùng và khó phục hồi | Testcontainer/sandbox DB riêng |
+| Anti-Pattern | Why It Fails | Alternative |
+|---|---|---|
+| Testing only successful queries | Zero proof of cleanup on exception paths | Inject faults at every stage |
+| Closing connection in `if (success)` branch | Failures skip cleanup | `try-with-resources` around connection |
+| Calling `close()` in `finally` without suppressed tracking | Close error masks primary SQL error | `try-with-resources` or proper `addSuppressed()` |
+| Mocking `Connection.close()` and claiming zero pool leaks | Mocks do not prove physical pooling | Integration tests with real pool and driver |
+| Asserting only "no exception" | Code might swallow errors or misclose | Assert primary error, suppressed errors, close order |
+| Using `Thread.sleep()` to force races | Flaky test outcomes | Latches/barriers and finite deadlines |
+| Asserting physical sockets drop to 0 per request | Pools intentionally keep idle connections | Measure active/borrowed; close pool at lifecycle end |
+| Resetting `autoCommit(true)` after failed `rollback()` | Can leave unsafe transaction state | Separate transaction status; evict suspect connections |
+| Treating `commit()` timeout as rollback | Commit may have succeeded | Request ID/idempotency and reconciliation |
+| Closing `ResultSet` while leaving transaction open | Locks/snapshots remain held | End transactions explicitly |
+| Returning `ResultSet` outside repository | Unclear ownership of statement/connection close | Return DTOs or use scoped callbacks |
+| Shutting down the pool inside a DAO on one error | Breaks unrelated concurrent requests | DAOs only close logical connections |
+| Ignoring `getGeneratedKeys()` ResultSet | Easy to leak auxiliary cursors | Close generated keys via `try-with-resources` |
+| Marking PASS just because no leak warning fired | Threshold may be too high or disabled | Assert resource counts and close behavior |
+| Fault-testing by taking down production DB | Hurts users and hard to recover | Dedicated Testcontainers / sandbox DB |
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1 — Ma trận lỗi.** Với DAO ở mục 3, viết thêm test gây lỗi tại `rs.getBigDecimal("balance")` và xác nhận `ResultSet`, `PreparedStatement`, `Connection` được đóng đúng thứ tự. Giải thích tại sao test chỉ gọi `verify(con).close()` là chưa đủ.
+**Exercise 1 — Fault Matrix.** For the DAO in Section 3, add a test failing at `rs.getBigDecimal("balance")` and verify `ResultSet`, `PreparedStatement`, and `Connection` close in order. Explain why asserting only `verify(con).close()` is inadequate.
 
-**Bài 2 — Close cũng lỗi.** Mô phỏng `executeQuery()` ném SQLException A, `ps.close()` ném SQLException B và `con.close()` ném SQLException C. Chứng minh caller nhận A và `getSuppressed()` có B, C. Sau đó thử trường hợp chỉ close lỗi mà phần đọc đã thành công.
+**Exercise 2 — Close Also Fails.** Simulate `executeQuery()` throwing SQLException A, `ps.close()` throwing SQLException B, and `con.close()` throwing SQLException C. Verify the caller receives A with B and C in `getSuppressed()`. Then test when reading succeeded and only close fails.
 
-**Bài 3 — Transaction thất bại.** Viết test cho `OrderStatusWriter`: lệnh UPDATE lỗi, rollback thành công rồi reset autoCommit; một test khác rollback lỗi nên không reset autoCommit. Nêu cách xác minh pool không cấp lại một connection hỏng trong integration test.
+**Exercise 3 — Transaction Failure.** Write tests for `OrderStatusWriter`: UPDATE fails, rollback succeeds, and `autoCommit` resets; another test where rollback fails so `autoCommit` is not reset. Explain how to verify a real pool does not reissue a broken connection in integration tests.
 
-**Bài 4 — Kết quả commit không rõ.** Trong hệ thống đơn hàng, `commit()` ném lỗi mất kết nối sau khi server đã xử lý commit. Tại sao test mock không thể khẳng định DB rollback? Thiết kế khóa request và truy vấn đối soát để tránh tạo đơn trùng.
+**Exercise 4 — Indeterminate Commit.** In an order system, `commit()` throws a disconnect error after the server already committed. Why can't mock tests prove DB rollback? Design a request key and reconciliation query to prevent duplicate orders.
 
-**Bài 5 — Test pool exhaustion.** Dựng pool có maximumPoolSize=1 và connectionTimeout ngắn. Cố ý giữ connection trong một scope test, xác nhận borrow thứ hai timeout, sau khi trả connection có thể borrow lại. Từ đó đề xuất test phát hiện rò rỉ sau 100 request lỗi.
+**Exercise 5 — Pool Exhaustion Test.** Configure a pool with `maximumPoolSize=1` and a short `connectionTimeout`. Hold one connection intentionally in a test block, assert a second borrow times out, and verify borrowing works again after return. Then propose a test detecting leaks across 100 failing requests.
 
-**Bài 6 — Đọc stream lớn.** Truy vấn BLOB qua `ResultSet.getBinaryStream()`, copy đến một `OutputStream` giả ném IOException sau N byte. Thiết kế các scope cleanup cho input stream, result set, statement và connection; test không còn active borrow sau lỗi.
+**Exercise 6 — Large Stream Reading.** Query a BLOB via `ResultSet.getBinaryStream()`, copy to a mock `OutputStream` that throws `IOException` after N bytes. Design nested cleanup scopes for the input stream, result set, statement, and connection; verify zero active borrows remain afterward.
 
-**Bài 7 — Cancel race.** Một thread đang `ResultSet.next()`, thread khác gửi tín hiệu hủy. Dùng `CountDownLatch` để tạo điểm hủy, kiểm tra driver có hỗ trợ `Statement.cancel()` và chứng minh worker vẫn kết thúc scope cleanup trong deadline được cấu hình.
+**Exercise 7 — Cancel Race.** One thread is inside `ResultSet.next()` while another sends a cancel signal. Use `CountDownLatch` to align cancellation, verify whether your driver supports `Statement.cancel()`, and prove the worker finishes cleanup within a configured deadline.
 
-## 19. Checklist cho test JDBC chống leak
+## 19. Checklist for Anti-Leak JDBC Tests
 
-- [ ] Đã xác định ai sở hữu `Connection`, `PreparedStatement`, `ResultSet` và các stream phụ?
-- [ ] Có `try-with-resources` ở mỗi cấp thích hợp, không trả tài nguyên JDBC ra ngoài scope đã đóng?
-- [ ] Test từng điểm lỗi: borrow, prepare, bind, execute, fetch, getter/mapper, commit, rollback và close?
-- [ ] Test cả đường `Optional.empty()`/`return`/`break` sớm?
-- [ ] Assert **đúng lỗi chính** và kiểm tra `getSuppressed()` khi cleanup cũng thất bại?
-- [ ] Assert thứ tự `ResultSet.close() → Statement.close() → Connection.close()`?
-- [ ] Với lỗi `getConnection()`, không cố đóng connection chưa được cấp?
-- [ ] Với transaction, assert rollback, commit, reset trạng thái và trường hợp rollback thất bại?
-- [ ] Không coi `Connection.close()` là bảo đảm tự rollback hoặc loại physical connection hỏng?
-- [ ] Có integration test với driver, DB và pool thật để xác minh active connections và khả năng borrow lại?
-- [ ] Có kiểm thử concurrency, timeout và cancel bằng latch/deadline thay cho sleep tùy tiện?
-- [ ] Với batch/generated keys/BLOB, đã đóng mọi ResultSet/stream phụ?
-- [ ] Có đo pool active/idle/pending, borrow duration và leak warnings theo ngữ cảnh?
-- [ ] Test không vô tình log SQL parameter, credential, PII hoặc dữ liệu nhạy cảm trong exception?
-- [ ] Khi `commit()` mơ hồ, có idempotency/đối soát thay vì retry ghi mù?
-- [ ] Các test gây mất kết nối và pool exhaustion chỉ chạy trên môi trường test có giới hạn?
+- [ ] Is ownership clear for `Connection`, `PreparedStatement`, `ResultSet`, and auxiliary streams?
+- [ ] Is `try-with-resources` used at every level, with no JDBC resource returned past a closed scope?
+- [ ] Are failures injected at borrow, prepare, bind, execute, fetch, getter/mapper, commit, rollback, and close?
+- [ ] Are `Optional.empty()` / early `return` / `break` paths tested?
+- [ ] Do tests assert the **exact primary failure** and inspect `getSuppressed()` when cleanup also fails?
+- [ ] Do tests verify close order `ResultSet.close() → Statement.close() → Connection.close()`?
+- [ ] When `getConnection()` fails, does code avoid trying to close an unacquired connection?
+- [ ] For transactions, do tests verify rollback, commit, state resets, and failing-rollback paths?
+- [ ] Do tests avoid assuming `Connection.close()` automatically rolls back or evicts broken physical connections?
+- [ ] Are there integration tests with real driver, DB, and pool confirming active counts and re-borrowability?
+- [ ] Are concurrency, timeouts, and cancellation tested using latches/deadlines instead of arbitrary sleeps?
+- [ ] For batches, generated keys, and BLOBs, are all auxiliary ResultSets/streams closed?
+- [ ] Are pool active/idle/pending counts, borrow durations, and leak warnings tracked contextually?
+- [ ] Do tests avoid logging SQL parameters, credentials, PII, or sensitive exception payloads?
+- [ ] When `commit()` is ambiguous, does logic reconcile idempotently instead of blindly retrying writes?
+- [ ] Do disconnect and pool-exhaustion tests run strictly in bounded test environments?
 
-**Kiểm thử rò rỉ tài nguyên khi thao tác thất bại** cần nhiều hơn một assertion “đã gọi `close()`”. Ở tầng Java, unit test chèn lỗi vào từng bước và xác nhận **đúng resource được đóng, đúng thứ tự, đúng ngoại lệ được giữ**. Ở tầng tích hợp, kiểm tra **pool thực sự nhận lại logical connection, DB không giữ transaction/cursor bất thường, công việc tiếp theo vẫn có thể lấy connection**. Kết hợp hai tầng này giúp ứng dụng JDBC xử lý lỗi mà không biến một vài request thất bại thành sự cố cạn kết nối của cả hệ thống.
+**Testing resource leaks when operations fail** takes more than asserting "`close()` was called." At the Java layer, unit tests inject faults at every step and confirm **the right resources close, in the right order, while preserving the primary exception**. At the integration layer, verify **the pool truly reclaims logical connections, the DB holds no stray transactions/cursors, and future work can keep borrowing**. Combining both layers keeps a few failing requests from snowballing into system-wide connection exhaustion.

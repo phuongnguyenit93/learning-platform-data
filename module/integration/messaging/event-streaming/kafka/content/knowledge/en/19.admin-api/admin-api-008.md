@@ -1,48 +1,48 @@
-# Quản lý ACL và quota bằng API
+# Managing ACLs and Quotas via API
 
-Kafka cho phép quản trị quyền truy cập và giới hạn tài nguyên của client thông qua các API quản trị. **ACL (Access Control List)** xác định principal nào được thực hiện thao tác nào trên topic, consumer group, cluster hoặc transactional ID. **Quota** giới hạn tốc độ dữ liệu hoặc mức sử dụng request của client, giúp một producer/consumer không chiếm quá nhiều tài nguyên broker.
+Kafka allows administering access permissions and client resource limits through administrative APIs. **ACLs (Access Control Lists)** specify which principals may perform which operations on topics, consumer groups, the cluster, or transactional IDs. **Quotas** limit client data rates or request usage, preventing a single producer or consumer from consuming excessive broker resources.
 
-Trong Java, các thao tác này được thực hiện qua `AdminClient`/`Admin` của Kafka Admin API. Ứng dụng quản trị có thể tạo, mô tả và xóa ACL; thay đổi và đọc quota theo user, client ID hoặc kết hợp nhiều thuộc tính entity. Để sử dụng an toàn, cần hiểu resource pattern, permission, phạm vi quota, quyền của principal quản trị và cách xác minh kết quả sau khi thay đổi.
+In Java, these operations are performed via `AdminClient`/`Admin` in the Kafka Admin API. Administrative applications can create, describe, and delete ACLs, and alter and read quotas by user, client ID, or a combination of entity attributes. To use them safely, you must understand resource patterns, permissions, quota scopes, administrative principal privileges, and post-change verification.
 
-## 1. Admin API quản lý ACL và quota như thế nào?
+## 1. How does the Admin API manage ACLs and quotas?
 
-`AdminClient` là client quản trị giao tiếp với Kafka cluster để thực hiện các thao tác như quản lý topic, partition, config, ACL, quota và consumer group. Admin API không phải là API gửi/đọc event; nó thay đổi metadata hoặc cấu hình quản trị của cluster.
+`AdminClient` is the administrative client that communicates with the Kafka cluster to perform operations such as managing topics, partitions, configs, ACLs, quotas, and consumer groups. The Admin API is not for producing or consuming events; it alters cluster metadata or administrative configurations.
 
-Hai nhóm API trong bài:
+The two API groups in this lesson:
 
-| Nhóm | API chính | Mục đích |
+| Group | Main APIs | Purpose |
 |---|---|---|
-| ACL | `createAcls()`, `describeAcls()`, `deleteAcls()` | Cấp, kiểm tra và thu hồi quyền truy cập |
-| Client quota | `alterClientQuotas()`, `describeClientQuotas()` | Thiết lập, xem và gỡ giới hạn theo client entity |
+| ACL | `createAcls()`, `describeAcls()`, `deleteAcls()` | Grant, inspect, and revoke access permissions |
+| Client quota | `alterClientQuotas()`, `describeClientQuotas()` | Configure, view, and remove limits per client entity |
 
-Các lời gọi Admin API thường trả về đối tượng kết quả bất đồng bộ chứa `KafkaFuture`. Ứng dụng cần chờ hoặc kết hợp future, đặt timeout, xử lý lỗi và đóng client đúng vòng đời. Không nên gọi các thao tác quản trị trên mỗi request nghiệp vụ; thường dùng trong provisioning pipeline, công cụ vận hành hoặc service quản trị riêng.
+Admin API calls typically return asynchronous result objects containing `KafkaFuture`. Applications must await or compose futures, enforce timeouts, handle errors, and close the client per lifecycle rules. Avoid calling administrative operations per business request; they belong in provisioning pipelines, operational tools, or dedicated admin services.
 
-## 2. Bật authorizer để Kafka thực thi ACL
+## 2. Enabling an authorizer for Kafka to enforce ACLs
 
-Khai báo ACL trong cluster chỉ có tác dụng khi broker được cấu hình authorizer phù hợp. Với Kafka chạy KRaft, authorizer tích hợp thường dùng là `StandardAuthorizer`:
+Declaring ACLs in a cluster only takes effect when brokers are configured with an appropriate authorizer. For Kafka running KRaft, the commonly used built-in authorizer is `StandardAuthorizer`:
 
 ```properties
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
 ```
 
-Với cluster dùng ZooKeeper và các bản Kafka cũ, cấu hình authorizer có thể là `kafka.security.authorizer.AclAuthorizer`. Không sao chép cấu hình authorizer giữa các kiến trúc/version mà không kiểm tra tài liệu đúng phiên bản.
+For ZooKeeper-based clusters and older Kafka versions, the authorizer configuration may be `kafka.security.authorizer.AclAuthorizer`. Do not copy authorizer settings across architectures/versions without consulting documentation for your exact version.
 
-Một số cấu hình liên quan:
+Related configurations:
 
 ```properties
 super.users=User:admin;User:kafka-broker
 allow.everyone.if.no.acl.found=false
 ```
 
-- `super.users` liệt kê principal có quyền quản trị vượt qua kiểm tra ACL thông thường. Cần bảo vệ các principal này rất chặt.
-- `allow.everyone.if.no.acl.found` điều khiển hành vi khi resource chưa có ACL phù hợp; với chế độ `false`, truy cập bị từ chối nếu không có ACL cho phép phù hợp.
-- Nếu bật authorizer mà chưa chuẩn bị ACL và superuser quản trị, ứng dụng có thể mất quyền truy cập cluster. Hãy cấu hình principal bootstrap/quản trị trước khi bật enforcement.
+- `super.users` lists principals with administrative privileges that bypass normal ACL checks. Protect these principals strictly.
+- `allow.everyone.if.no.acl.found` controls behavior when a resource has no matching ACLs; when set to `false`, access is denied unless a matching allow ACL exists.
+- If you enable the authorizer before preparing ACLs and administrative superusers, applications may lose access to the cluster. Configure bootstrap/admin principals before enabling enforcement.
 
-Authorizer cũng có thể kiểm soát các API quản trị. Principal chạy AdminClient cần được cấp quyền thích hợp để tạo/xem/xóa ACL hoặc thay đổi quota. Không dùng credential của superuser trong ứng dụng nghiệp vụ thông thường.
+The authorizer also governs administrative APIs. The principal running `AdminClient` must be granted appropriate permissions to create/view/delete ACLs or modify quotas. Do not use superuser credentials in ordinary business applications.
 
-## 3. Thành phần của một ACL
+## 3. Components of an ACL
 
-Một ACL Kafka kết hợp resource pattern và access control entry:
+A Kafka ACL pairs a resource pattern with an access control entry:
 
 ```text
 AclBinding
@@ -57,83 +57,83 @@ AclBinding
         └── permissionType
 ```
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Resource type | Loại tài nguyên được bảo vệ | `TOPIC`, `GROUP`, `CLUSTER`, `TRANSACTIONAL_ID` |
-| Resource name | Tên tài nguyên | `orders.events`, `order-handler` |
-| Pattern type | Cách so khớp tên resource | `LITERAL`, `PREFIXED` |
-| Principal | Danh tính client sau authentication | `User:orders-app` |
-| Host | Địa chỉ nguồn được phép | `*` hoặc địa chỉ IP |
-| Operation | Thao tác được kiểm soát | `READ`, `WRITE`, `DESCRIBE`, `ALTER` |
-| Permission type | Cho phép hoặc từ chối | `ALLOW`, `DENY` |
+| Resource type | Type of protected resource | `TOPIC`, `GROUP`, `CLUSTER`, `TRANSACTIONAL_ID` |
+| Resource name | Name of the resource | `orders.events`, `order-handler` |
+| Pattern type | How the resource name is matched | `LITERAL`, `PREFIXED` |
+| Principal | Client identity after authentication | `User:orders-app` |
+| Host | Allowed source address | `*` or an IP address |
+| Operation | Controlled operation | `READ`, `WRITE`, `DESCRIBE`, `ALTER` |
+| Permission type | Allow or deny | `ALLOW`, `DENY` |
 
-Principal thường có dạng `User:<name>` với SASL/SCRAM hoặc principal mapping phù hợp. Khi dùng TLS client authentication, tên principal phụ thuộc certificate principal builder/mapping. Hãy lấy principal thực tế từ cấu hình authentication và broker log; đừng mặc định tên principal luôn bằng username ứng dụng.
+Principals typically take the form `User:<name>` with SASL/SCRAM or appropriate principal mapping. When using TLS client authentication, the principal name depends on the certificate principal builder/mapping. Obtain the actual principal from authentication configuration and broker logs; never assume the principal name always equals the application username.
 
-## 4. Resource pattern: `LITERAL` và `PREFIXED`
+## 4. Resource patterns: `LITERAL` and `PREFIXED`
 
-ACL có thể áp dụng cho một resource cụ thể hoặc một nhóm resource có chung tiền tố:
+ACLs can apply to a specific resource or a group of resources sharing a prefix:
 
-| Pattern | Ví dụ | Phạm vi |
+| Pattern | Example | Scope |
 |---|---|---|
-| `LITERAL` | `orders.events` | Topic có tên chính xác `orders.events` |
-| `PREFIXED` | `orders.` | Các topic có tên bắt đầu bằng `orders.` |
+| `LITERAL` | `orders.events` | Topic named exactly `orders.events` |
+| `PREFIXED` | `orders.` | Topics whose names start with `orders.` |
 
-Ví dụ `PREFIXED` có thể cấp quyền cho `orders.created`, `orders.cancelled` và `orders.retry`. Điều này thuận tiện khi một service sở hữu một namespace topic, nhưng cần tránh prefix quá rộng như chuỗi rỗng hoặc `*` nếu không chủ đích.
+For example, `PREFIXED` can grant access to `orders.created`, `orders.cancelled`, and `orders.retry`. This is convenient when a service owns a topic namespace, but avoid overly broad prefixes like an empty string or `*` unless intended.
 
-Khi tạo ACL, dùng `LITERAL` hoặc `PREFIXED`. Các pattern filter trong API truy vấn/xóa còn có thể dùng kiểu lọc như `ANY` hoặc `MATCH` tùy trường hợp; chúng là cách chọn ACL cần thao tác, không phải pattern cấp quyền để tạo mới.
+When creating ACLs, use `LITERAL` or `PREFIXED`. Pattern filters in query/delete APIs can also use filter types such as `ANY` or `MATCH` depending on the case; those are ways to select target ACLs for operations, not patterns for creating new grants.
 
-## 5. Operation thường dùng
+## 5. Commonly used operations
 
-Một số operation phổ biến:
+Common operations:
 
-| Operation | Ý nghĩa khái quát |
+| Operation | General meaning |
 |---|---|
-| `READ` | Đọc dữ liệu hoặc sử dụng resource trong ngữ cảnh yêu cầu READ |
-| `WRITE` | Ghi dữ liệu vào resource |
-| `CREATE` | Tạo resource |
-| `DELETE` | Xóa resource |
-| `ALTER` | Thay đổi resource hoặc cấu hình trong phạm vi được hỗ trợ |
-| `DESCRIBE` | Đọc metadata của resource |
-| `DESCRIBE_CONFIGS` | Xem cấu hình resource |
-| `ALTER_CONFIGS` | Thay đổi cấu hình resource |
-| `CLUSTER_ACTION` | Thao tác nội bộ/cluster action theo yêu cầu của một số tính năng |
-| `IDEMPOTENT_WRITE` | Quyền cần cho một số luồng producer idempotent khi authorizer kiểm tra cluster resource |
-| `ALL` | Tất cả operation áp dụng cho resource đó |
+| `READ` | Read data or use a resource in a context requiring READ |
+| `WRITE` | Write data to a resource |
+| `CREATE` | Create a resource |
+| `DELETE` | Delete a resource |
+| `ALTER` | Modify a resource or configuration within supported scope |
+| `DESCRIBE` | Read resource metadata |
+| `DESCRIBE_CONFIGS` | View resource configurations |
+| `ALTER_CONFIGS` | Modify resource configurations |
+| `CLUSTER_ACTION` | Internal/cluster actions required by certain features |
+| `IDEMPOTENT_WRITE` | Permission needed for some idempotent producer flows when the authorizer checks the cluster resource |
+| `ALL` | All applicable operations on that resource |
 
-Operation hợp lệ phụ thuộc resource type và Kafka version. Không cấp `ALL` chỉ để khắc phục lỗi authorization mà chưa xác định API nào đang bị từ chối.
+Valid operations depend on the resource type and Kafka version. Do not grant `ALL` merely to resolve an authorization error without first identifying which API is being rejected.
 
-### Ví dụ quyền tối thiểu theo workload
+### Minimum permission examples by workload
 
-| Workload | ACL thường cần xem xét |
+| Workload | ACLs typically needed |
 |---|---|
-| Producer ghi topic | `WRITE` và thường cần `DESCRIBE` trên topic; `CREATE` chỉ khi ứng dụng được phép tạo topic |
-| Consumer đọc topic | `READ` và thường cần `DESCRIBE` trên topic; `READ` trên consumer group |
-| Producer idempotent | Ngoài quyền topic, có thể cần `IDEMPOTENT_WRITE` trên `CLUSTER` tùy authorizer/version/cấu hình |
-| Transactional producer | Quyền trên topic và `WRITE`/`DESCRIBE` trên `TRANSACTIONAL_ID`; quyền cluster liên quan idempotent producer tùy phiên bản |
-| Admin quản lý ACL | Quyền quản trị ACL trên cluster theo authorizer và principal được cấu hình |
-| Admin thay đổi quota | Quyền quản trị cấu hình/quota theo authorizer và phiên bản Kafka |
+| Producer writing a topic | `WRITE` and usually `DESCRIBE` on the topic; `CREATE` only if the app may create topics |
+| Consumer reading a topic | `READ` and usually `DESCRIBE` on the topic; `READ` on the consumer group |
+| Idempotent producer | Beyond topic permissions, may need `IDEMPOTENT_WRITE` on `CLUSTER` depending on authorizer/version/config |
+| Transactional producer | Permissions on topics and `WRITE`/`DESCRIBE` on `TRANSACTIONAL_ID`; cluster permissions for idempotent producer per version |
+| Admin managing ACLs | ACL admin permissions on the cluster per authorizer and configured principal |
+| Admin altering quotas | Config/quota admin permissions per authorizer and Kafka version |
 
-Đây là hướng dẫn phân loại quyền, không phải một bộ ACL cố định cho mọi cluster. Một số API kiểm tra nhiều resource trong một thao tác; hãy kiểm tra `AuthorizationException` và broker audit/log để xác định resource/operation thực tế bị từ chối.
+This is a guideline for classifying permissions, not a fixed ACL set for every cluster. Some APIs check multiple resources in one operation; inspect `AuthorizationException` and broker audit/logs to pinpoint the exact denied resource/operation.
 
-## 6. ALLOW, DENY và nguyên tắc cấp quyền
+## 6. ALLOW, DENY, and granting principles
 
-ACL `ALLOW` cho phép principal thực hiện operation phù hợp trên resource. ACL `DENY` từ chối thao tác khi điều kiện principal/host/resource/operation khớp.
+An `ALLOW` ACL permits a principal to execute a matching operation on a resource. A `DENY` ACL rejects the operation when principal/host/resource/operation conditions match.
 
-Trong mô hình ACL Kafka, một rule DENY khớp có thể chặn quyền được cấp bởi rule ALLOW khác. Vì vậy, không nên tạo DENY rộng như `User:*` hoặc prefix lớn nếu chưa mô phỏng đầy đủ các principal bị ảnh hưởng.
+In Kafka's ACL model, a matching `DENY` rule can block access granted by another `ALLOW` rule. Therefore, avoid creating broad `DENY` rules like `User:*` or large prefixes without simulating all affected principals.
 
-Nguyên tắc thực hành:
+Best practices:
 
-- Mặc định từ chối và cấp đúng quyền cần thiết.
-- Cấp ACL cho service principal riêng, không dùng chung một user cho nhiều ứng dụng.
-- Giới hạn resource theo `LITERAL` nếu chỉ cần một topic.
-- Dùng `PREFIXED` khi namespace được quản lý và có owner rõ ràng.
-- Hạn chế host bằng IP/network identity khi kiến trúc cho phép; `*` mở rộng phạm vi tới mọi host.
-- Không dùng `ALL` nếu chỉ cần `READ` hoặc `WRITE`.
-- Kiểm tra ACL hiện tại trước khi thêm DENY hoặc xóa hàng loạt.
+- Default deny and grant only required permissions.
+- Issue ACLs per dedicated service principal; do not share one user across multiple applications.
+- Scope resources to `LITERAL` when only one topic is needed.
+- Use `PREFIXED` when a namespace is managed and has a clear owner.
+- Restrict hosts by IP/network identity when architecture permits; `*` opens scope to all hosts.
+- Do not use `ALL` if only `READ` or `WRITE` is needed.
+- Inspect existing ACLs before adding `DENY` rules or performing bulk deletions.
 
-## 7. Tạo ACL bằng Kafka Admin API
+## 7. Creating ACLs via the Kafka Admin API
 
-Ví dụ cấp quyền cho principal `User:orders-app` ghi topic `orders.events` từ mọi host:
+Example granting `User:orders-app` permission to write to topic `orders.events` from any host:
 
 ```java
 import java.util.List;
@@ -153,7 +153,7 @@ import org.apache.kafka.common.acl.AccessControlEntry;
 Properties props = new Properties();
 props.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
 props.put(AdminClientConfig.CLIENT_ID_CONFIG, "acl-quota-admin");
-// Thêm security.protocol, SASL/TLS properties theo cluster thực tế.
+// Add security.protocol and SASL/TLS properties for your actual cluster.
 
 try (AdminClient admin = AdminClient.create(props)) {
     AclBinding binding = new AclBinding(
@@ -173,15 +173,15 @@ try (AdminClient admin = AdminClient.create(props)) {
 }
 ```
 
-Đoạn code dùng `LITERAL` và chỉ cấp `WRITE` trên một topic. Nếu producer cần metadata topic, hãy xem xét cấp thêm `DESCRIBE`. `AdminClient` phải được tạo bằng principal có quyền quản trị ACL; credential và TLS properties nên lấy từ secret/configuration an toàn.
+The snippet uses `LITERAL` and grants only `WRITE` on one topic. If the producer needs topic metadata, consider also granting `DESCRIBE`. `AdminClient` must be created using a principal with ACL administration rights; retrieve credentials and TLS properties from a secure secret/config provider.
 
-### Cấp quyền theo prefix
+### Granting permissions by prefix
 
-Đổi `PatternType.LITERAL` thành `PatternType.PREFIXED` và tên resource thành `orders.` để áp dụng cho namespace topic. Trước khi dùng prefix, xác nhận không có topic ngoài phạm vi nghiệp vụ đang dùng cùng tiền tố.
+Change `PatternType.LITERAL` to `PatternType.PREFIXED` and set the resource name to `orders.` to apply to a topic namespace. Before using a prefix, confirm no out-of-scope topics share the same prefix.
 
-## 8. Đọc ACL hiện tại
+## 8. Reading existing ACLs
 
-Để kiểm tra ACL của cluster, dùng `describeAcls()`:
+To inspect cluster ACLs, use `describeAcls()`:
 
 ```java
 import java.util.Collection;
@@ -200,15 +200,15 @@ for (AclBinding binding : bindings) {
 }
 ```
 
-`AclBindingFilter.ANY` truy vấn các ACL mà principal hiện tại có quyền xem. Với cluster lớn, có thể tạo filter cụ thể theo resource/principal để giảm dữ liệu trả về. Kết quả describe là cơ sở để xác minh thay đổi và lập kế hoạch thu hồi quyền.
+`AclBindingFilter.ANY` queries ACLs the current principal is permitted to view. In large clusters, construct specific filters by resource/principal to reduce returned data. Describe output provides the baseline to verify changes and plan revocations.
 
-Không ghi toàn bộ ACL hoặc principal nhạy cảm vào log công khai. Kết quả này có thể tiết lộ cấu trúc topic, service identity và quyền truy cập của hệ thống.
+Do not write full ACL dumps or sensitive principals to public logs. Such output can expose topic structure, service identities, and system access permissions.
 
-## 9. Xóa ACL bằng filter
+## 9. Deleting ACLs using filters
 
-API xóa ACL nhận danh sách `AclBindingFilter`. Mỗi filter có thể khớp một hoặc nhiều rule; filter càng rộng thì nguy cơ xóa nhầm càng cao.
+The ACL deletion API takes a list of `AclBindingFilter` instances. Each filter can match one or more rules; the broader the filter, the higher the risk of unintended deletion.
 
-Ví dụ xóa đúng quyền `WRITE` của `User:orders-app` trên topic literal `orders.events`:
+Example deleting only `WRITE` permission for `User:orders-app` on literal topic `orders.events`:
 
 ```java
 import org.apache.kafka.common.acl.AclBindingFilter;
@@ -231,41 +231,41 @@ admin.deleteAcls(List.of(filter))
         .get(10, TimeUnit.SECONDS);
 ```
 
-Trước khi xóa, nên `describeAcls()` với filter tương ứng để biết chính xác rule nào sẽ bị ảnh hưởng. Không dùng `AclBindingFilter.ANY` cho thao tác xóa trong routine thông thường. Sau khi xóa, đọc lại ACL và chạy kiểm tra truy cập từ principal liên quan.
+Before deleting, call `describeAcls()` with the corresponding filter to see exactly which rules will be affected. Do not use `AclBindingFilter.ANY` for deletion in routine operations. After deleting, re-read ACLs and run access checks from the affected principal.
 
-## 10. Quota là gì?
+## 10. What is a quota?
 
-Quota giới hạn mức sử dụng tài nguyên của client để một ứng dụng không làm ảnh hưởng quá lớn tới các workload khác. Kafka có thể áp dụng quota theo user, client ID hoặc kết hợp các thuộc tính entity.
+Quotas limit client resource consumption so one application cannot unduly impact other workloads. Kafka can enforce quotas by user, client ID, or a combination of entity attributes.
 
-Các quota thường gặp:
+Common quotas:
 
-| Quota key | Đơn vị/ý nghĩa |
+| Quota key | Unit / meaning |
 |---|---|
-| `producer_byte_rate` | Tốc độ dữ liệu producer gửi, tính theo byte/giây |
-| `consumer_byte_rate` | Tốc độ dữ liệu consumer nhận, tính theo byte/giây |
-| `request_percentage` | Tỷ lệ phần trăm thời gian xử lý request được phân bổ cho client trên broker |
+| `producer_byte_rate` | Producer send data rate in bytes/second |
+| `consumer_byte_rate` | Consumer receive data rate in bytes/second |
+| `request_percentage` | Percentage of broker request-processing time allocated to the client |
 
-Kafka thực thi quota bằng cơ chế throttle/delay request khi client vượt mức. Quota không phải giới hạn chính xác kiểu “không bao giờ vượt một byte”; request có thể được chấp nhận rồi bị trì hoãn để tốc độ trung bình trở về giới hạn. Client có thể quan sát thời gian throttle trong response và metric.
+Kafka enforces quotas by throttling/delaying requests when a client exceeds its limit. A quota is not a hard "never exceed a single byte" cap; requests may be accepted and then delayed so the average rate returns to the limit. Clients can observe throttle time in responses and metrics.
 
-Quota thường được thực thi theo broker. Khi client kết nối tới nhiều broker, tổng thông lượng quan sát được phụ thuộc số broker, phân bố partition, request routing và cách quota được áp dụng trên từng broker. Không coi `producer_byte_rate=1 MB/s` là cam kết tổng throughput toàn cluster luôn chính xác 1 MB/s cho mọi topology.
+Quotas are typically enforced per broker. When a client connects to multiple brokers, total observed throughput depends on broker count, partition distribution, request routing, and per-broker quota enforcement. Do not treat `producer_byte_rate=1 MB/s` as a guaranteed cluster-wide aggregate cap of exactly 1 MB/s across every topology.
 
-## 11. Quota entity: user và client ID
+## 11. Quota entities: user and client ID
 
-Một quota entity có thể gồm một hoặc nhiều thành phần:
+A quota entity can consist of one or more components:
 
-| Entity component | Ví dụ | Mục đích |
+| Entity component | Example | Purpose |
 |---|---|---|
-| `user` | `orders-app` | Áp dụng cho các client xác thực dưới cùng user principal |
-| `client-id` | `orders-producer-1` | Áp dụng cho client có `client.id` tương ứng |
-| Kết hợp `user` + `client-id` | user `orders-app`, client ID `orders-producer-1` | Giới hạn riêng một client trong phạm vi user |
+| `user` | `orders-app` | Applies to clients authenticated under the same user principal |
+| `client-id` | `orders-producer-1` | Applies to clients with the matching `client.id` |
+| Combined `user` + `client-id` | user `orders-app`, client ID `orders-producer-1` | Isolates a specific client within a user's scope |
 
-`client.id` là metadata định danh client do ứng dụng cấu hình; nó không thay thế authentication principal và không phải secret. Nếu chỉ đặt quota theo client ID mà ứng dụng có thể tự đổi client ID, quota không phải cơ chế bảo mật. Dùng user identity để phân tách workload đáng tin cậy, sau đó thêm client ID nếu cần tinh chỉnh.
+`client.id` is client-supplied metadata; it does not replace authentication principals and is not a secret. If quotas are set only by `client-id` and applications can freely change their `client.id`, the quota is not a security control. Use user identity for trustworthy workload isolation, then add `client-id` if finer granularity is needed.
 
-Quota có thể có cấu hình cụ thể cho entity và cấu hình mặc định theo loại entity. Khi cần quản trị default quota, phải hiểu cách Kafka kết hợp entity cụ thể và entity mặc định ở phiên bản đang chạy; không suy ra rằng quota của user và quota của client ID luôn cộng hoặc thay thế nhau theo một phép tính đơn giản.
+Quotas can have explicit entity settings and per-entity-type defaults. When managing default quotas, understand how your running Kafka version resolves explicit vs. default entities; do not assume user quotas and client-ID quotas always add or override by a simple rule.
 
-## 12. Thay đổi quota bằng `alterClientQuotas()`
+## 12. Modifying quotas with `alterClientQuotas()`
 
-Ví dụ đặt giới hạn producer 1 MiB/s và consumer 2 MiB/s cho user `orders-app`:
+Example setting a producer limit of 1 MiB/s and consumer limit of 2 MiB/s for user `orders-app`:
 
 ```java
 import java.util.List;
@@ -289,9 +289,9 @@ admin.alterClientQuotas(List.of(alteration))
         .get(10, TimeUnit.SECONDS);
 ```
 
-Giá trị `request_percentage=25` là 25% theo quota metric của broker, không phải 25% CPU máy chủ theo cách đo tùy ý của ứng dụng. Các quota key được hỗ trợ và cách đo có thể khác theo Kafka version; xác minh với cluster trước khi áp dụng.
+`request_percentage=25` represents 25% according to the broker's quota metric, not 25% of host CPU as arbitrarily measured by an application. Supported quota keys and measurement semantics can vary across Kafka versions; verify against your cluster before applying.
 
-### Quota theo user và client ID kết hợp
+### Combined user and client ID quota
 
 ```java
 ClientQuotaEntity entity = new ClientQuotaEntity(Map.of(
@@ -299,11 +299,11 @@ ClientQuotaEntity entity = new ClientQuotaEntity(Map.of(
         ClientQuotaEntity.CLIENT_ID, "orders-producer-1"));
 ```
 
-Entity kết hợp giúp đặt quota cụ thể cho một client của một user. Cần chọn `client.id` ổn định và duy nhất theo workload để metric và quota dễ quản trị.
+Combined entities set specific quotas for one client belonging to a user. Choose stable, unique `client.id` values per workload so metrics and quotas remain manageable.
 
-## 13. Đọc quota đã cấu hình
+## 13. Reading configured quotas
 
-Dùng `describeClientQuotas()` với filter theo entity:
+Use `describeClientQuotas()` with an entity filter:
 
 ```java
 import java.util.Map;
@@ -324,11 +324,11 @@ quotas.forEach((quotaEntity, values) ->
         System.out.println(quotaEntity + " -> " + values));
 ```
 
-Filter `contains` cho phép tìm entity có thành phần user tương ứng; entity có thể còn chứa client ID nếu quota được cấu hình theo tổ hợp. Nếu cần khớp chính xác toàn bộ entity, dùng filter chính xác phù hợp với API version và kiểm tra kết quả trả về.
+The `contains` filter finds entities containing that user component; returned entities may also contain a client ID if configured as a combination. If you need an exact full-entity match, use the appropriate exact-match filter for your API version and inspect the returned entities.
 
-## 14. Gỡ một quota
+## 14. Removing a quota
 
-Để xóa một quota key khỏi entity, truyền giá trị `null` cho operation tương ứng:
+To remove a quota key from an entity, pass `null` for the operation value:
 
 ```java
 ClientQuotaAlteration removeProducerRate = new ClientQuotaAlteration(
@@ -340,13 +340,13 @@ admin.alterClientQuotas(List.of(removeProducerRate))
         .get(10, TimeUnit.SECONDS);
 ```
 
-Thao tác này loại bỏ cấu hình `producer_byte_rate` của entity cụ thể. Sau khi xóa, Kafka có thể áp dụng quota phù hợp khác từ entity/default configuration. Nó không có nghĩa là producer được miễn mọi quota.
+This removes the `producer_byte_rate` configuration for the specific entity. Afterward, Kafka may apply another matching quota from entity or default configurations. It does not mean the producer becomes exempt from all quotas.
 
-Để gỡ nhiều key, thêm một `Op(key, null)` cho từng key. Trước khi xóa quota, đọc cấu hình hiện tại và xác định default quota nào sẽ có hiệu lực sau thao tác.
+To remove multiple keys, add an `Op(key, null)` for each key. Before removing a quota, read current settings and identify which default quota will take effect afterward.
 
-## 15. `AdminClient` trong Spring Boot
+## 15. `AdminClient` in Spring Boot
 
-Trong ứng dụng Spring, có thể tạo một bean `AdminClient` dùng chung cho các service quản trị:
+In Spring applications, you can expose a shared `AdminClient` bean for administrative services:
 
 ```java
 import org.apache.kafka.clients.admin.AdminClient;
@@ -364,128 +364,128 @@ public class KafkaAdminApiConfiguration {
 }
 ```
 
-Bean này dùng cấu hình từ `KafkaAdmin`, bao gồm bootstrap server và security properties đã khai báo trong Spring Boot. Tên method/cách expose configuration có thể khác theo Spring Kafka version; nếu dự án quản lý nhiều cluster hoặc nhiều principal, nên tạo AdminClient riêng theo cluster và mục đích quản trị.
+This bean uses configuration from `KafkaAdmin`, including bootstrap servers and security properties declared in Spring Boot. Method names and configuration exposure vary by Spring Kafka version; if a project manages multiple clusters or principals, create dedicated `AdminClient` instances per cluster and administrative purpose.
 
-Không inject AdminClient quản trị quyền cao vào mọi business service. Có thể tách một provisioning/admin service có API nội bộ được xác thực và audit, còn producer/consumer chỉ nhận credential quyền tối thiểu của mình.
+Do not inject a high-privilege `AdminClient` into every business service. Separate a provisioning/admin service with authenticated, audited internal APIs, while producers and consumers receive only their own least-privilege credentials.
 
-## 16. Xử lý lỗi và timeout của Admin API
+## 16. Admin API error handling and timeouts
 
-Admin API bất đồng bộ và có thể gặp các lỗi:
+The Admin API is asynchronous and can encounter errors:
 
-| Lỗi/hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Error / symptom | Possible cause | Resolution |
 |---|---|---|
-| `AuthorizationException` | Principal không có quyền thực hiện thao tác quản trị hoặc truy cập resource | Xác minh principal, authorizer và resource/operation cần cấp |
-| `ClusterAuthorizationException` | Thiếu quyền trên cluster cho API quản trị | Cấp quyền quản trị tối thiểu theo authorizer/version; không nâng thành superuser ngay |
-| `InvalidRequestException` | ACL/filter/quota entity hoặc giá trị không hợp lệ | Kiểm tra resource type, pattern, operation, entity key và quota key |
-| `UnsupportedVersionException` | Broker không hỗ trợ API version/feature client yêu cầu | Dùng client tương thích hoặc nâng cấp broker theo kế hoạch |
-| `TimeoutException` | Broker/coordinator/network không trả kết quả đúng hạn | Kiểm tra cluster health và kết quả trạng thái trước khi gửi lại thao tác |
-| `SaslAuthenticationException` / lỗi TLS | Credential, mechanism hoặc certificate sai | Kiểm tra cấu hình bảo mật và secret/certificate |
-| Một phần thao tác thành công | Batch có nhiều ACL/entity và một số phần tử lỗi | Kiểm tra kết quả theo từng filter/entity; không giả định cả batch rollback |
+| `AuthorizationException` | Principal lacks permission for the admin operation or resource | Verify principal, authorizer, and required resource/operation |
+| `ClusterAuthorizationException` | Lacks cluster permission for the admin API | Grant minimum required admin rights per authorizer/version; do not escalate to superuser immediately |
+| `InvalidRequestException` | Invalid ACL/filter/quota entity or value | Verify resource type, pattern, operation, entity key, and quota key |
+| `UnsupportedVersionException` | Broker does not support the requested API version/feature | Use a compatible client or upgrade brokers as planned |
+| `TimeoutException` | Broker/coordinator/network did not return in time | Check cluster health and verify state before resending |
+| `SaslAuthenticationException` / TLS error | Wrong credentials, mechanism, or certificate | Check security config and secrets/certificates |
+| Partial batch success | Batch had multiple ACLs/entities and some failed | Inspect results per filter/entity; do not assume full batch rollback |
 
-Với `createAcls`, `deleteAcls` và `alterClientQuotas`, cần phân biệt timeout với thao tác chắc chắn thất bại. Nếu client timeout sau khi broker đã áp dụng thay đổi, gửi lại có thể không tạo kết quả như dự kiến hoặc tác động lên trạng thái mới hơn. Sau timeout, gọi describe để xác minh trạng thái hiện tại trước khi retry.
+With `createAcls`, `deleteAcls`, and `alterClientQuotas`, distinguish timeouts from confirmed failures. If the client times out after the broker already applied the change, resending may produce unexpected outcomes or overwrite newer state. After a timeout, call describe to verify the current state before retrying.
 
-Đặt timeout chờ future trong ứng dụng và cấu hình request timeout phù hợp. Không block event loop hoặc request thread quan trọng trong thời gian dài chỉ để chờ thao tác Admin API.
+Set future wait timeouts in the application and configure appropriate request timeouts. Do not block event loops or critical request threads for extended periods waiting on Admin API operations.
 
-## 17. Quy trình thay đổi ACL/quota an toàn
+## 17. Safe ACL/quota change workflow
 
-Một quy trình vận hành có thể gồm:
+An operational workflow may include:
 
-1. Xác định owner, principal, resource và lý do thay đổi.
-2. Đọc ACL/quota hiện tại bằng `describeAcls()` hoặc `describeClientQuotas()`.
-3. Xây dựng thay đổi nhỏ nhất đáp ứng yêu cầu; xác định rõ literal/prefix, host, operation và quota entity.
-4. Review tác động tới producer, consumer, transactional producer và workload khác.
-5. Áp dụng trước trên môi trường staging hoặc một principal/topic thử nghiệm.
-6. Gọi Admin API và chờ kết quả với timeout.
-7. Đọc lại cấu hình sau thay đổi để xác minh.
-8. Kiểm tra truy cập thực tế bằng principal liên quan và theo dõi throttle/authorization error.
-9. Lưu audit: người yêu cầu, người duyệt, thời điểm, diff trước/sau và lý do.
-10. Có phương án rollback cụ thể, không xóa ACL/quota rộng khi chưa xác định trạng thái ban đầu.
+1. Identify the owner, principal, resource, and reason for the change.
+2. Read current ACLs/quotas with `describeAcls()` or `describeClientQuotas()`.
+3. Construct the smallest change meeting requirements; specify literal/prefix, host, operation, and quota entity clearly.
+4. Review impact on producers, consumers, transactional producers, and other workloads.
+5. Apply first in staging or on a test principal/topic.
+6. Call the Admin API and await the result with a timeout.
+7. Re-read configurations after the change to verify.
+8. Test actual access with the target principal and monitor throttle/authorization errors.
+9. Record audit logs: requester, approver, timestamp, before/after diff, and reason.
+10. Have a concrete rollback plan; do not delete broad ACLs/quotas without knowing the initial state.
 
-Admin API không cung cấp một dry-run tổng quát bảo đảm mô phỏng mọi tác động của ACL/quota. Có thể xây dựng bước preview trong tooling bằng cách đọc trạng thái hiện tại và tính diff, nhưng preview của ứng dụng không thay thế kiểm thử trên cluster.
+The Admin API does not provide a general-purpose dry-run that simulates every ACL/quota effect. You can build a preview step in tooling by reading current state and computing diffs, but application previews do not replace cluster testing.
 
-## 18. Theo dõi quota và tác động tới client
+## 18. Monitoring quotas and client impact
 
-Khi quota bị vượt, broker có thể throttle request thay vì từ chối ngay. Ứng dụng nên quan sát:
+When quotas are exceeded, brokers may throttle requests rather than rejecting them immediately. Applications should monitor:
 
-- Producer `produce-throttle-time-avg` và `produce-throttle-time-max`.
-- Consumer `fetch-throttle-time-avg` và `fetch-throttle-time-max`.
-- Request latency, request rate và throughput theo client ID/user.
-- Consumer lag và producer delivery latency.
-- Broker request queue, network processor và request handler utilization.
-- Sự khác biệt giữa client có quota và client không có quota.
+- Producer `produce-throttle-time-avg` and `produce-throttle-time-max`.
+- Consumer `fetch-throttle-time-avg` and `fetch-throttle-time-max`.
+- Request latency, request rate, and throughput per client ID/user.
+- Consumer lag and producer delivery latency.
+- Broker request queue, network processor, and request handler utilization.
+- Differences between quota-constrained clients and unconstrained clients.
 
-Tên metric phụ thuộc Kafka client/broker version và hệ thống exporter. Quota quá thấp có thể làm consumer lag tăng hoặc producer delivery timeout xảy ra nếu ứng dụng không tính thời gian throttle vào deadline. Quota quá cao có thể không tạo được sự cô lập tài nguyên mong muốn.
+Exact metric names depend on Kafka client/broker versions and exporters. Quotas set too low can increase consumer lag or trigger producer delivery timeouts if applications do not factor throttle time into deadlines. Quotas set too high may fail to achieve desired resource isolation.
 
-Nên điều chỉnh quota bằng cách quan sát tải baseline và tải đỉnh, sau đó thay đổi từng bước. Quota không thay thế capacity planning, partition planning hoặc giới hạn concurrency ở ứng dụng.
+Tune quotas by measuring baseline and peak loads, then adjusting incrementally. Quotas do not replace capacity planning, partition planning, or application concurrency limits.
 
-## 19. Ví dụ chính sách cho hệ thống orders
+## 19. Example policy for an orders system
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- Producer `orders-app` ghi `orders.events`.
-- Consumer `billing-app` đọc `orders.events` trong group `billing-workers`.
-- Producer `orders-app` có `client.id=orders-producer-1`.
+- Producer `orders-app` writing to `orders.events`.
+- Consumer `billing-app` reading `orders.events` in group `billing-workers`.
+- Producer `orders-app` using `client.id=orders-producer-1`.
 
-Một chính sách tối thiểu có thể là:
+A minimal policy might be:
 
 | Principal | Resource | Operation | Permission |
 |---|---|---|---|
-| `User:orders-app` | Topic `orders.events` (LITERAL) | `WRITE`, `DESCRIBE` | ALLOW |
-| `User:billing-app` | Topic `orders.events` (LITERAL) | `READ`, `DESCRIBE` | ALLOW |
-| `User:billing-app` | Group `billing-workers` (LITERAL) | `READ` | ALLOW |
+| `User:orders-app` | Topic `orders.events` (`LITERAL`) | `WRITE`, `DESCRIBE` | `ALLOW` |
+| `User:billing-app` | Topic `orders.events` (`LITERAL`) | `READ`, `DESCRIBE` | `ALLOW` |
+| `User:billing-app` | Group `billing-workers` (`LITERAL`) | `READ` | `ALLOW` |
 
-Quota có thể đặt cho user `orders-app` và tinh chỉnh thêm theo client ID `orders-producer-1`, ví dụ `producer_byte_rate` và `request_percentage`. Giá trị quota phải dựa trên throughput cần thiết và capacity broker, không chọn tùy ý.
+Quotas can be set for user `orders-app` and refined further by client ID `orders-producer-1`, such as `producer_byte_rate` and `request_percentage`. Quota values must be based on required throughput and broker capacity, not chosen arbitrarily.
 
-Nếu `orders-app` dùng transactional producer, bổ sung ACL trên transactional ID tương ứng và quyền cluster cần thiết theo cấu hình. Không cấp quyền đọc topic cho producer chỉ vì producer cần ghi; tách quyền theo vai trò thực tế.
+If `orders-app` uses a transactional producer, add ACLs on the corresponding transactional ID and required cluster permissions per configuration. Do not grant topic read permissions to a producer just because it writes; separate permissions by actual role.
 
-## 20. Lỗi thường gặp
+## 20. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Producer bị `TopicAuthorizationException` | Thiếu `WRITE` hoặc `DESCRIBE` trên topic | Xác định principal thật và cấp đúng operation trên topic |
-| Consumer bị `GroupAuthorizationException` | Thiếu `READ` trên group hoặc group ID không khớp ACL | Kiểm tra `group.id` và ACL resource `GROUP` |
-| ACL tồn tại nhưng client vẫn bị từ chối | Principal mapping/host/resource pattern/operation không khớp hoặc có DENY | Describe ACL, kiểm tra broker log và principal thực tế |
-| ACL prefix cấp rộng hơn dự kiến | Dùng `PREFIXED` với namespace chung | Thu hẹp prefix hoặc chuyển sang `LITERAL` |
-| Xóa ACL làm service khác mất quyền | Filter xóa khớp nhiều binding hơn dự kiến | Describe trước, dùng filter cụ thể và lưu diff/rollback |
-| Admin API bị authorization exception | AdminClient dùng principal không có quyền quản trị | Cấp quyền quản trị tối thiểu hoặc dùng principal quản trị riêng |
-| Producer bị throttle | Quota producer byte rate hoặc request percentage thấp | Describe quota, kiểm tra client identity và điều chỉnh theo capacity |
-| Client ID quota không áp dụng | `client.id` runtime khác giá trị entity | Kiểm tra cấu hình client ID và entity trong quota |
-| Quota xóa nhưng client vẫn bị giới hạn | Có quota cụ thể/default khác còn hiệu lực | Describe các entity liên quan và kiểm tra quota kế thừa/áp dụng |
-| Admin future timeout nhưng thay đổi đã có hiệu lực | Broker áp dụng xong nhưng response bị mất | Describe trạng thái trước khi retry |
+| Producer gets `TopicAuthorizationException` | Missing `WRITE` or `DESCRIBE` on the topic | Determine the true principal and grant the right topic operations |
+| Consumer gets `GroupAuthorizationException` | Missing `READ` on the group or `group.id` does not match ACL | Check `group.id` and `GROUP` ACL resources |
+| ACL exists yet client is still denied | Principal mapping/host/resource pattern/operation mismatch or a `DENY` rule | Describe ACLs, inspect broker logs, and verify actual principal |
+| Prefix ACL grants broader access than intended | Used `PREFIXED` with a shared namespace | Narrow the prefix or switch to `LITERAL` |
+| Deleting ACL breaks another service | Deletion filter matched more bindings than expected | Describe first, use specific filters, and save diff/rollback |
+| Admin API hits authorization exception | `AdminClient` uses a principal without admin permissions | Grant minimum admin permissions or use a dedicated admin principal |
+| Producer is throttled | Low producer byte rate or request percentage quota | Describe quotas, check client identity, and tune for capacity |
+| Client ID quota does not apply | Runtime `client.id` differs from entity value | Verify client ID configuration and quota entity |
+| Quota deleted yet client remains throttled | Another specific or default quota is still active | Describe related entities and inspect inherited/applied quotas |
+| Admin future times out yet change took effect | Broker finished applying but response was lost | Describe state before retrying |
 
-## 21. Checklist production
+## 21. Production checklist
 
-**ACL:**
+**ACLs:**
 
-- Authorizer được bật và tương thích với kiến trúc/version Kafka.
-- Có principal quản trị bootstrap/superuser được bảo vệ.
-- Principal ứng dụng tách biệt theo service.
-- Resource type, tên, pattern, host và operation được xác định cụ thể.
-- Dùng `LITERAL` mặc định; chỉ dùng `PREFIXED` khi namespace được quản lý.
-- Kiểm tra DENY và ALLOW trước khi thay đổi.
-- Producer, consumer, group và transactional ID có đúng quyền tối thiểu.
-- Admin API principal có quyền quản trị nhưng không chia sẻ với workload thường.
+- Authorizer is enabled and compatible with the Kafka architecture/version.
+- Bootstrap/superuser admin principals exist and are protected.
+- Application principals are isolated per service.
+- Resource type, name, pattern, host, and operation are explicitly specified.
+- Use `LITERAL` by default; use `PREFIXED` only for managed namespaces.
+- Check both `DENY` and `ALLOW` rules before making changes.
+- Producers, consumers, groups, and transactional IDs have least-privilege permissions.
+- Admin API principal has administrative rights without being shared with regular workloads.
 
-**Quota:**
+**Quotas:**
 
-- Chọn entity theo user, client ID hoặc tổ hợp có chủ đích.
-- Dùng đơn vị byte/giây và phần trăm request đúng semantics.
-- Xác minh quota key được broker version hỗ trợ.
-- Đo baseline và tải đỉnh trước khi đặt giới hạn.
-- Theo dõi throttle time, request latency, throughput và consumer lag.
-- Kiểm tra quota cụ thể và default quota sau khi thay đổi/xóa.
+- Select entities by user, client ID, or intentional combination.
+- Use bytes/sec and request percentage units with accurate semantics.
+- Verify quota keys are supported by the broker version.
+- Measure baseline and peak traffic before setting limits.
+- Monitor throttle time, request latency, throughput, and consumer lag.
+- Check both specific and default quotas after alterations/removals.
 
-**Vận hành Admin API:**
+**Admin API operations:**
 
-- Đặt timeout cho AdminClient future.
-- Xử lý kết quả theo từng ACL/entity khi batch có phần tử lỗi.
-- Sau timeout, describe để xác minh trước khi retry.
-- Ghi audit và lưu diff trước/sau.
-- Có phương án rollback và kiểm thử staging.
-- Đóng AdminClient theo vòng đời ứng dụng.
+- Set timeouts on `AdminClient` futures.
+- Handle results per ACL/entity when batches have partial failures.
+- After timeouts, describe to verify before retrying.
+- Write audit logs and save before/after diffs.
+- Have rollback plans and test in staging.
+- Close `AdminClient` according to application lifecycle.
 
-## 22. Ghi nhớ
+## 22. Key takeaways
 
-ACL xác định principal được phép thực hiện operation nào trên resource nào. Một binding kết hợp resource pattern (`TOPIC`, `GROUP`, `CLUSTER`, `TRANSACTIONAL_ID`...), principal, host, operation và permission `ALLOW`/`DENY`. `LITERAL` giới hạn đúng tên resource; `PREFIXED` áp dụng cho namespace. Cấp quyền tối thiểu và kiểm tra cả DENY lẫn ALLOW trước khi thay đổi.
+ACLs define which principal may perform which operation on which resource. A binding combines a resource pattern (`TOPIC`, `GROUP`, `CLUSTER`, `TRANSACTIONAL_ID`, ...), principal, host, operation, and `ALLOW`/`DENY` permission. `LITERAL` restricts to an exact resource name; `PREFIXED` applies to a namespace. Grant least privilege and inspect both `DENY` and `ALLOW` rules before making changes.
 
-Quota giới hạn producer byte rate, consumer byte rate hoặc request percentage theo user/client ID entity. Khi vượt quota, broker thường throttle request để điều tiết tốc độ; quota không phải cam kết throughput tổng toàn cluster. Dùng `AdminClient` để tạo/xem/xóa ACL và thay đổi/xem quota, luôn đặt timeout, xác minh trạng thái sau thao tác và lưu audit. Quản lý ACL/quota theo quy trình có kiểm soát giúp bảo vệ cluster và phân chia tài nguyên công bằng giữa các workload.
+Quotas limit producer byte rate, consumer byte rate, or request percentage per user/client ID entity. When exceeded, brokers typically throttle requests to regulate rate; quotas are not cluster-wide aggregate throughput guarantees. Use `AdminClient` to create/view/delete ACLs and alter/view quotas, always set timeouts, verify state afterward, and keep audit trails. Managing ACLs and quotas through a controlled workflow protects the cluster and fairly shares resources across workloads.

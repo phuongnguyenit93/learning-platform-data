@@ -1,67 +1,67 @@
-# Tách thông tin đăng nhập Vault khỏi secret cần lấy
+# Separating Vault Login Credentials from Target Secrets
 
-Trong ứng dụng Java dùng **Spring Vault**, hai việc thường bị trộn lẫn là **chứng minh ứng dụng được phép vào Vault** và **lấy secret mà ứng dụng cần để thực hiện nghiệp vụ**. Ví dụ, `payments-api` cần API key đối tác từ KV v2 tại `kv/payments-api/partner`. Nếu chuyển API key đó vào Vault nhưng lại hardcode **Vault token dài hạn** trong Java hoặc Docker image, nhóm chỉ thay một secret tĩnh bằng một secret tĩnh khác, thậm chí có thể có quyền rộng hơn.
+In Java applications using **Spring Vault**, two concerns are frequently mixed together: **proving the application is allowed into Vault** and **fetching the secret the application needs for business logic**. For example, `payments-api` needs a partner API key from KV v2 at `kv/payments-api/partner`. Moving that API key into Vault while hardcoding a **long-lived Vault token** in Java or a Docker image merely swaps one static secret for another—often with even broader privileges.
 
-Thiết kế đúng cần tách ba lớp: **bằng chứng danh tính ban đầu** (bootstrap credential), **Vault token được phát hành sau xác thực**, và **secret nghiệp vụ** được lấy từ secrets engine. Từng lớp có nguồn phát hành, mục đích, quyền hạn và vòng đời khác nhau. Spring Vault giúp ứng dụng quản lý phần đăng nhập và gọi API qua `ClientAuthentication`, `SessionManager` và `VaultTemplate`, nhưng ranh giới tin cậy phải được thiết kế từ phía workload, Vault auth role và policy.
+A proper design separates three layers: **initial identity proof** (bootstrap credential), **the Vault token issued after authentication**, and **the business secret** retrieved from a secrets engine. Each layer has a different issuer, purpose, scope, and lifecycle. Spring Vault helps the application manage login and API calls through `ClientAuthentication`, `SessionManager`, and `VaultTemplate`, while trust boundaries must be designed across the workload, Vault auth role, and policies.
 
-Bài này thuộc chương **Nền tảng xác thực**, tập trung vào cách phân tách ba lớp trong thiết kế, code, cấu hình, phân quyền, vận hành và kiểm thử; đồng thời liên hệ với KV secrets, Transit encryption, PKI và dynamic lease.
+This lesson belongs to the **Authentication Foundations** chapter and focuses on separating these three layers across design, code, configuration, authorization, operations, and testing, while connecting them to KV secrets, Transit encryption, PKI, and dynamic leases.
 
-## 1. Ba lớp bí mật có vai trò khác nhau
+## 1. Three Secret Layers with Distinct Roles
 
-Giả sử `payments-api` chạy trong Kubernetes namespace `production` và phải lấy API key để gọi đối tác thanh toán.
+Suppose `payments-api` runs in Kubernetes namespace `production` and must retrieve an API key to call a payment partner.
 
-| Lớp | Câu hỏi nó giải quyết | Ví dụ | Bên chịu trách nhiệm chính |
+| Layer | Question it answers | Example | Primary owner |
 |---|---|---|---|
-| **Bằng chứng ban đầu** (*bootstrap credential*) | Vault dựa vào đâu để biết ứng dụng là đúng workload? | Projected Kubernetes ServiceAccount JWT | Kubernetes cấp; Vault Kubernetes auth xác minh |
-| **Vault token** (*session credential*) | Những request kế tiếp tới Vault được xác thực bằng gì? | Token do `auth/kubernetes/login` phát hành | Vault cấp; Spring Vault session manager/Agent quản lý theo thiết kế |
-| **Secret nghiệp vụ** (*target secret*) | Ứng dụng cần dữ liệu nào để thực hiện nghiệp vụ? | `apiKey` tại KV v2 `kv/payments-api/partner` | KV secrets engine lưu; ứng dụng được policy cho phép đọc |
+| **Initial proof** (*bootstrap credential*) | How does Vault know the caller is the right workload? | Projected Kubernetes ServiceAccount JWT | Issued by Kubernetes; verified by Vault Kubernetes auth |
+| **Vault token** (*session credential*) | What authenticates subsequent requests to Vault? | Token issued by `auth/kubernetes/login` | Issued by Vault; managed by Spring Vault session manager/Agent per design |
+| **Business secret** (*target secret*) | What data does the application need to do its job? | `apiKey` at KV v2 `kv/payments-api/partner` | Stored by KV secrets engine; readable per policy |
 
-Khi đăng nhập AppRole, credential ban đầu đổi thành **RoleID + SecretID**; nếu dùng cloud IAM, credential là bằng chứng nhận diện cloud; nếu dùng Vault Agent auto-auth, Agent có thể đảm nhiệm hai chặng đầu và đưa token cho ứng dụng. **Vai trò ba lớp không đổi**.
+With AppRole login, the bootstrap credential changes to **RoleID + SecretID**; with cloud IAM, it is cloud identity proof; with Vault Agent auto-auth, Agent can handle the first two stages and hand a token to the app. **The three-layer separation remains unchanged.**
 
 ```mermaid
 flowchart TD
-    I["Nền tảng cấp workload identity"] --> B["Bằng chứng ban đầu: JWT / IAM / SecretID / cert"]
-    B --> A["Vault auth method xác minh"]
-    A --> T["Vault token với TTL và policies"]
+    I["Platform issues workload identity"] --> B["Bootstrap credential: JWT / IAM / SecretID / cert"]
+    B --> A["Vault auth method verifies"]
+    A --> T["Vault token with TTL and policies"]
     T --> S["Spring Vault SessionManager"]
     S --> V["VaultTemplate / VaultOperations"]
-    V --> P{"Policy cho phép API path?"}
-    P -->|Có| K["KV / Transit / PKI / Dynamic secrets"]
-    P -->|Không| D["Vault từ chối"]
-    K --> X["Secret hoặc kết quả nghiệp vụ"]
+    V --> P{"Policy allows API path?"}
+    P -->|Yes| K["KV / Transit / PKI / Dynamic secrets"]
+    P -->|No| D["Vault denies"]
+    K --> X["Secret or business output"]
 ```
 
-**Thông tin đăng nhập Vault không phải secret nghiệp vụ.** Chúng có thể đều là dữ liệu nhạy cảm dạng chuỗi, nhưng không thể dùng thay nhau. JWT của Kubernetes không phải Vault token; Vault token không phải API key đối tác; API key đối tác không có quyền đăng nhập Vault.
+**Vault login credentials are not business secrets.** Both may be sensitive strings, yet they are never interchangeable. A Kubernetes JWT is not a Vault token; a Vault token is not a partner API key; a partner API key grants no right to log in to Vault.
 
-### So sánh ranh giới
+### Comparing Boundaries
 
-| Thuộc tính | Bootstrap credential | Vault token | Secret đích |
+| Property | Bootstrap credential | Vault token | Target secret |
 |---|---|---|---|
-| Nguồn cấp | Kubernetes/IAM/CI/provisioning/CA | Vault auth method hoặc token provisioning | KV, database, PKI hoặc engine khác |
-| Mục đích | Xin Vault token | Xác thực các request tới Vault | Gọi đối tác, kết nối DB, vận hành nghiệp vụ |
-| Nơi gửi | Auth login endpoint/chứng minh danh tính | Header `X-Vault-Token` của Vault API | Hệ thống đích hoặc sử dụng nội bộ, không gửi vào auth endpoint |
-| Quyền chi phối | Auth role, claims, audience, TTL, identity binding | Vault policies, token TTL, revoke | Quy tắc tiêu thụ secret, engine lease/certificate validity |
-| Có thể đổi khi nào? | Do workload identity/provisioning | Renew, re-login hoặc cấp mới | Secret rotation hoặc engine cấp động |
-| Nếu bị lộ | Có thể xin Vault token trong thời gian còn hợp lệ | Có thể gọi các Vault API theo policy | Có thể sử dụng credential tại hệ thống đích theo quyền của nó |
+| Issuer | Kubernetes/IAM/CI/provisioning/CA | Vault auth method or token provisioning | KV, database, PKI, or other engine |
+| Purpose | Obtain a Vault token | Authenticate requests to Vault | Call partner, connect to DB, run business logic |
+| Where it is sent | Auth login endpoint / identity attestation | `X-Vault-Token` header on Vault APIs | Target system or internal use; never sent to auth endpoints |
+| Governing controls | Auth role, claims, audience, TTL, identity binding | Vault policies, token TTL, revocation | Target system rules, engine lease/certificate validity |
+| How it changes | Workload identity/provisioning rotation | Renew, re-login, or re-issuance | Secret rotation or dynamic engine issuance |
+| Impact if leaked | Can obtain Vault tokens while still valid | Can call Vault APIs permitted by policy | Can use credential against target system per its scope |
 
-Một trong ba lớp hết hạn **không có nghĩa** hai lớp còn lại cùng hết hạn ngay. Tuy nhiên, chúng có thể **phụ thuộc nhau**: ví dụ Vault token bị thu hồi có thể kéo theo việc revoke một số lease động được cấp dưới token đó.
+One layer expiring **does not mean** the other two expire immediately. Still, they can **depend on one another**: revoking a Vault token can trigger revocation of dynamic leases issued under that token.
 
-## 2. Bài toán secret zero: tránh phụ thuộc vòng
+## 2. The Secret Zero Problem: Avoiding Circular Dependencies
 
-Nếu ứng dụng cần credential để đọc Vault, credential đầu tiên phải có **nguồn gốc tin cậy ngoài luồng đọc secret đó**.
+If an application needs a credential to read from Vault, that first credential must have a **source of trust outside that secret-reading flow**.
 
-**Thiết kế bị vòng phụ thuộc:**
+**Design with a circular dependency:**
 
 ```text
-payments-api cần lấy API key từ KV
-  -> Muốn đọc KV phải có Vault token
-    -> Muốn có Vault token phải đọc token từ chính KV
-      -> Quay lại bước "muốn đọc KV phải có Vault token"
+payments-api needs to fetch API key from KV
+  -> Reading KV requires a Vault token
+    -> Getting a Vault token requires reading the token from KV itself
+      -> Back to "reading KV requires a Vault token"
 ```
 
-Một biến thể khác cũng không giải quyết bài toán: ứng dụng hardcode root token, sau đó dùng root token để đọc một Vault token khác từ KV. Đó chỉ là chuyển nơi lưu secret và làm tăng quyền của credential ban đầu.
+Another variant also fails to solve the problem: the application hardcodes a root token and uses it to read another Vault token from KV. That merely moves where the secret is kept while inflating the privileges of the initial credential.
 
-**Thiết kế có điểm bắt đầu rõ ràng:**
+**Design with a clear starting point:**
 
 ```mermaid
 sequenceDiagram
@@ -70,28 +70,28 @@ sequenceDiagram
     participant A as Vault Kubernetes auth
     participant Q as Vault KV v2
     participant P as Payment partner
-    K-->>J: JWT của ServiceAccount với audience phù hợp
-    J->>A: Login bằng role + JWT
-    A-->>J: Vault token có TTL và policies
-    J->>Q: Đọc kv/data/payments-api/partner bằng Vault token
-    Q-->>J: Partner API key theo policy
-    J->>P: Gọi đối tác bằng partner API key
+    K-->>J: ServiceAccount JWT with matching audience
+    J->>A: Log in with role + JWT
+    A-->>J: Vault token with TTL and policies
+    J->>Q: Read kv/data/payments-api/partner with Vault token
+    Q-->>J: Partner API key per policy
+    J->>P: Call partner with partner API key
 ```
 
-Chuỗi trên cho thấy rõ:
+This chain makes everything explicit:
 
-1. **Kubernetes** chứng nhận workload; ứng dụng không tự tuyên bố mình là `payments-api` rồi được tin.
-2. **Vault** kiểm tra danh tính, ràng buộc role và phát Vault token có quyền hạn cụ thể.
-3. **Vault KV** chỉ trả secret nếu token có `read` trên đúng API path.
-4. **Đối tác thanh toán** nhận credential nghiệp vụ; không có lý do nhận JWT của Pod hoặc Vault token.
+1. **Kubernetes** attests to the workload; the application does not simply claim to be `payments-api` and get trusted.
+2. **Vault** verifies the identity and role bindings, then issues a Vault token with scoped permissions.
+3. **Vault KV** returns the secret only if the token has `read` on the exact API path.
+4. **The payment partner** receives the business credential; it has no reason to ever see the Pod's JWT or Vault token.
 
-Dấu hiệu của một thiết kế tốt là có thể giải thích **ai cấp, ai giữ, ai xác minh, ai đổi và ai thu hồi** ở từng bước mà không cần dùng lại secret của bước sau để bắt đầu bước trước.
+A hallmark of a sound design is being able to explain **who issues, who holds, who verifies, who rotates, and who revokes** at every step without using a downstream secret to bootstrap an upstream step.
 
-## 3. Tách đường xác thực khỏi đường đọc secret
+## 3. Separating the Authentication Path from the Secret-Reading Path
 
-HashiCorp Vault có nhiều mount, trong đó **auth method mount** và **secrets engine mount** là hai loại khác nhau.
+HashiCorp Vault hosts many mounts, among which **auth method mounts** and **secrets engine mounts** are two distinct categories.
 
-Ví dụ:
+Example:
 
 ```text
 POST /v1/auth/k8s-prod/login
@@ -103,27 +103,27 @@ POST /v1/auth/k8s-prod/login
 GET  /v1/kv/data/payments-api/partner
      \______________________________/
        Secrets mount: "kv" (type: KV v2)
-       Request: Vault token trong X-Vault-Token
-       Response: secret được policy cho phép
+       Request: Vault token in X-Vault-Token
+       Response: secret permitted by policy
 ```
 
-Không lấy `kv/data/...` làm auth mount path; cũng không dùng `auth/k8s-prod/role/payments-api` làm đường dẫn đọc API key. Hai loại mount có thể đổi tên tùy quản trị viên nhưng giữ trách nhiệm riêng.
+Do not treat `kv/data/...` as an auth mount path, and do not treat `auth/k8s-prod/role/payments-api` as a path for reading an API key. Administrators can rename both mount types independently, while their responsibilities remain separate.
 
-| Thành phần | Ví dụ | Tại sao khác nhau? |
+| Component | Example | Why are they different? |
 |---|---|---|
-| Auth method type | `kubernetes` | Cơ chế Vault xác minh JWT |
-| Auth mount path | `k8s-prod` | Instance auth method ở `auth/k8s-prod` |
-| Auth role | `payments-api` | Chấp nhận ServiceAccount/namespace/audience nào |
-| Token policy | `payments-partner-read` | Cho phép API path nào |
-| Secrets engine mount | `kv` | Engine lưu và trả secret |
-| Target secret path | `payments-api/partner` | Logical key nằm trong KV |
-| KV v2 API path | `kv/data/payments-api/partner` | Đường đi thực tế cần cấp `read` trong policy |
+| Auth method type | `kubernetes` | Mechanism Vault uses to verify the JWT |
+| Auth mount path | `k8s-prod` | Auth method instance at `auth/k8s-prod` |
+| Auth role | `payments-api` | Which ServiceAccount/namespace/audience is accepted |
+| Token policy | `payments-partner-read` | Which API paths are allowed |
+| Secrets engine mount | `kv` | Engine storing and returning secrets |
+| Target secret path | `payments-api/partner` | Logical key inside KV |
+| KV v2 API path | `kv/data/payments-api/partner` | Actual path requiring `read` in policy |
 
-**Role không phải policy.** Role có thể gắn policy cho token, nhưng policy mới quyết định token được đọc, ghi, liệt kê hoặc gọi endpoint nào. Một token login thành công vẫn có thể nhận `403` ở đường dẫn KV bị cấm.
+**Roles are not policies.** A role attaches policies to an issued token, whereas policies determine which endpoints that token may read, write, list, or invoke. A token that logged in successfully can still receive `403` on an unauthorized KV path.
 
-## 4. Ranh giới tin cậy khi ứng dụng sử dụng secret đích
+## 4. Trust Boundaries When the Application Uses the Target Secret
 
-Tách ba lớp còn giúp xây dựng ranh giới truy cập giữa các hệ thống.
+Separating the three layers also establishes clean access boundaries across systems.
 
 ```mermaid
 flowchart LR
@@ -133,7 +133,7 @@ flowchart LR
         SA --> APP
     end
     subgraph Vault["HashiCorp Vault"]
-        AUTH["Auth role và token issuance"]
+        AUTH["Auth role and token issuance"]
         POL["Token policy"]
         KV["KV v2: partner key"]
         AUTH --> POL
@@ -142,36 +142,36 @@ flowchart LR
     subgraph Partner["Partner system"]
         API["Payment API"]
     end
-    APP -->|Login bằng JWT| AUTH
+    APP -->|Log in with JWT| AUTH
     APP -->|Vault token + read| KV
     KV -->|Secret payload| APP
     APP -->|Partner API key| API
 ```
 
-Đọc secret qua Vault **không biến secret đó thành dữ liệu không cần bảo vệ nữa**. Sau khi trả về Java process, API key vẫn hiện diện trong bộ nhớ của ứng dụng. Nó có thể rò qua log, trace, serialized exception, HTTP response, debug endpoint hoặc heap dump.
+Reading a secret via Vault **does not make that secret safe to leave unprotected afterward**. Once returned to the Java process, the API key resides in application memory. It can leak via logs, traces, serialized exceptions, HTTP responses, debug endpoints, or heap dumps.
 
-Ngược lại, việc API key đối tác bị lộ **không nên tự động cho phép kẻ tấn công đọc các secret khác trong Vault**, vì API key không phải Vault token. Đây là lợi ích thiết kế của **phân quyền và phạm vi tác động (blast radius)**. Nhưng nếu kẻ tấn công chiếm toàn quyền process/Pod có cả JWT và Vault token, họ có thể sử dụng những credential còn hợp lệ; tách lớp giảm phạm vi quyền chứ không biến một process bị chiếm quyền thành an toàn tuyệt đối.
+Conversely, leaking the partner API key **should not automatically allow an attacker to read other secrets in Vault**, because the API key is not a Vault token. That is the design benefit of **authorization scoping and blast-radius reduction**. However, if an attacker gains full control over the process or Pod holding both the JWT and Vault token, they can abuse any credentials still valid there; layer separation limits privilege scope rather than making a compromised process unconditionally safe.
 
-### Không trộn đầu vào của hệ thống
+### Never Mix System Inputs
 
-- Vault token chỉ được dùng để xác thực với **Vault API**, không đưa vào request của payment partner.
-- Partner API key chỉ được dùng theo hợp đồng **partner API**, không dùng làm bằng chứng login Vault.
-- Kubernetes ServiceAccount JWT chỉ được dùng với auth method/đối tượng chấp nhận audience tương ứng, không đưa vào header `X-Vault-Token`.
-- SecretID dùng để **đăng nhập AppRole**, không phải giá trị dành cho `VaultTemplate.read()`.
-- Private key của client certificate phục vụ chứng minh sở hữu trong mTLS, không nên gửi nguyên văn đến một endpoint nghiệp vụ.
+- Vault tokens are used only to authenticate to **Vault APIs**, never sent in requests to the payment partner.
+- Partner API keys are used only per the **partner API** contract, never used as Vault login proof.
+- Kubernetes ServiceAccount JWTs are used only with the auth method/verifier accepting that audience, never placed in `X-Vault-Token`.
+- SecretIDs are used to **log in to AppRole**, never passed to `VaultTemplate.read()`.
+- Client certificate private keys prove possession in mTLS and should never be sent verbatim to a business endpoint.
 
-## 5. Thiết kế mẫu: Kubernetes workload lấy API key từ KV v2
+## 5. Reference Design: Kubernetes Workload Reading an API Key from KV v2
 
-Giả định:
+Assumptions:
 
-- Ứng dụng `payments-api` chạy ở namespace `production` dưới ServiceAccount `payments-api`.
-- Vault auth method type `kubernetes` được mount tại `auth/k8s-prod` và **đã cấu hình TokenReview/kết nối Kubernetes**.
-- KV v2 được mount ở `kv`; secret logic là `payments-api/partner`.
-- Ứng dụng chỉ cần đọc secret; không có quyền ghi, liệt kê toàn KV hay cấp Vault token cho người khác.
+- The `payments-api` application runs in namespace `production` under ServiceAccount `payments-api`.
+- Vault auth method type `kubernetes` is mounted at `auth/k8s-prod` with **TokenReview/Kubernetes connectivity already configured**.
+- KV v2 is mounted at `kv`; the logical secret is `payments-api/partner`.
+- The application only needs to read the secret; it needs no permission to write, list the entire KV store, or issue Vault tokens to others.
 
-### 5.1. Cấp một workload identity thay vì một Vault token cứng
+### 5.1. Provide a Workload Identity Instead of a Hardcoded Vault Token
 
-Đoạn YAML sau là phần trích `spec.template.spec` của một Deployment, không phải manifest Deployment độc lập:
+The YAML below is an excerpt of `spec.template.spec` inside a Deployment, not a standalone Deployment manifest:
 
 ```yaml
 serviceAccountName: payments-api
@@ -193,20 +193,20 @@ containers:
         readOnly: true
 ```
 
-Kubernetes phát và luân chuyển JWT trong volume. Giá trị `audience=vault` cần khớp ràng buộc Vault role. JWT trong file này là **bootstrap credential**, không phải partner API key và cũng không phải Vault token sau login.
+Kubernetes issues and rotates the JWT inside the volume. `audience=vault` must match the Vault role constraint. The JWT in this file is the **bootstrap credential**, not the partner API key and not the post-login Vault token.
 
-### 5.2. Vault auth role gắn danh tính với policy hẹp
+### 5.2. Vault Auth Role Binding Identity to a Narrow Policy
 
-Người quản trị Vault tạo policy dành cho ứng dụng:
+The Vault administrator creates a policy for the application:
 
 ```hcl
-# Mount KV v2: "kv"; key logic: "payments-api/partner".
+# KV v2 mount: "kv"; logical key: "payments-api/partner".
 path "kv/data/payments-api/partner" {
   capabilities = ["read"]
 }
 ```
 
-Sau khi tạo policy `payments-partner-read`, người quản trị tạo role ở **đúng auth mount**:
+After creating policy `payments-partner-read`, the administrator creates the role under **the exact auth mount**:
 
 ```bash
 vault write auth/k8s-prod/role/payments-api \
@@ -217,22 +217,22 @@ vault write auth/k8s-prod/role/payments-api \
   ttl=15m
 ```
 
-Ví dụ giả định Vault Kubernetes auth đã được bật và cấu hình xác minh token. Đặt tên role `payments-api` giống ServiceAccount giúp dễ đọc nhưng không bắt buộc; Vault tin **ràng buộc đã xác minh**, không phải sự trùng tên tình cờ.
+This example assumes Vault Kubernetes auth is enabled and configured to verify tokens. Naming the role `payments-api` to match the ServiceAccount aids readability but is not mandatory; Vault trusts **verified bindings**, not coincidental name matching.
 
-Không cho policy:
+Do not grant overly broad policies:
 
 ```hcl
-# Ví dụ quá rộng, KHÔNG dùng cho ứng dụng chỉ đọc một key.
+# Overly broad example; DO NOT use for an application reading a single key.
 path "kv/data/*" {
   capabilities = ["create", "read", "update", "delete", "list"]
 }
 ```
 
-Một token dùng để lấy partner API key không cần quyền quản trị mount, tạo token khác hay đọc secret của các nhóm khác. Quyền `list` của KV v2 có đường dẫn API metadata riêng; đừng thêm `list` chỉ vì đang đọc key.
+A token used to fetch a partner API key does not need mount admin rights, token creation rights, or access to other teams' secrets. KV v2 `list` capability belongs on a separate metadata API path; do not add `list` just because you are reading a key.
 
-### 5.3. Cấu hình Spring Cloud Vault không chứa secret đích
+### 5.3. Spring Cloud Vault Config Without Target Secrets
 
-Với ứng dụng Spring Boot sử dụng dependency **Spring Cloud Vault** tương thích:
+For a Spring Boot application using a compatible **Spring Cloud Vault** dependency:
 
 ```yaml
 spring:
@@ -246,15 +246,15 @@ spring:
         service-account-token-file: /var/run/secrets/vault-identity/token
 ```
 
-Các thuộc tính này hướng dẫn client **đăng nhập**: endpoint, auth method, mount path, role và file JWT. Chúng không chứa partner API key hoặc Vault token.
+These properties instruct the client **how to log in**: endpoint, auth method, mount path, role, and JWT file. They contain neither the partner API key nor a Vault token.
 
-**Lưu ý:** Những property `spring.cloud.vault.*` chỉ có tác dụng khi tích hợp Spring Cloud Vault đã được cấu hình đúng. Ứng dụng chỉ thêm dependency `spring-vault-core` sẽ phải tự cung cấp `ClientAuthentication`, `SessionManager` và `VaultTemplate` hoặc các bean/configuration tương ứng. Nếu ứng dụng cần import secrets thành cấu hình Spring Boot lúc khởi động, cần thiết lập cơ chế Config Data/bootstrap của Spring Cloud Vault đúng phiên bản; khai báo auth không tự động biến mọi key KV thành property.
+**Note:** `spring.cloud.vault.*` properties take effect only when Spring Cloud Vault integration is properly configured. An application depending solely on `spring-vault-core` must provide `ClientAuthentication`, `SessionManager`, and `VaultTemplate` (or equivalent beans/configuration) itself. If the application needs to import secrets as Spring Boot properties at startup, configure Spring Cloud Vault's Config Data/bootstrap mechanism for your version; configuring auth does not automatically expose every KV key as a property.
 
-Kết nối Vault cần **TLS xác minh CA và hostname**. Không tắt kiểm tra TLS để xử lý lỗi login. Chỉ cho workload đúng quyền đọc token volume, và không đưa JWT/token/secret vào log cấu hình.
+The connection to Vault requires **TLS verifying both CA and hostname**. Never disable TLS verification to work around login errors. Grant read permission on the token volume only to the workload, and never put JWTs, tokens, or secrets into config logs.
 
-### 5.4. Lấy target secret bằng `VaultOperations`
+### 5.4. Fetching the Target Secret with `VaultOperations`
 
-Khi `VaultOperations` đã có session hợp lệ, lớp nghiệp vụ chỉ đọc API path thuộc policy:
+Once `VaultOperations` has a valid session, the business layer simply reads the policy-permitted API path:
 
 ```java
 import java.util.Map;
@@ -271,13 +271,13 @@ public final class PartnerApiKeyReader {
     }
 
     public Optional<String> readApiKey() {
-        // Đường dẫn API KV v2, khác auth login path.
+        // KV v2 API path, distinct from the auth login path.
         VaultResponse response = vault.read("kv/data/payments-api/partner");
         if (response == null || response.getData() == null) {
             return Optional.empty();
         }
 
-        // KV v2 bọc dữ liệu của secret bên trong trường "data".
+        // KV v2 wraps secret data inside the "data" field.
         Object payload = response.getData().get("data");
         if (!(payload instanceof Map<?, ?> values)) {
             throw new IllegalStateException("Unexpected Vault KV v2 payload");
@@ -291,20 +291,20 @@ public final class PartnerApiKeyReader {
 }
 ```
 
-Ví dụ dùng cú pháp Java 17+ và minh họa response JSON của KV v2; trong dự án thực có thể dùng API `VaultKeyValueOperations`/`opsForKeyValue` của Spring Vault để tránh xử lý wrapper bằng tay. Giá trị `apiKey` giả định đã nằm trong KV, không được hardcode trong mã.
+The example uses Java 17+ syntax and illustrates the KV v2 JSON response; real projects can use Spring Vault's `VaultKeyValueOperations`/`opsForKeyValue` APIs to avoid manually unwrapping `data`. The `apiKey` value is assumed to reside in KV and must never be hardcoded.
 
-Lớp trên không biết Kubernetes JWT, mount auth hay SecretID. Nó chỉ phụ thuộc một `VaultOperations` đã cấu hình. **Đây là sự phân tách ở mức code**: thay phương thức đăng nhập từ Kubernetes sang AppRole hoặc Agent không buộc viết lại logic trích xuất partner API key.
+This class knows nothing about Kubernetes JWTs, auth mounts, or SecretIDs. It depends only on a configured `VaultOperations`. **This is code-level separation**: switching login from Kubernetes to AppRole or Agent requires no rewrite of the partner API key extraction logic.
 
-#### Điểm cần cân nhắc khi đọc secret
+#### Considerations When Reading Secrets
 
-- Quyết định rõ: key không tồn tại thì ứng dụng khởi động thất bại, báo degraded hay thực hiện cơ chế nghiệp vụ được phê duyệt; không âm thầm thay bằng giá trị hardcode.
-- Không log `response.getData()`, API key hoặc thông tin credential trong exception.
-- Nếu dữ liệu được cache để giảm gọi Vault, cần chính sách refresh/rotation rõ ràng. Cache không được kéo dài vô thời hạn chỉ vì Vault tạm không khả dụng.
-- Có thể đặt bộ kiểm tra cấu trúc dữ liệu/validation và xử lý secret bị rotate trước khi sử dụng trong client gọi đối tác.
+- Decide explicitly: if the key is missing, should startup/readiness fail, report degraded status, or follow an approved business fallback—never silently substitute a hardcoded value.
+- Never log `response.getData()`, API keys, or credential details inside exceptions.
+- If caching data to reduce Vault calls, define a clear refresh/rotation policy. Caching must never extend indefinitely simply because Vault is temporarily unreachable.
+- Add structural validation checks and handle rotated secrets before passing them to the partner client.
 
-## 6. Không để lớp nghiệp vụ tự đăng nhập Vault
+## 6. Do Not Let the Business Layer Log In to Vault Directly
 
-Một antipattern là controller hoặc service mỗi khi gọi partner API lại tự lấy JWT, gửi login request, trích Vault token rồi đọc KV. Thiết kế này gắn logic nghiệp vụ với auth method, dễ tạo quá nhiều token và làm tăng tải Vault.
+An anti-pattern is having a controller or service grab the JWT, send a login request, extract the Vault token, and then read KV on every partner API call. This couples business logic to the auth method, mints excessive tokens, and adds load to Vault.
 
 ```mermaid
 flowchart LR
@@ -316,124 +316,124 @@ flowchart LR
     VO --> KV["Vault KV v2"]
 ```
 
-Ranh giới đề xuất:
+Recommended boundaries:
 
-| Lớp ứng dụng | Có thể biết gì? | Không cần biết gì? |
+| Application layer | What it may know | What it must not need to know |
 |---|---|---|
-| `PaymentService` | Khách hàng, giao dịch, interface gọi đối tác | JWT, Vault token, auth mount, SecretID |
-| `PartnerApiKeyReader` | Logical secret/API path và cách map dữ liệu | Cách đăng nhập Vault, quyền cấp token |
-| `VaultOperations`/`VaultTemplate` | API Vault, request/response | Ý nghĩa nghiệp vụ của API key |
-| `SessionManager` | Token phiên, renew/re-login theo cấu hình | Dữ liệu giao dịch hoặc partner API |
-| `ClientAuthentication` | Workload credential và login protocol | Giá trị partner API key |
+| `PaymentService` | Customers, transactions, partner client interface | JWT, Vault token, auth mount, SecretID |
+| `PartnerApiKeyReader` | Logical secret/API path and data mapping | How Vault login works or token issuance permissions |
+| `VaultOperations`/`VaultTemplate` | Vault APIs, request/response | Business meaning of the API key |
+| `SessionManager` | Session token, renewal/re-login per configuration | Transaction data or partner API details |
+| `ClientAuthentication` | Workload credential and login protocol | Partner API key value |
 
-Nếu code phải dùng trực tiếp `ClientAuthentication.login()` trước **mọi** thao tác đọc KV, cần xem lại thiết kế phiên. `SimpleSessionManager` có thể giữ token nhưng không tự lập lịch renew. `LifecycleAwareSessionManager` có thể theo dõi TTL/renew/re-login theo auth method và cấu hình. Cả hai không thay Vault policy.
+If code has to invoke `ClientAuthentication.login()` directly before **every** KV read, revisit the session design. `SimpleSessionManager` can retain a token without scheduling renewals. `LifecycleAwareSessionManager` can track TTL/renew/re-login depending on auth method and configuration. Neither replaces Vault policies.
 
-## 7. Khi nào dùng AppRole hoặc Vault Agent?
+## 7. When Using AppRole or Vault Agent?
 
-Không phải môi trường nào cũng có Kubernetes workload identity. Việc tách bí mật vẫn áp dụng khi cơ chế đăng nhập khác.
+Not every environment has Kubernetes workload identity. Secret separation still applies when using other login mechanisms.
 
-### AppRole: tách SecretID khỏi secret nghiệp vụ
+### AppRole: Separating SecretID from Business Secrets
 
-Với VM legacy có provisioning service, có thể cấp `RoleID` và **`SecretID`** qua kênh an toàn để Java đăng nhập `auth/approle-jobs/login`.
+On legacy VMs with a provisioning service, `RoleID` and **`SecretID`** can be delivered over a secure channel so Java logs in at `auth/approle-jobs/login`.
 
 ```text
 Provisioning service
-    └─ RoleID + SecretID được cấp cho đúng VM/job
+    └─ RoleID + SecretID issued to the exact VM/job
        └─ AppRole login -> Vault token
           └─ Vault KV v2 -> partner API key
 ```
 
-- `RoleID` và `SecretID` là **credential của phương thức xác thực**, không phải API key đối tác.
-- `SecretID` cần TTL, giới hạn lượt sử dụng khi phù hợp, bảo vệ file/runtime và kênh cấp phát đáng tin cậy.
-- Nếu `SecretID` bị hết lượt dùng hoặc hết TTL, đăng nhập lại sau này có thể thất bại dù `apiKey` trong KV chưa thay đổi.
-- Đừng lưu `SecretID` **chỉ** ở KV mà ứng dụng cần chính `SecretID` đó để đăng nhập.
-- Nếu dùng response wrapping để phân phối SecretID, phải kiểm soát đường giao, wrapping TTL và unwrap an toàn; response wrapping không tự chứng minh người nhận là workload đúng.
+- `RoleID` and `SecretID` are **authentication method credentials**, not the partner API key.
+- `SecretID` needs a TTL, use limits where appropriate, file/runtime protection, and a trustworthy provisioning channel.
+- If the `SecretID` runs out of uses or hits its TTL, future re-logins will fail even though `apiKey` in KV has not changed.
+- Never store the `SecretID` **solely** in KV when the application needs that exact `SecretID` to log in.
+- If using response wrapping to distribute SecretIDs, secure the delivery path, keep wrapping TTL short, and unwrap safely; response wrapping alone does not verify the recipient is the right workload.
 
-### Vault Agent: tách token sink và secret template
+### Vault Agent: Separating Token Sinks from Secret Templates
 
-Vault Agent có thể thực hiện **auto-auth** bằng JWT/AppRole/cloud identity, quản lý token rồi ghi ra **token sink**. Ngoài ra, Agent có thể **render secret nghiệp vụ** từ Vault vào file thông qua template khi được cấu hình.
+Vault Agent can perform **auto-auth** using JWT/AppRole/cloud identity, manage tokens, and write to a **token sink**. Additionally, Agent can **render business secrets** from Vault into files via templates when configured.
 
-Hai file có ý nghĩa khác nhau:
+The two files have different meanings:
 
 ```text
 /run/vault/
-  agent-token            # Vault token (để ứng dụng dùng Vault API nếu cần)
-  partner-credentials    # API key/secret đã render, để ứng dụng dùng nghiệp vụ
+  agent-token            # Vault token (for the app to call Vault APIs if needed)
+  partner-credentials    # Rendered API key/secret, for the app's business logic
 ```
 
-Nếu ứng dụng chỉ cần file `partner-credentials` do Agent render và không gọi Vault API trực tiếp, nó có thể **không cần giữ Vault token**. Nếu ứng dụng còn dùng `VaultTemplate` để gọi Transit/PKI/KV, cần thiết kế đường nhận token riêng; chỉ vì một template đã render secret không có nghĩa `VaultTemplate` tự xác thực được.
+If the application only consumes `partner-credentials` rendered by Agent and never calls Vault APIs directly, it may **not need to hold a Vault token at all**. If it also uses `VaultTemplate` to call Transit/PKI/KV, design a dedicated token intake path; merely rendering a secret via template does not authenticate `VaultTemplate`.
 
-Cần phân biệt:
+Distinguish clearly:
 
-1. **Credential để Agent đăng nhập**: ServiceAccount JWT, AppRole SecretID hoặc nguồn identity khác.
-2. **Vault token được Agent phát vào sink**: credential gọi Vault API.
-3. **Secret do Agent render từ KV**: dữ liệu ứng dụng sử dụng, ví dụ API key đối tác.
+1. **Credential for Agent login**: ServiceAccount JWT, AppRole SecretID, or another identity source.
+2. **Vault token written by Agent to sink**: credential for calling Vault APIs.
+3. **Secret rendered by Agent from KV**: data consumed by the app, such as the partner API key.
 
-Agent có thể renew token **cùng giá trị** hoặc re-authenticate và ghi token **mới** vào sink. Một instance `TokenAuthentication` đã khởi tạo với token A trong bộ nhớ **không tự đổi thành token B** chỉ vì file sink thay đổi. Phải có cơ chế reload/swap session hoặc restart có kiểm soát, và chỉ định rõ **một chủ thể sở hữu vòng đời token** để tránh Agent và Java xung đột.
+Agent may renew **the same token** or re-authenticate and write a **new** token to the sink. A `TokenAuthentication` instance initialized in memory with token A **does not automatically switch to token B** just because the sink file changed. You need a reload/session-swap mechanism or controlled restart, plus **one designated lifecycle owner** so Agent and Java never conflict.
 
-## 8. Vòng đời riêng của login credential, token và secret nghiệp vụ
+## 8. Separate Lifecycles for Login Credentials, Tokens, and Business Secrets
 
-Phân tách không chỉ là cất ba giá trị ở ba nơi. Cần quản lý ba (thậm chí bốn) vòng đời.
+Separation is more than storing three values in three places. It requires managing three (or even four) distinct lifecycles.
 
-| Vòng đời | Ai quản lý? | Sự kiện thường gặp | Tác động đến hệ thống |
+| Lifecycle | Who manages it? | Common events | Impact on the system |
 |---|---|---|---|
-| **Workload JWT/SecretID/cert** | Kubernetes, IAM, CI, provisioning, PKI | Rotate, expired, revoked, audience thay đổi | Vault re-login có thể thất bại |
-| **Vault token** | Vault + `SessionManager` hoặc Agent | Renew, max TTL, revoked, re-login | Các request Vault tiếp theo có thể bị từ chối |
-| **Partner API key trong KV** | Nhóm sở hữu secret/đối tác | Rotate key, revoke tại partner | Lời gọi tới partner thất bại nếu ứng dụng dùng key cũ |
-| **Dynamic secret lease** nếu có | Vault secrets engine, cơ chế lease lifecycle | Renew/revoke/expire | Credential động (ví dụ DB) có thể hết hiệu lực |
-| **PKI certificate validity** nếu có | PKI/CA và ứng dụng | NotAfter, revoke, renew/re-issue | Chứng chỉ có thể không dùng được dù token Vault còn hạn |
+| **Workload JWT/SecretID/cert** | Kubernetes, IAM, CI, provisioning, PKI | Rotate, expired, revoked, audience changed | Vault re-login may fail |
+| **Vault token** | Vault + `SessionManager` or Agent | Renew, max TTL, revoked, re-login | Subsequent Vault requests may be denied |
+| **Partner API key in KV** | Secret owner / partner team | Key rotated, revoked at partner | Partner calls fail if app still uses the old key |
+| **Dynamic secret lease** (if used) | Vault secrets engine, lease lifecycle mechanism | Renew/revoke/expire | Dynamic credentials (e.g. DB) can become invalid |
+| **PKI certificate validity** (if used) | PKI/CA and application | NotAfter, revoke, renew/re-issue | Certificate becomes unusable even if Vault token is still valid |
 
-Ví dụ:
+Example:
 
 ```text
-09:00 Kubernetes cấp JWT audience=vault, hạn 10 phút
-09:00 Vault phát service token TTL 15 phút
-09:01 payments-api đọc partner API key từ KV
-09:08 Kubernetes xoay JWT (còn Vault token vẫn có thể hợp lệ)
-09:12 Spring Vault renew token, nếu Vault cho phép
-09:30 Đối tác thu hồi API key cũ và cấp key mới vào KV
-       -> Ứng dụng phải làm mới secret đích; renew Vault token không đổi API key
+09:00 Kubernetes issues JWT with audience=vault, 10-minute lifetime
+09:00 Vault issues service token with 15-minute TTL
+09:01 payments-api reads partner API key from KV
+09:08 Kubernetes rotates JWT (existing Vault token may remain valid)
+09:12 Spring Vault renews token, if Vault permits
+09:30 Partner revokes old API key and puts new key in KV
+       -> App must refresh target secret; renewing Vault token does not change the API key
 ```
 
-Đây chỉ là timeline minh họa. TTL thực tế, hành vi renew và thời điểm rotation tùy môi trường. Điểm chính: **renew Vault token không tự refresh API key được cache**, và **thay API key trong KV không tự làm hết hạn Vault token**.
+This is an illustrative timeline. Actual TTLs, renewal behavior, and rotation timing vary by environment. Key point: **renewing a Vault token does not automatically refresh a cached API key**, and **updating an API key in KV does not automatically expire a Vault token**.
 
-Đối với dynamic database credentials, token đã nhận và lease của secret cần quản lý riêng. Thu hồi Vault token có thể khiến lease liên quan bị thu hồi theo quan hệ phụ thuộc, nên không được giả định dynamic secret chắc chắn còn sống tới đúng TTL ban đầu nếu token cấp nó bị revoke.
+For dynamic database credentials, the issued token and secret lease must be managed separately. Revoking a Vault token can cascade-revoke dependent leases, so never assume a dynamic secret survives to its full initial TTL if the parent token that created it is revoked.
 
-### Hai vòng cache không được gộp
+### Two Caches That Must Never Be Conflated
 
-- **Token cache** nằm trong phiên của Spring Vault/Agent, nhằm tránh login lại cho từng request.
-- **Business secret cache** lưu API key/DB credential/chứng chỉ để sử dụng; có chiến lược làm mới riêng theo rotation hoặc lease.
+- **Token cache** lives in Spring Vault/Agent's session layer to avoid logging in on every request.
+- **Business secret cache** holds the API key, DB credential, or certificate for business use, with its own refresh strategy tied to rotation or lease duration.
 
-Một ứng dụng có token cache hoạt động tốt vẫn có thể dùng **partner API key đã bị thu hồi** nếu business secret cache không được refresh. Ngược lại, ứng dụng có partner API key còn sử dụng được vẫn có thể không gọi Vault được nếu Vault token hết hạn.
+An application with a healthy token cache can still send a **revoked partner API key** if its business secret cache is never refreshed. Conversely, an application holding a usable partner API key may still fail Vault calls if its Vault token expires.
 
-## 9. Phân quyền sao cho lộ một secret không mở cửa mọi secret
+## 9. Scoping Permissions So Leaking One Secret Does Not Open All Secrets
 
-Nếu cấp cho `payments-api` token có quyền `read` trên toàn bộ `kv/data/*`, kẻ lấy được Vault token có thể đọc secret của các ứng dụng khác. Nếu token chỉ có quyền trên đúng `kv/data/payments-api/partner`, phạm vi tác động hẹp hơn.
+Granting `payments-api` a token with `read` across all of `kv/data/*` allows anyone who steals that Vault token to read other applications' secrets. Restricting the token strictly to `kv/data/payments-api/partner` keeps the blast radius narrow.
 
-So sánh:
+Comparison:
 
-| Thiết kế | Khi lộ Vault token | Khi lộ partner API key |
+| Design | If the Vault token leaks | If the partner API key leaks |
 |---|---|---|
-| Token root / policy quá rộng | Có thể đọc hoặc thao tác nhiều tài nguyên Vault | Vẫn sử dụng được key tại đối tác |
-| Token chỉ đọc `kv/data/payments-api/partner` | Có thể đọc lại key đó trong thời gian token còn hợp lệ | Chỉ tác động phạm vi mà partner cấp cho key |
-| Workload identity + token TTL ngắn + policy hẹp + rotation key | Giới hạn theo TTL và policy; có thể revoke/rotate | Có thể revoke/rotate key riêng theo hệ thống đối tác |
+| Root token / overly broad policy | Can read or manipulate many Vault resources | Key remains usable at the partner |
+| Token reading only `kv/data/payments-api/partner` | Can re-read only that key while the token remains valid | Impacts only the scope the partner grants that key |
+| Workload identity + short token TTL + narrow policy + key rotation | Bounded by TTL and policy; revocable and rotatable | Business key can be independently revoked/rotated at the partner |
 
-**Không đánh đồng bảo vệ policy với bảo vệ secret sau khi lấy ra:** nếu ứng dụng đã đọc và giữ key trong memory, thu hồi Vault token có thể ngăn đọc lại KV nhưng không tự vô hiệu hóa **key tại phía đối tác**. Để chặn tiếp tục sử dụng key bị lộ, cần revoke/rotate **key nghiệp vụ** ở hệ thống sở hữu nó.
+**Do not equate policy protection with protection after retrieval:** once the application reads and holds the key in memory, revoking the Vault token prevents re-reading KV yet does not invalidate **the key at the partner**. To stop abuse of a leaked business key, revoke and rotate **the business key** in the system that owns it.
 
-Các nguyên tắc phân quyền:
+Authorization principles:
 
-1. Mỗi ứng dụng/môi trường dùng identity và auth role riêng khi khả thi.
-2. Role gắn token policy tối thiểu, giới hạn **đúng API path** của secrets engine.
-3. App chỉ đọc KV không cần quyền tạo token, quản trị policy, quản trị auth mounts hoặc cấp certificate tùy ý.
-4. Nếu cần Transit, chỉ cấp `update` cho endpoint `transit/encrypt/<key>`/`transit/decrypt/<key>` tương ứng với nghiệp vụ; việc có Vault token hợp lệ không tự cấp quyền Transit.
-5. Nếu cần PKI, giới hạn endpoint `pki/issue/<role>` và role PKI được cấp quyền; auth role và PKI issuance role là hai đối tượng khác nhau.
+1. Each application and environment uses its own identity and auth role whenever practical.
+2. Roles attach minimal token policies scoped to **the exact API paths** of the secrets engine.
+3. A KV-reading app needs no rights to mint tokens, manage policies, administer auth mounts, or issue arbitrary certificates.
+4. When Transit is needed, grant `update` only on the specific `transit/encrypt/<key>`/`transit/decrypt/<key>` endpoints required; holding a valid Vault token does not grant Transit access automatically.
+5. When PKI is needed, restrict to `pki/issue/<role>` and authorized PKI roles; auth roles and PKI issuance roles are distinct objects.
 
-## 10. Tách cấu hình kỹ thuật khỏi dữ liệu bí mật trong Spring Boot
+## 10. Separating Technical Config from Secret Data in Spring Boot
 
-Một cấu hình ứng dụng có thể chứa:
+An application configuration can contain:
 
 ```yaml
-# application.yml: chỉ chứa cách kết nối và xác thực.
+# application.yml: contains connection and authentication setup only.
 spring:
   cloud:
     vault:
@@ -445,14 +445,14 @@ spring:
         service-account-token-file: /var/run/secrets/vault-identity/token
 
 partner:
-  # Đây là tên key logic, KHÔNG phải giá trị API key.
+  # This is the logical key name, NOT the API key value.
   secret-path: payments-api/partner
 ```
 
-**Không** đặt chung các giá trị sau trong source/`application.yml`:
+Do **not** mix the following values into source/`application.yml`:
 
 ```yaml
-# Mẫu phản ví dụ: KHÔNG đưa giá trị thật của những trường sau vào Git.
+# Anti-pattern example: DO NOT commit real values for these fields into Git.
 spring:
   cloud:
     vault:
@@ -463,89 +463,89 @@ partner:
   api-key: DO_NOT_COMMIT_REAL_PARTNER_KEY
 ```
 
-Một điều cần tránh nữa là sử dụng **Config Data/PropertySource lấy từ Vault** làm nguồn *duy nhất* cho credential cần **đăng nhập chính Vault**. Nếu token/SecretID chỉ có thể lấy sau khi đã truy cập Vault, sẽ hình thành vòng phụ thuộc secret zero. Cần dùng identity/provisioning bên ngoài để khởi đầu, rồi mới lấy cấu hình nghiệp vụ từ Vault.
+Another trap to avoid is using **Vault-backed Config Data/PropertySources** as the *sole* source for the credential needed to **log in to Vault itself**. If a token or SecretID can only be obtained after accessing Vault, a secret-zero circular dependency emerges. Start from an external identity/provisioning source, then load business configuration from Vault.
 
-Với Spring Cloud Vault, việc đưa một secret KV thành `Environment` property là cơ chế tích hợp cấu hình ở thời điểm bootstrap. Nó vẫn cần auth độc lập trước khi đọc KV, và cũng không tự giải quyết việc luân chuyển giá trị đã được ứng dụng đọc/cache về sau. Hãy kiểm tra hành vi reload/config refresh theo phiên bản và cách cấu hình cụ thể.
+With Spring Cloud Vault, exposing a KV secret as an `Environment` property is a bootstrap-time configuration integration. It still requires independent authentication before reading KV, and does not automatically rotate values already cached or injected into beans later on. Verify config refresh/reload behavior for your exact version and setup.
 
-## 11. Một số phản ví dụ thường gặp và cách sửa
+## 11. Common Anti-Patterns and Fixes
 
-| Phản ví dụ | Vì sao rủi ro | Thiết kế nên dùng |
+| Anti-pattern | Why it is risky | Recommended design |
 |---|---|---|
-| Lưu Vault root token trong Docker image để đọc partner key | Root token có quyền quá rộng; khó rotate và dễ rò qua image | Workload identity/role riêng, policy `read` đúng path |
-| Lưu SecretID AppRole trong chính KV mà cần SecretID mới đọc được | Vòng phụ thuộc không có credential đầu tiên | Provision SecretID qua kênh ngoài Vault login hoặc đổi auth method |
-| Đưa Kubernetes JWT vào `TokenAuthentication` | JWT chưa phải Vault token | `KubernetesAuthentication` hoặc JWT auth phù hợp |
-| Dùng chung Vault token cho nhiều dịch vụ | Khó truy vết, phạm vi lộ lớn, vòng đời chồng chéo | Token riêng theo workload, auth role và policy hẹp |
-| Trả raw `VaultResponse` ra HTTP response của ứng dụng | Có thể xuất cả secret payload ra client | Chỉ map trường nghiệp vụ cần dùng; giữ secret nội bộ |
-| In `VaultToken.getToken()` hoặc `response.getData()` vào log | Token và secret nghiệp vụ cùng bị lộ | Log mã lỗi, path đã kiểm duyệt và sự kiện lifecycle, không log payload |
-| Renew token rồi mặc định partner key đã được cập nhật | Token lifecycle khác secret rotation | Refresh key riêng, có cơ chế chuyển đổi và thu hồi key cũ |
-| Cấp `kv/data/*` vì đọc một key bị `403` | Che lỗi path/policy, mở quá rộng quyền | Kiểm tra mount KV v2 và `read` trên API path đúng |
-| Dùng token Vault để gọi partner API | Lộ credential nội bộ cho hệ thống khác | Chỉ đưa partner API key tới partner |
-| Khi Vault unavailable, fallback sang key hardcode trong code | Tạo đường bí mật tồn tại vô thời hạn ngoài quản lý | Có chính sách availability/cache được duyệt hoặc từ chối thao tác an toàn |
+| Storing a Vault root token in a Docker image to read a partner key | Root token has sweeping privileges, is hard to rotate, and leaks via images | Dedicated workload identity/role with `read` only on the exact path |
+| Storing an AppRole SecretID inside the same KV that requires it to read | Circular dependency with no initial credential | Provision SecretID outside Vault login or switch auth methods |
+| Passing a Kubernetes JWT into `TokenAuthentication` | A JWT is not a Vault token | `KubernetesAuthentication` or suitable JWT auth |
+| Sharing one Vault token across multiple services | Hard to audit, large blast radius, tangled lifecycles | Per-workload tokens, auth roles, and narrow policies |
+| Returning raw `VaultResponse` in an app's HTTP response | Can leak full secret payloads to clients | Map only needed fields; keep secrets internal |
+| Logging `VaultToken.getToken()` or `response.getData()` | Exposes both tokens and business secrets | Log error codes, sanitized paths, and lifecycle events—never payloads |
+| Assuming renewing the token updates the partner key | Token lifecycle differs from secret rotation | Refresh keys separately with rotation and old-key revocation |
+| Granting `kv/data/*` because reading one key gave `403` | Hides path/policy bugs and over-provisions access | Check KV v2 mount and `read` on the exact API path |
+| Sending a Vault token to call the partner API | Leaks internal Vault credentials externally | Send only the partner API key to the partner |
+| Falling back to a hardcoded key in code when Vault is unavailable | Creates an unmanaged, eternal backdoor secret | Use an approved availability/cache policy or fail safely |
 
-### Cần xem lại khi dùng shared cache
+### Review Shared Caches Carefully
 
-Nếu nhiều ứng dụng hoặc nhiều tenant chia sẻ một cache chứa API key, quyền kiểm soát cache có thể phá vỡ ranh giới đã thiết kế trong Vault. Policy Vault chỉ áp dụng **trước khi secret được trả về**; một nơi lưu bản sao secret ở ngoài Vault cần kiểm soát truy cập riêng.
+If multiple applications or tenants share a cache holding API keys, cache access controls can bypass boundaries enforced in Vault. Vault policies apply **only before the secret is returned**; any copy stored outside Vault needs its own access control.
 
-Cũng nên phân biệt *secret path* mà server cấu hình cố định với *secret path* do người dùng API truyền vào. Không cho client bên ngoài tự chọn một đường dẫn Vault tùy ý rồi để backend lấy bằng token có quyền rộng. Nếu cho phép nhiều tenant, cần ánh xạ và kiểm soát tenant/path rõ ràng, không chỉ nối chuỗi từ request.
+Also distinguish a server-configured *secret path* from a *secret path* supplied by an API caller. Never let external clients pick arbitrary Vault paths fetched by a backend holding a broadly privileged token. For multi-tenant setups, validate and map tenants/paths explicitly instead of concatenating request strings.
 
-## 12. Phát hiện lỗi ở đúng ranh giới
+## 12. Detecting Errors at the Right Boundary
 
-Một lỗi `403` của Vault không thể được phân tích đầy đủ nếu không biết **lỗi xảy ra khi login hay khi đọc secret**.
+A Vault `403` cannot be diagnosed accurately without knowing **whether it failed during login or during secret reading**.
 
-| Triệu chứng | Ranh giới lỗi | Kiểm tra gì trước? |
+| Symptom | Failure boundary | What to check first? |
 |---|---|---|
-| Không đọc được JWT/SecretID từ volume | Bootstrap credential delivery | Mount, path, quyền file, readiness và cơ chế rotation |
-| `auth/k8s-prod/login` bị từ chối | Workload identity → Vault auth | Audience, ServiceAccount, namespace, role, TokenReview và auth mount |
-| Login thành công, KV đọc bị `403` | Vault token → policy/secret path | Token policies, `kv/data/...`, namespace và capabilities |
-| KV đọc trả kết quả nhưng thiếu `apiKey` | Secret payload → mapping Java | Đường dẫn, cấu trúc KV v2, phiên bản key và schema |
-| Partner API trả `401`/`403` | Secret nghiệp vụ → hệ thống đối tác | API key đã rotate/revoke, scope, endpoint partner; không tự kết luận Vault login lỗi |
-| Chạy được 15 phút rồi Vault API thất bại | Vault token lifecycle | TTL, renew/re-login, token type, bootstrap credential còn hạn |
-| Vault API thành công nhưng partner vẫn từ chối | Business secret lifecycle | Secret cache, key bị đổi hoặc thu hồi phía đối tác |
-| TLS handshake lỗi | Kênh client → Vault | CA, truststore, hostname và endpoint, không tắt TLS verification |
+| Cannot read JWT/SecretID from volume | Bootstrap credential delivery | Mount, path, file permissions, readiness, and rotation |
+| `auth/k8s-prod/login` rejected | Workload identity -> Vault auth | Audience, ServiceAccount, namespace, role, TokenReview, and auth mount |
+| Login succeeds, KV read gets `403` | Vault token -> policy/secret path | Token policies, `kv/data/...`, namespace, and capabilities |
+| KV read returns data, yet `apiKey` is missing | Secret payload -> Java mapping | Path, KV v2 structure, key version, and schema |
+| Partner API returns `401`/`403` | Business secret -> partner system | Rotated/revoked API key, scopes, partner endpoint; do not blame Vault login |
+| Works for 15 minutes, then Vault APIs fail | Vault token lifecycle | TTL, renew/re-login, token type, whether bootstrap credential is still valid |
+| Vault API succeeds, yet partner still rejects | Business secret lifecycle | Secret cache, key rotated or revoked on the partner side |
+| TLS handshake fails | Client -> Vault channel | CA, truststore, hostname, and endpoint; never disable TLS verification |
 
-**Ba trường hợp dễ phân biệt khi debug:**
+**Three easily distinguished debugging states:**
 
-- **Chưa xác thực:** Vault từ chối login do danh tính/credential không hợp lệ.
-- **Đã xác thực nhưng thiếu quyền:** login có token, nhưng policy không cho đọc đúng API path.
-- **Có quyền đọc nhưng secret nghiệp vụ sai/hết hạn:** Vault có thể trả key thành công, còn partner từ chối key. Cần xử lý ở nguồn secret đích.
+- **Unauthenticated:** Vault rejected login due to invalid identity/credential.
+- **Authenticated but unauthorized:** login yielded a token, yet policy forbids reading the target API path.
+- **Authorized to read, but business secret is wrong/expired:** Vault returned the key cleanly, yet the partner rejected it. Fix at the target secret source.
 
-Không đưa JWT, Vault token, SecretID, API key, private key hoặc nguyên HTTP login body vào log/traces/test report. Có thể ghi metric login/renew thành công/thất bại, latency, auth mount/role (khi không nhạy cảm), status và số lần lỗi API đích đã được phân loại.
+Never place JWTs, Vault tokens, SecretIDs, API keys, private keys, or raw HTTP login bodies into logs, traces, or test reports. Record login/renewal success and failure counts, latency, non-sensitive auth mount/role labels, statuses, and categorized target API errors.
 
-## 13. Vận hành khi Vault hoặc nguồn identity gặp sự cố
+## 13. Operating When Vault or the Identity Source Fails
 
-Để hệ thống chịu lỗi tốt mà vẫn giữ nguyên ranh giới bí mật:
+To stay resilient while preserving secret boundaries:
 
-1. **Chọn hành vi khởi động khi thiếu target secret.** Nếu API key là bắt buộc để hệ thống hoạt động an toàn, có thể fail startup/readiness. Nếu chỉ một chức năng phụ thuộc key, có thể đánh dấu chức năng đó unavailable theo thiết kế.
-2. **Phân loại lỗi trước khi retry.** Network timeout/Vault unavailable có thể retry có backoff và giới hạn; sai role, JWT audience hoặc policy thì retry vô hạn không khắc phục được.
-3. **Không fallback sang Vault root token hoặc API key hardcode.** Cách đó vô hiệu hóa mô hình least privilege và vòng đời rotation.
-4. **Nếu cần cache key để chịu gián đoạn Vault**, định nghĩa tuổi cache tối đa, cơ chế nhận sự kiện rotation/revocation, phạm vi truy cập và cách xử lý khi không xác minh được tính còn hiệu lực. Không bảo đảm một key đã bị revoke vẫn dùng được chỉ vì cache.
-5. **Quản lý shutdown/revocation theo owner.** Token của phiên được Spring Vault quản lý khác token do Agent/provisioning cấp sẵn. Không giả định shutdown luôn revoke được mọi token.
-6. **Kiểm thử token A → B và secret X → Y tách biệt.** Thay Vault token không nhất thiết thay API key, và thay API key không thay Vault token.
+1. **Choose startup behavior when a target secret is missing.** If the API key is mandatory for safe operation, fail startup/readiness. If only one feature depends on it, mark that feature unavailable by design.
+2. **Classify errors before retrying.** Network timeouts or Vault unavailability warrant bounded retries with backoff; invalid roles, mismatched JWT audiences, or missing policies will never succeed with infinite retries.
+3. **Never fall back to a Vault root token or hardcoded API key.** That nullifies least privilege and rotation lifecycles.
+4. **If caching keys to survive Vault outages**, define maximum cache age, rotation/revocation event handling, access scope, and behavior when validity can no longer be verified. Never promise a revoked key remains valid merely because it is cached.
+5. **Manage shutdown/revocation by owner.** Session tokens managed by Spring Vault differ from pre-supplied Agent/provisioning tokens. Never assume shutdown always revokes every token.
+6. **Test token A -> B and secret X -> Y rotations independently.** Changing the Vault token does not necessarily change the API key, and changing the API key does not change the Vault token.
 
-Nếu ứng dụng đồng thời dùng dynamic DB credential, nên kiểm soát lease lifecycle riêng. Nếu dùng Transit, sự thành công của `transit/encrypt` không biểu thị key nghiệp vụ trong KV được refresh. Nếu dùng PKI, chứng chỉ có ngày hiệu lực và quy trình revoke/issue riêng.
+If the application also uses dynamic DB credentials, manage lease lifecycles separately. With Transit, `transit/encrypt` succeeding does not mean a business key in KV was refreshed. With PKI, certificates carry independent validity dates and issue/revoke workflows.
 
-## 14. Kiểm thử phân tách trong Spring Vault
+## 14. Testing Separation in Spring Vault
 
-Một bài kiểm thử có ý nghĩa cần xác minh **độc lập** từng ranh giới, thay vì chỉ kiểm tra “ứng dụng đọc được một key khi dùng root token”.
+Meaningful tests verify each boundary **independently**, rather than only checking "the app can read a key using a root token".
 
-### Ma trận kiểm thử tích hợp
+### Integration Test Matrix
 
-| Trường hợp | Thiết lập | Kết quả mong đợi |
+| Case | Setup | Expected result |
 |---|---|---|
-| Danh tính đúng + policy đúng | JWT hợp lệ, role riêng, policy chỉ `read` một key | Login thành công; đọc đúng key thành công |
-| Danh tính sai | JWT từ ServiceAccount khác hoặc sai audience | Login thất bại trước khi đọc KV |
-| Danh tính đúng + policy thiếu quyền | Login thành công rồi gọi key của team khác | Vault từ chối ở API đích |
-| Vault token hết hạn | Giảm TTL trên Vault test instance, tắt/giới hạn renew có kiểm soát | Phiên renew/re-login hoặc báo lỗi phù hợp |
-| Secret bị rotate nhưng token giữ nguyên | Ghi bản mới của `apiKey` ở KV test | Lớp đọc/refresh nhận bản mới theo hợp đồng |
-| Token được thay nhưng secret giữ nguyên | Agent/provisioning đổi token A sang B | Ứng dụng nhận token B theo cơ chế reload, vẫn đọc cùng key |
-| Vault tạm unavailable | Ngắt mạng tới Vault test instance | Không tự chuyển sang secret hardcode; retry có giới hạn |
-| Partner từ chối key đã thu hồi | Mock partner trả `401` cho key cũ | Hệ thống phân biệt lỗi target credential với lỗi Vault auth |
-| Dữ liệu KV sai schema | Payload không có `data.apiKey` | Xử lý thiếu key rõ ràng, không log toàn bộ payload |
-| Truyền nhầm credential | Dùng Kubernetes JWT làm Vault token | Vault API từ chối, không nhận nhầm JWT là credential đã login |
+| Valid identity + valid policy | Valid JWT, dedicated role, `read` policy on one key | Login succeeds; reading the right key succeeds |
+| Wrong identity | JWT from another ServiceAccount or wrong audience | Login fails before touching KV |
+| Valid identity + missing policy | Login succeeds, then calls another team's key | Vault rejects at the target API |
+| Vault token expires | Short TTL on test Vault instance, controlled disabled/capped renewal | Session renews/re-logins or reports expected error |
+| Secret rotates while token stays same | Write new version of `apiKey` in test KV | Reader/refresh layer picks up the new version per contract |
+| Token rotates while secret stays same | Agent/provisioning swaps token A to B | App picks up B via reload mechanism and still reads the same key |
+| Temporary Vault outage | Cut network to test Vault | Never switches to hardcoded secret; bounded retries |
+| Partner rejects revoked key | Mock partner returns `401` for old key | System distinguishes target-credential error from Vault auth error |
+| Invalid KV schema | Payload lacks `data.apiKey` | Handles missing key cleanly without logging full payload |
+| Wrong credential passed | Pass Kubernetes JWT as a Vault token | Vault API rejects; does not mistake JWT for a logged-in token |
 
-### Unit test cho mapping, không cần Vault thật
+### Unit Testing Mapping Without a Live Vault Instance
 
-Có thể tách phần ánh xạ secret khỏi `VaultOperations` để kiểm tra dễ hơn. Ví dụ Java 17/JUnit 5:
+Secret mapping can be separated from `VaultOperations` for easier testing. Java 17/JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -581,43 +581,43 @@ class PartnerSecretMappingTest {
 }
 ```
 
-Test này chỉ chứng minh logic Java đọc đúng trường; nó **không kiểm tra Vault auth hoặc Vault policy**. Integration test cần Vault instance cô lập với auth method, role và policy tối thiểu. Không đặt credential thật vào fixture.
+This test proves only that Java reads the expected field; it **does not test Vault auth or Vault policies**. Integration tests require an isolated Vault instance with minimal auth method, role, and policy. Never put real credentials in test fixtures.
 
-## 15. Bài thực hành: thiết kế luồng cho `billing-api`
+## 15. Practice Lab: Designing the Flow for `billing-api`
 
-**Tình huống:** `billing-api` chạy trong Kubernetes namespace `billing-prod`. Nó cần:
+**Scenario:** `billing-api` runs in Kubernetes namespace `billing-prod`. It needs:
 
-- API key đối tác tại KV v2 `kv/billing-api/processor`;
-- Mã hóa dữ liệu nhạy cảm bằng Transit key `billing-data`;
-- Thỉnh thoảng yêu cầu client certificate từ PKI role `billing-client`.
+- A partner API key at KV v2 `kv/billing-api/processor`;
+- Sensitive-data encryption via Transit key `billing-data`;
+- Occasional client certificates from PKI role `billing-client`.
 
-Nhóm vận hành muốn bỏ tất cả token và partner API key khỏi Git/Image. Vault được tích hợp Kubernetes auth tại mount `auth/k8s-billing`. App chạy liên tục và phải chịu được việc JWT và secret đối tác thay đổi.
+The operations team wants all tokens and partner API keys removed from Git and images. Vault integrates Kubernetes auth at mount `auth/k8s-billing`. The app runs continuously and must handle both JWT changes and partner secret rotation.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân loại **bootstrap credential, Vault token, partner API key, kết quả Transit và PKI certificate** theo đúng ranh giới.
-2. Chọn nguồn bootstrap identity và thiết kế role chỉ chấp nhận đúng ServiceAccount, namespace, audience.
-3. Viết policy tối thiểu cho ba API path: đọc KV v2, Transit encrypt và PKI issue. Giải thích vì sao các quyền khác không cần thiết.
-4. Nêu hai vòng làm mới khác nhau: Vault token và partner API key.
-5. Mô tả điều gì xảy ra nếu Vault token bị revoke nhưng ứng dụng vẫn giữ partner API key trong memory.
-6. Đề xuất một ca login bị từ chối, một ca policy bị từ chối và một ca partner key bị thu hồi để kiểm thử.
+1. Classify **bootstrap credential, Vault token, partner API key, Transit output, and PKI certificate** across their proper boundaries.
+2. Select a bootstrap identity source and design a role accepting only the exact ServiceAccount, namespace, and audience.
+3. Write the minimal policy for all three API paths: KV v2 read, Transit encrypt, and PKI issue. Explain why other permissions are unnecessary.
+4. Identify the two distinct refresh cycles: Vault token vs. partner API key.
+5. Describe what happens if the Vault token is revoked while the application still holds the partner API key in memory.
+6. Propose one rejected-login case, one rejected-policy case, and one revoked-partner-key case for testing.
 
-### Đáp án tham khảo
+### Reference Solution
 
-**Phân lớp:**
+**Layering:**
 
 ```text
 Kubernetes ServiceAccount JWT
     -> Vault Kubernetes auth (role billing-api)
-        -> Vault token (policies của billing-api)
+        -> Vault token (billing-api policies)
             -> KV v2: partner API key
             -> Transit encrypt: ciphertext
-            -> PKI issue: client certificate và private key theo phản hồi
+            -> PKI issue: client certificate and private key from response
 ```
 
-Một certificate/key do PKI cấp cũng là **đầu ra nhạy cảm cần bảo vệ**; nó không được đem dùng làm “credential đăng nhập Vault” trừ khi hệ thống thiết kế cert auth riêng với chứng chỉ đó. Transit ciphertext là kết quả của API mã hóa; vòng đời khóa Transit và quyền decrypt/encrypt được Vault quản lý riêng với vòng đời login.
+A PKI-issued certificate/key is also a **sensitive output requiring protection**; it must not be used as a "Vault login credential" unless the system explicitly configures separate cert auth for that certificate. Transit ciphertext is an encryption API result; Transit key lifecycles and encrypt/decrypt permissions are managed by Vault separately from login lifecycles.
 
-**Ví dụ policy** (giả định tên secrets mounts chính xác là `kv`, `transit`, `pki`):
+**Example policy** (assuming exact secrets mount names `kv`, `transit`, and `pki`):
 
 ```hcl
 path "kv/data/billing-api/processor" {
@@ -633,49 +633,49 @@ path "pki/issue/billing-client" {
 }
 ```
 
-Đây là policy **chỉ phục vụ những thao tác được đề bài cho phép**. Nếu ứng dụng cần decrypt, đọc metadata hoặc renew lease riêng, phải phân tích yêu cầu và thêm quyền đúng API path, tránh `transit/*`, `pki/*` hay `kv/data/*`.
+This policy **permits only the operations specified in the prompt**. If the application later needs decrypt, metadata reads, or explicit lease renewal, evaluate requirements and add permissions for those exact API paths instead of `transit/*`, `pki/*`, or `kv/data/*`.
 
-**Vòng đời:** Kubernetes xoay JWT; Spring Vault/Agent quản lý token; API key đối tác được rotate theo hệ thống đối tác và KV. Nếu token Vault bị revoke, ứng dụng mất khả năng gọi Vault tiếp cho đến khi có token hợp lệ mới. **API key đã đọc có thể vẫn còn dùng được** tại đối tác cho tới khi hệ thống đối tác thu hồi nó; muốn vô hiệu hóa key bị lộ phải revoke tại đối tác, không chỉ revoke Vault token.
+**Lifecycles:** Kubernetes rotates the JWT; Spring Vault/Agent manages the token; the partner API key rotates per the partner system and KV. If the Vault token is revoked, the application loses the ability to make further Vault calls until it obtains a new valid token. **The already-read API key may remain usable** at the partner until the partner revokes it; invalidating a leaked key requires revoking it at the partner, not just revoking the Vault token.
 
-**Kiểm thử:** JWT của ServiceAccount khác bị auth role từ chối; token hợp lệ nhưng đọc `kv/data/other-team/key` bị policy từ chối; mock partner từ chối key cũ dù Vault login và đọc KV thành công.
+**Testing:** a JWT from another ServiceAccount is rejected by the auth role; a valid token reading `kv/data/other-team/key` is rejected by policy; a mock partner rejects the old key even when Vault login and KV reads succeed.
 
-### Checklist đánh giá thiết kế
+### Design Review Checklist
 
-- [ ] Có gốc workload identity đáng tin cậy và kênh cấp credential ban đầu.
-- [ ] Vault token không được hardcode trong source, image, artifact hoặc response HTTP.
-- [ ] Target secret không được đưa vào logic login hoặc file cấu hình nguồn.
-- [ ] Auth mount/role và secrets engine mount/path được phân biệt.
-- [ ] Token policies giới hạn đúng KV, Transit, PKI operations cần dùng.
-- [ ] Java tách logic `ClientAuthentication`/`SessionManager` khỏi reader/service nghiệp vụ.
-- [ ] TTL/renew/re-login và rotation target secret có owner rõ ràng.
-- [ ] Có negative tests cho auth, authorization, schema và credential tại hệ thống đích.
-- [ ] Log/metrics không chứa JWT, token, partner API key hoặc private key.
+- [ ] A trustworthy workload identity root and initial credential delivery channel exist.
+- [ ] Vault tokens are never hardcoded in source, images, artifacts, or HTTP responses.
+- [ ] Target secrets never appear in login logic or source config files.
+- [ ] Auth mount/role and secrets engine mount/path are clearly separated.
+- [ ] Token policies restrict access to only required KV, Transit, and PKI operations.
+- [ ] Java separates `ClientAuthentication`/`SessionManager` logic from business readers/services.
+- [ ] TTL/renew/re-login and target secret rotation have clear owners.
+- [ ] Negative tests exist for auth, authorization, schema, and target-system credentials.
+- [ ] Logs/metrics contain no JWTs, tokens, partner API keys, or private keys.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao API key đối tác không nên đồng thời đóng vai trò credential đăng nhập Vault?
-2. Kubernetes JWT, Vault token và secret KV v2 khác nhau thế nào về nguồn cấp, endpoint sử dụng và TTL?
-3. Nếu một ứng dụng lưu Vault token vào chính KV mà nó cần token mới đọc được, vòng phụ thuộc xuất hiện ở đâu?
-4. Role `payments-api` và policy `payments-partner-read` thực hiện hai nhiệm vụ khác nhau thế nào?
-5. Vì sao login thành công không bảo đảm đọc được `kv/data/other-team/key`?
-6. Nếu `VaultTemplate` đọc được API key nhưng partner trả `401`, bước nào cần kiểm tra trước?
-7. Vì sao `LifecycleAwareSessionManager` renew Vault token không tự đổi giá trị `apiKey` trong business cache?
-8. Khi Vault token bị revoke, API key mà ứng dụng đã đọc trước đó có mặc định bị revoke tại partner không?
-9. Khi dùng Vault Agent, token sink khác secret template file về nội dung và mục đích thế nào?
-10. Vì sao token cho `billing-api` không nên có toàn quyền đọc KV, decrypt mọi Transit key và issue mọi PKI role?
-11. Điều gì khác nhau giữa unit test map payload KV và integration test xác thực/ủy quyền với Vault thật?
-12. Nếu server chạy trong Kubernetes và có ServiceAccount riêng, vì sao không nhất thiết cần một Vault token tĩnh trong Kubernetes Secret?
+1. Why should a partner API key never simultaneously serve as a Vault login credential?
+2. How do a Kubernetes JWT, a Vault token, and a KV v2 secret differ in issuer, target endpoint, and TTL?
+3. If an application stores its Vault token inside the very KV store it needs that token to read, where does the circular dependency arise?
+4. How do role `payments-api` and policy `payments-partner-read` perform two distinct jobs?
+5. Why does a successful login not guarantee permission to read `kv/data/other-team/key`?
+6. If `VaultTemplate` reads the API key successfully yet the partner returns `401`, which step should you check first?
+7. Why doesn't `LifecycleAwareSessionManager` renewing the Vault token automatically update the `apiKey` value in a business cache?
+8. When a Vault token is revoked, is the API key the application read earlier automatically revoked at the partner?
+9. When using Vault Agent, how does a token sink differ from a secret template file in content and purpose?
+10. Why shouldn't the token for `billing-api` have full read access to KV, decrypt on all Transit keys, and issue on all PKI roles?
+11. What is the difference between a unit test mapping KV payloads and an integration test verifying auth/authorization against live Vault?
+12. If a server runs in Kubernetes with its own ServiceAccount, why is a static Vault token inside a Kubernetes Secret usually unnecessary?
 
-**Điểm cần nhớ:** Tách **credential để xin quyền truy cập Vault**, **Vault token để gọi API** và **secret ứng dụng thật sự cần** thành ba trách nhiệm riêng. Một hệ thống an toàn không chỉ đặt secret vào Vault mà còn phải bảo đảm **đường lấy được secret có gốc tin cậy, token có quyền tối thiểu, vòng đời từng credential được quản lý độc lập và lỗi được phân loại đúng ranh giới**.
+**Key takeaway:** Separate **the credential used to request Vault access**, **the Vault token used to call APIs**, and **the secret the application actually needs** into three distinct responsibilities. A secure system does not stop at putting secrets into Vault—it ensures **the path to fetch secrets has a root of trust, tokens carry least privilege, each credential's lifecycle is managed independently, and errors are classified at the right boundary**.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `ClientAuthentication`, token/session lifecycle và các auth method.
-- [Spring Vault — VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/vault-template.html): client thao tác Vault và các API Spring Vault.
-- [Spring Cloud Vault — Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): cấu hình Kubernetes/AppRole/Token/JWT.
-- [HashiCorp Vault — Auth Methods](https://developer.hashicorp.com/vault/docs/auth): phương thức đăng nhập và phát token.
-- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): capabilities và API paths.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): đường dẫn `/data/` và cấu trúc response.
-- [HashiCorp Vault — Token Concepts](https://developer.hashicorp.com/vault/docs/concepts/tokens): TTL, renew, token types và revoke.
-- [HashiCorp Vault — Vault Agent Auto-Auth](https://developer.hashicorp.com/vault/docs/agent-and-proxy/autoauth): token sink và auto-auth.
-- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): projected JWT và workload identity.
+- [Spring Vault — Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `ClientAuthentication`, token/session lifecycle, and auth methods.
+- [Spring Vault — VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/vault-template.html): Vault operations client and Spring Vault APIs.
+- [Spring Cloud Vault — Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): Kubernetes/AppRole/Token/JWT configuration.
+- [HashiCorp Vault — Auth Methods](https://developer.hashicorp.com/vault/docs/auth): login methods and token issuance.
+- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): capabilities and API paths.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `/data/` paths and response structure.
+- [HashiCorp Vault — Token Concepts](https://developer.hashicorp.com/vault/docs/concepts/tokens): TTL, renewal, token types, and revocation.
+- [HashiCorp Vault — Vault Agent Auto-Auth](https://developer.hashicorp.com/vault/docs/agent-and-proxy/autoauth): token sinks and auto-auth.
+- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): projected JWTs and workload identity.

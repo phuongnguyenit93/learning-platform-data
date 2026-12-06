@@ -1,42 +1,42 @@
-# Đo tác động của kích thước payload, kết nối và bảo mật lên hiệu năng
+# Measuring the Performance Impact of Payload Size, Connections, and Security
 
-Trong hệ thống **Spring Web Services (Spring-WS)** phát triển SOAP theo hướng **contract-first**, hiệu năng không chỉ phụ thuộc thời gian xử lý nghiệp vụ. Với cùng một XSD/WSDL, request nhỏ qua kết nối HTTP được tái sử dụng có thể có đặc điểm độ trễ rất khác request lớn, phải thiết lập TLS mới và cần xác minh chữ ký WS-Security. Việc xử lý XML bằng JAXB, kiểm tra schema, interceptor, SOAP Fault và SOAP client cũng tiêu thụ CPU, bộ nhớ và tài nguyên kết nối.
+In **contract-first** SOAP systems built with **Spring Web Services (Spring-WS)**, performance does not depend solely on business processing time. Under the exact same XSD/WSDL, a small request over a reused HTTP connection can exhibit vastly different latency from a large request that opens a fresh TLS session and verifies a WS-Security signature. JAXB XML processing, schema validation, interceptors, SOAP Faults, and the SOAP client also consume CPU, memory, and connection resources.
 
-Bài thực hành trong chương **Thực hành tổng hợp** hướng dẫn thiết kế và thực hiện phép đo để trả lời ba câu hỏi:
+This lab in the **Integrated Practice** chapter guides you through designing and executing measurements to answer three questions:
 
-1. Khi tăng kích thước **SOAP request/response**, độ trễ, thông lượng và bộ nhớ thay đổi ra sao?
-2. **Tái sử dụng kết nối** so với tạo kết nối mới ảnh hưởng thế nào đến thời gian thiết lập TCP/TLS và số request xử lý được?
-3. **TLS, mTLS và WS-Security** đóng góp bao nhiêu chi phí, và chi phí đó nằm ở client, đường truyền hay server?
+1. As **SOAP request/response** size grows, how do latency, throughput, and memory change?
+2. How does **connection reuse** compare with opening new connections in terms of TCP/TLS setup cost and sustainable request rate?
+3. How much overhead do **TLS, mTLS, and WS-Security** add, and does that cost sit on the client, on the wire, or on the server?
 
-Kết quả cần là số đo có thể lặp lại, có đơn vị và điều kiện thử rõ ràng; không kết luận hiệu năng chỉ từ một lần gọi API hoặc từ thời gian thực thi một phương thức Java.
+Your output must consist of repeatable measurements with explicit units and test conditions; never draw performance conclusions from a single API call or from timing one Java method in isolation.
 
-## 1. Hiểu đường đi của một SOAP request
+## 1. Understanding the Path of a SOAP Request
 
-Một lệnh gọi SOAP điển hình qua `WebServiceTemplate` có nhiều bước:
+A typical SOAP call through `WebServiceTemplate` spans multiple stages:
 
 ```mermaid
 flowchart LR
-    A["Client tạo dữ liệu"] --> B["JAXB marshal XML"]
-    B --> C["WS-Security ký/mã hóa (nếu có)"]
+    A["Client builds data"] --> B["JAXB marshals XML"]
+    B --> C["WS-Security signs/encrypts (if enabled)"]
     C --> D["HTTP client: pool, TCP, TLS"]
-    D --> E["Proxy / mạng"]
+    D --> E["Proxy / network"]
     E --> F["Spring-WS message factory"]
-    F --> G["Interceptor: bảo mật, validation"]
-    G --> H["@Endpoint + nghiệp vụ"]
-    H --> I["JAXB marshal response"]
-    I --> J["SOAP response qua HTTP"]
-    J --> K["Client xác minh / unmarshal"]
+    F --> G["Interceptors: security, validation"]
+    G --> H["@Endpoint + business logic"]
+    H --> I["JAXB marshals response"]
+    I --> J["SOAP response over HTTP"]
+    J --> K["Client verifies / unmarshals"]
 ```
 
-Hãy phân biệt **ba góc nhìn**:
+Distinguish **three perspectives**:
 
-| Góc nhìn | Điểm bắt đầu và kết thúc | Dùng để kết luận |
+| Perspective | Start and End Points | What It Establishes |
 | --- | --- | --- |
-| Người gọi (end-to-end) | Trước khi client marshal/ký đến sau khi client xác minh/unmarshal | Trải nghiệm ứng dụng tích hợp, kể cả chi phí bảo mật ở client |
-| HTTP/wire | Thời gian gửi request, chờ phản hồi, nhận body; đo riêng connect/TLS | Chi phí vận chuyển, connection reuse và kích thước thông điệp |
-| Server | Từ lúc Spring-WS nhận xử lý đến lúc hoàn tất response | Chi phí JAXB, security, validation, nghiệp vụ, queue/threads |
+| Caller (end-to-end) | Before client marshalling/signing until after client verification/unmarshalling | Integrating application experience, including client-side security costs |
+| HTTP/wire | Time to send request, await response, receive body; connect/TLS timed separately | Transport overhead, connection reuse, and message byte size |
+| Server | From Spring-WS request intake until response completion | JAXB, security, validation, business logic, and queue/thread costs |
 
-Một cách phân rã *gần đúng* là:
+An *approximate* breakdown is:
 
 \[
 T_{\text{end-to-end}} \approx T_{\text{client XML}} + T_{\text{client security}} +
@@ -44,13 +44,13 @@ T_{\text{connect/TLS}} + T_{\text{network}} + T_{\text{server}} +
 T_{\text{client response}}.
 \]
 
-Các khoảng thời gian có thể chồng lấp khi có streaming, buffer hoặc hàng đợi, vì vậy **không lấy tổng các metric thu độc lập rồi coi là phép đo chính xác**. Thu trực tiếp end-to-end làm số đối chứng, dùng các chỉ số còn lại để xác định nguyên nhân.
+Intervals can overlap due to streaming, buffering, or queuing, so **never sum independently gathered metrics and treat the sum as an exact measurement**. Capture end-to-end timing directly as your reference, then use the component metrics to attribute causes.
 
-## 2. Xác định hợp đồng và tập dữ liệu đo
+## 2. Defining the Contract and Measurement Dataset
 
-Với Spring-WS, `@PayloadRoot` dispatch theo QName của phần tử gốc; model JAXB và `Jaxb2Marshaller` ánh xạ object sang XML theo XSD. Mọi request dùng để so hiệu năng phải **hợp lệ theo cùng contract**; không chèn dữ liệu tùy ý làm sai `xs:sequence`, `minOccurs`, `maxOccurs`, namespace hoặc kiểu dữ liệu.
+With Spring-WS, `@PayloadRoot` dispatches by the root element's QName; the JAXB model and `Jaxb2Marshaller` map objects to XML per the XSD. Every request used in performance comparisons must be **valid against the same contract**; never inject arbitrary data that violates `xs:sequence`, `minOccurs`, `maxOccurs`, namespaces, or data types.
 
-Ví dụ một request SOAP 1.1 nhỏ (tên operation và namespace chỉ là minh họa):
+Example of a small SOAP 1.1 request (operation name and namespace are illustrative):
 
 ```xml
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
@@ -68,138 +68,138 @@ Ví dụ một request SOAP 1.1 nhỏ (tên operation và namespace chỉ là mi
 </soapenv:Envelope>
 ```
 
-Ví dụ này chỉ hợp lệ khi XSD định nghĩa các phần tử tương ứng, bao gồm phần tử `item` có thể lặp lại. Nếu contract hiện tại chỉ cho phép một item, **không tự nhân bản phần tử** để tạo payload lớn. Có thể dùng schema thử nghiệm riêng, versioned cùng bộ benchmark, nhưng giữ schema đó không đổi qua mọi cấu hình đo.
+This example is valid only when the XSD defines the corresponding elements, including a repeatable `item` element. If an existing contract permits only one item, **never replicate elements illegally** to inflate payload size. You may use a dedicated benchmark schema versioned alongside the benchmark suite, keeping that schema unchanged across all measured configurations.
 
-Lập các cỡ payload **đo từ byte thực**, thay vì ước lượng bằng số object:
+Construct payload tiers **measured in actual wire bytes** rather than guessing from object counts:
 
-| Mức | Mục tiêu tham khảo | Cách tạo | Điều cần kiểm soát |
+| Tier | Reference Target | How to Construct | What to Control |
 | --- | --- | --- | --- |
-| Nhỏ | Khoảng 5 KiB XML | Ít phần tử con, trường ngắn | Hợp đồng, cấu trúc cố định |
-| Vừa | Khoảng 50 KiB XML | Nhiều `item` đúng `maxOccurs` | Cùng loại dữ liệu, dữ liệu có tính thực tế |
-| Lớn | Khoảng 500 KiB XML | Nhiều item hợp lệ hoặc dữ liệu nhị phân nếu schema cho phép | Không vượt giới hạn server/client, memory, SOAP policy |
+| Small | Around 5 KiB XML | Few child elements, short fields | Fixed contract and structure |
+| Medium | Around 50 KiB XML | Multiple `item` entries within `maxOccurs` | Consistent data types and realistic values |
+| Large | Around 500 KiB XML | Many valid items or binary data if permitted by schema | Stay within server/client limits, memory bounds, and SOAP policy |
 
-Đây là **mốc thiết kế thí nghiệm**, không phải kích thước mặc định của Spring-WS. Nên đo cả **request** lẫn **response**; dịch vụ tìm kiếm có request nhỏ nhưng response lớn có thể là điểm nghẽn khác với dịch vụ nhận batch lớn.
+These are **experimental design checkpoints**, not Spring-WS defaults. Measure both **requests** and **responses**; a search service with tiny requests and huge responses hits different bottlenecks than a large-batch ingestion service.
 
-Nếu có tài liệu nhị phân:
+When binary documents are involved:
 
-- `xs:base64Binary` dưới dạng inline có chi phí mã hóa base64 và thường tăng kích thước văn bản so với byte gốc.
-- MTOM/XOP chuyển dữ liệu nhị phân đủ điều kiện thành MIME attachment, có thể giảm dữ liệu XML cần xử lý. Tuy vậy cũng phát sinh multipart overhead; phải đo cả kích thước wire thực tế và tương thích với client/WS-Security.
-- So sánh "inline base64" và "MTOM" là **một thí nghiệm khác** với so sánh kích thước payload; không trộn hai biến trong cùng một lần đo.
+- Inline `xs:base64Binary` incurs Base64 encoding overhead and typically inflates text size relative to raw bytes.
+- MTOM/XOP moves eligible binary data into MIME attachments, which can shrink the XML parsed. However, it adds multipart overhead; measure both actual wire size and compatibility with clients and WS-Security.
+- Comparing "inline Base64" versus "MTOM" is a **separate experiment** from comparing payload sizes; never mix both variables in a single run.
 
-**Lưu ý quan trọng:** tăng số `item` thường cũng tăng công việc nghiệp vụ và validation. Để biết *tổng tác động thực tế*, đo trên endpoint nghiệp vụ. Để ước lượng *riêng chi phí XML/vận chuyển*, đo thêm endpoint thử nghiệm có hành vi xử lý ổn định, không gọi database/remote service và có cấu trúc contract hợp lệ. Ghi rõ endpoint nào được dùng.
+**Important note:** increasing the number of `item` entries usually increases business processing and validation work too. To observe *total real-world impact*, measure on the business endpoint. To isolate *XML/transport overhead alone*, additionally measure a test endpoint with constant processing work, no database/remote calls, and a valid contract structure. Always document which endpoint was tested.
 
-## 3. Thiết kế thí nghiệm: đổi một biến mỗi lần và kiểm tra tương tác
+## 3. Experimental Design: Vary One Factor at a Time and Check Interactions
 
-Đầu tiên chọn một cấu hình cố định để làm **baseline**:
+First lock a fixed configuration as the **baseline**:
 
-- Cùng bản build Spring-WS, XSD/WSDL, JAXB provider, `Jaxb2Marshaller`, XML parser/message factory và các interceptor (trừ thành phần bảo mật đang được đo).
-- Cùng JDK, JVM heap/GC, số thread, HTTP client, pool, timeout, network path, proxy và chứng chỉ.
-- Cùng dữ liệu nghiệp vụ, response body, chiến lược cache, database state và mức tải.
-- Dùng **HTTPS/TLS** với phiên bản/gói mật mã được phép trong tổ chức làm nền tảng; đo thêm WS-Security trên nền TLS đó. Không cần chuyển môi trường doanh nghiệp sang HTTP plaintext để có số baseline.
+- Same Spring-WS build, XSD/WSDL, JAXB provider, `Jaxb2Marshaller`, XML parser/message factory, and interceptors (except the security feature under test).
+- Same JDK, JVM heap/GC settings, thread counts, HTTP client, pool, timeouts, network path, proxy, and certificates.
+- Same business data, response bodies, caching strategy, database state, and load level.
+- Use **HTTPS/TLS** with an organization-approved protocol/cipher suite as the baseline; measure WS-Security layered on top of that TLS baseline. Do not downgrade an enterprise environment to plaintext HTTP just to capture a baseline number.
 
-Ba biến độc lập cần đo là:
+Three independent variables to measure:
 
-| Biến | Mức thử | Kết quả dự đoán cần *kiểm chứng*, không mặc định |
+| Variable | Test Levels | Hypothesis to *Verify*, Not Assume |
 | --- | --- | --- |
-| Payload `P` | 5, 50, 500 KiB | Tăng XML bytes có thể làm tăng serialize/parse, truyền mạng, allocation và GC |
-| Kết nối `C` | Reuse/pool vs. tạo TCP+TLS connection mới | Kết nối mới thường thêm handshake và tốn CPU/socket |
-| Bảo mật SOAP `S` | TLS nền, TLS + WS-Security ký/xác minh | Signature, canonicalization, xử lý header có thể tăng CPU và memory |
+| Payload `P` | 5, 50, 500 KiB | More XML bytes can increase serialization/parsing, network transfer, allocations, and GC |
+| Connection `C` | Reuse/pool vs. fresh TCP+TLS connection | Fresh connections typically add handshakes and consume CPU/sockets |
+| SOAP security `S` | Baseline TLS vs. TLS + WS-Security sign/verify | Signatures, canonicalization, and header processing can increase CPU and memory |
 
-Phần chính có **3 × 2 × 2 = 12 cấu hình** cho cùng một mức tải. Thử tất cả giúp tìm **tương tác**: chữ ký WS-Security có thể tốn kém hơn tương đối khi XML lớn; hoặc kết nối mới có thể chi phối độ trễ request nhỏ.
+The core matrix has **3 × 2 × 2 = 12 configurations** at the same offered load. Running the full matrix reveals **interactions**: WS-Security signing may weigh disproportionately more on large XML payloads, whereas fresh connections may dominate latency on small requests.
 
-Sau đó làm các vòng riêng:
+Next, run focused follow-up rounds:
 
-1. **mTLS:** so TLS xác minh chứng chỉ server với mTLS xác minh cả chứng chỉ client, giữ nguyên WS-Security và chính sách xác thực ứng dụng.
-2. **TLS handshake:** tách kết nối mới có full handshake, kết nối mới có session resumption (nếu bật và thực sự diễn ra) và HTTP keep-alive trên cùng connection.
-3. **Nén HTTP hoặc MTOM:** chỉ so khi client/proxy/server hỗ trợ và đã xác nhận có nén hoặc MTOM trên wire; không cho phép một cấu hình được nén còn cấu hình khác không mà vẫn quy nguyên nhân cho payload.
-4. **Schema validation:** cùng request hợp lệ, bật/tắt validation interceptor để xem phần CPU XML thuộc về validation; giữ nguyên độ bảo mật của hệ thống ngoài thí nghiệm.
+1. **mTLS:** compare server-authenticated TLS against mTLS verifying client certificates as well, keeping WS-Security and application auth policies constant.
+2. **TLS handshakes:** separate fresh connections with full handshakes, fresh connections with session resumption (when enabled and verified to occur), and HTTP keep-alive on an existing socket.
+3. **HTTP compression or MTOM:** compare only when client, proxy, and server support it and wire captures confirm compression or MTOM is active; never compare a compressed run against an uncompressed run while attributing the difference to payload size.
+4. **Schema validation:** using the same valid request, toggle the validation interceptor on/off to quantify the XML CPU share spent on validation; keep production security posture intact outside the benchmark.
 
-Tuyệt đối không dùng lại **SOAP security header chứa Timestamp/Nonce/chữ ký được tạo một lần** cho hàng nghìn lượt đo rồi cho đó là tải WS-Security hợp lệ: chính sách replay và thời hạn token có thể từ chối yêu cầu, đồng thời việc tái sử dụng bỏ qua chi phí tạo chữ ký tại client. Khi đo end-to-end có WS-Security, mỗi request phải được tạo/đánh dấu thời gian/ký theo đúng chính sách của hệ thống.
+Never reuse a **single pre-generated SOAP security header containing a fixed Timestamp/Nonce/Signature** across thousands of benchmark calls and label it valid WS-Security load: replay caches and token expiration will reject requests, and reusing a header skips client-side signing cost. In end-to-end WS-Security benchmarks, every request must be freshly timestamped and signed per system policy.
 
-## 4. Chuẩn bị môi trường để so sánh công bằng
+## 4. Preparing the Environment for Fair Comparisons
 
-### 4.1. Thu thập các điều kiện chạy
+### 4.1. Capturing Run Conditions
 
-Ghi tối thiểu vào nhật ký thử nghiệm:
+Record at minimum in the test log:
 
-| Nhóm | Thông tin cần lưu |
+| Category | Details to Record |
 | --- | --- |
-| Bản phần mềm | Commit/build ID, phiên bản Spring-WS, Spring Framework, JDK, JAXB API/provider, SAAJ |
-| Contract | Bản XSD/WSDL, SOAP 1.1/1.2, operation, namespace, schema validation |
-| Client | Loại `WebServiceMessageSender`/HTTP client, phiên bản, keep-alive, pool max total/per route, retry, timeout |
-| Server | CPU/cores, RAM, JVM heap, GC, thread pool, container limits, số replica |
-| Network | Cùng host hay qua mạng, proxy/LB, TLS version/cipher, RTT, bandwidth, MTU nếu liên quan |
-| Security | TLS hay mTLS, chain/chứng chỉ, chính sách WS-Security, thuật toán signature, phần XML được ký |
-| Workload | Số bytes request/response, concurrency, offered RPS, thời gian warm-up và đo, số lần lặp |
+| Software build | Commit/build ID, versions of Spring-WS, Spring Framework, JDK, JAXB API/provider, SAAJ |
+| Contract | XSD/WSDL version, SOAP 1.1/1.2, operation, namespace, schema validation state |
+| Client | `WebServiceMessageSender`/HTTP client type, version, keep-alive, pool max total/per route, retries, timeouts |
+| Server | CPU/cores, RAM, JVM heap, GC, thread pool, container limits, replica count |
+| Network | Same host vs. over network, proxy/LB, TLS version/cipher, RTT, bandwidth, MTU if relevant |
+| Security | TLS vs. mTLS, certificate chain, WS-Security policy, signature algorithm, signed XML parts |
+| Workload | Request/response bytes, concurrency, offered RPS, warm-up and measurement durations, trial count |
 
-Cần kiểm tra hệ thống load generator **không bị CPU, socket hoặc băng thông bão hòa** trước server. Nếu cả client và server dùng chung máy CPU hạn chế, độ trễ đo được có thể phản ánh tranh chấp tài nguyên của chính công cụ tạo tải.
+Verify the load generator does **not saturate CPU, sockets, or bandwidth** before the server does. If client and server share a CPU-constrained host, measured latency reflects resource contention from the load tool itself.
 
-### 4.2. Kiểm soát tải và warm-up
+### 4.2. Load Control and Warm-Up
 
-Phân biệt hai cách phát tải:
+Distinguish two load-generation modes:
 
-- **Closed-loop:** giữ cố định số worker/client đồng thời; mỗi worker gửi request tiếp sau khi request trước kết thúc. Khi server chậm đi, offered RPS có thể tự giảm, dễ che giấu quá tải.
-- **Open-loop:** đặt mục tiêu số request mới mỗi giây (arrival rate). Cách này thích hợp khi so khả năng giữ SLO dưới cùng tốc độ yêu cầu; theo dõi các request không được khởi phát do thiếu virtual user.
+- **Closed-loop:** keeps a fixed number of concurrent workers/clients; each worker sends the next request only after the previous one finishes. When the server slows down, offered RPS drops automatically, masking overload.
+- **Open-loop:** targets a fixed arrival rate (requests per second). This mode is suited for comparing SLO compliance at identical demand; monitor any iterations dropped due to insufficient virtual users.
 
-Một quy trình cơ bản:
+A basic execution protocol:
 
-1. Khởi động và warm-up cho JVM, JIT, pool, TLS và cache; **không gộp số đo warm-up** vào kết quả chính.
-2. Chọn các mức offered load: thấp (server có dư công suất), trung bình, gần giới hạn SLO. Giữ nguyên mỗi mức khi so sánh biến.
-3. Mỗi cấu hình chạy một khoảng đo đủ dài để có nhiều quan sát; lặp nhiều lượt và **đảo thứ tự cấu hình** nhằm giảm thiên lệch do máy nóng lên, GC hoặc môi trường biến động.
-4. Giữa các lượt, xác nhận connection/pool, heap, CPU và backpressure đã ổn định; chỉ chủ động reset những thành phần thuộc thiết kế lượt thử.
-5. Nếu lỗi tăng hoặc load generator báo không theo kịp arrival rate, ghi đó là **giới hạn tải**, không coi latency của các request hoàn thành là đại diện đầy đủ.
+1. Boot and warm up the JVM, JIT, pools, TLS, and caches; **exclude warm-up numbers** from main results.
+2. Pick offered-load tiers: low (ample server headroom), medium, and near-SLO capacity. Keep each tier fixed across variable comparisons.
+3. Run each configuration long enough for statistically meaningful samples; repeat multiple trials and **randomize or alternate run order** to reduce drift from thermal throttling, GC, or noisy neighbors.
+4. Between runs, confirm connection pools, heap, CPU, and backpressure have settled; reset only components intended by the experimental design.
+5. If error rates spike or the load generator reports falling behind arrival rate, record that point as the **load limit** rather than treating surviving latencies as representative.
 
-Chạy song song thêm công việc nền không xác định, hoặc thay data set giữa hai cấu hình, sẽ khiến phép so sánh mất ý nghĩa.
+Running unscheduled background jobs concurrently, or changing datasets between configurations, invalidates the comparison.
 
-## 5. Chọn metric và công thức phân tích
+## 5. Selecting Metrics and Analysis Formulas
 
-### 5.1. Các metric bắt buộc
+### 5.1. Required Metrics
 
-| Metric | Đơn vị | Cách hiểu |
+| Metric | Unit | Interpretation |
 | --- | --- | --- |
-| End-to-end latency | ms/request, p50/p95/p99 | Thời gian người gọi quan sát được; quan trọng với SLO |
-| HTTP request duration | ms/request | Thời gian phần HTTP theo định nghĩa công cụ; cần xem có **bao gồm handshake** hay không |
-| TCP connect / TLS handshake | ms/connection | Tác động của pooling, session reuse và mTLS |
-| Throughput thành công | request/s, MiB/s | Request/response hợp lệ xử lý mỗi giây; phân biệt với offered RPS |
-| Error & SOAP Fault rate | % hoặc lỗi/s | Phân biệt HTTP 4xx/5xx, timeout, TLS failure và `soap:Fault` |
-| CPU server/client | % core, CPU time/request | Phát hiện chi phí JAXB, XSD validation, signature, TLS |
-| Heap, allocation và GC | MiB, MB/s, pause ms | Đặc biệt quan trọng khi DOM xử lý thông điệp lớn |
-| Active connections, waiting queue, thread count | số lượng | Phát hiện cạn pool, queueing và socket churn |
-| Bytes trên wire | B/request, B/response | Xem overhead của SOAP header, chữ ký, nén, MTOM |
+| End-to-end latency | ms/request, p50/p95/p99 | Latency observed by the caller; key for SLOs |
+| HTTP request duration | ms/request | HTTP timing as defined by the tool; check whether **handshakes are included** |
+| TCP connect / TLS handshake | ms/connection | Impact of pooling, session reuse, and mTLS |
+| Successful throughput | requests/s, MiB/s | Valid requests/responses completed per second; distinct from offered RPS |
+| Error & SOAP Fault rate | % or errors/s | Separate HTTP 4xx/5xx, timeouts, TLS failures, and `soap:Fault` |
+| Server/client CPU | % core, CPU time/request | Exposes cost of JAXB, XSD validation, signatures, TLS |
+| Heap, allocation rate, and GC | MiB, MB/s, pause ms | Especially critical when DOM parses large messages |
+| Active connections, wait queue, thread count | count | Reveals pool exhaustion, queuing, and socket churn |
+| Wire bytes | B/request, B/response | Shows overhead of SOAP headers, signatures, compression, MTOM |
 
-Chỉ số p95 nghĩa là **95% request trong mẫu có độ trễ không vượt quá mốc đó**; p99 nhạy với đuôi phân phối nên cần đủ request thành công và phải báo kèm số lượng mẫu. Không dùng "latency trung bình thấp" để bỏ qua spike ở p99, đặc biệt khi có handshake hoặc GC.
+A p95 figure means **95% of requests in the sample had latency at or below that threshold**; p99 is sensitive to tail spikes, so collect enough successful samples and always report sample size alongside it. Never cite a "low average latency" to dismiss p99 spikes, especially when handshakes or GC pauses occur.
 
-Phân biệt chính xác các khái niệm:
+Use precise definitions:
 
 \[
-\text{success throughput}=\frac{\text{số SOAP request thành công}}{\text{thời gian đo (giây)}}
+\text{success throughput}=\frac{\text{number of successful SOAP requests}}{\text{measurement duration (seconds)}}
 \]
 
 \[
-\text{overhead tương đối (\%)} =
+\text{relative overhead (\%)} =
  \frac{M_{\text{candidate}}-M_{\text{baseline}}}
  {M_{\text{baseline}}}\times 100
 \]
 
-Trong công thức thứ hai, `M` phải là **cùng một metric**, cùng workload, ví dụ p95 latency. Đối với throughput, chênh lệch âm có nghĩa là hiệu năng giảm; không gắn nhãn "tốt hơn" một cách tự động.
+In the second formula, `M` must be the **exact same metric** at the same workload, such as p95 latency. For throughput, a negative delta indicates degraded performance; never blindly label a negative number "better."
 
-Một ví dụ **giả định**, không phải số đo thực tế: cùng offered load, p95 tăng từ 120 ms lên 165 ms khi bật chữ ký SOAP thì độ tăng tương đối là `(165 - 120) / 120 × 100 = 37,5%`. Muốn nói phần tăng đó *do WS-Security*, phải đảm bảo các yếu tố như payload, TLS, pooling, trạng thái CPU và lượng request lỗi đều tương đương.
+A **hypothetical** illustration, not live measured data: at identical offered load, if p95 rises from 120 ms to 165 ms when SOAP signing is enabled, the relative increase is `(165 - 120) / 120 × 100 = 37.5%`. To attribute that increase *to WS-Security*, you must ensure payload, TLS, pooling, CPU state, and error rates remained equivalent.
 
-Khi phân tích **chi phí thêm trên từng byte payload**, có thể so độ dốc latency giữa hai mức kích thước dưới cùng chế độ kết nối/bảo mật. Tuy vậy nếu nghiệp vụ cũng tính toán trên từng phần tử thì đây là độ dốc **toàn hệ thống**, chưa tách riêng chi phí parse/serialize.
+When analyzing **marginal cost per payload byte**, compare the latency slope between two payload tiers under fixed connection and security settings. Keep in mind that if business logic also scales per item, this slope reflects **whole-system** cost rather than parsing/serialization alone.
 
-### 5.2. Phân biệt thời gian TLS với HTTP duration
+### 5.2. Separating TLS Time from HTTP Duration
 
-Không phải công cụ nào cũng tính connection establishment vào `request duration`. Chẳng hạn k6 công bố các metric như `http_req_connecting`, `http_req_tls_handshaking`, `http_req_sending`, `http_req_waiting`, `http_req_receiving` và `http_req_duration`; thời gian connect/TLS nằm ở các metric riêng. Để báo **end-to-end latency** nhất quán, nên đo thêm đồng hồ bao ngoài toàn bộ lệnh gọi và ghi rõ phần serializer/signature có được tính hay không.
+Not every tool includes connection establishment inside `request duration`. For example, k6 reports `http_req_connecting`, `http_req_tls_handshaking`, `http_req_sending`, `http_req_waiting`, `http_req_receiving`, and `http_req_duration`; connect/TLS times live in dedicated metrics. To report consistent **end-to-end latency**, also wrap the entire call with an outer timer and state explicitly whether serialization/signing is included.
 
-Với session resumption, một lần thiết lập kết nối mới vẫn có TCP handshake và có thể có TLS handshake rút gọn; không đồng nghĩa với việc tái sử dụng cùng socket keep-alive. Chỉ đưa ra kết luận về session resumption khi log/trace xác nhận nó được sử dụng.
+With TLS session resumption, opening a new connection still executes a TCP handshake and an abbreviated TLS handshake; it is not the same as reusing an existing keep-alive socket. Claim session resumption only when logs or traces confirm it actually occurred.
 
-## 6. Thực hành đo lưu lượng SOAP với k6
+## 6. Practice: Measuring SOAP Traffic with k6
 
-Một trình tạo tải HTTP như **k6** thuận tiện để đo phần network/server của SOAP khi đã có XML request hợp lệ. Nó **không tự động làm công việc JAXB marshal hoặc sinh chữ ký WS-Security như ứng dụng Java**, vì vậy kết quả k6 phải được ghi là **HTTP/wire load test**, sau đó đối chiếu bằng bài đo end-to-end dùng SOAP client thật.
+An HTTP load generator like **k6** is convenient for measuring SOAP network/server behavior once valid XML requests exist. It **does not automatically perform JAXB marshalling or generate WS-Security signatures like a Java application**, so label k6 results as **HTTP/wire load tests** and cross-check them with end-to-end tests using a real SOAP client.
 
-Chuẩn bị các file request XML (ví dụ `requests/small.xml`, `requests/medium.xml`, `requests/large.xml`) được tạo từ contract và đã validate trước. Đo lại dung lượng byte đúng thực tế của từng file.
+Prepare pre-generated, pre-validated XML request files (e.g., `requests/small.xml`, `requests/medium.xml`, `requests/large.xml`) matching the contract. Measure the exact byte size of each file.
 
-Ví dụ script `soap-load.js`:
+Example script `soap-load.js`:
 
 ```javascript
 import http from 'k6/http';
@@ -231,8 +231,8 @@ export default function () {
     SOAPAction: '"urn:example:orders:v1/SubmitBatch"',
   };
 
-  // Bao gồm chi phí gọi HTTP của k6, không bao gồm JAXB/WS-Security
-  // vì body đã được chuẩn bị ở đầu bài thử.
+  // Covers k6 HTTP call duration, excluding JAXB/WS-Security
+  // because the request body was prepared ahead of the run.
   const started = Date.now();
   const result = http.post(endpoint, body, {
     headers,
@@ -251,36 +251,36 @@ export default function () {
 }
 ```
 
-Ví dụ cách chạy hai cấu hình kết nối, **trong cùng điều kiện bảo mật và dữ liệu**:
+Example commands comparing both connection modes **under identical security and data conditions**:
 
 ```bash
-# Sử dụng lại connection (mặc định của k6 khi có thể):
+# Reuse connections (k6 default where possible):
 k6 run -e SOAP_ENDPOINT=https://localhost:8443/ws \
   -e SOAP_FILE=./requests/small.xml -e RATE=20 \
   -e NO_CONNECTION_REUSE=0 soap-load.js
 
-# Tắt connection reuse:
+# Disable connection reuse:
 k6 run -e SOAP_ENDPOINT=https://localhost:8443/ws \
   -e SOAP_FILE=./requests/small.xml -e RATE=20 \
   -e NO_CONNECTION_REUSE=1 soap-load.js
 ```
 
-Các tham số URL, SOAPAction, namespace, tên phần tử response và HTTP status ở ví dụ trên **phải được điều chỉnh theo WSDL/endpoint thực tế**. Đoạn script dành cho SOAP 1.1; SOAP 1.2 dùng Content-Type `application/soap+xml` và xử lý action theo binding tương ứng.
+URL, `SOAPAction`, namespace, response element name, and HTTP status checks in this example **must be adapted to your actual WSDL/endpoint**. The script targets SOAP 1.1; SOAP 1.2 uses `application/soap+xml` and handles actions per binding.
 
-Lưu ý khi diễn giải kết quả:
+Notes when interpreting results:
 
-- `noConnectionReuse` giúp đánh giá chi phí tạo kết nối mới, nhưng proxy, TLS resumption và chính sách keep-alive ở server có thể làm kết quả khác mong đợi.
-- `http_req_duration` trong k6 không bao gồm toàn bộ thời gian thiết lập TCP/TLS; dùng cùng các metric connect/handshake và `soap_http_call_ms` để đọc kết quả.
-- `checks` bị lỗi không tự động có nghĩa `http_req_failed` tăng tương ứng; phải xem cả `checks`, SOAP Fault, timeout và status HTTP.
-- Regex trong script chỉ là **bộ lọc nhanh cho dữ liệu mẫu**; SOAP response production phải được xác minh bằng parser XML namespace-aware/schema-aware. Không dùng kết quả `includes` hoặc regex thay kiểm thử tính đúng contract.
-- k6 script trên **không ký từng request**. Với WS-Security, dùng client/harness thực sự tạo và xác minh security header trên từng request, rồi đo lại end-to-end. Không so k6 với request chưa ký và Java client có ký để kết luận chỉ số WS-Security.
-- Khi `dropped_iterations` khác 0 hoặc client bão hòa, thay đổi cấu hình máy/harness và chạy lại, đồng thời ghi nhận giới hạn vừa quan sát.
+- `noConnectionReuse` helps isolate fresh-connection overhead, though proxies, TLS resumption, and server keep-alive policies can alter behavior.
+- `http_req_duration` in k6 excludes full TCP/TLS setup times; read it alongside connect/handshake metrics and `soap_http_call_ms`.
+- Failed `checks` do not automatically increment `http_req_failed`; inspect `checks`, SOAP Faults, timeouts, and HTTP statuses together.
+- Regexes in the script are only a **quick smoke filter on sample data**; production SOAP responses must be verified by a namespace-aware/schema-aware XML parser. Never treat `includes` or regex checks as proof of contract compliance.
+- The k6 script above **does not sign each request**. For WS-Security, use a real client/harness that constructs and verifies per-request security headers, then re-measure end-to-end. Never compare unsigned k6 calls against signed Java client calls to deduce WS-Security overhead.
+- Whenever `dropped_iterations` is non-zero or the client saturates, adjust machine/harness capacity, re-run, and document the observed saturation point.
 
-## 7. Đo end-to-end qua `WebServiceTemplate`
+## 7. End-to-End Measurement via `WebServiceTemplate`
 
-Để đo đúng chi phí tích hợp thực tế, dùng SOAP client Java của chính hệ thống, với `Jaxb2Marshaller`, `WebServiceTemplate`, `WebServiceMessageSender` và security interceptor đã cấu hình. Việc chọn HTTP sender (connection pooling, timeout, TLS) phải được kiểm soát rõ theo từng lượt; không mặc định mọi sender dùng cùng một loại pool.
+To measure true integration cost, use the system's actual Java SOAP client with its configured `Jaxb2Marshaller`, `WebServiceTemplate`, `WebServiceMessageSender`, and security interceptors. Explicitly control HTTP sender settings (connection pooling, timeouts, TLS) per run; never assume every sender uses the same pooling behavior.
 
-Mẫu đo thời gian bao ngoài một request:
+Timing wrapper around a single call:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -310,45 +310,45 @@ public final class SoapCallProbe {
     }
 
     private void recordObservation(long elapsedMicros, boolean success) {
-        // Đẩy dữ liệu vào histogram/metrics sink có giới hạn bộ nhớ.
-        // Không log nguyên SOAP XML hoặc khóa/chứng chỉ nhạy cảm.
+        // Push samples into a bounded histogram/metrics sink.
+        // Never log full SOAP XML or sensitive keys/certificates.
     }
 }
 ```
 
-`marshalSendAndReceive` ở đây bao gồm thao tác marshalling, interceptor được cấu hình, truyền SOAP và unmarshalling; nếu SOAP client gặp `SoapFaultClientException` hoặc lỗi TLS, `finally` vẫn ghi thời gian và trạng thái thất bại. Để benchmark thực tế cần thêm concurrency control, warm-up, thống kê latency histogram và phép kiểm tra response. Không dựa trên một lượt `System.nanoTime()` để suy ra throughput.
+`marshalSendAndReceive` encompasses marshalling, configured interceptors, SOAP transport, and unmarshalling; if the SOAP client hits `SoapFaultClientException` or a TLS error, the `finally` block still records duration and failure status. A realistic benchmark also requires concurrency control, warm-up, latency histograms, and response validation. Never extrapolate throughput from a single `System.nanoTime()` call.
 
-Muốn tách riêng chi phí JAXB, có thể đo thêm trong microbenchmark riêng:
+To isolate JAXB cost specifically, run a separate microbenchmark covering:
 
-- Marshal object sang XML trong bộ nhớ, trên cùng JVM/JAXB provider.
-- Unmarshal XML thành object và validate với schema nếu đó là thành phần cần đo.
-- Tách bước ký/xác minh WS-Security nếu harness hỗ trợ đúng chính sách.
+- Marshalling objects to XML in memory on the same JVM and JAXB provider.
+- Unmarshalling XML back to objects, including schema validation if that component is under study.
+- Isolating WS-Security signing/verification if the harness matches the exact policy.
 
-Microbenchmark như vậy giải thích nguyên nhân CPU/allocations, nhưng **không thay thế** việc đo SOAP end-to-end, do không bao gồm network, queue và tất cả interceptor. Nếu dùng JMH, chạy theo cấu hình benchmark của JVM (warm-up/forks), không tự viết vòng lặp đơn giản dễ bị JIT tối ưu lệch kết quả.
+Such microbenchmarks explain CPU and allocation hotspots, yet **never replace** end-to-end SOAP testing because they exclude networking, queuing, and full interceptor chains. If using JMH, follow proper JVM benchmarking configuration (warm-up/forks) instead of naive loops easily skewed by JIT optimizations.
 
-## 8. Quan sát server và các điểm nghẽn đặc trưng
+## 8. Observing Server Behavior and Typical Bottlenecks
 
-Đo đạc client và server đồng thời, đồng bộ thời gian máy và đặt correlation ID để đối chiếu một lượt gọi với log/tracing khi cần. Nên dùng **Micrometer/JFR/metrics của container, HTTP server và pool** ở mức tổng hợp; không ghi raw XML của mọi request vì vừa tốn I/O vừa có nguy cơ lộ thông tin nghiệp vụ.
+Measure client and server simultaneously, synchronize system clocks, and attach correlation IDs to trace specific calls in logs or distributed traces when needed. Use **Micrometer, JFR, and container/HTTP-server/pool metrics** at an aggregated level; avoid logging raw XML for every request since it adds heavy I/O and risks leaking business data.
 
-| Triệu chứng | Cần kiểm tra | Giải thích có thể có |
+| Symptom | What to Inspect | Likely Explanation |
 | --- | --- | --- |
-| p95 cao chủ yếu khi tắt keep-alive | TCP connect, TLS handshake, connection rate, socket states | Connection churn và TLS handshake chi phối |
-| p99 tăng khi payload lớn | Heap usage, allocation rate, GC pauses, XML parser mode | JAXB/DOM tạo nhiều object hoặc giữ nhiều bản XML |
-| CPU tăng mạnh khi bật WS-Security | CPU profile, signature verification, canonicalization, XML transforms | Chữ ký và xử lý security header tốn CPU |
-| Tốc độ không đạt target nhưng CPU server thấp | Pool wait, client CPU, proxy, băng thông, TLS, `dropped_iterations` | Nghẽn trước khi request tới endpoint |
-| Tăng latency khi concurrency cao | Executor queue, busy threads, connection pool, database pool | Queueing, contention hoặc dependency phía sau |
-| HTTP 200 nhưng kết quả nghiệp vụ sai | SOAP body, QName, schema validation, `Fault` | HTTP success không đồng nghĩa SOAP success |
-| SOAP Fault chỉ khi ký request lớn | XML Signature references, ID/QName, policy limits, Timestamp, parser | Tương thích WS-Security, không đơn thuần là hiệu năng |
+| p95 spikes mainly with keep-alive disabled | TCP connect, TLS handshakes, connection rate, socket states | Connection churn and TLS handshakes dominate |
+| p99 climbs with large payloads | Heap usage, allocation rate, GC pauses, XML parser mode | JAXB/DOM allocates many objects or buffers multiple XML copies |
+| CPU spikes sharply with WS-Security enabled | CPU profile, signature verification, canonicalization, XML transforms | Signing and security-header processing are CPU-intensive |
+| Target RPS missed while server CPU stays low | Pool wait, client CPU, proxy, bandwidth, TLS, `dropped_iterations` | Bottleneck sits upstream of the endpoint |
+| Latency rises with high concurrency | Executor queue, busy threads, connection pool, database pool | Queuing, contention, or downstream saturation |
+| HTTP 200 yet invalid business result | SOAP body, QName, schema validation, `Fault` | HTTP success does not guarantee SOAP success |
+| SOAP Fault occurs only when signing large requests | XML Signature references, IDs/QNames, policy limits, Timestamp, parser | WS-Security compatibility issue rather than pure performance |
 
-**XML security cũng là một phần của kiểm thử hiệu năng.** Không vì muốn cải thiện kết quả mà tắt kiểm tra chữ ký, schema, giới hạn kích thước XML, giới hạn entity expansion, chống XXE hoặc chính sách xác minh chứng chỉ của môi trường production. Những tối ưu này có thể làm nhanh hơn nhưng thay đổi tính chất an toàn của hệ thống; benchmark phải dùng cấu hình bảo mật được phép triển khai.
+**XML security is part of performance testing too.** Never disable signature checks, schema validation, XML size bounds, entity expansion limits, XXE protections, or production certificate verification just to boost numbers. Those shortcuts speed things up by altering the system's security guarantees; benchmarks must use deployable security configurations.
 
-Với `Wss4jSecurityInterceptor` hoặc cơ chế WS-Security tương đương, nhớ rằng **bảo mật ở mức thông điệp** khác với **TLS ở mức transport**. Ký toàn bộ SOAP body có thể khiến số node XML, thuật toán và cách canonicalization trở thành yếu tố quyết định; mTLS chủ yếu tác động tới handshake/xác thực ở tầng kết nối, không thay thế message signature khi yêu cầu bảo vệ xuyên trung gian.
+With `Wss4jSecurityInterceptor` or equivalent WS-Security mechanisms, remember that **message-level security** differs from **transport-level TLS**. Signing the entire SOAP body makes XML node count, algorithms, and canonicalization cost decisive; mTLS primarily affects connection-level handshakes and authentication, and does not replace message signatures when end-to-end integrity across intermediaries is required.
 
-## 9. Ghi kết quả và so sánh các cấu hình
+## 9. Recording Results and Comparing Configurations
 
-Mỗi dòng kết quả cần đại diện cho **một lần chạy độc lập với cấu hình đầy đủ**; không cộng p95 từ nhiều lần rồi gọi là p95 chung. Nếu cần phân phối tổng, dùng histogram hoặc dữ liệu request đã thu phù hợp và công bố phương pháp tổng hợp.
+Each row in your results table must represent **an independent run with a complete configuration**; never average or add p95 values from separate runs and present them as a combined p95. If an aggregate distribution is needed, compute it from raw histograms or captured request samples and document the aggregation method.
 
-Mẫu bảng kết quả để điền sau khi chạy:
+Results template to fill in after running the matrix:
 
 | Payload | Connection | Security | Offered RPS | Success RPS | p50 / p95 / p99 (ms) | Fault/timeout (%) | CPU server (%) | Heap peak (MiB) |
 | --- | --- | --- | ---: | ---: | --- | ---: | ---: | ---: |
@@ -365,47 +365,47 @@ Mẫu bảng kết quả để điền sau khi chạy:
 | 500 KiB | Reuse | TLS + WS-Security | … | … | … / … / … | … | … | … |
 | 500 KiB | New | TLS + WS-Security | … | … | … / … / … | … | … | … |
 
-Các dấu `…` thể hiện **ô chưa có dữ liệu**, không phải kết quả đo. Bảng nên kèm số request thành công, thời gian đo, số lượt lặp, cỡ request/response trên wire, TLS handshake rate và thông tin build để người khác tái lập.
+The `…` markers indicate **unpopulated cells**, not measured results. Accompany the table with successful request counts, measurement duration, trial count, wire request/response sizes, TLS handshake rates, and build metadata so others can reproduce the test.
 
-Khi đã có số liệu, phân tích theo thứ tự:
+Once you have data, analyze in order:
 
-1. **Tính đúng trước:** cùng contract, mọi SOAP response hợp lệ; Fault/timeout được phân loại. Không lấy latency rất thấp của một request bị từ chối bảo mật làm kết quả hiệu năng tốt.
-2. **Payload effect:** giữ kết nối/bảo mật/tải cố định, so 5 → 50 → 500 KiB. Xác định p95, CPU, allocation/GC và MiB/s tăng thế nào.
-3. **Connection effect:** giữ payload/bảo mật/tải, so reuse với new; đặt bên cạnh connect/TLS handshake metrics để giải thích delta.
-4. **Security effect:** giữ payload/kết nối/tải, so TLS với TLS+WS-Security; ghi riêng chi phí client ký, server verify và response nếu được bảo vệ.
-5. **Tương tác:** so security delta ở payload nhỏ/lớn và connection delta ở tải thấp/cao để phát hiện hiệu ứng không tuyến tính.
-6. **Giới hạn SLO:** tại mỗi cấu hình tìm mức offered load lớn nhất vẫn đạt ngưỡng p95/p99, tỷ lệ lỗi và CPU headroom đã thống nhất.
+1. **Correctness first:** identical contract, all SOAP responses valid, and Faults/timeouts classified. Never treat ultra-low latency from security-rejected requests as good performance.
+2. **Payload effect:** holding connection, security, and load fixed, compare 5 → 50 → 500 KiB. Quantify how p95, CPU, allocation/GC, and MiB/s scale.
+3. **Connection effect:** holding payload, security, and load fixed, compare reuse vs. new; place connect/TLS handshake metrics alongside to explain the delta.
+4. **Security effect:** holding payload, connection, and load fixed, compare TLS vs. TLS+WS-Security; break out client signing, server verification, and response protection if enabled.
+5. **Interactions:** compare the security delta on small vs. large payloads and the connection delta at low vs. high load to spot non-linear effects.
+6. **SLO limits:** for each configuration, identify the highest offered load that still satisfies agreed p95/p99, error-rate, and CPU headroom targets.
 
-Ví dụ một kết luận *được hỗ trợ bởi phép đo* có cấu trúc: "Ở cùng 50 KiB request, HTTPS/TLS, 100 RPS và 4 lượt chạy, bật WS-Security làm p95 tăng X ms (Y%), CPU server tăng Z điểm phần trăm; không có thêm SOAP Fault; file raw metrics và build ID đính kèm". Chỉ thay X/Y/Z bằng số thu được từ môi trường thử nghiệm.
+Example of a *measurement-backed* conclusion: "At identical 50 KiB requests, HTTPS/TLS, 100 RPS across 4 runs, enabling WS-Security increased p95 by X ms (Y%) and server CPU by Z percentage points, with zero additional SOAP Faults; raw metrics and build ID are attached." Replace X/Y/Z only with numbers observed in your test environment.
 
-## 10. Diễn giải kết quả thành quyết định tối ưu
+## 10. Translating Measurements into Optimization Decisions
 
-Không tối ưu ngay khi thấy một metric xấu; xác định chính xác lớp gây nghẽn.
+Do not optimize immediately on seeing one poor metric; pinpoint the exact bottleneck layer first.
 
-| Kết quả quan sát | Hướng cải thiện có thể kiểm chứng | Điều kiện phải bảo toàn |
+| Observed Result | Verifiable Optimization | Invariants That Must Hold |
 | --- | --- | --- |
-| Handshake gây trễ đáng kể | Dùng connection pooling/keep-alive, cân chỉnh TTL và pool, xem xét TLS session resumption | TLS verification, timeout và chứng chỉ vẫn đúng |
-| XML lớn gây allocation/GC | Giảm trường không cần thiết theo contract, phân trang/batch hợp lý, xem lại JAXB/provider/message factory, MTOM nếu có binary | XSD/WSDL và tương thích client |
-| Security signature chiếm CPU | Profiling canonicalization, giới hạn phần tử được xử lý theo **chính sách hợp lệ**, dùng thuật toán/thư viện được hỗ trợ | Không làm yếu policy hoặc bỏ kiểm tra chữ ký |
-| Pool hết connection hoặc thread queue dài | Chỉnh concurrency và giới hạn pool, tăng capacity có đo kiểm, phân tích downstream dependencies | Không đẩy quá tải sang dịch vụ bên dưới |
-| Tốn băng thông | Đánh giá nén HTTP, MTOM, thiết kế batch, định dạng dữ liệu phù hợp contract | SOAP interoperability, signing/encryption, proxy support |
-| Response trễ do nghiệp vụ | Theo dõi DB/remote call, cache và truy vấn; tách latency SOAP khỏi business | Tính đúng và consistency dữ liệu |
+| Handshakes cause significant latency | Enable connection pooling/keep-alive, tune TTL and pool size, evaluate TLS session resumption | TLS verification, timeouts, and certificates remain intact |
+| Large XML drives allocations/GC | Trim unneeded fields per contract, paginate/size batches sensibly, review JAXB/provider/message factory, use MTOM for binaries | XSD/WSDL and client compatibility |
+| Security signatures dominate CPU | Profile canonicalization, scope processed elements per **approved policy**, use supported algorithms/libraries | Never weaken policy or skip signature checks |
+| Pool exhaustion or deep thread queues | Tune concurrency and pool bounds, scale capacity with verification, profile downstream dependencies | Do not push overload onto downstream services |
+| Bandwidth saturation | Evaluate HTTP compression, MTOM, batch design, and contract-aligned data formats | SOAP interoperability, signing/encryption, proxy support |
+| Business logic delays responses | Inspect DB/remote calls, caching, and queries; separate SOAP latency from domain work | Data correctness and consistency |
 
-Sau mỗi thay đổi, chạy lại **cùng ma trận và cùng baseline**, kèm regression test XSD/WSDL, JAXB mapping, SOAP Fault, interceptor, WS-Security, TLS/chứng chỉ và SOAP client. Chỉ chấp nhận tối ưu khi vẫn đạt yêu cầu bảo mật và tương thích tích hợp.
+After every change, re-run **the exact same matrix and baseline**, plus regression tests covering XSD/WSDL, JAXB mapping, SOAP Faults, interceptors, WS-Security, TLS/certificates, and the SOAP client. Accept an optimization only when security and integration compatibility remain fully satisfied.
 
-## 11. Bài thực hành tổng kết
+## 11. Capstone Lab
 
-Giả sử một đội đang nâng cấp SOAP endpoint `SubmitBatch` trong Spring-WS. Đối tác báo request batch lớn chậm hơn rõ rệt khi bật WS-Security; đội muốn biết lỗi nằm ở XML payload, TLS handshake hay xác minh signature.
+Suppose a team is upgrading a `SubmitBatch` SOAP endpoint in Spring-WS. Partners report large batch requests slow down noticeably when WS-Security is enabled; the team wants to determine whether the culprit is the XML payload, TLS handshakes, or signature verification.
 
-Thực hiện bài theo các bước:
+Complete the lab in these steps:
 
-1. **Chốt contract:** dùng một XSD/WSDL của `SubmitBatch`, tạo XML hợp lệ khoảng 5, 50, 500 KiB; chuẩn bị SOAP response và SOAP Fault mẫu.
-2. **Kiểm tra tính đúng:** gửi từng request bằng `WebServiceTemplate`/JAXB, validate response đúng namespace/QName, kiểm tra Fault với dữ liệu sai; xác nhận WS-Security client và server thực sự hoạt động.
-3. **Thử nghiệm 12 cấu hình:** ba mức payload × hai chế độ kết nối × hai chế độ security trên nền TLS, ở cùng offered RPS. Thêm lượt tải cao để tìm ngưỡng SLO.
-4. **Đo hai phía:** k6 hoặc công cụ HTTP tương đương để quan sát wire, client Spring-WS thật để có end-to-end cả JAXB/security; trên server thu CPU, heap/GC, TLS/connection và interceptor/endpoint latency.
-5. **Lặp lại, phân tích:** tối thiểu vài lượt chạy độc lập, điền bảng, so p95/p99, success throughput, lỗi, bytes và CPU; tìm bằng chứng xác định lớp tạo overhead.
-6. **Đề xuất và xác minh một tối ưu:** ví dụ bật pool connection, cân chỉnh batch hoặc điều chỉnh xử lý XML; chạy lại cùng dữ liệu, chứng minh vẫn đúng XSD/WSDL, SOAP Fault, WS-Security và tương thích client.
+1. **Freeze the contract:** take a `SubmitBatch` XSD/WSDL, generate valid XML payloads around 5, 50, and 500 KiB, and prepare sample SOAP responses and SOAP Faults.
+2. **Verify correctness:** send each request via `WebServiceTemplate`/JAXB, validate responses against namespace/QName, test Faults on invalid inputs, and confirm client/server WS-Security actually runs.
+3. **Test all 12 configurations:** three payload sizes × two connection modes × two security modes over TLS at the same offered RPS. Add a high-load sweep to find the SLO ceiling.
+4. **Measure both sides:** use k6 or an equivalent HTTP tool to observe the wire, a real Spring-WS client for full end-to-end (including JAXB/security), and server metrics for CPU, heap/GC, TLS/connections, and interceptor/endpoint latency.
+5. **Repeat and analyze:** run multiple independent trials, fill the comparison table, compare p95/p99, success throughput, errors, bytes, and CPU, and cite concrete evidence identifying which layer creates the overhead.
+6. **Propose and verify one optimization:** for example enabling connection pooling, tuning batch size, or adjusting XML processing; re-run with identical data and prove XSD/WSDL compliance, SOAP Faults, WS-Security, and client compatibility still hold.
 
-**Sản phẩm bàn giao của bài thực hành** gồm: bản mô tả môi trường và contract, ba tập request mẫu có kích thước byte đã đo, cấu hình benchmark, raw metrics, bảng so sánh 12 cấu hình, biểu đồ latency/throughput/CPU (nếu có), phân tích nguyên nhân và kết quả regression test. Nếu thiếu số liệu của một cấu hình, đánh dấu **chưa đo** và nêu lý do; không điền kết quả suy đoán.
+**Lab deliverables** include: environment and contract descriptions, three measured sample request sets, benchmark configs, raw metrics, the 12-configuration comparison table, latency/throughput/CPU charts (if available), root-cause analysis, and regression test results. If data is missing for any configuration, mark it **not measured** and explain why; never fill in guessed numbers.
 
-Một bài đo hiệu năng SOAP đáng tin cậy phải chứng minh đồng thời **tính đúng hợp đồng XML**, **tính hợp lệ của xác thực/chữ ký/chứng chỉ** và **khả năng xử lý tải**. Nhờ vậy, quyết định tối ưu dựa trên dữ liệu thực tế của dịch vụ Spring-WS, thay vì đánh đổi khả năng tích hợp doanh nghiệp ổn định lấy vài mili giây chưa được kiểm chứng.
+A trustworthy SOAP performance study proves **XML contract correctness**, **valid authentication/signatures/certificates**, and **load capacity** simultaneously. That grounds optimization decisions in real Spring-WS service telemetry instead of trading stable enterprise integration for a few unverified milliseconds.

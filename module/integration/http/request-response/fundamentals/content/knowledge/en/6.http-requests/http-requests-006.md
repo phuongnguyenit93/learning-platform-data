@@ -1,20 +1,20 @@
-# Nội dung yêu cầu GET và giới hạn ngữ nghĩa dùng chung
+# GET Request Content and Limits of Shared Semantics
 
-Khi gọi API, ta thường nghe câu “**GET không có body**”. Câu này giúp tránh một kiểu thiết kế thiếu tương thích, nhưng nếu hiểu theo nghĩa **giao thức tuyệt đối cấm truyền nội dung trong GET** thì lại không chính xác. HTTP tách biệt **cách đóng khung một thông điệp** với **ngữ nghĩa của method**: một thông điệp GET về mặt cú pháp có thể mang content, nhưng **HTTP không định nghĩa ngữ nghĩa chung cho content của GET**. Các client, origin server, proxy, gateway và cache vì vậy không được mặc định sẽ hiểu hoặc xử lý content ấy giống nhau.
+When calling APIs, you often hear “**GET has no body**.” That saying helps avoid an incompatible design pattern, yet interpreting it as **the protocol strictly forbids content in a GET request** is inaccurate. HTTP separates **how a message is framed** from **the semantics of a method**: a GET message can syntactically carry content, yet **HTTP defines no shared semantics for GET content**. Consequently, clients, origin servers, proxies, gateways, and caches cannot be assumed to understand or process such content alike.
 
-Bài này nằm trong chương **Yêu cầu HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Trong hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, nắm rõ giới hạn của GET giúp đọc đúng thông điệp, thiết kế API, phân tích cache, redirect, content negotiation và lỗi truyền tải.
+This lesson sits in the **HTTP Requests** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. Across the HTTP request–response journey—URLs, methods, status codes, headers, bodies, protocol versions, and connections—understanding GET's boundaries helps read messages accurately, design APIs, and analyze caching, redirects, content negotiation, and transport errors.
 
-Mục tiêu sau bài học:
+Objectives after this lesson:
 
-- Phân biệt **request content/body** của GET với **response content/body** mà GET thường trả về.
-- Giải thích GET có thuộc tính **safe**, **idempotent** và khả năng được cache như thế nào.
-- Hiểu vì sao HTTP không gán ngữ nghĩa chung cho GET request body, dù framing vẫn có thể biểu diễn content.
-- Đánh giá rủi ro khi truyền bộ lọc qua body GET ở môi trường có cache, proxy, gateway hoặc client không cùng hợp đồng.
-- Biết lúc nào dùng **path/query**, **HTTP fields**, hoặc thiết kế một endpoint **POST** với body cho truy vấn phức tạp.
+- Distinguish a GET **request content/body** from the **response content/body** that GET routinely returns.
+- Explain GET's **safe**, **idempotent**, and cacheability properties.
+- Understand why HTTP assigns no shared semantics to a GET request body, even though framing can represent content.
+- Assess risks when passing filters in a GET body across caches, proxies, gateways, or clients without a shared contract.
+- Know when to use **path/query**, **HTTP fields**, or design a **POST** endpoint with a body for complex queries.
 
-## 1. Hai khái niệm “body” dễ bị nhầm
+## 1. Two “body” concepts easily confused
 
-Xét request đọc sản phẩm:
+Consider a request to read a product:
 
 ```http
 GET /v1/products/p-42 HTTP/1.1
@@ -23,7 +23,7 @@ Accept: application/json
 
 ```
 
-Ở đây **request không chứa content**. Nhưng response có thể chứa JSON:
+Here **the request contains no content**. However, the response can contain JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -34,24 +34,24 @@ Cache-Control: max-age=60
 {"id":"p-42","name":"HTTP Handbook"}
 ```
 
-Trong ví dụ minh họa này:
+In this illustrative example:
 
-| Thành phần | Nằm ở đâu? | Ý nghĩa |
+| Component | Where is it? | Meaning |
 |---|---|---|
-| `GET` | Request-line | Client muốn lấy biểu diễn của tài nguyên đích. |
-| `/v1/products/p-42` | Request target | Tài nguyên được nhắm tới. |
-| `Accept: application/json` | Request header | Client thích nhận một biểu diễn JSON trong response. |
-| **Request content** | Không có | GET thông thường không cần gửi body để đọc tài nguyên. |
-| `Content-Type: application/json` | Response header | Body của response là JSON. |
-| `{"id":"p-42",...}` | **Response body** | Biểu diễn tài nguyên mà server trả về. |
+| `GET` | Request-line | Client wants to retrieve a representation of the target resource. |
+| `/v1/products/p-42` | Request target | The targeted resource. |
+| `Accept: application/json` | Request header | Client prefers receiving a JSON representation in the response. |
+| **Request content** | None | Standard GET does not need to send a body to read a resource. |
+| `Content-Type: application/json` | Response header | The response body is JSON. |
+| `{"id":"p-42",...}` | **Response body** | The resource representation returned by the server. |
 
-**GET thường có response body** là điều hoàn toàn bình thường. Vấn đề của bài này là **body do client gửi lên trong request GET**, không phải body của response.
+**GET normally has a response body**—that is completely standard. This lesson focuses on **a body sent by the client in a GET request**, not the response body.
 
-> Các khối HTTP trong bài là biểu diễn dễ đọc. Khi truyền HTTP/1.1 thực tế, các dòng phải kết thúc bằng CRLF (`\r\n`) và một dòng trống ngăn header với body. Độ dài content được tính theo byte, không tính số ký tự hiển thị.
+> HTTP blocks in this lesson are human-readable representations. In real HTTP/1.1 transmission, lines end with CRLF (`\r\n`) and a blank line separates headers from the body. Content length is measured in bytes, not displayed character count.
 
-## 2. GET được định nghĩa để yêu cầu lấy biểu diễn của tài nguyên
+## 2. GET is defined to retrieve a resource representation
 
-Theo RFC 9110, GET yêu cầu chuyển một **biểu diễn được chọn hiện tại** (*current selected representation*) của tài nguyên đích. Target URI được xác định từ scheme, authority, path và query, không phải bằng cách đọc một body GET không có hợp đồng chung.
+Per RFC 9110, GET requests transfer of a **current selected representation** of the target resource. The target URI is determined from scheme, authority, path, and query—not by reading an unstandardized GET body.
 
 ```http
 GET /v1/products?category=books&page=2 HTTP/1.1
@@ -60,21 +60,21 @@ Accept: application/json
 
 ```
 
-Server hiểu được yêu cầu qua:
+The server understands the request via:
 
-1. **Method `GET`**: client yêu cầu đọc, không yêu cầu thay đổi trạng thái nghiệp vụ.
-2. **Authority `shop.example.test`**: máy chủ logic cung cấp tài nguyên.
-3. **Path `/v1/products`**: tập sản phẩm.
-4. **Query `category=books&page=2`**: tiêu chí lọc và phân trang do API định nghĩa.
-5. **`Accept`**: định dạng biểu diễn client mong muốn, nếu server hỗ trợ.
+1. **Method `GET`**: client asks to read, not requesting a business state change.
+2. **Authority `shop.example.test`**: logical server providing the resource.
+3. **Path `/v1/products`**: product collection.
+4. **Query `category=books&page=2`**: filter and pagination criteria defined by the API.
+5. **`Accept`**: desired response representation format, if supported by the server.
 
-Query ở đây **là một phần của target URI**. API có thể dùng query để xác định bộ lọc, nhưng HTTP không quy định `category` và `page` phải là key-value theo nghĩa nào: đó là hợp đồng ứng dụng.
+The query here **is part of the target URI**. The API can use the query to define filters, though HTTP does not dictate what key-value meaning `category` and `page` have: that is the application contract.
 
-### 2.1. GET là safe
+### 2.1. GET is safe
 
-**Safe** nghĩa là client **không yêu cầu** một hành động làm thay đổi trạng thái như mục đích chính của request. Server vẫn có thể thực hiện các hiệu ứng phụ không được client yêu cầu như ghi access log, tạo metric, tăng bộ đếm lượt xem hoặc làm mới cache.
+**Safe** means the client **does not request** a state-changing action as the primary purpose of the request. The server may still perform unsolicited side effects such as writing access logs, recording metrics, incrementing view counts, or refreshing caches.
 
-Ví dụ thiết kế **không phù hợp với kỳ vọng safe**:
+Design example **violating safe expectations**:
 
 ```http
 GET /v1/orders/o-149/cancel HTTP/1.1
@@ -82,43 +82,43 @@ Host: api.example.test
 
 ```
 
-Nếu request này thật sự hủy đơn, việc dùng GET là rủi ro: trình duyệt, crawler, trình tạo preview hoặc cơ chế prefetch có thể chủ động gửi GET. Nên chọn method và endpoint theo hợp đồng thao tác phù hợp, chẳng hạn `POST /v1/orders/o-149/cancel` khi đây là hành động nghiệp vụ không thể biểu diễn đơn giản bằng thay thế/xóa một tài nguyên.
+If this request actually cancels an order, using GET is risky: browsers, crawlers, link previewers, or prefetchers can proactively issue GET requests. Choose a method and endpoint suited to the operation contract, such as `POST /v1/orders/o-149/cancel` when it is a business action that cannot be simply modeled as replacing or deleting a resource.
 
-**Không phải cứ đưa lệnh thay đổi vào GET body thì GET trở thành method ghi dữ liệu hợp lệ.** Ngữ nghĩa an toàn của GET vẫn giữ nguyên theo chuẩn HTTP.
+**Putting a mutation command inside a GET body does not make GET a valid data-writing method.** GET's safe semantics remain intact under the HTTP standard.
 
-### 2.2. GET là idempotent
+### 2.2. GET is idempotent
 
-**Idempotent** có nghĩa các hiệu ứng dự định đối với server khi thực hiện cùng một request một hoặc nhiều lần là tương đương. GET là idempotent về mặt ngữ nghĩa của method. Tuy nhiên:
+**Idempotent** means the intended effects on the server of executing the same request once or multiple times are equivalent. GET is idempotent under method semantics. However:
 
-- Hai lần GET liên tiếp vẫn **có thể trả hai nội dung khác nhau** nếu dữ liệu tài nguyên thay đổi giữa hai lần.
-- Hai lần GET vẫn có thể ghi hai dòng log hoặc metric; các hiệu ứng phụ đó không làm GET mất tính idempotent theo định nghĩa HTTP.
-- **Retry an toàn về ngữ nghĩa không bảo đảm mạng sẽ luôn thành công**; client vẫn cần giới hạn số lần retry, timeout, backoff và xét tải hệ thống.
+- Two consecutive GETs can still **return different content** if resource data changes in between.
+- Two GETs can still write two log entries or metrics; those side effects do not make GET non-idempotent under HTTP's definition.
+- **Semantically safe retries do not guarantee the network will always succeed**; clients still need retry limits, timeouts, backoff, and load awareness.
 
-Điểm mấu chốt: **safe** và **idempotent** mô tả ý định/hiệu ứng chuẩn của method, không phải cam kết response luôn giống nhau.
+Key point: **safe** and **idempotent** describe the method's standard intent/effect, not a promise that responses are always identical.
 
-### 2.3. GET có thể được cache
+### 2.3. GET is cacheable
 
-GET là method phổ biến nhất mà cache HTTP hỗ trợ. Có được lưu và tái sử dụng response hay không còn phụ thuộc status, header như `Cache-Control`, điều kiện xác thực và quy tắc cache. Query **không tự khiến GET không cache được**; cache phải xử lý đúng target URI và các điều kiện biến thể như `Vary`.
+GET is the most widely supported method in HTTP caches. Whether a response can be stored and reused still depends on status, headers like `Cache-Control`, validation conditions, and caching rules. Having a query **does not inherently prevent GET caching**; caches must properly handle the target URI and variant conditions such as `Vary`.
 
-Một CDN thường tạo khóa cache dựa trên method và target URI, không mặc định đưa **GET request body** vào khóa. Đây là lý do lớn khiến việc để bộ lọc trong body GET có thể gây lỗi nghiêm trọng.
+A CDN typically builds its cache key from method and target URI, and does not by default include a **GET request body** in the key. That is a major reason placing filters inside a GET body causes severe bugs.
 
-## 3. HTTP có cho phép body trong request GET không?
+## 3. Does HTTP allow a body in a GET request?
 
-Cần tách **ba tầng** của vấn đề:
+We must separate **three layers** of the question:
 
-| Tầng | Điều HTTP quy định | Kết luận thực hành |
+| Layer | What HTTP specifies | Practical conclusion |
 |---|---|---|
-| **Cú pháp và framing** | Khuôn dạng thông điệp không bị khóa cứng theo từng method; có thể đóng khung content trong request GET. | Không phát biểu rằng “parser HTTP luôn phải từ chối GET có body”. |
-| **Ngữ nghĩa GET** | Content nhận trong GET **không có ngữ nghĩa được định nghĩa chung**, không thể thay đổi ý nghĩa hoặc đích của request. | Không thiết kế API công khai dựa vào giả định mọi bên sẽ đọc và hiểu body GET. |
-| **Khả năng tương thích vận hành** | Trung gian hoặc triển khai cụ thể có thể từ chối/đóng kết nối khi thấy GET content, một phần vì rủi ro request smuggling. | Ưu tiên GET với target URI và HTTP fields chuẩn; cân nhắc POST cho bộ lọc phức tạp. |
+| **Syntax and framing** | Message framing is not hardcoded per method; content can be framed inside a GET request. | Do not state “an HTTP parser must always reject GET with a body.” |
+| **GET semantics** | Content received in a GET **has no generally defined semantics** and cannot alter the meaning or target of the request. | Do not design public APIs assuming every participant will read and understand a GET body. |
+| **Operational interoperability** | Intermediaries or specific implementations may reject or close connections on GET content, partly due to request smuggling risks. | Prefer GET with target URI and standard HTTP fields; consider POST for complex filters. |
 
-RFC 9110, mục **9.3.1 – GET**, nêu một ranh giới quan trọng: một client **SHOULD NOT** tạo content trong GET trừ trường hợp gửi trực tiếp tới origin server đã chỉ rõ trước đó (bằng hoặc ngoài giao thức) rằng content GET có mục đích và sẽ được hỗ trợ đầy đủ. Chính origin server cũng **SHOULD NOT** dựa vào thỏa thuận riêng này vì các trung gian trên đường đi thường không biết đến thỏa thuận.
+RFC 9110, Section **9.3.1 – GET**, draws an important boundary: a client **SHOULD NOT** generate content in a GET unless it is made directly to an origin server that has previously indicated (in or out of band) that GET content has a purpose and will be fully supported. Likewise, the origin server itself **SHOULD NOT** rely on such a private arrangement because intermediaries along the path are usually unaware of it.
 
-**SHOULD NOT** là ngôn ngữ quy phạm: có thể tồn tại ngoại lệ được hiểu rõ, nhưng mặc định không nên làm. Nó **không tương đương** với **MUST NOT**, và cũng **không phải** một lời bảo đảm rằng mọi server đều sẽ chấp nhận content GET.
+**SHOULD NOT** is normative language: well-understood exceptions can exist, but by default you should not do it. It is **not equivalent** to **MUST NOT**, nor is it a guarantee that every server will accept GET content.
 
-### 3.1. Một GET có body nhìn như thế nào?
+### 3.1. What does a GET with a body look like?
 
-Ví dụ cố ý để minh họa **framing**, không phải thiết kế API nên áp dụng:
+An intentional example illustrating **framing**, not an API design to adopt:
 
 ```http
 GET /v1/products/search HTTP/1.1
@@ -130,20 +130,20 @@ Accept: application/json
 {"q":"java"}
 ```
 
-Body ASCII `{"q":"java"}` gồm **12 byte**. HTTP/1.1 có thể biểu diễn dữ liệu này bằng `Content-Length: 12`. Tuy nhiên, **HTTP không quy định body JSON này có nghĩa là tham số tìm kiếm `q`**, và `Content-Type: application/json` chỉ cho biết media type của content, không tự cấp ý nghĩa cho GET body.
+The ASCII body `{"q":"java"}` is **12 bytes**. HTTP/1.1 can frame this data with `Content-Length: 12`. However, **HTTP does not define this JSON body as meaning search parameter `q`**, and `Content-Type: application/json` only states the content's media type—it does not confer shared meaning onto a GET body.
 
-Ví dụ trên có thể gặp những hành vi khác nhau ở một hệ thống cụ thể:
+The example above can encounter different behaviors across systems:
 
-- Origin server được lập trình riêng có thể đọc và dùng `{"q":"java"}` làm bộ lọc.
-- Một server hoặc framework khác có thể bỏ qua body và chỉ trả kết quả theo target URI.
-- Proxy/WAF/gateway có thể từ chối request hoặc đóng kết nối.
-- Cache có thể xem nhiều request cùng method và URI là một yêu cầu như nhau nếu không có thông tin phân biệt khác theo quy tắc cache.
+- A custom-coded origin server might read and use `{"q":"java"}` as a filter.
+- Another server or framework might ignore the body and return results solely from the target URI.
+- A proxy, WAF, or gateway might reject the request or close the connection.
+- A cache might treat multiple requests with the same method and URI as identical if no cache-rule distinction applies.
 
-Những hành vi đó **không tạo thành ngữ nghĩa dùng chung của HTTP**. Không nên giả định request đi thẳng đến ứng dụng chỉ vì mình đã thử thành công trên máy local.
+Those behaviors **do not establish shared HTTP semantics**. Never assume a request goes straight to your application just because it worked locally on your machine.
 
-### 3.2. Body không thể đổi target URI của GET
+### 3.2. A body cannot change GET's target URI
 
-Xét hai request:
+Consider two requests:
 
 ```http
 GET /v1/products/search HTTP/1.1
@@ -163,9 +163,9 @@ Content-Length: 14
 {"q":"python"}
 ```
 
-Hai thông điệp có **cùng method và target URI**; body khác nhau. Một ứng dụng tự viết có thể chọn trả hai danh sách khác nhau, nhưng cách phân biệt đó là **thỏa thuận riêng**, không được GET định nghĩa chung. Nếu proxy/cache lưu response theo URI mà không tính đến body, hai request có nguy cơ dùng chung một bản cache.
+Both messages have **the same method and target URI**, with different bodies. A custom application might return two different lists, yet that distinction is a **private agreement**, not defined generally for GET. If a proxy/cache stores responses by URI without accounting for the body, the two requests risk sharing the same cached entry.
 
-Thay vì phụ thuộc body:
+Instead of relying on a body:
 
 ```http
 GET /v1/products/search?q=java HTTP/1.1
@@ -179,62 +179,62 @@ Host: api.example.test
 
 ```
 
-Hai request mới có **target URI khác nhau**. Điều đó phù hợp với cách định danh tài nguyên được yêu cầu và các quy tắc cache HTTP thông thường.
+The new requests have **different target URIs**. That aligns with how requested resources are identified and with standard HTTP caching rules.
 
-### 3.3. `Content-Length: 0` và không có body
+### 3.3. `Content-Length: 0` vs. no body
 
-Với GET thông thường, **không cần** gửi `Content-Type` hoặc `Content-Length` nếu không có content. Một client có thể phát `Content-Length: 0` khi HTTP/1.1 đóng khung request; giá trị này chỉ chỉ ra **không có byte content**. Nó không tạo bộ lọc, không thay đổi method và không làm GET khác đi về ngữ nghĩa.
+For standard GET requests, there is **no need** to send `Content-Type` or `Content-Length` when there is no content. A client might emit `Content-Length: 0` when framing an HTTP/1.1 request; that value merely indicates **zero bytes of content**. It creates no filter, does not alter the method, and does not change GET's semantics.
 
-`Accept` cũng không phải “cách gửi GET body”: `Accept: application/json` chỉ diễn đạt kiểu biểu diễn **response** được chấp nhận. `Content-Type` mô tả **content thực sự gửi đi**, nếu có.
+Nor is `Accept` a “way to send a GET body”: `Accept: application/json` only states accepted **response** representations. `Content-Type` describes **content actually being sent**, if any.
 
-## 4. Điều gì xảy ra khi body GET đi qua proxy, CDN và cache?
+## 4. What happens when a GET body passes through proxies, CDNs, and caches?
 
-Trong thực tế, request không chỉ có client và ứng dụng. Nó có thể đi qua edge CDN, load balancer, gateway, service mesh, WAF và nhiều lớp kiểm tra khác:
+In reality, a request does not involve only a client and an application. It can pass through edge CDNs, load balancers, gateways, service meshes, WAFs, and multiple inspection layers:
 
 ```mermaid
 flowchart LR
-    A[Client gửi GET có body] --> B[CDN hoặc HTTP cache]
+    A[Client sends GET with body] --> B[CDN or HTTP cache]
     B --> C[Gateway/WAF]
     C --> D[Reverse proxy]
     D --> E[Origin server]
-    B -. Cache key thường dựa trên method + URI .-> F[Response được lưu]
-    C -. Có thể từ chối content GET .-> G[HTTP error/đóng kết nối]
-    E -. Có thể đọc body theo quy ước riêng .-> H[Kết quả ứng dụng]
+    B -. Cache key usually based on method + URI .-> F[Response cached]
+    C -. May reject GET content .-> G[HTTP error / connection closed]
+    E -. May read body by custom convention .-> H[Application result]
 ```
 
-Sơ đồ là những **khả năng** khác nhau, không phải tất cả chúng sẽ xảy ra với mọi hạ tầng. Từng sản phẩm có cách cấu hình riêng; giới hạn của GET body nằm ở việc **không có hợp đồng chung giữa các tầng**.
+The diagram shows different **possibilities**, not that all of them happen on every infrastructure. Each product has its own configuration; the limitation of a GET body is **the absence of a shared contract across layers**.
 
-### 4.1. Nguy cơ sai cache key
+### 4.1. Risk of cache-key collisions
 
-Giả sử ứng dụng tính kết quả tìm kiếm chỉ từ JSON body, nhưng cả hai request đều là `GET /search`. CDN chỉ dùng method + target URI làm khóa, như nhiều cache HTTP thông thường:
+Suppose an application computes search results strictly from the JSON body, while both requests are `GET /search`. The CDN keys only on method + target URI, as standard HTTP caches do:
 
-1. Client A gửi `GET /search` với body `{"q":"java"}`, origin trả danh sách sách Java và response cho phép cache.
-2. Cache lưu response với khóa tương ứng `GET https://api.example.test/search`.
-3. Client B gửi `GET /search` với body `{"q":"python"}`.
-4. Cache có thể trả response của A vì URI vẫn là `/search` và body không được đưa vào khóa theo cơ chế thông thường.
+1. Client A sends `GET /search` with body `{"q":"java"}`; the origin returns Java books and the response is cacheable.
+2. The cache stores the response under the key corresponding to `GET https://api.example.test/search`.
+3. Client B sends `GET /search` with body `{"q":"python"}`.
+4. The cache may serve A's response because the URI is still `/search` and the body is not normally part of the key.
 
-Kết quả có thể là **dữ liệu sai**; nếu body còn mang điều kiện phạm vi người dùng và cache cũng cấu hình sai về quyền, hậu quả có thể nghiêm trọng hơn. Không giải quyết vấn đề bằng cách giả định `Vary` sẽ tự phân biệt **body**: `Vary` chỉ dẫn cache xét các **request header fields** được liệt kê khi lựa chọn biểu diễn, không tự biến body thành một thành phần khóa thông dụng.
+The outcome can be **wrong data**; if the body also carries user-scoping criteria and the cache is misconfigured regarding authorization, the impact can be far worse. Do not try to fix this by assuming `Vary` will automatically distinguish **bodies**: `Vary` directs caches to inspect listed **request header fields** when selecting representations, not to turn the body into a standard key component.
 
-### 4.2. Gateway và vấn đề request desynchronization
+### 4.2. Gateways and request desynchronization
 
-Các thành phần HTTP/1.1 phải thống nhất cách xác định ranh giới giữa các thông điệp trên kết nối. Ví dụ một lớp coi GET không thể có body và xử lý khác lớp tiếp theo vốn tuân theo `Content-Length`, nguy cơ các byte bị diễn giải sai ranh giới request có thể xuất hiện. Đây là nhóm nguyên nhân liên quan **HTTP request smuggling**.
+HTTP/1.1 components must agree on how message boundaries are determined on a connection. For example, if one layer assumes GET cannot have a body and parses differently from the next layer that honors `Content-Length`, bytes can be misinterpreted across request boundaries. This belongs to the class of issues behind **HTTP request smuggling**.
 
-Không phải cứ GET có body là tấn công; vấn đề là **parser và policy không nhất quán**. Các quy tắc an toàn chung:
+A GET with a body is not inherently an attack; the hazard is **inconsistent parsers and policies**. General safety rules:
 
-- Không gửi `Content-Length` mâu thuẫn với `Transfer-Encoding` trong HTTP/1.1.
-- Proxy và backend cần áp dụng quy tắc framing nhất quán theo chuẩn.
-- Không giả định mọi thiết bị mạng cho phép GET content hay giữ nguyên cách đóng khung nó.
-- Tránh thiết kế hợp đồng API cần đọc body của GET, nhất là API công khai hoặc API đi qua nhiều trung gian.
+- Never send a `Content-Length` that conflicts with `Transfer-Encoding` in HTTP/1.1.
+- Proxies and backends must enforce consistent standard framing rules.
+- Do not assume all network devices permit GET content or preserve its framing.
+- Avoid designing API contracts that require reading a GET body, especially for public APIs or those traversing intermediaries.
 
-### 4.3. Log, truy vết và công cụ kiểm thử
+### 4.3. Logs, tracing, and testing tools
 
-Log ở proxy thường cho biết method, path, query, status và header chọn lọc nhưng **không lưu đầy đủ request body**. Nếu một hệ thống ngầm phụ thuộc GET body, các nhóm vận hành có thể thấy hai request “giống nhau” trong log nhưng response khác nhau mà không hiểu nguyên nhân.
+Proxy logs usually capture method, path, query, status, and selected headers, but **do not log full request bodies**. If a system implicitly depends on a GET body, operations teams may see two “identical” requests in logs returning different responses without understanding why.
 
-Ngược lại, đừng đưa **access token hoặc dữ liệu nhạy cảm** vào query để né body: URL có thể bị ghi vào log, lịch sử trình duyệt hoặc liên kết được chia sẻ. Giữ dữ liệu xác thực trong cơ chế phù hợp (thường là `Authorization` qua HTTPS), áp dụng redaction và phân quyền dù dữ liệu nằm ở bất kỳ vị trí nào.
+Conversely, do not move **access tokens or sensitive data** into the query to avoid a body: URLs can end up in logs, browser history, or shared links. Keep authentication data in an appropriate mechanism (usually `Authorization` over HTTPS), and apply redaction and authorization checks regardless of where data sits.
 
-## 5. Nên đặt tham số tìm kiếm GET vào đâu?
+## 5. Where should GET search parameters be placed?
 
-### 5.1. Path để nhận diện tài nguyên cụ thể
+### 5.1. Path to identify a specific resource
 
 ```http
 GET /v1/products/p-42 HTTP/1.1
@@ -243,9 +243,9 @@ Accept: application/json
 
 ```
 
-`p-42` là mã sản phẩm, thuộc path vì request đang nhắm tới **một sản phẩm**. Cùng path có thể trả response khác nhau theo thời điểm và metadata thương lượng nội dung, nhưng danh tính tài nguyên không được suy ra từ một body GET tùy ý.
+`p-42` is the product code, belonging in the path because the request targets **a single product**. The same path can return different responses over time or via content negotiation metadata, yet the resource identity is not inferred from an arbitrary GET body.
 
-### 5.2. Query để lọc và phân trang
+### 5.2. Query for filtering and pagination
 
 ```http
 GET /v1/products?category=books&maxPrice=500000&page=2 HTTP/1.1
@@ -254,9 +254,9 @@ Accept: application/json
 
 ```
 
-Query thích hợp cho bộ lọc **ngắn, có thể diễn đạt trong URI, dễ chia sẻ, bookmark, log và phân biệt trong cache**. Những tham số này là một phần của target URI, nhưng ý nghĩa cụ thể như `maxPrice` phải do hợp đồng API xác định.
+Query is suited for filters that are **concise, expressible in a URI, easy to share, bookmark, log, and distinguish in caches**. These parameters are part of the target URI, though specific meanings like `maxPrice` must be defined by the API contract.
 
-Khi encode query, chú ý các ký tự dành riêng. Ví dụ tìm `C++ & Java`:
+When encoding queries, watch reserved characters. For example, searching for `C++ & Java`:
 
 ```http
 GET /v1/products?q=C%2B%2B%20%26%20Java HTTP/1.1
@@ -264,11 +264,11 @@ Host: shop.example.test
 
 ```
 
-`%2B` biểu diễn dấu cộng như dữ liệu, `%20` là dấu cách, `%26` là dấu `&` nằm trong dữ liệu thay vì dấu phân cách query. Một số quy ước form URL-encoded dùng `+` cho dấu cách, nhưng không phải mọi thành phần URI đều diễn giải như vậy. Hãy để thư viện URI mã hóa **từng thành phần** đúng cách.
+`%2B` represents a literal plus sign, `%20` is a space, and `%26` is `&` inside data rather than a query separator. Some URL-encoded form conventions use `+` for space, though not every URI component interprets it that way. Let a URI library encode **each component** properly.
 
-**Giới hạn cần xét:** URI quá dài có thể bị client, reverse proxy hoặc server từ chối bằng `414 URI Too Long`. Không có một giới hạn độ dài URL thống nhất áp dụng cho tất cả sản phẩm HTTP; cần kiểm tra hệ thống thực tế.
+**Limit to consider:** overly long URIs can be rejected by clients, reverse proxies, or servers with `414 URI Too Long`. There is no single universal URL length limit across all HTTP software; verify against your actual stack.
 
-### 5.3. HTTP fields cho điều kiện và đàm phán response
+### 5.3. HTTP fields for preconditions and response negotiation
 
 ```http
 GET /v1/products/p-42 HTTP/1.1
@@ -280,16 +280,16 @@ Cache-Control: no-cache
 
 ```
 
-Ở đây:
+Here:
 
-- `Accept: application/json` — client muốn nhận JSON.
-- `Accept-Language: vi` — client thích tiếng Việt nếu có biến thể thích hợp.
-- `If-None-Match: "p-42-v7"` — conditional GET; nếu validator khớp và điều kiện phù hợp, response có thể là `304 Not Modified`, không mang response body.
-- `Cache-Control: no-cache` — yêu cầu cache tái xác thực thành công trước khi dùng response đã lưu; **không có nghĩa tuyệt đối cấm lưu**.
+- `Accept: application/json` — client wants JSON.
+- `Accept-Language: vi` — client prefers Vietnamese if an appropriate variant exists.
+- `If-None-Match: "p-42-v7"` — conditional GET; if the validator matches and conditions hold, the response can be `304 Not Modified` with no response body.
+- `Cache-Control: no-cache` — requires caches to successfully revalidate before serving a stored response; **does not strictly forbid storage**.
 
-Các field này **không phải GET body**. Chúng là metadata/điều kiện được HTTP và ứng dụng hiểu. Khi lựa chọn biểu diễn theo request header như `Accept-Language`, response có thể cần `Vary: Accept-Language` để cache phân biệt biến thể.
+These fields **are not a GET body**. They are metadata/conditions understood by HTTP and applications. When selecting representations by request headers like `Accept-Language`, the response may need `Vary: Accept-Language` so caches distinguish variants.
 
-### 5.4. Range để tải một phần biểu diễn
+### 5.4. Range to download part of a representation
 
 ```http
 GET /files/manual.pdf HTTP/1.1
@@ -298,11 +298,11 @@ Range: bytes=0-1023
 
 ```
 
-Một server hỗ trợ range có thể trả `206 Partial Content` cùng `Content-Range` và 1.024 byte đầu của biểu diễn, hoặc bỏ qua `Range` và trả biểu diễn đầy đủ bằng `200 OK` theo ngữ nghĩa phù hợp. `Range` là request header có định nghĩa chuẩn, **không cần đưa danh sách byte mong muốn vào GET body**.
+A range-capable server may return `206 Partial Content` with `Content-Range` and the first 1,024 bytes of the representation, or ignore `Range` and return the full representation with `200 OK` per standard semantics. `Range` is a standard-defined request header—**there is no need to put requested byte ranges inside a GET body**.
 
-## 6. Khi bộ lọc quá phức tạp: thiết kế một yêu cầu khác
+## 6. When filters are too complex: design a different request
 
-Một bộ lọc có thể bao gồm hàng trăm ID, điều kiện lồng nhau, khoảng giá và truy vấn tổ hợp:
+A filter might contain hundreds of IDs, nested conditions, price ranges, and Boolean combinations:
 
 ```json
 {
@@ -317,7 +317,7 @@ Một bộ lọc có thể bao gồm hàng trăm ID, điều kiện lồng nhau,
 }
 ```
 
-Thay vì dùng body trong GET, có thể thiết kế:
+Instead of putting a body in GET, you can design:
 
 ```http
 POST /v1/products/search HTTP/1.1
@@ -328,51 +328,51 @@ Accept: application/json
 {"filters":{"categories":["books","software"]},"pageSize":100}
 ```
 
-Endpoint này có thể **chỉ tìm kiếm**, không làm thay đổi dữ liệu nghiệp vụ. Tuy nhiên, method **POST không được định nghĩa là safe hoặc idempotent theo mặc định**, ngay cả khi path chứa chữ `search`. Tài liệu API phải nêu rõ quy tắc retry, giới hạn input, khả năng cache ứng dụng và phương án lưu/chia sẻ kết quả.
+This endpoint may be **search-only**, making no changes to business data. However, **POST is not defined as safe or idempotent by default**, even when the path contains the word `search`. API documentation must explicitly define retry rules, input limits, application-level caching, and how results can be saved or shared.
 
-| Tiêu chí | `GET /products?...` | `POST /products/search` với JSON body |
+| Criterion | `GET /products?...` | `POST /products/search` with JSON body |
 |---|---|---|
-| Biểu diễn tiêu chí | Query trong target URI | Body do API định nghĩa |
-| Khả năng bookmark/chia sẻ | Thuận tiện, URL mang tiêu chí | Cần lưu bộ lọc hoặc cơ chế tạo liên kết riêng |
-| Cache HTTP thông thường | GET được hỗ trợ rộng, xét target URI và header liên quan | POST có thể được cache theo điều kiện hẹp của chuẩn nhưng **không nên mặc định** hạ tầng sẽ hỗ trợ |
-| Mức độ phức tạp dữ liệu | Phù hợp tiêu chí gọn | Phù hợp cấu trúc lớn/lồng nhau |
-| Safe/idempotent mặc định của method | Safe, idempotent | Không được mặc định như vậy |
-| Dữ liệu nhạy cảm | URL dễ xuất hiện trong log, lịch sử | Body cũng có thể bị log; vẫn cần TLS/redaction |
+| Expressing criteria | Query in target URI | Body defined by API |
+| Bookmarking/sharing | Convenient; URL carries criteria | Requires saving filters or a separate link-creation mechanism |
+| Standard HTTP caching | GET is broadly supported, considering target URI and relevant headers | POST is cacheable only under narrow spec rules and **should not be assumed** supported by infrastructure |
+| Data complexity | Fits concise criteria | Fits large/nested structures |
+| Default method safe/idempotent | Safe, idempotent | Cannot be assumed as such |
+| Sensitive data | URL easily enters logs and history | Body can also be logged; TLS and redaction are still needed |
 
-Một biến thể thiết kế hữu ích cho kết quả có thể chia sẻ là **tạo tài nguyên truy vấn**: POST bộ lọc đến `/searches`, server lưu cấu hình và trả URI như `/searches/s-42`; client sau đó GET URI đó để đọc kết quả. Mô hình này cần hợp đồng rõ về thời gian sống, quyền truy cập và việc quản lý tài nguyên truy vấn.
+A useful design variant for shareable results is **creating a query resource**: POST the filters to `/searches`, have the server store the configuration and return a URI like `/searches/s-42`, and then have the client GET that URI to read results. This pattern requires a clear contract for lifetime, access permissions, and lifecycle management of query resources.
 
-### 6.1. Có nên dùng GET body nếu cả client và server đều do mình kiểm soát?
+### 6.1. Should you use a GET body if you control both client and server?
 
-Đó vẫn là ngoại lệ cần đánh giá nghiêm túc:
+That remains an exception requiring serious evaluation:
 
-1. Có chắc **client gửi trực tiếp tới origin** và origin đã thông báo rõ rằng GET content được hỗ trợ?
-2. Có proxy, service mesh, gateway, CDN, WAF, tracing agent hoặc thư viện HTTP nào có thể chặn, bỏ qua hoặc thay đổi request không?
-3. Cache xử lý thế nào nếu response khác nhau theo body nhưng URI giống nhau?
-4. Test và cơ chế retry, observability, logging có diễn giải đúng trường hợp này không?
-5. Nếu hệ thống thay đổi hạ tầng sau này, hợp đồng riêng có còn đứng vững không?
+1. Are you certain **clients send directly to the origin** and the origin explicitly advertises GET content support?
+2. Could any proxy, service mesh, gateway, CDN, WAF, tracing agent, or HTTP library block, ignore, or alter the request?
+3. How will caches behave if responses differ by body while the URI stays identical?
+4. Will tests, retry mechanisms, observability, and logging interpret this case properly?
+5. If infrastructure changes later, will that private contract still hold?
 
-Ngay cả khi thử nghiệm thành công, **RFC vẫn khuyến cáo origin server không dựa vào thỏa thuận riêng** để nhận GET content, bởi các thành phần trung gian có thể không biết thỏa thuận. Vì vậy, với API mới, **thiết kế dùng query/header chuẩn hoặc POST chuyên biệt thường dễ duy trì và tương thích hơn**.
+Even when local tests pass, **the RFC recommends origin servers not rely on private agreements** to accept GET content, because intermediaries may be unaware of the arrangement. Therefore, for new APIs, **designs using standard queries/headers or a dedicated POST are usually easier to maintain and more interoperable**.
 
-## 7. So sánh với body ở HEAD, DELETE và các method khác
+## 7. Comparison with bodies in HEAD, DELETE, and other methods
 
-Không nên diễn giải vấn đề như một ngoại lệ chỉ thuộc riêng GET. HTTP dùng cùng cơ chế framing cho các method, nhưng **ngữ nghĩa của content** phụ thuộc method:
+Do not view this issue as an isolated quirk of GET. HTTP uses the same framing mechanisms across methods, while **content semantics** depend on the method:
 
-| Method | Nội dung request thường dùng | Ngữ nghĩa quan trọng |
+| Method | Typical request content | Key semantics |
 |---|---|---|
-| `GET` | Thường không gửi content | Content GET **không có ngữ nghĩa chung**, không thể đổi meaning/target; client được khuyến cáo không gửi. |
-| `HEAD` | Thường không gửi content | Tương tự, content của request HEAD không có ngữ nghĩa chung; response HEAD không có content. |
-| `DELETE` | Thường không gửi content | Content DELETE không có ngữ nghĩa chung và có thể gây vấn đề tương thích. |
-| `POST` | Thường có body khi gửi dữ liệu | Content được xử lý theo ngữ nghĩa tài nguyên đích; hành vi cụ thể do API quyết định. |
-| `PUT` | Thường mang biểu diễn tài nguyên | Client yêu cầu tạo/thay thế trạng thái tài nguyên đích theo hợp đồng. |
-| `PATCH` | Mang tài liệu sửa đổi một phần | Media type của patch quyết định cách diễn giải thay đổi; không mặc định idempotent. |
+| `GET` | Usually sends no content | GET content **has no shared semantics**, cannot change meaning/target; clients are advised not to send it. |
+| `HEAD` | Usually sends no content | Similarly, HEAD request content has no shared semantics; HEAD responses have no content. |
+| `DELETE` | Usually sends no content | DELETE content has no shared semantics and can cause compatibility issues. |
+| `POST` | Usually has a body when submitting data | Content is processed per target resource semantics; specific behavior is defined by the API. |
+| `PUT` | Usually carries a resource representation | Client requests creating/replacing the target resource state per contract. |
+| `PATCH` | Carries a partial modification document | The patch media type governs how changes are interpreted; not idempotent by default. |
 
-**Đừng suy luận từ method rằng request luôn phải hoặc luôn không được có body**. Cần tách **message framing** khỏi **semantics**, đồng thời lựa chọn thiết kế phù hợp với phương thức và các tầng HTTP trung gian.
+**Do not deduce from the method alone that a request must always have or never have a body**. Separate **message framing** from **semantics**, and choose a design compatible with both the method and intermediate HTTP layers.
 
-## 8. HTTP/1.1, HTTP/2 và HTTP/3: thay framing, giữ ngữ nghĩa
+## 8. HTTP/1.1, HTTP/2, and HTTP/3: framing changes, semantics stay
 
 ### 8.1. HTTP/1.1
 
-HTTP/1.1 biểu diễn request-line và header thành các dòng văn bản. Một GET bình thường:
+HTTP/1.1 represents the request-line and headers as text lines. A normal GET:
 
 ```http
 GET /v1/products?q=java HTTP/1.1
@@ -381,11 +381,11 @@ Accept: application/json
 
 ```
 
-Khi có content, framing xác định độ dài nội dung, chẳng hạn thông qua `Content-Length` hoặc `Transfer-Encoding: chunked` theo các quy tắc HTTP/1.1. Điều này chỉ cho biết **đọc các byte content ở đâu**, không làm GET content có ngữ nghĩa dùng chung. Không được gửi đồng thời `Content-Length` và `Transfer-Encoding` trong cùng một request HTTP/1.1.
+When content is present, framing determines content length, e.g., via `Content-Length` or `Transfer-Encoding: chunked` per HTTP/1.1 rules. That only tells the parser **where to read content bytes**; it does not give GET content shared semantics. Never send both `Content-Length` and `Transfer-Encoding` in the same HTTP/1.1 request.
 
-### 8.2. HTTP/2 và HTTP/3
+### 8.2. HTTP/2 and HTTP/3
 
-Một GET thông thường trên HTTP/2 hoặc HTTP/3 có thể hiển thị logic như:
+A standard GET over HTTP/2 or HTTP/3 can be logically shown as:
 
 ```text
 :method: GET
@@ -395,23 +395,23 @@ Một GET thông thường trên HTTP/2 hoặc HTTP/3 có thể hiển thị log
 accept: application/json
 ```
 
-Đây là **biểu diễn logic**, không phải byte thô trên đường truyền. HTTP/2 dùng header block với HPACK và DATA frames; HTTP/3 dùng QPACK cùng dữ liệu trên QUIC streams. Nếu một implementation truyền DATA trong request GET thì về mặt framing vẫn có thể có content, nhưng **không tự sinh ra ngữ nghĩa body GET được hỗ trợ chung**. HTTP/2/3 không dùng `Transfer-Encoding: chunked` của HTTP/1.1.
+This is a **logical representation**, not raw wire bytes. HTTP/2 uses HPACK header blocks and DATA frames; HTTP/3 uses QPACK and data over QUIC streams. Even if an implementation transmits DATA in a GET request, framing permits content, yet **it does not create universally supported GET body semantics**. HTTP/2/3 do not use HTTP/1.1's `Transfer-Encoding: chunked`.
 
-| Khía cạnh | HTTP/1.1 | HTTP/2/3 |
+| Aspect | HTTP/1.1 | HTTP/2/3 |
 |---|---|---|
-| Method | Nằm trong request-line | `:method` |
-| Đích | Request-target và `Host` | `:scheme`, `:authority`, `:path` |
-| Header | Các dòng `Name: Value` | Header block được mã hóa |
-| Body/content | Framing của HTTP/1.1 | DATA và kết thúc stream |
-| Ngữ nghĩa GET content | Không có ngữ nghĩa chung | **Vẫn không có ngữ nghĩa chung** |
+| Method | In request-line | `:method` |
+| Target | Request-target and `Host` | `:scheme`, `:authority`, `:path` |
+| Headers | `Name: Value` lines | Encoded header block |
+| Body/content | HTTP/1.1 framing | DATA frames and stream end |
+| GET content semantics | No shared semantics | **Still no shared semantics** |
 
-Khi gateway chuyển đổi giữa các phiên bản, phải bảo toàn method, target URI, header liên quan và framing hợp lệ. Không nên xem việc nâng cấp từ HTTP/1.1 lên HTTP/2 như “cách sửa” một hợp đồng API phụ thuộc GET body.
+When a gateway translates between versions, it must preserve method, target URI, relevant headers, and valid framing. Upgrading from HTTP/1.1 to HTTP/2 should not be treated as a “fix” for an API contract that depends on a GET body.
 
-## 9. Thực hành với curl: quan sát thay vì phỏng đoán
+## 9. Hands-on with curl: observe instead of guessing
 
-Những lệnh sau dành cho server thử nghiệm do bạn kiểm soát tại `http://localhost:8080`. Nếu server không chạy hoặc không có endpoint tương ứng, lệnh sẽ lỗi; mục đích là hiểu request được tạo.
+The commands below target a test server you control at `http://localhost:8080`. If no server is running or the endpoint is missing, commands will error; the purpose is to understand the generated request.
 
-### 9.1. GET với query đúng vai trò
+### 9.1. GET with query in its proper role
 
 ```bash
 curl --http1.1 -i -v --get \
@@ -420,11 +420,11 @@ curl --http1.1 -i -v --get \
   'http://localhost:8080/v1/products'
 ```
 
-`--get` yêu cầu curl đưa dữ liệu từ `--data-urlencode` vào **URL query** thay vì gửi thành request content. Trong verbose trace, kiểm tra request target tương ứng và việc server hiểu đúng dấu `+` và `&` trong chuỗi tìm kiếm.
+`--get` tells curl to place `--data-urlencode` data into the **URL query** instead of sending it as request content. In the verbose trace, check the request-target and verify the server receives the literal `+` and `&` in the search string.
 
-### 9.2. Minh họa GET có content trong môi trường cô lập
+### 9.2. Demonstrating GET with content in an isolated environment
 
-Lệnh sau **cố ý tạo tình huống không nên dùng cho API thông thường**:
+The following command **intentionally constructs a pattern not recommended for regular APIs**:
 
 ```bash
 curl --http1.1 -i -v \
@@ -434,9 +434,9 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/products/search'
 ```
 
-`curl --request GET` chỉ định method, còn `--data-binary` vẫn yêu cầu gửi content. Nếu server hỗ trợ và công cụ thiết lập framing hợp lệ, request có thể đến được origin. **Thành công ở local không chứng minh** CDN, API gateway, browser hoặc các thư viện client khác sẽ hỗ trợ GET content theo cùng cách. Không dùng lệnh này để gửi dữ liệu tới hệ thống sản xuất trừ khi có hợp đồng thử nghiệm rõ ràng.
+`curl --request GET` specifies the method, while `--data-binary` still tells curl to send content. If the server allows it and valid framing is used, the request may reach the origin. **Local success does not prove** CDNs, API gateways, browsers, or other client libraries will handle GET content the same way. Do not use this command against production systems without an explicit test agreement.
 
-### 9.3. POST cho bộ lọc có cấu trúc
+### 9.3. POST for structured filters
 
 ```bash
 curl --http1.1 -i \
@@ -446,9 +446,9 @@ curl --http1.1 -i \
   'http://localhost:8080/v1/products/search'
 ```
 
-Không cần thêm `-X POST`: với `--data-binary`, curl thường chọn POST khi chưa có method được chỉ định. Server phải triển khai endpoint POST tìm kiếm và định nghĩa rõ response; curl không tự tạo chức năng search.
+`-X POST` is unnecessary: with `--data-binary`, curl defaults to POST when no method is specified. The server must implement the POST search endpoint and define its response; curl does not create search functionality on its own.
 
-### 9.4. Quan sát conditional GET
+### 9.4. Observing conditional GET
 
 ```bash
 curl --http1.1 -i -v \
@@ -456,26 +456,26 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/products/p-42'
 ```
 
-Response có thể là `304 Not Modified` khi ETag phù hợp, hoặc `200 OK` với biểu diễn mới. Trong cả hai trường hợp, điều kiện nằm ở **HTTP header**, không nằm trong body GET.
+The response can be `304 Not Modified` when the ETag matches, or `200 OK` with a new representation. In both cases, the condition sits in an **HTTP header**, not a GET body.
 
-## 10. Tình huống chẩn đoán
+## 10. Diagnostic scenarios
 
-| Hiện tượng | Phân tích cần làm |
+| Symptom | Analysis to perform |
 |---|---|
-| GET có body chạy local nhưng lỗi qua proxy | Kiểm tra chính sách proxy/WAF, parser và framing, liệu trung gian có chặn hoặc bỏ qua content GET hay không. |
-| GET tìm `java` nhưng nhận cache kết quả `python` | Kiểm tra hai request có cùng URI nhưng khác body, cấu hình cache key và `Vary`; không tự giả định cache xét body. |
-| `400 Bad Request` hoặc đóng kết nối | Kiểm tra request-line, `Host`, `Content-Length`, `Transfer-Encoding` và cách gateway xác định ranh giới request. |
-| `414 URI Too Long` | Bộ lọc query vượt giới hạn triển khai; cân nhắc rút gọn URI hoặc POST search có body. |
-| `431 Request Header Fields Too Large` | Không cố chuyển JSON lớn từ GET body sang header để né giới hạn. |
-| `406 Not Acceptable` | `Accept` không phù hợp với biểu diễn server hỗ trợ; không liên quan trực tiếp đến việc GET có body. |
-| `304 Not Modified` | Conditional GET với validator phù hợp; response không có body và client có thể dùng biểu diễn đã cache hợp lệ. |
-| API trả kết quả khác khi body không đổi | Kiểm tra dữ liệu nguồn, query, header thương lượng, quyền người dùng, cache và trạng thái thời gian; GET không bảo đảm response bất biến. |
+| GET with body works locally but fails through proxy | Check proxy/WAF policy, parser and framing, and whether intermediaries block or ignore GET content. |
+| GET searching `java` gets cached `python` results | Check if both requests share the same URI with different bodies, cache key configuration, and `Vary`; do not assume caches inspect the body. |
+| `400 Bad Request` or connection closed | Check request-line, `Host`, `Content-Length`, `Transfer-Encoding`, and how the gateway determines request boundaries. |
+| `414 URI Too Long` | Query filter exceeds implementation limits; consider compacting the URI or using POST search with a body. |
+| `431 Request Header Fields Too Large` | Do not try moving large JSON from a GET body into headers to bypass limits. |
+| `406 Not Acceptable` | `Accept` does not match server-supported representations; not directly tied to GET having a body. |
+| `304 Not Modified` | Conditional GET with matching validator; response has no body and the client can use a valid cached representation. |
+| API returns different results when body is unchanged | Check data source, query, negotiation headers, user permissions, caching, and time state; GET does not guarantee immutable responses. |
 
-Khi đọc trace, phân biệt **request content** với **response content**, sau đó đối chiếu method, target URI, request headers, framing, response status và route qua intermediaries. Các lỗi TLS/DNS/timeout có thể xảy ra **trước khi có HTTP response** nên không nên suy ra GET body là nguyên nhân chỉ từ việc không nhận status.
+When reading traces, distinguish **request content** from **response content**, then compare method, target URI, request headers, framing, response status, and routing through intermediaries. TLS/DNS/timeout errors can occur **before any HTTP response**, so do not blame a GET body solely because no status code arrived.
 
-## 11. Ví dụ thiết kế Spring Boot
+## 11. Spring Boot design example
 
-Một controller minh họa hai hợp đồng tìm kiếm, có ưu tiên GET với query cho nhu cầu đơn giản và POST với body khi bộ lọc phức tạp:
+A controller illustrating two search contracts, favoring GET with query for simple needs and POST with body when filters are complex:
 
 ```java
 @RestController
@@ -487,7 +487,7 @@ class ProductController {
         this.service = service;
     }
 
-    // GET: tiêu chí gọn gàng nằm trong URI query.
+    // GET: concise criteria sit in the URI query.
     @GetMapping(produces = "application/json")
     List<ProductView> list(
             @RequestParam(required = false) String q,
@@ -495,7 +495,7 @@ class ProductController {
         return service.list(q, page);
     }
 
-    // POST: tiêu chí phức tạp nằm trong JSON body theo hợp đồng riêng.
+    // POST: complex criteria sit in the JSON body under a dedicated contract.
     @PostMapping(
         path = "/search",
         consumes = "application/json",
@@ -507,78 +507,78 @@ class ProductController {
 }
 ```
 
-`ProductService`, `ProductView` và `SearchRequest` là kiểu ứng dụng phải tự định nghĩa; snippet tập trung vào cách bind HTTP. Chỉ vì framework có khả năng bind một body cho method nào đó **không khiến method ấy có ngữ nghĩa body theo HTTP**. Khi viết controller công khai, ưu tiên hợp đồng mà browser, proxy, cache và client thông dụng đều hiểu.
+`ProductService`, `ProductView`, and `SearchRequest` are application types you define; the snippet focuses on HTTP binding. Just because a framework can bind a body for a method **does not give that method HTTP body semantics**. When writing public controllers, favor contracts understood consistently by browsers, proxies, caches, and common clients.
 
-Với endpoint POST tìm kiếm, API nên ghi rõ đây là thao tác **chỉ đọc ở mức nghiệp vụ**, giới hạn payload, schema, chính sách retry và khả năng cache nếu cần. Không gọi nó “safe theo chuẩn HTTP” chỉ vì implementation hiện tại không sửa database.
+For the POST search endpoint, the API should document that the operation is **business-level read-only**, along with payload limits, schema, retry policy, and caching behavior if needed. Do not label it “HTTP-safe” merely because the current implementation does not write to the database.
 
-## 12. Tự kiểm tra và đáp án
+## 12. Self-check and answers
 
-### Bài 1 — Body của GET hay response của GET?
+### Exercise 1 — GET's request body or GET's response body?
 
-Client gửi `GET /v1/products/p-42` không có body, server trả `200 OK` với JSON. Khẳng định “GET có body nên sai chuẩn” đúng không?
+A client sends `GET /v1/products/p-42` with no body, and the server returns `200 OK` with JSON. Is the claim “GET has a body so it violates the spec” true?
 
-**Đáp án:** Không. JSON trong trường hợp này là **response content**, rất bình thường khi GET lấy biểu diễn. Cần xác định body đang nằm ở phía **request** hay **response**.
+**Answer:** No. The JSON here is **response content**, completely normal when GET retrieves a representation. Always identify whether the body is on the **request** or **response** side.
 
-### Bài 2 — Có phải HTTP cấm mọi GET request body?
+### Exercise 2 — Does HTTP forbid every GET request body?
 
-Một client gửi `GET /search` với `Content-Length: 12` và body `{"q":"java"}`. Dựa trên HTTP, có được nói thông điệp này luôn sai cú pháp vì method GET không?
+A client sends `GET /search` with `Content-Length: 12` and body `{"q":"java"}`. Based on HTTP, can we say this message is always syntactically invalid because the method is GET?
 
-**Đáp án:** Không. Framing và method là hai lớp khác nhau. GET request content **không có ngữ nghĩa chung**, client được RFC 9110 khuyến cáo **SHOULD NOT** tạo content trừ trường hợp ngoại lệ rất hạn chế. Server/trung gian có thể bỏ qua, từ chối hoặc xử lý khác nhau; cú pháp có thể đóng khung body không có nghĩa dùng body là thiết kế tương thích.
+**Answer:** No. Framing and method are separate layers. GET request content **has no shared semantics**, and RFC 9110 advises clients **SHOULD NOT** generate content except in very narrow exceptions. Servers/intermediaries may ignore, reject, or handle it differently; being syntactically frameable does not make using a GET body an interoperable design.
 
-### Bài 3 — Vì sao cùng URL có thể sai cache?
+### Exercise 3 — Why can the same URL cause wrong cache hits?
 
-Hai GET đều nhắm `https://api.example.test/search`, body lần lượt `{"q":"java"}` và `{"q":"python"}`. CDN chỉ phân biệt method + target URI. Rủi ro là gì?
+Both GETs target `https://api.example.test/search`, with bodies `{"q":"java"}` and `{"q":"python"}` respectively. The CDN keys only on method + target URI. What is the risk?
 
-**Đáp án:** Cache có thể dùng response của lần tìm Java cho lần tìm Python vì **URI giống nhau** và cache không mặc định đưa body GET vào khóa. Nên dùng `/search?q=java`, `/search?q=python` hoặc một hợp đồng POST search khác phù hợp.
+**Answer:** The cache can serve the Java search response for the Python search because **the URIs are identical** and caches do not include a GET body in the key by default. Use `/search?q=java`, `/search?q=python`, or an appropriate POST search contract.
 
-### Bài 4 — Body GET và thuộc tính safe
+### Exercise 4 — GET body and the safe property
 
-API có `GET /orders/o-149`, body `{"cancel":true}` khiến server hủy đơn. Thiết kế này có tương thích với ngữ nghĩa GET không?
+An API exposes `GET /orders/o-149` where body `{"cancel":true}` makes the server cancel the order. Is this design compatible with GET semantics?
 
-**Đáp án:** Không. GET là safe theo chuẩn; body không được dùng để thay đổi ý nghĩa hoặc đích của method. Hủy đơn là yêu cầu thay đổi trạng thái, nên cần endpoint và method có ngữ nghĩa phù hợp (ví dụ POST action theo hợp đồng).
+**Answer:** No. GET is safe under the standard; a body must not be used to alter the method's meaning or target. Canceling an order requests a state change, so it needs an endpoint and method with appropriate semantics (e.g., a contracted POST action).
 
-### Bài 5 — Tìm kiếm có hàng trăm điều kiện
+### Exercise 5 — Searching with hundreds of conditions
 
-Một bộ lọc phức tạp không còn phù hợp với query ngắn và server giới hạn độ dài URI. Có nên chuyển ngay bộ lọc vào body GET?
+A complex filter no longer fits cleanly in a short query and the server limits URI length. Should you immediately move the filter into a GET body?
 
-**Đáp án:** Không nên. Cân nhắc endpoint `POST /search` nhận JSON body với quy tắc retry, cache và schema được tài liệu hóa, hoặc thiết kế tài nguyên truy vấn có URI riêng. Body GET không có ngữ nghĩa chung, gây rủi ro trên intermediaries.
+**Answer:** No. Consider a `POST /search` endpoint taking a JSON body with documented retry, caching, and schema rules, or design a query resource with its own URI. A GET body lacks shared semantics and poses risks across intermediaries.
 
-### Bài 6 — `Accept` và `Content-Type`
+### Exercise 6 — `Accept` and `Content-Type`
 
-Client muốn GET nhận JSON nhưng không gửi request content. Nên đặt header nào?
+A client wants a GET request to return JSON without sending any request content. Which header should it set?
 
-**Đáp án:** Dùng `Accept: application/json`. Không cần `Content-Type: application/json` nếu request không có content; `Content-Type` mô tả body thực sự gửi lên, không mô tả định dạng response mong muốn.
+**Answer:** Use `Accept: application/json`. `Content-Type: application/json` is unnecessary when the request has no content; `Content-Type` describes the body actually sent, not the desired response format.
 
-### Bài 7 — GET có thể thay đổi giữa hai lần gọi?
+### Exercise 7 — Can GET results change between two calls?
 
-`GET /stock/p-42` lần đầu trả số lượng 10, lần sau trả 9 vì có người khác mua hàng. GET có mất tính idempotent không?
+The first `GET /stock/p-42` returns quantity 10, and the next returns 9 because someone else bought an item. Does GET lose idempotency?
 
-**Đáp án:** Không. Idempotency của GET nói về **hiệu ứng dự định của cùng một request lên server**, không bảo đảm biểu diễn được đọc từ server luôn bất biến. Dữ liệu thay đổi bởi thao tác khác có thể làm response khác nhau.
+**Answer:** No. GET's idempotency refers to **the intended server-side effect of the same request**, not a guarantee that the representation read from the server is immutable. Data modified by other operations can yield different responses.
 
-### Bài 8 — GET có điều kiện
+### Exercise 8 — Conditional GET
 
-Client đã cache bản với ETag `"p-v3"`. Muốn hỏi server liệu bản đó đã thay đổi chưa mà không tải lại toàn bộ, cần đặt ETag vào đâu và có thể nhận gì?
+A client has cached a copy with ETag `"p-v3"`. To ask the server whether it has changed without downloading the whole payload again, where does the ETag go and what might the response be?
 
-**Đáp án:** Gửi `If-None-Match: "p-v3"` trong **request header**. Nếu validator phù hợp trong điều kiện áp dụng, server có thể trả `304 Not Modified` không có response content; nếu nội dung đổi, thường trả `200 OK` cùng biểu diễn mới.
+**Answer:** Send `If-None-Match: "p-v3"` in a **request header**. If the validator matches under applicable conditions, the server may return `304 Not Modified` with no response content; if the content changed, it usually returns `200 OK` with the new representation.
 
-## 13. Checklist trước khi dùng GET cho một API
+## 13. Checklist before using GET for an API
 
-| Câu hỏi | Dấu hiệu thiết kế đúng hướng |
+| Question | Sign of an on-track design |
 |---|---|
-| Client thực sự cần lấy biểu diễn của tài nguyên? | GET mô tả thao tác đọc, không yêu cầu sửa dữ liệu. |
-| Target URI diễn đạt đủ tài nguyên và tiêu chí lựa chọn? | ID nằm ở path, bộ lọc ngắn ở query theo hợp đồng. |
-| Định dạng response rõ ràng? | `Accept` và quy tắc content negotiation được hiểu đúng. |
-| Cần precondition/cache? | Dùng `If-None-Match`, `If-Modified-Since` hoặc `Cache-Control` với ngữ nghĩa chuẩn. |
-| Có phụ thuộc GET request body không? | Mặc định **không**; xem lại thiết kế để tương thích qua các tầng HTTP. |
-| Query quá dài hoặc quá phức tạp? | Cân nhắc POST search hoặc tài nguyên truy vấn có URI riêng. |
-| Có dữ liệu bí mật trên URL không? | Sử dụng cơ chế chứng thực phù hợp, HTTPS và redaction. |
-| Cache có phân biệt đúng biểu diễn không? | Khóa theo URI/method phù hợp, response `Vary` và chính sách riêng tư đúng. |
-| Hệ thống đi qua nhiều giao thức hoặc proxy? | Framing và header được giữ nhất quán; không giả định GET body được hỗ trợ mọi nơi. |
+| Does the client truly want to retrieve a resource representation? | GET expresses a read operation and does not request data mutation. |
+| Does the target URI fully express the resource and selection criteria? | IDs are in the path, concise filters in the query per contract. |
+| Is the response format clear? | `Accept` and content negotiation rules are properly understood. |
+| Are preconditions/caching needed? | `If-None-Match`, `If-Modified-Since`, or `Cache-Control` are used with standard semantics. |
+| Does it depend on a GET request body? | By default **no**; review design for compatibility across HTTP layers. |
+| Is the query too long or too complex? | Consider POST search or a query resource with its own URI. |
+| Are secrets present in the URL? | Use appropriate authentication, HTTPS, and log redaction. |
+| Do caches properly distinguish representations? | Key on appropriate URI/method, response `Vary`, and proper privacy directives. |
+| Does traffic cross multiple protocols or proxies? | Framing and headers remain consistent; do not assume GET bodies work everywhere. |
 
-## Ghi nhớ
+## Key Takeaways
 
-**GET là phương thức yêu cầu đọc biểu diễn của tài nguyên, có ngữ nghĩa safe và idempotent.** GET thường **nhận body trong response**; request GET thông thường **không cần body**. HTTP có thể đóng khung content trong một request GET, nhưng **không có ngữ nghĩa chung cho content đó**; client được RFC 9110 khuyến cáo không tạo GET content trong các tình huống thông thường.
+**GET is a method for retrieving a resource representation, with safe and idempotent semantics.** GET routinely **receives a body in the response**; standard GET requests **do not need a request body**. HTTP can frame content inside a GET request, yet **there are no shared semantics for that content**; RFC 9110 advises clients against generating GET content in normal scenarios.
 
-Đối với truy vấn đơn giản, dùng **path và query** để xác định đích, dùng **HTTP fields chuẩn** cho thương lượng và điều kiện. Với tìm kiếm phức tạp cần JSON payload, hãy thiết kế endpoint riêng như **POST /search** với các cam kết rõ ràng về schema, retry và cache. **Khả năng thực thi được một request không đồng nghĩa các thành phần của HTTP đều hiểu cùng một ngữ nghĩa.**
+For simple queries, use **path and query** to identify the target, and **standard HTTP fields** for negotiation and preconditions. For complex searches needing JSON payloads, design a separate endpoint such as **POST /search** with clear schema, retry, and caching commitments. **Being able to execute a request does not mean all HTTP components share the same understanding of its semantics.**
 
-**Tài liệu chuẩn tham khảo:** RFC 9110 (*HTTP Semantics*, mục 9.3.1 về GET, mục 9.2 về thuộc tính method và mục 13 về conditional requests); RFC 9111 (*HTTP Caching*); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*); RFC 3986 (*URI Generic Syntax*); RFC 9113 (*HTTP/2*) và RFC 9114 (*HTTP/3*).
+**Authoritative references:** RFC 9110 (*HTTP Semantics*, Section 9.3.1 on GET, Section 9.2 on method properties, and Section 13 on conditional requests); RFC 9111 (*HTTP Caching*); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*); RFC 3986 (*URI Generic Syntax*); RFC 9113 (*HTTP/2*) and RFC 9114 (*HTTP/3*).

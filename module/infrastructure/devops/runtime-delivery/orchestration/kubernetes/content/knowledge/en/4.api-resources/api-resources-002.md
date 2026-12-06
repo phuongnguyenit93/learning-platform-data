@@ -1,26 +1,26 @@
-# API group, resource, subresource và phạm vi tài nguyên
+# API Groups, Resources, Subresources, and Resource Scopes
 
-> **Chương:** API và đối tượng  
-> **Phạm vi:** Kubernetes vận hành theo trạng thái mong muốn: người vận hành gửi khai báo tài nguyên qua Kubernetes API, control plane lưu và xử lý khai báo, các controller/scheduler/kubelet phối hợp để tạo workload thực tế. Để triển khai Deployment, kết nối Service, theo dõi Pod, thiết lập RBAC hay dùng HPA đúng cách, bạn phải hiểu **API group**, **resource**, **subresource** và **scope** (phạm vi namespace hay toàn cluster). Đây cũng là cơ sở để đọc lỗi API, viết quyền tối thiểu và làm việc với CustomResourceDefinition (CRD).
+> **Chapter:** API and Objects  
+> **Scope:** Kubernetes operates on desired state: operators submit resource declarations through the Kubernetes API, the control plane stores and processes them, and controllers/the scheduler/kubelet coordinate to create actual workloads. To properly deploy a Deployment, connect a Service, inspect Pods, configure RBAC, or use HPA, you must understand **API group**, **resource**, **subresource**, and **scope** (namespaced or cluster-wide). This is also the basis for reading API errors, writing least-privilege permissions, and working with CustomResourceDefinitions (CRDs).
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách Kubernetes tổ chức API theo **group**, **version**, **kind**, **resource** và **subresource**; đọc và tạo đúng URL tài nguyên theo REST API.
-2. Phân biệt **GVK** (*Group–Version–Kind*) của đối tượng với **GVR** (*Group–Version–Resource*) của endpoint; nhận biết tên resource dạng số nhiều và cách tra cứu bằng discovery.
-3. Xác định khi nào tài nguyên có phạm vi **namespaced** hoặc **cluster-scoped**; biết hệ quả với đường dẫn, `metadata.namespace`, `kubectl -n`, `--all-namespaces` và RBAC.
-4. Hiểu mục đích, quyền truy cập và hành vi của các subresource phổ biến như `/status`, `/scale`, `/log`, `/exec`, `/eviction` và `/ephemeralcontainers`.
-5. Đọc kết quả `kubectl api-resources`, `kubectl api-versions`, `kubectl explain`, `kubectl auth can-i` và kiểm tra endpoint bằng `kubectl get --raw`.
-6. Phân tích trường hợp API bị `Forbidden`, `NotFound`, conflict hoặc sai namespace/group/version; thiết kế quyền phù hợp khi viết controller và tự động hóa.
+1. Explain how Kubernetes organizes its API by **group**, **version**, **kind**, **resource**, and **subresource**; read and construct accurate REST API resource URLs.
+2. Distinguish an object's **GVK** (*Group–Version–Kind*) from an endpoint's **GVR** (*Group–Version–Resource*); recognize plural resource names and how to look them up via discovery.
+3. Determine when a resource is **namespaced** or **cluster-scoped**; understand the implications for paths, `metadata.namespace`, `kubectl -n`, `--all-namespaces`, and RBAC.
+4. Understand the purpose, permissions, and behavior of common subresources such as `/status`, `/scale`, `/log`, `/exec`, `/eviction`, and `/ephemeralcontainers`.
+5. Interpret `kubectl api-resources`, `kubectl api-versions`, `kubectl explain`, `kubectl auth can-i`, and inspect endpoints using `kubectl get --raw`.
+6. Analyze cases where API calls receive `Forbidden`, `NotFound`, conflicts, or wrong namespace/group/version; design appropriate permissions when writing controllers and automation.
 
 ---
 
-## 1. API là hợp đồng chung giữa các thành phần Kubernetes
+## 1. The API Is the Shared Contract Across Kubernetes Components
 
-Kubernetes API là giao diện để người dùng, hệ thống CI/CD và các thành phần như controller, scheduler, kubelet, HPA làm việc với tài nguyên cluster. API server tiếp nhận yêu cầu, xác thực và phân quyền chủ thể, áp dụng admission/validation theo trường hợp, rồi đọc hoặc cập nhật trạng thái được quản lý. Các thành phần khác quan sát thay đổi và liên tục cố đưa hệ thống về trạng thái khai báo.
+The Kubernetes API is the interface through which users, CI/CD systems, and components like controllers, the scheduler, kubelet, and HPA interact with cluster resources. The API server receives requests, authenticates and authorizes the subject, applies admission/validation as applicable, and then reads or updates managed state. Other components observe changes and continuously work to bring the system toward the declared state.
 
-Ví dụ, bạn chạy:
+For example, you run:
 
 ```bash
 kubectl apply -f deployment.yaml
@@ -29,18 +29,18 @@ kubectl scale deployment/web --replicas=3 -n demo-api
 kubectl logs pod/web-xxxxx -n demo-api
 ```
 
-Những lệnh này **không cùng thao tác lên một endpoint**:
+These commands **do not act on the same endpoint**:
 
-- Tạo/cập nhật Deployment làm việc với resource `deployments` thuộc group `apps`.
-- Đọc Deployment dùng GET trên resource đó.
-- Thao tác scale có thể sử dụng subresource `deployments/scale`.
-- Đọc log của Pod dùng subresource `pods/log`, khác với GET đối tượng Pod.
+- Creating/updating a Deployment targets the `deployments` resource in the `apps` group.
+- Reading a Deployment uses GET on that resource.
+- Scaling can use the `deployments/scale` subresource.
+- Reading Pod logs uses the `pods/log` subresource, distinct from GET on the Pod object.
 
-Sự khác biệt này quan trọng khi thiết kế RBAC, công cụ tự động hóa, điều tra vì sao một lệnh được phép nhưng lệnh khác bị từ chối.
+This distinction matters when designing RBAC, building automation tools, and investigating why one command is allowed while another is denied.
 
-### 1.1. Mô hình dữ liệu cơ bản
+### 1.1. Basic Data Model
 
-Một manifest Kubernetes điển hình:
+A typical Kubernetes manifest:
 
 ```yaml
 apiVersion: apps/v1
@@ -65,45 +65,45 @@ spec:
             - containerPort: 80
 ```
 
-Đọc theo bốn lớp:
+Read across four layers:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `apiVersion` | Group và version của kiểu đối tượng được gửi qua API | `apps/v1` |
-| `kind` | Kiểu đối tượng ở dạng tên singular, thường viết PascalCase | `Deployment` |
-| `metadata.name` | Tên một đối tượng trong phạm vi định danh của resource | `web` |
-| `metadata.namespace` | Namespace chứa đối tượng nếu loại đó có scope namespaced | `demo-api` |
+| `apiVersion` | Group and version of the object type sent over the API | `apps/v1` |
+| `kind` | Singular object type name, typically PascalCase | `Deployment` |
+| `metadata.name` | Name of an object within the resource's identity scope | `web` |
+| `metadata.namespace` | Namespace containing the object if that type is namespaced | `demo-api` |
 
-`spec` là trạng thái mong muốn cho phần lớn đối tượng workload; `status` thường phản ánh trạng thái quan sát. Không phải mọi loại đối tượng đều có `spec` và `status` theo cùng một hình thức, và schema thực tế phụ thuộc loại tài nguyên.
+`spec` represents desired state for most workload objects; `status` typically reflects observed state. Not every object type has `spec` and `status` in the same form, and the actual schema depends on the resource type.
 
-**Cảnh báo khái niệm:** `kind: Deployment` **không phải** tên resource dùng trong URL. Endpoint resource là `deployments` (số nhiều, chữ thường) thuộc `apps/v1`.
+**Conceptual warning:** `kind: Deployment` is **not** the resource name used in URLs. The resource endpoint is `deployments` (plural, lowercase) under `apps/v1`.
 
-### 1.2. Bốn câu hỏi để đọc bất kỳ tài nguyên nào
+### 1.2. Four Questions to Read Any Resource
 
-Trước khi viết một manifest hoặc một rule RBAC, hãy hỏi:
+Before writing a manifest or an RBAC rule, ask:
 
-1. **Nhóm nào?** Resource thuộc core group hay một nhóm có tên như `apps`, `batch`, `rbac.authorization.k8s.io`?
-2. **Phiên bản nào?** Cluster hiện phục vụ version nào của group đó?
-3. **Resource hay subresource nào?** `pods`, `deployments`, `deployments/scale`, `pods/log`...?
-4. **Phạm vi nào?** Có cần namespace trong URL và quyền không, hay đây là đối tượng cấp cluster?
+1. **Which group?** Does the resource belong to the core group or a named group like `apps`, `batch`, `rbac.authorization.k8s.io`?
+2. **Which version?** Which versions of that group does the cluster currently serve?
+3. **Which resource or subresource?** `pods`, `deployments`, `deployments/scale`, `pods/log`...?
+4. **Which scope?** Does it require a namespace in the URL and permissions, or is it a cluster-level object?
 
-Chỉ cần trả lời bốn câu này, bạn đã giảm đáng kể lỗi endpoint, lỗi manifest và lỗi phân quyền.
+Answering these four questions substantially reduces endpoint, manifest, and authorization errors.
 
 ---
 
-## 2. API group và version: cách Kubernetes phân loại hợp đồng
+## 2. API Groups and Versions: How Kubernetes Categorizes Contracts
 
-### 2.1. Core API group và named API group
+### 2.1. Core API Group and Named API Groups
 
-Kubernetes có hai dạng API group phổ biến.
+Kubernetes has two common API group forms.
 
-**Core group** (còn gọi là *legacy group*) có tên group **rỗng**. Các tài nguyên cốt lõi như Pod, Service, ConfigMap, Secret, Namespace, Node, PersistentVolume và PersistentVolumeClaim thường được phục vụ qua đường dẫn:
+The **Core group** (also called the *legacy group*) has an **empty** group name. Core resources such as Pod, Service, ConfigMap, Secret, Namespace, Node, PersistentVolume, and PersistentVolumeClaim are typically served under the path:
 
 ```text
 /api/v1
 ```
 
-Manifest cho Pod:
+Manifest for a Pod:
 
 ```yaml
 apiVersion: v1
@@ -112,11 +112,11 @@ metadata:
   name: sample
 ```
 
-Lưu ý `apiVersion: v1` nghĩa là **core group**, không có chuỗi `core/` hay tên group khác ở phía trước.
+Note that `apiVersion: v1` means the **core group**, with no `core/` prefix or other group name in front.
 
-**Named API group** có tên rõ ràng, ví dụ:
+**Named API groups** have explicit names, for example:
 
-| API group | Version thường gặp | Resource ví dụ |
+| API group | Common Version | Example Resources |
 | --- | --- | --- |
 | `apps` | `v1` | `deployments`, `replicasets`, `statefulsets`, `daemonsets` |
 | `batch` | `v1` | `jobs`, `cronjobs` |
@@ -127,7 +127,7 @@ Lưu ý `apiVersion: v1` nghĩa là **core group**, không có chuỗi `core/` h
 | `storage.k8s.io` | `v1` | `storageclasses`, `csidrivers`, `csinodes` |
 | `apiextensions.k8s.io` | `v1` | `customresourcedefinitions` |
 
-Các group có tên đi qua tiền tố `/apis`:
+Named groups go under the `/apis` prefix:
 
 ```text
 /apis/apps/v1
@@ -135,23 +135,23 @@ Các group có tên đi qua tiền tố `/apis`:
 /apis/rbac.authorization.k8s.io/v1
 ```
 
-Tên API group là **tên logic**, không phải tên namespace, node hay máy chủ API riêng.
+An API group name is a **logical name**, not a namespace, node name, or separate API server host.
 
-### 2.2. Version là hợp đồng trao đổi dữ liệu
+### 2.2. Version Is a Data Exchange Contract
 
-Một group có thể có nhiều version, chẳng hạn alpha/beta/GA tùy tài nguyên và phiên bản Kubernetes. Cách hiểu thông thường:
+A group can have multiple versions, such as alpha/beta/GA depending on the resource and Kubernetes version. Typical interpretation:
 
-- `v1alpha1`: giao diện còn mang tính thử nghiệm, có thể thay đổi.
-- `v1beta1`: tiến triển hơn nhưng vẫn cần xem chính sách tương thích.
-- `v1`: phiên bản ổn định của giao diện đã được công bố.
+- `v1alpha1`: experimental interface, subject to change.
+- `v1beta1`: more mature, though compatibility policies still need checking.
+- `v1`: published stable version of the interface.
 
-Đây là **quy ước đặt tên**; phải kiểm tra mức hỗ trợ cụ thể của từng API trên phiên bản cluster đang sử dụng. Không suy diễn rằng một API `v1beta1` vẫn tồn tại vì từng có trong tài liệu cũ.
+These are **naming conventions**; you must verify the concrete support level of each API on the cluster version in use. Never assume a `v1beta1` API still exists just because it appeared in old documentation.
 
-Một đối tượng có thể được đọc/ghi qua nhiều version được phục vụ trong một giai đoạn chuyển tiếp. API server có thể thực hiện chuyển đổi giữa version bên ngoài và dạng lưu trữ nội bộ; **version dùng trong manifest không nhất thiết trùng storage version**. Với CRD, cấu hình `served` và `storage` quyết định version nào phục vụ client, version nào dùng cho lưu trữ.
+An object can be read/written through multiple served versions during a transition period. The API server can convert between external versions and internal storage format; **the version used in a manifest does not necessarily match the storage version**. For CRDs, `served` and `storage` settings determine which versions serve clients and which is used for storage.
 
-### 2.3. Discovery: tra cứu những gì cluster thực sự hỗ trợ
+### 2.3. Discovery: Querying What the Cluster Actually Supports
 
-Không cần đoán endpoint từ tên sản phẩm hay bài viết cũ. Hãy hỏi cluster:
+No need to guess endpoints from product names or outdated articles. Ask the cluster:
 
 ```bash
 kubectl api-versions
@@ -162,18 +162,18 @@ kubectl api-resources --namespaced=true
 kubectl api-resources --namespaced=false
 ```
 
-Các cột thường gặp của `kubectl api-resources -o wide`:
+Common columns in `kubectl api-resources -o wide`:
 
-| Cột | Đọc thế nào |
+| Column | How to Read |
 | --- | --- |
-| `NAME` | Tên resource trong API, thường ở dạng số nhiều |
-| `SHORTNAMES` | Tên viết tắt nếu được khai báo, ví dụ `po` cho `pods` |
+| `NAME` | Resource name in the API, usually plural |
+| `SHORTNAMES` | Declared abbreviations if any, e.g., `po` for `pods` |
 | `APIVERSION` | `v1`, `apps/v1`, `batch/v1`... |
-| `NAMESPACED` | `true` nếu resource nằm trong namespace |
-| `KIND` | Tên kiểu đối tượng |
-| `VERBS` | Các thao tác được API resource hỗ trợ; có thể khác giữa các subresource |
+| `NAMESPACED` | `true` if the resource lives inside a namespace |
+| `KIND` | Object kind name |
+| `VERBS` | Operations supported by the API resource; may differ across subresources |
 
-Ví dụ bảng được rút gọn để minh họa:
+Abbreviated illustrative table:
 
 ```text
 NAME          APIVERSION    NAMESPACED   KIND
@@ -184,35 +184,35 @@ deployments   apps/v1       true         Deployment
 jobs          batch/v1      true         Job
 ```
 
-Đây là ví dụ về **cách đọc**, không phải cam kết rằng đầu ra trên mọi cluster có đúng thứ tự/các cột này. API discovery phụ thuộc version và API extensions đã cài.
+This is an example of **how to read**, not a promise that output on every cluster has these exact columns or order. API discovery depends on Kubernetes version and installed API extensions.
 
-### 2.4. Khi version không có trên cluster
+### 2.4. When a Version Is Missing on the Cluster
 
-Manifest cũ:
+An old manifest:
 
 ```yaml
 apiVersion: apps/v1beta1
 kind: Deployment
 ```
 
-có thể bị từ chối trên những cluster không còn phục vụ API đó. Thông báo thường nêu không tìm thấy resource mapping cho group/version/kind. Cách xử lý:
+may be rejected on clusters that no longer serve that API. The error typically states no resource mapping was found for the group/version/kind. How to resolve:
 
-1. Xem group/version hiện có qua `kubectl api-versions` và resource qua `kubectl api-resources`.
-2. Tra schema mới bằng `kubectl explain deployment --api-version=apps/v1`.
-3. Cập nhật **cả cấu trúc manifest** khi có thay đổi schema, không chỉ thay chuỗi version.
-4. Kiểm thử trên môi trường phù hợp trước khi cập nhật production.
+1. Check available groups/versions via `kubectl api-versions` and resources via `kubectl api-resources`.
+2. Look up the new schema with `kubectl explain deployment --api-version=apps/v1`.
+3. Update **the entire manifest structure** where schema changes exist, not just the version string.
+4. Test in an appropriate environment before updating production.
 
-**Không nên dùng** `kubectl --validate=false` như giải pháp mặc định cho API đã bị loại bỏ: tắt kiểm tra phía client không thể tạo ra endpoint mà API server không cung cấp.
+**Do not use** `kubectl --validate=false` as a default workaround for removed APIs: disabling client-side validation cannot create an endpoint the API server does not provide.
 
 ---
 
-## 3. GVK và GVR: cùng một đối tượng, hai cách định danh
+## 3. GVK and GVR: Same Object, Two Ways of Identifying It
 
 ### 3.1. GVK (*Group–Version–Kind*)
 
-GVK trả lời: **đối tượng JSON/YAML này thuộc kiểu nào?**
+GVK answers: **what type is this JSON/YAML object?**
 
-Ví dụ Deployment:
+Deployment example:
 
 ```text
 Group   = apps
@@ -221,7 +221,7 @@ Kind    = Deployment
 apiVersion: apps/v1
 ```
 
-Ví dụ Pod:
+Pod example:
 
 ```text
 Group   = ""  (core group)
@@ -230,11 +230,11 @@ Kind    = Pod
 apiVersion: v1
 ```
 
-`kind` nằm trong phần thân của đối tượng và được dùng khi deserialize/validate một manifest. Kubernetes client dùng discovery/schema để biết GVK tương ứng có tài nguyên nào.
+`kind` resides in the object body and is used when deserializing/validating a manifest. Kubernetes clients use discovery/schemas to map a GVK to its corresponding resource.
 
 ### 3.2. GVR (*Group–Version–Resource*)
 
-GVR trả lời: **đường dẫn REST API thao tác tập đối tượng nào?**
+GVR answers: **which collection does the REST API path operate on?**
 
 ```text
 Group    = apps
@@ -242,30 +242,30 @@ Version  = v1
 Resource = deployments
 ```
 
-Đường dẫn collection của Deployment trong namespace `demo-api`:
+Collection path for Deployments in namespace `demo-api`:
 
 ```text
 /apis/apps/v1/namespaces/demo-api/deployments
 ```
 
-Một đối tượng cụ thể:
+A specific object:
 
 ```text
 /apis/apps/v1/namespaces/demo-api/deployments/web
 ```
 
-Với Pod:
+For Pods:
 
 ```text
 /api/v1/namespaces/demo-api/pods
 /api/v1/namespaces/demo-api/pods/sample
 ```
 
-Resource name trong URL thường là dạng **số nhiều, chữ thường**, nhưng **không nên suy ra hoàn toàn bằng cách thêm `s` vào kind**: có các tên bất quy tắc, resource đặc biệt và tài nguyên do extension cung cấp. API discovery và RESTMapper là nguồn tra cứu đáng tin cậy.
+The resource name in URLs is usually **plural, lowercase**, yet **you should not derive it solely by appending `s` to `kind`**: there are irregular plurals, special resources, and extension-provided resources. API discovery and RESTMapper are the reliable sources.
 
-### 3.3. Bảng ánh xạ GVK ↔ GVR
+### 3.3. GVK ↔ GVR Mapping Table
 
-| Manifest `apiVersion` | Manifest `kind` | Resource khi gọi API | Ví dụ URL của collection |
+| Manifest `apiVersion` | Manifest `kind` | Resource in API Calls | Example Collection URL |
 | --- | --- | --- | --- |
 | `v1` | `Pod` | `pods` | `/api/v1/namespaces/demo-api/pods` |
 | `v1` | `Service` | `services` | `/api/v1/namespaces/demo-api/services` |
@@ -274,59 +274,59 @@ Resource name trong URL thường là dạng **số nhiều, chữ thường**, 
 | `batch/v1` | `Job` | `jobs` | `/apis/batch/v1/namespaces/demo-api/jobs` |
 | `rbac.authorization.k8s.io/v1` | `ClusterRole` | `clusterroles` | `/apis/rbac.authorization.k8s.io/v1/clusterroles` |
 
-`kubectl get deployments.apps -n demo-api` dùng tên resource đủ nhóm để tránh nhập nhằng. Cách viết `deployments.apps` là **resource.group**, không bao gồm version trong chuỗi rút gọn đó.
+`kubectl get deployments.apps -n demo-api` specifies the group-qualified resource name to avoid ambiguity. The `deployments.apps` notation is **resource.group**, and does not include the version in that shorthand string.
 
-### 3.4. Ví dụ đọc trực tiếp qua API server
+### 3.4. Example Querying Directly via the API Server
 
-`kubectl get --raw` cho phép truy vấn endpoint dạng HTTP GET thông qua kết nối đã cấu hình của `kubectl`:
+`kubectl get --raw` lets you issue HTTP GET queries against endpoints using `kubectl`'s configured connection:
 
 ```bash
-# Khám phá group và version
+# Discover groups and versions
 kubectl get --raw /api
 kubectl get --raw /apis
 kubectl get --raw /apis/apps/v1
 
-# Collection cấp cluster và namespaced
+# Cluster-scoped and namespaced collections
 kubectl get --raw /api/v1/nodes
 kubectl get --raw /api/v1/namespaces/default/pods
 kubectl get --raw /apis/apps/v1/namespaces/default/deployments
 ```
 
-Kết quả thường là JSON, có thể dài. Những lệnh này cần kết nối cluster và quyền đọc tài nguyên tương ứng; `kubectl get --raw` không phải là cách bỏ qua RBAC. Namespace `default` trong ví dụ phải được đổi nếu muốn đọc namespace khác.
+Output is typically JSON and can be long. These commands require cluster connectivity and read permissions for the respective resources; `kubectl get --raw` does not bypass RBAC. Change the `default` namespace in the example if querying another namespace.
 
 ---
 
-## 4. Resource, collection, tên riêng và các HTTP verb
+## 4. Resources, Collections, Individual Names, and HTTP Verbs
 
-### 4.1. Resource là tập đối tượng trên API
+### 4.1. A Resource Is a Set of Objects in the API
 
-Resource `pods` là một **collection**; một Pod cụ thể được định danh bằng `metadata.name` trong namespace. Các đường dẫn thường có hai dạng:
+The `pods` resource is a **collection**; a specific Pod is identified by `metadata.name` within a namespace. Paths generally have two forms:
 
 ```text
 Collection: /api/v1/namespaces/demo-api/pods
 Object:     /api/v1/namespaces/demo-api/pods/web-abc123
 ```
 
-Các thao tác chính:
+Core operations:
 
-| HTTP method | Mục đích điển hình | RBAC verb liên quan |
+| HTTP Method | Typical Purpose | Related RBAC Verb |
 | --- | --- | --- |
-| `GET` một object | Đọc một đối tượng cụ thể | `get` |
-| `GET` collection | Đọc danh sách đối tượng | `list` |
-| `GET` collection với watch | Theo dõi thay đổi | `watch` |
-| `POST` vào collection | Tạo đối tượng | `create` |
-| `PUT` vào object | Thay thế/cập nhật đối tượng | `update` |
-| `PATCH` vào object | Cập nhật một phần đối tượng | `patch` |
-| `DELETE` object | Xóa một đối tượng | `delete` |
-| `DELETE` collection | Xóa nhóm đối tượng theo request | `deletecollection` |
+| `GET` an object | Read a specific object | `get` |
+| `GET` collection | Read a list of objects | `list` |
+| `GET` collection with watch | Stream changes | `watch` |
+| `POST` to collection | Create an object | `create` |
+| `PUT` to object | Replace/update an object | `update` |
+| `PATCH` to object | Partially update an object | `patch` |
+| `DELETE` object | Delete an object | `delete` |
+| `DELETE` collection | Delete a group of objects per request | `deletecollection` |
 
-Đây là **ánh xạ khái niệm**, không có nghĩa mọi resource/subresource đều hỗ trợ toàn bộ method/verb. API discovery công bố những verb mà endpoint hỗ trợ.
+This is a **conceptual mapping** and does not mean every resource/subresource supports all methods/verbs. API discovery advertises which verbs an endpoint supports.
 
-`kubectl apply` có thể sử dụng các cơ chế PATCH, trong đó **server-side apply** dùng thao tác apply patch có field ownership. Đừng đồng nhất `apply` với một verb RBAC tên `apply`: RBAC kiểm tra thao tác API thực tế (`patch` hoặc thao tác liên quan).
+`kubectl apply` may use PATCH mechanisms, including **server-side apply** which uses an apply patch with field ownership. Do not equate `apply` with an RBAC verb named `apply`: RBAC evaluates the actual API operations (`patch` or related verbs).
 
-### 4.2. Danh sách không đồng nghĩa watch
+### 4.2. List Is Not the Same as Watch
 
-Controller cần quan sát thay đổi thay vì liên tục đọc lại toàn bộ đối tượng. Kubernetes API cung cấp cơ chế `list` và `watch` với các khái niệm như `resourceVersion`, `bookmark` hoặc cơ chế phục hồi watch phù hợp. Một watch dài có thể bị đóng hoặc hết hiệu lực lịch sử; client cần xử lý reconnect/relist theo API và thư viện đang dùng.
+Controllers need to observe changes rather than repeatedly re-reading all objects. The Kubernetes API provides `list` and `watch` with concepts like `resourceVersion`, `bookmark`, and appropriate watch resumption mechanisms. A long-lived watch can close or expire from history; clients must handle reconnect/relist per the API and library in use.
 
 ```text
 LIST  /apis/apps/v1/namespaces/demo-api/deployments
@@ -334,13 +334,13 @@ WATCH /apis/apps/v1/namespaces/demo-api/deployments?watch=true
 GET   /apis/apps/v1/namespaces/demo-api/deployments/web
 ```
 
-Chúng có **verb RBAC khác nhau**: có `get` không đồng nghĩa có `list`, có `list` không đồng nghĩa có `watch`. Đội viết controller thường cần `get`, `list`, `watch` trên tài nguyên mà controller theo dõi, cùng `create`/`update`/`patch`/`delete` cho những tài nguyên mà controller có quyền quản lý.
+They map to **different RBAC verbs**: having `get` does not mean having `list`, and having `list` does not mean having `watch`. Controller teams typically need `get`, `list`, `watch` on resources the controller observes, plus `create`/`update`/`patch`/`delete` for resources the controller is authorized to manage.
 
-### 4.3. API response có `kind: *List` là gì?
+### 4.3. What Is an API Response with `kind: *List`?
 
-Lệnh `kubectl get pods -o json` thường trả đối tượng danh sách kiểu `PodList` chứa mảng `items`. `PodList` là kiểu dữ liệu trả về collection, **không nhất thiết là resource REST độc lập** tên `podlists`.
+`kubectl get pods -o json` typically returns a list object of kind `PodList` containing an `items` array. `PodList` is a collection response type, **not necessarily a standalone REST resource** named `podlists`.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -359,33 +359,33 @@ Ví dụ:
 }
 ```
 
-Đầu ra trên chỉ là minh họa rút gọn; API thật có thêm `metadata`, `spec`, `status` và các trường khác. Không viết RBAC cho `podlists` khi mục tiêu là quyền `list` resource `pods`.
+The output above is an abbreviated illustration; the real API includes `metadata`, `spec`, `status`, and other fields. Do not write RBAC rules for `podlists` when the goal is `list` permission on the `pods` resource.
 
-### 4.4. Tên trùng trên hai namespace vẫn là hai đối tượng khác nhau
+### 4.4. Identical Names Across Two Namespaces Are Still Two Different Objects
 
-Bạn có thể có:
+You can have:
 
 ```text
 demo-api/Service: web
 staging/Service:  web
 ```
 
-Hai Service khác namespace và có danh tính API khác nhau. Cùng `kind`/`name` nhưng khác namespace chưa phải cùng object. Ngược lại, `Node` là tài nguyên cấp cluster, nên `metadata.namespace` không phải phần định danh của một Node.
+The two Services reside in different namespaces and have distinct API identities. Same `kind`/`name` in different namespaces does not mean the same object. Conversely, `Node` is a cluster-level resource, so `metadata.namespace` is not part of a Node's identity.
 
 ---
 
-## 5. Phạm vi tài nguyên: namespaced và cluster-scoped
+## 5. Resource Scope: Namespaced and Cluster-Scoped
 
-### 5.1. Namespaced là gì?
+### 5.1. What Is Namespaced?
 
-Một tài nguyên **namespaced** có namespace là phần của đường dẫn và danh tính đối tượng:
+A **namespaced** resource includes the namespace as part of its path and object identity:
 
 ```text
 /api/v1/namespaces/{namespace}/pods/{name}
 /apis/apps/v1/namespaces/{namespace}/deployments/{name}
 ```
 
-Những ví dụ phổ biến:
+Common examples:
 
 - Pod, Service, ConfigMap, Secret, PersistentVolumeClaim.
 - Deployment, StatefulSet, DaemonSet, ReplicaSet.
@@ -393,7 +393,7 @@ Những ví dụ phổ biến:
 - Role, RoleBinding, NetworkPolicy, Ingress.
 - HorizontalPodAutoscaler, PodDisruptionBudget.
 
-Khi chạy `kubectl get pods` mà không truyền `-n`, `kubectl` sử dụng namespace của context (thường là `default` nếu chưa đổi). Để tránh thao tác nhầm, hãy viết rõ:
+When running `kubectl get pods` without `-n`, `kubectl` uses the current context's namespace (usually `default` if unchanged). To avoid acting on the wrong target, be explicit:
 
 ```bash
 kubectl get pods -n demo-api
@@ -402,11 +402,11 @@ kubectl get pods --all-namespaces
 kubectl get pods -A
 ```
 
-`--all-namespaces` là cách yêu cầu xem các đối tượng namespaced qua nhiều namespace; nó **không cấp thêm quyền**. RBAC vẫn được áp dụng theo từng API request.
+`--all-namespaces` requests viewing namespaced objects across multiple namespaces; it **does not grant extra permissions**. RBAC is still enforced on each API request.
 
-### 5.2. Cluster-scoped là gì?
+### 5.2. What Is Cluster-Scoped?
 
-Tài nguyên **cluster-scoped** không nằm trong namespace:
+**Cluster-scoped** resources do not live inside a namespace:
 
 ```text
 /api/v1/nodes/{name}
@@ -415,7 +415,7 @@ Tài nguyên **cluster-scoped** không nằm trong namespace:
 /apis/rbac.authorization.k8s.io/v1/clusterroles/{name}
 ```
 
-Ví dụ thường gặp:
+Common examples:
 
 - Node, Namespace, PersistentVolume.
 - StorageClass, CSIDriver, CSINode.
@@ -423,39 +423,39 @@ Ví dụ thường gặp:
 - CustomResourceDefinition.
 - IngressClass.
 
-Không thêm `metadata.namespace` để biến Node/PV/StorageClass thành tài nguyên namespaced. Namespace là **một đối tượng cấp cluster**, dù nó đại diện vùng tên cho nhiều resource khác.
+Do not add `metadata.namespace` to turn a Node/PV/StorageClass into a namespaced resource. A Namespace itself is a **cluster-level object**, even though it represents a naming scope for other resources.
 
-### 5.3. Bảng so sánh nhanh
+### 5.3. Quick Comparison Table
 
-| Tiêu chí | Namespaced | Cluster-scoped |
+| Criterion | Namespaced | Cluster-Scoped |
 | --- | --- | --- |
-| Danh tính | Group/resource + namespace + name | Group/resource + name |
-| Ví dụ | `demo-api/deployment/web` | `node/worker-01` |
-| URL object | Có đoạn `/namespaces/{ns}/` | Không có đoạn namespace |
-| Trường `metadata.namespace` | Được dùng để xác định namespace | Không áp dụng như trường phạm vi |
-| Lệnh `kubectl -n` | Xác định namespace truy vấn | Không khiến resource trở thành namespaced |
-| Quyền thường dùng | Role/RoleBinding trong namespace hoặc quyền cấp cluster phù hợp | ClusterRole/ClusterRoleBinding theo cấu hình quyền |
+| Identity | Group/resource + namespace + name | Group/resource + name |
+| Example | `demo-api/deployment/web` | `node/worker-01` |
+| Object URL | Contains `/namespaces/{ns}/` segment | No namespace segment |
+| `metadata.namespace` field | Used to specify namespace | Not applicable as a scoping field |
+| `kubectl -n` flag | Specifies query namespace | Does not make the resource namespaced |
+| Typical permissions | Role/RoleBinding in namespace or appropriate cluster-wide role | ClusterRole/ClusterRoleBinding per permission design |
 
-**Phạm vi là thuộc tính của loại resource**, không phải quyền tùy ý trên từng object. Người dùng không thể tự thêm `namespace: demo-api` vào `Node` để cấp Node đó cho riêng namespace.
+**Scope is a property of the resource type**, not an arbitrary per-object setting. A user cannot add `namespace: demo-api` to a `Node` to dedicate that Node solely to a namespace.
 
-### 5.4. Namespaces không phải rào chắn bảo mật hoàn chỉnh
+### 5.4. Namespaces Are Not Complete Security Boundaries
 
-Namespace giúp phân chia tên và quản trị nhiều tài nguyên, nhưng nó **không tự tạo cách ly mạng, node, CPU, dữ liệu hoặc quyền truy cập** ở tất cả các lớp.
+Namespaces help partition names and govern many resources, yet they **do not automatically isolate networks, nodes, CPU, data, or access** across all layers.
 
-Để phân tách workload giữa nhóm/team thường cần kết hợp:
+Separating workloads across teams typically requires combining:
 
-- RBAC cấp đúng quyền trên API.
-- ResourceQuota và LimitRange (nếu phù hợp) để quản lý tài nguyên.
-- NetworkPolicy được CNI thực thi để hạn chế kết nối.
-- Admission policies/Pod Security Admission và `securityContext`.
-- Node taint/affinity hoặc cluster tách riêng nếu yêu cầu cô lập mạnh.
-- Quy trình quản lý Secret, storage, DNS và routing phù hợp.
+- Accurate RBAC permissions on the API.
+- ResourceQuota and LimitRange (where appropriate) for resource governance.
+- NetworkPolicy enforced by the CNI to restrict connections.
+- Admission policies/Pod Security Admission and `securityContext`.
+- Node taints/affinity or separate clusters if strong isolation is required.
+- Proper Secret, storage, DNS, and routing management workflows.
 
-Namespace dùng đúng giúp quản trị dễ hơn; mức cô lập thực tế đến từ **các lớp kiểm soát bổ sung**.
+Namespaces used properly simplify governance; actual isolation comes from **additional control layers**.
 
-### 5.5. Namespace trong manifest và trong lệnh
+### 5.5. Namespace in Manifests and in Commands
 
-Ví dụ hai cách đặt namespace:
+Two ways to specify namespace:
 
 ```yaml
 apiVersion: v1
@@ -472,23 +472,23 @@ kubectl apply -f app-settings.yaml
 kubectl get configmap app-settings -n demo-api
 ```
 
-Nếu manifest đã chỉ rõ namespace và người dùng cũng truyền `-n`, hai giá trị phải phù hợp; dùng namespace khác có thể bị từ chối tùy thao tác và công cụ. **Đừng dựa vào context mặc định** khi tự động hóa trên nhiều môi trường.
+If a manifest already specifies a namespace and the user also passes `-n`, the two values must align; passing a different namespace may be rejected depending on the operation and tool. **Do not rely on the default context** when automating across multiple environments.
 
 ---
 
-## 6. Subresource: thao tác chuyên biệt trên một resource
+## 6. Subresources: Specialized Operations on a Resource
 
-### 6.1. Vì sao có subresource?
+### 6.1. Why Do Subresources Exist?
 
-Một resource có thể có các giao diện phụ để đọc hoặc thay đổi **một phần trạng thái** hay thực hiện **một thao tác chuyên biệt** mà không cấp quyền toàn bộ đối tượng.
+A resource can expose sub-interfaces to read or modify **part of its state** or perform a **specialized action** without granting permission over the entire object.
 
-Cấu trúc thường thấy:
+Common structure:
 
 ```text
 .../{resource}/{name}/{subresource}
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 /apis/apps/v1/namespaces/demo-api/deployments/web/status
@@ -497,29 +497,29 @@ Ví dụ:
 /api/v1/namespaces/demo-api/pods/web-abc123/exec
 ```
 
-Các subresource có thể có schema, HTTP method và RBAC verb riêng. Không nên giả định mọi subresource đều trả cùng `kind` với parent.
+Subresources can have their own schemas, HTTP methods, and RBAC verbs. Do not assume every subresource returns the same `kind` as its parent.
 
-### 6.2. Bảng các subresource quan trọng
+### 6.2. Table of Key Subresources
 
-| Resource/subresource | Vai trò | RBAC ví dụ | Lệnh/khả năng liên quan |
+| Resource/Subresource | Role | Example RBAC | Related Command/Capability |
 | --- | --- | --- | --- |
-| `deployments/status` | Đọc/cập nhật phần trạng thái Deployment theo hợp đồng API | `get`, `update`, `patch` tùy client | Controller cập nhật trạng thái |
-| `deployments/scale` | Đọc/điều chỉnh số replica bằng giao diện `Scale` | `get`, `update`, `patch` | `kubectl scale`, HPA |
-| `statefulsets/scale` | Giao diện điều chỉnh replica của StatefulSet | `get`, `update`, `patch` | HPA, lệnh scale |
-| `pods/log` | Lấy log container trong Pod | `get` | `kubectl logs` |
-| `pods/exec` | Mở phiên thực thi lệnh trong container | Thường cần `create` | `kubectl exec` |
-| `pods/attach` | Gắn phiên vào luồng I/O container | Thường cần `create` | `kubectl attach` |
-| `pods/portforward` | Tạo phiên chuyển tiếp cổng qua API | Thường cần `create` | `kubectl port-forward` |
-| `pods/ephemeralcontainers` | Cập nhật container tạm để debug Pod | `update`/`patch` phù hợp | `kubectl debug` theo chế độ |
-| `pods/eviction` | Yêu cầu eviction Pod theo Eviction API | `create` | Drain/eviction client |
-| `pods/binding` | Ràng buộc Pod với Node qua Binding API | `create` | Scheduler/binding client |
-| `serviceaccounts/token` | Yêu cầu cấp token qua TokenRequest API | `create` | Công cụ dùng TokenRequest |
+| `deployments/status` | Read/update Deployment status portion per API contract | `get`, `update`, `patch` depending on client | Controller updating status |
+| `deployments/scale` | Read/adjust replica count via `Scale` interface | `get`, `update`, `patch` | `kubectl scale`, HPA |
+| `statefulsets/scale` | Replica adjustment interface for StatefulSet | `get`, `update`, `patch` | HPA, scale commands |
+| `pods/log` | Fetch container logs in a Pod | `get` | `kubectl logs` |
+| `pods/exec` | Open a command execution session in a container | Typically requires `create` | `kubectl exec` |
+| `pods/attach` | Attach a session to container I/O streams | Typically requires `create` | `kubectl attach` |
+| `pods/portforward` | Create a port-forwarding session via API | Typically requires `create` | `kubectl port-forward` |
+| `pods/ephemeralcontainers` | Update ephemeral containers to debug a Pod | Appropriate `update`/`patch` | `kubectl debug` depending on mode |
+| `pods/eviction` | Request Pod eviction via Eviction API | `create` | Drain/eviction clients |
+| `pods/binding` | Bind a Pod to a Node via Binding API | `create` | Scheduler/binding clients |
+| `serviceaccounts/token` | Request token issuance via TokenRequest API | `create` | Tools using TokenRequest |
 
-**Chú ý:** Subresource được hỗ trợ khác nhau theo loại resource và version. Các giao thức streaming có thể dùng các HTTP method/upgrade đặc thù tùy phiên bản client/server; quyền RBAC phải được thử đúng với client và cluster đang dùng. Ví dụ `kubectl exec` thường cần `create` trên `pods/exec`, không thể suy ra quyền này từ `get pods`.
+**Note:** Subresource support varies by resource type and version. Streaming protocols may use specialized HTTP methods/upgrades depending on client/server version; RBAC permissions must be tested against the actual client and cluster in use. For example, `kubectl exec` typically requires `create` on `pods/exec`, which cannot be inferred from `get pods`.
 
-### 6.3. `/status`: tách trạng thái quan sát khỏi trạng thái mong muốn
+### 6.3. `/status`: Separating Observed State from Desired State
 
-Deployment có hai vùng dữ liệu thường gặp:
+A Deployment has two common data sections:
 
 ```yaml
 spec:
@@ -531,21 +531,21 @@ status:
   observedGeneration: 7
 ```
 
-- `spec.replicas` mô tả **số replica mong muốn**.
-- `status.replicas`, `readyReplicas`, `availableReplicas` phản ánh **những gì controller quan sát**.
-- `metadata.generation` thường tăng khi trạng thái mong muốn thay đổi; `status.observedGeneration` giúp nhận biết controller đã quan sát đến thế hệ cấu hình nào (nếu tài nguyên/controller cung cấp trường này).
+- `spec.replicas` describes the **desired replica count**.
+- `status.replicas`, `readyReplicas`, and `availableReplicas` reflect **what the controller observes**.
+- `metadata.generation` typically increments when desired state changes; `status.observedGeneration` helps indicate which configuration generation the controller has observed (if the resource/controller provides this field).
 
-Các controller cập nhật `/status` mà không cần quyền thay đổi toàn bộ `spec`. Với những tài nguyên hỗ trợ status subresource, việc ghi tới endpoint chính thường không được dùng để thay đổi `status` như ghi tới `/status`. Cách tách này tránh một controller báo trạng thái vô tình sửa ý định của người vận hành.
+Controllers update `/status` without needing permission to modify all of `spec`. For resources supporting a status subresource, writing to the main endpoint is generally not used to modify `status` the way writing to `/status` does. This separation prevents a status-reporting controller from accidentally altering operator intent.
 
 ```text
 PATCH /apis/apps/v1/namespaces/demo-api/deployments/web/status
 ```
 
-**Ví dụ quyền:** Một operator chỉ cần báo trạng thái có thể được cấp `patch` hoặc `update` đối với `widgets/status` mà không được phép cập nhật `widgets` ở endpoint chính. Tùy controller, nó có thể còn cần quyền `get/list/watch` để đọc đối tượng.
+**Permission example:** An operator that only needs to report status can be granted `patch` or `update` on `widgets/status` without being allowed to update `widgets` on the main endpoint. Depending on the controller, it may still need `get/list/watch` to read objects.
 
-### 6.4. `/scale`: giao diện chung để chỉnh replica
+### 6.4. `/scale`: Common Interface for Adjusting Replicas
 
-`/scale` cung cấp kiểu đối tượng `Scale`, thường có dạng:
+`/scale` exposes the `Scale` object type, typically shaped as:
 
 ```yaml
 apiVersion: autoscaling/v1
@@ -559,24 +559,24 @@ status:
   replicas: 3
 ```
 
-Phân biệt:
+Distinguish:
 
-- `Scale.spec.replicas`: số replica **đang yêu cầu**.
-- `Scale.status.replicas`: số replica quan sát qua đối tượng scale theo triển khai tài nguyên tương ứng.
-- HPA có thể điều chỉnh mục tiêu scale của workload được hỗ trợ mà không cần biết đầy đủ schema workload bên dưới.
-- Khi scale qua `kubectl`, controller vẫn cần thời gian tạo/xóa Pod, scheduler đặt Pod, kubelet khởi chạy và readiness thành công.
+- `Scale.spec.replicas`: **requested** replica count.
+- `Scale.status.replicas`: replica count observed via the scale object per the corresponding resource implementation.
+- HPA can adjust the scale target of supported workloads without needing to know the full underlying workload schema.
+- When scaling via `kubectl`, the controller still needs time to create/delete Pods, the scheduler to place Pods, kubelet to start them, and readiness to pass.
 
-Đọc một endpoint scale trong namespace:
+Reading a scale endpoint in a namespace:
 
 ```bash
 kubectl get --raw /apis/apps/v1/namespaces/demo-api/deployments/web/scale
 ```
 
-Việc đọc `/scale` dùng HTTP GET. Thao tác thay đổi qua `/scale` cần quyền phù hợp với HTTP method được dùng. **Quyền `patch deployments` không mặc nhiên cấp `patch deployments/scale`.**
+Reading `/scale` uses HTTP GET. Modifying via `/scale` requires permissions matching the HTTP method used. **Permission to `patch deployments` does not automatically grant `patch deployments/scale`.**
 
-### 6.5. `/log`, `/exec`, `/attach` và `/portforward`
+### 6.5. `/log`, `/exec`, `/attach`, and `/portforward`
 
-Đây là các giao diện phục vụ quan sát hoặc tương tác với container:
+These are interfaces for observing or interacting with containers:
 
 ```bash
 kubectl logs deployment/web -n demo-api
@@ -584,85 +584,85 @@ kubectl exec -n demo-api pod/web-abc123 -- sh
 kubectl port-forward -n demo-api deployment/web 8080:80
 ```
 
-Cần phân biệt:
+Distinguish them:
 
-- `logs` đọc dữ liệu đầu ra của container; Kubernetes không phải hệ thống lưu log lâu dài. Log có thể mất khi container/node bị xóa hoặc theo chính sách lưu của runtime.
-- `exec` mở một lệnh/process trong container, có thể làm thay đổi dữ liệu hoặc hành vi runtime; nên giới hạn cho người/công cụ thực sự cần.
-- `port-forward` tạo đường kết nối tạm từ máy người vận hành tới một Pod được chọn, không tự biến Service thành endpoint public.
-- `attach` kết nối tới I/O của process đang chạy, khác với tạo lệnh mới.
+- `logs` reads container output; Kubernetes is not a long-term log storage system. Logs can be lost when containers/nodes are deleted or per runtime retention policies.
+- `exec` starts a command/process inside a container and can alter data or runtime behavior; restrict it to people/tools that genuinely need it.
+- `port-forward` opens a temporary tunnel from the operator's machine to a selected Pod; it does not turn a Service into a public endpoint.
+- `attach` connects to an already-running process's I/O, unlike spawning a new command.
 
-Nếu người dùng được `get pods` nhưng bị `Forbidden` khi `kubectl logs`, thiếu quyền `get pods/log` là một hướng kiểm tra. Nếu xem log được nhưng `kubectl exec` thất bại, cần kiểm tra quyền `pods/exec`, chính sách bảo mật và trạng thái container.
+If a user can `get pods` yet gets `Forbidden` on `kubectl logs`, missing `get pods/log` is a prime check. If viewing logs works while `kubectl exec` fails, check `pods/exec` permissions, security policies, and container state.
 
-### 6.6. `/eviction`: tại sao `drain` không chỉ là xóa Pod?
+### 6.6. `/eviction`: Why Is `drain` More Than Just Deleting a Pod?
 
-Eviction API thường dùng resource phụ `pods/eviction` để yêu cầu hệ thống chủ động giải phóng Pod khỏi node, xét một số cơ chế như **PodDisruptionBudget (PDB)** khi áp dụng. Eviction là yêu cầu có chính sách; nó khác việc đơn thuần gửi DELETE cho Pod.
+The Eviction API typically uses the `pods/eviction` subresource to request gracefully evicting a Pod from a node, respecting mechanisms like **PodDisruptionBudget (PDB)** where applicable. Eviction is a policy-aware request; it differs from simply issuing a DELETE on a Pod.
 
 ```text
 POST /api/v1/namespaces/demo-api/pods/web-abc123/eviction
 ```
 
-Phần thân yêu cầu chứa đối tượng `Eviction` (thường `apiVersion: policy/v1`, `kind: Eviction`). Quyền RBAC phù hợp là `create` trên `pods/eviction`. Eviction có thể bị từ chối hoặc yêu cầu thử lại khi việc gián đoạn vi phạm các điều kiện bảo vệ; PDB không bảo vệ mọi trường hợp lỗi node.
+The request body contains an `Eviction` object (typically `apiVersion: policy/v1`, `kind: Eviction`). The appropriate RBAC permission is `create` on `pods/eviction`. Eviction may be rejected or ask for a retry if the disruption would violate protection rules; PDB does not protect against every kind of node failure.
 
-### 6.7. Truy cập subresource phải khớp chính xác
+### 6.7. Subresource Access Must Match Exactly
 
-Trong RBAC:
+In RBAC:
 
 ```yaml
 resources: ["pods"]
 ```
 
-**không phải** là viết tắt cho mọi subresource như `pods/log` hay `pods/exec`.
+is **not** shorthand for all subresources like `pods/log` or `pods/exec`.
 
-Để đọc log:
+To read logs:
 
 ```yaml
 resources: ["pods/log"]
 verbs: ["get"]
 ```
 
-Để tương tác `/exec` theo quyền điển hình:
+For typical `/exec` interaction permission:
 
 ```yaml
 resources: ["pods/exec"]
 verbs: ["create"]
 ```
 
-Muốn cấp quyền trên cả parent và subresource phải liệt kê chúng rõ ràng (hoặc dùng wildcard với nhận thức được phạm vi rất rộng). Đó là lý do `kubectl auth can-i` nhận dạng `pods/log`, `deployments/scale` như tên resource dùng khi kiểm tra quyền.
+To grant permissions on both parent and subresources, list them explicitly (or use wildcards while recognizing the very broad scope). That is why `kubectl auth can-i` recognizes `pods/log` and `deployments/scale` as resource names when checking permissions.
 
 ---
 
-## 7. RBAC gắn trực tiếp với group, resource, verb và scope
+## 7. RBAC Ties Directly to Group, Resource, Verb, and Scope
 
-### 7.1. Quy tắc RBAC trả lời câu hỏi nào?
+### 7.1. What Questions Do RBAC Rules Answer?
 
-Quyết định phân quyền thường cần thông tin:
+Authorization decisions typically require:
 
 ```text
-Chủ thể (user / group / ServiceAccount)
+Subject (user / group / ServiceAccount)
   + API group
-  + resource hoặc subresource
+  + resource or subresource
   + verb
-  + namespace hoặc phạm vi cluster
-  + ràng buộc khác (nếu có)
+  + namespace or cluster scope
+  + other constraints (if any)
 ```
 
-Ví dụ, các yêu cầu dưới đây khác nhau:
+For instance, the requests below are all distinct:
 
-| Yêu cầu | Group | Resource | Verb | Phạm vi |
+| Request | Group | Resource | Verb | Scope |
 | --- | --- | --- | --- | --- |
-| Đọc Pod `web` | `""` | `pods` | `get` | `demo-api` |
-| Liệt kê Pod | `""` | `pods` | `list` | `demo-api` |
-| Xem log Pod | `""` | `pods/log` | `get` | `demo-api` |
-| Exec vào Pod | `""` | `pods/exec` | `create` thường dùng | `demo-api` |
-| Đọc Deployment | `apps` | `deployments` | `get` | `demo-api` |
-| Scale Deployment | `apps` | `deployments/scale` | `patch` hoặc `update` | `demo-api` |
-| Đọc Node | `""` | `nodes` | `get` | Cấp cluster |
+| Read Pod `web` | `""` | `pods` | `get` | `demo-api` |
+| List Pods | `""` | `pods` | `list` | `demo-api` |
+| View Pod logs | `""` | `pods/log` | `get` | `demo-api` |
+| Exec into Pod | `""` | `pods/exec` | `create` commonly used | `demo-api` |
+| Read Deployment | `apps` | `deployments` | `get` | `demo-api` |
+| Scale Deployment | `apps` | `deployments/scale` | `patch` or `update` | `demo-api` |
+| Read Node | `""` | `nodes` | `get` | Cluster-level |
 
-RBAC **không tự cấp quyền** chỉ vì tên `kind` giống nhau hoặc đã có một quyền khác trên parent.
+RBAC **never implies permissions** merely because `kind` names resemble one another or because another permission exists on the parent.
 
-### 7.2. Role tối thiểu cho một công cụ đọc Pod và log
+### 7.2. Minimal Role for a Tool Reading Pods and Logs
 
-Ví dụ Role chỉ cho phép đọc một số thông tin trong namespace `demo-api`:
+Example Role allowing read-only access to specific data in namespace `demo-api`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -682,15 +682,15 @@ rules:
     verbs: ["get", "list"]
 ```
 
-Chú ý:
+Notes:
 
-- `apiGroups: [""]` là **core API group**, không phải nhóm không có quyền.
-- Với Deployment cần `apiGroups: ["apps"]`.
-- Subresource log được ghi dưới dạng `pods/log`.
-- Role thuộc namespace; rule không cho quyền đọc `nodes`, `namespaces` hoặc resource cấp cluster.
-- **Tạo Role chưa cấp quyền cho bất kỳ chủ thể nào.** Cần `RoleBinding` gắn Role cho user/group/ServiceAccount phù hợp.
+- `apiGroups: [""]` denotes the **core API group**, not an empty/no-permission group.
+- Deployments require `apiGroups: ["apps"]`.
+- The log subresource is written as `pods/log`.
+- Roles belong to a namespace; these rules do not grant permission to read `nodes`, `namespaces`, or cluster-level resources.
+- **Creating a Role grants permissions to no subject yet.** You need a `RoleBinding` attaching the Role to the appropriate user/group/ServiceAccount.
 
-Ví dụ RoleBinding nếu đã có ServiceAccount `observer` trong `demo-api`:
+Example RoleBinding assuming ServiceAccount `observer` exists in `demo-api`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -708,20 +708,20 @@ roleRef:
   name: pod-observer
 ```
 
-Đây là cấu hình minh họa; ServiceAccount `observer` phải tồn tại. Không cấp quyền exec chỉ để xem log nếu không có nhu cầu thao tác trong container.
+This is an illustrative configuration; the `observer` ServiceAccount must exist. Do not grant exec permission just to view logs when in-container command execution is unnecessary.
 
-### 7.3. RoleBinding và ClusterRoleBinding khác nhau
+### 7.3. RoleBinding and ClusterRoleBinding Differ
 
-- **Role** định nghĩa rules trong namespace.
-- **RoleBinding** áp dụng quyền trong **namespace mà binding thuộc về**; nó có thể tham chiếu `Role` hoặc `ClusterRole`, nhưng phạm vi áp dụng vẫn là namespace đó.
-- **ClusterRole** định nghĩa bộ quy tắc có thể dùng cho tài nguyên cluster-scoped, tài nguyên namespaced nhiều nơi hoặc non-resource URL.
-- **ClusterRoleBinding** gắn ClusterRole với chủ thể ở phạm vi cluster.
+- **Role** defines rules within a namespace.
+- **RoleBinding** applies permissions within **the namespace the binding belongs to**; it can reference either a `Role` or a `ClusterRole`, yet its effective scope remains that namespace.
+- **ClusterRole** defines a rule set usable for cluster-scoped resources, namespaced resources across multiple scopes, or non-resource URLs.
+- **ClusterRoleBinding** binds a ClusterRole to subjects cluster-wide.
 
-Để đọc `nodes` hoặc `storageclasses`, chỉ tạo RoleBinding trong `demo-api` không đủ cấp quyền truy cập cấp cluster. Ngược lại, nếu chỉ cần đọc Pod trong một namespace, RoleBinding thường phù hợp hơn cấp quyền rộng toàn cluster.
+To read `nodes` or `storageclasses`, creating only a RoleBinding in `demo-api` is insufficient for cluster-level access. Conversely, if reading Pods in a single namespace is all that is needed, a RoleBinding is usually preferable to granting cluster-wide access.
 
-### 7.4. Hạn chế quyền theo tên resource
+### 7.4. Restricting Permissions by Resource Name
 
-RBAC rule có thể có `resourceNames` để hạn chế **tên đối tượng cụ thể** với các verb hỗ trợ. Ví dụ:
+An RBAC rule can include `resourceNames` to restrict **specific object names** for supported verbs. Example:
 
 ```yaml
 apiGroups: [""]
@@ -730,15 +730,15 @@ resourceNames: ["app-settings"]
 verbs: ["get", "update"]
 ```
 
-Cần hiểu giới hạn:
+Understand the limitations:
 
-- `create` thường không thể bị hạn chế theo `resourceNames` theo cách tương đương vì tên đối tượng có thể chưa xác định ở thời điểm phân quyền.
-- Với `list` và `watch` có `resourceNames`, client phải đặt **field selector `metadata.name` phù hợp** để yêu cầu được ủy quyền.
-- Không dùng `resourceNames` như cách cô lập toàn bộ tenant nếu còn nhiều API và subresource khác.
+- `create` generally cannot be restricted by `resourceNames` in an equivalent way because the object name may not yet be established at authorization time.
+- With `list` and `watch` using `resourceNames`, the client must supply a **matching `metadata.name` field selector** for the request to be authorized.
+- Do not use `resourceNames` as full tenant isolation when many other APIs and subresources exist.
 
-Việc thiết kế quyền phải dựa trên hành vi API thực tế, không chỉ nhìn tên lệnh `kubectl`.
+Permission design must follow actual API behavior rather than just looking at `kubectl` command names.
 
-### 7.5. Kiểm tra quyền trước khi debug
+### 7.5. Checking Permissions Before Debugging
 
 ```bash
 kubectl auth can-i get pods -n demo-api
@@ -749,17 +749,17 @@ kubectl auth can-i patch deployments/scale -n demo-api
 kubectl auth can-i get nodes
 ```
 
-`can-i` đánh giá quyền của **chủ thể đang dùng trong context hiện tại**. Kết quả không bảo đảm mọi thao tác sau đó thành công: API vẫn có thể bị admission, validation, policy hay tình trạng runtime chặn.
+`can-i` evaluates permissions of **the subject active in the current context**. The result does not guarantee subsequent operations will succeed: requests can still be blocked by admission, validation, policies, or runtime state.
 
-Để kiểm tra quyền của ServiceAccount khác, người có đủ quyền impersonation có thể sử dụng tùy chọn `--as=system:serviceaccount:demo-api:observer`. Không tự giả định bạn được impersonate người khác.
+To check another ServiceAccount's permissions, users with sufficient impersonation rights can pass `--as=system:serviceaccount:demo-api:observer`. Do not assume you have permission to impersonate others.
 
 ---
 
-## 8. Tài nguyên mở rộng: CRD, custom resource và aggregated API
+## 8. Extended Resources: CRDs, Custom Resources, and Aggregated APIs
 
-### 8.1. CRD tạo thêm API resource
+### 8.1. CRDs Create New API Resources
 
-Kubernetes hỗ trợ **CustomResourceDefinition (CRD)** để đăng ký loại tài nguyên mới trong API. Ví dụ một operator muốn quản lý đối tượng `Widget` thuộc group `demo.example.com`:
+Kubernetes supports **CustomResourceDefinitions (CRDs)** to register new resource types in the API. For example, an operator managing `Widget` objects under group `demo.example.com`:
 
 ```yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -791,17 +791,17 @@ spec:
                   minimum: 1
 ```
 
-Trong ví dụ:
+In this example:
 
-- `CustomResourceDefinition` là **resource cấp cluster** thuộc `apiextensions.k8s.io/v1`.
-- Custom resource `widgets` có **phạm vi Namespaced**, do `spec.scope` của CRD quyết định.
-- Group/resource endpoint của một custom resource sẽ là:
+- `CustomResourceDefinition` is a **cluster-level resource** under `apiextensions.k8s.io/v1`.
+- The custom resource `widgets` has **Namespaced scope**, determined by the CRD's `spec.scope`.
+- The group/resource endpoint of a custom resource will be:
 
 ```text
 /apis/demo.example.com/v1/namespaces/demo-api/widgets
 ```
 
-- Custom object có manifest:
+- A custom object manifest:
 
 ```yaml
 apiVersion: demo.example.com/v1
@@ -813,11 +813,11 @@ spec:
   size: 2
 ```
 
-Đây là ví dụ học thuật về schema tối thiểu. Trong production, CRD cần schema, validation, versioning, conversion và chính sách vận hành thích hợp.
+This is an academic example of a minimal schema. In production, CRDs need proper schemas, validation, versioning, conversion, and operational policies.
 
-### 8.2. CRD có resource nhưng chưa chắc có controller
+### 8.2. Having a CRD Resource Does Not Guarantee a Controller Exists
 
-API server có thể lưu/đọc custom object đã khai báo qua CRD. Nhưng khi bạn tạo:
+The API server can store and read custom objects declared via a CRD. Yet when you create:
 
 ```yaml
 kind: Widget
@@ -825,21 +825,21 @@ spec:
   size: 2
 ```
 
-**không có nghĩa sẽ tự xuất hiện Pod, Service hay volume**. Chỉ khi có controller/operator triển khai logic reconciliation cho `Widget`, trường `spec.size` mới có thể được diễn giải thành hành động.
+**it does not mean Pods, Services, or volumes will appear automatically**. Only when a controller/operator implements reconciliation logic for `Widget` can `spec.size` be translated into actions.
 
-Phân biệt:
+Distinguish:
 
 ```text
-CRD                 → định nghĩa API, schema, scope và version
-Custom Resource     → một đối tượng cụ thể của API đó
-Custom Controller   → chương trình quan sát đối tượng và thực hiện hành vi
+CRD                 → defines the API, schema, scope, and version
+Custom Resource     → a concrete object instance of that API
+Custom Controller   → program watching objects and executing behavior
 ```
 
-Nếu custom resource nằm ở `Cluster` scope, đường dẫn sẽ không có `/namespaces/{ns}`. Không thể đổi scope bằng cách tự thêm `metadata.namespace` vào object; phải thiết kế đúng từ CRD và kế hoạch nâng cấp.
+If a custom resource uses `Cluster` scope, the path omits `/namespaces/{ns}`. You cannot change scope by adding `metadata.namespace` to an object; it must be designed properly in the CRD and upgrade plan.
 
-### 8.3. CRD có thể khai báo `/status` và `/scale`
+### 8.3. CRDs Can Declare `/status` and `/scale`
 
-Trong CRD, tác giả API có thể cấu hình subresource:
+Inside a CRD, API authors can configure subresources:
 
 ```yaml
 subresources:
@@ -849,32 +849,32 @@ subresources:
     statusReplicasPath: .status.replicas
 ```
 
-Đoạn trên chỉ là **phần bổ sung** trong một mục `spec.versions[]` thích hợp, không phải manifest CRD đầy đủ. Để hoạt động, schema và đối tượng phải có các trường `spec.replicas` và `status.replicas` phù hợp, cùng các yêu cầu khác của Scale API.
+The snippet above is only an **addition** inside an appropriate `spec.versions[]` entry, not a complete CRD manifest. To work, the schema and objects must include matching `spec.replicas` and `status.replicas` fields alongside other Scale API requirements.
 
-Khi được bật:
+When enabled:
 
-- Controller có thể cập nhật `/status` mà không thay đổi ý định trong `spec`.
-- HPA có thể làm việc với `/scale` của custom resource **nếu** các điều kiện và metrics/controller liên quan được hỗ trợ.
-- RBAC cho `widgets/status` và `widgets/scale` vẫn là quyền riêng với `widgets`.
+- Controllers can update `/status` without altering intent in `spec`.
+- HPA can interact with a custom resource's `/scale` **if** related conditions and metrics/controller support are satisfied.
+- RBAC for `widgets/status` and `widgets/scale` remains separate from `widgets`.
 
-### 8.4. API aggregation
+### 8.4. API Aggregation
 
-Ngoài CRD, Kubernetes còn có **API aggregation layer**, cho phép đăng ký APIService để đưa một API server mở rộng vào Kubernetes API. Một số hệ thống metrics và phần mở rộng sử dụng cơ chế này.
+Beyond CRDs, Kubernetes has an **API aggregation layer**, allowing registration of an `APIService` to integrate an extension API server into the Kubernetes API. Several metrics systems and extensions use this mechanism.
 
-Hai hướng khác nhau:
+Two distinct approaches:
 
-| Mô hình | Cách mở rộng | Điểm cần quan sát |
+| Model | How It Extends | What to Observe |
 | --- | --- | --- |
-| **CRD** | API server phục vụ custom resource được định nghĩa bằng CRD | CRD, schema, served/storage versions, conversion, controller |
-| **Aggregated API** | API server chính chuyển tiếp các yêu cầu group/version phù hợp đến API server mở rộng | `APIService`, Service/endpoint của extension, TLS, availability |
+| **CRD** | Main API server serves custom resources defined by a CRD | CRD, schema, served/storage versions, conversion, controller |
+| **Aggregated API** | Main API server proxies requests for the matching group/version to an extension API server | `APIService`, extension Service/endpoints, TLS, availability |
 
-Nếu `kubectl api-resources` không hoạt động tốt do API extension hỏng, nguyên nhân có thể nằm ở discovery hoặc một APIService không khỏe. Phải xác định nhóm API liên quan; không kết luận lỗi tất cả Kubernetes core chỉ từ một extension.
+If `kubectl api-resources` malfunctions due to a broken API extension, the cause may lie in discovery or an unhealthy `APIService`. Identify the specific API group involved; do not conclude all of core Kubernetes is broken from one extension failure.
 
-### 8.5. Tránh xung đột tên và giả định schema
+### 8.5. Avoiding Name Collisions and Schema Assumptions
 
-Trong môi trường nhiều CRD, cùng tên resource có thể xuất hiện ở các group khác nhau. Ví dụ resource `widgets` từ hai group độc lập không phải cùng một loại đối tượng.
+In multi-CRD environments, the same resource name can appear across different groups. For example, `widgets` resources from two independent groups are not the same object type.
 
-Khi tra cứu:
+When looking them up:
 
 ```bash
 kubectl api-resources -o wide
@@ -882,13 +882,13 @@ kubectl get customresourcedefinitions
 kubectl explain <resource> --api-version=<group/version>
 ```
 
-Thay các placeholder bằng giá trị discovery thực tế. Với tên trùng, chỉ rõ resource kèm group, dùng đầy đủ `apiVersion` và `kind` trong manifest; đừng dùng short name mơ hồ trong tự động hóa production.
+Replace placeholders with actual discovery values. When names collide, qualify the resource with its group, specify full `apiVersion` and `kind` in manifests, and avoid ambiguous short names in production automation.
 
 ---
 
-## 9. Ví dụ tổng hợp: từ manifest tới đường dẫn và quyền
+## 9. Integrated Example: From Manifest to Paths and Permissions
 
-Giả sử có ba tài nguyên trong hệ thống:
+Suppose a system has three resources:
 
 ```yaml
 apiVersion: v1
@@ -925,45 +925,45 @@ spec:
             - containerPort: 8080
 ```
 
-**Đây là mẫu so sánh API**, không phải workload hoàn chỉnh để thử truy cập HTTP: cấu hình NGINX mặc định lắng nghe cổng 80, trong khi mẫu đặt `targetPort: 8080` và `containerPort: 8080`. Để chạy thực tế, cần làm cho cổng ứng dụng và Service khớp nhau (ví dụ đổi cả hai về 80). Việc API chấp nhận YAML không đồng nghĩa ứng dụng đã phục vụ được request.
+**This is an API comparison sample**, not a complete workload for testing HTTP access: default NGINX configuration listens on port 80, whereas the sample sets `targetPort: 8080` and `containerPort: 8080`. To run in practice, align the application port and Service port (e.g., change both to 80). API acceptance of YAML does not mean the app already serves requests.
 
-Dựa vào manifest:
+Based on the manifest:
 
-| Thành phần | Group/version | Kind | Resource/đường dẫn |
+| Component | Group/Version | Kind | Resource/Path |
 | --- | --- | --- | --- |
 | Service `web` | Core `v1` | `Service` | `/api/v1/namespaces/demo-api/services/web` |
 | Deployment `web` | `apps/v1` | `Deployment` | `/apis/apps/v1/namespaces/demo-api/deployments/web` |
-| Pod do Deployment tạo | Core `v1` | `Pod` | `/api/v1/namespaces/demo-api/pods/{pod}` |
-| Scale của Deployment | Giao diện scale của Deployment | `Scale` | `/apis/apps/v1/namespaces/demo-api/deployments/web/scale` |
-| Log của Pod | Core `v1` | Dữ liệu log | `/api/v1/namespaces/demo-api/pods/{pod}/log` |
+| Pod created by Deployment | Core `v1` | `Pod` | `/api/v1/namespaces/demo-api/pods/{pod}` |
+| Scale of Deployment | Deployment scale interface | `Scale` | `/apis/apps/v1/namespaces/demo-api/deployments/web/scale` |
+| Logs of Pod | Core `v1` | Log stream data | `/api/v1/namespaces/demo-api/pods/{pod}/log` |
 
-Tên `web` có thể đồng thời là tên **Service** và **Deployment** trong cùng namespace vì chúng thuộc **resource khác nhau**. Tên Pod do controller tạo có thể khác; không nên đoán tên Pod từ Deployment để gọi trực tiếp API.
+The name `web` can simultaneously name both a **Service** and a **Deployment** in the same namespace because they belong to **different resources**. Controller-generated Pod names can differ; do not guess Pod names from the Deployment name to call the API directly.
 
-### 9.1. Mô tả luồng dữ liệu và quyền
+### 9.1. Describing the Data and Permission Flow
 
 ```mermaid
 flowchart TD
     M["Manifest: apiVersion + kind + metadata"] --> MAP["Discovery / RESTMapper: GVK → GVR"]
     MAP --> URL["Resource URL + namespace/name"]
     URL --> AUTH["API server: Authentication / RBAC / Admission"]
-    AUTH --> OBJ["Đối tượng được đọc/ghi hoặc từ chối"]
-    OBJ --> CTR["Controller quan sát spec và cập nhật trạng thái"]
+    AUTH --> OBJ["Object read/written or rejected"]
+    OBJ --> CTR["Controller observes spec and updates status"]
     CTR --> STATUS["Subresource status"]
-    HPA["HPA / người vận hành"] --> SCALE["Subresource scale"]
+    HPA["HPA / operator"] --> SCALE["Subresource scale"]
     SCALE --> AUTH
-    OBS["Công cụ quan sát"] --> LOG["Pod log / exec / portforward"]
+    OBS["Observability tools"] --> LOG["Pod log / exec / portforward"]
     LOG --> AUTH
 ```
 
-Sơ đồ nhắc rằng `kubectl` không đoán URL từ chuỗi tên file: client thực hiện mapping từ **GVK trong manifest** sang **GVR của API endpoint**, dựa trên discovery/schema được hỗ trợ.
+The diagram reminds us that `kubectl` does not guess URLs from filenames: the client maps **GVK in the manifest** to **GVR of the API endpoint** based on supported discovery/schemas.
 
 ---
 
-## 10. Thực hành an toàn trên một namespace thử nghiệm
+## 10. Safe Practice in a Test Namespace
 
-> Thực hiện trên cluster học tập có quyền tạo Namespace và workload. Bắt đầu bằng kiểm tra context. Các lệnh ghi chỉ tác động đến `demo-api`; các lệnh raw đọc API và discovery không thay đổi tài nguyên. Tránh thử trên cluster production hoặc namespace dùng chung.
+> Perform this on a learning cluster where you have permission to create Namespaces and workloads. Start by verifying the context. Write commands only affect `demo-api`; raw API reads and discovery do not modify resources. Avoid testing on production clusters or shared namespaces.
 
-### 10.1. Kiểm tra API mà cluster có
+### 10.1. Inspecting APIs Supported by the Cluster
 
 ```bash
 kubectl config current-context
@@ -975,17 +975,17 @@ kubectl explain deployment --api-version=apps/v1
 kubectl explain deployment.spec --api-version=apps/v1
 ```
 
-Trả lời bằng quan sát:
+Answer through observation:
 
-- Pod nằm ở `APIVERSION` nào? Có namespaced không?
-- Deployment thuộc group nào? Kind khác resource ra sao?
-- Node, StorageClass, ClusterRole có namespaced không?
-- Group/version `autoscaling/v2` có được cluster phục vụ không?
-- Có custom resource nào do CRD hoặc API extension cung cấp không?
+- Which `APIVERSION` does Pod belong to? Is it namespaced?
+- Which group does Deployment belong to? How does Kind differ from resource?
+- Are Node, StorageClass, and ClusterRole namespaced?
+- Is group/version `autoscaling/v2` served by the cluster?
+- Are there any custom resources provided by CRDs or API extensions?
 
-### 10.2. Tạo Deployment đúng cổng
+### 10.2. Creating a Deployment with Matching Ports
 
-Lưu thành `api-resources-demo.yaml`:
+Save as `api-resources-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1042,7 +1042,7 @@ spec:
       targetPort: http
 ```
 
-Trong production nên sử dụng image đã kiểm thử và pin bằng digest; `nginx:stable-alpine` là tag thay đổi theo thời gian, dùng ở đây để minh họa.
+In production, use tested images pinned by digest; `nginx:stable-alpine` is a mutable tag used here for illustration.
 
 ```bash
 kubectl apply -f api-resources-demo.yaml
@@ -1052,26 +1052,26 @@ kubectl -n demo-api get deployments.apps
 kubectl -n demo-api get services
 ```
 
-Lệnh `get deployments.apps` chỉ rõ resource `deployments` thuộc group `apps`; lệnh `get services` truy cập resource core `services`.
+`get deployments.apps` explicitly targets the `deployments` resource in group `apps`; `get services` accesses the core `services` resource.
 
-### 10.3. So sánh `get` chuẩn với raw endpoint
+### 10.3. Comparing Standard `get` with Raw Endpoints
 
 ```bash
 # Deployment object
 kubectl -n demo-api get deployment web -o json
 kubectl get --raw /apis/apps/v1/namespaces/demo-api/deployments/web
 
-# Collection Deployment và Service
+# Deployment and Service collections
 kubectl get --raw /apis/apps/v1/namespaces/demo-api/deployments
 kubectl get --raw /api/v1/namespaces/demo-api/services
 
-# Đường dẫn cluster-scoped
+# Cluster-scoped path
 kubectl get --raw /api/v1/namespaces/demo-api
 ```
 
-So sánh `apiVersion`, `kind`, `metadata.name`, `metadata.namespace`, `spec` và `status` giữa các lệnh. Hai lệnh đầu truy vấn cùng một resource/object nhưng khác cách thể hiện: `kubectl get deployment` tự làm discovery/mapping, còn `--raw` yêu cầu đường dẫn API cụ thể.
+Compare `apiVersion`, `kind`, `metadata.name`, `metadata.namespace`, `spec`, and `status` across commands. The first two commands query the same resource/object with different presentation: `kubectl get deployment` performs discovery/mapping automatically, whereas `--raw` requires the exact API path.
 
-### 10.4. Quan sát subresource `/scale`
+### 10.4. Observing the `/scale` Subresource
 
 ```bash
 kubectl get --raw /apis/apps/v1/namespaces/demo-api/deployments/web/scale
@@ -1081,38 +1081,38 @@ kubectl get --raw /apis/apps/v1/namespaces/demo-api/deployments/web/scale
 kubectl -n demo-api get pods -o wide
 ```
 
-Phân biệt số replica khai báo với số đang tồn tại/ready theo thời điểm. Một API GET có thể trả trước khi controller tạo đủ Pod. Thao tác scale ở đây minh họa quá trình cập nhật desired state và controller hội tụ; không phải `kubectl scale` trực tiếp gọi runtime chạy thêm container.
+Distinguish declared replicas from existing/ready replicas at a point in time. An API GET may return before the controller creates all Pods. Scaling here illustrates updating desired state and controller convergence; `kubectl scale` does not directly tell the container runtime to start more containers.
 
-### 10.5. So sánh parent và subresource log
+### 10.5. Comparing Parent and Log Subresource
 
-Lấy tên Pod thực:
+Retrieve an actual Pod name:
 
 ```bash
 kubectl -n demo-api get pods -l app=web
 ```
 
-Sau đó thay `TEN_POD_THUC_TE` bằng tên hiển thị:
+Then replace `ACTUAL_POD_NAME` with the displayed name:
 
 ```bash
-kubectl -n demo-api get pod TEN_POD_THUC_TE -o yaml
-kubectl -n demo-api logs pod/TEN_POD_THUC_TE
+kubectl -n demo-api get pod ACTUAL_POD_NAME -o yaml
+kubectl -n demo-api logs pod/ACTUAL_POD_NAME
 kubectl auth can-i get pods -n demo-api
 kubectl auth can-i get pods/log -n demo-api
 ```
 
-Bạn sẽ thấy việc đọc object và đọc log là **hai API request riêng**. Lệnh `kubectl logs` có thể chưa có dòng log nào nếu Pod chưa nhận request; đó không nhất thiết là sự cố.
+You will see that reading the object and reading logs are **two separate API requests**. `kubectl logs` may show no log lines yet if the Pod has not received requests; that is not necessarily an error.
 
-Để tạo lưu lượng không cần công khai Service ra Internet, có thể dùng port-forward từ máy đang chạy lệnh:
+To generate traffic without exposing the Service to the Internet, use port-forward from your local machine:
 
 ```bash
 kubectl -n demo-api port-forward service/web 8080:80
-# Trong một terminal khác trên cùng máy:
+# In another terminal on the same machine:
 curl http://localhost:8080/
 ```
 
-Lệnh port-forward là thao tác streaming, cần quyền và kết nối phù hợp; nó không chứng minh public networking đã được cài.
+`port-forward` is a streaming operation requiring suitable permissions and connectivity; it does not prove public networking is configured.
 
-### 10.6. Quan sát namespaced và cluster-scoped
+### 10.6. Observing Namespaced and Cluster-Scoped Resources
 
 ```bash
 kubectl -n demo-api get pods
@@ -1123,40 +1123,40 @@ kubectl get storageclasses
 kubectl get clusterroles
 ```
 
-`-n demo-api` chỉ áp dụng có ý nghĩa cho loại namespaced. Nếu được phép xem cluster resources, lưu ý `nodes`, `namespaces`, `storageclasses`, `clusterroles` không sống trong namespace `demo-api`.
+`-n demo-api` applies meaningfully only to namespaced types. If permitted to view cluster resources, note that `nodes`, `namespaces`, `storageclasses`, and `clusterroles` do not live inside `demo-api`.
 
-### 10.7. Dọn thử nghiệm
+### 10.7. Cleaning Up the Experiment
 
-Nếu đã xác nhận đúng context và namespace `demo-api` chỉ dành riêng cho bài này:
+Once you have confirmed the context and that `demo-api` is solely for this lesson:
 
 ```bash
 kubectl -n demo-api get all
 kubectl delete namespace demo-api
 ```
 
-Xóa namespace là thao tác **xóa mọi tài nguyên namespaced** bên trong, gồm những loại không được liệt kê hết bởi `kubectl get all`. Không thực hiện trên namespace có người khác sử dụng hoặc chứa PVC/Secret/dữ liệu cần giữ.
+Deleting a namespace **deletes every namespaced resource** inside it, including types not fully listed by `kubectl get all`. Do not execute this on namespaces used by others or containing PVCs/Secrets/data to preserve.
 
 ---
 
-## 11. Xử lý lỗi dựa trên group, resource, subresource và scope
+## 11. Troubleshooting Errors Based on Group, Resource, Subresource, and Scope
 
-### 11.1. `Forbidden` và `Unauthorized` khác nhau thế nào?
+### 11.1. How Do `Forbidden` and `Unauthorized` Differ?
 
-| Mã/trường hợp | Nguyên nhân cần xem trước | Cách chẩn đoán |
+| Code/Case | Cause to Check First | How to Diagnose |
 | --- | --- | --- |
-| `401 Unauthorized` | Chưa xác thực được client/token/chứng chỉ | Context, credential, cơ chế authentication |
-| `403 Forbidden` | Chủ thể đã được xác thực nhưng thiếu quyền hoặc bị cơ chế ủy quyền từ chối | `kubectl auth can-i`, group/resource/subresource/verb/namespace |
-| `404 NotFound` | Object không tồn tại hoặc URL/group/version/namespace không đúng | Discovery, `metadata.name`, namespace và endpoint |
-| `405 MethodNotAllowed` | HTTP method không được endpoint hỗ trợ | `kubectl api-resources -o wide`, tài liệu API |
-| `409 Conflict` | Xung đột cập nhật concurrent/resourceVersion hoặc điều kiện liên quan | Đọc lại object, áp dụng patch/update có điều kiện phù hợp |
-| `422 UnprocessableEntity` | Dữ liệu không hợp lệ theo validation/schema | Đọc thông báo field và sửa manifest |
-| `503 ServiceUnavailable` | API server/extension hoặc thành phần phục vụ chưa khả dụng | APIService/controller/backend, health và logs nếu có |
+| `401 Unauthorized` | Client/token/certificate failed authentication | Context, credentials, authentication mechanism |
+| `403 Forbidden` | Subject is authenticated but lacks permissions or was denied by authorization | `kubectl auth can-i`, group/resource/subresource/verb/namespace |
+| `404 NotFound` | Object missing or URL/group/version/namespace is wrong | Discovery, `metadata.name`, namespace, and endpoint |
+| `405 MethodNotAllowed` | HTTP method not supported by endpoint | `kubectl api-resources -o wide`, API documentation |
+| `409 Conflict` | Concurrent/`resourceVersion` update conflict or related precondition | Re-read object, apply appropriate conditional patch/update |
+| `422 UnprocessableEntity` | Invalid data per validation/schema | Read field error message and fix manifest |
+| `503 ServiceUnavailable` | API server/extension or backing component unavailable | APIService/controller/backend health and logs if available |
 
-Bảng chỉ nêu hướng thường gặp; **mã và thông báo cụ thể** quyết định nguyên nhân. Ví dụ `Forbidden` cũng có thể phát sinh từ cơ chế admission hoặc policy; không thể tự kết luận chỉ do RoleBinding.
+This table only lists common directions; **the specific code and message** determine the cause. For instance, `Forbidden` can also originate from admission or policy engines; never conclude it is solely a RoleBinding issue.
 
-### 11.2. Quyền đọc Pod có nhưng log bị từ chối
+### 11.2. Permitted to Read Pods, Yet Logs Are Denied
 
-Thông báo dạng:
+Error message format:
 
 ```text
 Error from server (Forbidden):
@@ -1165,25 +1165,25 @@ User "..." cannot get resource "pods/log"
 in API group "" in the namespace "demo-api"
 ```
 
-Cách đọc:
+How to read it:
 
-- `pods/log` là **subresource**, không phải `pods`.
-- API group `""` là **core group**.
-- RBAC verb cần xem là `get`.
-- Namespace cần quyền là `demo-api`.
+- `pods/log` is a **subresource**, not `pods`.
+- API group `""` is the **core group**.
+- The RBAC verb to check is `get`.
+- The namespace requiring permission is `demo-api`.
 
-Chạy:
+Run:
 
 ```bash
 kubectl auth can-i get pods -n demo-api
 kubectl auth can-i get pods/log -n demo-api
 ```
 
-Nếu kết quả khác nhau, kiểm tra Role/ClusterRole và RoleBinding/ClusterRoleBinding tương ứng. Không cần cấp `cluster-admin` chỉ để đọc log một namespace.
+If the results differ, inspect the corresponding Role/ClusterRole and RoleBinding/ClusterRoleBinding. Do not grant `cluster-admin` just to read logs in one namespace.
 
-### 11.3. Nhầm resource với kind trong RBAC
+### 11.3. Confusing Resource with Kind in RBAC
 
-Rule viết như:
+A rule written as:
 
 ```yaml
 apiGroups: ["apps"]
@@ -1191,7 +1191,7 @@ resources: ["Deployment"]
 verbs: ["get"]
 ```
 
-không đúng định dạng resource mong muốn. Trong RBAC `resources` dùng tên **REST resource** như `deployments` (chữ thường, số nhiều), không dùng Kind `Deployment`. Rule đúng:
+does not match the expected resource format. In RBAC, `resources` uses the **REST resource** name like `deployments` (lowercase, plural), not the Kind `Deployment`. Correct rule:
 
 ```yaml
 apiGroups: ["apps"]
@@ -1199,45 +1199,45 @@ resources: ["deployments"]
 verbs: ["get"]
 ```
 
-Nếu muốn quyền scale, cần thêm rule cho `deployments/scale` với verb phù hợp.
+To allow scaling, add a rule for `deployments/scale` with the appropriate verbs.
 
-### 11.4. Sai namespace và resource scope
+### 11.4. Wrong Namespace and Resource Scope
 
-Tình huống: Deployment `web` nằm ở `staging`, nhưng lệnh:
+Scenario: Deployment `web` lives in `staging`, yet running:
 
 ```bash
 kubectl get deployment web -n demo-api
 ```
 
-trả `NotFound`. Kiểm tra namespace thực, hoặc:
+returns `NotFound`. Verify the actual namespace, or run:
 
 ```bash
 kubectl get deployments --all-namespaces
 ```
 
-nếu có quyền. Đừng tạo Deployment trùng ở namespace khác chỉ để làm lệnh thành công khi chưa xác định ứng dụng thuộc đâu.
+if permitted. Do not create a duplicate Deployment in another namespace just to make the command succeed before verifying where the application belongs.
 
-Ngược lại, lệnh điều khiển Node không có scope namespace:
+Conversely, Node commands have no namespace scope:
 
 ```bash
 kubectl get node worker-01
 ```
 
-Với Node, tên không chứa namespace. Đừng thêm `metadata.namespace` vào manifest Node; việc đặt `-n` không biến nó thành đối tượng namespaced.
+For Nodes, names have no namespace. Never add `metadata.namespace` to a Node manifest; passing `-n` does not turn it into a namespaced object.
 
-### 11.5. Tên giống nhau nhưng khác group
+### 11.5. Same Name Across Different Groups
 
-Nếu cluster có nhiều tài nguyên tên `widgets` ở các group khác nhau, cú pháp ngắn có thể bị nhập nhằng. Kiểm tra:
+If a cluster has multiple `widgets` resources in different groups, short syntax can be ambiguous. Check:
 
 ```bash
 kubectl api-resources -o wide
 ```
 
-Rồi dùng resource kèm group, `apiVersion`/`kind` rõ ràng và kiểm tra endpoint. Cách này đặc biệt quan trọng với API extension/CRD và automation chạy trên nhiều cluster.
+Then specify the group-qualified resource, explicit `apiVersion`/`kind`, and inspect endpoints. This is especially important for API extensions/CRDs and automation running across multiple clusters.
 
-### 11.6. `status` chậm cập nhật có phải lỗi API?
+### 11.6. Is Slow `status` Update an API Error?
 
-Không nhất thiết. `spec.replicas=3` được API server ghi nhận trước khi ReplicaSet, scheduler và kubelet hoàn tất. Đọc:
+Not necessarily. `spec.replicas=3` is recorded by the API server before the ReplicaSet, scheduler, and kubelet finish. Inspect:
 
 ```bash
 kubectl -n demo-api get deployment web -o yaml
@@ -1246,17 +1246,17 @@ kubectl -n demo-api get pods -o wide
 kubectl -n demo-api get events --sort-by=.lastTimestamp
 ```
 
-So sánh `metadata.generation`, `status.observedGeneration` (nếu có), `readyReplicas` và Events. Nếu controller chưa xử lý được hoặc Pod chưa `Ready`, đó là **chênh lệch desired/observed state** cần tìm bằng chứng, không nhất thiết là API server lưu dữ liệu sai.
+Compare `metadata.generation`, `status.observedGeneration` (if present), `readyReplicas`, and Events. If the controller hasn't processed yet or Pods aren't `Ready`, that is a **desired/observed state discrepancy** requiring evidence, not necessarily an API server storage bug.
 
 ---
 
-## 12. Thiết kế client/controller đúng hợp đồng API
+## 12. Designing Clients/Controllers to Follow the API Contract
 
-### 12.1. Discovery thay vì hardcode
+### 12.1. Discovery Instead of Hardcoding
 
-Với một công cụ quản lý nhiều loại đối tượng, nên dùng Kubernetes client library/dynamic client cùng **RESTMapper/discovery** để chuyển GVK thành GVR. Không tự tạo tên số nhiều bằng công thức đơn giản và không giả định mọi resource đều có namespace.
+For a tool managing multiple object types, use a Kubernetes client library/dynamic client together with **RESTMapper/discovery** to translate GVK to GVR. Do not generate plural names with naive rules and do not assume every resource has a namespace.
 
-Pseudo-code khái niệm:
+Conceptual pseudocode:
 
 ```text
 input = { apiVersion: "apps/v1", kind: "Deployment", metadata: ... }
@@ -1274,24 +1274,24 @@ else:
 client.create_or_patch(endpoint, input)
 ```
 
-Ví dụ chỉ minh họa luồng xử lý; hàm `RESTMapping` và cách tạo client cụ thể phụ thuộc thư viện/ngôn ngữ. Đừng tự lắp URL rồi gọi HTTP khi đã có thư viện Kubernetes hỗ trợ xác thực, discovery, retry và version negotiation.
+This example only illustrates control flow; `RESTMapping` functions and client construction depend on the library/language. Do not hand-assemble URLs and raw HTTP calls when Kubernetes libraries already handle auth, discovery, retries, and version negotiation.
 
-### 12.2. `resourceVersion`, optimistic concurrency và watch
+### 12.2. `resourceVersion`, Optimistic Concurrency, and Watch
 
-Controller thường đọc object, tính chênh lệch, cập nhật và tiếp tục quan sát. Trong môi trường nhiều tác nhân, object có thể đổi giữa lúc đọc và lúc ghi. Kubernetes hỗ trợ kiểm soát đồng thời thông qua `metadata.resourceVersion` và các kiểu PATCH/update phù hợp.
+Controllers typically read objects, compute diffs, update, and continue watching. In multi-actor environments, an object can change between read and write. Kubernetes supports concurrency control via `metadata.resourceVersion` and appropriate PATCH/update operations.
 
-Các nguyên tắc:
+Guidelines:
 
-- Không xóa/trộn trường do controller khác sở hữu khi cập nhật.
-- Khi gặp `409 Conflict`, đọc lại trạng thái và tính lại thay đổi; không ghi đè mù.
-- Với server-side apply, hiểu **field ownership/field manager** trước khi dùng `--force-conflicts`.
-- Dùng informers/watch/relist theo thư viện để tránh truy vấn dồn dập, xử lý watch hết hạn hay kết nối đứt.
-- Đánh giá `status.observedGeneration` trước khi coi status đã phản ánh spec mới.
-- Tách quyền cập nhật `spec` và `/status` nếu API có status subresource.
+- Do not overwrite or strip fields owned by other controllers when updating.
+- On `409 Conflict`, re-read state and recompute changes; do not blindly overwrite.
+- With server-side apply, understand **field ownership/field manager** before using `--force-conflicts`.
+- Use library informers/watch/relist to avoid aggressive polling and to recover from expired watches or dropped connections.
+- Evaluate `status.observedGeneration` before assuming status reflects the latest spec.
+- Separate update permissions for `spec` and `/status` if the API exposes a status subresource.
 
-### 12.3. Status, conditions và observedGeneration
+### 12.3. Status, Conditions, and `observedGeneration`
 
-Một controller chất lượng cần thể hiện trạng thái có ích, không chỉ tạo Pod:
+A well-built controller communicates useful status, not just creating Pods:
 
 ```yaml
 status:
@@ -1300,16 +1300,16 @@ status:
     - type: Ready
       status: "False"
       reason: DependencyUnavailable
-      message: "Không kết nối được storage backend"
+      message: "Unable to connect to storage backend"
 ```
 
-Đây là cấu trúc **minh họa cho custom resource**, không phải schema chuẩn chung cho mọi built-in resource. Người viết CRD/controller cần định nghĩa types/reasons rõ ràng theo schema và cập nhật qua `/status` khi đã bật subresource.
+This structure **illustrates a custom resource**, not a universal standard schema across all built-in resources. CRD/controller authors should define clear condition types/reasons per schema and update via `/status` when the subresource is enabled.
 
-Nhờ conditions, người vận hành thấy resource đang chờ gì. Kubernetes API cho phép lộ trạng thái, nhưng chất lượng thông điệp phụ thuộc người xây controller.
+Thanks to conditions, operators can see what a resource is waiting on. The Kubernetes API exposes status, while message quality depends on controller authors.
 
-### 12.4. Các quyền cần thiết cho controller phải được mô tả rõ
+### 12.4. Required Controller Permissions Must Be Explicitly Defined
 
-Một custom controller quản lý `Widget` có thể cần:
+A custom controller managing `Widget` might need:
 
 ```yaml
 rules:
@@ -1324,39 +1324,39 @@ rules:
     verbs: ["get", "list", "watch", "create", "delete"]
 ```
 
-Đây là **phần `rules` minh họa** bên trong Role/ClusterRole, không phải manifest độc lập. Quyền cần thiết phụ thuộc controller có tạo Pod thật hay không và CRD có scope nào. Không tự cấp quyền `*` cho tất cả API groups/resources/verbs vì tiện triển khai.
+This is an **illustrative `rules` snippet** inside a Role/ClusterRole, not a standalone manifest. Actual required permissions depend on whether the controller creates real Pods and what scope the CRD uses. Never grant `*` across all API groups/resources/verbs out of convenience.
 
-### 12.5. Đánh giá chi phí và an toàn của API
+### 12.5. Evaluating API Cost and Safety
 
-- Tránh polling `list` toàn cluster liên tục khi watch/informer phù hợp.
-- Không đưa token, Secret hay dữ liệu người dùng nhạy cảm vào log hoặc URL.
-- Sử dụng ServiceAccount riêng, RBAC theo nhu cầu và authentication chuẩn của môi trường.
-- Cẩn trọng các subresource điều khiển phiên tương tác như `exec`, `portforward`, `attach` vì chúng có thể tạo đường tác động trực tiếp tới runtime.
-- Kiểm thử manifest/CRD trên version cluster đích và kiểm soát deprecation khi nâng cấp Kubernetes.
-- Sử dụng `kubectl auth can-i` để xác minh permission; kiểm thử chức năng thật để xác nhận admission, network, controller và runtime.
+- Avoid repeated cluster-wide `list` polling when watch/informers fit.
+- Never put tokens, Secrets, or sensitive user data into logs or URLs.
+- Use dedicated ServiceAccounts, least-privilege RBAC, and standard environment authentication.
+- Be cautious with interactive session subresources like `exec`, `portforward`, and `attach` since they open direct runtime access paths.
+- Test manifests/CRDs on the target cluster version and track deprecations during Kubernetes upgrades.
+- Use `kubectl auth can-i` to verify permissions; run functional tests to confirm admission, networking, controllers, and runtime.
 
 ---
 
-## 13. Một sơ đồ đối chiếu tổng thể
+## 13. An Overall Reference Diagram
 
 ```mermaid
 flowchart TB
-    F["Manifest YAML: apiVersion, kind, metadata"] --> GVK["GVK xác định kiểu dữ liệu"]
+    F["YAML Manifest: apiVersion, kind, metadata"] --> GVK["GVK identifies data type"]
     GVK --> DISC["Discovery / RESTMapper"]
     DISC --> GVR["GVR: group + version + resource"]
-    GVR --> SCOPE{"Scope của resource?"}
+    GVR --> SCOPE{"Resource scope?"}
     SCOPE -->|Namespaced| N["/api[s]/.../namespaces/{ns}/{resource}/{name}"]
     SCOPE -->|Cluster-scoped| C["/api[s]/.../{resource}/{name}"]
     N --> APISERVER["API server"]
     C --> APISERVER
     APISERVER --> RBAC["Authentication + Authorization + Admission"]
-    RBAC --> MAIN["Resource chính: spec/metadata"]
-    RBAC --> SUB["Subresource: status, scale, log, exec..."]
-    MAIN --> CTRL["Controller theo dõi và hội tụ"]
+    RBAC --> MAIN["Main resource: spec/metadata"]
+    RBAC --> SUB["Subresources: status, scale, log, exec..."]
+    MAIN --> CTRL["Controller watches and converges"]
     CTRL --> SUB
 ```
 
-Một ví dụ hoàn chỉnh:
+A complete example:
 
 ```text
 Manifest:
@@ -1385,88 +1385,88 @@ Subresource status URL:
   /apis/apps/v1/namespaces/demo-api/deployments/web/status
 ```
 
-Với Pod, dùng core group và `/api/v1/...`; với Node dùng đường dẫn cấp cluster và **không có namespace**. Đó là toàn bộ khác biệt thiết yếu cần ghi nhớ trước khi lập trình một client hoặc viết policy RBAC.
+For Pods, use the core group and `/api/v1/...`; for Nodes, use the cluster-level path **without a namespace**. That summarizes the essential distinctions to remember before programming a client or writing an RBAC policy.
 
 ---
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Vì sao `apiVersion: v1` của Pod khác với `apps/v1` của Deployment?**
+**1. Why does a Pod's `apiVersion: v1` differ from a Deployment's `apps/v1`?**
 
-Vì Pod thuộc **core group** có tên group rỗng; Deployment thuộc **named group `apps`**. API path tương ứng dùng `/api/v1` và `/apis/apps/v1`.
+Because Pods belong to the **core group** with an empty group name, while Deployments belong to the **named group `apps`**. Their API paths use `/api/v1` and `/apis/apps/v1`, respectively.
 
-**2. `kind: Deployment` có thể đưa nguyên chuỗi `Deployment` vào `resources` của RBAC không?**
+**2. Can `kind: Deployment` be placed verbatim as `"Deployment"` in RBAC `resources`?**
 
-Không. `kind` xác định kiểu đối tượng; RBAC `resources` dùng REST resource name, ở đây là `deployments` chữ thường, số nhiều, với `apiGroups: ["apps"]`.
+No. `kind` specifies the object type; RBAC `resources` uses the REST resource name, here lowercase plural `deployments`, with `apiGroups: ["apps"]`.
 
-**3. Một người dùng xem Pod được nhưng `kubectl logs` bị Forbidden. Cần xem quyền nào?**
+**3. A user can view Pods, yet `kubectl logs` returns Forbidden. Which permission should be checked?**
 
-`get pods/log` trong core group và namespace của Pod. `get pods` không tự cấp `get pods/log`.
+`get pods/log` in the core group and the Pod's namespace. `get pods` does not automatically grant `get pods/log`.
 
-**4. Có thể đặt một `Node` vào namespace `staging` bằng `metadata.namespace` không?**
+**4. Can a `Node` be placed in namespace `staging` using `metadata.namespace`?**
 
-Không. Scope của `nodes` là **cluster-scoped**. Namespace không phải trường định danh Node.
+No. `nodes` is **cluster-scoped**. Namespace is not an identifying field for Nodes.
 
-**5. Vì sao `kubectl scale` và `kubectl patch deployment` có thể cần quyền khác nhau?**
+**5. Why might `kubectl scale` and `kubectl patch deployment` require different permissions?**
 
-Một thao tác có thể đi qua `deployments/scale`; thao tác kia đi qua `deployments` chính. RBAC phân biệt parent và subresource.
+One operation can go through `deployments/scale`; the other goes through the main `deployments` resource. RBAC distinguishes parents from subresources.
 
-**6. Khi nào `status.observedGeneration` hữu ích?**
+**6. When is `status.observedGeneration` useful?**
 
-Khi cần biết controller đã quan sát cấu hình mới nhất chưa. Nếu `status.observedGeneration` còn thấp hơn `metadata.generation`, status có thể chưa phản ánh desired state hiện tại (với tài nguyên có các trường đó).
+When checking whether the controller has observed the latest configuration. If `status.observedGeneration` is lower than `metadata.generation`, status may not yet reflect the current desired state (for resources having those fields).
 
-**7. CRD có `scope: Namespaced` và kind `Widget`. Endpoint của một Widget ở `demo-api` là gì nếu group `demo.example.com`, version `v1`, plural `widgets`?**
+**7. A CRD has `scope: Namespaced` and kind `Widget`. What is the endpoint of a Widget in `demo-api` if group is `demo.example.com`, version `v1`, plural `widgets`?**
 
-`/apis/demo.example.com/v1/namespaces/demo-api/widgets/{name}`. CRD bản thân là resource cấp cluster; các Widget là resource namespaced theo cấu hình đó.
+`/apis/demo.example.com/v1/namespaces/demo-api/widgets/{name}`. The CRD itself is a cluster-level resource; Widget instances are namespaced per that configuration.
 
-**8. Vì sao `kubectl api-resources` hữu ích hơn việc đoán tên resource bằng cách thêm chữ `s` vào kind?**
+**8. Why is `kubectl api-resources` better than guessing resource names by adding `s` to `kind`?**
 
-Vì API discovery cung cấp resource name thực, version, scope, supported verbs và short names; một số tên/extension không tuân theo cách số nhiều đơn giản.
+Because API discovery provides the true resource name, version, scope, supported verbs, and short names; several names/extensions do not follow simple pluralization rules.
 
-**9. `RoleBinding` trỏ đến `ClusterRole` có tự cấp quyền `get nodes` cho user trong namespace đó không?**
+**9. Does a `RoleBinding` referencing a `ClusterRole` automatically grant `get nodes` to a user in that namespace?**
 
-Không. RoleBinding áp dụng quyền ở namespace của binding; để cấp quyền trên resource cấp cluster như `nodes`, cần cấp quyền phù hợp ở phạm vi cluster.
+No. A RoleBinding applies permissions within its binding namespace; granting permissions on cluster-scoped resources like `nodes` requires appropriate cluster-level bindings.
 
-**10. `POST /api/v1/namespaces/demo-api/pods/my-pod/eviction` khác gì `DELETE` Pod?**
+**10. How does `POST /api/v1/namespaces/demo-api/pods/my-pod/eviction` differ from `DELETE` on a Pod?**
 
-Nó gửi một **Eviction API request** qua subresource `pods/eviction`, có thể chịu chính sách gián đoạn như PDB; DELETE là thao tác xóa resource chính. Quyền RBAC và hành vi có thể khác nhau.
+It sends an **Eviction API request** through the `pods/eviction` subresource, which can respect disruption policies like PDBs; DELETE deletes the main resource directly. RBAC permissions and behavior can differ.
 
-**11. Vì sao operator có quyền cập nhật `widgets/status` vẫn có thể không được chỉnh `widgets/spec`?**
+**11. Why might an operator allowed to update `widgets/status` still be forbidden from editing `widgets/spec`?**
 
-Bởi status subresource là endpoint độc lập. RBAC có thể cho `update/patch` trên `widgets/status` và chỉ `get/list/watch` trên `widgets` chính.
+Because the status subresource is an independent endpoint. RBAC can allow `update/patch` on `widgets/status` while granting only `get/list/watch` on the main `widgets` resource.
 
-**12. Khi nâng cấp cluster, manifest dùng version cũ bị lỗi mapping. Cách xử lý?**
+**12. During a cluster upgrade, a manifest using an old version fails mapping. How should you handle it?**
 
-Kiểm tra API discovery của cluster mới, tìm group/version/resource còn được phục vụ, cập nhật manifest theo schema hiện hành và kiểm thử; không xem tắt validation là giải pháp thay API endpoint đã bị loại bỏ.
+Check the new cluster's API discovery, find served groups/versions/resources, update the manifest to the current schema, and test; never treat disabling validation as a substitute for a removed API endpoint.
 
 ---
 
-## 15. Bảng ghi nhớ và kết luận
+## 15. Cheat Sheet and Conclusion
 
-| Khi cần... | Hãy kiểm tra... | Ví dụ |
+| When You Need To... | Check... | Example |
 | --- | --- | --- |
-| Xác định kiểu object từ manifest | GVK: `apiVersion` và `kind` | `apps/v1`, `Deployment` |
-| Gọi REST API tài nguyên | GVR: group/version/resource | `apps/v1/deployments` |
-| Biết có cần namespace | Scope qua discovery | `pods`: true; `nodes`: false |
-| Biết ai được đọc/sửa | RBAC: group, resource, verb, namespace | `get pods/log` trong `demo-api` |
-| Đọc trạng thái controller | Resource object và subresource `/status` | `deployments/web/status` |
-| Điều chỉnh replica | Giao diện `/scale` và workload controller | `deployments/web/scale` |
-| Xem log hay vào container | Subresource chuyên biệt | `pods/log`, `pods/exec` |
-| Làm việc với API mở rộng | CRD/APIService và discovery | `widgets.demo.example.com` |
-| Chẩn đoán lỗi 404/403 | Endpoint, namespace, group/version, verb, quyền | `kubectl auth can-i`, `api-resources` |
+| Identify object type from manifest | GVK: `apiVersion` and `kind` | `apps/v1`, `Deployment` |
+| Call the resource REST API | GVR: group/version/resource | `apps/v1/deployments` |
+| Know if namespace is required | Scope via discovery | `pods`: true; `nodes`: false |
+| Know who can read/edit | RBAC: group, resource, verb, namespace | `get pods/log` in `demo-api` |
+| Read controller status | Resource object and `/status` subresource | `deployments/web/status` |
+| Adjust replicas | `/scale` interface and workload controller | `deployments/web/scale` |
+| View logs or enter a container | Specialized subresources | `pods/log`, `pods/exec` |
+| Work with extension APIs | CRD/APIService and discovery | `widgets.demo.example.com` |
+| Diagnose 404/403 errors | Endpoint, namespace, group/version, verb, permissions | `kubectl auth can-i`, `api-resources` |
 
-**Nguyên tắc trung tâm:** Manifest mô tả đối tượng bằng **GVK**; API thao tác các tập đối tượng bằng **GVR**; mỗi resource có **scope** rõ ràng; subresource mở ra giao diện riêng cho những chức năng như **status, scale và logs**. Nhận diện đúng bốn lớp này giúp bạn triển khai workload, phân quyền theo đặc quyền tối thiểu, vận hành controller/HPA và xử lý sự cố Kubernetes nhất quán theo trạng thái mong muốn.
+**Core principle:** Manifests describe objects using **GVK**; the API operates on collections using **GVR**; every resource has a clear **scope**; subresources expose dedicated interfaces for capabilities like **status, scale, and logs**. Identifying these four layers accurately helps you deploy workloads, enforce least-privilege RBAC, operate controllers/HPA, and troubleshoot Kubernetes consistently according to desired state.
 
-### Tài liệu tham khảo
+### References
 
-- [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/) — Tổ chức resource, thao tác và cơ chế API.
-- [Kubernetes API Overview](https://kubernetes.io/docs/reference/using-api/) — Tài liệu sử dụng Kubernetes API.
-- [API Reference](https://kubernetes.io/docs/reference/kubernetes-api/) — Nhóm API, object và endpoint theo phiên bản.
-- [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/) — Tên và danh tính object.
-- [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/) — Phạm vi quản lý namespaced.
-- [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Rule cho API groups, resources và verbs.
-- [Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/) — CRD và custom resources.
-- [Extend the Kubernetes API with CustomResourceDefinitions](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/) — Khai báo CRD và subresources.
-- [API Aggregation Layer](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/) — Aggregated API server.
-- [kubectl api-resources](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_api-resources/) — Discovery tài nguyên.
-- [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/) — Kiểm tra quyền.
+- [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/) — Resource organization, operations, and API mechanisms.
+- [Kubernetes API Overview](https://kubernetes.io/docs/reference/using-api/) — Guide to using the Kubernetes API.
+- [API Reference](https://kubernetes.io/docs/reference/kubernetes-api/) — API groups, objects, and endpoints by version.
+- [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/) — Object names and identities.
+- [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/) — Namespaced management scopes.
+- [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Rules for API groups, resources, and verbs.
+- [Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/) — CRDs and custom resources.
+- [Extend the Kubernetes API with CustomResourceDefinitions](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/) — Declaring CRDs and subresources.
+- [API Aggregation Layer](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/) — Aggregated API servers.
+- [kubectl api-resources](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_api-resources/) — Resource discovery.
+- [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/) — Permission checks.

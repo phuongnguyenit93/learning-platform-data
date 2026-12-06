@@ -1,37 +1,37 @@
-# Quản lý bộ đệm, flush và đóng tài nguyên
+# Managing Buffers, Flushing, and Resource Closing
 
-Khi ghi JSON bằng Jackson Streaming API, `JsonGenerator` không nhất thiết ghi từng ký tự hoặc byte xuống đích ngay tại thời điểm gọi `writeString()`, `writeNumber()` hay `writeFieldName()`. Generator thường giữ dữ liệu trong bộ đệm nội bộ rồi ghi theo từng đợt. Cách làm này giảm số lần gọi I/O và cải thiện hiệu suất, nhưng cũng có nghĩa dữ liệu vừa ghi có thể vẫn đang nằm trong bộ đệm.
+When writing JSON with the Jackson Streaming API, `JsonGenerator` does not necessarily write every character or byte to the destination at the exact moment `writeString()`, `writeNumber()`, or `writeFieldName()` is called. The generator normally holds data in an internal buffer and writes it out in batches. This reduces the number of I/O calls and improves performance, though it also means recently written data may still reside in a buffer.
 
-Ba thao tác cần hiểu rõ là:
+Three operations must be clearly understood:
 
-- **Buffering:** giữ tạm dữ liệu trước khi chuyển xuống `OutputStream` hoặc `Writer`.
-- **`flush()`:** đẩy dữ liệu đang chờ trong generator xuống đích; tùy cấu hình, thao tác flush còn được chuyển tiếp đến stream/writer bên dưới.
-- **`close()`:** kết thúc generator, xử lý phần JSON còn mở theo cấu hình và đóng hoặc nhường quyền quản lý tài nguyên đầu ra theo chính sách của generator.
+- **Buffering:** temporarily holding data before passing it down to an `OutputStream` or `Writer`.
+- **`flush()`:** pushing pending data from the generator down to the destination; depending on configuration, the flush call may also be forwarded to the underlying stream/writer.
+- **`close()`:** terminating the generator, handling any open JSON structures per configuration, and closing or yielding management of the output resource according to the generator's policy.
 
-Quản lý đúng ba phần này giúp tránh dữ liệu bị giữ trong bộ đệm, tránh đóng nhầm stream do thành phần khác sở hữu và bảo đảm tài nguyên được giải phóng kể cả khi quá trình ghi phát sinh exception.
+Managing these three parts properly prevents data from staying stuck in buffers, avoids accidentally closing a stream owned by another component, and ensures resources are released even when writing throws an exception.
 
-## 1. JsonGenerator ghi dữ liệu qua các lớp bộ đệm
+## 1. JsonGenerator Writes Data Through Buffer Layers
 
-Một luồng ghi JSON thường có các thành phần:
+A JSON write flow typically involves these components:
 
 ```text
-Ứng dụng
+Application
    │ writeStartObject(), writeStringField(), ...
    ▼
 JsonGenerator
-   │ bộ đệm nội bộ của Jackson
+   │ Jackson internal buffer
    ▼
-OutputStream hoặc Writer
-   │ có thể có BufferedOutputStream / BufferedWriter
+OutputStream or Writer
+   │ possibly BufferedOutputStream / BufferedWriter
    ▼
-Hệ điều hành, file hoặc kết nối mạng
+Operating system, file, or network connection
 ```
 
-`JsonGenerator` chuyển các lệnh ghi thành cú pháp JSON và có thể giữ byte/ký tự trong buffer nội bộ. Khi buffer đầy, generator tự ghi một phần dữ liệu xuống output target. Khi ứng dụng gọi `flush()`, generator đẩy phần dữ liệu còn chờ xuống target.
+`JsonGenerator` converts write calls into JSON syntax and may hold bytes/characters in an internal buffer. When the buffer fills up, the generator automatically flushes part of the data to the output target. When the application calls `flush()`, the generator pushes pending data down to the target.
 
-Nếu target cũng là một wrapper có bộ đệm, ví dụ `BufferedOutputStream` hoặc `BufferedWriter`, dữ liệu sau khi rời buffer của Jackson vẫn có thể nằm trong buffer của wrapper. Việc flush generator có chuyển tiếp lệnh flush xuống target hay không phụ thuộc feature `FLUSH_PASSED_TO_STREAM`.
+If the target is itself a buffered wrapper, such as `BufferedOutputStream` or `BufferedWriter`, data leaving Jackson's buffer can still sit in the wrapper's buffer. Whether flushing the generator forwards the flush call to the target depends on the `FLUSH_PASSED_TO_STREAM` feature.
 
-Ví dụ tạo generator từ output stream:
+Example creating a generator from an output stream:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -53,13 +53,13 @@ try (OutputStream output = Files.newOutputStream(Path.of("order.json"));
 }
 ```
 
-Khi khối `try` kết thúc, try-with-resources gọi `close()` trên generator rồi trên output stream. Generator hoàn tất phần ghi của nó; output stream sau đó được đóng. Cách này phù hợp khi đoạn code tạo và sở hữu cả hai tài nguyên.
+When the `try` block ends, try-with-resources calls `close()` on the generator and then on the output stream. The generator finishes writing its portion; the output stream is then closed. This fits cases where the same code block creates and owns both resources.
 
-## 2. Buffering giúp ích điều gì?
+## 2. How Does Buffering Help?
 
-Nếu generator ghi xuống stream sau từng ký tự, số lần gọi I/O có thể rất lớn. Bộ đệm gom nhiều phần dữ liệu lại rồi ghi theo từng khối, nhờ đó giảm overhead.
+If the generator wrote to the stream after every single character, the number of I/O calls would be huge. A buffer groups multiple pieces of data and writes them in chunks, reducing overhead.
 
-Ví dụ:
+Example:
 
 ```java
 generator.writeStartObject();
@@ -69,54 +69,54 @@ generator.writeBooleanField("active", true);
 generator.writeEndObject();
 ```
 
-Các lệnh trên cập nhật luồng output của generator. Ứng dụng không cần tự tạo chuỗi JSON hoàn chỉnh rồi mới ghi; generator quản lý bộ đệm và việc escape ký tự cho JSON.
+These calls update the generator's output stream. The application does not need to build a complete JSON string before writing; the generator manages buffering and JSON character escaping.
 
-Jackson có buffer nội bộ thông qua cơ chế quản lý I/O của factory. Có thể bọc thêm target bằng `BufferedOutputStream` hoặc `BufferedWriter`, nhưng không phải lúc nào cũng cần. Thêm nhiều lớp buffer có thể làm tăng độ phức tạp của vòng đời tài nguyên và khiến ứng dụng phải hiểu rõ flush ở từng lớp.
+Jackson has an internal buffer through its factory's I/O management. You can wrap the target with `BufferedOutputStream` or `BufferedWriter`, though that is not always necessary. Adding extra buffer layers can complicate resource lifecycles and force the application to track flushing across every layer.
 
-Hãy bắt đầu với generator và output target phù hợp. Chỉ thêm buffer bên ngoài khi có lý do đo đạc hoặc yêu cầu cụ thể về I/O.
+Start with a generator and an appropriate output target. Add external buffering only when justified by measurements or specific I/O requirements.
 
-## 3. flush() làm gì?
+## 3. What Does flush() Do?
 
-`JsonGenerator.flush()` yêu cầu generator đẩy dữ liệu đang giữ trong buffer nội bộ xuống output target. `flush()` không kết thúc object/array JSON, không kết thúc generator và không đóng output stream.
+`JsonGenerator.flush()` asks the generator to push data currently held in its internal buffer down to the output target. `flush()` does not close any JSON object/array, does not terminate the generator, and does not close the output stream.
 
-Ví dụ:
+Example:
 
 ```java
 generator.writeStartObject();
 generator.writeStringField("status", "PROCESSING");
 generator.flush();
 
-// Generator vẫn có thể tiếp tục ghi.
+// The generator can still continue writing.
 generator.writeNumberField("progress", 50);
 generator.writeEndObject();
 generator.flush();
 ```
 
-Lần flush đầu đẩy dữ liệu đã ghi đến thời điểm đó xuống target, nhưng object JSON vẫn đang mở. Ứng dụng tiếp tục ghi `progress` rồi đóng object. Lần flush sau đẩy phần còn lại xuống target.
+The first flush pushes the data written up to that point down to the target, while the JSON object remains open. The application continues writing `progress` and then closes the object. The second flush pushes the remaining data down to the target.
 
-Trong một JSON document thông thường, thường chỉ cần để generator tự flush khi buffer đầy và gọi `close()` khi hoàn tất. Gọi `flush()` sau mỗi field thường tạo nhiều thao tác I/O không cần thiết và có thể làm giảm throughput.
+For an ordinary JSON document, it is usually sufficient to let the generator flush automatically as buffers fill and call `close()` upon completion. Calling `flush()` after every field creates unnecessary I/O operations and can degrade throughput.
 
-### 3.1. Khi nào nên gọi flush()?
+### 3.1. When should flush() be called?
 
-Flush có ích khi dữ liệu cần được chuyển xuống target trước khi generator kết thúc, chẳng hạn:
+Flushing is useful when data needs to reach the target before the generator finishes, such as:
 
-- Ghi một phần kết quả ra kết nối đang mở và bên nhận cần nhận sớm.
-- Ghi từng record theo một giao thức streaming có ranh giới record rõ ràng.
-- Sau khi ghi xong một phần log hoặc một đoạn output, ứng dụng cần các lớp bên dưới nhận dữ liệu.
-- Đang dùng `BufferedOutputStream`/`BufferedWriter` và muốn đẩy cả buffer của wrapper xuống lớp tiếp theo.
+- Writing partial results to an open connection where the receiver needs early delivery.
+- Writing individual records over a streaming protocol with explicit record boundaries.
+- After writing a log entry or output segment when lower layers need to receive the data immediately.
+- Using `BufferedOutputStream`/`BufferedWriter` and wanting to push the wrapper's buffer down to the next layer.
 
-Với JSON document thông thường ghi ra file, flush trước khi close thường không cần thiết vì `close()` sẽ hoàn tất việc ghi. Hãy gọi flush tại ranh giới có ý nghĩa với giao thức hoặc ứng dụng, không gọi lặp lại một cách máy móc.
+For a regular JSON document written to a file, flushing before closing is usually unnecessary because `close()` completes writing. Call flush at boundaries meaningful to the protocol or application, not mechanically on every write.
 
-## 4. FLUSH_PASSED_TO_STREAM điều khiển việc chuyển tiếp flush
+## 4. FLUSH_PASSED_TO_STREAM Controls Flush Forwarding
 
-Jackson cung cấp `JsonGenerator.Feature.FLUSH_PASSED_TO_STREAM`. Feature này quyết định liệu lệnh `JsonGenerator.flush()` có được chuyển tiếp đến `flush()` của output target bên dưới hay không.
+Jackson provides `JsonGenerator.Feature.FLUSH_PASSED_TO_STREAM`. This feature determines whether calling `JsonGenerator.flush()` forwards `flush()` to the underlying output target.
 
-- Khi bật, generator flush buffer nội bộ rồi gọi flush trên `OutputStream` hoặc `Writer` được dùng làm target.
-- Khi tắt, generator vẫn đẩy buffer nội bộ của nó xuống target, nhưng không yêu cầu target flush buffer riêng của target.
+- When enabled, the generator flushes its internal buffer and then calls flush on the target `OutputStream` or `Writer`.
+- When disabled, the generator still pushes its internal buffer down to the target, but does not ask the target to flush its own buffer.
 
-Feature này mặc định được bật trong Jackson Core thông dụng.
+This feature is enabled by default in standard Jackson Core.
 
-Ví dụ tắt việc chuyển tiếp flush:
+Example disabling flush forwarding:
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -124,35 +124,35 @@ import com.fasterxml.jackson.core.JsonGenerator;
 generator.disable(JsonGenerator.Feature.FLUSH_PASSED_TO_STREAM);
 ```
 
-Giả sử target là `BufferedOutputStream`. Khi gọi `generator.flush()` với feature bị tắt, byte có thể đã được chuyển khỏi buffer của Jackson sang buffer của `BufferedOutputStream`, nhưng wrapper vẫn chưa đẩy byte xuống stream bên dưới. Nếu cần đẩy cả lớp wrapper, ứng dụng có thể gọi `output.flush()` trực tiếp hoặc giữ feature chuyển tiếp flush được bật.
+Suppose the target is a `BufferedOutputStream`. When `generator.flush()` is called with this feature disabled, bytes may move from Jackson's buffer into `BufferedOutputStream`'s buffer, yet the wrapper has not pushed bytes to the underlying stream. If the wrapper layer must be flushed too, the application can call `output.flush()` directly or leave flush forwarding enabled.
 
-Thông thường không cần tắt feature này. Chỉ thay đổi khi ứng dụng chủ động quản lý nhiều lớp buffer và hiểu rõ thời điểm dữ liệu phải được đẩy xuống từng lớp.
+Normally, there is no need to disable this feature. Change it only when the application actively manages multiple buffer layers and knows exactly when data must be pushed to each layer.
 
-## 5. close() khác flush() như thế nào?
+## 5. How Does close() Differ from flush()?
 
-`close()` kết thúc vòng đời của `JsonGenerator`. Sau khi generator đóng, không được tiếp tục gọi các phương thức ghi trên generator đó.
+`close()` ends the lifecycle of `JsonGenerator`. Once a generator is closed, no further write methods may be called on it.
 
-Những việc liên quan đến close gồm:
+Operations involved in closing include:
 
-1. Hoàn tất nội dung JSON còn mở theo chính sách `AUTO_CLOSE_JSON_CONTENT`.
-2. Đẩy dữ liệu còn trong buffer của generator ra target.
-3. Đóng target nếu generator chịu trách nhiệm quản lý target theo `AUTO_CLOSE_TARGET` hoặc theo trạng thái resource được factory quản lý.
-4. Giải phóng tài nguyên nội bộ của generator.
+1. Completing any still-open JSON content according to the `AUTO_CLOSE_JSON_CONTENT` policy.
+2. Pushing any remaining data in the generator's buffer to the target.
+3. Closing the target if the generator is responsible for managing it under `AUTO_CLOSE_TARGET` or factory-managed resource rules.
+4. Releasing the generator's internal resources.
 
-`flush()` chỉ đẩy dữ liệu đang chờ; generator vẫn mở để tiếp tục ghi. `close()` kết thúc generator và thực hiện các bước hoàn tất cần thiết.
+`flush()` only pushes pending data; the generator stays open for further writing. `close()` terminates the generator and performs necessary finalization steps.
 
-| Thao tác | Đẩy buffer của generator | Kết thúc generator | Đóng target theo cấu hình |
+| Operation | Pushes generator buffer | Terminates generator | Closes target per configuration |
 | --- | --- | --- | --- |
-| `flush()` | Có | Không | Không |
-| `close()` | Có, như một phần của quá trình đóng | Có | Có thể, tùy quyền quản lý target và feature |
+| `flush()` | Yes | No | No |
+| `close()` | Yes, as part of closing | Yes | Possibly, depending on target ownership and feature |
 
-Không nên dùng `flush()` thay cho `close()`. Nếu generator không được đóng, tài nguyên nội bộ có thể không được giải phóng và target có thể không được hoàn tất đúng cách.
+Do not use `flush()` as a substitute for `close()`. If the generator is not closed, internal resources may leak and the target may not be finalized properly.
 
-## 6. AUTO_CLOSE_TARGET và quyền sở hữu stream
+## 6. AUTO_CLOSE_TARGET and Stream Ownership
 
-`JsonGenerator.Feature.AUTO_CLOSE_TARGET` điều khiển việc generator có tự đóng output target khi generator được đóng hay không. Trong cấu hình thông dụng, feature này mặc định bật.
+`JsonGenerator.Feature.AUTO_CLOSE_TARGET` controls whether the generator closes the output target when the generator itself closes. In typical configurations, this feature is enabled by default.
 
-Khi generator tạo từ một stream mà chính đoạn code đó sở hữu, để mặc định là hợp lý:
+When the generator is created from a stream owned by the same block of code, keeping the default makes sense:
 
 ```java
 try (OutputStream output = Files.newOutputStream(path);
@@ -163,9 +163,9 @@ try (OutputStream output = Files.newOutputStream(path);
 }
 ```
 
-Khi generator được tạo từ stream do thành phần khác sở hữu, việc generator tự đóng stream có thể gây lỗi. Ví dụ, một thư viện nhận `OutputStream` từ caller để ghi một phần JSON, nhưng caller còn cần tiếp tục dùng stream sau khi generator kết thúc.
+When the generator is created from a stream owned by another component, letting the generator close the stream can cause errors. For instance, a library receives an `OutputStream` from a caller to write one JSON segment, and the caller still needs to use the stream after the generator finishes.
 
-Trong trường hợp đó, có thể tắt auto-close target:
+In that case, disable auto-close target:
 
 ```java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -178,48 +178,48 @@ try (OutputStream output = Files.newOutputStream(path)) {
         generator.writeEndObject();
     }
 
-    // Generator đã đóng, nhưng output vẫn do khối bên ngoài quản lý.
+    // The generator is closed, while output remains managed by the outer block.
     output.write('\n');
 }
 ```
 
-Ví dụ này minh họa quyền sở hữu tài nguyên: khối ngoài tạo và đóng `output`; generator chỉ sử dụng nó và không tự đóng target khi generator được đóng. Khi khối ngoài kết thúc, `output` mới được đóng.
+This example illustrates resource ownership: the outer block creates and closes `output`; the generator merely uses it and does not close the target when closing itself. Only when the outer block exits is `output` closed.
 
-Trong các phiên bản Jackson mới, cấu hình stream feature có thể được biểu diễn qua `StreamWriteFeature.AUTO_CLOSE_TARGET` trong API builder/configuration mới hơn. Hãy dùng API tương ứng với phiên bản dependency của dự án; `JsonGenerator.Feature.AUTO_CLOSE_TARGET` vẫn là cách quen thuộc trong nhiều ví dụ Jackson 2.x.
+In newer Jackson versions, stream feature configuration can be expressed via `StreamWriteFeature.AUTO_CLOSE_TARGET` in the newer builder/configuration API. Use the API matching your project's dependency version; `JsonGenerator.Feature.AUTO_CLOSE_TARGET` remains familiar across many Jackson 2.x examples.
 
-Lưu ý: nếu factory tự tạo stream từ `File` hoặc một nguồn tài nguyên do factory quản lý, factory có thể xem đó là resource managed và đóng nó khi generator đóng. Muốn caller quản lý vòng đời, hãy truyền một `OutputStream`/`Writer` do caller tạo và cấu hình quyền sở hữu rõ ràng.
+Note: if the factory itself opens a stream from a `File` or another factory-managed resource, the factory may treat it as a managed resource and close it when the generator closes. If the caller must manage the lifecycle, pass a caller-created `OutputStream`/`Writer` and configure ownership explicitly.
 
-## 7. AUTO_CLOSE_JSON_CONTENT: đóng cấu trúc JSON còn mở
+## 7. AUTO_CLOSE_JSON_CONTENT: Closing Open JSON Structures
 
-`JsonGenerator.Feature.AUTO_CLOSE_JSON_CONTENT` điều khiển việc generator tự hoàn tất object hoặc array chưa được đóng khi `close()` được gọi. Feature này mặc định bật trong Jackson Core thông dụng.
+`JsonGenerator.Feature.AUTO_CLOSE_JSON_CONTENT` controls whether the generator automatically completes unclosed objects or arrays when `close()` is called. This feature is enabled by default in standard Jackson Core.
 
-Ví dụ:
+Example:
 
 ```java
 JsonGenerator generator = factory.createGenerator(output);
 generator.writeStartObject();
 generator.writeStringField("id", "ORD-1001");
-// Quên writeEndObject()
+// Forgot writeEndObject()
 generator.close();
 ```
 
-Với `AUTO_CLOSE_JSON_CONTENT` bật, generator có thể tự ghi token kết thúc object trước khi đóng. Điều này giúp output có cấu trúc JSON hoàn chỉnh trong một số trường hợp, nhưng không nên dựa vào nó để thay thế việc quản lý cặp start/end một cách chính xác.
+With `AUTO_CLOSE_JSON_CONTENT` enabled, the generator can automatically write the closing token for the open object before closing. This helps produce syntactically complete JSON in certain cases, but should not replace proper management of start/end pairs.
 
-Đối với array lồng trong object, generator sẽ hoàn tất các cấu trúc đang mở theo thứ tự cần thiết để đóng các container. Tuy nhiên, tự động đóng không thể sửa mọi lỗi logic, chẳng hạn field đang chờ value hoặc ứng dụng đã ghi một chuỗi token không đúng hợp đồng.
+For arrays nested inside objects, the generator closes open structures in the order required to finish the containers. However, auto-closing cannot fix every logic error, such as a field still waiting for a value or an application writing an invalid token sequence that violates the contract.
 
-Nếu tắt feature:
+If the feature is disabled:
 
 ```java
 generator.disable(JsonGenerator.Feature.AUTO_CLOSE_JSON_CONTENT);
 ```
 
-generator sẽ không tự thêm token đóng cho các container còn mở khi close. Nếu code quên `writeEndObject()` hoặc `writeEndArray()`, output có thể là JSON không hoàn chỉnh và parser phía nhận sẽ báo lỗi.
+the generator will not automatically append closing tokens for unclosed containers on close. If code omits `writeEndObject()` or `writeEndArray()`, the output may be incomplete JSON and the receiving parser will report an error.
 
-Vì vậy, thông thường nên giữ feature mặc định và vẫn viết rõ các lệnh `writeEndObject()`/`writeEndArray()`. Cấu trúc start/end tường minh giúp code dễ đọc, dễ kiểm tra và không phụ thuộc vào việc generator tự sửa phần kết thúc.
+Therefore, it is normally best to keep the default feature enabled while still explicitly writing `writeEndObject()`/`writeEndArray()`. Explicit start/end structures make code easier to read, easier to test, and independent of the generator auto-fixing the tail.
 
-## 8. Kết hợp try-with-resources để không rò rỉ tài nguyên
+## 8. Combining try-with-resources to Prevent Resource Leaks
 
-Java try-with-resources tự động gọi `close()` trên tài nguyên khi rời khỏi khối, kể cả khi có exception. `JsonGenerator` triển khai `Closeable`, vì vậy có thể dùng trực tiếp.
+Java try-with-resources automatically invokes `close()` on resources when exiting the block, even if an exception is thrown. `JsonGenerator` implements `Closeable`, so it can be used directly.
 
 ```java
 try (JsonGenerator generator = factory.createGenerator(output)) {
@@ -230,7 +230,7 @@ try (JsonGenerator generator = factory.createGenerator(output)) {
 }
 ```
 
-Khi generator là tài nguyên duy nhất do đoạn code sở hữu, đây là cách đơn giản. Nếu output target cũng do đoạn code sở hữu và cần kiểm soát rõ thứ tự đóng, khai báo cả hai tài nguyên trong cùng try-with-resources:
+When the generator is the only resource owned by the code snippet, this is simple. If the output target is also owned by the code and closing order must be explicit, declare both resources in the same try-with-resources statement:
 
 ```java
 try (OutputStream output = Files.newOutputStream(path);
@@ -242,13 +242,13 @@ try (OutputStream output = Files.newOutputStream(path);
 }
 ```
 
-Java đóng tài nguyên theo thứ tự ngược với thứ tự khai báo: generator đóng trước, rồi output đóng sau. Điều này phù hợp vì generator cần target còn mở trong lúc hoàn tất việc ghi.
+Java closes resources in reverse order of declaration: the generator closes first, and then `output` closes. This works well because the generator needs the target to remain open while finalizing writes.
 
-Nếu generator mặc định tự đóng target, việc output được đóng lần nữa bởi try-with-resources thường được các stream chuẩn hỗ trợ an toàn, nhưng quản lý ownership rõ ràng vẫn giúp tránh phụ thuộc vào hành vi của một implementation stream cụ thể.
+If the generator closes the target automatically by default, closing `output` a second time via try-with-resources is generally idempotent on standard streams, though explicit ownership management avoids relying on the behavior of a particular stream implementation.
 
-## 9. BufferedOutputStream và BufferedWriter
+## 9. BufferedOutputStream and BufferedWriter
 
-Ứng dụng có thể bọc target bằng buffer bên ngoài:
+An application can wrap a target in an external buffer:
 
 ```java
 try (OutputStream file = Files.newOutputStream(path);
@@ -262,27 +262,27 @@ try (OutputStream file = Files.newOutputStream(path);
 }
 ```
 
-Ở đây có thể tồn tại ít nhất hai lớp buffer: buffer của generator và buffer của `BufferedOutputStream`. Với `FLUSH_PASSED_TO_STREAM` bật, `generator.flush()` chuyển tiếp flush xuống wrapper, nhờ đó wrapper đẩy dữ liệu của nó xuống file stream.
+Here at least two buffer layers may exist: the generator's buffer and `BufferedOutputStream`'s buffer. With `FLUSH_PASSED_TO_STREAM` enabled, `generator.flush()` forwards the flush down to the wrapper, causing the wrapper to push its buffered data to the file stream.
 
-Nếu feature này tắt, `generator.flush()` chỉ đẩy buffer Jackson vào `BufferedOutputStream`; wrapper có thể vẫn giữ dữ liệu. Khi đó cần gọi `buffered.flush()` nếu ứng dụng thực sự cần đẩy buffer wrapper tại thời điểm đó.
+If this feature is disabled, `generator.flush()` pushes Jackson's buffer into `BufferedOutputStream`, and the wrapper may still retain the data. In that case, call `buffered.flush()` if the application truly needs the wrapper buffer pushed at that moment.
 
-Với `Writer`, nguyên tắc tương tự áp dụng cho `BufferedWriter`. Cần phân biệt encoding và loại target: nếu ghi JSON ra `OutputStream`, factory có thể dùng `JsonEncoding.UTF8`; nếu ghi qua `Writer`, encoding đã được quyết định bởi writer mà caller cung cấp.
+For `Writer`, the same principle applies to `BufferedWriter`. Distinguish encoding and target type: when writing JSON to an `OutputStream`, the factory can use `JsonEncoding.UTF8`; when writing through a `Writer`, the encoding has already been chosen by the caller-provided writer.
 
-Không thêm nhiều lớp buffer chỉ theo thói quen. Hãy đo hiệu năng và chọn một cấu trúc đơn giản, rõ quyền sở hữu.
+Do not stack multiple buffer layers out of habit. Measure performance and pick a simple setup with clear ownership.
 
-## 10. Flush không đồng nghĩa với dữ liệu đã bền vững trên đĩa
+## 10. Flush Does Not Mean Data Is Durable on Disk
 
-Flush thường có nghĩa dữ liệu đang nằm trong các buffer của generator/wrapper được chuyển xuống lớp bên dưới. Điều đó không nhất thiết đồng nghĩa dữ liệu đã được ghi bền vững xuống thiết bị lưu trữ.
+Flushing generally means data residing in generator/wrapper buffers is handed down to the underlying layer. It does not necessarily mean data has been durably persisted to physical storage.
 
-Ví dụ, `OutputStream.flush()` không phải API đồng bộ hóa vật lý tương đương `FileDescriptor.sync()` hoặc `FileChannel.force(...)`. Nếu ứng dụng cần bảo đảm dữ liệu file được đẩy xuống storage theo yêu cầu durability, phải dùng cơ chế của tầng file/hệ điều hành phù hợp.
+For instance, `OutputStream.flush()` is not a physical synchronization API equivalent to `FileDescriptor.sync()` or `FileChannel.force(...)`. If the application requires file data to be synced to storage for durability, it must use the appropriate file/OS-level mechanism.
 
-Tương tự, flush một response HTTP không bảo đảm client đã nhận và xử lý dữ liệu. Nó chỉ yêu cầu các lớp output đẩy dữ liệu đang buffer về phía kết nối; lỗi mạng hoặc việc client ngắt kết nối vẫn có thể xảy ra.
+Likewise, flushing an HTTP response does not guarantee the client has received and processed the data. It only tells output layers to push buffered data toward the connection; network errors or client disconnects can still occur.
 
-Vì vậy, hãy dùng đúng thuật ngữ: flush đẩy buffer; close kết thúc tài nguyên; durability và delivery là các vấn đề ở tầng khác.
+Therefore, use accurate terminology: flush pushes buffers; close finalizes resources; durability and delivery are concerns at other layers.
 
-## 11. Ghi JSON từng phần trên một kết nối đang mở
+## 11. Writing Partial JSON Over an Open Connection
 
-Trong một luồng phản hồi dài hoặc giao thức truyền record, ứng dụng có thể cần ghi một phần dữ liệu rồi flush để bên nhận bắt đầu xử lý. Ví dụ, nếu hệ thống dùng NDJSON (mỗi dòng là một JSON document độc lập), có thể ghi một object, thêm newline rồi flush tại ranh giới record:
+In a long-running response stream or record-streaming protocol, an application may need to write partial data and flush so the receiver can start processing. For instance, if the system uses NDJSON (each line is an independent JSON document), you can write an object, append a newline, and flush at record boundaries:
 
 ```java
 try (JsonGenerator generator = factory.createGenerator(output)) {
@@ -300,15 +300,15 @@ try (JsonGenerator generator = factory.createGenerator(output)) {
 }
 ```
 
-Đây là ví dụ về giao thức NDJSON do ứng dụng lựa chọn. Một JSON document chuẩn thông thường chỉ có một giá trị gốc; nhiều object nối tiếp cần quy ước framing rõ ràng như newline-delimited JSON hoặc length-prefix. `flush()` không tự tạo ranh giới record và cũng không làm một JSON document chưa hoàn chỉnh trở thành hợp lệ.
+This is an example of an application-chosen NDJSON protocol. A standard JSON document normally has only one root value; consecutive objects require explicit framing conventions such as newline-delimited JSON or length-prefixing. `flush()` does not create record boundaries and does not make an incomplete JSON document valid.
 
-Với NDJSON, mỗi record phải được ghi hoàn chỉnh trước newline và flush. Nếu ứng dụng cần một JSON array duy nhất, hãy giữ array mở, ghi từng phần tử theo cú pháp array và đóng array trước khi kết thúc generator.
+With NDJSON, each record must be written completely before the newline and flush. If the application needs a single JSON array, keep the array open, write each element according to array syntax, and close the array before finishing the generator.
 
-## 12. Xử lý exception khi ghi
+## 12. Exception Handling During Writing
 
-Ghi JSON có thể thất bại do lỗi I/O, stream bị đóng sớm, client ngắt kết nối hoặc lỗi dữ liệu khi serializer chuyển đổi property. Try-with-resources giúp gọi `close()` ngay cả khi thân khối phát sinh exception.
+JSON writing can fail due to I/O errors, prematurely closed streams, client disconnects, or data errors when a serializer converts properties. Try-with-resources ensures `close()` is called even when the block body throws an exception.
 
-Ví dụ:
+Example:
 
 ```java
 try (JsonGenerator generator = factory.createGenerator(output)) {
@@ -317,20 +317,20 @@ try (JsonGenerator generator = factory.createGenerator(output)) {
     generator.writeNumberField("total", order.getTotal().doubleValue());
     generator.writeEndObject();
 } catch (IOException e) {
-    // Ghi nhận lỗi I/O và xử lý theo ngữ cảnh của ứng dụng.
-    throw new UncheckedIOException("Không thể ghi JSON", e);
+    // Log the I/O error and handle it in the application's context.
+    throw new UncheckedIOException("Failed to write JSON", e);
 }
 ```
 
-Trong code thực tế, không nên chuyển `BigDecimal` sang `double` nếu cần giữ chính xác số thập phân; ví dụ trên chỉ minh họa luồng exception. Có thể dùng `generator.writeNumber(order.getTotal().toPlainString())` hoặc API ghi số phù hợp để giữ giá trị decimal theo hợp đồng.
+In production code, avoid converting `BigDecimal` to `double` if exact decimal precision must be preserved; the example above merely illustrates exception flow. Use `generator.writeNumber(order.getTotal().toPlainString())` or an appropriate numeric write API to preserve the decimal value per contract.
 
-Nếu `close()` cũng phát sinh lỗi trong lúc một exception khác đang được ném, try-with-resources giữ lỗi đóng như suppressed exception. Điều này giúp không làm mất exception gốc từ thân khối.
+If `close()` also throws an error while another exception is already being propagated, try-with-resources attaches the close error as a suppressed exception. This preserves the original exception from the block body.
 
-## 13. Cấu hình feature ở đâu?
+## 13. Where to Configure Features?
 
-Các feature liên quan đến vòng đời generator thường có thể được đặt trên generator cụ thể hoặc cấu hình ở factory để áp dụng cho generator được tạo từ factory đó.
+Features governing the generator lifecycle can usually be set on a specific generator or configured on the factory to apply to generators created from that factory.
 
-Ví dụ cấu hình ngay trên generator:
+Example configuring directly on the generator:
 
 ```java
 generator.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
@@ -338,7 +338,7 @@ generator.enable(JsonGenerator.Feature.FLUSH_PASSED_TO_STREAM);
 generator.enable(JsonGenerator.Feature.AUTO_CLOSE_JSON_CONTENT);
 ```
 
-Hoặc cấu hình factory trước khi tạo generator:
+Or configuring the factory before creating generators:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -346,39 +346,39 @@ JsonFactory factory = JsonFactory.builder()
         .build();
 ```
 
-API builder với `StreamWriteFeature` có trong các phiên bản Jackson mới; với phiên bản cũ hơn, có thể dùng `JsonGenerator.Feature` thông qua factory/generator API tương ứng. Hãy kiểm tra dependency version của dự án trước khi chọn cách cấu hình.
+The builder API with `StreamWriteFeature` is available in newer Jackson versions; on older versions, use `JsonGenerator.Feature` via the corresponding factory/generator APIs. Check your project's dependency version before selecting the configuration style.
 
-Các feature quan trọng:
+Key features:
 
-| Feature | Mặc định thường gặp | Tác dụng |
+| Feature | Typical default | Effect |
 | --- | --- | --- |
-| `AUTO_CLOSE_TARGET` | Bật | Generator tự đóng target khi close nếu generator chịu trách nhiệm quản lý target |
-| `AUTO_CLOSE_JSON_CONTENT` | Bật | Generator tự đóng object/array còn mở khi close |
-| `FLUSH_PASSED_TO_STREAM` | Bật | Chuyển tiếp `flush()` đến output target bên dưới |
+| `AUTO_CLOSE_TARGET` | Enabled | Generator closes the target on close if the generator manages the target |
+| `AUTO_CLOSE_JSON_CONTENT` | Enabled | Generator auto-closes open objects/arrays on close |
+| `FLUSH_PASSED_TO_STREAM` | Enabled | Forwards `flush()` to the underlying output target |
 
-Không nên tắt các feature chỉ để né một lỗi vòng đời. Trước tiên, xác định ai sở hữu target, khi nào bên nhận cần dữ liệu và generator có được phép kết thúc cấu trúc JSON đang mở hay không.
+Do not toggle features merely to work around a lifecycle bug. First determine who owns the target, when the receiver needs data, and whether the generator is allowed to finalize open JSON structures.
 
-## 14. Quy trình lựa chọn thực tế
+## 14. Practical Decision Workflow
 
-Khi triển khai ghi JSON theo luồng, có thể quyết định theo trình tự:
+When implementing streaming JSON writes, you can decide in this order:
 
-1. **Ai tạo target?** Nếu code tạo `OutputStream`/`Writer`, code đó thường chịu trách nhiệm đóng nó. Nếu target được truyền từ caller, cần xác định generator có được phép đóng hay không.
-2. **Có cần dữ liệu xuất hiện trước khi kết thúc không?** Nếu không, để generator buffer và đóng khi hoàn tất. Nếu có, flush tại ranh giới ứng dụng có ý nghĩa.
-3. **Có buffer bên ngoài không?** Nếu có, kiểm tra `FLUSH_PASSED_TO_STREAM` và xác định lớp nào cần được flush.
-4. **Cấu trúc JSON đã đóng đầy đủ chưa?** Gọi `writeEndObject()` và `writeEndArray()` rõ ràng trước khi close.
-5. **Có cần generator tự đóng target không?** Chọn `AUTO_CLOSE_TARGET` theo ownership.
-6. **Có cần giới hạn tài nguyên không?** Tránh flush quá thường xuyên, tránh giữ stream mở quá lâu và xử lý exception bằng try-with-resources.
+1. **Who created the target?** If your code created the `OutputStream`/`Writer`, it normally owns closing it. If the target was passed from a caller, determine whether the generator is allowed to close it.
+2. **Must data appear before completion?** If not, let the generator buffer and close upon finishing. If yes, flush at meaningful application boundaries.
+3. **Is there an external buffer?** If so, check `FLUSH_PASSED_TO_STREAM` and clarify which layer needs to be flushed.
+4. **Are JSON structures fully closed?** Call `writeEndObject()` and `writeEndArray()` explicitly before closing.
+5. **Should the generator auto-close the target?** Set `AUTO_CLOSE_TARGET` according to ownership.
+6. **Are resource limits needed?** Avoid flushing too frequently, avoid holding streams open too long, and handle exceptions with try-with-resources.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- `JsonGenerator` dùng buffer nội bộ để gom dữ liệu trước khi ghi xuống `OutputStream` hoặc `Writer`.
-- `flush()` đẩy dữ liệu đang chờ xuống target nhưng không kết thúc generator và không đóng target.
-- `FLUSH_PASSED_TO_STREAM` quyết định lệnh flush có được chuyển tiếp đến stream/writer bên dưới hay không.
-- `close()` kết thúc generator, hoàn tất dữ liệu còn lại và xử lý target theo chính sách quản lý tài nguyên.
-- `AUTO_CLOSE_TARGET` quyết định generator có tự đóng output target hay không; hãy đặt theo quyền sở hữu stream.
-- `AUTO_CLOSE_JSON_CONTENT` cho phép generator tự hoàn tất container JSON còn mở khi đóng, nhưng code vẫn nên viết rõ token kết thúc.
-- Try-with-resources bảo đảm generator và target được đóng đúng thứ tự ngay cả khi có exception.
-- Flush không bảo đảm dữ liệu đã bền vững trên đĩa hoặc client đã nhận được dữ liệu.
-- Chỉ flush tại ranh giới có ý nghĩa; flush sau từng field có thể làm giảm hiệu năng.
+- `JsonGenerator` uses an internal buffer to batch data before writing to an `OutputStream` or `Writer`.
+- `flush()` pushes pending data to the target without terminating the generator or closing the target.
+- `FLUSH_PASSED_TO_STREAM` controls whether flush calls are forwarded to the underlying stream/writer.
+- `close()` terminates the generator, finalizes remaining data, and handles the target according to resource management policy.
+- `AUTO_CLOSE_TARGET` determines whether the generator closes the output target; set it according to stream ownership.
+- `AUTO_CLOSE_JSON_CONTENT` lets the generator close open JSON containers on close, though code should still write explicit closing tokens.
+- Try-with-resources ensures the generator and target are closed in the right order even when exceptions occur.
+- Flushing does not guarantee data is durable on disk or received by the client.
+- Flush only at meaningful boundaries; flushing after every field can hurt performance.
 
-Khi dùng Jackson Streaming API, hãy quản lý riêng ba câu hỏi: dữ liệu đang nằm trong buffer nào, khi nào cần đẩy dữ liệu xuống target và ai chịu trách nhiệm đóng target. Một quy ước ownership rõ ràng cùng try-with-resources sẽ giúp tránh mất dữ liệu chưa flush, đóng nhầm stream và rò rỉ tài nguyên.
+When using the Jackson Streaming API, manage three questions separately: which buffer currently holds the data, when data needs to be pushed to the target, and who is responsible for closing the target. A clear ownership convention combined with try-with-resources prevents unflushed data loss, accidental stream closure, and resource leaks.

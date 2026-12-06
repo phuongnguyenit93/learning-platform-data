@@ -1,46 +1,46 @@
-# Đánh giá hiệu năng vòng lặp sửa mã và khả năng tái hiện trên máy khác bằng Docker Compose
+# Evaluating Edit-Loop Performance and Cross-Machine Reproducibility with Docker Compose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một môi trường phát triển Docker Compose tốt không chỉ có thể chạy được lệnh `docker compose up -d`. Nó còn phải hỗ trợ nhà phát triển **sửa mã → quan sát kết quả → kiểm tra lỗi → sửa tiếp** với độ trễ phù hợp, đồng thời cho phép đồng nghiệp hoặc CI dựng lại cùng hệ thống mà không phải tự đoán quá nhiều bước thủ công.
+A solid Docker Compose development environment does more than merely run `docker compose up -d`. It must support the developer loop—**edit code → observe result → debug → edit again**—with low latency, while letting teammates or CI spin up the exact same system without guessing undocumented manual steps.
 
-Hai mục tiêu này liên quan nhưng không đồng nhất:
+These two goals are related yet distinct:
 
-- **Hiệu năng vòng lặp sửa mã (development feedback loop):** kể từ lúc lưu thay đổi ở mã nguồn cho đến khi phiên bản mới thực sự phản hồi HTTP, mất bao lâu và có ổn định qua nhiều lần lặp không?
-- **Khả năng tái hiện (reproducibility):** từ cùng commit, cấu hình, image/dependency và dữ liệu đầu vào đã được kiểm soát, máy khác có thể dựng stack, chạy test và nhận kết quả tương đương hay không?
+- **Development feedback loop performance:** from saving a source edit to having the new version actually respond over HTTP, how long does it take and is it stable across iterations?
+- **Reproducibility:** given the same commit, config, images/dependencies, and controlled inputs, can another machine bring up the stack, pass tests, and produce equivalent results?
 
-Nếu chỉ tối ưu một bên, ta dễ gặp hai cực đoan: bind mount cho cảm giác sửa mã nhanh nhưng tùy máy lại chậm hoặc lỗi quyền file; hoặc build image cực kỳ ổn định nhưng mỗi lần sửa một dòng Python lại mất nhiều thời gian.
+Optimizing only one side creates extremes: bind mounts feel fast for editing yet can lag or hit permission issues on certain machines; pure image builds are deterministic yet make every single-line Python edit slow.
 
-Bài thuộc chương **Quy trình phát triển** của module Docker Compose. Sau bài học, bạn có thể:
+This lesson belongs to the **Development Workflows** chapter of the Docker Compose module. After this lesson, you can:
 
-1. Tách vòng lặp sửa mã thành **sửa file, đồng bộ mã, reload/restart process, khởi tạo dependency và kiểm tra đầu ra**.
-2. So sánh ba chiến lược: **rebuild image sau mỗi sửa đổi**, **bind mount + framework auto-reload**, và **Compose Watch + auto-reload**.
-3. Định nghĩa và đo các chỉ số `edit-to-visible`, p50/p95, cold build, warm build, startup-to-ready, HTTP round-trip và tài nguyên CPU/RAM.
-4. Dựng một lab nhiều container có API Flask, Redis, network, named volume, healthcheck, profile kiểm thử và port publish hạn chế ở loopback.
-5. Chạy cùng một phép benchmark sửa một module Python rồi polling HTTP để phát hiện bản mã mới, không lấy “đã lưu file” hoặc “container running” làm kết quả.
-6. Thiết kế thử nghiệm công bằng: tách cold/warm cache, cố định commit, biến môi trường, trạng thái dữ liệu, hardware, Docker context và thứ tự chạy.
-7. Đánh giá khả năng tái hiện trên Linux/macOS/Windows/WSL2, hiểu ảnh hưởng của file sharing, CPU architecture, DNS, image tag/digest và dependency locking.
-8. Xây dựng checklist bàn giao và CI smoke test để phát hiện “chạy được trên máy tôi” nhưng không chạy được ở máy khác.
-9. Nhận diện rủi ro bảo mật khi dùng Flask debug server, bind mount, secrets và cổng host trong môi trường phát triển.
+1. Break the edit loop into **file save, code sync, process reload/restart, dependency startup, and output verification**.
+2. Compare three strategies: **rebuild image on every edit**, **bind mount + framework auto-reload**, and **Compose Watch + auto-reload**.
+3. Define and measure `edit-to-visible`, p50/p95, cold builds, warm builds, startup-to-ready, HTTP round-trip, and CPU/RAM usage.
+4. Build a multi-container lab with a Flask API, Redis, network, named volume, healthchecks, test profile, and loopback-restricted port publishing.
+5. Run a single benchmark modifying a Python module and polling HTTP for the new version—never treating "file saved" or "container running" as completion.
+6. Design fair experiments: separate cold/warm caches, pin commits, env vars, data state, hardware, Docker context, and execution order.
+7. Assess reproducibility across Linux/macOS/Windows/WSL2, understanding file sharing, CPU architectures, DNS, image tags/digests, and dependency locking.
+8. Build a handoff checklist and CI smoke test to catch "works on my machine" failures early.
+9. Recognize security risks of Flask debug servers, bind mounts, secrets, and host ports in development environments.
 
-> Phạm vi: Docker Compose v2 trên Docker Engine. Compose Watch và một số cờ CLI chỉ có ở những bản Compose đủ mới; hãy kiểm tra `docker compose version` và `docker compose watch --help` khi thử. Lab dùng các image public và phiên bản minh họa; để đạt khả năng tái hiện mạnh ở dự án thực tế còn cần khóa **toàn bộ dependency và image digest**, không chỉ sao chép file Compose.
+> Scope: Docker Compose v2 on Docker Engine. Compose Watch and certain CLI flags require sufficiently recent Compose releases; check `docker compose version` and `docker compose watch --help` before testing. The lab uses public images and illustrative pins; strong real-world reproducibility also requires pinning **all dependencies and image digests**, not merely copying Compose files.
 
-## 1. Vòng lặp sửa mã gồm những chặng nào?
+## 1. What Stages Make Up the Edit Loop?
 
-Ta cần đo **kết quả mà người phát triển thực sự đợi**. Với một ứng dụng HTTP, điểm kết thúc hợp lý là: *endpoint trả nội dung mới và phép kiểm thử liên quan vẫn pass*.
+Measure **what the developer actually waits for**. For an HTTP app, a meaningful endpoint is: *the endpoint serves the new content and related tests still pass*.
 
 ~~~mermaid
 flowchart LR
-    A["Sửa và lưu<br/>src/message.py"]
-    B["File vào container<br/>COPY / bind / Watch"]
-    C["Tiến trình dùng mã mới<br/>rebuild+recreate / auto-reload"]
-    D["API và dependency<br/>sẵn sàng"]
-    E["HTTP phản hồi<br/>message mới"]
-    F["Smoke test<br/>nghiệp vụ"]
+    A["Edit and save<br/>src/message.py"]
+    B["File enters container<br/>COPY / bind / Watch"]
+    C["Process loads new code<br/>rebuild+recreate / auto-reload"]
+    D["API and dependencies<br/>ready"]
+    E["HTTP responds with<br/>new message"]
+    F["Business smoke<br/>test"]
     A --> B --> C --> D --> E --> F
 ~~~
 
-Nếu đo thời gian của một vòng, có thể chia:
+When timing one cycle, you can break it down as:
 
 \[
 T_{\text{edit-to-visible}}
@@ -50,48 +50,48 @@ T_{\text{edit-to-visible}}
   + T_{\text{request/observe}}
 \]
 
-Đây là mô hình để phân tích, không phải lời khẳng định các chặng luôn tuần tự hoàn toàn: việc đồng bộ, reload và kết nối lại dependency có thể chồng lên nhau. Khi benchmark thực tế, đồng hồ nên bắt đầu **ngay trước hoặc ngay lúc ghi file thay đổi** và dừng **khi HTTP trả đúng mã nhận diện phiên bản mới**.
+This is an analytical model, not a claim that stages are strictly sequential: syncing, reloading, and reconnecting dependencies can overlap. In actual benchmarks, start the timer **just before or right as the edited file is written** and stop **when HTTP returns the new version identifier**.
 
-### Những mốc không đủ để tuyên bố vòng lặp đã hoàn thành
+### Milestones Insufficient to Declare the Loop Complete
 
-| Mốc quan sát | Điều có thể kết luận | Điều chưa thể kết luận |
+| Observed Milestone | What Can Be Concluded | What Cannot Be Concluded Yet |
 |---|---|---|
-| Editor báo “saved” | File phía host đã được ghi theo hành vi editor. | File đã đến container chưa? |
-| Compose Watch báo sync | Công cụ đồng bộ đã thực hiện thao tác được ghi nhận. | Python đã reload module chưa? |
-| Image build thành công | Bước build được thực hiện thành công. | Container đang dùng image mới chưa? |
-| `docker compose up -d` trả 0 | Compose đã thực hiện thao tác khởi động/đối chiếu cấu hình. | App đã ready hoặc trả mã mới chưa? |
-| Container `running` | PID 1 còn hoạt động. | Code mới đã được nạp hoặc test pass chưa? |
-| Container `healthy` | Healthcheck hiện tại đạt điều kiện. | Endpoint vừa sửa đã phản hồi kết quả mới chưa? |
-| `GET /message` chứa token mới | Luồng HTTP thấy mã mới ở thời điểm thử. | Tất cả tính năng khác đều hoạt động đúng chưa? |
-| Smoke/integration test pass | Những hành vi được test đã đúng. | Những đường chưa test, tải lớn hoặc môi trường khác có đúng không? |
+| Editor reports "saved" | Host file was written per editor behavior. | Has the file reached the container? |
+| Compose Watch logs sync | Sync tool executed a recorded transfer. | Has Python reloaded the module? |
+| Image build succeeds | Build step completed without error. | Is the container running the new image? |
+| `docker compose up -d` returns 0 | Compose launched/reconciled services. | Is the app ready or serving new code? |
+| Container `running` | PID 1 is alive. | Has new code loaded or have tests passed? |
+| Container `healthy` | Current healthcheck condition passed. | Does the edited endpoint return the new result? |
+| `GET /message` contains new token | HTTP path saw new code at probe time. | Do all other features still work properly? |
+| Smoke/integration tests pass | Tested behaviors succeeded. | Do untested paths, high load, or other environments behave properly? |
 
-Do đó bài sử dụng **một marker thay đổi nằm trong mã nguồn** và xác minh từ phía client HTTP, thay vì chỉ đếm số lần build.
+That is why this lesson embeds **a changing marker inside source code** and verifies from an HTTP client rather than merely counting builds.
 
-## 2. Ba chiến lược cần so sánh
+## 2. Three Strategies to Compare
 
-### 2.1. Build image rồi tạo lại container mỗi khi sửa mã
+### 2.1. Rebuild Image and Recreate Container on Every Edit
 
-Quy trình:
+Flow:
 
 ~~~text
-Sửa src/message.py
+Edit src/message.py
     ↓
 docker compose up -d --build api
     ↓
-Docker build, COPY mã mới vào image
+Docker builds, COPYs new code into image
     ↓
-Compose cập nhật/tạo lại container khi cần
+Compose updates/recreates container as needed
     ↓
-Đợi API ready và request trả nội dung mới
+Wait for API ready and request returns new content
 ~~~
 
-Ưu điểm: mã chạy trong image gần với cách đóng gói để phát hành; không phụ thuộc host bind mount để nhìn thấy code. Nhược điểm: mỗi lần sửa code có thể kéo theo build, recreate process, gián đoạn request và chi phí đồng bộ filesystem/image layer.
+Pros: code runs inside an image close to how releases are packaged; no reliance on host bind mounts to see code. Cons: every edit incurs build, process recreation, request interruption, and filesystem/image layer overhead.
 
-Docker build cache giúp `RUN pip install` không phải chạy lại khi chỉ sửa mã nếu Dockerfile tách bước copy dependency và bước copy source đúng cách. Nhưng **cache hit không có nghĩa tốc độ rebuild bằng auto-reload**; phần tạo lại container và readiness vẫn có chi phí.
+Docker build cache skips re-running `RUN pip install` on source-only edits if the Dockerfile separates dependency copying from source copying. Still, **a cache hit does not make rebuilds as fast as auto-reload**; container recreation and readiness checks still cost time.
 
-### 2.2. Bind mount + framework tự reload
+### 2.2. Bind Mount + Framework Auto-Reload
 
-Ví dụ override:
+Example override:
 
 ~~~yaml
 services:
@@ -101,18 +101,18 @@ services:
     command: ["flask", "--app", "app", "run", "--debug", "--host=0.0.0.0", "--port=8000"]
 ~~~
 
-Khi lưu file trên host, file được thấy qua bind mount trong container; Flask debug reloader phát hiện thay đổi module rồi restart tiến trình phục vụ.
+When you save a host file, it appears through the bind mount inside the container; Flask's debug reloader detects the module change and restarts the serving process.
 
-Ưu điểm: không rebuild image cho mỗi thay đổi file Python; đơn giản và dễ hình dung. Hạn chế:
+Pros: no image rebuild on Python edits; simple and intuitive. Cons:
 
-- Hiệu năng filesystem/bind mount rất khác giữa Linux native và đường dẫn shared folder của Docker Desktop hoặc Windows/WSL2.
-- File watcher có thể không nhận event như dự kiến; quyền file/UID/GID hoặc symbolic link có thể gây rắc rối.
-- Thay `requirements.txt` hoặc Dockerfile vẫn cần rebuild image để cập nhật môi trường Python.
-- Debug server và reloader **chỉ phù hợp cho phát triển**, không phải cách chạy production.
+- Bind-mount filesystem speed varies hugely between native Linux and Docker Desktop/Windows/WSL2 shared folders.
+- File watchers can miss events; file permissions, UID/GID, or symlinks can cause trouble.
+- Updating `requirements.txt` or Dockerfile still requires rebuilding the image to update the Python environment.
+- Debug servers and reloaders are **strictly for development**, never for production.
 
-### 2.3. Compose Watch + auto-reload
+### 2.3. Compose Watch + Auto-Reload
 
-Compose Watch dùng cấu hình `develop.watch` để theo dõi nguồn trên host và thực hiện hành động như `sync`, `rebuild` hoặc hành động mới hơn theo phiên bản.
+Compose Watch uses `develop.watch` to monitor host sources and run actions like `sync`, `rebuild`, or newer version-specific actions.
 
 ~~~yaml
 services:
@@ -124,53 +124,53 @@ services:
           target: /app
 ~~~
 
-Với `sync`, mã được đồng bộ vào filesystem container qua cơ chế Watch, không cần bind mount tương ứng. Flask reloader trong container tiếp tục chịu trách nhiệm nạp lại module.
+With `sync`, Watch copies updated code into the container filesystem without a bind mount. Flask's reloader inside the container handles reloading the module.
 
-Ưu điểm: trên một số môi trường, đặc biệt filesystem host/container có cơ chế chia sẻ chậm, sync có thể giảm chi phí. Hạn chế: thêm một tiến trình Watch đang chạy; phụ thuộc phiên bản Compose, quy tắc ignore, sự kiện filesystem và các file thật được copy vào container.
+Pros: in some setups, especially where host/container shared filesystems are slow, syncing can cut overhead. Cons: adds a running Watch process; depends on Compose version, ignore rules, filesystem events, and real files copied into containers.
 
-**Không thể khẳng định Watch luôn nhanh hơn bind mount.** Phải benchmark trên đúng OS/filesystem/loại thay đổi của đội ngũ. Cũng không nên cấu hình Watch `sync` và bind mount **cùng thư mục đích** trong một phép thử rồi quy tốc độ quan sát được cho một cơ chế riêng.
+**Never claim Watch is always faster than bind mounts.** Benchmark on your team's actual OS, filesystem, and edit patterns. Also never configure Watch `sync` and a bind mount **on the exact same target folder** in one test and credit one mechanism for the observed speed.
 
-### Ma trận lựa chọn ban đầu
+### Initial Selection Matrix
 
-| Cách làm | Thay đổi mã ứng dụng | Thay dependency | Điểm mạnh | Rủi ro đo lường |
+| Approach | App Code Edits | Dependency Changes | Strengths | Measurement Risks |
 |---|---|---|---|---|
-| Rebuild image | Build + cập nhật container | Build lại để cài package | Gần với artifact phát hành; dễ kiểm soát nội dung image | Cache/layer, pull và recreation chi phối thời gian. |
-| Bind mount + reload | File host hiện trong container; reloader nạp lại | Build lại image | Vòng lặp ngắn, ít thao tác | Độ trễ file sharing/watcher, quyền filesystem. |
-| Compose Watch sync + reload | Watch đồng bộ file; reloader nạp lại | Build/rebuild theo cơ chế phù hợp | Có thể phù hợp Docker Desktop/remote workflows | Phải giữ Watch chạy, cấu hình ignore và phiên bản. |
+| Rebuild image | Build + update container | Rebuild to install packages | Close to release artifact; easy to audit image contents | Cache/layers, pulls, and recreation dominate latency. |
+| Bind mount + reload | Host file visible in container; reloader reloads | Rebuild image | Short loop, minimal ceremony | File sharing/watcher lag, filesystem permissions. |
+| Compose Watch `sync` + reload | Watch syncs file; reloader reloads | Build/rebuild via matching rule | Fits Docker Desktop/remote workflows well | Must keep Watch running, manage ignores and versions. |
 
-## 3. Thiết kế phép đo trước khi cài môi trường
+## 3. Designing Measurements Before Provisioning Environments
 
-Đừng đo chung “Docker Compose nhanh/chậm”. Chọn đúng đại lượng:
+Do not measure vaguely ("Compose is fast/slow"). Pick concrete metrics:
 
-| Chỉ số | Định nghĩa thao tác | Đơn vị | Vì sao cần |
+| Metric | Operational Definition | Unit | Why It Matters |
 |---|---|---|---|
-| `edit-to-visible` | Từ lúc ghi thay đổi vào file Python đến khi GET `/message` trả marker mới. | Giây | Sát trải nghiệm sửa mã–thấy kết quả. |
-| `edit-to-test-green` | Từ lúc ghi thay đổi đến khi smoke test xác nhận chức năng liên quan. | Giây | Gắn hiệu năng với độ tin cậy. |
-| Cold build | Build trên môi trường/cache được định nghĩa là cold. | Giây | Biết chi phí onboarding/CI mới. |
-| Warm build | Build khi cache dependencies/base image đã có, nhưng source thực sự đổi. | Giây | Phản ánh vòng rebuild hàng ngày. |
-| Startup-to-ready | Từ lệnh start/recreate đến HTTP health endpoint pass. | Giây | Đánh giá chi phí khởi động và dependencies. |
-| HTTP round-trip | GET một endpoint đơn giản khi app ổn định. | Mili giây | Tách chi phí request khỏi edit/reload. |
-| p50/p95 | Trung vị và phân vị cao của nhiều lượt đo cùng phương pháp. | Giây | Nhìn cả trải nghiệm thường gặp và lượt chậm bất thường. |
-| CPU/RAM/disk | Tài nguyên tiêu thụ trong idle, watch và build. | %, MiB, GB | Tránh tối ưu độ trễ bằng chi phí nền quá lớn. |
-| Reproducibility pass rate | Số máy dựng được stack + smoke test pass / tổng số máy hợp lệ. | Tỉ lệ | Cho biết workflow có chuyển giao được không. |
+| `edit-to-visible` | From writing the Python file change until `GET /message` returns the new marker. | Seconds | Directly captures edit–observe experience. |
+| `edit-to-test-green` | From writing the edit until smoke tests verify related behavior. | Seconds | Links speed with correctness. |
+| Cold build | Building in an explicitly defined cold cache/environment state. | Seconds | Reveals fresh onboarding/CI cost. |
+| Warm build | Building with dependency/base caches warm while source changed. | Seconds | Reflects daily rebuild cycles. |
+| Startup-to-ready | From start/recreate command until HTTP health endpoint passes. | Seconds | Evaluates startup and dependency cost. |
+| HTTP round-trip | `GET` on a simple endpoint once the app is steady. | Milliseconds | Isolates request latency from edit/reload. |
+| p50/p95 | Median and high percentile across repeated runs using the same method. | Seconds | Captures both typical experience and slow outliers. |
+| CPU/RAM/disk | Resource usage during idle, watch, and builds. | %, MiB, GB | Prevents trading excessive background load for latency. |
+| Reproducibility pass rate | Machines standing up stack + passing smoke test / valid machines tested. | Ratio | Reveals whether the workflow transfers across the team. |
 
-**Kịch bản thử nên giống nhau:** cùng một chỉnh sửa module Python, cùng endpoint, cùng số lượt, cùng mức cache, cùng project và cấu hình nguồn. Với `p95`, nên có đủ mẫu (ví dụ ít nhất 20–30 lượt) và ghi rõ số mẫu; 3 lần thử không cho kết luận đáng tin về tail latency.
+**Test scenarios must match:** identical Python module edit, identical endpoint, same iteration count, same cache state, same project and source layout. For `p95`, collect enough samples (e.g., at least 20–30 runs) and report sample count; 3 runs cannot characterize tail latency reliably.
 
-Khi so sánh giữa các máy, **khác biệt phần cứng và cơ chế filesystem có thể là đặc điểm của môi trường**, không phải “lỗi benchmark”. Ghi nhận chúng thay vì âm thầm xóa số đo bất lợi.
+Across different machines, **hardware and filesystem differences are properties of the environment**, not "benchmark bugs." Record them rather than silently discarding unfavorable numbers.
 
-## 4. Lab nhiều container: Flask API, Redis và smoke test
+## 4. Multi-Container Lab: Flask API, Redis, and Smoke Test
 
-Lab này cố ý nhỏ để bạn có thể đo trên nhiều máy. Các service:
+The lab is intentionally small so you can run it on multiple machines. Services:
 
-- `redis`: key-value store lưu state của counter, có named volume và healthcheck. Redis không publish cổng ra host.
-- `api`: Flask HTTP API với `/healthz`, `/message` và `/counter`, dùng Redis qua tên service trên network.
-- `smoke`: job thuộc profile `tests` kiểm tra HTTP và counter trên network nội bộ; không chạy mặc định.
-- `backend`: network cho các service.
-- `redis_data`: named volume, giúp quan sát dữ liệu bền vững và đồng thời nhắc rằng state có thể gây sai lệch phép thử giữa máy.
+- `redis`: key-value store holding counter state, with a named volume and healthcheck. Redis publishes no host ports.
+- `api`: Flask HTTP API exposing `/healthz`, `/message`, and `/counter`, reaching Redis by service name on the network.
+- `smoke`: job in profile `tests` checking HTTP and the counter over the internal network; inactive by default.
+- `backend`: shared service network.
+- `redis_data`: named volume, demonstrating persistent data and reminding you that state can skew cross-machine comparisons.
 
-Mã Python tách `message.py` chứa giá trị `MESSAGE`. Bộ đo sẽ **sửa chính module này**, chờ endpoint phản hồi marker mới rồi lặp lại.
+Python code isolates `message.py` holding `MESSAGE`. The benchmark harness **edits this module**, waits for the endpoint to return the new marker, and repeats.
 
-### 4.1. Cấu trúc project
+### 4.1. Project Structure
 
 ~~~text
 compose-dev-cycle/
@@ -187,7 +187,7 @@ compose-dev-cycle/
 └── bench_reload.py
 ~~~
 
-`compose.yaml` là mô hình nền tương tự image-based. `compose.dev.yaml` chỉ thêm bind mount và Flask auto-reload. `compose.watch.yaml` chỉ thêm Compose Watch và Flask auto-reload. Hai file override này **là hai phương án thử riêng**, không gộp cả hai vào một invocation.
+`compose.yaml` is the image-based baseline model. `compose.dev.yaml` adds only bind mounts and Flask auto-reload. `compose.watch.yaml` adds only Compose Watch and Flask auto-reload. These two overrides **are separate test modes**—never combine both in one invocation.
 
 ### 4.2. `requirements.txt`
 
@@ -196,9 +196,9 @@ Flask==3.1.0
 redis==5.2.1
 ~~~
 
-Đây là ví dụ **pin trực tiếp hai thư viện**, đủ để người học hiểu cấu trúc lab. Nó **chưa phải lockfile tái hiện mạnh** vì phụ thuộc bắc cầu có thể được resolver chọn phiên bản khác theo thời điểm và nền tảng.
+This example **pins two direct libraries**, sufficient for learning the lab layout. It is **not a strongly reproducible lockfile** because transitive dependencies can be resolved to different versions over time and across platforms.
 
-Ở dự án cần khả năng tái hiện cao, tạo lockfile đã xác minh/kiểm soát có đầy đủ phiên bản transitive và, khi phù hợp, hashes; triển khai bằng cơ chế cài đặt từ lockfile được đội ngũ chấp thuận. Không coi hai dòng pin trực tiếp này là cam kết kết quả bit-for-bit trên mọi OS/architecture.
+For projects demanding high reproducibility, generate a verified lockfile pinning all transitive versions and, where appropriate, hashes, installing via your team's approved lockfile mechanism. Never treat two direct version pins as a bit-for-bit guarantee across OS/architectures.
 
 ### 4.3. `Dockerfile`
 
@@ -220,14 +220,14 @@ EXPOSE 8000
 CMD ["flask", "--app", "app", "run", "--host=0.0.0.0", "--port=8000"]
 ~~~
 
-Thứ tự rất quan trọng:
+Ordering matters:
 
-1. Copy `requirements.txt` trước rồi cài dependency.
-2. Copy `src/` sau bước cài dependency.
+1. Copy `requirements.txt` first and install dependencies.
+2. Copy `src/` after dependency installation.
 
-Khi chỉ sửa `src/message.py`, bước `RUN pip install` có thể sử dụng build cache, thay vì cài lại Flask/Redis. Khi đổi dependency, bước cài sẽ được thực thi lại theo cơ chế cache.
+When editing only `src/message.py`, `RUN pip install` hits the build cache instead of reinstalling Flask/Redis. When dependencies change, the install step re-runs via cache invalidation.
 
-`PYTHONDONTWRITEBYTECODE=1` giảm nhu cầu ghi `__pycache__` trong thư mục mã nguồn được bind mount read-only. Image nền `python:3.12-slim` chỉ được pin theo tag **minor**, chưa pin bằng digest. Để tăng độ tái hiện, dùng digest có chủ đích và ghi nhận architecture/platform tương ứng.
+`PYTHONDONTWRITEBYTECODE=1` avoids writing `__pycache__` inside read-only bind-mounted source folders. Base image `python:3.12-slim` is pinned only to a **minor** tag, not a digest. For stronger reproducibility, pin digests intentionally and record target architectures/platforms.
 
 ### 4.4. `.dockerignore`
 
@@ -242,15 +242,15 @@ bench_reload.py
 compose*.yaml
 ~~~
 
-Mục tiêu là tránh gửi file không liên quan và file env nhạy cảm vào build context. `.dockerignore` không tự xóa các secret có thể đã đi vào lịch sử Git hoặc image layer trước đó; không đưa token/mật khẩu thật vào source, Dockerfile `ARG` hay log build.
+This keeps unrelated files and sensitive env files out of the build context. `.dockerignore` does not erase secrets already committed to Git history or baked into earlier layers; never put real tokens/passwords in source, Dockerfile `ARG`s, or build logs.
 
-### 4.5. `src/message.py` — mã mà benchmark sẽ thay đổi
+### 4.5. `src/message.py` — Code Mutated by the Benchmark
 
 ~~~python
 MESSAGE = "v1"
 ~~~
 
-Mỗi lượt benchmark sẽ thay dòng này bằng một chuỗi nhận diện mới rồi đợi API thực sự trả chuỗi đó.
+Each benchmark iteration replaces this line with a unique identifier and waits until the API actually returns that string.
 
 ### 4.6. `src/app.py` — Flask API
 
@@ -304,15 +304,15 @@ def increment_counter():
         return jsonify(error="redis-unavailable"), 503
 ~~~
 
-Lưu ý:
+Notes:
 
-- `/message` cố ý đọc một hằng từ **module đã import**. Khi bạn sửa `message.py` trên host, app chỉ trả giá trị mới sau khi code thực sự được nạp lại. Điều này tốt hơn việc endpoint đọc file raw mỗi request, vì cách đó không kiểm tra độ trễ của reloader.
-- `/healthz` ping Redis; container API không chỉ được coi là healthy do process Flask còn chạy.
-- `/counter` có tác dụng nghiệp vụ nhỏ: ghi state Redis. Nó giúp phân biệt mã có phản hồi với dependency hoạt động.
-- Không có authentication trong lab. API chỉ được publish ở loopback host; **không dùng Flask debug server để phục vụ internet hoặc production**.
-- Trong ứng dụng thật, healthcheck không nên bị biến thành phép thử nghiệp vụ đắt tiền hoặc có side effect; `PING` là thao tác nhẹ của lab.
+- `/message` intentionally reads a constant from an **imported module**. When you edit `message.py` on the host, the app returns the new value only after code actually reloads. This is better than reading a raw file per request, which wouldn't measure reloader latency.
+- `/healthz` pings Redis; the API container isn't marked healthy merely because the Flask process is alive.
+- `/counter` provides minimal stateful behavior: mutating Redis state. It separates code responsiveness from live dependency operation.
+- The lab uses no authentication. The API publishes only to host loopback; **never expose Flask's debug server to the Internet or production**.
+- In real applications, healthchecks should not perform expensive business logic or side effects; `PING` is lightweight for lab use.
 
-### 4.7. `compose.yaml` — cấu hình nền
+### 4.7. `compose.yaml` — Base Configuration
 
 ~~~yaml
 name: compose-dev-cycle
@@ -389,9 +389,9 @@ volumes:
   redis_data:
 ~~~
 
-Cấu hình cố ý chỉ publish API trên `127.0.0.1`, còn Redis không có `ports`. `smoke` gọi API bằng `http://api:8000` thông qua Docker DNS nội bộ. `redis_data` lưu state, còn `depends_on.service_healthy` giúp API đợi Redis sẵn sàng ở startup.
+This intentionally publishes only `api` on `127.0.0.1`, leaving Redis with no `ports`. `smoke` calls `http://api:8000` over internal Docker DNS. `redis_data` persists state, and `depends_on.service_healthy` ensures `api` waits for Redis at startup.
 
-Các image Redis/Python ở đây được pin bằng **tag**, không phải digest bất biến. Điều đó phù hợp để minh họa quy trình; để đánh giá độ tái hiện nghiêm ngặt, phải ghi nhận digest thực tế và khóa version dependency/builder tương ứng.
+Redis and Python images are pinned by **tag**, not immutable digests. That works to illustrate the workflow; for strict reproducibility comparisons, record actual digests and lock matching dependency/builder versions.
 
 ### 4.8. `.env`
 
@@ -400,13 +400,13 @@ WEB_PORT=8080
 APP_MODE=development
 ~~~
 
-`WEB_PORT` chỉ được dùng cho nội suy host port. `APP_MODE` được khai báo trong `services.api.environment` nên có trong environment của container API.
+`WEB_PORT` is used only for host port interpolation. `APP_MODE` is passed in `services.api.environment`, so it appears inside the API container's environment.
 
-Một biến đã được export ở shell có thể ghi đè giá trị tương ứng trong `.env` khi Compose nội suy. Trước khi so sánh hai máy, hãy kiểm tra giá trị **cấu hình hiệu lực** bằng `docker compose config` và nguồn environment đang sử dụng. Không đưa credential thật vào `.env` rồi commit để “đồng bộ môi trường”.
+Variables exported in the shell override `.env` values during Compose interpolation. Before comparing two machines, verify the **effective configuration** with `docker compose config` and inspect active environment sources. Never put real credentials in `.env` and commit it to "sync environments."
 
-## 5. Chạy baseline: workflow build image
+## 5. Running the Baseline: Image Rebuild Workflow
 
-Từ thư mục `compose-dev-cycle`, trước tiên kiểm tra:
+From `compose-dev-cycle`, validate first:
 
 ~~~bash
 docker compose version
@@ -417,7 +417,7 @@ docker compose ps -a
 docker compose port api 8000
 ~~~
 
-Khi Redis đã healthy và Flask API đang chạy, kiểm tra:
+Once Redis is healthy and the Flask API is up, test:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/healthz
@@ -426,33 +426,33 @@ curl -i http://127.0.0.1:8080/counter
 curl -i -X POST http://127.0.0.1:8080/counter
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- `/healthz` trả HTTP 200 với `status=ready`.
-- `/message` trả JSON có `"message": "v1"` (khoảng trắng tùy JSON serializer).
-- `GET /counter` trả giá trị hiện tại.
-- `POST /counter` tăng counter trong Redis và trả giá trị mới.
+- `/healthz` returns HTTP 200 with `status=ready`.
+- `/message` returns JSON containing `"message": "v1"` (whitespace depends on JSON serializer).
+- `GET /counter` returns current counter value.
+- `POST /counter` increments the counter in Redis and returns the new value.
 
-Job smoke trên network:
+Smoke job on the network:
 
 ~~~bash
 docker compose --profile tests run --rm -T smoke
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 smoke passed
 ~~~
 
-Nếu API chưa healthy, xem:
+If the API fails to become healthy, check:
 
 ~~~bash
 docker compose logs --tail=100 redis api
 docker compose ps -a
 ~~~
 
-**Baseline không có auto-reload** vì Dockerfile dùng `flask run` thường và mã đã được `COPY` vào image. Nếu sửa `src/message.py` trên host, container đang chạy **không tự thấy mã mới**. Để áp dụng:
+**Baseline has no auto-reload** because the Dockerfile runs standard `flask run` and code was `COPY`'d into the image. If you edit `src/message.py` on the host, the running container **will not see it automatically**. To apply:
 
 ~~~bash
 docker compose up -d --build --no-deps api
@@ -460,13 +460,13 @@ docker compose port api 8000
 curl -fsS http://127.0.0.1:8080/message
 ~~~
 
-`--no-deps` tránh yêu cầu Compose tự start dependency trong lần rebuild được nhắm đích; Redis phải **đang chạy và sẵn sàng từ trước**. Tùy chọn này phù hợp benchmark riêng API, không phải mẹo dùng khi dependency thiếu.
+`--no-deps` avoids telling Compose to restart/check dependencies during targeted API rebuilds; Redis must **already be running and ready**. This flag suits targeted API benchmarking, not masking missing dependencies.
 
-Nếu image mới được build nhưng container chưa được tạo lại/không chạy đúng image, `/message` vẫn có thể trả mã cũ; đo phản hồi HTTP mới là kết luận.
+If a new image built yet the container wasn't recreated or uses an old image, `/message` keeps returning stale code; always confirm via the fresh HTTP response.
 
-## 6. Workflow bind mount: sửa code không rebuild
+## 6. Bind Mount Workflow: Edit Code Without Rebuilding
 
-Tạo file `compose.dev.yaml`:
+Create `compose.dev.yaml`:
 
 ~~~yaml
 services:
@@ -486,7 +486,7 @@ services:
         read_only: true
 ~~~
 
-Chạy với **hai file theo đúng thứ tự**:
+Run with **both files in exact order**:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config -q
@@ -495,43 +495,43 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 docker compose -f compose.yaml -f compose.dev.yaml ps -a
 ~~~
 
-Compose đọc file nền rồi gộp override. `/app` trong API trỏ tới `./src` trên host. Flask `--debug` bật reloader phục vụ phát triển; khi `src/message.py` được sửa, reloader phát hiện thay đổi và nạp lại ứng dụng.
+Compose reads the base file and merges the override. `/app` inside the API now points to `./src` on the host. Flask `--debug` enables the development reloader; when `src/message.py` changes, the reloader detects it and restarts the app.
 
-Thử sửa:
+Try editing:
 
 ~~~python
 MESSAGE = "changed-with-bind-mount"
 ~~~
 
-Sau khi lưu, polling:
+After saving, poll:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8080/message
 docker compose -f compose.yaml -f compose.dev.yaml logs --tail=50 api
 ~~~
 
-Kỳ vọng sau khi reload hoàn thành, response chứa `changed-with-bind-mount`. **Không lấy việc một file xuất hiện trong container làm bằng chứng reloader đã áp dụng mã mới**; cần HTTP trả đúng chuỗi mới.
+Expect the response to contain `changed-with-bind-mount` once reloading completes. **Never take a file's presence in the container as proof the reloader loaded the new code**; HTTP must return the new string.
 
-Kiểm tra bind mount trong container:
+Check the bind mount inside the container:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml exec -T api \
   python -c "from pathlib import Path; print(Path('/app/message.py').read_text())"
 ~~~
 
-Lệnh này chỉ đọc **mã demo**, không phải secret. Với ứng dụng thật, không in file nhạy cảm.
+This command reads only **demo code**, not secrets. In real apps, never print sensitive files.
 
-### Vì sao bind mount có thể rất nhanh trên Linux nhưng chậm trên Docker Desktop?
+### Why Can Bind Mounts Be Very Fast on Linux Yet Slow on Docker Desktop?
 
-Trên Linux native, bind mount thường sử dụng filesystem tương đối trực tiếp. Với Docker Desktop, container Linux chạy trong VM và truy cập file host qua cơ chế chia sẻ giữa host và VM. Độ trễ filesystem metadata, số file, inotify/file watching, antivirus và vị trí source đều ảnh hưởng.
+On native Linux, bind mounts access the host filesystem relatively directly. With Docker Desktop, Linux containers run inside a VM accessing host files through a host–VM file sharing layer. Filesystem metadata latency, file count, inotify/file watching, antivirus, and source path location all matter.
 
-Trên Windows/WSL2, việc đặt source trong filesystem Linux của WSL2 thường có đặc điểm khác so với đặt project trong ổ Windows được mount dưới `/mnt/c`. Không nên công bố một con số tốc độ chung cho mọi máy; hãy đo ở đường dẫn thực tế mà đội ngũ sử dụng.
+On Windows/WSL2, keeping source inside WSL2's Linux filesystem behaves very differently from placing projects on Windows drives mounted under `/mnt/c`. Never publish one universal speed figure across all machines; measure on the exact paths your team uses.
 
-**Bảo mật:** Flask debug server có thể cung cấp debugger tương tác rất nhạy cảm nếu bị truy cập trái phép. Chỉ dùng trên máy phát triển được kiểm soát và giữ port host ở loopback như lab. Không đưa `--debug` vào cấu hình phát hành.
+**Security:** Flask's debug server exposes a powerful interactive debugger if reached by untrusted users. Use it only on controlled dev machines with host ports bound to loopback as in this lab. Never include `--debug` in release configs.
 
-## 7. Workflow Compose Watch: đồng bộ code rồi auto-reload
+## 7. Compose Watch Workflow: Sync Code Then Auto-Reload
 
-Tạo `compose.watch.yaml`:
+Create `compose.watch.yaml`:
 
 ~~~yaml
 services:
@@ -554,38 +554,38 @@ services:
             - "*.pyc"
 ~~~
 
-Ở chế độ này, source `src/` được copy vào image từ Dockerfile lúc build ban đầu, sau đó Compose Watch phát hiện thay đổi để đồng bộ file vào `/app`. Flask reloader phát hiện mã trong container thay đổi và restart tiến trình ứng dụng.
+In this mode, `src/` is copied into the image by the Dockerfile at initial build, and Compose Watch detects changes and syncs files into `/app`. Flask's reloader detects the container-side edits and restarts the app process.
 
-**Điểm khác bind mount:** `compose.watch.yaml` **không thêm `volumes: ./src:/app`**. Nếu hai cơ chế cùng áp dụng cho đúng đường dẫn, phép thử không còn cô lập và có thể tạo xung đột hành vi.
+**Key difference from bind mounts:** `compose.watch.yaml` **does not add `volumes: ./src:/app`**. Applying both mechanisms to the same path invalidates isolation and causes conflicting behavior.
 
-Chạy Watch ở một terminal **giữ mở**:
+Run Watch in a **kept-open** terminal:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.watch.yaml config -q
 docker compose -f compose.yaml -f compose.watch.yaml up --build --watch
 ~~~
 
-Trên bản Compose hỗ trợ, `up --watch` kết hợp dựng stack và theo dõi thay đổi. Ở những phiên bản khác, có thể chạy `up -d --build` trước, sau đó `docker compose -f compose.yaml -f compose.watch.yaml watch` ở terminal riêng. Kiểm tra `docker compose watch --help` để biết cách được bản hiện tại hỗ trợ.
+On supported Compose versions, `up --watch` builds/starts the stack and watches changes together. On other versions, run `up -d --build` first, then `docker compose -f compose.yaml -f compose.watch.yaml watch` in another terminal. Check `docker compose watch --help` for your installed version's syntax.
 
-Trong terminal khác, sửa `src/message.py`:
+In another terminal, edit `src/message.py`:
 
 ~~~python
 MESSAGE = "changed-with-compose-watch"
 ~~~
 
-Rồi kiểm tra:
+Then verify:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8080/message
 ~~~
 
-Kỳ vọng API trả mã mới sau khi Watch sync và Flask reload. Nếu Watch chỉ báo sync mà HTTP vẫn trả mã cũ, cần phân biệt **file đã được đồng bộ** hay chưa với **process có đang chạy reloader** hay không.
+Expect the API to return the new code after Watch syncs and Flask reloads. If Watch logs sync while HTTP keeps returning old code, separate **whether the file synced** from **whether the process runs a reloader**.
 
-### Khi thay dependency
+### When Changing Dependencies
 
-Trong lab, `requirements.txt` được cài trong Dockerfile. Thay một version trong `requirements.txt` không thể được giải quyết chỉ bằng việc `sync` thư mục `src`. Cần build image để cài phiên bản mới.
+In this lab, `requirements.txt` installs in the Dockerfile. Changing a version in `requirements.txt` cannot be fixed by merely `sync`ing `src`. You must rebuild the image to install the new version.
 
-Một cấu hình Watch nâng cao có thể dùng hành động `rebuild` cho Dockerfile/requirements nếu phiên bản Compose hỗ trợ:
+An extended Watch config can use `rebuild` for Dockerfile/requirements if supported by your Compose version:
 
 ~~~yaml
 develop:
@@ -597,21 +597,21 @@ develop:
       path: ./requirements.txt
 ~~~
 
-Đây là **mẫu mở rộng**, không phải phần bắt buộc của lab chính. Cần thử hành vi thực tế của Compose Watch, thứ tự event và phản ứng khi image/container được thay thế; không tự giả định một file dependency mới đã có hiệu lực chỉ vì watcher đang chạy.
+This is an **optional extension**, not required for the main lab. Test actual Compose Watch behavior, event order, and container replacement behavior; never assume new dependencies took effect merely because a watcher is running.
 
-## 8. Benchmark có thể lặp lại: sửa `message.py` rồi đợi HTTP trả marker mới
+## 8. Repeatable Benchmark: Edit `message.py` and Wait for HTTP New Marker
 
-Để tránh đo theo cảm giác, tạo file `bench_reload.py` ở thư mục project. Đây là script **chạy trên host**, không phải service trong Compose. Nó chỉ dùng standard library của Python 3.
+To avoid measuring by intuition, create `bench_reload.py` in the project directory. This script **runs on the host**, not as a Compose service, using only Python 3's standard library.
 
-Script thực hiện:
+The script does:
 
-1. Kiểm tra API `/healthz` đã sẵn sàng.
-2. Đọc và lưu nội dung `src/message.py` hiện tại.
-3. Mỗi lượt tạo marker duy nhất và **ghi đè mã Python** trong file này.
-4. Nếu chọn `rebuild`, gọi `docker compose up -d --build --no-deps api` để build/recreate.
-5. Nếu chọn `bind` hoặc `watch`, để cơ chế đang chạy xử lý thay đổi.
-6. Poll `GET /message` cho đến khi thấy marker chính xác, ghi thời gian bằng `time.perf_counter()`.
-7. Bỏ các lượt warm-up, in p50, p95, min/max; khôi phục file source gốc trong `finally`.
+1. Verify API `/healthz` is ready.
+2. Read and save the current contents of `src/message.py`.
+3. On each iteration, generate a unique marker and **overwrite the Python source** in that file.
+4. For `rebuild`, invoke `docker compose up -d --build --no-deps api` to rebuild/recreate.
+5. For `bind` or `watch`, let the active mechanism handle the edit.
+6. Poll `GET /message` until the exact marker appears, timing with `time.perf_counter()`.
+7. Discard warmups, print p50, p95, min/max, and restore the original file in `finally`.
 
 ### 8.1. File `bench_reload.py`
 
@@ -633,7 +633,7 @@ SOURCE = Path("src/message.py")
 
 
 def get_json(url: str):
-    """Trả JSON hoặc None khi service chưa sẵn sàng trong lúc reload."""
+    """Return JSON or None while the service is reloading."""
     try:
         with urlopen(url, timeout=1.5) as response:
             return json.load(response)
@@ -689,7 +689,7 @@ def main():
             marker = "edit-" + uuid.uuid4().hex[:12]
             start = time.perf_counter()
 
-            # Đây là thay đổi SOURCE CODE, không chỉ thay file dữ liệu đọc mỗi request.
+            # This is a SOURCE CODE edit, not just a per-request data file change.
             SOURCE.write_text(f'MESSAGE = "{marker}"\n', encoding="utf-8")
 
             if args.mode == "rebuild":
@@ -718,7 +718,7 @@ def main():
         print(f"max={max(samples):.3f}s")
 
     finally:
-        # Chỉ khôi phục file mã nguồn trên host; image rebuild đã tạo không tự đổi lại.
+        # Restores only the host source file; rebuilt images do not revert automatically.
         SOURCE.write_text(original, encoding="utf-8")
 
 
@@ -726,110 +726,110 @@ if __name__ == "__main__":
     main()
 ~~~
 
-**Giới hạn rõ ràng của benchmark:**
+**Explicit benchmark limitations:**
 
-- Đây là phép đo trên **một endpoint**, một container API và một kích thước thay đổi mã nhỏ. Nó không đại diện toàn bộ source tree nhiều nghìn file.
-- Polling mỗi 150 ms tạo một sai số lượng tử hóa nhất định, nhưng đủ để so sánh vòng lặp cấp giây. Với phép đo độ trễ mili giây, cần cơ chế có độ phân giải và phương pháp khác.
-- Script bao gồm thao tác ghi source + rebuild/reload + HTTP; không tách riêng chi phí từng chặng. Muốn phân tích nguyên nhân, thu thêm build timings và logs.
-- Với mode `rebuild`, command `docker compose up -d --build --no-deps api` giả định Redis đã chạy; không dùng nếu dependency chưa tồn tại.
-- Với mode `watch`, terminal Compose Watch phải tiếp tục chạy để sync. Đóng watcher thì file đổi trên host có thể không vào container.
-- Script **phục hồi `src/message.py` trên host** sau test, nhưng ở mode rebuild, **image/container đang chạy có thể vẫn chứa marker cuối cùng** cho đến khi được build lại. Ở mode bind/watch, việc restore có thể kích hoạt một lượt reload/sync nữa.
-- Không chạy nhiều benchmark đồng thời sửa cùng một file. Mỗi phép thử cần project và source riêng hoặc phải chạy tuần tự.
-- Không so sánh kết quả khi thay đổi thêm IDE, antivirus, disk location, VPN, build cache hoặc giới hạn CPU mà không ghi chúng vào báo cáo.
+- Measures a **single endpoint**, single API container, and tiny code change. It does not represent large trees with thousands of files.
+- Polling every 150 ms introduces quantization error, though it is sufficient for second-scale loop comparisons. Sub-millisecond timing requires different instrumentation.
+- The script captures source write + rebuild/reload + HTTP end-to-end; it does not isolate per-stage costs. Collect build timings and logs to attribute bottlenecks.
+- For `rebuild`, `docker compose up -d --build --no-deps api` assumes Redis is already running; never use it without dependencies ready.
+- For `watch`, the Compose Watch terminal must stay running to sync. Closing the watcher prevents host edits from reaching the container.
+- The script **restores `src/message.py` on the host** afterward, yet in `rebuild` mode **the running image/container retains the final marker** until rebuilt. In `bind`/`watch`, restoring triggers one more reload/sync.
+- Never run multiple benchmarks modifying the same file concurrently. Isolate projects/sources or run sequentially.
+- Never compare runs across changed IDEs, antivirus configs, disk locations, VPNs, build caches, or CPU limits without recording those factors.
 
-### 8.2. Đo workflow rebuild
+### 8.2. Measure `rebuild` Workflow
 
-Đảm bảo ở chế độ nền, không dùng override dev/watch:
+Ensure base mode with no dev/watch override:
 
 ~~~bash
 docker compose up -d --build
 python3 bench_reload.py --mode rebuild --iterations 20 --warmups 2
 ~~~
 
-Với mỗi thay đổi mã, script đo cả thời gian rebuild image, thay container khi cần và chờ HTTP phản hồi marker mới.
+On each edit, the script measures image rebuild, container replacement as needed, and waiting for HTTP to serve the new marker.
 
-Sau khi script kết thúc, nếu muốn container khớp lại file nguồn `MESSAGE = "v1"` hoặc giá trị cũ đã được khôi phục:
+Afterward, to realign the container with the restored `MESSAGE = "v1"` source:
 
 ~~~bash
 docker compose up -d --build --no-deps api
 curl -fsS http://127.0.0.1:8080/message
 ~~~
 
-Đừng lấy kết quả từ một container image cũ còn chạy rồi nghĩ đó là phiên bản source hiện tại.
+Never read from an old running container image and assume it matches current source.
 
-### 8.3. Đo workflow bind mount
+### 8.3. Measure `bind` Workflow
 
-Đổi sang override dev:
+Switch to the dev override:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 python3 bench_reload.py --mode bind --iterations 20 --warmups 2
 ~~~
 
-Trong mode này, script **không** gọi build sau mỗi lần ghi file. Nếu HTTP chưa phản hồi marker mới trong giới hạn 120 giây, benchmark fail: đó là dữ liệu cần điều tra, không được tự xếp mẫu lỗi vào nhóm “rất nhanh” hoặc loại bỏ âm thầm.
+In this mode, the script **does not** trigger builds after edits. If HTTP doesn't return the new marker within 120 seconds, the benchmark fails: treat that as data to investigate, never classify timed-out samples as "fast" or silently drop them.
 
-### 8.4. Đo workflow Compose Watch
+### 8.4. Measure Compose Watch Workflow
 
-Mở Terminal A:
+Open Terminal A:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.watch.yaml up --build --watch
 ~~~
 
-Giữ Terminal A hoạt động để watcher tiếp tục sync. Ở Terminal B:
+Keep Terminal A running so the watcher syncs. In Terminal B:
 
 ~~~bash
 python3 bench_reload.py --mode watch --iterations 20 --warmups 2
 ~~~
 
-Nếu Compose version chưa hỗ trợ `up --watch`, xem hướng dẫn `watch --help` và chạy Watch bằng invocation tương ứng; **không gộp override bind mount** vào benchmark mode này.
+If your Compose version lacks `up --watch`, check `watch --help` and launch Watch using the supported invocation; **do not include the bind-mount override** during this benchmark mode.
 
-### 8.5. Lưu kết quả
+### 8.5. Record Results
 
-Kết quả minh họa **về hình thức**, không phải số đo đã thực hiện:
+Illustrative output **format only** (not actual measured values):
 
 ~~~text
 mode=bind; n=20
-min=<giá trị đo>
-p50=<giá trị đo>
-p95=<giá trị đo>
-max=<giá trị đo>
+min=<measured value>
+p50=<measured value>
+p95=<measured value>
+max=<measured value>
 ~~~
 
-Không điền những con số giả để báo cáo “Compose Watch nhanh hơn X lần”. Hãy lưu output thực tế cùng metadata máy và commit; nếu muốn CSV/JSON để phân tích, mở rộng script nhưng giữ cùng định nghĩa mốc đầu-cuối và cách xử lý lỗi.
+Never fabricate numbers claiming "Compose Watch is X times faster." Save real outputs with machine metadata and commit hash; to export CSV/JSON, extend the script while keeping identical start/end definitions and error handling.
 
-## 9. Đo build, startup và tài nguyên riêng với edit-to-visible
+## 9. Measure Build, Startup, and Resources Separately from `edit-to-visible`
 
-Nếu bind mount cho kết quả chậm, độ trễ có thể ở filesystem event, Flask reloader hoặc Python startup. Nếu rebuild chậm, có thể là Docker build cache miss, gửi build context quá lớn, pull image hoặc thay container. Một phép đo tổng không xác định được nguyên nhân.
+If bind mode is slow, latency may come from filesystem events, Flask's reloader, or Python startup. If rebuilds are slow, the culprit may be Docker build cache misses, huge build contexts, image pulls, or container replacement. A single aggregate metric cannot pinpoint the bottleneck.
 
-### 9.1. Cold build và warm build phải tách biệt
+### 9.1. Separate Cold Builds from Warm Builds
 
-**Warm build**: image nền và layer cài dependency đã có; chỉ source thay đổi. Có thể dùng:
+**Warm build**: base image and dependency layers are cached; only source changes. Run:
 
 ~~~bash
 docker compose build api
 docker compose up -d api
 ~~~
 
-Lưu timestamp/timing bằng công cụ shell phù hợp (chẳng hạn `time` trên Bash). Sau khi đo, luôn kiểm tra `/message` để chứng minh artifact mới chạy.
+Record timing with an appropriate shell utility (such as `time` in Bash). Always query `/message` afterward to verify the new artifact is serving.
 
-**Cold build** cần định nghĩa rõ “cold”: không có cache layer của project, không có image nền trên máy, không có package download cache hay một tổ hợp cụ thể. **Không tùy tiện chạy `docker builder prune -a` hoặc `docker system prune -a` trên máy dùng chung** để giả lập cold cache: có thể xóa tài nguyên không thuộc project và ảnh hưởng người khác. Hãy dùng builder/VM/runner cô lập hoặc một môi trường mới đã được cấp phát riêng.
+**Cold build** needs an explicit definition of "cold": no project layer cache, no local base image, no package download cache, or a specific combination. **Never run `docker builder prune -a` or `docker system prune -a` carelessly on shared machines** to simulate cold caches: it deletes unrelated resources and disrupts teammates. Use an isolated builder/VM/runner or a freshly provisioned environment.
 
-Nếu so sánh các máy, phải nói rõ:
+When comparing machines, state explicitly:
 
-- Image nền đã được pull hay chưa?
-- Cache build/dependency có sẵn hay không?
-- Có dùng `--pull` hoặc `--no-cache` không?
-- Build context chứa bao nhiêu file và dung lượng?
-- Network registry có cùng chính sách mirror/proxy không?
+- Was the base image already pulled?
+- Were build/dependency caches present?
+- Were `--pull` or `--no-cache` used?
+- How many files and bytes were in the build context?
+- Did both registries/networks use the same mirror/proxy policy?
 
-Không dùng thời gian build có tải image qua internet ở máy A để so trực tiếp với build warm cache hoàn toàn ở máy B.
+Never compare machine A's build time including an Internet image pull directly against machine B's fully warm-cached build.
 
-### 9.2. Startup-to-ready
+### 9.2. Startup-to-Ready
 
-Một phép đo startup nên kết thúc ở readiness/healthcheck hoặc HTTP request thật, không phải thời điểm `up -d` trả về.
+A startup measurement must end at readiness/healthchecks or real HTTP responses, not when `up -d` returns.
 
-Có thể quan sát:
+Observe with:
 
 ~~~bash
 docker compose ps -a
@@ -837,11 +837,11 @@ docker compose logs --timestamps --tail=100 redis api
 curl -fsS http://127.0.0.1:8080/healthz
 ~~~
 
-Các bản Compose v2 hỗ trợ `docker compose up -d --wait` có thể đợi service đạt trạng thái running/healthy phù hợp, nhưng **không thay thế** smoke test nghiệp vụ. Khi đo startup, hãy ghi lệnh và điều kiện kết thúc cụ thể; không trộn thời gian Redis khởi tạo volume mới với thời gian Flask restart đơn thuần.
+Compose v2 releases supporting `docker compose up -d --wait` wait until services become running/healthy, yet **do not replace** business smoke tests. When measuring startup, record the exact command and stopping condition; never mix fresh Redis volume initialization time with a plain Flask restart.
 
-### 9.3. Tài nguyên khi idle và khi thay mã
+### 9.3. Resource Consumption When Idle and During Edits
 
-Đo từ cùng thời điểm và cùng tải:
+Measure at comparable times under identical load:
 
 ~~~bash
 docker stats --no-stream
@@ -849,117 +849,117 @@ docker compose ps -a
 docker compose logs --tail=50 api
 ~~~
 
-Watch/reloader có thể dùng CPU hoặc memory khi idle, đặc biệt trên source tree lớn. Ghi mức CPU/RAM của Docker daemon/VM và process watcher ở host nếu hệ điều hành hỗ trợ. `docker stats` cho bạn thống kê container, **không bao gồm đầy đủ chi phí của tiến trình Compose Watch trên host**.
+Watchers/reloaders can consume CPU or memory even when idle, especially on large source trees. Record CPU/RAM of the Docker daemon/VM and host watcher processes where OS tools allow. `docker stats` reports container metrics and **excludes full host-side Compose Watch process overhead**.
 
-Nếu một cơ chế giảm `edit-to-visible` 0,5 giây nhưng khiến filesystem watcher ăn CPU liên tục, cần đánh giá tác động đến pin laptop, nhiệt độ, tải máy và những service khác.
+If an approach shaves 0.5 seconds off `edit-to-visible` at the cost of continuous watcher CPU drain, weigh battery life, thermals, machine load, and impact on other services.
 
-## 10. Làm thử nghiệm công bằng và có thể lặp lại
+## 10. Making Experiments Fair and Repeatable
 
-### 10.1. Chọn một “đơn vị thay đổi” cố định
+### 10.1. Pick a Fixed "Unit of Change"
 
-Ví dụ của bài là đổi duy nhất:
+In this lesson, we change only:
 
 ~~~python
 MESSAGE = "v1"
 ~~~
 
-thành một marker mới trong file đã được import. Đừng so sánh:
+to a new marker in an imported file. Never compare:
 
-- Mode bind: sửa một dòng trong module nhỏ.
-- Mode rebuild: nâng phiên bản dependency và chạy migrate DB.
-- Mode Watch: thay hàng trăm file, xóa thư mục cache.
+- Bind mode: editing one line in a small module.
+- Rebuild mode: bumping dependency versions and running DB migrations.
+- Watch mode: modifying hundreds of files and deleting cache folders.
 
-Ba thao tác có chi phí khác nhau. Khi muốn đo trường hợp thay dependency, hãy tổ chức một phép thử **riêng**, ví dụ đổi phiên bản một package trong `requirements.txt` rồi đo thời gian image build và kiểm tra package trong container.
+Those three operations carry completely different costs. To measure dependency edits, design a **dedicated** test—such as bumping one package version in `requirements.txt`, timing the image build, and verifying the package inside the container.
 
-### 10.2. Tách warm-up khỏi mẫu đo
+### 10.2. Separate Warm-Ups from Measured Samples
 
-Lượt đầu có thể chịu chi phí pull image, Python import, filesystem cache, Redis startup hoặc Watch khởi tạo. Script loại một số lượt `warmups` khỏi thống kê, nhưng phải ghi chúng lại để hiểu onboarding/cold-start.
+The first iteration can incur image pulls, Python imports, filesystem caching, Redis startup, or Watch initialization. The script excludes `warmups` from summary statistics, yet records them to show cold-start/onboarding costs.
 
-Nếu mục tiêu là trải nghiệm **lần đầu vào dự án**, đừng chỉ lấy p50 của warm loop. Báo cáo cả “từ clone tới smoke pass” và “từ save tới HTTP thấy mã mới”.
+If your goal is measuring a **first-time contributor's experience**, do not report only warm-loop p50. Report both "from clone to green smoke test" and "from save to HTTP visible."
 
-### 10.3. Chạy nhiều lượt và đổi thứ tự
+### 10.3. Run Multiple Passes and Rotate Order
 
-Một trình tự chỉ chạy `rebuild → bind → watch` có thể tạo thiên lệch: cache ấm dần, CPU nóng, antivirus đã scan, Docker VM đã khởi động hoặc registry đã được cache.
+Always running `rebuild → bind → watch` introduces bias: warm caches, thermal throttling, pre-scanned antivirus files, booted Docker VM, or cached registry metadata.
 
-Đề xuất:
+Recommendations:
 
-1. Chạy từng chế độ theo vòng độc lập và ghi thời điểm.
-2. Đảo thứ tự các chế độ giữa các vòng, ví dụ A/B/C rồi C/A/B.
-3. Đảm bảo không có watcher/bind mount của mode cũ đang ảnh hưởng mode mới.
-4. Xác định trạng thái cache được so sánh; nếu cần, dùng runner sạch thay vì dọn bừa.
-5. So p50, p95 và tỉ lệ timeout/fail, không chỉ số nhanh nhất.
-6. Giữ kết quả của các lần lỗi để điều tra; không loại chúng chỉ vì “không đẹp”.
+1. Run each mode in independent rounds with timestamps.
+2. Rotate mode ordering across rounds, e.g., A/B/C then C/A/B.
+3. Ensure no leftover watcher/bind mount from an earlier mode interferes with the next.
+4. Define the compared cache state; use clean runners instead of destructive pruning when needed.
+5. Compare p50, p95, and timeout/failure rates—never only the fastest run.
+6. Retain failed runs for investigation rather than discarding them to make charts look cleaner.
 
-### 10.4. Dữ liệu trạng thái phải được định nghĩa rõ
+### 10.4. Define Stateful Data Explicitly
 
-Lab có Redis AOF và named volume `redis_data`. Nếu máy A có counter=1000, máy B counter=0, cùng commit vẫn cho output `GET /counter` khác nhau; đó là **state khác**, chưa chắc là image không tái hiện.
+The lab has Redis AOF and named volume `redis_data`. If Machine A has `counter=1000` and Machine B has `counter=0`, the same commit yields different `GET /counter` outputs—that is **different state**, not necessarily an irreproducible build.
 
-Có hai kiểu test:
+There are two test styles:
 
-- **Test state sạch:** tạo project/volume test hoàn toàn mới theo quy trình đã cho phép, xác nhận counter bắt đầu từ giá trị biết trước.
-- **Test dữ liệu được giữ:** chạy `POST /counter`, recreate API/Redis theo điều kiện đã định rồi xác nhận giá trị còn, không reset volume.
+- **Clean-state test:** create a fresh isolated project/volume per approved workflow and confirm the counter starts at a known baseline.
+- **Persistence test:** run `POST /counter`, recreate API/Redis under defined rules, and verify the value survives without resetting the volume.
 
-Nếu muốn dọn **toàn bộ dữ liệu của lab**, `docker compose down -v` có thể xóa named volume `redis_data` và mất counter. **Chỉ dùng khi chắc đây là project lab dùng dữ liệu bỏ được; không sao chép lệnh vào môi trường có DB thật.**
+To wipe **all lab data**, `docker compose down -v` deletes named volume `redis_data` and resets the counter. **Use only on disposable lab projects; never copy this command into environments with real DBs.**
 
-## 11. Khả năng tái hiện trên máy khác phải được định nghĩa theo cấp độ
+## 11. Defining Cross-Machine Reproducibility by Tier
 
-Không phải mọi mục tiêu reproducibility đều có độ nghiêm ngặt giống nhau:
+Not every reproducibility target requires the same strictness:
 
-| Cấp độ | Mục tiêu | Cần kiểm tra |
+| Tier | Goal | What to Verify |
 |---|---|---|
-| Khởi động được | Một đồng nghiệp clone repo và chạy stack, endpoint sẵn sàng. | `config -q`, `up -d --build`, `ps` và `/healthz`. |
-| Hành vi giống nhau | Các request/smoke test với input được kiểm soát trả kết quả tương đương. | Test assertions, state/seed, environment, feature flags. |
-| Dependency tương đương | Cùng các package và image version đã được chọn. | Lockfile, image digest, platform, output dependency inventory. |
-| Build tái tạo mạnh | Artifact không thay đổi ngoài những yếu tố đã khai báo. | Toolchain, digest, build args, timestamps, architecture, supply-chain controls. |
-| Hiệu năng so sánh được | Độ trễ đo bằng cùng phương pháp với metadata phần cứng/OS phù hợp. | Benchmark protocol, cache, CPU/RAM, filesystem, Docker resource limits. |
+| Boots cleanly | Teammate clones repo and starts stack with ready endpoints. | `config -q`, `up -d --build`, `ps`, and `/healthz`. |
+| Equivalent behavior | Controlled requests/smoke tests return matching outcomes. | Test assertions, state/seeds, env vars, feature flags. |
+| Equivalent dependencies | Exact same packages and image versions selected. | Lockfiles, image digests, platform, dependency inventory outputs. |
+| Strong reproducible build | Artifacts change only when declared inputs change. | Toolchains, digests, build args, timestamps, architectures, supply-chain controls. |
+| Comparable performance | Latencies measured identically with matching hardware/OS metadata. | Benchmark protocol, caches, CPU/RAM, filesystems, Docker resource limits. |
 
-Bài lab chủ yếu đạt **khởi động được + hành vi tương đương** khi thực hiện đúng các bước. Muốn đạt build **bit-for-bit** giống nhau còn cần kiểm soát nhiều yếu tố hơn như compiler/build tool, timestamp, deterministic build artifacts và sự khác biệt nền tảng.
+This lab primarily achieves **boots cleanly + equivalent behavior** when followed accurately. Achieving **bit-for-bit identical** builds demands controlling compilers/build tools, timestamps, deterministic artifacts, and platform differences.
 
-### 11.1. Khóa dependency đầy đủ
+### 11.1. Lock Dependencies Completely
 
-Ví dụ `Flask==3.1.0` và `redis==5.2.1` pin dependency trực tiếp, nhưng `pip` còn cài thư viện bắc cầu như Werkzeug, Jinja2 và các package liên quan theo resolver. Nếu các dependency bắc cầu thay phiên bản, hai máy chạy build vào hai ngày khác nhau có thể ra image khác.
+`Flask==3.1.0` and `redis==5.2.1` pin direct dependencies, yet `pip` resolves transitive libraries like Werkzeug, Jinja2, and related packages dynamically. If transitive versions change over time, two machines building on different days can produce different images.
 
-Trong dự án thật, nên:
+In real projects:
 
-- Dùng một lockfile được tạo bằng công cụ phù hợp với Python/package manager của dự án.
-- Khóa cả dependency bắc cầu; khi có chính sách cao hơn, dùng hashes và nguồn package được kiểm soát.
-- Review việc cập nhật lockfile như thay đổi mã.
-- Kiểm tra `pip freeze` hoặc công cụ inventory tương đương **trong container build thực tế**, không suy diễn chỉ từ requirements gốc.
+- Use a lockfile generated by an appropriate Python/package manager tool.
+- Pin all transitive dependencies; under stricter policies, include hashes and controlled package registries.
+- Review lockfile updates like code changes.
+- Inspect `pip freeze` or equivalent inventory tools **inside the actual built container**, rather than assuming from top-level requirements.
 
-Tính tái hiện phải được chứng minh qua kết quả build/test, không phải chỉ dựa vào việc file lock có tồn tại.
+Reproducibility must be proven via build/test outputs, not merely by having a lockfile present.
 
-### 11.2. Khóa image theo digest khi cần
+### 11.2. Pin Images by Digest When Needed
 
-Các tag:
+Tags like:
 
 ~~~dockerfile
 FROM python:3.12-slim
 ~~~
 
-và:
+and:
 
 ~~~yaml
 image: redis:7.4-alpine
 ~~~
 
-đọc dễ, nhưng tag có thể trỏ tới image mới qua thời gian. Đối với CI/onboarding cần so sánh chặt, sử dụng digest đã xác minh của image và lưu rõ platform/architecture.
+are easy to read, yet mutable tags can point to newer images over time. For strict CI/onboarding comparisons, use verified image digests and record platform/architecture.
 
-Mẫu cú pháp:
+Syntax pattern:
 
 ~~~text
-python:3.12-slim@sha256:<digest-đã-xác-minh>
-redis:7.4-alpine@sha256:<digest-đã-xác-minh>
+python:3.12-slim@sha256:<verified-digest>
+redis:7.4-alpine@sha256:<verified-digest>
 ~~~
 
-Đây là **mẫu minh họa**, không chứa digest thật; đừng copy `<digest-đã-xác-minh>` vào Dockerfile/Compose. Cần tra digest chính xác từ nguồn image tin cậy, phù hợp với platform mà nhóm sử dụng.
+This is an **illustrative pattern**, not a real digest; never copy `<verified-digest>` into Dockerfiles/Compose. Look up exact digests from trusted registries matching your team's platform.
 
-Cũng phải phân biệt manifest digest đa kiến trúc với image cụ thể theo `linux/amd64`/`linux/arm64`. Hai máy arm64 và amd64 có thể kéo các image khác nhau từ một multi-arch tag dù cùng tên; benchmark hiệu năng càng phải ghi metadata kiến trúc.
+Also distinguish multi-arch manifest digests from platform-specific `linux/amd64`/`linux/arm64` images. An arm64 machine and an amd64 machine pull different images from one multi-arch tag; performance benchmarks especially must log architecture metadata.
 
-### 11.3. Environment và Compose file phải minh bạch
+### 11.3. Keep Environment Variables and Compose Files Transparent
 
-Một file `compose.yaml` có thể đọc biến môi trường từ shell, `.env`, `--env-file` và các file Compose override. Hai máy dùng cùng repo nhưng shell export `WEB_PORT` hoặc `APP_MODE` khác nhau có thể có mô hình runtime khác.
+A `compose.yaml` file can read variables from the shell, `.env`, `--env-file`, and Compose overrides. Two machines on the same commit with different exported `WEB_PORT` or `APP_MODE` shell variables run different runtime models.
 
-Trước khi so sánh, thực hiện:
+Before comparing, run:
 
 ~~~bash
 docker compose config -q
@@ -968,17 +968,17 @@ docker compose config --services
 docker compose config --volumes
 ~~~
 
-Khi dùng override, phải truyền **cùng tập file, cùng thứ tự**:
+When using overrides, pass the **exact same files in the exact same order**:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config
 ~~~
 
-Không coi `docker compose config` là output vô hại trong mọi project: nếu có biến môi trường/args nhạy cảm được nội suy, việc đăng toàn bộ cấu hình lên log có thể lộ credential. Hãy lọc và xử lý an toàn.
+Never assume `docker compose config` is safe to publish in every project: if sensitive env vars or build args are interpolated, dumping full config leaks credentials. Filter and handle safely.
 
-### 11.4. Docker context và resource limits
+### 11.4. Docker Context and Resource Limits
 
-Hai máy có thể cùng cài Docker CLI nhưng kết nối tới **hai Docker Engine khác nhau** (local, Docker Desktop VM, remote). Hãy kiểm tra:
+Two machines with identical Docker CLI versions can talk to **different Docker Engines** (local, Docker Desktop VM, remote). Check:
 
 ~~~bash
 docker context show
@@ -987,51 +987,51 @@ docker compose version
 docker info
 ~~~
 
-Đặc biệt quan trọng khi một máy sử dụng remote Docker context: bind mount path được hiểu trong môi trường Docker daemon, không nhất thiết là filesystem của laptop đang chạy CLI. Điều này có thể làm lab bind mount fail, trong khi image build/watch đi qua cơ chế khác.
+This is critical when one machine uses a remote Docker context: bind-mount paths resolve on the Docker daemon's host, not the laptop running the CLI. That can make bind-mount labs fail while image builds/Watch work via different transport.
 
-`docker info` có thể chứa metadata không phù hợp đăng công khai; chỉ ghi những trường cần thiết cho báo cáo, tránh tiết lộ thông tin hạ tầng nội bộ.
+`docker info` can reveal internal infrastructure metadata unsuitable for public logs; share only fields relevant to the report.
 
-Giới hạn CPU/RAM của Docker Desktop hoặc VM cũng ảnh hưởng build và reloader. Khi đo trên hai máy, ghi số vCPU/giới hạn RAM của Docker Engine, không chỉ cấu hình phần cứng host.
+Docker Desktop/VM CPU and RAM caps also affect builds and reloaders. When comparing two machines, record the Docker Engine's allocated vCPUs and RAM limits, not just host hardware specs.
 
-### 11.5. Named volumes, seed và quyền file
+### 11.5. Named Volumes, Seeds, and File Permissions
 
-Một project mới sạch với named volume rỗng khác một project đã có Redis AOF chứa counter từ tuần trước. Nếu yêu cầu cùng output cho cùng input:
+A clean project with an empty named volume behaves differently from one with a week-old Redis AOF counter. When identical inputs must yield identical outputs:
 
-- Khởi tạo state/seed có kiểm soát.
-- Tách test độc lập giữa các project hoặc định nghĩa quá trình reset dữ liệu demo.
-- Không dùng volume external chung có dữ liệu production cho benchmark.
-- Ghi quyền sở hữu file (UID/GID) và các bind mounts khác nhau trên Linux/Windows.
-- Bảo đảm time zone, locale, encoding và line ending được xử lý nếu ứng dụng phụ thuộc các yếu tố đó.
+- Initialize state/seeds deterministically.
+- Isolate independent tests by project or define clear demo data resets.
+- Never use shared external volumes holding production data for benchmarks.
+- Note file ownership (UID/GID) and bind mount differences between Linux and Windows.
+- Handle timezones, locales, encodings, and line endings explicitly if the app depends on them.
 
-**Không dùng `down -v` để “sửa mọi lỗi” nếu chưa xác định volume có thể xóa.** Trạng thái dữ liệu và vòng đời volume là một phần của khả năng tái hiện, không phải chi tiết phụ.
+**Never run `down -v` to "fix everything" without checking which volumes can be deleted.** Data state and volume lifecycles are part of reproducibility, not minor details.
 
-## 12. Quy trình kiểm chứng trên hai máy
+## 12. Two-Machine Verification Procedure
 
-Giả sử Máy A chạy Linux native, Máy B chạy Docker Desktop hoặc WSL2. Cần một bản báo cáo đủ thông tin để xác định khác biệt là **mã/cấu hình** hay **điều kiện môi trường**.
+Suppose Machine A runs native Linux and Machine B runs Docker Desktop or WSL2. Collect enough metadata to determine whether differences stem from **code/config** or **environment**.
 
-### 12.1. Biên bản đầu vào
+### 12.1. Input Log Sheet
 
-Mỗi máy ghi:
+Each machine records:
 
-| Nhóm thông tin | Máy A | Máy B |
+| Info Field | Machine A | Machine B |
 |---|---|---|
-| Commit hash / branch | Điền giá trị thật | Điền giá trị thật |
-| Docker Engine version | Giá trị đo | Giá trị đo |
-| Docker Compose version | Giá trị đo | Giá trị đo |
-| Docker context/OS/arch | Giá trị đo | Giá trị đo |
-| vCPU/RAM giới hạn Docker | Giá trị đo | Giá trị đo |
-| Vị trí source | Linux FS / mount / shared folder | Linux FS / mount / shared folder |
-| Build image digest và dependency lock | Giá trị đã xác minh | Giá trị đã xác minh |
-| Compose files và thứ tự `-f` | Ghi invocation | Ghi invocation |
-| Nguồn `.env`/biến shell có liên quan | Giá trị không nhạy cảm | Giá trị không nhạy cảm |
-| Cache state: cold/warm | Ghi cách định nghĩa | Ghi cách định nghĩa |
-| Redis volume state/seed | Clean hoặc seed xác định | Clean hoặc seed xác định |
+| Commit hash / branch | Fill real value | Fill real value |
+| Docker Engine version | Measured value | Measured value |
+| Docker Compose version | Measured value | Measured value |
+| Docker context/OS/arch | Measured value | Measured value |
+| Docker vCPU/RAM limits | Measured value | Measured value |
+| Source location | Linux FS / mount / shared folder | Linux FS / mount / shared folder |
+| Build image digest and dependency lock | Verified value | Verified value |
+| Compose files and `-f` order | Exact invocation | Exact invocation |
+| Relevant `.env`/shell vars | Non-sensitive values | Non-sensitive values |
+| Cache state: cold/warm | Explicit definition | Explicit definition |
+| Redis volume state/seed | Clean or defined seed | Clean or defined seed |
 
-Không nhất thiết hai máy phải có phần cứng giống nhau để đánh giá **khả năng khởi động/hành vi tái hiện**; nhưng để so sánh **hiệu năng**, khác biệt hardware/OS/filesystem phải được nêu ra và tính đến khi kết luận.
+Both machines do not need identical hardware to evaluate **startup/behavioral reproducibility**; however, to compare **performance**, hardware/OS/filesystem differences must be documented and factored into conclusions.
 
-### 12.2. Cùng một quy trình chạy
+### 12.2. Identical Run Sequence
 
-Trên mỗi máy, từ đúng commit và thư mục project:
+On each machine, from the exact commit and project directory:
 
 ~~~bash
 docker compose config -q
@@ -1042,63 +1042,63 @@ curl -fsS http://127.0.0.1:8080/message
 docker compose --profile tests run --rm -T smoke
 ~~~
 
-Nếu mọi lệnh pass, đã có bằng chứng về **mô hình hợp lệ, startup và vài chức năng cụ thể**. Sau đó mới đo vòng edit với cùng override và script.
+When all commands pass, you have evidence of **valid config, startup, and basic functionality**. Only then measure the edit loop using the exact override and script.
 
-Để đo mode bind:
+To benchmark `bind` mode:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 python3 bench_reload.py --mode bind --iterations 20 --warmups 2
 ~~~
 
-Để đo mode Watch, giữ terminal watcher riêng và chạy script tương ứng như phần 8.
+To benchmark `watch` mode, keep a separate watcher terminal running and run the script as shown in section 8.
 
-### 12.3. Ghi kết quả theo dạng không thiên lệch
+### 12.3. Unbiased Result Reporting
 
-Bảng báo cáo:
+Report table:
 
-| Máy | Workflow | Số mẫu hợp lệ | Số timeout/lỗi | p50 edit→HTTP | p95 edit→HTTP | Ghi chú |
+| Machine | Workflow | Valid Samples | Timeouts/Errors | p50 edit→HTTP | p95 edit→HTTP | Notes |
 |---|---|---:|---:|---:|---:|---|
-| A | Rebuild | Điền | Điền | Điền | Điền | Cache state và CPU |
-| A | Bind | Điền | Điền | Điền | Điền | Source path |
-| A | Watch | Điền | Điền | Điền | Điền | Watch version |
-| B | Rebuild | Điền | Điền | Điền | Điền | Cache state và CPU |
-| B | Bind | Điền | Điền | Điền | Điền | Source path |
-| B | Watch | Điền | Điền | Điền | Điền | Watch version |
+| A | Rebuild | Fill | Fill | Fill | Fill | Cache state & CPU |
+| A | Bind | Fill | Fill | Fill | Fill | Source path |
+| A | Watch | Fill | Fill | Fill | Fill | Watch version |
+| B | Rebuild | Fill | Fill | Fill | Fill | Cache state & CPU |
+| B | Bind | Fill | Fill | Fill | Fill | Source path |
+| B | Watch | Fill | Fill | Fill | Fill | Watch version |
 
-Không “tối ưu” bảng bằng cách bỏ lượt timeout hoặc giữ lại chỉ một lần nhanh nhất. Những lần watch không cập nhật file, Docker build lỗi hoặc reload không ra mã mới là **sự cố độ tin cậy của vòng lặp**, cần báo cáo song song với latency.
+Do not "optimize" the table by dropping timed-out iterations or keeping only the fastest run. Missed watch syncs, failed Docker builds, or un-reloaded code are **loop reliability failures** and must be reported alongside latency.
 
-### 12.4. Tiêu chí chấp nhận
+### 12.4. Acceptance Criteria
 
-Đội ngũ nên tự chọn ngưỡng theo kích thước project và phần cứng mục tiêu. Một ví dụ **tiêu chí mẫu**, không phải chuẩn ngành:
+Teams should pick thresholds suited to their project size and target hardware. Example **illustrative criteria** (not an industry standard):
 
-- Tất cả máy mục tiêu dựng được stack và smoke pass từ cùng commit/lockfile.
-- Không có lượt benchmark nào timeout trong tập đo đại diện.
-- p95 edit-to-visible của workflow phát triển đã chọn nằm dưới ngưỡng do nhóm định nghĩa (ví dụ 3 giây cho module nhỏ), trên **môi trường mục tiêu**, không chỉ laptop nhanh nhất.
-- Thời gian onboarding/cold build đạt ngân sách nhóm chấp nhận được.
-- Quy trình refresh dependency và reset state được tài liệu hóa, không cần “chạy thêm vài lệnh bí mật”.
-- Không phát lộ credential hay publish debug service ngoài phạm vi yêu cầu.
+- All target machines stand up the stack and pass smoke tests from the same commit/lockfile.
+- Zero benchmark timeouts across representative runs.
+- `p95 edit-to-visible` for the chosen dev workflow stays below a team-defined threshold (e.g., 3 seconds for a small module) on **target hardware**, not just the fastest laptop.
+- Onboarding/cold build time fits within an acceptable team budget.
+- Procedures for dependency refresh and state reset are documented—no "secret extra commands."
+- No leaked credentials or debug services published beyond intended scope.
 
-Nếu một máy không đạt vì giới hạn filesystem, có thể chọn Compose Watch cho platform đó hoặc khuyến nghị đặt source trong filesystem phù hợp. Không cần ép cả đội dùng cùng workflow nếu có bằng chứng cho thấy các nền tảng cần cấu hình khác nhau, nhưng phải giữ **cùng semantics về dependency, test và bảo mật**.
+If one platform falls short due to filesystem constraints, you can adopt Compose Watch for that platform or recommend placing source in a faster filesystem. Teams don't have to force identical dev workflows on every OS if evidence supports platform-specific setups, provided **dependency, testing, and security semantics remain identical**.
 
-## 13. Khi kết quả trên hai máy khác nhau: quy trình chẩn đoán
+## 13. When Results Differ Between Machines: Diagnostic Steps
 
-### 13.1. Build pass ở máy A nhưng fail ở máy B
+### 13.1. Build Passes on Machine A but Fails on Machine B
 
-Kiểm tra:
+Check:
 
-1. Cùng commit, Dockerfile và `requirements.txt` chưa?
-2. Máy B dùng architecture khác và image có hỗ trợ không?
-3. Base image tag có trỏ digest khác do build ở thời điểm khác không?
-4. Có proxy/certificate/registry mirror hoặc DNS khác khiến pip/apt/pull lỗi?
-5. Build context có file không được commit (ví dụ local-only config) mà máy A vô tình dựa vào không?
-6. Có dependency transitive chưa lock, version resolver khác hoặc package yêu cầu native compile không?
+1. Same commit, Dockerfile, and `requirements.txt`?
+2. Does Machine B use a different architecture unsupported by an image?
+3. Did a mutable base image tag resolve to a different digest over time?
+4. Do proxies, certificates, registry mirrors, or DNS differ and break `pip`/`apt`/pulls?
+5. Does the build context contain untracked local-only files that Machine A relied on unintentionally?
+6. Are there unlocked transitive dependencies, different resolver versions, or native compilation requirements?
 
-Không sửa bằng cách copy nguyên thư mục `site-packages` của máy A sang máy B nếu không đánh giá ABI, OS và architecture.
+Never "fix" this by copying Machine A's `site-packages` directly to Machine B without checking ABI, OS, and architecture.
 
-### 13.2. Bind mode chậm hoặc không thấy mã mới
+### 13.2. Bind Mode Is Slow or Misses New Code
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config
@@ -1106,35 +1106,35 @@ docker compose -f compose.yaml -f compose.dev.yaml ps -a
 docker compose -f compose.yaml -f compose.dev.yaml logs --tail=100 api
 ~~~
 
-Sau khi sửa `src/message.py`, so sánh file thực trong container:
+After editing `src/message.py`, inspect the real file inside the container:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml exec -T api \
   python -c "from pathlib import Path; print(Path('/app/message.py').read_text())"
 ~~~
 
-Nếu file đã đổi nhưng HTTP vẫn cũ, tập trung vào Flask reloader, Python import/cache, process thực sự đang phục vụ HTTP hoặc code path đang gọi. Nếu file chưa đổi, kiểm tra mount source/target, Docker context, shared filesystem, quyền và cách IDE ghi file (ghi đè, atomic rename, symbolic link).
+If the file updated yet HTTP stays old, inspect the Flask reloader, Python imports/caching, which process actually serves HTTP, or which code path runs. If the file didn't update, check mount source/target, Docker context, shared filesystem, permissions, and how the IDE writes files (in-place overwrite, atomic rename, symlinks).
 
-Với Docker Desktop/WSL2, thử đặt project trong filesystem được khuyến nghị cho Linux containers rồi đo lại; **ghi rõ thay đổi điều kiện thử** thay vì trộn số đo cũ/mới.
+On Docker Desktop/WSL2, try moving the project into the recommended filesystem for Linux containers and re-measure; **record the changed test condition** rather than mixing old and new numbers.
 
-### 13.3. Compose Watch báo sync nhưng API không đổi
+### 13.3. Compose Watch Logs Sync yet API Unchanged
 
-Kiểm tra:
+Check:
 
-- Watch có còn chạy trong terminal hoặc tiến trình được điều phối đúng không?
-- Có dùng đúng `-f compose.yaml -f compose.watch.yaml` không?
-- `develop.watch.path` có trỏ đến `./src` thật không?
-- `target` có phải `/app` — nơi Flask import module — không?
-- Quy tắc `ignore` có bỏ nhầm `message.py` không?
-- Có bind mount đè lên `/app` khiến sync vào layer khác không?
-- File đã vào container chưa? Reloader có log restart không?
-- Compose version có hỗ trợ action đang dùng và không báo lỗi watcher không?
+- Is Watch still running in the terminal or properly managed?
+- Were exact `-f compose.yaml -f compose.watch.yaml` flags passed?
+- Does `develop.watch.path` point to the real `./src`?
+- Is `target` `/app`—where Flask imports modules?
+- Did `ignore` accidentally exclude `message.py`?
+- Is a bind mount shadowing `/app` so sync writes to a hidden layer?
+- Did the file reach the container? Did the reloader log a restart?
+- Does your Compose version support the used action without watcher errors?
 
-Tách bài toán thành **sync thành công** và **reload thành công**. Đừng chỉ nhìn log Watch mà đánh dấu pass; benchmark dùng token trên `/message` để xác minh cuối luồng.
+Split the problem into **sync succeeded** vs. **reload succeeded**. Never mark Watch green from its log alone; the benchmark verifies end-to-end via the `/message` token.
 
-### 13.4. API `running` nhưng healthcheck không pass
+### 13.4. API Is `running` Yet Healthcheck Fails
 
-Có thể Redis chưa healthy, Redis image không chạy, API không resolve được `redis`, healthcheck đang gọi sai cổng, dependency thiếu quyền, hoặc app trả HTTP 503 do Redis `PING` fail. Kiểm tra:
+Redis might be unhealthy, Redis image not running, `api` unable to resolve `redis`, healthcheck hitting the wrong port, missing permissions, or the app returning HTTP 503 because Redis `PING` failed. Inspect:
 
 ~~~bash
 docker compose ps -a
@@ -1143,62 +1143,62 @@ docker compose port api 8000
 curl -i http://127.0.0.1:8080/healthz
 ~~~
 
-`depends_on.condition: service_healthy` giúp API **đợi Redis lúc khởi động**, không tự bảo đảm Redis không gặp sự cố về sau. API và smoke test vẫn cần xử lý lỗi runtime.
+`depends_on.condition: service_healthy` makes `api` **wait for Redis at startup**, without guaranteeing Redis stays healthy forever. The API and smoke tests still need runtime error handling.
 
-### 13.5. Smoke test cho kết quả khác vì dữ liệu Redis
+### 13.5. Smoke Test Varies Due to Redis Data
 
-`POST /counter` tăng biến đếm; nếu volume Redis đã có dữ liệu từ lần trước, giá trị counter sẽ khác. Lab smoke chỉ assert counter ≥1 vì không giả định state sạch.
+`POST /counter` increments a key; if the Redis volume holds prior data, the counter number changes. The lab smoke test asserts `counter >= 1` because it doesn't assume clean state.
 
-Nếu cần một test so sánh output **chính xác**, hãy định nghĩa seed/cleanup của key dùng riêng cho test hoặc cấp volume riêng cho từng run. Không sửa test thành luôn pass, và không dùng lệnh xóa toàn bộ Redis volume nếu còn dữ liệu người khác.
+For exact-value assertions, seed/clean dedicated test keys or use isolated volumes per run. Never alter tests to pass unconditionally, and never wipe shared Redis volumes holding someone else's data.
 
-### 13.6. Host port xung đột hoặc khác nhau
+### 13.6. Host Port Collision or Difference
 
-Nếu máy A đã có process dùng port 8080, `up` có thể lỗi bind. `WEB_PORT` có thể được đổi:
+If another process on Machine A already binds port 8080, `up` fails to bind. Override `WEB_PORT`:
 
 ~~~bash
 WEB_PORT=8081 docker compose up -d --build
 docker compose port api 8000
 ~~~
 
-Cú pháp gán biến trước lệnh là của Bash; PowerShell cần thiết lập `$env:WEB_PORT` trước khi gọi Compose. Sau khi đổi port, benchmark phải dùng `--url http://127.0.0.1:8081`; đừng báo watcher hỏng chỉ vì script vẫn polling cổng cũ.
+Prefixing an env var before a command is Bash syntax; in PowerShell, set `$env:WEB_PORT` before invoking Compose. After changing the port, pass `--url http://127.0.0.1:8081` to the benchmark; don't report a broken watcher just because the script polled the old port.
 
-## 14. Quy trình phát triển có thể tái hiện: phân chia file theo trách nhiệm
+## 14. Reproducible Development Workflow: Splitting Files by Responsibility
 
-Một mô hình thường hợp lý:
+A clean layout looks like:
 
 ~~~text
 compose.yaml         -> runtime topology: api, redis, network, volume, healthcheck
-compose.dev.yaml     -> bind mount + auto-reload trên máy phát triển
-compose.watch.yaml   -> Compose Watch + auto-reload khi filesystem phù hợp
-compose.test.yaml    -> override cho integration test/CI khi cần
-Dockerfile           -> môi trường image và dependency
-requirements.lock    -> dependency chính xác (dự án thực tế)
-.env.example         -> tên biến và giá trị không nhạy cảm
-README / runbook     -> lệnh chuẩn để dựng, test và dọn môi trường
+compose.dev.yaml     -> bind mount + auto-reload on dev machines
+compose.watch.yaml   -> Compose Watch + auto-reload where filesystems suit
+compose.test.yaml    -> override for integration tests/CI when needed
+Dockerfile           -> image environment and dependencies
+requirements.lock    -> exact dependencies (real projects)
+.env.example         -> variable names and non-sensitive defaults
+README / runbook     -> standard commands to stand up, test, and clean up
 ~~~
 
-Trong bài lab, file `requirements.lock` và `.env.example` được nêu như **thành phần khuyến nghị ở dự án thật**, không phải file bắt buộc để chạy ví dụ đã cung cấp. Nếu tổ chức dùng Makefile, Taskfile hoặc script `dev up`, các wrapper đó nên gọi những lệnh Compose minh bạch, bảo toàn mã thoát và tránh phụ thuộc trạng thái bí mật của laptop.
+In this lab, `requirements.lock` and `.env.example` are cited as **recommended real-project components**, not mandatory files to run the provided sample. If your team wraps Compose in a Makefile, Taskfile, or `dev up` script, keep wrappers transparent, preserve exit codes, and avoid depending on secret laptop state.
 
-### Không để dev override thay đổi nghiệp vụ cốt lõi
+### Never Let Dev Overrides Alter Core Business Logic
 
-Ví dụ tốt: override chỉ thay command Flask, mount source hoặc bật Watch. Nó **không** thay REDIS_HOST từ `redis` thành một IP bí mật chỉ có trên laptop của một cá nhân, và không tự thêm quyền privileged.
+Good override: changes only Flask's command, mounts source, or enables Watch. It **never** swaps `REDIS_HOST` from `redis` to an undocumented IP existing only on one person's laptop, and never adds `privileged` permissions.
 
-Nếu test trên image-based, bind và Watch cho kết quả nghiệp vụ khác nhau dù cùng code, hãy xem đó là **độ lệch môi trường** cần khắc phục, không chỉ là chênh lệch hiệu năng.
+If image-based, bind, and Watch modes produce different business results on identical code, treat it as **environment drift** to fix—not mere performance variance.
 
-### Lệnh phải có tính xác định và được ghi lại
+### Commands Must Be Deterministic and Documented
 
-Ví dụ hai thao tác khác nghĩa:
+Two semantically different invocations:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 docker compose -f compose.yaml -f compose.watch.yaml up --build --watch
 ~~~
 
-Hãy chọn một workflow rõ ràng và truyền cùng tập `-f` khi chạy `config`, `up`, `ps` và `down` trong quy trình cần đối chiếu. Đổi thứ tự override có thể đổi cấu hình hiệu lực; đừng ghi chung “chạy Compose” mà không nêu invocation.
+Choose an explicit workflow and pass the exact same `-f` list across `config`, `up`, `ps`, and `down` whenever comparing runs. Reordering overrides can alter effective config; never write just "run Compose" without the exact invocation.
 
-## 15. CI kiểm chứng khả năng tái hiện thay vì kiểm tra mỗi build
+## 15. CI Verifies Reproducibility Instead of Just Builds
 
-Pipeline nên dựng từ mã và cấu hình đã commit, không dựa vào bind mount chỉ có trên laptop. Ví dụ Bash trên runner có Docker Engine:
+Pipelines must build from committed code and config, never relying on laptop-only bind mounts. Bash example on a Docker Engine runner:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -1225,97 +1225,97 @@ docker compose down || true
 exit "$rc"
 ~~~
 
-Ý nghĩa:
+Explanation:
 
-- `config -q` kiểm tra mô hình nhưng chưa bảo đảm dependency runtime.
-- `up -d --build` dựng image API và stack gồm Redis/API.
-- `smoke` được điều phối sau API healthy rồi kiểm tra HTTP thực tế và thao tác counter.
-- `rc` giữ lỗi build/startup/test; bước thu log/cleanup thành công không làm pipeline biến FAIL thành PASS.
-- `down` giữ named volume theo mặc định. Với runner CI cô lập có dữ liệu disposable, quy trình riêng có thể chọn dọn volume có kiểm soát; không tự đưa `down -v` vào mọi pipeline.
+- `config -q` validates the model without guaranteeing runtime dependencies.
+- `up -d --build` builds the API image and starts Redis/API.
+- `smoke` runs after `api` is healthy to verify real HTTP and counter behavior.
+- `rc` preserves build/startup/test failures so successful log collection/cleanup never turns FAIL into PASS.
+- `down` preserves named volumes by default. On isolated CI runners with disposable data, dedicated pipelines may clean volumes intentionally; never add `down -v` to every pipeline blindly.
 
-Nếu job chạy song song trên cùng daemon, cần project name riêng và port host không xung đột. Một CI nên tránh chia sẻ **external volume có quyền ghi** giữa các job nếu không có thiết kế rõ ràng. Khi cần so sánh hoàn toàn độc lập, dùng runner sạch hoặc tạo state/volume riêng có tên duy nhất theo job.
+Parallel jobs on one daemon require unique project names and non-conflicting host ports. CI should avoid sharing **writable external volumes** across concurrent jobs without explicit design. For clean comparisons, use clean runners or uniquely named state/volumes per job.
 
-### Kiểm tra hai loại thay đổi
+### Verify Both Categories of Change
 
-1. **Thay code:** verify source thay đổi → build artifact/image thay đổi khi dùng mode build; bind/watch trả nội dung mới khi phát triển.
-2. **Thay dependency:** verify lockfile thay đổi → image build lại, package version trong image đúng, smoke/integration pass.
+1. **Code edits:** verify source edit → image/artifact changes in build mode; bind/watch returns new content in dev.
+2. **Dependency edits:** verify lockfile edit → image rebuilds, in-image package versions match, and smoke/integration tests pass.
 
-Đừng chỉ chạy test trên bind mount rồi tuyên bố image phát hành cũng có cùng code: một image cũ có thể đang chạy nhờ bind mount đè lên thư mục mã nguồn. CI nên ít nhất có một lượt chạy **không có dev override** để chứng minh image chứa source đúng.
+Never run tests only against bind mounts and claim the release image contains the same code: an old image can run unnoticed beneath a shadowing bind mount. CI should run at least one **non-dev-override** pass proving the built image holds the right source.
 
-## 16. Bảo mật và tính nhất quán trong workflow phát triển
+## 16. Security and Consistency in Development Workflows
 
-### 16.1. Không publish Redis hoặc debug server ra internet
+### 16.1. Never Publish Redis or Debug Servers to the Internet
 
-Lab chỉ publish API loopback:
+The lab binds API publishing strictly to loopback:
 
 ~~~yaml
 ports:
   - "127.0.0.1:${WEB_PORT:-8080}:8000"
 ~~~
 
-Redis chỉ có network nội bộ. Flask `--debug` có debugger phục vụ phát triển và có thể rất nhạy cảm nếu người khác truy cập được. **Đừng biến `ports: ["8080:8000"]` với wildcard host binding thành cấu hình mặc định cho dev debug** khi không có nhu cầu và đánh giá bảo mật.
+Redis sits on an internal network only. Flask `--debug` includes an interactive debugger that can be dangerous if exposed. **Never default dev debug configs to wildcard `ports: ["8080:8000"]`** without a real need and security review.
 
-Loopback giảm phạm vi truy cập, nhưng không thay authentication khi endpoint chứa dữ liệu nhạy cảm, và cần đánh giá Docker Engine/host firewall nếu có yêu cầu nghiêm ngặt.
+Loopback reduces exposure, yet does not replace authentication on sensitive endpoints, and requires evaluating Docker Engine/host firewalls under strict policies.
 
-### 16.2. Không dùng secret thật trong benchmark
+### 16.2. Never Use Real Secrets in Benchmarks
 
-Benchmark ghi mã vào `src/message.py` và poll `/message`. Marker chỉ là chuỗi ngẫu nhiên vô hại, **không phải token xác thực**. Không làm phép thử tương tự bằng cách ghi mật khẩu vào mã rồi đọc qua HTTP.
+The benchmark writes to `src/message.py` and polls `/message`. Markers are harmless random strings, **not authentication tokens**. Never perform similar tests by putting passwords into code and reading them over HTTP.
 
-Nếu dự án cần database credential, dùng Compose runtime `secrets` và file nguồn được bảo vệ hoặc secret store phù hợp. Không cho CI in `docker compose config` chứa giá trị nội suy nhạy cảm hoặc `printenv` đầy đủ lên log.
+When projects need database credentials, use Compose runtime `secrets` with protected source files or a proper secret store. Never let CI print `docker compose config` containing sensitive interpolated values or full `printenv` outputs into logs.
 
-### 16.3. Chỉ mount thư mục cần thiết
+### 16.3. Mount Only Necessary Directories
 
-Bind mount `./src:/app:ro` trong lab là một mẫu quyền hẹp. Không mount cả home directory, Docker socket hoặc thư mục có private keys vào container dev chỉ để tiết kiệm một bước thiết lập.
+`./src:/app:ro` in the lab exemplifies narrow least-privilege mounting. Never mount entire home directories, the Docker socket, or private-key folders into dev containers just to skip a setup step.
 
-Compose Watch `sync` cũng cần chính sách ignore: không đồng bộ `.env` chứa credential, cache ứng dụng hoặc file nhạy cảm nếu không thật sự cần. Một tool đồng bộ nhanh **không tự biến dữ liệu được đồng bộ thành an toàn**.
+Compose Watch `sync` also requires ignore policies: exclude `.env` files holding credentials, app caches, or sensitive files unless genuinely needed. Fast syncing **does not make synced sensitive data safe**.
 
-### 16.4. Build reproducible còn là supply-chain concern
+### 16.4. Reproducible Builds Are Also a Supply-Chain Concern
 
-Lockfile, digest, trusted registries, review dependency updates, provenance và kiểm thử image mới quan trọng đối với bảo mật. Kết quả `edit-to-visible` tốt không nói gì về CVE, malicious dependency hay quyền container. Đừng đánh đổi toàn bộ kiểm soát dependency/secret chỉ để cải thiện vài giây vòng lặp.
+Lockfiles, digests, trusted registries, dependency update reviews, provenance, and testing rebuilt images directly protect security. Fast `edit-to-visible` numbers say nothing about CVEs, malicious packages, or container privileges. Never sacrifice dependency/secret controls just to shave a few seconds off the edit loop.
 
-## 17. Bảng quyết định: chọn workflow nào cho đội ngũ?
+## 17. Decision Table: Choosing a Workflow for Your Team
 
-Không có một workflow tối ưu cho mọi project.
+No single workflow is optimal for every project.
 
-| Điều kiện | Hướng thường phù hợp | Cách xác minh |
+| Condition | Usually Suitable Approach | Verification Method |
 |---|---|---|
-| Source nhỏ, Linux native, bind mount ổn định | Bind mount + auto-reload | p50/p95 edit-to-visible và smoke test. |
-| Docker Desktop/WSL2 chia sẻ file chậm | Thử Compose Watch sync, hoặc đặt source trong filesystem phù hợp | Chạy A/B benchmark trên đúng source path và workload. |
-| Thay Dockerfile/dependency thường xuyên | Tối ưu layer cache, lockfile và build process | Cold/warm build; không dùng chỉ số edit Python để kết luận. |
-| CI hoặc staging cần xác nhận image thực | Build/recreate từ source đã commit | Smoke trên image **không** có dev bind mount. |
-| Công việc debug ít dùng | Service có profile tùy chọn và quyền tối thiểu | Kiểm tra service không tự chạy, nhưng không coi profile là ACL. |
-| Nhiều máy/OS/architecture | Ghi matrix môi trường; pin image/digest/lock; test từng platform | Repro pass rate và metadata kết quả. |
-| Dữ liệu DB/Redis cần giữ | Named volume/external volume có owner và backup | Test restart/recreate, kiểm tra state, không dùng `down -v` tùy tiện. |
-| Test chạy song song | Project riêng, port riêng/động, state riêng | Không xung đột hostname/port/volume, giữ exit code. |
+| Small source tree, native Linux, stable bind mounts | Bind mount + auto-reload | p50/p95 `edit-to-visible` and smoke tests. |
+| Docker Desktop/WSL2 file sharing is slow | Test Compose Watch `sync`, or place source on a faster filesystem | A/B benchmark on actual source path and workload. |
+| Frequent Dockerfile/dependency edits | Optimize layer caching, lockfiles, and build pipeline | Cold/warm builds; don't judge from Python edit times. |
+| CI or staging validating actual images | Build/recreate from committed source | Smoke tests on image **without** dev bind mounts. |
+| Infrequently used debug tools | Profile-gated service with minimal privileges | Confirm service stays off by default, without treating profiles as ACLs. |
+| Multiple machines/OS/architectures | Document environment matrix; pin images/digests/locks; test each platform | Reproducibility pass rate and result metadata. |
+| DB/Redis data must persist | Named/external volumes with proper ownership and backups | Restart/recreate tests, state checks, avoid careless `down -v`. |
+| Parallel test runs | Dedicated project names, isolated/dynamic ports, isolated state | No hostname/port/volume collisions, preserve exit codes. |
 
-### Một quy tắc lựa chọn dựa trên bằng chứng
+### Evidence-Based Selection Rule
 
-Một workflow chỉ nên được gọi là **tốt hơn** khi nó đáp ứng đồng thời:
+A workflow is genuinely **better** only when it simultaneously satisfies:
 
-- Đạt yêu cầu nghiệp vụ và bảo mật.
-- Có độ trễ p50/p95 phù hợp trên **các máy được hỗ trợ**, không chỉ một máy.
-- Có tỉ lệ lỗi/sync timeout chấp nhận được.
-- Khả năng onboarding và CI tái hiện được.
-- Không làm tiêu tốn CPU/RAM, quyền và tài nguyên vận hành vượt ngân sách.
-- Khi lỗi, có đường chẩn đoán rõ ràng, không phải “xóa sạch Docker rồi thử lại”.
+- Business correctness and security requirements.
+- Acceptable p50/p95 latency across **all supported team machines**, not just the fastest laptop.
+- Acceptable error / sync-timeout rates.
+- Reproducible onboarding and CI runs.
+- CPU/RAM, permissions, and operational overhead within budget.
+- Clear troubleshooting paths when broken—never "wipe Docker and try again."
 
-## 18. Bài thực hành
+## 18. Practice Labs
 
-### Bài A — Phân biệt các mốc của vòng lặp
+### Lab A — Distinguish Stages of the Loop
 
-Một người lưu `message.py`, Compose Watch log “sync complete” sau 0,3 giây, Flask reload sau 0,8 giây, và HTTP `/message` trả marker mới sau 1,2 giây.
+Someone saves `message.py`, Compose Watch logs "sync complete" at 0.3s, Flask reloads at 0.8s, and HTTP `/message` serves the new marker at 1.2s.
 
-Hãy trả lời:
+Answer:
 
-1. `edit-to-visible` theo định nghĩa bài là bao lâu?
-2. Tại sao không dùng riêng 0,3 giây làm thời gian vòng lặp?
-3. Nếu healthcheck pass nhưng `/message` vẫn trả marker cũ, phép đo đã hoàn thành chưa?
+1. What is `edit-to-visible` by this lesson's definition?
+2. Why not use 0.3s alone as the loop time?
+3. If the healthcheck passes while `/message` still returns the old marker, is the measurement complete?
 
-**Tiêu chí đạt:** Điểm kết thúc phải là HTTP trả **đúng marker mới**, không phải chỉ file đã sync.
+**Pass criterion:** The endpoint must be HTTP serving **the new marker**, not merely file sync completion.
 
-### Bài B — Tự đo ba workflow
+### Lab B — Benchmark All Three Workflows Yourself
 
-Dựng lab, chạy lần lượt:
+Bring up the lab and run sequentially:
 
 ~~~bash
 python3 bench_reload.py --mode rebuild --iterations 20 --warmups 2
@@ -1323,82 +1323,81 @@ python3 bench_reload.py --mode bind --iterations 20 --warmups 2
 python3 bench_reload.py --mode watch --iterations 20 --warmups 2
 ~~~
 
-**Chú ý:** Đây là **ba lệnh đo trong ba môi trường Compose khác nhau**; phải chuẩn bị đúng baseline/override/watcher theo phần 8 trước từng lệnh, không chạy liên tiếp trong cùng một cấu hình container.
+**Note:** These are **three separate measurements across three different Compose setups**; configure the matching baseline/override/watcher per section 8 before each command rather than running them back-to-back on the same container setup.
 
-Ghi p50, p95, min/max, số lỗi và phiên bản Docker/Compose. **Tiêu chí đạt:** Không tuyên bố cơ chế nhanh hơn khi chưa có số đo đáng tin và cùng định nghĩa đầu-cuối.
+Record p50, p95, min/max, error counts, and Docker/Compose versions. **Pass criterion:** never claim one mode is faster without reliable measurements using identical start–end definitions.
 
-### Bài C — Phân biệt source sync với dependency build
+### Lab C — Separate Source Sync from Dependency Builds
 
-Đổi một dòng trong `src/message.py`, sau đó đổi version một package trong `requirements.txt`. Hãy giải thích cơ chế nào phải reload, cơ chế nào phải rebuild. Kiểm tra rằng package thực sự đổi phiên bản trong image mới chứ không chỉ thay file yêu cầu trên host.
+Edit one line in `src/message.py`, then bump one package version in `requirements.txt`. Explain which requires reloading and which requires rebuilding. Verify the package version actually updated inside the new image rather than just editing the host file.
 
-**Tiêu chí đạt:** Nhận ra bind/watch sync chỉ giúp thay source; phụ thuộc cài trong image không tự cập nhật bởi việc reload file Python.
+**Pass criterion:** Recognize that bind/watch `sync` updates only source; image-baked dependencies do not update from Python file reloads.
 
-### Bài D — So sánh máy Linux và Docker Desktop
+### Lab D — Compare Native Linux vs. Docker Desktop
 
-Hai máy cùng commit và file Compose, nhưng p95 bind trên Linux FS thấp hơn nhiều so với source đặt trên ổ host được chia sẻ vào Docker Desktop. Đề xuất cách kiểm tra: source path, watcher event, I/O metadata, CPU/RAM limit, filesystem, antivirus và vị trí repo. Thử Compose Watch sync trên máy thứ hai, giữ nguyên phần còn lại.
+Two machines share the exact commit and Compose files, yet bind p95 on Linux FS is much lower than source placed on a shared host drive in Docker Desktop. Propose checks covering source path, watcher events, I/O metadata, CPU/RAM limits, filesystem, antivirus, and repo location. Test Compose Watch `sync` on the second machine holding everything else constant.
 
-**Tiêu chí đạt:** Không quy chênh lệch cho “Docker Compose bản nào cũng chậm”; có dữ liệu và kiểm soát biến.
+**Pass criterion:** Do not blame "every Docker Compose release is slow"; gather data and control variables.
 
-### Bài E — Tái hiện dữ liệu Redis
+### Lab E — Reproducing Redis State
 
-Máy A có counter=12, máy B có counter=0 dù cùng mã. Hãy giải thích vì sao chưa thể kết luận build không tái hiện. Thiết kế hai loại test: state sạch với seed cố định và state bền vững sau recreate.
+Machine A shows `counter=12`, Machine B shows `counter=0` on the same code. Explain why you cannot immediately declare the build irreproducible. Design two test modes: clean state with fixed seed vs. persistent state across recreations.
 
-**Tiêu chí đạt:** Không dùng `down -v` trên volume không rõ quyền sở hữu chỉ để làm hai số bằng nhau.
+**Pass criterion:** Never run `down -v` on unowned volumes just to make two counters match.
 
-### Bài F — Tìm lỗi image bị cũ nhưng bind mount che đi
+### Lab F — Catching Stale Images Masked by Bind Mounts
 
-Máy dev chạy `compose.dev.yaml` và thấy code mới, nhưng CI chạy `compose.yaml` trả `v1`. Nêu giả thuyết về image cũ, build context, COPY, .dockerignore, build cache, command và commit. Đề xuất một phép thử image-based bắt buộc.
+A dev machine runs `compose.dev.yaml` and sees new code, yet CI running `compose.yaml` returns `v1`. List hypotheses covering stale images, build context, `COPY`, `.dockerignore`, build cache, command, and commits. Propose a mandatory image-based test.
 
-**Tiêu chí đạt:** Hiểu rằng dev bind mount có thể che lỗi đóng gói image.
+**Pass criterion:** Understand that dev bind mounts can mask broken image packaging.
 
-### Bài G — Chọn tiêu chí p50/p95 và tốc độ onboarding
+### Lab G — Choosing p50/p95 and Onboarding SLOs
 
-Đề xuất một SLO nội bộ gồm: cold clone-to-green, p95 edit-to-visible trên phần cứng mục tiêu, tỉ lệ timeout Watch/bind, smoke pass rate trên hai OS và tiêu thụ tài nguyên idle. Xác định các ngưỡng theo nhu cầu thực tế và giải thích vì sao không chỉ chọn phương án có sample nhỏ nhất.
+Propose an internal SLO covering: cold clone-to-green, p95 `edit-to-visible` on target hardware, Watch/bind timeout rate, smoke pass rate across two OSes, and idle resource usage. Set realistic thresholds and explain why not to optimize solely for the lowest minimum sample.
 
-### Bài H — Thiết kế CI an toàn
+### Lab H — Designing Safe CI
 
-Từ script CI ở phần 15, hãy thêm:
+Extending the CI script in section 15, add:
 
-- Project name riêng mỗi job.
-- Port host không trùng hoặc cơ chế đo endpoint động.
-- Bảo toàn exit code khi thu logs và cleanup.
-- Không mount Docker socket, không publish Redis.
-- Không dùng debug server cho production.
-- Lockfile/digest và ghi metadata build.
-- Dọn volume chỉ khi chắc toàn bộ dữ liệu thuộc job disposable.
+- Unique project name per job.
+- Collision-free host ports or dynamic endpoint checks.
+- Exit-code preservation across log collection and cleanup.
+- No Docker socket mounts, no published Redis ports.
+- No debug server in production.
+- Lockfiles/digests and build metadata logging.
+- Volume deletion only when certain all job data is disposable.
 
-**Tiêu chí đạt:** CI kiểm tra được cả tính chạy đúng và khả năng tái hiện, đồng thời không làm lộ credential hay xóa nhầm dữ liệu.
+**Pass criterion:** CI verifies both correctness and reproducibility without leaking credentials or deleting wrong data.
 
-### Bài I — Kiểm tra độ tin cậy khi watcher mất event
+### Lab I — Testing Reliability When the Watcher Drops Events
 
-Cố ý tắt terminal Watch trong lúc benchmark mode watch (chỉ trên lab), rồi sửa `message.py`. Theo dõi timeout và so sánh file host/container. Hãy chỉ ra vì sao tình huống này phải được thống kê là **lỗi vòng lặp**, không được loại khỏi bảng p95 như “outlier”.
+Intentionally stop the Watch terminal mid-benchmark in `watch` mode (in the lab only), then edit `message.py`. Observe the timeout and compare host vs. container files. Explain why this must be recorded as a **loop failure**, not discarded from p95 as an "outlier."
 
-### Bài J — Viết hướng dẫn onboarding có thể tự kiểm tra
+### Lab J — Writing a Self-Verifiable Onboarding Guide
 
-Viết một README ngắn hướng dẫn đồng nghiệp: prerequisites, phiên bản Compose, nguồn code và lockfile, file env mẫu, lệnh build/up, smoke test, lựa chọn bind/watch, benchmark, cách giữ/xóa named volume và troubleshooting. Chuyển tài liệu cho một người **chưa có stack trên máy**, yêu cầu họ làm theo mà không nhắn hỏi “còn cần lệnh bí mật nào không?”.
+Write a concise README guiding a teammate through prerequisites, Compose version, source and lockfiles, sample env files, build/up commands, smoke tests, bind/watch choices, benchmarking, keeping/deleting named volumes, and troubleshooting. Hand it to someone **without the stack set up yet** and require them to follow it without asking "are there any hidden commands?"
 
-## 19. Câu hỏi ôn tập
+## 19. Review Questions
 
-1. `edit-to-visible` bắt đầu và kết thúc ở mốc nào? Vì sao “file đã save” là chưa đủ?
-2. Ba cơ chế rebuild, bind mount và Compose Watch khác nhau ở bước nào của vòng edit?
-3. Vì sao khi sửa `requirements.txt` có thể cần rebuild image dù Flask reloader vẫn chạy?
-4. Vì sao bind mount thường chịu ảnh hưởng lớn từ OS, Docker Desktop/WSL2 và vị trí source?
-5. Compose Watch `sync` có tự nạp lại module Python không, hay ứng dụng/reloader vẫn chịu trách nhiệm?
-6. Vì sao không nên đo bind và Watch cùng lúc khi cả hai cùng ghi/mount `/app`?
-7. Vì sao cần p50/p95 và tỷ lệ timeout thay vì chỉ so sánh thời gian nhanh nhất?
-8. Cold build và warm build khác nhau ở cache, image và dependency như thế nào?
-9. `docker compose up -d` trả 0 đã chứng minh HTTP endpoint trả mã mới chưa?
-10. Vì sao Redis named volume có thể làm kết quả smoke/state khác nhau giữa hai máy dù cùng commit?
-11. Pin dependency trực tiếp có giống lock tất cả dependency bắc cầu không?
-12. Pin image theo tag có chặt như pin theo digest không? Architecture có liên quan ra sao?
-13. Hai máy có cùng Docker CLI version nhưng khác Docker context có thể gặp vấn đề gì với bind mount?
-14. Vì sao `docker compose config` cần được chạy với cùng danh sách `-f` và nguồn biến môi trường như `up`?
-15. Trong benchmark, một lần Watch timeout nên được xử lý và báo cáo thế nào?
-16. Vì sao Flask `--debug` không được đưa lên internet hoặc môi trường production?
-17. Vì sao `docker stats` chưa đo đầy đủ tài nguyên của Compose Watch trên host?
-18. Khi nào nên chọn bind, Watch hoặc rebuild workflow dựa trên bằng chứng thay vì cảm tính?
-19. Vì sao CI cần chạy ít nhất một lần **image-based không có dev bind mount**?
-20. Những bằng chứng tối thiểu nào cần giữ để nhóm khác tái hiện một lỗi “máy tôi chạy, máy bạn không chạy”?
+1. Where does `edit-to-visible` start and stop? Why is "file saved" insufficient?
+2. At which stage of the edit loop do rebuild, bind mount, and Compose Watch differ?
+3. Why can editing `requirements.txt` require rebuilding the image even while Flask's reloader is running?
+4. Why are bind mounts heavily affected by OS, Docker Desktop/WSL2, and source path location?
+5. Does Compose Watch `sync` automatically reload Python modules, or is the app/reloader still responsible?
+6. Why shouldn't you benchmark bind and Watch simultaneously when both target `/app`?
+7. Why track p50/p95 and timeout rates instead of comparing only the fastest run?
+8. How do cold builds and warm builds differ in caches, images, and dependencies?
+9. Does `docker compose up -d` returning 0 prove the HTTP endpoint serves new code?
+10. Why can a Redis named volume cause smoke/state outputs to differ across two machines on the same commit?
+11. Is pinning direct dependencies equivalent to locking all transitive dependencies?
+12. Is pinning an image by tag as strict as pinning by digest? How does architecture factor in?
+13. What bind-mount issue can occur when two machines share the exact Docker CLI version yet point to different Docker contexts?
+14. Why must `docker compose config` receive the exact same `-f` list and environment sources as `up`?
+15. In benchmarks, how should a Watch timeout be handled and reported?
+16. Why must Flask `--debug` never be exposed to the Internet or production?
+17. Why does `docker stats` fail to capture the full resource cost of host-side Compose Watch?
+18. When should you pick bind, Watch, or rebuild workflows based on evidence rather than gut feeling?
+19. Why must CI run at least one **image-based pass without dev bind mounts**?
+20. What minimum evidence must be preserved for another team to reproduce a "works on my machine, fails on yours" bug?
 
-**Ghi nhớ:** Vòng lặp phát triển nhanh phải được đo từ **thay đổi mã nguồn đến phản hồi ứng dụng đã dùng mã mới**, và phải có smoke test chứng minh chức năng vẫn đúng. Khả năng tái hiện đòi hỏi **commit, image/dependency, cấu hình hiệu lực, trạng thái dữ liệu và môi trường chạy được kiểm soát**. Rebuild, bind mount và Compose Watch đều có vị trí phù hợp; hãy đo p50/p95, lỗi, tài nguyên và hành vi trên đúng các máy mục tiêu trước khi chọn workflow. Docker Compose giúp khai báo stack có thể dựng lại, nhưng không tự khóa mọi dependency, dữ liệu, quyền truy cập hay khác biệt filesystem trên các hệ điều hành.
-
+**Key Takeaways:** A fast development loop must be measured from **source edit to application response running the new code**, backed by smoke tests proving features still work. Reproducibility requires controlling **commits, images/dependencies, effective configs, data state, and execution environments**. Rebuild, bind mounts, and Compose Watch each have their place; measure p50/p95, failure rates, resources, and behavior on actual target machines before choosing a workflow. Docker Compose declares reproducible stacks, yet does not automatically lock every dependency, dataset, permission, or cross-OS filesystem difference for you.

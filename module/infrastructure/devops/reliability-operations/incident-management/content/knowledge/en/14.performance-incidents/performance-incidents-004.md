@@ -1,335 +1,335 @@
-# Nhận diện cạn CPU, bộ nhớ, kết nối và luồng xử lý
+# Identifying CPU, Memory, Connection, and Thread Exhaustion
 
-Trong một sự cố checkout, dashboard báo độ trễ p99 tăng từ 400 ms lên 6 giây. Đội trực thấy CPU ứng dụng chỉ khoảng 45% nên cho rằng không thể là sự cố tài nguyên. Tuy nhiên, **connection pool đến database đã kín 40/40 kết nối**, hàng trăm request đang chờ một connection rảnh và phần lớn worker threads bị chặn khi gọi database. Nếu chỉ mở thêm pod mà không xem khả năng phục vụ của database, tổng số kết nối và áp lực lên downstream có thể tăng, khiến sự cố nặng hơn.
+During a checkout incident, dashboards show p99 latency climbing from 400 ms to 6 seconds. The on-call team sees application CPU at only ~45% and assumes it cannot be a resource incident. Yet the **database connection pool is completely full at 40/40 connections**, hundreds of requests are waiting to acquire a connection, and most worker threads are blocked on database calls. Simply spinning up more pods without inspecting database capacity can increase total connections and downstream pressure, making the incident worse.
 
-Một tình huống khác: CPU container liên tục chạm quota và bị **throttling** dù CPU host còn rảnh. Hoặc tiến trình dùng nhiều bộ nhớ nhưng phần lớn là cache có thể thu hồi, chưa phải memory leak. Hoặc toàn bộ connection sockets còn ít nhưng **file descriptors** đã cạn vì file/pipe không được đóng. Cả bốn dạng cạn tài nguyên đều có thể gây latency, throughput giảm, timeout và lỗi, song **phương pháp xác minh và giảm thiểu khác nhau**.
+In another case, container CPU constantly hits its quota and suffers **throttling** even while host CPU sits mostly idle. Or a process uses high memory, most of which is reclaimable cache rather than a memory leak. Or total connection sockets remain low while **file descriptors** run out due to unclosed files or pipes. All four forms of resource exhaustion can trigger high latency, falling throughput, timeouts, and errors, yet **verification and mitigation methods differ completely**.
 
-Đây là bài thuộc chương **Sự cố hiệu năng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Trọng tâm là nhận diện tài nguyên thực sự giới hạn năng lực phục vụ; đánh giá tác động và severity; tổ chức Incident Command để ứng phó an toàn; xác nhận phục hồi bằng kết quả người dùng; đồng thời chuẩn bị truyền thông, postmortem không đổ lỗi, cải tiến runbook và game day.
+This lesson belongs to the **Performance Incidents** chapter in **DEVOPS_INCIDENT_MANAGEMENT**. The focus is pinpointing the resource genuinely constraining capacity; assessing impact and severity; running Incident Command safely; confirming recovery through user outcomes; and preparing emergency comms, blameless postmortems, runbook improvements, and game days.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt **CPU saturation/throttling**, **memory pressure/OOM**, **connection exhaustion** và **thread/worker starvation**.
-2. Đọc các tín hiệu bổ trợ như run queue, GC pause, pool wait, rejected tasks, in-flight requests và queue age thay vì kết luận từ một con số sử dụng tài nguyên.
-3. Xác định nút cổ chai ở **host, container, process, application pool, database hoặc dependency** bằng bằng chứng có thời điểm và phạm vi.
-4. Lựa chọn biện pháp giảm thiểu với giới hạn, người phê duyệt, tiêu chí kiểm chứng và đường hoàn nguyên.
-5. Thiết kế điều kiện Monitoring/Resolved không che giấu tác động nghiệp vụ, dữ liệu hoặc nhóm người dùng ít traffic.
+1. Distinguish **CPU saturation/throttling**, **memory pressure/OOM**, **connection exhaustion**, and **thread/worker starvation**.
+2. Read supporting signals such as run queues, GC pauses, pool waits, rejected tasks, in-flight requests, and queue age instead of jumping to conclusions from one utilization number.
+3. Locate bottlenecks across **host, container, process, application pool, database, or dependencies** using timestamped, scoped evidence.
+4. Select mitigations with clear limits, approvers, verification criteria, and reversal paths.
+5. Design Monitoring/Resolved conditions that never mask business impact, data risk, or low-traffic user cohorts.
 
-## 1. “Cạn tài nguyên” thực sự có nghĩa gì?
+## 1. What Does “Resource Exhaustion” Actually Mean?
 
-Một tài nguyên được coi là **đang cạn hoặc bão hòa** khi **nhu cầu sử dụng vượt khả năng cung cấp tại thời điểm cần**, khiến công việc phải chờ, bị từ chối, thất bại hoặc làm mất điều kiện an toàn. Số phần trăm sử dụng cao **không tự động** chứng minh có incident.
+A resource is **exhausted or saturated** when **demand exceeds supply at the moment needed**, forcing work to wait, get rejected, fail, or breach safety conditions. High utilization percentages **do not automatically** prove an incident.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Utilization** | Tài nguyên đang được dùng bao nhiêu so với định mức? | CPU 90% của giới hạn container; 38/40 DB connections đang dùng. |
-| **Saturation/pressure** | Có công việc phải đợi hoặc bị từ chối vì giới hạn không? | CPU runnable queue tăng; pool pending tăng; queue worker già đi. |
-| **Capacity** | Trong điều kiện request mix hiện tại, hệ thống hoàn tất được bao nhiêu việc đúng? | 500 logical checkouts/s trong ngưỡng latency và dữ liệu. |
-| **Headroom** | Còn dư địa phục vụ khi tải hoặc lỗi dependency tăng? | Connection pool còn 20% nhưng database có thực sự đủ capacity? |
-| **User impact** | Khách hàng có hoàn thành thao tác đúng hạn và đúng dữ liệu không? | Checkout timeout hoặc đơn đã thu tiền nhưng chưa xác nhận. |
+| **Utilization** | How much of the allocated resource is in use? | CPU at 90% of container limit; 38/40 DB connections active. |
+| **Saturation/pressure** | Is work waiting or getting rejected due to the limit? | Rising CPU runnable queue; growing pool pending count; aging worker queue. |
+| **Capacity** | Under current request mix, how much accurate work can the system finish? | 500 logical checkouts/s within latency and data bounds. |
+| **Headroom** | How much slack remains if traffic rises or a dependency slows? | Connection pool has 20% left, yet is the database itself capable? |
+| **User impact** | Can customers complete operations on time and with valid data? | Checkout times out or money is charged without order confirmation. |
 
-Ví dụ cache sử dụng gần hết bộ nhớ được dành riêng **có thể là bình thường** nếu hệ thống thu hồi cache đúng lúc và không phát sinh reclaim stall hoặc OOM. Tương tự một hệ thống xử lý batch có thể sử dụng CPU 100% trong thời gian dài mà vẫn đáp ứng deadline đã cam kết.
+For example, a cache occupying nearly all memory allocated to it **can be completely normal** if memory is reclaimed promptly without reclaim stalls or OOMs. Likewise, a batch processor can run at 100% CPU for long stretches while easily meeting committed deadlines.
 
-Ngược lại, **CPU 40%** không chứng minh không bão hòa. Một thread hoặc một CPU core có thể chạm trần trong khi các core khác rảnh; hoặc tiến trình đang chờ DB, lock, disk hay socket nên CPU thấp nhưng latency rất cao.
+Conversely, **40% CPU** never rules out saturation. A single thread or CPU core can be pinned at 100% while other cores sit idle; or processes may be blocked waiting on DB, locks, disk, or sockets, keeping CPU low while latency soars.
 
-### Bốn câu hỏi trước khi dùng chữ “cạn”
+### Four Questions Before Saying “Exhausted”
 
-1. **Giới hạn nào?** CPU quota, bộ nhớ cgroup, max connections, file descriptors, pool size, max workers hay quota nhà cung cấp?
-2. **Có hàng chờ/từ chối nào?** CPU scheduler wait, GC/reclaim, connection pending, task queue, lock wait hoặc rejected requests?
-3. **Tài nguyên nào bị đo ở đâu?** Host, node, pod, container, process, JVM, application pool, DB server hoặc gateway?
-4. **Tác động đến người dùng là gì?** Latency, throughput/goodput, error rate, timeout, tính toàn vẹn dữ liệu và phân đoạn bị ảnh hưởng?
+1. **Which limit?** CPU quota, cgroup memory, max connections, file descriptors, pool size, max workers, or provider quota?
+2. **Is there queueing or rejection?** CPU scheduler wait, GC/reclaim, connection pending, task queue, lock wait, or rejected requests?
+3. **Where is it measured?** Host, node, pod, container, process, JVM, application pool, DB server, or gateway?
+4. **What is the user impact?** Latency, throughput/goodput, error rate, timeouts, data integrity, and affected segments?
 
-## 2. Bản đồ phân biệt bốn loại cạn tài nguyên
+## 2. Diagnostic Map Across Four Exhaustion Types
 
-| Dạng cạn | Dấu hiệu điển hình | Tín hiệu hỗ trợ mạnh | Điều dễ nhầm |
+| Exhaustion Type | Typical Signs | Strong Supporting Signals | Common Confusions |
 |---|---|---|---|
-| **CPU** | Request chậm, throughput không tăng theo tải, runnable work tích tụ. | CPU utilization theo core/quota, run queue, CPU throttling, CPU profiling, GC CPU. | CPU cao luôn là nguyên nhân; CPU trung bình thấp tức không nghẽn. |
-| **Bộ nhớ** | GC pause tăng, allocation stall, swap/reclaim, OOM kill, restart. | Working set/RSS/heap, heap-after-GC, memory limit/events, major page faults, OOMKilled. | Memory used cao luôn là leak; tăng heap sẽ tự chữa leak. |
-| **Kết nối** | Không lấy được DB/HTTP connection, timeout khi acquire, connection refused/reset. | Active/idle/pending/max trong pool, acquisition latency, DB max connections, socket/FD usage. | Tăng pool luôn tăng throughput; mọi timeout là network outage. |
-| **Luồng xử lý/worker** | Request xếp hàng dù CPU còn rảnh, worker blocked, task rejected, event loop lag. | Active/max threads, task queue, rejected count, thread state/dump, lock contention, event-loop delay. | Thêm threads luôn giúp; thread count cao tự nó là lỗi. |
+| **CPU** | Slow requests, flat throughput under load, runnable work piling up. | Per-core/quota CPU utilization, run queue, CPU throttling, CPU profiling, GC CPU. | Assuming high CPU is always root cause; low average CPU means no bottleneck. |
+| **Memory** | Rising GC pauses, allocation stalls, swap/reclaim, OOM kills, restarts. | Working set/RSS/heap, heap-after-GC, memory limits/events, major page faults, OOMKilled. | High memory used is always a leak; raising heap fixes leaks. |
+| **Connections** | Cannot acquire DB/HTTP connection, acquire timeouts, connection refused/reset. | Pool active/idle/pending/max, acquisition latency, DB max connections, socket/FD usage. | Raising pool size always raises throughput; all timeouts are network outages. |
+| **Threads/workers** | Requests queue despite spare CPU, blocked workers, rejected tasks, event-loop lag. | Active/max threads, task queue, rejected count, thread states/dumps, lock contention, event-loop delay. | Adding threads always helps; high thread count alone is a bug. |
 
-**Một incident có thể đồng thời xuất hiện cả bốn.** Ví dụ memory pressure gây GC nhiều → CPU tăng → các request giữ connection lâu → thread pool bị chiếm → throughput giảm. Quan trọng là tìm **chuỗi cơ chế và nguồn giới hạn chính**, không dán nhãn chỉ dựa vào metric đỏ đầu tiên.
+**One incident can exhibit all four simultaneously.** Memory pressure triggers heavy GC → CPU spikes → requests hold connections longer → thread pools fill → throughput drops. Finding the **causal chain and primary constraint** matters far more than labeling the incident by whichever metric turned red first.
 
-## 3. Nhận diện CPU bão hòa và CPU throttling
+## 3. Identifying CPU Saturation and Throttling
 
-CPU saturation xảy ra khi **công việc cần thực thi CPU phải chờ** hoặc không được cấp đủ thời gian chạy để đáp ứng mục tiêu latency/throughput.
+CPU saturation occurs when **CPU-ready work must wait** or receives insufficient execution time to meet latency/throughput goals.
 
-### 3.1. Những tín hiệu nên xem
+### 3.1. Signals to Inspect
 
-| Metric/tín hiệu | Ý nghĩa | Cách đọc trong incident |
+| Metric/Signal | Meaning | How to Read During Incidents |
 |---|---|---|
-| **CPU usage theo core** | Thời gian CPU thực sự được tiêu thụ. | Một process tiêu thụ 1 core đầy đủ khác với một container có quota 0,5 core. |
-| **CPU utilization so với quota/limit** | Mức sử dụng gần giới hạn được cấp. | Dùng đúng denominator là cgroup quota/CPU limit, không lấy tổng CPU host. |
-| **CPU throttled periods/time** | Container bị hạn chế lịch chạy vì đã dùng hết quota trong kỳ. | Tỷ lệ periods bị throttled tăng cùng latency và runnable queue là bằng chứng đáng kiểm tra. |
-| **Runnable queue / scheduler wait** | Công việc sẵn sàng chạy nhưng chưa được cấp CPU. | Giúp phân biệt CPU contention với blocked I/O/DB. |
-| **Per-core CPU** | Phân bố tải trên các logical CPUs. | Một core 100% có thể bóp nghẹt event loop trong khi CPU tổng chỉ 12,5% trên máy 8 core. |
-| **CPU profiler/top stack** | Code nào tiêu tốn CPU: JSON encode, TLS, regex, nén, mã hóa, GC? | Cần profile có kiểm soát để tìm hotspot; cao CPU có thể là triệu chứng của retry. |
-| **Latency, goodput, queue** | Kết quả người dùng và năng lực phục vụ. | CPU chỉ là nguyên nhân khả dĩ khi liên hệ với tác động theo cùng cửa sổ. |
+| **CPU usage per core** | Actual CPU time consumed. | One process burning 1 full core differs from a container capped at 0.5 cores. |
+| **CPU utilization vs quota/limit** | Usage relative to assigned cap. | Use cgroup quota/CPU limit as denominator, not total host CPU. |
+| **CPU throttled periods/time** | Container paused by scheduler after burning its period quota. | Rising throttled ratio alongside latency and runnable queues is strong evidence to inspect. |
+| **Runnable queue / scheduler wait** | Work ready to execute yet waiting for CPU. | Separates CPU contention from blocked I/O or DB waits. |
+| **Per-core CPU** | Load distribution across logical CPUs. | One core at 100% can choke an event loop while aggregate CPU reads 12.5% on an 8-core box. |
+| **CPU profiler / top stacks** | Where CPU goes: JSON encoding, TLS, regex, compression, crypto, GC? | Profile safely to find hotspots; high CPU may be a symptom of retries. |
+| **Latency, goodput, queue** | User outcomes and serving capacity. | CPU is a candidate cause only when aligned with impact in the same window. |
 
-### 3.2. Host CPU, process CPU và container quota khác nhau
+### 3.2. Host CPU, Process CPU, and Container Quota Differ
 
-Một pod chạy trên node 32 core có thể chỉ được cấp **1 CPU core**. Node rảnh 70% không có nghĩa pod còn headroom nếu process đã chạm quota 1 core. Ngược lại, **container CPU usage** đo thời gian CPU đã được cấp; nếu bị throttled thường xuyên, usage có thể không tăng thêm dù request đang chờ.
+A pod on a 32-core node may have a **1-CPU-core limit**. Seventy percent free node capacity gives the pod zero headroom once it hits its 1-core quota. Conversely, **container CPU usage** tracks allocated CPU consumed; under heavy throttling, usage plateaus even as requests pile up.
 
-Trong Kubernetes, cần xem đồng thời:
+In Kubernetes, examine together:
 
-- **Pod/container CPU usage** và CPU request/limit.
-- **Throttling** nếu container có CPU quota phù hợp.
-- **Node CPU/CPU steal** khi có bằng chứng host contention hoặc môi trường ảo hóa liên quan.
-- **Service latency và queue**, để biết throttling có thực sự ảnh hưởng.
+- **Pod/container CPU usage** alongside CPU requests and limits.
+- **Throttling** where CPU quotas apply.
+- **Node CPU / CPU steal** when evidence points to host contention or virtualization noise.
+- **Service latency and queues** to verify whether throttling actually harms users.
 
-**Tỷ lệ throttled periods** là phần chu kỳ quota có ít nhất một lần bị throttling; nó **không đồng nghĩa tỷ lệ phần trăm CPU time đã mất**, nên không diễn giải “30% throttled periods = mất 30% công suất” theo phép tính đơn giản.
+**Throttled period ratio** is the fraction of quota periods experiencing at least one throttle event; it **does not equal percentage of CPU time lost**, so never simplify “30% throttled periods = 30% capacity lost.”
 
-### 3.3. CPU cao nhưng có thể là hậu quả
+### 3.3. High CPU Can Be a Downstream Consequence
 
-Retry storm làm tổng request attempts tăng, logging lỗi bùng lên, mã hóa TLS hoặc GC chạy nhiều hơn. CPU tăng cùng sự cố nhưng **căn nguyên khởi đầu có thể là dependency timeout, deploy hoặc chính sách retry**. Do đó:
+Retry storms spike request attempts, error logging, TLS handshakes, and GC activity. CPU climbs during the incident, yet **the initial trigger may be dependency timeouts, a deploy, or retry policies**. Therefore:
 
-1. So **logical demand và HTTP attempts** để phát hiện retry amplification.
-2. Kiểm tra **CPU profile, GC và các công việc tăng bất thường**.
-3. Đối chiếu **change timeline, route/region** và metrics trước/sau.
-4. Chọn biện pháp có kiểm chứng; không chỉ tăng CPU limit mà bỏ qua nguồn tạo tải.
+1. Compare **logical demand vs HTTP attempts** to catch retry amplification.
+2. Inspect **CPU profiles, GC, and abnormally growing operations**.
+3. Cross-check **change timelines, routes/regions**, and before/after metrics.
+4. Pick verifiable mitigations rather than blindly raising CPU limits while ignoring the load generator.
 
-### 3.4. CPU thấp nhưng vẫn có CPU bottleneck
+### 3.4. Low Aggregate CPU Can Still Hide a CPU Bottleneck
 
-Một thread đơn trong event loop bị chạy tác vụ đồng bộ 100% trên một core của host nhiều core. Metric CPU trung bình của pod có thể chưa cao nhưng **event-loop delay** và tail latency tăng. Hoặc một tiến trình CPU-bound bị quota 0,25 core khiến throughput thấp ngay khi tải vừa phải. Cần biết **kiến trúc concurrency** và giới hạn thực, không chỉ xem một số trung bình.
+A single event-loop thread running synchronous work at 100% on one core of a multi-core host keeps pod-average CPU modest while **event-loop delay** and tail latency jump. Or a CPU-bound process constrained to a 0.25-core quota chokes at moderate traffic. Know the **concurrency model** and real caps rather than trusting a single average.
 
-## 4. Nhận diện áp lực bộ nhớ, GC và OOM
+## 4. Identifying Memory Pressure, GC, and OOM
 
-Bộ nhớ quan trọng nhưng chỉ số “memory used” không nói đủ. Một chương trình có thể cấp phát nhiều để cache hiệu quả; cũng có thể leak đối tượng sống, tăng working set theo số request hoặc bị OOM dù heap Java chưa đầy vì **native/direct memory**.
+Memory matters, yet “memory used” alone says too little. A program may allocate heavily for effective caching; or leak live objects, grow its working set with active requests, or OOM even when a Java heap looks half empty due to **native/direct memory**.
 
-### 4.1. Các lớp bộ nhớ
+### 4.1. Memory Layers
 
-| Lớp | Điều cần biết |
+| Layer | What to Know |
 |---|---|
-| **Node/host physical memory** | Memory pressure, reclaim, swap và workload khác dùng tài nguyên. |
-| **Container/cgroup memory limit** | Giới hạn bộ nhớ container, memory usage, memory.events và nguy cơ cgroup OOM. |
-| **Process RSS / resident memory** | Phần bộ nhớ vật lý hiện diện của process, gồm nhiều loại vùng nhớ. |
-| **Runtime heap** | Bộ nhớ đối tượng do runtime quản lý, heap used/max, allocation và GC. |
-| **Native/direct memory** | Thread stacks, direct buffers, mmap, thư viện native, allocator và vùng ngoài heap. |
-| **File cache** | Bộ nhớ cache có thể được kernel thu hồi tùy trạng thái và áp lực. |
-| **Swap / page faults** | Tín hiệu reclaim hoặc page-in có thể làm latency tăng; ý nghĩa phụ thuộc cấu hình host. |
+| **Node/host physical memory** | Memory pressure, reclaim, swap, and co-located workloads. |
+| **Container/cgroup memory limit** | Container memory cap, memory usage, `memory.events`, and cgroup OOM risk. |
+| **Process RSS / resident memory** | Physical resident memory of the process across all region types. |
+| **Runtime heap** | Managed object memory, heap used/max, allocation rate, and GC. |
+| **Native/direct memory** | Thread stacks, direct buffers, mmap, native libraries, allocators, off-heap regions. |
+| **File cache** | Kernel page cache reclaimable depending on pressure and state. |
+| **Swap / page faults** | Reclaim or page-in signals driving latency; meaning depends on host setup. |
 
-### 4.2. Dấu hiệu áp lực thật
+### 4.2. Signs of Genuine Pressure
 
-- **OOMKilled / exit code hoặc restart tăng** tương ứng với sự kiện cạn bộ nhớ; với Kubernetes thường cần xem cả pod events và lịch sử restart.
-- **Heap-after-GC tăng liên tục** cùng workload ổn định có thể gợi ý đối tượng bị giữ ngoài dự kiến; cần phân tích nguyên nhân trước khi kết luận leak.
-- **GC pause, GC CPU và allocation rate tăng** đồng thời với p99 latency, timeout hoặc throughput giảm.
-- **Memory reclaim stalls/major page faults** làm request chậm dù CPU không luôn cao.
-- **RSS/working set tiến sát cgroup limit**, đặc biệt khi memory.events cho thấy near-OOM/reclaim và service có ảnh hưởng.
-- **Memory usage tăng theo in-flight, queue hoặc cache entries**, có thể là working set hợp lệ ở tải cao nhưng vượt sizing đã dự báo.
+- **OOMKilled / exit codes or rising restarts** tied to memory exhaustion; in Kubernetes, check pod events and termination history.
+- **Steadily climbing heap-after-GC** under steady workload suggests unintended object retention; analyze before declaring a leak.
+- **Rising GC pauses, GC CPU, and allocation rate** coinciding with p99 spikes, timeouts, or throughput drops.
+- **Memory reclaim stalls / major page faults** slowing requests even when CPU looks moderate.
+- **RSS/working set hugging the cgroup limit**, especially with `memory.events` showing near-OOM/reclaim and visible service impact.
+- **Memory scaling with in-flight count, queues, or cache entries**, representing valid working set under heavy load that exceeds sizing assumptions.
 
-**Working set cao không tự động là memory leak.** Một metric working set ở container có thể chứa phần cache hoặc vùng không dễ thu hồi tùy exporter/kernel; phải đối chiếu với heap, RSS, cgroup events, GC và thay đổi theo tải.
+**High working set is not automatically a memory leak.** Container working-set metrics can include page cache or non-easily-reclaimed pages depending on exporter/kernel; correlate with heap, RSS, cgroup events, GC, and traffic changes.
 
-### 4.3. Phân biệt leak, tải cao và fragmentation
+### 4.3. Distinguishing Leaks, High Load, and Fragmentation
 
-| Quan sát | Giả thuyết | Cách xác minh |
+| Observation | Hypothesis | How to Verify |
 |---|---|---|
-| Heap-after-GC tăng đều trong nhiều giờ dù lượng request và cache ổn định. | Retained objects/leak. | Heap trend, object retention, allocation profiling trong điều kiện an toàn. |
-| Heap/RSS tăng khi in-flight tăng, giảm sau khi tải hạ và queue được xả. | Working set theo concurrency. | Đối chiếu số tác vụ đồng thời, requests và bộ nhớ sau hồi phục. |
-| Heap ổn nhưng RSS tăng mạnh. | Native/direct buffers, thread stacks, allocator hoặc mmap. | Native memory/cgroup metrics, số threads, direct buffers; không chỉ heap chart. |
-| Memory đạt hạn, pod OOMKilled rồi restart. | Limit quá thấp, burst allocation hoặc leak; nguyên nhân chưa xác định. | Pod/container events, memory events, request mix, heap/native. |
-| GC pause tăng nhưng CPU app bình thường hoặc cao dao động. | Allocation pressure, heap sizing, long-lived objects. | GC logs/metrics cùng mốc latency, không đoán GC là nguyên nhân duy nhất. |
+| Heap-after-GC climbs steadily over hours despite flat requests and cache. | Retained objects / leak. | Heap trends, retention analysis, safe allocation profiling. |
+| Heap/RSS rises with in-flight load and drops once queues drain. | Concurrency-driven working set. | Correlate concurrent tasks, requests, and post-recovery memory. |
+| Heap stays steady while RSS climbs sharply. | Native/direct buffers, thread stacks, allocators, or mmap. | Native memory/cgroup metrics, thread counts, direct buffers—never heap charts alone. |
+| Memory hits limit, pod OOMKilled and restarts. | Limit too low, burst allocation, or leak; cause still unknown. | Pod/container events, memory events, request mix, heap/native breakdown. |
+| GC pauses rise while app CPU looks normal or spiky. | Allocation pressure, heap sizing, long-lived objects. | GC logs/metrics aligned to latency; avoid blaming GC alone. |
 
-### 4.4. Những biện pháp cần thận trọng
+### 4.4. Mitigations Requiring Caution
 
-Tăng memory limit có thể hữu ích **nếu dữ liệu cho thấy nhu cầu bộ nhớ hợp lệ và node đủ capacity**, nhưng không chữa được leak vô hạn. Restart pod có thể tạm giảm memory leak, song có thể làm mất cache, tăng cold start, ngắt in-flight requests hoặc đẩy traffic sang vùng khác.
+Raising memory limits helps **when data confirms legitimate memory demand and nodes have headroom**, yet never fixes an unbounded leak. Restarting pods temporarily clears leaked memory, yet drops caches, adds cold starts, interrupts in-flight requests, or pushes traffic to other regions.
 
-**Không tự chạy heap dump lớn trong production đang bão hòa** nếu không biết ảnh hưởng dừng thế giới, chi phí đĩa, dữ liệu nhạy cảm và quyền lưu trữ. Có thể bắt đầu bằng metric/GC logs, sampling an toàn, rồi thu dữ liệu sâu theo quy trình đã phê duyệt.
+**Never take massive heap dumps on saturated production instances** without assessing stop-the-world pauses, disk cost, sensitive data exposure, and storage authorization. Start with metrics/GC logs and lightweight sampling before running approved deep captures.
 
-## 5. Nhận diện cạn kết nối: connection pool, socket, file descriptor
+## 5. Identifying Connection Exhaustion: Pools, Sockets, and File Descriptors
 
-“Connection” trong một incident có thể chỉ nhiều giới hạn khác nhau:
+“Connection” in an incident can refer to several distinct limits:
 
-1. **Application pool** dành cho DB, Redis hoặc HTTP client.
-2. **Server connection limit** tại PostgreSQL/MySQL/vendor.
-3. **TCP sockets**, established/connecting/TIME_WAIT và giới hạn mạng.
-4. **File descriptors (FD)** của process/container, bao gồm socket **và cả file, pipe**.
-5. **NAT/ephemeral port/connection tracking** ở host, gateway hoặc cloud egress.
+1. **Application pools** for DB, Redis, or HTTP clients.
+2. **Server connection limits** on PostgreSQL/MySQL/vendors.
+3. **TCP sockets** (`ESTABLISHED`, `SYN_SENT`, `TIME_WAIT`) and network limits.
+4. **File descriptors (FDs)** per process/container, covering sockets **as well as files and pipes**.
+5. **NAT/ephemeral ports/conntrack** on hosts, gateways, or cloud egress.
 
-Từng giới hạn có dấu hiệu và owner khác nhau; không dùng một dòng “max connections” mơ hồ.
+Each limit has different symptoms and owners; avoid vague notes like “hit max connections.”
 
-### 5.1. Connection pool của ứng dụng
+### 5.1. Application Connection Pools
 
-| Chỉ số | Ý nghĩa | Phối hợp đọc |
+| Metric | Meaning | Read Together With |
 |---|---|---|
-| **Active connections** | Số connection đang được mượn từ pool. | Active=max liên tục có thể là sát trần; cần thêm pending/wait. |
-| **Idle connections** | Số connection đang rảnh trong pool. | Idle=0 không tự là sự cố nếu không có hàng chờ và latency ổn. |
-| **Pool max/min** | Giới hạn concurrency tới dependency. | Tổng qua replicas có thể vượt giới hạn server. |
-| **Pending/acquire waiters** | Số tác vụ chờ lấy connection. | Tăng kéo dài cùng latency là tín hiệu bão hòa rõ. |
-| **Acquisition latency/timeouts** | Thời gian chờ mượn connection và số lần thất bại. | Phân biệt chờ pool với query execution chậm. |
-| **Connection hold time** | Khoảng thời gian connection bị giữ bởi một thao tác. | Query chậm, transaction dài hoặc leak có thể giữ pool kín. |
+| **Active connections** | Connections currently checked out of the pool. | Continuous `active=max` signals nearing ceiling; check pending/wait. |
+| **Idle connections** | Connections sitting free in the pool. | `idle=0` alone is not an incident if queues are zero and latency holds. |
+| **Pool max/min** | Concurrency cap toward dependency. | Sum across replicas can exceed server limits. |
+| **Pending/acquire waiters** | Tasks waiting to borrow a connection. | Sustained growth alongside latency clearly signals saturation. |
+| **Acquisition latency/timeouts** | Time waiting for a connection and acquire failures. | Separates pool wait from slow query execution. |
+| **Connection hold time** | How long an operation keeps a connection checked out. | Slow queries, long transactions, or leaks keep pools pinned. |
 
-Một pool tối đa 40 kết nối, active=40, pending=200, acquisition p95=2 giây và timeout tăng là ứng viên **pool exhaustion** mạnh. Nhưng nếu query duration tăng từ 50 ms lên 1 giây, nguyên nhân có thể là **mỗi connection bị giữ lâu**, không phải pool cấu hình “quá nhỏ”. Tăng pool lên 200 có thể tạo 200 truy vấn cạnh tranh cùng database và làm tình hình tệ hơn.
+A pool capped at 40 with `active=40`, `pending=200`, `acquisition p95=2 s`, and rising timeouts strongly indicates **pool exhaustion**. Yet if query duration jumped from 50 ms to 1 s, **each connection is simply held too long**, not “configured too small.” Raising pool max to 200 could launch 200 competing queries against the database and worsen the outage.
 
-### 5.2. Connection leak hay dependency chậm?
+### 5.2. Connection Leak vs Slow Dependency
 
-- **Leak/không release:** active không giảm sau khi công việc kết thúc hoặc không có tương ứng với request đang xử lý; cần kiểm tra transaction/pool instrumentation.
-- **Long-running transaction:** connection được giữ đúng vòng đời nhưng quá lâu do lock, query chậm, mạng hoặc timeout chưa chuẩn.
-- **Server quota exceeded:** ứng dụng không mở thêm connection dù local pool chưa tới max; server log “too many connections” hoặc rejected count tăng.
-- **Connection churn:** tạo/hủy nhiều connection, TLS handshake, TIME_WAIT tăng; pool và keep-alive có thể bị cấu hình sai.
-- **Egress/NAT exhaustion:** một nhóm pod bị lỗi khi gọi ra ngoài dù DB pool riêng còn rảnh; cần chuyên gia networking kiểm tra quota và counters.
+- **Leak / missing release:** active count fails to drop after work finishes or diverges from live requests; audit transaction/pool release paths.
+- **Long-running transactions:** connections are properly released yet held far too long by locks, slow queries, network stalls, or missing timeouts.
+- **Server quota exceeded:** app fails to open connections even below local pool max; DB logs “too many connections” or rejects increase.
+- **Connection churn:** rapid open/close cycles, TLS handshakes, rising `TIME_WAIT`; pool reuse and keep-alive may be misconfigured.
+- **Egress/NAT exhaustion:** one pod group fails outbound calls while its DB pool stays free; have networking SMEs inspect quotas and counters.
 
-**TIME_WAIT nhiều không tự chứng minh cạn cổng.** Muốn kết luận port/FD exhaustion phải có bằng chứng từ errno, giới hạn và trạng thái sử dụng thực, chẳng hạn lỗi mở socket/FD và counter tương ứng.
+**High `TIME_WAIT` count alone does not prove port exhaustion.** Confirm port/FD exhaustion using actual socket/FD errors (`errno`), limits, and active utilization counters.
 
-### 5.3. File descriptors và socket không chỉ là DB pool
+### 5.3. File Descriptors and Sockets Extend Beyond DB Pools
 
-Một process có thể báo lỗi “Too many open files” khi số FD tới giới hạn, dù chỉ một phần là TCP sockets. Các file log không đóng, pipe, event handles và watchers cũng tiêu thụ FD.
+A process can throw “Too many open files” when FD counts hit limits even if TCP sockets are only a small fraction. Unclosed log files, pipes, event handles, and watchers all consume FDs.
 
-Khi triage, kiểm tra:
+During triage, check:
 
-- **Process open FD** và soft/hard limit theo runtime/OS.
-- **Socket states** theo namespace/container liên quan, không chỉ host tổng.
-- **Connect errors, resets, timeouts**, cổng local/ephemeral hoặc NAT limits khi có bằng chứng.
-- **Connection creation rate**, tỷ lệ reuse/keep-alive và active session tuổi dài.
+- **Process open FDs** against soft/hard OS/runtime limits.
+- **Socket states** inside the relevant container/network namespace, not just host totals.
+- **Connect errors, resets, timeouts**, plus ephemeral port or NAT limits where evidence points there.
+- **Connection creation rate**, keep-alive reuse ratio, and long-lived sessions.
 
-Không tùy tiện tăng **ulimit** hoặc connection pool mà chưa xác định **FD leak, downstream capacity và quyền thay đổi**.
+Never arbitrarily bump `ulimit` or pool sizes without checking **FD leaks, downstream capacity, and change approvals**.
 
-## 6. Nhận diện cạn luồng xử lý, thread pool và event loop
+## 6. Identifying Thread Pool, Worker, and Event-Loop Starvation
 
-Luồng xử lý có thể là **OS threads**, **thread pool tasks**, **event loop**, **worker processes** hoặc **hệ thống coroutine/async tasks**. Tên “thread exhaustion” thường được dùng rộng, nhưng cần xác định loại concurrency thực tế.
+Workers may be **OS threads**, **thread pool tasks**, **event loops**, **worker processes**, or **coroutines/async tasks**. “Thread exhaustion” is often used loosely, so identify the exact concurrency model.
 
-### 6.1. Tín hiệu thread/worker starvation
+### 6.1. Signals of Thread/Worker Starvation
 
-| Tín hiệu | Khi đáng lo | Phân biệt với |
+| Signal | When Concerning | Distinguish From |
 |---|---|---|
-| **Active workers / max workers** | Bám trần cùng task queue tăng và request timeout. | Pool đầy hợp lệ trong vài giây nhưng không có queue/impact. |
-| **Task queue depth/age** | Công việc đợi ngày càng lâu so với deadline. | Queue tăng do thay đổi metric hoặc công việc có thể trì hoãn hợp lệ. |
-| **Rejected tasks** | Executor từ chối vì pool/queue hết khả năng. | 429 ở gateway không nhất thiết là executor rejection. |
-| **Thread states** | Nhiều threads blocked/waiting trên lock, I/O, connection. | CPU-bound runnable threads cần cách xử lý khác. |
-| **Lock contention / deadlock** | Wait time tăng, không có tiến triển hoặc vòng khóa. | Tăng worker có thể làm contention nặng hơn. |
-| **Event-loop lag** | Callback/synchronous work làm trễ xử lý các event khác. | Thread count không tăng nhưng một event loop vẫn nghẽn. |
-| **Worker availability** | Autoscaler báo nhiều pod nhưng số worker ready thực tế thấp. | Pod Ready không phải luôn đã warm cache/connection. |
+| **Active / max workers** | Pinned at max alongside growing task queues and request timeouts. | Pool briefly hitting 100% for seconds with no queue or user impact. |
+| **Task queue depth/age** | Queued tasks aging toward or past deadlines. | Queue growth from metric changes or safely deferrable jobs. |
+| **Rejected tasks** | Executor rejects tasks because pool/queue is full. | Gateway 429s are not necessarily executor rejections. |
+| **Thread states** | Many threads `BLOCKED`/`WAITING` on locks, I/O, or connections. | CPU-bound `RUNNABLE` threads require different remedies. |
+| **Lock contention / deadlock** | Wait times climb, no forward progress or circular lock waits. | Adding workers worsens lock contention. |
+| **Event-loop lag** | Synchronous work/callbacks stall other queued events. | Thread count stays flat while a single loop stalls. |
+| **Worker availability** | Autoscaler shows many pods yet few workers are truly ready. | Ready pods may still be cold on caches/connections. |
 
-### 6.2. CPU-bound hay blocked threads?
+### 6.2. CPU-Bound vs Blocked Threads
 
-Hai hệ thống đều có 32 workers active=32/32 và pending=500:
+Two systems both show 32/32 active workers and 500 pending tasks:
 
-- **A:** workers chủ yếu **RUNNABLE**, CPU quota bão hòa, profile cho thấy nén dữ liệu đồng bộ tốn CPU. Nghi CPU saturation hoặc thuật toán quá nặng.
-- **B:** workers chủ yếu **WAITING/BLOCKED** đợi DB connection, CPU chỉ 35% quota. Nghi **pool/lock/dependency starvation** chứ không phải thiếu CPU.
+- **System A:** workers are mostly `RUNNABLE`, CPU quota is saturated, profiles show CPU-heavy synchronous compression. Suspect CPU saturation or heavy algorithms.
+- **System B:** workers are mostly `WAITING`/`BLOCKED` on DB connection acquisition, CPU sits at 35% of quota. Suspect **pool/lock/dependency starvation**, not CPU shortage.
 
-Tăng threads của B có thể chỉ tạo thêm tác vụ đang chờ DB. Tăng CPU của B có thể không cải thiện gì. Trong A, tăng CPU quota/replicas **có thể** hữu ích nếu downstream còn headroom, nhưng vẫn cần xác minh nguyên nhân tăng CPU và dữ liệu đúng.
+Adding threads in B merely creates more tasks waiting on the DB. Adding CPU in B does nothing. In A, raising CPU quota/replicas **may** help if downstream has headroom, while still requiring checks on why CPU spiked and data safety.
 
-### 6.3. Ví dụ giới hạn concurrency
+### 6.3. Concurrency Capacity Example
 
-Trong mô hình đơn giản, **32 workers** xử lý công việc đồng bộ, mỗi công việc giữ worker trung bình 0,2 giây và không có tài nguyên khác giới hạn: năng lực lý thuyết khoảng \(32/0,2=160\) công việc/s. Nếu mỗi công việc giữ worker 2 giây vì chờ dependency, năng lực chỉ khoảng \(32/2=16\) công việc/s.
+In a simplified synchronous model, **32 workers** each taking 0.2 seconds per task with no other bottlenecks yield theoretical capacity around \(32 / 0.2 = 160\) tasks/s. If dependency waits stretch each task to 2 seconds, capacity plunges to roughly \(32 / 2 = 16\) tasks/s.
 
-Đây là **phép ước lượng minh họa**, không phải benchmark: thời gian thực tế có phân bố, code bất đồng bộ có thể nhả worker trong khi chờ, các tài nguyên khác và retry làm mô hình phức tạp hơn.
+This is an **illustrative estimate**, not a benchmark: real latencies follow distributions, async code can yield workers while waiting, and competing resources plus retries complicate behavior.
 
-### 6.4. Thread leak, deadlock và long blocking
+### 6.4. Thread Leaks, Deadlocks, and Long Blocking
 
-Thread count tăng liên tục sau mỗi request có thể báo thread leak hoặc executor không được đóng, nhưng một pool cố định nhiều threads cũng có thể là thiết kế bình thường. Cần xem **sự tương quan với traffic, số live threads, stack và giới hạn tạo thread**.
+Steadily rising thread counts per request suggest thread leaks or unclosed executors, though a large fixed pool can also be intentional design. Correlate **traffic, live thread count, stacks, and thread creation limits**.
 
-Nếu có **deadlock**, phải dựa vào bằng chứng lock cycle/threaddump/profiler, không kết luận chỉ vì request đứng yên. Nếu nhiều threads chờ cùng một lock dài, có thể là lock contention chứ chưa phải deadlock. Với event-loop app, một thao tác đồng bộ dài trên loop có thể gây stall mà không tạo nhiều threads.
+Confirm **deadlocks** via lock-cycle evidence, thread dumps, or profilers—never assume deadlock just because requests hang. Many threads waiting on one slow lock indicate lock contention, not necessarily deadlock. On event loops, one long synchronous operation stalls everything without spawning extra threads.
 
-## 7. Chuỗi khuếch đại: cạn một tài nguyên dẫn tới cạn tài nguyên khác
+## 7. Amplification Loops: One Exhaustion Triggers Another
 
-Các loại cạn tài nguyên không nên được xem là bốn hộp độc lập:
+Do not treat the four exhaustion types as isolated silos:
 
 ~~~mermaid
 flowchart TD
-    A["Dependency DB chậm / lock wait tăng"] --> B["Connection bị giữ lâu hơn"]
-    B --> C["Pool active đạt max, pending tăng"]
-    C --> D["Worker threads bị chặn / queue tăng"]
-    D --> E["p99 latency, timeout tăng"]
-    E --> F["Client/service retry"]
-    F --> G["Attempt load tăng"]
+    A["Slow DB dependency / rising lock wait"] --> B["Connections held longer"]
+    B --> C["Pool active hits max, pending rises"]
+    C --> D["Worker threads blocked / queue grows"]
+    D --> E["p99 latency and timeouts rise"]
+    E --> F["Client/service retries"]
+    F --> G["Attempt load climbs"]
     G --> A
-    F --> H["Allocation/logging tăng"]
-    H --> I["GC pressure / CPU tăng"]
+    F --> H["Allocation/logging increases"]
+    H --> I["GC pressure / CPU rises"]
     I --> E
 ~~~
 
-Vòng lặp có thể xuất phát từ **query regression, traffic tăng, dependency outage hoặc thay đổi timeout/retry**. Lúc quan sát, một đội có thể thấy CPU và GC tăng, đội khác thấy pool đầy, đội thứ ba thấy thread blocked. Mỗi metric nói **một phần sự thật**, nhưng biện pháp giảm thiểu cần nhằm vào **cơ chế đang giữ hệ thống suy giảm**.
+The loop may start from a **query regression, traffic surge, dependency outage, or timeout/retry change**. During observation, one team sees rising CPU and GC, another sees full DB pools, and a third sees blocked threads. Each metric tells **part of the truth**, yet mitigations must break **the mechanism keeping the system degraded**.
 
-### Không suy nguyên nhân theo thứ tự cảnh báo
+### Do Not Infer Causality from Alert Firing Order
 
-Alert CPU phát đầu tiên có thể do rule cửa sổ ngắn, trong khi database lock wait đã bắt đầu trước nhưng alert của DB dùng cửa sổ dài hơn. Ghi riêng:
+CPU alerts may fire first simply due to shorter rule windows, while DB lock waits started earlier under longer DB alert windows. Record separately:
 
-- **Event time:** khi triệu chứng/giới hạn thực bắt đầu theo telemetry.
-- **Detected time:** khi người/hệ thống nhận được tín hiệu có thể hành động.
-- **Declared time:** khi kích hoạt incident.
-- **Mitigation/recovery time:** khi biện pháp có hiệu lực và khi người dùng phục hồi.
+- **Event time:** when symptoms/limits actually started in telemetry.
+- **Detected time:** when humans or systems received actionable alerts.
+- **Declared time:** when the incident was declared.
+- **Mitigation/recovery time:** when actions took effect and when users recovered.
 
-Postmortem hậu kiểm đối chiếu nhiều nguồn, **không viết lại giả thuyết trong live log thành kết luận đã biết từ đầu**.
+Postmortems correlate all sources afterward without **rewriting live-log hypotheses as though known from minute one**.
 
-## 8. Tạo bộ quan sát đủ để phân biệt nguyên nhân
+## 8. Building Observability That Separates Causes
 
-Một dashboard incident hiệu năng nên có **bốn nhóm tài nguyên và kết quả người dùng** trên cùng trục thời gian:
+An incident performance dashboard should align **all four resource layers and user outcomes** on a shared timeline:
 
-| Khối quan sát | Bộ số liệu nên có | Mục đích |
+| Observation Block | Metrics to Include | Purpose |
 |---|---|---|
-| **User journey** | Tỷ lệ giao dịch thành công đúng hạn, p50/p95/p99 client và server, 5xx/429/timeout, goodput. | Khẳng định tác động, tránh tối ưu resource metric mà bỏ người dùng. |
-| **CPU** | Usage theo core/quota, CPU throttling, runnable queue/CPU wait, per-core hot spot, GC CPU. | CPU-bound, quota hoặc CPU chỉ là hậu quả? |
-| **Memory** | RSS/working set, heap live/after-GC, GC pauses, allocation rate, OOM events/restarts. | Leak, burst allocation, native memory hay reclaim? |
-| **Connections** | Pool active/idle/pending/max, acquire p95, DB server active/limit, connect failures, FD use. | Pool chờ, server quota, socket/FD hay dependency hold time? |
-| **Threads/workers** | Active/max, queue age/depth, rejected tasks, thread states, event-loop delay, lock wait. | Starvation, blocked I/O, contention, scheduler hoặc event loop. |
-| **Dependencies** | DB slow queries/locks, vendor p95/errors/quota, cache miss, queue backlog/oldest age. | Chỗ làm việc bị giữ lâu hoặc retry tạo tải. |
-| **Change markers** | Deploy, feature flags, pool settings, CPU/memory limits, autoscaler events. | Giúp khoanh vùng mà không mặc nhiên kết luận nhân quả. |
+| **User journey** | On-time transaction success rate, client/server p50/p95/p99, 5xx/429/timeouts, goodput. | Confirm user impact; avoid optimizing resource charts while users fail. |
+| **CPU** | Core/quota usage, CPU throttling, runnable queue/CPU wait, per-core hotspots, GC CPU. | CPU-bound, quota cap, or secondary consequence? |
+| **Memory** | RSS/working set, live/after-GC heap, GC pauses, allocation rate, OOM events/restarts. | Leak, burst allocation, native memory, or reclaim? |
+| **Connections** | Pool active/idle/pending/max, acquire p95, DB server active/limit, connect failures, FD usage. | Pool queue, server quota, socket/FD limit, or dependency hold time? |
+| **Threads/workers** | Active/max, queue age/depth, rejected tasks, thread states, event-loop delay, lock waits. | Starvation, blocked I/O, contention, scheduler, or event loop. |
+| **Dependencies** | DB slow queries/locks, vendor p95/errors/quotas, cache misses, queue backlog/oldest age. | Where work stalls or retries generate load. |
+| **Change markers** | Deploys, feature flags, pool settings, CPU/memory limits, autoscaler events. | Narrow scope without assuming automatic causality. |
 
-### 8.1. Phân đoạn trước khi kết luận “toàn hệ thống”
+### 8.1. Segment Before Calling It “System-Wide”
 
-Phải có khả năng lọc theo **route, tenant, vùng, phiên bản, pod, dependency và phương thức nghiệp vụ**. Một pod bị CPU throttling nặng có thể làm 5% request chậm trong khi p95 toàn cục chưa đổi. Một payment method có pool riêng có thể lỗi hoàn toàn dù tổng checkout vẫn xanh.
+Ensure filtering by **route, tenant, region, version, pod, dependency, and business method**. One heavily CPU-throttled pod can slow 5% of requests while global p95 barely moves. One payment method with a dedicated pool can fail completely while aggregate checkout looks green.
 
-Đồng thời tránh **metric cardinality** quá lớn: không dùng raw user ID, order ID hoặc trace ID làm nhãn time series. Khi cần điều tra giao dịch cụ thể, dùng traces/logs có phân quyền và nguồn dữ liệu đã bảo vệ.
+At the same time, control **metric cardinality**: never place raw user IDs, order IDs, or trace IDs in time-series labels. Use access-controlled traces/logs and protected datasets when investigating individual transactions.
 
-### 8.2. Phân biệt dữ liệu thiếu với tài nguyên khỏe
+### 8.2. Distinguish Missing Data from Healthy Resources
 
-Pod vừa OOMKilled có thể biến mất khỏi metric p95 vì không xử lý request. Một service bị gateway từ chối hết request có thể báo CPU 0%. Khi biểu đồ trống hoặc sample count giảm:
+A pod that just OOMKilled vanishes from p95 metrics because it serves zero requests. A service whose traffic is blocked at the gateway reports 0% CPU. Whenever charts go blank or sample counts plunge:
 
-- Kiểm tra **scrape/telemetry health, pod restarts và routing**.
-- Kiểm tra **edge/client outcomes** và synthetic theo luồng đã ảnh hưởng.
-- Đánh trạng thái “insufficient data”, không gán 0 lỗi/0 latency như khỏe.
+- Check **scrape/telemetry health, pod restarts, and routing**.
+- Check **edge/client outcomes** and synthetics on impacted flows.
+- Mark state as “insufficient data,” never treating 0 errors or 0 latency as healthy.
 
-## 9. Triage từng bước: từ tác động tới tài nguyên giới hạn
+## 9. Step-by-Step Triage: From User Impact to Constraining Resource
 
-### Bước 1 — Xác minh người dùng bị ảnh hưởng
+### Step 1 — Verify User Impact
 
-Đo **logical operations thành công đúng deadline**, lỗi, timeout, queue và dữ liệu nghiệp vụ. Xác định endpoint/tenant/vùng nào chịu tác động, khoảng bắt đầu và mức chắc chắn. Không chờ root cause mới xác định severity khi rủi ro đã rõ.
+Measure **logical operations succeeding within deadline**, errors, timeouts, queues, and business data. Identify affected endpoints/tenants/regions, approximate onset, and confidence. Never wait for root cause to classify severity once risk is clear.
 
-### Bước 2 — Đối chiếu offered load với năng lực hoàn thành
+### Step 2 — Compare Offered Load vs Completion Capacity
 
-So **logical demand, HTTP attempts, accepted, completed, goodput và rejection**. Nếu attempts tăng nhanh hơn logical demand, nghi retry amplification. Nếu completion giảm dù offered load tương đương baseline, có thể năng lực phục vụ suy giảm.
+Compare **logical demand, HTTP attempts, accepted, completed, goodput, and rejections**. If attempts outpace logical demand, suspect retry amplification. If completions fall at baseline offered load, suspect capacity degradation.
 
-### Bước 3 — Tìm hàng chờ đầu tiên và giới hạn thực
+### Step 3 — Find the First Queue and Real Limit
 
-Đi theo đường request:
+Walk the request path:
 
 ~~~text
 Client → CDN/Gateway → App workers → Connection pool
-       → Database / Vendor → Queue worker → Kết quả nghiệp vụ
+       → Database / Vendor → Queue worker → Business outcome
 ~~~
 
-Ở mỗi chặng, hỏi: **đang đợi ở đâu?** CPU scheduler, event loop, executor queue, pool acquisition, lock wait, network, vendor quota hay queue xử lý nền?
+At each hop ask: **where is work waiting?** CPU scheduler, event loop, executor queue, pool acquisition, lock wait, network, vendor quota, or background queue?
 
-### Bước 4 — Kiểm tra loại cạn và phản chứng
+### Step 4 — Test Resource Hypotheses and Counter-Evidence
 
-| Nếu nghi... | Tìm bằng chứng ủng hộ | Tìm bằng chứng bác bỏ/giới hạn |
+| If Suspecting... | Supporting Evidence | Counter-Evidence / Constraints |
 |---|---|---|
-| **CPU** | Quota gần trần, throttling/run queue tăng, profile CPU-bound. | CPU chưa bão hòa, workers đang blocked trên DB, p99 vẫn cao. |
-| **Memory** | RSS/heap pressure, GC pauses, reclaim/OOM/restarts cùng mốc. | Memory cao nhưng ổn định/cache reclaim tốt; latency do pool wait. |
-| **Connection** | Active=max, pending/acquire latency và connect failures tăng. | Pending=0, acquisition bình thường; chậm xảy ra sau khi đã mượn connection. |
-| **Threads** | Active=max, task queue/rejection tăng, thread states bị blocked/runnable. | Workers rảnh, request bị chặn trước app; queue thực ra ở gateway. |
+| **CPU** | Near quota ceiling, rising throttling/run queue, CPU-bound profile. | CPU unsaturated, workers blocked on DB, p99 still high. |
+| **Memory** | RSS/heap pressure, GC pauses, reclaim/OOM/restarts aligned in time. | Memory high yet flat/reclaim clean; latency sits in pool waits. |
+| **Connections** | `active=max`, rising pending/acquire latency and connect failures. | `pending=0`, fast acquires; slowness happens after connection acquired. |
+| **Threads** | `active=max`, rising task queue/rejections, blocked/runnable states. | Workers idle, requests blocked upstream; queue actually sits at gateway. |
 
-### Bước 5 — Phân biệt nguyên nhân và hệ quả
+### Step 5 — Separate Cause from Effect
 
-Ví dụ CPU tăng **sau khi** timeout bắt đầu có thể là retry/logging hậu quả. Pool đầy **sau khi** query duration tăng gợi ý việc giữ connection quá lâu. Phải nhìn mốc và traces cùng nguồn, nhưng **thứ tự thời gian không đủ tự chứng minh nhân quả**.
+CPU jumping **after** timeouts start may be retry/logging fallout. Pools filling **after** query duration jumps point to connections held too long. Align timestamps and traces from consistent sources, remembering **chronological order alone never proves causality**.
 
-### Bước 6 — Chọn biện pháp an toàn
+### Step 6 — Choose Safe Mitigations
 
-IC và Technical Lead thống nhất **mục tiêu giảm tác động, giả thuyết, scope, người thực hiện, người duyệt, rủi ro, rollback và mốc kiểm chứng**. Trong sự cố nghiêm trọng, các nhánh triage và mitigation có thể chạy song song; đừng trì hoãn bảo vệ dữ liệu chỉ để có một chẩn đoán hoàn hảo.
+IC and Technical Lead agree on **impact-reduction goals, hypotheses, scope, executor, approver, risks, rollback, and verification checkpoint**. In severe incidents, triage and mitigation tracks run concurrently; never delay data protection waiting for a perfect diagnosis.
 
-## 10. Metric và truy vấn PromQL minh họa
+## 10. Illustrative Metrics and PromQL Queries
 
-Các truy vấn dưới đây là **ví dụ cách tư duy**, không phải cấu hình có thể dán chạy cho mọi hệ thống. Metric exporter, labels, đơn vị và cách instrument cần được xác minh với stack thật.
+The queries below are **thought models**, not copy-paste configs for every stack. Verify real metric exporters, labels, units, and instrumentation semantics.
 
-### 10.1. CPU usage theo container
+### 10.1. Container CPU Usage
 
 ~~~promql
-# Core CPU trung bình được sử dụng bởi container có tên checkout:
+# Average CPU cores consumed by containers named checkout:
 sum by (pod, container) (
   rate(container_cpu_usage_seconds_total{
     namespace="production", container="checkout"
   }[5m])
 )
 
-# Tỷ lệ CFS periods bị throttling, chỉ khi series có dữ liệu hợp lệ:
+# Fraction of CFS periods throttled, valid only when series has data:
 sum by (pod, container) (
   rate(container_cpu_cfs_throttled_periods_total{
     namespace="production",container="checkout"
@@ -343,56 +343,56 @@ sum by (pod, container) (
 )
 ~~~
 
-**Giới hạn:** CPU usage theo core không phải % host. Cần so với quota/limit của cùng container nếu muốn biết độ gần trần. Một throttled period chỉ cho biết đã bị throttling trong kỳ, **không phải tỷ lệ CPU time mất**. Metric có thể vắng khi runtime/monitoring không phát; denominator 0 cần được diễn giải no-data.
+**Limitations:** CPU usage in cores is not % of host. Compare against the same container's quota/limit to gauge headroom. A throttled period indicates throttling occurred in that period, **not the percentage of CPU time lost**. Series may be absent depending on runtime/monitoring; a 0 denominator means no-data.
 
-### 10.2. Bộ nhớ và OOM
+### 10.2. Memory and OOM
 
 ~~~promql
-# Working set theo pod/container; đơn vị byte theo exporter:
+# Working set per pod/container, in bytes per exporter:
 sum by (pod, container) (
   container_memory_working_set_bytes{
     namespace="production",container="checkout"
   }
 )
 
-# Tăng bộ đếm OOM event nếu exporter/cgroup cung cấp metric này:
+# OOM event counter increase if exporter/cgroup exposes this metric:
 increase(container_oom_events_total{
   namespace="production",container="checkout"
 }[15m])
 ~~~
 
-**Lưu ý:** Tên `container_oom_events_total` trong ví dụ là **giả định**, không được bảo đảm tồn tại ở cAdvisor/Kubernetes của mọi hệ thống. Cách kiểm tra đáng tin cậy cần bao gồm **pod termination reason OOMKilled, restart count, node/container events** và các metric được triển khai thực tế.
+**Note:** `container_oom_events_total` here is **hypothetical** and not guaranteed across all cAdvisor/Kubernetes setups. Reliable detection must check **pod termination reason `OOMKilled`, restart counts, node/container events**, and deployed metrics.
 
-### 10.3. Connection pool và executor
+### 10.3. Connection Pools and Executors
 
-Giả định ứng dụng tự instrument metric `db_pool_active_connections`, `db_pool_max_connections`, `db_pool_pending_acquires`, `worker_pool_active_threads` và `worker_pool_max_threads`:
+Assume the app instruments `db_pool_active_connections`, `db_pool_max_connections`, `db_pool_pending_acquires`, `worker_pool_active_threads`, and `worker_pool_max_threads`:
 
 ~~~promql
-# Phần pool đã sử dụng: tránh gộp các pool có giới hạn khác nhau:
+# Pool utilization fraction; avoid mixing pools with different limits:
 db_pool_active_connections{service="checkout"}
 /
 db_pool_max_connections{service="checkout"}
 
-# Hàng chờ lấy connection (per instance/pool):
+# Connection wait queue (per instance/pool):
 db_pool_pending_acquires{service="checkout"}
 
-# Mức bận executor (chỉ hữu ích khi đi cùng queue/rejected metrics):
+# Executor busyness (useful only alongside queue/rejected metrics):
 worker_pool_active_threads{service="checkout"}
 /
 worker_pool_max_threads{service="checkout"}
 ~~~
 
-Metric này **không phải chuẩn chung của HikariCP, JDBC, Go, Node, Redis hay HTTP client**. Adapter thực tế có tên và semantic khác nhau. Một pool hoạt động 100% trong vài giây vẫn có thể bình thường; chỉ khi **pending, acquisition latency, timeout và tác động người dùng** tăng mới có lý do mạnh để kết luận exhaustion.
+These names are **not universal across HikariCP, JDBC, Go, Node, Redis, or HTTP clients**. Actual adapters differ in names and semantics. A pool at 100% for a few seconds can be normal; **rising pending counts, acquisition latency, timeouts, and user impact** justify concluding exhaustion.
 
-### 10.4. Đo kết quả người dùng để kiểm chứng
+### 10.4. Measuring User Outcomes for Verification
 
 ~~~promql
-# Goodput nếu mỗi logical checkout được ghi đúng một lần khi thành công:
+# Goodput if each logical checkout increments once upon success:
 sum(rate(checkout_logical_outcomes_total{
   service="checkout",outcome="success"
 }[5m]))
 
-# Tỷ lệ lỗi trên logical outcomes đã kết thúc:
+# Error ratio over finished logical outcomes:
 sum(rate(checkout_logical_outcomes_total{
   service="checkout",outcome="failure"
 }[5m]))
@@ -402,576 +402,576 @@ sum(rate(checkout_logical_outcomes_total{
 }[5m]))
 ~~~
 
-Chỉ có ý nghĩa khi metric được instrument **đúng logical operation** và có quy định cho outcome cuối, retries, cancellation và pending. Nếu không có mẫu trong cửa sổ, không kết luận failure ratio bằng 0 là khỏe. Với checkout, cần thêm **deadline-miss, timeout phía client, queue và đối soát giao dịch**.
+Valid only when instrumented **per logical operation** with clear rules for final outcomes, retries, cancellations, and pending state. Zero samples in a window must never read as 0 failure = healthy. Checkout still needs **deadline misses, client timeouts, queues, and transaction reconciliation**.
 
-## 11. Công cụ chẩn đoán chỉ đọc và giới hạn an toàn
+## 11. Read-Only Diagnostic Commands and Safety Limits
 
-Trong khi ứng phó, các lệnh **chỉ đọc** có thể giúp xác minh trạng thái, nhưng phải chạy **trong namespace/container/process đúng**, theo quyền truy cập và không tạo thêm tải bất hợp lý.
+During response, **read-only** commands help confirm state, provided they run **in the exact target namespace/container/process**, follow access controls, and avoid undue load.
 
-### 11.1. Kubernetes (ví dụ)
+### 11.1. Kubernetes (Examples)
 
 ~~~bash
-# Tài nguyên CPU/memory hiện tại theo công cụ metrics server:
+# Current CPU/memory usage via metrics server:
 kubectl top pods -n production
 kubectl top nodes
 
-# Sự kiện scheduling, OOMKilled, restart và giới hạn container:
+# Scheduling, OOMKilled, restarts, and container limits:
 kubectl describe pod checkout-example -n production
 
-# Xem cấu hình và trạng thái controller đã được phân quyền:
+# Inspect authorized controller configs and status:
 kubectl get deployments -n production
 ~~~
 
-**Giới hạn:** `kubectl top` thường cho snapshot usage, không phải lịch sử p99, CPU throttling, GC, connection pool hay user impact. `describe` có thể chứa environment và metadata nhạy cảm; chia sẻ có chọn lọc. **Không thực thi** các lệnh thay đổi production như rollout restart/scale chỉ vì một metric đỏ.
+**Limitations:** `kubectl top` gives usage snapshots, not historical p99, CPU throttling, GC, connection pools, or user impact. `describe` may expose sensitive env/metadata; share selectively. **Never run** mutating production commands like rollout restart/scale simply because one metric turned red.
 
-### 11.2. Linux/process (ví dụ)
+### 11.2. Linux/Process (Examples)
 
 ~~~bash
-# Tổng quan CPU, memory, IO wait, scheduler theo hệ điều hành:
+# OS-level CPU, memory, IO wait, scheduler overview:
 top
 vmstat 1 5
 free -h
 
-# Process CPU/memory/thread count (cột nlwp là số luồng):
+# Process CPU/memory/thread count (nlwp = thread count):
 ps -eo pid,comm,pcpu,pmem,nlwp,stat --sort=-pcpu | head
 
-# Tổng quan trạng thái TCP socket trong namespace đang chạy:
+# TCP socket state summary in current namespace:
 ss -s
 
-# Giới hạn của process (thay PID khi đã xác minh đúng process):
+# Process limits (replace PID after verifying exact process):
 cat /proc/1234/limits
 ~~~
 
-**Giới hạn:** Các lệnh này minh họa trên Linux; availability/phạm vi phụ thuộc môi trường, quyền và container namespace. `vmstat 1 5` lấy vài mẫu ngắn và có chi phí nhỏ nhưng vẫn cần xét tải thực tế. `free` hiển thị cache và “available”; không dùng riêng cột “used” để kết luận memory pressure. `ss -s` là snapshot tổng, không xác định connection leak hay NAT exhaustion một mình.
+**Limitations:** These Linux examples depend on environment, permissions, and container namespaces. `vmstat 1 5` takes brief samples with minor overhead, though live load still matters. `free` distinguishes cache and “available”; never rely on “used” alone to claim memory pressure. `ss -s` is an aggregate snapshot and cannot prove connection leaks or NAT exhaustion alone.
 
-### 11.3. JVM hoặc runtime có thread/GC metrics
+### 11.3. JVM or Runtimes with Thread/GC Metrics
 
-Nếu hệ thống dùng JVM và có quyền hợp lệ, một **thread dump** hoặc GC logs có thể phân biệt **RUNNABLE, WAITING, BLOCKED**, lock contention và thread chờ connection acquisition. Ví dụ công cụ có thể hỗ trợ:
+On JVM systems with proper authorization, **thread dumps** or GC logs distinguish `RUNNABLE`, `WAITING`, `BLOCKED`, lock contention, and connection-acquisition waits. Illustrative command:
 
 ~~~bash
-# Minh họa cú pháp khi có JDK tooling và đã xác minh PID:
+# Syntax example where JDK tooling exists and PID is verified:
 jcmd 1234 Thread.print
 ~~~
 
-Việc thu dump/profile có thể phát sinh **chi phí CPU, I/O, pause hoặc dữ liệu nhạy cảm**. Chỉ làm theo runbook/quyền được phê duyệt, lưu nơi phân quyền; với sự cố nghiêm trọng có thể ưu tiên metric thô, sample nhẹ và timeline quyết định trước. Không tự thu heap dump lớn hoặc bật full profiling khi hệ thống đang ở ngưỡng OOM.
+Dumps and profilers can incur **CPU/IO cost, pauses, or sensitive data exposure**. Follow approved runbooks/permissions and store outputs securely; in severe incidents, prioritize raw metrics, lightweight samples, and decision logs first. Never take huge heap dumps or full profiling when near OOM.
 
-## 12. Bảng quyết định nhanh khi bốn chỉ số đều có vẻ bất thường
+## 12. Quick Decision Table When All Four Signals Look Off
 
-| Dấu hiệu | Khả năng cần kiểm tra trước | Bước kiểm chứng kế tiếp |
+| Symptom Pattern | Primary Candidate to Check First | Next Verification Step |
 |---|---|---|
-| CPU quota gần trần, runnable queue tăng, throttling mạnh, thread pool chủ yếu RUNNABLE. | CPU-bound hoặc CPU quota quá thấp. | CPU profile, per-core, retry amplification, limits và downstream headroom. |
-| Memory tăng đến limit, OOMKilled/restarts, GC time tăng trước khi lỗi. | Memory pressure/leak/working set quá cao. | Memory events, heap-after-GC, RSS/native, change và traffic mix. |
-| CPU thấp, DB pool active=max, pending nhiều, acquisition p95 tăng. | Connection pool cạn do DB chậm/transaction dài hoặc leak. | Query/lock wait, hold time, server connection limit, thread state. |
-| CPU thấp, pool DB rảnh, executor active=max, queue tăng, nhiều threads BLOCKED vào một mutex. | Lock contention hoặc thread starvation. | Thread dump có kiểm soát, lock profiling, queue wait, scope affected. |
-| CPU thấp, connection count thấp, lỗi “Too many open files”. | File descriptor exhaustion ngoài DB sockets. | Process open FD, limits, loại descriptors, leak rate. |
-| Node có RAM, pod liên tục OOMKilled ở mức limit. | Container memory limit/burst usage. | Cgroup events, memory sizing, heap/native và leak; không dùng node available làm kết luận. |
-| App CPU cao nhưng goodput thấp, HTTP attempts tăng gấp nhiều lần logical operations. | Retry amplification hoặc xử lý lỗi tốn CPU. | Attempts/operation, dependency timeout, logging, circuit breaker/retry budget. |
-| Một event loop lag cao, CPU tổng dưới 20%, không thấy nhiều threads. | Synchronous blocking trên event loop/core đơn. | Event-loop delay, blocking stack, per-core CPU, phân bố request. |
-| DB connections không cao nhưng query latency/lock wait tăng. | Database nghẽn tại query/lock/IO, **không nhất thiết pool limit**. | DB wait events, slow queries, transaction duration. |
-| Sau thêm replicas, latency DB tăng và error rate xấu hơn. | Scale app khuếch đại áp lực downstream. | Tổng concurrency/pool, DB saturation, rollback scale nếu an toàn. |
+| CPU quota near ceiling, rising runnable queue, heavy throttling, pool mostly `RUNNABLE`. | CPU-bound workload or CPU quota too low. | CPU profile, per-core, retry amplification, limits, downstream headroom. |
+| Memory climbs to limit, OOMKilled/restarts, GC time rose prior to errors. | Memory pressure / leak / excessive working set. | Memory events, heap-after-GC, RSS/native, changes, traffic mix. |
+| Low CPU, DB pool `active=max`, high pending, acquisition p95 rising. | Connection pool exhausted by slow DB/long transactions or leak. | Query/lock waits, hold time, server connection cap, thread states. |
+| Low CPU, DB pool idle, executor `active=max`, rising queue, many threads `BLOCKED` on a mutex. | Lock contention or thread starvation. | Controlled thread dump, lock profiling, queue wait, affected scope. |
+| Low CPU, low connections, “Too many open files” errors. | File descriptor exhaustion beyond DB sockets. | Open process FDs, limits, descriptor types, leak rate. |
+| Node has free RAM, pod repeatedly OOMKilled at limit. | Container memory limit / burst usage. | Cgroup events, memory sizing, heap/native, leaks; ignore node free RAM. |
+| High app CPU yet low goodput, HTTP attempts multiply logical ops. | Retry amplification or CPU-heavy error handling. | Attempts/operation, dependency timeouts, logging, circuit breaker/retry budget. |
+| High event-loop lag, total CPU < 20%, low thread count. | Synchronous blocking on single core/event loop. | Event-loop delay, blocking stack, per-core CPU, request mix. |
+| DB connections modest yet query latency/lock wait jumps. | Database bottlenecked in queries/locks/IO, **not pool cap**. | DB wait events, slow queries, transaction duration. |
+| Adding replicas worsens DB latency and error rates. | App scaling amplified downstream pressure. | Total concurrency/pools, DB saturation, safe scale rollback. |
 
-Trong mọi trường hợp, **đừng chọn biện pháp chỉ vì một dòng trong bảng**. Hãy xác nhận tác động, phạm vi, rủi ro và bằng chứng ở ít nhất một lớp độc lập.
+In every case, **never pick a mitigation solely from one table row**. Verify impact, scope, risk, and evidence across at least one independent layer.
 
-### Cây phân loại để chọn nhóm điều tra đầu tiên
+### Triage Decision Tree for First Investigation Focus
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng chậm / lỗi / goodput giảm"] --> B["Xác nhận cohort, timeout, trace và hàng chờ"]
-    B --> C{"Pod/process OOM hoặc GC/reclaim tăng?"}
-    C -->|"Có"| M["Điều tra memory pressure: heap, RSS, cgroup, native"]
-    C -->|"Không / chưa rõ"| D{"CPU runnable wait hoặc quota throttle tăng?"}
-    D -->|"Có"| P["Điều tra CPU: per-core, profile, retry, limits"]
-    D -->|"Không / chưa rõ"| E{"Pool pending/acquire wait/connect failure tăng?"}
-    E -->|"Có"| N["Điều tra connection: DB query/lock, pool, FD, quota"]
-    E -->|"Không / chưa rõ"| F{"Worker queue, rejected tasks, event-loop lag tăng?"}
-    F -->|"Có"| T["Điều tra threads/worker: state, locks, blocking"]
-    F -->|"Không / chưa rõ"| U["Đi tiếp client → edge → dependency; xác minh telemetry"]
-    M --> R["Đo tác động và kiểm chứng từng giả thuyết"]
+    A["Slow users / errors / dropping goodput"] --> B["Verify cohorts, timeouts, traces, and queues"]
+    B --> C{"Pod/process OOM or rising GC/reclaim?"}
+    C -->|"Yes"| M["Investigate memory pressure: heap, RSS, cgroup, native"]
+    C -->|"No / unclear"| D{"CPU runnable wait or quota throttling rising?"}
+    D -->|"Yes"| P["Investigate CPU: per-core, profile, retries, limits"]
+    D -->|"No / unclear"| E{"Pool pending/acquire wait/connect failures rising?"}
+    E -->|"Yes"| N["Investigate connections: DB query/lock, pool, FD, quota"]
+    E -->|"No / unclear"| F{"Worker queue, rejected tasks, event-loop lag rising?"}
+    F -->|"Yes"| T["Investigate threads/workers: states, locks, blocking"]
+    F -->|"No / unclear"| U["Trace client → edge → dependency; verify telemetry"]
+    M --> R["Measure impact and test each hypothesis"]
     P --> R
     N --> R
     T --> R
     U --> R
 ~~~
 
-Các câu hỏi trong sơ đồ **không loại trừ lẫn nhau**: cùng một incident có thể vừa OOM, vừa cạn connection và thread starvation. Dùng nhánh như **điểm bắt đầu phân tích**, không thay thế traces và bằng chứng nguyên nhân–hệ quả.
+These branches are **not mutually exclusive**: a single incident can combine OOMs, pool exhaustion, and thread starvation. Use the tree as an **investigation starting order**, never as a substitute for traces and causal proof.
 
-## 13. Điều phối Incident Command khi tài nguyên đang cạn
+## 13. Incident Command Coordination During Resource Exhaustion
 
-Khi tác động đạt tiêu chí incident, tổ chức điều phối giúp tránh hai đội đồng thời chỉnh cấu hình tài nguyên theo hướng trái nhau:
+When impact meets incident criteria, structured command prevents two teams from tuning resource knobs in opposite directions:
 
-| Vai trò | Quyết định/đầu ra |
+| Role | Decisions / Deliverables |
 |---|---|
-| **Incident Commander (IC)** | Severity, phạm vi, mục tiêu ưu tiên, nhịp cập nhật, phân quyền thao tác, chuyển trạng thái và quyết định phục hồi dựa trên bằng chứng. |
-| **Technical Lead** | Cây giả thuyết, xác định bottleneck, đề xuất mitigation có rollback, xác minh các tín hiệu kỹ thuật. |
-| **App/on-call owner** | Request flow, CPU/heap/thread/connection pool của ứng dụng, config và telemetry. |
-| **DB/Cache/Network SMEs** | Server capacity, query/lock, network, quota và phương án giảm rủi ro theo dependency. |
-| **Platform/SRE** | CPU/memory limits, autoscaling, node scheduling, routing, quota và khả năng failover. |
-| **Data/business owner** | Tính đúng giao dịch, đối soát, số người dùng/giao dịch ảnh hưởng và deadline nghiệp vụ. |
-| **Communications Lead** | Thông báo đúng phần bị ảnh hưởng, hạn chế workaround, mốc cập nhật và trạng thái phục hồi. |
-| **Scribe** | Timeline, nguồn, độ chắc chắn, actor, quyết định, hành động, kết quả, handoff. |
+| **Incident Commander (IC)** | Severity, scope, priority goals, update cadence, action authorization, state transitions, evidence-based recovery call. |
+| **Technical Lead** | Hypothesis tree, bottleneck identification, rollback-backed mitigations, verification of technical signals. |
+| **App/on-call owner** | Request flow, app CPU/heap/thread/connection pools, configs, telemetry. |
+| **DB/Cache/Network SMEs** | Server capacity, queries/locks, networking, quotas, dependency risk reduction. |
+| **Platform/SRE** | CPU/memory limits, autoscaling, node scheduling, routing, quotas, failover options. |
+| **Data/business owner** | Transaction accuracy, reconciliation, impacted user/order counts, business deadlines. |
+| **Communications Lead** | Accurate messaging on affected scope, workaround limits, update schedule, recovery notice. |
+| **Scribe** | Timeline, sources, confidence levels, actors, decisions, actions, results, handoffs. |
 
-Đội nhỏ có thể kiêm vai trò. Tuy nhiên, **quyền thay đổi database, giao dịch và môi trường production** vẫn phải theo policy; IC điều phối không đồng nghĩa tự được bỏ qua approval kỹ thuật có kiểm soát.
+Small teams may combine roles. However, **change authority over databases, transactions, and production environments** remains governed by policy; IC coordination does not skip controlled technical approvals.
 
-### Những thông tin tối thiểu lúc declare
+### Minimum Information at Declaration Time
 
-- Incident ID, thời điểm, severity tạm và **phạm vi người dùng**.
-- IC và kênh chính, Technical Lead, SMEs, Communications và Scribe.
-- Tài nguyên nghi cạn **cùng mức chắc chắn và bằng chứng**, không viết như RCA đã xác nhận.
-- Hành động giảm tác động cấp thiết, người chịu trách nhiệm và rủi ro.
-- Giờ cập nhật nội bộ/khách hàng, bước kiểm chứng tiếp theo.
+- Incident ID, timestamp, provisional severity, and **user scope**.
+- IC and primary channel, Technical Lead, SMEs, Comms, and Scribe.
+- Suspected exhausted resources **with confidence level and evidence**, never stated as confirmed RCA.
+- Urgent impact-reduction action, owner, and risks.
+- Internal/external update times and next verification step.
 
-**Không chờ xác định memory leak hay deadlock mới declare** nếu checkout đang ngừng hoàn thành giao dịch. Điều tra và giảm thiểu có thể chạy đồng thời với các guard an toàn.
+**Never wait to confirm a memory leak or deadlock before declaring** if checkouts are failing. Investigation and mitigation run in parallel behind safety guards.
 
-### Mẫu thẻ điều phối và biện pháp xử lý
+### Example Coordination & Action Card
 
 ~~~yaml
 incident_id: INC-PERF-204
 severity: SEV2
 state: RESPONDING
-impact_summary: 'Checkout vùng A timeout, p99 tăng; goodput giảm'
-incident_commander: 'IC ca trực'
+impact_summary: 'Region A checkout timing out, p99 rising; goodput dropping'
+incident_commander: 'On-call IC'
 technical_lead: 'Checkout TL'
 resource_hypotheses:
   - type: db_connection_pool_starvation
     confidence: suspected
     evidence:
-      - 'Pool active=40/40, pending tăng, acquisition p95 cao'
-      - 'Traces cho thấy query duration tăng'
+      - 'Pool active=40/40, pending rising, acquisition p95 elevated'
+      - 'Traces show increased query duration'
   - type: cpu_exhaustion
     confidence: not_supported_yet
     evidence:
-      - 'CPU app chưa sát quota, chưa thấy throttle tăng'
+      - 'App CPU well below quota, no rise in throttling'
 mitigation:
   proposed_action: rollback_slow_query_path
   owner: 'Checkout on-call'
-  approver: 'IC và change approver theo policy'
+  approver: 'IC and change approver per policy'
   risks:
-    - 'Giao dịch đang xử lý dở cần đối soát'
-    - 'Rollback phải tương thích dữ liệu hiện hành'
-  fallback: 'Giảm concurrency và dừng batch không thiết yếu'
+    - 'In-flight transactions require reconciliation'
+    - 'Rollback must be compatible with current data'
+  fallback: 'Cap concurrency and pause non-essential batches'
   verify_after:
-    - 'DB query/pool acquisition latency và pending giảm'
-    - 'Logical checkout goodput tăng, client timeout giảm'
-    - 'Queue, dead-letter và đối soát dữ liệu đạt ngưỡng'
+    - 'DB query/pool acquisition latency and pending drop'
+    - 'Logical checkout goodput rises, client timeouts drop'
+    - 'Queues, dead-letters, and data reconciliation meet thresholds'
 next_review_at: '2026-12-01T10:22:00+07:00'
 ~~~
 
-Schema này **chỉ là ví dụ**, không phải cấu hình mặc định của Kubernetes, một connection pool hoặc hệ thống Incident Command cụ thể. Thẻ phải được cập nhật theo bằng chứng mới và giữ lịch sử quyết định; một giả thuyết bị bác bỏ không cần xóa khỏi live timeline.
+This schema is **illustrative only**, not a default configuration for Kubernetes, any connection pool, or an Incident Command tool. Update cards as fresh evidence arrives while preserving decision history; disproven hypotheses stay in the live timeline rather than being deleted.
 
-## 14. Mitigation khi CPU cạn
+## 14. Mitigations for CPU Exhaustion
 
-Các biện pháp nên được đánh giá theo **nguồn CPU work và downstream headroom**:
+Evaluate mitigations based on **CPU work origin and downstream headroom**:
 
-| Biện pháp | Khi có thể hữu ích | Rủi ro/guard |
+| Mitigation | When Useful | Risks / Guards |
 |---|---|---|
-| **Giảm retry/logging tốn CPU** | CPU tăng do attempts/operation hoặc log lỗi bùng nổ. | Không làm mất khả năng chẩn đoán tối thiểu; giữ audit và idempotency. |
-| **Rollback feature/config gây CPU regression** | Có bằng chứng CPU profile hoặc thay đổi request cost. | Compatibility, session, giao dịch đang chạy, đường hoàn nguyên. |
-| **Tăng CPU limit/request hợp lý** | Cgroup throttling hạn chế thực dù node đủ capacity. | Quota và contention của workload khác; thay đổi scheduling/cost. |
-| **Scale app theo đúng bottleneck** | App CPU-bound và database/vendor còn headroom. | DB connections, cache, quorum hoặc quotas có thể bị khuếch đại. |
-| **Giảm tải ưu tiên thấp** | Batch/analytics cạnh tranh CPU với checkout. | Batch backlog và deadline khác phải có owner. |
-| **Bỏ/tạm hoãn tính toán đắt** | Chức năng không thiết yếu có chế độ suy giảm được thiết kế trước. | Không làm thay đổi kết quả giao dịch bắt buộc. |
+| **Cut CPU-heavy retries/logging** | CPU climbs from attempts/operation or log floods. | Preserve minimum diagnostic visibility, audits, and idempotency. |
+| **Roll back CPU-regressing feature/config** | Supported by CPU profiles or higher per-request cost. | Compatibility, sessions, in-flight transactions, rollback path. |
+| **Raise CPU limits/requests appropriately** | Cgroup throttling constrains work while nodes have headroom. | Other workloads' quotas/contention; scheduling and cost shifts. |
+| **Scale app along true bottleneck** | App is CPU-bound and DB/vendor have headroom. | May amplify DB connections, caches, quorums, or quotas. |
+| **Shed low-priority load** | Batches/analytics compete with checkout for CPU. | Batch backlog and other deadlines need clear owners. |
+| **Skip/defer expensive compute** | Non-essential features have pre-built degraded modes. | Must not alter mandatory transaction outcomes. |
 
-Đặt **kiểm chứng sau từng thay đổi**: p95/p99, CPU throttling/runnable queue, goodput, error, queue và tác động nhóm khác. Chỉ thấy CPU giảm **không đủ** nếu khách hàng vẫn bị 429/503.
+Verify **after every change**: p95/p99, CPU throttling/runnable queue, goodput, errors, queues, and peer cohorts. Dropping CPU **is insufficient** if customers still hit 429/503.
 
-## 15. Mitigation khi bộ nhớ cạn
+## 15. Mitigations for Memory Exhaustion
 
-### 15.1. Hành động ngắn hạn có kiểm soát
+### 15.1. Controlled Short-Term Actions
 
-- **Dừng workload/batch không thiết yếu** đang cấp phát bộ nhớ mạnh, nếu không gây mất dữ liệu.
-- **Rollback thay đổi tạo allocation/retention bất thường** khi có căn cứ và guard tương thích.
-- **Giới hạn concurrency, kích thước queue, payload hoặc cache** để tránh working set tiếp tục tăng; cần chính sách từ chối/hoãn minh bạch.
-- **Điều chỉnh memory limit/heap hoặc số replicas** khi đã xác minh node headroom và hành vi runtime; không đẩy pod sang OOM ở node khác.
-- **Restart/rolling replace có kiểm soát** khi leak làm hệ thống không thể phục vụ, bảo đảm đủ replicas, traffic drain, idempotency và chống restart loop.
-- **Chuyển traffic** khỏi instance lỗi khi vùng nhận tải và dữ liệu đủ an toàn.
+- **Stop non-essential workloads/batches** allocating heavy memory, provided no data loss results.
+- **Roll back changes causing abnormal allocation/retention** where evidence and compatibility guards support it.
+- **Cap concurrency, queue size, payload size, or cache bounds** to halt working-set growth; keep rejection/deferral transparent.
+- **Adjust memory limits/heaps or replicas** once node headroom and runtime behavior are verified; avoid pushing OOMs onto sibling workloads on the node.
+- **Controlled rolling restart/replacement** when leaks render instances unservable, preserving replica count, traffic draining, idempotency, and crash-loop protection.
+- **Shift traffic** off degraded instances when receiving regions and data safety allow.
 
-### 15.2. Tránh biện pháp làm tình hình tệ hơn
+### 15.2. Avoid Making Matters Worse
 
-Nếu pod mới khởi động cần tải cache/heap lớn, restart đồng thời nhiều pod có thể tạo **cache stampede** và tạm sụt công suất. Nếu memory limit tăng vượt node allocatable, pod có thể bị eviction hoặc ảnh hưởng workload khác. Nếu GC chính là bottleneck, chỉ tăng heap mà không hiểu allocation/GC policy có thể thay đổi pause theo hướng không mong muốn.
+If new pods require large cache/heap warm-ups, restarting many pods at once triggers **cache stampedes** and temporary capacity loss. Raising memory limits past node allocatable triggers evictions or starves co-located pods. Where GC is the bottleneck, blindly enlarging the heap without tuning GC/allocation can worsen pause behavior.
 
-### 15.3. Đo kết quả sau can thiệp
+### 15.3. Post-Action Verification
 
-Cần thấy **OOM/restart ngừng tăng**, memory pressure và GC pause giảm về mức chấp nhận, pod ổn định, latency/goodput phục hồi và không có giao dịch mất/trùng do restart. Nếu không thể loại bỏ leak ngay, phải có **containment, owner và kế hoạch thay đổi lâu dài**; việc restart định kỳ chỉ là workaround có rủi ro.
+Confirm **OOMs/restarts stop climbing**, memory pressure and GC pauses fall to acceptable levels, pods stay stable, latency/goodput recover, and restarts caused zero lost or duplicate transactions. If a leak cannot be fixed immediately, enforce **containment, an owner, and a permanent fix plan**—scheduled restarts are a risky workaround.
 
-## 16. Mitigation khi connection pool, socket hoặc FD cạn
+## 16. Mitigations for Connection Pool, Socket, or FD Exhaustion
 
-| Tình huống | Hướng ứng phó cân nhắc | Điều kiện an toàn |
+| Situation | Candidate Response | Safety Condition |
 |---|---|---|
-| Pool active=max, acquire wait tăng do query chậm. | Tối ưu/rollback query, giảm workload, giới hạn in-flight tới DB. | Không tăng tổng kết nối vượt khả năng DB; giữ consistency. |
-| Transaction giữ connection quá lâu. | Giới hạn duration phù hợp, xử lý lock contention, chấm dứt job không thiết yếu theo phê duyệt. | Không kill transaction đang ghi tiền/dữ liệu khi chưa xét rollback semantics. |
-| Pool có connection leak. | Xác minh release path, rollback code, rolling restart an toàn, sửa leak. | Tránh xóa bằng chứng hoặc restart đồng thời mọi pod. |
-| DB max_connections/server quota chạm trần. | Chặn attempts, giảm pool trên nhiều replicas, ưu tiên workload, xem tăng server capacity nếu được phép. | Memory/CPU DB và lock overhead của mỗi connection. |
-| HTTP client mở quá nhiều kết nối mới. | Reuse/keep-alive, giới hạn concurrency, sửa timeout/retry. | Không giữ stale connections gây reset hàng loạt. |
-| FD limit đạt, nhiều file/pipe không đóng. | Khoanh vùng FD types, sửa leak, tăng giới hạn tạm thời nếu sizing đã xác nhận. | Không mở rộng limit vô hạn làm cạn hệ thống. |
-| Egress/NAT quota hoặc ephemeral port cạn. | Network SMEs xem reuse, pool, NAT/quota, giảm churn, route an toàn. | Xác minh ở đúng namespace/node/cloud boundary. |
+| Pool `active=max`, acquire waits grow due to slow queries. | Optimize/roll back queries, trim workload, cap in-flight DB calls. | Never raise total connections past DB limits; preserve consistency. |
+| Transactions hold connections too long. | Enforce appropriate timeouts, resolve lock contention, kill approved non-essential jobs. | Never kill money/data-writing transactions without checking rollback semantics. |
+| Pool suffers a connection leak. | Audit release paths, roll back code, safe rolling restart, fix leak. | Avoid wiping evidence or restarting all pods simultaneously. |
+| DB `max_connections` / server quota hit. | Shed attempts, trim per-replica pools, prioritize load, expand server capacity if authorized. | Watch DB memory/CPU and per-connection lock overhead. |
+| HTTP client opens too many fresh sockets. | Reuse/keep-alive, cap concurrency, fix timeouts/retries. | Avoid stale pooled connections triggering mass resets. |
+| FD limit reached, unclosed files/pipes. | Identify FD types, fix leaks, raise limit temporarily if sizing confirmed. | Never raise limits unboundedly and exhaust host resources. |
+| Egress/NAT quota or ephemeral ports exhausted. | Network SMEs check reuse, pools, NAT/quotas, reduce churn, safe reroutes. | Verify at exact namespace/node/cloud boundaries. |
 
-**Tăng connection pool không phải “sửa pool exhaustion” một cách mặc định.** Nếu database chậm, tăng số truy vấn đồng thời có thể hạ goodput. Quyết định cần xem cả **connection hold time, DB server wait, lock/IO, transaction correctness** và tổng pool qua replicas.
+**Raising the connection pool size is not a default fix for “pool exhaustion.”** When the database is slow, running more concurrent queries can cut goodput further. Always check **connection hold time, DB waits, locks/IO, transaction correctness**, and aggregate pool size across all replicas.
 
-## 17. Mitigation khi thread/worker pool cạn
+## 17. Mitigations for Thread/Worker Pool Exhaustion
 
-### Chẩn đoán trước khi tăng threads
+### Diagnose Before Raising Thread Counts
 
-1. **Active/max cùng task queue và rejection** ra sao?
-2. Threads đang **RUNNABLE** cần CPU hay **WAITING/BLOCKED** ở DB/lock/I/O?
-3. **Event-loop delay** cao do synchronous work hay không?
-4. Workload có **deadline, cancellation và backpressure** chưa?
-5. Nếu tăng workers, **dependency nào sẽ nhận thêm concurrency**?
+1. How do **active/max threads, task queues, and rejections** look?
+2. Are threads `RUNNABLE` needing CPU or `WAITING`/`BLOCKED` on DB/locks/I/O?
+3. Is **event-loop delay** elevated due to synchronous work?
+4. Does the workload enforce **deadlines, cancellations, and backpressure**?
+5. If workers increase, **which downstream dependency gets more concurrency**?
 
-### Hướng xử lý theo trường hợp
+### Responses by Bottleneck Type
 
-| Loại nghẽn | Biện pháp khả dĩ | Cần kiểm tra |
+| Bottleneck Type | Possible Action | What to Verify |
 |---|---|---|
-| **CPU-bound tasks** | Tối ưu hotspot, giảm tải, scale CPU/replicas có headroom. | Không gây tranh chấp DB/vendor; latency và goodput. |
-| **Blocked trên DB pool** | Giảm DB wait/connection hold, giới hạn in-flight, xử lý query/lock. | Tăng workers không chữa pool wait. |
-| **Lock contention** | Rollback thay đổi lock scope, giảm critical section, cô lập workload. | Chỉnh synchronization lúc incident có rủi ro race/data. |
-| **Executor queue bùng lên** | Admission/backpressure, ưu tiên tác vụ, tạm dừng batch, capacity khi hợp lệ. | Task bị drop/reject phải có outcome rõ. |
-| **Event loop bị block** | Di chuyển công việc đồng bộ nặng khỏi loop hoặc rollback code gây stall. | Đừng chỉ thêm thread count nếu runtime chủ yếu event-loop. |
-| **Thread leak** | Sửa vòng đời executor, containment/rolling restart an toàn. | Đảm bảo drain requests, memory cho thread stacks. |
-| **Deadlock đã xác minh** | Giảm tác động và phục hồi an toàn theo runbook, phân tích lock order trong hậu kiểm. | Không kill tiến trình giữ transaction dữ liệu mà không có kế hoạch. |
+| **CPU-bound tasks** | Optimize hotspots, shed load, scale CPU/replicas with headroom. | No DB/vendor contention; latency and goodput improve. |
+| **Blocked on DB pool** | Cut DB waits/hold times, cap in-flight, fix queries/locks. | Adding workers will not cure pool waits. |
+| **Lock contention** | Roll back lock-scope changes, shrink critical sections, isolate workloads. | Changing synchronization live carries race/data risks. |
+| **Executor queue swelling** | Admission/backpressure, task prioritization, pause batches, add valid capacity. | Dropped/rejected tasks must produce explicit outcomes. |
+| **Blocked event loop** | Move heavy sync work off the loop or roll back stalling code. | Raising thread counts does little in primarily event-loop runtimes. |
+| **Thread leaks** | Fix executor lifecycle, safe containment/rolling restarts. | Drain requests cleanly; account for stack memory. |
+| **Confirmed deadlock** | Mitigate and recover safely per runbook; audit lock ordering post-incident. | Never kill processes mid-data-transaction without a recovery plan. |
 
-**Tăng max threads** có thể làm memory stack tăng, context-switch nhiều hơn và tăng áp lực lên connection pool. Phải có bằng chứng rằng **worker count là nút nghẽn thật và downstream có sức chịu tải**.
+**Raising max threads** consumes stack memory, increases context switching, and adds pressure to connection pools. Prove **worker count is the true bottleneck and downstream has capacity** first.
 
-## 18. Tình huống xuyên suốt: checkout chậm vì connection bị giữ lâu
+## 18. End-to-End Scenario: Checkout Slow Because Connections Are Held Too Long
 
-**Giả định học tập:** Checkout chạy trên 5 pod, mỗi pod có **DB connection pool tối đa 40**, tổng mức có thể cấp 200 connection, phù hợp giới hạn hiện hành được thiết kế trước. Một thay đổi query làm transaction chậm rõ rệt. Trong giờ cao điểm, nhiều request chờ lấy connection và giữ worker thread. CPU app chỉ khoảng 45% của quota, RSS tương đối ổn định, nên phán đoán “cần thêm CPU/RAM” không giải quyết nguồn chờ.
+**Instructional scenario:** Checkout runs on 5 pods, each with a **DB connection pool max of 40**, giving 200 total potential connections aligned with pre-designed DB limits. A query change slows transactions markedly. During peak load, requests queue for connections and pin worker threads. App CPU sits near 45% of quota and RSS stays steady, so assuming “need more CPU/RAM” fails to address the real wait.
 
-Các mốc, tỷ lệ và ngưỡng dưới đây **không phải dữ liệu hệ thống thật** và không tạo ra SLO mặc định.
+Timestamps, ratios, and thresholds below are **not real system data** and establish no default SLOs.
 
-### 18.1. Dashboard tại thời điểm tác động
+### 18.1. Dashboard at Impact Time
 
-| Nhóm | Trước incident | Lúc incident 10:11 | Cách hiểu |
+| Group | Before Incident | Incident at 10:11 | Interpretation |
 |---|---|---|---|
-| **p99 checkout E2E** | ~400 ms | ~6.000 ms | Nhiều khách phải chờ quá lâu. |
-| **Logical checkout goodput** | ~180/s | ~65/s | Năng lực hoàn thành nghiệp vụ sụt. |
-| **Client timeout** | Trong baseline | Tăng mạnh | Một số request không có response app hoàn chỉnh. |
-| **App CPU** | ~35% quota | ~45% quota | CPU không cho thấy bão hòa tổng, nhưng cần xem throttle/per-core. |
-| **Memory RSS** | ~65% limit | ~70% limit, ổn định | Chưa có bằng chứng OOM hoặc leak trong cửa sổ. |
-| **DB pool active** | ~15/40 mỗi pod | ~40/40 mỗi pod | Pool đạt giới hạn. |
-| **Pool pending** | Gần 0 | ~120 requests chờ, tổng hệ thống | Áp lực acquire đáng kể. |
-| **Pool acquisition p95** | ~10 ms | ~1.500 ms | Nhiều request chưa bắt đầu query đã chờ. |
-| **DB query duration p95** | ~100 ms | ~1.200 ms | Connection bị giữ lâu hơn. |
-| **Worker threads** | Phần lớn có chỗ | Nhiều worker WAITING trên DB acquire/query | Thread starvation là hậu quả thứ cấp. |
-| **DB wait/locks** | Thấp | Tăng trên query mới | Bằng chứng điều tra cơ chế ban đầu. |
+| **p99 checkout E2E** | ~400 ms | ~6,000 ms | Many customers wait far too long. |
+| **Logical checkout goodput** | ~180/s | ~65/s | Business completion rate dropped. |
+| **Client timeouts** | At baseline | Spiking sharply | Requests missing complete app responses. |
+| **App CPU** | ~35% quota | ~45% quota | CPU is not globally saturated, though check throttling/per-core. |
+| **Memory RSS** | ~65% limit | ~70% limit, stable | No evidence of OOM or leak in this window. |
+| **DB pool active** | ~15/40 per pod | ~40/40 per pod | Pools hit their cap. |
+| **Pool pending** | Near 0 | ~120 waiting requests system-wide | Severe acquire pressure. |
+| **Pool acquisition p95** | ~10 ms | ~1,500 ms | Requests wait before queries even begin. |
+| **DB query duration p95** | ~100 ms | ~1,200 ms | Connections held 12x longer. |
+| **Worker threads** | Mostly available | Many workers `WAITING` on DB acquire/query | Thread starvation is a secondary symptom. |
+| **DB waits/locks** | Low | Elevated on new query | Early mechanism evidence. |
 
-Một pool đầy cùng hàng chờ cao chứng minh có **connection bottleneck tại điểm acquire**. Nó **không tự chứng minh pool max=40 quá nhỏ**. Khi query duration tăng 12 lần, connection bị giữ lâu hơn và năng lực phục vụ mỗi connection giảm, dù cấu hình pool không thay đổi.
+A full pool with long wait queues proves a **connection bottleneck at acquisition**. It **does not prove `max=40` was too small**. When query duration jumped 12x, each connection stayed occupied far longer and per-connection throughput fell without any pool config change.
 
-### 18.2. Timeline xử lý
+### 18.2. Response Timeline
 
-| Thời điểm (UTC+07:00) | Sự kiện/nhận định lúc đó | Quyết định và bằng chứng |
+| Time (UTC+07:00) | Observation / Assessment | Decision and Evidence |
 |---|---|---|
-| **10:00** | Deploy thay đổi một đường query checkout; chưa biết nó sẽ gây lỗi. | Ghi change marker, owner và scope rollout. |
-| **10:03** | p99 và client deadline misses bắt đầu tăng trong một phân đoạn giao dịch. | Mốc ảnh hưởng **ước lượng**, cần xác minh từ telemetry. |
-| **10:05** | Alert success rate/latency phát; on-call acknowledge. | DETECTED; so offered/completed/goodput và sample. |
-| **10:07** | IC declare SEV2 tạm theo impact; phân vai checkout, DB, Comms, Scribe. | Incident ID, bridge, next update và owner. |
-| **10:11** | Pool active=max, pending/acquire latency tăng; CPU app chưa bão hòa, memory ổn. | **Nghi pool starvation**, chưa xác định leak hay query chậm. |
-| **10:13** | Trace và DB wait events cho thấy query mới giữ connection lâu; worker threads đợi DB. | Nâng độ chắc chắn về cơ chế, chưa kết luận duy nhất một yếu tố. |
-| **10:18** | IC phê duyệt rollback đường query, giảm batch không thiết yếu và giới hạn in-flight tới DB. | Mitigation có người thực hiện, rủi ro và đường lui. |
-| **10:22** | Query duration và pool acquire latency giảm; goodput cải thiện, queue vẫn tồn. | Biện pháp có tác dụng; **chưa phục hồi hoàn toàn**. |
-| **10:27** | Pending queue giảm liên tục, E2E checkout cải thiện; kiểm tra giao dịch chưa xác nhận. | Tiếp tục giảm tác động và đối soát. |
-| **10:32** | Tất cả nhóm từng lỗi đạt ngưỡng ban đầu; queue đã nằm trong kiểm soát. | IC vào **MONITORING**, đặt cửa sổ ổn định minh họa 15 phút. |
-| **10:39** | Không thấy tái phát, DB pool pending thấp, synthetic checkout pass. | Theo dõi tiếp và kiểm tra dữ liệu. |
-| **10:47** | Đủ 15 phút liên tục, p99/goodput/error, DB pool, thread queue và đối soát đều đạt. | IC xác nhận **RESOLVED** theo phạm vi. |
-| **10:52** | Communications Lead gửi cập nhật phục hồi. | Thời điểm gửi khác mốc phục hồi. |
-| **11:00** | Đóng điều phối, bàn giao phân tích query, pool sizing và runbook. | CLOSED; hậu kiểm/action items tiếp tục. |
+| **10:00** | Deployed query-path change to checkout; unknown then that it would regress. | Recorded change marker, owner, rollout scope. |
+| **10:03** | p99 and client deadline misses begin rising in one transaction segment. | **Estimated** impact start; verify via telemetry. |
+| **10:05** | Success-rate/latency alerts fire; on-call acknowledges. | DETECTED; compare offered/completed/goodput and samples. |
+| **10:07** | IC declares provisional SEV2 by impact; assigns checkout, DB, Comms, Scribe. | Incident ID, bridge, next update, owners set. |
+| **10:11** | Pool `active=max`, pending/acquire latency high; CPU unsaturated, memory steady. | **Suspect pool starvation**; leak vs slow query still open. |
+| **10:13** | Traces and DB wait events show new query holding connections long; workers wait on DB. | Higher confidence in mechanism; avoid locking onto a single factor prematurely. |
+| **10:18** | IC approves rolling back query path, trimming non-essential batches, capping DB in-flight. | Mitigation with executor, risks, and rollback path. |
+| **10:22** | Query duration and pool acquire latency fall; goodput improves, queues still clearing. | Mitigation working; **not yet fully recovered**. |
+| **10:27** | Pending queue drops steadily, E2E checkout improves; checking unconfirmed transactions. | Continue mitigation and reconciliation. |
+| **10:32** | All previously failing cohorts meet baseline thresholds; queues under control. | IC enters **MONITORING** with illustrative 15-min window. |
+| **10:39** | No recurrence, DB pool pending low, synthetic checkouts pass. | Continue watching and verifying data. |
+| **10:47** | 15 continuous minutes passed across p99/goodput/errors, DB pool, thread queue, reconciliation. | IC confirms **RESOLVED** within scope. |
+| **10:52** | Communications Lead sends recovery update. | Notification time distinct from recovery time. |
+| **11:00** | Coordination closes; hands off query review, pool sizing, and runbook updates. | CLOSED; post-incident actions continue. |
 
-### 18.3. Tại sao không tăng pool và pods ngay?
+### 18.3. Why Not Immediately Increase Pools and Pods?
 
-Giả sử DB chỉ còn mức headroom hạn chế, và query mới chậm vì lock/IO. Nếu tăng từ 5 lên 10 pod với 40 connections/pod, mức pool có thể yêu cầu lên **400 connections**, nhiều hơn thiết kế ban đầu. Điều đó có thể làm DB lock contention hoặc server connection quota tệ hơn.
+Suppose DB headroom is tight and the new query stalls on locks/IO. Scaling from 5 to 10 pods at 40 connections/pod raises potential demand to **400 connections**, exceeding original design limits and worsening DB lock contention or server connection quotas.
 
-Trong khi đó, **rollback query** nhằm giảm thời gian giữ connection; **giới hạn concurrency** và dừng batch làm giảm số truy vấn cạnh tranh. Hiệu quả được kiểm tra bằng giảm **DB wait, pool pending/acquire latency, worker blocked**, đồng thời **goodput tăng và client timeout giảm**.
+Meanwhile, **query rollback** cuts connection hold time; **concurrency caps** and pausing batches cut competing queries. Effectiveness is proven by falling **DB waits, pool pending/acquire latency, and blocked workers**, paired with **rising goodput and falling client timeouts**.
 
-### 18.4. Các mốc cần ghi đúng
+### 18.4. Recording Milestones Accurately
 
-- **Impact start ước lượng:** 10:03.
-- **Detected:** 10:05 → detection delay **2 phút**.
-- **Declared:** 10:07 → **2 phút** từ phát hiện tới công bố.
-- **Action triển khai:** 10:18; **hiệu quả ban đầu:** 10:22.
-- **Monitoring:** 10:32–10:47 → **15 phút** ổn định giả định.
-- **Xác nhận recovered:** 10:47 → từ 10:03 tới 10:47 là **44 phút** theo quy ước tình huống.
-- **Thông báo khách hàng:** 10:52; **Closed:** 11:00; hai mốc này **không tự tính là downtime**.
+- **Estimated impact start:** 10:03.
+- **Detected:** 10:05 → **2-minute** detection delay.
+- **Declared:** 10:07 → **2 minutes** from detection to declaration.
+- **Action started:** 10:18; **initial improvement:** 10:22.
+- **Monitoring:** 10:32–10:47 → **15-minute** illustrative stability window.
+- **Confirmed recovered:** 10:47 → 10:03 to 10:47 = **44 minutes** per scenario convention.
+- **Customer notice:** 10:52; **Closed:** 11:00; neither **counts automatically as downtime**.
 
-Đây là thời lượng của **một incident**, không phải MTTD hay MTTR trung bình trên nhiều sự cố. Trong postmortem, nếu trace xác minh mốc tác động sớm hơn, ghi correction có actor, nguồn và thời gian hiệu chỉnh; không sửa lặng lẽ live log.
+This measures **one incident**, not multi-incident average MTTD or MTTR. If postmortem traces reveal earlier impact onset, record an audited correction with actor, source, and time rather than silently editing the live log.
 
-### 18.5. Dấu hiệu phản chứng quan trọng
+### 18.5. Critical Counter-Evidence
 
-Nếu sau rollback pool pending giảm nhưng **client timeout vẫn tăng tại một payment method**, có thể còn sự cố thứ cấp hoặc bottleneck khác. Không đóng toàn bộ incident chỉ vì một pool đã khỏe; phải mở rộng phạm vi điều tra, tìm owner và kiểm tra nghiệp vụ từng nhóm.
+If post-rollback pool pending drops to zero yet **client timeouts stay high for one payment method**, a secondary incident or separate bottleneck may exist. Never close the whole incident just because one pool cleared; expand scope, assign an owner, and verify every cohort's business flow.
 
-## 19. Recovery guard: CPU, memory, pool và worker khỏe nhưng người dùng cũng phải khỏe
+## 19. Recovery Guards: Resources Healthy Must Also Mean Users Healthy
 
-Chuyển sang **MONITORING** khi tác động đã được kiểm soát đủ để xác minh, chưa phải tuyên bố dịch vụ đã phục hồi hoàn toàn. Quyết định **RESOLVED** đòi tiêu chí hướng người dùng và dữ liệu.
+Enter **MONITORING** once impact is controlled enough to verify, not to claim full restoration. **RESOLVED** requires user-centric and data-centric evidence.
 
-| Phạm vi | Điều kiện vào Monitoring | Điều kiện xác nhận Resolved |
+| Scope | Monitoring Entry Criteria | Resolved Confirmation Criteria |
 |---|---|---|
-| **CPU** | Quota/throttle/runnable queue không còn tăng mất kiểm soát; latency cải thiện. | CPU/queue trong dải đã định đủ cửa sổ, không còn CPU bottleneck làm vi phạm SLO. |
-| **Memory** | Không còn OOM lặp, GC/reclaim giảm và pod ổn định. | Không còn restart/pressure bất thường, kiểm tra workload đại diện và memory headroom hợp lệ. |
-| **Connections** | Pending/acquire latency giảm, connect errors ngừng tăng; DB/vendor ổn hơn. | Các nhóm affected có khả năng lấy connection/hoàn tất công việc, không chỉ active<max. |
-| **Workers** | Task queue/rejection giảm, blocked/runnable phù hợp với công suất. | Không còn starvation, deadline misses và backlog tồn đáng kể không được xử lý. |
-| **Người dùng** | Goodput tăng, errors/timeouts giảm, E2E kiểm tra thành công ban đầu. | Giao dịch thành công đúng hạn trên mọi cohort từng lỗi, ổn định đủ cửa sổ. |
-| **Dữ liệu** | Tác vụ tồn đọng có owner, rủi ro được kiểm soát. | Queue, DLQ, giao dịch trùng/mất và đối soát đạt điều kiện phục hồi. |
-| **Điều phối** | Có monitoring owner, giờ kiểm tra và điều kiện quay lại RESPONDING. | IC và owner chuyên môn ký nhận bằng chứng, thông báo phù hợp được chuẩn bị. |
+| **CPU** | Quotas/throttling/runnable queues no longer climb out of control; latency improves. | CPU/queues stay within bounds over window; no CPU bottleneck violating SLO. |
+| **Memory** | No repeated OOMs, GC/reclaim drops, pods stable. | No abnormal restarts/pressure; verified under representative load with valid headroom. |
+| **Connections** | Pending/acquire latency falls, connect errors stop rising; DB/vendors steady. | Affected cohorts acquire connections and finish work, not merely `active<max`. |
+| **Workers** | Task queues/rejections drop, blocked/runnable match capacity. | No starvation, deadline misses, or unaddressed backlog. |
+| **Users** | Goodput climbs, errors/timeouts drop, initial E2E checks pass. | Transactions succeed on time across all previously failing cohorts over full window. |
+| **Data** | Pending tasks have owners, risks controlled. | Queues, DLQs, duplicate/missing checks, and reconciliation pass guards. |
+| **Command** | Monitoring owner, checkpoint times, and return-to-RESPONDING trigger set. | IC and technical owners sign off on evidence; appropriate comms prepared. |
 
-### Nguyên tắc không tự đóng theo “metric xanh”
+### Never Auto-Close on “Green Metrics”
 
-- CPU thấp vì **app crash loop** không phải phục hồi.
-- Memory giảm vì **pod vừa restart/OOM** không chứng minh leak đã được sửa.
-- Pool pending=0 khi **không còn request được nhận** không chứng minh backend khỏe.
-- Threads rảnh vì **gateway trả 503 toàn bộ** không có nghĩa request được xử lý.
-- Queue depth=0 vì công việc chuyển sang **dead-letter hoặc bị drop** không chứng minh đúng nghiệp vụ.
+- Low CPU from an **app crash loop** is not recovery.
+- Falling memory because a **pod just OOM-restarted** does not prove a leak was fixed.
+- `pool pending=0` when **no requests are arriving** does not prove backend health.
+- Idle threads because the **gateway returns 503 to everything** do not mean requests succeeded.
+- `queue depth=0` because items moved to **dead-letters or dropped** does not mean valid business completion.
 
-Nếu lỗi tái phát trong Monitoring, IC quay lại ứng phó và **reset cửa sổ ổn định** theo policy. Với nhóm ít traffic, cần synthetic hoặc một chu kỳ nghiệp vụ đại diện; không coi **không có mẫu** là đã khỏe.
+If faults recur during Monitoring, the IC returns to responding and **resets the stability window** per policy. For low-traffic cohorts, use synthetics or a representative business cycle; never equate **missing samples** with health.
 
-## 20. Truyền thông trong sự cố cạn tài nguyên
+## 20. Communicating During Resource Exhaustion Incidents
 
-Thông báo cho khách hàng nên mô tả **tác vụ bị ảnh hưởng và tiến độ phục hồi**, không biến “CPU 100%” thành thông điệp duy nhất.
+Customer updates should describe **impacted actions and recovery progress**, never reducing messaging to “CPU 100%.”
 
-### Mẫu ban đầu
+### Initial Template
 
-> **10:09 — Đang điều tra.** Một phần người dùng đang gặp tình trạng checkout phản hồi chậm hoặc không hoàn tất. Đội kỹ thuật đang kiểm tra hệ thống xử lý giao dịch và các dịch vụ phụ thuộc. Chúng tôi sẽ cập nhật lúc 10:25.
+> **10:09 — Investigating.** Some users are experiencing slow or incomplete checkouts. Engineering is inspecting transaction processing systems and dependent services. Next update at 10:25.
 
-### Mẫu đang giảm tác động
+### Mitigating Template
 
-> **10:23 — Đang giảm tác động.** Chúng tôi đã điều chỉnh một phần luồng xử lý checkout và ghi nhận thời gian phản hồi cải thiện. Một số giao dịch trước đó vẫn cần tiếp tục xử lý và đối soát, nên chúng tôi chưa xác nhận phục hồi hoàn toàn. Cập nhật tiếp lúc 10:35.
+> **10:23 — Mitigating.** We adjusted part of the checkout processing path and observed improved response times. Some earlier transactions still require processing and reconciliation, so full recovery is not yet confirmed. Next update at 10:35.
 
-### Mẫu Monitoring
+### Monitoring Template
 
-> **10:34 — Đang theo dõi.** Checkout hiện hoàn tất ổn định hơn và đội kỹ thuật đang xác minh các nhóm giao dịch từng bị chậm, hàng đợi và tính đúng dữ liệu trước khi xác nhận dịch vụ phục hồi.
+> **10:34 — Monitoring.** Checkout is completing more steadily while engineering verifies previously delayed transaction cohorts, queues, and data accuracy before confirming recovery.
 
-### Mẫu Resolved
+### Resolved Template
 
-> **10:52 — Đã xác nhận phục hồi.** Chức năng checkout được xác minh phục hồi lúc 10:47. Các bước kiểm tra giao dịch đầu-cuối, tình trạng xử lý tồn đọng và dữ liệu liên quan đã đạt tiêu chí phục hồi. Chúng tôi tiếp tục đánh giá nguyên nhân để cải thiện độ tin cậy.
+> **10:52 — Resolved.** Checkout was verified recovered at 10:47. End-to-end transactions, backlog processing, and related data checks all met recovery criteria. We continue reviewing the cause to improve reliability.
 
-**Không tuyên bố “đã khắc phục hoàn toàn” chỉ vì đã tăng memory/CPU limit hoặc restart một pod.** Những thay đổi là hành động kỹ thuật; thông điệp công khai phải dựa trên **tác động người dùng đã được kiểm chứng**.
+**Never declare “fully resolved” simply because memory/CPU limits were bumped or a pod restarted.** Those are technical actions; public claims must rest on **verified user impact**.
 
-## 21. Postmortem không đổ lỗi và hành động phòng ngừa
+## 21. Blameless Postmortems and Preventive Actions
 
-Postmortem cần giải thích **vì sao một giới hạn đã biến thành tác động đến khách hàng**, tại sao guard hoặc biểu đồ chưa giúp phát hiện trước, và cơ chế nào có thể ngăn tái phát.
+Postmortems must explain **how a resource limit translated into customer harm**, why dashboards or guards failed to catch it earlier, and what mechanisms prevent recurrence.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-1. Giới hạn thật là **CPU quota, RAM/cgroup, DB pool, server connections, FD, executor queue hay lock**?
-2. Sự kiện kích hoạt là tải tăng, deploy, query regression, connection leak, GC pressure, retry hay dependency outage?
-3. **Điểm đợi đầu tiên** xuất hiện ở đâu theo tracing/metrics? Những tài nguyên khác bị cạn là nguyên nhân hay hệ quả?
-4. Telemetry có đúng **đơn vị, điểm đo, tenant/region, thời gian và sample count** không?
-5. Vì sao hệ thống không cảnh báo **pool pending/acquire wait, OOM events, runnable queue hoặc rejected tasks** sớm hơn?
-6. Khi ra quyết định scale/rollback, đội có **thông tin nào và còn thiếu điều gì**? Tránh đánh giá bằng kiến thức chỉ có sau sự cố.
-7. Biện pháp giảm thiểu có gây secondary incident, retry amplification, chuyển quá tải sang vùng khác hoặc rủi ro dữ liệu không?
-8. Tại sao recovery guard đã hoặc chưa bảo vệ được user journey, queue và dữ liệu?
-9. Runbook, quyền phê duyệt, preproduction load test, fault injection và sizing nào cần cải tiến?
-10. Cách kiểm chứng thay đổi sẽ là **test, game day hoặc SLO**, ai sở hữu và khi nào hoàn thành?
+1. Was the real cap **CPU quota, RAM/cgroup, DB pool, server connections, FDs, executor queue, or locks**?
+2. Was the trigger rising load, a deploy, query regression, connection leak, GC pressure, retries, or dependency outage?
+3. Where did the **first wait point** appear in traces/metrics? Were other exhausted resources causes or effects?
+4. Did telemetry report accurate **units, measurement points, tenants/regions, timestamps, and sample counts**?
+5. Why didn't alerts surface **pool pending/acquire waits, OOM events, runnable queues, or rejected tasks** sooner?
+6. When deciding to scale or roll back, what **did the team know vs lack**? Avoid hindsight bias.
+7. Did mitigations cause secondary incidents, retry amplification, cross-region overload, or data risk?
+8. Why did recovery guards succeed or fail to protect user journeys, queues, and data?
+9. Which runbooks, approvals, pre-prod load tests, fault injections, and sizing models need updates?
+10. How will changes be verified (**tests, game days, or SLOs**), by whom, and by when?
 
-**Không đổ lỗi cá nhân** không có nghĩa tránh mô tả quyết định kỹ thuật. Nên giải thích hệ thống đã khuyến khích/cho phép gì: ví dụ pool sizing được chọn khi query chỉ mất 100 ms nhưng không có bài test query 1,2 giây; alert chỉ theo CPU nên không nhìn thấy pool pending; runbook mặc định tăng replicas mà không kiểm tra DB headroom.
+**Blamelessness** does not mean avoiding technical scrutiny. Explain what the system encouraged or allowed: e.g., pool sizing assumed 100 ms queries with no 1.2-second slow-query test; CPU-only alerts hid pool pending counts; runbooks defaulted to scaling replicas without checking DB headroom.
 
-### Action items minh họa
+### Illustrative Action Items
 
-| Phát hiện | Hành động cụ thể | Owner minh họa | Bằng chứng nghiệm thu |
+| Finding | Concrete Action | Illustrative Owner | Acceptance Evidence |
 |---|---|---|---|
-| CPU throttling che sau chỉ số host rảnh. | Thêm CPU quota/usage/throttle cùng user SLI theo pod. | SRE/observability | Game day pod bị quota, alert đúng mà không nhầm host CPU. |
-| OOM xảy ra nhưng chỉ có metric memory used. | Bổ sung cgroup memory events, OOMKilled, restart, GC/heap/native breakdown. | Platform/runtime owner | Test memory pressure an toàn, alert và timeline rõ sự kiện. |
-| Pool pending không nằm trong alert. | Instrument active/max/pending, acquisition latency và DB wait. | Backend/DB owner | Inject DB chậm; dashboard phân biệt chờ pool với query time. |
-| Scale replicas làm DB connections vượt budget. | Thiết kế global DB connection budget và guard autoscaling. | Platform + DB owner | Load test tăng pod, connection quota không bị vượt. |
-| Worker blocked nhưng CPU thấp khiến on-call chọn sai. | Runbook phân biệt RUNNABLE/WAITING/BLOCKED và lock/connection wait. | Application owner | Diễn tập worker starvation, đội xác định đúng điểm nghẽn. |
-| Tăng memory limit che leak tạm thời. | Bổ sung retention/allocation test và giới hạn queue/payload. | Runtime owner | So heap-after-GC, RSS và số request theo tải dài, không tăng mãi. |
-| Resolved khi pool pending giảm nhưng queue chưa xả. | Recovery checklist gồm E2E, pending, DLQ, reconciliation và cohort. | Service/data owner | Game day pool khỏe nhưng dữ liệu còn lỗi: trạng thái chưa Resolved. |
-| Thông báo chỉ nói “CPU cao”. | Mẫu truyền thông theo tác động người dùng và mức chắc chắn. | Communications owner | Diễn tập thông điệp đầu, giảm thiểu, Monitoring và phục hồi đúng mốc. |
+| CPU throttling hid behind idle host metrics. | Add container CPU quota/usage/throttling alongside per-pod user SLIs. | SRE/observability | Quota-throttled pod game day alerts cleanly without host-CPU confusion. |
+| OOM occurred with only `memory used` visible. | Add cgroup memory events, OOMKilled, restarts, GC/heap/native splits. | Platform/runtime owners | Safe memory-pressure test yields clear event alerts and timeline. |
+| Pool pending omitted from alerts. | Instrument active/max/pending, acquisition latency, DB waits. | Backend/DB owners | Slow-DB injection clearly separates pool wait from query time. |
+| Scaling replicas blew past DB connection budget. | Define global DB connection budget and autoscaling guards. | Platform + DB owners | Pod-scaling load test never breaches DB connection quota. |
+| Blocked workers with low CPU misled on-call. | Runbook distinguishing `RUNNABLE`/`WAITING`/`BLOCKED` and lock/pool waits. | Application owner | Worker-starvation drill picks the right bottleneck immediately. |
+| Raising memory limits temporarily masked leaks. | Add retention/allocation tests and queue/payload bounds. | Runtime owner | Long-load tests confirm steady heap-after-GC and RSS without unbounded climb. |
+| Resolved when pool pending cleared while queue held backlog. | Recovery checklist requiring E2E, pending, DLQ, reconciliation, cohorts. | Service/data owners | Healthy-pool yet bad-data game day blocks Resolved state. |
+| Status updates only mentioned “high CPU.” | Communication templates centered on user impact and confidence. | Communications owner | Drills validate initial, mitigating, monitoring, and resolved notices at proper milestones. |
 
-Mọi action item cần có **owner thật, thời hạn, mức ưu tiên, ticket theo dõi và test chấp nhận**. “Tăng limit” hay “viết runbook” chưa phải hoàn thành nếu không chứng minh điều đó giảm rủi ro cho người dùng.
+Every action needs **a real owner, deadline, priority, tracking ticket, and acceptance test**. “Raised limit” or “wrote runbook” is incomplete without proving reduced user risk.
 
-## 22. Runbook triage cạn tài nguyên
+## 22. Resource Exhaustion Triage Runbook
 
 ~~~text
-1. XÁC MINH TÁC ĐỘNG
-   Logical success, p95/p99, timeout, 5xx/429, queue/data, cohort.
+1. VERIFY IMPACT
+   Logical success, p95/p99, timeouts, 5xx/429, queue/data, cohorts.
 
-2. ĐỌC LOAD VÀ CAPACITY
-   Offered, accepted, completed, goodput, retry, concurrency.
+2. READ LOAD AND CAPACITY
+   Offered, accepted, completed, goodput, retries, concurrency.
 
-3. XÁC ĐỊNH GIỚI HẠN
-   Host vs cgroup quota, memory limit, DB pool/server, FD, threads.
+3. IDENTIFY THE LIMIT
+   Host vs cgroup quota, memory limit, DB pool/server, FDs, threads.
 
-4. TÌM ĐIỂM ĐỢI ĐẦU TIÊN
-   CPU scheduler, GC/reclaim, pool acquisition, lock, executor queue.
+4. FIND THE FIRST WAIT POINT
+   CPU scheduler, GC/reclaim, pool acquisition, locks, executor queue.
 
-5. PHÂN BIỆT NGUYÊN NHÂN VÀ HỆ QUẢ
-   Traces, change markers, dependency/queue, sample and timestamps.
+5. SEPARATE CAUSE FROM EFFECT
+   Traces, change markers, dependencies/queues, samples and timestamps.
 
-6. KÍCH HOẠT ĐIỀU PHỐI
+6. ACTIVATE COORDINATION
    Severity, IC, Technical Lead, SMEs, Communications, Scribe.
 
-7. CHỌN MITIGATION AN TOÀN
+7. PICK SAFE MITIGATION
    Hypothesis, scope, owner, approver, reversal, expected signals.
 
-8. THỰC HIỆN TỪNG BƯỚC
-   Tránh tăng pool/threads/pods vô hạn khi downstream hết headroom.
+8. EXECUTE STEPWISE
+   Avoid unbounded pool/thread/pod increases when downstream lacks headroom.
 
-9. ĐO KẾT QUẢ
+9. MEASURE RESULTS
    Goodput, tail latency, errors/timeouts, resource pressure, backlog.
 
 10. MONITORING
-    Cửa sổ đủ dài, người theo dõi, nhánh tái phát, coverage.
+    Sufficient window, watcher, recurrence branch, coverage.
 
 11. RESOLVED / CLOSED
-    E2E + dữ liệu + IC decision; thông báo và bàn giao follow-up.
+    E2E + data + IC decision; notice and follow-up handoff.
 
-12. HẬU KIỂM
-    Blameless postmortem, guardrail, capacity/load/fault game day.
+12. LEARN
+    Blameless postmortem, guardrails, capacity/load/fault game days.
 ~~~
 
-### Checklist cho người điều phối
+### Coordinator Checklist
 
-- [ ] Đã đo **impact người dùng** trước khi chọn một tài nguyên là bottleneck?
-- [ ] Có **định nghĩa điểm đo**, CPU host/quota, RAM RSS/heap/cgroup, loại connection/FD và worker pool?
-- [ ] Đã kiểm tra **run queue/throttle** thay vì chỉ CPU utilization?
-- [ ] Đã xem **GC, reclaim, OOM events, restart** và phân biệt leak với working set?
-- [ ] Đã xem **pool active/max/pending/acquire latency** và DB query/lock hold time?
-- [ ] Đã xem **FD limits, socket/connect failures** trước khi tăng connection limits?
-- [ ] Đã phân biệt threads **RUNNABLE và WAITING/BLOCKED**, queue/rejected tasks, event-loop lag?
-- [ ] Đã đối chiếu **logical demand và retry attempts** để tránh hiểu nhầm nguyên nhân tải?
-- [ ] Mọi thay đổi có **owner, người duyệt, scope, rollback, thời điểm kiểm chứng**?
-- [ ] Khi scale, đã kiểm tra **downstream headroom, quota và rủi ro data consistency**?
-- [ ] CPU/RAM/pool/worker tốt lên có đi kèm **goodput, error, latency, timeout** tốt lên?
-- [ ] Queue, DLQ, giao dịch đang chờ và đối soát đã đạt guard?
-- [ ] Monitoring có **cửa sổ, người theo dõi, nhóm từng lỗi và điều kiện quay lại ứng phó**?
-- [ ] IC xác nhận **Recovered/Resolved dựa trên bằng chứng**, không chỉ khi alert ngừng firing?
-- [ ] Truyền thông và postmortem có **owner, nguồn, lịch sử quyết định và bài kiểm chứng cải tiến**?
+- [ ] Measured **user impact** before naming any resource as the bottleneck?
+- [ ] Defined **measurement boundaries**, host/quota CPU, RSS/heap/cgroup RAM, connection/FD types, and worker pools?
+- [ ] Checked **run queues/throttling** rather than CPU utilization alone?
+- [ ] Checked **GC, reclaim, OOM events, restarts**, distinguishing leaks from working set?
+- [ ] Checked **pool active/max/pending/acquire latency** and DB query/lock hold time?
+- [ ] Checked **FD limits and socket/connect failures** before raising connection caps?
+- [ ] Separated `RUNNABLE` vs `WAITING`/`BLOCKED` threads, queue/rejected tasks, and event-loop lag?
+- [ ] Compared **logical demand vs retry attempts** to avoid misreading load causes?
+- [ ] Every change has **owner, approver, scope, rollback, and verification checkpoint**?
+- [ ] When scaling, verified **downstream headroom, quotas, and data-consistency risks**?
+- [ ] Did CPU/RAM/pool/worker gains coincide with **goodput, error, latency, and timeout** gains?
+- [ ] Did queues, DLQs, pending transactions, and reconciliation pass guards?
+- [ ] Does Monitoring specify **window, watcher, previously failing cohorts, and return-to-responding triggers**?
+- [ ] Did IC confirm **Recovered/Resolved from evidence**, not merely silenced alerts?
+- [ ] Do comms and postmortems record **owners, sources, decision history, and improvement verification tests**?
 
-## 23. Game day: nhận diện đúng loại cạn tài nguyên
+## 23. Game Day: Identifying the Right Exhaustion Type
 
-Một buổi diễn tập nên mô phỏng **bốn triệu chứng giống nhau ở lớp HTTP nhưng nguyên nhân khác nhau**, trong môi trường được phê duyệt và không gây gián đoạn cho khách hàng thật.
+A drill should simulate **four causes producing similar HTTP symptoms**, inside an approved environment without disrupting real customers.
 
-| Vòng diễn tập | Fault injection an toàn | Điều đội trực cần chứng minh |
+| Drill Round | Safe Fault Injection | What On-Call Must Prove |
 |---|---|---|
-| **CPU** | Giới hạn CPU trên một canary, tác vụ CPU-bound được kiểm soát. | Phát hiện quota/throttling hoặc single-core hot spot; không kết luận từ host CPU. |
-| **Memory** | Tăng allocation/working set có giới hạn trong sandbox, không vượt rủi ro OOM ngoài phạm vi. | Phân biệt heap, native, GC và OOM event, dùng containment an toàn. |
-| **Connection** | Làm dependency query chậm hoặc giảm pool max trong môi trường test. | Xem pool pending và query duration, không tăng pool vô điều kiện. |
-| **Threads** | Mô phỏng long blocking/lock wait hoặc queue executor với giới hạn. | Phân biệt blocked và CPU-bound, tránh tăng threads vô ích. |
-| **Combined** | Query chậm tạo pending, worker blocked, retries và CPU logging tăng. | Tìm chuỗi nhân quả, chọn hành động ở điểm nghẽn và theo dõi secondary impact. |
+| **CPU** | Cap CPU on a canary; run controlled CPU-bound load. | Detect quota/throttling or single-core hotspot; ignore idle host CPU. |
+| **Memory** | Bounded allocation/working-set spike in sandbox without node-wide OOM risk. | Distinguish heap, native, GC, and OOM events; apply safe containment. |
+| **Connections** | Slow a test dependency query or lower test pool max. | Inspect pool pending and query duration; resist blindly raising pool max. |
+| **Threads** | Simulate long blocking/lock waits or bounded executor queues. | Separate blocked vs CPU-bound; avoid useless thread inflation. |
+| **Combined** | Slow query drives pending waits, blocked workers, retries, and logging CPU. | Trace causal chain, act on the true choke point, watch secondary effects. |
 
-### Tiêu chí thành công
+### Success Criteria
 
-- **Phát hiện đúng tác động** từ kết quả người dùng, không chỉ nguồn tài nguyên.
-- **Đặt giả thuyết có bằng chứng**, biết điều gì chưa thể kết luận.
-- **Declare và phân quyền đúng** theo severity, IC, technical owner, Comms và Scribe.
-- **Không làm hỏng downstream** bằng scale/pool/thread vô hạn.
-- **Có rollback, điều kiện đo hiệu quả và kiểm soát dữ liệu** cho mọi mitigation.
-- **Không tuyên bố phục hồi sớm** khi queue, timeouts hoặc cohort vẫn lỗi.
-- **Viết action items kiểm chứng được** sau khi diễn tập, sửa runbook và dashboard.
+- **Accurate impact detection** from user outcomes, not resource gauges alone.
+- **Evidence-backed hypotheses**, stating clearly what remains unconfirmed.
+- **Proper declaration and delegation** across severity, IC, technical owners, Comms, and Scribe.
+- **Zero downstream damage** from unbounded scale/pool/thread bumps.
+- **Rollbacks, verification metrics, and data safeguards** attached to every mitigation.
+- **No premature recovery calls** while queues, timeouts, or cohorts remain broken.
+- **Verifiable action items** post-drill updating runbooks and dashboards.
 
-Không chạy heap dump lớn, stress CPU, mở hàng nghìn connections hoặc deadlock injection trên production đang phục vụ thật khi chưa có phê duyệt và phương án an toàn tương ứng.
+Never run large heap dumps, CPU stressors, thousands of sockets, or deadlock injections on live production without explicit approvals and safety plans.
 
-## 24. Sai lầm thường gặp
+## 24. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Thay bằng |
+| Mistake | Why Dangerous | Replace With |
 |---|---|---|
-| CPU cao = root cause. | Retry/GC/logging có thể là hậu quả của lỗi downstream. | CPU profile, timestamps, logical demand và dependencies. |
-| CPU thấp = không thể nghẽn CPU. | Throttling theo quota hoặc một event loop/core bị nóng. | Per-core, quota, runnable queue và event-loop delay. |
-| Memory used cao = leak. | Cache và working set có thể hợp lệ. | RSS/heap-after-GC, cgroup events, trend theo workload. |
-| Không OOM = không có vấn đề bộ nhớ. | Reclaim/GC pauses có thể làm p99 rất cao. | GC pause, allocation, swap/reclaim, user SLI. |
-| Tăng heap/RAM vô hạn. | Không chữa leak và có thể gây pressure cho node. | Xác minh giới hạn, containment và sửa cơ chế retention. |
-| Pool đầy nên tăng max ngay. | Query chậm/lock có thể làm DB quá tải hơn. | Pending/acquire wait, connection hold, DB headroom. |
-| Nhiều TIME_WAIT = chắc chắn cạn port. | TIME_WAIT là trạng thái TCP thông thường, thiếu bằng chứng exhaustion. | Socket errors, FD/port quota và nguồn kết nối. |
-| Tăng threads để xử lý queue nhanh. | Blocked DB/lock không nhả nhanh hơn, memory/context switches tăng. | Thread states, dependency wait và backpressure. |
-| Hết alert nghĩa là recovered. | App có thể crash hoặc gateway chặn mọi request. | Synthetic E2E, logical success, sample coverage và dữ liệu. |
-| Queue rỗng = toàn bộ công việc đã xong. | Drop/dead-letter có thể làm depth về 0. | Reconciliation, DLQ, outcome và oldest age. |
-| Một pod khỏe = toàn dịch vụ khỏe. | Pod/vùng/tenant khác có thể còn lỗi. | Recovery theo cohort và điểm đo đầy đủ. |
-| Restart mọi pod cùng lúc. | Cold start, cache stampede, thiếu capacity và mất in-flight. | Rolling containment với guard rollback và dữ liệu. |
-| Dump/profiler bằng mọi giá. | Thu thập có thể gây pause, tải hoặc lộ dữ liệu. | Công cụ nhẹ trước, quyền và chính sách cho dữ liệu sâu. |
-| Quy lỗi cho on-call “không tăng đủ resources”. | Che bottleneck downstream và điều kiện thiết kế. | Postmortem về headroom, guard, observability và quyết định theo bối cảnh. |
+| High CPU = root cause. | Retries/GC/logging may be downstream failure symptoms. | CPU profiles, timestamps, logical demand, dependencies. |
+| Low CPU = cannot be CPU-bound. | Quota throttling or one pinned event loop/core. | Per-core, quotas, runnable queues, event-loop delay. |
+| High memory used = leak. | Caches and working sets can be completely valid. | RSS/heap-after-GC, cgroup events, workload-correlated trends. |
+| No OOM = no memory issue. | Reclaim/GC pauses can drive massive p99 spikes. | GC pauses, allocation rate, swap/reclaim, user SLIs. |
+| Raising heap/RAM endlessly. | Fails to cure leaks and pressures nodes. | Verify limits, contain safely, fix retention logic. |
+| Pool full → raise max immediately. | Slow queries/locks can overload DB even worse. | Pending/acquire waits, connection hold times, DB headroom. |
+| Lots of `TIME_WAIT` = port exhaustion. | `TIME_WAIT` is normal TCP state, not exhaustion proof. | Socket errors, FD/port quotas, connection churn sources. |
+| Raising threads clears queues faster. | Blocked DB/locks won't release faster; adds memory/context switches. | Thread states, dependency waits, backpressure. |
+| Alerts cleared = recovered. | App may be crashing or gateway blocking all requests. | Synthetic E2E, logical success, sample coverage, data checks. |
+| Empty queue = all work completed. | Drops/dead-letters can zero depth. | Reconciliation, DLQs, outcomes, oldest age. |
+| One pod healthy = whole service healthy. | Other pods/regions/tenants may still fail. | Per-cohort recovery and full boundary coverage. |
+| Restarting all pods at once. | Cold starts, cache stampedes, lost capacity and in-flight work. | Rolling containment with rollback and data guards. |
+| Taking dumps/profilers at all costs. | Can trigger pauses, load spikes, or data leaks. | Lightweight tools first; strict policy for deep captures. |
+| Blaming on-call for “not adding resources.” | Masks downstream limits and design flaws. | Postmortem on headroom, guards, observability, contextual decisions. |
 
-## 25. Bài tập tự kiểm tra và đáp án
+## 25. Self-Check Exercises and Answers
 
-### Bài 1 — CPU node rảnh nhưng container chậm
+### Exercise 1 — Node CPU Free Yet Container Slow
 
-Node có 32 cores, tổng CPU host mới dùng 40%. Pod checkout bị giới hạn 0,5 core, thường xuyên có throttled periods và runnable queue tăng khi p99 xấu. Có thể loại trừ CPU saturation không?
+A 32-core node sits at 40% total host CPU. A checkout pod limited to 0.5 cores shows frequent throttled periods and growing runnable queues while p99 degrades. Can CPU saturation be ruled out?
 
-**Đáp án:** **Không.** Pod có thể bị **CPU quota throttling** dù node còn rảnh. Đối chiếu usage theo core/quota, throttling, per-core/hotspot và user latency; tăng quota/scale chỉ sau khi xác minh scheduling và downstream headroom.
+**Answer:** **No.** The pod can suffer **CPU quota throttling** despite spare host CPU. Check core/quota usage, throttling, per-core hotspots, and user latency; raise quotas or scale only after checking scheduling and downstream headroom.
 
-### Bài 2 — CPU thấp, connection pool đầy
+### Exercise 2 — Low CPU, Full Connection Pool
 
-CPU app 35%, pool DB active=40/40, pending=180, acquisition p95=2 giây, DB query duration tăng từ 50 lên 900 ms. Nút chờ cần xử lý trước là gì?
+App CPU is 35%, DB pool `active=40/40`, `pending=180`, acquisition p95 = 2 s, and DB query duration rose from 50 to 900 ms. Which wait point must be addressed first?
 
-**Đáp án:** **DB connection acquisition và thời gian giữ connection**. Kiểm tra query/lock, transaction duration, DB capacity, retries. Không mặc nhiên tăng CPU hoặc pool max; query chậm có thể khiến pool bão hòa.
+**Answer:** **DB connection acquisition and hold duration.** Inspect queries/locks, transaction duration, DB capacity, and retries. Do not blindly bump CPU or pool max; slow queries are saturating the pool.
 
-### Bài 3 — Memory dùng 85% có phải leak?
+### Exercise 3 — Is 85% Memory Usage a Leak?
 
-Service cache-heavy dùng RAM 85% limit nhiều ngày, không OOM, GC bình thường và latency/goodput đạt SLO. Có thể kết luận memory leak không?
+A cache-heavy service holds RAM at 85% of limit for days with zero OOMs, normal GC, and healthy latency/goodput meeting SLO. Can we conclude a memory leak?
 
-**Đáp án:** **Không đủ căn cứ.** Memory cao có thể là working set/cache hợp lệ. Cần xem RSS, heap-after-GC, trend sau traffic, cgroup events và memory pressure; không declare chỉ vì utilization cao nếu chưa có tác động/rủi ro đáng kể.
+**Answer:** **Insufficient evidence.** High memory may be valid working set/caching. Inspect RSS, heap-after-GC, post-traffic trends, cgroup events, and memory pressure; do not declare an incident on utilization alone without impact or notable risk.
 
-### Bài 4 — Heap ổn nhưng pod OOMKilled
+### Exercise 4 — Heap Healthy Yet Pod OOMKilled
 
-JVM heap chỉ khoảng 50% Xmx nhưng container OOMKilled liên tiếp. Điều gì nên xem?
+JVM heap sits near 50% of `-Xmx`, yet the container repeatedly hits `OOMKilled`. What should be inspected?
 
-**Đáp án:** **RSS và vùng ngoài heap** như direct/native buffers, thread stacks, mmap, cgroup memory limit/events, memory leak/burst allocation. Heap used không đại diện toàn bộ memory của process/container.
+**Answer:** **RSS and off-heap memory** including direct/native buffers, thread stacks, mmap, cgroup memory limits/events, native leaks, or burst allocations. Heap used never accounts for total process/container memory.
 
-### Bài 5 — Threads hết nhưng CPU thấp
+### Exercise 5 — Threads Exhausted at Low CPU
 
-Pool 32/32 threads active, pending tasks tăng; thread dump cho thấy 27 threads WAITING khi mượn DB connection, CPU vẫn 30%. Tăng max threads lên 128 có đúng không?
+A 32/32 active thread pool shows growing pending tasks; thread dumps show 27 threads `WAITING` to acquire DB connections while CPU sits at 30%. Is bumping max threads to 128 right?
 
-**Đáp án:** **Không phải bước đầu an toàn.** Chờ DB connection là bottleneck; thêm threads tạo thêm waiters và có thể tăng memory/DB load. Cần kiểm tra pool pending, query/connection hold và hạn chế in-flight.
+**Answer:** **Not a safe first step.** Waiting on DB connections is the bottleneck; more threads add more waiters, memory, and DB pressure. Inspect pool pending, query/hold times, and cap in-flight work.
 
-### Bài 6 — Active threads 32/32 nhưng CPU cao
+### Exercise 6 — 32/32 Active Threads with High CPU
 
-Executor 32/32 active, queue tăng, nhiều thread RUNNABLE và CPU quota chạm trần; profiler cho thấy nén payload đồng bộ. Hướng điều tra khác bài 5 ra sao?
+Executor sits at 32/32 active, queues grow, many threads are `RUNNABLE`, CPU hits quota ceiling, and profiling shows synchronous payload compression. How does investigation differ from Exercise 5?
 
-**Đáp án:** Có bằng chứng **CPU-bound work**. Kiểm tra tính cần thiết/chi phí nén, cấu hình rollout, CPU limits/throttling, scale ở tầng có headroom hoặc giảm tải. Chưa đủ căn cứ kết luận DB pool cạn.
+**Answer:** Evidence points to **CPU-bound work**. Examine compression necessity/cost, rollout changes, CPU limits/throttling, scaling where headroom exists, or shedding load. There is no evidence here of DB pool exhaustion.
 
-### Bài 7 — FD exhaustion hay DB pool?
+### Exercise 7 — FD Exhaustion vs DB Pool
 
-Ứng dụng báo “Too many open files”, DB pool chỉ active 5/40, nhưng process open FD gần soft limit. Cần nhận diện kiểu cạn nào?
+The app logs “Too many open files,” DB pool shows only 5/40 active, and open process FDs approach the soft limit. Which exhaustion type is this?
 
-**Đáp án:** **File descriptor exhaustion** có thể không liên quan pool DB. Kiểm tra loại FD (socket/file/pipe), tốc độ tăng, limits và resource lifetime. Không tăng DB pool để xử lý lỗi này.
+**Answer:** **File descriptor exhaustion**, potentially unrelated to the DB pool. Inspect FD breakdown (sockets/files/pipes), growth rate, limits, and resource lifetimes. Raising DB pool max will not fix this.
 
-### Bài 8 — Nhiều TIME_WAIT có chứng minh cạn port?
+### Exercise 8 — Does High `TIME_WAIT` Prove Port Exhaustion?
 
-Node có hàng nghìn TCP sockets ở TIME_WAIT nhưng không có connect errors, FD còn dư và ứng dụng hoạt động bình thường. Có thể khẳng định hết ephemeral ports không?
+A node shows thousands of TCP sockets in `TIME_WAIT`, yet zero connect errors, plenty of spare FDs, and normal app behavior. Can we claim ephemeral ports are exhausted?
 
-**Đáp án:** **Không.** TIME_WAIT là trạng thái TCP bình thường. Cần bằng chứng lỗi kết nối, quota/port range, NAT table/FD usage và phạm vi namespace trước khi gắn nhãn port exhaustion.
+**Answer:** **No.** `TIME_WAIT` is normal TCP lifecycle state. Require connect-error evidence, port-range/quota checks, NAT table/FD utilization, and namespace scoping before diagnosing port exhaustion.
 
-### Bài 9 — Tính công suất theo workers
+### Exercise 9 — Estimating Worker Concurrency Capacity
 
-Một executor đồng bộ có 20 workers, mỗi request giữ worker trung bình 0,5 giây, giả định không có bottleneck khác và hoạt động ổn định. Ước lượng năng lực lý thuyết theo mô hình đơn giản?
+A synchronous executor has 20 workers; each request holds a worker for 0.5 seconds on average, assuming steady operation and no other bottlenecks. Estimate theoretical capacity in this simple model.
 
-**Đáp án:** \(20/0,5 = 40\) requests/s. Đây là **ước lượng có giả định**; code async, phân bố latency, contention và queue có thể làm thực tế khác.
+**Answer:** \(20 / 0.5 = 40\) requests/s. This is an **assumption-bound estimate**; async execution, latency distributions, contention, and queues can shift real capacity.
 
-### Bài 10 — Scale app và tổng DB connections
+### Exercise 10 — Scaling App and Total DB Connections
 
-Một ứng dụng có 5 pods × max 40 DB connections/pod. Nếu scale lên 10 pods và giữ max 40, mức tối đa có thể yêu cầu là bao nhiêu? Vì sao phải cân nhắc?
+An app runs 5 pods × max 40 DB connections/pod. Scaling to 10 pods while keeping max 40 raises maximum potential demand to what? Why does this matter?
 
-**Đáp án:** Từ tối đa **200 lên 400 connections**. Có thể vượt server quota hoặc tăng lock/IO contention; phải kiểm tra DB budget và hành vi query trước khi scale.
+**Answer:** From **200 to 400 connections** maximum. That can breach server quotas or worsen lock/IO contention; check the DB budget and query behavior before scaling.
 
-### Bài 11 — Pod restart làm memory đẹp hơn
+### Exercise 11 — Pod Restart Makes Memory Look Clean
 
-Sau OOMKilled, memory metric pod mới giảm mạnh và CPU thấp, nhưng synthetic checkout thất bại. Có thể báo Resolved?
+Post-OOMKilled, the replacement pod shows low memory and low CPU, yet synthetic checkouts fail. Can we report Resolved?
 
-**Đáp án:** **Không.** Memory giảm vì process mới chưa tải workload, không chứng minh kết quả người dùng. Kiểm tra readiness thực, restarts, E2E, timeout/goodput và dữ liệu.
+**Answer:** **No.** Memory looks low simply because the new process has not loaded work yet—not proof of user recovery. Verify real readiness, restarts, E2E checks, timeouts/goodput, and data.
 
-### Bài 12 — Pool pending đã về 0
+### Exercise 12 — Pool Pending Drops to Zero
 
-Sau khi gateway bật rate limit nghiêm ngặt, pool pending=0 nhưng 35% checkout hợp lệ bị 429. Incident đã khôi phục?
+After the gateway enables strict rate limiting, `pool pending=0`, yet 35% of valid checkouts get 429s. Has the incident recovered?
 
-**Đáp án:** **Chưa.** Backend được bảo vệ nhưng người dùng vẫn bị từ chối nhiều. Đây có thể là **giảm thiểu một phần**, phải ghi rejection/goodput và tiếp tục phục hồi capacity hoặc cơ chế phục vụ an toàn.
+**Answer:** **Not yet.** The backend is shielded while users still face heavy rejections. Treat as **partial mitigation**, track rejections/goodput, and keep restoring capacity or safe serving paths.
 
-### Bài 13 — Phân biệt leak và nhu cầu theo tải
+### Exercise 13 — Distinguishing Leaks from Load-Driven Working Set
 
-Heap tăng khi in-flight tăng từ 100 lên 1.000, nhưng giảm trở lại sau khi queue xả và GC. Có thể gọi đây là leak chắc chắn?
+Heap grows as in-flight load climbs from 100 to 1,000, then falls back after queues drain and GC runs. Can this definitely be called a leak?
 
-**Đáp án:** **Không.** Đó có thể là working set theo concurrency. Leak cần bằng chứng về đối tượng giữ lại hoặc memory tăng không giải phóng tương xứng sau workload, xét heap/native và GC theo thời gian.
+**Answer:** **No.** That reflects concurrency-driven working set. Leaks require proof of retained objects or memory failing to release proportionally after load subsides, inspecting heap/native and GC over time.
 
-### Bài 14 — Xác định mốc thời gian
+### Exercise 14 — Identifying Timestamps
 
-Incident bắt đầu ảnh hưởng lúc 10:03, detected 10:05, declared 10:07, rollback lúc 10:18, vào Monitoring 10:32, recovered 10:47, thông báo 10:52 và Closed 11:00. Detection delay và thời gian từ impact start đến recovered?
+Impact starts 10:03, detected 10:05, declared 10:07, rollback 10:18, entered Monitoring 10:32, recovered 10:47, notified 10:52, Closed 11:00. Find detection delay and impact-to-recovered duration.
 
-**Đáp án:** Detection delay **2 phút**; khoảng 10:03–10:47 là **44 phút**. Các mốc rollback, thông báo và Closed phải lưu riêng, không tự cộng vào downtime.
+**Answer:** Detection delay **2 minutes**; 10:03–10:47 is **44 minutes**. Rollback, notification, and Closed timestamps must stay separate and not inflate downtime.
 
-### Bài 15 — Bốn cảnh báo trong cùng một incident
+### Exercise 15 — Four Alerts Firing in One Incident
 
-Trong một đợt checkout suy giảm, CPU retry tăng, memory allocation tăng, DB pool pending cao và nhiều worker blocked. Có nên mở bốn incident chỉ vì bốn alert?
+During checkout degradation, retry CPU climbs, allocation climbs, DB pool pending spikes, and workers block. Should we open four separate incidents because four alerts fired?
 
-**Đáp án:** **Không mặc nhiên.** Nếu cùng đợt tác động cần điều phối, dùng một incident với workstream/owners tương ứng, điều tra chuỗi nguyên nhân–hệ quả. Nếu phát hiện tác động độc lập hoặc secondary incident cần phạm vi/recovery riêng, mới cân nhắc tách theo policy.
+**Answer:** **Not by default.** When part of one impact wave requiring unified coordination, manage one incident with dedicated workstreams/owners and trace the causal chain. Only split if evidence proves independent impact or a secondary incident needing separate scope/recovery.
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Nhận diện cạn tài nguyên là tìm giới hạn đang ngăn công việc có ích hoàn thành, không phải tìm biểu đồ nào có phần trăm cao nhất.** CPU có thể bị quota throttling; bộ nhớ có thể tạo GC/reclaim hoặc OOM; connection pool có thể hết vì mỗi query giữ connection quá lâu; worker threads có thể đứng chờ DB hoặc lock dù CPU còn rảnh. Mỗi hiện tượng cần **tín hiệu bão hòa, hàng chờ, lỗi và bằng chứng tác động người dùng** để kết luận.
+**Identifying resource exhaustion means finding the constraint blocking useful work from finishing, not hunting for whichever chart shows the highest percentage.** CPU can be quota-throttled; memory can trigger GC/reclaim stalls or OOMs; connection pools can saturate because slow queries hold connections too long; worker threads can stall waiting on DBs or locks even while CPU stays low. Every diagnosis requires **saturation signals, queueing, errors, and proof of user impact**.
 
-Khi ứng phó, hãy đo theo chuỗi **client → gateway → application → pool/worker → dependency → kết quả nghiệp vụ**, ghi giả thuyết và quyết định theo thời điểm, đồng thời lựa chọn thay đổi có người chịu trách nhiệm, đường lui và tiêu chí kiểm chứng. Không tăng CPU, RAM, pool hoặc thread count vô hạn mà bỏ qua **downstream headroom, retry, dữ liệu và những nhóm người dùng bị ảnh hưởng**.
+During response, trace **client → gateway → application → pool/worker → dependency → business outcome**, log timestamped hypotheses and decisions, and execute changes with named owners, reversal paths, and verification criteria. Never bump CPU, RAM, pool sizes, or thread counts blindly without checking **downstream headroom, retries, data integrity, and affected user cohorts**.
 
-Incident Commander chỉ xác nhận phục hồi khi **latency, goodput, errors, resource pressure, queue và kết quả nghiệp vụ** đạt tiêu chí theo phạm vi thực; sau đó dùng postmortem không đổ lỗi, runbook, capacity planning và game day để làm giảm nguy cơ cạn tài nguyên trong những lần tăng tải tiếp theo.
+The Incident Commander confirms recovery only once **latency, goodput, errors, resource pressure, queues, and business outcomes** meet scope-verified criteria; then use blameless postmortems, runbooks, capacity planning, and game days to lower exhaustion risk before the next surge arrives.

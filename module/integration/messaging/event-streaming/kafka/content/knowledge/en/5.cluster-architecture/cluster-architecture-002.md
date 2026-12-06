@@ -1,72 +1,72 @@
-# Luồng ghi từ producer đến leader của partition
+# Write flow from producer to partition leader
 
-Khi một ứng dụng Java gửi record vào Apache Kafka, producer không gửi dữ liệu tới một broker bất kỳ rồi yêu cầu cụm tự tìm nơi lưu. Producer cần xác định partition đích, tìm broker đang giữ vai trò leader của partition đó, sau đó gửi một ProduceRequest tới leader. Leader kiểm tra request và ghi record vào log cục bộ; các follower sao chép dữ liệu từ leader theo cơ chế replication. Producer nhận kết quả dựa trên cấu hình xác nhận `acks`.
+When a Java application sends a record to Apache Kafka, the producer does not send the data to an arbitrary broker and ask the cluster to figure out where to store it. The producer must determine the target partition, find the broker currently acting as the leader of that partition, and then send a ProduceRequest to the leader. The leader validates the request and writes the record to its local log; followers copy the data from the leader through the replication mechanism. The producer receives a result based on the `acks` acknowledgment configuration.
 
-Luồng này là nền tảng để hiểu kiến trúc cụm Kafka: metadata cho biết partition nằm ở đâu, leader chịu trách nhiệm nhận ghi, follower duy trì replica, còn producer kiểm soát mức chờ xác nhận và cách xử lý lỗi. Bài học thuộc chương **Kiến trúc cụm** của module **KAFKA**, trong đó người học xây dựng hệ thống event streaming với topic, partition, producer, consumer group, replication và KRaft; phần này tập trung vào đường đi của một record từ ứng dụng đến leader.
+This flow is foundational to understanding Kafka cluster architecture: metadata tells where partitions reside, the leader is responsible for accepting writes, followers maintain replicas, and the producer controls acknowledgment waiting levels and error handling. This lesson belongs to the **Cluster Architecture** chapter of the **KAFKA** module, in which learners build an event streaming system with topics, partitions, producers, consumer groups, replication, and KRaft; this section focuses on the path of a record from the application to the leader.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Mô tả vai trò của bootstrap server và metadata trong việc tìm leader.
-- Giải thích cách producer chọn partition và gom record thành batch.
-- Theo dõi request ghi từ producer đến broker leader.
-- Phân biệt `acks=0`, `acks=1` và `acks=all`.
-- Giải thích cách ISR, replication và idempotent producer ảnh hưởng tới độ tin cậy của lần ghi.
-- Chẩn đoán các lỗi phổ biến như metadata cũ, leader đổi, replica thiếu và timeout.
+- Describe the role of bootstrap servers and metadata in locating the leader.
+- Explain how the producer selects a partition and groups records into batches.
+- Trace a write request from the producer to the broker leader.
+- Distinguish between `acks=0`, `acks=1`, and `acks=all`.
+- Explain how ISR, replication, and idempotent producers affect write reliability.
+- Diagnose common errors such as stale metadata, leader changes, missing replicas, and timeouts.
 
-## 1. Các thành phần tham gia vào một lần ghi
+## 1. Components involved in a write
 
-Một lần ghi thông thường có các thành phần sau:
+A typical write involves the following components:
 
-| Thành phần | Trách nhiệm trong luồng ghi |
+| Component | Responsibility in the write flow |
 |---|---|
-| Producer application | Tạo record, chọn topic/key, gửi record và xử lý kết quả hoặc lỗi |
-| Bootstrap broker | Broker đầu tiên producer kết nối để lấy metadata; không nhất thiết là broker sẽ nhận record |
-| Cluster metadata | Mô tả broker, topic, partition và broker leader hiện tại của từng partition |
-| Partitioner | Xác định record thuộc partition nào trong topic |
-| Broker leader | Nhận ProduceRequest và append record vào log của partition đang lãnh đạo |
-| Follower replicas | Sao chép dữ liệu từ leader để duy trì các bản replica |
-| ISR (in-sync replicas) | Tập replica đang theo kịp leader theo tiêu chí của Kafka và được tính trong cơ chế xác nhận |
+| Producer application | Creates records, chooses topic/key, sends records, and handles results or errors |
+| Bootstrap broker | The first broker the producer connects to in order to fetch metadata; not necessarily the broker that will receive the records |
+| Cluster metadata | Describes brokers, topics, partitions, and the current broker leader for each partition |
+| Partitioner | Determines which partition in the topic a record belongs to |
+| Broker leader | Receives ProduceRequest and appends records to the log of the partition it leads |
+| Follower replicas | Copy data from the leader to maintain replica copies |
+| ISR (in-sync replicas) | The set of replicas keeping up with the leader per Kafka's criteria and counted in the acknowledgment mechanism |
 
-Một topic có nhiều partition, và mỗi partition tại một thời điểm có một leader. Các partition khác nhau có thể có leader trên các broker khác nhau. Vì thế, producer có thể gửi các batch tới nhiều broker trong cùng một khoảng thời gian, tùy partition đích của record.
+A topic has multiple partitions, and each partition has one leader at a time. Different partitions can have leaders on different brokers. Therefore, a producer can send batches to multiple brokers within the same timeframe, depending on the target partition of each record.
 
 ```mermaid
 flowchart TD
     A[Java Producer] --> B[Bootstrap broker]
     B --> C[Cluster metadata]
-    C --> D[Partitioner chọn partition]
-    D --> E[Tra leader của partition]
-    E --> F[ProduceRequest tới leader]
-    F --> G[Append vào partition log]
-    G --> H[Follower fetch và replicate]
-    H --> I[Leader đánh giá acks / ISR]
-    I --> J[ProduceResponse về producer]
+    C --> D[Partitioner selects partition]
+    D --> E[Look up partition leader]
+    E --> F[ProduceRequest to leader]
+    F --> G[Append to partition log]
+    G --> H[Follower fetch and replicate]
+    H --> I[Leader evaluates acks / ISR]
+    I --> J[ProduceResponse to producer]
 ```
 
-## 2. Bước 1: Producer kết nối bootstrap broker và lấy metadata
+## 2. Step 1: Producer connects to bootstrap broker and fetches metadata
 
-### 2.1. Bootstrap server chỉ là điểm vào cụm
+### 2.1. Bootstrap servers are only an entry point to the cluster
 
-Producer được cấu hình một hoặc nhiều địa chỉ trong `bootstrap.servers`, ví dụ:
+The producer is configured with one or more addresses in `bootstrap.servers`, for example:
 
 ```properties
 bootstrap.servers=broker-1:9092,broker-2:9092,broker-3:9092
 ```
 
-Các địa chỉ này giúp producer thiết lập kết nối ban đầu. Sau khi kết nối, producer gửi request metadata để biết các broker và partition leader trong cụm. Producer không bị ràng buộc phải gửi tất cả record tới broker đầu tiên trong danh sách.
+These addresses help the producer establish the initial connection. After connecting, the producer sends a metadata request to learn about the brokers and partition leaders in the cluster. The producer is not bound to send all records to the first broker in the list.
 
-Nên cấu hình nhiều bootstrap address để ứng dụng còn cơ hội lấy metadata khi một broker ban đầu không khả dụng. Danh sách bootstrap không phải danh sách leader cố định; leader có thể thay đổi do rebalance partition, broker dừng hoặc quá trình phục hồi cụm.
+Multiple bootstrap addresses should be configured so the application still has a chance to fetch metadata if an initial broker is unavailable. The bootstrap list is not a fixed list of leaders; leaders can change due to partition rebalancing, broker shutdowns, or cluster recovery processes.
 
-### 2.2. Metadata cho biết leader hiện tại
+### 2.2. Metadata indicates the current leader
 
-Metadata của topic cung cấp thông tin như:
+Topic metadata provides information such as:
 
-- Tên topic và các partition thuộc topic.
-- ID broker đang là leader của từng partition.
-- Các replica được phân công cho partition.
-- Các replica đang nằm trong ISR.
-- Thông tin broker cần thiết để client thiết lập kết nối.
+- Topic name and the partitions belonging to the topic.
+- Broker ID that is currently the leader of each partition.
+- Replicas assigned to the partition.
+- Replicas currently in the ISR.
+- Broker connection information needed for the client to establish connections.
 
-Ví dụ một topic `orders` có ba partition:
+For example, a topic `orders` with three partitions:
 
 | Partition | Leader | Replicas | ISR |
 |---|---:|---|---|
@@ -74,21 +74,21 @@ Ví dụ một topic `orders` có ba partition:
 | 1 | broker 2 | 2, 3, 1 | 2, 3, 1 |
 | 2 | broker 3 | 3, 1, 2 | 3, 1, 2 |
 
-Producer dùng metadata để gửi batch của partition 0 tới broker 1, partition 1 tới broker 2 và partition 2 tới broker 3. Nếu producer có metadata cũ, nó có thể gửi nhầm tới broker đã không còn là leader. Broker trả về lỗi như `NOT_LEADER_OR_FOLLOWER`; client sẽ làm mới metadata và thử lại nếu lỗi có thể phục hồi.
+The producer uses metadata to send batches for partition 0 to broker 1, partition 1 to broker 2, and partition 2 to broker 3. If the producer has stale metadata, it may mistakenly send to a broker that is no longer the leader. The broker returns an error such as `NOT_LEADER_OR_FOLLOWER`; the client refreshes metadata and retries if the error is recoverable.
 
-### 2.3. Metadata được cache và làm mới
+### 2.3. Metadata is cached and refreshed
 
-Producer không cần hỏi metadata cho mỗi record. Kafka client lưu cache metadata và làm mới khi cần, chẳng hạn khi phát hiện topic/partition mới, broker không còn là leader hoặc metadata đã quá hạn theo cấu hình. Điều này giảm request điều khiển và giúp producer gửi dữ liệu nhanh hơn.
+The producer does not need to query metadata for every record. The Kafka client caches metadata and refreshes it when needed, such as when detecting a new topic/partition, when a broker is no longer the leader, or when metadata has expired per configuration. This reduces control requests and allows the producer to send data faster.
 
-Nếu topic chưa tồn tại, hành vi phụ thuộc cấu hình broker và client. Một số môi trường cho phép auto topic creation, nhưng production thường nên quản lý topic chủ động để kiểm soát partition count, replication factor và cấu hình retention. Không nên dựa vào việc producer gửi record để tự tạo topic ngoài ý muốn.
+If a topic does not yet exist, behavior depends on broker and client configuration. Some environments allow auto topic creation, but production should generally manage topics proactively to control partition count, replication factor, and retention configuration. Do not rely on a producer sending a record to unintentionally auto-create a topic.
 
-## 3. Bước 2: Producer chọn partition đích
+## 3. Step 2: Producer selects the target partition
 
-Sau khi biết topic, producer cần quyết định record thuộc partition nào. Việc này được thực hiện ở phía client bằng partitioner, trừ khi ứng dụng chỉ định partition rõ ràng trong record.
+After knowing the topic, the producer needs to decide which partition the record belongs to. This is performed on the client side by the partitioner, unless the application explicitly specifies the partition in the record.
 
-### 3.1. Record có key
+### 3.1. Keyed records
 
-Nếu record có key, partitioner mặc định thường dùng phép băm key để định tuyến ổn định tới một partition trong cùng cấu hình topic/partitioner. Ví dụ, dùng `orderId` làm key giúp các sự kiện của cùng một đơn hàng thường đi vào cùng partition:
+If a record has a key, the default partitioner typically hashes the key to route consistently to a single partition under the same topic/partitioner configuration. For example, using `orderId` as the key helps events for the same order typically go to the same partition:
 
 ```java
 ProducerRecord<String, String> record = new ProducerRecord<>(
@@ -98,41 +98,41 @@ ProducerRecord<String, String> record = new ProducerRecord<>(
 );
 ```
 
-Điều này hữu ích khi cần ordering theo thực thể nghiệp vụ. Tuy nhiên, key không tạo ra thứ tự toàn cục cho topic. Nó chỉ giúp các record cùng key được định tuyến về cùng partition theo partitioning strategy đang dùng. Nếu số partition hoặc thuật toán partitioner thay đổi, cần đánh giá ảnh hưởng tới mapping key-partition.
+This is useful when ordering by business entity is required. However, a key does not create global ordering across the entire topic. It only helps route records with the same key to the same partition according to the partitioning strategy in use. If the partition count or partitioner algorithm changes, the impact on key-to-partition mapping must be evaluated.
 
-### 3.2. Record không có key
+### 3.2. Keyless records
 
-Nếu không có key và không chỉ định partition, producer dùng chiến lược phân phối không-key của partitioner. Các Kafka client hiện đại sử dụng cơ chế sticky partitioning để gom record vào một partition trong một khoảng thời gian nhằm tạo batch hiệu quả, sau đó chuyển sang partition khác. Cấu hình và chi tiết có thể khác theo phiên bản client.
+If there is no key and no explicit partition specified, the producer uses the partitioner's keyless distribution strategy. Modern Kafka clients use sticky partitioning to group records into a single partition for a period of time to form efficient batches, then switch to another partition. Configuration and details may vary by client version.
 
-Không nên giả định record không key sẽ luân phiên đều từng record giữa mọi partition. Nếu cần phân phối theo một quy tắc nghiệp vụ, hãy cung cấp key hoặc triển khai partitioner tùy chỉnh và kiểm thử phân phối tải.
+Do not assume keyless records will strictly alternate record-by-record across all partitions. If distribution according to a business rule is required, provide a key or implement a custom partitioner and test the load distribution.
 
-### 3.3. Chọn partition ảnh hưởng ordering và throughput
+### 3.3. Partition selection affects ordering and throughput
 
-Mỗi partition là một log có thứ tự riêng. Nếu hai record cần được xử lý theo thứ tự, chúng phải đi cùng partition và producer phải gửi chúng theo thứ tự mong muốn. Ngược lại, nhiều partition cho phép broker và consumer xử lý song song.
+Each partition is an independently ordered log. If two records must be processed in order, they must go to the same partition and the producer must send them in the desired order. Conversely, multiple partitions allow brokers and consumers to process in parallel.
 
-Một key có tần suất rất cao có thể làm partition tương ứng nóng (hot partition), trong khi partition khác ít dữ liệu. Chọn key vì vậy cần cân bằng giữa ordering theo nghiệp vụ và phân phối tải. Nếu một khách hàng hoặc một tài khoản tạo phần lớn lưu lượng, dùng trực tiếp ID đó làm key có thể khiến một partition trở thành nút thắt.
+A very high-frequency key can make its corresponding partition hot (a hot partition), while other partitions receive little data. Choosing a key therefore requires balancing business ordering and load distribution. If one customer or one account generates most of the traffic, using that ID directly as the key can turn one partition into a bottleneck.
 
-## 4. Bước 3: Gom record thành batch và gửi ProduceRequest
+## 4. Step 3: Batching records and sending ProduceRequest
 
-### 4.1. Record được gom theo partition
+### 4.1. Records are grouped by partition
 
-Producer thường không gửi một request riêng cho từng record. Client lưu record trong bộ đệm, gom các record cùng partition thành batch rồi gửi tới broker leader tương ứng. Việc gom batch giảm số request mạng, giảm overhead và giúp tận dụng compression.
+Producers typically do not send a separate request for each individual record. The client buffers records, groups records for the same partition into a batch, and then sends them to the corresponding broker leader. Batching reduces network requests, lowers overhead, and takes advantage of compression.
 
-Một số cấu hình ảnh hưởng tới batching:
+Some configurations affecting batching:
 
-| Cấu hình | Tác động |
+| Configuration | Impact |
 |---|---|
-| `batch.size` | Giới hạn kích thước batch mục tiêu theo partition; batch không nhất thiết phải đầy mới được gửi |
-| `linger.ms` | Thời gian producer có thể chờ thêm record để batch lớn hơn trước khi gửi |
-| `buffer.memory` | Dung lượng bộ đệm producer dùng để giữ record đang chờ gửi |
-| `compression.type` | Chọn codec nén batch, ví dụ `gzip`, `snappy`, `lz4` hoặc `zstd` tùy client/broker hỗ trợ |
-| `max.request.size` | Giới hạn kích thước request mà producer có thể gửi; cần đối chiếu giới hạn broker/topic |
+| `batch.size` | Target batch size limit per partition; a batch does not have to be completely full to be sent |
+| `linger.ms` | Time the producer can wait for additional records to form a larger batch before sending |
+| `buffer.memory` | Buffer memory capacity the producer uses to hold records waiting to be sent |
+| `compression.type` | Selects the batch compression codec, such as `gzip`, `snappy`, `lz4`, or `zstd` depending on client/broker support |
+| `max.request.size` | Maximum request size the producer can send; must be checked against broker/topic limits |
 
-Batch lớn có thể tăng throughput và hiệu quả nén, nhưng chờ gom batch cũng có thể tăng latency. Cấu hình cần dựa trên mục tiêu throughput, độ trễ và kích thước payload thực tế.
+Larger batches can increase throughput and compression efficiency, but waiting to accumulate batches can also increase latency. Configuration should be based on throughput targets, latency, and actual payload sizes.
 
-### 4.2. Producer gửi tới leader, không gửi trực tiếp tới mọi replica
+### 4.2. Producer sends to the leader, not directly to every replica
 
-Sau khi partitioner xác định partition và metadata chỉ ra leader, producer gửi ProduceRequest tới broker leader. Request có thể chứa nhiều batch cho các partition mà broker đó đang lãnh đạo. Follower không nhận bản ghi trực tiếp từ producer trong luồng ghi thông thường; follower sao chép dữ liệu bằng cách fetch từ leader.
+After the partitioner determines the partition and metadata identifies the leader, the producer sends a ProduceRequest to the broker leader. The request may contain multiple batches for partitions that the broker leads. Followers do not receive records directly from the producer in the normal write flow; followers replicate data by fetching from the leader.
 
 ```mermaid
 sequenceDiagram
@@ -147,69 +147,69 @@ sequenceDiagram
     F->>L: Fetch replicated data
     L-->>F: Record batches
     F->>F: Append to follower log
-    L-->>P: ProduceResponse theo acks
+    L-->>P: ProduceResponse per acks
 ```
 
-Sơ đồ cho thấy follower chủ động fetch từ leader. Vì thế, tốc độ follower bắt kịp leader và trạng thái ISR ảnh hưởng trực tiếp tới thời điểm leader có thể hoàn tất xác nhận theo `acks=all`.
+The diagram shows that followers actively fetch from the leader. Therefore, how quickly followers catch up with the leader and the state of the ISR directly affect when the leader can complete acknowledgments under `acks=all`.
 
-## 5. Bước 4: Leader xác thực và append record
+## 5. Step 4: Leader validates and appends records
 
-Khi nhận ProduceRequest, broker leader kiểm tra request trước khi ghi. Các kiểm tra có thể bao gồm:
+Upon receiving a ProduceRequest, the broker leader validates the request before writing. Checks may include:
 
-- Topic và partition tồn tại, broker hiện tại vẫn là leader.
-- Client được phép ghi vào topic theo authorization/ACL.
-- Request và record batch đáp ứng giới hạn kích thước, định dạng và cấu hình liên quan.
-- Trạng thái partition và replica cho phép chấp nhận ghi theo yêu cầu xác nhận.
+- The topic and partition exist, and the current broker is still the leader.
+- The client is authorized to write to the topic per authorization/ACL.
+- The request and record batches meet size limits, format requirements, and relevant configurations.
+- Partition and replica states allow accepting writes per acknowledgment requirements.
 
-Nếu broker nhận request cho partition mà nó không còn lãnh đạo, broker trả lỗi để producer làm mới metadata. Nếu topic không tồn tại, client thiếu quyền hoặc record vượt giới hạn, broker trả lỗi tương ứng; không phải mọi lỗi đều có thể giải quyết bằng retry.
+If the broker receives a request for a partition it no longer leads, it returns an error so the producer refreshes metadata. If the topic does not exist, the client lacks permission, or the record exceeds size limits, the broker returns the corresponding error; not every error can be resolved by retrying.
 
-Khi hợp lệ, leader append record batch vào log cục bộ của partition. Kafka gán offset cho các record trong log. Offset có ý nghĩa trong phạm vi partition, không phải số thứ tự toàn cụm. Append vào log là bước ghi chính của leader; sau đó replication theo dõi để các follower cập nhật bản sao.
+When valid, the leader appends the record batch to the partition's local log. Kafka assigns offsets to the records in the log. An offset is meaningful within the scope of a partition, not as a cluster-wide sequence number. Appending to the log is the leader's primary write step; replication then follows so followers update their copies.
 
-Việc append không đồng nghĩa record đã được ghi vật lý xuống thiết bị lưu trữ theo cách đồng bộ cho từng request. Kafka dựa trên cơ chế log, page cache, flush và replication; mức bảo vệ dữ liệu thực tế còn phụ thuộc cấu hình broker, hệ điều hành, phần cứng và chính sách xác nhận. Khi thiết kế độ bền, không nên đồng nhất một phản hồi producer thành công với cam kết rằng mọi bản sao đã được flush vật lý xuống đĩa.
+Appending does not mean the record has been physically flushed to storage synchronously for each individual request. Kafka relies on logs, the page cache, flushing, and replication; the actual level of data protection also depends on broker configuration, operating system, hardware, and acknowledgment policy. When designing for durability, do not equate a successful producer response with a guarantee that every copy has been physically flushed to disk.
 
-## 6. Bước 5: Follower sao chép dữ liệu và leader theo dõi ISR
+## 6. Step 5: Followers replicate data and leader tracks ISR
 
-### 6.1. Follower fetch từ leader
+### 6.1. Followers fetch from the leader
 
-Mỗi partition có thể có nhiều replica. Một replica làm leader; các replica còn lại làm follower. Follower gửi FetchRequest tới leader để lấy các record mới, sau đó append các batch vào log cục bộ của mình.
+Each partition can have multiple replicas. One replica serves as leader; the remaining replicas serve as followers. Followers send FetchRequest to the leader to retrieve new records, then append the batches to their own local logs.
 
-Mỗi replica theo dõi vị trí log riêng, thường được biểu diễn bằng Log End Offset (LEO). LEO là vị trí tiếp theo sau record cuối cùng đã được append trong log replica đó. Do follower có thể chậm hơn leader, LEO của các replica không nhất thiết bằng nhau ở mọi thời điểm.
+Each replica tracks its own log position, commonly represented by the Log End Offset (LEO). LEO is the position immediately following the last record appended in that replica's log. Because followers may lag behind the leader, the LEOs of replicas are not necessarily equal at all times.
 
-### 6.2. ISR là tập replica đang theo kịp
+### 6.2. ISR is the set of replicas keeping up
 
-ISR (in-sync replicas) là tập replica đủ điều kiện được xem là đang theo kịp leader theo cơ chế Kafka. Nếu follower tụt lại quá xa hoặc mất kết nối vượt ngưỡng cấu hình, nó có thể bị loại khỏi ISR. Khi bắt kịp, follower có thể được đưa trở lại ISR.
+ISR (in-sync replicas) is the set of replicas eligible to be considered keeping up with the leader according to Kafka's mechanism. If a follower falls too far behind or loses connection beyond a configured threshold, it can be removed from the ISR. Once it catches up, the follower can be added back to the ISR.
 
-Leader theo dõi tiến độ replication và cập nhật High Watermark (HW), tức ranh giới của các record đã được replicate đầy đủ theo quy tắc ISR. Consumer thông thường chỉ đọc tới vùng dữ liệu đã được commit theo HW; cấu hình isolation level và transaction còn ảnh hưởng record nào được hiển thị cho consumer.
+The leader tracks replication progress and updates the High Watermark (HW), the boundary of records considered fully replicated according to ISR rules. Normal consumers only read up to the committed data region defined by HW; isolation level and transaction configurations also affect which records are visible to consumers.
 
-ISR thay đổi theo tình trạng cụm. Vì vậy, replication factor bằng 3 không có nghĩa tại mọi thời điểm cả ba replica đều đang nằm trong ISR. Khi broker lỗi hoặc follower chậm, số ISR có thể giảm.
+The ISR changes with cluster conditions. Therefore, a replication factor of 3 does not mean all three replicas are in the ISR at all times. When a broker fails or a follower is slow, the ISR count can shrink.
 
-### 6.3. `min.insync.replicas` đặt ngưỡng tối thiểu cho ghi
+### 6.3. `min.insync.replicas` sets the minimum threshold for writes
 
-`min.insync.replicas` là cấu hình broker/topic quy định số replica tối thiểu phải có trong ISR để broker chấp nhận request ghi yêu cầu `acks=all`. Nếu số ISR thấp hơn ngưỡng, leader từ chối ghi thay vì âm thầm chấp nhận mức bảo vệ thấp hơn.
+`min.insync.replicas` is a broker/topic configuration specifying the minimum number of replicas that must be in the ISR for the broker to accept a write request requiring `acks=all`. If the ISR count is below this threshold, the leader rejects writes rather than silently accepting a lower level of protection.
 
-Ví dụ cụm có replication factor 3 và cấu hình `min.insync.replicas=2`:
+For example, a cluster with replication factor 3 and `min.insync.replicas=2`:
 
-| Trạng thái replica | Số ISR | Kết quả ghi với `acks=all` |
+| Replica state | ISR count | Write result with `acks=all` |
 |---|---:|---|
-| Leader và hai follower đều theo kịp | 3 | Có thể chấp nhận ghi nếu các điều kiện khác hợp lệ |
-| Leader và một follower theo kịp, follower còn lại bị loại khỏi ISR | 2 | Có thể chấp nhận ghi; leader chờ các ISR hiện hành xác nhận |
-| Chỉ leader còn trong ISR | 1 | Từ chối ghi do thấp hơn `min.insync.replicas=2` |
+| Leader and both followers keeping up | 3 | Write can be accepted if other conditions are valid |
+| Leader and one follower keeping up; other follower removed from ISR | 2 | Write can be accepted; leader waits for current ISRs to acknowledge |
+| Only leader remains in ISR | 1 | Write rejected because it is below `min.insync.replicas=2` |
 
-Ngưỡng cao hơn giúp giảm nguy cơ mất dữ liệu khi broker lỗi nhưng cũng làm hệ thống từ chối ghi trong một số tình huống suy giảm. Đây là lựa chọn giữa availability và mức bảo vệ dữ liệu; cần chọn theo yêu cầu nghiệp vụ và topology thực tế.
+A higher threshold reduces the risk of data loss when brokers fail, but also causes the system to reject writes in certain degraded scenarios. This is a trade-off between availability and data protection; choose based on business requirements and actual topology.
 
-## 7. Bước 6: Producer chờ xác nhận theo `acks`
+## 7. Step 6: Producer waits for acknowledgment per `acks`
 
-`acks` quyết định producer chờ mức xác nhận nào từ broker. Ba lựa chọn phổ biến:
+`acks` determines what level of acknowledgment the producer waits for from the broker. Three common options:
 
-| Giá trị | Khi nào producer coi request hoàn tất | Đánh đổi |
+| Value | When the producer considers the request complete | Trade-off |
 |---|---|---|
-| `0` | Không chờ broker gửi response | Latency thấp nhưng producer không biết broker đã nhận hay ghi record thành công chưa |
-| `1` | Chờ leader xác nhận sau khi append vào log cục bộ | Nếu leader lỗi trước khi follower sao chép, record có thể mất khi leader mới được bầu |
-| `all` hoặc `-1` | Chờ các replica trong ISR xác nhận theo cơ chế replication | Mức bảo vệ cao hơn; latency và khả năng ghi phụ thuộc tình trạng ISR và `min.insync.replicas` |
+| `0` | Does not wait for the broker to send a response | Low latency, but the producer does not know whether the broker received or wrote the record successfully |
+| `1` | Waits for the leader to acknowledge after appending to its local log | If the leader fails before followers replicate, the record may be lost when a new leader is elected |
+| `all` or `-1` | Waits for replicas in the ISR to acknowledge via the replication mechanism | Higher protection; latency and write availability depend on ISR state and `min.insync.replicas` |
 
-`acks=all` không có nghĩa là chờ mọi replica từng được cấu hình trong replication factor bất kể trạng thái. Nó áp dụng cho tập ISR hiện hành. Do đó, muốn đặt ngưỡng tối thiểu về số bản sao đủ điều kiện, cần cấu hình `min.insync.replicas` cùng với `acks=all`.
+`acks=all` does not mean waiting for every replica ever configured in the replication factor regardless of state. It applies to the current ISR set. Therefore, to enforce a minimum threshold on eligible copies, `min.insync.replicas` must be configured alongside `acks=all`.
 
-Ví dụ cấu hình producer ưu tiên độ bền:
+Example producer configuration prioritizing durability:
 
 ```properties
 acks=all
@@ -220,37 +220,37 @@ delivery.timeout.ms=120000
 request.timeout.ms=30000
 ```
 
-Đây là cấu hình minh họa cần được đối chiếu với phiên bản Java client và SLO của hệ thống. Khi bật idempotence, Kafka client áp dụng các ràng buộc tương thích giữa `acks`, `retries` và số request đang bay để giữ đúng ngữ nghĩa; nên để client quản lý các giá trị tương thích hoặc kiểm tra startup validation thay vì override tùy tiện.
+This is an illustrative configuration that should be checked against the Java client version and system SLOs. When idempotence is enabled, the Kafka client enforces compatibility constraints across `acks`, `retries`, and in-flight requests to preserve semantics; let the client manage compatible values or check startup validation rather than overriding arbitrarily.
 
-## 8. Retry, metadata cũ và idempotent producer
+## 8. Retries, stale metadata, and idempotent producer
 
-### 8.1. Lỗi có thể retry
+### 8.1. Retriable errors
 
-Một lần ghi có thể thất bại tạm thời do:
+A write can fail transiently due to:
 
-- Producer mất kết nối tới leader.
-- Broker đang chuyển leader hoặc đang khởi động lại.
-- Metadata trong producer chưa phản ánh leader mới.
-- Request timeout dù broker có thể đã append record.
-- Follower chậm khiến ISR thay đổi và request phải chờ lâu hơn.
+- Producer losing connection to the leader.
+- Broker transitioning leaders or restarting.
+- Producer metadata not yet reflecting a new leader.
+- Request timeout even though the broker may have already appended the record.
+- Slow followers causing ISR changes and longer waits for requests.
 
-Với lỗi có thể phục hồi, producer có thể retry trong thời hạn giao record. Nếu nhận `NOT_LEADER_OR_FOLLOWER`, client thường làm mới metadata để tìm leader mới. Nếu timeout xảy ra sau khi leader đã append nhưng response bị mất, producer không thể chỉ dựa vào timeout để biết chắc record chưa được ghi.
+For recoverable errors, the producer can retry within the delivery timeout window. If `NOT_LEADER_OR_FOLLOWER` is received, the client typically refreshes metadata to find the new leader. If a timeout occurs after the leader appended the record but the response was lost, the producer cannot rely solely on the timeout to know for sure that the record was not written.
 
-### 8.2. Retry có thể tạo duplicate
+### 8.2. Retries can create duplicates
 
-Giả sử producer gửi record, leader append thành công, nhưng response bị mất trên đường về. Producer thấy timeout và gửi lại. Nếu lần gửi lại được xử lý như một record mới, topic có thể chứa hai record cùng nội dung. Đây là lý do retry đơn thuần không tự bảo đảm exactly-once.
+Suppose a producer sends a record, the leader appends it successfully, but the response is lost on the way back. The producer sees a timeout and resends. If the retry is processed as a new record, the topic may contain two records with the same content. This is why simple retries alone do not guarantee exactly-once.
 
-Idempotent producer giải quyết trường hợp retry này trong phạm vi Kafka protocol. Broker cấp Producer ID (PID), producer dùng sequence number theo từng partition, và broker nhận diện batch retry trùng để không append lại như một bản ghi mới. Producer idempotent giúp tránh duplicate do retry của một producer session theo cơ chế được Kafka hỗ trợ.
+An idempotent producer solves this retry scenario within the scope of the Kafka protocol. The broker assigns a Producer ID (PID), the producer uses a per-partition sequence number, and the broker detects duplicate retry batches so it does not append them again as new records. An idempotent producer helps prevent duplicates caused by retries within a producer session as supported by Kafka.
 
-Idempotence không tự khử các event trùng do ứng dụng chủ động gọi `send()` hai lần, hai instance cùng phát một sự kiện nghiệp vụ, hoặc một quy trình outbox phát lại cùng event sau khi khởi động. Ứng dụng vẫn nên có event ID và consumer idempotency khi cần bảo vệ nghiệp vụ.
+Idempotence does not automatically deduplicate events caused by the application actively calling `send()` twice, two instances emitting the same business event, or an outbox process re-emitting the same event after restarting. Applications should still have event IDs and consumer idempotency when business-level protection is needed.
 
-### 8.3. Phân biệt idempotence và transaction
+### 8.3. Distinguishing idempotence and transactions
 
-Idempotent producer bảo vệ việc retry batch ghi của producer. Kafka transaction mở rộng phạm vi để ghi nguyên tử nhiều partition và/hoặc phối hợp việc commit offset trong luồng consume-transform-produce. Tuy nhiên, transaction Kafka không tự bao trùm một database, email server hay API thanh toán bên ngoài. Tác động ngoài Kafka vẫn cần thiết kế transaction hoặc idempotency riêng.
+An idempotent producer protects retries of producer write batches. Kafka transactions extend the scope to atomically write across multiple partitions and/or coordinate offset commits in a consume-transform-produce flow. However, a Kafka transaction does not automatically cover an external database, email server, or payment API. External side effects outside Kafka still require separate transaction or idempotency design.
 
-## 9. Ví dụ Java producer
+## 9. Java producer example
 
-Đoạn mã sau minh họa producer gửi event với key, bật idempotence và chờ kết quả bất đồng bộ:
+The following snippet illustrates a producer sending an event with a key, enabling idempotence, and waiting asynchronously for the result:
 
 ```java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -299,15 +299,15 @@ public class OrderEventPublisher {
 }
 ```
 
-`send()` thường trả về ngay một `Future`; producer gửi batch ở nền. Gọi `get()` trong ví dụ khiến luồng chính chờ kết quả để minh họa cách đọc metadata sau khi broker xác nhận. Trong service có throughput cao, có thể dùng callback hoặc pipeline bất đồng bộ để tránh chặn luồng nghiệp vụ cho từng record.
+`send()` normally returns a `Future` immediately; the producer sends batches in the background. Calling `get()` in the example makes the main thread wait for the result to demonstrate reading metadata after broker acknowledgment. In a high-throughput service, callbacks or an asynchronous pipeline can be used to avoid blocking the business thread for each record.
 
-Kết quả `RecordMetadata` cho biết topic, partition và offset của record. Các thông tin này hữu ích khi debug, trace và đối chiếu với log broker. Không nên ghi payload nhạy cảm vào log ứng dụng chỉ để quan sát producer.
+The `RecordMetadata` result indicates the record's topic, partition, and offset. This information is useful for debugging, tracing, and correlating with broker logs. Do not log sensitive payloads into application logs just to observe the producer.
 
-## 10. Kiểm tra leader và trạng thái replica trong cụm
+## 10. Inspecting leaders and replica state in the cluster
 
-### 10.1. Xem leader, replicas và ISR
+### 10.1. Viewing leaders, replicas, and ISR
 
-Dùng CLI của Kafka để xem phân công partition:
+Use the Kafka CLI to inspect partition assignments:
 
 ```bash
 kafka-topics.sh \
@@ -316,66 +316,66 @@ kafka-topics.sh \
   --topic orders
 ```
 
-Output thường hiển thị `Partition`, `Leader`, `Replicas` và `Isr`. Đối chiếu các trường này với metadata producer dùng. Nếu leader là `-1`, partition không có leader khả dụng tại thời điểm kiểm tra và producer không thể ghi bình thường vào partition đó.
+The output typically displays `Partition`, `Leader`, `Replicas`, and `Isr`. Compare these fields with the metadata used by the producer. If the leader is `-1`, the partition has no available leader at the time of inspection and producers cannot normally write to that partition.
 
-### 10.2. Quan sát luồng ghi
+### 10.2. Observing the write flow
 
-Khi kiểm tra producer, theo dõi các chỉ số và log sau:
+When inspecting a producer, monitor the following metrics and logs:
 
-- Record send rate, record error rate và retry rate.
-- Request latency, request size và batch size.
-- Thời gian chờ buffer và tình trạng buffer exhaustion.
-- Produce request queue time và request handler time ở broker.
-- Under-replicated partitions, ISR shrink/expand và offline partitions.
-- Throttle time nếu broker áp dụng quota.
-- Lỗi `NOT_LEADER_OR_FOLLOWER`, `NOT_ENOUGH_REPLICAS`, timeout và authorization.
+- Record send rate, record error rate, and retry rate.
+- Request latency, request size, and batch size.
+- Buffer wait time and buffer exhaustion status.
+- Produce request queue time and request handler time on the broker.
+- Under-replicated partitions, ISR shrink/expand, and offline partitions.
+- Throttle time if the broker enforces quotas.
+- `NOT_LEADER_OR_FOLLOWER`, `NOT_ENOUGH_REPLICAS`, timeout, and authorization errors.
 
-Consumer lag là chỉ số quan trọng của luồng đọc, nhưng không đủ để kết luận đường ghi khỏe mạnh. Producer có thể gửi chậm hoặc lỗi trong khi consumer lag vẫn thấp do topic ít dữ liệu; vì vậy cần quan sát cả producer và broker.
+Consumer lag is an important metric for the read path, but it is not sufficient to conclude the write path is healthy. A producer can send slowly or fail while consumer lag remains low because the topic has little data; therefore, both the producer and broker must be observed.
 
-### 10.3. Phân biệt lỗi phía client và phía cụm
+### 10.3. Distinguishing client-side and cluster-side errors
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `NOT_LEADER_OR_FOLLOWER` | Producer dùng metadata cũ hoặc leader vừa thay đổi | Kiểm tra leader hiện tại, broker log và quá trình metadata refresh |
-| `NOT_ENOUGH_REPLICAS` | ISR thấp hơn `min.insync.replicas` | Kiểm tra ISR, broker lỗi, mạng replication và cấu hình min ISR |
-| `NOT_ENOUGH_REPLICAS_AFTER_APPEND` | ISR suy giảm trong lúc xử lý request ghi | Kiểm tra follower lag, broker restart và trạng thái partition |
-| `TimeoutException` | Broker phản hồi chậm, mạng lỗi, batch chờ lâu hoặc response bị mất | Kiểm tra request latency, network, retry và delivery timeout; xác định khả năng record đã được append |
-| `RecordTooLargeException` hoặc lỗi kích thước | Record/batch vượt giới hạn producer, broker hoặc topic | Kiểm tra `max.request.size`, `message.max.bytes`, `max.message.bytes` và kích thước payload |
-| `TopicAuthorizationException` | Principal thiếu quyền ghi topic | Kiểm tra ACL và danh tính client |
-| `BufferExhaustedException` | Producer buffer không giải phóng kịp do broker chậm hoặc tốc độ gửi quá cao | Kiểm tra buffer wait, throughput, latency và backpressure |
+| `NOT_LEADER_OR_FOLLOWER` | Producer used stale metadata or the leader just changed | Check current leader, broker logs, and metadata refresh process |
+| `NOT_ENOUGH_REPLICAS` | ISR is below `min.insync.replicas` | Check ISR, failed brokers, replication network, and min ISR configuration |
+| `NOT_ENOUGH_REPLICAS_AFTER_APPEND` | ISR shrank while processing the write request | Check follower lag, broker restarts, and partition state |
+| `TimeoutException` | Broker responding slowly, network error, batch waiting too long, or response lost | Check request latency, network, retries, and delivery timeout; assess whether the record may have been appended |
+| `RecordTooLargeException` or size error | Record/batch exceeds producer, broker, or topic limit | Check `max.request.size`, `message.max.bytes`, `max.message.bytes`, and payload size |
+| `TopicAuthorizationException` | Principal lacks write permission on topic | Check ACLs and client identity |
+| `BufferExhaustedException` | Producer buffer cannot free space fast enough due to slow broker or excessive send rate | Check buffer wait, throughput, latency, and backpressure |
 
-Không nên tăng timeout hoặc retry vô hạn để che giấu tình trạng cụm không khỏe. Hãy xác định nguyên nhân ở leader, follower, mạng, quota hoặc tải producer trước khi thay đổi cấu hình.
+Do not increase timeouts or retries indefinitely to mask an unhealthy cluster. Identify the root cause in the leader, followers, network, quotas, or producer load before changing configurations.
 
-## 11. Các điểm cần nhớ khi thiết kế đường ghi
+## 11. Key points to remember when designing the write path
 
-1. Producer bootstrap vào cụm để lấy metadata; bootstrap broker không nhất thiết là leader nhận record.
-2. Partitioner quyết định partition theo key, partition chỉ định hoặc chiến lược không-key.
-3. Producer gom record theo partition thành batch và gửi ProduceRequest tới leader.
-4. Leader xác thực request, append record vào log và gán offset trong partition.
-5. Follower chủ động fetch dữ liệu từ leader; ISR thể hiện tập replica đang theo kịp.
-6. `acks` xác định mức producer chờ; `min.insync.replicas` đặt ngưỡng ISR tối thiểu cho ghi `acks=all`.
-7. Retry có thể gặp tình huống kết quả không rõ ràng; idempotent producer giúp chống duplicate do retry trong phạm vi Kafka hỗ trợ.
-8. Ordering chỉ được bảo đảm trong một partition; key phải phản ánh thực thể cần giữ thứ tự.
-9. Replication và ACK không thay thế thiết kế backup, phục hồi, giám sát và xử lý lỗi nghiệp vụ.
+1. Producers bootstrap into the cluster to fetch metadata; the bootstrap broker is not necessarily the leader receiving records.
+2. The partitioner determines the partition by key, explicit partition, or keyless strategy.
+3. Producers group records by partition into batches and send ProduceRequest to the leader.
+4. The leader validates the request, appends records to the log, and assigns offsets within the partition.
+5. Followers actively fetch data from the leader; ISR reflects the set of replicas keeping up.
+6. `acks` defines what the producer waits for; `min.insync.replicas` sets the minimum ISR threshold for `acks=all` writes.
+7. Retries can encounter ambiguous outcomes; idempotent producers help prevent retry duplicates within Kafka's supported scope.
+8. Ordering is only guaranteed within a single partition; the key must reflect the entity requiring ordering.
+9. Replication and ACKs do not replace backup, recovery, monitoring, and business error handling design.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao producer cần metadata trước khi gửi ProduceRequest?
-2. Bootstrap broker có phải luôn là broker leader của partition đích không? Giải thích.
-3. Khi record có key, key ảnh hưởng thế nào tới lựa chọn partition và ordering?
-4. Vì sao producer gom record thành batch? `linger.ms` và `batch.size` ảnh hưởng latency/throughput ra sao?
-5. Trong luồng ghi thông thường, follower lấy record từ đâu?
-6. Phân biệt `acks=1` với `acks=all`. `min.insync.replicas` bổ sung điều gì?
-7. Nếu leader append thành công nhưng response bị mất, producer có thể gặp tình huống gì khi retry?
-8. Idempotent producer giải quyết duplicate nào và không giải quyết duplicate nào?
-9. Khi gặp `NOT_LEADER_OR_FOLLOWER`, producer và broker thường cần làm gì?
-10. Vì sao cần quan sát đồng thời producer request latency và trạng thái ISR?
+1. Why does a producer need metadata before sending a ProduceRequest?
+2. Is the bootstrap broker always the broker leader of the target partition? Explain.
+3. When a record has a key, how does the key affect partition selection and ordering?
+4. Why do producers batch records? How do `linger.ms` and `batch.size` affect latency and throughput?
+5. In the normal write flow, where do followers obtain records from?
+6. Distinguish `acks=1` from `acks=all`. What does `min.insync.replicas` add?
+7. If the leader appends successfully but the response is lost, what situation can the producer encounter on retry?
+8. Which duplicates does an idempotent producer solve, and which does it not solve?
+9. When encountering `NOT_LEADER_OR_FOLLOWER`, what do the producer and broker typically need to do?
+10. Why is it necessary to observe both producer request latency and ISR status simultaneously?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- Apache Kafka documentation — Producer Configs: <https://kafka.apache.org/documentation/#producerconfigs> — cấu hình producer như `acks`, batching, retries, idempotence và compression.
-- Apache Kafka design: <https://kafka.apache.org/documentation/#design> — kiến trúc log, replication, leader và consumer.
-- Apache Kafka protocol: <https://kafka.apache.org/protocol> — Metadata API, Produce API và các mã lỗi protocol.
-- Apache Kafka operations: <https://kafka.apache.org/documentation/#operations> — quản lý topic, partition, replica và vận hành broker.
+- Apache Kafka documentation — Producer Configs: <https://kafka.apache.org/documentation/#producerconfigs> — producer configurations such as `acks`, batching, retries, idempotence, and compression.
+- Apache Kafka design: <https://kafka.apache.org/documentation/#design> — log architecture, replication, leaders, and consumers.
+- Apache Kafka protocol: <https://kafka.apache.org/protocol> — Metadata API, Produce API, and protocol error codes.
+- Apache Kafka operations: <https://kafka.apache.org/documentation/#operations> — topic, partition, replica management, and broker operations.
 
-Hãy đối chiếu tài liệu của đúng Kafka broker và Java client release khi triển khai. Các mặc định, cấu hình producer và chi tiết protocol có thể thay đổi theo phiên bản; ví dụ trong bài nhằm minh họa luồng kiến trúc và cần được kiểm thử trong môi trường mục tiêu.
+Verify against the documentation of your exact Kafka broker and Java client release when deploying. Defaults, producer configurations, and protocol details can change across versions; the examples in this article are intended to illustrate architectural flows and should be tested in the target environment.

@@ -1,167 +1,167 @@
-# Tiếp nhận cảnh báo và xác định dịch vụ bị nghi ngờ
+# Alert Intake and Suspected Service Identification
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Tiếp nhận và đánh giá
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Intake and Triage
 
-Một sự cố dịch vụ thường bắt đầu bằng tín hiệu chưa đầy đủ: tỷ lệ lỗi tăng, một kiểm tra tổng hợp thất bại, người dùng báo không thanh toán được hoặc hệ thống quan sát mất dữ liệu. Nhiệm vụ của người trực vận hành là **tiếp nhận tín hiệu, đánh giá nhanh mức ảnh hưởng và xác định dịch vụ cần điều tra trước**. Ở bước này chưa cần chứng minh nguyên nhân gốc rễ.
+A service incident often starts with incomplete signals: the error rate increases, a synthetic check fails, users report being unable to check out, or the observability system loses data. The on-call responder's job is to **take in the signal, quickly assess the impact, and identify which service to investigate first**. At this step, there is no need to prove the root cause.
 
-Bài học thuộc lộ trình quản lý sự cố dịch vụ: từ phát hiện và phân cấp ảnh hưởng, phối hợp Incident Command, điều tra và giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp đến postmortem không đổ lỗi và cải tiến runbook. Tiếp nhận và đánh giá đúng giúp các bước sau dựa trên cùng một bức tranh tình huống.
+This lesson belongs to the service incident management path: from detection and impact classification, Incident Command coordination, investigation and mitigation, and recovery verification, to emergency communications, blameless postmortems, and runbook improvement. Proper intake and triage ensure that subsequent steps are built on the same situational picture.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt **cảnh báo**, **triệu chứng**, **sự cố**, **dịch vụ bị ảnh hưởng**, **dịch vụ bị nghi ngờ** và **nguyên nhân gốc rễ**.
-2. Tiếp nhận cảnh báo từ hệ thống quan sát hoặc người dùng, kiểm tra độ tin cậy, gom các tín hiệu liên quan và lưu mốc thời gian.
-3. Định lượng sơ bộ phạm vi ảnh hưởng theo hành trình người dùng, môi trường, khu vực, tỷ lệ lỗi, độ trễ và thời lượng.
-4. Dùng nhãn cảnh báo, sơ đồ phụ thuộc, metrics, logs, traces và thay đổi gần đây để lập danh sách dịch vụ nghi ngờ có bằng chứng.
-5. Chuyển giao một hồ sơ triage đủ rõ cho người phụ trách xử lý hoặc Incident Commander, kể cả khi nguyên nhân còn chưa biết.
+1. Distinguish between **alert**, **symptom**, **incident**, **affected service**, **suspected service**, and **root cause**.
+2. Take in alerts from observability systems or users, verify reliability, group related signals, and record timestamps.
+3. Make a preliminary quantification of impact scope by user journey, environment, region, error rate, latency, and duration.
+4. Use alert labels, dependency maps, metrics, logs, traces, and recent changes to build an evidence-backed list of suspected services.
+5. Hand over a sufficiently clear triage record to the assigned handler or Incident Commander, even when the cause is still unknown.
 
-## 2. Hiểu đúng điều đang được phát hiện
+## 2. Understanding What Is Being Detected
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Signal / tín hiệu** | Một quan sát có thể liên quan đến sức khỏe dịch vụ | Số HTTP 5xx tăng trong 5 phút |
-| **Alert / cảnh báo** | Tín hiệu được hệ thống hoặc con người đưa vào luồng xử lý | `High5xxRate` chuyển sang trạng thái firing |
-| **Symptom / triệu chứng** | Biểu hiện quan sát được, chưa khẳng định nguyên nhân | API `checkout` trả 502 |
-| **Incident / sự cố** | Gián đoạn hoặc suy giảm cần được điều phối theo quy trình tổ chức | Nhiều khách không hoàn tất thanh toán |
-| **Affected service / dịch vụ bị ảnh hưởng** | Dịch vụ, chức năng hoặc hành trình đang thể hiện suy giảm | `checkout-api` |
-| **Suspected service / dịch vụ bị nghi ngờ** | Ứng viên cần điều tra dựa trên bằng chứng hiện có | `payment-adapter` |
-| **Root cause / nguyên nhân gốc rễ** | Giải thích đã được kiểm chứng sau quá trình điều tra | Một thay đổi cấu hình gây cạn kết nối |
+| **Signal** | An observation that may relate to service health | HTTP 5xx count increases over 5 minutes |
+| **Alert** | A signal routed into the response workflow by a system or human | `High5xxRate` transitions to firing |
+| **Symptom** | An observable manifestation, without confirming the cause | The `checkout` API returns 502 |
+| **Incident** | A disruption or degradation requiring coordination under organizational process | Multiple customers cannot complete payment |
+| **Affected service** | The service, feature, or journey exhibiting degradation | `checkout-api` |
+| **Suspected service** | A candidate requiring investigation based on current evidence | `payment-adapter` |
+| **Root cause** | A verified explanation established after investigation | A configuration change causes connection exhaustion |
 
-**Cảnh báo chỉ ra nơi phát hiện triệu chứng, không nhất thiết chỉ ra nơi phát sinh lỗi.** API gateway trả 502 có thể do chính gateway, dịch vụ phía sau, DNS nội bộ hoặc một hệ thống thanh toán bên ngoài. Nhãn `service=edge-gateway` là dữ liệu định tuyến ban đầu, chưa phải kết luận rằng gateway gây ra sự cố.
+**An alert indicates where a symptom is detected, not necessarily where the fault originates.** An API gateway returning 502 could be caused by the gateway itself, a downstream service, internal DNS, or an external payment system. The label `service=edge-gateway` is initial routing metadata, not a conclusion that the gateway caused the incident.
 
-Triage cần trả lời ba câu hỏi theo thứ tự thực dụng: **Điều gì đang xảy ra? Ai hoặc chức năng nào bị ảnh hưởng? Nên điều tra ở đâu trước?** Câu hỏi “vì sao xảy ra?” được tiếp tục trong giai đoạn điều tra.
+Triage should answer three questions in a practical order: **What is happening? Who or which function is affected? Where should we investigate first?** The question "why did it happen?" is pursued in the investigation phase.
 
-## 3. Dữ liệu tối thiểu khi tiếp nhận cảnh báo
+## 3. Minimum Data at Alert Intake
 
-Một cảnh báo hữu ích cần đủ ngữ cảnh để người nhận khác hiểu được mà không phải hỏi lại từ đầu.
+A useful alert needs enough context for another recipient to understand it without asking everything from scratch.
 
-| Nhóm dữ liệu | Cần ghi nhận | Vì sao cần |
+| Data Group | What to Record | Why It Is Needed |
 |---|---|---|
-| Danh tính | Alert ID, nguồn, tên rule, URL dashboard hoặc ticket | Truy vết bản gốc, chống bỏ sót và trùng lặp |
-| Thời gian | `first_seen`, thời điểm nhận, lần quan sát mới nhất, múi giờ | Phân biệt sự cố mới, kéo dài hay đã kết thúc |
-| Vị trí | Environment, cluster, namespace, region, tenant nếu có | Tránh nhầm staging với production và khoanh vùng phạm vi |
-| Tài nguyên | Nhãn service, workload, endpoint, pod/host, upstream | Có đầu mối tra cứu topology |
-| Triệu chứng | Metric/query, giá trị đo, ngưỡng, khoảng thời gian, log/trace liên quan | Xác minh độ nghiêm trọng và tính nhất quán |
-| Ảnh hưởng | Hành trình người dùng, số request/khách hàng, loại lỗi, khu vực | Ưu tiên hành động theo tác động thực |
-| Trách nhiệm | Người đã nhận, kênh phối hợp, người điều tra tiếp | Không để cảnh báo “đã xem” nhưng không có chủ sở hữu |
-| Trạng thái | New, acknowledged, investigating, linked, resolved theo quy ước đội | Giúp bàn giao và tránh điều tra lặp |
+| Identity | Alert ID, source, rule name, dashboard or ticket URL | Trace the original record, prevent missed or duplicate items |
+| Timing | `first_seen`, time received, latest observation, timezone | Distinguish new, ongoing, or ended incidents |
+| Location | Environment, cluster, namespace, region, tenant if applicable | Avoid confusing staging with production and bound the scope |
+| Resource | Service label, workload, endpoint, pod/host, upstream | Provide a starting point to look up topology |
+| Symptom | Metric/query, measured value, threshold, time window, related log/trace | Verify severity and consistency |
+| Impact | User journey, request/customer count, error type, region | Prioritize actions by real impact |
+| Responsibility | Who acknowledged, coordination channel, next investigator | Prevent alerts from being "seen" without an owner |
+| Status | New, acknowledged, investigating, linked, resolved per team convention | Support handoff and avoid duplicate investigation |
 
-Khi cảnh báo không có đủ nhãn, **ghi `unknown` rồi tìm thêm bằng chứng**. Không điền tên dịch vụ hoặc mức ảnh hưởng bằng suy đoán như thể đó là dữ kiện đã xác nhận. Không đưa token, dữ liệu cá nhân, thông tin thanh toán hoặc payload nhạy cảm vào ticket và kênh sự cố.
+When an alert lacks sufficient labels, **record `unknown` and then gather more evidence**. Do not fill in service names or impact levels by guessing as if they were confirmed facts. Do not put tokens, personal data, payment details, or sensitive payloads into tickets or incident channels.
 
-### Nguồn tín hiệu thường gặp
+### Common Signal Sources
 
-- **SLI/SLO và metrics:** tỷ lệ lỗi, độ trễ, mức độ sẵn sàng, tốc độ tiêu hao error budget.
-- **Synthetic monitoring:** kiểm tra đăng nhập, tìm kiếm, thanh toán từ vị trí bên ngoài.
-- **Logs và distributed traces:** lỗi ứng dụng, timeout, đường đi của một request qua nhiều service.
-- **Hạ tầng và nền tảng:** pod restart, node pressure, saturation, lưu lượng bất thường, mất scrape.
-- **Báo cáo từ con người:** ticket hỗ trợ, phản hồi khách hàng hoặc đội kinh doanh.
+- **SLI/SLO and metrics:** error rate, latency, availability, error budget burn rate.
+- **Synthetic monitoring:** checks for login, search, and checkout from external locations.
+- **Logs and distributed traces:** application errors, timeouts, and the path of a request across multiple services.
+- **Infrastructure and platform:** pod restarts, node pressure, saturation, abnormal traffic, missing scrapes.
+- **Human reports:** support tickets, customer feedback, or reports from business teams.
 
-Một báo cáo người dùng có thể đến trước cảnh báo tự động. Ngược lại, một cảnh báo CPU cao có thể chưa ảnh hưởng đến người dùng. Cả hai đều cần được phân loại bằng bằng chứng.
+A user report may arrive before automated alerts. Conversely, a high-CPU alert may not yet affect users. Both must be triaged using evidence.
 
-## 4. Quy trình intake và triage
+## 4. Intake and Triage Workflow
 
-### Bước 1 — Nhận, xác nhận và giữ dấu vết
+### Step 1 — Receive, Acknowledge, and Preserve the Trail
 
-Người trực xác nhận đã nhận cảnh báo trong công cụ trực ca, mở liên kết nguồn và ghi mốc thời gian. Lưu trạng thái firing/resolved tại thời điểm xem; lưu ID và đường dẫn truy vấn để đồng đội tái lập quan sát. Nếu nhiều cảnh báo có cùng khoảng thời gian, khu vực và hành trình bị ảnh hưởng, liên kết chúng vào một vụ việc theo quy tắc của tổ chức. **Không mặc định một cảnh báo là một sự cố riêng**, cũng không tự động gộp hai sự cố chỉ vì chúng xuất hiện cùng phút.
+The on-call responder acknowledges the alert in the on-call tool, opens the source link, and records the timestamp. Save the firing/resolved state at the time of inspection; save the ID and query path so teammates can reproduce the observation. If multiple alerts share the same time window, region, and affected journey, link them into one case according to organizational rules. **Do not assume every alert is a separate incident**, nor automatically merge two incidents just because they appear in the same minute.
 
-Nếu có người khác đã nhận quyền điều phối, bổ sung bằng chứng vào cùng hồ sơ và báo kênh điều phối thay vì mở luồng xử lý cạnh tranh.
+If someone else has already taken coordination ownership, add evidence to the same record and notify the coordination channel rather than opening a competing response thread.
 
-### Bước 2 — Kiểm tra tín hiệu có đáng tin không
+### Step 2 — Check Whether the Signal Is Reliable
 
-Đối chiếu ít nhất một nguồn quan sát độc lập khi có thể:
+Cross-check at least one independent observation source when possible:
 
-- Alert còn firing hay đã tự hồi phục? Metric hiện tại có dữ liệu mới không?
-- Mẫu số lưu lượng có đủ lớn? Một lỗi trong tổng hai request không tương đương 50% lỗi trên hàng triệu request.
-- Dashboard có bị thiếu scrape, sai nhãn hoặc lệch thời gian không?
-- Synthetic check ở nhiều khu vực có đồng thời thất bại không? Người dùng thật có báo cùng triệu chứng không?
-- Có bảo trì đã thông báo hoặc thay đổi định tuyến cảnh báo làm đổi cách đo không?
+- Is the alert still firing or has it self-recovered? Does the current metric have fresh data?
+- Is the traffic denominator large enough? One error out of two requests is not equivalent to a 50% error rate across millions of requests.
+- Is the dashboard missing scrapes, mislabeled, or experiencing time skew?
+- Are synthetic checks failing simultaneously across multiple regions? Are real users reporting the same symptom?
+- Is there an announced maintenance window or an alert-routing change that altered how measurements work?
 
-**Mất telemetry cũng là sự kiện cần xử lý**: không có dữ liệu không đồng nghĩa dịch vụ khỏe. Nếu không xác minh được, ghi trạng thái `unverified` và nêu rõ lý do, thay vì đóng cảnh báo là false positive.
+**Telemetry loss is also an event to handle**: no data does not mean the service is healthy. If it cannot be verified, mark the status as `unverified` and state the reason clearly, instead of closing the alert as a false positive.
 
-### Bước 3 — Xác định ảnh hưởng và mức ưu tiên tạm thời
+### Step 3 — Determine Impact and Provisional Priority
 
-Bắt đầu từ hành trình người dùng: đăng nhập, xem sản phẩm, thanh toán, tạo đơn, đọc dữ liệu. Sau đó xác định môi trường, vùng địa lý, phân khúc khách, tỷ lệ request thất bại, độ trễ, thời điểm bắt đầu và xu hướng lan rộng.
+Start from the user journey: login, product browsing, checkout, order creation, data reads. Then identify the environment, geographic region, customer segment, failed request rate, latency, start time, and spread trend.
 
-Có thể dùng **bốn tín hiệu vàng** như khung quan sát: latency (độ trễ), traffic (lưu lượng), errors (lỗi), saturation (mức bão hòa). Đọc chúng trong cùng khung thời gian để tránh kết luận dựa trên một đồ thị đơn lẻ.
+The **Four Golden Signals** can serve as an observation framework: latency, traffic, errors, and saturation. Read them over the same time window to avoid drawing conclusions from a single graph.
 
-Mức độ nghiêm trọng ban đầu là **đánh giá tạm thời theo ma trận severity của tổ chức**. Ví dụ, hành trình thanh toán production bị chặn có thể cần huy động ngay cả khi chưa tìm ra dịch vụ gây lỗi. Nếu mức độ ảnh hưởng chưa rõ nhưng có khả năng lớn, chủ động escalates theo runbook, ghi `severity: provisional` và cập nhật khi có số liệu.
+Initial severity is a **provisional assessment based on the organization's severity matrix**. For example, a blocked production checkout journey may require mobilization even before the faulting service is identified. If impact is unclear but potentially large, proactively escalate per the runbook, record `severity: provisional`, and update it once figures are available.
 
-### Bước 4 — Đi từ điểm quan sát đến chuỗi phụ thuộc
+### Step 4 — Trace from the Observation Point to the Dependency Chain
 
-Tìm entry point của hành trình lỗi rồi lần theo tuyến request hoặc dependency map. Ví dụ:
+Find the entry point of the failing journey and trace the request path or dependency map. For example:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> E[edge-gateway]
+    U[User] --> E[edge-gateway]
     E --> C[checkout-api]
     C --> P[payment-adapter]
-    P --> X[Nhà cung cấp thanh toán]
+    P --> X[Payment provider]
     C --> O[order-db]
 ```
 
-Khi gateway trả 502, hãy xem trace lỗi đi qua nhánh nào. Nếu request tới `checkout-api` được xử lý, nhưng span gọi `payment-adapter` timeout, ứng viên ưu tiên có thể chuyển từ gateway sang adapter hoặc upstream của nó. Khi nhiều service cùng suy giảm, kiểm tra phụ thuộc chung như database, message broker, DNS, mạng, secret/certificate hoặc hệ thống xác thực.
+When the gateway returns 502, check which branch the failing traces traverse. If requests reach `checkout-api` and are processed, but the span calling `payment-adapter` times out, the top candidate may shift from the gateway to the adapter or its upstream. When multiple services degrade together, check shared dependencies such as databases, message brokers, internal DNS, networking, secrets/certificates, or the authentication system.
 
-Sơ đồ phụ thuộc là **giả thuyết cấu trúc**; đối chiếu với định tuyến thực tế, service discovery và trace ở thời điểm sự cố, vì topology triển khai có thể đã thay đổi.
+A dependency diagram is a **structural hypothesis**; cross-check it against actual routing, service discovery, and traces at the time of the incident, because the deployed topology may have changed.
 
-### Bước 5 — Xếp hạng dịch vụ nghi ngờ bằng bằng chứng
+### Step 5 — Rank Suspected Services Using Evidence
 
-Mỗi ứng viên nên có ít nhất một dấu hiệu ủng hộ và một việc cần kiểm chứng tiếp. Đối chiếu các lớp thông tin:
+Each candidate should have at least one supporting indicator and one next check to verify. Cross-check layers of information:
 
-| Dấu hiệu quan sát | Hướng điều tra ưu tiên | Điều chưa được phép kết luận |
+| Observed Indicator | Priority Investigation Direction | What Must Not Be Concluded Yet |
 |---|---|---|
-| Gateway tăng 502 nhưng backend log có timeout | Backend hoặc upstream mà backend gọi | Gateway chính là nguyên nhân |
-| Một route lỗi, route khác cùng gateway vẫn khỏe | Service/path phụ trách route lỗi | Toàn bộ gateway ngừng hoạt động |
-| Nhiều service tăng latency đồng thời | Phụ thuộc hoặc hạ tầng dùng chung | Tất cả service cùng phát sinh lỗi riêng |
-| Lỗi bắt đầu ngay sau deploy một service | Thay đổi vừa triển khai và các thay đổi liên quan | Deploy chắc chắn gây lỗi |
-| Synthetic bên ngoài lỗi, SLI nội bộ ổn định | DNS, CDN, edge, auth, đường mạng hoặc khác biệt góc đo | Không có ảnh hưởng thực tế |
-| Alert im lặng và nhiều target mất scrape | Hệ thống quan sát và khả năng mất telemetry | Dịch vụ đã khôi phục |
+| Gateway 502s increase while backend logs show timeouts | Backend or an upstream called by the backend | That the gateway itself is the cause |
+| One route fails while other routes on the same gateway remain healthy | Service/path responsible for the failing route | That the entire gateway is down |
+| Multiple services see latency increase simultaneously | Shared dependency or shared infrastructure | That all services independently developed separate bugs |
+| Errors start right after deploying a service | The recently deployed change and related changes | That the deploy definitely caused the errors |
+| External synthetics fail while internal SLIs stay stable | DNS, CDN, edge, auth, network path, or measurement perspective difference | That there is no real user impact |
+| Alerts go silent and many targets stop scraping | Observability system and potential telemetry loss | That the service has recovered |
 
-Một cách ghi **độ tin cậy** đơn giản:
+A simple way to record **confidence**:
 
-- **Thấp:** chỉ có nhãn cảnh báo hoặc tương quan thời gian.
-- **Trung bình:** nhiều nguồn độc lập cùng chỉ về một ứng viên, nhưng vẫn có cách giải thích khác.
-- **Cao:** trace, logs và metrics nhất quán; đã xác minh đường lỗi và ranh giới phụ thuộc. Vẫn chưa đồng nghĩa đã chứng minh root cause.
+- **Low:** only an alert label or temporal correlation.
+- **Medium:** multiple independent sources point to the same candidate, though alternative explanations remain.
+- **High:** traces, logs, and metrics are consistent; the error path and dependency boundary have been verified. Still does not mean root cause is proven.
 
-Ví dụ: `payment-adapter — medium confidence; nhiều trace checkout lỗi tại lời gọi adapter, cần kiểm tra provider và connection pool`. Có thể giữ **nhiều ứng viên**; thứ tự ưu tiên thay đổi khi xuất hiện bằng chứng mới.
+Example: `payment-adapter — medium confidence; multiple checkout traces fail on the adapter call, need to check provider and connection pool`. You can keep **multiple candidates**; priority order changes as new evidence emerges.
 
-### Bước 6 — Định tuyến, huy động và chuyển giao
+### Step 6 — Route, Mobilize, and Hand Off
 
-Gửi hồ sơ triage đến owner theo service catalog/on-call rotation; nếu chưa xác định owner, dùng quy tắc escalation của hệ thống đang trực. Khi tác động đủ lớn hoặc nhiều đội cần phối hợp, báo Incident Commander theo quy trình, nêu rõ mức ảnh hưởng và những gì chưa biết. Incident Commander điều phối người, ưu tiên, quyết định và nhịp cập nhật; người triage tiếp tục cung cấp bằng chứng, không tự nhận mọi trách nhiệm.
+Send the triage record to the owner per the service catalog/on-call rotation; if the owner cannot be identified, follow the escalation rules of the system on call. When impact is large enough or multiple teams must coordinate, notify the Incident Commander per procedure, clearly stating impact and what is unknown. The Incident Commander coordinates people, priorities, decisions, and update cadence; the triage responder continues supplying evidence rather than taking on every responsibility alone.
 
-Nếu đang có sự cố ảnh hưởng nghiêm trọng, **không chờ chứng minh nguyên nhân rồi mới huy động**. Thực hiện giảm thiểu (rollback, chuyển traffic, ngắt tính năng...) chỉ theo quyền hạn, runbook và đánh giá rủi ro của đội xử lý; bài này tập trung vào intake và xác định đầu mối.
+During a high-impact incident, **do not wait to prove the cause before mobilizing**. Perform mitigation (rollback, traffic shift, feature toggle, etc.) only within the authority, runbook, and risk assessment of the handling team; this lesson focuses on intake and identifying ownership.
 
-### Bước 7 — Cập nhật khi giả thuyết thay đổi
+### Step 7 — Update as Hypotheses Change
 
-Ghi mỗi mốc theo cấu trúc “thời gian — quan sát — bằng chứng — quyết định — người thực hiện”. Phân biệt **fact** (dữ kiện), **hypothesis** (giả thuyết) và **next check** (kiểm tra tiếp). Khi adapter hết timeout nhưng checkout vẫn lỗi, cập nhật danh sách nghi ngờ và thông báo cho người điều phối; không giữ kết luận cũ chỉ vì đã đưa vào ticket ban đầu.
+Record each milestone using the structure "time — observation — evidence — decision — actor." Distinguish **fact**, **hypothesis**, and **next check**. When the adapter stops timing out but checkout still fails, update the suspected list and inform the coordinator; do not cling to an old conclusion just because it was written in the initial ticket.
 
-## 5. Lưu đồ quyết định trong những phút đầu
+## 5. Decision Flowchart for the First Few Minutes
 
 ```mermaid
 flowchart TD
-    A["Nhận alert hoặc báo cáo người dùng"] --> B["Xác nhận nhận việc; ghi ID và thời gian"]
-    B --> C{"Tín hiệu có thể xác minh?"}
-    C -- "Chưa" --> D["Ghi unverified; kiểm tra telemetry và nguồn độc lập"]
-    C -- "Có" --> E["Đo ảnh hưởng người dùng và phạm vi"]
+    A["Receive alert or user report"] --> B["Acknowledge ownership; record ID and time"]
+    B --> C{"Is the signal verifiable?"}
+    C -- "Not yet" --> D["Mark unverified; check telemetry and independent sources"]
+    C -- "Yes" --> E["Measure user impact and scope"]
     D --> E
-    E --> F{"Có ảnh hưởng lớn hoặc rủi ro lan rộng?"}
-    F -- "Có" --> G["Escalate và huy động theo runbook"]
-    F -- "Chưa rõ/không" --> H["Tiếp tục triage có chủ sở hữu"]
-    G --> I["Lần theo entry point, traces và dependency map"]
+    E --> F{"Large impact or risk of spreading?"}
+    F -- "Yes" --> G["Escalate and mobilize per runbook"]
+    F -- "Unclear/No" --> H["Continue triage with an owner"]
+    G --> I["Trace entry point, traces, and dependency map"]
     H --> I
-    I --> J["Xếp ứng viên theo bằng chứng và confidence"]
-    J --> K["Ghi hồ sơ, owner, next check và thời điểm cập nhật"]
-    K --> L["Điều tra/giảm thiểu và liên tục cập nhật giả thuyết"]
+    I --> J["Rank candidates by evidence and confidence"]
+    J --> K["Record ticket, owner, next check, and update time"]
+    K --> L["Investigate/mitigate and continuously update hypotheses"]
 ```
 
-Không có quy định chung rằng mọi sự cố phải được khoanh vùng trong một số phút cố định. Đội trực cần áp dụng mục tiêu nhận cảnh báo, thời điểm escalation và nhịp cập nhật đúng theo chính sách vận hành của mình.
+There is no universal rule that every incident must be isolated within a fixed number of minutes. The on-call team should apply alert acknowledgment targets, escalation timing, and update cadence according to its own operational policy.
 
-## 6. Bộ công cụ điều tra ban đầu
+## 6. Initial Investigation Toolkit
 
-Những ví dụ sau chỉ để minh họa **thao tác đọc**. Tên metric, nhãn, namespace và service phải được thay bằng tên thực tế; kiểm tra quyền truy cập trước khi sử dụng.
+The following examples illustrate **read-only operations**. Metric names, labels, namespaces, and services must be replaced with actual values; verify access permissions before use.
 
-**PromQL — quan sát tỷ lệ lỗi HTTP 5xx theo service** (giả sử `http_requests_total` có nhãn `service` và `status`):
+**PromQL — observe HTTP 5xx error rate by service** (assuming `http_requests_total` has `service` and `status` labels):
 
 ```promql
 sum by (service) (
@@ -174,9 +174,9 @@ clamp_min(
 )
 ```
 
-Tỷ lệ trên cần đọc cùng tổng lưu lượng và độ rộng cửa sổ đo: mẫu số nhỏ làm tỷ lệ biến động mạnh. Một số hệ thống dùng `http_server_requests_seconds_count`, `code` hoặc `status_code` thay cho ví dụ này.
+This ratio should be read alongside total traffic volume and window width: a small denominator makes the ratio swing sharply. Some systems use `http_server_requests_seconds_count`, `code`, or `status_code` instead of this example.
 
-**PromQL — độ trễ p95** (chỉ áp dụng nếu dịch vụ có histogram bucket tương ứng):
+**PromQL — p95 latency** (applicable only if the service exposes the corresponding histogram buckets):
 
 ```promql
 histogram_quantile(
@@ -187,35 +187,35 @@ histogram_quantile(
 )
 ```
 
-**Kubernetes — kiểm tra trạng thái workload và sự kiện**, với context/namespace được xác nhận:
+**Kubernetes — inspect workload state and events**, with confirmed context/namespace:
 
 ```bash
 kubectl --context prod-context -n commerce get deploy,pods -l app=payment-adapter
 kubectl --context prod-context -n commerce get events --sort-by=.lastTimestamp
 ```
 
-Pod `Running` không chứng minh request nghiệp vụ thành công; còn pod restart có thể là hệ quả tải tăng hoặc triệu chứng của lỗi khác. Dùng trace và chỉ số request để đặt các phát hiện này vào đúng ngữ cảnh.
+A pod being `Running` does not prove business requests are succeeding; conversely, pod restarts may be an effect of increased load or a symptom of another fault. Use traces and request metrics to put these findings in context.
 
-Khi tìm logs/traces, ưu tiên `trace_id`, request route, thời gian, mã lỗi, span gọi downstream và thời lượng. Dùng mã tương quan để nối nhiều service; hạn chế tìm bằng nội dung payload người dùng. Với tracing, thuộc tính tài nguyên OpenTelemetry `service.name` giúp xác định service phát sinh span, nhưng cần theo dõi đầy đủ cả upstream và downstream.
+When searching logs/traces, prioritize `trace_id`, request route, timestamp, error code, downstream call spans, and duration. Use correlation IDs to connect multiple services; avoid searching by user payload contents. For tracing, the OpenTelemetry resource attribute `service.name` helps identify which service emitted a span, but both upstream and downstream should be followed thoroughly.
 
-## 7. Ví dụ thực hành: báo lỗi ở checkout, nghi ngờ payment-adapter
+## 7. Walkthrough Example: Errors at Checkout, Suspected payment-adapter
 
-Giả sử một hệ thống thương mại điện tử gồm `edge-gateway`, `checkout-api`, `payment-adapter` và nhà cung cấp thanh toán bên ngoài. Các số liệu sau **hoàn toàn giả định** để minh họa cách triage.
+Suppose an e-commerce system consists of `edge-gateway`, `checkout-api`, `payment-adapter`, and an external payment provider. The following figures are **purely hypothetical** to illustrate triage.
 
-| Thời điểm (ICT, UTC+7) | Quan sát | Hành động / suy luận |
+| Time (ICT, UTC+7) | Observation | Action / Inference |
 |---|---|---|
-| 14:02 | Alert `High5xxRate` tại `edge-gateway` cho route checkout | Nhận alert, lưu ID và đồ thị, mở hồ sơ |
-| 14:04 | Synthetic checkout ở hai điểm đo thất bại; các route tìm kiếm vẫn ổn | Ảnh hưởng hiện tập trung ở checkout |
-| 14:06 | Tỷ lệ lỗi checkout tăng từ gần 0% lên khoảng 18% trên lưu lượng đáng kể | Xác nhận suy giảm hướng người dùng; đánh giá severity tạm |
-| 14:07 | Nhiều trace lỗi đi từ `checkout-api` sang `payment-adapter` và kết thúc bằng timeout | Xếp adapter và dependency bên ngoài thành ứng viên ưu tiên |
-| 14:09 | Độ trễ p95 của adapter tăng mạnh; chưa có bằng chứng provider gặp sự cố | Tăng độ tin cậy với hướng điều tra adapter, chưa chốt root cause |
-| 14:11 | Owner adapter nhận điều tra; Incident Commander được thông báo theo mức ảnh hưởng | Bàn giao evidence, phân công kiểm tra connection pool và provider |
+| 14:02 | `High5xxRate` alert fires at `edge-gateway` for the checkout route | Acknowledge alert, save ID and graph, open record |
+| 14:04 | Synthetic checkout fails at two probe locations; search routes remain healthy | Impact currently appears concentrated on checkout |
+| 14:06 | Checkout error rate jumps from near 0% to ~18% across significant traffic | Confirm user-facing degradation; assign provisional severity |
+| 14:07 | Many failing traces go from `checkout-api` to `payment-adapter` and end in timeout | Rank adapter and external dependency as top candidates |
+| 14:09 | Adapter p95 latency rises sharply; no evidence yet of provider outage | Increase confidence in adapter investigation track, do not lock in root cause |
+| 14:11 | Adapter owner takes over investigation; Incident Commander notified based on impact | Hand over evidence, assign connection pool and provider checks |
 
-**Những gì đã biết:** một tỷ lệ đáng kể yêu cầu checkout thất bại; triệu chứng xác minh từ synthetic và metrics; các trace lỗi thường dừng ở lời gọi adapter.
+**What is known:** a significant share of checkout requests are failing; symptom is verified by synthetics and metrics; failing traces typically stop at the adapter call.
 
-**Những gì chưa biết:** lỗi nằm trong adapter, kết nối mạng hay nhà cung cấp bên ngoài; tất cả vùng và nhóm khách có cùng bị ảnh hưởng hay không; có thay đổi cấu hình nào liên quan hay không.
+**What is unknown:** whether the fault is in the adapter, network connectivity, or the external provider; whether all regions and customer groups are affected; whether any configuration change is involved.
 
-Ví dụ một bản ghi triage đầy đủ:
+Example of a complete triage record:
 
 ```yaml
 incident_id: INC-EXAMPLE-001
@@ -223,83 +223,83 @@ state: investigating
 first_seen: "14:02 ICT"
 environment: production
 affected_journey: checkout
-observed_symptom: "HTTP 502/timed out requests, ~18% trong cửa sổ 5 phút"
-confirmed_scope: "Route checkout tại hai điểm synthetic; phạm vi khách hàng còn cần đo"
-severity: "provisional; áp dụng ma trận nội bộ"
+observed_symptom: "HTTP 502/timed out requests, ~18% in 5-minute window"
+confirmed_scope: "Checkout route at two synthetic locations; customer scope still to be measured"
+severity: "provisional; apply internal matrix"
 suspected_services:
   - name: payment-adapter
     confidence: medium
-    evidence: "Trace timeout ở downstream call; p95 adapter tăng"
+    evidence: "Trace timeouts on downstream call; adapter p95 increased"
   - name: external-payment-provider
     confidence: low
-    evidence: "Là phụ thuộc của adapter; chưa xác minh trạng thái provider"
+    evidence: "Dependency of adapter; provider status not yet verified"
 known_unknowns:
-  - "Phạm vi theo region và tenant"
-  - "Adapter hay provider gây timeout"
+  - "Scope by region and tenant"
+  - "Whether adapter or provider is causing timeout"
 next_checks:
-  - "Kiểm tra connection pool và error logs của adapter"
-  - "So sánh timeout theo region; kiểm tra trạng thái provider"
-owner: "On-call của payment-adapter"
-communications: "Đã báo Incident Commander theo quy trình"
-evidence_links: "Liên kết alert, dashboard và trace phải được điền trong ticket thực"
-next_update: "Theo nhịp cập nhật của incident"
+  - "Inspect adapter connection pool and error logs"
+  - "Compare timeouts by region; check provider status"
+owner: "payment-adapter on-call"
+communications: "Incident Commander notified per procedure"
+evidence_links: "Alert, dashboard, and trace links must be filled in the real ticket"
+next_update: "Per incident update cadence"
 ```
 
-Đặt `payment-adapter` ở vị trí nghi ngờ không có nghĩa đội adapter chịu lỗi. Mục đích là chuyển người có chuyên môn và bằng chứng đến nơi cần xác minh nhanh nhất; postmortem sau này phải phân tích hệ thống và điều kiện góp phần, không quy trách nhiệm cá nhân.
+Placing `payment-adapter` in the suspected list does not mean the adapter team is at fault. The purpose is to bring people with domain expertise and evidence to the place needing the fastest verification; the later postmortem must analyze systems and contributing conditions, not blame individuals.
 
-## 8. Mẫu bàn giao ngắn cho Incident Commander hoặc đội tiếp nhận
+## 8. Short Handoff Template for the Incident Commander or Receiving Team
 
-Khi trao đổi khẩn cấp, dùng câu ngắn, ưu tiên thông tin có thể hành động:
+In urgent communications, use short sentences and prioritize actionable information:
 
 ```text
-[Thời gian / múi giờ] [ID incident] [Trạng thái]
-Ảnh hưởng: hành trình nào, production/staging, region, tỷ lệ lỗi/độ trễ.
-Bằng chứng: alert, metric, synthetic, trace ID và liên kết liên quan.
-Dịch vụ bị nghi ngờ: tên + confidence + lý do.
-Chưa rõ: các giả thuyết hoặc khoảng trống dữ liệu.
-Đã làm: xác nhận, liên kết alert, escalation hoặc kiểm tra an toàn.
-Đề nghị: owner/đội cần hỗ trợ, phép kiểm chứng tiếp theo.
-Lần cập nhật tiếp: thời điểm hoặc cadence theo runbook.
+[Time / timezone] [Incident ID] [Status]
+Impact: which journey, production/staging, region, error rate/latency.
+Evidence: alert, metric, synthetic, trace ID, and related links.
+Suspected services: name + confidence + reason.
+Unknowns: hypotheses or data gaps.
+Actions taken: acknowledgment, alert linking, escalation, or safety checks.
+Request: owner/team needed for support, next verification check.
+Next update: timestamp or cadence per runbook.
 ```
 
-Ví dụ: “14:11 ICT, INC-EXAMPLE-001: production checkout lỗi khoảng 18% trong 5 phút, synthetic hai vị trí cùng thất bại. Trace cho thấy nhiều timeout tại lời gọi `payment-adapter`; nghi ngờ adapter mức trung bình, chưa rõ provider. Đã chuyển owner adapter, đề nghị kiểm tra pool kết nối và latency provider. Sẽ cập nhật theo nhịp incident.”
+Example: "14:11 ICT, INC-EXAMPLE-001: production checkout failing ~18% over 5 minutes, synthetics failing in two locations. Traces show many timeouts on the `payment-adapter` call; medium suspicion on adapter, provider status unknown. Transferred to adapter owner, requesting connection pool and provider latency check. Will update per incident cadence."
 
-Người phát thông tin rộng hơn cho khách hàng hoặc các bên liên quan tuân theo vai trò truyền thông và tần suất do Incident Command quy định; không đưa giả thuyết kỹ thuật chưa kiểm chứng ra ngoài như nguyên nhân chính thức.
+Whoever communicates more broadly to customers or stakeholders follows the communication role and cadence set by Incident Command; do not release unverified technical hypotheses externally as the official cause.
 
-## 9. Sai lầm thường gặp và cách tránh
+## 9. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Hệ quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Coi nhãn `service` của alert là root cause | Điều tra nhầm đội hoặc thành phần | Lần theo request và tìm bằng chứng bổ sung |
-| Chỉ nhìn tỷ lệ lỗi mà không nhìn mẫu số | Đánh giá quá mức hoặc quá thấp | Ghi cả tỷ lệ, request count và cửa sổ thời gian |
-| Coi “không thấy lỗi trên dashboard” là hệ thống khỏe | Bỏ sót lỗi monitoring hoặc góc nhìn người dùng | Đối chiếu freshness và synthetic/user reports |
-| Đợi có RCA mới báo incident | Chậm huy động và khắc phục | Escalate dựa trên ảnh hưởng và rủi ro tạm tính |
-| Gộp tất cả alert cùng thời gian | Che mất nhiều nguyên nhân độc lập | Kiểm tra quan hệ triệu chứng, topology và phạm vi |
-| Chỉ ghi suy luận, không ghi link và timestamp | Đồng đội không tái hiện được | Lưu facts, evidence, hypothesis, next check |
-| Không có owner sau khi acknowledge | Cảnh báo bị bỏ quên | Chỉ rõ người chịu trách nhiệm bước tiếp theo |
-| Công bố “đã khôi phục” khi alert im lặng | Kết thúc sớm trong khi khách vẫn lỗi | Xác nhận khôi phục bằng SLI và hành trình thực tế |
+| Treating the alert's `service` label as root cause | Wrong team or component investigated | Trace the request path and gather supporting evidence |
+| Looking only at error rate without the denominator | Overestimating or underestimating impact | Record rate, request count, and time window together |
+| Treating "no errors on dashboard" as healthy | Missing monitoring failures or user perspective | Cross-check freshness and synthetic/user reports |
+| Waiting for RCA before declaring an incident | Delayed mobilization and remediation | Escalate based on impact and provisional risk |
+| Merging all alerts from the same time window | Masks multiple independent causes | Check symptom relationship, topology, and scope |
+| Recording only inferences without links and timestamps | Teammates cannot reproduce observations | Save facts, evidence, hypotheses, and next checks |
+| Leaving no owner after acknowledging | Alert gets forgotten | Explicitly name who owns the next step |
+| Declaring "recovered" when the alert goes silent | Premature closure while customers still fail | Verify recovery via SLIs and real user journeys |
 
-## 10. Tình huống tự kiểm tra
+## 10. Self-Check Scenarios
 
-**Tình huống A.** Dashboard cho thấy `api-gateway` 5xx tăng, nhưng cùng thời điểm ba service khác cũng timeout khi gọi `auth-service`. Service nào nên điều tra trước?  
-**Gợi ý trả lời:** `auth-service` hoặc phụ thuộc chung của nó là ứng viên ưu tiên vì có nhiều nguồn cùng chỉ về một nhánh; gateway vẫn là nơi thấy triệu chứng. Kiểm tra tracing, error logs và sức khỏe của auth rồi cập nhật confidence.
+**Scenario A.** The dashboard shows `api-gateway` 5xx increasing, while at the same time three other services also time out calling `auth-service`. Which service should be investigated first?  
+**Suggested answer:** `auth-service` or its shared dependency is the priority candidate because multiple sources point to the same branch; the gateway remains where the symptom is visible. Inspect tracing, error logs, and auth health, then update confidence.
 
-**Tình huống B.** Tỷ lệ 5xx của một endpoint là 50%, nhưng chỉ có hai request trong 10 phút; synthetic ở hai điểm vẫn thành công. Có nên khẳng định đang xảy ra incident nghiêm trọng?  
-**Gợi ý trả lời:** Chưa đủ dữ liệu. Kiểm tra lưu lượng thường lệ, thời gian lấy mẫu, loại request lỗi, ảnh hưởng thực tế và các tín hiệu độc lập; nếu endpoint nghiệp vụ quan trọng và gần như không có lưu lượng thì cần chủ động kiểm tra hơn, không tự kết luận an toàn.
+**Scenario B.** An endpoint's 5xx rate is 50%, but there were only two requests in 10 minutes; synthetics in two locations still succeed. Should a major incident be declared?  
+**Suggested answer:** Not enough data yet. Check normal traffic patterns, sampling window, type of failing requests, actual impact, and independent signals; if it is a critical business endpoint with almost no traffic, investigate more proactively rather than assuming it is safe.
 
-**Tình huống C.** Hệ thống metrics ngừng cập nhật đúng lúc người dùng báo không đăng nhập được. Có nên đóng alert vì không còn series 5xx?  
-**Gợi ý trả lời:** Không. Ghi rõ telemetry không đáng tin, xác minh từ logs, synthetic, thông tin người dùng và hệ thống đo độc lập; cân nhắc cả sự cố observability.
+**Scenario C.** The metrics system stops updating right when users report they cannot log in. Should the alert be closed because the 5xx series disappeared?  
+**Suggested answer:** No. Explicitly note that telemetry is unreliable, verify via logs, synthetics, user reports, and independent measurement systems; also consider an observability incident.
 
-## 11. Checklist hoàn tất triage
+## 11. Triage Completion Checklist
 
-- [ ] Đã có người nhận và hồ sơ/ticket liên kết với cảnh báo gốc.
-- [ ] Đã ghi mốc thời gian, múi giờ, môi trường, vùng và triệu chứng.
-- [ ] Đã kiểm tra độ mới và độ tin cậy của dữ liệu quan sát.
-- [ ] Đã ghi phạm vi ảnh hưởng người dùng hoặc nêu rõ phần chưa biết.
-- [ ] Đã gán mức ưu tiên/severity **tạm thời** theo quy trình của đội.
-- [ ] Đã phân biệt service phát cảnh báo với service bị nghi ngờ.
-- [ ] Đã có danh sách ứng viên, mức tin cậy, bằng chứng và kiểm tra tiếp theo.
-- [ ] Đã có owner, quyết định escalation và lịch cập nhật.
-- [ ] Đã chia sẻ liên kết metrics/logs/traces phù hợp quyền truy cập, không lộ dữ liệu nhạy cảm.
+- [ ] Someone has acknowledged ownership and linked the record/ticket to the original alert.
+- [ ] Timestamps, timezone, environment, region, and symptom are recorded.
+- [ ] Data freshness and reliability of observability sources have been checked.
+- [ ] User impact scope is recorded or unknowns are explicitly stated.
+- [ ] A **provisional** priority/severity has been assigned per team process.
+- [ ] The alerting service is distinguished from the suspected service(s).
+- [ ] A list of candidates, confidence levels, evidence, and next checks is documented.
+- [ ] An owner, escalation decision, and update schedule are in place.
+- [ ] Metrics/logs/traces links are shared with proper access controls and no sensitive data exposed.
 
-**Đầu ra quan trọng nhất của bước intake:** một bản ghi chung, có thể kiểm chứng và có chủ sở hữu, cho phép đội xử lý bắt đầu điều tra hoặc giảm thiểu mà không phải dựng lại bối cảnh từ đầu. Root cause và xác nhận phục hồi được xử lý tiếp ở các giai đoạn sau của quy trình quản lý sự cố.
+**The most important output of the intake step:** a shared, verifiable, and owned record that lets the response team start investigating or mitigating without rebuilding context from scratch. Root cause and recovery verification are handled in later stages of the incident management process.

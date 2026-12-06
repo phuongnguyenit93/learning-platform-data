@@ -1,128 +1,128 @@
-# Phân tích mẫu truy cập của danh mục sản phẩm, đơn hàng và quan hệ khách hàng
+# Access Pattern Analysis for Product Catalog, Orders, and Customer Relationships
 
-Chọn cơ sở dữ liệu NoSQL bắt đầu từ câu hỏi ứng dụng phải trả lời, cách dữ liệu thay đổi và điều gì không được phép sai. Một danh mục sản phẩm có thể hợp với document, một thẻ sản phẩm được đọc liên tục có thể hưởng lợi từ cache key-value, lịch sử đơn hàng có thể cần một bảng wide-column theo khách hàng, còn truy vấn nhiều bước quan hệ có thể phù hợp với graph. Tuy nhiên, tên của thực thể không đủ để quyết định công nghệ.
+Choosing a NoSQL database starts with the questions the application must answer, how data changes, and what must never go wrong. A product catalog may fit documents, a frequently read product card may benefit from a key-value cache, order history may need a wide-column table keyed by customer, and multi-hop relationship queries may fit a graph. However, the name of an entity alone is not enough to decide the technology.
 
-Bài thực hành này phân tích một cửa hàng trực tuyến có ứng dụng Java. Mục tiêu là chuyển yêu cầu sản phẩm thành hợp đồng truy cập dữ liệu, từ đó quyết định khi nào dùng MongoDB, Redis, Cassandra và Neo4j. Thiết kế tham chiếu dùng MongoDB giữ dữ liệu nghiệp vụ gốc; các kho còn lại phục vụ những nhu cầu đọc cụ thể. Đây là một phương án để so sánh và thực hành, không phải yêu cầu mọi hệ thống thương mại đều phải vận hành bốn cơ sở dữ liệu.
+This lab analyzes an online store with a Java application. The goal is to turn product requirements into data access contracts, and from there decide when to use MongoDB, Redis, Cassandra, and Neo4j. The reference design uses MongoDB to hold authoritative business data; the remaining stores serve specific read needs. This is one option for comparison and practice, not a requirement that every commercial system run four databases.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Mô tả mỗi thao tác bằng khóa, bộ lọc, thứ tự, kích thước kết quả và yêu cầu mới nhất của dữ liệu.
-- Phân biệt dữ liệu gốc với bản sao dành cho truy vấn; xác định nơi thực thi bất biến nghiệp vụ.
-- Thiết kế chỉ mục MongoDB, khóa Redis, partition Cassandra và quan hệ Neo4j từ cùng một bộ yêu cầu.
-- Giải thích hành vi khi timeout, ghi trùng, sự kiện đến muộn hoặc một kho đọc ngừng hoạt động.
-- Chọn driver Java và ranh giới giao dịch phù hợp với từng mô hình.
+- Describe each operation by keys, filters, ordering, result size, and data freshness requirements.
+- Distinguish authoritative data from query projections; identify where business invariants are enforced.
+- Design MongoDB indexes, Redis keys, Cassandra partitions, and Neo4j relationships from the same set of requirements.
+- Explain behavior during timeouts, duplicate writes, out-of-order/late events, or when a read store is down.
+- Choose a Java driver and transaction boundaries suitable for each model.
 
-## 1. Tình huống và giới hạn nghiệp vụ
+## 1. Scenario and Business Boundaries
 
-Cửa hàng phục vụ nhiều đơn vị kinh doanh, được phân biệt bằng `tenantId`. Khách hàng xem sản phẩm trong một danh mục, mở trang chi tiết, đặt hàng, xem đơn cũ và theo dõi những khách hàng có hồ sơ công khai. Hệ thống có thể gợi ý khách hàng ở khoảng cách hai bước trong mạng theo dõi.
+The store serves multiple business units, distinguished by `tenantId`. Customers browse products in a category, open detail pages, place orders, view past orders, and follow customers with public profiles. The system can recommend customers within two hops in the follow network.
 
-Phạm vi bài thực hành gồm:
+The lab scope includes:
 
-| Nhóm dữ liệu | Dữ kiện cần quản lý | Đặc điểm quan trọng |
+| Data group | Facts to manage | Important characteristics |
 |---|---|---|
-| Danh mục sản phẩm | Tên, danh mục chính, trạng thái bán, thuộc tính, giá và phiên bản chào bán | Đọc nhiều; thuộc tính có thể khác nhau giữa loại sản phẩm |
-| Tồn kho | Số lượng có thể bán và số lượng đã giữ | Ghi cạnh tranh; không được giữ vượt số lượng có thể bán |
-| Đơn hàng | Khách hàng, các dòng hàng, giá đã chấp nhận, trạng thái và thời điểm tạo | Cần chống tạo trùng; lịch sử giá phải ổn định |
-| Khách hàng | Định danh, hồ sơ công khai và trạng thái tài khoản | Có yêu cầu kiểm soát quyền truy cập |
-| Quan hệ | Khách hàng A theo dõi B; quan hệ chặn được quản lý riêng | Có hướng; có thể tạo, hủy và duyệt qua nhiều bước |
+| Product catalog | Name, primary category, sales status, attributes, price, and offer version | Read-heavy; attributes may vary across product types |
+| Inventory | Available-to-sell quantity and reserved quantity | Contended writes; must not reserve beyond available quantity |
+| Orders | Customer, line items, accepted price, status, and creation timestamp | Needs deduplication; price history must remain stable |
+| Customers | Identifier, public profile, and account status | Has access control requirements |
+| Relationships | Customer A follows B; block relationships are managed separately | Directed; can be created, removed, and traversed across multiple hops |
 
-Thanh toán là quy trình bất đồng bộ bên ngoài giao dịch tạo đơn. Đơn mới ở trạng thái `PENDING_PAYMENT` và giữ tồn kho trong một khoảng thời gian nghiệp vụ quy định. Thanh toán thất bại hoặc hết hạn cần một bước chuyển trạng thái hoàn lại phần tồn kho đã giữ. Một giao dịch MongoDB không thể bao gồm lời gọi nhà cung cấp thanh toán.
+Payment is an asynchronous process outside the order creation transaction. A new order starts in `PENDING_PAYMENT` and holds inventory for a defined business duration. Failed or expired payment requires a state transition that releases the reserved inventory. A MongoDB transaction cannot include a call to a payment provider.
 
-Mỗi tenant dùng một loại tiền cho một chào bán tại một thời điểm. Giá được biểu diễn bằng số nguyên theo đơn vị tiền nhỏ nhất, ví dụ `priceMinor`, kèm `currency`. Không so sánh hoặc sắp xếp trực tiếp giá của các đồng tiền khác nhau. Phép nhân số lượng với đơn giá và phép cộng tổng cần kiểm tra tràn số.
+Each tenant uses one currency for an offer at a given time. Prices are represented as integers in the smallest currency unit, such as `priceMinor`, accompanied by `currency`. Do not directly compare or sort prices of different currencies. Multiplying quantity by unit price and summing totals require overflow checks.
 
-## 2. Từ màn hình thành hợp đồng truy cập
+## 2. From Screens to Access Contracts
 
-Yêu cầu “cần quản lý sản phẩm” quá rộng để thiết kế. Hãy viết lại thành các thao tác có thể đo và kiểm thử.
+A requirement like "need to manage products" is too broad for design. Rewrite it into measurable and testable operations.
 
-Một mẫu truy cập tối thiểu có dạng:
-
-```text
-Tên thao tác:
-Người gọi và phạm vi tenant:
-Khóa hoặc điểm bắt đầu:
-Bộ lọc:
-Thứ tự:
-Số bản ghi tối đa:
-Tần suất và mức đồng thời:
-Yêu cầu mới nhất của dữ liệu:
-Bất biến khi ghi:
-Hành vi khi không tìm thấy, timeout hoặc thử lại:
-```
-
-Ví dụ, “xem danh mục” trở thành:
+A minimal access pattern looks like:
 
 ```text
-Tên: listActiveProductsByCategory
-Phạm vi: một tenant, một danh mục chính, một currency
-Bộ lọc: status = ACTIVE
-Thứ tự: priceMinor tăng dần, _id tăng dần để phá hòa
-Kết quả: tối đa 24 thẻ sản phẩm mỗi lần
-Phân trang: cursor chứa giá và _id cuối trang
-Nhất quán: chấp nhận danh sách thay đổi trong khi người dùng duyệt
-Ghi chú: trang thanh toán phải xác minh lại giá và tình trạng bán
+Operation name:
+Caller and tenant scope:
+Key or entry point:
+Filters:
+Ordering:
+Maximum records:
+Frequency and concurrency:
+Data freshness requirement:
+Write invariants:
+Behavior on not found, timeout, or retry:
 ```
 
-Con số 24 là quyết định giao diện trong bài thực hành, không phải giới hạn của MongoDB. Tương tự, mục tiêu độ trễ, tải và độ trễ đồng bộ phải được nhóm sản phẩm cùng nhóm vận hành xác định, thay vì được suy ra từ tên công nghệ.
+For example, "browse category" becomes:
 
-### Ma trận truy cập ban đầu
+```text
+Name: listActiveProductsByCategory
+Scope: one tenant, one primary category, one currency
+Filter: status = ACTIVE
+Ordering: priceMinor ascending, _id ascending as tie-breaker
+Result: up to 24 product cards per request
+Pagination: cursor containing price and _id of the last item on the page
+Consistency: accepts list changes while the user paginates
+Notes: checkout page must re-verify price and sales availability
+```
 
-| Mã | Thao tác | Điểm bắt đầu và thứ tự | Yêu cầu đúng đắn | Ứng viên |
+The number 24 is a UI decision in this lab, not a MongoDB limit. Likewise, latency, load, and sync lag targets must be defined jointly by the product and operations teams rather than inferred from a technology's name.
+
+### Initial Access Matrix
+
+| Code | Operation | Entry point and ordering | Correctness requirements | Candidates |
 |---|---|---|---|---|
-| C1 | Lấy chi tiết một sản phẩm | `tenantId + productId` | Có thể cache thông tin hiển thị; thanh toán phải đọc lại dữ liệu gốc | MongoDB; Redis làm cache |
-| C2 | Liệt kê sản phẩm đang bán | Tenant, danh mục chính, tiền tệ; giá và ID tăng dần | Phân trang ổn định khi giá bằng nhau; không yêu cầu ảnh chụp toàn bộ phiên duyệt | MongoDB với chỉ mục phù hợp |
-| C3 | Thay đổi một chào bán | Product ID và phiên bản kỳ vọng | Phát hiện cập nhật cạnh tranh | MongoDB với điều kiện phiên bản |
-| O1 | Tạo đơn và giữ tồn kho | Khách hàng, khóa yêu cầu, các dòng hàng | Chống tạo trùng; không giữ quá tồn kho; tất cả dòng thành công hoặc cùng thất bại | Giao dịch MongoDB |
-| O2 | Xem một đơn cụ thể | Tenant, order ID, người được phép xem | Trạng thái nghiệp vụ chính xác tại thời điểm đọc | MongoDB |
-| O3 | Xem lịch sử đơn của khách | Tenant, customer ID; mới trước | Có thể chấp nhận bản chiếu cập nhật chậm theo ngưỡng đã thống nhất | MongoDB ban đầu; Cassandra khi có căn cứ |
-| O4 | Đổi trạng thái đơn | Order ID, trạng thái và phiên bản kỳ vọng | Chỉ cho phép chuyển trạng thái hợp lệ; chống xử lý lặp | MongoDB |
-| R1 | Theo dõi hoặc hủy theo dõi | Tenant, người theo dõi, người được theo dõi | Một quan hệ có hướng hợp lệ cho một cặp; kiểm tra quyền tại nguồn | MongoDB giữ dữ liệu gốc |
-| R2 | Liệt kê người đang theo dõi | Tenant và customer ID | Có giới hạn kết quả; có thể đọc bản chiếu | MongoDB hoặc Neo4j |
-| R3 | Gợi ý khách hàng hai bước | Tenant và customer ID; đường đi tối đa hai cạnh | Loại chính mình, người đã theo dõi; kiểm tra quy tắc hiển thị | Neo4j nếu việc duyệt graph mang lại lợi ích |
+| C1 | Get single product details | `tenantId + productId` | Display info can be cached; checkout must re-read authoritative data | MongoDB; Redis as cache |
+| C2 | List active products | Tenant, primary category, currency; price and ID ascending | Stable pagination on equal prices; no full-session snapshot required | MongoDB with suitable index |
+| C3 | Update an offer | Product ID and expected version | Detect concurrent updates | MongoDB with version condition |
+| O1 | Place order and reserve inventory | Customer, request key, line items | Prevent duplicates; never over-reserve inventory; all lines succeed or all fail | MongoDB transaction |
+| O2 | View a specific order | Tenant, order ID, authorized viewer | Accurate business status at read time | MongoDB |
+| O3 | View customer order history | Tenant, customer ID; newest first | Can accept an eventually updated projection within an agreed threshold | MongoDB initially; Cassandra when justified |
+| O4 | Change order status | Order ID, expected status and version | Only allow valid state transitions; prevent duplicate processing | MongoDB |
+| R1 | Follow or unfollow | Tenant, follower, followee | At most one active directed relationship per pair; check permissions at source | MongoDB holding authoritative data |
+| R2 | List following | Tenant and customer ID | Bounded results; can read projection | MongoDB or Neo4j |
+| R3 | Two-hop customer recommendations | Tenant and customer ID; path up to two edges | Exclude self and already followed; check visibility rules | Neo4j if graph traversal provides clear benefit |
 
-Ma trận này cho thấy một thực thể có thể xuất hiện trong nhiều mô hình. Đơn hàng là document khi cần lưu trọn ảnh chụp đặt hàng, đồng thời là một hàng trong bảng phục vụ lịch sử theo khách. Hai biểu diễn phục vụ hai câu hỏi khác nhau.
+This matrix shows that a single entity can appear in multiple models. An order is a document when storing the complete checkout snapshot, and also a row in a table serving per-customer history. The two representations answer two different questions.
 
-## 3. Đặt bất biến trước khi chọn kho dữ liệu
+## 3. Define Invariants Before Choosing Data Stores
 
-Bất biến là điều phải đúng kể cả khi nhiều yêu cầu chạy đồng thời hoặc một kết nối bị ngắt.
+Invariants are rules that must hold true even when multiple requests run concurrently or a connection drops.
 
-### 3.1. Bất biến của đơn hàng
+### 3.1. Order Invariants
 
-1. Mỗi cặp `(tenantId, customerId, requestId)` chỉ tạo một đơn.
-2. Dùng lại cùng `requestId` với nội dung khác phải bị từ chối, không trả một kết quả thành công gây hiểu nhầm.
-3. Giá trên đơn là ảnh chụp giá được khách chấp nhận tại thời điểm đặt, không được tra ngược từ sản phẩm hiện tại để hiển thị lịch sử.
-4. Một yêu cầu giữ hàng phải kiểm tra và cập nhật tồn kho bằng thao tác có điều kiện, không tách thành “đọc còn hàng” rồi “trừ sau”.
-5. Tạo đơn và tạo sự kiện cho đơn phải cùng thành công trong nguồn dữ liệu gốc.
-6. Hoàn tồn kho do hủy hoặc hết hạn chỉ được thực hiện một lần cho lần giữ hàng tương ứng.
+1. Each `(tenantId, customerId, requestId)` tuple creates at most one order.
+2. Reusing the same `requestId` with different content must be rejected rather than returning a misleading success result.
+3. Prices on an order are a snapshot accepted by the customer at checkout time, never looked up retroactively from the current product for history display.
+4. A reservation request must check and update inventory via a conditional operation, not split into "read available" and "subtract later".
+5. Creating the order and creating the order event must succeed together in the authoritative data source.
+6. Releasing inventory due to cancellation or expiration must happen at most once for the corresponding reservation.
 
-Khóa `requestId` cần tồn tại đủ lâu để đáp ứng thời hạn thử lại của nghiệp vụ. Xóa bản ghi chống trùng quá sớm có thể biến một yêu cầu đến muộn thành đơn mới.
+The `requestId` key must live long enough to cover the business retry window. Deleting deduplication records too early can turn a late retry into a new order.
 
-### 3.2. Bất biến của quan hệ khách hàng
+### 3.2. Customer Relationship Invariants
 
-- Cặp theo dõi có hướng: A theo dõi B không suy ra B theo dõi A.
-- Không cho tạo quan hệ xuyên tenant hoặc theo dõi chính mình nếu nghiệp vụ cấm.
-- Một cặp không có nhiều quan hệ đang hoạt động.
-- Thao tác chặn hoặc thay đổi quyền riêng tư phải được kiểm tra ở nguồn có thẩm quyền khi thực hiện hành động nhạy cảm.
+- Follow pairs are directed: A following B does not imply B follows A.
+- Cross-tenant relationships or self-follows must be disallowed if prohibited by business rules.
+- A pair cannot have multiple active relationships.
+- Blocking or privacy changes must be checked against the authoritative source when performing sensitive actions.
 
-Một graph phục vụ gợi ý có thể chậm hơn nguồn dữ liệu. Vì vậy, kết quả gợi ý không tự trở thành bằng chứng rằng người dùng có quyền xem hồ sơ riêng tư hay thực hiện một thao tác.
+A recommendation graph can lag behind the data source. Therefore, recommendation results do not themselves prove that a user has permission to view a private profile or perform an action.
 
-## 4. Xác định dữ liệu gốc và các bản chiếu
+## 4. Identify Authoritative Data and Projections
 
-Thiết kế tham chiếu phân vai như sau:
+The reference design assigns roles as follows:
 
-| Kho | Vai trò trong bài thực hành | Có thể dựng lại từ nguồn? |
+| Store | Role in the lab | Rebuildable from source? |
 |---|---|---|
-| MongoDB | Nguồn cho sản phẩm, tồn kho, đơn, tài khoản và quan hệ nghiệp vụ; lưu outbox | Cần chính sách sao lưu và phục hồi riêng |
-| Redis | Cache thẻ hoặc chi tiết sản phẩm | Có, từ MongoDB |
-| Cassandra | Bản chiếu lịch sử đơn theo khách và khoảng thời gian | Có, nếu còn đủ dữ liệu nguồn và cơ chế phát lại |
-| Neo4j | Bản chiếu graph theo dõi để duyệt quan hệ | Có, từ trạng thái hoặc sự kiện quan hệ ở MongoDB |
+| MongoDB | Source for products, inventory, orders, accounts, and business relationships; stores outbox | Needs its own backup and recovery policy |
+| Redis | Cache for product cards or details | Yes, from MongoDB |
+| Cassandra | Order history projection by customer and time bucket | Yes, if sufficient source data and replay mechanism remain |
+| Neo4j | Follow-graph projection for relationship traversal | Yes, from relationship state or events in MongoDB |
 
-“Có thể dựng lại” chỉ đúng nếu nhóm đã giữ đủ dữ liệu nguồn, xử lý được việc xóa dữ liệu và đã thử quy trình dựng lại. Không nên xem đây là một đặc tính tự có của cache hoặc bản chiếu.
+"Rebuildable" is only true if the team retains sufficient source data, handles deletions properly, and has tested the rebuild procedure. It should not be assumed as an automatic property of any cache or projection.
 
 ```mermaid
 flowchart LR
-    J[Ứng dụng Java] --> M[(MongoDB: dữ liệu gốc)]
+    J[Java Application] --> M[(MongoDB: authoritative data)]
     M --> O[Outbox relay]
-    O --> B[Luồng sự kiện]
+    O --> B[Event stream]
     B --> RC[Cache invalidator]
     B --> CP[Order projector]
     B --> GP[Relationship projector]
@@ -134,15 +134,15 @@ flowchart LR
     J --> N
 ```
 
-Sơ đồ không có nghĩa rằng request tạo đơn phải chờ cả bốn kho trả lời. Kết quả nghiệp vụ được quyết định bởi giao dịch tại nguồn. Các bản chiếu cập nhật sau đó, với trạng thái và độ trễ có thể quan sát được.
+The diagram does not mean an order placement request waits for all four stores to respond. The business outcome is decided by the transaction at the source. Projections update asynchronously afterward, with observable status and lag.
 
-Trong một hệ thống nhỏ, phương án khởi đầu hợp lý có thể chỉ dùng MongoDB cho cả ba nhóm dữ liệu. Redis, Cassandra hoặc Neo4j được thêm khi mẫu truy cập, độ trễ hoặc khả năng biểu diễn truy vấn tạo ra lợi ích đo được so với chi phí vận hành.
+In a small system, a reasonable starting point may be using only MongoDB for all three data groups. Redis, Cassandra, or Neo4j are added when access patterns, latency, or query expressiveness yield measurable benefits over operational cost.
 
-## 5. Danh mục sản phẩm: document và key-value
+## 5. Product Catalog: Document and Key-Value
 
-### 5.1. Document theo ranh giới đọc và cập nhật
+### 5.1. Documents Shaped by Read and Update Boundaries
 
-Một sản phẩm có thể được biểu diễn như sau; đây là JSON minh họa, không phải quy ước bắt buộc cho kiểu ID trong driver:
+A product can be represented as follows; this is illustrative JSON, not a mandatory convention for driver ID types:
 
 ```json
 {
@@ -161,13 +161,13 @@ Một sản phẩm có thể được biểu diễn như sau; đây là JSON min
 }
 ```
 
-Nhúng các thuộc tính thường được đọc cùng sản phẩm giúp thao tác C1 lấy đủ thông tin bằng một lần đọc. Không nhúng toàn bộ đơn hàng hoặc mọi khách từng mua vào document sản phẩm: những danh sách đó tăng không giới hạn và có nhịp cập nhật khác nhau.
+Embedding attributes commonly read with the product allows operation C1 to fetch complete information in a single read. Do not embed all orders or every customer who ever bought the product into the product document: those lists grow unboundedly and update at different cadences.
 
-Tồn kho được tách thành document riêng theo SKU và địa điểm tồn kho nếu nghiệp vụ có nhiều kho. Trong bài thực hành đơn giản, một sản phẩm có một bản ghi tồn kho. Khi mở rộng sang biến thể hoặc nhiều kho, khóa giữ hàng phải theo đúng đơn vị tồn kho, không chỉ theo product ID.
+Inventory is split into separate documents by SKU and stock location if the business has multiple warehouses. In this simplified lab, one product has one inventory record. When scaling to variants or multiple warehouses, the reservation key must match the inventory unit, not just the product ID.
 
-### 5.2. Chỉ mục phải khớp bộ lọc và thứ tự
+### 5.2. Indexes Must Match Filters and Ordering
 
-Với C2, giả sử `primaryCategoryId` là trường đơn trị, một chỉ mục ứng viên là:
+For C2, assuming `primaryCategoryId` is single-valued, a candidate index is:
 
 ```javascript
 db.products.createIndex({
@@ -180,7 +180,7 @@ db.products.createIndex({
 })
 ```
 
-Truy vấn trang tiếp theo dùng cùng các điều kiện bằng nhau và cùng thứ tự:
+The next-page query uses the same equality conditions and the same ordering:
 
 ```javascript
 db.products.find({
@@ -197,40 +197,40 @@ db.products.find({
 .limit(24)
 ```
 
-Trang đầu bỏ điều kiện cursor. Cursor nên gắn với tenant, danh mục, tiền tệ và thứ tự đã dùng; máy chủ kiểm tra hoặc ký cursor để tránh dùng lại với một truy vấn khác. Kiểu `_id` và quy tắc so sánh phải nhất quán giữa dữ liệu lưu, cursor và driver.
+The first page omits the cursor condition. The cursor should be bound to the tenant, category, currency, and ordering used; the server validates or signs the cursor to prevent reuse with a different query. `_id` types and comparison rules must be consistent across stored data, cursor, and driver.
 
-Keyset pagination tránh phải bỏ qua một lượng lớn bản ghi như phân trang theo offset sâu. Nó không tạo ảnh chụp cố định cho toàn bộ phiên duyệt: khi giá sản phẩm thay đổi, sản phẩm có thể dịch chuyển qua ranh giới trang. Hợp đồng C2 đã chấp nhận đặc điểm này. Nếu cần xuất báo cáo trên một tập cố định, phải thiết kế quy trình xuất với ngữ nghĩa ảnh chụp riêng.
+Keyset pagination avoids skipping large numbers of records like deep offset pagination does. It does not create a fixed snapshot across the entire browsing session: when product prices change, items may shift across page boundaries. Contract C2 accepts this characteristic. If exporting a report over a fixed set is needed, an export workflow with separate snapshot semantics must be designed.
 
-Không tạo chỉ mục cho mọi thuộc tính trong `attributes` chỉ vì chúng tồn tại. Mỗi lựa chọn lọc hoặc sắp xếp mới cần được đối chiếu với tải ghi, dung lượng chỉ mục và kế hoạch thực thi. Truy vấn cùng danh mục nhưng sắp xếp theo thời điểm cập nhật có thể cần một chỉ mục khác.
+Do not create indexes on every attribute inside `attributes` merely because they exist. Every new filter or sort option must be weighed against write load, index size, and execution plans. Querying the same category sorted by update time may require a different index.
 
-### 5.3. Redis dùng cho một giá trị đã biết khóa
+### 5.3. Redis for a Single Value with a Known Key
 
-Redis phù hợp với câu hỏi “lấy thẻ sản phẩm này”, khi ứng dụng biết khóa và muốn tránh lặp lại phép dựng thẻ tốn kém.
+Redis fits the question "get this product card" when the application knows the key and wants to avoid repeating expensive card assembly.
 
 ```text
 Key: catalog:card:v1:{shop-a:p-101}
-Value: JSON chứa name, priceMinor, currency, offerVersion, imageUrl
-Expiry: do hợp đồng độ cũ và khả năng chịu tải nguồn quyết định
+Value: JSON containing name, priceMinor, currency, offerVersion, imageUrl
+Expiry: determined by staleness contract and source load capacity
 ```
 
-`v1` trong tên khóa là phiên bản cấu trúc cache; `offerVersion` trong giá trị là phiên bản nghiệp vụ. Hai trường này không thay thế nhau. Phần trong dấu ngoặc nhọn có ý nghĩa hash tag khi dùng Redis Cluster; chỉ nên dùng khi đã chủ động thiết kế cách phân phối khóa.
+`v1` in the key name is the cache structure version; `offerVersion` in the value is the business version. These two fields do not replace each other. The braced portion serves as a hash tag in Redis Cluster; use it only when key distribution has been intentionally designed.
 
-Luồng cache-aside:
+Cache-aside flow:
 
-1. Đọc khóa Redis.
-2. Nếu có, trả thẻ hiển thị theo hợp đồng chấp nhận dữ liệu cũ.
-3. Nếu không có, đọc MongoDB, tạo thẻ và ghi cache với thời hạn.
-4. Khi sản phẩm thay đổi, sự kiện outbox khiến consumer xóa hoặc làm mới khóa.
+1. Read the Redis key.
+2. If present, return the display card per the staleness contract.
+3. If absent, read MongoDB, build the card, and write the cache with an expiration.
+4. When the product changes, an outbox event triggers a consumer to delete or refresh the key.
 
-Xóa cache sau cập nhật không loại bỏ mọi cuộc đua. Một request có thể đọc dữ liệu cũ trước khi giao dịch cập nhật hoàn tất, rồi ghi lại cache sau lần xóa. TTL giúp giới hạn tác động trong điều kiện vận hành bình thường; luồng làm mới và vô hiệu hóa cần được thiết kế nếu có yêu cầu mạnh hơn. Luôn kiểm tra lại giá và khả năng bán khi đặt đơn.
+Deleting the cache after an update does not eliminate all races. A request may read stale data before the update transaction commits, then write back to the cache after the deletion. TTL limits impact under normal operating conditions; refresh and invalidation flows must be designed if stronger guarantees are needed. Always re-verify price and sellability when placing an order.
 
-Với khóa nóng vừa hết hạn, cần hạn chế nhiều request cùng truy cập nguồn bằng cơ chế gộp các lần nạp trong ứng dụng, thời hạn có độ lệch ngẫu nhiên và giới hạn đồng thời. Nếu có nhiều instance, một cơ chế đồng bộ chỉ trong tiến trình không bảo đảm gộp trên toàn cụm. Khi Redis lỗi, phải cân nhắc ngân sách tải MongoDB; bỏ qua cache không có nghĩa nguồn chịu được vô hạn request.
+For hot keys that just expired, limit concurrent requests hitting the source using in-application request coalescing, jittered expirations, and concurrency limits. Across multiple instances, in-process synchronization does not guarantee cluster-wide coalescing. When Redis fails, consider MongoDB's load budget; bypassing the cache does not mean the source can absorb unlimited traffic.
 
-Redis không thay thế chỉ mục MongoDB cho mọi bộ lọc danh mục. Cũng không dùng giá trị tồn kho trong cache để quyết định giữ hàng.
+Redis does not replace MongoDB indexes for arbitrary category filters. Nor should cached inventory values be used to make reservation decisions.
 
-## 6. Đơn hàng: ảnh chụp nghiệp vụ và giao dịch tại nguồn
+## 6. Orders: Business Snapshots and Source Transactions
 
-### 6.1. Nhúng dữ liệu cần giữ nguyên theo thời gian
+### 6.1. Embed Data That Must Remain Immutable Over Time
 
 ```json
 {
@@ -256,11 +256,11 @@ Redis không thay thế chỉ mục MongoDB cho mọi bộ lọc danh mục. Cũ
 }
 ```
 
-Tên, giá và phiên bản chào bán trên dòng đơn là ảnh chụp nghiệp vụ. Product ID vẫn được giữ để truy vết, nhưng thay đổi tên hoặc giá của sản phẩm sau này không sửa lịch sử đơn.
+Name, price, and offer version on an order line are business snapshots. Product ID is kept for traceability, but later product name or price changes do not alter order history.
 
-Giới hạn số dòng mỗi đơn là một phần hợp đồng đầu vào. Không để document hoặc giao dịch phát triển không giới hạn. Thông tin vận chuyển, thanh toán và dữ liệu cá nhân cần có chính sách truy cập, lưu giữ và xóa riêng.
+Limiting the number of lines per order is part of the input contract. Do not let documents or transactions grow unboundedly. Shipping, payment, and personal data require separate access, retention, and deletion policies.
 
-Khóa chống trùng được bảo vệ ở cơ sở dữ liệu:
+The deduplication key is enforced at the database level:
 
 ```javascript
 db.orders.createIndex(
@@ -269,22 +269,22 @@ db.orders.createIndex(
 )
 ```
 
-Thiết kế chỉ mục này phải được xem xét lại cùng shard key nếu collection được sharding, vì ràng buộc unique trên collection sharded có các điều kiện liên quan đến shard key. Không nên chờ đến lúc chuyển cụm mới phát hiện cách đặt khóa không giữ được bất biến cần thiết.
+This index design must be revisited alongside the shard key if the collection is sharded, because unique constraints on sharded collections carry requirements tied to the shard key. Do not wait until cluster migration to discover that the key choice cannot uphold the required invariant.
 
-### 6.2. Trình tự tạo đơn
+### 6.2. Order Placement Sequence
 
-Ứng dụng chuẩn hóa các dòng trùng sản phẩm, kiểm tra số lượng dương, giới hạn kích thước request và tính dấu vân tay nội dung theo cách ổn định. Không dùng trực tiếp chuỗi JSON tùy ý có thể đổi thứ tự trường để làm hợp đồng chống trùng.
+The application normalizes duplicate product lines, validates positive quantities, enforces request size limits, and computes a content fingerprint deterministically. Do not use arbitrary raw JSON strings whose field order can vary as a deduplication contract.
 
-Trong một giao dịch MongoDB được cấu hình phù hợp với yêu cầu độ bền và nhất quán:
+Inside a MongoDB transaction configured appropriately for durability and consistency requirements:
 
-1. Tìm đơn theo khóa chống trùng. Nếu có và dấu vân tay khớp, trả lại đơn đó; nếu không khớp, trả lỗi xung đột.
-2. Đọc các chào bán có thẩm quyền và kiểm tra trạng thái, tiền tệ, phiên bản giá mà khách đã chấp nhận.
-3. Với từng đơn vị tồn kho, cập nhật có điều kiện `available >= quantity`, giảm `available` và tăng `reserved`. Nếu không cập nhật được, hủy toàn bộ giao dịch.
-4. Tạo đơn với ảnh chụp các dòng hàng, tổng tiền và trạng thái ban đầu.
-5. Tạo một sự kiện outbox có `eventId`, `orderId` và `aggregateVersion`.
-6. Commit giao dịch, sau đó mới trả thành công.
+1. Look up the order by deduplication key. If found and fingerprint matches, return that order; if mismatched, return a conflict error.
+2. Read the authoritative offers and verify status, currency, and the price version accepted by the customer.
+3. For each inventory unit, conditionally update `available >= quantity`, decrementing `available` and incrementing `reserved`. If any update fails, abort the entire transaction.
+4. Create the order with line snapshots, total amount, and initial status.
+5. Create an outbox event containing `eventId`, `orderId`, and `aggregateVersion`.
+6. Commit the transaction, and only then return success.
 
-Một cập nhật tồn kho đơn lẻ có thể có hình dạng:
+A single inventory update may look like:
 
 ```javascript
 db.inventory.updateOne(
@@ -298,21 +298,21 @@ db.inventory.updateOne(
 )
 ```
 
-Ứng dụng kiểm tra số bản ghi khớp/cập nhật và xử lý thất bại trong cùng ranh giới giao dịch. Đoạn lệnh này chỉ minh họa một bước; nó chưa phải một quy trình đặt đơn hoàn chỉnh.
+The application checks matched/modified counts and handles failure within the same transaction boundary. This snippet illustrates a single step; it is not a complete checkout workflow.
 
-Hợp đồng giá trong bài là giá tại ảnh chụp giao dịch đã được xác minh khớp phiên bản khách gửi. Nếu nghiệp vụ yêu cầu giá không được đổi đồng thời với việc đặt đơn, cần cơ chế mạnh hơn, chẳng hạn chào giá bất biến có thời hạn hoặc phối hợp ghi có điều kiện trên phiên bản chào bán. Một lần đọc giá không tự khóa mọi lần sửa giá sau đó.
+The price contract here is the price at the transaction snapshot verified to match the version sent by the customer. If business rules require that prices cannot change concurrently with checkout, stronger mechanisms are needed, such as time-bounded immutable price quotes or coordinated conditional writes on offer version. Reading a price once does not automatically lock subsequent price edits.
 
-Khi hai request cùng khóa chống trùng chạy cạnh tranh, chỉ mục unique là lớp bảo vệ cuối cùng. Nhánh gặp xung đột phải tra lại kết quả đã commit hoặc thử lại theo ngữ nghĩa lỗi, không được tạo một request ID mới để lách xung đột.
+When two requests with the same deduplication key race, the unique index is the final line of defense. The conflicting branch must look up the committed result or retry per error semantics, never generate a new request ID to bypass the conflict.
 
-### 6.3. Không đưa tác dụng phụ bên ngoài vào callback có thể chạy lại
+### 6.3. Keep External Side Effects Out of Retryable Callbacks
 
-Driver có thể hỗ trợ chạy lại giao dịch hoặc commit theo nhãn lỗi. Callback giao dịch cần chịu được việc thực thi lại: không gửi email, gọi thanh toán hay phát sự kiện trực tiếp ra hệ thống bên ngoài trong callback.
+The driver may support retrying transactions or commits based on error labels. Transaction callbacks must tolerate re-execution: do not send emails, call payment gateways, or publish events directly to external systems inside a callback.
 
-Outbox giải quyết việc lưu thay đổi nghiệp vụ và ý định phát sự kiện trong cùng một nguồn giao dịch. Relay vẫn có thể phát trùng nếu đã gửi sự kiện rồi bị ngắt trước khi đánh dấu hoàn tất. Vì vậy, consumer phải xử lý lặp an toàn; outbox không biến toàn bộ đường đi thành xử lý đúng một lần.
+Outbox solves storing business changes and event publication intent in the same transactional source. The relay can still publish duplicates if it crashes after sending an event and before marking completion. Therefore, consumers must handle duplicates safely; outbox does not turn the entire path into exactly-once processing.
 
-## 7. Lịch sử đơn hàng: khi nào cần wide-column
+## 7. Order History: When Wide-Column Is Needed
 
-Trước tiên, O3 có thể được phục vụ bằng chỉ mục MongoDB:
+First, O3 can be served by a MongoDB index:
 
 ```javascript
 db.orders.createIndex({
@@ -323,9 +323,9 @@ db.orders.createIndex({
 })
 ```
 
-Nếu dữ liệu và tải lịch sử tăng lớn, truy vấn luôn bắt đầu từ một khách hàng, còn nhóm vận hành đã sẵn sàng cho một kho khác, có thể đánh giá Cassandra như một bản chiếu dành riêng cho O3.
+If data volume and history load grow large, queries always start from a customer, and the operations team is ready to run another store, Cassandra can be evaluated as a dedicated projection for O3.
 
-### 7.1. Thiết kế bảng theo câu hỏi
+### 7.1. Query-Driven Table Design
 
 ```sql
 CREATE TABLE orders_by_customer_month (
@@ -345,7 +345,7 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ```
 
-Partition key là tenant, khách hàng và tháng UTC của thời điểm tạo đơn. Trong một partition, clustering key hỗ trợ đọc đơn mới trước và có khóa phá hòa. `created_at` cùng `order_id` của một đơn phải bất biến để các sự kiện cập nhật luôn tìm lại đúng hàng.
+The partition key is tenant, customer, and UTC month of order creation. Within a partition, the clustering key supports newest-first reads with a tie-breaker. An order's `created_at` and `order_id` must be immutable so update events always locate the same row.
 
 ```sql
 SELECT created_at, order_id, status, total_minor, currency
@@ -356,41 +356,41 @@ WHERE tenant_id = ?
 LIMIT ?;
 ```
 
-Ứng dụng đọc các bucket từ mới đến cũ cho đến khi đủ trang hoặc hết dữ liệu. Cursor cần giữ trạng thái bucket và tiến độ đọc bên trong bucket. Nếu dùng paging state của driver, phải xem nó là dữ liệu riêng của máy chủ, gắn với truy vấn và được bảo vệ khi truyền qua API.
+The application reads buckets from newest to oldest until the page is filled or data is exhausted. The cursor needs to track the bucket state and read progress within the bucket. If using the driver's paging state, treat it as opaque server-owned data bound to the query and protected when passed over the API.
 
-Bucket tháng là điểm khởi đầu để thực nghiệm. Khách hàng có số đơn rất lớn trong một tháng vẫn có thể tạo partition quá lớn hoặc quá nóng. Chia thêm bucket giúp giảm tải từng partition nhưng làm tăng số truy vấn và công việc hợp nhất kết quả. Cần đo phân bố khách hàng, không chỉ số đơn trung bình.
+Monthly buckets are an empirical starting point. Customers with a very large number of orders in a single month can still create oversized or hot partitions. Splitting into finer buckets reduces per-partition load but increases query count and result merging work. Measure customer distributions, not just average order counts.
 
-Không dùng `ALLOW FILTERING` để biến bảng này thành công cụ tìm đơn theo mọi trạng thái trên toàn hệ thống. Nhu cầu “tất cả đơn chưa thanh toán của tenant” là một mẫu truy cập khác, đòi hỏi thiết kế khác hoặc một dịch vụ xử lý riêng.
+Do not use `ALLOW FILTERING` to turn this table into a system-wide order search across all statuses. A requirement like "all unpaid orders for a tenant" is a different access pattern requiring a different design or separate processing service.
 
-### 7.2. Đúng partition chưa đủ để đúng dữ liệu
+### 7.2. Right Partition Alone Is Not Enough for Correct Data
 
-Consumer ghi trạng thái đơn có thể nhận sự kiện trùng hoặc sai thứ tự. Ví dụ phiên bản 5, `PAID`, đã được chiếu; sự kiện phiên bản 4, `PENDING_PAYMENT`, đến sau không được ghi đè trạng thái.
+An order status consumer can receive duplicate or out-of-order events. For instance, version 5 (`PAID`) is already projected; a delayed version 4 (`PENDING_PAYMENT`) event must not overwrite the status.
 
-Một lựa chọn thực hành là:
+A practical approach is:
 
-- Tạo hàng đầu tiên bằng `INSERT ... IF NOT EXISTS`.
-- Với cập nhật, chỉ chấp nhận `aggregateVersion` mới hơn phiên bản đang lưu.
-- Dùng vòng compare-and-set với lightweight transaction, so sánh phiên bản đã đọc; nếu cạnh tranh thì đọc lại và quyết định lại.
-- Bỏ qua sự kiện có phiên bản bằng hoặc nhỏ hơn phiên bản đã áp dụng.
+- Insert the initial row using `INSERT ... IF NOT EXISTS`.
+- On updates, only accept an `aggregateVersion` newer than the stored version.
+- Use a compare-and-set loop with a lightweight transaction comparing the read version; on contention, re-read and re-evaluate.
+- Ignore events with a version less than or equal to the applied version.
 
-Đọc phiên bản rồi ghi bình thường là chưa đủ nếu có nhiều consumer cạnh tranh. Lightweight transaction có chi phí, nên cần so sánh với phương án bảo đảm xử lý tuần tự theo aggregate, có quy tắc phục hồi và phát lại rõ ràng. Không tự chuyển số phiên bản nghiệp vụ thành write timestamp nếu chưa chứng minh được quy tắc ánh xạ và hành vi ghi/xóa trên toàn bộ vòng đời dữ liệu.
+Reading the version and then issuing a normal write is insufficient when multiple consumers race. Lightweight transactions carry overhead, so compare against designs guaranteeing per-aggregate sequential processing with clear recovery and replay rules. Do not arbitrarily convert business version numbers into write timestamps without proving the mapping and write/delete behavior across the entire data lifecycle.
 
-Consistency level trong Cassandra quyết định mức tham gia của replica cho từng thao tác. Nó không làm bản chiếu mới hơn sự kiện mà consumer đã nhận. Ngay cả khi cấu hình đọc/ghi mạnh hơn trong Cassandra, một sự kiện chưa tới vẫn chưa thể xuất hiện trong lịch sử.
+Cassandra consistency levels control replica participation per operation. They do not make a projection fresher than the events the consumer has received. Even with stronger read/write consistency configured in Cassandra, an event that has not arrived yet cannot appear in history.
 
-Màn hình sau khi tạo đơn có thể đọc đơn mới trực tiếp từ MongoDB hoặc hiển thị kết quả tạo đơn rồi chờ lịch sử bắt kịp. Phải công bố hành vi này trong hợp đồng O3.
+The post-checkout screen can read the newly placed order directly from MongoDB, or display the checkout result while waiting for history to catch up. Declare this behavior explicitly in the O3 contract.
 
-## 8. Quan hệ khách hàng: xác định điểm bắt đầu và số bước duyệt
+## 8. Customer Relationships: Entry Points and Traversal Hops
 
-Một danh sách người theo dõi một bước thường có thể phục vụ bằng bảng cạnh hoặc collection có chỉ mục. Graph đáng xem xét khi sản phẩm cần kết hợp nhiều bước quan hệ, nhiều loại cạnh hoặc thường xuyên thay đổi câu hỏi duyệt.
+A single-hop follower list can usually be served by an edge table or indexed collection. A graph becomes worth considering when the product needs multi-hop combinations, multiple edge types, or frequently changing traversal questions.
 
-Trong bản chiếu Neo4j:
+In the Neo4j projection:
 
 ```text
 (:Customer {tenantId, customerId})
 (:Customer)-[:FOLLOWS]->(:Customer)
 ```
 
-Định danh node được ràng buộc để tránh nhân đôi khi phát lại:
+Node identity is constrained to prevent duplicates during replay:
 
 ```cypher
 CREATE CONSTRAINT customer_identity IF NOT EXISTS
@@ -398,11 +398,11 @@ FOR (c:Customer)
 REQUIRE (c.tenantId, c.customerId) IS UNIQUE;
 ```
 
-Tạo hai node có cùng customer ID trong hai tenant khác nhau là hợp lệ; cùng tenant và customer ID phải trỏ tới một node. Consumer cần dùng giao dịch phù hợp để cập nhật graph và dấu vết phiên bản của cặp quan hệ.
+Having two nodes with the same customer ID in two different tenants is valid; the same tenant and customer ID must resolve to a single node. The consumer needs an appropriate transaction to update the graph and the relationship pair's version tracking.
 
-### 8.1. Truy vấn hai bước phải có giới hạn nghiệp vụ
+### 8.1. Two-Hop Queries Must Have Business Bounds
 
-Ví dụ dưới đây gợi ý khách hàng mà những người đang theo dõi của `me` cũng theo dõi. Tham số do Java driver bind; truy vấn không nối chuỗi từ đầu vào người dùng.
+The example below recommends customers followed by those whom `me` follows. Parameters are bound by the Java driver; queries never concatenate user input strings.
 
 ```cypher
 MATCH (me:Customer {
@@ -423,21 +423,21 @@ ORDER BY sharedConnections DESC, customerId ASC
 LIMIT $limit;
 ```
 
-Truy vấn cố định hai bước, loại chính mình và người đã theo dõi trực tiếp. `count(DISTINCT middle)` đếm số khách trung gian khác nhau; nó không mặc nhiên đo độ thân thiết hay mức độ đáng tin cậy.
+The query fixes traversal at two hops, excluding self and direct followees. `count(DISTINCT middle)` counts distinct intermediate customers; it does not inherently measure closeness or trustworthiness.
 
-`LIMIT` giới hạn kết quả trả về, không bảo đảm số cạnh đã duyệt nhỏ. Một tài khoản theo dõi quá nhiều người hoặc một node trung gian có bậc rất cao vẫn có thể làm việc duyệt đắt. Cần xem kế hoạch thực thi, phân bố bậc node, giới hạn thời gian và chính sách dành cho tài khoản bậc cao. Khi cần lấy mẫu hoặc cắt bớt tập trung gian, phải ghi rõ kết quả gợi ý trở thành xấp xỉ.
+`LIMIT` caps returned results, not the number of traversed edges. An account following too many people or an intermediate node with a very high degree can still make traversal expensive. Inspect execution plans, degree distributions, timeouts, and policies for high-degree accounts. If sampling or truncating intermediate sets is needed, explicitly document that recommendations become approximate.
 
-### 8.2. Xóa cạnh cũng cần phiên bản
+### 8.2. Edge Deletions Also Need Versioning
 
-Nếu sự kiện hủy theo dõi phiên bản 8 đến trước sự kiện tạo phiên bản 7, chỉ xóa cạnh rồi quên mọi dấu vết sẽ khiến phiên bản 7 có thể tạo lại cạnh cũ. Consumer cần lưu phiên bản đã áp dụng cho cặp quan hệ, kể cả trạng thái không còn cạnh hoạt động, theo chính sách lưu giữ phù hợp với thời hạn phát lại.
+If an unfollow event at version 8 arrives before a create event at version 7, simply deleting the edge and discarding all traces lets version 7 recreate the stale edge. Consumers must persist the applied version per relationship pair—including the state where no active edge exists—under a retention policy covering the replay window.
 
-Nguồn MongoDB nên quản lý vòng đời của cặp quan hệ với phiên bản tăng liên tục qua các lần theo dõi và hủy. Tạo lại một document rồi đưa phiên bản về 1 sẽ làm hỏng so sánh nếu consumer vẫn giữ phiên bản cũ.
+The MongoDB source should manage the relationship pair's lifecycle with monotonically increasing versions across follows and unfollows. Recreating a document and resetting its version to 1 breaks comparisons if consumers retain older versions.
 
-Nếu graph chậm cập nhật quan hệ chặn hoặc hồ sơ riêng tư, dịch vụ cần kiểm tra quyền hiển thị tại nguồn có thẩm quyền trước khi trả dữ liệu nhạy cảm. Có thể phải lấy dư một nhóm ứng viên có giới hạn để lọc, nhưng vẫn cần chặn tổng lượng công việc. Graph là công cụ tìm ứng viên, không phải một cơ chế phân quyền tự động.
+If the graph lags on block relationships or privacy changes, the service must verify visibility at the authoritative source before returning sensitive data. Over-fetching a bounded set of candidates to filter is possible, while still capping total work. The graph is a candidate finder, not an automatic authorization mechanism.
 
-## 9. Ranh giới tích hợp trong ứng dụng Java
+## 9. Integration Boundaries in the Java Application
 
-Thiết kế nên làm rõ thao tác nào dùng nguồn và thao tác nào được phép dùng bản chiếu. Ví dụ sau là khung giao diện Java, chưa phải triển khai driver hoàn chỉnh:
+The design should make explicit which operations use the source and which may use projections. The example below is a Java interface sketch, not a full driver implementation:
 
 ```java
 interface CatalogQueries {
@@ -461,26 +461,26 @@ interface CustomerConnections {
 }
 ```
 
-`OrderDetails` lấy từ MongoDB trong thiết kế này; `OrderPage` có thể lấy từ Cassandra. Tên phương thức và tài liệu hợp đồng phải giúp người gọi hiểu sự khác biệt về độ mới. Không giấu tất cả sau một phương thức `findAll()` rồi để mỗi adapter tự chọn ngữ nghĩa.
+`OrderDetails` reads from MongoDB in this design; `OrderPage` can read from Cassandra. Method names and contract docs should help callers understand freshness differences. Do not hide everything behind a generic `findAll()` and let each adapter choose its own semantics.
 
-### Chọn driver theo mô hình thực thi
+### Choosing a Driver by Execution Model
 
-| Kho | Lựa chọn thường gặp trong Java | Điều cần quyết định |
+| Store | Common Java choices | Decisions to make |
 |---|---|---|
-| MongoDB | MongoDB Java Driver đồng bộ hoặc Reactive Streams | Mô hình luồng, session và transaction; read/write concern; timeout |
-| Redis | Lettuce hoặc Jedis | Đồng bộ/bất đồng bộ, pool, topology cluster hoặc sentinel, serializer |
-| Cassandra | Cassandra Java driver phù hợp cụm đang vận hành | Prepared statement, consistency level, paging, timeout, speculative execution và tính idempotent |
-| Neo4j | Neo4j Java Driver | Vòng đời driver/session, transaction function, routing và transaction timeout |
+| MongoDB | MongoDB Java Driver sync or Reactive Streams | Threading model, session and transaction; read/write concern; timeouts |
+| Redis | Lettuce or Jedis | Sync/async, pooling, cluster or sentinel topology, serializer |
+| Cassandra | Cassandra Java driver matching the cluster | Prepared statements, consistency level, paging, timeouts, speculative execution, and idempotency |
+| Neo4j | Neo4j Java Driver | Driver/session lifecycle, transaction functions, routing, and transaction timeout |
 
-Chốt phiên bản driver theo máy chủ, JDK và tài liệu tương thích của dự án khi triển khai. Không chọn reactive chỉ vì có nhiều cơ sở dữ liệu. Nếu tầng HTTP xử lý đồng bộ và các thư viện khác đều blocking, driver đồng bộ có thể giúp mô hình dễ kiểm soát hơn. Nếu dùng reactive, phải bảo toàn cơ chế điều tiết tải và tránh chặn luồng xử lý sự kiện bằng driver blocking.
+Pin driver versions against server, JDK, and project compatibility docs at implementation time. Do not choose reactive just because multiple databases are present. If the HTTP layer is synchronous and other libraries are blocking, synchronous drivers can make the model easier to reason about. If using reactive, preserve backpressure and avoid blocking event-loop threads with blocking drivers.
 
-Client/driver có tài nguyên kết nối thường được dùng lại trong vòng đời ứng dụng và đóng khi ứng dụng dừng. Session, transaction và tài nguyên kết quả cần đúng phạm vi mà từng driver quy định; không mặc định chia sẻ chúng giữa các request đồng thời.
+Connection-owning clients/drivers are typically reused for the application lifetime and closed on shutdown. Sessions, transactions, and result resources must follow each driver's scoping rules; never share them across concurrent requests by default.
 
-Đặt ngân sách timeout từ ngoài vào trong: request tổng, thời gian chờ pool, kết nối, từng thao tác và số lần thử lại. Retry nhiều tầng có thể nhân số lần gọi và làm quá tải nguồn. Với mỗi thao tác ghi, phải trả lời được câu hỏi: “Nếu máy chủ đã ghi nhưng Java chưa nhận kết quả, lần thử tiếp theo có làm thêm một tác dụng phụ không?”
+Set timeout budgets from outside in: overall request, pool wait, connection, per-operation, and retry count. Multi-layer retries can multiply call volume and overload the source. For every write operation, answer: "If the server wrote the change but Java did not receive the result, will the next retry cause an extra side effect?"
 
-## 10. Sự kiện và tính nhất quán giữa các kho
+## 10. Events and Cross-Store Consistency
 
-Một envelope sự kiện có thể gồm:
+An event envelope may include:
 
 ```json
 {
@@ -501,103 +501,103 @@ Một envelope sự kiện có thể gồm:
 }
 ```
 
-`eventId` phục vụ nhận diện lần phát sự kiện; `aggregateVersion` phục vụ thứ tự thay đổi của một aggregate. Hai trường có chức năng khác nhau. `occurredAt` không phải khóa thứ tự đáng tin cậy thay thế phiên bản, vì đồng hồ và độ trễ truyền có thể khác nhau.
+`eventId` identifies a specific event emission; `aggregateVersion` orders changes within a single aggregate. The two fields serve distinct purposes. `occurredAt` is not a reliable ordering key to replace version, because clocks and transport delays can vary.
 
-Phiên bản đơn hàng không so sánh được với phiên bản sản phẩm hoặc phiên bản cặp quan hệ. Chỉ kiểm tra thứ tự trong đúng phạm vi aggregate. `schemaVersion` giúp consumer phân biệt cấu trúc thông điệp khi hợp đồng sự kiện thay đổi.
+An order's version cannot be compared with a product's version or a relationship pair's version. Only check ordering within the same aggregate boundary. `schemaVersion` lets consumers distinguish message structures as event contracts evolve.
 
-| Người đọc | Nguồn đọc | Cam kết cần ghi rõ |
+| Reader | Read source | Guarantee to state explicitly |
 |---|---|---|
-| Khách vừa đặt đơn | Kết quả ghi hoặc MongoDB | Có thể xem đơn vừa tạo sau khi commit theo cấu hình đọc đã chọn |
-| Người duyệt danh mục | MongoDB và/hoặc Redis | Có thể thấy giá hiển thị cũ; checkout xác minh lại |
-| Người xem lịch sử đơn | Cassandra trong phương án có bản chiếu | Có thể thiếu đơn mới hoặc chậm trạng thái trong khoảng trễ đã thống nhất |
-| Người nhận gợi ý | Neo4j | Kết quả phản ánh phiên bản graph hiện có; quyền nhạy cảm kiểm tra riêng |
+| Customer who just placed an order | Write response or MongoDB | Can see the newly created order after commit per chosen read configuration |
+| Catalog browser | MongoDB and/or Redis | May see stale display prices; checkout re-verifies |
+| Order history viewer | Cassandra in the projection option | May miss newly placed orders or show delayed status within agreed lag |
+| Recommendation recipient | Neo4j | Results reflect current graph version; sensitive permissions checked separately |
 
-Cụm MongoDB cần topology hỗ trợ transaction cho luồng thực hành nhiều document. Chọn read concern, write concern và read preference theo yêu cầu cụ thể; dùng session và cấu hình phù hợp khi cần đọc thấy lần ghi trước. Không suy ra mọi lần đọc trên replica đều trả trạng thái mới nhất chỉ vì lần ghi trước đã thành công.
+The MongoDB cluster must run a topology supporting transactions for multi-document lab flows. Choose read concern, write concern, and read preference for specific requirements; use sessions and matching settings when read-your-writes is required. Do not assume every replica read returns the latest state simply because a prior write succeeded.
 
-## 11. Phân tích các tình huống lỗi
+## 11. Failure Scenario Analysis
 
-| Tình huống | Hành vi mong muốn | Dấu hiệu cần quan sát |
+| Scenario | Desired behavior | Signals to observe |
 |---|---|---|
-| Timeout sau khi giao dịch tạo đơn có thể đã commit | Gửi lại cùng request ID; xác định kết quả đã lưu; không giữ hàng lần hai | Số request trùng, thời gian giải quyết kết quả chưa rõ |
-| Đơn lưu thành công, relay dừng | Đơn vẫn tồn tại; sự kiện nằm trong outbox để phát tiếp | Tuổi sự kiện chưa phát, độ dài hàng chờ |
-| Consumer nhận lại sự kiện | Không nhân đôi hàng lịch sử hay cạnh graph | Tỉ lệ sự kiện trùng, số lần bỏ qua an toàn |
-| Sự kiện trạng thái đến sai thứ tự | Không làm lùi phiên bản bản chiếu | Khoảng cách phiên bản, xung đột compare-and-set |
-| Redis ngừng hoạt động | Giảm tải có kiểm soát hoặc đọc nguồn trong ngân sách cho phép | Cache error, tải nguồn, số request bị giới hạn |
-| Cassandra chậm hoặc ngừng | Chức năng tạo đơn vẫn theo nguồn; lịch sử báo tạm thời hoặc dùng phương án dự phòng đã giới hạn | Độ trễ bản chiếu và lỗi theo endpoint |
-| Neo4j quá thời gian truy vấn | Có thể bỏ gợi ý trong phản hồi hoặc trả trạng thái tạm thời | Thời gian duyệt, số node/cạnh xử lý, tài khoản bậc cao |
-| Sự kiện hủy theo dõi bị trễ | Không sử dụng graph cũ để cho phép thao tác nhạy cảm | Độ trễ quan hệ và kết quả kiểm tra quyền tại nguồn |
-| Hủy đơn bị xử lý lại | Không hoàn tồn kho thêm lần nữa | Xung đột chuyển trạng thái và số lần xử lý trùng |
+| Timeout after order transaction may have committed | Retry with same request ID; resolve stored outcome; never reserve inventory twice | Duplicate request count, unresolved outcome duration |
+| Order saved successfully, relay stops | Order still exists; event remains in outbox for later publication | Age of unpublished events, backlog depth |
+| Consumer receives duplicate event | Do not duplicate history rows or graph edges | Duplicate event rate, safe skip count |
+| Status event arrives out of order | Do not regress projection version | Version gaps, compare-and-set conflicts |
+| Redis goes down | Controlled load shedding or read source within budget | Cache errors, source load, rate-limited requests |
+| Cassandra slow or down | Order placement stays on source; history reports temporary unavailability or bounded fallback | Projection lag and per-endpoint errors |
+| Neo4j query times out | Omit recommendations in response or return degraded status | Traversal duration, processed nodes/edges, high-degree accounts |
+| Unfollow event delayed | Do not use stale graph to authorize sensitive actions | Relationship lag and source permission check outcomes |
+| Order cancellation processed twice | Do not release inventory a second time | State transition conflicts and duplicate processing counts |
 
-Không tự động chuyển toàn bộ truy vấn Cassandra về MongoDB khi Cassandra lỗi nếu nguồn chưa được dự trù tải và chỉ mục. Phương án dự phòng cần giới hạn tần suất, kích thước trang và ngân sách đồng thời, hoặc chấp nhận tạm ngừng một chức năng đọc.
+Do not automatically route all Cassandra queries back to MongoDB when Cassandra fails if the source lacks capacity and index provisioning. Fallbacks must bound rate, page size, and concurrency budget, or gracefully suspend a read feature.
 
-## 12. Bài thực hành từng bước
+## 12. Step-by-Step Lab Execution
 
-### Bước 1: Viết hợp đồng trước khi triển khai
+### Step 1: Write Contracts Before Implementing
 
-Chọn ít nhất C2, O1, O3 và R3. Với mỗi thao tác, ghi rõ đầu vào, quyền truy cập, thứ tự, giới hạn kết quả, độ cũ chấp nhận và kết quả khi timeout. Đặt một mục tiêu độ trễ và tải giả định cho phòng thực hành, đồng thời ghi rõ đó là mục tiêu thử nghiệm.
+Choose at least C2, O1, O3, and R3. For each operation, specify inputs, access control, ordering, result bounds, acceptable staleness, and timeout behavior. Set an assumed latency and load target for the lab, clearly labeled as a test target.
 
-Chuẩn bị dữ liệu có các trường hợp gây khó:
+Prepare test data with edge cases:
 
-- Nhiều sản phẩm có cùng giá và một sản phẩm thay đổi giá giữa hai trang.
-- Một đơn có nhiều dòng nhưng chỉ một sản phẩm thiếu tồn kho.
-- Hai request cùng request ID gửi đồng thời; thêm một request cùng ID nhưng khác số lượng.
-- Hai đơn có cùng `createdAt` để kiểm tra khóa phá hòa.
-- Khách hàng không có đơn, khách mua đều nhiều tháng và khách có số đơn tập trung rất lớn.
-- Graph có chu trình, khách tự theo dõi, cặp quan hệ lặp và node bậc cao.
-- Hai tenant dùng cùng customer ID để kiểm tra cách ly dữ liệu.
+- Multiple products with identical prices and one product changing price between two pages.
+- An order with multiple lines where only one product has insufficient stock.
+- Two concurrent requests with the same request ID; plus one request with the same ID but different quantity.
+- Two orders with identical `createdAt` to verify tie-breaking.
+- A customer with zero orders, a customer buying steadily across months, and a customer with heavily concentrated orders.
+- A graph with cycles, self-follows, duplicate relationship pairs, and high-degree nodes.
+- Two tenants sharing the same customer ID to verify data isolation.
 
-### Bước 2: Thực hiện phương án nguồn tối thiểu
+### Step 2: Implement the Minimal Source Design
 
-Triển khai sản phẩm, đơn và quan hệ nghiệp vụ trong MongoDB. Tạo đúng các chỉ mục xuất phát từ mẫu truy cập. Tạo đơn bằng giao dịch với thao tác giữ hàng có điều kiện và outbox. Xác minh hoàn tồn kho qua chuyển trạng thái có điều kiện.
+Implement products, orders, and business relationships in MongoDB. Create exact indexes derived from access patterns. Place orders using transactions with conditional reservations and outbox. Verify inventory release via conditional state transitions.
 
-Với C2, xem kế hoạch thực thi và lượng bản ghi phải duyệt so với kết quả. Với O3, đo truy vấn MongoDB trước khi kết luận cần Cassandra. Không chỉ đo thời gian ở một lần chạy có bộ nhớ đệm thuận lợi.
+For C2, inspect the execution plan and keys/documents examined vs. returned results. For O3, measure the MongoDB query before concluding Cassandra is needed. Do not measure only a single run with a warm cache.
 
-### Bước 3: Thêm cache cho một thao tác rõ ràng
+### Step 3: Add Caching for One Explicit Operation
 
-Chỉ cache C1 ở lần đầu. Ghi lại tỉ lệ cache hit, độ trễ khi hit/miss, lượng truy vấn nguồn và hành vi khi hết hạn đồng loạt. Thay đổi giá rồi kiểm tra màn hình danh mục có thể cũ trong khi checkout vẫn áp dụng hợp đồng giá đã định.
+Cache only C1 initially. Record cache hit ratio, hit/miss latency, source query volume, and behavior during simultaneous expiration. Change a price and verify the catalog screen can be stale while checkout enforces the defined price contract.
 
-### Bước 4: Tạo bản chiếu lịch sử
+### Step 4: Build the History Projection
 
-Đọc outbox hoặc luồng sự kiện, tạo bảng Cassandra và chiếu đơn theo khách/tháng. Đo việc đọc một tháng, nhiều tháng và khách có tải cực lớn. Phát lại cùng sự kiện nhiều lần và đảo thứ tự sự kiện trạng thái.
+Read the outbox or event stream, create the Cassandra table, and project orders by customer/month. Measure single-month reads, multi-month reads, and extreme-load customers. Replay identical events multiple times and reorder status events.
 
-Khi dựng lại bản chiếu từ trạng thái nguồn, phải tránh bỏ sót thay đổi xảy ra trong lúc quét. Cần một mốc tiếp tục sự kiện hoặc cơ chế phối hợp ảnh chụp với luồng thay đổi, và dùng phiên bản để hợp nhất an toàn. Chỉ quét rồi bắt đầu nghe sự kiện sau khi quét xong có thể tạo khoảng trống dữ liệu.
+When rebuilding a projection from source state, avoid missing changes occurring during the scan. Require a stream resume point or mechanism coordinating snapshot and change stream, using versions to merge safely. Simply scanning and starting the stream afterward can leave data gaps.
 
-### Bước 5: Tạo graph và truy vấn gợi ý
+### Step 5: Build the Graph and Recommendation Queries
 
-Chiếu quan hệ vào Neo4j; xác minh định danh node và phiên bản cặp quan hệ. So sánh truy vấn một bước với hai bước. Dùng cùng tập dữ liệu có node bậc cao để đánh giá, thay vì chỉ thử một graph đều và nhỏ.
+Project relationships into Neo4j; verify node identities and relationship pair versions. Compare one-hop and two-hop queries. Evaluate using the same dataset containing high-degree nodes rather than only a small uniform graph.
 
-Thử chuỗi: theo dõi phiên bản 7, hủy phiên bản 8, nhận lại phiên bản 7. Kết quả cuối phải không còn cạnh hoạt động. Kiểm tra tenant và quyền riêng tư ở đường trả kết quả.
+Test the sequence: follow version 7, unfollow version 8, re-receive version 7. The final result must have no active edge. Verify tenant isolation and privacy rules on the response path.
 
-### Bước 6: Gây lỗi và lập biên bản kết quả
+### Step 6: Inject Faults and Record Results
 
-Tạm dừng relay, consumer và từng kho đọc trong môi trường thực hành. Gửi lại yêu cầu khi kết quả chưa rõ; quan sát cả dữ liệu nguồn, tồn kho, outbox và bản chiếu. Ghi rõ hệ thống có tự phục hồi hay cần can thiệp và mất bao lâu để bắt kịp.
+Pause the relay, consumers, and each read store in the lab environment. Retry requests when outcomes are unknown; observe source data, inventory, outbox, and projections. Document whether the system self-recovers or requires intervention, and how long catch-up takes.
 
-Đây là các bước thực hành để người học triển khai và thu bằng chứng. Các đoạn mã trong bài không đại diện cho một hệ thống đã được chạy hoặc đo sẵn.
+These are lab steps for learners to implement and gather evidence. Code snippets in this guide do not represent a pre-run or pre-benchmarked system.
 
-## 13. Đo điều gì để ra quyết định
+## 13. What to Measure to Make Decisions
 
-| Câu hỏi thiết kế | Phép đo hoặc bằng chứng |
+| Design question | Measurement or evidence |
 |---|---|
-| Chỉ mục danh mục có hiệu quả? | Kế hoạch thực thi, số khóa/document duyệt, thời gian theo phân vị, chi phí ghi sau khi thêm chỉ mục |
-| Redis có đem lại lợi ích? | Hit ratio, độ trễ miss, mức giảm tải nguồn, độ cũ quan sát được, hành vi khi cache lỗi |
-| Cassandra có cần thiết? | Tải và độ trễ O3 trên nguồn, kích thước/phân bố partition, số bucket đọc, dung lượng bản chiếu và chi phí vận hành |
-| Graph có phù hợp? | Khả năng diễn đạt truy vấn, số cạnh duyệt, phân bố bậc node, thời gian truy vấn và chi phí cập nhật bản chiếu |
-| Tạo đơn giữ được bất biến? | Số đơn theo request ID, tổng tồn kho đã giữ, kết quả khi cạnh tranh và khi retry |
-| Sự kiện có phục hồi được? | Độ trễ outbox đến từng kho, tốc độ bắt kịp sau lỗi, xử lý trùng/sai thứ tự, kết quả dựng lại |
+| Is the catalog index effective? | Execution plan, keys/documents examined, latency percentiles, write overhead after adding the index |
+| Does Redis provide real value? | Hit ratio, miss latency, source load reduction, observed staleness, behavior on cache failure |
+| Is Cassandra necessary? | O3 load and latency on source, partition size/distribution, buckets read, projection storage, operational cost |
+| Is the graph a good fit? | Query expressiveness, traversed edges, node degree distribution, query latency, projection update cost |
+| Does checkout preserve invariants? | Orders per request ID, total reserved inventory, outcomes under contention and retries |
+| Are events recoverable? | Outbox-to-store lag, catch-up speed after failure, duplicate/out-of-order handling, rebuild results |
 
-Đo phân vị như p50, p95, p99 cùng mức tải, số kết nối, kích thước dữ liệu và tỷ lệ lỗi. Một giá trị độ trễ không kèm điều kiện đo không đủ để so sánh hai mô hình. Tách thời gian chờ pool, thời gian mạng và thời gian xử lý nếu công cụ quan sát cho phép.
+Measure percentiles such as p50, p95, and p99 alongside load, connection counts, payload sizes, and error rates. A latency number without measurement conditions cannot compare two models. Separate pool wait time, network time, and processing time if observability tools allow.
 
-Theo dõi cả phân bố lệch: một sản phẩm rất nóng, một khách có nhiều đơn hoặc một node có hàng triệu quan hệ có thể chi phối hệ thống dù số trung bình trông nhỏ. Khóa partition, shard key và cache key phải được đánh giá với những trường hợp này.
+Track skewed distributions as well: a very hot product, a customer with many orders, or a node with millions of relationships can dominate system behavior even when averages look small. Partition keys, shard keys, and cache keys must be evaluated against these cases.
 
-## 14. Kết quả cần bàn giao
+## 14. Deliverables
 
-Bài thực hành hoàn thành khi nhóm có các tài liệu và bằng chứng sau:
+The lab is complete when the team produces the following documents and evidence:
 
-1. Ma trận mẫu truy cập với hợp đồng mới nhất dữ liệu, quyền, phân trang và thử lại.
-2. Sơ đồ dữ liệu gốc, bản chiếu và luồng sự kiện; mỗi loại dữ kiện có nơi chịu trách nhiệm rõ ràng.
-3. Thiết kế document/chỉ mục, khóa cache, partition/clustering key và node/cạnh đúng với thao tác đã chọn.
-4. Luồng tạo đơn có chống trùng, giữ hàng có điều kiện, ảnh chụp giá và outbox trong cùng giao dịch.
-5. Quy tắc áp dụng phiên bản, xử lý sự kiện trùng, hủy quan hệ và dựng lại bản chiếu.
-6. Kết quả đo cùng tải thử nghiệm; giải thích giữ lại hoặc loại từng công nghệ khỏi phương án triển khai.
+1. Access pattern matrix with data freshness, authorization, pagination, and retry contracts.
+2. Diagram of authoritative data, projections, and event flows; each data group has clear ownership.
+3. Document/index, cache key, partition/clustering key, and node/edge designs matched to the chosen operations.
+4. Order placement flow with deduplication, conditional inventory reservation, price snapshot, and outbox in the same transaction.
+5. Versioning rules, duplicate event handling, relationship deletion, and projection rebuild procedure.
+6. Measurements under test load; rationale for keeping or omitting each technology from the deployment plan.
 
-Không cần giữ cả bốn kho nếu bằng chứng cho thấy một phương án đơn giản đã đáp ứng yêu cầu. Điều cần bảo vệ là hợp đồng truy cập: người dùng đọc được điều gì, tại thời điểm nào, ghi được điều gì và điều gì vẫn đúng khi hệ thống gặp lỗi.
+You do not need to keep all four stores if evidence shows a simpler setup satisfies requirements. What must be protected is the access contract: what users read, at what point in time, what they can write, and what remains true when the system fails.

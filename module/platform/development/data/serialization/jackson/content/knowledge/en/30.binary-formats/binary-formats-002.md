@@ -1,31 +1,31 @@
-# Phân biệt cấu trúc dữ liệu và cách mã hóa trên đường truyền
+# Separating Data Structure from Wire Encoding
 
-Khi một ứng dụng serialize object Java, có hai quyết định khác nhau thường bị gộp làm một: **dữ liệu có cấu trúc và ý nghĩa gì**, và **cấu trúc đó được mã hóa thành những byte nào để truyền đi**. Phân biệt hai lớp này giúp thay JSON bằng định dạng nhị phân, tối ưu message hoặc nâng cấp Jackson mà không vô tình thay đổi hợp đồng dữ liệu.
+When an application serializes a Java object, two distinct decisions are often conflated into one: **what structure and meaning the data has**, and **which bytes that structure is encoded into for transmission**. Separating these two layers makes it possible to replace JSON with a binary format, optimize messages, or upgrade Jackson without accidentally changing the data contract.
 
-Ví dụ, một sự kiện nghiệp vụ có thể gồm mã sự kiện, thời điểm xảy ra, số tiền và danh sách nhãn. Cấu trúc logic đó có thể được biểu diễn bằng JSON văn bản, Jackson Smile hoặc CBOR. Ba định dạng có cách mã hóa byte khác nhau, nhưng ứng dụng có thể giữ cùng ý nghĩa nghiệp vụ nếu mapping được thiết kế và kiểm thử đúng.
+For example, a business event might consist of an event ID, occurrence timestamp, monetary amount, and a list of labels. That logical structure can be represented as plain JSON text, Jackson Smile, or CBOR. The three formats have different byte encodings, yet the application can preserve the same business meaning if the mapping is properly designed and tested.
 
-Jackson hỗ trợ cách tiếp cận này thông qua Databind và các format module. Databind ánh xạ object Java thành dữ liệu có cấu trúc; factory/parser/generator của từng định dạng chịu trách nhiệm đọc hoặc ghi cách biểu diễn trên đường truyền.
+Jackson supports this approach through Databind and format modules. Databind maps Java objects into structured data; each format's factory/parser/generator is responsible for reading or writing the representation on the wire.
 
-## 1. Hai khái niệm cần tách biệt
+## 1. Two Concepts to Keep Separate
 
-**Cấu trúc dữ liệu** mô tả những thành phần có ý nghĩa trong thông điệp:
+**Data structure** describes the meaningful components in a message:
 
-- Object có những field nào?
-- Field có kiểu string, number, boolean, array, object hay binary data?
-- Danh sách có thứ tự không?
-- Giá trị nào bắt buộc, nullable hoặc có mặc định?
-- Map key được hiểu là mã gì?
-- Ngày giờ, tiền tệ và enum có ý nghĩa nghiệp vụ nào?
+- What fields does the object have?
+- Does a field have type string, number, boolean, array, object, or binary data?
+- Is the list ordered?
+- Which values are required, nullable, or have defaults?
+- What identifier does a Map key represent?
+- What business meaning do dates/times, currencies, and enums carry?
 
-**Cách mã hóa trên đường truyền** mô tả cách biểu diễn cấu trúc đó thành bytes:
+**Wire encoding** describes how that structure is represented as bytes:
 
-- Dùng ký tự văn bản hay token nhị phân?
-- Tên field được ghi trực tiếp hay dùng bảng chia sẻ?
-- Số, string và binary value được mã hóa ra sao?
-- Độ dài dữ liệu được biểu diễn thế nào?
-- Message được đóng khung và nhận diện định dạng ra sao?
+- Are text characters or binary tokens used?
+- Are field names written directly or via a shared table?
+- How are numbers, strings, and binary values encoded?
+- How is data length represented?
+- How are messages framed and how is the format identified?
 
-Ví dụ cùng một cấu trúc logic:
+Example of the same logical structure:
 
 ```text
 Event
@@ -35,7 +35,7 @@ Event
  └── labels: array<string>
 ```
 
-có thể được ghi thành JSON:
+which can be written as JSON:
 
 ```json
 {
@@ -46,22 +46,22 @@ có thể được ghi thành JSON:
 }
 ```
 
-hoặc thành bytes theo Smile/CBOR. Byte sequence không giống nhau, nhưng ý nghĩa của eventId, occurredAt, amount và labels có thể được giữ nguyên.
+or as bytes in Smile/CBOR. The byte sequences are not identical, but the meaning of `eventId`, `occurredAt`, `amount`, and `labels` can be preserved.
 
-Không nên dùng kích thước file hoặc việc deserialize thành công làm bằng chứng duy nhất rằng hai payload có cùng cấu trúc và ngữ nghĩa.
+Do not use file size or successful deserialization as the sole proof that two payloads share the same structure and semantics.
 
-## 2. Vị trí của từng lớp trong Jackson
+## 2. Where Each Layer Sits in Jackson
 
-Luồng serialization thường có thể nhìn theo các lớp:
+The serialization flow can generally be viewed in layers:
 
 ```text
 Domain object / DTO
         │
         ▼
 Jackson Databind
-  - chọn serializer theo kiểu Java
-  - đọc property và giá trị
-  - áp dụng annotation/module
+  - selects serializer by Java type
+  - reads properties and values
+  - applies annotations/modules
         │
         ▼
 Jackson streaming API
@@ -70,14 +70,14 @@ Jackson streaming API
         │
         ▼
 Format factory + generator
-  - JSON, Smile hoặc CBOR
-  - chuyển token thành bytes hoặc text
+  - JSON, Smile, or CBOR
+  - converts tokens into bytes or text
         │
         ▼
 Transport / file / message broker
 ```
 
-Chiều đọc đi ngược lại:
+The reading direction goes in reverse:
 
 ```text
 Transport bytes
@@ -95,31 +95,31 @@ Databind deserializer
 DTO / domain object
 ```
 
-ObjectMapper là lớp điều phối Databind cùng một JsonFactory. Khi dùng JSON, factory mặc định xử lý JSON. Khi dùng Smile hoặc CBOR, ta truyền factory tương ứng vào ObjectMapper.
+`ObjectMapper` coordinates Databind with a `JsonFactory`. When using JSON, the default factory handles JSON. When using Smile or CBOR, you pass the corresponding factory into `ObjectMapper`.
 
-Điểm quan trọng là format factory thay đổi cách đọc/ghi trên đường truyền. Nó không tự quyết định toàn bộ ý nghĩa nghiệp vụ. Ý nghĩa vẫn đến từ DTO, serializer/deserializer, module, annotation và hợp đồng dữ liệu của ứng dụng.
+The key point is that the format factory changes how data is read/written on the wire. It does not by itself determine all business meaning. Meaning still comes from DTOs, serializers/deserializers, modules, annotations, and the application's data contract.
 
-## 3. JSON, Smile và CBOR khác nhau ở đâu?
+## 3. How Do JSON, Smile, and CBOR Differ?
 
-Jackson có các module định dạng nhị phân phổ biến:
+Jackson provides popular binary format modules:
 
-| Định dạng | Thư viện/factory | Đặc điểm |
+| Format | Library/factory | Characteristics |
 | --- | --- | --- |
-| JSON | jackson-core | Văn bản dễ đọc, dễ debug, phổ biến trong HTTP API |
-| Smile | jackson-dataformat-smile, SmileFactory | Định dạng nhị phân trong hệ sinh thái Jackson, biểu diễn dữ liệu kiểu JSON bằng token compact |
-| CBOR | jackson-dataformat-cbor, CBORFactory | Định dạng nhị phân có tiêu chuẩn riêng, hỗ trợ nhiều kiểu dữ liệu cơ bản và được dùng ngoài Jackson |
+| JSON | jackson-core | Human-readable text, easy to debug, common in HTTP APIs |
+| Smile | jackson-dataformat-smile, SmileFactory | Binary format in the Jackson ecosystem, represents JSON-like data with compact tokens |
+| CBOR | jackson-dataformat-cbor, CBORFactory | Binary format with an independent standard, supports multiple basic data types and is used outside Jackson |
 
-Smile được thiết kế để mã hóa dữ liệu theo phong cách JSON bằng dạng nhị phân compact. Nó có thể tận dụng việc chia sẻ tên field hoặc string lặp lại để giảm chi phí biểu diễn trong một số payload.
+Smile is designed to encode JSON-style data in a compact binary form. It can leverage sharing of repeated field names or strings to reduce representation overhead in certain payloads.
 
-CBOR là định dạng nhị phân được chuẩn hóa độc lập với Jackson. Nó có các major type cho integer, byte string, text string, array, map, tag và một số dạng scalar khác.
+CBOR is a binary format standardized independently of Jackson. It has major types for integers, byte strings, text strings, arrays, maps, tags, and several scalar forms.
 
-Hai định dạng đều không phải “JSON được nén”. Chúng có quy tắc mã hóa riêng. Compression là một bước khác, ví dụ gzip hoặc zstd, có thể được áp dụng thêm ở tầng transport nếu phù hợp.
+Neither format is "compressed JSON". They have their own encoding rules. Compression is a separate step, such as gzip or zstd, which can be additionally applied at the transport layer if appropriate.
 
-Việc chuyển sang Smile/CBOR không tự động bảo đảm payload nhỏ hơn hoặc xử lý nhanh hơn. Hiệu quả phụ thuộc dữ liệu, tên field lặp lại, string, số, byte array, cách triển khai và chi phí của consumer. Cần benchmark trên payload đại diện.
+Switching to Smile/CBOR does not automatically guarantee smaller payloads or faster processing. Effectiveness depends on the data, repeated field names, strings, numbers, byte arrays, implementation details, and consumer overhead. Benchmark on representative payloads.
 
-## 4. Cùng một DTO có thể dùng nhiều format factory
+## 4. The Same DTO Can Use Multiple Format Factories
 
-Giả sử model:
+Suppose we have a model:
 
 ```java
 public record Event(
@@ -131,7 +131,7 @@ public record Event(
 ) {}
 ```
 
-Tạo mapper cho từng định dạng:
+Create a mapper for each format:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -153,7 +153,7 @@ ObjectMapper cborMapper = new ObjectMapper(new CBORFactory())
     .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Ba mapper dùng cùng DTO và module Java Time, nhưng mỗi mapper có factory khác nhau. Cấu hình WRITE_DATES_AS_TIMESTAMPS trong ví dụ giúp thời điểm được biểu diễn theo dạng text ISO-8601 trong mapping này; nếu hợp đồng muốn dạng khác, phải quy định và test riêng.
+The three mappers share the same DTO and Java Time module, but each mapper has a different factory. Configuring `WRITE_DATES_AS_TIMESTAMPS` in this example causes timestamps to be represented as ISO-8601 text in this mapping; if the contract wants a different form, it must be specified and tested separately.
 
 Serialize:
 
@@ -172,7 +172,7 @@ byte[] smileBytes = smileMapper.writeValueAsBytes(event);
 byte[] cborBytes = cborMapper.writeValueAsBytes(event);
 ```
 
-Đầu ra JSON là văn bản có thể đọc trực tiếp. Smile và CBOR là bytes nhị phân; không nên xem chúng như chuỗi UTF-8.
+JSON output is directly readable text. Smile and CBOR are binary bytes; they should not be treated as UTF-8 strings.
 
 Deserialize:
 
@@ -182,36 +182,36 @@ Event fromSmile = smileMapper.readValue(smileBytes, Event.class);
 Event fromCbor = cborMapper.readValue(cborBytes, Event.class);
 ```
 
-Mỗi mapper cần dùng đúng factory tương ứng với bytes đầu vào. Không đưa Smile bytes vào JSON mapper hoặc CBOR bytes vào Smile mapper rồi kỳ vọng Jackson tự đoán định dạng.
+Each mapper must use the factory matching the input bytes. Do not feed Smile bytes into a JSON mapper or CBOR bytes into a Smile mapper and expect Jackson to guess the format automatically.
 
-## 5. Cấu trúc logic có thể giống nhau dù bytes khác nhau
+## 5. Logical Structure Can Match Even When Bytes Differ
 
-Giả sử cùng Event được serialize qua ba mapper:
+Suppose the same `Event` is serialized through the three mappers:
 
-| Thành phần | JSON | Smile | CBOR |
+| Component | JSON | Smile | CBOR |
 | --- | --- | --- | --- |
 | eventId | JSON string | Binary string/token | Text string |
-| occurredAt | Theo serializer Java Time | Theo serializer Java Time và Smile generator | Theo serializer Java Time và CBOR generator |
-| amount | JSON number | Token/number theo Smile | Number theo CBOR encoding |
+| occurredAt | Per Java Time serializer | Per Java Time serializer and Smile generator | Per Java Time serializer and CBOR generator |
+| amount | JSON number | Smile token/number | Number per CBOR encoding |
 | labels | JSON array | Binary array/token | CBOR array |
-| payload (byte[]) | Thường là Base64 string | Có thể dùng binary token | Có thể dùng CBOR byte string |
+| payload (byte[]) | Usually Base64 string | May use binary token | May use CBOR byte string |
 
-Bảng này mô tả cách ánh xạ phổ biến của Jackson Databind. Cách biểu diễn cụ thể vẫn phụ thuộc serializer, phiên bản module và cấu hình. Đặc biệt với số thập phân, ngày giờ và byte array, hãy kiểm tra giá trị thực tế sau khi đọc lại.
+This table describes common Jackson Databind mappings. Exact representations still depend on serializers, module versions, and configuration. Especially for decimals, dates/times, and byte arrays, verify actual values after reading them back.
 
-Đối với byte[], JSON không có kiểu byte string riêng nên Jackson thường ghi nội dung thành Base64 string. Smile/CBOR có khả năng biểu diễn binary value ở dạng nhị phân. Điều đó có nghĩa cùng một property Java có thể có kiểu wire khác nhau giữa JSON và định dạng nhị phân mà vẫn được ánh xạ về cùng byte[].
+For `byte[]`, JSON has no dedicated byte string type, so Jackson typically writes the contents as a Base64 string. Smile/CBOR are capable of representing binary values in binary form. This means the same Java property can have different wire types between JSON and binary formats while still mapping back to the same `byte[]`.
 
-Không nên so sánh byte sequence của ba format để đánh giá dữ liệu có giống nhau hay không. Hãy so sánh các giá trị nghiệp vụ sau khi deserialize bằng mapper tương ứng.
+Do not compare byte sequences across the three formats to evaluate whether data is identical. Compare business values after deserializing with the corresponding mappers.
 
-## 6. Dùng đúng API cho output nhị phân
+## 6. Using the Right API for Binary Output
 
-Với JSON, các API dạng String rất tiện:
+For JSON, String-based APIs are convenient:
 
 ```java
 String json = jsonMapper.writeValueAsString(event);
 Event restored = jsonMapper.readValue(json, Event.class);
 ```
 
-Với Smile/CBOR, ưu tiên API byte hoặc stream:
+For Smile/CBOR, prefer byte or stream APIs:
 
 ```java
 byte[] bytes = smileMapper.writeValueAsBytes(event);
@@ -219,7 +219,7 @@ byte[] bytes = smileMapper.writeValueAsBytes(event);
 Event restored = smileMapper.readValue(bytes, Event.class);
 ```
 
-Khi làm việc với file hoặc network stream:
+When working with files or network streams:
 
 ```java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -231,75 +231,75 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Không dùng writeValueAsString() để lấy output của binary mapper. Cũng không làm:
+Do not use `writeValueAsString()` to obtain output from a binary mapper. Nor should you do:
 
 ```java
 String text = new String(smileBytes, StandardCharsets.UTF_8);
 ```
 
-rồi kỳ vọng nhận được nội dung đọc được. Bytes có thể chứa byte không hợp lệ trong UTF-8, byte điều khiển hoặc token nhị phân. Nếu cần hiển thị bytes trong log hoặc JSON wrapper, dùng Base64 có chủ đích; việc đó tạo thêm một lớp mã hóa text và không còn là payload Smile/CBOR nguyên bản.
+and expect readable content. The bytes can contain invalid UTF-8 sequences, control bytes, or binary tokens. If bytes need to be displayed in logs or a JSON wrapper, deliberately use Base64; this adds another text encoding layer and is no longer the raw Smile/CBOR payload.
 
-## 7. Binary format không đồng nghĩa với nén, mã hóa bảo mật hoặc schema
+## 7. Binary Format Does Not Equal Compression, Encryption, or Schema
 
-Ba khái niệm cần phân biệt:
+Four concepts must be distinguished:
 
-- **Binary serialization**: chuyển cấu trúc dữ liệu thành byte sequence theo định dạng như Smile/CBOR.
-- **Compression**: giảm kích thước byte bằng thuật toán như gzip/zstd.
-- **Encryption**: mã hóa để bảo mật nội dung, cần quản lý key và xác thực theo thiết kế.
-- **Schema**: mô tả field, kiểu, required, version và ý nghĩa dữ liệu.
+- **Binary serialization**: converting a data structure into a byte sequence according to a format like Smile/CBOR.
+- **Compression**: reducing byte size using algorithms such as gzip/zstd.
+- **Encryption**: encrypting to protect content confidentiality, requiring key management and authentication by design.
+- **Schema**: describing fields, types, requiredness, versions, and data meaning.
 
-Smile/CBOR không tự động mã hóa bí mật dữ liệu và không thay thế TLS hoặc encryption ở tầng lưu trữ. Chúng cũng không tự động nén toàn bộ payload như gzip.
+Smile/CBOR do not automatically encrypt data for confidentiality and do not replace TLS or encryption at rest. They also do not automatically compress the entire payload like gzip.
 
-Một payload CBOR có thể có cấu trúc tự mô tả ở mức kiểu dữ liệu, nhưng điều đó không có nghĩa nó chứa schema nghiệp vụ đầy đủ như “field amount là tiền VND, scale 2, bắt buộc trong event version 3”. Ứng dụng vẫn cần hợp đồng hoặc schema riêng.
+A CBOR payload may be self-describing at the data-type level, but that does not mean it contains a complete business schema such as "the `amount` field is VND currency, scale 2, required in event version 3." Applications still need a separate contract or schema.
 
-Tương tự, serialize một Java class sang Smile/CBOR không có nghĩa tên class, package hoặc schema Java được nhúng vào bytes để consumer tự tái tạo object. Consumer vẫn cần biết target type và quy tắc mapping. Type metadata chỉ được ghi khi ứng dụng cấu hình rõ cơ chế polymorphic typing hoặc serializer tương ứng.
+Similarly, serializing a Java class to Smile/CBOR does not mean the class name, package, or Java schema is embedded into the bytes for the consumer to reconstruct the object automatically. The consumer still needs to know the target type and mapping rules. Type metadata is only written when the application explicitly configures polymorphic typing or a corresponding serializer.
 
-## 8. Chọn định dạng theo consumer và hợp đồng
+## 8. Choosing a Format Based on Consumers and Contracts
 
-Chọn format dựa trên toàn bộ đường đi của dữ liệu:
+Choose a format based on the entire data path:
 
-| Tiêu chí | JSON | Smile | CBOR |
+| Criterion | JSON | Smile | CBOR |
 | --- | --- | --- | --- |
-| Khả năng đọc bằng mắt | Rất tốt | Thấp | Thấp |
-| Hỗ trợ rộng ngoài Java | Rất rộng | Phụ thuộc ecosystem hỗ trợ Smile | Rộng nhờ tiêu chuẩn CBOR |
-| Payload binary | Thường biểu diễn qua Base64 | Có binary token | Có byte string |
-| Interoperability | Phổ biến | Cần consumer hỗ trợ Smile | Consumer cần hỗ trợ CBOR |
-| Debug thủ công | Dễ | Cần decoder/tool | Cần decoder/tool |
-| Schema nghiệp vụ | Cần hợp đồng riêng | Cần hợp đồng riêng | Cần hợp đồng riêng |
+| Human readability | Very good | Low | Low |
+| Broad support outside Java | Very broad | Depends on Smile ecosystem support | Broad thanks to CBOR standard |
+| Binary payload | Usually represented via Base64 | Has binary token | Has byte string |
+| Interoperability | Universal | Requires consumer Smile support | Consumers need CBOR support |
+| Manual debugging | Easy | Requires decoder/tool | Requires decoder/tool |
+| Business schema | Needs separate contract | Needs separate contract | Needs separate contract |
 
-JSON thường phù hợp với public HTTP API, cấu hình và tích hợp cần khả năng đọc thủ công. Smile có thể phù hợp khi cả producer và consumer dùng hệ sinh thái Jackson và cần định dạng nhị phân compact. CBOR phù hợp khi cần định dạng nhị phân có chuẩn độc lập và nhiều nền tảng có thể triển khai.
+JSON is usually suitable for public HTTP APIs, configuration, and integrations requiring manual readability. Smile can fit when both producer and consumer use the Jackson ecosystem and need a compact binary format. CBOR fits when a binary format with an independent standard and multi-platform implementations is needed.
 
-Không chọn Smile chỉ vì ứng dụng đang dùng Jackson; cũng không chọn CBOR chỉ vì nó là chuẩn. Consumer, công cụ quan sát, versioning, media type, throughput và yêu cầu vận hành mới quyết định lựa chọn.
+Do not choose Smile just because the application already uses Jackson; nor choose CBOR just because it is a standard. Consumers, observability tooling, versioning, media types, throughput, and operational requirements determine the choice.
 
-## 9. Media type và format negotiation
+## 9. Media Types and Format Negotiation
 
-Khi truyền qua HTTP, producer và consumer cần thống nhất định dạng bằng header hoặc giao thức đã định nghĩa.
+When transmitting over HTTP, producer and consumer must agree on the format via headers or a defined protocol.
 
-Ví dụ:
+For example:
 
-- JSON thường dùng application/json.
-- CBOR thường dùng application/cbor.
-- Smile thường dùng media type mà hệ thống và consumer đã thống nhất; một giá trị thường gặp là application/x-jackson-smile.
+- JSON typically uses `application/json`.
+- CBOR typically uses `application/cbor`.
+- Smile uses a media type agreed upon by the system and consumers; a common value is `application/x-jackson-smile`.
 
-Request có thể dùng Content-Type để chỉ format của body; Accept có thể thể hiện format response client chấp nhận.
+Requests can use `Content-Type` to indicate the body format; `Accept` can express the response formats the client accepts.
 
-Không nên đoán format chỉ bằng cách thử lần lượt nhiều mapper trên cùng bytes. Cách đó gây mơ hồ, tốn tài nguyên và có thể làm parser nhận nhầm dữ liệu. Hãy xác định format qua media type, message header, protocol envelope hoặc cấu hình channel.
+Do not guess formats by trying multiple mappers sequentially on the same bytes. That introduces ambiguity, wastes resources, and can cause a parser to misinterpret data. Identify the format via media type, message header, protocol envelope, or channel configuration.
 
-Nếu broker có topic riêng cho từng format, ghi rõ trong schema registry/tài liệu topic. Nếu cùng topic chứa nhiều format, cần header định dạng rõ ràng và chính sách xử lý khi header không khớp bytes.
+If a broker has separate topics per format, document this clearly in the schema registry/topic documentation. If the same topic carries multiple formats, require an explicit format header and a policy for handling mismatches between the header and bytes.
 
-## 10. Framing và ranh giới message là trách nhiệm của transport
+## 10. Framing and Message Boundaries Are Transport Responsibilities
 
-Một byte stream không tự động nói cho consumer biết một message kết thúc ở đâu. Khi truyền binary data qua TCP, socket hoặc stream liên tục, hệ thống cần quy tắc framing:
+A byte stream does not automatically tell a consumer where one message ends. When transmitting binary data over TCP, sockets, or continuous streams, the system needs framing rules:
 
 - Length prefix.
-- Message delimiter an toàn cho format.
-- Frame protocol của broker.
-- HTTP body boundary.
-- Container/envelope có độ dài đã xác định.
+- A format-safe message delimiter.
+- The broker's frame protocol.
+- HTTP body boundaries.
+- A container/envelope with a defined length.
 
-Không giả định một lần gọi parser sẽ luôn tương ứng với một message ở mọi transport. Cần biết transport đưa một message hoàn chỉnh, một frame hay một stream chứa nhiều giá trị.
+Do not assume one parser call always corresponds to one message across all transports. Know whether the transport delivers a complete message, a frame, or a stream containing multiple values.
 
-Ví dụ một envelope nghiệp vụ có thể chứa version và payload:
+For example, a business envelope can carry version and payload:
 
 ```json
 {
@@ -312,82 +312,82 @@ Ví dụ một envelope nghiệp vụ có thể chứa version và payload:
 }
 ```
 
-Envelope logic này có thể được encode bằng JSON, Smile hoặc CBOR. Transport vẫn phải xác định ranh giới message và format của từng frame.
+This logical envelope can be encoded in JSON, Smile, or CBOR. The transport must still determine message boundaries and the format of each frame.
 
-Nếu cần đọc nhiều message liên tiếp từ một stream, hãy dùng protocol framing đã định nghĩa và test trường hợp nhiều message nối nhau, message bị cắt giữa chừng và dữ liệu thừa sau frame.
+If multiple consecutive messages need to be read from a stream, use a defined framing protocol and test cases with concatenated messages, truncated mid-frame messages, and trailing data after a frame.
 
-## 11. Field name và Map key không tự nhiên giữ cùng wire representation
+## 11. Field Names and Map Keys Do Not Automatically Keep the Same Wire Representation
 
-JSON object yêu cầu tên property là string. Jackson Databind thường xử lý property name và key của Map thông qua cơ chế field name/key serializer.
+JSON objects require property names to be strings. Jackson Databind typically handles property names and `Map` keys through field-name/key serializers.
 
-CBOR ở cấp định dạng cho phép map key thuộc nhiều kiểu dữ liệu hơn text string. Tuy nhiên, không nên suy ra rằng Map<K, V> dùng với Jackson Databind sẽ tự động ghi mọi Java key thành CBOR-native key có kiểu tương ứng. Mapping thông thường vẫn dựa vào field-name API và key serializer.
+At the format level, CBOR allows map keys of more types than text strings. However, do not deduce that `Map<K, V>` used with Jackson Databind will automatically write every Java key as a typed CBOR-native key. Standard mapping still relies on the field-name API and key serializers.
 
-Ví dụ:
+For example:
 
 ```java
 Map<CurrencyCode, BigDecimal> rates = ...;
 ```
 
-Nếu key là kiểu domain riêng, hãy định nghĩa serializer/deserializer cho key theo hợp đồng và kiểm thử riêng với từng format factory. Không giả định custom key serializer hoạt động giống nhau nếu một format không hỗ trợ cùng loại field name.
+If the key is a custom domain type, define a key serializer/deserializer per the contract and test it separately with each format factory. Do not assume a custom key serializer behaves identically if a format does not support the same kind of field names.
 
-Khi cần map có key không phải string theo đúng CBOR data model, kiểm tra API của jackson-dataformat-cbor đang dùng và cân nhắc dùng CBOR tree/token API hoặc mô hình dữ liệu chuyên biệt. Đừng dựa vào khả năng của tiêu chuẩn CBOR để kết luận mọi đường mapping của Databind đều hỗ trợ cùng kiểu.
+When you need maps with non-string keys conforming strictly to the CBOR data model, check the API of the `jackson-dataformat-cbor` version in use and consider using the CBOR tree/token API or a specialized data model. Do not rely on CBOR specification capabilities to conclude that every Databind mapping path supports the same types.
 
-## 12. Kiểu số và độ chính xác
+## 12. Numeric Types and Precision
 
-JSON biểu diễn số bằng văn bản. CBOR có các kiểu integer và floating-point nhị phân; Smile cũng có các token số riêng. Jackson Databind quyết định serializer được dùng cho Java type, còn format generator quyết định cách ghi token đó.
+JSON represents numbers as text. CBOR has binary integer and floating-point types; Smile also has dedicated numeric tokens. Jackson Databind decides which serializer is used for a Java type, while the format generator decides how to write that token.
 
-Với dữ liệu nghiệp vụ, hãy đặc biệt chú ý:
+For business data, pay special attention to:
 
-- int/long có thể bị giới hạn bởi phạm vi của consumer.
-- BigInteger cần giữ nguyên độ lớn.
-- BigDecimal cần quy định độ chính xác và scale.
-- double/float có sai số biểu diễn nhị phân.
-- Consumer không phải Java có thể dùng kiểu số khác hoặc mất precision.
+- `int`/`long` may be constrained by the consumer's range.
+- `BigInteger` needs to preserve full magnitude.
+- `BigDecimal` needs defined precision and scale.
+- `double`/`float` have binary representation error.
+- Non-Java consumers may use different numeric types or lose precision.
 
-Ví dụ tiền:
+Monetary example:
 
 ```java
 BigDecimal amount = new BigDecimal("19.9500");
 ```
 
-Nếu scale là một phần ý nghĩa nghiệp vụ, test cả scale. Nếu chỉ quan tâm giá trị số, so sánh bằng compareTo thay vì equals:
+If scale is part of the business meaning, test scale as well. If only numeric value matters, compare with `compareTo` instead of `equals`:
 
 ```java
 assertEquals(0, expectedAmount.compareTo(actualAmount));
 ```
 
-Không ép BigDecimal thành double chỉ để dùng một serializer chung. Chọn biểu diễn phù hợp và kiểm thử qua đúng mapper/consumer.
+Do not coerce `BigDecimal` into `double` just to use a common serializer. Choose the appropriate representation and test through the exact mapper/consumer.
 
-## 13. Ngày giờ và enum vẫn cần quy tắc công khai
+## 13. Dates, Times, and Enums Still Need Explicit Rules
 
-Binary encoding không tự giải quyết timezone hoặc enum versioning. Nếu Instant được ghi thành chuỗi ISO, Smile/CBOR vẫn encode giá trị string theo cơ chế riêng của format. Nếu serializer ghi timestamp dạng số, consumer cần biết đơn vị và epoch.
+Binary encoding does not automatically resolve timezones or enum versioning. If `Instant` is written as an ISO string, Smile/CBOR still encode the string value using the format's string mechanism. If the serializer writes numeric timestamps, consumers need to know the unit and epoch.
 
-Tương tự, enum có thể được ghi theo tên constant hoặc external code tùy cấu hình. Đổi tên enum trong Java không nên làm thay đổi code công khai nếu hợp đồng yêu cầu ổn định.
+Similarly, enums may be written by constant name or external code depending on configuration. Renaming an enum in Java should not change public codes if the contract requires stability.
 
-Nên quy định rõ:
+Explicitly specify:
 
-- Timestamp là epoch seconds, milliseconds hay ISO-8601.
-- Có timezone/offset hay không.
-- Decimal dùng scale nào.
-- Enum code có thể mở rộng ra sao.
-- Giá trị không nhận diện được sẽ bị từ chối, giữ raw code hay ánh xạ sang UNKNOWN.
+- Whether timestamps are epoch seconds, milliseconds, or ISO-8601.
+- Whether timezone/offset is included.
+- Which scale decimals use.
+- How enum codes can be extended.
+- Whether unrecognized values are rejected, kept as raw codes, or mapped to `UNKNOWN`.
 
-Các quy tắc này thuộc schema/contract layer, không phải thuộc tính tự động có được khi dùng binary format.
+These rules belong to the schema/contract layer, not properties automatically obtained by using a binary format.
 
-## 14. Schema evolution: binary không làm hợp đồng tự ổn định
+## 14. Schema Evolution: Binary Does Not Make Contracts Automatically Stable
 
-Một message có thể được serialize thành Smile hoặc CBOR nhưng vẫn thay đổi breaking khi:
+A message can be serialized as Smile or CBOR and still suffer breaking changes when:
 
-- Đổi tên field.
-- Đổi kiểu field.
-- Xóa field mà consumer cũ còn cần.
-- Thay null thành omitted.
-- Đổi đơn vị của số.
-- Đổi enum code.
-- Thay cấu trúc object thành array.
-- Thay ý nghĩa nghiệp vụ mà giữ nguyên tên field.
+- Renaming a field.
+- Changing a field's type.
+- Removing a field that older consumers still need.
+- Changing `null` to omitted.
+- Changing the unit of a number.
+- Changing an enum code.
+- Changing an object structure into an array.
+- Changing business meaning while keeping the same field name.
 
-Hãy dùng envelope hoặc metadata để xác định schema version:
+Use an envelope or metadata to identify the schema version:
 
 ```java
 public record EventEnvelope<T>(
@@ -397,7 +397,7 @@ public record EventEnvelope<T>(
 ) {}
 ```
 
-Khi deserialize generic envelope, giữ đầy đủ generic type bằng TypeReference hoặc JavaType:
+When deserializing a generic envelope, preserve full generic type information using `TypeReference` or `JavaType`:
 
 ```java
 JavaType type = mapper.getTypeFactory()
@@ -407,13 +407,13 @@ EventEnvelope<CustomerUpdated> envelope =
     mapper.readValue(bytes, type);
 ```
 
-Việc có schemaVersion không tự thực hiện migration. Ứng dụng cần chọn reader/DTO theo version, hỗ trợ payload cũ trong giai đoạn chuyển tiếp và kiểm thử consumer tương ứng.
+Having `schemaVersion` does not perform migration automatically. The application must select readers/DTOs by version, support old payloads during transition periods, and test consumers accordingly.
 
-Không nhầm version của Smile/CBOR format với version schema nghiệp vụ. Format version nói về cách giải mã bytes; schema version nói về cấu trúc và ý nghĩa message.
+Do not confuse the Smile/CBOR format version with the business schema version. Format version is about how to decode bytes; schema version is about message structure and meaning.
 
-## 15. Dependency cần đồng bộ
+## 15. Dependencies Must Be Synchronized
 
-Các format module là dependency riêng. Ví dụ Maven khi đã dùng Jackson BOM:
+Format modules are separate dependencies. Maven example using the Jackson BOM:
 
 ```xml
 <dependencyManagement>
@@ -448,7 +448,7 @@ Các format module là dependency riêng. Ví dụ Maven khi đã dùng Jackson 
 </dependencies>
 ```
 
-Thay 2.x.y bằng release Jackson 2.x đã được dự án lựa chọn. BOM giúp các artifact Jackson dùng cùng release train. Nếu framework quản lý Jackson version, tuân theo bộ version được framework hỗ trợ.
+Replace `2.x.y` with the Jackson 2.x release chosen by the project. The BOM keeps Jackson artifacts on the same release train. If a framework manages Jackson versions, follow the version set supported by that framework.
 
 Gradle Kotlin DSL:
 
@@ -462,13 +462,13 @@ dependencies {
 }
 ```
 
-Kiểm tra dependency resolution để tránh Core, Databind và format module lệch phiên bản. Không chỉ kiểm tra compile classpath; runtime classpath mới là thứ chạy parser/generator thực tế.
+Verify dependency resolution to prevent Core, Databind, and format modules from drifting out of sync. Do not inspect only the compile classpath; the runtime classpath is what actually runs parsers/generators.
 
-## 16. Kiểm thử ngữ nghĩa thay vì so sánh byte giữa các format
+## 16. Testing Semantics Instead of Comparing Bytes Across Formats
 
-Một test tương thích tốt tạo object expectation độc lập, serialize qua từng format rồi deserialize bằng mapper tương ứng.
+A good compatibility test creates an independent expected object, serializes it through each format, and deserializes it using the corresponding mapper.
 
-Ví dụ:
+Example:
 
 ```java
 Event expected = new Event(
@@ -501,32 +501,32 @@ assertArrayEquals(expected.payload(), fromSmile.payload());
 assertArrayEquals(expected.payload(), fromCbor.payload());
 ```
 
-Dùng assertArrayEquals cho byte[]. Nếu Event là record, equals mặc định của record so sánh array field theo identity; do đó không nên chỉ dùng assertEquals(expected, restored) để kiểm tra nội dung byte array.
+Use `assertArrayEquals` for `byte[]`. If `Event` is a record, the default `equals` on a record compares array fields by identity; therefore, do not rely solely on `assertEquals(expected, restored)` to verify byte array contents.
 
-Nếu scale của BigDecimal là một phần contract, bổ sung assertion về scale thay vì chỉ so sánh giá trị bằng compareTo.
+If `BigDecimal` scale is part of the contract, add an assertion on scale rather than comparing values with `compareTo` alone.
 
-### 16.1. Vì sao không so sánh bytes?
+### 16.1. Why Not Compare Bytes?
 
-Các format dùng encoding khác nhau nên bytes khác nhau là điều bình thường. Ngay cả cùng một format, thay đổi thứ tự property, feature hoặc phiên bản serializer có thể làm bytes thay đổi trong khi dữ liệu logic vẫn tương đương.
+Formats use different encodings, so differing bytes are expected. Even within the same format, changing property order, features, or serializer versions can change bytes while logical data remains equivalent.
 
-Chỉ so sánh byte-for-byte khi hợp đồng thực sự yêu cầu canonical byte representation, ví dụ chữ ký số hoặc hash được tính trên chính bytes. Trong trường hợp đó, cần quy định canonicalization rõ ràng; không giả định mapper mặc định luôn tạo byte sequence ổn định giữa mọi phiên bản.
+Compare byte-for-byte only when the contract genuinely requires a canonical byte representation, such as digital signatures or hashes computed over the exact bytes. In that case, specify canonicalization explicitly; do not assume the default mapper always generates identical byte sequences across all versions.
 
-### 16.2. Tree comparison có giới hạn
+### 16.2. Limitations of Tree Comparison
 
-Với phần dữ liệu chỉ gồm object, array, string, number, boolean và null, có thể đọc thành JsonNode để so sánh cấu trúc logic.
+For data consisting only of objects, arrays, strings, numbers, booleans, and null, you can read payloads into `JsonNode` to compare logical structure.
 
-Nhưng byte[] là ví dụ cho khác biệt: JSON thường biểu diễn nó thành Base64 text, còn CBOR/Smile có thể trả về binary token. Tree node của hai mapper có thể khác loại dù khi bind vào byte[] thì kết quả giống nhau.
+However, `byte[]` is an example of a difference: JSON usually represents it as Base64 text, whereas CBOR/Smile may return a binary token. The tree nodes of two mappers can differ in node type even though binding back to `byte[]` yields the same result.
 
-Vì vậy, chọn cách so sánh theo contract:
+Therefore, choose the comparison strategy according to the contract:
 
-- So sánh tree cho phần dữ liệu có cùng kiểu wire logic.
-- So sánh domain object cho ý nghĩa nghiệp vụ.
-- So sánh raw bytes khi byte-level encoding là một phần hợp đồng.
-- So sánh schema khi cần kiểm tra cấu trúc và kiểu được công bố.
+- Compare trees for data portions sharing the same logical wire types.
+- Compare domain objects for business meaning.
+- Compare raw bytes when byte-level encoding is part of the contract.
+- Compare schemas when verifying published structure and types.
 
-## 17. Lưu fixture nhị phân và kiểm thử interoperability
+## 17. Storing Binary Fixtures and Testing Interoperability
 
-Có thể lưu payload Smile/CBOR mẫu trong src/test/resources:
+Sample Smile/CBOR payloads can be stored in `src/test/resources`:
 
 ```text
 src/test/resources/contracts/
@@ -536,15 +536,15 @@ src/test/resources/contracts/
   event-v1-invalid.cbor
 ```
 
-Fixture nhị phân không đọc được bằng mắt thường, nên lưu thêm tài liệu mô tả:
+Binary fixtures are not human-readable, so also store documentation describing:
 
-- Format và version thư viện đã tạo fixture.
-- Schema version và event type.
-- Ý nghĩa payload mẫu.
-- Trường hợp biên được kiểm thử.
-- Cách tái tạo fixture nếu cần.
+- Format and library version that generated the fixture.
+- Schema version and event type.
+- Meaning of the sample payload.
+- Edge cases being tested.
+- How to regenerate the fixture if needed.
 
-Test đọc fixture bằng mapper tương ứng:
+Tests read fixtures with the corresponding mapper:
 
 ```java
 Event event = smileMapper.readValue(
@@ -553,7 +553,7 @@ Event event = smileMapper.readValue(
 );
 ```
 
-Hoặc CBOR:
+Or CBOR:
 
 ```java
 Event event = cborMapper.readValue(
@@ -562,41 +562,41 @@ Event event = cborMapper.readValue(
 );
 ```
 
-Để kiểm tra interoperability thực sự, nên có payload do consumer/producer độc lập tạo ra hoặc fixture theo chuẩn, không chỉ payload do chính mapper đang kiểm thử tự tạo. Nếu cả hai phía cùng dùng một lỗi encoding/assumption, round-trip nội bộ có thể che giấu vấn đề.
+To test real interoperability, include payloads produced by an independent consumer/producer or standard-compliant fixtures, not only payloads generated by the mapper under test itself. If both sides share the same encoding bug/assumption, internal round-trip tests can mask the issue.
 
-## 18. Kiểm thử dữ liệu thiếu, null, unknown field và sai kiểu
+## 18. Testing Missing Data, Null, Unknown Fields, and Wrong Types
 
-Định dạng nhị phân không làm mất nhu cầu kiểm thử các trường hợp biên của schema.
+Binary formats do not eliminate the need to test schema edge cases.
 
-Với từng format, kiểm tra:
+For each format, test:
 
-- Field bắt buộc bị thiếu.
-- Field nullable có giá trị null.
-- Field có giá trị mặc định.
-- Field không biết.
-- Field sai kiểu.
-- Number vượt range hoặc precision.
-- String quá dài.
-- Collection rỗng, null và nhiều phần tử.
-- Binary payload rỗng và payload lớn.
-- Version cũ của message.
+- Missing required fields.
+- Nullable fields with `null` value.
+- Fields with default values.
+- Unknown fields.
+- Fields with the wrong type.
+- Numbers exceeding range or precision.
+- Excessively long strings.
+- Empty, null, and multi-element collections.
+- Empty and large binary payloads.
+- Older message versions.
 
-Cùng một DeserializationFeature có thể được dùng trên mapper khác format, nhưng parser và module vẫn có hành vi riêng. Hãy cấu hình và test từng mapper thay vì cho rằng test JSON tự động bao phủ Smile/CBOR.
+The same `DeserializationFeature` can be used across mappers of different formats, but parsers and modules still have format-specific behaviors. Configure and test each mapper individually rather than assuming JSON tests automatically cover Smile/CBOR.
 
-Ví dụ bật strict unknown-property handling:
+Example enabling strict unknown-property handling:
 
 ```java
 ObjectMapper cborMapper = new ObjectMapper(new CBORFactory())
     .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Nếu consumer cần forward compatibility và bỏ qua field mới, chọn chính sách lenient có chủ đích. Nếu cần bảo toàn extension field, dùng Map/JsonNode hoặc mô hình extension riêng thay vì bỏ qua dữ liệu không biết.
+If consumers need forward compatibility and must ignore new fields, choose a lenient policy intentionally. If extension fields must be preserved, use `Map`/`JsonNode` or a dedicated extension model rather than discarding unknown data.
 
-## 19. Streaming và kích thước payload
+## 19. Streaming and Payload Size
 
-Binary serialization vẫn có thể tạo payload rất lớn. Định dạng compact không thay thế giới hạn tài nguyên.
+Binary serialization can still produce very large payloads. A compact format does not replace resource limits.
 
-Với object lớn, có thể ghi trực tiếp ra OutputStream:
+For large objects, you can write directly to an `OutputStream`:
 
 ```java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -604,7 +604,7 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ```
 
-Khi đọc:
+When reading:
 
 ```java
 try (InputStream input = Files.newInputStream(path)) {
@@ -612,72 +612,72 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Cần phân biệt:
+Distinguish between:
 
-- Tổng kích thước message.
-- Độ sâu lồng nhau.
-- Số phần tử trong array.
-- Độ dài từng string/byte string.
-- Thời gian parse.
-- Số message đồng thời.
-- Bộ nhớ cần để materialize object.
+- Total message size.
+- Nesting depth.
+- Number of elements in an array.
+- Length of each string/byte string.
+- Parse time.
+- Concurrent message count.
+- Memory required to materialize objects.
 
-Nếu cần xử lý hàng triệu record, cân nhắc streaming từng item thay vì deserialize toàn bộ thành List<Event>. Nếu transport có giới hạn frame, phải kiểm tra frame size trước khi tạo object graph.
+If millions of records must be processed, consider streaming item by item rather than deserializing the entire payload into a `List<Event>`. If the transport has frame limits, validate frame size before building object graphs.
 
-## 20. Logging và quan sát binary payload
+## 20. Logging and Observing Binary Payloads
 
-Không log bytes bằng cách chuyển trực tiếp sang UTF-8. Log kiểu đó có thể chứa ký tự rác, cắt mất dữ liệu hoặc làm hệ thống log xử lý sai encoding.
+Do not log bytes by converting them directly to UTF-8. Such logs can contain garbage characters, truncate data, or cause the logging pipeline to mishandle encoding.
 
-Một số cách quan sát an toàn hơn:
+Safer observation approaches:
 
-- Log metadata như format, event type, schema version, byte length và correlation id.
-- Deserialize bằng mapper đúng format rồi log một số field đã được redaction.
-- Dùng decoder/tool hỗ trợ Smile hoặc CBOR khi cần điều tra payload.
-- Chỉ Base64 encode bytes khi cần đính kèm một mẫu nhỏ vào nơi chỉ hỗ trợ text; bảo vệ dữ liệu nhạy cảm và giới hạn kích thước log.
+- Log metadata such as format, event type, schema version, byte length, and correlation id.
+- Deserialize using the format-appropriate mapper and log selected redacted fields.
+- Use a Smile- or CBOR-aware decoder/tool when investigating payloads.
+- Only Base64-encode bytes when attaching a small sample to a text-only sink; protect sensitive data and cap log size.
 
-Binary format không làm payload tự an toàn. Dữ liệu vẫn có thể chứa token, thông tin cá nhân hoặc bí mật. Áp dụng chính sách redaction và access control như với JSON.
+Binary formats do not make payloads inherently safe. Data can still contain tokens, personal information, or secrets. Apply redaction and access control policies just as with JSON.
 
-## 21. Lỗi thường gặp khi chuyển từ JSON sang binary format
+## 21. Common Errors When Switching from JSON to Binary Formats
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Đọc bytes bằng JSON mapper thất bại | Bytes được mã hóa bằng Smile/CBOR | Dùng mapper có factory đúng format |
-| Output binary thành chuỗi khó đọc | Dùng API String hoặc giải mã UTF-8 tùy tiện | Dùng writeValueAsBytes/OutputStream |
-| Consumer không nhận được payload | Consumer chưa hỗ trợ format hoặc media type không khớp | Thống nhất format, header và decoder |
-| Payload không nhỏ hơn dự kiến | Dữ liệu không phù hợp hoặc overhead format lớn | Benchmark payload đại diện; đo cả compression nếu có |
-| Byte array khác khi so sánh tree | JSON Base64 string khác binary node | Bind thành byte[] và so sánh nội dung |
-| Map key không được giữ kiểu | Databind dùng field-name/key serializer | Định nghĩa key mapping và test theo format |
-| Number mất precision | Consumer hoặc serializer dùng kiểu số không phù hợp | Quy định decimal/integer và test range/scale |
-| Consumer cũ không đọc được message | Schema thay đổi dù format vẫn hợp lệ | Version hóa schema và giữ compatibility fixture |
-| Mapper không tìm thấy factory/module | Thiếu format dependency | Thêm module tương ứng và đồng bộ Jackson BOM |
-| Runtime lỗi method/class | Core, Databind và format module lệch phiên bản | Kiểm tra runtime dependency tree |
-| Log chứa ký tự rác | Bytes nhị phân bị xem như UTF-8 | Log metadata hoặc decode bằng mapper đúng format |
-| Parser đọc nhầm frame | Transport boundary không được định nghĩa | Dùng framing/message boundary rõ ràng |
+| Reading bytes with JSON mapper fails | Bytes are encoded with Smile/CBOR | Use a mapper with the matching format factory |
+| Binary output turns into garbled text | Using String API or arbitrary UTF-8 decoding | Use `writeValueAsBytes`/`OutputStream` |
+| Consumer cannot receive payload | Consumer does not support format or media type mismatches | Align format, header, and decoder |
+| Payload is not as small as expected | Data is unsuitable or format overhead is high | Benchmark representative payloads; measure compression if used |
+| Byte array differs in tree comparison | JSON Base64 string differs from binary node | Bind to `byte[]` and compare contents |
+| Map key type is not preserved | Databind uses field-name/key serializers | Define key mapping and test per format |
+| Numbers lose precision | Consumer or serializer uses unsuitable numeric type | Specify decimal/integer and test range/scale |
+| Old consumer cannot read message | Schema changed even though format is valid | Version schemas and keep compatibility fixtures |
+| Mapper cannot find factory/module | Missing format dependency | Add the corresponding module and align Jackson BOM |
+| Runtime method/class errors | Core, Databind, and format module versions differ | Inspect runtime dependency tree |
+| Logs contain garbage characters | Binary bytes treated as UTF-8 | Log metadata or decode with matching mapper |
+| Parser misreads frames | Transport boundaries undefined | Use explicit framing/message boundaries |
 
-## 22. Quy trình thiết kế và chuyển đổi format
+## 22. Design and Format Migration Process
 
-Khi cân nhắc chuyển JSON sang Smile hoặc CBOR:
+When considering switching JSON to Smile or CBOR:
 
-1. Xác định cấu trúc nghiệp vụ độc lập với format.
-2. Viết DTO/schema và payload mẫu đại diện.
-3. Xác định consumer có hỗ trợ Smile/CBOR hay không.
-4. Chọn format theo interoperability, tooling, hiệu năng và yêu cầu vận hành.
-5. Thêm format module tương ứng và đồng bộ phiên bản Jackson.
-6. Tạo mapper riêng với factory đúng định dạng.
-7. Quy định media type, message header và framing.
-8. Kiểm tra binary value, số thập phân, ngày giờ, enum và Map key.
-9. Định nghĩa schema version riêng với format version.
-10. Viết fixture và test semantic compatibility.
-11. Benchmark kích thước, throughput, latency và bộ nhớ trên payload thực tế.
-12. Chỉ chuyển consumer khi cả hai phía đã hỗ trợ format và có kế hoạch chuyển đổi.
-13. Giữ JSON path trong giai đoạn migration nếu client chưa thể chuyển đồng thời.
-14. Theo dõi lỗi decode, payload size và version mismatch sau khi triển khai.
+1. Define the business structure independently of the format.
+2. Write DTOs/schemas and representative sample payloads.
+3. Verify whether consumers support Smile/CBOR.
+4. Select a format based on interoperability, tooling, performance, and operational needs.
+5. Add the corresponding format module and synchronize Jackson versions.
+6. Create dedicated mappers with format-specific factories.
+7. Specify media types, message headers, and framing.
+8. Test binary values, decimals, dates/times, enums, and `Map` keys.
+9. Define schema version separately from format version.
+10. Write fixtures and semantic compatibility tests.
+11. Benchmark size, throughput, latency, and memory on real payloads.
+12. Switch consumers only once both sides support the format and a transition plan is ready.
+13. Keep the JSON path during migration if clients cannot switch simultaneously.
+14. Monitor decode errors, payload sizes, and version mismatches after rollout.
 
-Không nên đổi định dạng chỉ vì một microbenchmark nhỏ. Hãy đo toàn bộ đường đi, bao gồm encode, truyền, decode, mapping, logging và vận hành consumer.
+Do not change formats solely because of a small microbenchmark. Measure the entire pipeline, including encoding, transmission, decoding, mapping, logging, and consumer operations.
 
-## 23. Bài thực hành tổng hợp
+## 23. Comprehensive Practice Exercise
 
-Tạo một event:
+Create an event:
 
 ```java
 public record PaymentEvent(
@@ -689,46 +689,46 @@ public record PaymentEvent(
 ) {}
 ```
 
-Thực hiện:
+Carry out the following:
 
-1. Tạo ObjectMapper cho JSON.
-2. Tạo mapper dùng SmileFactory.
-3. Tạo mapper dùng CBORFactory.
-4. Đăng ký JavaTimeModule trên cả ba mapper.
-5. Cấu hình cách ghi timestamp thống nhất.
-6. Serialize cùng một event thành JSON string, Smile bytes và CBOR bytes.
-7. Đọc từng output bằng mapper tương ứng.
-8. So sánh eventId, occurredAt, amount, labels và nội dung rawPayload.
-9. Dùng assertArrayEquals cho byte array.
-10. Kiểm tra BigDecimal theo value và scale tùy hợp đồng.
-11. Đọc fixture nhị phân do một producer khác tạo ra nếu có.
-12. Thử dùng sai mapper để quan sát lỗi format mismatch.
-13. Gửi payload qua transport với media type/header rõ ràng.
-14. Kiểm thử message framing và payload bị cắt.
-15. Benchmark JSON, Smile và CBOR trên tập payload thực tế.
-16. Ghi lại kích thước, thời gian serialize/deserialize và bộ nhớ.
-17. Thay đổi schema version và kiểm tra consumer cũ/mới.
-18. Xác nhận log không chuyển bytes nhị phân thành UTF-8 tùy tiện.
+1. Create an `ObjectMapper` for JSON.
+2. Create a mapper using `SmileFactory`.
+3. Create a mapper using `CBORFactory`.
+4. Register `JavaTimeModule` on all three mappers.
+5. Configure timestamp serialization consistently.
+6. Serialize the same event into a JSON string, Smile bytes, and CBOR bytes.
+7. Read each output using the corresponding mapper.
+8. Compare `eventId`, `occurredAt`, `amount`, `labels`, and the contents of `rawPayload`.
+9. Use `assertArrayEquals` for the byte array.
+10. Verify `BigDecimal` by value and scale according to the contract.
+11. Read binary fixtures generated by another producer if available.
+12. Try using the wrong mapper to observe format mismatch errors.
+13. Send payloads over a transport with explicit media types/headers.
+14. Test message framing and truncated payloads.
+15. Benchmark JSON, Smile, and CBOR on a real payload set.
+16. Record size, serialization/deserialization time, and memory usage.
+17. Change the schema version and test old/new consumers.
+18. Confirm logs do not arbitrarily convert binary bytes into UTF-8.
 
-Bài thực hành hoàn thành khi có thể chứng minh ba mapper tạo bytes khác nhau nhưng giữ cùng các giá trị nghiệp vụ được quy định, đồng thời consumer biết chính xác cách nhận diện và giải mã từng payload.
+The exercise is complete when you can prove the three mappers produce different bytes while preserving the specified business values, and consumers know precisely how to identify and decode each payload.
 
-## 24. Nguyên tắc ghi nhớ
+## 24. Key Takeaways
 
-- Cấu trúc dữ liệu mô tả field, kiểu và ý nghĩa; encoding mô tả cách biến cấu trúc đó thành bytes.
-- Databind ánh xạ Java object; format factory/parser/generator quyết định cách đọc/ghi JSON, Smile hoặc CBOR.
-- Cùng DTO không có nghĩa bytes hoặc wire shape giống nhau.
-- Smile là binary format trong hệ sinh thái Jackson; CBOR là binary format có chuẩn độc lập.
-- Binary serialization không tự động là compression, encryption hoặc schema registry.
-- Dùng writeValueAsBytes/OutputStream cho binary output và đúng mapper khi đọc.
-- Không chuyển Smile/CBOR bytes thành UTF-8 để xem nội dung.
-- byte[] có thể là Base64 string trong JSON và binary value trong format nhị phân.
-- CBOR hỗ trợ map key rộng hơn ở cấp chuẩn, nhưng không suy ra Databind Map<K,V> tự động dùng mọi kiểu key native.
-- Quy định precision của số, timezone của timestamp, enum code và semantics của null.
-- Format version khác schema version; consumer vẫn cần biết target type và hợp đồng.
-- Dùng media type/header và framing để xác định format và ranh giới message.
-- So sánh ngữ nghĩa sau deserialize, không so sánh bytes giữa các format trừ khi canonical bytes là hợp đồng.
-- Dùng fixture độc lập để kiểm tra interoperability, không chỉ round-trip trong cùng mapper.
-- Đồng bộ Jackson Core, Databind và format module bằng BOM.
-- Benchmark trên payload thực tế và kiểm soát kích thước, số phần tử, độ sâu, memory và concurrency.
+- Data structure describes fields, types, and meaning; encoding describes how that structure becomes bytes.
+- Databind maps Java objects; the format factory/parser/generator determines how JSON, Smile, or CBOR is read/written.
+- The same DTO does not imply identical bytes or wire shapes.
+- Smile is a binary format in the Jackson ecosystem; CBOR is a binary format with an independent standard.
+- Binary serialization is not automatically compression, encryption, or a schema registry.
+- Use `writeValueAsBytes`/`OutputStream` for binary output and the matching mapper when reading.
+- Do not convert Smile/CBOR bytes to UTF-8 to inspect contents.
+- `byte[]` can be a Base64 string in JSON and a binary value in binary formats.
+- CBOR supports broader map keys at the standard level, but do not assume Databind `Map<K,V>` automatically uses every native key type.
+- Specify number precision, timestamp timezone, enum codes, and `null` semantics.
+- Format version differs from schema version; consumers still need to know the target type and contract.
+- Use media types/headers and framing to identify formats and message boundaries.
+- Compare semantics after deserialization, not bytes across formats unless canonical bytes are part of the contract.
+- Use independent fixtures to test interoperability, not just round-trips within the same mapper.
+- Align Jackson Core, Databind, and format modules using a BOM.
+- Benchmark on real payloads and control size, element count, depth, memory, and concurrency.
 
-Hãy xác định cấu trúc và ý nghĩa dữ liệu trước, rồi chọn cách mã hóa phù hợp với consumer. Khi hai lớp được tách biệt và có fixture/contract test riêng, ứng dụng có thể chuyển giữa JSON, Smile và CBOR mà không nhầm việc thay đổi bytes với việc thay đổi dữ liệu nghiệp vụ.
+Define data structure and meaning first, then choose an encoding suited to consumers. When the two layers are separated and backed by dedicated fixtures and contract tests, applications can switch between JSON, Smile, and CBOR without confusing byte changes with business data changes.

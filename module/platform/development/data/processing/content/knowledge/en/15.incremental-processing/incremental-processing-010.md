@@ -1,50 +1,50 @@
-# Đối soát kết quả tăng dần với kết quả tính lại
+# Reconciling Incremental Results with Full Recomputation
 
-Một dashboard doanh thu được cập nhật ngay khi có giao dịch mới, không cần đọc lại toàn bộ lịch sử ở mỗi lần nhận sự kiện. Cách đó gọi là **xử lý tăng dần** (*incremental processing*): giữ trạng thái hiện tại và chỉ áp dụng phần thay đổi. Tuy nhiên, nếu một giao dịch bị gửi lại, số tiền được sửa, trạng thái đổi từ `PAID` sang `CANCELLED` hoặc timestamp được hiệu chỉnh sang ngày khác, phép cộng đơn giản rất dễ khiến báo cáo **lệch dần khỏi sự thật**.
+A revenue dashboard updates immediately as new transactions arrive without rescanning full history on every event. That is **incremental processing**: keeping current state and applying only changes. Yet if a transaction is redelivered, its amount is edited, its status flips from `PAID` to `CANCELLED`, or its timestamp shifts to another day, simple addition easily causes reports to **drift away from reality**.
 
-Để phát hiện và sửa sai, ta cần một phép kiểm tra độc lập về đường xử lý: **tính lại kết quả từ một tập dữ liệu nguồn đã chốt**, rồi so sánh với kết quả mà pipeline tăng dần đã tích lũy cho **chính tập dữ liệu và phiên bản quy tắc đó**. Đây là **đối soát tăng dần với tính lại** (*incremental-versus-recompute reconciliation*).
+To catch and repair drift, we need an independent verification path: **recompute results from a pinned source dataset**, then compare against what the incremental pipeline accumulated for **that exact same dataset and rule version**. This is **incremental-versus-recompute reconciliation**.
 
-Bài thuộc chương **Xử lý tăng dần** của module **DATA_PROCESSING**. Nội dung kết nối chuẩn hóa, lọc, biến đổi, join, group và tổng hợp bằng Java Collections và Stream API với các vấn đề của **batch, streaming, xử lý phân tán, trạng thái, cửa sổ thời gian, backpressure, checkpoint, lỗi và kiểm chứng tính đúng**. Trọng tâm là thiết kế một phép đối soát có phạm vi rõ ràng, biết phân biệt sai lệch thật với dữ liệu chưa đồng bộ và có phương án phục hồi an toàn.
+This lesson belongs to the **Incremental Processing** chapter of **DATA_PROCESSING**. It connects normalization, filtering, transformation, joining, grouping, and aggregation in Java Collections and the Stream API with **batch, streaming, distributed processing, state, time windows, backpressure, checkpoints, errors, and correctness verification**. The focus is designing clearly scoped reconciliation, distinguishing real drift from unsynchronized snapshots, and establishing safe recovery.
 
-## 1. Hai con đường tạo cùng một kết quả
+## 1. Two Paths Producing the Same Result
 
-Giả sử chỉ số cần công bố là **doanh thu đơn hàng đang ở trạng thái `PAID`**, nhóm theo `(businessDay, tenantId, segment)`:
+Suppose the target metric is **revenue of orders currently in `PAID` status**, grouped by `(businessDay, tenantId, segment)`:
 
-- **Đường tăng dần:** khi nhận một sự kiện, lấy đóng góp cũ của đơn hàng (nếu có), rút nó khỏi nhóm cũ, tính đóng góp mới và thêm vào nhóm mới. Chỉ nhóm bị ảnh hưởng được cập nhật.
-- **Đường tính lại:** đọc các thay đổi từ một snapshot nguồn đã chốt, xác định **phiên bản hợp lệ cuối cùng của từng đơn**, rồi dựng lại mọi nhóm và tổng từ đầu.
+- **Incremental path:** on each event, look up the order's old contribution (if any), retract it from the old group, compute the new contribution, and add it to the new group. Only affected groups update.
+- **Recompute path:** read changes from a pinned source snapshot, resolve **each order's final valid version**, and rebuild all groups and totals from scratch.
 
 ```mermaid
 flowchart TB
-    A["Nguồn sự kiện bất biến / snapshot đã chốt"] --> B["Chuẩn hóa và hợp đồng phiên bản"]
-    B --> C["Nhánh tăng dần: state + rút/cộng delta"]
-    B --> D["Nhánh tính lại: xác định latest state từ đầu"]
-    C --> E["Snapshot kết quả tăng dần tại cutoff"]
-    D --> F["Kết quả tính lại tại cùng cutoff"]
-    E --> G{"So khóa nhóm, count, sum và phiên bản"}
+    A["Immutable event source / pinned snapshot"] --> B["Normalization and version contract"]
+    B --> C["Incremental path: state + retract/add deltas"]
+    B --> D["Recompute path: resolve latest state from scratch"]
+    C --> E["Incremental result snapshot at cutoff"]
+    D --> F["Recomputed result at same cutoff"]
+    E --> G{"Compare group keys, counts, sums, and versions"}
     F --> G
-    G -->|"Khớp"| H["Đánh dấu đã đối soát"]
-    G -->|"Không khớp"| I["Ghi diff, khoanh vùng, sửa/tính bù"]
+    G -->|"Match"| H["Mark reconciled"]
+    G -->|"Mismatch"| I["Log diff, isolate scope, repair/backfill"]
 ```
 
-Không nên hiểu tính lại là gọi một hàm `sum()` khác trên **chính Map đang nghi ngờ**. Nếu state tăng dần đã mất một sự kiện, lấy state đó làm đầu vào “tính lại” sẽ chỉ lặp lại kết quả sai. Đường tham chiếu phải bắt đầu từ **nguồn gốc đáng tin hơn**, chẳng hạn raw log, CDC changelog, snapshot bảng nguồn hoặc sổ cái có phiên bản.
+Do not think of recomputation as calling another `sum()` over **the very `Map` you suspect is broken**. If incremental state dropped an event, "recomputing" from that same state merely repeats the wrong answer. The reference path must start from a **more authoritative origin**, such as raw logs, CDC changelogs, source table snapshots, or versioned ledgers.
 
-| Tiêu chí | Tăng dần | Tính lại |
+| Criterion | Incremental | Recompute |
 | --- | --- | --- |
-| Đầu vào mỗi lần xử lý | Phần thay đổi mới và trạng thái trước | Tập dữ liệu nguồn trong phạm vi đã chốt |
-| Chi phí xử lý | Thường thấp khi ít khóa bị ảnh hưởng | Cao hơn, có thể phải đọc toàn lịch sử liên quan |
-| Khả năng có lỗi tích lũy | Có: bỏ sót, phát lại, rút sai, checkpoint lệch | Có: nguồn hoặc công thức cũng có thể sai |
-| Phù hợp | Dashboard cập nhật liên tục, stateful streaming, incremental ETL | Đối soát định kỳ, backfill, kiểm tra sau thay đổi thuật toán |
-| Chỉ số cần bảo đảm | Hiệu ứng mỗi thay đổi và độ đúng state | Kết quả trên tập nguồn/version xác định |
+| Input per run | New changes and prior state | Source dataset within pinned scope |
+| Processing cost | Typically low when few keys change | Higher; may scan full relevant history |
+| Risk of cumulative drift | Yes: skips, replays, bad retractions, checkpoint skew | Yes: source or formula bugs can still exist |
+| Best suited for | Continuous dashboards, stateful streaming, incremental ETL | Periodic reconciliation, backfills, post-algorithm checks |
+| What must be guaranteed | Exact effect of each change and state integrity | Result over a deterministic source/version set |
 
-**Tính lại không mặc nhiên là “chân lý tuyệt đối”.** Nếu cả hai nhánh cùng dùng khóa join sai, sai quy tắc tiền hoặc cùng đọc nguồn thiếu dữ liệu, chúng có thể khớp nhưng cùng sai. Vì thế còn cần kiểm thử dữ liệu mẫu có đáp án chuẩn, đối chiếu với nguồn độc lập và kiểm tra các bất biến nghiệp vụ.
+**Recomputation is not automatically "absolute truth."** If both paths share a bad join key, flawed money rule, or incomplete source input, they can match while both are wrong. You also need golden-dataset tests with known answers, external source checks, and business invariants.
 
-## 2. Điều kiện bắt buộc: so sánh cùng phạm vi dữ liệu
+## 2. Mandatory Precondition: Compare Identical Data Scope
 
-Sai lầm phổ biến là so một tổng streaming vừa cập nhật tới 10:12 với một batch chỉ đọc dữ liệu tới 10:00, rồi kết luận “lệch 12 phút dữ liệu”. **Một phép đối soát chỉ có ý nghĩa khi hai phía cùng được xác định bởi cùng một đường biên.**
+A common error is comparing streaming totals updated through 10:12 against a batch job covering up to 10:00 and declaring a "12-minute data mismatch." **Reconciliation is meaningful only when both sides share the exact same boundary.**
 
-### 2.1. Phạm vi nguồn và cutoff
+### 2.1. Source Scope and Cutoff
 
-Với **file hoặc snapshot**, ranh giới có thể là `inputSnapshot=payments@v5`, ngày nghiệp vụ và danh sách file version. Với **log/CDC**, ranh giới thường là **vector offset/LSN** theo nguồn hoặc partition, không chỉ là một timestamp chung:
+For **files or snapshots**, boundaries may be `inputSnapshot=payments@v5`, business day, and file version lists. For **logs/CDC**, boundaries are usually **offset/LSN vectors** per source or partition, not a single shared timestamp:
 
 ```text
 source = payments-topic
@@ -55,65 +55,65 @@ businessZone = Asia/Ho_Chi_Minh
 outputVersion = reconcile-20261129-01
 ```
 
-Nếu log có nhiều partition, “đọc tới offset 1050” không mô tả đầy đủ các partition khác. Nếu dùng CDC, cần phân biệt snapshot khởi tạo, các thay đổi tiếp theo, transaction boundary và thứ tự mà nguồn cho phép.
+Across partitioned logs, "read up to offset 1050" leaves other partitions unspecified. With CDC, align initial snapshots, subsequent deltas, transaction boundaries, and source ordering semantics.
 
-Với **event time**, watermark phản ánh tiến độ theo giả định của hệ xử lý; nó **không thay thế** việc chốt chính xác những sự kiện đã được đưa vào phép đối soát. Một sự kiện xảy ra ngày 28 nhưng đến ngày 29 vẫn có thể cần được đưa vào đối soát ngày 28 khi nguồn đã có nó.
+For **event time**, watermarks reflect engine assumptions about stream progress; they **do not replace** pinning the exact events included in reconciliation. A day-28 event arriving on day 29 may belong in day-28 reconciliation once present at the source.
 
-### 2.2. Quy tắc và dữ liệu tham chiếu phải đồng nhất
+### 2.2. Rules and Reference Data Must Match
 
-Một bản ghi giao dịch có thể được gán phân khúc `VIP` trong snapshot khách hiện tại nhưng `NEW` trong snapshot lịch sử. Nếu đường tăng dần dùng `customers@v1` còn đường tính lại dùng `customers@v2`, chênh lệch có thể là **do thay đổi quy tắc**, không phải vì thuật toán incremental sai.
+A transaction might map to segment `VIP` in today's customer snapshot yet `NEW` in a historical snapshot. If incremental used `customers@v1` while recompute used `customers@v2`, discrepancies reflect **rule/reference drift**, not an incremental algorithm bug.
 
-| Yếu tố phải chốt | Ví dụ | Nếu không chốt sẽ ra sao? |
+| Factor to pin | Example | What happens if unpinned? |
 | --- | --- | --- |
-| Tập raw/changelog | File version, CDC LSN hoặc offset từng partition | Một phía nhận nhiều sự kiện hơn |
-| Cách nhận diện đơn/sự kiện | `(tenantId, orderId)`, revision, eventId | Trùng hoặc gộp nhầm đơn |
-| Schema và bộ lọc | `PAID`, quy tắc bản ghi không hợp lệ | Hai phía có tập bản ghi khác nhau |
-| Thứ tự/phiên bản sửa đổi | Revision, quy tắc giải quyết conflict | Hai phía chọn trạng thái cuối khác nhau |
-| Tham chiếu join | Snapshot khách, effective interval | Giao dịch được gán nhóm khác |
-| Thời gian | Event time, múi giờ nghiệp vụ, window | Cùng giao dịch nằm ở ngày/cửa sổ khác |
-| Số học | Currency, scale, rounding point/mode | Tổng lệch dù count bằng nhau |
-| Phiên bản đầu ra | `metricVersion`, trạng thái tạm/chốt | Trộn kết quả cũ với kết quả mới |
+| Raw/changelog set | File versions, CDC LSNs, or per-partition offsets | One side reads more events than the other |
+| Order/event identity | `(tenantId, orderId)`, revision, eventId | Duplicates or conflated orders |
+| Schema and filters | `PAID`, invalid-record rules | Both sides filter different record sets |
+| Edit order/versioning | Revisions, conflict-resolution policy | Both sides pick different final states |
+| Join references | Customer snapshot, effective intervals | Transactions land in different groups |
+| Time | Event time, business timezone, windows | Same transaction falls into different days/windows |
+| Arithmetic | Currency, scale, rounding point/mode | Sums differ despite matching counts |
+| Output version | `metricVersion`, provisional/final state | Mixing old and new results |
 
-**So sánh cùng cutoff** không chỉ là so thời điểm chạy hai job. Nó là so cùng tập sự kiện/phiên bản mà chúng được phép tính. Một pipeline tăng dần có thể chạy sau batch nhưng đang chậm một partition; nếu không kiểm tra checkpoint, kết quả sẽ không tương đương.
+**Comparing at the same cutoff** means more than running two jobs at the same wall-clock time. It means pinning the exact set of events and versions both may compute over. An incremental pipeline launched later might lag on one partition; without checking checkpoints, results will not match.
 
-### 2.3. “Đúng bằng nhau” hay “chấp nhận chênh lệch”?
+### 2.3. "Exact Equality" vs. "Acceptable Tolerance"?
 
-Với tổng tiền dùng `BigDecimal`, cùng đơn vị và hợp đồng làm tròn, thường nên so **giá trị chính xác** bằng `compareTo(...) == 0`. Số lượng bản ghi cần **bằng tuyệt đối**.
+For money using `BigDecimal`, identical units, and fixed rounding contracts, require **exact value equality** via `compareTo(...) == 0`. Record counts must match **absolutely**.
 
-Với các chỉ số xấp xỉ như percentile sketch, HyperLogLog hoặc tổng bằng `double` trong xử lý song song, một độ chênh có thể nằm trong sai số đã được phê duyệt. Khi đó phải công bố:
+For approximate metrics like percentile sketches, HyperLogLog, or parallel `double` sums, slight variance may fall within approved tolerances. When so, specify explicitly:
 
 ```text
 abs(actual - expected) <= absoluteTolerance
-hoặc
+or
 abs(actual - expected) / max(abs(expected), referenceFloor)
     <= relativeTolerance
 ```
 
-Không áp đặt một tolerance chung cho mọi chỉ số: chênh **1 VND** trong sổ cái có thể là lỗi bắt buộc sửa, trong khi chênh 0,1% của distinct count **xấp xỉ** có thể hợp lệ. Tolerance phải gắn với loại metric, phương pháp tính và hợp đồng nghiệp vụ, không dùng để che lỗi logic.
+Never apply one blanket tolerance across all metrics: a **1 VND** drift in a ledger is a bug needing fixing, while a 0.1% variance in an **approximate** distinct count may be valid. Tie tolerances to metric type, method, and business contract — never use them to mask logic bugs.
 
-## 3. Muốn cập nhật đúng phải biết đóng góp cũ
+## 3. Correct Updates Require Knowing Prior Contributions
 
-Một sự kiện sửa đổi không nhất thiết đồng nghĩa “cộng thêm tiền mới”.
+An edit event does not mean "add the new amount."
 
-Ví dụ một đơn hàng `O1`:
+Example order `O1`:
 
-| Thời điểm nhận | Revision | Trạng thái | Tiền VND | Ngày nghiệp vụ | Hành động đúng |
+| Delivery | Revision | Status | Amount VND | Business day | Correct action |
 | --- | ---: | --- | ---: | --- | --- |
-| Lượt 1 | 1 | PAID | 1.000 | 28/11 | Cộng 1 giao dịch, 1.000 VND |
-| Lượt 2 | 2 | PAID | 1.200 | 28/11 | Rút 1.000, cộng 1.200: delta ròng +200 |
-| Lượt 3 | 2 (gửi lại) | PAID | 1.200 | 28/11 | Không đổi số liệu |
+| Turn 1 | 1 | PAID | 1,000 | 28/11 | Add 1 transaction, 1,000 VND |
+| Turn 2 | 2 | PAID | 1,200 | 28/11 | Retract 1,000, add 1,200: net delta +200 |
+| Turn 3 | 2 (replay) | PAID | 1,200 | 28/11 | Leave metrics unchanged |
 
-Nếu đơn `O3` chuyển từ `PAID 500` sang `CANCELLED`, phải **rút đóng góp 500** và **giảm count đi 1**. Nếu sửa timestamp khiến đơn `O2` đổi từ ngày 29 sang 28/11, phải **trừ khỏi nhóm ngày 29** rồi **cộng vào nhóm ngày 28**. Chỉ cộng phần chênh tiền mà không đổi khóa nhóm là sai.
+If order `O3` flips from `PAID 500` to `CANCELLED`, **retract 500** and **decrement count by 1**. If a timestamp edit moves `O2` from Nov 29 to Nov 28, **subtract from the Nov 29 group** and **add to the Nov 28 group**. Adding only the monetary diff without moving group keys is wrong.
 
-Định nghĩa đóng góp của trạng thái đơn `s` đối với chỉ số:
+Define an order state `s`'s contribution to the metric:
 
 ```text
 contribution(s) =
-    (groupKey(s), count=1, amount=s.amount)  nếu s.status = PAID
-    không có đóng góp                     nếu s.status = CANCELLED
+    (groupKey(s), count=1, amount=s.amount)  if s.status = PAID
+    zero contribution                        if s.status = CANCELLED
 ```
 
-Khi thay trạng thái cũ bằng trạng thái mới:
+When replacing old state with new state:
 
 ```text
 aggregate' =
@@ -122,142 +122,142 @@ aggregate' =
     + contribution(newState)
 ```
 
-Phép “trừ”/“cộng” ở đây là **thao tác theo khóa nhóm**; không thể trừ tiền mới vào một nhóm khác vì groupKey đổi. Với các phép tính như `min/max`, distinct count, median hay Top-K, chỉ giữ tổng và count là **không đủ** để rút cực trị: cần state thích hợp hoặc tính lại phần bị ảnh hưởng.
+"Subtracting" and "adding" operate **per group key**; you cannot subtract old amounts from a different group when `groupKey` changes. For operations like `min/max`, distinct counts, medians, or Top-K, sums and counts alone are **insufficient** to retract extrema: maintain appropriate state or recompute affected groups.
 
-### 3.1. Một bản ghi khác với một lần giao hàng
+### 3.1. One Record Differs from One Delivery Attempt
 
-| Đơn vị | Ví dụ | Vai trò |
+| Unit | Example | Role |
 | --- | --- | --- |
-| **Delivery/attempt** | Dòng 8 được gửi lại | Theo dõi số lần nhận, retry và audit |
-| **Change/version** | `(T1, O1, revision=2)` | Chỉ ra một lần thay đổi logic |
-| **Entity/business key** | `(T1, O1)` | Trạng thái cuối cùng của một đơn |
-| **Group key** | `(2026-11-28, T1, VIP)` | Nơi đóng góp vào báo cáo |
+| **Delivery/attempt** | Row 8 redelivered | Tracks receipts, retries, and audits |
+| **Change/version** | `(T1, O1, revision=2)` | Identifies one logical modification |
+| **Entity/business key** | `(T1, O1)` | Final state of one order |
+| **Group key** | `(2026-11-28, T1, VIP)` | Where contributions land in reports |
 
-Nếu cùng `orderId` nhưng khác tenant, đó có thể là hai đơn khác nhau. Nếu một change được giao lại, nó không được áp thêm lần nữa. Nếu một revision cũ đến sau revision mới, không được ghi đè lùi trạng thái hiện tại khi chính sách chọn revision cao nhất.
+The same `orderId` across different tenants represents distinct orders. Redelivering a change must not reapply it. An older revision arriving after a newer one must not overwrite state backward under highest-revision rules.
 
-### 3.2. Những quyết định cần tách
+### 3.2. Decisions to Separate Cleanly
 
-- `APPLIED`: thay đổi hợp lệ làm cập nhật trạng thái đơn. Kể cả cập nhật từ PAID sang CANCELLED cũng là applied.
-- `DUPLICATE`: cùng khóa và revision, nội dung đã chuẩn hóa giống hệt version đã biết; không phát sinh đóng góp mới.
-- `STALE`: revision thấp hơn revision hiện hành; không thay trạng thái mới hơn.
-- `REJECTED`: thay đổi sai hợp đồng số tiền, thời gian, khóa, schema hoặc không có tham chiếu trong snapshot được xác nhận đầy đủ.
-- `CONFLICT`: cùng khóa và revision nhưng nội dung khác; phải có chính sách dừng/cách ly/đối soát, không chọn ngẫu nhiên theo thứ tự đến.
-- `PENDING`: dữ liệu hợp lệ về cấu trúc nhưng đang chờ nguồn tham chiếu chưa hoàn tất; không ép thành REJECTED nếu chưa đủ căn cứ.
+- `APPLIED`: valid change updating order state. Transitions from `PAID` to `CANCELLED` also count as applied.
+- `DUPLICATE`: identical key, revision, and normalized content to the known version; produces no new contribution.
+- `STALE`: revision lower than current revision; never overwrites newer state.
+- `REJECTED`: violates amount, timestamp, key, or schema contracts, or lacks a customer reference in the pinned snapshot.
+- `CONFLICT`: same key and revision with differing content; halt/quarantine/reconcile rather than picking randomly by arrival order.
+- `PENDING`: structurally valid yet waiting on incomplete reference sources; do not misclassify as `REJECTED` without cause.
 
-Trong ví dụ Java, dữ liệu lỗi bị loại khỏi **tập thay đổi hợp lệ** ở cả hai nhánh, nên revision lỗi không ghi đè trạng thái đã chấp nhận trước. Một hệ thống tài chính có thể phải **chặn công bố khi còn bản lỗi**; đó là chính sách phát hành kết quả riêng với khả năng tính được một kết quả kỹ thuật.
+In the Java example, invalid records are excluded from the **valid change set** on both paths, so invalid revisions never overwrite previously accepted states. Financial systems may need to **block publication whenever invalid records remain**; that publication gate is separate from technical computation capability.
 
-## 4. Đối soát ở nhiều tầng, không chỉ so một tổng
+## 4. Reconcile Across Multiple Layers, Not Just One Grand Total
 
-Hai tổng toàn cục có thể bằng nhau dù hai nhóm bị tráo tiền hoặc thiếu một giao dịch và nhân đôi giao dịch khác. Vì vậy, cần so sánh từng tầng.
+Two global sums can match even if two groups swapped amounts or one transaction vanished while another doubled. Compare layer by layer.
 
-| Tầng đối soát | Đối tượng | Điều kiểm tra |
+| Reconciliation layer | Target | What to verify |
 | --- | --- | --- |
-| **0. Nguồn** | Raw snapshot, partition/offset | Tập đầu vào và checksum/version có giống nhau? |
-| **1. Quyết định đầu vào** | Received, applied, duplicate, stale, rejected, pending | Mọi lượt nhận có một quyết định? Reason code hợp lệ? |
-| **2. Trạng thái thực thể** | Latest revision cho từng business key | Mỗi đơn có đúng trạng thái cuối tại cutoff? |
-| **3. Đóng góp** | Bản ghi PAID đủ điều kiện | Có rút/cộng đúng một lần khi revision/status/group đổi? |
-| **4. Nhóm** | `GroupKey -> (count,sum,...)` | Có nhóm thiếu, nhóm thừa hoặc count/sum lệch? |
-| **5. Toàn cục** | Tổng các nhóm | Tổng số đơn và tổng tiền khớp với các đóng góp? |
-| **6. Đầu ra** | Bảng chỉ số đã công bố | Phiên bản, upsert, checkpoint và trạng thái final có khớp? |
+| **0. Source** | Raw snapshot, partitions/offsets | Are input sets and checksums/versions identical? |
+| **1. Input decisions** | Received, applied, duplicate, stale, rejected, pending | Did every delivery get one classification with valid reason codes? |
+| **2. Entity state** | Latest revision per business key | Does every order have the exact final state at cutoff? |
+| **3. Contributions** | Eligible `PAID` records | Were edits/status flips/group moves retracted and added once? |
+| **4. Groups** | `GroupKey -> (count,sum,...)` | Any missing groups, extra groups, or count/sum mismatches? |
+| **5. Global** | Sum across all groups | Do total counts and money match total contributions? |
+| **6. Published output** | Final metric table | Do versions, upserts, checkpoints, and finality states match? |
 
-### 4.1. So sánh trên hợp các khóa
+### 4.1. Comparing Over the Union of Keys
 
-Phải dùng **hợp các khóa nhóm** của hai bên, không chỉ lặp qua `actual.keySet()` hoặc chỉ so những khóa mà một phía có:
+Iterate over the **union of group keys** from both sides, never solely `actual.keySet()` or keys present on one side only:
 
 ```text
 allKeys = keys(incrementalResult) UNION keys(recomputedResult)
 
 for each key in allKeys:
-    if key missing on either side -> MISSING_GROUP hoặc EXTRA_GROUP
+    if key missing on either side -> MISSING_GROUP or EXTRA_GROUP
     if count differs              -> COUNT_MISMATCH
     if amount differs             -> SUM_MISMATCH
     if other metrics differ       -> METRIC_MISMATCH
 ```
 
-Nếu một nhóm có hai sự kiện +100 và -100 (theo hợp đồng cho phép), `sum=0` nhưng `count=2`. Bỏ nhóm vì tổng bằng 0 có thể làm mất thông tin. Cần quyết định rõ nhóm **rỗng thật sự** (count 0) khác nhóm **có tổng 0**.
+If a group holds two events `+100` and `-100` (when contract permits), `sum=0` while `count=2`. Dropping zero-sum groups loses information. Explicitly distinguish **truly empty groups** (`count=0`) from **net-zero groups**.
 
-Khi so `BigDecimal`, cần phân biệt **giá trị** với **biểu diễn**: `1.0` và `1.00` bằng nhau về giá trị (`compareTo=0`), nhưng có scale khác; nếu output schema quy định scale cố định, kiểm tra schema đó riêng.
+With `BigDecimal`, distinguish **numeric value** from **scale representation**: `1.0` and `1.00` compare equal (`compareTo=0`) yet differ in scale; validate fixed output scales separately if required by schema.
 
-### 4.2. Các bất biến của tổng hợp
+### 4.2. Aggregation Invariants
 
-Với một snapshot và chính sách phân loại loại trừ nhau:
+For a snapshot with mutually exclusive classification rules:
 
 ```text
 received = applied + duplicate + stale + rejected
-              # nếu chưa có pending, retry hoặc conflict riêng
+              # when no separate pending, retry, or conflict buckets apply
 
-currentEntityCount = số business key có latest valid state
-paidEntityCount    = số latest state có status PAID
+currentEntityCount = distinct business keys with valid latest state
+paidEntityCount    = latest states having status PAID
 
 sum(group.count) = paidEntityCount
-sum(group.amount) = sum(amount của các latest PAID states)
+sum(group.amount) = sum(amount across latest PAID states)
 
 for each groupKey:
     incremental.count = recomputed.count
     incremental.sum   = recomputed.sum
 ```
 
-**Đếm applied không bằng đếm đơn đang PAID.** Một đơn có thể được applied nhiều revision rồi cuối cùng CANCELLED; mỗi change applied là một quyết định xử lý nhưng chỉ trạng thái mới nhất quyết định đóng góp hiện hành.
+**`applied` count does not equal `PAID` order count.** One order may apply several revisions before finally becoming `CANCELLED`; every applied change is a processing decision, whereas only its latest state drives active contributions.
 
-Nếu metric mang ý nghĩa **dòng bút toán bất biến (ledger)** thay vì current-state order, không dùng quy tắc chọn latest revision để tự xóa doanh thu lịch sử. Khi đó phải đối soát theo **đóng góp của từng bút toán** và những bản sửa là các bút toán bù riêng.
+If a metric tracks **immutable ledger postings** rather than current-state orders, never apply latest-revision replacement to erase historical revenue. Reconcile by **individual posting contributions**, treating adjustments as separate offsetting entries.
 
-## 5. Bộ dữ liệu mẫu: sửa tiền, hủy đơn, chuyển ngày và gửi lại
+## 5. Sample Dataset: Amount Edits, Cancellations, Date Moves, and Replays
 
-Ta có changelog bất biến của đơn hàng, giữ theo thứ tự nhận trong một snapshot nguồn. Khách hàng được gán phân khúc bởi **một bảng tham chiếu chốt sẵn**:
+Assume an immutable order changelog ordered by arrival within a source snapshot. Customers map to segments via **a pinned reference table**:
 
-| Khóa khách | Segment |
+| Customer key | Segment |
 | --- | --- |
 | T1/C1 | VIP |
 | T1/C2 | NEW |
 | T1/C3 | VIP |
 | T2/C1 | TRIAL |
 
-Tất cả số tiền là VND nguyên không âm, thời gian nguồn có offset và ngày báo cáo theo `Asia/Ho_Chi_Minh`. Chỉ `PAID` đóng góp, `CANCELLED` không đóng góp. Mỗi đơn dùng khóa ghép `(tenantId,orderId)`; version cao hơn thay trạng thái cũ.
+All amounts are non-negative whole VND; source timestamps include offsets and report days use `Asia/Ho_Chi_Minh`. Only `PAID` contributes; `CANCELLED` contributes nothing. Orders use composite key `(tenantId,orderId)`; higher versions replace older states.
 
-| Lượt | Đơn | Rev | Trạng thái/tiền | Thay đổi đáng chú ý |
+| Delivery | Order | Rev | Status/amount | Notable change |
 | ---: | --- | ---: | --- | --- |
-| 1 | T1/O1 | 1 | PAID 1000 | Ngày 28, nhóm VIP |
-| 2 | T1/O2 | 1 | PAID 2000 | Ngày 29, nhóm NEW |
-| 3 | T1/O3 | 1 | PAID 500 | Ngày 29, nhóm VIP |
-| 4 | T1/O1 | 2 | PAID 1200 | Sửa tiền: rút 1000, cộng 1200 |
-| 5 | T1/O3 | 2 | CANCELLED 500 | Rút 500 và giảm count |
-| 6 | T1/O4 | 1 | PAID 300 | Ngày 29, VIP |
-| 7 | T1/O2 | 2 | PAID 2000 | Sửa event time: chuyển NEW từ ngày 29 sang ngày 28 |
-| 8 | T1/O1 | 2 | PAID 1200 | Gửi trùng, offset thời gian khác nhưng cùng Instant |
-| 9 | T1/O4 | 2 | PAID 400 | Sửa tiền: rút 300, cộng 400 |
-| 10 | T1/O5 | 1 | CANCELLED 700 | Đơn hợp lệ nhưng chưa từng đóng góp |
-| 11 | T2/O6 | 1 | PAID 1000 | Ngày 29, nhóm TRIAL |
-| 12 | T1/O2 | 1 | PAID 2000 | Revision cũ đến sau rev 2, bỏ qua |
-| 13 | T2/O7 | 1 | PAID -50 | Sai hợp đồng tiền không âm, cách ly |
+| 1 | T1/O1 | 1 | PAID 1000 | Day 28, VIP group |
+| 2 | T1/O2 | 1 | PAID 2000 | Day 29, NEW group |
+| 3 | T1/O3 | 1 | PAID 500 | Day 29, VIP group |
+| 4 | T1/O1 | 2 | PAID 1200 | Edit amount: retract 1000, add 1200 |
+| 5 | T1/O3 | 2 | CANCELLED 500 | Retract 500 and decrement count |
+| 6 | T1/O4 | 1 | PAID 300 | Day 29, VIP |
+| 7 | T1/O2 | 2 | PAID 2000 | Edit event time: move NEW from day 29 to day 28 |
+| 8 | T1/O1 | 2 | PAID 1200 | Replay with different offset formatting representing same Instant |
+| 9 | T1/O4 | 2 | PAID 400 | Edit amount: retract 300, add 400 |
+| 10 | T1/O5 | 1 | CANCELLED 700 | Valid order that never contributed |
+| 11 | T2/O6 | 1 | PAID 1000 | Day 29, TRIAL group |
+| 12 | T1/O2 | 1 | PAID 2000 | Stale revision arriving after rev 2, ignored |
+| 13 | T2/O7 | 1 | PAID -50 | Violates non-negative money contract, quarantined |
 
-**Hai checkpoint đối soát mẫu**:
+**Two sample reconciliation checkpoints:**
 
-| Cutoff theo lượt nhận | Số đơn PAID hiện hành | Tổng tiền hiện hành | Lý do |
+| Delivery cutoff | Active PAID orders | Current total | Explanation |
 | ---: | ---: | ---: | --- |
-| 7 | 3 | 3.500 VND | O1=1200, O2=2000, O4=300; O3 đã hủy |
-| 13 | 4 | 4.600 VND | O4 thành 400, thêm O6=1000; các lượt trùng/cũ/lỗi không cộng |
+| 7 | 3 | 3,500 VND | O1=1200, O2=2000, O4=300; O3 cancelled |
+| 13 | 4 | 4,600 VND | O4 raised to 400, O6=1000 added; duplicates/stale/invalid skipped |
 
-Đến cutoff 13, nhóm cuối là:
+At cutoff 13, final groups are:
 
-| Ngày | Tenant | Segment | Count | Sum (VND) |
+| Day | Tenant | Segment | Count | Sum (VND) |
 | --- | --- | --- | ---: | ---: |
-| 2026-11-28 | T1 | NEW | 1 | 2.000 |
-| 2026-11-28 | T1 | VIP | 1 | 1.200 |
+| 2026-11-28 | T1 | NEW | 1 | 2,000 |
+| 2026-11-28 | T1 | VIP | 1 | 1,200 |
 | 2026-11-29 | T1 | VIP | 1 | 400 |
-| 2026-11-29 | T2 | TRIAL | 1 | 1.000 |
-| **Tổng** | | | **4** | **4.600** |
+| 2026-11-29 | T2 | TRIAL | 1 | 1,000 |
+| **Total** | | | **4** | **4,600** |
 
-Không còn nhóm ngày 29/T1/NEW vì O2 đã chuyển ngày, cũng không còn đóng góp O3 do hủy. Nếu đường tăng dần quên rút đóng góp trước khi chuyển nhóm, kết quả vẫn có thể nhìn “đẹp” nhưng sẽ thừa một nhóm và thừa 2.000 VND.
+Day 29/T1/NEW vanished when O2 moved days, and O3 disappeared upon cancellation. If the incremental path forgot to retract O2's old contribution before moving groups, results might look superficially plausible while retaining a phantom group and an extra 2,000 VND.
 
-## 6. Java 17: đối soát incremental state với full rebuild
+## 6. Java 17: Reconciling Incremental State Against Full Rebuild
 
-Chương trình sau là **một ví dụ tự chứa**, dùng `record`, `Map`, `TreeMap`, `BigDecimal`, Java Time và `Collectors.groupingBy`. Nó thực hiện **hai đường tính khác nhau**:
+The program below is **self-contained**, using `record`, `Map`, `TreeMap`, `BigDecimal`, Java Time, and `Collectors.groupingBy`. It executes **two distinct calculation paths**:
 
-1. `Incremental` duyệt changelog theo thứ tự nhận, giữ latest state theo đơn, rút đóng góp cũ/cộng đóng góp mới vào `Map<GroupKey,Totals>`.
-2. `recompute` đọc lại **toàn bộ prefix từ nguồn**, chọn revision cao nhất của mỗi đơn rồi `groupingBy` để dựng kết quả, **không đọc Map nhóm của Incremental**.
-3. `diff` so sánh **hợp tất cả các khóa nhóm**, cả count và tiền. Ví dụ còn tiêm một lỗi giả vào bản sao Map để chứng minh phép so sánh phát hiện nhóm thừa.
+1. `Incremental` streams the changelog in arrival order, keeps latest per-order state, and retracts old / adds new contributions in `Map<GroupKey,Totals>`.
+2. `recompute` reads **the entire prefix from source**, picks the highest revision per order, and runs `groupingBy` from scratch, **never touching Incremental's group map**.
+3. `diff` compares the **union of all group keys** for both counts and amounts. It also injects a synthetic bug into a copied map to prove the diff catches phantom groups.
 
-Cả hai cùng dùng một định nghĩa schema và cùng snapshot phân khúc để bảo đảm so sánh đúng phạm vi. Trong production, nên bổ sung một phép đối chiếu **độc lập triển khai** (ví dụ truy vấn SQL từ snapshot nguồn và các golden tests) vì dùng chung hàm chuẩn hóa vẫn có thể che lỗi chung.
+Both share one schema parser and segment snapshot so the comparison stays identically scoped. In production, add an **implementation-independent** check (such as SQL over source snapshots plus golden datasets) because sharing normalization helpers can hide shared bugs.
 
 ```java
 import java.math.BigDecimal;
@@ -327,7 +327,7 @@ public class IncrementalReconciliationDemo {
         return value.trim();
     }
 
-    // Validation thống nhất cho hai đường tính, không đọc state incremental.
+    // Shared validation for both paths; never reads incremental state.
     static OrderState normalize(
             RawChange raw, Map<CustomerKey, String> segments) {
         String tenant = required(raw.tenant(), "MISSING_TENANT");
@@ -370,7 +370,7 @@ public class IncrementalReconciliationDemo {
             state.key().tenant(), state.segment());
     }
 
-    // State bị hủy/CANCELLED không còn đóng góp vào doanh thu.
+    // Cancelled states contribute nothing to revenue.
     static void adjust(Map<GroupKey, Totals> groups,
                        OrderState state, int direction) {
         if (state == null || !state.status().equals("PAID")) return;
@@ -412,8 +412,8 @@ public class IncrementalReconciliationDemo {
             try {
                 next = normalize(raw, segments);
             } catch (DataProblem ex) {
-                // Bản lỗi không thay trạng thái đơn đã chấp nhận.
-                // Production phải ghi sourceRef + reason vào audit/quarantine.
+                // Invalid records leave accepted order state untouched.
+                // Production must log sourceRef + reason to audit/quarantine.
                 rejected++;
                 return;
             }
@@ -429,13 +429,13 @@ public class IncrementalReconciliationDemo {
                         duplicate++;
                         return;
                     }
-                    // Conflict cùng revision không được tự chọn theo arrival.
+                    // Same-revision conflict must not pick by arrival.
                     throw new IllegalStateException(
                         "CONFLICTING_REVISION at " + raw.sourceRef());
                 }
             }
 
-            // Delta: rút giá trị cũ ở nhóm cũ, rồi áp giá trị mới.
+            // Delta: retract old value from old group, apply new value.
             adjust(groups, previous, -1);
             adjust(groups, next, 1);
             latest.put(next.key(), next);
@@ -443,7 +443,7 @@ public class IncrementalReconciliationDemo {
         }
     }
 
-    // Đường tham chiếu: quét lại raw từ đầu, chọn revision hợp lệ lớn nhất.
+    // Reference path: scan raw from start, pick highest valid revision.
     static Reference recompute(
             List<RawChange> rawSnapshot,
             Map<CustomerKey, String> segments) {
@@ -453,7 +453,7 @@ public class IncrementalReconciliationDemo {
             try {
                 state = normalize(raw, segments);
             } catch (DataProblem ex) {
-                continue; // Cùng chính sách quarantine như đường incremental.
+                continue; // Same quarantine policy as incremental path.
             }
             OrderState old = selected.get(state.key());
             if (old == null || state.revision() > old.revision()) {
@@ -479,7 +479,7 @@ public class IncrementalReconciliationDemo {
         return new Reference(selected, recomputed);
     }
 
-    // So đủ cả khóa chỉ tồn tại ở một trong hai bên.
+    // Check keys present on either side only as well.
     static List<String> differences(
             Map<GroupKey, Totals> actual,
             Map<GroupKey, Totals> expected) {
@@ -549,7 +549,7 @@ public class IncrementalReconciliationDemo {
                     value.count(), value.amount().toPlainString()
                 ));
 
-            // Chỉ tiêm lỗi trên bản sao, không sửa kết quả chính thức.
+            // Inject synthetic fault on a copy; leave real output intact.
             Map<GroupKey, Totals> simulatedWrong =
                 new TreeMap<>(incremental.groups);
             simulatedWrong.put(
@@ -604,14 +604,14 @@ public class IncrementalReconciliationDemo {
 }
 ```
 
-Biên dịch và chạy khi tự thực hành bằng Java 17:
+Compile and run when practicing in Java 17:
 
 ```text
 javac IncrementalReconciliationDemo.java
 java IncrementalReconciliationDemo
 ```
 
-**Kết quả dự kiến** (thứ tự khóa nhóm do `TreeMap` quy định):
+**Expected output** (group key ordering determined by `TreeMap`):
 
 ```text
 cutoff=7 applied=7 duplicate=0 stale=0 rejected=0 paid=3 total=3500 differences=0
@@ -623,64 +623,64 @@ cutoff=13 applied=10 duplicate=1 stale=1 rejected=1 paid=4 total=4600 difference
 injectedDifferenceKeys=1
 ```
 
-**Giải thích:** Sau 7 lượt, O3 đã bị hủy, O1 được sửa lên 1.200 và O2 chuyển từ ngày 29 sang ngày 28. Sau 13 lượt, O4 tăng từ 300 lên 400, O6 thêm 1.000; một lần gửi lại O1 rev 2 không làm thay đổi state, revision O2 cũ không ghi đè revision mới và bản ghi tiền âm bị cách ly. Tập đơn hiện hành gồm **6 business key**, trong đó **4 PAID, 2 CANCELLED**. Kết quả của hai phương pháp khớp cả nhóm, count và tiền.
+**Explanation:** After 7 turns, O3 was cancelled, O1 updated to 1,200, and O2 moved from day 29 to day 28. After 13 turns, O4 rose from 300 to 400 and O6 added 1,000; replaying O1 rev 2 left state unchanged, stale O2 did not overwrite newer state, and the negative-amount record was quarantined. Active orders comprise **6 business keys** (**4 PAID, 2 CANCELLED**). Both methods match across every group, count, and sum.
 
-Phần `injectedDifferenceKeys=1` chứng minh nếu **quên rút đóng góp cũ của O2 khỏi nhóm ngày 29/T1/NEW**, phép đối soát trên hợp khóa sẽ phát hiện **một nhóm thừa**, dù mọi nhóm còn lại đều chính xác. Bản sao sai lệch chỉ được tạo sau khi kiểm chứng và không đụng vào state gốc.
+`injectedDifferenceKeys=1` proves that if you **forget to retract O2's old contribution from day 29/T1/NEW**, union-key diffing catches **the phantom group**, even though every remaining group matches. The faulty copy is built only after verification and never touches real state.
 
-### 6.1. Các giới hạn cố ý của ví dụ
+### 6.1. Intentional Limitations of the Example
 
-- `List<RawChange>` trong RAM là **nguồn demo**, không phải cơ chế lưu log bền vững. Production cần immutable raw log/CDC snapshot, offset hoặc LSN, manifest và quyền truy cập phù hợp.
-- Bộ xử lý tăng dần giữ latest order state và group state trong `HashMap/TreeMap`, **không có checkpoint transaction**. Một lần crash sau khi ghi sink nhưng trước khi commit offset có thể tạo hiệu ứng lặp nếu không có idempotency.
-- Hai nhánh dùng **chung chuẩn hóa và lookup snapshot**. Điều đó giữ nghĩa so sánh thống nhất nhưng có thể che **lỗi logic dùng chung**; cần reference SQL/query độc lập hoặc golden data cho hệ quan trọng.
-- Chính sách revision là **cao hơn thay thấp hơn**; version bằng nhau và nội dung khác làm chương trình dừng. Hệ có bản sửa hồi tố, event bù, soft-delete hoặc mốc hiệu lực khác cần hợp đồng riêng.
-- Trạng thái lỗi được **đếm** trong demo nhưng chưa lưu quarantine/audit vào nơi bền vững. Trước khi công bố tài chính, cần xác nhận phạm vi bản ghi lỗi và xử lý theo tiêu chí hoàn chỉnh.
-- `Map` trong RAM không có giới hạn số khóa. Với triệu đơn, cần state store có khả năng spill, partitioning, cache bounded và chính sách lưu giữ.
-- Ví dụ không dùng parallel stream để thay thế một engine phân tán; Collections/Stream API ở đây chỉ mô tả lõi tính toán trên tập hữu hạn.
+- `List<RawChange>` in RAM is a **demo source**, not durable log storage. Production needs immutable raw logs/CDC snapshots, offsets or LSNs, manifests, and proper access control.
+- The incremental processor stores latest order and group state in `HashMap/TreeMap` **without checkpoint transactions**. Crashing after writing a sink yet before committing offsets can double-apply effects without idempotency.
+- Both paths share **normalization and lookup snapshots**. That keeps scopes consistent yet can mask **shared logic bugs**; use independent SQL/reference queries or golden data in critical systems.
+- Revision policy is **higher supersedes lower**; equal versions with differing content halt the program. Systems with retroactive corrections, compensating events, soft deletes, or effective-time rules need tailored contracts.
+- Invalid records are **counted** here rather than persisted to durable quarantine/audits. Before publishing financials, account for all quarantined records against completeness criteria.
+- In-RAM `Map`s have no key cap. At millions of orders, use state backends supporting spilling, partitioning, bounded caches, and retention policies.
+- The example does not use parallel streams to replace a distributed engine; Collections/Stream API here expresses only bounded core computation.
 
-## 7. Làm sao để đường tính lại thực sự đáng tin?
+## 7. How to Make the Recompute Path Truly Trustworthy?
 
-**Độc lập về nguồn và độc lập về triển khai** không hoàn toàn giống nhau. Nếu incremental và recompute cùng đọc chung bảng kết quả sai, phép so sánh vô ích. Nếu cùng đọc raw nhưng dùng cùng một hàm phân nhóm sai, chúng có thể đồng ý với nhau mà vẫn sai nghiệp vụ.
+**Source independence and implementation independence** are distinct. If incremental and recompute both query the same broken derived table, comparison is pointless. If both read raw data using the same broken grouping helper, they may agree while still being wrong in business terms.
 
-Một thiết kế đối soát nhiều lớp có thể sử dụng:
+Multi-layered reconciliation can combine:
 
-| Kiểm chứng | Nguồn tham chiếu | Phát hiện tốt |
+| Check | Reference source | Catches best |
 | --- | --- | --- |
-| **Replay từ immutable changelog** | Snapshot log có offset/LSN | Bỏ sót một update, áp sai thứ tự, duplicate |
-| **Rebuild từ current-state source** | Snapshot bảng đơn hàng đáng tin | Sai trạng thái cuối của thực thể |
-| **Tổng hợp độc lập bằng SQL** | Cùng snapshot nguồn nhưng logic khác triển khai | Bug collector/delta/group map |
-| **Golden dataset có đáp án biết trước** | Bộ mẫu thủ công có revision, late và conflict | Sai cả hai nhánh do hiểu sai hợp đồng |
-| **Đối soát sổ cái/nguồn ngoài** | Chỉ số độc lập về nghiệp vụ | Thiếu nguồn, nhầm định nghĩa doanh thu |
+| **Replay from immutable changelog** | Log snapshot with offsets/LSNs | Dropped updates, out-of-order application, duplicates |
+| **Rebuild from current-state source** | Trusted orders table snapshot | Wrong final entity states |
+| **Independent SQL aggregation** | Same source snapshot, separate implementation | Collector/delta/group-map bugs |
+| **Golden dataset with known answers** | Hand-crafted fixtures with revisions, lateness, conflicts | Shared contract misunderstandings across both paths |
+| **Ledger/external reconciliation** | Independent business metrics | Missing sources, wrong revenue definitions |
 
-Khi rebuild từ bảng current state, có thể không cần đọc toàn bộ log, nhưng phải chắc chắn bảng đó đã phản ánh **đúng cutoff**. Một bảng current state tại thời điểm mới hơn không phải ảnh chụp tại offset cũ; cũng không thể khôi phục mọi trạng thái lịch sử từ bảng current state hiện tại nếu không lưu version.
+When rebuilding from a current-state table, you avoid scanning full logs, yet must confirm the table reflects the **exact cutoff**. A current-state table at a newer instant is not a snapshot at an older offset; nor can it restore historical states if versions are not kept.
 
-### 7.1. Thế nào là deterministic replay?
+### 7.1. What Makes Replay Deterministic?
 
-Để cùng raw tạo cùng kết quả, cần cố định:
+For identical raw inputs to produce identical outputs, pin:
 
-- **Phiên bản quy tắc:** mã chuẩn hóa, lọc, join, định nghĩa metric, rounding;
-- **Tham chiếu:** snapshot dimension, tỷ giá, timezone và quy tắc chọn effective version;
-- **Phân xử phiên bản:** revision order, conflict policy, duplicate semantics;
-- **Thứ tự khi cần:** một số phép “giữ bản ghi đầu tiên” đòi hỏi thứ tự nguồn ổn định; nếu nguồn không bảo đảm thứ tự, cần quy tắc chọn tất định;
-- **Output semantics:** full snapshot, upsert theo khóa hay changelog delta; không cộng các snapshot như event độc lập.
+- **Rule versions:** normalization, filters, joins, metric definitions, rounding;
+- **References:** dimension snapshots, FX rates, timezones, and effective-version selection;
+- **Version resolution:** revision ordering, conflict rules, duplicate semantics;
+- **Ordering where required:** "keep first seen" logic needs stable source order; if unguaranteed, define deterministic tie-breakers;
+- **Output semantics:** full snapshots, keyed upserts, or delta changelogs; never sum snapshots as independent events.
 
-Với `BigDecimal`, cộng các giá trị nguyên VND cho kết quả tái lập dễ hơn so với `double`. Nếu có phép chia hoặc làm tròn, chốt **cấp và thời điểm làm tròn** trước khi so. Với phép đo xấp xỉ, sai số/tolerance phải nằm trong hợp đồng.
+With `BigDecimal`, summing whole VND values reproduces cleanly compared to `double`. When dividing or rounding, pin **stage and rounding mode** before comparing. For approximate metrics, tolerances must be stated in the contract.
 
-## 8. Phát hiện drift và lên kế hoạch sửa
+## 8. Detecting Drift and Planning Repairs
 
-**Drift** là độ lệch giữa kết quả hiện hành và một kết quả tham chiếu tại cùng phạm vi. Có thể phân loại theo dấu hiệu để tránh khắc phục nhầm:
+**Drift** is divergence between current results and a reference over the same scope. Classify by symptom to avoid fixing the wrong thing:
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra trước |
+| Symptom | First causes to check |
 | --- | --- |
-| Incremental thiếu một nhóm có trong recompute | Quên tạo state, bỏ event, TTL quá sớm, rút sai nhóm |
-| Incremental có nhóm thừa | Quên rút đóng góp cũ khi đổi ngày/segment hoặc khi hủy |
-| Count lệch, sum vẫn bằng | Một bản ghi mất và một bản khác được cộng nhầm giá trị cân bằng; duplicate có amount=0 |
-| Count khớp, sum lệch | Cập nhật tiền sai, sai tỷ giá, rounding point/scale |
-| Tổng toàn cục khớp, từng nhóm lệch | Khóa nhóm, timezone, join dimension phiên bản khác |
-| Chênh đúng một lượng liên quan retry | Sink ghi trùng, partial spill được áp hai lần, checkpoint chưa phối hợp |
-| Sai lệch chỉ xuất hiện sau backfill | Dùng quy tắc/snapshot khác, overlap giữa snapshot và CDC |
-| Lệch tạm thời rồi tự hết | Hai nhánh chưa cùng cutoff hoặc late data chưa hoàn tất |
+| Incremental lacks a group present in recompute | Failed state init, dropped events, overly short TTL, retracted wrong group |
+| Incremental has an extra group | Forgot to retract old contribution on day/segment move or cancellation |
+| Counts differ while sums match | One record dropped while another added an equal balancing amount; zero-amount duplicates |
+| Counts match while sums differ | Wrong money delta, wrong FX rate, rounding stage/scale mismatch |
+| Global totals match while individual groups differ | Differing group key, timezone, or join dimension version |
+| Drift equals a retry-sized jump | Duplicate sink write, double-applied partial spill, uncoordinated checkpoints |
+| Drift appears only post-backfill | Differing rules/snapshots, snapshot–CDC overlap |
+| Temporary drift that self-heals | Both paths not at identical cutoff yet, or late data still arriving |
 
-Một bản ghi đối soát nên mang:
+A reconciliation record should capture:
 
 ```text
 reconciliationRunId
@@ -691,30 +691,30 @@ incrementalCount, recomputedCount
 incrementalSum, recomputedSum
 countDelta, sumDelta
 status: MATCH / MISMATCH / NOT_COMPARABLE / PENDING
-diagnosticSourceRefs (nếu được phép)
+diagnosticSourceRefs (if authorized)
 createdAt, resolvedAt, repairVersion
 ```
 
-**NOT_COMPARABLE** khác **MISMATCH**: nếu hai phía chưa cùng snapshot hoặc một bên còn pending, phải báo chưa đủ điều kiện so sánh, không tự ghi một lỗi nghiệp vụ giả.
+**NOT_COMPARABLE** differs from **MISMATCH**: if two sides lack a common snapshot or one remains pending, report inability to compare rather than raising a false business defect.
 
-### 8.1. Các bước phục hồi có kiểm soát
+### 8.1. Controlled Remediation Steps
 
-1. **Khoanh vùng:** xác định cutoff, nhóm, ngày, tenant, partition, rule/reference version và mức độ ảnh hưởng.
-2. **Dừng công bố hoặc đánh dấu kết quả sơ bộ** nếu tiêu chí chất lượng bắt buộc chưa đạt. Không xóa lịch sử kết quả đã dùng khi chưa có chính sách điều chỉnh.
-3. **Xác định nguồn chuẩn:** đối chiếu raw/snapshot/ledger và phân biệt sự kiện lỗi, gửi lại, sửa đổi hay chậm.
-4. **Tạo kết quả tham chiếu mới:** full rebuild hoặc backfill đúng phạm vi; lưu output staging với `repairRunId`.
-5. **Kiểm tra lại count, sum, khóa và lineage**; chỉ dùng dữ liệu mới sau khi mọi điều kiện qua kiểm tra.
-6. **Công bố có version:** upsert/thay thế snapshot nhóm, hoặc phát changelog bù trừ nếu sink/consumer yêu cầu. Không để consumer cộng cả kết quả cũ lẫn mới.
-7. **Bắt kịp phần thay đổi sau cutoff:** nếu hệ thống còn chạy liên tục, phát lại phần log từ ranh giới chốt theo giao thức nhất quán để tránh “lỗ hổng” giữa rebuild và live updates.
-8. **Xác minh hậu sửa và ghi nguyên nhân gốc:** thêm test chống tái phát, metric/alert và lưu vết ai/cái gì đã sửa.
+1. **Isolate:** identify cutoff, groups, days, tenants, partitions, rule/reference versions, and blast radius.
+2. **Halt publication or flag provisional outputs** if mandatory quality gates fail. Never erase audited output history without an adjustment policy.
+3. **Verify authoritative source:** inspect raw/snapshot/ledger records to separate bad events, replays, edits, and lateness.
+4. **Build new reference output:** full rebuild or scoped backfill written to staging with `repairRunId`.
+5. **Re-verify counts, sums, keys, and lineage**; promote new data only after all checks pass.
+6. **Publish versioned output:** upsert/replace group snapshots, or emit compensating changelogs if required by consumers. Never let consumers sum old and new versions.
+7. **Catch up post-cutoff changes:** for live systems, replay logs from the pinned boundary via consistent protocol to prevent gaps between rebuilds and live updates.
+8. **Verify post-repair and document root cause:** add regression tests, metrics/alerts, and audit trails of who/what changed.
 
-Không nên “sửa chênh lệch” bằng cách cộng tay một delta không có nguồn vào bảng kết quả chính rồi kết thúc điều tra. Một delta sửa chữa chỉ an toàn khi có **định danh, nguồn, phiên bản và cơ chế chống áp trùng**.
+Never "patch drift" by manually adding an unsourced delta row into production tables and closing the ticket. A repair delta is safe only with **identity, source provenance, versioning, and replay guards**.
 
-## 9. Batch, streaming và phân tán đối soát khác nhau thế nào?
+## 9. How Reconciliation Differs Across Batch, Streaming, and Distributed Systems
 
-### 9.1. Batch incremental
+### 9.1. Incremental Batch
 
-Với batch hằng ngày hoặc micro-batch, có thể giữ:
+Daily batch or micro-batch may track:
 
 ```text
 lastProcessedSnapshot = batch-2026-11-28
@@ -723,13 +723,13 @@ incrementalStateVersion = 42
 recomputeSourceSnapshot = source@42
 ```
 
-Mỗi batch xử lý những change mới. Sau khi hoàn tất, chạy **rebuild theo một snapshot định kỳ**, ví dụ mỗi ngày hoặc sau mỗi N batch, để so sánh. Ranh giới batch phải rõ nếu input đến muộn hoặc bản sửa của ngày cũ; “chỉ xử lý dữ liệu có ngày hôm nay” có thể bỏ lỡ correction của lịch sử.
+Each batch processes new changes. Afterward, run **periodic snapshot rebuilds** — e.g., daily or every N batches — to compare. Batch boundaries must handle late inputs or old-date corrections; "process only today's dated records" misses historical edits.
 
-Một full rebuild lớn có thể dùng partition/chunk và external aggregation. Không bắt buộc đọc mọi raw vào RAM; có thể đọc theo dòng, dùng `groupingBy` ở phạm vi bounded, spill ra disk hoặc hệ phân tán. Khi hai nhánh cùng công bố đầu ra, cần phân biệt **snapshot kết quả** với **delta cập nhật** để không nhân đôi.
+Large full rebuilds can use partitions/chunks and external aggregation. Reading all raw data into RAM is unnecessary; stream rows, run bounded `groupingBy`, spill to disk, or use distributed engines. When both paths publish, distinguish **result snapshots** from **update deltas** to avoid double counting.
 
-### 9.2. Streaming: checkpoint, watermark và kết quả cập nhật muộn
+### 9.2. Streaming: Checkpoints, Watermarks, and Late Updates
 
-Trong stream liên tục, đối soát thường theo **checkpoint/offset vector** hoặc theo **cửa sổ event-time** có trạng thái công bố:
+In continuous streams, reconciliation often aligns on **checkpoint/offset vectors** or **event-time windows** with publication states:
 
 ```text
 windowKey = (tenant, segment, [10:00,10:05))
@@ -739,97 +739,97 @@ stateCheckpoint = checkpoint-108
 outputVersion = 4
 ```
 
-Sự kiện `eventTime=10:03` đến lúc `processingTime=10:12` vẫn thuộc cửa sổ `[10:00,10:05)` nếu chỉ số dựa trên event time. Nếu cửa sổ đã có kết quả tạm, event đến muộn có thể tạo **upsert**/retraction thay vì một nhóm doanh thu mới. Watermark cho biết tiến độ event time theo giả định của engine, **không chứng minh tuyệt đối rằng không còn sự kiện cũ**; chính sách allowed lateness và backfill sau khi dọn state phải rõ.
+An event with `eventTime=10:03` arriving at `processingTime=10:12` still belongs to `[10:00,10:05)` for event-time metrics. If the window emitted a preliminary result, the late event triggers an **upsert**/retraction rather than creating a stray new group. Watermarks estimate engine event-time progress and **never prove zero older events remain**; define allowed lateness and post-eviction backfill policies cleanly.
 
-Đối soát “window FINAL” với “window PRELIMINARY” sẽ tạo chênh lệch kỳ vọng; cần chốt cùng trạng thái và cùng phạm vi cập nhật. Khi có revision hồi tố làm đổi khóa ngày, phải rút đóng góp khỏi cửa sổ cũ ngay cả khi cửa sổ đó đã công bố, bằng cơ chế bù đã thiết kế.
+Reconciling a `FINAL` window against a `PRELIMINARY` window naturally shows expected diffs; align both state and update scope first. When retroactive revisions move days, retract from the old window via designed compensation paths even if already published.
 
-### 9.3. Checkpoint và exactly-once effect
+### 9.3. Checkpoints and Exactly-Once Effect
 
-Một worker có thể **ghi kết quả** rồi crash **trước khi commit offset**. Sau restart, cùng change được phát lại. Nếu state không nhận ra revision đã áp, hoặc sink thêm hàng thay vì upsert theo khóa, kết quả có thể bị tính hai lần.
+A worker can **write outputs** then crash **before committing offsets**. On restart, changes replay. If state fails to recognize applied revisions, or the sink appends rows instead of keying upserts, effects double.
 
-Kiểm chứng cần đi cùng cơ chế:
+Verification must pair with runtime guarantees:
 
-- **State bền vững:** latest revision theo order, group aggregates, dedup metadata và checkpoint.
-- **Source progress:** offset/LSN đi cùng state đã chốt, không commit sớm hơn hiệu ứng bền vững.
-- **Sink semantics:** idempotent upsert hoặc transaction được hỗ trợ, tránh cộng bản sao output sau retry.
-- **Replay policy:** TTL chống trùng phải đáp ứng khoảng replay; không dùng `HashSet` trong RAM làm bằng chứng exactly-once qua restart.
+- **Durable state:** latest per-order revisions, group aggregates, dedup metadata, and checkpoints.
+- **Source progress:** offsets/LSNs committed alongside durable state, never ahead of durable effects.
+- **Sink semantics:** idempotent upserts or supported transactions preventing duplicate outputs across retries.
+- **Replay policy:** dedup TTLs covering the replay window; never rely on an in-RAM `HashSet` for crash recovery.
 
-Đối soát định kỳ có thể **phát hiện** double count nhưng không tự **ngăn** nó. Phải thiết kế ghi/checkpoint phù hợp ngay từ đầu.
+Periodic reconciliation **detects** double counting, yet does not **prevent** it. Build safe checkpointing and writes upfront.
 
-### 9.4. Xử lý phân tán: chọn phạm vi và tránh false mismatch
+### 9.4. Distributed Processing: Scoping and Avoiding False Mismatches
 
-Trong hệ nhiều worker, một khóa `(tenant, orderId)` có thể được phân phối theo partition. Để sửa revision đúng, các bản cập nhật của cùng khóa phải gặp **cùng state logic**, hoặc có cơ chế nhất quán khi chuyển partition. Nếu thay đổi partitioning/rescale, migration state phải được kiểm chứng để tránh hai worker cùng ghi đóng góp cho một order.
+Across multiple workers, `(tenant, orderId)` partitions across shards. For accurate revisions, updates on the same key must reach the **same logical state** or migrate consistently during repartitioning. Across rescales, validate state handoff so two workers never concurrently emit contributions for one order.
 
-Chiến lược đối soát thực tế:
+Practical distributed reconciliation workflow:
 
-1. So **count/sum/checksum** theo partition hoặc hash bucket ở cùng cutoff.
-2. Khoanh vùng các bucket lệch, rồi đối soát **theo business key và group key** chi tiết.
-3. Nếu hot key hoặc số nhóm lớn, dùng partial aggregation và external merge; không gom mọi dữ liệu về một Map trên một worker.
-4. Chỉ coi các **task attempt đã commit** là nguồn của kết quả chính thức; bỏ output tạm hoặc thất bại theo giao thức.
-5. Ghi rõ tham chiếu snapshot/offset từng partition; một partition chậm không thể bị coi là mất sự kiện khi đầu vào đang còn backlog.
+1. Compare **counts/sums/checksums** per partition or hash bucket at an identical cutoff.
+2. Isolate mismatched buckets, then inspect detailed **business keys and group keys**.
+3. For hot keys or massive groups, use partial aggregation and external merges rather than pulling all rows into one worker's `Map`.
+4. Accept only **committed task attempts** as official output; discard speculative/failed attempt outputs per protocol.
+5. Track per-partition snapshot/offset references; a lagging partition is backlog, not missing events.
 
-Backpressure, queue giới hạn và slow sink có thể khiến hai nhánh ở **các mốc xử lý khác nhau** dù cùng thời gian đồng hồ. Điều này cần phân biệt với drift thật. Nếu tốc độ nguồn lớn hơn tốc độ xử lý kéo dài, cần mở rộng tài nguyên hoặc tối ưu pipeline; chỉ tăng ngưỡng tolerance đối soát không giải quyết backlog.
+Backpressure, bounded queues, and slow sinks place two pipelines at **different progress cuts** despite matching wall-clock times. Distinguish backlog lag from real drift. If input rates persistently exceed processing rates, scale resources or optimize pipelines; loosening reconciliation tolerances never fixes backlogs.
 
-## 10. Các kiểm thử giúp tin được kết quả đối soát
+## 10. Tests That Build Trust in Reconciliation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Nạp một sự kiện PAID mới | Count và sum đúng một đơn mới ở đúng nhóm |
-| Gửi lại cùng revision và payload khác biểu diễn offset | Bị nhận là DUPLICATE sau chuẩn hóa, không nhân đôi |
-| Revision cũ đến sau revision cao hơn | Đánh dấu STALE, không ghi đè trạng thái cuối |
-| Cùng revision nhưng khác tiền | CONFLICT và không công bố ngẫu nhiên kết quả |
-| Sửa tiền cùng nhóm | Rút tiền cũ và cộng tiền mới; count giữ nguyên |
-| Sửa timestamp làm đổi businessDay | Xóa/giảm nhóm cũ và thêm nhóm mới |
-| Đổi PAID thành CANCELLED | Rút cả count và sum, có thể xóa nhóm rỗng |
-| Đổi CANCELLED thành PAID | Thêm một đóng góp, có thể tạo nhóm mới |
-| Xóa/cập nhật bản ghi có amount=0 | Không được chỉ so sum; count vẫn phải chính xác |
-| Một nhóm thừa, một nhóm thiếu nhưng tổng chung bằng | Diff theo hợp khóa phát hiện cả hai |
-| Source snapshot/ruleVersion khác | Kết quả NOT_COMPARABLE, không kết luận MISMATCH |
-| Join reference thay đổi | Dùng đúng phiên bản/as-of hoặc xử lý reclassification có bù |
-| Stream nhận late event sau cửa sổ đã phát | Upsert/retraction hoặc quarantine đúng lateness policy |
-| Crash sau sink write trước offset commit | Sau replay không cộng thêm hiệu ứng hoặc ghi snapshot trùng |
-| Một task phân tán được chạy hai lần | Chỉ output của attempt chính thức được tính |
-| Trạng thái có hàng triệu order/group | Có spill/partition/state backend, không dùng Map RAM vô hạn |
+| Ingest new PAID event | Count and sum rise by one order in exact group |
+| Redeliver same revision/payload with differing offset format | Detected as DUPLICATE after normalization, no double add |
+| Older revision arrives after higher revision | Flagged STALE, never overwrites final state |
+| Same revision, differing amount | Raises CONFLICT without arbitrary publication |
+| Edit amount within same group | Retract old amount, add new amount; count unchanged |
+| Edit timestamp shifting `businessDay` | Decrement/remove old group, add to new group |
+| Flip PAID to CANCELLED | Retract both count and sum; prune empty group if contracted |
+| Flip CANCELLED to PAID | Add one contribution; create group if needed |
+| Edit/delete zero-amount record | Reconcile counts too, not sums alone |
+| One extra group and one missing group balancing total | Union-key diff detects both |
+| Differing source snapshot/`ruleVersion` | Returns `NOT_COMPARABLE`, not `MISMATCH` |
+| Changing join reference | Uses pinned version/as-of or compensates reclassification |
+| Stream receives late event post-emission | Upsert/retraction or quarantine per lateness policy |
+| Crash after sink write before offset commit | Replay causes no extra effect or duplicate snapshot |
+| Distributed task executes twice | Only official committed attempt counts |
+| Millions of orders/groups in state | Spills/partitions/uses state backend, never unbounded heap Map |
 
-### 10.1. Các metric cần giám sát
+### 10.1. Metrics to Monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `last_reconciled_offset/lsn` | Đối soát đã phủ tới đâu trong nguồn |
-| `reconciliation_lag_seconds` | Độ trễ giữa live state và lần đối soát gần nhất |
-| `mismatch_group_count` | Có bao nhiêu khóa nhóm lệch |
-| `mismatch_count_total` / `mismatch_amount_total` | Tổng chênh lệch số lượng/tiền theo đơn vị và chiều quy định |
-| `missing_group_count` / `extra_group_count` | Thiếu hoặc thừa nhóm giữa hai phía |
-| `duplicate_delivery_count` / `stale_revision_count` | Hoạt động replay và thứ tự phiên bản |
-| `rejected_change_count{reason}` | Bản sửa lỗi có đang làm thiếu tính đầy đủ không |
-| `correction_retraction_count` | Số lần nhóm bị rút/điều chỉnh |
-| `pending_reference_count` / `late_event_count` | Phạm vi chưa thể so sánh dứt điểm |
-| `state_bytes` / `checkpoint_duration` / `backpressure_lag` | Nguy cơ state hoặc tiến độ khiến phép đối soát stale |
+| `last_reconciled_offset/lsn` | How far reconciliation has verified in the source |
+| `reconciliation_lag_seconds` | Delay between live state and last reconciliation |
+| `mismatch_group_count` | Number of mismatched group keys |
+| `mismatch_count_total` / `mismatch_amount_total` | Total count/money variance by unit and sign |
+| `missing_group_count` / `extra_group_count` | Groups absent or extra between paths |
+| `duplicate_delivery_count` / `stale_revision_count` | Replay activity and version ordering |
+| `rejected_change_count{reason}` | Whether rejections compromise completeness |
+| `correction_retraction_count` | Frequency of group retractions/adjustments |
+| `pending_reference_count` / `late_event_count` | Scope not yet comparable definitively |
+| `state_bytes` / `checkpoint_duration` / `backpressure_lag` | State pressure or progress lag making checks stale |
 
-Cần phân biệt **mismatch count** (bao nhiêu nhóm lệch) và **sum of signed deltas** (tổng delta có thể tự triệt tiêu). Ví dụ hai nhóm lệch `+500` và `-500` có signed total delta bằng 0 nhưng vẫn là hai lỗi đáng điều tra. Vì vậy, thường theo dõi thêm **tổng trị tuyệt đối chênh lệch** và phân bố theo source/tenant/ngày.
+Distinguish **mismatch count** (number of differing groups) from **sum of signed deltas** (where opposite errors cancel). For instance, `+500` and `-500` across two groups sum to 0 signed delta yet represent two real errors. Track **sum of absolute differences** broken down by source, tenant, and day.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — Revision và delta.** Một đơn `A` có rev 1: `PAID 100` ở ngày 28; rev 2: `PAID 130` ở ngày 29; rev 2 được gửi lại và rev 1 đến muộn. Hãy liệt kê các thao tác rút/cộng, count và sum cuối của hai nhóm.
+**Exercise 1 — Revisions and deltas.** Order `A` has rev 1: `PAID 100` on day 28; rev 2: `PAID 130` on day 29; rev 2 replays and rev 1 arrives late. List every retract/add action and final counts/sums of both groups.
 
-**Bài 2 — Chênh lệch toàn cục bằng 0.** Nhóm VIP ngày 28 tăng thừa 200, nhóm NEW ngày 29 thiếu 200. Nếu chỉ so tổng doanh thu toàn cục, kết quả thế nào? Hãy viết phép so theo hợp khóa để phát hiện vấn đề.
+**Exercise 2 — Zero net difference.** Day-28 VIP overstates by 200; day-29 NEW understates by 200. What happens if you check only global revenue? Write the union-key comparison detecting both.
 
-**Bài 3 — Cutoff.** Một nguồn có hai Kafka partition. Incremental đã xử lý tới `p0=120, p1=90`; full rebuild dùng `p0=120, p1=95`. Có thể kết luận hai tổng khác nhau là bug không? Phải làm gì trước khi so?
+**Exercise 3 — Cutoffs.** A source has two Kafka partitions. Incremental processed `p0=120, p1=90`; full rebuild used `p0=120, p1=95`. Can you call differing totals a bug? What must happen before comparing?
 
-**Bài 4 — Full rebuild.** Từ các lượt 1–13 trong ví dụ, hãy xác định revision cuối của O1–O6, những đơn PAID, những đơn CANCELLED, bảng doanh thu theo ngày/segment, và giải thích vì sao O7 không được tính theo hợp đồng mẫu.
+**Exercise 4 — Full rebuild.** From turns 1–13 in the example, determine final revisions of O1–O6, which are PAID, which are CANCELLED, the day/segment revenue table, and why O7 is excluded under the sample contract.
 
-**Bài 5 — Streaming correction.** Cửa sổ event time `[10:00,10:05)` đã phát 1.000 VND. Một sửa đổi làm đơn 300 VND của cửa sổ đó chuyển sang cửa sổ `[10:05,10:10)`. Hãy mô tả cách cập nhật hai nhóm, version output và trạng thái watermark/lateness.
+**Exercise 5 — Streaming corrections.** Event-time window `[10:00,10:05)` emitted 1,000 VND. An edit moves a 300 VND order from that window into `[10:05,10:10)`. Describe updates to both windows, output versions, and watermark/lateness state.
 
-**Bài 6 — Đối soát độc lập.** Nếu cả đường incremental và full recompute cùng dùng sai timezone UTC thay vì `Asia/Ho_Chi_Minh`, chúng có thể khớp nhau không? Hãy đề xuất một cách kiểm thử độc lập để phát hiện.
+**Exercise 6 — Independent verification.** If both incremental and full recompute wrongly use UTC instead of `Asia/Ho_Chi_Minh`, will they still match? Propose an independent test to catch the bug.
 
-**Bài 7 — Sửa sai sau sự cố.** Khi chạy lại một partition, hệ thống ghi partial aggregation hai lần. Hãy mô tả làm sao phát hiện và sửa bằng checkpoint/source offset/partial ID/commit status mà không cộng tiền trùng lần thứ ba.
+**Exercise 7 — Post-failure repair.** On rerunning a partition, a system writes partial aggregations twice. Explain how to detect and repair using checkpoints/source offsets/partial IDs/commit status without adding a third time.
 
-**Gợi ý đối chiếu:** Bài 1 rút `100` ở nhóm ngày 28, cộng `130` vào ngày 29; trùng và stale không làm thay đổi. Bài 2 tổng delta toàn cục bằng 0 nhưng **hai nhóm lệch**. Bài 3 phải đưa hai nhánh về cùng vector cutoff. Bài 4 PAID cuối: O1=1200, O2=2000, O4=400, O6=1000, tổng 4.600 VND; O3/O5 CANCELLED, O7 bị loại do tiền âm. Bài 5 phải rút 300 khỏi cửa sổ cũ và thêm 300 vào cửa sổ mới, không chỉ cập nhật một bên. Bài 6 cần golden data có thời điểm sát nửa đêm ở Việt Nam hoặc oracle tính ngày độc lập. Bài 7 chỉ áp những partial/attempt đã commit một lần, rồi đối chiếu lại từ nguồn.
+**Verification hints:** Ex 1 retracts `100` from day 28, adds `130` to day 29; duplicate and stale cause no changes. Ex 2 global delta is 0 while **two groups drift**. Ex 3 align both paths to the identical cutoff vector. Ex 4 final PAID: O1=1200, O2=2000, O4=400, O6=1000, total 4,600 VND; O3/O5 CANCELLED, O7 rejected for negative amount. Ex 5 retract 300 from old window and add 300 to new window, never update only one side. Ex 6 requires golden data near midnight Vietnam time or an independent date oracle. Ex 7 apply only committed partials/attempts once, then reconcile from source.
 
-### Ghi nhớ
+### Takeaways
 
-- **Incremental processing** tiết kiệm công xử lý bằng state và delta; **full recompute** dựng lại kết quả từ nguồn đã chốt. So sánh hai đường giúp phát hiện sai lệch tích lũy nhưng không thay thế oracle nghiệp vụ độc lập.
-- Chỉ đối soát khi có **cùng tập dữ liệu/cutoff, cùng snapshot tham chiếu, cùng ruleVersion, cách hiểu revision, timezone và rounding**. Chênh lệch do hai phía chưa đồng bộ không mặc nhiên là lỗi logic.
-- Khi sửa hoặc hủy, phải **rút đóng góp cũ theo khóa nhóm cũ** rồi **thêm đóng góp mới theo khóa nhóm mới**; chỉ cộng thêm số tiền mới là không đủ.
-- So sánh cả **latest state, hợp khóa nhóm, count, sum và trạng thái công bố**. Tổng toàn cục bằng nhau không bảo đảm các nhóm đúng.
-- Trong batch, streaming và phân tán, cần thiết kế **checkpoint, watermark, allowed lateness, state backend, idempotency, backpressure, retry và repair có version** để kết quả tăng dần vẫn đúng sau correction, replay và sự cố.
+- **Incremental processing** saves work via state and deltas; **full recomputation** rebuilds from pinned sources. Comparing both catches cumulative drift yet never replaces an independent business oracle.
+- Reconcile only with **identical dataset/cutoff, reference snapshots, `ruleVersion`, revision semantics, timezones, and rounding**. Unaligned cutoffs are not automatic logic bugs.
+- On edits or cancellations, **retract old contributions by old group key** before **adding new contributions by new group key**; adding new amounts alone fails.
+- Compare **latest state, union of group keys, counts, sums, and publication status**. Equal global totals do not guarantee per-group accuracy.
+- Across batch, streaming, and distributed systems, design **checkpoints, watermarks, allowed lateness, state backends, idempotency, backpressure, retries, and versioned repairs** so incremental results remain accurate across corrections, replays, and failures.

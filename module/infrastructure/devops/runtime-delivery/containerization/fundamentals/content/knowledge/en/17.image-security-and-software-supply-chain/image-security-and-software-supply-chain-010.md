@@ -1,71 +1,71 @@
-# Khắc phục lỗ hổng bằng rebuild image và thay container đang chạy
+# Remediating Vulnerabilities by Rebuilding Images and Replacing Running Containers
 
-> **Chương:** An toàn image và nền tảng chuỗi cung ứng phần mềm
+> **Chapter:** Image Security and Software Supply Chain Fundamentals
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Image là đơn vị đóng gói phần mềm được dùng để tạo container. Khi image chứa hệ điều hành nền, thư viện hoặc dependency có lỗ hổng, cần tạo image mới đã được vá, kiểm tra image đó và thay các container đang chạy bằng container được tạo từ image mới.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. An image is the software packaging unit used to create containers. When an image contains a vulnerable base OS, library, or dependency, you must build a patched new image, verify that image, and replace running containers with containers created from the new image.
 
-Một container đang chạy không tự nhận bản vá chỉ vì gói phần mềm đã được cập nhật trên máy host hoặc registry. Container sử dụng filesystem và cấu hình được tạo từ image cùng writable layer riêng. Cách khắc phục có thể kiểm soát và lặp lại là xác định thành phần bị ảnh hưởng, cập nhật nguồn gốc hoặc dependency trong quy trình build, dựng image mới, quét lại image cuối, phát hành một phiên bản bất biến, triển khai container mới rồi xác minh phiên bản thực tế đang phục vụ traffic.
+A running container does not automatically receive patches just because a package was updated on the host or in a registry. A container uses a filesystem and configuration instantiated from its image plus its own writable layer. A controllable, repeatable remediation process means identifying affected components, updating base sources or dependencies in the build workflow, building a new image, rescanning the final image, publishing an immutable version, deploying new containers, and verifying the actual version serving traffic.
 
-## 1. Hiểu đúng phạm vi của việc vá image
+## 1. Understanding the Scope of Image Patching
 
-Một lỗ hổng có thể xuất hiện ở nhiều lớp của image:
+A vulnerability can reside across multiple image layers:
 
-- **Base image:** hệ điều hành tối giản, runtime hoặc thư viện nền như libc, OpenSSL, zlib.
-- **OS packages:** gói cài bằng apt, apk, dnf hoặc package manager tương ứng.
-- **Application dependencies:** thư viện npm, Maven/Gradle, pip, NuGet, Go modules và các dependency gián tiếp.
-- **Build tools:** compiler, package manager hoặc công cụ chỉ dùng trong build stage.
-- **Application artifact:** binary, framework hoặc thành phần do đội phát triển đóng gói.
-- **Image configuration:** user, entrypoint, quyền file, capability hoặc cấu hình có thể làm tăng tác động của lỗ hổng.
+- **Base image:** minimal OS, runtime, or core libraries such as `libc`, OpenSSL, or `zlib`.
+- **OS packages:** packages installed via `apt`, `apk`, `dnf`, or equivalent package managers.
+- **Application dependencies:** npm, Maven/Gradle, pip, NuGet, Go modules, and transitive dependencies.
+- **Build tools:** compilers, package managers, or tools used strictly in the build stage.
+- **Application artifacts:** binaries, frameworks, or components packaged by the development team.
+- **Image configuration:** user, entrypoint, file permissions, capabilities, or settings that amplify vulnerability impact.
 
-Scanner thường gắn kết quả với package name, phiên bản, distro, layer và mã CVE. Cần đọc chi tiết finding để biết package nằm trong final image hay chỉ tồn tại ở build stage, có phiên bản vá hay chưa và ứng dụng có thực sự sử dụng thành phần đó không.
+Scanners usually tie results to package name, version, distro, layer, and CVE ID. Read finding details to learn whether the package sits in the final image or only in a build stage, whether a patched version exists, and whether the application actually uses that component.
 
-Không phải mọi finding đều có cùng mức độ rủi ro. Hãy đánh giá:
+Not all findings carry equal risk. Evaluate:
 
-- Mức độ nghiêm trọng và điểm CVSS nếu có.
-- Khả năng khai thác thực tế và điều kiện cần để khai thác.
-- Thành phần có được đưa vào runtime hay chỉ nằm trong build stage.
-- Service có phơi bày chức năng hoặc cổng liên quan không.
-- Có bản vá chính thức hoặc phiên bản thay thế không.
-- Việc nâng phiên bản có ảnh hưởng tương thích hay yêu cầu migration không.
-- Image có được triển khai ở production, staging hay chỉ dùng trong lab.
+- Severity and CVSS score if available.
+- Practical exploitability and prerequisites for exploitation.
+- Whether the component reaches runtime or remains solely in the build stage.
+- Whether the service exposes the affected feature or port.
+- Whether an official patch or replacement version is available.
+- Whether upgrading breaks compatibility or requires migrations.
+- Whether the image runs in production, staging, or strictly in a lab.
 
-Mục tiêu là xử lý finding có căn cứ và tạo bằng chứng rằng image mới không còn chứa phiên bản package bị ảnh hưởng. Không nên chỉ xóa dòng cảnh báo khỏi báo cáo scanner.
+The objective is to resolve findings with justification and produce evidence that the new image no longer holds the affected package version—not merely suppressing alert lines in a scanner report.
 
-## 2. Luồng xử lý từ phát hiện đến thay container
+## 2. Workflow from Detection to Container Replacement
 
-Quy trình tổng quát:
+General workflow:
 
 ```mermaid
 flowchart TD
-    A["Phát hiện CVE trong image"] --> B["Xác định image, package và mức ảnh hưởng"]
-    B --> C["Chọn bản vá hoặc phiên bản thay thế"]
-    C --> D["Cập nhật Dockerfile và dependency lock"]
-    D --> E["Rebuild image mới"]
-    E --> F["Scan image cuối và tạo SBOM"]
-    F --> G{"Kết quả đạt chính sách?"}
-    G -- "Không" --> C
-    G -- "Có" --> H["Gắn tag bất biến và push registry"]
-    H --> I["Triển khai container từ image mới"]
-    I --> J["Kiểm tra health, logs, digest và traffic"]
-    J --> K{"Hoạt động đúng?"}
-    K -- "Không" --> L["Rollback về image đã biết tốt"]
-    K -- "Có" --> M["Xác nhận khắc phục và lưu bằng chứng"]
+    A["Detect CVE in image"] --> B["Identify image, package, and impact"]
+    B --> C["Select patch or replacement version"]
+    C --> D["Update Dockerfile and dependency lockfile"]
+    D --> E["Rebuild new image"]
+    E --> F["Scan final image and generate SBOM"]
+    F --> G{"Meets policy?"}
+    G -- "No" --> C
+    G -- "Yes" --> H["Assign immutable tag and push to registry"]
+    H --> I["Deploy containers from new image"]
+    I --> J["Verify health, logs, digest, and traffic"]
+    J --> K{"Operating properly?"}
+    K -- "No" --> L["Roll back to known-good image"]
+    K -- "Yes" --> M["Confirm remediation and store evidence"]
 ```
 
-Mỗi bước cần gắn với một image digest hoặc build identifier cụ thể. Điều này giúp xác định chính xác image nào đã được scan và image nào đang chạy.
+Tie each step to a specific image digest or build identifier. This guarantees clarity on which image was scanned and which image is running.
 
-Một bản vá chỉ được coi là triển khai hoàn tất khi container mới đã được tạo từ image đã xác minh và các instance cũ không còn tiếp tục phục vụ workload theo phạm vi phát hành.
+A patch is considered completely deployed only once new containers are created from the verified image and old instances no longer serve workload traffic within the release scope.
 
-## 3. Xác định image và container đang bị ảnh hưởng
+## 3. Identifying Affected Images and Containers
 
-Trước khi sửa, xác định container, service, image reference và digest hiện tại:
+Before making changes, determine the current containers, services, image references, and digests:
 
 ```bash
 docker ps --no-trunc
 docker inspect api-service
 ```
 
-Xem image reference và image ID của container:
+Check the container's image reference and image ID:
 
 ```bash
 docker inspect --format \
@@ -73,41 +73,41 @@ docker inspect --format \
   api-service
 ```
 
-Xem image metadata:
+Inspect image metadata:
 
 ```bash
 docker image inspect orders-api:2.4
 ```
 
-Một image tag có thể được trỏ sang image ID khác sau khi pull hoặc build. Vì vậy, tag như `orders-api:2.4` chưa đủ để chứng minh container đang dùng nội dung nào. Ghi lại image ID hoặc registry digest để đối chiếu trước và sau khi thay thế.
+An image tag can move to a different image ID after a pull or build. Therefore, a tag like `orders-api:2.4` alone does not prove which content a container is running. Record the image ID or registry digest to compare before and after replacement.
 
-Nếu service chạy nhiều replica hoặc nhiều host, cần lập danh sách toàn bộ instance. Chỉ cập nhật một container trong khi các replica khác vẫn dùng image cũ sẽ để lại lỗ hổng trong một phần workload.
+If a service spans multiple replicas or hosts, list every instance. Updating one container while other replicas keep running the old image leaves the vulnerability exposed across part of the workload.
 
-Có thể liệt kê container theo label Compose:
+You can filter containers by Compose label:
 
 ```bash
 docker ps --filter label=com.docker.compose.service=api \
   --format "table {{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}"
 ```
 
-Label là cách hữu ích để nhận diện container thuộc một service, nhưng cần kết hợp project name và môi trường để tránh nhầm staging với production.
+Labels help identify containers belonging to a service, though you should pair them with project name and environment to avoid confusing staging with production.
 
-## 4. Đọc kết quả vulnerability scan
+## 4. Reading Vulnerability Scan Results
 
-Một báo cáo scan thường cung cấp:
+A scan report typically supplies:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Vulnerability ID | Mã định danh như CVE |
-| Package | Gói bị ảnh hưởng |
-| Installed version | Phiên bản có trong image |
-| Fixed version | Phiên bản được nhà cung cấp đánh dấu đã vá, nếu có |
-| Severity | Mức độ nghiêm trọng theo dữ liệu scanner |
-| Target/layer | Image hoặc layer chứa package |
-| Status | Trạng thái finding theo scanner |
-| References | Advisory, changelog hoặc thông tin nhà cung cấp |
+| Vulnerability ID | Identifier such as a CVE |
+| Package | Affected package |
+| Installed version | Version present in the image |
+| Fixed version | Version marked patched by the vendor, if available |
+| Severity | Severity level per scanner data |
+| Target/layer | Image or layer holding the package |
+| Status | Finding state reported by the scanner |
+| References | Advisories, changelogs, or vendor notes |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Target: orders-api:2.4
@@ -118,26 +118,26 @@ Severity: HIGH
 Vulnerability: CVE-20XX-YYYY
 ```
 
-Các phiên bản và CVE trong ví dụ chỉ minh họa định dạng báo cáo. Khi xử lý thực tế, dùng advisory và fixed version từ nguồn chính thức của distro hoặc nhà cung cấp package.
+Versions and CVEs in this example merely illustrate report formatting. In real remediation, use advisories and fixed versions from official distro or package sources.
 
-Trước khi cập nhật:
+Before updating:
 
-1. Xác định package có thuộc final runtime image không.
-2. Xác định package đến từ base image hay được cài trong Dockerfile.
-3. Kiểm tra fixed version có sẵn trong repository đang dùng không.
-4. Kiểm tra compatibility với runtime và ứng dụng.
-5. Xác định image tag/digest đang triển khai.
-6. Ghi lại kết quả scan ban đầu để so sánh sau rebuild.
+1. Verify whether the package belongs to the final runtime image.
+2. Determine whether the package originates from the base image or was installed in the Dockerfile.
+3. Check whether the fixed version is available in the configured repository.
+4. Check compatibility with the runtime and application.
+5. Identify the deployed image tag/digest.
+6. Record baseline scan results to compare after rebuilding.
 
-Nếu scanner báo package không có fixed version, cần kiểm tra advisory mới nhất, cân nhắc thay package hoặc base image, giảm bề mặt tấn công và ghi nhận ngoại lệ có thời hạn theo chính sách tổ chức. Không tự gán trạng thái fixed chỉ vì package đã được rebuild.
+If a scanner reports no fixed version, check latest advisories, consider replacing the package or base image, reduce attack surface, and file a time-bound exception per organizational policy. Never mark a finding `fixed` simply because the package was rebuilt.
 
-## 5. Chọn cách khắc phục phù hợp
+## 5. Selecting the Right Remediation Approach
 
-### 5.1. Cập nhật base image
+### 5.1. Updating the Base Image
 
-Nếu package có lỗ hổng nằm trong base image, cập nhật base image lên phiên bản đã được nhà cung cấp vá.
+If the vulnerable package comes from the base image, update the base image to a vendor-patched release.
 
-Dockerfile ban đầu:
+Original Dockerfile:
 
 ```dockerfile
 FROM registry.example.com/base/debian-runtime@sha256:OLD_DIGEST
@@ -146,7 +146,7 @@ COPY orders-api /app/orders-api
 ENTRYPOINT ["/app/orders-api"]
 ```
 
-Sau khi xác định tag base image đã chứa bản vá, cập nhật tham chiếu:
+Once a patched base image tag is confirmed, update the reference:
 
 ```dockerfile
 FROM registry.example.com/base/debian-runtime@sha256:PATCHED_DIGEST
@@ -155,15 +155,15 @@ COPY orders-api /app/orders-api
 ENTRYPOINT ["/app/orders-api"]
 ```
 
-Các chuỗi `OLD_DIGEST` và `PATCHED_DIGEST` là placeholder minh họa, cần thay bằng digest thực từ registry tin cậy. Với pipeline production, nên quản lý base image đã được kiểm tra và pin theo digest để build có thể tái lập. Khi cần nhận bản vá mới, cập nhật digest một cách có chủ đích, ghi lại thay đổi và rebuild.
+`OLD_DIGEST` and `PATCHED_DIGEST` are illustrative placeholders and must be replaced with real digests from a trusted registry. Production pipelines should track verified base images and pin by digest for reproducible builds. When adopting new patches, intentionally bump the digest, record the change, and rebuild.
 
-Không nên giữ một digest cũ vô thời hạn chỉ vì build reproducible. Digest giúp cố định đầu vào; quy trình cập nhật bảo mật cần chủ động chuyển sang digest mới đã được kiểm tra.
+Do not cling to an old digest indefinitely just for build reproducibility. Digests freeze inputs; security update processes must proactively advance to vetted new digests.
 
-### 5.2. Cập nhật OS packages trong image
+### 5.2. Updating OS Packages Inside the Image
 
-Nếu Dockerfile tự cài package, cập nhật package trong cùng build stage và cùng layer với thao tác cài đặt để tránh giữ cache index không cần thiết.
+If the Dockerfile explicitly installs packages, update packages in the same build stage and same layer as installation to avoid leaving stale cache indexes behind.
 
-Ví dụ với Debian/Ubuntu:
+Debian/Ubuntu example:
 
 ```dockerfile
 FROM debian:bookworm-slim
@@ -178,21 +178,21 @@ COPY orders-api /app/orders-api
 ENTRYPOINT ["/app/orders-api"]
 ```
 
-Trong pipeline thực tế, cân nhắc pin repository snapshot hoặc package version theo yêu cầu tái lập, đồng thời có quy trình cập nhật định kỳ. Package manager và tên package phụ thuộc distro. Không chạy lệnh của Debian trên image Alpine hoặc ngược lại.
+In production pipelines, consider pinning repository snapshots or package versions per reproducibility needs alongside periodic update cycles. Package managers and package names vary by distro. Never run Debian commands inside Alpine images or vice versa.
 
-Nếu package nằm trong base image nhưng Dockerfile không cài package đó, cập nhật base image thường là bước chính. Việc chạy upgrade trong Dockerfile không thể vá package nếu repository không cung cấp phiên bản phù hợp hoặc package không nằm trong repository đang cấu hình.
+If the package lives in the base image and the Dockerfile never installs it directly, updating the base image is usually the primary step. Running `upgrade` inside a Dockerfile cannot patch a package if the configured repository lacks the fixed version or omits that package.
 
-### 5.3. Cập nhật application dependencies
+### 5.3. Updating Application Dependencies
 
-Với dependency ứng dụng, cập nhật manifest và lockfile bằng công cụ của hệ sinh thái:
+For application dependencies, update manifests and lockfiles using ecosystem tooling:
 
-- Node.js: cập nhật `package.json` và `package-lock.json`, cài bằng `npm ci`.
-- Python: cập nhật file requirements/lock, cài đúng phiên bản đã khóa và quét dependency.
-- Java: cập nhật dependency trong Maven hoặc Gradle, refresh lock/dependency verification nếu dự án sử dụng.
-- .NET: cập nhật package reference và lockfile nếu có.
-- Go: cập nhật `go.mod` và `go.sum`.
+- Node.js: update `package.json` and `package-lock.json`, install via `npm ci`.
+- Python: update requirements/lockfiles, install pinned versions, and scan dependencies.
+- Java: update dependencies in Maven or Gradle, refresh lock/dependency verification if used by the project.
+- .NET: update package references and lockfiles if used.
+- Go: update `go.mod` and `go.sum`.
 
-Ví dụ Node.js:
+Node.js example:
 
 ```bash
 npm update some-library
@@ -200,13 +200,13 @@ npm audit
 npm test
 ```
 
-Sau khi dependency được cập nhật, commit lockfile cùng thay đổi. Build trong CI nên dùng chế độ cài đặt dựa trên lockfile, ví dụ `npm ci`, để tránh kết quả khác nhau giữa máy developer và pipeline.
+Once dependencies are updated, commit lockfiles with the changes. CI builds should install strictly from lockfiles, e.g., `npm ci`, to prevent drift between developer machines and pipelines.
 
-Không sửa trực tiếp package trong container đang chạy. Thay đổi phải được ghi trong source, manifest, lockfile hoặc Dockerfile để build sau có thể tái tạo.
+Never edit packages directly inside a running container. Changes must live in source, manifests, lockfiles, or Dockerfiles so future builds reproduce them.
 
-### 5.4. Loại bỏ package không cần thiết
+### 5.4. Removing Unnecessary Packages
 
-Nếu package chỉ được cài để build, không nên đưa nó vào final runtime image. Dùng multi-stage build để tách build tools khỏi runtime:
+If a package was installed solely to build, keep it out of the final runtime image. Use multi-stage builds to separate build tools from runtime:
 
 ```dockerfile
 FROM golang:1.23 AS build
@@ -222,38 +222,38 @@ USER nonroot:nonroot
 ENTRYPOINT ["/orders-api"]
 ```
 
-Ví dụ chỉ minh họa mô hình build và runtime stage. Cần chọn base image phù hợp với binary, chứng thư CA, timezone, thư viện native và yêu cầu vận hành. Nếu ứng dụng cần shared libraries, không thể tùy tiện chuyển sang static/distroless mà không kiểm tra runtime.
+This example illustrates the build and runtime stage pattern. Pick a base image compatible with your binary, CA certificates, timezone data, native libraries, and operational needs. If an app needs shared libraries, you cannot blindly switch to static/distroless without verifying runtime behavior.
 
-Giảm package trong final image giúp giảm bề mặt tấn công và số finding, nhưng không thay thế việc cập nhật các thành phần vẫn còn được sử dụng.
+Trimming packages from the final image reduces attack surface and finding counts, yet does not replace patching components that remain in use.
 
-## 6. Tránh lỗi cache khiến image vẫn chứa package cũ
+## 6. Avoiding Cache Pitfalls That Leave Old Packages Behind
 
-Docker build cache giúp build nhanh bằng cách tái sử dụng layer khi instruction và đầu vào không thay đổi. Tuy nhiên, nếu Dockerfile hoặc pipeline không làm mới base image và package metadata, image mới có thể vẫn chứa phiên bản cũ.
+Docker build caching speeds up builds by reusing layers when instructions and inputs remain unchanged. However, if a Dockerfile or pipeline fails to refresh base images and package metadata, newly built images can still carry stale versions.
 
-Một số nguyên nhân thường gặp:
+Common culprits:
 
-- Base image tag chưa được pull lại.
-- Dockerfile dùng digest cũ đã pin.
-- Package index hoặc package repository không được refresh trong build.
-- Dependency lockfile vẫn khóa phiên bản có lỗ hổng.
-- CI tái sử dụng cache hoặc build output cũ.
-- Scanner đang quét nhầm tag hoặc digest cũ.
-- Pipeline build xong nhưng deploy lại tag khác.
+- Base image tag was never re-pulled.
+- Dockerfile still points to an old pinned digest.
+- Package index or repository metadata was not refreshed during the build.
+- Dependency lockfile still pins the vulnerable version.
+- CI reused an old cache or stale build output.
+- Scanner scanned an old tag or digest by mistake.
+- Pipeline built the image yet deployed a different tag.
 
-Khi cần làm mới base image và kiểm tra build không tái sử dụng layer cache, có thể dùng:
+When you need to refresh base images and verify a clean build bypassing layer cache, run:
 
 ```bash
 docker build --pull --no-cache \
   -t orders-api:2.4.1 .
 ```
 
-`--pull` yêu cầu kiểm tra và tải base image mới theo reference hiện tại. Nếu reference là digest cũ, pull vẫn lấy đúng digest cũ. `--no-cache` bỏ qua build cache của các layer trong lần build đó; nó không tự thay đổi dependency lockfile hoặc pin digest.
+`--pull` checks for and downloads a newer base image matching the current reference. If the reference is an old digest, pulling still retrieves that exact old digest. `--no-cache` bypasses layer caching for that build; it does not modify dependency lockfiles or pinned digests.
 
-Trong pipeline thông thường, không nhất thiết phải tắt toàn bộ cache ở mọi lần build. Có thể dùng cache để tăng tốc nhưng phải có chính sách refresh base image, cập nhật dependency và quét artifact cuối.
+In routine pipelines, disabling cache on every build is unnecessary. You can leverage caching for speed while enforcing policies for base image refreshes, dependency updates, and final artifact scans.
 
-## 7. Xây dựng image mới với tag rõ ràng
+## 7. Building New Images with Explicit Tags
 
-Không ghi đè một tag đang được production sử dụng nếu không có quy trình quản lý release rõ ràng. Tạo tag mới thể hiện phiên bản bản vá:
+Do not overwrite a tag actively used in production without clear release governance. Assign a new tag reflecting the patched release:
 
 ```bash
 docker build \
@@ -261,7 +261,7 @@ docker build \
   -t registry.example.com/orders/api:2.4.1 .
 ```
 
-Hoặc gắn tag theo commit/build identifier:
+Or tag with a commit/build identifier:
 
 ```bash
 docker build \
@@ -269,9 +269,9 @@ docker build \
   -t registry.example.com/orders/api:git-a1b2c3d .
 ```
 
-Tag bất biến theo quy ước tổ chức giúp đối chiếu source commit, build và image. Không dùng duy nhất `latest` làm định danh release vì tag có thể được di chuyển sang image khác.
+Immutable tags following organizational conventions link source commits, builds, and images cleanly. Never rely solely on `latest` as a release identifier because tags can move to other images.
 
-Nếu pipeline dùng BuildKit/buildx:
+If pipelines use BuildKit/buildx:
 
 ```bash
 docker buildx build \
@@ -281,73 +281,73 @@ docker buildx build \
   --push .
 ```
 
-Lệnh này build cho hai kiến trúc và push manifest phù hợp lên registry. Chỉ chỉ định platform mà ứng dụng, base image và runner hỗ trợ. Nếu buildx dùng builder riêng, artifact có thể không xuất hiện trong local Docker image store; kiểm tra trực tiếp registry hoặc pull lại image để scan.
+This builds for two architectures and pushes the matching manifest to the registry. Target only platforms supported by your app, base image, and runners. If `buildx` uses an isolated builder, artifacts may not appear in the local Docker image store; scan directly from the registry or pull the image back to inspect.
 
-## 8. Quét image mới sau rebuild
+## 8. Scanning the New Image After Rebuilding
 
-Không suy ra image đã an toàn chỉ vì build thành công. Quét chính artifact sẽ được triển khai.
+Never assume an image is secure simply because the build succeeded. Scan the exact artifact scheduled for deployment.
 
-Ví dụ dùng Trivy:
+Example using Trivy:
 
 ```bash
 trivy image --severity HIGH,CRITICAL \
   registry.example.com/orders/api:2.4.1
 ```
 
-Hoặc dùng công cụ scan được tổ chức chuẩn hóa như Grype, Docker Scout hay scanner của registry. Tùy chọn và định dạng báo cáo khác nhau theo công cụ.
+Or use your organization's standardized scanner such as Grype, Docker Scout, or a registry scanner. Flags and output formats vary by tool.
 
-Sau scan, xác minh:
+After scanning, verify:
 
-- Package bị ảnh hưởng đã được nâng lên fixed version.
-- Finding cũ đã biến mất hoặc có trạng thái được giải thích.
-- Không phát sinh finding nghiêm trọng mới do thay dependency.
-- Scan đúng tag/digest vừa build.
-- Final runtime image đã được quét, không chỉ build stage.
-- Các platform image được triển khai đều được đánh giá.
-- Báo cáo được lưu cùng build identifier hoặc release record.
+- The affected package was upgraded to the fixed version.
+- The prior finding vanished or has an explained status.
+- Upgrading dependencies introduced no new critical findings.
+- You scanned the exact tag/digest just built.
+- The final runtime image was scanned, not just the build stage.
+- All deployed image platforms were evaluated.
+- Reports are saved alongside the build identifier or release record.
 
-Nếu scanner vẫn báo CVE sau rebuild, kiểm tra package version và distro metadata. Có thể package đã được vá bởi distro nhưng version string giữ nguyên và advisory được đánh dấu backport; hoặc scanner chưa có dữ liệu cập nhật. Xác minh với advisory chính thức và nhà cung cấp, lưu bằng chứng phù hợp thay vì tự bỏ qua finding.
+If a scanner still reports the CVE after rebuilding, check the package version and distro metadata. The distro may have patched it while keeping the upstream version string and flagging the advisory as backported, or the scanner's database may be stale. Verify against official advisories and vendors, storing proper evidence instead of blindly suppressing findings.
 
-## 9. Tạo SBOM và lưu bằng chứng build
+## 9. Generating SBOMs and Storing Build Evidence
 
-SBOM (Software Bill of Materials) mô tả các package và thành phần có trong image. SBOM giúp đối chiếu xem package bị ảnh hưởng còn tồn tại ở phiên bản nào và hỗ trợ truy vấn khi một CVE mới được công bố.
+An SBOM (Software Bill of Materials) documents packages and components inside an image. SBOMs verify which version of an affected package persists and enable rapid lookups when future CVEs emerge.
 
-Ví dụ tạo SBOM bằng Syft:
+Example generating an SBOM with Syft:
 
 ```bash
 syft registry.example.com/orders/api:2.4.1 \
   -o cyclonedx-json=orders-api-2.4.1-sbom.json
 ```
 
-Định dạng đầu ra phụ thuộc phiên bản công cụ. Có thể lưu SBOM, scan report, source commit, Dockerfile revision và image digest làm bằng chứng phát hành.
+Output format syntax depends on tool version. Store the SBOM, scan report, source commit, Dockerfile revision, and image digest as release evidence.
 
-Một hồ sơ release nên có:
+A release record should hold:
 
-| Bằng chứng | Mục đích |
+| Evidence | Purpose |
 |---|---|
-| Source commit | Xác định source đã build |
-| Dockerfile và lockfile revision | Xác định cách đóng gói và dependency |
-| Base image digest | Xác định nền tảng build |
-| Build ID | Liên kết pipeline và artifact |
-| Image tag và digest | Định danh artifact bất biến |
-| SBOM | Liệt kê thành phần phần mềm |
-| Vulnerability scan report | Bằng chứng kết quả kiểm tra |
-| Test report | Bằng chứng kiểm tra chức năng |
-| Deployment record | Xác định môi trường và container đã thay |
+| Source commit | Identifies source code built |
+| Dockerfile and lockfile revision | Identifies packaging logic and dependencies |
+| Base image digest | Identifies the build foundation |
+| Build ID | Connects pipeline run to artifact |
+| Image tag and digest | Immutable artifact identifier |
+| SBOM | Inventories software components |
+| Vulnerability scan report | Proof of security inspection |
+| Test report | Proof of functional validation |
+| Deployment record | Identifies environments and replaced containers |
 
-Nếu quy trình dùng provenance hoặc chữ ký image, phát hành và xác minh theo chính sách supply chain của tổ chức. Không coi chữ ký là bằng chứng rằng image không có lỗ hổng; chữ ký xác nhận nguồn gốc/tính toàn vẹn theo trust policy, còn scanner đánh giá thành phần.
+If your workflow uses provenance or image signatures, publish and verify them per organizational supply chain policy. Never treat a signature as proof of zero vulnerabilities; signatures verify origin/integrity per trust policy, whereas scanners evaluate components.
 
-## 10. Push image lên registry
+## 10. Pushing the Image to the Registry
 
-Sau khi image đã được build và scan đạt chính sách, push tag đã chọn:
+Once built and verified compliant against scan policy, push the selected tag:
 
 ```bash
 docker push registry.example.com/orders/api:2.4.1
 ```
 
-Đăng nhập registry bằng cơ chế credential được quản lý an toàn. Không truyền token hoặc password trực tiếp trong command line, Dockerfile, build argument hoặc log CI. Dùng secret store hoặc cơ chế xác thực của runner.
+Authenticate to registries via securely managed credentials. Never pass tokens or passwords inline on the command line, in Dockerfiles, build arguments, or CI logs. Use secret stores or runner authentication mechanisms.
 
-Sau push, lấy digest từ registry hoặc pull image trên môi trường triển khai:
+After pushing, fetch the digest from the registry or pull the image in the deployment environment:
 
 ```bash
 docker pull registry.example.com/orders/api:2.4.1
@@ -356,70 +356,70 @@ docker image inspect \
   registry.example.com/orders/api:2.4.1
 ```
 
-Digest có dạng `sha256:...` và xác định nội dung image/manifest. Với multi-platform image, digest của manifest index có thể tham chiếu đến manifest riêng theo kiến trúc. Ghi lại digest thực tế được runtime chọn trên từng node khi cần điều tra khác biệt platform.
+Digests take the form `sha256:...` and identify image/manifest content. For multi-platform images, the manifest index digest references per-architecture manifests. Record the actual digest chosen by the runtime on each node when investigating platform differences.
 
-Trong production, có thể triển khai bằng digest thay vì tag:
+In production, deploy by digest rather than by tag:
 
 ```text
 registry.example.com/orders/api@sha256:REPLACE_WITH_VERIFIED_DIGEST
 ```
 
-Dùng digest bảo đảm runtime lấy đúng artifact đã được scan và phát hành, ngay cả khi tag bị di chuyển sau đó.
+Using digests ensures the runtime pulls the exact scanned and released artifact even if a tag moves later.
 
-## 11. Chuẩn bị thay container đang chạy
+## 11. Preparing to Replace Running Containers
 
-Trước khi thay container, kiểm kê cấu hình hiện tại:
+Before replacing containers, inventory the current setup:
 
-- Image và digest.
-- Environment và file cấu hình.
-- Secrets và cách mount secret.
-- Port mapping và địa chỉ bind.
-- Network và alias.
-- Volume/bind mount.
+- Image and digest.
+- Environment variables and config files.
+- Secrets and secret mount paths.
+- Port mappings and bind addresses.
+- Networks and aliases.
+- Volumes/bind mounts.
 - CPU/memory limits.
-- User, capability và security options.
+- User, capabilities, and security options.
 - Restart policy.
 - Health check.
-- Entrypoint, command và working directory.
-- Dependency, migration và yêu cầu tương thích dữ liệu.
+- Entrypoint, command, and working directory.
+- Dependencies, migrations, and data compatibility requirements.
 
-Container mới phải được tạo với cấu hình tương đương hoặc thay đổi đã được phê duyệt. Chỉ thay image mà quên volume, secret, network hoặc resource limit có thể khiến ứng dụng khởi động sai hoặc làm lộ dữ liệu.
+New containers must launch with matching settings or approved changes. Swapping only the image while forgetting volumes, secrets, networks, or resource limits can cause startup failures or data exposure.
 
-Không dựa vào writable layer của container cũ để lưu dữ liệu nghiệp vụ. Dữ liệu cần tồn tại qua lần recreate phải nằm trong volume hoặc storage ngoài container và có backup phù hợp.
+Never rely on a container's writable layer to store business data. Data that must survive container recreation belongs in external volumes or storage with proper backups.
 
-Trước rollout, xác định:
+Before rollout, determine:
 
-1. Có bao nhiêu replica đang chạy?
-2. Có load balancer hoặc reverse proxy để drain traffic không?
-3. Thay container có gây downtime không?
-4. Phiên bản mới có tương thích database schema hiện tại không?
-5. Có cần chạy migration một lần không?
-6. Có thể rollback về image cũ không?
-7. Có đủ capacity để chạy tạm thời cả phiên bản cũ và mới không?
+1. How many replicas are running?
+2. Is there a load balancer or reverse proxy to drain traffic?
+3. Will replacing containers cause downtime?
+4. Is the new version compatible with the current database schema?
+5. Must a one-time migration run?
+6. Is rollback to the old image possible?
+7. Is there enough capacity to briefly run old and new versions side by side?
 
-## 12. Thay container bằng Docker Compose
+## 12. Replacing Containers with Docker Compose
 
-Với service được quản lý bằng Compose, cập nhật image reference trong Compose file hoặc biến môi trường đã dùng để chọn image tag/digest. Sau đó kiểm tra cấu hình hiệu lực:
+For Compose-managed services, update the image reference in the Compose file or environment variables selecting the image tag/digest. Then validate effective configuration:
 
 ```bash
 docker compose config -q
 ```
 
-Pull image mới:
+Pull the new image:
 
 ```bash
 docker compose pull api
 ```
 
-Tạo lại container service từ image mới:
+Recreate service containers from the new image:
 
 ```bash
 docker compose up -d --no-deps --force-recreate api
 ```
 
-`--force-recreate` yêu cầu Compose tạo lại container ngay cả khi nó cho rằng cấu hình chưa thay đổi. `--no-deps` tránh khởi chạy hoặc thay đổi dependency của service; chỉ dùng khi dependency hiện tại đã sẵn sàng và không cần cập nhật. Nếu dependency cần thay đổi cùng release, bỏ tùy chọn này và triển khai theo kế hoạch phụ thuộc.
+`--force-recreate` instructs Compose to recreate containers even if it thinks the configuration did not change. `--no-deps` avoids starting or altering service dependencies; use it only when dependencies are ready and need no updates. If dependencies must update together in the release, omit `--no-deps` and deploy per dependency ordering.
 
-Có thể dùng tag/digest trong file Compose:
+Tags/digests can be specified in the Compose file:
 
 ```yaml
 services:
@@ -430,24 +430,24 @@ services:
       - "8080:8080"
 ```
 
-Sau khi cập nhật file, chạy pull và up với đúng project name và các file `-f` đã dùng trong lần triển khai trước. Nếu project sử dụng profile hoặc override file, phải chọn đúng cấu hình đó.
+After updating the file, run pull and up with the exact project name and `-f` files used previously. If the project uses profiles or override files, pass those exact configurations as well.
 
-Compose local thường recreate container của service và có thể gây gián đoạn traffic trong quá trình thay thế. Không mặc định xem `docker compose up` là rolling deployment không downtime. Với yêu cầu availability cao, cần thiết kế blue-green, proxy chuyển traffic hoặc dùng nền tảng điều phối hỗ trợ rolling update.
+Local Compose usually recreates service containers and can cause brief traffic interruption during replacement. Do not assume `docker compose up` provides zero-downtime rolling deployments. High-availability workloads need blue-green setups, traffic-switching proxies, or orchestrators supporting rolling updates.
 
-## 13. Thay container chạy trực tiếp bằng Docker CLI
+## 13. Replacing Containers Managed Directly by Docker CLI
 
-Nếu container được tạo bằng `docker run`, cần tạo container mới với đầy đủ cấu hình. Không có lệnh thay image của container đang chạy tại chỗ; container mới phải được tạo từ image mới.
+For containers launched with `docker run`, create a new container with the full configuration. There is no command to swap the image of a running container in place; new containers must instantiate from the new image.
 
-Quy trình đơn giản khi chấp nhận downtime:
+Simple workflow when brief downtime is acceptable:
 
-1. Ghi lại cấu hình container cũ.
-2. Pull image mới.
-3. Dừng container cũ một cách graceful.
-4. Xóa hoặc đổi tên container cũ sau khi đã xác định phương án rollback.
-5. Tạo container mới với cùng volume, network, env, port và resource limit.
-6. Kiểm tra health và logs.
+1. Record the old container's configuration.
+2. Pull the new image.
+3. Gracefully stop the old container.
+4. Remove or rename the old container once rollback options are accounted for.
+5. Launch the new container with matching volumes, networks, env, ports, and resource limits.
+6. Inspect health and logs.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```bash
 docker pull registry.example.com/orders/api:2.4.1
@@ -467,53 +467,53 @@ docker run -d \
   registry.example.com/orders/api:2.4.1
 ```
 
-Các tham số trên chỉ là ví dụ. Trước khi chạy, đối chiếu cấu hình thật của container cũ. Không dùng `--env-file` nếu file không tồn tại hoặc chứa giá trị sai; bảo vệ file chứa secret bằng quyền truy cập phù hợp.
+Parameters above are examples. Before executing, cross-check the live container's real configuration. Do not pass `--env-file` if missing or wrong; protect secret files with strict access permissions.
 
-Nếu container mới cần dùng cùng host port `8080`, container cũ phải nhả port trước khi container mới bind. Vì vậy, cách thay trực tiếp này có thể gây downtime. Nếu muốn kiểm tra container mới trước khi chuyển traffic, dùng host port tạm khác hoặc network riêng rồi chuyển traffic qua proxy.
+If the new container binds the same host port `8080`, the old container must release that port before the new one binds. Thus, direct replacement incurs downtime. To verify the new container before shifting traffic, bind a temporary host port or use a separate network behind a proxy.
 
-Giữ container cũ ở trạng thái stopped trong thời gian rollback được cho phép, nhưng phải có chính sách dọn dẹp rõ ràng. Container cũ không nên tiếp tục chạy song song nếu nó có thể ghi cùng database hoặc xử lý cùng queue gây xung đột.
+Keep the old container stopped during the allowed rollback window, paired with a clear cleanup policy. Do not run old and new containers simultaneously if both write to the same database or consume the same queues and risk conflicts.
 
-## 14. Triển khai blue-green hoặc chuyển traffic qua proxy
+## 14. Blue-Green Deployments or Proxy Traffic Shifting
 
-Để giảm downtime, có thể chạy phiên bản mới ở một endpoint tạm thời rồi chuyển traffic sau khi kiểm tra.
+To minimize downtime, launch the new version at a temporary endpoint and shift traffic after verification.
 
-Mô hình:
+Model:
 
 ```mermaid
 flowchart LR
     C["Client"] --> P["Reverse proxy"]
-    P -->|Ban đầu| B["Blue: image cũ"]
-    P -. "Sau khi xác minh" .-> G["Green: image mới"]
+    P -->|Initially| B["Blue: old image"]
+    P -. "After verification" .-> G["Green: new image"]
     G --> D["Database / shared services"]
     B --> D
 ```
 
-Các bước:
+Steps:
 
-1. Giữ phiên bản cũ đang phục vụ traffic.
-2. Khởi chạy phiên bản mới trên port hoặc network riêng.
-3. Kiểm tra health, startup, logs, metrics và khả năng kết nối dependency.
-4. Chạy smoke test với traffic thử nghiệm hoặc route nội bộ.
-5. Chuyển proxy/load balancer sang phiên bản mới.
-6. Theo dõi latency, error rate, throughput và log.
-7. Khi ổn định, drain và dừng phiên bản cũ.
-8. Nếu có lỗi, chuyển proxy trở lại phiên bản cũ.
+1. Keep the old version serving live traffic.
+2. Start the new version on a separate port or network.
+3. Verify health, startup, logs, metrics, and dependency connectivity.
+4. Run smoke tests using test traffic or an internal route.
+5. Switch the proxy/load balancer to the new version.
+6. Monitor latency, error rates, throughput, and logs.
+7. Once stable, drain and stop the old version.
+8. If errors appear, switch the proxy back to the old version.
 
-Blue-green yêu cầu đủ capacity cho hai phiên bản trong thời gian chuyển đổi. Database schema và message format phải tương thích để phiên bản cũ và mới có thể cùng tồn tại trong giai đoạn chuyển traffic.
+Blue-green requires enough capacity to run two versions concurrently during cutover. Database schemas and message formats must remain compatible so old and new versions coexist safely during traffic shift.
 
-Không chạy hai phiên bản cùng ghi một volume nếu ứng dụng không hỗ trợ truy cập đồng thời. Với database migration, ưu tiên mô hình expand-and-contract: thêm schema tương thích trước, triển khai ứng dụng mới, chuyển traffic, sau đó mới loại bỏ schema cũ trong release riêng.
+Never run two versions writing concurrently to a single volume unless the app supports concurrent access. For database migrations, prefer expand-and-contract: add backward-compatible schema changes first, deploy the new app, cut traffic over, and drop old schema elements in a later release.
 
-## 15. Thay container trong hệ thống nhiều replica
+## 15. Replacing Containers Across Multi-Replica Systems
 
-Nếu service có nhiều replica, mục tiêu là bảo đảm tất cả replica cuối cùng đều chạy image digest đã được xác minh.
+When a service runs multiple replicas, ensure every replica ultimately runs the verified image digest.
 
-Với Compose, có thể xem replica:
+With Compose, list replicas:
 
 ```bash
 docker compose ps api
 ```
 
-Với mỗi container, kiểm tra image reference và image ID:
+For each container, check image reference and image ID:
 
 ```bash
 docker inspect --format \
@@ -521,29 +521,29 @@ docker inspect --format \
   CONTAINER_ID
 ```
 
-Trong nền tảng có rolling update, cấu hình rollout theo batch, giới hạn unavailable replica và health/readiness check. Mỗi batch cần:
+On platforms supporting rolling updates, configure batched rollouts, maximum unavailable replicas, and health/readiness probes. Each batch should:
 
-- Tạo container/pod mới từ digest mới.
-- Chờ readiness đạt.
-- Chuyển traffic đến instance mới.
-- Drain instance cũ.
-- Kiểm tra error rate và latency.
-- Tiếp tục batch tiếp theo nếu metric đạt tiêu chí.
+- Create new containers/pods from the new digest.
+- Wait for readiness checks to pass.
+- Route traffic to new instances.
+- Drain old instances.
+- Monitor error rates and latency.
+- Proceed to the next batch if metrics meet thresholds.
 
-Docker Compose trên một host không phải scheduler cluster có chính sách rolling update tương đương Kubernetes hoặc Swarm. Với Compose local, cần thiết kế proxy hoặc quy trình blue-green riêng nếu yêu cầu không downtime.
+Single-host Docker Compose is not a cluster scheduler with Kubernetes- or Swarm-style rolling updates. With local Compose, design proxy cutovers or blue-green workflows if zero downtime is required.
 
-Sau rollout, kiểm tra tất cả replica, node và platform. Một container cũ còn chạy ở host ít được giám sát vẫn có thể tiếp tục xử lý request hoặc job.
+After rollout, check every replica, node, and platform. A single forgotten container on an under-monitored host can continue handling requests or jobs with stale code.
 
-## 16. Xác minh container mới thực sự đang chạy image đã vá
+## 16. Verifying New Containers Actually Run the Patched Image
 
-Sau khi recreate, kiểm tra trạng thái:
+After recreating containers, check status:
 
 ```bash
 docker compose ps
 docker compose logs --tail=100 api
 ```
 
-Kiểm tra health status:
+Check health status:
 
 ```bash
 docker inspect --format \
@@ -551,9 +551,9 @@ docker inspect --format \
   api-container
 ```
 
-Tên container cần thay bằng tên thực tế. Nếu service có nhiều replica, kiểm tra từng container hoặc dùng lệnh phù hợp để tổng hợp.
+Replace the container name with your actual container name. If multiple replicas exist, inspect each container or aggregate via script.
 
-Xác minh image reference và digest:
+Verify image reference and digest:
 
 ```bash
 docker inspect --format \
@@ -565,143 +565,142 @@ docker image inspect --format \
   registry.example.com/orders/api:2.4.1
 ```
 
-Đối chiếu image ID/digest của container với artifact đã scan. Container có thể hiển thị tag mới trong cấu hình nhưng vẫn cần xác minh image ID thực tế và digest đã pull.
+Cross-check container image ID/digest against the scanned artifact. A container's configured tag may look new while still requiring verification of the actual image ID and pulled digest.
 
-Kiểm tra ứng dụng:
+Verify application behavior:
 
-- Health check chuyển sang healthy.
-- Endpoint chính trả response đúng.
-- Log không có lỗi startup hoặc lỗi dependency.
-- Metrics latency/error rate không vượt ngưỡng.
-- Worker nhận và hoàn tất job theo mong đợi.
-- Database connection và schema tương thích.
-- Port/network/volume hoạt động như trước.
-- Security context như user, capability và read-only filesystem vẫn được giữ.
+- Health check transitions to healthy.
+- Key endpoints return expected responses.
+- Logs show no startup or dependency errors.
+- Latency/error rate metrics stay within thresholds.
+- Workers pick up and finish jobs properly.
+- Database connections and schemas remain compatible.
+- Ports/networks/volumes operate as before.
+- Security context—user, capabilities, and read-only filesystem—remains intact.
 
-Sau đó quét lại image hoặc xác minh báo cáo scan gắn với đúng digest đã triển khai. Không quét tag đã bị di chuyển rồi mặc định rằng container cũ đang dùng image mới.
+Then rescan the image or confirm scan reports match the exact deployed digest. Never scan a moved tag and assume running containers updated automatically.
 
-## 17. Kiểm tra container cũ và dọn dẹp
+## 17. Checking and Cleaning Up Old Containers
 
-Sau khi xác nhận phiên bản mới hoạt động, kiểm tra còn container cũ hay không:
+Once the new version is verified working, check for leftover old containers:
 
 ```bash
 docker ps -a
 ```
 
-Nếu có container cũ đã dừng, xóa theo định danh đã xác nhận:
+If stopped old containers exist, remove them by verified identifier:
 
 ```bash
 docker rm api-service-old
 ```
 
-Không xóa volume dữ liệu khi dọn container. `docker rm -v` có thể xóa anonymous volume gắn với container; không thêm tùy chọn này nếu chưa xác nhận dữ liệu không cần giữ. Named volume và bind mount có vòng đời riêng, cần kiểm kê trước khi dọn.
+Do not delete data volumes when removing containers. `docker rm -v` can delete anonymous volumes attached to a container; omit `-v` unless confirmed data is disposable. Named volumes and bind mounts have independent lifecycles and must be inventoried before cleanup.
 
-Với Compose, container cũ thường được Compose thay thế trong quá trình recreate. Dùng `docker compose ps --all` để xem container còn sót và xác định chúng có thuộc project/service hiện tại không.
+With Compose, old containers are normally replaced during recreation. Run `docker compose ps --all` to spot leftover containers and confirm they belong to the current project/service.
 
-Việc dọn dẹp phải đi kèm kiểm tra không còn workload chạy image cũ. Có thể dùng container inventory, registry digest và metadata triển khai để đối chiếu trên toàn bộ host/cluster.
+Cleanup must verify zero workloads remain on old images. Cross-check container inventories, registry digests, and deployment metadata across all hosts/clusters.
 
-## 18. Rollback khi image mới gây lỗi
+## 18. Rolling Back When a New Image Causes Issues
 
-Rollback là một phần của quy trình vá. Một bản vá có thể sửa CVE nhưng làm thay đổi hành vi runtime, TLS, dependency hoặc database compatibility.
+Rollback is integral to patching workflows. A patch can resolve a CVE while altering runtime, TLS, dependency, or database compatibility behavior.
 
-Trước rollout, giữ lại:
+Before rollout, keep:
 
-- Image digest đã biết tốt.
-- Tag release cũ và scan report.
-- Cấu hình triển khai trước đó.
+- Known-good image digest.
+- Previous release tag and scan report.
+- Previous deployment configuration.
 - Database migration/rollback plan.
-- Quy trình chuyển traffic và người chịu trách nhiệm.
+- Traffic switchback procedure and responsible owner.
 
-Với Compose, khôi phục image reference cũ trong file hoặc biến môi trường rồi pull/up:
+With Compose, restore the prior image reference in config or environment variables, then pull and bring up:
 
 ```bash
 docker compose pull api
 docker compose up -d --no-deps --force-recreate api
 ```
 
-Lệnh trên giả định cấu hình đã được đổi lại về image release cũ. Nếu registry dùng tag bất biến, pull tag cũ sẽ lấy đúng artifact cũ. Nếu dùng digest, khôi phục digest đã lưu.
+This assumes configuration was reverted to the previous release image. If the registry enforces immutable tags, pulling the old tag retrieves the exact old artifact. If deploying by digest, restore the saved digest.
 
-Với blue-green, chuyển proxy trở lại phiên bản cũ rồi drain phiên bản mới. Với orchestrator, dùng cơ chế rollout undo hoặc redeploy revision đã biết tốt theo nền tảng.
+With blue-green, switch the proxy back to the old version and drain the new one. With orchestrators, use platform rollout undo or redeploy the known-good revision.
 
-Rollback ứng dụng không tự rollback database schema. Migration phải được thiết kế tương thích ngược hoặc có kế hoạch phục hồi dữ liệu riêng. Nếu migration đã phá tương thích, chỉ đổi image có thể không khôi phục được hệ thống.
+Application rollbacks do not automatically roll back database schemas. Design migrations to be backward-compatible or maintain separate data recovery procedures. If an incompatible migration already ran, swapping images alone may fail to recover the system.
 
-## 19. Trường hợp chưa có bản vá cho CVE
+## 19. When No Patch Exists Yet for a CVE
 
-Đôi khi package chưa có fixed version hoặc vendor chưa phát hành bản cập nhật. Có thể xử lý theo các bước:
+Sometimes a package has no fixed version or the vendor has not shipped an update. Handle via these steps:
 
-1. Xác minh finding với advisory chính thức và phiên bản package thực tế.
-2. Kiểm tra package có thực sự nằm trong final image không.
-3. Tìm phiên bản thay thế được hỗ trợ hoặc base image khác có bản vá.
-4. Xem xét loại bỏ thành phần không cần thiết.
-5. Giảm bề mặt phơi bày bằng cách tắt tính năng, hạn chế quyền hoặc network access phù hợp.
-6. Tăng giám sát và phát hiện hành vi khai thác.
-7. Ghi nhận exception có người phê duyệt, lý do, phạm vi và thời hạn xem xét.
-8. Theo dõi advisory và rebuild khi bản vá xuất hiện.
+1. Verify the finding against official advisories and exact installed versions.
+2. Confirm whether the package actually exists in the final image.
+3. Look for a supported alternative version or another patched base image.
+4. Consider removing the unnecessary component.
+5. Reduce exposure by disabling vulnerable features, tightening privileges, or restricting network access.
+6. Increase monitoring and detection for exploitation attempts.
+7. Document a time-bound exception with approver, rationale, scope, and review deadline.
+8. Watch advisories and rebuild once a patch ships.
 
-Không tự tạo một package version giả hoặc đánh dấu finding đã khắc phục chỉ vì scanner không còn phát hiện. Nếu chấp nhận rủi ro tạm thời, ghi rõ đó là risk exception và duy trì kế hoạch khắc phục.
+Never fake a package version or mark a finding remediated merely because the scanner stops flagging it. If temporarily accepting risk, log it explicitly as a risk exception and retain a remediation plan.
 
-## 20. Lỗi thường gặp khi rebuild và thay container
+## 20. Common Issues During Rebuilds and Container Replacement
 
-**Build thành công nhưng scanner vẫn phát hiện CVE cũ.** Kiểm tra base image digest, package manager, lockfile và cache. Xác minh scanner đang quét image digest mới chứ không phải tag cũ.
+**Build succeeds yet scanner still finds the old CVE.** Check base image digest, package manager, lockfile, and cache. Verify the scanner scanned the new image digest rather than a stale tag.
 
-**Đã pull tag mới nhưng container vẫn dùng image cũ.** Pull chỉ tải image; container hiện tại không tự thay đổi. Cần recreate container bằng Compose `up` hoặc tạo container mới bằng Docker CLI.
+**New tag pulled yet container still runs old image.** Pulling only downloads an image; running containers do not update themselves. Recreate containers via Compose `up` or Docker CLI replacement.
 
-**Container mới chạy nhưng mất dữ liệu.** Có thể volume/bind mount chưa được gắn lại hoặc dữ liệu trước đó chỉ nằm trong writable layer. Kiểm tra cấu hình storage và backup trước khi recreate.
+**New container runs yet data disappeared.** Volumes/bind mounts may not have been re-attached, or previous data lived solely inside the writable layer. Check storage configs and backups before recreating.
 
-**Ứng dụng không khởi động sau khi nâng package.** Kiểm tra thay đổi ABI, runtime version, certificate, native library, permission và biến môi trường. Đối chiếu log và test trên staging trước khi rollout production.
+**Application fails to start after package upgrade.** Check ABI changes, runtime versions, certificates, native libraries, permissions, and environment variables. Inspect logs and validate in staging before production rollout.
 
-**Một số replica vẫn dùng image cũ.** Kiểm tra toàn bộ host/node, service replica, autoscaling group và worker. So sánh image digest từng instance.
+**Some replicas still run the old image.** Audit every host/node, service replica, autoscaling group, and worker. Compare image digests across all instances.
 
-**Không thể chạy container mới do port đang được sử dụng.** Container cũ còn giữ host port. Dùng quy trình downtime có kiểm soát hoặc khởi chạy phiên bản mới trên port tạm rồi chuyển traffic qua proxy.
+**Cannot start new container because port is busy.** The old container still binds the host port. Use controlled downtime or launch the new version on a temporary port behind a proxy.
 
-**Container mới healthy nhưng request lỗi.** Health check có thể chỉ kiểm tra process hoặc một endpoint đơn giản. Thực hiện smoke test và kiểm tra dependency, auth, database, network và application metrics.
+**New container passes health checks yet requests fail.** Health checks may probe only process liveness or a trivial endpoint. Run smoke tests and check dependencies, auth, databases, networking, and application metrics.
 
-**Rollback image nhưng hệ thống vẫn lỗi.** Có thể database schema, message format hoặc dữ liệu đã thay đổi. Kiểm tra migration và tương thích dữ liệu, không chỉ image tag.
+**Image rolled back yet system still broken.** Database schemas, message formats, or persisted data may have changed. Verify migrations and data compatibility, not just image tags.
 
-**Scan report không khớp image chạy.** Gắn report với digest và build ID, xác minh container image ID sau deploy và không dựa vào tag mutable.
+**Scan report mismatches running image.** Tie reports to digests and build IDs, verify container image IDs after deploy, and never rely on mutable tags.
 
-## 21. Checklist khắc phục lỗ hổng và thay container
+## 21. Vulnerability Remediation and Container Replacement Checklist
 
-### Trước khi rebuild
+### Before Rebuilding
 
-- [ ] Đã xác định CVE, package, installed version và fixed version.
-- [ ] Đã xác định package nằm trong base image, build stage hay runtime stage.
-- [ ] Đã xác định toàn bộ container/service/replica bị ảnh hưởng.
-- [ ] Đã ghi image tag, image ID và digest hiện tại.
-- [ ] Đã kiểm tra advisory, compatibility và tác động migration.
-- [ ] Đã xác định cách rollback.
+- [ ] CVE, package, installed version, and fixed version identified.
+- [ ] Identified whether the package resides in base image, build stage, or runtime stage.
+- [ ] All affected containers/services/replicas identified.
+- [ ] Current image tag, image ID, and digest recorded.
+- [ ] Advisories, compatibility, and migration impacts reviewed.
+- [ ] Rollback plan established.
 
-### Trong quá trình build
+### During Build
 
-- [ ] Đã cập nhật base image hoặc dependency có căn cứ.
-- [ ] Đã cập nhật lockfile và giữ thay đổi trong source control.
-- [ ] Đã làm mới base image và package metadata phù hợp.
-- [ ] Đã tránh đưa secret vào Dockerfile hoặc build arguments.
-- [ ] Đã build đúng platform và target runtime stage.
-- [ ] Đã tạo tag release mới, không phụ thuộc `latest`.
+- [ ] Base image or dependencies updated with documented rationale.
+- [ ] Lockfiles updated and committed to source control.
+- [ ] Base images and package metadata refreshed appropriately.
+- [ ] Secrets kept out of Dockerfiles and build arguments.
+- [ ] Built for target platforms and runtime stages.
+- [ ] New release tag created rather than relying on `latest`.
 
-### Trước khi deploy
+### Before Deploying
 
-- [ ] Đã scan final image theo đúng digest.
-- [ ] Đã kiểm tra SBOM và lưu scan report.
-- [ ] Đã chạy test chức năng, smoke test và compatibility test.
-- [ ] Đã push image lên registry và xác minh digest.
-- [ ] Đã chuẩn bị cấu hình, secret, volume, network và resource limit.
-- [ ] Đã đánh giá downtime hoặc kế hoạch blue-green/rolling update.
+- [ ] Final image scanned by exact digest.
+- [ ] SBOM checked and scan report stored.
+- [ ] Functional, smoke, and compatibility tests passed.
+- [ ] Image pushed to registry and digest verified.
+- [ ] Configuration, secrets, volumes, networks, and resource limits prepared.
+- [ ] Downtime window or blue-green/rolling plan evaluated.
 
-### Sau khi deploy
+### After Deploying
 
-- [ ] Đã recreate toàn bộ container/replica thuộc phạm vi release.
-- [ ] Đã xác minh image ID/digest thực tế của container mới.
-- [ ] Đã kiểm tra health, logs, endpoint và application metrics.
-- [ ] Đã xác nhận không còn replica cũ phục vụ workload.
-- [ ] Đã scan hoặc đối chiếu báo cáo với digest đang chạy.
-- [ ] Đã giữ image cũ và cấu hình để rollback trong thời hạn cần thiết.
-- [ ] Đã ghi nhận bằng chứng khắc phục và đóng finding theo quy trình.
+- [ ] All containers/replicas within release scope recreated.
+- [ ] Effective image ID/digest verified on new containers.
+- [ ] Health, logs, endpoints, and application metrics verified.
+- [ ] Confirmed zero old replicas remain serving traffic.
+- [ ] Scan report verified or matched against running digest.
+- [ ] Old image and configs retained for rollback during required window.
+- [ ] Remediation evidence recorded and finding closed per workflow.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Khắc phục lỗ hổng trong container image cần bắt đầu từ việc xác định package và phiên bản bị ảnh hưởng, sau đó cập nhật base image, OS package hoặc application dependency trong Dockerfile và lockfile. Build image mới với đầu vào có thể truy vết, quét final artifact, tạo SBOM và phát hành tag/digest bất biến. Container đang chạy sẽ không tự nhận bản vá; cần recreate hoặc triển khai instance mới từ image đã xác minh.
+Remediating container image vulnerabilities starts with identifying affected packages and versions, then updating base images, OS packages, or application dependencies in Dockerfiles and lockfiles. Build a new image from traceable inputs, scan the final artifact, generate an SBOM, and publish an immutable tag/digest. Running containers never absorb patches automatically; you must recreate or deploy new instances from verified images.
 
-Sau khi thay container, đối chiếu image digest thực tế, health, logs, metrics và toàn bộ replica. Với service yêu cầu availability cao, dùng proxy hoặc cơ chế rolling/blue-green phù hợp để chuyển traffic có kiểm soát. Giữ lại image release cũ và kế hoạch rollback, đồng thời lưu scan report, SBOM, build ID và deployment record để chứng minh lỗ hổng đã được xử lý trên đúng artifact đang chạy.
-
+After replacing containers, verify actual image digests, health, logs, metrics, and all replicas. For high-availability services, use proxies or rolling/blue-green strategies to shift traffic safely. Retain previous release images and rollback plans, and store scan reports, SBOMs, build IDs, and deployment records to prove the vulnerability was remediated on the exact running artifact.

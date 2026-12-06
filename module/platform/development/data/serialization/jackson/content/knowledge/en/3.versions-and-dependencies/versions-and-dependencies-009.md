@@ -1,32 +1,32 @@
-# Nhận diện khác biệt API trước khi sử dụng ví dụ của dòng phiên bản khác
+# Identifying API Differences Before Using Examples from Another Version Line
 
-Một ví dụ Jackson có thể đúng với phiên bản mà tác giả sử dụng nhưng không biên dịch hoặc cho kết quả khác khi đưa vào dự án hiện tại. Nguyên nhân có thể nằm ở package, Maven coordinates, tên lớp/phương thức, cách cấu hình, kiểu exception hoặc giá trị mặc định đã thay đổi giữa các dòng phiên bản.
+A Jackson example may work properly with the version its author used yet fail to compile or produce different results when brought into a current project. The cause can lie in packages, Maven coordinates, class/method names, configuration style, exception types, or default values that changed between version lines.
 
-Với Jackson, cần đặc biệt phân biệt **1.x, 2.x và 3.x**. Jackson 1.x là dòng cũ dùng namespace `org.codehaus.jackson`; Jackson 2.x dùng `com.fasterxml.jackson`; Jackson 3.x dùng phần lớn namespace `tools.jackson`. Jackson 3 là một major version có thay đổi API và yêu cầu Java 17 trở lên. Vì vậy, không thể lấy một đoạn code 2.x rồi chỉ thay số version dependency thành 3.x và kỳ vọng mọi thứ hoạt động.
+With Jackson, it is especially important to distinguish **1.x, 2.x, and 3.x**. Jackson 1.x is the legacy line using the `org.codehaus.jackson` namespace; Jackson 2.x uses `com.fasterxml.jackson`; Jackson 3.x uses the `tools.jackson` namespace for most components. Jackson 3 is a major version with API changes and requires Java 17 or later. Therefore, you cannot take a 2.x code snippet, simply change the dependency version number to 3.x, and expect everything to work.
 
-## 1. Bắt đầu bằng việc xác định chính xác phiên bản dự án
+## 1. Start by identifying the exact project version
 
-Trước khi sao chép ví dụ, hãy tìm câu trả lời cho ba câu hỏi:
+Before copying an example, answer three questions:
 
-1. Dự án đang sử dụng Jackson major version nào: 1.x, 2.x hay 3.x?
-2. Dependency thực tế đến từ đâu: khai báo trực tiếp, BOM, Spring Boot dependency management hay một thư viện kéo theo bắc cầu?
-3. Ví dụ được viết cho phiên bản nào, và API được sử dụng có tồn tại trong phiên bản đích hay không?
+1. Which Jackson major version is the project using: 1.x, 2.x, or 3.x?
+2. Where does the actual dependency come from: direct declaration, BOM, Spring Boot dependency management, or a library pulling it in transitively?
+3. Which version was the example written for, and do the APIs it uses exist in the target version?
 
-Không nên suy luận phiên bản Jackson chỉ từ phiên bản Java hoặc Spring Boot. Một ứng dụng có thể nhận Jackson qua dependency management của framework; một thư viện khác cũng có thể đưa thêm Jackson vào dependency graph. Cần xem cấu hình và dependency đã được Gradle/Maven phân giải.
+Do not infer the Jackson version solely from the Java or Spring Boot version. An application may receive Jackson through framework dependency management; another library may also bring Jackson into the dependency graph. Inspect the configuration and the dependencies resolved by Gradle/Maven.
 
-### 1.1. Nhận diện qua Maven coordinates
+### 1.1. Identifying via Maven coordinates
 
-Các dòng hiện đại có thể được nhận diện nhanh qua groupId:
+Modern lines can be quickly identified by groupId:
 
-| Dòng Jackson | GroupId tiêu biểu | Java package tiêu biểu |
+| Jackson line | Typical GroupId | Typical Java package |
 |---|---|---|
 | Jackson 1.x | `org.codehaus.jackson` | `org.codehaus.jackson...` |
 | Jackson 2.x | `com.fasterxml.jackson.core` | `com.fasterxml.jackson...` |
 | Jackson 3.x | `tools.jackson.core` | `tools.jackson...` |
 
-Với Jackson 3, các module data format thường dùng groupId tương ứng dưới `tools.jackson.dataformat`. Có một ngoại lệ quan trọng: `jackson-annotations` vẫn thuộc dòng 2.x và giữ group/package `com.fasterxml.jackson.core` / `com.fasterxml.jackson.annotation`. Vì vậy, không thể thay mọi chuỗi `com.fasterxml.jackson` bằng `tools.jackson` một cách máy móc.
+With Jackson 3, dataformat modules typically use corresponding groupIds under `tools.jackson.dataformat`. There is one important exception: `jackson-annotations` remains on the 2.x line and keeps the group/package `com.fasterxml.jackson.core` / `com.fasterxml.jackson.annotation`. Therefore, you cannot mechanically replace every occurrence of `com.fasterxml.jackson` with `tools.jackson`.
 
-Ví dụ dependency Gradle minh họa việc chọn một dòng phiên bản. Thay `<2.x-version>` hoặc `<3.x-version>` bằng version/BOM mà dự án đã quyết định sử dụng:
+Illustrative Gradle dependency examples selecting a version line. Replace `<2.x-version>` or `<3.x-version>` with the version/BOM the project has decided to use:
 
 ```groovy
 // Jackson 2.x
@@ -46,19 +46,19 @@ dependencies {
 }
 ```
 
-BOM giúp các module trong cùng hệ Jackson dùng những phiên bản tương thích. Không nên tự gán các version khác nhau cho `jackson-core`, `jackson-databind` và module mở rộng nếu không có lý do rõ ràng. Nếu Spring Boot hoặc một platform khác đã quản lý BOM, hãy kiểm tra cơ chế quản lý đó trước khi thêm một BOM xung đột.
+A BOM keeps modules in the same Jackson ecosystem on compatible versions. Do not manually assign differing versions to `jackson-core`, `jackson-databind`, and extension modules without a clear reason. If Spring Boot or another platform already manages a BOM, check that management mechanism before adding a conflicting BOM.
 
-### 1.2. Kiểm tra dependency đã được phân giải
+### 1.2. Inspecting resolved dependencies
 
-Khai báo trong `build.gradle` chưa chắc phản ánh đầy đủ phiên bản runtime. Một thư viện khác có thể kéo Jackson vào theo dependency bắc cầu; Gradle cũng có thể chọn version khác sau khi giải quyết xung đột.
+Declarations in `build.gradle` may not fully reflect runtime versions. Another library can pull Jackson in transitively; Gradle can also choose a different version after conflict resolution.
 
-Với Gradle, có thể kiểm tra:
+With Gradle, check:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Để xem lý do một dependency được chọn, dùng `dependencyInsight` với đúng configuration và module cần kiểm tra:
+To see why a dependency was selected, run `dependencyInsight` with the right configuration and module to check:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -66,19 +66,19 @@ Với Gradle, có thể kiểm tra:
   --configuration runtimeClasspath
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree -Dincludes=com.fasterxml.jackson,tools.jackson
 ```
 
-Khi đọc kết quả, chú ý cả groupId lẫn version. Chỉ nhìn tên artifact `jackson-core` là chưa đủ vì Jackson 2 và Jackson 3 đều có artifact cùng tên nhưng tọa độ và package khác nhau.
+When reading the output, pay attention to both groupId and version. Looking solely at the artifact name `jackson-core` is insufficient because Jackson 2 and Jackson 3 both have artifacts with the same name yet different coordinates and packages.
 
-## 2. Phân biệt khác biệt giữa các major version
+## 2. Distinguishing differences between major versions
 
-### 2.1. Jackson 1.x, 2.x và 3.x có namespace khác nhau
+### 2.1. Jackson 1.x, 2.x, and 3.x have different namespaces
 
-Đây là dấu hiệu đầu tiên khi một đoạn code không tìm thấy class:
+This is the first sign when a snippet cannot find a class:
 
 ```java
 // Jackson 1.x
@@ -91,44 +91,44 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import tools.jackson.databind.ObjectMapper;
 ```
 
-Nếu ví dụ dùng `org.codehaus.jackson`, nó thuộc dòng 1.x. Không nên sửa từng import một cách tùy tiện; hãy tìm tài liệu hoặc ví dụ tương ứng với major version dự án đang dùng.
+If an example uses `org.codehaus.jackson`, it belongs to the 1.x line. Do not arbitrarily rewrite imports one by one; find documentation or examples matching the major version your project uses.
 
-Với Jackson 2 sang 3, nhiều package được chuyển từ `com.fasterxml.jackson` sang `tools.jackson`. Tuy nhiên, `jackson-annotations` vẫn là ngoại lệ và một số annotation thuộc Databind cũng cần được xử lý riêng. Hãy kiểm tra package của từng annotation thay vì chạy thay thế hàng loạt trên toàn bộ source.
+From Jackson 2 to 3, many packages moved from `com.fasterxml.jackson` to `tools.jackson`. However, `jackson-annotations` remains an exception and certain Databind annotations also require separate handling. Inspect each annotation's package rather than running a bulk search-and-replace across the entire source tree.
 
-### 2.2. Jackson 3 yêu cầu Java 17 trở lên
+### 2.2. Jackson 3 requires Java 17 or later
 
-Jackson 3 đặt baseline Java 17. Nếu dự án đang build hoặc chạy trên Java 8, 11 hay một runtime thấp hơn 17, việc đổi dependency sang Jackson 3 sẽ không phải là một thay đổi độc lập. Cần đánh giá khả năng nâng JDK và các thư viện liên quan trước.
+Jackson 3 sets a Java 17 baseline. If the project builds or runs on Java 8, 11, or any runtime below 17, switching dependencies to Jackson 3 will not be an isolated change. Evaluate upgrading the JDK and related libraries first.
 
-Một ví dụ trên blog có thể dùng `var`, record, text block hoặc API JDK mới. Những cú pháp/API đó có thể yêu cầu Java cao hơn baseline của Jackson. Hãy phân biệt yêu cầu của chính Jackson với yêu cầu riêng của đoạn code minh họa.
+A blog example might also use `var`, records, text blocks, or newer JDK APIs. Those syntax/API choices may require a higher Java version than Jackson's own baseline. Distinguish Jackson's own requirements from the requirements of the illustrative snippet itself.
 
-### 2.3. Jackson 3 không phải bản nâng cấp tương thích nhị phân của Jackson 2
+### 2.3. Jackson 3 is not a binary-compatible upgrade of Jackson 2
 
-Jackson 2.x vẫn có thể được duy trì song song với Jackson 3.x trên cùng classpath vì chúng dùng groupId và package khác nhau. Điều đó hữu ích cho quá trình chuyển đổi từng phần, nhưng không có nghĩa object của hai dòng có thể thay thế trực tiếp cho nhau.
+Jackson 2.x can coexist alongside Jackson 3.x on the same classpath because they use different groupIds and packages. That helps incremental migration, but it does not mean objects from the two lines are directly interchangeable.
 
-Ví dụ, một thư viện nhận `com.fasterxml.jackson.core.JsonParser` không tự động nhận được `tools.jackson.core.JsonParser`. Dù cả hai cùng đại diện cho parser JSON, chúng là hai kiểu Java khác nhau. Khi API của thư viện công khai nhận/trả kiểu Jackson, cần kiểm tra thư viện đó đã hỗ trợ major version nào.
+For example, a library accepting `com.fasterxml.jackson.core.JsonParser` will not automatically accept `tools.jackson.core.JsonParser`. Even though both represent a JSON parser, they are two distinct Java types. When a library's public API accepts/returns Jackson types, check which major version that library supports.
 
-## 3. Nhận diện các thay đổi API thường gặp từ Jackson 2 sang 3
+## 3. Identifying common API changes from Jackson 2 to 3
 
-Jackson 3 loại bỏ các API deprecated của dòng 2.x, đổi tên một số lớp/phương thức và thay đổi cách cấu hình. Bảng sau là các ví dụ có khả năng gặp khi sao chép code cũ.
+Jackson 3 removes deprecated APIs from the 2.x line, renames several classes/methods, and changes configuration style. The table below shows examples likely to surface when copying older code.
 
-| Khu vực | Jackson 2.x | Jackson 3.x |
+| Area | Jackson 2.x | Jackson 3.x |
 |---|---|---|
-| Package Core | `com.fasterxml.jackson.core...` | `tools.jackson.core...` |
-| Package Databind | `com.fasterxml.jackson.databind...` | `tools.jackson.databind...` |
+| Core package | `com.fasterxml.jackson.core...` | `tools.jackson.core...` |
+| Databind package | `com.fasterxml.jackson.databind...` | `tools.jackson.databind...` |
 | JSON factory | `com.fasterxml.jackson.core.JsonFactory` | `tools.jackson.core.json.JsonFactory` |
-| Token tên field | `JsonToken.FIELD_NAME` | `JsonToken.PROPERTY_NAME` |
-| Đọc nội dung token | `parser.getText()` | `parser.getString()` |
-| Tên field hiện tại | `parser.getCurrentName()` | `parser.currentName()` |
-| Vị trí parser | `getCurrentLocation()` / `getTokenLocation()` | `currentLocation()` / `currentTokenLocation()` |
-| Tên field khi ghi | `generator.writeFieldName(name)` | `generator.writeName(name)` |
-| Ghi POJO từ generator | `generator.writeObject(value)` | `generator.writePOJO(value)` |
-| Exception gốc | `JsonProcessingException` | `JacksonException` |
-| Exception đọc | `JsonParseException` | `StreamReadException` |
-| Exception ghi | `JsonGenerationException` | `StreamWriteException` |
+| Field name token | `JsonToken.FIELD_NAME` | `JsonToken.PROPERTY_NAME` |
+| Reading token text | `parser.getText()` | `parser.getString()` |
+| Current field name | `parser.getCurrentName()` | `parser.currentName()` |
+| Parser location | `getCurrentLocation()` / `getTokenLocation()` | `currentLocation()` / `currentTokenLocation()` |
+| Field name when writing | `generator.writeFieldName(name)` | `generator.writeName(name)` |
+| Writing POJO from generator | `generator.writeObject(value)` | `generator.writePOJO(value)` |
+| Root exception | `JsonProcessingException` | `JacksonException` |
+| Read exception | `JsonParseException` | `StreamReadException` |
+| Write exception | `JsonGenerationException` | `StreamWriteException` |
 
-Các tên mới phản ánh cách Jackson 3 chuẩn hóa thuật ngữ theo property và tách rõ API streaming tổng quát khỏi phần triển khai JSON. Khi gặp một tên không khớp, tra migration guide và Javadoc của đúng version thay vì tự đoán tên thay thế.
+The new names reflect how Jackson 3 standardizes terminology around properties and separates general streaming APIs from JSON-specific implementations. When encountering a mismatched name, consult the migration guide and Javadoc for the exact version rather than guessing replacement names.
 
-### 3.1. Ví dụ parser ở Jackson 2.x
+### 3.1. Parser example in Jackson 2.x
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -155,7 +155,7 @@ public class Jackson2ReadExample {
 }
 ```
 
-### 3.2. Cùng thao tác ở Jackson 3.x
+### 3.2. Same operation in Jackson 3.x
 
 ```java
 import tools.jackson.core.JsonParser;
@@ -182,11 +182,11 @@ public class Jackson3ReadExample {
 }
 ```
 
-Hai ví dụ có cùng mục đích nhưng dùng đúng package, token và accessor của từng dòng. `try-with-resources` vẫn có ích để đóng parser và tài nguyên liên quan. Việc khai báo `throws IOException` trong ví dụ cũng có thể cần thiết cho thao tác đóng stream; không nên suy luận rằng mọi lỗi I/O của JDK đều biến mất chỉ vì exception do Jackson phát sinh đã đổi sang unchecked.
+Both examples serve the same purpose while using the right packages, tokens, and accessors for each line. `try-with-resources` remains useful for closing the parser and related resources. Declaring `throws IOException` in the example may still be needed for stream closing; do not assume all JDK I/O errors disappear just because Jackson-thrown exceptions became unchecked.
 
-### 3.3. Ví dụ ghi property
+### 3.3. Property writing example
 
-Trong Jackson 2.x, tên thuộc tính thường được ghi bằng `writeFieldName()`:
+In Jackson 2.x, property names are commonly written using `writeFieldName()`:
 
 ```java
 // Jackson 2.x
@@ -196,7 +196,7 @@ generator.writeString("An");
 generator.writeEndObject();
 ```
 
-Ở Jackson 3.x, API dùng `writeName()`:
+In Jackson 3.x, the API uses `writeName()`:
 
 ```java
 // Jackson 3.x
@@ -206,13 +206,13 @@ generator.writeString("An");
 generator.writeEndObject();
 ```
 
-Không chỉ tên method, kiểu import của `JsonGenerator` cũng phải khớp với dòng Jackson mà dependency cung cấp.
+Not only the method name, the `JsonGenerator` import must also match the Jackson line provided by the dependency.
 
-## 4. Khác biệt về cách cấu hình và vòng đời object
+## 4. Differences in configuration and object lifecycle
 
-### 4.1. Factory và mapper ở Jackson 2.x
+### 4.1. Factory and mapper in Jackson 2.x
 
-Trong Jackson 2.x, có thể cấu hình `JsonFactory` hoặc `ObjectMapper` trực tiếp bằng các phương thức cấu hình. Builder đã xuất hiện ở một số API từ các phiên bản 2.x, nhưng các object vẫn giữ khả năng cấu hình trực tiếp vì yêu cầu tương thích ngược.
+In Jackson 2.x, `JsonFactory` or `ObjectMapper` can be configured directly via mutator methods. Builders appeared on some APIs in 2.x versions, yet objects retained direct configuration methods for backward compatibility.
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -226,11 +226,11 @@ ObjectMapper mapper = new ObjectMapper(factory);
 mapper.findAndRegisterModules();
 ```
 
-Đây là kiểu ví dụ có thể xuất hiện trong tài liệu 2.x. Trước khi dùng, vẫn phải kiểm tra version cụ thể vì một số method đã deprecated ở các minor release cuối của dòng 2.x.
+This is the style of example that can appear in 2.x documentation. Before using it, still verify the exact version because several methods were deprecated in later minor releases of the 2.x line.
 
-### 4.2. Factory và mapper ở Jackson 3.x
+### 4.2. Factory and mapper in Jackson 3.x
 
-Trong Jackson 3, `JsonFactory` và `ObjectMapper` được thiết kế immutable. Cấu hình phải hoàn tất qua builder trước khi tạo instance:
+In Jackson 3, `JsonFactory` and `ObjectMapper` are designed to be immutable. Configuration must be completed via builders before creating the instance:
 
 ```java
 import tools.jackson.core.StreamReadFeature;
@@ -245,26 +245,26 @@ JsonMapper mapper = JsonMapper.builder(factory)
         .build();
 ```
 
-Sau khi build, không cấu hình lại instance bằng các setter/enable/disable theo kiểu cũ. Nếu cần cấu hình khác, tạo instance mới từ builder hoặc dùng `rebuild()` để lấy builder dựa trên cấu hình hiện tại.
+Once built, do not reconfigure the instance using legacy setters/enable/disable calls. If a different configuration is needed, create a new instance from a builder or use `rebuild()` to obtain a builder initialized from the current configuration.
 
-Jackson 3 vẫn cho phép `new ObjectMapper()` trong một số trường hợp, nhưng `JsonMapper.builder().build()` là cách khởi tạo JSON mapper được khuyến nghị. Khi làm việc với format cụ thể như YAML hoặc XML, dùng mapper subtype tương ứng thay vì truyền factory của format khác vào constructor `ObjectMapper` chung.
+Jackson 3 still allows `new ObjectMapper()` in some situations, yet `JsonMapper.builder().build()` is the recommended way to initialize a JSON mapper. When working with specific formats such as YAML or XML, use the corresponding mapper subtype instead of passing another format's factory to a generic `ObjectMapper` constructor.
 
-### 4.3. Feature enum cũng thay đổi
+### 4.3. Feature enums also changed
 
-Trong Jackson 2.x, code cũ có thể bật feature trực tiếp từ `JsonParser.Feature` hoặc `JsonGenerator.Feature`. Jackson 3 tách feature dùng chung cho stream và feature riêng của JSON:
+In Jackson 2.x, older code may enable features directly from `JsonParser.Feature` or `JsonGenerator.Feature`. Jackson 3 splits shared stream features from JSON-specific features:
 
 | Jackson 2.x | Jackson 3.x |
 |---|---|
-| `JsonParser.Feature` | `StreamReadFeature` và `JsonReadFeature` |
-| `JsonGenerator.Feature` | `StreamWriteFeature` và `JsonWriteFeature` |
+| `JsonParser.Feature` | `StreamReadFeature` and `JsonReadFeature` |
+| `JsonGenerator.Feature` | `StreamWriteFeature` and `JsonWriteFeature` |
 
-Khi chuyển một cấu hình, cần xác định feature đó thuộc hành vi stream chung hay cú pháp JSON riêng. Không phải mọi constant cũ đều có tên hoặc vị trí tương ứng một-một. Đối chiếu Javadoc/migration guide cho đúng constant trước khi sửa.
+When migrating a configuration, determine whether the feature belongs to general stream behavior or JSON-specific syntax. Not every legacy constant has a one-to-one corresponding name or location. Cross-check Javadoc/migration guide for each constant before editing.
 
-## 5. Exception và cách xử lý lỗi có thể làm ví dụ cũ không còn phù hợp
+## 5. Exceptions and error handling can make old examples unsuitable
 
-Jackson 2.x dùng `JsonProcessingException` làm exception gốc cho các lỗi xử lý JSON. Kiểu này thuộc hệ checked exception vì kế thừa `IOException`; nhiều ví dụ khai báo `throws JsonProcessingException` hoặc bắt exception này.
+Jackson 2.x uses `JsonProcessingException` as the base exception for JSON processing errors. This type is a checked exception because it extends `IOException`; many examples declare `throws JsonProcessingException` or catch it explicitly.
 
-Trong Jackson 3, exception gốc được đổi thành `JacksonException` và các exception do Jackson phát sinh là unchecked (`RuntimeException`). Một số kiểu thường gặp được đổi tên:
+In Jackson 3, the base exception is renamed to `JacksonException`, and exceptions thrown by Jackson are unchecked (`RuntimeException`). Several common types were renamed:
 
 | Jackson 2.x | Jackson 3.x |
 |---|---|
@@ -273,98 +273,98 @@ Trong Jackson 3, exception gốc được đổi thành `JacksonException` và c
 | `JsonParseException` | `StreamReadException` |
 | `JsonGenerationException` | `StreamWriteException` |
 
-Điều này ảnh hưởng đến chữ ký method và các khối `catch`:
+This affects method signatures and `catch` blocks:
 
 ```java
-// Jackson 2.x: JsonProcessingException là checked exception
+// Jackson 2.x: JsonProcessingException is a checked exception
 try {
     mapper.readValue(json, MyDto.class);
 } catch (JsonProcessingException ex) {
-    // xử lý lỗi JSON
+    // handle JSON error
 }
 ```
 
 ```java
-// Jackson 3.x: JacksonException là unchecked exception
+// Jackson 3.x: JacksonException is an unchecked exception
 try {
     mapper.readValue(json, MyDto.class);
 } catch (JacksonException ex) {
-    // vẫn có thể bắt lỗi cụ thể hoặc lỗi gốc của Jackson
+    // can still catch specific errors or the root Jackson exception
 }
 ```
 
-Jackson 3 không bắt buộc khai báo `throws JacksonException`. Tuy nhiên, không nên xóa mọi `throws IOException` hoặc `catch (IOException)` một cách tự động: các API I/O của JDK và thao tác đóng stream vẫn có thể phát sinh lỗi I/O riêng. Hãy phân biệt exception của Jackson với exception của nguồn/đích dữ liệu.
+Jackson 3 does not force declaring `throws JacksonException`. However, do not automatically delete all `throws IOException` or `catch (IOException)`: JDK I/O APIs and stream-closing operations can still raise their own I/O errors. Distinguish Jackson exceptions from data-source/destination exceptions.
 
-## 6. Cùng compile được chưa chắc cho cùng kết quả
+## 6. Compiling does not guarantee identical results
 
-Khác biệt giữa các dòng phiên bản không chỉ là tên class hay method. Jackson 3 thay đổi một số default configuration. Code có thể biên dịch thành công nhưng kết quả serialization/deserialization thay đổi.
+Differences across version lines are not limited to class or method names. Jackson 3 changes several default configurations. Code may compile cleanly yet produce different serialization/deserialization outcomes.
 
-Một số thay đổi đáng kiểm tra khi chuyển từ 2.x sang 3.x:
+Notable changes to verify when moving from 2.x to 3.x:
 
-| Thiết lập | Jackson 2.x | Jackson 3.x | Ảnh hưởng có thể thấy |
+| Setting | Jackson 2.x | Jackson 3.x | Possible visible impact |
 |---|---|---|---|
-| `FAIL_ON_UNKNOWN_PROPERTIES` | Bật mặc định | Tắt mặc định | JSON có field lạ có thể được chấp nhận thay vì báo lỗi |
-| `FAIL_ON_TRAILING_TOKENS` | Tắt mặc định | Bật mặc định | Nội dung thừa sau giá trị JSON có thể bị từ chối |
-| `FAIL_ON_NULL_FOR_PRIMITIVES` | Tắt mặc định | Bật mặc định | Giá trị `null` cho thuộc tính primitive như `int` có thể làm deserialize thất bại |
-| `WRITE_DATES_AS_TIMESTAMPS` | Bật mặc định | Tắt mặc định | Date/time có thể được ghi thành chuỗi thay vì timestamp |
-| `SORT_PROPERTIES_ALPHABETICALLY` | Tắt mặc định | Bật mặc định | Thứ tự property khi serialize POJO có thể thay đổi |
+| `FAIL_ON_UNKNOWN_PROPERTIES` | Enabled by default | Disabled by default | JSON with unknown fields may be accepted instead of failing |
+| `FAIL_ON_TRAILING_TOKENS` | Disabled by default | Enabled by default | Trailing content after a JSON value may be rejected |
+| `FAIL_ON_NULL_FOR_PRIMITIVES` | Disabled by default | Enabled by default | `null` for primitive properties like `int` may cause deserialization to fail |
+| `WRITE_DATES_AS_TIMESTAMPS` | Enabled by default | Disabled by default | Dates/times may be written as strings instead of timestamps |
+| `SORT_PROPERTIES_ALPHABETICALLY` | Disabled by default | Enabled by default | Property order when serializing POJOs may change |
 
-Các thiết lập trên chủ yếu thuộc Jackson Databind. Chúng cho thấy cần kiểm tra cả hành vi runtime, không chỉ compile. Đặc biệt, không nên dựa vào thứ tự property trong JSON nếu thứ tự đó không được quy định bằng cấu hình hoặc annotation rõ ràng.
+These settings mainly belong to Jackson Databind. They demonstrate why runtime behavior must be verified, not just compilation. In particular, do not depend on property ordering in JSON unless that ordering is specified via explicit configuration or annotations.
 
-Khi ứng dụng phụ thuộc vào hành vi cũ, hãy cấu hình lại có chủ đích và viết kiểm thử cho hợp đồng JSON thực tế. Không nên bật lại toàn bộ default cũ mà chưa biết mỗi thay đổi có ảnh hưởng đến dữ liệu nào.
+When an application relies on legacy behavior, reconfigure it intentionally and write tests for actual JSON contracts. Do not blindly re-enable all old defaults without knowing which data each change affects.
 
-## 7. Cẩn thận với package annotation khi chuyển sang Jackson 3
+## 7. Watch out for annotation packages when migrating to Jackson 3
 
-Đây là một ngoại lệ dễ gây lỗi khó phát hiện.
+This is an exception that easily causes subtle bugs.
 
-- `@JsonProperty`, `@JsonFormat` và các annotation thuộc `jackson-annotations` tiếp tục dùng package `com.fasterxml.jackson.annotation`.
-- Một số annotation thuộc Databind như `@JsonSerialize`, `@JsonDeserialize`, `@JsonNaming` và `@JsonPOJOBuilder` vẫn có import dưới `com.fasterxml.jackson.databind.annotation` theo hướng dẫn migration.
+- `@JsonProperty`, `@JsonFormat`, and annotations in `jackson-annotations` continue using the `com.fasterxml.jackson.annotation` package.
+- Certain Databind annotations such as `@JsonSerialize`, `@JsonDeserialize`, `@JsonNaming`, and `@JsonPOJOBuilder` also have imports under `com.fasterxml.jackson.databind.annotation` per migration guidance.
 
-Nếu classpath vẫn chứa `jackson-databind` 2.x theo dependency bắc cầu, một số import annotation cũ có thể khiến source biên dịch nhưng Jackson 3 không nhận diện annotation như mong đợi. Vì vậy, sau migration cần kiểm tra dependency tree và từng annotation thực sự được xử lý bởi module nào.
+If the classpath still contains `jackson-databind` 2.x as a transitive dependency, some legacy annotation imports may let source code compile while Jackson 3 does not recognize the annotations as expected. Therefore, after migration, inspect the dependency tree and confirm which module actually processes each annotation.
 
-Không áp dụng thay thế chuỗi toàn cục `com.fasterxml.jackson` thành `tools.jackson` rồi kết luận đã hoàn tất migration. Cách an toàn là chuyển dependency, kiểm tra package theo loại annotation, rồi chạy test serialization/deserialization cho các DTO quan trọng.
+Do not run a global search-and-replace from `com.fasterxml.jackson` to `tools.jackson` and conclude migration is finished. The safe approach is to update dependencies, check packages by annotation type, and run serialization/deserialization tests on key DTOs.
 
-## 8. Quy trình kiểm tra một ví dụ tìm được trên Internet
+## 8. Process for checking an example found online
 
-Khi gặp đoạn code trong blog, Stack Overflow, video hoặc tài liệu cũ, hãy làm theo trình tự sau:
+When encountering a code snippet in a blog post, Stack Overflow, video, or old documentation, follow this sequence:
 
-1. **Tìm version của ví dụ.** Kiểm tra Maven coordinates, import, README, `pom.xml`, `build.gradle` hoặc phần khai báo môi trường trong bài viết. Nếu không có version, xem đó là thông tin chưa xác định.
-2. **Đối chiếu version dự án.** Kiểm tra dependency trực tiếp, BOM và dependency bắc cầu bằng `dependencies` hoặc `dependencyInsight`.
-3. **So sánh package/import.** Nhận diện namespace 1.x, 2.x hoặc 3.x. Với Jackson 3, chú ý vị trí mới của `JsonFactory` và các ngoại lệ annotation.
-4. **Kiểm tra tên API.** Đối chiếu token, method, feature enum và exception với Javadoc của đúng version.
-5. **Kiểm tra cách cấu hình.** Xác định object còn mutable hay phải tạo bằng builder. Kiểm tra cấu hình có bị gọi sau khi instance đã được chia sẻ hay không.
-6. **Kiểm tra yêu cầu JDK và module.** Đảm bảo runtime hỗ trợ baseline của thư viện và các module mở rộng có cùng major line.
-7. **Kiểm tra thay đổi hành vi.** So sánh default có ảnh hưởng đến JSON đầu vào/đầu ra, nhất là unknown properties, trailing tokens, null cho primitive, date/time và thứ tự property.
-8. **Chạy ví dụ tối thiểu trong dự án thật.** Compile với dependency đã phân giải, chạy một input đại diện và kiểm tra output/exception. Sau đó mới đưa cách làm vào luồng nghiệp vụ.
+1. **Find the example's version.** Check Maven coordinates, imports, README, `pom.xml`, `build.gradle`, or environment notes in the article. If no version is given, treat it as unverified.
+2. **Cross-check the project version.** Inspect direct dependencies, BOMs, and transitive dependencies with `dependencies` or `dependencyInsight`.
+3. **Compare packages/imports.** Identify 1.x, 2.x, or 3.x namespaces. For Jackson 3, note the new location of `JsonFactory` and annotation exceptions.
+4. **Verify API names.** Cross-check tokens, methods, feature enums, and exceptions against Javadoc for the exact version.
+5. **Verify configuration style.** Check whether objects are still mutable or must be built via builders. Check whether configuration is mutated after an instance has been shared.
+6. **Verify JDK and module requirements.** Ensure the runtime meets the library's baseline and extension modules match the same major line.
+7. **Check behavioral changes.** Compare defaults affecting input/output JSON, especially unknown properties, trailing tokens, nulls for primitives, dates/times, and property ordering.
+8. **Run a minimal example in the real project.** Compile against resolved dependencies, run a representative input, and inspect output/exceptions before adopting the approach in business flows.
 
-Nếu bài viết không ghi version và không thể xác định từ code, hãy tìm ví dụ thay thế có version rõ ràng. Không nên sửa theo phỏng đoán nhiều API cùng lúc vì sẽ khó xác định thay đổi nào thực sự cần thiết.
+If an article specifies no version and it cannot be determined from code, look for an alternative example with an explicit version. Do not change multiple APIs simultaneously by guesswork, as it becomes hard to tell which change is actually necessary.
 
-## 9. Đọc lỗi để khoanh vùng sai khác phiên bản
+## 9. Reading errors to isolate version mismatches
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibility to check |
 |---|---|
-| `package com.fasterxml.jackson... does not exist` | Dependency 2.x không có trên compile classpath, hoặc ví dụ dùng namespace khác với dependency hiện tại |
-| `package tools.jackson... does not exist` | Ví dụ 3.x đang được dùng với dependency 2.x, hoặc dependency 3.x chưa được thêm đúng |
-| `cannot find symbol: FIELD_NAME` | Ví dụ dùng token của Jackson 2.x trong code Jackson 3.x; kiểm tra `PROPERTY_NAME` |
-| `cannot find symbol: getText()` | Ví dụ cũ đang dùng accessor đã được thay bằng `getString()` trong Jackson 3 |
-| `cannot find symbol: writeFieldName()` | Kiểm tra API ghi tên property `writeName()` của Jackson 3 |
-| Lỗi liên quan builder/setter | Có thể đang dùng cách cấu hình mutable của 2.x với object immutable của 3.x |
-| Không bắt được exception theo cách cũ | Kiểm tra exception class mới và thay đổi checked/unchecked |
-| Code biên dịch nhưng JSON khác | Kiểm tra default configuration và module/annotation thực tế được nạp |
+| `package com.fasterxml.jackson... does not exist` | 2.x dependency is missing from compile classpath, or example uses a different namespace than current dependencies |
+| `package tools.jackson... does not exist` | 3.x example is being used with 2.x dependencies, or 3.x dependencies are not added properly |
+| `cannot find symbol: FIELD_NAME` | Example uses a Jackson 2.x token in Jackson 3.x code; check `PROPERTY_NAME` |
+| `cannot find symbol: getText()` | Older example uses an accessor replaced by `getString()` in Jackson 3 |
+| `cannot find symbol: writeFieldName()` | Check Jackson 3's property-name writing API `writeName()` |
+| Builder/setter-related errors | Possibly applying 2.x mutable configuration to 3.x immutable objects |
+| Exception not caught the old way | Check new exception classes and checked/unchecked changes |
+| Code compiles yet JSON differs | Check default configuration and actual loaded modules/annotations |
 
-Thông báo compiler chỉ là điểm bắt đầu. Với lỗi runtime, hãy kiểm tra stack trace, version thực tế của từng module và dữ liệu đầu vào/đầu ra để xác định nguyên nhân.
+Compiler messages are only a starting point. For runtime errors, inspect the stack trace, actual versions of individual modules, and input/output data to pinpoint the cause.
 
-## 10. Tài liệu cần đối chiếu
+## 10. References to cross-check
 
-Ưu tiên tài liệu của chính dự án Jackson và Javadoc khớp với dependency đã phân giải:
+Prefer the Jackson project's own documentation and Javadoc matching the resolved dependencies:
 
-- [Jackson Project — các dòng phiên bản và release](https://github.com/FasterXML/jackson): phân biệt nhánh 2.x và 3.x, trạng thái phát hành và các repository thành phần.
-- [Jackson 2.x to 3.x Migration Guide](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md): package/groupId, API bị loại bỏ, đổi tên, builder, exception và thay đổi default.
-- [Jackson Release 3.0](https://github.com/FasterXML/jackson/wiki/Jackson-Release-3.0): tổng quan thay đổi lớn và các hạng mục tương thích.
-- [Javadoc Jackson Core 2.22](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/2.22.0/index.html) và [Javadoc Jackson Core 3.2](https://javadoc.io/doc/tools.jackson.core/jackson-core/3.2.0/index.html): kiểm tra chính xác package, method và enum của từng dòng.
+- [Jackson Project — version lines and releases](https://github.com/FasterXML/jackson): distinguish 2.x and 3.x branches, release status, and component repositories.
+- [Jackson 2.x to 3.x Migration Guide](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md): packages/groupIds, removed APIs, renames, builders, exceptions, and default changes.
+- [Jackson Release 3.0](https://github.com/FasterXML/jackson/wiki/Jackson-Release-3.0): overview of major changes and compatibility items.
+- [Javadoc Jackson Core 2.22](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/2.22.0/index.html) and [Javadoc Jackson Core 3.2](https://javadoc.io/doc/tools.jackson.core/jackson-core/3.2.0/index.html): check exact packages, methods, and enums for each line.
 
-Javadoc của nhánh mới nhất không tự động mô tả API của dependency cũ. Nếu dự án đang dùng 2.15, hãy mở Javadoc 2.15; nếu đang dùng 3.0, hãy mở Javadoc 3.0. Chọn đúng version trong tài liệu là một phần của việc đọc ví dụ có trách nhiệm.
+Javadoc for the latest branch does not automatically describe APIs in an older dependency. If a project uses 2.15, open Javadoc 2.15; if using 3.0, open Javadoc 3.0. Choosing the right documentation version is part of reading examples responsibly.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-Khi sử dụng một ví dụ Jackson từ dòng phiên bản khác, hãy xác định version trước rồi mới điều chỉnh code. Kiểm tra đồng thời dependency, package, API, cách cấu hình, exception và default behavior. Jackson 2 và 3 có thể cùng tồn tại trên classpath, nhưng kiểu Java, API và hợp đồng hành vi của chúng không thể được xem là thay thế trực tiếp. Một ví dụ chỉ thực sự phù hợp khi nó được đối chiếu với dependency đã phân giải và chạy được trong môi trường của dự án.
+When using a Jackson example from another version line, identify the version first before adapting the code. Check dependencies, packages, APIs, configuration style, exceptions, and default behavior together. Jackson 2 and 3 can coexist on the classpath, yet their Java types, APIs, and behavioral contracts cannot be treated as direct substitutes. An example is only truly suitable once cross-checked against resolved dependencies and run in the project's environment.

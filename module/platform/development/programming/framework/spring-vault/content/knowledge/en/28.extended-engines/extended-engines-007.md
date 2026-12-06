@@ -1,118 +1,118 @@
-# VaultTransformOperations và yêu cầu tính năng Enterprise
+# VaultTransformOperations and Enterprise Feature Requirements
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **Spring Vault**, ứng dụng Java sử dụng `VaultTemplate` để làm việc với HashiCorp Vault, xác thực theo danh tính workload và chịu kiểm soát của Vault ACL policy. Ngoài KV secrets, token/lease, Transit encryption và PKI, Spring Vault còn cung cấp `VaultTransformOperations` để gọi **Transform secrets engine**. Đây là engine mở rộng dành cho dữ liệu nhạy cảm cần giữ một dạng nhất định, chẳng hạn số thẻ thanh toán, mã nhận dạng hoặc trường hiển thị cho nhân viên hỗ trợ.
+In **Spring Vault**, Java applications use `VaultTemplate` to interact with HashiCorp Vault, authenticate with a workload identity, and obey Vault ACL policies. Beyond KV secrets, tokens/leases, Transit encryption, and PKI, Spring Vault also provides `VaultTransformOperations` to call the **Transform secrets engine**. This is an extended engine designed for sensitive data that must preserve a specific format, such as payment card numbers, identifiers, or masked fields displayed to support staff.
 
-**Điều kiện tiên quyết:** Transform secrets engine là tính năng thương mại, yêu cầu **Vault Enterprise có quyền sử dụng Advanced Data Protection Transform (ADP-Transform)** hoặc môi trường **HCP Vault Dedicated** có entitlement phù hợp. Cài dependency Spring Vault **không tự cung cấp** engine hoặc giấy phép. Vault Community/OSS thông thường không chạy được lab Transform chỉ nhờ gọi `opsForTransform()`.
+**Prerequisites:** The Transform secrets engine is a commercial feature requiring **Vault Enterprise licensed for Advanced Data Protection Transform (ADP-Transform)** or an **HCP Vault Dedicated** environment with the appropriate entitlement. Adding the Spring Vault dependency **does not automatically provide** the engine or license. Standard Vault Community/OSS cannot run a Transform lab simply by calling `opsForTransform()`.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `VaultTransformOperations`, phân biệt với `VaultTransitOperations`.
-- Phân biệt **FPE**, **masking** và **tokenization**, đặc biệt khả năng khôi phục dữ liệu.
-- Nắm cấu hình Transform **role**, **transformation**, **template**, **alphabet**, entitlement và policy.
-- Sử dụng Spring Vault để `encode`, `decode`, chọn transformation và xử lý batch.
-- Kiểm thử tích hợp, xử lý lỗi và quyết định phương án khi môi trường không có Transform.
+- Explain `VaultTransformOperations` and distinguish it from `VaultTransitOperations`.
+- Differentiate **FPE**, **masking**, and **tokenization**, especially regarding data recoverability.
+- Understand Transform **role**, **transformation**, **template**, **alphabet**, entitlement, and policy configuration.
+- Use Spring Vault to `encode`, `decode`, select transformations, and handle batches.
+- Write integration tests, handle errors, and choose alternatives when the environment lacks Transform.
 
-## 1. Chọn đúng engine: Transform so với Transit
+## 1. Choosing the Right Engine: Transform vs. Transit
 
-**Transit** chủ yếu cung cấp mã hóa/giải mã, chữ ký và HMAC tập trung. Ciphertext Transit thường có dạng `vault:vN:...`, không giữ nguyên định dạng đầu vào. **Transform** đáp ứng trường hợp dữ liệu bên ngoài cần giữ cấu trúc nhất định hoặc phải được thay bằng token.
+**Transit** primarily provides centralized encryption/decryption, signing, and HMAC. Transit ciphertexts typically take the form `vault:vN:...`, which does not preserve the input format. **Transform** addresses scenarios where external data must preserve a specific structure or be replaced by a token.
 
-| Tiêu chí | Transit | Transform |
+| Criterion | Transit | Transform |
 |---|---|---|
-| Mục tiêu | Encryption as a Service, chữ ký, HMAC | FPE, masking, tokenization |
-| Dữ liệu trả về | Ciphertext theo định dạng Transit | FPE giữ cấu trúc đã cấu hình; masking che ký tự; tokenization trả token |
+| Goal | Encryption as a Service, signing, HMAC | FPE, masking, tokenization |
+| Returned data | Ciphertext in Transit format | FPE preserves configured structure; masking obscures characters; tokenization returns a token |
 | Spring Vault API | `VaultTransitOperations` | `VaultTransformOperations` |
-| Đường dẫn gọi | `transit/encrypt/<key>`, `transit/decrypt/<key>` | `transform/encode/<role>`, `transform/decode/<role>` |
-| Cấu hình | Transit key và ACL | Role, transformation, template/alphabet, token store và ACL |
-| Điều kiện sản phẩm | Có trong Vault OSS phù hợp | Cần quyền sử dụng Vault Enterprise ADP-Transform hoặc HCP Vault Dedicated phù hợp |
+| Call path | `transit/encrypt/<key>`, `transit/decrypt/<key>` | `transform/encode/<role>`, `transform/decode/<role>` |
+| Configuration | Transit key and ACL | Role, transformation, template/alphabet, token store, and ACL |
+| Product requirement | Included in Vault OSS as appropriate | Requires Vault Enterprise ADP-Transform entitlement or appropriate HCP Vault Dedicated tier |
 
-### Ba loại transformation
+### Three Types of Transformations
 
-| Loại | Cơ chế | Phục hồi giá trị gốc? | Lưu ý |
+| Type | Mechanism | Recover Original Value? | Notes |
 |---|---|---|---|
-| **FPE** (Format-Preserving Encryption) | Mã hóa có thể giữ độ dài và tập ký tự theo template; FF1 dùng cho transformation mới của Vault 2.2+ | **Có**, qua decode nếu còn key/tweak cần thiết | Giữ hình dạng không bảo đảm giữ checksum/Luhn hoặc toàn bộ quy tắc nghiệp vụ |
-| **Masking** | Thay ký tự khớp bằng dấu che (`*`, `X`...) | **Không**, không có decode phục hồi | Phù hợp hiển thị, không phải mã hóa đảo ngược |
-| **Tokenization** | Gán giá trị nhạy cảm với token không chứa trực tiếp dữ liệu gốc | **Có qua Vault decode** khi mapping còn hợp lệ và token có quyền | Có trạng thái; token có thể khác định dạng và độ dài ban đầu |
+| **FPE** (Format-Preserving Encryption) | Encrypts while preserving length and character set per template; FF1 used for new transformations in Vault 2.2+ | **Yes**, via decode if the required key/tweak are retained | Preserving format does not guarantee preserving checksums/Luhn or all business rules |
+| **Masking** | Replaces matched characters with a mask character (`*`, `X`, ...) | **No**, no decode recovery | Suitable for display, not reversible encryption |
+| **Tokenization** | Associates sensitive values with tokens that do not directly contain the original data | **Yes via Vault decode** while the mapping remains valid and the token has permission | Stateful; tokens may differ in format and length from the original value |
 
-Nói “token không thể giải ngược từ chính chuỗi token” **không có nghĩa** Vault không thể detokenize: Vault duy trì trạng thái mapping cần thiết cho `decode`. Nếu mapping/token hết hạn hoặc bị mất, việc phục hồi có thể không thực hiện được.
+Saying "the token cannot be reversed from the token string itself" **does not mean** Vault cannot detokenize: Vault maintains the mapping state needed for `decode`. If the mapping/token expires or is lost, recovery may no longer be possible.
 
-Ví dụ số thử nghiệm `4111111111111111` có thể được FPE biến đổi thành chuỗi chữ số khác cùng độ dài, tokenization tạo token có kiểu khác, còn masking che phần lớn chữ số. Đây là các **khái niệm**, không phải kết quả đã chạy hay giá trị ciphertext xác định.
+For example, a test number `4111111111111111` can be transformed by FPE into another digit string of the same length, tokenization produces a token of a different type, and masking covers most digits. These are **conceptual descriptions**, not actual runtime outputs or deterministic ciphertexts.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Java"] -->|opsForTransform| B["Vault Transform engine"]
+    A["Java application"] -->|opsForTransform| B["Vault Transform engine"]
     B --> C["Role: payments"]
     C --> D["Transformation: card-fpe"]
     D --> E["Template / alphabet"]
-    E --> F["Encode hoặc decode"]
-    I["Workload auth + ACL"] -->|Kiểm soát API| B
-    L["Enterprise entitlement"] -->|Cho phép engine| B
+    E --> F["Encode or decode"]
+    I["Workload auth + ACL"] -->|Controls API| B
+    L["Enterprise entitlement"] -->|Enables engine| B
 ```
 
-## 2. Điều kiện Enterprise và cấu hình bắt buộc
+## 2. Enterprise Prerequisites and Mandatory Configuration
 
-Để `VaultTransformOperations` hoạt động thực sự, cần **bốn điều kiện độc lập**:
+For `VaultTransformOperations` to actually work, **four independent conditions** must be met:
 
-1. **Entitlement sản phẩm:** server/cluster đã được cấp phép sử dụng Transform (Vault Enterprise ADP-Transform hoặc HCP Vault Dedicated phù hợp).
-2. **Secrets engine mount:** operator đã bật engine ở đường dẫn dự kiến, ví dụ `transform/`. Có entitlement nhưng chưa mount vẫn không thể gọi `encode`.
-3. **Cấu hình Transform:** role và transformation tương ứng đã tồn tại; FPE/masking có template/alphabet phù hợp, tokenization có kho lưu trạng thái thích hợp.
-4. **Workload identity + ACL:** token ứng dụng được phép gọi đúng `encode/<role>` hoặc `decode/<role>`.
+1. **Product entitlement:** the server/cluster is licensed to use Transform (Vault Enterprise ADP-Transform or appropriate HCP Vault Dedicated).
+2. **Secrets engine mount:** an operator has enabled the engine at the expected path, e.g., `transform/`. Having the entitlement without mounting the engine still prevents calling `encode`.
+3. **Transform configuration:** the corresponding role and transformation exist; FPE/masking have matching templates/alphabets, and tokenization has an appropriate state store.
+4. **Workload identity + ACL:** the application token is authorized to call the exact `encode/<role>` or `decode/<role>` endpoint.
 
 ```mermaid
 flowchart TD
-    A["Spring Vault có VaultTransformOperations"] --> B{"Cluster có entitlement Transform?"}
-    B -->|Không| X["Không dùng Transform trên cluster này"]
-    B -->|Có| C{"Mount / role / transformation sẵn sàng?"}
-    C -->|Không| Y["Operator cấu hình engine"]
-    C -->|Có| D{"Token workload có ACL?"}
-    D -->|Không| Z["Sửa auth/policy theo role"]
-    D -->|Có| E["encode/decode theo quyền"]
+    A["Spring Vault has VaultTransformOperations"] --> B{"Cluster has Transform entitlement?"}
+    B -->|No| X["Cannot use Transform on this cluster"]
+    B -->|Yes| C{"Mount / role / transformation ready?"}
+    C -->|No| Y["Operator configures engine"]
+    C -->|Yes| D{"Workload token has ACL?"}
+    D -->|No| Z["Fix auth/policy for the role"]
+    D -->|Yes| E["encode/decode per permissions"]
 ```
 
-### Role không phải ACL policy
+### A Role Is Not an ACL Policy
 
-- **Transform role** (ví dụ `payments`) liệt kê transformation được sử dụng. Nếu role có nhiều transformation, client phải chọn rõ transformation tương ứng.
-- **Transformation** (ví dụ `card-fpe`) xác định loại xử lý `fpe`, `masking` hoặc `tokenization`, template, nguồn tweak và `allowed_roles`.
-- **Template** xác định cách nhận diện/phục hồi vùng dữ liệu; **alphabet** quy định tập ký tự đầu vào/đầu ra của FPE.
-- **Vault ACL policy** giới hạn **token** được gọi `transform/encode/payments` hoặc `transform/decode/payments`.
+- **Transform role** (e.g., `payments`) lists the transformations permitted for use. If a role allows multiple transformations, the client must explicitly select the target transformation.
+- **Transformation** (e.g., `card-fpe`) defines the processing type `fpe`, `masking`, or `tokenization`, template, tweak source, and `allowed_roles`.
+- **Template** defines how to match/restore data regions; **alphabet** defines the input/output character set for FPE.
+- **Vault ACL policy** restricts which **tokens** can call `transform/encode/payments` or `transform/decode/payments`.
 
-Role tồn tại không cấp quyền API cho token. Token có quyền gọi endpoint cũng không được tự ý dùng transformation ngoài role hoặc ghi cấu hình quản trị nếu không có ACL riêng.
+Having a role exist does not grant API permissions to a token. A token permitted to call the endpoint also cannot arbitrarily use transformations outside the role or write administrative configs without a separate ACL.
 
-## 3. Chuẩn bị môi trường thực hành: dành cho operator
+## 3. Preparing the Practice Environment: For Operators
 
-Ví dụ dưới đây dùng **Vault Enterprise/HCP có Transform**, với operator token thích hợp. Token của ứng dụng Java không được dùng để bật engine hoặc tạo role.
+The examples below require **Vault Enterprise/HCP with Transform**, using an appropriate operator token. The Java application's token must never be used to enable the engine or create roles.
 
 ```bash
-# Bật engine nếu chưa có mount transform
+# Enable the engine if the transform mount does not yet exist
 vault secrets enable -path=transform transform
 
-# Role payments được chọn transformation card-fpe
+# Role payments is permitted to use transformation card-fpe
 vault write transform/role/payments transformations=card-fpe
 
-# Tạo transformation dùng builtin template
+# Create transformation using a built-in template
 vault write transform/transformations/fpe/card-fpe \
   template=builtin/creditcardnumber \
   tweak_source=internal \
   allowed_roles=payments
 
-# Gửi một số thử nghiệm (không sử dụng PAN thật trong lab)
+# Send a test number (never use a real PAN in a lab)
 vault write transform/encode/payments value=4111111111111111
 ```
 
-Đọc `encoded_value` thực tế từ phản hồi rồi gửi nó tới endpoint decode:
+Read the actual `encoded_value` from the response and pass it to the decode endpoint:
 
 ```bash
-vault write transform/decode/payments value="<encoded_value_da_nhan>"
+vault write transform/decode/payments value="<received_encoded_value>"
 ```
 
-Đây là cấu hình tối giản để minh họa API. `tweak_source=internal` tiết kiệm việc truyền tweak, nhưng phải đánh giá khả năng liên kết các giá trị trùng lặp và rủi ro bảo mật theo đặc tính dữ liệu. Sản xuất có thể cần `supplied`/`generated` cùng quy trình quản lý tweak tương ứng.
+This is a minimal configuration to illustrate the API. `tweak_source=internal` avoids passing a tweak, but you must evaluate correlation risks on duplicate values and security requirements for your data characteristics. Production may require `supplied`/`generated` with corresponding tweak management workflows.
 
-**Đừng bỏ kiểm tra dữ liệu sau FPE:** giá trị được bảo toàn độ dài/tập ký tự vẫn có thể không hợp lệ theo checksum của một hệ thống ngoài. Trường hợp định dạng có quy tắc Luhn như số thẻ là ví dụ điển hình.
+**Do not skip data validation after FPE:** a value whose length/character set is preserved can still fail an external system's checksum. Formats with Luhn checks such as card numbers are a classic example.
 
-### ACL nhỏ nhất cho ứng dụng
+### Minimal ACL for Applications
 
-Nếu ứng dụng chỉ ghi giá trị đã transform, cấp đúng quyền encode:
+If an application only writes transformed values, grant only encode:
 
 ```hcl
 path "transform/encode/payments" {
@@ -120,7 +120,7 @@ path "transform/encode/payments" {
 }
 ```
 
-Chỉ bổ sung decode khi nghiệp vụ được phép xem lại giá trị gốc:
+Add decode only when the business logic is authorized to inspect the original value:
 
 ```hcl
 path "transform/decode/payments" {
@@ -128,11 +128,11 @@ path "transform/decode/payments" {
 }
 ```
 
-Không cấp cho workload thông thường quyền `transform/role/*`, `transform/transformations/*`, `transform/template/*`, `transform/alphabet/*` hoặc quyền quản trị token store. Workload nên xác thực bằng Kubernetes Auth, AppRole hoặc cơ chế được tổ chức phê duyệt, dùng token ngắn hạn và ACL tối thiểu.
+Do not grant normal workloads access to `transform/role/*`, `transform/transformations/*`, `transform/template/*`, `transform/alphabet/*`, or token store administration. Workloads should authenticate via Kubernetes Auth, AppRole, or an organization-approved mechanism using short-lived tokens and minimal ACLs.
 
-### Giao thức HTTP có field value
+### HTTP Protocol Uses the `value` Field
 
-Lời gọi Transform dùng giá trị văn bản trong trường `value`:
+Transform calls send text values in the `value` field:
 
 ```http
 POST /v1/transform/encode/payments HTTP/1.1
@@ -142,26 +142,26 @@ Content-Type: application/json
 {"value":"4111111111111111"}
 ```
 
-Phản hồi thành công có trường `data.encoded_value`; decode dùng `POST /v1/transform/decode/payments` với JSON `{"value":"<encoded_value>"}` và trả `data.decoded_value` nếu transformation hỗ trợ decode. Khác với Transit raw HTTP encrypt/decrypt, **không Base64 `value` theo thói quen của Transit**.
+A successful response contains `data.encoded_value`; decode calls `POST /v1/transform/decode/payments` with JSON `{"value":"<encoded_value>"}` and returns `data.decoded_value` if the transformation supports decoding. Unlike raw HTTP Transit encrypt/decrypt, **do not Base64-encode `value` out of Transit habit**.
 
-## 4. Tích hợp `VaultTransformOperations` trong Spring Vault
+## 4. Integrating `VaultTransformOperations` in Spring Vault
 
-Spring Vault cung cấp `VaultTransformOperations` từ phiên bản **2.3**. Đối tượng `VaultTemplate`/`VaultOperations` có:
+Spring Vault has provided `VaultTransformOperations` since version **2.3**. `VaultTemplate`/`VaultOperations` exposes:
 
-| Phương thức | Chức năng |
+| Method | Function |
 |---|---|
-| `opsForTransform()` | Lấy API cho mount mặc định `transform` |
-| `opsForTransform(String path)` | Lấy API nếu engine mount ở đường dẫn khác |
-| `encode(String roleName, String plaintext)` | Encode một giá trị chuỗi theo role |
-| `decode(String roleName, String ciphertext)` | Decode một giá trị nếu transformation hỗ trợ |
-| `encode(String roleName, TransformPlaintext value)` | Encode với context, có thể chọn transformation/tweak |
-| `decode(String roleName, TransformCiphertext value)` | Decode theo value object và context |
-| `encode(String roleName, List<TransformPlaintext> items)` | Encode batch, trả `List<VaultTransformEncodeResult>` |
-| `decode(String roleName, List<TransformCiphertext> items)` | Decode batch, trả `List<VaultTransformDecodeResult>` |
+| `opsForTransform()` | Obtains the API for the default `transform` mount |
+| `opsForTransform(String path)` | Obtains the API when the engine is mounted at a different path |
+| `encode(String roleName, String plaintext)` | Encodes a string value under the role |
+| `decode(String roleName, String ciphertext)` | Decodes a value if the transformation supports it |
+| `encode(String roleName, TransformPlaintext value)` | Encodes with context, allowing transformation/tweak selection |
+| `decode(String roleName, TransformCiphertext value)` | Decodes using a value object and context |
+| `encode(String roleName, List<TransformPlaintext> items)` | Batch encode, returning `List<VaultTransformEncodeResult>` |
+| `decode(String roleName, List<TransformCiphertext> items)` | Batch decode, returning `List<VaultTransformDecodeResult>` |
 
-### Ví dụ Java: encode/decode FPE của một giá trị
+### Java Example: FPE Encode/Decode of a Single Value
 
-Với role `payments` chỉ gắn `card-fpe` như đã cấu hình, ứng dụng có thể dùng API chuỗi ngắn gọn. Ví dụ Java 17+ và Spring Boot có `VaultTemplate` được Spring tạo sẵn:
+With the `payments` role bound only to `card-fpe` as configured, the application can use the concise string API. Java 17+ and Spring Boot example with an auto-configured `VaultTemplate` bean:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -175,12 +175,12 @@ public class CardTransformService {
     private final VaultTransformOperations transform;
 
     public CardTransformService(VaultTemplate vaultTemplate) {
-        // Role và transformation do Vault operator tạo trước.
+        // Role and transformation are pre-created by a Vault operator.
         this.transform = vaultTemplate.opsForTransform("transform");
     }
 
     public String encodeTestCard(String pan) {
-        // Giới hạn 16 số chỉ phục vụ lab; sản xuất cần validation thật.
+        // 16-digit check is for lab illustration only; production needs full validation.
         if (pan == null || !pan.matches("[0-9]{16}")) {
             throw new IllegalArgumentException("Expected 16 digits");
         }
@@ -188,7 +188,7 @@ public class CardTransformService {
     }
 
     public String decodeAuthorizedCard(String encoded) {
-        // Chỉ gọi trong use case được cấp quyền đọc dữ liệu gốc.
+        // Call only in use cases authorized to read the original data.
         if (encoded == null || encoded.isBlank()) {
             throw new IllegalArgumentException("Missing encoded value");
         }
@@ -197,13 +197,13 @@ public class CardTransformService {
 }
 ```
 
-Đoạn mã gọi Vault từ server, dựa trên **Vault token của workload** đã cấu hình ở tầng ứng dụng. Không tự tạo hoặc sửa role; không viết root token vào Java, file YAML hoặc log. Nếu workload chỉ có policy encode, `decodeAuthorizedCard()` phải bị Vault từ chối; đó là kết quả **đúng của nguyên tắc least privilege**.
+This code calls Vault from the server using the **workload's Vault token** configured at the application layer. Never create or modify roles here; never write root tokens into Java, YAML files, or logs. If the workload only has an encode policy, `decodeAuthorizedCard()` must be denied by Vault; that is the **intended result of least privilege**.
 
-Khi dùng `String`, Spring Vault xử lý chuyển payload để gọi API; với dữ liệu có ký tự đặc biệt hoặc nguồn byte, nên chọn value object cùng `StandardCharsets.UTF_8` rõ ràng.
+When using `String`, Spring Vault handles payload conversion for the API call; for data containing special characters or byte sources, prefer explicit value objects with `StandardCharsets.UTF_8`.
 
-### Chọn transformation bằng `VaultTransformContext`
+### Selecting a Transformation with `VaultTransformContext`
 
-Nếu role có nhiều transformation, gửi tên transformation cần dùng. Ví dụ role `payments` được operator cho phép `card-fpe` cùng một transformation khác, ứng dụng phải chọn `card-fpe` cho dữ liệu thẻ:
+If a role allows multiple transformations, supply the transformation name to use. For example, if `payments` allows both `card-fpe` and another transformation, the application must select `card-fpe` for card data:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -226,9 +226,9 @@ TransformPlaintext recovered =
 String original = recovered.asString(StandardCharsets.UTF_8);
 ```
 
-`transform` trong ví dụ được lấy từ `VaultTransformOperations` ở service phía trên. Đây là **mảnh mã**, cần đặt trong một phương thức, dùng biến đã được inject và xử lý exception đúng cách. `VaultTransformContext` của Spring Vault có các phương thức `builder()`, `fromTransformation(...)` và `fromTweak(...)`. Với FPE `tweak_source=supplied`, client còn phải cung cấp **cùng tweak** khi encode và decode. Dữ liệu tweak là tham số mật mã, không được tạo mới tùy ý mỗi lần decode.
+`transform` in this example comes from `VaultTransformOperations` in the service above. This is a **code snippet** that must be placed inside a method using an injected field and proper exception handling. Spring Vault's `VaultTransformContext` provides `builder()`, `fromTransformation(...)`, and `fromTweak(...)`. With FPE `tweak_source=supplied`, the client must also provide the **exact same tweak** during both encode and decode. Tweak data is a cryptographic parameter and must not be randomly regenerated on each decode.
 
-Ví dụ xây context khi operator yêu cầu tweak do client cung cấp:
+Example building a context when the operator requires a client-supplied tweak:
 
 ```java
 byte[] tweak = "tenant1".getBytes(StandardCharsets.UTF_8);
@@ -238,15 +238,15 @@ VaultTransformContext ctxWithTweak = VaultTransformContext.builder()
     .build();
 ```
 
-Độ dài tweak hợp lệ phụ thuộc thuật toán FPE và cấu hình Vault; ví dụ `tenant1` dài **7 byte**, phù hợp mô hình FF3-1 cũ, nhưng **không phải quy tắc chung cho FF1**. Với Vault 2.2+ các transformation FPE mới sử dụng FF1 và `max_tweak_len` điều khiển giới hạn; phải kiểm tra version và hợp đồng cấu hình của operator.
+Valid tweak lengths depend on the FPE algorithm and Vault configuration; for instance, `tenant1` is **7 bytes** long, fitting legacy FF3-1 constraints, **not a general rule for FF1**. In Vault 2.2+, new FPE transformations use FF1 where `max_tweak_len` governs the limit; always verify the version and operator's configuration contract.
 
-Nếu dùng `tweak_source=generated`, Vault sinh tweak và trả cùng kết quả encode. Để decode được, ứng dụng cần lưu tweak đi kèm bản ghi đã encode và truyền lại đúng giá trị; kiểm tra cách phiên bản Spring Vault hiện tại biểu diễn tweak trong kết quả, hoặc dùng HTTP API có kiểm soát khi cần truy cập metadata mà API cấp cao chưa đưa ra. Không cố decode mà bỏ qua tweak.
+If using `tweak_source=generated`, Vault generates a tweak and returns it alongside the encoded result. To decode later, the application must store the tweak alongside the encoded record and pass the exact same value back; check how your Spring Vault version exposes the tweak in the result, or use a controlled HTTP call when metadata not exposed by the high-level API is needed. Never attempt to decode without the tweak.
 
-## 5. Xử lý batch và lỗi riêng từng phần tử
+## 5. Batch Processing and Per-Item Error Handling
 
-Spring Vault hỗ trợ batch `List<TransformPlaintext>` và `List<TransformCiphertext>`. Batch giúp giảm số round trip đến Vault, nhưng ứng dụng vẫn cần gắn **ID nghiệp vụ** vào từng phần tử, kiểm tra số lượng/thứ tự và phân biệt lỗi của từng giá trị với lỗi của cả HTTP request.
+Spring Vault supports batches of `List<TransformPlaintext>` and `List<TransformCiphertext>`. Batching reduces round trips to Vault, but the application must still attach a **business ID** to each item, verify count/ordering, and distinguish per-item errors from whole-HTTP-request errors.
 
-Ví dụ encode ba số thẻ thử nghiệm đã được hệ thống validation chấp nhận:
+Example encoding three test card numbers that have passed validation:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -279,8 +279,8 @@ List<VaultTransformEncodeResult> results;
 try {
     results = transform.encode("payments", request);
 } catch (VaultException ex) {
-    // Lỗi ở mức request: auth, policy, engine, network...
-    // Đừng đánh dấu từng phần tử là thành công.
+    // Request-level failure: auth, policy, engine, network...
+    // Never mark individual items as succeeded.
     throw new IllegalStateException("Transform batch is unavailable", ex);
 }
 
@@ -296,38 +296,38 @@ for (int i = 0; i < cards.size(); i++) {
         String encoded = item.get().getCiphertext();
         output.add(new CardOutput(id, encoded, null));
     } else {
-        // Có thể đọc item.getCause() cho telemetry được làm sạch.
+        // item.getCause() can be inspected for sanitized telemetry.
         output.add(new CardOutput(id, null, "TRANSFORM_ITEM_FAILED"));
     }
 }
 ```
 
-Đây là đoạn Java **mang tính tích hợp**, cần đặt trong service và chuẩn bị biến `transform` như ví dụ trước. `VaultTransformContext.builder().reference(...)` là khả năng Spring Vault từ dòng API mới (tham khảo Javadoc của phiên bản đang dùng); với phiên bản cũ có thể chỉ gắn ID ở tầng ứng dụng theo thứ tự phần tử.
+This Java snippet is **illustrative for integration**, meant to sit inside a service with `transform` initialized as before. `VaultTransformContext.builder().reference(...)` is available in newer Spring Vault API lines (consult your version's Javadoc); on older versions, correlate IDs at the application layer by item index.
 
-Kết quả batch theo thứ tự input nên có thể đối chiếu bằng chỉ số **sau khi kiểm tra số phần tử**. `isSuccessful()` kiểm tra thành công của **một kết quả đã nhận**, `getCause()` có thể cung cấp nguyên nhân thất bại và `get()`/`getAsString()` có thể ném khi item lỗi. Nếu Vault trả HTTP error trước khi client phân tích body, ứng dụng có thể chỉ thấy ngoại lệ của cả request: không nên coi đó là bằng chứng mọi phần tử đều đã thất bại hoặc thành công.
+Batch results match input order, so they can be correlated by index **after verifying the item count**. `isSuccessful()` checks success of **an individual received result**, `getCause()` can provide the failure cause, and `get()`/`getAsString()` may throw if the item failed. If Vault returns an HTTP error before the client parses the body, the application may only see a request-level exception: never treat that as proof that every item failed or succeeded.
 
-Đối với batch decode, dùng `List<TransformCiphertext>` và nhận `List<VaultTransformDecodeResult>`; kiểm tra `isSuccessful()` trước `get().asString(StandardCharsets.UTF_8)`. Không trộn yêu cầu thuộc nhiều role riêng vào một batch; role là tham số chung của lời gọi. Khi dùng nhiều transformation thuộc cùng role, mỗi item cần context đúng.
+For batch decode, pass `List<TransformCiphertext>` and receive `List<VaultTransformDecodeResult>`; check `isSuccessful()` before calling `get().asString(StandardCharsets.UTF_8)`. Never mix items targeting different roles in a single batch; the role is a shared parameter of the call. When using multiple transformations within the same role, each item requires the right context.
 
-### Retry khi request không có phản hồi tin cậy
+### Retrying When a Request Lacks a Reliable Response
 
-Việc retry FPE với tweak `generated` có thể trả ciphertext/tweak khác, và tokenization không ở chế độ convergent có thể cấp một token mới. Do đó, cần lưu `itemId`, trạng thái xử lý và metadata cần thiết (ví dụ tweak/expiration/role/transformation), đồng thời đối soát trước khi retry. Không dựa vào việc ciphertext hay token chắc chắn lặp lại để thực hiện idempotency.
+Retrying FPE with a `generated` tweak may produce a different ciphertext/tweak, and non-convergent tokenization may issue a new token. Therefore, persist `itemId`, processing state, and required metadata (such as tweak/expiration/role/transformation), and reconcile before retrying. Never rely on ciphertext or token determinism for idempotency.
 
-## 6. Những khác biệt vận hành giữa FPE, masking và tokenization
+## 6. Operational Differences Between FPE, Masking, and Tokenization
 
-### FPE: cần hiểu tweak, key và định dạng
+### FPE: Understanding Tweaks, Keys, and Formats
 
-FPE cố gắng duy trì định dạng hình thức của dữ liệu trong phạm vi template/alphabet, vì vậy hữu ích khi một cột dữ liệu chỉ chứa chữ số có độ dài cố định. Tuy nhiên:
+FPE strives to preserve the syntactic format of data within a template/alphabet, making it useful when a column accepts only fixed-length digits. However:
 
-- Kích thước **miền đầu vào** phải đủ lớn để giảm rủi ro dò đoán. Mã PIN ngắn có thể không đạt giới hạn của thuật toán; việc giữ định dạng không biến một giá trị entropy thấp thành dữ liệu an toàn trong mọi tình huống.
-- `tweak` tham gia vào phép biến đổi. Với `supplied` hoặc `generated`, thiếu/sai tweak có thể khiến decode thất bại hoặc không khôi phục được dữ liệu gốc.
-- FPE **không phải** hệ thống bảo đảm Luhn checksum, tính duy nhất ở mức ứng dụng, ràng buộc khóa ngoại hay yêu cầu kiểu dữ liệu của hệ thống kế thừa.
-- Nếu tổ chức nâng cấp Vault, kiểm tra thuật toán hiện hành và kế hoạch migration. Theo tài liệu Vault 2.2+, **FF3-1 bị ngừng tạo mới (deprecated)** và các transformation FPE mới sử dụng **FF1**; dữ liệu cũ cần kế hoạch tương thích/migration, có endpoint Transform `rewrap` chuyên dụng.
+- The **input domain size** must be large enough to reduce guessing risks. Short PINs may not meet algorithmic bounds; preserving format does not make a low-entropy value secure in all scenarios.
+- `tweak` participates in the transformation. With `supplied` or `generated`, a missing or wrong tweak can cause decode to fail or fail to recover the original data.
+- FPE is **not** a system that guarantees Luhn checksums, application-level uniqueness, foreign key constraints, or legacy system data type rules.
+- If upgrading Vault, check the active algorithm and migration plan. Per Vault 2.2+ documentation, **FF3-1 is deprecated for new creation** and new FPE transformations use **FF1**; legacy data requires a compatibility/migration plan, using Transform's dedicated `rewrap` endpoint.
 
-Nếu người thiết kế muốn FPE chỉ để “giữ được 16 chữ số”, cần đối chiếu thêm nguy cơ rò rỉ thông tin, giới hạn input và nhu cầu compliance. **FPE không tự bảo đảm tuân thủ PCI DSS hoặc loại bỏ mọi rủi ro dữ liệu thanh toán**; hệ thống phải có các biện pháp kiểm soát khác.
+If someone chooses FPE solely to "keep 16 digits", also assess information leakage risks, input constraints, and compliance requirements. **FPE alone does not guarantee PCI DSS compliance or eliminate all payment data risks**; the system must enforce additional controls.
 
-### Masking: không có con đường decode
+### Masking: No Decode Path
 
-Ví dụ operator tạo một transformation riêng để che dữ liệu cho hệ thống hỗ trợ khách hàng:
+Example where an operator creates a dedicated transformation to mask data for a customer support system:
 
 ```bash
 vault write transform/role/support-view transformations=card-mask
@@ -339,13 +339,13 @@ vault write transform/transformations/masking/card-mask \
 vault write transform/encode/support-view value=4111111111111111
 ```
 
-Kết quả masking chứa các ký tự che theo template và cấu hình; không thể gọi `decode` để khôi phục số gốc. Nếu nghiệp vụ còn cần giá trị ban đầu, phải giữ giá trị đó ở nguồn dữ liệu được bảo vệ hoặc chọn cơ chế khác phù hợp. Dịch vụ chỉ hiển thị dữ liệu đã mask **không cần quyền decode**.
+The masked output contains mask characters per the template and config; `decode` cannot be called to recover the original number. If the business still needs the original value, store it in a protected source or choose another mechanism. Services that only display masked data **do not need decode permissions**.
 
-### Tokenization: stateful, token expiration và quyền khôi phục
+### Tokenization: Stateful, Token Expiration, and Recovery Permissions
 
-Với tokenization, Vault tạo token thay thế dữ liệu; format output không nhất thiết giống input và phụ thuộc kiểu transform. Tokenization **phải lưu mapping/trạng thái** để thực hiện decode; state có thể nằm ở backend của Vault hoặc external store được hỗ trợ. Operator chịu trách nhiệm cấu hình thời hạn token, kho lưu, backup/khôi phục và phân quyền.
+With tokenization, Vault generates a replacement token; the output format need not resemble the input and depends on the transform configuration. Tokenization **must store mappings/state** to support decoding; state can live in Vault's backend or a supported external store. Operators are responsible for configuring token expiration, storage, backup/restore, and authorization.
 
-Ví dụ operator tạo role/tokenization transformation tách biệt:
+Example where an operator creates a separate tokenization role/transformation:
 
 ```bash
 vault write transform/role/customer-tokens transformations=customer-token
@@ -355,99 +355,99 @@ vault write transform/transformations/tokenization/customer-token \
 vault write transform/encode/customer-tokens value="customer-id-782"
 ```
 
-Với token hợp lệ, `transform/decode/customer-tokens` có thể trả dữ liệu đầu vào. Chỉ cấp quyền decode cho workload có nhu cầu được kiểm soát; dịch vụ ghi token để đối chiếu thường chỉ cần encode. Đừng coi token là “ẩn danh tuyệt đối” nếu chủ thể có quyền decode, metadata khác có thể liên kết danh tính hoặc token vẫn là khóa tra cứu nhạy cảm.
+With a valid token, `transform/decode/customer-tokens` can return the original input. Grant decode permissions only to workloads with a controlled need; services writing tokens for reference typically need only encode. Never treat tokens as "strictly anonymous" if any principal holds decode permission, other metadata can correlate identities, or the token itself acts as a sensitive lookup key.
 
-Tokenization hỗ trợ cấu hình **convergent** trong những điều kiện nhất định: cùng plaintext và expiration có thể sinh cùng token. Chế độ này có đánh đổi bảo mật/tính riêng tư do giúp quan sát sự bằng nhau giữa các giá trị. Không mặc định bật convergent chỉ để giải quyết idempotency; nên dùng ID nghiệp vụ và chính sách dữ liệu rõ ràng.
+Tokenization supports a **convergent** configuration under certain conditions: the same plaintext and expiration can yield the same token. This mode introduces security/privacy trade-offs because equality between values becomes observable. Never enable convergent mode merely as a shortcut for idempotency; use business IDs and explicit data policies instead.
 
-### Spring Vault API bao phủ đến đâu?
+### How Much Does the Spring Vault API Cover?
 
-`VaultTransformOperations` tập trung vào **encode/decode** của Transform engine, với kiểu chuỗi, value object và batch. Nó không thay thế API quản trị role/transformation, cũng không mặc định có các phương thức Java riêng tên `tokenize`, `detokenize` hoặc `mask`. Ứng dụng vẫn gọi `encode` và (khi hỗ trợ) `decode` với **role được cấu hình loại transformation tương ứng**. Các thao tác mở rộng như đọc token metadata, kiểm tra token tồn tại, rewrap/migration hoặc quản trị transformation có thể cần HTTP API chuyên biệt với `VaultTemplate`/HTTP client đã kiểm soát và policy riêng, sau khi kiểm tra phiên bản Vault.
+`VaultTransformOperations` focuses on Transform engine **encode/decode** using strings, value objects, and batches. It does not replace role/transformation admin APIs, nor does it expose separate Java methods named `tokenize`, `detokenize`, or `mask`. Applications still invoke `encode` and (when supported) `decode` against a **role configured with the corresponding transformation type**. Extended operations such as reading token metadata, checking token existence, rewrapping/migrating, or administering transformations may require controlled HTTP API calls via `VaultTemplate`/HTTP client and dedicated policies after verifying your Vault version.
 
-## 7. Lỗi thường gặp và điều cần kết luận
+## 7. Common Errors and What to Conclude
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Cố `vault secrets enable transform` nhưng engine không khả dụng | Môi trường không có quyền sử dụng Transform, hoặc cấu hình/phiên bản không phù hợp | Operator kiểm tra license/entitlement và product capability; không giả định cài Spring Vault sẽ giải quyết |
-| `404` hoặc “unsupported path” khi encode | Mount sai, engine chưa bật hoặc đường dẫn không tồn tại | Xác nhận mount từ operator, kiểm tra path trong `opsForTransform(...)` |
-| `403` | Token thiếu ACL, auth mapping sai hoặc chính sách enterprise/namespace | Kiểm tra identity, namespace và policy đúng endpoint; không dùng root token |
-| Role hoặc transformation không được tìm thấy | Cấu hình thiếu, role trỏ tên sai hoặc transformation không được phép dùng trong role | Operator đối chiếu `transform/role/*`, `allowed_roles` và config |
-| HTTP 400 về input/tweak/template | Chuỗi không khớp template, vượt giới hạn FPE, sai tweak hoặc chọn transformation sai | Sửa input/context theo hợp đồng cấu hình, không retry mù quáng |
-| Decode thành công với FPE nhưng downstream báo lỗi định dạng | FPE không duy trì checksum hoặc quy tắc nghiệp vụ ngoài template | Xác minh schema và check digit; cân nhắc thiết kế tokenization hoặc token reference |
-| Decode giá trị masking | Masking không có cơ chế đảo ngược | Điều chỉnh kiến trúc, không xin thêm quyền để thử decode |
-| Decode token thất bại | Token hết hạn, mapping không còn hoặc thiếu quyền | Phân loại lỗi, xem chính sách lưu state và expiration |
-| `429`/`5xx`/timeout | Vault quá tải, mất kết nối, vấn đề hạ tầng | Retry có backoff và jitter trong giới hạn; bảo toàn trạng thái chưa xác nhận |
-| Spring trả ngoại lệ trước khi có kết quả batch | Client không nhận được body hợp lệ hoặc Vault từ chối request | Không đánh dấu sai trạng thái từng item; điều tra cause và đối soát |
+| Attempting `vault secrets enable transform` fails as engine is unavailable | Environment lacks Transform entitlement, or incompatible config/version | Operator checks license/entitlement and product capability; do not assume adding Spring Vault solves it |
+| `404` or "unsupported path" on encode | Wrong mount, engine not enabled, or nonexistent path | Confirm mount with operator; check path in `opsForTransform(...)` |
+| `403` | Token lacks ACL, wrong auth mapping, or enterprise/namespace policy | Verify identity, namespace, and exact endpoint policy; never use a root token |
+| Role or transformation not found | Missing config, misspelled role, or transformation disallowed on role | Operator checks `transform/role/*`, `allowed_roles`, and config |
+| HTTP 400 on input/tweak/template | Input fails template, exceeds FPE bounds, wrong tweak, or wrong transformation | Fix input/context per config contract; do not retry blindly |
+| FPE decode succeeds but downstream reports format error | FPE does not preserve checksums or business rules outside the template | Verify schema and check digits; consider tokenization or token references |
+| Decoding a masked value | Masking has no reversible mechanism | Redesign architecture; do not request extra permissions to try decoding |
+| Token decode fails | Token expired, mapping purged, or missing permission | Classify error; review state retention and expiration policies |
+| `429`/`5xx`/timeout | Vault overload, network drop, infrastructure issue | Bounded retries with backoff and jitter; preserve unconfirmed state |
+| Spring throws exception before batch results arrive | Client received no valid body or Vault rejected the request | Do not misclassify individual item states; investigate cause and reconcile |
 
-Đối với `403` và lỗi cấu hình, việc retry nhiều lần không giúp giải quyết nguyên nhân. Riêng timeout sau khi gửi request cần xét tính idempotent: nếu operation là tokenization, có thể đã tạo mapping mới dù client không nhận token. Phải lưu trạng thái `UNKNOWN`, đối soát hoặc xử lý theo chiến lược nghiệp vụ thay vì giả định request chưa chạy.
+For `403` and configuration errors, repeated retries will not resolve the root cause. For timeouts after sending a request, consider idempotency: if the operation is tokenization, a new mapping may already have been created even though the client never received the token. Persist an `UNKNOWN` state and reconcile or handle per business strategy rather than assuming the request never ran.
 
-### Không có Vault Enterprise: chọn hướng phát triển phù hợp
+### Without Vault Enterprise: Choosing the Right Development Path
 
-Trên máy cá nhân hoặc CI chỉ có Vault OSS, không thể coi unit test chạy mock là bằng chứng Transform hoạt động thật. Có ba đường triển khai khác nhau:
+On a local machine or CI running only Vault OSS, mocked unit tests cannot serve as proof that Transform works in reality. Three distinct implementation paths exist:
 
-1. **Nghiệp vụ bắt buộc FPE/tokenization:** xin môi trường test có entitlement Transform và tạo bộ cấu hình tối thiểu riêng, rồi chạy integration test thực tế trên đó. Khi không có engine, cấu hình khởi động nên báo thiếu capability rõ ràng.
-2. **Nghiệp vụ chỉ cần mã hóa/giải mã:** cân nhắc `VaultTransitOperations` trên Vault OSS nếu ciphertext không cần cùng định dạng; kiểm tra tác động lên schema, tìm kiếm dữ liệu, migration và phân quyền decode.
-3. **Nghiệp vụ chỉ cần che giá trị hiển thị:** có thể dùng cơ chế masking tại lớp ứng dụng sau khi xác thực/ủy quyền đúng. Masking không có tác dụng của FPE hoặc tokenization và không được áp dụng như một “bản thay thế tương đương” trong hệ thống lưu dữ liệu yêu cầu bảo vệ mật mã.
+1. **Business strictly requires FPE/tokenization:** request a test environment with Transform entitlement, provision a minimal dedicated config, and run real integration tests against it. When the engine is absent, startup configuration should clearly report the missing capability.
+2. **Business only needs encryption/decryption:** consider `VaultTransitOperations` on Vault OSS if ciphertexts do not need to preserve format; evaluate impacts on schemas, searchability, migrations, and decode authorization.
+3. **Business only needs to mask displayed values:** apply masking at the application layer after proper authentication/authorization. Masking does not provide the guarantees of FPE or tokenization and must never be used as an "equivalent replacement" where cryptographic protection is required.
 
-Tránh fallback tự động từ FPE sang Base64, hash tự phát, hoặc một thuật toán yếu chỉ để “ứng dụng vẫn chạy”. Việc chọn phương án thay thế là quyết định kiến trúc và quản trị dữ liệu, cần kiểm tra lại yêu cầu bảo mật/compliance.
+Avoid automatically falling back from FPE to Base64, ad-hoc hashes, or a weak algorithm just to "keep the app running." Choosing an alternative is an architectural and data-governance decision that must be reviewed against security/compliance requirements.
 
-## 8. Bảo mật, giám sát và vòng đời dữ liệu
+## 8. Security, Monitoring, and Data Lifecycle
 
-**Encode không nhất thiết làm dữ liệu được ẩn khỏi mọi bên.** Ứng dụng vẫn có plaintext trước khi gửi; người dùng có quyền decode hoặc quản trị key/state có thể có khả năng khôi phục. Thiết kế phải phân biệt các quyền và luồng dữ liệu từ đầu.
+**Encoding does not automatically hide data from every party.** The application still holds plaintext before sending it; users with decode permission or key/state admin access may be able to recover it. Designs must separate permissions and data flows from the start.
 
-Quy tắc vận hành gợi ý:
+Recommended operational practices:
 
-- **Phân quyền:** cấp `encode` cho dịch vụ ghi, `decode` cho ít dịch vụ thật sự cần đọc; tách operator tạo role/transformation, kiểm soát Vault namespace và workload auth.
-- **Quản trị trạng thái:** với FPE có tweak do client/Vault sinh, lưu tweak cần thiết cùng dữ liệu bảo vệ theo cơ chế rõ ràng; với tokenization, chuẩn bị chính sách expiration, backup, restore và lộ trình thay đổi token store.
-- **Giữ cấu hình tương thích:** thay key, xóa transformation, sửa template/alphabet hoặc chuyển thuật toán có thể khiến dữ liệu đã encode không decode được. Thử migration trên dữ liệu kiểm thử và giữ lộ trình rollback/restore trước khi thay đổi.
-- **Không ghi dữ liệu nhạy cảm:** không log plaintext, token Vault, PAN gốc, tokenization token hoặc ciphertext đầy đủ trong metric/log/trace. Dùng `operation`, `roleAlias`, `errorCode` và correlation ID đã chuẩn hóa.
-- **Đo hiệu năng:** theo dõi tỷ lệ encode/decode thành công, lỗi theo role và loại transformation, thời gian chờ p50/p95/p99, số phần tử batch và các lỗi auth/license/configuration tách biệt.
-- **Giới hạn tải:** chia batch phù hợp, giới hạn đồng thời/timeout, thử khi Vault có độ trễ và áp dụng circuit breaker phù hợp. Không mở rộng quyền decode chỉ để quan sát hoặc gỡ lỗi.
+- **Authorization:** grant `encode` to writer services and `decode` to the few services that genuinely need plaintext; separate operators managing roles/transformations, and govern Vault namespaces and workload auth.
+- **State management:** for FPE with client/Vault-generated tweaks, store required tweaks alongside protected data explicitly; for tokenization, establish expiration, backup, restore, and token-store migration policies.
+- **Keep configs compatible:** changing keys, deleting transformations, modifying templates/alphabets, or switching algorithms can render previously encoded data undecodable. Test migrations on test data and keep rollback/restore paths ready before changing configs.
+- **Never log sensitive data:** never log plaintext, Vault tokens, original PANs, tokenization tokens, or full ciphertexts in metrics/logs/traces. Use normalized `operation`, `roleAlias`, `errorCode`, and correlation IDs.
+- **Measure performance:** track encode/decode success rates, errors by role and transformation type, p50/p95/p99 latency, batch sizes, and separate auth/license/config failures.
+- **Bound load:** size batches appropriately, cap concurrency/timeouts, test under Vault latency, and apply appropriate circuit breakers. Never broaden decode permissions solely for observability or debugging.
 
-## 9. Bài thực hành và kiểm thử tích hợp
+## 9. Practice Exercise and Integration Testing
 
-Tạo test matrix trên **Vault có entitlement ADP-Transform**, mount `transform` và role test. Không dùng số thẻ thật hoặc dữ liệu cá nhân thật.
+Build a test matrix on **Vault with ADP-Transform entitlement**, a `transform` mount, and test roles. Never use real card numbers or real personal data.
 
-| Ca kiểm thử | Kết quả cần xác minh |
+| Test Case | Outcome to Verify |
 |---|---|
-| FPE encode rồi decode một giá trị hợp lệ | Round-trip ra đúng chuỗi gốc; định dạng của encoded đúng template |
-| Role có nhiều transformation nhưng request không chọn tên | Lỗi yêu cầu rõ ràng, sau đó chọn `VaultTransformContext.fromTransformation(...)` |
-| Input không khớp template hoặc FPE quá ngắn | Bị từ chối/được xử lý theo hợp đồng; ứng dụng không lưu dữ liệu không hợp lệ |
-| `tweak_source=supplied`: dùng đúng rồi đổi sai tweak | Chỉ context phù hợp mới phục hồi giá trị gốc theo hợp đồng thuật toán |
-| Batch ba phần tử hợp lệ | Số kết quả khớp đầu vào, mapping ID và thứ tự đúng |
-| Batch lẫn phần tử sai, request lỗi hoặc trả kết quả hỗn hợp | Không mất thông tin thành công đã xác nhận; lỗi item/request được xử lý riêng |
-| Masking encode và thử decode | Encode tạo dữ liệu che; decode không được chấp nhận như thao tác phục hồi |
-| Tokenization encode/decode và kiểm tra expiration | Token không lộ plaintext; decode phụ thuộc quyền và mapping còn hiệu lực |
-| Token chỉ có `transform/encode/payments`, gọi decode | Vault trả lỗi quyền; không lộ plaintext |
-| Token ứng dụng cố ghi role/transformation | ACL chặn, không sửa được engine |
-| Thử từ máy/CI Vault OSS | Chạy được unit test cho code xử lý lỗi; integration test Transform được đánh dấu cần môi trường Enterprise |
-| Timeout/429/503 trong lúc encode | Retry giới hạn; log không lộ dữ liệu; trạng thái chưa xác nhận được xử lý rõ ràng |
+| FPE encode then decode a valid value | Round-trip yields exact original string; encoded format matches template |
+| Role has multiple transformations but request omits name | Clear request error, followed by selecting via `VaultTransformContext.fromTransformation(...)` |
+| Input violates template or is too short for FPE | Rejected/handled per contract; app persists no invalid data |
+| `tweak_source=supplied`: correct tweak then wrong tweak | Only the matching context recovers the original value per algorithm contract |
+| Batch of three valid items | Output count matches input; ID correlation and ordering are preserved |
+| Batch with invalid item, request error, or mixed results | Confirmed successes are preserved; item/request errors are handled distinctly |
+| Masking encode and attempted decode | Encode produces masked output; decode is rejected as a recovery operation |
+| Tokenization encode/decode and expiration check | Token does not reveal plaintext; decode depends on permissions and active mapping |
+| Token with only `transform/encode/payments` calls decode | Vault returns permission error; no plaintext exposed |
+| App token attempts to write role/transformation | ACL blocks it; engine remains unmodified |
+| Run from Vault OSS machine/CI | Unit tests for error-handling code pass; Transform integration tests are marked as requiring Enterprise |
+| Timeout/429/503 during encode | Bounded retries; logs expose no data; unconfirmed states are handled explicitly |
 
-Nếu tổ chức chỉ có Vault OSS trong CI, có thể **mock `VaultTransformOperations`** để kiểm tra controller/service có phân quyền và phân loại lỗi đúng; nhưng bài test đó không xác minh thuật toán Transform, role/template, entitlement hay Vault ACL. Các nhánh đó cần kiểm thử end-to-end trên cluster được cấp phép.
+If your organization only has Vault OSS in CI, you can **mock `VaultTransformOperations`** to verify that controllers/services enforce authorization and error classification; however, that test does not validate Transform algorithms, roles/templates, entitlements, or Vault ACLs. Those paths require end-to-end tests on a licensed cluster.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một bean `VaultTransformOperations` được tạo thành công chưa chứng minh server hỗ trợ Transform?
-   *Vì khả năng tạo Java object độc lập với license, mount, role và ACL trên Vault.*
-2. Vì sao một dịch vụ chỉ cần lưu token không nên có quyền decode?
-   *Vì decode cho phép lấy lại giá trị gốc từ token nếu mapping còn hợp lệ.*
-3. Khi FPE đã bảo toàn 16 chữ số, liệu số thẻ sau encode có chắc hợp lệ theo Luhn?
-   *Không. FPE đảm bảo đặc tính định dạng được cấu hình, không tự bảo toàn mọi checksum ngoài template.*
-4. Vì sao chỉ có Vault OSS không thể chạy integration test Transform “giả lập” bằng `VaultTransitOperations`?
-   *Hai secrets engine có API và đặc tính khác nhau, đặc biệt FPE/tokenization và điều kiện entitlement.*
+1. Why does successfully creating a `VaultTransformOperations` bean not prove the server supports Transform?
+   *Because instantiating the Java object is independent of Vault's license, mount, roles, and ACLs.*
+2. Why should a service that only needs to store tokens not be granted decode permissions?
+   *Because decode allows recovering the original value from a token while the mapping remains valid.*
+3. When FPE preserves 16 digits, is the encoded card number guaranteed to pass a Luhn check?
+   *No. FPE enforces configured format properties and does not automatically preserve checksums outside the template.*
+4. Why can't Vault OSS run "simulated" Transform integration tests using `VaultTransitOperations`?
+   *The two secrets engines have different APIs and capabilities, notably FPE/tokenization and entitlement requirements.*
 
-## 10. Những điểm cần nhớ
+## 10. Key Takeaways
 
-- `VaultTransformOperations` của Spring Vault hỗ trợ `encode`, `decode` và batch thông qua Transform engine, **nhưng engine cần entitlement Enterprise/HCP tương ứng**.
-- FPE có thể giải ngược và giữ khuôn dạng trong giới hạn; masking không giải ngược; tokenization có thể decode qua Vault khi mapping còn hiệu lực.
-- Role/transformation/template/alphabet là cấu hình engine; ACL kiểm soát **ai** được gọi `encode`/`decode`. Ứng dụng Java chỉ nên tiêu thụ các role đã được quản trị.
-- Tweak, quyền decode, token store và thay đổi cấu hình có thể quyết định khả năng phục hồi dữ liệu lâu dài; phải lên kế hoạch ngay từ đầu.
-- Mock unit test không thay thế integration test trên Vault có Transform; khi không có entitlement, báo rõ capability thiếu và chọn phương án kiến trúc theo yêu cầu thực tế.
+- Spring Vault's `VaultTransformOperations` supports `encode`, `decode`, and batches via the Transform engine, **but the engine requires the corresponding Enterprise/HCP entitlement**.
+- FPE is reversible and preserves format within bounds; masking is irreversible; tokenization can be decoded via Vault while mappings remain valid.
+- Role/transformation/template/alphabet are engine configs; ACLs control **who** can call `encode`/`decode`. Java applications should only consume operator-managed roles.
+- Tweaks, decode permissions, token stores, and configuration changes determine long-term data recoverability; plan them upfront.
+- Mocked unit tests do not replace integration tests on a Transform-enabled Vault; when entitlements are absent, clearly surface the missing capability and choose an architecture aligned with real requirements.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [HashiCorp Vault — Transform secrets engine](https://developer.hashicorp.com/vault/docs/secrets/transform): entitlement Enterprise/ADP-Transform, mô hình FPE, masking, tokenization, role/template/alphabet.
-2. [HashiCorp Vault — Transform HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transform): cấu hình role, transformation, `encode`, `decode`, batch và các endpoint nâng cao.
-3. [Spring Vault — `VaultTransformOperations` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransformOperations.html): chữ ký `encode`/`decode`, overload cho context và batch.
-4. [Spring Vault — `VaultTransformContext` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTransformContext.html): chọn transformation, tweak, reference.
-5. [Spring Vault — `TransformPlaintext`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/TransformPlaintext.html) và [`TransformCiphertext`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/TransformCiphertext.html): value object và encoding.
-6. [Spring Vault — `VaultTransformEncodeResult`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTransformEncodeResult.html) và [`VaultTransformDecodeResult`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTransformDecodeResult.html): thành công/lỗi từng phần tử batch.
+1. [HashiCorp Vault — Transform secrets engine](https://developer.hashicorp.com/vault/docs/secrets/transform): Enterprise/ADP-Transform entitlement, FPE, masking, tokenization models, roles/templates/alphabets.
+2. [HashiCorp Vault — Transform HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transform): role, transformation, `encode`, `decode`, batch, and advanced endpoints.
+3. [Spring Vault — `VaultTransformOperations` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransformOperations.html): `encode`/`decode` signatures, context and batch overloads.
+4. [Spring Vault — `VaultTransformContext` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTransformContext.html): transformation selection, tweak, reference.
+5. [Spring Vault — `TransformPlaintext`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/TransformPlaintext.html) and [`TransformCiphertext`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/TransformCiphertext.html): value objects and encoding.
+6. [Spring Vault — `VaultTransformEncodeResult`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTransformEncodeResult.html) and [`VaultTransformDecodeResult`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTransformDecodeResult.html): per-item batch success/failure results.

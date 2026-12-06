@@ -1,38 +1,38 @@
-# Cô lập phần phụ thuộc provider và SQL đặc thù khi thiết kế Repository
+# Isolating Provider Dependencies and Vendor-Specific SQL When Designing Repositories
 
-Trong ứng dụng dùng JPA, Repository thường được xem là lớp che giấu thao tác truy cập dữ liệu. Tuy nhiên, chỉ đặt mọi câu truy vấn vào một interface có tên Repository chưa đủ để tách ứng dụng khỏi công nghệ lưu trữ. Một phương thức có chữ ký đẹp vẫn có thể phụ thuộc vào Hibernate, cú pháp PostgreSQL, kiểu dữ liệu Oracle, hàm SQL độc quyền hoặc giả định về cách cơ sở dữ liệu xử lý khóa.
+In applications using JPA, the Repository is often viewed as a layer that hides data access operations. However, simply placing all queries into an interface named Repository is not enough to decouple an application from its storage technology. A method with a clean signature can still depend on Hibernate, PostgreSQL syntax, Oracle data types, proprietary SQL functions, or assumptions about how the database handles locking.
 
-Mục tiêu của việc **cô lập phần phụ thuộc provider và SQL đặc thù** là giữ cho nghiệp vụ diễn đạt *cần lấy hoặc thay đổi dữ liệu gì*, còn lớp hạ tầng quyết định *thực hiện bằng JPA provider, SQL dialect và JDBC driver nào*. Khi đổi provider hoặc hệ quản trị cơ sở dữ liệu (DBMS), phần lớn thay đổi phải nằm trong các adapter và cấu hình persistence có phạm vi rõ ràng.
+The goal of **isolating provider dependencies and vendor-specific SQL** is to keep business logic focused on expressing *what data needs to be retrieved or changed*, while the infrastructure layer decides *which JPA provider, SQL dialect, and JDBC driver executes it*. When switching providers or database management systems (DBMS), most changes should remain confined to adapters and persistence configuration with clear scope.
 
-## 1. Nhận diện chính xác loại phụ thuộc
+## 1. Identifying the Exact Types of Dependencies
 
-Hai khái niệm dễ bị nhầm là:
+Two concepts are frequently confused:
 
-- **JPA provider:** thư viện hiện thực Jakarta Persistence, chẳng hạn Hibernate ORM hoặc EclipseLink. Provider quản lý persistence context, dirty checking, lazy loading, tạo SQL và hiện thực các quy tắc JPA.
-- **Database/SQL dialect:** hệ quy tắc và cú pháp mà cơ sở dữ liệu hỗ trợ, chẳng hạn PostgreSQL hoặc Oracle. Dialect của Hibernate giúp Hibernate sinh SQL phù hợp, nhưng không tự chuyển đổi mọi câu *native SQL do lập trình viên viết*.
+- **JPA provider:** the library implementing Jakarta Persistence, such as Hibernate ORM or EclipseLink. The provider manages the persistence context, dirty checking, lazy loading, SQL generation, and JPA lifecycle rules.
+- **Database/SQL dialect:** the syntax and rules supported by the database itself, such as PostgreSQL or Oracle. Hibernate's dialect helps Hibernate generate appropriate SQL, but it does not automatically translate every *developer-written native SQL* query.
 
-Một ứng dụng có thể phải đổi Hibernate sang EclipseLink mà vẫn dùng PostgreSQL, hoặc giữ Hibernate nhưng chuyển từ PostgreSQL sang Oracle. Đây là hai trục thay đổi khác nhau.
+An application might need to switch from Hibernate to EclipseLink while staying on PostgreSQL, or keep Hibernate while migrating from PostgreSQL to Oracle. These are two distinct axes of change.
 
-| Thành phần | Ví dụ | Phạm vi phụ thuộc và hướng xử lý |
+| Component | Example | Dependency scope and handling approach |
 | --- | --- | --- |
-| Jakarta Persistence chuẩn | EntityManager, JPQL, Criteria API, LockModeType | Thường tương thích giữa các provider, nhưng vẫn phải kiểm tra hành vi và SQL sinh ra |
-| Tính năng riêng của provider | Hibernate Session, @Formula, @JdbcTypeCode, proprietary query hints | Giữ bên trong persistence adapter hoặc mapping hạ tầng |
-| Native SQL riêng của DBMS | ILIKE, ON CONFLICT, MERGE, RETURNING, FETCH FIRST | Đặt trong adapter hoặc chiến lược SQL theo DBMS |
-| Kiểu dữ liệu riêng | PostgreSQL jsonb, ARRAY; Oracle-specific object types | Chuyển thành kiểu dữ liệu và hợp đồng trung lập tại ranh giới Repository |
-| DDL, chỉ mục, migration | GIN index, function-based index, sequence, identity | Quản lý theo database migration tương ứng |
-| Lỗi và xử lý giao dịch | SQLSTATE, mã lỗi Oracle, deadlock, unique constraint | Phân loại ở hạ tầng, trả về lỗi ứng dụng có ý nghĩa |
+| Standard Jakarta Persistence | EntityManager, JPQL, Criteria API, LockModeType | Generally portable across providers, though behavior and generated SQL still need verification |
+| Provider-specific features | Hibernate Session, @Formula, @JdbcTypeCode, proprietary query hints | Keep inside persistence adapters or infrastructure mappings |
+| DBMS-specific native SQL | ILIKE, ON CONFLICT, MERGE, RETURNING, FETCH FIRST | Place inside adapters or per-DBMS SQL strategies |
+| Proprietary data types | PostgreSQL jsonb, ARRAY; Oracle-specific object types | Convert to neutral types and contracts at the Repository boundary |
+| DDL, indexes, migrations | GIN index, function-based index, sequence, identity | Manage via corresponding database migrations |
+| Errors and transaction handling | SQLSTATE, Oracle error codes, deadlock, unique constraint | Classify in infrastructure, return meaningful application errors |
 
-**Không nên hứa tính di động tuyệt đối.** JPA chuẩn giúp giảm phụ thuộc, nhưng không đồng nhất collation, độ chính xác số và thời gian, mức cô lập giao dịch, cơ chế khóa hay kế hoạch thực thi giữa các hệ CSDL.
+**Do not promise absolute portability.** Standard JPA reduces coupling, but it does not unify collation, numeric and datetime precision, transaction isolation levels, locking behavior, or execution plans across database engines.
 
-## 2. Đặt ranh giới giữa nghiệp vụ và persistence
+## 2. Setting Boundaries Between Business Logic and Persistence
 
-Một cách tổ chức dễ bảo trì là tách **port** (hợp đồng nghiệp vụ cần) khỏi **adapter** (cách đọc/ghi dữ liệu):
+A maintainable organization separates the **port** (the contract business logic needs) from the **adapter** (how data is read/written):
 
 ~~~text
 Application Service
        |
        v
-OrderReportReader (port thuộc application/domain)
+OrderReportReader (port in application/domain)
        |
        +-- JpaOrderReportReader   -> EntityManager -> JPA provider
        |
@@ -40,7 +40,7 @@ OrderReportReader (port thuộc application/domain)
                                                    -> SQL Oracle
 ~~~
 
-Ví dụ hệ thống cần đọc các đơn hàng gần nhất của một khách hàng:
+Suppose the system needs to read a customer's most recent orders:
 
 ~~~java
 package com.example.orders.application;
@@ -54,9 +54,9 @@ public interface OrderReportReader {
 }
 ~~~
 
-Interface trên chỉ nói về yêu cầu đọc. Nó không lộ EntityManager, Hibernate Session, java.sql.ResultSet, PGobject hay kiểu dữ liệu của Oracle. Đối tượng trả về là projection phục vụ use case, không nhất thiết là entity có trạng thái managed.
+The interface above expresses only the read requirement. It does not expose EntityManager, Hibernate Session, java.sql.ResultSet, PGobject, or Oracle-specific types. The returned object is a projection serving the use case, not necessarily an entity with managed state.
 
-Trong dự án dùng Spring Data JPA, có thể tiếp tục giữ interface kỹ thuật riêng:
+In a project using Spring Data JPA, a separate technical interface can still be kept:
 
 ~~~java
 package com.example.orders.infrastructure.jpa;
@@ -70,19 +70,19 @@ interface SpringDataOrderRepository
 }
 ~~~
 
-Interface Spring Data này thuộc **infrastructure**. Application Service gọi port nghiệp vụ, còn adapter có thể sử dụng SpringDataOrderRepository hoặc EntityManager để thực hiện. Nếu một ứng dụng chỉ có CRUD đơn giản và không có yêu cầu thay đổi adapter, sử dụng trực tiếp Spring Data trong tầng application cũng là lựa chọn thực dụng; cần hiểu rõ mức phụ thuộc được chấp nhận thay vì tạo nhiều abstraction rỗng.
+This Spring Data interface belongs to **infrastructure**. The Application Service calls the business port, while the adapter can use SpringDataOrderRepository or EntityManager to implement it. If an application only has simple CRUD and no need to swap adapters, using Spring Data directly in the application layer is also a pragmatic choice; be explicit about the accepted coupling rather than creating empty abstractions.
 
-### Nguyên tắc thiết kế hợp đồng
+### Contract design principles
 
-1. Đặt tên phương thức theo nhu cầu nghiệp vụ: findRecent, reserveStock, findEligibleInvoices; tránh đặt theo kỹ thuật như executeNativePostgresQuery.
-2. Dùng kiểu tham số, kết quả và lỗi mà caller hiểu. Các kiểu JDBC, provider hoặc database không đi qua ranh giới port.
-3. Xác định rõ ý nghĩa của thứ tự, phân trang, xử lý null, timezone, tính duy nhất và độ nhất quán. Đây là phần hợp đồng cần được bảo toàn khi đổi adapter.
-4. Không tạo một port khổng lồ cho mọi thao tác. Chia các nhóm truy vấn có nhu cầu và mức tối ưu khác nhau.
-5. Giữ transaction boundary ở use case/service khi một giao dịch bao trùm nhiều thao tác; adapter chịu trách nhiệm câu lệnh và mapping dữ liệu.
+1. Name methods after business needs: findRecent, reserveStock, findEligibleInvoices; avoid technical names like executeNativePostgresQuery.
+2. Use parameter, return, and error types the caller understands. JDBC, provider, or database types must not cross the port boundary.
+3. Explicitly specify ordering, pagination, null handling, timezones, uniqueness, and consistency semantics. This is the contract that must be preserved when switching adapters.
+4. Do not build one giant port for all operations. Split query groups with different requirements and optimization levels.
+5. Keep transaction boundaries in the use case/service when a transaction spans multiple operations; the adapter is responsible for statements and data mapping.
 
-## 3. Ưu tiên JPA chuẩn cho truy vấn phổ thông
+## 3. Preferring Standard JPA for Common Queries
 
-Nếu truy vấn biểu diễn được bằng JPQL hoặc Criteria API, hãy ưu tiên cách đó trước khi đưa native SQL vào code. Ví dụ adapter dùng EntityManager:
+If a query can be expressed in JPQL or the Criteria API, prefer that approach before introducing native SQL. Example adapter using EntityManager:
 
 ~~~java
 package com.example.orders.infrastructure.jpa;
@@ -132,24 +132,24 @@ public class JpaOrderReportReader implements OrderReportReader {
 }
 ~~~
 
-Ví dụ giả định OrderEntity có các thuộc tính customerId, createdAt, id, status và mapping bảng tương ứng. Trong dự án thực tế, code có thể dùng constructor projection để chỉ chọn các cột cần thiết, tránh tải toàn bộ entity. Một ví dụ JPQL constructor projection yêu cầu lớp DTO có constructor phù hợp và tên lớp đầy đủ trong câu JPQL.
+The example assumes OrderEntity has customerId, createdAt, id, and status attributes with corresponding table mappings. In a real project, constructor projection can be used to select only required columns, avoiding loading the full entity. A JPQL constructor projection requires a DTO class with a matching constructor and its fully qualified class name in the JPQL statement.
 
-Ưu điểm của phiên bản JPA:
+Advantages of the JPA version:
 
-- Truy vấn dùng **tên thuộc tính entity**, không phụ thuộc trực tiếp vào tên bảng/cột vật lý.
-- EntityManager tự chuyển setFirstResult/setMaxResults sang cơ chế phân trang của dialect tương ứng.
-- Tham số được bind qua API thay vì ghép dữ liệu người dùng vào chuỗi SQL.
-- Mức thay đổi khi chuyển DBMS thường nhỏ hơn so với native SQL.
+- Queries reference **entity attribute names**, not physical table or column names directly.
+- EntityManager translates setFirstResult/setMaxResults into the corresponding dialect's pagination mechanism.
+- Parameters are bound via API instead of concatenating user data into SQL strings.
+- Changes required when migrating DBMS are typically smaller than with native SQL.
 
-Tuy vậy, hãy bảo đảm mệnh đề ORDER BY có **thứ tự ổn định**: ở đây createdAt giảm dần và id giảm dần làm khóa phụ để xử lý những đơn hàng cùng thời điểm. OFFSET có thể chậm khi dữ liệu lớn và dễ cho kết quả bị xê dịch nếu có ghi đồng thời; nếu cần tính ổn định cao, chuyển sang keyset/cursor pagination với hợp đồng rõ ràng.
+However, ensure the ORDER BY clause establishes a **stable ordering**: here createdAt descending and id descending as a tie-breaker handle orders sharing the same timestamp. OFFSET can be slow on large datasets and prone to shifting results under concurrent writes; if high stability is required, switch to keyset/cursor pagination with a clear contract.
 
-Các tính năng chuẩn khác như Criteria API, @Convert, EntityGraph của Jakarta Persistence và LockModeType có thể sử dụng theo tình huống. Riêng annotation @EntityGraph của Spring Data là tiện ích ở tầng Spring Data; đừng nhầm nó với API độc lập của mọi framework.
+Other standard features such as Criteria API, @Convert, Jakarta Persistence EntityGraph, and LockModeType can be used as appropriate. Note that Spring Data's `@EntityGraph` annotation is a Spring Data convenience; do not confuse it with a framework-independent API.
 
-## 4. Khi bắt buộc có native SQL: tách chiến lược theo DBMS
+## 4. When Native SQL Is Required: Separating Strategies by DBMS
 
-Một số use case cần tận dụng native SQL vì báo cáo phức tạp, hint/index cụ thể, tìm kiếm toàn văn, lệnh ghi hàng loạt hoặc tối ưu kế hoạch thực thi. Khi đó, đừng nhét các nhánh kiểm tra vendor vào cùng một phương thức Repository.
+Some use cases require native SQL for complex reports, specific index hints, full-text search, bulk writes, or execution plan tuning. When that happens, do not cram vendor checks into a single Repository method.
 
-Giả sử yêu cầu đọc đơn hàng cần sử dụng JDBC và native SQL cho báo cáo. Ta giữ nguyên port OrderReportReader, tạo một hợp đồng nội bộ chỉ cung cấp câu SQL:
+Suppose reading orders requires JDBC and native SQL for reporting. Keep the OrderReportReader port intact and create an internal contract that provides only the SQL statement:
 
 ~~~java
 package com.example.orders.infrastructure.sql;
@@ -159,7 +159,7 @@ interface OrderPageSql {
 }
 ~~~
 
-Chiến lược PostgreSQL:
+PostgreSQL strategy:
 
 ~~~java
 package com.example.orders.infrastructure.sql;
@@ -184,7 +184,7 @@ class PostgresOrderPageSql implements OrderPageSql {
 }
 ~~~
 
-Chiến lược Oracle 12c trở lên:
+Oracle 12c+ strategy:
 
 ~~~java
 package com.example.orders.infrastructure.sql;
@@ -209,9 +209,9 @@ class OracleOrderPageSql implements OrderPageSql {
 }
 ~~~
 
-Cả hai truy vấn trả về các cột giống nhau và dùng thứ tự giống nhau. Cú pháp LIMIT/OFFSET thuộc PostgreSQL; OFFSET ... FETCH thuộc Oracle trong phạm vi phiên bản được nêu. Đó là phần phụ thuộc có chủ đích.
+Both queries return the same columns in the same order. LIMIT/OFFSET syntax is PostgreSQL-specific; OFFSET ... FETCH applies to Oracle within the stated version range. That is an intentional dependency.
 
-Adapter thực thi dùng Spring JDBC:
+Execution adapter using Spring JDBC:
 
 ~~~java
 package com.example.orders.infrastructure.sql;
@@ -259,24 +259,24 @@ public class JdbcOrderReportReader implements OrderReportReader {
 }
 ~~~
 
-Các import và cấu hình DataSource được rút gọn để tập trung vào ranh giới thiết kế. Phần SQL dùng named parameter, được NamedParameterJdbcTemplate chuyển thành bind parameter cho JDBC driver; không nối trực tiếp customerId, offset hay limit vào SQL.
+Imports and DataSource configuration are omitted to focus on design boundaries. The SQL uses named parameters, which NamedParameterJdbcTemplate translates into JDBC driver bind parameters; customerId, offset, and limit are never concatenated directly into SQL.
 
-Trong ví dụ này chỉ kích hoạt **một adapter** cho port:
+In this example, activate **only one adapter** for the port:
 
 ~~~yaml
-# Chạy với PostgreSQL và native SQL
+# Run with PostgreSQL and native SQL
 spring:
   profiles:
     active: native,postgres
 ~~~
 
-Với Oracle dùng profile native,oracle. Nếu chọn JPA thuần, dùng profile jpa và không cần bean OrderPageSql. Cơ chế profile là một ví dụ; hệ thống production có thể dùng cấu hình điều kiện dựa trên thuộc tính, kèm kiểm tra sự phù hợp với JDBC URL hoặc database metadata khi khởi động. Trường hợp bật đồng thời nhiều bean không mong muốn cần báo lỗi cấu hình ngay từ đầu.
+For Oracle, use profile `native,oracle`. If choosing plain JPA, use profile `jpa` and no `OrderPageSql` bean is needed. Profiles are an example mechanism; production systems can use property-based conditional configuration paired with startup checks against the JDBC URL or database metadata. Enabling multiple unintended beans simultaneously should fail fast on startup.
 
-**Lưu ý:** OrderPageSql là chiến lược SQL do ứng dụng định nghĩa, không phải org.hibernate.dialect.Dialect. Không nên tùy tiện kế thừa Hibernate Dialect chỉ để lưu vài câu native SQL.
+**Note:** OrderPageSql is an application-defined SQL strategy, not `org.hibernate.dialect.Dialect`. Do not subclass Hibernate Dialect arbitrarily just to store a few native SQL queries.
 
-### Đặt phần phụ thuộc ở đâu?
+### Where should dependencies live?
 
-Một cấu trúc thư mục có thể là:
+A possible directory structure:
 
 ~~~text
 orders/
@@ -298,11 +298,11 @@ orders/
     PersistenceConfiguration.java
 ~~~
 
-Các câu lệnh native SQL có thể lưu trong file resource riêng thay vì Java text block nếu dài. Dù ở đâu, chúng vẫn thuộc adapter, được phiên bản hóa cùng schema migration và có kiểm thử với DBMS tương ứng.
+Long native SQL statements can live in separate resource files instead of Java text blocks. Wherever they reside, they belong to the adapter, are versioned alongside schema migrations, and are tested against the corresponding DBMS.
 
-## 5. Cô lập tính năng riêng của JPA provider
+## 5. Isolating JPA Provider-Specific Features
 
-Native SQL không phải nguồn phụ thuộc duy nhất. Ví dụ thường gặp với Hibernate:
+Native SQL is not the only source of coupling. A common Hibernate example:
 
 ~~~java
 import org.hibernate.Session;
@@ -311,16 +311,16 @@ Session session = entityManager.unwrap(Session.class);
 session.setJdbcBatchSize(50);
 ~~~
 
-Đây là API Hibernate, không phải hành vi được bảo đảm bởi Jakarta Persistence. Nếu gọi nó trong service nghiệp vụ, việc thay Hibernate bằng provider khác sẽ ảnh hưởng đến service.
+This is a Hibernate API, not behavior guaranteed by Jakarta Persistence. Calling it inside a business service couples that service to Hibernate if you ever switch providers.
 
-Cách xử lý phù hợp:
+Appropriate handling:
 
-- Chỉ gọi unwrap, query hint vendor, StatelessSession hoặc API batch riêng trong lớp infrastructure có tên và trách nhiệm cụ thể.
-- Cấu hình các tùy chọn provider ở lớp khởi tạo persistence, không phân tán trong nghiệp vụ.
-- Với annotation riêng như Hibernate @Formula, @SQLRestriction, @JdbcTypeCode hoặc @BatchSize, đặt entity mapping trong module infrastructure. Nếu semantics này ảnh hưởng kết quả nghiệp vụ, phải nêu rõ và xác minh ở các adapter thay thế.
-- Ưu tiên API chuẩn như AttributeConverter, JPQL, Criteria API hoặc EntityManager.flush khi chúng diễn đạt đúng yêu cầu; không thay mọi tính năng vendor bằng API chuẩn bằng mọi giá nếu semantics khác nhau.
+- Only call `unwrap`, vendor query hints, `StatelessSession`, or proprietary batch APIs inside an infrastructure class with an explicit name and responsibility.
+- Configure provider options in the persistence setup layer rather than scattering them across business logic.
+- For provider-specific annotations such as Hibernate `@Formula`, `@SQLRestriction`, `@JdbcTypeCode`, or `@BatchSize`, keep entity mappings in the infrastructure module. If their semantics affect business outcomes, document them clearly and verify them in alternative adapters.
+- Prefer standard APIs such as `AttributeConverter`, JPQL, Criteria API, or `EntityManager.flush` when they express the requirement accurately; do not force-replace vendor features with standard APIs at all costs if the semantics differ.
 
-Ví dụ với một thuộc tính trạng thái logic:
+Example with a logical status attribute:
 
 ~~~java
 import jakarta.persistence.AttributeConverter;
@@ -353,14 +353,14 @@ public class ActiveFlagConverter
 }
 ~~~
 
-AttributeConverter là một cơ chế JPA chuẩn cho mapping giá trị đơn giản. Tuy nhiên, nó **không** giải quyết mọi trường hợp JSONB, array, kiểu object Oracle hoặc operator chuyên biệt. Khi cần truy vấn bằng operator native trên một kiểu dữ liệu riêng, phần truy vấn và chuyển kiểu phải nằm trong adapter tương ứng.
+`AttributeConverter` is a standard JPA mechanism for mapping simple values. However, it does **not** solve every case involving JSONB, arrays, Oracle object types, or specialized operators. When queries need native operators on a proprietary type, both the query and type conversion belong inside the corresponding adapter.
 
-## 6. Phân biệt khả năng kỹ thuật với ý nghĩa nghiệp vụ
+## 6. Distinguishing Technical Capabilities from Business Semantics
 
-Việc hai DBMS có câu lệnh “trông tương tự” không chứng minh chúng có cùng ngữ nghĩa. Xét chức năng ghi đè số lượng tồn kho theo khóa SKU:
+Having "similar-looking" statements in two DBMSs does not prove they share identical semantics. Consider overwriting stock quantity by SKU key:
 
 ~~~sql
--- PostgreSQL, giả định sku có UNIQUE constraint
+-- PostgreSQL, assuming sku has a UNIQUE constraint
 INSERT INTO inventory_stock (sku, quantity)
 VALUES (:sku, :quantity)
 ON CONFLICT (sku)
@@ -368,7 +368,7 @@ DO UPDATE SET quantity = EXCLUDED.quantity;
 ~~~
 
 ~~~sql
--- Oracle, giả định sku có UNIQUE constraint
+-- Oracle, assuming sku has a UNIQUE constraint
 MERGE INTO inventory_stock dst
 USING (
     SELECT :sku AS sku, :quantity AS quantity
@@ -382,23 +382,23 @@ WHEN NOT MATCHED THEN
     VALUES (src.sku, src.quantity);
 ~~~
 
-Cả hai có thể hiện thực hợp đồng saveLatestQuantity(sku, quantity) trong tình huống thông thường, nhưng **không được mặc định tương đương dưới mọi cạnh tranh ghi**. MERGE và ON CONFLICT có cơ chế phát hiện xung đột và hành vi khóa khác nhau; Oracle MERGE có thể gặp vi phạm unique constraint trong một số cuộc đua đồng thời. Cần xác định ứng dụng mong muốn idempotency, retry, thứ tự sự kiện và isolation như thế nào.
+Both can implement `saveLatestQuantity(sku, quantity)` under normal conditions, but **must not be assumed equivalent under all write contention**. `MERGE` and `ON CONFLICT` differ in conflict detection and locking behavior; Oracle `MERGE` can encounter unique constraint violations under certain concurrent races. You must define how the application expects idempotency, retries, event ordering, and isolation to behave.
 
-Tương tự, các tính năng sau thường cần adapter riêng hoặc thay đổi thiết kế:
+Similarly, the following capabilities often require dedicated adapters or design adjustments:
 
-| Nhu cầu | Điểm phụ thuộc | Cần chuẩn hóa ở hợp đồng |
+| Need | Dependency point | What to standardize in the contract |
 | --- | --- | --- |
-| Tìm kiếm không phân biệt hoa/thường | ILIKE, LOWER, collation, accent handling | Quy tắc hoa/thường, dấu và thứ tự sắp xếp |
-| Full-text search | PostgreSQL tsvector/tsquery; Oracle Text | Cách tokenize, ngôn ngữ, ranking và fallback |
-| JSON query | jsonb operators; Oracle JSON functions | Đường dẫn JSON, kiểu kết quả, xử lý giá trị thiếu |
-| Phân trang | LIMIT/OFFSET; OFFSET/FETCH; keyset | Thứ tự ổn định, kích thước, hành vi khi có ghi |
-| Lấy khóa sinh tự động | IDENTITY, SEQUENCE, RETURNING | Thời điểm ID có giá trị, batch insert |
-| Khóa/chọn hàng cho worker | FOR UPDATE, SKIP LOCKED, NOWAIT | Chờ hay bỏ qua khóa; thứ tự nhận việc; timeout |
-| Sắp xếp chuỗi và NULL | Collation, NULLS FIRST/LAST | Thứ tự chuẩn cần quan sát từ bên ngoài |
+| Case-insensitive search | ILIKE, LOWER, collation, accent handling | Casing, diacritics, and sort order rules |
+| Full-text search | PostgreSQL tsvector/tsquery; Oracle Text | Tokenization, language, ranking, and fallback |
+| JSON queries | jsonb operators; Oracle JSON functions | JSON paths, result types, missing-value handling |
+| Pagination | LIMIT/OFFSET; OFFSET/FETCH; keyset | Stable ordering, page size, behavior during writes |
+| Retrieving generated keys | IDENTITY, SEQUENCE, RETURNING | When IDs are populated, batch inserts |
+| Locking/claiming rows for workers | FOR UPDATE, SKIP LOCKED, NOWAIT | Wait vs skip locked; claim order; timeouts |
+| String sorting and NULLs | Collation, NULLS FIRST/LAST | Canonical externally observable order |
 
-Ví dụ với full-text search, thay PostgreSQL full-text bằng điều kiện LIKE trên Oracle có thể làm thay đổi hành vi tìm kiếm và hiệu năng. Hợp đồng nên mô tả rõ kết quả mong muốn và khả năng được hỗ trợ. Nếu một nền tảng không có tính năng tương đương, ứng dụng nên báo unsupported capability hoặc dùng fallback đã xác định rõ; không âm thầm thay đổi nghĩa của tính năng.
+For example, with full-text search, replacing PostgreSQL full-text search with a `LIKE` condition on Oracle can alter both search behavior and performance. The contract should clearly specify expected outcomes and supported capabilities. If a platform lacks an equivalent feature, the application should report an unsupported capability or use a clearly defined fallback; never silently change the meaning of a feature.
 
-Có thể biểu diễn lựa chọn bằng interface chuyên dụng:
+Capabilities can be expressed via dedicated interfaces:
 
 ~~~java
 public interface ProductTextSearch {
@@ -406,13 +406,13 @@ public interface ProductTextSearch {
 }
 ~~~
 
-Hạ tầng có thể cung cấp PostgresTextSearch và OracleTextSearch. ProductHit là kết quả trung lập; các chi tiết tsvector, CONTAINS, index và syntax của query chỉ nằm trong adapter. Không đưa giá trị ranking vendor-specific vào hợp đồng nếu không có định nghĩa chuyển đổi ổn định.
+Infrastructure can provide `PostgresTextSearch` and `OracleTextSearch`. `ProductHit` is a neutral result; `tsvector`, `CONTAINS`, indexes, and query syntax remain confined to the adapter. Do not expose vendor-specific ranking scores in the contract unless a stable conversion is defined.
 
-## 7. Quản lý mapping, cấu hình và schema theo cùng ranh giới
+## 7. Managing Mappings, Configuration, and Schemas Along the Same Boundary
 
-### Mapping entity và kiểu dữ liệu
+### Entity mapping and data types
 
-Entity là mô hình persistence, có thể khác domain model. Khi schema có những kiểu cột riêng, tránh để domain object chứa trực tiếp PGobject, oracle.sql.* hoặc annotation của Hibernate. Chuyển đổi dữ liệu ở mapping layer:
+An Entity is a persistence model and may differ from the domain model. When the schema contains proprietary column types, avoid putting `PGobject`, `oracle.sql.*`, or Hibernate annotations directly onto domain objects. Convert data in the mapping layer:
 
 ~~~text
 Domain Value Object
@@ -424,47 +424,47 @@ Persistence Mapper / AttributeConverter
 Entity field / JDBC value / database-specific column
 ~~~
 
-Đặc biệt cần quy định nhất quán việc lưu Instant/OffsetDateTime, độ chính xác timestamp, kiểu UUID, decimal precision, enum và chuỗi rỗng. Ví dụ Oracle xem chuỗi VARCHAR2 rỗng là NULL trong nhiều trường hợp; mã nghiệp vụ cần phân biệt chuỗi rỗng và null có thể không đạt cùng semantics nếu giữ nguyên thiết kế lưu trữ.
+In particular, establish consistent rules for storing `Instant`/`OffsetDateTime`, timestamp precision, UUID types, decimal precision, enums, and empty strings. For example, Oracle treats empty `VARCHAR2` strings as `NULL` in many cases; business code that distinguishes empty strings from `null` may not preserve identical semantics if the storage design remains unchanged.
 
-### Cấu hình provider và dialect
+### Provider and dialect configuration
 
-Hibernate thường có thể suy ra dialect qua JDBC metadata khi có kết nối thích hợp. Nếu đặt dialect thủ công, hãy dùng tên class và phiên bản tương ứng với bản Hibernate đang chạy, ví dụ org.hibernate.dialect.PostgreSQLDialect hoặc org.hibernate.dialect.OracleDialect. Đổi provider đòi hỏi xem lại toàn bộ cấu hình liên quan; không nên coi thuộc tính spring.jpa.database-platform là hợp đồng dùng chung cho mọi provider.
+Hibernate can typically infer the dialect from JDBC metadata when a valid connection is available. If setting the dialect manually, use the class name and version matching your Hibernate version, such as `org.hibernate.dialect.PostgreSQLDialect` or `org.hibernate.dialect.OracleDialect`. Switching providers requires reviewing all related configuration; do not treat `spring.jpa.database-platform` as a universal contract across all providers.
 
-Tránh gắn if (isOracle) hoặc if (isPostgres) trong domain service. Việc chọn adapter phù hợp nên tập trung tại cấu hình, và sai lệch giữa cấu hình adapter, driver, DBMS và schema phải được phát hiện sớm.
+Avoid placing `if (isOracle)` or `if (isPostgres)` inside domain services. Adapter selection belongs in configuration, and mismatches between adapter configuration, driver, DBMS, and schema should be detected early.
 
-### Migration và chỉ mục
+### Migrations and indexes
 
-JPA schema generation không thay thế cho migration có kiểm soát ở production. Quản lý DDL bằng Flyway, Liquibase hoặc cơ chế migration của dự án, với script riêng khi cú pháp khác nhau. Ví dụ index PostgreSQL dùng GIN cho jsonb/full-text không thể chuyển nguyên văn sang Oracle.
+JPA schema generation does not replace controlled migrations in production. Manage DDL using Flyway, Liquibase, or your project's migration tool, with separate scripts where syntax differs. For instance, a PostgreSQL GIN index for `jsonb`/full-text cannot be copied verbatim to Oracle.
 
-Migration, native SQL và mapping entity phải tiến hóa cùng nhau. Nếu thêm cột, đổi kiểu hoặc đổi index chỉ trên một database, adapter còn lại cần được đánh giá về tính năng và hợp đồng tương ứng.
+Migrations, native SQL, and entity mappings must evolve together. If you add a column, change a type, or alter an index on one database, evaluate the other adapter's functionality and contract alignment.
 
-## 8. Transaction, exception và hiệu năng cần giữ nhất quán
+## 8. Keeping Transactions, Exceptions, and Performance Consistent
 
-**Transaction:** với Spring, đặt @Transactional ở service/use case khi một hành động nghiệp vụ cần nhiều thao tác cùng giao dịch. Không dựa vào việc mỗi Repository tự mở transaction độc lập. Nếu phối hợp JPA và JDBC trong một giao dịch, phải xác minh chúng dùng cùng DataSource và transaction manager phù hợp; một giao dịch của JPA không tự bảo đảm tất cả kết nối ngoài hệ thống cùng tham gia.
+**Transactions:** with Spring, place `@Transactional` on the service/use case when a business action requires multiple operations in one transaction. Do not rely on each Repository opening independent transactions. When combining JPA and JDBC in one transaction, verify both share the same DataSource and appropriate transaction manager; a JPA transaction does not automatically enlist unrelated external connections.
 
-**Locking:** LockModeType.PESSIMISTIC_WRITE là API JPA chuẩn nhưng kết quả phụ thuộc SQL và mức isolation. Nếu nghiệp vụ đòi NOWAIT/SKIP LOCKED, thời gian chờ cụ thể hoặc thứ tự cấp phát công việc, đưa khả năng này thành hợp đồng rõ ràng và hiện thực/test riêng theo DBMS.
+**Locking:** `LockModeType.PESSIMISTIC_WRITE` is a standard JPA API, but its effect depends on generated SQL and isolation level. If business rules require `NOWAIT`/`SKIP LOCKED`, specific wait timeouts, or deterministic job claiming order, make that capability an explicit contract and implement/test it per DBMS.
 
-**Exception:** application không nên xử lý trực tiếp SQLSTATE hoặc vendor error code ở nhiều nơi. Adapter có thể chuyển unique violation, optimistic lock conflict hoặc lỗi kết nối thành các lỗi ứng dụng thích hợp. Spring DataAccessException là một tầng dịch lỗi hữu ích nhưng cũng là phụ thuộc Spring; nếu port cần độc lập framework, map về exception thuộc application. Không retry bừa mọi lỗi database; chỉ retry trường hợp đã được phân loại có thể khôi phục và thao tác an toàn để thực hiện lại.
+**Exceptions:** the application should not handle raw `SQLSTATE` or vendor error codes everywhere. Adapters can translate unique violations, optimistic lock conflicts, or connection errors into appropriate application exceptions. Spring `DataAccessException` is a helpful translation layer, though it is also a Spring dependency; if a port must remain framework-independent, map to application exceptions. Do not blindly retry every database error; only retry classified transient failures when the operation is safe to re-execute.
 
-**Hiệu năng:** thay provider hoặc DBMS có thể làm thay đổi số truy vấn, batching, fetch strategy, kế hoạch thực thi và mức sử dụng index. Cẩn thận với N+1, fetch join các collection khi phân trang, kích thước batch và count query. Tính năng tương đương về kết quả vẫn có thể không tương đương về độ trễ hoặc mức sử dụng bộ nhớ.
+**Performance:** changing providers or DBMSs can change query counts, batching, fetch strategies, execution plans, and index utilization. Watch out for N+1 queries, collection fetch joins during pagination, batch sizes, and count queries. Functional equivalence in results does not guarantee equivalence in latency or memory footprint.
 
-**An toàn SQL:** bind tất cả giá trị dữ liệu. Các định danh SQL như tên bảng, cột hay từ khóa ORDER BY thường không được bind như tham số thông thường; nếu cần sort động, ánh xạ từ danh sách trường cho phép sang tên cột cố định. Không nối trực tiếp chuỗi do client gửi vào native SQL, kể cả khi adapter đã tách riêng.
+**SQL safety:** bind all data values. SQL identifiers such as table names, column names, or `ORDER BY` directions usually cannot be bound as regular parameters; if dynamic sorting is needed, map from an allowlist of permitted fields to fixed column names. Never concatenate client-supplied strings directly into native SQL, even inside isolated adapters.
 
-## 9. Kiểm thử hợp đồng qua các adapter
+## 9. Contract Testing Across Adapters
 
-Việc cô lập phụ thuộc chỉ có giá trị khi các adapter thực hiện cùng một hợp đồng quan sát được. Có thể dùng một bộ **contract tests** cho mọi implementation của OrderReportReader:
+Isolating dependencies only pays off when all adapters satisfy the same observable contract. Use a shared **contract test** suite for every implementation of `OrderReportReader`:
 
-| Kịch bản | Kết quả cần thống nhất |
+| Scenario | Expected consistent outcome |
 | --- | --- |
-| Khách hàng chưa có đơn | Trả danh sách rỗng |
-| Nhiều đơn cùng createdAt | Sắp theo id giảm dần để ổn định |
-| offset = 0, limit = 2 | Trả tối đa hai kết quả đầu |
-| offset âm, limit = 0 hoặc quá giới hạn | Từ chối tham số không hợp lệ |
-| Dữ liệu chứa Unicode, null, timezone | Giữ semantics đã định nghĩa |
-| Có giao dịch khác ghi đồng thời | Bảo đảm nhất quán theo mức isolation được công bố |
-| Vi phạm ràng buộc unique hoặc deadlock | Trả lỗi phù hợp và xử lý retry theo chính sách |
+| Customer has no orders | Returns empty list |
+| Multiple orders share createdAt | Ordered by id descending for stability |
+| offset = 0, limit = 2 | Returns at most the first two results |
+| Negative offset, limit = 0, or exceeds cap | Rejects invalid parameters |
+| Data contains Unicode, null, timezones | Preserves defined semantics |
+| Concurrent transaction writes | Maintains consistency per declared isolation level |
+| Unique constraint violation or deadlock | Returns appropriate error and follows retry policy |
 
-Ví dụ định hướng test bằng JUnit:
+Illustrative JUnit test outline:
 
 ~~~java
 abstract class OrderReportReaderContract {
@@ -492,13 +492,13 @@ abstract class OrderReportReaderContract {
 }
 ~~~
 
-Đây là khung minh họa: mỗi suite adapter cần cấu hình persistence, schema, dữ liệu test và reset trạng thái độc lập. Kiểm thử JPA trên H2 có thể hữu ích cho logic cơ bản, nhưng **không chứng minh** native SQL của PostgreSQL chạy trên Oracle hoặc ngược lại.
+This is an illustrative skeleton: each adapter suite must configure persistence, schema, test data, and independent state resets. Testing JPA on H2 can be useful for basic logic, but it **does not prove** PostgreSQL native SQL runs on Oracle or vice versa.
 
-Với tính năng SQL riêng, nên có integration test trên đúng phiên bản DBMS mục tiêu (ví dụ PostgreSQL container và một Oracle test instance/container phù hợp). Kiểm tra cả SQL chạy được, dữ liệu trả về, tính nguyên tử, hành vi cạnh tranh và execution plan với bộ dữ liệu đủ đại diện. Chỉ mock OrderPageSql rồi khẳng định string SQL không cho biết câu SQL có thực thi đúng hay không.
+For DBMS-specific SQL features, run integration tests against the actual target DBMS version (e.g., a PostgreSQL container and a suitable Oracle test instance/container). Verify SQL execution, returned data, atomicity, concurrency behavior, and execution plans with representative datasets. Mocking `OrderPageSql` and asserting raw SQL strings does not prove the SQL executes properly.
 
-## 10. Từng bước tách Repository đang bị khóa vào vendor
+## 10. Step-by-Step Extraction from a Vendor-Locked Repository
 
-Giả sử một Spring Data repository đang chứa:
+Suppose an existing Spring Data repository contains:
 
 ~~~java
 public interface OrderRepository
@@ -519,14 +519,14 @@ public interface OrderRepository
 }
 ~~~
 
-Truy vấn này khóa câu SQL vào LIMIT và chứa quyết định kỹ thuật trong interface. Nếu chỉ cần đọc danh sách thông thường, trước hết cân nhắc chuyển sang JPQL và setMaxResults/Pageable phù hợp. Nếu native SQL thật sự cần thiết:
+This query locks the SQL to `LIMIT` and embeds technical choices inside the interface. If you only need a standard list read, first consider moving to JPQL with `setMaxResults`/`Pageable`. If native SQL is genuinely required:
 
-1. Xác định hợp đồng nghiệp vụ, ví dụ OrderReportReader.findRecent, cùng giới hạn phân trang, thứ tự và chính sách lỗi.
-2. Viết một adapter hiện thực hành vi hiện tại, giữ nguyên đầu ra quan sát được của use case.
-3. Chuyển native SQL sang chiến lược dành cho DBMS đang dùng; đưa tên cột, hint và operator vendor vào đúng adapter.
-4. Thêm adapter DBMS thứ hai nếu thực sự hỗ trợ; không tạo implementation giả hoặc fallback thay đổi ngữ nghĩa.
-5. Chọn adapter bằng cấu hình tập trung, giữ lỗi cấu hình hiển thị rõ lúc khởi động.
-6. Chạy cùng bộ kiểm thử hợp đồng và integration test trên DBMS thực, đồng thời đo kế hoạch thực thi cho truy vấn quan trọng.
-7. Sau khi chuyển caller sang port mới, bỏ entry point cũ để tránh hai đường truy cập có semantics khác nhau.
+1. Define the business contract, such as `OrderReportReader.findRecent`, including pagination bounds, ordering, and error policies.
+2. Write an adapter implementing current behavior, preserving observable use-case outputs.
+3. Move native SQL into a strategy for the active DBMS; keep column names, hints, and vendor operators inside that adapter.
+4. Add a second DBMS adapter only if truly supported; do not create fake implementations or fallbacks that silently alter semantics.
+5. Select the adapter via centralized configuration, ensuring configuration errors surface clearly at startup.
+6. Run the shared contract tests and integration tests against real DBMS instances, and inspect execution plans for critical queries.
+7. Once callers migrate to the new port, remove the old entry point to avoid two access paths with diverging semantics.
 
-Một thiết kế Repository được cô lập tốt có ba đặc điểm: **caller chỉ phụ thuộc hợp đồng dữ liệu/nghiệp vụ; mọi SQL và API độc quyền có nơi sở hữu cụ thể; tính đúng đắn được xác minh trên chính provider và DBMS mà ứng dụng triển khai**. Nhờ đó, việc đổi công nghệ lưu trữ trở thành một thay đổi có phạm vi và có thể kiểm chứng, thay vì phải chỉnh sửa lan rộng qua service và domain.
+A well-isolated Repository design has three traits: **callers depend only on data/business contracts; every proprietary SQL statement and API has a specific owner; correctness is verified against the actual provider and DBMS the application deploys**. This keeps storage technology swaps scoped and verifiable instead of causing sweeping edits across services and domain code.

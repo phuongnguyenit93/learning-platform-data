@@ -1,194 +1,194 @@
-# Chọn dịch vụ thí điểm và tiêu chí thành công đo được
+# Selecting a Pilot Service and Measurable Success Criteria
 
-Một tổ chức muốn nâng cao năng lực quản lý sự cố. Các nhóm đã có alert, dashboard, kênh chat và một số runbook, nhưng cách ứng phó khác nhau giữa các dịch vụ. Có nơi phân cấp severity rõ ràng; nơi khác chỉ gọi incident khi outage đã lan rộng. Một số nhóm có Incident Commander (IC) được đào tạo, nhưng quyền quyết định mitigation vẫn không rõ. Postmortem được viết không đều và action sau sự cố thường không có người xác minh. Lãnh đạo muốn triển khai một chương trình chung, nhưng nếu bắt đầu đồng loạt trên hàng chục dịch vụ thì khó biết điều gì đang hiệu quả, nhóm nào cần hỗ trợ và rủi ro nào phát sinh từ chính quá trình thay đổi.
+An organization wants to elevate its incident management capability. Teams already have alerts, dashboards, chat channels, and some runbooks, yet response practices vary across services. Some areas have clear severity classification; others only declare an incident once an outage has spread widely. Some groups have trained Incident Commanders (ICs), yet decision authority for mitigation remains unclear. Postmortems are written inconsistently, and post-incident actions often lack someone to verify them. Leadership wants to roll out a unified program, but launching simultaneously across dozens of services makes it hard to know what works, which teams need support, and what risks stem from the change process itself.
 
-Một dịch vụ thí điểm tốt giúp tổ chức kiểm tra quy trình, vai trò, công cụ, dữ liệu đo lường và cách huấn luyện trong phạm vi có thể kiểm soát. Tuy nhiên, chọn dịch vụ dễ nhất có thể tạo ra kết quả quá lạc quan; chọn dịch vụ quan trọng nhất có thể đưa chương trình vào rủi ro quá lớn trước khi các năng lực nền tảng sẵn sàng. Chọn theo đề xuất của một nhóm nhiệt tình mà không có baseline sẽ khiến kết quả khó đánh giá. Đặt mục tiêu “giảm MTTR 30%” mà không xác định cách tính, loại incident và chất lượng dữ liệu có thể khuyến khích phân loại severity thấp hoặc đóng incident sớm.
+A good pilot service lets the organization test processes, roles, tools, measurement data, and training within a controllable scope. However, picking the easiest service can yield overly optimistic results, while picking the most critical service can expose the program to excessive risk before foundational capabilities are ready. Picking based solely on an enthusiastic team without a baseline makes results difficult to evaluate. Setting a goal to "reduce MTTR by 30%" without defining the calculation, incident types, and data quality can incentivize under-classifying severity or closing incidents prematurely.
 
-**Chọn pilot là quyết định cân bằng giữa giá trị học hỏi, mức độ đại diện, khả năng đo lường, sự sẵn sàng và rủi ro.** Trước khi bắt đầu, cần xác định kết quả mà chương trình muốn cải thiện, chọn một dịch vụ có owner và dữ liệu đủ tin cậy, ghi baseline, đặt outcome metrics cùng safety guardrails, rồi xác định trước điều kiện tiếp tục, điều chỉnh, dừng hoặc mở rộng. Một pilot thành công phải tạo bằng chứng có thể kiểm tra và bài học có thể áp dụng cho dịch vụ khác.
+**Selecting a pilot is a balancing decision across learning value, representativeness, measurability, readiness, and risk.** Before starting, define the outcomes the program aims to improve, pick a service with clear ownership and sufficiently reliable data, record a baseline, set outcome metrics alongside safety guardrails, and predefine criteria to continue, adjust, stop, or expand. A successful pilot must produce verifiable evidence and lessons applicable to other services.
 
-Bài học thuộc chương **Lộ trình áp dụng** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này giúp lập chương trình thí điểm để đưa các năng lực đó vào vận hành có thứ tự, có người chịu trách nhiệm và có tiêu chí thành công đo được.
+This lesson belongs to the **Adoption Roadmap** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact severity classification, and Incident Command organization through investigation, mitigation, and recovery verification, while developing emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson helps establish a pilot program to put those capabilities into operation in an orderly way, with accountable owners and measurable success criteria.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định kết quả kinh doanh và vận hành mà chương trình incident management cần cải thiện.
-2. Đánh giá dịch vụ ứng viên theo giá trị học hỏi, mức độ đại diện, readiness, khả năng đo lường và rủi ro.
-3. Áp dụng các điều kiện loại trừ trước khi chấm điểm để không chọn pilot thiếu ownership hoặc không thể vận hành an toàn.
-4. Chọn phạm vi pilot đủ nhỏ để kiểm soát nhưng đủ thực tế để tạo bài học có thể nhân rộng.
-5. Xác định baseline, nguồn dữ liệu, định nghĩa metric và giới hạn so sánh.
-6. Viết mục tiêu SMART và acceptance criteria cho outcome, adoption và safety.
-7. Phân biệt outcome metrics, process metrics, leading indicators và guardrails.
-8. Đặt mục tiêu định lượng dựa trên baseline và risk, không sao chép target tùy tiện.
-9. Thiết kế lộ trình triển khai theo discovery, baseline, readiness, dry run, live pilot và review.
-10. Phân công sponsor, service owner, incident lead, measurement owner và các domain owner.
-11. Đặt go/no-go, pause, rollback và expansion gates.
-12. Đánh giá kết quả mà không nhầm tương quan với quan hệ nhân quả hoặc khuyến khích gaming.
-13. Chuyển finding thành action có owner, deadline và acceptance criteria.
-14. Quyết định mở rộng, điều chỉnh hoặc dừng pilot dựa trên bằng chứng.
+1. Define the business and operational outcomes an incident management program needs to improve.
+2. Evaluate candidate services on learning value, representativeness, readiness, measurability, and risk.
+3. Apply exclusion gates before scoring so you do not select a pilot lacking ownership or safe operability.
+4. Choose a pilot scope small enough to control yet realistic enough to generate replicable lessons.
+5. Define baselines, data sources, metric definitions, and comparison limitations.
+6. Write SMART objectives and acceptance criteria for outcomes, adoption, and safety.
+7. Distinguish outcome metrics, process metrics, leading indicators, and guardrails.
+8. Set quantitative targets grounded in baselines and risk rather than copying arbitrary targets.
+9. Design a rollout path across discovery, baseline, readiness, dry run, live pilot, and review.
+10. Assign sponsors, service owners, incident leads, measurement owners, and domain owners.
+11. Set go/no-go, pause, rollback, and expansion gates.
+12. Evaluate results without confusing correlation with causation or incentivizing gaming.
+13. Translate findings into actions with owners, deadlines, and acceptance criteria.
+14. Decide whether to expand, adjust, or stop a pilot based on evidence.
 
-## 2. Bắt đầu từ kết quả cần cải thiện
+## 2. Start From the Outcomes to Improve
 
-### 2.1. Không bắt đầu bằng danh sách công cụ
+### 2.1. Do Not Start With a Tool List
 
-Một chương trình có thể mua incident platform, triển khai paging, tạo template postmortem và viết runbook mới nhưng vẫn không cải thiện phản ứng nếu vấn đề thực sự là:
-- Không ai có authority rõ để điều phối.
-- Alert không gắn với customer impact hoặc service ownership.
-- Responder không biết khi nào nâng severity.
-- Các workstream thay đổi hệ thống thiếu phối hợp.
-- Handoff làm mất decision hoặc action đang mở.
-- Recovery được tuyên bố dựa trên dashboard kỹ thuật mà thiếu data/business verification.
-- Postmortem có nội dung nhưng action không được hoàn tất.
-- Nhóm không được diễn tập hoặc không có thời gian thực hành.
+A program can purchase an incident platform, deploy paging, create postmortem templates, and write new runbooks yet still fail to improve response if the real problems are:
+- No one has clear authority to coordinate.
+- Alerts are not tied to customer impact or service ownership.
+- Responders do not know when to escalate severity.
+- System change workstreams lack coordination.
+- Handoffs lose open decisions or actions.
+- Recovery is declared based on technical dashboards without data/business verification.
+- Postmortems have content, but actions are never completed.
+- Teams have not practiced or lack time to rehearse.
 
-Hãy mô tả thay đổi mong muốn trong hành vi và kết quả vận hành trước khi chọn công cụ hoặc dịch vụ.
+Describe the desired changes in behavior and operational outcomes before selecting tools or services.
 
-### 2.2. Chọn một vấn đề ưu tiên
+### 2.2. Select a Priority Problem
 
-Ví dụ các vấn đề có thể chọn:
-- Critical alert không được ACK trong thời gian mục tiêu.
-- Incident được khai báo muộn vì không rõ severity criteria.
-- Không có IC hoặc command structure khi nhiều nhóm tham gia.
-- Customer update thiếu owner hoặc trễ cam kết.
-- Handoff giữa ca không có read-back và action acceptance.
-- Mitigation gây sự cố thứ cấp do thiếu change coordination.
-- Recovery thiếu xác minh dữ liệu hoặc user journey.
-- Postmortem/action follow-up không nhất quán.
-- Runbook chỉ tác giả mới sử dụng được.
-- Integration event/paging bị duplicate hoặc không có fallback.
+Examples of problems you might choose:
+- Critical alerts are not acknowledged within the target window.
+- Incidents are declared late due to unclear severity criteria.
+- No IC or command structure exists when multiple teams engage.
+- Customer updates lack owners or miss commitments.
+- Shift handoffs lack read-back and action acceptance.
+- Mitigations cause secondary incidents due to poor change coordination.
+- Recovery lacks data or user-journey verification.
+- Postmortem/action follow-up is inconsistent.
+- Runbooks are usable only by their authors.
+- Event/paging integrations produce duplicates or lack fallbacks.
 
-Không cố giải quyết tất cả trong một pilot. Chọn một đến ba vấn đề có quan hệ rõ, có owner và có thể đo bằng dữ liệu hiện có hoặc có thể bổ sung an toàn.
+Do not try to solve everything in one pilot. Pick one to three clearly related problems that have owners and can be measured with existing data or safely instrumented.
 
-### 2.3. Viết outcome statement
+### 2.3. Write an Outcome Statement
 
-Một outcome statement nên nêu:
-- Đối tượng và phạm vi.
-- Vấn đề hiện tại.
-- Hành vi/kết quả muốn thay đổi.
-- Thời hạn đánh giá.
-- Metric và guardrail.
+An outcome statement should specify:
+- Subject and scope.
+- Current problem.
+- Behavior/outcome to change.
+- Evaluation timeframe.
+- Metrics and guardrails.
 
-Ví dụ:
+Example:
 
-> Trong phạm vi dịch vụ Checkout API, cải thiện khả năng nhận diện và điều phối major incident bằng severity criteria, IC roster, decision log và handoff chuẩn; đánh giá sau giai đoạn pilot bằng thời gian từ alert đủ điều kiện đến incident declaration, tỷ lệ critical page được ACK, độ đầy đủ của handoff và tỷ lệ recovery có business/data verification. Không làm tăng customer impact, false page hoặc thay đổi trái authority.
+> Within the scope of the Checkout API service, improve major incident identification and coordination through severity criteria, an IC roster, a decision log, and standardized handoffs; evaluate after the pilot period by time from qualifying alert to incident declaration, percentage of critical pages acknowledged, handoff completeness, and percentage of recoveries with business/data verification. Do not increase customer impact, false pages, or unauthorized changes.
 
-Outcome này cụ thể hơn mục tiêu “triển khai incident management cho Checkout”.
+This outcome is more concrete than a goal to "implement incident management for Checkout."
 
-## 3. Tiêu chí chọn dịch vụ thí điểm
+## 3. Pilot Service Selection Criteria
 
-### 3.1. Giá trị học hỏi và mức độ đại diện
+### 3.1. Learning Value and Representativeness
 
-Dịch vụ nên giúp kiểm tra một số năng lực sẽ dùng lại ở nhiều nơi:
-- Có dependency nội bộ hoặc bên thứ ba.
-- Có on-call và các vai trò cần phối hợp.
-- Có customer/business impact đo được.
-- Có alert, telemetry và incident history.
-- Có mitigation/recovery path.
-- Có ít nhất một tình huống cần phối hợp giữa nhiều nhóm.
-- Có thể thử runbook, communication và postmortem trong phạm vi pilot.
+The service should help test capabilities that will be reused broadly:
+- Has internal or third-party dependencies.
+- Has on-call rotations and roles needing coordination.
+- Has measurable customer/business impact.
+- Has alerts, telemetry, and incident history.
+- Has mitigation/recovery paths.
+- Has at least one scenario requiring cross-team coordination.
+- Allows testing runbooks, communication, and postmortems within pilot scope.
 
-Một service quá đơn giản có thể không bộc lộ coordination gap. Một service quá phức tạp có thể khiến pilot bị chi phối bởi kiến trúc đặc thù. Chọn service đủ đại diện cho nhóm dịch vụ mà chương trình muốn mở rộng.
+An overly simple service may not expose coordination gaps. An overly complex service may cause the pilot to be dominated by bespoke architecture. Choose a service representative of the group of services the program intends to scale to.
 
-### 3.2. Readiness của service owner và đội vận hành
+### 3.2. Readiness of the Service Owner and Operations Team
 
-Đánh giá:
-- Có service owner và backup rõ không?
-- Có primary/secondary on-call roster?
-- Có người có thể làm IC hoặc được đào tạo?
-- Có domain owner cho application, platform, database, network, security và business?
-- Có kênh liên lạc và escalation dự phòng?
-- Có runbook hiện hành?
-- Có quyền truy cập hợp lệ cho người trực?
-- Có capacity tham gia training, exercise và review?
-- Có sponsor sẵn sàng xử lý blocker liên nhóm?
+Evaluate:
+- Are a service owner and backup clearly assigned?
+- Is there a primary/secondary on-call roster?
+- Are there people who can serve as IC or be trained?
+- Are there domain owners for application, platform, database, network, security, and business?
+- Are there communication channels and backup escalation paths?
+- Do current runbooks exist?
+- Do on-call responders have valid access permissions?
+- Is there capacity to participate in training, exercises, and reviews?
+- Is there a sponsor ready to clear cross-team blockers?
 
-Readiness không đòi hỏi mọi thứ hoàn hảo. Pilot có thể được chọn để sửa một số gap, nhưng không nên bắt đầu nếu không có người chịu trách nhiệm hoặc không thể dừng an toàn.
+Readiness does not demand perfection. A pilot can be chosen to fix some gaps, but it should not start if nobody is accountable or if it cannot be stopped safely.
 
-### 3.3. Khả năng đo lường
+### 3.3. Measurability
 
-Ưu tiên dịch vụ có:
-- Incident records và timestamp đủ tin cậy.
-- Severity và incident type được phân loại tương đối nhất quán.
+Prefer services with:
+- Sufficiently reliable incident records and timestamps.
+- Relatively consistent severity and incident-type classification.
 - Paging delivery/ACK data.
 - Monitoring/alert history.
 - Deployment/change records.
 - Customer/business impact signals.
-- Action tracking và postmortem history.
-- Dữ liệu có thể truy cập theo policy.
+- Action tracking and postmortem history.
+- Data accessible under policy.
 
-Nếu dữ liệu chưa đủ, có thể bổ sung instrumentation trước pilot. Ghi rõ metric nào chưa đáng tin; không tạo baseline giả từ log không đầy đủ.
+If data is insufficient, add instrumentation before the pilot. Explicitly document which metrics are unreliable; do not construct fake baselines from incomplete logs.
 
-### 3.4. Mức độ rủi ro và khả năng kiểm soát
+### 3.4. Risk Level and Controllability
 
-Xem xét:
-- Business criticality và blast radius.
-- Data sensitivity, privacy và security constraints.
+Consider:
+- Business criticality and blast radius.
+- Data sensitivity, privacy, and security constraints.
 - Regulatory/contractual obligations.
 - Dependency complexity.
 - Release/change frequency.
-- Khả năng rollback hoặc forward-fix.
-- Mức độ ổn định của kiến trúc.
-- Mùa cao điểm, freeze window hoặc migration lớn.
-- Khả năng tạo test/synthetic scenario mà không tác động khách hàng.
+- Rollback or forward-fix capability.
+- Architectural stability.
+- Peak seasons, freeze windows, or major migrations.
+- Ability to run tests/synthetic scenarios without impacting customers.
 
-Dịch vụ critical không tự động bị loại. Nó có thể là pilot phù hợp nếu có sponsorship, guardrails và readiness đủ mạnh. Ngược lại, service ít critical nhưng không có owner hoặc telemetry vẫn có thể là lựa chọn kém.
+Critical services are not automatically excluded. They can be good pilots if sponsorship, guardrails, and readiness are strong enough. Conversely, a low-criticality service without an owner or telemetry may still be a poor choice.
 
-## 4. Điều kiện loại trừ trước khi chấm điểm
+## 4. Exclusion Gates Before Scoring
 
-Một số điều kiện nên là gate, không nên bù bằng điểm cao ở tiêu chí khác.
+Certain conditions should act as gates rather than being offset by high scores on other criteria.
 
-Không chọn pilot production cho tới khi có phương án xử lý nếu:
-- Không xác định được accountable service owner.
-- Không có người chịu trách nhiệm on-call/escalation.
-- Không có authority hoặc contact để phê duyệt mitigation quan trọng.
-- Không thể truy cập evidence cần thiết theo policy.
-- Không có cách nhận diện customer impact hoặc xác minh recovery.
-- Exercise/change có thể gây side effect nhưng không có stop/rollback path.
-- Dịch vụ đang trong migration lớn hoặc incident kéo dài làm baseline không ổn định, trừ khi chính đó là mục tiêu có phê duyệt riêng.
-- Data/security/legal restriction chưa được giải quyết.
-- Sponsor không thể cung cấp thời gian và nguồn lực tối thiểu.
+Do not select a production pilot until remediation plans exist if:
+- No accountable service owner is identified.
+- No one is accountable for on-call/escalation.
+- No authority or contact exists to approve critical mitigations.
+- Necessary evidence cannot be accessed under policy.
+- There is no way to detect customer impact or verify recovery.
+- Exercises/changes could cause side effects without a stop/rollback path.
+- The service is undergoing a major migration or prolonged incident making the baseline unstable, unless that itself is an explicitly approved objective.
+- Data/security/legal restrictions remain unresolved.
+- The sponsor cannot provide minimal time and resources.
 
-Nếu một gate chưa đạt, ghi gap, owner và điều kiện để đủ readiness. Có thể thực hiện discovery hoặc tabletop ở mức không tác động hệ thống trong lúc chuẩn bị.
+If a gate fails, log the gap, owner, and conditions to achieve readiness. Non-impacting discovery or tabletop work can still proceed during preparation.
 
-## 5. Ma trận chấm điểm dịch vụ ứng viên
+## 5. Candidate Service Scoring Matrix
 
-### 5.1. Thang điểm
+### 5.1. Scoring Scale
 
-Chấm từng tiêu chí từ 1 đến 5:
-- **1 — Rất yếu:** thiếu năng lực/dữ liệu, khó kiểm soát.
-- **2 — Yếu:** có một phần nhưng phụ thuộc cá nhân hoặc chưa ổn định.
-- **3 — Đạt cơ bản:** có owner và quy trình tối thiểu, còn gap có thể xử lý.
-- **4 — Tốt:** được duy trì, có bằng chứng và backup.
-- **5 — Rất tốt:** được thực hành, đo lường và kiểm chứng định kỳ.
+Score each criterion from 1 to 5:
+- **1 — Very weak:** lacks capability/data, hard to control.
+- **2 — Weak:** partially present but individual-dependent or unstable.
+- **3 — Basic pass:** owner and minimal process exist, manageable gaps remain.
+- **4 — Good:** maintained, backed by evidence and backups.
+- **5 — Very good:** practiced, measured, and periodically verified.
 
-Không dùng điểm để thay thế gate về safety, ownership hoặc authority.
+Never use scores to override gates on safety, ownership, or authority.
 
-### 5.2. Tiêu chí và trọng số minh họa
+### 5.2. Illustrative Criteria and Weights
 
-| Tiêu chí | Trọng số | Câu hỏi đánh giá |
+| Criterion | Weight | Assessment Question |
 | --- | ---: | --- |
-| Learning value / representativeness | 20% | Có đại diện cho loại service và dependency cần mở rộng? |
-| Ownership / leadership readiness | 15% | Owner, on-call, IC candidate và sponsor rõ? |
-| Observability / measurement readiness | 15% | Có baseline và evidence đủ tin cậy? |
-| Operational process readiness | 15% | Có runbook, escalation, change control và recovery path? |
-| Cross-team coordination value | 10% | Có tương tác workstream đủ để kiểm tra phối hợp? |
-| Risk controllability | 15% | Có scope, test safety, rollback và domain authority? |
-| Capacity / adoption commitment | 10% | Nhóm có thời gian và cam kết tham gia? |
-| **Tổng** | **100%** | |
+| Learning value / representativeness | 20% | Does it represent the service types and dependencies needing expansion? |
+| Ownership / leadership readiness | 15% | Are owner, on-call, IC candidates, and sponsor clear? |
+| Observability / measurement readiness | 15% | Are baseline and evidence sufficiently reliable? |
+| Operational process readiness | 15% | Do runbooks, escalation, change control, and recovery paths exist? |
+| Cross-team coordination value | 10% | Is there enough workstream interaction to test coordination? |
+| Risk controllability | 15% | Are scope, test safety, rollback, and domain authority in place? |
+| Capacity / adoption commitment | 10% | Does the team have time and commitment to participate? |
+| **Total** | **100%** | |
 
-Điểm tổng có thể tính:
+The total score can be calculated as:
 
 \[
 \text{Weighted Score}=\sum_i \left(\frac{\text{Score}_i}{5}\times \text{Weight}_i\right)
 \]
 
-Kết quả nằm trong khoảng 0–100. Trọng số là ví dụ; chương trình phải điều chỉnh theo mục tiêu, criticality và loại service.
+Results fall in the 0–100 range. Weights are illustrative; programs must adjust them based on objectives, criticality, and service type.
 
-### 5.3. Ví dụ chấm điểm
+### 5.3. Scoring Example
 
-| Tiêu chí | Trọng số | Service A | Service B | Service C |
+| Criterion | Weight | Service A | Service B | Service C |
 | --- | ---: | ---: | ---: | ---: |
-| Đại diện/học hỏi | 20 | 5 | 3 | 4 |
+| Representativeness/learning | 20 | 5 | 3 | 4 |
 | Ownership/readiness | 15 | 4 | 5 | 2 |
 | Observability | 15 | 4 | 4 | 2 |
 | Process readiness | 15 | 3 | 5 | 2 |
@@ -197,266 +197,266 @@ Kết quả nằm trong khoảng 0–100. Trọng số là ví dụ; chương tr
 | Capacity/commitment | 10 | 4 | 5 | 2 |
 | **Weighted score** | **100** | **81** | **82** | **52** |
 
-Service A và B có điểm gần nhau nhưng đem lại giá trị khác nhau. A có giá trị học hỏi về phối hợp cao hơn; B sẵn sàng vận hành hơn. Nếu mục tiêu pilot là kiểm tra phối hợp nhiều workstream, A có thể phù hợp hơn khi risk gate đạt. Nếu mục tiêu là kiểm chứng quy trình cơ bản và đo baseline nhanh, B có thể phù hợp hơn. Service C có điểm thấp và ownership/observability/risk gap cần giải quyết trước.
+Services A and B have similar scores but offer different value. A has higher coordination learning value; B is more operationally ready. If the pilot goal is testing multi-workstream coordination, A may be better once risk gates pass. If the goal is validating basic processes and measuring a quick baseline, B may be better. Service C scores low and has ownership/observability/risk gaps that must be resolved first.
 
-### 5.4. Cách diễn giải điểm
+### 5.4. Interpreting Scores
 
-Một ngưỡng minh họa:
-- 80–100: ứng viên ưu tiên nếu tất cả gates đạt.
-- 65–79: có thể chọn với điều kiện readiness/action plan rõ.
-- Dưới 65: ưu tiên khắc phục gap trước.
+An illustrative threshold:
+- 80–100: priority candidate if all gates pass.
+- 65–79: selectable with a clear readiness/action plan.
+- Below 65: prioritize gap remediation first.
 
-Không xem đây là chuẩn phổ quát. Một dịch vụ có điểm cao nhưng fail safety gate vẫn không được đưa vào pilot production.
+Do not treat this as a universal standard. A high-scoring service that fails a safety gate must still not enter a production pilot.
 
-## 6. Chọn phạm vi pilot vừa đủ
+## 6. Choosing a Right-Sized Pilot Scope
 
-### 6.1. Phạm vi nên có ranh giới
+### 6.1. Scope Must Have Clear Boundaries
 
-Ghi rõ:
-- Service và subservice.
-- Environment.
-- Region/tenant/cohort.
-- Incident type/severity được bao phủ.
-- Team và role tham gia.
-- Các năng lực nằm trong pilot.
-- Các năng lực chưa nằm trong pilot.
-- Dependency bên ngoài.
-- Thời gian và giờ hỗ trợ.
-- Dữ liệu và kênh được phép sử dụng.
+Explicitly state:
+- Services and subservices.
+- Environments.
+- Regions/tenants/cohorts.
+- Incident types/severities covered.
+- Participating teams and roles.
+- Capabilities included in the pilot.
+- Capabilities excluded from the pilot.
+- External dependencies.
+- Timeframes and support hours.
+- Permitted data and channels.
 
-### 6.2. Chọn một lát cắt có ý nghĩa
+### 6.2. Pick a Meaningful Slice
 
-Ví dụ scope ban đầu:
-- Một service production có on-call roster.
-- Hai loại incident phổ biến và một scenario major incident.
-- Severity assessment, IC activation, paging/handoff, communication, recovery verification và postmortem.
-- Tabletop và simulation trong staging.
-- Không tự động thực hiện destructive remediation.
-- Controlled fault injection chỉ ở staging sau khi safety gate đạt.
+Example initial scope:
+- One production service with an on-call roster.
+- Two common incident types and one major incident scenario.
+- Severity assessment, IC activation, paging/handoff, communication, recovery verification, and postmortem.
+- Tabletops and staging simulations.
+- No automated destructive remediation.
+- Controlled fault injection in staging only after safety gates pass.
 
-Scope này đủ để kiểm tra chuỗi ứng phó nhưng vẫn giới hạn blast radius.
+This scope suffices to test the response chain while bounding the blast radius.
 
-### 6.3. Tránh scope quá nhỏ hoặc quá rộng
+### 6.3. Avoid Scopes That Are Too Narrow or Too Broad
 
-Quá nhỏ:
-- Chỉ viết template nhưng không thử trong incident/drill.
-- Chỉ đo alert ACK mà không xem incident declaration hoặc action.
-- Chỉ kiểm tra một cá nhân, không kiểm tra handoff và backup.
+Too narrow:
+- Writing templates without testing them in incidents/drills.
+- Measuring only alert ACK without examining incident declaration or actions.
+- Testing a single individual without testing handoffs and backups.
 
-Quá rộng:
-- Cùng lúc thay toàn bộ incident platform, paging, monitoring, org chart và mọi runbook.
-- Nhiều service có maturity khác nhau nhưng dùng một target duy nhất.
-- Đưa tất cả severity và mọi failure mode vào một pilot.
-- Không đủ thời gian phân tích kết quả.
+Too broad:
+- Simultaneously replacing the entire incident platform, paging, monitoring, org chart, and all runbooks.
+- Applying a single target across multiple services with differing maturities.
+- Putting all severities and all failure modes into one pilot.
+- Leaving insufficient time to analyze results.
 
-## 7. Xây dựng baseline trước khi thay đổi
+## 7. Establishing a Baseline Before Making Changes
 
-### 7.1. Vì sao baseline quan trọng?
+### 7.1. Why Baselines Matter
 
-Không có baseline, nhóm không thể biết thay đổi đã tạo ra tiến bộ hay chỉ thay đổi cách ghi nhận. Ví dụ, số incident tăng có thể do detection tốt hơn; MTTR giảm có thể do incident nhẹ hơn; page ACK nhanh hơn có thể vì roster được thu hẹp nhưng coverage giảm.
+Without a baseline, teams cannot tell whether changes produced real improvement or merely changed how events are recorded. For example, rising incident counts might reflect better detection; lower MTTR might reflect milder incidents; faster page ACKs might result from narrowing the roster while reducing coverage.
 
-Baseline giúp:
-- Hiểu mức hiện tại.
-- Xác định metric có chất lượng đủ dùng không.
-- Chọn target thực tế.
-- So sánh theo incident type/severity.
-- Phát hiện tác động phụ.
-- Giải thích giới hạn khi đánh giá.
+Baselines help:
+- Understand the current level.
+- Determine whether metrics have usable quality.
+- Set realistic targets.
+- Compare by incident type/severity.
+- Detect side effects.
+- Explain limitations during evaluation.
 
-### 7.2. Chọn khoảng thời gian baseline
+### 7.2. Choosing the Baseline Window
 
-Khoảng baseline phụ thuộc tần suất incident và seasonality. Có thể dùng một cửa sổ vài tuần đến vài tháng nếu dữ liệu đủ; với service ít incident, bổ sung historical data, synthetic tests và tabletop results. Ghi rõ thay đổi lớn trong khoảng baseline như migration, peak season, provider outage hoặc thay đổi traffic.
+The baseline window depends on incident frequency and seasonality. A window of several weeks to several months can be used if data suffices; for low-incident services, supplement with historical data, synthetic tests, and tabletop results. Record major changes during the baseline window such as migrations, peak seasons, provider outages, or traffic shifts.
 
-Không kéo dài baseline chỉ để có số đẹp nếu dữ liệu hiện tại đã đủ trả lời câu hỏi. Cũng không so sánh hai giai đoạn có traffic, severity mix hoặc business calendar rất khác mà không điều chỉnh.
+Do not extend a baseline solely to get nicer numbers if current data already answers the question. Likewise, do not compare two periods with vastly different traffic, severity mixes, or business calendars without adjustment.
 
-### 7.3. Kiểm tra chất lượng dữ liệu
+### 7.3. Checking Data Quality
 
-- Timestamp có timezone và đồng bộ?
-- Incident start/detection/declaration/resolution có định nghĩa thống nhất?
-- Severity được phân loại nhất quán?
-- Có incident bị gộp hoặc tách?
-- Paging data có đủ delivery và ACK?
-- Action owner/due/completion có lưu?
-- Recovery có technical và business/data verification?
-- Missing data được ghi rõ?
-- Có alert mute/suppression hoặc tooling migration trong kỳ?
+- Are timestamps timezone-aware and synchronized?
+- Do incident start, detection, declaration, and resolution have consistent definitions?
+- Is severity classified consistently?
+- Have incidents been merged or split?
+- Does paging data capture both delivery and ACK?
+- Are action owners, due dates, and completion tracked?
+- Does recovery include both technical and business/data verification?
+- Is missing data explicitly noted?
+- Were alerts muted/suppressed or tooling migrated during the period?
 
-Nếu metric không đáng tin, đưa việc cải thiện data quality thành workstream của pilot.
+If metrics are unreliable, make data quality improvement a pilot workstream.
 
-## 8. Thiết kế tiêu chí thành công đo được
+## 8. Designing Measurable Success Criteria
 
-### 8.1. SMART objective
+### 8.1. SMART Objectives
 
-Một mục tiêu tốt:
-- **Specific:** nói rõ hành vi/kết quả.
-- **Measurable:** có metric, denominator và nguồn dữ liệu.
-- **Achievable:** phù hợp baseline và nguồn lực.
-- **Relevant:** gắn với incident response outcome.
-- **Time-bound:** có mốc đánh giá.
+A good objective is:
+- **Specific:** states exact behaviors/outcomes.
+- **Measurable:** specifies metric, denominator, and data source.
+- **Achievable:** fits baseline and resources.
+- **Relevant:** ties to incident response outcomes.
+- **Time-bound:** includes an evaluation milestone.
 
-Ví dụ:
+Example:
 
-> Trong 8 tuần pilot, ít nhất 90% critical page đủ điều kiện có ACK hoặc escalation được ghi nhận theo policy; ít nhất 90% major incident trong phạm vi có IC được chỉ định và decision log; 100% incident được tuyên bố recovered phải có evidence phù hợp với recovery gates. Các mục tiêu là ngưỡng minh họa, cần hiệu chỉnh theo baseline và policy thực tế.
+> During the 8-week pilot, at least 90% of eligible critical pages have an ACK or escalation recorded per policy; at least 90% of in-scope major incidents have an assigned IC and decision log; 100% of incidents declared recovered must include evidence satisfying recovery gates. Targets are illustrative thresholds and must be calibrated to actual baselines and policies.
 
-### 8.2. Phân biệt các loại tiêu chí
+### 8.2. Distinguishing Criterion Types
 
-| Loại | Trả lời câu hỏi | Ví dụ |
+| Type | Answers the Question | Example |
 | --- | --- | --- |
-| Outcome | Kết quả vận hành có tốt hơn? | Giảm thời gian từ detection đủ điều kiện đến mitigation bắt đầu |
-| Process | Quy trình có được thực hiện? | Tỷ lệ incident có IC, scribe và decision log |
-| Adoption | Nhóm có dùng năng lực mới? | Tỷ lệ on-call hoàn thành training và drill |
-| Quality | Thực hiện có đúng và đầy đủ? | Handoff completeness, recovery evidence |
-| Safety guardrail | Có tác động phụ không chấp nhận? | Không tăng customer impact hoặc unauthorized change |
-| Sustainability | Có duy trì được? | Owner, review cadence, action closure |
+| Outcome | Are operational results better? | Reduced time from qualifying detection to mitigation start |
+| Process | Is the process being followed? | Percentage of incidents with IC, scribe, and decision log |
+| Adoption | Is the team using new capabilities? | Percentage of on-call staff completing training and drills |
+| Quality | Is execution accurate and complete? | Handoff completeness, recovery evidence |
+| Safety guardrail | Are there unacceptable side effects? | No increase in customer impact or unauthorized changes |
+| Sustainability | Can this be maintained? | Owners, review cadence, action closure |
 
-Không dùng một metric duy nhất để đại diện toàn bộ thành công.
+Never use a single metric to represent overall success.
 
-### 8.3. Định nghĩa metric trước khi đo
+### 8.3. Define Metrics Before Measuring
 
-Mỗi metric cần:
-- Tên và mục đích.
+Each metric needs:
+- Name and purpose.
 - Numerator/denominator.
 - Inclusion/exclusion criteria.
-- Start/end timestamp.
+- Start/end timestamps.
 - Severity/incident type.
 - Source of truth.
 - Owner.
 - Frequency.
 - Segmentation.
-- Data quality caveat.
-- Target và guardrail.
+- Data quality caveats.
+- Targets and guardrails.
 
-Ví dụ:
+Example:
 
 **Critical page ACK rate**
 
 \[
-\text{ACK Rate}=\frac{\text{Số critical page được ACK trong policy window}}{\text{Tổng critical page đủ điều kiện}}\times100\%
+\text{ACK Rate}=\frac{\text{Critical pages acknowledged within policy window}}{\text{Total eligible critical pages}}\times100\%
 \]
 
-Phải xác định page được gửi tới ai, ACK là explicit acknowledgement hay chỉ delivery, cách xử lý escalation và các trường hợp test/duplicate.
+Define who pages are sent to, whether ACK means explicit acknowledgement rather than mere delivery, how escalations are counted, and how test/duplicate pages are handled.
 
-### 8.4. Metric không được khuyến khích gaming
+### 8.4. Metrics Must Not Encourage Gaming
 
-Nếu chỉ đặt mục tiêu giảm MTTR, team có thể:
-- Khai báo incident muộn hơn.
-- Chọn severity thấp hơn.
-- Đóng incident trước khi data verification xong.
-- Gộp incident khác nhau.
-- Không ghi incident nhỏ.
-- Tối ưu workaround ngắn hạn thay vì xử lý root cause.
+If you set only an MTTR reduction target, teams may:
+- Declare incidents later.
+- Choose lower severities.
+- Close incidents before data verification finishes.
+- Merge distinct incidents.
+- Omit minor incidents.
+- Optimize short-term workarounds instead of addressing root causes.
 
-Ghép metric với guardrail: detection timeliness, customer impact, reopening, data integrity, severity distribution, post-incident action quality và customer communication.
+Pair metrics with guardrails: detection timeliness, customer impact, reopenings, data integrity, severity distribution, post-incident action quality, and customer communication.
 
-## 9. Bộ metric tham khảo cho incident management pilot
+## 9. Reference Metric Set for an Incident Management Pilot
 
-| Năng lực | Metric | Cách diễn giải |
+| Capability | Metric | Interpretation |
 | --- | --- | --- |
-| Detection | Time to detect / alert coverage | Hệ thống phát hiện sớm và đúng phạm vi? |
-| Declaration | Time from qualifying signal to incident declaration | Nhóm có nhận diện và kích hoạt đúng lúc? |
-| Command | IC assignment rate / time to assign | Có command owner rõ? |
-| Paging | Delivery, ACK và escalation rate | Người phù hợp có nhận và xác nhận? |
-| Coordination | Handoff completeness / unowned action rate | Context và ownership có được duy trì? |
-| Decision | Decision log completeness / approval traceability | Quyết định có authority và rationale? |
-| Mitigation | Time to first safe mitigation / rollback rate | Có giảm impact mà không tạo rủi ro mới? |
-| Communication | Update timeliness, completeness, correction rate | Stakeholder nhận thông tin đúng lúc và chính xác? |
-| Recovery | Recovery verification coverage / reopen rate | Đã xác minh service, business và data? |
-| Learning | Postmortem completion / action verification rate | Bài học có biến thành cải tiến? |
-| Runbook | Independent task success / critical error rate | Người trực có thể dùng runbook? |
-| Readiness | Exercise coverage / competency evidence | Vai trò có được thực hành? |
+| Detection | Time to detect / alert coverage | Does the system detect early and with accurate scope? |
+| Declaration | Time from qualifying signal to incident declaration | Does the team recognize and activate promptly? |
+| Command | IC assignment rate / time to assign | Is there a clear command owner? |
+| Paging | Delivery, ACK, and escalation rates | Do the right people receive and acknowledge pages? |
+| Coordination | Handoff completeness / unowned action rate | Are context and ownership maintained? |
+| Decision | Decision log completeness / approval traceability | Do decisions have authority and rationale? |
+| Mitigation | Time to first safe mitigation / rollback rate | Is impact reduced without introducing new risk? |
+| Communication | Update timeliness, completeness, correction rate | Do stakeholders get accurate, timely updates? |
+| Recovery | Recovery verification coverage / reopen rate | Are service, business, and data verified? |
+| Learning | Postmortem completion / action verification rate | Do lessons turn into improvements? |
+| Runbook | Independent task success / critical error rate | Can on-call staff use the runbook? |
+| Readiness | Exercise coverage / competency evidence | Have roles been practiced? |
 
-### 9.1. Dùng median, percentile và segmentation
+### 9.1. Use Medians, Percentiles, and Segmentation
 
-Incident duration thường lệch mạnh do một số major incident rất dài. Báo cáo median và percentile phù hợp, đồng thời phân tích theo severity, incident type, service path và business impact. Không chỉ dùng average nếu outlier làm sai cách diễn giải.
+Incident durations are heavily skewed by a few very long major incidents. Report appropriate medians and percentiles, and segment by severity, incident type, service path, and business impact. Do not rely solely on averages when outliers distort interpretation.
 
-### 9.2. Đếm theo exposure
+### 9.2. Normalize by Exposure
 
-Nếu traffic hoặc số transaction thay đổi lớn, số incident tuyệt đối có thể gây hiểu nhầm. Khi phù hợp, theo dõi:
-- Incident trên mỗi service-month.
+If traffic or transaction volumes shift significantly, absolute incident counts can mislead. Where appropriate, track:
+- Incidents per service-month.
 - Customer-impact minutes.
 - Failed transaction rate.
-- Critical page trên mỗi on-call shift.
-- Incident trên mỗi triệu request hoặc một đơn vị exposure phù hợp.
+- Critical pages per on-call shift.
+- Incidents per million requests or another appropriate exposure unit.
 
-Không tạo normalization phức tạp nếu denominator không đáng tin.
+Avoid complex normalization if denominators are unreliable.
 
-## 10. Đặt guardrails và điều kiện dừng
+## 10. Setting Guardrails and Stop Conditions
 
-### 10.1. Guardrails bảo vệ khách hàng và hệ thống
+### 10.1. Guardrails Protecting Customers and Systems
 
-Ví dụ:
-- Không có customer impact ngoài scope đã được phê duyệt do hoạt động pilot.
-- Không có unauthorized production change.
-- Không làm giảm security/privacy control.
-- Không làm tăng data loss, duplicate transaction hoặc reconciliation gap.
-- Không giảm alert coverage để đạt ACK/MTTR target.
-- Không tăng false page đến mức gây alert fatigue.
-- Không tuyên bố recovery khi acceptance criteria chưa đạt.
-- Không sử dụng dữ liệu thật trong exercise nếu không có authority.
-- Không để training/drill làm suy giảm coverage của ca trực.
+Examples:
+- No customer impact outside approved scope caused by pilot activities.
+- No unauthorized production changes.
+- No degradation of security/privacy controls.
+- No increase in data loss, duplicate transactions, or reconciliation gaps.
+- No reduction in alert coverage to hit ACK/MTTR targets.
+- No increase in false pages to alert-fatigue levels.
+- No recovery declarations before acceptance criteria are met.
+- No use of real customer data in exercises without authorization.
+- No degradation of shift on-call coverage due to training/drills.
 
-### 10.2. Pause/stop conditions
+### 10.2. Pause/Stop Conditions
 
-Pause hoặc dừng pilot nếu:
-- Xuất hiện incident thật có thể bị ảnh hưởng bởi exercise/change.
-- Service owner hoặc incident authority mất khả năng giám sát.
-- Có side effect ngoài scope.
-- Telemetry không đủ để biết tình trạng hệ thống.
-- Có data/security/privacy concern chưa được xử lý.
-- Key role/on-call coverage không đủ.
-- Một change không có rollback/containment path.
-- Metrics cho thấy guardrail bị vi phạm.
+Pause or stop the pilot if:
+- A real incident occurs that could be affected by exercises/changes.
+- The service owner or incident authority loses monitoring visibility.
+- Out-of-scope side effects occur.
+- Telemetry is insufficient to assess system health.
+- An unresolved data/security/privacy concern arises.
+- Key role/on-call coverage is insufficient.
+- A change lacks a rollback/containment path.
+- Metrics indicate a guardrail breach.
 
-Dừng pilot không đồng nghĩa chương trình thất bại. Ghi lý do, containment, owner và điều kiện để resume.
+Stopping a pilot does not mean the program failed. Document the reason, containment, owner, and conditions to resume.
 
-### 10.3. Go/no-go trước khi bắt đầu
+### 10.3. Go/No-Go Before Starting
 
-Gate tối thiểu:
-- Sponsor và service owner xác nhận scope.
-- On-call/IC roster và backup có hiệu lực.
-- Severity, escalation và authority matrix được công bố.
-- Runbook critical được review.
-- Source of truth và measurement owner xác định.
-- Baseline và metric definitions được chốt.
-- Training/drill hoàn thành cho role liên quan.
-- Safety, rollback và communication plan đạt.
-- Privacy/Security/Legal review được thực hiện nếu có trigger.
+Minimum gates:
+- Sponsor and service owner confirm scope.
+- On-call/IC rosters and backups are active.
+- Severity, escalation, and authority matrices are published.
+- Critical runbooks are reviewed.
+- Source of truth and measurement owner are defined.
+- Baseline and metric definitions are locked.
+- Training/drills are completed for relevant roles.
+- Safety, rollback, and communication plans pass review.
+- Privacy/Security/Legal reviews are completed if triggered.
 
-## 11. Thiết kế pilot có thể đánh giá được
+## 11. Designing an Evaluable Pilot
 
-### 11.1. Chọn cách so sánh
+### 11.1. Choosing a Comparison Method
 
-Có thể dùng:
-- **Before/after:** so sánh cùng service trước và sau; đơn giản nhưng chịu ảnh hưởng seasonality, traffic và incident mix.
-- **Matched comparison:** so với service tương tự chưa triển khai; cần bảo đảm mức tương đồng và không có khác biệt lớn.
-- **Staged rollout:** triển khai theo capability hoặc cohort theo từng giai đoạn; dễ quan sát thay đổi nhưng cần quản lý dependency.
-- **Scenario-based evaluation:** dùng cùng một set scenario trước/sau để kiểm tra decision, task và safety; hữu ích khi incident thật hiếm.
-- **Mixed evidence:** kết hợp incident records, synthetic test, drill, interview và audit.
+Options include:
+- **Before/after:** compares the same service pre- and post-change; simple, but affected by seasonality, traffic, and incident mix.
+- **Matched comparison:** compares against a similar unrolled service; requires strong similarity without major confounding differences.
+- **Staged rollout:** deploys by capability or cohort in phases; easy to observe changes, but requires dependency management.
+- **Scenario-based evaluation:** uses the same scenario set before and after to test decisions, tasks, and safety; useful when real incidents are rare.
+- **Mixed evidence:** combines incident records, synthetic tests, drills, interviews, and audits.
 
-Không giữ lại năng lực an toàn cần thiết cho một nhóm chỉ để tạo control group. Nếu không thể có nhóm so sánh hợp lệ, báo cáo kết quả là association/observed change, không tuyên bố quan hệ nhân quả chắc chắn.
+Never withhold necessary safety capabilities from a team merely to form a control group. If no valid comparison group exists, report results as observed associations/changes rather than definitive causal claims.
 
-### 11.2. Tách triển khai và đo lường
+### 11.2. Separating Rollout From Measurement
 
-- Ghi ngày thay đổi process/tool/training.
-- Ghi version runbook và severity policy.
-- Theo dõi mức adoption theo role.
-- Không gộp incident trước khi capability được áp dụng vào post-period.
-- Ghi các thay đổi đồng thời khác.
-- Nêu giới hạn sample size và confidence.
+- Record dates of process/tool/training changes.
+- Record runbook and severity policy versions.
+- Track adoption by role.
+- Do not include incidents prior to capability activation in the post-period.
+- Record other concurrent changes.
+- State sample size limits and confidence levels.
 
-### 11.3. Khi incident thật hiếm
+### 11.3. When Real Incidents Are Rare
 
-Không đợi một major incident mới biết pilot có hoạt động. Dùng:
-- Synthetic alert-to-page test.
-- Tabletop theo scenario chuẩn.
-- Runbook usability test với người độc lập.
-- Handoff role-play.
-- Recovery verification simulation.
-- Integration failure test trong staging.
+Do not wait for a major incident to learn whether the pilot works. Use:
+- Synthetic alert-to-page tests.
+- Standard scenario tabletops.
+- Independent runbook usability tests.
+- Handoff role-plays.
+- Recovery verification simulations.
+- Integration failure tests in staging.
 
-Những bài test này không thay thế kết quả production, nhưng tạo bằng chứng về process/tool readiness.
+These tests do not replace production outcomes, but they provide evidence of process/tool readiness.
 
-## 12. Lộ trình pilot theo giai đoạn
+## 12. Phased Pilot Roadmap
 
 ~~~mermaid
 flowchart TD
@@ -475,342 +475,342 @@ flowchart TD
     J -- "Expand" --> L["9. Replicate with adaptation"]
 ~~~
 
-### 12.1. Giai đoạn 1 — Define
+### 12.1. Phase 1 — Define
 
-- Xác định business/operational problem.
-- Chọn 1–3 outcomes.
-- Xác định scope, exclusion và sponsor.
-- Xác định metric và guardrails sơ bộ.
-- Chốt decision authority.
+- Define business/operational problem.
+- Choose 1–3 outcomes.
+- Define scope, exclusions, and sponsor.
+- Define preliminary metrics and guardrails.
+- Lock decision authority.
 
-### 12.2. Giai đoạn 2 — Select
+### 12.2. Phase 2 — Select
 
-- Lập longlist dịch vụ.
-- Áp dụng exclusion gates.
-- Chấm điểm có trọng số.
-- Phỏng vấn service/on-call owners.
-- Chọn primary pilot và backup candidate.
-- Ghi rationale và risk acceptance.
+- Build service longlist.
+- Apply exclusion gates.
+- Perform weighted scoring.
+- Interview service/on-call owners.
+- Select primary pilot and backup candidate.
+- Document rationale and risk acceptance.
 
-### 12.3. Giai đoạn 3 — Baseline
+### 12.3. Phase 3 — Baseline
 
-- Kiểm tra dữ liệu lịch sử.
-- Chuẩn hóa severity/timestamp/incident type.
-- Đo paging, handoff, update, recovery và action metrics.
-- Ghi data quality gaps.
-- Chốt target dựa trên baseline.
+- Audit historical data.
+- Standardize severity/timestamps/incident types.
+- Measure paging, handoff, update, recovery, and action metrics.
+- Document data quality gaps.
+- Lock targets based on baseline.
 
-### 12.4. Giai đoạn 4 — Design
+### 12.4. Phase 4 — Design
 
-- Xác định role/authority.
-- Cập nhật incident lifecycle và escalation.
-- Chọn runbook critical.
-- Xác định communication templates.
-- Thiết lập decision/action register.
-- Xác định recovery gates và postmortem workflow.
-- Thiết kế dashboard và measurement ownership.
+- Define roles/authority.
+- Update incident lifecycle and escalation.
+- Select critical runbooks.
+- Define communication templates.
+- Establish decision/action registers.
+- Define recovery gates and postmortem workflow.
+- Design dashboards and measurement ownership.
 
-### 12.5. Giai đoạn 5 — Prepare
+### 12.5. Phase 5 — Prepare
 
-- Đào tạo role.
-- Xác nhận access và roster.
-- Kiểm chứng runbook với người độc lập.
-- Tabletop và simulation.
-- Kiểm tra fallback.
-- Đóng critical safety findings.
-- Hoàn tất go/no-go.
+- Train roles.
+- Verify access and rosters.
+- Validate runbooks with independent users.
+- Run tabletops and simulations.
+- Test fallbacks.
+- Close critical safety findings.
+- Complete go/no-go review.
 
-### 12.6. Giai đoạn 6 — Operate
+### 12.6. Phase 6 — Operate
 
-- Áp dụng quy trình trong scope đã duyệt.
-- Theo dõi metric và guardrail.
-- Review incident/drill sau mỗi event phù hợp.
-- Ghi deviation và action.
-- Không mở rộng scope tự phát.
-- Có weekly review để gỡ blocker.
+- Apply processes within approved scope.
+- Monitor metrics and guardrails.
+- Review relevant incidents/drills after each event.
+- Log deviations and actions.
+- Prevent unapproved scope creep.
+- Hold weekly reviews to clear blockers.
 
-### 12.7. Giai đoạn 7 — Evaluate
+### 12.7. Phase 7 — Evaluate
 
-- So sánh với baseline và context.
-- Đánh giá outcome, adoption, quality và guardrails.
-- Phân tích qualitative feedback.
-- Kiểm tra action completion/verification.
-- Ghi giới hạn và uncertainty.
-- Đưa ra recommendation: expand, adjust, pause hoặc stop.
+- Compare against baseline and context.
+- Evaluate outcomes, adoption, quality, and guardrails.
+- Analyze qualitative feedback.
+- Verify action completion/verification.
+- Document limitations and uncertainty.
+- Issue recommendation: expand, adjust, pause, or stop.
 
-### 12.8. Giai đoạn 8 — Expand
+### 12.8. Phase 8 — Expand
 
-- Chọn nhóm service tiếp theo theo archetype.
-- Giữ core standard nhưng điều chỉnh theo domain.
-- Chuyển giao owner và coach.
-- Đào tạo facilitator/IC mới.
-- Theo dõi drift và sustainability.
-- Không nhân rộng template mà chưa kiểm chứng ở bối cảnh mới.
+- Select next service group by archetype.
+- Keep core standards while adapting to the domain.
+- Transition owners and coaches.
+- Train new facilitators/ICs.
+- Monitor drift and sustainability.
+- Do not replicate templates without validating them in the new context.
 
-## 13. Vai trò và governance của pilot
+## 13. Pilot Roles and Governance
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Executive Sponsor | Bảo trợ mục tiêu, ưu tiên và nguồn lực; giải quyết blocker cấp tổ chức |
-| Program Owner | Thiết kế framework, scope, cadence và báo cáo tổng thể |
-| Pilot Service Owner | Chịu trách nhiệm adoption và operational outcome của service |
-| Incident Management Lead | Severity, command model, role training và response practice |
-| On-call/IC Lead | Roster, readiness, handoff và exercise |
-| SRE/Technical Lead | Monitoring, runbook, mitigation/recovery và technical evidence |
-| Measurement Owner | Metric definitions, baseline, data quality và analysis |
-| Business Owner | Customer/business impact và business recovery criteria |
-| Security/Privacy/Legal | Review theo domain, data classification và nghĩa vụ |
-| Communications/Support | Audience, update cadence, message quality và feedback |
-| Change/Platform Owner | Change control, tooling, integration và fallback |
-| Independent Reviewer | Kiểm tra runbook, scorecard và kết luận theo evidence |
+| Executive Sponsor | Sponsors goals, priorities, and resources; resolves org-level blockers |
+| Program Owner | Designs framework, scope, cadence, and overall reporting |
+| Pilot Service Owner | Accountable for service adoption and operational outcomes |
+| Incident Management Lead | Severity, command model, role training, and response practice |
+| On-call/IC Lead | Rosters, readiness, handoffs, and exercises |
+| SRE/Technical Lead | Monitoring, runbooks, mitigation/recovery, and technical evidence |
+| Measurement Owner | Metric definitions, baselines, data quality, and analysis |
+| Business Owner | Customer/business impact and business recovery criteria |
+| Security/Privacy/Legal | Domain reviews, data classification, and obligations |
+| Communications/Support | Audience, update cadence, message quality, and feedback |
+| Change/Platform Owner | Change control, tooling, integration, and fallbacks |
+| Independent Reviewer | Validates runbooks, scorecards, and conclusions against evidence |
 
-Một người có thể kiêm nhiều vai trò trong pilot nhỏ, nhưng không nên để người chịu trách nhiệm triển khai tự xác nhận mọi guardrail và outcome mà không có review phù hợp.
+One person may wear multiple hats in a small pilot, but the person responsible for implementation must not self-certify all guardrails and outcomes without appropriate review.
 
-## 14. Ví dụ hoàn chỉnh: chọn Checkout API làm pilot
+## 14. Complete Example: Selecting Checkout API as a Pilot
 
-Tình huống giả định. Điểm số, số liệu và target dưới đây chỉ minh họa cách lập kế hoạch; cần hiệu chỉnh theo policy và baseline thực tế.
+Hypothetical scenario. Scores, figures, and targets below solely illustrate planning; calibrate them against actual policies and baselines.
 
-### 14.1. Lý do chọn
+### 14.1. Selection Rationale
 
-Checkout API có:
-- Business impact quan sát được qua transaction success.
-- On-call và service owner.
-- Dependency với payment provider, queue, database và platform.
-- Incident history đủ để phân tích.
-- Monitoring và paging data.
-- Cơ hội kiểm tra coordination giữa application, platform, database, business và support.
+Checkout API has:
+- Business impact observable via transaction success.
+- On-call rotation and service owner.
+- Dependencies on payment provider, queue, database, and platform.
+- Sufficient incident history for analysis.
+- Monitoring and paging data.
+- Opportunity to test coordination across application, platform, database, business, and support.
 
-Rủi ro cần kiểm soát:
+Risks requiring control:
 - Payment/data integrity.
-- Retry/replay side effect.
+- Retry/replay side effects.
 - Customer communication.
-- Peak traffic và provider dependency.
+- Peak traffic and provider dependencies.
 
 ### 14.2. Scope
 
-Trong 8 tuần:
-- Hai incident patterns: elevated checkout errors và payment confirmation pending.
-- Severity classification, IC activation, paging/ACK, workstream coordination, handoff, customer update, recovery verification và postmortem.
-- Tabletop một major incident.
-- Simulation trong staging cho alert-to-incident-to-page.
-- Không thực hiện destructive production fault injection trong pilot đầu tiên.
-- Production mitigation chỉ theo change/approval policy hiện hành.
+Over 8 weeks:
+- Two incident patterns: elevated checkout errors and payment confirmation pending.
+- Severity classification, IC activation, paging/ACK, workstream coordination, handoff, customer updates, recovery verification, and postmortem.
+- One major incident tabletop.
+- Staging simulation for alert-to-incident-to-page.
+- No destructive production fault injection in the initial pilot.
+- Production mitigations strictly follow existing change/approval policies.
 
-### 14.3. Baseline và target minh họa
+### 14.3. Illustrative Baseline and Targets
 
-| Metric | Baseline giả định | Target pilot minh họa | Guardrail |
+| Metric | Hypothetical Baseline | Illustrative Pilot Target | Guardrail |
 | --- | --- | --- | --- |
-| Critical page ACK trong policy window | 78% | >= 92% | Không giảm backup coverage |
-| Major incident có IC ghi nhận | 70% | >= 95% | IC có authority và roster rõ |
-| Handoff có read-back và owner ACK | 35% | >= 90% | Không chuyển command khi critical gap chưa rõ |
-| Recovery có business/data verification | 50% | 100% trong scope | Không đóng khi reconciliation còn unknown |
-| Critical runbook task success độc lập | 60% | >= 85% | Không có critical unsafe action |
-| Action có owner và due date | 65% | >= 95% | Không tạo action chỉ để đạt số |
-| Unauthorized change | 0 | 0 | Stop/review nếu xảy ra |
+| Critical page ACK within policy window | 78% | >= 92% | Do not reduce backup coverage |
+| Major incidents with recorded IC | 70% | >= 95% | IC has clear authority and roster |
+| Handoffs with read-back and owner ACK | 35% | >= 90% | Do not transfer command with unresolved critical gaps |
+| Recoveries with business/data verification | 50% | 100% in scope | Do not close while reconciliation is unknown |
+| Independent critical runbook task success | 60% | >= 85% | Zero critical unsafe actions |
+| Actions with owner and due date | 65% | >= 95% | Do not create actions solely to hit numbers |
+| Unauthorized changes | 0 | 0 | Stop/review if any occur |
 
-Baseline và target là giả định minh họa, không phải dữ liệu của tổ chức. Nếu baseline chưa có nguồn đáng tin, cần đo lại trước khi chốt target.
+Baselines and targets are illustrative assumptions, not organizational data. If a baseline lacks a reliable source, re-measure before locking targets.
 
-### 14.4. Kết quả cần thu
+### 14.4. Outputs to Collect
 
-- Incident records có severity, IC và timestamps.
+- Incident records with severity, IC, and timestamps.
 - Paging delivery/ACK logs.
-- Handoff records và read-back.
+- Handoff records and read-backs.
 - Decision/action register.
 - Recovery verification evidence.
-- Runbook independent test report.
+- Independent runbook test report.
 - Tabletop/simulation observer notes.
 - Postmortem/action closure data.
-- Customer/business feedback phù hợp policy.
+- Policy-compliant customer/business feedback.
 
-### 14.5. Quyết định cuối pilot
+### 14.5. End-of-Pilot Decisions
 
-- **Expand:** outcome đạt hoặc cải thiện có bằng chứng, guardrails đạt, owner và capacity sẵn sàng, critical findings đóng.
-- **Adjust:** một số outcome chưa đạt nhưng có nguyên nhân xác định, risk vẫn kiểm soát được và action có owner.
-- **Pause:** dữ liệu, staffing, safety hoặc system change làm đánh giá không đáng tin.
-- **Stop:** guardrail quan trọng bị vi phạm hoặc mô hình pilot không phù hợp; cần containment và review trước khi tiếp tục.
+- **Expand:** outcomes met or improved with evidence, guardrails met, owners and capacity ready, critical findings closed.
+- **Adjust:** some outcomes unmet with identifiable causes, risks remain controlled, and actions have owners.
+- **Pause:** data, staffing, safety, or system changes render evaluation unreliable.
+- **Stop:** key guardrail breached or pilot model unsuitable; contain and review before proceeding.
 
-## 15. Go/no-go và decision gates
+## 15. Go/No-Go and Decision Gates
 
-### 15.1. Gate 0 — Candidate selection
+### 15.1. Gate 0 — Candidate Selection
 
-GO khi:
-- Outcome và scope rõ.
-- Service owner/sponsor xác nhận.
-- Exclusion gates đạt.
-- Risk và representativeness được đánh giá.
-- Có measurement path.
+GO when:
+- Outcomes and scope are clear.
+- Service owner/sponsor confirm.
+- Exclusion gates pass.
+- Risk and representativeness are assessed.
+- Measurement path exists.
 
-NO-GO nếu owner/authority hoặc safety path chưa rõ.
+NO-GO if ownership/authority or safety paths remain unclear.
 
-### 15.2. Gate 1 — Baseline readiness
+### 15.2. Gate 1 — Baseline Readiness
 
-GO khi:
-- Metric definitions được thống nhất.
-- Source of truth có owner.
-- Baseline có đủ context.
-- Data quality caveats được ghi.
-- Target không tạo incentive sai.
+GO when:
+- Metric definitions are agreed.
+- Source of truth has an owner.
+- Baseline includes sufficient context.
+- Data quality caveats are recorded.
+- Targets do not create perverse incentives.
 
-Nếu dữ liệu thiếu, thực hiện instrumentation/data cleanup trước.
+If data is missing, complete instrumentation/data cleanup first.
 
-### 15.3. Gate 2 — Operational readiness
+### 15.3. Gate 2 — Operational Readiness
 
-GO khi:
-- Roster/backup và IC roles sẵn sàng.
-- Severity/escalation và decision rights rõ.
-- Critical runbook được kiểm tra.
-- Communication path và fallback hoạt động.
-- Training/drill hoàn thành.
-- Critical findings được đóng hoặc risk accepted đúng authority.
+GO when:
+- Rosters/backups and IC roles are ready.
+- Severity/escalation and decision rights are clear.
+- Critical runbooks are tested.
+- Communication paths and fallbacks work.
+- Training/drills are complete.
+- Critical findings are closed or risks accepted with proper authority.
 
-### 15.4. Gate 3 — Pilot operation
+### 15.4. Gate 3 — Pilot Operation
 
-GO khi:
-- Scope và change control được phê duyệt.
-- Measurement/dashboard hoạt động.
-- On-call coverage không bị suy giảm.
-- Stop/rollback/communication plan sẵn sàng.
+GO when:
+- Scope and change controls are approved.
+- Measurement/dashboards are operational.
+- On-call coverage is not degraded.
+- Stop/rollback/communication plans are ready.
 
 ### 15.5. Gate 4 — Expand
 
-GO khi:
-- Outcome metrics có cải thiện đủ ý nghĩa.
-- Guardrails không bị vi phạm.
-- Kết quả không phụ thuộc một cá nhân duy nhất.
-- Action critical được xác minh.
-- Có owner, capacity và plan cho nhóm tiếp theo.
-- Giới hạn và khác biệt giữa service archetype được hiểu.
+GO when:
+- Outcome metrics show meaningful improvement.
+- Guardrails are not breached.
+- Results do not rely on a single individual.
+- Critical actions are verified.
+- Owners, capacity, and plans exist for the next group.
+- Limitations and differences across service archetypes are understood.
 
-## 16. Đánh giá kết quả và tránh kết luận sai
+## 16. Evaluating Results and Avoiding False Conclusions
 
-### 16.1. Phân biệt “đạt target” với “cải thiện thật”
+### 16.1. Distinguish "Target Met" From "Real Improvement"
 
-Một target có thể đạt do:
-- Incident sample quá nhỏ.
-- Severity mix thay đổi.
-- Traffic giảm.
-- Team bỏ sót incident.
-- Alert bị suppress.
-- Handoff được đánh dấu hoàn tất nhưng không có read-back.
-- Recovery được đóng sớm.
-- Action được đóng theo trạng thái ticket, không có evidence.
+A target might be met because:
+- Incident sample size is too small.
+- Severity mix shifted.
+- Traffic dropped.
+- Teams missed recording incidents.
+- Alerts were suppressed.
+- Handoffs were marked complete without read-back.
+- Recoveries were closed prematurely.
+- Actions were closed by ticket status without evidence.
 
-Đọc metric cùng case sample và audit evidence.
+Read metrics alongside case samples and audit evidence.
 
-### 16.2. Kết hợp định lượng và định tính
+### 16.2. Combine Quantitative and Qualitative Evidence
 
-Dùng:
-- Incident data và telemetry.
+Use:
+- Incident data and telemetry.
 - Paging/handoff/communication records.
 - Runbook test results.
 - Tabletop/simulation evidence.
-- Interview người trực và stakeholder.
-- Postmortem và action verification.
-- Customer/business feedback khi phù hợp.
+- Interviews with on-call engineers and stakeholders.
+- Postmortem and action verification.
+- Customer/business feedback where appropriate.
 
-Định lượng cho biết điều gì thay đổi; định tính giúp hiểu vì sao và điều gì khó đo.
+Quantitative data shows what changed; qualitative data explains why and illuminates what is hard to measure.
 
-### 16.3. Nêu rõ giới hạn
+### 16.3. State Limitations Explicitly
 
-Báo cáo cần ghi:
-- Sample size và severity mix.
-- Khoảng thời gian.
-- Thay đổi đồng thời.
+Reports must record:
+- Sample size and severity mix.
+- Time period.
+- Concurrent changes.
 - Missing data.
-- Metric definitions và caveats.
-- Scenario chưa test.
+- Metric definitions and caveats.
+- Untested scenarios.
 - Confidence/uncertainty.
-- Điều gì chưa thể kết luận.
+- What cannot yet be concluded.
 
-Nếu một pilot có ít incident thật, có thể kết luận process readiness được cải thiện qua drill và synthetic test, nhưng chưa có đủ bằng chứng về outcome production.
+If a pilot saw few real incidents, you can conclude process readiness improved via drills and synthetic tests, but you lack sufficient evidence regarding production outcomes.
 
-## 17. Mở rộng sang dịch vụ khác
+## 17. Expanding to Other Services
 
-### 17.1. Nhân rộng theo archetype
+### 17.1. Replicate by Archetype
 
-Phân nhóm dịch vụ theo đặc điểm:
+Group services by characteristics:
 - Customer-facing synchronous API.
 - Asynchronous/event-driven service.
-- Data pipeline hoặc batch.
+- Data pipeline or batch job.
 - Stateful database/storage.
 - Identity/security-critical service.
 - Internal platform/shared dependency.
 - Third-party integration.
 
-Mỗi archetype có recovery criteria, signal, dependency và risk khác nhau. Core incident lifecycle có thể thống nhất; runbook và metrics phải thích ứng.
+Each archetype has different recovery criteria, signals, dependencies, and risks. Core incident lifecycles can be unified; runbooks and metrics must adapt.
 
-### 17.2. Mở rộng theo waves
+### 17.2. Expand in Waves
 
-- Wave 1: service có readiness cao và đại diện tốt.
-- Wave 2: service có dependency/coordination phức tạp hơn.
-- Wave 3: service critical hoặc có constraint đặc biệt sau khi governance và safety được chứng minh.
-- Wave 4: shared platform và cross-service scenarios.
+- Wave 1: services with high readiness and strong representativeness.
+- Wave 2: services with more complex dependencies/coordination.
+- Wave 3: critical or specially constrained services after governance and safety are proven.
+- Wave 4: shared platforms and cross-service scenarios.
 
-Không dùng một pilot làm bằng chứng mọi service đều sẵn sàng. Mỗi wave cần gate và owner.
+Never use one pilot as proof that all services are ready. Each wave needs gates and owners.
 
-### 17.3. Core standard và local adaptation
+### 17.3. Core Standard vs. Local Adaptation
 
-Core standard có thể gồm:
+Core standard may include:
 - Severity model.
-- Incident roles và command principles.
+- Incident roles and command principles.
 - Decision/action/timeline records.
 - Communication expectations.
 - Recovery verification principles.
-- Blameless postmortem.
-- Training và exercise governance.
+- Blameless postmortems.
+- Training and exercise governance.
 
-Local adaptation có thể gồm:
+Local adaptation may include:
 - Service-specific alert thresholds.
-- Domain approver.
+- Domain approvers.
 - Recovery/data integrity checks.
-- Vendor contact/escalation.
-- Runbook command và dependency map.
+- Vendor contacts/escalation.
+- Runbook commands and dependency maps.
 - Business impact metrics.
 
-## 18. Sustainability sau pilot
+## 18. Sustainability After the Pilot
 
-### 18.1. Ownership lâu dài
+### 18.1. Long-Term Ownership
 
-Sau khi pilot kết thúc, chỉ định:
-- Ai sở hữu incident process?
-- Ai cập nhật severity criteria?
-- Ai duy trì IC/on-call roster?
-- Ai kiểm tra runbook và access?
-- Ai quản lý training/drill calendar?
-- Ai theo dõi action và postmortem quality?
-- Ai chịu trách nhiệm metric/data quality?
-- Ai phê duyệt thay đổi và exception?
+After the pilot ends, assign:
+- Who owns the incident process?
+- Who updates severity criteria?
+- Who maintains IC/on-call rosters?
+- Who verifies runbooks and access?
+- Who manages the training/drill calendar?
+- Who tracks action and postmortem quality?
+- Who is accountable for metric/data quality?
+- Who approves changes and exceptions?
 
-Nếu tất cả việc duy trì phụ thuộc vào program owner, pilot khó nhân rộng bền vững.
+If all maintenance depends on the program owner, the pilot cannot scale sustainably.
 
-### 18.2. Review cadence
+### 18.2. Review Cadence
 
-Một cadence tham khảo:
-- Hàng tuần trong pilot: review blocker, adoption, safety và metric anomalies.
-- Sau mỗi incident/drill phù hợp: debrief và action.
-- Hàng tháng: review trend, data quality và action closure.
-- Mỗi quý hoặc theo risk: kiểm tra roster, runbook, access, integration và exercise.
-- Sau thay đổi kiến trúc/owner/tooling lớn: retest capability liên quan.
+A reference cadence:
+- Weekly during pilot: review blockers, adoption, safety, and metric anomalies.
+- After each relevant incident/drill: debrief and assign actions.
+- Monthly: review trends, data quality, and action closure.
+- Quarterly or risk-based: verify rosters, runbooks, access, integrations, and exercises.
+- After major architecture/owner/tooling changes: retest affected capabilities.
 
-Cadence cần điều chỉnh theo criticality, incident frequency và policy.
+Adjust cadence based on criticality, incident frequency, and policy.
 
-### 18.3. Theo dõi drift
+### 18.3. Monitoring for Drift
 
-Các dấu hiệu drift:
-- On-call roster cũ.
-- IC candidate rời nhóm.
-- Runbook link/command lỗi.
-- Contact vendor thay đổi.
-- Severity criteria không còn phù hợp.
-- Handoff thiếu ACK.
-- Action tồn đọng.
-- Dashboard không còn phản ánh user journey.
-- Exercise bị hoãn liên tục.
-- Metric được đo khác định nghĩa ban đầu.
+Signs of drift:
+- Stale on-call rosters.
+- IC candidates leaving teams.
+- Broken runbook links/commands.
+- Changed vendor contacts.
+- Severity criteria no longer fitting.
+- Handoffs missing ACKs.
+- Overdue actions piling up.
+- Dashboards no longer reflecting user journeys.
+- Exercises repeatedly postponed.
+- Metrics measured differently from original definitions.
 
-Đặt owner và trigger review; không đợi audit định kỳ nếu một thay đổi đã làm quy trình mất hiệu lực.
+Assign owners and review triggers; do not wait for periodic audits if a change has already invalidated a process.
 
-## 19. Mẫu pilot charter
+## 19. Sample Pilot Charter
 
 ~~~yaml
 pilot:
@@ -871,9 +871,9 @@ pilot:
     final_decision: "expand | adjust | pause | stop"
 ~~~
 
-Đây là cấu trúc mẫu; giá trị thật phải được thống nhất và phê duyệt trước khi dùng.
+This is a sample structure; actual values must be agreed and approved before use.
 
-## 20. Scorecard đánh giá dịch vụ ứng viên
+## 20. Candidate Service Evaluation Scorecard
 
 ~~~text
 [PILOT SERVICE CANDIDATE SCORECARD]
@@ -910,7 +910,7 @@ Recommendation: SELECT / CONDITIONAL / DEFER / REJECT
 Decision and rationale:
 ~~~
 
-## 21. Mẫu metric registry và review note
+## 21. Sample Metric Registry and Review Note
 
 ~~~markdown
 # Incident management pilot metric registry
@@ -944,121 +944,120 @@ Decision and rationale:
 - Continue / adjust / pause recommendation:
 ~~~
 
-## 22. Anti-patterns khi chọn và vận hành pilot
+## 22. Anti-Patterns When Selecting and Operating a Pilot
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-Pattern | Consequence | Remediation |
 | --- | --- | --- |
-| Chọn service dễ nhất | Kết quả không đại diện | Cân bằng readiness và learning value |
-| Chọn service critical nhất để tạo chú ý | Risk vượt khả năng kiểm soát | Áp dụng safety/authority gates |
-| Chọn theo người đề xuất | Thiếu tiêu chí minh bạch | Scorecard và decision rationale |
-| Không có baseline | Không chứng minh cải thiện | Instrumentation và baseline trước pilot |
-| Chỉ đặt target MTTR | Gaming và recovery sớm | Balanced metrics và guardrails |
-| Dùng average duy nhất | Outlier che khuất phân bố | Median, percentile, segmentation |
-| Thay đổi nhiều capability cùng lúc | Không biết điều gì tạo tác động | Staged rollout và change log |
-| Bỏ qua data quality | Kết luận sai | Metric owner và caveats |
-| Không có sponsor | Blocker liên nhóm không được giải quyết | Sponsor và escalation path |
-| Không có service owner | Không ai duy trì | Accountability gate |
-| Mở rộng sau một drill thành công | Kết luận vượt bằng chứng | Kết hợp live data, drill và retest |
-| Giữ pilot kéo dài vô hạn | Không có quyết định | Timebox và decision gates |
-| Đóng action theo ticket status | Không xác nhận thay đổi | Acceptance criteria và evidence |
-| Áp dụng một target cho mọi service | Không phù hợp archetype | Core standard + local target |
-| Không ghi stop condition | Pilot có thể tạo thêm incident | Safety plan và stop authority |
+| Picking the easiest service | Unrepresentative results | Balance readiness and learning value |
+| Picking the most critical service for visibility | Risk exceeds control capacity | Apply safety/authority gates |
+| Selecting based on the proposer | Lacks transparent criteria | Use scorecards and decision rationales |
+| No baseline | Cannot prove improvement | Instrument and baseline before pilot |
+| Setting only an MTTR target | Gaming and premature recovery | Use balanced metrics and guardrails |
+| Using only averages | Outliers hide distribution | Use medians, percentiles, segmentation |
+| Changing multiple capabilities at once | Cannot tell what caused impact | Staged rollout and change log |
+| Ignoring data quality | False conclusions | Assign metric owners and caveats |
+| No sponsor | Cross-team blockers go unresolved | Assign sponsors and escalation paths |
+| No service owner | Nobody sustains the practice | Enforce accountability gate |
+| Scaling after one successful drill | Conclusions exceed evidence | Combine live data, drills, and retests |
+| Letting pilot run indefinitely | No decisions reached | Timeboxes and decision gates |
+| Closing actions by ticket status | Changes remain unverified | Acceptance criteria and evidence |
+| Applying one target to every service | Unsuited to archetypes | Core standard + local targets |
+| Not defining stop conditions | Pilot may cause additional incidents | Safety plan and stop authority |
 
-## 23. Bài tập thực hành và đáp án gợi ý
+## 23. Practice Exercises and Suggested Answers
 
-### Bài tập 1 — Chọn giữa ba dịch vụ
+### Exercise 1 — Choosing Between Three Services
 
-- Service A: đại diện tốt, nhiều dependency, owner nhiệt tình, telemetry khá; một số runbook cần cải thiện.
-- Service B: rất sẵn sàng, ít dependency, incident hiếm.
-- Service C: critical, thiếu backup owner, recovery evidence không rõ.
+- Service A: representative, many dependencies, enthusiastic owner, decent telemetry; some runbooks need improvement.
+- Service B: very ready, few dependencies, rare incidents.
+- Service C: critical, missing backup owner, unclear recovery evidence.
 
-**Đáp án gợi ý:** A có thể là pilot tốt nếu gate về owner, authority và safety đạt; B phù hợp làm pilot quy trình cơ bản hoặc comparison nhưng giá trị học hỏi coordination thấp hơn; C cần khắc phục ownership/recovery trước khi chọn production pilot.
+**Suggested Answer:** A can be a strong pilot if owner, authority, and safety gates pass; B fits a basic process pilot or comparison but offers lower coordination learning value; C needs ownership/recovery fixes before being chosen for a production pilot.
 
-### Bài tập 2 — Target MTTR giảm 30%
+### Exercise 2 — 30% MTTR Reduction Target
 
-Baseline có ba major incident, post-period chỉ có một incident nhẹ.
+Baseline had three major incidents; post-period had only one minor incident.
 
-**Đáp án gợi ý:** Không đủ sample hoặc severity comparability để kết luận MTTR cải thiện. Báo sample size, phân loại incident; dùng thêm scenario-based evidence và process metrics. Không tuyên bố causal effect.
+**Suggested Answer:** Insufficient sample size or severity comparability to conclude MTTR improved. Report sample size and incident breakdown; add scenario-based evidence and process metrics. Do not claim causal effects.
 
-### Bài tập 3 — ACK rate tăng nhưng false page tăng
+### Exercise 3 — ACK Rate Rises While False Pages Rise
 
-**Đáp án gợi ý:** Outcome có cải thiện bề mặt nhưng guardrail alert quality bị xấu. Kiểm tra page eligibility, routing và duplicate; tối ưu đúng responder coverage mà không tăng alert fatigue.
+**Suggested Answer:** Surface outcome improved, but alert-quality guardrail degraded. Check page eligibility, routing, and duplicates; optimize responder coverage without increasing alert fatigue.
 
-### Bài tập 4 — Không có incident trong pilot
+### Exercise 4 — Zero Incidents During the Pilot
 
-**Đáp án gợi ý:** Không thể đo outcome production trong kỳ. Thực hiện synthetic event, tabletop, runbook usability và integration simulation; ghi rõ bằng chứng về readiness khác với production outcome.
+**Suggested Answer:** Production outcomes cannot be measured during the window. Run synthetic events, tabletops, runbook usability tests, and integration simulations; clearly state that readiness evidence differs from production outcomes.
 
-### Bài tập 5 — Service owner rời nhóm giữa pilot
+### Exercise 5 — Service Owner Leaves Mid-Pilot
 
-**Đáp án gợi ý:** Pause expansion; kích hoạt backup owner, xác nhận authority/roster, chuyển knowledge và đánh giá lại gate. Không để program owner mặc nhiên trở thành service owner.
+**Suggested Answer:** Pause expansion; activate backup owner, confirm authority/rosters, transfer knowledge, and re-evaluate gates. Do not let the program owner become the service owner by default.
 
-### Bài tập 6 — Metric recovery verification đạt 100%
+### Exercise 6 — Recovery Verification Metric Hits 100%
 
-Một số incident được đóng nhưng transaction reconciliation còn unknown.
+Some incidents were closed while transaction reconciliation remained unknown.
 
-**Đáp án gợi ý:** Metric definition hoặc audit không đủ. Kiểm tra evidence và reopen finding; sửa numerator/denominator để chỉ tính incident có đủ business/data gate. Không giữ 100% chỉ vì dashboard đã ghi resolved.
+**Suggested Answer:** Metric definition or auditing is insufficient. Inspect evidence and reopen findings; fix the numerator/denominator to count only incidents meeting business/data gates. Do not keep 100% merely because the dashboard says resolved.
 
-### Bài tập 7 — Chọn target từ benchmark bên ngoài
+### Exercise 7 — Picking Targets From External Benchmarks
 
-Một benchmark nói ACK trong 2 phút là tốt.
+An external benchmark states a 2-minute ACK is good.
 
-**Đáp án gợi ý:** Benchmark là input, không phải target mặc định. Xem response policy, roster, channel, time zone, severity và baseline; thử nghiệm và phê duyệt target phù hợp.
+**Suggested Answer:** Benchmarks are inputs, not default targets. Review response policies, rosters, channels, time zones, severities, and baselines; test and approve an appropriate target.
 
-### Bài tập 8 — Pilot đạt metric nhưng team quá tải
+### Exercise 8 — Pilot Meets Metrics While Team Is Overloaded
 
-On-call phải dành quá nhiều giờ cho báo cáo và ceremony.
+On-call staff spend excessive hours on reporting and ceremonies.
 
-**Đáp án gợi ý:** Adoption chưa bền vững. Đo operational overhead, đơn giản hóa template/automation, điều chỉnh cadence và nguồn lực; không mở rộng khi workload gây risk cho ca trực.
+**Suggested Answer:** Adoption is not yet sustainable. Measure operational overhead, simplify templates/automation, adjust cadence and resources; do not scale when workload creates risk for shifts.
 
-### Bài tập 9 — Một service khác muốn áp dụng ngay
+### Exercise 9 — Another Service Wants Immediate Adoption
 
-Service khác có kiến trúc event-driven và recovery phụ thuộc data replay.
+The other service is event-driven, and recovery depends on data replay.
 
-**Đáp án gợi ý:** Không copy runbook và target trực tiếp. Phân nhóm archetype, map dependency/data integrity, chọn recovery metric và kiểm chứng trong tabletop/sandbox trước khi pilot.
+**Suggested Answer:** Do not copy runbooks and targets directly. Classify archetype, map dependencies/data integrity, choose recovery metrics, and validate in tabletops/sandboxes before piloting.
 
-### Bài tập 10 — Sponsor muốn mở rộng dù guardrail bị vi phạm
+### Exercise 10 — Sponsor Wants to Scale Despite Guardrail Breach
 
-Trong pilot có một unauthorized change nhưng outcome metrics tốt.
+During the pilot, an unauthorized change occurred, though outcome metrics looked good.
 
-**Đáp án gợi ý:** Không expand. Contain và điều tra, ghi finding, sửa authority/change controls, retest và yêu cầu risk acceptance đúng thẩm quyền. Outcome tốt không bù vi phạm safety gate.
+**Suggested Answer:** Do not expand. Contain and investigate, log the finding, fix authority/change controls, retest, and require risk acceptance under proper authority. Good outcomes do not offset safety gate breaches.
 
-### Bài tập 11 — Baseline bị ảnh hưởng bởi migration
+### Exercise 11 — Baseline Affected by Migration
 
-Service vừa đổi database và traffic tăng mạnh trong baseline window.
+The service recently changed databases and traffic surged during the baseline window.
 
-**Đáp án gợi ý:** Đánh dấu confounder, chọn cửa sổ baseline ổn định hơn nếu có, phân đoạn pre/post migration hoặc bổ sung synthetic test. Nếu không có comparison đáng tin, báo cáo uncertainty.
+**Suggested Answer:** Flag the confounder, pick a more stable baseline window if available, segment pre/post migration, or supplement with synthetic tests. If no reliable comparison exists, report uncertainty.
 
-### Bài tập 12 — Đóng action theo trạng thái ticket
+### Exercise 12 — Closing Actions by Ticket Status
 
-Action “update runbook” được đánh dấu done nhưng chưa có independent test.
+An "update runbook" action was marked Done without an independent test.
 
-**Đáp án gợi ý:** Action chưa verified. Yêu cầu evidence, test bởi người phù hợp, acceptance criteria và update version. Chỉ đóng khi kết quả được xác nhận.
+**Suggested Answer:** The action is not verified. Require evidence, testing by an appropriate user, acceptance criteria, and version updates. Close only once results are confirmed.
 
-### Diễn tập lập pilot charter 45 phút
+### 45-Minute Pilot Charter Drill
 
-- **Phút 0–5:** Facilitator nêu mục tiêu chương trình và ba dịch vụ ứng viên.
-- **Phút 5–12:** Nhóm kiểm tra exclusion gates.
-- **Phút 12–20:** Chấm điểm weighted score và thảo luận representativeness/risk.
-- **Phút 20–27:** Chọn scope và viết outcome statement.
-- **Phút 27–34:** Chọn baseline, metric definitions, targets và guardrails.
-- **Phút 34–40:** Xác định roles, gates, stop conditions và timeline.
-- **Phút 40–45:** Trình bày quyết định select/conditional/defer cùng rationale và unknowns.
+- **Minutes 0–5:** Facilitator states program goals and three candidate services.
+- **Minutes 5–12:** Team evaluates exclusion gates.
+- **Minutes 12–20:** Team computes weighted scores and discusses representativeness/risk.
+- **Minutes 20–27:** Team defines scope and writes the outcome statement.
+- **Minutes 27–34:** Team selects baselines, metric definitions, targets, and guardrails.
+- **Minutes 34–40:** Team defines roles, gates, stop conditions, and timeline.
+- **Minutes 40–45:** Team presents select/conditional/defer decision with rationale and unknowns.
 
-Observer đánh giá:
-- Có phân biệt gate với weighted score?
-- Lựa chọn có cân bằng learning value và risk?
-- Baseline có nguồn và caveat?
-- Metric có numerator/denominator và owner?
-- Guardrail có thể đo và có quyền dừng?
-- Scope có thể kiểm soát?
-- Go/no-go có authority?
-- Kết luận có ghi uncertainty?
+Observer evaluates:
+- Are gates separated from weighted scores?
+- Does the selection balance learning value and risk?
+- Do baselines include sources and caveats?
+- Do metrics include numerators/denominators and owners?
+- Are guardrails measurable with stop authority?
+- Is scope controllable?
+- Does go/no-go have authority?
+- Do conclusions document uncertainty?
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-Chọn dịch vụ thí điểm không phải cuộc thi tìm service dễ nhất hoặc quan trọng nhất. Hãy bắt đầu từ outcome cần cải thiện, chọn dịch vụ đại diện có ownership, telemetry, capacity và risk control phù hợp. Dùng exclusion gates để loại các trường hợp chưa thể vận hành an toàn; sau đó mới chấm điểm theo learning value, readiness, measurement, coordination và adoption commitment. Giữ phạm vi đủ nhỏ để kiểm soát nhưng đủ thực tế để kiểm tra incident lifecycle.
+Selecting a pilot service is not a contest to find the easiest or most critical service. Start from the outcomes you need to improve, and choose a representative service with proper ownership, telemetry, capacity, and risk controls. Use exclusion gates to filter out services that cannot yet operate safely; then score candidates on learning value, readiness, measurement, coordination, and adoption commitment. Keep scope small enough to control yet realistic enough to exercise the incident lifecycle.
 
-Đo baseline trước khi thay đổi. Mỗi success criterion cần định nghĩa, nguồn, owner, target và guardrail. Kết hợp outcome, process, adoption, quality và sustainability metrics. Dùng median/percentile và segmentation khi phù hợp; ghi sample size, confounder và data quality caveat. Đặt stop conditions và go/no-go gates trước pilot. Chỉ mở rộng khi outcome có bằng chứng, safety guardrails đạt, critical findings được xử lý và có người duy trì.
+Measure baselines before making changes. Every success criterion needs a definition, source, owner, target, and guardrail. Combine outcome, process, adoption, quality, and sustainability metrics. Use medians/percentiles and segmentation where appropriate; document sample sizes, confounders, and data quality caveats. Define stop conditions and go/no-go gates before the pilot. Expand only when outcomes have evidence, safety guardrails hold, critical findings are addressed, and ongoing owners exist.
 
-**Một pilot tốt không chỉ chứng minh một dịch vụ có thể dùng quy trình mới. Nó phải cho biết điều gì có tác dụng, điều kiện nào cần thiết, rủi ro nào còn lại và cách áp dụng bài học cho dịch vụ tiếp theo.**
-
+**A good pilot does more than prove one service can follow a new process. It reveals what works, what conditions are required, what risks remain, and how to adapt lessons for the next service.**

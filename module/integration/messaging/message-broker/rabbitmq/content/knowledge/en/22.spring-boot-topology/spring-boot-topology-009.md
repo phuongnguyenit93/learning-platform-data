@@ -1,65 +1,65 @@
-# Chọn classic, quorum, stream qua QueueBuilder và arguments phù hợp
+# Choosing Classic, Quorum, or Stream via QueueBuilder and Appropriate Arguments
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chương **Spring Boot và topology** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, chúng ta kết hợp Spring AMQP với các khái niệm exchange, queue, binding và routing để xây dựng hệ thống nhắn tin bất đồng bộ. Ngoài cách gửi/nhận message bằng Java hoặc Spring AMQP, quyết định **loại queue** ảnh hưởng trực tiếp đến độ bền dữ liệu, khả năng chịu lỗi, cách retry/dead-letter, giới hạn tải và chiến lược vận hành.
+In the **Spring Boot and topology** chapter of the **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** module, we combine Spring AMQP with exchange, queue, binding, and routing concepts to build asynchronous messaging systems. Beyond sending and receiving messages with Java or Spring AMQP, choosing the **queue type** directly affects data durability, fault tolerance, retry/dead-letter handling, load limits, and operational strategy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **classic queue**, **quorum queue** và **stream** của RabbitMQ dựa trên ngữ nghĩa xử lý message.
-2. Dùng `org.springframework.amqp.core.QueueBuilder` để khai báo đúng `x-queue-type` và các `x-arguments` liên quan trong Spring Boot.
-3. Tạo `Exchange`, `Queue`, `Binding` bằng Spring Bean/`Declarables` và hiểu cơ chế `RabbitAdmin` khai báo topology lên broker.
-4. Chọn `x-message-ttl`, `x-max-length`, `x-dead-letter-exchange`, `x-delivery-limit`, `x-max-age` và `x-max-length-bytes` đúng **loại queue**.
-5. Phân biệt khai báo topology với cấu hình consumer: prefetch, manual acknowledgements, consumer offset, retry và publisher confirms là các quyết định bổ sung.
-6. Xử lý `PRECONDITION_FAILED - inequivalent arg` khi đổi khai báo, đồng thời lập kế hoạch chuyển loại queue mà không mất dữ liệu.
-7. Xây bộ kiểm tra thực hành để chứng minh ba loại queue có hành vi khác nhau.
+1. Distinguish RabbitMQ **classic queues**, **quorum queues**, and **streams** based on message-handling semantics.
+2. Use `org.springframework.amqp.core.QueueBuilder` to declare the right `x-queue-type` and related `x-arguments` in Spring Boot.
+3. Create `Exchange`, `Queue`, and `Binding` using Spring beans/`Declarables` and understand how `RabbitAdmin` declares topology to the broker.
+4. Select `x-message-ttl`, `x-max-length`, `x-dead-letter-exchange`, `x-delivery-limit`, `x-max-age`, and `x-max-length-bytes` appropriate to the **queue type**.
+5. Distinguish topology declarations from consumer configuration: prefetch, manual acknowledgements, consumer offsets, retries, and publisher confirms are separate decisions.
+6. Handle `PRECONDITION_FAILED - inequivalent arg` when changing declarations, and plan queue-type migrations without data loss.
+7. Build hands-on tests proving the three queue types exhibit different behaviors.
 
-**Tình huống chung:** Hệ thống thương mại điện tử nhận ba dòng dữ liệu:
+**Shared scenario:** An e-commerce system handles three data streams:
 
-- Thông báo trạng thái gửi email/notification, mất một số thông báo thử nghiệm có thể chấp nhận được → cân nhắc **classic**.
-- Lệnh ghi nhận thanh toán, cần phục hồi khi node lỗi, kiểm soát retry và dead-letter → cân nhắc **quorum**.
-- Dòng sự kiện audit phục vụ nhiều hệ thống, phải lưu dữ liệu lịch sử và phát lại → cân nhắc **stream**.
+- Email/notification status alerts, where losing a few test notifications is tolerable → consider **classic**.
+- Payment capture commands, requiring recovery on node failure, controlled retries, and dead-lettering → consider **quorum**.
+- Audit event stream serving multiple systems, requiring historical retention and replay → consider **stream**.
 
-Ba dòng đều có thể nhận message qua exchange/binding, nhưng việc sử dụng **cùng một loại queue** cho cả ba thường không diễn đạt được đúng yêu cầu.
+All three streams can receive messages through exchanges and bindings, yet using the **same queue type** for all three usually fails to express their real requirements.
 
-## 2. Queue nào phù hợp với yêu cầu nào?
+## 2. Which Queue Fits Which Requirement?
 
-### 2.1. Bảng so sánh theo ngữ nghĩa
+### 2.1. Semantic Comparison Table
 
-| Tiêu chí | Classic queue | Quorum queue | Stream |
+| Criterion | Classic queue | Quorum queue | Stream |
 | --- | --- | --- | --- |
-| Mục tiêu thiết kế | Queue truyền thống, tính năng đa dạng | Queue được nhân bản, ưu tiên an toàn dữ liệu và nhất quán | Nhật ký sự kiện append-only, throughput/replay và backlog lớn |
-| Consumer sau khi ack | Message được loại khỏi hàng đợi theo cơ chế queue | Message được loại khỏi hàng đợi logic theo cơ chế queue | Ack/offset **không xóa message ngay**; retention quyết định khi nào dữ liệu cũ được loại |
-| Đọc lại message đã xử lý | Không trực tiếp được; cần bản sao hoặc lưu trữ ngoài | Không trực tiếp được sau khi ack | Được, nếu message còn trong retention |
-| Nhân bản qua node | Classic của RabbitMQ 4.x **không được nhân bản** | Replica theo quorum, hoạt động cần đa số thành viên | Có leader/replica; cần đa số replica để duy trì hoạt động |
-| Durable | Có thể durable; non-durable tùy phiên bản/chính sách broker | Bắt buộc durable | Bắt buộc durable |
-| Exclusive / auto-delete dùng cho queue tạm | Có (theo ràng buộc tương ứng) | Không phù hợp/không hỗ trợ | Không phù hợp/không hỗ trợ |
-| Message priority | Hỗ trợ `x-max-priority` | Không hỗ trợ message priority kiểu classic | Không hỗ trợ |
-| TTL / DLX | TTL và DLX theo mô hình queue | TTL và DLX, hỗ trợ poison message handling | **Retention** thay cho message TTL; stream không hỗ trợ DLX kiểu queue |
-| Số lần xử lý thất bại | Cần tự thiết kế giới hạn retry | Có delivery limit theo cơ chế quorum | Cần quản lý lỗi/offset và luồng xử lý riêng |
-| Khai báo bằng Spring `QueueBuilder` | `durable(...).build()` hoặc explicit `x-queue-type=classic` | `durable(...).quorum().build()` | `durable(...).stream().build()` |
-| Ứng dụng điển hình | Công việc tạm/đơn giản, thông báo ít critical | Payment commands, công việc quan trọng | Audit trail, phân tích, nhiều consumer độc lập, backfill |
+| Design goal | Traditional queue with diverse features | Replicated queue prioritizing data safety and consistency | Append-only event log for high throughput, replay, and large backlogs |
+| Consumer after ack | Message is removed from the queue per queue semantics | Message is logically removed from the queue per queue semantics | Ack/offset **does not immediately delete messages**; retention governs when old data is purged |
+| Re-reading processed messages | Not directly possible; requires copies or external storage | Not directly possible after ack | Yes, as long as messages remain within retention |
+| Cross-node replication | RabbitMQ 4.x classic queues are **not replicated** | Replicated via Raft quorum; requires majority of members to operate | Has leader/replicas; requires replica majority to keep operating |
+| Durable | Can be durable; non-durable depends on version/broker policy | Must be durable | Must be durable |
+| Exclusive / auto-delete for temp queues | Yes (per corresponding constraints) | Not suitable / unsupported | Not suitable / unsupported |
+| Message priority | Supports `x-max-priority` | No classic-style message priority | Unsupported |
+| TTL / DLX | Queue-style TTL and DLX | TTL and DLX; supports poison message handling | **Retention** replaces message TTL; streams do not support queue-style DLX |
+| Failed processing limit | Must design retry limits yourself | Built-in quorum delivery limit | Must manage errors/offsets and separate handling flows |
+| Spring `QueueBuilder` declaration | `durable(...).build()` or explicit `x-queue-type=classic` | `durable(...).quorum().build()` | `durable(...).stream().build()` |
+| Typical use cases | Short-lived/simple jobs, non-critical alerts | Payment commands, critical work queues | Audit trails, analytics, multiple independent consumers, backfills |
 
-**Lưu ý theo phiên bản:** Classic queues từ **RabbitMQ 4.0** là queue không nhân bản. RabbitMQ 3.x từng có các cơ chế mirror classic đã bị loại bỏ ở 4.x; không nên thiết kế hệ thống mới dựa trên hành vi mirror cũ. Quorum và stream cần mô hình cluster/replica được thiết lập đúng; trên broker một node, khai báo được queue không có nghĩa là đã đạt high availability.
+**Version note:** Classic queues as of **RabbitMQ 4.0** are non-replicated. RabbitMQ 3.x previously had classic queue mirroring mechanisms that were removed in 4.x; do not design new systems around legacy mirroring behavior. Quorum queues and streams require properly configured cluster/replica topologies; on a single-node broker, successfully declaring a queue does not mean you have achieved high availability.
 
-### 2.2. Chọn theo câu hỏi nghiệp vụ
+### 2.2. Choosing via Business Questions
 
 ```mermaid
 flowchart TD
-    A["Hệ thống cần làm gì với message?"] --> B{"Phải đọc lại dữ liệu đã được consumer xử lý?"}
-    B -- "Có" --> S["Stream: append-only + retention + offset"]
-    B -- "Không" --> C{"Cần chịu lỗi node và an toàn dữ liệu nhờ replica?"}
-    C -- "Có" --> Q["Quorum: replicated work queue"]
-    C -- "Không" --> D{"Cần priority, queue tạm hoặc các tính năng classic?"}
-    D -- "Có" --> K["Classic"]
-    D -- "Không" --> E["Đánh giá tải, độ trễ, khả năng vận hành và SLA"]
+    A["What does the system need from messages?"] --> B{"Must re-read data already processed by consumers?"}
+    B -- "Yes" --> S["Stream: append-only + retention + offset"]
+    B -- "No" --> C{"Need node fault tolerance and data safety via replication?"}
+    C -- "Yes" --> Q["Quorum: replicated work queue"]
+    C -- "No" --> D{"Need priority, temp queues, or classic-only features?"}
+    D -- "Yes" --> K["Classic"]
+    D -- "No" --> E["Evaluate load, latency, operations, and SLA"]
     E --> K
     E --> Q
 ```
 
-Quyết định không chỉ là tên queue. Hãy chốt **định mức lưu dữ liệu**, **mất dữ liệu có chấp nhận không**, **mức độ lặp lại khi retry**, **độ trễ/throughput**, **số node**, **chính sách backup** và **cách consumer tiêu thụ**.
+The decision is not just the queue name. Lock down **data retention quotas**, **whether data loss is acceptable**, **retry duplication tolerance**, **latency/throughput**, **node count**, **backup policy**, and **consumer consumption patterns**.
 
-### 2.3. Cùng exchange, nhiều queue type
+### 2.3. One Exchange, Multiple Queue Types
 
 ```text
                  RabbitTemplate
@@ -74,23 +74,23 @@ Quyết định không chỉ là tên queue. Hãy chốt **định mức lưu d�
          queue      queue     queue
             |         |         |
      Email worker   Payment   Analytics + Audit
-                    worker      (nhiều reader,
-                                có thể replay)
+                    worker      (multiple readers,
+                                 can replay)
 ```
 
-Exchange định tuyến dựa vào routing key và bindings; loại queue là **đặc tính của đích lưu trữ**. Publisher không chọn loại queue thông qua `RabbitTemplate.convertAndSend(...)`. Publisher gửi vào exchange, broker định tuyến message tới các queue đã được bind.
+Exchanges route based on routing keys and bindings; the queue type is a **property of the storage destination**. Publishers do not select the queue type via `RabbitTemplate.convertAndSend(...)`. Publishers send to an exchange, and the broker routes messages to bound queues.
 
-## 3. QueueBuilder tạo ra cái gì?
+## 3. What Does `QueueBuilder` Create?
 
-`QueueBuilder` là API fluent của **Spring AMQP**, sinh ra một đối tượng `Queue` chứa:
+`QueueBuilder` is a fluent **Spring AMQP** API that builds a `Queue` object containing:
 
-- Tên queue.
+- Queue name.
 - `durable`, `exclusive`, `autoDelete`.
-- Map arguments, ví dụ `x-queue-type`, `x-message-ttl`, `x-dead-letter-exchange`.
+- An arguments map, e.g., `x-queue-type`, `x-message-ttl`, `x-dead-letter-exchange`.
 
-Nó **chưa tự tạo tài nguyên trên RabbitMQ** chỉ vì bạn gọi `.build()`. Khi Spring Bean `Queue` được `RabbitAdmin` hoặc thành phần provisioning tương ứng phát hiện, admin sẽ gửi lệnh AMQP `queue.declare` đến broker.
+It **does not automatically create the resource on RabbitMQ** simply because you called `.build()`. Once the `Queue` Spring bean is discovered by `RabbitAdmin` or an equivalent provisioner, the admin sends the AMQP `queue.declare` command to the broker.
 
-### 3.1. Các cách khai báo tối thiểu
+### 3.1. Minimal Declarations
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -109,46 +109,46 @@ Queue stream = QueueBuilder.durable("sample.stream")
     .build();
 ```
 
-`QueueBuilder.quorum()` điền `x-queue-type=quorum`. `QueueBuilder.stream()` điền `x-queue-type=stream`. Với classic, bạn có thể dùng `QueueBuilder.durable("sample.classic").build()`; tuy nhiên **nếu vhost cấu hình default queue type khác classic**, khai báo không chỉ định type có thể được broker tạo dưới loại mặc định ấy. Muốn bảo đảm rõ loại classic khi tạo queue mới, điền explicit `x-queue-type=classic` như ví dụ.
+`QueueBuilder.quorum()` sets `x-queue-type=quorum`. `QueueBuilder.stream()` sets `x-queue-type=stream`. For classic, you can write `QueueBuilder.durable("sample.classic").build()`; however, **if the vhost configures a different default queue type**, an untyped declaration may be created under that vhost default instead. To explicitly guarantee classic when creating a new queue, set `x-queue-type=classic` as shown.
 
-`QueueBuilder.quorum()` có từ Spring AMQP **2.2.2** và `QueueBuilder.stream()` có từ **2.4**. Ứng dụng dùng phiên bản Spring AMQP cũ hơn cần nâng phiên bản phù hợp hoặc đặt `withArgument("x-queue-type", "...")` nếu broker hỗ trợ.
+`QueueBuilder.quorum()` was introduced in Spring AMQP **2.2.2** and `QueueBuilder.stream()` in **2.4**. Apps on older Spring AMQP releases should upgrade accordingly or use `withArgument("x-queue-type", "...")` if supported by the broker.
 
-### 3.2. Các helper so với raw arguments
+### 3.2. Helper Methods vs. Raw Arguments
 
-| `QueueBuilder` | Queue argument được đặt | Ngữ nghĩa |
+| `QueueBuilder` | Queue argument set | Semantics |
 | --- | --- | --- |
-| `.quorum()` | `x-queue-type = quorum` | Chọn quorum |
-| `.stream()` | `x-queue-type = stream` | Chọn stream |
-| `.withArgument("x-queue-type", "classic")` | `x-queue-type = classic` | Chọn classic rõ ràng |
-| `.ttl(60_000)` | `x-message-ttl = 60000` | Message TTL (mili giây) cho queue hỗ trợ |
-| `.maxLength(50_000L)` | `x-max-length = 50000` | Giới hạn số message kiểu queue, **không phải stream retention** |
-| `.maxPriority(5)` | `x-max-priority = 5` | Priority cho **classic**, không dùng trên quorum/stream |
-| `.deadLetterExchange("shop.dlx")` | `x-dead-letter-exchange` | Dead letter của classic/quorum |
-| `.deadLetterRoutingKey("payment.failed")` | `x-dead-letter-routing-key` | Routing key khi dead-letter |
-| `.deliveryLimit(10)` | `x-delivery-limit = 10` | Hạn mức delivery failure dành cho **quorum** |
-| `.withArgument("x-max-age", "7D")` | `x-max-age = 7D` | Stream retention theo tuổi |
-| `.withArgument("x-max-length-bytes", 2_000_000_000L)` | `x-max-length-bytes = 2GB` | Với stream: retention theo tổng byte, áp dụng theo segment |
-| `.withArgument("x-stream-max-segment-size-bytes", 100_000_000)` | Kích thước segment của stream | Chỉ cấu hình khi thực sự cần điều chỉnh storage |
+| `.quorum()` | `x-queue-type = quorum` | Selects quorum |
+| `.stream()` | `x-queue-type = stream` | Selects stream |
+| `.withArgument("x-queue-type", "classic")` | `x-queue-type = classic` | Explicitly selects classic |
+| `.ttl(60_000)` | `x-message-ttl = 60000` | Message TTL (milliseconds) for supporting queues |
+| `.maxLength(50_000L)` | `x-max-length = 50000` | Queue-style message count limit, **not stream retention** |
+| `.maxPriority(5)` | `x-max-priority = 5` | Priority for **classic**, not supported on quorum/stream |
+| `.deadLetterExchange("shop.dlx")` | `x-dead-letter-exchange` | Dead-letter exchange for classic/quorum |
+| `.deadLetterRoutingKey("payment.failed")` | `x-dead-letter-routing-key` | Routing key when dead-lettering |
+| `.deliveryLimit(10)` | `x-delivery-limit = 10` | Delivery failure limit for **quorum** |
+| `.withArgument("x-max-age", "7D")` | `x-max-age = 7D` | Stream time-based retention |
+| `.withArgument("x-max-length-bytes", 2_000_000_000L)` | `x-max-length-bytes = 2GB` | For streams: byte-based retention applied per segment |
+| `.withArgument("x-stream-max-segment-size-bytes", 100_000_000)` | Stream segment size | Configure only when storage tuning is genuinely needed |
 
-Các `withArgument(...)` nhận `Object`; hãy dùng **đúng kiểu dữ liệu** broker kỳ vọng (số nguyên, số nguyên dài, chuỗi). Ví dụ `"60000"` dạng `String` khác với `60000` dạng số khi broker so sánh tham số khai báo.
+`withArgument(...)` accepts `Object`; supply the **exact data type** the broker expects (integer, long, string). For example, `"60000"` as a `String` differs from `60000` as a number when the broker checks argument equivalence.
 
-**Cảnh báo:** Các helper không kiểm tra đầy đủ mọi tổ hợp tính năng phù hợp với loại queue. `QueueBuilder.stream().ttl(60000)` tạo ra khai báo mâu thuẫn về ngữ nghĩa; đừng cho rằng Spring sẽ tự chuyển TTL thành retention.
+**Warning:** Helper methods do not validate every feature combination against the queue type. `QueueBuilder.stream().ttl(60000)` produces a semantically contradictory declaration; do not assume Spring automatically converts TTL into stream retention.
 
-## 4. Ví dụ Spring Boot: khai báo cả ba loại và binding tương ứng
+## 4. Spring Boot Example: Declaring All Three Types and Their Bindings
 
-### 4.1. Phụ thuộc và cấu hình kết nối
+### 4.1. Dependencies and Connection Configuration
 
-Với ứng dụng Spring Boot, thêm starter:
+In a Spring Boot app, add the starter:
 
 ```xml
-<!-- pom.xml: phiên bản Spring AMQP do Spring Boot BOM quản lý -->
+<!-- pom.xml: Spring AMQP version managed by Spring Boot BOM -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-amqp</artifactId>
 </dependency>
 ```
 
-Ví dụ `application.yml` cho môi trường dev:
+Example `application.yml` for dev:
 
 ```yaml
 spring:
@@ -156,15 +156,15 @@ spring:
     host: localhost
     port: 5672
     virtual-host: /
-    # username/password nên cấp từ secret hoặc biến môi trường.
-    # spring.rabbitmq.dynamic bật thì Boot có thể cấu hình RabbitAdmin.
+    # username/password should come from secrets or environment variables.
+    # When spring.rabbitmq.dynamic is enabled, Boot can configure RabbitAdmin.
 ```
 
-`5672` là cổng **AMQP 0-9-1** thông thường. Native RabbitMQ Stream Protocol thường dùng cổng **5552** và cần Stream client/Environment tương ứng; `QueueBuilder.stream()` chỉ định kiểu topology, không tự chuyển `RabbitTemplate` sang giao thức 5552.
+`5672` is the standard **AMQP 0-9-1** port. The native RabbitMQ Stream Protocol typically uses port **5552** and requires the Stream client/`Environment`; `QueueBuilder.stream()` specifies the topology type and does not automatically switch `RabbitTemplate` to the 5552 protocol.
 
-### 4.2. Một lớp cấu hình `Declarables` đầy đủ
+### 4.2. Complete `Declarables` Configuration Class
 
-Ví dụ dưới đây sử dụng các tham số minh họa để phân biệt ba loại queue. Các giá trị TTL, max length, DLX và retention nên được điều chỉnh theo SLA, dung lượng và vận hành trước khi đưa vào production.
+The example below uses illustrative values to contrast the three queue types. Tune TTL, max length, DLX, and retention to match SLAs, capacity, and operations before going to production.
 
 ```java
 package example.topology;
@@ -184,38 +184,38 @@ public class ShopRabbitTopology {
     @Bean
     public Declarables shopTopology() {
 
-        // Publisher chỉ cần gửi vào một exchange chính.
+        // Publishers only need to send to one primary exchange.
         TopicExchange events = new TopicExchange(
             "shop.events", true, false);
 
         DirectExchange dlx = new DirectExchange(
             "shop.dlx", true, false);
 
-        // 1. Classic: thông báo có hạn TTL, nhận được DLX khi hết hạn/lỗi.
+        // 1. Classic: notifications with TTL, routed to DLX on expiration/failure.
         Queue notification = QueueBuilder.durable("shop.notification.classic")
             .withArgument("x-queue-type", "classic")
-            .ttl(60_000)              // message TTL = 60 giây
+            .ttl(60_000)              // message TTL = 60 seconds
             .maxLength(50_000L)
             .deadLetterExchange("shop.dlx")
             .deadLetterRoutingKey("notification.failed")
             .build();
 
-        // 2. Quorum: xử lý payment, có delivery limit và dead-letter.
+        // 2. Quorum: payment processing, with delivery limit and dead-lettering.
         Queue payment = QueueBuilder.durable("shop.payment.quorum")
             .quorum()
-            .deliveryLimit(10)        // giới hạn theo hành vi phiên bản broker
+            .deliveryLimit(10)        // limit behavior depends on broker version
             .deadLetterExchange("shop.dlx")
             .deadLetterRoutingKey("payment.failed")
             .build();
 
-        // 3. Stream: audit có khả năng replay, retention theo thời gian/byte.
+        // 3. Stream: audit log with replay, time/byte-based retention.
         Queue audit = QueueBuilder.durable("shop.audit.stream")
             .stream()
             .withArgument("x-max-age", "7D")
             .withArgument("x-max-length-bytes", 2_000_000_000L)
             .build();
 
-        // DLQ là queue riêng: lỗi notification và payment không trộn lẫn.
+        // Separate DLQs so notification and payment failures do not mix.
         Queue notificationDlq =
             QueueBuilder.durable("shop.notification.dlq").quorum().build();
 
@@ -250,18 +250,18 @@ public class ShopRabbitTopology {
 }
 ```
 
-Các bước hoạt động:
+How it operates:
 
-1. Spring khởi tạo Bean `Declarables` với ba Queue chính, hai DLQ, hai exchange và các binding.
-2. `RabbitAdmin` được cấu hình trong ứng dụng sẽ gửi khai báo topology khi mở kết nối AMQP theo lifecycle của Spring AMQP.
-3. Broker tạo từng queue với `x-queue-type` và arguments tương ứng hoặc kiểm tra tính tương đương nếu chúng đã tồn tại.
-4. Khi producer gửi `routingKey="payment.authorized"` vào `shop.events`, message đi đến `shop.payment.quorum`.
-5. Nếu payment bị từ chối không requeue hoặc hết điều kiện retry theo cấu hình, broker có thể dead-letter qua `shop.dlx` với key `payment.failed` đến `shop.payment.dlq`.
-6. Message `audit.order-created` được định tuyến vào `shop.audit.stream` và có thể được nhiều stream reader đọc lại trong thời hạn retention.
+1. Spring instantiates the `Declarables` bean with three main queues, two DLQs, two exchanges, and the bindings.
+2. The configured `RabbitAdmin` declares the topology when opening an AMQP connection per Spring AMQP's lifecycle.
+3. The broker creates each queue with its `x-queue-type` and arguments, or checks equivalence if they already exist.
+4. When a producer sends `routingKey="payment.authorized"` to `shop.events`, the message goes to `shop.payment.quorum`.
+5. If payment processing rejects without requeue or exhausts retry rules as configured, the broker can dead-letter via `shop.dlx` with key `payment.failed` to `shop.payment.dlq`.
+6. Messages with `audit.order-created` route to `shop.audit.stream` and can be re-read by multiple stream readers within the retention window.
 
-**Giới hạn của demo:** Việc khai báo DLX chưa tự biến mọi lỗi thành bản tin dead-letter. Consumer phải xác định `ack/nack/reject` phù hợp; broker cần cấu hình và quyền để publish dead letter đến đích. Nếu `shop.dlx`/binding/DLQ không tồn tại hoặc không định tuyến được, có rủi ro mất message. Nếu cần độ tin cậy đặc biệt cho dead-letter từ quorum, xem mục 6.3.
+**Demo limitation:** Declaring a DLX does not automatically turn every error into a dead-lettered message. Consumers must perform appropriate `ack/nack/reject`; the broker needs valid configuration and permissions to publish dead letters to the target. If `shop.dlx`, its binding, or the DLQ does not exist or cannot route, message loss can occur. For high-reliability dead-lettering from quorum queues, see Section 6.3.
 
-### 4.3. Publish theo routing key
+### 4.3. Publishing by Routing Key
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -290,9 +290,9 @@ public class ShopEventPublisher {
 }
 ```
 
-`RabbitTemplate` gửi message tới exchange theo AMQP 0-9-1. Để có bảo đảm ghi nhận tốt hơn, bổ sung **publisher confirms** (và returned messages/mandatory phù hợp) cho các sự kiện quan trọng. Queue durable không tự làm một thao tác publish trở thành exactly-once hoặc biến một message chưa đến broker thành bền vững.
+`RabbitTemplate` sends messages to the exchange over AMQP 0-9-1. For stronger delivery assurance, add **publisher confirms** (and returned messages/`mandatory` as needed) for critical events. A durable queue alone does not make a publish operation exactly-once or turn a message that never reached the broker into durable data.
 
-### 4.4. Listener cho classic và quorum
+### 4.4. Listeners for Classic and Quorum
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -303,27 +303,27 @@ public class ShopWorkers {
 
     @RabbitListener(queues = "shop.notification.classic")
     public void notifyCustomer(String payload) {
-        // Gửi thông báo hoặc cập nhật kết quả gửi.
-        // Ném exception nếu chưa xử lý xong theo chính sách của container.
+        // Send notification or record delivery outcome.
+        // Throw an exception if unfinished per container policy.
     }
 
     @RabbitListener(queues = "shop.payment.quorum")
     public void handlePayment(String payload) {
-        // Thực hiện nghiệp vụ idempotent trong transaction.
-        // Xem xét retry + DLQ khi thất bại.
+        // Execute idempotent business logic inside a transaction.
+        // Consider retry + DLQ on failure.
     }
 }
 ```
 
-Ở `@RabbitListener` tiêu chuẩn, listener container thường quản lý ack theo chế độ `AcknowledgeMode.AUTO` (tên AUTO không đồng nghĩa `autoAck=true` của Java Client; Spring vẫn có thể ack sau khi method hoàn tất). Nếu cần quyết định ack/nack chính xác, cấu hình `AcknowledgeMode.MANUAL` và dùng `Channel` được container truyền cho listener.
+In standard `@RabbitListener` usage, the listener container normally manages acks in `AcknowledgeMode.AUTO` (Spring's `AUTO` is not the Java Client's `autoAck=true`; Spring still acks after the method finishes). When exact ack/nack control is required, configure `AcknowledgeMode.MANUAL` and use the `Channel` passed to the listener.
 
-**Không** kỳ vọng chỉ gọi `.quorum()` thì Spring listener tự có idempotency, prefetch đúng tải, retry có delay, error handler hoặc DLQ tự hoạt động. Topology và logic xử lý là hai phần riêng.
+**Do not** expect calling `.quorum()` alone to give a Spring listener idempotency, proper prefetch, delayed retries, error handlers, or a working DLQ. Topology and processing logic are separate responsibilities.
 
-## 5. Classic queue: TTL, ưu tiên và giới hạn tải
+## 5. Classic Queues: TTL, Priority, and Load Limits
 
-Classic phù hợp khi cần queue truyền thống, chấp nhận rủi ro mất dữ liệu khi node lưu queue hỏng, hoặc cần các tính năng mà quorum/stream không có.
+Classic queues fit traditional queuing needs where data loss on storage-node failure is acceptable or where classic-only features are required.
 
-### 5.1. Ví dụ queue ưu tiên
+### 5.1. Priority Queue Example
 
 ```java
 Queue priorityClassic = QueueBuilder.durable("shop.email.priority")
@@ -332,31 +332,31 @@ Queue priorityClassic = QueueBuilder.durable("shop.email.priority")
     .build();
 ```
 
-Producer có thể gửi `priority` trong AMQP message properties. Dù queue hỗ trợ priority, **không bảo đảm xử lý tuyệt đối theo priority**: message đã được giao trước, prefetch, tốc độ consumer và queue backlog vẫn ảnh hưởng thứ tự quan sát.
+Producers can set `priority` in AMQP message properties. Even when a queue supports priorities, **strict priority ordering is not guaranteed**: previously delivered messages, prefetch, consumer speed, and queue backlog all affect observed order.
 
-Không chèn `.maxPriority(5)` vào quorum hay stream; RabbitMQ không hỗ trợ priority message cho hai loại ấy theo cách classic.
+Do not pass `.maxPriority(5)` to quorum or stream queues; RabbitMQ does not support classic-style message priorities on those two types.
 
-### 5.2. Phân biệt TTL, queue expiry và max length
+### 5.2. Distinguishing TTL, Queue Expiry, and Max Length
 
-| Khái niệm | Argument | Khi nào có hiệu lực | Kết quả |
+| Concept | Argument | When it takes effect | Outcome |
 | --- | --- | --- | --- |
-| Message TTL | `x-message-ttl` / `.ttl(ms)` | Thời gian message được giữ trong queue | Hết hạn → dead-letter nếu có DLX, nếu không có thể loại bỏ |
-| Queue expiry | `x-expires` / `.expires(ms)` | Queue không được dùng trong thời gian chỉ định | **Cả queue** có thể bị xóa, không dùng để làm retention sự kiện |
-| Max message count | `x-max-length` / `.maxLength(...)` | Queue đạt ngưỡng số message | Theo overflow policy: drop-head hoặc từ chối publish |
-| Max byte count | `x-max-length-bytes` | Queue đạt ngưỡng body bytes | Tùy overflow policy |
-| Priority | `x-max-priority` | Classic ưu tiên delivery message | Không biến thành các luồng processing chắc chắn theo business version |
+| Message TTL | `x-message-ttl` / `.ttl(ms)` | How long a message may remain in the queue | Expired → dead-lettered if DLX exists, otherwise discarded |
+| Queue expiry | `x-expires` / `.expires(ms)` | Queue remains unused for the specified duration | **The entire queue** can be deleted; do not use for event retention |
+| Max message count | `x-max-length` / `.maxLength(...)` | Queue reaches message count threshold | Per overflow policy: drop-head or reject-publish |
+| Max byte count | `x-max-length-bytes` | Queue reaches body byte threshold | Depends on overflow policy |
+| Priority | `x-max-priority` | Classic delivery prioritization | Does not create strict business-versioned processing lanes |
 
-Mặc định của queue length limit có thể **loại từ đầu queue** (drop-head), gây mất dữ liệu bất ngờ nếu đặt limit nhưng không cấu hình overflow. Với workload cần bảo vệ message, cân nhắc `x-overflow=reject-publish` cùng publisher confirms, theo dõi negative confirms và quyết định retry/buffer ở producer. Các ngưỡng ảnh hưởng tài nguyên tốt nhất được vận hành qua **policy**, tránh đóng cứng rồi khó đổi.
+Default queue length overflow behavior may **drop from the head of the queue** (`drop-head`), causing unexpected data loss if you set a limit without configuring overflow. For workloads that must protect messages, consider `x-overflow=reject-publish` together with publisher confirms, watching negative confirms and handling producer retry/buffering. Resource-limiting thresholds are best managed via **policies** to avoid hardcoding values that are hard to adjust later.
 
-### 5.3. Durable không đồng nghĩa replica
+### 5.3. Durable Does Not Mean Replicated
 
-`QueueBuilder.durable("...")` yêu cầu queue tồn tại qua khởi động lại broker theo giới hạn của loại queue. Với classic trong RabbitMQ 4.x, durable **không tự nhân bản** queue sang node khác; nếu node lưu classic queue gặp sự cố không thể phục hồi, queue/dữ liệu có thể không có bản sao.
+`QueueBuilder.durable("...")` asks the queue to survive broker restarts within the limits of its queue type. For classic queues in RabbitMQ 4.x, durable **does not replicate** the queue to other nodes; if the node hosting a classic queue suffers an unrecoverable failure, the queue/data may have no copy elsewhere.
 
-Quorum phù hợp hơn nếu bài toán cần **quorum replicated data safety**. Tuy nhiên, trong cả hai trường hợp, publisher cần xác nhận kết quả gửi và consumer cần ack đúng thời điểm.
+Quorum is better suited when a problem demands **quorum replicated data safety**. Either way, publishers must verify send outcomes and consumers must acknowledge at the right boundary.
 
-## 6. Quorum queue: độ bền, retry và dead-letter
+## 6. Quorum Queues: Durability, Retries, and Dead-Lettering
 
-### 6.1. Quy tắc khai báo
+### 6.1. Declaration Rules
 
 ```java
 Queue payment = QueueBuilder.durable("shop.payment.quorum")
@@ -367,42 +367,42 @@ Queue payment = QueueBuilder.durable("shop.payment.quorum")
     .build();
 ```
 
-Điều cần biết:
+Key facts:
 
-- Quorum queue là **durable** và có các replica Raft; yêu cầu đủ thành viên đa số (quorum) để tiếp tục hoạt động.
-- Không cấu hình `exclusive()`, `autoDelete()` hoặc `nonDurable()` cho quorum.
-- Quorum phù hợp với work queue có dữ liệu quan trọng; thường có chi phí ghi/đồng bộ lớn hơn classic.
-- Một quorum queue có nhiều consumer cạnh tranh (competing consumers); xử lý lại sau crash có thể dẫn đến **at-least-once**, nên message handler vẫn cần idempotent.
-- Mặc định nhóm replica thường gồm tối đa 3 member, tùy số node khả dụng và cấu hình broker. **Không** đồng nghĩa 3 instance Spring Boot tạo ra 3 replica; replication là tính năng của **broker cluster**.
+- Quorum queues are **durable** and have Raft replicas; they require a majority (quorum) of members to continue operating.
+- Do not configure `exclusive()`, `autoDelete()`, or `nonDurable()` on quorum queues.
+- Quorum queues suit work queues holding critical data; they generally carry higher write/consensus overhead than classic queues.
+- A quorum queue supports competing consumers; redeliveries after crashes can lead to **at-least-once** delivery, so handlers still must be idempotent.
+- By default, replica groups typically consist of up to 3 members depending on available nodes and broker config. Three Spring Boot instances do **not** create 3 replicas; replication is a **broker cluster** feature.
 
-### 6.2. `x-delivery-limit`: phải xem phiên bản RabbitMQ
+### 6.2. `x-delivery-limit`: Check Your RabbitMQ Version
 
-`QueueBuilder.deliveryLimit(10)` khai báo `x-delivery-limit=10` cho quorum. Hạn mức này giúp ngăn một message lỗi luôn được phân phối lại vô hạn, sau đó nó có thể dead-letter hoặc bị loại bỏ tùy topology.
+`QueueBuilder.deliveryLimit(10)` sets `x-delivery-limit=10` on the quorum queue. This limit prevents a failing message from being redelivered endlessly; once reached, it can be dead-lettered or dropped depending on topology.
 
-**Các khác biệt phiên bản quan trọng:**
+**Important version differences:**
 
-- RabbitMQ **4.0+** đặt default delivery limit cho quorum queues là **20** nếu không cấu hình khác. RabbitMQ 3.x trước đó thường không có hạn mức mặc định.
-- Từ RabbitMQ **4.3**, `basic.nack(requeue=true)` không tăng bộ đếm **delivery-count** dùng đánh giá delivery limit; `basic.reject` và một số lỗi delivery thật sự có thể tăng bộ đếm. Với phiên bản 4.2 trở về trước, hành vi của `basic.nack` khác.
-- Nếu code retry dựa vào việc `nack(requeue=true)` sẽ luôn làm message hết số lần thử, **phải đánh giá lại khi nâng lên RabbitMQ 4.3+**. Khi cần giới hạn số lần retry nghiệp vụ, hãy dùng cơ chế retry định lượng riêng hoặc chọn đúng hình thức reject và DLX theo tài liệu của phiên bản broker.
+- RabbitMQ **4.0+** sets a default delivery limit of **20** on quorum queues unless configured otherwise. Earlier RabbitMQ 3.x releases generally had no default limit.
+- Starting in RabbitMQ **4.3**, `basic.nack(requeue=true)` does not increment the **delivery-count** used for evaluating the delivery limit; `basic.reject` and certain genuine delivery failures do increment it. In 4.2 and earlier, `basic.nack` behaved differently.
+- If retry logic relies on `nack(requeue=true)` always exhausting the retry limit, **re-evaluate it before upgrading to RabbitMQ 4.3+**. When you need a deterministic business retry count, use an explicit counted retry mechanism or the right rejection method and DLX per your broker version's documentation.
 
-Tránh kết luận “quorum tự bảo đảm retry đúng 10 lần”. Delivery limit là cơ chế **phòng poison message cấp broker**, không thay cho chiến lược retry với delay, phân biệt lỗi vĩnh viễn/tạm thời và quan sát dead-letter.
+Avoid claiming "quorum guarantees retrying exactly 10 times." Delivery limit is a **broker-level poison message safeguard**, not a substitute for delayed retry strategies, transient vs. permanent error classification, and dead-letter monitoring.
 
-### 6.3. At-least-once dead-lettering không bật chỉ bằng `deadLetterExchange(...)`
+### 6.3. At-Least-Once Dead-Lettering Is Not Enabled by `deadLetterExchange(...)` Alone
 
-Quorum hỗ trợ dead-lettering an toàn hơn trong một số cấu hình, nhưng **chế độ at-least-once dead-lettering cần cấu hình riêng**, thường qua broker policy:
+Quorum queues support safer dead-lettering under certain configurations, yet **at-least-once dead-lettering requires additional setup**, typically via broker policy:
 
 - `dead-letter-strategy = at-least-once`.
 - `overflow = reject-publish`.
-- `dead-letter-exchange` hợp lệ, binding đến đích tồn tại và đủ khả năng tiếp nhận.
-- Phiên bản/tính năng broker phù hợp và các điều kiện cụ thể khác theo RabbitMQ documentation.
+- Valid `dead-letter-exchange`, existing destination binding, and sufficient target capacity.
+- Appropriate broker version/features and any other conditions documented by RabbitMQ.
 
-Nếu vẫn dùng overflow `drop-head`, chế độ dead-lettering có thể rơi về `at-most-once`. Các message đang chờ chuyển DLX có thể tiếp tục chiếm tài nguyên source quorum queue; khi đích DLQ lỗi, lưu lượng source có thể bị tác động. Vì vậy phải monitor DLQ, backlog nguồn và disk/memory.
+If overflow remains `drop-head`, dead-lettering can fall back to `at-most-once`. Messages waiting to move to the DLX continue occupying source quorum queue resources; when the target DLQ fails, source queue throughput can be affected. Monitor DLQs, source backlogs, and disk/memory accordingly.
 
-**Tại sao ví dụ ở mục 4 không bật ngay at-least-once DLX?** Nó chỉ minh họa `QueueBuilder`; mức bảo đảm dead-letter là quyết định **vận hành toàn topology**, cần policy/giám sát/test đầy đủ. Không nên coi helper của Spring tự cấu hình điều đó.
+**Why didn't Section 4 enable at-least-once DLX immediately?** It only demonstrates `QueueBuilder`; dead-letter guarantees are a **full-topology operational decision** requiring policies, monitoring, and thorough testing. Never assume Spring's builder helper configures that for you.
 
-## 7. Stream: retention và replay, không dùng queue TTL
+## 7. Streams: Retention and Replay Instead of Queue TTL
 
-### 7.1. Khai báo stream bằng `QueueBuilder`
+### 7.1. Declaring a Stream with `QueueBuilder`
 
 ```java
 Queue audit = QueueBuilder.durable("shop.audit.stream")
@@ -413,28 +413,28 @@ Queue audit = QueueBuilder.durable("shop.audit.stream")
     .build();
 ```
 
-**Các tham số đáng chú ý:**
+**Notable arguments:**
 
-| Argument | Vai trò | Cần chú ý |
+| Argument | Role | Important note |
 | --- | --- | --- |
-| `x-queue-type = stream` | Tạo stream queue | Loại queue không đổi sau khi tạo |
-| `x-max-age = 7D` | Giữ message tối đa theo tuổi segment, khoảng 7 ngày | Không tương đương message TTL chính xác từng message |
-| `x-max-length-bytes = 2_000_000_000` | Giới hạn dữ liệu stream theo dung lượng | Dữ liệu cũ bị xóa theo **segment**, không theo ack |
-| `x-stream-max-segment-size-bytes` | Cấu hình kích thước segment trên disk | Tùy workload; có các hạn chế thay đổi sau khi tạo |
-| `x-stream-filter-size-bytes` | Kích thước Bloom filter khi dùng stream filtering | Chỉ dùng khi có yêu cầu filtering/phiên bản hỗ trợ |
+| `x-queue-type = stream` | Creates a stream queue | Queue type cannot change after creation |
+| `x-max-age = 7D` | Retains messages by segment age, ~7 days | Not equivalent to exact per-message TTL |
+| `x-max-length-bytes = 2_000_000_000` | Caps stream storage size | Old data is deleted per **segment**, not per ack |
+| `x-stream-max-segment-size-bytes` | Configures on-disk segment size | Workload-dependent; restricted after creation |
+| `x-stream-filter-size-bytes` | Bloom filter size for stream filtering | Use only when filtering is required and supported by broker version |
 
-Stream vẫn có thể được bind vào exchange và nhận message qua AMQP 0-9-1. Nhưng **cách đọc** khác classic/quorum:
+Streams can still bind to exchanges and receive messages via AMQP 0-9-1. However, **consumption semantics** differ from classic/quorum:
 
-- Mỗi consumer có vị trí đọc **offset**; có thể replay dữ liệu còn trong retention.
-- Ack không dẫn đến việc xóa message ngay; dữ liệu được xóa theo retention.
-- Stream không hỗ trợ queue-style **message priority, message TTL, DLX, exclusive, autoDelete**.
-- Nếu dùng AMQP 0-9-1 để đọc stream, consumer cần **manual acknowledgement** và **QoS/prefetch**, cấu hình điểm bắt đầu bằng consumer argument `x-stream-offset` như `first`, `last`, `next`, offset số hoặc timestamp.
-- Nếu không cấu hình offset, consumer mới thường bắt đầu tại `next`; có thể không đọc dữ liệu lịch sử.
+- Each consumer tracks a read **offset** and can replay data still within retention.
+- Acks do not delete messages immediately; data is pruned per retention rules.
+- Streams do not support queue-style **message priority, message TTL, DLX, exclusive, or autoDelete**.
+- When reading a stream over AMQP 0-9-1, consumers need **manual acknowledgement** and **QoS/prefetch**, configuring the starting position via consumer argument `x-stream-offset` such as `first`, `last`, `next`, a numeric offset, or a timestamp.
+- If no offset is configured, new consumers usually start at `next` and may miss historical data.
 
-### 7.2. Lỗi áp dụng tham số của classic lên stream
+### 7.2. Mistakenly Applying Classic Parameters to Streams
 
 ```java
-// SAI về ngữ nghĩa: Stream không phải queue TTL + DLX truyền thống.
+// SEMANTICALLY WRONG: A stream is not a traditional TTL + DLX queue.
 Queue wrongStream = QueueBuilder.durable("shop.audit.stream")
     .stream()
     .ttl(60_000)
@@ -443,15 +443,15 @@ Queue wrongStream = QueueBuilder.durable("shop.audit.stream")
     .build();
 ```
 
-Không dùng đoạn trên. Với stream, hãy chuyển yêu cầu “giữ sự kiện 7 ngày” sang `x-max-age=7D`, và yêu cầu “message lỗi” sang **logic retry, checkpoint, DLQ/quarantine riêng tại tầng xử lý**, thay vì dựa vào cơ chế DLX của queue truyền thống.
+Do not use the snippet above. For streams, express "retain events for 7 days" with `x-max-age=7D`, and handle "failed messages" with **retry logic, checkpoints, and a dedicated DLQ/quarantine at the processing layer**, rather than relying on traditional queue DLX mechanics.
 
-### 7.3. Spring AMQP hỗ trợ stream qua hai hướng
+### 7.3. Two Ways Spring AMQP Supports Streams
 
-**Hướng A — Stream queue qua AMQP 0-9-1:** `QueueBuilder.stream()` khai báo topology và `RabbitAdmin` có thể tạo stream. `RabbitTemplate` cũng có thể publish qua exchange. Khi tiêu thụ stream bằng AMQP, cần xử lý yêu cầu offset và ack theo RabbitMQ Streams; chỉ dùng `@RabbitListener` mặc định có thể không đạt kỳ vọng đọc lại lịch sử.
+**Option A — Stream queue over AMQP 0-9-1:** `QueueBuilder.stream()` declares the topology and `RabbitAdmin` can create the stream. `RabbitTemplate` can also publish through exchanges. When consuming a stream over AMQP, you must configure offsets and acks per RabbitMQ Streams rules; relying on a default `@RabbitListener` alone may fail historical replay expectations.
 
-**Hướng B — Native stream protocol:** thêm dependency `org.springframework.amqp:spring-rabbit-stream` tương thích phiên bản Spring AMQP. Dùng `RabbitStreamTemplate`, `StreamListenerContainer` hoặc `StreamRabbitListenerContainerFactory` cùng `com.rabbitmq.stream.Environment`. Đây là đường đi phù hợp khi cần native offset tracking, thông lượng lớn và các chức năng stream nâng cao.
+**Option B — Native stream protocol:** add the `org.springframework.amqp:spring-rabbit-stream` dependency matching your Spring AMQP version. Use `RabbitStreamTemplate`, `StreamListenerContainer`, or `StreamRabbitListenerContainerFactory` with `com.rabbitmq.stream.Environment`. This path fits native offset tracking, high throughput, and advanced stream features.
 
-Ví dụ topology **độc lập** khi ứng dụng chỉ sử dụng native stream client (không tạo cùng stream đồng thời bởi `RabbitAdmin` và `StreamAdmin`):
+Example **standalone** topology when an application uses only the native stream client (avoid declaring the same stream concurrently with both `RabbitAdmin` and `StreamAdmin`):
 
 ```java
 import java.time.Duration;
@@ -459,7 +459,7 @@ import org.springframework.rabbit.stream.support.StreamAdmin;
 import com.rabbitmq.stream.Environment;
 import org.springframework.context.annotation.Bean;
 
-// Ví dụ minh họa riêng; cấu hình Environment theo stream protocol.
+// Standalone illustrative example; configure Environment for the stream protocol.
 @Bean
 StreamAdmin streamAdmin(Environment environment) {
     return new StreamAdmin(environment, creator -> {
@@ -470,53 +470,53 @@ StreamAdmin streamAdmin(Environment environment) {
 }
 ```
 
-Theo tài liệu Spring AMQP, `RabbitAdmin` khai báo các `Queue`/`Declarables` khi có kết nối AMQP được mở. **Ứng dụng chỉ chạy native stream components** có thể không kích hoạt AMQP admin, vì thế nên dùng `StreamAdmin` hoặc provisioning ngoài ứng dụng. Tránh có hai nguồn khai báo cùng một tên nhưng **khác arguments/retention**, vì rất dễ gây declaration mismatch.
+Per Spring AMQP documentation, `RabbitAdmin` declares `Queue`/`Declarables` beans when an AMQP connection is opened. **Apps running only native stream components** might not trigger AMQP admin, so use `StreamAdmin` or external provisioning. Avoid having two sources declare the same stream name with **different arguments/retention**, as that easily triggers declaration mismatches.
 
-## 8. Policy, operator policy và khai báo cứng: chọn nơi quản lý cấu hình
+## 8. Policies, Operator Policies, and Hardcoded Declarations: Choosing Where to Manage Settings
 
-### 8.1. Thông số nào nên ở code, thông số nào nên ở broker?
+### 8.1. Which Parameters Belong in Code vs. on the Broker?
 
-| Cấu hình | Đề xuất | Lý do |
+| Setting | Recommendation | Reason |
 | --- | --- | --- |
-| Tên exchange/queue/binding | Code/IaC hoặc provisioning versioned | Là contract của hệ thống |
-| `x-queue-type` | Chốt khi khai báo queue mới (hoặc DQT của vhost có kiểm soát) | **Immutable**; không đổi bằng policy |
-| Priority `x-max-priority` | Chốt khi khai báo classic queue | Cấu hình xác định ở thời điểm tạo queue |
-| Message TTL, queue length, DLX | Ưu tiên **user policy** khi yêu cầu vận hành cần đổi thường xuyên | Có thể cập nhật mà không cần redeploy app |
-| Stream `max-age`, `max-length-bytes` | Ưu tiên policy nếu phù hợp | Dễ điều chỉnh retention theo disk và SLA |
-| Stream segment size / filter size | Chốt lúc tạo hoặc quy trình migration phù hợp | Một số thiết lập không được áp dụng lại cho stream đã tồn tại |
-| Hard limit ở tổ chức | Operator policy | Cưỡng chế giới hạn tài nguyên ở tầng broker |
+| Exchange/queue/binding names | Code/IaC or versioned provisioning | They form the system contract |
+| `x-queue-type` | Set when declaring a new queue (or controlled vhost DQT) | **Immutable**; cannot be changed via policy |
+| Priority `x-max-priority` | Set when declaring a classic queue | Configuration determined at queue creation |
+| Message TTL, queue length, DLX | Prefer **user policies** when operations need frequent updates | Can be adjusted without redeploying apps |
+| Stream `max-age`, `max-length-bytes` | Prefer policies where applicable | Easy to tune retention against disk and SLA |
+| Stream segment size / filter size | Set at creation or via proper migration process | Certain settings do not retroactively apply to existing streams |
+| Organization-wide hard caps | Operator policy | Enforces resource guardrails at the broker level |
 
-Đối với các tham số có thể cấu hình bằng policy, RabbitMQ thường ưu tiên **x-arguments do client khai báo** trước user policy khi cùng một key. **Operator policy** dùng làm guardrail và có độ ưu tiên cao hơn; với nhiều giới hạn dạng số, giá trị thấp hơn sẽ thắng. Vì vậy nếu code đã hardcode `x-max-age` hoặc `x-message-ttl`, thay đổi user policy có thể **không có tác dụng như dự kiến**.
+For parameters configurable via policy, RabbitMQ usually prioritizes **client-declared x-arguments** over user policies for the same key. **Operator policies** serve as guardrails and take higher precedence; for several numeric limits, the lower value wins. Consequently, if code hardcodes `x-max-age` or `x-message-ttl`, updating a user policy may **not take effect as expected**.
 
-**Trong ví dụ bài học**, arguments được ghi trực tiếp để người học nhìn thấy ý nghĩa của từng field. Trong production, cân nhắc để code chỉ khai báo `x-queue-type` và contract topology, còn phần giới hạn TTL/retention/overflow/DLX tùy tổ chức đưa sang policy do đội vận hành quản lý.
+**In the lesson examples**, arguments are written directly so learners see each field's role. In production, consider having code declare only `x-queue-type` and the topology contract, while moving TTL/retention/overflow/DLX limits into operations-managed policies as suited to your organization.
 
-### 8.2. Default Queue Type (DQT) theo vhost
+### 8.2. Per-Vhost Default Queue Type (DQT)
 
-RabbitMQ hỗ trợ **default queue type** ở virtual host và có thể có default cấp node. Nếu client không gửi `x-queue-type`, broker chọn loại mặc định tại thời điểm khai báo queue mới. Điều này có thể khiến cùng code:
+RabbitMQ supports a **default queue type** at the virtual host level and possibly at the node level. If a client omits `x-queue-type`, the broker picks the default type when creating a new queue. This can cause the exact same code:
 
 ```java
 Queue queue = QueueBuilder.durable("shop.orders").build();
 ```
 
-tạo classic trong vhost này và quorum trong vhost khác, tùy DQT. Với topology cần tính dự đoán được, nên dùng `.quorum()`, `.stream()` hoặc đặt rõ `x-queue-type=classic`. **Không suy luận loại queue dựa chỉ vào tên**, và kiểm tra thực tế trên broker.
+to create a classic queue in one vhost and a quorum queue in another, depending on DQT. For predictable topology, use `.quorum()`, `.stream()`, or explicitly set `x-queue-type=classic`. **Never infer queue type from name alone**, and inspect actual broker state.
 
-## 9. Thay đổi queue type: vì sao không thể sửa tại chỗ?
+## 9. Changing Queue Type: Why In-Place Modification Fails
 
-Giả sử phiên bản cũ tạo `shop.payment` dạng **classic**, sau đó developer đổi:
+Suppose an earlier version created `shop.payment` as **classic**, and a developer later changes it to:
 
 ```java
-// Phiên bản cũ
+// Old version
 Queue oldQueue = QueueBuilder.durable("shop.payment")
     .withArgument("x-queue-type", "classic")
     .build();
 
-// Phiên bản mới — không thể biến classic có sẵn thành quorum!
+// New version — cannot turn an existing classic queue into quorum!
 Queue newQueue = QueueBuilder.durable("shop.payment")
     .quorum()
     .build();
 ```
 
-Khi `RabbitAdmin` gửi lại `queue.declare` cho `shop.payment` nhưng arguments không tương đương với queue đang tồn tại, broker có thể trả:
+When `RabbitAdmin` resends `queue.declare` for `shop.payment` with arguments that are not equivalent to the existing queue, the broker can return:
 
 ```text
 PRECONDITION_FAILED - inequivalent arg 'x-queue-type'
@@ -524,110 +524,110 @@ for queue 'shop.payment' in vhost '/':
 received 'quorum' but current is 'classic'
 ```
 
-Đây là **xung đột topology**, không phải lỗi của `QueueBuilder`. `x-queue-type` là đặc tính **immutable**; thay đổi code không biến đổi queue cũ. Lỗi có thể khiến channel khai báo đóng và listener/admin khởi động không thành công.
+This is a **topology conflict**, not a bug in `QueueBuilder`. `x-queue-type` is **immutable**; editing code does not alter the existing queue. The error can close the declaring channel and cause the listener/admin startup to fail.
 
-### 9.1. Quy trình migration an toàn hơn
+### 9.1. Safer Migration Workflow
 
-1. Kiểm kê queue hiện có, loại queue, DLX, TTL, binding, số Ready/Unacked và các consumer thực tế.
-2. Chọn **tên queue mới**, ví dụ `shop.payment.v2.quorum`, thay vì redeclare tên cũ.
-3. Tạo queue mới và binding mới bằng versioned topology. Kiểm tra replica và quyền truy cập.
-4. Chuyển hướng publisher bằng thay đổi binding/routing, hoặc phát song song có kiểm soát nếu kế hoạch yêu cầu.
-5. Tiếp tục xử lý **backlog của queue cũ** cho đến khi drain; nếu buộc di chuyển dữ liệu, thiết kế công cụ copy/re-publish với publisher confirms và chống trùng.
-6. Kiểm tra data reconciliation, DLQ, duplicate và alert; sau đó ngừng consumer cũ.
-7. Chỉ xóa queue cũ sau khi có xác nhận vận hành và backup phù hợp. Xóa queue để sửa lỗi khai báo có thể **xóa mọi message đang có**.
+1. Inventory existing queues, queue types, DLX, TTL, bindings, Ready/Unacked counts, and active consumers.
+2. Choose a **new queue name**, such as `shop.payment.v2.quorum`, rather than redeclaring the old name.
+3. Create the new queue and new bindings via versioned topology. Verify replicas and access permissions.
+4. Redirect publishers by updating bindings/routing, or dual-publish in a controlled manner if the plan requires it.
+5. Continue processing the **old queue's backlog** until drained; if data must be moved, build a copy/re-publish tool with publisher confirms and deduplication.
+6. Verify data reconciliation, DLQ, duplicates, and alerts; then retire the old consumers.
+7. Only delete the old queue after operational sign-off and proper backups. Deleting a queue just to clear a declaration error can **wipe out every message inside it**.
 
-Trong migration có thể xuất hiện duplicate giữa hai đường xử lý, vì thế event ID/idempotency là lớp bảo vệ cần thiết. Không mặc định DLX tự di chuyển toàn bộ backlog đang chờ từ queue cũ sang queue mới.
+During migration, duplicates can appear across the two paths, so event IDs/idempotency are an essential safeguard. Do not assume DLX will automatically migrate waiting backlogs from the old queue to the new one.
 
-### 9.2. Tại sao chỉ dùng `ignoreDeclarationExceptions` là không đủ?
+### 9.2. Why `ignoreDeclarationExceptions` Alone Is Not Enough
 
-Một số cấu hình Spring cho phép bỏ qua exception khi khai báo, nhưng nếu app tiếp tục chạy với queue **khác loại/arguments** kỳ vọng, hành vi runtime vẫn có thể sai. Chỉ nên dùng khi đã hiểu và chấp nhận sự khác biệt; tốt hơn là sửa topology hoặc triển khai migration rõ ràng.
+Certain Spring settings allow ignoring declaration exceptions, yet if the app continues running against a queue of a **different type/arguments** than expected, runtime behavior can still be wrong. Only use it when you understand and accept the difference; it is much better to fix the topology or execute a clear migration.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân đáng kiểm tra | Cách xử lý |
+| Symptom | Causes worth checking | Resolution |
 | --- | --- | --- |
-| `PRECONDITION_FAILED - inequivalent arg 'x-queue-type'` | Queue có sẵn khác loại | Kiểm tra queue type, dùng tên v2/migration; không cố sửa tại chỗ |
-| `PRECONDITION_FAILED - inequivalent arg 'x-message-ttl'` | Code và queue hiện có khác TTL | Kiểm tra arguments và chính sách, thống nhất chủ sở hữu topology |
-| Không thấy stream queue được tạo khi chỉ chạy native stream app | `RabbitAdmin` chưa có kết nối AMQP để khai báo | Sử dụng `StreamAdmin` hoặc provisioning ngoài app |
-| Khai báo quorum/stream với `exclusive()` | Loại queue không hỗ trợ queue tạm/exclusive | Chuyển sang classic queue phù hợp hoặc bỏ yêu cầu exclusive |
-| Stream vẫn giữ message sau khi consumer ack | Đây là **non-destructive read** | Kiểm tra retention, offset và disk usage; không dùng ack để xóa |
-| Stream listener không đọc dữ liệu lịch sử | Bắt đầu từ `next` hoặc không đặt offset | Cấu hình `x-stream-offset` hoặc native `OffsetSpecification` |
-| Message quorum bị loại bỏ sau nhiều lỗi | Delivery limit và DLX không phù hợp | Kiểm tra phiên bản, header, DLQ và retry policy |
-| Lệnh `basicNack(requeue=true)` không chạm delivery limit như kỳ vọng | RabbitMQ 4.3+ thay đổi delivery-count semantics | Dùng retry policy định lượng hoặc reject đúng trường hợp |
-| TTL/quá tải nhưng không thấy DLQ | Thiếu exchange/binding, hoặc route sai | Khai báo DLX và DLQ, kiểm tra routing và quyền |
-| Tăng số instance Spring Boot nhưng quorum không có thêm replica | Replica do broker cluster quản lý | Quan sát membership/leader trên broker |
-| Priority không có tác dụng ở quorum/stream | Tính năng không được hỗ trợ | Dùng classic priority queue hoặc thiết kế queue riêng theo priority |
-| DQT thay đổi và tạo sai loại queue | Client không set `x-queue-type` | Khai báo explicit type và kiểm tra vhost DQT |
-| User policy chỉnh TTL nhưng không tác dụng | Client x-argument đã khai báo cùng key | Đưa config về một nguồn duy nhất, kiểm tra precedence |
-| `RabbitTemplate.convertAndSend` chạy nhưng listener không có message | Binding/routing key không khớp, queue bị lỗi declare | Kiểm tra exchange, binding, unroutable returns và confirms |
+| `PRECONDITION_FAILED - inequivalent arg 'x-queue-type'` | Existing queue has a different type | Check queue type, use a v2 name/migration; do not try to edit in place |
+| `PRECONDITION_FAILED - inequivalent arg 'x-message-ttl'` | Code and existing queue have different TTLs | Check arguments and policies; align topology owner |
+| Stream queue not created in a native-stream-only app | `RabbitAdmin` has no AMQP connection to declare | Use `StreamAdmin` or external provisioning |
+| Declaring quorum/stream with `exclusive()` | Queue type does not support temporary/exclusive queues | Switch to an appropriate classic queue or drop the exclusive requirement |
+| Stream keeps messages after consumer ack | This is **non-destructive read** | Check retention, offsets, and disk usage; do not expect ack to delete |
+| Stream listener misses historical data | Starts from `next` or no offset set | Configure `x-stream-offset` or native `OffsetSpecification` |
+| Quorum messages dropped after multiple failures | Incompatible delivery limit and DLX setup | Check version, headers, DLQ, and retry policy |
+| `basicNack(requeue=true)` does not trigger delivery limit as expected | RabbitMQ 4.3+ changed delivery-count semantics | Use a counted retry policy or reject in the proper cases |
+| TTL/overflow expires messages without appearing in DLQ | Missing exchange/binding or wrong route | Declare DLX and DLQ; verify routing and permissions |
+| Scaling Spring Boot instances adds no quorum replicas | Replicas are managed by the broker cluster | Inspect cluster membership/leader on the broker |
+| Priority has no effect on quorum/stream | Feature unsupported | Use a classic priority queue or design separate queues per priority |
+| DQT changes and creates the wrong queue type | Client omitted `x-queue-type` | Declare explicit type and verify vhost DQT |
+| User policy updates TTL without effect | Client x-argument already set the same key | Consolidate config into one source; check precedence |
+| `RabbitTemplate.convertAndSend` succeeds yet listener gets no messages | Binding/routing key mismatch or queue declaration failed | Check exchanges, bindings, unroutable returns, and confirms |
 
-## 11. Thực hành kiểm chứng topology
+## 11. Hands-On Topology Verification
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-- RabbitMQ có management UI; nếu kiểm tra chịu lỗi cần cluster nhiều node.
-- Spring Boot với `spring-boot-starter-amqp` và `RabbitAdmin` hoạt động.
-- Nếu thử native stream, thêm dependency `spring-rabbit-stream` tương thích và cấu hình stream plugin/Environment.
-- Các tên queue `shop.*` chưa bị khai báo trước với arguments khác hoặc đã được kiểm tra nhất quán.
-- Môi trường test riêng vì một số bài thực hành cố tình tạo lỗi declare.
+- RabbitMQ with Management UI; testing fault tolerance requires a multi-node cluster.
+- Spring Boot with `spring-boot-starter-amqp` and an active `RabbitAdmin`.
+- If testing native streams, add the compatible `spring-rabbit-stream` dependency and configure the stream plugin/`Environment`.
+- Ensure `shop.*` queue names have not already been declared with conflicting arguments or verify consistency beforehand.
+- Use a dedicated test environment since some steps intentionally trigger declaration errors.
 
-### 11.2. Kịch bản từng bước
+### 11.2. Step-by-Step Scenarios
 
-**Bước 1 — Khởi chạy topology:** chạy cấu hình `ShopRabbitTopology` ở mục 4. Trong UI, kiểm tra `shop.notification.classic` là classic, `shop.payment.quorum` là quorum, `shop.audit.stream` là stream. Kiểm tra durable, arguments và binding tới `shop.events`.
+**Step 1 — Launch topology:** run `ShopRabbitTopology` from Section 4. In the UI, verify `shop.notification.classic` is classic, `shop.payment.quorum` is quorum, and `shop.audit.stream` is stream. Inspect durability, arguments, and bindings to `shop.events`.
 
-**Bước 2 — Test routing:** dùng `RabbitTemplate.convertAndSend` gửi ba message với routing key `notification.email`, `payment.authorized`, `audit.order-created`. Quan sát đúng queue nhận. Một routing key không khớp binding có thể không đi vào queue nào; xem returned messages/mandatory và publisher confirms khi cần xác minh delivery.
+**Step 2 — Test routing:** use `RabbitTemplate.convertAndSend` to publish three messages with routing keys `notification.email`, `payment.authorized`, and `audit.order-created`. Confirm each lands in the right queue. An unmatched routing key enters no queue; inspect returned messages/`mandatory` and publisher confirms when verifying delivery.
 
-**Bước 3 — Test classic TTL:** tạm dừng consumer thông báo, publish message và chờ TTL 60 giây. Quan sát message có thể tới `shop.notification.dlq` qua DLX nếu routing đúng. Xác minh chính sách overflow khi đẩy backlog gần giới hạn.
+**Step 3 — Test classic TTL:** pause the notification consumer, publish a message, and wait out the 60-second TTL. Verify the message moves to `shop.notification.dlq` via the DLX when routing is configured properly. Check overflow behavior when pushing backlog near the limit.
 
-**Bước 4 — Test quorum failure:** nhận một payment event rồi giả lập lỗi; triển khai retry có giới hạn, quan sát redelivery và DLQ. Nếu dùng RabbitMQ 4.3+, kiểm tra riêng hành vi `basic.reject` và `basic.nack` đối với delivery limit; không suy từ tài liệu 4.2.
+**Step 4 — Test quorum failure:** consume a payment event and simulate failure; implement bounded retries and observe redelivery and the DLQ. On RabbitMQ 4.3+, specifically test `basic.reject` vs. `basic.nack` behavior against delivery limits; do not extrapolate from 4.2 docs.
 
-**Bước 5 — Test stream replay:** publish nhiều audit events, sau đó tạo consumer mới bắt đầu từ `first` và xác nhận đọc được dữ liệu đã ghi. Consumer thứ hai cũng có thể đọc lại; ack của consumer đầu không xóa event khỏi stream. Quan sát retention theo tuổi/dung lượng.
+**Step 5 — Test stream replay:** publish multiple audit events, then start a new consumer from `first` and confirm it reads the stored events. A second consumer can read them again; the first consumer's ack does not delete events from the stream. Observe age/size retention.
 
-**Bước 6 — Test type mismatch:** trên môi trường test, cố tình redeclare `shop.notification.classic` với `.quorum()` cùng tên. Đọc lỗi `PRECONDITION_FAILED`, xác định nguyên nhân. Khôi phục khai báo cũ, sau đó thử migration theo tên mới `shop.notification.v2.quorum`.
+**Step 6 — Test type mismatch:** in a test environment, intentionally redeclare `shop.notification.classic` with `.quorum()` using the same name. Read the `PRECONDITION_FAILED` error and identify the cause. Restore the old declaration, then practice migrating to a new name `shop.notification.v2.quorum`.
 
-**Bước 7 — Test policy precedence:** định cấu hình TTL hoặc retention qua user policy trên một queue không có x-argument cạnh tranh; quan sát tác dụng. So sánh với queue có hardcoded x-argument cùng key.
+**Step 7 — Test policy precedence:** configure TTL or retention via a user policy on a queue without competing client x-arguments; observe the effect. Compare against a queue that hardcodes the same x-argument key.
 
-### 11.3. Tiêu chí đạt
+### 11.3. Passing Criteria
 
-- Giải thích được tại sao một queue có `x-queue-type=stream` và một queue có `x-queue-type=quorum` dù cùng bind đến `shop.events`.
-- Nêu đúng vì sao `.stream().ttl(...)` không phải retention, `.quorum().maxPriority(...)` không phải priority queue và `.durable(...)` không đồng nghĩa replica.
-- Nhận diện được khi nào `RabbitAdmin` thực sự gửi khai báo lên broker và lý do stream-only app có thể cần `StreamAdmin`.
-- Biết kiểm tra arguments trong management UI, cùng chiến lược xử lý khi queue đã tồn tại nhưng khác type.
-- Phân biệt ack, publisher confirms, DLX, retry, delivery limit và retention; không xem một cấu hình đơn lẻ là bảo đảm exactly-once.
+- Explain why one queue has `x-queue-type=stream` and another has `x-queue-type=quorum` while bound to the same `shop.events` exchange.
+- Accurately explain why `.stream().ttl(...)` is not retention, `.quorum().maxPriority(...)` is not a priority queue, and `.durable(...)` does not mean replicated.
+- Identify when `RabbitAdmin` actually sends declarations to the broker and why stream-only apps may require `StreamAdmin`.
+- Know how to inspect arguments in the Management UI and handle type mismatches on existing queues.
+- Distinguish acks, publisher confirms, DLX, retries, delivery limits, and retention; never treat a single setting as guaranteeing exactly-once processing.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. **Một nghiệp vụ phải replay sự kiện của 5 ngày trước cho hệ thống phân tích mới. Chọn loại nào?** Stream với retention đủ dài; đọc theo offset/timestamp.
-2. **Queue chứa lệnh thanh toán cần replica qua broker nodes, retry và DLQ. Chọn loại nào?** Quorum, kèm confirms, manual ack/idempotency, retry/DLX và broker cluster phù hợp.
-3. **Khi nào classic là lựa chọn tự nhiên?** Khi cần mô hình queue truyền thống, các tính năng như priority hoặc queue tạm và chấp nhận đặc tính không nhân bản của RabbitMQ 4.x.
-4. **Gọi `QueueBuilder.durable("q").quorum().build()` có lập tức tạo queue trên broker không?** Chưa. Nó tạo Bean `Queue`; admin/provisioner phải thực hiện khai báo.
-5. **Đổi tên method Bean hoặc đổi `x-queue-type` của queue đang tồn tại có chuyển classic thành quorum không?** Không. Loại queue là immutable, cần kế hoạch migration/tên mới.
-6. **Vì sao dùng `x-message-ttl` cho stream là sai hướng?** Stream giữ dữ liệu theo retention như `x-max-age`, `x-max-length-bytes`, không theo message TTL của classic/quorum.
-7. **`x-delivery-limit` có áp dụng giống nhau với `basic.nack` trên mọi phiên bản RabbitMQ không?** Không; RabbitMQ 4.3 thay đổi delivery-count semantics.
-8. **Đã cấu hình `deadLetterExchange(...)` thì quorum mặc nhiên có at-least-once dead-lettering chưa?** Chưa; cần thêm điều kiện về dead-letter strategy, overflow, topology và broker.
-9. **Tại sao thay user policy không làm queue đổi TTL?** Có thể client đã hardcode `x-message-ttl` cùng key, được ưu tiên hơn user policy.
-10. **RabbitTemplate publish vào exchange, queue type được quyết định ở đâu?** Khi khai báo queue/broker DQT, không do routing key hay RabbitTemplate tự chọn.
-11. **Dùng native stream consumer có thể bỏ qua cấu hình offset không?** Có thể, nhưng phải hiểu vị trí mặc định và nguy cơ bỏ qua backlog; yêu cầu replay phải đặt rõ offset.
-12. **Quorum queue đặt durable true và chạy trên một broker node có chịu được lỗi node không?** Không. High availability đòi hỏi cluster đủ member/đa số và cấu hình replica phù hợp.
+1. **A business requirement needs to replay events from 5 days ago for a new analytics system. Which type should you pick?** Stream with sufficiently long retention; read by offset/timestamp.
+2. **A queue holding payment commands needs replication across broker nodes, retries, and a DLQ. Which type should you pick?** Quorum, paired with confirms, manual ack/idempotency, retry/DLX, and a suitable broker cluster.
+3. **When is classic a natural choice?** When traditional queue semantics or features like priority or temporary queues are needed and RabbitMQ 4.x's non-replicated nature is acceptable.
+4. **Does calling `QueueBuilder.durable("q").quorum().build()` immediately create the queue on the broker?** No. It creates a `Queue` bean; an admin or provisioner must perform the declaration.
+5. **Does renaming the bean method or changing `x-queue-type` on an existing queue convert classic to quorum?** No. Queue type is immutable; a migration plan and new queue name are required.
+6. **Why is using `x-message-ttl` on a stream the wrong approach?** Streams retain data by retention arguments such as `x-max-age` and `x-max-length-bytes`, not classic/quorum message TTL.
+7. **Does `x-delivery-limit` behave identically with `basic.nack` across all RabbitMQ versions?** No; RabbitMQ 4.3 changed delivery-count semantics.
+8. **If `deadLetterExchange(...)` is configured, does a quorum queue automatically have at-least-once dead-lettering?** No; additional settings for dead-letter strategy, overflow, topology, and broker conditions are required.
+9. **Why might updating a user policy fail to change a queue's TTL?** A client may have hardcoded `x-message-ttl` with the same key, which takes precedence over user policies.
+10. **When `RabbitTemplate` publishes to an exchange, where is the queue type decided?** When declaring the queue or via broker DQT, not by the routing key or `RabbitTemplate`.
+11. **Can a native stream consumer omit offset configuration?** Yes, but you must understand the default starting position and risk skipping backlog; replay requirements must set an explicit offset.
+12. **Does a quorum queue with `durable=true` running on a single broker node tolerate node failure?** No. High availability requires a cluster with sufficient members/majority and proper replica configuration.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Classic** phù hợp mô hình queue truyền thống, hỗ trợ priority/TTL/queue tạm; trong RabbitMQ 4.x là **không nhân bản**.
-- **Quorum** phù hợp lệnh nghiệp vụ quan trọng và replicated work queues; cần thiết kế retry, DLQ, publisher confirms, acknowledgements và idempotency cùng nhau.
-- **Stream** phù hợp nhật ký sự kiện, nhiều consumer và replay; cấu hình `x-max-age`/`x-max-length-bytes` thay cho queue TTL và DLX kiểu truyền thống.
-- `QueueBuilder` tạo **định nghĩa**, còn `RabbitAdmin`, `StreamAdmin` hoặc IaC/provisioner mới tạo tài nguyên trên broker.
-- `x-queue-type` là **immutable**; không đổi classic thành quorum/stream bằng cách redeclare tên cũ.
-- Dùng **policy** để quản lý nhiều tham số vận hành thay đổi thường xuyên và tránh x-arguments đóng cứng che khuất user policy.
-- Luôn đối chiếu phiên bản RabbitMQ/Spring AMQP, nhất là **delivery limit RabbitMQ 4.3+** và các tính năng native stream client.
+- **Classic** fits traditional queues supporting priority/TTL/temporary queues; in RabbitMQ 4.x it is **non-replicated**.
+- **Quorum** fits critical business commands and replicated work queues; design retries, DLQs, publisher confirms, acknowledgements, and idempotency together.
+- **Stream** fits event logs, multiple consumers, and replay; configure `x-max-age`/`x-max-length-bytes` instead of traditional queue TTL and DLX.
+- `QueueBuilder` creates **definitions**, while `RabbitAdmin`, `StreamAdmin`, or IaC/provisioners create the resources on the broker.
+- `x-queue-type` is **immutable**; never attempt to switch classic to quorum/stream by redeclaring the old name.
+- Use **policies** to manage operational parameters that change frequently and avoid hardcoded x-arguments masking user policies.
+- Always check RabbitMQ/Spring AMQP versions, especially **RabbitMQ 4.3+ delivery limits** and native stream client features.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AMQP — QueueBuilder API](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/amqp/core/QueueBuilder.html): `quorum()`, `stream()`, `withArgument(...)`, TTL, DLX, delivery limit.
-- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): `QueueBuilder.stream()`, `RabbitAdmin`, `StreamAdmin`, `RabbitStreamTemplate` và stream listener.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, declaration và listener container.
-- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): đặc tính classic queues và giới hạn nhân bản.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft, delivery limit, dead lettering, poison messages và thay đổi RabbitMQ 4.3.
-- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): queue arguments, retention, offset và feature matrix.
-- [RabbitMQ — Queue and Policy Configuration](https://www.rabbitmq.com/docs/queues): `x-queue-type`, policy precedence và khai báo tham số.
-- [RabbitMQ — Default Queue Type / Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): DQT và cấu hình vhost.
-- [RabbitMQ — Queue Length Limits](https://www.rabbitmq.com/docs/maxlength): overflow, drop-head và reject-publish.
+- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): `QueueBuilder.stream()`, `RabbitAdmin`, `StreamAdmin`, `RabbitStreamTemplate`, and stream listeners.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, declarations, and listener containers.
+- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): classic queue characteristics and replication limits.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft, delivery limit, dead-lettering, poison messages, and RabbitMQ 4.3 changes.
+- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): queue arguments, retention, offsets, and feature matrix.
+- [RabbitMQ — Queue and Policy Configuration](https://www.rabbitmq.com/docs/queues): `x-queue-type`, policy precedence, and parameter declarations.
+- [RabbitMQ — Default Queue Type / Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): DQT and vhost settings.
+- [RabbitMQ — Queue Length Limits](https://www.rabbitmq.com/docs/maxlength): overflow, drop-head, and reject-publish.

@@ -1,23 +1,23 @@
-# Tổng hợp quy tắc đặt tên, nhãn và cấu hình dùng chung bằng locals
+# Centralizing naming rules, labels, and shared configuration with locals
 
-Trong một module Terraform, nhiều resource thường cần dùng chung các giá trị như tiền tố tên, môi trường triển khai, nhãn quản lý, cấu hình mặc định và thuộc tính được tính từ input variable. Nếu lặp lại cùng một biểu thức ở nhiều nơi, cấu hình dễ mất nhất quán khi thay đổi. `locals` giúp đặt tên cho các biểu thức đó một lần rồi tham chiếu lại trong toàn module.
+In a Terraform module, multiple resources often need to share values such as name prefixes, deployment environments, management labels, default settings, and attributes computed from input variables. Repeating the same expression in multiple places easily leads to inconsistencies when changes occur. `locals` lets you name those expressions once and reference them throughout the module.
 
-Với module Terraform quản lý hạ tầng từ provider và resource đến module, state và quy trình `plan/apply`, cách tổ chức locals tốt giúp người đọc hiểu quy tắc đặt tên, biết nhãn nào được áp dụng cho tài nguyên và nhận ra cấu hình dùng chung giữa các thành phần. Local value là một phần của cấu hình HCL, không phải tài nguyên độc lập trên nền tảng.
+For Terraform modules managing infrastructure from providers and resources to modules, state, and the `plan/apply` workflow, organizing `locals` well helps readers understand naming rules, see which labels apply to resources, and identify configuration shared across components. A local value is part of the HCL configuration, not an independent resource on the target platform.
 
-## 1. Local value là gì?
+## 1. What is a local value?
 
-`locals` là block dùng để khai báo một hoặc nhiều local value. Mỗi local value gắn một tên với một biểu thức Terraform. Sau khi khai báo, có thể tham chiếu giá trị đó bằng namespace `local` (số ít), theo dạng `local.ten_local`.
+`locals` is a block used to declare one or more local values. Each local value binds a name to a Terraform expression. Once declared, the value can be referenced via the `local` namespace (singular), in the form `local.local_name`.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "project_name" {
-  description = "Tên dự án"
+  description = "Project name"
   type        = string
 }
 
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 }
 
@@ -28,27 +28,27 @@ locals {
 }
 ```
 
-Trong ví dụ, `normalized_project` bỏ khoảng trắng ở hai đầu và chuyển tên dự án thành chữ thường. `name_prefix` kết hợp tên dự án với môi trường; `service_name` dùng tiền tố đó để tạo tên dịch vụ. Các giá trị được tính từ input variable và local khác.
+In this example, `normalized_project` trims whitespace from both ends and converts the project name to lowercase. `name_prefix` combines the project name with the environment; `service_name` uses that prefix to build the service name. Values are computed from input variables and other locals.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Block khai báo có tên `locals` (số nhiều), nhưng khi tham chiếu dùng `local` (số ít).
-- Một module có thể có nhiều block `locals`; các local trong cùng module dùng chung namespace.
-- Tên local phải duy nhất trong module, kể cả khi được khai báo ở các block `locals` khác nhau.
-- Local value có thể tham chiếu input variable, data source, resource attribute, output của module con và local value khác.
-- Local value chỉ là biểu thức có tên trong cấu hình; nó không tạo resource hay có ID riêng trên nền tảng cloud.
+- The declaration block is named `locals` (plural), while references use `local` (singular).
+- A module can have multiple `locals` blocks; locals in the same module share a single namespace.
+- Local names must be unique within the module, even when declared in different `locals` blocks.
+- A local value can reference input variables, data sources, resource attributes, child module outputs, and other local values.
+- A local value is only a named expression in the configuration; it does not create a resource or have its own cloud provider ID.
 
-## 2. Phân biệt locals với variables và outputs
+## 2. Distinguishing locals from variables and outputs
 
-Ba cơ chế này có vai trò khác nhau trong thiết kế module:
+These three mechanisms have distinct roles in module design:
 
-| Thành phần | Vai trò | Cách sử dụng |
+| Construct | Role | How it is used |
 | --- | --- | --- |
-| `variable` | Nhận đầu vào để tùy chỉnh module | Người gọi module hoặc người vận hành root module cung cấp |
-| `locals` | Tính toán, chuẩn hóa và tái sử dụng giá trị bên trong module | Các biểu thức trong cùng module tham chiếu |
-| `output` | Công bố kết quả hoặc thông tin cần thiết ra ngoài module | Người gọi module hoặc quy trình triển khai đọc |
+| `variable` | Receive inputs to customize the module | Supplied by module callers or root module operators |
+| `locals` | Compute, normalize, and reuse values inside the module | Referenced by expressions within the same module |
+| `output` | Expose results or needed information outside the module | Read by module callers or deployment workflows |
 
-Input variable là giao diện đầu vào. Local value là cách module tổ chức logic nội bộ. Output là giao diện đầu ra:
+Input variables form the input interface. Local values organize internal module logic. Outputs form the output interface:
 
 ```hcl
 variable "project_name" {
@@ -64,50 +64,50 @@ locals {
 }
 
 output "service_name" {
-  description = "Tên dịch vụ đã chuẩn hóa"
+  description = "Normalized service name"
   value       = local.service_name
 }
 ```
 
-Người gọi module không thể ghi đè `local.service_name` như cách truyền giá trị cho input variable. Nếu cần cho phép tùy chỉnh, hãy tạo variable phù hợp rồi để local tính giá trị dẫn xuất. Nếu muốn module khác dùng kết quả, hãy công bố output và truyền output đó qua module call.
+Module callers cannot override `local.service_name` the way they pass values to an input variable. If customization is needed, create an appropriate variable and let the local compute the derived value. If another module needs the result, expose an output and pass that output through a module call.
 
-## 3. Đặt tên local value rõ ràng và nhất quán
+## 3. Naming local values clearly and consistently
 
-Tên local nên mô tả ý nghĩa của giá trị, không chỉ mô tả phép tính. Các tên như `name_prefix`, `common_tags`, `bucket_name` hoặc `service_config` giúp người đọc hiểu giá trị được dùng để làm gì.
+Local names should describe the meaning of the value, not merely the operation. Names like `name_prefix`, `common_tags`, `bucket_name`, or `service_config` help readers understand what the value is used for.
 
-Một số quy ước thực tế:
+Practical conventions:
 
-- Dùng `snake_case` cho tên local, nhất quán với cách đặt tên biến và resource trong Terraform.
-- Đặt tên theo vai trò hoặc nội dung, ví dụ `normalized_project_name`, `required_tags`, `application_settings`.
-- Tránh tên quá chung như `value`, `data`, `temp` nếu không thể hiện được ý nghĩa.
-- Không dùng cùng một tên cho hai local khác nhau trong cùng module.
-- Nhóm các local có liên quan trong một hoặc vài block `locals` có cấu trúc dễ đọc.
+- Use `snake_case` for local names, consistent with variable and resource naming in Terraform.
+- Name according to role or content, such as `normalized_project_name`, `required_tags`, `application_settings`.
+- Avoid overly generic names like `value`, `data`, or `temp` when they do not convey intent.
+- Do not reuse the same name for two different locals in the same module.
+- Group related locals in one or a few well-structured `locals` blocks.
 
-| Tên local | Ý nghĩa |
+| Local name | Meaning |
 | --- | --- |
-| `normalized_project_name` | Tên dự án sau chuẩn hóa |
-| `name_prefix` | Tiền tố dùng chung cho tên tài nguyên |
-| `required_tags` | Các tag bắt buộc do module quản lý |
-| `common_tags` | Bộ tag áp dụng cho nhiều resource |
-| `application_config` | Cấu hình dùng chung của ứng dụng |
-| `private_subnet_ids` | Danh sách ID subnet riêng được tổng hợp |
+| `normalized_project_name` | Normalized project name |
+| `name_prefix` | Shared prefix for resource names |
+| `required_tags` | Mandatory tags managed by the module |
+| `common_tags` | Tag set applied to multiple resources |
+| `application_config` | Shared application configuration |
+| `private_subnet_ids` | Aggregated list of private subnet IDs |
 
-Không cần đặt tên local giống hệt tên resource hoặc variable. Local nên thể hiện rõ rằng đó là giá trị dẫn xuất hoặc giá trị dùng chung.
+There is no need to name a local identically to a resource or variable. A local should clearly indicate that it is a derived or shared value.
 
-## 4. Chuẩn hóa quy tắc đặt tên tài nguyên
+## 4. Standardizing resource naming rules
 
-Tên tài nguyên thường được tạo từ các thành phần như dự án, môi trường, vai trò và vùng triển khai. Đưa quy tắc đó vào một local giúp các resource dùng cùng một quy ước.
+Resource names are commonly built from components such as project, environment, role, and deployment region. Putting that rule into a local ensures all resources follow the same convention.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "project_name" {
-  description = "Tên ngắn của dự án"
+  description = "Short project name"
   type        = string
 }
 
 variable "environment" {
-  description = "Môi trường dev, staging hoặc prod"
+  description = "Environment: dev, staging, or prod"
   type        = string
 }
 
@@ -121,17 +121,17 @@ locals {
 }
 ```
 
-Với `project_name = "Payments Core"` và `environment = "Dev"`, các local tạo ra tiền tố `payments-core-dev`, sau đó tạo các tên `payments-core-dev-api`, `payments-core-dev-worker` và `payments-core-dev-queue`.
+With `project_name = "Payments Core"` and `environment = "Dev"`, the locals produce the prefix `payments-core-dev`, and then `payments-core-dev-api`, `payments-core-dev-worker`, and `payments-core-dev-queue`.
 
-`lower`, `trimspace`, `replace` và `format` là các hàm chuỗi có thể kết hợp để thể hiện quy tắc đặt tên. Tuy nhiên, mỗi nền tảng có giới hạn khác nhau về độ dài, ký tự được phép và tính duy nhất của tên. Ví dụ trên chỉ thay khoảng trắng thành dấu gạch nối; nó không bảo đảm tên hợp lệ cho mọi loại tài nguyên. Module thực tế cần validation hoặc quy tắc chuẩn hóa phù hợp với hợp đồng tên của provider và dịch vụ đích.
+`lower`, `trimspace`, `replace`, and `format` are string functions that can be combined to express naming rules. However, each platform has different limits on length, allowed characters, and name uniqueness. The example above only replaces spaces with hyphens; it does not guarantee valid names for every resource type. Production modules need validation or normalization rules suited to the naming contract of the target provider and service.
 
-Không nên tự ý biến đổi tên định danh theo cách làm mất ý nghĩa hoặc tạo xung đột. Nếu hai tên đầu vào khác nhau sau chuẩn hóa có thể trở thành cùng một tên, cần kiểm tra tính duy nhất trước khi triển khai.
+Do not arbitrarily transform identifiers in ways that lose meaning or create collisions. If two distinct input names could normalize to the same name, check uniqueness before deployment.
 
-## 5. Tạo nhãn và tag dùng chung
+## 5. Creating shared labels and tags
 
-Tag hoặc label là metadata giúp phân loại, truy vấn, phân bổ chi phí, áp dụng chính sách và xác định quyền sở hữu tài nguyên. Nhiều resource trong cùng môi trường thường cần một tập tag chung.
+Tags or labels are metadata used for categorization, querying, cost allocation, policy enforcement, and resource ownership. Many resources in the same environment typically require a common set of tags.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "project_name" {
@@ -147,7 +147,7 @@ variable "owner" {
 }
 
 variable "extra_tags" {
-  description = "Tag bổ sung do người gọi cung cấp"
+  description = "Additional tags provided by the caller"
   type        = map(string)
   default     = {}
 }
@@ -164,9 +164,9 @@ locals {
 }
 ```
 
-`local.required_tags` chứa các tag chuẩn của module. `merge` kết hợp map từ trái sang phải; nếu cùng một khóa xuất hiện nhiều lần, giá trị ở map phía sau sẽ ghi đè giá trị trước. Trong ví dụ, các tag bắt buộc được đặt sau `var.extra_tags` để người gọi không vô tình ghi đè `Project`, `Environment`, `Owner` hoặc `ManagedBy`.
+`local.required_tags` holds the module's standard tags. `merge` combines maps from left to right; if the same key appears multiple times, the value from the later map overrides earlier ones. In this example, the required tags are placed after `var.extra_tags` so callers cannot accidentally override `Project`, `Environment`, `Owner`, or `ManagedBy`.
 
-Có thể sử dụng cùng bộ tag cho nhiều resource:
+The same tag set can be applied across multiple resources:
 
 ```hcl
 resource "aws_s3_bucket" "assets" {
@@ -185,11 +185,11 @@ resource "aws_instance" "application" {
 }
 ```
 
-Ví dụ minh họa cách dùng tag trong provider AWS; các biến và local được tham chiếu cần được khai báo trong module thực tế. Bộ tag chung giảm lặp lại, còn tag riêng như `Name` và `Role` giúp nhận diện từng tài nguyên.
+This example illustrates tag usage in the AWS provider; referenced variables and locals must be declared in the actual module. Common tags reduce repetition, while resource-specific tags such as `Name` and `Role` identify individual resources.
 
-### Chọn thứ tự merge theo chính sách sở hữu
+### Choosing merge order based on ownership policy
 
-Thứ tự đối số của `merge` thể hiện chính sách ưu tiên:
+The argument order of `merge` expresses precedence policy:
 
 ```hcl
 variable "extra_tags" {
@@ -206,23 +206,23 @@ locals {
     ManagedBy = "Terraform"
   }
 
-  # Tag do người gọi cung cấp có thể ghi đè tag mặc định.
+  # Caller-supplied tags can override default tags.
   tags_flexible = merge(local.default_tags, var.extra_tags)
 
-  # Tag bắt buộc của module luôn được ưu tiên.
+  # Module-enforced required tags always take precedence.
   tags_enforced = merge(var.extra_tags, local.required_tags)
 }
 ```
 
-Hãy quyết định rõ tag nào người gọi được phép tùy chỉnh. Với tag dùng cho kiểm soát chi phí, tuân thủ hoặc tự động hóa, cần giữ các khóa bắt buộc ở phía sau của `merge` hoặc kiểm tra xung đột bằng validation.
+Decide explicitly which tags callers are allowed to customize. For tags used in cost control, compliance, or automation, keep required keys at the end of `merge` or check for conflicts using validation.
 
-Không phải mọi provider đều dùng thuộc tính `tags` hoặc `labels` với cùng kiểu và hành vi. Hãy kiểm tra schema resource cụ thể trước khi tái sử dụng một local map.
+Not every provider uses `tags` or `labels` attributes with the same type and behavior. Check the specific resource schema before reusing a local map.
 
-## 6. Tổng hợp cấu hình dùng chung bằng locals
+## 6. Centralizing shared configuration with locals
 
-Ngoài tên và tag, locals có thể gom các giá trị cấu hình thường được sử dụng cùng nhau: tên dịch vụ, số bản sao, cổng, mức log, cấu hình backup hoặc các tùy chọn theo môi trường.
+Beyond names and tags, locals can group configuration values commonly used together: service names, replica counts, ports, log levels, backup settings, or environment-based options.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "environment" {
@@ -251,13 +251,13 @@ locals {
 }
 ```
 
-`application_config` là object được tổng hợp từ input variable và điều kiện môi trường. Các resource có thể tham chiếu `local.application_config.port`, `local.application_config.replicas` hoặc `local.application_config.enable_tls`. Nếu nhiều resource cùng dùng cấu hình này, thay đổi quy tắc ở một chỗ sẽ được áp dụng nhất quán.
+`application_config` is an object aggregated from input variables and environment conditions. Resources can reference `local.application_config.port`, `local.application_config.replicas`, or `local.application_config.enable_tls`. If multiple resources share this configuration, changing a rule in one place applies consistently.
 
-Ví dụ này minh họa quy tắc giả định của một ứng dụng; yêu cầu thực tế về số bản sao, TLS và mức log phải được xác định theo kiến trúc và chính sách vận hành của hệ thống.
+This example illustrates hypothetical application rules; actual requirements for replica count, TLS, and log levels must be determined by the system's architecture and operational policies.
 
-### Dùng locals để tổng hợp danh sách và map
+### Using locals to aggregate lists and maps
 
-Local value cũng có thể là kết quả của biểu thức `for`, `merge`, `concat`, `distinct`, `toset` hoặc các hàm collection khác:
+A local value can also be the result of `for` expressions, `merge`, `concat`, `distinct`, `toset`, or other collection functions:
 
 ```hcl
 variable "subnet_names" {
@@ -275,13 +275,13 @@ locals {
 }
 ```
 
-`subnet_name_map` tạo map từ tên logic sang tên đã gắn tiền tố. `unique_subnet_names` tạo set để loại phần tử trùng khi tính duy nhất là yêu cầu. Chỉ dùng set khi thứ tự và số lần xuất hiện lặp lại không còn ý nghĩa đối với dữ liệu.
+`subnet_name_map` builds a map from logical names to prefixed names. `unique_subnet_names` builds a set to deduplicate elements when uniqueness is required. Use sets only when element order and duplicate counts no longer matter to the data.
 
-## 7. Local value có phạm vi trong một module
+## 7. Local values are scoped to a single module
 
-Local value chỉ thuộc module nơi nó được khai báo. Root module không tự động nhìn thấy local của module con, và module con cũng không thể tham chiếu trực tiếp local của root module.
+A local value belongs solely to the module where it is declared. The root module does not automatically see child module locals, and a child module cannot directly reference root module locals.
 
-Nếu module con cần tên hoặc tag đã chuẩn hóa, root module phải truyền chúng qua input variable của module call:
+If a child module needs normalized names or tags, the root module must pass them through input variables in the module call:
 
 ```hcl
 locals {
@@ -301,7 +301,7 @@ module "application" {
 }
 ```
 
-Trong module con, khai báo input tương ứng:
+In the child module, declare the corresponding inputs:
 
 ```hcl
 variable "name_prefix" {
@@ -318,13 +318,13 @@ locals {
 }
 ```
 
-Cách truyền tường minh này giúp giao diện module rõ ràng, dễ kiểm thử và không tạo phụ thuộc ngầm vào cấu trúc nội bộ của module khác. Nếu module con cần dữ liệu, hãy khai báo input variable và để module gọi chịu trách nhiệm truyền giá trị.
+This explicit passing keeps the module interface clear and testable without creating implicit dependencies on another module's internal structure. When a child module needs data, declare input variables and let the calling module pass the values.
 
-## 8. Quan hệ phụ thuộc và tham chiếu giữa các locals
+## 8. Dependencies and references between locals
 
-Local value có thể tham chiếu local khác. Terraform phân tích các tham chiếu để xác định thứ tự đánh giá và quan hệ phụ thuộc cần thiết.
+A local value can reference another local. Terraform analyzes references to determine evaluation order and required dependencies.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```hcl
 locals {
@@ -334,9 +334,9 @@ locals {
 }
 ```
 
-Trong ví dụ, `name_prefix` phụ thuộc vào `project_slug`, còn `api_name` phụ thuộc vào `name_prefix`. Terraform có thể xác định quan hệ này từ tham chiếu trong biểu thức; không cần sắp xếp các local thành một chuỗi lệnh thực thi thủ công.
+In this example, `name_prefix` depends on `project_slug`, and `api_name` depends on `name_prefix`. Terraform determines these relationships from the references in expressions; there is no need to manually order locals like imperative statements.
 
-Không tạo tham chiếu vòng:
+Do not create circular references:
 
 ```hcl
 locals {
@@ -345,13 +345,13 @@ locals {
 }
 ```
 
-Hai local trên phụ thuộc lẫn nhau nên Terraform không thể xác định giá trị để đánh giá. Cần thay đổi biểu thức để mỗi local được tính từ input variable, giá trị độc lập hoặc một local có thể xác định trước.
+The two locals above depend on each other, so Terraform cannot determine values to evaluate. Modify the expressions so each local is computed from input variables, independent values, or a previously determinable local.
 
-Local value có thể phụ thuộc vào thuộc tính resource hoặc data source. Nếu thuộc tính đó chỉ được biết sau khi tạo tài nguyên, giá trị local tương ứng cũng có thể chưa xác định trong lúc lập kế hoạch. Việc đặt biểu thức trong `locals` không làm cho dữ liệu chưa có trở thành dữ liệu biết trước và cũng không loại bỏ phụ thuộc giữa các resource.
+A local value can depend on resource or data source attributes. If an attribute is known only after creating the resource, the corresponding local value may also be unknown during planning. Placing an expression in `locals` does not make unknown data known in advance, nor does it remove dependencies between resources.
 
-## 9. Tổ chức nhiều block locals để dễ bảo trì
+## 9. Organizing multiple locals blocks for maintainability
 
-Terraform cho phép có nhiều block `locals` trong cùng một module. Có thể nhóm theo mục đích thay vì dồn tất cả biểu thức vào một block rất dài:
+Terraform allows multiple `locals` blocks in the same module. You can group them by purpose instead of packing every expression into one very long block:
 
 ```hcl
 locals {
@@ -381,45 +381,45 @@ locals {
 }
 ```
 
-Các block trên vẫn thuộc cùng namespace local của module. Vì vậy, không được khai báo lại cùng một tên ở block khác. Việc chia block chỉ phục vụ tổ chức mã nguồn; nó không tạo phạm vi riêng hay thay đổi thứ tự phụ thuộc.
+These blocks still belong to the same module local namespace. Therefore, you must not redeclare the same name in another block. Splitting blocks only serves source organization; it does not create separate scopes or change dependency order.
 
-Với module nhỏ, một block `locals` là đủ. Với module có nhiều nhóm tài nguyên hoặc cấu hình dùng chung, nhóm theo naming, tags, network, application hoặc policy có thể giúp review dễ hơn. Nên giữ các local gần với nhóm logic liên quan và dùng tên thể hiện ý nghĩa.
+For small modules, one `locals` block is enough. For modules with many resource groups or shared settings, grouping by naming, tags, network, application, or policy can make reviews easier. Keep locals close to their related logical groups and use meaningful names.
 
-## 10. Những việc không nên đưa vào locals
+## 10. What not to put in locals
 
-Local value hữu ích để đặt tên cho biểu thức, nhưng không nên biến `locals` thành nơi chứa mọi loại dữ liệu:
+Local values are helpful for naming expressions, but `locals` should not become a catch-all container for every kind of data:
 
-- Không khai báo thông tin cần người gọi tùy chỉnh trong locals nếu không có input variable tương ứng.
-- Không lặp lại resource block trong local; resource phải được khai báo bằng `resource`.
-- Không dùng locals để giả lập một kho bí mật. Giá trị nhạy cảm vẫn có thể xuất hiện trong state, plan hoặc log khi được sử dụng.
-- Không tạo nhiều tầng local chỉ để đổi tên biểu thức đơn giản nếu điều đó làm người đọc phải lần theo quá nhiều tham chiếu.
-- Không dùng local cho giá trị cần được module khác đọc trực tiếp; hãy công bố output.
-- Không lưu dữ liệu cần giữ nguyên thứ tự vào set hoặc collection khác làm mất ý nghĩa thứ tự.
+- Do not hardcode caller-customizable settings in `locals` without corresponding input variables.
+- Do not duplicate resource blocks inside locals; resources must be declared with `resource`.
+- Do not use `locals` to simulate a secrets store. Sensitive values can still appear in state, plans, or logs when used.
+- Do not create multiple layers of locals just to rename simple expressions if it forces readers to trace too many references.
+- Do not use locals for values that another module needs to read directly; expose an output instead.
+- Do not store order-sensitive data in sets or other collections that discard ordering.
 
-Local value không thể được ghi đè trực tiếp bằng `-var` hay tệp `.tfvars`. Nếu muốn thay đổi một local theo đầu vào triển khai, hãy tạo variable và tính local từ variable đó.
+Local values cannot be overridden directly via `-var` or `.tfvars` files. If a local needs to vary by deployment input, create a variable and derive the local from that variable.
 
-## 11. Ví dụ tổng hợp: quy ước tên, tag và cấu hình cho nhiều resource
+## 11. Comprehensive example: naming conventions, tags, and config across resources
 
-Ví dụ dưới đây kết hợp chuẩn hóa tên, tag chung và cấu hình ứng dụng trong một module:
+The example below combines name normalization, common tags, and application configuration in a single module:
 
 ```hcl
 variable "project_name" {
-  description = "Tên dự án"
+  description = "Project name"
   type        = string
 }
 
 variable "environment" {
-  description = "Tên môi trường"
+  description = "Environment name"
   type        = string
 }
 
 variable "owner" {
-  description = "Nhóm chịu trách nhiệm"
+  description = "Owning team"
   type        = string
 }
 
 variable "extra_tags" {
-  description = "Tag tùy chọn"
+  description = "Optional tags"
   type        = map(string)
   default     = {}
 }
@@ -454,33 +454,33 @@ locals {
 }
 
 output "api_name" {
-  description = "Tên API đã chuẩn hóa"
+  description = "Normalized API name"
   value       = local.api_name
 }
 
 output "common_tags" {
-  description = "Các tag chung của module"
+  description = "Module common tags"
   value       = local.common_tags
 }
 ```
 
-Khi thêm resource, có thể dùng `local.api_name`, `local.worker_name`, `local.common_tags` và `local.application_config` làm nguồn giá trị. Việc thay đổi quy tắc tên hoặc tag sẽ tập trung tại một nơi, còn các output công bố một phần kết quả mà module muốn chia sẻ ra bên ngoài.
+When adding resources, you can use `local.api_name`, `local.worker_name`, `local.common_tags`, and `local.application_config` as value sources. Changes to naming or tagging rules stay centralized in one place, while outputs expose the subset of results the module shares externally.
 
-Trong triển khai thực tế, cần bổ sung validation cho `project_name`, `environment`, `owner` và `app_port` theo quy tắc của tổ chức và provider. Ví dụ này minh họa cấu trúc locals, không thay thế việc kiểm tra giới hạn tên hoặc thuộc tính của từng loại resource.
+In real deployments, add validation for `project_name`, `environment`, `owner`, and `app_port` according to organizational and provider rules. This example demonstrates `locals` structure and does not replace checking name limits or attributes for each resource type.
 
-## 12. Quy trình kiểm tra locals trước khi áp dụng
+## 12. Checklist for verifying locals before applying
 
-Khi thêm hoặc thay đổi locals, hãy kiểm tra theo trình tự:
+When adding or changing locals, check in sequence:
 
-1. Xác định giá trị nào là đầu vào do người gọi kiểm soát và khai báo thành `variable`.
-2. Xác định biểu thức nào là giá trị dẫn xuất hoặc dùng chung và đặt thành local có tên rõ ràng.
-3. Kiểm tra kiểu dữ liệu của map, list, object và các thuộc tính mà resource sẽ nhận.
-4. Kiểm tra thứ tự `merge` để xác định khóa nào được quyền ghi đè.
-5. Kiểm tra phạm vi module và truyền dữ liệu qua input/output khi cần chia sẻ giữa module.
-6. Kiểm tra tham chiếu vòng và các giá trị chỉ xác định sau khi resource được tạo.
-7. Review `plan` để xác nhận thay đổi tên, tag và cấu hình tạo ra đúng hành động dự kiến.
+1. Identify which values are caller-controlled inputs and declare them as `variable`.
+2. Identify which expressions are derived or shared values and turn them into clearly named locals.
+3. Verify the data types of maps, lists, objects, and attributes that resources will receive.
+4. Check `merge` order to determine which keys are allowed to be overridden.
+5. Verify module scope and pass data via inputs/outputs when sharing across modules.
+6. Check for circular references and values resolved only after resource creation.
+7. Review the `plan` to confirm name, tag, and config changes produce the expected actions.
 
-Các lệnh thường dùng:
+Common commands:
 
 ```bash
 terraform fmt -check
@@ -488,30 +488,30 @@ terraform validate
 terraform plan
 ```
 
-`terraform fmt -check` kiểm tra định dạng; `terraform validate` kiểm tra cấu trúc và tính nhất quán nội bộ; `terraform plan` cho thấy các giá trị locals ảnh hưởng đến kế hoạch tài nguyên như thế nào. Cần đọc kỹ kế hoạch nếu thay đổi local dùng chung có thể ảnh hưởng đến nhiều resource cùng lúc.
+`terraform fmt -check` checks formatting; `terraform validate` checks structure and internal consistency; `terraform plan` shows how local values affect the resource plan. Review the plan carefully when modifying a shared local that may affect many resources at once.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-**“`locals` và `local` là cùng một cú pháp.”** Không đúng. Khai báo dùng block `locals`; tham chiếu dùng namespace `local`.
+**“`locals` and `local` are the same syntax.”** Incorrect. Declaration uses the `locals` block; references use the `local` namespace.
 
-**“Local value là biến đầu vào có thể ghi đè bằng `-var`.”** Không đúng. Người gọi chỉ truyền giá trị qua input variable; local được tính từ các biểu thức trong module.
+**“A local value is an input variable that can be overridden with `-var`.”** Incorrect. Callers only pass values through input variables; locals are computed from expressions inside the module.
 
-**“Mỗi block `locals` có namespace riêng.”** Không đúng. Các block trong cùng module dùng chung namespace và không được trùng tên local.
+**“Each `locals` block has its own namespace.”** Incorrect. Blocks in the same module share a namespace and cannot have duplicate local names.
 
-**“Module con có thể đọc `local` của module cha.”** Không đúng. Dữ liệu phải được truyền qua input variable của module con, hoặc được công bố qua output nếu cần trả ra ngoài.
+**“A child module can read the parent module's `local`.”** Incorrect. Data must be passed through the child module's input variables, or exposed through outputs if returned outward.
 
-**“Đưa biểu thức vào locals sẽ làm resource phụ thuộc ít hơn.”** Không đúng. Terraform vẫn suy ra phụ thuộc từ các tham chiếu bên trong biểu thức local.
+**“Putting expressions in locals makes resources have fewer dependencies.”** Incorrect. Terraform still infers dependencies from references inside the local expressions.
 
-**“Dùng `merge` không cần quan tâm thứ tự.”** Không đúng. Map đứng sau ghi đè khóa trùng ở map đứng trước; thứ tự thể hiện chính sách ưu tiên tag.
+**“Using `merge` does not depend on order.”** Incorrect. Later maps override duplicate keys in earlier maps; order expresses tag precedence policy.
 
-## 14. Tự kiểm tra mức độ hiểu bài
+## 14. Self-check questions
 
-1. Vì sao block khai báo là `locals` nhưng tham chiếu lại dùng `local.name`?
-2. Phân biệt input variable, local value và output trong giao diện của một module.
-3. Khi `merge(map_a, map_b)` có cùng khóa trong cả hai map, giá trị nào được giữ lại?
-4. Vì sao nên chuẩn hóa tên và tag dùng chung tại một nơi thay vì lặp lại biểu thức trong từng resource?
-5. Module con cần nhận `local.name_prefix` của root module bằng cách nào?
-6. Điều gì xảy ra nếu hai local tham chiếu vòng lẫn nhau?
-7. Vì sao cần review `plan` sau khi sửa một local được nhiều resource sử dụng?
+1. Why is the declaration block `locals` while references use `local.name`?
+2. Distinguish input variables, local values, and outputs in a module's interface.
+3. When `merge(map_a, map_b)` has the same key in both maps, which value is kept?
+4. Why should shared names and tags be standardized in one place instead of repeating expressions in each resource?
+5. How does a child module receive `local.name_prefix` from the root module?
+6. What happens if two locals circularly reference each other?
+7. Why should you review `plan` after modifying a local used by multiple resources?
 
-Khi trả lời được các câu hỏi này, người học có thể thiết kế locals có tên rõ ràng, tổng hợp quy tắc đặt tên và tag nhất quán, chia sẻ cấu hình nội bộ giữa nhiều resource và truyền dữ liệu qua ranh giới module bằng input/output đúng cách.
+When able to answer these questions, learners can design clearly named locals, centralize consistent naming and tagging rules, share internal configuration across multiple resources, and pass data across module boundaries properly via inputs and outputs.

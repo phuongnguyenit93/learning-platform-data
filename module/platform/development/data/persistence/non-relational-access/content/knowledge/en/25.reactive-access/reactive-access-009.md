@@ -1,114 +1,114 @@
-# Tránh chặn luồng sự kiện bằng lời gọi lưu trữ đồng bộ
+# Avoiding Blocking Event-Loop Threads with Synchronous Storage Calls
 
-Một dịch vụ Java dùng Spring WebFlux tiếp nhận hàng trăm request tìm khóa học mỗi giây. Controller trả **Mono<CourseView>**, vì vậy nhóm kỹ thuật cho rằng endpoint đã là *non-blocking*. Nhưng service bên dưới gọi **MongoDB synchronous Java Driver** để tải bản ghi, rồi chờ database 250 ms. Khi số kết nối tăng, những luồng xử lý sự kiện (event-loop threads) phải đợi I/O thay vì tiếp tục phục vụ các request khác. Độ trễ của cả hệ thống tăng dù CPU có thể chưa đạt 100%.
+A Java service built with Spring WebFlux receives hundreds of course lookup requests per second. Because the controller returns **Mono<CourseView>**, the engineering team assumes the endpoint is *non-blocking*. Underneath, however, the service calls the **MongoDB synchronous Java Driver** to load records and waits 250 ms for the database. As connections climb, event-loop threads stall waiting on I/O instead of serving other requests. System-wide latency spikes even though CPU utilization has not reached 100%.
 
-**Nguyên tắc cốt lõi: Một API reactive không tự biến lời gọi lưu trữ đồng bộ thành non-blocking.** Để không chặn event loop, cần kiểm tra đường thực thi từ HTTP controller qua repository, driver, connection pool, codec, logging, transaction tới storage server. Khi vẫn phải dùng client đồng bộ, hãy cách ly nó sang một scheduler có giới hạn, không gọi trực tiếp trên event loop. Khi có native async/reactive driver phù hợp, ưu tiên sử dụng đúng API đó và vẫn quản lý concurrency, backpressure, timeout và hủy.
+**Core principle: a reactive API does not automatically turn synchronous storage calls into non-blocking operations.** To keep the event loop unblocked, trace the execution path from HTTP controller through repository, driver, connection pool, codec, logging, and transactions down to the storage server. When a synchronous client is unavoidable, isolate it onto a bounded scheduler rather than invoking it directly on the event loop. When a suitable native async/reactive driver exists, prefer that API while still bounding concurrency, backpressure, timeouts, and cancellation.
 
-Bài thuộc chương **Bất đồng bộ và phản ứng** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**: khảo sát cách Java truy cập các mô hình NoSQL document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Trọng tâm ở đây không phải đổi tên method cho “reactive”, mà là **loại bỏ hoặc khoanh vùng blocking I/O ở đường xử lý sự kiện** và thiết kế tài nguyên có giới hạn khi truy cập storage.
+This lesson belongs to the **Asynchronous and Reactive** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module: examining how Java accesses document, key-value, wide-column, and graph NoSQL stores across MongoDB, Redis, Cassandra, and Neo4j, while evaluating indexes, consistency, transactions, scaling, and error handling. The focus here is not renaming methods to sound "reactive," but **eliminating or isolating blocking I/O on event-handling paths** and designing bounded storage access.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Nhận diện một lời gọi **storage blocking** ngay cả khi nó nằm trong **Mono**, **Flux** hoặc **CompletableFuture**.
-- Đọc được sơ đồ thread execution của Reactor Netty, **subscribeOn** và **publishOn**.
-- Sửa các mẫu sai như **Mono.just(syncFind())**, **map(x -> syncGet(x))**, **Future.join()** và **block()** trong WebFlux pipeline.
-- Khoanh vùng SDK đồng bộ bằng **Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())** mà không nhầm đây là non-blocking I/O thực sự.
-- Chọn đúng Java reactive/async driver cho MongoDB, Redis, Cassandra, Neo4j và một số kho NoSQL khác.
-- Giới hạn số lời gọi đồng thời, batch/page size, queue, pool, timeout và retry để tránh chuyển nghẽn từ event loop sang database.
-- Kiểm chứng bằng **StepVerifier**, integration tests, BlockHound (khi tương thích), thread dumps, tracing và metrics.
+- Identify a **blocking storage** call even when wrapped inside **Mono**, **Flux**, or **CompletableFuture**.
+- Read thread execution diagrams for Reactor Netty, **subscribeOn**, and **publishOn**.
+- Fix broken patterns like **Mono.just(syncFind())**, **map(x -> syncGet(x))**, **Future.join()**, and **block()** in WebFlux pipelines.
+- Isolate synchronous SDKs with **Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())** without mistaking it for true non-blocking I/O.
+- Pick the right Java reactive/async drivers for MongoDB, Redis, Cassandra, Neo4j, and related NoSQL stores.
+- Bound concurrent calls, batch/page sizes, queues, pools, timeouts, and retries so bottlenecks do not simply shift from the event loop onto the database.
+- Verify behavior using **StepVerifier**, integration tests, BlockHound (where compatible), thread dumps, tracing, and metrics.
 
-## 1. Luồng sự kiện là tài nguyên phải được giữ thông thoáng
+## 1. The Event Loop Is a Resource That Must Stay Unblocked
 
-Trong cấu hình phổ biến của **Spring WebFlux trên Reactor Netty**, một nhóm nhỏ **event-loop threads** xử lý các sự kiện mạng của nhiều kết nối. Khi socket chưa có dữ liệu, hệ thống có thể chuyển sang xử lý sự kiện của kết nối khác thay vì chờ đồng bộ trên cùng thread.
+In typical **Spring WebFlux on Reactor Netty** deployments, a small pool of **event-loop threads** handles network events across many connections. While a socket has no data ready, the thread switches to handle events for other connections instead of waiting synchronously.
 
 ~~~text
-Không bị chặn:
+Unblocked:
   event loop A
     -> HTTP request R1
-    -> khởi động async DB read
+    -> start async DB read
     -> HTTP request R2
     -> network callback R3
-    -> DB result R1 sẵn sàng
-    -> tiếp tục R1
+    -> DB result R1 ready
+    -> resume R1
 
-Bị chặn:
+Blocked:
   event loop A
     -> HTTP request R1
-    -> synchronous DB read, chờ 250 ms
-       (không xử lý callback khác trong thời gian chờ)
-    -> R1 có kết quả
-    -> mới xử lý R2, R3
+    -> synchronous DB read, wait 250 ms
+       (cannot process other callbacks while waiting)
+    -> R1 receives result
+    -> only now handle R2, R3
 ~~~
 
-Số event-loop threads hữu hạn, nên việc một callback chờ lâu có thể làm nhiều kết nối bị ảnh hưởng. **Thời gian chờ database không biến mất khi chuyển sang async**: sự khác biệt là caller thread có phải bị giữ trong khoảng chờ đó hay không.
+Because event-loop threads are scarce, one slow callback impacts many connections. **Database wait time does not vanish when going async**: the difference is whether the calling thread is held hostage during that wait.
 
-### 1.1. Vì sao chỉ nhìn CPU utilization dễ sai?
+### 1.1. Why Looking Only at CPU Utilization Misleads
 
-Một process đang chờ network có thể có **CPU còn rảnh nhưng p99 latency rất cao**. Thread bị block không cần dùng nhiều CPU trong lúc đợi. Cần quan sát đồng thời:
+A process waiting on the network can show **idle CPU alongside very high p99 latency**. Blocked threads burn little CPU while waiting. Observe multiple signals together:
 
-| Dấu hiệu | Giải thích có thể |
+| Symptom | Possible Explanation |
 | --- | --- |
-| Netty event-loop lag tăng | Callback blocking hoặc CPU work quá dài trên loop |
-| Thread dump cho thấy event loop trong synchronous driver | Lệnh storage đồng bộ chạy sai thread |
-| CPU tổng thấp, response p99 cao | I/O wait, pool queue, lock wait hoặc DB latency |
-| boundedElastic queue tăng | Blocking đã được chuyển ra worker nhưng vượt capacity |
-| Connection pool wait tăng | Pool hoặc DB xử lý không đủ nhanh |
-| Database query p99 tăng | Query/index/hot partition/cluster load |
+| Netty event-loop lag rises | Blocking callback or overly long CPU work on the loop |
+| Thread dump shows event loop inside synchronous driver | Synchronous storage call running on the wrong thread |
+| Low total CPU, high response p99 | I/O waits, pool queueing, lock waits, or DB latency |
+| `boundedElastic` queue grows | Blocking offloaded to workers exceeds capacity |
+| Connection pool waits climb | Pool or DB cannot keep up |
+| Database query p99 rises | Poor queries/indexes, hot partitions, or cluster load |
 
-**Không phải mọi WebFlux deployment đều dùng Netty**. Nếu dùng server khác, tên thread/scheduler và công cụ đo có thể khác; nhưng nguyên tắc không giữ threads xử lý I/O trong lúc chờ storage vẫn áp dụng.
+**Not every WebFlux deployment uses Netty.** On other servers, thread names, schedulers, and profiling tools differ, yet the rule against holding I/O-handling threads while waiting on storage still applies.
 
-### 1.2. “Event loop bị nghẽn” không đồng nghĩa “database có lỗi”
+### 1.2. "Blocked Event Loop" Does Not Mean "Broken Database"
 
-Nếu synchronous query mất 100 ms đúng theo SLA của database, nó vẫn có thể gây hại khi được chạy **trực tiếp trên event loop**. Ngược lại, một query 10 giây trên reactive driver không giữ event-loop thread chờ socket, nhưng người dùng vẫn nhận phản hồi chậm và database vẫn bị chiếm tài nguyên. Phải giải quyết cả **thread scheduling** lẫn **query performance/giới hạn tải**.
+If a synchronous query takes 100 ms well within the database's SLA, it is still harmful if executed **directly on the event loop**. Conversely, a 10-second query on a reactive driver avoids tying up an event-loop thread waiting on sockets, yet users still wait 10 seconds and database resources stay busy. Address both **thread scheduling** and **query performance/load limits**.
 
-## 2. Phân biệt blocking, asynchronous và reactive
+## 2. Distinguishing Blocking, Asynchronous, and Reactive
 
-| Thuật ngữ | Điều nó nói đến | Điều nó **không** bảo đảm |
+| Term | What It Describes | What It Does **Not** Guarantee |
 | --- | --- | --- |
-| **Blocking I/O** | Thread thực hiện lời gọi phải đợi I/O hoặc tài nguyên | Thao tác chắc chắn sai nếu nằm trên worker phù hợp |
-| **Non-blocking I/O** | Không giữ caller thread chỉ để chờ socket sẵn sàng, theo implementation | Query chạy nhanh, callback không tốn CPU |
-| **Asynchronous** | Kết quả về sau dưới callback/future/signal | Implementation không dùng worker blocking |
-| **Reactive** | Phối hợp Publisher/Subscriber, operators, error/completion và demand | Mọi thư viện được gọi bên trong đều non-blocking |
-| **Backpressure** | Downstream điều tiết số onNext được yêu cầu | Database chưa gửi request hoặc chưa fetch page |
-| **Offloading** | Chuyển một tác vụ blocking sang pool riêng | Biến nó thành network I/O không chặn |
-| **Parallel processing** | Nhiều tác vụ CPU chạy đồng thời | Phù hợp với I/O blocking |
+| **Blocking I/O** | Calling thread waits for I/O or a resource | Necessarily wrong if isolated on an appropriate worker |
+| **Non-blocking I/O** | Does not hold calling thread merely waiting on socket readiness, per implementation | Fast queries or zero-CPU callbacks |
+| **Asynchronous** | Result returns later via callback/future/signal | Implementation avoids blocking workers |
+| **Reactive** | Coordinates `Publisher`/`Subscriber`, operators, errors/completion, and demand | Every library called inside is non-blocking |
+| **Backpressure** | Downstream throttles requested `onNext` counts | Database has not already sent requests or fetched pages |
+| **Offloading** | Moving blocking tasks onto a separate pool | Turning it into non-blocking network I/O |
+| **Parallel processing** | Multiple CPU tasks running simultaneously | Suitability for blocking I/O |
 
-Ví dụ:
+Example:
 
 ~~~java
-// Đồng bộ: caller chờ kết quả.
+// Synchronous: caller waits for result.
 Course course = syncStore.findById(id);
 
-// Bất đồng bộ ở API surface: phải xem implementation của future.
+// Asynchronous on API surface: inspect future implementation.
 CompletableFuture<Course> future = asyncStore.findById(id);
 
-// Reactive signal: phải xem Publisher và callbacks có blocking không.
+// Reactive signal: check whether Publisher and callbacks block.
 Mono<Course> publisher = reactiveStore.findById(id);
 ~~~
 
-Không thể khẳng định dòng thứ hai hoặc thứ ba thực sự dùng non-blocking network I/O chỉ từ **kiểu trả về**. Một **CompletableFuture** có thể được hoàn thành từ tác vụ đồng bộ chạy trên executor. Một **Mono** có thể chứa JDBC hoặc synchronous MongoDB call ở bên trong.
+You cannot tell whether the second or third line performs non-blocking network I/O from **return types alone**. A **CompletableFuture** can complete from synchronous work on an executor. A **Mono** can hide JDBC or synchronous MongoDB calls inside.
 
-### 2.1. Reactor Mono/Flux không sở hữu mọi API bên trong
+### 2.1. Reactor `Mono`/`Flux` Does Not Own Every Internal API
 
-- **Mono<T>** biểu diễn 0 hoặc 1 item, rồi completion hoặc error.
-- **Flux<T>** biểu diễn nhiều items theo mô hình reactive signals.
-- Operators **map, flatMap, filter, doOnNext, onErrorResume** có thể gọi bất kỳ Java code nào, kể cả blocking code.
-- **subscribe** không tạo phép màu: nguồn và callbacks chạy trên threads được quyết định bởi nguồn, scheduler và các operators.
-- **request(n)** giới hạn signal theo Reactive Streams contract, nhưng client/driver có thể đã đọc một batch hoặc gửi query trước đó.
+- **`Mono<T>`** represents 0 or 1 item, then completion or error.
+- **`Flux<T>`** represents multiple items via reactive signals.
+- Operators **`map`, `flatMap`, `filter`, `doOnNext`, `onErrorResume`** can run any Java code, including blocking calls.
+- **`subscribe`** works no magic: sources and callbacks execute on threads determined by sources, schedulers, and operators.
+- **`request(n)`** caps signals per the Reactive Streams contract, yet clients/drivers may already have read batches or dispatched queries earlier.
 
-## 3. Bốn anti-pattern cần phát hiện ngay
+## 3. Four Anti-Patterns to Catch Immediately
 
-### 3.1. Mono.just(syncCall()) thực thi đồng bộ trước khi Mono tồn tại
+### 3.1. `Mono.just(syncCall())` Executes Synchronously Before `Mono` Exists
 
 ~~~java
-// SAI trong WebFlux service nếu call này được thực hiện trên event loop.
+// WRONG in a WebFlux service if called on the event loop.
 Mono<Course> findCourse(String id) {
     return Mono.just(syncMongoStore.find(id));
 }
 ~~~
 
-Java phải đánh giá **syncMongoStore.find(id)** trước khi gọi **Mono.just(...)**. Nghĩa là request có thể chặn ngay trong method **findCourse**, dù chưa có subscriber nào.
+Java must evaluate **syncMongoStore.find(id)** before invoking **Mono.just(...)**. The request blocks right inside **findCourse**, even with no subscriber yet.
 
-**Sửa tạm khi bắt buộc dùng synchronous repository:**
+**Temporary fix when forced to use a synchronous repository:**
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -120,27 +120,27 @@ Mono<Course> findCourse(String id) {
 }
 ~~~
 
-**Mono.fromCallable** chỉ chạy callable lúc subscription; **subscribeOn** đưa source lên **boundedElastic**. Database call vẫn blocking **một worker thread**. Nếu method có thể trả null, **Mono.fromCallable** có thể hoàn thành rỗng theo Reactor semantics; adapter cần phân biệt business not found với lỗi hạ tầng.
+**Mono.fromCallable** runs the callable only at subscription; **subscribeOn** shifts the source onto **boundedElastic**. The database call still blocks **a worker thread**. If the method can return `null`, **Mono.fromCallable** completes empty per Reactor semantics; the adapter must distinguish business not-found from infrastructure errors.
 
-### 3.2. Mono.defer() hoãn thực thi, không tự đổi thread
+### 3.2. `Mono.defer()` Defers Execution, Not Thread Switching
 
 ~~~java
-// VẪN CÓ NGUY CƠ CHẶN ở lúc subscription:
+// STILL RISKS BLOCKING at subscribe time:
 Mono<Course> findCourse(String id) {
     return Mono.defer(() ->
         Mono.just(syncMongoStore.find(id)));
 }
 ~~~
 
-**defer** chỉ hoãn việc tạo nguồn tới lúc có subscription. Nếu subscription được thực hiện trên event loop và lambda gọi sync DB, event loop vẫn bị giữ. Cần **native reactive driver**, hoặc hoãn bằng fromCallable và offload đúng Scheduler.
+**defer** merely postpones source creation until subscription. If subscription occurs on the event loop and the lambda runs sync DB code, the event loop still stalls. Use a **native reactive driver**, or defer via `fromCallable` and offload to the right `Scheduler`.
 
-### 3.3. map/doOnNext có thể chặn event loop sau khi DB async đã trả dữ liệu
+### 3.3. `map`/`doOnNext` Can Block the Event Loop After Async DB Returns Data
 
 ~~~java
 Mono<CourseView> view(String id) {
     return reactiveMongoStore.find(id)
         .map(course -> {
-            // SAI: sync Redis GET bên trong callback.
+            // WRONG: sync Redis GET inside callback.
             String discount = syncRedis.get(
                 "discount:" + course.id());
             return new CourseView(course, discount);
@@ -148,7 +148,7 @@ Mono<CourseView> view(String id) {
 }
 ~~~
 
-Một native reactive MongoDB Publisher không làm **syncRedis.get()** trở thành non-blocking. Callback có thể chạy trên một thread cần giữ thông thoáng. Chuyển **lệnh chặn cụ thể** sang worker riêng:
+A native reactive MongoDB `Publisher` does not make **syncRedis.get()** non-blocking. The callback may run on a thread that must stay responsive. Move **that specific blocking call** onto a dedicated worker:
 
 ~~~java
 Mono<CourseView> view(String id) {
@@ -162,31 +162,31 @@ Mono<CourseView> view(String id) {
 }
 ~~~
 
-Đây vẫn là giải pháp chuyển tiếp. Nếu Redis client hỗ trợ **async/reactive GET**, hãy chọn API đó và compose, tránh chiếm worker cho thời gian chờ mạng. Ngoài **map**, phải review callbacks ở **filter, handle, flatMap mapper, doOnNext, doFinally và onErrorResume**.
+This remains a transitional workaround. When the Redis client offers **async/reactive GET**, prefer that API and compose it instead of holding worker threads for network waits. Beyond **map**, audit callbacks inside **filter, handle, flatMap mappers, doOnNext, doFinally, and onErrorResume**.
 
-### 3.4. block(), Future.get() và join() là ranh giới đồng bộ
+### 3.4. `block()`, `Future.get()`, and `join()` Are Synchronous Boundaries
 
 ~~~java
-// SAI trong event-loop callback.
+// WRONG in an event-loop callback.
 Course course = reactiveMongoStore.find(id).block();
 
-// SAI nếu CompletableFuture chưa xong.
+// WRONG if CompletableFuture is not finished.
 Course course2 = asyncRepository.find(id).join();
 
-// SAI nếu đang ở event loop:
+// WRONG if on an event loop:
 Course course3 = asyncRepository.find(id).get();
 ~~~
 
-**block/get/join** buộc caller đợi kết quả khi nó chưa sẵn sàng; một async driver không cứu được lời gọi chờ đồng bộ ở caller. Trên một số Reactor scheduler đánh dấu non-blocking, **block()** có thể ném exception, nhưng **JDBC, sync MongoDB và các lệnh tự chặn** không phải lúc nào cũng bị phát hiện.
+**block/get/join** force the caller to wait when results are not ready; an async driver cannot save a caller performing a synchronous wait. On some Reactor schedulers marked non-blocking, **block()** throws an exception, yet **JDBC, sync MongoDB, and custom blocking calls** are not always intercepted.
 
-Nếu bắt buộc cần một kết quả đồng bộ ở **CLI/migration program** nằm ngoài event loop, block có thể là ranh giới rõ ràng. Không chuyển thói quen này vào WebFlux controller/handler.
+When a synchronous result is genuinely needed in a **CLI/migration tool** outside the event loop, `block` can serve as a clear boundary. Never bring this habit into WebFlux controllers/handlers.
 
-## 4. subscribeOn, publishOn và vị trí offload
+## 4. `subscribeOn`, `publishOn`, and Offload Placement
 
-Hai operators dễ bị nhầm:
+Two easily confused operators:
 
-- **subscribeOn(scheduler):** ảnh hưởng cách subscribe/nguồn upstream được thực thi theo Reactor semantics.
-- **publishOn(scheduler):** chuyển context thực thi tín hiệu xuống các operators ở phía sau nó.
+- **`subscribeOn(scheduler)`:** governs how subscription/upstream source runs per Reactor semantics.
+- **`publishOn(scheduler)`:** switches signal execution context for operators appearing after it.
 
 ~~~java
 Mono<String> example() {
@@ -198,68 +198,68 @@ Mono<String> example() {
 }
 ~~~
 
-Ở đây **syncStore.findTitle()** và phần xử lý upstream được scheduling qua boundedElastic; phần tính toán tiếp sau publishOn có thể chạy trên parallel worker. Cần lưu ý nguồn/worker lifecycle và các đoạn mapping thực tế; đây không phải tuyên bố một pipeline sẽ luôn dùng đúng một thread duy nhất.
+Here **syncStore.findTitle()** and upstream processing are scheduled via `boundedElastic`; computations after `publishOn` can run on a `parallel` worker. Watch source/worker lifecycles and actual mappings; this does not claim the pipeline always sticks to one single thread.
 
-### 4.1. publishOn sau Mono.just là quá muộn
+### 4.1. `publishOn` After `Mono.just` Is Too Late
 
 ~~~java
-// SAI: syncStore.find đã chặn trước publishOn.
+// WRONG: syncStore.find already blocked before publishOn.
 return Mono.just(syncStore.find(id))
     .publishOn(Schedulers.boundedElastic());
 ~~~
 
-Giải pháp là **hoãn việc gọi** nguồn đồng bộ và offload tại nguồn; chỉ đặt publishOn ở cuối chuỗi không xóa được khoảng chờ đã xảy ra.
+Fix by **deferring the synchronous call** and offloading at the source; putting `publishOn` at the end cannot erase waiting that already occurred.
 
-### 4.2. Không đưa blocking I/O lên parallel()
+### 4.2. Never Put Blocking I/O on `parallel()`
 
 ~~~java
-// KHÔNG NÊN: giữ worker dành cho CPU trong khi chờ database.
+// DO NOT: hold CPU workers waiting on the database.
 return Mono.fromCallable(() -> syncStore.find(id))
     .subscribeOn(Schedulers.parallel());
 ~~~
 
-**Schedulers.parallel()** dành cho những công việc CPU-bound ngắn, không phải một pool I/O blocking rộng. Chặn các worker này khiến những xử lý CPU khác bị trì hoãn. **boundedElastic** thường phù hợp hơn để **cô lập** blocking nhưng có giới hạn về active threads/queue.
+**Schedulers.parallel()** targets short CPU-bound tasks, not broad blocking I/O pools. Holding these workers delays other CPU tasks. **boundedElastic** is generally suited to **isolate** blocking work, though still bounded by active threads and queues.
 
-### 4.3. Không cần publishOn hoặc subscribeOn ở mọi bước
+### 4.3. Do Not Add `publishOn` or `subscribeOn` at Every Step
 
-Một native reactive driver đã quản lý I/O bất đồng bộ có thể trả Publisher mà không cần offload. Thêm Scheduler cho mọi operator có thể gây context switching và làm khó tracing. Chỉ chuyển scheduler khi thực sự có nhu cầu về isolation/CPU-bound work/transaction execution context, và đo sau khi thay đổi.
+A native reactive driver already manages async I/O and returns a `Publisher` without offloading. Adding a `Scheduler` to every operator adds context switching and obscures tracing. Switch schedulers only when isolation, CPU-bound work, or transaction execution contexts genuinely require it, and measure afterward.
 
-### 4.4. Dùng worker riêng không có nghĩa mọi việc đều đã an toàn
+### 4.4. Dedicated Workers Do Not Make Everything Safe
 
-Một boundedElastic pool có thể bị lấp đầy nếu nhiều DB calls chờ quá lâu. Hãy xem:
+A `boundedElastic` pool can saturate if DB calls wait too long. Consider:
 
 ~~~text
-HTTP concurrency  = 400 requests
+HTTP concurrency   = 400 requests
 Sync DB latency    = 250 ms
 DB pool            = 40 connections
-boundedElastic    = finite workers + finite pending queue
+boundedElastic     = finite workers + finite pending queue
 ~~~
 
-Nếu mỗi request đều cần một connection, số lượng calls đồng thời có thể vượt pool và tạo xếp hàng. Offload bảo vệ event loop tốt hơn nhưng không tăng throughput database vô hạn. Cần **timeouts ở driver/DB, pool sizing, concurrency budgets, rate limiting** và metrics.
+If every request needs a connection, concurrent calls exceed the pool and queue up. Offloading shields the event loop better than direct blocking, yet adds zero database throughput. Enforce **driver/DB timeouts, pool sizing, concurrency budgets, rate limiting**, and metrics.
 
-## 5. Checklist nhận diện synchronous storage code
+## 5. Checklist to Spot Synchronous Storage Code
 
-| Dạng lời gọi | Có thể chặn caller? | Hướng xử lý |
+| Call Pattern | Can Block Caller? | Remediation |
 | --- | --- | --- |
-| **MongoCollection.find(...).first()** từ synchronous package | Có | Reactive MongoDB driver hoặc boundedElastic |
-| **MongoCursor.next()/hasNext()** synchronous | Có, nhất là khi getMore | Reactive cursor/Publisher hoặc offload toàn bộ iteration |
-| **RedisCommands.get(...)** synchronous Lettuce | Có | Lettuce async/reactive API |
-| **Jedis sync command** | Có | Client async phù hợp hoặc bounded isolation |
-| **CqlSession.execute(...)** | Có | executeAsync(...) và quản lý pages |
-| **Neo4j sync Session.executeRead(...)** | Có | Reactive/async driver API đúng version |
-| **DynamoDbClient.getItem(...)** | Có | DynamoDbAsyncClient hoặc offload |
-| **JDBC executeQuery(...)** | Có | R2DBC nếu hệ hỗ trợ, hoặc blocking pool |
-| **HTTP RestTemplate** synchronous | Có | Non-blocking WebClient/async transport |
-| **FileInputStream.read/Files.readAllBytes** | Có thể block | Async file API hoặc cô lập |
-| **Thread.sleep** | Có | Mono.delay khi chỉ cần timer |
-| **Lock.await/synchronized contention** | Có thể giữ thread | Giải quyết lock contention |
-| **Logging appender/codec nặng** | Có thể giữ thread | Giới hạn payload, async logging/CPU isolation |
+| **MongoCollection.find(...).first()** from sync package | Yes | Reactive MongoDB driver or `boundedElastic` |
+| **MongoCursor.next()/hasNext()** synchronous | Yes, especially on `getMore` | Reactive cursor/`Publisher` or offload entire iteration |
+| **RedisCommands.get(...)** synchronous Lettuce | Yes | Lettuce async/reactive API |
+| **Jedis sync command** | Yes | Suitable async client or bounded isolation |
+| **CqlSession.execute(...)** | Yes | `executeAsync(...)` and page management |
+| **Neo4j sync Session.executeRead(...)** | Yes | Version-appropriate reactive/async driver API |
+| **DynamoDbClient.getItem(...)** | Yes | `DynamoDbAsyncClient` or offload |
+| **JDBC executeQuery(...)** | Yes | R2DBC if supported, or blocking pool |
+| **Synchronous HTTP `RestTemplate`** | Yes | Non-blocking `WebClient`/async transport |
+| **FileInputStream.read/Files.readAllBytes** | Can block | Async file API or isolation |
+| **Thread.sleep** | Yes | `Mono.delay` when only a timer is needed |
+| **Lock.await/synchronized contention** | Can hold thread | Resolve lock contention |
+| **Heavy logging appenders/codecs** | Can hold thread | Limit payloads, async logging/CPU isolation |
 
-**Tên “Async” hoặc return type CompletableFuture không đủ để chứng minh native non-blocking I/O.** Nếu code triển khai future bằng cách chạy lời gọi synchronous trên một executor, nó vẫn giữ worker. Cần biết **driver implementation và transport**.
+**An "Async" name or `CompletableFuture` return type does not prove native non-blocking I/O.** If the implementation fulfills the future by running synchronous calls on an executor, it still blocks workers. Verify **driver implementation and transport**.
 
-## 6. MongoDB: synchronous client khác Reactive Streams client
+## 6. MongoDB: Synchronous Client vs Reactive Streams Client
 
-MongoDB dễ gây nhầm lẫn vì cả hai API có một class tên **MongoCollection**, nhưng package và execution semantics khác nhau.
+MongoDB easily causes confusion because both APIs share a class named **MongoCollection**, yet their packages and execution semantics differ.
 
 ### 6.1. Synchronous Java Driver
 
@@ -284,9 +284,9 @@ public final class BlockingCourseStore {
 }
 ~~~
 
-Ở synchronous API, **first()** có thể giữ thread trong khi chờ MongoDB. **find(...)** có thể chỉ tạo một iterable trước khi I/O xảy ra; **iterator(), hasNext(), next()** và **getMore** là những điểm đọc cursor có thể block. Đừng chỉ offload việc tạo iterable rồi đọc cursor từ event loop.
+In the synchronous API, **first()** can block the thread waiting for MongoDB. **find(...)** may only build an iterable before I/O begins; **iterator(), hasNext(), next()**, and **getMore** are cursor-reading points that block. Never offload only iterable creation and iterate the cursor on the event loop.
 
-### 6.2. Cô lập một lookup đồng bộ
+### 6.2. Isolating a Synchronous Lookup
 
 ~~~java
 import org.bson.Document;
@@ -309,9 +309,9 @@ public final class OffloadedCourseStore {
 }
 ~~~
 
-**Ưu điểm:** tránh giữ event loop khi chờ database nếu được gọi đúng cách. **Giới hạn:** worker boundedElastic vẫn bị giữ; số request, pool connection và deadline vẫn hữu hạn. Không tạo scheduler/client mới cho mỗi request. Authorization phải kiểm tra tenant trước khi truyền vào adapter; tên tham số **authorizedTenantId** không tự cấp quyền.
+**Benefit:** avoids holding the event loop while waiting on the database when invoked properly. **Limits:** a `boundedElastic` worker is still held; requests, connection pools, and deadlines remain finite. Never create a new scheduler or client per request. Authorization must verify the tenant before passing into the adapter; naming a parameter **authorizedTenantId** does not grant permission by itself.
 
-### 6.3. Reactive Streams MongoDB driver
+### 6.3. Reactive Streams MongoDB Driver
 
 ~~~java
 import com.mongodb.reactivestreams.client.MongoCollection;
@@ -349,19 +349,19 @@ public final class ReactiveCourseStore {
 }
 ~~~
 
-**com.mongodb.reactivestreams.client.MongoCollection** trả Publisher theo Reactive Streams driver. Không phải bọc MongoCursor đồng bộ vào Flux. Vẫn phải có **index, sort, projection/limit đúng, quyền tenant, monitoring và cleanup/cancellation**. Một query không có index phải scan nhiều documents vẫn có thể chậm ở server.
+**com.mongodb.reactivestreams.client.MongoCollection** returns a `Publisher` from the Reactive Streams driver. Do not wrap a synchronous `MongoCursor` in `Flux`. You still need **indexes, sorting, proper projections/limits, tenant authorization, monitoring, and cleanup/cancellation**. An unindexed query scanning many documents remains slow on the server.
 
-### 6.4. Tránh Flux.fromIterable với synchronous Mongo cursor
+### 6.4. Avoid `Flux.fromIterable` with Synchronous Mongo Cursors
 
 ~~~java
-// SAI nếu iterable là synchronous find iterable:
+// WRONG if iterable is a synchronous find iterable:
 var iterable = synchronousCollection.find(filter);
 Flux<Document> flux = Flux.fromIterable(iterable);
 ~~~
 
-**Flux.fromIterable** có thể gọi iterator.hasNext/next trên thread nhận subscription; các lần lấy batch mới có thể block. Nếu buộc dùng synchronous driver, **offload cả vòng lặp cursor**, không chỉ phần khởi tạo.
+**Flux.fromIterable** invokes `iterator.hasNext`/`next` on the subscribing thread; fetching subsequent batches blocks. When forced to use the synchronous driver, **offload the entire cursor loop**, not just construction.
 
-Ví dụ một trang nhỏ với giới hạn rõ:
+Example bounded small page:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -392,13 +392,13 @@ public Mono<List<Document>> readBoundedPage(
 }
 ~~~
 
-Đây là **fragment method trong adapter**, cố ý giới hạn tối đa 50 documents và đóng cursor bằng try-with-resources. Không thay bằng thu thập mọi records vào List. Hủy Mono không bảo đảm tức thời interrupt/kill synchronous query; kết hợp driver socket/request timeouts và integration test cleanup.
+This is an **adapter method fragment**, intentionally capping at 50 documents and closing the cursor via `try-with-resources`. Never replace this by loading all records into a `List`. Canceling the `Mono` does not guarantee immediate interruption/abortion of a synchronous query; combine driver socket/request timeouts with cleanup integration tests.
 
-## 7. Redis: chọn Lettuce async/reactive commands
+## 7. Redis: Pick Lettuce Async/Reactive Commands
 
-Lettuce cung cấp interfaces synchronous, asynchronous và reactive theo version. Chọn interface đúng quyết định cách Java chờ Redis.
+Lettuce exposes synchronous, asynchronous, and reactive interfaces per version. Choosing the right interface determines how Java waits on Redis.
 
-### 7.1. Synchronous Lettuce GET
+### 7.1. Synchronous Lettuce `GET`
 
 ~~~java
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -410,9 +410,9 @@ String readSync(
 }
 ~~~
 
-Không gọi method này trong **map/doOnNext** của một reactive MongoDB pipeline chạy trên event loop. Nếu phải giữ SDK cũ tạm thời, cách ly đúng callable sang boundedElastic và kiểm soát concurrency.
+Never call this inside **map/doOnNext** of a reactive MongoDB pipeline running on an event loop. If an older SDK must stay temporarily, isolate the callable properly onto `boundedElastic` and bound concurrency.
 
-### 7.2. Asynchronous Lettuce và Reactor
+### 7.2. Asynchronous Lettuce and Reactor
 
 ~~~java
 import io.lettuce.core.api.async.RedisAsyncCommands;
@@ -433,9 +433,9 @@ public final class AsyncRedisCache {
 }
 ~~~
 
-**commands.get** trả RedisFuture có CompletionStage semantics; **Mono.defer** hoãn gửi command tới subscription. Không nên thay nó bằng **commands.get(key).get()** trên event loop. Asynchronous I/O đến từ Lettuce transport/implementation, không đến từ kiểu Mono.
+**commands.get** returns a `RedisFuture` with `CompletionStage` semantics; **Mono.defer** defers dispatching the command until subscription. Never replace it with **commands.get(key).get()** on the event loop. Asynchronous I/O comes from Lettuce's transport/implementation, not the `Mono` type.
 
-### 7.3. Reactive Lettuce commands
+### 7.3. Reactive Lettuce Commands
 
 ~~~java
 import io.lettuce.core.api.reactive.RedisReactiveCommands;
@@ -455,24 +455,24 @@ public final class ReactiveRedisCache {
 }
 ~~~
 
-Không tạo RedisClient, connect, authenticate và close **mỗi GET request** chỉ để trả Mono. Quản lý client/connections theo vòng đời ứng dụng; cấu hình TLS, Redis command timeouts, health checks và error classification.
+Never create a `RedisClient`, connect, authenticate, and close **on every `GET` request** just to return `Mono`. Manage clients/connections per application lifecycle; configure TLS, Redis command timeouts, health checks, and error classification.
 
-### 7.4. Cache miss khác cache outage
+### 7.4. Cache Miss Differs from Cache Outage
 
-Một GET không có key là cache miss hợp lệ, còn timeout/credential/connection errors là lỗi hạ tầng:
+A `GET` returning no key is a valid cache miss, whereas timeout/credential/connection errors are infrastructure failures:
 
 ~~~java
-// NGUY HIỂM: mọi Redis error đều bị che thành cache miss.
+// DANGEROUS: every Redis error is masked as a cache miss.
 return cache.get(key)
     .onErrorResume(error -> Mono.empty())
     .switchIfEmpty(mongoStore.find(tenantId, id));
 ~~~
 
-Trong Redis outage, hàng nghìn requests fallback MongoDB có thể tạo **cache stampede**. Cần phân loại lỗi, metrics, bounded fallback concurrency, circuit breaker/rate limiter, và bảo đảm Mongo fallback cũng sử dụng đúng async/reactive driver hoặc có offload.
+During a Redis outage, thousands of requests falling back to MongoDB can cause a **cache stampede**. Classify errors, emit metrics, bound fallback concurrency, apply circuit breakers/rate limiters, and ensure the Mongo fallback also uses a reactive driver or proper isolation.
 
-## 8. Cassandra: executeAsync không tự cung cấp streaming cho mọi row
+## 8. Cassandra: `executeAsync` Does Not Automatically Stream All Rows
 
-DataStax Java Driver 4.x có **CqlSession.execute** đồng bộ và **executeAsync** trả CompletionStage cho kết quả bất đồng bộ của một page.
+DataStax Java Driver 4.x provides synchronous **CqlSession.execute** and **executeAsync**, which returns a `CompletionStage` for one asynchronous page of results.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -495,31 +495,31 @@ public Mono<AsyncResultSet> firstPage(
 }
 ~~~
 
-Đây là **method fragment**, không phải file Java độc lập. **CqlSession** nên được quản lý theo vòng đời ứng dụng. Truy vấn phải dựa vào partition/clustering key và consistency cần thiết; **executeAsync** không biến truy vấn ngoài khóa, ALLOW FILTERING bừa bãi hay hot partitions thành nhanh.
+This is a **method fragment**, not a standalone Java file. **CqlSession** should be managed per application lifecycle. Queries must rely on partition/clustering keys and required consistency; **executeAsync** does not make keyless queries, casual `ALLOW FILTERING`, or hot partitions fast.
 
-### 8.1. CompletionStage không tự phát toàn bộ rows với backpressure
+### 8.1. `CompletionStage` Does Not Automatically Emit All Rows with Backpressure
 
-**AsyncResultSet.currentPage()** đại diện rows hiện có. **hasMorePages()** cho biết còn pages; **fetchNextPage()** tải trang tiếp qua API bất đồng bộ. Để xuất một Flux qua nhiều trang, ứng dụng còn phải thiết kế:
+**AsyncResultSet.currentPage()** exposes rows currently loaded. **hasMorePages()** tells if more pages exist; **fetchNextPage()** fetches the next page asynchronously. To emit a `Flux` across multiple pages, the application must design:
 
-- Thời điểm prefetch trang sau, số trang có thể in-flight.
-- Hạn mức pages/bytes được buffer trong memory.
-- Cách xử lý downstream demand nhỏ hơn page size.
-- Cancellation và cleanup khi khách hàng đóng kết nối.
-- Continuation/paging state an toàn theo tenant/query/limit.
-- Lỗi giữa chừng khi đã trả một phần dữ liệu.
+- When to prefetch the next page and how many pages can be in flight.
+- Limits on pages/bytes buffered in memory.
+- How to handle downstream demand smaller than page size.
+- Cancellation and cleanup when clients disconnect.
+- Safe continuation/paging state scoped by tenant/query/limit.
+- Mid-stream errors after partial data has been returned.
 
-**Flux.fromIterable(asyncResultSet.currentPage())** chỉ phát rows của trang hiện tại; nó không tự fetch những trang còn lại. Ngược lại, **fetchNextPage().toCompletableFuture().join()** trong mapper có thể chặn thread. Nếu dùng Reactor để phối hợp nhiều pages, tránh hứa rằng network work luôn dừng chính xác sau request(n) rows; driver có thể fetch theo page/batch.
+**Flux.fromIterable(asyncResultSet.currentPage())** emits only the current page's rows; it does not fetch remaining pages. Conversely, calling **fetchNextPage().toCompletableFuture().join()** in a mapper blocks the thread. When coordinating multiple pages with Reactor, avoid promising network reads stop strictly after `request(n)` rows; the driver fetches in pages/batches.
 
-### 8.2. Completion callback cũng cần tránh blocking
+### 8.2. Completion Callbacks Must Also Avoid Blocking
 
-Future completion callback có thể được thực thi trên threads nội bộ của driver. Nếu đặt **thenApply(row -> syncHttpClient.get(...))**, bạn có thể giữ một thread driver nhạy cảm. Dùng native async HTTP client hoặc chuyển phần sync work sang executor riêng với hạn mức, đo callback duration và pool usage.
+Future completion callbacks may run on internal driver threads. Writing **thenApply(row -> syncHttpClient.get(...))** can stall a sensitive driver thread. Use a native async HTTP client or move synchronous work onto a bounded executor, measuring callback duration and pool usage.
 
-## 9. Neo4j, DynamoDB và search engines: đừng dùng một quy tắc mù
+## 9. Neo4j, DynamoDB, and Search Engines: Avoid One Blind Rule
 
-### 9.1. Neo4j synchronous driver
+### 9.1. Synchronous Neo4j Driver
 
 ~~~java
-// Fragment minh họa synchronous Neo4j Java Driver.
+// Illustrative synchronous Neo4j Java Driver fragment.
 try (var session = driver.session()) {
     String title = session.executeRead(tx ->
         tx.run(
@@ -528,15 +528,15 @@ try (var session = driver.session()) {
             org.neo4j.driver.Values.parameters(
                 "tenant", tenantId, "id", courseId))
         .single().get("title").asString());
-    // Sử dụng title ở tầng application.
+    // Use title at the application layer.
 }
 ~~~
 
-**executeRead** theo synchronous API có thể giữ thread trong khi chờ Neo4j; bọc fragment này trong **Mono.just(...)** vẫn blocking. Neo4j Java Driver hỗ trợ API reactive/async tùy major version; cần đối chiếu đúng **ReactiveSession/RxSession**, transaction methods, record mapping và session close/cancel với dependency đang sử dụng, không suy package hay signature từ tên công nghệ.
+**executeRead** in the synchronous API can hold the thread while waiting for Neo4j; wrapping this fragment in **Mono.just(...)** still blocks. The Neo4j Java Driver supports reactive/async APIs depending on major version; check exact **ReactiveSession/RxSession**, transaction methods, record mapping, and session close/cancel against your actual dependency rather than guessing packages or signatures from the product name.
 
-Reactive API không làm graph traversal quá sâu tự trở nên rẻ. Query Cypher phải parameterize, giới hạn depth/fan-out và kiểm tra tenant/relationship permission; thêm timeout và xử lý lỗi transaction.
+A reactive API does not make deep graph traversals cheap. Parameterize Cypher queries, cap depth/fan-out, enforce tenant/relationship permissions, and add timeouts and transaction error handling.
 
-### 9.2. DynamoDB asynchronous Java SDK
+### 9.2. DynamoDB Asynchronous Java SDK
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -551,46 +551,46 @@ public Mono<GetItemResponse> getItem(
 }
 ~~~
 
-**DynamoDbAsyncClient** cung cấp API CompletableFuture với async HTTP transport theo cấu hình, khác về I/O implementation so với **Mono.fromCallable(() -> syncDynamoClient.getItem(...))**. Tuy nhiên cả hai chịu DynamoDB capacity limits, hot key, throttling, retry, consistency và paging. **GetItem** chỉ đọc item bằng khóa đầy đủ; async không thay access-path design.
+**DynamoDbAsyncClient** provides a `CompletableFuture` API over configured async HTTP transport, differing in I/O implementation from **Mono.fromCallable(() -> syncDynamoClient.getItem(...))**. Both remain subject to DynamoDB capacity limits, hot keys, throttling, retries, consistency, and paging. **GetItem** reads only by full key; async does not replace access-path design.
 
-### 9.3. Elasticsearch/OpenSearch async clients
+### 9.3. Elasticsearch/OpenSearch Async Clients
 
-Search transport async có thể tránh giữ thread chờ HTTP nhưng **không làm một truy vấn wildcard lớn hoặc aggregation phức tạp rẻ hơn**. Nếu client lấy 50.000 hits vào List rồi tạo **Flux.fromIterable(list)**, memory đã chứa toàn bộ kết quả trước lúc Flux phát item. Với API lớn cần **query/page limits, search_after/PIT khi version hỗ trợ, bounded response size và streaming/paging adapter đúng**.
+Async search transports avoid holding threads waiting on HTTP, yet **never make large wildcard queries or complex aggregations cheaper**. If the client loads 50,000 hits into a `List` and wraps it in **Flux.fromIterable(list)**, memory already holds every result before `Flux` emits an item. Large APIs need **query/page limits, `search_after`/PIT where supported by version, bounded response sizes, and proper streaming/paging adapters**.
 
-Client/server compatibility, authentication và cancellation semantics cần được kiểm tra riêng cho Elasticsearch hoặc OpenSearch; không tự cho rằng hai SDK hoán đổi được.
+Check client/server compatibility, authentication, and cancellation semantics separately for Elasticsearch and OpenSearch; do not assume the two SDKs are interchangeable.
 
-## 10. Một wrapper đồng bộ là giải pháp chuyển tiếp có đánh đổi
+## 10. A Synchronous Wrapper Is a Transitional Workaround with Tradeoffs
 
-Khi chưa thể thay thư viện storage, một adapter synchronous SDK + boundedElastic có thể giúp WebFlux không bị event-loop blocking, nhưng không thay tính chất I/O.
+When a storage library cannot yet be replaced, a synchronous SDK + `boundedElastic` adapter keeps WebFlux from blocking the event loop, yet does not change the I/O nature.
 
-| Tiêu chí | Native async/reactive driver | Blocking SDK + boundedElastic |
+| Criterion | Native Async/Reactive Driver | Blocking SDK + `boundedElastic` |
 | --- | --- | --- |
-| Thread chờ network | Không cần giữ caller thread chỉ để đợi I/O, theo implementation | Worker thread vẫn bị giữ trong lúc đợi |
-| Quản lý tín hiệu | Publisher/future do driver cung cấp | Callable chạy trên scheduler |
-| Database/connection pool limits | Vẫn có | Vẫn có |
-| Backpressure | Phụ thuộc driver và batching | Sync operation thường không tạm dừng theo demand |
-| Cancellation | Phụ thuộc driver và operation | Có thể không cắt blocking work kịp |
-| Retry/idempotency | Phải thiết kế | Phải thiết kế |
-| Công sức chuyển đổi | Có thể đổi repository, mapping, transaction, tests | Bắt đầu nhanh hơn nhưng tăng queue/worker budget |
-| Hướng mở rộng I/O-bound | Tốt nếu triển khai đúng toàn chain | Bị giới hạn thêm bởi số workers |
+| Thread waiting on network | Does not hold caller thread just for I/O readiness, per implementation | Worker thread stays held while waiting |
+| Signal management | `Publisher`/future provided by driver | `Callable` runs on scheduler |
+| DB/connection pool limits | Still apply | Still apply |
+| Backpressure | Depends on driver and batching | Sync ops normally cannot pause per demand |
+| Cancellation | Depends on driver and operation | May fail to abort blocking work promptly |
+| Retry/idempotency | Must be designed | Must be designed |
+| Migration effort | May touch repositories, mapping, transactions, tests | Faster to start, adds queue/worker budget |
+| I/O-bound scaling | Strong if implemented across the full chain | Further capped by worker count |
 
-**Không đồng nghĩa mọi ứng dụng cần đổi sang reactive.** Với workload nhỏ hoặc phần lớn libraries là synchronous, một ứng dụng Spring MVC hoặc Java virtual threads (trong môi trường phù hợp) có thể đơn giản và đáp ứng SLA. Virtual threads có thể giảm chi phí thread blocking theo điều kiện runtime, nhưng không biến synchronous protocol thành native non-blocking I/O và không tăng database throughput vô hạn.
+**Not every application needs to switch to reactive.** With modest workloads or mostly synchronous dependencies, Spring MVC or Java virtual threads (where suitable) can stay simpler and meet SLAs. Virtual threads can lower blocking-thread overhead under right runtime conditions, yet never convert synchronous protocols into native non-blocking I/O or raise DB throughput indefinitely.
 
-## 11. Giới hạn đồng thời: offload chỉ dời điểm nghẽn
+## 11. Concurrency Limits: Offloading Only Moves the Bottleneck
 
-Giả sử:
+Suppose:
 
 ~~~text
 HTTP arrivals         400 requests/second
 Mongo query latency   250 milliseconds
-Expected in-flight    khoảng 100 operations nếu tương đối ổn định
+Expected in-flight    roughly 100 operations in steady state
 Mongo connection pool 40 connections
-boundedElastic        workers và pending queue hữu hạn
+boundedElastic        finite workers and finite pending queue
 ~~~
 
-Con số **100** là ước lượng theo Little's Law khi arrival rate, service time và hệ ở trạng thái tương đối ổn định. Không phải bảo đảm concurrency chính xác. Nếu Mongo pool chỉ có 40 connections, những thao tác vượt pool có thể phải chờ hoặc timeout. Tăng số boundedElastic threads có thể **tăng cạnh tranh** chứ không tăng throughput.
+**100** is a Little's Law estimate assuming relatively steady arrival rate and service time, not a strict concurrency guarantee. If the Mongo pool holds only 40 connections, excess operations wait or time out. Increasing `boundedElastic` threads can **worsen contention** rather than boost throughput.
 
-### 11.1. flatMap có concurrency limit theo subscription
+### 11.1. `flatMap` Has a Per-Subscription Concurrency Limit
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -610,11 +610,11 @@ Flux<Course> loadCourses(
 }
 ~~~
 
-Đây là **fragment minh họa**, **Course.fromDocument** và cách mapping Document sang domain được dự án định nghĩa. **flatMap(..., 8)** giới hạn inner publishers đang được phối hợp ở **subscription/operator này**. Nếu 100 HTTP requests cùng chạy, toàn service vẫn có thể tạo hàng trăm DB operations, tùy điều kiện. Cần global/tenant rate limiter, driver pool limits và backpressure.
+This is an **illustrative fragment**; **Course.fromDocument** and `Document`-to-domain mapping are project-defined. **flatMap(..., 8)** bounds inner publishers coordinated **at this subscription/operator**. With 100 concurrent HTTP requests, the service can still issue hundreds of DB operations depending on conditions. Global/tenant rate limiters, driver pool bounds, and backpressure are still needed.
 
-### 11.2. flatMap có thể đổi thứ tự
+### 11.2. `flatMap` Can Reorder Results
 
-Nếu input IDs là A, B, C thì các DB lookups có thể trả xong theo C, A, B:
+With inputs A, B, C, DB lookups can return in C, A, B order:
 
 ~~~java
 Flux<Document> unordered =
@@ -624,70 +624,70 @@ Flux<Document> ordered =
     ids.concatMap(id -> store.find(tenantId, id));
 ~~~
 
-**concatMap** giữ thứ tự nhưng thường giảm số inner publishers thực thi đồng thời. Nếu cần concurrency và giữ order ở output, cân nhắc **flatMapSequential** với giới hạn rõ, đo buffer/memory và latency.
+**concatMap** preserves order yet typically cuts concurrent inner execution. When both concurrency and ordered output are needed, consider **flatMapSequential** with explicit limits, measuring buffers/memory and latency.
 
-### 11.3. limitRate không phải server-side LIMIT
+### 11.3. `limitRate` Is Not Server-Side `LIMIT`
 
 ~~~java
 Flux<Document> documents =
     store.readAllReactive(tenantId).limitRate(32);
 ~~~
 
-**limitRate(32)** điều tiết demand tới upstream theo Reactor semantics; nó không bảo đảm database chỉ đọc 32 documents trong tổng số và không tự ngăn driver fetch batch >32 theo thiết kế. Muốn lấy một trang 32 items từ database, phải **đặt limit/page size ở query** và quản lý continuation.
+**limitRate(32)** regulates upstream demand per Reactor semantics; it does not ensure the database reads only 32 documents total nor prevent the driver from fetching batches >32 by design. To fetch a 32-item page from the database, **set limit/page size in the query** and manage continuation.
 
-### 11.4. collectList có thể phá vỡ mục tiêu streaming
+### 11.4. `collectList` Can Defeat Streaming
 
 ~~~java
-// Rủi ro OOM nếu source trả rất nhiều documents.
+// OOM risk if source returns huge document counts.
 Mono<java.util.List<Document>> all =
     store.readAllReactive(tenantId).collectList();
 ~~~
 
-**collectList** giữ tất cả items đã nhận cho tới completion. Nếu stream không giới hạn hoặc không bao giờ hoàn tất, có thể tốn memory vô hạn. **Một Flux phát từ List đã eager-load cũng không phải memory-efficient streaming**. Với UI pagination, dùng server-side limited query; với batch jobs, dùng bounded pages/checkpoint và retry/partial failure semantics.
+**collectList** retains every item received until completion. If a stream is unbounded or never completes, memory grows indefinitely. **A `Flux` emitted from an eagerly loaded `List` is also not memory-efficient streaming.** Use server-side limited queries for UI pagination, and bounded pages/checkpoints with retry/partial-failure semantics for batch jobs.
 
-### 11.5. onBackpressureBuffer không tự giải quyết overload
+### 11.5. `onBackpressureBuffer` Does Not Solve Overload by Itself
 
 ~~~java
 Flux<CourseEvent> buffered = eventSource
     .onBackpressureBuffer(100);
 ~~~
 
-Đây là buffer bounded tại một operator, không phải bảo đảm tổng pipeline chỉ dùng 100 item. Nếu source vẫn đẩy quá nhanh, buffer có thể overflow theo overload/version. **Không drop giao dịch hoặc event cập nhật quyền** để giải quyết overload; cần broker bền vững, replay, dedup, bounded consumers và backpressure hoặc admission control ở nguồn.
+This bounds the buffer at one operator, not guaranteeing the whole pipeline holds only 100 items. If the source keeps pushing too fast, the buffer can overflow per overload/version behavior. **Never drop transactions or permission-change events** to relieve overload; use durable brokers, replay, dedup, bounded consumers, and upstream backpressure or admission control.
 
-## 12. Timeout và cancellation: hai điểm dễ bị hiểu quá mức
+## 12. Timeouts and Cancellation: Two Points Commonly Overestimated
 
-Khi HTTP client đóng kết nối, WebFlux có thể **cancel** subscription. Reactor có thể truyền tín hiệu cancel đến driver Publisher hoặc future adapter. Tuy nhiên:
+When an HTTP client disconnects, WebFlux can **cancel** the subscription. Reactor propagates the cancel signal to the driver `Publisher` or future adapter. However:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP client disconnect"] --> B["WebFlux cancel subscription"]
+    A["HTTP client disconnect"] --> B["WebFlux cancels subscription"]
     B --> C["Reactor upstream cancel"]
-    C --> D{"Driver có hỗ trợ cancel?"}
-    D -- "Có" --> E["Hủy/yêu cầu dừng work khi có thể"]
-    D -- "Không hoặc quá muộn" --> F["Operation có thể vẫn chạy/đã commit"]
-    E --> G["Cleanup cursor, session, resources"]
+    C --> D{"Does driver support cancel?"}
+    D -- "Yes" --> E["Abort/request stop where possible"]
+    D -- "No or too late" --> F["Operation may keep running or committed"]
+    E --> G["Clean up cursors, sessions, resources"]
     F --> G
 ~~~
 
-**Cancel không đồng nghĩa rollback transaction.** Nếu database nhận lệnh ghi và commit trước khi cancellation tới, client vẫn có thể thấy HTTP timeout/disconnect. Với write không idempotent, phải đối soát bằng operationId/business key.
+**Cancel does not mean transaction rollback.** If the database received and committed the write before cancellation arrived, the client may still see an HTTP timeout/disconnect. For non-idempotent writes, reconcile via `operationId`/business keys.
 
-### 12.1. Timeout tín hiệu không bảo đảm dừng truy vấn server
+### 12.1. Signal Timeouts Do Not Guarantee Halting Server Queries
 
 ~~~java
 Mono<Document> timed = store.find(tenantId, courseId)
     .timeout(java.time.Duration.ofSeconds(2));
 ~~~
 
-Reactor **timeout** điều khiển thời gian chờ một tín hiệu theo operator semantics và có thể cancel upstream khi hết hạn. Nhưng MongoDB/Redis/Cassandra có thể vẫn đang xử lý lệnh đã gửi. Cần kết hợp:
+Reactor **timeout** bounds waiting for a signal per operator semantics and can cancel upstream on expiry. Yet MongoDB/Redis/Cassandra may still process the sent command. Combine:
 
-- **HTTP request deadline** end-to-end.
-- **Driver command/socket/request timeout** phù hợp.
-- **Server query execution limit** khi engine/API hỗ trợ.
-- **Connection pool acquisition timeout** khi có tranh chấp pool.
-- **Cancellation/cleanup** đúng theo driver/session lifecycle.
-- **Error mapping** rõ giữa timeout, not-found, business conflict, access denied.
+- End-to-end **HTTP request deadlines**.
+- Appropriate **driver command/socket/request timeouts**.
+- **Server query execution limits** where engines/APIs support them.
+- **Connection pool acquisition timeouts** under pool contention.
+- Proper **cancellation/cleanup** per driver/session lifecycles.
+- Clear **error mapping** separating timeout, not-found, business conflict, and access denied.
 
-### 12.2. Blocking worker có thể vẫn bị kẹt sau Reactor timeout
+### 12.2. Blocking Workers Can Stay Stuck After Reactor Timeout
 
 ~~~java
 Mono<Document> isolated =
@@ -696,35 +696,35 @@ Mono<Document> isolated =
         .timeout(java.time.Duration.ofSeconds(2));
 ~~~
 
-Downstream có thể nhận TimeoutException, nhưng synchronous I/O đang chạy trên worker **có thể không phản ứng ngay với interruption/cancel**. Worker tiếp tục chờ tới khi driver timeout hoặc kết thúc. Dưới tải, nhiều worker “đã timeout với client” vẫn đang bận là một nguyên nhân gây saturation nghiêm trọng. Cần đặt deadline **ngay trong driver và database**, không chỉ ở Reactor.
+Downstream receives `TimeoutException`, yet synchronous I/O running on the worker **may ignore interruption/cancellation**. The worker stays blocked until the driver times out or finishes. Under load, workers "already timed out at the client" lingering busy cause severe saturation. Enforce deadlines **inside the driver and database**, not solely in Reactor.
 
-### 12.3. Sự khác nhau giữa read và write khi bị hủy
+### 12.3. Read vs Write Differences Under Cancellation
 
-| Operation | Nếu client cancel khi đang chạy | Cần làm |
+| Operation | If Client Cancels Mid-Flight | What to Do |
 | --- | --- | --- |
-| **Read by key** | Có thể bỏ response, query còn chạy ngắn hạn | Timeout, close cursor/session, resource metrics |
-| **Scan/large query** | Có thể còn giữ cursor/connection nhiều thời gian | Server limit, bounded pages, cancellation test |
-| **Idempotent upsert theo key/version** | Có thể đã thành công dù response bị mất | Đối soát revision/operationId |
-| **Increment counter / debit** | Có thể lặp nếu retry một cách mù quáng | Conditional write/idempotency ledger |
-| **Cross-store workflow** | Một store có thể commit trước khi store khác thất bại | Outbox/saga/reconciliation |
+| **Read by key** | May discard response while query finishes briefly | Timeouts, close cursors/sessions, resource metrics |
+| **Scan/large query** | Can keep holding cursors/connections longer | Server limits, bounded pages, cancellation tests |
+| **Idempotent upsert by key/version** | May have succeeded despite lost response | Reconcile revision/`operationId` |
+| **Increment counter / debit** | Blind retries can duplicate | Conditional writes / idempotency ledger |
+| **Cross-store workflow** | One store may commit before another fails | Outbox/saga/reconciliation |
 
-Không biến lỗi timeout thành **Mono.empty()** vì một trang không có item khác hoàn toàn với một truy vấn chưa hoàn tất. Với HTTP streaming response đã gửi một phần, không thể “đổi lại” status 200 thành một response JSON lỗi thông thường ở cuối; cần một protocol streaming có error signal rõ hoặc một endpoint paginated trả theo từng response hoàn chỉnh.
+Never turn timeout errors into **Mono.empty()** because an empty page differs completely from an incomplete query. For a partially sent HTTP streaming response, you cannot "rewrite" status 200 into a standard JSON error at the end; use streaming protocols with explicit error frames or paginated endpoints returning complete responses.
 
-## 13. Resource cleanup: cách tránh leak cursor và transaction
+## 13. Resource Cleanup: Avoiding Cursor and Transaction Leaks
 
-Một chương trình reactive có thể trông sạch vì không dùng **try-with-resources**, nhưng driver connections, cursors và transaction scopes vẫn cần được quản lý.
+Reactive code can look tidy without **try-with-resources**, yet driver connections, cursors, and transaction scopes still need management.
 
-### 13.1. Với synchronous cursor, close trong worker
+### 13.1. Close Synchronous Cursors Inside the Worker
 
-Ví dụ mục 6 dùng **try (MongoCursor<...>)** để đảm bảo close khi hoàn thành/lỗi. Đừng mở một synchronous cursor trong event loop, offload một lần rồi sau đó chuyển các lần **next()** về thread khác không phù hợp.
+Section 6 used **try (MongoCursor<...>)** to guarantee closing on completion or error. Never open a synchronous cursor on the event loop, offload once, and then run **next()** calls back on an unsuitable thread.
 
-### 13.2. Với tài nguyên bất đồng bộ, usingWhen
+### 13.2. Use `usingWhen` for Asynchronous Resources
 
-Reactor cung cấp **usingWhen** để phối hợp resource acquisition, use và async cleanup theo tín hiệu hoàn tất, lỗi hoặc cancel:
+Reactor provides **usingWhen** to coordinate resource acquisition, usage, and async cleanup on completion, error, or cancel:
 
 ~~~java
-// Pseudocode: các method sessionApi đều trả Publisher thực sự
-// không chặn và có lifecycle phù hợp với engine.
+// Pseudocode: sessionApi methods all return truly non-blocking Publishers
+// matching the engine's lifecycle.
 Flux<Course> results = Flux.usingWhen(
     sessionApi.openAsync(),
     session -> sessionApi.queryPublished(session, tenantId),
@@ -734,9 +734,9 @@ Flux<Course> results = Flux.usingWhen(
 );
 ~~~
 
-Đây là **pseudocode**, không phải API chung cho MongoDB, Cassandra, Neo4j. Cleanup action phải đúng semantics: một read-only session không nhất thiết cần rollback; một transaction write thường cần commit/rollback khác nhau. Nếu **closeAsync** thực ra gọi synchronous close rồi mới tạo Mono, event loop vẫn có thể bị chặn.
+This is **pseudocode**, not a universal API across MongoDB, Cassandra, and Neo4j. Cleanup actions must match semantics: read-only sessions need no rollback, whereas write transactions treat commit and rollback differently. If **closeAsync** actually calls a synchronous close before creating a `Mono`, the event loop can still block.
 
-### 13.3. doFinally dùng cho metrics, không phải nơi tùy ý block
+### 13.3. `doFinally` Is for Metrics, Not Arbitrary Blocking
 
 ~~~java
 Flux<Document> observed = Flux.from(reactiveCollection.find(
@@ -746,15 +746,15 @@ Flux<Document> observed = Flux.from(reactiveCollection.find(
     });
 ~~~
 
-Đây là fragment, **reactiveCollection, Filters, metrics** là các đối tượng/import được giả định tại adapter. **doFinally** giúp ghi lại complete, error, cancel theo Reactor signal types, nhưng callback cũng có thể chạy trên thread nhạy cảm. Chỉ đặt logic nhẹ, không gửi synchronous HTTP audit hoặc chờ một DB connection trong doFinally.
+This is a fragment; **reactiveCollection, Filters, and metrics** are adapter objects/imports. **doFinally** records complete, error, and cancel per Reactor `SignalType`, yet callbacks may run on sensitive threads. Keep logic lightweight; never send synchronous HTTP audits or wait on DB connections inside `doFinally`.
 
-### 13.4. Client lifecycle khác request lifecycle
+### 13.4. Client Lifecycle Differs from Request Lifecycle
 
-Không tạo mới MongoClient, RedisClient, CqlSession hoặc Neo4j Driver trong mỗi method getById. Các client/session factory thường quản lý pool, sockets và metadata. Dùng application-scoped client và đóng ở shutdown theo framework lifecycle. Transaction/session ngắn hạn cần close đúng phạm vi request/operation; đừng giữ mãi một session dùng chung nếu driver contract không cho phép.
+Never instantiate a new `MongoClient`, `RedisClient`, `CqlSession`, or Neo4j `Driver` per `getById` call. Clients/session factories manage pools, sockets, and metadata. Use application-scoped clients closed at shutdown per framework lifecycle. Short-lived transactions/sessions must close within request/operation scope; never hold one shared session indefinitely if driver contracts forbid it.
 
-## 14. Retry: một operator ngắn có thể nhân số writes
+## 14. Retry: One Short Operator Can Multiply Writes
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<Course> result = reactiveStore.find(tenantId, id)
@@ -763,9 +763,9 @@ Mono<Course> result = reactiveStore.find(tenantId, id)
             2, java.time.Duration.ofMillis(100)));
 ~~~
 
-**Retry** thường resubscribe nguồn khi lỗi, nghĩa là có thể thực hiện I/O mới. Không phải mọi exception là transient. ValidationError, authorization failure, query syntax lỗi, condition failed hoặc business conflict thường **không nên retry** cùng request.
+**Retry** typically re-subscribes to the source on errors, issuing new I/O. Not every exception is transient. `ValidationError`, authorization failures, bad query syntax, condition failures, and business conflicts normally **must not retry** the same request.
 
-Một phiên bản đọc có phân loại:
+A classified read version:
 
 ~~~java
 Mono<Course> result = reactiveStore.find(tenantId, id)
@@ -776,43 +776,43 @@ Mono<Course> result = reactiveStore.find(tenantId, id)
             .filter(this::isTransientReadError));
 ~~~
 
-**isTransientReadError** là method trong adapter có logic phân loại exception codes của driver thực tế; ví dụ này là method fragment. Cần phối hợp với retry của SDK, gateway và load balancer để có **tổng retry budget**. Nếu mỗi tầng tự retry 3 lần, số attempts có thể nhân lên.
+**isTransientReadError** is an adapter method classifying actual driver exception codes; this is a method fragment. Coordinate with SDK, gateway, and load-balancer retries to maintain a **total retry budget**. If each layer retries 3 times, attempts multiply.
 
-### 14.1. Ghi không idempotent không được retry vô điều kiện
+### 14.1. Non-Idempotent Writes Must Never Retry Unconditionally
 
 ~~~java
-// NGUY HIỂM nếu increment không có dedup/version:
+// DANGEROUS if increment lacks dedup/versioning:
 return store.incrementAvailableSeats(courseId)
     .retry(3);
 ~~~
 
-Nếu increment đầu đã commit nhưng response mất, retry có thể tăng nhiều lần. Biện pháp tùy engine:
+If the first increment committed while the response was lost, retrying increments multiple times. Protections depend on the engine:
 
-- MongoDB: update có điều kiện/transaction + operation ID nếu phù hợp.
-- Redis: idempotent Lua/script/operation ledger khi cần; không tự coi INCR retry-safe.
-- Cassandra: thiết kế write idempotent hoặc conditional LWT theo requirement; lưu ý counter operations.
-- Neo4j: uniqueness/transaction + operation ID đối với side effect.
-- DynamoDB: condition expressions, transaction/client request token trong giới hạn API, business idempotency lâu dài.
+- MongoDB: conditional updates/transactions + `operationId` where applicable.
+- Redis: idempotent Lua/scripts/operation ledgers where needed; never assume `INCR` is retry-safe.
+- Cassandra: idempotent writes or conditional LWTs per requirements; watch counter operations.
+- Neo4j: uniqueness/transactions + `operationId` for side effects.
+- DynamoDB: condition expressions, transactions/client request tokens within API limits, durable business idempotency.
 
-**Reactive composition không cung cấp distributed transaction** cho quy trình ghi từ MongoDB sang Redis hoặc Neo4j. Sử dụng outbox, saga hoặc reconciliation theo business semantics.
+**Reactive composition provides no distributed transaction** across writes from MongoDB to Redis or Neo4j. Use outbox, saga, or reconciliation per business semantics.
 
-### 14.2. Không gọi subscribe() thủ công để “khởi động trước”
+### 14.2. Never Call `subscribe()` Manually to "Kick Off Early"
 
 ~~~java
-// NGUY HIỂM: tác vụ thoát khỏi vòng đời HTTP request.
+// DANGEROUS: task escapes the HTTP request lifecycle.
 public Mono<Course> get(String id) {
     auditReactive.writeAsync(id).subscribe();
     return courseReactive.find(id);
 }
 ~~~
 
-Một subscription độc lập có thể không được cancel khi request hủy, không nằm trong error propagation, không đi cùng transaction/context, và không được retry/monitor theo contract của request. Nếu audit là side effect bắt buộc, compose trong Publisher; nếu cần tác vụ bền vững tách rời HTTP, dùng outbox/broker/worker có lifecycle rõ.
+A detached subscription may not cancel when the request cancels, escapes error propagation, misses transaction/context propagation, and bypasses request retry/monitoring contracts. If auditing is a mandatory side effect, compose it inside the `Publisher`; if durable background work is needed outside HTTP, use an outbox/broker/worker with explicit lifecycle.
 
-## 15. Security Context và transaction scope khi đổi thread
+## 15. Security Context and Transaction Scope Across Thread Hops
 
-Với imperative frameworks, nhiều thư viện lưu state trong **ThreadLocal**. Trong pipeline reactive, một operation có thể chuyển thread bởi driver callback, **publishOn**, **subscribeOn** hoặc các adapter bất đồng bộ. Không thể giả định transaction/security/audit metadata trong ThreadLocal tự theo qua mọi Scheduler.
+In imperative frameworks, many libraries store state in **ThreadLocal**. In reactive pipelines, operations hop threads via driver callbacks, **publishOn**, **subscribeOn**, or async adapters. Never assume transaction/security/audit metadata in `ThreadLocal` follows across every `Scheduler`.
 
-### 15.1. Reactor Context
+### 15.1. Reactor `Context`
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -826,9 +826,9 @@ Mono<String> requestFlow =
     trace.contextWrite(Context.of("traceId", "trace-123"));
 ~~~
 
-Reactor Context đi theo **subscription semantics**, hữu ích cho tracing metadata. Tuy nhiên, đặt **tenantId** vào Context không tự chứng minh đã có quyền. Tenant phải đến từ authentication/authorization infrastructure; khi chuyển qua CompletionStage hoặc custom executors, context propagation có thể cần cầu nối được kiểm tra.
+Reactor `Context` follows **subscription semantics**, helpful for tracing metadata. Yet putting **`tenantId`** in `Context` does not prove permission. Tenants must originate from authentication/authorization infrastructure; across `CompletionStage` or custom executors, context propagation may require tested bridges.
 
-### 15.2. Reactive transaction operator không sửa lời gọi blocking
+### 15.2. `TransactionalOperator` Does Not Fix Blocking Calls
 
 ~~~java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -845,46 +845,46 @@ Mono<OrderResult> update(
 }
 ~~~
 
-Đây là **application fragment** với **ReactiveOrderStore/OrderResult** giả định, chỉ phù hợp khi store/driver thực sự hỗ trợ transaction reactive tương ứng. **TransactionalOperator** không biến một synchronous SDK bên trong mapper thành non-blocking; không tạo transaction liên MongoDB, Redis, Cassandra và Neo4j.
+This is an **application fragment** with hypothetical **ReactiveOrderStore/OrderResult**, valid only when the store/driver supports reactive transactions. **TransactionalOperator** does not turn a synchronous SDK inside a mapper into non-blocking I/O, nor span transactions across MongoDB, Redis, Cassandra, and Neo4j.
 
-Khi một transaction được retry hoặc bị cancel, lệnh ghi có thể đã hoàn thành/commit theo thời điểm cụ thể. Cần kiểm tra transaction/session API, retry semantics và idempotency theo database. Không để cache update hoặc gửi mail ngoài transaction lặp lại trong retry callback mà không có cơ chế dedup.
+When a transaction retries or cancels, writes may already have committed depending on timing. Check transaction/session APIs, retry semantics, and per-database idempotency. Never repeat external cache updates or emails inside retryable callbacks without deduplication.
 
-## 16. Tình huống end-to-end: WebFlux, Redis cache và MongoDB
+## 16. End-to-End Scenario: WebFlux, Redis Cache, and MongoDB
 
-Giả sử một API:
+Consider an API:
 
 ~~~text
 GET /tenants/{tenant}/courses/{courseId}
 
-Nhiệm vụ:
-  1. Xác thực và kiểm tra quyền đọc theo tenant.
-  2. Thử cache Redis theo tenant+courseId.
-  3. Cache miss -> đọc MongoDB bằng reactive driver.
-  4. Tạo DTO công khai.
-  5. Cache put bất đồng bộ với TTL.
-  6. Trả HTTP response hoặc lỗi đúng loại.
+Tasks:
+  1. Authenticate and verify read access for tenant.
+  2. Try Redis cache by tenant+courseId.
+  3. Cache miss -> read MongoDB using reactive driver.
+  4. Build public DTO.
+  5. Async cache put with TTL.
+  6. Return HTTP response or proper error.
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["WebFlux HTTP handler"] --> B["Authorize user và tenant"]
+    A["WebFlux HTTP handler"] --> B["Authorize user and tenant"]
     B --> C["Validate input, limits, deadline"]
     C --> D["Lettuce reactive Redis GET"]
     D --> E{"Cache hit?"}
-    E -- "Có" --> F["Map DTO theo contract"]
-    E -- "Không" --> G["Reactive MongoDB find theo tenant+id"]
-    G --> H["Redis async PUT với TTL"]
+    E -- "Yes" --> F["Map DTO per contract"]
+    E -- "No" --> G["Reactive MongoDB find by tenant+id"]
+    G --> H["Async Redis PUT with TTL"]
     H --> F
     F --> I["Mono<CourseView> -> HTTP serialization"]
-    D -- "Cache error" --> J["Phân loại lỗi, metrics, bounded fallback"]
+    D -- "Cache error" --> J["Classify error, metrics, bounded fallback"]
     J --> G
 ~~~
 
-**Mọi mũi tên là một nơi cần review.** Nếu authorizer thực hiện synchronous HTTP call, serializer làm disk I/O, cache fallback chạy synchronous MongoDB hoặc logging đẩy dữ liệu vào remote server theo blocking API, event loop vẫn có thể bị chặn dù hai drivers chính là reactive.
+**Every arrow is a review point.** If the authorizer makes a synchronous HTTP call, the serializer performs disk I/O, cache fallback hits synchronous MongoDB, or logging pushes to a remote server via blocking APIs, the event loop can still block even when both main drivers are reactive.
 
-### 16.1. Interface ở tầng ứng dụng
+### 16.1. Application-Layer Interfaces
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -915,11 +915,11 @@ public interface CourseAuthorizer {
 }
 ~~~
 
-Các interface này chỉ xác định **reactive contract**; implementation phải thật sự dùng non-blocking driver hoặc cách ly blocking. Chỉ đổi tên implementation thành ReactiveCourseRepository không tạo ra bảo đảm thực thi.
+These interfaces define only the **reactive contract**; implementations must genuinely use non-blocking drivers or isolate blocking. Renaming an implementation `ReactiveCourseRepository` creates no execution guarantee.
 
-Trong một dự án Java, **mỗi public record/interface trên nên đặt ở file nguồn riêng cùng tên**; chúng được nhóm vào một khối mã ở đây để dễ thấy hợp đồng giữa các tầng.
+In a Java project, **each public record/interface above should live in its own identically named source file**; they are grouped here for readability across layers.
 
-### 16.2. Service composition không block và có fallback phân loại
+### 16.2. Non-Blocking Service Composition with Classified Fallbacks
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -961,13 +961,13 @@ public final class CourseReadService {
 }
 ~~~
 
-**CacheReadFailure** và **CacheWriteFailure** là custom exception classes của ứng dụng, chưa được định nghĩa trong snippet. Code có chủ ý chỉ fallback cho lỗi cache đã phân loại; không tự che lỗi database, quyền hoặc schema thành cache miss. Khi cache write lỗi, cần ghi metric/alert ở adapter; việc tiếp tục trả source data có thể được chấp nhận theo SLA nhưng không được coi lỗi đã biến mất.
+**CacheReadFailure** and **CacheWriteFailure** are application custom exception classes not shown here. Code intentionally falls back only on classified cache errors; never mask database, permission, or schema errors as cache misses. On cache write failures, emit adapter metrics/alerts; returning source data may satisfy SLA without pretending the failure vanished.
 
-**Key construction:** ví dụ key dùng ký tự phân cách để dễ đọc. Production cần **encode/normalize IDs không nhập nhằng**, không đưa PII/raw secret vào key, có tenant isolation, TTL và version/invalidation policy. Giá trị cache có thể stale, đặc biệt khi status hoặc quyền nội dung đổi; endpoint nhạy cảm phải kiểm tra source-of-truth.
+**Key construction:** the example key uses delimiters for readability. Production needs **unambiguous ID encoding/normalization**, no PII/raw secrets in keys, tenant isolation, TTLs, and versioning/invalidation policies. Cached values can go stale when content status or permissions change; sensitive endpoints must verify the source of truth.
 
-**Cache stampede:** cùng một key bị miss từ hàng trăm requests có thể tạo hàng trăm Mongo queries. Cache memoization cục bộ, single-flight per key, bounded fallback concurrency hoặc request coalescing có thể hỗ trợ, nhưng phải cân nhắc memory/cardinality và không lưu quyền/stale content vô hạn.
+**Cache stampede:** hundreds of concurrent misses on one key can fire hundreds of Mongo queries. Local memoization, per-key single-flight, bounded fallback concurrency, or request coalescing can help, provided memory/cardinality are watched and permissions/stale content are not retained indefinitely.
 
-### 16.3. Controller WebFlux kiểm tra quyền trước truy vấn
+### 16.3. WebFlux Controller Authorizing Before Querying
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -1003,13 +1003,13 @@ public final class CourseController {
 }
 ~~~
 
-**CourseAuthorizer.requireReadAccess** phải được triển khai bằng security infrastructure có kiểm tra authenticated principal/tenant membership và trả lỗi thích hợp khi bị từ chối. **Mono.defer** đảm bảo service được gọi sau authorization subscription đã hoàn thành, không chỉ được dựng trước đó. Các endpoints production còn cần validation ID, rate limits, deadlines và HTTP exception mapping.
+**CourseAuthorizer.requireReadAccess** must be implemented using security infrastructure checking the authenticated principal/tenant membership and returning an error when denied. **Mono.defer** ensures the service is invoked after authorization completes, rather than built beforehand. Production endpoints also need ID validation, rate limits, deadlines, and HTTP exception mapping.
 
-**Không chạy synchronous authorization lookup trên event loop.** Nếu authorization provider là một API synchronous, phải chuyển nó sang native async API hoặc offload đúng cách; thư viện security/framework không bảo đảm mọi application hook tự non-blocking.
+**Never run synchronous authorization lookups on the event loop.** If the authorization provider is a synchronous API, switch to a native async API or offload properly; security frameworks do not make custom application hooks non-blocking automatically.
 
-### 16.4. Nếu repository vẫn chỉ có synchronous MongoDB
+### 16.4. What If the Repository Still Only Has Synchronous MongoDB?
 
-Thay implementation ReactiveCourseRepository bằng một adapter tạm:
+Swap the `ReactiveCourseRepository` implementation with a temporary adapter:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -1035,46 +1035,46 @@ public final class LegacyMongoCourseAdapter
 }
 ~~~
 
-**LegacySyncMongoClient** là abstraction minh họa cho synchronous client, không phải class của MongoDB driver. Adapter này giúp tách điểm blocking khỏi event loop; cần giới hạn requests, thread queue, pool connections và timeouts. Không coi nó đã hoàn thành migration sang reactive driver.
+**LegacySyncMongoClient** is an illustrative synchronous client abstraction, not a MongoDB driver class. This adapter keeps blocking off the event loop; cap requests, thread queues, connection pools, and timeouts. Never consider migration to a reactive driver complete with this in place.
 
-### 16.5. Nếu cache Redis là synchronous thì sao?
+### 16.5. What If Redis Cache Is Synchronous?
 
-Mọi nhánh Redis GET/PUT synchronous phải được offload hoặc thay implementation bằng Lettuce reactive API. Một API Mongo reactive kết hợp Redis sync trong **map** sẽ vẫn gây nghẽn. **Hãy review từng dependency của service**, không chỉ dependency “database chính”.
+All synchronous Redis GET/PUT branches must be offloaded or replaced with the Lettuce reactive API. A reactive Mongo API paired with synchronous Redis inside **map** will still stall. **Audit every dependency of the service**, not just the "primary database."
 
-## 17. Quan sát event-loop blocking trên môi trường thực
+## 17. Observing Event-Loop Blocking in Real Environments
 
-### 17.1. Không đo riêng thời gian response
+### 17.1. Do Not Measure Response Time Alone
 
-Một request có latency cao có thể do:
+High request latency can stem from:
 
-1. Event-loop bị giữ bởi synchronous DB/HTTP/file/lock.
-2. DB query chậm do thiếu index hoặc hot partition.
-3. Driver pool hết connection.
-4. boundedElastic queue tăng vì quá nhiều blocking work.
-5. Downstream consumer chậm, serialization lớn hoặc client đọc chậm.
-6. Retry storm/throttling làm kéo dài attempts.
-7. CPU-heavy mapper chạy trên event-loop dù không có I/O chặn.
+1. Event loop blocked by synchronous DB/HTTP/file/locks.
+2. Slow DB queries from missing indexes or hot partitions.
+3. Exhausted driver connection pools.
+4. Growing `boundedElastic` queues from excessive blocking work.
+5. Slow downstream consumers, heavy serialization, or slow clients.
+6. Retry storms/throttling stretching attempts.
+7. CPU-heavy mappers running on the event loop even without blocking I/O.
 
-Phân biệt bằng metrics:
+Differentiate via metrics:
 
-| Metric/quan sát | Phát hiện |
+| Metric / Observation | What It Reveals |
 | --- | --- |
-| Event-loop task delay / pending tasks | Callback không trả quyền điều khiển kịp |
-| Thread dump stack ở reactor-http-nio | Synchronous driver, sleep, lock hoặc code CPU trên event loop |
-| boundedElastic active/queued/rejected | Blocking isolation quá tải |
-| Driver pool acquired/pending connections | Wait để lấy kết nối |
-| DB query latency, scanned/returned ratio | Query plan/index kém |
-| Response p50/p95/p99 | Tác động người dùng khi tải tăng |
-| CPU/heap/GC | CPU bound, buffering, collectList |
-| Retry attempts/timeout/cancellation | Phụ thuộc bất ổn và unknown outcome |
-| Cursor/session count | Resource leak khi error/cancel |
-| Fallback requests/second | Cache outage và stampede |
+| Event-loop task delay / pending tasks | Callbacks not yielding control promptly |
+| Thread dump stacks on `reactor-http-nio` | Sync driver, sleep, lock, or heavy CPU on event loop |
+| `boundedElastic` active/queued/rejected | Blocking isolation pool overloaded |
+| Driver pool acquired/pending connections | Waiting to borrow connections |
+| DB query latency, scanned/returned ratio | Poor query plans/indexes |
+| Response p50/p95/p99 | User impact as load scales |
+| CPU/heap/GC | CPU saturation, buffering, `collectList` |
+| Retry attempts/timeouts/cancellations | Unstable dependencies and unknown outcomes |
+| Cursor/session counts | Resource leaks on error/cancel |
+| Fallback requests/second | Cache outages and stampedes |
 
-**Đừng kết luận chỉ từ ít thread hoặc CPU thấp.** Native reactive thường giúp dùng threads hiệu quả hơn khi nhiều I/O in-flight, nhưng throughput/latency thực vẫn phụ thuộc DB, pool, heap, contention và application logic.
+**Never conclude from low thread count or low CPU alone.** Native reactive uses threads efficiently across concurrent I/O, yet real throughput/latency still depends on DB, pools, heap, contention, and application logic.
 
-### 17.2. Java Flight Recorder, thread dump và distributed tracing
+### 17.2. Java Flight Recorder, Thread Dumps, and Distributed Tracing
 
-Nếu event-loop lag tăng, lấy thread dumps/JFR/trace trong điều kiện an toàn. Hãy tìm stacks thể hiện:
+If event-loop lag climbs, capture thread dumps/JFR/traces safely. Look for stacks showing:
 
 ~~~text
 reactor-http-nio-...
@@ -1085,22 +1085,22 @@ reactor-http-nio-...
   -> waiting for socket response
 ~~~
 
-Đây là **stack minh họa**, các frame thật tùy JVM/driver. Một stack có event-loop thread trong synchronous SDK là dấu hiệu quan trọng, nhưng cần xác nhận nó thực sự chờ lâu qua profiling/tracing thay vì chỉ nhìn một snapshot.
+This is an **illustrative stack**; exact frames depend on JVM/driver. Seeing an event-loop thread inside a synchronous SDK is a strong signal, though confirm via profiling/tracing that it actually waits long rather than relying on one snapshot.
 
-Gắn **traceId/queryShape**, duration từng giai đoạn, driver pool wait và DB command timing. Tránh log raw access tokens, passwords, email, cache values hoặc Mongo query chứa PII. Nếu ThreadLocal MDC không theo qua Scheduler shifts, dùng context-propagation mechanism phù hợp với Reactor/observability stack.
+Attach **traceId/queryShape**, per-stage durations, driver pool waits, and DB command timing. Never log raw access tokens, passwords, emails, cache values, or Mongo queries carrying PII. When `ThreadLocal` MDC drops across `Scheduler` shifts, use a context-propagation bridge matching your Reactor/observability stack.
 
-### 17.3. BlockHound: phát hiện có giới hạn
+### 17.3. BlockHound: Useful Detection with Limits
 
-**BlockHound** có thể instrument một số blocking APIs trên threads được đánh dấu non-blocking. Nó hữu ích trong test/dev khi tương thích với JDK, Reactor và thư viện:
+**BlockHound** instruments select blocking APIs on threads marked non-blocking. It helps in test/dev when compatible with your JDK, Reactor, and libraries:
 
-- Có thể phát hiện Thread.sleep và một số thao tác blocking không phù hợp trên Reactor scheduler.
-- Không bảo đảm phát hiện mọi synchronous storage driver hoặc application-specific blocking.
-- Blocking trên boundedElastic có thể là điều được thiết kế và không bị báo như lỗi.
-- Cần kiểm tra version compatibility, instrumentation requirements và false positives.
+- Detects `Thread.sleep` and several improper blocking calls on Reactor schedulers.
+- Does not guarantee catching every synchronous storage driver or custom blocking call.
+- Blocking on `boundedElastic` is intentional by design and normally not flagged.
+- Requires checking version compatibility, instrumentation flags, and false positives.
 
-**Không nên dựa vào việc BlockHound không phát hiện gì để kết luận toàn hệ non-blocking.** Phải có code review, load test, thread dumps và integration tests.
+**Never rely on zero BlockHound warnings to claim the whole system is non-blocking.** Combine code reviews, load tests, thread dumps, and integration tests.
 
-### 17.4. Một thử nghiệm đối chiếu thực tế
+### 17.4. A Realistic Comparison Experiment
 
 ~~~text
 A. WebFlux -> Mono.just(syncMongo.find(...))
@@ -1109,20 +1109,20 @@ B. WebFlux -> Mono.fromCallable(syncMongo.find(...))
 C. WebFlux -> reactiveMongoDriver.find(...)
 ~~~
 
-Trên cùng dữ liệu/index, đo concurrency theo các mức tăng dần, warm-up hợp lý, không để cache làm lệch kết quả. So sánh:
+Using identical data/indexes, ramp concurrency cleanly with proper warm-up and no cache bias. Compare:
 
-- HTTP latency p50/p95/p99 và throughput đạt được.
-- Event-loop delay, worker active/queue.
-- Mongo pool wait và server query latency.
-- Memory/GC, cancellation, error rate.
+- HTTP p50/p95/p99 latency and achieved throughput.
+- Event-loop delay, worker active/queued counts.
+- Mongo pool wait and server query latency.
+- Memory/GC, cancellations, and error rates.
 
-**A** có nguy cơ nghẽn event loop khi call xảy ra ở đó. **B** cô lập thread chặn nhưng có pool/queue. **C** dùng native reactive I/O, song query vẫn phụ thuộc database. Không tự tuyên bố C luôn thắng A/B về mọi latency khi không có benchmark.
+**A** risks stalling the event loop when calls execute there. **B** isolates blocking threads yet remains bounded by worker pools/queues. **C** uses native reactive I/O, though queries still depend on the database. Never claim C beats A/B on every latency metric without benchmarking.
 
-## 18. Kiểm thử Reactor: đừng chỉ test giá trị cuối
+## 18. Testing Reactor: Do Not Test Only Final Values
 
-Một service có thể trả đúng một course ở test đơn luồng nhưng nghẽn event loop khi chịu tải hoặc quên cleanup khi bị hủy. Cần kiểm tra **onNext/onError/onComplete/cancel, scheduler isolation, driver pagination, timeout và connection lifecycle**.
+A service may return the right course in a single-threaded test yet freeze the event loop under load or leak cursors on cancel. Test **onNext/onError/onComplete/cancel, scheduler isolation, driver pagination, timeouts, and connection lifecycles**.
 
-### 18.1. StepVerifier kiểm tra tín hiệu hợp lệ
+### 18.1. `StepVerifier` Checking Valid Signals
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1151,9 +1151,9 @@ class SignalsTest {
 }
 ~~~
 
-**reactor-test** là test dependency. Test này xác nhận signals của một nguồn giả, **không chứng minh non-blocking network I/O** vì Mono.just không truy cập database.
+**reactor-test** is a test dependency. This test validates signals of a fake source, **not proving non-blocking network I/O**, since `Mono.just` touches no database.
 
-### 18.2. Test demand theo Reactive Streams
+### 18.2. Testing Reactive Streams Demand
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1173,9 +1173,9 @@ class DemandTest {
 }
 ~~~
 
-Đây là **Flux.range in-memory**, không phải database source. Với MongoDB Reactive Streams Driver, cần instrumentation/network metrics để xem driver thực sự fetch bao nhiêu documents/batches và làm gì khi request(n) nhỏ hơn batch size.
+This is **in-memory `Flux.range`**, not a database source. With the MongoDB Reactive Streams Driver, use instrumentation/network metrics to observe how many documents/batches the driver actually fetches when `request(n)` is smaller than batch size.
 
-### 18.3. Virtual time cho timeout và delay
+### 18.3. Virtual Time for Timeouts and Delays
 
 ~~~java
 import java.time.Duration;
@@ -1195,9 +1195,9 @@ class VirtualTimeTest {
 }
 ~~~
 
-Virtual time giúp kiểm tra timer operators mà không đợi thời gian thật khi scheduler được thay thế đúng. Nó **không làm MongoDB query chạy nhanh hơn** và không giúp mô phỏng chính xác timeout của socket/driver. Supplier tạo publisher sau khi virtual scheduler được thiết lập theo StepVerifier contract.
+Virtual time tests timer operators without real-time waits when schedulers are substituted properly. It **does not speed up MongoDB queries** or accurately simulate socket/driver timeouts. Create the publisher inside the supplier after virtual time is installed per `StepVerifier`'s contract.
 
-### 18.4. Kiểm tra offloading vào boundedElastic
+### 18.4. Testing Offloading to `boundedElastic`
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -1230,9 +1230,9 @@ class IsolationTest {
 }
 ~~~
 
-Test kiểm tra rằng callable không thực thi trên test thread trong cấu hình này; không nên chỉ dựa vào thread name chứa chuỗi **boundedElastic**, vì Scheduler có thể được cấu hình khác hoặc dùng virtual threads. Nó cũng **không chứng minh** rằng database call bản thân non-blocking, chỉ cho biết phần work đã được offload.
+This verifies the callable did not run on the test thread in this configuration; avoid asserting only that thread names contain **boundedElastic**, as schedulers may be customized or backed by virtual threads. It also **does not prove** the database call itself is non-blocking—only that execution was offloaded.
 
-### 18.5. Test hủy subscription
+### 18.5. Testing Subscription Cancellation
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -1259,249 +1259,249 @@ class CancellationTest {
 }
 ~~~
 
-**Test chỉ kiểm tra Reactor cancel được gửi**, không chứng minh MongoCursor đã đóng hoặc database server đã hủy query. Với live driver, cần đo actual cursor/session close, pool usage và server operations sau cancel. Nếu source đã chạy xong trước khi cancel, kết quả sẽ khác, nên cần xây test có kiểm soát backpressure và timing.
+**This test only verifies Reactor sent cancel**, not that `MongoCursor` closed or the database server aborted the query. With live drivers, measure actual cursor/session closing, pool usage, and server operations after cancellation. If the source finishes before cancel arrives, results differ—design tests with controlled backpressure and timing.
 
-### 18.6. Integration tests với NoSQL thực sự
+### 18.6. Integration Tests with Real NoSQL Stores
 
-Một bộ integration tests nên có:
+An integration test suite should:
 
-1. Khởi động MongoDB/Redis/Cassandra/Neo4j test instances ở phiên bản phù hợp hoặc môi trường test riêng.
-2. Tạo dữ liệu vượt **một DB batch/page**, có tenant A/B và một số documents thiếu thuộc tính.
-3. Gọi API bằng reactive/async driver và đo số network round trips, page fetches và connection pool.
-4. Cố tình dùng downstream request nhỏ rồi xem prefetch thực tế; không suy network behavior từ StepVerifier trên Flux.range.
-5. Cancel ở giữa stream, kiểm tra cursor/session cleanup sau một khoảng chờ bounded.
-6. Inject latency/timeouts ở backend, kiểm tra event-loop lag, scheduler saturation và HTTP mapping.
-7. Gây Redis cache outage, đo fallback concurrency và MongoDB load.
-8. Gây lỗi validation/authorization, xác minh **không retry** những lỗi này.
-9. Kiểm tra write timeout với operationId, tránh duplicate side effects.
-10. Chạy nhiều requests song song và đo p95/p99, CPU, heap, queue và DB pool wait.
+1. Start MongoDB/Redis/Cassandra/Neo4j test instances at matching versions or dedicated test environments.
+2. Seed data exceeding **one DB batch/page**, including tenants A/B and documents missing optional attributes.
+3. Call the API via reactive/async drivers and measure network round trips, page fetches, and connection pool metrics.
+4. Intentionally issue small downstream requests and inspect actual prefetch rather than inferring network behavior from `StepVerifier` over `Flux.range`.
+5. Cancel mid-stream and verify cursor/session cleanup within a bounded window.
+6. Inject backend latency/timeouts; check event-loop lag, scheduler saturation, and HTTP error mapping.
+7. Trigger Redis cache outages; measure fallback concurrency and MongoDB load.
+8. Trigger validation/authorization errors; verify **zero retries** on those errors.
+9. Test write timeouts with `operationId`, preventing duplicate side effects.
+10. Run concurrent requests measuring p95/p99, CPU, heap, queues, and DB pool waits.
 
-Không chạy fault injection/load tests có thể phá tài nguyên trên cluster production. Emulator hoặc local DB phù hợp cho test API, nhưng **không mô phỏng đầy đủ performance/network/throttling/consistency** của managed service thực. Khi đánh giá tải, dùng môi trường đủ đại diện, quota và cleanup.
+Never run destructive fault injection or load tests on production clusters. Emulators or local DBs work for API correctness tests, yet **do not fully reproduce performance, network delays, throttling, or consistency** of managed production services. When evaluating load, use representative environments with quotas and cleanup.
 
-## 19. Bảng khắc phục sự cố theo hiện tượng
+## 19. Troubleshooting Table by Symptom
 
-| Triệu chứng | Cần điều tra trước | Thay đổi thường có ích |
+| Symptom | Investigate First | Typically Helpful Change |
 | --- | --- | --- |
-| WebFlux p99 cao, thread dump ở sync MongoDB | Event loop bị chặn bởi first/next | Dùng reactive driver hoặc fromCallable+boundedElastic |
-| Đã dùng boundedElastic nhưng p99 vẫn cao | Worker/queue/pool wait/DB query time | Giới hạn concurrency, chỉnh query/index/pool |
-| Flux nhanh ban đầu rồi heap tăng | collectList/buffering/prefetch | Bounded pages, không giữ toàn bộ results |
-| Cassandra executeAsync nhưng response chậm | Query theo key, page fetch, driver pool | Đo từng stage, pagination/limit |
-| Redis timeout kéo theo MongoDB quá tải | Cache fallback không bounded | Circuit breaker, single-flight, per-tenant quota |
-| map() trên reactive Mongo chạy lâu | Synchronous HTTP/Redis trong mapper | Compose async source hoặc offload đúng branch |
-| Reactor timeout nhưng worker vẫn chờ | Driver không dừng được blocking call | Socket/request/server timeout, kiểm tra cancel |
-| Tăng flatMap concurrency làm DB chậm | Quá nhiều in-flight operations | Giảm concurrency, batching, pool/load budgets |
-| Kết quả bị đảo thứ tự | flatMap phát theo completion order | concatMap/flatMapSequential nếu yêu cầu order |
-| Một retry làm counter tăng hai lần | Write không idempotent | OperationId, condition/version và reconcile |
-| Transaction context mất sau publishOn | Dựa ThreadLocal | Reactive Context/transaction integration |
-| 0 item trả về khi Redis down | Nuốt mọi error thành Mono.empty | Typed error/fallback chính sách |
-| MongoDB query bị COLLSCAN | Thiếu index dù dùng reactive driver | Tạo index theo access pattern |
-| Netty loop rảnh nhưng DB p99 cao | Nút thắt nằm ở storage | Tối ưu query/partition/index/capacity |
+| WebFlux p99 high, thread dump in sync MongoDB | Event loop blocked by `first`/`next` | Use reactive driver or `fromCallable + boundedElastic` |
+| Already using `boundedElastic` yet p99 stays high | Worker/queue/pool waits or DB query time | Bound concurrency; tune queries/indexes/pools |
+| `Flux` starts fast then heap climbs | `collectList`/buffering/prefetch | Bounded pages; never retain entire results |
+| Cassandra `executeAsync` yet slow responses | Key queries, page fetches, driver pool | Measure per stage; pagination/limits |
+| Redis timeout overloads MongoDB | Unbounded cache fallback | Circuit breaker, single-flight, per-tenant quotas |
+| `map()` on reactive Mongo runs long | Synchronous HTTP/Redis in mapper | Compose async source or offload that branch |
+| Reactor times out yet workers stay busy | Driver ignores blocking cancel | Socket/request/server timeouts; verify cancel |
+| Raising `flatMap` concurrency slows DB | Too many in-flight operations | Lower concurrency, batch, pool/load budgets |
+| Results out of order | `flatMap` emits in completion order | `concatMap`/`flatMapSequential` if order needed |
+| One retry increments counter twice | Non-idempotent write | `operationId`, conditional versions, reconciliation |
+| Transaction context lost after `publishOn` | Relying on `ThreadLocal` | Reactive `Context`/transaction integration |
+| 0 items returned when Redis is down | Swallowing all errors as `Mono.empty` | Typed errors and policy-driven fallbacks |
+| MongoDB query runs `COLLSCAN` | Missing index despite reactive driver | Create index matching access pattern |
+| Netty loop idle while DB p99 high | Bottleneck sits in storage | Optimize queries/partitions/indexes/capacity |
 
-### 19.1. Khi không nên thay code Scheduler ngay
+### 19.1. When Not to Touch Scheduler Code Immediately
 
-Nếu event-loop threads rảnh nhưng database query vẫn chậm, chuyển thêm publishOn/subscribeOn thường không giải quyết nguyên nhân gốc. Hãy hỏi:
+If event-loop threads are idle while database queries remain slow, sprinkling more `publishOn`/`subscribeOn` will not fix the root cause. Ask:
 
-- Query có đúng index/partition key không?
-- Có Query/Scan/graph traversal không giới hạn?
-- Độ dài cursor/page và payload bytes là bao nhiêu?
-- Connection pool đang chờ hay server đã saturated?
-- Có retry hoặc cache stampede làm tăng tải không?
-- Có hot tenants/partitions hoặc shard imbalance không?
+- Does the query use the right index/partition key?
+- Is there an unbounded Query/Scan/graph traversal?
+- What are cursor/page lengths and payload byte sizes?
+- Is the connection pool waiting or is the server saturated?
+- Are retries or cache stampedes multiplying load?
+- Are there hot tenants/partitions or shard imbalances?
 
-Đây là các vấn đề **mô hình dữ liệu/đường truy cập và vận hành storage**. Reactive chỉ là cách phối hợp I/O ở ứng dụng.
+These are **data modeling, access-path, and storage operations** problems. Reactive only coordinates application-layer I/O.
 
-## 20. Tiêu chí chọn giải pháp cho đội Java
+## 20. Solution Selection Criteria for Java Teams
 
-| Điều kiện thực tế | Giải pháp đáng cân nhắc | Điều phải công bố |
+| Real-World Condition | Option Worth Considering | What Must Be Stated Explicitly |
 | --- | --- | --- |
-| WebFlux + driver native reactive khả dụng | Dùng driver reactive, compose operators | Query vẫn có cost, cancellation semantics cần test |
-| WebFlux + synchronous legacy SDK chưa thay được | fromCallable/defer + boundedElastic | Blocking vẫn chiếm worker, phải đặt pool/deadline |
-| Hầu hết dependencies là synchronous | MVC/virtual threads có thể hợp lý hơn | Không bắt buộc chuyển WebFlux bằng mọi giá |
-| Streaming hàng triệu rows | Server-side paging/cursor, bounded buffers, checkpoint | Partial results, cancel/cleanup, retry |
-| Nhiều side effects liên database | Outbox/saga, idempotency/reconcile | Reactive không tạo atomicity xuyên stores |
-| Cache latency nhạy cảm | Lettuce reactive/async, Redis timeout nhỏ | Cache stampede, stale data, quota |
-| High concurrency nhưng DB capacity thấp | Admission control, per-tenant quotas, pagination | Không thể mở rộng chỉ bằng threads |
-| Write yêu cầu đúng một lần ở business level | OperationId + conditional/transaction semantics | Delivery/response timeout không đồng nghĩa rollback |
+| WebFlux + native reactive driver available | Use reactive driver, compose operators | Queries still carry cost; cancellation semantics need testing |
+| WebFlux + unreplaceable legacy sync SDK | `fromCallable`/`defer` + `boundedElastic` | Blocking still holds workers; enforce pools/deadlines |
+| Most dependencies are synchronous | MVC/virtual threads may fit better | Migrating to WebFlux is not mandatory at all costs |
+| Streaming millions of rows | Server-side paging/cursors, bounded buffers, checkpoints | Partial results, cancel/cleanup, retries |
+| Multiple cross-database side effects | Outbox/saga, idempotency/reconciliation | Reactive does not create cross-store atomicity |
+| Latency-sensitive caching | Lettuce reactive/async, tight Redis timeouts | Cache stampedes, stale data, quotas |
+| High concurrency, low DB capacity | Admission control, per-tenant quotas, pagination | Cannot scale solely by adding threads |
+| Writes needing business-level exactly-once | `operationId` + conditional/transaction semantics | Delivery/response timeouts do not mean rollback |
 
-**Mục tiêu là đúng dữ liệu và đáp ứng SLO với tài nguyên có giới hạn**, không phải biến mọi phương thức Java thành Mono. Benchmark trên workload thật trước khi thay kiến trúc; nếu phần lớn hệ đang đồng bộ mà chạy tốt, một reactive façade nhiều scheduler có thể phức tạp hơn lợi ích.
+**The goal is data correctness and meeting SLOs within finite resources**, not wrapping every Java method in `Mono`. Benchmark on real workloads before changing architectures; if a mostly synchronous system runs well, a reactive facade layered with schedulers adds complexity without benefit.
 
-## 21. Checklist code review: bảo vệ event loop
+## 21. Code Review Checklist: Protecting the Event Loop
 
-Trước khi merge một endpoint WebFlux/Reactive, hãy kiểm tra từng lớp:
+Before merging a WebFlux/Reactive endpoint, inspect every layer:
 
-| Nhóm | Câu hỏi bắt buộc |
+| Area | Mandatory Questions |
 | --- | --- |
-| **Controller/handler** | Có **block(), Future.get()/join(), Thread.sleep()** không? |
-| **Authorization** | Provider kiểm tra tenant/quyền có dùng synchronous SDK trên loop? |
-| **Repository** | Đúng driver/package **sync hay reactive** theo dependency? |
-| **MongoDB** | Các thao tác **first, hasNext, next, getMore** nào đang blocking? |
-| **Redis** | Dùng **Lettuce sync**, **async** hay **reactive commands**? |
-| **Cassandra** | Có **CqlSession.execute** đồng bộ hoặc **fetchNextPage().join()**? |
-| **Neo4j** | Đúng session/transaction API theo driver major version? |
-| **DynamoDB** | Dùng **DynamoDbClient** hay **DynamoDbAsyncClient**? |
-| **Adapter** | Nếu còn sync I/O, có **Mono.fromCallable** và offload đúng nguồn? |
-| **Operator callbacks** | Có map/filter/doOnNext/onErrorResume chứa synchronous call? |
-| **Scheduler** | Không dùng parallel() cho blocking; boundedElastic được giới hạn/quan sát? |
-| **DB access** | Có index/partition key/limit/graph bounds đúng workload? |
-| **Concurrency** | Có trần flatMap, connection pool, tenant quota và request admission? |
-| **Backpressure** | Demand, batch size, prefetch, buffering đã được hiểu đúng? |
-| **Memory** | Có collectList/buffer/cache không giới hạn trên stream dài? |
-| **Order** | Có cần giữ thứ tự input, hay flatMap có thể đảo? |
-| **Timeout** | Reactor, driver, pool, server và end-to-end deadlines phù hợp? |
-| **Cancellation** | Cursor/session cleanup và work in-flight đã được test? |
-| **Retry** | Chỉ transient errors; idempotency/unknown outcome của writes đúng? |
-| **Transaction** | Scope đúng engine, không phụ thuộc ThreadLocal không được truyền? |
-| **Security** | TenantId do authorization cấp, không tự tin raw path param/Context? |
-| **Observability** | Có p99, event-loop lag, boundedElastic queue, DB pool wait, query metrics? |
-| **Verification** | Có StepVerifier, real driver integration, load test/BlockHound nếu tương thích? |
+| **Controller/handler** | Any **`block()`, `Future.get()/join()`, `Thread.sleep()`**? |
+| **Authorization** | Does the tenant/permission provider use a synchronous SDK on the loop? |
+| **Repository** | Matching **sync or reactive** driver/package per dependencies? |
+| **MongoDB** | Are any **`first`, `hasNext`, `next`, `getMore`** calls blocking? |
+| **Redis** | Using **Lettuce sync**, **async**, or **reactive commands**? |
+| **Cassandra** | Any synchronous **`CqlSession.execute`** or **`fetchNextPage().join()`**? |
+| **Neo4j** | Proper session/transaction API for driver major version? |
+| **DynamoDB** | Using **`DynamoDbClient`** or **`DynamoDbAsyncClient`**? |
+| **Adapter** | If sync I/O remains, is **`Mono.fromCallable`** deferred and offloaded cleanly? |
+| **Operator callbacks** | Do `map`/`filter`/`doOnNext`/`onErrorResume` hide synchronous calls? |
+| **Scheduler** | Never `parallel()` for blocking; `boundedElastic` capped and monitored? |
+| **DB access** | Proper indexes/partition keys/limits/graph bounds for the workload? |
+| **Concurrency** | Caps on `flatMap`, connection pools, tenant quotas, and request admission? |
+| **Backpressure** | Demand, batch size, prefetch, and buffering properly understood? |
+| **Memory** | Any unbounded `collectList`/buffers/caches on long streams? |
+| **Order** | Must input order be kept, or may `flatMap` reorder? |
+| **Timeouts** | Reactor, driver, pool, server, and end-to-end deadlines aligned? |
+| **Cancellation** | Cursor/session cleanup and in-flight work tested? |
+| **Retries** | Transient errors only; write idempotency/unknown outcomes handled? |
+| **Transactions** | Scoped to right engine, not relying on unpropagated `ThreadLocal`? |
+| **Security** | `tenantId` comes from auth, never blindly trusted from raw path params/`Context`? |
+| **Observability** | Metrics for p99, event-loop lag, `boundedElastic` queues, DB pool waits, queries? |
+| **Verification** | `StepVerifier`, real-driver integration tests, load tests, BlockHound if compatible? |
 
-Một review tốt không chỉ nhìn ở Controller. **Một synchronous audit logger hoặc Redis GET ẩn trong mapper cũng có thể chặn event loop** như synchronous database query.
+A thorough review looks beyond the Controller. **A synchronous audit logger or Redis `GET` hidden inside `map` stalls the event loop just like a synchronous database query.**
 
-## 22. Những hiểu lầm phổ biến
+## 22. Common Misconceptions
 
-**“Controller trả Mono thì không thể block.”** Sai. Java code bên trong controller và service vẫn có thể gọi synchronous driver.
+**"The controller returns `Mono`, so it cannot block."** False. Java code inside controllers and services can still invoke synchronous drivers.
 
-**“Mono.just(syncFind()) sẽ chạy syncFind khi subscribe.”** Sai. Biểu thức được đánh giá trước Mono.just.
+**"`Mono.just(syncFind())` runs `syncFind` at subscribe time."** False. The argument expression evaluates before `Mono.just`.
 
-**“Mono.defer(() -> Mono.just(syncFind())) tự đổi thread.”** Sai. Nó chỉ hoãn thực thi; vẫn cần offload hoặc native async driver.
+**"`Mono.defer(() -> Mono.just(syncFind()))` switches threads automatically."** False. It only defers execution; offloading or a native async driver is still required.
 
-**“publishOn đặt cuối pipeline sửa được blocking ở đầu.”** Sai. Nó chỉ chuyển context của các signals phía sau vị trí operator theo semantics Reactor.
+**"`publishOn` at the end of a pipeline fixes earlier blocking."** False. It only shifts context for signals emitted after that operator per Reactor semantics.
 
-**“subscribeOn(parallel()) tốt cho query MongoDB đồng bộ.”** Không nên. Nó giữ CPU worker trong lúc chờ network.
+**"`subscribeOn(parallel())` works well for synchronous MongoDB queries."** Bad idea. It holds CPU workers waiting on the network.
 
-**“boundedElastic làm sync SDK non-blocking.”** Sai. Nó chỉ cách ly blocking sang thread có giới hạn.
+**"`boundedElastic` makes a sync SDK non-blocking."** False. It only isolates blocking onto bounded worker threads.
 
-**“CompletableFuture chứng minh network I/O không chặn.”** Không. Future có thể được tạo từ synchronous work chạy trên executor.
+**"`CompletableFuture` proves network I/O does not block."** False. The future may wrap synchronous work on an executor.
 
-**“Reactive MongoCollection giống synchronous MongoCollection.”** Không. Package, return type và cách truy cập cursor khác nhau.
+**"Reactive `MongoCollection` is the same as synchronous `MongoCollection`."** False. Packages, return types, and cursor behavior differ.
 
-**“Flux.fromIterable(syncMongoFindIterable) chắc chắn không chặn.”** Sai. Iterator có thể gọi database/next batch đồng bộ.
+**"`Flux.fromIterable(syncMongoFindIterable)` definitely does not block."** False. The iterator fetches database batches synchronously.
 
-**“Redis reactive cache miss và Redis timeout đều có thể coi là Mono.empty.”** Không. Một bên là nghiệp vụ không có key, bên kia là sự cố hạ tầng.
+**"Both Redis reactive cache miss and Redis timeout can be treated as `Mono.empty`."** False. One is a normal absent key; the other is an infrastructure outage.
 
-**“Cassandra executeAsync tự tải mọi pages và phát từng row đúng demand.”** Không. CompletionStage có page semantics; cần adapter/cursor paging có kiểm soát.
+**"Cassandra `executeAsync` automatically loads all pages and emits rows strictly per demand."** False. `CompletionStage` is single-page; controlled paging adapters are needed.
 
-**“Async Neo4j query tự giới hạn graph traversal.”** Sai. Query vẫn có thể mở rộng rất lớn.
+**"Async Neo4j queries automatically bound graph traversal."** False. Queries can still expand massively on the server.
 
-**“DynamoDbAsyncClient giúp query ngoài partition key trở nên rẻ.”** Sai. Key design và capacity vẫn quyết định chi phí.
+**"`DynamoDbAsyncClient` makes non-partition-key queries cheap."** False. Key design and provisioned capacity still govern cost.
 
-**“Reactor backpressure đảm bảo database chưa xử lý item ngoài request(n).”** Không mặc định. Driver/server có prefetch/queue/in-flight work.
+**"Reactor backpressure guarantees the database has not processed items beyond `request(n)`."** Not by default. Drivers/servers prefetch, queue, and hold in-flight work.
 
-**“limitRate(32) là server LIMIT 32.”** Sai. Đó là một công cụ điều tiết demand của Reactor.
+**"`limitRate(32)` is server `LIMIT 32`."** False. It is a Reactor demand-shaping operator.
 
-**“collectList trên Flux lớn là streaming memory-efficient.”** Sai. Nó giữ toàn bộ kết quả trong memory.
+**"`collectList` on a large `Flux` is memory-efficient streaming."** False. It collects the whole stream in memory.
 
-**“flatMap(concurrency=8) giới hạn toàn service ở 8 calls.”** Sai. Concurrency limit áp cho từng operator/subscription và có thể nhân qua requests.
+**"`flatMap(concurrency=8)` caps the whole service at 8 calls."** False. Concurrency caps apply per operator/subscription and multiply across requests.
 
-**“Timeout(2s) chắc chắn dừng query ở database.”** Sai. Nó có thể cancel upstream nhưng server/work đang chạy có thể chưa dừng.
+**"`timeout(2s)` definitely stops the query on the database."** False. It cancels upstream, yet server/in-flight work may continue.
 
-**“Client cancel trước khi nhận HTTP response nghĩa write chưa commit.”** Sai. Cần đối soát outcome.
+**"Client cancel before HTTP response means the write did not commit."** False. Reconcile the outcome.
 
-**“retry(3) luôn an toàn cho INCR/counter/payment.”** Sai. Side effect có thể bị lặp.
+**"`retry(3)` is always safe for `INCR`/counters/payments."** False. Side effects can repeat.
 
-**“Reactor Context có tenantId nên người dùng đã được cấp quyền.”** Sai. Context mang metadata, authorization phải được xác thực riêng.
+**"Reactor `Context` contains `tenantId`, so the user is authorized."** False. `Context` carries metadata; authorization must be enforced explicitly.
 
-**“Reactive transaction của Spring tự gộp MongoDB và Redis thành một atomic transaction.”** Sai. Transaction scope theo engine.
+**"Spring reactive transactions automatically combine MongoDB and Redis into one atomic transaction."** False. Transaction scopes belong to individual engines.
 
-**“BlockHound không cảnh báo nghĩa là toàn bộ service không chặn.”** Sai. Instrumentation có giới hạn và không phát hiện mọi vấn đề tài nguyên.
+**"BlockHound reported nothing, so the entire service is non-blocking."** False. Instrumentation has limits and misses several resource bottlenecks.
 
-**“Ít Java threads hơn luôn mang lại p99 tốt hơn.”** Không có cơ sở khi chưa đo DB, pool, queue, CPU, memory và workload.
+**"Fewer Java threads always yield better p99."** Unfounded without measuring DB, pools, queues, CPU, memory, and workload.
 
-## 23. Bài tập tình huống
+## 23. Scenario Exercises
 
-**Câu 1 — Blocking controller.** Một controller WebFlux trả Mono.just(mongoSync.find(id)). Điều gì xảy ra trước khi trả Mono?
+**Question 1 — Blocking controller.** A WebFlux controller returns `Mono.just(mongoSync.find(id))`. What happens before `Mono` is returned?
 
-**Câu 2 — Offloading.** Viết cách cô lập lời gọi MongoDB đồng bộ sang boundedElastic. Đó có phải native non-blocking MongoDB I/O không?
+**Question 2 — Offloading.** Write how to isolate a synchronous MongoDB call onto `boundedElastic`. Is that native non-blocking MongoDB I/O?
 
-**Câu 3 — Defer.** Vì sao Mono.defer(() -> Mono.just(redisSync.get(key))) chưa bảo đảm event-loop safety?
+**Question 3 — Defer.** Why does `Mono.defer(() -> Mono.just(redisSync.get(key)))` not guarantee event-loop safety?
 
-**Câu 4 — Redis callback.** Mongo Reactive Streams Driver trả Publisher, nhưng map(doc -> redisConnection.sync().get(key)) nằm phía sau. Sự chặn ở đâu?
+**Question 4 — Redis callback.** Mongo Reactive Streams Driver returns a `Publisher`, followed by `map(doc -> redisConnection.sync().get(key))`. Where does blocking occur?
 
-**Câu 5 — publishOn.** Tại sao publishOn(boundedElastic) đặt sau Mono.just(syncCall()) không cứu được event loop?
+**Question 5 — `publishOn`.** Why does placing `publishOn(boundedElastic)` after `Mono.just(syncCall())` fail to rescue the event loop?
 
-**Câu 6 — parallel pool.** Nhóm dùng subscribeOn(Schedulers.parallel()) cho synchronous Cassandra execute. Rủi ro gì?
+**Question 6 — `parallel` pool.** A team uses `subscribeOn(Schedulers.parallel())` for synchronous Cassandra `execute`. What is the risk?
 
-**Câu 7 — Mongo package.** Hai loại MongoCollection thuộc com.mongodb.client và com.mongodb.reactivestreams.client có khác nhau như thế nào?
+**Question 7 — Mongo packages.** How do the two `MongoCollection` types in `com.mongodb.client` and `com.mongodb.reactivestreams.client` differ?
 
-**Câu 8 — Mongo cursor.** Một code tạo synchronous FindIterable, rồi Flux.fromIterable(findIterable). Tại sao có thể vẫn chặn khi đọc trang tiếp?
+**Question 8 — Mongo cursor.** Code builds a synchronous `FindIterable` and wraps it in `Flux.fromIterable(findIterable)`. Why can reading subsequent pages still block?
 
-**Câu 9 — Redis client lifecycle.** Tại sao không tạo RedisClient.connect rồi close mỗi HTTP request, dù dùng Mono?
+**Question 9 — Redis client lifecycle.** Why must you not run `RedisClient.connect` and close on every HTTP request, even when returning `Mono`?
 
-**Câu 10 — Cache outage.** Redis lỗi, onErrorResume trả Mono.empty và mọi request fallback MongoDB. Những giới hạn/biện pháp nào cần có?
+**Question 10 — Cache outage.** Redis fails, `onErrorResume` returns `Mono.empty`, and every request falls back to MongoDB. What limits/protections are missing?
 
-**Câu 11 — CompletableFuture.** Một phương thức async trả future được tạo bởi thread pool chạy JDBC synchronous query. Có thể gọi đó là native non-blocking socket I/O không?
+**Question 11 — `CompletableFuture`.** An async method returns a future backed by a thread pool running synchronous JDBC queries. Can you call this native non-blocking socket I/O?
 
-**Câu 12 — Cassandra page.** executeAsync trả một AsyncResultSet. Có chắc tất cả rows của query đã được trả về không?
+**Question 12 — Cassandra pages.** `executeAsync` returns one `AsyncResultSet`. Are all rows of the query guaranteed to be returned?
 
-**Câu 13 — Row backpressure.** Downstream chỉ request 1 row nhưng Cassandra driver đã fetch một page 100 rows. Điều đó có thể phù hợp Reactive Streams không?
+**Question 13 — Row backpressure.** Downstream requests only 1 row while the Cassandra driver already fetched a 100-row page. Can that still conform to Reactive Streams?
 
-**Câu 14 — Neo4j.** Reactive API vẫn chạy Cypher traversal không giới hạn depth. Có tránh được DB latency cao không?
+**Question 14 — Neo4j.** A reactive API runs an unbounded-depth Cypher traversal. Does reactive avoid high DB latency?
 
-**Câu 15 — DynamoDB.** Mono.fromFuture(dynamoAsync.getItem(request)) khác gì Mono.fromCallable(() -> dynamoSync.getItem(request))?
+**Question 15 — DynamoDB.** How does `Mono.fromFuture(dynamoAsync.getItem(request))` differ from `Mono.fromCallable(() -> dynamoSync.getItem(request))`?
 
-**Câu 16 — collectList.** Một Flux lấy 2 triệu Mongo documents rồi collectList. Vấn đề gì?
+**Question 16 — `collectList`.** A `Flux` reads 2 million Mongo documents and calls `collectList`. What goes wrong?
 
-**Câu 17 — limitRate.** Dùng limitRate(10) có tương đương server-side query limit 10 không?
+**Question 17 — `limitRate`.** Is `limitRate(10)` equivalent to a server-side query limit of 10?
 
-**Câu 18 — flatMap.** flatMap(..., 8) chạy trong 200 HTTP subscriptions. Tổng số DB operations in-flight có phải tối đa 8 không?
+**Question 18 — `flatMap`.** `flatMap(..., 8)` runs inside 200 concurrent HTTP subscriptions. Are total in-flight DB operations capped at 8?
 
-**Câu 19 — Order preservation.** Input IDs là A, B, C; kết quả phải theo A, B, C. Dùng flatMap hay concatMap? Đánh đổi gì?
+**Question 19 — Order preservation.** Input IDs are A, B, C; output must be A, B, C. Use `flatMap` or `concatMap`? What is the tradeoff?
 
-**Câu 20 — Cancellation.** Client disconnect sau khi request chuyển khoản đã gửi tới DB. Có thể tuyên bố giao dịch chưa commit không?
+**Question 20 — Cancellation.** A client disconnects after a funds-transfer request was sent to the DB. Can you declare the transaction did not commit?
 
-**Câu 21 — Timeout.** Reactor timeout 2 giây nhưng synchronous driver không có socket timeout. Điều gì xảy ra với boundedElastic worker?
+**Question 21 — Timeout.** Reactor times out after 2 seconds while a synchronous driver has no socket timeout. What happens to the `boundedElastic` worker?
 
-**Câu 22 — Retry.** API tăng counter bị timeout rồi retry, counter tăng hai lần. Cần gì để tránh?
+**Question 22 — Retry.** A counter-increment API times out and retries, incrementing twice. What is needed to prevent this?
 
-**Câu 23 — Connection pool.** Đã offload đúng nhưng Mongo pool có 30 connections, service mở 500 concurrent queries. Cần tối ưu ở đâu?
+**Question 23 — Connection pool.** Offloading is wired properly, yet the Mongo pool has 30 connections while the service fires 500 concurrent queries. Where should you optimize?
 
-**Câu 24 — Context.** sau publishOn, code dựa vào ThreadLocal để lấy tenantId rồi nhận null. Cách sửa?
+**Question 24 — `Context`.** After `publishOn`, code reads `tenantId` from `ThreadLocal` and gets `null`. How do you fix it?
 
-**Câu 25 — Authorization.** User truyền tenant khác quyền vào Reactor Context. Context đã tự bảo vệ truy vấn chưa?
+**Question 25 — Authorization.** A user passes an unauthorized tenant into Reactor `Context`. Does `Context` itself protect the query?
 
-**Câu 26 — Resource cleanup.** Flux đọc cursor bị cancel ở item 50 trong khi server còn nhiều records. Cần test điều gì?
+**Question 26 — Resource cleanup.** A `Flux` reading a cursor is canceled at item 50 while many server records remain. What must be tested?
 
-**Câu 27 — StepVerifier.** Test Mono.just("ok") pass. Có chứng minh database non-blocking không?
+**Question 27 — `StepVerifier`.** A test for `Mono.just("ok")` passes. Does that prove the database is non-blocking?
 
-**Câu 28 — BlockHound.** BlockHound không báo blocking. Có thể khẳng định mọi call chain event-loop-safe không?
+**Question 28 — BlockHound.** BlockHound reports zero blocking calls. Can you assert every call chain is event-loop-safe?
 
-**Câu 29 — Observability.** Event loops rảnh, boundedElastic queue thấp, nhưng MongoDB p99 rất cao. Tăng Scheduler worker có khả năng giải quyết không?
+**Question 29 — Observability.** Event loops are idle and `boundedElastic` queues are low, yet MongoDB p99 is very high. Will adding Scheduler workers fix it?
 
-**Câu 30 — Production decision.** Dự án dùng hầu hết synchronous libraries, tải vừa phải, không có bottleneck ở thread. Có bắt buộc chuyển toàn bộ sang WebFlux không?
+**Question 30 — Production decision.** A project uses mostly synchronous libraries, moderate load, and has no thread bottlenecks. Must it rewrite everything to WebFlux?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. **mongoSync.find(id)** chạy trước khi Mono.just nhận kết quả; nếu caller là event loop, nó bị chặn.
-2. Dùng **Mono.fromCallable(() -> mongoSync.find(id)).subscribeOn(Schedulers.boundedElastic())**. Đây là blocking offload; worker vẫn chờ network.
-3. **defer** chỉ hoãn lúc thực thi, không tự chọn thread khác. Cần async Redis commands hoặc offload blocking call.
-4. **map** callback gọi Redis synchronous GET, có thể chặn event-loop/driver thread phát signal.
-5. Blocking đã diễn ra trước Mono.just; publishOn chỉ chuyển những signals phía sau.
-6. Giữ CPU-oriented workers trong lúc chờ Cassandra, ảnh hưởng công việc khác; dùng native executeAsync hoặc boundedElastic khi cần.
-7. Synchronous package trả iterable/cursor và các lời gọi blocking; Reactive Streams package trả Publisher với async/reactive execution semantics.
-8. Iterator.hasNext/next có thể fetch MongoDB getMore đồng bộ ngay ở thread downstream, gây nghẽn.
-9. Connect/DNS/TLS/auth và close có lifecycle/chi phí, có thể chặn và tạo churn; dùng client/connection managed theo ứng dụng.
-10. Phân biệt cache miss/lỗi, metrics, circuit breaker, bounded fallback, rate limiting, single-flight và DB pool budgets.
-11. Không. Future chỉ biểu diễn kết quả về sau, còn JDBC synchronous query vẫn giữ worker.
-12. Không. Nó là một page; cần hasMorePages/fetchNextPage và paging adapter có kiểm soát.
-13. Có thể. Reactive Streams giới hạn **onNext signals** theo demand, không yêu cầu DB chưa fetch page lớn hơn demand.
-14. Không. Reactive driver không sửa Cypher traversal cost; giới hạn depth/fan-out, query time và index/tenant constraints.
-15. AsyncClient có async HTTP transport theo implementation; wrapper đồng bộ giữ worker; cả hai vẫn chịu capacity/throttling.
-16. collectList giữ mọi results trong heap, có nguy cơ OOM/GC và latency; dùng server-side limit/pages và bounded processing.
-17. Không. limitRate điều tiết demand, không phải giới hạn tổng item được database đọc.
-18. Không. Concurrency là giới hạn từng operator/subscription; tổng hoạt động có thể tăng qua requests.
-19. **concatMap** giữ thứ tự nhưng thường ít concurrency hơn; **flatMapSequential** kết hợp concurrency với thứ tự output nhưng cần quan sát buffering.
-20. Không. Cancellation không rollback đã commit. Cần operationId, idempotency và read-back/reconciliation.
-21. Downstream đã timeout nhưng worker có thể vẫn chờ synchronous I/O; queue/workers có thể bị lấp. Đặt driver/socket/server timeouts.
-22. Dùng operation ID, conditional version/dedup/transaction phù hợp; không retry counter write mù quáng.
-23. Kiểm tra capacity DB, pool wait, query/index, per-request concurrency, admission control và page size; tăng threads không tạo thêm DB connections hiệu quả.
-24. Dùng reactive security context/Reactor Context và propagation bridge đúng framework; đừng dựa ThreadLocal ngầm qua thread changes.
-25. Không. Context chỉ mang dữ liệu; tenant phải được authentication/authorization kiểm chứng trước khi dùng làm DB filter.
-26. Quan sát driver cursor/session close, server operation có được dừng không, connection release, memory và cleanup theo driver/version.
-27. Không. Test chỉ xác minh Reactor signals in-memory; phải có integration test/tracing với driver thật.
-28. Không. BlockHound có giới hạn instrumentation, có thể không bắt hết blocking hoặc queue saturation.
-29. Khó. Nút thắt có thể là query plan/index/hot partition/DB capacity. Tối ưu storage và pool, không chỉ scheduler.
-30. Không. Đánh giá MVC/synchronous hoặc virtual threads phù hợp, benchmark và cân nhắc chi phí vận hành/phức tạp; reactive là một lựa chọn kỹ thuật, không phải mục đích.
+1. **mongoSync.find(id)** runs before `Mono.just` receives the result; if the caller is an event loop, it blocks.
+2. Use **Mono.fromCallable(() -> mongoSync.find(id)).subscribeOn(Schedulers.boundedElastic())**. This is blocking offload; a worker still waits on the network.
+3. **defer** only postpones execution, without choosing another thread. Use async Redis commands or offload the blocking call.
+4. The **map** callback invokes synchronous Redis `GET`, blocking the event-loop or driver thread emitting the signal.
+5. Blocking occurred before `Mono.just`; `publishOn` shifts only downstream signals afterward.
+6. Holds CPU-oriented workers waiting on Cassandra, starving other work; use native `executeAsync` or `boundedElastic` when needed.
+7. The synchronous package returns iterables/cursors with blocking calls; the Reactive Streams package returns `Publisher`s with async/reactive execution semantics.
+8. `Iterator.hasNext`/`next` can synchronously fetch MongoDB `getMore` directly on the downstream thread, causing stalls.
+9. Connect/DNS/TLS/auth and close incur lifecycles and costs, can block, and cause churn; manage clients/connections at application scope.
+10. Distinguish cache misses from errors, add metrics, circuit breakers, bounded fallback, rate limiting, single-flight, and DB pool budgets.
+11. No. `Future` only represents a later result while synchronous JDBC still holds a worker thread.
+12. No. That is one page; check `hasMorePages`/`fetchNextPage` and use a controlled paging adapter.
+13. Possibly yes. Reactive Streams limits **`onNext` signals** by demand without forbidding the DB/driver from prefetching pages larger than demand.
+14. No. Reactive drivers do not fix Cypher traversal costs; bound depth/fan-out, query time, and index/tenant constraints.
+15. `AsyncClient` uses async HTTP transport per implementation; the synchronous wrapper holds a worker thread; both remain bound by capacity/throttling.
+16. `collectList` holds all results in heap, risking OOM/GC and latency; use server-side limits/pages and bounded processing.
+17. No. `limitRate` shapes demand, not the total items scanned or returned by the database.
+18. No. Concurrency limits apply per operator/subscription; total active ops multiply across requests.
+19. **concatMap** preserves order with lower concurrency; **flatMapSequential** pairs concurrency with output order, requiring buffer monitoring.
+20. No. Cancellation does not roll back committed writes. Use `operationId`, idempotency, and read-back/reconciliation.
+21. Downstream timed out while the worker stays stuck waiting on synchronous I/O; queues/workers can saturate. Set driver/socket/server timeouts.
+22. Use `operationId`, conditional versions/dedup/appropriate transactions; never blindly retry counter writes.
+23. Inspect DB capacity, pool waits, queries/indexes, per-request concurrency, admission control, and page size; adding threads does not create effective DB connections.
+24. Use reactive security context / Reactor `Context` and framework propagation bridges; never rely implicitly on `ThreadLocal` across thread hops.
+25. No. `Context` only carries data; tenants must be verified by authentication/authorization before filtering DB queries.
+26. Observe driver cursor/session closing, whether server operations stop, connection release, memory, and cleanup per driver/version.
+27. No. The test only validates in-memory Reactor signals; run integration tests/tracing against real drivers.
+28. No. BlockHound has instrumentation limits and may miss blocking calls or queue saturation.
+29. Unlikely. The bottleneck may be query plans/indexes/hot partitions/DB capacity. Optimize storage and pools, not just schedulers.
+30. No. Evaluate MVC/synchronous or virtual threads, benchmark, and weigh operational complexity; reactive is an engineering choice, not an end in itself.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Muốn tránh chặn luồng sự kiện, phải thay đổi nơi và cách I/O được thực thi, không chỉ thay kiểu trả về.** Trong WebFlux/Netty, không gọi trực tiếp synchronous MongoDB, Redis, Cassandra, Neo4j hoặc HTTP/file APIs trên event loop. Chỉ dùng **Mono.fromCallable + boundedElastic** như một ranh giới chuyển tiếp có giới hạn; khi có điều kiện, chọn **native async/reactive driver** phù hợp và kiểm chứng cả callbacks, transaction, cursor, cancellation. Dù dùng cách nào, vẫn phải thiết kế **index/partition key/query limit, connection pool, bounded concurrency, backpressure, timeout, retry/idempotency và tenant authorization**. Chứng minh kết quả bằng **thread dumps, event-loop metrics, StepVerifier, integration tests, fault injection có kiểm soát và load benchmarking**, không bằng tên framework hoặc số lượng threads.
+**To avoid blocking the event loop, change where and how I/O executes, not merely return types.** In WebFlux/Netty, never call synchronous MongoDB, Redis, Cassandra, Neo4j, or HTTP/file APIs directly on the event loop. Use **Mono.fromCallable + `boundedElastic`** strictly as a bounded transitional boundary; where possible, pick **native async/reactive drivers** and verify callbacks, transactions, cursors, and cancellation. Either way, design **indexes/partition keys/query limits, connection pools, bounded concurrency, backpressure, timeouts, retry/idempotency, and tenant authorization**. Prove results with **thread dumps, event-loop metrics, `StepVerifier`, integration tests, controlled fault injection, and load benchmarks**—not framework names or thread counts.

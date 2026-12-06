@@ -1,33 +1,33 @@
-# Trả kết quả dạng Map và vai trò của @MapKey
+# Returning Results as a Map and the Role of @MapKey
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Mapper** của module **MYBATIS**, kiểu `Map` có thể diễn đạt hai nhu cầu rất khác nhau: lưu các cột của một dòng hoặc tạo bảng tra cứu cho nhiều đối tượng. Phân biệt hai nhu cầu này là điều kiện để chọn đúng chữ ký phương thức, cấu hình kết quả và annotation `@MapKey`.
+In the **Mapper** chapter of the **MYBATIS** module, the `Map` type can express two very different needs: holding the columns of a single row or creating a lookup table for multiple objects. Distinguishing these two needs is essential to choosing the right method signature, result configuration, and `@MapKey` annotation.
 
-MyBatis cho phép chủ động viết SQL, ánh xạ tham số và nhận kết quả Java theo cấu trúc mong muốn. `Map` là một lựa chọn cho cấu trúc đó; nó không thay thế việc xác định hình dạng kết quả, kiểu dữ liệu và tính duy nhất của khóa.
+MyBatis allows writing SQL proactively, mapping parameters, and receiving Java results in the desired structure. `Map` is one option for that structure; it does not replace specifying result shape, data types, and key uniqueness.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `Map<String, Object>`, `List<Map<String, Object>>` và `Map<Long, UserSummary>`.
-- Giải thích chính xác `@MapKey` chọn khóa từ đâu.
-- Kết hợp `@MapKey` với kết quả DTO hoặc Map của từng dòng.
-- Dự đoán hành vi khi không có dữ liệu, khóa trùng hoặc khóa NULL.
-- Nhận diện giới hạn về thứ tự, kiểu JDBC và việc gom nhóm một–nhiều.
+- Distinguish `Map<String, Object>`, `List<Map<String, Object>>`, and `Map<Long, UserSummary>`.
+- Explain accurately where `@MapKey` extracts its key from.
+- Combine `@MapKey` with DTO results or per-row Map results.
+- Predict behavior when there is no data, duplicate keys, or NULL keys.
+- Recognize limitations regarding ordering, JDBC types, and one-to-many grouping.
 
-Các ví dụ dùng MyBatis 3, giả định DataSource, JDBC driver, schema và Mapper đã được cấu hình phù hợp trước khi gọi.
+The examples use MyBatis 3 and assume DataSource, JDBC driver, schema, and Mappers are appropriately configured before invocation.
 
-## 2. Hai cấp cấu trúc cần phân biệt
+## 2. Two Structural Levels to Distinguish
 
-### 2.1. Map biểu diễn một dòng
+### 2.1. A Map Representing One Row
 
-Một dòng SQL:
+An SQL row:
 
 ```text
 id | display_name | email
 10 | An Nguyễn    | an@example.com
 ```
 
-có thể trở thành:
+can become:
 
 ```text
 {
@@ -37,19 +37,19 @@ có thể trở thành:
 }
 ```
 
-Map này chứa dữ liệu của **một bản ghi**. Key là tên được mapping lựa chọn, value là giá trị của từng cột hoặc thuộc tính đã ánh xạ.
+This Map holds the data of **one record**. Keys are the names chosen by the mapping, and values are the values of each mapped column or property.
 
-Chữ ký thường gặp:
+Common signature:
 
 ```java
 Map<String, Object> findRawById(@Param("id") Long id);
 ```
 
-Không cần `@MapKey` chỉ để biểu diễn một dòng dưới dạng Map.
+`@MapKey` is not needed merely to represent a single row as a Map.
 
-### 2.2. Map làm bảng tra cứu nhiều kết quả
+### 2.2. A Map Serving as a Lookup Table for Multiple Results
 
-Với nhiều người dùng, có thể muốn:
+For multiple users, you might want:
 
 ```text
 {
@@ -58,41 +58,41 @@ Với nhiều người dùng, có thể muốn:
 }
 ```
 
-Map này có một entry cho mỗi khóa tra cứu. Value là một đối tượng kết quả hoàn chỉnh, không phải một cột riêng lẻ.
+This Map has one entry per lookup key. Each value is a complete result object, not a single column.
 
-Chữ ký tương ứng:
+Corresponding signature:
 
 ```java
 @MapKey("id")
 Map<Long, UserSummary> indexByStatus(@Param("status") String status);
 ```
 
-`@MapKey("id")` yêu cầu lấy thuộc tính `id` từ mỗi đối tượng `UserSummary` đã được ánh xạ để làm key của Map ngoài.
+`@MapKey("id")` instructs MyBatis to read the `id` property from each mapped `UserSummary` object to use as the key in the outer Map.
 
-### 2.3. Bảng đối chiếu
+### 2.3. Comparison Table
 
-| Hợp đồng Java | Ý nghĩa | Có cần @MapKey cho nhu cầu này? |
+| Java Contract | Meaning | Is @MapKey Needed for This Use Case? |
 | --- | --- | --- |
-| `Map<String, Object>` | Một dòng gồm nhiều giá trị đặt tên | Không |
-| `List<Map<String, Object>>` | Nhiều dòng, mỗi dòng là một Map | Không |
-| `List<UserSummary>` | Nhiều dòng/đối tượng theo mapping | Không |
-| `Map<Long, UserSummary>` | Nhiều đối tượng được đánh chỉ mục theo ID | Có trong cách khai báo Mapper thông thường |
-| `Map<Long, Map<String, Object>>` | Nhiều Map dòng được đánh chỉ mục theo ID | Có trong cách khai báo Mapper thông thường |
+| `Map<String, Object>` | One row of named values | No |
+| `List<Map<String, Object>>` | Multiple rows, each row is a Map | No |
+| `List<UserSummary>` | Multiple rows/objects per mapping | No |
+| `Map<Long, UserSummary>` | Multiple objects indexed by ID | Yes, in standard Mapper declarations |
+| `Map<Long, Map<String, Object>>` | Multiple row Maps indexed by ID | Yes, in standard Mapper declarations |
 
-Đừng chỉ nhìn thấy từ `Map` rồi thêm annotation. Hãy xác định đang mô tả một dòng hay đang đánh chỉ mục cả tập kết quả.
+Do not add the annotation just because you see the word `Map`. First determine whether you are describing one row or indexing an entire result set.
 
-## 3. @MapKey hoạt động sau bước ánh xạ từng kết quả
+## 3. @MapKey Operates After Per-Result Mapping
 
-Với phương thức Map có `@MapKey`, luồng khái niệm là:
+For a Map method with `@MapKey`, the conceptual flow is:
 
 ```text
-SQL trả các dòng
-    -> Ánh xạ thành các đối tượng kết quả
-    -> Đọc thuộc tính được chỉ định bởi @MapKey
-    -> Đưa từng đối tượng vào Map ngoài bằng khóa đó
+SQL returns rows
+    -> Map into result objects
+    -> Read the property specified by @MapKey
+    -> Put each object into the outer Map under that key
 ```
 
-Có thể hình dung bằng mã Java gần tương đương:
+You can picture it with roughly equivalent Java code:
 
 ```java
 Map<Long, UserSummary> index = new HashMap<>();
@@ -101,31 +101,31 @@ for (UserSummary user : users) {
 }
 ```
 
-Đây là mô hình giải thích, không phải mã MyBatis cần bạn tự viết để annotation có tác dụng. Ở đường thực thi tương ứng, Mapper sử dụng khả năng như `SqlSession.selectMap` để tạo cấu trúc đánh chỉ mục.
+This is an explanatory model, not code you need to write yourself for the annotation to work. On the corresponding execution path, the Mapper uses capabilities such as `SqlSession.selectMap` to construct the indexed structure.
 
-Điểm quan trọng là `@MapKey` chọn **thuộc tính của kết quả Java đã ánh xạ**, không trực tiếp chọn một tên cột bất kỳ trong SQL.
+The crucial point is that `@MapKey` selects **a property of the mapped Java result**, not directly an arbitrary column name in SQL.
 
-Nếu SQL có:
+If SQL has:
 
 ```sql
 SELECT user_id FROM legacy_user
 ```
 
-và resultMap đưa `user_id` vào thuộc tính Java `id`, annotation thường là:
+and the resultMap maps `user_id` to the Java property `id`, the annotation is normally:
 
 ```java
 @MapKey("id")
 ```
 
-không phải `@MapKey("user_id")` trên DTO không có thuộc tính đó.
+not `@MapKey("user_id")` on a DTO that does not have such a property.
 
-Với value là Map dòng, đường dẫn key cần tương ứng với key thật của Map dòng sau ánh xạ. Vì vậy, phải kiểm soát cả mapping bên trong lẫn khóa bên ngoài.
+When the value is a row Map, the key path must correspond to the actual key of that row Map after mapping. Thus, both the inner mapping and the outer key must be controlled.
 
-## 4. Ví dụ đầy đủ với DTO làm value
+## 4. Complete Example with DTO Values
 
-Giả sử bảng `app_user` có các cột `id`, `display_name`, `email`, `team_id`, `status`. Cột `id` là khóa chính; `team_id` biểu diễn nhóm của người dùng.
+Suppose table `app_user` has columns `id`, `display_name`, `email`, `team_id`, and `status`. Column `id` is the primary key; `team_id` represents the user's team.
 
-### 4.1. Mô hình kết quả
+### 4.1. Result Model
 
 ```java
 package example.persistence;
@@ -161,7 +161,7 @@ public class UserSummary {
 }
 ```
 
-### 4.2. Mapper interface
+### 4.2. Mapper Interface
 
 ```java
 package example.persistence;
@@ -258,13 +258,13 @@ public interface UserMapper {
 </mapper>
 ```
 
-Hai statement `findByStatus` và `indexByStatus` có cùng SQL nhưng khác hợp đồng nhận tập kết quả. Mỗi tên phương thức vẫn cần statement ID tương ứng; `@MapKey` không tự đổi phương thức này sang statement của phương thức kia.
+Statements `findByStatus` and `indexByStatus` share the same SQL but have different result-collection contracts. Each method name still needs a matching statement ID; `@MapKey` does not redirect one method to another method's statement.
 
-Trong `rawUserMap`, `property="displayName"` xác định key trong Map dòng. `javaType` tường minh giúp giá trị như `id` có kiểu Java dự kiến thay vì chỉ dựa vào suy luận từ metadata JDBC.
+In `rawUserMap`, `property="displayName"` defines the key inside the row Map. Explicit `javaType` ensures values like `id` have the expected Java type rather than relying solely on JDBC metadata inference.
 
-Việc tách resultMap DTO và resultMap Map dòng cũng giúp thấy rõ: Map ngoài do `@MapKey` tạo ra không phải đối tượng mà từng dòng SQL được ánh xạ trực tiếp vào.
+Separating the DTO resultMap from the row-Map resultMap also highlights that the outer Map created by `@MapKey` is not the object into which each SQL row is directly mapped.
 
-### 4.4. Sử dụng
+### 4.4. Usage
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -279,50 +279,50 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Ví dụ cần import `SqlSession`, `Map` và các lớp kết quả tương ứng. `factory` phải được xây dựng trước, có Mapper và XML đã nạp đúng.
+The example requires importing `SqlSession`, `Map`, and the corresponding result classes. `factory` must be constructed beforehand with Mappers and XML properly loaded.
 
-`users.get(10L)` tìm theo key kiểu Long. Giá trị bên trong `rawIndex.get(10L)` là Map của một người dùng, ví dụ có key `id`, `displayName`, `email` theo resultMap.
+`users.get(10L)` looks up by a `Long` key. The value inside `rawIndex.get(10L)` is one user's row Map, e.g., containing keys `id`, `displayName`, and `email` per the resultMap.
 
-Các kết quả thông thường trong ví dụ đã được vật chất hóa. Chúng không phải Cursor đọc dần; không nên hiểu cấu trúc Map là một cơ chế streaming dữ liệu lớn.
+Standard results in this example are materialized in memory. They are not an incremental Cursor; do not treat the Map structure as a streaming mechanism for large datasets.
 
-## 5. Một Map dòng không cần @MapKey
+## 5. A Single-Row Map Does Not Need @MapKey
 
-Phương thức:
+The method:
 
 ```java
 Map<String, Object> findRawById(@Param("id") Long id);
 ```
 
-không có `@MapKey`, nên trường hợp này thể hiện lấy một kết quả có cấu trúc Map. SQL và resultMap phải tương ứng với một dòng mong đợi.
+has no `@MapKey`, so this case represents fetching one Map-structured result. SQL and resultMap must correspond to one expected row.
 
-Trong đường SELECT một kết quả thông thường:
+In the standard single-result SELECT path:
 
-- Không có dòng: có thể trả `null`.
-- Có một kết quả: trả Map dòng.
-- Có nhiều kết quả: có thể ném `TooManyResultsException`.
+- No row: may return `null`.
+- One result: returns the row Map.
+- Multiple results: may throw `TooManyResultsException`.
 
-Không nên dùng `Map<String, Object>` để nhận tùy ý nhiều dòng rồi kỳ vọng tên cột làm key và các dòng tự được gom thành danh sách bên trong.
+Do not use `Map<String, Object>` to fetch arbitrarily many rows expecting column names to serve as keys with rows automatically grouped into lists inside.
 
-Nếu muốn tất cả dòng ở dạng Map, dùng:
+To retrieve all rows as Maps, use:
 
 ```java
 List<Map<String, Object>> findRawByStatus(@Param("status") String status);
 ```
 
-Nếu muốn tra cứu các dòng đó bằng ID, dùng Map ngoài với `@MapKey` như ví dụ.
+To look up those rows by ID, use an outer Map with `@MapKey` as in the example.
 
-Đặc biệt, khai báo `Map<Long, UserSummary>` mà quên `@MapKey` không có nghĩa MyBatis tự suy ra ID từ generic đầu tiên. Phương thức Map không có annotation có thể đi qua đường lấy một kết quả, dẫn đến lỗi số lượng kết quả hoặc kết quả không tương thích với kỳ vọng của bên gọi.
+Notably, declaring `Map<Long, UserSummary>` while forgetting `@MapKey` does not make MyBatis infer `id` from the first generic type argument. An unannotated Map method may take the single-result path, leading to result-count errors or outcomes incompatible with caller expectations.
 
-## 6. resultType nói về value từng kết quả, không phải Map ngoài
+## 6. resultType Refers to Each Item's Value, Not the Outer Map
 
-Với:
+With:
 
 ```java
 @MapKey("id")
 Map<Long, UserSummary> indexByStatus(@Param("status") String status);
 ```
 
-nếu dùng `resultType` thay cho resultMap, kiểu cần khai báo là kiểu từng đối tượng:
+if `resultType` is used instead of a resultMap, the declared type must be the individual object type:
 
 ```xml
 <select id="indexByStatus" resultType="example.persistence.UserSummary">
@@ -334,51 +334,51 @@ nếu dùng `resultType` thay cho resultMap, kiểu cần khai báo là kiểu t
 </select>
 ```
 
-Ví dụ này là lựa chọn thay thế cho statement cùng tên trong phần trước, không phải một định nghĩa bổ sung để nạp đồng thời.
+This snippet is an alternative to the identically named statement in the previous section, not an extra definition to load alongside it.
 
-Không đặt `resultType="java.util.Map"` chỉ vì phương thức ngoài cùng trả Map nếu bạn vẫn mong mỗi value là `UserSummary`.
+Do not set `resultType="java.util.Map"` just because the outer method returns Map when you still expect each value to be a `UserSummary`.
 
-Ngược lại, với:
+Conversely, with:
 
 ```java
 @MapKey("id")
 Map<Long, Map<String, Object>> indexRawByStatus(...);
 ```
 
-thì mỗi value mới là Map dòng. Khi đó có thể dùng `resultType="map"` với nhãn cột phù hợp hoặc resultMap Map tường minh như ví dụ.
+each value is indeed a row Map. In that case, you can use `resultType="map"` with appropriate column labels or an explicit Map resultMap like in the example.
 
-Sự khác nhau nằm ở **kiểu value của từng phần tử**, còn `@MapKey` quyết định cách tổ chức tập phần tử thành Map ngoài.
+The difference lies in **the value type of each element**, while `@MapKey` decides how the collection of elements is organized into the outer Map.
 
-## 7. Tên key: thuộc tính DTO, key Map và nhãn cột
+## 7. Key Names: DTO Properties, Map Keys, and Column Labels
 
-### 7.1. Khi value là DTO
+### 7.1. When the Value Is a DTO
 
-`@MapKey("id")` đọc thuộc tính `id` trên đối tượng đã ánh xạ. Nếu DTO chỉ có `userId`, cần dùng tên phù hợp:
+`@MapKey("id")` reads the `id` property on each mapped object. If the DTO only has `userId`, use the matching name:
 
 ```java
 @MapKey("userId")
 Map<Long, SomeUserView> indexUsers();
 ```
 
-`SomeUserView` là lớp minh họa có thuộc tính `userId` và được mapping tương ứng. MyBatis không tự coi mọi tên `id`, `userId`, `user_id` là cùng một đường dẫn key.
+`SomeUserView` is an illustrative class with property `userId` mapped accordingly. MyBatis does not treat `id`, `userId`, and `user_id` interchangeably as the same key path.
 
-### 7.2. Khi value là Map dòng
+### 7.2. When the Value Is a Row Map
 
-Nếu dùng `resultType="map"` và SQL trả cột `USER_ID`, Map dòng có thể dùng key theo nhãn mà driver cung cấp. `@MapKey("id")` không tự tạo key `id` còn thiếu bên trong Map đó.
+If using `resultType="map"` and SQL returns column `USER_ID`, the row Map may use keys matching labels provided by the driver. `@MapKey("id")` does not invent a missing `id` key inside that Map.
 
-Setting `mapUnderscoreToCamelCase` phục vụ việc tìm thuộc tính Java theo quy ước trong mapping tương ứng. Nó không bảo đảm tự đổi mọi key của kết quả Map thành camelCase.
+The `mapUnderscoreToCamelCase` setting assists convention-based lookup of Java properties in corresponding mappings. It does not guarantee converting every key in a Map result into camelCase.
 
-Để ổn định tên, có thể dùng resultMap tường minh, như `rawUserMap` đã đặt key `id` từ cột `user_id`. Alias SQL cũng là một lựa chọn, nhưng cần kiểm chứng cách driver xử lý hoa thường của alias.
+For stable key names, use an explicit resultMap, just as `rawUserMap` mapped key `id` from column `user_id`. SQL aliases are also an option, though you should verify how the driver handles alias casing.
 
-### 7.3. Khóa có thể dùng đường dẫn thuộc tính
+### 7.3. Keys Can Use Property Paths
 
-MyBatis có cơ chế đọc thuộc tính từ kết quả bằng đường dẫn. Tuy nhiên, với khóa lồng cần bảo đảm đối tượng trung gian và giá trị cuối tồn tại đúng như hợp đồng.
+MyBatis supports reading properties from results via paths. However, for nested keys you must ensure intermediate objects and the final value exist according to contract.
 
-Trong hầu hết bảng tra cứu đơn giản, một thuộc tính phẳng, ổn định và không null như ID giúp cấu hình dễ đọc và tránh những tình huống thiếu dữ liệu trong đường dẫn.
+In most simple lookup tables, a flat, stable, non-null property such as ID keeps configuration readable and avoids missing-data issues along the path.
 
-## 8. Khóa trùng: entry sau có thể thay entry trước
+## 8. Duplicate Keys: Later Entries Can Replace Earlier Entries
 
-Giả sử sau bước ánh xạ có ba đối tượng:
+Suppose after mapping there are three objects:
 
 ```text
 UserSummary(id=10, teamId=1)
@@ -386,34 +386,34 @@ UserSummary(id=20, teamId=1)
 UserSummary(id=30, teamId=2)
 ```
 
-Nếu chọn:
+If you choose:
 
 ```java
 @MapKey("teamId")
 Map<Long, UserSummary> indexByTeam();
 ```
 
-hai đối tượng đầu có cùng key `1`. Cơ chế đưa vào Map thông thường dùng thao tác `put`, nên đối tượng đến sau có thể thay đối tượng trước dưới cùng key.
+the first two objects share key `1`. The standard Map-population mechanism uses `put`, so a later object can replace the earlier one under the same key.
 
-`@MapKey` không tự báo lỗi khóa trùng, không tự chọn người dùng “mới nhất” theo nghiệp vụ và không tự tạo một danh sách value.
+`@MapKey` does not automatically report duplicate keys, select the "latest" user per business rules, or wrap values into a list.
 
-Ngay cả khi SQL có `ORDER BY`, việc “dòng cuối thắng” chỉ mô tả tác động của thứ tự xử lý lên Map, không phải một chiến lược lựa chọn dữ liệu đáng tin cậy nếu hợp đồng SQL chưa biểu đạt điều đó.
+Even when SQL includes `ORDER BY`, "last row wins" only describes the side effect of processing order on the Map, not a reliable data selection strategy unless the SQL contract expresses it.
 
-Nếu cần một kết quả cho mỗi nhóm theo quy tắc cụ thể, hãy diễn đạt quy tắc trong SQL hoặc xử lý tường minh rồi kiểm thử. Nếu mọi người dùng đều cần được giữ, không dùng Map có value đơn cho khóa teamId bị lặp.
+If one result per group is needed under a specific rule, express that rule in SQL or process explicitly and test it. If every user must be retained, do not use a single-value Map keyed by repeating `teamId`.
 
-Ngoài ra, một cột là khóa chính ở bảng gốc chưa bảo đảm mỗi kết quả truy vấn phẳng có key khác nhau. JOIN một–nhiều có thể làm cùng ID xuất hiện nhiều lần. Cần xét tính duy nhất của **kết quả sau mapping**, không chỉ của một bảng nguồn.
+Additionally, a column being the primary key on the base table does not guarantee every flat query result has a distinct key. A one-to-many JOIN can repeat the same ID multiple times. You must consider uniqueness of **results after mapping**, not just of one source table.
 
-## 9. @MapKey không phải GROUP BY và không tự gom danh sách
+## 9. @MapKey Is Not GROUP BY and Does Not Auto-Collect Lists
 
-Khai báo một Map theo nhóm với value là List không khiến MyBatis tự tập hợp các dòng dưới từng key:
+Declaring a grouped Map whose value is a List does not make MyBatis aggregate rows under each key:
 
 ```text
 Map<teamId, List<UserSummary>>
 ```
 
-Đây là cấu trúc gom nhóm một–nhiều, khác với thao tác đánh chỉ mục mỗi kết quả bằng một thuộc tính.
+This is a one-to-many grouping structure, distinct from indexing each result by a property.
 
-Nếu đã có danh sách DTO, có thể gom nhóm trong Java:
+Once you have a DTO list, you can group in Java:
 
 ```java
 import java.util.List;
@@ -426,156 +426,156 @@ Map<Long, List<UserSummary>> usersByTeam = users.stream()
     .collect(Collectors.groupingBy(UserSummary::getTeamId));
 ```
 
-Ví dụ này giả định mọi `teamId` trong danh sách đều khác null. Nếu có người dùng chưa thuộc nhóm, cần xác định chính sách riêng trước khi dùng cách gom nhóm đó.
+This example assumes every `teamId` in the list is non-null. If users can lack a team, define an explicit policy before using that grouping collector.
 
-Nếu nhu cầu là trả về đối tượng nhóm có collection người dùng, một resultMap có `collection` cùng SQL thích hợp có thể phù hợp hơn. SQL `GROUP BY` lại dùng để tổng hợp dữ liệu theo quy tắc SQL; nó không tương đương việc nhóm các đối tượng Java vào danh sách.
+If the requirement is returning a parent group object containing a user collection, a resultMap with `<collection>` and appropriate SQL may fit better. SQL `GROUP BY` summarizes data under SQL aggregation rules; it is not equivalent to grouping Java objects into lists.
 
-## 10. Khóa NULL và không có kết quả
+## 10. NULL Keys and Empty Results
 
-### 10.1. Khóa NULL không được tự bảo vệ bởi annotation
+### 10.1. NULL Keys Are Not Prevented by the Annotation
 
-Nếu thuộc tính key là null, việc đưa vào Map phụ thuộc khả năng chấp nhận null key của loại Map được sử dụng. Một Map cho phép null có thể chỉ giữ một entry dưới khóa null; các kết quả khác cũng có khóa null sẽ thay nhau ở entry đó.
+If the key property is null, insertion into the Map depends on whether the Map implementation allows null keys. A Map allowing null may hold only one entry under the null key; other results with null keys overwrite each other in that entry.
 
-Không dùng `@MapKey` như một ràng buộc NOT NULL. Cần bảo vệ bằng schema, SQL hoặc kiểm tra dữ liệu theo hợp đồng.
+Do not treat `@MapKey` as a NOT NULL constraint. Guard via schema, SQL, or data validation per contract.
 
-Với Map dòng, key mong muốn không tồn tại cũng có thể dẫn đến giá trị khóa không như dự kiến. Với DTO và đường dẫn thuộc tính không hợp lệ, có thể gặp lỗi phản chiếu. Phải phân biệt “thuộc tính có giá trị null” với “đặt sai tên thuộc tính”.
+With row Maps, a missing expected key can also lead to unexpected key values. With DTOs and an invalid property path, reflection errors can occur. Distinguish "property has value null" from "misspelled property name."
 
-### 10.2. Không có dòng
+### 10.2. No Rows
 
-Với đường tạo Map tra cứu thông thường, truy vấn không có kết quả thường trả một Map rỗng. Điều này khác với phương thức lấy một Map dòng, vốn có thể trả null khi không có bản ghi.
+In the standard lookup-Map path, a query with no results normally returns an empty Map. This differs from fetching a single row Map, which may return `null` when no record matches.
 
-| Phương thức | Khi không có dữ liệu tương ứng |
+| Method | When No Matching Data Exists |
 | --- | --- |
-| Lấy một dòng dạng Map | Thường là null |
-| Lấy List các Map dòng | Thường là List rỗng |
-| Lấy Map tra cứu bằng @MapKey | Thường là Map rỗng |
+| Fetch one row as Map | Usually `null` |
+| Fetch List of row Maps | Usually empty List |
+| Fetch lookup Map via @MapKey | Usually empty Map |
 
-Các trường hợp dữ liệu toàn NULL hoặc cấu hình resultMap đặc biệt cần được kiểm tra riêng; không đánh đồng chúng với truy vấn không có dòng.
+All-NULL row cases or special resultMap configurations must be verified separately; do not equate them with zero-row queries.
 
-### 10.3. Cột NULL trong Map dòng
+### 10.3. NULL Columns in a Row Map
 
-Nếu một cột như `email` là SQL NULL, sự hiện diện của key `email` có thể chịu ảnh hưởng của `callSettersOnNulls`. Với cấu hình không gán null tương ứng, Map có thể không chứa key đó.
+If a column like `email` is SQL NULL, whether key `email` appears may depend on `callSettersOnNulls`. With null-setting disabled accordingly, the Map might omit that key.
 
-Hai phép kiểm tra có ý nghĩa khác nhau:
+Two checks have different meanings:
 
 ```java
 rawUser.containsKey("email");
 rawUser.get("email");
 ```
 
-`get` trả null không đủ để kết luận rằng key tồn tại và cột đã được ánh xạ thành null. Nếu API yêu cầu mọi key luôn có mặt, cần thiết kế mapping và cấu hình phù hợp rồi kiểm thử trực tiếp.
+`get` returning null is insufficient to conclude that the key exists and the column mapped to null. If the API requires every key to always be present, configure mapping and settings appropriately and test directly.
 
-## 11. Kiểu key phải được ánh xạ đúng
+## 11. Key Types Must Be Mapped Properly
 
-Generic `Map<Long, UserSummary>` không tự biến mọi số do JDBC trả về thành Long. Khi lấy key từ thuộc tính `id` của DTO kiểu Long, mapping của thuộc tính đó giúp tạo hợp đồng rõ ràng.
+The generic `Map<Long, UserSummary>` does not automatically convert every number returned by JDBC into `Long`. Taking the key from a `Long` `id` property on a DTO establishes a clear contract through that property's mapping.
 
-Với Map dòng không chỉ định kiểu, driver và metadata có thể ảnh hưởng kiểu Java của giá trị. Một con số nhìn giống `10` trên log vẫn có thể là `Integer`, `Long` hoặc một kiểu số khác.
+With untyped row Maps, the driver and metadata can influence the Java type of values. A number displaying as `10` in logs might actually be `Integer`, `Long`, or another numeric type.
 
-Trong Java:
+In Java:
 
 ```java
 Long.valueOf(10L).equals(Integer.valueOf(10)); // false
 ```
 
-Do đó, `index.get(10L)` có thể không tìm được một key thực tế là Integer có giá trị số 10.
+Thus, `index.get(10L)` may fail to find an entry whose actual key is an `Integer` with numeric value 10.
 
-Ví dụ đầy đủ đã khai báo:
+The complete example declared:
 
 ```xml
 <id property="id" column="user_id" javaType="java.lang.Long" />
 ```
 
-để thể hiện kiểu key mong muốn. TypeHandler tương ứng tham gia chuyển giá trị JDBC thành kiểu Java đó. Với kiểu key tùy chỉnh, cần bảo đảm ánh xạ, `equals` và `hashCode` đúng; generic trong chữ ký không thay thế các điều kiện này.
+to specify the expected key type. The corresponding TypeHandler participates in converting the JDBC value into that Java type. For custom key types, ensure proper mapping, `equals`, and `hashCode`; generics in the signature do not substitute for those requirements.
 
-`@MapKey` cũng không ghép tự động nhiều cột thành một khóa composite. Nếu cần khóa ghép, hãy thiết kế mô hình khóa và cách xây dựng bảng tra cứu có chủ đích.
+`@MapKey` also does not automatically combine multiple columns into a composite key. If a composite key is required, intentionally design a key model and lookup construction.
 
-## 12. Thứ tự, phân trang và bộ nhớ
+## 12. Ordering, Pagination, and Memory
 
-### 12.1. Thứ tự Map không tự được bảo đảm
+### 12.1. Map Ordering Is Not Guaranteed Automatically
 
-SQL có `ORDER BY id` giúp xác định thứ tự kết quả mà truy vấn trả về. Nhưng Map kết quả không mặc nhiên giữ thứ tự đó; loại Map do cơ chế tạo đối tượng sử dụng có thể không có cam kết thứ tự chèn.
+SQL `ORDER BY id` determines the order in which the query returns results. However, the resulting Map does not automatically preserve that order; the Map implementation created by the object factory may not promise insertion ordering.
 
-Nếu API cần một danh sách có thứ tự, `List` thường diễn đạt trực tiếp hơn. Nếu thật sự cần Map có thứ tự, cần kiểm soát loại Map hoặc tự chuyển đổi sang cấu trúc phù hợp và kiểm thử hợp đồng.
+If an API needs an ordered sequence, `List` expresses it more directly. If an ordered Map is truly needed, control the Map type or convert explicitly into an appropriate structure and test the contract.
 
-Không dựa vào thứ tự tình cờ của `HashMap` trong một lần chạy để xây giao diện hoặc kết quả xuất dữ liệu.
+Do not rely on the coincidental iteration order of a `HashMap` in one run when building UI output or data exports.
 
-### 12.2. Map chỉ chứa dữ liệu đã truy vấn
+### 12.2. Map Holds Only the Queried Data
 
-Nếu SQL được phân trang, Map chỉ đánh chỉ mục tập dữ liệu của trang đó. Không tìm được key trong Map không chứng minh bản ghi không tồn tại ở database.
+If SQL is paginated, the Map indexes only that page's dataset. Not finding a key in the Map does not prove the record is absent from the database.
 
-Tương tự, nếu dùng `RowBounds`, không mặc định rằng MyBatis đã tự viết lại SQL thành phân trang hiệu quả tại máy chủ. Cần kiểm tra cơ chế phân trang và SQL thực tế của dự án.
+Similarly, if using `RowBounds`, do not assume MyBatis rewrote SQL into efficient server-side pagination. Inspect your project's actual pagination mechanism and executed SQL.
 
-### 12.3. Đánh chỉ mục có chi phí bộ nhớ
+### 12.3. Indexing Has Memory Overhead
 
-Đường tạo Map tra cứu thông thường phải nhận các kết quả và xây cấu trúc Map trong bộ nhớ. Với nhiều dữ liệu, còn có chi phí entry, key và đối tượng value.
+The standard lookup-Map path receives results and builds the Map structure in memory. For large datasets, there is overhead for entries, keys, and value objects.
 
-`@MapKey` thuận tiện cho một tập kết quả có giới hạn, cần nhiều lần tra cứu theo khóa trong cùng luồng xử lý. Nó không phải công cụ giảm bộ nhớ khi đọc hàng triệu bản ghi.
+`@MapKey` is convenient for a bounded result set requiring repeated key lookups within the same processing flow. It is not a memory-saving tool when reading millions of records.
 
-Với dữ liệu lớn, hãy giới hạn phạm vi truy vấn, phân trang hoặc cân nhắc Cursor/ResultHandler cùng quản lý tài nguyên phù hợp. Chọn cấu trúc theo cách tiêu thụ dữ liệu thực tế.
+For large datasets, bound the query scope, paginate, or consider `Cursor`/`ResultHandler` with proper resource management. Choose structures based on actual data consumption.
 
-## 13. Phạm vi trách nhiệm của annotation
+## 13. Scope of Responsibility of the Annotation
 
-| Yêu cầu | @MapKey có tự thực hiện không? |
+| Requirement | Does @MapKey Handle It Automatically? |
 | --- | --- |
-| Chọn một thuộc tính kết quả làm khóa Map ngoài | Có |
-| Tạo WHERE theo khóa | Không |
-| Bảo đảm khóa duy nhất hoặc khác NULL | Không |
-| Gom nhiều value cùng khóa thành List | Không |
-| Tự chuyển mọi key số thành Long | Không |
-| Bảo đảm thứ tự duyệt Map | Không |
-| Tạo cache dùng chung cho ứng dụng | Không |
-| Tự commit giao dịch | Không |
+| Pick a result property as outer Map key | Yes |
+| Generate WHERE clause by key | No |
+| Guarantee unique or non-NULL keys | No |
+| Group multiple values per key into a List | No |
+| Convert all numeric keys to Long | No |
+| Guarantee Map iteration order | No |
+| Create a shared application cache | No |
+| Auto-commit transactions | No |
 
-Nếu gọi Mapper nhiều lần, sự tồn tại của Map trả về không tự tạo một cache toàn cục. Cache cục bộ, cache cấp hai và cache ứng dụng có phạm vi và chính sách khác.
+When calling a Mapper repeatedly, returning a Map does not create a global cache. Local cache, second-level cache, and application caches have different scopes and policies.
 
-Khi tích hợp Spring Boot, `@MapKey` vẫn là một phần hợp đồng kết quả Mapper. Giao dịch và vòng đời session tuân theo cấu hình MyBatis-Spring; annotation không thay thế các thành phần đó.
+When integrating Spring Boot, `@MapKey` remains part of the Mapper result contract. Transactions and session lifecycles follow MyBatis-Spring configuration; the annotation does not replace those components.
 
-Nếu chuyển Map có key số thành JSON, tầng serialization có thể biểu diễn key theo quy tắc của JSON và thư viện sử dụng. Không suy ra rằng hình dạng bên ngoài API sẽ giữ nguyên kiểu Long của key Java.
+When serializing a numerically keyed Map to JSON, the serialization layer represents keys per JSON rules and library configuration. Do not infer that the external API shape keeps Java `Long` key types intact.
 
-## 14. Kiểm chứng và chẩn đoán
+## 14. Verification and Diagnostics
 
-| Biểu hiện | Điều cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Map có ít entry hơn số đối tượng kỳ vọng | Key trùng, key NULL hoặc số đối tượng đã thay đổi qua mapping lồng |
-| Truy vấn nhiều dòng nhưng báo TooManyResultsException | Phương thức Map có thiếu @MapKey trong nhu cầu đánh chỉ mục không |
-| Có key null hoặc lỗi đọc thuộc tính | Tên trong @MapKey có khớp kết quả Java không |
-| `get(10L)` không ra kết quả dù log có số 10 | Kiểu thực tế của key và quy tắc equals |
-| Map dòng có key USER_ID nhưng cần id | Nhãn cột, alias, driver và resultMap |
-| Cột NULL biến thành key bị thiếu | Cấu hình gán null và mapping Map dòng |
-| Duyệt Map không đúng thứ tự SQL | Loại Map và hợp đồng thứ tự |
-| Map chỉ có dữ liệu một phần | WHERE, phân trang và phạm vi truy vấn |
+| Map has fewer entries than expected objects | Duplicate keys, NULL keys, or object count altered by nested mapping |
+| Multi-row query throws TooManyResultsException | Is a Map method missing `@MapKey` for an indexing use case? |
+| Null key or property access error | Does the name in `@MapKey` match the mapped Java result? |
+| `get(10L)` returns nothing despite seeing 10 in logs | Actual runtime key type and `equals` semantics |
+| Row Map has key USER_ID instead of id | Column labels, aliases, driver behavior, and resultMap |
+| NULL column becomes missing key | Null-setter settings and row-Map mapping |
+| Map iteration does not follow SQL order | Map implementation and ordering contract |
+| Map contains partial data | WHERE clause, pagination, and query scope |
 
-Trong kiểm thử tích hợp, nên có:
+In integration tests, include:
 
-1. Hai dòng có ID khác nhau để kiểm tra key và value.
-2. Một truy vấn không có kết quả để xác nhận Map rỗng.
-3. Một tình huống có key trùng để hiểu hành vi mất entry và sửa thiết kế nếu không được phép.
-4. Một trường nullable trong Map dòng để kiểm tra sự hiện diện của key.
-5. Xác nhận kiểu runtime của key, không chỉ giá trị hiển thị.
-6. Một truy vấn JOIN đại diện nếu bảng tra cứu được xây từ dữ liệu nhiều bảng.
+1. Two rows with distinct IDs to verify keys and values.
+2. A zero-result query to verify an empty Map.
+3. A duplicate-key scenario to observe entry replacement and fix the design if disallowed.
+4. A nullable field in a row Map to verify key presence.
+5. Assertions on runtime key type, not just printed string values.
+6. A representative JOIN query if the lookup table is built from multiple tables.
 
-Mock Mapper chỉ kiểm tra được cách service dùng một Map đã dựng sẵn. Nó không chứng minh MyBatis đọc đúng thuộc tính @MapKey hoặc mapping đúng kiểu key qua JDBC.
+Mocking a Mapper only verifies how a service uses a pre-built Map. It does not prove MyBatis reads the `@MapKey` property properly or maps key types accurately through JDBC.
 
-Các tình huống này là hướng dẫn áp dụng trong dự án, không phải xác nhận rằng các ví dụ đã được chạy trong môi trường hiện tại.
+These scenarios are guidance for project testing, not confirmation that the examples were executed in the current environment.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao phương thức trả `Map<String, Object>` cho một dòng không cần @MapKey?
-2. Với DTO có thuộc tính `id` nhận dữ liệu từ cột `user_id`, annotation chọn key nên tham chiếu tên nào?
-3. Hai người dùng cùng teamId có tự trở thành một List dưới key teamId không?
-4. Generic `Map<Long, ...>` có tự ép mọi key số thành Long không?
-5. Có ORDER BY trong SQL thì Map có chắc giữ thứ tự không?
-6. Khi Map tra cứu không có key 99, có thể kết luận database không có bản ghi ID 99 không?
-7. Vì sao cần kiểm tra cả containsKey và get khi cột có thể NULL?
+1. Why does a method returning `Map<String, Object>` for one row not need `@MapKey`?
+2. For a DTO with property `id` populated from column `user_id`, which name should `@MapKey` reference?
+3. Do two users with the same `teamId` automatically become a `List` under key `teamId`?
+4. Does the generic `Map<Long, ...>` automatically coerce all numeric keys to `Long`?
+5. With `ORDER BY` in SQL, is the Map guaranteed to preserve order?
+6. When a lookup Map lacks key 99, can you conclude the database has no record with ID 99?
+7. Why should you check both `containsKey` and `get` when a column can be NULL?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. Map đó là hình dạng của một kết quả, không phải cấu trúc đánh chỉ mục nhiều kết quả.
-2. Dùng tên thuộc tính Java `id`; mapping đã xử lý sự khác biệt với tên cột.
-3. Không. Value đơn dưới cùng khóa có thể bị thay thế; muốn gom nhóm cần cấu trúc và bước xử lý phù hợp.
-4. Không. Kiểu thực tế đến từ đối tượng hoặc Map dòng đã được ánh xạ.
-5. Không. Thứ tự duyệt còn phụ thuộc loại Map.
-6. Không, vì truy vấn có thể có điều kiện lọc hoặc chỉ trả một trang dữ liệu.
-7. get trả null có thể biểu thị key không có mặt hoặc có mặt với value null; hai trạng thái có thể khác nhau theo hợp đồng API.
+1. That Map is the shape of a single result, not an index structure over multiple results.
+2. Use the Java property name `id`; mapping already handled the difference from the column name.
+3. No. A single value under the same key can be replaced; grouping requires an appropriate structure and processing step.
+4. No. Actual types come from the mapped object or row Map.
+5. No. Iteration order also depends on the Map implementation.
+6. No, because the query may filter rows or return only one page of data.
+7. `get` returning null can indicate either an absent key or a present key with a null value; those two states can differ per API contract.
 
-Hãy chọn rõ hai lớp hợp đồng: **mỗi kết quả được ánh xạ thành gì, và tập kết quả được tổ chức theo cách nào**. `@MapKey` xử lý lớp tổ chức thành Map tra cứu; tính đúng của tên thuộc tính, kiểu key, tính duy nhất và phạm vi dữ liệu vẫn phải được thiết kế trong SQL và mapping.
+Separate the two layers of the contract clearly: **what each individual result maps to, and how the collection of results is organized**. `@MapKey` handles organizing results into a lookup Map; accuracy of property names, key types, uniqueness, and data scope must still be designed in SQL and mappings.

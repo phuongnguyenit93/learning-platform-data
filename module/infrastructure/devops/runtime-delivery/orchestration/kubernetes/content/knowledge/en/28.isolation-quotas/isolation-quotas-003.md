@@ -1,112 +1,112 @@
-# LimitRange đặt giá trị mặc định cùng giới hạn cho từng đối tượng
+# LimitRange: Setting Defaults and Per-Object Bounds
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, người học tìm hiểu cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và **vận hành an toàn**.
+In the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, learners study Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; and practice deploying, updating, monitoring, and troubleshooting workloads on a cluster following **desired state** and **safe operations**.
 
-Ở chương **Cách ly và hạn mức**, bài này tập trung vào tài nguyên API **`LimitRange`**: một chính sách **theo namespace** giúp Kubernetes đặt **CPU/memory requests và limits mặc định**, đồng thời chặn những đối tượng vi phạm **mức tối thiểu, tối đa hoặc tỷ lệ limit/request**. Không chỉ là một file YAML đặt “quota”, `LimitRange` ảnh hưởng trực tiếp đến khả năng scheduler đặt Pod, cách HPA tính CPU utilization, rủi ro CPU throttling/OOM và trải nghiệm triển khai ứng dụng.
+In the **Isolation and Quotas** chapter, this lesson focuses on the **`LimitRange`** API resource: a **namespaced** policy that enables Kubernetes to set **default CPU/memory requests and limits** while rejecting objects that violate **minimums, maximums, or limit-to-request ratios**. More than a YAML file setting a “quota,” `LimitRange` directly impacts how the scheduler places Pods, how HPA calculates CPU utilization, CPU throttling/OOM risks, and the application deployment experience.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `LimitRange` là gì, được áp trong phạm vi nào và vì sao nó **khác** `ResourceQuota`.
-2. Phân biệt ba loại `spec.limits[].type` thường gặp: `Container`, `Pod` và `PersistentVolumeClaim`.
-3. Hiểu `default`, `defaultRequest`, `min`, `max` và `maxLimitRequestRatio`, biết field nào có ý nghĩa với từng loại đối tượng.
-4. Tính tay CPU/memory mặc định, so sánh requests/limits với min/max và phát hiện tỷ lệ limit/request vượt policy.
-5. Mô tả luồng `LimitRanger` admission: **điền defaults khi thiếu** và **kiểm tra/từ chối cấu hình vi phạm** ở các API operations áp dụng.
-6. Hiểu tại sao policy mới **không tự chỉnh lại các Pod/PVC cũ**, và tại sao nhiều LimitRange trong cùng namespace có thể gây khó dự đoán defaults.
-7. Phân tích tương tác với ResourceQuota, HPA/VPA, QoS, scheduler, init containers, Pod overhead, PVC/StorageClass và các quota theo storage class.
-8. Dùng `kubectl create --dry-run=server -o yaml` để quan sát object được bổ sung resource defaults; dùng các manifest sai có chủ đích để kiểm tra admission denial **mà không tạo Pod/PVC thật**.
-9. Chẩn đoán lỗi `minimum`, `maximum`, `maxLimitRequestRatio`, `exceeded quota`, Pod `Pending` và các cấu hình mặc định thiếu nhất quán.
-10. Thiết kế chính sách theo từng môi trường, có owner, kiểm thử canary, GitOps và rollback an toàn.
+1. Explain what `LimitRange` is, the scope in which it applies, and why it is **different** from `ResourceQuota`.
+2. Distinguish the three common `spec.limits[].type` values: `Container`, `Pod`, and `PersistentVolumeClaim`.
+3. Understand `default`, `defaultRequest`, `min`, `max`, and `maxLimitRequestRatio`, and know which fields apply to each object type.
+4. Calculate default CPU/memory values by hand, compare requests/limits against min/max, and detect limit/request ratios exceeding policy.
+5. Describe the `LimitRanger` admission flow: **populating defaults when missing** and **validating/rejecting violating configurations** on applicable API operations.
+6. Understand why a new policy **does not automatically modify existing Pods/PVCs**, and why multiple LimitRanges in the same namespace can make defaults unpredictable.
+7. Analyze interactions with ResourceQuota, HPA/VPA, QoS, the scheduler, init containers, Pod overhead, PVCs/StorageClasses, and storage-class quotas.
+8. Use `kubectl create --dry-run=server -o yaml` to inspect objects populated with default resources, and use intentionally invalid manifests to test admission denials **without creating real Pods/PVCs**.
+9. Diagnose `minimum`, `maximum`, `maxLimitRequestRatio`, `exceeded quota`, Pod `Pending`, and inconsistent default configurations.
+10. Design per-environment policies with clear ownership, canary testing, GitOps, and safe rollback.
 
-> **Giới hạn thực hành:** Lab chỉ tạo một namespace riêng và một `LimitRange` có giới hạn nhỏ; các Pod/PVC đều được gửi qua **server-side dry-run**, không chạy tải thật hay provision storage. Không tự đổi LimitRange/ResourceQuota trên namespace production, không chạy privileged Pods, không tăng quyền RBAC để né lỗi admission và không xóa namespace có dữ liệu của nhóm khác.
+> **Lab boundaries:** The lab creates only a dedicated namespace and a `LimitRange` with small bounds; all Pods/PVCs are submitted via **server-side dry-run**, without running real load or provisioning storage. Never alter LimitRanges/ResourceQuotas in production namespaces, run privileged Pods, escalate RBAC to bypass admission errors, or delete namespaces containing another team's data.
 
-## 1. Vì sao namespace cần một chính sách giới hạn theo từng đối tượng?
+## 1. Why Does a Namespace Need a Per-Object Limit Policy?
 
-Hãy xét một cluster nhiều nhóm cùng dùng. Team A deploy một API với CPU request `50m`, team B deploy worker với memory request `32Mi`, team C quên khai báo `resources`. Nếu không có chính sách:
+Consider a cluster shared by multiple teams. Team A deploys an API with CPU request `50m`, Team B deploys a worker with memory request `32Mi`, and Team C forgets to declare `resources`. Without a policy:
 
-- Container thiếu request có thể được scheduler đánh giá rất khác so với nhu cầu thực.
-- Một Pod có thể yêu cầu CPU/memory quá lớn, làm scheduler khó tìm node hoặc đẩy chi phí tăng.
-- Một container có limit quá thấp có thể bị CPU throttling/OOM khi tải bình thường.
-- Cùng một namespace xuất hiện cấu hình resource không nhất quán, khó dự báo quota và autoscaling.
-- PVC có thể yêu cầu dung lượng vượt mức hợp lý cho môi trường sandbox.
+- Containers lacking requests may be evaluated by the scheduler very differently from their actual needs.
+- A single Pod may request excessive CPU/memory, making it hard for the scheduler to find a node or driving up costs.
+- A container with an overly low limit can suffer CPU throttling or OOM under normal load.
+- The same namespace accumulates inconsistent resource specs, making quotas and autoscaling hard to predict.
+- A PVC may request more capacity than is reasonable for a sandbox environment.
 
-`LimitRange` giúp tổ chức định nghĩa một **hợp đồng tài nguyên tối thiểu** áp cho các đối tượng trong namespace.
+`LimitRange` lets an organization define a **minimum resource contract** applied to objects inside a namespace.
 
-Ví dụ chính sách của namespace `team-sandbox`:
+Example policy for namespace `team-sandbox`:
 
 ```text
-Mỗi container:
-  CPU request mặc định   = 100m
-  CPU limit mặc định     = 200m
-  Memory request mặc định= 64Mi
-  Memory limit mặc định  = 128Mi
-  CPU tối thiểu          = 50m
-  CPU tối đa             = 500m
-  Memory tối thiểu       = 32Mi
-  Memory tối đa          = 512Mi
-  Limit / request        <= 4, nếu được áp
+Each container:
+  Default CPU request    = 100m
+  Default CPU limit      = 200m
+  Default memory request = 64Mi
+  Default memory limit   = 128Mi
+  Minimum CPU            = 50m
+  Maximum CPU            = 500m
+  Minimum memory         = 32Mi
+  Maximum memory         = 512Mi
+  Limit / request        <= 4, when applied
 
-Mỗi PVC:
-  Storage request        từ 100Mi đến 2Gi
+Each PVC:
+  Storage request        from 100Mi to 2Gi
 ```
 
-Đây **không phải** cấu hình khuyến nghị cho mọi workload. Một database, batch processor hoặc ứng dụng Java với heap lớn cần policy riêng phù hợp với khả năng node và SLO.
+This is **not** a recommended configuration for every workload. A database, batch processor, or Java application with a large heap needs a tailored policy aligned with node capacity and SLOs.
 
-### 1.1. Ba lớp kiểm soát thường phối hợp
+### 1.1. Three Control Layers Commonly Work Together
 
 ```mermaid
 flowchart TD
     A["Workload manifest\nPod / Deployment / PVC"]
-    B["API server / LimitRanger\nmặc định và kiểm tra per-object"]
-    C["ResourceQuota admission\ntổng hạn mức namespace"]
-    D["Object được lưu\nsau khi qua admission"]
-    E["Scheduler / CSI / kubelet\nphân bổ và chạy thực tế"]
-    F["Metrics / HPA / VPA\nquan sát và điều chỉnh theo thiết kế"]
+    B["API server / LimitRanger\ndefaulting and per-object validation"]
+    C["ResourceQuota admission\naggregate namespace budget"]
+    D["Object persisted\nafter passing admission"]
+    E["Scheduler / CSI / kubelet\nallocation and actual execution"]
+    F["Metrics / HPA / VPA\nobservation and designed scaling"]
     A --> B --> C --> D --> E --> F
-    B -. "Không hợp lệ" .-> X["API request bị từ chối"]
-    C -. "Vượt quota" .-> X
+    B -. "Invalid" .-> X["API request rejected"]
+    C -. "Exceeds quota" .-> X
 ```
 
-Sơ đồ là luồng **khái niệm** của các cơ chế liên quan, không phải mọi trường hợp đều chạy đúng các bước theo một thứ tự đơn giản. `LimitRanger` có thể default/validate object; `ResourceQuota` áp constraints namespace; scheduler/CSI/kubelet chỉ làm việc tiếp khi object cần thiết đã được chấp nhận.
+This diagram shows the **conceptual** flow of related mechanisms; not every case executes steps in a single simple sequence. `LimitRanger` can default/validate objects; `ResourceQuota` applies namespace constraints; scheduler/CSI/kubelet act only once the required object is accepted.
 
-### 1.2. LimitRange không đặt ngân sách tổng cho namespace
+### 1.2. LimitRange Does Not Set an Aggregate Namespace Budget
 
-Nếu namespace có:
+If a namespace has:
 
 ```text
-Mỗi container được phép request tối đa 500m CPU.
-Deployment có 30 replica.
+Each container may request at most 500m CPU.
+Deployment has 30 replicas.
 ```
 
-Chính sách per-container vẫn có thể chấp nhận **từng container 500m** theo giới hạn. Tổng CPU requests có thể tới:
+The per-container policy can still accept **each 500m container** within bounds. Total CPU requests can reach:
 
 ```text
 30 × 500m = 15 CPU
 ```
 
-Để kiểm soát **tổng requests/limits**, số Pod, PVC và storage trong namespace, dùng **`ResourceQuota`**. Việc chỉ cấu hình LimitRange **không ngăn** một team tạo rất nhiều Pods phù hợp giới hạn từng container.
+To control **total requests/limits**, Pod count, PVC count, and aggregate storage in a namespace, use **`ResourceQuota`**. Configuring LimitRange alone **does not stop** a team from creating many Pods that individually obey per-container limits.
 
-### 1.3. Namespace không phải ranh giới bảo mật đầy đủ
+### 1.3. A Namespace Is Not a Complete Security Boundary
 
-LimitRange bảo vệ **resource policy**, không thay:
+LimitRange protects **resource policy**; it does not replace:
 
-- Kubernetes RBAC và admission cho ServiceAccount/Pod privileges.
-- Pod Security Admission và chính sách runtime.
-- NetworkPolicy và cloud IAM.
-- Node isolation, priority/preemption và resource reservations của hệ thống.
-- ResourceQuota, Cluster Autoscaler và observability.
+- Kubernetes RBAC and admission controls for ServiceAccounts/Pod privileges.
+- Pod Security Admission and runtime policies.
+- NetworkPolicy and cloud IAM.
+- Node isolation, priority/preemption, and system resource reservations.
+- ResourceQuota, Cluster Autoscaler, and observability.
 
-Một container có CPU request/limit hợp lệ vẫn có thể chứa mã nguy hiểm hoặc gọi API trái phép nếu những lớp khác cấu hình yếu. Đừng dùng LimitRange như bằng chứng rằng namespace đã được **cách ly an toàn tuyệt đối**.
+A container with valid CPU requests/limits can still hold dangerous code or make unauthorized API calls if other layers are weak. Do not treat LimitRange as proof that a namespace is **completely isolated**.
 
-## 2. LimitRange là tài nguyên gì?
+## 2. What Resource Is `LimitRange`?
 
-`LimitRange` là API object thuộc nhóm core `apiVersion: v1`, được tạo **trong một namespace**. Nó chứa danh sách một hoặc nhiều `LimitRangeItem` dưới `spec.limits`. Mỗi item đặt constraints theo `type`.
+`LimitRange` is a core API object (`apiVersion: v1`) created **inside a namespace**. It holds a list of one or more `LimitRangeItem` entries under `spec.limits`. Each item sets constraints by `type`.
 
-Một ví dụ đọc cấu trúc:
+Structural example:
 
 ```yaml
-# CHỈ MINH HỌA; không apply vào namespace đang chạy production.
+# ILLUSTRATIVE ONLY; do not apply to a production namespace.
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -137,72 +137,72 @@ spec:
         storage: "2Gi"
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Vai trò | Điều cần nhớ |
+| Field | Role | Key Reminder |
 | --- | --- | --- |
-| `metadata.namespace` | Namespace chứa chính sách | Không tự áp toàn cluster |
-| `spec.limits[]` | Danh sách các rule theo loại đối tượng | Có thể có nhiều item với types khác nhau |
-| `type` | Chọn `Container`, `Pod`, `PersistentVolumeClaim` | Xác định đối tượng và resource fields có ý nghĩa |
-| `min` | Giá trị thấp nhất được cho phép cho resource tương ứng | Request/limit theo loại và cách enforcement |
-| `max` | Giá trị cao nhất được cho phép | Tránh từng object yêu cầu quá lớn |
-| `defaultRequest` | Request mặc định cho **container** nếu không khai báo | Không dùng để tự đặt tổng Pod/PVC request |
-| `default` | Limit mặc định cho **container** nếu không khai báo | Không có nghĩa “node chỉ dành bấy nhiêu CPU” |
-| `maxLimitRequestRatio` | Tỷ lệ tối đa limit/request cho resource hỗ trợ | Cần có mẫu số request hợp lệ, không dùng thay quota |
+| `metadata.namespace` | Namespace holding the policy | Does not apply cluster-wide automatically |
+| `spec.limits[]` | List of rules by object type | May contain multiple items with different types |
+| `type` | Selects `Container`, `Pod`, or `PersistentVolumeClaim` | Determines which object and resource fields are meaningful |
+| `min` | Lowest allowed value for the corresponding resource | Applies to request/limit per type and enforcement rules |
+| `max` | Highest allowed value | Prevents individual objects from requesting too much |
+| `defaultRequest` | Default request for a **container** when omitted | Does not directly set total Pod/PVC requests |
+| `default` | Default limit for a **container** when omitted | Does not mean “the node only allocates that much CPU” |
+| `maxLimitRequestRatio` | Maximum limit/request ratio for supported resources | Needs a valid non-zero request denominator; does not replace quota |
 
-Không nhất thiết phải khai báo **tất cả** các trường. Nhưng một policy có các giá trị mặc định **mâu thuẫn** với min/max/ratio có thể làm những Pod thiếu `resources` bị từ chối ngay khi được default.
+You do not have to specify **all** fields. However, a policy whose defaults **conflict** with min/max/ratio can cause Pods omitting `resources` to be rejected immediately after defaulting.
 
-### 2.1. LimitRange được kiểm soát bởi admission plugin nào?
+### 2.1. Which Admission Plugin Enforces LimitRange?
 
-API object `LimitRange` chỉ lưu cấu hình. Các hành vi áp vào Pod/PVC được thực hiện bởi cơ chế admission **`LimitRanger`** trên API server.
+The `LimitRange` API object only stores configuration. Applying it to Pods/PVCs is performed by the **`LimitRanger`** admission plugin on the API server.
 
-Khi plugin được bật và request match:
+When the plugin is enabled and a request matches:
 
-1. Xác định namespace và policy liên quan.
-2. Với container thiếu requests/limits tương ứng, áp defaults được khai báo theo các điều kiện hỗ trợ.
-3. Kiểm tra min/max/maxLimitRequestRatio theo rule áp dụng.
-4. Nếu vi phạm, trả lỗi và **không chấp nhận object**.
+1. Identify the namespace and relevant policy.
+2. For containers missing corresponding requests/limits, apply declared defaults under supported conditions.
+3. Validate `min`/`max`/`maxLimitRequestRatio` per applicable rules.
+4. On violation, return an error and **reject the object**.
 
-Trên managed clusters, plugin này thường có sẵn, nhưng thực tế còn phụ thuộc phiên bản/distribution/cấu hình. Không suy rằng LimitRange đang có hiệu lực chỉ vì resource đã tạo thành công; hãy xác minh bằng **server-side dry-run** và quyền xem policy.
+On managed clusters, this plugin is usually enabled, though actual behavior depends on version, distribution, and configuration. Do not assume LimitRange is active simply because the resource was created; verify using **server-side dry-run** and policy inspection.
 
-### 2.2. LimitRange áp trong cùng namespace, không qua namespace khác
+### 2.2. LimitRange Applies Within Its Namespace, Not Across Namespaces
 
-Ví dụ:
+For example:
 
 ```text
-Namespace team-a có LimitRange A.
-Namespace team-b có LimitRange B.
-Namespace kube-system có policy riêng của platform.
+Namespace team-a has LimitRange A.
+Namespace team-b has LimitRange B.
+Namespace kube-system has platform-specific policies.
 ```
 
-Một Pod trong `team-b` **không nhận** defaults của `team-a`. Đối với mỗi namespace, policy phải được quản lý theo requirements và ownership riêng.
+A Pod in `team-b` **does not receive** defaults from `team-a`. Each namespace's policy must be managed according to its own requirements and ownership.
 
-Một `ClusterRole` hoặc `ClusterRoleBinding` có thể trao quyền quản lý LimitRange nhiều namespaces, nhưng **bản thân LimitRange vẫn namespaced**. Không có `kind: ClusterLimitRange` chuẩn tương đương.
+A `ClusterRole` or `ClusterRoleBinding` can grant permission to manage LimitRanges across multiple namespaces, yet **LimitRange itself remains namespaced**. There is no standard `kind: ClusterLimitRange` equivalent.
 
-### 2.3. Không giống runtime throttling
+### 2.3. Not the Same as Runtime Throttling
 
-`LimitRange` là **admission-time policy**. Giá trị `resources.limits.cpu` được nó default/validate sau đó được kubelet/container runtime áp theo khả năng hệ thống khi Pod chạy.
+`LimitRange` is an **admission-time policy**. The `resources.limits.cpu` values it defaults/validates are later enforced by the kubelet/container runtime when the Pod runs.
 
-Phân biệt:
+Distinguish:
 
 ```text
 LimitRange:
-  Quy định request/limit nào được chấp nhận khi tạo/sửa object.
+  Governs which requests/limits are accepted when creating/modifying objects.
 
 Scheduler:
-  Xét requests để tìm node đủ capacity theo lịch.
+  Evaluates requests to find a node with sufficient scheduled capacity.
 
 Kubelet/container runtime:
-  Áp CPU quota/weights, memory limits và các cơ chế tài nguyên thực thi.
+  Enforces CPU quota/weights, memory limits, and runtime resource controls.
 ```
 
-Nếu ứng dụng bị CPU throttling, phải điều tra CPU usage/limit và nhu cầu thật; chỉnh LimitRange **không trực tiếp sửa Pod đang chạy**.
+If an application suffers CPU throttling, investigate CPU usage/limits and real demand; editing LimitRange **does not directly change running Pods**.
 
-## 3. Ba loại LimitRangeItem
+## 3. Three LimitRangeItem Types
 
-### 3.1. Type `Container` — chính sách cho từng container
+### 3.1. Type `Container` — Per-Container Policy
 
-Thường dùng nhất:
+Most commonly used:
 
 ```yaml
 spec:
@@ -225,21 +225,21 @@ spec:
         memory: "4"
 ```
 
-Ý nghĩa với Pod có nhiều containers:
+Implications for multi-container Pods:
 
 ```text
 Pod api-pod
-  container app     → phải phù hợp Container LimitRange
-  container sidecar → cũng được đánh giá theo policy liên quan
+  container app     → must satisfy Container LimitRange
+  container sidecar → also evaluated under applicable policy
 ```
 
-**Không được cộng defaults của cả Pod rồi cho rằng đó là giá trị của từng container.** Mỗi container cần phù hợp constraints; tổng hợp resources của Pod là một bài toán khác.
+**Do not sum defaults for the whole Pod and assume that is each container's value.** Each container must meet the constraints; aggregate Pod resource calculation is a separate topic.
 
-Khi Pod có init containers, cơ chế tính **effective Pod requests/limits** phải xét đến mô hình init container: nó không đơn giản luôn bằng tổng tất cả init + app containers. Những cơ chế native sidecar, Pod overhead hoặc Pod-level resources ở các phiên bản mới có thêm sắc thái. Do đó hãy đọc **Pod resource spec thực sau admission** và phiên bản Kubernetes, thay vì tự nhân mọi container theo một công thức không kiểm chứng.
+When a Pod has init containers, calculating **effective Pod requests/limits** must account for the init container model: it is not simply always the sum of all init + app containers. Native sidecars, Pod overhead, or Pod-level resources in newer versions add further nuances. Read the **actual post-admission Pod resource spec** for your Kubernetes version rather than multiplying every container by an unverified formula.
 
-### 3.2. Type `Pod` — giới hạn tài nguyên ở mức Pod
+### 3.2. Type `Pod` — Pod-Level Resource Limits
 
-Một LimitRangeItem khác có thể đặt min/max tổng tài nguyên Pod:
+Another LimitRangeItem can set min/max bounds on aggregate Pod resources:
 
 ```yaml
 spec:
@@ -253,18 +253,18 @@ spec:
         memory: "2Gi"
 ```
 
-Đây là **giới hạn được kiểm tra ở mức Pod**. Với Pod chỉ gồm các app containers chạy đồng thời thông thường, có thể hình dung tổng CPU/memory request/limit của chúng. Nhưng:
+This is a **Pod-level check**. For Pods containing only regular concurrently running app containers, you can think of the sum of their CPU/memory requests/limits. However:
 
-- Có init containers thì effective Pod resources cần xét các giai đoạn init.
-- Có Pod overhead/runtime class thì tài nguyên được tính thêm theo cơ chế scheduling/quotas tương ứng.
-- Pod-level resource declarations (nếu API/version hỗ trợ) có semantics riêng.
-- Kubernetes versions/distributions có thể khác về chi tiết enforcement.
+- With init containers, effective Pod resources must account for init stages.
+- With Pod overhead/runtime classes, overhead is added under scheduling/quota accounting.
+- Pod-level resource declarations (if supported by API/version) have their own semantics.
+- Kubernetes versions/distributions may differ in enforcement details.
 
-**Phải test trên đúng cluster** nếu bạn áp cả `type: Pod` cùng `Container` hoặc workload có init/native sidecar. Không tự khẳng định mọi Pod effective request là `sum(containers)` mà không xét các yếu tố này.
+**Always test on the target cluster** when combining `type: Pod` with `Container` or using init/native sidecar workloads. Do not assert that every Pod's effective request is `sum(containers)` without checking these factors.
 
-### 3.3. Type `PersistentVolumeClaim` — hạn mức storage trên từng PVC
+### 3.3. Type `PersistentVolumeClaim` — Per-PVC Storage Bounds
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -276,7 +276,7 @@ spec:
         storage: "2Gi"
 ```
 
-Khi client yêu cầu:
+When a client requests:
 
 ```yaml
 apiVersion: v1
@@ -292,35 +292,35 @@ spec:
       storage: "1Gi"
 ```
 
-`1Gi` nằm giữa `100Mi` và `2Gi` nên **phù hợp riêng phần constraint storage của LimitRange**; PVC còn phải qua các validation/admission khác, StorageClass/provisioner và quyền lưu trữ của cluster.
+`1Gi` lies between `100Mi` and `2Gi`, so it **satisfies LimitRange's storage constraint**; the PVC still must pass other validation/admission, StorageClass/provisioner checks, and cluster storage permissions.
 
-Nếu đổi `requests.storage` thành `3Gi`:
+If `requests.storage` is changed to `3Gi`:
 
 ```text
 3Gi > max.storage 2Gi
-→ API request có thể bị LimitRanger từ chối.
+→ API request may be rejected by LimitRanger.
 ```
 
-Lưu ý:
+Notes:
 
-- PVC request **không được `defaultRequest` của Container tự điền**.
-- `LimitRange` storage không thay `StorageClass`, `PersistentVolume`, `CSI driver` hoặc storage quota namespace.
-- Một PVC được API server chấp nhận chưa bảo đảm đã `Bound` hay dữ liệu được provision.
-- Giới hạn `max` của PVC không tự kiểm soát **số lượng PVC**; dùng ResourceQuota cho việc ấy.
+- PVC requests are **not filled in by Container `defaultRequest`**.
+- `LimitRange` storage does not replace `StorageClass`, `PersistentVolume`, `CSI driver`, or namespace storage quota.
+- An accepted PVC is not guaranteed to be `Bound` or provisioned.
+- A PVC `max` limit does not control the **number of PVCs**; use ResourceQuota for that.
 
-### 3.4. Ma trận hỗ trợ nên nhớ
+### 3.4. Support Matrix to Remember
 
-| Loại item | Đối tượng | Fields thường có ý nghĩa | Ví dụ |
+| Item Type | Target | Meaningful Fields | Example |
 | --- | --- | --- | --- |
-| `Container` | Resources của từng container | `min`, `max`, `default`, `defaultRequest`, `maxLimitRequestRatio` | 100m CPU request mặc định, CPU limit tối đa 500m |
-| `Pod` | Resources hiệu lực ở mức Pod | `min`, `max`, và các constraints theo API/version được hỗ trợ | Pod không vượt 2 CPU |
-| `PersistentVolumeClaim` | Storage request của PVC | `min.storage`, `max.storage` | Mỗi PVC từ 100Mi đến 2Gi |
+| `Container` | Per-container resources | `min`, `max`, `default`, `defaultRequest`, `maxLimitRequestRatio` | 100m default CPU request, 500m max CPU limit |
+| `Pod` | Effective Pod-level resources | `min`, `max`, and API/version-supported constraints | Pod must not exceed 2 CPU |
+| `PersistentVolumeClaim` | PVC storage request | `min.storage`, `max.storage` | Each PVC from 100Mi to 2Gi |
 
-Không copy mọi trường vào mọi loại item mà chưa kiểm chứng **API schema và điều kiện của LimitRanger**. Việc YAML được nhận không chứng minh trường đó có đúng ý nghĩa mà người thiết kế policy mong muốn.
+Do not copy all fields into every item type without verifying the **API schema and LimitRanger behavior**. YAML acceptance does not prove a field carries the exact semantics the policy designer intended.
 
-## 4. Hiểu `default` và `defaultRequest` qua ví dụ tính tay
+## 4. Understanding `default` and `defaultRequest` Through Hand Calculations
 
-Giả sử `LimitRange` của namespace quy định:
+Suppose the namespace `LimitRange` specifies:
 
 ```yaml
 defaultRequest:
@@ -331,9 +331,9 @@ default:
   memory: "128Mi"
 ```
 
-### 4.1. Container không khai báo resources
+### 4.1. Container Declares No Resources
 
-Manifest đầu vào:
+Input manifest:
 
 ```yaml
 apiVersion: v1
@@ -348,10 +348,10 @@ spec:
       command: ["sleep", "60"]
 ```
 
-Trong cluster bật LimitRanger và không có mutation khác can thiệp, object Pod sau admission có thể tương đương:
+In a cluster with LimitRanger enabled and no interfering mutations, the post-admission Pod object may look like:
 
 ```yaml
-# TRÍCH ĐOẠN minh họa resources SAU ADMISSION
+# ILLUSTRATIVE EXCERPT of resources AFTER ADMISSION
 spec:
   containers:
     - name: api
@@ -364,11 +364,11 @@ spec:
           memory: "128Mi"
 ```
 
-**Không phải Deployment/Git file của bạn được Kubernetes tự sửa trên đĩa.** Đây là thay đổi API object trong lúc admission. Pod thực có thể chứa fields do các mutating webhooks/defaulting khác thêm.
+**Kubernetes does not rewrite your Deployment/Git file on disk.** This mutation occurs on the API object during admission. Actual Pods may also contain fields added by other mutating webhooks/defaulting.
 
-### 4.2. Container đã khai báo request
+### 4.2. Container Declares Only Request
 
-Đầu vào:
+Input:
 
 ```yaml
 resources:
@@ -377,7 +377,7 @@ resources:
     memory: "96Mi"
 ```
 
-Nếu thiếu limits và có `default` trong LimitRange, defaults có thể được thêm:
+If limits are omitted and `default` is present in LimitRange, defaults can be added:
 
 ```yaml
 resources:
@@ -389,11 +389,11 @@ resources:
     memory: "128Mi"
 ```
 
-Đây là ví dụ request/limit vẫn hợp lệ với `request <= limit`. Nếu request CPU người dùng đặt `400m` nhưng default CPU limit chỉ `200m`, object có thể **không hợp lệ** do request vượt limit; LimitRange **không hứa sẽ tự tăng limit để phù hợp request**. Cần xem kết quả admission và chỉnh cả requests/limits có chủ đích.
+Here request/limit remain valid since `request <= limit`. If the user sets CPU request to `400m` while default CPU limit is only `200m`, the object can be **invalid** because request exceeds limit; LimitRange **does not promise to raise the limit to match the request**. Inspect admission output and set both requests and limits deliberately.
 
-### 4.3. Container đã khai báo limit
+### 4.3. Container Declares Only Limit
 
-Đầu vào:
+Input:
 
 ```yaml
 resources:
@@ -402,7 +402,7 @@ resources:
     memory: "256Mi"
 ```
 
-Nếu LimitRange cung cấp `defaultRequest`, nó có thể thêm CPU/memory request mặc định:
+If LimitRange provides `defaultRequest`, it can add default CPU/memory requests:
 
 ```yaml
 resources:
@@ -414,11 +414,11 @@ resources:
     memory: "256Mi"
 ```
 
-Nếu **không** có defaultRequest tương ứng, Kubernetes có cơ chế điền request từ limit trong một số trường hợp request bị bỏ trống và không có defaulting khác áp dụng. Vì thế, nếu muốn đảm bảo policy rõ ràng, hãy khai báo **cả `default` lẫn `defaultRequest`** thích hợp, và xác minh server-side dry-run.
+If there is **no** matching `defaultRequest`, Kubernetes has a mechanism that defaults request from limit in certain cases where request is omitted and no other defaulting applies. Therefore, to keep policy behavior clear, specify **both `default` and `defaultRequest`** appropriately and verify via server-side dry-run.
 
-### 4.4. Container đã khai báo đầy đủ
+### 4.4. Container Declares Both Explicitly
 
-Đầu vào:
+Input:
 
 ```yaml
 resources:
@@ -430,56 +430,56 @@ resources:
     memory: "256Mi"
 ```
 
-Defaults **không phải công cụ overwrite mọi giá trị do developer khai báo**. `LimitRanger` kiểm tra tính hợp lệ theo `min`/`max`/ratio thay vì thay request/limit đã khai báo thành mức mặc định. Những policy mutating khác có thể có hành vi riêng, nên nên đọc kết quả **Pod thực** khi debug.
+Defaults **do not overwrite developer-declared values**. `LimitRanger` validates compliance against `min`/`max`/ratio instead of replacing declared requests/limits with defaults. Other mutating policies may behave differently, so inspect the **actual Pod** when debugging.
 
-### 4.5. Bảng quyết định defaults
+### 4.5. Defaults Decision Table
 
-| Container gửi lên | `defaultRequest` | `default` | Kết quả cơ bản |
+| Submitted Container | `defaultRequest` | `default` | Basic Outcome |
 | --- | --- | --- | --- |
-| Thiếu request và limit | Có | Có | Điền cả requests và limits theo policy |
-| Có request, thiếu limit | Có | Có | Giữ request khai báo, điền limit còn thiếu |
-| Thiếu request, có limit | Có | Có | Điền request thiếu, giữ limit khai báo |
-| Có đủ request và limit | Có | Có | Giữ giá trị khai báo, kiểm tra constraints |
-| Thiếu request, có limit | Không | Không | Có thể có Kubernetes limit-to-request defaulting theo semantics API |
-| Thiếu request và limit | Không | Không | Không có defaults từ LimitRange này |
+| Missing request and limit | Present | Present | Populates both requests and limits from policy |
+| Has request, missing limit | Present | Present | Keeps declared request, populates missing limit |
+| Missing request, has limit | Present | Present | Populates missing request, keeps declared limit |
+| Has both request and limit | Present | Present | Keeps declared values, checks constraints |
+| Missing request, has limit | Absent | Absent | Kubernetes limit-to-request defaulting may apply per API semantics |
+| Missing request and limit | Absent | Absent | No defaults from this LimitRange |
 
-**Bảng là mô hình cơ bản với một policy**. Nhiều LimitRange, admission webhooks, resource-level Pod fields hoặc cấu hình API khác có thể khiến kết quả cụ thể khác.
+**This table shows the basic single-policy model.** Multiple LimitRanges, admission webhooks, Pod-level resource fields, or other API configurations can produce different concrete outcomes.
 
-## 5. CPU, memory và resource quantity: đọc đúng trước khi giới hạn
+## 5. CPU, Memory, and Resource Quantities: Read Accurately Before Capping
 
-### 5.1. CPU tính theo cores/millicores
+### 5.1. CPU Is Measured in Cores/Millicores
 
 ```text
 1 CPU      = 1000m
-500m       = 0,5 CPU
-250m       = 0,25 CPU
-100m       = 0,1 CPU
-50m        = 0,05 CPU
+500m       = 0.5 CPU
+250m       = 0.25 CPU
+100m       = 0.1 CPU
+50m        = 0.05 CPU
 ```
 
-Ví dụ với default CPU request `100m`, limit `200m`:
+Example with default CPU request `100m`, limit `200m`:
 
 ```text
-request = 100m = 0,1 CPU
-limit   = 200m = 0,2 CPU
+request = 100m = 0.1 CPU
+limit   = 200m = 0.2 CPU
 limit/request = 200/100 = 2
 ```
 
-Đây không phải “ứng dụng luôn dùng 0,1 CPU”. Request là tín hiệu scheduler/reservation và cân chia CPU; CPU usage thay đổi theo tải. Limit CPU có thể dẫn tới **throttling** nếu container muốn dùng CPU nhiều hơn mức được cấp trong khoảng điều tiết.
+This does not mean “the app always uses 0.1 CPU.” Request is a scheduling/reservation and CPU-share signal; actual CPU usage varies with load. CPU limit can cause **throttling** if the container tries to use more CPU than allotted within a throttling period.
 
-### 5.2. Memory dùng binary và decimal SI
+### 5.2. Memory Uses Binary and Decimal SI Suffixes
 
-Các suffix thường gặp:
+Common suffixes:
 
-| Viết | Nghĩa | Ví dụ |
+| Notation | Meaning | Example |
 | --- | --- | --- |
 | `Ki` | Kibibyte (1024 bytes) | `1024Ki = 1Mi` |
 | `Mi` | Mebibyte (1024 Ki) | `64Mi` |
 | `Gi` | Gibibyte (1024 Mi) | `1Gi = 1024Mi` |
-| `M` | Megabyte, hệ thập phân | `64M` khác `64Mi` |
-| `G` | Gigabyte, hệ thập phân | `1G` khác `1Gi` |
+| `M` | Megabyte, decimal | `64M` differs from `64Mi` |
+| `G` | Gigabyte, decimal | `1G` differs from `1Gi` |
 
-Ví dụ:
+Example:
 
 ```text
 memory request = 64Mi
@@ -487,22 +487,22 @@ memory limit   = 128Mi
 limit/request  = 128/64 = 2
 ```
 
-**Cảnh báo lỗi đơn vị:** `400m` trong trường `memory` nghĩa là **0,4 byte theo đơn vị thập phân**, không phải `400Mi`. Giá trị như vậy sai ý định và có thể bị validation/schema từ chối. Luôn dùng `Mi/Gi` rõ ràng cho memory/storage nếu không có lý do đặc biệt.
+**Unit error warning:** `400m` in a `memory` field means **0.4 byte in decimal SI units**, not `400Mi`. Such a value is unintended and may be rejected by validation/schema. Always use `Mi/Gi` explicitly for memory/storage unless you have a specific reason.
 
-### 5.3. CPU và memory không có cùng cơ chế giới hạn runtime
+### 5.3. CPU and Memory Do Not Share the Same Runtime Enforcement
 
-- Vượt **CPU limit** thường dẫn tới throttling, container không đơn giản bị kill chỉ vì muốn dùng thêm CPU.
-- Vượt **memory limit** có thể dẫn tới OOM kill, hoặc eviction khi node chịu memory pressure theo cơ chế Kubernetes.
-- Memory requests ảnh hưởng scheduling và eviction prioritization; không phải bảo đảm dùng đủ memory dưới mọi sự cố.
-- CPU requests ảnh hưởng scheduling và CPU shares/weights; không phải ràng buộc CPU usage luôn bằng request.
+- Exceeding **CPU limit** usually results in throttling; a container is not simply killed for trying to use more CPU.
+- Exceeding **memory limit** can result in an OOM kill, or eviction under node memory pressure per Kubernetes rules.
+- Memory requests influence scheduling and eviction prioritization; they do not guarantee sufficient memory under every failure mode.
+- CPU requests influence scheduling and CPU shares/weights; they do not force CPU usage to stay equal to request.
 
-LimitRange chỉ kiểm soát giá trị **được khai báo/được default**; nó không thay việc đo latency, GC, working set, OOM và saturation của ứng dụng.
+LimitRange only governs **declared/defaulted** values; it does not replace measuring latency, GC, working set, OOMs, and application saturation.
 
-## 6. `min`, `max` và `maxLimitRequestRatio`
+## 6. `min`, `max`, and `maxLimitRequestRatio`
 
-### 6.1. Min và max không phải defaults
+### 6.1. Min and Max Are Not Defaults
 
-Giả sử:
+Suppose:
 
 ```yaml
 min:
@@ -513,35 +513,35 @@ max:
   memory: "512Mi"
 ```
 
-Một container có request/limit thấp hơn min hoặc vượt max theo kiểm tra tương ứng có thể bị **từ chối**. LimitRanger không “cắt về 500m” một limit `700m` như Kubernetes autoscaler; nó phản hồi lỗi để caller sửa yêu cầu.
+A container whose request/limit is below `min` or above `max` per the corresponding checks can be **rejected**. LimitRanger does not “clamp down to 500m” a `700m` limit like an autoscaler might; it returns an error so the caller fixes the request.
 
-Ví dụ:
+Example:
 
 ```text
 CPU request = 600m
 CPU limit   = 800m
 CPU max     = 500m
 
-→ vượt max; admission phải từ chối theo rule.
+→ exceeds max; admission must reject per rule.
 ```
 
-Với memory:
+For memory:
 
 ```text
 memory request = 16Mi
 memory limit   = 64Mi
 memory min     = 32Mi
 
-→ request dưới min; không nên được chấp nhận nếu kiểm tra tương ứng áp dụng.
+→ request below min; should not be accepted if corresponding check applies.
 ```
 
-Đừng gộp `min` với `defaultRequest`: `min` quy định một **ngưỡng kiểm tra**, không tự động điền mọi request thiếu.
+Do not conflate `min` with `defaultRequest`: `min` defines a **validation threshold** and does not automatically populate missing requests.
 
-### 6.2. Tỷ lệ limit/request là gì?
+### 6.2. What Is the Limit/Request Ratio?
 
-`maxLimitRequestRatio` đặt tỷ lệ tối đa giữa **giới hạn (limit)** và **mức yêu cầu (request)** cho một tài nguyên áp dụng.
+`maxLimitRequestRatio` caps the ratio between **limit** and **request** for an applicable resource.
 
-Ví dụ:
+Example:
 
 ```yaml
 maxLimitRequestRatio:
@@ -549,31 +549,31 @@ maxLimitRequestRatio:
   memory: "4"
 ```
 
-Khi container có:
+When a container has:
 
 ```text
 CPU request = 100m
 CPU limit   = 400m
 Ratio       = 400m / 100m = 4
 
-→ ratio = 4, bằng mức tối đa → phù hợp phần ratio.
+→ ratio = 4, equal to maximum → passes ratio check.
 ```
 
-Nếu:
+If:
 
 ```text
 CPU request = 100m
 CPU limit   = 500m
 Ratio       = 500m / 100m = 5
 
-→ ratio = 5 > 4 → bị từ chối theo policy ratio.
+→ ratio = 5 > 4 → rejected by ratio policy.
 ```
 
-Mức `500m` không vượt `max.cpu: 500m`, nhưng **vẫn vi phạm ratio**. Đây là hai constraints **độc lập**: phải thỏa mãn cả ngưỡng tuyệt đối và ngưỡng tương quan.
+`500m` does not exceed `max.cpu: 500m`, yet **it still violates the ratio**. These are two **independent** constraints: both absolute bounds and relative ratio bounds must be satisfied.
 
-### 6.3. Memory ratio cũng phải kiểm tra
+### 6.3. Memory Ratio Must Also Be Checked
 
-Ví dụ:
+Example:
 
 ```text
 Memory request = 64Mi
@@ -581,20 +581,20 @@ Memory limit   = 512Mi
 Ratio          = 512 / 64 = 8
 Allowed max ratio = 4
 
-→ vượt ratio, dù limit = max.memory (512Mi).
+→ exceeds ratio, even though limit = max.memory (512Mi).
 ```
 
-Giới hạn ratio giúp tránh kiểu Pod khai báo **request cực nhỏ** để schedule được nhiều Pod, nhưng lại cho phép **limit rất lớn**. Tuy nhiên ratio không tự đảm bảo node capacity và không biến memory overcommit thành an toàn.
+Ratio caps prevent Pods from declaring **tiny requests** to schedule easily while claiming **huge limits**. However, ratio caps do not guarantee node capacity or make memory overcommit safe.
 
-### 6.4. Nếu request bằng 0 hoặc thiếu?
+### 6.4. What If Request Is 0 or Omitted?
 
-Tỷ lệ limit/request cần một mẫu số có ý nghĩa. Khi `maxLimitRequestRatio` được áp, những cấu hình thiếu request/limit hoặc chứa giá trị làm tỷ lệ không xác định có thể bị admission từ chối tùy trường hợp/defaulting của resource. **Đừng giả định để trống request luôn hợp lệ**; thiết kế `defaultRequest`, `default`, `min` và ratio thành một policy nhất quán rồi test.
+The limit/request ratio requires a meaningful denominator. When `maxLimitRequestRatio` is set, configurations omitting request/limit or leaving values that make the ratio undefined can be rejected at admission depending on the case and defaulting. **Do not assume leaving request blank is always valid**; design `defaultRequest`, `default`, `min`, and ratio as a coherent policy and test it.
 
-Với namespace dùng quota, thiếu requests/limits còn có thể bị ResourceQuota admission từ chối trước khi chạy workload nếu không có defaults phù hợp.
+In namespaces with quotas, omitting requests/limits can also trigger ResourceQuota rejection before workloads ever run if no suitable defaults apply.
 
-### 6.5. Tính tay bốn trường hợp
+### 6.5. Hand-Calculating Cases
 
-Giả sử:
+Suppose:
 
 ```text
 min.cpu = 50m
@@ -604,51 +604,51 @@ default.cpu = 200m
 maxLimitRequestRatio.cpu = 4
 ```
 
-| Request | Limit | Tỷ lệ | Theo min/max | Theo ratio | Kết luận riêng CPU |
+| Request | Limit | Ratio | Per min/max | Per ratio | CPU Conclusion |
 | ---: | ---: | ---: | --- | --- | --- |
-| `100m` | `200m` | 2 | Hợp lệ | Hợp lệ | Hợp lệ |
-| `200m` | `500m` | 2,5 | Hợp lệ | Hợp lệ | Hợp lệ |
-| `100m` | `500m` | 5 | Hợp lệ | **Vượt 4** | Từ chối |
-| `600m` | `800m` | 1,33 | **Vượt max** | Hợp lệ | Từ chối |
-| `25m` | `100m` | 4 | **Dưới min** | Hợp lệ | Từ chối |
-| `200m` | `150m` | 0,75 | Có thể nằm trong ngưỡng | Không hợp lý vì limit thấp hơn request | Object không hợp lệ |
+| `100m` | `200m` | 2 | Valid | Valid | Valid |
+| `200m` | `500m` | 2.5 | Valid | Valid | Valid |
+| `100m` | `500m` | 5 | Valid | **Exceeds 4** | Rejected |
+| `600m` | `800m` | 1.33 | **Exceeds max** | Valid | Rejected |
+| `25m` | `100m` | 4 | **Below min** | Valid | Rejected |
+| `200m` | `150m` | 0.75 | Within bounds | Invalid because limit is lower than request | Invalid object |
 
-**Thận trọng với hàng cuối:** các constraints của API về requests/limits còn phải hợp lệ, không chỉ thỏa min/max/ratio. Một checklist chỉ tính `maxLimitRequestRatio` không đủ.
+**Beware the last row:** API constraints on requests/limits must also be valid, not merely min/max/ratio. A checklist that only checks `maxLimitRequestRatio` is insufficient.
 
-### 6.6. Không chọn tỷ lệ theo một công thức cho mọi workload
+### 6.6. Do Not Pick One Ratio Formula for Every Workload
 
-- CPU-heavy batch job có bursty CPU usage khác service ít biến động.
-- JVM cần memory headroom theo heap, native memory, GC và OOM margin.
-- Sidecar/agent có profile tài nguyên khác app container.
-- Namespace dev sandbox có mục tiêu chi phí khác production.
-- CPU throttling có thể gây latency dù không vượt memory limit.
+- CPU-heavy batch jobs have bursty CPU profiles unlike steady services.
+- JVMs need memory headroom for heap, native memory, GC, and OOM margin.
+- Sidecars/agents have different resource profiles than app containers.
+- Dev sandbox namespaces have different cost goals than production.
+- CPU throttling can hurt latency without ever hitting a memory limit.
 
-Chọn min/max/ratio dựa trên **measurements và SLO**, đồng thời có phương án ngoại lệ được review thay vì yêu cầu tất cả các nhóm dùng cùng một bộ số.
+Choose min/max/ratio based on **measurements and SLOs**, with a reviewed exception path rather than forcing every team onto identical numbers.
 
-## 7. LimitRange và ResourceQuota: theo từng đối tượng hay tổng namespace?
+## 7. LimitRange vs. ResourceQuota: Per-Object or Namespace Total?
 
-Hai cơ chế thường được triển khai cùng nhau nhưng giải quyết **hai bài toán khác nhau**.
+The two mechanisms are frequently deployed together but solve **two different problems**.
 
-### 7.1. Bảng so sánh
+### 7.1. Comparison Table
 
-| Câu hỏi | LimitRange | ResourceQuota |
+| Question | LimitRange | ResourceQuota |
 | --- | --- | --- |
-| Scope | Trong **một namespace** | Trong **một namespace** |
-| Đơn vị kiểm soát | Container, Pod, PVC và các resource fields được hỗ trợ | Tổng mức tiêu thụ tài nguyên/số lượng objects của namespace |
-| Điền request/limit mặc định? | Có với `Container` qua `default`/`defaultRequest` | **Không** phải chức năng defaulting |
-| Giới hạn request CPU của một container? | Có thể dùng `max.cpu` loại Container | Quota giới hạn **tổng requests.cpu** |
-| Giới hạn tổng requests CPU mọi Pod? | Không trực tiếp bằng một per-container rule | Dùng `requests.cpu` |
-| Giới hạn tổng số Pods? | Không | Dùng `pods` hoặc count quota phù hợp |
-| Giới hạn kích thước một PVC? | `PersistentVolumeClaim` `min.storage`/`max.storage` | Tổng `requests.storage` và số PVC, có thể scope theo StorageClass |
-| Xử lý khi yêu cầu vượt policy | API admission có thể từ chối | API admission có thể từ chối |
-| Thay policy có tự rewrite Pod cũ? | Không | Không; quota kiểm soát yêu cầu/usage, không resize tự động |
+| Scope | Within **one namespace** | Within **one namespace** |
+| Unit of control | Container, Pod, PVC, and supported resource fields | Aggregate namespace resource consumption / object counts |
+| Populates default requests/limits? | Yes, for `Container` via `default`/`defaultRequest` | **Not** a defaulting mechanism |
+| Caps a single container's CPU request? | Can use `Container` `max.cpu` | Quota caps **total `requests.cpu`** |
+| Caps total CPU requests across all Pods? | Not directly via one per-container rule | Uses `requests.cpu` |
+| Caps total Pod count? | No | Uses `pods` or applicable count quota |
+| Caps the size of one PVC? | `PersistentVolumeClaim` `min.storage`/`max.storage` | Total `requests.storage` and PVC count, optionally scoped by StorageClass |
+| Handling when request violates policy | API admission can reject | API admission can reject |
+| Does policy change rewrite old Pods? | No | No; quota gates requests/usage, does not auto-resize |
 
-### 7.2. Ví dụ namespace quota
+### 7.2. Example Namespace Quota
 
-Giả sử một ResourceQuota:
+Suppose a ResourceQuota:
 
 ```yaml
-# MINH HỌA, không apply vào production.
+# ILLUSTRATIVE, do not apply to production.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -665,140 +665,140 @@ spec:
     requests.storage: "20Gi"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Tổng CPU requests namespace không vượt **4 CPU** theo resource quota accounting.
-- Tổng CPU limits không vượt **8 CPU**.
-- Giới hạn tổng memory requests/limits và số Pod/PVC.
-- Tổng storage requested của PVC không vượt **20Gi**.
+- Total namespace CPU requests cannot exceed **4 CPU** per resource quota accounting.
+- Total CPU limits cannot exceed **8 CPU**.
+- Caps total memory requests/limits and Pod/PVC counts.
+- Total requested PVC storage cannot exceed **20Gi**.
 
-Một LimitRange có thể chặn **một container** request `900m` nếu max là `500m`, dù ResourceQuota còn dư. Ngược lại, một container request `100m` hợp lệ với LimitRange vẫn có thể bị ResourceQuota chặn nếu namespace đã hết quota CPU.
+A LimitRange can block **a single container** requesting `900m` if `max` is `500m`, even when ResourceQuota has room left. Conversely, a container requesting `100m` that passes LimitRange can still be blocked by ResourceQuota if the namespace is out of CPU quota.
 
-### 7.3. Vì sao defaultRequest ảnh hưởng ResourceQuota?
+### 7.3. Why `defaultRequest` Affects ResourceQuota
 
-Giả sử namespace quota:
+Suppose namespace quota:
 
 ```text
 requests.cpu hard = 2 CPU
-requests.cpu used = 1,8 CPU
-remaining          = 0,2 CPU
+requests.cpu used = 1.8 CPU
+remaining         = 0.2 CPU
 ```
 
-Một Pod có **hai containers**, cả hai không khai báo CPU requests. Với Container LimitRange:
+A Pod has **two containers**, neither declaring CPU requests. With a Container LimitRange:
 
 ```text
 defaultRequest.cpu = 150m / container
 
-2 containers × 150m = 300m = 0,3 CPU
+2 containers × 150m = 300m = 0.3 CPU
 ```
 
-Yêu cầu tạo Pod có thể vượt quota còn lại:
+The Pod creation request exceeds remaining quota:
 
 ```text
-1,8 CPU + 0,3 CPU = 2,1 CPU > quota 2 CPU
+1.8 CPU + 0.3 CPU = 2.1 CPU > 2 CPU quota
 ```
 
-Vì vậy Pod có thể bị ResourceQuota admission từ chối **ngay cả khi từng container đều thỏa LimitRange**.
+Thus, the Pod can be rejected by ResourceQuota admission **even though each container complies with LimitRange**.
 
-**Đừng giảm defaultRequest chỉ để ép Pod lọt quota** nếu workload thật cần nhiều CPU hơn. Điều đó có thể làm scheduler oversubscribe và ứng dụng chậm. Cần phân tích sizing, số replicas và budget của namespace.
+**Do not lower `defaultRequest` just to squeeze Pods under quota** if real workloads need more CPU. Doing so causes scheduler oversubscription and slow applications. Analyze sizing, replica counts, and namespace budgets instead.
 
-### 7.4. ResourceQuota yêu cầu requests/limits và vai trò của defaults
+### 7.4. ResourceQuota Requiring Requests/Limits and the Role of Defaults
 
-Một số cấu hình quota khiến Pod phải có requests hoặc limits cho các resource được quota theo dõi; khi container bỏ trống, admission có thể từ chối nếu không có defaulting phù hợp.
+Certain quota configurations require Pods to specify requests or limits for tracked resources; when a container leaves them blank, admission can reject it unless defaulting supplies them.
 
-LimitRange giúp:
+LimitRange helps:
 
-1. Đặt một nền requests/limits cho workload chưa khai báo.
-2. Giảm các lỗi quota do thiếu resource fields trong một số cấu hình.
-3. Tạo mức tối thiểu để scheduler biết tương đối tài nguyên cần dành.
+1. Establish a baseline of requests/limits for undeclared workloads.
+2. Reduce quota errors caused by missing resource fields in such configurations.
+3. Ensure a minimum signal so the scheduler reserves approximate capacity.
 
-Nhưng defaults cũng có mặt trái: người phát triển có thể **không nhận ra Git manifest đang thiếu resources** vì API tự điền khi Pod được tạo. Trong production, tổ chức thường yêu cầu khai báo resources tường minh trong source of truth rồi vẫn giữ LimitRange như **lớp phòng vệ**.
+Yet defaults have a downside: developers may **not notice their Git manifests lack resources** because the API silently populates them on Pod creation. In production, organizations commonly require explicit resources in the source of truth while keeping LimitRange as a **safety net**.
 
-### 7.5. Storage quota khác PVC size limit
+### 7.5. Storage Quota Differs from PVC Size Limits
 
-Ví dụ:
+Example:
 
 ```text
-PVC max.storage theo LimitRange = 2Gi
+LimitRange PVC max.storage = 2Gi
 ResourceQuota requests.storage = 10Gi
 ResourceQuota persistentvolumeclaims = 5
 ```
 
-- Một PVC xin `3Gi`: vượt **LimitRange**.
-- Năm PVC mỗi PVC `2Gi`: tổng `10Gi` và 5 PVC, phù hợp những constraints này nếu không có các policy khác.
-- PVC thứ sáu dù chỉ `100Mi`: có thể vượt **quota số PVC**.
-- Một PVC size `1Gi` được chấp nhận chưa bảo đảm đã có StorageClass/CSI driver/PV phù hợp.
+- A PVC asking for `3Gi`: exceeds **LimitRange**.
+- Five PVCs of `2Gi` each: total `10Gi` and 5 PVCs—satisfies these constraints absent other policies.
+- A sixth PVC of just `100Mi`: can exceed **PVC count quota**.
+- An accepted `1Gi` PVC does not guarantee a compatible StorageClass/CSI driver/PV exists.
 
-Đây là ví dụ giới hạn **số lượng và tổng dung lượng** khác **kích thước của từng PVC**.
+This illustrates how **count and aggregate size limits** differ from **per-PVC size limits**.
 
-## 8. Ảnh hưởng tới Scheduler, HPA, VPA và QoS
+## 8. Effects on Scheduler, HPA, VPA, and QoS
 
-### 8.1. Defaults thay CPU requests mà scheduler dùng
+### 8.1. Defaults Change the CPU Requests Used by the Scheduler
 
-Giả sử Deployment có 10 replicas, mỗi Pod một container và trước đó không có CPU request. Khi LimitRange điền `100m`:
+Suppose a Deployment has 10 replicas, one container per Pod, previously omitting CPU requests. When LimitRange injects `100m`:
 
 ```text
 10 Pods × 100m = 1000m = 1 CPU requests
 ```
 
-Scheduler dùng requests để xét fit với node allocatable. Nếu policy sau đó tăng `defaultRequest.cpu` lên `500m`, **Pod mới được tạo** có thể yêu cầu nhiều CPU hơn; nhưng 10 Pod đã tồn tại không tự đổi theo.
+The scheduler uses requests to check fit against node allocatable capacity. If policy later raises `defaultRequest.cpu` to `500m`, **newly created Pods** can request more CPU, while the 10 existing Pods do not change automatically.
 
-Trong một rolling update, có thể tạm xuất hiện:
+During a rolling update, you may temporarily see:
 
 ```text
-Pod cũ: CPU request = 100m
-Pod mới: CPU request = 500m
+Old Pod: CPU request = 100m
+New Pod: CPU request = 500m
 ```
 
-Nếu node pool không có capacity cho Pod mới, Deployment có thể rollout chậm hoặc Pod Pending với `FailedScheduling`, dù LimitRange policy hợp lệ.
+If the node pool lacks capacity for the new Pods, the Deployment rollout can slow down or Pods can stay Pending with `FailedScheduling`, even though the LimitRange policy is valid.
 
-### 8.2. CPU HPA utilization lấy request làm mẫu số
+### 8.2. CPU HPA Utilization Uses Request as Its Denominator
 
-HPA `averageUtilization` theo CPU **không phải** % CPU node. Trong tình huống cơ bản:
+CPU HPA `averageUtilization` is **not** % of node CPU. In the basic case:
 
 ```text
 CPU utilization = observed CPU usage / CPU request × 100%
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Pod thực dùng 80m CPU.
+Pod actually uses 80m CPU.
 LimitRange default request = 100m.
 CPU utilization = 80/100 = 80%.
 
-Nếu Pod mới có request = 200m, vẫn dùng 80m:
+If new Pods have request = 200m and still use 80m:
 CPU utilization = 80/200 = 40%.
 ```
 
-HPA có thể đề xuất **số replicas khác** chỉ vì mẫu số khác. Đây là lý do thay LimitRange defaults cần được xem là **thay đổi policy tác động autoscaling**, không phải sửa YAML vô hại.
+HPA may propose a **different replica count** simply because the denominator changed. That is why changing LimitRange defaults must be treated as a **policy change impacting autoscaling**, not a harmless YAML edit.
 
-### 8.3. VPA và LimitRange có thể không đồng thuận
+### 8.3. VPA and LimitRange Can Disagree
 
-Vertical Pod Autoscaler (VPA) có thể đề xuất requests cao hơn để phản ánh sử dụng thực. Nhưng nếu namespace Container LimitRange có:
+Vertical Pod Autoscaler (VPA) can recommend higher requests to reflect actual usage. However, if the namespace Container LimitRange has:
 
 ```text
 max.cpu = 500m
-VPA recommendation CPU = 900m
+VPA CPU recommendation = 900m
 ```
 
-Pod mới/admission update theo VPA có thể bị **từ chối do vượt LimitRange**, tùy cách VPA áp requests/limits và trạng thái version/cluster.
+New/recreated Pods updated by VPA may be **rejected for exceeding LimitRange**, depending on how VPA applies requests/limits and cluster version/state.
 
-Tương tự, VPA hạ request quá thấp có thể vi phạm `min` hoặc `maxLimitRequestRatio` nếu limit giữ cao. Khi dùng VPA, cần phối hợp:
+Similarly, VPA lowering requests too far can violate `min` or `maxLimitRequestRatio` if limits stay high. When using VPA, coordinate:
 
-- VPA `resourcePolicy.minAllowed/maxAllowed` theo container.
+- VPA per-container `resourcePolicy.minAllowed/maxAllowed`.
 - Namespace LimitRange min/max/default/ratio.
-- ResourceQuota còn dư cho số Pods và mức requests mới.
-- HPA metric type, tránh controller tự động điều chỉnh chính mẫu số CPU utilization của HPA.
-- Scheduler/node capacity và PodDisruptionBudget với VPA update modes.
+- Remaining ResourceQuota for Pod counts and new request totals.
+- HPA metric types, avoiding controllers automatically altering HPA's CPU utilization denominator.
+- Scheduler/node capacity and PodDisruptionBudgets with VPA update modes.
 
-Không tự tăng `max` lên vô hạn chỉ để VPA recommendation được chấp nhận.
+Do not raise `max` unboundedly just to accept VPA recommendations.
 
-### 8.4. QoS class không được suy từ một field
+### 8.4. QoS Class Is Not Derived from a Single Field
 
-Kubernetes phân loại Pods theo **Guaranteed**, **Burstable**, **BestEffort** dựa trên requests/limits và các rules QoS tương ứng.
+Kubernetes classifies Pods as **Guaranteed**, **Burstable**, or **BestEffort** based on requests/limits and corresponding QoS rules.
 
-Ví dụ container được default:
+Example defaulted container:
 
 ```yaml
 resources:
@@ -810,79 +810,79 @@ resources:
     memory: "128Mi"
 ```
 
-Với một Pod thông thường chỉ có container này, request khác limit nên Pod thường thuộc **Burstable**, không phải Guaranteed. Nếu muốn Guaranteed theo các điều kiện áp dụng cho tất cả container/resources liên quan, CPU/memory requests và limits phải được khai báo đúng bằng nhau.
+For a regular Pod with only this container, request differs from limit so the Pod is usually **Burstable**, not Guaranteed. To achieve Guaranteed under applicable conditions across all relevant containers/resources, CPU/memory requests and limits must be declared strictly equal.
 
-**Cảnh báo:** QoS không tự quyết định mọi eviction outcome; Pod priority, node pressure, usage so với requests và các cơ chế khác cũng quan trọng. LimitRange mặc định có thể làm thay QoS class của **Pod mới**, nhưng không chuyển QoS của Pod đã chạy khi chỉ sửa LimitRange.
+**Warning:** QoS alone does not determine every eviction outcome; Pod priority, node pressure, usage relative to requests, and other mechanisms also matter. LimitRange defaults can change the QoS class of **new Pods**, but modifying LimitRange will not switch the QoS of running Pods.
 
-### 8.5. CPU throttling và memory OOM
+### 8.5. CPU Throttling and Memory OOM
 
-Nếu mặc định CPU limit quá thấp:
+If the default CPU limit is too low:
 
 ```text
 default.cpu = 100m
-Ứng dụng cần burst CPU 400m trong peak
+App needs 400m CPU burst at peak
 ```
 
-Container có thể bị CPU throttling, tăng latency và backlog dù CPU request không quá lớn. Nếu memory limit quá thấp, Pod có thể `OOMKilled`. Đừng coi `default` là “giới hạn an toàn cho ứng dụng”; nó chỉ là giá trị chính sách, phải kiểm chứng bằng telemetry.
+The container can experience CPU throttling, increasing latency and backlog even if CPU request is modest. If the memory limit is too low, the Pod can be `OOMKilled`. Never treat `default` as a “safe limit for the application”; it is merely a policy value that must be verified via telemetry.
 
-### 8.6. Một image pull hay readiness failure không phải LimitRange violation
+### 8.6. Image Pull or Readiness Failures Are Not LimitRange Violations
 
-Nếu Pod **đã tồn tại trong API** nhưng `ImagePullBackOff`, `CrashLoopBackOff`, `FailedMount` hoặc `FailedScheduling`, request tạo Pod đã qua những checks admission áp dụng. Điều tra kubelet/runtime/scheduler/CSI/app trước; không đổ mọi trạng thái không Ready cho LimitRange.
+If a Pod **already exists in the API** with `ImagePullBackOff`, `CrashLoopBackOff`, `FailedMount`, or `FailedScheduling`, the Pod creation request already passed applicable admission checks. Investigate kubelet/runtime/scheduler/CSI/app first; do not blame LimitRange for every non-Ready state.
 
-Ngược lại, nếu ReplicaSet có Event `FailedCreate` với message vi phạm LimitRange, **Pod chưa được tạo**. Khi ấy sửa PodTemplate resources hoặc policy có owner là hướng xử lý đúng.
+Conversely, if a ReplicaSet has a `FailedCreate` Event citing a LimitRange violation, **the Pod was never created**. Fixing the PodTemplate resources or owned policy is the right path.
 
-## 9. LimitRange mới không thay đổi đối tượng cũ
+## 9. New LimitRanges Do Not Change Old Objects
 
-### 9.1. Admission không phải vòng reconciliation tự resize
+### 9.1. Admission Is Not a Self-Resizing Reconciliation Loop
 
 Timeline:
 
 ```text
-Ngày 1: Pod A được tạo với request 50m, limit 100m.
-Ngày 2: Admin áp LimitRange defaultRequest=150m, default=300m.
-Ngày 3: Pod A vẫn có requests/limits theo spec cũ.
-Ngày 4: Deployment tạo Pod B mới; Pod B có thể nhận defaults mới.
+Day 1: Pod A created with request 50m, limit 100m.
+Day 2: Admin applies LimitRange defaultRequest=150m, default=300m.
+Day 3: Pod A still has requests/limits from the old spec.
+Day 4: Deployment creates new Pod B; Pod B can receive the new defaults.
 ```
 
-Điều đó dẫn tới **workload không đồng nhất tạm thời** trong rollout:
+This creates **temporary workload heterogeneity** during rollouts:
 
-- Replica cũ và mới có resource requests khác nhau.
-- HPA tính utilization theo requests **thực tế** của Pod.
-- Scheduler xét Pod mới theo request lớn hơn.
-- Pod số lượng không đổi nhưng quota `used` có thể thay đổi khi scale/recreate.
+- Old and new replicas carry different resource requests.
+- HPA computes utilization from each Pod's **actual** requests.
+- The scheduler evaluates new Pods against the larger requests.
+- Pod count stays constant yet quota `used` can shift during scale/recreate.
 
-Nếu tổ chức muốn áp default mới cho toàn workload, cần một kế hoạch **rollout/recreate** do owner kiểm soát, không phải chỉ sửa LimitRange và kỳ vọng Pod cũ tự đổi.
+If an organization wants new defaults applied across the entire workload, the owner must perform a **controlled rollout/recreate**, rather than editing LimitRange and expecting old Pods to update themselves.
 
-### 9.2. Sửa LimitRange không rollback Pod đã mutate
+### 9.2. Fixing LimitRange Does Not Roll Back Already-Mutated Pods
 
-Nếu một admission default sai khiến Pod mới CPU limit `50m` rồi bạn sửa LimitRange thành `200m`:
+If a bad admission default gave new Pods a `50m` CPU limit and you then fix LimitRange to `200m`:
 
 ```text
-Pod đã tồn tại:
-  resources.limits.cpu vẫn là 50m (trừ khi resource được cập nhật theo
-  cơ chế được hỗ trợ và có quyền/cấu hình phù hợp).
+Existing Pods:
+  resources.limits.cpu remains 50m (unless resources are updated via
+  a supported mechanism with appropriate permissions/config).
 
-Pod mới:
-  default mới có thể là 200m.
+New Pods:
+  new default can be 200m.
 ```
 
-Một số phiên bản Kubernetes hỗ trợ in-place Pod resize với điều kiện/giới hạn riêng, nhưng **LimitRange change không tự kích hoạt resize**. Không áp dụng `kubectl edit pod` hàng loạt trong production khi chưa kiểm tra API/version, owner controller và availability.
+Certain Kubernetes versions support in-place Pod resizing under specific conditions/limits, yet **changing a LimitRange does not automatically trigger resizing**. Do not run bulk `kubectl edit pod` in production without checking API/version support, owning controllers, and availability.
 
-### 9.3. PVC cũ cũng không tự co/giãn theo LimitRange
+### 9.3. Old PVCs Do Not Shrink or Expand When LimitRange Changes
 
-Nếu LimitRange PVC max mới thấp hơn dung lượng request của một PVC đã Bound:
+If a new PVC LimitRange `max` is lower than the requested size of an already-Bound PVC:
 
-- PVC cũ không tự co xuống max mới.
-- Những thao tác **cập nhật/expand PVC** sau đó có thể phải qua các kiểm tra admission/policy hiện hành; cluster/CSI còn có điều kiện StorageClass và online/offline expansion riêng.
-- Không thể xem đổi LimitRange như cách reclaim storage đã được provision.
+- The old PVC does not automatically shrink to the new max.
+- Subsequent **PVC updates/expansions** may be checked against current admission/policy; clusters/CSI also have StorageClass and online/offline expansion rules.
+- Changing LimitRange cannot be used to reclaim already-provisioned storage.
 
-Dung lượng thực của PV và dữ liệu đang lưu phải được quản trị bằng storage lifecycle/backup/reclaim policies.
+Actual PV capacity and stored data must be governed through storage lifecycle, backup, and reclaim policies.
 
-## 10. Nhiều LimitRange trong cùng namespace: bẫy khó dự đoán
+## 10. Multiple LimitRanges in One Namespace: An Unpredictable Trap
 
-### 10.1. Hai chính sách cùng đặt defaults
+### 10.1. Two Policies Both Setting Defaults
 
-Giả sử trong namespace `test` có:
+Suppose namespace `test` contains:
 
 ```text
 LimitRange A:
@@ -892,57 +892,57 @@ LimitRange B:
   Container defaultRequest.cpu = 250m
 ```
 
-Kubernetes **không cung cấp quy tắc priority ổn định** để người dùng dựa vào khi có nhiều LimitRange cùng định nghĩa defaults. Tài liệu Kubernetes lưu ý việc chọn default giữa nhiều LimitRanges **không mang tính xác định để dựa vào**.
+Kubernetes **does not provide a stable precedence rule** to rely on when multiple LimitRanges define defaults. Kubernetes documentation notes that default selection across multiple LimitRanges **is not deterministic to depend on**.
 
-Không thiết kế mô hình kiểu:
+Never design a scheme assuming:
 
 ```text
-LimitRange A có name "00-defaults" nên luôn thắng.
-LimitRange B có name "99-overrides" nên chỉ dùng khi A thiếu.
+LimitRange A is named "00-defaults" so it always wins.
+LimitRange B is named "99-overrides" so it applies only when A is absent.
 ```
 
-Thứ tự tên YAML/creation timestamp không phải hợp đồng giải quyết conflict.
+YAML naming order or creation timestamps are not a conflict-resolution contract.
 
-### 10.2. Constraints khác nhau có thể cùng được áp
+### 10.2. Different Constraints Can All Apply Simultaneously
 
-Hai LimitRange có thể đặt các min/max/ratio không tương thích:
+Two LimitRanges can enforce incompatible min/max/ratio constraints:
 
 ```text
 LimitRange A: max.cpu = 200m
 LimitRange B: min.cpu = 300m
 ```
 
-Không thể chọn CPU request/limit đáp ứng đồng thời các ràng buộc mâu thuẫn này cho đối tượng áp dụng. Thực tế có thể dẫn đến admission errors khó hiểu, nhất là khi Pod đã bị default bởi một LimitRange rồi bị validate bởi một rule khác.
+No CPU request/limit can simultaneously satisfy these conflicting rules for the target object. In practice this causes confusing admission errors, especially when a Pod receives defaults from one LimitRange and is then validated by another rule.
 
-### 10.3. Khuyến nghị quản trị
+### 10.3. Governance Recommendations
 
-- Ưu tiên **một LimitRange authoritative** cho mỗi nhóm resource/namespace theo thiết kế của platform.
-- Nếu cần nhiều LimitRange, ghi rõ ownership, không trùng các defaults, kiểm tra constraints có giao nhau.
-- Theo dõi mọi LimitRanges bằng GitOps/IaC và cảnh báo drift.
-- Test `kubectl create --dry-run=server -o yaml` sau mỗi thay đổi policy.
-- Không tự xóa một LimitRange chưa biết owner khi gặp kết quả lạ; kiểm tra inventory và phương án rollback.
+- Prefer **one authoritative LimitRange** per resource group/namespace per platform design.
+- If multiple LimitRanges are needed, document ownership, avoid overlapping defaults, and check for intersecting constraints.
+- Track all LimitRanges in GitOps/IaC and alert on drift.
+- Test with `kubectl create --dry-run=server -o yaml` after every policy change.
+- Do not delete an unfamiliar LimitRange without checking its owner, inventory, and rollback plan.
 
-### 10.4. Namespace được tạo mới có thể có default policy khác
+### 10.4. Newly Provisioned Namespaces May Already Have Default Policies
 
-Một cluster có controller/template automation tự tạo LimitRange khi namespace được cấp. Nếu bạn tự tạo thêm policy “để chắc chắn”, bạn có thể tạo **nhiều nguồn default**.
+A cluster may have controller/template automation that creates a LimitRange when provisioning a namespace. Adding your own policy “just to be sure” can create **multiple default sources**.
 
-Trước khi áp:
+Before applying:
 
 ```bash
 kubectl get limitranges -n YOUR_NAMESPACE
 kubectl describe limitrange LIMITRANGE_NAME -n YOUR_NAMESPACE
 ```
 
-Nếu đã có policy, phải xem owner/điều kiện trước khi thêm; không giả định namespace trống chỉ vì bạn chưa tự tạo LimitRange.
+If a policy already exists, inspect its owner and rules before adding another; do not assume a namespace is empty just because you didn't create a LimitRange yourself.
 
-## 11. Tính hợp lệ của chính sách và những sai lầm cấu hình
+## 11. Policy Validity and Configuration Mistakes
 
-### 11.1. Defaults phải nằm trong min/max
+### 11.1. Defaults Must Fall Within Min/Max
 
-Ví dụ **mâu thuẫn**:
+**Conflicting** example:
 
 ```yaml
-# Phản ví dụ, KHÔNG APPLY.
+# Counter-example, DO NOT APPLY.
 spec:
   limits:
     - type: Container
@@ -954,12 +954,12 @@ spec:
         cpu: "300m"
 ```
 
-Policy default request `100m` thấp hơn `min.cpu: 200m`, dẫn tới một container thiếu request sau default có thể bị validation từ chối.
+The policy's `defaultRequest` of `100m` is below `min.cpu: 200m`, causing containers omitting requests to be rejected during validation after defaulting.
 
-**Thiết kế lại**:
+**Redesigned**:
 
 ```yaml
-# Ví dụ nhất quán hơn.
+# More consistent example.
 spec:
   limits:
     - type: Container
@@ -973,23 +973,23 @@ spec:
         cpu: "300m"
 ```
 
-### 11.2. Defaults phải thỏa ratio
+### 11.2. Defaults Must Satisfy Ratio
 
-Sai về ý định:
+Unintended mismatch:
 
 ```text
 maxLimitRequestRatio.cpu = 2
 defaultRequest.cpu       = 100m
 default.cpu              = 500m
 
-ratio defaults = 500/100 = 5 > 2
+default ratio = 500/100 = 5 > 2
 ```
 
-Đừng sửa bằng cách loại `maxLimitRequestRatio` mà không hỏi tại sao cần ratio. Có thể tăng request default phù hợp với demand, giảm limit hoặc chọn ratio được chứng minh bằng số liệu.
+Do not fix this by removing `maxLimitRequestRatio` without asking why the ratio exists. You can raise the default request to match demand, lower the limit, or pick an evidence-backed ratio.
 
-### 11.3. Requests không được lớn hơn limits
+### 11.3. Requests Cannot Exceed Limits
 
-Phản ví dụ:
+Counter-example:
 
 ```yaml
 resources:
@@ -999,68 +999,68 @@ resources:
     cpu: "200m"
 ```
 
-Object không hợp lệ do CPU request lớn hơn CPU limit. Nếu manifest chỉ khai báo request `400m` nhưng LimitRange tự thêm limit `200m`, lỗi có thể xuất hiện **sau mutation**, dù input ban đầu không chứa limit.
+The object is invalid because CPU request exceeds CPU limit. If a manifest declares only request `400m` while LimitRange adds limit `200m`, the failure can surface **after mutation**, even though the input lacked a limit.
 
-### 11.4. Sai đơn vị gây tác động lớn
+### 11.4. Unit Errors Have Major Impact
 
-Ví dụ:
+Example:
 
 ```text
-cpu: "500"    = 500 CPU (không phải 500m)
-cpu: "500m"   = 0,5 CPU
-memory: "64M" = 64.000.000 bytes
-memory: "64Mi"= 67.108.864 bytes
-memory: "400m" không có nghĩa 400Mi
+cpu: "500"    = 500 CPU (not 500m)
+cpu: "500m"   = 0.5 CPU
+memory: "64M" = 64,000,000 bytes
+memory: "64Mi"= 67,108,864 bytes
+memory: "400m" does not mean 400Mi
 ```
 
-Đặt CPU max `500` thay vì `500m` có thể cho phép đối tượng request tài nguyên cực lớn. Dùng unit tests/schema và review diff cho policy quan trọng.
+Setting CPU max to `500` instead of `500m` allows objects to request massive resources. Use unit/schema tests and diff reviews for critical policies.
 
-### 11.5. Giá trị hợp lệ cú pháp nhưng không hợp lý cho SLO
+### 11.5. Syntactically Valid Values That Hurt SLOs
 
-Một LimitRange có thể qua API validation nhưng vẫn hại workload:
+A LimitRange can pass API validation yet harm workloads:
 
-- CPU request default quá cao làm Pod Pending vì thiếu node.
-- CPU limit default quá thấp gây throttling ở peak.
-- Memory limit default quá thấp làm OOM.
-- PVC max quá thấp khiến database không đủ chỗ lưu dữ liệu.
-- MaxLimitRequestRatio quá thấp không cho phép CPU bursting hợp lý.
-- Min quá cao làm scale out tốn quota/chi phí không cần thiết.
+- Default CPU request too high leaves Pods Pending due to node shortage.
+- Default CPU limit too low causes throttling at peak.
+- Default memory limit too low causes OOMs.
+- PVC max too low starves databases of storage space.
+- `maxLimitRequestRatio` too low prevents reasonable CPU bursting.
+- `min` too high makes scale-out waste quota and money.
 
-**Server dry-run xác minh admission policy**, không thay load test, capacity planning, performance profiling hoặc storage sizing.
+**Server dry-run validates admission policy**; it does not replace load testing, capacity planning, performance profiling, or storage sizing.
 
-### 11.6. Policy khác có thể chen vào
+### 11.6. Other Policies Can Interfere
 
-Ngay cả khi LimitRange hợp lệ:
+Even with a valid LimitRange:
 
-- ResourceQuota có thể chặn tổng resources.
-- Pod Security Admission có thể chặn securityContext.
-- Validating webhook/CEL policy có thể yêu cầu label/registry/requests cụ thể.
-- Mutating webhook khác có thể inject sidecar, làm tổng requests/limits thay đổi.
-- Namespace-specific operator có thể thêm annotations hoặc defaults khác.
+- ResourceQuota can cap aggregate resources.
+- Pod Security Admission can reject `securityContext`.
+- Validating webhooks/CEL policies can require specific labels, registries, or requests.
+- Other mutating webhooks can inject sidecars, changing total requests/limits.
+- Namespace-specific operators may add annotations or other defaults.
 
-Do đó khi gặp `Forbidden` phải **đọc nguyên văn lỗi API** để xác định **cơ chế đang từ chối**, không chỉ sửa LimitRange theo cảm tính.
+So whenever you hit `Forbidden`, **read the verbatim API error** to pinpoint **which mechanism rejected it**, rather than tweaking LimitRange by guesswork.
 
-## 12. Lab an toàn: một LimitRange, nhiều loại constraint và server-side dry-run
+## 12. Safe Lab: One LimitRange, Multiple Constraint Types, and Server-Side Dry-Run
 
-### 12.1. Mục tiêu và điều kiện trước khi bắt đầu
+### 12.1. Goals and Prerequisites
 
-Lab chứng minh năm tình huống:
+The lab demonstrates five scenarios:
 
-1. Pod **không khai báo resources** được admission điền `defaultRequest`/`default` theo `type: Container`.
-2. Container vượt `max.cpu` bị từ chối.
-3. Container không vượt max nhưng có `limit/request > maxLimitRequestRatio` vẫn bị từ chối.
-4. Pod có nhiều containers có thể vượt `type: Pod.max.cpu` dù từng container phù hợp.
-5. Một PVC storage `1Gi` phù hợp mức min/max, PVC `3Gi` vượt max bị từ chối.
+1. A Pod **omitting resources** receives `defaultRequest`/`default` from `type: Container` at admission.
+2. A container exceeding `max.cpu` is rejected.
+3. A container within max yet having `limit/request > maxLimitRequestRatio` is still rejected.
+4. A multi-container Pod can exceed `type: Pod.max.cpu` even when each individual container fits.
+5. A `1Gi` storage PVC satisfies min/max bounds, while a `3Gi` PVC exceeds max and is rejected.
 
-**Phạm vi thực hành:**
+**Practice scope:**
 
-- Chỉ chạy trong sandbox/cluster được phê duyệt.
-- Namespace riêng tên `limitrange-guardrail-lab` chưa thuộc người khác.
-- Chỉ **một LimitRange mới** áp vào namespace lab; không tạo ResourceQuota khác để tránh nhiễu.
-- Các Pod/PVC chỉ dùng `kubectl create --dry-run=server`, **không tạo resource thật**.
-- Không dùng production StorageClass, không mount volumes thật, không tạo Service LoadBalancer hay request tài nguyên lớn thật.
-- Nếu cluster có Pod Security/OPA/Kyverno/webhook policies khác, chúng có thể khiến request bị từ chối vì lý do **không liên quan LimitRange**; đọc error trước khi kết luận.
-- Không tắt admission controls hoặc xin cluster-admin để làm lab.
+- Run only in an approved sandbox/cluster.
+- Use a dedicated namespace `limitrange-guardrail-lab` not owned by anyone else.
+- Apply only **one new LimitRange** to the lab namespace; do not create other ResourceQuotas that could add noise.
+- Use `kubectl create --dry-run=server` for Pods/PVCs; **create no real workload/storage resources**.
+- Do not use production StorageClasses, mount real volumes, create LoadBalancer Services, or request large real resources.
+- If the cluster enforces additional Pod Security/OPA/Kyverno/webhook policies, they may reject requests for reasons **unrelated to LimitRange**; read the error before concluding.
+- Do not disable admission controls or request `cluster-admin` to run the lab.
 
 Preflight:
 
@@ -1071,15 +1071,15 @@ kubectl get nodes -o wide
 kubectl get namespace limitrange-guardrail-lab
 ```
 
-Chỉ nếu tên namespace chưa được người khác dùng và bạn được phép:
+Only if the namespace name is unused and you are permitted:
 
 ```bash
 kubectl create namespace limitrange-guardrail-lab
 ```
 
-Nếu đã có namespace trùng tên thuộc team khác, **không dùng và không xóa**. Chọn một tên riêng khác, sửa nhất quán mọi `metadata.namespace` và các câu lệnh trong lab.
+If a namespace with that name already exists and belongs to another team, **do not use or delete it**. Choose another unique name and update every `metadata.namespace` and command consistently.
 
-Sau khi namespace được cấp:
+Once the namespace is ready:
 
 ```bash
 kubectl auth can-i create limitranges \
@@ -1095,11 +1095,11 @@ kubectl get resourcequotas \
   -n limitrange-guardrail-lab
 ```
 
-Nếu namespace có sẵn một LimitRange khác, **dừng thay vì thêm policy trùng defaults**. Nếu bạn không có quyền tạo LimitRange, nhờ platform cung cấp namespace lab được quản lý hoặc làm bài tập tính tay, không tự nới RBAC.
+If the namespace already contains another LimitRange, **stop rather than adding overlapping defaults**. If you lack permission to create LimitRanges, ask the platform team for a managed lab namespace or do the hand-calculation exercises; do not escalate RBAC yourself.
 
-### 12.2. Tạo file LimitRange cho lab
+### 12.2. Create the Lab LimitRange File
 
-Lưu thành `lr-lab-limits.yaml`:
+Save as `lr-lab-limits.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1141,27 +1141,27 @@ spec:
         storage: "2Gi"
 ```
 
-Hợp đồng policy:
+Policy contract:
 
-| Đối tượng | Quy tắc |
+| Object | Rule |
 | --- | --- |
-| Container CPU | Request/limit theo constraints 50m–500m và ratio tối đa 4 |
-| Container memory | Constraints 32Mi–512Mi và ratio tối đa 4 |
+| Container CPU | Request/limit within 50m–500m and max ratio 4 |
+| Container memory | Constraints 32Mi–512Mi and max ratio 4 |
 | Container defaults | Request 100m/64Mi, limit 200m/128Mi |
 | Pod resources | CPU min 50m, max 1 CPU; memory min 32Mi, max 1Gi |
-| PVC storage | Từ 100Mi đến 2Gi |
+| PVC storage | From 100Mi to 2Gi |
 
-Defaults đáp ứng được min/max/ratio:
+Defaults satisfy min/max/ratio:
 
 ```text
 CPU default ratio    = 200m / 100m = 2 <= 4
 Memory default ratio = 128Mi / 64Mi = 2 <= 4
-Pod một container mặc định:
-  CPU effective request/limit phù hợp 50m–1 CPU
-  Memory effective request/limit phù hợp 32Mi–1Gi
+Single-container defaulted Pod:
+  Effective CPU request/limit within 50m–1 CPU
+  Effective memory request/limit within 32Mi–1Gi
 ```
 
-Kiểm tra YAML với API server rồi áp **đúng namespace lab**:
+Validate YAML against the API server, then apply **only to the lab namespace**:
 
 ```bash
 kubectl apply --dry-run=server \
@@ -1176,11 +1176,11 @@ kubectl describe limitrange per-object-limits \
   -n limitrange-guardrail-lab
 ```
 
-Nếu apply thất bại vì RBAC/validation, dừng và ghi nguyên nhân; **không tự sửa policy production**.
+If apply fails due to RBAC/validation, stop and record the cause; **do not modify production policies**.
 
-### 12.3. Test A — Container thiếu resources: mutation
+### 12.3. Test A — Container Missing Resources: Mutation
 
-Tạo file `lr-lab-pod-defaults.yaml`:
+Create `lr-lab-pod-defaults.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1211,28 +1211,28 @@ spec:
             - ALL
 ```
 
-Pod không có `resources` trong manifest; đây là điều **cố ý**.
+The Pod omits `resources` in the manifest; this is **intentional**.
 
-Đầu tiên dùng client dry-run:
+First run client dry-run:
 
 ```bash
 kubectl create --dry-run=client \
   -f lr-lab-pod-defaults.yaml -o yaml
 ```
 
-Phần xử lý của client không áp **namespace LimitRange admission defaults** nên không dùng output này để kết luận requests/limits cuối.
+Client-side processing does not apply **namespace LimitRange admission defaults**, so do not use this output to determine final requests/limits.
 
-Sau đó dùng server dry-run:
+Next run server dry-run:
 
 ```bash
 kubectl create --dry-run=server \
   -f lr-lab-pod-defaults.yaml -o yaml
 ```
 
-Nếu `LimitRanger` và policy hoạt động đúng, phần resource của container sau admission sẽ có dạng tương tự:
+When `LimitRanger` and the policy work properly, the container's resource section post-admission will look similar to:
 
 ```yaml
-# CHỈ TRÍCH ĐOẠN KỲ VỌNG TỪ SERVER RESPONSE.
+# EXPECTED EXCERPT ONLY FROM SERVER RESPONSE.
 spec:
   containers:
     - name: demo
@@ -1245,20 +1245,20 @@ spec:
           memory: 128Mi
 ```
 
-Các trường Pod khác có thể được API server default/normalize. Không cần output trùng từng dòng; điều cần xem là **resources.requests và resources.limits** đúng giá trị dự kiến.
+Other Pod fields may be defaulted/normalized by the API server. Output does not need to match line-for-line; verify that **`resources.requests` and `resources.limits`** match expected values.
 
-Kiểm tra **không lưu Pod**:
+Verify **no Pod was persisted**:
 
 ```bash
 kubectl get pod lr-defaults \
   -n limitrange-guardrail-lab
 ```
 
-Nếu trước test chưa tồn tại Pod cùng tên, lệnh `get` sẽ trả `NotFound`: đây là kết quả đúng của server-side dry-run. Nếu Pod đã tồn tại, dừng và kiểm tra owner; không xóa Pod không phải của bạn.
+If no Pod with that name existed beforehand, `get` will return `NotFound`: that confirms server-side dry-run behavior. If a Pod already exists, stop and check its owner; do not delete someone else's Pod.
 
-### 12.4. Test B — Vượt Container CPU max
+### 12.4. Test B — Exceeding Container CPU Max
 
-Tạo file `lr-lab-pod-max-rejected.yaml`:
+Create `lr-lab-pod-max-rejected.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1284,28 +1284,28 @@ spec:
           memory: "128Mi"
 ```
 
-Giá trị CPU vượt `max.cpu: 500m`. Vì đây **chỉ là dry-run và không chạy Pod**, manifest dùng image mẫu với command đơn giản; các Pod tests này không phục vụ traffic hay sử dụng credentials.
+The CPU values exceed `max.cpu: 500m`. Because this is **dry-run only and never runs a Pod**, the manifest uses a sample image and simple command; these test Pods serve no traffic and use no credentials.
 
-Gửi tới API server:
+Submit to the API server:
 
 ```bash
 kubectl create --dry-run=server \
   -f lr-lab-pod-max-rejected.yaml -o yaml
 ```
 
-Kỳ vọng **request bị từ chối** do CPU max. Ví dụ message có thể chứa:
+Expected: **request rejected** due to CPU max. For example, the message may contain:
 
 ```text
 maximum cpu usage per Container is 500m
 ```
 
-Thông điệp chính xác phụ thuộc phiên bản/plugin và có thể báo về request hoặc limit; bạn cần đọc toàn bộ message, không khẳng định một chuỗi lỗi cố định trên mọi cluster.
+Exact wording depends on version/plugin and may cite request or limit; read the entire message rather than expecting a fixed string across every cluster.
 
-**Giải thích:** `LimitRanger` không tự hạ CPU limit `800m` còn `500m` rồi tiếp tục; hành vi ở đây là **validation deny**.
+**Explanation:** `LimitRanger` does not lower an `800m` CPU limit to `500m` and proceed; the behavior here is **validation deny**.
 
-### 12.5. Test C — Không vượt max nhưng vượt ratio
+### 12.5. Test C — Within Max Yet Exceeding Ratio
 
-Tạo file `lr-lab-pod-ratio-rejected.yaml`:
+Create `lr-lab-pod-ratio-rejected.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1331,7 +1331,7 @@ spec:
           memory: "128Mi"
 ```
 
-Tính:
+Calculation:
 
 ```text
 CPU request 100m >= min 50m
@@ -1340,28 +1340,28 @@ CPU limit   500m <= max 500m
 CPU limit/request = 500/100 = 5
 maxLimitRequestRatio.cpu = 4
 
-5 > 4 ⇒ VI PHẠM RATIO
+5 > 4 ⇒ RATIO VIOLATION
 ```
 
-Lệnh:
+Command:
 
 ```bash
 kubectl create --dry-run=server \
   -f lr-lab-pod-ratio-rejected.yaml -o yaml
 ```
 
-Kỳ vọng admission từ chối **theo ratio**, dù container không vượt CPU max. Đây là lý do quan trọng để đọc **cả `max` và `maxLimitRequestRatio`** khi gặp Forbidden.
+Expected: admission rejects **by ratio**, even though the container does not exceed CPU max. This demonstrates why you must check **both `max` and `maxLimitRequestRatio`** when diagnosing Forbidden errors.
 
-### 12.6. Test D — Pod nhiều containers vượt Pod-level max
+### 12.6. Test D — Multi-Container Pod Exceeding Pod-Level Max
 
-Một container riêng lẻ request `400m` và limit `400m` vẫn phù hợp `Container.max.cpu: 500m`. Nhưng nếu có **ba app containers** cùng chạy:
+A single container requesting `400m` with a `400m` limit fits `Container.max.cpu: 500m`. With **three app containers** running concurrently:
 
 ```text
-3 × 400m = 1200m = 1,2 CPU
+3 × 400m = 1200m = 1.2 CPU
 Pod.max.cpu = 1 CPU
 ```
 
-Tạo file `lr-lab-pod-aggregate-rejected.yaml`:
+Create `lr-lab-pod-aggregate-rejected.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1405,20 +1405,20 @@ spec:
           memory: "128Mi"
 ```
 
-Gửi:
+Submit:
 
 ```bash
 kubectl create --dry-run=server \
   -f lr-lab-pod-aggregate-rejected.yaml -o yaml
 ```
 
-Với ba app containers thông thường, tổng CPU request/limit `1200m` vượt `Pod.max.cpu: 1`; Kubernetes có thể từ chối theo Pod-level LimitRange.
+For three regular app containers, total CPU request/limit of `1200m` exceeds `Pod.max.cpu: 1`; Kubernetes can reject it under the Pod-level LimitRange.
 
-**Cần phân biệt:** đây là phép tính đơn giản của các app containers chạy đồng thời. Khi có init containers, native sidecars, Pod overhead hoặc Pod-level resource semantics mới, công thức resource hiệu lực có nhiều điều kiện. Không tự copy bài toán 3 containers này làm công thức tổng quát cho mọi Pod.
+**Important distinction:** this is simple addition across concurrent app containers. When init containers, native sidecars, Pod overhead, or newer Pod-level resource semantics are present, effective resource calculation involves additional conditions. Do not copy this 3-container sum as a universal formula for every Pod.
 
-### 12.7. Test E — PVC storage trong phạm vi cho phép
+### 12.7. Test E — PVC Storage Within Allowed Bounds
 
-Tạo file `lr-lab-pvc-valid.yaml`:
+Create `lr-lab-pvc-valid.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1437,20 +1437,20 @@ spec:
       storage: "1Gi"
 ```
 
-`storageClassName: ""` trong ví dụ này tránh chọn default StorageClass theo cơ chế thông thường. Đây là **bài test admission**, không yêu cầu tạo PV hay provisioner thực.
+`storageClassName: ""` in this example avoids selecting a default StorageClass under standard mechanisms. This is an **admission test** requiring no real PV or provisioner.
 
-Kiểm tra:
+Check:
 
 ```bash
 kubectl create --dry-run=server \
   -f lr-lab-pvc-valid.yaml -o yaml
 ```
 
-`1Gi` nằm giữa `100Mi` và `2Gi` nên phù hợp phần LimitRange PVC. Nếu resource vẫn bị deny, kiểm tra các policy khác — ví dụ ResourceQuota hoặc admission webhook của cluster. **Không tạo PVC thật** để giải thích LimitRange.
+`1Gi` sits between `100Mi` and `2Gi`, so it satisfies the PVC LimitRange portion. If the resource is still denied, check other policies—such as ResourceQuota or cluster admission webhooks. **Do not create a real PVC** just to verify LimitRange.
 
-### 12.8. Test F — PVC vượt max.storage
+### 12.8. Test F — PVC Exceeding `max.storage`
 
-Tạo file `lr-lab-pvc-rejected.yaml`:
+Create `lr-lab-pvc-rejected.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1469,18 +1469,18 @@ spec:
       storage: "3Gi"
 ```
 
-`3Gi > 2Gi` nên policy dự kiến từ chối:
+Since `3Gi > 2Gi`, policy is expected to reject it:
 
 ```bash
 kubectl create --dry-run=server \
   -f lr-lab-pvc-rejected.yaml -o yaml
 ```
 
-Một PVC storage lớn không mặc nhiên là nguy hiểm trong mọi môi trường, nhưng **vượt mức được chính sách lab cho phép**. Trong production, thay vì tăng `max` không kiểm soát, hãy làm storage sizing, capacity review, budget và approval.
+A large PVC is not inherently dangerous in every environment, yet it **exceeds the cap permitted by the lab policy**. In production, rather than raising `max` unchecked, perform storage sizing, capacity review, budgeting, and approval.
 
-### 12.9. Test G — Pod hợp lệ đã khai báo đủ resources
+### 12.9. Test G — Valid Pod with Explicit Resources
 
-Tạo file `lr-lab-pod-valid.yaml`:
+Create `lr-lab-pod-valid.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1516,39 +1516,39 @@ spec:
           memory: "192Mi"
 ```
 
-Tính:
+Calculation:
 
 ```text
 CPU request 150m, limit 300m → ratio 2
 Memory request 96Mi, limit 192Mi → ratio 2
-Mọi giá trị nằm trong Container min/max.
-Một container cũng nằm trong Pod min/max.
+All values fall within Container min/max.
+Single container also fits within Pod min/max.
 ```
 
-Lệnh:
+Command:
 
 ```bash
 kubectl create --dry-run=server \
   -f lr-lab-pod-valid.yaml -o yaml
 ```
 
-Nếu request được chấp nhận, các giá trị `150m/300m` và `96Mi/192Mi` khai báo tường minh **không cần bị đổi thành defaults 100m/200m hoặc 64Mi/128Mi**.
+When accepted, the explicitly declared `150m/300m` and `96Mi/192Mi` values **should not be replaced by the `100m/200m` or `64Mi/128Mi` defaults**.
 
-### 12.10. Bảng kết quả đối chiếu
+### 12.10. Results Reference Table
 
-| Test | Tính chất đầu vào | Kết quả kỳ vọng | Ý nghĩa |
+| Test | Input Characteristic | Expected Result | Meaning |
 | --- | --- | --- | --- |
-| A — `lr-defaults` | Container không khai resources | **Allow**, output có defaults | Mutating defaulting |
-| B — `lr-max-rejected` | CPU request/limit vượt 500m | **Deny** | Container max |
-| C — `lr-ratio-rejected` | CPU ratio 5 dù limit bằng max | **Deny** | maxLimitRequestRatio |
+| A — `lr-defaults` | Container omits resources | **Allow**, output includes defaults | Mutating defaulting |
+| B — `lr-max-rejected` | CPU request/limit exceeds 500m | **Deny** | Container max |
+| C — `lr-ratio-rejected` | CPU ratio 5 even though limit equals max | **Deny** | `maxLimitRequestRatio` |
 | D — `lr-aggregate-rejected` | 3 app containers × 400m | **Deny** | Pod-level max |
-| E — `lr-pvc-valid` | Storage request 1Gi | **Allow** | PVC storage trong phạm vi |
+| E — `lr-pvc-valid` | Storage request 1Gi | **Allow** | PVC storage within range |
 | F — `lr-pvc-rejected` | Storage request 3Gi | **Deny** | PVC storage max |
-| G — `lr-explicit-valid` | Explicit requests/limits hợp lệ | **Allow** | Defaults không overwrite |
+| G — `lr-explicit-valid` | Valid explicit requests/limits | **Allow** | Defaults do not overwrite |
 
-Kết quả **thực tế** có thể chịu ảnh hưởng admission plugins khác, RBAC, webhook policies, namespace ownership hoặc phiên bản cluster. Chỉ kết luận nguyên nhân sau khi đọc thông báo server.
+**Actual** results may be affected by other admission plugins, RBAC, webhook policies, namespace ownership, or cluster version. Only conclude the root cause after reading the server message.
 
-### 12.11. Xác nhận lab không tạo Pods/PVC
+### 12.11. Verify the Lab Created No Pods/PVCs
 
 ```bash
 kubectl get pods -n limitrange-guardrail-lab
@@ -1556,89 +1556,89 @@ kubectl get persistentvolumeclaims -n limitrange-guardrail-lab
 kubectl get limitranges -n limitrange-guardrail-lab
 ```
 
-Nếu namespace mới tạo chỉ chứa LimitRange, bạn không nên thấy Pod/PVC nào được persist từ các bước dry-run. Không nhầm **response server dry-run** với tài nguyên đã tồn tại.
+If the newly created namespace holds only the LimitRange, you should see no persisted Pods or PVCs from the dry-run steps. Do not confuse a **server dry-run response** with an existing persisted resource.
 
-### 12.12. Dọn lab theo owner
+### 12.12. Owner-Aware Lab Cleanup
 
 ```bash
 kubectl delete -f lr-lab-limits.yaml
 
-# Chỉ khi namespace do bạn tạo riêng và không chứa resource của người khác:
+# Only if you created the namespace exclusively and it holds no one else's resources:
 kubectl delete namespace limitrange-guardrail-lab
 ```
 
-Không xóa namespace nếu không nắm ownership, không xóa các LimitRange/ResourceQuota của platform. Nếu bạn chỉ được cấp một namespace shared, cần dùng tên resource riêng và dọn đúng item theo quy trình owner.
+Do not delete a namespace if you do not own it, and never delete platform LimitRanges or ResourceQuotas. If you were assigned a shared namespace, use unique resource names and delete only your own items per owner procedures.
 
-### 12.13. Những gì lab **chưa** chứng minh
+### 12.13. What the Lab **Does Not** Prove
 
-- Không đo được CPU throttling hay OOM vì không chạy Pod thật.
-- Không chứng minh scheduler tìm được node, vì Pod không được persist.
-- Không chứng minh PVC được provision/Bound, vì chỉ dùng dry-run.
-- Không chứng minh ResourceQuota đủ cho workload thật khi namespace thay đổi theo thời gian.
-- Không chứng minh default policy phù hợp production SLO/chi phí.
-- Không chứng minh Pod mới và Pod cũ có requests giống nhau sau khi đổi LimitRange.
+- It does not measure CPU throttling or OOMs because no real Pods run.
+- It does not prove the scheduler can find a node, because Pods are not persisted.
+- It does not prove a PVC provisions or binds, because only dry-run is used.
+- It does not prove ResourceQuota is sufficient for real workloads as the namespace evolves over time.
+- It does not prove default policies match production SLOs or cost goals.
+- It does not prove new and old Pods share identical requests after a LimitRange change.
 
-Lab chỉ nhằm **quan sát admission defaulting và validation** theo policy per-object, an toàn trước khi đưa thay đổi vào GitOps/production.
+The lab only aims to **observe per-object admission defaulting and validation** safely before committing changes to GitOps/production.
 
-## 13. Troubleshooting: phân biệt lỗi LimitRange với quota và scheduler
+## 13. Troubleshooting: Distinguishing LimitRange Errors from Quota and Scheduler Errors
 
-### 13.1. Cây chẩn đoán
+### 13.1. Diagnostic Tree
 
 ```mermaid
 flowchart TD
-    A["Workload/PVC apply không đạt kỳ vọng"]
-    B{"API request được nhận,\nobject đã tồn tại?"}
-    C["Đọc response Forbidden/Invalid\nvà xác định admission policy"]
-    D{"Lỗi cụ thể từ LimitRanger?"}
+    A["Workload/PVC apply does not behave as expected"]
+    B{"API request accepted,\nobject already exists?"}
+    C["Read Forbidden/Invalid response\nand identify admission policy"]
+    D{"Specific error from LimitRanger?"}
     E["min/max/default/ratio,\nmultiple LimitRanges"]
-    F{"Vượt namespace ResourceQuota?"}
+    F{"Exceeded namespace ResourceQuota?"}
     G["ResourceQuota used/hard,\nrequests/limits, PVC counts"]
     H["RBAC, PodSecurity,\nwebhook, schema, dry-run"]
-    I{"Pod có Pending /\nPVC chưa Bound?"}
+    I{"Is Pod Pending /\nPVC Unbound?"}
     J["Scheduler, node allocatable,\nStorageClass/CSI, topology"]
     K["Kubelet/runtime/app:\nImagePull, CrashLoop, OOM"]
     A --> B
-    B -->|"Không"| C --> D
-    D -->|"Có"| E
-    D -->|"Không"| F
-    F -->|"Có"| G
-    F -->|"Không"| H
-    B -->|"Có"| I
-    I -->|"Có"| J
-    I -->|"Không"| K
+    B -->|"No"| C --> D
+    D -->|"Yes"| E
+    D -->|"No"| F
+    F -->|"Yes"| G
+    F -->|"No"| H
+    B -->|"Yes"| I
+    I -->|"Yes"| J
+    I -->|"No"| K
 ```
 
-Kết quả của câu hỏi đầu tiên cực kỳ quan trọng:
+The answer to the first question is decisive:
 
-- **Object chưa tồn tại** vì API server từ chối create: điều tra RBAC/admission/schema.
-- **Pod đã tồn tại nhưng Pending**: admission đã cho phép tạo Pod; xét scheduler/node constraints.
-- **PVC tồn tại nhưng Pending**: xét StorageClass/provisioner/PV/binding mode/topology.
-- **Pod chạy nhưng throttling/OOM**: xét limits và nhu cầu runtime, không chỉ sửa policy.
+- **Object does not exist** because the API server rejected creation: investigate RBAC/admission/schema.
+- **Pod exists yet stays Pending**: admission allowed Pod creation; check scheduler/node constraints.
+- **PVC exists yet stays Pending**: check StorageClass/provisioner/PV/binding mode/topology.
+- **Pod runs yet suffers throttling/OOM**: check limits and runtime demand rather than blindly altering policy.
 
-### 13.2. Các triệu chứng thường gặp
+### 13.2. Common Symptoms
 
-| Triệu chứng | Khả năng | Hướng kiểm tra |
+| Symptom | Likely Cause | Where to Check |
 | --- | --- | --- |
-| `maximum cpu usage per Container is ...` | Container CPU limit/request vượt `max` | Đọc giá trị đã khai/default trong Pod và LimitRange |
-| `minimum ...` | Request/limit dưới `min` | Kiểm tra unit `m`, `Mi` và defaultRequest |
-| `max limit to request ratio ...` | Limit/request vượt ratio | Tính đúng từng resource sau mutation |
-| `must specify ... requests/limits` | Quota/policy yêu cầu khai báo tài nguyên | ResourceQuota, LimitRange defaults, policy khác |
-| `exceeded quota` | Tổng namespace đã vượt `hard` | `kubectl describe resourcequota`, used/hard |
-| Pod thiếu `resources` nhưng vẫn có requests sau khi tạo | LimitRanger/admission mutation | So Git manifest và Pod spec |
-| Pod mới request khác Pod cũ | LimitRange thay sau khi Pod cũ tạo, admission/webhook mới | So Pod creation timestamps và resources |
-| HPA scale bất thường sau rollout | Requests của Pod mới đổi, CPU utilization denominator đổi | HPA metrics, Pod requests/usage, LimitRange changes |
-| VPA Pod update bị deny | VPA recommendation vượt LimitRange/Quota | VPA policy, Pod Events, LimitRange constraints |
-| `FailedScheduling: Insufficient cpu` | CPU requests không fit node | Node allocatable, scheduling constraints, Cluster Autoscaler |
-| `OOMKilled` | Memory limit/workload demand | Container status, memory usage, application behavior |
-| CPU throttling | CPU limit thấp so với nhu cầu burst | Runtime metrics, latency, limit sizing |
-| PVC size 3Gi bị reject | PVC `max.storage` nhỏ hơn request | `describe limitrange`, PVC manifest |
-| PVC được tạo nhưng không Bound | CSI/PV/StorageClass/topology khác vấn đề admission | PVC Events/StorageClass/CSI |
-| LimitRange mới không tác động Pod cũ | Admission không retroactive | Pod spec hiện có, rollout plan |
-| Defaults không như mong đợi | Có nhiều LimitRanges hoặc mutating webhook khác | Inventory policies trong namespace |
-| Client dry-run allow, server dry-run deny | Client không chạy server admission | Đọc lỗi server, không bypass |
-| `Forbidden: User cannot create limitranges` | RBAC thiếu quyền trên LimitRange | `kubectl auth can-i`, owner policy |
+| `maximum cpu usage per Container is ...` | Container CPU limit/request exceeds `max` | Compare declared/defaulted Pod values against LimitRange |
+| `minimum ...` | Request/limit below `min` | Check `m`, `Mi` units and `defaultRequest` |
+| `max limit to request ratio ...` | Limit/request exceeds ratio | Calculate per-resource ratio after mutation |
+| `must specify ... requests/limits` | Quota/policy requires explicit resource fields | ResourceQuota, LimitRange defaults, other policies |
+| `exceeded quota` | Namespace total exceeded `hard` | `kubectl describe resourcequota`, used/hard |
+| Pod omitted `resources` yet received requests after creation | LimitRanger/admission mutation | Compare Git manifest vs. Pod spec |
+| New Pods have different requests than old Pods | LimitRange changed after old Pods were created, or new admission/webhook | Compare Pod creation timestamps and resources |
+| HPA scales strangely after rollout | New Pods have different requests; CPU utilization denominator changed | HPA metrics, Pod requests/usage, LimitRange history |
+| VPA Pod update denied | VPA recommendation exceeds LimitRange/Quota | VPA policy, Pod Events, LimitRange constraints |
+| `FailedScheduling: Insufficient cpu` | CPU requests do not fit any node | Node allocatable, scheduling constraints, Cluster Autoscaler |
+| `OOMKilled` | Memory limit / workload demand | Container status, memory usage, app behavior |
+| CPU throttling | CPU limit too low for burst demand | Runtime metrics, latency, limit sizing |
+| 3Gi PVC rejected | PVC `max.storage` smaller than request | `describe limitrange`, PVC manifest |
+| PVC created yet stays Unbound | CSI/PV/StorageClass/topology, not an admission issue | PVC Events/StorageClass/CSI |
+| New LimitRange has no effect on old Pods | Admission is not retroactive | Existing Pod specs, rollout plan |
+| Defaults differ from expectations | Multiple LimitRanges or another mutating webhook | Inventory all policies in namespace |
+| Client dry-run allows, server dry-run denies | Client does not execute server admission | Read server error; do not bypass |
+| `Forbidden: User cannot create limitranges` | RBAC lacks LimitRange permissions | `kubectl auth can-i`, owner policy |
 
-### 13.3. Lệnh quan sát theo quyền
+### 13.3. Permission-Scoped Observation Commands
 
 ```bash
 kubectl config current-context
@@ -1656,7 +1656,7 @@ kubectl get events -n YOUR_NAMESPACE \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Với HPA/Pod runtime:
+For HPA/Pod runtime:
 
 ```bash
 kubectl get hpa -n YOUR_NAMESPACE
@@ -1665,62 +1665,62 @@ kubectl top pods -n YOUR_NAMESPACE
 kubectl describe pod POD_NAME -n YOUR_NAMESPACE
 ```
 
-`kubectl top` có thể thiếu Metrics Server hoặc bị RBAC từ chối. **Không yêu cầu cluster-admin** chỉ để đọc một chỉ số cho lab. Dùng monitoring nguồn được phê duyệt.
+`kubectl top` may fail if Metrics Server is absent or RBAC denies access. **Do not request `cluster-admin`** just to read one metric for a lab. Use approved monitoring sources.
 
-### 13.4. Từ chối vì giới hạn request hoặc limit?
+### 13.4. Rejected for Request or Limit?
 
-Khi thấy message dạng:
+When you see a message like:
 
 ```text
 maximum cpu usage per Container is 500m, but limit is 800m
 ```
 
-không nên chỉ xem `requests.cpu`. LimitRanger có thể kiểm tra nhiều trường: `requests`, `limits`, `maxLimitRequestRatio` và tổng resource ở mức Pod. Có thể giá trị **do admission default** chứ không phải do Git manifest khai báo.
+do not inspect `requests.cpu` alone. LimitRanger can check multiple fields: `requests`, `limits`, `maxLimitRequestRatio`, and Pod-level totals. The offending value might even come from **admission defaults** rather than the Git manifest.
 
-Quy trình:
+Procedure:
 
-1. Đọc message đầy đủ.
-2. Đọc LimitRange theo namespace và mọi item `Container`/`Pod`.
-3. Kiểm tra resources của **từng container** trong PodTemplate.
-4. Dùng server-side dry-run để xem defaults nếu request được allow; nếu denied, so trực tiếp input với policy và kiểm tra webhooks/defaulting khác.
-5. Sửa request/limit có chủ đích theo profile tải và SLO.
+1. Read the full error message.
+2. Inspect the namespace LimitRange and every `Container`/`Pod` item.
+3. Check the resources of **every container** in the PodTemplate.
+4. Use server-side dry-run to inspect defaults if allowed; if denied, compare your input directly against policies and check for other webhooks/defaulting.
+5. Adjust requests/limits deliberately based on load profile and SLOs.
 
-Đừng chỉ “đặt max cao hơn” khi nguyên nhân là request quá thấp và ratio vượt ngưỡng.
+Do not simply “raise `max`” when the true cause is an overly low request tripping the ratio cap.
 
-### 13.5. Vượt quota không phải vượt per-object max
+### 13.5. Exceeding Quota Is Not Exceeding Per-Object Max
 
-Giả sử:
+Suppose:
 
 ```text
 Container LimitRange max.cpu = 500m
-Pod mới request.cpu = 100m
-ResourceQuota requests.cpu used = 3,95 CPU
+New Pod request.cpu = 100m
+ResourceQuota requests.cpu used = 3.95 CPU
 ResourceQuota requests.cpu hard = 4 CPU
 ```
 
-Pod mới request `100m` làm tổng `4,05 CPU > 4 CPU`: bị quota từ chối dù từng container chỉ cần 100m. Đó là **namespace budget exhaustion**.
+The new Pod's `100m` request pushes total to `4.05 CPU > 4 CPU`: it is rejected by quota even though a single container only asks for 100m. That is **namespace budget exhaustion**.
 
-Hướng xử lý:
+Next steps:
 
-- Có Pods/Jobs không cần nữa nhưng vẫn giữ requests?
-- Replica count và HPA min/max có vượt ngân sách?
-- VPA có tăng requests so với trước?
-- Có namespace quota policy được platform cấp quá thấp so với yêu cầu?
-- Có sai unit làm quota `used` tăng bất ngờ?
+- Are obsolete Pods/Jobs still holding requests?
+- Do replica counts and HPA min/max exceed the budget?
+- Did VPA increase requests compared to before?
+- Was the namespace quota set too low by platform for actual needs?
+- Did a unit typo unexpectedly inflate `used`?
 
-Không tăng ResourceQuota nếu node pool không có capacity, ngân sách cloud không được duyệt hoặc workload thực chưa sizing.
+Do not increase ResourceQuota if the node pool lacks capacity, cloud budget is unapproved, or workloads remain unsized.
 
-### 13.6. Deployment apply thành công nhưng Pods bị `FailedCreate`
+### 13.6. Deployment Apply Succeeds While Pods Hit `FailedCreate`
 
-Một Deployment có thể được API server chấp nhận vì LimitRange match **Pod creation** do ReplicaSet controller thực hiện, không nhất thiết kiểm tra toàn bộ PodTemplate ở bước Deployment admission.
+A Deployment can be accepted by the API server because LimitRange checks **Pod creation** performed by the ReplicaSet controller, and does not necessarily validate the full PodTemplate during Deployment admission.
 
 ```text
-Developer create Deployment  → success
-ReplicaSet create Pods       → admission LimitRanger deny
+Developer creates Deployment → success
+ReplicaSet creates Pods      → LimitRanger admission denies
 Deployment available replicas=0
 ```
 
-Kiểm tra:
+Inspect:
 
 ```bash
 kubectl get deployments,replicasets,pods -n YOUR_NAMESPACE
@@ -1732,111 +1732,111 @@ kubectl get events -n YOUR_NAMESPACE \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu ReplicaSet Events báo lỗi `exceeded quota` hoặc vi phạm LimitRange, sửa **Deployment PodTemplate** và pipeline nguồn. **Đừng sửa trực tiếp một Pod do Deployment quản lý** rồi mong rollout kế tiếp giữ thay đổi.
+If ReplicaSet Events report `exceeded quota` or a LimitRange violation, fix the **Deployment PodTemplate** and upstream pipeline. **Never edit a Deployment-managed Pod directly** expecting future rollouts to retain the change.
 
-### 13.7. LimitRange làm Pod Pending sau khi được chấp nhận?
+### 13.7. Can LimitRange Cause a Pod to Go Pending After Acceptance?
 
-Một Pod với request CPU cao hơn sau defaults vẫn có thể **pass admission** nếu request <= `max`; nhưng node không đủ capacity để schedule.
+A Pod whose CPU request increases after defaults can still **pass admission** if `request <= max`, yet fail to schedule because nodes lack capacity.
 
 ```text
 Container max.cpu=1000m
 Container defaultRequest.cpu=800m
-Node còn allocatable CPU=400m cho Pod mới
+Node remaining allocatable CPU=400m for new Pod
 
-Admission: có thể allow 800m (trong max).
-Scheduler: không fit node có 400m available.
+Admission: may allow 800m (within max).
+Scheduler: cannot fit a node with 400m available.
 ```
 
-Lúc này `FailedScheduling` là tín hiệu scheduler. Có thể cần điều chỉnh requests dựa trên demand, giảm đồng thời Pods, mở rộng node pool có kiểm soát hoặc sửa affinity/taints, **không chỉ đổi max**.
+Here `FailedScheduling` is a scheduler signal. You may need to adjust requests based on demand, reduce Pod concurrency, scale node pools in a controlled manner, or fix affinity/taints—**not merely alter `max`**.
 
-### 13.8. Hai LimitRanges có defaults khác nhau
+### 13.8. Two LimitRanges With Conflicting Defaults
 
-Nếu:
+If:
 
 ```text
 LimitRange A default.cpu=200m
 LimitRange B default.cpu=500m
 ```
 
-không có quy tắc đáng tin để nói A chắc chắn luôn thắng B. Trong môi trường nhiều controllers, Pod của hai thời điểm có thể có resource values khác ý định của team.
+there is no reliable rule guaranteeing A always overrides B. In an environment with multiple controllers, Pods created at different times can receive unexpected resource values.
 
-Ưu tiên:
+Prioritize:
 
-1. Inventory policy/owners.
-2. Tạo một nguồn defaults được phê duyệt.
-3. Kiểm tra policies conflict.
-4. Canary Pod bằng server dry-run.
-5. Rollout/chỉnh GitOps manifests nếu cần.
+1. Inventory policies and owners.
+2. Establish a single approved source of defaults.
+3. Check for conflicting policies.
+4. Canary Pods via server dry-run.
+5. Roll out/update GitOps manifests if needed.
 
-**Không xóa bừa** một LimitRange chưa rõ owner để “giải quyết ngẫu nhiên”.
+**Do not blindly delete** a LimitRange with an unknown owner just to “fix randomness.”
 
-## 14. Thiết kế LimitRange cho môi trường thật
+## 14. Designing LimitRange for Real Environments
 
-### 14.1. Bắt đầu bằng đo đạc và phân loại workload
+### 14.1. Start with Measurements and Workload Classification
 
-Không nên thiết kế policy dựa trên một con số duy nhất cho mọi namespace. Tập hợp:
+Do not build policy around one arbitrary number for every namespace. Gather:
 
-| Nhóm workload | Dữ liệu nên xem | Hướng policy |
+| Workload Group | Data to Review | Policy Direction |
 | --- | --- | --- |
-| API stateless | CPU p95, latency, rps, memory working set, HPA target | Requests ổn định và limits không làm throttling quá mức |
-| Batch/Job | CPU burst, runtime, concurrency, retry cost | Ratio/limits cho burst có kiểm soát, quota tổng Job |
-| JVM app | Heap, non-heap, GC, OOM, startup spike | Memory margin phù hợp thay vì default quá nhỏ |
-| Service mesh sidecar | Sidecar requests/limits, network overhead | Tính cả tài nguyên agent/injection |
-| Data/stateful app | PVC size/growth, backup/RPO, IOPS, storage topology | PVC bounds và quota storage có kế hoạch |
-| Sandbox dev/test | Chi phí, môi trường dùng ngắn, TTL | Defaults nhỏ, per-object max vừa phải, namespace quota |
-| Platform/system | Critical components, priority, availability | Chính sách tách biệt, không copy sandbox limits |
+| Stateless API | CPU p95, latency, RPS, memory working set, HPA target | Stable requests and limits that do not over-throttle |
+| Batch/Job | CPU bursts, runtime, concurrency, retry cost | Controlled burst ratios/limits, total Job quota |
+| JVM app | Heap, non-heap, GC, OOMs, startup spike | Sufficient memory margin instead of tiny defaults |
+| Service mesh sidecar | Sidecar requests/limits, network overhead | Include agent/injected container resources |
+| Data/stateful app | PVC size/growth, backup/RPO, IOPS, storage topology | Planned PVC bounds and storage quotas |
+| Dev/test sandbox | Cost, short lifespan, TTL | Small defaults, moderate per-object max, namespace quota |
+| Platform/system | Critical components, priority, availability | Separate policy; do not copy sandbox limits |
 
-Mục tiêu của LimitRange không phải “làm mọi Pod nhỏ nhất có thể”, mà là **tránh những cấu hình tài nguyên phi lý** và cho workload hợp lệ một đường chạy có thể dự đoán.
+The goal of LimitRange is not “make every Pod as tiny as possible,” but rather **preventing absurd resource configurations** and giving valid workloads a predictable runway.
 
-### 14.2. Chọn defaultRequest và default từ đo đạc
+### 14.2. Choosing `defaultRequest` and `default` from Measurements
 
-Ví dụ:
+Example:
 
 ```text
-API bình thường:
+Normal API:
   CPU usage p50 = 60m
   CPU usage p95 = 180m
   Memory working set = 90Mi
 
-Policy gợi ý để bắt đầu test:
+Suggested starting policy for testing:
   request.cpu = 100m
   limit.cpu   = 400m
   request.memory = 128Mi
   limit.memory   = 256Mi
 ```
 
-Đây **chỉ là ví dụ thiết kế**, không đủ để xác nhận production. Cần test request rate/latency, GC, throttling, OOM, CPU bursts, node overcommit, cost và HPA behavior trước khi áp. CPU limit có thể không được chọn trong một số môi trường/cấu hình vì throttling; policy LimitRange nên phản ánh lựa chọn tổ chức thay vì bắt mọi container có limit CPU.
+This is **only a design example**, not production validation. Test request rate/latency, GC, throttling, OOMs, CPU bursts, node overcommit, cost, and HPA behavior before enforcing. CPU limits may be omitted in certain environments/configurations due to throttling; LimitRange policies should reflect organizational architecture rather than forcing CPU limits on every container.
 
-### 14.3. LimitRange không thể thay thế sizing của từng ứng dụng
+### 14.3. LimitRange Cannot Replace Per-Application Sizing
 
-Một default giúp ứng dụng **không khai** resources vẫn có giá trị nào đó. Nhưng nếu API server tự điền mà developer không biết, họ có thể tưởng ứng dụng có đủ memory cho peak.
+A default gives an application that **omits** resources some baseline values. However, if the API server fills them silently without developer awareness, teams may assume the app has enough memory for peaks.
 
-Khuyến nghị:
+Recommendations:
 
-- Trong sandbox, defaults giúp khởi đầu dễ hơn.
-- Trong staging/prod, ưu tiên manifests/GitOps khai báo requests/limits minh bạch.
-- LimitRange làm **guardrail**, không phải nguồn sizing duy nhất.
-- Có ngoại lệ được quản lý cho workload lớn/đặc thù.
-- Review thay đổi defaults như thay đổi hành vi scheduling/HPA.
+- In sandboxes, defaults ease getting started.
+- In staging/prod, prefer manifests/GitOps with explicit requests/limits.
+- Treat LimitRange as a **guardrail**, not the sole sizing source.
+- Provide managed exceptions for large or specialized workloads.
+- Review default changes as changes to scheduling and HPA behavior.
 
-### 14.4. Chọn `maxLimitRequestRatio` theo loại tài nguyên
+### 14.4. Choosing `maxLimitRequestRatio` per Resource Type
 
-CPU ratio lớn có thể cho phép burst hơn nhưng dễ khiến node runtime tranh CPU khi nhiều workloads đồng thời burst. Memory ratio lớn có thể khiến Pod có memory limit cao so với request, tăng áp lực memory overcommit khi nhiều Pods cùng tăng usage.
+A high CPU ratio allows bursting yet risks node runtime CPU contention if many workloads burst simultaneously. A high memory ratio lets Pods have high memory limits relative to requests, increasing memory overcommit risk when multiple Pods grow usage at once.
 
-Không mặc định ratio giống nhau:
+Do not assume identical ratios:
 
 ```yaml
-# MINH HỌA lựa chọn cần được chứng minh bằng số liệu.
+# ILLUSTRATIVE choice requiring data validation.
 maxLimitRequestRatio:
   cpu: "5"
   memory: "2"
 ```
 
-Một namespace latency-sensitive hoặc workload JVM có thể cần thiết kế khác, không có ratio “thần kỳ” cho mọi trường hợp.
+A latency-sensitive namespace or JVM workload may need a different design; there is no “magic” ratio for every case.
 
-### 14.5. Thiết kế policy theo namespace ownership
+### 14.5. Designing Policies Around Namespace Ownership
 
-Ví dụ:
+Example:
 
 ```text
 Namespace team-a-dev
@@ -1851,334 +1851,330 @@ Namespace team-a-prod
 
 Namespace platform-system
   owner=platform
-  policy riêng, không copy sandbox defaults
+  dedicated policy, never copy sandbox defaults
 ```
 
-Phạm vi namespace tách biệt là điều kiện quan trọng, nhưng cần phối hợp RBAC, Pod Security và cloud/network isolation. Quyền sửa `LimitRange` có thể tác động tới việc workload khác **được tạo hay bị từ chối**, do đó nên do owner/platform quản lý.
+Clear namespace boundaries are important, though they must work alongside RBAC, Pod Security, and cloud/network isolation. Permission to modify `LimitRange` controls whether other workloads **are accepted or rejected**, so it should belong to the owner/platform.
 
-### 14.6. Ai có quyền chỉnh LimitRange?
+### 14.6. Who Should Be Permitted to Edit LimitRange?
 
-Một principal có quyền:
+A principal holding:
 
 ```text
 create/update/patch/delete limitranges
 ```
 
-trong namespace có thể thay chính sách sizing/admission của workloads trong đó. Hành vi nguy hiểm:
+in a namespace can alter sizing and admission policies for workloads inside it. Dangerous actions include:
 
-- Xóa LimitRange để bỏ giới hạn mặc định và max.
-- Đặt max quá thấp khiến rollout bị chặn.
-- Đặt default request quá cao khiến quota nhanh hết.
-- Làm defaultRequest/limit mâu thuẫn gây FailedCreate hàng loạt.
+- Deleting LimitRange to remove defaults and max caps.
+- Setting `max` so low that rollouts are blocked.
+- Setting `defaultRequest` so high that quota drains prematurely.
+- Creating conflicting `defaultRequest`/limits causing widespread `FailedCreate`.
 
-**RBAC review phải xem quyền quản lý LimitRange**, không chỉ quyền sửa Deployment/Pod. Quản lý policy trong GitOps/IaC với protected branches, approvals, change history và audit.
+**RBAC reviews must cover LimitRange management permissions**, not just Deployment/Pod permissions. Manage policies in GitOps/IaC with protected branches, approvals, change history, and audits.
 
-### 14.7. Cân nhắc namespace/system workloads khi rollout
+### 14.7. Consider Namespace/System Workloads During Rollout
 
-Không áp default CPU/memory sandbox lên:
+Never apply sandbox CPU/memory defaults to:
 
-- CoreDNS hoặc các hệ thống cluster networking quan trọng.
-- Admission webhook/control plane support workloads.
+- CoreDNS or critical cluster networking systems.
+- Admission webhook/control-plane support workloads.
 - CSI/CNI/node agents.
-- Monitoring và log ingestion services.
-- Các controller đặc thù có resource needs riêng.
+- Monitoring and log ingestion services.
+- Specialized controllers with distinct resource requirements.
 
-Mỗi môi trường có critical services và capacity constraints riêng. Nếu policy mới khiến Pod hệ thống không tạo được, nó có thể làm **cluster recovery** khó khăn đúng lúc sự cố.
+Each environment has critical services and capacity constraints. If a new policy prevents system Pods from being created, it can hinder **cluster recovery** right during an incident.
 
-### 14.8. Canaries, rollback và nguồn chân lý
+### 14.8. Canaries, Rollback, and Source of Truth
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. **Inventory** workloads/requests/limits/quota hiện tại trong namespace.
-2. **Đo** CPU/memory/storage usage và tình huống peak.
-3. **Thiết kế** min/max/defaultRequest/default/ratio nhất quán.
-4. **Test bằng server-side dry-run** với Pod có đủ/thiếu resources, ratio max, init/sidecars và PVC.
-5. **Canary** trên namespace không chứa workload production.
-6. **Apply qua GitOps/IaC** sau review owner/security/platform.
-7. **Theo dõi** FailedCreate, quota used/hard, Pending Pods, HPA/VPA, OOM, CPU throttling và PVC failures.
-8. **Mở rộng scope** sau khi xác minh không gây regression.
-9. **Rollback** policy nếu cần và review các Pod đã được tạo với defaults trong thời gian policy mới có hiệu lực.
+1. **Inventory** current workloads/requests/limits/quotas in the namespace.
+2. **Measure** CPU/memory/storage usage and peak scenarios.
+3. **Design** consistent min/max/defaultRequest/default/ratio values.
+4. **Test via server-side dry-run** using Pods with/without resources, max ratios, init/sidecars, and PVCs.
+5. **Canary** in a namespace without production workloads.
+6. **Apply via GitOps/IaC** after owner/security/platform review.
+7. **Monitor** `FailedCreate`, quota used/hard, Pending Pods, HPA/VPA, OOMs, CPU throttling, and PVC failures.
+8. **Expand scope** after confirming no regressions.
+9. **Roll back** the policy if needed and review Pods created with defaults while the new policy was active.
 
-Rollback file LimitRange **không tự rollback resources đã được admission gắn vào Pod cũ**. Nếu phải khôi phục workload, cần kế hoạch rollout/Pod lifecycle và đủ capacity.
+Rolling back a LimitRange file **does not automatically roll back resources injected by admission into existing Pods**. Restoring workloads requires a rollout/Pod lifecycle plan and adequate capacity.
 
-## 15. Những tình huống thực tế cần suy luận
+## 15. Practical Scenarios Requiring Reasoning
 
-### 15.1. API nhàn rỗi nhưng HPA scale-out quá sớm
+### 15.1. Idle API Yet HPA Scales Out Prematurely
 
-**Bối cảnh:** HPA dùng CPU `averageUtilization: 60`, CPU request mặc định của Pod giảm từ `200m` xuống `100m` sau khi LimitRange đổi; CPU usage thực mỗi Pod khoảng `90m`.
+**Context:** HPA uses CPU `averageUtilization: 60`, Pod default CPU request drops from `200m` to `100m` after a LimitRange update; actual CPU usage per Pod is around `90m`.
 
 ```text
-Với request 200m: CPU utilization = 45%
-Với request 100m: CPU utilization = 90%
+With 200m request: CPU utilization = 45%
+With 100m request: CPU utilization = 90%
 ```
 
-**Hệ quả:** HPA có thể đề xuất tăng replica dù traffic chưa tăng, do utilization denominator thay đổi. Cần kiểm tra Pod requests thực, rollout thời điểm tạo Pod và HPA metrics trước khi sửa target hay maxReplicas.
+**Consequence:** HPA may request extra replicas even though traffic did not rise, because the utilization denominator shrank. Check actual Pod requests, Pod rollout times, and HPA metrics before changing target or `maxReplicas`.
 
-### 15.2. Worker batch cần CPU burst
+### 15.2. Batch Worker Needs CPU Bursts
 
-**Bối cảnh:** batch worker thường dùng 100m nhưng khi xử lý lô dữ liệu cần burst 600m. Namespace LimitRange CPU max 300m.
+**Context:** a batch worker normally uses 100m yet bursts to 600m during batch runs. The namespace LimitRange CPU max is 300m.
 
-**Lựa chọn:** đo lượng công việc/SLO/cost, xác định quyền thay đổi workload limits trong sandbox riêng hoặc chấp nhận longer runtime. Không nâng max lên nhiều CPU mà bỏ qua node/quota. Có thể thiết kế namespace/policy riêng cho batch jobs.
+**Options:** measure workload/SLO/cost, check permissions to adjust limits in a separate sandbox, or accept longer runtime. Do not raise `max` to multiple CPUs while ignoring nodes/quotas. You can design a dedicated namespace/policy for batch jobs.
 
-### 15.3. JVM Pod liên tục OOMKilled dù LimitRange hợp lệ
+### 15.3. JVM Pod Repeatedly `OOMKilled` Despite Valid LimitRange
 
-**Bối cảnh:** default memory limit `128Mi`, app JVM thực cần heap/native memory tổng vượt mức này.
+**Context:** default memory limit is `128Mi`, while the JVM app's combined heap and native memory exceeds that level.
 
-**Hệ quả:** Pod được admission allow nhưng runtime OOM. Sửa sizing của ứng dụng và memory limit/requests có chủ đích, xem GC logs/OOM metrics, không kết luận LimitRange admission bị lỗi.
+**Consequence:** admission allows the Pod, yet runtime triggers OOM. Fix application sizing and memory limits/requests deliberately using GC logs/OOM metrics; do not blame LimitRange admission.
 
-### 15.4. PVC request vượt max nhưng storage quota còn dư
+### 15.4. PVC Request Exceeds Max While Storage Quota Has Room
 
-**Bối cảnh:** ResourceQuota storage còn `30Gi`, LimitRange cho mỗi PVC tối đa `2Gi`, app cần một PVC `5Gi`.
+**Context:** ResourceQuota storage has `30Gi` left, LimitRange caps each PVC at `2Gi`, and the app needs one `5Gi` PVC.
 
-**Diễn giải:** Dư quota tổng **không** làm hợp lệ một PVC vượt per-object max. Cần approved exception/policy theo application/class hoặc thiết kế storage phù hợp; không ghép nhiều PVC một cách tùy tiện nếu ứng dụng yêu cầu một filesystem riêng nhất quán.
+**Interpretation:** leftover aggregate quota **does not** validate a PVC exceeding the per-object max. Request an approved exception/policy per application/class or design appropriate storage; do not awkwardly split across multiple PVCs if the app needs one consistent filesystem.
 
-### 15.5. Nhiều PVC nhỏ hợp lệ nhưng namespace hết quota
+### 15.5. Many Small Valid PVCs Exhaust Namespace Quota
 
-**Bối cảnh:** Mỗi PVC là `500Mi`, đều dưới max `2Gi`; namespace quota tối đa 10 PVC và đã có 10.
+**Context:** each PVC is `500Mi`, well below the `2Gi` max; namespace quota allows at most 10 PVCs and 10 already exist.
 
-**Hệ quả:** PVC tiếp theo bị quota từ chối. Dọn tài nguyên không dùng theo đúng reclaim policy, hoặc xin tăng quota có ngân sách/owner; không sửa LimitRange vì không liên quan số PVC.
+**Consequence:** the next PVC is rejected by quota. Clean up unused resources under the proper reclaim policy, or request a quota increase with budget/owner approval; do not edit LimitRange since it does not govern PVC count.
 
-### 15.6. Team thêm sidecar và Pod vượt Pod max
+### 15.6. Team Adds a Sidecar and Pod Exceeds Pod Max
 
-**Bối cảnh:** Pod app dùng request `800m`, sidecar mới cần `300m`, Pod max CPU `1`.
+**Context:** app Pod uses `800m` request, a new sidecar needs `300m`, and Pod max CPU is `1`.
 
 ```text
 800m + 300m = 1100m > 1000m
 ```
 
-**Hệ quả:** Pod mới có thể bị admission deny dù app container tự nó không vượt per-container max. Cần xét sidecar sizing và Pod-level policy; server-side dry-run Pod thật sau injection khi có thể.
+**Consequence:** new Pods can be denied at admission even though the app container itself fits per-container max. Review sidecar sizing and Pod-level policy; run server-side dry-run on the post-injection Pod where possible.
 
-### 15.7. Team đổi LimitRange nhưng rolling update tắc
+### 15.7. Team Changes LimitRange and Rolling Update Stalls
 
-**Bối cảnh:** Defaults tăng CPU request mỗi Pod từ 100m lên 400m, node pool không có capacity cho surge Pods.
+**Context:** defaults raise CPU request per Pod from 100m to 400m, and the node pool lacks capacity for surge Pods.
 
-**Hệ quả:** ReplicaSet tạo Pod mới được admission allow nhưng scheduler FailedScheduling; Deployment rollout không hoàn tất. Cần xem node allocatable, rollout maxSurge/maxUnavailable, quota, PDB và autoscaler; không đổ lỗi LimitRange check.
+**Consequence:** ReplicaSet Pod creation passes admission yet hits scheduler `FailedScheduling`; Deployment rollout stalls. Inspect node allocatable, rollout `maxSurge`/`maxUnavailable`, quota, PDB, and autoscaler; do not blame LimitRange validation.
 
-### 15.8. Nhiều LimitRanges cùng default memory
+### 15.8. Multiple LimitRanges Set Different Default Memory
 
-**Bối cảnh:** Một LimitRange đặt memory limit 128Mi, một LimitRange khác đặt 256Mi. Những Pods mới có thể xuất hiện resource values khác kỳ vọng.
+**Context:** one LimitRange sets memory limit 128Mi while another sets 256Mi. New Pods receive unexpected resource values.
 
-**Hành động:** Inventory tất cả LimitRanges trong namespace, giảm trùng defaults và test admission sau thay đổi. Không chọn “file tên A sẽ chạy trước B” làm cơ chế precedence.
+**Action:** inventory all LimitRanges in the namespace, eliminate duplicate defaults, and test admission after changes. Do not rely on “file named A runs before B” as precedence.
 
-### 15.9. Quota yêu cầu resource fields nhưng app không khai
+### 15.9. Quota Requires Resource Fields While App Omits Them
 
-**Bối cảnh:** Namespace có `requests.cpu` và `limits.memory` quota; app YAML không khai resources.
+**Context:** namespace has `requests.cpu` and `limits.memory` quotas; app YAML omits `resources`.
 
-**Lựa chọn:** Dùng LimitRange defaults nếu chính sách tổ chức cho phép, hoặc yêu cầu khai requests/limits tường minh qua validation/GitOps. Kiểm tra kết quả server-side dry-run và quota budget.
+**Options:** use LimitRange defaults if organizational policy permits, or require explicit requests/limits via validation/GitOps. Verify server-side dry-run output and quota budget.
 
-### 15.10. PVC đã Bound không tự co khi policy đổi
+### 15.10. Bound PVC Does Not Shrink When Policy Changes
 
-**Bối cảnh:** PVC 10Gi đã Bound, admin hạ LimitRange max.storage còn 2Gi.
+**Context:** a 10Gi PVC is Bound, and the admin lowers LimitRange `max.storage` to 2Gi.
 
-**Kết luận:** Policy không tự co PVC/PV hay xóa dữ liệu. Những yêu cầu mới và operations được admission kiểm tra theo policy; storage migration/reclaim phải có kế hoạch riêng. Không khẳng định đổi LimitRange là phương pháp giải phóng storage.
+**Conclusion:** the policy does not shrink existing PVCs/PVs or delete data. New requests and operations are evaluated under current policy; storage migration/reclaim requires its own plan. Never claim changing LimitRange frees existing storage.
 
-### 15.11. Một “default CPU limit” nhỏ làm SLO xấu đi
+### 15.11. Tiny “Default CPU Limit” Degrades SLO
 
-**Bối cảnh:** API không khai CPU limits; LimitRange tự gắn `100m`. Ứng dụng trước đó có thể burst vài trăm millicores để xử lý peak.
+**Context:** an API omits CPU limits; LimitRange attaches `100m`. Previously the app could burst several hundred millicores during peaks.
 
-**Hệ quả:** CPU throttling tăng, p95 latency và backlog xấu dù CPU usage dashboard không cao. Cần kiểm tra throttling metrics, request/limit và SLO; chọn policy CPU limit phù hợp kiến trúc.
+**Consequence:** CPU throttling rises, degrading p95 latency and backlogs even though CPU dashboards look low. Check throttling metrics, requests/limits, and SLOs; pick a CPU limit policy suited to your architecture.
 
-### 15.12. Pod có init container dùng nhiều tài nguyên
+### 15.12. Pod Has a Resource-Intensive Init Container
 
-**Bối cảnh:** app container dùng 200m, init container chạy migration cần 1 CPU trong thời gian khởi động.
+**Context:** app container uses 200m, while a migration init container needs 1 CPU during startup.
 
-**Rủi ro:** Với per-container max nhỏ, init container có thể bị admission chặn; với Pod-level max cần xét effective Pod resources và tính không đồng thời giữa init/app. Đừng cộng máy móc tổng init và app khi tính scheduling; dùng Kubernetes semantics theo phiên bản và server dry-run/Events.
+**Risk:** a small per-container max can block the init container at admission; with Pod-level max, account for effective Pod resources and non-concurrency between init and app containers. Do not blindly sum init and app containers for scheduling; follow Kubernetes version semantics and check server dry-run/Events.
 
-### 15.13. HPA tăng replicas khiến namespace hết quota
+### 15.13. HPA Scales Replicas and Exhausts Namespace Quota
 
-**Bối cảnh:** HPA maxReplicas=30, mỗi Pod sau LimitRange có CPU request 200m, namespace ResourceQuota `requests.cpu=4`.
+**Context:** HPA `maxReplicas=30`, each Pod post-LimitRange has a 200m CPU request, and namespace ResourceQuota `requests.cpu=4`.
 
 ```text
 30 × 200m = 6000m = 6 CPU requests
-6 CPU > quota 4 CPU
+6 CPU > 4 CPU quota
 ```
 
-HPA có thể muốn 30 replicas nhưng Pods mới bị quota từ chối; HPA desired replicas không đồng nghĩa tất cả Pods được tạo/Ready. Cần căn HPA limits, quota và node capacity theo budget.
+HPA may ask for 30 replicas yet new Pods are rejected by quota; HPA desired replicas does not mean all Pods are created/Ready. Align HPA limits, quotas, and node capacity with budgets.
 
-### 15.14. VPA recommendation cao hơn per-container max
+### 15.14. VPA Recommendation Exceeds Per-Container Max
 
-**Bối cảnh:** VPA đề xuất CPU request 800m, LimitRange max.cpu 500m.
+**Context:** VPA recommends an 800m CPU request while LimitRange `max.cpu` is 500m.
 
-**Rủi ro:** VPA update/recreate có thể tạo Pod không được admission chấp nhận, hoặc recommendation không được áp theo policy. Cần đồng bộ VPA minAllowed/maxAllowed với LimitRange và quota, không tăng cluster-wide max tùy tiện.
+**Risk:** VPA updates/recreations may create Pods rejected by admission, or recommendations fail to apply per policy. Synchronize VPA `minAllowed/maxAllowed` with LimitRange and quotas rather than raising cluster-wide max arbitrarily.
 
-### 15.15. Policy tự điền resources khiến GitOps drift khó diễn giải
+### 15.15. Policy-Populated Resources Obscure GitOps Drift
 
-**Bối cảnh:** Pod manifest ở Git không chứa resources, Pod thực có requests/limits từ admission.
+**Context:** the Pod manifest in Git omits `resources`, while the live Pod has requests/limits added by admission.
 
-**Diễn giải:** Đây có thể là API mutation bình thường, không phải user tự chỉnh Deployment. Khi so source of truth với Pod cuối:
+**Interpretation:** this can be normal API mutation rather than manual user edits to the Deployment. When comparing the source of truth against the live Pod:
 
 ```text
 Git Deployment PodTemplate
-  → Admission khi Deployment create/update
-  → ReplicaSet tạo Pod
-  → LimitRanger/admission mutate Pod resources
-  → Pod spec được lưu
+  → Admission on Deployment create/update
+  → ReplicaSet creates Pod
+  → LimitRanger/admission mutates Pod resources
+  → Pod spec persisted
 ```
 
-Quản trị GitOps nên phân biệt **server-side defaults/admission mutation** với drift do actor ngoài ý muốn, nhưng vẫn khuyến khích resources tường minh trong manifest production.
+GitOps governance should distinguish **server-side defaults/admission mutation** from unintended actor drift, while still encouraging explicit resources in production manifests.
 
-## 16. Những ngộ nhận phổ biến
+## 16. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “LimitRange là quota tổng của namespace.” | LimitRange đặt defaults/constraints theo Container, Pod hoặc PVC; ResourceQuota quản lý tổng ngân sách. |
-| “Giới hạn 500m/container tức namespace không dùng quá 500m.” | Nhiều containers/replicas có thể cộng requests vượt con số đó. |
-| “`defaultRequest` bằng `min`.” | Default điền khi thiếu; min là ngưỡng admission validation. |
-| “`default` là CPU request mặc định.” | `default` biểu diễn limit mặc định cho container; `defaultRequest` là request mặc định. |
-| “Min/max tự sửa resource về ngưỡng hợp lệ.” | Vi phạm thường bị admission từ chối, không được tự clamp đến max/min. |
-| “Ratio là limit chia CPU usage thực.” | `maxLimitRequestRatio` so limit với **request được khai/được default**, không phải usage. |
-| “Limit không vượt max thì chắc hợp lệ.” | Có thể vi phạm min, ratio, request<=limit, Pod-level bounds, quota hoặc policy khác. |
-| “Giảm request không thể có hại vì tiết kiệm CPU.” | Request quá thấp có thể làm scheduler overpack và HPA utilization biến động. |
-| “CPU request 500m nghĩa container dùng cố định 0,5 CPU.” | Request là reservation/scheduling signal; usage thay đổi theo tải. |
-| “CPU limit 500m là giới hạn toàn Pod.” | Container limit khác Pod-level constraint và tổng các container. |
-| “CPU limit nhỏ chỉ giảm chi phí, không ảnh hưởng latency.” | CPU throttling có thể tăng latency và backlog. |
-| “Memory vượt limit chỉ bị throttle.” | Memory pressure/limit có thể dẫn tới OOM kill hoặc eviction. |
-| “`400m` memory nghĩa 400Mi.” | `m` là milli unit, không phải `Mi`. |
-| “PVC max 2Gi đồng nghĩa namespace chỉ có 2Gi storage.” | Đó là per-PVC constraint; tổng storage dùng ResourceQuota. |
-| “PVC được admission allow là chắc Bound.” | Còn StorageClass, provisioner, PV, CSI và topology. |
-| “Pod được admission allow là chắc schedule.” | Scheduler còn phải tìm node đủ allocatable và phù hợp constraints. |
-| “LimitRange mới sẽ cập nhật mọi Pods đang chạy.” | Admission không tự resize Pods cũ. |
-| “Hạ max.storage sẽ tự co PVC Bound.” | LimitRange không shrink volume hoặc xóa dữ liệu. |
-| “Tôi đặt hai LimitRanges, file tên nhỏ hơn sẽ thắng.” | Default selection giữa nhiều LimitRanges không có thứ tự đáng tin để dựa vào. |
-| “ResourceQuota tự điền CPU requests cho Pod.” | ResourceQuota enforce totals; defaults thuộc LimitRanger hoặc cơ chế khác. |
-| “Có LimitRange là không cần ResourceQuota.” | Per-object max không ngăn tạo quá nhiều Pods/PVC. |
-| “Tăng LimitRange max sẽ sửa lỗi `exceeded quota`.” | Quota tổng là nguồn deny khác. |
-| “Pod Pending vì LimitRange sai.” | Nếu Pod đã được tạo, cần xét scheduler/resources khác; admission có thể đã pass. |
-| “Kubernetes phải lấy default.cpu của LimitRange cho cả Pod.” | `type: Container` điền theo container; Pod resource tổng là riêng. |
-| “Init container luôn cộng vào tổng app containers.” | Effective Pod resources có semantics riêng cho init/native sidecars. |
-| “Một LimitRange tạo ở namespace A áp cho namespace B.” | LimitRange là namespaced. |
-| “Namespace có LimitRange thì an toàn như sandbox tuyệt đối.” | Còn RBAC, Pod Security, NetworkPolicy, IAM, node/runtime isolation. |
-| “Khi HPA scale lạ, chỉ cần chỉnh target.” | Thay CPU request default có thể làm utilization denominator đổi. |
-| “VPA recommendation phải thắng mọi giới hạn.” | LimitRange/Quota vẫn có thể chặn Pod update/recreation. |
-| “Server dry-run pass là production workload chắc hoạt động.” | Dry-run không chứng minh readiness, CSI binding, capacity hay SLO. |
-| “Client dry-run pass là server admission pass.” | Client dry-run không chạy LimitRanger trên API server. |
-| “LimitRange trong Git chỉ là metadata nên không cần review.” | Defaults/constraints có thể thay đổi scheduling, HPA và availability. |
-| “RBAC cho phép create Pods tức LimitRange phải chấp nhận.” | RBAC và admission là hai lớp độc lập. |
-| “Xóa LimitRange là cách nhanh nhất khôi phục cluster.” | Xóa policy có thể bỏ guardrail và ảnh hưởng nhiều workloads; cần owner/approval/rollback. |
+| “LimitRange is the aggregate quota for a namespace.” | LimitRange sets defaults/constraints per Container, Pod, or PVC; ResourceQuota manages aggregate budgets. |
+| “A 500m/container limit means the namespace cannot exceed 500m.” | Multiple containers/replicas can sum requests far beyond that figure. |
+| “`defaultRequest` equals `min`.” | Defaults populate missing fields; `min` is an admission validation floor. |
+| “`default` is the default CPU request.” | `default` specifies the default container **limit**; `defaultRequest` is the default request. |
+| “Min/max automatically clamps values to valid bounds.” | Violations are typically rejected at admission, not clamped to max/min. |
+| “Ratio is limit divided by actual CPU usage.” | `maxLimitRequestRatio` compares limit against **declared/defaulted request**, not live usage. |
+| “If limit does not exceed max, it must be valid.” | It can still violate `min`, ratio, `request<=limit`, Pod-level bounds, quota, or other policies. |
+| “Lowering requests is harmless because it saves CPU.” | Overly low requests cause scheduler overpacking and erratic HPA utilization. |
+| “A 500m CPU request means the container always uses 0.5 CPU.” | Request is a scheduling/reservation signal; live usage varies with load. |
+| “A 500m CPU limit applies to the entire Pod.” | Per-container limit differs from Pod-level bounds and the sum across containers. |
+| “Small CPU limits only save money and never hurt latency.” | CPU throttling can increase latency and backlogs. |
+| “Exceeding a memory limit only throttles.” | Memory pressure/limits can trigger OOM kills or evictions. |
+| “`400m` memory means 400Mi.” | `m` is milli-units, not `Mi`. |
+| “PVC max 2Gi means the namespace only has 2Gi of storage.” | That is a per-PVC constraint; aggregate storage uses ResourceQuota. |
+| “An admission-accepted PVC is guaranteed to Bind.” | StorageClass, provisioner, PV, CSI, and topology still apply. |
+| “An admission-accepted Pod is guaranteed to schedule.” | The scheduler must still find a node with sufficient allocatable capacity and matching constraints. |
+| “A new LimitRange updates all running Pods.” | Admission does not automatically resize existing Pods. |
+| “Lowering `max.storage` shrinks Bound PVCs.” | LimitRange does not shrink volumes or delete data. |
+| “With two LimitRanges, the alphabetically first file wins.” | Default selection across multiple LimitRanges has no reliable precedence to depend on. |
+| “ResourceQuota automatically populates CPU requests.” | ResourceQuota enforces totals; defaulting belongs to LimitRanger or similar mechanisms. |
+| “Having LimitRange removes the need for ResourceQuota.” | Per-object max does not stop users from creating excessive Pods/PVCs. |
+| “Raising LimitRange max fixes `exceeded quota`.” | Aggregate quota is a separate denial source. |
+| “Pod Pending means LimitRange is wrong.” | If the Pod already exists, check scheduler/other resources; admission already passed. |
+| “Kubernetes applies LimitRange `default.cpu` to the entire Pod.” | `type: Container` populates per container; aggregate Pod resources are separate. |
+| “Init containers always add directly to app containers.” | Effective Pod resources follow lifecycle-specific semantics for init/native sidecars. |
+| “A LimitRange in namespace A applies to namespace B.” | LimitRange is namespaced. |
+| “A namespace with LimitRange is an absolute security sandbox.” | RBAC, Pod Security, NetworkPolicy, IAM, and node/runtime isolation are still required. |
+| “When HPA scales strangely, just adjust the target.” | Changing default CPU requests alters the utilization denominator. |
+| “VPA recommendations override all limits.” | LimitRange/Quota can still block Pod updates/recreations. |
+| “Passing server dry-run guarantees production workloads will work.” | Dry-run does not prove readiness, CSI binding, capacity, or SLOs. |
+| “Passing client dry-run means server admission passes.” | Client dry-run does not execute LimitRanger on the API server. |
+| “LimitRange in Git is just metadata and needs no review.” | Defaults/constraints alter scheduling, HPA, and availability. |
+| “RBAC allowing Pod creation means LimitRange must accept it.” | RBAC and admission are two independent layers. |
+| “Deleting LimitRange is the fastest way to recover a cluster.” | Removing policy drops guardrails and affects multiple workloads; use owner/approval/rollback. |
 
-## 17. Checklist trước khi áp LimitRange
+## 17. Pre-Apply LimitRange Checklist
 
-### 17.1. Policy scope và ownership
+### 17.1. Policy Scope and Ownership
 
-- [ ] Đã xác nhận đúng kubeconfig context, cluster và namespace.
-- [ ] Namespace có owner, môi trường và loại workload rõ ràng.
-- [ ] Không áp sandbox defaults lên namespaces hệ thống/production ngoài phạm vi.
-- [ ] Đã liệt kê **tất cả LimitRanges** trong namespace để tránh trùng defaults.
-- [ ] Đã liệt kê ResourceQuota và các admission policies khác liên quan.
-- [ ] Đã xác nhận quyền tạo/sửa/xóa LimitRange được giới hạn cho người chịu trách nhiệm.
-- [ ] Policy được quản lý trong IaC/GitOps với review và rollback plan.
-- [ ] Các ngoại lệ resource lớn có quy trình phê duyệt thay vì xóa guardrail.
+- [ ] Confirmed correct kubeconfig context, cluster, and namespace.
+- [ ] Namespace has a clear owner, environment, and workload type.
+- [ ] Sandbox defaults are not applied to out-of-scope system/production namespaces.
+- [ ] Listed **all LimitRanges** in the namespace to avoid duplicate defaults.
+- [ ] Listed ResourceQuotas and other relevant admission policies.
+- [ ] Confirmed create/edit/delete LimitRange permissions are restricted to responsible owners.
+- [ ] Policy is managed in IaC/GitOps with review and a rollback plan.
+- [ ] Large resource exceptions follow an approval process rather than removing guardrails.
 
-### 17.2. Kiểm tra Container defaults
+### 17.2. Container Defaults Verification
 
-- [ ] `defaultRequest.cpu` và `default.cpu` dùng đơn vị millicore chính xác.
-- [ ] `defaultRequest.memory` và `default.memory` dùng đơn vị `Mi/Gi` phù hợp.
-- [ ] Mọi default nằm trong min/max tương ứng.
-- [ ] Request mặc định không vượt limit mặc định.
-- [ ] `default / defaultRequest <= maxLimitRequestRatio` cho từng resource có ratio.
-- [ ] Defaults không tạo CPU throttling nghiêm trọng theo profile tải.
-- [ ] Memory limit có headroom cho heap/native memory và peak usage.
-- [ ] HPA CPU utilization vẫn phù hợp với CPU requests thực được tạo.
-- [ ] VPA minAllowed/maxAllowed được đồng bộ với LimitRange nếu dùng VPA.
-- [ ] Sidecars/init containers được đưa vào bài toán sizing.
+- [ ] `defaultRequest.cpu` and `default.cpu` use accurate millicore units.
+- [ ] `defaultRequest.memory` and `default.memory` use proper `Mi/Gi` units.
+- [ ] Every default sits within its corresponding min/max.
+- [ ] Default request does not exceed default limit.
+- [ ] `default / defaultRequest <= maxLimitRequestRatio` for each ratio-bounded resource.
+- [ ] Defaults do not cause severe CPU throttling under load profiles.
+- [ ] Memory limit includes headroom for heap/native memory and peak usage.
+- [ ] HPA CPU utilization stays aligned with resulting CPU requests.
+- [ ] VPA `minAllowed/maxAllowed` are synchronized with LimitRange if VPA is used.
+- [ ] Sidecars/init containers are factored into sizing.
 
-### 17.3. Kiểm tra Pod và PVC limits
+### 17.3. Pod and PVC Bounds Verification
 
-- [ ] Pod-level min/max phù hợp khả năng node và effective Pod resources.
-- [ ] Đã đánh giá initContainers, native sidecars và Pod overhead nếu workload dùng.
-- [ ] `PersistentVolumeClaim.min/max.storage` phù hợp sizing/backup/storage growth.
-- [ ] PVC bounds không bị nhầm với tổng `requests.storage` quota.
-- [ ] Không giả định LimitRange tự cấp StorageClass/PV/CSI hoặc tự giải phóng storage.
-- [ ] Đã thử PVC request vừa hợp lệ vừa vượt max bằng server dry-run.
-- [ ] Đã xét storage class quotas hoặc topology đặc biệt nếu cluster có.
+- [ ] Pod-level min/max fit node capabilities and effective Pod resources.
+- [ ] Evaluated `initContainers`, native sidecars, and Pod overhead if used by workloads.
+- [ ] `PersistentVolumeClaim.min/max.storage` matches sizing, backup, and storage growth.
+- [ ] PVC bounds are not confused with total `requests.storage` quota.
+- [ ] No assumption that LimitRange provisions StorageClasses/PVs/CSI or reclaims storage.
+- [ ] Tested both valid and over-max PVC requests via server dry-run.
+- [ ] Considered storage-class quotas or special topologies if present in the cluster.
 
-### 17.4. Quota, capacity và autoscaling
+### 17.4. Quota, Capacity, and Autoscaling
 
-- [ ] ResourceQuota có đủ requests.cpu/memory và limits.cpu/memory cho số Pods tối đa.
-- [ ] HPA min/max replicas phù hợp quota và node capacity.
-- [ ] Đã phân tích tổng requests khi có nhiều containers và replicas.
-- [ ] Node allocatable, taints/affinity, PodDisruptionBudget và Cluster Autoscaler được xem xét.
-- [ ] Khi thay defaults, có kế hoạch cho Pod cũ và Pod mới khác resources.
-- [ ] Không cho rằng admission allow bảo đảm Pod Ready hoặc PVC Bound.
-- [ ] Có telemetry CPU throttling, OOM, working set, scheduling failures và storage usage.
-- [ ] Có budget/alerts cho quota exhaustion và chi phí workload.
+- [ ] ResourceQuota has sufficient `requests.cpu/memory` and `limits.cpu/memory` for max Pods.
+- [ ] HPA min/max replicas fit within quota and node capacity.
+- [ ] Analyzed aggregate requests across multiple containers and replicas.
+- [ ] Node allocatable, taints/affinity, PodDisruptionBudgets, and Cluster Autoscaler evaluated.
+- [ ] When changing defaults, planned for old and new Pods having differing resources.
+- [ ] Do not assume admission allowance guarantees Pod Ready or PVC Bound.
+- [ ] Telemetry covers CPU throttling, OOMs, working set, scheduling failures, and storage usage.
+- [ ] Budgets/alerts cover quota exhaustion and workload costs.
 
-### 17.5. Tests và troubleshooting
+### 17.5. Testing and Troubleshooting
 
-- [ ] Dùng server-side dry-run với Pod thiếu resources để quan sát mutation.
-- [ ] Dùng server-side dry-run với CPU/memory vượt min/max để quan sát denial.
-- [ ] Dùng test ratio riêng ngay cả khi values không vượt max.
-- [ ] Dùng test Pod nhiều containers nếu có Pod-level bounds.
-- [ ] Positive test với requests/limits đã khai đủ và hợp lệ.
-- [ ] Đọc nguyên văn error admission, không quy mọi `Forbidden` cho LimitRanger.
-- [ ] Phân biệt `exceeded quota`, `FailedScheduling`, `OOMKilled`, `FailedMount`.
-- [ ] Đọc Pod spec **sau admission**, không chỉ Deployment template.
-- [ ] Có rollback và xác nhận policy mới không phá rollout của workload cốt lõi.
-- [ ] Không nâng quyền RBAC, tắt admission, xóa ResourceQuota hay xóa namespace không phải của mình để “hoàn thành test”.
+- [ ] Used server-side dry-run with a Pod omitting resources to observe mutation.
+- [ ] Used server-side dry-run with CPU/memory outside min/max to observe denial.
+- [ ] Tested ratio independently even when values stay within `max`.
+- [ ] Tested multi-container Pods if Pod-level bounds exist.
+- [ ] Positive test with valid explicit requests/limits.
+- [ ] Read verbatim admission errors without attributing every `Forbidden` to LimitRanger.
+- [ ] Distinguished `exceeded quota`, `FailedScheduling`, `OOMKilled`, and `FailedMount`.
+- [ ] Inspected the **post-admission** Pod spec, not only the Deployment template.
+- [ ] Prepared rollback and verified the new policy does not break core workload rollouts.
+- [ ] Never escalated RBAC, disabled admission, deleted ResourceQuotas, or deleted others' namespaces to “pass tests.”
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. `LimitRange` và `ResourceQuota` khác nhau ở đơn vị kiểm soát nào?
-2. `LimitRange` là tài nguyên namespaced hay cluster-scoped?
-3. `LimitRange` dùng `apiVersion` và `kind` gì?
-4. Ba giá trị `spec.limits[].type` phổ biến là gì?
-5. Field nào đặt CPU request mặc định cho một container?
-6. Field nào đặt CPU limit mặc định?
-7. Nếu container khai đủ request và limit hợp lệ, LimitRange có mặc định thay tất cả thành values ở `default` không?
-8. `min` là request mặc định hay ngưỡng tối thiểu để kiểm tra?
-9. `maxLimitRequestRatio.cpu=4`, request 100m, limit 500m có hợp lệ theo ratio không?
-10. Vì sao limit 500m bằng max 500m vẫn có thể bị từ chối?
-11. Memory request 64Mi, limit 512Mi có ratio bao nhiêu?
-12. `defaultRequest.cpu=100m` và `default.cpu=200m` tạo ratio bao nhiêu?
-13. `defaultRequest.cpu=100m` nhưng `min.cpu=200m` có vấn đề gì?
-14. Request CPU 400m và limit CPU 200m có hợp lệ không?
-15. `cpu: "500m"` tương đương bao nhiêu CPU?
-16. `cpu: "500"` có giống `cpu: "500m"` không?
-17. `memory: "400m"` có phải 400Mi không?
-18. `LimitRanger` có thể làm những việc gì khi nhận Pod CREATE?
-19. Có thể dùng `LimitRange` mà không bật admission plugin `LimitRanger` rồi mặc định nó đang enforce không?
-20. Tại sao Pod mới có thể nhận requests khác Pod đã chạy sau khi policy thay đổi?
-21. Sửa LimitRange có tự cập nhật resources của Pod cũ không?
-22. `type: Container` và `type: Pod` khác nhau như thế nào?
-23. Với ba app containers 400m, tổng CPU request là bao nhiêu?
-24. Nếu Pod.max.cpu là 1 CPU, ba app containers 400m có vượt không?
-25. Tại sao không cộng init containers và app containers máy móc để tính effective Pod requests?
-26. Một PVC request 3Gi với PVC max.storage 2Gi có được accept theo constraint này không?
-27. Nếu PVC 1Gi được accept, điều đó có chứng minh PVC đã Bound không?
-28. `ResourceQuota.requests.storage` kiểm soát gì khác với `LimitRange` PVC max?
-29. Nếu namespace có quota tối đa 5 PVC, từng PVC đều trong limit thì PVC thứ sáu có thể bị từ chối không?
-30. Một Pod có request CPU 100m nhưng namespace hết quota CPU có được tạo không?
-31. Vì sao mỗi container dưới 500m không có nghĩa tổng namespace dưới 500m?
-32. HPA CPU `averageUtilization` dùng CPU usage chia cho giá trị nào?
-33. CPU usage 80m, request từ 100m tăng lên 200m thì utilization từ bao nhiêu sang bao nhiêu?
-34. Nếu VPA đề xuất request 900m trong khi LimitRange max.cpu=500m, rủi ro gì?
-35. Nếu CPU limit mặc định quá thấp, ứng dụng có thể gặp triệu chứng nào?
-36. Nếu memory limit mặc định quá thấp, container có thể bị gì?
-37. LimitRange defaultRequest/limit khác nhau có thể tạo QoS class gì với Pod đơn giản?
-38. Nhiều LimitRanges cùng default CPU có được đảm bảo một policy luôn thắng theo tên không?
-39. Những điều gì cần kiểm tra khi defaults của Pod không như Git manifest?
-40. Client dry-run và server dry-run khác nhau ra sao khi kiểm tra LimitRange?
-41. Server-side dry-run Pod không khai resources có thể chứng minh điều gì?
-42. Vì sao server dry-run Pod hợp lệ không chứng minh scheduler có node?
-43. Nếu Deployment apply thành công nhưng ReplicaSet `FailedCreate`, kiểm tra ở đâu?
-44. `FailedScheduling: Insufficient cpu` là lỗi admission hay scheduler?
-45. `exceeded quota` có nhất thiết là lỗi `maxLimitRequestRatio` không?
-46. LimitRange PVC max thay đổi có tự shrink PVC đã Bound không?
-47. Một developer có quyền sửa LimitRange có thể tác động rollout team khác thế nào?
-48. Những nhóm workloads nào không nên copy một LimitRange sandbox nguyên xi?
-49. Vì sao quan sát `kubectl top` và SLO vẫn cần thiết dù mọi object hợp lệ?
-50. Khi muốn tăng max cho một ứng dụng lớn, cần review thêm quota/node capacity/chi phí nào?
+1. How do `LimitRange` and `ResourceQuota` differ in their unit of control?
+2. Is `LimitRange` a namespaced or cluster-scoped resource?
+3. What `apiVersion` and `kind` does `LimitRange` use?
+4. What are the three common `spec.limits[].type` values?
+5. Which field sets the default CPU request for a container?
+6. Which field sets the default CPU limit?
+7. If a container declares valid explicit requests and limits, does LimitRange overwrite them with `default` values?
+8. Is `min` a default request or a minimum validation threshold?
+9. With `maxLimitRequestRatio.cpu=4`, request `100m`, limit `500m`, is the ratio valid?
+10. Why can a `500m` limit equal to `max` `500m` still be rejected?
+11. What is the ratio for memory request `64Mi` and limit `512Mi`?
+12. What ratio do `defaultRequest.cpu=100m` and `default.cpu=200m` produce?
+13. What is wrong with `defaultRequest.cpu=100m` when `min.cpu=200m`?
+14. Are CPU request `400m` and CPU limit `200m` valid?
+15. How many CPUs equal `cpu: "500m"`?
+16. Is `cpu: "500"` the same as `cpu: "500m"`?
+17. Does `memory: "400m"` mean `400Mi`?
+18. What actions can `LimitRanger` perform on Pod CREATE?
+19. Can you create a `LimitRange` without enabling the `LimitRanger` admission plugin and assume it enforces?
+20. Why can new Pods receive different requests than running Pods after a policy change?
+21. Does editing LimitRange automatically update resources on existing Pods?
+22. How do `type: Container` and `type: Pod` differ?
+23. For three 400m app containers, what is the total CPU request?
+24. If `Pod.max.cpu` is 1 CPU, do three 400m app containers exceed it?
+25. Why shouldn't you blindly add init containers and app containers to compute effective Pod requests?
+26. Will a 3Gi PVC request pass a PVC `max.storage` constraint of 2Gi?
+27. If a 1Gi PVC is accepted, does that prove the PVC is Bound?
+28. What does `ResourceQuota.requests.storage` control differently from `LimitRange` PVC max?
+29. If a namespace has a quota of at most 5 PVCs and every PVC fits LimitRange, can the 6th PVC still be rejected?
+30. Can a Pod requesting 100m CPU be created if the namespace is out of CPU quota?
+31. Why does every container staying under 500m not mean the namespace stays under 500m?
+32. In HPA CPU `averageUtilization`, what value divides CPU usage?
+33. With 80m CPU usage, if request rises from 100m to 200m, utilization changes from what to what?
+34. If VPA recommends a 900m request while LimitRange `max.cpu=500m`, what is the risk?
+35. If the default CPU limit is too low, what symptom might the application show?
+36. If the default memory limit is too low, what can happen to the container?
+37. What QoS class do differing LimitRange `defaultRequest`/limit usually create on a simple Pod?
+38. With multiple LimitRanges setting CPU defaults, is one policy guaranteed to win by name?
+39. What should you inspect when Pod defaults differ from the Git manifest?
+40. How do client dry-run and server dry-run differ when testing LimitRange?
+41. What can a server-side dry-run of a Pod omitting resources prove?
+42. Why does a valid Pod server dry-run not prove the scheduler has a node?
+43. If Deployment apply succeeds yet ReplicaSet reports `FailedCreate`, where should you inspect?
+44. Is `FailedScheduling: Insufficient cpu` an admission error or a scheduler error?
+45. Is `exceeded quota` necessarily a `maxLimitRequestRatio` error?
+46. Does changing LimitRange PVC max automatically shrink a Bound PVC?
+47. How can a developer with permission to edit LimitRange affect another team's rollout?
+48. Which workload groups should never copy a sandbox LimitRange verbatim?
+49. Why are `kubectl top` and SLO monitoring still necessary even when every object passes admission?
+50. When raising `max` for a large application, what additional quotas, node capacity, and costs must be reviewed?
 
-**Gợi ý trả lời:** (1) per-object so với tổng namespace; (2) namespaced; (3) `v1`/`LimitRange`; (4) Container/Pod/PersistentVolumeClaim; (5) `defaultRequest.cpu`; (6) `default.cpu`; (7) không, giữ explicit fields và validate; (8) ngưỡng; (9) không, ratio 5; (10) ratio vượt 4; (11) 8; (12) 2; (13) default request thấp hơn min, dễ bị deny; (14) không; (15) 0,5 CPU; (16) không, 500 CPU khác 0,5 CPU; (17) không; (18) điền defaults và kiểm tra min/max/ratio; (19) không, phải xác minh thực tế; (20) policy áp lúc Pod mới được tạo; (21) không; (22) per-container so với tổng/effective Pod; (23) 1,2 CPU; (24) có; (25) init có semantics tài nguyên theo lifecycle; (26) không; (27) không; (28) tổng storage requested; (29) có; (30) có thể bị quota deny; (31) tổng nhiều containers/replicas; (32) CPU request; (33) 80% xuống 40%; (34) VPA-created Pod có thể bị admission deny; (35) CPU throttling/latency; (36) OOMKilled; (37) thường Burstable khi requests khác limits; (38) không; (39) LimitRanger, multiple LimitRanges, mutating webhooks, Pod spec và thời điểm tạo; (40) client không chạy API admission, server có; (41) resource defaults được admission thêm; (42) scheduler/node là giai đoạn khác; (43) `describe replicaset` và Events; (44) scheduler; (45) không, ResourceQuota khác LimitRange; (46) không; (47) có thể làm Pod mới bị deny hoặc thay requests/limits mặc định; (48) control plane/CSI/CNI/monitoring và ứng dụng production có nhu cầu khác; (49) admission hợp lệ không đảm bảo hiệu năng; (50) quota tổng, allocatable/node autoscaler, budget, IAM/owner approval nếu liên quan.
+**Suggested answers:** (1) per-object vs. aggregate namespace; (2) namespaced; (3) `v1`/`LimitRange`; (4) `Container`/`Pod`/`PersistentVolumeClaim`; (5) `defaultRequest.cpu`; (6) `default.cpu`; (7) no, explicit fields are kept and validated; (8) threshold; (9) no, ratio is 5; (10) ratio exceeds 4; (11) 8; (12) 2; (13) default request is below min, easily causing denials; (14) no; (15) 0.5 CPU; (16) no, 500 CPU differs from 0.5 CPU; (17) no; (18) populate defaults and validate min/max/ratio; (19) no, must verify empirically; (20) policy applies when new Pods are created; (21) no; (22) per-container vs. aggregate/effective Pod; (23) 1.2 CPU; (24) yes; (25) init containers follow lifecycle-based resource semantics; (26) no; (27) no; (28) total requested storage; (29) yes; (30) can be denied by quota; (31) sum of multiple containers/replicas; (32) CPU request; (33) 80% down to 40%; (34) VPA-created Pods can be denied at admission; (35) CPU throttling/latency; (36) `OOMKilled`; (37) usually Burstable when requests differ from limits; (38) no; (39) LimitRanger, multiple LimitRanges, mutating webhooks, Pod spec, and creation timestamp; (40) client does not run API admission, server does; (41) resource defaults added by admission; (42) scheduler/node is a subsequent stage; (43) `describe replicaset` and Events; (44) scheduler; (45) no, ResourceQuota differs from LimitRange; (46) no; (47) can cause new Pods to be denied or alter default requests/limits; (48) control plane/CSI/CNI/monitoring and production apps with distinct needs; (49) passing admission does not guarantee runtime performance; (50) aggregate quota, allocatable/node autoscaler, budgets, and IAM/owner approvals where relevant.
 
-## Tổng kết
+## Summary
 
-**`LimitRange` là cơ chế admission bảo vệ tính hợp lý của requests/limits theo từng đối tượng trong một namespace.** Với `type: Container`, nó có thể điền **`defaultRequest`** và **`default`** khi thiếu; với `Container`/`Pod`, nó giới hạn tài nguyên theo `min`/`max` và những constraints phù hợp; với `PersistentVolumeClaim`, nó có thể giới hạn **kích thước storage của một PVC**. `maxLimitRequestRatio` đặt tỷ lệ limit/request tối đa, nên một container **không vượt max** vẫn có thể bị từ chối nếu request quá thấp so với limit.
+**`LimitRange` is the admission mechanism that enforces sensible per-object requests and limits within a namespace.** With `type: Container`, it can populate **`defaultRequest`** and **`default`** when omitted; with `Container`/`Pod`, it bounds resources by `min`/`max` and applicable constraints; with `PersistentVolumeClaim`, it can bound **the storage size of an individual PVC**. `maxLimitRequestRatio` sets the maximum limit-to-request ratio, so a container **within max** can still be rejected if its request is too small relative to its limit.
 
-**LimitRange khác ResourceQuota.** LimitRange kiểm soát mức khai báo **per-container/per-Pod/per-PVC**; ResourceQuota kiểm soát **tổng** requests/limits, số Pods/PVC và storage requested của namespace. Defaults do LimitRanger thêm ảnh hưởng scheduler, QoS, HPA/VPA và quota accounting, nhưng **không tự thay đổi Pod/PVC cũ**. Nếu có nhiều LimitRanges cùng đặt defaults, thứ tự lựa chọn không phải hợp đồng đáng tin để ứng dụng dựa vào.
+**LimitRange differs from ResourceQuota.** LimitRange governs declared values **per container/per Pod/per PVC**; ResourceQuota governs **aggregate** namespace requests/limits, Pod/PVC counts, and requested storage. Defaults injected by LimitRanger affect the scheduler, QoS, HPA/VPA, and quota accounting, yet **never retroactively alter existing Pods/PVCs**. When multiple LimitRanges define defaults, selection order is not a reliable contract for applications to depend on.
 
-Thực hành an toàn là **đọc đúng CPU/memory units → thiết kế defaults nhất quán với min/max/ratio → kiểm tra ResourceQuota và node capacity → quan sát bằng server-side dry-run → rollout namespace canary qua GitOps → theo dõi FailedCreate, Pending, CPU throttling, OOM và PVC binding**. Khi gặp lỗi, hãy xác định rõ yêu cầu bị **LimitRanger deny**, bị **ResourceQuota từ chối**, hay đã tạo object nhưng **scheduler/CSI/kubelet** chưa xử lý xong. Sự phân biệt ấy giúp áp chính sách tài nguyên có kiểm soát mà không làm mất tính sẵn sàng của workload.
-
-
-
-
+Safe practice means **reading CPU/memory units accurately → designing defaults consistent with min/max/ratio → checking ResourceQuota and node capacity → observing via server-side dry-run → rolling out to canary namespaces via GitOps → monitoring `FailedCreate`, Pending, CPU throttling, OOMs, and PVC binding**. When errors occur, clearly distinguish whether a request was **denied by LimitRanger**, **rejected by ResourceQuota**, or **accepted as an object yet stalled in scheduler/CSI/kubelet**. That distinction lets you enforce resource policies safely without sacrificing workload availability.

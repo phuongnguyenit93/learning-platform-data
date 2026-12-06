@@ -1,48 +1,48 @@
-# Hiểu cơ chế dừng phiên bản cũ rồi khởi chạy phiên bản mới
+# Understanding the Mechanism of Stopping the Old Version Before Starting the New Version
 
-Recreate là chiến lược triển khai theo nguyên tắc **dừng toàn bộ workload của phiên bản cũ trước, sau đó mới tạo workload cho phiên bản mới**. Trong khoảng chuyển tiếp, dịch vụ có thể không có Pod hoặc instance sẵn sàng nhận request. Vì vậy Recreate thường tạo downtime có chủ đích; đổi lại, cách vận hành tương đối đơn giản, không cần duy trì hai phiên bản của cùng một Deployment cùng phục vụ và thường cần ít tài nguyên bổ sung hơn các phương án chạy song song.
+Recreate is a deployment strategy based on the principle of **stopping all workloads of the old version first, and only then creating workloads for the new version**. During the transition period, the service may have no Pods or instances ready to receive requests. Therefore, Recreate typically introduces intentional downtime; in return, its operation is relatively simple, it does not require keeping two versions of the same Deployment serving simultaneously, and it usually requires fewer additional resources than parallel-running approaches.
 
-Chiến lược này phù hợp khi ứng dụng không thể chạy đồng thời hai phiên bản, cần độc quyền một tài nguyên, hoặc tổ chức đã chấp nhận cửa sổ bảo trì. Người vận hành phải dự tính thời gian dừng, khởi động, kiểm tra sức khỏe và khôi phục; đồng thời xác minh rằng dữ liệu vẫn dùng được nếu phải quay lại phiên bản cũ.
+This strategy is suitable when the application cannot run two versions simultaneously, needs exclusive access to a resource, or when the organization has accepted a maintenance window. Operators must estimate stop, startup, health check, and recovery times; at the same time, they must verify that data remains usable if it becomes necessary to revert to the old version.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả đúng thứ tự dừng phiên bản cũ và tạo phiên bản mới trong Recreate.
-2. Giải thích vì sao Recreate thường gây downtime và cách ước lượng khoảng gián đoạn.
-3. Cấu hình `strategy.type: Recreate` trong Kubernetes Deployment và theo dõi quá trình rollout.
-4. Chuẩn bị readiness/health check, graceful shutdown, dữ liệu và phương án rollback.
-5. Nhận diện tình huống phù hợp và các trường hợp không nên dùng Recreate.
+1. Accurately describe the sequence of stopping the old version and creating the new version in Recreate.
+2. Explain why Recreate typically causes downtime and how to estimate the outage duration.
+3. Configure `strategy.type: Recreate` in a Kubernetes Deployment and monitor the rollout process.
+4. Prepare readiness/health checks, graceful shutdown, data compatibility, and a rollback plan.
+5. Identify suitable scenarios and cases where Recreate should not be used.
 
-## 1. Recreate hoạt động như thế nào?
+## 1. How Does Recreate Work?
 
-Giả sử dịch vụ `orders-api` đang chạy ba Pod phiên bản `v1`. Khi cập nhật Pod template sang `v2`, Recreate thực hiện theo trình tự khái quát:
+Suppose the `orders-api` service is running three Pods of version `v1`. When updating the Pod template to `v2`, Recreate follows this general sequence:
 
-1. Controller bắt đầu thu hồi các Pod thuộc ReplicaSet cũ.
-2. Các Pod cũ kết thúc theo quy trình shutdown và thời gian grace period được cấu hình.
-3. Khi các Pod cũ đã bị xóa, Deployment mới bắt đầu tạo Pod từ template `v2`.
-4. Pod mới được lập lịch, tải image nếu cần, khởi động container và thực hiện các health check.
-5. Khi Pod mới đạt trạng thái Ready, Service có thể đưa Pod đó vào danh sách endpoint phục vụ traffic.
+1. The controller begins terminating the Pods belonging to the old ReplicaSet.
+2. The old Pods terminate according to the shutdown procedure and configured grace period.
+3. Once the old Pods have been deleted, the Deployment begins creating Pods from the `v2` template.
+4. The new Pods are scheduled, pull the image if needed, start their containers, and perform health checks.
+5. When a new Pod reaches the Ready state, the Service can add that Pod to the endpoint list serving traffic.
 
 ```text
-Thời gian  ─────────────────────────────────────────────────────>
+Time       ─────────────────────────────────────────────────────>
 
-Phiên bản v1   [Pod 1 phục vụ] [Pod 2 phục vụ] [Pod 3 phục vụ]
-               [dừng Pod 1]   [dừng Pod 2]     [dừng Pod 3]
+Version v1     [Pod 1 serving] [Pod 2 serving] [Pod 3 serving]
+               [stop Pod 1]    [stop Pod 2]    [stop Pod 3]
 
-Endpoint       [còn endpoint khỏe] [không còn endpoint v1]
-                                      |<-- downtime -->|
+Endpoint       [healthy endpoints left] [no v1 endpoints left]
+                                        |<-- downtime -->|
 
-Phiên bản v2                                      [Pod mới khởi động]
+Version v2                                        [New Pod starts]
                                                   [startup/health check]
-                                                  [Ready và phục vụ]
+                                                  [Ready and serving]
 ```
 
-Trong giai đoạn không còn endpoint cũ khỏe nhưng endpoint mới chưa sẵn sàng, request có thể bị từ chối, timeout hoặc phải chờ ở tầng phía trước. Thời điểm bắt đầu downtime thực tế phụ thuộc lúc endpoint cũ cuối cùng ngừng nhận traffic; thời điểm kết thúc phụ thuộc lúc endpoint mới được công bố và các thành phần định tuyến cập nhật.
+During the period when no healthy old endpoints remain and new endpoints are not yet ready, requests may be rejected, time out, or wait at an upstream layer. When downtime actually begins depends on when the last old endpoint stops receiving traffic; when it ends depends on when new endpoints are published and routing components update.
 
-### 1.1. Recreate trong Kubernetes Deployment
+### 1.1. Recreate in Kubernetes Deployment
 
-Kubernetes Deployment hỗ trợ Recreate thông qua trường `spec.strategy.type`:
+Kubernetes Deployment supports Recreate via the `spec.strategy.type` field:
 
 ```yaml
 apiVersion: apps/v1
@@ -69,102 +69,102 @@ spec:
               containerPort: 8080
 ```
 
-Khi Pod template thay đổi, Deployment controller dừng các Pod của ReplicaSet cũ trước khi tạo Pod cho phiên bản mới. Trong lúc đó, số Pod sẵn sàng của Deployment có thể giảm về 0. Recreate không sử dụng các tham số `maxSurge` và `maxUnavailable`; hai tham số này thuộc chiến lược RollingUpdate.
+When the Pod template changes, the Deployment controller stops the Pods of the old ReplicaSet before creating Pods for the new version. During that time, the Deployment's number of ready Pods can drop to 0. Recreate does not use the `maxSurge` and `maxUnavailable` parameters; those two parameters belong to the RollingUpdate strategy.
 
-Điểm cần hiểu chính xác: Recreate áp dụng cho quá trình thay Pod template của Deployment đó. Nó không dừng mọi workload khác trong namespace hoặc cluster. Một Deployment khác, Job, CronJob hay hệ thống bên ngoài vẫn có thể chạy phiên bản hoặc tiến trình liên quan. Nếu yêu cầu là tuyệt đối không có hai tiến trình truy cập cùng tài nguyên, cần kiểm soát cả các workload và tác nhân bên ngoài Deployment.
+An important point to understand accurately: Recreate applies to the process of replacing the Pod template of that specific Deployment. It does not stop every other workload in the namespace or cluster. Another Deployment, Job, CronJob, or external system may still run related versions or processes. If the requirement is that strictly no two processes access the same resource, workloads and actors outside the Deployment must also be controlled.
 
-### 1.2. Trình tự vòng đời Pod và thời gian chờ
+### 1.2. Pod Lifecycle Sequence and Wait Times
 
-Khi Pod bị xóa, Kubernetes đánh dấu Pod đang kết thúc, thực hiện lifecycle hook nếu có và gửi tín hiệu kết thúc tới tiến trình trong container. Tiến trình nên xử lý `SIGTERM`, ngừng nhận request mới, hoàn tất hoặc đóng kết nối đang xử lý và thoát trong thời gian grace period. Nếu tiến trình không kết thúc đúng hạn, container có thể bị buộc dừng.
+When a Pod is deleted, Kubernetes marks the Pod as terminating, runs lifecycle hooks if present, and sends a termination signal to the process inside the container. The process should handle `SIGTERM`, stop accepting new requests, complete or close in-flight connections, and exit within the grace period. If the process does not terminate in time, the container may be forcibly killed.
 
-`terminationGracePeriodSeconds` xác định thời gian cho quá trình kết thúc có kiểm soát. Hook `preStop`, nếu cấu hình, chạy trong khoảng grace period này. Thời gian grace period quá ngắn có thể làm request đang xử lý bị cắt; quá dài có thể kéo dài thời gian giải phóng tài nguyên và làm tăng downtime trước khi Pod mới được tạo. Cần đo thời gian shutdown thực tế để đặt giá trị phù hợp.
+`terminationGracePeriodSeconds` defines the time allowed for graceful termination. The `preStop` hook, if configured, runs within this grace period. A grace period that is too short may cut off in-flight requests; one that is too long may delay resource release and increase downtime before new Pods are created. Actual shutdown time should be measured to set an appropriate value.
 
-Khi Pod mới được tạo, trạng thái `Running` chưa có nghĩa là ứng dụng sẵn sàng. Image có thể cần tải, ứng dụng cần nạp cấu hình, mở kết nối database, warm cache hoặc hoàn tất startup. Readiness probe nên chỉ báo thành công khi ứng dụng thực sự có thể nhận request hợp lệ.
+When a new Pod is created, the `Running` state does not yet mean the application is ready. The image may need to be pulled, and the application may need to load configuration, open database connections, warm caches, or complete startup. The readiness probe should only report success when the application can actually handle valid requests.
 
-## 2. Downtime và tài nguyên trong Recreate
+## 2. Downtime and Resources in Recreate
 
-### 2.1. Ước lượng thời gian gián đoạn
+### 2.1. Estimating Outage Duration
 
-Một cách ước lượng thực tế là phân rã thời gian chuyển đổi thành các phần:
+A practical way to estimate is to break down the transition time into components:
 
 \[
 T_{outage} \approx T_{stop} + T_{schedule} + T_{startup} + T_{ready} + T_{routing}
 \]
 
-Trong đó:
+Where:
 
-- `T_stop`: thời gian drain, kết thúc request đang chạy và dừng Pod cũ.
-- `T_schedule`: thời gian Kubernetes tìm node phù hợp và cấp phát Pod mới.
-- `T_startup`: thời gian kéo image, khởi tạo container và ứng dụng.
-- `T_ready`: thời gian để các probe và kiểm tra phụ thuộc xác nhận ứng dụng sẵn sàng.
-- `T_routing`: thời gian Service, proxy hoặc load balancer cập nhật endpoint và bắt đầu chuyển request đến Pod mới.
+- `T_stop`: time to drain, finish in-flight requests, and stop old Pods.
+- `T_schedule`: time for Kubernetes to find suitable nodes and allocate new Pods.
+- `T_startup`: time to pull the image, initialize containers, and start the application.
+- `T_ready`: time for probes and dependency checks to confirm the application is ready.
+- `T_routing`: time for the Service, proxy, or load balancer to update endpoints and start forwarding requests to new Pods.
 
-Công thức chỉ là mô hình lập kế hoạch. Một số giai đoạn có thể chồng lấp hoặc phụ thuộc vào nền tảng; cần đo trên hệ thống thực tế. Với Recreate, không có Pod cũ của Deployment tiếp tục phục vụ trong khi Pod mới khởi động, nên các khoảng chờ sau khi phiên bản cũ dừng thường biểu hiện trực tiếp thành downtime.
+This formula is only a planning model. Some phases may overlap or depend on the platform; measurements must be taken on the actual system. With Recreate, no old Pods of the Deployment continue serving while new Pods start up, so wait times after the old version stops usually manifest directly as downtime.
 
-Ví dụ, nếu dừng Pod cũ mất 15 giây, scheduling và startup mất 35 giây, kiểm tra readiness mất 10 giây và cập nhật định tuyến mất 5 giây, thời gian gián đoạn ước tính khoảng 65 giây. Hãy lấy số liệu từ nhiều lần triển khai và dùng mức bảo thủ để lập kế hoạch cửa sổ bảo trì.
+For example, if stopping old Pods takes 15 seconds, scheduling and startup take 35 seconds, readiness checks take 10 seconds, and routing updates take 5 seconds, the estimated outage duration is about 65 seconds. Collect measurements across multiple deployments and use conservative figures when planning maintenance windows.
 
-### 2.2. Nhu cầu tài nguyên
+### 2.2. Resource Requirements
 
-Recreate thường giảm nhu cầu chạy song song hai phiên bản của cùng Deployment. Với ba Pod cũ và ba Pod mới, hệ thống không cần giữ sáu Pod của hai phiên bản đó cùng hoạt động trong giai đoạn cập nhật. Tuy nhiên, cần lưu ý:
+Recreate generally reduces the need to run two versions of the same Deployment in parallel. With three old Pods and three new Pods, the system does not need to keep six Pods of those two versions active at the same time during the update phase. However, note that:
 
-- Pod cũ có thể còn chiếm CPU, memory và tài nguyên node trong lúc graceful shutdown.
-- Pod mới vẫn cần đủ capacity để được lập lịch sau khi Pod cũ kết thúc.
-- Image lớn, node thiếu dung lượng hoặc quota bị giới hạn có thể làm `T_schedule` và `T_startup` tăng đáng kể.
-- Nếu có workload khác tranh chấp tài nguyên, việc dừng Pod cũ không đảm bảo Pod mới sẽ lập lịch ngay.
-- Recreate không loại bỏ nhu cầu dự phòng capacity cho vận hành bình thường, autoscaling, daemon hoặc các workload dùng chung.
+- Old Pods may still consume CPU, memory, and node resources during graceful shutdown.
+- New Pods still need sufficient capacity to be scheduled after the old Pods terminate.
+- Large images, insufficient node capacity, or quota limits can significantly increase `T_schedule` and `T_startup`.
+- If other workloads are competing for resources, stopping old Pods does not guarantee that new Pods will be scheduled immediately.
+- Recreate does not eliminate the need for capacity headroom for normal operations, autoscaling, daemons, or shared workloads.
 
-Vì vậy, Recreate thường cần ít tài nguyên bổ sung trong thời điểm rollout hơn Blue-Green, nhưng đổi lại phải chấp nhận khoảng trống phục vụ và phụ thuộc vào tốc độ cấp phát phiên bản mới.
+Therefore, Recreate typically requires fewer extra resources during rollout than Blue-Green, but in exchange it requires accepting a service gap and depends on how quickly the new version is provisioned.
 
-### 2.3. Đánh đổi chính
+### 2.3. Key Trade-offs
 
-| Tiêu chí | Đặc điểm của Recreate |
+| Criterion | Characteristics of Recreate |
 | --- | --- |
-| Downtime | Thường có; kéo dài từ khi phiên bản cũ ngừng phục vụ đến khi phiên bản mới Ready và nhận traffic |
-| Tài nguyên bổ sung | Thường thấp hơn cách chạy song song hai phiên bản của cùng workload |
-| Đồng thời hai phiên bản | Deployment không tạo phiên bản mới cho đến khi Pod cũ bị dừng theo quy trình Recreate |
-| Độ phức tạp | Cấu hình đơn giản; cần quy trình bảo trì, kiểm tra và phục hồi rõ ràng |
-| Phạm vi lỗi | Có thể ảnh hưởng toàn bộ dịch vụ khi phiên bản mới không khởi động hoặc không đạt health check |
-| Rollback | Có thể triển khai lại template cũ nhưng thường gây thêm một lần gián đoạn |
+| Downtime | Usually present; lasts from when the old version stops serving until the new version is Ready and receives traffic |
+| Additional resources | Typically lower than running two versions of the same workload in parallel |
+| Two versions simultaneously | The Deployment does not create the new version until old Pods are stopped per the Recreate process |
+| Complexity | Simple configuration; requires clear maintenance, verification, and recovery procedures |
+| Blast radius | Can affect the entire service if the new version fails to start or fails health checks |
+| Rollback | Can redeploy the old template, but usually causes another outage |
 
-## 3. Khi nào nên và không nên dùng Recreate?
+## 3. When Should and Shouldn't You Use Recreate?
 
-### 3.1. Trường hợp phù hợp
+### 3.1. Suitable Cases
 
-Recreate là ứng viên hợp lý khi một hoặc nhiều điều kiện sau đúng:
+Recreate is a reasonable candidate when one or more of the following conditions are true:
 
-- Ứng dụng chỉ hỗ trợ một phiên bản hoạt động tại một thời điểm, ví dụ không tương thích giữa các phiên bản do giao thức nội bộ hoặc cấu trúc file dùng chung.
-- Tiến trình cần độc quyền tài nguyên như thiết bị, file lock, thư mục ghi cục bộ hoặc một tác vụ singleton; cần xác minh phạm vi độc quyền trước khi dựa vào Recreate.
-- Tổ chức đã có maintenance window và downtime nằm trong mức chấp nhận được.
-- Dịch vụ ít người dùng hoặc có thể chuyển sang read-only, hàng đợi hoặc trang bảo trì trong thời gian chuyển đổi.
-- Môi trường development, test, demo hoặc workload nội bộ không yêu cầu phục vụ liên tục.
-- Tài nguyên hạn chế khiến việc chạy đồng thời hai phiên bản không khả thi, trong khi người dùng chấp nhận thời gian dừng.
+- The application only supports one active version at a time—for example, incompatibility between versions due to internal protocols or shared file structures.
+- The process requires exclusive access to a resource such as a device, file lock, local write directory, or a singleton task; the scope of exclusivity must be verified before relying on Recreate.
+- The organization already has a maintenance window and downtime is within acceptable limits.
+- The service has few users or can be switched to read-only, a queue, or a maintenance page during the transition.
+- Development, test, demo environments, or internal workloads that do not require continuous availability.
+- Constrained resources make running two versions simultaneously infeasible, while users accept the downtime.
 
-### 3.2. Trường hợp nên cân nhắc chiến lược khác
+### 3.2. Cases to Consider Other Strategies
 
-Không nên chọn Recreate nếu:
+Do not choose Recreate if:
 
-- Dịch vụ có yêu cầu availability cao và không có cửa sổ downtime được chấp thuận.
-- API giao dịch hoặc luồng xử lý quan trọng không có cơ chế xếp hàng, retry an toàn hoặc thông báo gián đoạn.
-- Thời gian khởi động mới dài, cần warm-up phức tạp hoặc phụ thuộc bên ngoài thường không ổn định.
-- Không thể xác định thời gian phục hồi trong giới hạn bảo trì.
-- Rollback cần quay lại ngay nhưng bản cũ không tương thích với dữ liệu mới.
+- The service has high availability requirements and no approved downtime window.
+- Transactional APIs or critical processing flows lack queuing, safe retries, or outage notifications.
+- New startup time is long, requires complex warm-up, or external dependencies are frequently unstable.
+- Recovery time cannot be guaranteed within the maintenance window limit.
+- Rollback requires immediate reversion, but the old version is incompatible with new data.
 
-Trong những trường hợp này, Rolling Update có thể phù hợp nếu hai phiên bản tương thích khi chạy cùng lúc; Blue-Green nếu cần kiểm tra toàn bộ môi trường mới và có tài nguyên dự phòng; Canary nếu cần mở traffic dần và có routing/metrics hỗ trợ. Lựa chọn cuối cùng vẫn phải dựa trên yêu cầu downtime, capacity, rủi ro và dữ liệu.
+In these cases, Rolling Update may be suitable if both versions are compatible when running simultaneously; Blue-Green if the entire new environment needs to be verified and spare capacity is available; Canary if traffic needs to be shifted gradually and routing/metrics support it. The final choice must still be based on downtime requirements, capacity, risk, and data.
 
-### 3.3. Recreate không phải cơ chế khóa tài nguyên toàn hệ thống
+### 3.3. Recreate Is Not a System-Wide Resource Locking Mechanism
 
-Recreate đảm bảo trình tự thay Pod template trong một Deployment theo chiến lược đã chọn. Nó không tự bảo đảm chỉ có một tiến trình trên toàn cluster hoặc toàn bộ hệ thống. Ví dụ:
+Recreate enforces the sequence of replacing the Pod template within a single Deployment according to the selected strategy. It does not automatically guarantee that only one process exists across the entire cluster or entire system. For example:
 
-- Một CronJob có thể khởi chạy cùng chương trình trong lúc Deployment đang thay phiên bản.
-- Một Deployment khác có thể vẫn truy cập cùng database hoặc file share.
-- Một tiến trình bên ngoài Kubernetes có thể giữ lock hoặc thực hiện migration.
-- Pod cũ có thể chưa thoát nếu shutdown kéo dài hoặc bị kẹt ở trạng thái terminating.
+- A CronJob may launch the same program while the Deployment is changing versions.
+- Another Deployment may still access the same database or file share.
+- A process outside Kubernetes may hold a lock or run a migration.
+- An old Pod may not have exited yet if shutdown takes a long time or gets stuck in terminating state.
 
-Nếu ứng dụng yêu cầu độc quyền thực sự, hãy dùng thêm cơ chế khóa phân tán, lease, leader election hoặc ràng buộc ở tầng tài nguyên; xác định hành vi khi mất kết nối và khi lock hết hạn. Không coi `strategy: Recreate` là distributed lock.
+If the application requires true exclusivity, additionally use distributed locks, leases, leader election, or resource-layer constraints; define behavior on connection loss and lock expiration. Do not treat `strategy: Recreate` as a distributed lock.
 
-## 4. Cấu hình Recreate có health check và shutdown phù hợp
+## 4. Configuring Recreate with Appropriate Health Checks and Shutdown
 
-Manifest sau minh họa một Deployment có ba replica, Recreate, startup/readiness/liveness probe và thời gian kết thúc có kiểm soát:
+The following manifest illustrates a Deployment with three replicas, Recreate, startup/readiness/liveness probes, and graceful termination:
 
 ```yaml
 apiVersion: apps/v1
@@ -214,20 +214,20 @@ spec:
             failureThreshold: 3
 ```
 
-Các trường có ý nghĩa:
+Key fields:
 
-- `strategy.type: Recreate`: dừng Pod của phiên bản cũ trước khi tạo Pod cho template mới.
-- `minReadySeconds`: yêu cầu Pod mới duy trì trạng thái Ready đủ thời gian trước khi Deployment xem là Available.
-- `progressDeadlineSeconds`: giới hạn thời gian Deployment được phép không tiến triển trước khi báo điều kiện rollout thất bại. Kubernetes không tự động rollback chỉ vì vượt deadline.
-- `revisionHistoryLimit`: số ReplicaSet cũ được giữ lại cho lịch sử rollout; không thay thế việc lưu image và cấu hình cần thiết để khôi phục.
-- `terminationGracePeriodSeconds`: khoảng thời gian cho ứng dụng kết thúc có kiểm soát khi Pod bị xóa.
-- `startupProbe`: cho ứng dụng thời gian khởi động; khi startup probe chưa thành công, liveness và readiness chưa bắt đầu kiểm tra theo chu kỳ bình thường.
-- `readinessProbe`: quyết định Pod đã sẵn sàng nhận traffic hay chưa.
-- `livenessProbe`: phát hiện tiến trình bị kẹt cần khởi động lại; không nên dùng liveness để kiểm tra dependency tạm thời mà ứng dụng không thể tự khắc phục.
+- `strategy.type: Recreate`: stops Pods of the old version before creating Pods for the new template.
+- `minReadySeconds`: requires new Pods to remain Ready for a sufficient duration before the Deployment considers them Available.
+- `progressDeadlineSeconds`: time limit a Deployment is allowed to make no progress before reporting a rollout failure condition. Kubernetes does not automatically roll back just because the deadline is exceeded.
+- `revisionHistoryLimit`: number of old ReplicaSets retained for rollout history; does not replace storing the images and configurations needed for recovery.
+- `terminationGracePeriodSeconds`: duration allowed for the application to terminate gracefully when a Pod is deleted.
+- `startupProbe`: gives the application time to start up; while the startup probe has not succeeded, liveness and readiness probes do not begin normal periodic checks.
+- `readinessProbe`: determines whether the Pod is ready to receive traffic.
+- `livenessProbe`: detects a stuck process that needs a restart; liveness should not be used to check transient dependencies that the application cannot self-recover from.
 
-Các endpoint `/health/startup`, `/ready` và `/health/live` là ví dụ. Ứng dụng phải triển khai đúng hành vi cho từng endpoint; không sao chép cấu hình nếu endpoint không tồn tại hoặc trả kết quả không phản ánh sức khỏe thực tế.
+The endpoints `/health/startup`, `/ready`, and `/health/live` are examples. The application must implement the appropriate behavior for each endpoint; do not copy the configuration if the endpoints do not exist or return results that do not reflect actual health.
 
-Service có thể định tuyến đến Pod Ready thông qua selector tương ứng:
+A Service can route to Ready Pods via the matching selector:
 
 ```yaml
 apiVersion: v1
@@ -244,67 +244,67 @@ spec:
       targetPort: http
 ```
 
-Trong giai đoạn không có Pod Ready, Service không có endpoint sẵn sàng cho ứng dụng. Cấu hình probe đúng giúp Service ngừng gửi traffic đến Pod không khỏe, nhưng không tạo ra phiên bản dự phòng trong lúc Recreate.
+During the period when there are no Ready Pods, the Service has no ready endpoints for the application. Proper probe configuration helps the Service stop sending traffic to unhealthy Pods, but it does not create a standby version during Recreate.
 
-## 5. Chuẩn bị shutdown và bảo vệ request đang xử lý
+## 5. Preparing Shutdown and Protecting In-Flight Requests
 
-### 5.1. Graceful shutdown
+### 5.1. Graceful Shutdown
 
-Ứng dụng nên xử lý tín hiệu kết thúc theo trình tự có kiểm soát:
+The application should handle the termination signal in a controlled sequence:
 
-1. Nhận tín hiệu `SIGTERM` khi container được dừng.
-2. Ngừng nhận request hoặc công việc mới.
-3. Cho request đang xử lý hoàn tất trong giới hạn thời gian cho phép.
-4. Đóng connection pool, flush dữ liệu cần thiết và giải phóng lock.
-5. Thoát trước khi hết `terminationGracePeriodSeconds`.
+1. Receive `SIGTERM` when the container is being stopped.
+2. Stop accepting new requests or work.
+3. Allow in-flight requests to complete within the allotted time limit.
+4. Close connection pools, flush necessary data, and release locks.
+5. Exit before `terminationGracePeriodSeconds` expires.
 
-Nếu ứng dụng không hỗ trợ graceful shutdown, việc xóa Pod có thể cắt request đang xử lý hoặc để lại tác vụ dở dang. Cần kiểm thử với request kéo dài, stream, WebSocket, consumer queue và tác vụ nền, không chỉ request HTTP ngắn.
+If the application does not support graceful shutdown, Pod deletion can cut off in-flight requests or leave tasks incomplete. Test with long-running requests, streams, WebSockets, queue consumers, and background tasks—not just short HTTP requests.
 
-### 5.2. Readiness và liveness có mục đích khác nhau
+### 5.2. Readiness and Liveness Serve Different Purposes
 
-Readiness xác định Pod có thể nhận request. Khi Pod không Ready hoặc đang kết thúc, endpoint controller sẽ loại Pod khỏi các endpoint phục vụ phù hợp. Liveness xác định tiến trình có bị kẹt đến mức cần restart hay không. Startup probe bảo vệ ứng dụng khởi động chậm khỏi bị liveness kiểm tra quá sớm.
+Readiness determines whether a Pod can receive requests. When a Pod is not Ready or is terminating, the endpoint controller removes the Pod from the relevant serving endpoints. Liveness determines whether a process is stuck to the point of needing a restart. Startup probes protect slow-starting applications from being checked by liveness too early.
 
-Một lỗi cấu hình thường gặp là readiness trả thành công ngay khi process mở port, dù ứng dụng chưa kết nối được database hoặc chưa nạp xong cấu hình. Khi đó traffic có thể đến quá sớm. Ngược lại, readiness phụ thuộc vào mọi dịch vụ bên ngoài có thể khiến tất cả Pod đồng loạt NotReady khi một dependency tạm thời chập chờn. Hãy định nghĩa readiness theo khả năng phục vụ request thực tế và cách hệ thống xử lý dependency lỗi.
+A common misconfiguration is readiness returning success as soon as the process opens a port, even though the application has not yet connected to the database or finished loading configuration. In that case, traffic can arrive too early. Conversely, readiness depending on every external service can cause all Pods to become NotReady simultaneously when one dependency briefly flakes. Define readiness based on actual ability to serve requests and how the system handles failed dependencies.
 
-### 5.3. Cân nhắc queue và retry
+### 5.3. Queue and Retry Considerations
 
-Nếu client gọi API trong thời gian downtime, cần xác định hành vi:
+If clients call the API during downtime, define the expected behavior:
 
-- Trả lỗi có thể retry kèm backoff và jitter.
-- Đưa công việc vào queue trước khi gọi dịch vụ đang bảo trì.
-- Trả trang bảo trì hoặc trạng thái tạm thời rõ ràng.
-- Dùng idempotency key để tránh tạo giao dịch trùng khi client retry.
+- Return a retryable error with backoff and jitter.
+- Enqueue work before calling the service undergoing maintenance.
+- Return a maintenance page or clear temporary status.
+- Use idempotency keys to avoid creating duplicate transactions when clients retry.
 
-Retry quá nhanh có thể làm tăng tải khi dịch vụ vừa khởi động. Hàng đợi cũng cần giới hạn dung lượng, thời gian lưu và chính sách xử lý message lỗi. Recreate không tự giải quyết các vấn đề này; chúng là phần thiết kế khả năng phục hồi của hệ thống.
+Retrying too quickly can cause a load spike as soon as the service starts up. Queues also need capacity limits, retention periods, and dead-letter/failed-message handling policies. Recreate does not solve these issues on its own; they are part of system resilience design.
 
-## 6. Dữ liệu, migration và rollback
+## 6. Data, Migrations, and Rollback
 
-### 6.1. Dừng phiên bản cũ không có nghĩa dữ liệu tự an toàn
+### 6.1. Stopping the Old Version Does Not Make Data Safe Automatically
 
-Vì Recreate không chủ động chạy hai phiên bản trong cùng Deployment đồng thời, một số xung đột tương thích runtime có thể tránh được. Tuy nhiên, database và dữ liệu bền vững vẫn tồn tại xuyên suốt quá trình phát hành. Migration sai có thể khiến phiên bản mới lỗi khi khởi động hoặc khiến phiên bản cũ không thể chạy lại.
+Because Recreate does not actively run two versions in the same Deployment simultaneously, some runtime compatibility conflicts can be avoided. However, the database and persistent data remain across the entire release process. A flawed migration can cause the new version to fail on startup or prevent the old version from running again.
 
-Trước khi triển khai, xác định:
+Before deploying, determine:
 
-- Migration có thay đổi schema, index, constraint, kiểu dữ liệu hoặc quyền truy cập không?
-- Có cần backup và đã kiểm tra khả năng restore chưa?
-- Migration có thể chạy lại an toàn hay không nếu job bị gián đoạn?
-- Dữ liệu đã ghi bởi phiên bản mới có thể được phiên bản cũ đọc không?
-- Có message, event, cache hoặc file nào thay đổi định dạng không?
-- Nếu không thể rollback schema, có phương án forward-fix hoặc phục hồi dữ liệu được duyệt không?
+- Does the migration change schemas, indexes, constraints, data types, or permissions?
+- Is a backup needed, and has restore capability been tested?
+- Can the migration be safely re-run if the job is interrupted?
+- Can data written by the new version be read by the old version?
+- Have any messages, events, caches, or files changed format?
+- If the schema cannot be rolled back, is there an approved forward-fix or data recovery plan?
 
-### 6.2. Expand, migrate, contract
+### 6.2. Expand, Migrate, Contract
 
-Ngay cả khi Recreate không chạy hai phiên bản đồng thời, lộ trình mở rộng rồi thu hẹp schema vẫn giúp giảm rủi ro:
+Even when Recreate does not run two versions simultaneously, an expand-then-contract schema path still helps reduce risk:
 
-1. **Expand:** thêm cấu trúc mới mà ứng dụng hiện tại vẫn hoạt động được.
-2. **Migrate:** chuyển ứng dụng và dữ liệu sang cấu trúc mới; xác minh dữ liệu và các consumer.
-3. **Contract:** chỉ xóa cấu trúc cũ sau khi xác nhận không còn thành phần phụ thuộc và thời gian rollback đã kết thúc.
+1. **Expand:** add new structures while the current application can still operate.
+2. **Migrate:** transition the application and data to the new structures; verify data and consumers.
+3. **Contract:** remove old structures only after confirming no dependents remain and the rollback window has ended.
 
-Nếu ứng dụng thực sự không tương thích với schema trung gian, cần một quy trình migration có cửa sổ riêng và đánh giá kỹ khả năng phục hồi. Không chạy migration không thể đảo ngược trước khi có bản backup/restore đã xác minh và quyết định được phê duyệt.
+If the application is genuinely incompatible with an intermediate schema, a dedicated migration procedure with its own window and careful recoverability assessment is required. Do not run irreversible migrations before having a verified backup/restore and an approved decision.
 
-### 6.3. Rollback Recreate
+### 6.3. Recreate Rollback
 
-Nếu phiên bản mới không đạt health check hoặc smoke test, có thể đưa Deployment về revision trước:
+If the new version fails health checks or smoke tests, the Deployment can be reverted to a previous revision:
 
 ```bash
 kubectl -n production rollout history deployment/orders-api
@@ -312,7 +312,7 @@ kubectl -n production rollout undo deployment/orders-api
 kubectl -n production rollout status deployment/orders-api --timeout=300s
 ```
 
-Theo dõi Pod và kiểm tra lại dịch vụ:
+Monitor Pods and re-verify the service:
 
 ```bash
 kubectl -n production get pods -l app=orders-api
@@ -320,28 +320,28 @@ kubectl -n production get endpoints orders-api
 kubectl -n production describe deployment orders-api
 ```
 
-Lệnh `rollout undo` thay lại Pod template theo revision trước. Với Recreate, quá trình quay lại cũng phải dừng Pod phiên bản mới rồi khởi chạy Pod cũ, do đó có thể phát sinh thêm downtime. Rollback workload không tự đảo ngược database migration, message đã phát, giao dịch đã ghi hoặc tác động lên hệ thống bên ngoài.
+The `rollout undo` command replaces the Pod template back to the previous revision. With Recreate, rolling back also stops the new-version Pods before starting the old Pods, so additional downtime may occur. Workload rollback does not automatically reverse database migrations, emitted messages, committed transactions, or side effects on external systems.
 
-Nếu ReplicaSet cũ không còn trong lịch sử, image cũ không còn truy cập được hoặc cấu hình phụ thuộc đã thay đổi, lệnh rollback có thể không đưa dịch vụ về trạng thái hoạt động. Cần lưu image digest, manifest, cấu hình và migration tương ứng với từng bản phát hành.
+If the old ReplicaSet is no longer in history, the old image is no longer accessible, or dependent configurations have changed, the rollback command may fail to return the service to a working state. Store image digests, manifests, configurations, and migrations corresponding to each release.
 
-### 6.4. Rollback hay forward-fix?
+### 6.4. Rollback or Forward-Fix?
 
-Rollback phù hợp khi phiên bản cũ còn an toàn và tương thích với dữ liệu hiện tại. Forward-fix có thể phù hợp hơn khi migration không thể đảo ngược nhưng có thể sửa lỗi nhanh bằng một phiên bản mới. Quyết định phải dựa trên tình trạng dữ liệu, mức ảnh hưởng và thời gian phục hồi, không chỉ dựa trên việc lệnh `rollout undo` có chạy được hay không.
+Rollback is suitable when the old version is still safe and compatible with current data. Forward-fix may be more appropriate when a migration is irreversible but the bug can be fixed quickly with a new version. The decision must be based on data state, blast radius, and recovery time—not merely on whether `rollout undo` can execute.
 
-## 7. Thực hành triển khai Recreate trên Kubernetes
+## 7. Hands-On Recreate Deployment on Kubernetes
 
-### 7.1. Trước khi bắt đầu
+### 7.1. Before You Begin
 
-Trong môi trường lab hoặc cluster được phép thử nghiệm:
+In a lab environment or a cluster approved for testing:
 
-1. Xác nhận đúng cluster và namespace.
-2. Kiểm tra Deployment hiện tại, số replica, image và trạng thái Pod.
-3. Xác định image phiên bản mới và cũ; bảo đảm cả hai đều có thể tải.
-4. Kiểm tra readiness/startup probe và thời gian shutdown.
-5. Xác định cửa sổ downtime và người quan sát.
-6. Chuẩn bị smoke test, metrics và lệnh rollback.
+1. Confirm the correct cluster and namespace.
+2. Check the current Deployment, replica count, image, and Pod status.
+3. Identify the new and old version images; ensure both can be pulled.
+4. Check readiness/startup probes and shutdown duration.
+5. Define the downtime window and observers.
+6. Prepare smoke tests, metrics, and rollback commands.
 
-Các lệnh quan sát ban đầu:
+Initial observation commands:
 
 ```bash
 kubectl config current-context
@@ -350,35 +350,35 @@ kubectl -n production get pods -l app=orders-api -o wide
 kubectl -n production get service orders-api
 ```
 
-### 7.2. Cập nhật phiên bản
+### 7.2. Updating the Version
 
-Sau khi xác nhận Change ID và cửa sổ phát hành, cập nhật image:
+After confirming the Change ID and release window, update the image:
 
 ```bash
 kubectl -n production set image deployment/orders-api api=registry.example.com/orders-api:2.4.0
 kubectl -n production rollout status deployment/orders-api --timeout=600s
 ```
 
-Trong lúc rollout, quan sát Pod cũ kết thúc và Pod mới được tạo:
+During the rollout, watch old Pods terminate and new Pods get created:
 
 ```bash
 kubectl -n production get pods -l app=orders-api -w
 ```
 
-Không coi lệnh `set image` thành công là bằng chứng bản mới đã phục vụ. Kiểm tra rollout hoàn tất, Pod Ready, Service có endpoint và smoke test qua đường truy cập thực tế.
+Do not treat a successful `set image` command as proof that the new version is serving. Verify that the rollout completes, Pods are Ready, the Service has endpoints, and smoke tests pass through the actual access path.
 
-### 7.3. Kiểm tra sau phát hành
+### 7.3. Post-Release Verification
 
-Xác minh tối thiểu:
+Minimum checks:
 
-- Deployment đạt số replica mong muốn và không còn rollout chưa hoàn tất.
-- Pod mới Ready, không lặp restart hoặc báo lỗi image/config.
-- Service có endpoint khỏe.
-- Smoke test các luồng quan trọng thành công.
-- Tỷ lệ lỗi, latency, tài nguyên và dependency không vượt ngưỡng.
-- Log không có lỗi migration, quyền truy cập hoặc mất kết nối.
+- The Deployment reaches the desired replica count and has no incomplete rollout.
+- New Pods are Ready, without repeated restarts or image/config errors.
+- The Service has healthy endpoints.
+- Smoke tests for critical flows pass.
+- Error rate, latency, resources, and dependencies remain within thresholds.
+- Logs show no migration, permission, or connection-loss errors.
 
-Các lệnh hỗ trợ:
+Supporting commands:
 
 ```bash
 kubectl -n production rollout status deployment/orders-api
@@ -388,110 +388,110 @@ kubectl -n production get endpoints orders-api
 kubectl -n production rollout history deployment/orders-api
 ```
 
-Nếu có vấn đề, pause các thay đổi tiếp theo, đánh giá dữ liệu và kích hoạt rollback hoặc forward-fix theo runbook đã duyệt.
+If issues occur, pause further changes, assess data state, and trigger rollback or forward-fix per the approved runbook.
 
-## 8. Recreate trên nền tảng cloud
+## 8. Recreate on Cloud Platforms
 
-Tên gọi và cơ chế cụ thể khác nhau giữa các nền tảng. Mô hình tương đương Recreate thường là **stop-first replacement**: dừng nhóm instance hoặc task cũ, sau đó mới tạo nhóm instance/task mới từ image hay revision mới. Khi áp dụng, hãy xác minh nền tảng có thực sự chờ workload cũ kết thúc trước khi tạo workload mới hay có cơ chế thay thế song song mặc định.
+Exact names and mechanisms vary across platforms. The Recreate equivalent is usually **stop-first replacement**: stopping the old group of instances or tasks, and only then creating the new group of instances/tasks from the new image or revision. When applying this, verify whether the platform truly waits for old workloads to finish before creating new workloads or defaults to parallel replacement.
 
-Các thành phần cần kiểm tra trên cloud:
+Components to check on cloud platforms:
 
-- **Compute/service scheduler:** chính sách thay thế instance/task, thời gian drain và giới hạn số workload cùng lúc.
-- **Load balancer:** khi nào instance bị đưa khỏi target pool, thời gian deregistration delay và health check.
-- **Network/DNS:** thời gian cập nhật route, cache DNS và kết nối persistent.
-- **Storage:** volume có được detach/attach an toàn không, file lock và quyền sở hữu dữ liệu ra sao.
-- **Secrets/config:** phiên bản secret, biến môi trường và cấu hình có khớp artifact đã duyệt không.
-- **Monitoring:** dashboard, log, alert và metrics theo revision để xác nhận phiên bản mới hoạt động.
+- **Compute/service scheduler:** instance/task replacement policy, drain time, and concurrent workload limits.
+- **Load balancer:** when instances are removed from the target pool, deregistration delay, and health checks.
+- **Network/DNS:** route update time, DNS caching, and persistent connections.
+- **Storage:** whether volumes detach/attach safely, file locks, and data ownership.
+- **Secrets/config:** whether secret versions, environment variables, and configurations match the approved artifact.
+- **Monitoring:** dashboards, logs, alerts, and per-revision metrics to confirm the new version is operating.
 
-Đừng suy luận chỉ từ nhãn “replace” hoặc “recreate” trong giao diện cloud. Đọc chính sách rollout của dịch vụ, thử trong staging và đo xem instance cũ có còn nhận traffic khi instance mới bắt đầu chạy hay không.
+Do not infer behavior solely from labels like "replace" or "recreate" in the cloud UI. Read the service's rollout policy, test in staging, and measure whether old instances still receive traffic when new instances begin running.
 
-## 9. Tình huống vận hành
+## 9. Operational Scenarios
 
-### Tình huống A — Ứng dụng nội bộ có cửa sổ bảo trì
+### Scenario A — Internal Application with a Maintenance Window
 
-Một công cụ báo cáo chỉ được sử dụng giờ hành chính. Đội vận hành có thể bảo trì lúc 22:00 và người dùng chấp nhận downtime tối đa năm phút. Phiên bản mới cần thay đổi một thư viện không tương thích khi chạy song song.
+A reporting tool is only used during business hours. The operations team can perform maintenance at 22:00, and users accept up to five minutes of downtime. The new version requires changing a library that is incompatible when running in parallel.
 
-**Phân tích:** Recreate có thể phù hợp nếu đã đo thời gian dừng, startup và smoke test dưới năm phút. Cần thông báo người dùng, chuẩn bị image cũ, kiểm tra dữ liệu và dành buffer cho rollback. Nếu thời gian đo được vượt giới hạn, phải chọn khung giờ khác hoặc thay đổi thiết kế ứng dụng.
+**Analysis:** Recreate can be suitable if measured stop, startup, and smoke test times are under five minutes. Notify users, prepare the old image, verify data, and leave a buffer for rollback. If measured time exceeds the limit, choose a different time slot or redesign the application.
 
-### Tình huống B — Dịch vụ API có yêu cầu hoạt động liên tục
+### Scenario B — API Service Requiring Continuous Operation
 
-API nhận giao dịch cả ngày, client không có retry an toàn và SLA không cho phép downtime trong lúc phát hành.
+An API handles transactions all day, clients lack safe retries, and the SLA does not allow downtime during releases.
 
-**Phân tích:** Recreate không phù hợp vì sẽ tạo khoảng thời gian không có endpoint phục vụ. Rolling Update có thể là lựa chọn nếu hai phiên bản tương thích; Blue-Green hoặc Canary có thể phù hợp khi cần kiểm soát traffic và có capacity/routing. Cần kiểm tra graceful shutdown và dữ liệu cho dù dùng chiến lược nào.
+**Analysis:** Recreate is unsuitable because it creates a period with no serving endpoints. Rolling Update may be an option if the two versions are compatible; Blue-Green or Canary may fit when traffic control is needed and capacity/routing are available. Graceful shutdown and data must be verified regardless of the strategy used.
 
-### Tình huống C — Ứng dụng dùng tài nguyên độc quyền
+### Scenario C — Application Using an Exclusive Resource
 
-Một tiến trình nội bộ ghi vào thiết bị hoặc file share chỉ cho phép một writer tại một thời điểm. Hai phiên bản cùng chạy có thể gây hỏng dữ liệu.
+An internal process writes to a device or file share that allows only one writer at a time. Running two versions simultaneously could corrupt data.
 
-**Phân tích:** Recreate giảm khả năng hai Pod thuộc Deployment cùng chạy trong lúc đổi template, nhưng phải kiểm tra Pod cũ đã thực sự giải phóng thiết bị/file lock trước khi tiến trình mới bắt đầu. Nếu có tiến trình ngoài Deployment, cần cơ chế khóa hoặc điều phối độc quyền riêng.
+**Analysis:** Recreate reduces the chance of two Pods belonging to the Deployment running concurrently during a template change, but you must verify that the old Pod has actually released the device/file lock before the new process starts. If processes exist outside the Deployment, a separate locking or exclusivity coordination mechanism is required.
 
-### Tình huống D — Phiên bản mới khởi động nhưng không Ready
+### Scenario D — New Version Starts Up but Is Not Ready
 
-Sau khi Recreate dừng bản cũ, Pod mới liên tục restart vì không kết nối được database. `rollout status` hết timeout.
+After Recreate stops the old version, new Pods repeatedly restart because they cannot connect to the database. `rollout status` times out.
 
-**Phân tích:** Không tiếp tục chờ vô hạn. Kiểm tra events, logs, secret, network policy và trạng thái database; xác định lỗi do cấu hình hay migration. Nếu bản cũ tương thích dữ liệu và có thể phục hồi, thực hiện rollback theo runbook. Ghi nhận thời gian downtime và nguyên nhân để điều chỉnh readiness, kiểm tra trước phát hành hoặc capacity.
+**Analysis:** Do not continue waiting indefinitely. Check events, logs, secrets, network policies, and database status; determine whether the failure is due to configuration or migration. If the old version is data-compatible and recoverable, execute rollback per the runbook. Record the downtime duration and root cause to adjust readiness, pre-release checks, or capacity.
 
-## 10. Checklist Recreate
+## 10. Recreate Checklist
 
-### Trước triển khai
+### Pre-Deployment
 
-- [ ] Downtime được chấp thuận và có maintenance/change window phù hợp.
-- [ ] Image mới và image cũ còn truy cập được; artifact đã được kiểm thử.
-- [ ] Deployment, namespace, cluster và selector được xác nhận đúng.
-- [ ] Capacity đủ để lập lịch phiên bản mới sau khi Pod cũ dừng.
-- [ ] Startup/readiness/liveness probe phản ánh đúng trạng thái ứng dụng.
-- [ ] Ứng dụng xử lý SIGTERM và request đang chạy; grace period đã được đo.
-- [ ] Migration, backup/restore và tương thích dữ liệu đã được đánh giá.
-- [ ] Smoke test, dashboard, alert, người trực và rollback plan sẵn sàng.
+- [ ] Downtime is approved and an appropriate maintenance/change window exists.
+- [ ] New and old images are accessible; artifacts have been tested.
+- [ ] Deployment, namespace, cluster, and selectors are confirmed accurate.
+- [ ] Capacity is sufficient to schedule the new version after old Pods stop.
+- [ ] Startup/readiness/liveness probes accurately reflect application state.
+- [ ] Application handles SIGTERM and in-flight requests; grace period has been measured.
+- [ ] Migrations, backup/restore, and data compatibility have been assessed.
+- [ ] Smoke tests, dashboards, alerts, on-call personnel, and rollback plan are ready.
 
-### Trong triển khai
+### During Deployment
 
-- [ ] Xác nhận đúng image và Change ID trước thao tác.
-- [ ] Theo dõi Pod cũ kết thúc và Pod mới được tạo.
-- [ ] Theo dõi scheduling, startup, readiness, restart và events.
-- [ ] Không bỏ qua health check chỉ để kết thúc rollout trong cửa sổ.
-- [ ] Nếu không đạt tiêu chí, dừng và quyết định rollback/forward-fix theo runbook.
+- [ ] Confirm the correct image and Change ID before acting.
+- [ ] Watch old Pods terminate and new Pods get created.
+- [ ] Monitor scheduling, startup, readiness, restarts, and events.
+- [ ] Do not skip health checks just to finish the rollout within the window.
+- [ ] If criteria are not met, stop and decide on rollback/forward-fix per the runbook.
 
-### Sau triển khai
+### Post-Deployment
 
-- [ ] Deployment hoàn tất và đủ replica Ready.
-- [ ] Service có endpoint khỏe; smoke test thành công.
-- [ ] Metrics, log và KPI nghiệp vụ nằm trong ngưỡng.
-- [ ] Ghi nhận downtime thực tế, image digest, kết quả và mọi sai lệch.
-- [ ] Xác nhận bản cũ có thể khôi phục hoặc ghi rõ điều kiện không thể rollback.
+- [ ] Deployment completes and all desired replicas are Ready.
+- [ ] Service has healthy endpoints; smoke tests succeed.
+- [ ] Metrics, logs, and business KPIs are within thresholds.
+- [ ] Record actual downtime, image digest, results, and any deviations.
+- [ ] Confirm the old version can be restored or clearly document conditions preventing rollback.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài tập 1 — Tính downtime
+### Exercise 1 — Calculating Downtime
 
-Một Deployment có bốn Pod. Thời gian dừng Pod cũ tối đa 12 giây, scheduling và kéo image mất 18 giây, startup mất 20 giây, readiness mất 8 giây và cập nhật routing mất 4 giây. Ước lượng downtime theo mô hình của bài học. Nếu change window chỉ cho phép 45 giây downtime, bạn có chọn Recreate không?
+A Deployment has four Pods. Maximum stop time for old Pods is 12 seconds, scheduling and image pull take 18 seconds, startup takes 20 seconds, readiness takes 8 seconds, and routing updates take 4 seconds. Estimate downtime using the lesson's model. If the change window only allows 45 seconds of downtime, would you choose Recreate?
 
-**Gợi ý:** cộng các khoảng thời gian theo giả định không chồng lấp để có ước lượng bảo thủ. So sánh với giới hạn 45 giây, sau đó bổ sung sai số đo và buffer rollback. Không chỉ dựa vào một lần chạy thử.
+**Hint:** sum the intervals assuming no overlap for a conservative estimate. Compare against the 45-second limit, then add measurement variance and a rollback buffer. Do not rely on a single test run.
 
-### Bài tập 2 — Chọn probe
+### Exercise 2 — Choosing Probes
 
-Ứng dụng mất 90 giây để nạp cấu hình và kết nối database. Sau khi mở port, nó vẫn chưa thể tạo đơn trong 20 giây tiếp theo. Hãy xác định startup, readiness và liveness nên phản ánh điều gì.
+An application takes 90 seconds to load configuration and connect to the database. After opening its port, it still cannot create orders for the next 20 seconds. Define what startup, readiness, and liveness should reflect.
 
-**Gợi ý:** startup cho phép ứng dụng có thời gian khởi động; readiness chỉ thành công khi có thể xử lý request tạo đơn theo điều kiện phục vụ; liveness tập trung vào tình trạng process bị kẹt, tránh restart chỉ vì database tạm thời không truy cập được.
+**Hint:** startup gives the application time to boot; readiness succeeds only when it can handle order-creation requests per serving conditions; liveness focuses on whether the process is hung, avoiding restarts solely because the database is temporarily unreachable.
 
-### Bài tập 3 — Đánh giá khả năng rollback
+### Exercise 3 — Assessing Rollback Capability
 
-Phiên bản `v2` chạy migration đổi kiểu dữ liệu cột `amount`. Sau đó `v2` lỗi và đội muốn chạy `v1` lại bằng `kubectl rollout undo`. Hãy liệt kê điều kiện cần xác minh trước khi rollback.
+Version `v2` runs a migration changing the data type of the `amount` column. Afterward, `v2` fails and the team wants to bring `v1` back using `kubectl rollout undo`. List the conditions that must be verified before rolling back.
 
-**Gợi ý:** kiểm tra `v1` có đọc được schema và dữ liệu hiện tại không; migration có thể đảo ngược không; backup/restore có được xác minh không; giao dịch đã ghi theo định dạng mới có cần chuyển đổi không. Rollback Pod template không tự sửa schema.
+**Hint:** check whether `v1` can read the current schema and data; whether the migration is reversible; whether backup/restore is verified; and whether transactions written in the new format need conversion. Rolling back the Pod template does not automatically fix the schema.
 
-### Bài tập 4 — Recreate có đảm bảo độc quyền không?
+### Exercise 4 — Does Recreate Guarantee Exclusivity?
 
-Deployment `worker` dùng Recreate, nhưng một CronJob khác cũng khởi chạy cùng binary và truy cập chung file share. Có thể khẳng định chỉ một writer tồn tại không?
+The `worker` Deployment uses Recreate, but another CronJob also launches the same binary and accesses the same file share. Can you guarantee only one writer exists?
 
-**Gợi ý:** không. Recreate chỉ điều phối các Pod thuộc Deployment đang cập nhật; CronJob là workload riêng. Cần thêm khóa/lease hoặc cơ chế điều phối độc quyền và xác minh writer cũ đã giải phóng tài nguyên.
+**Hint:** no. Recreate only coordinates Pods belonging to the Deployment being updated; the CronJob is a separate workload. Additional locks/leases or exclusivity coordination are needed, along with verification that the old writer has released the resource.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Recreate dừng các Pod cũ của Deployment trước khi tạo Pod mới khi Pod template thay đổi.
-- Khoảng thời gian không có endpoint Ready thường tạo downtime; phải tính thời gian shutdown, scheduling, startup, health check và routing.
-- Recreate thường cần ít tài nguyên chạy song song hơn, nhưng yêu cầu capacity để khởi chạy phiên bản mới sau khi phiên bản cũ kết thúc.
-- Readiness, startup probe và graceful shutdown giúp quá trình chuyển đổi có thể dự đoán; chúng không loại bỏ downtime của Recreate.
-- Recreate không phải distributed lock và không kiểm soát các workload khác ngoài Deployment đang cập nhật.
-- `kubectl rollout undo` có thể đưa Pod template về revision cũ nhưng không hoàn tác dữ liệu; rollback Recreate cũng có thể gây thêm downtime.
-- Chỉ chọn Recreate khi downtime được chấp thuận, thời gian phục hồi được đo và có phương án xử lý dữ liệu cùng rollback rõ ràng.
+- Recreate stops old Pods of a Deployment before creating new Pods when the Pod template changes.
+- The period with no Ready endpoints typically creates downtime; shutdown, scheduling, startup, health check, and routing times must be accounted for.
+- Recreate typically requires fewer parallel-running resources, but requires capacity to launch the new version after the old version terminates.
+- Readiness, startup probes, and graceful shutdown make transitions predictable; they do not eliminate Recreate downtime.
+- Recreate is not a distributed lock and does not control workloads outside the Deployment being updated.
+- `kubectl rollout undo` can revert the Pod template to an old revision, but does not undo data changes; a Recreate rollback can also cause additional downtime.
+- Choose Recreate only when downtime is acceptable, recovery time has been measured, and clear data handling and rollback plans are in place.

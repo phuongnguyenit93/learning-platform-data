@@ -1,105 +1,105 @@
-# So sánh kết quả tính lại toàn bộ với xử lý tăng dần
+# Comparing Full Recomputation Against Incremental Processing
 
-> **Chương: Kiểm thử — module `DATA_PROCESSING`.** Trong pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API, kết quả có thể được xây lại từ toàn bộ dữ liệu (*full recomputation*) hoặc duy trì bằng cách áp dụng các thay đổi mới (*incremental processing*). Bài này hướng dẫn dùng phép tính lại toàn bộ làm đối chứng, xây kiểm thử có thể lặp lại và đối soát khi pipeline chạy theo batch, streaming hoặc phân tán. Các vấn đề về state, cửa sổ thời gian, backpressure, lỗi và sink đều ảnh hưởng trực tiếp đến cách so sánh.
+> **Chapter: Testing — `DATA_PROCESSING` module.** In pipelines performing normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections/Stream API, results can be rebuilt from the entire dataset (*full recomputation*) or maintained by applying new changes (*incremental processing*). This lesson guides using full recomputation as a baseline, building repeatable tests, and reconciling across batch, streaming, or distributed pipelines. State, time windows, backpressure, failures, and sinks all directly affect how comparisons are made.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt phép tính lại toàn bộ và cập nhật tăng dần theo **ngữ nghĩa dữ liệu**: dữ liệu chỉ thêm, upsert, update và delete.
-2. Chọn cùng một **mốc đầu vào nhất quán** để so sánh hai kết quả, tránh báo sai lệch do nguồn đang thay đổi.
-3. Viết một baseline độc lập và một bộ xử lý tăng dần có trạng thái, rồi kiểm tra bằng ví dụ Java 17/JUnit 5.
-4. Thiết kế các ca kiểm thử cho phát lại, trùng lặp, sự kiện sai thứ tự, bản ghi xóa, đổi khóa nhóm, lỗi giữa chừng và cửa sổ đến muộn.
-5. Đối soát theo khóa, theo cửa sổ và theo tổng thể; phân loại sai lệch và xác định nguyên nhân trước khi vận hành.
+1. Distinguish full recomputation from incremental updates by **data semantics**: append-only, upsert, update, and delete.
+2. Select a **consistent input cut point** to compare both results without false mismatches from a changing source.
+3. Implement an independent baseline and a stateful incremental processor, verified with Java 17 / JUnit 5 examples.
+4. Design test cases for replays, duplicates, out-of-order events, deletes, group key changes, mid-run crashes, and late windows.
+5. Reconcile by key, by window, and overall; classify discrepancies and diagnose root causes prior to production operation.
 
-## 2. Hai cách xử lý và câu hỏi cần trả lời
+## 2. Two Processing Approaches and Questions to Answer
 
-Giả sử hệ thống tổng hợp doanh thu các đơn hàng có trạng thái `PAID`, nhóm theo khách hàng.
+Suppose a system aggregates revenue from `PAID` orders grouped by customer.
 
-| Cách xử lý | Cơ chế | Điểm mạnh | Rủi ro chính |
+| Approach | Mechanism | Strengths | Main Risks |
 | --- | --- | --- | --- |
-| **Tính lại toàn bộ** | Đọc snapshot/log nguồn tại một mốc cố định, dựng trạng thái mới rồi tổng hợp lại tất cả | Dễ dùng làm baseline, không phụ thuộc state chạy trước đó | Tốn thời gian và tài nguyên; sai nếu snapshot nguồn không nhất quán |
-| **Xử lý tăng dần** | Giữ state/tổng hiện tại; áp dụng lần lượt bản ghi thay đổi mới | Hiệu quả cho nguồn lớn, latency thấp | Dễ bỏ sót, nhân đôi, xử lý sai update/delete hoặc mất checkpoint |
+| **Full recomputation** | Read source snapshot/log at a fixed cut point, rebuild state, and re-aggregate everything | Easy to use as a baseline; independent of prior run state | Expensive in time and resources; wrong if source snapshot is inconsistent |
+| **Incremental processing** | Keep current state/totals; apply incoming change records one by one | Efficient for large sources, low latency | Easy to miss records, double-count, mishandle updates/deletes, or lose checkpoints |
 
-Hai cách phải có **cùng hợp đồng nghiệp vụ**. Tính lại toàn bộ không nhất thiết luôn đúng: nếu cả hai dùng chung một hàm chuẩn hóa sai, hai kết quả vẫn có thể khớp. Vì vậy, cần thêm fixture nhỏ có đáp án tính tay, bất biến độc lập và kiểm thử khác ở lớp kết nối nguồn/sink.
+Both approaches must share the **exact same business contract**. Full recomputation is not guaranteed error-free: if both share a buggy normalization function, both outputs will still match. Therefore, add small hand-calculated fixtures, independent invariants, and tests at source/sink boundaries.
 
-### 2.1. Trường hợp chỉ có bản ghi thêm mới
+### 2.1. Append-Only Case
 
-Nếu mỗi sự kiện đại diện cho một khoản phát sinh **bất biến, duy nhất**, tổng theo khóa có thể cập nhật bằng:
+When each event represents an **immutable, unique** increment, per-key totals can update via:
 
 \[
 T_{k}^{(n+1)} = T_k^{(n)} + \Delta_{k}^{(n+1)}
 \]
 
-Trong đó `Δ` là khoản phát sinh hợp lệ của sự kiện mới. Công thức chỉ đúng khi sự kiện được áp dụng một lần theo danh tính nghiệp vụ hoặc có cơ chế loại trùng. Nếu đọc lại sự kiện sau crash rồi cộng thêm lần nữa thì tổng sai.
+Here `Δ` is the valid contribution of the new event. This formula holds only when each event applies once by business identity or goes through deduplication. Re-reading an event after a crash and adding it again corrupts the sum.
 
-### 2.2. Trường hợp có cập nhật và xóa
+### 2.2. Updates and Deletes Case
 
-Với **CDC/upsert** (bản ghi mới là ảnh trạng thái *hiện tại* của cùng một đơn hàng), cộng toàn bộ giá trị của mỗi thông điệp là sai. Khi `o1` chuyển từ `100` thành `150` cent, tổng cần tăng `50`, không tăng `150`. Khi `o1` được xóa hoặc chuyển từ `PAID` sang `CANCELLED`, cần loại đóng góp cũ.
+With **CDC/upserts** (where a new record is the *current* state image of an order), adding the full amount of every message is wrong. When `o1` changes from `100` to `150` cents, the sum must increase by `50`, not `150`. When `o1` is deleted or transitions from `PAID` to `CANCELLED`, its prior contribution must be retracted.
 
-Đặt `contribution(order)` bằng số cent nếu đơn `PAID`, bằng `0` nếu không. Với một sự kiện đổi đơn hàng:
+Define `contribution(order)` as cents if the order is `PAID`, or `0` otherwise. For an order-change event:
 
 \[
 T'_k = T_k - C_k(old) + C_k(new)
 \]
 
-`C_k` là đóng góp cho **riêng khóa k**. Nếu khách hàng thay đổi từ `A` sang `B`, phải trừ ở `A` và cộng ở `B`. Nếu bản ghi bị xóa thì `new` không có đóng góp. Phân biệt hai mô hình là điều kiện tiên quyết để không viết sai kiểm thử.
+`C_k` is the contribution specifically for **key k**. If the customer changes from `A` to `B`, subtract from `A` and add to `B`. If the record is deleted, `new` contributes nothing. Distinguishing these two models is essential to avoid writing invalid tests.
 
-## 3. Chỉ so sánh ở một mốc dữ liệu nhất quán
+## 3. Compare Only at a Consistent Data Cut Point
 
 ```mermaid
 flowchart LR
-    I[Log thay đổi / snapshot nguồn] --> C{Chọn mốc cắt dữ liệu}
-    C --> F[Đọc đầy đủ đến mốc và tính lại]
-    C --> N[Khôi phục state và áp dụng tăng dần đến mốc]
-    F --> J[Chuẩn hóa kết quả]
+    I[Change log / source snapshot] --> C{Choose data cut point}
+    C --> F[Read full history up to cut and recompute]
+    C --> N[Restore state and apply incrementally up to cut]
+    F --> J[Normalize output]
     N --> J
-    J --> V{So sánh theo khóa / cửa sổ}
-    V -->|Khớp| P[Đạt tại mốc kiểm thử]
-    V -->|Lệch| D[Chẩn đoán, replay, đối soát]
+    J --> V{Compare by key / window}
+    V -->|Match| P[Pass at test cut]
+    V -->|Mismatch| D[Diagnose, replay, reconcile]
 ```
 
-Một phép đối soát có ý nghĩa khi hai nhánh nhìn thấy **cùng tập thay đổi và cùng phiên bản quy tắc**. Ví dụ, full recomputation đọc đến offset `1000` nhưng nhánh incremental đã xử lý đến `1030` sẽ có kết quả khác hợp lệ; không được xem đây là lỗi thuật toán.
+Reconciliation is meaningful only when both branches observe **the exact same change set and rule version**. For example, full recomputation reading up to offset `1000` while the incremental branch processed up to `1030` legitimately differs; that is not an algorithm bug.
 
-Cần ghi nhận tối thiểu:
+Record at minimum:
 
-- **Nguồn và mốc cắt:** snapshot ID hoặc batch ID; với log phân vùng là tập `partition → offset` (hoặc vị trí tương đương), không chỉ một con số chung tùy ý.
-- **Phiên bản quy tắc:** version của schema, normalization, predicate lọc, join và quy tắc làm tròn/số tiền.
-- **Bộ khóa và phạm vi thời gian:** khách hàng nào, cửa sổ event time nào, múi giờ, watermark và chính sách cập nhật sự kiện muộn.
-- **Trạng thái hoàn tất:** full snapshot được đọc nhất quán; incremental đã áp dụng xong mọi thay đổi thuộc mốc cắt và các giao dịch cần thiết đã commit.
-- **Cách quan sát sink:** dữ liệu đã publish/commit, không phải output tạm đang được ghi.
+- **Source and cut point:** snapshot ID or batch ID; for partitioned logs, a `partition → offset` vector (or equivalent positions), not one arbitrary global number.
+- **Rule version:** versions of schema, normalization, filter predicates, joins, and rounding/money rules.
+- **Key and time scope:** which customers, which event-time windows, timezone, watermark, and late-update policies.
+- **Completion status:** full snapshot read consistently; incremental applied every change up to the cut and committed required transactions.
+- **Sink observation:** committed/published data rather than staging outputs mid-write.
 
-Với batch, có thể chốt bộ file đầu vào bằng manifest chứa danh sách file, checksum và batch ID. Với database, dùng snapshot/transaction isolation thích hợp để các bảng không thay đổi giữa chừng trong phép đọc. Với streaming, đóng băng vị trí theo từng partition và đợi state/sink hội tụ đến đúng tập offset. Khi nhiều nguồn không có snapshot phối hợp, cần định nghĩa một mốc logic và giới hạn của phép so sánh; đừng khẳng định đã đối soát toàn bộ nếu hai nguồn còn đang lệch phiên bản.
+In batch, freeze input files using a manifest listing files, checksums, and batch ID. In databases, use appropriate snapshot/transaction isolation so tables do not mutate mid-read. In streaming, freeze per-partition positions and wait for state/sinks to converge to that exact offset vector. When multiple uncoordinated sources lack a shared snapshot, define a logical boundary and document comparison limits; never claim full reconciliation while sources remain at different versions.
 
-## 4. Bài toán thực hành: đối soát doanh thu theo khách hàng
+## 4. Practical Problem: Reconciling Customer Revenue
 
-Giả sử log CDC có cấu trúc `{orderId, version, value}`:
+Suppose a CDC log has records `{orderId, version, value}`:
 
-- `orderId` là định danh đơn hàng ổn định.
-- `version` tăng **đơn điệu theo từng `orderId`**, không nhất thiết theo thứ tự giữa các đơn hàng.
-- `value` chứa ảnh trạng thái hiện tại `(customerId, amountCents, status)`; `null` tượng trưng tombstone (xóa đơn).
-- Hai thông điệp cùng `orderId` và `version` chỉ hợp lệ khi chứa cùng `value`. Nếu payload khác nhau thì nguồn có xung đột phiên bản, phải báo lỗi hoặc cách ly.
-- Chỉ đơn `PAID` với `amountCents > 0` góp vào tổng. Tiền được lưu bằng số nguyên cent; input đã được chuẩn hóa ở bước trước.
+- `orderId` is a stable order identifier.
+- `version` increases **monotonically per `orderId`**, not necessarily globally across orders.
+- `value` holds the current state image `(customerId, amountCents, status)`; `null` represents a tombstone (order deletion).
+- Two messages sharing `orderId` and `version` are valid only when they hold identical `value`. Differing payloads indicate a source version conflict requiring error reporting or quarantine.
+- Only `PAID` orders with `amountCents > 0` contribute to totals. Money uses integer cents; inputs are pre-normalized upstream.
 
-Ví dụ log:
+Example log:
 
-| Bước | Thay đổi | Tổng đúng sau bước (cent) |
+| Step | Change | Correct Totals After Step (cents) |
 | --- | --- | --- |
 | 1 | `o1 v1`: A, `100`, PAID | `A=100` |
 | 2 | `o2 v1`: A, `200`, PENDING | `A=100` |
 | 3 | `o2 v2`: A, `200`, PAID | `A=300` |
 | 4 | `o1 v2`: A, `150`, PAID | `A=350` |
 | 5 | `o3 v1`: B, `50`, PAID | `A=350, B=50` |
-| 6 | `o2 v3`: B, `200`, PAID (đổi khách hàng) | `A=150, B=250` |
+| 6 | `o2 v3`: B, `200`, PAID (customer changed) | `A=150, B=250` |
 | 7 | `o3 v2`: tombstone | `A=150, B=200` |
 
-Nếu xử lý lại `o2 v1` sau bước 7, kết quả **không đổi** vì `o2 v3` đã là phiên bản mới nhất. Nếu phát lại `o3 v2` (tombstone), B vẫn là `200`: phải lưu phiên bản tombstone, không được xóa sạch dấu vết phiên bản rồi để sự kiện cũ hồi sinh.
+Replaying `o2 v1` after step 7 leaves results **unchanged** because `o2 v3` is already newer. Replaying `o3 v2` (tombstone) keeps B at `200`: you must retain the tombstone version rather than deleting version metadata and letting stale events resurrect the order.
 
-## 5. Triển khai hai thuật toán Java 17
+## 5. Implementing Both Algorithms in Java 17
 
-Ví dụ minh họa sau có hai phương thức độc lập trong một lớp. Một phương thức đọc lại **toàn bộ danh sách thay đổi** và dựng snapshot theo phiên bản lớn nhất; phương thức còn lại cập nhật từ `State` cũ. Cả hai dùng `Map` bất biến để tránh thay đổi state cũ và dùng `Math.addExact`/`subtractExact` để không âm thầm tràn `long`.
+The illustration below provides two independent methods in one class. One reads the **entire change list** and builds snapshots by highest version; the other updates incrementally from a prior `State`. Both use immutable `Map`s so old state never mutates, and `Math.addExact`/`subtractExact` so `long` overflow never occurs silently.
 
-Tạo `Reconciliation.java`:
+Create `Reconciliation.java`:
 
 ```java
 package example.processing;
@@ -123,7 +123,7 @@ public final class Reconciliation {
         }
     }
 
-    // value == null nghĩa là delete; version tăng theo orderId.
+    // value == null means delete; version increases per orderId.
     public record Change(String orderId, long version, Order value) {
         public Change {
             if (orderId == null || orderId.isBlank() || version <= 0) {
@@ -146,7 +146,7 @@ public final class Reconciliation {
         }
     }
 
-    // Cách 1: baseline. Mỗi lần gọi đều đọc toàn bộ log cho đến cut.
+    // Method 1: baseline. Each call reads the entire log up to cut.
     public static Map<String, Long> fullRecompute(List<Change> log) {
         Map<String, Versioned> latest = new HashMap<>();
         for (Change change : log) {
@@ -172,7 +172,7 @@ public final class Reconciliation {
         return Map.copyOf(totals);
     }
 
-    // Cách 2: xử lý incremental từng change, không sửa state truyền vào.
+    // Method 2: incremental per-change processing without mutating input state.
     public static State apply(State state, Change change) {
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(change, "change");
@@ -189,7 +189,7 @@ public final class Reconciliation {
 
         Map<String, Long> totals = new HashMap<>(state.totals());
 
-        // Thu hồi đóng góp cũ, kể cả khi customerId bị đổi.
+        // Retract prior contribution, even if customerId changed.
         if (old != null && old.value() != null
                 && old.value().status() == Status.PAID
                 && old.value().amountCents() > 0) {
@@ -218,21 +218,21 @@ public final class Reconciliation {
 }
 ```
 
-Điểm cần hiểu trong code:
+Key design details in the code:
 
-1. `State.latest` nhớ phiên bản mới nhất **kể cả tombstone**. Nếu chỉ xóa khỏi `latest` khi nhận tombstone, thông điệp cũ có thể tạo lại đơn hàng.
-2. Khi cập nhật, `apply` thu hồi đóng góp từ trạng thái cũ rồi cộng đóng góp mới. Nhờ đó xử lý đúng sửa tiền, đổi `status`, đổi `customerId` và delete.
-3. `State` và các map được copy khi cập nhật; nếu phép cộng bị overflow, phương thức ném ngoại lệ và state cũ **không bị sửa dở**.
-4. Baseline tính lại các tổng **từ snapshot cuối**, không cộng từng thông điệp CDC. Đây là điều kiện để hai thuật toán cùng ngữ nghĩa.
-5. `fullRecompute` dùng phiên bản mới nhất khi quét log; `apply` bỏ qua phiên bản cũ đến muộn. Cả hai chỉ hợp lệ khi `version` là một thứ tự đáng tin cậy theo đơn hàng.
+1. `State.latest` retains the highest version **including tombstones**. Removing the entry from `latest` on tombstone would allow older messages to recreate the order.
+2. On update, `apply` retracts the old state's contribution and then adds the new contribution. This properly handles amount edits, `status` transitions, `customerId` changes, and deletes.
+3. `State` and its maps are copied on update; if addition overflows, the method throws and the previous state **is never partially mutated**.
+4. The baseline aggregates totals **from the final snapshots**, never summing every CDC message directly. That keeps semantics identical between both algorithms.
+5. `fullRecompute` picks the highest version when scanning the log; `apply` skips late stale versions. Both are valid only when `version` provides a reliable per-order ordering.
 
-**Giới hạn của ví dụ:** Đoạn code mô phỏng state trong RAM và yêu cầu đầu vào không chứa `null` ở phần tử `List<Change>`. Nó chưa cung cấp checkpoint, transaction, retention, parallelism hoặc ghi DB. Khi đầu vào có cùng `orderId/version` nhưng payload khác nhau, nên phát hiện xung đột ngay tại lớp nhận dữ liệu bằng ràng buộc duy nhất hoặc validation, kể cả khi phiên bản đó đã cũ hơn phiên bản hiện tại. Ứng dụng thật cần schema/định danh, metadata và quy tắc tombstone rõ ràng. Với cập nhật đồng thời, cần nhất quán thao tác đọc-sửa-ghi state theo `orderId` và theo tổng từng khóa.
+**Limitations of the example:** the code models state in RAM and forbids `null` elements inside `List<Change>`. It does not provide checkpoints, transactions, retention, parallelism, or DB writes. When inputs share `(orderId, version)` with differing payloads, conflicts should be caught right at ingestion via unique constraints or validation—even if that version is older than current. Real applications need explicit schemas/IDs, metadata, and tombstone retention rules. Under concurrent updates, serialize or synchronize read-modify-write state transitions per `orderId` and per-key totals.
 
-## 6. Kiểm thử so sánh sau từng tiền tố log
+## 6. Testing Equivalence After Every Log Prefix
 
-Không chỉ so sánh ở cuối đợt xử lý. Nếu một bước update làm sai tổng rồi bước sau vô tình bù lại, so sánh cuối cùng có thể bỏ sót. So sánh sau **mỗi prefix** giúp xác định thay đổi đầu tiên tạo lệch.
+Never compare only at the end of a run. If one update produces a wrong sum and a later update accidentally offsets it, end-only checks miss the bug. Comparing after **every prefix** pinpoints the exact first change causing divergence.
 
-Tạo `ReconciliationTest.java` với JUnit 5:
+Create `ReconciliationTest.java` with JUnit 5:
 
 ```java
 package example.processing;
@@ -274,9 +274,9 @@ class ReconciliationTest {
             state = Reconciliation.apply(state, change);
             assertEquals(Reconciliation.fullRecompute(prefix), state.totals(),
                     () -> "Mismatch after " + change);
-            assertNotSame(before, state); // version mới luôn sinh state mới
+            assertNotSame(before, state); // new version always yields new state
         }
-        // Oracle tính tay độc lập, không chỉ so hai hàm với nhau.
+        // Independent hand-calculated oracle, not just comparing two methods.
         assertEquals(Map.of("A", 150L, "B", 200L), state.totals());
     }
 
@@ -321,178 +321,178 @@ class ReconciliationTest {
 }
 ```
 
-Trong một dự án có JUnit Jupiter trên test classpath, các phương thức `@Test` có thể chạy như unit test thông thường. Mã trên minh họa thuật toán và hợp đồng; việc biên dịch/chạy cùng dependencies thuộc bước kiểm tra của dự án. Khi so sánh dữ liệu có số thực, tránh so sánh bằng `==` tùy tiện: phép cộng `double` không kết hợp tuyệt đối và có sai số. Với tiền, nên dùng `long` cent hoặc `BigDecimal` và quy tắc làm tròn nhất quán.
+In a project with JUnit Jupiter on the test classpath, `@Test` methods run as standard unit tests. The code demonstrates algorithms and contracts; compiling/running with dependencies belongs to project build verification. When comparing floating-point data, avoid naive `==` comparisons: `double` addition is not strictly associative and introduces rounding error. For money, prefer `long` cents or `BigDecimal` with consistent rounding rules.
 
-## 7. Ma trận trường hợp cần đối soát
+## 7. Reconciliation Case Matrix
 
-| Ca kiểm thử | Baseline tính lại toàn bộ | Incremental phải đảm bảo |
+| Test Case | Full Recomputation Baseline | Incremental Must Guarantee |
 | --- | --- | --- |
-| Input rỗng | `{}` | State trống, không tạo nhóm giả |
-| Thêm một `PAID` | Tăng tổng khóa tương ứng | Cộng một lần đúng số cent |
-| Thêm `PENDING`/`CANCELLED` | Không đổi tổng | Không cộng nhầm |
-| Update tiền từ `100` thành `150` | Chỉ tính `150` của phiên bản mới | Trừ `100`, cộng `150` |
-| Chuyển `PENDING → PAID` | Chỉ tính giá trị hiện tại | Cộng khi đổi trạng thái |
-| Chuyển `PAID → CANCELLED` | Không còn đóng góp | Thu hồi đóng góp cũ |
-| Đổi khóa `A → B` | A giảm, B tăng | Cập nhật **cả hai nhóm** |
-| Tombstone/delete | Loại bản ghi khỏi tổng | Giảm tổng; vẫn nhớ version xóa |
-| Replay cùng `id/version` | Một trạng thái cuối cùng | Không cộng/trừ lại |
-| Thông điệp cũ đến sau bản mới | Chọn bản có version lớn nhất | Bỏ qua bản stale |
-| Trùng phiên bản nhưng payload khác | Báo xung đột dữ liệu | Không im lặng chấp nhận |
-| Nhiều đơn cùng khách hàng | Tổng theo từng khách hàng | Kết quả không phụ thuộc thứ tự khác đơn |
-| `0`, `Long.MAX_VALUE`, overflow | Theo hợp đồng số học | Không âm thầm wrap/tràn |
-| Checkpoint/restart | Tính từ tập dữ liệu đã chốt | Khôi phục rồi replay cho kết quả tương đương |
-| Dữ liệu không hợp lệ | Bản ghi lỗi có thống kê/quy tắc cách ly | Không silently drop làm lệch tập đầu vào |
+| Empty input | `{}` | Empty state, no phantom groups |
+| Add one `PAID` | Increases corresponding key total | Adds once by exact cents |
+| Add `PENDING`/`CANCELLED` | Totals unchanged | Not mistakenly added |
+| Update amount `100` to `150` | Counts only `150` from new version | Subtracts `100`, adds `150` |
+| Transition `PENDING → PAID` | Counts current value | Adds upon status change |
+| Transition `PAID → CANCELLED` | No longer contributes | Retracts prior contribution |
+| Key change `A → B` | A decreases, B increases | Updates **both groups** |
+| Tombstone/delete | Excludes record from sum | Decreases sum; still retains delete version |
+| Replay same `id/version` | Single final state | Neither adds nor subtracts again |
+| Stale message arriving after newer | Picks highest version | Ignores stale version |
+| Same version with different payload | Signals data conflict | Never accepts silently |
+| Multiple orders per customer | Per-customer sum | Independent of inter-order arrival order |
+| `0`, `Long.MAX_VALUE`, overflow | Follows arithmetic contract | Never silently wraps/overflows |
+| Checkpoint/restart | Computed over frozen dataset | Restores and replays to matching result |
+| Invalid data | Bad records have stats/quarantine rules | Never silently drops, skewing input set |
 
-Với nghiệp vụ khác, cần viết lại oracle và phép tổng. Ví dụ: `COUNT(DISTINCT customerId)` không thể duy trì bằng cách chỉ cộng số event nếu có delete; trung bình phải giữ **sum và count**, rồi tính `sum / count` trên state; `min/max` khi xóa phần tử cực trị phải có cấu trúc đa tập hoặc tính lại phần liên quan; phép join có thể phát sinh nhiều output từ một input, làm thay đổi cardinality.
+For other business metrics, rewrite both oracle and aggregation rules. For example: `COUNT(DISTINCT customerId)` cannot be maintained merely by counting events when deletes exist; averages must store **sum and count** and compute `sum / count` from state; `min/max` with deletes requires a multiset structure or partial recomputation; joins can emit multiple outputs per input, altering cardinality.
 
-## 8. Những bất biến và kiểm thử biến hình hữu ích
+## 8. Useful Invariants and Metamorphic Checks
 
-Ngoài fixture cố định, có thể kiểm chứng những tính chất dưới đây trên nhiều chuỗi thay đổi sinh ngẫu nhiên. Dùng seed cố định để tái hiện ca fail; thư viện property-based như jqwik có thể hỗ trợ sinh dữ liệu và thu nhỏ phản ví dụ.
+Beyond fixed fixtures, verify these properties across randomly generated change sequences. Use fixed seeds to reproduce failures; property-based libraries like jqwik can generate data and shrink counterexamples.
 
-### 8.1. Tương đương tại mỗi điểm cắt
+### 8.1. Equivalence at Every Cut Point
 
-Với log tiền tố `L[0..n]` và state tăng dần `S_n`, điều kiện quan trọng là:
+For prefix log `L[0..n]` and incremental state `S_n`, the key condition is:
 
 \[
 \operatorname{incremental}(L[0..n]).totals
 = \operatorname{fullRecompute}(L[0..n])
 \]
 
-Áp dụng sau mọi event hoặc sau từng batch, chọn theo chi phí. Khi phát hiện lệch, ghi lại **prefix nhỏ nhất**, event gây lỗi, state trước/sau và output theo khóa để tái hiện nhanh.
+Check after every event or after controlled batches based on cost. Upon mismatch, capture the **smallest failing prefix**, the triggering event, pre/post state, and per-key outputs for fast reproduction.
 
-### 8.2. Replay và thay đổi thứ tự được phép
+### 8.2. Replays and Permitted Reordering
 
-- **Lặp lại cùng thông điệp:** `apply(apply(s,e),e) = apply(s,e)` khi cùng `id/version/payload`. Chỉ hợp lệ nếu hợp đồng chống trùng như trong ví dụ.
-- **Sự kiện cũ:** một `version` thấp hơn version đã áp dụng không đổi state.
-- **Đổi thứ tự giữa các đơn hàng:** trạng thái cuối phải tương đương, miễn là mỗi `orderId` có thứ tự phiên bản có ý nghĩa và không có xung đột payload/overflow; không áp dụng vô điều kiện cho phép toán order-sensitive.
-- **Tách batch rồi nối lại:** kết quả xử lý `batchA` sau đó `batchB` phải bằng xử lý tất cả trong một lần với cùng state khởi tạo.
-- **Delete sau upsert:** đóng góp của bản ghi phải biến mất, và bản cũ không được hồi sinh sau replay.
+- **Repeating the same message:** `apply(apply(s,e),e) = apply(s,e)` for identical `id/version/payload`. Valid only under deduplication contracts like the example.
+- **Stale event:** a `version` lower than the applied version leaves state unchanged.
+- **Reordering across different orders:** final state must match as long as each `orderId` has meaningful version ordering and no payload conflicts or overflows occur; do not apply unconditionally to order-sensitive operations.
+- **Splitting and concatenating batches:** processing `batchA` followed by `batchB` equals processing both together from the same initial state.
+- **Delete after upsert:** the record's contribution disappears, and older versions must not resurrect it on replay.
 
-Mọi phép kiểm tra nên so sánh **map theo khóa**, không phụ thuộc thứ tự iteration của `HashMap`. Đối với kết quả có thứ tự như top-N, cần thống nhất khóa sắp xếp và quy tắc phân xử khi bằng điểm (*tie-breaker*).
+All checks should compare **keyed maps**, independent of `HashMap` iteration order. For ordered outputs like top-N, agree on sort keys and *tie-breakers*.
 
-### 8.3. So sánh với đáp án độc lập
+### 8.3. Comparing Against an Independent Oracle
 
-Nếu baseline và incremental dùng chung logic sai, việc chúng khớp nhau chưa đủ. Thêm các test có kết quả tính tay (ví dụ bảng bảy bước ở trên), tập dữ liệu rất nhỏ có thể duyệt hết trường hợp, và các quan hệ biến hình:
+If baseline and incremental share the same flawed logic, matching each other proves too little. Add tests with hand-calculated answers (like the 7-step table above), tiny exhaustively checkable datasets, and metamorphic relations:
 
-- Thêm đơn `PENDING` không đổi tổng `PAID`.
-- Sửa tiền `PAID` tăng `25` cent thì tổng của đúng khách hàng tăng `25`, nếu không overflow.
-- Đổi một đơn `PAID` từ A sang B làm tổng toàn hệ thống **không đổi**, nhưng tổng từng khóa đổi.
-- Xóa đơn `PAID` giảm tổng toàn hệ thống đúng bằng số cent đã đóng góp.
-- Phát lại sau khi xóa không được làm sống lại dữ liệu cũ.
+- Adding a `PENDING` order leaves `PAID` totals unchanged.
+- Increasing a `PAID` amount by `25` cents increases only that customer's total by `25` if no overflow occurs.
+- Moving a `PAID` order from A to B keeps system-wide totals **unchanged** while changing the two group totals.
+- Deleting a `PAID` order reduces the system-wide total by its exact contribution.
+- Replaying older events after deletion never resurrects old data.
 
-## 9. Với window, join và state, so sánh phải mở rộng thế nào?
+## 9. How Must Comparisons Extend for Windows, Joins, and State?
 
-### 9.1. Cửa sổ theo event time
+### 9.1. Event-Time Windows
 
-Với doanh thu theo cửa sổ 5 phút, khóa đối soát là `(customerId, windowStart)` thay vì chỉ `customerId`. Ví dụ cửa sổ UTC `[10:00,10:05)`, sự kiện lúc `10:04:59.999` thuộc cửa sổ `10:00`, còn lúc `10:05:00.000` thuộc cửa sổ `10:05`.
+For 5-minute revenue windows, the reconciliation key is `(customerId, windowStart)` instead of just `customerId`. For UTC window `[10:00,10:05)`, an event at `10:04:59.999` belongs to window `10:00`, while `10:05:00.000` belongs to window `10:05`.
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | What Must Be Checked |
 | --- | --- |
-| Sự kiện đến muộn nhưng nằm trong allowed lateness | Cửa sổ cũ được cập nhật đúng theo chính sách |
-| Sự kiện bị loại vì quá muộn | Baseline phải áp dụng **cùng chính sách loại** hoặc so sánh riêng phần late/drop |
-| Cập nhật `eventTime` làm đổi cửa sổ | Trừ đóng góp khỏi cửa sổ cũ, cộng vào cửa sổ mới |
-| Watermark/chốt cửa sổ | Đối soát sau khi cửa sổ hoàn tất hoặc phân biệt output tạm với output cuối |
-| Khôi phục state window từ checkpoint | Không cộng trùng phần dữ liệu đã lưu trong state |
+| Late event within allowed lateness | Old window updates properly per policy |
+| Event dropped as too late | Baseline must apply the **same drop policy** or track late/dropped separately |
+| Update shifts `eventTime` across windows | Retract contribution from old window, add to new window |
+| Watermark / window closure | Reconcile after window completion or distinguish interim vs. final outputs |
+| Restoring window state from checkpoint | Must not double-count data already stored in state |
 
-Nếu full recomputation chấp nhận toàn bộ sự kiện muộn nhưng incremental đã từ chối chúng theo watermark, kết quả sẽ lệch **theo thiết kế**, không nhất thiết là lỗi. Cần chọn rõ mục tiêu: so với “dữ liệu chuẩn đầy đủ” để đo sai lệch nghiệp vụ, hay so với cùng chính sách runtime để kiểm chứng thuật toán.
+If full recomputation accepts all late events while incremental drops them past the watermark, outputs diverge **by design**, not necessarily due to a bug. Decide clearly: compare against “complete ground-truth data” to measure business drift, or against identical runtime policies to verify the algorithm.
 
-### 9.2. Join và dữ liệu tham chiếu biến đổi
+### 9.2. Joins and Mutable Reference Data
 
-Đối với join giữa đơn hàng và khách hàng, cần chốt phiên bản bảng khách hàng dùng cho cả hai nhánh. Khi thông tin khách hàng thay đổi, incremental join có thể cần cập nhật những đơn đã ghép trước đó. Kiểm thử:
+For joins between orders and customers, freeze the customer table version used by both branches. When customer attributes update, incremental joins may need to retract and re-emit previously joined orders. Test:
 
-- Join không có khóa / có nhiều khóa khớp: xác minh loại join và cardinality.
-- Thông tin khách hàng cập nhật: các kết quả bị ảnh hưởng được thu hồi và phát hành lại đúng.
-- Lookup table có phiên bản theo thời gian: so sánh theo *as-of event time* hoặc snapshot time đã khai báo, không dùng trạng thái hiện tại cho nhánh này và lịch sử cho nhánh kia.
-- Join nhiều luồng có watermark khác nhau: ghi nhận thời điểm kết quả có thể coi là cuối cùng.
+- Unmatched keys / multiple matching keys: verify join type and cardinality.
+- Customer updates: affected outputs retract and re-emit cleanly.
+- Time-versioned lookup tables: compare under declared *as-of event time* or snapshot time rather than current state on one branch and historical state on the other.
+- Multi-stream joins with distinct watermarks: note when results can be considered final.
 
-### 9.3. Phân vùng, state và thứ tự
+### 9.3. Partitioning, State, and Ordering
 
-Trong xử lý phân tán, source có thể có nhiều partition; mốc cắt là **vector offset** và thời điểm hoàn tất checkpoint trên các operator. Khi đổi số partition hoặc rescale, cùng một khóa nghiệp vụ cần được khôi phục đúng state, không nhân đôi. Với update/delete, việc xử lý cùng `orderId` ở nhiều worker phải có cơ chế serial hóa, khóa hoặc transaction thích hợp. Unit test của hàm `apply` chỉ chứng minh chuyển đổi trạng thái trên dữ liệu tuần tự; còn race condition, state backend và checkpoint cần integration/fault-injection test.
+In distributed execution, sources can span multiple partitions; the cut point is an **offset vector** and completed operator checkpoints. When partition count changes or rescaling occurs, each business key must restore its state without duplication. For updates/deletes across multiple workers, concurrent handling of the same `orderId` requires serialization, locking, or transactions. Unit tests on `apply` prove only sequential state transitions; race conditions, state backends, and checkpoints require integration and fault-injection tests.
 
-## 10. Thử nghiệm lỗi và so sánh sau phục hồi
+## 10. Failure Testing and Post-Recovery Reconciliation
 
-Một pipeline tăng dần có thể đúng khi không lỗi nhưng sai sau restart. Thiết lập thử nghiệm:
+An incremental pipeline can pass when healthy yet diverge after restarts. Test workflow:
 
-1. **Chốt input**: tập log có ID, version và mốc cắt có thể tái hiện; tính baseline từ nguồn bất biến.
-2. **Chạy incremental** đến một vị trí giữa log; lưu checkpoint của **state và tiến độ nguồn tương ứng**.
-3. **Chèn lỗi** trước commit sink, sau commit sink nhưng trước lưu offset, giữa checkpoint, lúc ghi state hoặc lúc nhận timeout.
-4. **Khôi phục** theo đúng quy trình vận hành, replay từ vị trí nguồn đã commit, giữ idempotency theo khóa nghiệp vụ.
-5. **Đợi hoàn tất mốc cắt**: không so sánh khi một partition còn lag hoặc sink chưa công bố kết quả.
-6. **Đối soát** tổng theo khóa/cửa sổ và state metadata. Kiểm tra duplicate, missing, phiên bản mới nhất, tombstone và chênh lệch tiền.
+1. **Freeze input:** a reproducible log with IDs, versions, and a cut point; compute baseline from immutable input.
+2. **Run incremental** partway through the log; persist a checkpoint containing **both state and matching source progress**.
+3. **Inject faults** before sink commit, after sink commit but before saving offsets, mid-checkpoint, during state writes, or on timeouts.
+4. **Recover** following real operational procedures, replaying from committed source positions while preserving keyed idempotency.
+5. **Wait until cut completion:** never compare while any partition lags or sinks have uncommitted outputs.
+6. **Reconcile** per-key/per-window totals and state metadata. Inspect duplicates, missing keys, latest versions, tombstones, and monetary deltas.
 
-| Điểm lỗi | Sai lệch thường gặp | Bằng chứng PASS |
+| Fault Point | Common Discrepancy | PASS Evidence |
 | --- | --- | --- |
-| Crash trước checkpoint | Replay phần chưa checkpoint | Tổng/state sau replay bằng full recomputation |
-| Crash sau sink commit, trước offset commit | Source phát lại sự kiện đã ghi | Sink idempotent, không có hiệu ứng nhân đôi |
-| Commit offset trước sink | Có thể mất sự kiện | Thiết kế không chấp nhận trình tự gây mất dữ liệu, hoặc có cơ chế phục hồi phù hợp |
-| State đã lưu nhưng offset chưa đồng bộ | Cùng thay đổi được áp dụng lại | Snapshot state/offset nhất quán hoặc update idempotent |
-| Replay sau tombstone | Bản cũ xuất hiện trở lại | State giữ version xóa đủ lâu; output vẫn khớp |
-| Sink chậm kéo dài | Backlog và độ trễ tăng | Có giới hạn bộ nhớ, retry, backpressure; sau phục hồi bắt kịp mốc cắt |
+| Crash before checkpoint | Uncheckpointed tail replays | Post-replay state/totals equal full recomputation |
+| Crash after sink commit, before offset commit | Source replays already-written events | Idempotent sink produces zero duplicate effects |
+| Offset commit before sink | Events can be lost | Design forbids data-losing order or recovers safely |
+| State persisted without synced offset | Same changes re-applied | Synchronized state/offset snapshot or idempotent updates |
+| Replay after tombstone | Deleted order resurrects | State retains delete version long enough; outputs match |
+| Prolonged slow sink | Backlog and latency rise | Bounded memory, retries, backpressure; catches up to cut after recovery |
 
-Với DB, thao tác ghi tổng, dedup marker và checkpoint/offset phải được phối hợp theo cơ chế nhất quán đã thiết kế. Với file/object storage, nên ghi kết quả theo batch/version bất biến rồi công bố thông qua atomic rename hoặc manifest/pointer phù hợp. Việc `write()` trả về thành công không đồng nghĩa toàn bộ kết quả đã được commit hay publish.
+With DBs, synchronize total writes, dedup markers, and checkpoints/offsets under the designed consistency mechanism. With file/object storage, write immutable batch/version outputs and publish via atomic rename or manifest/pointer swaps. `write()` returning success does not mean the entire output is committed or published.
 
-## 11. Xây quy trình đối soát dữ liệu thực tế
+## 11. Building a Practical Data Reconciliation Workflow
 
-### 11.1. Từ kiểm thử nhỏ tới đối soát định kỳ
+### 11.1. From Small Tests to Scheduled Reconciliation
 
-| Cấp độ | Dữ liệu | Mục tiêu | Thời điểm phù hợp |
+| Level | Data | Goal | When Appropriate |
 | --- | --- | --- | --- |
-| Unit test | Vài event/record xây tay | Chứng minh phép cập nhật, update/delete, version | Mỗi lần thay code |
-| Property/metamorphic | Chuỗi event được sinh theo ràng buộc | Tìm lỗi trình tự, lặp lại, hoán vị và overflow | Trong CI theo ngân sách chạy |
-| Integration test | DB, queue, state store/sink thử nghiệm | Xác minh checkpoint, replay, transaction và serialization | Trước phát hành, khi đổi công nghệ |
-| Shadow/reconciliation | Snapshot/log thực tại mốc cắt | Đo lệch theo khóa, phân khúc, cửa sổ | Theo batch hoặc lịch vận hành |
-| Diễn tập phục hồi | Dữ liệu có thể replay, lỗi tiêm có kiểm soát | Đảm bảo restart không gây thiếu/trùng | Theo mục tiêu RTO/RPO |
+| Unit tests | A few hand-crafted events/records | Prove updates, deletes, versioning | Every code change |
+| Property / metamorphic | Constrained generated event sequences | Catch ordering, duplicate, permutation, overflow bugs | In CI within time budget |
+| Integration tests | Test DB, queue, state store/sink | Verify checkpoints, replays, transactions, serialization | Pre-release, tech upgrades |
+| Shadow / reconciliation | Real snapshots/logs at cut points | Measure per-key, per-segment, per-window deltas | Per batch or scheduled cadence |
+| Recovery drills | Replayable data, controlled fault injection | Ensure restarts cause no missing/duplicate data | Per RTO/RPO targets |
 
-Đối soát trên tập dữ liệu lớn có thể chia theo ngày, hash bucket khách hàng hoặc partition. Trước tiên so sánh số dòng, số khóa, `count`, `sum` và checksum/canonical hash theo phần. Chỉ khi một bucket lệch mới truy xuất từng khóa. **Checksum chỉ giúp phát hiện khả năng sai khác**, không thay thế đối chiếu chi tiết khi cần chứng minh tính đúng; cần chuẩn hóa serialization, thứ tự và cách biểu diễn `null` trước khi băm.
+Reconciliation on huge datasets can shard by day, customer hash bucket, or partition. First compare row counts, key counts, `count`, `sum`, and canonical hashes/checksums per bucket. Drill down key-by-key only when a bucket diverges. **Checksums detect potential discrepancies** but do not replace detailed comparison when proving correctness; standardize serialization, ordering, and `null` encoding before hashing.
 
-### 11.2. Ví dụ báo cáo sai lệch theo khóa
+### 11.2. Example Per-Key Discrepancy Report
 
-Giả sử hai nhánh đã chốt cùng batch ID `2026-11-29-B01`:
+Suppose both branches froze at batch ID `2026-11-29-B01`:
 
-| Khách hàng | Full (cent) | Incremental (cent) | Delta = Incremental − Full | Kết quả |
+| Customer | Full (cents) | Incremental (cents) | Delta = Incremental − Full | Outcome |
 | --- | ---: | ---: | ---: | --- |
-| A | 150 | 150 | 0 | Khớp |
-| B | 200 | 250 | +50 | Lệch: nghi chưa áp dụng delete `o3` |
-| C | 0 | 0 | 0 | Khớp |
+| A | 150 | 150 | 0 | Match |
+| B | 200 | 250 | +50 | Mismatch: suspect missed delete `o3` |
+| C | 0 | 0 | 0 | Match |
 
-Không chỉ báo số lượng khóa khác nhau; nên lưu một artifact/bản ghi đối soát có `cutId`, `ruleVersion`, `key`, `expected`, `actual`, `delta`, `eventId/version` liên quan, `checkpointId` và thời điểm chạy. Trong công cụ vận hành, báo metric `mismatched_keys`, `absolute_delta_cents`, `missing_keys`, `extra_keys`, `source_lag` và tỷ lệ đối soát. Nếu độ lệch xuất hiện do chưa đến cùng offset, gắn trạng thái **NOT_READY** thay vì gắn cờ sai nghiệp vụ.
+Do not report only the count of differing keys; persist a reconciliation record/artifact containing `cutId`, `ruleVersion`, `key`, `expected`, `actual`, `delta`, related `eventId/version`, `checkpointId`, and run timestamp. In operations tooling, emit metrics `mismatched_keys`, `absolute_delta_cents`, `missing_keys`, `extra_keys`, `source_lag`, and reconciliation rate. If differences occur because branches have not reached the same offset, tag the run **NOT_READY** rather than raising a business-error alert.
 
-### 11.3. Chẩn đoán khi hai kết quả không khớp
+### 11.3. Diagnosing Mismatches
 
-Lần lượt xác minh:
+Verify in order:
 
-1. **Mốc dữ liệu:** hai nhánh có cùng snapshot ID, vector offset và watermark chưa?
-2. **Quy tắc:** schema, normalize, filter, timezone, kiểu số và phiên bản join có giống nhau không?
-3. **Bản ghi nguồn:** có thiếu, trùng, sai thứ tự, conflict version, tombstone hoặc bản ghi lỗi bị bỏ qua khác nhau không?
-4. **State:** có áp dụng đúng delta cũ/mới, chuyển khóa, reset khi khôi phục, TTL hay lỗi serialize không?
-5. **Sink:** kết quả đã commit/publish chưa, có ghi trùng sau timeout/retry hoặc thiếu một phần batch không?
-6. **Tối thiểu hóa phản ví dụ:** thu hẹp về khóa/cửa sổ đầu tiên lệch và tập sự kiện liên quan, rồi chạy lại bằng oracle độc lập.
+1. **Cut point:** do both branches share the exact snapshot ID, offset vector, and watermark?
+2. **Rules:** do schemas, normalization, filters, timezones, numeric types, and join versions match?
+3. **Source records:** are there differing missing, duplicate, out-of-order, version-conflicting, tombstone, or dropped malformed records?
+4. **State:** were old/new deltas, key moves, recovery resets, TTLs, or serialization handled properly?
+5. **Sink:** were outputs committed/published without duplicate writes after timeout/retry or missing partial batches?
+6. **Minimize counterexample:** narrow down to the first diverging key/window and its related events, then rerun against an independent oracle.
 
-Không tự động sửa số liệu production chỉ bằng cách ghi đè kết quả tăng dần bằng full output nếu chưa hiểu nguyên nhân: một sink khác, checkpoint hoặc nguồn downstream có thể vẫn giữ trạng thái cũ. Cần quy trình backfill/rebuild có định danh phiên bản, cơ chế publish và đối soát sau sửa.
+Never blindly fix production numbers by overwriting incremental results with full recomputation outputs without knowing the root cause: another sink, checkpoint, or downstream consumer may still hold stale state. Use a versioned backfill/rebuild workflow with controlled publishing and post-fix reconciliation.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Bắt lỗi update:** Từ log bảy bước trong bài, viết một phiên bản incremental sai cố ý chỉ cộng `new.amountCents` mà không trừ `old.amountCents`. Xác định prefix đầu tiên lệch và giá trị sai lệch. Sửa thuật toán rồi chạy lại test từng prefix.
+**Exercise 1 — Catching update bugs:** Using the 7-step log in this lesson, write an intentionally broken incremental version that adds `new.amountCents` without subtracting `old.amountCents`. Identify the first failing prefix and its delta. Fix the algorithm and rerun the per-prefix tests.
 
-**Bài 2 — Replay và tombstone:** Tạo log nhận `o1 v3` xóa trước khi `o1 v1` đến muộn. Chứng minh vì sao chỉ xóa phần tử khỏi map mà không lưu `version` xóa sẽ cho kết quả sai.
+**Exercise 2 — Replay and tombstones:** Build a log receiving `o1 v3` delete before `o1 v1` arrives late. Prove why deleting the key from the map without saving the delete `version` yields wrong results.
 
-**Bài 3 — Group và join:** Thêm `productCategory` lấy từ bảng tra cứu có version, tổng hợp theo `(customerId, productCategory)`. Viết test khi thông tin phân loại thay đổi và đề xuất mốc snapshot để hai nhánh có cùng bảng tra cứu.
+**Exercise 3 — Grouping and joins:** Add `productCategory` from a versioned lookup table and aggregate by `(customerId, productCategory)`. Write tests where category metadata changes and propose how to align snapshots so both branches see the same lookup table.
 
-**Bài 4 — Window:** Tính tổng `PAID` theo cửa sổ 5 phút UTC, thử event time ở `10:04:59.999` và `10:05:00.000`. Cho một thay đổi sửa event time làm đơn chuyển cửa sổ; xác nhận cập nhật tăng dần trừ/cộng đúng hai cửa sổ.
+**Exercise 4 — Windows:** Sum `PAID` amounts in 5-minute UTC windows, testing event times `10:04:59.999` and `10:05:00.000`. Feed an update shifting an order's event time into another window; verify incremental processing retracts from the old window and adds to the new window accurately.
 
-**Bài 5 — Failure injection:** Mô tả một bài integration test cho crash sau commit sink nhưng trước commit offset. Xác định checkpoint, replay, idempotency key, oracle và tiêu chí PASS.
+**Exercise 5 — Failure injection:** Design an integration test crashing after sink commit yet before offset commit. Specify checkpoint, replay, idempotency key, oracle, and PASS criteria.
 
-## 13. Checklist trước khi tuyên bố kết quả khớp
+## 13. Checklist Before Declaring Parity
 
-- [ ] Hai nhánh dùng **cùng mốc cắt dữ liệu**, phạm vi khóa/cửa sổ và phiên bản quy tắc.
-- [ ] Phân biệt append-only event với CDC/upsert; update/delete được tính theo đóng góp cũ và mới.
-- [ ] Có fixture có oracle tính tay và so sánh sau từng prefix hoặc từng batch có kiểm soát.
-- [ ] Kiểm thử trùng event, version cũ, xung đột version, tombstone và đổi khóa nhóm.
-- [ ] So sánh kết quả theo khóa/cửa sổ, số lượng, kiểu dữ liệu và quy tắc làm tròn rõ ràng.
-- [ ] Có ca input rỗng, biên thời gian, dữ liệu sai và overflow.
-- [ ] Với streaming, đã chốt watermark, allowed lateness và trạng thái output cuối hay tạm.
-- [ ] Với join, hai nhánh sử dụng cùng snapshot/version của bảng tham chiếu.
-- [ ] Thử checkpoint, restart, replay, retry và commit sink; sau lỗi kết quả vẫn đối soát được.
-- [ ] Có báo cáo sai lệch, metric, cơ chế khoanh vùng khóa lỗi và quy trình backfill/reconcile.
+- [ ] Both branches use the **exact same data cut point**, key/window scope, and rule versions.
+- [ ] Append-only events are distinguished from CDC/upserts; updates/deletes adjust both old and new contributions.
+- [ ] Hand-calculated oracle fixtures exist and verify after every prefix or controlled batch.
+- [ ] Tests cover duplicate events, stale versions, version conflicts, tombstones, and group key changes.
+- [ ] Outputs compare by key/window, counts, exact types, and explicit rounding rules.
+- [ ] Cases cover empty input, time boundaries, bad data, and overflow.
+- [ ] In streaming, watermarks, allowed lateness, and interim vs. final output states are frozen.
+- [ ] For joins, both branches read the same reference table snapshot/version.
+- [ ] Checkpoints, restarts, replays, retries, and sink commits are tested; results still reconcile post-failure.
+- [ ] Mismatch reports, metrics, key isolation, and backfill/reconcile workflows are in place.
 
-**Ghi nhớ:** Tính lại toàn bộ là một đối chứng mạnh khi kiểm thử pipeline tăng dần, nhưng phải kiểm soát **cùng dữ liệu, cùng quy tắc và cùng thời điểm quan sát**. Test theo từng prefix, giữ đúng ngữ nghĩa update/delete, kiểm tra replay và đối soát theo khóa giúp phát hiện những lỗi mà so sánh một tổng cuối cùng dễ bỏ qua.
+**Takeaway:** Full recomputation is a powerful verification reference for incremental pipelines, provided you control **identical data, identical rules, and identical observation cut points**. Testing per prefix, preserving update/delete semantics, checking replays, and reconciling by key expose subtle bugs that comparing a single grand total easily overlooks.

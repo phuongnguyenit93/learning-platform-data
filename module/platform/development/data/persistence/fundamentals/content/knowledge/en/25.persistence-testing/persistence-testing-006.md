@@ -1,14 +1,14 @@
-# Kiểm thử đồng thời bằng lịch thực thi có kiểm soát
+# Concurrency Testing Using Controlled Execution Schedules
 
-Một lỗi về transaction có thể chỉ xuất hiện khi hai request Java cùng đọc một bản ghi, cùng quyết định cập nhật và đi đến cơ sở dữ liệu theo một thứ tự rất cụ thể. Nếu bài test tạo hai thread rồi cho chạy tự do, có lần lỗi xuất hiện và có lần không; chạy thử hàng nghìn lần cũng không bảo đảm gặp đúng cửa sổ tranh chấp.
+A transaction bug might surface only when two Java requests read the same record, decide to update it, and reach the database in a very specific order. If a test spawns two threads and lets them run freely, sometimes the bug appears and sometimes it does not; running it thousands of times still does not guarantee hitting the exact contention window.
 
-**Kiểm thử đồng thời bằng lịch thực thi có kiểm soát** (*controlled interleaving/concurrency testing*) chủ động tạo những điểm hẹn giữa các thao tác để kiểm tra kết quả tại các thứ tự thực thi quan trọng. Thay vì chỉ hỏi “chạy song song có lỗi không?”, bài test phải xác định: **mỗi transaction đọc gì, nó bị chặn ở đâu, transaction nào có thể commit, điều gì phải bị từ chối và bất biến dữ liệu nào vẫn phải đúng**.
+**Concurrency testing using controlled execution schedules** (*controlled interleaving/concurrency testing*) actively creates rendezvous points between operations to verify outcomes at critical execution orders. Instead of merely asking “does running in parallel fail?”, the test must define: **what each transaction reads, where it blocks, which transaction can commit, what must be rejected, and which data invariants must still hold**.
 
-Trong chương **Kiểm thử lưu trữ** của **DATA_PERSISTENCE_FUNDAMENTALS**, nội dung này kết nối nguyên lý persistence của Java với transaction, mức cô lập, khóa, kiểm soát đồng thời, JDBC connection pool, lỗi retry và độ bền của cơ sở dữ liệu. Ta sử dụng PostgreSQL làm ví dụ chính, xây lịch thực thi bằng `CountDownLatch`/`CyclicBarrier`, viết test JUnit 5 + JDBC, phân biệt lỗi dữ liệu với xung đột hợp lệ, và chỉ ra giới hạn của các bài test như vậy.
+Within the **Persistence Testing** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, this topic connects Java persistence principles with transactions, isolation levels, locks, concurrency control, JDBC connection pools, retryable errors, and database durability. We use PostgreSQL as our primary example, construct schedules with `CountDownLatch`/`CyclicBarrier`, write JUnit 5 + JDBC tests, distinguish data errors from valid conflicts, and highlight the limits of such tests.
 
-## 1. Tại sao bài test tuần tự không đủ?
+## 1. Why Are Sequential Tests Not Enough?
 
-Giả sử kho còn **2 sản phẩm**, hai người đặt hàng đồng thời, mỗi người muốn lấy 1 sản phẩm. Code ngây thơ:
+Suppose inventory holds **2 items**, and two customers order concurrently, each wanting 1 item. Naive code:
 
 ```java
 int stock = repository.readStock(productId);
@@ -17,12 +17,12 @@ if (stock > 0) {
 }
 ```
 
-Nếu hai yêu cầu lần lượt thực hiện toàn bộ method, kết quả là `2 → 1 → 0`. Nhưng nếu cả hai đều đọc `2` rồi mới ghi, cả hai đều ghi `1`: một lần giảm tồn kho bị mất dù cả hai yêu cầu có thể báo thành công.
+If the two requests execute the entire method sequentially, the result is `2 → 1 → 0`. Yet if both read `2` before either writes, both write `1`: one inventory decrement is lost even though both requests may report success.
 
 ```text
-Ban đầu stock = 2
+Initial stock = 2
 
-T1 (đặt hàng A)                 T2 (đặt hàng B)
+T1 (order A)                    T2 (order B)
 -------------------------      -------------------------
 SELECT stock -> 2              |
                                SELECT stock -> 2
@@ -31,67 +31,67 @@ COMMIT                         |
                                UPDATE stock = 1
                                COMMIT
 
-Kết thúc stock = 1 (sai: đã chấp nhận hai lượt lấy 1).
+Final stock = 1 (wrong: two decrements of 1 were accepted).
 ```
 
-Đây là một dạng **lost update** do ứng dụng tính giá trị mới từ dữ liệu cũ rồi ghi đè vô điều kiện. Một test đơn luồng sẽ không chứng minh được code an toàn trước lịch thực thi này.
+This is a **lost update** caused by the application computing a new value from stale data and blindly overwriting. A single-threaded test will never prove the code is safe against this execution schedule.
 
-**Lưu ý quan trọng:** không phải mọi `UPDATE` đồng thời đều gây lost update. Câu `UPDATE stock = stock - 1 WHERE stock > 0` thực hiện phép giảm và kiểm tra điều kiện ngay trong DB, có hành vi khác với `SELECT` rồi `UPDATE stock = giá_trị_đã_tính`. Hãy kiểm thử **câu SQL thật sự được ứng dụng phát ra**, không kiểm thử một mô hình suy đoán của repository.
+**Important note:** not every concurrent `UPDATE` causes a lost update. The statement `UPDATE stock = stock - 1 WHERE stock > 0` performs the decrement and condition check directly in the DB, behaving differently from `SELECT` followed by `UPDATE stock = computed_value`. Always test **the exact SQL emitted by the application**, not an assumed model of the repository.
 
-## 2. Mô tả lịch thực thi bằng các sự kiện có thể kiểm tra
+## 2. Describing Execution Schedules with Testable Events
 
-Một **lịch thực thi** (*schedule*) mô tả thứ tự tương đối giữa các thao tác của các transaction. Với hai transaction T1 và T2:
+An **execution schedule** (*schedule*) describes the relative ordering of operations across transactions. For two transactions T1 and T2:
 
-- `R1(x)`: T1 đọc bản ghi x.
-- `W1(x)`: T1 ghi x.
-- `C1`: T1 commit; `A1`: T1 abort/rollback.
-- `R2(x)`, `W2(x)`, `C2` tương tự cho T2.
+- `R1(x)`: T1 reads record x.
+- `W1(x)`: T1 writes x.
+- `C1`: T1 commits; `A1`: T1 aborts/rolls back.
+- `R2(x)`, `W2(x)`, `C2` similarly for T2.
 
-Ví dụ lịch làm mất cập nhật:
+Example schedule causing a lost update:
 
 ```text
 R1(stock=2) -> R2(stock=2) -> W1(stock=1)
             -> C1 -> W2(stock=1) -> C2
 ```
 
-Điều cần kiểm soát thường là **quan hệ xảy ra-trước** (*happens-before*), chẳng hạn:
+What needs to be controlled is typically a **happens-before** relation, for example:
 
 ```text
-T1 hoàn thành SELECT ───┐
-                        ├── cả hai đã đọc xong mới được UPDATE
-T2 hoàn thành SELECT ───┘
+T1 completes SELECT ───┐
+                       ├── both must finish reading before either UPDATEs
+T2 completes SELECT ───┘
 ```
 
-Ta không nhất thiết phải điều khiển thread nào được CPU chạy trước ở từng nanosecond. Với test lost update, chỉ cần ép **hai SELECT hoàn thành trước bất kỳ UPDATE nào**. Sau đó hệ quản trị sẽ tự quyết định ai giữ khóa ghi trước; cả hai vẫn có cùng giá trị đọc cũ.
+We do not need to control which thread gets scheduled on the CPU at every nanosecond. For a lost update test, we only need to force **both SELECTs to complete before any UPDATE**. Afterward, the DBMS itself decides who acquires the write lock first; both still act on the same stale read.
 
-| Công cụ Java | Ý nghĩa khi xây lịch | Cần chú ý |
+| Java Tool | Role in Building Schedules | Things to Watch Out For |
 | --- | --- | --- |
-| `CountDownLatch` | Một thread báo đã đạt mốc, thread khác chờ tín hiệu mở cổng | Bộ đếm chỉ giảm; không tái dùng sau khi về 0 |
-| `CyclicBarrier` | N thread phải cùng đến một điểm hẹn rồi mới tiếp tục | Nếu thiếu một thread, cả nhóm có thể bị treo; luôn có timeout |
-| `Phaser` | Đồng bộ nhiều pha có thể thay đổi số bên tham gia | Phức tạp hơn, cần ghi rõ bên nào đăng ký/deregister |
-| `Future.get(timeout)` | Giới hạn thời gian toàn test/thread | Timeout của Future **khác** timeout SQL/lock; cancel không luôn cắt được JDBC call |
-| DB locks, `NOWAIT`, lock timeout | Tạo/quan sát tranh chấp thực tại DB | Chỉ dùng khi test cần semantics khóa của engine |
+| `CountDownLatch` | One thread signals a milestone, another waits for the gate | Counter only decrements; cannot be reset once at 0 |
+| `CyclicBarrier` | N threads must reach a rendezvous before continuing | If one thread fails to arrive, all hang; always set timeouts |
+| `Phaser` | Multi-phase synchronization with dynamic party counts | More complex; explicitly track register/deregister |
+| `Future.get(timeout)` | Bounds total test/thread wait time | Future timeout **differs** from SQL/lock timeout; cancel does not always abort JDBC calls |
+| DB locks, `NOWAIT`, lock timeout | Induce/observe real DB contention | Use when tests specifically target engine lock semantics |
 
-**Không dùng `Thread.sleep(...)` làm điểm đồng bộ chính.** Sleep chỉ tạo một khoảng thời gian ước lượng, không chứng minh transaction kia đã đọc hàng hoặc đã lấy khóa. CI chậm hoặc máy nhiều CPU có thể làm lịch thay đổi.
+**Never use `Thread.sleep(...)` as a primary synchronization point.** Sleep only approximates duration and proves neither that the other transaction read the row nor acquired a lock. Slow CI or multi-CPU machines easily shift timings.
 
-## 3. Điều kiện để lịch điều khiển có ý nghĩa
+## 3. Conditions for Controlled Schedules to Be Meaningful
 
-Một test tin cậy cần những điều kiện sau:
+A reliable test requires:
 
-1. **Ít nhất hai connection vật lý/transaction độc lập.** Nếu cả hai worker chia sẻ một `Connection`, chúng không đại diện hai giao dịch tách biệt. Pool chỉ có một connection cũng có thể làm worker thứ hai chờ mãi trong khi worker đầu đợi tại barrier.
-2. **DB thực hoặc tương đương engine cần kiểm tra.** Mô phỏng bằng map trong RAM, mock repository hoặc thay PostgreSQL bằng một DB nhúng khác không bảo đảm giống isolation/lock/SQLSTATE của PostgreSQL.
-3. **Trạng thái đầu cố định.** Mỗi test bắt đầu với số dư/tồn kho/phiên bản xác định; không kế thừa dữ liệu từ test trước.
-4. **Điểm đồng bộ nằm đúng giữa thao tác có rủi ro.** Với lost update, barrier phải nằm **sau SELECT và trước UPDATE** của cả hai transaction.
-5. **Giới hạn thời gian và thu dọn.** Bất kỳ thread nào lỗi trước barrier cũng phải khiến test thất bại rõ ràng, không treo cả pipeline.
-6. **Assertion trên DB sau khi cả hai transaction kết thúc.** Không chỉ assert giá trị trả về từ method; phải đọc lại trạng thái đã commit và kiểm tra bất biến.
+1. **At least two independent physical connections/transactions.** If both workers share one `Connection`, they do not represent two separate transactions. A pool with a size of 1 can also stall the second worker while the first waits at the barrier.
+2. **Real DB or target-equivalent engine.** Simulating with an in-memory map, mocking the repository, or replacing PostgreSQL with a different embedded DB does not guarantee matching isolation/locks/SQLSTATEs.
+3. **Fixed initial state.** Each test begins with known balances/stock/versions; never inherit data from prior tests.
+4. **Synchronization point placed right between risky operations.** For lost updates, the barrier must sit **after SELECT and before UPDATE** of both transactions.
+5. **Timeouts and cleanup.** Any thread failing before the barrier must fail the test clearly without hanging the pipeline.
+6. **Assertions against the DB after both transactions end.** Do not assert only method return values; re-read committed state and check invariants.
 
-Test cần tách biệt khỏi environment production: dùng container/DB test, dữ liệu không nhạy cảm, role quyền hạn đủ dùng và cleanup sau khi chạy. Không cố ý gây deadlock hay khóa bảng trên database dùng chung với ứng dụng thật.
+Tests must be isolated from production environments: use test containers/DBs, non-sensitive data, scoped credentials, and post-run cleanup. Never induce deadlocks or table locks on a database shared with live applications.
 
-## 4. Ví dụ đầy đủ: JUnit 5, Testcontainers và JDBC
+## 4. Full Example: JUnit 5, Testcontainers, and JDBC
 
-Ta kiểm thử bằng **PostgreSQL thật trong container**. Mẫu dưới giả định project test đã có JUnit Jupiter, Testcontainers PostgreSQL/JUnit Jupiter, PostgreSQL JDBC driver và HikariCP. Đây là tài liệu minh họa để tích hợp vào một project Java 17+; **không chạy container hoặc build** trong bước soạn tài liệu.
+We test against **real PostgreSQL in a container**. The template below assumes the test project has JUnit Jupiter, Testcontainers PostgreSQL/JUnit Jupiter, PostgreSQL JDBC driver, and HikariCP. This is illustrative code for integration into a Java 17+ project; **containers or builds are not executed** during documentation authoring.
 
-Schema test:
+Test schema:
 
 ```sql
 CREATE TABLE stock_test (
@@ -104,9 +104,9 @@ INSERT INTO stock_test(product_id, stock, version)
 VALUES (42, 2, 0);
 ```
 
-Chỉ có một hàng `product_id=42` để dễ chứng minh kết quả. Trong ứng dụng thật, nhiều mặt hàng và transaction đồng thời có thể tạo thêm deadlock/độ lệch truy cập; test một hàng là **bước chứng minh một rủi ro cụ thể**, không phải chứng nhận toàn hệ thống an toàn.
+Using a single row `product_id=42` clearly demonstrates the outcome. In real applications, multiple products and concurrent transactions can create additional deadlocks/access skew; a single-row test is **a proof of one specific risk**, not certification that the entire system is safe.
 
-### 4.1. Dựng fixture với hai transaction độc lập
+### 4.1. Building the fixture with two independent transactions
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -147,7 +147,7 @@ class ControlledStockIT {
         cfg.setJdbcUrl(DB.getJdbcUrl());
         cfg.setUsername(DB.getUsername());
         cfg.setPassword(DB.getPassword());
-        cfg.setMaximumPoolSize(4);   // cần ít nhất 2 connection đồng thời
+        cfg.setMaximumPoolSize(4);   // needs at least 2 concurrent connections
         cfg.setConnectionTimeout(5_000);
         dataSource = new HikariDataSource(cfg);
 
@@ -183,18 +183,18 @@ class ControlledStockIT {
         }
     }
 
-    // Các phương thức test và worker được bổ sung ở các phần tiếp theo.
+    // Test methods and workers are added in subsequent sections.
 }
 ```
 
-Ví dụ các phần kế tiếp là **thành viên của cùng class `ControlledStockIT`**. Để đọc độc lập, từng đoạn code hiển thị riêng nhưng khi thực hành cần chép vào class đó, không đặt method rời bên ngoài class. Các test này không được chạy song song trên **cùng** fixture/bảng; nếu bật parallel execution, cấp database/schema/hàng riêng cho mỗi test.
+Examples in subsequent sections are **members of this same `ControlledStockIT` class**. For standalone readability, snippets are shown individually, yet in practice must be placed inside that class rather than left outside. These tests must not run in parallel on **the same** fixture/table; if parallel execution is enabled, provide separate databases/schemas/rows per test.
 
-### 4.2. Tạo lịch lost update ở READ COMMITTED
+### 4.2. Creating a lost update schedule under READ COMMITTED
 
-Worker cố ý mắc lỗi: đọc tồn kho bằng một SELECT, hai worker **cùng đợi tại barrier**, sau đó ghi giá trị được tính từ kết quả đọc cũ:
+The deliberately buggy worker reads stock via SELECT, **both workers wait at the barrier**, and then each writes a value computed from its stale read:
 
 ```java
-// Thành viên của ControlledStockIT:
+// Member of ControlledStockIT:
 private int unsafeDecrement(CyclicBarrier bothRead) throws Exception {
     try (Connection c = dataSource.getConnection()) {
         c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
@@ -205,11 +205,11 @@ private int unsafeDecrement(CyclicBarrier bothRead) throws Exception {
             try (PreparedStatement ps = c.prepareStatement(
                     "SELECT stock FROM stock_test WHERE product_id=42");
                  ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) throw new SQLException("Thiếu stock_test/42");
+                if (!rs.next()) throw new SQLException("Missing stock_test/42");
                 observed = rs.getInt(1);
             }
 
-            // Cả T1 và T2 phải đọc giá trị cũ trước khi UPDATE.
+            // Both T1 and T2 must read the old value before UPDATE.
             bothRead.await(10, TimeUnit.SECONDS);
 
             try (PreparedStatement ps = c.prepareStatement("""
@@ -219,7 +219,7 @@ private int unsafeDecrement(CyclicBarrier bothRead) throws Exception {
                 ps.setInt(1, observed - 1);
                 ps.setQueryTimeout(10);
                 if (ps.executeUpdate() != 1) {
-                    throw new SQLException("Không cập nhật được stock_test");
+                    throw new SQLException("Failed to update stock_test");
                 }
             }
             c.commit();
@@ -248,8 +248,8 @@ void exposesLostUpdateWithControlledSchedule() throws Exception {
         assertEquals(2, first.get(30, TimeUnit.SECONDS));
         assertEquals(2, second.get(30, TimeUnit.SECONDS));
 
-        // Hai lệnh thành công nhưng chỉ giảm được 1 đơn vị:
-        // đây là kết quả CHỨNG MINH lỗi của code cố ý unsafe.
+        // Two updates succeeded yet only 1 unit was subtracted:
+        // this result PROVES the bug in the intentionally unsafe code.
         assertEquals(1, stock());
     } finally {
         workers.shutdownNow();
@@ -258,13 +258,13 @@ void exposesLostUpdateWithControlledSchedule() throws Exception {
 }
 ```
 
-**Vì sao lịch này tạo lỗi?** PostgreSQL ở `READ COMMITTED` cho phép mỗi transaction đọc giá trị `2` trước khi bên kia cập nhật. Hai câu UPDATE đều ghi **literal 1** được tính ngoài database. PostgreSQL có thể bắt một UPDATE chờ khóa hàng cho đến khi transaction kia commit, nhưng câu SQL thứ hai vẫn ghi cùng giá trị `1` — không có điều kiện version hay phép giảm nguyên tử.
+**Why does this schedule trigger the bug?** PostgreSQL under `READ COMMITTED` lets each transaction read `2` before the other updates. Both UPDATEs write **literal 1** computed outside the database. PostgreSQL makes the second UPDATE wait on the first's row lock until commit, yet the second SQL still writes the exact same literal `1` — with no version check or atomic decrement.
 
-Không nên viết `assertEquals(0, stock())` trong test **chỉ để kỳ vọng code sai tự đúng**. Test ở trên cố ý mô tả và tái hiện defect, nên khẳng định **hành vi lỗi quan sát được**. Khi sửa production code, thay test bằng assertion của invariant mong muốn và kiểm tra nó không bị phá vỡ theo lịch cũ.
+Do not write `assertEquals(0, stock())` in a test **just hoping broken code magically passes**. The test above intentionally demonstrates and reproduces a defect, so it asserts **the observed buggy behavior**. Once you fix the production code, update the test to assert the desired invariant and verify it holds under the same schedule.
 
-### 4.3. Sửa bằng một UPDATE nguyên tử
+### 4.3. Fixing with one atomic UPDATE
 
-Với yêu cầu chỉ giảm một đơn vị khi kho còn hàng, không cần đọc giá trị trước rồi gửi lại; có thể dùng **câu lệnh cập nhật có điều kiện tại DB**:
+When the requirement is simply decrementing one unit while stock remains, there is no need to read first and send the value back; use a **DB-side conditional update**:
 
 ```sql
 UPDATE stock_test
@@ -272,16 +272,16 @@ SET stock = stock - 1, version = version + 1
 WHERE product_id = 42 AND stock > 0;
 ```
 
-Hai câu UPDATE cạnh tranh trên cùng hàng được DB phối hợp khóa và kiểm tra lại điều kiện phù hợp với isolation. Với kho ban đầu 2, cả hai có thể cập nhật thành công, trạng thái cuối phải là 0. Với kho ban đầu 1, chỉ một cập nhật thành công, request còn lại thấy số hàng ảnh hưởng bằng 0. Không được bỏ qua kết quả `executeUpdate()`.
+Two competing UPDATEs on the same row are serialized by DB locking and re-evaluated against the condition per isolation rules. Starting from stock 2, both succeed and the final state must be 0. Starting from stock 1, only one succeeds and the other sees 0 affected rows. Never ignore `executeUpdate()`.
 
 ```java
-// Thành viên của ControlledStockIT:
+// Member of ControlledStockIT:
 private int atomicDecrement(CyclicBarrier beforeUpdate) throws Exception {
     try (Connection c = dataSource.getConnection()) {
         c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
         c.setAutoCommit(false);
         try {
-            // Ép cả hai worker đến gần thời điểm UPDATE.
+            // Force both workers to reach the UPDATE point together.
             beforeUpdate.await(10, TimeUnit.SECONDS);
             int changed;
             try (PreparedStatement ps = c.prepareStatement("""
@@ -317,7 +317,7 @@ void atomicUpdatePreservesStockInvariant() throws Exception {
 
         assertEquals(1, a.get(30, TimeUnit.SECONDS));
         assertEquals(1, b.get(30, TimeUnit.SECONDS));
-        assertEquals(0, stock());  // Hai lần giảm đều được ghi nhận.
+        assertEquals(0, stock());  // Both decrements were preserved.
     } finally {
         workers.shutdownNow();
         assertTrue(workers.awaitTermination(15, TimeUnit.SECONDS));
@@ -325,11 +325,11 @@ void atomicUpdatePreservesStockInvariant() throws Exception {
 }
 ```
 
-Ở ví dụ này barrier đặt **trước UPDATE**, không phải sau một SELECT cũ. Vì thao tác giảm và điều kiện tồn kho nằm trong **một câu SQL**, bài test kiểm tra kết quả đã commit chứ không cần ép một lần đọc riêng nào thành stale.
+In this example the barrier is placed **before UPDATE**, not after a stale SELECT. Because the decrement and stock condition live in **one SQL statement**, the test verifies committed results without needing to force a separate read to become stale.
 
-### 4.4. Sửa bằng optimistic locking
+### 4.4. Fixing with optimistic locking
 
-Khi nghiệp vụ cần đọc nhiều thuộc tính, xác minh quy tắc rồi cập nhật, **version** giúp nhận biết quyết định đã dựa trên dữ liệu cũ:
+When business logic needs to read multiple attributes, validate rules, and then update, **version** detects decisions based on stale data:
 
 ```sql
 SELECT stock, version FROM stock_test WHERE product_id=42;
@@ -341,43 +341,43 @@ WHERE product_id=42
   AND stock > 0;
 ```
 
-Nếu cả hai transaction đọc `stock=2, version=0` trước khi ghi, chỉ một câu UPDATE được phép đổi version từ `0` sang `1`; câu còn lại cập nhật **0 hàng** dưới PostgreSQL `READ COMMITTED` sau khi điều kiện được đánh giá lại. Đây là **conflict được phát hiện đúng**, không phải lỗi test. Nếu ứng dụng muốn cả hai yêu cầu cuối cùng được phục vụ khi kho vẫn đủ, cần retry request bị conflict bằng **một transaction mới, đọc lại version mới**, có giới hạn số lần và không lặp side effect ngoài DB.
+If both transactions read `stock=2, version=0` before writing, only one UPDATE is allowed to advance version from `0` to `1`; the other updates **0 rows** under PostgreSQL `READ COMMITTED` after re-evaluating the predicate. This is **proper conflict detection**, not a test failure. If the application wants both requests to eventually succeed while stock permits, retry the conflicted request in **a new transaction, re-reading the new version**, with bounded attempts and without duplicating external side effects.
 
-Nếu barrier nằm **bên trong mọi lần retry**, hai transaction mới có thể lại cùng chờ dù chỉ còn một worker retry, khiến test treo. Chỉ dùng barrier để ép cạnh tranh **lần đầu**, còn vòng retry sau đó phải có cơ chế điều phối riêng hoặc chạy theo trạng thái đã được xác minh.
+If a barrier sits **inside every retry attempt**, the single retrying transaction waits at a barrier expecting two parties, hanging the test. Use barriers only to force contention on **the initial attempt**, keeping subsequent retries coordinated separately or running against verified state.
 
-## 5. Kiểm thử bất biến, không chỉ kiểm thử exception
+## 5. Testing Invariants, Not Only Exceptions
 
-Một test đồng thời nên diễn đạt chính xác **kết quả nào được phép**:
+A concurrency test should express **which outcomes are permissible**:
 
-| Bài toán | Kết quả đúng cần assert |
+| Problem | Right Outcome to Assert |
 | --- | --- |
-| Hai yêu cầu lấy mỗi yêu cầu 1 món, tồn kho bắt đầu 2 | Cả hai thành công và tồn kho cuối bằng 0; hoặc conflict/retry có chính sách rõ |
-| Hai yêu cầu lấy mỗi yêu cầu 1 món, tồn kho bắt đầu 1 | Tối đa một yêu cầu được chấp nhận; tồn kho không âm |
-| Hai request thanh toán cùng `idempotency_key` | Một lần ghi nhận thanh toán nghiệp vụ, một kết quả nhất quán khi gửi lại |
-| Hai giao dịch cùng cập nhật version 5 | Tối đa một ghi thành công tại version 5; yêu cầu còn lại phát hiện conflict hoặc retry |
-| Hai transfer rút từ cùng số dư | Tổng ledger/balance thỏa invariant; không có tiền được tạo hoặc mất vì lost update |
-| Hai worker cùng claim một outbox event | Một ownership hợp lệ tại một thời điểm theo lease/token; redelivery vẫn có thể xảy ra và consumer phải idempotent |
+| Two requests taking 1 item each, initial stock 2 | Both succeed and final stock = 0; or clear conflict/retry policy |
+| Two requests taking 1 item each, initial stock 1 | At most one accepted; stock never negative |
+| Two payment requests with same `idempotency_key` | One logical payment recorded, consistent outcome on replay |
+| Two transactions updating version 5 | At most one write succeeds at version 5; the other detects conflict or retries |
+| Two transfers debiting the same balance | Ledger/balance sum satisfies invariant; no money created or lost via lost update |
+| Two workers claiming one outbox event | One valid ownership at a time via lease/token; redelivery still possible and consumer must be idempotent |
 
-Đếm số exception thôi là chưa đủ. Ví dụ cả hai request đều trả HTTP 200 nhưng tồn kho chỉ giảm một lần — **không có exception nhưng dữ liệu sai**. Ngược lại, một transaction bị serialization failure do DB chủ động ngăn anomaly là **cơ chế bảo vệ đúng**, không nhất thiết là test thất bại.
+Counting exceptions alone is not enough. For example, both requests return HTTP 200 yet inventory drops only once — **zero exceptions yet corrupted data**. Conversely, a transaction hitting a serialization failure because the DB prevented an anomaly is **the defense working**, not necessarily a test failure.
 
-Một kết quả test có thể được phân loại:
+Test outcomes can be categorized:
 
 ```text
-SUCCESS      -> commit hợp lệ, invariant đúng
-CONFLICT     -> bị từ chối có chủ đích (version, trạng thái, lock)
-RETRYABLE    -> transaction abort vì deadlock/serialization theo DB
-TIMEOUT      -> vượt deadline; kết quả commit có thể chưa rõ tùy điểm lỗi
-BUG          -> commit thành công nhưng invariant bị phá
-INFRA_ERROR  -> container/connection/pool/test harness thất bại
+SUCCESS      -> valid commit, invariants hold
+CONFLICT     -> intentionally rejected (version, state, lock)
+RETRYABLE    -> transaction aborted due to DB deadlock/serialization
+TIMEOUT      -> deadline exceeded; commit state may be unknown depending on failure point
+BUG          -> commit succeeded yet invariant was broken
+INFRA_ERROR  -> container/connection/pool/test harness failed
 ```
 
-Việc phân loại giúp test tránh hiểu nhầm “cứ ném exception là sai” hoặc “không ném exception thì đúng”.
+Categorization prevents tests from wrongly equating “exception thrown = wrong” or “no exception = right”.
 
-## 6. Kiểm thử write skew dưới snapshot isolation
+## 6. Testing Write Skew Under Snapshot Isolation
 
-**Lost update** không phải anomaly duy nhất. Một ví dụ khác là **write skew**: hai transaction đọc một bất biến trên nhiều hàng, rồi cập nhật **hai hàng khác nhau**, không đụng cùng khóa ghi.
+**Lost update** is not the only anomaly. Another is **write skew**: two transactions read a multi-row invariant, then update **two different rows** without touching the same write lock.
 
-Giả sử luôn phải có **ít nhất một bác sĩ trực**:
+Suppose **at least one doctor must always be on call**:
 
 ```sql
 CREATE TABLE on_call (
@@ -389,184 +389,184 @@ INSERT INTO on_call(doctor_id, is_on_call)
 VALUES (1, TRUE), (2, TRUE);
 ```
 
-Lịch cần kiểm tra:
+Schedule to test:
 
 ```text
-T1 (bác sĩ 1)                    T2 (bác sĩ 2)
+T1 (doctor 1)                    T2 (doctor 2)
 -----------------------         -----------------------
 BEGIN REPEATABLE READ           BEGIN REPEATABLE READ
 SELECT count(*) WHERE on_call   SELECT count(*) WHERE on_call
  -> 2                            -> 2
-          [barrier: cả hai đã kiểm tra]
+          [barrier: both have checked]
 UPDATE doctor 1 -> FALSE        UPDATE doctor 2 -> FALSE
 COMMIT                          COMMIT
 
-Kết quả có thể: 0 bác sĩ trực, vi phạm invariant >= 1.
+Possible outcome: 0 doctors on call, violating invariant >= 1.
 ```
 
-Trong PostgreSQL, `REPEATABLE READ` cung cấp snapshot isolation và có thể **cho phép write skew** trên hai hàng khác nhau vì không có xung đột ghi cùng hàng. Ở `SERIALIZABLE` của PostgreSQL, cơ chế Serializable Snapshot Isolation (SSI) có thể phát hiện chu trình phụ thuộc và abort ít nhất một transaction với `SQLSTATE 40001` trong lịch điển hình này.
+In PostgreSQL, `REPEATABLE READ` provides snapshot isolation and can **permit write skew** across two distinct rows because there is no write conflict on the same row. Under PostgreSQL `SERIALIZABLE`, Serializable Snapshot Isolation (SSI) can detect the dependency cycle and abort at least one transaction with `SQLSTATE 40001` in this classic schedule.
 
-Thiết kế test theo hai kỳ vọng khác nhau:
+Design tests for two distinct expectations:
 
-1. **Test phơi bày rủi ro ở REPEATABLE READ:** ép cả hai đọc `COUNT=2` trước khi một bên cập nhật; sau cả hai commit, kiểm tra `COUNT=0` là tình huống lỗi nghiệp vụ có thể tái hiện.
-2. **Test biện pháp bảo vệ ở SERIALIZABLE:** ép cùng lịch đọc; **không giả định bác sĩ nào bị abort**. Kiểm tra DB không commit được trạng thái không hợp lệ; một giao dịch có thể nhận `40001`, ứng dụng phải rollback và chỉ retry nếu an toàn.
+1. **Test exposing the risk under REPEATABLE READ:** force both to read `COUNT=2` before either updates; after both commit, verify `COUNT=0` is a reproducible business defect.
+2. **Test the protection under SERIALIZABLE:** force the same read schedule; **do not assume which doctor aborts**. Verify the DB never commits the invalid state; one transaction may receive `40001`, which the app must roll back and retry only when safe.
 
-Nếu muốn dùng isolation thấp hơn mà vẫn bảo vệ invariant, có thể thiết kế một **hàng khóa chung** hoặc một cơ chế cập nhật có điều kiện để các quyết định phải tuần tự hóa trên cùng nguồn chân lý; việc chỉ dùng `SELECT FOR UPDATE` trên **hai hàng khác nhau** không đủ cho invariant xuyên nhiều hàng. Tối ưu đồng thời phải gắn với **đối tượng bảo vệ bất biến**, không chỉ đối tượng đang được sửa.
+If you want to preserve the invariant at lower isolation, introduce a **shared lock row** or conditional update mechanism serializing decisions on a single source of truth; merely running `SELECT FOR UPDATE` on **two separate rows** is not enough for a multi-row invariant. Concurrency control must lock **what protects the invariant**, not only the row being modified.
 
-## 7. Lịch thực thi cho deadlock, NOWAIT và lock timeout
+## 7. Schedules for Deadlocks, NOWAIT, and Lock Timeouts
 
-### 7.1. Deadlock: đan chéo thứ tự khóa
+### 7.1. Deadlock: crossing lock orders
 
-Giả sử hai transaction cùng sửa hai tài khoản:
+Suppose two transactions both modify two accounts:
 
 ```text
 T1                              T2
 ---------------------------     --------------------------
 BEGIN                           BEGIN
 UPDATE account A   (lock A)     UPDATE account B   (lock B)
-           [barrier: cả hai giữ khóa thứ nhất]
-UPDATE account B   (đợi B)      UPDATE account A   (đợi A)
+           [barrier: both hold their first lock]
+UPDATE account B   (wait B)     UPDATE account A   (wait A)
              \                    /
               \---- deadlock -----/
 ```
 
-PostgreSQL có thể phát hiện vòng chờ và abort một transaction với SQLSTATE `40P01` (*deadlock_detected*), cho transaction còn lại tiếp tục sau khi khóa được giải phóng. Test cần assert:
+PostgreSQL detects the wait cycle and aborts one transaction with SQLSTATE `40P01` (*deadlock_detected*), allowing the other to proceed once locks release. Tests must assert:
 
-- Không có transaction nào âm thầm được coi là commit nếu DB đã abort nó.
-- Ít nhất một giao dịch phải thất bại như một **victim** của deadlock trong lịch đã dựng đúng; không cố định “T1 chắc chắn thua”.
-- Giao dịch sống sót có thể hoàn tất; dữ liệu sau khi cả hai kết thúc phải tuân thủ quy tắc nghiệp vụ.
-- Nếu application retry deadlock, phải retry **đơn vị transaction hoàn chỉnh** và chỉ thực hiện external side effect sau commit.
+- Neither transaction is silently treated as committed if the DB aborted it.
+- At least one transaction fails as a deadlock **victim** under the properly constructed schedule; never hardcode “T1 always loses”.
+- The surviving transaction finishes; post-completion data obeys business rules.
+- If the app retries deadlocks, it must retry the **complete transaction unit** and emit external side effects only after commit.
 
-Trong thực tế có thể giảm deadlock bằng **thứ tự khóa nhất quán**, ví dụ luôn cập nhật tài khoản có ID nhỏ trước rồi tài khoản lớn. Đây là hành vi nên có một test đối chứng: chạy cùng các transaction nhưng với thứ tự khóa chuẩn hóa và kiểm tra không xuất hiện deadlock do riêng hai hàng này.
+In practice, deadlocks are reduced by **consistent lock ordering**, e.g. always updating the lower account ID before the higher ID. That deserves a control test: run the same transactions using normalized lock order and verify no deadlock occurs between those two rows.
 
-### 7.2. NOWAIT và timeout khác nhau
+### 7.2. NOWAIT and distinct timeouts
 
-Để test tình huống không chờ lock, có thể:
+To test non-blocking lock attempts:
 
-1. T1 `BEGIN`, khóa hàng `A` bằng `SELECT ... FOR UPDATE`; dùng latch báo “đã khóa” **sau khi SQL trả về**.
-2. T2 chỉ được chạy sau tín hiệu đó, thử `SELECT ... FOR UPDATE NOWAIT` trên A.
-3. Ở PostgreSQL, T2 thường nhận SQLSTATE `55P03` (*lock_not_available*) khi không thể lấy khóa ngay.
-4. T1 rollback/commit, rồi thử lại T2 để chứng minh tài nguyên đã được thả.
+1. T1 `BEGIN`s, locks row `A` via `SELECT ... FOR UPDATE`; signals “locked” with a latch **after the SQL returns**.
+2. T2 starts only after that signal and attempts `SELECT ... FOR UPDATE NOWAIT` on A.
+3. In PostgreSQL, T2 typically receives SQLSTATE `55P03` (*lock_not_available*) when the lock cannot be acquired immediately.
+4. T1 rolls back/commits, then T2 retries to prove the resource was released.
 
-Một timeout do `lock_timeout`, lỗi `statement_timeout`, timeout chờ pool và timeout của `Future.get()` **không phải cùng sự kiện**. Chúng xảy ra ở các tầng khác nhau và có thể đòi hỏi cách xử lý khác nhau. Khi timeout xảy ra ngay lúc `COMMIT`, kết quả commit có thể không rõ; không tự retry một command không có idempotency key.
+A `lock_timeout` failure, `statement_timeout` error, pool borrow timeout, and `Future.get()` timeout **are not the same event**. They occur at different layers and can require different handling. When a timeout strikes right at `COMMIT`, the commit outcome may be unknown; never auto-retry a command lacking an idempotency key.
 
-## 8. So sánh mức cô lập theo hành vi thật
+## 8. Comparing Isolation Levels by Real Behavior
 
-| Lịch kiểm thử | PostgreSQL READ COMMITTED | PostgreSQL REPEATABLE READ | PostgreSQL SERIALIZABLE |
+| Test Schedule | PostgreSQL READ COMMITTED | PostgreSQL REPEATABLE READ | PostgreSQL SERIALIZABLE |
 | --- | --- | --- | --- |
-| T1 đọc, T2 cập nhật và commit, T1 đọc lại | Có thể thấy giá trị khác | T1 tiếp tục thấy snapshot đã thiết lập | T1 có snapshot phù hợp, kiểm tra ràng buộc serializable |
-| Hai T cùng đọc rồi ghi đè literal vào **cùng hàng** | Lost update có thể xảy ra nếu không có guard | Một transaction ghi cạnh tranh có thể bị abort bởi cập nhật hàng từ transaction đồng thời | Một transaction có thể bị abort theo SSI/serialization |
-| Hai T đọc invariant rồi ghi **hai hàng khác nhau** | Write skew có thể xảy ra | Write skew có thể xảy ra | SSI có thể abort để ngăn lịch không serializable |
-| Hai T lấy khóa A/B trái thứ tự | Deadlock có thể xảy ra | Deadlock có thể xảy ra | Deadlock cũng có thể xảy ra; ngoài ra có serialization failure |
+| T1 reads, T2 updates & commits, T1 re-reads | May see different value | T1 continues seeing established snapshot | T1 gets appropriate snapshot, enforces serializable constraints |
+| Both T read then overwrite literals on **same row** | Lost update possible without guard | Competing writer may abort due to concurrent row update | One transaction may abort under SSI/serialization |
+| Both T read invariant then write **two different rows** | Write skew possible | Write skew possible | SSI can abort to prevent non-serializable schedule |
+| Both T acquire locks A/B in opposite order | Deadlock possible | Deadlock possible | Deadlock also possible; plus serialization failures |
 
-Các dòng mô tả **hành vi điển hình của PostgreSQL**, không phải lời hứa mọi DB có cùng tên isolation sẽ giống hệt. Trong hệ khác, `REPEATABLE READ` có thể được triển khai bằng khóa/giao thức khác, và phép đọc snapshot có thể có khác biệt. Test nên dùng **engine + phiên bản + schema + SQL** gần môi trường triển khai thực tế.
+Rows describe **typical PostgreSQL behavior**, not a promise that all DBs sharing an isolation level name behave identically. In other engines, `REPEATABLE READ` may use different locking/protocols, and snapshot reads can differ. Tests should match **engine + version + schema + SQL** close to production.
 
-Không nên tạo test “serializable = không còn bất kỳ lỗi nào”. Serializable có thể bảo vệ tính tương đương với một lịch tuần tự **bằng cách abort một transaction**; ứng dụng vẫn phải quyết định retry, backoff, deadline và cách trả thông báo cho người dùng.
+Never write a test assuming “serializable = zero errors ever”. Serializable preserves equivalence to a serial schedule **by aborting a transaction**; the application still needs retry policies, backoff, deadlines, and user feedback.
 
-## 9. Thiết kế bộ test theo các pha điều khiển
+## 9. Designing a Test Suite with Controlled Phases
 
-Mẫu tổng quát cho một lịch T1/T2:
+General template for a T1/T2 schedule:
 
 ```text
 SETUP:
-  seed fixture; version=0; kiểm tra dữ liệu ban đầu
+  seed fixture; version=0; verify initial data
 
-T1: begin -> thao tác A1 -> signal "T1 reached phase A"
-T2: begin -> wait phase A -> thao tác B1 -> signal "T2 reached phase B"
-T1: wait phase B -> thao tác A2 -> commit/rollback
-T2: thao tác B2 -> commit/rollback
+T1: begin -> action A1 -> signal "T1 reached phase A"
+T2: begin -> wait phase A -> action B1 -> signal "T2 reached phase B"
+T1: wait phase B -> action A2 -> commit/rollback
+T2: action B2 -> commit/rollback
 
 VERIFY:
-  đợi cả hai worker kết thúc (bounded timeout)
-  ghi nhận outcome/SQLSTATE, đọc DB bằng connection mới
-  kiểm tra invariant, cleanup và đóng pool
+  wait for both workers to finish (bounded timeout)
+  record outcomes/SQLSTATEs, query DB via new connection
+  check invariants, clean up, and close pool
 ```
 
-Đừng lạm dụng barrier theo cùng một pattern cho mọi test. Nếu cần **một bên chạy xong rồi mới mở bên kia**, `CountDownLatch` hoặc một điều phối viên chính thích hợp hơn `CyclicBarrier`. Nếu test cần **cả hai đọc trước khi ghi**, barrier hai bên là giải pháp rõ ràng. Nếu test cần **một worker giữ khóa trong khi worker kia thử NOWAIT**, dùng latch tín hiệu sau khi SQL đã lấy khóa.
+Do not force the same barrier pattern onto every test. When you need **one side to finish before opening the other**, `CountDownLatch` or a coordinator suits better than `CyclicBarrier`. When a test needs **both to read before writing**, a two-party barrier is clean. When a test needs **one worker holding a lock while the other tries NOWAIT**, signal a latch after the SQL acquires the lock.
 
-Một lịch tốt thường kèm ba thông tin:
+A good schedule typically includes three details:
 
-- **Tiền điều kiện:** giá trị row, version, isolation, số connection, index/constraint.
-- **Điểm chờ:** lời gọi SQL nào đã hoàn thành trước khi phát tín hiệu; ai mở cổng cho ai.
-- **Hậu điều kiện:** transaction nào được phép commit/abort, invariant nào cần giữ và mã lỗi nào được chấp nhận.
+- **Preconditions:** row values, version, isolation, connection count, indexes/constraints.
+- **Wait points:** which SQL call completed before signaling; who opens the gate for whom.
+- **Postconditions:** which transaction may commit/abort, which invariant must hold, and which error codes are acceptable.
 
-### Không điều khiển được mọi thứ chỉ bằng Java barrier
+### Cannot control everything with Java barriers alone
 
-Barrier điều khiển vị trí của code ứng dụng, **không điều khiển chính xác** thời điểm DB lấy row lock, flush WAL, xếp hàng lock waiter hay phát hiện deadlock. Nếu bài test cần chứng minh transaction T2 **đã bắt đầu chờ khóa**, có thể dùng truy vấn trạng thái phiên như `pg_stat_activity`/`pg_locks` và correlation ID hoặc một hook điều phối có kiểm soát; nhưng những phép quan sát ấy cũng có race và yêu cầu quyền DB. Dùng chúng khi cần chứ không biến mọi test thành một bộ quan sát internal engine mong manh.
+Barriers control Java code position, **not precisely** when the DB acquires row locks, flushes WAL, queues lock waiters, or detects deadlocks. If a test must prove T2 **began waiting on a lock**, session views like `pg_stat_activity`/`pg_locks` with correlation IDs or controlled coordination hooks can help; yet those observations also race and require DB privileges. Use them selectively instead of turning every test into a fragile engine-internals observer.
 
-## 10. Chống flaky test và ngộ nhận khi test vượt thời gian
+## 10. Preventing Flaky Tests and Time-Related Misconceptions
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Chạy hai thread rồi `sleep(100)` | Không biết hai thread đã thật sự đọc/giữ khóa chưa | Barrier/latch có chứng cứ sau SQL |
-| Pool có 1 connection, barrier đợi 2 | Worker đầu giữ connection trong khi đợi worker còn lại không thể borrow | Pool đủ lớn, dùng connection độc lập |
-| Barrier không timeout | Worker lỗi sớm làm test treo mãi | Timeout tại barrier, Future và statement |
-| Worker thất bại nhưng test không gọi `Future.get()` | Exception bị giấu trong Future | Thu outcome cả hai worker |
-| Test chỉ assert mã trả về | DB có thể vẫn vi phạm invariant dù cả hai báo thành công | Query trạng thái đã commit sau khi mọi worker kết thúc |
-| Test chỉ chấp nhận một worker thắng cụ thể | Scheduler/DB không bảo đảm bên nào thắng | Assert tập kết quả hợp lệ, không ép tên thread |
-| Test fixture dùng chung giữa các test chạy song song | Test tự tranh nhau, reset/truncate chéo | Isolate schema/DB/hàng hoặc tắt parallel cho fixture |
-| Mở `@Transactional` quanh toàn test method | Connection/test transaction có thể che commit/visibility của các worker | Quản lý transaction rõ trong worker, verify bằng connection mới |
-| Dùng H2 thay cho PostgreSQL để test lock/SQLSTATE | Engine khác dẫn đến test xanh giả | Testcontainers/DB engine thực |
-| Mỗi worker tự retry bên trong barrier | Retry đơn lẻ tới barrier không còn đủ bên, treo | Barrier cho attempt có chủ đích; retry ở tầng riêng |
-| Hủy Future và giả định JDBC đã dừng ngay | Statement đang block có thể chưa ngừng | Statement timeout/DB lock timeout, rollback, cleanup có kiểm chứng |
-| Chỉ chạy test khi CI rất rảnh | Không phát hiện lỗi theo tải, cấu hình pool và deadline thật | Chạy lịch bắt buộc ổn định, thêm stress test bổ sung |
+| Spawn two threads and `sleep(100)` | Unknown whether threads actually read/locked | Barriers/latches verified after SQL |
+| Pool has 1 connection, barrier waits for 2 | First worker holds connection while waiting; second cannot borrow | Sufficient pool size, independent connections |
+| Barrier without timeout | Early worker failure hangs suite forever | Timeouts on barriers, Futures, and statements |
+| Worker fails yet test ignores `Future.get()` | Exceptions swallowed inside Future | Collect outcomes from both workers |
+| Test asserts only return codes | DB can still violate invariant even if both return success | Query committed state after all workers exit |
+| Test accepts only one specific worker winning | Scheduler/DB does not guarantee winner | Assert valid outcome set, do not pin thread names |
+| Shared fixture across parallel tests | Tests collide, cross-truncate/reset | Isolate schemas/DBs/rows or disable parallel on shared fixture |
+| Wrapping whole test method in `@Transactional` | Test transaction/connection masks worker commits/visibility | Manage transactions explicitly in workers, verify via fresh connection |
+| Using H2 instead of PostgreSQL for locks/SQLSTATE | Engine differences yield false greens | Testcontainers/real DB engine |
+| Workers retry inside the barrier | Single retrying worker arrives at barrier alone, hangs | Barrier on intentional attempts; retries in separate layer |
+| Canceling Future assumes JDBC stopped immediately | Blocked statement may still be running | Statement/DB lock timeouts, rollback, verified cleanup |
+| Running tests only when CI is idle | Misses contention, pool limits, real deadlines | Run stable deterministic schedules always, plus separate stress tests |
 
-**Test deterministic schedule và stress test phục vụ hai mục tiêu khác nhau.** Lịch có kiểm soát bắt đúng một interleaving đã biết; stress test với nhiều thread/request giúp tìm các lịch **chưa biết**, cạnh tranh tài nguyên, bottleneck và lỗi vận hành. Cả hai hữu ích, nhưng không thay thế nhau. Một suite tốt có test điều khiển ổn định trong CI và các vòng tải/chaos test riêng với observability đầy đủ.
+**Deterministic schedule tests and stress tests serve different purposes.** Controlled schedules catch known interleavings; multi-threaded stress tests uncover **unknown** schedules, resource contention, bottlenecks, and operational bugs. Both are useful and neither replaces the other. A strong suite keeps stable controlled schedules in CI alongside dedicated load/chaos runs with full observability.
 
-## 11. Kiểm thử retry, commit chưa rõ và external side effect
+## 11. Testing Retries, Unknown Commits, and External Side Effects
 
-Nhiều ứng dụng Java sử dụng `@Transactional`/JPA hoặc JDBC để ghi nhiều bảng, rồi gọi email/broker/payment. Trong test đồng thời, cần xác định **ranh giới transaction** chứ không chỉ các dòng Java:
+Many Java applications use `@Transactional`/JPA or JDBC to update multiple tables, then call email/broker/payment services. In concurrency tests, focus on **transaction boundaries**, not just Java lines:
 
 ```text
 Request A
-  TX1: đọc -> ghi -> COMMIT
-  Side effect sau commit: publish event/outbox worker
+  TX1: read -> write -> COMMIT
+  Post-commit side effect: publish event/outbox worker
 
 Request B
-  TX2: đọc -> xung đột -> ROLLBACK
-  Retry có giới hạn bằng TX3: đọc trạng thái mới -> quyết định lại
+  TX2: read -> conflict -> ROLLBACK
+  Bounded retry in TX3: read fresh state -> re-evaluate decision
 ```
 
-Các kịch bản đáng kiểm tra:
+Scenarios worth testing:
 
-1. **Optimistic conflict:** hai request cùng version; một cập nhật, một nhận conflict; request thua không được phát outbox event thành công giả.
-2. **Serialization failure `40001`:** hai transaction bị ép cạnh tranh; lỗi được phân loại và retry từ **đầu transaction** với dữ liệu đọc lại, không chạy lại riêng câu UPDATE.
-3. **Deadlock `40P01`:** victim rollback toàn bộ thay đổi, retry có jitter/backoff giới hạn; invariant liên bảng vẫn đúng.
-4. **Commit-result-unknown:** mô phỏng mất kết nối sau khi DB có thể đã commit; API dùng **idempotency key** và đối soát trên nguồn đủ nhất quán trước khi tạo tác động mới.
-5. **Outbox/consumer:** hai worker tranh claim; event có thể được giao lại nhưng bảng processed-event/ledger chỉ ghi nhận hiệu ứng một lần.
+1. **Optimistic conflict:** two requests share a version; one updates, one gets conflict; the loser must not emit a false success outbox event.
+2. **Serialization failure `40001`:** two transactions are forced into contention; error is classified and retried from **start of transaction** with freshly read data, not re-running only the UPDATE.
+3. **Deadlock `40P01`:** victim rolls back all changes, bounded retry with jitter/backoff; cross-table invariants remain valid.
+4. **Commit-result-unknown:** simulate connection drop after DB may have committed; API uses **idempotency key** and reconciles on a sufficiently consistent source before acting again.
+5. **Outbox/consumer:** two workers race to claim; event may be redelivered yet processed-event/ledger tables record the effect only once.
 
-Không nên giả lập commit-result-unknown bằng cách ném exception **trước** khi gọi `commit()` rồi kết luận đã kiểm thử được commit không rõ. Cần một fault injection ở lớp proxy/kết nối hoặc cơ chế test kiểm soát đường trả ACK **sau khi DB có thể đã commit**; đó là bài test khác, cần đo cả trạng thái DB và hệ thống ngoài.
+Do not simulate commit-result-unknown by throwing an exception **before** calling `commit()` and claiming unknown commit was tested. You need fault injection at a proxy/connection layer or test controls on the ACK path **after DB may have committed**; that is a distinct test verifying both DB state and external systems.
 
-Với Spring, nếu sử dụng proxy `@Transactional`, gọi phương thức annotated từ **cùng instance (self-invocation)** có thể không đi qua transaction interceptor. Test đồng thời nên xác nhận transaction thực sự bắt đầu theo dự định bằng log/trace hoặc kiểm tra hành vi, thay vì chỉ nhìn annotation.
+In Spring, with `@Transactional` proxies, calling an annotated method on **the same instance (self-invocation)** can bypass the transaction interceptor. Concurrency tests should confirm transactions actually start as intended via logs/traces or behavior checks, rather than merely trusting annotations.
 
-## 12. Quy trình thêm test đồng thời vào CI
+## 12. Process for Adding Concurrency Tests to CI
 
-1. **Mô tả lỗi bằng một lịch ngắn:** ghi hai cột T1/T2 và giá trị mong đợi.
-2. **Gắn lịch với một invariant:** tồn kho không âm, không có hai booking cùng ghế, tổng ledger bảo toàn, status chuyển hợp lệ.
-3. **Seed dữ liệu độc lập:** DB/schema dành cho test; dùng migration/schema thật cần thiết cho câu SQL đang kiểm tra.
-4. **Xác định engine/isolation:** lưu phiên bản PostgreSQL/driver, transaction manager và pool size như test manifest.
-5. **Đặt barrier/latch sau bước đã xác minh:** không phụ thuộc vào sleep; bao bọc timeout.
-6. **Thu cả hai outcome và SQLSTATE:** phân biệt conflict/retryable với lỗi dữ liệu.
-7. **Verify bằng connection mới:** chờ worker hoàn tất, query DB và các bảng liên quan.
-8. **Thu dọn có giới hạn:** rollback/close connection, shutdown executor, reset data; không để test sau chịu ảnh hưởng.
-9. **Ghi log an toàn:** chỉ log transaction ID, tên pha, thời điểm, SQLSTATE và correlation ID; không log secret/PII/bind value nhạy cảm.
-10. **Duy trì bài test nhỏ, có mục đích:** một test cho một lịch/anomaly, rồi stress/soak test ngoài bộ test bắt buộc nếu cần.
+1. **Describe the bug with a short schedule:** write two columns T1/T2 and expected values.
+2. **Tie the schedule to an invariant:** non-negative stock, no double-booked seats, conserved ledger sum, valid status transitions.
+3. **Seed independent data:** test DB/schema; apply real migrations/schemas required by the SQL under test.
+4. **Record engine/isolation:** save PostgreSQL/driver versions, transaction manager, and pool size as a test manifest.
+5. **Place barriers/latches after verified steps:** never rely on sleep; wrap with timeouts.
+6. **Collect both outcomes and SQLSTATEs:** distinguish conflict/retryable from data errors.
+7. **Verify via a fresh connection:** wait for workers to complete, query the DB and related tables.
+8. **Bounded cleanup:** roll back/close connections, shut down executors, reset data; do not leak state to subsequent tests.
+9. **Safe logging:** log only transaction IDs, phase names, timestamps, SQLSTATEs, and correlation IDs; never log secrets/PII/sensitive bind values.
+10. **Keep tests small and focused:** one test per schedule/anomaly, reserving stress/soak tests outside mandatory fast gates if needed.
 
-Khi có một bug production, biến dấu vết event/transaction đã quan sát thành **lịch điều khiển có thể tái hiện** trong integration test. Đây thường là giá trị dài hạn lớn nhất: sau khi sửa, bộ test ngăn chính interleaving đó tái xuất hiện khi refactor repository, ORM mapping, isolation hoặc retry policy.
+When a production bug happens, turn the observed event/transaction trace into a **reproducible controlled schedule** inside integration tests. This is often the highest long-term payoff: once fixed, the test prevents that exact interleaving from regressing across repository, ORM, isolation, or retry policy refactors.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1: đặt barrier ở đâu?
+### Exercise 1: where should the barrier go?
 
-Hai request đọc `stock=2` rồi cập nhật bằng giá trị `stock-1`. Muốn tái hiện lost update, barrier nên đặt trước SELECT hay sau SELECT?
+Two requests read `stock=2` and update using `stock-1`. To reproduce the lost update, should the barrier go before SELECT or after SELECT?
 
-**Gợi ý đáp án:** sau mỗi SELECT và trước mỗi UPDATE để cả hai transaction cùng quan sát giá trị cũ. Barrier trước SELECT không đủ để bảo đảm chúng đọc trước khi có cập nhật.
+**Suggested answer:** after each SELECT and before each UPDATE so both transactions observe the stale value. A barrier before SELECT is insufficient to ensure both read before an update commits.
 
-### Bài tập 2: sửa SQL mà không dùng optimistic version
+### Exercise 2: fixing SQL without optimistic versions
 
-Viết một câu SQL giúp hai request cùng lấy một đơn vị từ kho ban đầu 2 mà không mất cập nhật.
+Write an SQL statement allowing two requests to both take one unit from initial stock 2 without losing an update.
 
-**Đáp án:**
+**Answer:**
 
 ```sql
 UPDATE stock_test
@@ -574,42 +574,42 @@ SET stock = stock - 1
 WHERE product_id = 42 AND stock >= 1;
 ```
 
-Kiểm tra affected rows và đọc trạng thái đã commit; với hai request hợp lệ và ban đầu 2, cuối cùng phải bằng 0.
+Check affected rows and read committed state; with two valid requests from initial stock 2, final stock must equal 0.
 
-### Bài tập 3: version conflict có phải lỗi DB?
+### Exercise 3: is a version conflict a DB error?
 
-Hai giao dịch đọc version 8; một câu `UPDATE ... WHERE version=8` sửa được 1 hàng, câu kia sửa 0 hàng. Có nên cho test thất bại ngay vì một request không cập nhật?
+Two transactions read version 8; one `UPDATE ... WHERE version=8` updates 1 row, the other updates 0 rows. Should the test fail immediately because one request updated 0 rows?
 
-**Đáp án:** chưa. Đây có thể là kết quả **phát hiện tranh chấp đúng**. Assertion phải theo chính sách nghiệp vụ: trả conflict rõ ràng, hoặc retry toàn transaction với dữ liệu mới và giới hạn đã đặt.
+**Answer:** not necessarily. That can be **proper contention detection**. Assertions must follow business policy: return a clear conflict, or retry the entire transaction with fresh data within bounds.
 
-### Bài tập 4: write skew
+### Exercise 4: write skew
 
-Hai bác sĩ cùng thấy 2 người đang trực rồi mỗi người tự tắt trạng thái trực trên hai hàng khác nhau. Dưới PostgreSQL `REPEATABLE READ`, điều gì có thể xảy ra?
+Two doctors both see 2 people on call and each turns off on-call status on two different rows. Under PostgreSQL `REPEATABLE READ`, what can happen?
 
-**Đáp án:** cả hai có thể commit vì cập nhật hai hàng khác nhau, kết quả không còn ai trực. Kiểm thử thêm với `SERIALIZABLE` và kiểm tra một transaction có thể nhận SQLSTATE `40001` thay vì chấp nhận trạng thái sai; hoặc bảo vệ invariant bằng khóa/quy tắc cập nhật phù hợp.
+**Answer:** both can commit because they update different rows, leaving nobody on call. Test also under `SERIALIZABLE` and verify one transaction can receive SQLSTATE `40001` instead of accepting invalid state; or guard the invariant with appropriate locks/update rules.
 
-### Bài tập 5: deadlock và kết quả hợp lệ
+### Exercise 5: deadlock and valid outcomes
 
-T1 khóa A trước B, T2 khóa B trước A. Vì sao không nên assert “T1 luôn nhận 40P01”?
+T1 locks A before B; T2 locks B before A. Why shouldn't a test assert “T1 always gets 40P01”?
 
-**Đáp án:** engine/scheduler quyết định victim theo trạng thái lúc phát hiện deadlock, không phải tên thread. Nên kiểm tra tập outcome hợp lệ, rollback của victim và invariant sau commit. Phương án giảm deadlock là các giao dịch lấy khóa theo thứ tự thống nhất.
+**Answer:** the engine/scheduler picks the victim based on state when deadlock is detected, not thread names. Assert the valid outcome set, victim rollback, and post-commit invariants. Deadlocks are reduced by having transactions acquire locks in a consistent order.
 
-### Bài tập 6: test treo ở CI
+### Exercise 6: CI test hangs
 
-Hai worker có `CyclicBarrier(2)` nhưng pool DB chỉ cho phép một connection. Worker đầu đã borrow connection, đọc xong rồi đợi barrier. Worker thứ hai không mượn được connection. Vấn đề ở đâu?
+Two workers share `CyclicBarrier(2)` yet the DB pool allows only one connection. The first worker borrows a connection, reads, and waits at the barrier. The second worker cannot borrow a connection. Where is the bug?
 
-**Đáp án:** lịch test tự tạo deadlock ở **connection pool** chứ chưa đến DB. Phải có ít nhất hai connection độc lập và deadline rõ, hoặc sửa fixture để không giữ tài nguyên trong lúc chờ một worker không thể bắt đầu.
+**Answer:** the test schedule deadlocked at the **connection pool** before reaching the DB. Provision at least two independent connections and explicit deadlines, or restructure the fixture so resources aren't held while waiting for a blocked worker.
 
-### Checklist thiết kế kiểm thử đồng thời
+### Concurrency test design checklist
 
-- Test đã ghi **lịch T1/T2**, điểm chờ và invariant rõ ràng chưa?
-- Hai transaction có connection riêng, pool đủ lớn và DB engine/isolation đúng mục tiêu chưa?
-- Barrier/latch có đặt sau bước SQL thực sự đã hoàn thành, thay vì dựa trên `sleep()` chưa?
-- Có timeout cho barrier, Future, JDBC/DB lock và cleanup khi worker lỗi không?
-- Assertion có dựa trên **trạng thái đã commit** và outcome hợp lệ của cả hai giao dịch không?
-- Test có phân loại `40001`, `40P01`, `55P03`, conflict và timeout theo đúng tầng không?
-- Retry có dùng transaction mới và giữ idempotency, tránh phát side effect giả/chồng lặp không?
-- Fixture/test có tách biệt, không chia sẻ bảng khi chạy parallel, không bị transaction wrapper của framework che khuất không?
-- Suite đã có cả lịch có kiểm soát lẫn stress test bổ sung khi cần, với log pha/SQLSTATE đủ điều tra không?
+- Did the test specify the **T1/T2 schedule**, wait points, and invariant clearly?
+- Do both transactions have separate connections, large enough pool, and target DB engine/isolation?
+- Are barriers/latches placed after actual SQL completion rather than `sleep()`?
+- Are timeouts set on barriers, Futures, JDBC/DB locks, with cleanup on worker failure?
+- Do assertions check **committed state** and valid outcomes for both transactions?
+- Does the test classify `40001`, `40P01`, `55P03`, conflicts, and timeouts at the right layer?
+- Do retries use a fresh transaction and preserve idempotency without duplicating side effects?
+- Are fixtures/tests isolated, avoiding shared tables under parallel runs and avoiding framework transaction wrappers?
+- Does the suite pair controlled schedules with supplemental stress tests where needed, logging phases/SQLSTATEs for diagnosis?
 
-**Kết luận:** Kiểm thử đồng thời đáng tin không phải là “thử chạy hai thread thật nhanh”, mà là **xây một lịch thực thi làm lộ rủi ro, buộc các transaction gặp nhau đúng điểm và kiểm tra invariant cuối cùng trên dữ liệu đã commit**. Barrier và latch giúp điều khiển thứ tự ở tầng Java; transaction, isolation và khóa của DB quyết định kết quả thật. Kết hợp lịch có kiểm soát, assertion đúng nghiệp vụ, timeout và test trên engine thực giúp biến những lỗi race khó tái hiện thành bài kiểm thử có thể kiểm chứng và duy trì trong CI.
+**Conclusion:** Reliable concurrency testing is not “running two threads fast”, but **constructing an execution schedule that exposes the risk, forcing transactions to meet at the critical point, and verifying final invariants on committed data**. Barriers and latches control Java-side ordering; DB transactions, isolation, and locks decide real outcomes. Combining controlled schedules, business-aligned assertions, timeouts, and real-engine tests turns elusive race conditions into reproducible CI verification.

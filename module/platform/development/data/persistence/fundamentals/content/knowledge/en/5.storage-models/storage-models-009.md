@@ -1,37 +1,37 @@
-# Nhật ký chỉ ghi thêm và snapshot dưới góc độ lưu trữ
+# Append-Only Logs and Snapshots from a Storage Perspective
 
-## 1. Tại sao phải giữ lịch sử thay đổi và tạo ảnh chụp trạng thái?
+## 1. Why Keep Change History and Create State Snapshots?
 
-Một ứng dụng Java có thể lưu trạng thái hiện tại của đối tượng bằng cách cập nhật một hàng SQL: hàng tồn kho của sách `BOOK-JAVA` đang còn 7 cuốn. Cách đó rất thuận tiện cho truy vấn hiện tại, nhưng nếu người vận hành hỏi “Tại sao từ 10 cuốn còn 7?” thì con số `7` không tự trả lời được.
+A Java application can persist an object's current state by updating a SQL row: inventory for book `BOOK-JAVA` is 7 copies. That is convenient for current queries, yet if an operator asks "Why did it drop from 10 copies to 7?", the number `7` cannot answer on its own.
 
-Một cách khác là giữ một **nhật ký chỉ ghi thêm** (*append-only log*): mỗi lần nhập, bán hoặc điều chỉnh kho tạo một bản ghi mới. Từ các bản ghi đó, ứng dụng có thể dựng lại số tồn tại một thời điểm cụ thể. Nhưng khi nhật ký có hàng triệu bản ghi, dựng lại từ đầu mỗi lần khởi động sẽ tốn thời gian. **Snapshot** là ảnh chụp trạng thái ở một mốc đã biết, cho phép bắt đầu khôi phục từ mốc ấy rồi chỉ áp dụng các thay đổi mới hơn.
+Another approach is keeping an **append-only log**: every receipt, sale, or inventory adjustment writes a new record. From those records, the application can reconstruct stock at any point in time. However, once a log holds millions of entries, rebuilding from scratch on every startup is slow. A **snapshot** captures state at a known milestone, allowing recovery to start from that milestone and apply only newer changes.
 
-Bài học thuộc chương **Mô hình lưu trữ** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Trọng tâm là cơ chế lưu trữ, không giới hạn vào một framework: bản ghi được sắp xếp ra sao, thế nào là đã ghi bền vững, mốc snapshot có nghĩa gì, làm sao phát hiện thiếu/trùng/sai thứ tự và khôi phục sau lỗi. Người học cũng cần liên hệ với schema, truy vấn/chỉ mục, giao dịch, cô lập và đồng thời trong Java, cũng như tiến hóa định dạng, bảo mật, sao lưu và hiệu năng.
+This lesson belongs to the **Storage Models** chapter of `DATA_PERSISTENCE_FUNDAMENTALS`. The focus is on storage mechanics rather than a single framework: how records are ordered, what durable writes mean, what a snapshot cut signifies, how to detect missing/duplicate/out-of-order entries, and how to recover from failures. Learners should also connect this to schemas, queries/indexes, transactions, isolation and concurrency in Java, as well as format evolution, security, backups, and performance.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-Bạn cần có khả năng:
+You should be able to:
 
-1. Phân biệt nhật ký append-only ở tầng ứng dụng với write-ahead log của cơ sở dữ liệu và nhật ký audit.
-2. Thiết kế ID, phiên bản, thứ tự, định dạng bản ghi và giới hạn kích thước để đọc lại log an toàn.
-3. Tạo snapshot có **điểm cắt nhất quán** và phát lại đúng các thay đổi sau điểm cắt ấy.
-4. Giải thích được các kịch bản crash trước/sau commit, ghi một phần, dữ liệu trùng, sự kiện sai thứ tự và snapshot lỗi.
-5. Chọn cách lưu trữ/compaction/backup phù hợp mà không phá lịch sử hoặc khả năng phục hồi.
-6. Thực hiện một ví dụ Java + SQL với ranh giới giao dịch rõ ràng.
+1. Distinguish application-level append-only logs from database write-ahead logs and audit logs.
+2. Design IDs, versions, ordering, record framing, and size bounds to read logs back safely.
+3. Create snapshots with a **consistent cut** and replay subsequent changes accurately.
+4. Explain crash scenarios before/after commit, partial writes, duplicates, out-of-order events, and corrupted snapshots.
+5. Choose storage, compaction, and backup strategies without breaking history or recoverability.
+6. Implement a Java + SQL example with explicit transaction boundaries.
 
-## 2. Ba lớp khái niệm: trạng thái, nhật ký và snapshot
+## 2. Three Conceptual Layers: State, Log, and Snapshot
 
-Xét một mã hàng `BOOK-JAVA` bắt đầu có 10 cuốn.
+Consider SKU `BOOK-JAVA` starting with 10 copies.
 
-| Phiên bản | Thay đổi | Số tồn sau thay đổi |
+| Version | Change | Stock After Change |
 | --- | ---: | ---: |
-| 0 | Khởi tạo kho | 10 |
-| 1 | Bán 3 | 7 |
-| 2 | Nhập thêm 5 | 12 |
-| 3 | Bán 2 | 10 |
-| 4 | Điều chỉnh giảm 1 | 9 |
+| 0 | Initial stock | 10 |
+| 1 | Sold 3 | 7 |
+| 2 | Restocked 5 | 12 |
+| 3 | Sold 2 | 10 |
+| 4 | Adjusted -1 | 9 |
 
-Có thể biểu diễn bằng nhật ký:
+This can be represented as a log:
 
 ```text
 stream = BOOK-JAVA
@@ -41,17 +41,17 @@ version 3  | delta = -2 | quantity_after = 10
 version 4  | delta = -1 | quantity_after =  9
 ```
 
-Trong ví dụ này, số tồn ban đầu `10` có thể được lưu dưới dạng một sự kiện khởi tạo riêng, một bản ghi gốc có phiên bản `0` hoặc snapshot nền. **Cần ghi lại điểm khởi tạo** nếu muốn dựng lại trạng thái hoàn toàn từ log.
+Here, the initial stock `10` may be stored as an explicit initialization event, a baseline record at version `0`, or a baseline snapshot. **You must record the starting point** if you intend to reconstruct state solely from the log.
 
-Các thành phần có nhiệm vụ khác nhau:
+Each component plays a distinct role:
 
-- **Current state:** giá trị mới nhất phục vụ thao tác nghiệp vụ, chẳng hạn `quantity = 9`.
-- **Append-only log:** chuỗi các thay đổi đã được chấp nhận. Khi sửa sai, thường thêm **bản ghi bù trừ** chứ không sửa các bản ghi lịch sử.
-- **Snapshot:** trạng thái tại phiên bản cụ thể, ví dụ `{version: 2, quantity: 12}`, được tính từ nguồn hợp lệ.
-- **Checkpoint:** metadata cho biết đã xử lý bền vững tới offset/phiên bản nào; có thể gắn với snapshot hoặc người tiêu thụ log. Checkpoint **không nhất thiết** chứa toàn bộ trạng thái.
-- **Projection:** dạng dữ liệu dẫn xuất dùng cho đọc, ví dụ tổng tồn của từng mã hàng hoặc báo cáo bán hàng. Snapshot có thể chụp một projection, nhưng không vì thế mà snapshot trở thành toàn bộ log.
+- **Current state:** the latest value serving business operations, e.g., `quantity = 9`.
+- **Append-only log:** the sequence of accepted changes. To fix a mistake, typically append a **compensating record** rather than editing historical entries.
+- **Snapshot:** state at a specific version, e.g., `{version: 2, quantity: 12}`, derived from an authoritative source.
+- **Checkpoint:** metadata recording up to which offset/version processing has durably completed; it may accompany a snapshot or a log consumer. A checkpoint **does not necessarily** contain full state.
+- **Projection:** derived read view, such as per-SKU stock totals or sales reports. A snapshot may capture a projection, which does not turn the snapshot into the full log.
 
-Một snapshot ở `version = 2` cùng các sự kiện `3` và `4` cho kết quả cuối:
+A snapshot at `version = 2` combined with events `3` and `4` yields the final state:
 
 ```text
 Snapshot: quantity = 12, lastAppliedVersion = 2
@@ -60,37 +60,37 @@ Snapshot: quantity = 12, lastAppliedVersion = 2
     = quantity 9, lastAppliedVersion = 4
 ```
 
-Nếu phát lại nhầm event `v2` một lần nữa, kết quả sai. Nếu bỏ qua `v3`, kết quả cũng sai. Vì vậy **điểm cắt và thứ tự** là một phần của cấu trúc lưu trữ, không phải chi tiết phụ.
+Replaying event `v2` by mistake produces the wrong result. Skipping `v3` also produces the wrong result. Thus **cut point and ordering** are core parts of the storage structure, not incidental details.
 
-## 3. Append-only thực sự nghĩa là gì?
+## 3. What Does Append-Only Really Mean?
 
-Một nhật ký logic append-only có hợp đồng: bản ghi đã cam kết không bị thay đổi tại chỗ; các thay đổi mới được bổ sung ở cuối chuỗi hoặc ở cuối một *stream* xác định. Điều này giúp truy vết và phát lại, nhưng không có nghĩa mọi byte trên ổ đĩa vĩnh viễn không được di chuyển. Storage engine có thể ghi lại page, hợp nhất segment, nén, chuyển tầng hoặc compact dữ liệu theo chính sách.
+A logical append-only log offers a contract: committed records are not mutated in place; new changes are added at the end of the sequence or of a defined *stream*. This aids traceability and replay, yet it does not mean bytes on disk never physically move. A storage engine may rewrite pages, merge segments, compress, tier, or compact data per policy.
 
-### 3.1. Các họ nhật ký cần phân biệt
+### 3.1. Log Families to Distinguish
 
-| Loại | Ghi gì? | Mục đích | Có thể tự dựng trạng thái nghiệp vụ? |
+| Type | What Is Written? | Purpose | Can It Rebuild Business State Alone? |
 | --- | --- | --- | --- |
-| Nhật ký sự kiện nghiệp vụ (*domain event log*) | Các thay đổi có ý nghĩa nghiệp vụ, ID và thứ tự | Phát lại, tích hợp, lịch sử | Có, **nếu** mọi thay đổi cần thiết và trạng thái gốc đều được ghi |
-| Write-ahead log (*WAL*) của DB | Thông tin đủ để engine phục hồi thao tác lưu trữ theo định dạng nội bộ | Độ bền giao dịch, crash recovery, replication | Thường không phải API sự kiện nghiệp vụ; không nên xem như domain event log |
-| Audit log | Ai làm gì, lúc nào, kết quả nào | Điều tra, tuân thủ và truy vết | Chỉ khi nội dung đầy đủ và có hợp đồng phát lại; phần lớn không nên giả định |
-| Transactional outbox | Sự kiện cần chuyển cho hệ thống khác, ghi trong cùng transaction với trạng thái nguồn | Không bỏ mất ý định phát thông điệp khi app chết | Thường phục vụ tích hợp, có thể không chứa mọi chi tiết để dựng lại nguồn |
-| Log cập nhật dữ liệu dẫn xuất | Thay đổi cho cache, search, projection | Đồng bộ bản sao | Phụ thuộc định dạng, thời hạn giữ và nguồn gốc |
+| Domain event log | Business-meaningful changes, IDs, and ordering | Replay, integration, history | Yes, **if** all required changes and initial state are recorded |
+| Database Write-Ahead Log (*WAL*) | Engine-internal operations needed for storage recovery | Transaction durability, crash recovery, replication | Usually not a business event API; do not treat as a domain event log |
+| Audit log | Who did what, when, and with what outcome | Investigation, compliance, traceability | Only if contents are complete with a replay contract; usually do not assume so |
+| Transactional outbox | Events destined for other systems, written in the same transaction as source state | Avoid losing message-publish intent if app crashes | Typically serves integration; may lack details needed to rebuild source state |
+| Derived-data update log | Mutations for caches, search, projections | Replica synchronization | Depends on format, retention, and origin |
 
-**WAL không phải event sourcing.** DB có thể dùng WAL để đảm bảo giao dịch dù ứng dụng chỉ dùng `UPDATE` thông thường. Ngược lại, ứng dụng có thể triển khai nhật ký sự kiện trên bảng SQL trong một DB vốn đã có WAL. Đây là hai tầng khác nhau.
+**WAL is not event sourcing.** A DB uses WAL to guarantee transactions even when the application issues plain `UPDATE`s. Conversely, an application can implement an event log in a SQL table inside a DB that itself runs on WAL. These operate at two different layers.
 
-**Event sourcing cũng không bắt buộc** chỉ vì dùng append-only log. Một hệ thống có thể lưu current state làm nguồn có thẩm quyền và lưu thay đổi như nhật ký audit đầy đủ trong cùng giao dịch. Khi muốn coi log là nguồn sự thật, phải bảo đảm nó có thể tái dựng trạng thái và có quy tắc nâng cấp sự kiện, giữ dữ liệu, xử lý thứ tự, xung đột.
+**Event sourcing is not mandatory** just because you keep an append-only log. A system may keep current state as its authoritative source and write changes to a full audit log in the same transaction. Treating a log as the sole source of truth requires guaranteeing full state reconstruction alongside event upgrade, retention, ordering, and conflict rules.
 
-### 3.2. Tại sao không ghi đè bản ghi cũ để sửa sai?
+### 3.2. Why Not Overwrite Old Records to Fix Errors?
 
-Giả sử một giao dịch trừ nhầm 3 cuốn thành 4 cuốn. Nếu sửa trực tiếp event cũ, những consumer đã đọc bản ghi đó và snapshot tạo từ nó có thể khác biệt với lịch sử mới. Thường nên thêm một sự kiện điều chỉnh `+1` có nguyên nhân và tham chiếu đến sự kiện cần sửa, nếu chính sách cho phép.
+Suppose a transaction deducted 4 copies instead of 3. Directly editing the old event causes consumers that already read it—and snapshots built from it—to diverge from the rewritten history. Usually it is better to append an adjustment event `+1` citing its reason and referencing the erroneous event, when policy allows.
 
-Tuy nhiên, **append-only không phải lý do để giữ dữ liệu nhạy cảm vô thời hạn**. Khi có yêu cầu xóa/ẩn thông tin, thiết kế cần tính đến che dữ liệu, compaction, giới hạn retention, quản lý khóa mã hóa và xử lý bản sao. Lịch sử nghiệp vụ và nghĩa vụ bảo mật phải được cân bằng trong thiết kế.
+However, **append-only is no excuse to keep sensitive data forever**. When deletion or masking is required, designs must account for data scrubbing, compaction, retention bounds, encryption key management, and replicas. Business history and privacy/security obligations must be balanced in design.
 
-## 4. Cấu trúc một bản ghi log đáng tin cậy
+## 4. Structure of a Reliable Log Record
 
-Một event chỉ có chuỗi `"-3"` là quá mơ hồ. Để đọc lại và đối chiếu sau nhiều năm, bản ghi nên mang metadata rõ ràng.
+An event containing only `"-3"` is far too ambiguous. To be readable and reconcilable years later, records need explicit metadata.
 
-Ví dụ logic:
+Logical example:
 
 ```json
 {
@@ -106,122 +106,122 @@ Ví dụ logic:
 }
 ```
 
-Ý nghĩa:
+Field roles:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `eventId` | Nhận diện một event khi xử lý trùng hoặc tra cứu lỗi |
-| `streamId` | Nhóm các sự kiện thuộc một đơn vị có thứ tự riêng |
-| `streamVersion` | Phiên bản tăng đơn điệu, giúp phát hiện thiếu hoặc sai thứ tự trong stream |
-| `eventType` | Nghĩa của thay đổi, khác với tên bảng hay cách serialize |
-| `schemaVersion` | Cách giải mã diễn giải payload ở phiên bản tương ứng |
-| `requestId` | Liên kết với yêu cầu logic để xử lý retry sau timeout |
-| `delta` | Thay đổi số lượng; kiểu, giới hạn và đơn vị phải rõ |
-| `quantityAfter` | Giá trị kiểm chứng sau áp dụng; có thể không cần nếu format định nghĩa khác |
-| `occurredAt` | Thời gian tham chiếu; **không nên tự dùng làm thứ tự toàn cục** |
+| `eventId` | Identifies a single event for deduplication or troubleshooting |
+| `streamId` | Groups events belonging to an independently ordered unit |
+| `streamVersion` | Monotonically increasing version to detect gaps or out-of-order entries within a stream |
+| `eventType` | Semantic meaning of the change, decoupled from table names or serialization details |
+| `schemaVersion` | Guides the decoder on interpreting that payload version |
+| `requestId` | Links to a logical request to handle retries after timeouts |
+| `delta` | Quantity change; type, bounds, and unit must be unambiguous |
+| `quantityAfter` | Post-application check value; optional if the format defines invariants differently |
+| `occurredAt` | Reference timestamp; **should not be used alone as global ordering** |
 
-Đối với nhiều stream, phiên bản `3` của `BOOK-JAVA` không được so sánh trực tiếp với phiên bản `3` của `BOOK-SQL`. Nếu nghiệp vụ cần thứ tự giữa nhiều stream, phải có một cơ chế sắp xếp toàn cục hoặc ranh giới giao dịch được xác định riêng.
+Across multiple streams, version `3` of `BOOK-JAVA` cannot be directly compared to version `3` of `BOOK-SQL`. If business logic requires cross-stream ordering, establish an explicit global sequencing or transaction boundary.
 
-### 4.1. Khóa sự kiện, thứ tự và lỗ hổng phiên bản
+### 4.1. Event Keys, Ordering, and Version Gaps
 
-Đối với mỗi stream, hợp đồng đơn giản là `v1, v2, v3, ...` liên tiếp. Tại thời điểm append, chỉ chấp nhận event nếu phiên bản mong đợi khớp phiên bản hiện tại. Reader khi replay kiểm tra:
+For each stream, the simple contract is consecutive `v1, v2, v3, ...`. On append, accept an event only if its expected version matches the current version. On replay, the reader validates:
 
 ```text
 snapshot.version = 2
 expect next = 3
 read event version 3 -> OK, expect 4
-read event version 5 -> GAP (thiếu v4), dừng và báo lỗi
-read event version 3 -> DUPLICATE/OLD, không tự áp dụng lần nữa
+read event version 5 -> GAP (missing v4), halt and report error
+read event version 3 -> DUPLICATE/OLD, do not blindly apply again
 ```
 
-**Cảnh báo quan trọng:** một ID tự tăng trong cơ sở dữ liệu **không đương nhiên là thứ tự commit**. Hai giao dịch có thể được cấp `id = 100` và `id = 101` nhưng `101` commit trước `100`; sequence cũng có thể bị nhảy số sau rollback. Nếu lấy `MAX(id)` làm checkpoint rồi bỏ qua mọi ID nhỏ hơn, có thể bỏ sót giao dịch commit muộn. Dùng phiên bản tuần tự được bảo vệ theo stream, offset do hệ thống log xác nhận đã bền vững hoặc giao thức snapshot có **consistent cut** rõ ràng.
+**Critical warning:** an auto-increment database ID **is not automatically commit order**. Two transactions may receive `id = 100` and `id = 101`, yet `101` commits before `100`; sequences can also leave gaps after rollbacks. Using `MAX(id)` as a checkpoint and skipping smaller IDs can miss late-committing transactions. Use per-stream sequential versions guarded on write, log-broker-committed offsets, or a snapshot protocol with an explicit **consistent cut**.
 
-### 4.2. Biểu diễn trên đĩa: framing và integrity
+### 4.2. On-Disk Representation: Framing and Integrity
 
-Trong tệp nhị phân, một khung minh họa có thể là:
+In a binary file, an illustrative frame looks like:
 
 ```text
 +----------------- Header -----------------+---- Payload ----+
 | magic | formatVersion | length | checksum | event bytes     |
 +------------------------------------------+----------------+
 
-magic         4 byte: nhận diện định dạng
-formatVersion 2 byte: cách đọc payload
-length        4 byte: kích thước payload
-checksum      4 byte: CRC32C của payload
-payload       length byte: dữ liệu có schema xác định
+magic         4 bytes: format identifier
+formatVersion 2 bytes: payload interpretation version
+length        4 bytes: payload size
+checksum      4 bytes: CRC32C of payload
+payload       length bytes: schema-defined data
 ```
 
-Các trường đa byte phải quy định endianness; chuỗi phải quy định charset, ví dụ UTF-8. Reader cần kiểm tra `length >= 0` và giới hạn tối đa **trước khi cấp phát bộ nhớ**, dùng thao tác đọc đủ byte, từ chối header/schema không biết, kiểm tra checksum và validate dữ liệu nghiệp vụ.
+Multi-byte fields must fix endianness; strings must specify charset (e.g., UTF-8). Readers must validate `length >= 0` and an upper bound **before allocating memory**, read exact byte counts, reject unknown headers/schemas, verify checksums, and validate business fields.
 
-Checksum như CRC32C giúp phát hiện lỗi ghi/truyền không chủ ý, **không chứng minh tính xác thực** trước người sửa dữ liệu có chủ đích. Nếu cần chống giả mạo, dùng MAC/chữ ký số, quyền truy cập và quản lý khóa phù hợp.
+Checksums like CRC32C detect accidental write/transmission corruption; they **do not prove authenticity** against deliberate tampering. If tamper resistance is needed, use MACs/digital signatures, access controls, and proper key management.
 
-Với log tệp, nên phân đoạn thành nhiều `segment` có giới hạn kích thước và metadata để không phải quét từ đầu tệp khổng lồ. Có thể duy trì index chỉ tới vị trí của một offset hoặc phiên bản, nhưng chỉ mục cũng cần được xây lại hoặc phục hồi nhất quán sau lỗi.
+For file-based logs, split data into size-bounded `segment` files with metadata so readers never scan one giant file from byte zero. You may keep an index mapping offsets or versions to file positions, ensuring the index can also be rebuilt or recovered consistently after crashes.
 
-## 5. Ghi vào nhật ký: atomicity, ordering và durability
+## 5. Appending to the Log: Atomicity, Ordering, and Durability
 
-Một thao tác append có ít nhất bốn mốc:
+An append passes through at least four stages:
 
-1. Nhận lệnh từ người dùng và kiểm tra quyền, quy tắc nghiệp vụ.
-2. Ghi event vào bộ đệm hoặc vào DB/tệp.
-3. Lưu bền vững theo hợp đồng commit.
-4. Trả xác nhận thành công cho client.
+1. Receive command and validate permissions and business rules.
+2. Write the event to a buffer, DB, or file.
+3. Persist durably per the commit contract.
+4. Return success acknowledgement to the client.
 
-Đừng coi mốc 2 là mốc 3. Một lời gọi `write` hoặc `flush` có thể thành công khi dữ liệu còn trong cache của hệ điều hành hoặc thiết bị. Với tệp thông thường, cần thiết kế `FileChannel.force(...)` hoặc cơ chế đồng bộ tương ứng và hiểu giới hạn filesystem/phần cứng. Với DB, durability sau `COMMIT` phụ thuộc chế độ commit/WAL/replication của engine và cấu hình triển khai.
+Do not confuse stage 2 with stage 3. A `write` or `flush` call can return while bytes still sit in OS or device caches. With plain files, design `FileChannel.force(...)` or equivalent sync calls and understand filesystem/hardware limits. With DBs, post-`COMMIT` durability depends on engine commit/WAL/replication settings and deployment topology.
 
-### 5.1. Chỉ một writer hay nhiều writer?
+### 5.1. Single Writer or Multiple Writers?
 
-Khi nhiều luồng cùng append, hệ thống phải bảo vệ việc cấp phiên bản và thứ tự:
+When concurrent threads/processes append, the system must protect version assignment and ordering:
 
-- **Single writer theo partition/stream:** serialize các lệnh ghi ở một nơi, đơn giản hóa thứ tự nhưng cần cơ chế chuyển chủ khi lỗi.
-- **Optimistic concurrency:** mỗi lệnh mang `expectedVersion`, chỉ append khi phiên bản nguồn vẫn đúng; nếu không, trả xung đột và quyết định retry.
-- **Khóa giao dịch:** DB giữ khóa hàng hiện tại khi cập nhật và ghi event trong cùng transaction.
-- **Phân vùng theo stream:** các mã hàng khác nhau có thể ghi song song; nếu thao tác chạm nhiều stream, cần giao dịch hoặc quy trình phối hợp riêng.
+- **Single writer per partition/stream:** serializes writes in one place, simplifying ordering while requiring failover handling.
+- **Optimistic concurrency:** commands supply `expectedVersion`, appending only if source version still matches; otherwise return conflict and decide whether to retry.
+- **Transactional lock:** DB locks the current row while updating head and inserting the event in one transaction.
+- **Partitioned by stream:** different SKUs can write concurrently; operations touching multiple streams need dedicated transactions or coordination workflows.
 
-Đơn giản hóa bằng một biến `AtomicLong` trong JVM không đủ khi có nhiều tiến trình hoặc khi máy khởi động lại. Nguồn cấp phiên bản phải có cơ chế bền vững và quản lý đồng thời phù hợp.
+Relying on an in-JVM `AtomicLong` fails across multiple processes or restarts. Version generators require durable state and proper concurrency control.
 
-### 5.2. Nguy cơ crash trong lúc append
+### 5.2. Crash Risks During Append
 
 ```text
-Crash trước khi ghi byte nào:
-    Không có event mới; có thể thử lại theo request ID.
+Crash before writing any bytes:
+    No new event; safe to retry using request ID.
 
-Crash giữa header hoặc payload:
-    Đuôi tệp có thể chứa frame chưa hoàn chỉnh.
+Crash mid-header or mid-payload:
+    File tail may contain an incomplete frame.
 
-Crash sau ghi byte nhưng trước mốc bền vững:
-    Reader sau khởi động lại có thể thấy hoặc không thấy event.
+Crash after writing bytes but before durability boundary:
+    Reader after restart may or may not see the event.
 
-Crash sau commit bền vững nhưng trước khi gửi phản hồi:
-    Client không biết chắc event đã được ghi; cần tra theo request ID.
+Crash after durable commit but before sending response:
+    Client does not know if event was persisted; look up by request ID.
 ```
 
-Recovery có thể bỏ phần **đuôi chưa hoàn chỉnh** nếu giao thức nói rõ đuôi chưa hoàn chỉnh chưa từng được xác nhận và writer dừng tại mốc commit hợp lệ. Không nên tùy tiện bỏ phần log hỏng **ở giữa** rồi tiếp tục như chưa có gì xảy ra; làm vậy có thể phá thứ tự, checksum và bất biến.
+Recovery may discard an **incomplete tail** if the protocol establishes that unacknowledged tails were never confirmed and the writer halts at the valid commit point. Never silently skip a corrupted frame **in the middle** of a log and continue as if nothing happened; doing so breaks ordering, checksums, and invariants.
 
-Nếu một bản ghi `v4` đã được xác nhận nhưng `v3` thiếu, recovery phải coi đó là lỗi toàn vẹn hoặc có cơ chế phục hồi nguồn khác. “Đọc được 99% event” không đủ khi 1% bị thiếu có thể làm số tồn sai.
+If `v4` was acknowledged yet `v3` is missing, recovery must treat this as an integrity failure or restore from another authoritative copy. "Reading 99% of events" is unacceptable when the missing 1% skews inventory counts.
 
-### 5.3. Bảo đảm một lần và idempotency
+### 5.3. Exactly-Once Effects and Idempotency
 
-Khi phản hồi commit bị mất, client có thể gửi lại cùng thao tác. Cơ chế phổ biến là gán `requestId` duy nhất cho một yêu cầu logic và lưu nó cùng event. Khi nhận lại:
+When a commit response is lost, clients may retry the same request. A common defense assigns a unique `requestId` to each logical command and persists it with the event. On retry:
 
-- Tìm request đã tồn tại và trả kết quả đã cam kết, sau khi kiểm tra cùng chủ thể và nội dung yêu cầu.
-- Nếu chưa có, thực hiện thao tác mới dưới ràng buộc unique/khóa đồng thời.
-- Nếu tranh chấp xảy ra, xử lý lỗi unique bằng cách rollback rồi tra lại kết quả.
+- Look up the existing request and return the committed result after verifying matching actor and request parameters.
+- If absent, execute under a uniqueness constraint or concurrency lock.
+- On unique constraint conflict, roll back and query the committed result.
 
-Một log có thể ghi mỗi event đúng một lần nhờ khóa duy nhất, nhưng **hệ thống tiêu thụ** vẫn có thể xử lý lại event sau khi mất ACK. Vì vậy consumer cần idempotency riêng, ví dụ lưu `eventId` đã áp dụng cùng transaction với projection.
+A log can record each event once via unique constraints, yet **downstream consumers** can still reprocess an event after a dropped ACK. Consumers therefore need their own idempotency, such as recording processed `eventId`s in the same transaction as projection updates.
 
-## 6. Snapshot là gì và không phải gì?
+## 6. What a Snapshot Is—and Is Not
 
-Snapshot là dữ liệu mô tả trạng thái hợp lệ tại một **điểm cắt** của log hoặc của nguồn trạng thái. Nó thường chứa:
+A snapshot records valid state at a **cut point** of a log or state source. It typically includes:
 
-- Định danh stream hoặc tập dữ liệu.
-- Phiên bản/offset cuối cùng đã được áp dụng **bao gồm**.
-- Giá trị trạng thái cần thiết để tiếp tục tính toán.
-- Phiên bản schema/format của snapshot.
-- Metadata tạo snapshot, kích thước, checksum và thông tin mã hóa.
-- Thông tin kiểm tra/khôi phục nếu nằm ở kho khác.
+- Stream or dataset identifier.
+- Last applied version/offset **inclusive**.
+- State values needed to resume computation.
+- Snapshot schema/format version.
+- Creation metadata, byte size, checksum, and encryption details.
+- Verification/recovery metadata if stored externally.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -233,45 +233,45 @@ Ví dụ:
 }
 ```
 
-Quy tắc phát lại phải thống nhất: snapshot `lastAppliedVersion = 2` **đã bao gồm** `v1` và `v2`. Reader chỉ áp dụng các event có phiên bản **lớn hơn 2** theo đúng thứ tự.
+Replay semantics must be unambiguous: a snapshot with `lastAppliedVersion = 2` **already includes** `v1` and `v2`. Readers apply only events with version **strictly greater than 2** in order.
 
-**Snapshot không phải backup độc lập.** Snapshot giúp rút ngắn thời gian dựng trạng thái; nếu snapshot và log cùng nằm trên một hệ thống mất dữ liệu, vẫn có thể mất toàn bộ. Backup cần chiến lược lưu bản sao an toàn, phục hồi theo mốc, quyền, khóa mã hóa và diễn tập khôi phục.
+**A snapshot is not an independent backup.** Snapshots shorten state reconstruction time; if snapshot and log live on the same failing storage, both can be lost together. Backups require isolated copies, point-in-time recovery, access controls, key management, and restore drills.
 
-### 6.1. Điểm cắt nhất quán (*consistent cut*)
+### 6.1. Consistent Cut
 
-Giả sử đang tạo snapshot khi một writer đồng thời ghi `v5`. Các khả năng:
+Suppose a snapshot is taken while a writer concurrently commits `v5`. Outcomes:
 
-- Snapshot thấy trạng thái ở `v4` và ghi checkpoint `4`: hợp lệ.
-- Snapshot thấy trạng thái ở `v5` và ghi checkpoint `5`: hợp lệ.
-- Snapshot thấy **giá trị đã gồm `v5` nhưng ghi checkpoint `4`**: sai; replay `v5` một lần nữa.
-- Snapshot thấy giá trị ở `v4` nhưng ghi checkpoint `5`: sai; replay bỏ qua `v5`.
+- Snapshot reads state at `v4` and records checkpoint `4`: valid.
+- Snapshot reads state at `v5` and records checkpoint `5`: valid.
+- Snapshot reads **state including `v5` but records checkpoint `4`**: invalid; `v5` replays twice.
+- Snapshot reads state at `v4` but records checkpoint `5`: invalid; `v5` is skipped.
 
-Phải chụp **giá trị trạng thái và checkpoint từ cùng một lát cắt nhất quán**. Với một hàng DB lưu đồng thời `quantity` và `version`, một câu `SELECT` đọc hai cột cùng hàng trong một snapshot nhất quán là cách đơn giản. Với nhiều bảng hoặc nhiều stream, cần một transaction đọc ở mức cô lập/snapshot phù hợp hoặc giao thức barrier/watermark khác. Không tự dùng đồng hồ hệ thống làm điểm cắt đúng tuyệt đối.
+Capture **state values and checkpoint from the same consistent slice**. For a single DB row holding `quantity` and `version`, one `SELECT` reading both columns from the same row inside a consistent snapshot suffices. Across multiple tables or streams, use an appropriate snapshot/repeatable-read transaction or a barrier/watermark protocol. Never use wall-clock timestamps as an exact cut point.
 
-### 6.2. Snapshot đầy đủ và snapshot tăng dần
+### 6.2. Full vs. Incremental Snapshots
 
-- **Full snapshot:** ghi toàn bộ trạng thái ở mốc đã biết. Dễ phục hồi nhưng tốn IO/dung lượng.
-- **Incremental snapshot/checkpoint:** chỉ lưu phần thay đổi từ mốc trước. Tiết kiệm chi phí mỗi lần nhưng cần một **chuỗi phụ thuộc** đầy đủ và quy tắc khôi phục thứ tự.
-- **Snapshot theo stream:** chụp từng mã hàng độc lập, thuận tiện khi các stream không phụ thuộc nhau.
-- **Snapshot toàn hệ thống:** cần bảo toàn quan hệ giữa nhiều tập dữ liệu, giao dịch và checkpoint tương ứng. Chụp mỗi bảng ở một thời điểm tùy ý có thể tạo trạng thái chưa từng tồn tại.
+- **Full snapshot:** writes complete state at a milestone. Simple recovery, higher I/O and storage cost.
+- **Incremental snapshot/checkpoint:** stores only changes since the prior milestone. Lower incremental write cost, requires an intact **dependency chain** and ordered recovery rules.
+- **Per-stream snapshot:** snapshots each SKU independently; convenient when streams are independent.
+- **System-wide snapshot:** must preserve cross-dataset relationships, transactions, and aligned checkpoints. Snapshotting tables at arbitrary separate times can capture impossible states.
 
-**Cần lựa chọn theo bất biến nghiệp vụ.** Ví dụ thao tác chuyển hàng giữa hai kho phải giảm ở kho A và tăng ở kho B cùng nhau; snapshot từng kho tại hai thời điểm khác nhau có thể tạo tổng tồn không đúng. Muốn khôi phục trạng thái toàn hệ thống nhất quán, cần snapshot trên một consistent cut có bao gồm hoặc loại trừ toàn bộ giao dịch liên quan.
+**Choose based on business invariants.** Transferring stock between two warehouses must decrement warehouse A and increment warehouse B together; snapshotting each warehouse at different moments skews total stock. System-wide recovery requires snapshots taken on a consistent cut including or excluding each cross-stream transaction atomically.
 
-## 7. Quy trình tạo và công bố snapshot an toàn
+## 7. Safe Snapshot Creation and Publication Workflow
 
-Một quy trình snapshot có thể gồm:
+A snapshot pipeline may follow these steps:
 
-1. Chọn một checkpoint đã xác nhận bền vững và một lát cắt trạng thái phù hợp.
-2. Tạo snapshot trong bộ nhớ hoặc tệp tạm với schema version, mốc đã áp dụng và dữ liệu.
-3. Ghi trọn vẹn, tính checksum; không coi tệp chưa hoàn chỉnh là snapshot hợp lệ.
-4. Đọc kiểm tra hoặc xác minh sau ghi theo yêu cầu về độ tin cậy.
-5. **Công bố** snapshot bằng cập nhật manifest/con trỏ “snapshot hiện hành” chỉ khi bản mới đã hợp lệ.
-6. Giữ snapshot cũ ít nhất tới khi bản mới và đường phục hồi được xác minh, theo chính sách lưu trữ.
-7. Chỉ sau đó mới cân nhắc dọn log cũ nếu không còn consumer, yêu cầu audit hay backup nào cần.
+1. Select a durably confirmed checkpoint and consistent state slice.
+2. Build the snapshot in memory or a temporary file with schema version, applied milestone, and state payload.
+3. Write completely and compute a checksum; never treat an incomplete file as a valid snapshot.
+4. Perform read-back or post-write verification per reliability needs.
+5. **Publish** the snapshot by updating the manifest/"current snapshot" pointer only after validation passes.
+6. Retain previous snapshots at least until the new snapshot and recovery path are verified, per retention policy.
+7. Only then consider pruning old logs if no consumer, audit obligation, or backup requires them.
 
-### 7.1. Snapshot trong cùng DB
+### 7.1. Snapshots Inside the Same Database
 
-Nếu bảng hiện tại chứa `quantity` và `version` đã được cập nhật nguyên tử, có thể lưu snapshot trong một bảng khác bằng một câu `INSERT ... SELECT` từ cùng hàng. DB sẽ đọc cùng một phiên bản hàng nhất quán trong câu lệnh đó.
+If the current-state table updates `quantity` and `version` atomically, a snapshot table can be populated via `INSERT ... SELECT` on the same row. The DB reads a consistent row version within that statement.
 
 ```sql
 INSERT INTO inventory_snapshots (sku, last_version, quantity)
@@ -281,57 +281,57 @@ WHERE sku = 'BOOK-JAVA'
 ON CONFLICT (sku, last_version) DO NOTHING;
 ```
 
-Tại đây `ON CONFLICT` là cú pháp PostgreSQL. Nếu một writer cập nhật nguồn đồng thời, snapshot lấy giá trị và phiên bản cùng nhau theo quy tắc MVCC/statement snapshot của DB. Sau đó cần kiểm tra sự liên tục giữa checkpoint và các event sẽ dùng để replay.
+Here `ON CONFLICT` is PostgreSQL syntax. If a writer updates the source concurrently, the snapshot captures value and version together under DB MVCC/statement snapshot rules. Verify continuity between the checkpoint and events selected for replay.
 
-### 7.2. Snapshot nằm ở tệp hoặc object storage
+### 7.2. Snapshots in Files or Object Storage
 
-Khi lưu snapshot ngoài DB, nên dùng một manifest:
+When storing snapshots outside the DB, maintain a manifest:
 
 ```text
 snapshotKey: inventory/BOOK-JAVA/v000004.snap
 streamId: BOOK-JAVA
 lastAppliedVersion: 4
 snapshotSchemaVersion: 1
-checksumSha256: <giá trị băm của chính byte snapshot>
+checksumSha256: <hash of the exact snapshot bytes>
 status: VERIFIED
 ```
 
-Worker ghi bản tạm bằng tên/khóa duy nhất, xác minh byte đã lưu, rồi cập nhật manifest để người đọc chọn nó. Một transaction JDBC **không** tự rollback việc tải object lên kho ngoài DB. Nếu ứng dụng chết giữa upload và cập nhật manifest, lần chạy lại phải tra cứu object và checksum theo khóa ổn định, hoàn tất hoặc thu gom bản mồ côi theo quy trình.
+Workers write to a unique temporary key/name, verify stored bytes, and then update the manifest so readers select it. A JDBC transaction **does not** automatically roll back an external object upload. If the app crashes between upload and manifest update, recovery looks up the object and checksum under the deterministic key, completes publication, or cleans up orphans per workflow.
 
-Với hệ thống file, thao tác thay thế snapshot thường dùng tệp tạm, ghi/đồng bộ dữ liệu và `rename` nguyên tử nếu cùng filesystem có hỗ trợ. Tuy nhiên, **atomic rename khác durability sau mất điện**; việc đồng bộ thư mục/metadata còn phụ thuộc nền tảng. Không khẳng định mọi hệ điều hành hoặc object store đều cung cấp cùng một mô hình bền vững.
+On filesystems, replacing snapshots commonly uses a temp file, data sync, and atomic `rename` if supported on the same filesystem. However, **atomic rename differs from post-power-loss durability**; directory/metadata sync depends on the platform. Never assume every OS or object store shares identical durability semantics.
 
-### 7.3. Hai checkpoint có thể khác nhau
+### 7.3. Stream Checkpoints vs. Consumer Checkpoints
 
-- Checkpoint **snapshot của stream** ghi trạng thái đã áp dụng tới phiên bản `V`.
-- Checkpoint **consumer** ghi event đã xử lý thành công tới offset `O`.
+- A **stream snapshot checkpoint** records state applied up to stream version `V`.
+- A **consumer checkpoint** records events processed up to offset `O`.
 
-Không được mặc định `V = O` khi chúng thuộc các không gian thứ tự khác nhau. Ví dụ một consumer dashboard xử lý nhiều stream có offset broker riêng, trong khi snapshot hàng tồn là phiên bản của một SKU. Muốn quyết định segment nào xóa được phải xét **mọi người tiêu thụ còn cần dữ liệu**, không chỉ snapshot của một stream.
+Do not assume `V = O` when they belong to different ordering spaces. For example, a dashboard consumer tracks broker offsets across many streams, whereas a stock snapshot tracks a single SKU's version. Before pruning old log segments, check **every consumer still needing events**, not just one stream's snapshot.
 
-## 8. Replay: khôi phục từ snapshot rồi áp dụng phần đuôi log
+## 8. Replay: Restoring from Snapshot and Applying the Log Tail
 
-Quy trình khôi phục cho mỗi stream:
+Per-stream recovery flow:
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu phục hồi stream] --> B[Chọn snapshot đã VERIFIED]
-    B --> C{Đọc, checksum và schema hợp lệ?}
-    C -- Không --> D[Thử snapshot cũ hoặc nguồn phục hồi khác]
-    C -- Có --> E[Khởi tạo trạng thái và lastAppliedVersion]
+    A[Start stream recovery] --> B[Select VERIFIED snapshot]
+    B --> C{Readable, checksum & schema valid?}
+    C -- No --> D[Try older snapshot or alternative recovery source]
+    C -- Yes --> E[Initialize state and lastAppliedVersion]
     D --> E
-    E --> F[Đọc event có version lớn hơn checkpoint]
-    F --> G{Đúng event ID, thứ tự, format, checksum?}
-    G -- Không --> H[Dừng, báo lỗi và điều tra/khôi phục]
-    G -- Có --> I[Áp dụng event, kiểm tra bất biến]
-    I --> J{Còn event?}
-    J -- Có --> F
-    J -- Không --> K[Đối chiếu head và công bố trạng thái phục hồi]
+    E --> F[Read events with version > checkpoint]
+    F --> G{Valid event ID, order, format, checksum?}
+    G -- No --> H[Halt, raise error, investigate/restore]
+    G -- Yes --> I[Apply event, verify invariants]
+    I --> J{More events?}
+    J -- Yes --> F
+    J -- No --> K[Reconcile with head and publish recovered state]
 ```
 
-Nếu không có snapshot hợp lệ, có thể bắt đầu từ sự kiện khởi tạo gốc hoặc snapshot nền **khi toàn bộ log cần thiết còn đầy đủ**. Không tự coi “không tìm thấy snapshot” là lý do đặt số tồn bằng `0` trong mọi tình huống.
+If no valid snapshot exists, you can start from the baseline initialization event or baseline snapshot **when the full log history is intact**. Never treat "snapshot missing" as a reason to default stock to `0` blindly.
 
-### 8.1. Java 17: phát lại với phát hiện thiếu và sai lệch
+### 8.1. Java 17: Replay with Gap and Drift Detection
 
-Ví dụ thuần Java sau giả định các event của một SKU đã được đọc từ kho lưu trữ và **sắp theo streamVersion tăng dần**. Nó kiểm tra liên tục, overflow và bất biến số lượng không âm.
+The pure Java example below assumes events for one SKU have been read from storage **sorted by ascending streamVersion**. It validates version continuity, arithmetic overflow, and non-negative inventory invariants.
 
 ```java
 import java.util.List;
@@ -363,7 +363,7 @@ public final class InventoryReplayer {
             List<InventoryEvent> events) {
 
         if (snapshot.lastAppliedVersion() < 0 || snapshot.quantity() < 0) {
-            throw new IllegalArgumentException("Snapshot không hợp lệ");
+            throw new IllegalArgumentException("Invalid snapshot");
         }
 
         long version = snapshot.lastAppliedVersion();
@@ -371,20 +371,20 @@ public final class InventoryReplayer {
 
         for (InventoryEvent event : events) {
             if (!snapshot.sku().equals(event.sku())) {
-                throw new IllegalStateException("Event thuộc stream khác");
+                throw new IllegalStateException("Event belongs to another stream");
             }
 
             long expectedVersion = Math.addExact(version, 1);
             if (event.streamVersion() != expectedVersion) {
                 throw new IllegalStateException(
-                    "Thiếu, trùng hoặc sai thứ tự event tại v"
+                    "Missing, duplicate, or out-of-order event at v"
                     + event.streamVersion());
             }
 
             quantity = Math.addExact(quantity, event.delta());
             if (quantity < 0 || quantity != event.quantityAfter()) {
                 throw new IllegalStateException(
-                    "Bất biến tồn kho hoặc quantityAfter bị sai");
+                    "Inventory invariant or quantityAfter mismatch");
             }
 
             version = event.streamVersion();
@@ -395,31 +395,31 @@ public final class InventoryReplayer {
 }
 ```
 
-Mã trên minh họa **kiểm tra replay**, chưa phải một log engine hoàn chỉnh. Trước khi gọi, tầng đọc phải kiểm tra checksum, schema, kích thước, chữ ký nếu có, quyền và lấy đúng các event có `version > snapshot.lastAppliedVersion`. Nếu event mới hơn chưa đọc hết do pagination, chỉ được công bố trạng thái tương ứng checkpoint đã thực sự áp dụng; không báo đây là trạng thái mới nhất mà không kiểm tra đã bắt kịp nguồn.
+This code illustrates **replay verification**, not a full log engine. Prior to calling it, the read layer must verify checksums, schemas, sizes, signatures if present, permissions, and fetch events with `version > snapshot.lastAppliedVersion`. If newer events remain unread due to pagination, only publish state matching the checkpoint actually applied; never claim to be caught up without verifying the tail end.
 
-Nếu muốn hỗ trợ duplicate một cách idempotent trong consumer, không đơn giản dùng `continue` cho mọi phiên bản cũ; phải dựa trên event ID/checkpoint đã xác minh và bảo đảm không che lấp event sai thứ tự hoặc payload khác ID. Với bản lưu nguồn có thứ tự nghiêm ngặt, gặp lỗ hổng là tín hiệu cần dừng.
+To support idempotent duplicate handling in consumers, do not simply `continue` on any older version; check verified event IDs/checkpoints so out-of-order events or mismatched payloads with reused IDs are never masked. For strict authoritative streams, any gap must halt recovery.
 
-### 8.2. Ví dụ phát lại cụ thể
+### 8.2. Concrete Replay Example
 
 ```text
 Snapshot: { sku=BOOK-JAVA, lastAppliedVersion=2, quantity=12 }
 
-Event v3: delta=-2, quantityAfter=10  -> hợp lệ
-Event v4: delta=-1, quantityAfter=9   -> hợp lệ
+Event v3: delta=-2, quantityAfter=10  -> valid
+Event v4: delta=-1, quantityAfter=9   -> valid
 
-Kết quả: version=4, quantity=9
+Result: version=4, quantity=9
 
-Nếu Event v3 bị mất:
-Event v4 đến khi expected=3 -> lỗi thứ tự, KHÔNG công bố quantity=11.
+If Event v3 is missing:
+Event v4 arrives when expected=3 -> ordering error, DO NOT publish quantity=11.
 ```
 
-Việc kiểm tra `quantityAfter` cho phép phát hiện một số sai lệch ngay cả khi số lượng vẫn không âm. Tuy nhiên nó không thay thế xác thực toàn vẹn chuỗi log; người tấn công có quyền sửa cả event lẫn giá trị kiểm chứng có thể tạo chuỗi giả nhìn có vẻ hợp lệ.
+Validating `quantityAfter` catches certain discrepancies even when quantities stay non-negative. However, it does not replace log authenticity verification; an attacker able to alter both events and verification fields could forge an internally consistent sequence.
 
-## 9. Ví dụ SQL: lưu head, nhật ký và snapshot trong cùng DB
+## 9. SQL Example: Storing Head, Log, and Snapshots in One DB
 
-Để học cơ chế transaction, có thể lưu current state, append-only event và snapshot trong một DB quan hệ. Đây là **một cách triển khai**, không phải yêu cầu bắt buộc đối với mọi hệ thống dùng log.
+To study transactional mechanics, current state, append-only events, and snapshots can live in one relational DB. This is **one implementation pattern**, not a requirement for every log-based architecture.
 
-### 9.1. Lược đồ PostgreSQL minh họa
+### 9.1. Illustrative PostgreSQL Schema
 
 ```sql
 CREATE TABLE inventory_heads (
@@ -454,13 +454,13 @@ INSERT INTO inventory_heads (sku, quantity)
 VALUES ('BOOK-JAVA', 10);
 ```
 
-Trong ví dụ này, `inventory_heads` là bảng đọc nhanh và cũng là nơi giữ phiên bản cập nhật theo stream. Nhật ký ghi cùng giao dịch với head để có thể đối chiếu/tái dựng theo quy tắc. Nếu muốn head chỉ là cache có thể dựng lại hoàn toàn, cần ghi **trạng thái khởi tạo 10 cuốn vào log hoặc snapshot nền v0** và giữ nguồn khởi tạo ấy bền vững. Nếu không có điểm khởi tạo, replay chỉ từ các delta không thể suy ra số tồn ban đầu.
+Here `inventory_heads` acts as a fast-read table and holds the per-stream update version. Events are appended in the same transaction as the head for reconciliation/reconstruction. If the head is meant to be a completely rebuildable cache, record **the initial 10 copies in the log or baseline snapshot v0** durably. Without an initial baseline, replaying deltas alone cannot derive initial stock.
 
-Ở đây FK từ log/snapshot đến head giả định các SKU hiện hữu không bị xóa vật lý trước khi hết thời hạn giữ lịch sử. Nếu nghiệp vụ cần xóa head nhưng giữ log, phải thiết kế lại quan hệ/metadata thay vì bật cascade xóa hết lịch sử.
+Here foreign keys from log/snapshots to head assume active SKUs are not physically deleted before history retention expires. If heads must be deleted while preserving logs, redesign relationships/metadata rather than cascading deletes through history.
 
-### 9.2. Ghi đồng thời head và event
+### 9.2. Updating Head and Appending Event Together
 
-Một thao tác bán ba cuốn phải cập nhật `inventory_heads` và ghi đúng một event **cùng giao dịch**:
+Selling three copies must update `inventory_heads` and insert one event **in the same transaction**:
 
 ```sql
 BEGIN;
@@ -473,8 +473,8 @@ WHERE sku = 'BOOK-JAVA'
   AND quantity >= 3
 RETURNING version, quantity;
 
--- Giả sử trả về version=1, quantity=7.
--- Nếu không có đúng một hàng: ROLLBACK, không INSERT event.
+-- Assume version=1, quantity=7 returned.
+-- If not exactly one row: ROLLBACK, do not INSERT event.
 
 INSERT INTO inventory_log (
     sku, stream_version, request_id, delta, quantity_after
@@ -489,11 +489,11 @@ INSERT INTO inventory_log (
 COMMIT;
 ```
 
-Trong mã ứng dụng, `version` và `quantity` của `INSERT` phải được lấy trực tiếp từ kết quả `UPDATE ... RETURNING`, không hard-code như các giá trị minh họa trên. Nếu ghi log thất bại vì request trùng hoặc DB lỗi, rollback cũng hoàn tác thay đổi của head. Nếu hai giao dịch tranh cùng một SKU, lệnh `UPDATE` trên cùng hàng được DB điều phối theo cơ chế khóa và cô lập tương ứng, nhờ đó các phiên bản được cấp theo thay đổi đã commit.
+In application code, pass `version` and `quantity` into `INSERT` directly from `UPDATE ... RETURNING` rather than hardcoding illustrative values. If inserting into the log fails due to a duplicate request or DB error, rollback undoes the head update too. Under concurrent transactions for the same SKU, the DB coordinates row locks and isolation on `UPDATE`, assigning sequential versions per committed change.
 
-Ràng buộc trên bảng log và head giúp phát hiện nhiều lỗi, nhưng không thể bảo đảm mọi writer đều luôn gọi đúng hai câu SQL nếu có luồng ghi bypass service. Khi yêu cầu audit nghiêm ngặt, hạn chế quyền ghi trực tiếp, dùng transaction API tập trung, trigger hoặc stored procedure theo kiến trúc đã lựa chọn, và đối soát định kỳ.
+Table constraints catch many bugs, yet cannot prevent other code paths from bypassing service rules if direct DB writes exist. When strict auditing is needed, restrict direct write privileges, centralize transaction APIs, use triggers or stored procedures as appropriate, and reconcile periodically.
 
-### 9.3. Java/JDBC: cùng kết nối, cùng transaction
+### 9.3. Java/JDBC: Same Connection, Same Transaction
 
 ```java
 import java.sql.Connection;
@@ -513,7 +513,7 @@ public final class InventoryService {
     public long adjust(String sku, long delta, UUID requestId)
             throws SQLException {
         if (delta == 0) {
-            throw new IllegalArgumentException("Delta phải khác 0");
+            throw new IllegalArgumentException("Delta must be non-zero");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -541,7 +541,7 @@ public final class InventoryService {
                     try (ResultSet rows = statement.executeQuery()) {
                         if (!rows.next()) {
                             throw new IllegalStateException(
-                                "SKU không tồn tại hoặc không đủ tồn kho");
+                                "SKU not found or insufficient stock");
                         }
                         version = rows.getLong("version");
                         quantityAfter = rows.getLong("quantity");
@@ -562,7 +562,7 @@ public final class InventoryService {
                     statement.setLong(4, delta);
                     statement.setLong(5, quantityAfter);
                     if (statement.executeUpdate() != 1) {
-                        throw new SQLException("Không append được event");
+                        throw new SQLException("Failed to append event");
                     }
                 }
 
@@ -581,19 +581,19 @@ public final class InventoryService {
 }
 ```
 
-Giải thích:
+Notes:
 
-- `PreparedStatement` dùng tham số, tránh ghép SQL từ đầu vào.
-- `UPDATE ... RETURNING` là cú pháp PostgreSQL; ví dụ dùng Java 17 text block. DB/driver khác có thể cần cú pháp hoặc cách lấy giá trị khác.
-- DB kiểm tra `quantity + delta >= 0` tại thời điểm cập nhật. Nếu phép cộng `BIGINT` bị tràn, PostgreSQL trả lỗi; transaction rollback thay vì âm thầm vòng số.
-- `version` và `quantityAfter` được đọc từ cùng câu cập nhật, rồi ghi vào log trên cùng `Connection` trước `commit`.
-- `UNIQUE(request_id)` khiến một yêu cầu lặp không thể ghi thêm event mới. Khi gặp lỗi trùng, service cần rollback và **tra lại kết quả theo request ID** sau đó, xác thực rằng request lặp có cùng SKU, delta và chủ thể hợp lệ. Mã minh họa chưa triển khai đường trả lại kết quả idempotent này.
-- Khi mất mạng đúng lúc `commit`, `rollback` được gọi trong `catch` không chứng minh giao dịch đã thất bại; caller phải đối chiếu theo `request_id` ở nguồn có thẩm quyền.
-- Không giữ giao dịch mở trong lúc xuất snapshot lớn hoặc ghi lên object storage; các thao tác đó cần workflow riêng.
+- `PreparedStatement` binds parameters instead of concatenating user input.
+- `UPDATE ... RETURNING` is PostgreSQL syntax; the snippet uses Java 17 text blocks. Other DBs/drivers may require different syntax or retrieval mechanisms.
+- The DB enforces `quantity + delta >= 0` at update time. If `BIGINT` addition overflows, PostgreSQL raises an error and rolls back rather than silently wrapping.
+- `version` and `quantityAfter` come from the update statement and are appended on the same `Connection` prior to `commit`.
+- `UNIQUE(request_id)` prevents a retried request from appending a second event. On duplicate errors, roll back and **look up the existing result by request ID**, verifying matching SKU, delta, and actor. This snippet omits that idempotent lookup branch.
+- On network loss during `commit`, calling `rollback` in `catch` does not prove the commit failed; callers must reconcile by `request_id` against the authoritative store.
+- Never keep a database transaction open while exporting large snapshots or uploading to object storage; isolate those into separate workflows.
 
-### 9.4. Tạo snapshot và đọc phần đuôi log
+### 9.4. Creating a Snapshot and Reading the Log Tail
 
-Lưu snapshot nội DB:
+Persisting a snapshot inside the DB:
 
 ```sql
 INSERT INTO inventory_snapshots (sku, last_version, quantity)
@@ -603,7 +603,7 @@ WHERE sku = 'BOOK-JAVA'
 ON CONFLICT (sku, last_version) DO NOTHING;
 ```
 
-Để khôi phục một SKU từ snapshot mới nhất:
+Restoring a SKU from its latest snapshot:
 
 ```sql
 SELECT last_version, quantity
@@ -613,7 +613,7 @@ ORDER BY last_version DESC
 LIMIT 1;
 ```
 
-Giả sử nhận `last_version = 2` và `quantity = 12`:
+Assuming `last_version = 2` and `quantity = 12`:
 
 ```sql
 SELECT stream_version, delta, quantity_after
@@ -623,241 +623,241 @@ WHERE sku = 'BOOK-JAVA'
 ORDER BY stream_version ASC;
 ```
 
-Reader phải đảm bảo chọn snapshot **đã xác minh** và sự kiện nằm trong lát cắt dữ liệu đủ để phục hồi đúng mốc yêu cầu. Nếu replay đồng thời với các giao dịch mới trên DB, cần xác định muốn dựng lại tới checkpoint nào và đọc ở transaction snapshot phù hợp, hoặc nắm mốc phiên bản đích rồi quét tới mốc ấy. Không tự khẳng định reader đã theo kịp phiên bản mới nhất nếu nguồn tiếp tục có ghi.
+Readers must select a **verified** snapshot and read events from a consistent slice sufficient for the target milestone. If replaying concurrently with live DB writes, decide which target checkpoint you are reconstructing and read inside an appropriate snapshot transaction, or capture a target version and scan up to it. Never claim to have caught up to latest state if the source keeps receiving writes.
 
-## 10. Dọn nhật ký: compaction, retention và khôi phục
+## 10. Log Cleanup: Compaction, Retention, and Recovery
 
-Log append-only sẽ tăng kích thước theo thời gian. Có thể giảm chi phí bằng snapshot, phân đoạn và chính sách dọn dẹp, nhưng **xóa log cũ là quyết định liên quan đến quyền, audit và khả năng phục hồi**.
+Append-only logs grow over time. Snapshots, segmentation, and cleanup policies curb storage growth, yet **deleting old logs affects permissions, auditing, and recoverability**.
 
-### 10.1. Compaction khác xóa tùy tiện
+### 10.1. Compaction Is Not Arbitrary Deletion
 
-Một cơ chế compaction có thể:
+A compaction process may:
 
-- Gộp nhiều event thành một trạng thái snapshot tại mốc đã kiểm chứng.
-- Giữ các event kể từ mốc cần phát lại.
-- Loại bỏ thông tin trùng hoặc segment cũ **khi đã bảo đảm** các consumer và chính sách lưu trữ không còn cần.
-- Giữ metadata index/manifest để chứng minh dữ liệu nào đã được compact.
+- Collapse multiple events into a verified milestone snapshot.
+- Retain events from the earliest replay point onward.
+- Remove superseded duplicates or old segments **once assured** no consumers or retention rules require them.
+- Preserve index/manifest metadata documenting what was compacted.
 
-Nếu log là **lịch sử nghiệp vụ hoặc bằng chứng kiểm toán**, snapshot không thay thế được câu hỏi “Ai đã thay đổi số tồn, lúc nào, vì sao?”. Khi đó có thể phải giữ log dài hạn hoặc lưu trữ lạnh có khả năng tra cứu lịch sử; chỉ giữ snapshot là mất các thay đổi trung gian.
+If the log serves as **business history or audit evidence**, a snapshot cannot answer "Who adjusted stock, when, and why?" You may need long-term retention or queryable cold storage; keeping only snapshots discards intermediate changes.
 
-### 10.2. Điều kiện trước khi xóa segment cũ
+### 10.2. Preconditions Before Deleting Old Segments
 
-Một quy trình an toàn cần kiểm tra:
+A safe cleanup workflow checks:
 
-1. Snapshot hoặc checkpoint thay thế đã **ghi bền vững và đọc xác minh**.
-2. Các bản ghi mới sau checkpoint vẫn đủ để replay từ đó.
-3. Không có consumer đang chậm hoặc cần phát lại từ offset cũ.
-4. Không có yêu cầu lưu giữ, đối soát, điều tra hoặc legal hold buộc giữ lịch sử.
-5. Backup/replica/khôi phục đã tính đến việc segment bị dọn.
-6. Quy trình dọn có trạng thái và có thể retry; không xóa cả loạt chỉ dựa trên thời gian.
+1. Replacement snapshot or checkpoint is **durably persisted and verified by reading**.
+2. Subsequent records remain intact to replay from that milestone.
+3. No slow consumers lag behind or require replay from older offsets.
+4. No retention, reconciliation, investigation, or legal hold mandates keeping history.
+5. Backups, replicas, and restore procedures account for pruned segments.
+6. Cleanup is stateful and retry-safe; never bulk-delete purely by age.
 
-Ví dụ một snapshot v100 đã được tạo, nhưng một consumer mới xử lý tới v80. Nếu xóa log v81–v100 mà consumer đó không thể bắt đầu từ snapshot tương thích, consumer sẽ không bắt kịp nguồn. Với multi-stream, cần watermarks riêng cho từng consumer/partition và thiết kế điểm khởi tạo tương ứng.
+For example, if a `v100` snapshot exists while a consumer is still at `v80`, deleting `v81–v100` when that consumer cannot bootstrap from the snapshot leaves it unable to catch up. With multiple streams, track watermarks per consumer/partition and design bootstrap points accordingly.
 
-### 10.3. Log ở tầng nóng và lạnh
+### 10.3. Hot and Cold Log Tiers
 
-Nhật ký lâu năm có thể được chuyển sang object storage hoặc kho lưu trữ lạnh cùng schema version, index và checksum. Lúc cần tra cứu lịch sử, hệ thống có thể tải lại segment, xác minh và dựng một bản đọc độc lập. Dữ liệu lạnh có độ trễ và chi phí truy xuất riêng; cần công bố điều đó trong hợp đồng phục hồi.
+Aged logs can move to object storage or cold archives alongside schema versions, indexes, and checksums. When historical inspection is needed, download segments, verify integrity, and spin up an isolated read view. Cold tiers carry distinct retrieval latency and fees; reflect them in recovery SLAs.
 
-**Không nhầm snapshot với backup hoặc archive:** snapshot tối ưu điểm bắt đầu replay; backup bảo vệ trước mất mát; archive phục vụ giữ dữ liệu lâu dài ít truy cập. Có thể phối hợp cả ba, nhưng mục tiêu và điều kiện xóa khác nhau.
+**Do not confuse snapshots with backups or archives:** snapshots optimize replay starting points; backups protect against loss; archives satisfy long-term low-access retention. All three can work together, each with different goals and deletion rules.
 
-## 11. Schema evolution: log cũ và snapshot cũ vẫn phải đọc được
+## 11. Schema Evolution: Old Logs and Snapshots Must Stay Readable
 
-Append-only log có đặc tính quan trọng: event cũ có thể được đọc lại rất lâu sau khi ứng dụng sinh ra nó đã bị nâng cấp. Đổi tên trường hoặc enum một cách tùy tiện sẽ làm hỏng replay dù bản ghi byte vẫn nguyên vẹn.
+Append-only logs carry a vital trait: old events may be replayed long after the producing application version was upgraded. Renaming fields or enum values casually breaks replay even when stored bytes are intact.
 
-Ví dụ phiên bản 1 có event:
+Suppose version 1 emitted:
 
 ```json
 {"schemaVersion":1,"type":"StockChanged","delta":-3}
 ```
 
-Phiên bản 2 có thể thêm lý do:
+Version 2 adds a reason:
 
 ```json
 {"schemaVersion":2,"type":"StockChanged","delta":-3,"reason":"SALE"}
 ```
 
-Reader mới cần biết cách diễn giải event v1 khi không có `reason`, ví dụ gán `UNKNOWN` nếu nghiệp vụ chấp nhận. Không tự gán lý do `SALE` cho mọi event cũ. Nếu schema thay đổi đơn vị, tên trường, cấu trúc nested hoặc cách định danh stream, phải viết chuyển đổi có kiểm tra và dữ liệu mẫu đối chiếu.
+New readers must know how to interpret v1 events missing `reason`, e.g., assigning `UNKNOWN` if business rules permit—never fabricating `SALE` for all historical events. When schemas change units, field names, nested structures, or stream IDs, write tested converters and verify against sample datasets.
 
-### 11.1. Quy tắc tương thích
+### 11.1. Compatibility Rules
 
-| Thay đổi | Rủi ro khi replay | Cách xử lý |
+| Change | Replay Risk | Mitigation |
 | --- | --- | --- |
-| Thêm trường tùy chọn | Reader cũ không hiểu | Quy định bỏ qua trường không biết và giá trị mặc định |
-| Đổi tên/kiểu trường | Reader mới đọc sai dữ liệu cũ | Versioned decoder hoặc upcaster |
-| Đổi nghĩa event | Cùng tên nhưng tính trạng thái khác | Tạo event type mới hoặc conversion tường minh |
-| Thêm trạng thái enum | Consumer cũ không biết mã mới | Xử lý unknown và kế hoạch triển khai |
-| Đổi đơn vị thời gian/tiền | Tính toán sai mà không báo lỗi | Ghi rõ đơn vị, kiểm tra khi migrate |
-| Snapshot có schema khác | Snapshot cũ không deserialize được | Versioned snapshot reader hoặc tái dựng từ log còn đầy đủ |
-| Dọn mất event cũ quá sớm | Không còn nguồn để tái dựng khi decoder lỗi | Retention theo khả năng phục hồi và backup |
+| Add optional field | Old reader ignores or rejects | Ignore unknown fields and supply defaults |
+| Rename/change field type | New reader misparses old data | Versioned decoder or upcaster |
+| Change event meaning | Same name computes different state | Introduce a new event type or explicit conversion |
+| Add enum state | Old consumer does not recognize new code | Handle unknown values and coordinate rollout |
+| Change time/money units | Silent miscalculations | Record units explicitly and validate on migration |
+| Snapshot schema changes | Old snapshots fail deserialization | Versioned snapshot reader or rebuild from intact log |
+| Prune old events too early | No source left to rebuild if decoder had bugs | Align retention with recovery and backups |
 
-**Snapshot cần phiên bản riêng** so với event: snapshot thường chứa state hiện tại, còn event mô tả thay đổi. Hai cấu trúc tiến hóa không nhất thiết cùng nhịp.
+**Snapshots need their own versioning** separate from events: snapshots hold current state while events describe deltas. The two structures need not evolve at the same pace.
 
-### 11.2. Triển khai không đồng thời
+### 11.2. Asynchronous Rollouts Across Services
 
-Trong hệ thống nhiều dịch vụ, writer mới có thể phát event khi reader cũ vẫn chạy. Cần giữ khả năng tương thích theo chiến lược triển khai, kiểm tra từ trước trên dữ liệu lịch sử, dùng schema registry nếu kiến trúc yêu cầu. Các event trong log hoặc bản lưu lạnh có thể có nhiều schema version cùng tồn tại.
+In multi-service environments, new writers may emit events while old readers still run. Maintain compatibility matching deployment strategy, test against historical data upfront, and use a schema registry if architecture warrants it. Active logs and cold archives often contain multiple coexisting schema versions.
 
-Khi snapshot v2 đã tạo nhưng hệ thống khôi phục dùng reader v1, cần quyết định có hỗ trợ đọc ngược hay không. Không mặc nhiên giả định nâng cấp ứng dụng có thể rollback bất kỳ lúc nào nếu dữ liệu mới đã dùng schema không tương thích.
+If a v2 snapshot is written and recovery falls back to a v1 reader, decide upfront whether backward reads are supported. Never assume an application upgrade can roll back anytime once new data uses an incompatible schema.
 
-## 12. Tính nhất quán khi có nhiều bản ghi và nhiều hệ thống
+## 12. Consistency Across Multiple Records and Systems
 
-### 12.1. Giao dịch có nhiều stream
+### 12.1. Multi-Stream Transactions
 
-Giả sử chuyển 3 cuốn sách từ kho A sang kho B. Nếu hệ thống chỉ append `-3` vào log A rồi gặp lỗi trước khi append `+3` vào log B, tổng tồn sai.
+Suppose 3 copies move from warehouse A to warehouse B. Appending `-3` to log A and failing before appending `+3` to log B breaks total inventory.
 
-Nếu cùng một DB quan hệ, có thể cập nhật hai head và ghi hai event trong **một transaction**; khóa theo thứ tự ổn định để giảm deadlock. Nếu hai kho thuộc hai dịch vụ/DB độc lập, transaction cục bộ không bao trùm cả hai. Cần saga/workflow có trạng thái, điều kiện thành công và cơ chế bù trừ hoặc giao dịch phân tán được thiết kế cụ thể. Snapshot cho mỗi kho cũng phải được tạo tại một lát cắt có nghĩa nếu sau này dùng để khôi phục tổng toàn hệ thống.
+Within one relational DB, update both heads and insert both events inside **one transaction**, acquiring locks in deterministic order to reduce deadlocks. Across two independent services/DBs, local transactions cannot span both. Use a stateful saga/workflow with completion criteria and compensation, or an explicit distributed transaction protocol. Snapshots across warehouses must also align on a meaningful cut if used for global inventory recovery.
 
-### 12.2. Sự kiện ngoài DB: outbox và consumer
+### 12.2. External Events: Outbox and Consumers
 
-Khi ứng dụng cần xuất event sang broker hoặc search index:
+When publishing events to a broker or search index:
 
 ```text
-Transaction DB:
-    cập nhật inventory_heads
+DB Transaction:
+    update inventory_heads
     append inventory_log
     append outbox_events
 COMMIT
 
 Outbox worker:
-    đọc outbox
-    gửi event
-    đợi ACK
-    đánh dấu tiến độ
+    read outbox
+    publish event
+    await ACK
+    mark progress
 
 Consumer:
-    kiểm tra eventId đã xử lý
-    cập nhật projection và checkpoint cùng transaction
+    check if eventId already processed
+    update projection and checkpoint in same transaction
 ```
 
-Nếu worker gửi event xong nhưng mất ACK, nó có thể gửi lại. Transactional outbox bảo đảm **ý định phát sự kiện được ghi cùng giao dịch nguồn**; nó không tự tạo “exactly once” xuyên suốt các hệ thống. Consumer vẫn phải chống lặp và xử lý thứ tự.
+If the worker publishes an event and loses the ACK, it retries. A transactional outbox guarantees **publication intent commits atomically with source state**; it does not deliver end-to-end "exactly once" across systems. Consumers still need deduplication and ordering handling.
 
-### 12.3. Khả năng thấy dữ liệu mới
+### 12.3. Read Freshness
 
-Một snapshot/cache đọc có thể chậm hơn log nguồn. Với quyết định nghiệp vụ quan trọng như “còn đủ 3 cuốn để bán”, phải dùng nguồn có thẩm quyền và kiểm tra điều kiện ngay khi cập nhật, không dựa trên snapshot báo cáo đã cũ. Snapshot v100 không ngăn một writer đã commit tới v105; nó là một **mốc lịch sử**, không bảo đảm dữ liệu mới nhất.
+Read snapshots or caches can lag behind the source log. For critical business checks like "are 3 copies still available to sell?", check the authoritative source atomically during the update rather than reading a stale reporting snapshot. A snapshot at `v100` does not stop a writer from having committed `v105`; it is a **historical milestone**, not a freshness guarantee.
 
-## 13. Bảo mật, lưu giữ, quyền riêng tư và tính toàn vẹn
+## 13. Security, Retention, Privacy, and Integrity
 
-Nhật ký rất hữu ích để điều tra nhưng cũng dễ chứa nhiều dữ liệu nhạy cảm hơn bảng current state, vì lưu cả thay đổi đã cũ. Các yêu cầu bảo vệ gồm:
+Logs are invaluable for forensics, yet often hold more sensitive data than current-state tables because they preserve past values. Protections required:
 
-- **Phân quyền:** kiểm soát người có quyền append, replay, xem lịch sử, xuất snapshot, dọn segment và xóa dữ liệu. Người chỉ được xem số tồn hiện tại không mặc nhiên có quyền xem toàn bộ lịch sử.
-- **Mã hóa:** bảo vệ dữ liệu khi truyền và khi lưu, giữ khóa dài hạn tương ứng với retention; snapshot và segment có thể nằm ở nhiều kho khác nhau.
-- **Giới hạn payload:** không ghi password, token, thông tin cá nhân không cần thiết hoặc payload bí mật vào event chỉ vì “có log để tiện debug”.
-- **Integrity:** checksum phát hiện lỗi vô ý; chữ ký/MAC phù hợp khi cần chống sửa giả; kiểm tra chuỗi bản ghi/manifest theo chính sách nếu cần bằng chứng mạnh hơn.
-- **Retention:** quy định bản ghi nào giữ bao lâu, khi nào compact, khi nào xóa, áp dụng ra sao cho backup, cache, replica và cold archive.
-- **Yêu cầu xóa dữ liệu:** không thể giải quyết bằng cách chỉ xóa một hàng current state nếu thông tin vẫn nằm trong append-only log. Cần thiết kế chiến lược từ đầu, có thể gồm giảm dữ liệu lưu, tách dữ liệu nhận diện ra khỏi event, tái mã hóa/loại bỏ dữ liệu lịch sử theo chính sách và xử lý bản sao.
-- **Audit hoạt động quản trị:** thao tác dọn log hoặc thay manifest phải được ghi nhận phù hợp, tránh tạo một đường xóa không kiểm soát.
+- **Authorization:** separate permissions for appending, replaying, viewing history, exporting snapshots, pruning segments, and deleting data. Read access to current stock does not imply permission to read full history.
+- **Encryption:** protect data in transit and at rest, retaining keys long enough to match log retention; snapshots and segments may span different stores.
+- **Payload minimization:** exclude passwords, tokens, unnecessary personal data, or secret payloads from events ("putting everything in logs for debugging").
+- **Integrity:** checksums catch accidental corruption; signatures/MACs guard against tampering; verify chain/manifest integrity per policy when stronger proof is needed.
+- **Retention:** specify how long records stay, when compaction runs, when deletion occurs, and how rules propagate to backups, caches, replicas, and cold archives.
+- **Data deletion requests:** cannot be satisfied by deleting only a current-state row if data remains in an append-only log. Plan upfront via data minimization, isolating PII outside events, re-encrypting/purging history per policy, and handling replicas.
+- **Admin auditing:** log compaction and manifest edits must themselves be audited to avoid unmonitored deletion paths.
 
-Dùng append-only log **không tự bảo đảm bất biến chống sửa đổi** (*immutability* về pháp lý/kỹ thuật). Nếu hệ thống cần bằng chứng không thể sửa hoặc lưu giữ bắt buộc, phải chọn cơ chế lưu trữ và kiểm soát độc lập phù hợp, không dựa vào quy ước “ứng dụng chỉ INSERT”.
+Using an append-only log **does not automatically provide tamper-proof immutability**. If legal or technical immutability is required, use dedicated write-once storage and independent controls rather than relying on an application convention that "only runs INSERT".
 
-## 14. Hiệu năng: khi nào snapshot có giá trị?
+## 14. Performance: When Do Snapshots Pay Off?
 
-Giả sử replay một event tốn thời gian trung bình `t` và hiện có `N` event. Thời gian dựng lại xấp xỉ tỷ lệ với số event cần áp dụng, chưa tính IO, xác minh và khởi tạo. Nếu snapshot tại phiên bản `S`, số event cần replay còn khoảng `N - S`.
+Suppose replaying one event takes average time `t` and there are `N` events. Reconstruction time scales roughly with the number of applied events, excluding I/O, verification, and initialization. With a snapshot at version `S`, events to replay drop to roughly `N - S`.
 
 ```text
-Không có snapshot:
-    [v1][v2][v3]...[v999999][v1000000] -> replay ~1.000.000 event
+Without snapshot:
+    [v1][v2][v3]...[v999999][v1000000] -> replay ~1,000,000 events
 
-Có snapshot tại v999000:
-    [snapshot v999000] + [v999001]...[v1000000] -> replay ~1.000 event
+With snapshot at v999000:
+    [snapshot v999000] + [v999001]...[v1000000] -> replay ~1,000 events
 ```
 
-Nhưng snapshot cũng cần đọc/ghi trạng thái, tính checksum, giữ dung lượng và dọn bản cũ. Snapshot quá thường xuyên có thể tăng chi phí IO và tranh chấp; snapshot quá thưa làm thời gian khôi phục dài. Cần đo và chọn chu kỳ theo khối lượng event, kích thước state, thời gian khôi phục mục tiêu và mức tăng trưởng.
+However, snapshots incur read/write, checksum, storage, and cleanup overhead. Snapshotting too often adds I/O and contention; snapshotting too rarely stretches recovery times. Measure and tune cadence to event rate, state size, target RTO, and growth.
 
-### Các số liệu nên theo dõi
+### Metrics to Monitor
 
-| Tín hiệu | Phản ánh điều gì |
+| Signal | What It Reflects |
 | --- | --- |
-| Tốc độ append (events/s, bytes/s) | Tải ghi và nhu cầu phân đoạn/IO |
-| p95/p99 thời gian xác nhận commit | Độ trễ người dùng và áp lực fsync/transaction |
-| Replay duration, events replayed | Thời gian khởi động/khôi phục và giá trị của snapshot |
-| Snapshot create/read/verify duration | Chi phí tạo và tải ảnh chụp |
-| Lag của consumer/checkpoint | Có consumer chậm khiến không thể dọn log hay không |
-| Gaps, checksum failures, invalid schema | Nguy cơ sai dữ liệu hoặc corruption |
-| Dung lượng log, snapshot, index, backup | Chi phí và khả năng tăng trưởng |
-| Retry, duplicate event, deadlock | Lỗi và cạnh tranh ghi |
-| Recovery drill RTO/RPO | Khả năng phục hồi sau sự cố thực tế |
+| Append rate (events/s, bytes/s) | Write load and segmentation/I/O needs |
+| p95/p99 commit confirmation latency | User-facing latency and fsync/transaction pressure |
+| Replay duration, events replayed | Startup/recovery duration and snapshot effectiveness |
+| Snapshot create/read/verify duration | Overhead of capturing and loading snapshots |
+| Consumer/checkpoint lag | Whether slow consumers block log pruning |
+| Gaps, checksum failures, invalid schemas | Risk of data loss or corruption |
+| Log, snapshot, index, backup sizes | Storage cost and growth trajectory |
+| Retries, duplicate events, deadlocks | Failure rates and write contention |
+| Recovery drill RTO/RPO | Real-world post-failure recoverability |
 
-Đọc một snapshot lớn có thể chậm hơn replay vài nghìn event nhỏ; quyết định phải dựa trên số đo thực. Khi thiết kế snapshot theo stream, cần cân nhắc việc tạo quá nhiều file nhỏ và chi phí metadata; khi thiết kế snapshot toàn hệ thống, cần cân nhắc thời gian ghi và consistent cut.
+Loading a huge snapshot can be slower than replaying a few thousand tiny events; base decisions on measurements. For per-stream snapshots, watch tiny-file proliferation and metadata overhead; for system-wide snapshots, watch write duration and consistent-cut coordination.
 
-### 14.1. Index và phân vùng
+### 14.1. Indexing and Partitioning
 
-Với bảng SQL log, khóa chính `(sku, stream_version)` hỗ trợ đọc phần đuôi của một SKU theo phiên bản. Nếu thường xuyên tìm event theo `request_id`, ràng buộc unique cũng tạo cấu trúc phục vụ tra cứu trong đa số DB. Chỉ mục tăng chi phí append nên không tạo tràn lan.
+In SQL log tables, primary key `(sku, stream_version)` supports reading a SKU's tail in version order. If frequent lookups query by `request_id`, the unique constraint also creates a lookup index in most DBs. Extra indexes slow appends, so add them sparingly.
 
-Với log tệp, segment index giúp nhảy tới vị trí cần đọc; với broker phân vùng, thứ tự thường được bảo đảm **bên trong partition**, không mặc định giữa mọi partition. Chọn khóa phân vùng theo phạm vi bất biến và thứ tự cần giữ.
+For file logs, segment indexes jump directly to offsets; in partitioned brokers, ordering is typically guaranteed **within a partition**, not globally across all partitions. Pick partition keys matching invariant and ordering boundaries.
 
-## 15. Những sai lầm dễ gặp
+## 15. Common Mistakes
 
-| Sai lầm | Tại sao gây lỗi | Cách tránh |
+| Mistake | Why It Breaks | How to Avoid |
 | --- | --- | --- |
-| Lấy `MAX(auto_increment_id)` làm thứ tự commit toàn cục | ID có thể cấp trước commit, có gap/commit đảo thứ tự | Dùng stream version hoặc offset/consistent cut có hợp đồng rõ |
-| Snapshot giá trị và checkpoint ở hai thời điểm khác nhau | Replay trùng hoặc bỏ sót event | Chụp một lát cắt nguyên tử/nhất quán |
-| Ghi frame mà không có length/checksum/giới hạn | Khó phát hiện tệp bị cắt, có nguy cơ cấp phát quá lớn | Framing, validation, checksum và giới hạn |
-| Coi `flush` bằng commit bền vững | Byte có thể còn trong cache | Dùng cơ chế durability của DB/filesystem đã kiểm chứng |
-| Cho nhiều writer tự tăng version trong RAM | Tranh chấp, mất thứ tự sau restart | Khóa/transaction/sequencer bền vững |
-| Sửa event cũ để “đúng lịch sử” | Snapshot và consumer có thể khác biệt | Thêm event điều chỉnh theo hợp đồng |
-| Xóa log ngay sau khi tạo snapshot | Consumer/audit/backup có thể vẫn cần log cũ | Xem watermark, retention và thử phục hồi |
-| Coi snapshot là backup độc lập | Mất cùng storage vẫn mất dữ liệu | Thiết kế backup và diễn tập phục hồi riêng |
-| Bỏ qua schema version | Replay dữ liệu cũ bằng code mới sai | Versioned event/snapshot decoder |
-| Retry sau timeout mà không có request ID | Có thể append nghiệp vụ hai lần | Unique request ID và đối chiếu commit |
-| Khôi phục bằng cách bỏ event hỏng ở giữa | Trạng thái không còn đầy đủ và đúng thứ tự | Dừng, báo lỗi, dùng nguồn phục hồi tin cậy |
-| Lưu thông tin cá nhân vĩnh viễn vì log append-only | Khó tuân thủ chính sách xóa và giảm dữ liệu | Thiết kế retention, phân quyền, giảm thông tin ngay từ đầu |
+| Treating `MAX(auto_increment_id)` as global commit order | IDs can be assigned before commit, leaving gaps/out-of-order commits | Use per-stream versions or offsets/consistent cuts with explicit contracts |
+| Capturing snapshot state and checkpoint at different times | Replays events twice or skips events | Capture atomically from a consistent cut |
+| Writing frames without length/checksum/bounds | Undetected truncated files, risk of huge allocations | Framing, bounds validation, checksums, and limits |
+| Equating `flush` with durable commit | Bytes may still sit in caches | Use verified DB/filesystem durability primitives |
+| Letting multiple writers increment versions in RAM | Races and lost ordering on restart | Durable locks, transactions, or sequencers |
+| Mutating old events to "fix history" | Snapshots and consumers diverge | Append compensating adjustment events per contract |
+| Deleting logs right after taking a snapshot | Consumers, audits, or backups may still need old logs | Check watermarks, retention, and restore drills |
+| Treating snapshots as independent backups | Losing the storage loses both log and snapshots | Maintain separate backups and run restore drills |
+| Ignoring schema versions | New code misinterprets legacy events | Versioned event and snapshot decoders |
+| Retrying after timeout without request ID | Risks applying business actions twice | Unique `requestId` and commit lookup |
+| Recovering by skipping corrupted mid-log events | Breaks state completeness and ordering | Halt, raise error, restore from trusted copy |
+| Retaining PII forever because log is append-only | Violates deletion and data-minimization policies | Plan retention, access control, and minimization upfront |
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive Hands-On Lab
 
-Tạo một ứng dụng Java 17 với PostgreSQL thử nghiệm để quản lý số tồn theo SKU. Chỉ cần một mã hàng để bắt đầu, sau đó mở rộng sang nhiều SKU. Không cần tự viết storage engine nhị phân hoàn chỉnh nếu mục tiêu là học giao dịch và replay.
+Build a Java 17 + PostgreSQL prototype managing per-SKU inventory. Start with one SKU, then expand to multiple SKUs. You do not need to write a full binary storage engine if the goal is learning transactions and replay.
 
-### Phần A — Cài đặt ghi và kiểm chứng
+### Part A — Write Setup and Verification
 
-1. Tạo ba bảng `inventory_heads`, `inventory_log`, `inventory_snapshots` theo ví dụ.
-2. Đặt số tồn ban đầu `10` và lưu rõ nguồn khởi tạo/snapshot nền `v0`.
-3. Ghi lần lượt các thay đổi `-3, +5, -2, -1`, nhận `version` tăng từ 1 đến 4.
-4. Xác nhận `quantity` cuối bằng 9 và từng event có `quantity_after` đúng.
-5. Thử trừ số tồn xuống âm; transaction không được tạo event mới.
-6. Gửi lại một request ID; kết quả nghiệp vụ không bị áp dụng lần hai.
-7. Chạy hai yêu cầu đồng thời tranh cùng SKU; không có phiên bản trùng hoặc số lượng âm.
-8. Cố tình gây lỗi `INSERT inventory_log` sau khi cập nhật head; chứng minh rollback cả thay đổi.
+1. Create `inventory_heads`, `inventory_log`, and `inventory_snapshots` per the example.
+2. Seed initial stock `10` and durably record baseline initialization/snapshot `v0`.
+3. Apply changes `-3, +5, -2, -1`, observing `version` increment from 1 to 4.
+4. Confirm final `quantity` is 9 and every event has the right `quantity_after`.
+5. Attempt to subtract stock below zero; the transaction must not emit a new event.
+6. Resend an identical `requestId`; business state must not mutate a second time.
+7. Run two concurrent requests against the same SKU; verify no duplicate versions or negative quantities.
+8. Inject a failure in `INSERT inventory_log` after updating the head; verify full rollback.
 
-### Phần B — Snapshot và replay
+### Part B — Snapshots and Replay
 
-1. Sau phiên bản 2, tạo snapshot `{last_version: 2, quantity: 12}`.
-2. Đọc event `v3`, `v4` theo thứ tự và replay để được số tồn 9.
-3. Loại event `v3` khỏi dữ liệu thử: reader phải dừng do thiếu phiên bản, không âm thầm cho kết quả.
-4. Đưa một event trùng hoặc đảo thứ tự: reader phải nhận diện.
-5. Tạo snapshot có `quantity` bị sửa nhưng checkpoint không đổi: kiểm tra bằng checksum/sự đối chiếu với nguồn tin cậy, không tự coi snapshot đó là hợp lệ chỉ vì có file.
-6. Lặp tạo snapshot khi writer hoạt động, xác minh `quantity` và `last_version` luôn thuộc cùng lát cắt.
-7. Thử replay tới một phiên bản đích cố định khi DB vẫn có ghi mới.
+1. After version 2, create snapshot `{last_version: 2, quantity: 12}`.
+2. Read `v3` and `v4` in order and replay to recover quantity 9.
+3. Remove `v3` from test data: the reader must halt on the version gap rather than silently returning a result.
+4. Inject a duplicate or out-of-order event: the reader must detect it.
+5. Corrupt snapshot `quantity` without changing its checkpoint: catch via checksum/authoritative reconciliation rather than trusting the file blindly.
+6. Repeatedly take snapshots while a writer is active, confirming `quantity` and `last_version` always reflect the same slice.
+7. Replay up to a fixed target version while the DB continues receiving new writes.
 
-### Phần C — Giả lập lỗi và khôi phục
+### Part C — Fault Injection and Recovery
 
-1. Ghi một tệp thử gồm các frame có header, length, payload và checksum.
-2. Cắt tệp ở giữa frame cuối: reader báo tail chưa hoàn chỉnh; chỉ được phục hồi theo chính sách xác định.
-3. Sửa một byte ở frame giữa: reader phải dừng vì checksum sai và không bỏ qua frame để tiếp tục.
-4. Giả lập worker dừng sau khi ghi snapshot ngoài DB nhưng trước khi công bố manifest; chạy lại bằng khóa ổn định và xác minh checksum.
-5. Ghi log nghiệp vụ ra bản sao lưu thử, khôi phục cùng snapshot và schema version, đối chiếu với head.
-6. Xác định quy tắc dọn log cũ khi một consumer vẫn ở checkpoint thấp hơn.
+1. Write a test file with framed records containing header, length, payload, and checksum.
+2. Truncate the file mid-final-frame: reader flags incomplete tail and recovers only per policy.
+3. Flip one byte in a middle frame: reader halts on checksum mismatch without skipping past it.
+4. Simulate worker crash after writing an external snapshot before updating the manifest; resume by deterministic key and verify checksum.
+5. Back up logs alongside snapshots and schema versions, restore, and reconcile against head.
+6. Define log-pruning rules when a consumer remains at an earlier checkpoint.
 
-### Phần D — Đánh giá hiệu năng và quyết định thiết kế
+### Part D — Performance Evaluation and Design Decisions
 
-| Bài đo | Điều cần ghi |
+| Benchmark / Check | What to Record |
 | --- | --- |
-| Replay không snapshot | Số event, thời gian và bộ nhớ |
-| Replay có snapshot | Mốc snapshot, số event sau mốc và thời gian |
-| Tạo snapshot | Kích thước, thời gian ghi và verify |
-| Ghi đồng thời | Số xung đột, p95/p99 commit, tính liên tục version |
-| Log tăng trưởng | Byte/event, dung lượng theo ngày, chi phí chỉ mục |
-| Phục hồi sau lỗi | Event cuối được xác nhận, phần đuôi hợp lệ, mức dữ liệu có thể mất |
+| Replay without snapshot | Event count, duration, and memory usage |
+| Replay with snapshot | Snapshot milestone, tail events replayed, duration |
+| Snapshot creation | Size, write duration, and verification duration |
+| Concurrent writes | Conflict count, p95/p99 commit latency, version continuity |
+| Log growth | Bytes/event, daily size, index overhead |
+| Post-failure recovery | Last confirmed event, valid tail, potential data loss window |
 
-### Câu hỏi tự đánh giá
+### Self-Evaluation Questions
 
-1. Nhật ký sự kiện nghiệp vụ và WAL của DB khác nhau ở mục đích nào?
-2. Vì sao append-only không có nghĩa mọi byte trên ổ đĩa bất biến vĩnh viễn?
-3. Snapshot `v100` đã bao gồm những event nào và phải replay từ đâu?
-4. Tại sao đọc state ở `v101` nhưng lưu checkpoint `v100` là lỗi?
-5. Vì sao `MAX(id)` của sequence SQL không đủ để làm watermark commit toàn cục?
-6. Một event có CRC đúng có thể vẫn gây lỗi nghiệp vụ hoặc bị xử lý trùng không?
-7. Nếu mất kết nối ngay khi `COMMIT`, dựa vào đâu quyết định có append lại?
-8. Sau khi snapshot xong, điều kiện nào phải đúng trước khi xóa segment log cũ?
-9. Một snapshot ở cùng ổ với log có bảo vệ ứng dụng trước sự cố mất ổ không?
-10. Khi schema của event thay đổi, reader cũ, snapshot cũ và bản lưu lạnh phải được xử lý thế nào?
-11. Vì sao phải có giao dịch chung khi chuyển tồn kho giữa hai SKU hoặc hai bảng?
-12. Nếu một consumer nhận sự kiện đã xử lý sau khi mất ACK, nó cần cơ chế gì để không cộng tồn lần nữa?
+1. How do domain event logs and database WALs differ in purpose?
+2. Why does append-only not mean bytes on disk stay physically immutable forever?
+3. Which events are already included in snapshot `v100`, and from where must replay start?
+4. Why is reading state at `v101` while recording checkpoint `v100` a bug?
+5. Why is `MAX(id)` on a SQL sequence insufficient as a global commit watermark?
+6. Can an event with a valid CRC still cause a business error or duplicate processing?
+7. If connectivity drops right at `COMMIT`, what determines whether to re-append?
+8. After taking a snapshot, what conditions must hold before deleting old log segments?
+9. Does storing snapshots on the same disk as the log protect against disk failure?
+10. When event schemas evolve, how must legacy readers, old snapshots, and cold archives be handled?
+11. Why is a shared transaction required when transferring stock between two SKUs or two tables?
+12. If a consumer receives an already-processed event after a dropped ACK, what prevents double-counting stock?
 
-Bài học hoàn thành khi bạn giải thích và kiểm chứng được mối quan hệ **log lưu thay đổi → snapshot chốt trạng thái ở một mốc → replay phần đuôi để khôi phục**, đồng thời chỉ ra được các điều kiện bền vững, thứ tự, nhất quán và quyền lưu giữ. Việc append và chụp snapshot chỉ đáng tin cậy khi có hợp đồng rõ về **phiên bản, commit, định dạng, lỗi, khôi phục, bảo mật và vòng đời dữ liệu**.
+This lesson is complete when you can explain and verify the cycle **log records changes → snapshot anchors state at a milestone → tail replay restores state**, while articulating durability, ordering, consistency, and retention conditions. Appending and snapshotting are only reliable with explicit contracts for **versions, commits, formats, failures, recovery, security, and data lifecycle**.

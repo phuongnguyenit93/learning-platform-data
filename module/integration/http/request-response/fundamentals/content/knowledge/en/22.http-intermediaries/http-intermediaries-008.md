@@ -1,77 +1,77 @@
-# Bộ đệm yêu cầu, bộ đệm phản hồi và ảnh hưởng đến truyền theo dòng
+# Request buffering, response buffering, and impact on streaming
 
-Một client bắt đầu tải tệp 500 MB lên API. Thanh tiến trình trên trình duyệt cho thấy đã gửi hết dữ liệu tới reverse proxy, nhưng backend vẫn chưa nhận byte nào. Ở một API khác, server phát một sự kiện mỗi giây, song trình duyệt chỉ thấy tất cả sự kiện cùng xuất hiện sau một phút. Đó có thể không phải lỗi của TCP, JavaScript hay API response status: **một intermediary đang đệm request hoặc response**.
+A client starts uploading a 500 MB file to an API. The browser progress bar shows all data sent to the reverse proxy, yet the backend has not received a single byte. On another API, the server emits one event per second, yet the browser sees every event arrive together after one minute. Neither issue may be a bug in TCP, JavaScript, or the HTTP status: **an intermediary is buffering the request or response**.
 
-HTTP là giao thức request–response có thể chuyển nội dung **theo từng phần**. Client, CDN, reverse proxy, API gateway, WAF và origin có thể xử lý một thông điệp trước khi toàn bộ body đến; nhưng mỗi tầng cũng có thể **tích lũy nội dung trong RAM hoặc bộ nhớ tạm**, chờ điều kiện rồi mới chuyển tiếp. Việc chọn mô hình nào quyết định độ trễ, áp lực bộ nhớ, thông lượng, khả năng quét nội dung, retry và tính đúng đắn của streaming/SSE/gRPC.
+HTTP is a request–response protocol capable of transferring content **incrementally**. Clients, CDNs, reverse proxies, API gateways, WAFs, and origins can process a message before the entire body arrives; equally, any layer can **accumulate content in RAM or temporary storage**, waiting on a condition before forwarding. Choosing between those behaviors governs latency, memory pressure, throughput, content inspection, retries, and correctness of streaming/SSE/gRPC.
 
-Bài thuộc chương **Trung gian HTTP**, mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Phạm vi mô-đun là hiểu hành trình HTTP request–response qua URL, method, status, header, body, phiên bản giao thức và kết nối; thực hành đọc thông điệp, phân tích cache, redirect, content negotiation và lỗi truyền tải. Bài này dùng kiến thức đó để trả lời: **body đi qua các hop ra sao, khi nào bị giữ lại, khi nào có thể chuyển tiếp ngay và làm sao chứng minh điểm gây nghẽn?**
+This lesson belongs to the **HTTP Intermediaries** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module scope covers understanding the HTTP request–response journey across URL, method, status, headers, body, protocol version, and connection, plus reading messages and analyzing caching, redirects, content negotiation, and transport errors. This lesson applies that foundation to answer: **how does a body cross hops, when is it held back, when can it stream right away, and how do you prove where the bottleneck sits?**
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **request buffering**, **response buffering**, **streaming**, **flow control/backpressure** và **HTTP caching**.
-- Theo dõi byte body, headers, trailers, `Content-Length` và `Transfer-Encoding` trên HTTP/1.1, HTTP/2, HTTP/3.
-- Giải thích tại sao một proxy có thể trả response sớm, hoặc làm response streaming trở thành kết quả chờ toàn bộ.
-- Nhận diện tác động của buffering tới upload lớn, SSE, gRPC streaming, WebSocket, long polling và file download.
-- Phân tích `Expect: 100-continue`, `413 Content Too Large`, timeout, client disconnect, retries và idempotency.
-- Thiết kế giới hạn memory/disk/concurrency và quan sát **TTFB**, time-to-first-event, flush, upstream timing, flow control.
-- Xác định lúc nào cần buffer có chủ đích (WAF, kiểm tra chữ ký, biến đổi body) và lúc nào cần truyền theo dòng.
-- Mô phỏng sự khác nhau giữa đệm toàn bộ và chuyển từng chunk bằng Java 11 **không mở kết nối mạng**.
+- Distinguish **request buffering**, **response buffering**, **streaming**, **flow control/backpressure**, and **HTTP caching**.
+- Track body bytes, headers, trailers, `Content-Length`, and `Transfer-Encoding` across HTTP/1.1, HTTP/2, and HTTP/3.
+- Explain why a proxy can return an early response or turn a streaming response into an all-at-once wait.
+- Identify the impact of buffering on large uploads, SSE, gRPC streaming, WebSocket, long polling, and file downloads.
+- Analyze `Expect: 100-continue`, `413 Content Too Large`, timeouts, client disconnects, retries, and idempotency.
+- Design memory/disk/concurrency limits and observe **TTFB**, time-to-first-event, flushes, upstream timing, and flow control.
+- Decide when intentional buffering is required (WAF, signature verification, body transforms) versus when streaming is required.
+- Simulate the difference between full-body buffering and chunk-by-chunk forwarding in Java 11 **without opening network connections**.
 
-## 1. Ba khái niệm thường bị nhầm: buffering, streaming và caching
+## 1. Three concepts often confused: buffering, streaming, and caching
 
-### 1.1. Buffering là giữ dữ liệu trước khi dùng hoặc chuyển tiếp
+### 1.1. Buffering holds data before using or forwarding it
 
-**Buffer** là vùng nhớ hoặc vùng lưu tạm mà một thành phần dùng để chứa dữ liệu tạm thời. Một proxy có thể:
+A **buffer** is a memory region or temporary storage area a component uses to hold data transiently. A proxy may:
 
-1. Nhận một số byte từ client.
-2. Lưu chúng vào memory hoặc disk.
-3. Chờ đến khi đủ dữ liệu, hoàn thành kiểm tra, đủ một khối hoặc toàn bộ body.
-4. Mới gửi dữ liệu đến hop kế tiếp.
+1. Receive some bytes from the client.
+2. Store them in memory or on disk.
+3. Wait until enough data arrives, inspection finishes, a threshold block fills, or the entire body finishes.
+4. Only then transmit data to the next hop.
 
-Buffering có thể **một phần**, **theo ngưỡng** hoặc **toàn bộ**. Không nên chỉ có hai nhãn cứng “buffering bật/tắt”; mỗi implementation có ngưỡng flush, giới hạn memory, cơ chế spooling xuống disk và chính sách xử lý lỗi riêng.
+Buffering can be **partial**, **threshold-based**, or **full-body**. Avoid treating it as a binary "buffering on/off" switch; every implementation has its own flush thresholds, memory caps, disk-spooling rules, and error policies.
 
-### 1.2. Streaming là xử lý/chuyển từng phần trước khi nhận hết
+### 1.2. Streaming processes or forwards parts before receiving the whole
 
-Streaming có nghĩa producer tạo ra nội dung theo các phần và consumer có thể nhận/xử lý phần đầu **trước khi phần cuối tồn tại hoặc đến nơi**:
+Streaming means a producer generates content in parts and a consumer can receive/process early parts **before the final part exists or arrives**:
 
 ~~~text
 Producer:
   chunk A → chunk B → chunk C → ... → end
 
-Consumer nhận:
+Consumer receives:
   A ... B ... C ... end
 ~~~
 
-Streaming **không** có nghĩa không có buffer nào. TCP, QUIC, TLS, HTTP implementation và ứng dụng đều sử dụng buffer nhỏ để điều tiết dữ liệu. Điều quan trọng là **không bắt buộc tích lũy toàn bộ body trước khi đưa ra phần đầu**.
+Streaming **does not** mean zero buffers exist anywhere. TCP, QUIC, TLS, HTTP stacks, and applications all use small buffers to pace data. What matters is **not requiring the full body to accumulate before emitting the start**.
 
-### 1.3. Caching là giữ response để có thể tái sử dụng
+### 1.3. Caching retains responses for reuse
 
-HTTP cache có thể lưu response/representation để phục vụ **những request khác** theo chính sách `Cache-Control`, freshness, `Vary`, validators, authorization và RFC 9111. Trong khi đó, **response buffering** có thể chỉ giữ dữ liệu **tạm cho đúng request hiện tại** rồi xóa.
+An HTTP cache stores responses/representations to serve **subsequent requests** per `Cache-Control`, freshness, `Vary`, validators, authorization, and RFC 9111. By contrast, **response buffering** may hold data **temporarily only for the current request** and discard it immediately.
 
-| Đặc tính | Buffering | Streaming | Caching |
+| Property | Buffering | Streaming | Caching |
 |---|---|---|---|
-| Mục đích chính | Tập hợp/điều tiết dữ liệu trong quá trình xử lý | Đưa dữ liệu ra từng phần | Tái sử dụng response hợp lệ |
-| Có thể giữ toàn body? | Có | Không bắt buộc | Có, tùy cache policy |
-| Phục vụ request sau? | Không tự động | Không tự động | Có, nếu đáp ứng điều kiện HTTP |
-| Có thể thêm độ trễ trước byte đầu? | Có | Thường giảm độ trễ này | Cache hit có thể giảm độ trễ |
-| Dùng `Cache-Control` để bật/tắt? | **Không phải cơ chế chung** | **Không phải cơ chế chung** | Có ý nghĩa chuẩn trực tiếp |
-| Có thể cùng tồn tại? | Có | Có | Có |
+| Primary purpose | Accumulate/pace data during processing | Emit data incrementally | Reuse valid responses |
+| Can it hold the whole body? | Yes | Not required | Yes, depending on cache policy |
+| Serves future requests? | Not automatically | Not automatically | Yes, if HTTP conditions are met |
+| Can it add delay before first byte? | Yes | Usually minimizes this delay | Cache hits can cut latency |
+| Toggled by `Cache-Control`? | **Not a general mechanism** | **Not a general mechanism** | Direct standard semantics |
+| Can they coexist? | Yes | Yes | Yes |
 
-**Bẫy phổ biến:** Thêm `Cache-Control: no-cache` không tự yêu cầu reverse proxy ngừng đệm response. `no-cache` có ngữ nghĩa HTTP caching (cần validation trước khi dùng response đã lưu), **không phải một công tắc tắt socket/output buffering**.
+**Common trap:** Adding `Cache-Control: no-cache` does not tell reverse proxies to stop buffering responses. `no-cache` carries HTTP caching semantics (requiring validation before reusing stored entries), **not a switch disabling socket/output buffering**.
 
-## 2. HTTP message đi qua intermediary thế nào?
+## 2. How HTTP messages traverse intermediaries
 
 ~~~mermaid
 flowchart LR
-    C["Client"] -->|"Request body theo từng phần"| E["Edge / WAF"]
-    E -->|"Có thể đệm/forward"| G["API gateway"]
-    G -->|"Có thể đệm/forward"| O["Origin"]
+    C["Client"] -->|"Incremental request body"| E["Edge / WAF"]
+    E -->|"May buffer/forward"| G["API gateway"]
+    G -->|"May buffer/forward"| O["Origin"]
     O -->|"Response chunks"| G
-    G -->|"Có thể gom/chuyển tiếp"| E
-    E -->|"Response tới client"| C
+    G -->|"May coalesce/forward"| E
+    E -->|"Response to client"| C
 ~~~
 
-Trên mỗi hop, HTTP intermediary có thể nhận một message, kiểm tra headers, route, thay thế một số metadata, tạo kết nối upstream và chuyển content. **Mỗi hop có chính sách buffering riêng**:
+At each hop, an HTTP intermediary receives a message, checks headers, routes, updates certain metadata, opens an upstream connection, and forwards content. **Each hop has its own buffering policy**:
 
 ~~~text
 Client --hop A--> Edge --hop B--> Gateway --hop C--> Origin
@@ -81,31 +81,31 @@ Request body:  A₁,A₂,A₃...  ──►  ?  ──►  ?  ──► Origin
 Response body: Client      ◄──  ?  ◄──  ?  ◄── R₁,R₂,R₃...
 ~~~
 
-Sơ đồ trên là kiến trúc ví dụ, không khẳng định mọi gateway đều thay phiên bản HTTP hay dùng mTLS. Một **intermediary có thể đệm request nhưng stream response**, hoặc ngược lại; không suy chính sách chiều này từ chiều kia.
+This diagram is an illustrative architecture, not a claim that every gateway translates HTTP versions or uses mTLS. An **intermediary can buffer requests while streaming responses**, or vice versa; never infer one direction's policy from the other.
 
-### 2.1. Các “đồng hồ” có thể khác nhau
+### 2.1. Clocks can diverge across hops
 
-Với một request POST:
+For a POST request:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| `t0` | Client bắt đầu gửi request headers/body |
-| `t1` | Edge đã nhận chunk đầu |
-| `t2` | Gateway bắt đầu gửi headers tới origin |
-| `t3` | Origin bắt đầu đọc body |
-| `t4` | Client đã gửi hết body tới edge |
-| `t5` | Origin nhận hết body |
-| `t6` | Client thấy response headers hoặc byte body đầu |
+| `t0` | Client starts sending request headers/body |
+| `t1` | Edge receives first chunk |
+| `t2` | Gateway starts sending headers to origin |
+| `t3` | Origin starts reading body |
+| `t4` | Client finishes sending body to edge |
+| `t5` | Origin finishes receiving body |
+| `t6` | Client sees response headers or first body byte |
 
-Trong **request buffering toàn bộ** tại edge, `t2`/`t3` có thể xảy ra sau `t4`. Khi streaming, `t3` có thể xảy ra **trước** khi client hoàn thành upload. Các mốc có thể chồng lấp; không dùng thứ tự tuyệt đối của mọi mốc làm định nghĩa cho HTTP nói chung.
+Under **full request buffering** at the edge, `t2`/`t3` may happen after `t4`. Under streaming, `t3` can happen **before** the client finishes uploading. Milestones can overlap; never treat one fixed milestone ordering as a universal HTTP rule.
 
-### 2.2. Không nhầm hop A xong với toàn hành trình xong
+### 2.2. Do not confuse hop A finishing with the whole journey finishing
 
-Client đã ghi hết request body vào socket của edge **không chứng minh** origin đã nhận dữ liệu. Edge có thể đang spooling xuống disk, quét antivirus, chờ upstream connection, thực hiện rate limit hoặc chuyển tiếp từng phần. Muốn xác định, cần **thời điểm và số byte đã nhận/gửi của từng hop**, không chỉ một progress bar của client.
+The client finishing writing the request body to the edge socket **does not prove** the origin received the data. The edge may be spooling to disk, running antivirus scans, waiting on an upstream connection, rate limiting, or forwarding incrementally. To prove what happened, inspect **timestamps and bytes received/sent at each hop**, not just a client progress bar.
 
-## 3. Request buffering: nhận hết body rồi mới gửi upstream
+## 3. Request buffering: receiving the full body before sending upstream
 
-### 3.1. Upload qua proxy đệm toàn bộ
+### 3.1. Upload through a fully buffering proxy
 
 ~~~mermaid
 sequenceDiagram
@@ -115,22 +115,22 @@ sequenceDiagram
     C->>P: Headers + body chunk 1
     C->>P: Body chunk 2
     C->>P: Body chunk N (end)
-    Note over P: Đã giữ toàn body / kiểm tra
+    Note over P: Full body held / inspected
     P->>O: Request headers + body
     O-->>P: Response
     P-->>C: Response
 ~~~
 
-Trong mô hình này, origin có thể **chưa nhìn thấy request** cho tới khi proxy nhận đủ body. Điều này có thể được chọn vì muốn:
+In this model, the origin may **never see the request** until the proxy receives the full body. Teams choose this to:
 
-- Kiểm tra giới hạn kích thước, checksum hoặc một chính sách WAF trước khi gửi nội dung tới backend.
-- Scan multipart upload, đánh giá payload hoặc thu thập dữ liệu cho phép biến đổi.
-- Có một body đã lưu để thử kết nối tới upstream khác khi *chưa* forward request.
-- Giảm áp lực từ một client upload rất chậm lên connection pool của backend.
+- Check size limits, checksums, or WAF policies before sending payloads to backends.
+- Scan multipart uploads, inspect payloads, or collect data for transformations.
+- Keep a stored copy of the body to try another upstream if forwarding has *not* started yet.
+- Shield backend connection pools from slow-uploading clients.
 
-Nhưng việc đệm toàn bộ có thể tăng độ trễ đầu–cuối, memory/disk I/O, dung lượng lưu tạm và thời gian giữ tài nguyên proxy. Nó cũng làm mất lợi ích **origin xử lý sớm các chunk đã đến**.
+However, full buffering increases end-to-end latency, memory/disk I/O, temporary storage needs, and proxy resource retention time. It also sacrifices the benefit of **the origin processing early chunks as they arrive**.
 
-### 3.2. Request streaming: forward khi dữ liệu còn đến
+### 3.2. Request streaming: forwarding while data still arrives
 
 ~~~mermaid
 sequenceDiagram
@@ -141,39 +141,39 @@ sequenceDiagram
     P->>O: Headers + chunk 1
     C->>P: Chunk 2
     P->>O: Chunk 2
-    O-->>P: Có thể xử lý sớm
+    O-->>P: Can process early
     C->>P: Chunk N (end)
     P->>O: Chunk N (end)
     O-->>P: Final response
     P-->>C: Final response
 ~~~
 
-Ở mô hình này proxy vẫn cần **buffer nhỏ và flow control**. Nó có thể trì hoãn một chunk nếu backend chậm. Ngoài ra, thời điểm forward headers, body và response còn tùy HTTP method, chính sách WAF, khả năng upstream và các giới hạn ứng dụng.
+In this model the proxy still needs **small buffers and flow control**. It may delay a chunk if the backend slows down. Additionally, when headers, body, and response are forwarded depends on HTTP method, WAF policy, upstream capability, and application constraints.
 
-### 3.3. Trade-off khi muốn WAF inspect toàn body
+### 3.3. Trade-off when a WAF must inspect the full body
 
-Nếu chính sách yêu cầu **từ chối toàn bộ upload độc hại trước khi backend nhận bất kỳ byte nào**, proxy phải có cách đánh giá đủ dữ liệu **trước khi forward**. Kiểm tra toàn body thường dẫn tới buffering hoặc một cơ chế phân tích/chứng thực trước khi publish dữ liệu.
+If policy requires **blocking every malicious payload before the backend receives a single byte**, the proxy must have a way to evaluate sufficient data **before forwarding**. Full-body inspection naturally leads to buffering or an explicit staging/verification gate prior to publishing data.
 
-Không thể vừa hứa **“backend nhận ngay từng byte”** vừa hứa **“backend không bao giờ thấy bất kỳ phần dữ liệu nào trước khi WAF quyết định dựa trên toàn body”** trong cùng một chuỗi forwarding không có bước cách ly/rollback. Hãy nêu rõ chính sách ứng dụng: buffer trước, stream nhưng xử lý trong vùng quarantine, hoặc scan theo dòng với giới hạn và chấp nhận rủi ro phù hợp.
+You cannot simultaneously promise **"the backend gets every byte immediately"** and **"the backend never sees any data before the WAF decides on the full body"** inside one forwarding pipeline lacking isolation/rollback. State the application policy explicitly: buffer first, stream into a quarantine area, or scan line/chunk-wise within bounds while accepting the matching risk.
 
-### 3.4. Buffer ở đâu: RAM hay disk?
+### 3.4. Where to buffer: RAM or disk?
 
-Một proxy có thể giữ những chunk nhỏ trong memory và spill dữ liệu lớn sang temporary files. Khi thiết kế:
+A proxy may hold small chunks in memory and spill large bodies to temporary files. When designing:
 
-| Nguồn tài nguyên | Khi body bị buffer lớn | Điều phải kiểm soát |
+| Resource | When large bodies are buffered | What must be controlled |
 |---|---|---|
-| RAM | Nhiều upload đồng thời tiêu thụ bộ nhớ | Per-request cap, concurrency, backpressure |
-| Temporary disk | I/O lớn, disk đầy | Dung lượng, cleanup, quota, filesystem permissions |
-| File descriptors | Nhiều temp files và sockets | Open-file limit, lifecycle |
-| Kết nối client | Giữ lâu khi upload chậm | Body-read timeout, idle timeout |
-| Upstream connections | Có thể mở muộn hoặc giữ lâu | Pool, connect timeout, circuit breaker |
-| Logs/metrics | Đo sai “upload hoàn thành” | Distinguish edge received vs origin received |
+| RAM | Many concurrent uploads consume memory | Per-request cap, concurrency, backpressure |
+| Temporary disk | Heavy I/O, full disk | Capacity, cleanup, quotas, filesystem permissions |
+| File descriptors | Many temp files and sockets | Open-file limits, lifecycle |
+| Client connections | Held open long on slow uploads | Body-read timeout, idle timeout |
+| Upstream connections | Opened late or held long | Pools, connect timeouts, circuit breakers |
+| Logs/metrics | Misreporting "upload complete" | Distinguish edge-received vs origin-received |
 
-Không lưu body có token/mật khẩu sang temp disk mà bỏ qua chính sách bảo vệ dữ liệu, quyền truy cập, encryption at rest và retention.
+Never spill bodies holding tokens or passwords to temporary disk without enforcing data-protection policies, access permissions, encryption at rest, and retention cleanup.
 
-## 4. Response buffering: server phát trước, client nhận sau
+## 4. Response buffering: server emits early, client receives late
 
-### 4.1. Một response bị gom toàn bộ
+### 4.1. A response buffered in full
 
 ~~~mermaid
 sequenceDiagram
@@ -185,13 +185,13 @@ sequenceDiagram
     O-->>P: Response headers + event A
     O-->>P: Event B
     O-->>P: Event C
-    Note over P: Gom dữ liệu; chờ đầy buffer/đủ body
+    Note over P: Accumulate data; wait for buffer/body completion
     P-->>C: Headers + A + B + C
 ~~~
 
-Origin có thể gọi flush sau mỗi event, nhưng proxy vẫn có thể giữ dữ liệu ở hop sau. Một client sẽ cảm thấy **response bị “dồn cục”** hoặc ứng dụng treo mặc dù origin đã làm việc.
+The origin may flush after every event, yet an intermediate proxy still holds data on the return hop. Clients experience **"clumped" responses** or apparent hangs even though the origin already did the work.
 
-### 4.2. Truyền response theo dòng
+### 4.2. Streaming responses incrementally
 
 ~~~mermaid
 sequenceDiagram
@@ -208,62 +208,62 @@ sequenceDiagram
     P-->>C: Event C
 ~~~
 
-Ở đây client có thể phản ứng với A trước khi C được tạo. Điều kiện không chỉ là origin “flush” — **mọi hop** trên đường response cần hỗ trợ và được cấu hình cho low-latency streaming, và consumer cũng phải xử lý từng phần.
+Here the client can react to A before C is even created. The prerequisite is not just that the origin "flushes" — **every hop** on the response path must support and be configured for low-latency streaming, and the consumer must also read incrementally.
 
-### 4.3. Vì sao response buffering tồn tại?
+### 4.3. Why does response buffering exist?
 
-- Gom các chunk nhỏ để giảm overhead của nhiều lần ghi.
-- Cho phép nén, chuyển đổi hoặc chỉnh sửa response body.
-- Hoàn thành kiểm tra nội dung (WAF/DLP) trước khi công bố.
-- Đảm bảo có response hoàn chỉnh trước khi thay status/headers hoặc áp dụng fallback.
-- Cache response có thể lưu để trả những request sau, khi policy cho phép.
+- Coalescing tiny chunks to cut write syscall overhead.
+- Enabling compression, transforms, or response body editing.
+- Completing content inspection (WAF/DLP) before releasing bytes.
+- Holding the full response before altering status/headers or applying fallback logic.
+- Caching eligible responses for future requests per policy.
 
-Nhưng những lý do ấy **không tự áp dụng tốt** cho SSE, streamed token output, gRPC streaming và file tải dài. Buffering policy cần phân loại route/content type và các yêu cầu latency thay vì áp một giá trị cho toàn bộ service.
+Yet those reasons **fit poorly** with SSE, streamed token output, gRPC streaming, and long downloads. Buffering policies should vary by route, content type, and latency targets instead of enforcing one setting across an entire service.
 
-### 4.4. Headers có thể đến sớm nhưng body vẫn chậm
+### 4.4. Headers can arrive early while the body still lags
 
-“TTFB” thường được đo tới **byte đầu tiên của response**, có thể là bytes thuộc **headers**. Với streaming, phải đo thêm:
+"TTFB" is commonly measured to the **first byte of the response**, which may just be **header bytes**. For streaming, also measure:
 
 - **Time to response headers.**
 - **Time to first body chunk/event.**
-- **Inter-event delay** hoặc độ trễ mỗi chunk.
+- **Inter-event delay** or per-chunk latency.
 - **Time to complete body.**
 
-Nếu headers tới ngay nhưng event đầu xuất hiện muộn, chỉ nhìn `time_starttransfer` sẽ không thấy toàn bộ vấn đề. Cần instrument tại application, proxy và client.
+If headers arrive immediately yet the first event lags, checking `time_starttransfer` alone misses half the picture. Instrument application, proxy, and client.
 
-## 5. Backpressure và flow control: streaming không đồng nghĩa gửi vô hạn
+## 5. Backpressure and flow control: streaming does not mean unbounded sending
 
-### 5.1. Producer nhanh hơn consumer
+### 5.1. Producer faster than consumer
 
 ~~~text
-Origin tạo 10 MB/s → Proxy chỉ gửi được 1 MB/s → Client đọc chậm
-                       ↑
-           Phải có buffer hoặc giảm tốc producer
+Origin produces 10 MB/s → Proxy can only send 1 MB/s → Slow-reading client
+                             ↑
+                 Must buffer or slow down producer
 ~~~
 
-Nếu producer mãi tạo dữ liệu nhanh hơn consumer, buffer tăng không giới hạn sẽ dẫn tới out-of-memory/disk full. **Backpressure** là cơ chế làm bên sản xuất chậm lại khi bên nhận chưa tiêu thụ kịp.
+If a producer keeps emitting faster than a consumer reads, unbounded buffering leads to out-of-memory or full disk. **Backpressure** is the mechanism slowing the producer when the receiver cannot keep up.
 
-### 5.2. Những kiểu backpressure
+### 5.2. Types of backpressure
 
-1. **TCP receive/send windows** giới hạn dữ liệu có thể đi tiếp trên kết nối TCP.
-2. **HTTP/2 flow control** quản lý lượng DATA ở cấp connection/stream, bên nhận cấp thêm window khi sẵn sàng.
-3. **HTTP/3/QUIC flow control** dùng cơ chế stream/connection flow control của QUIC.
-4. **Application demand** điều khiển producer phát dữ liệu khi consumer yêu cầu.
-5. **Gateway queue/buffer limit** chặn/chậm upstream, hoặc áp chính sách fail khi vượt ngưỡng.
+1. **TCP receive/send windows** limit bytes in flight over a TCP connection.
+2. **HTTP/2 flow control** governs DATA volume per connection/stream, with receivers granting window updates when ready.
+3. **HTTP/3/QUIC flow control** uses QUIC stream and connection flow control.
+4. **Application demand** signals producers to emit only when consumers request more.
+5. **Gateway queue/buffer limits** pause/slow upstream reads or fail per policy when thresholds hit.
 
-Flow control không tự đảm bảo **latency từng event**: một gateway vẫn có thể gom các chunk vì policy flush dù không cần hạn chế để tránh OOM.
+Flow control alone does not guarantee **per-event latency**: a gateway may still coalesce chunks due to flush thresholds even without hitting OOM limits.
 
-### 5.3. Điều gì xảy ra khi client ngắt kết nối?
+### 5.3. What happens when the client disconnects?
 
-Một client đóng stream trong lúc origin vẫn đang gửi dữ liệu. Gateway có thể:
+A client closes its stream while the origin is still sending data. The gateway may:
 
-- Phát hiện cancellation/reset và ngừng đọc/tạo response upstream.
-- Tiếp tục tiêu thụ body trong thời gian ngắn theo chính sách drain/cleanup.
-- Kết thúc và giải phóng file tạm/kết nối khi điều kiện cho phép.
+- Detect cancellation/reset and stop reading/generating upstream responses.
+- Drain the body briefly per drain/cleanup policy.
+- Close and release temporary files and connections when permitted.
 
-Không mặc định **client disconnect == origin đã dừng nghiệp vụ**. Nếu response thuộc tác vụ dài, ứng dụng cần hợp đồng cancellation riêng. Một POST đã commit có thể không rollback dù client đã ngắt trước response.
+Never assume **client disconnect == origin rolled back business logic**. If a response belongs to a long operation, the app needs an explicit cancellation contract. A committed POST will not roll back simply because the client disconnected before receiving the response.
 
-## 6. Framing ở HTTP/1.1 khác HTTP/2/HTTP/3 — đừng nhầm với buffer
+## 6. Framing in HTTP/1.1 vs HTTP/2/HTTP/3 — do not confuse with buffering
 
 ### 6.1. HTTP/1.1 Content-Length
 
@@ -275,7 +275,7 @@ Content-Length: 5
 hello
 ~~~
 
-`Content-Length: 5` cho biết độ dài content theo message framing hợp lệ trong trường hợp này. Nó **không chứng minh server đã tạo hết body trước khi gửi**. Một response có độ dài biết trước vẫn có thể được tạo hoặc chuyển tiếp theo từng phần.
+`Content-Length: 5` states the content length under valid message framing here. It **does not prove the server built the entire body before starting to send**. A known-length response can still be produced or forwarded incrementally.
 
 ### 6.2. HTTP/1.1 chunked
 
@@ -290,44 +290,44 @@ hello
 
 ~~~
 
-Đây là dạng **minh họa transcript**; trên wire H1 cần dùng CRLF theo cú pháp. `5` và `0` là marker kích thước chunk (hệ hex) và kết thúc chunked. Nội dung thực nhận được sau khi dechunk là **5 byte ASCII `hello`**.
+This is an **illustrative transcript**; on the H1 wire proper CRLFs are required. `5` and `0` are hex chunk-size markers and the chunked terminator. After dechunking, the real content received is **5 ASCII bytes `hello`**.
 
-**Dùng chunked không tự bảo đảm streaming realtime.** Origin có thể gửi các chunk liên tục, nhưng proxy vẫn có thể dechunk và gom toàn bộ trước khi forward, hoặc ghi lại bằng chunk sizes khác. Ranh giới chunk trên H1 không nhất thiết được bảo toàn qua intermediary.
+**Using chunked does not guarantee realtime streaming.** An origin can emit chunks continuously, yet a proxy can still dechunk and buffer everything before forwarding, or re-emit with different chunk sizes. H1 chunk boundaries are not guaranteed to survive intermediaries.
 
-### 6.3. HTTP/2 và HTTP/3
+### 6.3. HTTP/2 and HTTP/3
 
-Trong HTTP/2, content được truyền qua DATA frames của streams, không dùng H1 `Transfer-Encoding: chunked`. HTTP/3 dùng QUIC streams và frames/field sections phù hợp H3; cũng không dùng H1 chunked transfer coding.
+In HTTP/2, content travels in stream DATA frames without H1 `Transfer-Encoding: chunked`. HTTP/3 uses QUIC streams and H3 frames/field sections, likewise without H1 chunked coding.
 
 ~~~text
 H1 upstream:
   Transfer-Encoding: chunked
   5 CRLF hello CRLF 0 CRLF CRLF
 
-H2 downstream (logic):
+H2 downstream (logical):
   :status: 200
   content-type: text/plain
   DATA: hello
   END_STREAM
 ~~~
 
-Khi H1 → H2, gateway phải **loại chunk framing của H1** rồi tạo DATA frames hợp lệ. Nếu chỉ xóa `Transfer-Encoding` nhưng chuyển cả chữ `5`, `0` vào DATA, client thấy sai content.
+For H1 → H2, the gateway must **strip H1 chunk framing** and emit valid DATA frames. Deleting `Transfer-Encoding` while passing `5` and `0` inside DATA corrupts the client's content.
 
-### 6.4. Connection-specific fields không được giữ nguyên
+### 6.4. Connection-specific fields must not be preserved verbatim
 
-HTTP/2/HTTP/3 không dùng kiểu HTTP/1.x:
+HTTP/2 and HTTP/3 do not use HTTP/1.x-style fields like:
 
 ~~~http
 Connection: keep-alive
 Transfer-Encoding: chunked
 ~~~
 
-Những field connection-specific H1 bị cấm trên H2/H3. Trong H2, `TE` có ngoại lệ giới hạn cho request với giá trị `trailers`; đừng nhầm ngoại lệ này với quyền dùng `Transfer-Encoding: chunked`. `Content-Encoding: gzip` lại là representation coding, có thể hợp lệ ở mọi phiên bản.
+H1 connection-specific fields are forbidden on H2/H3. In H2, `TE` has a limited exception for requests with value `trailers`; do not confuse that exception with permission to send `Transfer-Encoding: chunked`. `Content-Encoding: gzip`, meanwhile, is representation coding valid across all versions.
 
-### 6.5. Content-Length và stream vẫn cần nhất quán
+### 6.5. Content-Length and streams must still agree
 
-Khi gửi `Content-Length` trên các protocol cho phép, giá trị phải phù hợp với lượng content thực sự được gửi theo ngữ nghĩa message. Một bên gửi sai length có thể gây protocol error hoặc recipient coi message incomplete. **Đã dùng DATA frames không nghĩa là được phép nói dối Content-Length.**
+When `Content-Length` is sent on protocols that allow it, its value must match the actual content bytes transmitted per message semantics. Sending a wrong length triggers protocol errors or causes recipients to mark the message incomplete. **Using DATA frames does not permit lying about Content-Length.**
 
-### 6.6. Framing mâu thuẫn có thể thành request smuggling
+### 6.6. Conflicting framing can become request smuggling
 
 ~~~http
 POST /upload HTTP/1.1
@@ -337,13 +337,13 @@ Content-Length: 100
 
 ~~~
 
-Sender HTTP/1.1 không được tạo message đồng thời mang hai framing indications trên. Nếu proxy và backend parse ranh giới khác nhau, nguy cơ HTTP request smuggling xuất hiện. Gateway phải áp dụng parser hợp lệ, validation thống nhất và không forward một message mơ hồ như thể nó an toàn chỉ vì đang buffering.
+An HTTP/1.1 sender must never emit a message with both framing indicators above. If proxy and backend parse boundaries differently, HTTP request smuggling risks emerge. Gateways must enforce valid parsers, unified validation, and never forward an ambiguous message as if buffering makes it safe.
 
-## 7. Request body lớn, giới hạn kích thước và phản hồi sớm
+## 7. Large request bodies, size limits, and early responses
 
 ### 7.1. `413 Content Too Large`
 
-Server hoặc intermediary có thể từ chối request body lớn hơn giới hạn cho phép:
+A server or intermediary may reject request bodies exceeding permitted limits:
 
 ~~~http
 HTTP/1.1 413 Content Too Large
@@ -352,25 +352,25 @@ Content-Length: 0
 
 ~~~
 
-Trong ví dụ trên dùng body rỗng cho dễ minh họa; một ứng dụng thực cũng có thể trả Problem Details JSON khi phù hợp. `413` không có nghĩa body đã được nhận hết: thành phần nhận request có thể biết nó **quá lớn từ `Content-Length`**, hoặc phát hiện vượt ngưỡng trong khi đang đọc request stream.
+An empty body is used here for clarity; real apps may return a Problem Details JSON payload where appropriate. `413` does not mean the full body was received: the receiver may know it is **too large from `Content-Length`**, or detect overflow mid-stream while reading.
 
-Một câu hỏi vận hành quan trọng: **thành phần nào áp giới hạn?**
+A key operational question: **which component enforces the limit?**
 
 ~~~text
-Client → CDN (giới hạn A) → Gateway (giới hạn B) → Origin (giới hạn C)
+Client → CDN (limit A) → Gateway (limit B) → Origin (limit C)
 ~~~
 
-Nếu A nhỏ hơn C, origin có thể không nhận request; nếu C nhỏ hơn A, client đã gửi nhiều dữ liệu qua edge trước khi origin trả `413`. Chính sách nên được phối hợp để không buộc tải không cần thiết và để client nhận lỗi dễ hiểu.
+If A is smaller than C, the origin may never see the request; if C is smaller than A, the client uploaded lots of data across the edge before the origin returned `413`. Coordinate policies to avoid wasted traffic and deliver clear client errors.
 
-### 7.2. Khi Content-Length không có hoặc không biết trước
+### 7.2. When Content-Length is absent or unknown ahead of time
 
-Một request streaming có thể không biết trước tổng kích thước. Với HTTP/1.1, sender có thể dùng chunked đúng chuẩn. Với H2/H3, stream kết thúc theo cơ chế protocol chứ không cần H1 chunking.
+A streaming request might not know its total size beforehand. In HTTP/1.1, senders can use valid chunked framing. In H2/H3, streams end via protocol flags without H1 chunking.
 
-Khi không biết length, proxy phải **đếm số byte thực nhận** và áp quota trong suốt quá trình đọc. Không thể chỉ kiểm tra `Content-Length` rồi cho qua request không có field ấy. Mặt khác, việc có Content-Length không đủ để tin một sender sẽ gửi đúng số byte nếu chưa parse và kiểm tra đầy đủ.
+When length is unknown, the proxy must **count received bytes** and enforce quotas while reading. Never check only `Content-Length` and wave through requests lacking that header. Conversely, having `Content-Length` does not prove a sender will actually transmit that exact byte count without full parsing and checks.
 
-### 7.3. `Expect: 100-continue` giảm upload thừa
+### 7.3. `Expect: 100-continue` reduces wasted uploads
 
-Client HTTP/1.1 có thể gửi headers trước:
+An HTTP/1.1 client can send headers first:
 
 ~~~http
 POST /uploads HTTP/1.1
@@ -381,14 +381,14 @@ Expect: 100-continue
 
 ~~~
 
-Nếu được chấp nhận cho gửi tiếp, một thành phần HTTP thích hợp có thể gửi interim response:
+If permitted to proceed, an appropriate HTTP recipient can return an interim response:
 
 ~~~http
 HTTP/1.1 100 Continue
 
 ~~~
 
-Sau đó client bắt đầu gửi body; server còn có final response khác, ví dụ `201 Created` hoặc lỗi. Nếu request bị từ chối dựa trên headers, receiver có thể gửi final response **trước khi body đến**:
+The client then begins sending the body; the server will later return a final response such as `201 Created` or an error. If rejected on headers alone, the receiver can send a final response **before the body arrives**:
 
 ~~~http
 HTTP/1.1 413 Content Too Large
@@ -396,23 +396,23 @@ Content-Length: 0
 
 ~~~
 
-**Không nên hiểu `100 Continue` là “upload được chấp nhận hoàn toàn”.** Nó chỉ báo có thể tiếp tục gửi body ở thời điểm đó. Quét malware, validation body, lưu trữ và nghiệp vụ vẫn có thể thất bại sau đó.
+**Do not interpret `100 Continue` as "upload fully accepted."** It merely says body transmission may proceed at that moment. Malware scans, body validation, storage, and business logic can still fail afterward.
 
-### 7.4. Thực tế của Expect qua proxy
+### 7.4. Realities of Expect across proxies
 
-Một proxy có thể tham gia xử lý `Expect`/interim responses theo vai trò HTTP và chính sách. Client cũng có thể bắt đầu gửi body sau khi đợi, ngay cả khi chưa thấy `100`, tùy implementation. Vì vậy không được xây security model với giả định **“client chắc chắn sẽ không gửi body nếu proxy chưa cho phép”**.
+Proxies may participate in `Expect`/interim responses according to their HTTP role and policy. Clients may also start sending the body after a brief wait even without receiving `100`, depending on implementation. Thus never build a security model assuming **"clients will definitely withhold bodies until the proxy allows them."**
 
-Một request buffering proxy có thể tự nhận body trước khi mở upstream connection; một proxy streaming có thể chuyển interim response và body qua nhiều hop. Cần test phiên bản HTTP, route và sản phẩm cụ thể, không chỉ bật cờ ở client rồi mặc định hành trình giống nhau.
+A request-buffering proxy may absorb the body before even opening an upstream connection; a streaming proxy may relay interim responses and bodies across hops. Test the specific HTTP version, route, and product instead of flipping a client flag and assuming uniform behavior.
 
-### 7.5. Upload chunked không tự là resumable upload
+### 7.5. Chunked upload is not automatically resumable upload
 
-HTTP/1.1 `Transfer-Encoding: chunked` chỉ quy định **message framing ở một hop**. Nó không tự tạo resumable uploads, checkpoint, offset hoặc xác nhận từng phần nghiệp vụ.
+HTTP/1.1 `Transfer-Encoding: chunked` only defines **single-hop message framing**. It provides no resumable uploads, checkpoints, offsets, or business-level part acknowledgments.
 
-Nếu muốn người dùng tiếp tục upload sau mất mạng, cần một **protocol ứng dụng** rõ ràng: upload session ID, offset/chunk identity, integrity checks, expiration và idempotency. Một intermediary có thể dechunk/rechunk mà không ảnh hưởng ngữ nghĩa HTTP; việc truyền đúng byte content khác với việc hỗ trợ resume.
+Resuming uploads after network drops requires an explicit **application protocol**: upload session ID, offset/chunk identity, integrity checks, expiration, and idempotency. Intermediaries can dechunk/rechunk without altering HTTP semantics; delivering raw bytes properly differs from supporting resume.
 
-## 8. SSE và response được phát thành sự kiện
+## 8. SSE and event-streamed responses
 
-**Server-Sent Events (SSE)** thường dùng HTTP response có media type `text/event-stream` và các sự kiện được nối tiếp theo thời gian:
+**Server-Sent Events (SSE)** typically use an HTTP response with media type `text/event-stream` and events emitted over time:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -422,7 +422,7 @@ Transfer-Encoding: chunked
 
 ~~~
 
-Phần trên chỉ minh họa response headers của H1; body trong H1 chunked có framing riêng và **không** đồng nhất từng SSE event với một H1 chunk. Sau khi decoding content, một SSE stream có thể có nội dung logic:
+Above are illustrative H1 response headers; H1 chunked bodies use separate framing and **do not** map each SSE event one-to-one to an H1 chunk. After decoding content, an SSE stream logically contains:
 
 ~~~text
 event: progress
@@ -438,54 +438,54 @@ data: {"ok":true}
 
 ~~~
 
-Giữa các khối event có dòng trống theo format SSE. `: keep-alive` là comment, thường được gửi để giữ kết nối/tạo hoạt động khi không có dữ liệu nghiệp vụ. **SSE là streaming của representation**, không phải HTTP status được gửi lại nhiều lần.
+Blank lines separate event blocks per SSE format. `: keep-alive` is a comment often sent to keep connections active when no business data is ready. **SSE is representation streaming**, not repeating HTTP statuses.
 
-### 8.1. Dấu hiệu bị response buffering
+### 8.1. Signs of response buffering
 
 Origin log:
 
 ~~~text
-00:00 gửi event percent=10
-00:01 gửi event percent=20
-00:02 gửi comment keep-alive
-00:03 gửi event complete
+00:00 sent event percent=10
+00:01 sent event percent=20
+00:02 sent comment keep-alive
+00:03 sent event complete
 ~~~
 
 Client log:
 
 ~~~text
-00:03 nhận percent=10, percent=20 và complete gần như cùng lúc
+00:03 received percent=10, percent=20, and complete almost simultaneously
 ~~~
 
-Một nghi vấn hợp lý là có buffering giữa origin và client, nhưng không nên khẳng định **chỉ proxy** gây ra. Có thể framework, output encoding, compression, client parser hoặc thiết bị mạng gom dữ liệu. Cần đo tại từng hop.
+Buffering between origin and client is a reasonable suspicion, yet do not assert **only the proxy** caused it. Frameworks, output encoding, compression, client parsers, or network appliances can also coalesce data. Measure at each hop.
 
-### 8.2. Những điều kiện để SSE có độ trễ thấp
+### 8.2. Prerequisites for low-latency SSE
 
-1. Origin phát dữ liệu đúng định dạng `text/event-stream` và flush theo ý định.
-2. Response không bị middleware gom hết trước khi gửi.
-3. Gateway/edge có policy streaming phù hợp, không buffer toàn body.
-4. Không áp dụng compression/buffering không phù hợp khiến chunk bị trì hoãn quá lâu.
-5. Idle timeout đủ cho những khoảng giữa các event; heartbeat không thay thế timeout policy.
-6. Client đọc stream/event parser theo từng phần; không gọi API đòi nhận hết body trước.
-7. Khi client ngắt, cancellation và cleanup của origin/proxy được xử lý.
+1. Origin emits valid `text/event-stream` formatting and flushes intentionally.
+2. Response is not held completely by middleware before sending.
+3. Gateways/edges apply streaming policies without full-body buffering.
+4. Compression/buffering does not delay small chunks overly long.
+5. Idle timeouts exceed intervals between events; heartbeats do not replace timeout policy.
+6. Clients read streams/events incrementally rather than calling APIs waiting for full body EOF.
+7. When clients disconnect, origin/proxy cancellation and cleanup run properly.
 
-**`Cache-Control: no-cache` không thay thế bước 3.** Nó điều khiển cache semantics chứ không phải cấu hình flush buffer ở mọi reverse proxy.
+**`Cache-Control: no-cache` does not replace step 3.** It governs cache semantics, not buffer-flush settings on every reverse proxy.
 
-### 8.3. Timeout và heartbeat
+### 8.3. Timeouts and heartbeats
 
-Một SSE connection có thể tồn tại lâu. Nếu gateway có **idle timeout** ngắn hơn khoảng cách event, stream có thể bị cắt dù server dự định còn gửi thêm. Gửi comment heartbeat đôi khi giúp tạo activity, nhưng không giải quyết được **absolute request timeout** và cũng không bảo đảm mọi proxy chuyển heartbeat ngay nếu nó đang buffer.
+An SSE connection can stay open a long time. If a gateway's **idle timeout** is shorter than the gap between events, the stream can drop even though the server plans to send more. Sending comment heartbeats can generate activity, yet cannot defeat an **absolute request timeout**, nor guarantee every proxy forwards heartbeats promptly if it is buffering.
 
-### 8.4. SSE so với polling
+### 8.4. SSE compared to polling
 
-Long polling giữ một request chờ **một kết quả**, rồi thường hoàn tất response để client gọi lại. SSE giữ một response mở để phát **nhiều event**. Một gateway cho phép long polling không mặc nhiên hỗ trợ SSE latency tốt; cách xử lý body, flush và timeout khác nhau.
+Long polling holds a request waiting for **one result**, usually completing the response so the client polls again. SSE keeps one response open to push **multiple events**. A gateway configured for long polling does not automatically deliver low-latency SSE; body handling, flushing, and timeouts differ.
 
-## 9. gRPC và HTTP/2 streaming
+## 9. gRPC and HTTP/2 streaming
 
-gRPC tiêu chuẩn thường sử dụng HTTP/2 cho nhiều mô hình RPC, có thể unary, server-streaming, client-streaming hoặc bidirectional streaming. Streaming ở tầng ứng dụng cần được giữ qua gateway, không chỉ thấy URL `https://...`.
+Standard gRPC uses HTTP/2 for unary, server-streaming, client-streaming, and bidirectional streaming RPCs. Application-level streaming must be preserved across gateways, not merely seeing an `https://...` URL.
 
-### 9.1. Một RPC có trailers
+### 9.1. An RPC includes trailers
 
-Với một response gRPC:
+For a gRPC response:
 
 ~~~text
 HTTP/2 response field block:
@@ -500,37 +500,37 @@ Trailing fields:
   grpc-status: 0
 ~~~
 
-Đây là bản mô tả **logic**, không phải H1 text wire format. Khi application trả gRPC error, HTTP status `200` có thể vẫn xuất hiện, còn `grpc-status` ở trailers (hoặc response phù hợp) cho biết kết quả RPC.
+This is a **logical description**, not H1 text wire format. When an application returns a gRPC error, HTTP status `200` may still appear while `grpc-status` in trailers (or an appropriate response) conveys the RPC outcome.
 
-### 9.2. Response buffering phá server streaming thế nào?
+### 9.2. How response buffering breaks server streaming
 
-Origin gửi một gRPC message mỗi giây nhưng gateway chờ đến khi stream kết thúc mới trả DATA xuống client. Client không nhận được các thông báo realtime; nếu stream không kết thúc trong deadline, có thể timeout dù origin đã tạo kết quả trung gian.
+The origin emits one gRPC message per second, yet the gateway waits for stream end before flushing DATA to the client. The client receives no realtime messages; if the stream runs past the deadline, it can time out despite the origin producing intermediate results.
 
-Đối với bidirectional streaming, gateway còn phải cho phép dữ liệu chảy **hai chiều độc lập** và áp backpressure/cancellation tương ứng. Chỉ tối ưu response buffering không đủ nếu request body bị gom toàn bộ.
+For bidirectional streaming, the gateway must also allow data to flow **independently in both directions** with proper backpressure and cancellation. Tuning response buffering alone fails if the request body is buffered in full.
 
-### 9.3. Trailers và protocol conversion
+### 9.3. Trailers and protocol conversion
 
-Nếu một proxy hạ H2 gRPC sang H1 mà không có cơ chế tương thích được hỗ trợ, nó có thể không giữ framing/messages/trailers đúng. Không tự giả định `HTTP/1.1` upstream đủ cho mọi gRPC API chỉ vì proxy có hỗ trợ “HTTP reverse proxy”.
+If a proxy downgrades H2 gRPC to H1 without a supported compatibility mechanism, it can drop framing, messages, or trailers. Never assume `HTTP/1.1` upstream suffices for gRPC APIs merely because the proxy advertises "HTTP reverse proxy" support.
 
-Với gRPC, cần kiểm tra:
+For gRPC, verify:
 
-- **HTTP/2 support** trên hop bắt buộc.
-- Content type và gRPC message framing.
-- Trailing metadata (`grpc-status`, `grpc-message` khi có).
+- **HTTP/2 support** on required hops.
+- Content type and gRPC message framing.
+- Trailing metadata (`grpc-status`, `grpc-message` when present).
 - Stream cancellation, flow control, deadlines/`grpc-timeout`.
-- Giới hạn kích thước message và quyền thực thi RPC.
+- Message size limits and RPC authorization.
 
-### 9.4. Unary gRPC và streaming gRPC không có cùng yêu cầu latency
+### 9.4. Unary gRPC and streaming gRPC have different latency needs
 
-Unary request/response hoàn tất sau một message; việc buffer nhỏ để phân tích không nhất thiết thay trải nghiệm nhiều. Nhưng với server/bidi streaming, tổng thời gian tới **message đầu tiên** thường quan trọng không kém thời gian hoàn tất call.
+A unary request/response finishes in one message; small buffering for inspection may barely affect experience. For server/bidi streaming, however, time to the **first message** is often as vital as total call completion time.
 
-## 10. WebSocket: upgraded connection không phải response body thường
+## 10. WebSocket: upgraded connections are not ordinary response bodies
 
-WebSocket cung cấp kết nối trao đổi message hai chiều, thường bắt đầu bằng HTTP handshake nhưng **không được coi là một HTTP response hữu hạn để đệm toàn bộ**.
+WebSocket provides bidirectional message exchange, typically starting with an HTTP handshake, yet **must never be treated as a finite HTTP response to buffer in full**.
 
 ### 10.1. HTTP/1.1 Upgrade
 
-Handshake WebSocket H1 có thể như:
+An H1 WebSocket handshake can look like:
 
 ~~~http
 GET /chat HTTP/1.1
@@ -542,7 +542,7 @@ Sec-WebSocket-Version: 13
 
 ~~~
 
-Nếu được chấp nhận theo chuẩn:
+When accepted per standard:
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -552,27 +552,27 @@ Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 
 ~~~
 
-Sau handshake, các WebSocket frames/messages không phải một H1 response body tiếp tục theo `Content-Length` hoặc `Transfer-Encoding: chunked`. Gateway cần hỗ trợ **tunnel/upgrade semantics**, message forwarding và connection lifecycle phù hợp.
+After the handshake, WebSocket frames/messages are not an H1 response body delimited by `Content-Length` or `Transfer-Encoding: chunked`. The gateway must support **tunnel/upgrade semantics**, message forwarding, and appropriate connection lifecycles.
 
-### 10.2. HTTP/2 và HTTP/3 WebSocket
+### 10.2. HTTP/2 and HTTP/3 WebSocket
 
-HTTP/2 dùng cơ chế **extended CONNECT** khi được hỗ trợ theo RFC 8441; HTTP/3 có cơ chế tương ứng theo RFC 9220. Không được sao chép `Connection: Upgrade` từ H1 sang field block H2/H3, vì các field connection-specific H1 bị cấm ở đó.
+HTTP/2 uses **extended CONNECT** when supported per RFC 8441; HTTP/3 uses its counterpart per RFC 9220. Never copy `Connection: Upgrade` from H1 into H2/H3 field blocks, as H1 connection-specific fields are forbidden there.
 
-### 10.3. Buffering và độ trễ WebSocket
+### 10.3. Buffering and WebSocket latency
 
-Một gateway có thể buffer frames theo network backpressure, nhưng không thể chờ “toàn bộ WebSocket response” trước khi gửi vì một kết nối WebSocket có thể tồn tại rất lâu. Cần kiểm tra:
+A gateway may buffer frames briefly under network backpressure, yet cannot wait for "the entire WebSocket response" before sending because WebSocket connections are long-lived. Verify:
 
-- Hỗ trợ handshake/tunnel ở từng hop.
-- Ping/pong hoặc cơ chế heartbeat và idle timeouts.
-- Backpressure, max frame/message size và cancellation.
-- Load-balancer stickiness/routing nếu trạng thái phiên nằm ở một backend.
-- Graceful shutdown và cách xử lý client reconnect.
+- Handshake/tunnel support at each hop.
+- Ping/pong or heartbeats and idle timeouts.
+- Backpressure, max frame/message size, and cancellation.
+- Load-balancer stickiness/routing if session state lives on one backend.
+- Graceful shutdown and client reconnection handling.
 
-**SSE, gRPC streaming và WebSocket không cùng framing/semantics**; lựa chọn tối ưu buffering phải phù hợp từng loại protocol.
+**SSE, gRPC streaming, and WebSocket have distinct framing and semantics**; buffering optimization must fit each protocol.
 
-## 11. Response compression, body transformation và buffering
+## 11. Response compression, body transformation, and buffering
 
-### 11.1. Content-Encoding và Transfer-Encoding
+### 11.1. Content-Encoding and Transfer-Encoding
 
 ~~~http
 HTTP/1.1 200 OK
@@ -582,28 +582,28 @@ Transfer-Encoding: chunked
 
 ~~~
 
-`Content-Encoding: gzip` mô tả representation content đã được nén; `Transfer-Encoding: chunked` mô tả cách đóng khung message H1 ở hop này. Một proxy **dechunk** content để chuyển sang H2 vẫn có thể giữ byte gzip nguyên vẹn, khi ấy `Content-Encoding` còn đúng.
+`Content-Encoding: gzip` describes compressed representation content; `Transfer-Encoding: chunked` describes H1 message framing on this hop. A proxy **dechunking** content for H2 can leave gzip bytes untouched, keeping `Content-Encoding` valid.
 
-Nếu proxy **giải nén**, **thay đổi body** hoặc **nén lại**, nó phải cập nhật metadata liên quan, ví dụ `Content-Encoding`, `Content-Length` nếu có, validators, phạm vi byte ranges và cache rules khi phù hợp. Không gửi `Content-Length` cũ khi byte content đã thay đổi.
+If the proxy **decompresses**, **modifies the body**, or **recompresses**, it must update related metadata—such as `Content-Encoding`, `Content-Length` if present, validators, byte ranges, and cache rules where applicable. Never send an old `Content-Length` after content bytes changed.
 
-### 11.2. Nén theo dòng có thể giữ hoặc làm tăng latency
+### 11.2. Streaming compression can add or hold latency
 
-Một encoder gzip có thể nhận các chunk nhỏ nhưng **chưa phát output ngay**, vì đang gom dữ liệu để đạt tỷ lệ nén tốt. Nếu ứng dụng SSE cần realtime, phải xem có cơ chế streaming compression/flush phù hợp hoặc cân nhắc không nén theo chính sách sản phẩm.
+A gzip encoder can accept small chunks yet **withhold output temporarily** while accumulating bytes for better compression ratios. If an SSE app needs realtime delivery, verify streaming compression/flush support or consider disabling compression per product policy.
 
-Không khẳng định “gzip luôn cấm streaming”: nén **có thể** được thực hiện theo dòng khi encoder và gateway hỗ trợ flush đúng. Vấn đề là **buffering policy của implementation**.
+Do not claim "gzip always forbids streaming": compression **can** stream when encoder and gateway support proper flushing. The issue is **the implementation's buffering policy**.
 
-### 11.3. Transforms đòi đọc toàn body
+### 11.3. Transforms requiring the entire body
 
-Ví dụ:
+Examples:
 
-- Chuyển một JSON array rất lớn thành định dạng khác bằng thư viện chỉ hỗ trợ parse toàn bộ.
-- Tính một chữ ký/checksum cho body và chỉ công bố dữ liệu khi hoàn tất kiểm tra.
-- Thay các chuỗi trong body hoặc áp template trên toàn representation.
-- Phân tích DLP/malware khi policy bắt buộc có kết quả **trước khi gửi byte ra ngoài**.
+- Converting a huge JSON array into another format using a whole-document parser.
+- Computing a body signature/checksum and publishing data only after verification passes.
+- Performing string substitutions or templating across the whole representation.
+- Running DLP/malware inspection where policy mandates a verdict **before releasing any bytes**.
 
-Những tác vụ này có thể làm **streaming end-to-end không còn khả thi** nếu không có một thiết kế streaming algorithm hoặc bước staging/commit riêng. Cần ghi rõ trong hợp đồng API thay vì khẳng định mọi endpoint hỗ trợ chunked là realtime.
+Such tasks can make **end-to-end streaming infeasible** without streaming algorithms or separate staging/commit steps. Document this in the API contract rather than assuming any chunked endpoint is realtime.
 
-### 11.4. `Accept-Encoding`, `Vary` và cache
+### 11.4. `Accept-Encoding`, `Vary`, and caching
 
 ~~~http
 GET /docs HTTP/1.1
@@ -620,15 +620,15 @@ Cache-Control: public, max-age=120
 
 ~~~
 
-Nếu proxy chọn representation khác theo `Accept-Encoding`, cache phải tuân thủ `Vary` và metadata. **Buffering không tự đồng nghĩa caching**, và nén body không cấp quyền chia sẻ response của user khác.
+If a proxy picks different representations by `Accept-Encoding`, caches must obey `Vary` and metadata. **Buffering does not imply caching**, and compressing bodies never grants permission to share another user's response.
 
-## 12. Retry, failover và tính đúng đắn khi body đang truyền
+## 12. Retries, failover, and correctness when bodies are in flight
 
-Một proxy giữ toàn request body có thể có dữ liệu để **tái gửi upstream** nếu lựa chọn lại backend. Nhưng việc **có byte body để replay** không làm một request **an toàn để chạy lại**.
+A proxy buffering the full request body holds the bytes needed to **resend upstream** when selecting another backend. Yet **having body bytes to replay** does not make a request **safe to re-execute**.
 
-### 12.1. GET khác POST có tác dụng phụ
+### 12.1. GET differs from side-effectful POST
 
-Với `GET`, retry có thể hợp lệ trong điều kiện protocol và policy thích hợp. Với:
+For `GET`, retries can be valid under appropriate protocol and policy conditions. For:
 
 ~~~http
 POST /payments HTTP/1.1
@@ -639,225 +639,225 @@ Content-Length: 17
 {"amountCents":1}
 ~~~
 
-Nội dung minh họa JSON trên thực tế gồm 17 byte ASCII; `Content-Length` phải phản ánh đúng byte content khi tạo message wire.
+This illustrative JSON payload is 17 ASCII bytes; `Content-Length` must match actual content bytes on the wire.
 
-Nếu gateway đã gửi body tới backend A rồi timeout, backend A **có thể đã commit** trước khi response mất. Gateway không được tự phát lại tới B chỉ vì request body vẫn có trong buffer. Cần **idempotency contract**, transaction deduplication, trạng thái giao dịch và retry budget.
+If a gateway sent the body to backend A and timed out, backend A **may have committed** before the response was lost. The gateway must not blindly replay to B simply because the body sits in its buffer. You need an **idempotency contract**, transaction deduplication, transaction status, and a retry budget.
 
-### 12.2. Retry trước khi gửi upstream khác retry sau khi gửi
+### 12.2. Retrying before upstream send vs after send
 
-| Trạng thái | Khả năng retry | Cần xét |
+| State | Retry possibility | Considerations |
 |---|---|---|
-| Proxy chưa gửi request tới bất kỳ upstream nào | Có thể chọn upstream khác theo policy | Deadline, method, auth, health |
-| Proxy đã gửi một phần request body | Nguy cơ side effect/partial handling | Semantics method, idempotency, stream reset |
-| Proxy đã gửi hết request, chưa nhận response | **Không suy thất bại nghiệp vụ** | Có thể đã commit |
-| Proxy đã gửi response headers/body tới client | Không thể tùy tiện đổi response status | Client đã thấy byte/status, cần ứng xử stream error |
-| Client đã ngắt kết nối | Backend có thể vẫn chạy | Cancellation/transaction state |
+| Proxy has not sent request to any upstream yet | May select another upstream per policy | Deadlines, method, auth, health |
+| Proxy already sent part of request body | Risk of side effects / partial handling | Method semantics, idempotency, stream reset |
+| Proxy sent full request, no response yet | **Do not assume business failure** | May have committed |
+| Proxy already sent response headers/body to client | Cannot arbitrarily change response status | Client already saw status/bytes; handle stream error |
+| Client disconnected | Backend may still be running | Cancellation / transaction state |
 
-### 12.3. Response buffering và khả năng đổi status
+### 12.3. Response buffering and ability to change status
 
-Nếu proxy **chưa gửi bất kỳ response bytes** xuống client, nó có thể có cơ hội tạo một `502`/`504` thay cho một upstream response thất bại, theo protocol và policy. Nhưng khi đã **commit status/headers** rồi gửi vài body chunks, nó thường **không thể quay lại đổi `200` thành `502`** trên cùng response. Lúc đó chỉ có thể kết thúc/reset stream hoặc báo lỗi theo một cơ chế ứng dụng đã định.
+If a proxy **has not sent any response bytes** to the client yet, it can emit `502`/`504` in place of a failed upstream response per protocol and policy. Once it **commits status/headers** and sends body chunks, however, it generally **cannot go back and turn `200` into `502`** on the same response. At that point it can only close/reset the stream or signal an application-defined error.
 
-### 12.4. Request buffering có thể che lỗi phía origin
+### 12.4. Request buffering can mask origin failures
 
-Client upload xong một tệp lớn tới edge, rồi edge phát hiện không có upstream healthy và trả `503`. Từ góc nhìn client đã tốn băng thông upload, nhưng origin chưa thấy byte nào. Nếu upload kéo dài, cân nhắc **early upstream availability checks** hoặc hợp đồng upload resumable để giảm chi phí, nhưng đừng bỏ qua tính đúng đắn/giới hạn của chính sách body inspection.
+A client finishes uploading a huge file to the edge, only for the edge to discover no healthy upstream exists and return `503`. The client spent upload bandwidth even though the origin saw zero bytes. For long uploads, consider **early upstream availability checks** or resumable upload contracts to save cost—without weakening required body-inspection correctness/limits.
 
-### 12.5. Retry storms và nhân bội lưu lượng
+### 12.5. Retry storms and traffic amplification
 
-Khi cả client, CDN và gateway đều retry cùng một thao tác do timeout, lưu lượng thực thi có thể **nhân nhiều lần**. Với streaming và upload lớn, retransmission/retry còn tốn nhiều băng thông và disk I/O. Cần phối hợp retry count, timeout, jitter/backoff và idempotency xuyên các tầng; đừng để một proxy buffer body rồi tự retry vô hạn.
+When client, CDN, and gateway all retry the same operation on timeout, execution traffic can **multiply severalfold**. For streaming and large uploads, retries also burn bandwidth and disk I/O. Coordinate retry counts, timeouts, jitter/backoff, and idempotency across layers; never let a body-buffering proxy retry endlessly.
 
-## 13. Kích thước buffer, concurrency, deadline và timeout
+## 13. Buffer sizes, concurrency, deadlines, and timeouts
 
-### 13.1. Một buffer nhỏ nhân với nhiều request vẫn có thể rất lớn
+### 13.1. A small per-request buffer multiplied by high concurrency still grows huge
 
-Giả sử mỗi request được phép giữ tối đa **2 MiB trong memory** và gateway có **10.000 request đồng thời** đang đạt ngưỡng. Chỉ riêng phần buffer có thể cần khoảng **20.000 MiB** (xấp xỉ 19,5 GiB), chưa tính object overhead, TLS buffers, connection pools, cache và GC.
+Suppose each request may buffer up to **2 MiB in memory**, and a gateway handles **10,000 concurrent requests** hitting that limit. Buffers alone would require roughly **20,000 MiB** (~19.5 GiB), before counting object overhead, TLS buffers, connection pools, caches, and GC.
 
-Đây là **ước lượng năng lực bộ nhớ trong một kịch bản cực hạn**, không phải số liệu thực của phần mềm proxy nào. Mục đích là cho thấy cần đồng thời xét:
+This is a **capacity estimate for an extreme scenario**, not measurements of a specific proxy product. The point is to manage jointly:
 
 - Per-request body/buffer limit.
 - Maximum concurrent requests/streams.
-- Memory budget cho toàn process.
-- Disk-spill threshold và quota cho temporary files.
-- Backpressure khi tới hạn mức, không tiếp tục nhận vô hạn.
-- Worker pool và event-loop blocking.
+- Process-wide memory budget.
+- Disk-spill thresholds and temporary file quotas.
+- Backpressure at limits instead of accepting unboundedly.
+- Worker pools and event-loop blocking.
 
-### 13.2. Memory buffering so với disk spooling
+### 13.2. Memory buffering versus disk spooling
 
-| Chiến lược | Lợi điểm | Hạn chế và rủi ro |
+| Strategy | Benefits | Limitations and risks |
 |---|---|---|
-| Giữ body nhỏ trong RAM | Tránh disk I/O, đơn giản cho transform | Dễ tăng RSS/GC khi concurrency cao |
-| Spill body lớn xuống disk | Giảm peak memory | Disk quota, cleanup, I/O, lộ dữ liệu tạm |
-| Stream với bounded queue | Hạn chế bộ nhớ, độ trễ sớm | Phải xử lý backpressure, errors và cancellation |
-| Full-body staging/quarantine | Kiểm tra trước khi công bố | Tăng độ trễ, dung lượng tạm, yêu cầu retention |
-| Chunked application upload sessions | Cho phép resume/checkpoint theo nghiệp vụ | Phức tạp hơn, cần idempotency và integrity |
+| Hold small bodies in RAM | Avoids disk I/O, simple for transforms | High RSS/GC under high concurrency |
+| Spill large bodies to disk | Caps peak memory | Disk quota, cleanup, I/O, temp data exposure |
+| Stream with bounded queue | Caps memory, low initial latency | Must handle backpressure, errors, cancellation |
+| Full-body staging/quarantine | Inspects before publishing | Adds latency, temp storage, retention needs |
+| Chunked app upload sessions | Supports business resume/checkpoints | Higher complexity; needs idempotency and integrity |
 
-Một hệ thống có thể kết hợp các chiến lược theo kích thước, media type, client identity và route. **Không dùng công tắc “buffer on/off” duy nhất để thay một chính sách tài nguyên đa chiều.**
+Systems can combine strategies by size, media type, client identity, and route. **Never rely on a single "buffer on/off" toggle to replace a multi-dimensional resource policy.**
 
-### 13.3. Những loại timeout phải tách riêng
+### 13.3. Timeout types that must be separated
 
-| Timeout / deadline | Bảo vệ giai đoạn nào? | Triệu chứng khi quá ngắn |
+| Timeout / deadline | Phase protected | Symptom if too short |
 |---|---|---|
-| Client header read timeout | Nhận request headers | Client bị ngắt trước body |
-| Request body idle/read timeout | Nhận body từ client | Upload chậm bị cắt |
-| Upstream connect timeout | Mở TCP/QUIC connection | Gateway lỗi khi backend chậm kết nối |
-| Upstream TLS handshake timeout | Thiết lập TLS/mTLS upstream | Lỗi trước khi có upstream HTTP response |
-| Upstream response-header timeout | Chờ headers/status | Có thể `504` dù upload đã xong |
-| Response body idle timeout | Chờ chunk/event tiếp theo | SSE/gRPC stream bị cắt giữa chừng |
-| Absolute request deadline | Toàn vòng request | Dữ liệu vẫn đang chảy nhưng deadline hết |
-| Drain/shutdown deadline | Hoàn tất in-flight work | Stream reset hoặc request chưa hoàn tất |
+| Client header read timeout | Receiving request headers | Client cut off before body |
+| Request body idle/read timeout | Receiving body from client | Slow uploads cut off |
+| Upstream connect timeout | Opening TCP/QUIC connection | Gateway errors when backend is slow to accept |
+| Upstream TLS handshake timeout | Establishing upstream TLS/mTLS | Fails before upstream HTTP response |
+| Upstream response-header timeout | Waiting for headers/status | May emit `504` even after upload finished |
+| Response body idle timeout | Waiting for next chunk/event | SSE/gRPC stream cut mid-stream |
+| Absolute request deadline | Whole request lifecycle | Fails even while data is still flowing |
+| Drain/shutdown deadline | Finishing in-flight work | Stream reset or incomplete requests |
 
-Một heartbeat có thể tránh **idle timeout** nếu thật sự đi qua mọi hop; nó **không vượt qua absolute deadline**. Đừng tăng mọi timeout vô hạn chỉ để SSE sống lâu, vì connection leaks và tài nguyên bị giữ cũng cần giới hạn.
+A heartbeat can satisfy **idle timeouts** if it genuinely crosses every hop; it **never bypasses an absolute deadline**. Never raise all timeouts endlessly just to keep SSE alive, because leaked connections and held resources still need bounds.
 
-### 13.4. Buffering tác động tới kết nối upstream
+### 13.4. Buffering affects upstream connections
 
-Khi proxy buffer request, nó có thể trì hoãn việc mở kết nối backend đến khi nhận xong body. Khi stream request, nó có thể giữ upstream connection/stream trong toàn thời gian client upload. Điều này ảnh hưởng pool saturation và số request đồng thời mà backend có thể phục vụ.
+When a proxy buffers requests, it can delay opening backend connections until the body completes. When it streams requests, it may hold an upstream connection/stream open for the full client upload duration. That impacts pool saturation and backend concurrency.
 
-Một client chậm gửi payload khiến **slow upload** kéo dài; buffering ở edge có thể giúp backend không bị giữ kết nối, nhưng chuyển gánh nặng sang edge. Cần body-rate/timeouts, concurrency quota và backpressure ở **đúng tầng**.
+A slow-sending client creates a **slow upload**; edge buffering shields the backend from holding connections, yet shifts the load onto the edge. Enforce body-rate/timeouts, concurrency quotas, and backpressure at the **right layers**.
 
-## 14. Đo đạc: biết chunk bị giữ ở đâu
+## 14. Instrumentation: locating where chunks are held
 
-### 14.1. Những chỉ số nên có
+### 14.1. Useful metrics to collect
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `request_bytes_received` | Byte proxy đã nhận từ client |
-| `request_bytes_sent_upstream` | Byte proxy đã gửi tới upstream |
-| `response_bytes_received_upstream` | Byte proxy đã nhận từ origin |
-| `response_bytes_sent_downstream` | Byte proxy đã gửi tới client |
-| `first_request_byte_at_origin` | Mốc backend bắt đầu nhận body |
-| `first_response_header_at_edge` | Mốc edge nhận/gửi response headers, cần phân biệt hai sự kiện |
-| `first_response_body_byte_at_client` | Mốc client nhận byte body đầu |
-| `stream_chunk_delay` | Chênh lệch producer phát chunk và consumer nhận |
-| `buffer_occupancy / spills` | Dung lượng đang giữ trong memory/disk |
-| `client_cancellations` | Số client disconnect/reset |
-| `upstream_resets / timeouts` | Lỗi stream/connection/upstream |
+| `request_bytes_received` | Bytes received by proxy from client |
+| `request_bytes_sent_upstream` | Bytes sent by proxy to upstream |
+| `response_bytes_received_upstream` | Bytes received by proxy from origin |
+| `response_bytes_sent_downstream` | Bytes sent by proxy to client |
+| `first_request_byte_at_origin` | Timestamp when backend began receiving body |
+| `first_response_header_at_edge` | Timestamp when edge received/sent response headers (distinguish the two events) |
+| `first_response_body_byte_at_client` | Timestamp when client received first body byte |
+| `stream_chunk_delay` | Gap between producer emitting chunk and consumer receiving it |
+| `buffer_occupancy / spills` | Volume currently held in memory/disk |
+| `client_cancellations` | Count of client disconnects/resets |
+| `upstream_resets / timeouts` | Stream/connection/upstream errors |
 
-Các tên ở bảng là **tên metric minh họa**, không phải metric mặc định của một phần mềm cụ thể. Khi thiết kế telemetry, gắn route, method, status, protocol và hop identity phù hợp nhưng tránh cardinality quá lớn (ví dụ tạo một metric label cho từng user token).
+Metric names in the table are **illustrative names**, not defaults of any specific product. Attach route, method, status, protocol, and hop labels carefully while avoiding high-cardinality explosions (like a label per user token).
 
-### 14.2. Timeline chẩn đoán một SSE stream
+### 14.2. Diagnostic timeline for an SSE stream
 
 ~~~text
-Origin tạo event A          00:01.000
-Gateway nhận event A        00:01.005
-Edge nhận event A           00:01.010
-Client nhận event A         00:06.000
+Origin creates event A      00:01.000
+Gateway receives event A    00:01.005
+Edge receives event A       00:01.010
+Client receives event A     00:06.000
 
-Origin tạo event B          00:02.000
-Gateway nhận event B        00:02.005
-Edge nhận event B           00:02.010
-Client nhận event B         00:06.000
+Origin creates event B      00:02.000
+Gateway receives event B    00:02.005
+Edge receives event B       00:02.010
+Client receives event B     00:06.000
 ~~~
 
-Trong kịch bản minh họa, khoảng trễ tập trung **sau khi edge nhận bytes**. Hãy xem policy buffering/flush ở edge, mạng edge→client và consumer client; chưa có căn cứ đổ lỗi cho origin.
+In this illustrative scenario, the delay sits **after the edge received the bytes**. Inspect edge buffering/flush policy, the edge→client network, and the client consumer; there is no evidence blaming the origin.
 
-Nếu gateway nhận cả hai event **cùng lúc lúc 00:06**, điểm nghi vấn chuyển sang origin→gateway hoặc application output trước gateway.
+If the gateway received both events **together at 00:06**, suspicion shifts to origin→gateway or application output before the gateway.
 
-### 14.3. Dùng curl để xem dòng dữ liệu
+### 14.3. Using curl to observe streams
 
-Các lệnh dưới đây là **ví dụ tham khảo, không được thực thi**:
+The commands below are **reference examples, not executed here**:
 
 ~~~bash
-# Quan sát HTTP headers/status và các mốc tổng thể.
+# Inspect HTTP headers/status and overall timings.
 curl -v https://api.example/events
 
-# -N / --no-buffer tắt buffering của chính curl đối với stdout.
+# -N / --no-buffer disables curl's own stdout buffering.
 curl -N https://api.example/events
 
-# Xem các mốc kết nối/TLS/response đầu và tổng thời gian.
+# View connection/TLS/first-response and total timings.
 curl -o /dev/null -sS \
   -w 'connect=%{time_connect} tls=%{time_appconnect} first=%{time_starttransfer} total=%{time_total}\n' \
   https://api.example/health
 
-# Test H2 khi curl build có hỗ trợ.
+# Test H2 when curl build supports it.
 curl --http2 -v https://api.example/events
 
-# Chỉ test H3 khi curl build có support và hạ tầng cho QUIC/UDP.
+# Test H3 only when curl build supports it and infra allows QUIC/UDP.
 curl --http3 -v https://api.example/events
 ~~~
 
-**`curl -N` chỉ tắt buffering output phía curl**, không ép CDN/gateway ngừng buffer. Các mốc `time_starttransfer`/`time_total` không thay thế được đo từng SSE event. Với stream không kết thúc, `time_total` chỉ có khi lệnh kết thúc hoặc bị ngắt.
+**`curl -N` only disables output buffering inside curl**, not forcing CDNs or gateways to stop buffering. `time_starttransfer`/`time_total` do not replace per-event SSE measurement. For open-ended streams, `time_total` appears only when the command stops or is aborted.
 
-Không dùng endpoint thật có token nhạy cảm trong dòng lệnh được chia sẻ; che secrets trong terminal logs và CI artifacts.
+Never run real endpoints with sensitive tokens in shared terminals; redact secrets in terminal logs and CI artifacts.
 
-### 14.4. Không chỉ đọc một HTTP status
+### 14.4. Do not read just an HTTP status
 
-Client thấy `200 OK` nhưng body chưa có event trong 60 giây. Có thể:
+Client sees `200 OK`, yet no body events arrive for 60 seconds. Possible causes:
 
-- Origin gửi headers sớm nhưng chưa sinh content.
-- Origin sinh content nhưng framework chưa flush.
-- Response compressor chưa phát output.
-- Gateway hoặc CDN đang buffer.
-- Client đọc theo `bodyAsString()`/`readAllBytes()` và đợi EOF.
-- Một timeout/stream error ở downstream chưa được báo theo cách UI quan sát.
+- Origin sent headers early before generating content.
+- Origin generated content without framework flushing.
+- Response compressor withheld output.
+- Gateway or CDN is buffering.
+- Client calls `bodyAsString()`/`readAllBytes()` and waits for EOF.
+- A downstream timeout/stream error was not surfaced in the UI.
 
-**Kết luận cần dựa trên timestamp của bytes**, không chỉ “request trả 200”.
+**Conclusions must rely on byte timestamps**, not just "the request returned 200."
 
-## 15. Bảo mật, dữ liệu tạm và ranh giới tin cậy của buffering
+## 15. Security, temporary data, and buffering trust boundaries
 
-### 15.1. Quét body trước khi forward: chính sách fail-open hay fail-closed?
+### 15.1. Scanning bodies before forwarding: fail-open or fail-closed?
 
-Khi WAF/antivirus không hoàn thành kiểm tra do timeout hoặc file quá lớn, có hai chính sách vận hành khác nhau:
+When WAF/antivirus inspection fails to finish due to timeout or oversized files, two operational policies exist:
 
-- **Fail-closed:** từ chối hoặc cô lập request thay vì đưa body chưa được kiểm tra tới service nhạy cảm.
-- **Fail-open:** cho đi tiếp trong một điều kiện có chủ đích, nếu mức độ rủi ro sản phẩm cho phép.
+- **Fail-closed:** reject or quarantine the request rather than sending an uninspected body to sensitive services.
+- **Fail-open:** permit forwarding under deliberate conditions if product risk tolerance allows.
 
-Không được mô tả “bật WAF” như bảo đảm đã kiểm tra **toàn body** nếu WAF chỉ inspect tới một giới hạn và sau đó có thể bypass. Cần công bố/kiểm thử xử lý oversize, timeout, streaming body và encoding.
+Never claim "WAF is enabled" as proof the **entire body** was scanned if the WAF only inspects up to a byte cap and bypasses beyond it. Document and test oversize handling, timeouts, streaming bodies, and encodings.
 
-### 15.2. DoS qua upload lớn hoặc rất chậm
+### 15.2. DoS via huge or very slow uploads
 
-Attacker có thể gửi nhiều request body lớn, không biết trước length hoặc gửi cực chậm để giữ kết nối. Bảo vệ cần gồm:
+Attackers can send large bodies of unknown length or trickle bytes extremely slowly to pin connections. Defenses include:
 
-1. Maximum request body size theo route.
-2. Header size/time limits và body read deadlines.
-3. Concurrency quota trước khi cấp nhiều RAM/disk.
-4. Bounded buffering và backpressure.
-5. Authentication/rate limiting bằng nguồn dữ liệu đáng tin.
-6. Cleanup temporary files khi client disconnect/timeout/error.
-7. Monitoring disk/memory pressure, reject trước khi làm cạn tài nguyên.
+1. Per-route maximum request body sizes.
+2. Header size/time limits and body read deadlines.
+3. Concurrency quotas before allocating large RAM/disk buffers.
+4. Bounded buffering and backpressure.
+5. Authentication/rate limiting driven by trustworthy sources.
+6. Temporary file cleanup on client disconnect/timeout/error.
+7. Monitoring disk/memory pressure and rejecting before exhaustion.
 
-### 15.3. Dữ liệu cá nhân trong temporary buffers
+### 15.3. Personal data in temporary buffers
 
-Body có thể chứa PII, session token, tệp doanh nghiệp, credentials hoặc thông tin thanh toán. Nếu proxy spill xuống disk:
+Bodies can hold PII, session tokens, business files, credentials, or payment data. If a proxy spills to disk:
 
-- Phân quyền thư mục/file chỉ cho process được phép.
-- Cân nhắc mã hóa, disk lifecycle và log redaction theo chính sách.
-- Xóa file khi request kết thúc/lỗi, có cơ chế cleanup sau crash.
-- Không ghi nguyên payload vào access log hoặc tracing spans.
-- Giới hạn thời gian lưu và nơi sao lưu/thu thập tạm.
+- Restrict directory/file permissions solely to the proxy process.
+- Consider encryption, disk lifecycle, and log redaction per policy.
+- Delete files upon request completion/error, plus crash recovery cleanup.
+- Never log raw payloads in access logs or tracing spans.
+- Limit retention duration and exclude temp folders from unintended backups/collection.
 
-**Buffering là một quyết định xử lý dữ liệu**, không chỉ là tuning hiệu năng.
+**Buffering is a data-handling decision**, not merely performance tuning.
 
-### 15.4. Thông tin do proxy khai không chứng minh đã quét body
+### 15.4. Proxy-declared fields do not prove body scanning
 
-Một field tùy biến:
+A custom field:
 
 ~~~http
 X-Body-Scanned: true
 ~~~
 
-không tự mang bằng chứng WAF đã kiểm tra toàn body nếu client Internet có thể gửi nó. Trusted edge phải xóa metadata không được phép, thực hiện kiểm tra thật và truyền assertion qua kênh được xác thực theo hợp đồng. **Không dùng header tự khai để bỏ qua kiểm tra bảo mật.**
+is no proof a WAF scanned the entire body if Internet clients can send it. Trusted edges must strip unauthorized metadata, perform real inspection, and pass assertions over authenticated channels per contract. **Never trust self-declared headers to skip security checks.**
 
-### 15.5. Integrity khi chuyển đổi body
+### 15.5. Integrity during body transforms
 
-Nếu proxy giải nén, biến đổi hoặc phát lại body:
+If a proxy decompresses, transforms, or replays a body:
 
-- Đảm bảo byte content và `Content-Encoding`/`Content-Type` còn nhất quán.
-- Kiểm tra chữ ký nội dung/HMAC nếu ứng dụng dùng, tránh thay đổi body mà không cập nhật contract.
-- Không giữ `Content-Length` cũ nếu representation thay đổi.
-- Không bỏ trailers chứa thông tin cần thiết theo protocol.
-- Tránh parser desynchronization giữa H1 request framing và backend.
+- Keep content bytes consistent with `Content-Encoding`/`Content-Type`.
+- Verify content signatures/HMACs if used by the app; avoid altering bodies without updating the contract.
+- Never leave stale `Content-Length` values after changing the representation.
+- Never drop protocol-required trailers.
+- Prevent parser desynchronization between H1 request framing and backends.
 
-### 15.6. Không coi buffer là transaction
+### 15.6. Never mistake a buffer for a transaction
 
-Một proxy có thể đã lưu body thành công, nhưng điều đó không chứng minh backend đã **commit nghiệp vụ**. Ngược lại backend có thể commit trước khi proxy/client nhận response. Muốn đảm bảo exactly-once ở cấp nghiệp vụ cần thiết kế transaction/idempotency, không dựa vào buffering hay trạng thái kết nối.
+A proxy storing a body successfully does not prove the backend **committed business state**. Conversely, the backend can commit before proxy/client receives the response. Achieving business-level exactly-once guarantees requires transaction/idempotency design, not relying on buffering or connection state.
 
-## 16. Java 11: mô phỏng gom toàn body và chuyển từng chunk, không kết nối mạng
+## 16. Java 11: simulating full-body buffering vs chunk-by-chunk forwarding without network calls
 
-Ví dụ dưới đây chỉ dùng **`ByteArrayInputStream`, `ByteArrayOutputStream` và một callback** trong bộ nhớ. Nó cho thấy hai chính sách:
+The example below uses only **`ByteArrayInputStream`, `ByteArrayOutputStream`, and an in-memory callback**. It illustrates two policies:
 
-- **Buffer-all:** đọc hết body vào một mảng rồi mới đưa cho consumer.
-- **Incremental forwarding:** đọc một phần, chuyển ngay cho consumer, rồi mới đọc phần kế tiếp.
+- **Buffer-all:** read the entire body into an array before handing it to the consumer.
+- **Incremental forwarding:** read one piece, pass it to the consumer immediately, then read the next.
 
-Không có TCP, TLS, HTTP server, socket flush hoặc network I/O. Body nguồn đã nằm trong bộ nhớ để ví dụ chạy độc lập; **mục tiêu là minh họa thứ tự read/forward**, không đo latency thực tế.
+There is no TCP, TLS, HTTP server, socket flush, or network I/O. The source body already resides in memory so the example runs standalone; **the goal is showing read/forward ordering**, not measuring real latency.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -877,7 +877,7 @@ public final class HttpBufferingDemo {
         void onChunk(byte[] chunk) throws IOException;
     }
 
-    // Full buffering: consumer chỉ được gọi SAU KHI đọc hết input.
+    // Full buffering: consumer is called ONLY AFTER reading all input.
     static byte[] bufferAll(InputStream input) throws IOException {
         ByteArrayOutputStream accumulated = new ByteArrayOutputStream();
         byte[] chunk = new byte[CHUNK_SIZE];
@@ -886,7 +886,7 @@ public final class HttpBufferingDemo {
 
         while ((count = input.read(chunk)) != -1) {
             if (count == 0) {
-                continue; // chỉ là demo với in-memory stream
+                continue; // only for in-memory stream demo
             }
             if (received > MAX_BODY_BYTES - count) {
                 throw new IOException("Body exceeds demo limit");
@@ -897,7 +897,7 @@ public final class HttpBufferingDemo {
         return accumulated.toByteArray();
     }
 
-    // Incremental forwarding: consumer nhận từng chunk trước EOF.
+    // Incremental forwarding: consumer receives each chunk before EOF.
     static void forwardIncrementally(
         InputStream input,
         ChunkConsumer consumer
@@ -915,10 +915,10 @@ public final class HttpBufferingDemo {
             }
             received += count;
 
-            // Copy vì buffer đọc sẽ được tái sử dụng.
+            // Copy because the read buffer will be reused.
             byte[] chunk = Arrays.copyOf(buffer, count);
             consumer.onChunk(chunk);
-            // Với consumer thực, call có thể block để tạo backpressure.
+            // With a real consumer, this call can block for backpressure.
         }
     }
 
@@ -926,12 +926,12 @@ public final class HttpBufferingDemo {
         byte[] source =
             "hello---world".getBytes(StandardCharsets.UTF_8);
 
-        // Policy 1: nhận xong toàn body rồi mới chuyển.
+        // Policy 1: receive the whole body before forwarding.
         byte[] complete = bufferAll(new ByteArrayInputStream(source));
         System.out.println("Full body bytes = " + complete.length);
         // Full body bytes = 13
 
-        // Policy 2: chuyển cho consumer từng phần ngay khi đọc.
+        // Policy 2: pass each piece to consumer as soon as read.
         ByteArrayOutputStream destination = new ByteArrayOutputStream();
         AtomicInteger callbacks = new AtomicInteger();
         forwardIncrementally(
@@ -955,273 +955,275 @@ public final class HttpBufferingDemo {
 }
 ~~~
 
-### 16.1. Quan sát kết quả
+### 16.1. Observing the output
 
-Chương trình full-buffering tạo một byte array hoàn chỉnh **trước khi** gọi consumer giả lập. Nhánh incremental gọi callback sau mỗi lần đọc 4 byte (chunk cuối 1 byte); destination vẫn nhận **chính xác 13 byte giống nguồn**.
+The full-buffering routine creates one complete byte array **before** invoking any simulated consumer. The incremental branch fires the callback after each 4-byte read (1 byte on the final chunk); the destination still receives **the exact 13 bytes matching the source**.
 
-Kích thước 4 byte chỉ để dễ quan sát. Trong mạng thực, chunk sizes có thể bị thay đổi bởi TCP, TLS, H1 framing, H2 DATA frames, gateway buffers và scheduler; **đừng dùng `CHUNK_SIZE=4` làm mô hình tối ưu của proxy**.
+The 4-byte size is solely for easy observation. On real networks, chunk sizes shift across TCP, TLS, H1 framing, H2 DATA frames, gateway buffers, and schedulers; **never use `CHUNK_SIZE=4` as a proxy optimization model**.
 
-### 16.2. Những điều code không thể chứng minh
+### 16.2. What the code cannot prove
 
-- Không đo TTFB, latency hay thời điểm flush ngoài thực tế.
-- Không triển khai H1 `Transfer-Encoding`, H2/H3 frames/QUIC, ALPN hay TLS.
-- Không có WAF scanner, disk-spooling, bounded concurrent queue hoặc memory pressure thực tế.
-- Không có authentication, `Host`/`:authority`, routing hay retries.
-- Không có client disconnect, stream reset hoặc cancellable producer.
-- Không có body content do network đến chậm: `ByteArrayInputStream` đã chứa toàn nguồn.
-- Không có đảm bảo end-to-end khi một hop khác tự buffering.
+- Does not measure real TTFB, latency, or flush timing.
+- Does not implement H1 `Transfer-Encoding`, H2/H3 frames/QUIC, ALPN, or TLS.
+- Has no WAF scanner, disk spooling, bounded concurrent queues, or real memory pressure.
+- Has no authentication, `Host`/`:authority`, routing, or retries.
+- Has no client disconnect, stream reset, or cancellable producer.
+- Has no slow network body arrival: `ByteArrayInputStream` already holds all source bytes.
+- Gives no end-to-end guarantee if another hop buffers on its own.
 
-Muốn kiểm thử một hệ thống thật, cần **server/proxy/client**, metrics theo hop và các kịch bản stream có thời gian/flow control đo được; đó là bước kiểm thử triển khai riêng, không thực hiện trong ví dụ này.
+Testing a real system requires **server/proxy/client**, per-hop metrics, and streaming scenarios with measurable timing and flow control; that belongs to integration testing, outside this demo.
 
-## 17. Chẩn đoán thực tế: dấu hiệu và cách khoanh vùng hop gây trễ
+## 17. Real-world diagnostics: symptoms and isolating the delaying hop
 
-### 17.1. Bảng triệu chứng
+### 17.1. Symptom table
 
-| Triệu chứng | Khả năng cần kiểm tra | Bằng chứng nên thu thập |
+| Symptom | Possibilities to check | Evidence to gather |
 |---|---|---|
-| Browser upload xong, origin chưa thấy request | Request buffering tại edge/gateway, WAF scan | Bytes received/sent, upstream start timestamps |
-| Upload lớn nhận `413` | Limit ở CDN/gateway/origin | Component tạo 413, `Content-Length`, byte limit |
-| Upload chậm bị cắt giữa chừng | Body read idle timeout, quota, client network | Hop timeout, bytes received, reset reason |
-| `Expect: 100-continue` nhưng vẫn gửi body rồi lỗi | Interim 100 không phải final acceptance | Interim/final responses, application validation |
-| SSE events đến cùng lúc sau nhiều giây | Buffering/flush/compression/client parser | Timestamp event origin→gateway→edge→client |
-| SSE ngắt sau khoảng cố định | Idle timeout hoặc absolute deadline | Heartbeat visibility, timeout config |
-| gRPC client đợi tới stream end | Gateway buffer response hoặc H2/trailers mishandled | H2 DATA/trailers timing, `grpc-status` |
-| WebSocket upgrade thành công rồi ngắt | Idle timeout, tunnel handling, pool drain | Handshake, frames, ping/pong, close reason |
-| Client thấy `200` nhưng body incomplete | Upstream reset, content length mismatch, disconnect | Bytes expected/received, end-of-stream |
-| `502` sau khi bật compression/transform | Upstream response invalid hoặc proxy protocol conversion | Protocol logs, body metadata, framing |
-| `504` sau POST nhưng backend đã ghi | Timeout xảy ra sau side effect | Transaction ID, idempotency key |
-| `431` với upload | Header section lớn (không phải body size) | Header bytes, cookies, Forwarded chains |
-| Bộ nhớ tăng khi nhiều request | Unbounded buffers/concurrency | Per-request body bytes, RSS/heap/GC |
-| Disk đầy dù backend khỏe | Temporary spooling/uploads | Temp directory quota, cleanup, disk metrics |
-| Một số client nhận gzip lỗi | Biến đổi body nhưng metadata sai | `Content-Encoding`, byte count, validators |
-| HTTP/2 protocol error | H1 hop-by-hop fields hoặc framing lọt qua | `Connection`/`Transfer-Encoding`, DATA/trailers |
+| Browser upload finished, origin has no request | Request buffering at edge/gateway, WAF scan | Bytes received/sent, upstream start timestamps |
+| Large upload gets `413` | Limit at CDN/gateway/origin | Component generating 413, `Content-Length`, byte limits |
+| Slow upload drops mid-way | Body read idle timeout, quota, client network | Hop timeouts, bytes received, reset reason |
+| `Expect: 100-continue` yet body sent and errors | Interim 100 is not final acceptance | Interim/final responses, application validation |
+| SSE events arrive together after seconds | Buffering/flush/compression/client parser | Event timestamps origin→gateway→edge→client |
+| SSE drops after fixed interval | Idle timeout or absolute deadline | Heartbeat visibility, timeout configs |
+| gRPC client waits until stream end | Gateway buffered response or mishandled H2/trailers | H2 DATA/trailers timing, `grpc-status` |
+| WebSocket upgrade succeeds then drops | Idle timeout, tunnel handling, pool drain | Handshake, frames, ping/pong, close reason |
+| Client sees `200` yet incomplete body | Upstream reset, length mismatch, disconnect | Bytes expected/received, end-of-stream |
+| `502` after enabling compression/transform | Invalid upstream response or proxy protocol translation | Protocol logs, body metadata, framing |
+| `504` after POST yet backend wrote data | Timeout occurred after side effect | Transaction ID, idempotency key |
+| `431` on upload | Large header section (not body size) | Header bytes, cookies, Forwarded chains |
+| Memory spikes under many requests | Unbounded buffers/concurrency | Per-request body bytes, RSS/heap/GC |
+| Disk full despite healthy backend | Temporary spooling/uploads | Temp dir quota, cleanup, disk metrics |
+| Some clients fail reading gzip | Body transformed with mismatched metadata | `Content-Encoding`, byte counts, validators |
+| HTTP/2 protocol error | H1 hop-by-hop fields or framing leaked | `Connection`/`Transfer-Encoding`, DATA/trailers |
 
-### 17.2. Đo đồng thời bốn hướng byte
+### 17.2. Measure four byte directions simultaneously
 
 ~~~text
 Client --request--> Edge --request--> Origin
-          A: nhận          B: gửi
+          A: recv          B: send
 
 Client <--response-- Edge <--response-- Origin
-          D: gửi           C: nhận
+          D: send          C: recv
 ~~~
 
-Nếu A tăng trong khi B đứng yên, hãy kiểm tra **request buffering** hoặc blocked upstream. Nếu C tăng trong khi D đứng yên, hãy kiểm tra **response buffering**/client read pressure. Nếu cả B và C đứng yên, nguyên nhân có thể là origin chưa phản hồi, chưa kết nối được, hoặc một policy chặn trước upstream.
+If A rises while B stays flat, check **request buffering** or blocked upstream. If C rises while D stays flat, check **response buffering**/client read pressure. If both B and C stay flat, the origin may not have responded yet, could not be reached, or a policy blocked the request upstream.
 
-Những kết luận trên là **giả thuyết điều tra**, không phải quy tắc tuyệt đối: một cache hit có thể khiến B/C vắng mặt hợp lệ; một transform có thể thay đổi tổng byte; nén khiến byte counts khác; và hệ thống có thể bỏ payload vì policy bảo mật.
+These deductions are **investigative hypotheses**, not absolute laws: a cache hit validly leaves B/C absent; a transform changes total bytes; compression alters byte counts; and security policies may drop payloads.
 
-### 17.3. Phân biệt request-body buffering với response-body buffering
+### 17.3. Distinguish request-body buffering from response-body buffering
 
-Hãy hỏi hai câu riêng:
+Ask two separate questions:
 
-1. **Origin nhận byte request đầu trước hay sau khi client đã gửi xong?**
-2. **Client nhận byte response đầu trước hay sau khi origin đã tạo xong response?**
+1. **Did the origin receive the first request byte before or after the client finished sending?**
+2. **Did the client receive the first response byte before or after the origin finished generating the response?**
 
-Một gateway có thể đệm request **và** stream response, hoặc stream request nhưng đệm response. Không dùng một flag sản phẩm nếu chưa biết nó áp dụng cho **chiều nào và route nào**.
+A gateway can buffer requests **and** stream responses, or stream requests while buffering responses. Never toggle a product flag without knowing **which direction and which route** it governs.
 
-### 17.4. Buffering không tự quyết định HTTP status
+### 17.4. Buffering does not solely dictate HTTP status
 
-Request buffering có thể tạo `413` khi vượt quota. Response buffering có thể làm gateway có cơ hội tạo `502` trước khi gửi status. Nhưng chính sách status còn phụ thuộc server/gateway:
+Request buffering can trigger `413` when exceeding quotas. Response buffering can give the gateway a chance to emit `502` before committing status. Yet status policies still depend on server/gateway:
 
-- `400`: request framing/headers malformed.
-- `408`: timeout khi nhận request trong điều kiện phù hợp.
-- `413`: request content quá lớn.
+- `400`: malformed request framing/headers.
+- `408`: timeout receiving request under applicable conditions.
+- `413`: request content too large.
 - `429`: rate limit/quota.
-- `431`: request header fields quá lớn.
-- `502`: gateway response upstream không hợp lệ hoặc lỗi tương ứng.
-- `503`: service chưa sẵn sàng/quá tải.
-- `504`: upstream response không đến kịp.
+- `431`: request header fields too large.
+- `502`: invalid upstream response or gateway error.
+- `503`: service unavailable/overloaded.
+- `504`: upstream response did not arrive on time.
 
-Đừng gán mọi timeout thành `504`: client read timeout ở edge và upstream timeout ở gateway là **hai vị trí lỗi khác nhau**. Và nếu TLS handshake thất bại **trước HTTP**, client có thể không nhận status code nào.
+Do not map every timeout to `504`: a client read timeout at the edge and an upstream timeout at the gateway are **two different failure locations**. And if TLS handshakes fail **before HTTP**, the client may see no status code at all.
 
-### 17.5. Khi nào cần kiểm tra Cache-Control?
+### 17.5. When should you inspect Cache-Control?
 
-Nếu client thấy response được trả ngay từ CDN, cache hit có thể đúng theo RFC 9111. Nếu client thấy **SSE bị gom**, hãy kiểm tra response buffering/flush đầu tiên, **không cố “sửa” bằng mọi directive caching**. Nếu dữ liệu cá nhân bị shared cache giữ sai, cần **cache correctness và authorization**, không chỉ tắt response buffering.
+If the client receives a cached response immediately from the CDN, a cache hit may be valid per RFC 9111. If the client sees **batched SSE**, check response buffering/flushing first, **not trying to "fix" it with caching directives**. If private data is wrongly held in a shared cache, fix **cache correctness and authorization**, not merely disabling response buffering.
 
-## 18. Bài tập tình huống có lời giải
+## 18. Worked scenario exercises
 
-### Bài A — Upload client xong nhưng origin chưa nhận
+### Exercise A — Client upload finishes yet origin has not received it
 
-Client gửi hết 100 MB tới reverse proxy, origin chưa có request log. Proxy cấu hình đọc toàn bộ body trước khi chọn upstream.
+Client sends all 100 MB to a reverse proxy; origin has no request log. The proxy is configured to read the entire body before picking an upstream.
 
-**Lời giải:** Đây là **request buffering**. Client hoàn thành hop client→proxy chưa có nghĩa proxy→origin đã xảy ra. Kiểm tra body-receive completion, temp file/scan và thời điểm upstream request bắt đầu.
+**Solution:** This is **request buffering**. Client finishing the client→proxy hop does not mean proxy→origin happened. Check body-receive completion, temp files/scans, and upstream request start time.
 
-### Bài B — Response gom thành một đợt
+### Exercise B — Response arrives in one batch
 
-Origin phát ba JSON fragments cách nhau một giây; client thấy cả ba sau ba giây.
+Origin emits three JSON fragments one second apart; client sees all three after three seconds.
 
-**Lời giải:** Có thể có **response buffering** hoặc một lớp flush/encoder/client reader đang gom dữ liệu. Đo timestamps ở origin, gateway, edge, client trước khi kết luận tầng gây trễ.
+**Solution:** Likely **response buffering** or a flush/encoder/client-reader layer coalescing data. Measure timestamps at origin, gateway, edge, and client before blaming one layer.
 
-### Bài C — Buffering và caching
+### Exercise C — Buffering and caching
 
-Một API trả `Cache-Control: no-store` nhưng proxy vẫn giữ toàn response trong RAM trước khi gửi.
+An API returns `Cache-Control: no-store`, yet the proxy still holds the whole response in RAM before sending.
 
-**Lời giải:** Không mâu thuẫn về mặt khái niệm. `no-store` điều khiển cache storage theo HTTP Caching; việc proxy cần **buffer tạm cho request hiện tại** là hành vi khác, dù vẫn phải đáp ứng bảo mật/retention phù hợp.
+**Solution:** No conceptual contradiction. `no-store` governs cache storage under HTTP Caching; a proxy needing to **buffer transiently for the current request** is a separate behavior, though it must still obey security/retention rules.
 
-### Bài D — Content-Length không đồng nghĩa full buffer
+### Exercise D — Content-Length does not imply full buffering
 
-Response có `Content-Length: 1000000`.
+A response has `Content-Length: 1000000`.
 
-**Hỏi:** Server có bắt buộc tạo đủ một triệu byte trước khi ghi byte đầu?
+**Question:** Must the server build all one million bytes before writing the first byte?
 
-**Lời giải:** Không. Biết length không bắt buộc full buffering; một sender có thể stream nội dung với tổng byte đúng như đã công bố.
+**Solution:** No. Knowing length does not mandate full buffering; a sender can stream content whose final total matches the declared length.
 
-### Bài E — Chunked có bảo đảm realtime?
+### Exercise E — Does chunked guarantee realtime?
 
-Origin dùng H1 `Transfer-Encoding: chunked` cho SSE.
+Origin uses H1 `Transfer-Encoding: chunked` for SSE.
 
-**Lời giải:** Không. Chunked chỉ xác định H1 message framing. Proxy có thể dechunk và buffer, còn application/compressor/client cũng có thể chậm flush.
+**Solution:** No. Chunked only defines H1 message framing. Proxies can dechunk and buffer, and applications/compressors/clients can also delay flushing.
 
-### Bài F — H1 chunked sang H2
+### Exercise F — H1 chunked to H2
 
-Gateway nhận H1 body:
+Gateway receives H1 body:
 
 ~~~text
 5 CRLF hello CRLF 0 CRLF CRLF
 ~~~
 
-**Hỏi:** Có được bỏ `Transfer-Encoding` rồi gửi cả chuỗi trên trong H2 DATA?
+**Question:** Can it strip `Transfer-Encoding` and send that entire string inside H2 DATA?
 
-**Lời giải:** Không. Cần giải mã H1 transfer coding, đưa content thực `hello` (5 byte) vào H2 DATA frames; chunk markers không phải content.
+**Solution:** No. Decode the H1 transfer coding and put the actual 5-byte content `hello` into H2 DATA frames; chunk markers are not content.
 
-### Bài G — Content-Encoding khác Transfer-Encoding
+### Exercise G — Content-Encoding differs from Transfer-Encoding
 
 ~~~http
 Content-Encoding: gzip
 Transfer-Encoding: chunked
 ~~~
 
-**Lời giải:** `gzip` mô tả representation coding; `chunked` là H1 transfer coding. Dechunk không tự giải nén; nếu transform/decompress phải chỉnh content metadata và lengths/validators khi phù hợp.
+**Solution:** `gzip` describes representation coding; `chunked` is H1 transfer coding. Dechunking does not decompress; if transforming/decompressing, update content metadata and lengths/validators where appropriate.
 
-### Bài H — Request body quá lớn
+### Exercise H — Request body too large
 
-Gateway giới hạn 10 MiB, client khai `Content-Length: 30000000`.
+Gateway limit is 10 MiB; client declares `Content-Length: 30000000`.
 
-**Lời giải:** Gateway có thể từ chối bằng `413 Content Too Large` trước khi đọc hết body, nếu chính sách cho phép đánh giá ngay. Nếu length không khai báo, phải đếm bytes trong stream để áp limit.
+**Solution:** The gateway can reject with `413 Content Too Large` before reading the full body if policy allows immediate evaluation. If length is undeclared, it must count bytes mid-stream to enforce the cap.
 
-### Bài I — `Expect: 100-continue`
+### Exercise I — `Expect: 100-continue`
 
-Client nhận `100 Continue` rồi gửi tệp; origin sau đó trả `413`.
+Client receives `100 Continue` and uploads a file; origin later returns `413`.
 
-**Lời giải:** Hợp lệ về mặt ý tưởng. `100` là interim response khuyến khích tiếp tục gửi body, không phải quyết định cuối về content hoặc nghiệp vụ.
+**Solution:** Conceptually valid. `100` is an interim response encouraging body transmission, not a final decision on content or business logic.
 
-### Bài J — 100 Continue có chặn tuyệt đối body?
+### Exercise J — Does 100 Continue strictly block bodies?
 
-Ứng dụng gateway cho rằng client không thể gửi body khi chưa nhận `100`.
+A gateway application assumes clients cannot send bodies until receiving `100`.
 
-**Lời giải:** Giả định không an toàn. Một HTTP client có thể bắt đầu body theo các tình huống được giao thức/implementation cho phép; gateway vẫn phải áp read limits/timeout và không tin client sẽ chờ.
+**Solution:** Unsafe assumption. HTTP clients can begin sending bodies under protocol/implementation conditions; the gateway must still enforce read limits/timeouts rather than trusting clients to wait.
 
-### Bài K — SSE và no-cache
+### Exercise K — SSE and no-cache
 
-Server SSE trả `Cache-Control: no-cache` nhưng event vẫn đến một lượt sau 30 giây.
+An SSE server returns `Cache-Control: no-cache`, yet events still arrive all at once after 30 seconds.
 
-**Lời giải:** `no-cache` không tắt proxy response buffering. Kiểm tra flush ở origin, gateway/edge, compression và client parser.
+**Solution:** `no-cache` does not disable proxy response buffering. Inspect flushing at origin, gateway/edge, compression, and client parser.
 
-### Bài L — SSE heartbeat
+### Exercise L — SSE heartbeat
 
-SSE gửi comment heartbeat mỗi 10 giây, proxy có absolute request deadline 60 giây.
+SSE sends comment heartbeats every 10 seconds; proxy has an absolute request deadline of 60 seconds.
 
-**Lời giải:** Heartbeat có thể giúp idle timeout nếu được forward; nó **không vượt qua absolute deadline** 60 giây. Cần cấu hình lifecycle/stream duration phù hợp.
+**Question:** Will the stream live forever if heartbeats are forwarded?
 
-### Bài M — gRPC status qua trailers
+**Solution:** No. Heartbeats can reset idle timeouts if forwarded, yet **cannot bypass the 60-second absolute deadline**. Configure dedicated streaming lifecycle/duration policies if longer sessions are needed.
 
-Client nhận HTTP `200` nhưng gRPC báo lỗi trong `grpc-status`.
+### Exercise M — gRPC status via trailers
 
-**Lời giải:** HTTP status riêng không mô tả toàn bộ kết quả RPC. Kiểm tra trailers, stream reset, H2 support và gateway forwarding/buffering.
+Client gets HTTP `200`, yet gRPC reports an error in `grpc-status`.
 
-### Bài N — Bidi streaming và đệm request
+**Solution:** HTTP status alone does not describe the full RPC outcome. Inspect trailers, stream resets, H2 support, and gateway forwarding/buffering.
 
-Gateway stream response nhưng đợi nhận đủ request body trước khi forward tới gRPC backend.
+### Exercise N — Bidi streaming and request buffering
 
-**Lời giải:** Điều này có thể phá tương tác bidirectional thực sự vì backend không nhận messages đến sớm. Phải hỗ trợ streaming **ở cả request và response**, cùng flow control/cancellation.
+A gateway streams responses yet waits to receive the full request body before forwarding to a gRPC backend.
 
-### Bài O — WebSocket upgrade
+**Solution:** This breaks true bidirectional interaction because the backend never receives early messages. Streaming must work **on both request and response**, alongside flow control and cancellation.
 
-Gateway hỗ trợ HTTP/1.1 `101 Switching Protocols` nhưng cố buffer “toàn bộ body response WebSocket” trước khi gửi.
+### Exercise O — WebSocket upgrade
 
-**Lời giải:** Sai mô hình. Sau upgrade, kết nối mang WebSocket frames và có thể tồn tại lâu; gateway phải tunnel/forward messages theo protocol, không chờ EOF của một HTTP response hữu hạn.
+A gateway supports HTTP/1.1 `101 Switching Protocols` yet tries to buffer "the whole WebSocket response body" before sending.
 
-### Bài P — WebSocket qua H2
+**Solution:** Wrong model. Post-upgrade, the connection carries WebSocket frames and can live long; the gateway must tunnel/forward messages per protocol rather than waiting for EOF of a finite HTTP response.
 
-Proxy chép `Connection: Upgrade` trực tiếp vào HTTP/2 field block.
+### Exercise P — WebSocket over H2
 
-**Lời giải:** Không hợp lệ. H2 cấm connection-specific fields kiểu H1; WebSocket qua H2 dùng **extended CONNECT** khi được hỗ trợ.
+A proxy copies `Connection: Upgrade` directly into an HTTP/2 field block.
 
-### Bài Q — Response đã phát status
+**Solution:** Invalid. H2 forbids H1 connection-specific fields; WebSocket over H2 uses **extended CONNECT** when supported.
 
-Proxy đã gửi `200 OK` và một phần body tới client, sau đó upstream lỗi.
+### Exercise Q — Status already emitted
 
-**Hỏi:** Proxy có thể gửi lại `502 Bad Gateway` làm status của **cùng response** không?
+A proxy sent `200 OK` and part of the body to the client, then upstream fails.
 
-**Lời giải:** Không thể tùy ý thay status đã commit. Nó có thể reset/đóng stream hoặc dùng một cơ chế lỗi được hợp đồng ứng dụng định nghĩa.
+**Question:** Can the proxy send `502 Bad Gateway` as the status of the **same response**?
 
-### Bài R — POST timeout và replay
+**Solution:** It cannot arbitrarily replace a committed status. It can reset/close the stream or use an application-contract error mechanism.
 
-Gateway đã gửi `POST /payments`, giữ bản copy body, nhưng chờ response quá hạn.
+### Exercise R — POST timeout and replay
 
-**Lời giải:** Không tự replay vì backend có thể đã commit. Cần idempotency key, đối soát giao dịch và retry policy đúng method/semantics.
+A gateway sent `POST /payments`, kept a copy of the body, and timed out waiting for the response.
 
-### Bài S — Client ngắt stream
+**Solution:** Never auto-replay because the backend may have committed. Use idempotency keys, transaction reconciliation, and method/semantics-aware retry policies.
 
-Client đóng connection khi origin đang xử lý một POST.
+### Exercise S — Client cancels stream
 
-**Lời giải:** Client disconnect không chứng minh origin rollback. Gateway nên propagate cancellation/cleanup theo policy, còn nghiệp vụ cần xử lý transaction/idempotency riêng.
+The client closes the connection while the origin is processing a POST.
 
-### Bài T — Memory nhân với concurrency
+**Solution:** Client disconnect does not prove origin rollback. The gateway should propagate cancellation/cleanup per policy, while business logic handles transactions/idempotency separately.
 
-Một proxy cho mỗi request giữ tối đa 2 MiB; có 10.000 request cùng ở ngưỡng đó.
+### Exercise T — Memory times concurrency
 
-**Lời giải:** Riêng dữ liệu buffer có thể vào khoảng 20.000 MiB (xấp xỉ 19,5 GiB), chưa tính overhead. Cần concurrency cap, bounded buffering, disk quota và backpressure.
+A proxy lets each request hold up to 2 MiB; 10,000 requests hit that limit concurrently.
 
-### Bài U — WAF cần kiểm tra toàn body trước khi backend nhận
+**Solution:** Buffer data alone totals around 20,000 MiB (~19.5 GiB), excluding overhead. Enforce concurrency caps, bounded buffering, disk quotas, and backpressure.
 
-Sản phẩm yêu cầu không forward bất kỳ byte độc hại nào trước khi full scan hoàn tất.
+### Exercise U — WAF must inspect full body before backend sees it
 
-**Lời giải:** Không thể vừa đạt cam kết ấy vừa forward nguyên body realtime tới backend không có vùng cách ly. Cần buffering/staging hoặc mô hình kiểm tra/quarantine/commit phù hợp; xác định fail-open/closed.
+Product policy forbids forwarding any malicious byte before full scanning completes.
 
-### Bài V — X-Body-Scanned
+**Solution:** You cannot simultaneously meet that guarantee and stream raw bodies realtime to a backend lacking isolation. Use buffering/staging or a quarantine-and-commit model; define fail-open/closed explicitly.
 
-Client Internet gửi `X-Body-Scanned: true` và gateway tin luôn, bỏ quét.
+### Exercise V — X-Body-Scanned
 
-**Lời giải:** Lỗi trust boundary. Client có thể giả field; gateway phải strip metadata không tin, kiểm tra thật và dùng assertion từ proxy đã xác thực khi cần.
+An Internet client sends `X-Body-Scanned: true` and the gateway trusts it, skipping scanning.
 
-### Bài W — Curl -N
+**Solution:** Trust-boundary flaw. Clients can forge fields; the gateway must strip untrusted metadata, scan genuinely, and use assertions only from verified proxies when needed.
 
-`curl -N https://api.example/events` hiển thị event nhanh hơn `curl https://api.example/events`.
+### Exercise W — Curl -N
 
-**Lời giải:** `-N` tắt buffering stdout phía curl. Kết quả có thể cho thấy vấn đề ở consumer nhưng **không chứng minh gateway đã đổi cấu hình**. Muốn quy kết proxy, cần timestamps trên các hops.
+`curl -N https://api.example/events` prints events faster than `curl https://api.example/events`.
 
-### Bài X — Phân biệt chiều body và nguồn lỗi
+**Solution:** `-N` turns off curl's stdout buffering. This shows a consumer-side factor yet **does not prove gateway behavior changed**. Attributing proxy buffering requires per-hop timestamps.
 
-Client nhận `504 Gateway Timeout` sau khi gửi một upload lớn. Backend log cho thấy có request và đã bắt đầu xử lý; edge log cho thấy request body gửi upstream đầy đủ.
+### Exercise X — Distinguishing body direction and error source
 
-**Lời giải:** Không quy lỗi cho request buffering chỉ vì upload lớn. Request đã tới backend; hãy xem **upstream response deadline**, body processing, response buffering/timeout và khả năng backend đã hoàn tất tác dụng phụ. Retry phải tuân thủ idempotency.
+Client receives `504 Gateway Timeout` after sending a large upload. Backend logs show the request arrived and processing started; edge logs show the full request body was sent upstream.
 
-## 19. Checklist thiết kế theo loại endpoint
+**Solution:** Do not blame request buffering merely because the upload was large. The request reached the backend; examine **upstream response deadlines**, body processing, response buffering/timeouts, and whether the backend committed side effects. Retries must respect idempotency.
 
-Không có một cấu hình buffering duy nhất tối ưu cho mọi HTTP API. Hãy quyết định theo **mục đích nghiệp vụ, độ lớn body, khả năng stream, chính sách bảo mật và điều kiện tài nguyên**.
+## 19. Design checklist by endpoint type
 
-### 19.1. Một ma trận chính sách tham khảo
+No single buffering setting is optimal for every HTTP API. Choose based on **business purpose, body size, streaming capability, security policy, and resource constraints**.
 
-| Loại endpoint | Request body | Response body | Câu hỏi trước khi cấu hình |
+### 19.1. Reference policy matrix
+
+| Endpoint type | Request body | Response body | Questions before configuring |
 |---|---|---|---|
-| `GET /health` | Thường không có | Nhỏ | Có cần cache? Deadline bao nhiêu? |
-| `GET /docs` | Thường không có | Hữu hạn | Compression, `Vary`, shared cache phù hợp không? |
-| `POST /orders` JSON nhỏ | Nhỏ | Nhỏ | Auth/validation/idempotency; retry khi nào? |
-| `POST /uploads` tệp lớn | Lớn, có thể streaming | Nhỏ hoặc tiến trình | Body cap, WAF inspection, temp storage, resumable protocol |
-| `GET /download` file lớn | Thường không có | Lớn | Range requests, resume, streaming, cache, throttling |
-| `GET /events` SSE | Thường không có | Dòng sự kiện lâu dài | Flush, no full response buffer, idle/absolute timeout |
+| `GET /health` | Usually none | Small | Cache needed? How short a deadline? |
+| `GET /docs` | Usually none | Finite | Compression, `Vary`, shared cache appropriate? |
+| `POST /orders` small JSON | Small | Small | Auth/validation/idempotency; when to retry? |
+| `POST /uploads` large files | Large, streamable | Small or progress | Body cap, WAF inspection, temp storage, resumable protocol |
+| `GET /download` large files | Usually none | Large | Range requests, resume, streaming, caching, throttling |
+| `GET /events` SSE | Usually none | Long-lived event stream | Flush, no full response buffer, idle/absolute timeouts |
 | gRPC unary | Binary request | Binary response | H2, trailers, max message size |
-| gRPC server/bidi streaming | Theo stream | Theo stream | Backpressure hai chiều, deadlines, cancellation |
-| WebSocket chat | HTTP handshake rồi frames | Bidirectional messages | Upgrade/extended CONNECT, tunnel, idle timeout |
-| `POST /payments` | Thường nhỏ | Hữu hạn | Side effects, idempotency, không replay mù |
+| gRPC server/bidi streaming | Streamed | Streamed | Bidirectional backpressure, deadlines, cancellation |
+| WebSocket chat | HTTP handshake then frames | Bidirectional messages | Upgrade/extended CONNECT, tunnels, idle timeouts |
+| `POST /payments` | Usually small | Finite | Side effects, idempotency, no blind replay |
 
-Bảng chỉ gợi ý những câu hỏi cần trả lời, **không** phải chỉ dẫn “luôn tắt buffering cho upload” hoặc “luôn bật buffering cho JSON”. Một gateway cần cơ chế WAF toàn body có thể buộc đệm request; một hệ thống xử lý gRPC streaming cần hỗ trợ streaming đúng giao thức.
+The table suggests questions to answer, **not** rules like "always disable buffering for uploads" or "always enable buffering for JSON." A gateway requiring full-body WAF inspection may have to buffer requests; a system serving gRPC streaming must support protocol-correct streaming.
 
-### 19.2. Cấu hình khái niệm, không phải cú pháp sản phẩm
+### 19.2. Conceptual configuration, not product syntax
 
 ~~~yaml
-# PSEUDOCONFIG minh họa policy - KHÔNG copy làm Nginx/Envoy config.
+# PSEUDOCONFIG illustrating policy - DO NOT copy as Nginx/Envoy config.
 routes:
   - path: /v1/orders
     request_body_mode: bounded-buffer
@@ -1247,62 +1249,58 @@ routes:
     trailers: preserve
 ~~~
 
-Các tên khóa trên chỉ minh họa việc phân loại; mỗi reverse proxy có tên directive, default và những giới hạn khác nhau. Cần kiểm tra tài liệu của phiên bản sản phẩm đang dùng, thực hiện integration tests và đánh giá bảo mật trước khi áp cấu hình.
+These key names merely illustrate classification; each reverse proxy has its own directive names, defaults, and limits. Check the documentation for your product version, run integration tests, and review security before applying configurations.
 
-### 19.3. Checklist cho client
+### 19.3. Checklist for clients
 
-1. Xác định request body **có thể stream không** hay HTTP client phải đọc hết tệp trước khi gửi.
-2. Tùy kích thước/semantics, xem có nên dùng `Expect: 100-continue`, nhưng không tin nó chắc chắn ngăn gửi body.
-3. Không đặt `Content-Length` đoán mò; đảm bảo đúng số byte thực sự phát.
-4. Với SSE, dùng API đọc stream/event parser thay vì luôn đợi toàn bộ body; phân biệt client buffering và proxy buffering.
-5. Với upload resumable, dùng hợp đồng upload session/checkpoint rõ, không nhầm chunked H1 với resume.
-6. Không retry thao tác có side effect chỉ vì timeout; cần idempotency/đối soát.
-7. Xử lý cancellation, connection reset và response body incomplete.
+1. Determine whether request bodies **can stream** or if the HTTP client must load the whole file first.
+2. Depending on size/semantics, consider `Expect: 100-continue`, without assuming it strictly blocks body sends.
+3. Never guess `Content-Length`; ensure it matches actual bytes transmitted.
+4. For SSE, use a streaming/event-parser API instead of always waiting for the whole body; distinguish client buffering from proxy buffering.
+5. For resumable uploads, use an explicit upload-session/checkpoint contract rather than confusing H1 chunked with resume.
+6. Never retry side-effectful operations solely due to timeout; use idempotency/reconciliation.
+7. Handle cancellation, connection resets, and incomplete response bodies.
 
-### 19.4. Checklist cho reverse proxy / gateway
+### 19.4. Checklist for reverse proxies / gateways
 
-1. Ghi rõ **request buffering** và **response buffering** cho từng route.
-2. Giới hạn size, concurrency, memory, disk-spilling, file cleanup và thời gian lưu.
-3. Xử lý H1 `Content-Length`/chunked, H2/H3 frames/trailers và connection-specific fields đúng chuẩn.
-4. Định nghĩa policy **WAF inspection trước hay sau khi forward**, xử lý oversized/timeout fail-open hoặc fail-closed rõ.
-5. Hỗ trợ backpressure và không tạo unbounded in-memory queues.
-6. Với SSE/gRPC/WebSocket, kiểm tra flush, streaming cả hai chiều, idle timeouts và protocol support.
-7. Phân biệt upload completion tại edge với thời điểm origin nhận bytes.
-8. Giới hạn retries, đảm bảo status/headers chưa commit trước khi đổi response và không replay side effects vô điều kiện.
-9. Ghi metrics byte/timing theo hop; che secrets và bảo vệ temporary content.
-10. Kiểm tra cache đúng `Cache-Control`/`Vary`/`Authorization`, không đồng nhất cache với response buffer.
-11. Xử lý client disconnect, upstream reset, graceful draining và cleanup.
-12. Test biến thể H1/H2/H3, TLS termination và nhiều intermediary thay vì chỉ gọi origin trực tiếp.
+1. Document **request buffering** and **response buffering** explicitly per route.
+2. Cap size, concurrency, memory, disk spilling, file cleanup, and retention.
+3. Handle H1 `Content-Length`/chunked, H2/H3 frames/trailers, and connection-specific fields properly.
+4. Define whether **WAF inspection occurs before or after forwarding**, with clear fail-open or fail-closed oversize/timeout policies.
+5. Support backpressure and avoid unbounded in-memory queues.
+6. For SSE/gRPC/WebSocket, verify flushing, bidirectional streaming, idle timeouts, and protocol support.
+7. Distinguish upload completion at the edge from when the origin receives bytes.
+8. Limit retries, ensure status/headers have not committed before changing responses, and never replay side effects unconditionally.
+9. Record per-hop byte/timing metrics; redact secrets and protect temporary content.
+10. Enforce caching per `Cache-Control`/`Vary`/`Authorization`, never equating caching with response buffers.
+11. Handle client disconnects, upstream resets, graceful draining, and cleanup.
+12. Test H1/H2/H3 variants, TLS termination, and multiple intermediaries instead of only calling the origin directly.
 
-### 19.5. Checklist cho origin / backend
+### 19.5. Checklist for origins / backends
 
-1. Không giả định proxy đã chuyển request body ngay sau khi client gửi xong.
-2. Với streaming endpoint, producer phải flush các phần cần thiết và không giữ nguyên body tới EOF.
-3. Không dùng response status `200` để chứng minh body/trailers đã hoàn tất.
-4. Thiết kế payload framing ở tầng ứng dụng, giới hạn message và kiểm soát consumer chậm.
-5. Hỗ trợ cancellation/idempotency và tính toán deadline độc lập với kết nối.
-6. Thử tải với nhiều client chậm, upload lớn và response stream lâu; quan sát memory/GC và timeout.
+1. Do not assume proxies finished forwarding request bodies the moment the client finished sending.
+2. For streaming endpoints, producers must flush parts intentionally without buffering until EOF.
+3. Never treat `200` status as proof body/trailers completed.
+4. Design application-layer payload framing, message limits, and slow-consumer controls.
+5. Support cancellation/idempotency and compute deadlines independently of connections.
+6. Load-test with many slow clients, large uploads, and long response streams; monitor memory/GC and timeouts.
 
-**Tổng kết:** Buffering **không phải lỗi mặc định**, streaming **không phải bảo đảm của chunked hoặc HTTP/2**, caching **không phải buffering**, và một kết nối HTTPS công khai **không cho biết** chính sách bộ đệm của từng proxy. Hãy chọn cơ chế dựa trên hợp đồng của endpoint, đo **khi nào từng hop nhận và gửi byte**, và kiểm soát tài nguyên, bảo mật, retry cùng thời điểm commit response.
+**Summary:** Buffering **is not inherently a bug**, streaming **is not guaranteed by chunked or HTTP/2**, caching **is not buffering**, and public HTTPS **reveals nothing** about per-proxy buffer policies. Choose mechanisms from each endpoint's contract, measure **when each hop receives and sends bytes**, and govern resources, security, retries, and response commit points.
 
-## 20. Nguồn quy phạm và tài liệu tham khảo
+## 20. Normative sources and further reading
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): thông điệp, representation content, status, intermediaries, `Expect: 100-continue`, `413 Content Too Large` và các response rules.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): message framing, `Content-Length`, `Transfer-Encoding: chunked`, trailers, connection handling và request smuggling risks.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): binary framing, DATA frames, stream/connection flow control, trailers và stream lifecycle.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP qua QUIC streams và cách truyền content/fields.
-- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000.html): QUIC stream flow control, resets và connection management.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): phân biệt cache storage/reuse với buffering, `Cache-Control`, `Vary`, freshness và private/shared caches.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html): `429 Too Many Requests` và `431 Request Header Fields Too Large`.
-- [RFC 8441 — Bootstrapping WebSockets with HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html): extended CONNECT cho WebSocket qua H2.
-- [RFC 9220 — Bootstrapping WebSockets with HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html): cơ chế WebSocket qua H3.
-- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html): WebSocket handshake và frame/message semantics.
-- [WHATWG HTML Living Standard — Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html): event-stream format, EventSource và xử lý SSE.
-- [gRPC Core Concepts](https://grpc.io/docs/what-is-grpc/core-concepts/): unary, client/server/bidirectional streaming, metadata và deadlines.
-- [gRPC over HTTP/2 Protocol](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md): gRPC message framing, trailing metadata và status.
-- [Java 11 `java.io.InputStream` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html): đọc dữ liệu từng phần và stream semantics.
-- [Java 11 `java.net.http.HttpClient` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client API và phiên bản HTTP hỗ trợ, không tự quyết định buffering của proxy.
-
-
-
-
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): messages, representation content, status, intermediaries, `Expect: 100-continue`, `413 Content Too Large`, and response rules.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): message framing, `Content-Length`, `Transfer-Encoding: chunked`, trailers, connection handling, and request smuggling risks.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): binary framing, DATA frames, stream/connection flow control, trailers, and stream lifecycle.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP over QUIC streams and conveying content/fields.
+- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000.html): QUIC stream flow control, resets, and connection management.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): distinguishing cache storage/reuse from buffering, `Cache-Control`, `Vary`, freshness, and private/shared caches.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html): `429 Too Many Requests` and `431 Request Header Fields Too Large`.
+- [RFC 8441 — Bootstrapping WebSockets with HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html): extended CONNECT for WebSocket over H2.
+- [RFC 9220 — Bootstrapping WebSockets with HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html): WebSocket mechanism over H3.
+- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html): WebSocket handshakes and frame/message semantics.
+- [WHATWG HTML Living Standard — Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html): event-stream format, EventSource, and SSE handling.
+- [gRPC Core Concepts](https://grpc.io/docs/what-is-grpc/core-concepts/): unary, client/server/bidirectional streaming, metadata, and deadlines.
+- [gRPC over HTTP/2 Protocol](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md): gRPC message framing, trailing metadata, and status.
+- [Java 11 `java.io.InputStream` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html): reading data incrementally and stream semantics.
+- [Java 11 `java.net.http.HttpClient` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client API and supported HTTP versions; does not dictate proxy buffering.

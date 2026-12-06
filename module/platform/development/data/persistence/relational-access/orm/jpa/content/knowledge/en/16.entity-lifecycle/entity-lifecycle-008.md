@@ -1,50 +1,50 @@
-# Phân biệt cập nhật entity đang quản lý và hợp nhất đồ thị đã tách
+# Distinguishing Updating a Managed Entity and Merging a Detached Graph
 
-Trong JPA, hai đoạn mã dưới đây **có thể cùng dẫn tới `UPDATE` ở database nhưng mang ý nghĩa vòng đời rất khác nhau**:
+In JPA, the two code snippets below **can both lead to an `UPDATE` in the database, yet they carry very different lifecycle semantics**:
 
 ```java
-// A. Sửa trực tiếp entity đang được quản lý.
+// A. Directly modify an entity that is already managed.
 Article managed = em.find(Article.class, articleId);
-managed.changeTitle("Tiêu đề mới");
-// Dirty checking sẽ xử lý khi flush/commit.
+managed.changeTitle("New Title");
+// Dirty checking handles it at flush/commit.
 
-// B. Hợp nhất trạng thái của entity đã tách.
+// B. Merge the state of a detached entity.
 Article managedCopy = em.merge(detachedArticle);
-// JPA sao chép trạng thái persistent sang managed instance.
+// JPA copies persistent state into a managed instance.
 ```
 
-Đoạn A thay đổi **chính managed instance** thuộc persistence context hiện tại. Đoạn B nhận một **đối tượng detached** đã được tải hoặc xử lý ngoài context, rồi yêu cầu JPA **sao chép trạng thái persistent** của đối tượng đó vào một managed instance tương ứng. Khi đối tượng gốc còn giữ nhiều quan hệ, B có thể trở thành thao tác **merge cả một đồ thị entity**, không chỉ cập nhật một cột.
+Snippet A modifies the **managed instance itself** belonging to the current persistence context. Snippet B takes a **detached object** that was loaded or processed outside the context, and asks JPA to **copy its persistent state** into a corresponding managed instance. When the source object also holds multiple relationships, B can become an operation that **merges an entire entity graph**, not merely updating one column.
 
-Khác biệt này đặc biệt quan trọng khi một bài viết có nhiều bình luận, đơn hàng có nhiều dòng, hoặc hồ sơ có các entity liên kết. Nếu không phân biệt hai con đường, ứng dụng dễ gặp tình huống: gọi `save`/`merge` thừa, ghi đè dữ liệu bằng trường `null` từ DTO thiếu thông tin, xóa con do `orphanRemoval`, bỏ sót quan hệ chưa cascade hoặc gặp xung đột optimistic locking.
+This difference becomes especially important when an article has many comments, an order has many lines, or a profile has linked entities. Failing to distinguish these two paths leads to common issues: redundant `save`/`merge` calls, overwriting data with `null` fields from incomplete DTOs, deleting children via `orphanRemoval`, missing uncascaded relationships, or hitting optimistic locking conflicts.
 
-Bài học thuộc chương **Vòng đời entity** của chủ đề *Data Persistence Relational Access ORM JPA*. Mục tiêu là hiểu chính xác **cập nhật entity đang quản lý** và **hợp nhất đồ thị đã tách**, thực hành cả hai và lựa chọn hướng phù hợp với ranh giới transaction.
+This lesson belongs to the **Entity Lifecycle** chapter of *Data Persistence Relational Access ORM JPA*. Its goal is to understand **updating managed entities** and **merging detached graphs** accurately, practice both, and choose the right approach for your transaction boundaries.
 
-## 1. Nhắc lại trạng thái của entity trong JPA
+## 1. Review of Entity States in JPA
 
-Một đối tượng Java có annotation `@Entity` không phải lúc nào cũng được JPA theo dõi. Trạng thái của nó phụ thuộc persistence context và những thao tác đã diễn ra.
+A Java object annotated with `@Entity` is not always tracked by JPA. Its state depends on the persistence context and which operations have taken place.
 
-| Trạng thái | Ý nghĩa | Cách thường gặp |
+| State | Meaning | How It Commonly Occurs |
 |---|---|---|
-| **New / transient** | Đối tượng mới, chưa được quản lý | `new Article(...)` |
-| **Managed / persistent** | Nằm trong persistence context; JPA theo dõi thay đổi | Kết quả của `find`, query, `persist` hoặc `merge` trả về |
-| **Detached** | Đã có identity hoặc từng được quản lý, nhưng hiện không thuộc persistence context đang xét | Sau `detach`, `clear`, đóng `EntityManager` hoặc qua ranh giới transaction |
-| **Removed** | Entity managed đã được đánh dấu xóa | Sau `em.remove(entity)` trong context phù hợp |
+| **New / transient** | New object, not yet managed | `new Article(...)` |
+| **Managed / persistent** | Inside a persistence context; JPA tracks changes | Result of `find`, query, `persist`, or returned by `merge` |
+| **Detached** | Has identity or was previously managed, yet currently outside the persistence context in question | After `detach`, `clear`, closing `EntityManager`, or crossing a transaction boundary |
+| **Removed** | Managed entity marked for deletion | After `em.remove(entity)` in an appropriate context |
 
 ```mermaid
 flowchart TD
     N["new Article(...)"] -->|"persist"| M["Managed"]
-    M -->|"thay đổi field"| M
-    M -->|"flush/commit"| DB["DB được đồng bộ"]
-    M -->|"detach / clear / đóng context"| D["Detached"]
-    D -->|"sửa ngoài context"| D
-    D -->|"merge(detached)"| MC["Managed instance được trả về"]
+    M -->|"modify fields"| M
+    M -->|"flush/commit"| DB["DB synchronized"]
+    M -->|"detach / clear / close context"| D["Detached"]
+    D -->|"edit outside context"| D
+    D -->|"merge(detached)"| MC["Managed instance returned"]
     MC -->|"flush/commit"| DB
     M -->|"remove"| R["Removed"]
 ```
 
-**Quan trọng:** một entity có khóa chính khác `null` **không đủ** để biết nó đang managed. Một đối tượng vừa được ứng dụng cấp UUID có thể vẫn là new. Một đối tượng tải trong request trước có thể là detached.
+**Important:** an entity having a non-null primary key **is not enough** to know it is managed. An object newly assigned a UUID by the application can still be new. An object loaded in a previous request can be detached.
 
-Có thể kiểm tra chính xác với `EntityManager.contains(object)` đối với **persistence context hiện tại**:
+You can check accurately with `EntityManager.contains(object)` for the **current persistence context**:
 
 ```java
 Article article = em.find(Article.class, id);
@@ -54,46 +54,46 @@ em.detach(article);
 System.out.println(em.contains(article)); // false
 ```
 
-`contains` không phải phép kiểm tra hàng DB có tồn tại; nó chỉ kiểm tra object có thuộc context cụ thể hay không.
+`contains` is not a check for whether a DB row exists; it only checks whether the object belongs to that specific context.
 
-## 2. Hai con đường cập nhật nhìn từ một sơ đồ
+## 2. Two Update Paths Viewed in One Diagram
 
-Giả sử entity `Article` có quan hệ một-nhiều với `Comment`.
+Suppose `Article` has a one-to-many relationship with `Comment`.
 
 ```mermaid
 flowchart LR
-    subgraph A["Cách A: managed"]
-        A1["find Article"] --> A2["Article managed"]
-        A2 --> A3["Sửa title / comments"]
+    subgraph A["Path A: managed"]
+        A1["find Article"] --> A2["Managed Article"]
+        A2 --> A3["Edit title / comments"]
         A3 --> A4["Dirty checking"]
         A4 --> A5["flush + commit"]
     end
-    subgraph B["Cách B: detached graph"]
-        B1["Tải Article + Comments"] --> B2["Đóng context"]
-        B2 --> B3["Sửa detached graph"]
+    subgraph B["Path B: detached graph"]
+        B1["Load Article + Comments"] --> B2["Close context"]
+        B2 --> B3["Edit detached graph"]
         B3 --> B4["merge"]
         B4 --> B5["Managed copy + cascade"]
         B5 --> B6["flush + commit"]
     end
 ```
 
-| Tiêu chí | Sửa entity **managed** | `merge` **detached graph** |
+| Criterion | Editing a **managed** entity | `merge` a **detached graph** |
 |---|---|---|
-| Đối tượng được sửa | Entity đã thuộc context hiện tại | Object bên ngoài context, có thể mang cả graph |
-| Cơ chế chính | Dirty checking của provider | Sao chép trạng thái persistent vào managed instance |
-| Cần gọi `merge`? | **Không** | Có, nếu chọn cách merge detached state |
-| Đối tượng sau thao tác | Vẫn là chính managed instance ban đầu | Đối số vẫn detached; **giá trị trả về** mới managed |
-| Phạm vi thay đổi | Những field/association ứng dụng chủ động sửa | Toàn bộ trạng thái persistent được merge theo metadata/cascade |
-| Quan hệ con | Có thể tải/sửa theo nhu cầu rõ ràng | Cần xem `cascade = MERGE` và trạng thái graph |
-| Rủi ro từ DTO thiếu field | Thấp nếu chỉ cập nhật field được phép | Cao nếu dựng entity thiếu dữ liệu rồi merge |
-| Xử lý xung đột | Có thể dùng `@Version`/khóa DB | `@Version` đặc biệt quan trọng với detached state cũ |
-| Hướng thường phù hợp | Service transaction, PATCH một số field, cập nhật nghiệp vụ | Đồng bộ snapshot đầy đủ từ workflow offline/long-running với quy tắc rõ |
+| Object modified | Entity already in current context | Object outside context, potentially carrying a graph |
+| Primary mechanism | Provider dirty checking | Copying persistent state into a managed instance |
+| Must call `merge`? | **No** | Yes, if choosing to merge detached state |
+| Object after operation | Still the original managed instance | Argument remains detached; **return value** is managed |
+| Change scope | Fields/associations application explicitly edits | All persistent state merged per metadata/cascade |
+| Child relationships | Can load/edit explicitly as needed | Must check `cascade = MERGE` and graph state |
+| Risk from partial DTOs | Low if updating only permitted fields | High if building incomplete entities and merging |
+| Conflict handling | Can use `@Version`/DB locks | `@Version` especially vital for stale detached state |
+| Usually fits best | Service transactions, partial PATCH, business updates | Syncing complete snapshots from offline/long-running workflows with clear rules |
 
-Không phải `merge` lúc nào cũng chậm hơn hay nguy hiểm hơn trong mọi tình huống. Nhưng nó có **semantics rộng hơn**, cần hiểu rõ graph và trạng thái của từng node.
+It is not that `merge` is always slower or more dangerous in every case. However, it has **broader semantics**, requiring clear understanding of the graph and each node's state.
 
-## 3. Cập nhật entity managed bằng dirty checking
+## 3. Updating a Managed Entity via Dirty Checking
 
-Đối với một entity managed, thay đổi thuộc tính persistent trong transaction thường đủ để JPA phát hiện và đồng bộ:
+For a managed entity, changing persistent attributes inside a transaction is usually enough for JPA to detect and synchronize:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -106,9 +106,9 @@ try {
         throw new IllegalArgumentException("Article not found");
     }
 
-    article.changeTitle("JPA lifecycle trong thực tế");
+    article.changeTitle("JPA Lifecycle in Practice");
 
-    tx.commit(); // Provider flush các thay đổi cần ghi.
+    tx.commit(); // Provider flushes changes needing to be written.
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -117,7 +117,7 @@ try {
 }
 ```
 
-Provider có thể phát SQL tương tự:
+The provider may issue SQL similar to:
 
 ```sql
 UPDATE article
@@ -125,20 +125,20 @@ SET title = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-SQL chỉ minh họa; danh sách cột, thời điểm `UPDATE` và cách provider quản lý version phụ thuộc mapping/configuration.
+SQL is illustrative; column list, `UPDATE` timing, and how the provider manages version depend on mapping/configuration.
 
-### Vì sao không gọi persist hoặc merge lần nữa?
+### Why Not Call persist or merge Again?
 
-- `persist` dùng để đưa **entity mới** vào trạng thái managed, không có nghĩa “lưu mọi entity bị sửa”.
-- `merge` có thể nhận cả managed entity, nhưng trong use case này không cần thiết: đối tượng đã được context quản lý.
-- Các thay đổi có thể đồng bộ lúc `flush` hoặc commit theo flush mode; gọi setter không bắt buộc tạo SQL ngay.
-- `flush` đồng bộ SQL trong transaction nhưng **không phải commit**. Nếu transaction rollback, thay đổi đã flush cũng bị hủy theo quy tắc DB.
+- `persist` puts a **new entity** into managed state; it does not mean "save any edited entity".
+- `merge` can accept a managed entity, yet in this use case it is unnecessary: the object is already managed by the context.
+- Changes may synchronize at `flush` or commit depending on flush mode; calling a setter does not necessarily emit SQL immediately.
+- `flush` synchronizes SQL within the transaction, yet **is not commit**. If the transaction rolls back, flushed changes are also canceled per DB rules.
 
-Nếu một method đã tải entity qua `find`/repository trong transaction và sửa đúng các field cần thiết, **dirty checking** thường là đường cập nhật rõ ràng nhất.
+If a method already loaded the entity via `find`/repository inside a transaction and modified only the necessary fields, **dirty checking** is usually the clearest update path.
 
-## 4. Detached entity là snapshot, không phải managed instance
+## 4. A Detached Entity Is a Snapshot, Not a Managed Instance
 
-Giả sử một `EntityManager` tải bài viết và đóng sau khi trả dữ liệu cho một quy trình khác:
+Suppose an `EntityManager` loads an article and closes after returning data to another process:
 
 ```java
 Article detached;
@@ -150,16 +150,16 @@ try {
     reader.close();
 }
 
-detached.changeTitle("Tiêu đề sửa ngoài context");
+detached.changeTitle("Title edited outside context");
 ```
 
-Tại thời điểm `reader.close()`, `detached` không còn thuộc context của `reader`. Việc thay đổi title chỉ làm thay đổi object Java.
+At `reader.close()`, `detached` no longer belongs to `reader`'s context. Modifying `title` only modifies the Java object.
 
 ```java
-System.out.println(detached.getId()); // ID vẫn còn.
+System.out.println(detached.getId()); // ID is still there.
 ```
 
-Đừng nhầm một object có ID với một object đang được dirty-check. Ngay cả khi bạn mở một `EntityManager` mới, object cũ **không tự gắn lại**:
+Do not confuse an object having an ID with an object being dirty-checked. Even if you open a new `EntityManager`, the old object **does not automatically reattach**:
 
 ```java
 EntityManager writer = emf.createEntityManager();
@@ -171,22 +171,22 @@ try {
 }
 ```
 
-Muốn lưu thay đổi theo lối JPA, có hai hướng phổ biến:
+To persist changes the JPA way, there are two common paths:
 
-1. **Tải managed entity mới trong transaction**, rồi áp dụng chính xác dữ liệu thay đổi.
-2. **Gọi `merge(detached)`** và dùng managed instance trả về.
+1. **Load a fresh managed entity in the transaction**, then apply the exact changed data.
+2. **Call `merge(detached)`** and use the returned managed instance.
 
-Hai hướng có thể cho kết quả giống ở field đơn giản, nhưng với graph quan hệ chúng khác rõ về phạm vi và rủi ro.
+Both paths can produce identical results on simple fields, yet with relationship graphs they differ sharply in scope and risk.
 
-## 5. merge không "gắn lại chính đối số"
+## 5. merge Does Not "Reattach the Argument Itself"
 
-Ngữ nghĩa cần nhớ:
+Semantics to remember:
 
 ```java
 Article managedCopy = em.merge(detachedArticle);
 ```
 
-JPA lấy trạng thái persistent của `detachedArticle` và hợp nhất vào **một managed instance** có cùng identity trong persistence context (hoặc tạo một instance managed theo quy tắc merge). Giá trị trả về là managed.
+JPA takes the persistent state of `detachedArticle` and merges it into **a managed instance** with the same identity in the persistence context (or creates a managed instance per merge rules). The return value is managed.
 
 ```java
 Article detachedArticle = ...;
@@ -199,44 +199,44 @@ Article managedCopy = em.merge(detachedArticle);
 System.out.println(em.contains(detachedArticle)); // false
 System.out.println(em.contains(managedCopy));     // true
 
-managedCopy.changeTitle("Đổi tiếp trên managed copy");
+managedCopy.changeTitle("Edited further on managed copy");
 tx.commit();
 ```
 
-**Đối tượng tham số không tự chuyển thành managed.**
+**The argument object does not itself turn into managed.**
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 em.merge(detachedArticle);
-detachedArticle.changeTitle("Sửa tiếp, nhưng vẫn detached");
+detachedArticle.changeTitle("Edited further, yet still detached");
 ```
 
-Nếu muốn sửa sau merge, sử dụng object trả về:
+If you want to edit after merge, use the returned object:
 
 ```java
 Article managed = em.merge(detachedArticle);
-managed.changeTitle("Đổi tiếp trên managed instance");
+managed.changeTitle("Edited further on managed instance");
 ```
 
-### Merge có tự chọn INSERT hoặc UPDATE không?
+### Does Merge Automatically Choose INSERT or UPDATE?
 
-Không nên coi `merge` là một phép **upsert phổ quát**. Provider cần xác định đối tượng đầu vào mang trạng thái mới hay detached, có thể truy vấn DB, dùng ID/version và phát sinh exception nếu nhận diện một detached entity đã bị xóa. Các phiên bản JPA/provider có thể khác nhau ở chi tiết xử lý. Với thao tác **tạo mới**, dùng `persist` theo ý định rõ ràng; với thao tác **cập nhật**, dùng managed entity hoặc merge detached state có hiểu biết về identity/version.
+Do not treat `merge` as a **universal upsert**. The provider must determine whether the input object carries new or detached state, may query the DB, use ID/version, and throw an exception if it recognizes a deleted detached entity. JPA versions/providers can differ in handling details. For **creation**, use `persist` with clear intent; for **updates**, use a managed entity or merge detached state with awareness of identity/version.
 
-## 6. Một graph thực tế: Article có nhiều Comment
+## 6. A Realistic Graph: Article with Multiple Comments
 
-Ví dụ xuyên suốt bài học:
+Running example throughout this lesson:
 
-- `Article` là aggregate root.
-- `Article` có nhiều `Comment`.
-- Mỗi `Comment` có một `article_id` trỏ về Article.
-- Bài viết và bình luận có thể được tải, sửa hoặc tách khỏi context.
-- `@OneToMany` ở cha là **inverse side**, `@ManyToOne` ở con là **owning side**.
-- Bình luận được xem là thành phần vòng đời của Article trong ví dụ, nên có `orphanRemoval = true`.
+- `Article` is the aggregate root.
+- `Article` has many `Comment`s.
+- Each `Comment` has an `article_id` pointing to `Article`.
+- Articles and comments can be loaded, edited, or detached from a context.
+- `@OneToMany` on the parent is the **inverse side**; `@ManyToOne` on the child is the **owning side**.
+- Comments are treated as lifecycle components of `Article` in this example, so `orphanRemoval = true` is set.
 
 ```mermaid
 erDiagram
-    ARTICLE ||--o{ COMMENT : "gồm"
+    ARTICLE ||--o{ COMMENT : "contains"
     ARTICLE {
         bigint id PK
         varchar title
@@ -250,7 +250,7 @@ erDiagram
     }
 ```
 
-DDL khái niệm:
+Conceptual DDL:
 
 ```sql
 CREATE TABLE article (
@@ -269,11 +269,11 @@ CREATE TABLE comment (
 );
 ```
 
-Lược đồ trên minh họa cấu trúc dữ liệu; tên bảng/cột và kiểu SQL thực tế phụ thuộc database và provider. Ví dụ sử dụng Java 17, Jakarta Persistence 3.1 và Hibernate ORM 6.x để thấy trọn vẹn cách làm.
+The schema illustrates the data structure; actual table/column names and SQL types depend on database and provider. Examples use Java 17, Jakarta Persistence 3.1, and Hibernate ORM 6.x to show the complete approach.
 
-## 7. Định nghĩa Article: root, cascade và helper hai chiều
+## 7. Defining Article: Root, Cascade, and Bidirectional Helpers
 
-Tệp `src/main/java/demo/Article.java`:
+File `src/main/java/demo/Article.java`:
 
 ```java
 package demo;
@@ -317,7 +317,7 @@ public class Article {
     private List<Comment> comments = new ArrayList<>();
 
     protected Article() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public Article(String title) {
@@ -385,20 +385,20 @@ public class Article {
 }
 ```
 
-Giải thích thiết kế:
+Design explanation:
 
-- `@Version` trên Article phục vụ optimistic locking khi Article được cập nhật theo cơ chế của provider.
-- `cascade = CascadeType.ALL` bao gồm `PERSIST` và `MERGE`, cho phép thao tác phù hợp lan từ Article đến các Comment. Cấu hình này chỉ đúng khi các Comment có vòng đời phụ thuộc Article.
-- `orphanRemoval = true` có nghĩa một Comment được bỏ khỏi quan hệ khi managed state được đồng bộ có thể bị xóa khỏi DB.
-- Getter trả view không sửa được để mã bên ngoài không lén thay `comments` mà quên cập nhật phía owning.
-- `addComment` và `removeComment` đồng bộ **cả collection cha và tham chiếu của con**.
-- Ví dụ chọn so sánh **cùng reference** trong helper vì các Comment mới có thể chưa có ID; tránh phụ thuộc vào `equals/hashCode` của entity khi đang học vòng đời.
+- `@Version` on `Article` serves optimistic locking when `Article` is updated per provider mechanism.
+- `cascade = CascadeType.ALL` includes `PERSIST` and `MERGE`, allowing appropriate operations to propagate from `Article` to `Comment`s. This configuration is only right when `Comment`s have lifecycles dependent on `Article`.
+- `orphanRemoval = true` means a `Comment` removed from the relationship when managed state is synchronized can be deleted from the DB.
+- Getter returns an unmodifiable view so external code cannot sneakily mutate `comments` while forgetting to update the owning side.
+- `addComment` and `removeComment` synchronize **both the parent collection and the child's reference**.
+- The example compares by **reference identity** in helpers because new `Comment`s may not have IDs yet; this avoids depending on entity `equals/hashCode` while studying lifecycle behavior.
 
-Trong ứng dụng cho phép chuyển Comment giữa các Article, `orphanRemoval = true` thường không thích hợp vì thao tác bỏ khỏi cha cũ có thể khiến Comment bị đánh dấu xóa. Khi đó phải thiết kế lại chính sách sở hữu.
+In applications that allow moving a `Comment` between `Article`s, `orphanRemoval = true` is usually inappropriate because removing it from the old parent could mark the `Comment` for deletion. In that case, redesign the ownership policy.
 
-## 8. Định nghĩa Comment: owning side, version và cập nhật nội dung
+## 8. Defining Comment: Owning Side, Version, and Content Updates
 
-Tệp `src/main/java/demo/Comment.java`:
+File `src/main/java/demo/Comment.java`:
 
 ```java
 package demo;
@@ -436,7 +436,7 @@ public class Comment {
     private Article article;
 
     protected Comment() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public Comment(String message) {
@@ -473,13 +473,13 @@ public class Comment {
 }
 ```
 
-`Comment.article` là **owning side**, vì cột khóa ngoại `article_id` nằm ở bảng `comment`. Nếu ứng dụng chỉ thêm một Comment vào `Article.comments` mà không gán `Comment.article`, khóa ngoại có thể không được cập nhật đúng.
+`Comment.article` is the **owning side**, because the `article_id` foreign key column resides on the `comment` table. If the application only adds a `Comment` to `Article.comments` without setting `Comment.article`, the foreign key may not be updated properly.
 
-`@Version` trên Comment hữu ích khi việc sửa một bình luận cần phát hiện xung đột riêng. Version của Article **không nên được mặc định** là bảo vệ mọi thay đổi của từng Comment trong mọi provider/mapping; khi yêu cầu nhất quán cao, áp dụng version ở đúng entity và đo/kiểm tra behavior.
+`@Version` on `Comment` is useful when editing a comment requires its own conflict detection. `Article`'s version **should not be assumed** to protect every individual `Comment` change across all providers/mappings; when strict consistency is required, apply versioning on the right entity and measure/verify behavior.
 
-## 9. Cấu hình chạy ví dụ trong Java SE
+## 9. Setup to Run the Example in Java SE
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 managed-vs-merge/
@@ -493,7 +493,7 @@ managed-vs-merge/
         └── persistence.xml
 ```
 
-Một `pom.xml` minh họa:
+An illustrative `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -549,7 +549,7 @@ Một `pom.xml` minh họa:
 </project>
 ```
 
-Tệp `src/main/resources/META-INF/persistence.xml`:
+File `src/main/resources/META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -582,11 +582,11 @@ Tệp `src/main/resources/META-INF/persistence.xml`:
 </persistence>
 ```
 
-`drop-and-create` chỉ thích hợp cho demo/test vì có thể **xóa dữ liệu**. Production nên quản lý schema bằng migration và bảo đảm ràng buộc FK/unique/version phù hợp. Các phiên bản dependency chỉ là ví dụ đồng thế hệ, không khẳng định là phiên bản mới nhất.
+`drop-and-create` is only suitable for demos/tests because it can **erase data**. Production should manage schemas with migrations and ensure proper FK/unique/version constraints. Dependency versions are only contemporaneous examples, not claimed to be the latest versions.
 
-## 10. Chương trình hoàn chỉnh: managed update và detached graph merge
+## 10. Complete Program: Managed Update vs. Detached Graph Merge
 
-Tệp `src/main/java/demo/Main.java`:
+File `src/main/java/demo/Main.java`:
 
 ```java
 package demo;
@@ -619,11 +619,11 @@ public class Main {
             try {
                 tx.begin();
 
-                Article article = new Article("Tiêu đề ban đầu");
-                article.addComment(new Comment("Bình luận thứ nhất"));
-                article.addComment(new Comment("Bình luận thứ hai"));
+                Article article = new Article("Initial Title");
+                article.addComment(new Comment("First comment"));
+                article.addComment(new Comment("Second comment"));
 
-                // CascadeType.ALL bao gồm PERSIST.
+                // CascadeType.ALL includes PERSIST.
                 em.persist(article);
 
                 tx.commit();
@@ -664,11 +664,11 @@ public class Main {
 
                 Article article = loadWithComments(em, id);
 
-                article.changeTitle("Tiêu đề do managed sửa");
+                article.changeTitle("Title edited via managed");
                 article.getComments().get(0)
-                    .changeMessage("Managed sửa bình luận 1");
+                    .changeMessage("Managed edited comment 1");
 
-                // Không cần gọi merge(article).
+                // No need to call merge(article).
                 tx.commit();
             } catch (RuntimeException ex) {
                 if (tx.isActive()) tx.rollback();
@@ -682,26 +682,26 @@ public class Main {
     private static void updateDetachedGraphWithMerge(
             EntityManagerFactory emf, Long id) {
 
-        // Giai đoạn 1: tải graph đầy đủ rồi đóng EntityManager.
+        // Phase 1: load full graph and close EntityManager.
         EntityManager reader = emf.createEntityManager();
         Article detached;
         try {
             detached = loadWithComments(reader, id);
 
-            // comments đã được khởi tạo bởi JOIN FETCH,
-            // có thể truy cập sau khi reader.close().
+            // comments initialized via JOIN FETCH,
+            // accessible after reader.close().
             System.out.println(
                 "Loaded comments: " + detached.getComments().size());
         } finally {
             reader.close();
         }
 
-        // Giai đoạn 2: sửa graph không còn managed.
-        detached.changeTitle("Tiêu đề do detached sửa");
+        // Phase 2: modify graph while no longer managed.
+        detached.changeTitle("Title edited while detached");
         detached.getComments().get(0)
-                .changeMessage("Detached sửa bình luận 1");
+                .changeMessage("Detached edited comment 1");
 
-        // Giai đoạn 3: mở context mới và merge.
+        // Phase 3: open new context and merge.
         EntityManager writer = emf.createEntityManager();
         try {
             EntityTransaction tx = writer.getTransaction();
@@ -716,7 +716,7 @@ public class Main {
                     + writer.contains(managedCopy)); // true
 
                 managedCopy.changeTitle(
-                    "Tiêu đề sau khi sửa trên managed copy");
+                    "Title after edit on managed copy");
 
                 tx.commit();
             } catch (RuntimeException ex) {
@@ -747,39 +747,39 @@ public class Main {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn compile exec:java
 ```
 
-Một lần chạy thành công có thể in các dòng mang ý nghĩa:
+A successful run might print lines with the following output:
 
 ```text
 Loaded comments: 2
 Detached is managed? false
 Copy is managed? true
-Article: Tiêu đề sau khi sửa trên managed copy
-  Comment: Detached sửa bình luận 1
-  Comment: Bình luận thứ hai
+Article: Title after edit on managed copy
+  Comment: Detached edited comment 1
+  Comment: Second comment
 ```
 
-**Không phụ thuộc vào thứ tự Comment trong một `List` không có `@OrderBy`/`@OrderColumn`.** Nếu yêu cầu thứ tự ổn định khi đọc lại, hãy thêm trường thứ tự hoặc `ORDER BY` thích hợp; kết quả mẫu giả định Comment đầu tiên là bình luận đã được chọn để sửa. SQL, thời điểm lấy ID và log provider cũng phụ thuộc database và cấu hình.
+**Do not depend on the order of Comments in a `List` lacking `@OrderBy`/`@OrderColumn`.** If stable ordering when reloading is required, add an order field or appropriate `ORDER BY`; the sample output assumes the first `Comment` is the one chosen for editing. SQL, ID retrieval timing, and provider logs also depend on database and configuration.
 
-Mục đích của đoạn code:
+Purpose of the code:
 
-1. Tạo Article với hai Comment bằng cascade persist.
-2. Sửa một managed Article và một managed Comment, **không merge**.
-3. Tải graph bằng `LEFT JOIN FETCH`, đóng `EntityManager` để tạo graph detached có các Comment đã khởi tạo.
-4. Sửa tiêu đề và nội dung Comment trên detached graph.
-5. Gọi `merge` trong transaction/context mới và lấy **managedCopy**.
-6. Chỉnh sửa tiếp chính managedCopy; commit và tải lại.
+1. Create an `Article` with two `Comment`s using cascade persist.
+2. Edit a managed `Article` and a managed `Comment`, **without merging**.
+3. Load the graph with `LEFT JOIN FETCH` and close `EntityManager` to produce a detached graph with initialized `Comment`s.
+4. Edit title and comment message on the detached graph.
+5. Call `merge` in a new transaction/context and keep **managedCopy**.
+6. Further edit `managedCopy` itself; commit and reload.
 
-Ví dụ này có chủ đích **không bỏ Comment hoặc thêm Comment ở giai đoạn detached**, để phân tách khái niệm merge trạng thái khỏi các quy tắc xóa orphan và nhận biết entity mới.
+This example intentionally **does not remove or add a Comment during the detached phase**, to separate state-merge concepts from orphan-removal rules and new-entity detection.
 
-## 11. Vì sao cascade MERGE quyết định phạm vi đồ thị?
+## 11. Why Does Cascade MERGE Determine Graph Scope?
 
-Một graph Java thường có dạng:
+A Java graph often looks like:
 
 ```text
 Article (root)
@@ -789,56 +789,56 @@ Article (root)
   +-- Comment #2
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 Article managed = em.merge(detachedArticle);
 ```
 
-JPA không có nghĩa vụ sao chép trạng thái của **mọi object có thể đi đến qua bất kỳ reference nào**. Nó dựa vào metadata association và quy tắc **cascade**.
+JPA is not obligated to copy the state of **every object reachable through any reference**. It relies on association metadata and **cascade** rules.
 
-Ví dụ:
+For example:
 
 ```java
 @OneToMany(mappedBy = "article", cascade = CascadeType.MERGE)
 private List<Comment> comments;
 ```
 
-và:
+and:
 
 ```java
 @OneToMany(mappedBy = "article", cascade = CascadeType.ALL)
 private List<Comment> comments;
 ```
 
-đều cho phép cascade thao tác merge từ Article đến Comment. `ALL` bao gồm MERGE cùng các cascade type khác. Nếu chỉ cấu hình:
+both allow cascading the merge operation from `Article` to `Comment`. `ALL` includes `MERGE` along with other cascade types. If configured only as:
 
 ```java
 @OneToMany(mappedBy = "article", cascade = CascadeType.PERSIST)
 private List<Comment> comments;
 ```
 
-thì **PERSIST không tự biến thành MERGE**. Khi merge một Article detached, không được mặc định mọi thay đổi trên các Comment detached cũng sẽ được sao chép. Tham chiếu quan hệ tới managed entity liên quan có thể vẫn được giữ theo ngữ nghĩa merge, nhưng **trạng thái bên trong Comment không được đảm bảo cascade merge nếu thiếu MERGE**.
+then **PERSIST does not automatically become MERGE**. When merging a detached `Article`, do not assume all edits on detached `Comment`s will also be copied. Relationship references to related managed entities may still be preserved under merge semantics, yet **internal state of Comment is not guaranteed to cascade-merge without MERGE**.
 
-### Cascade khác với fetch
+### Cascade vs. Fetch
 
-| Cơ chế | Quyết định điều gì? |
+| Mechanism | What Does It Decide? |
 |---|---|
-| `fetch = LAZY / EAGER` | Khi nào/how state của association được tải theo semantics JPA |
-| `cascade = MERGE` | Thao tác merge có lan sang entity liên quan hay không |
-| `cascade = PERSIST` | Thao tác persist có lan sang entity liên quan hay không |
-| `cascade = REMOVE` | Thao tác remove có lan sang entity liên quan hay không |
-| `orphanRemoval = true` | Entity con bị tách khỏi quan hệ có thuộc vòng đời xóa hay không |
+| `fetch = LAZY / EAGER` | When/how association state is loaded per JPA semantics |
+| `cascade = MERGE` | Whether merge propagates to related entities |
+| `cascade = PERSIST` | Whether persist propagates to related entities |
+| `cascade = REMOVE` | Whether remove propagates to related entities |
+| `orphanRemoval = true` | Whether a child removed from the relationship falls under deletion lifecycle |
 
-**LAZY không đồng nghĩa không cascade MERGE.** Một quan hệ lazy đã được tải vẫn có thể được cascade merge theo mapping. Ngược lại, `fetch = EAGER` không có nghĩa mọi quan hệ đó sẽ tự được merge nếu không cấu hình cascade tương ứng.
+**LAZY does not mean no cascade MERGE.** A lazy association that has already been loaded can still cascade merge per mapping. Conversely, `fetch = EAGER` does not mean that association will automatically merge if the corresponding cascade is not configured.
 
-### Không lạm dụng CascadeType.ALL
+### Do Not Overuse CascadeType.ALL
 
-Với Article–Comment, Comment có thể phụ thuộc hoàn toàn vào Article, nên `ALL` hợp lý cho ví dụ. Với quan hệ dùng chung như Order–Product hoặc Student–Course, không bật `REMOVE`/`ALL` bừa bãi: xóa entity gốc có thể dẫn đến xóa cả entity được nhiều nơi sử dụng.
+With Article–Comment, `Comment` can depend completely on `Article`, so `ALL` makes sense for the example. With shared relationships like Order–Product or Student–Course, do not turn on `REMOVE`/`ALL` carelessly: deleting the root entity could attempt to delete entities used in many places.
 
-## 12. Owning side vẫn quan trọng khi merge graph
+## 12. Owning Side Still Matters When Merging a Graph
 
-Giả sử có quan hệ hai chiều:
+Suppose there is a bidirectional relationship:
 
 ```java
 // Article - inverse side.
@@ -851,45 +851,45 @@ private List<Comment> comments;
 private Article article;
 ```
 
-Nếu graph bị chỉnh sửa thiếu nhất quán:
+If the graph is edited inconsistently:
 
 ```java
-// Chỉ làm thay đổi collection Java phía inverse.
+// Only modifies the inverse-side Java collection.
 article.getComments().add(comment);
 
-// comment.article vẫn null hoặc trỏ sai Article.
+// comment.article is still null or points to the wrong Article.
 ```
 
-thì lúc merge provider không thể suy ra mọi liên kết mới chỉ bằng ý định nghiệp vụ. Phía `@ManyToOne` nắm khóa ngoại `article_id`; vì vậy **phải đồng bộ cả hai phía**.
+then during merge the provider cannot infer every new link solely from business intent. The `@ManyToOne` side holds the `article_id` foreign key; therefore, **both sides must be synchronized**.
 
-Phương thức helper mẫu:
+Sample helper method:
 
 ```java
 article.addComment(comment);
 ```
 
-đảm bảo:
+ensures:
 
 ```text
-article.comments chứa comment
+article.comments contains comment
 comment.article == article
 ```
 
-Tương tự, khi bỏ Comment:
+Similarly, when removing a `Comment`:
 
 ```java
 article.removeComment(comment);
 ```
 
-helper xóa khỏi collection và ngắt tham chiếu cha của con. Trong mapping `orphanRemoval=true`, thao tác này có ý nghĩa **xóa con** khi trạng thái managed được đồng bộ; không phải chỉ đổi FK thành null.
+the helper removes from the collection and clears the child's parent reference. In an `orphanRemoval=true` mapping, this operation means **deleting the child** when managed state is synchronized; not merely setting the FK to null.
 
-### Gắn lại Comment vào cha khác có giống merge không?
+### Is Reassigning a Comment to Another Parent the Same as Merge?
 
-Không. `merge` quyết định hợp nhất trạng thái, không tự định nghĩa luật chuyển owner. Nếu Comment được phép đổi Article, cần một method domain bảo đảm bỏ khỏi collection cũ, thêm vào collection mới và thay đổi owning side; phải cân nhắc bỏ `orphanRemoval=true` nếu con được chuyển thay vì xóa.
+No. `merge` governs state merging, not domain transfer rules. If a `Comment` is allowed to move to a different `Article`, define a domain method that removes it from the old collection, adds it to the new collection, and updates the owning side; consider dropping `orphanRemoval=true` if children are moved instead of deleted.
 
-## 13. Một nguy cơ của merge graph: xóa nhầm orphan
+## 13. A Risk of Graph Merging: Unintentional Orphan Deletion
 
-Giả sử Article đã lưu ba Comment:
+Suppose `Article` already stores three `Comment`s:
 
 ```text
 Article #10
@@ -898,41 +898,41 @@ Article #10
   - Comment #103
 ```
 
-Một API nhận bản cập nhật chỉ gồm các Comment `#101` và `#102`. Lập trình viên dựng một `Article` detached với collection chứa đúng hai object và gọi `merge`:
+An API receives an update containing only `Comment`s `#101` and `#102`. The developer builds a detached `Article` with a collection holding just those two objects and calls `merge`:
 
 ```java
 Article managed = em.merge(partialArticle);
 ```
 
-Nếu collection được xem là **tập trạng thái đầy đủ** và mapping có `orphanRemoval=true`, Comment `#103` có thể bị coi là con đã được loại khỏi quan hệ và bị xóa trong quá trình đồng bộ. Những chi tiết chính xác phụ thuộc mapping, tình trạng tải graph và provider, nhưng đây là **rủi ro thiết kế cốt lõi**.
+If the collection is treated as the **complete target state** and the mapping has `orphanRemoval=true`, `Comment #103` may be treated as a child removed from the relationship and deleted during synchronization. Exact details depend on mapping, graph load state, and provider, yet this is a **core design risk**.
 
-**Thiếu phần tử trong request không nhất thiết có nghĩa yêu cầu xóa phần tử đó.**
+**Missing elements in a request do not necessarily mean requesting deletion of those elements.**
 
-### Phân biệt hai kiểu API
+### Distinguishing Two API Styles
 
-| Loại cập nhật | Ví dụ payload | Ý nghĩa đối với collection |
+| Update Type | Example Payload | Meaning for Collection |
 |---|---|---|
-| **PATCH một vài field** | `{ "title": "Tên mới" }` | Không nhắc Comment → giữ nguyên Comment |
-| **PATCH một Comment** | `{ "commentId": 102, "message": "..." }` | Chỉ sửa Comment #102 |
-| **PUT thay toàn bộ tập** | `{ "comments": [ ... ] }` | Có thể định nghĩa danh sách là trạng thái đầy đủ, phần tử vắng mặt bị bỏ |
-| **Delete một Comment** | `DELETE /articles/10/comments/103` | Xóa chính xác Comment #103 |
+| **PATCH a few fields** | `{ "title": "New Title" }` | Does not mention Comments → keep existing Comments |
+| **PATCH one Comment** | `{ "commentId": 102, "message": "..." }` | Only edit Comment #102 |
+| **PUT replace entire set** | `{ "comments": [ ... ] }` | Can define the list as full state; absent elements are removed |
+| **Delete one Comment** | `DELETE /articles/10/comments/103` | Delete specifically Comment #103 |
 
-Nếu API là partial update, không nên biến dữ liệu thiếu thành `null`/collection rỗng trong entity detached rồi merge toàn bộ. Dùng managed update theo từng trường, hoặc thuật toán reconciliation có phân biệt “không gửi” và “gửi danh sách rỗng”.
+If the API is a partial update, do not turn omitted data into `null`/empty collections on a detached entity and merge the whole thing. Use field-by-field managed updates, or a reconciliation algorithm distinguishing "not sent" from "empty list sent".
 
-### Không thay collection reference tùy tiện
+### Do Not Arbitrarily Replace Collection References
 
-Với entity managed, provider có thể theo dõi một collection wrapper. Thay nó bằng một `ArrayList` mới để "đồng bộ cả graph" có thể làm mất cơ chế tracking hoặc tạo nhiều DELETE/INSERT ngoài ý muốn:
+For managed entities, the provider may track a collection wrapper. Replacing it with a new `ArrayList` to "sync the whole graph" can break tracking mechanisms or trigger unintended DELETE/INSERT pairs:
 
 ```java
-// Tránh cách cập nhật managed collection kiểu này:
+// Avoid updating a managed collection like this:
 article.comments = incomingComments;
 ```
 
-Dùng helper và xác định tập chênh lệch sẽ biểu đạt rõ từng nghiệp vụ thêm/bỏ.
+Using helpers and computing diffs clearly expresses each add/remove business operation.
 
-## 14. Managed update từ DTO: lựa chọn an toàn cho PATCH
+## 14. Managed Update from DTO: A Safe Choice for PATCH
 
-Giả sử request chỉ cho đổi tiêu đề và nội dung một Comment. DTO được dùng để **diễn đạt yêu cầu** chứ không làm entity JPA bị thiếu field.
+Suppose a request only allows changing the title and the content of one `Comment`. DTOs are used to **express the request** rather than creating partially populated JPA entities.
 
 ```java
 public record EditCommentRequest(
@@ -946,7 +946,7 @@ public record EditArticleRequest(
 ) {}
 ```
 
-Trong service có transaction, tải entity managed rồi áp dụng field được yêu cầu:
+Inside a transactional service, load managed entities and apply requested fields:
 
 ```java
 @Transactional
@@ -957,7 +957,7 @@ public void editArticle(Long articleId, EditArticleRequest request) {
         throw new IllegalArgumentException("Article not found");
     }
 
-    // Quy ước: null nghĩa là không thay đổi title.
+    // Convention: null means no change to title.
     if (request.newTitle() != null) {
         article.changeTitle(request.newTitle());
     }
@@ -975,28 +975,28 @@ public void editArticle(Long articleId, EditArticleRequest request) {
         target.changeMessage(request.comment().message());
     }
 
-    // Không cần merge managed entity.
-    // Transaction commit kích hoạt flush của các thay đổi.
+    // No need to merge managed entities.
+    // Transaction commit triggers flush of changes.
 }
 ```
 
-Đoạn này là **mẫu trong Spring**: cần import `@Transactional` phù hợp và `EntityManager em` được inject (ví dụ bằng `@PersistenceContext`); không nằm trong chương trình Java SE `Main` ở phần trước.
+This snippet is a **Spring pattern**: requires importing appropriate `@Transactional` and injected `EntityManager em` (e.g., via `@PersistenceContext`); it is not part of the Java SE `Main` program above.
 
-Ưu điểm:
+Advantages:
 
-- Chỉ những trường được API cho phép mới được thay đổi.
-- Không vô tình ghi đè `version`, `articleId`, collection hoặc field bảo mật.
-- Kiểm tra Comment thuộc Article trước khi sửa.
-- Có chỗ xác thực người gọi có quyền sửa Article/Comment.
-- Có thể áp dụng quy tắc nghiệp vụ ngay trên managed entity.
+- Only fields permitted by the API are modified.
+- Does not accidentally overwrite `version`, `articleId`, collections, or security fields.
+- Verifies the `Comment` belongs to the `Article` before editing.
+- Provides a clear place to verify the caller has permission to edit the `Article`/`Comment`.
+- Applies business rules directly on managed entities.
 
-Trong thực tế, request cần phân biệt “không cung cấp field” và “cố ý gán null” nếu null là giá trị hợp lệ, bằng patch object/JSON Merge Patch/field-presence mechanism phù hợp. Ví dụ quy ước `null = không đổi` chỉ phục vụ minh họa.
+In practice, requests needing to distinguish "field omitted" from "intentionally set to null" (if null is valid) should use a patch object/JSON Merge Patch/field-presence mechanism. The `null = unchanged` convention here is illustrative only.
 
-## 15. Đồng bộ toàn bộ tập con: thiết kế reconciliation trên managed graph
+## 15. Syncing an Entire Subset: Designing Reconciliation on a Managed Graph
 
-Khi API **cố ý thay toàn bộ danh sách Comment**, có thể cập nhật managed graph theo chênh lệch, thay vì tạo một detached Article thiếu trạng thái rồi merge mù quáng.
+When an API **intentionally replaces the entire list of Comments**, you can update the managed graph by diffing instead of creating a half-populated detached `Article` and blindly merging.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public record CommentInput(Long id, String message) {}
@@ -1006,15 +1006,15 @@ public record ReplaceCommentsRequest(
 ) {}
 ```
 
-Quy tắc:
+Rules:
 
-- `id == null`: Comment mới.
-- `id` đã có và thuộc Article: cập nhật Comment cũ.
-- `id` cũ không còn trong danh sách **đầy đủ**: xóa bằng `removeComment` (vì đây là PUT/replace).
-- `id` thuộc Article khác hoặc trùng trong request: từ chối.
-- Chỉ tiến hành khi request được xác thực và có quyền.
+- `id == null`: new Comment.
+- `id` exists and belongs to `Article`: update existing Comment.
+- Old `id` no longer in the **complete** list: remove via `removeComment` (since this is PUT/replace).
+- `id` belongs to another `Article` or is duplicated in the request: reject.
+- Proceed only when the request is authenticated and authorized.
 
-Ví dụ minh họa thuật toán trong service:
+Illustrative service algorithm:
 
 ```java
 @Transactional
@@ -1065,27 +1065,27 @@ public void replaceComments(
         }
     }
 
-    // Cascade PERSIST + orphanRemoval xử lý các thay đổi
-    // trên collection của Article đang managed ở flush/commit.
+    // Cascade PERSIST + orphanRemoval handle changes
+    // on the managed Article's collection at flush/commit.
 }
 ```
 
-Đây là snippet của một service đã được cấu hình Spring, với các import `Map`, `Set`, `List`, `HashMap`/`HashSet`, `ArrayList` và `Collectors` tương ứng. Khi số Comment rất lớn, truy vấn fetch toàn graph có thể tốn tài nguyên; cân nhắc phân trang, query theo ID, SQL trực tiếp hoặc association handling khác. Đoạn mã trình bày chính sách **replace toàn bộ collection**, không phải một chiến lược tối ưu mọi quy mô.
+This snippet belongs to a Spring-configured service, with appropriate imports for `Map`, `Set`, `List`, `HashMap`/`HashSet`, `ArrayList`, and `Collectors`. When comment counts are very large, fetch-joining the entire graph can be resource-intensive; consider pagination, querying by ID, direct SQL, or alternative association handling. This snippet demonstrates the **replace entire collection** policy, not an optimal strategy for every scale.
 
-Đối với quy trình cực kỳ nghiêm ngặt, trước khi áp dụng cần xác thực **toàn bộ request** (ID trùng, quyền, quan hệ, số lượng tối đa) để không làm bẩn managed state rồi mới phát hiện lỗi; khi có lỗi phải rollback transaction. Kết hợp optimistic locking hoặc các điều kiện DB phù hợp để tránh lost update do hai request cùng thay danh sách.
+For strict workflows, validate the **entire request** upfront (duplicate IDs, permissions, ownership, maximum limits) so you do not dirty managed state before detecting errors; on error, roll back the transaction. Combine with optimistic locking or appropriate DB conditions to avoid lost updates when two requests replace the list concurrently.
 
-## 16. Làm thế nào merge graph đã tách có thể phát SQL?
+## 16. How Merging a Detached Graph Can Emit SQL
 
-Một lời gọi `merge(detachedArticle)` có thể kích hoạt nhiều việc hơn một `UPDATE`:
+A single `merge(detachedArticle)` call can trigger much more than one `UPDATE`:
 
-1. Tìm hoặc lấy managed Article có cùng identity.
-2. Sao chép những thuộc tính persistent được phép merge của Article.
-3. Đi qua các association có cascade MERGE theo metadata.
-4. Với từng Comment detached, tìm managed target tương ứng hoặc xử lý entity mới theo quy tắc merge.
-5. Đồng bộ các thay đổi cần thiết của collection và quan hệ.
-6. Tại flush/commit, sinh `UPDATE`, `INSERT` và có thể `DELETE` do orphanRemoval.
+1. Find or obtain the managed `Article` with the same identity.
+2. Copy allowed persistent properties of `Article`.
+3. Traverse associations with cascade MERGE per metadata.
+4. For each detached `Comment`, find the corresponding managed target or handle new entities per merge rules.
+5. Synchronize necessary changes to collections and relationships.
+6. At flush/commit, generate `UPDATE`, `INSERT`, and possibly `DELETE` via `orphanRemoval`.
 
-Ví dụ SQL **có thể** gồm:
+Example SQL **might** include:
 
 ```sql
 SELECT * FROM article WHERE id = ?;
@@ -1100,80 +1100,80 @@ SET message = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Không coi SQL trên là cam kết: provider có thể đã có entity trong first-level cache, dùng second-level cache, batch, query fetch khác hoặc bỏ qua update nếu không có dirty state. SQL thực tế phụ thuộc trạng thái của context, loại ID, cascade, collection, versioning, DB dialect và provider.
+Do not treat the SQL above as a guarantee: the provider may already have the entity in the first-level cache, use second-level cache, batch statements, issue different fetch queries, or skip updates if there is no dirty state. Actual SQL depends on context state, ID type, cascades, collections, versioning, DB dialect, and provider.
 
-Để đánh giá hiệu năng, đo:
+To evaluate performance, measure:
 
-- Số `SELECT` phát ra khi merge root và con.
-- Số entity được dựng vào persistence context.
-- Chi phí snapshot collection và dirty checking.
-- Số `UPDATE/INSERT/DELETE` thật sự được phát.
-- Độ dài transaction và lock wait.
-- Độ rộng graph, khả năng lazy loading và N+1.
+- Number of `SELECT`s emitted when merging root and children.
+- Number of entities instantiated in the persistence context.
+- Collection snapshot and dirty-checking overhead.
+- Number of `UPDATE/INSERT/DELETE` statements actually executed.
+- Transaction duration and lock waits.
+- Graph breadth, lazy loading, and N+1 potential.
 
-**Merge không phải công cụ tối ưu mặc định** chỉ vì code ngắn một dòng. Với use case cập nhật hai field, tải managed entity và thay đổi hai field thường dễ kiểm soát chi phí hơn.
+**Merge is not a default optimization tool** merely because the code is one short line. For a use case updating two fields, loading the managed entity and changing two fields is usually easier to control in cost.
 
-## 17. Đồ thị đã tách, lazy attribute và phạm vi trạng thái
+## 17. Detached Graphs, Lazy Attributes, and State Scope
 
-Một detached graph thường **không chứa đầy đủ mọi association**. Ví dụ Article đã tải nhưng `comments` vẫn LAZY chưa được khởi tạo khi đóng `EntityManager`.
+A detached graph often **does not contain every association**. For example, `Article` was loaded yet `comments` stayed LAZY and uninitialized when `EntityManager` closed.
 
 ```java
 Article article = em.find(Article.class, articleId);
 em.detach(article);
 
-// Nếu comments chưa được khởi tạo, việc truy cập sau detach
-// có thể dẫn tới LazyInitializationException ở Hibernate.
+// If comments were not initialized, accessing them after detach
+// can lead to LazyInitializationException in Hibernate.
 ```
 
-JPA quy định provider không được merge những field/association lazy **chưa được tải**. Tuy nhiên, đừng thiết kế API phụ thuộc vào cách provider đoán “không tải” cho các object được **tự dựng hoặc deserialize** rồi gán collection rỗng/null. Trạng thái **chưa fetch** và trạng thái **đã fetch, giá trị rỗng** có ý nghĩa khác nhau.
+JPA specifies that providers must not merge lazy fields/associations **that have not been loaded**. However, do not design APIs depending on the provider guessing "unloaded" for objects **manually constructed or deserialized** with empty/null collections. **Unfetched** state and **fetched, empty-value** state have different meanings.
 
-Phân biệt:
+Distinction:
 
-| Tình huống | Ý nghĩa và rủi ro |
+| Situation | Meaning and Risk |
 |---|---|
-| Entity detached được JPA tải, một lazy association vẫn **unfetched** | Provider phải tôn trọng semantics của thuộc tính chưa tải khi merge; không được coi tự động là yêu cầu xóa |
-| Association đã fetch, người dùng cố ý xóa toàn bộ collection | Có thể là thay đổi quan hệ thực sự; orphanRemoval quan trọng |
-| DTO chỉ có title, developer dựng `new Article` rồi tự điền ID và để comments trống | Không có bảo đảm “comments chưa gửi” sẽ được hiểu đúng như unfetched JPA state |
-| Object JSON được deserialize thành entity với `comments = []` | Dữ liệu rỗng có thể được hiểu là trạng thái collection mong muốn, nguy cơ xóa con |
-| Association chứa các entity detached nhưng thiếu cascade MERGE | Các thay đổi bên trong con không chắc được hợp nhất |
+| Detached entity loaded by JPA with a lazy association still **unfetched** | Provider must respect unfetched attribute semantics on merge; must not auto-treat as a delete request |
+| Association fetched, user intentionally clears entire collection | Can be a genuine relationship change; `orphanRemoval` matters |
+| DTO only has title; developer creates `new Article`, sets ID manually, leaves comments empty | No guarantee "omitted comments" will be interpreted as unfetched JPA state |
+| JSON object deserialized into entity with `comments = []` | Empty data can be interpreted as desired collection state, risking child deletion |
+| Association contains detached entities yet lacks cascade MERGE | Internal edits in children are not guaranteed to be merged |
 
-Do đó, khi merge graph cần quy định rõ **snapshot có đầy đủ không, association nào được phép cập nhật và ý nghĩa của collection rỗng**. Nếu payload không phải graph JPA thực sự được tải và giữ state từ provider, ưu tiên chuyển DTO sang thay đổi có kiểm soát trên managed entity.
+Therefore, when merging graphs, clearly specify **whether the snapshot is complete, which associations are allowed to update, and what an empty collection means**. If a payload is not genuinely a JPA-loaded graph retaining provider state, prefer translating DTOs into controlled edits on managed entities.
 
-## 18. Merge và quan hệ con mới
+## 18. Merge and New Child Relationships
 
-Một đồ thị detached có thể chứa **cả con đã tồn tại** và **con mới**:
+A detached graph can contain **both existing children** and **new children**:
 
 ```text
 Article #10 (detached)
   - Comment #101 (detached)
   - Comment #102 (detached)
-  - Comment mới (id = null)
+  - New Comment (id = null)
 ```
 
-Khi cascade MERGE đi qua graph, provider có thể xử lý các con theo trạng thái thích hợp và tạo managed copy cho con mới, nhưng cần tránh các giả định:
+When cascade MERGE traverses the graph, the provider can handle children according to their appropriate states and create managed copies for new children, yet avoid these assumptions:
 
-- Không mặc định object con mới được truyền vào trở thành managed.
-- Không tự điền ID giả rồi coi đó là “entity đã có”.
-- Không giả định thứ tự xử lý và SQL luôn giống `persist`.
-- Bảo đảm owning side của Comment trỏ đúng Article.
-- Nếu một entity mới cần được tạo rõ ràng trong transaction, managed update với `article.addComment(new Comment(...))` và cascade PERSIST thường dễ hiểu hơn.
+- Do not assume the passed-in new child object itself becomes managed.
+- Do not populate fake IDs and treat them as "existing entities".
+- Do not assume processing order and SQL are always identical to `persist`.
+- Ensure the owning side of `Comment` points to the right `Article`.
+- If a new entity needs to be created explicitly inside a transaction, a managed update with `article.addComment(new Comment(...))` and cascade PERSIST is usually easier to understand.
 
-Với entity sử dụng `@GeneratedValue`, ID mới có thể chưa có trước khi provider thực hiện thao tác sinh khóa. Các loại identifier/`@Version` ảnh hưởng cách provider nhận diện new/detached; không tự suy ra trạng thái chỉ bằng ID.
+For entities using `@GeneratedValue`, the new ID may not exist until the provider runs key generation. Identifier types/`@Version` influence how providers detect new vs. detached; do not infer state solely by ID.
 
-Một helper hai chiều như `Article.addComment` giúp giữ object graph nhất quán dù đang thao tác managed hay detached. Nhưng **đúng object model không tự thay thế** cấu hình cascade, ràng buộc FK hay transaction.
+A bidirectional helper like `Article.addComment` keeps the object graph consistent whether working on managed or detached objects. Yet **a clean object model does not replace** cascade configuration, FK constraints, or transactions.
 
-## 19. Xung đột đồng thời và @Version
+## 19. Concurrent Conflicts and `@Version`
 
-Detached graph đặc biệt dễ trở thành **ảnh chụp dữ liệu cũ**.
+Detached graphs are especially prone to becoming **stale data snapshots**.
 
-Giả sử:
+Suppose:
 
-1. Request A đọc Article `id=10` với `version=3`, đóng context.
-2. Request B tải Article đó, đổi tiêu đề và commit; version trở thành 4.
-3. Request A thay đổi tiêu đề trên detached Article version 3.
-4. Request A gọi `merge`.
+1. Request A reads `Article` `id=10` with `version=3` and closes the context.
+2. Request B loads that `Article`, changes the title, and commits; version becomes 4.
+3. Request A changes the title on detached `Article` version 3.
+4. Request A calls `merge`.
 
-Nếu Article dùng `@Version` đúng cách, JPA provider cần kiểm tra optimistic locking khi merge hoặc khi flush/commit. Khi phát hiện phiên bản không phù hợp, thao tác có thể dẫn đến `OptimisticLockException` hoặc exception tương ứng được bọc bởi framework và transaction phải được xử lý như thất bại.
+If `Article` uses `@Version` properly, the JPA provider must check optimistic locking at merge or flush/commit. When detecting a version mismatch, the operation can lead to `OptimisticLockException` or a framework-wrapped equivalent, and the transaction must be treated as failed.
 
 ```java
 @Entity
@@ -1186,68 +1186,68 @@ public class Article {
 }
 ```
 
-Bản chất `@Version` là ngăn một phiên làm việc cũ âm thầm ghi đè thay đổi mới hơn. Không bắt exception rồi retry bằng cách merge lại **chính snapshot cũ** vô hạn, vì như vậy có thể phá ý định bảo vệ xung đột.
+The essence of `@Version` is preventing a stale session from silently overwriting newer changes. Do not catch the exception and retry by endlessly re-merging **the exact same stale snapshot**, because that defeats conflict protection.
 
-### Xử lý conflict ở tầng ứng dụng
+### Handling Conflicts at the Application Layer
 
-Một cách rõ ràng:
+A clean approach:
 
-- Gửi version hiện tại hoặc ETag cùng dữ liệu người dùng đang sửa.
-- Trước cập nhật, xác định version yêu cầu có còn hợp lệ.
-- Nếu xung đột, trả trạng thái conflict thích hợp và cho người dùng làm mới/hoà giải thay đổi.
-- Nếu cần retry tự động, tải trạng thái mới, áp dụng lại **ý định nghiệp vụ** thay vì ghi đè toàn bộ snapshot cũ.
-- Với graph lớn, đánh giá version ở cả Article và những Comment cần sửa.
+- Send the current version or ETag along with data the user is editing.
+- Before updating, verify whether the requested version is still valid.
+- If a conflict occurs, return an appropriate conflict status and let the user refresh/reconcile changes.
+- If automatic retry is needed, load the fresh state and re-apply the **business intent** instead of overwriting with the entire stale snapshot.
+- For large graphs, evaluate versioning on both `Article` and editable `Comment`s.
 
-### Version của root có bao trùm mọi Comment?
+### Does the Root Version Cover Every Comment?
 
-Không nên mặc định. Thay đổi một Comment có thể chỉ tăng version của Comment, tùy mapping và provider; version của Article không đương nhiên là khóa chống mọi thay đổi con. Nếu nghiệp vụ đòi hỏi một đơn vị version cho cả aggregate, cần thiết kế concurrency ở service, khóa/version root hoặc điều kiện đồng bộ cụ thể rồi kiểm chứng bằng transaction cạnh tranh.
+Do not assume so. Modifying one `Comment` might only increment `Comment`'s version, depending on mapping and provider; `Article`'s version does not automatically lock against every child edit. If business rules require a single version unit for the entire aggregate, design concurrency in the service, root locking/versioning, or explicit sync conditions, and verify with concurrent transactions.
 
-## 20. Merge không thay thế kiểm tra quyền
+## 20. Merge Does Not Replace Authorization Checks
 
-Một detached graph do client hoặc hệ thống ngoài gửi tới có thể chứa nhiều trường mà caller không được phép sửa:
+A detached graph sent by a client or external system may contain fields the caller is not permitted to modify:
 
 ```json
 {
   "id": 10,
-  "title": "Tiêu đề mới",
+  "title": "New Title",
   "authorId": 7,
   "moderationStatus": "APPROVED",
   "comments": []
 }
 ```
 
-Nếu ứng dụng deserialize JSON trực tiếp thành entity và gọi `merge`, nó có thể vô tình cho phép cập nhật các trường ngoài ý định, xóa collection hoặc chuyển quan hệ. **JPA không tự biết trường nào client được quyền sửa**.
+If the application deserializes JSON directly into an entity and calls `merge`, it can accidentally allow updating unintended fields, clearing collections, or reassigning relationships. **JPA does not automatically know which fields a client is authorized to edit.**
 
-Hướng thiết kế:
+Design approach:
 
-1. Nhận DTO chỉ có các field API cho phép.
-2. Xác định identity từ route hoặc context đáng tin, không chỉ từ client-provided entity.
-3. Xác thực authentication/authorization ở service.
-4. Tải managed Article và những Comment cần sửa.
-5. Áp dụng lệnh thay đổi rõ ràng và kiểm tra invariant.
-6. Để dirty checking + transaction đồng bộ dữ liệu.
+1. Accept a DTO containing only fields the API allows.
+2. Determine identity from the route or trusted context, not solely from a client-supplied entity.
+3. Enforce authentication/authorization in the service.
+4. Load the managed `Article` and any `Comment`s needing edits.
+5. Apply explicit change commands and verify invariants.
+6. Let dirty checking + transaction synchronize data.
 
-Nếu thật sự dùng merge graph để đồng bộ dữ liệu tin cậy từ một workflow nội bộ, vẫn cần xác minh ownership và mức đầy đủ của graph trước khi merge. Không cho phép client “giành quyền” cập nhật một entity khác chỉ bằng đổi primary key trong payload.
+If you genuinely use graph merge to sync trusted data from an internal workflow, still verify ownership and graph completeness before merging. Never let a client "hijack" updates to another entity merely by changing a primary key inside the payload.
 
-## 21. persist, merge, remove, refresh và clear khác nhau thế nào?
+## 21. How Do persist, merge, remove, refresh, and clear Differ?
 
-| API | Ý nghĩa chính | Dùng khi |
+| API | Primary Meaning | When to Use |
 |---|---|---|
-| `em.persist(newEntity)` | Đưa entity mới vào managed state, lên lịch INSERT | Tạo entity mới |
-| Sửa field managed | Dirty checking đối với trạng thái đã quản lý | Cập nhật một số field hoặc graph trong transaction |
-| `em.merge(detached)` | Sao chép state của entity detached/new theo ngữ nghĩa merge vào managed instance, trả về instance đó | Đồng bộ snapshot detached có kiểm soát |
-| `em.remove(managed)` | Đánh dấu entity managed cần xóa | Xóa entity |
-| `em.refresh(managed)` | Đọc lại trạng thái DB vào entity managed, có thể bỏ thay đổi chưa flush | Cần làm mới snapshot managed |
-| `em.detach(managed)` | Ngừng quản lý một entity, cùng cascade DETACH nếu có | Không muốn dirty-check entity đó nữa |
-| `em.clear()` | Tách toàn bộ managed entity trong context | Dọn context sau batch/bulk SQL |
-| `em.flush()` | Đồng bộ các thay đổi pending trong transaction | Cần phát SQL trước một bước tiếp theo |
-| `em.find(Type, id)` | Tìm managed entity theo PK trong context | Bắt đầu cập nhật có kiểm soát |
+| `em.persist(newEntity)` | Puts new entity into managed state, schedules INSERT | Creating a new entity |
+| Edit managed fields | Dirty checking on already-managed state | Updating specific fields or graph in transaction |
+| `em.merge(detached)` | Copies detached/new entity state per merge semantics into managed instance, returns that instance | Controlled sync of detached snapshot |
+| `em.remove(managed)` | Marks managed entity for deletion | Deleting an entity |
+| `em.refresh(managed)` | Re-reads DB state into managed entity, may discard unflushed changes | Needing to refresh a managed snapshot |
+| `em.detach(managed)` | Stops managing one entity, plus cascade DETACH if any | No longer wanting dirty checks on that entity |
+| `em.clear()` | Detaches all managed entities in context | Cleaning context after batch/bulk SQL |
+| `em.flush()` | Synchronizes pending changes in transaction | Needing SQL emitted before a subsequent step |
+| `em.find(Type, id)` | Looks up managed entity by PK in context | Starting a controlled update |
 
-**Không dùng `merge` chỉ vì “muốn lưu”.** Trước tiên hãy trả lời entity bạn đang cầm **managed hay detached** và dữ liệu đầu vào là **thay đổi từng trường** hay **snapshot đầy đủ**.
+**Do not call `merge` just because you "want to save".** First answer whether the entity you hold is **managed or detached** and whether the input data is **field-level changes** or a **complete snapshot**.
 
-## 22. Ranh giới transaction trong Spring Data JPA
+## 22. Transaction Boundaries in Spring Data JPA
 
-Trong Spring, repository trả entity thường được sử dụng trong một transaction do `@Transactional` quản lý:
+In Spring, repository-returned entities are normally used within a transaction managed by `@Transactional`:
 
 ```java
 @Service
@@ -1265,27 +1265,27 @@ public class ArticleService {
             .orElseThrow(() -> new IllegalArgumentException("Not found"));
 
         article.changeTitle(title);
-        // Managed entity trong transaction.
-        // Thường không cần repository.save(article).
+        // Managed entity in transaction.
+        // Usually no need for repository.save(article).
     }
 }
 ```
 
-Đoạn này giả định `ArticleRepository extends JpaRepository<Article, Long>` và các import Spring tương ứng. Khi phương thức chạy trong transaction với persistence context phù hợp, `article` vẫn managed; dirty checking xử lý thay đổi.
+This snippet assumes `ArticleRepository extends JpaRepository<Article, Long>` and corresponding Spring imports. When the method executes in a transaction with an appropriate persistence context, `article` stays managed; dirty checking handles changes.
 
-### repository.save() không đồng nghĩa gọi UPDATE ngay
+### repository.save() Does Not Mean Immediate UPDATE
 
-Spring Data JPA thường chọn `persist` cho entity được nhận diện **new**, hoặc `merge` cho entity được nhận diện **not new**, dựa trên cơ chế phát hiện trạng thái (ví dụ version/ID hoặc `Persistable`). Bởi vậy, một câu `repository.save(article)` không nói chính xác “đã ghi một UPDATE” và cũng không thay thế hiểu biết về managed/detached.
+Spring Data JPA normally picks `persist` for entities detected as **new**, or `merge` for entities detected as **not new**, based on state detection mechanisms (such as version/ID or `Persistable`). Therefore, a `repository.save(article)` call does not precisely mean "wrote an UPDATE" and does not replace understanding managed vs. detached.
 
-Với một entity managed đã tải và sửa trong transaction, việc gọi `save` cuối method thường không cần thiết. Ngược lại, nếu DTO được dựng thành entity mang ID rồi save, Spring có thể gọi `merge` với **state chưa đầy đủ**, kéo theo những rủi ro đã phân tích.
+For a managed entity loaded and modified inside a transaction, calling `save` at the end of the method is usually unnecessary. Conversely, if a DTO is turned into an entity carrying an ID and then saved, Spring may call `merge` with **incomplete state**, bringing the risks analyzed above.
 
-### Open EntityManager in View không phải lý do để nhầm state
+### Open EntityManager in View Is No Reason to Confuse State
 
-Một số ứng dụng giữ persistence context lâu hơn phần transaction service nhằm hỗ trợ lazy loading ở tầng web. Điều này không biến serialization trực tiếp entity graph thành phương án an toàn. Ranh giới transaction, phạm vi quyền sửa và mức dữ liệu được fetch vẫn cần kiểm soát rõ. Tách DTO trong service thường dễ dự đoán hơn.
+Some applications keep the persistence context open past the service transaction to support lazy loading in the web layer. This does not make serializing entity graphs directly a safe practice. Transaction boundaries, edit permissions, and fetched data scope still require explicit control. Separating DTOs in the service is usually more predictable.
 
-## 23. Vấn đề detached graph có nhiều instance trùng identity
+## 23. Problem of Detached Graphs with Duplicate Identity Instances
 
-Một graph phức tạp có thể chứa **hai object Java khác nhau nhưng mang cùng entity type + ID**, ví dụ:
+A complex graph may contain **two distinct Java objects carrying the same entity type + ID**, for instance:
 
 ```text
 Article #10
@@ -1295,22 +1295,22 @@ Article #10
   +-- Comment object B: id = 101
 ```
 
-Đối với persistence context, chỉ nên có một managed instance cho một identity. Khi merge graph có nhiều đại diện detached khác nhau cho cùng ID, provider có thể phát hiện xung đột, ném exception hoặc có chính sách xử lý riêng. Hibernate có cơ chế cấu hình liên quan tới entity copies, nhưng đó là **đặc thù provider** và không nên dùng để hợp thức hóa một graph nhập liệu mâu thuẫn.
+For a persistence context, there should be only one managed instance per identity. When merging a graph with multiple distinct detached representations of the same ID, the provider can detect a conflict, throw an exception, or apply its own policy. Hibernate has configuration mechanisms related to entity copies, yet that is **provider-specific** and should not be used to legitimize a contradictory input graph.
 
-Giải pháp thiết kế:
+Design solutions:
 
-- DTO nhận một ID con tối đa một lần trong tập hoàn chỉnh, trừ khi nghiệp vụ cho phép tham chiếu lặp chứ không phải entity trùng.
-- Không tạo lại entity mới cho cùng ID ở nhiều nơi chỉ để cập nhật từng field.
-- Dùng một managed instance do `find`/repository trả về để nhận tất cả cập nhật của identity đó.
-- Nếu graph được build từ nhiều nguồn, chuẩn hóa và phát hiện ID trùng trước khi merge.
+- DTOs accept a child ID at most once in a complete set, unless business rules allow repeated references rather than duplicate entity objects.
+- Do not re-instantiate entities with the same ID in multiple places just to update individual fields.
+- Use the single managed instance returned by `find`/repository to receive all updates for that identity.
+- If a graph is assembled from multiple sources, normalize and detect duplicate IDs before merging.
 
-### equals/hashCode của entity có giúp không?
+### Does Entity `equals/hashCode` Help?
 
-`Set` có thể loại phần tử “trùng” theo `equals/hashCode`, nhưng việc equality của entity khi chưa có ID, khi proxy được tạo hoặc khi phiên bản thay đổi là bài toán khác. Không trông cậy vào `Set` để tự giải quyết xung đột semantic của graph. Cần thiết kế identity và đối chiếu ID rõ ràng ở service.
+A `Set` can deduplicate elements by `equals/hashCode`, yet entity equality when IDs are not yet assigned, when proxies exist, or when versions change is a separate problem. Do not rely on `Set` alone to resolve semantic graph conflicts. Design explicit identity and ID matching in the service.
 
-## 24. Bulk JPQL và dữ liệu managed/detached lỗi thời
+## 24. Bulk JPQL and Stale Managed/Detached Data
 
-Một câu bulk update như:
+A bulk update like:
 
 ```java
 em.createQuery(
@@ -1321,179 +1321,179 @@ em.createQuery(
 .executeUpdate();
 ```
 
-đi trực tiếp tới database mà không cập nhật tự động mọi managed instance đã tải trong persistence context. Nếu trước đó đã có `Article managed`, object có thể còn giữ title cũ. `merge` một detached snapshot cũ ngay sau bulk update có thể ghi đè giá trị bulk mới nếu không kiểm soát version/transaction.
+goes directly to the database without automatically updating managed instances already loaded in the persistence context. If an `Article managed` was loaded earlier, the object may still hold the old title. Merging a stale detached snapshot right after a bulk update can overwrite the new bulk value if version/transaction checks are missing.
 
-Khi phải phối hợp bulk operation và ORM:
+When coordinating bulk operations and ORM:
 
-1. Đồng bộ các thay đổi managed đang chờ nếu cần bằng `flush`.
-2. Thực thi bulk DML trong transaction.
-3. Làm mới hoặc xóa context cũ bằng `refresh`/`clear` khi thích hợp.
-4. Tải managed entity mới trước khi áp dụng các thay đổi tiếp theo.
-5. Với concurrency nghiêm ngặt, kiểm soát `@Version` hoặc SQL điều kiện vì bulk DML không tự tuân thủ cùng quy tắc dirty checking/version như thao tác entity thông thường.
+1. Synchronize pending managed changes if needed using `flush`.
+2. Execute bulk DML inside the transaction.
+3. Refresh or clear the stale context using `refresh`/`clear` when appropriate.
+4. Load fresh managed entities before applying subsequent changes.
+5. Under strict concurrency, manage `@Version` or conditional SQL because bulk DML does not automatically follow the same dirty checking/versioning rules as normal entity operations.
 
-`clear` không commit, không rollback và không xóa second-level cache một cách phổ quát. Các reference Java cũ sau clear vẫn là detached snapshots.
+`clear` does not commit, does not roll back, and does not universally clear second-level caches. Old Java references after `clear` remain detached snapshots.
 
-## 25. Khi nào nên chọn phương án nào?
+## 25. When to Choose Which Approach?
 
-| Bối cảnh | Hướng ưu tiên | Lý do |
+| Context | Preferred Approach | Reason |
 |---|---|---|
-| PATCH tiêu đề hoặc giá trị đơn giản | Tải entity managed rồi sửa field | Phạm vi ghi rõ; ít nguy cơ ghi đè trường khác |
-| Sửa một Comment trong Article | Tải Comment managed, kiểm tra thuộc Article và quyền, rồi sửa | Không cần merge toàn graph |
-| Thêm/bỏ một con trong aggregate | Managed root + helper hai chiều | Kiểm soát cascade, owning side, orphanRemoval |
-| Replace toàn bộ tập con | Managed graph + tính chênh lệch theo ID, version | Mỗi thêm/sửa/xóa có ý nghĩa rõ |
-| Workflow offline trả về snapshot entity đầy đủ, đáng tin và version hợp lệ | Có thể dùng merge graph với cascade MERGE | Phù hợp khái niệm hợp nhất detached state |
-| API nhận JSON một phần, nhiều trường không được phép sửa | DTO command + managed update | Tránh mass assignment và collection bị xóa nhầm |
-| Đồ thị rất lớn, chỉ thay đổi vài entity | Query đúng entity cần sửa; tránh merge cả graph | Giảm SELECT/dirty checking |
-| Import dữ liệu theo lô hoặc bulk SQL | Chiến lược batch, JDBC hoặc bulk JPQL có kiểm soát | Tránh entity graph nặng và stale context |
+| PATCH title or simple values | Load managed entity and modify fields | Explicit write scope; low risk of overwriting other fields |
+| Edit one Comment in an Article | Load managed Comment, verify it belongs to Article and permissions, then edit | No need to merge whole graph |
+| Add/remove a child in an aggregate | Managed root + bidirectional helpers | Controls cascade, owning side, orphanRemoval |
+| Replace entire subset | Managed graph + diff by ID, version | Clear semantics for each add/edit/delete |
+| Offline workflow returning full, trusted entity snapshot with valid version | Can use graph merge with cascade MERGE | Fits merging detached state conceptually |
+| API receiving partial JSON with many uneditable fields | DTO command + managed update | Avoids mass assignment and accidental collection deletions |
+| Very large graph, changing only a few entities | Query exact entities needing edits; avoid merging whole graph | Reduces SELECTs/dirty checking |
+| Batch data import or bulk SQL | Controlled batching, JDBC, or bulk JPQL | Avoids heavy entity graphs and stale contexts |
 
-### Quy trình ra quyết định
+### Decision Process
 
 ```mermaid
 flowchart TD
-    A["Bạn muốn lưu thay đổi"] --> B{"Object hiện tại đang managed?"}
-    B -->|"Có"| C["Sửa đúng field/association trong transaction"]
+    A["You want to save changes"] --> B{"Is current object managed?"}
+    B -->|"Yes"| C["Edit right fields/associations in transaction"]
     C --> D["Dirty checking → flush → commit"]
-    B -->|"Không"| E{"Đầu vào là snapshot detached đầy đủ và đáng tin?"}
-    E -->|"Không"| F["Tải managed entity theo ID"]
-    F --> G["Áp dụng DTO/command có kiểm soát"]
+    B -->|"No"| E{"Is input a complete, trusted detached snapshot?"}
+    E -->|"No"| F["Load managed entity by ID"]
+    F --> G["Apply controlled DTO/command"]
     G --> D
-    E -->|"Có"| H{"Cascade, version và collection semantics đã rõ?"}
-    H -->|"Chưa"| F
-    H -->|"Đã rõ"| I["merge(detached), dùng managed result"]
+    E -->|"Yes"| H{"Cascade, version, and collection semantics clear?"}
+    H -->|"Not yet"| F
+    H -->|"Clear"| I["merge(detached), use managed result"]
     I --> D
 ```
 
-Sơ đồ là hướng chọn thiết kế, không phải khẳng định chỉ một phương án được phép. Điều quan trọng là **chủ động xác định trạng thái entity và ý nghĩa của dữ liệu đầu vào** trước khi gọi API persistence.
+The diagram is a design guide, not a claim that only one approach is permitted. What matters is **intentionally identifying the entity state and the meaning of input data** before calling persistence APIs.
 
-## 26. Các lỗi thường gặp và hướng xử lý
+## 26. Common Errors and Remedies
 
-### Lỗi 1: Gọi merge rồi tiếp tục sửa đối số
+### Error 1: Calling merge and Continuing to Edit the Argument
 
 ```java
 em.merge(detached);
-detached.changeTitle("Sửa tiếp");
+detached.changeTitle("Edit further");
 ```
 
-Đối số vẫn detached. Dùng `Article managed = em.merge(detached)` rồi sửa managed.
+The argument remains detached. Use `Article managed = em.merge(detached)` and edit `managed`.
 
-### Lỗi 2: Cập nhật managed entity nhưng gọi persist lại
+### Error 2: Updating a Managed Entity Yet Calling persist Again
 
 ```java
 Article article = em.find(Article.class, id);
-article.changeTitle("Tên mới");
-em.persist(article); // Không phải cách cập nhật cần thiết.
+article.changeTitle("New Title");
+em.persist(article); // Unnecessary for updates.
 ```
 
-Thay bằng sửa field trong transaction và để dirty checking.
+Instead, edit fields within a transaction and let dirty checking handle it.
 
-### Lỗi 3: Thấy entity có ID nên nghĩ nó managed
+### Error 3: Seeing an Entity with an ID and Thinking It Is Managed
 
-`id != null` không chứng minh state. Dùng `em.contains(entity)` để xác định managed đối với context hiện tại, đồng thời hiểu entity mới cũng có thể có ID do ứng dụng tự cấp.
+`id != null` does not prove state. Use `em.contains(entity)` to check managed status for the current context, and remember new entities can also have application-assigned IDs.
 
-### Lỗi 4: Merge một entity dựng từ DTO thiếu thông tin
+### Error 4: Merging an Entity Constructed from an Incomplete DTO
 
 ```java
-Article partial = new Article("Tên mới");
-// Tự điền ID bằng reflection / setter rồi merge không phải
-// phương án an toàn cho PATCH.
+Article partial = new Article("New Title");
+// Populating ID via reflection / setter and merging is not
+// a safe pattern for PATCH.
 ```
 
-Hướng tốt là tải Article managed theo ID và sửa `title`, không đặt những field không gửi thành null/rỗng.
+The better approach is loading managed `Article` by ID and editing `title`, rather than setting omitted fields to null/empty.
 
-### Lỗi 5: Chỉ cascade PERSIST nhưng mong con được MERGE
+### Error 5: Only Cascading PERSIST Yet Expecting Children to MERGE
 
-`cascade = PERSIST` khác `cascade = MERGE`. Với detached graph, phải xác định association nào được phép cascade MERGE và field nào thực sự đã fetch.
+`cascade = PERSIST` differs from `cascade = MERGE`. With detached graphs, specify which associations are allowed to cascade MERGE and which fields were actually fetched.
 
-### Lỗi 6: Không đồng bộ hai phía
+### Error 6: Failing to Sync Both Sides
 
-Chỉ thay inverse collection mà bỏ qua `Comment.article` có thể gây sai khóa ngoại khi persist/merge. Dùng helper đồng bộ cả hai phía.
+Changing only the inverse collection while omitting `Comment.article` can cause wrong foreign keys on persist/merge. Use helpers that synchronize both sides.
 
-### Lỗi 7: OrphanRemoval xóa nhầm con
+### Error 7: OrphanRemoval Accidentally Deleting Children
 
-Payload thiếu Comment không nhất thiết yêu cầu xóa Comment. Chỉ thực hiện reconciliation/xóa khi request định nghĩa tập đầy đủ hoặc có lệnh xóa rõ ràng.
+A payload omitting Comments does not necessarily ask to delete Comments. Only perform reconciliation/deletion when the request defines a full set or has an explicit delete command.
 
-### Lỗi 8: Merge snapshot cũ không kiểm soát version
+### Error 8: Merging a Stale Snapshot Without Version Control
 
-Hai người dùng cùng sửa một entity có thể gây lost update nếu không có `@Version` hoặc cơ chế cạnh tranh phù hợp. Phát hiện conflict rồi để nghiệp vụ quyết định hòa giải.
+Two users editing the same entity concurrently can cause lost updates without `@Version` or an appropriate concurrency mechanism. Detect conflicts and let business rules decide reconciliation.
 
-### Lỗi 9: Đóng EntityManager rồi cố truy cập lazy collection
+### Error 9: Closing EntityManager and Trying to Access Lazy Collections
 
-Detached graph có thể giữ những phần chưa tải. Dùng DTO projection/fetch theo nhu cầu trong transaction, hoặc không đụng vào lazy field sau detach.
+A detached graph can hold unloaded parts. Use DTO projections/fetching as needed within the transaction, or do not touch lazy fields after detaching.
 
-### Lỗi 10: Tin rằng merge chỉ chạy một UPDATE
+### Error 10: Believing Merge Only Runs One UPDATE
 
-Provider có thể cần SELECT root/con, cascade qua graph, tạo managed copies và xử lý INSERT/DELETE. Xem SQL thực tế và đo chi phí với graph lớn.
+The provider may need to SELECT root/children, cascade across the graph, create managed copies, and process INSERTs/DELETEs. Inspect actual SQL and measure costs for large graphs.
 
-### Lỗi 11: Gọi clear rồi tiếp tục sửa reference cũ
+### Error 11: Calling clear and Continuing to Edit Old References
 
-Sau `em.clear()`, mọi reference cũ đều detached. Tải lại managed instance hoặc merge rõ ràng nếu muốn tiếp tục đồng bộ.
+After `em.clear()`, all old references are detached. Reload managed instances or merge explicitly if you want to continue synchronizing.
 
-### Lỗi 12: Coi merge là kiểm tra quyền truy cập
+### Error 12: Treating Merge as an Access Control Check
 
-Không có chuyện JPA tự xác thực caller được sửa entity mang ID nào. Authorization, allowed fields, tenant scope và ownership phải được thực hiện trước persistence operation.
+JPA does not automatically verify whether a caller is permitted to edit an entity with a given ID. Authorization, allowed fields, tenant scope, and ownership must be enforced before persistence operations.
 
-## 27. Bài tập thực hành
+## 27. Practice Exercises
 
-### Bài 1 — Chứng minh dirty checking
+### Exercise 1 — Demonstrating Dirty Checking
 
-Dùng ví dụ `Article`, tải trong transaction, gọi `changeTitle` và commit mà không gọi `merge`. Dùng `EntityManager` mới để đọc lại tiêu đề và quan sát SQL `UPDATE`.
+Using the `Article` example, load inside a transaction, call `changeTitle`, and commit without calling `merge`. Use a new `EntityManager` to read back the title and observe the SQL `UPDATE`.
 
-### Bài 2 — Phân biệt đối số và kết quả merge
+### Exercise 2 — Distinguishing Merge Argument and Result
 
-Tải Article, đóng `EntityManager`, thay đổi title rồi merge vào một context mới. In `em.contains(detached)` và `em.contains(managedCopy)`. Sau merge, sửa cả hai reference theo hai giá trị khác nhau và dự đoán dữ liệu commit.
+Load `Article`, close `EntityManager`, change the title, and merge into a new context. Print `em.contains(detached)` and `em.contains(managedCopy)`. After merge, edit both references to different values and predict the committed data.
 
-### Bài 3 — Đánh giá cascade MERGE
+### Exercise 3 — Evaluating Cascade MERGE
 
-Thử mapping Article–Comment lần lượt với `cascade = PERSIST` và `cascade = {PERSIST, MERGE}`. Tải graph, detach, đổi nội dung Comment rồi merge Article. Quan sát SQL và trạng thái DB; giải thích vai trò cascade.
+Test the Article–Comment mapping first with `cascade = PERSIST` and then with `cascade = {PERSIST, MERGE}`. Load the graph, detach, change a `Comment`'s message, and merge `Article`. Observe SQL and DB state; explain the role of cascade.
 
-### Bài 4 — Ghi đè do DTO không đầy đủ
+### Exercise 4 — Overwrites from an Incomplete DTO
 
-Thiết kế một request chỉ có `title`. Phân tích rủi ro khi chuyển JSON trực tiếp thành một entity `Article` rồi merge. Viết service managed update chỉ sửa title, không ảnh hưởng Comments và các trường khác.
+Design a request containing only `title`. Analyze the risks of converting JSON directly into an `Article` entity and merging. Write a managed-update service that only edits `title`, without affecting `Comments` or other fields.
 
-### Bài 5 — Xóa orphan theo ý nghĩa request
+### Exercise 5 — Deleting Orphans According to Request Semantics
 
-Tạo Article có ba Comment. Với PUT thay toàn bộ Comments, gửi danh sách chứa hai ID; dùng helper trên managed Article để loại đúng Comment không còn trong danh sách. So sánh với PATCH chỉ đổi một Comment mà không xóa hai Comment còn lại.
+Create an `Article` with three `Comment`s. For a PUT replacing all `Comment`s, send a list containing two IDs; use a helper on the managed `Article` to remove the `Comment` no longer in the list. Contrast with a PATCH changing one `Comment` without deleting the remaining two.
 
-### Bài 6 — Tranh chấp optimistic locking
+### Exercise 6 — Optimistic Locking Contention
 
-Hai EntityManager tải cùng Article version ban đầu. EM thứ nhất commit một thay đổi; EM thứ hai thử commit snapshot cũ hoặc merge graph cũ. Quan sát exception/transaction và xây cách trả lỗi conflict phù hợp.
+Two `EntityManager`s load the same `Article` at initial version. The first EM commits a change; the second EM tries to commit an old snapshot or merge the old graph. Observe the exception/transaction and build an appropriate conflict error response.
 
-### Bài 7 — Graph có lazy association
+### Exercise 7 — Graph with Lazy Associations
 
-Tải Article mà không fetch Comments, đóng context, rồi thao tác lazy collection. Sau đó tải Article bằng `JOIN FETCH a.comments` và thử lại. Giải thích sự khác biệt giữa association **chưa fetch** và collection **rỗng có chủ đích** khi thiết kế merge.
+Load `Article` without fetching `Comments`, close the context, and access the lazy collection. Then load `Article` using `JOIN FETCH a.comments` and try again. Explain the difference between an **unfetched** association and an **intentionally empty** collection when designing merge.
 
-### Bài 8 — Hiệu năng merge graph lớn
+### Exercise 8 — Performance of Merging a Large Graph
 
-Tạo Article có hàng nghìn Comment. So sánh cập nhật một title bằng:
+Create an `Article` with thousands of `Comment`s. Compare updating a title by:
 
-1. Tải managed Article và sửa title.
-2. Tải đầy đủ graph, detach, sửa title rồi merge toàn graph.
+1. Loading managed `Article` and modifying title.
+2. Loading the full graph, detaching, modifying title, and merging the entire graph.
 
-Bật SQL log và đo số query, row, heap và thời gian. Ghi rõ provider/version và không suy ra kết quả từ số dòng Java.
+Enable SQL logging and measure query count, rows, heap, and elapsed time. Note the provider/version and do not infer results from Java line counts.
 
-### Bài 9 — Tái hiện lỗi owning side
+### Exercise 9 — Reproducing an Owning-Side Error
 
-Tạo Article và Comment mới, chỉ thêm Comment vào collection nhưng không gán `Comment.article`. Quan sát hành vi flush với FK `NOT NULL`. Sửa bằng `addComment` đồng bộ hai phía và chạy lại.
+Create a new `Article` and `Comment`, adding `Comment` only to the collection without setting `Comment.article`. Observe flush behavior with a `NOT NULL` FK. Fix with `addComment` syncing both sides and re-run.
 
-### Bài 10 — Chặn graph trùng identity
+### Exercise 10 — Blocking Duplicate Identity Graphs
 
-Tạo request có cùng Comment ID xuất hiện hai lần. Viết validation từ chối trước khi merge hoặc reconciliation và giải thích vì sao `Set`/`equals` không nên là lớp bảo vệ duy nhất.
+Create a request where the same `Comment` ID appears twice. Write validation rejecting it before merge or reconciliation, and explain why `Set`/`equals` should not be the sole defense layer.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. **Sửa một entity đang managed có cần `merge` không?** Không. Dirty checking xử lý các thay đổi persistent trong transaction phù hợp.
-2. **`merge(detached)` có biến chính đối số thành managed không?** Không. Instance trả về mới là managed.
-3. **`merge` một Article có tự merge toàn bộ Comments không?** Chỉ theo semantics mapping/cascade như `MERGE` hoặc `ALL` và trạng thái graph.
-4. **Phía nào giữ FK Article–Comment?** `Comment.article` với `@ManyToOne` là owning side; collection Article là inverse side.
-5. **Vì sao DTO PATCH thiếu collection không nên biến thành detached entity rồi merge?** Có thể ghi đè field/collection bằng dữ liệu thiếu hoặc xóa orphan ngoài ý định.
-6. **`orphanRemoval=true` có ý nghĩa gì khi bỏ con?** Con bị tách khỏi quan hệ theo vòng đời phụ thuộc có thể bị xóa khi provider đồng bộ.
-7. **`@Version` có giúp gì với detached graph cũ?** Hỗ trợ phát hiện xung đột optimistic locking thay vì ghi đè âm thầm.
-8. **Version root có tự bảo vệ mọi thay đổi Comment không?** Không được mặc định; cân nhắc version và policy ở entity/con đường ghi tương ứng.
-9. **Có ID khác null nghĩa là managed không?** Không. Phải xét persistence context và entity state.
-10. **Merge có đảm bảo chỉ một lệnh UPDATE?** Không. Có thể có SELECT/INSERT/UPDATE/DELETE theo graph và mapping.
-11. **`@ManyToOne` và `@OneToMany(mappedBy=...)` cần đồng bộ thế nào?** Cập nhật cả tham chiếu con và collection cha qua helper.
-12. **Sau `clear`, reference cũ có được dirty-check không?** Không. Nó đã detached.
-13. **Khi nào nên ưu tiên managed update?** Khi chỉ cần sửa vài trường, thao tác có quyền/validation, hoặc graph lớn không cần hợp nhất toàn bộ.
-14. **Khi nào merge graph là lựa chọn có thể cân nhắc?** Khi có snapshot detached đầy đủ, đáng tin, cascade/version và collection semantics rõ ràng.
+1. **Does editing a managed entity require `merge`?** No. Dirty checking handles persistent changes in an appropriate transaction.
+2. **Does `merge(detached)` turn the argument itself into managed?** No. The returned instance is managed.
+3. **Does merging an `Article` automatically merge all `Comment`s?** Only per mapping/cascade semantics such as `MERGE` or `ALL` and graph state.
+4. **Which side holds the Article–Comment FK?** `Comment.article` with `@ManyToOne` is the owning side; `Article`'s collection is the inverse side.
+5. **Why shouldn't a PATCH DTO missing collections be turned into a detached entity and merged?** It can overwrite fields/collections with missing data or delete orphans unintentionally.
+6. **What does `orphanRemoval=true` mean when removing a child?** A child removed from a dependent relationship can be deleted when the provider synchronizes.
+7. **How does `@Version` help with stale detached graphs?** Helps detect optimistic locking conflicts instead of silently overwriting.
+8. **Does root version automatically protect all Comment changes?** Not to be assumed; consider versioning and policies on the relevant entity/write path.
+9. **Does having a non-null ID mean managed?** No. You must evaluate the persistence context and entity state.
+10. **Does merge guarantee only one UPDATE statement?** No. There may be SELECT/INSERT/UPDATE/DELETE depending on graph and mapping.
+11. **How must `@ManyToOne` and `@OneToMany(mappedBy=...)` be synchronized?** Update both the child reference and parent collection via helpers.
+12. **After `clear`, are old references dirty-checked?** No. They are detached.
+13. **When should managed update be preferred?** When only a few fields change, permissions/validation apply, or a large graph does not need full merging.
+14. **When can graph merge be a reasonable option?** When you have a complete, trusted detached snapshot with clear cascade/version and collection semantics.
 
-**Ghi nhớ:** **Sửa entity managed** nghĩa là thay đổi đối tượng đang thuộc persistence context và để JPA **dirty-check rồi flush/commit**; không cần `merge`. **Hợp nhất đồ thị detached** bằng `merge` nghĩa là sao chép trạng thái persistent từ những object bên ngoài context sang **managed copy**, có thể lan qua các association có cascade MERGE, và **đối số vẫn detached**. Khi graph chứa collection và quan hệ, hãy kiểm soát owning side, orphanRemoval, lazy state, version, quyền cập nhật và sự khác biệt giữa **PATCH một phần** với **replace toàn bộ graph** để tránh thay đổi dữ liệu ngoài ý định.
+**Key takeaway:** **Updating a managed entity** means modifying an object currently inside a persistence context and letting JPA **dirty-check and flush/commit**; no `merge` needed. **Merging a detached graph** with `merge` means copying persistent state from objects outside the context into a **managed copy**, potentially propagating across associations with cascade MERGE, while **the argument stays detached**. When a graph contains collections and relationships, control owning sides, `orphanRemoval`, lazy state, versions, edit permissions, and the difference between **partial PATCH** and **full graph replacement** to prevent unintended data modifications.

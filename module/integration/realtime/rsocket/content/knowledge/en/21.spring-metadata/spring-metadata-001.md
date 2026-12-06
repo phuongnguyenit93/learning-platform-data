@@ -1,27 +1,27 @@
-# Mã hóa và giải mã composite metadata bằng RSocketStrategies
+# Encoding and Decoding Composite Metadata with RSocketStrategies
 
-RSocket cho phép một message mang data và metadata. Data thường chứa nội dung nghiệp vụ; metadata có thể mang route, thông tin xác thực, tenant, correlation ID hoặc tracing context. Khi một request cần nhiều loại metadata, RSocket thường dùng **Composite Metadata**: mỗi entry có MIME type riêng để responder biết cách diễn giải byte của entry đó.
+RSocket allows a message to carry both data and metadata. Data typically contains business content; metadata can carry a route, authentication information, tenant, correlation ID, or tracing context. When a request needs multiple types of metadata, RSocket usually uses **Composite Metadata**: each entry has its own MIME type so the responder knows how to interpret that entry's bytes.
 
-Trong Spring, **RSocketStrategies** tập hợp các Encoder, Decoder và MetadataExtractor dùng cho quá trình chuyển đổi. Phía gửi dùng Encoder để mã hóa object metadata thành byte; RSocketRequester đóng gói các entry vào Composite Metadata. Phía nhận dùng MetadataExtractor cùng Decoder đã đăng ký để giải mã từng entry và đưa kết quả vào message headers. Hiểu rõ hai chiều này giúp cấu hình metadata nhất quán và tránh lỗi khi client gửi được nhưng server không đọc được.
+In Spring, **RSocketStrategies** gathers the Encoders, Decoders, and MetadataExtractor used for conversion. The sender uses an Encoder to encode metadata objects into bytes; RSocketRequester packages the entries into Composite Metadata. The receiver uses a MetadataExtractor together with registered Decoders to decode each entry and place the results into message headers. Understanding both directions helps configure metadata consistently and avoid errors where the client can send but the server cannot read.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cấu trúc Composite Metadata và vai trò của MIME type trên từng entry.
-- Phân biệt encoding metadata với extraction/decoding metadata.
-- Cấu hình Encoder và Decoder trong RSocketStrategies.
-- Gửi nhiều metadata entry bằng RSocketRequester.
-- Đăng ký metadataToExtract để đọc custom metadata trong @MessageMapping.
-- Xử lý metadata dạng DTO hoặc Map với kiểu generic.
-- Kiểm thử encoding, decoding, MIME type và tương thích giữa requester/responder.
+- Explain the structure of Composite Metadata and the role of the MIME type on each entry.
+- Distinguish between metadata encoding and metadata extraction/decoding.
+- Configure Encoders and Decoders in RSocketStrategies.
+- Send multiple metadata entries using RSocketRequester.
+- Register `metadataToExtract` to read custom metadata in `@MessageMapping`.
+- Handle DTO-based metadata or Map-based metadata with generic types.
+- Test encoding, decoding, MIME types, and compatibility between requester/responder.
 
-## 1. Composite Metadata là gì?
+## 1. What is Composite Metadata?
 
-Một RSocket payload có hai phần độc lập:
+An RSocket payload has two independent parts:
 
-- **Data**: nội dung chính của request hoặc response, ví dụ mã sản phẩm và số lượng cần kiểm tra.
-- **Metadata**: thông tin mô tả hoặc điều khiển message, ví dụ route, tenant, authentication và tracing.
+- **Data**: the main content of the request or response, such as product SKU and quantity to check.
+- **Metadata**: information that describes or controls the message, such as route, tenant, authentication, and tracing.
 
-Composite Metadata là một định dạng metadata cho phép ghép nhiều entry trong cùng metadata section. Mỗi entry có MIME type và nội dung riêng. Vì vậy, một request có thể mang route theo định dạng routing chuẩn, tenant theo JSON và correlation context theo một MIME type khác.
+Composite Metadata is a metadata format that allows combining multiple entries within the same metadata section. Each entry has its own MIME type and content. Therefore, a request can carry a route in standard routing format, a tenant in JSON, and a correlation context in another MIME type.
 
 ~~~mermaid
 flowchart TD
@@ -37,7 +37,7 @@ flowchart TD
     G --> H
 ~~~
 
-Ví dụ về một request ở mức khái niệm:
+Conceptual example of a request:
 
 ~~~text
 REQUEST_RESPONSE
@@ -55,21 +55,21 @@ REQUEST_RESPONSE
     {"sku":"SKU-42","quantity":3}
 ~~~
 
-Các entry trong ví dụ có mục đích khác nhau. Routing entry chọn handler; tenant entry mang ngữ cảnh tenant; trace entry giúp liên kết log; data chứa yêu cầu kiểm tra tồn kho.
+The entries in the example serve different purposes. The routing entry selects the handler; the tenant entry carries tenant context; the trace entry helps correlate logs; data contains the inventory check request.
 
-Composite Metadata không phải một JSON object lớn có các field tùy ý. Nó là tập hợp entry có cấu trúc và MIME type riêng. Responder có thể giải mã từng entry theo codec tương ứng.
+Composite Metadata is not a large JSON object with arbitrary fields. It is a collection of structured entries, each with its own MIME type. The responder can decode each entry using the corresponding codec.
 
-## 2. Phân biệt MIME type của kết nối và MIME type của entry
+## 2. Distinguishing Connection MIME Type and Entry MIME Type
 
-RSocket khai báo data MIME type và metadata MIME type trong SETUP frame. Hai giá trị này áp dụng cho kết nối. Nếu metadata MIME type là Composite Metadata, từng entry bên trong lại có MIME type riêng.
+RSocket declares the data MIME type and metadata MIME type in the SETUP frame. These two values apply to the connection. If the metadata MIME type is Composite Metadata, each entry inside has its own MIME type.
 
-| Cấp | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 |---|---|---|
-| Data MIME type | Định dạng data của payload trên kết nối | application/json |
-| Metadata MIME type | Định dạng của toàn metadata section | message/x.rsocket.composite-metadata.v0 |
-| Entry MIME type | Định dạng nội dung của từng entry composite | application/vnd.acme.tenant-v1+json |
+| Data MIME type | Format of payload data on the connection | application/json |
+| Metadata MIME type | Format of the entire metadata section | message/x.rsocket.composite-metadata.v0 |
+| Entry MIME type | Content format of each composite entry | application/vnd.acme.tenant-v1+json |
 
-Trong Spring RSocketRequester, Composite Metadata là mặc định cho metadata. Có thể khai báo rõ để hợp đồng kết nối dễ đọc:
+In Spring RSocketRequester, Composite Metadata is the default for metadata. You can declare it explicitly to make the connection contract easy to read:
 
 ~~~java
 private static final MimeType COMPOSITE_METADATA =
@@ -83,53 +83,53 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("inventory.internal", 7000);
 ~~~
 
-Data MIME type mặc định của requester được suy ra từ Decoder đầu tiên đã cấu hình. Metadata MIME type mặc định là Composite Metadata. Nếu ứng dụng cần một hợp đồng rõ ràng giữa nhiều dịch vụ, nên khai báo tường minh cả hai.
+The default data MIME type of the requester is inferred from the first configured Decoder. The default metadata MIME type is Composite Metadata. If the application needs a clear contract across multiple services, both should be declared explicitly.
 
-Một custom entry như application/vnd.acme.tenant-v1+json không thay thế metadata MIME type của kết nối. Nó chỉ mô tả cách diễn giải một entry nằm trong Composite Metadata.
+A custom entry such as `application/vnd.acme.tenant-v1+json` does not replace the connection's metadata MIME type. It only describes how to interpret a single entry inside Composite Metadata.
 
-## 3. RSocketStrategies chịu trách nhiệm gì?
+## 3. What is RSocketStrategies Responsible For?
 
-RSocketStrategies là tập cấu hình dùng chung cho requester và responder. Nó cung cấp:
+RSocketStrategies is the shared configuration bundle for requester and responder. It provides:
 
-- Danh sách Encoder để serialize object thành data hoặc metadata bytes.
-- Danh sách Decoder để deserialize data hoặc metadata bytes thành object.
-- MetadataExtractor để trích xuất route và các giá trị metadata thành name-value pairs.
-- RouteMatcher để so khớp route.
-- ReactiveAdapterRegistry và DataBufferFactory cho các trường hợp tương ứng.
+- A list of Encoders to serialize objects into data or metadata bytes.
+- A list of Decoders to deserialize data or metadata bytes into objects.
+- A MetadataExtractor to extract the route and metadata values into name-value pairs.
+- A RouteMatcher to match routes.
+- A ReactiveAdapterRegistry and DataBufferFactory for the corresponding cases.
 
-Có thể hình dung hai chiều như sau:
+Both directions can be visualized as follows:
 
 ~~~mermaid
 flowchart LR
-    subgraph SEND[Phía gửi]
-        A[Metadata DTO] --> B[Encoder được chọn theo type + MIME]
+    subgraph SEND[Sender side]
+        A[Metadata DTO] --> B[Encoder selected by type + MIME]
         B --> C[Metadata bytes]
         C --> D[Composite Metadata entry]
     end
     D --> E[RSocket transport]
-    subgraph RECEIVE[Phía nhận]
+    subgraph RECEIVE[Receiver side]
         E --> F[Composite Metadata entries]
         F --> G[MetadataExtractor]
-        G --> H[Decoder được chọn theo MIME + type]
+        G --> H[Decoder selected by MIME + type]
         H --> I[Message headers]
     end
 ~~~
 
-Điểm cần nhớ:
+Key points to remember:
 
-- Encoder dùng khi ứng dụng gửi object metadata.
-- Decoder dùng khi ứng dụng nhận và giải mã metadata.
-- MetadataExtractor đăng ký cách chuyển entry đã giải mã thành header mà handler có thể đọc.
-- RSocketRequester thực hiện việc đóng gói metadata entry theo MIME type; RSocketStrategies cung cấp codec mà requester cần.
-- RSocketStrategies không thay thế cấu trúc wire của Composite Metadata và không tự tạo schema nghiệp vụ.
+- Encoder is used when the application sends a metadata object.
+- Decoder is used when the application receives and decodes metadata.
+- MetadataExtractor registers how to turn a decoded entry into a header that handlers can read.
+- RSocketRequester handles packaging metadata entries by MIME type; RSocketStrategies provides the codecs that the requester needs.
+- RSocketStrategies does not replace the wire structure of Composite Metadata and does not create business schemas on its own.
 
-Không có một cấu hình riêng tên là CompositeMetadataEncoder trong RSocketStrategies. Ứng dụng đăng ký Encoder/Decoder cho kiểu dữ liệu của entry; requester và RSocket layer xử lý cấu trúc composite.
+There is no separate configuration named `CompositeMetadataEncoder` in RSocketStrategies. The application registers Encoders/Decoders for the entry data types; the requester and the RSocket layer handle the composite structure.
 
-## 4. Cấu hình Encoder và Decoder
+## 4. Configuring Encoder and Decoder
 
-Spring cung cấp các codec cơ bản cho String, byte[], ByteBuffer và DataBuffer. Khi cần serialize DTO thành JSON, CBOR hoặc Protobuf, ứng dụng cần đăng ký codec tương ứng. Các implementation JSON/CBOR/Protobuf thường có trong spring-web.
+Spring provides basic codecs for `String`, `byte[]`, `ByteBuffer`, and `DataBuffer`. When you need to serialize DTOs to JSON, CBOR, or Protobuf, the application must register the corresponding codec. JSON/CBOR/Protobuf implementations are typically found in `spring-web`.
 
-Ví dụ dùng Jackson JSON:
+Example using Jackson JSON:
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -142,11 +142,11 @@ RSocketStrategies strategies = RSocketStrategies.builder()
     .build();
 ~~~
 
-Jackson2JsonEncoder có thể mã hóa DTO thành JSON khi MIME type phù hợp. Jackson2JsonDecoder giải mã JSON thành kiểu ứng dụng được yêu cầu.
+`Jackson2JsonEncoder` can encode DTOs into JSON when the MIME type matches. `Jackson2JsonDecoder` decodes JSON into the requested application type.
 
-Encoder/Decoder được lựa chọn theo kiểu dữ liệu và MIME type. Nếu không có codec nào hỗ trợ cả hai điều kiện, quá trình encode/decode thất bại. Vì vậy, chỉ đăng ký một JSON encoder không có nghĩa mọi MIME type tùy chỉnh đều tự động được hỗ trợ.
+Encoders/Decoders are selected based on the data type and MIME type. If no codec supports both conditions, encoding/decoding fails. Therefore, merely registering a JSON encoder does not mean every custom MIME type is automatically supported.
 
-Các MIME type JSON có hậu tố +json thường được dùng cho custom metadata, ví dụ:
+JSON MIME types with a `+json` suffix are often used for custom metadata, for example:
 
 ~~~java
 private static final MimeType TENANT_MIME =
@@ -155,9 +155,9 @@ private static final MimeType TENANT_MIME =
     );
 ~~~
 
-Hãy kiểm tra canEncode và canDecode của codec với MIME type và kiểu DTO thực tế trong phiên bản Spring đang sử dụng. Nếu custom codec chỉ hỗ trợ application/json mà không hỗ trợ MIME type vendor cụ thể, hãy cấu hình supported MIME types hoặc dùng codec tương ứng.
+Check the codec's `canEncode` and `canDecode` against the actual MIME type and DTO type in the Spring version being used. If a custom codec only supports `application/json` and not a specific vendor MIME type, configure supported MIME types or use an appropriate codec.
 
-### DTO cho metadata
+### DTOs for metadata
 
 ~~~java
 public record TenantContext(String tenantId) {}
@@ -176,13 +176,13 @@ public record InventoryResult(
 ) {}
 ~~~
 
-Metadata DTO nên nhỏ, rõ nghĩa và chứa thông tin ngữ cảnh. Không đưa toàn bộ dữ liệu nghiệp vụ vào metadata; request body vẫn thuộc data section.
+Metadata DTOs should be small, clear, and contain contextual information. Do not put entire business payloads into metadata; the request body still belongs in the data section.
 
-## 5. Mã hóa nhiều metadata entry ở phía requester
+## 5. Encoding Multiple Metadata Entries on the Requester Side
 
-RSocketRequester cung cấp .metadata(value, mimeType) để thêm metadata object. Mỗi giá trị được mã hóa bằng Encoder phù hợp và gắn MIME type của entry trong Composite Metadata.
+RSocketRequester provides `.metadata(value, mimeType)` to add metadata objects. Each value is encoded using a matching Encoder and tagged with the entry's MIME type inside Composite Metadata.
 
-Khai báo MIME type:
+Declare MIME types:
 
 ~~~java
 private static final MimeType TENANT_MIME =
@@ -196,7 +196,7 @@ private static final MimeType CORRELATION_MIME =
     );
 ~~~
 
-Gửi nhiều entry:
+Send multiple entries:
 
 ~~~java
 Mono<InventoryResult> checkInventory(
@@ -214,17 +214,17 @@ Mono<InventoryResult> checkInventory(
 }
 ~~~
 
-Trong lời gọi trên:
+In the call above:
 
-1. route("inventory.check") thêm routing metadata theo định dạng RSocket routing chuẩn.
-2. metadata(tenant, TENANT_MIME) thêm tenant entry.
-3. metadata(correlation, CORRELATION_MIME) thêm correlation entry.
-4. data(request) mã hóa request object vào data section.
-5. retrieveMono yêu cầu một response object.
+1. `route("inventory.check")` adds routing metadata in the standard RSocket routing format.
+2. `metadata(tenant, TENANT_MIME)` adds the tenant entry.
+3. `metadata(correlation, CORRELATION_MIME)` adds the correlation entry.
+4. `data(request)` encodes the request object into the data section.
+5. `retrieveMono` requests a single response object.
 
-Cả hai custom metadata entry và routing entry được đặt trong Composite Metadata. Data request được mã hóa riêng theo data MIME type của kết nối.
+Both custom metadata entries and the routing entry are placed inside Composite Metadata. The request data is encoded separately according to the connection's data MIME type.
 
-### Cấu hình requester với strategies
+### Configuring the requester with strategies
 
 ~~~java
 RSocketStrategies clientStrategies =
@@ -245,13 +245,13 @@ RSocketRequester requester =
         .tcp("inventory.internal", 7000);
 ~~~
 
-Client cần Encoder để gửi metadata DTO và Decoder để đọc response. Nếu client cũng đóng vai responder và phải giải mã metadata do server gửi ngược, strategies phía client cần đăng ký MetadataExtractor tương ứng.
+The client needs an Encoder to send metadata DTOs and a Decoder to read responses. If the client also acts as a responder and must decode metadata sent back by the server, the client-side strategies need to register the corresponding MetadataExtractor.
 
-## 6. Giải mã metadata ở phía responder
+## 6. Decoding Metadata on the Responder Side
 
-Ở phía nhận, Spring dùng MetadataExtractor để chuyển serialized metadata thành các giá trị có tên. DefaultMetadataExtractor có sẵn hỗ trợ routing metadata chuẩn và đưa route vào key route.
+On the receiving side, Spring uses `MetadataExtractor` to convert serialized metadata into named values. `DefaultMetadataExtractor` natively supports standard routing metadata and places the route under the `route` key.
 
-Với custom MIME type, cần đăng ký cách giải mã:
+For custom MIME types, you must register how to decode them:
 
 ~~~java
 RSocketStrategies serverStrategies =
@@ -278,19 +278,19 @@ RSocketStrategies serverStrategies =
         .build();
 ~~~
 
-Khi build RSocketStrategies, Spring tạo MetadataExtractor dùng các Decoder đã cấu hình. Mỗi đăng ký metadataToExtract xác định:
+When building `RSocketStrategies`, Spring creates a `MetadataExtractor` using the configured Decoders. Each `metadataToExtract` registration specifies:
 
-- MIME type của entry cần đọc.
-- Kiểu Java mà Decoder sẽ tạo.
-- Tên header để message handler truy cập giá trị.
+- The MIME type of the entry to read.
+- The Java type the Decoder will produce.
+- The header name for the message handler to access the value.
 
-Ví dụ đăng ký tenant entry có nghĩa: khi responder nhận entry MIME type TENANT_MIME, giải mã thành TenantContext và đặt object vào header tenant.
+For example, registering the tenant entry means: when the responder receives an entry with MIME type `TENANT_MIME`, decode it into `TenantContext` and place the object in the `tenant` header.
 
-Nếu một MIME type không có Decoder phù hợp, metadata không thể được giải mã theo cấu hình đó. Vì vậy phải đăng ký Decoder trước hoặc đồng thời với metadata extractor registry.
+If a MIME type has no matching Decoder, metadata cannot be decoded under that configuration. Therefore, the Decoder must be registered before or alongside the metadata extractor registry.
 
-## 7. Đọc metadata bằng @Header và @Headers
+## 7. Reading Metadata with @Header and @Headers
 
-Sau khi MetadataExtractor đưa giá trị vào message headers, @MessageMapping có thể nhận metadata theo tên:
+After `MetadataExtractor` puts values into message headers, `@MessageMapping` can receive metadata by name:
 
 ~~~java
 @Controller
@@ -318,9 +318,9 @@ public class InventoryController {
 }
 ~~~
 
-@Header("tenant") và @Header("correlation") phải khớp đúng tên đã đăng ký trong metadataExtractorRegistry.
+`@Header("tenant")` and `@Header("correlation")` must match the exact names registered in `metadataExtractorRegistry`.
 
-Nếu handler cần đọc nhiều giá trị metadata, có thể nhận tất cả dưới dạng Map:
+If the handler needs to read multiple metadata values, it can receive all of them as a `Map`:
 
 ~~~java
 @MessageMapping("inventory.check")
@@ -343,17 +343,17 @@ public Mono<InventoryResult> check(
 }
 ~~~
 
-Khi dùng Map, ứng dụng cần kiểm tra kiểu và sự hiện diện của từng key trước khi ép kiểu. Với metadata bắt buộc, có thể validate sớm và trả lỗi nếu thiếu hoặc sai định dạng.
+When using a `Map`, the application must check the type and presence of each key before casting. For required metadata, validate early and return an error if missing or malformed.
 
-### Metadata mặc định và metadata tùy chỉnh
+### Default metadata and custom metadata
 
-DefaultMetadataExtractor đã nhận biết routing metadata chuẩn. Không cần tự đăng ký route MIME type chỉ để dùng .route() của RSocketRequester.
+`DefaultMetadataExtractor` already recognizes standard routing metadata. You do not need to manually register the route MIME type just to use `RSocketRequester.route()`.
 
-Các metadata entry tùy chỉnh như tenant, correlation hoặc tracing cần được đăng ký riêng. Việc một entry xuất hiện trong Composite Metadata không có nghĩa Spring tự động chuyển mọi entry thành header.
+Custom metadata entries such as tenant, correlation, or tracing must be registered separately. Simply having an entry present in Composite Metadata does not mean Spring automatically converts every entry into a header.
 
-## 8. Cấu hình strategies cho RSocketMessageHandler
+## 8. Configuring Strategies for RSocketMessageHandler
 
-Trong ứng dụng Spring tự cấu hình server, cần bảo đảm RSocketMessageHandler sử dụng đúng RSocketStrategies:
+In a Spring application with manual server configuration, ensure `RSocketMessageHandler` uses the right `RSocketStrategies`:
 
 ~~~java
 @Configuration
@@ -394,21 +394,21 @@ public class RSocketServerConfiguration {
 }
 ~~~
 
-Spring Boot có thể tự cấu hình RSocketMessageHandler dựa trên các bean trong ApplicationContext. Trong trường hợp dùng auto-configuration, hãy khai báo RSocketStrategies bean theo cơ chế cấu hình của phiên bản Spring Boot đang dùng và xác nhận handler thực tế sử dụng bean đó.
+Spring Boot can auto-configure `RSocketMessageHandler` based on beans in the `ApplicationContext`. When using auto-configuration, declare the `RSocketStrategies` bean according to the configuration mechanism of the Spring Boot version in use and verify that the handler actually uses that bean.
 
-Nếu tự tạo RSocketMessageHandler, gọi setRSocketStrategies để gắn encoder, decoder, route matcher và metadata extractor. Chỉ tạo một strategies bean nhưng không gắn vào handler tự tạo sẽ không bảo đảm custom metadata được trích xuất.
+If you create `RSocketMessageHandler` manually, call `setRSocketStrategies` to attach encoders, decoders, route matcher, and metadata extractor. Merely creating a strategies bean without attaching it to a manually created handler will not guarantee custom metadata extraction.
 
-### Chia sẻ strategies giữa client và server
+### Sharing strategies between client and server
 
-Nếu một tiến trình vừa gửi vừa nhận RSocket, có thể tái sử dụng một RSocketStrategies bean. Điều này giúp thống nhất codec và metadata mapping. Tuy nhiên, hai dịch vụ chạy độc lập không chia sẻ bean runtime; mỗi phía phải cấu hình tương thích với cùng hợp đồng wire.
+If a single process both sends and receives RSocket messages, it can reuse a single `RSocketStrategies` bean. This keeps codecs and metadata mappings consistent. However, two independently running services do not share runtime beans; each side must configure strategies compatible with the same wire contract.
 
-RSocketStrategies không chứa dữ liệu tenant hoặc credential cụ thể của từng request. Nó chỉ định nghĩa cách mã hóa/giải mã và cách trích xuất metadata.
+`RSocketStrategies` does not hold request-specific tenant data or credentials. It only defines how to encode/decode and how to extract metadata.
 
-## 9. Metadata DTO và metadata dạng Map
+## 9. DTO Metadata and Map-based Metadata
 
-Metadata entry không nhất thiết phải ánh xạ thành một DTO riêng. Một entry JSON có thể chứa Map nếu schema là tập hợp key-value.
+A metadata entry does not necessarily have to map to a separate DTO. A JSON entry can contain a `Map` if the schema is a key-value collection.
 
-Ví dụ đăng ký kiểu generic:
+Example of registering a generic type:
 
 ~~~java
 MimeType CONTEXT_MAP_MIME =
@@ -432,19 +432,19 @@ RSocketStrategies strategies = RSocketStrategies.builder()
     .build();
 ~~~
 
-Trong ví dụ này, Decoder giải mã metadata thành Map<String, String>. Callback quyết định cách đưa các entry trong Map vào message headers.
+In this example, the Decoder decodes the metadata into `Map<String, String>`. The callback determines how to place entries from the Map into message headers.
 
-ParameterizedTypeReference giữ lại thông tin generic mà Java type erasure có thể làm mất. Nếu dùng Map.class đơn thuần, kiểu phần tử cụ thể có thể không được xác định đầy đủ.
+`ParameterizedTypeReference` preserves generic type information that Java type erasure would otherwise lose. If you use plain `Map.class`, the specific element types might not be fully determined.
 
-Dùng DTO khi metadata có schema ổn định và cần kiểm soát field. Dùng Map khi entry thực sự là một tập key-value linh hoạt, nhưng phải kiểm tra key cho phép, kiểu dữ liệu, kích thước và giá trị.
+Use a DTO when metadata has a stable schema and field control is needed. Use a `Map` when the entry is genuinely a flexible key-value set, but validate allowed keys, data types, sizes, and values.
 
-Không dùng một Map tùy ý để đưa mọi field của client thành header. Chỉ trích xuất các key đã được định nghĩa trong hợp đồng, tránh ghi đè header hệ thống như route hoặc các giá trị bảo mật.
+Do not use an arbitrary `Map` to turn every client field into a header. Only extract keys defined in the contract to avoid overwriting system headers like `route` or security values.
 
-## 10. Khi requester không dùng Composite Metadata
+## 10. When the Requester Does Not Use Composite Metadata
 
-Composite Metadata là mặc định của RSocketRequester và phù hợp khi request cần nhiều loại metadata entry độc lập. Tuy nhiên, một peer có thể dùng một metadata MIME type đơn chứa một object hoặc Map tổng hợp.
+Composite Metadata is the default in `RSocketRequester` and is appropriate when a request needs multiple independent metadata entries. However, a peer may use a single metadata MIME type containing a combined object or `Map`.
 
-Trong trường hợp đó, MetadataExtractor có thể đăng ký MIME type đơn và tự ánh xạ giá trị đã decode vào output map:
+In that case, `MetadataExtractor` can register the single MIME type and map the decoded value into the output map itself:
 
 ~~~java
 MimeType CONTEXT_MIME =
@@ -469,52 +469,52 @@ RSocketStrategies strategies =
         .build();
 ~~~
 
-Đây là một hợp đồng metadata đơn. Không gửi đồng thời nhiều entry khác MIME type vào metadata section theo cách của Composite Metadata nếu SETUP đã khai báo metadata MIME type đơn.
+This is a single-metadata contract. Do not simultaneously send multiple entries with different MIME types in the metadata section in Composite Metadata fashion if `SETUP` declared a single metadata MIME type.
 
-Khi cần route, authentication và tracing độc lập, Composite Metadata thường dễ mở rộng và ít ràng buộc hơn. Khi peer chỉ hỗ trợ một object metadata tổng hợp, cần thống nhất schema object đó ở cả hai phía.
+When independent routing, authentication, and tracing are needed, Composite Metadata is usually easier to extend and less restrictive. When a peer only supports a single combined metadata object, both sides must agree on that object's schema.
 
-## 11. Encoder và Decoder được chọn như thế nào?
+## 11. How Are Encoders and Decoders Selected?
 
-RSocketStrategies tìm codec tương thích theo kiểu dữ liệu và MIME type:
+`RSocketStrategies` searches for a compatible codec by data type and MIME type:
 
-- Encoder cần hỗ trợ kiểu object và MIME type của entry.
-- Decoder cần hỗ trợ kiểu đích và MIME type của entry.
-- Nếu không tìm thấy codec phù hợp, thao tác encode/decode không thể tiếp tục.
+- The Encoder must support the object type and the entry's MIME type.
+- The Decoder must support the target type and the entry's MIME type.
+- If no matching codec is found, the encode/decode operation cannot proceed.
 
-Ví dụ cùng một Jackson encoder có thể xử lý nhiều kiểu DTO JSON nếu MIME type được hỗ trợ:
+For example, the same Jackson encoder can handle multiple JSON DTO types if the MIME type is supported:
 
 ~~~java
 encoders.add(new Jackson2JsonEncoder());
 decoders.add(new Jackson2JsonDecoder());
 ~~~
 
-Nhưng không phải mọi custom MIME type đều được hỗ trợ tự động. Nếu codec có danh sách supported MIME types giới hạn, hãy cấu hình nó để hỗ trợ application/vnd.acme.*+json hoặc cung cấp codec riêng.
+However, not every custom MIME type is automatically supported. If a codec has a restricted list of supported MIME types, configure it to support `application/vnd.acme.*+json` or provide a dedicated codec.
 
-Khi có custom binary format, đăng ký Encoder/Decoder chuyên biệt. Đừng cố giải mã dữ liệu Protobuf bằng Jackson JSON chỉ vì cả hai đều là byte array.
+When using a custom binary format, register a specialized Encoder/Decoder. Do not try to decode Protobuf data with Jackson JSON just because both are byte arrays.
 
-### Một MIME type nên có một hợp đồng rõ
+### One MIME type should have one clear contract
 
-| MIME type | Kiểu Java phía nhận | Vai trò |
+| MIME type | Receiver Java type | Role |
 |---|---|---|
 | application/vnd.acme.tenant-v1+json | TenantContext | Tenant context |
 | application/vnd.acme.correlation-v1+json | CorrelationContext | Correlation ID |
 | application/vnd.acme.trace-v1+json | TraceContext | Trace context |
-| message/x.rsocket.routing.v0 | String | Route chuẩn RSocket |
+| message/x.rsocket.routing.v0 | String | Standard RSocket route |
 
-Nếu cùng một MIME type được dùng cho nhiều schema không tương thích, Decoder không thể biết nên tạo kiểu nào. Hãy tách MIME type hoặc định nghĩa envelope có discriminator rõ ràng.
+If the same MIME type is used for multiple incompatible schemas, the Decoder cannot know which type to produce. Separate the MIME types or define an envelope with an explicit discriminator.
 
-## 12. Versioning và tương thích schema
+## 12. Versioning and Schema Compatibility
 
-Metadata là một phần của hợp đồng giữa các dịch vụ. Khi thay đổi schema, cần đảm bảo client và server nâng cấp độc lập vẫn tương thích.
+Metadata is part of the contract between services. When changing schemas, ensure that clients and servers upgrading independently remain compatible.
 
-Ví dụ MIME type versioned:
+Example of versioned MIME types:
 
 ~~~text
 application/vnd.acme.tenant-v1+json
 application/vnd.acme.tenant-v2+json
 ~~~
 
-Server có thể đăng ký decoder/extractor cho cả hai version trong giai đoạn chuyển tiếp:
+The server can register decoders/extractors for both versions during a transition period:
 
 ~~~java
 RSocketStrategies versionedStrategies = RSocketStrategies.builder()
@@ -536,40 +536,40 @@ RSocketStrategies versionedStrategies = RSocketStrategies.builder()
     .build();
 ~~~
 
-Không nên đổi ý nghĩa của field cũ trong khi giữ nguyên MIME type. Một client cũ có thể deserialize thành công nhưng hiểu sai giá trị.
+Avoid changing the meaning of an old field while keeping the same MIME type. An older client might deserialize successfully yet misinterpret the value.
 
-Một số quy tắc:
+Some rules:
 
-- Thêm field tùy chọn thường dễ tương thích hơn thêm field bắt buộc.
-- Không đổi kiểu dữ liệu của field đang dùng.
-- Không tái sử dụng tên field cho ý nghĩa mới.
-- Định nghĩa rõ hành vi với field lạ và field bị thiếu.
-- Duy trì decoder cũ trong thời gian chuyển đổi nếu cần hỗ trợ client cũ.
-- Ghi lại MIME type, schema version và thời điểm ngừng hỗ trợ version cũ.
+- Adding optional fields is usually easier to keep compatible than adding required fields.
+- Do not change the data type of an active field.
+- Do not reuse a field name for a new meaning.
+- Clearly define behavior for unknown and missing fields.
+- Maintain the old decoder during the transition period if old clients must be supported.
+- Document the MIME type, schema version, and deprecation schedule for old versions.
 
-## 13. Kiểm tra lỗi encoding và decoding
+## 13. Troubleshooting Encoding and Decoding Errors
 
-Các lỗi thường gặp:
+Common errors:
 
-| Triệu chứng | Nguyên nhân | Cách kiểm tra |
+| Symptom | Cause | How to check |
 |---|---|---|
-| .metadata() báo không tìm được Encoder | Không có encoder phù hợp với kiểu object/MIME | Kiểm tra strategies.encoders và canEncode |
-| Metadata đến server nhưng không có header | Chưa đăng ký metadataToExtract | Kiểm tra registry và tên header |
-| Decode lỗi hoặc tạo DTO sai | JSON schema hoặc MIME type không khớp | Kiểm tra bytes, MIME và DTO |
-| Route không được tìm thấy | Sai route hoặc metadata MIME type không đúng | Kiểm tra .route() và Composite Metadata |
-| Một entry bị bỏ qua | MIME type chưa được hỗ trợ/extract | Đăng ký decoder/extractor |
-| Client và server khác version | Schema không tương thích | Thêm version hoặc giữ tương thích ngược |
-| Metadata bắt buộc bị thiếu | Client không gửi entry hoặc gửi sai MIME | Validate ở handler và trả lỗi rõ ràng |
+| `.metadata()` reports no Encoder found | No encoder matches object type/MIME | Check `strategies.encoders` and `canEncode` |
+| Metadata reaches server but header is missing | `metadataToExtract` not registered | Check registry and header name |
+| Decode error or wrong DTO created | JSON schema or MIME type mismatch | Check bytes, MIME, and DTO |
+| Route not found | Wrong route or incorrect metadata MIME type | Check `.route()` and Composite Metadata |
+| An entry is ignored | MIME type not supported/extracted | Register decoder/extractor |
+| Client and server on different versions | Incompatible schema | Add versioning or preserve backward compatibility |
+| Required metadata is missing | Client did not send entry or sent wrong MIME | Validate in handler and return clear error |
 
-Kết nối RSocket có thể SETUP thành công nhưng request vẫn lỗi khi encode hoặc decode một metadata entry. Vì vậy, khi chẩn đoán cần phân biệt lỗi transport/SETUP với lỗi codec ở từng message.
+An RSocket connection can complete `SETUP` successfully yet still fail per request when encoding or decoding a metadata entry. Therefore, when diagnosing, distinguish transport/`SETUP` errors from per-message codec errors.
 
-Không log token, credential hoặc toàn bộ metadata nhạy cảm. Khi debug, có thể ghi MIME type, tên entry và correlation ID đã được che phù hợp.
+Do not log tokens, credentials, or entire sensitive metadata payloads. When debugging, log the MIME type, entry name, and a properly masked correlation ID.
 
-## 14. Kiểm thử Composite Metadata end-to-end
+## 14. End-to-End Testing of Composite Metadata
 
-Unit test cho Encoder/Decoder hữu ích nhưng chưa chứng minh requester và responder thực sự dùng đúng strategies. Nên có integration test chạy qua RSocket transport để kiểm tra cả quá trình.
+Unit tests for Encoders/Decoders are useful but do not prove that the requester and responder actually use the right strategies. You should have integration tests running over an RSocket transport to verify the whole flow.
 
-Ví dụ gửi tenant và correlation metadata:
+Example sending tenant and correlation metadata:
 
 ~~~java
 @Test
@@ -596,25 +596,25 @@ void encodesAndExtractsCompositeMetadata() {
 }
 ~~~
 
-Handler phía server nên dùng @Header để nhận hai metadata DTO. Test có thể xác nhận tenant và correlation đã đến service đúng giá trị, không chỉ xác nhận response có dữ liệu.
+The server-side handler should use `@Header` to receive the two metadata DTOs. Tests can assert that `tenant` and `correlation` reached the service with the exact values, not just that the response contains data.
 
-### Ma trận test nên có
+### Recommended test matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 |---|---|
-| Gửi một custom metadata entry | Entry được decode đúng |
-| Gửi nhiều entry khác MIME type | Mỗi entry được decode bằng Decoder tương ứng |
-| Gửi route cùng custom metadata | Đúng @MessageMapping và đúng headers |
-| Thiếu metadata bắt buộc | Validation thất bại theo hợp đồng |
-| Gửi MIME type không được hỗ trợ | Có lỗi hoặc chính sách bỏ qua được định nghĩa |
-| Gửi metadata sai JSON | Decode thất bại, log có correlation |
-| Gửi version cũ | Decoder cũ xử lý hoặc từ chối rõ ràng |
-| Client/server dùng codec khác nhau | Contract test phát hiện không tương thích |
-| Metadata quá lớn | Bị giới hạn trước khi tiêu thụ tài nguyên quá mức |
+| Send a single custom metadata entry | Entry is decoded correctly |
+| Send multiple entries with different MIME types | Each entry is decoded by its corresponding Decoder |
+| Send route together with custom metadata | Correct `@MessageMapping` and correct headers |
+| Missing required metadata | Validation fails according to contract |
+| Send unsupported MIME type | Error or defined ignore policy applies |
+| Send malformed JSON metadata | Decoding fails, logged with correlation |
+| Send old version | Old decoder handles or explicitly rejects |
+| Client/server use different codecs | Contract test detects incompatibility |
+| Oversized metadata | Bounded before consuming excessive resources |
 
-### Kiểm tra codec riêng
+### Testing codecs in isolation
 
-Có thể kiểm tra encoder và decoder bằng fixture JSON:
+You can test encoders and decoders with JSON fixtures:
 
 ~~~json
 {
@@ -622,55 +622,55 @@ Có thể kiểm tra encoder và decoder bằng fixture JSON:
 }
 ~~~
 
-Test cần xác nhận object sau decode có tenantId đúng. Với contract test giữa hai dịch vụ độc lập, nên dùng DTO riêng ở mỗi phía hoặc JSON fixture dùng chung, tránh việc cả hai phía dùng chung một class khiến sai khác schema không được phát hiện.
+Tests should verify that the decoded object has the right `tenantId`. For contract tests between two independent services, use separate DTOs on each side or shared JSON fixtures, avoiding sharing a single Java class across both sides so schema drift does not go undetected.
 
-## 15. Bảo mật khi giải mã metadata
+## 15. Security When Decoding Metadata
 
-Metadata có thể chứa tenant, identity, token hoặc tracing context. Giải mã thành công không đồng nghĩa thông tin đó đáng tin cậy.
+Metadata can carry tenant, identity, token, or tracing context. Successful decoding does not mean the information is trustworthy.
 
-Các nguyên tắc:
+Principles:
 
-- Không xem tenantId do client gửi là bằng chứng client có quyền truy cập tenant đó.
-- Xác thực principal bằng cơ chế bảo mật đã cấu hình.
-- Đối chiếu tenant metadata với principal đã xác thực.
-- Kiểm tra MIME type và schema trước khi sử dụng giá trị.
-- Giới hạn số entry và kích thước metadata.
-- Không log credential hoặc dữ liệu cá nhân không cần thiết.
-- Dùng TLS cho TCP hoặc WSS khi truyền qua mạng không tin cậy.
+- Do not treat a client-supplied `tenantId` as proof that the client is authorized to access that tenant.
+- Authenticate the principal using the configured security mechanism.
+- Cross-check tenant metadata against the authenticated principal.
+- Validate the MIME type and schema before using values.
+- Limit the number of entries and total metadata size.
+- Do not log credentials or unnecessary personal data.
+- Use TLS for TCP or WSS when transmitting over untrusted networks.
 
-MetadataExtractor chỉ chuyển byte thành giá trị ứng dụng. Nó không tự xác thực token, không cấp quyền và không thay thế authorization.
+`MetadataExtractor` only turns bytes into application values. It does not authenticate tokens, grant permissions, or replace authorization.
 
-## 16. Quy trình triển khai
+## 16. Implementation Workflow
 
-Khi thêm một loại Composite Metadata mới, thực hiện theo thứ tự:
+When adding a new Composite Metadata type, follow this order:
 
-1. Chọn MIME type riêng, có namespace và version.
-2. Định nghĩa DTO hoặc schema cho entry.
-3. Đăng ký Encoder ở phía gửi.
-4. Đăng ký Decoder ở phía nhận.
-5. Đăng ký metadataToExtract với MIME type, kiểu đích và tên header.
-6. Cấu hình RSocketStrategies cho requester và responder.
-7. Xác nhận metadata MIME type của kết nối là Composite Metadata.
-8. Gửi entry bằng .metadata(value, mimeType).
-9. Đọc giá trị bằng @Header hoặc @Headers.
-10. Kiểm thử nhiều entry, MIME type không hỗ trợ, schema cũ và trường hợp metadata thiếu.
+1. Choose a distinct MIME type with a namespace and version.
+2. Define the DTO or schema for the entry.
+3. Register the Encoder on the sender side.
+4. Register the Decoder on the receiver side.
+5. Register `metadataToExtract` with the MIME type, target type, and header name.
+6. Configure `RSocketStrategies` for both requester and responder.
+7. Verify the connection's metadata MIME type is Composite Metadata.
+8. Send the entry with `.metadata(value, mimeType)`.
+9. Read the value using `@Header` or `@Headers`.
+10. Test multiple entries, unsupported MIME types, legacy schemas, and missing metadata cases.
 
-Encoding và decoding phải được xem là hai nửa của cùng một hợp đồng. Encoder tạo byte theo MIME type; Composite Metadata giữ các entry độc lập; MetadataExtractor chọn Decoder và đưa giá trị vào headers. Khi ba phần này thống nhất, các dịch vụ có thể thêm metadata mới mà không làm thay đổi data payload hoặc buộc phải chia sẻ Java class.
+Encoding and decoding must be treated as two halves of the same contract. The Encoder produces bytes according to the MIME type; Composite Metadata keeps entries independent; `MetadataExtractor` selects the Decoder and places values into headers. When these three parts align, services can add new metadata without changing the data payload or being forced to share Java classes.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Composite Metadata chứa nhiều entry độc lập, mỗi entry có MIME type riêng.
-- RSocketStrategies tập hợp Encoder, Decoder, MetadataExtractor và các chiến lược liên quan.
-- .metadata(value, mimeType) dùng Encoder phù hợp để mã hóa custom metadata entry.
-- MetadataExtractor dùng Decoder để giải mã entry và ánh xạ thành header.
-- Routing metadata chuẩn đã được DefaultMetadataExtractor hỗ trợ sẵn.
-- Custom metadata cần đăng ký bằng metadataToExtract.
-- MIME type của kết nối là Composite Metadata khi cần nhiều entry.
-- Codec phải hỗ trợ cả kiểu dữ liệu và MIME type thực tế.
-- Hai phía cần thống nhất schema và version.
-- Giải mã metadata không đồng nghĩa xác thực hoặc phân quyền.
+- Composite Metadata contains multiple independent entries, each with its own MIME type.
+- `RSocketStrategies` brings together Encoders, Decoders, `MetadataExtractor`, and related strategies.
+- `.metadata(value, mimeType)` uses a matching Encoder to encode a custom metadata entry.
+- `MetadataExtractor` uses a Decoder to decode entries and map them to headers.
+- Standard routing metadata is already supported out of the box by `DefaultMetadataExtractor`.
+- Custom metadata must be registered via `metadataToExtract`.
+- The connection metadata MIME type must be Composite Metadata when multiple entries are needed.
+- Codecs must support both the data type and the actual MIME type.
+- Both sides must agree on schema and versioning.
+- Decoding metadata does not mean authentication or authorization.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework — RSocketStrategies API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/rsocket/RSocketStrategies.html)
@@ -678,4 +678,3 @@ Encoding và decoding phải được xem là hai nửa của cùng một hợp 
 - [Spring Framework — MetadataExtractor API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/rsocket/MetadataExtractor.html)
 - [Spring Framework — RSocketRequester API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.html)
 - [RSocket Composite Metadata Extension](https://github.com/rsocket/rsocket/blob/master/Extensions/CompositeMetadata.md)
-

@@ -1,12 +1,12 @@
-# Exclusive consumer hoặc exclusive queue cho luồng cần tuần tự
+# Exclusive Consumer or Exclusive Queue for Streams Requiring Sequential Processing
 
-> **Chương:** Thứ tự và thời gian  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic, Artemis và Java/JMS.  
-> **Trọng tâm:** Chọn **một consumer đang được cấp message tại một thời điểm** để hạn chế xử lý đảo thứ tự, cho phép các consumer khác kết nối dự phòng. Phân biệt cơ chế này với bảo đảm thứ tự nghiệp vụ từ đầu đến cuối.
+> **Chapter:** Ordering and Timing  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic, Artemis, and Java/JMS.  
+> **Focus:** Selecting **one consumer to receive messages at a time** to limit out-of-order processing while allowing other consumers to connect on standby. Distinguishes this mechanism from end-to-end business ordering guarantees.
 
-## 1. Bài toán: nhiều replica nhưng một luồng lệnh cần xử lý tuần tự
+## 1. Problem: Multiple Replicas Yet One Command Stream Requires Sequential Processing
 
-Một hệ thống kho phát các lệnh cho cùng một sổ tồn:
+An inventory system emits commands for the same stock ledger:
 
 ~~~text
 seq=101  ReserveStock(ORD-01, SKU-A, 2)
@@ -14,68 +14,68 @@ seq=102  ReleaseStock(ORD-01, SKU-A, 2)
 seq=103  ReserveStock(ORD-02, SKU-A, 1)
 ~~~
 
-Giả sử cả ba lệnh được phát **theo thứ tự đó** vào cùng một queue. Nếu hai consumer cạnh tranh lấy message, worker A có thể nhận `101` còn worker B nhận `102`. Worker B gọi DB nhanh hơn, vì vậy **102 hoàn tất trước 101** mặc dù broker đã phân phối message theo thứ tự dự kiến. Chỉ dùng queue không tự tạo một điểm tuần tự hóa **ở thời điểm commit nghiệp vụ**.
+Suppose all three commands are published **in that order** into the same queue. If two consumers compete for messages, worker A might receive `101` while worker B receives `102`. Worker B hits the DB faster, so **102 finishes before 101** even though the broker dispatched messages in the expected order. Merely using a queue does not create a serialization point **at the moment of business commit**.
 
-Với nhu cầu **một worker thực thi luồng lệnh**, nhưng vẫn muốn có standby khi worker chính chết, có hai cơ chế gần nhau:
+When you need **one worker executing the command stream** while still keeping standbys if the primary worker dies, there are two closely related mechanisms:
 
-- **ActiveMQ Classic: exclusive consumer.** Một consumer đăng ký với tùy chọn độc quyền; broker ưu tiên phân phối message của queue cho một exclusive consumer đang hoạt động. Consumer khác có thể kết nối để dự phòng.
-- **ActiveMQ Artemis: exclusive queue.** Tính chất `exclusive` thuộc **queue do broker cấu hình**; broker chỉ chọn một consumer được phát message từ queue đó tại một thời điểm, dù nhiều consumer đang kết nối.
+- **ActiveMQ Classic: exclusive consumer.** A consumer subscribes with the exclusive option; the broker prioritizes dispatching the queue's messages to one active exclusive consumer. Other consumers can stay connected as standbys.
+- **ActiveMQ Artemis: exclusive queue.** The `exclusive` property belongs to the **broker-configured queue**; the broker picks only one consumer to receive messages from that queue at a time, even when multiple consumers are connected.
 
-**Mục tiêu học tập:** phân biệt hai cơ chế theo broker, cấu hình được một queue exclusive, chạy hai Java/JMS worker, đo xem worker nào nhận message, thử failover khi consumer active dừng và giải thích tại sao exclusive vẫn **không đồng nghĩa bảo đảm exactly-once hay strict global order**.
+**Learning objectives:** distinguish the two mechanisms by broker, configure an exclusive queue, run two Java/JMS workers, measure which worker receives messages, test failover when the active consumer stops, and explain why exclusive still **does not mean exactly-once or strict global order guarantees**.
 
-### Một minh họa trực quan
+### Visual Illustration
 
 ~~~mermaid
 flowchart TB
-    P[Producer gửi seq 1, 2, 3...] --> Q[(Exclusive queue: ordered.jobs)]
-    Q -->|Delivery tới một consumer active| A[Worker A: ACTIVE]
-    Q -.->|Đã kết nối, chưa được cấp message| B[Worker B: STANDBY]
-    A -.->|Disconnect / close| F[Broker chọn consumer còn lại]
+    P[Producer sends seq 1, 2, 3...] --> Q[(Exclusive queue: ordered.jobs)]
+    Q -->|Deliveries to one active consumer| A[Worker A: ACTIVE]
+    Q -.->|Connected, no messages dispatched| B[Worker B: STANDBY]
+    A -.->|Disconnect / close| F[Broker selects remaining consumer]
     F --> B
 ~~~
 
-Hai trạng thái ACTIVE/STANDBY ở sơ đồ là **vai trò phân phối message** trong một queue, không phải một cơ chế leader election tổng quát của ứng dụng. Worker standby có thể vẫn hoạt động HTTP, nhận lệnh quản trị hoặc chạy công việc không thuộc queue này. Exclusive queue cũng **không khóa bảng DB** hay bảo vệ một hệ thống ngoài broker khỏi ghi song song.
+The ACTIVE/STANDBY states in the diagram are **message-dispatch roles** on one queue, not a general-purpose application leader-election mechanism. A standby worker can still serve HTTP traffic, accept admin commands, or run work unrelated to this queue. An exclusive queue also **does not lock DB tables** or protect external systems outside the broker from concurrent writes.
 
-## 2. Tính độc quyền thực sự bảo đảm điều gì?
+## 2. What Does Exclusivity Actually Guarantee?
 
-### 2.1. Bốn loại “thứ tự” phải tách riêng
+### 2.1. Four Kinds of “Order” That Must Be Separated
 
-| Loại thứ tự | Ví dụ | Exclusive queue/consumer tác động thế nào? |
+| Order Type | Example | How Does Exclusive Queue/Consumer Affect It? |
 |---|---|---|
-| **Send order** | Producer P gửi message 1 trước message 2 | Không kiểm soát thứ tự producer phát; nhiều producer có thể xen kẽ |
-| **Enqueue/routing order** | Broker đưa 1 rồi 2 vào cùng queue | Không đổi thứ tự đã vào queue; priority/scheduled delivery vẫn ảnh hưởng điều kiện phát |
-| **Delivery order** | Broker đưa 1 rồi 2 đến consumer | Hạn chế **phân phối đồng thời sang nhiều consumer** của cùng queue |
-| **Business commit order** | Transaction DB cho 1 commit trước transaction của 2 | Chỉ có thể suy ra nếu consumer **xử lý tuần tự và ACK/commit sau khi hoàn tất**; không tự bảo đảm trước crash/redelivery |
+| **Send order** | Producer P sends message 1 before message 2 | Does not control producer emission order; multiple producers can interleave |
+| **Enqueue/routing order** | Broker places 1 then 2 into the same queue | Does not alter queue entry order; priority/scheduled delivery still affect eligibility |
+| **Delivery order** | Broker delivers 1 then 2 to a consumer | Prevents **concurrent dispatch to multiple consumers** on the same queue |
+| **Business commit order** | DB transaction for 1 commits before transaction for 2 | Inferable only if the consumer **processes sequentially and ACKs/commits after completion**; not guaranteed across crashes/redeliveries |
 
-Trong tình huống đơn giản — **một producer, cùng priority, không scheduling, một queue, một consumer active, một message xử lý xong mới nhận message tiếp** — exclusive hỗ trợ một đường xử lý tuần tự dễ dự đoán.
+In a simple scenario—**one producer, uniform priority, no scheduling, one queue, one active consumer, finishing each message before receiving the next**—exclusivity supports a predictable sequential processing path.
 
-Nhưng không có một câu bảo đảm tuyệt đối rằng tất cả message luôn được hoàn tất đúng thứ tự trong mọi tình huống: khi connection mất, một message đang in-flight có thể quay lại sau khi những message khác đã được phát; retry/redelivery delay, failover, message expiration và điều kiện xử lý nghiệp vụ có thể tạo thứ tự hoàn tất khác.
+However, there is no absolute guarantee that every message always finishes in order in every situation: when a connection drops, an in-flight message can return after other messages have already been delivered; retry/redelivery delays, failover, message expiration, and business processing conditions can produce a different completion order.
 
-### 2.2. Một consumer được phân phối không có nghĩa chỉ một message in-flight
+### 2.2. One Receiving Consumer Does Not Mean Only One In-Flight Message
 
-Broker có thể **buffer/prefetch** nhiều message ở client active. Do vậy exclusive có thể đồng thời tồn tại:
+The broker can **buffer/prefetch** multiple messages on the active client. Thus, under exclusive mode, the following can exist simultaneously:
 
 ~~~text
 Broker queue
-  ├─ seq=11 (đang xử lý trong callback)
-  ├─ seq=12 (đã dispatch/prefetch đến active client)
-  └─ seq=13 (đang chờ hoặc đã dispatch)
+  ├─ seq=11 (currently processing in callback)
+  ├─ seq=12 (already dispatched/prefetched to active client)
+  └─ seq=13 (waiting or already dispatched)
 ~~~
 
-Nếu code worker tự đẩy message vào thread pool rồi trả về ngay, seq 12 có thể hoàn tất trước seq 11 **trong cùng một exclusive consumer**. Muốn tuyến tính hóa ở cấp business:
+If worker code pushes messages into a thread pool and returns immediately, seq 12 can finish before seq 11 **within the same exclusive consumer**. To linearize at the business layer:
 
-1. Giữ **một luồng xử lý nghiệp vụ tuần tự** cho queue.
-2. Chỉ `ACK/commit` message sau khi side effect của message đó hoàn tất.
-3. Tránh dispatch message qua executor song song không có cơ chế sắp thứ tự.
-4. Xác minh các trường hợp redelivery/failover bằng **sequence number ở nghiệp vụ**, không chỉ nhìn số consumer active.
+1. Maintain a **single sequential business-processing thread** for the queue.
+2. `ACK/commit` a message only after its side effects complete.
+3. Avoid dispatching messages to parallel executors without an ordering mechanism.
+4. Verify redelivery/failover cases using **business sequence numbers**, not just the active consumer count.
 
-**Đừng dùng tính độc quyền để thay thế transaction và idempotency.** Broker có thể giao lại một message chưa ACK, ngay cả khi DB đã commit.
+**Do not use exclusivity as a substitute for transactions and idempotency.** The broker can redeliver an unACKed message even if the DB already committed.
 
-## 3. ActiveMQ Classic: exclusive consumer ở phía client
+## 3. ActiveMQ Classic: Client-Side Exclusive Consumer
 
-### 3.1. Cách khai báo
+### 3.1. How to Declare It
 
-Trong **ActiveMQ Classic**, tính độc quyền thường được kích hoạt trên destination của **consumer** bằng tùy chọn `consumer.exclusive=true`. Ví dụ với client Classic dùng API `javax.jms`:
+In **ActiveMQ Classic**, exclusivity is typically enabled on the **consumer's** destination via the `consumer.exclusive=true` option. Example with a Classic client using the `javax.jms` API:
 
 ~~~java
 import javax.jms.Connection;
@@ -84,7 +84,7 @@ import javax.jms.Queue;
 import javax.jms.Session;
 import org.apache.activemq.ActiveMQConnectionFactory;
 
-// Đoạn minh họa trong một phương thức throws JMSException.
+// Illustrative snippet inside a method that throws JMSException.
 ActiveMQConnectionFactory factory =
     new ActiveMQConnectionFactory("tcp://127.0.0.1:61616");
 
@@ -92,45 +92,45 @@ Connection connection = factory.createConnection("labuser", "lab-password");
 Session session = connection.createSession(
     true, Session.SESSION_TRANSACTED);
 
-// Đích broker là "ordered.jobs"; query option dành cho ActiveMQ Classic consumer.
+// Broker destination is "ordered.jobs"; query option is specific to ActiveMQ Classic consumer.
 Queue destination =
     session.createQueue("ordered.jobs?consumer.exclusive=true");
 
 MessageConsumer consumer = session.createConsumer(destination);
 connection.start();
 
-// receive/commit/rollback theo logic nghiệp vụ.
-// Sau cùng đóng consumer, session, connection theo thứ tự phù hợp.
+// receive/commit/rollback per business logic.
+// Finally close consumer, session, connection in appropriate order.
 ~~~
 
-`consumer.exclusive=true` là **destination option riêng của ActiveMQ Classic**, không phải tham số chung của JMS 1.1/Jakarta Messaging. Đừng copy chuỗi `?consumer.exclusive=true` này sang một JMS destination Artemis rồi giả định Artemis sẽ tự cấu hình queue exclusive.
+`consumer.exclusive=true` is an **ActiveMQ Classic-specific destination option**, not a standard JMS 1.1/Jakarta Messaging parameter. Do not copy `?consumer.exclusive=true` onto an Artemis JMS destination and assume Artemis will automatically configure an exclusive queue.
 
-**Điểm cần nhớ:**
+**Key points to remember:**
 
-- Exclusive nằm ở **đăng ký consumer**. Khi có một exclusive consumer phù hợp, broker phân phối message cho nó; các consumer cùng queue khác có thể chờ.
-- Nếu active consumer ngắt kết nối, broker có thể chọn consumer còn kết nối để tiếp tục xử lý.
-- Không phải tất cả consumer tự động nhận được ưu tiên như nhau; consumer priority/prefetch và tùy chọn client có thể ảnh hưởng lựa chọn thực tế.
-- Chỉ nhìn từ code publisher không biết hàng đợi đang có exclusive consumer hay không, bởi publisher vẫn gửi vào queue logic `ordered.jobs` như bình thường.
+- Exclusivity lives on the **consumer subscription**. While a matching exclusive consumer is active, the broker dispatches queue messages to it; other consumers on the same queue wait.
+- If the active consumer disconnects, the broker can choose a remaining connected consumer to continue processing.
+- Not all consumers automatically receive equal priority; consumer priority/prefetch and client options can influence actual selection.
+- Looking only at publisher code does not reveal whether the queue has an exclusive consumer, because the publisher still sends to the logical queue `ordered.jobs` normally.
 
-Với ActiveMQ Classic nhánh dùng `jakarta.jms`, import và artifact client có thể khác. Đừng trộn `javax.jms.*` của Classic 5.x với `jakarta.jms.*` của Artemis ví dụ ở phần 5.
+For ActiveMQ Classic branches using `jakarta.jms`, imports and client artifacts may differ. Do not mix `javax.jms.*` from Classic 5.x with `jakarta.jms.*` from the Artemis example in Section 5.
 
-### 3.2. Điều kiện kiểm chứng
+### 3.2. Verification Conditions
 
-Chạy consumer C1 với `consumer.exclusive=true` và consumer C2 có cấu hình tương đương, cả hai cùng nhận `ordered.jobs`. Phát N message khi hai connection vẫn đang mở. Trong thời gian **một exclusive consumer active không bị đóng**, bạn kỳ vọng **chỉ một consumer được phát message**; khi nó rời đi, worker còn lại có thể nhận các message sau đó hoặc message chưa được xác nhận.
+Run consumer C1 with `consumer.exclusive=true` and consumer C2 with an equivalent setup, both subscribing to `ordered.jobs`. Publish N messages while both connections remain open. As long as **the active exclusive consumer stays open**, you expect **only one consumer to receive messages**; once it leaves, the remaining worker can receive subsequent or unacknowledged messages.
 
-Thứ tự lựa chọn consumer active cụ thể không nên được hardcode theo “process chạy đầu luôn thắng” trong mọi phiên bản, trừ khi bạn đã kiểm chứng chính sách lựa chọn thực tế.
+The exact active consumer selection order should not be hardcoded as “the first process started always wins” across all versions unless you have verified the actual selection policy.
 
-## 4. ActiveMQ Artemis: exclusive queue nằm ở broker
+## 4. ActiveMQ Artemis: Broker-Side Exclusive Queue
 
-### 4.1. Cấu hình queue exclusive đúng chỗ
+### 4.1. Configuring an Exclusive Queue in the Right Place
 
-Với Artemis instance đã được tạo, mở:
+With an existing Artemis instance, open:
 
 ~~~text
 <ARTEMIS_INSTANCE>/etc/broker.xml
 ~~~
 
-Bên trong section `<addresses>` **đang tồn tại**, khai báo một anycast address và queue riêng:
+Inside the **existing** `<addresses>` section, declare a dedicated anycast address and queue:
 
 ~~~xml
 <address name="ordered.jobs">
@@ -142,14 +142,14 @@ Bên trong section `<addresses>` **đang tồn tại**, khai báo một anycast 
 </address>
 ~~~
 
-**Đây là một mảnh cấu hình, không phải toàn bộ `broker.xml`.** Không tạo thêm section `<addresses>` trùng hoặc queue trùng tên; giữ nguyên acceptor, namespace và các policy do instance sinh ra. Trong lab, khởi động lại broker sau chỉnh sửa và xác minh thuộc tính **exclusive=true** của queue trong console/JMX/management trước khi kết luận bài thử hoạt động.
+**This is a configuration fragment, not the entire `broker.xml`.** Do not create a duplicate `<addresses>` section or duplicate queue name; preserve the acceptors, namespaces, and policies generated by the instance. In the lab, restart the broker after editing and verify the queue's **exclusive=true** attribute in the console/JMX/management before concluding the test works.
 
-- `<anycast>` là routing type phù hợp cho queue xử lý một đơn vị công việc mỗi lần giao.
-- `exclusive="true"` là thuộc tính của **queue**, không nằm trong URL producer/consumer.
-- `<durable>true</durable>` giữ queue khi broker restart theo cấu hình. Message muốn có độ bền qua restart vẫn cần persistence và producer gửi persistent delivery.
-- Nếu muốn các consumer cạnh tranh nhưng không giới hạn một active, đổi thuộc tính queue; không đơn thuần đổi `MessageConsumer` ở phía Java.
+- `<anycast>` is the appropriate routing type for a queue processing one unit of work per delivery.
+- `exclusive="true"` is an attribute of the **queue**, not part of the producer/consumer URL.
+- `<durable>true</durable>` preserves the queue across broker restarts per configuration. Messages needing durability across restarts still require persistence and persistent producer delivery.
+- If you want competing consumers without limiting to one active consumer, change the queue attribute rather than merely changing `MessageConsumer` in Java.
 
-Một số phiên bản Artemis cũng có chính sách **default exclusive queue** trong `address-settings` để quyết định giá trị mặc định cho queue tạo sau đó. Ví dụ dưới chỉ là **tùy chọn**, dùng khi đã đối chiếu schema và phiên bản đang chạy:
+Some Artemis versions also offer a **default exclusive queue** policy in `address-settings` to govern the default for queues created later. The example below is **optional**, for use only after checking the schema and running version:
 
 ~~~xml
 <address-setting match="ordered.#">
@@ -157,53 +157,53 @@ Một số phiên bản Artemis cũng có chính sách **default exclusive queue
 </address-setting>
 ~~~
 
-Trong bài lab, khai báo `exclusive="true"` **trực tiếp ở queue** để tránh phụ thuộc default của một queue auto-created. Mặc định chỉ áp dụng khi tạo queue, không phải lệnh sửa ngược mọi queue đã tồn tại.
+In this lab, declare `exclusive="true"` **directly on the queue** to avoid relying on defaults for an auto-created queue. The default applies only when creating queues, not retroactively altering already-existing queues.
 
-### 4.2. Exclusive khác `max-consumers="1"`
+### 4.2. Exclusive Differs from `max-consumers="1"`
 
-Artemis có thuộc tính giới hạn số consumer kết nối queue, ví dụ:
+Artemis has an attribute limiting how many consumers can connect to a queue, for example:
 
 ~~~xml
-<!-- Chỉ là ví dụ đối chiếu, KHÔNG thêm lên queue lab đang exclusive. -->
+<!-- Comparison example only; DO NOT add to the exclusive lab queue. -->
 <queue name="single-consumer-only" max-consumers="1"/>
 ~~~
 
-Đừng nhầm hai mục tiêu:
+Do not confuse the two goals:
 
-| Cấu hình | Có thể có nhiều consumer kết nối cùng queue? | Lợi ích | Điểm hạn chế |
+| Configuration | Can Multiple Consumers Connect to the Same Queue? | Benefit | Limitation |
 |---|---|---|---|
-| `exclusive="true"` | **Có**, nhưng chỉ một consumer được chọn để phát message tại một thời điểm | Standby đã kết nối, broker chuyển phát khi active rời đi | Throughput bị giới hạn bởi một consumer; vẫn cần xử lý duplicate/failover |
-| `max-consumers="1"` | **Không**, consumer thứ hai có thể bị từ chối vì vượt giới hạn | Chặn nhiều consumer cùng subscribe | Không có standby cùng queue đã đăng ký sẵn; phải reconnect khi slot trống |
-| Queue mặc định, hai consumer | Có | Chia tải song song | Hoàn tất nghiệp vụ có thể đảo thứ tự giữa hai consumer |
+| `exclusive="true"` | **Yes**, but only one consumer is chosen to receive messages at a time | Standby is already connected; broker switches delivery when active leaves | Throughput capped by one consumer; still must handle duplicates/failover |
+| `max-consumers="1"` | **No**, a second consumer may be rejected for exceeding the limit | Blocks multiple consumers from subscribing concurrently | No pre-registered standby on the same queue; must reconnect once the slot frees |
+| Default queue, two consumers | Yes | Parallel load sharing | Business completion order can invert between the two consumers |
 
-**Exclusive là tính chất phân phối**, còn `max-consumers` là **hạn mức kết nối/đăng ký consumer**. Dùng cả hai cùng lúc có thể làm mất lợi ích standby của exclusive queue.
+**Exclusive is a dispatch property**, whereas `max-consumers` is a **consumer connection/registration quota**. Using both together defeats the standby benefit of an exclusive queue.
 
-### 4.3. Tại sao không thay bằng `JMSXGroupID` ngay?
+### 4.3. Why Not Switch to `JMSXGroupID` Right Away?
 
-Nếu một queue chứa message cho **nhiều tài khoản độc lập**, ta có thể chỉ cần tuần tự *trong từng tài khoản*, không cần khóa toàn bộ queue vào một worker. Khi đó message grouping, ví dụ đặt `JMSXGroupID=accountId`, có thể cho phép các nhóm khác nhau được xử lý song song mà vẫn giữ affinity của từng group đến consumer theo cơ chế provider.
+If one queue carries messages for **many independent accounts**, you might only need sequentiality *within each account*, without locking the entire queue to a single worker. In that case, message grouping—such as setting `JMSXGroupID=accountId`—lets different groups run in parallel while keeping each group's affinity to a consumer per provider mechanics.
 
-So sánh:
+Comparison:
 
-| Cơ chế | Độ rộng của vùng tuần tự | Khi nào nên chọn? |
+| Mechanism | Scope of Serialization | When to Choose? |
 |---|---|---|
-| Exclusive queue | **Toàn bộ một queue** | Luồng lệnh thực sự có một tổng thứ tự cần bảo vệ |
-| Message grouping | **Theo group key** trong queue | Nhiều đối tượng độc lập: `accountId`, `orderId`, `aggregateId` |
-| Partition/shard thành nhiều queue | Mỗi partition độc lập | Tải lớn và có thể chia miền thứ tự bằng khóa định tuyến |
+| Exclusive queue | **An entire queue** | The command stream genuinely has a single total order to protect |
+| Message grouping | **Per group key** within a queue | Many independent entities: `accountId`, `orderId`, `aggregateId` |
+| Partition/shard into multiple queues | Each partition independently | High volume where the ordering domain can be split by routing key |
 
-Message grouping cũng có giới hạn theo client/broker/version, failover và rebalancing. Không cần lồng cả grouping vào cấu hình queue exclusive để làm bài này; nếu việc xử lý mọi message bằng một worker là nút thắt, hãy đánh giá lại yêu cầu thực tế trước khi chọn.
+Message grouping also has client/broker/version limitations, failover behavior, and rebalancing caveats. There is no need to combine grouping into the exclusive queue config for this lesson; if processing all messages on a single worker is a bottleneck, re-evaluate the actual business requirement before choosing.
 
-## 5. Java/JMS lab: hai worker kết nối, chỉ một worker nhận
+## 5. Java/JMS Lab: Two Workers Connect, Only One Receives
 
-### 5.1. Chuẩn bị
+### 5.1. Preparation
 
-Cần:
+Prerequisites:
 
-- Một Artemis instance local với acceptor Core/JMS ở `tcp://127.0.0.1:61616`.
-- Queue `ordered.jobs` đã được khai báo **exclusive=true** như mục 4, đang rỗng khi bắt đầu.
-- Tài khoản user/password có quyền `send` và `consume` trên address đó.
-- Java 17, một dự án dùng Jakarta Messaging với Artemis Jakarta client tương thích broker.
+- A local Artemis instance with a Core/JMS acceptor at `tcp://127.0.0.1:61616`.
+- Queue `ordered.jobs` declared **exclusive=true** as in Section 4, empty at the start.
+- Username/password with `send` and `consume` permissions on that address.
+- Java 17 and a project using Jakarta Messaging with an Artemis Jakarta client compatible with the broker.
 
-Ví dụ dependency Maven:
+Example Maven dependency:
 
 ~~~xml
 <properties>
@@ -219,15 +219,15 @@ Ví dụ dependency Maven:
 </dependencies>
 ~~~
 
-Chọn phiên bản Artemis client tương thích với broker/JDK thực tế. Không cần hardcode credentials; cấp hai biến môi trường `ARTEMIS_USER` và `ARTEMIS_PASSWORD` khi chạy. Giá trị `2.33.0` chỉ phục vụ ví dụ cấu hình cụ thể, không phải khẳng định mọi hệ thống phải dùng bản này.
+Choose an Artemis client version compatible with your actual broker/JDK. Do not hardcode credentials; provide the two environment variables `ARTEMIS_USER` and `ARTEMIS_PASSWORD` at runtime. The `2.33.0` value serves only as a concrete configuration example, not a claim that every system must use that version.
 
-### 5.2. Mã nguồn hoàn chỉnh
+### 5.2. Complete Source Code
 
-Lớp sau có ba chế độ:
+The following class has three modes:
 
-- `send <count>`: một producer gửi tuần tự `seq=1..count`; commit riêng từng message để dễ đối chiếu.
-- `work <workerName>`: consumer xử lý một message, in sequence và delivery count, **commit**, rồi nhận message tiếp theo.
-- `hold <workerName>`: consumer nhận message đầu tiên nhưng **chưa commit**, chờ để operator chủ động dừng cưỡng bức và quan sát redelivery sang standby.
+- `send <count>`: one producer sends `seq=1..count` sequentially; commits each message individually for easy reconciliation.
+- `work <workerName>`: consumer processes one message, prints sequence and delivery count, **commits**, and then receives the next message.
+- `hold <workerName>`: consumer receives the first message but **does not commit**, waiting so an operator can force-stop it and observe redelivery to the standby.
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -246,9 +246,9 @@ public final class ExclusiveOrderingLab {
 
     public static void main(String[] args) throws Exception {
         if (!validArgs(args)) {
-            System.out.println("Dùng: ExclusiveOrderingLab send <1..100>");
-            System.out.println("      ExclusiveOrderingLab work <workerName>");
-            System.out.println("      ExclusiveOrderingLab hold <workerName>");
+            System.out.println("Usage: ExclusiveOrderingLab send <1..100>");
+            System.out.println("       ExclusiveOrderingLab work <workerName>");
+            System.out.println("       ExclusiveOrderingLab hold <workerName>");
             return;
         }
 
@@ -257,7 +257,7 @@ public final class ExclusiveOrderingLab {
         ActiveMQConnectionFactory factory =
             new ActiveMQConnectionFactory(URL);
 
-        // Mỗi process/worker có JMSContext (connection + session) riêng.
+        // Each process/worker has its own JMSContext (connection + session).
         try (JMSContext ctx = factory.createContext(
                 user, password, JMSContext.SESSION_TRANSACTED)) {
 
@@ -321,7 +321,7 @@ public final class ExclusiveOrderingLab {
                 try {
                     if (!(message instanceof TextMessage text)) {
                         throw new IllegalArgumentException(
-                            "Lab chỉ hỗ trợ TextMessage");
+                            "Lab supports TextMessage only");
                     }
 
                     String eventId =
@@ -343,16 +343,16 @@ public final class ExclusiveOrderingLab {
                     if (hold) {
                         System.out.println(
                             "[" + name + "] HOLD uncommitted, "
-                            + "đang chờ để kiểm thử failover");
+                            + "waiting for failover test");
                         Thread.sleep(120_000);
-                        // Nếu không bị dừng cưỡng bức, trả lại message.
+                        // If not force-stopped, release the message.
                         ctx.rollback();
                         return;
                     }
 
-                    // Chỉ giả lập side effect tuần tự.
-                    // Production cần transaction DB, version check,
-                    // idempotency key theo eventId.
+                    // Only simulates sequential side effects.
+                    // Production needs DB transaction, version check,
+                    // and idempotency key by eventId.
                     Thread.sleep(250);
                     ctx.commit();
 
@@ -371,7 +371,7 @@ public final class ExclusiveOrderingLab {
         } finally {
             consumer.close();
         }
-        System.out.println("[" + name + "] Hết khoảng quan sát.");
+        System.out.println("[" + name + "] Observation window ended.");
     }
 
     private static boolean validArgs(String[] args) {
@@ -392,95 +392,95 @@ public final class ExclusiveOrderingLab {
     private static String requiredEnv(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến " + key);
+            throw new IllegalStateException("Missing variable " + key);
         }
         return value;
     }
 }
 ~~~
 
-**Những chi tiết khiến lab kiểm chứng đúng ý:**
+**Details that make the lab verify the intended behavior accurately:**
 
-1. Mỗi worker là **một process hoặc một context độc lập**. Không chia sẻ cùng `JMSContext` giữa hai thread.
-2. Producer gửi từ **một session**, tuần tự tăng `seq` và gọi `commit()` sau mỗi send. Vì vậy dữ liệu vào queue có điểm tham chiếu rõ ràng. Không chạy producer khác xen vào trong lượt này.
-3. Cả hai worker tạo consumer trên **cùng queue `ordered.jobs`**; ứng dụng **không** gắn tùy chọn exclusive ở JMS destination. Tính độc quyền đến từ broker config.
-4. Mã `work` xử lý và commit **trên cùng thread**, không dispatch job sang thread pool. Tại mỗi thời điểm code chỉ có một message đang chạy nghiệp vụ.
-5. Mã `hold` cố tình để message uncommitted. Dùng để quan sát standby được chọn sau khi active chết, **không dùng trong production**.
-6. Dòng `JMSXDeliveryCount=-1` nghĩa là provider không cung cấp thuộc tính đó ở ví dụ hoặc không đọc được; không lấy nó làm định danh nghiệp vụ.
+1. Each worker is an **independent process or context**. Never share the same `JMSContext` across two threads.
+2. The producer sends from **one session**, sequentially incrementing `seq` and calling `commit()` after each send. Thus, queue input has a clear reference baseline. Do not run another producer concurrently during this run.
+3. Both workers create consumers on the **same queue `ordered.jobs`**; the application does **not** attach an exclusive option on the JMS destination. Exclusivity comes from broker config.
+4. `work` processes and commits **on the same thread**, without dispatching jobs to a thread pool. At any given moment, the code has only one message actively executing business logic.
+5. `hold` intentionally leaves a message uncommitted. Used to observe the standby being selected after the active dies; **never use in production**.
+6. `JMSXDeliveryCount=-1` means the provider did not supply that property in the example or it could not be read; do not use it as a business identifier.
 
-### 5.3. Nếu muốn giảm prefetch trong bài thử
+### 5.3. If You Want to Reduce Prefetch in the Test
 
-Artemis Core client có cấu hình `consumerWindowSize` (consumer credit/window). Trong bài thử thứ tự và redelivery, bạn có thể đánh giá cấu hình window nhỏ hoặc bằng 0 **theo đúng client/version đang dùng** để giảm số message được buffer trước trong client.
+The Artemis Core client has the `consumerWindowSize` (consumer credit/window) setting. During ordering and redelivery tests, you can evaluate setting a small window or 0 **according to your client/version** to limit how many messages are pre-buffered in the client.
 
-**Không suy rằng đặt window=0 là đủ để bảo đảm commit order tuyệt đối.** Khi có rollback, delayed redelivery, failover hoặc application side effect bên ngoài, cần kiểm soát thứ tự ở tầng nghiệp vụ. Thay đổi window còn có thể làm giảm throughput; so sánh thực nghiệm trước khi áp dụng.
+**Do not assume setting window=0 suffices to guarantee absolute commit order.** With rollbacks, delayed redelivery, failover, or external application side effects, ordering must be enforced at the business layer. Changing the window can also reduce throughput; benchmark empirically before applying.
 
-## 6. Thực hành A: cùng kết nối, một active và một standby
+## 6. Lab A: Connecting Together, One Active and One Standby
 
-### Cách tiến hành
+### Procedure
 
-1. Xác nhận queue `ordered.jobs` **rỗng** và attribute `exclusive=true` trong broker.
-2. Chạy `ExclusiveOrderingLab work A` ở terminal A.
-3. Chạy `ExclusiveOrderingLab work B` ở terminal B **trước khi hết thời gian chờ 30 giây**.
-4. Tại terminal C, chạy `ExclusiveOrderingLab send 12`.
-5. Quan sát log A/B và count queue trong console.
+1. Confirm queue `ordered.jobs` is **empty** and has `exclusive=true` in the broker.
+2. Run `ExclusiveOrderingLab work A` in terminal A.
+3. Run `ExclusiveOrderingLab work B` in terminal B **before the 30-second timeout expires**.
+4. In terminal C, run `ExclusiveOrderingLab send 12`.
+5. Watch A/B logs and queue counts in the console.
 
-Kết quả mong đợi khi cả hai consumer vẫn kết nối liên tục:
+Expected outcome while both consumers stay continuously connected:
 
-- **Một** worker nhận và commit các message trong đợt phát, ví dụ worker A nhận seq 1 đến 12. Worker còn lại kết nối nhưng không nhận message trong khoảng quan sát đó.
-- Nếu broker chọn B thay A thì kết quả **vẫn hợp lệ**. Không coi “A phải là leader vì chạy đầu” là điều kiện cứng.
-- Log của worker được chọn có thể có thứ tự `RECEIVE 1, COMMITTED 1, RECEIVE 2, COMMITTED 2...` vì code xử lý/commit tuần tự. Đây là kết quả của **dữ liệu thử + một worker đang xử lý tuần tự + không có lỗi**, không phải bảo đảm vô điều kiện của mọi ứng dụng dùng exclusive.
-- Queue giảm về 0 sau khi 12 message được commit; `JMSRedelivered` thường là false cho những lần giao đầu.
+- **One** worker receives and commits the messages in the batch—for example, worker A receives seq 1 through 12. The other worker remains connected without receiving messages during that observation window.
+- If the broker selects B instead of A, the result is **still valid**. Do not treat “A must be leader because it started first” as a hard requirement.
+- The chosen worker's log may show `RECEIVE 1, COMMITTED 1, RECEIVE 2, COMMITTED 2...` because the code processes/commits sequentially. This is the result of **test data + one worker processing sequentially + no errors**, not an unconditional guarantee for every application using exclusive.
+- Queue depth returns to 0 after all 12 messages commit; `JMSRedelivered` is typically false for initial deliveries.
 
-| Điều quan sát | Queue bình thường với hai worker | Exclusive queue với hai worker |
+| Observation | Normal Queue with Two Workers | Exclusive Queue with Two Workers |
 |---|---|---|
-| Ai nhận các message trong một đợt? | Có thể cả A và B, cạnh tranh chia việc | Một consumer được chọn tại một thời điểm |
-| Thứ tự hoàn tất giữa A/B | Có thể đảo | Không có cạnh tranh hoàn tất giữa hai consumer cùng queue khi active ổn định |
-| Khi active rời đi | Consumer còn lại có thể nhận message mới | Standby được broker chọn để nhận tiếp |
-| Tổng throughput | Có thể tận dụng cả hai | Bị giới hạn bởi consumer được chọn |
+| Who receives messages in a batch? | Possibly both A and B, competing for work | One consumer chosen at a time |
+| Completion order between A/B | Can invert | No completion competition between two consumers on the same queue while active is stable |
+| When active leaves | Remaining consumer can receive new messages | Standby is selected by the broker to continue receiving |
+| Total throughput | Can utilize both | Bounded by the single chosen consumer |
 
-Khi chạy lab không dùng một consumer thứ ba, queue browser có side effect hay một service thực tế cũng đang consume `ordered.jobs`. Nếu có, kết quả không còn phản ánh phép thử hai worker.
+During the lab, do not run a third consumer, a queue browser with side effects, or a live service also consuming `ordered.jobs`. Otherwise, results no longer reflect the two-worker test.
 
-## 7. Thực hành B: failover khi active đang giữ message chưa commit
+## 7. Lab B: Failover While Active Holds an Uncommitted Message
 
-Thí nghiệm này minh họa ranh giới quan trọng nhất của tính độc quyền: **failover có thể dẫn đến redelivery**.
+This experiment illustrates the most critical boundary of exclusivity: **failover can cause redelivery**.
 
-### Chuẩn bị và thao tác
+### Setup and Steps
 
-1. Dọn queue lab (chỉ khi không chứa dữ liệu cần giữ), khởi động broker và xác nhận `exclusive=true`.
-2. Chạy `ExclusiveOrderingLab hold A`. Worker A nhận message đầu tiên nhưng chưa commit.
-3. Chạy `ExclusiveOrderingLab work B`. Worker B kết nối dự phòng.
-4. Chạy `ExclusiveOrderingLab send 1`; đợi log `[A] HOLD uncommitted` để xác nhận A đã nhận message.
-5. **Trong môi trường lab riêng**, dừng cưỡng bức process A trước khi hết 120 giây chờ. Ví dụ Linux/macOS có thể dùng `kill -9 <PID>` **chỉ đối với PID của A**; trên Windows có thể dùng công cụ dừng cưỡng bức process tương ứng. Không sử dụng thao tác này trên broker hay tiến trình production.
-6. Quan sát B: sau khi broker phát hiện A disconnect, B có thể nhận lại message chưa commit. Ghi `eventId`, `JMSRedelivered`, `JMSXDeliveryCount` và log commit của B.
-7. Xác nhận queue về 0 sau khi B commit; nếu không, kiểm tra connection timeout, redelivery delay, broker policy, trạng thái in-flight và còn consumer khác hay không.
+1. Clear the lab queue (only if it holds no data that must be kept), start the broker, and confirm `exclusive=true`.
+2. Run `ExclusiveOrderingLab hold A`. Worker A will receive the first message without committing.
+3. Run `ExclusiveOrderingLab work B`. Worker B connects as standby.
+4. Run `ExclusiveOrderingLab send 1`; wait for `[A] HOLD uncommitted` to confirm A received the message.
+5. **In an isolated lab environment**, force-stop process A before the 120-second sleep finishes. For instance, Linux/macOS can use `kill -9 <PID>` **strictly on A's PID**; Windows can use the corresponding force-termination tool. Never use this action on the broker or production processes.
+6. Observe B: after the broker detects A's disconnect, B can receive the uncommitted message via redelivery. Record `eventId`, `JMSRedelivered`, `JMSXDeliveryCount`, and B's commit log.
+7. Confirm the queue returns to 0 after B commits; if not, check connection timeout, redelivery delay, broker policy, in-flight state, and any other consumers.
 
-Log minh họa **có thể** trông như sau:
+Illustrative log **might** look like this:
 
 ~~~text
 [A] RECEIVE seq=1 id=<run-id>:1 redelivered=false deliveryCount=1
-[A] HOLD uncommitted, đang chờ để kiểm thử failover
+[A] HOLD uncommitted, waiting for failover test
 
-# Process A bị dừng cưỡng bức; broker phát hiện disconnect.
+# Process A is force-stopped; broker detects disconnect.
 
 [B] RECEIVE seq=1 id=<run-id>:1 redelivered=true deliveryCount=2
 [B] COMMITTED seq=1 id=<run-id>:1
 ~~~
 
-**Không cố định deliveryCount=2 hoặc thời gian takeover** làm tiêu chí bắt buộc ở mọi provider/version; hãy đối chiếu bộ đếm thực tế. Điều kiện chính cần xác minh là **message chưa commit không bị xem là đã hoàn tất** và consumer dự phòng có thể tiếp tục sau khi active mất kết nối.
+**Do not hardcode `deliveryCount=2` or a fixed takeover time** as mandatory criteria across all providers/versions; check the actual counters. The core condition to verify is that **an uncommitted message is not treated as completed** and the standby consumer can take over after the active disconnects.
 
-### Tại sao phép thử không chứng minh strict FIFO trong mọi trường hợp?
+### Why Does This Test Not Prove Strict FIFO in All Cases?
 
-Khi queue có seq 1, 2, 3... và seq 1 đang in-flight, nếu có retry/redelivery delay, failover hoặc những message được buffer sẵn, có thể phát sinh thứ tự quan sát khác với thứ tự phát. **Exclusive giới hạn nơi delivery diễn ra; nó không tự tạo một giao dịch nguyên tử bao gồm DB của consumer A và broker JMS.**
+When a queue contains seq 1, 2, 3... and seq 1 is in-flight, retries/redelivery delays, failover, or pre-buffered messages can produce an observed order different from the emission order. **Exclusivity constrains where delivery happens; it does not automatically form an atomic transaction spanning consumer A's DB and the JMS broker.**
 
-Để đánh giá nghiêm túc, lặp lại phép thử với `send 10`, kill active sau khi thấy một seq cụ thể chưa commit, ghi lại **receive order và commit order** ở standby. Đây là bài thử failure mode, không phải cam kết broker chắc chắn reorder. Dùng eventId/sequence để tìm điểm mất, trùng hoặc đảo, thay vì dựa vào tên worker.
+To evaluate rigorously, repeat the test with `send 10`, kill the active after observing a specific uncommitted seq, and record both **receive order and commit order** at the standby. This is a failure-mode test, not a claim that the broker always reorders. Use `eventId`/sequence to detect loss, duplication, or inversion rather than relying on worker names.
 
-### Một rủi ro khác: active chưa chết hẳn
+### Another Risk: The Active Is Not Completely Dead
 
-Nếu một JVM bị treo lâu, mất kết nối đến broker và broker chọn standby, ứng dụng cũ có thể **vẫn đang thực thi side effect bên ngoài JMS** trong khi standby nhận lại message. Vì vậy exclusive queue **không phải distributed lock/fencing token** cho DB, API kho hay hệ thống thanh toán. Nếu side effect phải độc quyền tuyệt đối, cần thêm khóa/lease có fencing hoặc điều kiện cập nhật trạng thái trong hệ thống đích.
+If a JVM pauses for a long time, loses its broker connection, and the broker promotes the standby, the old instance may **still be executing side effects outside JMS** while the standby receives the redelivered message. Thus, an exclusive queue is **not a distributed lock/fencing token** for a DB, inventory API, or payment gateway. If side effects must be strictly exclusive, add fencing leases or conditional state updates at the target system.
 
-## 8. Bảo vệ thứ tự nghiệp vụ với sequence và idempotency
+## 8. Protecting Business Order with Sequence and Idempotency
 
-Khi yêu cầu là **“seq n+1 chỉ được áp dụng sau seq n”**, không đủ chỉ bật exclusive. Hãy để message mang:
+When the requirement is **“seq n+1 must only be applied after seq n”**, enabling exclusive alone is insufficient. Have messages carry:
 
 ~~~json
 {
@@ -491,23 +491,23 @@ Khi yêu cầu là **“seq n+1 chỉ được áp dụng sau seq n”**, không
 }
 ~~~
 
-DB nên lưu `last_applied_sequence` **theo aggregate** và xử lý trong transaction:
+The DB should store `last_applied_sequence` **per aggregate** and process within a transaction:
 
 ~~~sql
 BEGIN;
 
--- Phải khóa record trạng thái của aggregate trong transaction,
--- hoặc dùng cơ chế version/CAS tương đương.
+-- Must lock the aggregate's state record within the transaction,
+-- or use an equivalent version/CAS mechanism.
 SELECT last_applied_sequence
 FROM aggregate_state
 WHERE aggregate_id = 'order-42'
 FOR UPDATE;
 
--- Pseudocode trong ứng dụng:
--- Nếu sequence == last_applied_sequence + 1: áp dụng side effect.
--- Nếu sequence <= last_applied_sequence: duplicate/stale, không làm lại.
--- Nếu sequence > last_applied_sequence + 1: thiếu event trước;
---     hoãn xử lý/rollback/quarantine có kiểm soát, KHÔNG nhảy cóc.
+-- Application pseudocode:
+-- If sequence == last_applied_sequence + 1: apply side effect.
+-- If sequence <= last_applied_sequence: duplicate/stale, do not re-apply.
+-- If sequence > last_applied_sequence + 1: prior event missing;
+--     defer/rollback/quarantine in a controlled way, DO NOT skip ahead.
 
 UPDATE aggregate_state
 SET last_applied_sequence = 103
@@ -519,74 +519,74 @@ VALUES ('stock-worker', 'order-42:103');
 COMMIT;
 ~~~
 
-Đây là **phác thảo transaction**: nhánh kiểm tra sequence cần được thực hiện trong code nghiệp vụ **trước** hai câu lệnh ghi và phải dùng điều kiện/khóa phù hợp. Bảng `processed_messages` cần unique constraint trên `(consumer_name, event_id)`. Trong môi trường thực tế, `aggregate_state` cần khởi tạo sequence trước đó nhất quán với producer, và side effect nghiệp vụ cũng phải nằm trong cùng DB transaction nếu muốn bảo vệ theo sequence.
+This is a **transaction outline**: the sequence check branch must run in business code **before** the two write statements and use appropriate conditions/locks. The `processed_messages` table needs a unique constraint on `(consumer_name, event_id)`. In real environments, `aggregate_state` must initialize sequences consistently with the producer, and business side effects must also reside inside the same DB transaction if protected by sequence.
 
-Sau DB commit thành công, consumer mới `JMSContext.commit()`. Nếu JMS commit thất bại, redelivery sẽ gặp cùng eventId hoặc sequence cũ, nhận diện duplicate, **không làm lại side effect**, rồi ACK/commit JMS. Nếu phát hiện gap seq 105 khi chưa có 104, việc rollback ngay vô hạn có thể tạo poison loop; cần timeout, retry budget, lưu riêng event out-of-order và alert khi gap không thể tự khôi phục.
+Only after the DB commits successfully does the consumer call `JMSContext.commit()`. If the JMS commit fails, redelivery encounters the same `eventId` or old sequence, recognizes the duplicate, **skips re-applying the side effect**, and commits/ACKs JMS. If a gap (e.g., seq 105 without 104) occurs, rolling back infinitely can create a poison loop; use timeouts, retry budgets, separate storage for out-of-order events, and alerts when gaps cannot self-heal.
 
-Đối với side effect qua HTTP/API không hỗ trợ transaction DB, dùng idempotency key/fencing ở downstream hoặc outbox riêng. Exclusive queue tự nó không biến nhiều hệ thống thành một giao dịch thống nhất.
+For HTTP/API side effects that cannot participate in a DB transaction, use downstream idempotency keys/fencing or a separate outbox. An exclusive queue by itself does not turn multiple systems into one unified transaction.
 
-## 9. Khi nào không nên bật exclusive?
+## 9. When Should Exclusive Not Be Enabled?
 
-Exclusive phù hợp khi **toàn bộ một queue** thực sự phụ thuộc vào một thứ tự xử lý và throughput một worker có thể đáp ứng tải.
+Exclusive fits when **an entire queue** genuinely depends on a single processing order and one worker's throughput meets the load.
 
-Ngược lại, không nên bật chỉ vì “muốn an toàn” nếu:
+Conversely, do not turn it on merely “to be safe” if:
 
-- Hệ thống có nhiều tài khoản/đơn hàng **độc lập**, có thể xử lý song song theo key.
-- Thời gian xử lý mỗi message rất dài, một message độc có thể chặn mọi việc của queue.
-- Tốc độ producer vượt tốc độ một worker, làm backlog tăng liên tục.
-- Đầu ra chỉ cần idempotency, không yêu cầu xử lý theo thứ tự toàn cục.
-- Muốn active/active để tận dụng nhiều CPU mà không có điểm thứ tự tổng.
+- The system has many **independent** accounts/orders that can be processed concurrently by key.
+- Per-message processing time is very long, so one poison message can block everything in the queue.
+- Producer rate exceeds a single worker's rate, causing backlog to grow steadily.
+- Outputs only need idempotency, with no global-ordering requirement.
+- You want active/active consumption to utilize multiple CPUs without a single total-ordering bottleneck.
 
-Ví dụ producer phát 500 message/giây, một worker xử lý 300 message/giây. Exclusive queue chỉ có một worker active nên backlog tăng khoảng **200 message/giây** trong giai đoạn đó. Ba consumer standby cũng không làm throughput lên 900 message/giây. Nếu lưu lượng duy trì 60 giây, backlog phát sinh thêm xấp xỉ **12.000 message**, chưa kể kích thước message và traffic từ hệ thống khác.
+For example, a producer emits 500 messages/second, and one worker processes 300 messages/second. Because an exclusive queue has only one active worker, backlog grows by roughly **200 messages/second** during that period. Three standby consumers still will not raise throughput to 900 messages/second. If that rate persists for 60 seconds, backlog grows by roughly **12,000 messages**, excluding message size and traffic from other systems.
 
-Khi gặp nút thắt này, cân nhắc thiết kế **partition theo aggregateId** hoặc message grouping, mỗi phần độc lập giữ thứ tự riêng, thay vì hy sinh toàn bộ throughput cho một queue exclusive. Quyết định cần dựa trên yêu cầu business thật sự: **global FIFO** thường tốn kém hơn **per-key ordering**.
+When hitting this bottleneck, consider **partitioning by `aggregateId`** or message grouping so each independent entity retains its own ordering, rather than sacrificing all throughput for one exclusive queue. Decisions should rest on real business requirements: **global FIFO** is generally far costlier than **per-key ordering**.
 
-## 10. Chẩn đoán sai cấu hình và các failure mode
+## 10. Diagnosing Misconfigurations and Failure Modes
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng kiểm tra |
+| Symptom | Cause to Check | Verification Direction |
 |---|---|---|
-| Hai worker đều liên tục nhận message cùng lúc | Queue Artemis chưa bật exclusive, đang kết nối hai queue khác nhau, hoặc config chưa nạp | Xem queue thực tế trong broker management: address, name, routing, exclusive |
-| Worker B không thể đăng ký consumer | Queue đang đặt `max-consumers=1`, hoặc lỗi quyền truy cập | Phân biệt giới hạn consumer với exclusive; kiểm tra role |
-| C1 của Classic vẫn chia tải với C2 | `consumer.exclusive=true` không nằm trên destination consumer thực sự hoặc bị client khác/version ảnh hưởng | Xem queue option, client library và broker Classic đang dùng |
-| Thứ tự business commit bị đảo dù exclusive | Code xử lý song song trong một callback, redelivery, producer đa luồng, priority/scheduling | Ghi send/enqueue/receive/commit sequence và eventId |
-| Standby không tiếp quản ngay | Broker chưa phát hiện disconnect, đang có in-flight/rollback/redelivery delay | Kiểm tra heartbeat/TTL, connection state, retry config |
-| Cùng eventId được xử lý hai lần sau failover | DB commit trước JMS ACK, active cũ vẫn làm việc hoặc redelivery | Unique constraint, fencing và idempotency |
-| Một message độc chặn toàn queue | Exclusive chỉ có một active worker và retry giữ hàng chờ | DLQ/rollback/backoff, phân loại poison message |
-| Queue lớn dần dù thêm nhiều consumer | Standby không tăng năng lực xử lý | Tối ưu active worker hoặc partition theo key |
-| Sự kiện số 11 được commit trước 10 | Reorder do failover/prefetch/scheduled/redelivery hoặc producer không serialize send | Enforce sequence/version tại consumer DB |
-| Dùng cấu hình Classic trên Artemis không hiệu lực | `consumer.exclusive=true` không phải cú pháp cấu hình exclusive queue Artemis | Cấu hình `exclusive="true"` tại broker queue |
+| Both workers continuously receive messages simultaneously | Artemis queue lacks exclusive enabled, connected to two different queues, or config not loaded | Inspect actual queue in broker management: address, name, routing, exclusive |
+| Worker B cannot register a consumer | Queue has `max-consumers=1`, or permissions error | Distinguish consumer limit from exclusive; check roles |
+| Classic C1 still shares load with C2 | `consumer.exclusive=true` not on actual consumer destination, or affected by another client/version | Check queue options, client library, and Classic broker in use |
+| Business commit order inverts despite exclusive | Parallel processing inside one callback, redelivery, multi-threaded producers, priority/scheduling | Log send/enqueue/receive/commit sequences and `eventId` |
+| Standby does not take over immediately | Broker hasn't detected disconnect yet, in-flight/rollback/redelivery delay active | Inspect heartbeat/TTL, connection state, retry config |
+| Same `eventId` processed twice after failover | DB committed before JMS ACK, old active still running, or redelivery | Unique constraints, fencing, and idempotency |
+| One poison message blocks the whole queue | Exclusive allows only one active worker and retries hold up the queue | DLQ/rollback/backoff, poison message classification |
+| Queue keeps growing despite adding consumers | Standbys do not increase processing capacity | Optimize active worker or partition by key |
+| Event 11 commits before 10 | Reordering from failover/prefetch/scheduled/redelivery, or producer does not serialize sends | Enforce sequence/version in consumer DB |
+| Classic config has no effect on Artemis | `consumer.exclusive=true` is not Artemis exclusive queue syntax | Configure `exclusive="true"` on the broker queue |
 
-### Quan sát tối thiểu
+### Minimum Observability
 
-Để chứng minh exclusive đang làm việc, lưu các chỉ số:
+To prove exclusive is working, capture these metrics:
 
-- Tên **queue/address**, routing type, thuộc tính exclusive và số consumer đã kết nối.
-- Worker đang nhận message, thời gian active, thời gian chuyển sang standby khi failover.
-- Các bộ đếm message ready, delivering, acknowledged, redelivered, DLQ.
-- Với mỗi nghiệp vụ: `eventId`, `aggregateId`, `sequence`, `workerId` và thời điểm **DB commit/JMS commit**.
-- Tốc độ enqueue/dequeue, queue age và số lượng gap/duplicate khi consumer kiểm tra version.
+- **Queue/address** name, routing type, exclusive attribute, and connected consumer count.
+- Which worker is currently receiving messages, active duration, and takeover time on failover.
+- Counters for ready, delivering, acknowledged, redelivered, and DLQ messages.
+- Per business operation: `eventId`, `aggregateId`, `sequence`, `workerId`, and **DB commit / JMS commit** timestamps.
+- Enqueue/dequeue rates, queue age, and gap/duplicate counts when the consumer checks versions.
 
-Không ghi full payload nhạy cảm hoặc password ra log chỉ để kiểm chứng thứ tự.
+Do not log sensitive full payloads or passwords just to verify ordering.
 
-## 11. Bài tập tự đánh giá
+## 11. Self-Assessment Exercises
 
-1. Hai worker cùng tiêu thụ một Artemis queue. Thêm `max-consumers=1` có tương đương bật `exclusive=true` không? Giải thích khác biệt khi worker chính chết.
-2. Một queue exclusive nhận seq 1, 2, 3 từ một producer. Worker active dispatch từng message sang ba thread xử lý DB. Vì sao vẫn có thể commit 3 trước 1?
-3. Cơ chế kích hoạt exclusive của Classic nằm ở producer, consumer hay cấu hình queue Artemis? Viết ví dụ cụ thể cho cả hai broker.
-4. Trong phép thử `hold A`, khi A bị kill trước commit, B có thể nhận lại message nào? Có được phép suy rằng side effect DB của A chắc chắn chưa chạy không?
-5. Nếu cần tuần tự hóa theo `accountId` nhưng các account độc lập, bạn chọn exclusive toàn queue, message grouping hay partition? Tại sao?
-6. Vì sao `JMSRedelivered=true` hoặc `JMSXDeliveryCount>1` chưa đủ để tránh tính tiền hai lần khi consumer failover?
-7. Một queue exclusive có backlog tăng 200 message/giây. Tại sao thêm 5 standby consumer không giải quyết throughput?
-8. Trong DB đã có `last_applied_sequence=103`. Consumer nhận seq 102, 104 và 106 thì nên xử lý từng trường hợp như thế nào?
-9. Nếu producer P1 và P2 gửi cùng queue đồng thời, exclusive có bảo đảm thứ tự nghiệp vụ theo thời gian phát sinh trên hai máy không? Cần thiết kế gì bổ sung?
-10. Tại sao exclusive queue không được dùng như một distributed lock cho API kho không hỗ trợ fencing?
+1. Two workers consume an Artemis queue. Is adding `max-consumers=1` equivalent to enabling `exclusive=true`? Explain the difference when the primary worker dies.
+2. An exclusive queue receives seq 1, 2, 3 from one producer. The active worker dispatches each message to three DB-processing threads. Why can 3 still commit before 1?
+3. Does Classic's exclusive trigger sit on the producer, the consumer, or Artemis queue configuration? Write concrete examples for both brokers.
+4. In the `hold A` test, when A is killed before commit, which message can B receive via redelivery? May you assume A's DB side effect definitely did not run?
+5. If serialization is needed per `accountId` while accounts are independent, would you choose a queue-wide exclusive queue, message grouping, or partitioning? Why?
+6. Why are `JMSRedelivered=true` or `JMSXDeliveryCount>1` insufficient to prevent double-charging during consumer failover?
+7. An exclusive queue's backlog grows by 200 messages/second. Why won't adding 5 standby consumers solve throughput?
+8. The DB already has `last_applied_sequence=103`. The consumer receives seq 102, 104, and 106—how should each case be handled?
+9. If producers P1 and P2 send to the same queue concurrently, does exclusive guarantee business order by emission timestamp across the two machines? What additional design is needed?
+10. Why must an exclusive queue not be used as a distributed lock for an inventory API that does not support fencing?
 
-**Định hướng trả lời:** (1) không, max-consumers từ chối standby đã kết nối; (2) độc quyền delivery không đóng băng ba thread; (3) Classic ở consumer destination option, Artemis ở queue; (4) message chưa ACK đủ điều kiện redelivery, DB có thể đã được cập nhật; (5) grouping/partition theo key; (6) cần idempotency ở hệ thống đích; (7) chỉ một active; (8) 102 duplicate/stale, 104 tiếp theo, 106 gap; (9) không, phải có sequence/logical ordering contract; (10) active cũ có thể vẫn thực thi side effect sau khi mất quyền nhận message.
+**Answer guidelines:** (1) no, `max-consumers` rejects connected standbys; (2) delivery exclusivity does not serialize three threads; (3) Classic in consumer destination option, Artemis on queue; (4) unACKed messages are eligible for redelivery, DB may already have updated; (5) per-key grouping/partitioning; (6) idempotency in the target system is required; (7) only one is active; (8) 102 duplicate/stale, 104 next, 106 gap; (9) no, a sequence/logical ordering contract is required; (10) old active may still execute side effects after losing delivery ownership.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**ActiveMQ Classic exclusive consumer** lựa chọn một consumer ưu tiên nhận message bằng cấu hình phía **client**. **ActiveMQ Artemis exclusive queue** đặt thuộc tính độc quyền ở **queue phía broker**, cho phép một consumer active và nhiều standby kết nối; đừng nhầm với `max-consumers=1`.
+**ActiveMQ Classic exclusive consumer** selects a single priority consumer to receive messages via **client-side** configuration. **ActiveMQ Artemis exclusive queue** places the exclusive attribute on the **broker-side queue**, allowing one active consumer and multiple connected standbys; do not confuse it with `max-consumers=1`.
 
-Cả hai giúp tránh việc các consumer khác nhau đồng thời hoàn tất message từ cùng queue trong điều kiện ổn định, nhưng **không tự bảo đảm strict FIFO dưới mọi lỗi, không giải quyết nhiều producer và không cấp exactly-once nghiệp vụ**. Muốn thực sự cần tuần tự, phải kết hợp *một worker xử lý tuần tự → ACK/commit đúng ranh giới → sequence/version + idempotency ở hệ thống đích → thử failover/redelivery*.
+Both prevent multiple consumers from concurrently completing messages from the same queue under steady conditions, yet **neither automatically guarantees strict FIFO under all failures, solves multiple producers, or grants business exactly-once**. When true sequentiality is needed, combine *one sequential worker → ACK/commit at the right boundary → sequence/version + idempotency in the target system → failover/redelivery testing*.
 
-**Tài liệu để đối chiếu phiên bản:** [ActiveMQ Classic — Exclusive Consumer](https://activemq.apache.org/components/classic/documentation/exclusive-consumer) và [ActiveMQ Artemis — Exclusive Queues](https://artemis.apache.org/components/artemis/documentation/latest/exclusive-queues.html). Khi triển khai, kiểm tra đúng broker/client/version và cấu hình management thực tế trước khi dựa vào các thuộc tính riêng của provider.
+**Version-verification references:** [ActiveMQ Classic — Exclusive Consumer](https://activemq.apache.org/components/classic/documentation/exclusive-consumer) and [ActiveMQ Artemis — Exclusive Queues](https://artemis.apache.org/components/artemis/documentation/latest/exclusive-queues.html). When deploying, verify the exact broker/client/version and actual management configuration before relying on provider-specific attributes.

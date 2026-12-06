@@ -1,58 +1,58 @@
-# Tách playbook lớn theo ranh giới trách nhiệm
+# Splitting Large Playbooks Along Responsibility Boundaries
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi Ansible được dùng để quản lý nhiều dịch vụ và nhiều nhóm máy, một playbook ban đầu thường bắt đầu bằng vài task đơn giản. Theo thời gian, nó có thể phát triển thành hàng trăm task: kiểm tra đầu vào, chuẩn bị hệ điều hành, cài package, tạo user, dựng cấu hình, quản lý secret, khởi động dịch vụ, chạy health check và triển khai theo từng môi trường.
+When Ansible is used to manage multiple services and multiple host groups, an initial playbook often starts with just a few simple tasks. Over time, it can grow to hundreds of tasks: validating inputs, preparing the operating system, installing packages, creating users, generating configurations, managing secrets, starting services, running health checks, and deploying across environments.
 
-Nếu tất cả logic nằm trong một file, người vận hành khó tìm được nơi cần sửa, khó tái sử dụng một phần quy trình và dễ tạo ra những phụ thuộc ngầm giữa các task. Một thay đổi nhỏ ở giai đoạn cài đặt cũng có thể ảnh hưởng đến phần kiểm tra hoặc rollback.
+If all logic resides in a single file, operators struggle to find where to make edits, struggle to reuse part of the workflow, and easily introduce implicit dependencies between tasks. Even a small change in the installation phase can affect verification or rollback.
 
-Trong Ansible, có nhiều cơ chế để chia công việc theo **ranh giới trách nhiệm**:
+In Ansible, there are several mechanisms for dividing work along **responsibility boundaries**:
 
-- Tách nhiều **playbook** để biểu diễn các giai đoạn hoặc luồng điều phối độc lập.
-- Tách **task file** để gom các thao tác liên quan và gọi bằng `import_tasks` hoặc `include_tasks`.
-- Đóng gói một trách nhiệm có thể tái sử dụng thành **role**, với cấu trúc chuẩn gồm tasks, handlers, defaults, vars, templates, files và metadata.
-- Dùng `import_playbook` để ghép nhiều playbook ở cấp entrypoint.
+- Separating multiple **playbooks** to represent independent phases or orchestration flows.
+- Separating **task files** to group related operations and invoke them with `import_tasks` or `include_tasks`.
+- Packaging a reusable responsibility into a **role**, with a standard structure consisting of tasks, handlers, defaults, vars, templates, files, and metadata.
+- Using `import_playbook` to compose multiple playbooks at the entrypoint level.
 
-Bài học thuộc chương **Tái sử dụng**, trong module học tự động hóa cấu hình hạ tầng bằng Ansible qua inventory, kết nối, playbook, module, biến và Jinja2. Trọng tâm là lựa chọn ranh giới phù hợp để playbook lớn dễ đọc, dễ kiểm tra, có thể chạy lại và có phạm vi thay đổi rõ ràng.
+This lesson belongs to the **Reusable Content** chapter in the module on automating infrastructure configuration with Ansible across inventories, connections, playbooks, modules, variables, and Jinja2. The focus is on choosing appropriate boundaries so that large playbooks remain readable, testable, repeatable, and have a clear scope of change.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt playbook, play, task file và role.
-- Chia một quy trình triển khai thành các phase có đầu vào, đầu ra và điều kiện rõ ràng.
-- Dùng `import_playbook`, `import_tasks`, `include_tasks` đúng ngữ cảnh.
-- Hiểu ảnh hưởng của static/dynamic reuse tới `when`, `loop`, tags, variables và lỗi khi parse.
-- Quyết định khi nào nên tạo role, khi nào chỉ cần task file.
-- Tổ chức entrypoint, inventory, vars, templates và roles thành một dự án có thể vận hành trong CI/CD.
-- Kiểm tra luồng sau khi tách mà không thay đổi hành vi mong muốn.
+- Distinguish between a playbook, play, task file, and role.
+- Split a deployment workflow into phases with clear inputs, outputs, and conditions.
+- Use `import_playbook`, `import_tasks`, and `include_tasks` in the right context.
+- Understand how static/dynamic reuse affects `when`, `loop`, tags, variables, and parse-time errors.
+- Decide when to create a role and when a task file is sufficient.
+- Organize entrypoints, inventories, vars, templates, and roles into a project ready to operate in CI/CD.
+- Verify the workflow after splitting without altering the intended behavior.
 
-## 1. Vì sao cần ranh giới trách nhiệm?
+## 1. Why Are Responsibility Boundaries Needed?
 
-Hãy hình dung một playbook đơn giản đang triển khai dịch vụ `order-api`:
+Imagine a simple playbook currently deploying the `order-api` service:
 
 ```yaml
 ---
-- name: Triển khai order API
+- name: Deploy order API
   hosts: app
   become: true
 
   tasks:
-    - name: Kiểm tra hệ điều hành
+    - name: Check operating system
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] in ['Debian', 'RedHat']
 
-    - name: Cài package
+    - name: Install package
       ansible.builtin.package:
         name: python3
         state: present
 
-    - name: Tạo user dịch vụ
+    - name: Create service user
       ansible.builtin.user:
         name: order-api
         system: true
         state: present
 
-    - name: Tạo thư mục ứng dụng
+    - name: Create application directory
       ansible.builtin.file:
         path: /opt/order-api
         state: directory
@@ -60,13 +60,13 @@ Hãy hình dung một playbook đơn giản đang triển khai dịch vụ `orde
         group: order-api
         mode: "0750"
 
-    - name: Triển khai cấu hình
+    - name: Deploy configuration
       ansible.builtin.template:
         src: templates/order-api.conf.j2
         dest: /etc/order-api.conf
       notify: Restart order-api
 
-    - name: Cài đặt ứng dụng
+    - name: Install application
       ansible.builtin.copy:
         src: files/order-api.tar.gz
         dest: /opt/order-api/order-api.tar.gz
@@ -74,7 +74,7 @@ Hãy hình dung một playbook đơn giản đang triển khai dịch vụ `orde
         group: order-api
         mode: "0640"
 
-    - name: Kiểm tra endpoint
+    - name: Check endpoint
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         status_code: 200
@@ -86,79 +86,79 @@ Hãy hình dung một playbook đơn giản đang triển khai dịch vụ `orde
         state: restarted
 ```
 
-Khi chỉ có một dịch vụ và ít task, cấu trúc này vẫn dễ hiểu. Nhưng khi thêm database, reverse proxy, user vận hành, TLS certificate, backup và các môi trường staging/production, file có thể trở nên dài và khó xác định:
+When there is only one service and a few tasks, this structure is still easy to understand. However, when adding a database, reverse proxy, operator users, TLS certificates, backups, and staging/production environments, the file can become long and difficult to reason about:
 
-- Task nào là tiền kiểm?
-- Task nào thay đổi máy?
-- Task nào chỉ xác minh trạng thái?
-- Handler nào thuộc dịch vụ nào?
-- Biến nào là mặc định của thành phần, biến nào do môi trường quyết định?
-- Có thể chạy lại riêng giai đoạn nào khi một bước thất bại?
+- Which tasks are preflight checks?
+- Which tasks modify the machine?
+- Which tasks only verify state?
+- Which handler belongs to which service?
+- Which variables are component defaults, and which are determined by the environment?
+- Which individual phase can be re-run when a step fails?
 
-Tách theo ranh giới trách nhiệm làm cho mỗi phần có **một mục đích dễ mô tả**. Người đọc có thể tìm đúng phần cần sửa và hiểu thứ tự điều phối mà không phải đọc toàn bộ file.
+Splitting along responsibility boundaries gives each part **a single, easy-to-describe purpose**. Readers can locate the exact section to modify and understand the orchestration order without reading the entire file.
 
-### Nguyên tắc chia phần
+### Principles for Dividing Sections
 
-Một cách phân chia thực tế:
+A practical division:
 
-| Ranh giới | Câu hỏi cần trả lời | Ví dụ |
+| Boundary | Question to Answer | Example |
 | --- | --- | --- |
-| Playbook | Luồng công việc hoặc giai đoạn nào được điều phối? | `site.yml`, `deploy.yml`, `verify.yml` |
-| Play | Nhóm host nào thực hiện một giai đoạn? | `hosts: web`, `hosts: database` |
-| Task file | Những thao tác nào thuộc cùng một bước? | `tasks/install.yml`, `tasks/configure.yml` |
-| Role | Thành phần nào có thể được gọi như một đơn vị độc lập? | `roles/nginx`, `roles/order_api` |
-| Inventory/vars | Giá trị nào thay đổi theo host hoặc môi trường? | `group_vars/production.yml` |
-| Template/file | Nội dung tài nguyên nào được quản lý? | `templates/app.conf.j2`, `files/ca.pem` |
+| Playbook | Which workflow or phase is being orchestrated? | `site.yml`, `deploy.yml`, `verify.yml` |
+| Play | Which host group executes a phase? | `hosts: web`, `hosts: database` |
+| Task file | Which operations belong to the same step? | `tasks/install.yml`, `tasks/configure.yml` |
+| Role | Which component can be invoked as an independent unit? | `roles/nginx`, `roles/order_api` |
+| Inventory/vars | Which values change per host or environment? | `group_vars/production.yml` |
+| Template/file | Which resource content is being managed? | `templates/app.conf.j2`, `files/ca.pem` |
 
-Không nên chia file chỉ dựa trên số dòng. Một task file dài 100 dòng nhưng có một trách nhiệm rõ ràng có thể dễ hiểu hơn năm file nhỏ chỉ chứa một vài task rời rạc. Mục đích là giảm liên kết ngầm và đặt tên đúng với công việc.
+Do not split files solely based on line count. A 100-line task file with one clear responsibility can be easier to understand than five tiny files containing a few scattered tasks. The goal is to reduce implicit coupling and name files accurately for the work they perform.
 
-## 2. Chọn cấp tổ chức phù hợp
+## 2. Choosing the Right Organizational Level
 
-Bốn khái niệm thường gặp:
+Four common concepts:
 
-**Playbook** là file YAML mô tả một hoặc nhiều play, hoặc một entrypoint ghép các playbook khác. Đây thường là điểm bắt đầu của lệnh `ansible-playbook`.
+A **Playbook** is a YAML file describing one or more plays, or an entrypoint composing other playbooks. This is usually the starting point of the `ansible-playbook` command.
 
-**Play** gắn một nhóm host với một chuỗi task, handlers, vars và các thiết lập điều phối. Một play thường đại diện cho một giai đoạn trên một phạm vi máy nhất định.
+A **Play** binds a host group to a sequence of tasks, handlers, vars, and orchestration settings. A play typically represents a phase across a specific scope of machines.
 
-**Task file** là file YAML chứa danh sách task có thể được nạp vào play bằng `import_tasks` hoặc `include_tasks`. Nó giúp phân đoạn task nhưng không tự tạo namespace riêng như role.
+A **Task file** is a YAML file containing a list of tasks that can be loaded into a play using `import_tasks` or `include_tasks`. It helps segment tasks, though it does not create its own namespace like a role does.
 
-**Role** là đơn vị tái sử dụng có cấu trúc chuẩn. Role có thể chứa tasks, handlers, defaults, vars, templates, files và metadata. Role phù hợp khi một trách nhiệm cần được dùng lại, có giao diện biến đầu vào rõ ràng và có thể được kiểm tra độc lập.
+A **Role** is a reusable unit with a standard directory structure. A role can contain tasks, handlers, defaults, vars, templates, files, and metadata. A role is appropriate when a responsibility needs to be reused, has a clear input variable interface, and can be tested independently.
 
-| Tiêu chí | Playbook/play | Task file | Role |
+| Criterion | Playbook/play | Task file | Role |
 | --- | --- | --- | --- |
-| Mục tiêu | Điều phối luồng và host | Gom một nhóm task | Đóng gói một trách nhiệm |
-| Chứa nhiều play? | Có | Không | Không |
-| Có handlers riêng? | Có thể khai báo trong play | Không có namespace handlers riêng | Có thư mục handlers |
-| Có defaults/vars chuẩn? | Có vars theo play | Dùng ngữ cảnh gọi | Có defaults và vars của role |
-| Templates/files theo cấu trúc chuẩn? | Có thể để ở thư mục dự án | Dùng đường dẫn theo dự án/ngữ cảnh | Có thư mục templates/files |
-| Dễ gọi ở nhiều playbook? | Import playbook khác | Import/include file | Gọi role bằng roles/import_role/include_role |
-| Dùng khi nào? | Luồng triển khai | Tách đoạn logic nội bộ | Thành phần có thể tái sử dụng |
+| Purpose | Orchestrate workflow and hosts | Group a set of tasks | Package a responsibility |
+| Contains multiple plays? | Yes | No | No |
+| Has its own handlers? | Can be declared in the play | No separate handler namespace | Has a `handlers` directory |
+| Has standard defaults/vars? | Has play-level vars | Uses the calling context | Has role `defaults` and `vars` |
+| Standard templates/files structure? | Can live in project directories | Uses project/context paths | Has `templates`/`files` directories |
+| Easy to call from multiple playbooks? | Import another playbook | Import/include file | Call role via `roles`/`import_role`/`include_role` |
+| When to use? | Deployment flow | Split internal logic | Reusable component |
 
-Một quy tắc quyết định nhanh:
+A quick decision rule:
 
-- Nếu phần việc có vòng đời và host scope riêng, hãy cân nhắc một **play** hoặc playbook riêng.
-- Nếu chỉ muốn tách nhóm task để file chính ngắn hơn, hãy dùng **task file**.
-- Nếu phần việc có cấu hình, handlers, template và giao diện biến riêng, hãy cân nhắc **role**.
-- Nếu cần ghép nhiều playbook thành một quy trình, hãy dùng **import_playbook** ở entrypoint.
+- If the unit of work has its own lifecycle and host scope, consider a separate **play** or playbook.
+- If you only want to separate a group of tasks to keep the main file shorter, use a **task file**.
+- If the unit of work has its own configuration, handlers, templates, and variable interface, consider a **role**.
+- If you need to compose multiple playbooks into a single workflow, use **`import_playbook`** at the entrypoint.
 
-## 3. Thiết kế ranh giới theo phase triển khai
+## 3. Designing Boundaries by Deployment Phase
 
-Một dịch vụ web có thể được chia thành các phase sau:
+A web service can be divided into the following phases:
 
 ```text
 site.yml (entrypoint)
    |
    +--> 00_preflight.yml
    |       |
-   |       +--> kiểm tra inventory, OS, biến đầu vào
+   |       +--> check inventory, OS, input variables
    |
    +--> 10_prepare.yml
    |       |
-   |       +--> chuẩn bị user, thư mục, package nền
+   |       +--> prepare users, directories, base packages
    |
    +--> 20_deploy.yml
    |       |
-   |       +--> triển khai artifact và cấu hình
+   |       +--> deploy artifact and configuration
    |       +--> notify handlers
    |
    +--> 30_verify.yml
@@ -167,29 +167,29 @@ site.yml (entrypoint)
    |
    +--> 90_finalize.yml
            |
-           +--> ghi nhận kết quả, dọn dữ liệu tạm
+           +--> record results, clean up temporary data
 ```
 
-Các phase này được biểu diễn bằng playbook riêng để có thể điều khiển theo host/vars khác nhau. Tên có tiền tố số giúp nhìn thứ tự trong thư mục, nhưng thứ tự thực tế phải được khai báo ở entrypoint, không dựa vào thứ tự hệ điều hành trả về khi liệt kê file.
+These phases are represented as separate playbooks so they can be controlled with different hosts/vars. Numeric prefixes make the order visually clear in the directory, but the actual execution order must be explicitly declared in the entrypoint rather than relying on the order the operating system returns when listing files.
 
-### Giao diện của từng phase
+### Interface of Each Phase
 
-Trước khi tách file, xác định rõ:
+Before splitting files, clearly define:
 
-| Thuộc tính | Preflight | Prepare | Deploy | Verify |
+| Attribute | Preflight | Prepare | Deploy | Verify |
 | --- | --- | --- | --- | --- |
-| Đầu vào | Inventory, facts, cấu hình môi trường | Kết quả tiền kiểm | Artifact, vars, đường dẫn | Dịch vụ đã triển khai |
-| Thực hiện | Chủ yếu read-only/assert | Tạo nền tảng hệ thống | Thay đổi file/package/service | Kiểm tra trạng thái |
-| Đầu ra | Host đủ điều kiện hoặc fail | User, thư mục, package sẵn sàng | Cấu hình và bản phát hành mới | Kết quả health check |
-| Ranh giới lỗi | Dừng trước thay đổi | Dừng nếu nền tảng chưa đủ | Không tiếp tục nếu validate fail | Dừng rollout nếu không khỏe |
+| Inputs | Inventory, facts, environment config | Preflight results | Artifacts, vars, paths | Deployed service |
+| Actions | Mostly read-only/assert | Create system foundation | Modify files/packages/services | Verify state |
+| Outputs | Eligible hosts or fail | Users, directories, packages ready | New configuration and release | Health check results |
+| Failure boundary | Stop before any changes | Stop if foundation is insufficient | Do not proceed if validation fails | Stop rollout if unhealthy |
 
-Phase cần được đặt tên bằng động từ hoặc kết quả rõ ràng. Tránh tên chung như `misc.yml`, `common2.yml`, `other_tasks.yml`; chúng không giúp người đọc biết trách nhiệm.
+Phases should be named with clear verbs or outcomes. Avoid generic names like `misc.yml`, `common2.yml`, or `other_tasks.yml`; they do not tell the reader what the responsibility is.
 
-## 4. Ghép playbook với import_playbook
+## 4. Composing Playbooks with import_playbook
 
-`ansible.builtin.import_playbook` cho phép ghép nội dung của một playbook khác ở **cấp playbook**, không phải nằm trong `tasks:`. Đây là static reuse: Ansible đọc cấu trúc được import khi xử lý playbook.
+`ansible.builtin.import_playbook` allows composing the contents of another playbook at the **playbook level**, not inside `tasks:`. This is static reuse: Ansible reads the imported structure when parsing the playbook.
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 ansible-project/
@@ -210,55 +210,55 @@ ansible-project/
     └── order-api.tar.gz
 ```
 
-File `site.yml`:
+`site.yml` file:
 
 ```yaml
 ---
-- name: Kiểm tra trước khi triển khai
+- name: Pre-deployment checks
   ansible.builtin.import_playbook: playbooks/preflight.yml
 
-- name: Chuẩn bị host ứng dụng
+- name: Prepare application hosts
   ansible.builtin.import_playbook: playbooks/prepare.yml
 
-- name: Triển khai ứng dụng
+- name: Deploy application
   ansible.builtin.import_playbook: playbooks/deploy.yml
 
-- name: Xác minh sau triển khai
+- name: Post-deployment verification
   ansible.builtin.import_playbook: playbooks/verify.yml
 ```
 
-Các file được import cần chứa một danh sách play. Ví dụ `playbooks/preflight.yml`:
+Imported files must contain a list of plays. For example, `playbooks/preflight.yml`:
 
 ```yaml
 ---
-- name: Tiền kiểm các máy ứng dụng
+- name: Preflight checks on application machines
   hosts: app
   gather_facts: true
 
   tasks:
-    - name: Chỉ chấp nhận các họ hệ điều hành được hỗ trợ
+    - name: Accept only supported operating system families
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] in ['Debian', 'RedHat']
-        fail_msg: Hệ điều hành chưa được hỗ trợ
+        fail_msg: Unsupported operating system
 ```
 
-File `playbooks/prepare.yml`:
+`playbooks/prepare.yml` file:
 
 ```yaml
 ---
-- name: Chuẩn bị nền tảng máy ứng dụng
+- name: Prepare application host foundation
   hosts: app
   become: true
 
   tasks:
-    - name: Đảm bảo user ứng dụng tồn tại
+    - name: Ensure application user exists
       ansible.builtin.user:
         name: order-api
         system: true
         state: present
 
-    - name: Tạo thư mục ứng dụng
+    - name: Create application directory
       ansible.builtin.file:
         path: /opt/order-api
         state: directory
@@ -267,16 +267,16 @@ File `playbooks/prepare.yml`:
         mode: "0750"
 ```
 
-File `playbooks/deploy.yml`:
+`playbooks/deploy.yml` file:
 
 ```yaml
 ---
-- name: Triển khai artifact và cấu hình
+- name: Deploy artifact and configuration
   hosts: app
   become: true
 
   tasks:
-    - name: Triển khai artifact
+    - name: Deploy artifact
       ansible.builtin.copy:
         src: ../files/order-api.tar.gz
         dest: /opt/order-api/order-api.tar.gz
@@ -284,7 +284,7 @@ File `playbooks/deploy.yml`:
         group: order-api
         mode: "0640"
 
-    - name: Cập nhật cấu hình
+    - name: Update configuration
       ansible.builtin.template:
         src: ../templates/order-api.conf.j2
         dest: /etc/order-api.conf
@@ -300,16 +300,16 @@ File `playbooks/deploy.yml`:
         state: restarted
 ```
 
-File `playbooks/verify.yml`:
+`playbooks/verify.yml` file:
 
 ```yaml
 ---
-- name: Xác minh ứng dụng sau triển khai
+- name: Verify application after deployment
   hosts: app
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra endpoint nội bộ
+    - name: Check internal endpoint
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         status_code: 200
@@ -320,26 +320,26 @@ File `playbooks/verify.yml`:
       until: health_result.status == 200
 ```
 
-Các ví dụ là cấu trúc học tập; trước khi chạy cần thay tên dịch vụ, user, đường dẫn, artifact và endpoint theo môi trường thực. `import_playbook` ghép các play vào cùng một lượt chạy, giúp thứ tự phase nhìn thấy ngay trong entrypoint.
+These examples represent a learning structure; before running them, replace the service name, user, paths, artifact, and endpoint according to your actual environment. `import_playbook` combines the plays into a single run, making the phase order immediately visible in the entrypoint.
 
-### Điểm cần lưu ý với đường dẫn
+### Note on Paths
 
-Đường dẫn tương đối của task file, template và file nguồn có thể được phân giải theo ngữ cảnh của playbook/role đang chạy. Khi tách cấu trúc, hãy giữ layout rõ và kiểm tra bằng `--syntax-check`, `--list-hosts` cùng lần chạy lab. Trong role, dùng cấu trúc chuẩn của role và các biến đường dẫn phù hợp thay vì sao chép đường dẫn tương đối dài từ root.
+Relative paths for task files, templates, and source files can be resolved according to the context of the playbook/role currently running. When splitting the structure, keep the layout clear and verify it with `--syntax-check`, `--list-hosts`, and a lab run. Inside a role, use the standard role layout and appropriate path variables instead of copying long relative paths from the root.
 
-## 5. Tách task bằng import_tasks
+## 5. Splitting Tasks with import_tasks
 
-`ansible.builtin.import_tasks` là static import cho danh sách task. Ansible nạp task file khi parse playbook. Cú pháp:
+`ansible.builtin.import_tasks` is a static import for a list of tasks. Ansible loads the task file when parsing the playbook. Syntax:
 
 ```yaml
 tasks:
-  - name: Nạp nhóm task cài đặt
+  - name: Load installation tasks
     ansible.builtin.import_tasks: tasks/install.yml
 
-  - name: Nạp nhóm task cấu hình
+  - name: Load configuration tasks
     ansible.builtin.import_tasks: tasks/configure.yml
 ```
 
-File được import phải chứa danh sách task, không phải một play có `hosts:`. Ví dụ:
+The imported file must contain a list of tasks, not a play with `hosts:`. Example:
 
 ```text
 deploy.yml
@@ -353,14 +353,14 @@ tasks/
 
 ```yaml
 ---
-- name: Cài package nền
+- name: Install base packages
   ansible.builtin.package:
     name:
       - python3
       - curl
     state: present
 
-- name: Tạo user ứng dụng
+- name: Create application user
   ansible.builtin.user:
     name: order-api
     system: true
@@ -371,7 +371,7 @@ tasks/
 
 ```yaml
 ---
-- name: Đảm bảo thư mục cấu hình tồn tại
+- name: Ensure configuration directory exists
   ansible.builtin.file:
     path: /etc/order-api
     state: directory
@@ -379,76 +379,76 @@ tasks/
     group: root
     mode: "0755"
 
-- name: Sinh file cấu hình
+- name: Generate configuration file
   ansible.builtin.template:
     src: order-api.conf.j2
     dest: /etc/order-api/order-api.conf
     mode: "0640"
 ```
 
-Trong playbook cha:
+In the parent playbook:
 
 ```yaml
 ---
-- name: Cấu hình order API
+- name: Configure order API
   hosts: app
   become: true
 
   tasks:
-    - name: Cài đặt
+    - name: Install
       ansible.builtin.import_tasks: tasks/install.yml
       tags:
         - install
 
-    - name: Cấu hình
+    - name: Configure
       ansible.builtin.import_tasks: tasks/configure.yml
       tags:
         - configure
 ```
 
-Với import tĩnh, task được nhập vào cấu trúc play như thể khai báo trực tiếp. Các keyword như `when`, `tags`, `become` được kế thừa xuống các task được import theo quy tắc của Ansible. Nếu gắn `when` trên import, điều kiện có thể được đánh giá trên từng task được import, không chỉ một lần ở thời điểm import. Điều này đặc biệt quan trọng nếu một task trong file thay đổi giá trị biến được dùng trong điều kiện.
+With a static import, tasks are inserted into the play structure as if declared directly. Keywords such as `when`, `tags`, and `become` are inherited down to the imported tasks according to Ansible rules. If you attach `when` to an import, the condition can be evaluated on each imported task, not just once at import time. This is especially important if a task inside the file modifies a variable used in the condition.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Nhập nhóm task chỉ khi cần cài
+- name: Import task group only when installation is needed
   ansible.builtin.import_tasks: tasks/install.yml
   when: install_runtime | bool
 ```
 
-Điều kiện áp dụng cho các task được import. Nếu task đầu thay đổi một biến bằng `set_fact`, task sau có thể được đánh giá với giá trị mới và bị skip. Đừng coi `when` ở import như một điều kiện bao trọn file chỉ kiểm tra duy nhất một lần.
+The condition applies to the imported tasks. If the first task modifies a variable with `set_fact`, a subsequent task may be evaluated with the new value and be skipped. Do not treat `when` on an import as a file-level guard checked only once.
 
-## 6. Dùng include_tasks cho nạp động
+## 6. Using include_tasks for Dynamic Loading
 
-`ansible.builtin.include_tasks` là dynamic reuse: file task được nạp trong lúc playbook đang thực thi. Nó phù hợp khi tên file hoặc nội dung cần nạp phụ thuộc vào biến/điều kiện runtime hoặc khi muốn lặp một nhóm task.
+`ansible.builtin.include_tasks` is dynamic reuse: the task file is loaded while the playbook is executing. It is appropriate when the filename or content to load depends on runtime variables/conditions or when you want to loop over a group of tasks.
 
-Ví dụ chọn file cài đặt theo OS family:
+Example selecting an installation file by OS family:
 
 ```yaml
 ---
-- name: Cài runtime theo hệ điều hành
+- name: Install runtime by operating system
   hosts: app
   gather_facts: true
   become: true
 
   tasks:
-    - name: Nạp task cho Debian family
+    - name: Load tasks for Debian family
       ansible.builtin.include_tasks: tasks/install-debian.yml
       when: ansible_facts['os_family'] == 'Debian'
 
-    - name: Nạp task cho RedHat family
+    - name: Load tasks for RedHat family
       ansible.builtin.include_tasks: tasks/install-redhat.yml
       when: ansible_facts['os_family'] == 'RedHat'
 ```
 
-Với include động, điều kiện trên include quyết định có nạp file hay không. Các task trong file không tự động nhận điều kiện `when` của include giống cách import tĩnh; nếu cần một điều kiện áp dụng cho mọi task được nạp, có thể dùng `apply:` hoặc đặt điều kiện rõ trên các task tùy mục tiêu và phiên bản.
+With a dynamic include, the condition on the include decides whether to load the file or not. Tasks inside the file do not automatically inherit the include's `when` condition the way a static import does; if you need a condition applied to every loaded task, you can use `apply:` or place explicit conditions on the tasks depending on your goal and Ansible version.
 
-### Kết hợp include_tasks với loop
+### Combining include_tasks with loop
 
-Một danh sách database có thể cần cùng một tập task kiểm tra:
+A list of databases might need the same set of check tasks:
 
 ```yaml
-- name: Kiểm tra từng database endpoint
+- name: Check each database endpoint
   ansible.builtin.include_tasks: tasks/check-database.yml
   loop: "{{ database_targets }}"
   loop_control:
@@ -456,49 +456,49 @@ Một danh sách database có thể cần cùng một tập task kiểm tra:
     label: "{{ database.name }}"
 ```
 
-Trong file `tasks/check-database.yml`:
+In `tasks/check-database.yml`:
 
 ```yaml
 ---
-- name: Kiểm tra endpoint database hiện tại
+- name: Check current database endpoint
   ansible.builtin.debug:
-    msg: "Kiểm tra {{ database.name }} tại {{ database.host }}:{{ database.port }}"
+    msg: "Checking {{ database.name }} at {{ database.host }}:{{ database.port }}"
 ```
 
-Biến `database` do vòng lặp bên ngoài cung cấp có thể được dùng trong task file được include. Dùng `loop_var` tường minh để tránh xung đột với `item` của loop bên trong.
+The `database` variable provided by the outer loop can be used inside the included task file. Use an explicit `loop_var` to avoid colliding with `item` in an inner loop.
 
-### So sánh import_tasks và include_tasks
+### Comparing import_tasks and include_tasks
 
-| Tiêu chí | `import_tasks` | `include_tasks` |
+| Criterion | `import_tasks` | `include_tasks` |
 | --- | --- | --- |
-| Nạp lúc nào? | Static, khi parse playbook | Dynamic, lúc thực thi |
-| Tên file phụ thuộc biến runtime? | Không phù hợp với giá trị chỉ biết lúc chạy | Có thể dùng biến runtime |
-| Dùng loop trên chính lời gọi? | Không hỗ trợ loop theo cách dynamic include | Có |
-| `when` ở lời gọi | Được áp dụng lên từng task được import | Quyết định include có được nạp không |
-| Task hiển thị trong list/parse | Thường hiển thị ngay trong cấu trúc | Chỉ xuất hiện khi include được thực thi; có thể dùng `--list-tasks` nhưng không phản ánh hết dynamic path |
-| Phù hợp | Các bước cố định, cấu trúc tĩnh | Nhánh runtime, loop qua nhóm task |
+| When is it loaded? | Static, when parsing the playbook | Dynamic, at execution time |
+| Filename depends on runtime variables? | Not suitable for values known only at runtime | Can use runtime variables |
+| Use `loop` on the call itself? | Does not support looping like a dynamic include | Yes |
+| `when` on the call | Applied to each imported task | Decides whether the include is loaded |
+| Tasks shown in listing/parse | Usually shown immediately in the structure | Only appear when the include runs; `--list-tasks` can be used but does not reflect all dynamic paths |
+| Suitable for | Fixed steps, static structure | Runtime branches, looping over a group of tasks |
 
-Chọn cơ chế dựa vào nhu cầu thực tế. Không dùng `include_tasks` chỉ vì nó mới hơn; static import thường giúp người đọc và công cụ phân tích nhìn thấy cấu trúc rõ hơn. Ngược lại, không dùng `import_tasks` khi tên file thật sự phụ thuộc vào kết quả chỉ có trong runtime.
+Choose the mechanism based on actual need. Do not use `include_tasks` just because it feels newer; static imports often make the structure clearer to readers and analysis tools. Conversely, do not use `import_tasks` when the filename genuinely depends on a result only available at runtime.
 
-## 7. Tác động tới tags, when và variables
+## 7. Impact on tags, when, and variables
 
-Việc chia file không chỉ là thao tác di chuyển YAML. Một số keyword thay đổi phạm vi theo cách file được nạp.
+Splitting files is not merely moving YAML around. Certain keywords change their scope depending on how the file is loaded.
 
 ### Tags
 
-Với static import, tag gắn trên import được kế thừa xuống task được nhập:
+With a static import, tags attached to the import are inherited down to the imported tasks:
 
 ```yaml
-- name: Nhóm task cài đặt
+- name: Installation task group
   ansible.builtin.import_tasks: tasks/install.yml
   tags:
     - install
 ```
 
-Với dynamic include, tag đặt trên `include_tasks` chủ yếu gắn vào chính include task; các task bên trong không tự nhận tag đó như static import. Nếu muốn truyền tag xuống nội dung được include, dùng `apply:`:
+With a dynamic include, a tag placed on `include_tasks` mainly applies to the include task itself; inner tasks do not automatically receive that tag as with a static import. If you want to pass tags down to the included content, use `apply:`:
 
 ```yaml
-- name: Nhóm task cài đặt động
+- name: Dynamic installation task group
   ansible.builtin.include_tasks:
     file: tasks/install.yml
     apply:
@@ -508,13 +508,13 @@ Với dynamic include, tag đặt trên `include_tasks` chủ yếu gắn vào c
     - always
 ```
 
-`always` giúp include task được xét khi người dùng chọn tag khác; tuy nhiên phải kiểm thử hành vi tag theo playbook thực. Tránh lạm dụng vì nó có thể làm task được chạy trong những lượt người vận hành tưởng đã loại trừ.
+`always` ensures the include task is evaluated even when the user selects another tag; however, you must test tag behavior against the real playbook. Avoid overusing it because it can cause tasks to run in runs where operators assumed they had excluded them.
 
 ### Variables
 
-Task file không có namespace biến riêng như role. Biến trong play, inventory hoặc hostvars vẫn được dùng theo phạm vi và precedence Ansible bình thường. Khi truyền dữ liệu cho nhóm task, có thể dùng biến play hoặc tham số rõ ràng qua cấu trúc dữ liệu.
+Task files do not have a separate variable namespace like roles do. Variables in the play, inventory, or hostvars remain accessible according to normal Ansible scope and precedence. When passing data to a task group, you can use play variables or explicit parameters via a data structure.
 
-Ví dụ:
+Example:
 
 ```yaml
 vars:
@@ -523,51 +523,51 @@ vars:
     port: 8080
 
 tasks:
-  - name: Import task sử dụng app_config
+  - name: Import task using app_config
     ansible.builtin.import_tasks: tasks/configure-app.yml
 ```
 
-Trong file được import:
+In the imported file:
 
 ```yaml
-- name: In cấu hình ứng dụng
+- name: Print application configuration
   ansible.builtin.debug:
     msg: "{{ app_config.name }} listens on {{ app_config.port }}"
 ```
 
-Khi tách thành role, cân nhắc đặt giá trị có thể tùy chỉnh trong `defaults/main.yml` và dùng tên biến có namespace của role, ví dụ `order_api_port`, để hạn chế va chạm với biến của dự án khác.
+When extracting into a role, consider placing customizable values in `defaults/main.yml` and using role-namespaced variable names, such as `order_api_port`, to minimize collisions with variables from other parts of the project.
 
-### When và điều kiện runtime
+### When and Runtime Conditions
 
-Nếu nhánh phụ thuộc OS, facts phải được thu thập trước. Nếu điều kiện phụ thuộc kết quả task, dynamic include có thể phù hợp hơn vì include được đánh giá khi chạy.
+If branching depends on the OS, facts must be gathered beforehand. If the condition depends on a task result, a dynamic include may be more suitable because the include is evaluated at runtime.
 
-Ví dụ dùng biến runtime:
+Example using a runtime variable:
 
 ```yaml
 tasks:
-  - name: Đọc trạng thái thành phần
+  - name: Read component state
     ansible.builtin.command: /usr/local/bin/detect-runtime
     register: runtime_detection
     changed_when: false
 
-  - name: Nạp nhóm task theo kết quả phát hiện
+  - name: Load task group based on detection result
     ansible.builtin.include_tasks: "tasks/runtime-{{ runtime_detection.stdout | trim }}.yml"
 ```
 
-Đây là ví dụ cần validate output trước khi dùng làm tên file. Không ghép trực tiếp dữ liệu không tin cậy vào đường dẫn include; hãy kiểm tra bằng allowlist:
+This is a pattern where output must be validated before using it in a filename. Do not interpolate untrusted data directly into an include path; validate it with an allowlist:
 
 ```yaml
-- name: Chỉ cho phép runtime được hỗ trợ
+- name: Allow only supported runtimes
   ansible.builtin.assert:
     that:
       - runtime_detection.stdout | trim in ['python', 'node']
 ```
 
-## 8. Khi nào nên đóng gói thành role?
+## 8. When Should You Package into a Role?
 
-Task file là công cụ tổ chức nội bộ đơn giản. Khi một thành phần có nhiều loại tài nguyên, biến, handler và template, role thường là ranh giới tốt hơn.
+A task file is a simple internal organization tool. When a component involves multiple resource types, variables, handlers, and templates, a role is usually a better boundary.
 
-Ví dụ role `order_api`:
+Example `order_api` role:
 
 ```text
 roles/
@@ -589,19 +589,19 @@ roles/
     └── README.md
 ```
 
-Vai trò các thư mục:
+Purpose of each directory:
 
-| Thư mục | Mục đích |
+| Directory | Purpose |
 | --- | --- |
-| `defaults/main.yml` | Giá trị mặc định dễ override từ inventory/play |
-| `vars/main.yml` | Biến nội bộ của role, precedence cao hơn defaults; không đặt cấu hình môi trường dễ override ở đây nếu không cần |
-| `tasks/main.yml` | Điểm vào task của role |
-| `handlers/main.yml` | Handler do role sở hữu |
-| `templates/` | Template Jinja2 |
-| `files/` | File tĩnh được copy |
-| `meta/main.yml` | Metadata, dependency và thông tin role |
+| `defaults/main.yml` | Default values easily overridden from inventory/play |
+| `vars/main.yml` | Internal role variables with higher precedence than defaults; avoid placing easily overridden environment config here unless necessary |
+| `tasks/main.yml` | Entry point for the role's tasks |
+| `handlers/main.yml` | Handlers owned by the role |
+| `templates/` | Jinja2 templates |
+| `files/` | Static files to be copied |
+| `meta/main.yml` | Metadata, dependencies, and role info |
 
-Ví dụ `roles/order_api/defaults/main.yml`:
+Example `roles/order_api/defaults/main.yml`:
 
 ```yaml
 ---
@@ -615,13 +615,13 @@ order_api_service_name: order-api
 
 ```yaml
 ---
-- name: Tạo user ứng dụng
+- name: Create application user
   ansible.builtin.user:
     name: "{{ order_api_user }}"
     system: true
     state: present
 
-- name: Tạo thư mục cài đặt
+- name: Create installation directory
   ansible.builtin.file:
     path: "{{ order_api_install_dir }}"
     state: directory
@@ -629,7 +629,7 @@ order_api_service_name: order-api
     group: "{{ order_api_user }}"
     mode: "0750"
 
-- name: Triển khai cấu hình
+- name: Deploy configuration
   ansible.builtin.template:
     src: order-api.conf.j2
     dest: /etc/order-api.conf
@@ -649,11 +649,11 @@ order_api_service_name: order-api
     state: restarted
 ```
 
-Playbook gọi role:
+Playbook calling the role:
 
 ```yaml
 ---
-- name: Triển khai order API
+- name: Deploy order API
   hosts: app
   become: true
 
@@ -663,25 +663,25 @@ Playbook gọi role:
         - order_api
 ```
 
-Role có giao diện rõ: biến bắt đầu bằng `order_api_` là đầu vào có thể tùy chỉnh; task và handler nội bộ thực hiện trách nhiệm triển khai dịch vụ. Với dự án dùng Ansible Galaxy collections, role có thể nằm trong collection namespace và được gọi bằng tên đầy đủ tùy cấu trúc phân phối.
+The role has a clear interface: variables prefixed with `order_api_` are customizable inputs; internal tasks and handlers carry out the service deployment responsibility. In projects using Ansible Galaxy collections, a role can live inside a collection namespace and be invoked by its fully qualified name depending on the distribution layout.
 
-### Defaults hay vars?
+### Defaults or Vars?
 
-- Đặt biến cấu hình mà người gọi được phép thay đổi trong `defaults/main.yml`.
-- Dùng `vars/main.yml` cho hằng số nội bộ thật sự cần precedence cao; hạn chế đặt cổng, đường dẫn môi trường hoặc thông số thường override tại đây.
-- Không lưu secrets dạng rõ trong defaults hoặc vars. Dùng Vault/secret manager.
-- Đặt biến có prefix của role để tránh xung đột với biến cùng tên từ inventory hoặc role khác.
+- Place configuration variables that callers are allowed to change in `defaults/main.yml`.
+- Use `vars/main.yml` for internal constants that genuinely need high precedence; avoid placing ports, environment paths, or commonly overridden parameters here.
+- Do not store plaintext secrets in defaults or vars. Use Vault or a secret manager.
+- Prefix variables with the role name to avoid collisions with same-named variables from inventories or other roles.
 
-Không biến role thành một "playbook lớn khác" bằng cách đưa mọi thứ vào một role duy nhất. Role nên đại diện cho một thành phần hoặc trách nhiệm có giao diện ổn định, không phải một thư mục để chứa toàn bộ dự án.
+Do not turn a role into "another giant playbook" by stuffing everything into a single role. A role should represent a component or responsibility with a stable interface, not a catch-all directory for the entire project.
 
-## 9. Dùng import_role và include_role
+## 9. Using import_role and include_role
 
-Role có thể được gọi theo nhiều cách.
+Roles can be invoked in several ways.
 
-### roles keyword
+### The `roles` Keyword
 
 ```yaml
-- name: Triển khai các role cơ bản
+- name: Deploy base roles
   hosts: app
   become: true
 
@@ -690,37 +690,37 @@ Role có thể được gọi theo nhiều cách.
     - order_api
 ```
 
-Đây là cách khai báo role theo cấu trúc play. Role được xử lý như các role ở cấp play; thứ tự khai báo giúp nhìn thấy các thành phần được sử dụng.
+This declares roles as part of the play structure. Roles are processed as play-level roles; the declaration order makes the components in use immediately visible.
 
-### import_role
+### `import_role`
 
-Static import role:
+Static role import:
 
 ```yaml
 tasks:
-  - name: Nhập task của role order_api
+  - name: Import order_api role tasks
     ansible.builtin.import_role:
       name: order_api
 ```
 
-Phù hợp khi muốn role xuất hiện như một phần cấu trúc tĩnh của play. Các keyword và tags có thể được áp dụng theo quy tắc static import.
+Appropriate when you want the role to appear as part of the static structure of the play. Keywords and tags apply according to static import rules.
 
-### include_role
+### `include_role`
 
-Dynamic include role:
+Dynamic role include:
 
 ```yaml
 tasks:
-  - name: Gọi role theo môi trường đã kiểm tra
+  - name: Call role based on checked environment
     ansible.builtin.include_role:
       name: order_api
     when: deploy_order_api | bool
 ```
 
-Dùng khi muốn role được gọi có điều kiện runtime hoặc lặp theo dữ liệu. Ví dụ:
+Use when you want the role invoked conditionally at runtime or looped over data. Example:
 
 ```yaml
-- name: Cấu hình nhiều instance của cùng thành phần
+- name: Configure multiple instances of the same component
   ansible.builtin.include_role:
     name: order_api
     public: false
@@ -732,21 +732,21 @@ Dùng khi muốn role được gọi có điều kiện runtime hoặc lặp the
     label: "{{ instance.name }}"
 ```
 
-Đây là mẫu cần xem xét kỹ nếu role có tasks tạo tài nguyên dùng chung hoặc handler giống nhau. Không phải role nào cũng được thiết kế để gọi nhiều lần với các cấu hình song song; hãy kiểm tra tính idempotent và tác động tới cùng file/service.
+This pattern requires careful review if the role has tasks that create shared resources or share the same handler. Not every role is designed to be called multiple times with parallel configurations; verify idempotency and effects on shared files/services.
 
-### So sánh
+### Comparison
 
-| Cách gọi | Loại | Tình huống |
+| Invocation | Type | Scenario |
 | --- | --- | --- |
-| `roles:` | Role ở cấp play | Danh sách role cố định |
-| `import_role` | Static | Cấu trúc tĩnh, tags/tasks dễ nhìn khi parse |
-| `include_role` | Dynamic | Điều kiện/loop phụ thuộc runtime |
+| `roles:` | Play-level role | Fixed list of roles |
+| `import_role` | Static | Static structure, tags/tasks easy to inspect at parse time |
+| `include_role` | Dynamic | Conditions/loops depend on runtime |
 
-Cũng giống task file, chọn static hay dynamic theo nhu cầu runtime và khả năng phân tích. Đừng chọn chỉ theo thói quen.
+Just like with task files, choose static or dynamic based on runtime needs and analyzability. Do not choose out of habit alone.
 
-## 10. Tổ chức thư mục dự án hoàn chỉnh
+## 10. Organizing a Complete Project Directory
 
-Một layout có thể phát triển theo quy mô:
+A layout that can scale with project growth:
 
 ```text
 ansible-project/
@@ -779,23 +779,23 @@ ansible-project/
 └── README.md
 ```
 
-Một số nguyên tắc tổ chức:
+Several organizational principles:
 
-1. **Entrypoint rõ:** `site.yml` thể hiện các phase quan trọng, không nhồi mọi thao tác.
-2. **Inventory theo môi trường:** staging và production tách biệt để giảm khả năng nhắm sai host.
-3. **Role theo thành phần:** common, nginx, order_api là những trách nhiệm có thể tái sử dụng.
-4. **Task file cho logic nội bộ:** checks/cleanup có thể dùng lại trong nhiều play mà chưa cần role đầy đủ.
-5. **Collections/requirements được quản lý:** ghi nhận dependency và phiên bản để CI/controller nhất quán.
-6. **Secrets tách khỏi văn bản thường:** dùng Vault/secret manager, kiểm soát quyền và log.
-7. **README mô tả giao diện:** mục đích, biến đầu vào, handlers, dependency, lệnh chạy và giới hạn.
+1. **Clear entrypoint:** `site.yml` highlights the major phases without cramming every operation inside.
+2. **Per-environment inventories:** staging and production are separated to reduce the risk of targeting the wrong hosts.
+3. **Component-based roles:** `common`, `nginx`, and `order_api` are reusable responsibilities.
+4. **Task files for internal logic:** `checks`/`cleanup` can be reused across plays without needing a full role yet.
+5. **Managed collections/requirements:** record dependencies and versions so CI and the controller stay consistent.
+6. **Secrets kept out of plaintext:** use Vault/secret managers, and control permissions and logs.
+7. **README describing the interface:** purpose, input variables, handlers, dependencies, run commands, and limitations.
 
-Không có một layout bắt buộc cho mọi repo. Hãy bắt đầu nhỏ, chỉ thêm lớp tổ chức khi có ranh giới trách nhiệm thực sự.
+There is no single mandatory layout for every repository. Start small and only add organizational layers when real responsibility boundaries exist.
 
-## 11. Kiểm tra sau khi tách
+## 11. Verifying After Splitting
 
-Việc chuyển task sang file mới có thể vô tình làm thay đổi đường dẫn tương đối, tags, biến hoặc thứ tự handler. Sau khi tách, cần so sánh hành vi.
+Moving tasks into new files can unintentionally alter relative paths, tags, variables, or handler ordering. After splitting, compare behavior.
 
-### Kiểm tra cú pháp và host scope
+### Checking Syntax and Host Scope
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
@@ -804,36 +804,36 @@ ansible-playbook -i inventories/staging/hosts.yml site.yml --list-hosts
 ansible-playbook -i inventories/staging/hosts.yml site.yml --list-tasks
 ```
 
-`--list-tasks` hữu ích với static import, nhưng có thể không hiển thị đầy đủ những task chỉ được nạp động từ `include_tasks`/role khi điều kiện runtime chưa được đánh giá.
+`--list-tasks` is useful for static imports, though it may not display all tasks loaded dynamically from `include_tasks`/roles when runtime conditions have not yet been evaluated.
 
-### Kiểm tra tag
+### Checking Tags
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml site.yml --list-tags
 ansible-playbook -i inventories/staging/hosts.yml site.yml --tags deploy --list-tasks
 ```
 
-Nếu đổi từ `import_tasks` sang `include_tasks`, hãy kiểm tra lại hành vi tag và cách include được chọn. Không giả định tag của include tự lan xuống các task con.
+If switching from `import_tasks` to `include_tasks`, re-verify tag behavior and how the include is selected. Do not assume an include's tag automatically propagates down to child tasks.
 
-### Kiểm tra hành vi
+### Checking Behavior
 
-Với thay đổi file cấu hình, có thể chạy staging với `--check --diff` nếu module hỗ trợ, nhưng không coi check mode là bằng chứng đầy đủ cho mọi tác vụ. Kiểm tra:
+For configuration file changes, you can run against staging with `--check --diff` if the modules support it, but do not treat check mode as sufficient proof for every task. Verify:
 
-- Host được chọn có giống trước khi refactor?
-- Các task chạy đúng thứ tự?
-- Handler vẫn được notify và flush đúng lúc?
-- Biến và đường dẫn template vẫn resolve như mong đợi?
-- `when`, tags và loop có cùng phạm vi?
-- Chạy lại playbook có idempotent?
-- Nhánh lỗi/rescue có dừng hoặc phục hồi đúng?
+- Are the selected hosts the same as before the refactor?
+- Do tasks run in the correct order?
+- Are handlers still notified and flushed at the right time?
+- Do variables and template paths still resolve as expected?
+- Do `when`, tags, and loops have the same scope?
+- Is re-running the playbook idempotent?
+- Do error/rescue branches stop or recover properly?
 
-Hãy so sánh trước/sau bằng output có kiểm soát trong lab/staging. Không chạy refactor lần đầu trực tiếp trên toàn bộ production.
+Compare before/after using controlled output in lab/staging. Do not run a refactored playbook for the first time directly across all of production.
 
-## 12. Playbook lab hoàn chỉnh: tách task theo trách nhiệm
+## 12. Complete Lab Playbook: Splitting Tasks by Responsibility
 
-Bài lab sau chạy trên localhost, chỉ tạo thư mục và file trong thư mục con của project. Nó minh họa cách entrypoint import các phần việc nhỏ hơn.
+The following lab runs on `localhost` and only creates directories and files inside a subdirectory of the project. It demonstrates how an entrypoint imports smaller pieces of work.
 
-Cấu trúc:
+Structure:
 
 ```text
 reuse-lab/
@@ -850,7 +850,7 @@ reuse-lab/
 
 ```yaml
 ---
-- name: Thực hành tách task theo trách nhiệm
+- name: Practice splitting tasks by responsibility
   hosts: localhost
   connection: ansible.builtin.local
   gather_facts: true
@@ -861,17 +861,17 @@ reuse-lab/
     lab_output_dir: "{{ playbook_dir }}/output"
 
   tasks:
-    - name: Tiền kiểm biến đầu vào
+    - name: Preflight input variable checks
       ansible.builtin.import_tasks: tasks/preflight.yml
       tags:
         - preflight
 
-    - name: Chuẩn bị thư mục lab
+    - name: Prepare lab directory
       ansible.builtin.import_tasks: tasks/prepare.yml
       tags:
         - prepare
 
-    - name: Xác minh kết quả
+    - name: Verify results
       ansible.builtin.import_tasks: tasks/verify.yml
       tags:
         - verify
@@ -881,7 +881,7 @@ reuse-lab/
 
 ```yaml
 ---
-- name: Kiểm tra tên và cổng
+- name: Validate name and port
   ansible.builtin.assert:
     that:
       - app_name is match('^[a-z][a-z0-9-]*$')
@@ -893,13 +893,13 @@ reuse-lab/
 
 ```yaml
 ---
-- name: Tạo thư mục output của lab
+- name: Create lab output directory
   ansible.builtin.file:
     path: "{{ lab_output_dir }}"
     state: directory
     mode: "0700"
 
-- name: Render file cấu hình lab
+- name: Render lab configuration file
   ansible.builtin.template:
     src: "{{ playbook_dir }}/templates/app.conf.j2"
     dest: "{{ lab_output_dir }}/app.conf"
@@ -918,20 +918,20 @@ port={{ app_port }}
 
 ```yaml
 ---
-- name: Đọc file cấu hình được tạo
+- name: Read generated configuration file
   ansible.builtin.slurp:
     src: "{{ lab_output_dir }}/app.conf"
   register: generated_config
 
-- name: Xác nhận nội dung
+- name: Confirm content
   ansible.builtin.assert:
     that:
       - "'service=order-api' in (generated_config.content | b64decode)"
       - "'port=8080' in (generated_config.content | b64decode)"
-    success_msg: Cấu hình lab đúng với biến đầu vào
+    success_msg: Lab configuration matches input variables
 ```
 
-Chạy trong thư mục `reuse-lab/`:
+Run inside `reuse-lab/`:
 
 ```bash
 ansible-playbook site.yml --syntax-check
@@ -940,67 +940,67 @@ ansible-playbook site.yml
 ansible-playbook site.yml
 ```
 
-Lần chạy đầu tạo thư mục và file; lần sau thường trả `ok` nếu nội dung không đổi. Đây là bài lab idempotent và không thay đổi cấu hình hệ thống ngoài thư mục project.
+The first run creates the directory and file; subsequent runs typically return `ok` if the content has not changed. This is an idempotent lab that does not modify system configuration outside the project directory.
 
-### Thử chuyển static import thành dynamic include
+### Try Switching Static Import to Dynamic Include
 
-Thay một lời gọi `import_tasks` bằng `include_tasks`, ví dụ:
+Replace an `import_tasks` call with `include_tasks`, for example:
 
 ```yaml
-- name: Nạp bước verify động
+- name: Dynamically load verification step
   ansible.builtin.include_tasks: tasks/verify.yml
   when: run_verification | default(true) | bool
 ```
 
-Khai báo `run_verification: false` trong vars để quan sát include bị bỏ qua. So sánh với static import có `when` được áp dụng trên từng task con. Kiểm tra lại tags bằng `--list-tags`/lệnh chạy thực tế để thấy sự khác biệt.
+Set `run_verification: false` in vars to observe the include being skipped. Compare this with a static import whose `when` applies to each child task. Check tags again with `--list-tags` and actual runs to see the difference.
 
-## 13. Lỗi thường gặp khi chia playbook
+## 13. Common Errors When Splitting Playbooks
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `import_playbook` báo lỗi khi đặt trong tasks | Module chỉ dùng ở cấp playbook | Đưa import ra cấp cao nhất, bên cạnh các play |
-| `import_tasks` không đọc được file | Đường dẫn sai hoặc file không phải danh sách task | Kiểm tra file, cấu trúc và ngữ cảnh đường dẫn |
-| `include_tasks` không nạp file mong muốn | Biến runtime sai hoặc điều kiện include false | In/validate biến và xem task include có được chạy không |
-| Task tag không chạy như trước sau refactor | Khác biệt inheritance giữa static import và dynamic include | Kiểm tra `apply.tags`, tag trên include và `--list-tags` |
-| `when` bị đánh giá khác | Static import áp điều kiện trên từng task; dynamic include quyết định nạp file | Chọn cơ chế đúng với mục tiêu điều kiện |
-| Biến không được tìm thấy sau khi tách | Thay đổi phạm vi/đường dẫn hoặc tên biến | Xác định nguồn biến inventory/play/role, dùng tên namespace |
-| Template/file không tìm thấy | Đường dẫn tương đối thay đổi khi di chuyển task hoặc role | Dùng layout rõ; kiểm tra search path, dùng role path khi ở trong role |
-| Handler không chạy | Notify sai tên, task không changed hoặc handler ở sai play | Kiểm tra tên, scope và thứ tự handler |
-| Chạy role lặp gây cấu hình xung đột | Role không thiết kế cho nhiều instance hoặc biến dùng chung | Thiết kế input riêng và kiểm tra idempotence |
-| `--list-tasks` thiếu task | Task được nạp động và chưa thực thi | Kiểm tra include condition và chạy staging với dữ liệu phù hợp |
-| Entrypoint chạy phase sai thứ tự | Chỉ dựa vào thứ tự file trong thư mục | Khai báo thứ tự rõ trong entrypoint |
-| File quá nhỏ và quá nhiều include | Chia theo số dòng thay vì trách nhiệm | Gộp các task liên quan vào ranh giới có ý nghĩa |
+| `import_playbook` errors when placed under `tasks` | Module is only valid at the playbook level | Move the import to the top level alongside plays |
+| `import_tasks` cannot read file | Wrong path or file is not a list of tasks | Verify the file, structure, and path context |
+| `include_tasks` does not load expected file | Wrong runtime variable or include condition is false | Print/validate variables and check whether the include task ran |
+| Task tags do not run as before after refactor | Inheritance differences between static import and dynamic include | Check `apply.tags`, tags on the include, and `--list-tags` |
+| `when` evaluates differently | Static import applies condition to each task; dynamic include decides whether to load the file | Choose the mechanism matching the condition's intent |
+| Variable not found after splitting | Changed scope/path or variable name | Identify variable source in inventory/play/role, use namespaced names |
+| Template/file not found | Relative path changed when moving tasks or into a role | Use a clear layout; check search paths, use role paths inside roles |
+| Handler does not run | Wrong notify name, task was not `changed`, or handler is in another play | Check handler name, scope, and order |
+| Looping a role causes conflicting configurations | Role not designed for multiple instances or shared variables | Design dedicated inputs and verify idempotency |
+| `--list-tasks` misses tasks | Tasks are loaded dynamically and have not executed | Check include conditions and run in staging with appropriate data |
+| Entrypoint runs phases out of order | Relying solely on directory file listing order | Declare order explicitly in the entrypoint |
+| Too many tiny files and includes | Splitting by line count instead of responsibility | Consolidate related tasks into meaningful boundaries |
 
-Khi debug, đi theo trình tự:
+When debugging, follow this sequence:
 
-1. Xác định file entrypoint đã gọi đúng playbook/task file/role chưa.
-2. Kiểm tra thứ tự và host scope của từng play.
-3. Xác định reuse là static hay dynamic.
-4. Kiểm tra đường dẫn file, template và search path.
-5. Kiểm tra biến, điều kiện, loop, tags và handler.
-6. Chạy syntax check, list hosts, list tasks/tags và thử trong staging.
-7. Chạy lại để kiểm tra idempotence.
+1. Verify that the entrypoint file calls the right playbook/task file/role.
+2. Check the order and host scope of each play.
+3. Determine whether reuse is static or dynamic.
+4. Verify file paths, template paths, and search paths.
+5. Check variables, conditions, loops, tags, and handlers.
+6. Run syntax check, list hosts, list tasks/tags, and test in staging.
+7. Re-run to verify idempotency.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-1. Lấy một playbook có ít nhất 10 task. Nhóm các task thành preflight, prepare, deploy và verify; giải thích ranh giới của từng nhóm.
-2. Tách các nhóm thành task file rồi gọi bằng `import_tasks`. Xác định biến nào được chia sẻ và đường dẫn nào cần điều chỉnh.
-3. Tách các phase có host scope riêng thành playbook riêng rồi ghép bằng `import_playbook`. Chứng minh thứ tự play qua output.
-4. Thay một import tĩnh bằng `include_tasks` phụ thuộc biến runtime. So sánh `when`, tags và `--list-tasks`.
-5. Chọn một thành phần có template, handler, defaults và tasks; thiết kế thành role. Viết giao diện biến đầu vào có prefix.
-6. So sánh gọi role bằng `roles:`, `import_role` và `include_role`; chỉ rõ trường hợp cần điều kiện hoặc loop runtime.
-7. Đổi vị trí file template sau refactor; kiểm tra search path và sửa tham chiếu mà không hard-code đường dẫn khó bảo trì.
-8. Tạo một playbook entrypoint chỉ điều phối; người đọc phải hiểu quy trình triển khai mà không cần đọc chi tiết mọi task.
-9. Thiết kế cách chạy riêng phase verify bằng tags hoặc playbook riêng. Nêu giới hạn của việc bỏ qua các phase phụ thuộc.
-10. Lập checklist kiểm tra trước/sau refactor: host scope, variables, handlers, tags, failure behavior và idempotence.
+1. Take a playbook with at least 10 tasks. Group the tasks into preflight, prepare, deploy, and verify; explain the boundary of each group.
+2. Split the groups into task files and invoke them with `import_tasks`. Identify which variables are shared and which paths need adjustment.
+3. Extract phases with distinct host scopes into separate playbooks and compose them with `import_playbook`. Demonstrate the play order via output.
+4. Replace a static import with `include_tasks` driven by a runtime variable. Compare `when`, tags, and `--list-tasks`.
+5. Pick a component with templates, handlers, defaults, and tasks; design it as a role. Write a prefixed input variable interface.
+6. Compare invoking a role with `roles:`, `import_role`, and `include_role`; specify cases requiring runtime conditions or loops.
+7. Relocate a template file after refactoring; check search paths and update references without hard-coding fragile paths.
+8. Create an orchestration-only entrypoint playbook; readers should understand the deployment flow without reading every task detail.
+9. Design a way to run only the verify phase using tags or a separate playbook. Explain the limitations of skipping dependent phases.
+10. Build a pre/post-refactor verification checklist: host scope, variables, handlers, tags, failure behavior, and idempotence.
 
-**Tiêu chí hoàn thành:** bạn tổ chức được entrypoint gọn, phân tách playbook/task file/role theo trách nhiệm, chọn đúng static hoặc dynamic reuse, giữ nguyên hành vi host/vars/tags/handler và chứng minh được playbook sau refactor vẫn chạy đúng, có thể lặp lại.
+**Completion criteria:** you can organize a clean entrypoint, separate playbooks/task files/roles by responsibility, choose static or dynamic reuse appropriately, preserve host/vars/tags/handler behavior, and prove that the refactored playbook still executes correctly and repeatably.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — Reusing playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse.html): static và dynamic reuse, import/include playbook và task.
-- [Ansible — Importing playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse.html#-importing-playbooks): cách ghép playbook bằng `import_playbook`.
-- [Ansible — Reusing files and roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse.html): `import_tasks`, `include_tasks`, `import_role` và `include_role`.
-- [Ansible — Roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse_roles.html): cấu trúc role, defaults, vars, tasks, handlers, templates và files.
-- [Ansible — Tags](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_tags.html): kế thừa tag và tag với dynamic include.
-- [Ansible — Directory layout](https://docs.ansible.com/ansible/latest/tips_tricks/sample_setup.html): ví dụ tổ chức cấu trúc dự án.
+- [Ansible — Reusing playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse.html): static and dynamic reuse, importing/including playbooks and tasks.
+- [Ansible — Importing playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse.html#-importing-playbooks): composing playbooks with `import_playbook`.
+- [Ansible — Reusing files and roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse.html): `import_tasks`, `include_tasks`, `import_role`, and `include_role`.
+- [Ansible — Roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse_roles.html): role structure, defaults, vars, tasks, handlers, templates, and files.
+- [Ansible — Tags](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_tags.html): tag inheritance and tags with dynamic includes.
+- [Ansible — Directory layout](https://docs.ansible.com/ansible/latest/tips_tricks/sample_setup.html): example project directory organization.

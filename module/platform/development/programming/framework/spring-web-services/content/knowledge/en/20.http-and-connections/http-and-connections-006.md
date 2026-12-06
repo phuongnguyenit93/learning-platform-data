@@ -1,49 +1,49 @@
-# Thời hạn kết nối, đọc phản hồi và ngân sách thời gian toàn lời gọi
+# Connection Timeout, Response Read Timeout, and Overall Call Time Budget
 
-## 1. Tại sao timeout là một phần của thiết kế SOAP client?
+## 1. Why Are Timeouts Part of SOAP Client Design?
 
-Trong module **SPRING_WEB_SERVICES**, hệ thống được xây dựng theo hướng **contract-first**: XSD/WSDL định nghĩa thông điệp và giao diện, Spring Web Services (Spring-WS) cung cấp endpoint và SOAP client, JAXB/OXM thực hiện ánh xạ Java–XML, còn SOAP Fault, interceptor, XML security, WS-Security và chứng chỉ giúp tích hợp hệ thống doanh nghiệp an toàn.
+In the **SPRING_WEB_SERVICES** module, systems are built **contract-first**: XSD/WSDL defines messages and interfaces, Spring Web Services (Spring-WS) provides endpoints and SOAP clients, JAXB/OXM maps Java–XML, while SOAP Faults, interceptors, XML security, WS-Security, and certificates make enterprise integration secure.
 
-Dù SOAP payload tuân thủ XSD và Java code gọi `marshalSendAndReceive` chính xác, một lời gọi vẫn có thể **treo quá lâu** vì mạng không kết nối được, máy chủ nhận nhưng không phản hồi, connection pool cạn, handshake TLS chậm, hoặc client tự retry nhiều lần.
+Even when a SOAP payload conforms to XSD and Java code invokes `marshalSendAndReceive` properly, a call can still **hang too long** because the network cannot connect, the server accepts the request without replying, the connection pool is exhausted, the TLS handshake stalls, or the client retries repeatedly.
 
-Một cấu hình kiểu:
+A configuration like:
 
 ~~~java
 sender.setConnectionTimeout(Duration.ofSeconds(3));
 sender.setReadTimeout(Duration.ofSeconds(5));
 ~~~
 
-**không tự có nghĩa** toàn bộ lời gọi SOAP sẽ hoàn thành trong 8 giây. Có thể tồn tại nhiều bước khác chưa được giới hạn, hoặc các timeout được áp dụng lại cho mỗi kết nối, mỗi lần đọc, mỗi attempt.
+**does not automatically mean** the entire SOAP call finishes within 8 seconds. Other unbounded steps may exist, or individual timeouts may reset per connection, per read, or per retry attempt.
 
-Vì vậy cần phân biệt ba quyết định:
+Therefore, separate three distinct decisions:
 
-1. **Thời hạn kết nối**: client sẵn sàng chờ để thiết lập kết nối mạng trong bao lâu?
-2. **Thời hạn đọc phản hồi**: khi đã kết nối, client chịu chờ dữ liệu phản hồi trong bao lâu?
-3. **Ngân sách thời gian toàn lời gọi**: từ lúc ứng dụng bắt đầu operation đến lúc nhận kết quả hoặc lỗi cuối cùng, bao nhiêu thời gian được phép tiêu thụ?
+1. **Connection timeout**: how long is the client willing to wait to establish a network connection?
+2. **Response read timeout**: once connected, how long will the client wait for response data?
+3. **Overall call time budget**: from the moment the application begins the operation until it returns a final result or failure, how much total time may be consumed?
 
-Bài thuộc chương **HTTP và kết nối** và tập trung vào chủ đề **Thời hạn kết nối, đọc phản hồi và ngân sách thời gian toàn lời gọi** của một SOAP client Spring-WS.
+This lesson belongs to the **HTTP and Connections** chapter and focuses on **Connection Timeout, Response Read Timeout, and Overall Call Time Budget** for a Spring-WS SOAP client.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-- Phân biệt connect timeout, pool acquisition timeout, response/read timeout và overall deadline.
-- Mô hình hóa các pha DNS → pool → TCP → TLS → upload → server → download → JAXB.
-- Cấu hình message sender của `WebServiceTemplate` mà không nhầm sang JAXB/SOAPAction.
-- Hiểu tại sao các timeout riêng lẻ không tạo ra giới hạn tổng một cách tự động.
-- Thiết kế deadline xuyên suốt retry và các dịch vụ phía sau.
-- Tránh retry không an toàn với SOAP operations có side effect.
-- Kiểm thử timeout, SOAP Fault, response chậm, lỗi TLS và sự cố connection pool.
-- Chọn chỉ số vận hành cho dịch vụ SOAP doanh nghiệp.
+- Distinguish connect timeout, pool acquisition timeout, response/read timeout, and overall deadline.
+- Model the phases DNS → pool → TCP → TLS → upload → server → download → JAXB.
+- Configure the message sender on `WebServiceTemplate` without confusing it with JAXB/`SOAPAction`.
+- Understand why individual timeouts do not automatically enforce a total cap.
+- Design deadlines across retries and downstream services.
+- Avoid unsafe retries on side-effecting SOAP operations.
+- Test timeouts, SOAP Faults, slow responses, TLS errors, and connection pool exhaustion.
+- Select operational metrics for enterprise SOAP services.
 
-## 2. Một lời gọi marshalSendAndReceive thực sự trải qua những bước nào?
+## 2. Which Steps Does a `marshalSendAndReceive` Call Actually Traverse?
 
-Ví dụ ứng dụng gọi dịch vụ đối tác:
+Suppose the application calls a partner service:
 
 ~~~java
 GetOrderResponseType response =
     partnerOrderClient.getOrder("ORD-2048");
 ~~~
 
-Bên trong adapter, Spring-WS có thể thực hiện:
+Inside the adapter, Spring-WS may execute:
 
 ~~~java
 Object result = template.marshalSendAndReceive(
@@ -55,47 +55,47 @@ Object result = template.marshalSendAndReceive(
 );
 ~~~
 
-Các bước có thể bao gồm:
+The steps may include:
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu operation"] --> B["Tạo JAXB request và SOAP Envelope"]
+    A["Start operation"] --> B["Build JAXB request and SOAP Envelope"]
     B --> C["SOAP callback / ClientInterceptor"]
-    C --> D["Chờ lấy kết nối từ pool (nếu dùng pool)"]
+    C --> D["Wait for connection from pool (if pooled)"]
     D --> E["DNS / route / proxy"]
     E --> F["TCP connect"]
-    F --> G["TLS handshake / xác minh chứng chỉ"]
-    G --> H["Gửi HTTP headers và SOAP body"]
-    H --> I["Server xử lý / truy vấn / gọi downstream"]
-    I --> J["Chờ headers và đọc SOAP response"]
+    F --> G["TLS handshake / certificate verification"]
+    G --> H["Send HTTP headers and SOAP body"]
+    H --> I["Server processing / query / downstream calls"]
+    I --> J["Wait for headers and read SOAP response"]
     J --> K["SOAP Fault / WS-Security verification"]
     K --> L["JAXB unmarshal / domain mapping"]
-    L --> M["Hoàn thành operation"]
+    L --> M["Operation complete"]
 ~~~
 
-Trong thực tế, việc tạo request/response stream, TLS và callback có thể xen kẽ hoặc lười thực thi (lazy) tùy HTTP client/message factory. Sơ đồ chỉ mô tả **những khoản thời gian cần tính vào ngân sách**, không khẳng định mọi thư viện triển khai cùng một thứ tự cứng nhắc.
+In practice, request/response streaming, TLS, and callbacks may interleave or execute lazily depending on the HTTP client and message factory. This diagram illustrates **time slices that must fit inside the budget**, rather than asserting an identical rigid execution order across all libraries.
 
-### 2.1. Đừng giới hạn chỉ đoạn HTTP
+### 2.1. Do Not Bound Only the HTTP Segment
 
-Nếu đo từ lúc đặt `HttpClient.execute(...)` đến lúc nhận headers, bạn có thể bỏ sót:
+If you measure only from `HttpClient.execute(...)` until headers arrive, you miss:
 
-- JAXB marshal request.
-- Tạo SOAP Header và tính chữ ký WS-Security.
-- Chờ thread/queue hoặc connection từ pool.
-- Đọc toàn bộ XML response.
-- Kiểm tra chữ ký/mã hóa và unmarshalling.
-- Chuyển response thành domain object.
-- Backoff và những attempts trước đó.
+- JAXB request marshalling.
+- Constructing SOAP Headers and computing WS-Security signatures.
+- Waiting in thread queues or for a pool connection.
+- Reading the full XML response.
+- Verifying signatures/decryption and unmarshalling.
+- Mapping the response to a domain object.
+- Backoff delays and earlier retry attempts.
 
-Đối với caller, tất cả đều là thời gian của **một lời gọi nghiệp vụ**.
+To the caller, all of these count toward the duration of **one business call**.
 
-### 2.2. Timeout và deadline không phải một khái niệm
+### 2.2. Timeout and Deadline Are Not the Same Concept
 
-- **Timeout tương đối**: cho phép một pha kéo dài không quá một khoảng nào đó, ví dụ connect timeout 2 giây.
-- **Deadline tuyệt đối**: thời điểm muộn nhất mà operation phải kết thúc, ví dụ còn 1,4 giây trước khi hết budget.
-- **Budget**: tổng khoảng thời gian được cấp cho operation, dùng để tạo deadline khi bắt đầu.
+- **Relative timeout**: permits a phase to last at most some duration, e.g., a 2-second connect timeout.
+- **Absolute deadline**: the latest point in time by which the operation must finish, e.g., 1.4 seconds left in the budget.
+- **Budget**: total time allotted to the operation, used to compute the deadline when starting.
 
-Có thể tính deadline theo đồng hồ monotonic:
+Compute deadlines using a monotonic clock:
 
 ~~~text
 deadline = startMonotonic + operationBudget
@@ -103,68 +103,68 @@ deadline = startMonotonic + operationBudget
 remaining = max(0, deadline - nowMonotonic)
 ~~~
 
-Không nên dùng `System.currentTimeMillis()` để đo khoảng thời gian vì wall-clock có thể nhảy khi NTP đồng bộ hoặc quản trị viên đổi giờ; ưu tiên `System.nanoTime()` cho thời gian trôi qua trong cùng một process.
+Do not use `System.currentTimeMillis()` to measure elapsed durations because wall-clock time can jump during NTP syncs or clock adjustments; prefer `System.nanoTime()` for elapsed time inside a single process.
 
-## 3. Bốn kiểu timeout phổ biến trong HTTP client
+## 3. Four Common Timeout Types in HTTP Clients
 
-| Loại | Tiếng Anh thường gặp | Giới hạn gì? | Điều nó không tự giới hạn |
+| Type | Common English term | What does it bound? | What it does **not** automatically bound |
 |---|---|---|---|
-| **Connect timeout** | Connection timeout | Thời gian chờ thiết lập TCP socket/kết nối đến đích hoặc proxy theo implementation | Tổng lời gọi; DNS/TLS không phải luôn được bao phủ đầy đủ |
-| **Connection acquisition timeout** | Pool lease / connection request timeout | Thời gian đợi lấy một connection từ pool | Thời gian connect hoặc server xử lý |
-| **Read/socket timeout** | Read/Socket timeout | Thời gian chờ thao tác đọc nhận dữ liệu, tùy client là khoảng im lặng giữa các lần đọc | Tổng tải một response nếu dữ liệu vẫn đến từng phần |
-| **Response timeout** | Response timeout | Thời hạn chờ phản hồi được HTTP client quy định | Có thể không bao trùm toàn bộ parse/JAXB và retry |
-| **Overall deadline** | Total call budget | Mốc thời gian cho cả operation mà ứng dụng muốn bảo đảm | Chỉ trở thành giới hạn cứng nếu transport/cancellation thực thi được |
+| **Connect timeout** | Connection timeout | Time waiting to establish a TCP socket/connection to target or proxy per implementation | Total call duration; DNS/TLS are not always fully covered |
+| **Connection acquisition timeout** | Pool lease / connection request timeout | Time waiting to borrow a connection from the pool | Connect time or server processing time |
+| **Read/socket timeout** | Read/Socket timeout | Time waiting on a read operation for data; often an inactivity gap between reads | Total response download if data trickles in chunks |
+| **Response timeout** | Response timeout | Response wait threshold defined by the HTTP client | May omit full XML parsing/JAXB and retries |
+| **Overall deadline** | Total call budget | Time cap across the entire operation enforced by the application | Becomes a hard cap only if transport/cancellation enforces it |
 
-Tên API **không hoàn toàn thống nhất giữa các thư viện**. Ví dụ, `readTimeout` của `HttpURLConnection`, `responseTimeout` của Apache HttpClient 5 và timeouts của một HTTP async client có thể khác nhau về thời điểm bắt đầu, việc reset bộ đếm và xử lý kết nối reused.
+API names **are not uniform across libraries**. For instance, `HttpURLConnection`'s `readTimeout`, Apache HttpClient 5's `responseTimeout`, and async HTTP client timeouts differ in when timers start, whether counters reset, and how reused connections are handled.
 
-### 3.1. Connect timeout
+### 3.1. Connect Timeout
 
-Connect timeout hữu ích khi host không thể nhận kết nối hoặc đường mạng không hoàn tất bắt tay TCP kịp thời.
+Connect timeout helps when a host cannot accept connections or the network fails to finish the TCP handshake promptly.
 
-Ví dụ:
+Example:
 
 ~~~text
 Connect timeout = 2 s
-TCP connection chưa thiết lập sau khoảng thời gian được áp dụng
-    -> client ném lỗi kết nối/timeout
+TCP connection not established within the applied window
+    -> client throws connection/timeout error
 ~~~
 
-**Không suy ra DNS luôn nằm trong 2 giây.** Java DNS resolver hoặc hệ điều hành có thể có hành vi riêng, và các thư viện HTTP khác nhau có thể xử lý resolution, multiple addresses, proxy và retries khác nhau.
+**Do not assume DNS always finishes inside 2 seconds.** Java DNS resolvers or OS settings behave independently, and HTTP libraries handle resolution, multiple A/AAAA addresses, proxies, and retries differently.
 
-Connect timeout cũng không chứng minh TLS handshake sẽ kết thúc đúng trong 2 giây. Cần biết thư viện nào áp dụng timeout cho handshake, bao gồm các bước certificate verification và network round-trips.
+Connect timeout also does not prove the TLS handshake completes strictly in 2 seconds. Check how your library applies timeouts to the handshake, including certificate verification and network round-trips.
 
-### 3.2. Read timeout
+### 3.2. Read Timeout
 
-Read timeout thường bảo vệ một bước đọc socket khi phía bên kia không gửi thêm dữ liệu trong khoảng nhất định.
+Read timeout typically guards a single socket read when the peer sends no further bytes for a given interval.
 
-Ví dụ với read timeout 4 giây:
+Example with a 4-second read timeout:
 
 ~~~text
-Server gửi response headers
-   -> 3,5 giây sau gửi một đoạn dữ liệu
-   -> 3,5 giây sau gửi đoạn tiếp theo
+Server sends response headers
+   -> 3.5 seconds later sends a data chunk
+   -> 3.5 seconds later sends the next chunk
    -> ...
 ~~~
 
-Từng lần đọc có thể chưa chạm timeout dù toàn bộ body mất nhiều chục giây. Vì vậy **read timeout không tương đương total response timeout**.
+No individual read hits the timeout even though the full body takes tens of seconds. Thus **read timeout is not equivalent to total response timeout**.
 
-Một số HTTP clients có response timeout với phạm vi khác; phải đọc semantics của đúng API đang dùng và kiểm thử phản hồi nhỏ giọt (trickle response) trước khi coi nó là bảo đảm thời gian tổng.
+Some HTTP clients define response timeouts with different scopes; read your exact API's semantics and test trickle responses before treating it as a total-time guarantee.
 
-### 3.3. Connection request timeout của pool
+### 3.3. Pool Connection Request Timeout
 
-Nếu SOAP client dùng connection pool có tối đa 20 kết nối đến đối tác mà đã có 20 requests giữ hết số đó, request thứ 21 có thể chờ **lấy connection**, ngay cả khi network của đối tác vẫn khỏe.
+If a SOAP client uses a pool capped at 20 connections to a partner and 20 requests already hold them all, request 21 must wait **to acquire a connection**, even when the partner's network is healthy.
 
-Một timeout cho pool acquisition giúp tránh việc caller chờ vô hạn khi pool cạn. Đừng nhầm lỗi pool exhaustion với lỗi đối tác không chấp nhận TCP connect.
+A pool acquisition timeout keeps callers from blocking indefinitely when the pool saturates. Never mistake pool exhaustion for the partner refusing TCP connections.
 
-### 3.4. Overall deadline
+### 3.4. Overall Deadline
 
-Overall deadline là yêu cầu phía **ứng dụng**: operation phải báo kết quả/thất bại trong khoảng thời gian đã thống nhất, tính luôn việc thử lại và mọi bước trung gian.
+The overall deadline is an **application-level requirement**: the operation must return a result or failure within an agreed budget covering retries and all intermediate steps.
 
-Để thực thi đúng, hệ thống cần truyền **thời gian còn lại** xuống từng bước/attempt và có khả năng **cancel hoặc abort** lời gọi HTTP đang chờ. Chỉ có một biến deadline trong Java mà không kết nối nó với transport vẫn chưa bảo đảm request đang bị block sẽ dừng đúng lúc.
+To enforce it properly, pass **remaining time** down into each step/attempt and support **cancelling or aborting** an in-flight HTTP call. Simply holding a deadline variable in Java without wiring it to transport does not stop a blocked request on time.
 
-## 4. Ví dụ cho thấy connectTimeout + readTimeout không phải tổng thời gian
+## 4. Example Showing `connectTimeout + readTimeout` Is Not Total Duration
 
-Giả sử:
+Suppose:
 
 ~~~text
 connectTimeout = 2 s
@@ -172,19 +172,19 @@ readTimeout = 4 s
 poolLeaseTimeout = 1 s
 ~~~
 
-Có thể xảy ra:
+What can happen:
 
-1. Chờ pool 0,8 giây.
-2. Resolve DNS, TCP connect, TLS handshake mất thêm thời gian.
-3. SOAP request được marshal, ký và upload.
-4. Server xử lý 3,9 giây trước khi gửi byte đầu.
-5. Server gửi body thành nhiều đoạn, mỗi đoạn cách nhau 3 giây.
-6. Client xác minh chữ ký và unmarshal response.
-7. Logic nghiệp vụ tiếp tục thực hiện mapping.
+1. Wait 0.8 seconds for the pool.
+2. DNS resolution, TCP connect, and TLS handshake take additional time.
+3. SOAP request is marshalled, signed, and uploaded.
+4. Server processes for 3.9 seconds before sending the first byte.
+5. Server trickles the body in chunks spaced 3 seconds apart.
+6. Client verifies the signature and unmarshals the response.
+7. Business logic performs mapping.
 
-Không có gì đảm bảo tổng ≤ 2 + 4 = 6 giây. Một lời gọi có nhiều attempts còn cộng thêm backoff.
+Nothing guarantees total time ≤ 2 + 4 = 6 seconds. A call with multiple attempts adds backoff on top.
 
-### 4.1. Ví dụ timeline đơn giản
+### 4.1. Simple Timeline Example
 
 ~~~text
 0 ms      250     700     1200     1600      4100      6000     6400
@@ -192,26 +192,26 @@ Không có gì đảm bảo tổng ≤ 2 + 4 = 6 giây. Một lời gọi có nh
  marshal    pool    connect  TLS      server      body      JAXB
             wait                         work       receive
 
-  Tổng operation = 6.400 ms
+  Total operation = 6,400 ms
 ~~~
 
-Nếu yêu cầu nghiệp vụ có **budget 5.000 ms**, lời gọi trên đã vượt mức dù từng timeout HTTP có thể chưa báo lỗi.
+If the business requirement has a **5,000 ms budget**, the call above already breached it even though none of the individual HTTP timeouts fired.
 
-### 4.2. Nhiều IP hoặc redirect có thể làm tổng tăng
+### 4.2. Multiple IPs or Redirects Can Inflate Total Time
 
-Tùy HTTP client:
+Depending on the HTTP client:
 
-- Một hostname có thể phân giải ra nhiều địa chỉ IP; thử từng địa chỉ có thể áp dụng connect timeout riêng.
-- Proxy có thể cần bước tunnel `CONNECT` và TLS.
-- HTTP redirect có thể thêm round-trip hoặc bị chặn vì SOAP operation thường không nên tự động chuyển sang URL không đáng tin.
-- Library có thể retry kết nối ở lớp transport nếu được bật.
-- Pool có thể trả connection cũ đã hết hiệu lực và phải tạo connection mới.
+- A hostname may resolve to multiple IP addresses; trying each can apply its own connect timeout.
+- A proxy may add a `CONNECT` tunnel step and TLS negotiation.
+- HTTP redirects can add round-trips unless disabled because SOAP operations should rarely follow untrusted redirects automatically.
+- The library may retry connections at the transport layer if enabled.
+- A pool may hand out a stale connection that fails and forces opening a new one.
 
-Cần kiểm tra **hành vi thực tế** của message sender và HTTP client được cấu hình; không cộng timeouts như một phép tính bảo đảm.
+Verify the **actual behavior** of your configured message sender and HTTP client; never add timeouts together as a mathematical guarantee.
 
-## 5. Các tầng timeout trong SOAP service-to-service
+## 5. Timeout Layers in Service-to-Service SOAP Calls
 
-Một yêu cầu của người dùng có thể đi qua nhiều ứng dụng:
+A user request can traverse multiple services:
 
 ~~~mermaid
 flowchart LR
@@ -220,27 +220,27 @@ flowchart LR
     C --> D["Database / queue"]
 ~~~
 
-Từng tầng đặt timeout 5 giây **không có nghĩa** toàn bộ giao dịch nằm trong 5 giây. Nếu API đầu chờ 5 giây để gọi service thứ hai, service thứ hai lại chờ 5 giây cho service thứ ba, thời gian thực tế có thể lớn hơn cả ngân sách ban đầu khi có retries và xử lý khác.
+Setting a 5-second timeout at each tier **does not keep** the end-to-end transaction within 5 seconds. If the edge API waits 5 seconds for service two, which waits 5 seconds for service three, actual runtime can far exceed the original budget once retries and overhead are included.
 
-### 5.1. Truyền remaining budget, không cấp lại budget mới
+### 5.1. Propagate Remaining Budget, Do Not Grant a Fresh Budget
 
-Ví dụ caller có budget 5 giây:
+Suppose the caller starts with a 5-second budget:
 
 ~~~text
-Bắt đầu tại T0:      5.000 ms
-Trước khi gọi SOAP:  4.300 ms còn lại
-Sau connect/TLS:     3.800 ms còn lại
-Sau response:          700 ms còn lại
-Mapping + return:      300 ms còn lại
+Start at T0:          5,000 ms
+Before SOAP call:     4,300 ms remaining
+After connect/TLS:    3,800 ms remaining
+After response:         700 ms remaining
+Mapping + return:       300 ms remaining
 ~~~
 
-Khi gọi xuống partner, tầng client cần dùng **4.300 ms còn lại** làm trần thay vì tạo deadline 5 giây mới.
+When calling the partner, the client layer should cap itself at the **4,300 ms remaining** instead of inventing a brand-new 5-second deadline.
 
-Nếu hệ thống có hai SOAP calls nối tiếp, mỗi call phải tiêu thụ từ **một ngân sách chung**, không có quyền riêng rẽ dùng toàn bộ 5 giây.
+If a flow makes two sequential SOAP calls, both must draw from **one shared budget**, rather than each claiming a full 5 seconds.
 
-### 5.2. Truyền deadline qua SOAP Header có cần không?
+### 5.2. Should You Propagate Deadlines via a SOAP Header?
 
-Có thể có một header vận hành:
+An operational header might look like:
 
 ~~~xml
 <com:DeadlineUtc
@@ -249,37 +249,37 @@ Có thể có một header vận hành:
 </com:DeadlineUtc>
 ~~~
 
-Nhưng chỉ dùng khi hai bên đã **thống nhất giao thức header và clock-skew policy**. SOAP Header tự thêm có thể bị từ chối bởi `mustUnderstand`, WSDL policy hoặc WS-Security.
+Use this only when both sides **agree on header semantics and clock-skew policy**. Unsolicited SOAP Headers can be rejected by `mustUnderstand`, WSDL policies, or WS-Security.
 
-Khi truyền deadline xuyên máy, cần xét:
+When propagating deadlines across machines, consider:
 
-- Wall-clock của hai máy có thể lệch; dùng timeout/remaining budget và quy tắc trừ độ trễ truyền hoặc có đồng bộ thời gian được đảm bảo.
-- Deadline là dữ liệu mang tính gợi ý nếu remote không hỗ trợ cancellation.
-- Header có thể cần chữ ký khi security policy yêu cầu.
-- Không gửi deadline khách hàng tự cung cấp mà chưa xác thực vì có thể cho phép giữ tài nguyên quá lâu.
+- Wall clocks on two hosts can drift; prefer relative timeouts/remaining budgets adjusted for transit latency, or ensure tight time synchronization.
+- A deadline header is advisory unless the remote supports cancellation.
+- The header may need to be signed under security policies.
+- Never forward an unvalidated client-supplied deadline that could hold server resources arbitrarily long.
 
-Trong một process, đo thời gian bằng monotonic clock. Qua network, truyền một **contract metadata** được kiểm soát, không coi `System.nanoTime()` giữa hai máy là có thể so sánh trực tiếp.
+Inside one process, measure elapsed time with a monotonic clock. Across the network, pass **controlled contract metadata**—never treat `System.nanoTime()` values from two machines as comparable.
 
-## 6. Đặt budget theo SLA/SLO chứ không theo cảm tính
+## 6. Setting Budgets from SLAs/SLOs, Not Guesswork
 
-Giả sử một API của doanh nghiệp có mục tiêu đáp ứng trong **4 giây** từ lúc nhận HTTP request. API có middleware, validation, domain mapping và một lời gọi SOAP đến đối tác.
+Suppose an enterprise API has a target SLA of **4 seconds** from receiving an HTTP request. It runs middleware, validation, domain mapping, and one partner SOAP call.
 
-Một bản phân bổ ví dụ:
+Illustrative allocation:
 
-| Pha | Dự phòng dự kiến |
+| Phase | Expected reserve |
 |---|---:|
 | API authentication/validation | 250 ms |
-| Chuẩn bị domain + JAXB + WS-Security | 350 ms |
-| SOAP call và network/server | 2.800 ms |
-| Xử lý response + trả HTTP | 300 ms |
-| Biên an toàn | 300 ms |
-| **Tổng** | **4.000 ms** |
+| Domain prep + JAXB + WS-Security | 350 ms |
+| SOAP call and network/server | 2,800 ms |
+| Response handling + HTTP write | 300 ms |
+| Safety margin | 300 ms |
+| **Total** | **4,000 ms** |
 
-Các con số chỉ minh họa, không phải thông số tối ưu cho mọi hệ thống. Chúng phải dựa vào latency p95/p99, network, kích thước SOAP payload, cryptography, tình trạng pool và load test thực tế.
+These numbers are illustrative, not optimal defaults for every system. Derive them from p95/p99 latency, network RTT, SOAP payload size, cryptography cost, pool behavior, and load tests.
 
-### 6.1. Giá trị nào nên nhỏ hơn giá trị nào?
+### 6.1. Which Value Should Be Smaller Than Which?
 
-Thường thiết kế:
+Typical design inequalities:
 
 ~~~text
 connection acquisition timeout
@@ -295,22 +295,22 @@ attempt budget + retry backoff + parse/other work
       <= remaining overall budget
 ~~~
 
-Đây là **bất đẳng thức định hướng thiết kế**. Vì từng loại timeout có phạm vi riêng, không thể suy ra tổng deadline được bảo đảm chỉ bằng việc đặt chúng ≤ attempt budget; vẫn cần cơ chế kiểm soát toàn operation.
+These are **design-guidance inequalities**. Because each timeout covers only its own scope, placing them `<= attempt budget` alone does not guarantee the total deadline; you still need overall operation enforcement.
 
-### 6.2. Tạo timeouts theo failure modes
+### 6.2. Align Timeouts to Failure Modes
 
-- Đối tác down hoặc IP blackhole → connect timeout cần đủ ngắn để giải phóng tài nguyên.
-- Đối tác chậm thực sự → response timeout bảo vệ caller.
-- Pool cạn do load tăng → pool lease timeout giúp fast-fail.
-- DNS hoặc TLS chậm → HTTP client/deadline cần quan sát đúng pha.
-- Response rất lớn hoặc truyền chậm → overall budget và giới hạn size quan trọng.
-- Retry/backoff → phải nằm trong ngân sách, không làm caller chờ nhiều lần một cách vô hạn.
+- Partner down or blackholed IP → keep connect timeout short enough to free resources promptly.
+- Partner genuinely slow → response timeout protects the caller.
+- Pool exhausted under spike → pool lease timeout enables fast-fail.
+- Slow DNS or TLS → HTTP client and overall deadline must observe those phases.
+- Huge or trickling responses → overall budget and payload size caps matter.
+- Retries/backoff → must fit inside the remaining budget without keeping callers waiting indefinitely.
 
-## 7. WebServiceTemplate nằm ở đâu trong cấu hình timeout?
+## 7. Where Does `WebServiceTemplate` Sit in Timeout Configuration?
 
-`WebServiceTemplate` chịu trách nhiệm điều phối SOAP send/receive nhưng không trực tiếp cung cấp một API duy nhất để bảo đảm **overall deadline** trên mọi loại transport.
+`WebServiceTemplate` coordinates SOAP send/receive but does not provide a single unified API guaranteeing an **overall deadline** across all transports.
 
-Timeout kết nối/đọc và cấu hình pool chủ yếu nằm ở **`WebServiceMessageSender` và HTTP client bên dưới**, không nằm trong `Jaxb2Marshaller` hay `SoapActionCallback`.
+Connect/read timeouts and pooling settings live primarily in **`WebServiceMessageSender` and the underlying HTTP client**, not in `Jaxb2Marshaller` or `SoapActionCallback`.
 
 ~~~text
 PartnerOrderClient
@@ -326,40 +326,40 @@ PartnerOrderClient
   +-- Application deadline / retry / circuit breaker
 ~~~
 
-Nếu chỉ gọi:
+Merely calling:
 
 ~~~java
 template.setDefaultUri("https://partner.example.test/ws");
 ~~~
 
-thì bạn mới cấu hình **địa chỉ**, chưa chọn cụ thể timeout, TLS, proxy hay connection pooling policy.
+configures only the **address**—it does not choose timeouts, TLS, proxies, or connection-pooling policies.
 
-### 7.1. Connection timeout không phải JAXB timeout
+### 7.1. Connection Timeout Is Not a JAXB Timeout
 
-Đây là lỗi cấu hình thường gặp:
+Common configuration misconception:
 
 ~~~java
 Jaxb2Marshaller marshaller = new Jaxb2Marshaller();
-// Không có ý nghĩa: "Đặt timeout mạng trên marshaller".
+// Makes no sense: "Set network timeout on the marshaller."
 ~~~
 
-Marshaller xử lý Java object ↔ XML; nó không chịu trách nhiệm kết nối TCP. Ngược lại, một SOAP client có HTTP timeout hợp lý vẫn có thể mất nhiều thời gian khi marshal XML rất lớn hoặc ký SOAP Body.
+The marshaller converts Java objects ↔ XML; it is not responsible for TCP connections. Conversely, a SOAP client with tight HTTP timeouts can still burn significant CPU time marshalling huge XML payloads or signing SOAP Bodies.
 
-### 7.2. Message sender phải khớp HTTP stack
+### 7.2. The Message Sender Must Match the HTTP Stack
 
-Spring-WS có các sender cho những HTTP implementations khác nhau. Ví dụ:
+Spring-WS provides senders for different HTTP implementations. For example:
 
-- `HttpUrlConnectionMessageSender` sử dụng JDK `HttpURLConnection`.
-- `HttpComponentsMessageSender` dành cho các dòng dùng Apache HttpClient 4 ở phiên bản tương thích.
-- `HttpComponents5MessageSender` dành cho Apache HttpClient 5 ở dòng Spring-WS hỗ trợ.
+- `HttpUrlConnectionMessageSender` uses JDK `HttpURLConnection`.
+- `HttpComponentsMessageSender` targets Apache HttpClient 4 in matching releases.
+- `HttpComponents5MessageSender` targets Apache HttpClient 5 in supporting Spring-WS releases.
 
-**Không trộn API của HttpClient 4 và 5.** Các lớp `RequestConfig`, `Timeout`, `ConnectionConfig`, connection manager và setter signatures đã thay đổi. Chọn ví dụ phù hợp version dependency của dự án; không sao chép cấu hình mà chưa đối chiếu javadocs/build runtime.
+**Never mix HttpClient 4 and 5 APIs.** `RequestConfig`, `Timeout`, `ConnectionConfig`, connection managers, and setter signatures changed. Pick examples matching your project's dependency versions; never copy configuration without checking Javadocs and your runtime build.
 
-## 8. Cấu hình đơn giản với HttpUrlConnectionMessageSender
+## 8. Simple Configuration with `HttpUrlConnectionMessageSender`
 
-Đối với SOAP client không yêu cầu pool phức tạp, `HttpUrlConnectionMessageSender` là lựa chọn đơn giản.
+For a SOAP client not needing complex pooling, `HttpUrlConnectionMessageSender` is straightforward.
 
-Một cấu hình **theo API sử dụng `Duration` ở các dòng Spring-WS hỗ trợ**:
+Configuration **using the `Duration` API on supporting Spring-WS branches**:
 
 ~~~java
 import java.time.Duration;
@@ -390,9 +390,9 @@ public class OrdersHttpSenderConfiguration {
 }
 ~~~
 
-**Lưu ý tương thích phiên bản:** Một số dòng Spring-WS cũ có setters nhận `int` theo mili giây thay vì `Duration`; một số dòng mới đổi/deprecate phương thức cũ. Cần đối chiếu chữ ký API của đúng Spring-WS artifact trước khi copy snippet.
+**Version compatibility note:** Some older Spring-WS lines take `int` milliseconds instead of `Duration`; newer lines changed or deprecated older setters. Check the API signature of your exact Spring-WS artifact before copying snippets.
 
-Gắn sender vào template:
+Wiring the sender to the template:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -426,29 +426,29 @@ public class OrdersClientConfiguration {
 }
 ~~~
 
-Ở đây `ordersMarshaller` giả định là bean `Jaxb2Marshaller` được khởi tạo từ XSD/JAXB package đúng contract. Nếu có nhiều sender/marshaller beans cùng type, dùng `@Qualifier` để gắn đúng client.
+Here `ordersMarshaller` assumes a `Jaxb2Marshaller` bean initialized with the contract's XSD/JAXB package. When multiple sender or marshaller beans share a type, use `@Qualifier` to wire the intended client.
 
-### 8.1. Hai timeout này bảo vệ gì?
+### 8.1. What Do These Two Timeouts Protect?
 
-- `setConnectionTimeout`: giới hạn thời gian dành cho việc kết nối theo semantics của JDK connection implementation.
-- `setReadTimeout`: giới hạn blocking read theo semantics của `URLConnection`.
-- Không cái nào trực tiếp cấp **deadline tổng** cho cả lời gọi `marshalSendAndReceive`.
+- `setConnectionTimeout`: bounds the connection phase per JDK connection implementation semantics.
+- `setReadTimeout`: bounds blocking reads per `URLConnection` semantics.
+- Neither provides an **overall deadline** for the full `marshalSendAndReceive` invocation.
 
-Ngoài ra, `HttpURLConnection` không cung cấp pooling/lease APIs giống Apache pooled HTTP client; nếu bạn cần kiểm soát số lượng kết nối, pool pressure hoặc connection reuse nâng cao, nên đánh giá HTTP sender dựa trên HttpClient và connection manager phù hợp.
+Moreover, `HttpURLConnection` does not expose pooling/lease APIs like Apache's pooled HTTP client; if you need explicit connection caps, pool-pressure visibility, or advanced reuse controls, evaluate an HTTP sender backed by a dedicated HttpClient and connection manager.
 
-### 8.2. Chọn 0 hoặc âm làm timeout có rủi ro
+### 8.2. Choosing 0 or Negative Timeouts Is Risky
 
-Một số HTTP API xem timeout bằng **0** là vô hạn; API khác từ chối giá trị âm hoặc diễn giải khác. Không dùng `0` với suy nghĩ “không chờ”. Hãy xác định chính sách và kiểm tra giá trị cấu hình tại startup.
+Some HTTP APIs interpret `0` as infinite; others reject negative values or interpret them differently. Never pass `0` thinking it means "do not wait." Define a strict policy and validate configuration values at startup.
 
-### 8.3. TLS handshake có thể chưa nằm trọn trong connect timeout
+### 8.3. TLS Handshake May Not Fit Entirely Inside Connect Timeout
 
-`HttpURLConnection`/HTTPS có các pha DNS, TCP, proxy tunnel và TLS negotiation khác nhau. Phạm vi `connectTimeout`/`readTimeout` đối với handshake phụ thuộc implementation. Nếu yêu cầu chặn cứng trong thời hạn nhất định, phải kết hợp với cơ chế tổng và transport cancellation có kiểm thử thực tế.
+`HttpURLConnection`/HTTPS traverses DNS, TCP, proxy tunnels, and TLS negotiation. Whether `connectTimeout`/`readTimeout` cover the handshake depends on the implementation. If you require a hard cap within a strict bound, combine timeouts with overall enforcement and tested transport cancellation.
 
-## 9. Apache HttpClient và connection pool trong tích hợp tải cao
+## 9. Apache HttpClient and Connection Pools in High-Load Integrations
 
-Khi client có lưu lượng nhiều, connection pooling giúp tái sử dụng TCP/TLS connections và giảm chi phí handshake. Nhưng pool tạo thêm một hàng đợi cần được giới hạn.
+Under high traffic, connection pooling reuses TCP/TLS sockets and cuts handshake overhead. Yet the pool introduces a queue that must itself be bounded.
 
-Một kiến trúc:
+Architecture:
 
 ~~~text
 Business thread
@@ -457,12 +457,12 @@ Business thread
 WebServiceTemplate
     |
     v
-HttpComponents5MessageSender (nếu dùng HttpClient 5)
+HttpComponents5MessageSender (when using HttpClient 5)
     |
     v
 Pooling connection manager
-    |-- max connections toàn client
-    |-- max connections mỗi route
+    |-- max total connections
+    |-- max connections per route
     |-- lease wait / connection request timeout
     |-- connect timeout
     |-- response timeout
@@ -472,22 +472,22 @@ Pooling connection manager
 Remote SOAP endpoint
 ~~~
 
-Các tham số pool có tác động khác nhau:
+Pool parameters carry different trade-offs:
 
-| Tham số | Rủi ro khi quá nhỏ | Rủi ro khi quá lớn |
+| Parameter | Risk if too small | Risk if too large |
 |---|---|---|
-| Max total connections | Queue/lease timeout, throughput thấp | Nhiều sockets/TLS sessions/FDs |
-| Max per route | Một partner thành bottleneck | Flood remote partner khi load tăng |
-| Lease timeout | Fail-fast có thể nhiều khi burst | Threads chờ pool quá lâu |
-| Keep-alive/idle TTL | Phải handshake lại nhiều lần | Dùng connection stale nếu eviction/validation kém |
-| Connect timeout | False timeout khi network biến động | Giữ thread/socket lâu khi host down |
-| Response timeout | Fail trước khi partner hoàn tất | Caller treo lâu khi server chậm |
+| Max total connections | Queue/lease timeouts, low throughput | Too many sockets, TLS sessions, file descriptors |
+| Max per route | One partner becomes a bottleneck | Floods remote partner under load spikes |
+| Lease timeout | Frequent fast-fails during bursts | Threads wait on the pool too long |
+| Keep-alive / idle TTL | Frequent re-handshakes | Risk of stale connections if eviction/validation is weak |
+| Connect timeout | False timeouts on transient network jitter | Holds threads/sockets too long when host is down |
+| Response timeout | Fails before partner finishes valid work | Callers hang when server slows down |
 
-Không tăng pool size vô hạn để “chữa” lease timeout. Cần xem vì sao connections bị giữ lâu: server chậm, response body chưa đóng, quá nhiều calls đồng thời, retry storm, hoặc không giới hạn tải ở tầng caller.
+Never enlarge the pool indefinitely to "fix" lease timeouts. Investigate why connections stay checked out: slow server, unclosed response bodies, excessive concurrency, retry storms, or missing caller-side load limits.
 
-### 9.1. Một ví dụ cấu hình HttpClient 5
+### 9.1. An HttpClient 5 Configuration Example
 
-Trong stack **Spring-WS có `HttpComponents5MessageSender` và Apache HttpClient 5**, có thể xây client với pool và timeouts ở lớp Apache:
+In a **Spring-WS stack with `HttpComponents5MessageSender` and Apache HttpClient 5**, you can configure pooling and timeouts at the Apache layer:
 
 ~~~java
 import org.apache.hc.client5.http.classic.HttpClient;
@@ -526,62 +526,62 @@ CloseableHttpClient httpClient = HttpClients.custom()
 HttpComponents5MessageSender sender =
     new HttpComponents5MessageSender(httpClient);
 
-// Gắn sender vào WebServiceTemplate qua setMessageSender(...).
+// Attach sender to WebServiceTemplate via setMessageSender(...).
 ~~~
 
-Đây là **mẫu định hướng triển khai cho những phiên bản tương thích**, không phải một file Java độc lập hoàn chỉnh. Cần kiểm tra package imports, constructor, API HTTP sender của phiên bản Spring-WS đang dùng, TLS/proxy policy, và quản lý lifecycle đóng `CloseableHttpClient` cùng pool đúng lúc ứng dụng shutdown.
+This is an **implementation guide for compatible versions**, not a complete standalone Java file. Verify package imports, constructors, your Spring-WS version's HTTP sender API (e.g., `SimpleHttpComponents5MessageSender` in 4.1+), TLS/proxy policies, and lifecycle management closing `CloseableHttpClient` and the pool cleanly at shutdown.
 
-Có thể khác biệt theo phiên bản Apache HttpClient 5 minor: một số timeout hoặc connection manager builder APIs được thay đổi/deprecate. Không trộn `HttpComponentsMessageSender` (HttpClient 4) và `HttpComponents5MessageSender` (HttpClient 5).
+Minor Apache HttpClient 5 releases can change or deprecate timeout or connection-manager builder APIs. Never mix `HttpComponentsMessageSender` (HttpClient 4) and `HttpComponents5MessageSender` (HttpClient 5).
 
-### 9.2. Vì sao nên vô hiệu hóa retry ngầm của HTTP client khi cần kiểm soát ngân sách?
+### 9.2. Why Disable Silent HTTP-Layer Retries When Managing a Budget?
 
-Một số HTTP stacks có logic retry ở tầng transport. Với SOAP POST có side effect, một retry không được application biết có thể gây request trùng hoặc tiêu thụ budget không dự tính.
+Some HTTP stacks retry connection failures silently at the transport layer. For side-effecting SOAP POSTs, an invisible retry can cause duplicate requests or silently burn time budget.
 
-Ví dụ dùng `disableAutomaticRetries()` để **đưa quyết định retry lên tầng có hiểu nghiệp vụ**. Quy tắc retry chính xác vẫn tùy version/client configuration, nhưng nguyên tắc là phải biết mỗi operation được gửi bao nhiêu lần.
+Using `disableAutomaticRetries()` **elevates retry decisions to a layer that understands business semantics**. Exact retry rules depend on client configuration, but the principle is always knowing how many times an operation is sent.
 
-### 9.3. Chưa có tổng deadline khi chỉ cấu hình HttpClient
+### 9.3. Configuring HttpClient Alone Still Lacks an Overall Deadline
 
-Dù có lease=1s, connect=2s, response=4s, một lời gọi vẫn có thể mất hơn 4s vì chờ pool, parse SOAP, ký/verify XML và retry. Cần thêm budget orchestration và khả năng cancellation phù hợp.
+Even with lease=1s, connect=2s, and response=4s, a call can exceed 4s due to pool wait, SOAP parsing, XML signing/verification, and retries. Add budget orchestration and genuine cancellation.
 
-## 10. Read timeout và response timeout: trường hợp server trả nhỏ giọt
+## 10. Read Timeout and Response Timeout: Trickling Server Responses
 
-Giả sử `GetReport` SOAP operation tạo response lớn. Server gửi phần đầu rồi mỗi 2 giây mới gửi thêm một phần:
+Suppose a `GetReport` SOAP operation produces a large response. The server sends headers and then drips chunks every 2 seconds:
 
 ~~~text
-T=0s   Kết nối thành công
-T=1s   Nhận response headers
-T=3s   Nhận XML fragment A
-T=5s   Nhận XML fragment B
-T=7s   Nhận XML fragment C
-T=9s   Nhận XML fragment D
-T=11s  SOAP Body hoàn tất
+T=0s   Connection succeeds
+T=1s   Response headers arrive
+T=3s   XML fragment A arrives
+T=5s   XML fragment B arrives
+T=7s   XML fragment C arrives
+T=9s   XML fragment D arrives
+T=11s  SOAP Body completes
 ~~~
 
-Nếu read timeout đo **khoảng không hoạt động giữa hai lần đọc** và được đặt 3 giây, từng lần chờ có thể chưa vượt timeout; tổng response vẫn mất 11 giây.
+If read timeout measures **inactivity between reads** and is set to 3 seconds, no single wait exceeds the timeout, yet the full response still takes 11 seconds.
 
-### 10.1. Điều gì làm việc này nguy hiểm với SOAP?
+### 10.1. Why Is This Dangerous for SOAP?
 
-JAXB thường chỉ có thể cung cấp đối tượng response cuối cùng khi XML đã được đọc và phân tích đủ. Với SOAP message lớn có WS-Security, client còn phải xác minh chữ ký hoặc giải mã trước khi tin cậy dữ liệu.
+JAXB typically cannot return the final response object until enough of the XML has arrived and parsed. With WS-Security on large SOAP messages, the client must also verify signatures or decrypt before trusting the payload.
 
-Do đó, một connection vẫn “có dữ liệu” không có nghĩa lời gọi đang tiến tới kết thúc trong ngân sách.
+Hence, a socket that "still receives bytes" does not mean the call will finish inside its budget.
 
-### 10.2. Những cách bảo vệ
+### 10.2. Protective Measures
 
-- Có **total deadline** bao trùm toàn bộ operation.
-- Giới hạn kích thước SOAP body, độ sâu XML và số phần tử.
-- Chọn HTTP client hỗ trợ khả năng hủy request khi deadline hết.
-- Có stream-level limits/response body caps khi phù hợp.
-- Tránh giữ nguyên tất cả response body vào bộ nhớ chỉ để logging.
-- Đo time-to-first-byte và total response body time riêng nếu có công cụ.
-- Với dữ liệu rất lớn, cân nhắc streaming/StAX hoặc thiết kế API phân trang/thao tác bất đồng bộ thay vì SOAP response khổng lồ.
+- Enforce an **overall deadline** spanning the entire operation.
+- Cap SOAP body size, XML nesting depth, and element counts.
+- Choose an HTTP client supporting request cancellation when the deadline expires.
+- Apply stream-level limits or response body size caps where supported.
+- Avoid buffering entire response bodies in memory merely for logging.
+- Measure time-to-first-byte separately from total body download time where tooling permits.
+- For massive datasets, consider streaming/StAX or paginated/asynchronous API designs rather than giant SOAP responses.
 
-### 10.3. Time-to-first-byte không thay tổng response time
+### 10.3. Time-to-First-Byte Is Not Total Response Time
 
-Một số metrics đo lúc nhận headers hoặc byte đầu; điều đó không đại diện thời gian JAXB unmarshal xong. Nếu business SLA kết thúc khi Java method trả response, metric phải bắt đầu từ operation entry và dừng sau mapping/validation.
+Some metrics stop when headers or the first byte arrive; that does not capture JAXB unmarshalling time. If the business SLA ends when the Java method returns, the timer must start at operation entry and stop after mapping and validation.
 
-## 11. Thiết kế DeadlineBudget bằng monotonic clock
+## 11. Designing `DeadlineBudget` with a Monotonic Clock
 
-Một component đơn giản có thể theo dõi thời gian còn lại từ khi operation bắt đầu:
+A simple component can track remaining time from operation start:
 
 ~~~java
 import java.time.Duration;
@@ -596,7 +596,7 @@ public final class DeadlineBudget {
                 || allowed.isZero()
                 || allowed.isNegative()) {
             throw new IllegalArgumentException(
-                "Ngân sách phải lớn hơn 0"
+                "Budget must be greater than 0"
             );
         }
 
@@ -622,27 +622,27 @@ public final class DeadlineBudget {
     public void requireRemaining() {
         if (expired()) {
             throw new CallDeadlineExceededException(
-                "Đã hết ngân sách thời gian SOAP"
+                "SOAP time budget exhausted"
             );
         }
     }
 }
 ~~~
 
-`CallDeadlineExceededException` là exception ứng dụng tự định nghĩa. Ví dụ này chủ ý dùng `System.nanoTime()` để đo **thời gian trôi qua**, không dùng wall-clock. `Duration.toNanos()` có thể overflow nếu truyền ngân sách cực lớn; trong ứng dụng nên giới hạn cấu hình maximum được chấp nhận, ví dụ vài giây hoặc chục giây theo policy.
+`CallDeadlineExceededException` is an application-defined exception. This example deliberately uses `System.nanoTime()` to measure **elapsed time**, not wall-clock time. `Duration.toNanos()` can overflow for absurdly huge durations; enforce a sensible upper configuration bound (e.g., seconds or tens of seconds per policy).
 
-### 11.1. Những gì helper này giải quyết
+### 11.1. What This Helper Solves
 
-- Không cấp lại budget mỗi khi bắt đầu retry.
-- Biết lúc nào operation đã hết thời gian.
-- Cho phép các bước tiếp theo nhận thời gian còn lại.
-- Phân biệt timeout do **budget của caller** với timeout **đọc/kết nối của transport** khi log và metric.
+- Prevents resetting the budget on every retry.
+- Tracks when the operation has run out of time.
+- Lets subsequent steps receive only the remaining time.
+- Separates **caller budget expiration** from **transport connect/read timeouts** in logs and metrics.
 
-### 11.2. Những gì helper này chưa giải quyết
+### 11.2. What This Helper Does Not Solve Yet
 
-Nó **không tự ngắt** một `WebServiceTemplate.marshalSendAndReceive(...)` đang block trong socket read hoặc TLS handshake. Nếu chỉ kiểm tra trước khi gọi, operation vẫn có thể vượt deadline.
+It **does not automatically interrupt** a `WebServiceTemplate.marshalSendAndReceive(...)` blocked inside a socket read or TLS handshake. Checking only before invoking the template still lets an operation overrun the deadline.
 
-Ví dụ không đủ:
+Insufficient example:
 
 ~~~java
 DeadlineBudget budget =
@@ -652,49 +652,49 @@ budget.requireRemaining();
 
 Object response = template.marshalSendAndReceive(request);
 
-// Có thể trở về sau 10 giây dù budget là 3 giây.
+// Can still return after 10 seconds despite a 3-second budget.
 ~~~
 
-Để có một **hard deadline** đáng tin cậy cần chọn HTTP transport/client API hỗ trợ request cancellation và cấu hình timeouts có thể ràng buộc với remaining budget. Phải kiểm thử với một server cố tình giữ kết nối, không chỉ dựa trên tính toán thời gian trong code.
+To achieve a reliable **hard deadline**, choose an HTTP transport/client API supporting request cancellation and configure per-attempt timeouts bound to `remaining()`. Test with a server that intentionally holds connections open rather than trusting arithmetic alone.
 
-### 11.3. Đặt deadline ở đâu?
+### 11.3. Where Does the Deadline Live?
 
-Với một operation nghiệp vụ:
+For a business operation:
 
 ~~~text
 OrderApplicationService.lookup(...)
     |
-    +-- Tạo DeadlineBudget một lần
+    +-- Create DeadlineBudget once
     |
     +-- Validation, SOAP request marshal, WS-Security
     |
     +-- Attempt 1
     |      +-- pool wait, connect, request, response, unmarshal
     |
-    +-- Nếu retry được và còn budget
-    |      +-- Backoff có giới hạn
-    |      +-- Attempt 2 dùng budget còn lại
+    +-- If retryable and budget remains
+    |      +-- Bounded backoff
+    |      +-- Attempt 2 uses remaining budget
     |
-    +-- Return hoặc DeadlineExceeded
+    +-- Return or DeadlineExceeded
 ~~~
 
-Nếu tầng API phía trên đã có deadline, client adapter **nhận deadline hiện có** thay vì tự cấp thêm. Điều này đặc biệt quan trọng với chuỗi nhiều dịch vụ downstream.
+If an upstream API layer already carries a deadline, the client adapter **adopts the existing deadline** rather than minting a fresh one. This is critical across multi-hop downstream service chains.
 
-## 12. Deadline mềm, deadline cứng và việc hủy request
+## 12. Soft Deadlines, Hard Deadlines, and Request Cancellation
 
-Cần phân biệt ba mức thực thi:
+Distinguish three enforcement levels:
 
-| Mức | Cơ chế | Bảo đảm |
+| Level | Mechanism | Guarantee |
 |---|---|---|
-| **Theo dõi** | Đo elapsed, cảnh báo vượt SLO | Không ngăn lời gọi kéo dài |
-| **Soft deadline** | Trả lỗi cho caller khi hết budget | Caller thôi chờ, nhưng network task có thể vẫn chạy |
-| **Enforced/hard deadline** | Timeout/cancellation của transport và xử lý có kiểm soát | Có khả năng dừng thao tác ở ranh giới đã thiết kế; phải kiểm chứng |
+| **Monitoring** | Measures elapsed time, alerts on SLO breach | Does not stop long-running calls |
+| **Soft deadline** | Returns an error to the caller when budget expires | Caller stops waiting, but network work may keep running |
+| **Enforced/hard deadline** | Transport timeouts/cancellation and controlled cleanup | Capable of halting work at the designed boundary; must be verified |
 
-Không nên gọi một cơ chế là “hard timeout” chỉ vì code dùng `Future.get(timeout)`.
+Never call a mechanism a "hard timeout" merely because code uses `Future.get(timeout)`.
 
-### 12.1. Vì sao Future.get không đủ?
+### 12.1. Why `Future.get` Is Not Enough
 
-Ví dụ:
+Example:
 
 ~~~java
 Future<Object> pending = executor.submit(
@@ -707,21 +707,21 @@ Object result = pending.get(
 );
 ~~~
 
-`pending.get(3s)` chỉ giới hạn thời gian **thread đang đợi Future**. Khi nó ném `TimeoutException`, task ở thread khác có thể vẫn đang chờ socket hoặc xử lý JAXB.
+`pending.get(3s)` bounds only how long **the calling thread waits on the Future**. When it throws `TimeoutException`, the background thread may remain blocked on the socket or JAXB parsing.
 
-Ngay cả:
+Even:
 
 ~~~java
 pending.cancel(true);
 ~~~
 
-cũng chỉ gửi yêu cầu interrupt. Không có bảo đảm mọi HTTP stack hoặc XML parser đang block sẽ dừng ngay lập tức. Thread có thể vẫn giữ connection, làm pool cạn và khiến các requests kế tiếp cũng chậm.
+only sends an interrupt signal. Nothing guarantees every blocked HTTP stack or XML parser stops immediately. The worker thread can keep holding a pool connection, exhausting the pool and slowing subsequent requests.
 
-Nếu dùng Future để tạo soft deadline, phải có **cơ chế đóng/abort connection** tương thích, giới hạn số task chạy dở, kiểm soát thread pool và test khả năng giải phóng tài nguyên.
+If using `Future` for a soft deadline, pair it with a compatible **connection close/abort mechanism**, cap in-flight tasks, bound the executor pool, and test resource release.
 
-### 12.2. CompletableFuture.orTimeout cũng không tự đóng socket
+### 12.2. `CompletableFuture.orTimeout` Does Not Close Sockets Either
 
-Một mẫu thường gặp:
+Common pattern:
 
 ~~~java
 CompletableFuture.supplyAsync(
@@ -730,50 +730,50 @@ CompletableFuture.supplyAsync(
 ).orTimeout(3, TimeUnit.SECONDS);
 ~~~
 
-Nó có thể hoàn tất future bằng lỗi timeout, nhưng **không mặc định hủy I/O** trong task đang chạy. Điều này chỉ giới hạn cách người gọi quan sát completion, không phải khả năng giải phóng connection và thread.
+This completes the future exceptionally on timeout, yet **does not automatically cancel I/O** inside the running task. It limits only how the caller observes completion, not connection or thread release.
 
-### 12.3. Khi cần giới hạn cứng hơn
+### 12.3. When Stricter Enforcement Is Needed
 
-Một thiết kế có thể sử dụng:
+A stronger design combines:
 
-1. HTTP client hỗ trợ per-request deadlines/response timeout và cancellation.
-2. Không chia sẻ cấu hình timeout mutable bị thay đổi giữa concurrent calls.
-3. Cơ chế abort request khi deadline hết, nếu API transport cho phép.
-4. Connection pool và caller concurrency giới hạn.
-5. Giới hạn payload/parse complexity.
-6. Recovery/cleanup và monitoring những thao tác đã quá hạn.
-7. Integration test xác minh cả thời gian trả lỗi **và** thời gian giải phóng connection.
+1. An HTTP client supporting per-request deadlines/response timeouts and cancellation.
+2. No shared mutable timeout configuration altered across concurrent calls.
+3. Request abort hooks when the deadline expires, if supported by the transport API.
+4. Bounded connection pools and caller concurrency.
+5. Payload size and XML parser complexity limits.
+6. Cleanup/recovery and monitoring for timed-out operations.
+7. Integration tests verifying both error latency **and** connection release latency.
 
-Với API đồng bộ `WebServiceTemplate`, khả năng áp dụng một deadline thật sự xuyên mọi pha phụ thuộc HTTP sender đã chọn. Nếu yêu cầu chặt chẽ hơn, có thể cần một transport wrapper chuyên dụng hoặc một client stack hỗ trợ end-to-end cancellation rõ ràng, thay vì giả định property của template sẽ làm việc đó.
+With synchronous `WebServiceTemplate`, true end-to-end deadline enforcement depends on the chosen HTTP sender. When stricter guarantees are required, build a dedicated transport wrapper or use a client stack supporting explicit end-to-end cancellation rather than expecting a template property to do it.
 
-## 13. Phân bổ thời gian theo mỗi attempt
+## 13. Allocating Time Across Attempts
 
-Giả sử toàn operation có budget 4 giây và chính sách cho phép tối đa hai attempts với operation **read-only** `GetOrder`.
+Suppose the full operation has a 4-second budget and policy allows up to two attempts for the **read-only** `GetOrder` operation.
 
-Một kế hoạch minh họa:
+Illustrative plan:
 
 ~~~text
-Tổng budget: 4.000 ms
+Total budget: 4,000 ms
 
 Attempt 1:
-  pool wait tối đa 200 ms
-  connect tối đa 400 ms
-  response/read tối đa 1.600 ms
+  pool wait max 200 ms
+  connect max 400 ms
+  response/read max 1,600 ms
 
-Nếu lỗi có thể retry:
+If retryable error:
   backoff 150 ms
 
 Attempt 2:
-  dùng remaining budget thực tế
-  không được cấp lại 4.000 ms
-  còn chừa thời gian cho JAXB và return
+  uses actual remaining budget
+  never resets back to 4,000 ms
+  leaves margin for JAXB and return
 ~~~
 
-Không được cộng cơ học các con số rồi khẳng định hoàn thành đúng hạn; đó là **các trần cho từng pha**, và có bước DNS/TLS/serialization nằm ngoài phạm vi một vài timeout.
+Never add those figures mechanically and promise exact completion; they are **per-phase ceilings**, and DNS/TLS/serialization steps can fall outside individual timeout scopes.
 
-### 13.1. Thuật toán retry theo remaining time
+### 13.1. Remaining-Time Retry Algorithm
 
-Pseudocode có ý nghĩa:
+Conceptual pseudocode:
 
 ~~~java
 DeadlineBudget budget =
@@ -784,13 +784,13 @@ for (int attempt = 1; attempt <= 2; attempt++) {
 
     Duration remaining = budget.remaining();
 
-    // Chọn một attemptBudget <= remaining, có khoảng
-    // dự phòng cho mapping, cleanup và phản hồi caller.
+    // Pick an attemptBudget <= remaining, leaving reserve
+    // for mapping, cleanup, and returning to the caller.
     Duration attemptBudget = chooseAttemptBudget(remaining);
 
     try {
-        // Gửi SOAP qua transport có cấu hình/khả năng cancel
-        // thực sự ràng buộc với attemptBudget.
+        // Send SOAP via a transport configured/cancellable
+        // genuinely bound to attemptBudget.
         return executeSoapAttempt(attemptBudget);
 
     } catch (TransientPartnerException transientFailure) {
@@ -803,7 +803,7 @@ for (int attempt = 1; attempt <= 2; attempt++) {
         Duration delay = chooseBackoff(attempt);
         if (delay.compareTo(budget.remaining()) >= 0) {
             throw new CallDeadlineExceededException(
-                "Không còn budget để retry"
+                "No remaining budget for retry"
             );
         }
 
@@ -811,72 +811,72 @@ for (int attempt = 1; attempt <= 2; attempt++) {
     }
 }
 
-throw new IllegalStateException("Không có kết quả");
+throw new IllegalStateException("No result produced");
 ~~~
 
-Đây là **pseudocode kiến trúc**, các helper `chooseAttemptBudget`, `executeSoapAttempt`, `chooseBackoff`, `sleepWithinBudget`, `isRetrySafeOperation` và exception types là phần ứng dụng cần triển khai. Không copy nguyên khối như một class biên dịch độc lập.
+This is **architectural pseudocode**; helpers `chooseAttemptBudget`, `executeSoapAttempt`, `chooseBackoff`, `sleepWithinBudget`, `isRetrySafeOperation`, and the exception types must be implemented by the application. Do not copy verbatim as a standalone compilable class.
 
-Trọng tâm không nằm ở vòng `for` mà ở lời cam kết: **executeSoapAttempt phải áp được budget xuống transport/cancellation**; nếu không, điều kiện `budget.expired()` chỉ được kiểm tra sau khi thao tác đã block quá lâu.
+The key point is not the `for` loop, but the contract: **`executeSoapAttempt` must push the budget down into transport/cancellation**; otherwise `budget.expired()` is checked only after an attempt has already blocked too long.
 
-### 13.2. Backoff và jitter cũng tiêu thụ budget
+### 13.2. Backoff and Jitter Consume Budget Too
 
-Nếu retry sau 300 ms rồi 900 ms, tổng 1,2 giây nằm trong budget. Không áp một chính sách retry cố định 5 attempts với backoff dài hơn deadline rồi mong caller vẫn trả đúng SLA.
+If retries sleep 300 ms then 900 ms, 1.2 seconds are gone from the budget. Never pair a fixed 5-attempt retry policy with backoffs exceeding the deadline and still expect SLA compliance.
 
-Jitter giúp tránh nhiều clients đồng loạt retry sau một outage, nhưng vẫn phải giữ tổng thời gian không vượt remaining budget. Thông thường tính:
+Jitter spreads simultaneous client retries after an outage, yet total wait must stay within `remaining`. Typically compute:
 
 ~~~text
 delayApplied = min(delayWithJitter, remaining - reserveForWork)
 ~~~
 
-Nếu không còn đủ thời gian cho một attempt có khả năng thành công, nên fast-fail thay vì tạo thêm lưu lượng vô ích.
+If insufficient time remains for a meaningful attempt, fail fast instead of generating wasted load.
 
-### 13.3. Retry budget và time budget là hai trần khác nhau
+### 13.3. Retry Budget and Time Budget Are Two Separate Ceilings
 
-- `maxAttempts = 2` bảo vệ số lần gửi.
-- `overallBudget = 4s` bảo vệ thời gian.
-- `maxConcurrent = 100` bảo vệ số lời gọi đồng thời.
-- `rateLimit` bảo vệ tốc độ phát sinh request.
+- `maxAttempts = 2` caps transmission count.
+- `overallBudget = 4s` caps elapsed time.
+- `maxConcurrent = 100` caps concurrent calls.
+- `rateLimit` caps outbound request rate.
 
-Phải có chính sách phối hợp cả bốn. Chỉ đặt timeout thấp nhưng cho retry vô hạn vẫn gây retry storm.
+Coordinate all four. Tight timeouts paired with unlimited retries still trigger retry storms.
 
-## 14. Idempotency quyết định có được retry SOAP hay không
+## 14. Idempotency Determines Whether a SOAP Call May Retry
 
-Một SOAP operation như `GetOrder` thường là truy vấn, có thể retry khi lỗi transport tạm thời nếu đối tác cho phép và request không có side effect. Nhưng `CreateOrder`, `SubmitPayment` hoặc `CancelOrder` có thể đã xử lý thành công dù client hết thời gian chờ response.
+A query like `GetOrder` can typically retry transient transport failures if the partner permits it and the call has no side effects. By contrast, `CreateOrder`, `SubmitPayment`, or `CancelOrder` may have succeeded even when the client timed out waiting for the response.
 
-### 14.1. Ví dụ timeout không chứng minh server chưa làm việc
+### 14.1. Example: Timeout Does Not Prove the Server Did Nothing
 
 ~~~text
 Client                   Server
   |---- CreateOrder ------>|
-  |                        | Ghi DB thành công
-  |<--- response ...        | (mạng lỗi giữa chừng)
+  |                        | DB commit succeeds
+  |<--- response ...       | (network drops mid-flight)
   | timeout                |
   |---- CreateOrder ------>| (retry)
-  |                        | Có thể tạo đơn thứ hai
+  |                        | May create a second order
 ~~~
 
-Nếu operation không idempotent, retry có thể tạo duplicate. Cần xác định chiến lược:
+If the operation is not idempotent, retries create duplicates. Define a strategy:
 
-- Idempotency key hoặc request ID được server hiểu và lưu kết quả theo chính sách.
-- SOAP contract công bố semantics của thao tác lặp.
-- Nếu không có idempotency, chỉ retry những lỗi có thể chứng minh chưa gửi request, hoặc thực hiện reconciliation thay vì gửi lại.
-- Kết quả “không rõ đã thực hiện hay chưa” phải có error state và quy trình điều tra rõ ràng.
+- An idempotency key or request ID understood and persisted by the server per policy.
+- A SOAP contract documenting duplicate-submission semantics.
+- Without idempotency, retry only failures provably prior to transmission, or run reconciliation instead of resending.
+- Represent "unknown outcome" as an explicit error state with a clear investigation workflow.
 
-### 14.2. Không retry mọi SOAP Fault
+### 14.2. Do Not Retry Every SOAP Fault
 
-SOAP 1.1 Fault `Client` hoặc SOAP 1.2 `Sender` thường gợi ý lỗi request, credential, schema hoặc policy; retry nguyên thông điệp thường không khắc phục được.
+SOAP 1.1 `Client` Faults or SOAP 1.2 `Sender` Faults usually indicate malformed requests, bad credentials, schema errors, or policy rejections; resending the identical message rarely helps.
 
-SOAP 1.1 `Server` hoặc SOAP 1.2 `Receiver` có thể là sự cố tạm thời nhưng không tự chứng minh retry an toàn. Phải xét Fault Detail, WSDL error contract, tác động nghiệp vụ và idempotency.
+SOAP 1.1 `Server` or SOAP 1.2 `Receiver` Faults may be transient, yet do not automatically prove a retry is safe. Inspect Fault Details, the WSDL error contract, business impact, and idempotency.
 
-### 14.3. Kiểm soát HTTP-level retries
+### 14.3. Control HTTP-Level Retries
 
-Một HTTP client có thể tự retry lỗi kết nối tùy config. Nếu application cũng có retry, số attempts trên dây có thể lớn hơn mong đợi.
+An HTTP client may automatically retry connection errors depending on settings. If the application also retries, wire attempts multiply silently.
 
-Với SOAP POST có side effect, nên thiết kế một nơi duy nhất quyết định retry. Nếu chọn để tầng HTTP auto retry, phải chứng minh nó chỉ thực hiện trong các tình huống an toàn và được tính vào budget/metric.
+For side-effecting SOAP POSTs, designate a single layer to decide retries. If HTTP-layer auto-retry is enabled, prove it triggers only in safe cases and is counted in budgets and metrics.
 
-## 15. Deadline xuyên nhiều lời gọi và fan-out
+## 15. Deadlines Across Multiple Calls and Fan-Out
 
-Một request API có thể gọi song song hai SOAP services:
+An API request may call two SOAP services in parallel:
 
 ~~~mermaid
 flowchart LR
@@ -886,43 +886,43 @@ flowchart LR
     C --> D
 ~~~
 
-Nếu hai calls chạy **song song**, tổng thời gian không nhất thiết bằng tổng hai response times; nhưng join vẫn phải tôn trọng budget tổng. Nếu một call chậm, cần biết có thể trả partial result hay phải hủy toàn bộ và rollback/reconcile.
+When two calls run **in parallel**, total time is not the sum of both response times, yet joining them must still honor the overall budget. Decide whether partial results are valid when one lags, or if the whole operation cancels and rolls back/reconciles.
 
-Nếu calls chạy **tuần tự**, call thứ hai chỉ có thời gian còn lại sau call thứ nhất. Không cấp hai lần 3s.
+When calls run **sequentially**, the second call receives only the time remaining after the first. Never grant two separate 3-second budgets.
 
-### 15.1. Cộng thêm chi phí xử lý của API
+### 15.1. Account for Pre- and Post-SOAP API Work
 
-Trước khi gửi SOAP, caller có thể tiêu thụ 600 ms cho authentication, DB lookup và JAXB mapper. Nếu deadline tổng là 3s, SOAP call chỉ còn 2,4s **trừ reserve** cho xử lý response và trả HTTP.
+Before sending SOAP, the caller may spend 600 ms on authentication, DB lookups, and JAXB mapping. With a 3s total deadline, the SOAP call only has 2.4s **minus reserve** for response processing and HTTP serialization.
 
-Ví dụ:
+Example:
 
 ~~~text
-SLA API:                3.000 ms
-Auth + validation:        350 ms
-Domain lookup:            250 ms
-Reserve response write:   250 ms
-SOAP khả dụng còn:      2.150 ms
+API SLA:                  3,000 ms
+Auth + validation:          350 ms
+Domain lookup:              250 ms
+Response write reserve:     250 ms
+Available for SOAP:       2,150 ms
 ~~~
 
-Đây chỉ là ví dụ phân bổ. Thời gian còn lại thực tế phải đo bằng đồng hồ monotonic tại thời điểm bắt đầu SOAP, không suy ra từ các hằng số dự kiến.
+This is an illustrative allocation. Actual remaining time must be read from the monotonic clock when the SOAP step begins, never assumed from static estimates.
 
-### 15.2. Deadline trong distributed tracing
+### 15.2. Deadlines in Distributed Tracing
 
-Traces nên có:
+Traces should record:
 
-- Parent span cho operation API.
-- Child span cho SOAP client attempt.
-- Attribute operation, partner alias và attempt number.
-- Duration và error kind (connect/lease/read/deadline/Fault).
-- Correlation ID có vòng đời rõ.
+- Parent span for the API operation.
+- Child spans for each SOAP client attempt.
+- Operation name, partner alias, and attempt number attributes.
+- Duration and error kind (`connect`/`lease`/`read`/`deadline`/`Fault`).
+- A correlation ID with a clear lifecycle.
 
-Không dùng `orderId`, UUID mỗi request hoặc địa chỉ riêng làm metric labels có cardinality cao. Dữ liệu tracing phải theo chính sách bảo mật và masking.
+Never use `orderId`, per-request UUIDs, or raw addresses as high-cardinality metric labels. Keep trace data compliant with security and masking policies.
 
-## 16. SOAP Fault không giống timeout
+## 16. A SOAP Fault Is Not a Timeout
 
-Khi remote server có khả năng trả SOAP Fault hợp lệ, đó là **phản hồi ở tầng SOAP**, không phải lời gọi “không có phản hồi”.
+When the remote server returns a valid SOAP Fault, that is a **SOAP-layer response**, not a "missing response."
 
-Ví dụ SOAP 1.1 Fault:
+SOAP 1.1 Fault example:
 
 ~~~xml
 <soap:Envelope
@@ -936,129 +936,129 @@ Ví dụ SOAP 1.1 Fault:
 </soap:Envelope>
 ~~~
 
-`WebServiceTemplate` có thể gọi `ClientInterceptor.handleFault` và `FaultMessageResolver` để xử lý Fault. Nếu network không kết nối được, không có SOAP Envelope để xử lý và `handleFault` có thể không chạy.
+`WebServiceTemplate` invokes `ClientInterceptor.handleFault` and `FaultMessageResolver` for Faults. If the network fails to connect, there is no SOAP Envelope to parse and `handleFault` may not run.
 
-### 16.1. Ma trận phân loại
+### 16.1. Classification Matrix
 
-| Kết quả | Có SOAP message hợp lệ? | Có thể liên quan timeout? | Xử lý |
+| Outcome | Valid SOAP message? | Timeout-related? | Handling |
 |---|---|---|---|
-| Response bình thường | Có | Có thể chậm nhưng hoàn tất | JAXB/domain response |
-| SOAP Fault | Có | Có thể do server quá tải, nhưng không phải client socket timeout | Fault resolver, policy |
-| Connect timeout | Không cần có | Có | Transport exception |
-| Pool lease timeout | Chưa gửi đến server | Có | Local saturation/backpressure |
-| Read timeout | Có thể mới nhận một phần | Có | Transport/parse exception |
-| Overall deadline exceeded | Tùy thời điểm | Có | Caller budget/cancellation |
-| TLS handshake failure | Không có SOAP body đáng tin | Không nhất thiết là timeout | TLS/certificate error |
-| JAXB unmarshal failure | Thường đã có SOAP payload | Không nhất thiết | Contract mismatch |
+| Normal response | Yes | Possibly slow, but completed | JAXB/domain response |
+| SOAP Fault | Yes | May reflect server overload, but is not a client socket timeout | Fault resolver, policy |
+| Connect timeout | Not necessarily | Yes | Transport exception |
+| Pool lease timeout | Never sent to server | Yes | Local saturation/backpressure |
+| Read timeout | Possibly partial | Yes | Transport/parse exception |
+| Overall deadline exceeded | Depends on timing | Yes | Caller budget/cancellation |
+| TLS handshake failure | No trusted SOAP body | Not necessarily a timeout | TLS/certificate error |
+| JAXB unmarshal failure | SOAP payload arrived | Not necessarily | Contract mismatch |
 
-### 16.2. Hai loại lỗi timeout khác nhau về trách nhiệm
+### 16.2. Timeout Errors Carry Different Accountability
 
-**Connect timeout** có thể do network, DNS/proxy routing hoặc remote host không phản hồi kết nối.
+**Connect timeout** stems from network issues, DNS/proxy routing, or a remote host refusing/dropping connections.
 
-**Read timeout** có thể do remote server xử lý quá lâu, reverse proxy buffering, mất gói hoặc response truyền chậm. Nó không chứng minh lỗi nằm hoàn toàn ở server.
+**Read timeout** stems from slow remote processing, reverse proxy buffering, packet loss, or slow streaming. It does not prove the fault lies exclusively on the server.
 
-**Deadline exceeded** có thể do caller dành quá ít budget, overload ở client pool hoặc nhiều attempts, dù server từng attempt phản hồi trong thời gian hợp lý.
+**Deadline exceeded** can result from an overly tight caller budget, client pool congestion, or multiple retries even when each attempt responded reasonably fast.
 
-Do đó, khi log `timeout` cần thêm stage và attempt, không chỉ in chung “SOAP timeout”.
+Therefore, log both stage and attempt when recording a `timeout` rather than printing a generic "SOAP timeout."
 
-## 17. Tác động của TLS, chứng chỉ và WS-Security lên ngân sách
+## 17. Impact of TLS, Certificates, and WS-Security on the Budget
 
-SOAP enterprise thường sử dụng HTTPS và có thể dùng mutual TLS, XML Signature, Timestamp hoặc mã hóa một phần thông điệp.
+Enterprise SOAP commonly uses HTTPS and may add mutual TLS, XML Signatures, Timestamps, or partial payload encryption.
 
-### 17.1. TLS handshake
+### 17.1. TLS Handshake
 
-Một kết nối mới có thể trải qua:
+A fresh connection can traverse:
 
 1. DNS/route/proxy tunnel.
 2. TCP connect.
 3. TLS handshake.
-4. Xác minh certificate chain và hostname.
-5. Có thể gửi client certificate để xác thực mTLS.
-6. Bắt đầu gửi HTTP SOAP request.
+4. Certificate chain and hostname verification.
+5. Optional client certificate exchange for mTLS.
+6. Writing the HTTP SOAP request.
 
-Các bước này có thể tốn thời gian; trong một số HTTP stacks TLS handshake được giới hạn bởi những timeout khác nhau hoặc không được bao trùm trọn bởi connect timeout. Không giả định `connectTimeout=2s` đồng nghĩa **đã TLS-ready trong 2s**.
+These steps take time; in some HTTP stacks the TLS handshake falls under different timers or is not fully bounded by connect timeout. Never assume `connectTimeout=2s` means **TLS-ready within 2s**.
 
-### 17.2. Reuse connection giúp giảm handshake nhưng không giải quyết mọi vấn đề
+### 17.2. Connection Reuse Cuts Handshakes, Not Every Risk
 
-Pooling có thể tái sử dụng TCP/TLS connection cho nhiều SOAP requests; điều đó giảm latency trung bình. Tuy nhiên:
+Pooling reuses TCP/TLS connections across SOAP requests, lowering average latency. However:
 
-- Idle connection có thể bị load balancer đóng.
-- Certificate rotation/truststore thay đổi cần quản trị pool.
-- Connection pool có thể cạn khi remote server chậm.
-- Hệ thống có nhiều routes có thể cần max-per-route phù hợp.
-- Timeouts với reused connection khác một kết nối mới không có TCP connect.
+- Idle connections can be closed by load balancers.
+- Certificate rotation/truststore updates require pool lifecycle handling.
+- Pools still saturate when the remote server slows down.
+- Multi-route systems need tuned per-route caps.
+- Timeouts on a reused connection behave differently from a fresh connection doing TCP connect.
 
-Trong test hãy có cả **cold connection** và **warm pooled connection**.
+Test both **cold connections** and **warm pooled connections**.
 
-### 17.3. WS-Security là chi phí xử lý thông điệp
+### 17.3. WS-Security Adds Message-Processing Cost
 
-Với WS-Security, các bước có thể gồm:
+With WS-Security, steps may include:
 
 ~~~text
 Marshal SOAP payload
-   -> thêm Timestamp, Security Header
-   -> ký Body/Headers
-   -> (nếu yêu cầu) mã hóa
-   -> gửi HTTPS
-   -> nhận response
-   -> xác minh chữ ký và chứng chỉ
-   -> giải mã
+   -> add Timestamp, Security Header
+   -> sign Body/Headers
+   -> (if required) encrypt
+   -> send over HTTPS
+   -> receive response
+   -> verify signature and certificate
+   -> decrypt
    -> JAXB unmarshal
 ~~~
 
-Những bước cryptography/XML canonicalization có thể tiêu tốn CPU đáng kể trên payload lớn, không được bảo vệ bởi socket read timeout. Vì vậy **overall latency metric** cần bao gồm chúng.
+Cryptographic operations and XML canonicalization can burn notable CPU on large payloads—and none of that is bounded by socket read timeout. Include them in **overall latency metrics**.
 
-### 17.4. Không tắt certificate validation để giảm thời gian
+### 17.4. Never Disable Certificate Validation to Save Time
 
-Nếu TLS handshake hoặc certificate verification chậm/lỗi, không khắc phục bằng cách tin cậy mọi certificate hoặc tắt hostname verification. Cần kiểm tra truststore, certificate chain, DNS, proxy và chính sách mTLS đúng cách. Thay đổi security để đạt SLA có thể tạo rủi ro nghiêm trọng hơn timeout.
+If TLS handshakes or certificate checks are slow or failing, never "fix" them by trusting all certificates or disabling hostname verification. Inspect truststores, chains, DNS, proxies, and mTLS policies properly. Weakening security to meet an SLA introduces far greater risk than a timeout.
 
-## 18. Connection pool, concurrency và backpressure
+## 18. Connection Pools, Concurrency, and Backpressure
 
-Một SOAP client sync giữ một worker thread trong suốt thời gian gọi network. Nếu 500 threads cùng gọi đối tác, mỗi call chờ 5s, hệ thống có thể tích lũy hàng nghìn requests chỉ trong thời gian ngắn nếu không giới hạn đầu vào.
+A synchronous SOAP client holds a worker thread for the duration of the network call. If 500 threads call a partner concurrently and each waits 5s, thousands of requests can pile up rapidly without ingress caps.
 
-### 18.1. Little's Law như công cụ suy nghĩ
+### 18.1. Little's Law as a Thinking Tool
 
-Với hệ thống ổn định, quan hệ gần đúng:
+In steady state, the approximate relationship is:
 
 ~~~text
 Concurrency ~= throughput x mean latency
 ~~~
 
-Ví dụ một đối tác xử lý 100 requests/s và latency trung bình 0,5s, số calls đang chờ trung bình có thể khoảng 50. Nếu latency tăng lên 3s nhưng traffic không giảm, số calls đồng thời có thể tăng lên khoảng 300.
+If a partner serves 100 requests/s at 0.5s mean latency, average concurrent calls sit near 50. If latency climbs to 3s while traffic holds steady, concurrency climbs toward 300.
 
-Đây là quan hệ thống kê ở trạng thái ổn định, **không phải công thức bảo đảm peak pool size**. Pool sizing cần xét burst traffic, tail latency p99, số routes và khả năng chịu tải của partner.
+This is a steady-state statistical relation, **not a formula for peak pool sizing**. Size pools for bursts, p99 tail latency, route counts, and partner capacity.
 
-### 18.2. Cần giới hạn callers trước pool
+### 18.2. Cap Callers Before the Pool
 
-Các biện pháp:
+Controls include:
 
-- Semaphore/bulkhead giới hạn số SOAP calls đồng thời.
-- Queue có kích thước và thời hạn chờ xác định.
-- Pool lease timeout để tránh chờ vô hạn.
-- Circuit breaker khi đối tác liên tục lỗi.
-- Rate limit theo partner quotas.
-- Load shedding/fast-fail khi thiếu budget.
-- Retry budget riêng để tránh retry storm.
+- Semaphore/bulkhead capping concurrent SOAP calls.
+- Bounded queues with explicit wait limits.
+- Pool lease timeouts to avoid infinite waits.
+- Circuit breakers when a partner fails persistently.
+- Rate limits matching partner quotas.
+- Load shedding / fast-fail when budget is insufficient.
+- Separate retry budgets to prevent retry storms.
 
-Nếu pool lease timeout liên tục tăng, không tăng vô hạn maxConnections. Hãy kiểm tra có request giữ connection lâu, response body không được tiêu thụ/đóng, TLS/network chậm hoặc quá nhiều retries đồng thời không.
+If pool lease timeouts climb steadily, do not blindly raise `maxConnections`. Check for calls holding connections too long, unconsumed/unclosed response bodies, slow TLS/network, or concurrent retry storms.
 
-### 18.3. Timeout là cơ chế giải phóng tài nguyên, không chỉ trải nghiệm người dùng
+### 18.3. Timeouts Release Resources, Not Just Caller Threads
 
-Một lời gọi hết deadline nhưng HTTP task vẫn sống có thể tiếp tục giữ:
+A call whose caller stops waiting while its HTTP task remains alive continues holding:
 
-- Thread.
-- Socket/connection pool lease.
-- Memory buffers chứa SOAP body.
+- A thread.
+- A socket/connection pool lease.
+- Memory buffers holding the SOAP body.
 - JAXB/WS-Security objects.
 - Tracing/logging contexts.
 
-Vì thế cần đo **thời gian thu hồi tài nguyên** sau timeout, không chỉ đo caller đã nhận exception sau bao lâu.
+Measure **resource reclamation time** after timeout, not solely how quickly the caller caught an exception.
 
-## 19. Thiết kế retry khi budget còn rất ít
+## 19. Handling Retries When Very Little Budget Remains
 
-Giả sử budget tổng còn 200 ms sau attempt đầu. Policy cho retry thứ hai cần pool wait 100 ms, connect 300 ms, read 900 ms. Lúc này **không nên retry** chỉ để “đủ số lần thử” vì phần thời gian còn lại rất khó cho một attempt hữu ích.
+Suppose 200 ms remain in the overall budget after attempt one. Attempt two would need 100 ms pool wait, 300 ms connect, and 900 ms read. **Do not retry** merely to use up the attempt count when the remaining time cannot realistically succeed.
 
-Một chính sách gợi ý:
+Suggested policy:
 
 ~~~text
 if remaining <= reserveForReturn:
@@ -1079,69 +1079,69 @@ else:
     execute attempt with real cancellation/transport limits
 ~~~
 
-Các ngưỡng `minimumUsefulAttempt` hoặc `reserveForReturn` cần được đo theo môi trường thực; không dùng một con số cố định cho mọi SOAP service.
+Thresholds like `minimumUsefulAttempt` and `reserveForReturn` must be measured in your real environment; never apply a single hardcoded constant to every SOAP service.
 
-### 19.1. Không reset deadline ở recursive retry
+### 19.1. Do Not Reset Deadlines in Recursive Retries
 
-Sai:
+Wrong:
 
 ~~~java
 Object call() {
     try {
         return template.marshalSendAndReceive(request);
     } catch (Exception ex) {
-        // Gọi lại call() có thể reset timeout vô hạn.
+        // Recursing into call() can reset timeouts indefinitely.
         return call();
     }
 }
 ~~~
 
-Không chỉ có nguy cơ stack overflow, nó còn làm mất kiểm soát số attempts và không phân biệt Fault với lỗi mạng. Thực thi retry bằng loop/circuit breaker có giới hạn và deadline của operation gốc.
+Beyond risking stack overflow, this loses attempt bounds and conflates Faults with network errors. Implement retries with bounded loops or circuit breakers anchored to the original operation deadline.
 
-### 19.2. Hedging và speculative retry có thể nhân đôi side effects
+### 19.2. Hedging and Speculative Retries Can Duplicate Side Effects
 
-Gửi cùng SOAP request đến hai connections song song để lấy response nhanh nhất (hedging) có thể hữu ích cho read-only idempotent operations nhưng nguy hiểm cho những operation tạo/thay đổi dữ liệu. Nếu đối tác không hỗ trợ idempotency và cancellation, hedging có thể tạo hai thao tác thật.
+Sending the same SOAP request across two connections simultaneously to take the faster reply (hedging) can help read-only idempotent queries, yet is dangerous for data-creating/mutating operations. Unless the partner guarantees idempotency and cancellation, hedging can execute two real mutations.
 
-Không sử dụng kỹ thuật này cho thanh toán/đặt hàng chỉ để giảm p99 mà chưa chứng minh tính an toàn nghiệp vụ.
+Never use hedging on payments or order creation just to shave p99 without proven business safety.
 
-## 20. Kiểm thử timeout phải sử dụng HTTP thật ở lớp transport
+## 20. Testing Timeouts Requires Real HTTP at the Transport Layer
 
-`MockWebServiceServer` của Spring-WS rất hữu ích để kiểm tra SOAP payload, SOAPAction, JAXB response và SOAP Fault. Tuy nhiên, nó **thay thế HTTP transport**. Vì vậy nó không chứng minh:
+Spring-WS's `MockWebServiceServer` is great for verifying SOAP payloads, `SOAPAction`, JAXB responses, and SOAP Faults. However, it **replaces HTTP transport**, so it cannot prove:
 
-- TCP connection timeout.
+- TCP connection timeouts.
 - DNS/proxy/TLS handshake latency.
-- Read timeout khi server giữ socket mở.
-- Connection pool lease timeout.
-- Connection cancellation và thu hồi tài nguyên.
-- Tính đúng của total deadline sau nhiều retries.
+- Read timeouts when a server holds a socket open.
+- Connection pool lease timeouts.
+- Connection cancellation and resource reclamation.
+- Total deadline accuracy across retries.
 
-Đây là khác biệt quan trọng giữa **contract test** và **transport resilience test**.
+This is the crucial divide between **contract tests** and **transport resilience tests**.
 
-### 20.1. Ma trận test theo failure mode
+### 20.1. Failure-Mode Test Matrix
 
-| Test | Cách mô phỏng | Xác nhận |
+| Test | How to simulate | Assertion |
 |---|---|---|
-| T1 | SOAP response hợp lệ và nhanh | Unmarshal đúng, dưới budget |
-| T2 | Server chấp nhận TCP nhưng không gửi headers | Read/response timeout đúng |
-| T3 | Server gửi headers rồi dừng body | Blocking read timeout đúng |
-| T4 | Server gửi body nhỏ giọt mỗi lần dưới read timeout | Overall deadline vẫn được xử lý |
-| T5 | HTTP connection bị từ chối ngay | Fast-fail connection error, không gọi Fault handler |
-| T6 | Network blackhole có kiểm soát | Connect timeout theo transport thực tế |
-| T7 | Pool có một connection, hai calls đồng thời | Pool lease timeout/backpressure |
-| T8 | TLS certificate không trust | TLS handshake failure, không tự bypass security |
-| T9 | SOAP Fault hợp lệ trong HTTP error response | Fault resolver phân loại SOAP Fault |
-| T10 | HTTP 503 trả HTML, không có SOAP Envelope | Transport/parse error, không nhận như SOAP Fault |
-| T11 | JAXB unmarshalling rất chậm với payload lớn | Tổng operation latency tính cả parse |
-| T12 | Retry 2 attempts và backoff | Tổng không reset budget, số attempts được kiểm tra |
-| T13 | Caller deadline hết khi socket đang block | Caller fail đúng hạn và resource được thu hồi |
-| T14 | Cùng endpoint khi reuse keep-alive connection | Không giả định connect timeout chạy ở mọi call |
-| T15 | SOAP message có WS-Security | Thời gian ký/verify tính vào tổng |
+| T1 | Fast, valid SOAP response | Unmarshals cleanly within budget |
+| T2 | Server accepts TCP but sends no headers | Read/response timeout fires cleanly |
+| T3 | Server sends headers then stalls body | Blocking read timeout fires cleanly |
+| T4 | Server trickles body chunks under read timeout | Overall deadline still enforced |
+| T5 | HTTP connection refused immediately | Fast-fails as connection error; skips Fault handler |
+| T6 | Controlled network blackhole | Connect timeout matches real transport |
+| T7 | Pool of size 1, two concurrent calls | Pool lease timeout/backpressure triggers |
+| T8 | Untrusted TLS certificate | TLS handshake fails; security never bypassed |
+| T9 | Valid SOAP Fault in HTTP error response | Fault resolver classifies as SOAP Fault |
+| T10 | HTTP 503 returning HTML, no SOAP Envelope | Transport/parse error; never treated as SOAP Fault |
+| T11 | Very slow JAXB unmarshalling on huge payload | Overall latency includes parsing |
+| T12 | Retry 2 attempts with backoff | Budget never resets; attempt count verified |
+| T13 | Caller deadline expires while socket blocks | Caller fails on time and resources release |
+| T14 | Same endpoint reusing keep-alive connection | Does not assume connect timeout runs per call |
+| T15 | SOAP message with WS-Security | Sign/verify time included in total budget |
 
-Để thử blackhole/network hoặc TLS failure, cần môi trường test được phép và có thể tái tạo (network simulator, Toxiproxy, WireMock/MockWebServer tùy chức năng, hoặc dedicated test gateway). Không dùng địa chỉ IP công cộng bất kỳ để cố “làm timeout”, vì kết quả phụ thuộc network thật và khó tái hiện.
+To simulate blackholes or TLS failures safely, use controlled, reproducible test harnesses (network simulators, Toxiproxy, WireMock/MockWebServer where supported, or dedicated test gateways). Never point tests at random public IPs trying to "force a timeout"—results depend on live networks and are irreproducible.
 
-### 20.2. Test read timeout bằng HTTP server cục bộ
+### 20.2. Testing Read Timeout with a Local HTTP Server
 
-Một skeleton JUnit dùng JDK HTTP server để mô phỏng server giữ response:
+A JUnit skeleton using the JDK HTTP server to simulate a server withholding its response:
 
 ~~~java
 import java.net.InetSocketAddress;
@@ -1166,8 +1166,8 @@ class SoapHttpTimeoutTest {
 
         server.createContext("/soap", exchange -> {
             try {
-                // Server nhận request rồi cố tình không trả
-                // response headers trong một khoảng.
+                // Server accepts request then deliberately delays
+                // sending response headers.
                 Thread.sleep(1200);
 
                 byte[] response = """
@@ -1193,7 +1193,7 @@ class SoapHttpTimeoutTest {
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             } catch (java.io.IOException connectionClosed) {
-                // Client có thể đã timeout và đóng connection.
+                // Client may have timed out and closed the connection.
             } finally {
                 exchange.close();
             }
@@ -1218,10 +1218,10 @@ class SoapHttpTimeoutTest {
 
             template.setMessageSender(sender);
 
-            // Dùng một SOAP XML request hợp lệ trong fixture
-            // và gọi sendSourceAndReceiveToResult(...) ở đây.
-            // Assert exception phù hợp Spring-WS version,
-            // đồng thời đo elapsed time và kiểm tra cleanup.
+            // Supply a valid SOAP XML fixture request
+            // and invoke sendSourceAndReceiveToResult(...) here.
+            // Assert the Spring-WS-version-appropriate exception,
+            // measure elapsed time, and verify cleanup.
 
         } finally {
             server.stop(0);
@@ -1230,80 +1230,80 @@ class SoapHttpTimeoutTest {
 }
 ~~~
 
-Đây là **test skeleton** chỉ mô tả phần setup server/sender. Để test chạy và có assertion thực sự, cần gắn một SOAP request fixture, gọi template, kiểm tra exception, dọn request body và dùng bộ test framework thích hợp. Trong một số JVM/module configuration, `com.sun.net.httpserver.HttpServer` cần module `jdk.httpserver`. API setters `Duration` phụ thuộc Spring-WS version tương thích; với phiên bản khác phải điều chỉnh.
+This is a **test skeleton** illustrating server/sender setup only. To run and assert meaningfully, wire a SOAP request fixture, call the template, assert the exception, drain the request body cleanly, and use your project's test setup. Under certain JVM/module configs, `com.sun.net.httpserver.HttpServer` requires module `jdk.httpserver`. `Duration` setters depend on compatible Spring-WS versions; adjust for older branches.
 
-Mục đích của skeleton là làm rõ rằng **`MockWebServiceServer` không kiểm tra socket timeout**; transport tests cần thật sự đi qua HTTP.
+The purpose of this skeleton is underscoring that **`MockWebServiceServer` does not test socket timeouts**; transport tests must actually traverse HTTP.
 
-### 20.3. Đo elapsed bằng monotonic clock
+### 20.3. Measuring Elapsed Time with a Monotonic Clock
 
-Trong integration test:
+In integration tests:
 
 ~~~java
 long started = System.nanoTime();
 
 try {
-    // Gửi SOAP operation qua HTTP local test server.
+    // Send SOAP operation through local HTTP test server.
 } finally {
     long elapsedNanos = System.nanoTime() - started;
     Duration elapsed = Duration.ofNanos(elapsedNanos);
 
-    // Ghi/assert elapsed với một độ dung sai
-    // đủ cho CI, tránh test cực kỳ mong manh.
+    // Record/assert elapsed with reasonable tolerance
+    // for CI so tests are not overly brittle.
 }
 ~~~
 
-Đừng assert chính xác “200 ms phải kết thúc ở 200 ms” trên một máy CI dùng chung. Scheduler, JVM warm-up, GC và tải hệ thống có thể gây jitter. Nhưng cũng không để độ dung sai rộng đến mức test không còn phát hiện được cấu hình timeout bị vô hiệu hóa.
+Do not assert "a 200 ms timeout must finish at exactly 200 ms" on shared CI runners. OS scheduling, JVM warm-up, GC, and host load introduce jitter. Equally, do not widen tolerances so far that disabled timeouts would still pass.
 
-### 20.4. Kiểm tra cả việc tài nguyên được trả lại
+### 20.4. Verify Resources Return After Timeout
 
-Sau khi một request timeout, hãy thử gửi request thứ hai vào **cùng pool**. Nếu pool size là 1 và request đầu vẫn giữ connection dù caller đã ngừng chờ, request thứ hai có thể lease timeout. Đây là phép thử thực tế để phát hiện soft deadline không giải phóng network work.
+After a request times out, send a second request into the **same pool**. If pool size is 1 and the first call is still holding its connection despite the caller timing out, the second call will hit a lease timeout. This is a practical check to catch soft deadlines that fail to stop underlying network work.
 
-## 21. Test connection pool lease timeout
+## 21. Testing Connection Pool Lease Timeouts
 
-Với Apache pooled HTTP client, có thể tạo tình huống có kiểm soát:
+With an Apache pooled HTTP client, you can stage a controlled scenario:
 
 ~~~text
 Pool maxPerRoute = 1
 Pool lease timeout = 200 ms
 
 Thread A:
-  gọi SOAP, remote giữ response 2 giây
-  -> connection đang được A sử dụng
+  calls SOAP, remote holds response for 2 seconds
+  -> connection is held by A
 
 Thread B:
-  bắt đầu sau A
-  -> chờ pool connection
-  -> không có connection sau 200 ms
+  starts after A
+  -> waits for pool connection
+  -> no connection free after 200 ms
   -> lease timeout
 ~~~
 
-**Không kết luận server không thể kết nối** khi xảy ra lease timeout. Đây là sự cố resource contention trong chính client, mặc dù server có thể nhận requests bình thường.
+**Do not conclude the server is unreachable** when a lease timeout happens. This is local client resource contention even though the server may be healthy.
 
-Một bộ test tốt nên ghi rõ:
+A solid test suite documents:
 
-- Số connections tối đa của pool.
-- Số requests cạnh tranh.
-- Thời gian giữ connection của request A.
-- Trần thời gian chờ lease của B.
-- Loại exception/metric `pool_acquisition_timeout`.
-- Connection được trả lại pool sau khi A hoàn tất hoặc bị hủy.
+- Maximum pool connections.
+- Number of competing requests.
+- How long request A holds the connection.
+- B's lease wait cap.
+- Resulting exception type / `pool_acquisition_timeout` metric.
+- Connection return to the pool once A finishes or cancels.
 
-### 21.1. Test pooled connection đã bị đóng từ phía server
+### 21.1. Testing Pooled Connections Closed by the Server
 
-Load balancer thường đóng connections idle theo timeout riêng. Client giữ một connection trong pool có thể lấy ra connection stale:
+Load balancers often drop idle sockets on their own schedule. A client reusing a pooled socket may grab a stale connection:
 
 ~~~text
-T0: Client gọi thành công, pool giữ keep-alive socket.
-T1: Load balancer đóng socket idle.
-T2: Client lấy connection cũ để gửi SOAP.
-T3: Có thể gặp lỗi socket/reuse và cần connection mới.
+T0: Client succeeds; pool keeps alive socket.
+T1: Load balancer closes idle socket.
+T2: Client borrows old connection to send SOAP.
+T3: Socket/reuse failure occurs; new connection needed.
 ~~~
 
-Cần kiểm tra eviction/validation policy của HTTP connection manager, cơ chế retry có an toàn không và số attempts thực tế. Đừng chỉ tăng read timeout; lỗi stale connection không nhất thiết được giải quyết bằng cách chờ lâu hơn.
+Verify the HTTP connection manager's eviction/validation policy, whether retries are safe, and the actual attempt count. Do not simply raise read timeout; stale-connection errors are not cured by waiting longer.
 
-### 21.2. Đo pool metrics
+### 21.2. Measuring Pool Metrics
 
-Khi thư viện/monitoring cho phép, nên quan sát:
+Where supported by your library/monitoring stack, watch:
 
 ~~~text
 pool.leased
@@ -1314,23 +1314,23 @@ connection.acquire.duration
 connection.acquire.timeout.count
 ~~~
 
-Tên metric thực tế phụ thuộc instrumentation stack. Dùng những tín hiệu đó để phân biệt partner chậm với việc client tự bão hòa.
+Exact metric names depend on your instrumentation stack. Use these signals to distinguish a slow partner from client-side pool saturation.
 
-## 22. Phân loại exception Spring-WS tại ranh giới client
+## 22. Classifying Spring-WS Exceptions at the Client Boundary
 
-`WebServiceTemplate` có thể ném các ngoại lệ khác nhau tùy nguồn lỗi:
+`WebServiceTemplate` throws distinct exceptions depending on the failure source:
 
-- `WebServiceIOException`: lỗi I/O/transport trong một số đường đi.
-- `WebServiceTransportException`: vấn đề HTTP transport/status theo Spring-WS.
-- `SoapFaultClientException`: SOAP Fault được resolver xử lý theo cấu hình.
-- `XmlMappingException`: JAXB/OXM không marshal/unmarshal được.
-- Các exception khác do JAXB, TLS, XML parser hoặc custom client stack.
+- `WebServiceIOException`: I/O/transport errors on several paths.
+- `WebServiceTransportException`: HTTP transport/status errors per Spring-WS.
+- `SoapFaultClientException`: SOAP Fault handled by the configured resolver.
+- `XmlMappingException`: JAXB/OXM marshalling or unmarshalling failure.
+- Other exceptions from JAXB, TLS, XML parsers, or custom client stacks.
 
-Các lớp exception và nguyên nhân lồng nhau có thể khác giữa Spring-WS versions. Vì vậy **không dùng tên exception chung làm nguồn duy nhất để biết timeout xảy ra ở đâu**.
+Exact exception classes and nested causes can differ across Spring-WS versions. **Never rely on a single generic exception class name alone to tell where a timeout occurred.**
 
-### 22.1. Tạo mã phân loại ứng dụng
+### 22.1. Defining Application Failure Codes
 
-Ví dụ phân loại ở client adapter:
+Example classification at the client adapter:
 
 ~~~java
 public enum PartnerCallFailure {
@@ -1346,62 +1346,62 @@ public enum PartnerCallFailure {
 }
 ~~~
 
-Có thể dựa vào:
+Classify using:
 
-- Exception type từ HTTP client hoặc root cause.
-- Phase được instrumentation ghi nhận.
-- Việc đã nhận SOAP Fault hợp lệ hay chưa.
-- Deadline budget còn lại tại thời điểm lỗi.
-- Kết quả kiểm tra contract/QName.
+- HTTP client exception type or root cause.
+- The phase recorded by instrumentation.
+- Whether a valid SOAP Fault was received.
+- Remaining deadline budget at failure time.
+- Contract/QName check outcomes.
 
-Nếu cause chain không đủ để phân biệt một cách chắc chắn, ghi `TRANSPORT_ERROR` hoặc `UNKNOWN` thay vì suy diễn. Không “đoán” lỗi từ message string tùy thuộc locale/version.
+If the cause chain cannot distinguish the phase reliably, record `TRANSPORT_ERROR` or `UNKNOWN` instead of guessing. Never parse locale- or version-dependent exception message text.
 
-### 22.2. Giữ nguyên nguyên nhân gốc
+### 22.2. Preserving Root Causes
 
-Một adapter có thể bọc lỗi:
+An adapter can wrap errors cleanly:
 
 ~~~java
 catch (WebServiceIOException io) {
     throw new PartnerUnavailableException(
-        "Không thể hoàn tất SOAP call",
+        "Unable to complete SOAP call",
         io
     );
 }
 ~~~
 
-`PartnerUnavailableException` là exception của ứng dụng. Luôn giữ `cause` để có thể điều tra nội bộ an toàn. Không trả raw stack trace/certificate details cho caller bên ngoài.
+`PartnerUnavailableException` is an application exception. Always retain `cause` for safe internal diagnostics, while never exposing raw stack traces or certificate details to external callers.
 
-### 22.3. Không retry mọi WebServiceIOException
+### 22.3. Do Not Retry Every `WebServiceIOException`
 
-Một timeout network không luôn chứng minh request chưa được server xử lý. Với operations ghi dữ liệu, cần xem idempotency và trạng thái chưa xác định. Với GET-like SOAP query, retry có thể an toàn hơn nhưng vẫn phải trong deadline và partner quota.
+A network timeout does not prove the server never processed the request. For write operations, enforce idempotency and handle unknown states explicitly. For GET-like SOAP queries, retrying may be safer yet must still stay within deadlines and partner quotas.
 
-## 23. Observability: đo gì để biết timeout đang xảy ra?
+## 23. Observability: What to Measure to Spot Timeouts
 
-Chỉ có một metric `soap_call_duration` là chưa đủ để tìm nguyên nhân.
+A single `soap_call_duration` metric is not enough to pinpoint root causes.
 
-Một dashboard hữu ích có thể theo dõi:
+A useful dashboard tracks:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Operation end-to-end latency p50/p95/p99 | SLA/SLO thật của caller |
-| HTTP attempt latency | Mỗi lần gọi network |
-| Connect duration/timeouts | Vấn đề TCP/route/host |
+| Operation end-to-end latency p50/p95/p99 | True caller-facing SLA/SLO |
+| HTTP attempt latency | Individual network attempt |
+| Connect duration/timeouts | TCP/route/host issues |
 | Pool acquire duration/timeouts | Local saturation |
-| Time to first response byte | Server/proxy có gửi gì chưa |
-| Response body download duration | Body lớn/trickle |
-| JAXB marshal/unmarshal duration | XML mapping CPU/size |
-| WS-Security sign/verify duration | Chi phí crypto/security |
-| Retry attempts/backoff | Lượng thời gian/số requests bổ sung |
-| Deadline exceeded count | Caller budget bị vượt |
-| SOAP Fault by code | Lỗi tầng SOAP, tách transport |
+| Time to first response byte | Whether server/proxy began replying |
+| Response body download duration | Large or trickling bodies |
+| JAXB marshal/unmarshal duration | XML mapping CPU/size overhead |
+| WS-Security sign/verify duration | Cryptographic/security cost |
+| Retry attempts/backoff | Extra time and request amplification |
+| Deadline exceeded count | Caller budget breaches |
+| SOAP Faults by code | SOAP-layer errors separated from transport |
 | TLS handshake/certificate errors | Trust/protocol issues |
-| Active threads/pool leased/pending | Resource pressure |
+| Active threads / pool leased / pending | Resource pressure |
 
-Không phải HTTP sender nào cũng cho tất cả metrics; có thể cần custom instrumentation hoặc OpenTelemetry/HTTP client monitoring tương ứng.
+Not every HTTP sender exposes all metrics out of the box; you may need custom instrumentation or OpenTelemetry/HTTP client monitoring.
 
-### 23.1. Ghi nhận một logical call và nhiều attempts
+### 23.1. Tracking One Logical Call Across Multiple Attempts
 
-Ví dụ:
+Example:
 
 ~~~text
 logical_call_id: 7f0d...
@@ -1416,11 +1416,11 @@ logical_elapsed=2050ms
 logical_outcome=SUCCESS
 ~~~
 
-Tổng logical elapsed gồm request marshaling, attempts, backoff và response handling nên không nhất thiết bằng tổng attempt durations. Thiết kế metric để không báo mỗi retry là một business call mới.
+Total logical elapsed includes marshalling, attempts, backoff, and response handling, so it need not equal the sum of attempt durations. Design metrics so retries are not miscounted as new business calls.
 
-### 23.2. Metric labels tránh cardinality cao
+### 23.2. Avoid High-Cardinality Metric Labels
 
-Dùng các nhãn ổn định:
+Use stable labels:
 
 ~~~text
 partner=order-provider
@@ -1430,11 +1430,11 @@ transport=http
 soap_version=1.1
 ~~~
 
-Không dùng orderId, userId, request UUID, raw certificate fingerprint hoặc nguyên URL chứa query secrets làm nhãn metric. Những dữ liệu này có thể gây cardinality cực lớn và rò rỉ thông tin.
+Never put `orderId`, `userId`, request UUIDs, raw certificate fingerprints, or full URLs containing secret query strings into metric labels. That causes extreme cardinality explosions and leaks sensitive data.
 
-### 23.3. Logging timeout phải nói rõ pha
+### 23.3. Timeout Logs Must Identify the Phase
 
-Ví dụ log có cấu trúc:
+Structured log example:
 
 ~~~text
 partner=order-provider
@@ -1446,116 +1446,113 @@ remaining_budget_ms=1750
 outcome=timeout
 ~~~
 
-Ghi thêm correlation ID được quản lý theo chính sách khi cần, nhưng không log nguyên SOAP request/response hoặc credentials. Với WS-Security, chữ ký, token và certificate materials phải được bảo vệ.
+Add policy-governed correlation IDs as needed, but never log raw SOAP requests/responses or credentials. Under WS-Security, signatures, tokens, and certificate materials must stay protected.
 
-## 24. Kế hoạch triển khai và kiểm thử ở production-like staging
+## 24. Rollout Plan and Production-Like Staging Tests
 
-Đừng bật các timeout cực ngắn chỉ dựa trên local test, vì môi trường staging/production có DNS, TLS, proxy và latency khác.
+Never enable ultra-short timeouts based solely on local tests—staging and production have real DNS, TLS, proxies, and latency profiles.
 
-Một kế hoạch triển khai:
+Rollout plan:
 
-1. **Đọc hợp đồng**: WSDL SOAP 1.1/1.2, endpoint URI, message size, WS-Security, operations có side effect.
-2. **Chọn HTTP sender**: JDK connection hay Apache pooled client phù hợp traffic và dependency.
-3. **Đặt timeout tường minh**: lease, connect, read/response; không dựa vào default.
-4. **Đặt overall budget**: theo SLA/SLO của application và thời gian còn lại từ upstream.
-5. **Thiết kế cancellation**: biết client có thể abort I/O và thu hồi connections khi deadline hết hay không.
-6. **Đặt retry policy**: số lần, backoff, lỗi được retry, idempotency và quota.
-7. **Thiết lập concurrency limits**: pool max, bulkhead/semaphore và rate limit.
-8. **Chạy failure injection**: server treo headers, body nhỏ giọt, pool cạn, TLS fail, SOAP Fault.
-9. **Test SOAP contract**: JAXB, XML namespace, XSD, SOAPAction, WSDL binding và generated client độc lập.
+1. **Read the contract**: WSDL SOAP 1.1/1.2, endpoint URI, message sizes, WS-Security, side-effecting operations.
+2. **Choose the HTTP sender**: JDK connection or Apache pooled client matching traffic and dependencies.
+3. **Set explicit timeouts**: lease, connect, read/response; never rely on defaults.
+4. **Set overall budgets**: aligned with application SLAs/SLOs and upstream remaining time.
+5. **Design cancellation**: know whether the client can abort I/O and reclaim connections when deadlines expire.
+6. **Set retry policies**: max attempts, backoff, retryable errors, idempotency, and quotas.
+7. **Set concurrency caps**: pool max, bulkhead/semaphore, and rate limits.
+8. **Run failure injection**: stalled headers, trickling bodies, pool exhaustion, TLS failures, SOAP Faults.
+9. **Test SOAP contracts**: JAXB, XML namespaces, XSD, `SOAPAction`, WSDL binding, and independent generated clients.
 10. **Load test**: p95/p99, throughput, memory, GC, active threads, pool pressure.
-11. **Rollout có giám sát**: bật cho một tỷ lệ traffic hoặc một nhóm đối tác/operation nếu kiến trúc cho phép.
-12. **Chuẩn bị rollback**: nếu timeout quá ngắn gây false timeout hoặc retry storm.
+11. **Monitored rollout**: enable for a fraction of traffic or specific partner/operation groups where supported.
+12. **Prepare rollback**: in case overly tight timeouts trigger false failures or retry storms.
 
-### 24.1. Môi trường phát triển nhanh có thể che lỗi
+### 24.1. Fast Dev Environments Mask Timeout Bugs
 
-Một SOAP server cùng máy với client có round-trip vài mili giây và không cần TLS thật. Điều đó không đo được latency xuyên vùng mạng, proxy, HSM signing, certificate validation, cold connection hoặc đối tác bị quá tải.
+A SOAP server running on localhost has sub-millisecond round-trips and skips real TLS. It hides cross-region latency, proxies, HSM signing, certificate validation, cold connections, and overloaded partners.
 
-Nên dùng latency injection và production-like certificates/proxy cấu hình an toàn trong staging để phát hiện timeout ngân sách không thực tế.
+Use latency injection alongside safely configured production-like certificates and proxies in staging to catch unrealistic timeout budgets.
 
-### 24.2. Không dùng timeout để che lỗi contract
+### 24.2. Never Mask Contract Errors with Timeout Tweaks
 
-Nếu `marshalSendAndReceive` liên tục báo JAXB unexpected element, tăng read timeout không giải quyết được. Nếu server trả SOAP Fault do SOAPAction sai, tăng connect timeout cũng vô ích. Phân loại lỗi đúng trước khi thay timeout.
+If `marshalSendAndReceive` repeatedly throws JAXB unexpected-element errors, raising read timeout will not help. If the server returns a SOAP Fault due to a wrong `SOAPAction`, raising connect timeout is futile. Classify the error accurately before touching timeouts.
 
-## 25. Bài thực hành: thiết kế budget cho GetOrder và SubmitPayment
+## 25. Hands-On Exercise: Designing Budgets for `GetOrder` and `SubmitPayment`
 
-Giả sử hệ thống có hai operations:
+Suppose a system exposes two operations:
 
-| Operation | Ngữ nghĩa | Mục tiêu thời gian |
+| Operation | Semantics | Time target |
 |---|---|---|
-| `GetOrder` | Truy vấn trạng thái đơn hàng | 3 giây |
-| `SubmitPayment` | Có thể tạo side effect | 5 giây |
+| `GetOrder` | Queries order status | 3 seconds |
+| `SubmitPayment` | May create side effects | 5 seconds |
 
-Bộ phận tích hợp dùng SOAP client Spring-WS, JAXB `ObjectFactory`/`JAXBElement`, `WebServiceTemplate` và HTTPS. Đối tác có giới hạn 30 concurrent calls và yêu cầu SOAP 1.1 với WS-Security Timestamp + Signature.
+The integration uses a Spring-WS SOAP client, JAXB `ObjectFactory`/`JAXBElement`, `WebServiceTemplate`, and HTTPS. The partner caps concurrency at 30 concurrent calls and requires SOAP 1.1 with WS-Security Timestamp + Signature.
 
-### 25.1. Các nhiệm vụ
+### 25.1. Tasks
 
-1. Tạo XSD/WSDL tối thiểu cho request/response hai operations, ghi rõ QName.
-2. Cấu hình `Jaxb2Marshaller` và SOAP message factory đúng binding.
-3. Chọn HTTP sender JDK hay Apache pooled client và giải thích lý do.
-4. Đặt pool max-per-route không vượt chính sách đối tác, có bulkhead/rate limit khi cần.
-5. Chọn lease, connect, read/response timeouts tường minh.
-6. Tạo `DeadlineBudget` một lần tại entry point của mỗi operation.
-7. Viết diagram/timeline gồm JAXB, pool, TCP, TLS, WS-Security, remote server và response parse.
-8. Cho `GetOrder` retry tối đa hai attempts nếu lỗi được phân loại retryable, luôn dùng remaining budget.
-9. Xác định `SubmitPayment` chỉ được retry khi có cơ chế idempotency và policy đối tác rõ.
-10. Test normal SOAP response qua `MockWebServiceServer`.
-11. Test SOAP Fault riêng, không nhầm với network timeout.
-12. Test read timeout bằng HTTP server cố tình không trả headers.
-13. Test trickle response để chứng minh read timeout không bảo đảm tổng deadline.
-14. Test connection pool max=1 với hai calls cạnh tranh.
-15. Test TLS trust failure không làm client tắt certificate validation.
-16. Test caller hết deadline và kiểm tra resource được thu hồi.
-17. Test retry không làm vượt tổng attempts, tổng budget và partner quota.
-18. Đo end-to-end p95/p99 với WS-Security và connection reuse.
-19. Viết dashboard có outcome tags tách lease/connect/read/deadline/SOAP Fault.
-20. Mô tả rollback nếu sau deploy lỗi deadline tăng đột biến.
+1. Author a minimal XSD/WSDL for both request/response pairs with explicit QNames.
+2. Configure `Jaxb2Marshaller` and the SOAP message factory matching the binding.
+3. Choose either the JDK HTTP sender or Apache pooled client and justify your choice.
+4. Set pool max-per-route within partner policy, adding a bulkhead/rate limit where needed.
+5. Choose explicit lease, connect, and read/response timeouts.
+6. Create `DeadlineBudget` once at each operation's entry point.
+7. Draw a diagram/timeline covering JAXB, pool, TCP, TLS, WS-Security, remote server, and response parsing.
+8. Allow `GetOrder` up to two attempts on retryable errors, always bound to remaining budget.
+9. Require `SubmitPayment` retries only with explicit idempotency and partner policy support.
+10. Test normal SOAP responses with `MockWebServiceServer`.
+11. Test SOAP Faults separately, distinct from network timeouts.
+12. Test read timeout using an HTTP server that intentionally withholds headers.
+13. Test a trickle response proving read timeout does not enforce total deadline.
+14. Test a `max=1` connection pool with two competing calls.
+15. Test TLS trust failure without disabling certificate validation.
+16. Test caller deadline expiration and verify resource reclamation.
+17. Test that retries never exceed max attempts, total budget, or partner quota.
+18. Measure end-to-end p95/p99 with WS-Security and connection reuse active.
+19. Build a dashboard with outcome tags separating lease/connect/read/deadline/SOAP Fault.
+20. Document rollback steps if deadline errors spike after deployment.
 
-**Tiêu chí đạt:** Không có timeout vô hạn ngoài chủ đích; tổng budget được theo dõi và ràng buộc bằng transport cancellation phù hợp; không retry operation có side effect một cách mù quáng; có kiểm thử giao thức, lỗi mạng, pool và SOAP Fault; không làm suy yếu TLS/WS-Security.
+**Passing criteria:** no unintended infinite timeouts; total budget tracked and enforced with proper transport cancellation; no blind retries on side-effecting operations; protocol, network, pool, and SOAP Faults all tested; TLS and WS-Security kept intact.
 
-### 25.2. Hai tình huống suy luận
+### 25.2. Two Reasoning Scenarios
 
-**Tình huống A:** Connect timeout 1 giây, read timeout 3 giây, server trả một fragment XML mỗi 2 giây và tổng body mất 20 giây. Vì sao client có thể không timeout ở lần đọc nào nhưng người dùng vẫn đợi 20 giây? Cần thêm cơ chế nào?
+**Scenario A:** Connect timeout is 1 second, read timeout is 3 seconds, and the server drips one XML fragment every 2 seconds so the full body takes 20 seconds. Why does the client never time out on any individual read while the user waits 20 seconds? Which mechanism must be added?
 
-**Tình huống B:** Client gọi `SubmitPayment`, timeout sau 4 giây và không biết server đã xử lý thanh toán hay chưa. Có được retry ngay không? Thiết kế cần bổ sung những dữ liệu/hợp đồng gì để retry an toàn?
+**Scenario B:** The client calls `SubmitPayment`, times out after 4 seconds, and does not know whether the server processed the payment. May it retry immediately? What data/contract additions are required to make retries safe?
 
-## 26. Checklist trước khi đưa timeout vào production
+## 26. Pre-Production Timeout Checklist
 
-- [ ] Có overall budget/SLO cho từng SOAP operation và upstream caller.
-- [ ] Phân biệt connect timeout, read/response timeout và pool lease timeout.
-- [ ] Không cộng connect+read như một tổng deadline bảo đảm.
-- [ ] Có xử lý DNS, proxy, TLS, upload, download và JAXB trong timeline.
-- [ ] `WebServiceTemplate` được gắn đúng `WebServiceMessageSender`.
-- [ ] Dùng đúng API timeout theo Spring-WS/HttpClient version, không trộn HttpClient 4/5.
-- [ ] Không đặt timeout 0/vô hạn ngoài chủ đích và chính sách.
-- [ ] Có connection pool sizing, per-route limit và backpressure.
-- [ ] Budget được tạo một lần, mỗi retry dùng remaining budget.
-- [ ] Retry có max attempts, backoff, timeout budget và idempotency policy.
-- [ ] HTTP client có khả năng cancel/abort và test thu hồi tài nguyên khi quá hạn.
-- [ ] Không coi `Future.get(timeout)` hoặc `orTimeout` là bảo đảm tự đóng socket.
-- [ ] SOAP Fault được phân loại khác HTTP/transport/JAXB errors.
-- [ ] Không retry mọi SOAP Fault hoặc payment operation.
-- [ ] TLS certificate validation và WS-Security vẫn được bảo vệ.
-- [ ] Có test server treo headers, body nhỏ giọt và pool exhaustion.
-- [ ] Có test cancellation, retry storm và concurrency.
-- [ ] Có JAXB/XSD/WSDL/SOAPAction compatibility tests riêng.
-- [ ] Quan sát latency end-to-end p50/p95/p99, attempt times và error phase.
-- [ ] Không log raw SOAP payload, tokens, passwords hoặc secrets.
-- [ ] Có load test production-like và rollout/rollback plan.
+- [ ] Overall budget/SLO defined per SOAP operation and upstream caller.
+- [ ] Connect timeout, read/response timeout, and pool lease timeout clearly separated.
+- [ ] Never sum `connect + read` expecting a guaranteed total deadline.
+- [ ] DNS, proxies, TLS, upload, download, and JAXB accounted for in timelines.
+- [ ] `WebServiceTemplate` explicitly wired to the intended `WebServiceMessageSender`.
+- [ ] Timeout APIs match Spring-WS/HttpClient versions without mixing HttpClient 4 and 5.
+- [ ] No accidental 0/infinite timeouts outside explicit policy.
+- [ ] Connection pool sizing, per-route limits, and backpressure configured.
+- [ ] Budget created once; each retry draws from remaining budget.
+- [ ] Retries enforce max attempts, backoff, timeout budget, and idempotency policy.
+- [ ] HTTP client supports cancel/abort and passes resource-reclamation tests on expiration.
+- [ ] `Future.get(timeout)` or `orTimeout` never mistaken for automatic socket closure.
+- [ ] SOAP Faults classified separately from HTTP/transport/JAXB errors.
+- [ ] Never blindly retry all SOAP Faults or payment operations.
+- [ ] TLS certificate validation and WS-Security remain strictly enforced.
+- [ ] Tests cover stalled headers, trickling bodies, and pool exhaustion.
+- [ ] Tests cover cancellation, retry storms, and concurrency.
+- [ ] Independent JAXB/XSD/WSDL/`SOAPAction` compatibility tests maintained.
+- [ ] End-to-end p50/p95/p99 latency, attempt durations, and error phases monitored.
+- [ ] Raw SOAP payloads, tokens, passwords, and secrets never logged.
+- [ ] Production-like load tests and rollout/rollback plan ready.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-- **Connect timeout** giới hạn giai đoạn kết nối theo HTTP stack; nó không đồng nghĩa DNS/TLS và toàn lời gọi luôn hoàn tất trong thời gian đó.
-- **Read/response timeout** giới hạn một phần hoạt động nhận phản hồi; tùy implementation, body nhỏ giọt vẫn có thể kéo dài tổng thời gian.
-- **Pool acquisition timeout** giới hạn thời gian đợi một connection từ connection pool; nó phát hiện tình trạng bão hòa ở phía client.
-- **Overall deadline** là ngân sách chung cho JAXB, SOAP interceptor, pool, network, TLS, server, response processing và retry.
-- **Các timeout riêng lẻ không tự tạo hard deadline.** Muốn ràng buộc tổng phải có cơ chế chuyển remaining budget xuống transport và hủy I/O khi hết hạn.
-- **Retry không tự động an toàn:** SOAP operation có side effect cần idempotency/reconciliation và budget rõ ràng.
-- **SOAP Fault khác transport timeout**: chỉ khi nhận một SOAP Fault hợp lệ mới có thể đi qua luồng Fault resolver.
-- **Test transport phải đi qua HTTP thật hoặc network simulator**; `MockWebServiceServer` hữu ích cho SOAP contract nhưng không thay test socket timeout.
-- **Security và reliability phải đi cùng nhau:** không tắt TLS/certificate validation hoặc bỏ WS-Security để tránh lỗi timeout.
+- **Connect timeout** bounds the HTTP stack's connection setup phase; it does not mean DNS/TLS and the full call always finish within that window.
+- **Read/response timeout** bounds part of receiving the reply; depending on the implementation, trickling bodies can still stretch total duration.
+- **Pool acquisition timeout** bounds waiting for a connection from the pool, surfacing client-side saturation.
+- **Overall deadline** is the shared budget across JAXB, SOAP interceptors, pool, network, TLS, server, response processing, and retries.
+- **Individual timeouts do not automatically create a hard deadline.** Enforcing total time requires passing remaining budget down to transport and cancelling I/O on expiration.
+- **Retries are not automatically safe:** side-effecting SOAP operations need idempotency/reconciliation and explicit budgets.
+- **SOAP Faults differ from transport timeouts:** only a valid received SOAP Fault enters the Fault resolver flow.
+- **Transport tests must go through real HTTP or network simulators**; `MockWebServiceServer` validates SOAP contracts, not socket timeouts.
+- **Security and reliability go together:** never disable TLS/certificate validation or drop WS-Security to avoid timeout failures.
 
-**Câu hỏi tự kiểm tra:** Một SOAP client dùng `WebServiceTemplate` và `HttpUrlConnectionMessageSender` với connect timeout 2 giây, read timeout 4 giây. Caller có SLO tổng 5 giây nhưng một server trả response từng đoạn cách nhau 3 giây khiến `marshalSendAndReceive` mất 18 giây. Hãy giải thích vì sao hai timeout chưa bảo đảm SLO, phân biệt read timeout và overall deadline, đề xuất cách áp dụng remaining budget/cancellation, và nêu ba kiểm thử để chứng minh giải pháp không để lại socket hoặc thread bị giữ lâu sau khi caller hết thời gian.
-
-
-
+**Self-check question:** A SOAP client uses `WebServiceTemplate` and `HttpUrlConnectionMessageSender` with a 2-second connect timeout and a 4-second read timeout. The caller's overall SLO is 5 seconds, yet a server returns response chunks 3 seconds apart so `marshalSendAndReceive` takes 18 seconds. Explain why the two timeouts failed to protect the SLO, distinguish read timeout from overall deadline, propose how to enforce remaining budget/cancellation, and list three tests proving your solution does not leave sockets or threads pinned after the caller expires.

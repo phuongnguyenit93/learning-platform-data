@@ -1,37 +1,37 @@
-# Đánh giá ảnh hưởng của collation tới so sánh và sắp xếp
+# Evaluating the Impact of Collation on Comparison and Sorting
 
-> **Chương:** Số và văn bản  
-> **Ngữ cảnh:** Ứng dụng Java sử dụng JDBC để đọc, ghi và truy vấn văn bản trong cơ sở dữ liệu quan hệ.
+> **Chapter:** Numbers and Text  
+> **Context:** Java applications using JDBC to read, write, and query text in a relational database.
 
-Khi tìm một khách hàng tên `Lan`, ứng dụng có nên trả về cả `lan` và `Lán` không? Khi sắp xếp danh sách họ tên tiếng Việt, `Đ` đứng ở đâu? Hai chuỗi nhìn giống nhau có được coi là trùng khi đặt ràng buộc `UNIQUE` không? Những câu hỏi này không thể được giải quyết chỉ bằng `PreparedStatement.setString()` hay kiểu cột `VARCHAR`: kết quả còn phụ thuộc vào **collation** mà hệ quản trị cơ sở dữ liệu áp dụng.
+When searching for a customer named `Lan`, should the application also return `lan` and `Lán`? When sorting a list of Vietnamese names, where does `Đ` appear? Are two visually similar strings considered duplicates under a `UNIQUE` constraint? These questions cannot be answered by `PreparedStatement.setString()` or a `VARCHAR` column type alone: the outcome also depends on the **collation** applied by the database management system.
 
-Bài học tập trung vào cách nhận diện, kiểm chứng và đánh giá tác động của collation đến phép so sánh, thứ tự sắp xếp, tính duy nhất và hiệu năng truy vấn JDBC. Ví dụ SQL chính sử dụng **MySQL 8.0+** để có kết quả quan sát được; tên collation và một số hành vi không thể bê nguyên sang PostgreSQL, SQL Server hoặc hệ quản trị khác.
+This lesson focuses on identifying, verifying, and evaluating the impact of collation on comparisons, sort order, uniqueness, and JDBC query performance. The primary SQL examples use **MySQL 8.0+** so results can be observed directly; collation names and certain behaviors cannot be copied verbatim to PostgreSQL, SQL Server, or other DBMSs.
 
-## 1. Collation quyết định điều gì?
+## 1. What Does Collation Determine?
 
-**Collation** là tập quy tắc mà cơ sở dữ liệu dùng để so sánh và xác định thứ tự của các chuỗi ký tự. Tùy hệ quản trị, collation có thể xét đến:
+**Collation** is the set of rules a database uses to compare and order character strings. Depending on the DBMS, collation may consider:
 
-- **Ngôn ngữ/vùng (locale):** quy tắc sắp xếp chữ cái của tiếng Việt hoặc một ngôn ngữ cụ thể.
-- **Chữ hoa và chữ thường:** `Lan` và `lan` có được xem là tương đương hay không (*case sensitivity*).
-- **Dấu phụ:** `Lan` và `Lán` có được xem là tương đương hay không (*accent sensitivity*).
-- **Mức độ so sánh:** có phân biệt các biến thể ký tự, ký hiệu hoặc dạng biểu diễn Unicode hay không, tùy bộ quy tắc.
-- **Đặc điểm riêng của hệ quản trị:** xử lý khoảng trắng cuối chuỗi, ký tự kết hợp, phiên bản thuật toán Unicode và các quy tắc bổ sung.
+- **Locale/language:** alphabetical ordering rules for Vietnamese or a specific language.
+- **Letter case:** whether `Lan` and `lan` are treated as equivalent (*case sensitivity*).
+- **Diacritics:** whether `Lan` and `Lán` are treated as equivalent (*accent sensitivity*).
+- **Comparison level:** whether character variants, symbols, or Unicode representations are distinguished, depending on the rule set.
+- **DBMS-specific traits:** handling of trailing spaces, combining characters, Unicode algorithm versions, and additional rules.
 
-Phân biệt ba khái niệm dễ bị nhầm:
+Distinguish three easily confused concepts:
 
-| Khái niệm | Chức năng | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| **Character set/encoding** | Biểu diễn và lưu ký tự thành dữ liệu; quyết định tập ký tự có thể lưu | `utf8mb4` trong MySQL |
-| **Collation** | Quyết định hai giá trị văn bản được so sánh và sắp xếp ra sao | `utf8mb4_0900_ai_ci` |
-| **Kiểu dữ liệu** | Quy định dạng giá trị và những giới hạn của cột | `VARCHAR(100)`, `TEXT` |
+| **Character set/encoding** | Represents and stores characters as data; determines which character repertoire can be stored | `utf8mb4` in MySQL |
+| **Collation** | Determines how two text values are compared and sorted | `utf8mb4_0900_ai_ci` |
+| **Data type** | Defines value format and column limits | `VARCHAR(100)`, `TEXT` |
 
-Hai cột cùng dùng Unicode và `VARCHAR(100)` vẫn có thể cho kết quả `WHERE`, `ORDER BY` hoặc `UNIQUE` khác nhau nếu collation khác nhau. Ngược lại, việc truyền tham số đúng qua JDBC không tự chọn quy tắc so sánh mới cho cột.
+Two columns both using Unicode and `VARCHAR(100)` can still produce different `WHERE`, `ORDER BY`, or `UNIQUE` results if their collations differ. Conversely, passing parameters properly through JDBC does not automatically pick a new comparison rule for a column.
 
-Trong MySQL, hậu tố thường gặp là `ci` (*case-insensitive*), `cs` (*case-sensitive*), `ai` (*accent-insensitive*) và `as` (*accent-sensitive*). Ví dụ `utf8mb4_0900_ai_ci` không phân biệt dấu và chữ hoa/thường theo quy tắc của nó; `utf8mb4_0900_as_cs` phân biệt cả hai. Các ký hiệu này **không phải tên hay quy ước collation chung của mọi DBMS**.
+In MySQL, common suffixes are `ci` (*case-insensitive*), `cs` (*case-sensitive*), `ai` (*accent-insensitive*), and `as` (*accent-sensitive*). For example, `utf8mb4_0900_ai_ci` ignores accents and case according to its rules; `utf8mb4_0900_as_cs` distinguishes both. These suffixes **are not universal collation names or conventions across all DBMSs**.
 
-## 2. Một bộ dữ liệu để đo tác động
+## 2. A Dataset to Measure the Impact
 
-Để tránh kết luận dựa trên cảm giác về thứ tự chữ cái, hãy chạy cùng một bộ dữ liệu dưới các quy tắc khác nhau. Ví dụ sau dành cho MySQL 8.0+:
+To avoid guessing alphabetical ordering by intuition, run the same dataset under different rules. The following example targets MySQL 8.0+:
 
 ```sql
 CREATE TABLE contacts (
@@ -51,21 +51,21 @@ INSERT INTO contacts (id, display_name) VALUES
     (6, 'mai');
 ```
 
-Cột `display_name` sử dụng `utf8mb4_0900_ai_ci` và có chỉ mục để so sánh chi phí truy vấn về sau. Dữ liệu có cả trường hợp khác chữ hoa/thường và trường hợp khác dấu. Hãy giữ các hàng này khi thực hiện những truy vấn tiếp theo.
+The `display_name` column uses `utf8mb4_0900_ai_ci` and has an index to compare query cost later. The data includes both case variations and accent variations. Keep these rows when running the following queries.
 
-### 2.1. So sánh bằng (`=`)
+### 2.1. Equality Comparison (`=`)
 
 ```sql
--- Theo collation mặc định của cột: không phân biệt hoa/thường và dấu.
+-- Using the column's default collation: case- and accent-insensitive.
 SELECT id, display_name
 FROM contacts
 WHERE display_name = 'lan'
 ORDER BY id;
 ```
 
-Với collation của bảng mẫu, kết quả gồm các hàng `1: Lan`, `2: lan` và `3: Lán`. Cả ba đều được coi là tương đương với chuỗi tìm kiếm `lan` **trong phép so sánh SQL này**. Điều đó không có nghĩa dữ liệu gốc bị biến đổi: `ResultSet.getString("display_name")` vẫn đọc từng chuỗi như đã lưu.
+With the sample table's collation, the result returns rows `1: Lan`, `2: lan`, and `3: Lán`. All three are treated as equivalent to the search string `lan` **in this SQL comparison**. That does not mean the original data was altered: `ResultSet.getString("display_name")` still reads each string exactly as stored.
 
-Thay đổi collation tại **biểu thức truy vấn**, giữ nguyên dữ liệu:
+Changing collation on the **query expression** while keeping the data unchanged:
 
 ```sql
 SELECT id, display_name
@@ -74,17 +74,17 @@ WHERE display_name COLLATE utf8mb4_0900_as_cs = 'lan'
 ORDER BY id;
 ```
 
-Kết quả chỉ còn `2: lan`, bởi phép so sánh giờ phân biệt chữ hoa/thường và dấu. Bài kiểm chứng này cho thấy collation ảnh hưởng trực tiếp đến số bản ghi mà DAO/repository JDBC lấy về dù tham số truy vấn giữ nguyên.
+The result now contains only `2: lan`, because the comparison is now case- and accent-sensitive. This test shows that collation directly affects how many records a JDBC DAO/repository retrieves even when the query parameter stays identical.
 
-| So sánh với `'lan'` | `utf8mb4_0900_ai_ci` | `utf8mb4_0900_as_cs` |
+| Compared to `'lan'` | `utf8mb4_0900_ai_ci` | `utf8mb4_0900_as_cs` |
 |---|---|---|
-| `'Lan'` | Bằng | Khác |
-| `'lan'` | Bằng | Bằng |
-| `'Lán'` | Bằng | Khác |
+| `'Lan'` | Equal | Different |
+| `'lan'` | Equal | Equal |
+| `'Lán'` | Equal | Different |
 
-**Không đồng nhất so sánh theo ngôn ngữ với so sánh mã ký tự.** Nếu yêu cầu nghiệp vụ là tìm kiếm thân thiện với người dùng, collation không phân biệt dấu có thể phù hợp. Nếu cần phân biệt chính xác mã định danh hoặc nội dung có ý nghĩa pháp lý, phải chọn cơ chế so khớp chặt chẽ tương ứng với yêu cầu, không mặc định rằng chữ trông tương tự là cùng một giá trị.
+**Do not equate linguistic comparison with character-code comparison.** If the business requirement is user-friendly search, an accent-insensitive collation may fit. If you must strictly distinguish identifiers or legally significant text, choose a strict matching mechanism matching the requirement, rather than assuming similar-looking letters are identical values.
 
-### 2.2. Sắp xếp (`ORDER BY`) và các nhóm đồng hạng
+### 2.2. Sorting (`ORDER BY`) and Tied Groups
 
 ```sql
 SELECT id, display_name
@@ -92,9 +92,9 @@ FROM contacts
 ORDER BY display_name, id;
 ```
 
-`ORDER BY display_name` dùng quy tắc của collation trên cột. Vì `Lan`, `lan` và `Lán` tương đương ở mức so sánh đang dùng, **chỉ sắp xếp theo `display_name` không quy định thứ tự giữa ba hàng này**. Thêm `id` làm khóa phụ để kết quả ổn định trong nhóm đồng hạng, đặc biệt quan trọng khi dùng `LIMIT`/`OFFSET` hoặc phân trang.
+`ORDER BY display_name` uses the column's collation rules. Because `Lan`, `lan`, and `Lán` compare equal under the active comparison level, **sorting solely by `display_name` does not define the order among those three rows**. Adding `id` as a tie-breaker keeps results deterministic within tied groups, which is especially important when using `LIMIT`/`OFFSET` or pagination.
 
-Để thấy thứ tự thay đổi khi yêu cầu phân biệt dấu và hoa/thường:
+To see the order change when accent and case sensitivity are required:
 
 ```sql
 SELECT id, display_name
@@ -102,37 +102,37 @@ FROM contacts
 ORDER BY display_name COLLATE utf8mb4_0900_as_cs, id;
 ```
 
-Thứ tự cụ thể giữa các ký tự phải được kiểm tra trên **collation, phiên bản và dữ liệu thực tế**. Không được mặc định mọi collation Unicode đều xếp chữ cái tiếng Việt theo cùng một thứ tự; một collation đa ngôn ngữ không thay thế được quy tắc sắp xếp tiếng Việt nếu sản phẩm yêu cầu thứ tự từ điển tiếng Việt.
+The specific order among characters must be verified against **the actual collation, version, and data**. Never assume all Unicode collations sort Vietnamese letters in the same order; a generic multilingual collation does not replace Vietnamese collation rules if a product requires Vietnamese dictionary order.
 
-Điểm cần phân biệt: điều kiện `WHERE` quyết định *những hàng nào* khớp, còn `ORDER BY` quyết định *thứ tự những hàng đã chọn*. Một truy vấn có thể dùng hai collation khác nhau cho hai mục đích, nhưng cần chủ ý và kiểm tra tác động tới chỉ mục.
+Point to distinguish: the `WHERE` clause decides *which rows* match, whereas `ORDER BY` decides *the order of the selected rows*. A query can use two different collations for those two purposes, but this must be intentional and checked for index impact.
 
-### 2.3. `LIKE`, `DISTINCT`, `GROUP BY` và `UNIQUE`
+### 2.3. `LIKE`, `DISTINCT`, `GROUP BY`, and `UNIQUE`
 
-Collation còn chi phối nhiều thao tác liên quan tới tính tương đương văn bản, với chi tiết khác nhau giữa DBMS và phiên bản:
+Collation also governs several operations tied to text equivalence, with details varying across DBMSs and versions:
 
 ```sql
--- MySQL 8.0+ với collation của bảng mẫu:
+-- MySQL 8.0+ with the sample table's collation:
 SELECT id, display_name
 FROM contacts
 WHERE display_name LIKE 'la%'
 ORDER BY id;
 
--- Ba cách viết tương đương chỉ tính là một giá trị DISTINCT.
+-- Three equivalent spellings count as only one DISTINCT value.
 SELECT COUNT(DISTINCT display_name) AS distinct_names
 FROM contacts
 WHERE id IN (1, 2, 3);
 -- distinct_names = 1
 
--- Đếm các biến thể được xem là khớp cùng một tên.
+-- Count variants treated as matching the same name.
 SELECT COUNT(*) AS matching_rows
 FROM contacts
 WHERE display_name = 'lan';
 -- matching_rows = 3
 ```
 
-`GROUP BY display_name` cũng có thể gộp các biến thể theo quy tắc tương đương của collation. Nếu hiển thị một giá trị đại diện cho nhóm, cần quy định cách chọn đại diện, thay vì giả định tên hiển thị nào sẽ được trả về. Với `LIKE`, khả năng phân biệt hoa/thường và dấu phụ phụ thuộc vào DBMS/collation; đừng suy diễn hành vi của MySQL sang PostgreSQL hay SQL Server.
+`GROUP BY display_name` can also group variants under the collation's equivalence rules. If displaying a representative value for each group, define how that representative is selected rather than assuming which display name will be returned. For `LIKE`, case and accent sensitivity depend on the DBMS/collation; do not extrapolate MySQL behavior to PostgreSQL or SQL Server.
 
-Một cột có ràng buộc duy nhất còn mang ý nghĩa nghiệp vụ:
+A column with a unique constraint also carries business semantics:
 
 ```sql
 CREATE TABLE contact_aliases (
@@ -142,17 +142,17 @@ CREATE TABLE contact_aliases (
 );
 
 INSERT INTO contact_aliases (alias) VALUES ('Lan');
--- Lệnh tiếp theo vi phạm UNIQUE vì 'lan' tương đương 'Lan'.
+-- The next statement violates UNIQUE because 'lan' is equivalent to 'Lan'.
 INSERT INTO contact_aliases (alias) VALUES ('lan');
 ```
 
-Hai tên hiển thị khác nhau có thể bị chặn bởi `UNIQUE` nếu collation coi chúng bằng nhau. Ngược lại, chọn collation phân biệt hơn có thể cho phép tạo hai giá trị mà người dùng coi là cùng tên. Khi đổi collation trên cột đã có dữ liệu, phải kiểm tra **xung đột giá trị duy nhất** trước khi sửa schema.
+Two distinct display names can be blocked by `UNIQUE` if the collation treats them as equal. Conversely, choosing a more sensitive collation can allow creating two values that users consider the same name. When changing collation on a column that already contains data, check for **unique value conflicts** before modifying the schema.
 
-## 3. Kiểm tra collation đang được áp dụng
+## 3. Inspecting the Active Collation
 
-Không nên suy đoán từ cấu hình hệ điều hành, ngôn ngữ Java hay tên bảng. Collation có thể được khai báo ở mức database, bảng, cột hoặc biểu thức; cơ chế kế thừa và ưu tiên phụ thuộc DBMS.
+Do not guess from OS settings, Java locale, or table names. Collation can be declared at the database, table, column, or expression level; inheritance and precedence rules depend on the DBMS.
 
-Với MySQL, kiểm tra cấu hình cột và thông tin của phiên làm việc:
+In MySQL, inspect column configuration and session settings:
 
 ```sql
 SHOW FULL COLUMNS FROM contacts;
@@ -167,26 +167,26 @@ SELECT @@collation_connection AS connection_collation,
        @@character_set_connection AS connection_charset;
 ```
 
-Collation của **cột** là điều cần kiểm tra trước cho ví dụ `WHERE display_name = ?`; collation của **kết nối** cũng cần biết vì nó liên quan tới chuỗi literal và biểu thức được gửi vào SQL. Khi SQL kết hợp hai biểu thức có collation khác nhau, DBMS có quy tắc xác định collation nào thắng hoặc có thể báo xung đột. Không giả định collation của kết nối sẽ ghi đè collation đã khai báo trên cột.
+The **column** collation is the first thing to check for `WHERE display_name = ?`; **connection** collation is also worth knowing because it applies to string literals and expressions sent in SQL. When SQL combines two expressions with different collations, the DBMS has rules deciding which collation wins or may report a conflict. Do not assume connection collation overrides the collation declared on a column.
 
-Ở những hệ quản trị khác:
+In other DBMSs:
 
-| Hệ quản trị | Hướng kiểm tra/cấu hình | Lưu ý khi chuyển SQL |
+| DBMS | Inspection/Configuration Approach | Portability Notes |
 |---|---|---|
-| MySQL 8.0+ | `SHOW FULL COLUMNS`, `information_schema.COLUMNS`, `COLLATE` | Dùng tên như `utf8mb4_0900_ai_ci`, `utf8mb4_0900_as_cs`. |
-| PostgreSQL | Thông tin collation trong catalog và định nghĩa cột; có collation do `libc` hoặc ICU cung cấp | Tên, phiên bản ICU và thuộc tính *deterministic* ảnh hưởng hành vi; không có hậu tố `_ai_ci` kiểu MySQL. |
-| SQL Server | `sys.columns`, `sys.types`, `COLLATIONPROPERTY`, `COLLATE` | Nhiều tên collation chứa `CI`/`CS`, `AI`/`AS`, nhưng là tên và quy tắc của SQL Server. |
+| MySQL 8.0+ | `SHOW FULL COLUMNS`, `information_schema.COLUMNS`, `COLLATE` | Uses names like `utf8mb4_0900_ai_ci`, `utf8mb4_0900_as_cs`. |
+| PostgreSQL | Collation metadata in catalogs and column definitions; supports `libc` or ICU collations | Names, ICU versions, and *deterministic* properties affect behavior; no MySQL-style `_ai_ci` suffixes. |
+| SQL Server | `sys.columns`, `sys.types`, `COLLATIONPROPERTY`, `COLLATE` | Many collation names contain `CI`/`CS`, `AI`/`AS`, but follow SQL Server naming and rules. |
 
-Không dùng `COLLATE` của một DBMS làm SQL đa nền tảng. Nếu sản phẩm hỗ trợ nhiều cơ sở dữ liệu, cần adapter hoặc SQL dialect cùng bộ kiểm thử tương thích riêng.
+Do not use one DBMS's `COLLATE` clause as cross-platform SQL. If a product supports multiple databases, it needs an adapter or SQL dialect along with dedicated compatibility tests.
 
-## 4. Tác động tới truy vấn JDBC
+## 4. Impact on JDBC Queries
 
-JDBC cung cấp API chuẩn để kết nối, gửi SQL và đọc kết quả. **Bộ máy SQL của database** thực thi so sánh chuỗi theo collation đã xác định; `PreparedStatement` không tự biến phép `=` thành so khớp nhị phân, cũng không áp dụng `java.text.Collator` lên hàng trong bảng.
+JDBC provides standard APIs to connect, send SQL, and read results. **The database SQL engine** performs string comparisons using the configured collation; `PreparedStatement` neither turns `=` into a binary match nor applies `java.text.Collator` to table rows.
 
-Ví dụ truy vấn có tham số và sắp xếp ổn định:
+Example parameterized query with deterministic ordering:
 
 ```java
-// Giả sử dataSource đã được cấu hình cho MySQL 8.0+ và bảng contacts.
+// Assume dataSource is configured for MySQL 8.0+ and the contacts table.
 String inputName = "lan";
 String sql = """
     SELECT id, display_name
@@ -210,9 +210,9 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Với bảng mẫu, câu lệnh này trả về ba biến thể của `lan`. `setString(1, inputName)` có hai vai trò quan trọng: truyền giá trị đúng kiểu và tránh nối trực tiếp dữ liệu người dùng vào câu SQL. Tuy nhiên, **tham số bind chỉ biểu diễn giá trị**, không lựa chọn collation hay thay đổi đặc điểm của cột.
+With the sample table, this query returns three variants of `lan`. `setString(1, inputName)` serves two key purposes: binding the value with the proper type and avoiding direct concatenation of user input into SQL. However, **a bound parameter only represents a value**; it does not select a collation or change column characteristics.
 
-Nếu giao diện cho phép chọn chế độ so khớp, hãy ánh xạ một enum đáng tin cậy sang **danh sách cố định** các tên collation; không chèn chuỗi tên collation do người dùng nhập:
+If the UI allows choosing a matching mode, map a trusted enum to a **fixed allowlist** of collation names; never interpolate a user-supplied collation string:
 
 ```java
 enum SearchMode { FRIENDLY, STRICT }
@@ -239,23 +239,23 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đây là ví dụ **SQL riêng cho MySQL**. Không dùng `?` để thay thế tên collation: placeholder trong `PreparedStatement` dùng cho **giá trị**, không dùng cho tên cột, từ khóa SQL hoặc cú pháp chọn collation. Nếu chỉ có một chính sách so sánh cho ứng dụng, thường đơn giản và ổn định hơn khi định nghĩa đúng collation ngay tại schema.
+This is a **MySQL-specific SQL** example. Do not use `?` in place of a collation name: placeholders in `PreparedStatement` are for **values**, not column names, SQL keywords, or collation syntax. If the application only needs one comparison policy, it is usually simpler and more stable to define the right collation directly in the schema.
 
-### Phân trang và sắp xếp trong Java
+### Pagination and Sorting in Java
 
-Giả sử Java đọc 20 hàng từ câu SQL `LIMIT 20`, sau đó gọi `Collator.getInstance(Locale.forLanguageTag("vi-VN"))` để sắp xếp danh sách. Kết quả này **không bảo đảm** là 20 hàng đầu tiên theo thứ tự tiếng Việt mong muốn của toàn bộ bảng: database đã chọn trang trước khi Java sắp xếp. Ngoài ra, `java.text.Collator` và collation của DBMS có thể dùng phiên bản hoặc quy tắc khác nhau.
+Suppose Java reads 20 rows from an SQL `LIMIT 20` query and then calls `Collator.getInstance(Locale.forLanguageTag("vi-VN"))` to sort the list. This result **is not guaranteed** to be the first 20 rows in the desired Vietnamese order across the entire table: the database already selected the page before Java sorted. In addition, `java.text.Collator` and the DBMS collation may use different versions or rules.
 
-Với phân trang ở database, hãy dùng `ORDER BY` có collation phù hợp và một khóa phụ duy nhất, ví dụ `ORDER BY display_name, id`. Nếu cần quy tắc thứ tự giống nhau giữa màn hình, báo cáo và tác vụ nền, hãy thống nhất một nguồn quy tắc và kiểm thử bằng cùng tập dữ liệu; tránh để mỗi lớp tự sắp xếp theo một định nghĩa khác nhau.
+For database-side pagination, use `ORDER BY` with an appropriate collation and a unique tie-breaker key, such as `ORDER BY display_name, id`. If identical ordering rules are needed across screens, reports, and background jobs, align on a single source of rules and test with the same dataset; avoid letting each layer sort by a different definition.
 
-## 5. Unicode, chuẩn hóa và những trường hợp dễ gây lỗi
+## 5. Unicode, Normalization, and Error-Prone Edge Cases
 
-Một ký tự hiển thị có thể có nhiều dạng biểu diễn Unicode. Chẳng hạn `á` có thể là ký tự dựng sẵn `U+00E1`, hoặc là `a` (`U+0061`) theo sau bởi dấu sắc kết hợp (`U+0301`). Hai chuỗi trông giống nhau nhưng dãy code point khác nhau:
+A visible character can have multiple Unicode representations. For example, `á` can be the precomposed character `U+00E1`, or `a` (`U+0061`) followed by a combining acute accent (`U+0301`). The two strings look identical yet have different code-point sequences:
 
 ```java
 import java.text.Normalizer;
 
-String composed = "\u00E1";       // á: một code point
-String decomposed = "a\u0301";   // a + dấu sắc kết hợp
+String composed = "\u00E1";       // á: one code point
+String decomposed = "a\u0301";   // a + combining acute accent
 
 System.out.println(composed.equals(decomposed)); // false
 System.out.println(
@@ -264,17 +264,17 @@ System.out.println(
 ); // true
 ```
 
-`String.equals()` của Java không phải phép so sánh SQL theo collation. Một số collation xử lý hai dạng Unicode là tương đương, trong khi những collation hoặc phép so sánh byte khác có thể phân biệt. **Chuẩn hóa NFC** đầu vào có thể giúp giảm các dạng biểu diễn khác nhau trong lưu trữ, nhưng không thay thế quyết định chính sách dấu, chữ hoa/thường và thứ tự sắp xếp.
+Java's `String.equals()` is not a collation-based SQL comparison. Some collations treat the two Unicode forms as equivalent, while other collations or byte comparisons may distinguish them. **NFC normalization** on input can reduce differing representations in storage, though it does not replace policy decisions on accents, case, and sort order.
 
-Khi kiểm thử dữ liệu tiếng Việt, nên có trường hợp `Đ`/`D`, các dấu thanh và dấu nguyên âm (`a`, `ă`, `â`), chữ hoa/thường, khoảng trắng cuối và chuỗi Unicode ở dạng dựng sẵn/kết hợp. Đừng suy đoán `Đ` có tương đương `D` hay không chỉ từ tên collation chứa `_ai`: kết quả phải được đo trên collation thực tế. Đặc biệt, quy tắc khoảng trắng cuối có thể khác nhau giữa bộ collation, kiểu dữ liệu và DBMS.
+When testing Vietnamese data, include cases for `Đ`/`D`, tone marks and vowel diacritics (`a`, `ă`, `â`), uppercase/lowercase, trailing spaces, and precomposed/decomposed Unicode strings. Do not guess whether `Đ` equals `D` simply because a collation name contains `_ai`: results must be measured on the actual collation. In particular, trailing-space handling can vary across collations, data types, and DBMSs.
 
-Không dùng `String.compareTo()` để mô phỏng kết quả `ORDER BY` của database: phương thức này so sánh theo đơn vị mã UTF-16, không phải thứ tự từ điển theo locale. `String.equalsIgnoreCase()` cũng không phải bản sao của collation không phân biệt chữ hoa/thường trong SQL.
+Do not use `String.compareTo()` to mimic database `ORDER BY` results: it compares by UTF-16 code units, not locale dictionary order. Nor is `String.equalsIgnoreCase()` a mirror of case-insensitive SQL collations.
 
-## 6. Ảnh hưởng đến chỉ mục và hiệu năng
+## 6. Impact on Indexes and Performance
 
-Một chỉ mục trên cột văn bản lưu khóa phù hợp với quy tắc so sánh/sắp xếp của chỉ mục và hệ quản trị. Khi `WHERE` hoặc `ORDER BY` dùng quy tắc khác với quy tắc của chỉ mục, bộ tối ưu **có thể** không tận dụng được các thao tác tìm kiếm theo phạm vi hoặc thứ tự sẵn có, từ đó cần xử lý thêm. Mức độ ảnh hưởng phụ thuộc dữ liệu, kế hoạch truy vấn, phiên bản DBMS và cách biểu thức được viết.
+An index on a text column stores keys matching the comparison/sorting rules of the index and DBMS. When `WHERE` or `ORDER BY` uses a rule different from the index's rule, the optimizer **may** be unable to leverage index range scans or existing index order, requiring extra processing. The degree of impact depends on the data, query plan, DBMS version, and how the expression is written.
 
-So sánh hai kế hoạch trong MySQL:
+Compare two plans in MySQL:
 
 ```sql
 EXPLAIN
@@ -290,42 +290,42 @@ WHERE display_name COLLATE utf8mb4_0900_as_cs = 'lan'
 ORDER BY display_name COLLATE utf8mb4_0900_as_cs, id;
 ```
 
-Trong bảng ví dụ chỉ có sáu hàng, optimizer có thể chọn quét bảng cho cả hai câu truy vấn; điều đó **không đủ** để kết luận chỉ mục không có tác dụng. Với dữ liệu đại diện cho môi trường thật, hãy đối chiếu `type`, `key`, số hàng ước lượng và thông tin sắp xếp trong `EXPLAIN`; khi cần, đo thời gian thực thi, lượng dữ liệu đọc và chi phí sắp xếp.
+In an example table with only six rows, the optimizer may choose a full table scan for both queries; that **is not enough** to conclude an index has no effect. With data representative of production, compare `type`, `key`, estimated rows, and sorting details in `EXPLAIN`; when needed, measure execution time, rows read, and sort cost.
 
-Những câu hỏi cần đặt ra khi đánh giá:
+Questions to ask during evaluation:
 
-1. Collation của cột và của biểu thức truy vấn có trùng nhau không?
-2. Điều kiện có dùng được chỉ mục trên cột trực tiếp, hay đã bọc cột trong hàm/ép kiểu/chuyển collation làm thay đổi khả năng tối ưu?
-3. Truy vấn có `ORDER BY` và phân trang hay không? Có cần khóa phụ duy nhất để giữ thứ tự ổn định không?
-4. So khớp không phân biệt dấu/hoa thường có khiến nhiều hàng cùng khớp hơn, làm tăng số hàng phải xử lý không?
-5. Các phép so sánh lặp lại trong `JOIN`, `GROUP BY`, `DISTINCT` và kiểm tra `UNIQUE` chịu tác động gì?
+1. Do the column's collation and the query expression's collation match?
+2. Can the predicate use the index on the column directly, or is the column wrapped in a function, cast, or collation switch that changes optimization eligibility?
+3. Does the query use `ORDER BY` and pagination? Is a unique tie-breaker key needed to keep ordering stable?
+4. Does accent-/case-insensitive matching cause more rows to match, increasing the volume of rows to process?
+5. How are repeated comparisons in `JOIN`, `GROUP BY`, `DISTINCT`, and `UNIQUE` checks affected?
 
-Nếu ứng dụng thường xuyên cần hai kiểu tra cứu có ngữ nghĩa khác nhau, có thể cân nhắc khóa tìm kiếm được chuẩn hóa, cột phát sinh, chỉ mục riêng hoặc chức năng index phù hợp của DBMS. Không tự động dùng `LOWER(column) = LOWER(?)` hay ép `COLLATE` cho mọi truy vấn: những thay đổi đó có thể làm lệch ngữ nghĩa dấu tiếng Việt và khả năng dùng index. Cần kiểm thử bằng `EXPLAIN` và dữ liệu thực tế trước khi quyết định.
+If an application frequently needs two lookup modes with different semantics, consider normalized search keys, generated columns, dedicated indexes, or DBMS-appropriate functional indexes. Do not blindly apply `LOWER(column) = LOWER(?)` or force `COLLATE` on every query: such changes can skew Vietnamese diacritic semantics and index usage. Test with `EXPLAIN` and realistic data before deciding.
 
-## 7. Quy trình đánh giá trước khi chọn hoặc đổi collation
+## 7. Evaluation Process Before Choosing or Changing Collation
 
-Một quyết định collation nên đi từ yêu cầu người dùng đến bằng chứng trên dữ liệu, rồi mới đến thay đổi schema.
+A collation decision should move from user requirements to empirical evidence on data, and only then to schema changes.
 
-| Bước | Thao tác | Kết quả cần xác nhận |
+| Step | Action | What to Confirm |
 |---|---|---|
-| 1. Định nghĩa ngữ nghĩa | Hỏi rõ tên người, từ khóa, mã định danh, khóa duy nhất có cần phân biệt dấu/hoa thường không | Bộ quy tắc nghiệp vụ, không chỉ tên collation |
-| 2. Kiểm tra môi trường | Xác định DBMS, phiên bản, collation cột/kết nối và khả năng hỗ trợ locale | SQL thử nghiệm phản ánh đúng môi trường chạy |
-| 3. Tạo bộ dữ liệu biên | Dùng biến thể hoa/thường, dấu tiếng Việt, `Đ`/`D`, Unicode NFC/NFD, khoảng trắng | Danh sách các cặp phải bằng/khác theo yêu cầu |
-| 4. So sánh kết quả | Chạy `=`, `LIKE`, `ORDER BY`, `DISTINCT`, `GROUP BY`, kiểm tra `UNIQUE` | Không có kết quả ghép hoặc phân tách sai về nghiệp vụ |
-| 5. Kiểm tra JDBC | Dùng tham số `?`, đọc lại nguyên văn qua `ResultSet`, thử phân trang | Hành vi dữ liệu ổn định từ SQL đến Java |
-| 6. Đo hiệu năng | So sánh kế hoạch `EXPLAIN` và thời gian trên dữ liệu đại diện | Khả năng dùng chỉ mục, chi phí sắp xếp, số hàng đọc phù hợp |
-| 7. Lập kế hoạch thay đổi | Rà xung đột unique, truy vấn phụ thuộc thứ tự, chỉ mục và quy trình triển khai | Có phương án kiểm tra dữ liệu, sao lưu và khôi phục phù hợp DBMS |
+| 1. Define semantics | Clarify whether personal names, keywords, identifiers, and unique keys must distinguish accents/case | Business rule set, not just a collation name |
+| 2. Inspect environment | Identify DBMS, version, column/connection collations, and locale support | Test SQL reflects the actual runtime environment |
+| 3. Build boundary dataset | Include case variants, Vietnamese accents, `Đ`/`D`, Unicode NFC/NFD, whitespace | List of pairs that must compare equal or different per requirements |
+| 4. Compare results | Run `=`, `LIKE`, `ORDER BY`, `DISTINCT`, `GROUP BY`, and `UNIQUE` checks | No business-incorrect merging or splitting of values |
+| 5. Verify JDBC | Use `?` parameters, read back verbatim via `ResultSet`, test pagination | Stable data behavior from SQL to Java |
+| 6. Measure performance | Compare `EXPLAIN` plans and timings on representative data | Appropriate index usage, sort cost, and rows examined |
+| 7. Plan migration | Audit unique conflicts, order-dependent queries, indexes, and rollout steps | Data checks, backup, and recovery plan suited to the DBMS |
 
-**Thận trọng với thay đổi schema:** thay collation của cột có thể thay kết quả truy vấn, làm trùng khóa unique, buộc xây dựng lại chỉ mục hoặc khóa bảng trong quá trình migration. Khả năng rollback của DDL không giống nhau giữa các DBMS; ví dụ không nên giả định một thao tác `ALTER TABLE` của MySQL có thể được đảo ngược bằng `Connection.rollback()`. Hãy kiểm tra trên môi trường thử nghiệm và thiết kế migration theo DBMS cụ thể trước khi tác động tới dữ liệu sản xuất.
+**Be cautious with schema changes:** changing a column's collation can alter query results, create duplicate unique keys, force index rebuilds, or lock tables during migration. DDL rollback support is not uniform across DBMSs; for instance, do not assume a MySQL `ALTER TABLE` can be undone with `Connection.rollback()`. Test in staging and design migrations for the specific DBMS before touching production data.
 
-### Bài thực hành
+### Hands-On Exercise
 
-Trên bảng `contacts` ở mục 2, hãy thực hiện và ghi nhận:
+On the `contacts` table from Section 2, perform and record:
 
-1. Chạy `WHERE display_name = 'lan'`, sau đó thêm `COLLATE utf8mb4_0900_as_cs`. So sánh tập `id` trả về và giải thích vì sao `PreparedStatement` vẫn có thể trả về các kết quả khác nhau khi chỉ đổi SQL.
-2. Chạy `ORDER BY display_name` rồi `ORDER BY display_name, id`. Xác định những hàng có cùng khóa sắp xếp theo collation và giải thích tác động khi phân trang.
-3. Thử chèn `'Lan'` và `'lan'` vào cột `UNIQUE` của `contact_aliases`. Giải thích xung đột dựa trên collation thay vì dựa trên Java `String.equals()`.
-4. Chạy hai lệnh `EXPLAIN` ở mục 6 với dữ liệu mẫu; giải thích vì sao một bảng quá nhỏ chưa phù hợp để khẳng định truy vấn nào nhanh hơn.
-5. Bổ sung các giá trị `Da`, `Đa`, `Dà` và hai dạng Unicode của cùng ký tự vào bảng thử nghiệm. Ghi lại kết quả thực trên collation đang dùng trước khi quyết định ứng dụng cần chế độ tìm kiếm nào.
+1. Run `WHERE display_name = 'lan'`, then add `COLLATE utf8mb4_0900_as_cs`. Compare the returned `id` sets and explain why `PreparedStatement` can still return different results when only the SQL changes.
+2. Run `ORDER BY display_name` and then `ORDER BY display_name, id`. Identify rows sharing the same collation sort key and explain the impact on pagination.
+3. Try inserting `'Lan'` and `'lan'` into the `UNIQUE` column of `contact_aliases`. Explain the conflict based on collation rather than Java's `String.equals()`.
+4. Run the two `EXPLAIN` statements in Section 6 on the sample data; explain why a tiny table is insufficient to prove which query is faster.
+5. Add `Da`, `Đa`, `Dà`, and two Unicode forms of the same character to the test table. Record the actual results under your active collation before deciding which search mode the application needs.
 
-**Tiêu chí hoàn thành:** người học giải thích được vì sao cùng một tham số JDBC có thể khớp nhiều hàng khác nhau dưới các collation khác nhau; biết kiểm tra collation thực tế; viết truy vấn tham số hóa có sắp xếp ổn định; nhận diện rủi ro unique, Unicode và chỉ mục; đồng thời đánh giá thay đổi bằng dữ liệu và kế hoạch truy vấn thay vì dựa vào tên collation.
+**Completion criteria:** learners can explain why the same JDBC parameter can match different rows under different collations; know how to inspect the active collation; write parameterized queries with stable sorting; identify unique, Unicode, and index risks; and evaluate changes with data and query plans rather than relying on collation names.

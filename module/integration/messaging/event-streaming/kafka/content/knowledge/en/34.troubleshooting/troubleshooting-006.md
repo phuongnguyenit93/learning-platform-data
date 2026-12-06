@@ -1,123 +1,123 @@
-# NotEnoughReplicas và ISR không đạt yêu cầu
+# NotEnoughReplicas and insufficient ISR
 
-Khi producer ghi dữ liệu với chế độ xác nhận đầy đủ, Kafka chỉ chấp nhận bản ghi nếu số replica đang đồng bộ đáp ứng ngưỡng an toàn của topic. Nếu số replica trong ISR giảm xuống dưới ngưỡng này, producer có thể nhận lỗi NotEnoughReplicas hoặc NotEnoughReplicasAfterAppend. Đây thường là dấu hiệu cụm Kafka đang mất replica, replica theo kịp chậm hoặc cấu hình độ bền không phù hợp với số broker đang hoạt động.
+When a producer writes data with full acknowledgement mode, Kafka only accepts the record if the number of in-sync replicas satisfies the topic's safety threshold. If the replica count in the ISR drops below this threshold, the producer can receive `NotEnoughReplicas` or `NotEnoughReplicasAfterAppend`. This usually signals that the Kafka cluster has lost replicas, replicas are lagging behind, or durability settings do not match the number of active brokers.
 
-Bài học thuộc chương **Chẩn đoán sự cố** của module **KAFKA**. Phần này hướng dẫn đọc trạng thái ISR, phân biệt lỗi thiếu replica với lỗi mất leader, xác định nguyên nhân từ broker và mạng, khôi phục replication an toàn, rồi cấu hình producer Java/Spring Kafka để ứng dụng phản ứng đúng khi cụm suy giảm.
+This lesson belongs to the **Troubleshooting** chapter of the **KAFKA** module. It covers reading ISR state, distinguishing insufficient replicas from missing leaders, identifying broker and network causes, safely restoring replication, and configuring Java/Spring Kafka producers so applications react properly during cluster degradation.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích quan hệ giữa replication factor, ISR, acks và min.insync.replicas.
-- Nhận diện thời điểm Kafka trả NotEnoughReplicas và NotEnoughReplicasAfterAppend.
-- Dùng công cụ dòng lệnh và metric để tìm partition có ISR thấp hoặc replica chưa đồng bộ.
-- Xác định nguyên nhân từ broker, đĩa, mạng, tải hoặc cấu hình.
-- Khôi phục replica và kiểm tra lại độ bền trước khi đưa hệ thống về trạng thái bình thường.
-- Thiết kế retry, timeout và xử lý lỗi producer mà không làm mất hoặc nhân đôi tác dụng phụ nghiệp vụ.
+- Explain the relationship between replication factor, ISR, `acks`, and `min.insync.replicas`.
+- Recognize when Kafka returns `NotEnoughReplicas` and `NotEnoughReplicasAfterAppend`.
+- Use CLI tools and metrics to locate partitions with low ISR or out-of-sync replicas.
+- Identify causes across brokers, disks, network, load, or configuration.
+- Restore replicas and re-verify durability before returning the system to normal operation.
+- Design producer retries, timeouts, and error handling without losing or duplicating business side effects.
 
-## 1. ISR là gì và tại sao có thể bị thiếu?
+## 1. What is ISR and why can it fall short?
 
-Một partition có một leader và không hoặc nhiều follower replica. Producer gửi bản ghi tới leader. Follower lấy dữ liệu từ leader bằng cơ chế replication và cập nhật log của partition trên broker riêng.
+A partition has one leader and zero or more follower replicas. Producers send records to the leader. Followers pull data from the leader via replication and update the partition log on their own brokers.
 
-ISR (in-sync replicas) là tập replica đang theo kịp leader đủ điều kiện được xem là đồng bộ. Tập này bao gồm leader. ISR có thể thay đổi theo thời gian: follower chậm hoặc ngừng fetch đủ lâu có thể bị loại khỏi ISR; khi bắt kịp lại, follower có thể được thêm trở lại.
+ISR (in-sync replicas) is the set of replicas keeping up with the leader well enough to be considered synchronized. This set includes the leader. ISR can change over time: a slow or disconnected follower can be removed from the ISR; once it catches up again, it can be re-added.
 
-Ví dụ topic có replication factor bằng 3:
+Example topic with replication factor 3:
 
-| Replica | Broker | Trạng thái |
+| Replica | Broker | Status |
 |---|---:|---|
-| Leader | 1 | Trong ISR |
-| Follower | 2 | Trong ISR |
-| Follower | 3 | Ngoài ISR, đang bắt kịp |
+| Leader | 1 | In ISR |
+| Follower | 2 | In ISR |
+| Follower | 3 | Out of ISR, catching up |
 
-Trong ví dụ này, ISR có 2 replica dù partition có 3 bản sao được cấu hình. Kafka không coi follower ngoài ISR là bản sao đủ điều kiện cho xác nhận ghi với acks=all.
+In this example, the ISR has 2 replicas even though the partition has 3 configured replicas. Kafka does not consider out-of-ISR followers eligible for `acks=all` write acknowledgements.
 
-### Các cấu hình liên quan
+### Related configurations
 
-| Cấu hình | Phạm vi | Ý nghĩa |
+| Config | Scope | Meaning |
 |---|---|---|
-| replication.factor | Topic | Số replica được phân bổ cho mỗi partition |
-| min.insync.replicas | Topic hoặc mặc định broker | Số replica tối thiểu phải có trong ISR để chấp nhận ghi với acks=all |
-| acks | Producer | Mức xác nhận producer yêu cầu từ broker |
-| enable.idempotence | Producer | Hạn chế bản ghi trùng do retry của producer và giữ thứ tự theo các ràng buộc cấu hình |
-| replica.lag.time.max.ms | Broker | Thời gian follower có thể không fetch hoặc không theo kịp leader trước khi bị loại khỏi ISR |
-| unclean.leader.election.enable | Broker | Cho phép hay không bầu replica ngoài ISR làm leader khi không còn leader ISR khả dụng |
+| `replication.factor` | Topic | Number of replicas allocated per partition |
+| `min.insync.replicas` | Topic or broker default | Minimum number of replicas required in ISR to accept `acks=all` writes |
+| `acks` | Producer | Acknowledgement level requested by the producer from the broker |
+| `enable.idempotence` | Producer | Prevents duplicate records from producer retries and preserves ordering under configuration constraints |
+| `replica.lag.time.max.ms` | Broker | Duration a follower may fail to fetch or catch up with the leader before being removed from ISR |
+| `unclean.leader.election.enable` | Broker | Whether to allow electing an out-of-ISR replica as leader when no ISR leader is available |
 
-Replication factor là số replica được cấu hình, còn ISR là số replica hiện đang đồng bộ. Hai con số này không nhất thiết bằng nhau.
+Replication factor is the configured replica count, whereas ISR is the currently synchronized replica count. These two numbers do not have to match.
 
-### acks và min.insync.replicas
+### acks and min.insync.replicas
 
-Producer có thể chọn các mức xác nhận:
+Producers can select acknowledgement levels:
 
-- acks=0: producer không chờ broker xác nhận. Ứng dụng không có xác nhận đáng tin cậy về việc broker đã ghi bản tin.
-- acks=1: leader xác nhận sau khi ghi vào log cục bộ. Follower có thể chưa nhận bản ghi tại thời điểm producer nhận xác nhận.
-- acks=all (hoặc acks=-1): leader chờ các replica hiện có trong ISR xác nhận theo giao thức replication trước khi trả thành công.
+- `acks=0`: producer does not wait for broker acknowledgement. The application has no reliable confirmation that the broker wrote the message.
+- `acks=1`: leader acknowledges after writing to its local log. Followers may not have received the record when the producer receives acknowledgement.
+- `acks=all` (or `acks=-1`): leader waits for replicas currently in the ISR to acknowledge via replication before returning success.
 
-min.insync.replicas đặt ngưỡng tối thiểu cho số replica trong ISR khi producer dùng acks=all. Cấu hình này không có tác dụng cưỡng chế tương đương với producer dùng acks=1 hoặc acks=0.
+`min.insync.replicas` sets the minimum ISR count when producers use `acks=all`. This config does not enforce an equivalent guarantee for `acks=1` or `acks=0` producers.
 
-Giả sử topic có replication factor bằng 3 và min.insync.replicas bằng 2:
+Suppose a topic has replication factor 3 and `min.insync.replicas` 2:
 
-- ISR có 3 replica: ghi với acks=all được chấp nhận.
-- ISR có 2 replica: ghi vẫn được chấp nhận; cả hai replica trong ISR phải tham gia xác nhận.
-- ISR chỉ còn 1 replica: ghi với acks=all bị từ chối vì không đạt ngưỡng tối thiểu.
+- ISR has 3 replicas: `acks=all` writes are accepted.
+- ISR has 2 replicas: writes are still accepted; both replicas in the ISR must participate in acknowledgement.
+- ISR drops to 1 replica: `acks=all` writes are rejected because the minimum threshold is not met.
 
-Như vậy, min.insync.replicas là ngưỡng bảo vệ độ bền của ghi dữ liệu. Nó không tự tạo thêm replica và cũng không khôi phục follower bị lỗi.
+Thus, `min.insync.replicas` is a write durability guardrail. It neither creates extra replicas nor recovers failed followers.
 
-### Hai lỗi NotEnoughReplicas
+### Two NotEnoughReplicas errors
 
-Kafka phân biệt hai tình huống:
+Kafka distinguishes two scenarios:
 
-| Lỗi | Ý nghĩa | Cách diễn giải |
+| Error | Meaning | Interpretation |
 |---|---|---|
-| NotEnoughReplicasException | Số replica trong ISR thấp hơn min.insync.replicas khi broker kiểm tra yêu cầu ghi | Bản ghi bị từ chối trước khi append theo điều kiện kiểm tra này |
-| NotEnoughReplicasAfterAppendException | Bản ghi đã được append nhưng số ISR đủ điều kiện giảm dưới ngưỡng trước khi hoàn tất xác nhận | Không được coi phản hồi lỗi là bằng chứng chắc chắn bản ghi chưa tồn tại trên leader |
+| `NotEnoughReplicasException` | ISR count is below `min.insync.replicas` when the broker validates the write request | The record was rejected before appending under this validation check |
+| `NotEnoughReplicasAfterAppendException` | The record was appended, but eligible ISR dropped below the threshold before acknowledgement completed | Do not treat this error response as definitive proof that the record does not exist on the leader |
 
-Với lỗi sau append, cần thận trọng khi retry ở tầng nghiệp vụ. Producer có thể nhận lỗi dù leader đã ghi bản ghi. Nếu ứng dụng gửi lại bằng một event id mới hoặc thực hiện tác dụng phụ trước khi xác minh, hệ thống có thể tạo bản ghi hoặc giao dịch nghiệp vụ trùng lặp. Hãy dùng idempotent producer và event id ổn định; ở consumer hoặc tầng lưu trữ nghiệp vụ vẫn cần cơ chế chống xử lý trùng khi hợp đồng yêu cầu.
+For the after-append error, exercise caution with business-layer retries. The producer can receive an error even though the leader already wrote the record. If the application resends with a new event id or executes side effects before verifying, the system may create duplicate records or business transactions. Use an idempotent producer and stable event ids; consumers or target stores still need deduplication when required by contract.
 
-## 2. Nhận diện triệu chứng và khoanh vùng
+## 2. Recognizing symptoms and isolating scope
 
-Sự cố thiếu ISR thường xuất hiện ở producer trước tiên:
+Insufficient ISR issues typically surface at the producer first:
 
-- Producer trả NotEnoughReplicasException hoặc NotEnoughReplicasAfterAppendException.
-- Spring Kafka bọc lỗi producer trong KafkaProducerException hoặc một ngoại lệ gửi bản tin tương ứng với phiên bản thư viện.
-- Tỷ lệ gửi thành công giảm, retry tăng và thời gian chờ gửi kéo dài.
-- Consumer có thể giảm tốc độ nhận dữ liệu vì producer không ghi thêm được; consumer lag tăng có thể là hệ quả, không nhất thiết là nguyên nhân.
-- Metric UnderMinIsrPartitionCount tăng hoặc ISR shrink xuất hiện liên tục.
+- Producer returns `NotEnoughReplicasException` or `NotEnoughReplicasAfterAppendException`.
+- Spring Kafka wraps producer errors in `KafkaProducerException` or a send exception corresponding to the library version.
+- Send success rate drops, retries climb, and send wait times lengthen.
+- Consumers may slow down because producers can no longer write new data; rising consumer lag may be a symptom, not necessarily the cause.
+- `UnderMinIsrPartitionCount` increases or ISR shrinks appear repeatedly.
 
-Phân biệt với các lỗi gần giống:
+Distinguishing from similar errors:
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| NotEnoughReplicas | ISR nhỏ hơn min.insync.replicas |
-| NotEnoughReplicasAfterAppend | ISR giảm dưới ngưỡng sau khi bản ghi đã append |
-| NotLeaderOrFollower | Producer hoặc client gửi yêu cầu tới broker không còn là leader hợp lệ hoặc broker không phải replica của partition |
-| LeaderNotAvailable | Partition hiện không có leader khả dụng |
-| TimeoutException | Có thể do broker, mạng, request queue hoặc replication chậm; cần đối chiếu log và metric để tìm nguyên nhân gốc |
+| `NotEnoughReplicas` | ISR is smaller than `min.insync.replicas` |
+| `NotEnoughReplicasAfterAppend` | ISR dropped below threshold after the record was appended |
+| `NotLeaderOrFollower` | Producer or client sent request to a broker that is no longer a valid leader or not a replica of the partition |
+| `LeaderNotAvailable` | Partition currently has no available leader |
+| `TimeoutException` | May be caused by broker, network, request queue, or slow replication; cross-check logs and metrics for root cause |
 
-NotEnoughReplicas là lỗi phía ghi. Nếu consumer báo lỗi đọc hoặc lag cao, hãy kiểm tra riêng trạng thái leader, fetch, rebalance và tốc độ xử lý; đừng kết luận consumer gây ra thiếu ISR chỉ từ lag.
+`NotEnoughReplicas` is a write-side error. If consumers report read errors or high lag, inspect leader state, fetches, rebalances, and processing speed separately; do not conclude consumers caused insufficient ISR solely from lag.
 
-## 3. Quy trình chẩn đoán từng bước
+## 3. Step-by-step diagnostic workflow
 
-### Bước 1: Xác định topic và partition bị ảnh hưởng
+### Step 1: Identify affected topics and partitions
 
-Từ log ứng dụng, lấy topic, partition, thời điểm lỗi và exception gốc. Nếu producer gửi nhiều topic, hãy nhóm lỗi theo topic và partition để biết sự cố tập trung ở một partition, một broker hay toàn cụm.
+From application logs, extract the topic, partition, error timestamp, and root exception. If the producer writes to multiple topics, group errors by topic and partition to determine whether the issue is localized to one partition, one broker, or cluster-wide.
 
-Mô tả topic:
+Describe the topic:
 
     kafka-topics.sh \
       --bootstrap-server kafka-1:9092 \
       --describe \
       --topic orders
 
-Kết quả hiển thị leader, replicas và ISR cho từng partition. Ví dụ:
+Output shows leader, replicas, and ISR per partition. Example:
 
     Topic: orders  Partition: 4  Leader: 1
     Replicas: 1,2,3  Isr: 1,2
 
-Partition này có replication factor 3 nhưng chỉ có 2 replica trong ISR. Nếu min.insync.replicas là 2, ghi vẫn có thể hoạt động. Nếu một follower nữa rời ISR, ghi với acks=all sẽ bị từ chối.
+This partition has replication factor 3 but only 2 replicas in the ISR. If `min.insync.replicas` is 2, writes can still succeed. If one more follower leaves the ISR, `acks=all` writes will be rejected.
 
-Nếu leader hiển thị -1 hoặc partition không có leader, xử lý đây là sự cố leader/offline partition trước. Khi đó nguyên nhân và quy trình khôi phục khác với trường hợp leader vẫn hoạt động nhưng ISR không đủ.
+If leader shows `-1` or the partition has no leader, treat it as a leader/offline partition incident first. Causes and recovery procedures differ from when a leader is active yet ISR is insufficient.
 
-### Bước 2: Đọc cấu hình thực tế của topic
+### Step 2: Read effective topic configuration
 
-Kiểm tra cấu hình topic, đặc biệt là min.insync.replicas:
+Check topic configuration, especially `min.insync.replicas`:
 
     kafka-configs.sh \
       --bootstrap-server kafka-1:9092 \
@@ -125,100 +125,100 @@ Kiểm tra cấu hình topic, đặc biệt là min.insync.replicas:
       --entity-name orders \
       --describe
 
-Nếu topic không có cấu hình ghi đè, giá trị hiệu lực có thể đến từ cấu hình mặc định broker. Kiểm tra cấu hình broker đang áp dụng qua công cụ quản trị và cấu hình triển khai của cụm. Đừng suy ra giá trị hiệu lực chỉ từ file cấu hình của một broker; các broker có thể có cấu hình khác nhau hoặc cấu hình động.
+If the topic has no override, the effective value may come from the broker default. Check applied broker configs via admin tools and cluster deployment configs. Do not infer effective values solely from one broker's config file; brokers may have differing or dynamic configs.
 
-Đối chiếu ba thông tin:
+Compare three facts:
 
-1. Replication factor của topic.
-2. Số replica hiện có trong ISR của partition lỗi.
-3. min.insync.replicas hiệu lực tại thời điểm xảy ra lỗi.
+1. Topic replication factor.
+2. Current replica count in the failing partition's ISR.
+3. Effective `min.insync.replicas` at the time of the error.
 
-Nếu min.insync.replicas lớn hơn replication factor, topic không thể đáp ứng ngưỡng khi dùng acks=all. Nếu min ISR bằng replication factor, chỉ cần một replica rời ISR là ghi bị chặn. Hãy xác nhận đây có phải chủ đích về độ bền hay là cấu hình quá chặt so với năng lực vận hành.
+If `min.insync.replicas` exceeds the replication factor, the topic can never satisfy `acks=all` writes. If min ISR equals the replication factor, a single replica leaving ISR blocks writes. Confirm whether this is an intentional durability requirement or an overly strict setting relative to operational capacity.
 
-### Bước 3: Kiểm tra broker đang giữ replica ngoài ISR
+### Step 3: Inspect brokers holding out-of-ISR replicas
 
-Đối chiếu danh sách replicas với ISR để tìm broker có follower không theo kịp. Kiểm tra:
+Compare the `Replicas` list with `Isr` to identify brokers whose followers are lagging. Check:
 
-- Broker có đang chạy và còn kết nối tới cluster hay không.
-- Log broker có lỗi ổ đĩa, thư mục log offline, quyền truy cập hoặc lỗi I/O không.
-- Dung lượng đĩa còn đủ không; có phân vùng nào gần đầy hoặc bị read-only không.
-- Mạng giữa leader và follower có mất gói, độ trễ cao hoặc giới hạn băng thông không.
-- CPU, garbage collection, page cache và tải request có khiến broker không fetch kịp không.
-- Log có lỗi xác thực, TLS, DNS hoặc kết nối giữa các broker không.
+- Is the broker running and still connected to the cluster?
+- Do broker logs show disk errors, offline log directories, permission issues, or I/O errors?
+- Is disk space sufficient; is any partition near full or mounted read-only?
+- Is the network between leader and follower experiencing packet loss, high latency, or bandwidth limits?
+- Are CPU, garbage collection, page cache, or request loads preventing the broker from fetching in time?
+- Do logs show auth, TLS, DNS, or inter-broker connection errors?
 
-Nếu broker bị dừng, khôi phục tiến trình và xác nhận broker gia nhập cluster. Nếu broker chạy nhưng follower không bắt kịp, xem log replication/fetcher và tài nguyên của cả leader lẫn follower. Leader quá tải cũng có thể làm follower fetch chậm.
+If a broker is stopped, restore the process and confirm it rejoins the cluster. If the broker is running yet followers cannot catch up, inspect replication/fetcher logs and resources on both leader and follower. An overloaded leader can also slow follower fetches.
 
-### Bước 4: Kiểm tra metric và xu hướng
+### Step 4: Inspect metrics and trends
 
-Theo dõi các metric broker thường dùng:
+Monitor common broker metrics:
 
-| Metric | Dấu hiệu cần chú ý |
+| Metric | What to watch for |
 |---|---|
-| UnderReplicatedPartitions | Partition có replica chưa theo kịp hoặc chưa đủ trạng thái đồng bộ |
-| UnderMinIsrPartitionCount | Partition có ISR thấp hơn min.insync.replicas |
-| IsrShrinksPerSec | ISR liên tục giảm, gợi ý follower chậm hoặc mất kết nối |
-| IsrExpandsPerSec | Replica bắt kịp và được thêm lại vào ISR |
-| OfflinePartitionsCount | Partition không có leader khả dụng |
-| RequestHandlerAvgIdlePercent | Broker có thể thiếu năng lực xử lý request nếu mức nhàn rỗi thấp kéo dài |
-| NetworkProcessorAvgIdlePercent | Network processor có thể quá tải nếu mức nhàn rỗi thấp kéo dài |
+| `UnderReplicatedPartitions` | Partitions with lagging or out-of-sync replicas |
+| `UnderMinIsrPartitionCount` | Partitions with ISR below `min.insync.replicas` |
+| `IsrShrinksPerSec` | Continuous ISR shrinks suggest slow or disconnected followers |
+| `IsrExpandsPerSec` | Replicas catching up and rejoining ISR |
+| `OfflinePartitionsCount` | Partitions with no available leader |
+| `RequestHandlerAvgIdlePercent` | Broker may lack request-handling capacity if idle stays low |
+| `NetworkProcessorAvgIdlePercent` | Network processor may be overloaded if idle stays low |
 
-Metric cần được xem theo broker, topic/partition nếu hệ thống giám sát hỗ trợ, và theo thời gian. Một lần ISR shrink ngắn rồi expand có thể là dao động tạm thời; ISR shrink liên tục trên cùng broker thường gợi ý lỗi tài nguyên hoặc kết nối dai dẳng.
+Metrics should be viewed per broker, per topic/partition if supported, and over time. A brief ISR shrink followed by expand can be transient oscillation; persistent ISR shrinks on the same broker usually point to ongoing resource or connectivity failures.
 
-Tên metric và cách expose có thể khác giữa phiên bản Kafka hoặc hệ thống giám sát. Hãy đối chiếu JMX MBean và dashboard đang triển khai thay vì giả định mọi bản phát hành đều có cùng bộ metric.
+Exact metric names and how they are exposed may vary across Kafka versions or monitoring stacks. Check your deployed JMX MBeans and dashboards instead of assuming all releases share identical metric names.
 
-### Bước 5: Kiểm tra metadata quorum nếu cụm dùng KRaft
+### Step 5: Check metadata quorum if using KRaft
 
-Trong KRaft, controller quorum quản lý metadata và trạng thái cluster; ISR của partition là trạng thái replication dữ liệu giữa các broker. Đây là hai lớp khác nhau.
+In KRaft, the controller quorum manages metadata and cluster state; partition ISR is data replication state across brokers. These are two distinct layers.
 
-Nếu broker mất kết nối controller hoặc metadata quorum không ổn định, thao tác metadata và khả năng điều phối leader có thể bị ảnh hưởng. Hãy kiểm tra sức khỏe controller quorum cùng với log broker. Không nên xem việc quorum controller khỏe là bằng chứng rằng mọi partition đều có đủ ISR; cũng không nên xem một partition thiếu ISR là bằng chứng quorum KRaft đã lỗi.
+If brokers lose connectivity to the controller or the metadata quorum is unstable, metadata operations and leader coordination can be impacted. Inspect controller quorum health alongside broker logs. Do not treat a healthy controller quorum as proof that all partitions have sufficient ISR; conversely, do not treat one partition lacking ISR as proof the KRaft quorum failed.
 
-## 4. Nguyên nhân thường gặp và cách xử lý
+## 4. Common causes and remediation
 
-| Nguyên nhân | Dấu hiệu | Hướng khắc phục |
+| Cause | Symptoms | Remediation |
 |---|---|---|
-| Broker dừng hoặc restart liên tục | Replica trên broker đó rời ISR; nhiều partition cùng bị ảnh hưởng | Khôi phục broker, kiểm tra log và nguyên nhân restart |
-| Đĩa đầy hoặc I/O chậm | Lỗi log directory, fetch chậm, nhiều replica trên cùng ổ đĩa bị ảnh hưởng | Giải phóng hoặc mở rộng dung lượng theo quy trình vận hành; xử lý thiết bị lỗi |
-| Mạng broker không ổn định | ISR shrink/expand lặp lại, lỗi kết nối hoặc fetch timeout | Kiểm tra DNS, route, firewall, packet loss, băng thông và độ trễ |
-| Leader quá tải | Nhiều follower của cùng leader tụt hậu, request latency tăng | Giảm tải, bổ sung năng lực, phân bố lại partition nếu cần |
-| Follower quá tải | Chỉ replica trên một broker chậm trên nhiều partition | Điều tra CPU, GC, đĩa, network và số partition đặt trên broker |
-| Reassignment kéo dài | Replica mới chưa bắt kịp, ISR thiếu trong khi di chuyển | Theo dõi reassignment, bảo đảm broker đích đủ tài nguyên và mạng |
-| Cấu hình min ISR quá cao | ISR ổn định nhưng thấp hơn ngưỡng đã đặt | Điều chỉnh ngưỡng sau khi đánh giá yêu cầu độ bền và rủi ro |
-| Replication factor thấp | Ít bản sao, mất một broker đã ảnh hưởng nhiều partition | Tăng replication factor có kế hoạch và phân bố replica trên broker/rack phù hợp |
+| Broker stopped or restarting repeatedly | Replicas on that broker leave ISR; multiple partitions affected | Restore broker, inspect logs and restart cause |
+| Full disk or slow I/O | Log directory errors, slow fetches, multiple replicas on same disk affected | Free or expand disk space per ops procedure; replace failing hardware |
+| Unstable broker network | Repeated ISR shrink/expand, connection errors or fetch timeouts | Check DNS, routing, firewalls, packet loss, bandwidth, and latency |
+| Overloaded leader | Multiple followers of the same leader lag, request latency rises | Reduce load, add capacity, rebalance partitions if needed |
+| Overloaded follower | Only replicas on one broker lag across many partitions | Investigate CPU, GC, disk, network, and partition count on that broker |
+| Long-running reassignment | New replicas have not caught up, ISR short during move | Monitor reassignment, ensure destination brokers have sufficient resources and network |
+| Min ISR set too high | Stable ISR is lower than configured threshold | Adjust threshold after evaluating durability needs and risk |
+| Low replication factor | Few copies; losing one broker affects many partitions | Plan replication factor increase and spread replicas across brokers/racks |
 
-Không hạ min.insync.replicas ngay khi thấy lỗi. Thay đổi này có thể làm ghi tiếp tục nhưng đồng thời giảm mức bảo vệ dữ liệu. Trước khi điều chỉnh, cần xác định số replica còn lại, replication factor, mức độ quan trọng của dữ liệu và khả năng chấp nhận rủi ro mất dữ liệu.
+Do not lower `min.insync.replicas` immediately upon seeing errors. Changing it can allow writes to proceed while reducing data protection. Before adjusting, evaluate remaining replica count, replication factor, data criticality, and tolerance for data loss risk.
 
-### Khôi phục follower
+### Recovering followers
 
-Khi broker và tài nguyên đã ổn định:
+Once the broker and resources stabilize:
 
-1. Xác nhận broker tham gia cluster và thư mục log của replica ở trạng thái khả dụng.
-2. Kiểm tra leader hiện tại và follower cần bắt kịp.
-3. Theo dõi log replication/fetcher để chắc chắn follower đang lấy dữ liệu.
-4. Quan sát ISR shrink/expand và mô tả topic cho đến khi follower trở lại ISR.
-5. Kiểm tra UnderReplicatedPartitions và UnderMinIsrPartitionCount giảm về mức kỳ vọng.
-6. Gửi bản tin kiểm chứng có kiểm soát và xác nhận producer nhận thành công với cấu hình acks dự kiến.
+1. Confirm the broker joins the cluster and replica log directories are online.
+2. Check the current leader and the follower needing to catch up.
+3. Watch replication/fetcher logs to confirm the follower is pulling data.
+4. Monitor ISR shrink/expand and topic descriptions until the follower rejoins ISR.
+5. Verify `UnderReplicatedPartitions` and `UnderMinIsrPartitionCount` drop to expected levels.
+6. Send a controlled test message and confirm the producer succeeds with expected `acks`.
 
-Nếu cần di chuyển replica, dùng quy trình partition reassignment có kế hoạch. Đánh giá dung lượng, rack awareness, tải mạng và tiến độ đồng bộ trước khi chuyển bước tiếp theo. Không xóa thủ công thư mục log của replica để ép Kafka tạo lại dữ liệu; thao tác đó có thể phá hủy bản sao cần phục hồi.
+If replicas must be moved, use a planned partition reassignment procedure. Evaluate disk space, rack awareness, network load, and sync progress before moving to the next step. Never manually delete replica log directories to force Kafka to rebuild data; that can destroy copies needed for recovery.
 
-### Khi nào cần thay đổi min.insync.replicas?
+### When to change min.insync.replicas?
 
-Chỉ cân nhắc hạ ngưỡng khi tổ chức chấp nhận rõ ràng việc giảm số bản sao xác nhận. Ví dụ, replication factor 3 và min ISR 2 thường cho phép tiếp tục ghi khi một replica rời ISR. Hạ min ISR xuống 1 sẽ cho phép ghi khi chỉ còn leader trong ISR, nhưng khi đó producer nhận xác nhận dù không còn bản sao follower đồng bộ cùng tham gia.
+Only consider lowering the threshold when the organization explicitly accepts reducing acknowledging replica count. For example, replication factor 3 and min ISR 2 typically allow writes to continue when one replica leaves ISR. Lowering min ISR to 1 allows writes when only the leader remains in ISR, meaning the producer gets acknowledgement without any synchronized follower copy participating.
 
-Nếu quyết định thay đổi, thực hiện có kiểm soát:
+If you decide to change it, do so in a controlled way:
 
-- Ghi nhận giá trị hiện tại và lý do thay đổi.
-- Xác định phạm vi topic cần áp dụng; tránh thay đổi mặc định toàn cụm nếu chỉ một topic bị ảnh hưởng.
-- Xác nhận producer vẫn dùng acks=all nếu yêu cầu là tận dụng ngưỡng min ISR.
-- Theo dõi số ISR, replica phục hồi và lỗi producer.
-- Khôi phục ngưỡng ban đầu sau khi nguyên nhân gốc đã được xử lý nếu việc hạ ngưỡng chỉ là biện pháp tạm thời.
+- Record the current value and rationale for change.
+- Scope the change to the specific affected topics; avoid changing cluster-wide defaults if only one topic is impacted.
+- Confirm producers still use `acks=all` if the intent is to rely on the min ISR threshold.
+- Monitor ISR count, replica recovery, and producer errors.
+- Restore the original threshold once the root cause is resolved if lowering it was temporary.
 
-Không bật unclean leader election chỉ để làm partition có leader trở lại nhanh hơn. Bầu một replica ngoài ISR có thể làm mất các bản ghi đã được xác nhận trước đó. Chỉ sử dụng khi chính sách phục hồi cho phép đánh đổi độ bền dữ liệu để lấy tính sẵn sàng, và người vận hành hiểu rõ hậu quả.
+Do not enable unclean leader election merely to restore a partition leader faster. Electing an out-of-ISR replica can lose previously acknowledged records. Use it only when recovery policy explicitly accepts trading durability for availability and operators understand the consequences.
 
-## 5. Cấu hình producer Java và Spring Kafka
+## 5. Java and Spring Kafka producer configuration
 
-Với dữ liệu quan trọng, một cấu hình thường gặp là replication factor 3, min.insync.replicas 2 và producer acks=all. Cấu hình này cho phép ghi khi có ít nhất hai replica trong ISR và từ chối ghi khi ISR giảm còn một.
+For critical data, a common configuration is replication factor 3, `min.insync.replicas` 2, and producer `acks=all`. This allows writes when at least two replicas are in the ISR and rejects writes when ISR drops to one.
 
-Ví dụ tạo topic:
+Example topic creation:
 
     kafka-topics.sh \
       --bootstrap-server kafka-1:9092 \
@@ -228,7 +228,7 @@ Ví dụ tạo topic:
       --replication-factor 3 \
       --config min.insync.replicas=2
 
-Với topic đã tồn tại, kiểm tra cấu hình trước khi cập nhật. Cấu hình topic có thể được điều chỉnh bằng kafka-configs:
+For existing topics, check current config before updating. Topic configs can be altered using `kafka-configs`:
 
     kafka-configs.sh \
       --bootstrap-server kafka-1:9092 \
@@ -237,9 +237,9 @@ Với topic đã tồn tại, kiểm tra cấu hình trước khi cập nhật. 
       --alter \
       --add-config min.insync.replicas=2
 
-Đây là ví dụ cấu hình; chọn số partition, replication factor và min ISR theo số broker, yêu cầu throughput, rack layout và mục tiêu phục hồi thực tế.
+This is an example config; choose partition count, replication factor, and min ISR based on broker count, throughput needs, rack layout, and actual recovery goals.
 
-### Producer Java
+### Java Producer
 
     Properties props = new Properties();
     props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
@@ -254,13 +254,13 @@ Với topic đã tồn tại, kiểm tra cấu hình trước khi cập nhật. 
 
     KafkaProducer<String, String> producer = new KafkaProducer<>(props);
 
-Idempotence giúp producer xử lý retry an toàn hơn trong phạm vi session producer và các điều kiện cấu hình được Kafka hỗ trợ. Nó không thay thế idempotency của nghiệp vụ, không chống trùng khi ứng dụng tạo một event mới để gửi lại sau khi process khởi động lại, và không biến thao tác ghi Kafka cùng cập nhật database thành một transaction phân tán.
+Idempotence helps the producer handle retries more safely within a producer session and Kafka-supported config constraints. It does not replace business idempotency, does not prevent duplicates if the application creates a brand-new event to resend after a process restart, and does not turn a Kafka write plus a database update into a distributed transaction.
 
-Hãy chọn delivery.timeout.ms và request.timeout.ms dựa trên latency, thời gian retry và SLA của ứng dụng. Timeout quá ngắn có thể khiến producer trả lỗi trong khi broker vẫn đang phục hồi; timeout quá dài làm lỗi lan truyền chậm và giữ request lâu hơn. Không tăng timeout một cách mù quáng khi nguyên nhân là replica bị mất hoặc broker không còn đủ ISR.
+Choose `delivery.timeout.ms` and `request.timeout.ms` based on latency, retry duration, and application SLAs. Too short a timeout can cause producer errors while brokers are recovering; too long delays error propagation and holds requests longer. Do not blindly raise timeouts when the root cause is lost replicas or brokers lacking ISR.
 
 ### Spring Kafka
 
-Với Spring Boot, cấu hình producer có thể khai báo trong application.yml:
+In Spring Boot, producer configs can be declared in `application.yml`:
 
     spring:
       kafka:
@@ -271,69 +271,69 @@ Với Spring Boot, cấu hình producer có thể khai báo trong application.ym
             delivery.timeout.ms: 120000
             request.timeout.ms: 30000
 
-Khi gửi bằng KafkaTemplate, xử lý lỗi từ future hoặc callback. Không chỉ ghi log rồi bỏ qua kết quả gửi:
+When sending with `KafkaTemplate`, handle errors from the future or callback. Do not merely log and ignore the send result:
 
     kafkaTemplate.send("orders", orderId, event)
         .whenComplete((result, error) -> {
             if (error != null) {
-                // Ghi nhận topic, key, eventId và nguyên nhân gốc.
-                // Chuyển sang retry có kiểm soát hoặc báo lỗi cho caller.
+                // Record topic, key, eventId, and root cause.
+                // Route to controlled retry or notify caller.
                 handleSendFailure(event, error);
                 return;
             }
 
-            // Có thể ghi nhận partition và offset để phục vụ trace.
+            // Optionally record partition and offset for tracing.
             RecordMetadata metadata = result.getRecordMetadata();
             recordPublishSuccess(event.eventId(),
                     metadata.partition(), metadata.offset());
         });
 
-Tên kiểu trả về và API callback có thể khác theo phiên bản Spring Kafka; điều quan trọng là phải quan sát hoàn tất bất đồng bộ và không coi lời gọi send() là bằng chứng bản tin đã được broker xác nhận.
+Return types and callback APIs can vary across Spring Kafka versions; what matters is observing asynchronous completion and never treating a `send()` call as proof the broker acknowledged the message.
 
-### Retry ở tầng ứng dụng
+### Application-level retries
 
-Không retry vô hạn với vòng lặp chặt. Dùng retry có giới hạn, backoff tăng dần và jitter để tránh nhiều producer đồng loạt dồn tải vào cluster đang phục hồi. Khi hết số lần thử, chuyển lỗi tới cơ chế xử lý phù hợp như outbox, hàng đợi retry riêng hoặc trạng thái chờ xử lý.
+Never retry indefinitely in a tight loop. Use bounded retries with exponential backoff and jitter to avoid many producers slamming a recovering cluster simultaneously. Once retries are exhausted, route failures to an appropriate mechanism such as an outbox, dedicated retry queue, or pending state.
 
-Với lỗi sau append, kết quả ghi có thể chưa rõ ràng ở góc nhìn ứng dụng. Dùng cùng event id cho mọi lần thử và thiết kế consumer/lưu trữ đích có khả năng khử trùng. Nếu dùng transactional producer, phân biệt lỗi có thể retry, lỗi cần khởi tạo lại transaction và lỗi yêu cầu ứng dụng dừng luồng xử lý; tuân theo trạng thái transaction của client.
+For after-append errors, the write outcome may be ambiguous from the application's perspective. Reuse the same event id across attempts and design consumers/target storage to deduplicate. If using a transactional producer, distinguish retriable errors, errors requiring transaction re-initialization, and fatal errors requiring stopping the stream; follow the client's transaction state rules.
 
-## 6. Runbook xử lý sự cố
+## 6. Incident response runbook
 
-Khi cảnh báo NotEnoughReplicas hoặc UnderMinIsrPartitionCount xuất hiện, thực hiện theo trình tự:
+When `NotEnoughReplicas` or `UnderMinIsrPartitionCount` alerts trigger, follow this sequence:
 
-1. **Khoanh vùng:** lấy topic, partition, leader, replicas, ISR và thời điểm lỗi từ log producer.
-2. **Đọc cấu hình:** xác nhận replication factor, min.insync.replicas hiệu lực và acks của producer.
-3. **Xác định broker lỗi:** kiểm tra broker giữ replica ngoài ISR, log, dung lượng đĩa, I/O, CPU và mạng.
-4. **Phân loại:** xác định partition còn leader hay đã offline; kiểm tra KRaft quorum riêng nếu cụm có vấn đề metadata.
-5. **Khôi phục nguyên nhân:** đưa broker/tài nguyên/kết nối về trạng thái ổn định; theo dõi follower bắt kịp và trở lại ISR.
-6. **Xác minh:** kiểm tra ISR đạt ngưỡng, metric under-min-ISR giảm, producer gửi thử thành công và consumer tiếp tục xử lý.
-7. **Đóng sự cố:** lưu thời điểm, partition ảnh hưởng, nguyên nhân, cấu hình thay đổi và biện pháp phòng ngừa.
+1. **Isolate:** extract topic, partition, leader, replicas, ISR, and failure timestamp from producer logs.
+2. **Read config:** confirm replication factor, effective `min.insync.replicas`, and producer `acks`.
+3. **Identify failing broker:** inspect brokers holding out-of-ISR replicas, checking logs, disk space, I/O, CPU, and network.
+4. **Classify:** determine whether the partition still has a leader or is offline; inspect KRaft quorum separately if the cluster has metadata issues.
+5. **Fix root cause:** stabilize the broker, resources, or connectivity; watch followers catch up and rejoin ISR.
+6. **Verify:** confirm ISR meets the threshold, under-min-ISR metrics drop, test producer sends succeed, and consumers keep progressing.
+7. **Close incident:** document timestamps, affected partitions, root cause, config changes, and preventive actions.
 
-Trong lúc sự cố diễn ra, tránh đồng thời thay đổi replication factor, min ISR, leader election và reassignment. Thay đổi quá nhiều biến cùng lúc làm khó xác định nguyên nhân và tăng nguy cơ mất dữ liệu.
+During an active incident, avoid simultaneously changing replication factor, min ISR, leader election, and reassignment. Changing too many variables at once obscures root causes and increases data loss risk.
 
-## 7. Kịch bản thực hành
+## 7. Practice scenarios
 
-Giả sử topic orders có replication factor 3 và min.insync.replicas 2. Producer dùng acks=all.
+Suppose topic `orders` has replication factor 3 and `min.insync.replicas` 2, and producers use `acks=all`.
 
-**Tình huống A: một follower ngừng hoạt động.** ISR giảm từ 3 xuống 2. Producer vẫn có thể ghi vì ISR đạt ngưỡng. Hệ thống cần cảnh báo vì mức dự phòng đã giảm; nếu thêm một replica rời ISR, ghi sẽ bị từ chối.
+**Scenario A: one follower stops.** ISR drops from 3 to 2. Producers can still write because ISR meets the threshold. The system must alert because redundancy has shrunk; if one more replica leaves ISR, writes will be rejected.
 
-**Tình huống B: hai follower không còn trong ISR.** ISR chỉ còn leader. Producer nhận NotEnoughReplicasException khi broker kiểm tra điều kiện ghi. Khôi phục broker/follower và chờ chúng bắt kịp trước khi xác nhận sự cố đã kết thúc.
+**Scenario B: two followers are out of ISR.** Only the leader remains in ISR. Producers receive `NotEnoughReplicasException` when the broker checks write preconditions. Restore the brokers/followers and wait for them to catch up before declaring the incident resolved.
 
-**Tình huống C: ISR giảm trong lúc ghi.** Broker có thể trả NotEnoughReplicasAfterAppendException. Điều tra trạng thái partition tại đúng thời điểm ghi; khi xử lý retry nghiệp vụ, dùng event id ổn định vì bản ghi có thể đã được append trên leader.
+**Scenario C: ISR drops mid-write.** The broker may return `NotEnoughReplicasAfterAppendException`. Investigate partition state at the exact write timestamp; when retrying at the business level, reuse a stable event id because the record may already be appended on the leader.
 
-**Tình huống D: partition không có leader.** Producer thường nhận lỗi leader hoặc metadata liên quan. Kiểm tra replica có thể bầu làm leader theo chính sách election và trạng thái broker. Không xử lý tình huống này bằng cách chỉ hạ min.insync.replicas, vì min ISR không tạo ra leader.
+**Scenario D: partition has no leader.** Producers typically receive leader or related metadata errors. Check which replicas can be elected leader per election policy and broker state. Do not handle this merely by lowering `min.insync.replicas`, as min ISR does not create a leader.
 
-## 8. Checklist phòng ngừa
+## 8. Prevention checklist
 
-- [ ] Replication factor phù hợp với số broker và yêu cầu độ bền dữ liệu.
-- [ ] min.insync.replicas không lớn hơn replication factor và có chủ đích vận hành rõ ràng.
-- [ ] Producer của dữ liệu quan trọng dùng acks=all.
-- [ ] Idempotence được bật và cấu hình tương thích với Kafka client đang dùng.
-- [ ] Broker có dung lượng đĩa, CPU, mạng và I/O đủ cho replication.
-- [ ] Replica được phân bố qua rack hoặc vùng lỗi theo thiết kế cụm.
-- [ ] Có cảnh báo cho UnderReplicatedPartitions, UnderMinIsrPartitionCount, ISR shrink và offline partition.
-- [ ] Log broker và producer có đủ topic, partition, broker id và event id để điều tra.
-- [ ] Retry có giới hạn, backoff và cơ chế khử trùng ở tầng nghiệp vụ.
-- [ ] Runbook phân biệt thiếu ISR, mất leader và lỗi metadata quorum.
-- [ ] Quy trình reassignment và phục hồi broker đã được diễn tập.
+- [ ] Replication factor matches broker count and data durability requirements.
+- [ ] `min.insync.replicas` does not exceed replication factor and has clear operational intent.
+- [ ] Producers of critical data use `acks=all`.
+- [ ] Idempotence is enabled and compatible with the Kafka client version in use.
+- [ ] Brokers have sufficient disk space, CPU, network, and I/O for replication.
+- [ ] Replicas are spread across racks or failure zones per cluster design.
+- [ ] Alerts exist for `UnderReplicatedPartitions`, `UnderMinIsrPartitionCount`, ISR shrinks, and offline partitions.
+- [ ] Broker and producer logs include topic, partition, broker id, and event id for investigation.
+- [ ] Retries are bounded with backoff and business-layer deduplication.
+- [ ] Runbooks distinguish insufficient ISR, missing leader, and metadata quorum errors.
+- [ ] Reassignment and broker recovery procedures have been rehearsed.
 
-Khi hiểu quan hệ giữa ISR và min.insync.replicas, đội vận hành có thể xác định vì sao Kafka từ chối ghi, chọn cách khôi phục phù hợp và giữ nguyên mục tiêu độ bền dữ liệu. Mục tiêu không chỉ là làm producer hết lỗi, mà là đưa replica trở lại trạng thái đồng bộ và chứng minh cụm đáp ứng lại chính sách xác nhận đã đặt ra.
+By understanding the relationship between ISR and `min.insync.replicas`, operations teams can pinpoint why Kafka rejects writes, choose the right recovery path, and preserve data durability goals. The objective is not merely making producer errors vanish, but bringing replicas back into sync and proving the cluster satisfies its configured acknowledgement policy.

@@ -1,54 +1,54 @@
-# Kiểm thử xác thực, phân quyền và đường đi bị từ chối
+# Testing Authentication, Authorization, and Rejection Paths
 
-## 1. Vì sao cần kiểm thử cả đường đi bị từ chối?
+## 1. Why test rejection paths as well?
 
-Trong module **SPRING_WEB_SERVICES**, SOAP service được xây dựng theo hướng contract-first với XSD/WSDL, JAXB, Spring-WS endpoint/client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Một endpoint xử lý đúng request hợp lệ vẫn có thể không an toàn nếu chấp nhận caller không xác thực, cho phép truy cập tenant khác hoặc xử lý XML sai chính sách.
+In the **SPRING_WEB_SERVICES** module, SOAP services are built contract-first using XSD/WSDL, JAXB, Spring-WS endpoints/clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing. An endpoint that handles valid requests correctly can still be insecure if it accepts unauthenticated callers, allows cross-tenant access, or processes XML violating policy.
 
-Kiểm thử máy chủ cần chứng minh hai nhóm hành vi:
+Server testing must prove two classes of behavior:
 
-- **Được phép:** caller có identity hợp lệ, quyền phù hợp, đúng resource scope và payload hợp đồng.
-- **Bị từ chối:** thiếu/sai credentials, signer không trust, không có quyền, tenant không khớp, operation sai, message không đúng security policy hoặc XML không an toàn.
+- **Allowed:** callers with valid identity, proper permissions, matching resource scope, and contract-compliant payloads.
+- **Rejected:** missing/invalid credentials, untrusted signers, insufficient permissions, mismatched tenants, wrong operations, messages violating security policy, or unsafe XML.
 
-Không chỉ assert HTTP status hay exception. Phải xác minh đúng tầng từ chối, SOAP Fault/HTTP mapping, endpoint không thực hiện side effect và response/log không tiết lộ thông tin nhạy cảm.
+Do not assert only HTTP status codes or exceptions. Verify rejection at the right layer, proper SOAP Fault/HTTP mapping, zero side effects from the endpoint, and that responses and logs leak no sensitive data.
 
-### Mục tiêu học tập
+### Learning objectives
 
-1. Phân biệt authentication, authorization, message integrity và schema validation.
-2. Xác định điểm kiểm soát trong Spring-WS server pipeline.
-3. Kiểm thử UsernameToken, X.509 signature, TLS/mTLS và trust policy.
-4. Kiểm tra quyền theo operation, role, partner, tenant và resource.
-5. Xác minh request bị từ chối không tạo side effect.
-6. Dùng MockWebServiceClient và integration tests đúng phạm vi.
-7. Kiểm tra SOAP Fault, HTTP mapping, SOAP version và action dispatch.
-8. Kiểm thử XXE, signature wrapping, replay và error leakage.
-9. Xây security test matrix và CI gates.
+1. Distinguish authentication, authorization, message integrity, and schema validation.
+2. Identify enforcement points in the Spring-WS server pipeline.
+3. Test `UsernameToken`, X.509 signatures, TLS/mTLS, and trust policies.
+4. Test permissions by operation, role, partner, tenant, and resource.
+5. Verify rejected requests produce zero side effects.
+6. Use `MockWebServiceClient` and integration tests within their proper scopes.
+7. Test SOAP Faults, HTTP mappings, SOAP versions, and action dispatch.
+8. Test XXE, signature wrapping, replay, and error leakage.
+9. Build a security test matrix and CI gates.
 
-## 2. Authentication, authorization và validation là các câu hỏi riêng
+## 2. Authentication, authorization, and validation are separate questions
 
-| Lớp | Câu hỏi | Ví dụ | Khi thất bại |
+| Layer | Question | Example | On failure |
 |---|---|---|---|
-| Authentication | Caller là ai? | UsernameToken, certificate, mTLS | Unauthenticated |
-| Authorization | Caller được làm gì trên resource nào? | Role, partner scope, tenant | Forbidden |
-| Message security | Message có được bảo vệ đúng không? | Signature, Timestamp, Encryption | Security validation failure |
-| Schema validation | XML có đúng contract? | XSD, QName, required fields | Schema/client fault |
-| Business validation | Dữ liệu có hợp lệ nghiệp vụ? | Order state, limit | Business fault |
+| Authentication | Who is the caller? | `UsernameToken`, certificate, mTLS | Unauthenticated |
+| Authorization | What may the caller do on which resource? | Role, partner scope, tenant | Forbidden |
+| Message security | Is the message properly protected? | Signature, Timestamp, Encryption | Security validation failure |
+| Schema validation | Does the XML conform to contract? | XSD, QName, required fields | Schema/client fault |
+| Business validation | Is the data valid in the domain? | Order state, limit | Business fault |
 
-Signature hợp lệ không cấp quyền gọi mọi operation. Password đúng không chứng minh Body không bị sửa nếu policy yêu cầu XML Signature. XML hợp XSD không chứng minh caller được đọc order tenant khác.
+A valid signature does not grant permission to invoke every operation. A valid password does not prove the Body wasn't tampered with if policy requires an XML Signature. XSD-valid XML does not mean the caller may read another tenant's order.
 
-### 2.1. Ví dụ phân loại lỗi
+### 2.1. Example error classification
 
-Với operation GetOrder:
+For the `GetOrder` operation:
 
-- Không gửi credential: authentication failure.
-- Credential hợp lệ nhưng signer certificate không trust: security/trust failure.
-- Principal hợp lệ nhưng thiếu authority orders:read: authorization failure.
-- Có quyền đọc nhưng order thuộc tenant khác: resource-level authorization failure.
-- Có quyền nhưng orderId sai định dạng: schema/business validation failure.
-- Message bị sửa sau khi ký: integrity failure trước domain handling.
+- Missing credentials: authentication failure.
+- Valid credentials yet untrusted signer certificate: security/trust failure.
+- Valid principal lacking `orders:read` authority: authorization failure.
+- Has read permission yet the order belongs to another tenant: resource-level authorization failure.
+- Has permission yet `orderId` is malformed: schema/business validation failure.
+- Message tampered with after signing: integrity failure prior to domain handling.
 
-Nên giữ error categories khác nhau cho audit và vận hành; public Fault vẫn cần tuân disclosure policy.
+Keep error categories distinct for auditing and operations; public Faults must still adhere to disclosure policy.
 
-## 3. Spring-WS request pipeline và vị trí test
+## 3. Spring-WS request pipeline and where to test
 
 ~~~mermaid
 flowchart TD
@@ -65,139 +65,139 @@ flowchart TD
     K --> L["SOAP response or Fault"]
 ~~~
 
-Đây là cách phân rã khái niệm. Thứ tự thật phụ thuộc Spring-WS, WSS4J, Spring Security và cách register interceptors. Test phải xác minh application pipeline đang chạy, không coi sơ đồ là thứ tự mặc định bắt buộc.
+This is a conceptual breakdown. Actual runtime order depends on Spring-WS, WSS4J, Spring Security, and how interceptors are registered. Tests must verify the live application pipeline rather than treating this diagram as a guaranteed default order.
 
-### 3.1. Điểm từ chối có thể ở trước endpoint
+### 3.1. Rejection points can precede the endpoint
 
-WSS4J có thể reject message trước endpoint method. SOAP dispatch có thể fail trước interceptor theo operation. XML parser có thể reject payload trước JAXB. Với request phải bị reject trước nghiệp vụ, assert endpoint/business service invocation count bằng 0.
+WSS4J can reject messages before the endpoint method. SOAP dispatch can fail before operation-level interceptors. The XML parser can reject payloads before JAXB. For requests that must be rejected before business logic, assert that the endpoint/business service invocation count is `0`.
 
 ### 3.2. Fail closed
 
-Nếu trust service, policy store hoặc authorization provider unavailable, operation yêu cầu bảo vệ không được tự động allow. Test timeout/unavailable và mapping lỗi đã định nghĩa. Không mặc định fallback allow vì dependency lỗi.
+If a trust service, policy store, or authorization provider is unavailable, protected operations must never default to allowing access. Test timeouts/unavailability and the defined error mapping. Never fall back to allow on dependency failure.
 
-### 3.3. TLS khác WS-Security
+### 3.3. TLS is not WS-Security
 
-TLS/mTLS bảo vệ transport connection; WS-Security có thể bảo vệ identity và XML parts end-to-end. HTTPS thành công không chứng minh SOAP Signature hợp lệ.
+TLS/mTLS protects the transport connection; WS-Security protects identities and XML parts end-to-end. A successful HTTPS connection does not prove a SOAP Signature is valid.
 
 ## 4. Threat model
 
-| Asset | Threat | Kiểm soát cần test |
+| Asset | Threat | Control to test |
 |---|---|---|
-| SOAP payload | Tampering/unauthorized read | Signature, encryption, authorization |
-| Credentials | Theft/replay | TLS, secret handling, nonce/TTL |
-| Partner identity | Certificate spoofing | Trust và identity mapping |
+| SOAP payload | Tampering / unauthorized read | Signature, encryption, authorization |
+| Credentials | Theft / replay | TLS, secret handling, nonce/TTL |
+| Partner identity | Certificate spoofing | Trust and identity mapping |
 | Tenant data | Cross-tenant access | Resource authorization |
 | Operation | Unauthorized invocation | Authentication + operation policy |
-| XML parser | XXE/entity expansion | Secure parser, limits |
-| Audit trail | Missing/forged identity | Trusted principal, audit integrity |
+| XML parser | XXE / entity expansion | Hardened parser, limits |
+| Audit trail | Missing / forged identity | Trusted principal, audit integrity |
 | Error response | Information disclosure | Fault mapping, redaction |
 
-Không cần dùng payload production nhạy cảm để test; tạo fixtures synthetic và test identities riêng.
+Never use sensitive production payloads for tests; create synthetic fixtures and dedicated test identities.
 
-## 5. Kiểm thử UsernameToken
+## 5. Testing UsernameToken
 
-Nếu service dùng WS-Security UsernameToken, policy có thể yêu cầu PasswordText/PasswordDigest, nonce, Created, TTL, callback validation và replay detection. Test theo đúng policy đã cấu hình.
+If a service uses WS-Security `UsernameToken`, policy may require `PasswordText`/`PasswordDigest`, nonce, `Created`, TTL, callback validation, and replay detection. Test against the exact configured policy.
 
 ### 5.1. Happy path
 
-- Username thuộc principal đăng ký.
-- Credential được kiểm tra đúng.
-- Created/Nonce đáp ứng timestamp/replay policy.
-- Principal được đưa vào security context/request context nếu ứng dụng yêu cầu.
-- Endpoint chỉ được gọi sau validation.
-- Audit ghi identity đã chuẩn hóa, không ghi password/token.
+- Username belongs to a registered principal.
+- Credential validates properly.
+- `Created`/Nonce satisfies timestamp and replay policies.
+- Principal is populated into the security/request context if required by the application.
+- Endpoint is invoked only after validation.
+- Audit records the normalized identity, never passwords or tokens.
 
 ### 5.2. Negative cases
 
-| Case | Đầu vào | Kỳ vọng |
+| Case | Input | Expected outcome |
 |---|---|---|
-| U1 | Thiếu Security header | Reject nếu policy bắt buộc |
-| U2 | Thiếu UsernameToken | Authentication failure |
-| U3 | Username không tồn tại | Authentication failure |
-| U4 | Password sai | Authentication failure |
-| U5 | Password type không hỗ trợ | Policy failure |
-| U6 | Created quá hạn | Reject theo TTL |
-| U7 | Clock skew vượt ngưỡng | Reject theo policy |
-| U8 | Nonce dùng lại | Replay reject nếu replay cache bật |
-| U9 | User disabled/locked | Reject |
-| U10 | Callback/credential store lỗi | Fail closed |
+| U1 | Missing Security header | Reject if mandated by policy |
+| U2 | Missing `UsernameToken` | Authentication failure |
+| U3 | Non-existent username | Authentication failure |
+| U4 | Wrong password | Authentication failure |
+| U5 | Unsupported password type | Policy failure |
+| U6 | Expired `Created` timestamp | Reject per TTL |
+| U7 | Clock skew beyond threshold | Reject per policy |
+| U8 | Reused nonce | Replay rejection if replay cache enabled |
+| U9 | Disabled/locked user | Reject |
+| U10 | Callback/credential store failure | Fail closed |
 
-### 5.3. PasswordDigest không thay TLS
+### 5.3. PasswordDigest does not replace TLS
 
-PasswordDigest không thay HTTPS. Nonce/Created phải được kiểm tra; chỉ tìm thấy chuỗi PasswordDigest trong XML không chứng minh authentication an toàn.
+`PasswordDigest` does not replace HTTPS. `Nonce` and `Created` must be verified; merely seeing a `PasswordDigest` string in XML does not prove secure authentication.
 
-## 6. Kiểm thử X.509 signature và trust
+## 6. Testing X.509 signatures and trust
 
-Tách các điều kiện cần xác minh:
+Separate the conditions that must be verified:
 
-1. Chữ ký có đúng về mặt mật mã không?
-2. Certificate có được trust không?
-3. Certificate có hiệu lực và đúng KeyUsage/EKU không?
-4. Signer identity map đến partner/principal nào?
-5. Signer có quyền gọi operation và truy cập resource không?
-6. Body, Timestamp và headers bắt buộc có nằm trong signed references không?
+1. Is the signature cryptographically valid?
+2. Is the certificate trusted?
+3. Is the certificate within validity dates with proper `KeyUsage`/EKU?
+4. Which partner/principal does the signer identity map to?
+5. Is the signer authorized to call the operation and access the resource?
+6. Are the Body, Timestamp, and required headers included in the signed references?
 
-### 6.1. Signature đúng nhưng signer không trust
+### 6.1. Valid signature but untrusted signer
 
-Tạo test signer C, ký bằng private key C, trong khi server chỉ trust identities A/B. Chữ ký có thể verify bằng public key C, nhưng trust validation phải reject.
+Create test signer C and sign with private key C while the server only trusts identities A and B. The signature mathematically verifies with public key C, yet trust validation must reject it.
 
-### 6.2. Certificate hết hạn/sai usage
+### 6.2. Expired certificate or wrong usage
 
-Dùng certificate fixtures hết hạn hoặc sai KeyUsage/EKU. Không sửa system clock toàn test process dùng chung; dùng fixtures hoặc clock abstraction nếu implementation hỗ trợ.
+Use expired certificate fixtures or certificates with mismatched `KeyUsage`/EKU. Never mutate the system clock for a shared test process; use fixtures or a clock abstraction if supported by the implementation.
 
-### 6.3. Certificate chain hợp lệ nhưng identity không được phép
+### 6.3. Valid certificate chain but unauthorized identity
 
-Một CA có thể cấp nhiều certificates. Chain hợp lệ không chứng minh certificate đại diện đúng partner. Test certificate cùng CA nhưng partner identity khác.
+One CA can issue multiple certificates. A valid chain does not prove a certificate represents the right partner. Test a certificate from the same CA issued to a different partner identity.
 
-### 6.4. Signed parts thiếu
+### 6.4. Missing signed parts
 
-Tạo message có Body signature nhưng bỏ Timestamp hoặc WS-Addressing Action trong khi policy yêu cầu ký chúng. Server phải reject. Không chỉ assert có ds:Signature element.
+Construct a message signing the Body while omitting Timestamp or WS-Addressing `Action` when policy requires signing them. The server must reject it. Never assert only that a `ds:Signature` element is present.
 
 ## 7. TLS/mTLS authentication
 
-mTLS xác thực client certificate ở transport layer; mapping identity và authorization vẫn là bước riêng.
+mTLS authenticates client certificates at the transport layer; identity mapping and authorization remain separate steps.
 
-| Test | Tình huống | Kết quả |
+| Test | Scenario | Outcome |
 |---|---|---|
-| T1 | Client cert trusted | TLS handshake pass |
-| T2 | Không có cert khi listener yêu cầu mTLS | Handshake reject |
-| T3 | Self-signed/untrusted cert | Reject |
-| T4 | Cert hết hạn | Reject theo trust policy |
-| T5 | Cert revoked | Reject nếu revocation checking cấu hình |
-| T6 | TLS cert trusted nhưng thiếu operation role | TLS pass, application authorization reject |
-| T7 | Client không trust server cert/hostname | Client từ chối trước SOAP |
-| T8 | TLS cert khác WS-Security signer cert | Verify từng identity và mapping |
+| T1 | Trusted client cert | TLS handshake succeeds |
+| T2 | No cert when listener requires mTLS | Handshake rejected |
+| T3 | Self-signed / untrusted cert | Rejected |
+| T4 | Expired cert | Rejected per trust policy |
+| T5 | Revoked cert | Rejected if revocation checking configured |
+| T6 | Trusted TLS cert lacking operation role | TLS passes, application authorization rejects |
+| T7 | Client rejects untrusted server cert/hostname | Client aborts before SOAP |
+| T8 | TLS cert differs from WS-Security signer cert | Verify each identity and mapping |
 
-MockWebServiceClient không thực hiện TLS handshake. Dùng HTTPS server/container thật hoặc test deployment tương ứng để kiểm mTLS.
+`MockWebServiceClient` does not perform TLS handshakes. Use a real HTTPS server/container or matching deployment test to verify mTLS.
 
-## 8. Authorization theo operation, role và resource
+## 8. Authorization by operation, role, and resource
 
-| Principal | GetOrder | SubmitOrder | CancelOrder |
+| Principal | `GetOrder` | `SubmitOrder` | `CancelOrder` |
 |---|---:|---:|---:|
-| partner-reader | Allow trong tenant mình | Deny | Deny |
-| partner-writer | Allow trong tenant mình | Allow trong tenant mình | Theo scope |
-| partner-admin | Allow trong scope | Allow | Theo policy |
-| unknown-partner | Deny | Deny | Deny |
+| `partner-reader` | Allow within own tenant | Deny | Deny |
+| `partner-writer` | Allow within own tenant | Allow within own tenant | Per scope |
+| `partner-admin` | Allow within scope | Allow | Per policy |
+| `unknown-partner` | Deny | Deny | Deny |
 
 ### 8.1. Operation-level authorization
 
-Principal đã authenticate có thể được phép GetOrder nhưng không được CancelOrder. Test mỗi operation/role pair; một test đại diện không chứng minh cả service policy đúng.
+An authenticated principal may be permitted to call `GetOrder` but not `CancelOrder`. Test every operation/role pair; one representative test does not prove the entire service policy works.
 
 ### 8.2. Resource-level authorization
 
-Có authority orders:read không có nghĩa được đọc tất cả orders. Test same tenant, other tenant, other owner, missing resource và deleted resource. Tránh IDOR/BOLA qua orderId.
+Holding `orders:read` authority does not grant access to all orders. Test same tenant, other tenant, other owner, missing resource, and deleted resource. Prevent IDOR/BOLA via `orderId`.
 
 ### 8.3. Tenant isolation
 
-Caller A có thể đổi tenantId trong payload để thử đọc B. Server nên xác định authorized tenant từ authenticated principal/claims/policy rồi đối chiếu payload. Không dùng tenantId do caller khai báo làm nguồn authorization duy nhất.
+Caller A might alter `tenantId` in the payload to try reading B. The server must derive the authorized tenant from the authenticated principal/claims/policy and check the payload against it. Never use a caller-supplied `tenantId` as the sole authorization source.
 
 ### 8.4. Deny by default
 
-Principal/role/operation không có policy rõ ràng phải bị reject. Test unknown roles, missing rules và policy provider unavailable. Không allow khi không tìm thấy policy.
+Any principal, role, or operation lacking an explicit policy must be rejected. Test unknown roles, missing rules, and policy provider unavailability. Never allow access when a policy is missing.
 
-## 9. Kiểm tra object ownership và BOLA/IDOR
+## 9. Checking object ownership and BOLA/IDOR
 
-Ví dụ endpoint chỉ lookup theo ID là chưa đủ:
+For instance, an endpoint looking up solely by ID is insufficient:
 
 ~~~java
 @PayloadRoot(
@@ -212,9 +212,9 @@ public GetOrderResponse getOrder(
 }
 ~~~
 
-Nếu không kiểm owner/tenant, caller có thể đọc resource ngoài scope.
+Without checking owner/tenant, callers can read out-of-scope resources.
 
-### 9.1. Enforce ở service boundary
+### 9.1. Enforce at the service boundary
 
 ~~~java
 public Order getReadableOrder(
@@ -231,22 +231,22 @@ public Order getReadableOrder(
 }
 ~~~
 
-Đây là pseudocode; dự án có thể dùng Spring Security method authorization, policy service hoặc tenant-scoped repository query.
+This is pseudocode; projects can use Spring Security method authorization, a policy service, or tenant-scoped repository queries.
 
-### 9.2. Test cross-tenant
+### 9.2. Cross-tenant tests
 
-- A đọc order tenant A: allow.
-- A đọc order tenant B: deny.
-- B đọc order tenant B: allow.
-- Principal không có tenant mapping: deny.
-- Payload khai tenant B nhưng principal A: deny.
-- Response/Fault không tiết lộ dữ liệu tenant khác.
+- A reads tenant A order: allow.
+- A reads tenant B order: deny.
+- B reads tenant B order: allow.
+- Principal with no tenant mapping: deny.
+- Payload declares tenant B while principal is A: deny.
+- Response/Fault leaks zero cross-tenant data.
 
-## 10. SOAP dispatch, QName và actions
+## 10. SOAP dispatch, QNames, and actions
 
-SOAP dispatch phụ thuộc SOAP version, payload root QName, endpoint mapping, Action và cấu hình.
+SOAP dispatching depends on SOAP version, payload root QName, endpoint mapping, Action, and configuration.
 
-### 10.1. QName là namespace cộng local name
+### 10.1. QName is namespace plus local name
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -254,19 +254,19 @@ SOAP dispatch phụ thuộc SOAP version, payload root QName, endpoint mapping, 
 </ord:GetOrderRequest>
 ~~~
 
-Test namespace đúng, namespace version khác, prefix khác nhưng cùng namespace, local name sai và element không namespace. Prefix thay đổi nhưng URI/local name giữ nguyên thì QName không đổi.
+Test the right namespace, a different version namespace, a different prefix with the same namespace, a wrong local name, and an unnamespaced element. Changing prefix while preserving URI and local name leaves the QName unchanged.
 
-### 10.2. SOAPAction và WS-Addressing Action
+### 10.2. SOAPAction and WS-Addressing Action
 
-Test SOAPAction đúng, thiếu/rỗng, không khớp Body QName; WS-Addressing Action không khớp operation; Action bị sửa sau ký; SOAP 1.1 headers gửi vào SOAP 1.2 endpoint.
+Test valid `SOAPAction`, missing/empty `SOAPAction`, mismatch with Body QName; WS-Addressing `Action` mismatching operation; `Action` tampered after signing; and SOAP 1.1 headers sent to a SOAP 1.2 endpoint.
 
-Expected behavior phải theo WSDL/binding và contract. Không dispatch Action giả mạo nếu policy yêu cầu Action khớp hoặc phải được ký.
+Expected behavior must align with WSDL/binding and contract. Never dispatch on a spoofed `Action` when policy requires Action matching or signing.
 
-### 10.3. Unknown operation
+### 10.3. Unknown operations
 
-Request không map đến endpoint phải bị từ chối. Không fallback sang generic handler hoặc endpoint có quyền rộng hơn.
+Requests mapping to no endpoint must be rejected. Never fall back to a generic handler or a broader-privileged endpoint.
 
-## 11. Đường đi từ chối phải không tạo side effect
+## 11. Rejection paths must produce zero side effects
 
 ~~~mermaid
 flowchart TD
@@ -280,63 +280,63 @@ flowchart TD
 
 ### 11.1. Assertions
 
-Với mỗi negative test, kiểm:
+For every negative test, check:
 
-- SOAP Fault/HTTP result đúng contract.
-- Endpoint/business service không chạy nếu reject trước đó.
-- Repository không insert/update/delete.
-- JmsTemplate không publish.
-- Partner SOAP client không được gọi.
-- Không phát email/payment/file side effect.
-- Audit/security event có theo policy.
-- Fault/log không chứa credential/token/raw sensitive payload.
+- SOAP Fault/HTTP result matches contract.
+- Endpoint/business service never runs if rejected upstream.
+- Repository performs zero inserts, updates, or deletes.
+- `JmsTemplate` publishes nothing.
+- Partner SOAP clients are never invoked.
+- No email, payment, or file side effects occur.
+- Audit/security events are recorded per policy.
+- Faults and logs contain no credentials, tokens, or raw sensitive payloads.
 
-### 11.2. Spy và integration assertions
+### 11.2. Spies and integration assertions
 
-Dùng mock/spy cho business service, repository, JmsTemplate và partner client trong component tests. Integration tests kiểm DB và broker state sau request. Chỉ assert exception không đủ vì side effect có thể đã xảy ra trước exception.
+Use mocks/spies for business services, repositories, `JmsTemplate`, and partner clients in component tests. Integration tests inspect DB and broker state after the request. Asserting an exception alone is insufficient because side effects might occur before the exception is thrown.
 
-### 11.3. Authorization trước side effects
+### 11.3. Authorize before side effects
 
-Nếu endpoint ghi DB trước khi check authorization, test sẽ phát hiện. Đặt authorization ở boundary trước operation side effect. Transaction rollback không bảo vệ external effects như JMS publish hoặc remote SOAP call nếu chúng đã thoát khỏi DB transaction.
+If an endpoint writes to the DB before checking authorization, tests will catch it. Place authorization at the boundary before operation side effects. Transaction rollback does not undo external effects like JMS publishes or remote SOAP calls once they leave the DB transaction.
 
-## 12. SOAP Fault và HTTP mapping
+## 12. SOAP Faults and HTTP mapping
 
-| Lỗi | Mapping có thể dùng | Cần xác minh |
+| Error | Possible mapping | What to verify |
 |---|---|---|
-| Không authentication | Security/auth fault theo policy | Không tiết lộ thông tin credential |
-| Không đủ quyền | Authorization/client fault theo contract | Không trả resource data |
-| Signature invalid | Security fault | Endpoint không chạy |
-| Timestamp/replay | Security fault | Message cũ không được chấp nhận |
-| XSD invalid | Schema/client fault | Field/QName an toàn |
-| Unknown operation | Dispatch fault | Không fallback |
-| Internal failure | Server fault | Không stack trace |
-| Dependency unavailable | Retryable fault/status theo policy | Client phân loại retry |
+| Unauthenticated | Security/auth fault per policy | Leaks no credential details |
+| Insufficient permissions | Authorization/client fault per contract | Returns no resource data |
+| Invalid signature | Security fault | Endpoint never executes |
+| Timestamp/replay | Security fault | Stale message rejected |
+| XSD invalid | Schema/client fault | Safe field/QName reporting |
+| Unknown operation | Dispatch fault | No fallback |
+| Internal failure | Server fault | No stack trace |
+| Dependency unavailable | Retryable fault/status per policy | Client classifies retry properly |
 
-Mapping cụ thể phụ thuộc SOAP version, exception resolver, interceptor và contract. Không gán cùng HTTP status cho mọi lỗi một cách máy móc.
+Exact mappings depend on SOAP version, exception resolvers, interceptors, and contract. Never mechanically return the same HTTP status for every error.
 
-### 12.1. SOAP 1.1 và SOAP 1.2
+### 12.1. SOAP 1.1 and SOAP 1.2
 
-Test Envelope namespace, Fault structure, content type và HTTP response theo binding: SOAP 1.1 có faultcode/faultstring/detail; SOAP 1.2 có Code/Reason/Detail.
+Test Envelope namespaces, Fault structures, content types, and HTTP responses per binding: SOAP 1.1 uses `faultcode`/`faultstring`/`detail`; SOAP 1.2 uses `Code`/`Reason`/`Detail`.
 
-### 12.2. Fault detail không chứa secrets
+### 12.2. Fault details contain no secrets
 
-Không trả password, UsernameToken, private key, keystore path, SQL, stack trace hoặc internal hostnames. Dùng public error code/message và correlation ID; giữ cause trong log nội bộ được kiểm soát.
+Never return passwords, `UsernameToken`s, private keys, keystore paths, SQL, stack traces, or internal hostnames. Return public error codes/messages and a correlation ID; keep root causes in access-controlled internal logs.
 
-### 12.3. Security fault khác business fault
+### 12.3. Security faults vs business faults
 
-Một caller được authenticate/authorize có thể bị business reject vì order không thể cancel. Không dùng security fault cho business rule vì client sẽ retry/điều tra sai hướng.
+An authenticated, authorized caller can still receive a business rejection because an order cannot be cancelled. Never return a security fault for a business rule, or clients will retry or investigate the wrong layer.
 
-## 13. Chọn đúng công cụ test
+## 13. Choosing the right testing tool
 
-| Công cụ | Phạm vi | Dùng cho |
+| Tool | Scope | Best for |
 |---|---|---|
-| MockWebServiceClient | Spring-WS server trong test context | Endpoint mapping, interceptors, SOAP response/Fault |
-| MockWebServiceServer | WebServiceTemplate client | Outbound SOAP request/response |
-| Spring Security test support | SecurityContext/method authorization | Principal, roles, policy |
-| WSS4J crypto fixtures | XML security | Signature, trust, token, Timestamp |
+| `MockWebServiceClient` | Spring-WS server in test context | Endpoint mappings, interceptors, SOAP responses/Faults |
+| `MockWebServiceServer` | `WebServiceTemplate` client | Outbound SOAP requests/responses |
+| Spring Security test support | `SecurityContext`/method authorization | Principals, roles, policies |
+| WSS4J crypto fixtures | XML security | Signatures, trust, tokens, Timestamps |
 | Embedded HTTPS server | Transport | TLS/mTLS |
 | Broker/provider integration | Messaging transport | SOAP over JMS/async |
-| End-to-end environment | Stack thực tế | Identity, routing, cert, partner behavior |
+| End-to-end environment | Full live stack | Identity, routing, certs, partner behavior |
 
 ### 13.1. MockWebServiceClient skeleton
 
@@ -376,19 +376,19 @@ class OrdersEndpointTest {
 }
 ~~~
 
-Skeleton minh họa; imports/matchers/security context và setup phụ thuộc Spring-WS version/test configuration.
+Illustrative skeleton; imports, matchers, security context, and setup depend on your Spring-WS version and test configuration.
 
-### 13.2. Mock không thay TLS
+### 13.2. Mocks do not replace TLS
 
-MockWebServiceClient không tạo HTTPS socket hoặc TLS handshake. Dùng embedded/container HTTPS server và test client cert riêng.
+`MockWebServiceClient` creates no HTTPS sockets or TLS handshakes. Use an embedded/container HTTPS server with dedicated test client certificates.
 
-### 13.3. MockWebServiceServer là phía client
+### 13.3. MockWebServiceServer is client-side
 
-Không dùng MockWebServiceServer để kết luận server enforce authorization; công cụ chủ yếu kiểm WebServiceTemplate gửi request và parse response.
+Never use `MockWebServiceServer` to conclude the server enforces authorization; it primarily checks that `WebServiceTemplate` sends expected requests and parses responses.
 
-## 14. Test identities và fixtures
+## 14. Test identities and fixtures
 
-Tạo identities test có tên rõ ràng:
+Create clearly named test identities:
 
 ~~~text
 partner-a-reader
@@ -401,17 +401,17 @@ untrusted-signer
 wrong-tenant-principal
 ~~~
 
-Mỗi fixture ghi mechanism, expected principal/partner, roles/tenant, certificate dates/issuer/key usage và test owner. Không dùng production credentials hoặc private keys thật.
+Document each fixture's mechanism, expected principal/partner, roles/tenant, certificate dates/issuer/key usage, and test owner. Never use production credentials or real private keys.
 
 ### 14.1. Identity mapping
 
-Không map chỉ theo CN nếu có thể trùng. Dùng Subject/SAN/fingerprint/issuer/serial hoặc partner registry theo policy. Test certificate cùng CN nhưng khác issuer/key.
+Do not map solely by CN if collisions are possible. Use Subject/SAN/fingerprint/issuer/serial or a partner registry per policy. Test certificates with identical CNs but different issuers or keys.
 
 ### 14.2. Rotation
 
-Giữ cert v1/v2 để test transition; signer cũ được chấp nhận đúng thời gian policy rồi bị từ chối sau retire. Không đưa private key vào fixture chia sẻ cho consumer.
+Keep v1/v2 certs to test transitions: the old signer is accepted during the policy overlap window and rejected after retirement. Never bundle private keys into fixtures shared with consumers.
 
-## 15. Ma trận authentication/authorization
+## 15. Authentication/authorization matrix
 
 | ID | Authentication | Authorization | Resource | Expected |
 |---|---|---|---|---|
@@ -436,11 +436,11 @@ Giữ cert v1/v2 để test transition; signer cũ được chấp nhận đúng
 | A19 | mTLS trusted | Read denied | Valid SOAP | TLS pass, app reject |
 | A20 | Valid A | Read allowed | XXE/DTD | Parser reject |
 
-Mỗi case cần xác định layer, expected Fault/HTTP result, endpoint invocation count, side effects và audit evidence.
+For every case, record the layer, expected Fault/HTTP result, endpoint invocation count, side effects, and audit evidence.
 
-## 16. XML parser, XXE và resource exhaustion
+## 16. XML parser, XXE, and resource exhaustion
 
-WS-Security không tự làm XML parser an toàn. SOAP server phải xử lý XML không tin cậy với parser configuration phù hợp.
+WS-Security alone does not make an XML parser safe. A SOAP server must process untrusted XML with hardened parser settings.
 
 ### 16.1. XXE negative fixture
 
@@ -459,59 +459,59 @@ WS-Security không tự làm XML parser an toàn. SOAP server phải xử lý XM
 </soap:Envelope>
 ~~~
 
-Không dùng file nhạy cảm thật. Dùng sentinel file hoặc controlled external endpoint để xác minh parser không truy cập external resource và request bị reject theo policy.
+Never target real sensitive files. Use a sentinel file or a controlled external endpoint to verify the parser never accesses external resources and rejects the request per policy.
 
-### 16.2. Entity expansion và payload limits
+### 16.2. Entity expansion and payload limits
 
-Test XML deeply nested, oversized text, excess elements và attachments lớn nếu hỗ trợ. Giới hạn message size, nesting, parser work và processing time.
+Test deeply nested XML, oversized text, excessive elements, and large attachments if supported. Bound message size, nesting depth, parser work, and processing time.
 
-### 16.3. Không thử DoS trên production
+### 16.3. Never DoS production
 
-Resource-exhaustion tests cần giới hạn và chạy trong môi trường biệt lập. Đo rejection, CPU/memory bounds và recovery.
+Resource-exhaustion tests must be bounded and run in isolated environments. Measure rejection, CPU/memory bounds, and recovery.
 
-## 17. XML Signature Wrapping và verified node binding
+## 17. XML Signature Wrapping and verified node binding
 
-Signature chỉ bảo vệ references cụ thể. Attacker có thể cố tạo duplicate Body/header hoặc chuyển signed node để business code đọc node khác.
+A signature protects only specific references. Attackers may inject duplicate Bodies/headers or relocate signed nodes so business code reads a different unsigned node.
 
 Test:
 
-- Body đúng được ký và endpoint đọc đúng verified element.
-- Duplicate Body hoặc duplicate ID: reject.
-- Signed element ở node khác, unsigned node được endpoint chọn: reject.
-- wsa:Action bị sửa sau ký: signature fail nếu policy yêu cầu ký.
-- Reference ID ambiguous/invalid: reject.
-- Signature hợp lệ nhưng business QName không phải operation được dispatch: reject.
+- The right Body is signed and the endpoint reads the exact verified element.
+- Duplicate Body or duplicate IDs: reject.
+- Signed element moved elsewhere while endpoint picks unsigned node: reject.
+- `wsa:Action` tampered after signing: signature fails if policy requires signing it.
+- Ambiguous/invalid Reference IDs: reject.
+- Valid signature yet business QName does not match dispatched operation: reject.
 
-Không chỉ verify DOM rồi tìm element theo local name không namespace-qualified. Security validation và JAXB/business binding phải dùng đúng SOAP structure, QName và verified node.
+Never verify the DOM and then look up elements by unnamespaced local name. Security validation and JAXB/business binding must agree on SOAP structure, QNames, and verified nodes.
 
-## 18. Replay, Timestamp và idempotency
+## 18. Replay, Timestamp, and idempotency
 
-Message có chữ ký hợp lệ vẫn có thể bị phát lại. Timestamp TTL, nonce cache và message replay detection giúp giảm replay; business idempotency vẫn cần riêng.
+A validly signed message can still be replayed. Timestamp TTL, nonce caches, and message replay detection mitigate replays; business idempotency is still required separately.
 
 ### 18.1. Replay tests
 
-1. Gửi request ký hợp lệ lần đầu.
-2. Gửi lại nguyên message trong TTL.
-3. Gửi lại sau TTL.
-4. Dùng lại nonce với Timestamp mới.
-5. Gửi business idempotency key giống nhau trong message ký mới.
-6. Gửi cùng message ID nhưng payload thay đổi.
+1. Send a validly signed request the first time.
+2. Resend the identical message within TTL.
+3. Resend it after TTL expires.
+4. Reuse a nonce with a fresh Timestamp.
+5. Send the same business idempotency key in a newly signed message.
+6. Send the same message ID with an altered payload.
 
-Expected behavior phụ thuộc policy. WS-Security replay protection không thay business duplicate handling nếu client tạo request mới cho cùng operation.
+Expected behavior depends on policy. WS-Security replay protection does not replace business duplicate handling when a client generates a newly signed request for the same operation.
 
-### 18.2. Read-only và side-effecting operations
+### 18.2. Read-only vs side-effecting operations
 
-GetOrder thường an toàn để retry hơn SubmitOrder/ChargePayment, nhưng read có thể có audit/usage side effects. Idempotency policy phải theo business semantics.
+`GetOrder` is generally safer to retry than `SubmitOrder` or `ChargePayment`, yet reads can still trigger audit or usage side effects. Idempotency policies must align with business semantics.
 
-## 19. SOAP Fault và information disclosure
+## 19. SOAP Faults and information disclosure
 
-Fault phải giúp client xử lý nhưng không tiết lộ password, UsernameToken, authorization headers, private key, keystore path, SQL, stack trace, internal hostname hoặc payload tenant khác.
+Faults must help clients handle errors without exposing passwords, `UsernameToken`s, authorization headers, private keys, keystore paths, SQL, stack traces, internal hostnames, or another tenant's payload.
 
-Public Fault có thể gồm stable error code, safe message và correlation ID. Internal cause được ghi ở log bảo vệ, access-controlled và redacted.
+Public Faults may include a stable error code, safe message, and correlation ID. Internal causes belong in protected, access-controlled, redacted logs.
 
 ### 19.1. Authentication enumeration
 
-Caller không nên dễ dàng phân biệt account tồn tại nhưng password sai với account không tồn tại nếu điều đó tạo account enumeration risk. Internal audit có thể phân loại sâu hơn; public Fault theo disclosure policy.
+Callers should not easily distinguish "valid account with wrong password" from "non-existent account" if that creates an account enumeration risk. Internal audits may record finer classifications; public Faults must follow disclosure policy.
 
 ### 19.2. Audit event
 
@@ -528,15 +528,15 @@ Caller không nên dễ dàng phân biệt account tồn tại nhưng password s
 }
 ~~~
 
-JSON chỉ là ví dụ. Chỉ ghi fields được phép; không lưu raw payload, credentials, PII không cần thiết hoặc key material.
+JSON is illustrative only. Log only permitted fields; never store raw payloads, credentials, unnecessary PII, or key material.
 
 ### 19.3. Metrics
 
-Theo dõi counters theo service/operation/fault category. Tránh raw user IDs/order IDs/correlation IDs làm metric labels có cardinality lớn.
+Track counters by service, operation, and fault category. Avoid high-cardinality metric labels like raw user IDs, order IDs, or correlation IDs.
 
 ## 20. Spring Security method authorization
 
-Nếu ứng dụng dùng Spring Security, policy có thể enforce ở service layer:
+If the application uses Spring Security, policies can be enforced at the service layer:
 
 ~~~java
 @Service
@@ -550,95 +550,95 @@ public class OrderQueryService {
 }
 ~~~
 
-Authority trên chưa enforce tenant ownership. Cần policy nhận principal và resource tenant hoặc repository query có tenant predicate.
+The authority above does not enforce tenant ownership yet. Add a policy taking the principal and resource tenant, or tenant-scoped repository predicates.
 
-### 20.1. Method security phải được bật
+### 20.1. Method security must be enabled
 
-Test context cần enable method security theo Spring Security version. Unit test gọi new service không đi qua Spring proxy sẽ không test annotation enforcement.
+The test context must enable method security per your Spring Security version. A unit test instantiating `new Service()` bypasses the Spring proxy and does not test annotation enforcement.
 
 ### 20.2. Self-invocation
 
-Một method trong cùng class gọi method có annotation có thể không đi qua proxy theo proxy-based configuration. Test path thật từ SOAP endpoint đến Spring-managed service bean.
+One method inside the same class calling an annotated method can bypass the proxy in proxy-based setups. Test the real path from SOAP endpoint to Spring-managed service bean.
 
-### 20.3. Policy ở đúng boundary
+### 20.3. Policy at the right boundary
 
-Nếu service còn được gọi từ JMS listener, REST hoặc scheduler, chỉ authorize tại SOAP endpoint có thể bị bypass qua entry point khác. Enforce policy ở service boundary phù hợp và test mọi caller path.
+If a service is also invoked from a JMS listener, REST controller, or scheduler, authorizing solely at the SOAP endpoint leaves other entry points exposed. Enforce policies at the appropriate service boundary and test every caller path.
 
-## 21. Endpoint interceptors và chain order
+## 21. Endpoint interceptors and chain ordering
 
 ### 21.1. WSS4J validation
 
-Test interceptor reject signature/token invalid trước endpoint. Kiểm actions, Crypto/truststore, Timestamp TTL, replay cache và signed parts.
+Test that the interceptor rejects invalid signatures/tokens before the endpoint runs. Verify actions, Crypto/truststore, Timestamp TTL, replay cache, and signed parts.
 
 ### 21.2. Custom EndpointInterceptor
 
-Kiểm:
+Verify:
 
-- handleRequest trả true để tiếp tục, false để dừng theo interceptor contract.
-- Exception đi qua intended fault resolver.
-- Security context được dọn giữa requests.
-- Thread-local/request context không rò principal.
-- handleResponse/handleFault không log payload nhạy cảm.
+- `handleRequest` returns `true` to continue and `false` to stop per interceptor contract.
+- Exceptions route through the intended fault resolver.
+- Security context is cleared between requests.
+- `ThreadLocal`/request context never leaks principals.
+- `handleResponse`/`handleFault` never logs sensitive payloads.
 
 ### 21.3. Interceptor order
 
-Logging interceptor trước WS-Security có thể ghi payload chưa validate; authorization sau endpoint side effect là quá muộn. Test chain order trong application context, không suy từ tên bean.
+A logging interceptor placed before WS-Security can record unvalidated payloads; authorization after endpoint side effects is too late. Test chain order inside the application context rather than inferring it from bean names.
 
-## 22. Response authorization và data minimization
+## 22. Response authorization and data minimization
 
-- Reader có thể đọc status nhưng không được xem payment details.
-- Partner chỉ thấy fields thuộc tenant/scope.
-- Fault detail không chứa resource data nhạy cảm.
-- List/search operations áp tenant scope cho từng row.
-- Bulk request với mixed allowed/denied resources phải có policy all-or-nothing hoặc partial result rõ.
+- A reader may view status while being barred from payment details.
+- Partners see only fields within their tenant/scope.
+- Fault details contain no sensitive resource data.
+- List/search operations apply tenant scope to every row.
+- Bulk requests mixing allowed and denied resources must enforce a clear all-or-nothing or partial-result policy.
 
-Test response DTO mapping và SOAP XML thực tế; không marshal trực tiếp entity nội bộ nếu có fields không được phép lộ.
+Test response DTO mapping and actual SOAP XML; never marshal internal entities directly if they contain unexposed fields.
 
 ## 23. Negative-test anti-patterns
 
-| Anti-pattern | Vì sao không đủ | Cải thiện |
+| Anti-pattern | Why insufficient | Improvement |
 |---|---|---|
-| Chỉ assert HTTP 500 | Không chứng minh đúng Fault/layer | Assert SOAP Fault và no side effects |
-| Chỉ test wrong password | Bỏ authorization/tenant | Role/resource matrix |
-| Mock toàn WSS4J | Không test crypto | Signed SOAP fixtures + real validation |
-| Mock TLS handshake | Không test mTLS | HTTPS integration |
-| Assert exception, không assert endpoint count | Endpoint có thể đã chạy | Verify zero invocation |
-| Dùng production credentials | Secret exposure | Test identities riêng |
-| Trust-all test store | Test vô nghĩa | Truststore chỉ gồm expected issuers |
-| Chỉ test Body signature | Header/routing có thể bị sửa | Test signed parts |
-| Bỏ replay tests | Message hợp lệ có thể phát lại | TTL/nonce/duplicate tests |
-| Chỉ test một tenant | Bỏ sót BOLA | Cross-tenant matrix |
-| Fault có stack trace | Information disclosure | Safe fault mapper |
+| Asserting only HTTP 500 | Does not prove Fault or layer | Assert SOAP Fault and zero side effects |
+| Testing only wrong password | Skips authorization and tenants | Role/resource matrix |
+| Mocking all of WSS4J | Does not test cryptography | Signed SOAP fixtures + real validation |
+| Mocking TLS handshakes | Does not test mTLS | HTTPS integration |
+| Asserting exception without endpoint count | Endpoint may still have run | Verify zero invocations |
+| Using production credentials | Secret exposure | Dedicated test identities |
+| Trust-all test store | Meaningless test | Truststore containing only expected issuers |
+| Testing only Body signature | Headers/routing can be tampered | Test signed parts |
+| Skipping replay tests | Valid messages can be replayed | TTL/nonce/duplicate tests |
+| Testing only one tenant | Misses BOLA | Cross-tenant matrix |
+| Fault containing stack trace | Information disclosure | Safe fault mapper |
 
-## 24. CI và release gates
+## 24. CI and release gates
 
-| Tầng | Test | Khi chạy |
+| Layer | Tests | When to run |
 |---|---|---|
-| Unit | Policy/principal mapping/business rules | Mỗi commit |
-| Component | Endpoint mapping, interceptors, Fault, no side effect | Mỗi PR |
-| Crypto integration | WSS4J signature/trust/token/Timestamp | PR/security pipeline |
-| TLS integration | mTLS/certificate chain/expiry | Trước release |
-| DB/broker integration | Audit/outbox effects không chạy khi deny | Integration pipeline |
+| Unit | Policy, principal mapping, business rules | Every commit |
+| Component | Endpoint mappings, interceptors, Faults, zero side effects | Every PR |
+| Crypto integration | WSS4J signatures, trust, tokens, Timestamps | PR / security pipeline |
+| TLS integration | mTLS, certificate chains, expiry | Before release |
+| DB/broker integration | Audit/outbox effects suppressed on deny | Integration pipeline |
 | End-to-end | Identity, WSDL, WS-Security, TLS, partner behavior | Staging |
 | Adversarial regression | XXE, wrapping, replay, tenant isolation | Security cadence |
 
-### 24.1. Fail the gate khi
+### 24.1. Fail the gate when
 
-- Unauthorized request tạo side effect.
-- Untrusted signer được chấp nhận.
-- Cross-tenant resource bị lộ.
-- Required signed parts bị bỏ qua.
-- Replay policy bị bypass.
-- Parser resolve external entities trái policy.
-- Fault lộ secrets hoặc internal details.
-- mTLS-required endpoint chấp nhận client không certificate.
-- Security test quan trọng bị skip mà không có exception owner.
+- An unauthorized request causes a side effect.
+- An untrusted signer is accepted.
+- Cross-tenant resources leak.
+- Required signed parts are skipped.
+- Replay policy is bypassed.
+- The parser resolves external entities against policy.
+- Faults expose secrets or internal details.
+- An mTLS-required endpoint accepts clients without certificates.
+- A critical security test is skipped without an exception owner.
 
 ### 24.2. Test fixture hygiene
 
-Dùng test certificates riêng, expiry kiểm soát, deterministic clock/nonce fixtures khi phù hợp và sanitized payloads. Không đưa production private keys vào source hoặc CI artifacts. Fixture có owner và rotation policy nếu credential còn hiệu lực.
+Use dedicated test certificates, controlled expirations, deterministic clock/nonce fixtures where appropriate, and sanitized payloads. Never commit production private keys to source control or CI artifacts. Track fixture owners and rotation policies for any active test credentials.
 
-## 25. Bài thực hành: bảo vệ Orders SOAP server
+## 25. Hands-on lab: securing the Orders SOAP server
 
 Contract test environment:
 
@@ -656,86 +656,85 @@ Signed parts:
   SOAP Body + Timestamp + WS-Addressing Action
 ~~~
 
-### Nhiệm vụ
+### Tasks
 
-1. Thiết kế WSDL/XSD cho GetOrder, SubmitOrder và Fault.
-2. Cấu hình endpoint mapping và WSS4J validation interceptor.
-3. Tạo test identities cho partner A/B, reader/writer và untrusted signer.
-4. Tạo truststore chỉ chứa expected certificates.
-5. Map validated identity thành application principal.
+1. Design WSDL/XSD for `GetOrder`, `SubmitOrder`, and Faults.
+2. Configure endpoint mappings and the WSS4J validation interceptor.
+3. Create test identities for partner A/B, reader/writer, and untrusted signer.
+4. Build a truststore containing only expected certificates.
+5. Map validated identities to application principals.
 6. Implement operation-level authorization.
 7. Implement resource/tenant-level authorization.
-8. Test GetOrder trong tenant mình được allow.
-9. Test GetOrder tenant khác bị deny.
-10. Test reader gọi SubmitOrder bị deny.
-11. Test token thiếu/sai/hết hạn và signature invalid.
-12. Test required WS-Addressing Action không ký.
-13. Test SOAPAction/QName mismatch và unknown operation.
-14. Test XXE, duplicate ID/signature wrapping và replay.
-15. Assert denied requests không gọi DB writes/JMS/partner client.
-16. Assert Fault không lộ password/token/stack trace/tenant data.
-17. Test TLS/mTLS qua HTTPS integration.
-18. Ghi audit principal/operation/reason/correlation.
-19. Test principal contexts song song để phát hiện context leakage.
-20. Thêm suite vào CI và định nghĩa release gates.
+8. Test that `GetOrder` within own tenant is allowed.
+9. Test that `GetOrder` for another tenant is denied.
+10. Test that a reader calling `SubmitOrder` is denied.
+11. Test missing/wrong/expired tokens and invalid signatures.
+12. Test unsigned required WS-Addressing `Action`.
+13. Test `SOAPAction`/QName mismatches and unknown operations.
+14. Test XXE, duplicate IDs/signature wrapping, and replay.
+15. Assert denied requests trigger zero DB writes, JMS publishes, or partner client calls.
+16. Assert Faults leak no passwords, tokens, stack traces, or tenant data.
+17. Test TLS/mTLS via HTTPS integration.
+18. Log audit events with principal, operation, reason, and correlation.
+19. Test concurrent principal contexts to detect context leakage.
+20. Wire the suite into CI and define release gates.
 
-**Tiêu chí đạt:** Principal xác định đúng; role/tenant scope được enforce trước side effect; denied path trả Fault an toàn; không có unauthorized DB/JMS/remote SOAP operation; crypto/TLS test chạy ở đúng layer.
+**Acceptance criteria:** Principal is resolved accurately; role/tenant scope is enforced before side effects; denied paths return safe Faults; zero unauthorized DB/JMS/remote SOAP operations occur; crypto and TLS tests run at their proper layers.
 
-### 25.1. Tình huống
+### 25.1. Scenarios
 
-**A:** Partner A có certificate trusted và quyền orders:read nhưng yêu cầu order thuộc tenant B. Server reject ở đâu, và cần chứng minh gì?
+**A:** Partner A holds a trusted certificate and `orders:read` permission yet requests an order belonging to tenant B. Where does the server reject it, and what must be proved?
 
-**B:** MockWebServiceClient trả Fault khi thiếu UsernameToken. Vì sao vẫn cần mTLS integration test?
+**B:** `MockWebServiceClient` returns a Fault when `UsernameToken` is missing. Why is an mTLS integration test still required?
 
-**C:** Body ký đúng nhưng WS-Addressing Action không ký theo policy. Vì sao kiểm một Signature element chưa đủ?
+**C:** The Body is validly signed, yet WS-Addressing `Action` is unsigned despite policy. Why is checking for a `Signature` element insufficient?
 
-**D:** Fault là Forbidden nhưng repository đã ghi row nghiệp vụ và JmsTemplate đã publish. Test nào phát hiện lỗi, và authorization nên đặt ở boundary nào?
+**D:** The Fault is `Forbidden`, yet the repository wrote a business row and `JmsTemplate` published a message. Which test catches this bug, and at which boundary should authorization sit?
 
-## 26. Checklist trước khi release
+## 26. Pre-release checklist
 
-- [ ] Authentication và authorization được test độc lập.
-- [ ] UsernameToken: missing, invalid, expired, nonce/replay.
+- [ ] Authentication and authorization tested independently.
+- [ ] `UsernameToken`: missing, invalid, expired, nonce/replay.
 - [ ] X.509 signature: valid, untrusted, expired, wrong identity/key usage.
-- [ ] TLS/mTLS được test bằng HTTPS integration.
-- [ ] Operation role/scope được bao phủ.
-- [ ] Resource/tenant ownership và IDOR/BOLA được kiểm.
-- [ ] Deny-by-default và policy failure fail closed.
-- [ ] SOAP version, QName, SOAPAction, WS-Addressing Action được kiểm.
-- [ ] Signed parts, Timestamp và anti-replay được xác minh.
-- [ ] XML parser chống XXE/entity expansion và có resource limits.
-- [ ] Duplicate ID/Signature Wrapping scenarios được kiểm.
-- [ ] Negative requests không thực hiện DB/JMS/remote side effects.
-- [ ] Fault/HTTP mapping đúng contract, không lộ secrets.
-- [ ] Audit có identity, operation, decision và correlation.
-- [ ] Security context không rò giữa requests/threads.
-- [ ] Response mapping không lộ tenant data ngoài scope.
-- [ ] Unit/component/crypto/TLS/E2E tests phân lớp.
-- [ ] Test fixtures không dùng production credentials.
-- [ ] CI blocks unauthorized success và regressions.
+- [ ] TLS/mTLS tested via HTTPS integration.
+- [ ] Operation roles/scopes covered.
+- [ ] Resource/tenant ownership and IDOR/BOLA tested.
+- [ ] Deny-by-default and policy failures fail closed.
+- [ ] SOAP version, QName, `SOAPAction`, and WS-Addressing `Action` verified.
+- [ ] Signed parts, Timestamp, and anti-replay verified.
+- [ ] XML parser hardened against XXE/entity expansion with resource limits.
+- [ ] Duplicate ID / Signature Wrapping scenarios tested.
+- [ ] Negative requests cause zero DB/JMS/remote side effects.
+- [ ] Fault/HTTP mappings match contract and leak no secrets.
+- [ ] Audit records identity, operation, decision, and correlation.
+- [ ] Security context never leaks across requests or threads.
+- [ ] Response mapping leaks no out-of-scope tenant data.
+- [ ] Unit/component/crypto/TLS/E2E tests properly layered.
+- [ ] Test fixtures contain zero production credentials.
+- [ ] CI blocks unauthorized successes and regressions.
 
-## 27. Ghi nhớ
+## 27. Key takeaways
 
-- **Authentication xác định caller; authorization quyết định caller được làm gì trên resource nào.**
-- WS-Security Signature hợp lệ không tự cấp quyền; HTTPS không tự bảo vệ SOAP Body ở message level.
-- Test bao phủ UsernameToken, X.509 trust, mTLS, role, tenant, operation và resource.
-- Denied path phải kiểm Fault, endpoint invocation count, DB/JMS/remote effects và audit.
-- MockWebServiceClient phù hợp server component tests nhưng không thay TLS/mTLS hoặc provider integration.
-- SOAPAction, WS-Addressing Action và QName dispatch là bề mặt cần kiểm.
-- XML Signature Wrapping, XXE, replay và resource exhaustion cần negative fixtures an toàn.
-- Fault/log không tiết lộ credentials, private details hoặc tenant data khác.
-- Security tests phải là release gates với owner cho mọi exception.
+- **Authentication identifies the caller; authorization decides what the caller may do on which resource.**
+- A valid WS-Security Signature does not grant permissions; HTTPS alone does not protect the SOAP Body at the message level.
+- Tests must cover `UsernameToken`, X.509 trust, mTLS, roles, tenants, operations, and resources.
+- Denied paths must assert the Fault, endpoint invocation count, DB/JMS/remote effects, and audit logs.
+- `MockWebServiceClient` fits server component tests, not TLS/mTLS or provider integration.
+- `SOAPAction`, WS-Addressing `Action`, and QName dispatch are security-relevant surfaces to test.
+- XML Signature Wrapping, XXE, replay, and resource exhaustion require safe negative fixtures.
+- Faults and logs must never leak credentials, internal details, or cross-tenant data.
+- Security tests must act as release gates with named owners for any exceptions.
 
-**Câu hỏi tự kiểm tra:** Một client có certificate trusted và Signature hợp lệ nhưng principal chỉ có orders:read, trong khi request muốn SubmitOrder và khai tenant khác. Hãy phân biệt authentication, message validation và authorization; xác định Fault theo contract; liệt kê assertions chứng minh endpoint không chạy, DB/JMS/partner không có side effect, audit ghi đúng decision; giải thích vì sao MockWebServiceClient không đủ kiểm mTLS.
+**Self-check question:** A client presents a trusted certificate and valid Signature, yet its principal only holds `orders:read`, while the request invokes `SubmitOrder` and declares another tenant. Distinguish authentication, message validation, and authorization; specify the contract Fault; list assertions proving the endpoint never ran, DB/JMS/partners saw zero side effects, and audit logged the right decision; and explain why `MockWebServiceClient` is insufficient to test mTLS.
 
-## 28. Tài liệu tham khảo để đối chiếu
+## 28. Reference documentation
 
-- Spring Web Services Reference: server-side testing, endpoint interceptors, dispatch và SOAP Fault.
-- Spring Security Reference: authentication, authorization, method security và test support.
-- Apache WSS4J documentation: UsernameToken, X.509, XML Signature/Encryption, replay/Timestamp.
+- Spring Web Services Reference: server-side testing, endpoint interceptors, dispatch, and SOAP Faults.
+- Spring Security Reference: authentication, authorization, method security, and test support.
+- Apache WSS4J documentation: `UsernameToken`, X.509, XML Signature/Encryption, replay/Timestamp.
 - OASIS Web Services Security specifications and profiles.
-- W3C SOAP 1.1/1.2, WS-Addressing và XML Signature specifications.
-- OWASP Web Service Security guidance: authorization, parser hardening, XXE và XML Signature Wrapping.
-- Jakarta XML Binding/Servlet và TLS provider documentation tương ứng dependencies của dự án.
+- W3C SOAP 1.1/1.2, WS-Addressing, and XML Signature specifications.
+- OWASP Web Service Security guidance: authorization, parser hardening, XXE, and XML Signature Wrapping.
+- Jakarta XML Binding/Servlet and TLS provider documentation matching your project dependencies.
 
-API/package, Fault mapping và security defaults khác nhau theo Spring-WS, Spring Security, WSS4J và servlet-container versions. Pin dependencies và xác minh bằng integration tests trên stack triển khai thực tế.
-
+APIs, packages, Fault mappings, and security defaults vary across Spring-WS, Spring Security, WSS4J, and servlet-container versions. Pin dependencies and verify with integration tests on your real deployment stack.

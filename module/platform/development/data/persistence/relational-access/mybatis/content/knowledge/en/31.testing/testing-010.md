@@ -1,41 +1,41 @@
-# Kiểm thử commit, rollback và lỗi khi flush batch
+# Testing Commit, Rollback, and Errors When Flushing Batches
 
-Với MyBatis, một lời gọi mapper ghi trả về bình thường chưa luôn có nghĩa dữ liệu đã được thực thi đầy đủ và commit. Khi dùng `ExecutorType.BATCH`, cần phân biệt ba mốc: đưa thao tác vào batch, flush batch xuống JDBC và hoàn tất giao dịch.
+In MyBatis, a write mapper method returning normally does not always mean the SQL has fully executed and committed. With `ExecutorType.BATCH`, distinguish three milestones: enqueuing an operation into the batch, flushing the batch to JDBC, and completing the transaction.
 
-Kiểm thử đúng phải quan sát cả ngoại lệ ở mốc thích hợp lẫn trạng thái database sau khi giao dịch kết thúc. Nếu chỉ kiểm tra mapper không ném lỗi hoặc chỉ đọc lại trong cùng session, test có thể bỏ qua lỗi batch và chưa chứng minh độ bền sau commit.
+Proper tests observe both exceptions at the right milestone and database state after the transaction ends. Checking only that the mapper did not throw, or reading back within the same session, can miss batch failures and fail to prove post-commit durability.
 
-Bài này dùng PostgreSQL cho các ví dụ constraint và giả định môi trường kiểm thử cô lập. Phần đầu dùng MyBatis thuần để nhìn rõ ranh giới; phần sau áp dụng vào giao dịch do Spring quản lý.
+This article uses PostgreSQL for constraint examples and assumes an isolated test environment. The first part uses plain MyBatis to make boundaries explicit; the later part applies them to Spring-managed transactions.
 
-## 1. Phân biệt enqueue, flush và commit
+## 1. Distinguish enqueue, flush, and commit
 
-| Mốc | Điều đã xảy ra | Điều chưa được bảo đảm |
+| Milestone | What has happened | What is not yet guaranteed |
 |---|---|---|
-| Mapper ghi trong executor batch | Thao tác được xử lý để đưa vào batch tương ứng | Chưa chắc database đã thực thi batch hoặc kiểm tra mọi constraint |
-| `flushStatements()` thành công | Batch đang chờ đã qua bước thực thi JDBC đó | Giao dịch chưa chắc commit; lỗi deferred còn có thể xuất hiện |
-| Commit thành công | Giao dịch đã vượt qua commit theo môi trường chạy | Không mô tả những side effect ngoài transaction nếu có |
-| Đọc lại sau commit bằng phạm vi phù hợp | Quan sát được trạng thái đã hoàn tất | Cần tránh cache hoặc snapshot cũ che kết quả |
+| Write mapper call in batch executor | Operation processed for enqueueing into the batch | Database may not have executed it or checked all constraints |
+| `flushStatements()` succeeds | Pending batch passed through that JDBC execution step | Transaction has not committed; deferred errors may still occur |
+| Commit succeeds | Transaction passed commit per runtime environment | Does not describe out-of-transaction side effects if any |
+| Read back after commit from right scope | Completed state is observed | Must prevent caching or old snapshots from masking results |
 
-Flush không phải một commit nhỏ. Nhiều lần flush có thể nằm trong cùng một transaction và cùng bị rollback nếu giao dịch chưa commit.
+Flushing is not a mini-commit. Multiple flushes can occur within one transaction and roll back together if the transaction never commits.
 
-Ngược lại, nếu ứng dụng commit sau mỗi chunk, tính nguyên tử đã trở thành theo chunk. Test phải theo đúng hợp đồng đó, không kỳ vọng một lỗi ở chunk sau tự hoàn tác những chunk đã commit.
+Conversely, if the application commits after each chunk, atomicity becomes per-chunk. Tests must match that contract rather than expecting a later chunk's failure to undo already-committed chunks.
 
-## 2. Chọn những câu hỏi cần chứng minh
+## 2. Choose the exact questions to prove
 
-Một bộ kiểm tra nên trả lời riêng:
+A test suite should answer separately:
 
-1. Batch hợp lệ có được giữ lại sau commit không?
-2. Rollback trước flush có để lại dữ liệu không?
-3. Rollback sau flush thành công có hoàn tác dữ liệu không?
-4. Lỗi ở một batch sau có rollback cả những batch trước đã flush trong cùng transaction không?
-5. Nếu không flush tường minh, commit có làm lộ lỗi của batch đang chờ không?
-6. Lỗi chỉ phát hiện ở commit có được truyền ra và xử lý đúng không?
-7. Khi dùng Spring, test có thật sự đi qua ranh giới commit của service không?
+1. Does a valid batch persist after commit?
+2. Does rolling back before flush leave any rows behind?
+3. Does rolling back after a successful flush undo persisted changes?
+4. Does an error in a later batch roll back earlier batches already flushed in the same transaction?
+5. Without an explicit flush, does commit surface errors from pending batches?
+6. Are errors detected only at commit propagated and handled properly?
+7. Under Spring, does the test genuinely cross the service's commit boundary?
 
-Các câu hỏi khác nhau cần mốc quan sát khác nhau. Không gom tất cả thành một test tên “insert works”.
+Different questions need different observation points. Do not collapse everything into a single test called "insert works".
 
-## 3. Schema kiểm thử cần tạo đúng loại lỗi
+## 3. Test schema must produce the right kinds of errors
 
-Ví dụ migration:
+Example migration:
 
 ```sql
 CREATE TABLE batch_order (
@@ -48,15 +48,15 @@ CREATE TABLE batch_order (
 );
 ```
 
-Trong schema này, unique constraint được khai báo theo dạng kiểm tra thông thường, không phải deferred. Hai thao tác cùng `(run_key, external_code)` tạo một tình huống lỗi tại bước thực thi batch.
+In this schema, the unique constraint is immediate, not deferred. Two operations with the same `(run_key, external_code)` produce a failure during batch execution.
 
-`run_key` giúp phân biệt dữ liệu của từng kịch bản. Nó không thay thế việc cô lập/reset database khi test chạy song song hoặc tái sử dụng cùng khóa.
+`run_key` isolates data across scenarios. It does not replace database isolation/reset when tests run in parallel or reuse keys.
 
-Dùng migration thật của ứng dụng khi kiểm tra mapper nghiệp vụ. Schema nhỏ ở đây chỉ giúp minh họa các mốc transaction; không cần tạo một mô hình rút gọn riêng nếu điều cần chứng minh phụ thuộc constraint của schema thật.
+Use the application's real migrations when testing business mappers. This small schema simply illustrates transaction milestones; do not create a stripped-down model if what you need to prove relies on real schema constraints.
 
-## 4. Mapper không dựa vào row count trả sớm
+## 4. Mapper without relying on early row counts
 
-Model minh họa với Java 17:
+Illustrative model in Java 17:
 
 ```java
 public record BatchOrder(
@@ -84,21 +84,21 @@ XML:
 </insert>
 ```
 
-Dùng `void` ở ví dụ giúp tránh hiểu nhầm rằng mỗi lời gọi enqueue đã trả số hàng ghi thực tế. Nếu mapper của dự án trả `int`, phải hiểu contract của executor batch: giá trị sớm không được mặc định là row count cuối như ở một lần update thông thường.
+Using `void` in the example avoids mistaking each enqueue call for returning actual rows written. If your project mapper returns `int`, understand the batch executor contract: early return values cannot be assumed to equal final row counts like a normal single update.
 
-Việc lấy generated key, nếu ứng dụng cần, là một contract bổ sung cần cấu hình và kiểm thử theo driver/batch thực tế. Nó không làm flush hoặc commit trở thành cùng một mốc.
+Retrieving generated keys, if the application requires it, is an additional contract needing configuration and testing per real driver/batch behavior. It does not collapse flush and commit into the same milestone.
 
-## 5. Đọc trạng thái bằng connection độc lập
+## 5. Read state through an independent connection
 
-Trong các test MyBatis thuần dưới đây, giả định:
+In the plain-MyBatis tests below, assume:
 
-- Không có một transaction Spring bên ngoài bao test.
-- `SqlSessionFactory` và datasource trỏ tới database kiểm thử đã migrate.
-- Các khóa kịch bản được reset/cô lập trước test.
-- Cấu hình kiểm tra đọc không dùng cache kết quả che trạng thái database.
-- Khi đọc trước commit từ connection khác, dùng mức cô lập phù hợp, ở đây là READ COMMITTED.
+- No outer Spring test transaction wraps the test.
+- `SqlSessionFactory` and datasource point to the migrated test database.
+- Scenario keys are reset/isolated before the test.
+- Verification reads do not use result caching that hides database state.
+- When reading before commit from another connection, use an appropriate isolation level—here READ COMMITTED.
 
-Một helper đọc trực tiếp có thể có dạng:
+A direct read helper might look like:
 
 ```java
 List<String> readCodes(String runKey) throws SQLException {
@@ -121,15 +121,15 @@ List<String> readCodes(String runKey) throws SQLException {
 }
 ```
 
-Helper này giả định datasource thông thường cấp một connection độc lập, không phải một cơ chế cố ý trả lại connection đang gắn với transaction của test.
+This helper assumes an ordinary datasource handing out an independent connection, not a proxy intentionally returning the connection bound to the test transaction.
 
-Pool cần đủ connection cho việc vừa giữ transaction ghi vừa đọc kiểm chứng, nếu test thực hiện hai việc đồng thời về vòng đời. Pool chỉ có một connection có thể khiến helper đợi pool thay vì kiểm tra isolation như dự định.
+The pool needs enough connections to hold the write transaction while reading concurrently for verification if a test overlaps their lifecycles. A single-connection pool can deadlock the helper waiting on the pool instead of testing isolation.
 
-Không dùng mapper của chính session đang ghi để chứng minh “dữ liệu đã commit”. Session đó có thể đọc các thay đổi chưa commit của nó, và một query còn có thể làm flush batch đang chờ.
+Never use a mapper on the writing session itself to prove "the data committed". That session can read its own uncommitted changes, and a query can also flush pending batches.
 
-## 6. Kiểm thử flush thành công rồi commit
+## 6. Test successful flush followed by commit
 
-Ví dụ JUnit Jupiter, với các thành phần hạ tầng do test harness cung cấp:
+JUnit Jupiter example, with infrastructure supplied by the test harness:
 
 ```java
 @Test
@@ -145,7 +145,7 @@ void keepsRowsAfterCommit() throws Exception {
         List<BatchResult> batches = session.flushStatements();
         assertFalse(batches.isEmpty());
 
-        // Connection khác ở READ COMMITTED chưa thấy các hàng chưa commit.
+        // Another connection at READ COMMITTED cannot see uncommitted rows yet.
         assertEquals(List.of(), readCodes(runKey));
 
         session.commit();
@@ -155,11 +155,11 @@ void keepsRowsAfterCommit() throws Exception {
 }
 ```
 
-Test chứng minh hai điều khác nhau: flush chưa làm thay đổi trở thành dữ liệu đã commit, còn commit thành công làm các hàng được quan sát từ phạm vi đọc mới.
+The test proves two distinct facts: flushing has not made changes committed data yet, while a successful commit makes rows visible from a fresh read scope.
 
-Không assertion rằng `batches.size()` luôn bằng số lần gọi mapper. MyBatis có thể nhóm các thao tác theo statement/SQL, và grouping còn phụ thuộc chuỗi lời gọi thực tế.
+Do not assert that `batches.size()` always equals the number of mapper calls. MyBatis groups operations by statement/SQL, and grouping depends on the exact call sequence.
 
-## 7. Kiểm thử rollback trước khi flush
+## 7. Test rollback before flush
 
 ```java
 @Test
@@ -178,11 +178,11 @@ void discardsPendingBatchOnRollback() throws Exception {
 }
 ```
 
-Không thêm một SELECT trong cùng batch session trước rollback nếu mục tiêu là kiểm tra batch còn đang chờ. Query trong đường executor batch có thể kích hoạt flush, làm test thực chất chuyển sang một tình huống khác.
+Do not add a SELECT inside the same batch session before rollback if the goal is testing an un-flushed pending batch. A query in the batch executor path can trigger a flush, silently turning the test into a different scenario.
 
-Dùng helper đọc độc lập sau khi giao dịch kết thúc giúp expected dễ giải thích hơn.
+Using an independent read helper after the transaction ends makes expectations clearer.
 
-## 8. Kiểm thử rollback sau khi flush thành công
+## 8. Test rollback after a successful flush
 
 ```java
 @Test
@@ -202,11 +202,11 @@ void rollsBackRowsAlreadyFlushed() throws Exception {
 }
 ```
 
-Đây là kiểm tra quan trọng để phát hiện giả định sai rằng “đã flush thì không rollback được”. Transaction, không phải kích thước batch, quyết định ranh giới hoàn tất dữ liệu.
+This is an important check to catch the false assumption that "once flushed, it cannot roll back". The transaction—not batch boundaries—defines completion.
 
-Có thể thêm một hàng nền đã commit trước đó và xác nhận nó vẫn tồn tại. Điều này giúp phân biệt rollback đúng phần thay đổi của transaction với một cleanup quá rộng vô tình xóa cả dữ liệu khác.
+You can pre-commit an unrelated baseline row and confirm it survives. That distinguishes rolling back only the transaction's changes from an overly broad cleanup wiping other data.
 
-## 9. Lỗi ở batch sau phải rollback cả phần trước trong cùng transaction
+## 9. Failure in a later batch must roll back earlier parts of the same transaction
 
 ```java
 @Test
@@ -231,15 +231,15 @@ void rollsBackEarlierFlushWhenLaterBatchFails() throws Exception {
 }
 ```
 
-Hai hàng B vi phạm unique constraint. Hàng A đã flush nhưng chưa commit, nên sau rollback cũng không được giữ lại.
+Both B rows violate the unique constraint. Row A was flushed but not committed, so after rollback it does not remain either.
 
-Test không giả định driver dừng chính xác ở phần tử thứ mấy hoặc những phần tử khác trong batch đã chạy tới đâu. Kết quả bền vững sau rollback là điều cần đối chiếu cho hợp đồng toàn transaction.
+The test does not assume exactly which element the driver stopped at or how far other batch elements executed. Final durable state after rollback is what matters for the whole-transaction contract.
 
-Sau lỗi trên PostgreSQL, transaction có thể ở trạng thái không tiếp tục dùng bình thường cho các câu SQL khác. Thực hiện rollback và dùng phạm vi mới cho bước kiểm chứng; không cố đọc bằng chính transaction lỗi rồi coi lỗi tiếp theo là vấn đề mapper khác.
+After an error on PostgreSQL, the transaction can enter a state where further normal SQL statements fail. Roll back and use a new scope for verification; never keep reading inside the failed transaction and mistake the secondary error for another mapper bug.
 
-## 10. Commit cũng có thể làm lộ lỗi flush đang chờ
+## 10. Commit can also surface pending flush failures
 
-Nếu không gọi flush tường minh, quá trình commit của executor sẽ xử lý batch đang chờ trước khi hoàn tất giao dịch.
+Without an explicit flush, the executor's commit process flushes pending batches before finalizing the transaction.
 
 ```java
 @Test
@@ -260,13 +260,13 @@ void exposesPendingBatchFailureAtCommit() throws Exception {
 }
 ```
 
-Ngoại lệ xuất hiện từ lời gọi `commit`, nhưng nguyên nhân ở đây là flush batch bị lỗi trước khi JDBC commit hoàn tất. Cần phân biệt với một lỗi chỉ được database phát hiện ở bước commit thực sự.
+The exception surfaces from `commit`, yet the cause here is a batch flush failure before JDBC commit completes. Distinguish this from an error detected only at the real database commit step.
 
-Nếu test chỉ bọc mapper insert bằng `assertThrows`, nó có thể thất bại vì mapper mới enqueue và chưa tới mốc kiểm tra constraint.
+If a test wraps only the mapper insert in `assertThrows`, it can fail because the mapper merely enqueued and has not reached constraint checking yet.
 
-## 11. Dùng constraint deferred để kiểm tra lỗi thực sự tại commit
+## 11. Use deferred constraints to test real commit-time failures
 
-Một schema PostgreSQL riêng có thể tạo unique constraint deferred:
+A dedicated PostgreSQL schema can declare a deferred unique constraint:
 
 ```sql
 CREATE TABLE deferred_batch_order (
@@ -278,57 +278,57 @@ CREATE TABLE deferred_batch_order (
 );
 ```
 
-Với mapper INSERT phù hợp, kịch bản cần là:
+With a matching INSERT mapper, the scenario should be:
 
 ```text
-Mở session batch với autoCommit=false.
-Đưa hai hàng trùng khóa business vào batch.
-Gọi flushStatements và xác nhận bước này thành công.
-Gọi commit và xác nhận lỗi constraint xuất hiện.
-Rollback/đóng session theo cơ chế transaction phù hợp.
-Đọc bằng phạm vi mới và xác nhận không giữ dữ liệu của transaction lỗi.
+Open batch session with autoCommit=false.
+Enqueue two rows with duplicate business keys.
+Call flushStatements and verify this step succeeds.
+Call commit and verify the constraint error surfaces.
+Roll back/close session per transaction handling.
+Read from a new scope and confirm no failed-transaction data persisted.
 ```
 
-Đây là một test khác với lỗi duplicate key thông thường ở flush. Nó cần database thực sự hỗ trợ và đang áp dụng constraint deferred như đã khai báo.
+This tests something different from an ordinary duplicate-key failure at flush. It requires a database that genuinely supports and enforces the declared deferred constraint.
 
-Không dùng một mock `Connection` ném lỗi ở commit làm bằng chứng duy nhất cho hành vi constraint của database. Mock có thể hữu ích cho đường xử lý ngoại lệ, còn thời điểm kiểm tra dữ liệu cần được kiểm chứng bằng database thật.
+Never use a mock `Connection` throwing on commit as the sole proof of database constraint behavior. Mocks can help test exception handling, whereas data-check timing must be proved against a real database.
 
-## 12. Đọc BatchResult và update counts đúng nghĩa
+## 12. Interpret BatchResult and update counts accurately
 
-`flushStatements()` có thể trả nhiều `BatchResult`. Mỗi kết quả chứa các thông tin về statement/parameter và update counts theo đường thực thi JDBC.
+`flushStatements()` can return multiple `BatchResult` objects. Each contains statement/parameter details and JDBC update counts.
 
-Với JDBC, cần phân biệt:
+With JDBC, distinguish:
 
-| Giá trị count | Nghĩa |
+| Count value | Meaning |
 |---|---|
-| Số không âm | Số hàng mà driver báo cho phần tử đó theo contract liên quan |
-| `Statement.SUCCESS_NO_INFO` | Thực thi thành công nhưng không có row count cụ thể |
-| `Statement.EXECUTE_FAILED` | Phần tử được báo thất bại trong những cách driver cung cấp kết quả phù hợp |
+| Non-negative number | Row count reported by the driver for that item per contract |
+| `Statement.SUCCESS_NO_INFO` | Executed successfully, but no specific row count available |
+| `Statement.EXECUTE_FAILED` | Item reported as failed where the driver provides per-item status |
 
-Không cộng mọi số rồi so bằng số record đầu vào mà bỏ qua các giá trị đặc biệt. Cũng không mặc định mảng count luôn có cùng hình dạng khi driver dừng sớm hoặc tiếp tục sau lỗi.
+Do not sum all counts blindly against input record counts while ignoring sentinel values. Also do not assume the count array always has the same shape when a driver stops early or continues after errors.
 
-Với insert trong test commit, dữ liệu sau commit là bằng chứng cuối. Với update có yêu cầu số hàng chính xác, cần thiết kế contract và cách xử lý theo khả năng driver, thay vì coi mọi driver đều báo số hàng như nhau.
+For inserts in commit tests, post-commit state is the ultimate proof. For updates requiring exact row counts, design contracts and handling around actual driver capabilities rather than assuming every driver reports row counts identically.
 
-## 13. Kiểm tra nguyên nhân ngoại lệ mà không phụ thuộc một lớp bọc cố định
+## 13. Inspect exception causes without coupling to a fixed wrapper depth
 
-MyBatis thuần thường bọc lỗi ở các exception của nó; khi đi qua MyBatis-Spring, lỗi có thể tiếp tục được dịch sang hệ thống exception của Spring.
+Plain MyBatis wraps errors in its own exceptions; through MyBatis-Spring, exceptions may be further translated into Spring's exception hierarchy.
 
-Rà soát nguyên nhân cần tìm các thông tin phù hợp:
+Cause inspection should look for relevant signals:
 
-- `BatchUpdateException` nếu có trong chuỗi nguyên nhân.
-- SQLState và mã lỗi vendor khi chúng thuộc hợp đồng kiểm chứng.
-- Statement bị lỗi và số batch đã được xử lý.
-- Update counts để chẩn đoán, với giới hạn đã nêu.
+- `BatchUpdateException` if present in the cause chain.
+- SQLState and vendor error code when part of the verified contract.
+- Failing statement and processed batch count.
+- Update counts for diagnostics, noting the limitations above.
 
-Đừng cố định rằng lỗi database luôn nằm ở `getCause().getCause()` hoặc luôn có một message nguyên văn. Độ sâu wrapper và nội dung message có thể khác theo integration/driver.
+Do not hardcode that the database error always sits at `getCause().getCause()` or always has a verbatim message string. Wrapper depth and message wording vary across integrations and drivers.
 
-Đồng thời, đừng chỉ assertion một `RuntimeException` bất kỳ rồi cho rằng lỗi duplicate key đã được kiểm chứng. Test có thể đang lỗi do thiếu mapper XML hoặc cấu hình sai. Kết hợp loại/nguyên nhân phù hợp với trạng thái database cuối để xác nhận đúng tình huống.
+At the same time, never assert only a generic `RuntimeException` and assume duplicate-key handling was verified. The test could be failing due to missing mapper XML or bad configuration. Combine expected exception type/cause with final database state to confirm the exact scenario.
 
-## 14. Với Spring, kiểm tra ranh giới proxy của service
+## 14. With Spring, verify the service proxy boundary
 
-Khi Spring quản lý transaction, ứng dụng thường gọi mapper qua `SqlSessionTemplate`; không tự gọi commit/rollback trên session do Spring quản lý như các test MyBatis thuần ở trên.
+When Spring manages transactions, the application typically calls mappers through `SqlSessionTemplate`; do not call commit/rollback manually on Spring-managed sessions as in the plain-MyBatis examples above.
 
-Một service có thể có dạng:
+A service might look like:
 
 ```java
 @Transactional
@@ -339,121 +339,121 @@ public void importOrders(List<BatchOrder> orders) {
 }
 ```
 
-Mapper phải thật sự được gắn với template/executor batch theo cấu hình. Không chỉ đặt chữ “batch” trong tên biến.
+The mapper must actually be bound to the batch template/executor in configuration. Do not just put "batch" in a variable name.
 
-Trong mô hình transaction proxy thông thường, commit do interceptor transaction thực hiện khi lời gọi service qua proxy kết thúc. Vì vậy, test cần bao ranh giới lời gọi:
+In the standard transaction proxy model, commit is performed by the transaction interceptor when the proxied service call exits. Therefore, tests must wrap the call boundary:
 
 ```text
-Gọi service qua bean Spring được cấu hình thật.
-Bắt lỗi từ toàn bộ lời gọi đó nếu batch/commit thất bại.
-Sau khi lời gọi đã kết thúc, đọc bằng phạm vi phù hợp để xác nhận kết quả.
+Invoke service through the real configured Spring bean.
+Catch errors from that entire call if batch/commit fails.
+After the call finishes, read from an appropriate scope to verify results.
 ```
 
-Tự `new` service hoặc self-invocation trong mô hình proxy không chứng minh annotation transaction đã có hiệu lực.
+Instantiating the service with `new` or self-invoking within the same bean does not prove `@Transactional` actually took effect.
 
-## 15. Đừng để transaction của test che commit của service
+## 15. Do not let a test transaction mask service commits
 
-Nếu test đang nằm trong một transaction được framework tạo và service dùng propagation tham gia transaction đó, service trả về chưa có nghĩa transaction ngoài đã commit.
+If a test runs inside a framework-created transaction and the service uses propagation joining that transaction, the service returning does not mean the outer transaction has committed.
 
-Điều này thường làm test bỏ qua lỗi chỉ xuất hiện ở mốc hoàn tất ngoài cùng.
+This often causes tests to miss failures that only occur at outermost completion.
 
-Đối với test commit/rollback của service, có thể chọn:
+For service commit/rollback tests, choose among:
 
-- Test không có transaction bao ngoài, để service tự sở hữu ranh giới của nó.
-- Điều phối transaction bằng một công cụ kiểm thử phù hợp và kết thúc transaction có chủ đích trước assertion cuối.
-- Dùng `TransactionTemplate` với phạm vi rõ, rồi kiểm tra sau khi callback/transaction đã hoàn tất.
+- Tests without an outer test transaction, letting the service own its boundary.
+- Controlling test transactions via a test-transaction helper and ending the transaction explicitly before final assertions.
+- Using `TransactionTemplate` with an explicit scope, then checking after the callback/transaction finishes.
 
-Cách nào cũng cần xác định seed dữ liệu đã commit chưa, bước kiểm chứng dùng transaction nào và cleanup được thực hiện ra sao.
+Whichever you choose, know whether seed data committed, which transaction verification uses, and how cleanup runs.
 
-Không thêm một annotation “commit test” mà không xem propagation và mốc bắt ngoại lệ; lỗi có thể xuất hiện sau phần thân test, khiến assertion đặt trước đó không bao phủ tình huống cần chứng minh.
+Never add a "commit test" annotation without checking propagation and where exceptions are caught; errors can arise after the test method body, leaving assertions placed earlier unable to cover the intended failure.
 
-## 16. Cấu hình batch và transaction phải phối hợp đúng
+## 16. Batch configuration and transactions must align
 
-Các điểm cần kiểm tra trong integration:
+Integration points to verify:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Mapper scanning | Mapper được gắn đúng `SqlSessionTemplate` chưa? |
-| Executor type | Template/session thật sự dùng BATCH hay không? |
-| DataSource | Session factory và transaction manager có phối hợp với đúng nguồn dữ liệu không? |
-| Transaction ngoài | Có transaction đã gắn session với executor khác không? |
-| Flush tường minh | Nếu dùng, nó chạy trên cùng session/transaction không? |
-| Verification | Có vô tình tham gia chính transaction đang kiểm tra không? |
+| Mapper scanning | Is the mapper bound to the right `SqlSessionTemplate`? |
+| Executor type | Does the template/session actually use BATCH? |
+| DataSource | Do session factory and transaction manager coordinate on the right datasource? |
+| Outer transaction | Has an existing transaction already bound a session with another executor? |
+| Explicit flush | If used, does it run on the same session/transaction? |
+| Verification | Does it accidentally join the very transaction under test? |
 
-MyBatis-Spring có những ràng buộc khi đổi executor type trong một transaction đã có session. Không dùng một mapper SIMPLE để đọc trong chính transaction batch chỉ nhằm kiểm chứng rồi xem lỗi cấu hình phát sinh là lỗi SQL.
+MyBatis-Spring has constraints on switching executor types once a transaction already holds a session. Never use a SIMPLE mapper to read inside the same batch transaction just for verification and mistake the resulting configuration error for a SQL error.
 
-Đọc kiểm chứng bằng JDBC hoặc một phạm vi mới sau khi transaction kết thúc thường rõ hơn. Nếu đọc trước commit để kiểm tra isolation, cần đảm bảo đó là connection/giao dịch độc lập thật.
+Verifying via JDBC or a fresh scope after the transaction ends is usually clearer. If reading before commit to test isolation, ensure it genuinely uses an independent connection/transaction.
 
-## 17. Rollback rule và việc bắt ngoại lệ cần được kiểm chứng
+## 17. Rollback rules and exception catching must be verified
 
-Với cơ chế transaction Spring thông thường, unchecked exception và checked exception có quy tắc rollback mặc định khác nhau. Nếu nghiệp vụ ném checked exception và yêu cầu rollback, cấu hình rollback rule phù hợp rồi kiểm tra thực tế.
+Under standard Spring transaction management, unchecked and checked exceptions have different default rollback rules. If business logic throws a checked exception and expects rollback, configure the rollback rule accordingly and test it in practice.
 
-Một service bắt rồi nuốt lỗi batch có thể khiến hành vi hoàn tất transaction khác dự định. Transaction còn có thể đã bị đánh dấu rollback-only hoặc ở trạng thái lỗi, nên việc tiếp tục không có nghĩa an toàn; một lỗi khác có thể xuất hiện ở ranh giới ngoài.
+A service that catches and swallows a batch error can make transaction completion behave unexpectedly. The transaction may already be marked rollback-only or left in an aborted state, so continuing is unsafe; a secondary failure can surface at the outer boundary.
 
-Test nên bao gồm đường lỗi mà ứng dụng thật sự dùng:
+Tests should cover the actual error paths the application uses:
 
 ```text
-Lỗi database đi ra ngoài service.
-Lỗi được chuyển thành exception nghiệp vụ.
-Lỗi bị bắt để bổ sung thông tin rồi ném lại.
-Checked exception cần rollback theo cấu hình.
+Database error escapes the service.
+Error is translated into a business exception.
+Error is caught to enrich context and rethrown.
+Checked exception triggers rollback per configuration.
 ```
 
-Không chỉ gọi trực tiếp một helper rồi rollback thủ công nếu mục tiêu là chứng minh rollback rule của Spring.
+Do not merely call a helper and roll back manually if your goal is proving Spring's rollback rules.
 
-## 18. Lỗi commit không luôn có kết quả chắc chắn từ phía client
+## 18. Commit errors do not always leave a certain outcome from the client's view
 
-Lỗi constraint deferred trong môi trường kiểm thử là một tình huống có thể xác định rằng giao dịch không commit thành công theo kịch bản đã tạo.
+A deferred constraint error in a test environment is a case where you can tell deterministically the transaction did not commit per the scenario.
 
-Nhưng lỗi mất kết nối quanh commit có thể làm client không biết server đã commit hay chưa. Gọi rollback sau đó không thể bảo đảm hoàn tác một transaction mà server đã commit trước khi kết nối mất.
+However, a connection drop around commit can leave the client unsure whether the server committed or not. Calling rollback afterward cannot guarantee undoing a transaction the server already committed before the connection dropped.
 
-Đường xử lý loại lỗi này cần chính sách riêng, chẳng hạn định danh nghiệp vụ/idempotency và cách đối soát bằng phạm vi mới khi hệ thống cho phép. Không retry ghi tự động chỉ vì client nhận exception.
+Handling this class of failure needs its own policy, such as business identifiers/idempotency and reconciliation from a fresh scope where the system permits. Never blindly retry writes just because the client received an exception.
 
-Kiểm thử lỗi mạng cần môi trường fault injection có kiểm soát và expected thể hiện trạng thái không chắc chắn phù hợp, thay vì giả định mọi exception từ commit đều tương đương rollback sạch.
+Testing network faults requires controlled fault injection and expectations reflecting uncertain outcomes, rather than assuming every commit exception equals a clean rollback.
 
-## 19. Generated key và trạng thái object không tự quay lui
+## 19. Generated keys and object state do not automatically revert
 
-Sau flush, object Java có thể đã được gán generated key. Nếu transaction rollback, object đó vẫn có thể giữ giá trị ID dù hàng không còn trong database.
+After a flush, Java objects may already hold generated keys. If the transaction rolls back, those objects can retain IDs even though rows do not exist in the database.
 
-Sequence/identity cũng có thể để lại khoảng trống theo hành vi database. Vì vậy:
+Sequences/identities can also leave gaps per database behavior. Therefore:
 
-- Không assertion ID liên tục như bằng chứng rollback đúng.
-- Không coi object có ID là bằng chứng hàng đã commit.
-- Không tái sử dụng nguyên object thất bại cho retry mà bỏ qua trạng thái đã được gán.
-- Đối chiếu dữ liệu bền vững bằng khóa và transaction mới phù hợp.
+- Never assert contiguous IDs as proof rollback worked.
+- Never treat an object holding an ID as proof the row committed.
+- Never reuse the failed object verbatim for retries while ignoring its already-assigned state.
+- Cross-check persistent data using keys and an appropriate new transaction.
 
-Nếu ứng dụng dựa vào generated keys khi batch, bổ sung test thứ tự gán key, nhiều hàng và đường rollback theo driver được triển khai.
+If the application relies on generated keys during batching, add tests for key assignment order, multiple rows, and rollback paths on the deployed driver.
 
-## 20. Giữ fixture và cleanup không che lỗi
+## 20. Keep fixtures and cleanup from masking bugs
 
-Một bộ test transaction cần:
+A transaction test suite needs:
 
-- Schema/migration và constraint có phiên bản rõ.
-- Dữ liệu ban đầu được commit hoặc seed theo phạm vi đã xác định.
-- Khóa kịch bản không xung đột khi chạy song song.
-- Cleanup chỉ chạy trong database kiểm thử cô lập.
-- Assertion trạng thái được thực hiện trước khi cleanup xóa dữ liệu có thể làm lộ lỗi.
+- Versioned schema/migrations and constraints.
+- Initial data committed or seeded per defined scope.
+- Scenario keys that do not collide under parallel runs.
+- Cleanup running strictly inside an isolated test database.
+- State assertions running before cleanup removes data that could expose a bug.
 
-Không dùng cleanup sau test để xóa mọi hàng rồi kết luận rollback đã thành công. Cần quan sát trạng thái sau transaction lỗi trước bước dọn đó.
+Never use post-test cleanup to delete all rows and conclude rollback succeeded. Observe post-failure state before cleanup runs.
 
-Có thể giữ một hàng nền độc lập trong test để xác nhận lỗi không làm thay đổi ngoài phạm vi. Với kiểm tra tất cả hoặc không có gì, dùng ít nhất một flush thành công trước flush lỗi để chứng minh cả transaction được hoàn tác.
+You can keep an independent baseline row in tests to verify failures cause no out-of-scope changes. For all-or-nothing checks, include at least one successful flush before the failing flush to prove the entire transaction rolls back.
 
-## 21. Ma trận kiểm chứng tổng thể
+## 21. Overall verification matrix
 
-| Kịch bản | Mốc lỗi/thành công | Kết quả cần kiểm tra |
+| Scenario | Success/failure milestone | Results to verify |
 |---|---|---|
-| Batch hợp lệ | Flush rồi commit | Hàng được giữ sau session/giao dịch |
-| Rollback trước flush | Rollback | Không có hàng mới |
-| Rollback sau flush | Flush thành công, rollback | Không có hàng mới |
-| Batch sau lỗi | Flush trước thành công, flush sau lỗi | Toàn phần chưa commit bị rollback |
-| Không flush tường minh | Commit kích hoạt flush lỗi | Lỗi đi ra, dữ liệu không bị giữ ngoài contract |
-| Constraint deferred | Flush thành công, commit lỗi | Không nhầm flush thành hoàn tất |
-| Service Spring | Ranh giới proxy | Commit/rollback theo cấu hình thật |
-| Checked exception | Theo rollback rule | Dữ liệu cuối đúng quy tắc đã thiết kế |
-| Lỗi quanh commit không rõ kết quả | Theo fault model | Không retry hoặc suy rollback ngoài căn cứ |
+| Valid batch | Flush then commit | Rows persist after session/transaction |
+| Rollback before flush | Rollback | No new rows |
+| Rollback after flush | Flush succeeds, rollback | No new rows |
+| Later batch fails | First flush succeeds, second fails | Entire uncommitted transaction rolls back |
+| No explicit flush | Commit triggers failing flush | Error escapes, no out-of-contract data retained |
+| Deferred constraint | Flush succeeds, commit fails | Flush not mistaken for completion |
+| Spring service | Proxy boundary | Commits/rolls back per real configuration |
+| Checked exception | Per rollback rule | Final data matches designed rules |
+| Uncertain error around commit | Per fault model | No blind retry or unfounded rollback assumption |
 
-## 22. Nguyên tắc áp dụng
+## 22. Principles to apply
 
-Đặt assertion ở đúng mốc: enqueue, flush, commit hoặc rollback. Dùng database và constraint thật để tạo lỗi có chủ đích, rồi đọc lại bằng phạm vi độc lập phù hợp trước khi cleanup.
+Place assertions at the right milestone: enqueue, flush, commit, or rollback. Use a real database and constraints to trigger intentional failures, then read back from an appropriate independent scope before cleanup.
 
-Với Spring, kiểm tra toàn bộ lời gọi qua transaction proxy và tránh transaction bao ngoài của test che mất commit. Giữ rõ ranh giới atomic theo transaction hay theo chunk, đồng thời không biến mọi lỗi commit thành giả định rằng dữ liệu chắc chắn chưa được ghi.
+With Spring, test complete calls through transaction proxies and keep outer test transactions from masking commits. Keep atomicity boundaries clear—per transaction or per chunk—and never turn every commit error into an assumption that data definitely was not written.

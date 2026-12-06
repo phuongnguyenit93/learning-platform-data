@@ -1,53 +1,53 @@
-# Khởi tạo cụm KRaft một nút bằng Docker Compose
+# Initializing a Single-Node KRaft Cluster with Docker Compose
 
-Apache Kafka có thể chạy ở chế độ KRaft, trong đó metadata của cụm được quản lý bằng một quorum controller tích hợp trong Kafka. Với môi trường học tập, một container có thể đồng thời đảm nhiệm vai trò broker và controller. Docker Compose giúp khai báo cấu hình, cổng mạng và vùng lưu trữ trong một file để có thể khởi động, dừng và dựng lại môi trường nhất quán.
+Apache Kafka can run in KRaft mode, in which cluster metadata is managed by an integrated controller quorum inside Kafka. For learning environments, a single container can simultaneously serve both the broker and controller roles. Docker Compose lets you declare configurations, network ports, and storage volumes in one file so you can start, stop, and rebuild the environment consistently.
 
-Bài thực hành này dựng một cụm Kafka KRaft một nút bằng image chính thức `apache/kafka`. Sau khi hoàn thành, người học có thể kết nối từ máy host hoặc từ container khác trong cùng mạng Docker, tạo topic, gửi và đọc record, kiểm tra trạng thái quorum và xác minh dữ liệu còn tồn tại sau khi container được tạo lại.
+This lab sets up a single-node Kafka KRaft cluster using the official `apache/kafka` image. After completing it, learners can connect from the host machine or from another container on the same Docker network, create topics, produce and consume records, inspect quorum status, and verify that data persists after the container is recreated.
 
-## 1. Mục tiêu và giới hạn của lab
+## 1. Lab Objectives and Limitations
 
-Mô hình sử dụng một tiến trình Kafka duy nhất với hai vai trò:
+The topology uses a single Kafka process with two roles:
 
-- **Broker:** nhận record từ producer, lưu partition và phục vụ consumer.
-- **Controller:** quản lý metadata như topic, partition, trạng thái broker và phân công replica thông qua KRaft metadata quorum.
+- **Broker:** receives records from producers, stores partitions, and serves consumers.
+- **Controller:** manages metadata such as topics, partitions, broker state, and replica assignments via the KRaft metadata quorum.
 
 ~~~mermaid
 flowchart TB
     subgraph Docker["Docker Compose network"]
         C["Kafka container: broker + controller"]
         D[("Named volume: kafka-data")]
-        A["Container client"]
+        A["Client container"]
         A -->|"broker:19092"| C
         C <-->|"KRaft metadata"| C
         C <--> D
     end
-    H["Ứng dụng trên máy host"] -->|"localhost:9092"| C
+    H["Host machine application"] -->|"localhost:9092"| C
 ~~~
 
-Đây là chế độ **combined mode**: cùng một node có cả `broker` và `controller` trong `process.roles`. Nó phù hợp cho học tập, phát triển cục bộ, thử nghiệm cấu hình và chạy test tích hợp.
+This is **combined mode**: the same node has both `broker` and `controller` in `process.roles`. It is suitable for learning, local development, testing configurations, and running integration tests.
 
-Một node không tạo ra khả năng chịu lỗi thực sự:
+A single node does not provide real fault tolerance:
 
-- Khi container hoặc máy Docker dừng, broker và controller đều ngừng hoạt động.
-- Metadata quorum chỉ có một voter nên không thể duy trì quorum khi node đó mất.
-- Topic trong lab nên dùng replication factor bằng 1; không có replica dự phòng trên broker khác.
-- Việc đặt các replication factor nội bộ bằng 1 chỉ làm cấu hình tương thích với một node, không biến cụm thành môi trường có độ bền cao.
+- When the container or Docker host stops, both the broker and controller stop operating.
+- The metadata quorum has only one voter, so quorum cannot be maintained when that node goes down.
+- Topics in this lab should use a replication factor of 1; there are no standby replicas on other brokers.
+- Setting internal replication factors to 1 only makes the configuration compatible with one node; it does not turn the cluster into a high-durability environment.
 
-Không dùng mô hình này làm cụm production. Cụm production cần nhiều broker, controller quorum có số voter phù hợp, phân bố broker theo rack hoặc availability zone, bảo mật kết nối, giám sát và quy trình sao lưu/phục hồi.
+Do not use this setup as a production cluster. A production cluster requires multiple brokers, a controller quorum with an appropriate number of voters, broker distribution across racks or availability zones, connection security, monitoring, and backup/recovery procedures.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Preparation
 
-Cần có:
+Prerequisites:
 
-- Docker Engine hoặc Docker Desktop đang chạy.
-- Docker Compose V2, sử dụng lệnh `docker compose`.
-- Docker phiên bản 20.10.4 trở lên để tránh một số vấn đề quyền ghi thư mục cấu hình trong image Kafka.
-- Cổng TCP 9092 còn trống trên máy host.
-- Kết nối Internet trong lần đầu để tải image `apache/kafka:4.4.0`.
+- Docker Engine or Docker Desktop running.
+- Docker Compose V2, using the `docker compose` command.
+- Docker version 20.10.4 or higher to avoid certain configuration directory write-permission issues in the Kafka image.
+- TCP port 9092 available on the host machine.
+- Internet connectivity on the first run to pull the `apache/kafka:4.4.0` image.
 
-Không cần cài Java trên máy host khi toàn bộ Kafka server và các lệnh CLI đều chạy bên trong container. Image JVM chính thức đã đóng gói runtime cần thiết.
+You do not need to install Java on the host machine when the Kafka server and all CLI commands run inside the container. The official JVM image packages the required runtime.
 
-Kiểm tra Docker và Compose:
+Verify Docker and Compose:
 
 ~~~powershell
 docker version
@@ -55,22 +55,22 @@ docker compose version
 docker info
 ~~~
 
-Nếu Docker Desktop chưa khởi động, hãy mở Docker Desktop và chờ Docker Engine sẵn sàng trước khi chạy các lệnh tiếp theo.
+If Docker Desktop is not running yet, start Docker Desktop and wait for Docker Engine to become ready before running the remaining commands.
 
-## 3. Tạo thư mục lab
+## 3. Creating the Lab Directory
 
-Tạo một thư mục riêng để lưu file Compose:
+Create a dedicated directory to store the Compose file:
 
 ~~~powershell
 mkdir kafka-kraft-lab
 cd kafka-kraft-lab
 ~~~
 
-Tạo file có tên `compose.yaml` trong thư mục này. File sẽ chứa một service Kafka và một named volume để giữ dữ liệu log.
+Create a file named `compose.yaml` in this directory. The file will contain one Kafka service and one named volume to persist log data.
 
-## 4. Khai báo Kafka KRaft trong Docker Compose
+## 4. Declaring Kafka KRaft in Docker Compose
 
-Nội dung đầy đủ của `compose.yaml`:
+Full contents of `compose.yaml`:
 
 ~~~yaml
 services:
@@ -104,49 +104,49 @@ volumes:
   kafka-data:
 ~~~
 
-Cấu hình trên dùng image JVM chính thức của Apache Kafka phiên bản 4.4.0. Tag phiên bản được cố định để các lần dựng lab không tự thay đổi theo tag `latest`. Khi chuyển sang phiên bản khác, hãy kiểm tra lại các thuộc tính cấu hình và ví dụ Docker tương ứng.
+This configuration uses the official Apache Kafka JVM image version 4.4.0. The version tag is pinned so lab builds do not change silently with `latest`. When switching to another version, recheck the corresponding configuration properties and Docker examples.
 
-### 4.1 Giải thích vai trò KRaft
+### 4.1 Explaining KRaft Roles
 
-| Thuộc tính | Giá trị trong lab | Ý nghĩa |
+| Property | Lab Value | Meaning |
 |---|---|---|
-| `KAFKA_NODE_ID` | `1` | ID duy nhất của node trong cụm |
-| `KAFKA_PROCESS_ROLES` | `broker,controller` | Node chạy đồng thời broker và controller |
-| `KAFKA_CONTROLLER_QUORUM_VOTERS` | `1@broker:29093` | Khai báo voter controller: node 1 tại hostname broker, cổng 29093 |
-| `KAFKA_CONTROLLER_LISTENER_NAMES` | `CONTROLLER` | Tên listener dành cho giao tiếp controller |
-| `CLUSTER_ID` | Giá trị UUID cố định | Định danh cụm KRaft được lưu cùng metadata |
-| `KAFKA_LOG_DIRS` | `/tmp/kraft-combined-logs` | Nơi lưu partition log và metadata log mặc định khi không cấu hình thư mục metadata riêng |
+| `KAFKA_NODE_ID` | `1` | Unique ID of the node in the cluster |
+| `KAFKA_PROCESS_ROLES` | `broker,controller` | Node runs both broker and controller roles simultaneously |
+| `KAFKA_CONTROLLER_QUORUM_VOTERS` | `1@broker:29093` | Declares controller voter: node 1 at hostname `broker`, port 29093 |
+| `KAFKA_CONTROLLER_LISTENER_NAMES` | `CONTROLLER` | Listener name dedicated to controller communication |
+| `CLUSTER_ID` | Fixed UUID value | KRaft cluster identifier stored alongside metadata |
+| `KAFKA_LOG_DIRS` | `/tmp/kraft-combined-logs` | Default location for partition logs and metadata logs when no separate metadata dir is configured |
 
-`broker` và `controller` là hai vai trò logic của cùng một tiến trình. Cấu hình `process.roles` không tạo hai container độc lập. Đây là lựa chọn đơn giản cho lab; trong một cụm lớn có thể tách controller và broker thành các node riêng.
+`broker` and `controller` are two logical roles of the same process. The `process.roles` setting does not create two independent containers. This is a simple choice for a lab; in a larger cluster, controllers and brokers can be separated onto distinct nodes.
 
-### 4.2 Vì sao cần ba listener?
+### 4.2 Why Are Three Listeners Needed?
 
-Kafka dùng địa chỉ được quảng bá cho client sau khi client kết nối bootstrap. Vì vậy, địa chỉ trong `advertised.listeners` phải truy cập được từ chính môi trường chạy client.
+Kafka returns advertised addresses to clients after the client makes a bootstrap connection. Therefore, the addresses in `advertised.listeners` must be reachable from the client's actual runtime environment.
 
-File Compose khai báo ba listener:
+The Compose file declares three listeners:
 
-| Listener | Địa chỉ lắng nghe | Địa chỉ quảng bá | Mục đích |
+| Listener | Listen Address | Advertised Address | Purpose |
 |---|---|---|---|
-| `CONTROLLER` | Cổng 29093 trong container | Không quảng bá cho client | Giao tiếp controller và metadata quorum |
-| `PLAINTEXT` | Cổng 19092 trong container | `broker:19092` | Giao tiếp broker và client nằm trong Docker network |
-| `PLAINTEXT_HOST` | Cổng 9092 trong container | `localhost:9092` | Client chạy trên máy host |
+| `CONTROLLER` | Port 29093 inside container | Not advertised to clients | Controller communication and metadata quorum |
+| `PLAINTEXT` | Port 19092 inside container | `broker:19092` | Communication between broker and clients inside the Docker network |
+| `PLAINTEXT_HOST` | Port 9092 inside container | `localhost:9092` | Clients running on the host machine |
 
-`KAFKA_LISTENERS` quy định Kafka bind vào địa chỉ và cổng nào bên trong container. `KAFKA_ADVERTISED_LISTENERS` quy định địa chỉ Kafka trả về cho client để tiếp tục kết nối. Hai cấu hình có liên quan nhưng không thể thay thế cho nhau.
+`KAFKA_LISTENERS` specifies which addresses and ports Kafka binds inside the container. `KAFKA_ADVERTISED_LISTENERS` specifies the addresses Kafka returns to clients for subsequent connections. The two settings are related but not interchangeable.
 
-Ví dụ:
+Examples:
 
-- Ứng dụng Java chạy trực tiếp trên máy host dùng `localhost:9092`.
-- Ứng dụng chạy trong một container khác cùng Compose network dùng `broker:19092`.
-- Client trong container không nên dùng `localhost:9092` để tìm broker: `localhost` lúc đó trỏ về chính container client.
-- Ứng dụng trên host không thể phân giải hostname nội bộ `broker`, nên không dùng `broker:19092`.
+- A Java application running directly on the host machine uses `localhost:9092`.
+- An application running in another container on the same Compose network uses `broker:19092`.
+- A client inside a container should not use `localhost:9092` to find the broker: `localhost` points to the client container itself.
+- An application on the host cannot resolve the internal hostname `broker`, so it cannot use `broker:19092`.
 
-Listener `CONTROLLER` không được publish ra máy host. Client producer và consumer thông thường không kết nối vào listener này.
+The `CONTROLLER` listener is not published to the host machine. Ordinary producer and consumer clients do not connect to this listener.
 
-### 4.3 Vì sao các replication factor nội bộ bằng 1?
+### 4.3 Why Are Internal Replication Factors Set to 1?
 
-Một số topic nội bộ được Kafka sử dụng để lưu offset consumer group, trạng thái giao dịch và trạng thái share coordinator. Giá trị mặc định của các topic này có thể lớn hơn số broker trong lab một nút.
+Several internal topics are used by Kafka to store consumer group offsets, transaction state, and share coordinator state. Their default replication factors can exceed the number of brokers in a single-node lab.
 
-Vì vậy, Compose đặt:
+Therefore, Compose sets:
 
 - `KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1`.
 - `KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1`.
@@ -154,89 +154,89 @@ Vì vậy, Compose đặt:
 - `KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR=1`.
 - `KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR=1`.
 
-Các giá trị này giúp Kafka tạo topic nội bộ tương thích với một broker. Chúng không phải cấu hình khuyến nghị cho production. Khi tăng số broker, cần thiết kế lại replication factor và min ISR theo mục tiêu chịu lỗi.
+These values allow Kafka to create internal topics compatible with one broker. They are not recommended settings for production. When scaling to more brokers, redesign replication factors and min ISR according to fault-tolerance goals.
 
-### 4.4 Cluster ID và vùng lưu trữ
+### 4.4 Cluster ID and Storage
 
-`CLUSTER_ID` là định danh của cụm Kafka. Image chính thức có giá trị mặc định cho lab, nhưng Compose khai báo rõ một giá trị để cấu hình dễ đọc và có thể tái lập. Trong một cụm thật, tất cả node thuộc cùng cụm phải dùng cùng cluster ID.
+`CLUSTER_ID` is the Kafka cluster identifier. The official image has a default value for labs, but Compose declares one explicitly for readability and reproducibility. In a real cluster, all nodes belonging to the same cluster must use the same cluster ID.
 
-Volume `kafka-data` được mount vào `/tmp/kraft-combined-logs`. Nó giữ dữ liệu log và metadata qua các lần container bị dừng hoặc tạo lại. Nếu bỏ named volume, dữ liệu có thể mất khi container bị xóa.
+The `kafka-data` volume is mounted at `/tmp/kraft-combined-logs`. It preserves log data and metadata across container stops or recreations. Without a named volume, data can be lost when the container is removed.
 
-Không thay cluster ID trong khi vẫn giữ volume chứa metadata của cụm cũ. Metadata trên đĩa lưu thông tin cluster ID; nếu ID cấu hình và metadata hiện có không khớp, Kafka có thể từ chối khởi động.
+Do not change the cluster ID while keeping a volume containing metadata from an old cluster. On-disk metadata stores the cluster ID; if the configured ID and existing metadata do not match, Kafka may refuse to start.
 
-## 5. Kiểm tra và khởi động cụm
+## 5. Validating and Starting the Cluster
 
-Trước khi chạy, xác minh Compose có thể phân tích file:
+Before running, verify that Compose can parse the file:
 
 ~~~powershell
 docker compose config --quiet
 ~~~
 
-Nếu lệnh không báo lỗi, khởi động Kafka ở chế độ nền:
+If the command reports no errors, start Kafka in the background:
 
 ~~~powershell
 docker compose up -d
 ~~~
 
-Kiểm tra trạng thái container:
+Check container status:
 
 ~~~powershell
 docker compose ps
 ~~~
 
-Xem log khởi động:
+View startup logs:
 
 ~~~powershell
 docker compose logs -f broker
 ~~~
 
-Khi log cho thấy Kafka đã khởi động và không còn lỗi cấu hình, nhấn `Ctrl+C` để thoát chế độ theo dõi log. Lệnh này chỉ ngừng hiển thị log; container vẫn tiếp tục chạy ở chế độ nền.
+Once the logs show that Kafka has started and there are no configuration errors, press `Ctrl+C` to exit log following. This only stops displaying logs; the container continues running in the background.
 
-Nếu container thoát hoặc liên tục restart, xem log đầy đủ bằng `docker compose logs broker` trước khi thử sửa cấu hình.
+If the container exits or restarts continuously, inspect the full logs with `docker compose logs broker` before attempting configuration edits.
 
-### 5.1 Kiểm tra kết nối broker và metadata quorum
+### 5.1 Checking Broker Connectivity and Metadata Quorum
 
-Chạy lệnh kiểm tra API broker bên trong container:
+Run the broker API check inside the container:
 
 ~~~powershell
 docker compose exec broker /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092
 ~~~
 
-Lệnh trả về thông tin API của broker nếu kết nối thành công.
+The command returns the broker's API information if the connection succeeds.
 
-Kiểm tra trạng thái KRaft metadata quorum:
+Check KRaft metadata quorum status:
 
 ~~~powershell
 docker compose exec broker /opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --status
 ~~~
 
-Với lab một nút, kết quả cần cho thấy một voter và leader controller tương ứng node ID 1. Nếu quorum chưa sẵn sàng, kiểm tra log broker và cấu hình controller listener, voter endpoint cùng cluster ID.
+For a single-node lab, the output should show one voter and the controller leader corresponding to node ID 1. If the quorum is not ready, inspect broker logs and verify the controller listener, voter endpoint, and cluster ID settings.
 
-## 6. Tạo topic và trao đổi record
+## 6. Creating a Topic and Exchanging Records
 
-Tạo topic `orders` với ba partition và replication factor 1:
+Create the `orders` topic with three partitions and replication factor 1:
 
 ~~~powershell
 docker compose exec broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders --partitions 3 --replication-factor 1
 ~~~
 
-Kiểm tra topic:
+Inspect the topic:
 
 ~~~powershell
 docker compose exec broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders
 ~~~
 
-Kết quả cần hiển thị ba partition. Mỗi partition có một replica và ISR gồm đúng broker duy nhất đang chạy. Trong lab một nút, replication factor 1 là phù hợp với số broker hiện có.
+The output should display three partitions. Each partition has one replica and an ISR containing the single running broker. In a single-node lab, a replication factor of 1 matches the available broker count.
 
-### 6.1 Gửi record bằng console producer
+### 6.1 Sending Records with the Console Producer
 
-Mở một terminal và chạy:
+Open a terminal and run:
 
 ~~~powershell
 docker compose exec -it broker /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic orders
 ~~~
 
-Nhập một số record, mỗi dòng là một record:
+Enter a few records, one per line:
 
 ~~~text
 order-1001,CREATED
@@ -244,29 +244,29 @@ order-1002,PAID
 order-1003,SHIPPED
 ~~~
 
-Nhấn `Ctrl+C` để kết thúc producer.
+Press `Ctrl+C` to exit the producer.
 
-### 6.2 Đọc record bằng console consumer
+### 6.2 Reading Records with the Console Consumer
 
-Mở terminal khác:
+Open another terminal:
 
 ~~~powershell
 docker compose exec -it broker /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders --from-beginning --group orders-lab
 ~~~
 
-Consumer sẽ đọc các record đã gửi. Tham số `--from-beginning` cho phép đọc từ đầu log khi group chưa có offset đã commit phù hợp. Tham số `--group` đặt tên consumer group để có thể quan sát offset.
+The consumer will read the sent records. The `--from-beginning` flag reads from the start of the log when the group does not yet have a suitable committed offset. The `--group` flag names the consumer group so you can inspect offsets.
 
-Nhấn `Ctrl+C` để dừng consumer. Kiểm tra tiến độ group:
+Press `Ctrl+C` to stop the consumer. Inspect group progress:
 
 ~~~powershell
 docker compose exec broker /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group orders-lab
 ~~~
 
-Kết quả hiển thị partition, current offset, log end offset và lag của consumer group. Nếu consumer đã đọc hết record và commit offset, lag thường trở về 0.
+The output shows each partition, current offset, log end offset, and consumer group lag. If the consumer has read all records and committed offsets, lag typically returns to 0.
 
-### 6.3 Kết nối từ ứng dụng ngoài container
+### 6.3 Connecting from Applications Outside the Container
 
-Với ứng dụng Java hoặc Spring Boot chạy trực tiếp trên máy host, cấu hình bootstrap server:
+For a Java or Spring Boot application running directly on the host machine, configure the bootstrap server:
 
 ~~~yaml
 spring:
@@ -274,7 +274,7 @@ spring:
     bootstrap-servers: localhost:9092
 ~~~
 
-Nếu ứng dụng cũng chạy trong Docker Compose network, cấu hình:
+If the application also runs inside the Docker Compose network, configure:
 
 ~~~yaml
 spring:
@@ -282,19 +282,19 @@ spring:
     bootstrap-servers: broker:19092
 ~~~
 
-Không dùng một địa chỉ bootstrap chung cho cả hai môi trường nếu listener được quảng bá khác nhau. Kafka client lấy metadata từ broker rồi kết nối đến địa chỉ được quảng bá; do đó, bootstrap ban đầu thành công nhưng listener quảng bá sai vẫn có thể khiến producer hoặc consumer thất bại ở bước tiếp theo.
+Do not share one bootstrap address across both environments if the advertised listeners differ. Kafka clients fetch metadata from the broker and then connect to the advertised address; therefore, initial bootstrap can succeed while an incorrect advertised listener still causes the producer or consumer to fail at the next step.
 
-## 7. Xác minh volume giữ dữ liệu
+## 7. Verifying Volume Persistence
 
-Để kiểm tra named volume hoạt động:
+To verify the named volume works:
 
-1. Gửi một record có nội dung dễ nhận diện, ví dụ `persistence-check-001`.
-2. Dừng và xóa container bằng `docker compose down`.
-3. Khởi động lại bằng `docker compose up -d`.
-4. Đọc lại topic từ đầu bằng console consumer.
-5. Xác minh record `persistence-check-001` vẫn xuất hiện.
+1. Send a recognizable record, for example `persistence-check-001`.
+2. Stop and remove the container with `docker compose down`.
+3. Start it again with `docker compose up -d`.
+4. Read the topic from the beginning with the console consumer.
+5. Verify that `persistence-check-001` still appears.
 
-Các lệnh:
+Commands:
 
 ~~~powershell
 docker compose down
@@ -303,52 +303,52 @@ docker compose exec broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server loc
 docker compose exec -it broker /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders --from-beginning --group persistence-check
 ~~~
 
-`docker compose down` xóa container và network của Compose nhưng giữ named volume. Khi container mới được tạo, Kafka đọc lại log và metadata từ volume đó.
+`docker compose down` removes Compose containers and networks while keeping named volumes. When the new container is created, Kafka reads logs and metadata back from that volume.
 
-Không dùng `docker compose down -v` trong bước kiểm tra persistence. Tùy chọn `-v` xóa cả named volume do Compose quản lý, đồng nghĩa xóa dữ liệu Kafka của lab.
+Do not use `docker compose down -v` during the persistence check. The `-v` option deletes Compose-managed named volumes, wiping the lab's Kafka data.
 
-## 8. Dừng, khởi động lại và dọn dẹp
+## 8. Stopping, Restarting, and Cleaning Up
 
-Dừng container nhưng giữ container và volume:
+Stop the container while keeping both container and volume:
 
 ~~~powershell
 docker compose stop
 ~~~
 
-Khởi động lại container đã dừng:
+Restart a stopped container:
 
 ~~~powershell
 docker compose start
 ~~~
 
-Dừng và xóa container/network, vẫn giữ named volume:
+Stop and remove containers/networks while keeping the named volume:
 
 ~~~powershell
 docker compose down
 ~~~
 
-Xóa cả dữ liệu lab khi không còn cần:
+Delete all lab data as well when no longer needed:
 
 ~~~powershell
 docker compose down -v
 ~~~
 
-Hãy xem `down -v` là thao tác xóa dữ liệu. Chỉ chạy khi đã xác nhận không cần giữ topic, record, consumer offset và metadata hiện có.
+Treat `down -v` as a data-destruction command. Run it only when you are sure you do not need to keep existing topics, records, consumer offsets, or metadata.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Fix |
 |---|---|---|
-| Port 9092 đã được sử dụng | Một tiến trình hoặc container khác đang chiếm cổng | Dừng dịch vụ đang chiếm cổng hoặc đổi port host; nếu đổi port host, cập nhật cả địa chỉ `PLAINTEXT_HOST` trong `KAFKA_ADVERTISED_LISTENERS` |
-| Container liên tục restart | Sai cấu hình listener, voter, cluster ID hoặc lỗi quyền ghi volume | Đọc `docker compose logs broker`; kiểm tra các thuộc tính KRaft và quyền trên Docker volume |
-| Ứng dụng host không phân giải được `broker` | Ứng dụng host đang dùng hostname chỉ tồn tại trong Docker network | Dùng `localhost:9092` từ máy host |
-| Ứng dụng container không kết nối được `localhost:9092` | `localhost` trỏ về container ứng dụng | Dùng `broker:19092` trong cùng Compose network |
-| Bootstrap kết nối được nhưng gửi/đọc thất bại | Kafka trả về advertised listener không truy cập được từ môi trường client | Kiểm tra `KAFKA_ADVERTISED_LISTENERS` và chọn listener phù hợp |
-| Lỗi replication factor lớn hơn số broker | Topic hoặc topic nội bộ yêu cầu nhiều replica hơn số broker hiện có | Với lab một nút, dùng replication factor 1 và đặt các topic nội bộ tương thích một node |
-| Cluster ID không khớp metadata trên đĩa | Đổi `CLUSTER_ID` trong khi volume cũ vẫn được sử dụng | Khôi phục đúng cluster ID đã dùng với volume; chỉ xóa volume nếu dữ liệu lab có thể bỏ |
-| Topic không xuất hiện sau khi dựng lại | Dữ liệu nằm trong filesystem container thay vì named volume, hoặc volume đã bị xóa | Kiểm tra mục `volumes` và lệnh dọn dẹp đã chạy |
+| Port 9092 already in use | Another process or container is occupying the port | Stop the conflicting service or change the host port; if changing the host port, also update `PLAINTEXT_HOST` in `KAFKA_ADVERTISED_LISTENERS` |
+| Container restarts continuously | Wrong listener, voter, or cluster ID config, or volume write permission error | Read `docker compose logs broker`; inspect KRaft properties and Docker volume permissions |
+| Host app cannot resolve `broker` | Host app is using a hostname that only exists inside the Docker network | Use `localhost:9092` from the host machine |
+| Container app cannot connect to `localhost:9092` | `localhost` resolves to the application container itself | Use `broker:19092` within the same Compose network |
+| Bootstrap connects but send/read fails | Kafka returns an advertised listener unreachable from the client's environment | Check `KAFKA_ADVERTISED_LISTENERS` and select the appropriate listener |
+| Replication factor greater than broker count error | Topic or internal topic requests more replicas than available brokers | For a single-node lab, use replication factor 1 and configure internal topics for one node |
+| Cluster ID mismatches on-disk metadata | `CLUSTER_ID` changed while reusing the old volume | Restore the original cluster ID used with that volume; only remove the volume if lab data can be discarded |
+| Topics disappear after rebuild | Data lived in the container filesystem instead of a named volume, or the volume was deleted | Check the `volumes` section and any cleanup commands that were run |
 
-Khi thay đổi cổng host từ 9092 sang 19092, ví dụ:
+When changing the host port from 9092 to 19092, for example:
 
 ~~~yaml
 ports:
@@ -357,48 +357,48 @@ environment:
   KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT_HOST://localhost:19092,PLAINTEXT://broker:19092"
 ~~~
 
-Phần cổng bên phải của mapping vẫn là cổng container đang lắng nghe. Địa chỉ quảng bá dành cho client host phải đổi sang cổng host mới. Sau khi sửa Compose, áp dụng lại cấu hình:
+The right-hand side of the port mapping remains the container listening port. The advertised address for host clients must be updated to the new host port. After editing Compose, apply the configuration again:
 
 ~~~powershell
 docker compose up -d
 ~~~
 
-## 10. Mở rộng từ lab một nút
+## 10. Scaling Beyond a Single-Node Lab
 
-Khi đã hiểu cấu hình một node, có thể mở rộng sang cụm nhiều node bằng cách:
+Once you understand the single-node setup, you can expand to a multi-node cluster by:
 
-- Cấp `node.id` duy nhất cho mỗi broker/controller.
-- Đưa các node vào cùng Docker network và dùng hostname có thể phân giải giữa container.
-- Khai báo danh sách `controller.quorum.voters` chứa các controller voter của cụm.
-- Cân nhắc tách vai trò controller và broker bằng `process.roles` phù hợp.
-- Cấu hình listener riêng cho controller, inter-broker và client.
-- Đặt replication factor cho topic và topic nội bộ theo số broker thực tế.
-- Phân bố replica trên các broker và rack/availability zone khác nhau.
-- Bổ sung health check, resource limit, bảo mật TLS/SASL, metric và log tập trung.
+- Assigning a unique `node.id` to each broker/controller.
+- Placing nodes on the same Docker network using hostnames resolvable between containers.
+- Declaring `controller.quorum.voters` with the cluster's controller voters.
+- Considering separating controller and broker roles via appropriate `process.roles`.
+- Configuring dedicated listeners for controller, inter-broker, and client traffic.
+- Setting replication factors for user and internal topics according to actual broker count.
+- Distributing replicas across distinct brokers and racks/availability zones.
+- Adding health checks, resource limits, TLS/SASL security, metrics, and centralized logging.
 
-Trong cụm nhiều controller voter, quorum cần đa số voter hoạt động để tiến hành thay đổi metadata. Vì vậy, cụm ba controller có thể chịu lỗi một controller; một controller đơn lẻ thì không. Cấu hình nhiều broker cũng không tự tạo khả năng chịu lỗi nếu các replica cùng nằm trên một máy vật lý hoặc cùng phụ thuộc một vùng lỗi.
+In a cluster with multiple controller voters, the quorum requires a majority of voters to be active to commit metadata changes. Thus, a three-controller cluster can tolerate one controller failure; a single controller cannot. Configuring multiple brokers also does not automatically provide fault tolerance if replicas reside on the same physical machine or share a single failure domain.
 
-Không sao chép cấu hình một node rồi chỉ tăng `KAFKA_NODE_ID` để tạo cụm production. Phải thiết kế lại voter, listener, advertised listener, storage, replication factor, bảo mật và phân bố failure domain cho toàn cụm.
+Do not copy a single-node configuration and merely increment `KAFKA_NODE_ID` to build a production cluster. You must redesign voters, listeners, advertised listeners, storage, replication factors, security, and failure-domain placement for the whole cluster.
 
-## 11. Checklist hoàn thành lab
+## 11. Lab Completion Checklist
 
-- [ ] Docker Engine và Docker Compose V2 hoạt động.
-- [ ] `compose.yaml` được Docker Compose phân tích thành công.
-- [ ] Container Kafka khởi động ổn định.
-- [ ] Broker API trả về thông tin khi kiểm tra bằng CLI.
-- [ ] Metadata quorum hiển thị node 1 là voter và leader trong lab.
-- [ ] Topic `orders` được tạo với ba partition và replication factor 1.
-- [ ] Producer gửi được record và consumer đọc được record.
-- [ ] Consumer group `orders-lab` có thể được mô tả bằng CLI.
-- [ ] Record vẫn còn sau `docker compose down` rồi `docker compose up -d`.
-- [ ] Người học phân biệt được địa chỉ kết nối từ host và từ container.
-- [ ] Người học hiểu rằng một node không cung cấp khả năng chịu lỗi cho broker hoặc controller.
+- [ ] Docker Engine and Docker Compose V2 are working.
+- [ ] `compose.yaml` is parsed successfully by Docker Compose.
+- [ ] The Kafka container starts and stays healthy.
+- [ ] Broker APIs return information when queried via CLI.
+- [ ] Metadata quorum shows node 1 as voter and leader in the lab.
+- [ ] Topic `orders` is created with three partitions and replication factor 1.
+- [ ] Producer sends records and consumer reads records.
+- [ ] Consumer group `orders-lab` can be described via CLI.
+- [ ] Records persist across `docker compose down` followed by `docker compose up -d`.
+- [ ] Learner can distinguish connection addresses used from the host versus from containers.
+- [ ] Learner understands that a single node provides no fault tolerance for brokers or controllers.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka Quickstart](https://kafka.apache.org/quickstart/) — tải image chính thức và chạy Kafka KRaft.
-- [Apache Kafka Docker documentation](https://kafka.apache.org/documentation/#docker) — cách cấu hình image Kafka bằng mặc định, file cấu hình và biến môi trường.
-- [Apache Kafka single-node Docker Compose example](https://github.com/apache/kafka/blob/trunk/docker/examples/docker-compose-files/single-node/plaintext/docker-compose.yml) — ví dụ chính thức về listener, cluster ID và cấu hình replication cho một node.
-- [Apache Kafka Docker examples guide](https://github.com/apache/kafka/blob/trunk/docker/examples/README.md) — giải thích ví dụ single-node và multi-node.
+- [Apache Kafka Quickstart](https://kafka.apache.org/quickstart/) — pulling the official image and running Kafka KRaft.
+- [Apache Kafka Docker documentation](https://kafka.apache.org/documentation/#docker) — configuring the Kafka image via defaults, config files, and environment variables.
+- [Apache Kafka single-node Docker Compose example](https://github.com/apache/kafka/blob/trunk/docker/examples/docker-compose-files/single-node/plaintext/docker-compose.yml) — official example of listeners, cluster ID, and replication configuration for one node.
+- [Apache Kafka Docker examples guide](https://github.com/apache/kafka/blob/trunk/docker/examples/README.md) — explanation of single-node and multi-node examples.
 
-Các ví dụ trong bài hướng đến môi trường học tập với image Apache Kafka 4.4.0. Khi sử dụng phiên bản khác, hãy đối chiếu tài liệu Docker và Compose example của đúng phiên bản đó.
+The examples in this article target a learning environment using the Apache Kafka 4.4.0 image. When using another version, consult the Docker documentation and Compose examples for that exact version.

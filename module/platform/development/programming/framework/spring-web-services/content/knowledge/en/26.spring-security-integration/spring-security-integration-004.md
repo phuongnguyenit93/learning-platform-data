@@ -1,98 +1,98 @@
-# Khác biệt giữa xác minh token với cơ chế lưu mật khẩu của ứng dụng
+# Difference Between Token Verification and Application Password Storage
 
-Trong một ứng dụng **Spring Web Services (Spring-WS)** tích hợp **Spring Security**, hai khái niệm dễ bị nhập làm một là **xác minh token** và **kiểm tra mật khẩu của người dùng**. Cả hai đều có thể dẫn tới một `Authentication` hợp lệ trong `SecurityContextHolder`, nhưng **đầu vào, bí mật được quản lý, thuật toán, chu kỳ sống và mục tiêu bảo vệ khác nhau**.
+In a **Spring Web Services (Spring-WS)** application integrated with **Spring Security**, two concepts are easily conflated: **token verification** and **user password verification**. Both can produce a valid `Authentication` inside `SecurityContextHolder`, yet their **inputs, managed secrets, algorithms, lifecycles, and security goals differ**.
 
-- **Kiểm tra mật khẩu** diễn ra khi một người dùng chứng minh rằng họ biết thông tin đăng nhập dài hạn. Hệ thống thường lưu *hash một chiều có salt và work factor*, ví dụ bcrypt, Argon2, scrypt hoặc PBKDF2; khi đăng nhập, `PasswordEncoder.matches(rawPassword, storedHash)` xác minh mật khẩu.
-- **Xác minh access token** diễn ra khi client đã nhận một credential ngắn hạn từ hệ thống cấp phát hợp lệ và gửi nó đến SOAP service. Resource Server kiểm **JWT signature, issuer, audience, thời gian và policy** hoặc dùng **introspection** đối với opaque token. **Không cần, và thường không được, đem token ra so với password hash của user.**
+- **Password verification** occurs when a user proves they know a long-lived login credential. Systems typically store a *salted, one-way hash with a work factor*, such as bcrypt, Argon2, scrypt, or PBKDF2; on login, `PasswordEncoder.matches(rawPassword, storedHash)` verifies the password.
+- **Access token verification** occurs when a client already obtained a short-lived credential from a valid issuer and sends it to the SOAP service. The Resource Server verifies the **JWT signature, issuer, audience, timestamps, and policy**, or uses **introspection** for opaque tokens. **You do not need—and usually must not—compare a token against a user's password hash.**
 
-Bài thuộc chương **Tích hợp Spring Security** của module `SPRING_WEB_SERVICES`. Bối cảnh là dịch vụ SOAP thiết kế **contract-first** qua XSD/WSDL, JAXB, `@Endpoint` và `WebServiceTemplate`, đồng thời có SOAP Fault, interceptor, XML security, WS-Security, TLS/mTLS, chứng chỉ và kiểm thử tương thích. Một hệ thống có thể sử dụng HTTP Bearer token để xác thực ở lớp Servlet, WS-Security để bảo vệ SOAP message, mật khẩu để đăng nhập tại Identity Provider hoặc tại authentication service, và authorization ở tầng nghiệp vụ. **Đây là những lớp bổ sung cho nhau, không mặc nhiên thay thế nhau.**
+This lesson belongs to the **Spring Security Integration** chapter of the `SPRING_WEB_SERVICES` module. The context is a **contract-first** SOAP service built with XSD/WSDL, JAXB, `@Endpoint`, and `WebServiceTemplate`, alongside SOAP Faults, interceptors, XML security, WS-Security, TLS/mTLS, certificates, and interoperability testing. A system might use HTTP Bearer tokens at the Servlet layer, WS-Security to protect SOAP messages, passwords to sign in at an Identity Provider or authentication service, and authorization at the business layer. **These are complementary layers, not automatic substitutes for one another.**
 
-Ví dụ dùng **Java 17+, Spring Security 6+/7 (Servlet), Spring Boot tương thích và Spring-WS 4.x**. Một số class/property thay đổi qua major versions; ví dụ ghi rõ API sử dụng và các phần application code giả định. Các địa chỉ `example.test`, issuer/audience và dữ liệu người dùng chỉ để minh họa, không phải cấu hình production.
+Examples target **Java 17+, Spring Security 6+/7 (Servlet), compatible Spring Boot, and Spring-WS 4.x**. Some classes/properties vary across major versions; examples note the APIs used and any assumed application code. Addresses like `example.test`, issuers/audiences, and user records are illustrative only, not production configuration.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **authentication, token verification, password hashing và authorization** khác nhau thế nào.
-2. Phân biệt **JWT đã parse** với **JWT đã verify và validate**; hiểu `JwtDecoder`, JWKS, `iss`, `aud`, `exp`, `nbf`, `scope` và `kid`.
-3. Mô tả kiểm **opaque token bằng introspection** và điểm mạnh/yếu khi cần revocation.
-4. Thiết kế `SecurityFilterChain` cho HTTP SOAP endpoint, không nhầm URL authorization với SOAP operation authorization.
-5. Sử dụng `PasswordEncoder`/`DelegatingPasswordEncoder`/`DaoAuthenticationProvider` đúng mục đích khi quản lý mật khẩu người dùng.
-6. Lý giải vì sao password hash không thể dùng để giải mã JWT, và vì sao `WS-Security UsernameToken PasswordDigest` không tương đương bcrypt hash.
-7. Phân biệt HTTP `Authorization: Bearer`, SOAP `wsse:UsernameToken`, XML Signature và mTLS.
-8. Đưa principal đã xác thực tới use case, áp **authorization trên từng tài nguyên**, tránh tin `buyerId` hoặc `username` do SOAP caller tự khai.
-9. Xử lý phân biệt **HTTP 401/403**, SOAP Fault, lỗi TLS và response từ Identity Provider.
-10. Thiết kế các test token giả, token hết hạn, JWKS rotation, password reset, SOAP authorization, concurrent context và replay.
+1. Explain how **authentication, token verification, password hashing, and authorization** differ.
+2. Distinguish a **parsed JWT** from a **verified and validated JWT**; understand `JwtDecoder`, JWKS, `iss`, `aud`, `exp`, `nbf`, `scope`, and `kid`.
+3. Describe **opaque token verification via introspection** and its trade-offs when revocation is needed.
+4. Design a `SecurityFilterChain` for HTTP SOAP endpoints without confusing URL authorization with SOAP operation authorization.
+5. Use `PasswordEncoder`/`DelegatingPasswordEncoder`/`DaoAuthenticationProvider` properly when managing user passwords.
+6. Explain why a password hash cannot decrypt a JWT, and why `WS-Security UsernameToken PasswordDigest` is not equivalent to a bcrypt hash.
+7. Distinguish HTTP `Authorization: Bearer`, SOAP `wsse:UsernameToken`, XML Signature, and mTLS.
+8. Pass the verified principal to use cases and enforce **per-resource authorization**, avoiding trusting self-declared `buyerId` or `username` values from SOAP callers.
+9. Properly distinguish **HTTP 401/403**, SOAP Faults, TLS errors, and Identity Provider responses.
+10. Design tests for forged tokens, expired tokens, JWKS rotation, password resets, SOAP authorization, concurrent context isolation, and replay.
 
-## 1. Bốn câu hỏi bảo mật khác nhau
+## 1. Four Distinct Security Questions
 
-Trước khi cấu hình Spring, cần biết cơ chế nào trả lời câu hỏi nào:
+Before configuring Spring, clarify which mechanism answers which question:
 
-| Câu hỏi | Lớp | Ví dụ |
+| Question | Layer | Examples |
 | --- | --- | --- |
-| **Bạn đang chứng minh điều gì?** | Authentication | Mật khẩu đúng; access token hợp lệ; mTLS cert thuộc partner A |
-| **Chứng cứ đó còn đáng tin không?** | Verification/validation | JWT signature, issuer, audience, expiry; password hash match |
-| **Bạn được phép làm gì?** | Authorization | Principal được quyền `orders:submit`, được sửa đơn này không |
-| **Thông điệp có bị sửa/đọc trộm không?** | Channel/message security | HTTPS, WS-Security signature/encryption |
+| **What are you proving?** | Authentication | Correct password; valid access token; mTLS cert belonging to partner A |
+| **Is that proof still trustworthy?** | Verification/validation | JWT signature, issuer, audience, expiry; password hash match |
+| **What are you permitted to do?** | Authorization | Principal holds `orders:submit` and may modify this specific order |
+| **Can the message be tampered with or eavesdropped?** | Channel/message security | HTTPS, WS-Security signature/encryption |
 
-Một bearer token có `scope=orders.write` đã được xác minh **chưa chứng minh** caller được sửa mọi đơn hàng. Một mật khẩu đúng cũng **chưa chứng minh** user được đọc tài liệu của tenant khác. Và một SOAP Body đã ký bằng X.509 hợp lệ **không tự tạo authority** nếu ứng dụng chưa map signer identity sang account/partner được cho phép.
+A verified bearer token carrying `scope=orders.write` **does not prove** the caller may edit every order. A valid password **does not prove** the user may read another tenant's documents. And a SOAP Body signed with a valid X.509 certificate **does not automatically grant authorities** unless the application maps the signer identity to an authorized account/partner.
 
-### 1.1. Hai lần xác thực thường nằm ở hai nơi
+### 1.1. Two Authentications Often Live in Two Places
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / client"] -->|"Credentials / MFA"| I["Identity Provider / Authentication Service"]
-    I -->|"Đăng nhập thành công → access token"| U
+    U["User / client"] -->|"Credentials / MFA"| I["Identity Provider / Authentication Service"]
+    I -->|"Login succeeds → access token"| U
     U -->|"SOAP HTTP request + Bearer token"| R["Spring Security Resource Server"]
     R -->|"Verified principal/scopes"| E["Spring-WS @Endpoint"]
     E --> A["Application authorization"]
     A --> B["Business service"]
-    I -. "Password hash DB hoặc external IdP" .-> H["Credential storage"]
+    I -. "Password hash DB or external IdP" .-> H["Credential storage"]
 ~~~
 
-**Không bắt SOAP Resource Server kết nối bảng `users.password_hash` trên từng request** chỉ để xử lý JWT đã được Identity Provider cấp. Ngược lại, nếu chính application cung cấp chức năng đăng nhập username/password, nó cần `PasswordEncoder` hoặc một identity provider tin cậy để xác minh credentials lúc đăng nhập.
+**Do not make the SOAP Resource Server query the `users.password_hash` table on every request** just to process a JWT issued by an Identity Provider. Conversely, if the application itself provides username/password sign-in, it needs `PasswordEncoder` or a trusted identity provider to verify credentials at login time.
 
-### 1.2. Từ chứng cứ đến principal
+### 1.2. From Evidence to Principal
 
-Cả `UsernamePasswordAuthenticationToken` lẫn `JwtAuthenticationToken` có thể triển khai giao diện `Authentication`, nhưng:
+Both `UsernamePasswordAuthenticationToken` and `JwtAuthenticationToken` implement the `Authentication` interface, yet:
 
-- `UsernamePasswordAuthenticationToken` có thể bắt đầu là **unauthenticated login attempt** với raw password; `AuthenticationProvider` xác minh và tạo result đã authenticated.
-- `JwtAuthenticationToken` thường đại diện **JWT được Resource Server xác minh**, với principal từ claims và authorities được mapper tạo.
-- `BearerTokenAuthentication` có thể đại diện opaque token đã introspection thành công.
-- Principal từ X.509 hoặc WS-Security có thể đến qua authentication provider/handler khác tùy integration.
+- `UsernamePasswordAuthenticationToken` can begin as an **unauthenticated login attempt** carrying a raw password; an `AuthenticationProvider` verifies it and produces an authenticated result.
+- `JwtAuthenticationToken` typically represents a **JWT verified by the Resource Server**, with principal from claims and authorities created by a mapper.
+- `BearerTokenAuthentication` can represent an opaque token that passed introspection.
+- Principals from X.509 or WS-Security may arrive through other authentication providers/handlers depending on integration.
 
-**Không khởi tạo `UsernamePasswordAuthenticationToken.authenticated(...)` từ một `username` trong SOAP Body để tự nhận đã xác thực.** Chỉ lớp đã **thật sự kiểm chứng** credential và trust mới được tạo trạng thái authenticated phù hợp.
+**Never construct `UsernamePasswordAuthenticationToken.authenticated(...)` from a `username` in the SOAP Body to claim authentication.** Only the layer that **genuinely verified** credentials and trust may produce an authenticated state.
 
-## 2. Hai quy trình dễ nhầm nhất
+## 2. The Two Most Easily Confused Flows
 
-### 2.1. Quy trình đăng nhập bằng mật khẩu
+### 2.1. Password Login Flow
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant C as Client đăng nhập
+    participant C as Login client
     participant F as Spring Security login filter
     participant P as DaoAuthenticationProvider
     participant U as UserDetailsService
     participant DB as User DB
-    C->>F: username + raw password qua TLS
+    C->>F: username + raw password over TLS
     F->>P: UsernamePasswordAuthenticationToken
     P->>U: loadUserByUsername(username)
     U->>DB: SELECT password_hash, status, authorities
     DB-->>U: UserDetails / {bcrypt}...
     P->>P: passwordEncoder.matches(raw, stored)
-    alt Đúng và account hợp lệ
+    alt Valid and account active
         P-->>F: Authenticated principal
-        F-->>C: Session hoặc bước cấp token theo hệ thống
-    else Sai
+        F-->>C: Session or token issuance per system design
+    else Invalid
         P-->>F: Authentication failure
-        F-->>C: Kết quả đăng nhập thất bại
+        F-->>C: Login failure response
     end
 ~~~
 
-Nếu hệ thống dùng OAuth2 Authorization Server bên ngoài, quy trình xác minh mật khẩu có thể diễn ra **ở IdP**, không phải chính SOAP service. Mật khẩu thường **không được gửi trong mỗi SOAP operation** khi SOAP endpoint chỉ yêu cầu Bearer access token.
+When using an external OAuth2 Authorization Server, password verification happens **at the IdP**, not inside the SOAP service itself. Passwords are generally **not sent on every SOAP operation** when the SOAP endpoint only expects a Bearer access token.
 
-### 2.2. Quy trình gọi SOAP với access token
+### 2.2. SOAP Call Flow With an Access Token
 
 ~~~mermaid
 sequenceDiagram
@@ -103,31 +103,31 @@ sequenceDiagram
     participant E as Spring-WS Endpoint
     participant S as Application service
     C->>F: POST /ws/orders + Authorization Bearer ...
-    F->>V: Verify signature/claims hoặc introspect
-    alt Token hợp lệ
+    F->>V: Verify signature/claims or introspect
+    alt Token valid
         V-->>F: Principal + authorities
-        F->>E: SOAP Envelope qua MessageDispatcher
+        F->>E: SOAP Envelope via MessageDispatcher
         E->>S: Authorize principal + order resource
         S-->>C: SOAP response
-    else Token sai/hết hạn
+    else Token invalid/expired
         V-->>F: Authentication failure
-        F-->>C: HTTP 401, có thể không có SOAP Fault
+        F-->>C: HTTP 401, possibly without a SOAP Fault
     end
 ~~~
 
-Trong mô hình này, Resource Server **không nhận raw password**, không gọi `passwordEncoder.matches`, và không tự cấp token. Nó chỉ chấp nhận **chứng cứ ngắn hạn** đã được hệ thống cấp phát đáng tin phát hành và kiểm chứng theo cấu hình.
+In this model, the Resource Server **never receives raw passwords**, never calls `passwordEncoder.matches`, and does not issue tokens itself. It only accepts **short-lived credentials** issued by a trusted issuer and verifies them according to configuration.
 
-## 3. Access token là gì và không phải là gì?
+## 3. What Is an Access Token and What Is It Not?
 
-### 3.1. JWT: ba phần, nhưng decode không đồng nghĩa verify
+### 3.1. JWT: Three Parts, but Decoding Is Not Verifying
 
-Một JWT compact dạng JWS thường có:
+A compact JWS JWT typically has the form:
 
 ~~~text
 base64url(header).base64url(payload).base64url(signature)
 ~~~
 
-Ví dụ **payload minh họa, KHÔNG phải token hợp lệ**:
+Illustrative **sample payload—NOT a valid token**:
 
 ~~~json
 {
@@ -141,55 +141,55 @@ Ví dụ **payload minh họa, KHÔNG phải token hợp lệ**:
 }
 ~~~
 
-`Base64URL` là **encoding, không phải encryption**. Bất kỳ ai có bearer token dạng JWT có thể đọc header/payload nếu chúng không được mã hóa bằng cơ chế khác. **Không đưa mật khẩu, số thẻ, private key hoặc PII không cần thiết vào claims.**
+`Base64URL` is **encoding, not encryption**. Anyone holding a JWT bearer token can read its header and payload unless encrypted separately. **Never put passwords, card numbers, private keys, or unnecessary PII into claims.**
 
-Cả ba phần có thể được split/decode thành JSON mà **chưa kiểm signature**. Vì vậy:
+All three parts can be split and decoded into JSON **without verifying the signature**. Therefore:
 
 ~~~java
-// SAI: parse payload base64 rồi tin "sub", "role", "tenant"
-// mà không verify signature, issuer, audience, expiry.
+// WRONG: Base64-decoding the payload and trusting "sub", "role", "tenant"
+// without verifying signature, issuer, audience, or expiry.
 String subject = decodeBase64JwtPayload(rawBearerToken).get("sub");
 ~~~
 
-`decodeBase64JwtPayload` ở đây là pseudocode anti-pattern. Nếu attacker sửa `"scope":"admin"` rồi tự encode lại payload, code kiểu này có thể cho phép leo quyền. Chỉ dùng output từ **JwtDecoder đã xác minh và validate** theo cấu hình đúng.
+`decodeBase64JwtPayload` here is an anti-pattern pseudocode. If an attacker edits `"scope":"admin"` and re-encodes the payload, such code could allow privilege escalation. Use only output from a properly configured **verified and validated `JwtDecoder`**.
 
-### 3.2. Những thông tin cần kiểm khi xác minh JWT
+### 3.2. What Must Be Checked When Verifying a JWT
 
-| Kiểm tra | Ý nghĩa | Không được bỏ qua |
+| Check | Meaning | Do Not Skip |
 | --- | --- | --- |
-| Chữ ký/JWS algorithm | Token do issuer/khóa tin cậy ký và không bị sửa | Không chấp nhận `alg=none` hoặc thuật toán không cho phép |
-| `iss` | Issuer chính xác mà service tin | Không cho token từ issuer bất kỳ |
-| `aud` | Token được cấp cho **dịch vụ này** | Không nhận token dành cho API khác |
-| `exp` | Token chưa hết hạn | Thực thi time validation + clock skew được kiểm soát |
-| `nbf` | Token chưa bị dùng quá sớm | Tương tự |
-| `sub` / client identity | Chủ thể của token | Không đồng nhất user và machine client |
-| `scope`/`scp`/roles | Quyền đã được issuer gán | Map authorities theo policy, không tự tin mọi claim |
-| `kid`/JWKS | Chọn public key hợp lệ để verify | Không fetch arbitrary key URL do token header gợi ý |
-| `typ`/token use | Đúng loại token (access token) theo profile | Không chấp nhận ID Token làm access token |
-| `jti`/revocation | Định danh/token state nếu policy yêu cầu | Signature hợp lệ không chứng minh chưa bị thu hồi |
+| Signature / JWS algorithm | Token was signed by a trusted issuer/key and unaltered | Never accept `alg=none` or disallowed algorithms |
+| `iss` | Exact issuer trusted by the service | Never accept tokens from arbitrary issuers |
+| `aud` | Token was issued for **this service** | Never accept tokens meant for another API |
+| `exp` | Token has not expired | Enforce time validation with bounded clock skew |
+| `nbf` | Token is not being used too early | Same |
+| `sub` / client identity | Subject of the token | Never conflate human users with machine clients |
+| `scope`/`scp`/roles | Permissions granted by the issuer | Map authorities per policy; never blindly trust arbitrary claims |
+| `kid`/JWKS | Select valid public key to verify | Never fetch arbitrary key URLs suggested by the token header |
+| `typ`/token use | Expected token type (access token) per profile | Never accept an ID Token as an access token |
+| `jti`/revocation | Token ID/state if policy requires | A valid signature does not prove the token wasn't revoked |
 
-**Không tự dùng `jwt.header.jku` hoặc `x5u` để tải key từ URL do caller gợi ý**. JWKS location phải do trusted issuer/configuration quyết định để tránh SSRF và key confusion. Nếu cùng công ty có nhiều issuers, dùng resolver theo **allowlist**, mỗi issuer có signer/validation policy riêng; không động chấp nhận issuer bất kỳ từ claim chưa tin.
+**Never read `jwt.header.jku` or `x5u` to fetch keys from a caller-supplied URL.** The JWKS location must come from trusted issuer configuration to prevent SSRF and key confusion. When supporting multiple issuers within an organization, use an **allowlist-backed resolver** with per-issuer signers/validation policies; never dynamically trust any issuer from an untrusted claim.
 
-### 3.3. JWT signature khác password hash
+### 3.3. JWT Signatures vs. Password Hashes
 
-JWT signature thường là **MAC hoặc chữ ký bất đối xứng** kiểm bằng cryptographic key, thực hiện đủ nhanh cho nhiều requests. Password hashing là **KDF/hash chậm có salt/work factor** dành cho low-entropy human password, giúp chống dò mật khẩu khi database rò rỉ. Dùng bcrypt để “verify JWT” là sai mô hình; dùng SHA-256 thô thay bcrypt/Argon2 để “lưu mật khẩu” cũng sai mô hình.
+A JWT signature is typically a **MAC or asymmetric signature** verified with a cryptographic key, fast enough for every request. Password hashing is a **slow salted KDF/hash with a work factor** designed for low-entropy human passwords, defending against offline guessing if the database leaks. Using bcrypt to "verify a JWT" is the wrong model; using raw SHA-256 instead of bcrypt/Argon2 to "store passwords" is also the wrong model.
 
-### 3.4. Token bị đánh cắp vẫn có thể bị dùng lại
+### 3.4. A Stolen Token Can Still Be Reused
 
-Bearer token có đặc tính: **ai cầm token có thể dùng token** nếu chưa bị ràng buộc thêm. Một chữ ký hợp lệ không ngăn token bị replay trước `exp`. Phòng vệ: TLS, short TTL, audience tối thiểu, không log token, secure storage, revocation/introspection khi cần, có thể sender-constrained tokens (mTLS-bound/DPoP) nếu profile hỗ trợ. Không mặc định `jti` hiện diện là hệ thống đang enforce one-time-use.
+Bearer tokens follow a fundamental property: **whoever holds the token can use it** unless constrained further. A valid signature does not stop replay prior to `exp`. Defenses include TLS, short TTLs, minimal audiences, never logging tokens, secure storage, revocation/introspection when needed, and sender-constrained tokens (mTLS-bound/DPoP) where supported by the profile. Never assume the mere presence of `jti` means one-time use is enforced.
 
 
-## 4. JWT validation so với opaque token introspection
+## 4. JWT Validation vs. Opaque Token Introspection
 
-### 4.1. JWT được xác minh cục bộ
+### 4.1. Locally Verified JWT
 
-Spring Security Resource Server dùng `JwtDecoder` (thường Nimbus) để xác minh signature và claims. Với issuer/JWKS được cấu hình đúng, service có thể kiểm **cục bộ** trên request (sau khi đã lấy/cached public keys) mà không cần gọi IdP cho từng token.
+Spring Security Resource Server uses `JwtDecoder` (typically Nimbus) to validate signatures and claims. With properly configured issuer/JWKS settings, the service verifies tokens **locally** on each request (using fetched/cached public keys) without calling the IdP per token.
 
-Ưu điểm: latency thấp và giảm dependency trực tiếp lên IdP ở runtime. Nhược điểm: một JWT chưa hết hạn có thể tiếp tục hợp lệ dù account bị khóa/token bị thu hồi, trừ khi hệ thống có thêm revocation check, ngắn TTL, back-channel hoặc sender constraints. Public key rotation cần JWKS caching/refresh và chính sách chuyển đổi.
+Pros: low latency and reduced runtime coupling to the IdP. Cons: an unexpired JWT may remain valid even if the account is locked or the token is revoked, unless paired with revocation checks, short TTLs, back-channel logout, or sender constraints. Public key rotation requires JWKS caching/refresh and transition policies.
 
-### 4.2. Opaque token được introspect
+### 4.2. Introspected Opaque Tokens
 
-Opaque token thường là một chuỗi khó đoán, nội dung **không giải nghĩa được tại Resource Server**. Resource Server gửi token tới **introspection endpoint của IdP** qua HTTPS với client credentials bảo vệ; nhận thông tin như `active`, `sub`, `scope`, `exp` theo RFC 7662 và policy.
+An opaque token is typically an unpredictable string whose content **cannot be interpreted at the Resource Server**. The Resource Server sends the token to the **IdP's introspection endpoint** over HTTPS using protected client credentials, receiving fields such as `active`, `sub`, `scope`, and `exp` per RFC 7662 and policy.
 
 ~~~text
 Bearer <opaque-token>
@@ -201,31 +201,31 @@ Resource Server → HTTPS introspection → Authorization Server
                   active, subject, scope
 ~~~
 
-Ưu điểm: trung tâm cấp token có thể quyết định **active/revoked** tại thời điểm introspection. Nhược điểm: latency, availability, rate limits và secret của introspection client; cache introspection results tăng hiệu năng nhưng có thể tạo cửa sổ chấp nhận token đã bị thu hồi. **Không** tự gửi opaque token đến mọi endpoint IdP, chỉ đến URI đã được cấu hình đáng tin.
+Pros: the token authority can report **active/revoked** status at introspection time. Cons: latency, availability coupling, rate limits, and managing introspection client secrets; caching introspection results improves performance at the cost of a revocation propagation window. **Never** send opaque tokens to arbitrary IdP endpoints—only to the trusted configured URI.
 
-### 4.3. Bảng so sánh
+### 4.3. Comparison Table
 
-| Tiêu chí | JWT xác minh cục bộ | Opaque token introspection | PasswordEncoder |
+| Criterion | Locally Verified JWT | Opaque Token Introspection | PasswordEncoder |
 | --- | --- | --- | --- |
-| Đầu vào | Signed access JWT | Opaque bearer credential | Raw password của user |
-| Kiểm chứng | Signature/claims/JWKS | Authorization Server `active` + metadata | `matches(raw, storedHash)` |
-| Nguồn trust | Issuer keys + validators | Introspection endpoint + credentials | Password hash store + account state |
-| Có cần DB user password? | **Không** | **Không** | Có nếu app tự quản lý local credentials |
-| Có gọi IdP mỗi request? | Thường không | Thường có, trừ cache/config | Không; có thể truy DB user |
-| Có chi phí cố ý chậm? | Không | Phụ thuộc network | Có, work factor |
-| Chống token revoke tức thì? | Cần bổ sung | Theo introspection state/cache | Không liên quan |
-| Phù hợp SOAP HTTP bearer? | Có | Có | Không dùng để verify bearer token |
-| Lưu ở client | Access token tạm thời | Access token tạm thời | Password không được cache tùy tiện |
+| Input | Signed access JWT | Opaque bearer credential | User's raw password |
+| Verification | Signature/claims/JWKS | Authorization Server `active` + metadata | `matches(raw, storedHash)` |
+| Trust source | Issuer keys + validators | Introspection endpoint + credentials | Password hash store + account state |
+| Needs user password DB? | **No** | **No** | Yes if the app manages local credentials |
+| Calls IdP per request? | Normally no | Normally yes, unless cached/configured | No; may query user DB |
+| Intentionally slow? | No | Network-dependent | Yes, work factor |
+| Immediate token revocation? | Needs extra mechanism | Reflects introspection state/cache | Not applicable |
+| Suitable for SOAP HTTP bearer? | Yes | Yes | Never used to verify bearer tokens |
+| Client-side storage | Temporary access token | Temporary access token | Passwords must not be arbitrarily cached |
 
-**Lưu ý:** Spring Security hỗ trợ introspection **ngay cả với token định dạng JWT** nếu policy muốn kiểm trạng thái tập trung. Cách *xác minh* token là một lựa chọn thiết kế độc lập với việc token có thể parse thành JWT hay không.
+**Note:** Spring Security supports introspection **even for JWT-formatted tokens** when policy requires centralized status checks. How a token is *verified* is an independent design choice from whether the token happens to parse as a JWT.
 
-## 5. Spring Security Resource Server bảo vệ HTTP SOAP endpoint
+## 5. Spring Security Resource Server Protecting HTTP SOAP Endpoints
 
-Vì Spring-WS trên Servlet nhận HTTP tại `MessageDispatcherServlet`, Spring Security `FilterChainProxy` có thể xác thực bearer token **trước khi request tới SOAP dispatcher**. `SecurityFilterChain` xử lý HTTP path/method/header, không tự biết operation nằm trong SOAP Body.
+Because Spring-WS on Servlet receives HTTP at `MessageDispatcherServlet`, Spring Security's `FilterChainProxy` can authenticate bearer tokens **before the request reaches the SOAP dispatcher**. `SecurityFilterChain` inspects HTTP paths/methods/headers and does not know which operation sits inside the SOAP Body.
 
-### 5.1. Dependencies và cấu hình issuer/audience
+### 5.1. Dependencies and Issuer/Audience Configuration
 
-Với Spring Boot tương thích Spring Security 6+/7, cần các starter/module liên quan:
+For Spring Boot compatible with Spring Security 6+/7, include the relevant starters/modules:
 
 ~~~text
 spring-boot-starter-webservices
@@ -233,7 +233,7 @@ spring-boot-starter-security
 spring-boot-starter-oauth2-resource-server
 ~~~
 
-Dòng trên là **tên dependency**, không phải tệp Gradle/Maven hoàn chỉnh. Khi kiểm JWT, Spring Security cần resource-server và JOSE/JWT support (Boot starter thường gom các dependency tương ứng). Ví dụ `application.yml`:
+These lines are **dependency names**, not a complete Gradle/Maven build file. For JWT validation, Spring Security requires resource-server and JOSE/JWT support (the Boot starter typically pulls in the matching dependencies). Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -246,11 +246,11 @@ spring:
             - urn:example:orders:soap
 ~~~
 
-`issuer-uri` phải khớp claim `iss`; `audiences` giới hạn token dành cho SOAP API này. Tài liệu Spring Security xác nhận `issuer-uri` cấu hình kiểm issuer và timestamp claims, còn audience validation cần cấu hình tường minh khi có yêu cầu. Nếu service không thể truy metadata IdP khi startup, có thể cấu hình **cả** `issuer-uri` và `jwk-set-uri` đã được duyệt để không phụ thuộc discovery ngay lúc khởi tạo; không loại bỏ issuer check vì có JWKS URI.
+`issuer-uri` must match the `iss` claim; `audiences` restricts accepted tokens to this SOAP API. Spring Security documentation confirms `issuer-uri` configures issuer and timestamp validation, while audience validation should be configured explicitly when required. If the service cannot reach IdP metadata at startup, configure **both** an approved `issuer-uri` and `jwk-set-uri` to avoid startup discovery coupling; never drop issuer validation just because a JWKS URI is set.
 
-**Các URL ở trên chỉ là placeholders**; không đưa bí mật signing/private key của issuer vào Resource Server. Với JWT bất đối xứng, Resource Server dùng **public key** từ JWKS, còn private signing key ở Authorization Server/HSM.
+**The URLs above are placeholders only**; never place issuer signing secrets or private keys into the Resource Server. With asymmetric JWTs, the Resource Server uses **public keys** from JWKS while private signing keys stay at the Authorization Server/HSM.
 
-### 5.2. SecurityFilterChain scoped cho /ws/**
+### 5.2. SecurityFilterChain Scoped to /ws/**
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -293,13 +293,13 @@ public class SoapHttpSecurityConfig {
 }
 ~~~
 
-**Giả định của ví dụ:** ứng dụng có SOAP API **stateless chỉ nhận bearer token**, không dùng browser cookie/session authentication trên `/ws/**`; khi đó việc tắt CSRF **trong chain này** có thể phù hợp. **Không sao chép `csrf.disable()` sang toàn bộ ứng dụng** có browser login/cookies. Nếu cần đọc WSDL public qua GET, tạo **matcher cho đúng đường dẫn và phương thức**, không cho mở mọi `/ws/**`.
+**Example assumptions:** the app exposes a **stateless bearer-only SOAP API**, without browser cookie/session authentication on `/ws/**`; under those conditions, disabling CSRF **within this chain** can be appropriate. **Never copy `csrf.disable()` across an entire application** that also serves browser logins/cookies. If public WSDL GET access is needed, create a **matcher for that exact path and HTTP method**, rather than opening all of `/ws/**`.
 
-`http.securityMatcher("/ws/**")` phải khớp **servlet mapping thật** (ví dụ `/ws/*`). Nếu SOAP servlet ở `/soap/*` hoặc `/services/*`, cần điều chỉnh chain. Có nhiều filter chains thì kiểm **thứ tự @Order** để request không lọt qua chain khác.
+`http.securityMatcher("/ws/**")` must align with the **actual servlet mapping** (e.g., `/ws/*`). If the SOAP servlet is mounted at `/soap/*` or `/services/*`, adjust the chain accordingly. When multiple filter chains exist, check `@Order` precedence so requests do not slip into another chain.
 
-### 5.3. HTTP Authorization header khác SOAP Header
+### 5.3. HTTP Authorization Header vs. SOAP Header
 
-Một SOAP HTTP call có thể trông như:
+A SOAP HTTP call may look like:
 
 ~~~http
 POST /ws/orders HTTP/1.1
@@ -309,30 +309,30 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:v1:SubmitOrder"
 ~~~
 
-Token nằm trong **HTTP header**; SOAP Body có XML contract-first và có thể có SOAP Header riêng. Spring Security Resource Server lấy bearer token từ HTTP request theo cấu hình mặc định; **không tự lấy `<wsse:BinarySecurityToken>` hoặc `<ord:AccessToken>` từ SOAP XML**. Nếu đối tác chỉ hỗ trợ WS-Security Header, cần integration riêng (mục 10).
+The token resides in the **HTTP header**; the SOAP Body contains contract-first XML and may have its own SOAP Headers. Spring Security Resource Server reads bearer tokens from the HTTP request by default; it **does not automatically extract `<wsse:BinarySecurityToken>` or `<ord:AccessToken>` from SOAP XML**. If a partner only supports WS-Security Headers, use a dedicated integration (section 10).
 
-Không gửi access token trong URL query string: nó dễ rò qua logs, browser history, referrer và tracing. Với HTTPS, vẫn cần loại token khỏi HTTP access logs, observability, exception diagnostic và test snapshots.
+Never pass access tokens in URL query strings: they leak via logs, browser history, referrers, and tracing. Even over HTTPS, strip tokens from HTTP access logs, observability, exception diagnostics, and test snapshots.
 
-### 5.4. Token authorities thường không phải ROLE_
+### 5.4. Token Authorities Are Usually Not ROLE_
 
-Spring Security thường ánh xạ `scope`/`scp` từ JWT thành authorities có prefix `SCOPE_`, ví dụ `orders.submit` → `SCOPE_orders.submit`. **Không tự kiểm `hasRole("ADMIN")`** nếu access token thực chỉ cung cấp `scope` trừ khi có converter ánh xạ roles đáng tin:
+Spring Security typically maps JWT `scope`/`scp` claims into `SCOPE_`-prefixed authorities, e.g., `orders.submit` → `SCOPE_orders.submit`. **Do not blindly check `hasRole("ADMIN")`** if the real access token only carries `scope` unless a trusted converter maps roles:
 
 ~~~java
-// URL-based rule, KHÔNG phân biệt hai SOAP operations cùng /ws/orders:
+// URL-based rule; DOES NOT distinguish two SOAP operations sharing /ws/orders:
 http.authorizeHttpRequests(auth -> auth
     .requestMatchers("/ws/**")
     .hasAuthority("SCOPE_orders.submit"));
 ~~~
 
-Dòng trên chỉ minh họa syntax; nếu cùng URL có cả `GetOrder` và `SubmitOrder`, áp rule này cho mọi operation sẽ sai quyền. Ví dụ cấu hình chính ở mục 5.2 chỉ đòi bearer hợp lệ; phân quyền operation ở **service layer** trong mục 6.
+This line only illustrates syntax; if both `GetOrder` and `SubmitOrder` share that URL, applying one scope rule across all operations breaks permissions. The main configuration in section 5.2 requires only a valid bearer token at HTTP, deferring per-operation authorization to the **service layer** in section 6.
 
-### 5.5. Authentication state sau khi JWT được chấp nhận
+### 5.5. Authentication State Once a JWT Is Accepted
 
-Khi bearer filter hoàn thành, `SecurityContextHolder` chứa `Authentication` (ví dụ `JwtAuthenticationToken`). `@Endpoint` có thể đọc qua `SecurityContextHolder.getContext().getAuthentication()`, hoặc tốt hơn truyền identity/authority vào application service. **Không tạo Authentication dựa trên field `callerId` trong Body**. Phải phân biệt token của người dùng và **client credentials token** đại diện service/machine; `sub` và `client_id` có semantics khác nhau theo issuer profile.
+Once the bearer filter completes, `SecurityContextHolder` contains an `Authentication` (such as `JwtAuthenticationToken`). `@Endpoint` can read `SecurityContextHolder.getContext().getAuthentication()`, or preferably pass identity/authorities into the application service. **Never build an `Authentication` from a `callerId` field inside the Body.** Distinguish user tokens from **client credentials tokens** representing a service/machine; `sub` and `client_id` carry different semantics depending on the issuer profile.
 
-## 6. Một SOAP URL có nhiều operations: authorization phải sâu hơn
+## 6. One SOAP URL With Multiple Operations: Authorization Must Go Deeper
 
-Một endpoint WSDL document/literal thường nhận nhiều SOAP operations tại cùng HTTP URL:
+A document/literal WSDL endpoint commonly handles multiple SOAP operations at a single HTTP URL:
 
 ~~~text
 POST /ws/orders
@@ -345,31 +345,31 @@ POST /ws/orders
   Body root {urn:example:orders:v1}CancelOrderRequest
 ~~~
 
-`SecurityFilterChain.requestMatchers("/ws/orders")` thấy **cùng đường dẫn** ở cả ba request. **Nó không tự đọc payload QName** hay hiểu `wsa:Action`/SOAPAction để suy ra quyền trên operation; đừng coi một authorization rule ở filter là đã phân quyền các methods trong `@Endpoint`.
+`SecurityFilterChain.requestMatchers("/ws/orders")` sees **the exact same path** for all three requests. **It does not inspect the payload QName** or `wsa:Action`/SOAPAction to infer operation permissions; never mistake a filter-level authorization rule for per-method authorization inside `@Endpoint`.
 
-### 6.1. Tách xác thực ở biên và cấp quyền ở service
+### 6.1. Separating Edge Authentication From Service Authorization
 
 ~~~mermaid
 flowchart TD
     A["HTTP Authorization Bearer"] --> B["Resource Server: JWT/opaque verification"]
-    B --> C{"Principal hợp lệ?"}
-    C -- "Không" --> X["HTTP 401 / 403 theo nguyên nhân"]
-    C -- "Có" --> D["Spring-WS @PayloadRoot + JAXB"]
+    B --> C{"Valid principal?"}
+    C -- "No" --> X["HTTP 401 / 403 by cause"]
+    C -- "Yes" --> D["Spring-WS @PayloadRoot + JAXB"]
     D --> E["Application service + @PreAuthorize"]
-    E --> F{"Scope và quyền resource?"}
-    F -- "Không" --> Y["AccessDenied → status/Fault theo contract"]
-    F -- "Có" --> G["Order business logic"]
+    E --> F{"Scope and resource access?"}
+    F -- "No" --> Y["AccessDenied → status/Fault per contract"]
+    F -- "Yes" --> G["Order business logic"]
 ~~~
 
-Một thiết kế có thể cho phép các scopes:
+A clean design assigns distinct scopes:
 
-| Operation | Authority yêu cầu | Quyền dữ liệu bổ sung |
+| Operation | Required Authority | Additional Data Access Check |
 | --- | --- | --- |
-| `GetOrder` | `SCOPE_orders.read` | Order thuộc tenant của principal |
-| `SubmitOrder` | `SCOPE_orders.submit` | Client được phép tạo đơn cho buyer này |
-| `CancelOrder` | `SCOPE_orders.cancel` | Order có thể hủy và thuộc phạm vi caller |
+| `GetOrder` | `SCOPE_orders.read` | Order belongs to the principal's tenant |
+| `SubmitOrder` | `SCOPE_orders.submit` | Client is permitted to place orders for this buyer |
+| `CancelOrder` | `SCOPE_orders.cancel` | Order is cancelable and within caller's scope |
 
-### 6.2. Ví dụ method-level authorization
+### 6.2. Example Method-Level Authorization
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -392,8 +392,8 @@ public class OrderApplicationService {
     public OrderResult getOrder(
             String orderId, CallerIdentity caller) {
 
-        // Check authorization trên dữ liệu cụ thể,
-        // không chỉ dựa vào scope chung.
+        // Check authorization on the specific resource,
+        // not merely on the broad scope.
         if (!ownership.canRead(caller, orderId)) {
             throw new OrderAccessDeniedException();
         }
@@ -403,7 +403,7 @@ public class OrderApplicationService {
 }
 ~~~
 
-`OrderRepository`, `OrderOwnershipPolicy`, `OrderResult`, `CallerIdentity` và `OrderAccessDeniedException` là **application types giả định**. Cần bật `@EnableMethodSecurity` ở configuration (và xử lý proxy/self-invocation đúng cách) để `@PreAuthorize` thực sự được kiểm. Method gọi từ `@Endpoint` nên đi qua **Spring bean proxy**; tự gọi method annotated từ chính class thường không kích hoạt Spring AOP method-security advice.
+`OrderRepository`, `OrderOwnershipPolicy`, `OrderResult`, `CallerIdentity`, and `OrderAccessDeniedException` are **assumed application types**. Enable `@EnableMethodSecurity` in configuration (and handle proxies/self-invocation properly) so `@PreAuthorize` actually enforces checks. Calls from `@Endpoint` should go through the **Spring bean proxy**; calling an annotated method on `this` inside the same class typically bypasses Spring AOP method-security advice.
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -414,43 +414,43 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 class MethodAuthorizationConfig {}
 ~~~
 
-**Không tạo `CallerIdentity` từ `request.getBuyerId()` mà không đối chiếu principal đã xác thực.** Identity phải đến từ `Authentication` được tạo bởi verifier, có issuer/tenant/client identity đáng tin, rồi được application mapper kiểm tra.
+**Never construct `CallerIdentity` from `request.getBuyerId()` without verifying against the authenticated principal.** Identity must originate from the verifier-created `Authentication` with a trusted issuer/tenant/client identity, validated by an application mapper.
 
-### 6.3. Principal và quyền tài nguyên
+### 6.3. Principal and Resource Access
 
-Một JWT `tenant=tenant-a` là claim được issuer ký, nhưng việc tin claim đó vẫn phụ thuộc **issuer identity và policy**. Trong môi trường multi-tenant, không cho caller tự sửa tenant trong XML Body để thay quyền. Authorization có thể cần truy vấn DB kiểm entity ownership, principal status hoặc entitlement thay đổi theo thời gian; việc token signature hợp lệ không loại trừ những bước đó.
+A JWT claim `tenant=tenant-a` is signed by the issuer, yet trusting that claim still depends on **issuer identity and policy**. In multi-tenant environments, never let callers alter authorization by changing a tenant field in the XML Body. Authorization may also require DB checks for entity ownership, principal status, or time-varying entitlements; a valid token signature does not eliminate those checks.
 
-### 6.4. Khi dùng @Endpoint và SOAP Fault
+### 6.4. Using @Endpoint and SOAP Faults
 
-`@Endpoint` có thể bắt `AccessDeniedException` hoặc để Spring Security/WS exception handling xử lý theo cấu hình. Không giả định Spring Security Servlet `AccessDeniedHandler` sẽ tự chuyển mọi exception phát sinh trong SOAP business service thành typed SOAP Fault: `ExceptionTranslationFilter` chỉ xử lý các authentication/authorization exceptions đi qua filter chain của Servlet trong phạm vi của nó; Spring-WS có exception resolvers/interceptors riêng.
+`@Endpoint` can catch `AccessDeniedException` or let Spring Security/WS exception handling translate it per configuration. Never assume Spring Security's Servlet `AccessDeniedHandler` automatically converts every exception thrown inside a SOAP business service into a typed SOAP Fault: `ExceptionTranslationFilter` handles only authentication/authorization exceptions passing through the Servlet filter chain within its scope; Spring-WS has its own exception resolvers/interceptors.
 
-Cần định nghĩa một **error contract an toàn**, chẳng hạn `ORDER_ACCESS_DENIED` trong SOAP Fault Detail khi request đã tới business layer. Không trả chi tiết “order tồn tại nhưng của tenant khác” nếu policy đòi giấu sự tồn tại; đôi khi trả cùng mã cho not-found và forbidden để tránh dò dữ liệu.
+Define a **safe error contract**, such as `ORDER_ACCESS_DENIED` inside the SOAP Fault Detail once execution reaches the business layer. Never disclose "order exists but belongs to another tenant" if policy requires hiding existence; returning the same code for not-found and forbidden prevents resource enumeration.
 
 
-## 7. Lưu mật khẩu trong ứng dụng: không lưu “token hash”
+## 7. Password Storage in the Application: Never Store a "Token Hash"
 
-Nếu chính ứng dụng **có chức năng đăng nhập bằng mật khẩu**, yêu cầu cơ bản là **không lưu raw password** và **không lưu dạng có thể giải mã ngược** chỉ để tiện xác thực. `PasswordEncoder` của Spring Security tạo **một chiều** một giá trị dành cho việc kiểm password khi đăng nhập.
+If the application itself **implements password-based login**, the baseline rule is **never store raw passwords** and **never store them in reversible form** merely for verification convenience. Spring Security's `PasswordEncoder` computes a **one-way** value used to check passwords during sign-in.
 
-### 7.1. Vì sao phải dùng thuật toán chậm và có salt?
+### 7.1. Why Must You Use a Slow, Salted Algorithm?
 
-Mật khẩu do người dùng đặt thường có entropy thấp hơn một khóa ngẫu nhiên 256-bit. Nếu kẻ tấn công lấy bảng `users`, họ có thể thử hàng tỷ mật khẩu phổ biến nếu ứng dụng chỉ dùng `SHA-256(password)`. Bởi vậy:
+User-chosen passwords typically have far lower entropy than a random 256-bit key. If an attacker obtains the `users` table, they can test billions of common passwords if the app used plain `SHA-256(password)`. Thus:
 
-- **Per-password random salt** khiến cùng mật khẩu có thể cho hash khác nhau và cản rainbow table.
-- **Adaptive work factor** (cost/time/memory) khiến thử mỗi phỏng đoán tốn tài nguyên.
-- **One-way password verification** cho phép `matches` mà không cần giải mã password.
-- **Version/algorithm metadata** tạo điều kiện nâng cấp bcrypt → Argon2/scrypt và tăng work factor.
+- **Per-password random salt** ensures identical passwords yield different hashes and defeats rainbow tables.
+- **Adaptive work factor** (cost/time/memory) makes every guess computationally expensive.
+- **One-way password verification** enables `matches` without ever decrypting passwords.
+- **Version/algorithm metadata** supports upgrading bcrypt → Argon2/scrypt and increasing work factors.
 
-BCrypt, Argon2id, scrypt và PBKDF2 có đặc điểm triển khai khác nhau; hãy chọn theo threat model, library support và benchmark CPU/memory. Spring Security khuyến nghị hiệu chỉnh work factor theo khả năng máy chủ (tài liệu minh họa mốc verify vào khoảng một giây, không phải SLA bắt buộc cho mọi login). Đừng đặt cost quá cao làm login dễ bị DoS, cũng không dùng cost thấp vĩnh viễn.
+BCrypt, Argon2id, scrypt, and PBKDF2 have different deployment characteristics; choose based on threat model, library support, and CPU/memory benchmarks. Spring Security recommends tuning the work factor to your hardware (docs illustrate roughly a one-second verification target as a tuning benchmark, not a mandatory SLA for every login). Avoid setting cost so high that logins become a DoS vector, or leaving it permanently low.
 
-### 7.2. Hash trên database là thứ gì?
+### 7.2. What Does the Database Hash Look Like?
 
-Ví dụ giá trị **minh họa** của `DelegatingPasswordEncoder`:
+**Illustrative** value from `DelegatingPasswordEncoder`:
 
 ~~~text
 {bcrypt}$2a$10$dXJ3SW6G7P50lGmMkkmwe.20cQQubK3.HZWzG3YB1tlRy.fqvM/BG
 ~~~
 
-Phần `{bcrypt}` giúp encoder biết dùng strategy nào; chuỗi bcrypt bên trong mang salt/cost và hash. Giá trị đó không phải JWT, không phải session cookie, không phải access token, và **không nên gửi cho client**. Database có thể lưu:
+The `{bcrypt}` prefix tells the encoder which strategy to apply; the embedded bcrypt string encodes salt, cost, and hash. This value is not a JWT, not a session cookie, not an access token, and **must never be sent to clients**. A database table might store:
 
 ~~~sql
 CREATE TABLE app_user (
@@ -462,9 +462,9 @@ CREATE TABLE app_user (
 );
 ~~~
 
-Đây là **schema minh họa**, cần bổ sung audit/password reset/locking và các indices/constraints theo DB thật. Username cũng là dữ liệu có thể nhạy cảm; không dùng log plaintext passwords hoặc hash đầy đủ trong lỗi SQL.
+This is an **illustrative schema**; add audit/password-reset/lockout columns and proper indices/constraints for a real DB. Usernames can also be sensitive; never log plaintext passwords or full hashes in SQL error messages.
 
-### 7.3. Dùng PasswordEncoder đúng cách
+### 7.3. Using PasswordEncoder Correctly
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -481,10 +481,10 @@ public class PasswordStorageConfig {
 }
 ~~~
 
-Khi đăng ký user:
+When registering a user:
 
 ~~~java
-// Fragment trong service; không hardcode raw password vào code.
+// Service fragment; never hard-code raw passwords in source code.
 String encoded = passwordEncoder.encode(command.rawPassword());
 userRepository.saveNewAccount(
     command.loginName(),
@@ -492,7 +492,7 @@ userRepository.saveNewAccount(
     command.otherPublicData());
 ~~~
 
-Khi xác thực mật khẩu:
+When verifying a password:
 
 ~~~java
 boolean ok = passwordEncoder.matches(
@@ -500,51 +500,51 @@ boolean ok = passwordEncoder.matches(
     storedPasswordHash);
 ~~~
 
-**Không** làm:
+**Never** do this:
 
 ~~~java
-// SAI: bcrypt sử dụng salt ngẫu nhiên trên mỗi lần encode.
+// WRONG: bcrypt generates a fresh random salt on every encode() call.
 boolean ok = passwordEncoder.encode(suppliedRawPassword)
     .equals(storedPasswordHash);
 ~~~
 
-Hai lần encode cùng raw password có thể tạo hai hash khác nhau; `matches` đọc salt/cost từ hash đã lưu và so kết quả theo thuật toán tương ứng.
+Encoding the same raw password twice produces two different hashes; `matches` reads the salt/cost from the stored hash and compares using the corresponding algorithm.
 
-### 7.4. Hash != encryption
+### 7.4. Hash != Encryption
 
-| Cơ chế | Có giải ngược được không? | Key cần giữ | Mục đích |
+| Mechanism | Reversible? | Key Retained | Purpose |
 | --- | --- | --- | --- |
-| bcrypt/Argon2 password hash | Không theo thiết kế | Không có decryption key | Xác minh raw password khi login |
-| AES encryption | Có, nếu giữ key | Symmetric secret key | Bảo mật dữ liệu phải khôi phục |
-| JWT JWS signature | Xác minh chữ ký/MAC, không “giải mã token” | Public verify key hoặc shared MAC key | Xác minh issuer và integrity |
-| JWE encrypted token | Có, với decryption key | Recipient key | Confidentiality token content |
-| SOAP XML Encryption | Có, với recipient key | Recipient private key/symmetric content key | Che selected SOAP elements |
+| bcrypt/Argon2 password hash | No, by design | No decryption key | Verifies raw password at login |
+| AES encryption | Yes, given the key | Symmetric secret key | Protects data that must be recovered |
+| JWT JWS signature | Verifies signature/MAC, does not "decrypt token" | Public verify key or shared MAC key | Verifies issuer and integrity |
+| JWE encrypted token | Yes, with decryption key | Recipient key | Confidentiality of token payload |
+| SOAP XML Encryption | Yes, with recipient key | Recipient private key / symmetric content key | Protects confidentiality of selected SOAP elements |
 
-**Không dùng AES encryption để lưu mật khẩu** theo cách có thể giải ngược chỉ vì ứng dụng muốn so mật khẩu; password nên được hash một chiều. Ngược lại, không dùng bcrypt hash làm “khóa giải mã” một JWT JWE: hai cơ chế có đầu vào và giao thức khác.
+**Never use reversible AES encryption to store passwords** just to compare them; passwords should be one-way hashed. Conversely, never treat a bcrypt hash as a "decryption key" for a JWE JWT: the two mechanisms have completely different inputs and protocols.
 
-### 7.5. Nâng cấp work factor/algorithm
+### 7.5. Upgrading Work Factor / Algorithm
 
-Khi user đăng nhập thành công, có thể kiểm `passwordEncoder.upgradeEncoding(storedHash)` và **rehash raw password mà user vừa cung cấp** trước khi đưa vào persistence với cơ chế cập nhật an toàn. Không thể tự “nâng cấp” một hash bcrypt cũ thành Argon2 mới nếu không có raw password: hash là một chiều.
+Upon successful login, you can check `passwordEncoder.upgradeEncoding(storedHash)` and **rehash the raw password the user just supplied** before saving via a safe update mechanism. You cannot "upgrade" an old bcrypt hash into a new Argon2 hash without the raw password: hashing is one-way.
 
-Cần bảo vệ các bước migration qua login concurrency, account version hoặc compare-and-swap khi ghi `password_hash`, tránh một login cũ ghi đè trạng thái reset password mới. Nếu hash cũ thiếu prefix `{id}`, phải thiết kế migration rõ chứ không gọi `NoOpPasswordEncoder` mặc định để “chữa lỗi”.
+Protect migration updates against login concurrency using account versioning or compare-and-swap when updating `password_hash`, so a concurrent login never overwrites a newer password reset. If legacy hashes lack a `{id}` prefix, design an explicit migration rather than enabling `NoOpPasswordEncoder` by default to "fix errors."
 
-### 7.6. Password change/reset không đồng nghĩa revoke token
+### 7.6. Password Change/Reset Does Not Automatically Revoke Tokens
 
-Khi user đổi mật khẩu hoặc bị khóa account:
+When a user changes their password or their account is locked:
 
-- Password hash store phải thay/disable và chặn **future password login**.
-- Các **JWT access tokens đã cấp** có thể vẫn còn hiệu lực tới `exp` nếu Resource Server chỉ verify cục bộ, trừ khi có revocation/session version/user-state check.
-- Refresh token/session của user cần chính sách revoke riêng.
-- Opaque introspection có thể nhanh chóng báo `active=false` khi IdP quản lý được.
-- Với sự cố compromise, cần quy trình terminate sessions, rotate relevant credentials, audit, rate limit, MFA tùy rủi ro.
+- The password hash store must update/disable the entry and block **future password logins**.
+- **Already-issued JWT access tokens** can remain valid until `exp` if the Resource Server verifies purely locally, unless you enforce revocation/session-version/user-state checks.
+- User refresh tokens/sessions require an explicit revocation policy.
+- Opaque introspection can promptly report `active=false` when managed by the IdP.
+- For compromise incidents, establish procedures to terminate sessions, rotate relevant credentials, audit, rate limit, and enforce MFA per risk.
 
-**Đổi password không tự làm một JWT đã ký trở nên sai chữ ký.** Đây là ví dụ điển hình chứng minh password storage và token validation có hai vòng đời khác nhau.
+**Changing a password does not make an already-signed JWT fail signature verification.** This clearly illustrates why password storage and token validation follow two distinct lifecycles.
 
-## 8. DaoAuthenticationProvider: kiểm mật khẩu khi thực sự có login
+## 8. DaoAuthenticationProvider: Verifying Passwords When an Actual Login Occurs
 
-`DaoAuthenticationProvider` dùng `UserDetailsService` để lấy tài khoản và `PasswordEncoder` để kiểm mật khẩu. Nó thường tham gia login bằng username/password, **không thay thế** `JwtDecoder` trong resource server.
+`DaoAuthenticationProvider` uses `UserDetailsService` to load an account and `PasswordEncoder` to check the password. It participates in username/password sign-in, **not as a replacement** for `JwtDecoder` in a resource server.
 
-### 8.1. Đọc tài khoản và hash đã lưu
+### 8.1. Reading the Account and Stored Hash
 
 ~~~java
 import org.springframework.security.core.userdetails.User;
@@ -569,7 +569,7 @@ public class DatabaseUserDetailsService implements UserDetailsService {
                 new UsernameNotFoundException("Invalid credentials"));
 
         return User.withUsername(account.loginName())
-            .password(account.passwordHash()) // Đã encode trong DB
+            .password(account.passwordHash()) // Already encoded in DB
             .authorities(account.authorities())
             .disabled(!account.enabled())
             .build();
@@ -577,9 +577,9 @@ public class DatabaseUserDetailsService implements UserDetailsService {
 }
 ~~~
 
-`AccountRepository` và `Account` là application types giả định; cần map đúng account locking/expiry/password freshness, null handling và persistence constraints. `UserDetails.password` ở đây là **hash**, không phải raw password; đừng đưa nó vào DTO trả về cho SOAP client.
+`AccountRepository` and `Account` are assumed application types; properly map account locking/expiry/password freshness, null handling, and persistence constraints. `UserDetails.password` here is the **hash**, not a raw password; never copy it into DTOs returned to SOAP clients.
 
-### 8.2. Đăng ký DaoAuthenticationProvider
+### 8.2. Registering DaoAuthenticationProvider
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -603,15 +603,15 @@ public class PasswordLoginProviderConfig {
 }
 ~~~
 
-API constructor có `UserDetailsService` minh họa Spring Security 6+/7 phù hợp. Việc bean này được sử dụng bởi một `AuthenticationManager`/login filter nào còn phụ thuộc cách ứng dụng cấu hình. **Chỉ tạo bean không tự tạo SOAP login operation hoặc OAuth2 Authorization Server**.
+The constructor taking `UserDetailsService` targets Spring Security 6+/7. Whether this bean is used by an `AuthenticationManager`/login filter depends on application wiring. **Creating this bean alone does not create a SOAP login operation or an OAuth2 Authorization Server.**
 
-Spring Security `DaoAuthenticationProvider` xử lý thêm các trạng thái account và có cách hạn chế timing side channel về việc username có tồn tại hay không. Nếu tự viết authentication provider, cần tránh trả lỗi/timing khác biệt cho username có thật và không có thật.
+Spring Security's `DaoAuthenticationProvider` also enforces account state flags and mitigates timing side channels around username existence. If implementing a custom authentication provider, avoid leaking account existence via error messages or response timing differences.
 
-### 8.3. Tại sao không check PasswordEncoder trên mọi SOAP call?
+### 8.3. Why Not Run PasswordEncoder on Every SOAP Call?
 
-Password hashing được **cố tình làm chậm**. Nếu mỗi SOAP request lại tải account và chạy bcrypt/Argon2 `matches` dù caller đã có access token ngắn hạn, ứng dụng tăng CPU/cơ hội DoS, tạo thêm đường đi cho mật khẩu và làm sai ranh giới trách nhiệm.
+Password hashing is **intentionally slow**. If every SOAP request loaded the account and ran bcrypt/Argon2 `matches` even when the caller already holds a short-lived access token, the app would waste CPU, widen DoS exposure, expand password exposure paths, and blur responsibility boundaries.
 
-Mô hình thích hợp thường là:
+The standard pattern is:
 
 ~~~text
 User authenticates once with password + MFA
@@ -625,57 +625,57 @@ Resource Server validates token + authorizes operation
 Password database is NOT queried for each SOAP call
 ~~~
 
-Ngoại lệ: legacy SOAP contract **thực sự dùng credentials ở mỗi message** (ví dụ WS-Security UsernameToken hoặc HTTP Basic) thì mỗi lần gọi có thể cần kiểm shared secret/password theo profile. Đó là **một quyết định giao thức khác**, không phải hành vi của JWT Resource Server.
+Exception: legacy SOAP contracts that **genuinely carry per-message credentials** (e.g., WS-Security UsernameToken or HTTP Basic) may require verifying the shared secret/password per call under their profile. That is a **different protocol decision**, not how a JWT Resource Server operates.
 
-### 8.4. Ngăn tấn công vào chức năng login
+### 8.4. Defending the Login Flow Against Attacks
 
-- TLS bắt buộc; không chấp nhận credentials qua HTTP rõ.
-- Rate limit, backoff và kiểm soát credential stuffing.
-- MFA/passwordless khi phù hợp người dùng và rủi ro.
-- Password reset token đủ entropy, TTL, single-use và lưu hash/token state thích hợp.
-- Không log raw password, password hash hoặc SecurityContext credentials.
-- Không nói “username tồn tại nhưng password sai” công khai nếu yêu cầu chống account enumeration.
-- `PasswordEncoder` work factor phù hợp hiệu năng; không trả thời gian khác biệt rõ giữa account tồn tại/không tồn tại do code tự viết.
-- Sau login, dọn raw credentials khỏi memory ở nơi khả thi; không giữ `String rawPassword` trong singleton field.
+- Mandate TLS; never accept credentials over plaintext HTTP.
+- Enforce rate limits, backoff, and credential-stuffing protections.
+- Use MFA/passwordless where appropriate for users and risk.
+- Ensure password reset tokens have high entropy, short TTLs, single-use semantics, and hashed/protected server-side state.
+- Never log raw passwords, password hashes, or `SecurityContext` credentials.
+- Never publicly report "username exists, wrong password" when preventing account enumeration.
+- Tune `PasswordEncoder` work factors for capacity; avoid measurable timing differences between existing and nonexistent accounts in custom code.
+- Clear raw credentials from memory where feasible after login; never keep `String rawPassword` in singleton fields.
 
-## 9. Đối chiếu trực tiếp token verification và password storage
+## 9. Direct Comparison: Token Verification vs. Password Storage
 
-| Câu hỏi | Token verification | Password storage/check |
+| Question | Token Verification | Password Storage / Check |
 | --- | --- | --- |
-| Ai cấp chứng cứ? | Authorization Server/IdP phát access token | User chọn mật khẩu/IdP đăng ký secret |
-| Khi nào diễn ra? | **Mỗi API call** có bearer token (hoặc cache policy) | Login/password change/reset |
-| Đầu vào server thấy | Access token ngắn hạn | Raw password lúc login, hash lưu trong DB |
-| Thành phần Spring | `BearerTokenAuthenticationFilter`, `JwtDecoder`, `OpaqueTokenIntrospector` | `DaoAuthenticationProvider`, `UserDetailsService`, `PasswordEncoder` |
-| Thuật toán | Public-key signature/MAC hoặc introspection | Bcrypt/Argon2/scrypt/PBKDF2 |
-| Bí mật cần ở SOAP service? | Public JWKS keys, config trusted issuer hoặc introspection client secret | Không cần nếu SOAP service chỉ là Resource Server |
-| Có salt/work factor? | Không theo kiểu password hash | Có, intentionally slow |
-| Kiểm hết hạn | `exp/nbf` hoặc introspection state | Account lock/reset/password age policy |
-| Xử lý scope | Claim/introspection authorities | Authorities từ account DB sau login |
-| Liên quan revoke | JWT cần giải pháp bổ sung; opaque introspection phản ánh active | Đổi hash chặn future login, không tự revoke access tokens |
-| Được gửi qua SOAP Body không? | Không nên; HTTP `Authorization` theo resource server | Không nên trong mỗi operation; ngoại lệ giao thức có policy riêng |
-| Lưu trên server | JWT thường không cần lưu; có thể có denylist | Lưu `password_hash`, không lưu raw |
-| Test chính | Signature/issuer/audience/time/roles/rotation | Correct matches/salt/upgrade/login abuse |
+| Who issues the credential? | Authorization Server / IdP issues access tokens | User picks password / IdP provisions secret |
+| When does it run? | **Every API call** with a bearer token (or per cache policy) | Login / password change / reset |
+| Input seen by server | Short-lived access token | Raw password at login; hash stored in DB |
+| Spring components | `BearerTokenAuthenticationFilter`, `JwtDecoder`, `OpaqueTokenIntrospector` | `DaoAuthenticationProvider`, `UserDetailsService`, `PasswordEncoder` |
+| Algorithm | Public-key signature/MAC or introspection | Bcrypt / Argon2 / scrypt / PBKDF2 |
+| Secrets needed at SOAP service? | Public JWKS keys, trusted issuer config, or introspection client secret | None if the SOAP service is solely a Resource Server |
+| Salted with a work factor? | Not like a password hash | Yes, intentionally slow |
+| Expiry checks | `exp`/`nbf` or introspection state | Account lock / reset / password-age policy |
+| Scope handling | Claim/introspection authorities | Authorities loaded from account DB after login |
+| Revocation behavior | JWT requires extra controls; opaque introspection reflects active state | Changing hash blocks future logins, does not auto-revoke access tokens |
+| Sent inside SOAP Body? | Should not be; HTTP `Authorization` per resource server | Should not be on every call; protocol exceptions follow dedicated policy |
+| Stored on server | JWT usually not stored; optional denylist | Store `password_hash`, never raw password |
+| Primary tests | Signature/issuer/audience/time/roles/rotation | `matches`/salt/upgrade/login abuse |
 
-### 9.1. Ba suy luận sai nhưng rất phổ biến
+### 9.1. Three Common but Wrong Conclusions
 
-**Sai 1:** “Resource Server đọc JWT rồi dùng bcrypt so token với mật khẩu hash.” Không đúng; token là chứng cứ **do issuer cấp**, không phải mật khẩu người dùng.
+**Mistake 1:** "The Resource Server reads a JWT and runs bcrypt to compare the token against the password hash." False; the token is an **issuer-signed credential**, not a user password.
 
-**Sai 2:** “JWT có `sub=user-42` nghĩa là password user-42 vừa được kiểm.” Không đúng; JWT chỉ chứng minh issuer đã phát claim/authorization theo quy trình riêng. Với client credentials grant, token có thể đại diện máy thay vì user và không có mật khẩu người dùng.
+**Mistake 2:** "A JWT with `sub=user-42` proves user-42's password was just checked." False; a JWT only proves the issuer minted claims/authorizations according to its own flow. With the client credentials grant, the token represents a machine rather than a human user, with no user password involved.
 
-**Sai 3:** “User đổi password thì mọi JWT bị vô hiệu.” Không tự động; phải có token revocation strategy/issuer session state, không thể đổi chữ ký JWT đã phát.
+**Mistake 3:** "When a user changes their password, all JWTs immediately become invalid." Not automatically; you need a token revocation strategy or issuer session state, because changing a password cannot alter the signature of an already-issued JWT.
 
-### 9.2. Sai phạm vi bảo mật có thể dẫn tới sai kiến trúc
+### 9.2. Wrong Security Boundaries Lead to Broken Architecture
 
-Một SOAP server nhận JWT từ partner A **không nên** đòi truy xuất DB password hash của tất cả người dùng ở partner A. Điều đó khiến dữ liệu credential lan ra nhiều hệ thống, tăng blast radius và mâu thuẫn mô hình trust. Server chỉ cần **issuer/keys hoặc introspection**, rồi map principal/permissions sang domain authorization của mình.
+A SOAP server accepting JWTs from partner A **should not** demand access to partner A's database of user password hashes. Doing so spreads credential data across systems, enlarges blast radius, and breaks the trust model. The server needs only **issuer/keys or introspection**, then maps the principal/permissions to its own domain authorization.
 
-Ngược lại, một dịch vụ đăng nhập nội bộ **không nên** tự giải mã JWT để kiểm username/password khi user đang cung cấp raw password: JWT validation không thay password hashing.
+Conversely, an internal login service **should not** decode a JWT to verify a username/password when the user is submitting a raw password: JWT validation does not replace password hashing.
 
 
-## 10. WS-Security UsernameToken: điểm khác đặc biệt của SOAP
+## 10. WS-Security UsernameToken: Where SOAP Differs
 
-Ở SOAP enterprise integration, có đối tác không gửi HTTP bearer token mà dùng `wsse:Security` và `wsse:UsernameToken`. Đây là **giao thức WS-Security riêng**. Cần phân biệt kỹ `PasswordText`, `PasswordDigest`, BCrypt và JWT.
+In enterprise SOAP integrations, some partners do not send HTTP bearer tokens, instead sending `wsse:Security` and `wsse:UsernameToken`. This is the **separate WS-Security protocol**. Carefully distinguish `PasswordText`, `PasswordDigest`, BCrypt, and JWT.
 
-### 10.1. Hai nơi đặt credential khác nhau
+### 10.1. Two Different Credential Locations
 
 **HTTP Bearer token:**
 
@@ -701,25 +701,25 @@ Content-Type: application/soap+xml
 </soap:Header>
 ~~~
 
-Đây là **fragment** SOAP Header, không phải Envelope đầy đủ. `REDACTED` thể hiện vị trí credential phải được che trong tài liệu/logs; trong production, phải dùng HTTPS và policy security phù hợp. `UsernameToken` không tự cấp OAuth2 access token, và Spring Security `oauth2ResourceServer(jwt())` **không tự đọc** `wsse:UsernameToken` trong SOAP XML.
+This is a SOAP Header **fragment**, not a full Envelope. `REDACTED` indicates where credentials must be scrubbed in docs/logs; production requires HTTPS and appropriate security policies. `UsernameToken` does not issue an OAuth2 access token, and Spring Security `oauth2ResourceServer(jwt())` **does not read** `wsse:UsernameToken` from SOAP XML.
 
-### 10.2. PasswordText không phải password hash
+### 10.2. PasswordText Is Not a Password Hash
 
-`wsse:PasswordText` có thể mang **plain password** hoặc **password equivalent** theo UsernameToken Profile. Nhưng việc protocol cho phép giá trị “tương đương password” không có nghĩa nên gửi **database password hash** cho đối tác. Nếu lộ một hash được dùng trực tiếp làm shared secret, attacker có thể dùng nó để xác thực mà không cần tìm raw password; nó trở thành **credential bearer-equivalent**.
+`wsse:PasswordText` can carry a **plain password** or a **password-equivalent** per the UsernameToken Profile. However, the protocol allowing a "password-equivalent" value does not mean you should hand out **database password hashes** to partners. If a hash used directly as a shared secret leaks, an attacker can authenticate directly with it without ever cracking the raw password—it becomes a **bearer-equivalent credential**.
 
-Nếu dịch vụ chấp nhận raw password từ `PasswordText`, ứng dụng có thể thiết kế custom validation để lấy raw credential và so bằng `PasswordEncoder.matches(raw, storedHash)`, **nhưng** WSS4J callback/AuthenticationProvider phải thực sự hỗ trợ cơ chế đó. Không tự cho rằng callback handler mặc định đã tích hợp BCrypt đúng chỉ vì Spring Security có `PasswordEncoder`.
+If a service accepts raw passwords via `PasswordText`, the app can design custom validation to extract the raw credential and check `PasswordEncoder.matches(raw, storedHash)`, **provided** the WSS4J callback/`AuthenticationProvider` genuinely supports that flow. Do not assume a default callback handler integrates BCrypt automatically just because Spring Security has `PasswordEncoder`.
 
-### 10.3. PasswordDigest theo WS-Security UsernameToken Profile
+### 10.3. PasswordDigest per WS-Security UsernameToken Profile
 
-WS-Security UsernameToken Profile 1.1.1 định nghĩa `PasswordDigest` kiểu:
+WS-Security UsernameToken Profile 1.1.1 defines `PasswordDigest` as:
 
 \[
 \mathrm{PasswordDigest}=\mathrm{Base64}\Bigl(\mathrm{SHA1}(\mathrm{NonceBytes}\,\Vert\,\mathrm{CreatedUTF8}\,\Vert\,\mathrm{PasswordUTF8})\Bigr)
 \]
 
-Trong đó `NonceBytes` là bytes đã giải Base64 từ `wsse:Nonce`, `CreatedUTF8` là timestamp string mã hóa UTF-8, và `PasswordUTF8` là raw shared password **hoặc password-equivalent secret** đã thỏa thuận. `Nonce` và `Created` giúp kiểm tra replay khi receiver kiểm timestamp freshness và dùng nonce cache. **SHA-1 trong công thức legacy này không phải thuật toán được khuyến nghị để lưu mật khẩu vào database.**
+Here `NonceBytes` are the Base64-decoded bytes of `wsse:Nonce`, `CreatedUTF8` is the UTF-8-encoded timestamp string, and `PasswordUTF8` is the agreed raw shared password **or password-equivalent secret**. `Nonce` and `Created` enable replay checks when the receiver validates timestamp freshness and maintains a nonce cache. **SHA-1 in this legacy formula is not a recommended algorithm for storing passwords in a database.**
 
-Ví dụ fragment digest (**giá trị chỉ minh họa**):
+Example digest fragment (**illustrative values only**):
 
 ~~~xml
 <wsse:UsernameToken
@@ -732,15 +732,15 @@ Ví dụ fragment digest (**giá trị chỉ minh họa**):
 </wsse:UsernameToken>
 ~~~
 
-### 10.4. Vì sao bcrypt hash không tự xác minh được PasswordDigest?
+### 10.4. Why Can't a Bcrypt Hash Verify PasswordDigest?
 
-Giả sử client biết **mật khẩu thô** `correct-horse-...` và gửi digest từ raw secret. Server chỉ lưu:
+Suppose a client knows the **raw password** `correct-horse-...` and computes a digest from that raw secret. The server stores only:
 
 ~~~text
 {bcrypt}$2a$12$...salt+hash...
 ~~~
 
-Vì BCrypt **không cho giải ngược** ra raw password, server không thể tái tạo `SHA1(nonce+created+rawPassword)` chỉ từ bcrypt hash theo công thức mặc định. Hai loại phép biến đổi không tương đương:
+Because BCrypt **cannot be reversed** back into the raw password, the server cannot recompute `SHA1(nonce+created+rawPassword)` from the bcrypt hash alone under the standard formula. The two transformations are incompatible:
 
 ~~~text
 Stored DB:
@@ -749,81 +749,81 @@ Stored DB:
 Incoming WS-Security:
   Base64(SHA1(nonceBytes || createdBytes || rawPassword))
 
-Không có phép toán tổng quát:
+No general inverse exists:
   rawPassword = inverseBcrypt(storedHash)
 ~~~
 
-Một protocol có thể **thỏa thuận rõ** dùng password equivalent làm shared secret để tạo digest, nhưng lúc đó cả hai phía cần biết **cùng shared secret**; nếu lấy database hash đem cấp cho client thì hash **trở thành secret có thể bị sử dụng lại**, làm hỏng ý nghĩa bảo vệ mật khẩu đăng nhập của user. Vì vậy không “sửa” bằng cách chia sẻ `users.password_hash` cho client hoặc lưu plaintext/reversible password của người dùng chỉ để đáp ứng một WS-Security PasswordDigest legacy profile.
+A protocol could **explicitly agree** to use a password-equivalent secret to compute the digest, requiring both sides to know the **same shared secret**; however, handing out a user's database login hash to the client turns that hash into a **reusable secret**, undermining user password protection. Never "fix" this by sharing `users.password_hash` with partners or storing plaintext/reversible user passwords merely to satisfy a legacy WS-Security PasswordDigest profile.
 
-**Hướng thiết kế nên ưu tiên:** OAuth2 Bearer token qua HTTPS ở HTTP layer; hoặc WS-Security X.509 signature / mTLS identity nếu đối tác cần message-level security; hoặc **credential kỹ thuật riêng biệt**, quản trị bằng secret manager và rotation, không dùng chung mật khẩu người dùng. Nếu buộc dùng UsernameToken PasswordDigest, xem xét threat model/replay/cache/secret distribution và xác minh khả năng callback handler.
+**Preferred design directions:** OAuth2 Bearer tokens over HTTPS at the HTTP layer; WS-Security X.509 signatures / mTLS identity if message-level security is needed; or **separate technical machine credentials** managed by a secret manager with rotation, never shared with human login passwords. If PasswordDigest is unavoidable, evaluate threat model/replay/cache/secret distribution and verify callback handler capabilities.
 
-### 10.5. Wss4jSecurityInterceptor không giống JwtDecoder
+### 10.5. Wss4jSecurityInterceptor Is Not JwtDecoder
 
-Một `Wss4jSecurityInterceptor` có thể cấu hình:
+A `Wss4jSecurityInterceptor` may be configured as:
 
 ~~~java
-// Fragment minh họa; callback phải được hiện thực/cấu hình thật.
+// Illustrative fragment; callback must be implemented/configured properly.
 Wss4jSecurityInterceptor wss = new Wss4jSecurityInterceptor();
 wss.setValidationActions("UsernameToken");
 wss.setValidationCallbackHandler(usernameTokenCallbackHandler);
 ~~~
 
-`usernameTokenCallbackHandler` là bean/handler **do ứng dụng chọn theo protocol và kiểu password**, không phải tên một API có sẵn; cần imports, WSS4J version, nonce/time/replay checks và Spring-WS endpoint registration. Việc xác thực thành công UsernameToken **không đồng nghĩa** một `Authentication` đã được đưa vào `SecurityContextHolder` cho mọi cấu hình. Nếu muốn tích hợp Spring Security authorization, phải map WS-Security principal sang trusted Spring `Authentication` bằng một integration đã xác minh, không lấy username từ Header rồi tự coi authenticated.
+`usernameTokenCallbackHandler` is an **application-chosen bean/handler matching the protocol and password type**, not a built-in API name; you still need proper imports, WSS4J version alignment, nonce/time/replay checks, and Spring-WS endpoint registration. Successfully verifying a UsernameToken **does not automatically place** an `Authentication` into `SecurityContextHolder` across all configurations. To drive Spring Security authorization, map the verified WS-Security principal into a trusted Spring `Authentication` via a verified integration—never pull an unverified username from the Header and mark it authenticated.
 
-### 10.6. Không tự trộn JWT và UsernameToken
+### 10.6. Do Not Arbitrarily Mix JWT and UsernameToken
 
-Một SOAP request có thể mang cả HTTP Bearer token và WS-Security UsernameToken/X.509. Nếu chính sách chỉ yêu cầu bearer, đừng “bổ sung password” để tăng bảo mật theo cảm tính. Nếu chính sách **yêu cầu cả hai**, xác định:
+A SOAP request may carry both an HTTP Bearer token and a WS-Security UsernameToken/X.509 token. If policy only requires bearer, do not "tack on a password" out of gut instinct for extra security. If policy **requires both**, define:
 
-- Principal từ hai chứng cứ có phải cùng tenant/partner hay không.
-- Credential nào là identity chính, cái nào cung cấp integrity/confidentiality.
-- Nếu identity xung đột, phải **reject**, không chọn tùy ý cái có quyền cao hơn.
-- Thời gian sống, revocation và rotation của mỗi cơ chế khác nhau.
-- Error contract không tiết lộ raw credentials/token hoặc thông tin xác thực nội bộ.
+- Whether the principals from both credentials must match the same tenant/partner.
+- Which credential establishes primary identity and which provides integrity/confidentiality.
+- That conflicting identities must be **rejected**, never arbitrarily resolved by picking whichever grants higher privileges.
+- Separate lifetimes, revocation, and rotation per mechanism.
+- Error contracts that never expose raw credentials/tokens or internal verification details.
 
-## 11. Xác thực bằng certificate, WS-Security và phạm vi của Authorization
+## 11. Certificate Authentication, WS-Security, and Authorization Scope
 
-Một SOAP partner có thể sử dụng:
+A SOAP partner might use:
 
-| Cơ chế | Đầu vào | Verifier | Thích hợp |
+| Mechanism | Input | Verifier | Best Fit |
 | --- | --- | --- | --- |
 | HTTP bearer JWT | HTTP Authorization header | Spring Security `JwtDecoder` | OAuth2 Resource Server |
-| HTTP bearer opaque | HTTP Authorization header | Spring Security introspection | Central revocation/state |
-| HTTP Basic | HTTP Authorization Basic | HTTP authentication provider | Legacy credential mỗi request; TLS bắt buộc |
+| HTTP bearer opaque | HTTP Authorization header | Spring Security introspection | Centralized revocation/state |
+| HTTP Basic | HTTP Authorization Basic | HTTP authentication provider | Legacy per-request credential; TLS mandatory |
 | WS-Security UsernameToken | SOAP Header | WSS4J validator/handler | Legacy SOAP contract |
 | WS-Security X.509 Signature | SOAP Security Header + signed XML | WSS4J + certificate trust | End-to-end message integrity/authentication |
-| TLS client certificate | TLS handshake | TLS stack/Spring X.509 integration nếu cấu hình | Partner/device identity ở transport |
-| Spring form login/session | Cookie/Servlet session | Spring Security login/session | Browser-oriented applications |
+| TLS client certificate | TLS handshake | TLS stack / Spring X.509 integration if configured | Transport-layer partner/device identity |
+| Spring form login/session | Cookie / Servlet session | Spring Security login/session | Browser-oriented applications |
 
-**Mỗi verifier phải đưa ra identity có nguồn gốc rõ.** Cùng một username string không có nghĩa hai cơ chế đã kiểm chứng như nhau. Identity của mTLS cert có thể đại diện **organization** hoặc machine, còn JWT `sub` đại diện user được ủy quyền. Đừng map chúng sang “ROLE_ADMIN” theo tên được khai trong XML.
+**Every verifier must produce an identity with clear provenance.** Identical username strings do not mean two mechanisms verified the same thing. An mTLS cert identity may represent an **organization** or machine, while a JWT `sub` represents an authorized user. Never map either to `ROLE_ADMIN` solely from a name declared in XML.
 
-### 11.1. Xác thực transport không đồng nghĩa message integrity end-to-end
+### 11.1. Transport Authentication Does Not Equal End-to-End Message Integrity
 
-TLS/mTLS bảo vệ kênh giữa các điểm TLS termination. Nếu SOAP message được forward qua gateway, hệ thống có thể cần WS-Security XML Signature để bảo vệ Body/Headers xuyên nhiều chặng. Ngược lại, XML Signature của Body chưa chắc bảo vệ HTTP Authorization Header; JWT và WS-Security là **hai chứng cứ độc lập** phải được kiểm theo policy.
+TLS/mTLS protects the channel between TLS termination endpoints. If SOAP messages pass through a gateway, you may need WS-Security XML Signature to protect Body/Headers across multiple hops. Conversely, an XML Signature on the Body does not protect the HTTP Authorization Header; JWT and WS-Security are **two independent credentials** that must each be verified per policy.
 
-### 11.2. Authorization luôn thuộc ứng dụng
+### 11.2. Authorization Always Belongs to the Application
 
-Bên B đã xác minh chữ ký X.509 của partner A, hoặc JWT do IdP cấp, vẫn cần chính sách:
+Even after party B verifies partner A's X.509 signature or an IdP-issued JWT, policy checks are still needed:
 
 ~~~text
 Signer/client: partner-a
 SOAP operation: SubmitOrder
 Body.buyerId: BUYER-42
 
-Question: partner-a có quyền đặt hàng thay BUYER-42?
-Answer: tra policy/entitlement/contract và dữ liệu tin cậy
+Question: is partner-a allowed to place orders on behalf of BUYER-42?
+Answer: look up policy/entitlement/contract and trusted data
 ~~~
 
-Không dùng chỉ `wsu:Id`, `wsa:MessageID`, `SOAPAction` hay `buyerId` để cấp quyền; những trường này phục vụ SOAP protocol/correlation hoặc dữ liệu nghiệp vụ, không phải credential đã được xác minh.
+Never grant permissions solely from `wsu:Id`, `wsa:MessageID`, `SOAPAction`, or `buyerId`; those fields serve SOAP protocol/correlation or business payloads, not verified credentials.
 
-### 11.3. XSD validation không phải authentication
+### 11.3. XSD Validation Is Not Authentication
 
-XSD có thể yêu cầu `buyerId` đúng pattern và `amount` là số dương. Nhưng attacker vẫn có thể tạo XML hợp schema. JWT verification/WS-Security xác minh caller/message; XSD validation xác minh **hình dạng dữ liệu**; authorization xác minh **quyền hành động**; business rules xác minh **điều kiện nghiệp vụ**. Phải có đủ các bước theo contract.
+XSD can enforce that `buyerId` matches a regex and `amount` is positive. Yet an attacker can still craft schema-valid XML. JWT verification/WS-Security authenticates the caller/message; XSD validation checks **data shape**; authorization checks **permission to act**; business rules check **domain invariants**. All required steps must run per contract.
 
-## 12. SecurityContextHolder, đa luồng và xử lý bất đồng bộ
+## 12. SecurityContextHolder, Multithreading, and Asynchronous Processing
 
-### 12.1. SecurityContext là per-request, không phải singleton state
+### 12.1. SecurityContext Is Per-Request, Not Singleton State
 
-Trong Servlet flow phổ biến, Spring Security gắn `SecurityContext` với request/thread qua `SecurityContextHolder`; kết thúc request cần cleanup theo filter lifecycle. **Không** lưu `Authentication currentCaller` trong mutable field của singleton `@Endpoint` hoặc application service, vì hai SOAP requests đồng thời có thể trộn danh tính.
+In standard Servlet flows, Spring Security binds `SecurityContext` to the request/thread via `SecurityContextHolder`, cleaning it up via filter lifecycle when the request ends. **Never** store `Authentication currentCaller` in a mutable field on a singleton `@Endpoint` or application service, because two concurrent SOAP requests will mix identities.
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -841,60 +841,60 @@ public CallerIdentity currentCaller() {
 }
 ~~~
 
-`CallerIdentity`, `MissingCallerException`, `verifiedCallerMapper` là application types/bean giả định. **Không** coi `auth.isAuthenticated()` một mình là đủ: có thể có `AnonymousAuthenticationToken` được đánh dấu authenticated về kỹ thuật. Cần kiểm loại principal/phương thức, trusted issuer, authority và scope theo policy. Nếu đăng ký anonymous authentication, nên dùng matcher/`AuthenticationTrustResolver` hoặc business caller mapper xử lý anonymous đúng.
+`CallerIdentity`, `MissingCallerException`, and `verifiedCallerMapper` are assumed application types/beans. **Never** treat `auth.isAuthenticated()` alone as sufficient: an `AnonymousAuthenticationToken` can technically return `true`. Verify principal type/method, trusted issuer, authorities, and scopes per policy. If anonymous authentication is enabled, use matchers/`AuthenticationTrustResolver` or handle anonymous tokens safely in the caller mapper.
 
-### 12.2. Async tasks không tự nhận ThreadLocal identity
+### 12.2. Async Tasks Do Not Inherit ThreadLocal Identity Automatically
 
 ~~~text
 Servlet thread A:
   SecurityContext(user-A)
-  ↓ gọi @Async / ExecutorService
+  ↓ invokes @Async / ExecutorService
 Worker thread B:
-  SecurityContext có thể rỗng, không phù hợp hoặc stale
+  SecurityContext may be empty, wrong, or stale
 ~~~
 
-Nếu một SOAP call tạo background job, hãy truyền **immutable, giới hạn trường dữ liệu** về authenticated caller vào durable job record, hoặc dùng `DelegatingSecurityContextExecutor`/framework propagation đã được cấu hình đúng. **Không truyền raw bearer token, raw password hoặc private key vào queue** chỉ để “giữ login state”. Ở worker, thực hiện authorization thích hợp trên durable identity và trạng thái hiện tại, nhất là khi công việc tiếp diễn sau token expiry.
+When a SOAP call spawns a background job, persist **immutable, minimal fields** identifying the authenticated caller in the durable job record, or use a properly configured `DelegatingSecurityContextExecutor`/framework propagation. **Never push raw bearer tokens, raw passwords, or private keys into queues** just to "preserve login state." Inside the worker, re-verify authorization against the durable identity and current state, especially if execution occurs after token expiration.
 
-### 12.3. Không đặt credentials vào MDC hoặc metrics
+### 12.3. Never Put Credentials Into MDC or Metrics
 
-Correlation ID, `wsa:MessageID` và business requestId có thể phục vụ tracing, nhưng không phải secrets. Access token, JWT compact string, password/hash, UsernameToken, WS-Security ciphertext/signature và TLS private key không được ghi làm labels hoặc MDC; chúng có thể bị đọc qua dashboards và log export. Khi trace SOAP request, chỉ lưu **hash định danh token một chiều riêng cho telemetry** nếu policy cần, không lưu toàn credential có thể dùng lại.
+Correlation IDs, `wsa:MessageID`, and business `requestId` values assist tracing, but they are not secrets. Access tokens, compact JWT strings, passwords/hashes, UsernameTokens, WS-Security ciphertexts/signatures, and TLS private keys must never appear as metric labels or MDC entries, where dashboards and log exports expose them. When tracing SOAP requests, store only a **dedicated one-way telemetry token fingerprint** if policy permits—never a reusable credential.
 
-### 12.4. Concurrent requests và trust context
+### 12.4. Concurrent Requests and Trust Context
 
-Hai requests A/B tới cùng `WebServiceTemplate` hoặc `@Endpoint` có thể mang credentials của hai tenant khác nhau. Mọi custom interceptor, callback handler, user mapping và `SecurityContextHolderStrategy` phải tránh shared mutable `currentTenant`. Không gọi `SecurityContextHolder.setStrategyName(MODE_GLOBAL)` để “đơn giản hóa” xử lý đa luồng: global context là nguồn rò identity giữa requests.
+Two concurrent requests A and B hitting the same `WebServiceTemplate` or `@Endpoint` can belong to two different tenants. Every custom interceptor, callback handler, user mapper, and `SecurityContextHolderStrategy` must avoid shared mutable `currentTenant` state. Never call `SecurityContextHolder.setStrategyName(MODE_GLOBAL)` to "simplify" multithreading: a global context leaks identities across requests.
 
 
-## 13. HTTP 401/403, SOAP Fault và lỗi TLS khác nhau thế nào?
+## 13. How Do HTTP 401/403, SOAP Faults, and TLS Errors Differ?
 
-Trong SOAP integration, **đừng giả định mọi lỗi đều trả một `<soap:Fault>`**. Khi request bị Spring Security HTTP filter từ chối **trước** `MessageDispatcherServlet`, server thường trả HTTP status theo security entrypoint/handler, và **không tạo SOAP Envelope**.
+In SOAP integrations, **do not assume every error returns a `<soap:Fault>`**. When a request is rejected by a Spring Security HTTP filter **before** reaching `MessageDispatcherServlet`, the server typically responds with an HTTP status from its security entry point/handler and **builds no SOAP Envelope**.
 
-### 13.1. Failure matrix theo lớp
+### 13.1. Failure Matrix by Layer
 
-| Tình huống | Nơi phát hiện | Điều client thường thấy |
+| Scenario | Where Detected | What the Client Typically Sees |
 | --- | --- | --- |
-| Không có bearer token ở URL bắt buộc | Spring Security authentication entrypoint | HTTP `401 Unauthorized`; có thể không có SOAP Fault |
-| JWT signature giả, issuer khác | `JwtDecoder`/resource server filter | HTTP 401 |
-| JWT quá `exp`, chưa `nbf` | JWT validator | HTTP 401 |
-| JWT có `aud` không phải SOAP API | Audience validator | HTTP 401 |
-| Token valid nhưng thiếu scope cho HTTP path | Web authorization filter | HTTP `403 Forbidden` |
+| Missing bearer token on protected URL | Spring Security authentication entry point | HTTP `401 Unauthorized`; likely no SOAP Fault |
+| Forged JWT signature or wrong issuer | `JwtDecoder` / resource server filter | HTTP 401 |
+| JWT past `exp` or before `nbf` | JWT validator | HTTP 401 |
+| JWT `aud` does not match SOAP API | Audience validator | HTTP 401 |
+| Valid token lacking scope for HTTP path | Web authorization filter | HTTP `403 Forbidden` |
 | Opaque token `active=false` | Introspection provider | HTTP 401 |
-| Introspection timeout/IdP unreachable | Authentication infrastructure | Lỗi 5xx/transport theo cấu hình; **không mặc định** là invalid credentials |
-| HTTP mTLS handshake fail | TLS stack | Kết nối thất bại **trước SOAP** |
-| WS-Security UsernameToken sai | SOAP/WSS4J interceptor | SOAP security Fault hoặc transport failure theo stack |
-| X.509 XML Signature sai | WSS4J verifier | SOAP Fault/security error |
-| SOAP Body hợp schema nhưng buyerId thuộc tenant khác | Business authorization | Typed SOAP Fault hoặc policy-specific denial |
-| SOAP payload sai XSD | `PayloadValidatingInterceptor` | SOAP Client/Sender Fault nếu parser/dispatcher tới được |
-| Backend DB lỗi | Business service | Server/Receiver Fault với reason công khai |
-| Server đã commit nhưng SOAP response mất | Transport sau commit | Timeout; client phải tra idempotency state |
+| Introspection timeout / IdP unreachable | Authentication infrastructure | 5xx/transport error per config; **do not treat** as invalid credentials |
+| HTTP mTLS handshake failure | TLS stack | Connection failure **before SOAP** |
+| Invalid WS-Security UsernameToken | SOAP/WSS4J interceptor | SOAP security Fault or transport error per stack |
+| Invalid X.509 XML Signature | WSS4J verifier | SOAP Fault / security error |
+| Schema-valid SOAP Body, `buyerId` in wrong tenant | Business authorization | Typed SOAP Fault or policy-specific denial |
+| SOAP payload violates XSD | `PayloadValidatingInterceptor` | SOAP Client/Sender Fault if parser/dispatcher reached |
+| Backend DB error | Business service | Server/Receiver Fault with generic public reason |
+| Server committed, SOAP response lost | Transport post-commit | Timeout; client must query idempotency state |
 
-**401** nói chưa có credential hợp lệ cho HTTP resource; **403** nói principal đã được xác thực nhưng bị từ chối ở HTTP authorization (theo cách cấu hình thường gặp). Không phải mọi HTTP 403 đều do Bearer token: CSRF filter, IP policy, gateway hoặc method-level authorization cũng có thể dẫn tới status khác nhau. Phải kiểm cả header `WWW-Authenticate` theo OAuth2 Bearer semantics, nhưng không tiết lộ token, key hay nội bộ security implementation.
+**401** indicates missing or invalid credentials for the HTTP resource; **403** indicates an authenticated principal denied at HTTP authorization (in typical setups). Not every HTTP 403 stems from Bearer tokens: CSRF filters, IP policies, gateways, or method-level authorization can also produce different statuses. Verify `WWW-Authenticate` headers per OAuth2 Bearer semantics without exposing tokens, keys, or internal security details.
 
-### 13.2. Client Spring-WS cần phân biệt hai đường lỗi
+### 13.2. Spring-WS Clients Must Distinguish Two Error Paths
 
-`WebServiceTemplate` có thể báo `SoapFaultClientException` khi server trả SOAP Fault hợp lệ. Nhưng HTTP 401/403 **không có SOAP Envelope** có thể dẫn đến transport/client error tùy sender và configuration; không ép kết quả thành JAXB `SubmitOrderResponse(status="AUTH_FAILED")`.
+`WebServiceTemplate` throws `SoapFaultClientException` when the server returns a valid SOAP Fault. However, HTTP 401/403 **without a SOAP Envelope** produces transport/client exceptions depending on sender and setup; do not force those into `SubmitOrderResponse(status="AUTH_FAILED")`.
 
 ~~~java
-// Khung xử lý, không phải implementation hoàn chỉnh:
+// Structural handling only, not a complete implementation:
 try {
     Object response = webServiceTemplate.marshalSendAndReceive(
         endpointUri, requestPayload, soapActionCallback);
@@ -902,70 +902,70 @@ try {
     return mapSuccess(response);
 
 } catch (SoapFaultClientException ex) {
-    // SOAP Fault: đọc faultCode/reason/detail theo WSDL.
+    // SOAP Fault: inspect faultCode/reason/detail per WSDL.
     throw mapSoapFault(ex);
 
 } catch (WebServiceTransportException ex) {
-    // HTTP 401/403/500, proxy hoặc transport failure:
-    // phân loại an toàn theo provider và status nếu có.
+    // HTTP 401/403/500, proxy, or transport failure:
+    // classify safely per provider and status if available.
     throw mapTransportError(ex);
 
 } catch (WebServiceIOException ex) {
-    // Socket/timeout: không nhất thiết biết server đã xử lý chưa.
+    // Socket/timeout: unknown whether the server processed it.
     throw mapUnknownOutcome(ex);
 }
 ~~~
 
-`mapSuccess`/`mapSoapFault`/`mapTransportError`/`mapUnknownOutcome` là application methods giả định. `WebServiceTransportException` và `WebServiceIOException` thuộc package `org.springframework.ws.client`; `SoapFaultClientException` thuộc `org.springframework.ws.soap.client`. Cần kiểm loại exception thực tế của message sender, không coi `WebServiceIOException` đồng nghĩa luôn timeout; nó có thể bao nhiều lỗi I/O khác.
+`mapSuccess`/`mapSoapFault`/`mapTransportError`/`mapUnknownOutcome` are assumed application methods. `WebServiceTransportException` and `WebServiceIOException` live in `org.springframework.ws.client`; `SoapFaultClientException` lives in `org.springframework.ws.soap.client`. Check the exact exception types thrown by your message sender, and do not assume `WebServiceIOException` always means timeout—it covers many I/O failures.
 
-### 13.3. Không trả raw thông tin xác thực trong Fault
+### 13.3. Never Return Raw Auth Details in Faults
 
-SOAP Fault/HTTP response không được chứa:
+SOAP Faults / HTTP responses must never include:
 
-- Token compact/JWT, refresh token, username password, password hash.
-- Private signing key, JWKS private material, client secret hoặc KeyStore password.
-- Stack trace của `JwtDecoder`/`PasswordEncoder`, JDBC schema, internal hostname.
-- Thông tin xác định “account tồn tại nhưng password sai” nếu chống username enumeration.
-- Xác định chính xác quyền truy cập của người khác thông qua data existence.
+- Compact tokens/JWTs, refresh tokens, passwords, or password hashes.
+- Private signing keys, private JWKS material, client secrets, or KeyStore passwords.
+- Stack traces from `JwtDecoder`/`PasswordEncoder`, JDBC schemas, or internal hostnames.
+- Details revealing "account exists, wrong password" when preventing username enumeration.
+- Details confirming another party's exact permissions via data existence.
 
-Một public fault có thể mang `UNAUTHORIZED_OPERATION` hoặc `ACCESS_DENIED` và correlation ID; reason/detail được WSDL/XSD xác định và **không thay HTTP 401/403** nếu lỗi xảy ra trước khi SOAP được parse.
+A public fault may carry `UNAUTHORIZED_OPERATION` or `ACCESS_DENIED` plus a correlation ID; reason/detail conform to WSDL/XSD and **do not replace HTTP 401/403** when the error happens before SOAP parsing.
 
-### 13.4. Đăng nhập thất bại khác token hết hạn
+### 13.4. Failed Login vs. Expired Token
 
-Một `BadCredentialsException` khi raw password sai thuộc **login flow**, thường có rate-limit và audit riêng. Một `JwtException` do token hết hạn thuộc **Resource Server flow**, thường cần client xin/refresh token qua Authorization Server theo OAuth2 policy. **SOAP server không nhận password để “gia hạn” token** trong lỗi 401 trừ khi contract đã thiết kế một chức năng identity riêng và được bảo vệ.
+A `BadCredentialsException` from a wrong raw password belongs to the **login flow**, typically subject to login rate limits and auditing. A `JwtException` from an expired token belongs to the **Resource Server flow**, typically prompting the client to request/refresh a token from the Authorization Server per OAuth2 policy. **A SOAP server does not accept passwords to "renew" tokens** on a 401 unless a dedicated, secured identity capability was explicitly designed into the contract.
 
-## 14. Threat model và những lỗ hổng thực tế
+## 14. Threat Model and Real-World Vulnerabilities
 
-### 14.1. Đọc claims mà không verify JWT
+### 14.1. Reading Claims Without Verifying the JWT
 
 ~~~text
-Attacker tạo token:
+Attacker crafts token:
   header: {"alg":"none"}
   payload: {"sub":"admin","scope":"orders.cancel"}
   signature: none
 
-Ứng dụng chỉ base64-decode và đọc scope → cấp quyền
+Application simply Base64-decodes and reads scope → grants access
 ~~~
 
-Vấn đề là logic tự viết **không verify chữ ký/allowed algorithms**. Dùng `JwtDecoder` tin issuer, JWKS và validators; không cho client chọn validation key/algorithm. Test phải chứng minh token tự sửa claim bị reject.
+The flaw is custom code **failing to verify signatures/allowed algorithms**. Use `JwtDecoder` trusting configured issuers, JWKS, and validators; never let the client pick validation keys or algorithms. Tests must prove tampered claims are rejected.
 
-### 14.2. Nhận JWT dành cho API khác
+### 14.2. Accepting a JWT Intended for Another API
 
-JWT có signature hợp lệ của issuer `identity.example.test` nhưng `aud=["urn:example:billing:api"]`. Nếu SOAP Orders API chỉ kiểm `iss` và `exp` mà không kiểm `aud`, một token dành cho Billing có thể bị chấp nhận tại Orders.
+A JWT carries a valid signature from `identity.example.test`, yet `aud=["urn:example:billing:api"]`. If the Orders SOAP API checks `iss` and `exp` without checking `aud`, a Billing token is accepted at Orders.
 
-Đây là **cross-service token substitution**. Giải pháp: audience validation + quyền operation/resource. Spring Boot có cấu hình `spring.security.oauth2.resourceserver.jwt.audiences`; đừng chỉ dựa vào `scope` hoặc `sub`.
+This is **cross-service token substitution**. Mitigation: audience validation plus operation/resource permissions. Spring Boot offers `spring.security.oauth2.resourceserver.jwt.audiences`; never rely solely on `scope` or `sub`.
 
-### 14.3. Chỉ đổi hash password rồi bỏ quên sessions
+### 14.3. Updating Only the Password Hash and Forgetting Sessions
 
-User đã đăng nhập và nhận JWT 15 phút; sau đó admin khóa account hoặc reset mật khẩu. Nếu Resource Server verify JWT cục bộ không truy revocation/user-state, token có thể tiếp tục sử dụng tới expiry. Nếu policy yêu cầu vô hiệu hóa ngay, cần introspection, denylist/token-version checks hoặc cơ chế revocation khác, đồng thời chấm dứt refresh/session. Không biến mọi request thành bcrypt check như một cách vá thiếu revocation policy.
+A user logs in and obtains a 15-minute JWT; moments later an admin locks the account or resets the password. If the Resource Server verifies JWTs locally without querying revocation/user state, the token remains usable until expiry. When policy demands immediate invalidation, use introspection, denylist/token-version checks, or another revocation mechanism while terminating refresh tokens/sessions. Never turn every request into a bcrypt check as a band-aid for missing revocation policy.
 
-### 14.4. Dùng password hash làm shared SOAP credential
+### 14.4. Using Password Hashes as Shared SOAP Credentials
 
-Đối tác yêu cầu `UsernameToken PasswordDigest`. Lập trình viên xuất `{bcrypt}$...` từ database cho đối tác làm “mật khẩu tương đương”. Điều này biến stored password hash thành **credential có thể dùng lại**, làm tăng nguy cơ khi partner bị xâm nhập và tạo liên kết ngoài ý muốn giữa mật khẩu user với tích hợp B2B.
+A partner mandates `UsernameToken PasswordDigest`. A developer exports `{bcrypt}$...` from the database and gives it to the partner as a "password equivalent." That turns the stored password hash into a **reusable credential**, amplifying damage if the partner is breached and coupling human login passwords to B2B integrations.
 
-Cần credential kỹ thuật riêng, rotation hoặc đổi sang certificate/message signature/OAuth2 theo hợp đồng; không chia sẻ `password_hash` đăng nhập.
+Use dedicated machine credentials with rotation, or switch to certificates/message signatures/OAuth2 per contract; never share login `password_hash` values.
 
-### 14.5. Tin buyerId trong SOAP Body dù token có tenant khác
+### 14.5. Trusting buyerId in the SOAP Body When the Token Belongs to Another Tenant
 
 SOAP request:
 
@@ -976,74 +976,74 @@ SOAP request:
 </ord:GetOrderRequest>
 ~~~
 
-Bearer token thuộc `tenant-a`, nhưng application tìm theo buyerId trong Body mà không đối chiếu principal; đó là lỗi **broken object-level authorization (BOLA/IDOR)**. XSD hợp lệ/JWT signature hợp lệ **không giải quyết**; query và use case phải giới hạn dữ liệu theo tenant/entitlement của principal.
+The bearer token belongs to `tenant-a`, yet the application queries by `buyerId` in the Body without reconciling against the principal—classic **broken object-level authorization (BOLA/IDOR)**. Valid XSD and a valid JWT signature **do not fix this**; queries and use cases must filter data by the principal's tenant/entitlements.
 
-### 14.6. Lỗi dùng ThreadLocal/field chung
+### 14.6. Shared ThreadLocal / Field Bugs
 
-Một custom interceptor giữ `currentUser` trong field singleton:
+A custom interceptor stores `currentUser` in a singleton field:
 
 ~~~text
-Thread A nhận token của user-A → currentUser=user-A
-Thread B nhận token của user-B → currentUser=user-B
-Thread A tiếp tục xử lý → thấy user-B
+Thread A receives user-A's token → currentUser=user-A
+Thread B receives user-B's token → currentUser=user-B
+Thread A resumes processing → sees user-B
 ~~~
 
-Điều này có thể dẫn tới **cross-tenant data leak**. Sử dụng `SecurityContextHolder` theo request/thread do Spring Security quản lý hoặc immutable caller context per call; không lưu principal per call trong mutable field của interceptor.
+This causes **cross-tenant data leaks**. Use request/thread-scoped `SecurityContextHolder` managed by Spring Security or an immutable per-call caller context; never hold per-call principals in mutable interceptor fields.
 
-### 14.7. Callback token hoặc HTTP sender dùng chung sai tenant
+### 14.7. Shared Token Callbacks or HTTP Senders Leaking Tenants
 
-Ở SOAP client, một `WebServiceTemplate` thường có thể dùng chung sau cấu hình, nhưng HTTP client custom không được giữ `Authorization: Bearer <token-current-tenant>` trong một mutable default header rồi thay nó trước từng call đồng thời. Nếu token khác nhau theo caller, gắn HTTP Authorization theo **per-request sender/request context an toàn luồng**, hoặc tách clients theo credential profile, không đổi shared config ở hot path.
+On a SOAP client, a `WebServiceTemplate` can often be shared once configured, yet custom HTTP clients must never store `Authorization: Bearer <token-current-tenant>` in a mutable default header mutated before concurrent calls. When tokens vary per caller, attach HTTP Authorization via a **thread-safe per-request sender/request context**, or maintain separate clients per credential profile instead of mutating shared config on the hot path.
 
-### 14.8. SSRF và JWKS discovery
+### 14.8. SSRF and JWKS Discovery
 
-Không đọc `jku`/`x5u` trong unverified token rồi mở HTTP request để tải public key; attacker có thể điều hướng tới nội bộ hoặc JWKS tự điều khiển. Trusted IdP issuer/JWKS URLs phải được cấu hình/allowlist, có TLS/hostname validation và chính sách key rotation. Nếu một IdP cho phép `kid` tùy ý, decoder vẫn phải chọn key từ **trusted JWK set**, không từ arbitrary key injection.
+Never read `jku`/`x5u` from an unverified token and open outbound HTTP calls to fetch public keys; an attacker can point to internal services or attacker-controlled JWKS. Trusted IdP issuer/JWKS URLs must be explicitly configured/allowlisted with TLS/hostname validation and key rotation policies. Even when an IdP uses arbitrary `kid` values, the decoder must pick keys strictly from the **trusted JWK set**, never via arbitrary key injection.
 
-### 14.9. Ghi log sai và token replay
+### 14.9. Improper Logging and Token Replay
 
-Bearer token không nên xuất hiện trong proxy logs, error responses, tracing tags, email hoặc ảnh chụp màn hình. Bởi bearer token có thể dùng lại đến khi hết hiệu lực, việc lộ token **khác với** lộ mật khẩu hash database (password hash cần tấn công offline để đoán raw password, trong khi token đang hoạt động có thể sử dụng trực tiếp). Cả hai đều nhạy cảm nhưng phạm vi ứng phó khác nhau.
+Bearer tokens must never appear in proxy logs, error responses, tracing tags, emails, or screenshots. Because bearer tokens are replayable until expiration, leaking a token **differs from** leaking a database password hash (a password hash requires offline cracking to recover the raw password, whereas an active token is immediately usable). Both are sensitive, yet their incident response scopes differ.
 
-## 15. Ma trận kiểm thử và cách chứng minh hệ thống an toàn
+## 15. Test Matrix and Proving System Security
 
-### 15.1. Test cases cho Resource Server JWT
+### 15.1. Resource Server JWT Test Cases
 
-| Trường hợp | Kỳ vọng | Điều được kiểm |
+| Case | Expectation | What It Proves |
 | --- | --- | --- |
-| JWT được signer tin cậy ký, `aud` đúng, còn hạn | SOAP đến endpoint | Happy path |
-| Không có bearer token | HTTP 401 | Filter chạy trước SOAP |
-| Token thiếu signature / `alg=none` | 401 | Không chấp nhận unsigned |
-| Token bị sửa `scope` | 401 | Signature integrity |
-| Token `iss` khác | 401 | Trusted issuer |
-| Token `aud` khác | 401 | Cross-service substitution |
-| Token `exp` quá hạn | 401 | Expiry |
-| Token `nbf` trong tương lai | 401 | Not-before |
-| JWKS `kid` chưa biết | Reject hoặc refresh trusted JWKS theo config | Key selection/rotation |
-| Issuer/key rotation hợp lệ | Pass sau cache refresh theo policy | Availability/rotation |
-| Role claim `admin` không được map | Không tự cấp ROLE_ADMIN | Authority conversion |
-| Scope chỉ cho read, request CancelOrder | Deny | Operation-level authorization |
-| Scope read nhưng tenant sai | Deny | Object-level authorization |
-| JWT user token vs client credentials token | Map đúng subject/client identity | Principal semantics |
-| JWT còn hạn nhưng đã revoke | Theo revocation strategy được công bố | Không suy local verify = real-time revoke |
-| JWKS endpoint timeout | Theo cache/failure policy | Không tự trust unknown key |
+| JWT signed by trusted signer, valid `aud`, unexpired | SOAP reaches endpoint | Happy path |
+| Missing bearer token | HTTP 401 | Filter runs before SOAP |
+| Unsigned token / `alg=none` | 401 | Rejects unsigned tokens |
+| Tampered `scope` claim | 401 | Signature integrity |
+| Wrong `iss` | 401 | Trusted issuer |
+| Wrong `aud` | 401 | Cross-service substitution protection |
+| Past `exp` | 401 | Expiry check |
+| Future `nbf` | 401 | Not-before check |
+| Unknown JWKS `kid` | Reject or refresh trusted JWKS per config | Key selection/rotation |
+| Valid issuer key rotation | Passes after cache refresh per policy | Availability/rotation |
+| Unmapped `admin` role claim | Does not auto-grant `ROLE_ADMIN` | Authority conversion |
+| Read-only scope calls `CancelOrder` | Deny | Operation-level authorization |
+| Read scope on wrong tenant | Deny | Object-level authorization |
+| User JWT vs. client credentials token | Maps subject vs. client identity accurately | Principal semantics |
+| Unexpired yet revoked JWT | Follows published revocation strategy | Avoids assuming local verify = real-time revoke |
+| JWKS endpoint timeout | Follows cache/failure policy | Never trusts unknown keys |
 
-### 15.2. Test cases cho opaque token và password login
+### 15.2. Opaque Token and Password Login Test Cases
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Opaque `active=true`, scope phù hợp | Được xác thực và xét quyền |
+| Opaque `active=true`, matching scope | Authenticated and authorized |
 | Opaque `active=false` | 401 |
-| Introspection client secret sai/endpoint lỗi | Infrastructure failure theo policy, không nhầm password login |
-| Introspection data không có `sub` | Áp principal mapping policy |
-| Hai users cùng raw password | Hash bcrypt khác do salt |
-| `matches` với raw password đúng | `true` |
-| `matches` với password sai | `false` |
-| `encode(raw).equals(storedHash)` | Không dùng làm cách so |
-| Hash cũ cần tăng work factor | `upgradeEncoding`/migration sau login đúng |
-| User disabled/locked | Login bị từ chối |
-| Đổi password thành công | Old password không login; token cũ theo policy revoke riêng |
-| Không có account và sai password | Không để lộ username enumeration qua message/timing |
-| Đăng nhập lặp nhiều lần | Rate-limit/credential stuffing controls |
+| Wrong introspection secret / endpoint failure | Infrastructure failure per policy, not confused with password login |
+| Introspection response omits `sub` | Principal mapping policy applied |
+| Two users with identical raw passwords | Different bcrypt hashes due to salt |
+| `matches` with correct raw password | `true` |
+| `matches` with wrong password | `false` |
+| `encode(raw).equals(storedHash)` | Never used for comparison |
+| Legacy hash needing higher work factor | `upgradeEncoding`/migration after valid login |
+| Disabled/locked user | Login rejected |
+| Successful password change | Old password rejected; existing tokens follow separate revocation policy |
+| Missing account vs. wrong password | No username enumeration via message or timing |
+| Repeated login attempts | Rate-limit / credential-stuffing controls engage |
 
-### 15.3. Test Java cho PasswordEncoder
+### 15.3. Java Test for PasswordEncoder
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1072,14 +1072,14 @@ class PasswordStorageTest {
 }
 ~~~
 
-Test này minh họa behavior của factory mà Spring Security docs mô tả (factory mapping mặc định cho encode tại phiên bản đang dùng). Không hardcode password thực hoặc dùng test value làm production credential. Việc hash khác nhau không thay việc cần đo work factor và theo dõi migration.
+This test illustrates the factory behavior documented by Spring Security (the default encoder mapping in the active version). Never hard-code real passwords or use test values as production credentials. Varying hashes do not eliminate the need to benchmark work factors and track migrations.
 
-### 15.4. Test MockMvc không thay JWT cryptographic test
+### 15.4. MockMvc Tests Do Not Replace Cryptographic JWT Tests
 
-`spring-security-test` cung cấp `jwt()` RequestPostProcessor có thể đưa `JwtAuthenticationToken` giả lập vào test, giúp kiểm **authorization**:
+`spring-security-test` provides the `jwt()` `RequestPostProcessor` to inject a mock `JwtAuthenticationToken`, useful for testing **authorization**:
 
 ~~~java
-// Pseudocode: cần spring-security-test và MockMvc/SOAP fixture.
+// Pseudocode: requires spring-security-test and MockMvc/SOAP fixture.
 MvcResult result = mockMvc.perform(post("/ws/orders")
         .with(jwt().jwt(jwt -> jwt
             .claim("scope", "orders.read")
@@ -1088,19 +1088,19 @@ MvcResult result = mockMvc.perform(post("/ws/orders")
         .content(validGetOrderSoapEnvelope))
     .andReturn();
 
-// Assert theo điểm thực thi policy của test fixture:
-// - GetOrder thành công có thể trả HTTP 200 + SOAP response.
-// - Bị từ chối ở HTTP filter có thể trả 403.
-// - Bị từ chối ở operation/resource service có thể là SOAP Fault.
+// Assert per the policy enforcement point of your test fixture:
+// - Successful GetOrder may return HTTP 200 + SOAP response.
+// - Rejection at the HTTP filter may return 403.
+// - Rejection at the operation/resource service may yield a SOAP Fault.
 ~~~
 
-**Cẩn thận:** `jwt()` trong security test thường **bỏ qua bước verify chữ ký/token thật** bằng cách setup authentication giả. Nó tốt để test policy; **không chứng minh** Resource Server kiểm `iss`/`aud`/`exp`/key rotation. Test token verification cần dùng JWT thực được ký bởi test keys + `JwtDecoder`, hoặc end-to-end HTTP requests qua đúng security filter chain với decoder giả lập theo policy rõ ràng.
+**Be careful:** `jwt()` in security tests typically **bypasses real signature/token verification** by injecting a mock authentication. It is great for testing policies, yet **does not prove** the Resource Server validates `iss`/`aud`/`exp`/key rotation. Testing token verification requires real JWTs signed by test keys + `JwtDecoder`, or end-to-end HTTP requests through the actual security filter chain with an explicit test decoder.
 
-Trong ví dụ `jwt()`, biến `result` chỉ minh họa cách gửi request với principal thử nghiệm; **chưa có assertion cụ thể** vì phải dựa vào fixture `GetOrder`, matcher và nơi thực thi policy. HTTP 403 chỉ phù hợp nếu HTTP filter thực sự từ chối; nếu filter chỉ yêu cầu authenticated mà service kiểm `SCOPE_orders.read`/quyền tài nguyên sau SOAP parsing, kết quả bị từ chối có thể là SOAP Fault. Hãy viết assertion riêng cho mỗi nhánh, thay vì áp HTTP 403 cho mọi authorization failure.
+In the `jwt()` snippet, `result` only shows how to submit a request with a test principal; **explicit assertions are omitted** because they depend on your `GetOrder` fixture, matchers, and enforcement point. HTTP 403 applies only if the HTTP filter rejects the request; if the filter only checks `authenticated()` and the service checks `SCOPE_orders.read`/resource permissions after SOAP parsing, denial may return a SOAP Fault. Write assertions specific to each branch rather than assuming HTTP 403 for every authorization failure.
 
-### 15.5. Spring-WS test không tự chạy Servlet Security Filter
+### 15.5. Spring-WS Tests Do Not Automatically Run Servlet Security Filters
 
-`MockWebServiceClient` kiểm tra `@Endpoint`/SOAP payload trong ApplicationContext theo Spring-WS test framework, nhưng không nhất thiết đi qua **HTTP Servlet `SecurityFilterChain`**. `MockWebServiceServer` kiểm `WebServiceTemplate` phía client, cũng không tự xác nhận HTTP bearer auth ở server. Vì thế cần bổ sung **HTTP integration test thực** có Spring Security filter chain + MessageDispatcherServlet + issuer validation.
+`MockWebServiceClient` tests `@Endpoint`/SOAP payloads inside the `ApplicationContext` via the Spring-WS test framework, without necessarily traversing the **HTTP Servlet `SecurityFilterChain`**. `MockWebServiceServer` tests client-side `WebServiceTemplate` and does not verify server HTTP bearer auth either. Therefore add **real HTTP integration tests** covering the Spring Security filter chain + `MessageDispatcherServlet` + issuer validation.
 
 ~~~mermaid
 flowchart LR
@@ -1111,169 +1111,169 @@ flowchart LR
     E --> F["SOAP Response/Fault"]
 ~~~
 
-Test phải xác minh cả **HTTP status trước SOAP** và **SOAP Fault sau khi vào application**. Một happy-path test bằng MockWebServiceClient có thể pass dù production `/ws/**` đang bị cấu hình anonymous-access nhầm.
+Tests must verify both **HTTP status before SOAP** and **SOAP Faults inside the application**. A passing `MockWebServiceClient` happy-path test can still succeed even when `/ws/**` is accidentally left open to anonymous access in production.
 
-### 15.6. SOAP/WS-Security và concurrency tests
+### 15.6. SOAP/WS-Security and Concurrency Tests
 
-- Gửi WS-Security UsernameToken `PasswordText` sai/đúng; bảo đảm password không log.
-- Với PasswordDigest, test `Nonce`, `Created`, freshness, replay cache và shared-secret policy; **không dùng bcrypt hash DB như password equivalent**.
-- Sửa XML Body đã ký, thiếu signature hoặc cert không trusted: không vào business service.
-- Token JWT hợp lệ nhưng `wsse:UsernameToken` thuộc user khác: policy phải reject conflict hoặc chỉ accept cơ chế được chọn.
-- Gửi nhiều concurrent requests với hai bearer tokens/tenants khác nhau: không trộn `SecurityContext` hay HTTP headers.
-- Retry SOAP command sau response lost: giữ business idempotency key; đổi password không thay transaction result.
-- Test client Java/.NET: token thường nằm HTTP header; SOAP WS-Security Header dùng đúng profile nếu cần.
+- Send valid and invalid WS-Security UsernameToken `PasswordText`; ensure passwords are never logged.
+- For PasswordDigest, test `Nonce`, `Created`, freshness, replay cache, and shared-secret policies; **never use a DB bcrypt hash as a password equivalent**.
+- Tamper with a signed XML Body, omit the signature, or send an untrusted cert: verify business logic does not run.
+- Valid JWT paired with a `wsse:UsernameToken` for a different user: policy must reject conflicts or enforce the designated mechanism.
+- Send concurrent requests with two distinct bearer tokens/tenants: zero mixing of `SecurityContext` or HTTP headers.
+- Retry a SOAP command after a lost response: keep the business idempotency key; changing passwords does not alter transaction outcomes.
+- Test Java/.NET clients: tokens typically sit in HTTP headers; SOAP WS-Security Headers follow the agreed profile when required.
 
 
-## 16. Thiết kế tổng thể và checklist production
+## 16. Overall Design and Production Checklist
 
-### 16.1. Chọn đúng cơ chế theo người giữ credential
+### 16.1. Choosing the Right Mechanism by Credential Holder
 
 ~~~mermaid
 flowchart TD
-    A{"SOAP caller mang credential gì?"}
+    A{"What credential does the SOAP caller present?"}
     A -- "OAuth2 Bearer JWT" --> B["Spring Security Resource Server JWT"]
     A -- "Opaque Bearer token" --> C["OAuth2 Introspection"]
     A -- "WS-Security UsernameToken" --> D["WSS4J + callback/password policy"]
     A -- "X.509 signed SOAP" --> E["WSS4J Crypto/trust + signed coverage"]
     A -- "mTLS certificate" --> F["TLS + partner identity mapping"]
-    A -- "User raw password đăng nhập" --> G["DaoAuthenticationProvider + PasswordEncoder"]
+    A -- "User raw login password" --> G["DaoAuthenticationProvider + PasswordEncoder"]
     B --> H["Trusted Authentication/principal"]
     C --> H
     D --> H
     E --> H
     F --> H
-    G --> I["Session/token issuance theo IdP/login design"]
+    G --> I["Session/token issuance per IdP/login design"]
     H --> J["Authorize operation + buyer/tenant resource"]
     J --> K["Spring-WS @Endpoint / application service"]
 ~~~
 
-Sơ đồ mô tả **các con đường lựa chọn hoặc kết hợp có kiểm soát**, không hàm ý cứ nhận một SOAP Header tùy ý là Spring Security tự tạo principal. `@Endpoint` chỉ được dùng sau khi identity evidence được xác minh theo pipeline thực tế.
+The diagram shows **selectable or controlled-combination paths**; it does not imply Spring Security creates a principal automatically from any arbitrary SOAP Header. `@Endpoint` should execute only after identity evidence is verified through the real pipeline.
 
-### 16.2. Ba mô hình tích hợp cụ thể
+### 16.2. Three Concrete Integration Models
 
-**Mô hình A — API SOAP cho đối tác dùng OAuth2:** Đối tác lấy access token qua Authorization Server, gửi `Authorization: Bearer` qua HTTPS vào `/ws/**`, Resource Server validate JWT/opaque và service kiểm scope/entitlement. SOAP service **không quản lý mật khẩu của đối tác**.
+**Model A — Partner SOAP API using OAuth2:** Partners obtain access tokens from an Authorization Server and send `Authorization: Bearer` over HTTPS to `/ws/**`; the Resource Server validates the JWT/opaque token and the service checks scopes/entitlements. The SOAP service **does not manage partner passwords**.
 
-**Mô hình B — Ứng dụng tự có tài khoản người dùng:** Một login service quản lý `users.password_hash` và `DaoAuthenticationProvider`, xác thực lúc login (có thể qua IdP/MFA), rồi cấp session hoặc gọi hệ thống cấp token. SOAP API tiêu thụ access tokens và **không cần bcrypt match trong mỗi request**.
+**Model B — Application managing its own user accounts:** A login service manages `users.password_hash` and `DaoAuthenticationProvider`, authenticating at sign-in (potentially with IdP/MFA), then issues a session or delegates token issuance. The SOAP API consumes access tokens and **needs no bcrypt checks per request**.
 
-**Mô hình C — Legacy WS-Security B2B:** Đối tác bắt buộc `UsernameToken` hoặc X.509 Signature trên SOAP Header. WSS4J xác minh theo profile; signer/username được map sang trusted principal. Không sử dụng hash mật khẩu của người dùng làm shared secret. Nếu cần cả bearer và WS-Security signature, document identity consistency policy và test conflict.
+**Model C — Legacy WS-Security B2B:** Partners mandate `UsernameToken` or X.509 Signatures in the SOAP Header. WSS4J verifies per profile; the signer/username maps to a trusted principal. Never use human login password hashes as shared secrets. When requiring both bearer tokens and WS-Security signatures, document the identity consistency policy and test conflicts.
 
-### 16.3. Hash của refresh token khác hash của password
+### 16.3. Refresh Token Hashes Differ From Password Hashes
 
-Có những hệ thống **lưu hash của opaque refresh token hoặc API key** trong database để không giữ credential dạng rõ. Điều này **không biến token thành password**:
+Some systems **store hashes of opaque refresh tokens or API keys** in the database to avoid keeping plaintext credentials. That **does not turn a token into a password**:
 
-- Refresh token/API key nên là **random high-entropy value** do hệ thống tạo. Có thể lưu một token fingerprint/hash cryptographic hoặc HMAC có keyed secret để so/revoke/tra cứu; cần chống leak, kiểm constant-time khi so secret, TTL, rotation và token family/reuse detection theo policy.
-- Password do người dùng nhớ thường **entropy thấp**, nên phải dùng password KDF chậm có salt/work factor; dùng SHA-256(password) đơn giản là không đủ.
-- Access JWT đã ký thường được Resource Server **verify cryptographically** mà không lưu bản sao vào database; denylist/token-version là một cơ chế thêm.
-- Nếu token được lưu trong database để audit, **không lưu raw bearer token** và không coi password hashing là biện pháp duy nhất thay được mọi token policy.
+- Refresh tokens / API keys should be **system-generated high-entropy random values**. You can store a cryptographic fingerprint/hash or keyed HMAC for lookup/revocation/verification; guard against leaks, use constant-time secret comparison, and enforce TTLs, rotation, and token-family/reuse detection per policy.
+- Human-memorized passwords typically have **low entropy**, requiring slow salted KDFs with work factors; plain `SHA-256(password)` is insufficient.
+- Signed access JWTs are typically **cryptographically verified** by Resource Servers without storing copies in a database; denylists/token-versions are an optional layer.
+- If tokens are stored in a database for auditing, **never store raw bearer tokens**, and never treat password hashing as a replacement for token policies.
 
-### 16.4. Checklist security review trước vận hành
+### 16.4. Pre-Production Security Review Checklist
 
-1. **Ranh giới vai trò:** SOAP app là Resource Server, login service, Authorization Server hay có nhiều vai trò? Có đang vô tình yêu cầu DB password từ Resource Server?
-2. **JWT issuer:** `iss` từ IdP đáng tin và JWKS URL được cấu hình/allowlist; không theo `jku` của token chưa verify?
-3. **JWT target:** `aud`, `exp`, `nbf` và token type/use được xác minh đúng yêu cầu SOAP API?
-4. **Claim mapping:** `scope`/`scp` được map thành `SCOPE_...` hoặc authorities khác theo policy, không tin free-form role?
-5. **Opaque introspection:** TLS, client credentials, timeout, caching và revocation semantics được xác định?
-6. **Password DB:** raw password không lưu; `DelegatingPasswordEncoder`/work factor và migration/reset đã thiết kế?
-7. **Login security:** account state, rate-limit, MFA, chống username enumeration, session/refresh token revocation?
-8. **HTTP SOAP:** security matcher khớp servlet mapping, không cho unauthorized GET WSDL/POST lọt qua chain khác?
-9. **CSRF:** chỉ disable nơi thực sự stateless bearer-only, không mở toàn bộ web app dùng cookie?
-10. **SOAP authorization:** từng operation, buyer/tenant/order ID được kiểm ngoài token verification?
-11. **WS-Security:** UsernameToken/X.509/Signature có callback, trust, signed coverage, Timestamp/replay theo contract?
-12. **Identity collision:** nếu đồng thời có HTTP bearer và WS-Security principal, policy quyết định bắt buộc/cách xử lý mâu thuẫn?
-13. **TLS/mTLS:** hostname verification, client cert/trust, rotation và secret management?
-14. **Fault:** HTTP 401/403, SOAP Fault và TLS failure được phân biệt, không lộ credentials?
-15. **Concurrency:** không có mutable principal/token trong singleton endpoint/interceptor; async job chỉ mang identity metadata cần thiết?
-16. **Testing:** mock authorization, signed JWT end-to-end, opaque introspection, real HTTP Servlet filter, SOAP endpoint security và Java/.NET interop?
-17. **Observability:** log/metrics không giữ raw token/hash/password; correlation ID không được xem là chứng cứ xác thực?
-18. **Incident response:** biết cách revoke sessions/refresh tokens, thay keys, chặn JWT còn hạn và khóa account theo mức độ sự cố?
+1. **Role boundaries:** Is the SOAP app a Resource Server, login service, Authorization Server, or multiple? Is the Resource Server accidentally querying DB passwords?
+2. **JWT issuer:** Is `iss` from a trusted IdP and is the JWKS URL configured/allowlisted rather than read from an unverified token's `jku`?
+3. **JWT target:** Are `aud`, `exp`, `nbf`, and token type/use verified for this SOAP API?
+4. **Claim mapping:** Are `scope`/`scp` mapped to `SCOPE_...` or policy-defined authorities without trusting free-form role claims?
+5. **Opaque introspection:** Are TLS, client credentials, timeouts, caching, and revocation semantics defined?
+6. **Password DB:** Are raw passwords never stored, with `DelegatingPasswordEncoder`/work factors and migration/reset designed?
+7. **Login security:** Are account states, rate limits, MFA, anti-enumeration, and session/refresh-token revocation enforced?
+8. **HTTP SOAP:** Do security matchers match servlet mappings without letting unauthorized WSDL GETs/POSTs slip into another chain?
+9. **CSRF:** Disabled strictly on stateless bearer-only chains, never across cookie-based web apps?
+10. **SOAP authorization:** Are individual operations and buyer/tenant/order IDs authorized beyond token verification?
+11. **WS-Security:** Do UsernameToken/X.509/Signatures enforce callbacks, trust, signed coverage, and Timestamp/replay per contract?
+12. **Identity collisions:** When HTTP bearer and WS-Security principals coexist, does policy mandate consistency and handle conflicts?
+13. **TLS/mTLS:** Are hostname verification, client certs/trust, rotation, and secret management in place?
+14. **Faults:** Are HTTP 401/403, SOAP Faults, and TLS failures distinguished without leaking credentials?
+15. **Concurrency:** Zero mutable principal/token fields in singleton endpoints/interceptors; async jobs carry only minimal identity metadata?
+16. **Testing:** Covers mock authorization, signed JWT E2E, opaque introspection, real HTTP Servlet filters, SOAP endpoint security, and Java/.NET interop?
+17. **Observability:** Logs/metrics omit raw tokens/hashes/passwords; correlation IDs are never treated as auth proof?
+18. **Incident response:** Procedures ready to revoke sessions/refresh tokens, rotate keys, block unexpired JWTs, and lock accounts by severity?
 
-### 16.5. Cây quyết định chẩn đoán lỗi xác thực
+### 16.5. Decision Tree for Troubleshooting Authentication Failures
 
 ~~~text
-Không gọi được SOAP service?
+Cannot call the SOAP service?
   │
-  ├── TLS handshake fail
-  │     └── Kiểm cert/truststore/mTLS; chưa có SOAP Envelope
+  ├── TLS handshake fails
+  │     └── Check cert/truststore/mTLS; no SOAP Envelope yet
   │
   ├── HTTP 401
-  │     └── Kiểm bearer, JWT signature, iss, aud, exp, introspection
+  │     └── Check bearer, JWT signature, iss, aud, exp, introspection
   │
   ├── HTTP 403
-  │     └── Kiểm HTTP authority, CSRF/policy và filter chain
+  │     └── Check HTTP authorities, CSRF/policy, and filter chain
   │
   ├── SOAP WS-Security Fault
-  │     └── Kiểm UsernameToken/X.509, signature, trust, Timestamp
+  │     └── Check UsernameToken/X.509, signature, trust, Timestamp
   │
   ├── SOAP business AccessDenied Fault
-  │     └── Kiểm operation/tenant/resource authorization
+  │     └── Check operation/tenant/resource authorization
   │
   └── SOAP Response
-        └── Kiểm business result, idempotency, contract
+        └── Check business result, idempotency, contract
 ~~~
 
-Không thử sửa bằng cách tắt CSRF toàn ứng dụng, tắt JWT audience validation hoặc tắt WS-Security signature để “qua test”. Hãy xác định lỗi thuộc **lớp nào**, sau đó sửa cấu hình/giao thức chính xác.
+Never attempt to "fix" tests by disabling CSRF app-wide, turning off JWT audience validation, or disabling WS-Security signatures. Identify **which layer** failed, then fix the exact configuration or protocol mismatch.
 
 
-## 17. Bài tập thực hành và tài liệu tham khảo
+## 17. Practice Exercises and References
 
-### 17.1. Bài tập tự kiểm tra
+### 17.1. Self-Check Exercises
 
-**Bài 1.** Một SOAP Resource Server nhận JWT có `sub=user-42` và `scope=orders.read`. Nó có cần truy bảng `users.password_hash` để xác minh token không? Giải thích vai trò của `JwtDecoder`.
+**Exercise 1.** A SOAP Resource Server receives a JWT with `sub=user-42` and `scope=orders.read`. Does it need to query `users.password_hash` to verify the token? Explain `JwtDecoder`'s role.
 
-**Bài 2.** Lập trình viên decode payload JWT bằng Base64URL rồi tin `roles=["ADMIN"]`. Có gì sai và cần kiểm những trường nào ngoài signature?
+**Exercise 2.** A developer Base64URL-decodes a JWT payload and trusts `roles=["ADMIN"]`. What is wrong, and which fields must be checked besides the signature?
 
-**Bài 3.** Hai users đặt cùng mật khẩu. Vì sao `DelegatingPasswordEncoder.encode(...)` thường tạo hai chuỗi bcrypt khác nhau? So bằng `matches(...)` thế nào?
+**Exercise 3.** Two users choose the exact same password. Why does `DelegatingPasswordEncoder.encode(...)` typically produce two distinct bcrypt strings? How do you check them with `matches(...)`?
 
-**Bài 4.** Một JWT của Billing API có signature/issuer hợp lệ nhưng `aud` không chứa Orders SOAP API. Resource Server phải làm gì?
+**Exercise 4.** A Billing API JWT has a valid signature and issuer, but its `aud` does not include the Orders SOAP API. What must the Resource Server do?
 
-**Bài 5.** Người dùng đổi password và app cập nhật `password_hash`. JWT đã phát 10 phút trước có tự mất hiệu lực không? Nêu ít nhất hai chiến lược revocation.
+**Exercise 5.** A user changes their password and the app updates `password_hash`. Does a JWT issued 10 minutes earlier automatically become invalid? Name at least two revocation strategies.
 
-**Bài 6.** Opaque token bị thu hồi giữa hai request. Introspection giúp kiểm trạng thái ra sao và cache introspection gây trade-off gì?
+**Exercise 6.** An opaque token is revoked between two requests. How does introspection detect its state, and what trade-off does introspection caching introduce?
 
-**Bài 7.** WSDL có ba operation chung `/ws/orders`. Vì sao `requestMatchers("/ws/orders").authenticated()` không đủ để phân quyền `CancelOrder`?
+**Exercise 7.** A WSDL exposes three operations sharing `/ws/orders`. Why is `requestMatchers("/ws/orders").authenticated()` insufficient to authorize `CancelOrder`?
 
-**Bài 8.** Token có `SCOPE_orders.read` và Body request chứa `buyerId=tenant-b` nhưng principal thuộc tenant-a. Cần kiểm gì trước khi gọi repository?
+**Exercise 8.** A token has `SCOPE_orders.read` and the request Body contains `buyerId=tenant-b`, yet the principal belongs to `tenant-a`. What check must run before calling the repository?
 
-**Bài 9.** Phân biệt HTTP `Authorization: Bearer` với SOAP `wsse:UsernameToken`. Spring Security Resource Server có tự xác minh UsernameToken không?
+**Exercise 9.** Distinguish HTTP `Authorization: Bearer` from SOAP `wsse:UsernameToken`. Does Spring Security Resource Server automatically verify UsernameToken?
 
-**Bài 10.** Partner gửi `PasswordDigest` từ raw password và nonce/timestamp; server chỉ lưu hash bcrypt của raw password. Vì sao không thể tái tạo digest từ hash? Có nên xuất database hash làm shared secret không?
+**Exercise 10.** A partner sends `PasswordDigest` computed from a raw password and nonce/timestamp; the server stores only the bcrypt hash of the raw password. Why can't the digest be recomputed from the hash? Should the database hash be exported as a shared secret?
 
-**Bài 11.** Một chương trình dùng SOAP XML Signature với X.509 hợp lệ. Điều gì còn thiếu để biết signer có quyền truy cập đơn hàng?
+**Exercise 11.** A service uses SOAP XML Signature with a valid X.509 certificate. What is still missing to know whether the signer may access a given order?
 
-**Bài 12.** Bạn thấy HTTP 401 không có SOAP Envelope. Nên sửa `SoapFaultMappingExceptionResolver` hay kiểm security filter/issuer?
+**Exercise 12.** You receive HTTP 401 with no SOAP Envelope. Should you edit `SoapFaultMappingExceptionResolver` or inspect the security filter/issuer?
 
-**Bài 13.** Một Servlet SOAP app có form login cho người dùng trên URL khác. Vì sao không tắt CSRF toàn bộ chỉ để dễ gọi stateless SOAP API?
+**Exercise 13.** A Servlet SOAP app serves form login for users on another URL. Why shouldn't you disable CSRF globally just to simplify calling the stateless SOAP API?
 
-**Bài 14.** Viết unit tests cho `PasswordEncoder` và một end-to-end test với JWT signature thật. Vì sao `MockMvc.jwt()` test không đủ để chứng minh signature verification?
+**Exercise 14.** Write unit tests for `PasswordEncoder` and an end-to-end test with real JWT signatures. Why is a `MockMvc.jwt()` test insufficient to prove signature verification?
 
-**Bài 15.** Một request đồng thời từ tenant A/B bị custom interceptor lưu token vào field `currentToken`. Mô tả rủi ro và cách thiết kế per-call.
+**Exercise 15.** Concurrent requests from tenants A and B hit a custom interceptor that saves the token in a `currentToken` field. Describe the risk and the per-call design fix.
 
-**Bài 16.** Một refresh token ngẫu nhiên 256-bit được lưu dưới dạng SHA-256 fingerprint để lookup/revoke. Khác gì với việc lưu `SHA-256(userPassword)`?
+**Exercise 16.** A random 256-bit refresh token is stored as a SHA-256 fingerprint for lookup/revocation. How does this differ from storing `SHA-256(userPassword)`?
 
-**Bài 17.** Thiết kế test integration đi qua **real HTTP SecurityFilterChain + Spring-WS dispatcher**, kiểm 401 khi token sai, SOAP Fault khi buyer không có quyền và success khi đủ quyền.
+**Exercise 17.** Design an integration test traversing the **real HTTP `SecurityFilterChain` + Spring-WS dispatcher**, verifying 401 on bad tokens, a SOAP Fault when the buyer lacks access, and success when authorized.
 
-### 17.2. Gợi ý trả lời cốt lõi
+### 17.2. Core Answer Hints
 
-- **1–2:** JWT xác minh theo key/issuer/claims; Base64URL parse chưa phải verify.
-- **3:** BCrypt có random salt; dùng `matches(raw, stored)` chứ không so hai kết quả encode.
-- **4–6:** Audience đúng dịch vụ; đổi password và revocation token là hai lifecycle khác nhau; introspection có trade-off latency/cache.
-- **7–8:** Một SOAP URL có thể nhiều operations; kiểm scope và quyền trên tài nguyên/tenant từ principal.
-- **9–10:** HTTP OAuth2 token và SOAP UsernameToken thuộc hai parser/verifier; legacy UsernameToken digest cần shared secret tương ứng, không suy ngược bcrypt hash.
-- **11–13:** X.509 trust không tự cấp authorization; HTTP filter có thể từ chối trước SOAP; CSRF policy phải xét loại client/session.
-- **14–17:** Cần test security thật, không chỉ mock; tránh rò token giữa threads; hash token entropy cao khác password KDF; so cả HTTP status lẫn SOAP Fault.
+- **1–2:** JWTs are verified by key/issuer/claims; Base64URL parsing is not verification.
+- **3:** BCrypt uses a random salt; verify with `matches(raw, stored)` rather than comparing two `encode` outputs.
+- **4–6:** Match target audience; password changes and token revocation have separate lifecycles; introspection trades off latency vs. cache staleness.
+- **7–8:** One SOAP URL can carry many operations; enforce scopes plus tenant/resource permissions from the principal.
+- **9–10:** HTTP OAuth2 tokens and SOAP UsernameTokens use different parsers/verifiers; legacy UsernameToken digests need a matching shared secret and cannot invert bcrypt hashes.
+- **11–13:** X.509 trust does not grant authorization; HTTP filters can reject before SOAP; CSRF policies must account for client/session types.
+- **14–17:** Test real security rather than mocks alone; prevent cross-thread token leaks; high-entropy token fingerprints differ from password KDFs; assert both HTTP statuses and SOAP Faults.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) — `JwtDecoder`, issuer/JWKS, timestamps, audience, claims và scope mapping.
-- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html) — introspection, `active`, principal và token revocation.
-- [Spring Security — Password Storage](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html) — `PasswordEncoder`, adaptive one-way hashing, DelegatingPasswordEncoder, BCrypt, work factor.
-- [Spring Security — DaoAuthenticationProvider](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/dao-authentication-provider.html) — `UserDetailsService`, `PasswordEncoder` và username/password authentication.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) — `@EnableMethodSecurity`, `@PreAuthorize`, authorization ở service layer.
-- [Spring Security — Testing OAuth 2.0 Resource Servers](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html) — `jwt()` test helper và các giới hạn của security mock.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) — `JwtDecoder`, issuer/JWKS, timestamps, audience, claims, and scope mapping.
+- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html) — introspection, `active`, principals, and token revocation.
+- [Spring Security — Password Storage](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html) — `PasswordEncoder`, adaptive one-way hashing, DelegatingPasswordEncoder, BCrypt, work factors.
+- [Spring Security — DaoAuthenticationProvider](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/dao-authentication-provider.html) — `UserDetailsService`, `PasswordEncoder`, and username/password authentication.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) — `@EnableMethodSecurity`, `@PreAuthorize`, service-layer authorization.
+- [Spring Security — Testing OAuth 2.0 Resource Servers](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html) — `jwt()` test helper and security mock limitations.
 - [Spring Web Services Reference 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — `@Endpoint`, SOAP interceptors, WS-Security, `WebServiceTemplate`.
-- [OASIS — WS-Security UsernameToken Profile Version 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-UsernameTokenProfile-v1.1.1-os.html) — `PasswordText`, `PasswordDigest`, `Nonce`, `Created` và replay.
+- [OASIS — WS-Security UsernameToken Profile Version 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-UsernameTokenProfile-v1.1.1-os.html) — `PasswordText`, `PasswordDigest`, `Nonce`, `Created`, and replay.
 - [IETF RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519) — JWT claims, issuer, audience, expiry.
-- [IETF RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662) — opaque introspection và `active`.
-- [IETF RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750) — HTTP Authorization Bearer, 401/403 và bearer token handling.
+- [IETF RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662) — opaque introspection and `active`.
+- [IETF RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750) — HTTP Authorization Bearer, 401/403, and bearer token handling.
 
-**Ghi nhớ:** **Xác minh token** là kiểm một credential do issuer cấp trên đường gọi dịch vụ, dùng `JwtDecoder`/public JWKS hoặc introspection. **Lưu mật khẩu** là bảo vệ credential dài hạn ở hệ thống đăng nhập bằng `PasswordEncoder` một chiều có salt/work factor, rồi kiểm `matches` khi cần. Với Spring-WS, OAuth2 Bearer ở HTTP Filter, WS-Security UsernameToken/X.509 ở SOAP Header và quyền operation/resource ở application layer là **ba ranh giới riêng**; không dùng password hash để verify JWT, không chia sẻ hash user làm SOAP shared secret, và luôn kiểm cả lỗi HTTP lẫn SOAP Fault trên tích hợp thực.
+**Takeaway:** **Token verification** checks an issuer-supplied credential on service calls using `JwtDecoder`/public JWKS or introspection. **Password storage** protects long-lived credentials at login systems using a salted one-way `PasswordEncoder` with a work factor, verified via `matches` when needed. In Spring-WS, OAuth2 Bearer at the HTTP Filter, WS-Security UsernameToken/X.509 at the SOAP Header, and operation/resource permissions at the application layer are **three distinct boundaries**; never use password hashes to verify JWTs, never hand out user hashes as SOAP shared secrets, and always verify both HTTP errors and SOAP Faults in real integration tests.

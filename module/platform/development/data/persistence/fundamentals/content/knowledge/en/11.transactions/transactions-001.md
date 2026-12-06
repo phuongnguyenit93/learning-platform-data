@@ -1,21 +1,21 @@
-# Giao dịch là gì và ranh giới công việc cần cùng thành công
+# What a Transaction Is and Units of Work That Must Succeed Together
 
-Khi một ứng dụng lưu dữ liệu bền vững, một hành động của người dùng thường tạo ra nhiều thay đổi liên quan. Chuyển tiền cần giảm số dư tài khoản nguồn **và** tăng số dư tài khoản đích. Đặt hàng có thể cần tạo đơn, ghi các dòng hàng và giữ số lượng hàng trong kho. Nếu hệ thống chỉ hoàn thành một phần các thay đổi này, dữ liệu vẫn được lưu xuống cơ sở dữ liệu nhưng trạng thái nghiệp vụ đã sai.
+When an application stores persistent data, a single user action often produces multiple related changes. Transferring money requires decreasing the source account balance **and** increasing the destination account balance. Placing an order may require creating the order, recording the order line items, and reserving inventory quantity. If the system completes only part of these changes, data is still persisted to the database, yet the business state is already broken.
 
-**Giao dịch (transaction)** là đơn vị công việc mà hệ quản trị cơ sở dữ liệu xử lý theo nguyên tắc: các thay đổi thuộc giao dịch được **chấp nhận cùng nhau** (`COMMIT`) hoặc **hủy cùng nhau** (`ROLLBACK`). Bài học này tập trung vào cách nhận diện đơn vị công việc đó và đặt ranh giới giao dịch trong ứng dụng Java.
+A **transaction** is a unit of work that the database management system processes under the rule that the changes belonging to the transaction are **accepted together** (`COMMIT`) or **discarded together** (`ROLLBACK`). This lesson focuses on how to identify that unit of work and place transaction boundaries in a Java application.
 
-## 1. Tại sao cần giao dịch?
+## 1. Why Are Transactions Needed?
 
-Giả sử An chuyển 200.000 đồng từ tài khoản A sang tài khoản B. Hai thao tác ghi được mô tả đơn giản như sau:
+Suppose An transfers 200,000 VND from account A to account B. Two write operations are simplified as follows:
 
 ```sql
 UPDATE accounts SET balance = balance - 200000 WHERE id = 1;
 UPDATE accounts SET balance = balance + 200000 WHERE id = 2;
 ```
 
-Nếu câu lệnh đầu thành công nhưng ứng dụng mất kết nối trước khi câu lệnh thứ hai chạy, tiền đã bị trừ khỏi A mà chưa được cộng cho B. Việc từng câu `UPDATE` thực thi thành công không đủ để bảo đảm hành động **chuyển tiền** thành công.
+If the first statement succeeds but the application loses its connection before the second statement runs, money has been deducted from A without being credited to B. Each individual `UPDATE` executing successfully is not enough to guarantee that the **money transfer** action succeeds.
 
-Đưa cả hai câu lệnh vào một giao dịch tạo ra một ranh giới chung:
+Putting both statements into one transaction creates a shared boundary:
 
 ```sql
 BEGIN;
@@ -26,84 +26,84 @@ UPDATE accounts SET balance = balance + 200000 WHERE id = 2;
 COMMIT;
 ```
 
-Nếu phát hiện lỗi **trước khi commit**, ứng dụng cần yêu cầu `ROLLBACK` thay cho `COMMIT`. Hệ quản trị cơ sở dữ liệu sẽ hủy các thay đổi chưa được commit trong giao dịch đó. Cú pháp mở giao dịch và hành vi mặc định có thể khác nhau giữa các hệ quản trị; ví dụ trên dùng SQL minh họa.
+If an error is detected **before committing**, the application must request `ROLLBACK` instead of `COMMIT`. The database management system will discard the uncommitted changes in that transaction. The syntax for starting a transaction and the default behavior may vary across database management systems; the example above uses SQL for illustration.
 
-| Trường hợp | Khi thực hiện từng lệnh độc lập | Khi đặt cả hai lệnh trong một giao dịch |
+| Case | When executing each statement independently | When placing both statements in one transaction |
 | --- | --- | --- |
-| Cả hai bước thành công | Hai thay đổi được ghi | `COMMIT`, hai thay đổi được ghi |
-| Bước thứ hai thất bại trước commit | Bước đầu có thể đã được ghi | `ROLLBACK`, cả hai thay đổi bị hủy |
-| Quy tắc nghiệp vụ không đạt (ví dụ không đủ tiền) | Dễ lưu một phần kết quả | Ứng dụng hủy toàn bộ giao dịch |
+| Both steps succeed | Two changes are written | `COMMIT`, two changes are written |
+| Second step fails before commit | First step may already be written | `ROLLBACK`, both changes are discarded |
+| Business rule is not met (e.g., insufficient funds) | Easy to persist partial results | Application aborts the entire transaction |
 
-Lưu ý: chỉ thêm `BEGIN` và `COMMIT` chưa đủ để thực hiện nghiệp vụ đúng. Ứng dụng vẫn cần kiểm tra dữ liệu hợp lệ, kết quả từng lệnh ghi và những tình huống truy cập đồng thời.
+Note: merely adding `BEGIN` and `COMMIT` is not enough to execute business logic correctly. The application still needs to validate input data, check the result of each write statement, and handle concurrent access scenarios.
 
-## 2. Ranh giới giao dịch là ranh giới của một bất biến nghiệp vụ
+## 2. A Transaction Boundary Is the Boundary of a Business Invariant
 
-Một **bất biến (invariant)** là điều kiện phải đúng ở trạng thái dữ liệu đã được chấp nhận. Ví dụ: một giao dịch chuyển tiền nội bộ không được tự tạo ra hoặc làm mất tiền; số dư không được âm nếu hệ thống cấm thấu chi; đơn hàng không được ở trạng thái đã xác nhận khi chưa có đủ dữ liệu bắt buộc.
+An **invariant** is a condition that must hold true on an accepted data state. For example: an internal transfer transaction must not create or lose money; a balance must not become negative if the system forbids overdrafts; an order must not be in the confirmed state without all required data.
 
-Hãy hỏi: **“Những thay đổi nào phải cùng tồn tại để một kết quả nghiệp vụ được coi là hợp lệ?”** Nhóm các thay đổi ấy vào một giao dịch nếu chúng nằm trong phạm vi mà cùng một cơ sở dữ liệu có thể bảo đảm tính nguyên tử.
+Ask: **"Which changes must coexist for a business outcome to be considered valid?"** Group those changes into one transaction if they lie within the scope where the same database can guarantee atomicity.
 
-| Nghiệp vụ | Các thay đổi thường cần cùng thành công | Việc thường nên đặt ngoài giao dịch dữ liệu |
+| Business operation | Changes that usually must succeed together | Work that should usually be placed outside the data transaction |
 | --- | --- | --- |
-| Chuyển tiền giữa hai tài khoản cùng cơ sở dữ liệu | Ghi nợ, ghi có, tạo bản ghi chuyển tiền | Gửi email thông báo |
-| Tạo đơn hàng | Tạo đơn, thêm dòng hàng, giữ/trừ tồn kho theo thiết kế | Gọi dịch vụ vận chuyển để tạo vận đơn |
-| Đăng ký người dùng | Lưu tài khoản, lưu thông tin xác thực và vai trò ban đầu | Gửi email xác minh |
-| Chuyển trạng thái hóa đơn | Cập nhật trạng thái và ghi lịch sử thay đổi cần đối soát | Đẩy thông báo tới dịch vụ bên ngoài |
+| Transferring money between two accounts in the same database | Debit, credit, creating a transfer record | Sending notification email |
+| Creating an order | Creating the order, adding line items, reserving/deducting stock as designed | Calling a shipping service to create a shipping label |
+| User registration | Saving the account, saving authentication details and initial roles | Sending verification email |
+| Changing invoice status | Updating the status and recording change history needed for reconciliation | Pushing notifications to an external service |
 
-Một thao tác HTTP, một phương thức Java hay một câu SQL **không mặc nhiên** tương ứng với một giao dịch. Một yêu cầu HTTP có thể cần nhiều giao dịch ở các giai đoạn khác nhau; ngược lại, nhiều câu SQL trong một phương thức có thể cùng nằm trong một giao dịch. Ranh giới được quyết định bởi sự nhất quán cần bảo vệ và khả năng giao dịch của hệ lưu trữ.
+One HTTP operation, one Java method, or one SQL statement does **not automatically** correspond to one transaction. One HTTP request may require multiple transactions at different stages; conversely, multiple SQL statements in one method may belong to the same transaction. The boundary is determined by the consistency that must be protected and the transactional capabilities of the storage system.
 
-### Nhìn giao dịch theo vòng đời
+### Viewing a Transaction by Lifecycle
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu và kiểm tra đầu vào] --> B[Bắt đầu giao dịch]
-    B --> C[Đọc hoặc cập nhật dữ liệu liên quan]
-    C --> D{Mọi điều kiện nghiệp vụ đều đạt?}
-    D -- Có --> E[COMMIT]
-    D -- Không hoặc có lỗi --> F[ROLLBACK]
-    E --> G[Trả kết quả thành công]
-    F --> H[Trả lỗi hoặc xử lý thử lại có kiểm soát]
+    A[Receive request and validate input] --> B[Begin transaction]
+    B --> C[Read or update related data]
+    C --> D{All business conditions met?}
+    D -- Yes --> E[COMMIT]
+    D -- No or error --> F[ROLLBACK]
+    E --> G[Return success result]
+    F --> H[Return error or handle controlled retry]
 ```
 
-Các bước kiểm tra không cần truy cập dữ liệu (ví dụ số tiền phải lớn hơn 0) có thể thực hiện trước khi bắt đầu giao dịch, giúp giảm thời gian giữ kết nối và khóa.
+Validation steps that do not require data access (for example, the amount must be greater than 0) can be performed before starting the transaction, helping reduce how long connections and locks are held.
 
-## 3. Bốn thuộc tính ACID: giao dịch bảo đảm điều gì?
+## 3. The Four ACID Properties: What Does a Transaction Guarantee?
 
-| Thuộc tính | Ý nghĩa đối với ứng dụng | Điều cần nhớ |
+| Property | Meaning for the application | Key takeaways |
 | --- | --- | --- |
-| **Atomicity — Nguyên tử** | Các thay đổi trong một giao dịch được commit cùng nhau hoặc rollback cùng nhau | Không bảo đảm một API bên ngoài cũng sẽ rollback |
-| **Consistency — Nhất quán** | Giao dịch đưa dữ liệu từ trạng thái hợp lệ sang trạng thái hợp lệ khi các quy tắc và ràng buộc được thực thi đúng | Database không tự biết toàn bộ quy tắc nghiệp vụ của ứng dụng |
-| **Isolation — Cô lập** | Các giao dịch đồng thời được quan sát theo quy tắc của mức cô lập đang dùng | Mức cô lập khác nhau cho phép các hiện tượng đọc/ghi khác nhau; không nên giả định mọi xử lý đều tuần tự |
-| **Durability — Bền vững** | Dữ liệu đã commit được hệ lưu trữ bảo vệ theo cơ chế và cấu hình độ bền của nó | Cần hiểu cấu hình lưu trữ, replication và phương án khôi phục khi có sự cố |
+| **Atomicity** | Changes in a transaction are committed together or rolled back together | Does not guarantee that an external API will also roll back |
+| **Consistency** | A transaction moves data from one valid state to another valid state when rules and constraints are properly enforced | The database does not automatically know all of the application's business rules |
+| **Isolation** | Concurrent transactions are observed according to the rules of the active isolation level | Different isolation levels allow different read/write phenomena; do not assume all processing is serial |
+| **Durability** | Committed data is protected by the storage system according to its durability mechanisms and configuration | Requires understanding storage configuration, replication, and recovery plans on failure |
 
-Đặc biệt, **atomicity không đồng nghĩa với xử lý đồng thời an toàn trong mọi trường hợp**. Hai yêu cầu cùng đọc `stock = 1`, cùng quyết định bán một sản phẩm rồi ghi lại dữ liệu vẫn có thể tạo lỗi nếu ứng dụng kiểm tra và cập nhật không đúng. Bài về cô lập và kiểm soát đồng thời sẽ đi sâu vào các hiện tượng như lost update, deadlock và mức isolation.
+In particular, **atomicity is not synonymous with safe concurrency in every case**. Two requests that both read `stock = 1`, both decide to sell one product, and then write data back can still produce errors if the application checks and updates improperly. The lesson on isolation and concurrency control will go deeper into phenomena such as lost update, deadlock, and isolation levels.
 
-## 4. Xác định giao dịch trước khi viết mã
+## 4. Identifying the Transaction Before Writing Code
 
-Có thể phân tích một use case theo trình tự sau:
+You can analyze a use case in the following sequence:
 
-1. **Nêu kết quả cuối cùng hợp lệ.** Ví dụ: chuyển 200.000 đồng phải giảm A đúng 200.000, tăng B đúng 200.000 và lưu dấu vết chuyển tiền.
-2. **Liệt kê các bản ghi cần đổi.** Xác định bảng, đối tượng, ràng buộc và các bước ghi phụ thuộc nhau.
-3. **Phân biệt phần nguyên tử và hiệu ứng bên ngoài.** Các bảng nằm trong cùng cơ sở dữ liệu có thể tham gia một giao dịch nội bộ; email, HTTP và message broker cần cơ chế phối hợp riêng.
-4. **Xác định điểm chấp nhận kết quả.** Chỉ trả lời “đã chuyển tiền” sau khi `COMMIT` được xác nhận thành công; nếu không biết kết quả commit, cần cơ chế tra cứu và đối soát.
-5. **Đánh giá đồng thời và lỗi.** Cân nhắc cập nhật có điều kiện, ràng buộc cơ sở dữ liệu, retry an toàn và cách xử lý khi một bước thất bại.
+1. **State the valid final outcome.** For example: transferring 200,000 VND must decrease A by exactly 200,000, increase B by exactly 200,000, and record a transfer trace.
+2. **List the records to be modified.** Identify tables, objects, constraints, and interdependent write steps.
+3. **Distinguish the atomic part from external side effects.** Tables in the same database can participate in one internal transaction; email, HTTP, and message brokers require separate coordination mechanisms.
+4. **Identify the point of accepting the outcome.** Only reply "transfer completed" after `COMMIT` is confirmed successful; if the commit outcome is unknown, a lookup and reconciliation mechanism is needed.
+5. **Evaluate concurrency and failures.** Consider conditional updates, database constraints, safe retries, and how to handle failure of a step.
 
-Quá nhiều thao tác trong một giao dịch khiến kết nối và khóa bị giữ lâu; quá ít thao tác khiến bất biến nghiệp vụ có thể bị phá vỡ giữa các lần commit. Ranh giới tốt thường ôm trọn **một thay đổi trạng thái nghiệp vụ nhất quán** và kết thúc sớm nhất có thể.
+Too many operations in a single transaction keep connections and locks held for a long time; too few operations allow business invariants to be broken between commits. A good boundary typically encompasses **one consistent business state transition** and finishes as quickly as possible.
 
-### Ví dụ: tạo đơn hàng
+### Example: Creating an Order
 
-Một thiết kế đơn giản có thể dùng giao dịch để:
+A simple design can use a transaction to:
 
-1. Ghi `orders` ở trạng thái `CONFIRMED`.
-2. Ghi toàn bộ `order_items`.
-3. Trừ tồn kho bằng cập nhật có điều kiện, bảo đảm còn đủ số lượng.
+1. Write `orders` with status `CONFIRMED`.
+2. Write all `order_items`.
+3. Deduct inventory with a conditional update, ensuring sufficient quantity remains.
 
-Nếu bước 3 không thành công, cả ba bước cần rollback. Nếu cửa hàng chỉ đặt giữ hàng trước khi thanh toán, giao dịch có thể kết thúc ở trạng thái `RESERVED`; quá trình thanh toán sau đó là một giai đoạn nghiệp vụ khác. Điều cần bảo vệ là **bất biến tại mỗi trạng thái đã commit**, không phải giữ một giao dịch cơ sở dữ liệu mở suốt thời gian người dùng nhập thông tin thẻ.
+If step 3 does not succeed, all three steps must roll back. If the store only reserves inventory before payment, the transaction can end in the `RESERVED` state; the payment process afterward is a separate business stage. What needs protection is the **invariant at each committed state**, not holding a database transaction open for the entire time the user enters card details.
 
-## 5. Triển khai một giao dịch trong Java với JDBC
+## 5. Implementing a Transaction in Java with JDBC
 
-JDBC mặc định thường bật `autoCommit`: mỗi câu lệnh SQL được commit khi hoàn thành theo cơ chế JDBC/driver. Để nhiều lệnh cùng thành một giao dịch, ứng dụng tắt `autoCommit` trên **một `Connection`**, thực hiện các bước trên chính kết nối đó, rồi gọi `commit()` hoặc `rollback()`.
+JDBC typically enables `autoCommit` by default: each SQL statement is committed upon completion according to JDBC/driver mechanics. To make multiple statements form one transaction, the application disables `autoCommit` on **a single `Connection`**, executes the steps on that same connection, and then calls `commit()` or `rollback()`.
 
-Ví dụ sau giả định bảng `accounts(id, balance)`, `balance` dùng kiểu số thập phân chính xác như `DECIMAL(19, 2)`, và cả hai tài khoản nằm trong cùng cơ sở dữ liệu có hỗ trợ giao dịch. Đây là ví dụ tập trung vào ranh giới chuyển tiền; trong hệ thống tài chính thực tế còn cần sổ cái, mã giao dịch duy nhất và khả năng đối soát.
+The following example assumes an `accounts(id, balance)` table where `balance` uses an exact decimal type such as `DECIMAL(19, 2)` and both accounts reside in the same transaction-capable database. This example focuses on the money transfer boundary; in a real financial system, a ledger, unique transaction IDs, and reconciliation capabilities are also needed.
 
 ```java
 import java.math.BigDecimal;
@@ -124,14 +124,14 @@ public final class TransferService {
             throws SQLException {
         Objects.requireNonNull(amount, "amount");
         if (fromId == toId || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Chuyển tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid transfer");
         }
 
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
 
             try {
-                // Điều kiện balance >= amount giúp chặn ghi nợ vượt số dư.
+                // The condition balance >= amount prevents debiting beyond the balance.
                 try (PreparedStatement debit = connection.prepareStatement(
                         "UPDATE accounts " +
                         "SET balance = balance - ? " +
@@ -141,7 +141,7 @@ public final class TransferService {
                     debit.setBigDecimal(3, amount);
                     if (debit.executeUpdate() != 1) {
                         throw new IllegalStateException(
-                                "Tài khoản nguồn không tồn tại hoặc thiếu tiền");
+                                "Source account does not exist or has insufficient balance");
                     }
                 }
 
@@ -151,7 +151,7 @@ public final class TransferService {
                     credit.setLong(2, toId);
                     if (credit.executeUpdate() != 1) {
                         throw new IllegalStateException(
-                                "Tài khoản đích không tồn tại");
+                                "Destination account does not exist");
                     }
                 }
 
@@ -169,20 +169,20 @@ public final class TransferService {
 }
 ```
 
-Các điểm quan trọng trong đoạn mã:
+Key points in the code snippet:
 
-- **Một kết nối, một giao dịch:** cả hai lệnh `UPDATE` phải dùng cùng `connection`. Tạo hai kết nối độc lập thường không đem lại tính nguyên tử như mong đợi.
-- **Dùng `PreparedStatement`:** truyền số tiền và ID qua tham số; tránh ghép đầu vào vào SQL và các rủi ro SQL injection.
-- **Kiểm tra số dòng bị ảnh hưởng:** `executeUpdate() == 0` có thể nghĩa là tài khoản không tồn tại hoặc không đáp ứng điều kiện. Đây là lỗi nghiệp vụ, cần rollback.
-- **Cập nhật số dư có điều kiện:** `WHERE balance >= ?` kiểm tra và giảm số dư trong một câu SQL, an toàn hơn cách đọc số dư ra Java rồi ghi đè giá trị mới mà không kiểm soát đồng thời.
-- **Chỉ commit sau bước cuối:** ném ngoại lệ trước `commit()` sẽ dẫn tới nhánh rollback. Trong ví dụ, lỗi rollback được đính kèm ngoại lệ ban đầu để hỗ trợ chẩn đoán.
-- **Giải phóng tài nguyên:** `try-with-resources` đóng statement và connection. Với connection pool, cần dùng cấu hình và driver phù hợp để trạng thái kết nối được trả về đúng chuẩn khi tái sử dụng.
+- **One connection, one transaction:** both `UPDATE` statements must use the same `connection`. Creating two independent connections does not typically provide the expected atomicity.
+- **Use `PreparedStatement`:** pass amounts and IDs via parameters; avoid concatenating input into SQL and SQL injection risks.
+- **Check affected row count:** `executeUpdate() == 0` may mean the account does not exist or does not meet the condition. This is a business error and requires rollback.
+- **Conditional balance update:** `WHERE balance >= ?` checks and deducts the balance in one SQL statement, which is safer than reading the balance into Java and overwriting with a new value without concurrency control.
+- **Commit only after the final step:** throwing an exception before `commit()` enters the rollback branch. In the example, any rollback error is attached to the original exception to aid diagnostics.
+- **Release resources:** `try-with-resources` closes statements and the connection. With a connection pool, appropriate configuration and driver support are needed so that the connection state is properly reset upon reuse.
 
-Trên cơ sở dữ liệu thật, nên bổ sung ràng buộc như khóa chính, khóa ngoại, `CHECK (balance >= 0)` khi thích hợp và kiểm soát số chữ số thập phân. Điều kiện trong SQL và ràng buộc tại database hỗ trợ nhau: ứng dụng diễn đạt nghiệp vụ, database cung cấp hàng rào bảo vệ dữ liệu khi có nhiều luồng truy cập.
+In a real database, constraints such as primary keys, foreign keys, `CHECK (balance >= 0)` where appropriate, and decimal scale control should be added. Conditions in SQL and constraints in the database reinforce each other: the application expresses business logic, and the database provides a data guardrail under concurrent access.
 
-### Khi dùng Spring `@Transactional`
+### When Using Spring `@Transactional`
 
-Trong một ứng dụng Spring có transaction manager thích hợp, ranh giới thường được thể hiện ở phương thức dịch vụ:
+In a Spring application with an appropriate transaction manager, the boundary is usually expressed on the service method:
 
 ```java
 @Service
@@ -197,34 +197,34 @@ public class TransferApplicationService {
     public void transfer(long fromId, long toId, BigDecimal amount) {
         int debitCount = accounts.debitIfEnough(fromId, amount);
         if (debitCount != 1) {
-            throw new IllegalStateException("Không đủ số dư");
+            throw new IllegalStateException("Insufficient balance");
         }
 
         int creditCount = accounts.credit(toId, amount);
         if (creditCount != 1) {
-            throw new IllegalStateException("Không thấy tài khoản đích");
+            throw new IllegalStateException("Destination account not found");
         }
     }
 }
 ```
 
-Đây là **mã minh họa**, giả định các phương thức repository thực thi câu lệnh cập nhật có điều kiện tương tự ví dụ JDBC, và chúng cùng tham gia transaction manager. Spring thường rollback mặc định với `RuntimeException` và `Error`; ngoại lệ checked có thể cần cấu hình `rollbackFor`. Khi dùng transaction dạng proxy, lời gọi từ phương thức này tới phương thức `@Transactional` khác trong **cùng đối tượng** thường không đi qua proxy để mở ranh giới mới. Cần kiểm tra cơ chế giao dịch thực tế của framework và không xem annotation là bảo đảm tự động cho mọi tài nguyên.
+This is **illustrative code**, assuming the repository methods execute conditional update statements similar to the JDBC example and participate in the same transaction manager. Spring typically rolls back by default for `RuntimeException` and `Error`; checked exceptions may require configuring `rollbackFor`. When using proxy-based transactions, a call from one method to another `@Transactional` method in the **same object** typically bypasses the proxy and does not open a new boundary. Always verify the framework's actual transaction mechanism and do not treat the annotation as an automatic guarantee for every resource.
 
-## 6. Những điều giao dịch không tự giải quyết
+## 6. What Transactions Do Not Solve Automatically
 
-### Xung đột do xử lý đồng thời
+### Concurrency Conflicts
 
-Ví dụ không an toàn khi hai người cùng mua sản phẩm cuối cùng:
+An unsafe example when two buyers purchase the last item simultaneously:
 
 ```text
-Giao dịch A: SELECT stock -> 1
-Giao dịch B: SELECT stock -> 1
-A: tính stock mới = 0
-B: tính stock mới = 0
-A/B: cùng xác nhận đơn
+Transaction A: SELECT stock -> 1
+Transaction B: SELECT stock -> 1
+A: computes new stock = 0
+B: computes new stock = 0
+A/B: both confirm the order
 ```
 
-Tùy mức cô lập và cách cập nhật, kết quả có thể vi phạm ràng buộc nghiệp vụ hoặc ghi đè thay đổi. Một cách xử lý phổ biến là **cập nhật có điều kiện** rồi kiểm tra số dòng cập nhật:
+Depending on the isolation level and update method, the outcome may violate business constraints or overwrite changes. A common approach is a **conditional update** followed by checking the updated row count:
 
 ```sql
 UPDATE products
@@ -232,65 +232,65 @@ SET stock = stock - :quantity
 WHERE id = :product_id AND stock >= :quantity;
 ```
 
-Chỉ khi đúng một dòng được cập nhật mới tiếp tục ghi đơn hàng. Ngoài ra có thể dùng khóa dòng (`SELECT ... FOR UPDATE` trong hệ quản trị hỗ trợ), optimistic locking qua cột phiên bản hoặc mức cô lập phù hợp. Mỗi lựa chọn có chi phí và hành vi riêng; cần xem xét cả deadlock, timeout và retry.
+Only proceed to record the order when exactly one row is updated. Alternatively, you can use row locking (`SELECT ... FOR UPDATE` in supporting DBMSs), optimistic locking via a version column, or an appropriate isolation level. Each option has its own cost and behavior; deadlocks, timeouts, and retries must also be considered.
 
-### Tác vụ ngoài cơ sở dữ liệu
+### Operations Outside the Database
 
-Giả sử ứng dụng vừa lưu đơn hàng vừa gọi API vận chuyển:
+Suppose an application both saves an order and calls a shipping API:
 
 ```text
 BEGIN DB TRANSACTION
   INSERT orders ...
-  POST /shipping/create-label   <-- hệ thống bên ngoài
+  POST /shipping/create-label   <-- external system
 ROLLBACK DB TRANSACTION
 ```
 
-`ROLLBACK` không xóa được vận đơn đã tạo ở hệ thống vận chuyển. Tương tự, email đã gửi hoặc thông điệp đã phát tới dịch vụ khác không biến mất chỉ vì database rollback.
+`ROLLBACK` cannot delete the shipping label already created in the shipping system. Likewise, an email already sent or a message already published to another service does not disappear just because the database rolls back.
 
-Các lựa chọn thiết kế thường gặp:
+Common design options:
 
-- **Transactional outbox:** cùng một giao dịch ghi thay đổi nghiệp vụ và một bản ghi sự kiện vào bảng outbox. Tiến trình khác phát sự kiện ra broker sau commit; phía nhận cần xử lý trùng lặp an toàn.
-- **Saga / tác vụ bù:** khi nhiều hệ thống phải thay đổi trạng thái, chia thành các giao dịch cục bộ và thiết kế thao tác bù cho bước đã hoàn thành nếu bước sau thất bại.
-- **Trạng thái trung gian:** ghi `PENDING`, `RESERVED` hoặc `PROCESSING`, rồi hoàn tất theo phản hồi thực tế từ dịch vụ bên ngoài.
+- **Transactional outbox:** the same transaction writes the business change and an event record into an outbox table. Another process publishes the event to the broker after commit; the consumer must handle duplicates safely.
+- **Saga / compensating actions:** when multiple systems must change state, split the flow into local transactions and design compensating operations for completed steps if a later step fails.
+- **Intermediate states:** write `PENDING`, `RESERVED`, or `PROCESSING`, and then finalize based on the actual response from the external service.
 
-Không nên giữ giao dịch cơ sở dữ liệu mở trong lúc chờ HTTP, thanh toán hay người dùng xác nhận. Chờ đợi kéo dài tăng khả năng giữ khóa, chiếm kết nối và gặp timeout.
+Do not hold a database transaction open while waiting for HTTP calls, payment processing, or user confirmation. Prolonged waiting increases lock retention, connection consumption, and timeout likelihood.
 
-### Lỗi xảy ra ngay lúc commit
+### Failures Happening Right at Commit Time
 
-Nếu kết nối bị cắt khi ứng dụng gửi `COMMIT`, phía ứng dụng có thể **không biết** database đã commit hay chưa. Vì vậy, việc nhận ngoại lệ không luôn đồng nghĩa giao dịch chưa được ghi. Thử lại nguyên yêu cầu mà không có cơ chế chống trùng lặp có thể tạo hai giao dịch chuyển tiền hoặc hai đơn hàng.
+If the connection drops while the application sends `COMMIT`, the application may **not know** whether the database has committed or not. Therefore, receiving an exception does not always mean the transaction was not persisted. Retrying the entire request without a deduplication mechanism can create two money transfers or two orders.
 
-Với nghiệp vụ quan trọng, nên lưu **mã yêu cầu duy nhất (idempotency key)** cùng ràng buộc unique, và cung cấp cách tra cứu kết quả đã xử lý. Khi trạng thái commit không rõ, đối soát bằng mã yêu cầu trước khi retry. Timeout, deadlock và lỗi kết nối cũng cần được phân loại để quyết định retry có an toàn không.
+For critical business operations, store a **unique request ID (idempotency key)** with a unique constraint, and provide a way to look up processed results. When the commit state is unknown, reconcile using the request ID before retrying. Timeouts, deadlocks, and connection errors must also be classified to decide whether retrying is safe.
 
-## 7. Sai lầm phổ biến khi đặt ranh giới giao dịch
+## 7. Common Mistakes When Placing Transaction Boundaries
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mỗi repository tự mở và commit một kết nối | Một bước commit, bước sau thất bại; dữ liệu chỉ hoàn thành một phần | Đặt transaction boundary tại dịch vụ điều phối use case, dùng chung transaction context |
-| `commit()` sau mỗi câu SQL dù các câu phụ thuộc nhau | Không còn khả năng rollback như một đơn vị | Chỉ commit khi toàn bộ bất biến được thỏa mãn |
-| Bắt ngoại lệ rồi trả thành công | Giao dịch có thể bị commit với trạng thái không hợp lệ | Đưa lỗi lên lớp quản lý giao dịch hoặc đánh dấu rollback rõ ràng |
-| Giữ transaction khi gọi dịch vụ mạng hoặc xử lý lâu | Khóa tồn tại lâu, tăng xung đột và cạn kết nối | Tách hiệu ứng ngoài DB, dùng outbox hoặc trạng thái trung gian |
-| Cho rằng có transaction thì không thể bán vượt tồn kho | Nhiều giao dịch vẫn có thể tranh chấp dữ liệu | Kết hợp ràng buộc, cập nhật có điều kiện và chiến lược đồng thời |
-| Retry toàn bộ tác vụ sau lỗi bất kỳ | Có nguy cơ xử lý trùng khi kết quả commit chưa rõ | Dùng idempotency key, phân loại lỗi, tra cứu và đối soát |
+| Each repository opens and commits its own connection | One step commits, a later step fails; data is only partially completed | Place the transaction boundary at the service orchestrating the use case, sharing a transaction context |
+| Calling `commit()` after every SQL statement even when statements depend on each other | Loses the ability to roll back as a single unit | Commit only when all invariants are satisfied |
+| Catching exceptions and returning success | The transaction may commit in an invalid state | Propagate the error to the transaction management layer or explicitly mark for rollback |
+| Holding a transaction while calling network services or doing long processing | Locks persist too long, increasing contention and exhausting connections | Separate external side effects from the DB, use an outbox or intermediate states |
+| Assuming having a transaction prevents overselling stock | Multiple transactions can still contend over the same data | Combine constraints, conditional updates, and a concurrency strategy |
+| Retrying the entire task after any error | Risk of duplicate processing when the commit result is unknown | Use an idempotency key, classify errors, look up, and reconcile |
 
-## 8. Kiểm thử ranh giới giao dịch
+## 8. Testing Transaction Boundaries
 
-Một bài kiểm thử tốt cần quan sát **trạng thái đã lưu sau khi giao dịch kết thúc**, không chỉ kiểm tra phương thức có ném lỗi hay không.
+A good test should observe the **persisted state after the transaction ends**, not just check whether the method throws an exception.
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Chuyển tiền hợp lệ | Cả hai số dư thay đổi đúng; tổng tiền được bảo toàn |
-| Tài khoản nguồn không đủ tiền | Không số dư nào thay đổi |
-| Tài khoản đích không tồn tại | Phần ghi nợ trước đó được rollback |
-| Lỗi khi ghi bước thứ hai | Không còn bất kỳ thay đổi dở dang nào từ giao dịch |
-| Hai yêu cầu cùng trừ một số dư/tồn kho ít ỏi | Không vi phạm ràng buộc, chỉ những yêu cầu đủ điều kiện được chấp nhận |
-| Gửi lại cùng mã yêu cầu | Không tạo thêm một lần chuyển tiền/đơn hàng |
+| Valid transfer | Both balances change accurately; total amount is conserved |
+| Insufficient source balance | No balance changes |
+| Destination account does not exist | Previous debit is rolled back |
+| Error during the second write step | No partial changes remain from the transaction |
+| Two requests concurrently deducting from a small balance/stock | No constraint violations; only eligible requests succeed |
+| Resending with the same request ID | No duplicate transfer or order is created |
 
-Với giao dịch JDBC hoặc ORM, hãy chạy các bài kiểm thử tích hợp trên cơ sở dữ liệu có hành vi giao dịch gần môi trường thật. Một mock repository đơn thuần không chứng minh được rollback, khóa hoặc mức cô lập. Khi framework tự bao kiểm thử bằng transaction rồi rollback cuối test, phải chú ý cách đó có thể che giấu hành vi commit thực tế của ứng dụng.
+For JDBC or ORM transactions, run integration tests against a database whose transactional behavior closely matches production. A plain mock repository cannot prove rollback, locking, or isolation levels. When a framework wraps tests in a transaction and rolls back at the end of the test, be aware that doing so can hide the application's actual commit behavior.
 
-## 9. Tự kiểm tra bằng một tình huống thiết kế
+## 9. Self-Check with a Design Scenario
 
-Ứng dụng bán sách có các bước: tạo đơn, trừ kho, gọi API thanh toán, gửi email. Hãy xác định điều gì nên cùng nằm trong một giao dịch database và điều gì cần điều phối riêng.
+A bookstore application has the following steps: create an order, deduct inventory, call the payment API, and send an email. Determine what should belong in the same database transaction and what needs separate coordination.
 
-Một phương án hợp lý là ghi đơn ở trạng thái `PENDING` cùng các dòng hàng và phần giữ chỗ tồn kho trong **một giao dịch ngắn**. Sau commit, hệ thống thực hiện thanh toán qua một tiến trình riêng, rồi dùng giao dịch khác để đổi trạng thái sang `PAID` hoặc giải phóng giữ chỗ khi thất bại. Email được gửi sau khi trạng thái phù hợp đã được ghi, có thể thông qua outbox để tránh bỏ sót. Cần thêm mã yêu cầu duy nhất và chiến lược bù/đối soát khi phản hồi thanh toán không rõ. Những chi tiết như thời điểm trừ kho thật và thời hạn giữ chỗ tùy chính sách nghiệp vụ.
+A reasonable approach is to write the order in the `PENDING` state together with its order line items and inventory reservation in **one short transaction**. After commit, the system processes payment in a separate workflow, then uses another transaction to change the status to `PAID` or release the reservation on failure. The email is sent after the appropriate status has been persisted, possibly through an outbox to avoid missed notifications. A unique request ID and a compensation/reconciliation strategy are also needed when payment responses are ambiguous. Details such as when physical stock is actually deducted and reservation expiration depend on business policy.
 
-**Điểm cần ghi nhớ:** giao dịch là công cụ để giữ các thay đổi dữ liệu liên quan thành một đơn vị nguyên tử. Hãy bắt đầu từ bất biến nghiệp vụ, xác định những bản ghi cần được commit cùng nhau, đặt ranh giới ở lớp điều phối nghiệp vụ Java và kết thúc giao dịch nhanh. Sau đó bổ sung các cơ chế phù hợp cho truy cập đồng thời, lỗi kết nối và hiệu ứng vượt ra ngoài một cơ sở dữ liệu.
+**Key takeaway:** a transaction is a tool to keep related data changes as an atomic unit. Start from business invariants, identify the records that must commit together, place the boundary at the Java business orchestration layer, and finish transactions quickly. Then add appropriate mechanisms for concurrent access, connection failures, and effects extending beyond a single database.

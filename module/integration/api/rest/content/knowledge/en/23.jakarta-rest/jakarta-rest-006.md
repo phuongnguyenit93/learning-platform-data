@@ -1,36 +1,36 @@
-# Response, UriInfo và xây dựng phản hồi có metadata
+# Response, UriInfo, and Building Responses with Metadata
 
-Client gửi **POST /v1/orders** và server tạo **o-918**. Nếu chỉ trả ID, client phải đoán URI; nếu thiếu metadata, client không biết cache, phân trang hay cập nhật đúng cách. Trong **Jakarta REST** (JAX-RS), **Response**, **UriInfo** và **UriBuilder** giúp diễn đạt hợp đồng HTTP.
+A client sends **POST /v1/orders** and the server creates **o-918**. Returning only an ID forces the client to guess URIs; omitting metadata leaves the client unable to cache, paginate, or update safely. In **Jakarta REST** (JAX-RS), **Response**, **UriInfo**, and **UriBuilder** express the HTTP contract clearly.
 
-Bài thuộc chương **Jakarta REST**, module **INTEGRATION_API_REST**, kết hợp URI, status, cache, idempotency, bảo mật và kiểm thử. **Metadata phải đúng ngữ nghĩa và an toàn theo người gọi**.
+This lesson belongs to the **Jakarta REST** chapter of the **INTEGRATION_API_REST** module, combining URIs, status codes, caching, idempotency, security, and testing. **Metadata must be semantically accurate and safe for the caller.**
 
-## 1. Mục tiêu và bản đồ trách nhiệm
+## 1. Objectives and Responsibility Map
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dùng **Response.ResponseBuilder** để trả status, entity, Location, Link, media type và cache metadata.
-2. Dùng **@Context UriInfo** cùng **UriBuilder** để dựng đường dẫn chi tiết, URI collection và link phân trang mà không nối chuỗi tùy tiện.
-3. Phân biệt **Location, Content-Location, Link, ETag, Last-Modified, Cache-Control, Vary** và vị trí phù hợp của chúng.
-4. Thiết kế các luồng **POST → 201 → GET**, **202 → job status**, **GET điều kiện → 304** và phản hồi lỗi có cấu trúc.
-5. Bảo vệ URI public trước Host/Forwarded header giả mạo, dữ liệu multi-tenant và việc cache sai quyền.
-6. So sánh khái niệm Jakarta REST với **Spring MVC ResponseEntity/UriComponentsBuilder** và kiểm thử hợp đồng HTTP qua runtime thực.
+1. Use **Response.ResponseBuilder** to return status codes, entities, `Location`, `Link`, media types, and cache metadata.
+2. Use **@Context UriInfo** and **UriBuilder** to construct detail paths, collection URIs, and pagination links without ad-hoc string concatenation.
+3. Distinguish **Location, Content-Location, Link, ETag, Last-Modified, Cache-Control, Vary** and where each belongs.
+4. Design flows for **POST → 201 → GET**, **202 → job status**, **conditional GET → 304**, and structured error responses.
+5. Protect public URIs against forged `Host`/`Forwarded` headers, multi-tenant leakage, and unsafe caching across permissions.
+6. Compare Jakarta REST concepts with **Spring MVC `ResponseEntity`/`UriComponentsBuilder`** and test HTTP contracts on a real runtime.
 
 ~~~mermaid
 flowchart LR
     A["HTTP request"] --> B["Jakarta REST resource"]
     B --> C["Service: authz + business"]
-    C --> D["Dữ liệu/kết quả"]
+    C --> D["Data / result"]
     B --> U["UriInfo / UriBuilder"]
     D --> R["Response builder"]
     U --> R
     R --> H["HTTP status + headers + entity"]
 ~~~
 
-**Resource method** quyết định HTTP; **service** bảo vệ nghiệp vụ/quyền; **UriInfo** tạo URI; **Response** gói kết quả. URI đúng cú pháp **không chứng minh quyền**.
+The **resource method** determines HTTP semantics; the **service** protects business logic and permissions; **UriInfo** builds URIs; **Response** packages the result. A syntactically valid URI **does not prove permission**.
 
-## 2. Response và ResponseBuilder: mô hình phản hồi HTTP
+## 2. Response and ResponseBuilder: Modeling the HTTP Response
 
-**jakarta.ws.rs.core.Response** biểu diễn status, headers và entity. **ok**, **created**, **accepted**, **noContent**, **status**, **seeOther** trả builder để cấu hình trước **build()**.
+**jakarta.ws.rs.core.Response** represents status, headers, and entity. **ok**, **created**, **accepted**, **noContent**, **status**, and **seeOther** return a builder to configure before calling **build()**.
 
 ~~~java
 import jakarta.ws.rs.core.MediaType;
@@ -45,22 +45,22 @@ Response response = Response.status(Response.Status.OK)
 record Message(String state) {}
 ~~~
 
-Sau **build()**, runtime dùng **MessageBodyWriter/media type/provider** để serialize entity. **Response không tự tạo JSON** nếu thiếu provider.
+After **build()**, the runtime uses **MessageBodyWriter/media type/provider** to serialize the entity. **Response does not produce JSON on its own** if a provider is missing.
 
-### 2.1. Các builder thường dùng
+### 2.1. Common Builders
 
-| Mục tiêu | Jakarta REST | HTTP mong đợi |
+| Goal | Jakarta REST | Expected HTTP |
 |---|---|---|
-| Đọc tài nguyên | **Response.ok(dto).build()** | 200 + entity |
-| Tạo tài nguyên | **Response.created(uri).entity(dto).build()** | 201 + Location |
-| Nhận job bất đồng bộ | **Response.accepted(job).location(jobUri).build()** | 202 + Location theo contract |
-| Cập nhật/xóa thành công không trả body | **Response.noContent().build()** | 204, không có content |
-| Lỗi domain có body | **Response.status(409).entity(problem).type(...).build()** | 409 + Problem Details |
-| Chuyển hướng xem kết quả | **Response.seeOther(uri).build()** | 303 + Location |
+| Read resource | **Response.ok(dto).build()** | 200 + entity |
+| Create resource | **Response.created(uri).entity(dto).build()** | 201 + Location |
+| Accept async job | **Response.accepted(job).location(jobUri).build()** | 202 + Location per contract |
+| Successful update/delete with no body | **Response.noContent().build()** | 204, no content |
+| Domain error with body | **Response.status(409).entity(problem).type(...).build()** | 409 + Problem Details |
+| Redirect to view result | **Response.seeOther(uri).build()** | 303 + Location |
 
-**202** chỉ xác nhận đã nhận xử lý; **201** khi resource được tạo; **204** không body. POST cũng có thể trả **200** khi xử lý đồng bộ.
+**202** only confirms acceptance for processing; **201** indicates a resource was created; **204** carries no body. POST may also return **200** when processing synchronously.
 
-### 2.2. Các thuộc tính builder quan trọng
+### 2.2. Key Builder Properties
 
 ~~~java
 import jakarta.ws.rs.core.CacheControl;
@@ -84,13 +84,13 @@ Response response = Response.ok(new Message("ready"))
         .build();
 ~~~
 
-**tag** tạo ETag, **language** tạo Content-Language, **link** tạo Link. Các giá trị phải đúng representation và cache policy.
+**tag** sets `ETag`, **language** sets `Content-Language`, and **link** sets `Link`. Every value must match the actual representation and cache policy.
 
-Một response có metadata nhìn “đẹp” nhưng **trỏ tới tenant khác** là lỗi bảo mật nghiêm trọng hơn response thiếu Link.
+A response with neat-looking metadata that **points to another tenant** is a far worse security flaw than a response missing a `Link`.
 
-## 3. Location: URI của tài nguyên mới và đích redirect
+## 3. Location: URI of New Resources and Redirect Targets
 
-### 3.1. POST tạo resource với 201
+### 3.1. POST Creating a Resource with 201
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -110,11 +110,11 @@ Cache-Control: no-store
 {"id":"o-918","status":"PENDING"}
 ~~~
 
-**Location** là URI-reference của tài nguyên chính được tạo. Theo **RFC 9110**, Location không bắt buộc ở dạng absolute URI; response cũng có thể dùng **/v1/orders/o-918** nếu client giải quyết URI tương đối theo chuẩn. Nhưng khi tích hợp bên ngoài đòi URL đầy đủ, server phải sinh **public origin hợp lệ**, không dùng host nội bộ.
+**Location** is a URI-reference to the primary created resource. Under **RFC 9110**, Location does not have to be an absolute URI; a response may also use **/v1/orders/o-918** if clients resolve relative URIs per standard. However, when external integrations require a full URL, the server must emit a **valid public origin**, never an internal host.
 
-**Location** và ID trong body phải khớp; GET lại URI vẫn cần authentication. Không trỏ Location tới collection khi đã tạo resource chi tiết.
+**Location** and the ID in the body must match; a subsequent GET on that URI still requires authentication. Never point `Location` to the collection when a specific detail resource was created.
 
-### 3.2. 202: metadata để theo dõi job
+### 3.2. 202: Metadata for Job Tracking
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -125,38 +125,38 @@ Content-Type: application/json
 {"jobId":"j-88","status":"QUEUED"}
 ~~~
 
-Location của **202** tới job là **quy ước API**, không bắt buộc. Retry-After hướng dẫn polling; POST timeout cần idempotency/đối soát.
+Pointing `Location` to a job on **202** is an **API convention**, not mandatory. `Retry-After` guides polling; POST timeouts still require idempotency/reconciliation.
 
-### 3.3. Redirect không thay schema migration
+### 3.3. Redirects Do Not Replace Schema Migration
 
-**Response.seeOther(uri)** tạo **303 See Other**, thường dẫn client sang URI GET để xem kết quả một POST. **307/308** giữ method khi chuyển hướng theo semantics HTTP, nhưng không sửa body JSON, auth scope hoặc idempotency giúp client. Nếu v2 API thay đổi hợp đồng, **không redirect mù POST v1 sang v2**.
+**Response.seeOther(uri)** emits **303 See Other**, typically directing clients to a GET URI to view a POST result. **307/308** preserve the HTTP method on redirect, but do not rewrite JSON bodies, auth scopes, or idempotency keys for clients. If v2 changes the contract, **do not blindly redirect v1 POSTs to v2**.
 
-### 3.4. Location khác Content-Location
+### 3.4. Location vs. Content-Location
 
-| Header | Vai trò |
+| Header | Role |
 |---|---|
-| **Location** | Chỉ resource tạo mới/đích redirect theo status |
-| **Content-Location** | URI tương ứng với representation nằm trong response |
-| **Link** | Chỉ quan hệ như self, collection, next hoặc tài liệu |
+| **Location** | Identifies newly created resource / redirect target per status |
+| **Content-Location** | URI corresponding to the representation carried in the response |
+| **Link** | Expresses relations such as `self`, `collection`, `next`, or docs |
 
-**Content-Location không thay Location cho 201**. Một HTTP 200 có Content-Location không có nghĩa browser sẽ redirect. Khi trả self link, dùng quan hệ rõ nghĩa thay vì thêm Location vào mọi 200.
+**Content-Location does not replace Location on 201**. An HTTP 200 with `Content-Location` does not cause browsers to redirect. To express a self link, use an explicit relation rather than attaching `Location` to every 200.
 
-## 4. UriInfo: nguồn thông tin URI của request
+## 4. UriInfo: Source of Request URI Information
 
-Jakarta REST cung cấp **@Context UriInfo** để truy vấn **base URI**, path, request URI và URI builder tương ứng. Không cần ghép scheme, Host, context path, query string thủ công.
+Jakarta REST provides **@Context UriInfo** to inspect the **base URI**, path, request URI, and matching URI builders without manually concatenating scheme, `Host`, context path, or query string.
 
-| API UriInfo | Ý nghĩa | Ví dụ sử dụng |
+| UriInfo API | Meaning | Common Use |
 |---|---|---|
-| **getBaseUri() / getBaseUriBuilder()** | URI gốc của ứng dụng REST | Dựng URI của một resource khác |
-| **getAbsolutePath() / getAbsolutePathBuilder()** | URI hiện tại **không gồm query string** | Thêm ID vào URI collection sau POST |
-| **getRequestUri() / getRequestUriBuilder()** | URI hiện tại **gồm query string** | Tạo link next/prev giữ filter |
-| **getPathParameters()** | Tham số URI path đã khớp template | Xem tham số routing |
-| **getQueryParameters()** | Query parameter, có thể nhiều giá trị | Đọc cursor/filter theo policy |
-| **getMatchedURIs()** | Các đường dẫn khớp theo chain của runtime | Diagnostic, không phải nguồn canonical ID |
+| **getBaseUri() / getBaseUriBuilder()** | Root URI of the REST application | Building URIs for another resource |
+| **getAbsolutePath() / getAbsolutePathBuilder()** | Current URI **excluding query string** | Appending an ID to the collection URI after POST |
+| **getRequestUri() / getRequestUriBuilder()** | Current URI **including query string** | Building `next`/`prev` links preserving filters |
+| **getPathParameters()** | URI path params matched against template | Inspecting routing parameters |
+| **getQueryParameters()** | Query parameters, possibly multi-valued | Reading cursor/filters per policy |
+| **getMatchedURIs()** | Matched paths along runtime chain | Diagnostics, not canonical ID source |
 
-Với **POST /v1/orders?dryRun=false**, dùng **getAbsolutePathBuilder()** thay vì **getRequestUriBuilder()** để tránh mang **?dryRun=false** vào URI đơn mới. Nếu tạo link next cho collection, có thể bắt đầu từ request URI, nhưng phải **loại bỏ query không được cho phép**, nhất là access token hoặc dữ liệu nhạy cảm.
+For **POST /v1/orders?dryRun=false**, use **getAbsolutePathBuilder()** instead of **getRequestUriBuilder()** so **?dryRun=false** is not carried into the new order's URI. When building collection `next` links from the request URI, **strip disallowed query parameters**, especially access tokens or sensitive values.
 
-### 4.1. URI template và encoding
+### 4.1. URI Templates and Encoding
 
 ~~~java
 import jakarta.ws.rs.core.UriBuilder;
@@ -175,13 +175,13 @@ URI collection = UriBuilder.fromPath("/v1/orders")
         .build("PENDING");
 ~~~
 
-**build** mở rộng template và encode theo ngữ cảnh component. Nếu ID có **/, ?, #, %, khoảng trắng hoặc Unicode**, phải hiểu quy tắc encoding của UriBuilder/implementation; **đường slash trong một biến path** có thể cần **resolveTemplate(name, value, true)** để được encode như dữ liệu, không thành delimiter. Không encode giá trị trước rồi để builder encode lần nữa nếu không chủ ý: **double encoding** sẽ làm URI sai.
+**build** expands templates and encodes per URI component rules. If an ID contains **/, ?, #, %, spaces, or Unicode**, understand how `UriBuilder`/your implementation encodes it; a **slash inside a path variable** may require **resolveTemplate(name, value, true)** so it is encoded as data rather than treated as a delimiter. Never pre-encode a value and let the builder encode it again unintentionally: **double encoding** breaks URIs.
 
-Đối với ID từ server, ưu tiên **UUID/opaque ID URL-safe**. Dù builder có thể encode một slash thành **%2F**, gateway/servlet container có thể từ chối hoặc giải mã trước khi route, nên không giả định mọi encoded slash sẽ đi hết pipeline.
+For server-generated IDs, prefer **URL-safe UUIDs/opaque IDs**. Even when a builder encodes a slash as **%2F**, gateways or servlet containers may reject or decode it before routing, so never assume encoded slashes traverse the full pipeline.
 
-### 4.2. Dựng URI theo mapping của resource
+### 4.2. Building URIs from Resource Mappings
 
-Khi resource class có **@Path("/v1/orders")** và method có **@Path("/{id}")**, có thể dùng **UriBuilder.path(Class)** và **path(Class, methodName)** để lấy path annotation, tránh lặp hardcode đường dẫn ở nhiều nơi:
+When a resource class has **@Path("/v1/orders")** and a method has **@Path("/{id}")**, you can use **UriBuilder.path(Class)** and **path(Class, methodName)** to read path annotations instead of hardcoding paths in multiple places:
 
 ~~~java
 URI detailUri = uriInfo.getBaseUriBuilder()
@@ -190,13 +190,13 @@ URI detailUri = uriInfo.getBaseUriBuilder()
         .build("o-918");
 ~~~
 
-Chỉ dùng cách này khi method mapping đúng tên và có path annotation phù hợp. Link mới vẫn thuộc **public API contract**: đổi @Path có thể phá client cũ đã lưu URI dù Java compile thành công.
+Use this only when the method name matches uniquely and has the appropriate path annotation. Generated links remain part of the **public API contract**: changing `@Path` can break existing clients storing URIs even when Java compiles cleanly.
 
-## 5. Ví dụ Jakarta REST: tạo đơn, trả Location và Link
+## 5. Jakarta REST Example: Create Order, Return Location and Link
 
-Thiết kế sau minh họa Jakarta REST với **jakarta.ws.rs**, **Jakarta Validation** và service riêng. Runtime có thể là Jersey, RESTEasy, Apache CXF hoặc implementation tương thích; cách bật JSON provider, CDI/security và dependency sẽ khác nhau theo môi trường triển khai. Không ghép annotation **@RestController** của Spring MVC vào cùng class rồi mặc định chúng hoạt động tương đương.
+The design below illustrates Jakarta REST with **jakarta.ws.rs**, **Jakarta Validation**, and a separate service. The runtime may be Jersey, RESTEasy, Apache CXF, or a compatible implementation; enabling JSON providers, CDI/security, and dependencies differs per environment. Never mix Spring MVC's **@RestController** onto the same class and assume both behave identically.
 
-### 5.1. DTO, service contract và actor
+### 5.1. DTOs, Service Contract, and Actor
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -214,20 +214,20 @@ record OrderView(
 record Actor(UUID tenantId, UUID userId) {}
 
 interface ActorResolver {
-    // Principal/tenant phải đến từ identity đã xác thực.
+    // Principal/tenant must come from a verified identity.
     Actor resolve(jakarta.ws.rs.core.SecurityContext context);
 }
 
 interface OrderService {
-    // Commit/unique constraint/authorization thuộc service.
+    // Commit, unique constraints, and authorization belong in the service.
     OrderView create(Actor actor, CreateOrderRequest request);
     OrderView findVisible(Actor actor, String id);
 }
 ~~~
 
-**@NotBlank/@Size** kiểm tra cấu trúc, không bảo đảm cart tồn tại hoặc thuộc principal. **OrderService** phải kiểm tra quyền, trạng thái cart, idempotency nếu POST có thể retry và transaction ở tầng lưu trữ. ActorResolver cần kiểm chứng cách ánh xạ danh tính của môi trường thật; không lấy tenant từ body do client tự khai.
+**@NotBlank/@Size** check structure, not whether the cart exists or belongs to the principal. **OrderService** must verify permissions, cart state, idempotency if POST may retry, and storage transactions. `ActorResolver` must be verified against the real environment's identity mapping; never accept a client-declared tenant from the body.
 
-### 5.2. Resource với UriInfo và Response
+### 5.2. Resource Using UriInfo and Response
 
 ~~~java
 import jakarta.inject.Inject;
@@ -283,18 +283,18 @@ public class OrderResource {
 }
 ~~~
 
-**Luồng xử lý:** service commit order thành công → Jakarta REST dựng URI theo annotation mapping → **Response.created(location)** đặt 201 + Location → body là representation. GET truy cập resource riêng phải **tiếp tục kiểm tra actor/tenant**: việc biết URI không tự cấp quyền.
+**Processing flow:** service commits the order → Jakarta REST builds the URI from annotation mappings → **Response.created(location)** sets 201 + Location → body holds the representation. A GET to the private resource must **still verify actor/tenant**: knowing the URI grants no permission.
 
-Hai chi tiết cần để ý:
+Two details to watch:
 
-- **UriInfo trong POST** có absolute path tới collection. **getBaseUriBuilder().path(resource).path(method)** hữu ích khi ID không đến từ current request path; tránh nhầm query của POST vào URI mới.
-- Runtime phải có JSON provider để serialize record. Nếu triển khai trên phiên bản/framework không hỗ trợ Java record đầy đủ, dùng DTO dạng class/bean hoặc cấu hình JSON tương thích; phần HTTP semantics vẫn giữ nguyên.
+- **UriInfo inside POST** has an absolute path pointing to the collection. **getBaseUriBuilder().path(resource).path(method)** helps when the ID does not come from the current request path and keeps POST query parameters out of the new URI.
+- The runtime needs a JSON provider capable of serializing Java records. If deploying on a version/framework without full record support, use class/bean DTOs or compatible JSON config while keeping HTTP semantics intact.
 
-**Transaction** thuộc service, không thuộc ResponseBuilder. Không phát **201** nếu chỉ ghi job vào queue mà order resource chưa được tạo như contract. Khi request lặp sau timeout, **Response** không ngăn tạo hai order: cần Idempotency-Key, unique operation constraint hoặc đối soát từ domain.
+**Transactions** belong to the service, not `ResponseBuilder`. Do not emit **201** if you only enqueued a job and the order resource does not yet exist per contract. When a request repeats after a timeout, **Response** does not prevent duplicate orders: you need `Idempotency-Key`, unique operation constraints, or domain reconciliation.
 
-## 6. Link metadata và phân trang từ UriInfo
+## 6. Link Metadata and Pagination from UriInfo
 
-**HTTP Link** theo RFC 8288 truyền các quan hệ như **self**, **next**, **prev**, **collection**, **related**. Client đi theo relation thay vì cố đoán URI từ cấu trúc Java. Trong Jakarta REST, có thể tạo Link qua **ResponseBuilder.link** hoặc đối tượng **jakarta.ws.rs.core.Link**.
+**HTTP Link** (RFC 8288) conveys relations like **self**, **next**, **prev**, **collection**, and **related**. Clients follow relations rather than guessing URIs from Java structure. In Jakarta REST, create links via **ResponseBuilder.link** or **jakarta.ws.rs.core.Link**.
 
 ~~~java
 import jakarta.ws.rs.core.Link;
@@ -311,18 +311,18 @@ Response response = Response.ok(order)
         .build();
 ~~~
 
-Runtime phát các giá trị **Link** dưới dạng header hợp lệ. **Link không phải Authorization**: ẩn link “cancel” không ngăn client gửi DELETE thủ công. Quyền phải được kiểm tra ở route thực thi.
+The runtime emits **Link** values as compliant headers. **Link is not Authorization**: omitting a "cancel" link does not stop a client from sending `DELETE` directly. Enforce permissions on the executing route.
 
-### 6.1. Link next khi phân trang bằng cursor
+### 6.1. Next Link with Cursor Pagination
 
-Giả sử collection:
+Suppose a collection request:
 
 ~~~http
 GET /v1/orders?status=PENDING&limit=20&cursor=eyJwYWdlIjoxfQ HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Server trả một tập giới hạn và cursor tiếp theo do service tạo:
+The server returns a bounded slice and a service-issued next cursor:
 
 ~~~java
 @GET
@@ -349,28 +349,28 @@ public Response list(
 }
 ~~~
 
-Đây là **đoạn mở rộng OrderResource**, chưa phải class Java hoàn chỉnh: giả định **Page** và service pagination được định nghĩa. Thực tế cần **validate status/limit/cursor**, giới hạn max page size và chỉ thêm query parameter có ý nghĩa. Nếu status có thể null, chỉ thêm khi được truyền; không để một null tạo query parameter khó hiểu. Cursor phải là **opaque và được bảo vệ tính toàn vẹn/tenant/filter** theo contract, không cho user sửa cursor để xem dữ liệu tenant khác.
+This is an **extension snippet for OrderResource**, not a complete Java class: it assumes **Page** and pagination service methods are defined. In practice, **validate status/limit/cursor**, cap max page size, and only include meaningful query parameters. If `status` can be null, append it only when supplied rather than letting null create confusing query params. Cursors must be **opaque and protected for integrity, tenant, and filter consistency** per contract so users cannot tamper with a cursor to view another tenant's data.
 
-**Không chuyển tiếp toàn bộ query từ request một cách mù quáng**: query có thể chứa access token, ký tự bất thường hoặc tham số không được hỗ trợ. Nếu dùng **getRequestUriBuilder()**, hãy lọc/replace các key được công bố thay vì nhân bản mọi key. Link next có thể là URI tương đối hoặc tuyệt đối tùy hợp đồng và public origin.
+**Never forward all request query parameters blindly**: queries may contain access tokens, unexpected characters, or unsupported parameters. If using **getRequestUriBuilder()**, filter/replace published keys instead of cloning every key. The `next` link can be relative or absolute depending on your contract and public origin.
 
-## 7. Cache metadata: ETag, Last-Modified và yêu cầu điều kiện
+## 7. Cache Metadata: ETag, Last-Modified, and Conditional Requests
 
-**ETag** định danh phiên bản của representation; **Last-Modified** mô tả thời điểm sửa gần nhất; **Cache-Control** đặt chính sách lưu cache. Những metadata này chỉ có ích khi chúng thực sự bám theo dữ liệu và quyền truy cập.
+**ETag** identifies a representation version; **Last-Modified** marks the last modification time; **Cache-Control** sets caching policy. Metadata is useful only when tied accurately to the data and access rules.
 
-| Metadata | Ví dụ | Câu hỏi giải đáp |
+| Metadata | Example | Question Answered |
 |---|---|---|
-| **ETag** | ETag: "product-v7" | Representation đã thay đổi chưa? |
-| **Last-Modified** | Last-Modified: Wed, 18 Nov 2026 08:00:00 GMT | Lần sửa cuối của representation? |
-| **Cache-Control** | private, max-age=60 | Ai được lưu và trong bao lâu? |
-| **Vary** | Accept-Language | Header request nào ảnh hưởng representation? |
-| **Content-Language** | vi | Nội dung dùng ngôn ngữ nào? |
-| **Content-Location** | /v1/products/p-17?lang=vi | Representation này gắn với URI nào? |
+| **ETag** | ETag: "product-v7" | Has the representation changed? |
+| **Last-Modified** | Last-Modified: Wed, 18 Nov 2026 08:00:00 GMT | When was the representation last modified? |
+| **Cache-Control** | private, max-age=60 | Who may cache it and for how long? |
+| **Vary** | Accept-Language | Which request headers affect the representation? |
+| **Content-Language** | vi | What language is the content in? |
+| **Content-Location** | /v1/products/p-17?lang=vi | Which URI corresponds to this representation? |
 
-**ETag là validator của representation**, không chỉ là version của một hàng DB. Strong/weak ETag có quy tắc khác nhau; **If-Match** dùng strong comparison. ETag sai thiết kế không bảo vệ được cập nhật cạnh tranh.
+**ETag is a validator of the representation**, not merely a DB row version. Strong and weak ETags follow different rules; **If-Match** uses strong comparison. A poorly designed ETag fails to protect concurrent updates.
 
-### 7.1. GET với If-None-Match và 304
+### 7.1. GET with If-None-Match and 304
 
-Để minh họa caching, dùng tài nguyên **catalog công khai**, không phải đơn hàng cá nhân. Jakarta REST có **@Context Request**, cho phép gọi **evaluatePreconditions** với validator hiện tại:
+To illustrate caching, consider a **public catalog** resource rather than personal orders. Jakarta REST provides **@Context Request**, allowing **evaluatePreconditions** with the current validator:
 
 ~~~java
 import jakarta.ws.rs.*;
@@ -392,7 +392,7 @@ public class CatalogResource {
         Response.ResponseBuilder conditional =
                 request.evaluatePreconditions(etag);
         if (conditional != null) {
-            // Runtime áp dụng precondition theo HTTP semantics.
+            // Runtime applies precondition per HTTP semantics.
             return conditional.tag(etag).cacheControl(policy).build();
         }
 
@@ -404,7 +404,7 @@ public class CatalogResource {
 }
 ~~~
 
-Mẫu code giả định **CatalogItem** và **catalogService** đã có. Với GET và **If-None-Match** phù hợp, kết quả thường là **304 Not Modified**, **không có body**. Nếu client gửi điều kiện khác, kết quả có thể khác theo RFC 9110. Đừng tự viết một nhánh 304 với JSON body. ETag phải xét **biến thể ngôn ngữ, media type, encoding và nội dung thực tế**.
+This snippet assumes **CatalogItem** and **catalogService** exist. On GET with a matching **If-None-Match**, the result is typically **304 Not Modified** with **no body**. If the client sends other preconditions, behavior follows RFC 9110. Never return a 304 branch with a JSON body. ETags must reflect **language variants, media type, encoding, and actual content**.
 
 ~~~http
 GET /v1/catalog/p-17 HTTP/1.1
@@ -417,17 +417,17 @@ ETag: "product-v7"
 Cache-Control: max-age=60
 ~~~
 
-Nếu representation thay đổi thành v8, server trả **200 + body + ETag mới**. Với tài nguyên riêng theo user/tenant, cân nhắc **private/no-store** và chính sách Vary/authorization cụ thể, không dùng cache public chỉ vì có ETag.
+When the representation changes to v8, the server returns **200 + body + new ETag**. For user/tenant-private resources, apply **private/no-store** and explicit `Vary`/authorization policies instead of public caching just because an ETag is present.
 
-### 7.2. Last-Modified và độ chính xác
+### 7.2. Last-Modified and Precision
 
-Có thể thêm **ResponseBuilder.lastModified(Date)** và dùng **Request.evaluatePreconditions(Date)** hoặc overload nhận cả EntityTag và Date. HTTP-date có độ chính xác **giây**; nếu dữ liệu thay đổi nhiều lần mỗi giây, timestamp không đủ cho kiểm soát cạnh tranh. Với PUT/DELETE yêu cầu điều kiện chính xác, thường chọn strong ETag/If-Match cùng version check nguyên tử ở DB.
+You can add **ResponseBuilder.lastModified(Date)** and call **Request.evaluatePreconditions(Date)** or the overload taking both `EntityTag` and `Date`. HTTP-date has **one-second** precision; if data changes multiple times per second, timestamps are insufficient for concurrency control. For conditional PUT/DELETE, prefer strong ETag/`If-Match` paired with an atomic DB version check.
 
-**Vary** theo các header tạo variant như **Accept-Language/Accept-Encoding**, không thay kiểm tra quyền. Kiểm thử **304** cả qua CDN/gateway.
+Set **Vary** for variant-selecting headers such as **Accept-Language/Accept-Encoding**; it does not replace permission checks. Test **304** behavior through your CDN/gateway as well.
 
-## 8. Lỗi HTTP: Response.status, WebApplicationException và ExceptionMapper
+## 8. HTTP Errors: Response.status, WebApplicationException, and ExceptionMapper
 
-**Response.status(...).entity(...).build()** đủ để tạo phản hồi lỗi, nhưng xử lý lặp lại trong mọi resource method làm hợp đồng thiếu nhất quán. **Jakarta REST ExceptionMapper** cho phép chuyển exception nghiệp vụ thành HTTP response có cấu trúc, ví dụ **Problem Details (RFC 9457)**.
+**Response.status(...).entity(...).build()** can construct error responses, but repeating it across every resource method makes contracts inconsistent. **Jakarta REST ExceptionMapper** converts domain exceptions into structured HTTP responses such as **Problem Details (RFC 9457)**.
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -443,7 +443,7 @@ Cache-Control: no-store
 }
 ~~~
 
-**code** là extension của ứng dụng; không phải trường bắt buộc của RFC 9457. Không trả raw exception message chứa SQL/stack trace/chi tiết nội bộ. Một mapper minh họa:
+**code** is an application extension, not a required RFC 9457 field. Never return raw exception messages containing SQL, stack traces, or internal details. Example mapper:
 
 ~~~java
 import jakarta.ws.rs.core.MediaType;
@@ -477,49 +477,49 @@ public class CartConflictMapper
 }
 ~~~
 
-Mapper cần được runtime **đăng ký/quét provider** và có JSON serializer phù hợp. Không tạo mapper tổng quát biến mọi RuntimeException thành 400/409; lỗi lập trình hoặc database outage không phải lỗi nhập liệu.
+The mapper must be **registered/scanned by the runtime** and backed by an appropriate JSON serializer. Do not create a catch-all mapper that turns every `RuntimeException` into 400/409; programming bugs or database outages are not client input errors.
 
-| Tình huống | HTTP status thường phù hợp | Ghi chú |
+| Scenario | Typical HTTP Status | Notes |
 |---|---|---|
-| JSON/body sai hoặc validation không đạt | **400**; có trường hợp domain chọn **422** | Phân biệt sai cấu trúc và không xử lý được semantics |
-| Chưa xác thực phù hợp | **401** | Có challenge WWW-Authenticate khi áp dụng |
-| Đã xác thực nhưng không có quyền | **403**, hoặc **404** khi cần che resource | Không lộ owner/tenant |
-| Resource ngoài scope/không tồn tại | **404** | Kiểm tra theo scope trước khi trả dữ liệu |
-| Giỏ đã đóng, trạng thái xung đột | **409** | Client đọc lại resource |
-| If-Match không khớp | **412** | Không tự bỏ precondition rồi ghi đè |
-| Dependency tạm lỗi | **503** hoặc **502/504** theo hop | Không đánh đồng với 404 |
-| Lỗi server bất ngờ | **500** | Log có trace ID, body không chứa nội bộ |
+| Malformed JSON/body or failed validation | **400**; some domain cases choose **422** | Distinguish structural syntax errors from semantic unprocessability |
+| Missing/invalid authentication | **401** | Include `WWW-Authenticate` challenge where applicable |
+| Authenticated without permission | **403**, or **404** to conceal existence | Never leak owner/tenant |
+| Resource out of scope / nonexistent | **404** | Check scope before returning data |
+| Cart closed, conflicting state | **409** | Client re-fetches resource |
+| `If-Match` mismatch | **412** | Never silently bypass precondition and overwrite |
+| Transient dependency failure | **503** or **502/504** per hop | Never disguise as 404 |
+| Unexpected server error | **500** | Log with trace ID; omit internal details from body |
 
-**WebApplicationException** có thể mang một Response/status sẵn, nhưng vẫn cần chính sách mapping chuẩn. Bean Validation có integration theo runtime và có thể dùng status khác theo ngữ cảnh (ví dụ validation tham số request và return value); hãy kiểm tra contract thực tế, không giả định mọi validation luôn 400. **Security filter/container** có thể trả 401/403 trước khi method resource chạy; ExceptionMapper không nhất thiết nhìn thấy tất cả lỗi tại mọi tầng.
+**WebApplicationException** can carry a preset `Response`/status, yet still needs a consistent mapping policy. Bean Validation integrates per runtime and may use different statuses by context (e.g., request param vs. return-value validation); verify the actual contract instead of assuming every validation failure is 400. **Security filters/containers** may return 401/403 before a resource method runs; `ExceptionMapper` does not necessarily intercept errors from every layer.
 
-## 9. Bảo mật và tính nhất quán metadata
+## 9. Security and Metadata Consistency
 
-URI và metadata cũng là **bề mặt tấn công**, không phải trường vô hại:
+URIs and metadata are also an **attack surface**, not harmless strings:
 
-- **Host/Forwarded spoofing:** nếu proxy cho client tùy ý đặt Host, Forwarded hoặc X-Forwarded-Host, Location và Link absolute có thể trỏ tới domain attacker. Chỉ tin proxy đã xác thực/strip header, hoặc dùng public base URL allowlist.
-- **BOLA/IDOR:** GET theo Location hoặc Link vẫn phải kiểm tra owner/tenant. UUID khó đoán không phải authorization. Không sinh link sang tài nguyên người dùng khác.
-- **Cache rò dữ liệu:** đơn hàng cá nhân dùng **private/no-store** theo chính sách. Không dùng cache public cho response chứa dữ liệu riêng; một Vary đơn lẻ không thay kiểm tra quyền.
-- **URI chứa bí mật:** không đưa JWT, API key, email, signed download URL dài hạn hoặc query nhạy cảm vào Location/Link; URI dễ lọt vào log, analytics, browser history.
-- **CORS:** browser cần được phép đọc **Location, Link, ETag** qua **Access-Control-Expose-Headers** nếu frontend khác origin dùng chúng. CORS không thay xác thực/quyền; phải giới hạn origin/credentials đúng chính sách.
-- **Content negotiation:** nếu JSON thay đổi theo **Accept, Accept-Language** hoặc identity, ETag, Vary và Content-Language phải tương ứng representation thực tế. Không phát cùng strong ETag cho hai byte representation khác nhau.
+- **Host/Forwarded spoofing:** if proxies allow clients to set arbitrary `Host`, `Forwarded`, or `X-Forwarded-Host`, absolute `Location` and `Link` headers can point to an attacker's domain. Trust only verified/stripped proxy headers, or enforce a public base URL allowlist.
+- **BOLA/IDOR:** following `Location` or `Link` with GET must still enforce owner/tenant checks. Unpredictable UUIDs are not authorization. Never generate links to another user's resources.
+- **Cache data leakage:** personal orders use **private/no-store** per policy. Never publicly cache private responses; `Vary` alone does not replace authorization.
+- **Secrets in URIs:** never place JWTs, API keys, emails, long-lived signed download URLs, or sensitive queries in `Location`/`Link`; URIs leak into logs, analytics, and browser history.
+- **CORS:** browsers need **Access-Control-Expose-Headers** for **Location, Link, ETag** if cross-origin frontends read them. CORS does not replace authentication/authorization; restrict origins and credentials properly.
+- **Content negotiation:** if JSON varies by **Accept, Accept-Language**, or identity, then `ETag`, `Vary`, and `Content-Language` must reflect the actual representation. Never issue the same strong ETag for two different byte representations.
 
-**Trường hợp proxy phức tạp:** kiểm thử cả request trực tiếp đến backend và request đi qua ingress/CDN thật. Một GET qua public HTTPS không được sinh Link dùng internal-service:8080 hoặc HTTP không mã hóa. Nếu dùng link self trên resource lỗi, đừng để thông báo 404 tiết lộ đường dẫn riêng của tenant khác.
+**Complex proxy setups:** test both direct backend calls and traffic passing through your real ingress/CDN. A GET over public HTTPS must never return a `Link` pointing to `internal-service:8080` or unencrypted HTTP. If including a `self` link on errors, ensure a 404 never discloses private paths of another tenant.
 
-## 10. Đối chiếu nhanh với Spring MVC
+## 10. Quick Comparison with Spring MVC
 
-**Jakarta REST** và **Spring MVC** có các khái niệm tương đương ở lớp HTTP nhưng annotation/runtime không hoán đổi trực tiếp.
+**Jakarta REST** and **Spring MVC** share HTTP-layer concepts, but their annotations and runtimes are not directly interchangeable.
 
-| Việc cần làm | Jakarta REST | Spring MVC |
+| Task | Jakarta REST | Spring MVC |
 |---|---|---|
-| Khai báo route | **@Path, @GET, @POST** | **@RequestMapping, @GetMapping, @PostMapping** |
-| Tham số path | **@PathParam** | **@PathVariable** |
+| Declare route | **@Path, @GET, @POST** | **@RequestMapping, @GetMapping, @PostMapping** |
+| Path parameter | **@PathParam** | **@PathVariable** |
 | Request URI | **@Context UriInfo** | **ServletUriComponentsBuilder** |
-| Dựng URI | **UriBuilder** | **UriComponentsBuilder** |
-| Kết quả HTTP | **Response/ResponseBuilder** | **ResponseEntity** |
-| Ánh xạ ngoại lệ | **ExceptionMapper** | **@RestControllerAdvice** |
-| Conditional GET | **Request.evaluatePreconditions** | **ETag/ResponseEntity, WebRequest hoặc cơ chế MVC phù hợp** |
+| Build URI | **UriBuilder** | **UriComponentsBuilder** |
+| HTTP result | **Response/ResponseBuilder** | **ResponseEntity** |
+| Exception mapping | **ExceptionMapper** | **@RestControllerAdvice** |
+| Conditional GET | **Request.evaluatePreconditions** | **ETag/ResponseEntity, WebRequest, or MVC support** |
 
-Ví dụ tương đương ý tưởng 201 + Location trong Spring MVC:
+Equivalent idea for 201 + Location in Spring MVC:
 
 ~~~java
 @PostMapping("/v1/orders")
@@ -533,52 +533,52 @@ ResponseEntity<OrderView> create(@Valid @RequestBody CreateOrderRequest dto) {
 }
 ~~~
 
-Đoạn Spring chỉ minh họa, cần import, service, security và transaction implementation. **@Context UriInfo không phải Spring Servlet request**, và **ResponseEntity không tự hoạt động như Jakarta REST Response** nếu runtime chỉ bật Jersey/RESTEasy; hãy chọn stack rõ ràng, không ghép annotation tùy tiện.
+This Spring snippet is illustrative and needs imports, service, security, and transaction handling. **@Context UriInfo is not a Spring Servlet request**, and **ResponseEntity does not operate as a Jakarta REST Response** when only Jersey/RESTEasy is active; pick one stack cleanly instead of mixing annotations arbitrarily.
 
-## 11. Kiểm thử HTTP và bài tập
+## 11. HTTP Testing and Exercise
 
-Đừng chỉ unit-test builder: phải kiểm chứng response **qua runtime Jakarta REST và proxy**. Ma trận tối thiểu:
+Do not only unit-test builders: verify responses **through the Jakarta REST runtime and proxy**. Minimum test matrix:
 
-| Tình huống | Bằng chứng mong đợi |
+| Scenario | Expected Evidence |
 |---|---|
-| POST thành công | **201 + Location** dẫn tới GET đúng order, body ID khớp |
-| POST retry sau timeout | Idempotency không tạo hai order |
-| Context path hoặc gateway HTTPS | URI absolute dùng đúng public origin/prefix |
-| Host/Forwarded giả mạo | Không tạo Location/Link tới miền attacker |
-| GET của tenant khác | 403/404 theo policy, không rò entity/link |
-| Cursor chứa ký tự reserved | Link next vẫn giữ filter và encode đúng |
-| GET có If-None-Match khớp | **304 không body**, ETag và cache metadata hợp lệ |
-| Đổi representation | 200 + ETag mới, không trả 304 sai |
-| Resource riêng qua shared cache | Không lộ dữ liệu giữa user/tenant |
-| Validation, conflict, DB lỗi | Problem Details an toàn với status phù hợp |
+| Successful POST | **201 + Location** resolves via GET to right order, body ID matches |
+| POST retry after timeout | Idempotency does not create two orders |
+| Context path or HTTPS gateway | Absolute URIs use right public origin/prefix |
+| Forged `Host`/`Forwarded` | Never produces `Location`/`Link` to attacker domain |
+| GET belonging to another tenant | 403/404 per policy, no entity/link leak |
+| Cursor with reserved characters | `next` link preserves filters and encodes properly |
+| GET with matching `If-None-Match` | **304 no body**, valid ETag and cache metadata |
+| Representation changed | 200 + new ETag, never stale 304 |
+| Private resource through shared cache | No data leaked across users/tenants |
+| Validation, conflict, DB error | Safe Problem Details with appropriate status |
 
-Trong integration test với một runtime như **JerseyTest/RESTEasy test harness**, assert status, Location, Link và GET lại URI; dùng mock/fake service chỉ cho HTTP contract, dùng DB thật cho isolation/concurrency. Có thể unit-test **UriBuilder** riêng:
+In integration tests using a runtime such as **JerseyTest/RESTEasy test harness**, assert status, `Location`, `Link`, and follow-up GETs; use mock/fake services only for HTTP contracts and real DBs for isolation/concurrency. You can unit-test **UriBuilder** separately:
 
 ~~~java
 URI uri = UriBuilder.fromPath("/v1/orders/{id}").build("o-918");
 assertEquals("/v1/orders/o-918", uri.toString());
 ~~~
 
-Test này không chứng minh policy Host/Forwarded; tình huống đó phải chạy qua proxy tin cậy và gửi thử header bị giả mạo.
+That unit test does not prove `Host`/`Forwarded` policy; run that scenario through a trusted proxy sending forged headers.
 
-### Bài tập: API tài liệu có cache và quyền
+### Exercise: Cacheable Document API with Permissions
 
-Một dịch vụ nhận **POST /v1/documents** và tạo **doc-73**. GET trả tài liệu cá nhân có **self/collection**; GET collection dùng **cursor**; tài liệu công khai có **ETag**. Dịch vụ đứng sau proxy với prefix **/gateway/api**.
+A service receives **POST /v1/documents** and creates **doc-73**. GET returns private documents with **self/collection** links; collection GET uses **cursor**; public documents include **ETag**. The service runs behind a proxy at prefix **/gateway/api**.
 
-Hãy thiết kế: **(1)** Response 201 + Location; **(2)** cách lấy base URI và đường dẫn từ UriInfo; **(3)** Link next giữ filter; **(4)** metadata riêng tư so với công khai; **(5)** xử lý 304; **(6)** tối thiểu năm ca test bảo mật/URI/cache.
+Design: **(1)** 201 + Location response; **(2)** extracting base URI and paths from `UriInfo`; **(3)** `next` link preserving filters; **(4)** private vs. public metadata; **(5)** 304 handling; **(6)** at least five security/URI/cache tests.
 
-**Gợi ý:** dùng **getBaseUriBuilder().path(resource).path(method)** hoặc **getAbsolutePathBuilder()** đúng ngữ cảnh; không ghép URI bằng Host. Với tài liệu cá nhân đặt **private/no-store**, kiểm tra owner tại GET. Catalog công khai có thể dùng ETag + Cache-Control thích hợp; 304 không có body. Link next mang cursor đã kiểm chứng, không chứa access token.
+**Hints:** use **getBaseUriBuilder().path(resource).path(method)** or **getAbsolutePathBuilder()** appropriately; never assemble URIs from raw `Host`. For private documents set **private/no-store** and check owner on GET. Public catalogs can use ETag + appropriate `Cache-Control`; 304 carries no body. `next` links carry verified cursors and never access tokens.
 
-## 12. Checklist và tham khảo
+## 12. Checklist and References
 
-- [ ] **ResponseBuilder** trả đúng status/entity, không có body ở 204/304.
-- [ ] **201 + Location** trỏ resource thật; 202 + job Location có contract riêng.
-- [ ] **UriInfo/UriBuilder** dùng đúng base, path, query và encoding.
-- [ ] **Link** có relation rõ nghĩa, không thay authorization.
-- [ ] **ETag/Last-Modified/Vary/Cache-Control** khớp representation và quyền.
-- [ ] Proxy/public origin, CORS, cross-tenant và cache được test end-to-end.
-- [ ] **ExceptionMapper** không rò nội bộ; lỗi HTTP/Problem Details nhất quán.
+- [ ] **ResponseBuilder** emits right status/entity, with no body on 204/304.
+- [ ] **201 + Location** points to real resource; 202 + job Location follows a clear contract.
+- [ ] **UriInfo/UriBuilder** handles base, path, query, and encoding properly.
+- [ ] **Link** uses clear relations and never replaces authorization.
+- [ ] **ETag/Last-Modified/Vary/Cache-Control** match representation and permissions.
+- [ ] Proxy/public origin, CORS, cross-tenant, and caching are tested end-to-end.
+- [ ] **ExceptionMapper** hides internals; HTTP errors/Problem Details are consistent.
 
-Tham khảo: **Jakarta RESTful Web Services**, https://jakarta.ee/specifications/restful-ws/; **Jakarta REST API**, https://jakarta.ee/specifications/restful-ws/3.1/apidocs/; **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9111 HTTP Caching**, https://www.rfc-editor.org/rfc/rfc9111.html; **RFC 8288 Web Linking**, https://www.rfc-editor.org/rfc/rfc8288.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **Spring MVC**, https://docs.spring.io/spring-framework/reference/web/webmvc.html.
+References: **Jakarta RESTful Web Services**, https://jakarta.ee/specifications/restful-ws/; **Jakarta REST API**, https://jakarta.ee/specifications/restful-ws/3.1/apidocs/; **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9111 HTTP Caching**, https://www.rfc-editor.org/rfc/rfc9111.html; **RFC 8288 Web Linking**, https://www.rfc-editor.org/rfc/rfc8288.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **Spring MVC**, https://docs.spring.io/spring-framework/reference/web/webmvc.html.
 
-**Kết luận:** **Response** xác định status, entity và metadata; **UriInfo/UriBuilder** giúp tạo URI của tài nguyên và liên kết đúng ngữ cảnh. REST API tốt phải bảo đảm **Location và Link trỏ đúng tài nguyên, cache validator đúng biểu diễn, lỗi đúng semantics và mọi đường truy cập vẫn kiểm tra quyền**, kể cả sau reverse proxy hoặc khi client retry.
+**Conclusion:** **Response** defines status, entity, and metadata; **UriInfo/UriBuilder** constructs resource URIs and contextual links. A solid REST API guarantees that **Location and Link point to valid resources, cache validators match representations, errors preserve HTTP semantics, and every access path enforces permissions**, even behind reverse proxies or under client retries.

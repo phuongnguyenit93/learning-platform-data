@@ -1,99 +1,99 @@
-# CreateTime, LogAppendTime và thời gian phát sinh nghiệp vụ
+# CreateTime, LogAppendTime, and business occurrence time
 
-## Mục tiêu
+## Objectives
 
-Một record Kafka có timestamp, nhưng timestamp đó không mặc nhiên là thời điểm nghiệp vụ thực sự xảy ra. Bài học này phân biệt timestamp do producer tạo, timestamp do broker ghi nhận và thời gian nằm trong dữ liệu nghiệp vụ. Bạn sẽ cấu hình `CreateTime`/`LogAppendTime`, quan sát timestamp ở consumer Java và chọn đúng loại thời gian khi xây dựng xử lý event-time.
+A Kafka record has a timestamp, but that timestamp is not by default the moment the business event actually occurred. This lesson distinguishes between the producer-created timestamp, the broker-recorded timestamp, and the time inside business data. You will configure `CreateTime`/`LogAppendTime`, observe timestamps in a Java consumer, and choose the right time type when building event-time processing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa và nguồn tạo của `CreateTime`, `LogAppendTime`, event time và processing time.
-- Cấu hình timestamp type ở broker hoặc topic và kiểm tra cấu hình đang có hiệu lực.
-- Chủ động gán timestamp cho `ProducerRecord`, đọc timestamp/type từ `ConsumerRecord`.
-- Phân tích clock skew, sự kiện đến trễ, replay và thứ tự record khi xử lý theo thời gian.
-- Thiết kế event schema giữ được thời gian nghiệp vụ ngay cả khi Kafka timestamp mang ý nghĩa khác.
+- Explain the meaning and origin of `CreateTime`, `LogAppendTime`, event time, and processing time.
+- Configure the timestamp type on a broker or topic and inspect the effective configuration.
+- Explicitly assign a timestamp to a `ProducerRecord` and read the timestamp/type from a `ConsumerRecord`.
+- Analyze clock skew, late-arriving events, replay, and record ordering when processing by time.
+- Design an event schema that preserves business time even when the Kafka timestamp carries a different meaning.
 
-## 1. Vì sao cần phân biệt nhiều loại thời gian?
+## 1. Why distinguish multiple types of time?
 
-Xét một đơn hàng được tạo lúc 09:00:00 tại hệ thống bán hàng, được producer gửi lúc 09:00:02, broker ghi vào log lúc 09:00:03 và consumer xử lý lúc 09:00:05. Cùng một record có thể liên quan đến bốn thời điểm khác nhau:
+Consider an order created at 09:00:00 in the sales system, sent by the producer at 09:00:02, appended to the log by the broker at 09:00:03, and processed by the consumer at 09:00:05. The same record can relate to four different points in time:
 
-| Loại thời gian | Ví dụ | Câu hỏi được trả lời |
+| Time type | Example | Question answered |
 |---|---|---|
-| Business event time | 09:00:00 | Nghiệp vụ thực sự xảy ra khi nào? |
-| Producer/create time | 09:00:02 | Producer tạo/gửi record khi nào? |
-| Log append time | 09:00:03 | Broker ghi record vào log khi nào? |
-| Processing time | 09:00:05 | Ứng dụng xử lý record khi nào? |
+| Business event time | 09:00:00 | When did the business event actually occur? |
+| Producer/create time | 09:00:02 | When did the producer create/send the record? |
+| Log append time | 09:00:03 | When did the broker write the record into the log? |
+| Processing time | 09:00:05 | When did the application process the record? |
 
-Các thời điểm này có thể trùng nhau, nhưng không nên coi chúng là một. Producer có thể bị nghẽn trước khi gửi; mạng có thể chậm; broker có thể nhận record muộn; consumer có thể xử lý sau một khoảng thời gian dài hoặc đọc lại dữ liệu cũ.
+These times may coincide, but they should not be treated as identical. A producer can be stalled before sending; the network can be slow; a broker can receive a record late; a consumer can process long afterward or reread old data.
 
-Kafka lưu timestamp trong metadata của record dưới dạng epoch milliseconds. Timestamp này hữu ích cho quan sát và xử lý stream, nhưng không thay thế cho trường thời gian nghiệp vụ trong payload. Việc chọn loại timestamp quyết định ý nghĩa của metadata đó.
+Kafka stores the timestamp in record metadata as epoch milliseconds. This timestamp is useful for observability and stream processing, but it does not replace a business time field in the payload. Choosing the timestamp type determines the meaning of that metadata.
 
 ## 2. CreateTime
 
-`CreateTime` là chế độ timestamp mặc định của Kafka. Broker giữ timestamp do producer gửi trong record. Nếu ứng dụng không chỉ định timestamp, Kafka producer client thường gán thời gian hiện tại khi gửi record.
+`CreateTime` is Kafka's default timestamp mode. The broker preserves the timestamp sent by the producer in the record. If the application does not specify a timestamp, the Kafka producer client typically assigns the current time when sending the record.
 
-Vì producer kiểm soát giá trị này, ứng dụng có thể chủ động dùng thời điểm nghiệp vụ làm Kafka record timestamp. Ví dụ, một sự kiện được phát lại sau vài giờ vẫn có thể mang timestamp lúc nghiệp vụ xảy ra, nếu producer đọc timestamp gốc từ nguồn dữ liệu và gán lại cho record.
+Because the producer controls this value, the application can deliberately use the business occurrence time as the Kafka record timestamp. For example, an event replayed hours later can still carry the timestamp from when the business event occurred if the producer reads the original timestamp from the data source and sets it on the record.
 
-Tuy nhiên, Kafka không tự biết timestamp do producer gửi có phải thời gian nghiệp vụ hay không. Nếu producer chỉ dùng thời gian máy của nó, `CreateTime` phản ánh thời điểm tạo record ở producer. Muốn nó mang nghĩa event time, ứng dụng phải chủ động đặt đúng giá trị.
+However, Kafka does not know on its own whether the producer-supplied timestamp is business time. If the producer simply uses its own machine clock, `CreateTime` reflects record creation time at the producer. To give it event-time semantics, the application must explicitly set the proper value.
 
-**Ưu điểm**
+**Advantages**
 
-- Phù hợp với xử lý theo thời điểm sự kiện xảy ra, đặc biệt khi producer có event time đáng tin cậy.
-- Giữ được timestamp gốc khi record được chuyển tiếp hoặc replay, nếu pipeline bảo toàn giá trị đó.
-- Có thể biểu diễn sự kiện đến trễ mà không biến thời điểm đến broker thành thời điểm xảy ra sự kiện.
+- Suitable for processing based on when the event occurred, especially when the producer has reliable event time.
+- Preserves the original timestamp when records are forwarded or replayed, if the pipeline preserves that value.
+- Can represent late-arriving events without turning broker arrival time into event occurrence time.
 
-**Điểm cần kiểm soát**
+**Points to control**
 
-- Đồng hồ các producer có thể lệch nhau hoặc lệch với thời gian thực.
-- Producer có thể gửi timestamp sai, ở tương lai hoặc quá xa quá khứ.
-- Khi replay dữ liệu, timestamp gốc có thể cũ hơn nhiều so với thời gian ghi vào Kafka hiện tại.
+- Producer clocks can drift from one another or from real time.
+- A producer might send an incorrect timestamp, in the future or too far in the past.
+- During data replay, the original timestamp can be much older than the current Kafka write time.
 
-Kafka có cấu hình `message.timestamp.difference.max.ms` để giới hạn độ lệch timestamp của message so với thời gian broker khi dùng `CreateTime`. Hãy đặt giới hạn theo đặc điểm dữ liệu và chính sách replay của hệ thống; giá trị quá chặt có thể từ chối record hợp lệ đến trễ, còn giá trị quá rộng làm giảm khả năng phát hiện timestamp bất thường.
+Kafka provides the `message.timestamp.difference.max.ms` configuration to bound how far a message timestamp can deviate from the broker clock when using `CreateTime`. Set the limit according to data characteristics and replay policies; too tight a value can reject valid late records, while too wide a value weakens detection of abnormal timestamps.
 
 ## 3. LogAppendTime
 
-`LogAppendTime` yêu cầu broker ghi đè timestamp do producer cung cấp bằng thời điểm broker append record vào log. Khi consumer đọc record, timestamp phản ánh thời gian broker tiếp nhận và ghi nhận record, thay vì thời điểm producer tạo ra nó.
+`LogAppendTime` instructs the broker to overwrite the producer-supplied timestamp with the time the broker appends the record to the log. When a consumer reads the record, the timestamp reflects when the broker received and recorded the record, rather than when the producer created it.
 
-Chế độ này hữu ích khi cần một mốc thời gian tập trung ở phía Kafka để đo độ trễ từ producer đến broker hoặc quan sát tốc độ ingest. Nếu một producer gửi record có timestamp nghiệp vụ từ nhiều giờ trước, broker vẫn đóng dấu thời điểm append hiện tại.
+This mode is useful when you need a centralized Kafka-side time reference to measure producer-to-broker latency or observe ingest rates. Even if a producer sends a record with a business timestamp from hours earlier, the broker stamps it with the current append time.
 
-**Ưu điểm**
+**Advantages**
 
-- Timestamp được lấy từ đồng hồ broker, giúp giảm khác biệt giữa các producer trong cùng cụm khi so sánh thời gian tiếp nhận.
-- Hữu ích cho phân tích ingest, vận hành pipeline và xác định thời điểm record đi vào log.
-- Producer không thể tự đặt một timestamp tùy ý làm timestamp Kafka cuối cùng.
+- Timestamps are taken from broker clocks, reducing differences among producers in the same cluster when comparing ingestion times.
+- Useful for ingest analysis, pipeline operations, and identifying when a record entered the log.
+- Producers cannot arbitrarily set any timestamp as the final Kafka timestamp.
 
-**Điểm cần kiểm soát**
+**Points to control**
 
-- Timestamp không còn biểu diễn thời điểm nghiệp vụ hoặc thời điểm producer tạo record.
-- Broker có nhiều node; đồng hồ các broker vẫn cần được đồng bộ để việc phân tích thời gian nhất quán.
-- Khi replay, timestamp mới phản ánh lần append hiện tại, vì vậy không thể dùng riêng nó để khôi phục event time ban đầu.
+- The timestamp no longer represents business time or producer record creation time.
+- Brokers have multiple nodes; broker clocks still need synchronization for consistent time analysis.
+- During replay, the new timestamp reflects the current append pass, so it alone cannot restore the original event time.
 
-`LogAppendTime` không thêm một trường business timestamp vào payload. Nếu ứng dụng cần biết sự kiện đã xảy ra lúc nào, payload vẫn phải lưu thời điểm đó.
+`LogAppendTime` does not add a business timestamp field to the payload. If the application needs to know when the event happened, the payload must still store that time.
 
-## 4. So sánh CreateTime và LogAppendTime
+## 4. Comparing CreateTime and LogAppendTime
 
-| Tiêu chí | `CreateTime` | `LogAppendTime` |
+| Criterion | `CreateTime` | `LogAppendTime` |
 |---|---|---|
-| Ai quyết định timestamp Kafka? | Producer; client có thể tự gán thời gian hiện tại nếu ứng dụng không cung cấp | Broker tại thời điểm append |
-| Ý nghĩa thông thường | Thời điểm producer tạo record; có thể được ứng dụng gán bằng event time | Thời điểm record được broker ghi vào log |
-| Ảnh hưởng của clock producer | Có | Không trực tiếp quyết định timestamp cuối cùng |
-| Phù hợp với | Event-time khi producer cung cấp timestamp đáng tin cậy | Ingest-time và đo thời điểm tiếp nhận tại broker |
-| Khi replay | Có thể giữ timestamp cũ nếu producer bảo toàn nó | Nhận timestamp append mới |
-| Rủi ro chính | Clock skew hoặc timestamp do producer cung cấp sai | Mất ý nghĩa event time nếu chỉ dựa vào Kafka timestamp |
+| Who determines the Kafka timestamp? | Producer; client may auto-assign current time if application omits it | Broker at append time |
+| Typical meaning | Time producer created the record; can be set by application to event time | Time broker wrote the record to the log |
+| Impact of producer clock | Yes | Does not directly determine final timestamp |
+| Suitable for | Event-time when producer supplies reliable timestamps | Ingest-time and measuring broker ingestion timing |
+| On replay | Can preserve old timestamp if producer preserves it | Receives new append timestamp |
+| Primary risk | Clock skew or wrong producer-supplied timestamp | Loss of event-time meaning if relying solely on Kafka timestamp |
 
-Không có lựa chọn đúng cho mọi hệ thống. Hãy xác định câu hỏi nghiệp vụ trước: cần biết sự kiện xảy ra lúc nào, hay cần biết Kafka tiếp nhận record lúc nào? Nếu cần cả hai, lưu business event time trong payload và chọn Kafka timestamp theo mục đích vận hành hoặc xử lý stream.
+There is no single right choice for every system. Identify the business question first: do you need to know when the event happened, or when Kafka received the record? If you need both, store business event time in the payload and choose the Kafka timestamp according to operational or stream-processing needs.
 
-## 5. Business event time và processing time
+## 5. Business event time and processing time
 
-Business event time là thời điểm sự kiện xảy ra trong miền nghiệp vụ. Ví dụ:
+Business event time is when the event occurred in the business domain. For example:
 
-- `OrderCreated`: thời điểm đơn hàng được tạo.
-- `PaymentCaptured`: thời điểm cổng thanh toán xác nhận thu tiền.
-- `SensorMeasured`: thời điểm cảm biến thực hiện phép đo.
-- `ShipmentDelivered`: thời điểm hàng được xác nhận giao.
+- `OrderCreated`: when the order was created.
+- `PaymentCaptured`: when the payment gateway confirmed payment capture.
+- `SensorMeasured`: when the sensor took the measurement.
+- `ShipmentDelivered`: when the delivery was confirmed.
 
-Processing time là thời điểm một thành phần xử lý record. Ở consumer, đó thường là thời gian ứng dụng bắt đầu hoặc hoàn tất xử lý. Một record được replay hôm nay vẫn giữ business event time của ngày phát sinh, nhưng processing time là hôm nay.
+Processing time is when a component processes the record. On a consumer, that is usually when the application starts or finishes processing. A record replayed today keeps the business event time of the day it originally occurred, while its processing time is today.
 
-Ví dụ payload có thể lưu nhiều mốc thời gian với tên thể hiện rõ ý nghĩa:
+An example payload can store multiple time points with names clearly conveying their meaning:
 
 ```json
 {
@@ -105,36 +105,36 @@ Ví dụ payload có thể lưu nhiều mốc thời gian với tên thể hiệ
 }
 ```
 
-`occurredAt` là thời điểm nghiệp vụ xảy ra. `sourceCreatedAt` có thể hữu ích nếu cần phân tích thời gian từ lúc nghiệp vụ xảy ra đến lúc service tạo event. Không nên đặt tên chung chung như `time` hoặc `timestamp` nếu không định nghĩa rõ semantics.
+`occurredAt` is when the business event occurred. `sourceCreatedAt` can be useful if you need to analyze the interval from business occurrence to when the service created the event. Avoid generic names like `time` or `timestamp` without clearly defined semantics.
 
-Với Java, biểu diễn thời gian tuyệt đối bằng `Instant` và serialize theo ISO-8601 UTC (đuôi `Z`) hoặc epoch milliseconds có quy ước rõ ràng. Tránh gửi local date-time không có offset/time zone, vì cùng một chuỗi có thể được diễn giải thành các thời điểm khác nhau ở môi trường khác nhau.
+In Java, represent absolute instants with `Instant` and serialize in ISO-8601 UTC (trailing `Z`) or clearly defined epoch milliseconds. Avoid sending local date-time strings without an offset or time zone, since the same string can be interpreted as different instants across environments.
 
-## 6. Cấu hình timestamp type
+## 6. Configuring the timestamp type
 
-### 6.1. Cấu hình broker
+### 6.1. Broker configuration
 
-Trong `server.properties`, cấu hình:
+In `server.properties`, configure:
 
 ```properties
-# Giữ timestamp do producer cung cấp (chế độ mặc định)
+# Keep producer-supplied timestamp (default mode)
 message.timestamp.type=CreateTime
 
-# Chỉ áp dụng khi message.timestamp.type=CreateTime
-# Từ chối timestamp lệch khỏi đồng hồ broker quá giới hạn này
+# Applies only when message.timestamp.type=CreateTime
+# Reject timestamps deviating from broker clock beyond this limit
 message.timestamp.difference.max.ms=86400000
 ```
 
-Đổi thành `LogAppendTime` nếu muốn broker đóng dấu thời gian append:
+Change to `LogAppendTime` if you want the broker to stamp the append time:
 
 ```properties
 message.timestamp.type=LogAppendTime
 ```
 
-`message.timestamp.difference.max.ms` chỉ có ý nghĩa với `CreateTime`; nó không biến `CreateTime` thành event time và cũng không xác thực nội dung timestamp trong payload. Hãy kiểm tra tài liệu cấu hình của đúng phiên bản Kafka đang vận hành trước khi thay đổi giá trị ở cụm thật.
+`message.timestamp.difference.max.ms` only applies to `CreateTime`; it does not turn `CreateTime` into event time, nor does it validate timestamp fields inside the payload. Check the configuration documentation for the exact Kafka version you operate before changing values on a live cluster.
 
-### 6.2. Cấu hình riêng cho topic
+### 6.2. Topic-specific configuration
 
-Kafka hỗ trợ cấu hình `message.timestamp.type` ở cấp topic. Ví dụ, đặt topic `orders-ingest` dùng `LogAppendTime`:
+Kafka supports configuring `message.timestamp.type` at the topic level. For example, setting topic `orders-ingest` to use `LogAppendTime`:
 
 ```bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -142,14 +142,14 @@ kafka-configs.sh --bootstrap-server localhost:9092 \
   --alter --add-config message.timestamp.type=LogAppendTime
 ```
 
-Đọc lại cấu hình topic:
+Read back the topic configuration:
 
 ```bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
   --entity-type topics --entity-name orders-ingest --describe
 ```
 
-Nếu muốn topic bỏ cấu hình override và quay về giá trị kế thừa từ broker, xóa cấu hình riêng:
+If you want the topic to drop its override and revert to the broker-inherited default, delete the topic-specific config:
 
 ```bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -157,7 +157,7 @@ kafka-configs.sh --bootstrap-server localhost:9092 \
   --alter --delete-config message.timestamp.type
 ```
 
-Khi tạo topic mới, cũng có thể chỉ định cấu hình ngay lúc tạo:
+When creating a new topic, you can also specify the configuration at creation time:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
@@ -165,11 +165,11 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
   --config message.timestamp.type=LogAppendTime
 ```
 
-Hãy kiểm tra cấu hình hiệu lực sau khi thay đổi. Trong môi trường nhiều broker, cần hiểu phạm vi cấu hình và quy trình rollout của phiên bản Kafka đang dùng; không giả định rằng chỉ sửa một file cấu hình cục bộ là toàn cụm đã đồng nhất.
+Verify the effective configuration after making changes. In multi-broker environments, understand the configuration scope and rollout process for your Kafka version; do not assume editing a single local config file updates the entire cluster uniformly.
 
-## 7. Gán timestamp từ Java producer
+## 7. Setting timestamps from a Java producer
 
-Với Java Kafka Producer API, `ProducerRecord` có constructor nhận timestamp theo epoch milliseconds. Để dùng thời điểm nghiệp vụ làm Kafka timestamp, ứng dụng cần chủ động chuyển `Instant` sang milliseconds:
+In the Java Kafka Producer API, `ProducerRecord` has constructors that accept a timestamp in epoch milliseconds. To use business time as the Kafka timestamp, the application must explicitly convert `Instant` to milliseconds:
 
 ```java
 Instant occurredAt = order.getOccurredAt();
@@ -178,7 +178,7 @@ String value = objectMapper.writeValueAsString(orderCreatedEvent);
 
 ProducerRecord<String, String> record = new ProducerRecord<>(
     "orders",
-    null,                       // partition: để partitioner lựa chọn
+    null,                       // partition: let the partitioner choose
     occurredAt.toEpochMilli(),  // timestamp: business event time
     key,
     value
@@ -186,7 +186,7 @@ ProducerRecord<String, String> record = new ProducerRecord<>(
 
 producer.send(record, (metadata, exception) -> {
     if (exception != null) {
-        // Ghi nhận lỗi gửi và xử lý theo chính sách retry của ứng dụng
+        // Log send error and handle according to the application's retry policy
         logger.error("Cannot publish order event", exception);
         return;
     }
@@ -197,13 +197,13 @@ producer.send(record, (metadata, exception) -> {
 });
 ```
 
-Ví dụ này có ý nghĩa event-time khi topic/broker dùng `CreateTime`. Nếu topic dùng `LogAppendTime`, broker sẽ thay timestamp bằng thời điểm append; `occurredAt` trong payload vẫn được giữ nguyên.
+This example carries event-time semantics when the topic/broker uses `CreateTime`. If the topic uses `LogAppendTime`, the broker replaces the timestamp with the append time; `occurredAt` in the payload remains unchanged.
 
-Nếu constructor nhận timestamp không được dùng và ứng dụng gửi record với timestamp `null`, producer client sẽ gán thời gian tạo record. Điều đó không tự động biến timestamp thành business event time. Hãy kiểm tra cách producer tạo `ProducerRecord` và cấu hình timestamp type của topic khi điều tra dữ liệu.
+If a constructor accepting a timestamp is not used and the application sends a record with a `null` timestamp, the producer client assigns the record creation time. That does not automatically turn the timestamp into business event time. Check both how the producer constructs `ProducerRecord` and the topic's timestamp type configuration when investigating data.
 
-## 8. Đọc timestamp ở Java consumer
+## 8. Reading timestamps in a Java consumer
 
-`ConsumerRecord` cung cấp cả giá trị timestamp và loại timestamp:
+`ConsumerRecord` provides both the timestamp value and timestamp type:
 
 ```java
 ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(500));
@@ -230,22 +230,22 @@ for (ConsumerRecord<String, String> record : records) {
 }
 ```
 
-Diễn giải:
+Explanation:
 
-- `record.timestamp()` là timestamp metadata mà Kafka trả về cho record.
-- `record.timestampType()` cho biết timestamp có kiểu `CREATE_TIME` hay `LOG_APPEND_TIME` (ngoài ra API còn có trạng thái không có timestamp cho các trường hợp tương ứng).
-- `event.occurredAt()` là thời gian nghiệp vụ do schema và producer định nghĩa.
-- `processingStartedAt` được consumer lấy từ đồng hồ ứng dụng tại thời điểm xử lý.
+- `record.timestamp()` is the timestamp metadata Kafka returns for the record.
+- `record.timestampType()` indicates whether the timestamp is `CREATE_TIME` or `LOG_APPEND_TIME` (the API also has a no-timestamp state for corresponding cases).
+- `event.occurredAt()` is the business time defined by the schema and producer.
+- `processingStartedAt` is taken by the consumer from the application clock at processing time.
 
-Nếu `timestampType` là `LOG_APPEND_TIME`, hiệu giữa `record.timestamp()` và thời gian producer tạo/gửi record có thể dùng để ước lượng thời gian trước khi broker append, với điều kiện đồng hồ được đồng bộ và mốc so sánh có cùng semantics. Nếu là `CREATE_TIME`, hiệu đó chỉ có ý nghĩa theo giá trị producer đã gán; không mặc định là ingest latency.
+If `timestampType` is `LOG_APPEND_TIME`, the difference between `record.timestamp()` and when the producer created/sent the record can estimate time prior to broker append, provided clocks are synchronized and the reference timestamps share the same semantics. If it is `CREATE_TIME`, that difference only has meaning per the value the producer assigned; do not assume it represents ingest latency.
 
-## 9. Event time trong Kafka Streams
+## 9. Event time in Kafka Streams
 
-Kafka Streams dùng timestamp của record để xác định thời gian cho các phép toán windowed như tumbling, hopping hoặc session window. Timestamp extractor quyết định thời gian được gắn cho record trong xử lý stream.
+Kafka Streams uses record timestamps to determine time for windowed operations such as tumbling, hopping, or session windows. A timestamp extractor determines the time assigned to a record during stream processing.
 
-Mặc định, Kafka Streams lấy timestamp từ Kafka record. Nếu producer đặt Kafka timestamp bằng business event time và topic dùng `CreateTime`, mặc định này có thể phù hợp. Nếu topic dùng `LogAppendTime` nhưng phép tính cần thời điểm nghiệp vụ, hãy trích `occurredAt` từ payload bằng một `TimestampExtractor` tùy chỉnh.
+By default, Kafka Streams extracts the timestamp from the Kafka record. If the producer sets the Kafka timestamp to business event time and the topic uses `CreateTime`, this default may fit. If the topic uses `LogAppendTime` but calculations require business time, extract `occurredAt` from the payload using a custom `TimestampExtractor`.
 
-Ví dụ extractor minh họa:
+Illustrative extractor example:
 
 ```java
 public final class OrderEventTimestampExtractor
@@ -261,7 +261,7 @@ public final class OrderEventTimestampExtractor
     public long extract(ConsumerRecord<Object, Object> record,
                         long partitionTime) {
         try {
-            // Ví dụ này giả định value đã được giải mã thành String.
+            // This example assumes value has already been decoded into a String.
             String json = (String) record.value();
             OrderCreatedEvent event = objectMapper.readValue(
                 json, OrderCreatedEvent.class);
@@ -275,94 +275,94 @@ public final class OrderEventTimestampExtractor
 }
 ```
 
-Đây là ví dụ khái niệm: trong ứng dụng thực tế, nên dùng deserializer phù hợp với kiểu value, kiểm tra null/range/time zone, định nghĩa chính sách cho timestamp thiếu hoặc sai và tránh parse JSON lại nếu serializer/deserializer đã tạo object có kiểu. Không nên âm thầm thay event time lỗi bằng `Instant.now()`, vì thao tác đó biến dữ liệu không hợp lệ thành một mốc processing time và làm sai kết quả window.
+This is a conceptual example: in real applications, use a deserializer matching the value type, validate nulls/ranges/time zones, define a policy for missing or invalid timestamps, and avoid re-parsing JSON if the serializer/deserializer already produced a typed object. Do not silently replace an invalid event time with `Instant.now()`, as that turns invalid data into a processing-time timestamp and skews window results.
 
-Nếu mục tiêu là xử lý theo processing time, có thể dùng timestamp extractor dựa trên đồng hồ ứng dụng, chẳng hạn `WallclockTimestampExtractor`. Khi chọn extractor, hãy ghi rõ semantics trong tài liệu topology để người vận hành hiểu cửa sổ thời gian đang dựa trên event time hay processing time.
+If the goal is processing-time semantics, you can use an application-clock-based timestamp extractor such as `WallclockTimestampExtractor`. When choosing an extractor, document the semantics clearly in the topology documentation so operators understand whether time windows are based on event time or processing time.
 
-## 10. Sự kiện đến trễ, replay và thứ tự
+## 10. Late-arriving events, replay, and ordering
 
-### Sự kiện đến trễ
+### Late-arriving events
 
-Một sự kiện có `occurredAt=09:00` nhưng đến Kafka lúc 09:10 có thể là dữ liệu hợp lệ: mạng gián đoạn, thiết bị offline, batch upload hoặc retry kéo dài. Với `CreateTime` được gán bằng event time, record vẫn mang timestamp 09:00. Với `LogAppendTime`, Kafka timestamp sẽ là khoảng 09:10; payload vẫn cần giữ `occurredAt=09:00`.
+An event with `occurredAt=09:00` that arrives at Kafka at 09:10 can be completely valid data: network disruption, offline devices, batch uploads, or prolonged retries. With `CreateTime` set to event time, the record still carries timestamp 09:00. With `LogAppendTime`, the Kafka timestamp will be around 09:10; the payload must still retain `occurredAt=09:00`.
 
-Trong xử lý window theo event time, sự kiện đến sau khi window đã gần hoặc đã đóng được gọi là late event. Kafka Streams có cấu hình grace period cho window để cho phép một khoảng thời gian nhận thêm sự kiện đến trễ. Chọn grace period dựa trên độ trễ thực tế, yêu cầu nghiệp vụ và chi phí giữ state; không có một giá trị đúng cho mọi topology.
+In event-time windowed processing, an event arriving after a window has nearly closed or already closed is called a late event. Kafka Streams provides a grace period configuration for windows to allow an interval for accepting late events. Choose the grace period based on real-world latency, business requirements, and state retention costs; there is no single correct value for every topology.
 
-### Replay và backfill
+### Replay and backfill
 
-Replay có thể xảy ra khi consumer reset offset, khôi phục hệ thống hoặc nạp dữ liệu lịch sử. Trong lúc replay:
+Replay can happen when consumers reset offsets, during system recovery, or when backfilling historical data. During replay:
 
-- `CreateTime` có thể giữ nguyên timestamp cũ nếu producer tái phát lại giá trị gốc.
-- `LogAppendTime` phản ánh lần append mới vào log.
-- Processing time phản ánh lần consumer xử lý lại.
-- Business event time phải được giữ trong payload hoặc nguồn dữ liệu chuẩn.
+- `CreateTime` can retain the old timestamp if the producer re-emits the original value.
+- `LogAppendTime` reflects the new log append pass.
+- Processing time reflects when the consumer reprocesses the record.
+- Business event time must be preserved in the payload or authoritative data source.
 
-Do đó, dashboard đo ingest hiện tại và báo cáo doanh thu theo ngày phát sinh nghiệp vụ có thể cần hai trường thời gian khác nhau. Nếu chỉ dùng một timestamp, replay có thể làm số liệu vận hành hoặc số liệu nghiệp vụ bị diễn giải sai.
+Therefore, a dashboard measuring current ingest and a revenue report grouped by business occurrence date may require two different time fields. If only one timestamp is used, replay can distort either operational metrics or business metrics.
 
-### Timestamp không quyết định thứ tự log
+### Timestamps do not determine log order
 
-Kafka bảo đảm thứ tự record theo offset trong từng partition. Timestamp không sắp xếp lại log và không tạo ra thứ tự tổng thể giữa các partition. Hai record có timestamp gần nhau hoặc ngược nhau vẫn được đọc theo offset trong partition của chúng.
+Kafka guarantees record ordering by offset within each partition. Timestamps do not reorder the log and do not create a global order across partitions. Two records with close or inverted timestamps are still read in the offset order of their respective partitions.
 
-Nếu nghiệp vụ cần thứ tự theo một thực thể, hãy chọn key ổn định (ví dụ `orderId`) để các sự kiện của thực thể đi vào cùng partition, rồi dùng offset để xác định thứ tự đã được ghi. Timestamp vẫn có thể giúp phân tích thời gian, nhưng không thay thế partition ordering.
+If business logic needs ordering per entity, pick a stable key (e.g., `orderId`) so events for that entity land in the same partition, and rely on offsets for the recorded order. Timestamps remain helpful for time analysis, but do not replace partition ordering.
 
-## 11. Đồng bộ đồng hồ và chất lượng dữ liệu thời gian
+## 11. Clock synchronization and time data quality
 
-Khi so sánh timestamp giữa nhiều máy, cần đồng bộ đồng hồ bằng NTP hoặc dịch vụ time synchronization tương đương. Đồng hồ lệch có thể tạo ra:
+When comparing timestamps across machines, synchronize clocks using NTP or an equivalent time synchronization service. Clock skew can produce:
 
-- Record `CreateTime` nằm trong tương lai so với broker.
-- Độ trễ âm khi lấy thời gian broker trừ thời gian producer.
-- Event hiển thị sai ngày/giờ khi serialize local time không kèm múi giờ.
-- Thứ tự timestamp khác với thứ tự phát sinh hoặc thứ tự append thực tế.
+- Record `CreateTime` in the future relative to the broker.
+- Negative latency when subtracting producer time from broker time.
+- Events appearing on the wrong date/hour when local time is serialized without a time zone.
+- Timestamp ordering differing from actual occurrence or append order.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-1. Dùng UTC cho thời điểm tuyệt đối; serialize ISO-8601 có `Z` hoặc offset rõ ràng.
-2. Đặt tên trường theo nghĩa, ví dụ `occurredAt`, `sourceCreatedAt`, `receivedAt` và `processedAt`.
-3. Xác định rõ hệ thống nào là nguồn chuẩn của business event time.
-4. Kiểm tra timestamp thiếu, sai định dạng, ngoài miền hợp lệ hoặc ở tương lai quá xa.
-5. Đồng bộ đồng hồ producer, broker và consumer; theo dõi clock skew như một tín hiệu vận hành.
-6. Không suy ra thứ tự nghiệp vụ toàn cục chỉ từ timestamp hoặc offset của các partition khác nhau.
+1. Use UTC for absolute instants; serialize as ISO-8601 with `Z` or an explicit offset.
+2. Name fields semantically, such as `occurredAt`, `sourceCreatedAt`, `receivedAt`, and `processedAt`.
+3. Define clearly which system is the authoritative source for business event time.
+4. Validate missing, malformed, out-of-range, or far-future timestamps.
+5. Synchronize producer, broker, and consumer clocks; monitor clock skew as an operational signal.
+6. Never infer global business order solely from timestamps or offsets across different partitions.
 
-## 12. Chọn timestamp theo yêu cầu
+## 12. Choosing timestamps by requirement
 
-| Nhu cầu | Thiết kế gợi ý |
+| Need | Recommended design |
 |---|---|
-| Tính doanh thu theo ngày đơn hàng thực sự được tạo | Lưu `occurredAt` trong event; dùng nó làm event-time trong stream/table hoặc analytics |
-| Đo thời gian từ lúc Kafka nhận record | Dùng `LogAppendTime` hoặc một mốc ingest riêng được ghi nhận rõ ràng |
-| Phát lại dữ liệu lịch sử mà vẫn tính đúng cửa sổ nghiệp vụ | Bảo toàn business event time; cân nhắc `CreateTime` và extractor phù hợp |
-| Đo thời gian consumer xử lý | Ghi processing time ở consumer/observability; không dùng business event time thay thế |
-| So sánh các event của cùng một đơn hàng | Dùng key ổn định để vào cùng partition và dựa vào offset cho thứ tự log |
+| Calculate revenue by the day the order was actually created | Store `occurredAt` in the event; use it as event-time in streams/tables or analytics |
+| Measure time from when Kafka received the record | Use `LogAppendTime` or a clearly recorded ingest timestamp |
+| Replay historical data while still computing accurate business windows | Preserve business event time; consider `CreateTime` and an appropriate extractor |
+| Measure consumer processing duration | Record processing time at the consumer/observability layer; do not substitute business event time |
+| Compare events of the same order | Use a stable key to land in the same partition and rely on offset for log order |
 
-Một thiết kế thường dùng là giữ `occurredAt` trong payload như dữ liệu nghiệp vụ chuẩn, để Kafka record timestamp là `CreateTime` nếu cần event-time mặc định, hoặc `LogAppendTime` nếu cần mốc ingest do broker cấp. Consumer và Kafka Streams phải biết rõ đang sử dụng mốc nào.
+A common design is to keep `occurredAt` in the payload as the authoritative business data, and set the Kafka record timestamp to `CreateTime` if default event-time is desired, or `LogAppendTime` if a broker-issued ingest timestamp is needed. Consumers and Kafka Streams must know explicitly which reference is in use.
 
-## 13. Bài thực hành và tự kiểm tra
+## 13. Practice exercises and self-check
 
-### Thực hành A — Quan sát hai timestamp type
+### Practice A — Observing the two timestamp types
 
-1. Tạo topic `timestamp-lab` với ba partition và replication factor phù hợp môi trường lab.
-2. Đặt topic dùng `CreateTime`, gửi hai record: một record không chỉ định timestamp và một record có timestamp cũ hơn vài phút.
-3. Đọc bằng Java consumer, in `record.timestamp()` và `record.timestampType()`.
-4. Đổi topic sang `LogAppendTime`, gửi lại record có timestamp cũ.
-5. So sánh timestamp consumer đọc được và giải thích vì sao payload vẫn cần `occurredAt`.
+1. Create a topic `timestamp-lab` with three partitions and a replication factor suited for the lab environment.
+2. Configure the topic to use `CreateTime`, then send two records: one without specifying a timestamp and one with a timestamp several minutes in the past.
+3. Read with a Java consumer and print `record.timestamp()` and `record.timestampType()`.
+4. Switch the topic to `LogAppendTime` and resend the record with the old timestamp.
+5. Compare the timestamps read by the consumer and explain why the payload still needs `occurredAt`.
 
-### Thực hành B — Đo event-to-ingest và event-to-processing
+### Practice B — Measuring event-to-ingest and event-to-processing
 
-1. Tạo payload có `occurredAt` theo UTC.
-2. Producer đặt Kafka timestamp bằng `occurredAt` và gửi record.
-3. Consumer đọc `occurredAt`, Kafka timestamp và ghi `processedAt=Instant.now()`.
-4. Tính `eventToProcessing = processedAt - occurredAt`.
-5. Lặp lại với topic `LogAppendTime` và so sánh `appendToProcessing` với `eventToProcessing`.
-6. Thử gửi event có `occurredAt` cũ hơn hiện tại 10 phút và giải thích ảnh hưởng với event-time window.
+1. Create a payload with `occurredAt` in UTC.
+2. Have the producer set the Kafka timestamp equal to `occurredAt` and send the record.
+3. Have the consumer read `occurredAt`, the Kafka timestamp, and record `processedAt=Instant.now()`.
+4. Calculate `eventToProcessing = processedAt - occurredAt`.
+5. Repeat with a `LogAppendTime` topic and compare `appendToProcessing` against `eventToProcessing`.
+6. Try sending an event with `occurredAt` 10 minutes in the past and explain its effect on event-time windows.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Khi topic dùng `CreateTime`, điều gì quyết định giá trị `ConsumerRecord.timestamp()`?
-2. Vì sao `CreateTime` không mặc nhiên là business event time?
-3. Khi dùng `LogAppendTime`, Kafka timestamp thay đổi thế nào khi record được replay?
-4. Nếu cần tính số đơn hàng theo ngày phát sinh nghiệp vụ, nên dùng trường thời gian nào và vì sao?
-5. Kafka bảo đảm thứ tự theo timestamp hay theo offset? Phạm vi bảo đảm thứ tự là gì?
-6. Vì sao clock skew có thể tạo ra độ trễ âm?
-7. Khi Kafka Streams cần event time trong payload nhưng topic dùng `LogAppendTime`, cần cấu hình thành phần nào?
+1. When a topic uses `CreateTime`, what determines the value of `ConsumerRecord.timestamp()`?
+2. Why is `CreateTime` not by default the business event time?
+3. When using `LogAppendTime`, how does the Kafka timestamp change when a record is replayed?
+4. If you need to count orders by business occurrence date, which time field should be used and why?
+5. Does Kafka guarantee ordering by timestamp or by offset? What is the scope of that ordering guarantee?
+6. Why can clock skew produce negative latency?
+7. When Kafka Streams needs the event time from the payload while the topic uses `LogAppendTime`, which component must be configured?
 
-## Kết luận
+## Conclusion
 
-`CreateTime` giữ timestamp từ producer, `LogAppendTime` dùng thời điểm broker append, còn business event time và processing time là các khái niệm thuộc dữ liệu và vòng đời xử lý của ứng dụng. Hãy lưu thời điểm nghiệp vụ thành trường có tên rõ nghĩa trong event schema, chọn Kafka timestamp theo mục đích, và dùng offset/partition để hiểu thứ tự log. Thiết kế này giúp hệ thống xử lý được sự kiện đến trễ, replay và phân tích độ trễ mà không đánh đồng các mốc thời gian.
+`CreateTime` preserves the producer's timestamp, `LogAppendTime` uses the broker's append time, while business event time and processing time are concepts belonging to application data and processing lifecycle. Store business occurrence time in a clearly named field in the event schema, choose the Kafka timestamp type according to purpose, and use offset/partition to understand log order. This design enables your system to handle late events, replays, and latency analysis without conflating different time references.

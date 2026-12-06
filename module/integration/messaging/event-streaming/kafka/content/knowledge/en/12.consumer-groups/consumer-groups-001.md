@@ -1,25 +1,25 @@
-# group.id và sự độc lập giữa các nhóm đọc cùng topic
+# `group.id` and the Independence Between Groups Reading the Same Topic
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka consumer group cho phép nhiều consumer cùng chia nhau xử lý một luồng dữ liệu. Giá trị `group.id` xác định nhóm logic mà một consumer tham gia. Các consumer dùng cùng `group.id` phối hợp phân chia partition và chia sẻ tiến độ đọc; các consumer dùng `group.id` khác nhau hoạt động như những nhóm độc lập, mỗi nhóm có assignment và offset riêng.
+A Kafka consumer group allows multiple consumers to share the processing of a data stream. The `group.id` value identifies the logical group a consumer joins. Consumers using the same `group.id` coordinate partition assignment and share reading progress; consumers using different `group.id` values operate as independent groups, each with its own assignment and offsets.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của `group.id` trong consumer group.
-- Phân biệt nhiều consumer cùng group với nhiều group độc lập cùng đọc một topic.
-- Mô tả cách Kafka chia partition trong một group và cách mỗi group theo dõi offset riêng.
-- Hiểu vị trí lưu committed offset và ý nghĩa của commit offset.
-- Chọn `group.id` ổn định để ứng dụng tiếp tục từ tiến độ cũ sau restart.
-- Sử dụng `auto.offset.reset` đúng khi group chưa có offset hợp lệ.
-- Thiết kế nhiều luồng xử lý độc lập như nghiệp vụ, thông báo và phân tích cùng đọc một topic.
-- Nhận diện lỗi do dùng nhầm `group.id`, tạo group mới ngoài ý muốn hoặc để group lag vượt retention.
+- Explain the role of `group.id` in a consumer group.
+- Distinguish multiple consumers in the same group from multiple independent groups reading the same topic.
+- Describe how Kafka distributes partitions within a group and how each group tracks its own offsets.
+- Understand where committed offsets are stored and the meaning of committing an offset.
+- Choose a stable `group.id` so an application resumes from its previous progress after a restart.
+- Use `auto.offset.reset` properly when a group does not yet have a valid offset.
+- Design multiple independent processing pipelines—such as business projection, notifications, and analytics—reading the same topic.
+- Identify issues caused by using the wrong `group.id`, unintentionally creating new groups, or letting group lag exceed retention.
 
-## 1. `group.id` là gì?
+## 1. What Is `group.id`?
 
-### 1.1. Định danh một nhóm xử lý logic
+### 1.1. Identifying a Logical Processing Group
 
-`group.id` là cấu hình định danh consumer group. Các consumer có cùng giá trị `group.id` tham gia cùng một nhóm logic và được Kafka phối hợp phân công partition. Ví dụ:
+`group.id` is the configuration property that identifies a consumer group. Consumers with the same `group.id` value join the same logical group and have partitions assigned to them by Kafka. For example:
 
 ```properties
 bootstrap.servers=localhost:9092
@@ -28,35 +28,35 @@ key.deserializer=org.apache.kafka.common.serialization.StringDeserializer
 value.deserializer=org.apache.kafka.common.serialization.StringDeserializer
 ```
 
-Trong ví dụ, `order-projection` là tên nhóm xử lý. Khi chạy thêm một instance khác với cùng `group.id`, instance đó gia nhập nhóm đang tồn tại và có thể nhận một phần partition từ các member khác.
+In this example, `order-projection` is the name of the processing group. When another instance starts with the same `group.id`, that instance joins the existing group and can take over a subset of partitions from other members.
 
-`group.id` không phải tên consumer instance, tên topic hay mã định danh của một message. Nó đại diện cho một subscription logic có tiến độ đọc riêng. Tên group nên ổn định trong suốt vòng đời của cùng một ứng dụng xử lý, trừ khi chủ động muốn bắt đầu một tiến độ tiêu thụ độc lập.
+`group.id` is not a consumer instance name, a topic name, or a message identifier. It represents a logical subscription with its own reading progress. The group name should remain stable throughout the lifecycle of the same processing application, unless you intentionally want to start an independent consumption progress.
 
-### 1.2. Vì sao Kafka cần group ID?
+### 1.2. Why Does Kafka Need a Group ID?
 
-Kafka cần biết consumer nào đang phối hợp với consumer nào để:
+Kafka needs to know which consumers are coordinating with one another in order to:
 
-- Chia partition giữa các member trong cùng nhóm.
-- Theo dõi member tham gia, rời đi hoặc mất kết nối.
-- Điều phối rebalance khi membership hoặc subscription thay đổi.
-- Lưu và khôi phục committed offset của nhóm theo từng topic-partition.
-- Theo dõi tiến độ và consumer lag của từng nhóm.
+- Distribute partitions among members of the same group.
+- Track members joining, leaving, or losing connectivity.
+- Coordinate rebalances when membership or subscriptions change.
+- Store and restore the group's committed offsets per topic-partition.
+- Monitor the progress and consumer lag of each group.
 
-Group coordinator quản lý hoạt động của group. Mỗi group có một coordinator phụ trách điều phối membership và offset commit. Các consumer trong group cần dùng cùng `group.id` để tham gia cùng cơ chế này.
+The group coordinator manages group operations. Each group has a coordinator responsible for coordinating membership and offset commits. Consumers in the group must use the same `group.id` to participate in this mechanism.
 
-### 1.3. `group.id` phải được cấu hình nhất quán
+### 1.3. `group.id` Must Be Configured Consistently
 
-Nếu hai instance của cùng một ứng dụng cần chia tải, chúng phải dùng cùng giá trị `group.id`. Nếu vô tình cấu hình khác nhau, Kafka xem chúng là hai group riêng biệt; cả hai có thể đọc lại toàn bộ partition của topic và xử lý trùng ở cấp nghiệp vụ.
+If two instances of the same application need to share load, they must use the same `group.id` value. If they are accidentally configured differently, Kafka treats them as two separate groups; both may read all partitions of the topic and cause duplicate business-level processing.
 
-Ngược lại, nếu hai ứng dụng cần nhận toàn bộ event độc lập nhưng dùng chung `group.id`, chúng sẽ chia partition cho nhau. Mỗi ứng dụng chỉ nhận một phần luồng dữ liệu thay vì cả hai đều nhận toàn bộ.
+Conversely, if two applications need to receive all events independently but share the same `group.id`, they will split the partitions between them. Each application will receive only part of the data stream instead of both receiving everything.
 
-## 2. Cùng `group.id`: chia partition và chia tải
+## 2. Same `group.id`: Partition Sharing and Load Balancing
 
-### 2.1. Các member cùng group không broadcast mỗi record cho nhau
+### 2.1. Members of the Same Group Do Not Broadcast Every Record to Each Other
 
-Khi nhiều consumer cùng đăng ký một topic và dùng cùng `group.id`, Kafka phân chia partition giữa các member. Tại một thời điểm, một partition được gán cho tối đa một member trong group. Vì vậy, các member cùng group chia nhau công việc; mỗi member không nhận bản sao của mọi record từ tất cả partition.
+When multiple consumers subscribe to a topic using the same `group.id`, Kafka divides the partitions among the members. At any given time, a partition is assigned to at most one member in the group. Therefore, members in the same group share the work; each member does not receive a copy of every record from all partitions.
 
-Ví dụ topic `orders` có sáu partition và group `order-service` có ba consumer:
+For example, topic `orders` has six partitions and group `order-service` has three consumers:
 
 ```text
 Topic: orders
@@ -68,47 +68,47 @@ Topic: orders
 Group ID: order-service
 ```
 
-Assignment trên chỉ là ví dụ. Partition assignor có thể tạo cách phân phối khác. Điều quan trọng là mỗi partition chỉ được giao cho một member trong group tại một thời điểm, còn các partition khác nhau có thể được xử lý song song.
+The assignment above is just an example. A partition assignor may produce a different distribution. What matters is that each partition is assigned to only one member in the group at a time, while different partitions can be processed in parallel.
 
-### 2.2. Số consumer không đồng nghĩa với mức song song vô hạn
+### 2.2. More Consumers Does Not Mean Infinite Parallelism
 
-Mức song song tối đa ở tầng consumer group bị giới hạn bởi số partition có thể được gán. Ví dụ topic có ba partition:
+Maximum parallelism at the consumer group layer is bounded by the number of assignable partitions. For example, a topic with three partitions:
 
-| Số consumer trong cùng group | Kết quả thường thấy |
+| Consumers in the same group | Typical outcome |
 |---:|---|
-| 1 | Một consumer nhận cả ba partition |
-| 2 | Hai consumer chia nhau ba partition |
-| 3 | Mỗi consumer có thể nhận một partition |
-| 5 | Tối đa ba consumer nhận partition; ít nhất hai consumer không có partition |
+| 1 | One consumer receives all three partitions |
+| 2 | Two consumers split the three partitions |
+| 3 | Each consumer can receive one partition |
+| 5 | At most three consumers receive partitions; at least two consumers have no partitions |
 
-Thêm consumer vượt số partition không làm một partition được nhiều member cùng group xử lý song song. Nếu cần tăng mức song song, cần xem xét số partition, năng lực xử lý mỗi partition và yêu cầu ordering trước khi thay đổi topology.
+Adding consumers beyond the partition count does not allow a single partition to be processed in parallel by multiple members of the same group. If higher parallelism is needed, consider the partition count, per-partition processing capacity, and ordering requirements before changing the topology.
 
-### 2.3. Scale out bằng cách giữ nguyên group ID
+### 2.3. Scaling Out by Keeping the Same Group ID
 
-Khi triển khai thêm instance của cùng một service, giữ nguyên `group.id` để instance mới tham gia nhóm hiện tại:
+When deploying additional instances of the same service, keep the same `group.id` so the new instances join the existing group:
 
 ```text
-Trước khi scale:
+Before scaling:
   group.id = order-projection
   Consumer A -> P0, P1, P2, P3
 
-Sau khi scale:
+After scaling:
   group.id = order-projection
   Consumer A -> P0, P1
   Consumer B -> P2, P3
 ```
 
-Kafka có thể thực hiện rebalance để chuyển assignment. Trong thời gian rebalance, một số partition có thể tạm dừng tiêu thụ. Ứng dụng cần xử lý offset, công việc đang dang dở và side effect idempotent để tránh bỏ sót hoặc xử lý trùng.
+Kafka may perform a rebalance to transfer assignments. During a rebalance, consumption on some partitions may pause temporarily. The application must handle offsets, in-flight work, and idempotent side effects to avoid missing or duplicating processing.
 
-Nếu mỗi instance dùng một `group.id` khác nhau, chúng không scale out theo cách chia tải. Thay vào đó, mỗi instance tạo một group độc lập và có thể đọc toàn bộ topic.
+If each instance uses a different `group.id`, they do not scale out by sharing load. Instead, each instance creates an independent group and may read the entire topic.
 
-## 3. Group ID khác nhau: mỗi nhóm đọc độc lập
+## 3. Different Group IDs: Each Group Reads Independently
 
-### 3.1. Một topic có thể phục vụ nhiều ứng dụng
+### 3.1. One Topic Can Serve Multiple Applications
 
-Kafka lưu record trong topic. Nhiều consumer group có thể đọc cùng topic độc lập mà không cần producer gửi thêm một bản copy cho mỗi ứng dụng.
+Kafka stores records in a topic. Multiple consumer groups can read the same topic independently without requiring the producer to send an extra copy for each application.
 
-Ví dụ topic `orders` được ba ứng dụng sử dụng:
+For example, topic `orders` is consumed by three applications:
 
 ```text
                          Topic: orders
@@ -121,50 +121,50 @@ Ví dụ topic `orders` được ba ứng dụng sử dụng:
   group.id=order-service   group.id=notification group.id=analytics
           |                         |              |
           v                         v              v
-  Cập nhật đơn hàng        Gửi email/push        Tổng hợp báo cáo
+  Update orders            Send email/push       Aggregate reports
 ```
 
-Mỗi group có thể đọc toàn bộ partition của topic theo assignment nội bộ của chính group đó. Các group không chia partition với nhau. Group `order-service` đọc record không làm group `notification` mất quyền đọc record đó.
+Each group can read all partitions of the topic according to its own internal assignment. Groups do not share partitions with one another. Group `order-service` reading a record does not revoke group `notification`'s ability to read that record.
 
-### 3.2. Mỗi group có offset riêng
+### 3.2. Each Group Has Its Own Offsets
 
-Committed offset được theo dõi theo tổ hợp group, topic và partition. Có thể hình dung khóa logic như sau:
+Committed offsets are tracked per combination of group, topic, and partition. You can picture the logical key as follows:
 
 ```text
 (group.id, topic, partition) -> committed offset
 ```
 
-Ví dụ cùng topic `orders`, partition 0:
+For example, on the same topic `orders`, partition 0:
 
-| Consumer group | Committed offset của P0 | Ý nghĩa |
+| Consumer group | Committed offset of P0 | Meaning |
 |---|---:|---|
-| `order-service` | 120 | Nhóm xử lý đơn hàng đã commit vị trí kế tiếp là 120 |
-| `notification` | 95 | Nhóm thông báo đang ở tiến độ riêng |
-| `analytics` | 180 | Nhóm phân tích đã đọc xa hơn hai nhóm còn lại |
+| `order-service` | 120 | The order processing group has committed next position 120 |
+| `notification` | 95 | The notification group is at its own progress |
+| `analytics` | 180 | The analytics group has read further ahead than the other two groups |
 
-Các con số chỉ minh họa. Việc một group commit offset 180 không thay đổi offset 120 của group khác. Một group có thể đang đọc nhanh, một group khác có thể lag, và group thứ ba có thể tạm dừng mà không làm thay đổi tiến độ của các group còn lại.
+These numbers are illustrative only. One group committing offset 180 does not alter another group's offset of 120. One group can be reading quickly, another can be lagging, and a third can be paused without affecting the progress of the remaining groups.
 
-### 3.3. Độc lập về tiến độ, dùng chung dữ liệu topic
+### 3.3. Independent Progress, Shared Topic Data
 
-Consumer group độc lập về assignment và offset, nhưng không có một bản sao vật lý riêng của topic cho từng group. Các group đọc cùng log dữ liệu do broker lưu trữ.
+Consumer groups are independent in assignment and offsets, but there is no separate physical copy of the topic per group. All groups read from the same data log stored by the brokers.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-- Tạo thêm consumer group không yêu cầu producer nhân bản record thành nhiều topic chỉ để phục vụ từng ứng dụng.
-- Retention của topic vẫn áp dụng chung. Nếu segment bị xóa, mọi group chưa đọc đến dữ liệu đó đều không thể lấy lại record đã bị xóa từ topic.
+- Creating an additional consumer group does not require the producer to duplicate records into multiple topics just to serve each application.
+- Topic retention still applies globally. If a segment is deleted, any group that has not yet read that data can no longer retrieve the deleted records from the topic.
 
-Do đó, group độc lập không có nghĩa dữ liệu được giữ riêng hoặc vô thời hạn cho từng ứng dụng. Thời gian retention cần đủ cho group chậm nhất và yêu cầu replay của hệ thống.
+Therefore, independent groups do not mean data is retained separately or indefinitely for each application. The retention period must be long enough for the slowest group and the system's replay requirements.
 
-## 4. Ví dụ: hai ứng dụng cùng đọc topic `orders`
+## 4. Example: Two Applications Reading the `orders` Topic
 
-Giả sử hệ thống bán hàng có hai nhu cầu:
+Suppose a sales system has two requirements:
 
-- `order-projection` cập nhật trạng thái đơn hàng trong database nghiệp vụ.
-- `order-analytics` đọc event để tổng hợp báo cáo.
+- `order-projection` updates order status in the operational database.
+- `order-analytics` reads events to aggregate reports.
 
-Hai ứng dụng cần nhận đầy đủ sự kiện độc lập, nên cấu hình hai group ID khác nhau.
+Both applications need to receive all events independently, so they are configured with two different group IDs.
 
-### 4.1. Cấu hình group nghiệp vụ
+### 4.1. Business Group Configuration
 
 ```java
 Properties orderProps = new Properties();
@@ -177,7 +177,7 @@ orderProps.put("value.deserializer",
 orderProps.put("enable.auto.commit", "false");
 ```
 
-### 4.2. Cấu hình group phân tích
+### 4.2. Analytics Group Configuration
 
 ```java
 Properties analyticsProps = new Properties();
@@ -190,9 +190,9 @@ analyticsProps.put("value.deserializer",
 analyticsProps.put("enable.auto.commit", "false");
 ```
 
-Hai cấu hình có cùng bootstrap server và topic nhưng `group.id` khác nhau. Mỗi ứng dụng sẽ tham gia một consumer group riêng, nhận assignment riêng và commit offset riêng.
+Both configurations share the same bootstrap server and topic, but have different `group.id` values. Each application joins a separate consumer group, receives its own assignment, and commits its own offsets.
 
-### 4.3. Tạo consumer và đăng ký topic
+### 4.3. Creating Consumers and Subscribing to the Topic
 
 ```java
 KafkaConsumer<String, String> orderConsumer =
@@ -204,11 +204,11 @@ KafkaConsumer<String, String> analyticsConsumer =
 analyticsConsumer.subscribe(List.of("orders"));
 ```
 
-Trong ứng dụng thực tế, hai consumer thường chạy trong hai service/process riêng. Nếu chạy trong cùng process để demo, mỗi consumer cần thread sở hữu riêng vì `KafkaConsumer` không thread-safe cho các thao tác thông thường.
+In real-world applications, the two consumers typically run in separate services/processes. If run in the same process for a demo, each consumer needs its own dedicated thread because `KafkaConsumer` is not thread-safe for normal operations.
 
-### 4.4. Kết quả mong đợi
+### 4.4. Expected Result
 
-Nếu topic có record A, B, C, cả hai group đều có thể đọc A, B, C theo thứ tự offset trong từng partition:
+If the topic contains records A, B, C, both groups can read A, B, C in offset order within each partition:
 
 ```text
 Producer -> orders: A, B, C
@@ -220,29 +220,29 @@ Producer -> orders: A, B, C
        A, B, C          A, B, C
 ```
 
-Nếu `order-projection` đã commit qua C còn `order-analytics` mới commit qua A, hai group vẫn độc lập. Group analytics tiếp tục từ tiến độ của chính nó.
+If `order-projection` has committed past C while `order-analytics` has only committed past A, the two groups remain independent. The analytics group continues from its own progress.
 
-## 5. Offset được lưu và khôi phục theo group
+## 5. How Offsets Are Stored and Restored per Group
 
-### 5.1. Offset là vị trí đọc, không phải bản sao dữ liệu
+### 5.1. An Offset Is a Read Position, Not a Data Copy
 
-Consumer group lưu committed offset để ghi nhớ vị trí tiếp theo cần đọc cho mỗi partition. Offset commit thường biểu thị **offset kế tiếp cần đọc**, không phải số thứ tự nghiệp vụ và cũng không phải bản sao của record.
+A consumer group stores committed offsets to remember the next position to read for each partition. A committed offset typically represents the **next offset to read**, not a business sequence number and not a copy of the record.
 
-Ví dụ consumer đã xử lý record offset 41 thành công và commit offset 42. Khi consumer khởi động lại, group có thể tiếp tục đọc từ offset 42 nếu offset đó vẫn hợp lệ và còn trong log.
+For example, a consumer successfully processes the record at offset 41 and commits offset 42. When the consumer restarts, the group can resume reading from offset 42 if that offset is still valid and present in the log.
 
 ### 5.2. `__consumer_offsets`
 
-Kafka lưu thông tin offset và metadata consumer group trong internal topic `__consumer_offsets`. Topic nội bộ này được Kafka quản lý, phân partition và replication theo cấu hình cluster.
+Kafka stores offset information and consumer group metadata in the internal topic `__consumer_offsets`. This internal topic is managed, partitioned, and replicated by Kafka according to cluster configuration.
 
-Một commit offset gắn với group ID, topic và partition. Vì vậy, hai group khác nhau có thể lưu hai tiến độ khác nhau cho cùng một topic-partition.
+An offset commit is bound to a group ID, topic, and partition. Therefore, two different groups can store two different reading positions for the same topic-partition.
 
-Không nên thao tác trực tiếp với `__consumer_offsets` như một topic nghiệp vụ. Hãy dùng consumer API hoặc công cụ quản trị Kafka để xem và điều chỉnh group offset.
+Do not interact directly with `__consumer_offsets` as a business topic. Use the consumer API or Kafka administrative tools to inspect and adjust group offsets.
 
-### 5.3. Commit offset tự động và thủ công
+### 5.3. Automatic and Manual Offset Commits
 
-Với `enable.auto.commit=true`, consumer có thể tự commit offset theo chu kỳ `auto.commit.interval.ms`. Cách này đơn giản nhưng ứng dụng cần hiểu thời điểm commit có thể không trùng chính xác với thời điểm side effect nghiệp vụ đã hoàn tất.
+With `enable.auto.commit=true`, the consumer can automatically commit offsets periodically at `auto.commit.interval.ms`. This is simple, but the application must understand that the commit time may not align exactly with when business side effects have completed.
 
-Với `enable.auto.commit=false`, ứng dụng chủ động commit:
+With `enable.auto.commit=false`, the application commits explicitly:
 
 ```java
 Properties props = new Properties();
@@ -251,49 +251,49 @@ props.put("group.id", "order-projection");
 props.put("enable.auto.commit", "false");
 ```
 
-Sau khi xử lý record thành công, ứng dụng có thể gọi `commitSync()` hoặc `commitAsync()` theo chiến lược phù hợp. Nếu xử lý batch hoặc xử lý song song, chỉ commit qua vị trí liên tục đã hoàn tất; commit vượt qua record còn dang dở có thể khiến record đó bị bỏ qua sau restart.
+After processing records successfully, the application can call `commitSync()` or `commitAsync()` according to the appropriate strategy. When processing batches or processing in parallel, only commit past the contiguous completed position; committing past an in-flight record may cause that record to be skipped after a restart.
 
-Commit offset không xóa record khỏi topic và không ảnh hưởng tiến độ của group khác.
+Committing an offset does not delete records from the topic and does not affect the progress of other groups.
 
-## 6. Điều gì xảy ra khi đổi `group.id`?
+## 6. What Happens When Changing `group.id`?
 
-### 6.1. Group ID mới tạo một tiến độ độc lập
+### 6.1. A New Group ID Creates an Independent Progress
 
-Giả sử ứng dụng đang dùng:
+Suppose the application is currently using:
 
 ```properties
 group.id=order-projection
 ```
 
-Sau đó đổi thành:
+And then changes it to:
 
 ```properties
 group.id=order-projection-v2
 ```
 
-Kafka xem đây là group khác. Group mới không tự động kế thừa committed offset của `order-projection`. Nếu chưa có committed offset hợp lệ, consumer áp dụng `auto.offset.reset` để chọn vị trí bắt đầu.
+Kafka treats this as a different group. The new group does not automatically inherit the committed offsets of `order-projection`. If there is no valid committed offset yet, the consumer applies `auto.offset.reset` to choose the starting position.
 
-Điều này có thể hữu ích khi:
+This can be useful when you want to:
 
-- Muốn chạy một pipeline mới từ đầu để dựng lại projection.
-- Muốn kiểm tra một consumer mới mà không ảnh hưởng tiến độ group hiện tại.
-- Muốn tách một ứng dụng thành một luồng xử lý độc lập.
+- Run a new pipeline from the beginning to rebuild a projection.
+- Test a new consumer without affecting the current group's progress.
+- Split an application into an independent processing stream.
 
-Nhưng đổi group ID ngoài ý muốn có thể làm consumer đọc lại toàn bộ dữ liệu hoặc bắt đầu ở cuối log, tùy `auto.offset.reset`.
+However, unintentionally changing the group ID can cause the consumer to re-read all data or start at the end of the log, depending on `auto.offset.reset`.
 
-### 6.2. Giữ group ID khi restart cùng ứng dụng
+### 6.2. Keep the Group ID Across Restarts of the Same Application
 
-Nếu ứng dụng được khởi động lại và vẫn dùng cùng `group.id`, nó có thể tiếp tục từ committed offset đã lưu, miễn là offset còn hợp lệ và dữ liệu tương ứng vẫn tồn tại trong retention.
+If the application restarts and continues using the same `group.id`, it can resume from its saved committed offsets, provided the offsets remain valid and the corresponding data still exists within retention.
 
-Nếu mỗi lần deploy lại sinh một `group.id` ngẫu nhiên, Kafka sẽ thấy các group mới. Các group cũ có thể còn metadata/offset đến khi hết thời gian retention của group; số group không cần thiết có thể tăng và làm việc quản trị khó hơn.
+If every deployment generates a random `group.id`, Kafka sees new groups each time. Old groups may retain metadata/offsets until group retention expires; unnecessary groups can accumulate and complicate administration.
 
-Quy tắc thực hành: cùng một subscription logic cần tiếp tục tiến độ thì giữ group ID ổn định; một subscription logic độc lập cần tiến độ riêng thì dùng group ID khác.
+Rule of thumb: for the same logical subscription that needs to continue its progress, keep the group ID stable; for an independent logical subscription that needs its own progress, use a different group ID.
 
-### 6.3. Không dùng group ID của môi trường khác
+### 6.3. Do Not Reuse a Group ID from Another Environment
 
-Nếu staging và production vô tình dùng cùng `group.id` và cùng Kafka cluster, consumer ở hai môi trường có thể tham gia cùng group và chia partition cho nhau. Điều này khiến một môi trường nhận thiếu dữ liệu và có thể tạo rebalance ngoài dự kiến.
+If staging and production accidentally use the same `group.id` against the same Kafka cluster, consumers in both environments can join the same group and split partitions between them. This causes one environment to miss data and can trigger unexpected rebalances.
 
-Nên đưa môi trường vào tên group, ví dụ:
+Include the environment in the group name, for example:
 
 ```text
 dev.order-projection
@@ -301,66 +301,66 @@ staging.order-projection
 prod.order-projection
 ```
 
-Nếu mỗi môi trường dùng cluster riêng, việc thêm environment vào tên vẫn giúp log, metric và ACL dễ đọc hơn.
+Even if each environment uses a separate cluster, including the environment in the name still makes logs, metrics, and ACLs easier to read.
 
-## 7. `auto.offset.reset` khi group chưa có offset hợp lệ
+## 7. `auto.offset.reset` When a Group Has No Valid Offset
 
-Khi group mới chưa có committed offset cho partition, hoặc committed offset không còn hợp lệ vì nằm ngoài log hiện tại, consumer cần chính sách xác định vị trí bắt đầu. `auto.offset.reset` điều khiển trường hợp này.
+When a new group does not yet have a committed offset for a partition, or the committed offset is no longer valid because it falls outside the current log, the consumer needs a policy to determine where to start. `auto.offset.reset` controls this case.
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `earliest` | Đọc từ offset sớm nhất còn tồn tại trong log |
-| `latest` | Bắt đầu từ cuối log hiện tại, bỏ qua record cũ hơn vị trí bắt đầu |
-| `none` | Ném lỗi nếu không có offset hợp lệ thay vì tự chọn vị trí |
+| `earliest` | Read from the earliest offset still available in the log |
+| `latest` | Start from the current end of the log, skipping records older than the start position |
+| `none` | Throw an error if no valid offset exists instead of automatically choosing a position |
 
-Ví dụ:
+Example:
 
 ```java
 props.put("auto.offset.reset", "earliest");
 ```
 
-`auto.offset.reset` không được áp dụng mỗi lần consumer restart nếu group đã có committed offset hợp lệ. Nó chỉ được dùng khi không có offset hợp lệ để tiếp tục.
+`auto.offset.reset` is not applied on every consumer restart if the group already has valid committed offsets. It is only used when there is no valid offset to resume from.
 
-Chọn chính sách theo mục đích:
+Choose the policy based on your goal:
 
-- Consumer dựng lại trạng thái hoặc cần xử lý lịch sử còn giữ: cân nhắc `earliest`.
-- Consumer chỉ quan tâm event mới kể từ lúc bắt đầu và chấp nhận bỏ dữ liệu cũ: cân nhắc `latest`.
-- Hệ thống cần operator quyết định rõ ràng khi thiếu offset: dùng `none` và xử lý lỗi có chủ đích.
+- Consumers rebuilding state or needing to process retained history: consider `earliest`.
+- Consumers only interested in new events from startup and able to skip older data: consider `latest`.
+- Systems requiring operators to make an explicit decision when offsets are missing: use `none` and handle the error intentionally.
 
-Không chọn `latest` chỉ để tránh lỗi offset nếu nghiệp vụ không chấp nhận bỏ qua record đã có trong topic.
+Do not choose `latest` merely to avoid offset errors if the business logic cannot afford to skip records already present in the topic.
 
-## 8. Mô hình sử dụng consumer group trong hệ thống thực tế
+## 8. Consumer Group Usage Patterns in Production Systems
 
-### 8.1. Một ứng dụng, nhiều instance, một group
+### 8.1. One Application, Multiple Instances, One Group
 
-Ví dụ service `inventory-projection` chạy bốn instance để xử lý event kho. Cả bốn instance dùng cùng `group.id=inventory-projection`. Kafka chia partition cho bốn instance; khi một instance dừng, group rebalance và các member còn lại có thể nhận partition của instance đó.
+For example, the `inventory-projection` service runs four instances to process inventory events. All four instances use the same `group.id=inventory-projection`. Kafka distributes partitions across the four instances; if one instance stops, the group rebalances and remaining members can take over its partitions.
 
-Mô hình này phù hợp khi các instance là bản sao của cùng một logic xử lý và chia tải cho nhau.
+This pattern fits when instances are replicas of the same processing logic sharing the load.
 
-### 8.2. Nhiều ứng dụng, nhiều group
+### 8.2. Multiple Applications, Multiple Groups
 
-Ví dụ topic `payments` được dùng bởi:
+For example, topic `payments` is consumed by:
 
-| Ứng dụng | Group ID | Mục đích |
+| Application | Group ID | Purpose |
 |---|---|---|
-| Payment projection | `payment-projection` | Cập nhật trạng thái thanh toán |
-| Fraud detection | `fraud-detection` | Phân tích giao dịch đáng ngờ |
-| Notification | `payment-notification` | Gửi thông báo cho khách hàng |
-| Data warehouse | `payment-warehouse` | Đưa dữ liệu sang hệ thống phân tích |
+| Payment projection | `payment-projection` | Update payment status |
+| Fraud detection | `fraud-detection` | Analyze suspicious transactions |
+| Notification | `payment-notification` | Send notifications to customers |
+| Data warehouse | `payment-warehouse` | Load data into the analytics system |
 
-Mỗi ứng dụng có thể scale số consumer riêng mà không thay đổi offset của group khác. Một ứng dụng lag không làm ứng dụng khác bị chậm do chia partition; tuy nhiên, các ứng dụng vẫn dùng chung tài nguyên broker, network, disk và retention của topic.
+Each application can scale its consumer count independently without altering other groups' offsets. One lagging application does not slow down another through partition sharing; however, all applications still share broker resources, network, disk, and topic retention.
 
-### 8.3. Một ứng dụng có thể có nhiều group
+### 8.3. One Application Can Have Multiple Groups
 
-Một service cũng có thể chạy hai luồng xử lý độc lập trên cùng topic, ví dụ một luồng dựng projection hiện tại và một luồng kiểm tra dữ liệu. Khi hai luồng cần tiến độ riêng, chúng dùng hai consumer group khác nhau.
+A service can also run two independent processing streams on the same topic—for example, one stream building the current projection and another auditing data. When two streams need independent progress, they use two different consumer groups.
 
-Nếu hai consumer chỉ là các instance thay thế nhau để chia tải cho cùng một logic, chúng nên dùng chung một group. Không tạo group mới cho mỗi thread nếu mục tiêu là tăng throughput của một pipeline duy nhất.
+If two consumers are merely interchangeable instances sharing load for the same logic, they should share a single group. Do not create a new group for each thread if the goal is to increase throughput of a single pipeline.
 
-## 9. Đặt tên và quản lý group ID
+## 9. Naming and Managing Group IDs
 
-### 9.1. Quy ước tên
+### 9.1. Naming Conventions
 
-Group ID nên giúp nhận diện môi trường, service và mục đích xử lý. Ví dụ:
+A group ID should help identify the environment, service, and processing purpose. For example:
 
 ```text
 <environment>.<service>.<purpose>
@@ -371,36 +371,36 @@ prod.payment-service.fraud-detection
 staging.order-service.projection
 ```
 
-Quy ước có thể khác giữa tổ chức, nhưng cần:
+Conventions may vary across organizations, but a group ID should:
 
-- Ổn định qua các lần restart và deploy của cùng pipeline.
-- Phân biệt các ứng dụng cần đọc độc lập.
-- Phân biệt các môi trường nếu chúng cùng cluster.
-- Tránh tên ngẫu nhiên hoặc tên gắn với một pod/instance khi muốn các instance chia tải.
-- Có owner và mục đích rõ ràng để quản lý ACL, metric và vòng đời group.
+- Remain stable across restarts and deployments of the same pipeline.
+- Distinguish applications that must read independently.
+- Distinguish environments if they share a cluster.
+- Avoid random names or names tied to a single pod/instance when instances are meant to share load.
+- Have a clear owner and purpose to manage ACLs, metrics, and group lifecycle.
 
-### 9.2. Group ID và quyền truy cập
+### 9.2. Group IDs and Access Control
 
-Kafka authorization có thể kiểm soát quyền trên topic và consumer group. Một principal đọc topic thường cần quyền phù hợp trên topic và quyền sử dụng group tương ứng. Khi đổi `group.id`, ứng dụng có thể cần ACL cho group mới.
+Kafka authorization can control permissions on topics and consumer groups. A principal reading a topic typically needs appropriate permissions on the topic and permission to use the corresponding group. When changing `group.id`, the application may need ACLs for the new group.
 
-Không nên cấp quyền group rộng hơn mức cần thiết. Nếu một ứng dụng dùng group ID khác mà bị lỗi authorization, hãy kiểm tra ACL của group cùng ACL topic thay vì đổi sang group ID của ứng dụng khác.
+Do not grant broader group permissions than necessary. If an application using a different group ID hits an authorization error, check the group ACL alongside the topic ACL instead of switching to another application's group ID.
 
-### 9.3. Group cũ và offset không còn dùng
+### 9.3. Old Groups and Unused Offsets
 
-Khi pipeline ngừng hoạt động hoặc đổi group ID, metadata group cũ có thể vẫn tồn tại một thời gian. Kafka có chính sách retention cho committed offset của group không hoạt động; thời gian cụ thể phụ thuộc cấu hình broker và phiên bản.
+When a pipeline stops running or changes its group ID, old group metadata may persist for some time. Kafka has a retention policy for committed offsets of inactive groups; the exact duration depends on broker configuration and version.
 
-Trước khi xóa hoặc reset offset của group, xác nhận:
+Before deleting or resetting a group's offsets, confirm that:
 
-- Không còn consumer instance đang sử dụng group.
-- Không có quy trình replay hoặc khôi phục đang phụ thuộc offset hiện tại.
-- Owner của ứng dụng đã đồng ý thay đổi tiến độ.
-- Đã ghi nhận offset hiện tại nếu cần khả năng rollback hoặc điều tra.
+- No consumer instances are still using the group.
+- No replay or recovery procedure depends on the current offsets.
+- The application owner has approved changing the progress.
+- Current offsets have been recorded in case rollback or investigation is needed.
 
-## 10. Quan sát và quản trị consumer group
+## 10. Observing and Administering Consumer Groups
 
-### 10.1. Liệt kê group
+### 10.1. Listing Groups
 
-Dùng Kafka CLI để xem các group trong cluster:
+Use the Kafka CLI to list groups in the cluster:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -408,7 +408,7 @@ kafka-consumer-groups.sh \
   --list
 ```
 
-### 10.2. Xem trạng thái và lag của một group
+### 10.2. Inspecting the Status and Lag of a Group
 
 ```bash
 kafka-consumer-groups.sh \
@@ -417,19 +417,19 @@ kafka-consumer-groups.sh \
   --group order-projection
 ```
 
-Kết quả thường có topic, partition, current offset, log end offset, lag và member/host/client tùy phiên bản, trạng thái group và cách gọi lệnh.
+The output typically includes topic, partition, current offset, log end offset, lag, and member/host/client depending on the version, group state, and command invocation.
 
-### 10.3. So sánh hai group trên cùng topic
+### 10.3. Comparing Two Groups on the Same Topic
 
-Chạy `--describe` cho từng group để so sánh tiến độ. Nếu `order-projection` lag 0 nhưng `order-analytics` lag 50.000, hai group vẫn hoạt động độc lập; cần điều tra năng lực xử lý của analytics thay vì thay offset của order projection.
+Run `--describe` for each group to compare progress. If `order-projection` has 0 lag while `order-analytics` has 50,000 lag, the two groups are still operating independently; investigate the analytics processing capacity rather than changing the order projection's offsets.
 
-Consumer lag là tín hiệu về khoảng cách giữa tiến độ group và log end offset, không tự nó cho biết nguyên nhân. Cần xem thêm tốc độ produce, tốc độ xử lý, rebalance, lỗi deserializer, thời gian xử lý nghiệp vụ và retention còn lại.
+Consumer lag indicates the gap between a group's progress and the log end offset, without by itself explaining the root cause. Also check produce rate, processing rate, rebalances, deserializer errors, business processing time, and remaining retention.
 
-### 10.4. Reset offset có phạm vi group
+### 10.4. Group-Scoped Offset Resets
 
-Kafka CLI hỗ trợ reset offset cho một group, nhưng thao tác này ảnh hưởng tiến độ của group được chỉ định. Không nhầm reset offset của một group với việc xóa record khỏi topic.
+The Kafka CLI supports resetting offsets for a group, and this operation affects the progress of the specified group. Do not confuse resetting a group's offsets with deleting records from a topic.
 
-Ví dụ xem kế hoạch reset về đầu log (cần dừng consumer group theo yêu cầu của công cụ/phiên bản trước khi thực hiện):
+For example, previewing a reset plan to the beginning of the log (stop the consumer group as required by the tool/version before executing):
 
 ```bash
 kafka-consumer-groups.sh \
@@ -441,53 +441,53 @@ kafka-consumer-groups.sh \
   --dry-run
 ```
 
-Chỉ bỏ `--dry-run` sau khi đã kiểm tra topic/partition và xác nhận tác động. Reset group `order-analytics` không đổi committed offset của `order-projection`, nhưng có thể làm analytics đọc lại nhiều record và lặp side effect nếu ứng dụng không idempotent.
+Only remove `--dry-run` after verifying the topic/partitions and confirming the impact. Resetting the `order-analytics` group does not change the committed offsets of `order-projection`, but it can cause analytics to re-read many records and repeat side effects if the application is not idempotent.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi/anti-pattern | Nguyên nhân | Cách xử lý |
+| Mistake / Anti-pattern | Cause | Solution |
 |---|---|---|
-| Mỗi instance tạo một `group.id` khác nhau dù cùng xử lý một pipeline | Các instance trở thành group độc lập và đọc trùng toàn bộ luồng | Dùng một group ID ổn định chung cho các instance cùng logic |
-| Hai ứng dụng độc lập dùng chung group ID | Kafka chia partition giữa hai ứng dụng | Đặt group ID riêng cho từng subscription logic |
-| Mỗi lần deploy sinh group ID mới | Group không tìm thấy offset cũ và áp dụng reset policy | Giữ group ID ổn định qua deploy |
-| Staging và production dùng chung group ID trên cùng cluster | Hai môi trường gia nhập cùng group và chia partition | Đưa môi trường vào group ID hoặc dùng cluster tách biệt |
-| Tăng consumer vượt số partition nhưng throughput không tăng | Không còn partition để giao thêm | Đo bottleneck và xem xét partition topology |
-| Nghĩ group độc lập có bản sao dữ liệu riêng | Các group dùng chung log topic | Thiết kế retention đủ cho group chậm nhất |
-| Dùng `latest` cho group mới trong khi cần lịch sử | Consumer bắt đầu ở cuối log và bỏ qua record cũ | Chọn `earliest` nếu cần replay dữ liệu còn giữ |
-| Reset offset nhầm group | Tiến độ của ứng dụng khác bị thay đổi | Xác minh group ID và dùng `--dry-run` trước |
-| Không theo dõi lag từng group | Một group có thể chậm đến khi dữ liệu hết retention | Giám sát lag, tốc độ xử lý và thời gian retention còn lại |
+| Each instance creates a different `group.id` while processing the same pipeline | Instances become independent groups and redundantly read the entire stream | Use a single shared, stable group ID across instances of the same logic |
+| Two independent applications share a group ID | Kafka splits partitions between the two applications | Assign a separate group ID for each logical subscription |
+| Each deployment generates a new group ID | The group does not find old offsets and applies the reset policy | Keep the group ID stable across deployments |
+| Staging and production share a group ID on the same cluster | Both environments join the same group and split partitions | Include the environment in the group ID or use separate clusters |
+| Scaling consumers past the partition count without throughput gains | No more partitions left to assign | Measure bottlenecks and review the partition topology |
+| Assuming independent groups each have their own copy of data | Groups share the topic log | Size retention to accommodate the slowest group |
+| Using `latest` for a new group when history is required | Consumers start at the end of the log and skip old records | Choose `earliest` if retained data needs to be replayed |
+| Resetting offsets on the wrong group | Another application's progress is altered | Verify the group ID and run `--dry-run` first |
+| Not monitoring per-group lag | A group can fall behind until data expires from retention | Monitor lag, processing rate, and remaining retention time |
 
-## 12. Checklist thiết kế consumer group
+## 12. Consumer Group Design Checklist
 
-Trước khi triển khai consumer, hãy trả lời:
+Before deploying a consumer, answer these questions:
 
-- Các instance có phải bản sao của cùng một pipeline không? Nếu có, chúng có dùng cùng `group.id` không?
-- Các ứng dụng có cần nhận toàn bộ event độc lập không? Nếu có, mỗi ứng dụng đã có group ID riêng chưa?
-- Group ID có ổn định qua restart/deploy không?
-- Tên group có phân biệt môi trường và mục đích xử lý không?
-- Số partition có đủ cho mức song song mong muốn trong từng group không?
-- `auto.offset.reset` có phù hợp khi group mới hoặc offset không còn hợp lệ không?
-- Commit offset diễn ra sau khi xử lý thành công theo yêu cầu nghiệp vụ chưa?
-- Retention của topic có đủ cho group lag nhiều nhất và nhu cầu replay không?
-- ACL cho phép principal đọc topic và sử dụng đúng group không?
-- Dashboard có theo dõi lag, member, assignment và rebalance theo từng group không?
-- Quy trình reset offset có xác nhận group, topic, partition và kế hoạch trước khi thực thi không?
+- Are the instances replicas of the same pipeline? If so, do they share the same `group.id`?
+- Do applications need to receive all events independently? If so, does each application have its own group ID?
+- Is the group ID stable across restarts and deployments?
+- Does the group name distinguish the environment and processing purpose?
+- Is the partition count sufficient for the desired parallelism within each group?
+- Is `auto.offset.reset` appropriate when the group is new or offsets are no longer valid?
+- Do offset commits occur after processing succeeds according to business requirements?
+- Is topic retention sufficient for the highest-lag group and replay needs?
+- Do ACLs allow the principal to read the topic and use the right group?
+- Does your dashboard track lag, members, assignments, and rebalances per group?
+- Does the offset reset procedure verify the group, topic, partitions, and plan before execution?
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. `group.id` định danh điều gì trong Kafka consumer?
-2. Vì sao các instance cùng một ứng dụng cần dùng chung group ID khi muốn chia tải?
-3. Nếu hai consumer cùng group đọc một topic có bốn partition, Kafka phân công partition như thế nào?
-4. Vì sao thêm consumer vượt số partition không làm mức song song tăng vô hạn?
-5. Hai group khác nhau cùng đọc topic `orders` có chia partition với nhau không?
-6. Committed offset được xác định theo những thành phần nào?
-7. Vì sao đổi `group.id` khiến consumer có thể đọc lại dữ liệu hoặc bắt đầu từ cuối log?
-8. `auto.offset.reset=earliest` và `latest` khác nhau như thế nào khi group chưa có offset hợp lệ?
-9. Vì sao group độc lập vẫn chịu ảnh hưởng retention chung của topic?
-10. Điều gì có thể xảy ra nếu staging và production vô tình dùng cùng group ID trên một cluster?
-11. Reset offset của group analytics có làm thay đổi offset của group projection không?
-12. Nên dùng chung group ID hay group ID riêng khi triển khai thêm instance của cùng một pipeline?
+1. What does `group.id` identify in a Kafka consumer?
+2. Why do instances of the same application need to share a group ID when scaling out load?
+3. If two consumers in the same group read a topic with four partitions, how does Kafka assign partitions?
+4. Why does adding consumers beyond the partition count not increase parallelism infinitely?
+5. Do two different groups reading the `orders` topic share partitions with each other?
+6. Which components uniquely identify a committed offset?
+7. Why can changing `group.id` cause a consumer to re-read data or start from the end of the log?
+8. How do `auto.offset.reset=earliest` and `latest` differ when a group has no valid offset?
+9. Why are independent groups still affected by shared topic retention?
+10. What can happen if staging and production accidentally use the same group ID on one cluster?
+11. Does resetting offsets for the analytics group change the offsets of the projection group?
+12. Should you use a shared group ID or separate group IDs when deploying additional instances of the same pipeline?
 
-## Kết luận
+## Conclusion
 
-`group.id` xác định một consumer group và tiến độ đọc riêng của nhóm đó. Các consumer cùng group chia partition để scale out; các group khác nhau có thể đọc cùng topic độc lập, mỗi group có assignment và committed offset riêng. Giữ group ID ổn định giúp một pipeline tiếp tục từ tiến độ cũ sau restart, còn tạo group ID mới mở ra một luồng tiêu thụ độc lập và cần chọn chính sách offset ban đầu. Thiết kế group ID rõ ràng giúp nhiều ứng dụng cùng khai thác một event stream mà không vô tình chia tải hoặc làm ảnh hưởng tiến độ của nhau.
+`group.id` identifies a consumer group and its own reading progress. Consumers in the same group share partitions to scale out; different groups can read the same topic independently, each with its own assignments and committed offsets. Keeping a stable group ID allows a pipeline to resume from previous progress after a restart, while creating a new group ID starts an independent consumption stream that requires choosing an initial offset policy. Clear group ID design enables multiple applications to consume an event stream without accidentally splitting load or disrupting each other's progress.

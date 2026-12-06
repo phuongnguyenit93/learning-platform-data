@@ -1,14 +1,14 @@
-# Sử dụng LIKE, BETWEEN và IN theo ngữ nghĩa JPQL
+# Using LIKE, BETWEEN, and IN According to JPQL Semantics
 
-## 1. Vai trò của ba toán tử trong truy vấn JPA
+## 1. Role of the Three Operators in JPA Queries
 
-Trong Jakarta Persistence (JPA), **JPQL (Jakarta Persistence Query Language)** truy vấn mô hình **entity và thuộc tính Java**, không trực tiếp truy vấn tên bảng/cột như SQL thông thường. Ba nhóm điều kiện rất hay gặp khi lọc danh sách là:
+In Jakarta Persistence (JPA), **JPQL (Jakarta Persistence Query Language)** queries the **entity and Java attribute** model rather than querying table/column names directly like ordinary SQL. Three very common filtering conditions for list queries are:
 
-- **`LIKE`:** so khớp chuỗi theo **mẫu ký tự**; dùng cho tiền tố, hậu tố, từ khóa, ký tự đại diện.
-- **`BETWEEN`:** kiểm tra giá trị nằm trong **khoảng có cả hai đầu mút**, ví dụ giá tiền, ngày, số lượng.
-- **`IN`:** kiểm tra giá trị thuộc **một tập các lựa chọn** hoặc kết quả của truy vấn con; dùng cho danh sách ID, trạng thái, nhóm.
+- **`LIKE`:** matches strings against a **character pattern**; used for prefixes, suffixes, keywords, and wildcards.
+- **`BETWEEN`:** checks whether a value falls within a **range inclusive of both endpoints**, such as prices, dates, or quantities.
+- **`IN`:** checks whether a value belongs to **a set of choices** or a subquery result; used for lists of IDs, statuses, or groups.
 
-Ví dụ một màn hình danh sách sản phẩm cho phép tìm sản phẩm tên chứa “bàn phím”, có giá từ 200.000 đến 2.000.000 đồng và thuộc một trong hai trạng thái `ACTIVE` hoặc `DRAFT`:
+For example, a product listing screen allows searching for products whose name contains "keyboard", priced between 200,000 and 2,000,000 VND, and in either `ACTIVE` or `DRAFT` status:
 
 ```jpql
 SELECT p
@@ -19,24 +19,24 @@ WHERE LOWER(p.name) LIKE :namePattern
 ORDER BY p.id
 ```
 
-Ba toán tử cùng nằm trong mệnh đề `WHERE`, nhưng **mỗi toán tử có quy tắc riêng về kiểu dữ liệu, tham số, ranh giới và giá trị null**. Hiểu những quy tắc đó giúp tránh các lỗi như tìm kiếm sai dấu `%`, bỏ sót bản ghi ở thời điểm cuối ngày, điều kiện `IN` rỗng hoặc `NOT IN` trả ít kết quả hơn mong đợi.
+All three operators reside in the `WHERE` clause, yet **each has its own rules regarding data types, parameters, boundaries, and null values**. Understanding those rules prevents bugs such as misinterpreting `%`, missing records at the end of a day, empty `IN` conditions, or `NOT IN` returning fewer results than expected.
 
-**Mục tiêu của bài:** viết các câu JPQL đúng ngữ nghĩa, truyền tham số an toàn, dự đoán kết quả và chọn cách lọc phù hợp với nhu cầu thực tế.
+**Lesson goal:** write semantically accurate JPQL queries, bind parameters safely, predict results, and choose filtering approaches suited to real-world needs.
 
-## 2. Entity mẫu và dữ liệu minh họa
+## 2. Sample Entities and Illustrative Data
 
-### 2.1. JPQL dùng tên entity và thuộc tính
+### 2.1. JPQL Uses Entity Names and Attributes
 
-Ta dùng mô hình `Product` và `Category`. Entity `Product` có:
+We use the `Product` and `Category` model. The `Product` entity has:
 
-- `name`: tên hiển thị.
-- `sku`: mã sản phẩm.
-- `description`: mô tả có thể null.
-- `price`: đơn giá `BigDecimal`.
-- `stock`: tồn kho.
-- `status`: enum trạng thái.
-- `createdAt`: thời điểm tạo `Instant`.
-- `category`: quan hệ `@ManyToOne` đến `Category`.
+- `name`: display name.
+- `sku`: product SKU.
+- `description`: nullable description.
+- `price`: `BigDecimal` unit price.
+- `stock`: stock quantity.
+- `status`: status enum.
+- `createdAt`: creation `Instant`.
+- `category`: `@ManyToOne` association to `Category`.
 
 **`ProductStatus.java`**
 
@@ -161,9 +161,9 @@ public class Product {
 }
 ```
 
-Các constructor và setter phục vụ khởi tạo dữ liệu được lược bớt để tập trung vào truy vấn. Trong ứng dụng thật, entity vẫn cần cách tạo/biến đổi hợp lệ theo domain.
+Constructors and setters for initializing data are omitted to focus on querying. In a real application, entities still need valid domain creation and mutation methods.
 
-Ví dụ dữ liệu giả định:
+Hypothetical sample data:
 
 | ID | `name` | `sku` | `price` | `status` | `stock` |
 |---:|---|---|---:|---|---:|
@@ -174,9 +174,9 @@ Ví dụ dữ liệu giả định:
 | 5 | USB 100% chính hãng | USB-010 | 190000.00 | ACTIVE | 24 |
 | 6 | Bàn di chuột | PAD-001 | 150000.00 | DRAFT | 30 |
 
-Ví dụ trên chỉ dùng để giải thích kết quả; thứ tự mặc định **không được bảo đảm** nếu câu truy vấn thiếu `ORDER BY`.
+The sample above is only for explaining results; default ordering is **not guaranteed** if a query lacks `ORDER BY`.
 
-### 2.2. Phân biệt JPQL với SQL
+### 2.2. Distinguishing JPQL from SQL
 
 JPQL:
 
@@ -186,7 +186,7 @@ FROM Product p
 WHERE p.name LIKE :pattern
 ```
 
-SQL tương ứng có thể là:
+Corresponding SQL might be:
 
 ```sql
 SELECT p.*
@@ -194,16 +194,16 @@ FROM products p
 WHERE p.product_name LIKE ?
 ```
 
-Điểm khác:
+Differences:
 
-- `Product` là **tên entity** (`@Entity`), không phải bảng `products`.
-- `p.name` là **thuộc tính Java**, không phải tên cột `product_name`.
-- `:pattern` là tham số JPQL được binding, không phải giá trị nối chuỗi vào câu truy vấn.
-- JPA provider chuyển JPQL thành SQL tương thích với dialect của database.
+- `Product` is the **entity name** (`@Entity`), not the `products` table.
+- `p.name` is the **Java attribute**, not the `product_name` column name.
+- `:pattern` is a bound JPQL parameter, not a value concatenated into the query string.
+- The JPA provider translates JPQL into SQL compatible with the database dialect.
 
-Trong toàn bộ bài, các câu JPQL dùng đường dẫn thuộc tính Java như `p.price` và `p.createdAt`. Tên cột vật lý chỉ xuất hiện trong ví dụ SQL/DDL.
+Throughout the lesson, JPQL queries use Java attribute paths like `p.price` and `p.createdAt`. Physical column names only appear in SQL/DDL examples.
 
-### 2.3. Mẫu chạy TypedQuery
+### 2.3. TypedQuery Execution Pattern
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -219,29 +219,29 @@ query.setParameter("status", ProductStatus.ACTIVE);
 List<Product> results = query.getResultList();
 ```
 
-`em` là một `EntityManager` hợp lệ, còn `results` là tập entity trả về theo query. Các ví dụ tiếp theo sẽ dùng kiểu `TypedQuery<Product>` này. Cần import `java.util.List` khi chạy đoạn mã trong lớp Java.
+`em` is a valid `EntityManager`, and `results` is the list of entities returned by the query. Subsequent examples use this `TypedQuery<Product>` pattern. Import `java.util.List` when running the snippet in a Java class.
 
-## 3. `LIKE`: tìm chuỗi theo mẫu
+## 3. `LIKE`: String Pattern Matching
 
-### 3.1. Cú pháp và ba ký tự quan trọng
+### 3.1. Syntax and Three Key Characters
 
-Cú pháp khái quát:
+General syntax:
 
 ```jpql
 string_expression [NOT] LIKE pattern [ESCAPE escape_character]
 ```
 
-Các ký tự đặc biệt của `LIKE`:
+Special characters in `LIKE`:
 
-| Ký tự | Ý nghĩa trong mẫu `LIKE` | Ví dụ |
+| Character | Meaning in `LIKE` Pattern | Example |
 |---|---|---|
-| `%` | Đại diện **không hoặc nhiều** ký tự | `'Bàn%'`: bắt đầu bằng “Bàn” |
-| `_` | Đại diện **đúng một** ký tự | `'KB_001'`: “KB” + một ký tự + “001” |
-| Ký tự escape do bạn chọn | Khiến `%` hoặc `_` được hiểu là ký tự thường | `'100!%' ESCAPE '!'`: khớp chữ “100%” |
+| `%` | Matches **zero or more** characters | `'Bàn%'`: starts with "Bàn" |
+| `_` | Matches **exactly one** character | `'KB_001'`: "KB" + one character + "001" |
+| Chosen escape character | Causes `%` or `_` to be treated as a literal character | `'100!%' ESCAPE '!'`: matches the text "100%" |
 
-Lưu ý: `%` có thể khớp cả **chuỗi rỗng**. Dấu `_` không đại diện một đoạn bất kỳ; nó chỉ khớp **một** ký tự theo ngữ nghĩa so khớp của database.
+Note: `%` can also match an **empty string**. Underscore `_` does not match an arbitrary substring; it matches **one** character per database matching semantics.
 
-### 3.2. Tìm bắt đầu bằng tiền tố
+### 3.2. Matching a Prefix
 
 ```jpql
 SELECT p
@@ -250,14 +250,14 @@ WHERE p.name LIKE 'Bàn%'
 ORDER BY p.name
 ```
 
-Mẫu `'Bàn%'` có nghĩa:
+The pattern `'Bàn%'` means:
 
-- Phần đầu phải là chuỗi “Bàn”.
-- Phía sau có thể không có hoặc có nhiều ký tự.
+- The beginning must be the string "Bàn".
+- What follows can be empty or any number of characters.
 
-Trong tập dữ liệu minh họa, các tên như “Bàn phím cơ”, “Bàn phím mini” và “Bàn di chuột” phù hợp, nếu quy tắc phân biệt hoa/thường và collation của DB khớp cách viết đó.
+In the illustrative dataset, names like "Bàn phím cơ", "Bàn phím mini", and "Bàn di chuột" match, assuming DB case-sensitivity and collation match that spelling.
 
-Nếu tiền tố đến từ người dùng, truyền bằng tham số:
+If the prefix comes from a user, pass it via a parameter:
 
 ```java
 String prefix = "Bàn";
@@ -271,9 +271,9 @@ List<Product> items = em.createQuery(
     .getResultList();
 ```
 
-Không cần nối trực tiếp `prefix` vào **chuỗi JPQL**; chỉ xây dựng **giá trị tham số**.
+Do not concatenate `prefix` directly into the **JPQL string**; only construct the **parameter value**.
 
-### 3.3. Tìm kết thúc bằng hậu tố
+### 3.3. Matching a Suffix
 
 ```jpql
 SELECT p
@@ -285,9 +285,9 @@ WHERE p.name LIKE :suffixPattern
 query.setParameter("suffixPattern", "%không dây");
 ```
 
-Mẫu `'%không dây'` khớp các chuỗi kết thúc đúng bằng “không dây” theo quy tắc so khớp của database.
+The pattern `'%không dây'` matches strings ending with "không dây" per database matching rules.
 
-### 3.4. Tìm chứa một đoạn bất kỳ
+### 3.4. Matching a Substring
 
 ```jpql
 SELECT p
@@ -299,46 +299,46 @@ WHERE p.name LIKE :containsPattern
 query.setParameter("containsPattern", "%phím%");
 ```
 
-Đây là tìm **substring**, không phải tìm một từ độc lập hay tìm kiếm toàn văn (*full-text search*). Mẫu `'%phím%'` khớp bất kỳ chuỗi nào chứa đoạn “phím”, kể cả khi đoạn này nằm giữa một từ dài hơn.
+This is a **substring** search, not a standalone word search or *full-text search*. The pattern `'%phím%'` matches any string containing "phím", even when inside a longer word.
 
-### 3.5. Mẫu có ký tự đại diện ở giữa
+### 3.5. Pattern with a Wildcard in the Middle
 
 ```jpql
 SELECT p FROM Product p
 WHERE p.sku LIKE 'KB_001'
 ```
 
-Mẫu trên **không có nghĩa** “SKU bằng đúng `KB_001`”. Dấu gạch dưới là wildcard một ký tự; nó có thể khớp `KB-001`, `KB_001` hoặc `KBX001` theo ngữ nghĩa của LIKE.
+This pattern **does not mean** "SKU equals literally `KB_001`." The underscore is a single-character wildcard; it can match `KB-001`, `KB_001`, or `KBX001` under `LIKE` semantics.
 
-Nếu cần đối sánh mã SKU **chính xác**, dùng:
+If you need an **exact** SKU match, use:
 
 ```jpql
 SELECT p FROM Product p
 WHERE p.sku = :sku
 ```
 
-Với `:sku = "KB_001"`, toán tử `=` tránh toàn bộ quy tắc wildcard. Dùng `LIKE` khi thực sự muốn so khớp mẫu; đừng biến phép so sánh bằng thành LIKE nếu không có nhu cầu.
+With `:sku = "KB_001"`, the `=` operator avoids all wildcard rules. Use `LIKE` when you genuinely want pattern matching; do not turn equality checks into `LIKE` needlessly.
 
-## 4. `ESCAPE`: tìm ký tự `%` và `_` theo nghĩa đen
+## 4. `ESCAPE`: Matching Literal `%` and `_` Characters
 
-### 4.1. Tại sao cần escape?
+### 4.1. Why Escape?
 
-Giả sử người dùng tìm sản phẩm chứa đúng chuỗi `100%`:
+Suppose a user searches for products containing the exact string `100%`:
 
 ```text
-Người dùng nhập: 100%
-Ý định: tìm ký tự phần trăm thực sự.
+User enters: 100%
+Intent: search for an actual percent sign.
 ```
 
-Nếu viết:
+If you write:
 
 ```java
 String pattern = "%100%%";
 ```
 
-dấu `%` người dùng nhập vẫn là wildcard. Mẫu đó có thể khớp “100 sản phẩm” hoặc “100abc”, không chỉ chuỗi chứa “100%”.
+the `%` entered by the user remains a wildcard. That pattern can match "100 sản phẩm" or "100abc", not just strings containing "100%".
 
-Cần chọn ký tự escape (ví dụ `!`) và viết:
+You must choose an escape character (e.g., `!`) and write:
 
 ```jpql
 SELECT p
@@ -350,18 +350,18 @@ WHERE p.name LIKE :pattern ESCAPE '!'
 query.setParameter("pattern", "%100!%%");
 ```
 
-Phân tích `%100!%%`:
+Breaking down `%100!%%`:
 
-- `%` đầu: cho phép ký tự bất kỳ trước “100”.
-- `100`: ba ký tự thường.
-- `!%`: dấu phần trăm **theo nghĩa đen**.
-- `%` cuối: cho phép ký tự bất kỳ phía sau.
+- Leading `%`: allows any characters before "100".
+- `100`: three literal characters.
+- `!%`: **literal** percent sign.
+- Trailing `%`: allows any characters after.
 
-Trong dữ liệu minh họa, tên “USB 100% chính hãng” phù hợp.
+In the illustrative data, "USB 100% chính hãng" matches.
 
-### 4.2. Escape dấu gạch dưới
+### 4.2. Escaping Underscore
 
-Để tìm SKU bắt đầu chính xác bằng chuỗi `KB_`:
+To find SKUs starting literally with `KB_`:
 
 ```jpql
 SELECT p
@@ -369,22 +369,22 @@ FROM Product p
 WHERE p.sku LIKE 'KB!_%' ESCAPE '!'
 ```
 
-`!_` được hiểu là ký tự gạch dưới thật, còn `%` cuối vẫn là wildcard. Mẫu này **không** khớp `KB-001`, nhưng có thể khớp `KB_003`.
+`!_` is interpreted as a real underscore character, while the trailing `%` remains a wildcard. This pattern **does not** match `KB-001`, yet matches `KB_003`.
 
-### 4.3. Escape chính ký tự escape
+### 4.3. Escaping the Escape Character Itself
 
-Nếu dùng `!` làm ký tự escape và chuỗi tìm kiếm cũng chứa `!`, phải thể hiện ký tự này một cách đúng:
+If `!` is used as the escape character and the search text also contains `!`, it must be escaped properly:
 
 ```text
-Người dùng nhập: A!B
-Mẫu cần khớp chứa literal "A!B": %A!!B%
+User enters: A!B
+Pattern to match literal "A!B": %A!!B%
 ```
 
-`!!` biểu diễn ký tự `!` theo nghĩa đen khi `ESCAPE '!'` được áp dụng.
+`!!` represents a literal `!` character when `ESCAPE '!'` is applied.
 
-### 4.4. Hàm Java chuẩn bị mẫu tìm kiếm an toàn
+### 4.4. Java Helper for Preparing Safe Search Patterns
 
-Một helper tìm *substring literal*:
+A helper for *literal substring* matching:
 
 ```java
 public final class LikePatterns {
@@ -407,7 +407,7 @@ public final class LikePatterns {
 }
 ```
 
-Dùng trong JPQL:
+Used in JPQL:
 
 ```java
 String text = "100%";
@@ -421,35 +421,35 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-Thứ tự trong helper có ý nghĩa: **escape ký tự `!` trước**, rồi mới escape `%` và `_`. Nếu làm ngược, có thể escape lại ký tự `!` do chính helper mới thêm vào và làm mẫu sai.
+Order inside the helper matters: **escape `!` first**, then escape `%` and `_`. Doing it in reverse would re-escape the `!` characters just added by the helper and corrupt the pattern.
 
-Đây là một chính sách cho phép **tìm literal substring**. Nếu giao diện chủ đích cho người dùng nhập mẫu wildcard nâng cao, phải thiết kế một quy tắc đầu vào khác và giải thích rõ cách dùng `%`/`_`. Không trộn hai cách hiểu trong cùng một ô tìm kiếm mà không có quy ước.
+This policy enables **literal substring search**. If the UI intentionally lets users enter advanced wildcard patterns, you must design a separate input contract and document `%`/`_` usage. Do not mix both interpretations in a single search box without an explicit convention.
 
-### 4.5. ESCAPE là cách định nghĩa pattern, không thay thế parameter binding
+### 4.5. ESCAPE Defines Pattern Semantics, Not Parameter Binding
 
-Hai việc giải quyết hai vấn đề khác nhau:
+The two solve separate problems:
 
-- `setParameter` giúp truyền giá trị tách khỏi cú pháp JPQL/SQL; tránh nối text người dùng vào câu truy vấn.
-- `ESCAPE` giúp ngăn `%`/`_` trong giá trị người dùng bị diễn giải thành wildcard nếu ý định là tìm chuỗi literal.
+- `setParameter` keeps bound values separate from JPQL/SQL syntax, avoiding concatenating user text into the query.
+- `ESCAPE` prevents `%`/`_` inside the user's value from being interpreted as wildcards when literal matching is intended.
 
-Ngay cả khi dùng bind parameter, **`LIKE :pattern` vẫn hiểu wildcard bên trong giá trị tham số**. Ngược lại, escape wildcard không cho phép ghép raw text người dùng vào cấu trúc JPQL.
+Even when using bind parameters, **`LIKE :pattern` still interprets wildcards inside the parameter value**. Conversely, escaping wildcards does not make it safe to concatenate raw user text into JPQL structure.
 
-## 5. `LIKE`, phân biệt hoa/thường và dấu tiếng Việt
+## 5. `LIKE`, Case Sensitivity, and Vietnamese Diacritics
 
-### 5.1. Không giả định LIKE mặc nhiên bỏ qua hoa/thường
+### 5.1. Do Not Assume LIKE Is Case-Insensitive by Default
 
-`LIKE` không được xem là case-insensitive trong mọi database. Kết quả phụ thuộc hệ quản trị, collation và cấu hình cột/query.
+`LIKE` cannot be assumed case-insensitive in every database. Behavior depends on the DBMS, collation, and column/query configuration.
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT p FROM Product p
 WHERE p.name LIKE :pattern
 ```
 
-Với `:pattern = "%bàn%"`, kết quả có thể khác giữa các DB/collation khi dữ liệu bắt đầu bằng `"Bàn"`.
+With `:pattern = "%bàn%"`, results can differ across DBs/collations when data starts with `"Bàn"`.
 
-Nếu ứng dụng muốn tìm không phân biệt hoa/thường ở mức tương đối phổ biến, có thể chuyển hai phía về chữ thường:
+If the application wants fairly portable case-insensitive matching, you can lowercase both sides:
 
 ```jpql
 SELECT p
@@ -475,37 +475,37 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-`LOWER` là hàm chuỗi JPQL, được provider chuyển xuống database. Dùng `Locale.ROOT` ở Java tránh một số bất ngờ do locale mặc định của máy chạy.
+`LOWER` is a JPQL string function translated by the provider to the database. Using `Locale.ROOT` in Java avoids surprises from the host machine's default locale.
 
-### 5.2. Case-insensitive không đồng nghĩa accent-insensitive
+### 5.2. Case-Insensitive Does Not Mean Accent-Insensitive
 
-Hai chuỗi `"ban phim"` và `"bàn phím"` khác nhau về dấu. Chuyển sang lowercase **không tự động bỏ dấu tiếng Việt**. Việc so khớp có bỏ dấu hay không phụ thuộc collation, cách chuẩn hóa Unicode và/hoặc chiến lược tìm kiếm.
+The strings `"ban phim"` and `"bàn phím"` differ in diacritics. Lowercasing **does not automatically strip Vietnamese accents**. Whether matching ignores accents depends on collation, Unicode normalization, and/or search strategy.
 
-Nếu yêu cầu tìm không dấu, cần xác định cơ chế nhất quán giữa:
+If accent-insensitive search is required, establish a consistent mechanism across:
 
-- Dữ liệu lưu trong DB.
-- Giá trị tìm kiếm người dùng nhập.
-- Collation hoặc cột đã chuẩn hóa.
-- Index phục vụ tìm kiếm.
-- Quy tắc chuẩn hóa Unicode và dấu.
+- Data stored in the DB.
+- Search terms entered by users.
+- Collation or normalized columns.
+- Search indexes.
+- Unicode and accent normalization rules.
 
-Không tuyên bố rằng `LOWER` tự giải quyết mọi trường hợp không dấu, Unicode hoặc viết tắt.
+Do not claim `LOWER` automatically handles accent-insensitive matching, Unicode quirks, or abbreviations.
 
-### 5.3. Hàm trên cột ảnh hưởng index
+### 5.3. Functions on Columns Affect Indexes
 
-Điều kiện:
+Condition:
 
 ```jpql
 WHERE LOWER(p.name) LIKE :pattern
 ```
 
-có thể khiến index B-tree thông thường trên `name` khó được sử dụng như dự kiến, tùy database. Có thể cần functional index/collation phù hợp, nhưng đây là quyết định ở tầng database, không phải một tính năng JPA bảo đảm.
+can prevent a regular B-tree index on `name` from being used as expected, depending on the database. Functional indexes or suitable collations may be needed, which is a database-level decision rather than a guaranteed JPA feature.
 
-Tìm kiếm `'%keyword%'` (wildcard ở đầu) cũng thường khó tận dụng tìm kiếm theo tiền tố của index B-tree. Với dữ liệu lớn và tìm kiếm ngôn ngữ tự nhiên, cân nhắc full-text search hoặc cấu trúc index chuyên dụng theo database.
+Searches like `'%keyword%'` (leading wildcard) also struggle to utilize prefix lookups on B-tree indexes. For large datasets and natural-language search, consider full-text search or specialized database index structures.
 
-## 6. `NOT LIKE` và giá trị null
+## 6. `NOT LIKE` and Null Values
 
-### 6.1. Phủ định mẫu
+### 6.1. Negating a Pattern
 
 ```jpql
 SELECT p
@@ -513,34 +513,34 @@ FROM Product p
 WHERE p.name NOT LIKE :pattern
 ```
 
-Điều kiện trả về các sản phẩm có tên **không khớp** mẫu, với điều kiện giá trị đủ xác định để đánh giá.
+This returns products whose names **do not match** the pattern, provided the value is defined enough to evaluate.
 
-Có thể viết kết hợp:
+It can be combined:
 
 ```jpql
 WHERE p.name NOT LIKE :pattern
   AND p.status = :status
 ```
 
-Đừng nhầm `NOT LIKE` với “tất cả các entity còn lại, kể cả tên null”.
+Do not confuse `NOT LIKE` with "all remaining entities, including null names."
 
-### 6.2. Null và logic ba giá trị
+### 6.2. Null and Three-Valued Logic
 
-SQL/JPQL vận hành theo logic **TRUE, FALSE, UNKNOWN** khi có `NULL`. Nếu `p.description` là `NULL`:
+SQL/JPQL operates under **TRUE, FALSE, UNKNOWN** logic when `NULL` is present. If `p.description` is `NULL`:
 
 ```jpql
 p.description LIKE :pattern
 ```
 
-không cho TRUE, và:
+does not evaluate to TRUE, and:
 
 ```jpql
 p.description NOT LIKE :pattern
 ```
 
-cũng **không** trở thành TRUE. Cả hai biểu thức có thể cho `UNKNOWN`; các hàng không thỏa `TRUE` không được giữ lại bởi `WHERE`.
+does **not** evaluate to TRUE either. Both expressions can yield `UNKNOWN`; rows not evaluating to `TRUE` are excluded by `WHERE`.
 
-Nếu muốn lấy cả mô tả null lẫn mô tả không khớp:
+If you want both null descriptions and non-matching descriptions:
 
 ```jpql
 SELECT p
@@ -549,7 +549,7 @@ WHERE p.description IS NULL
    OR p.description NOT LIKE :pattern
 ```
 
-Dùng ngoặc khi còn các điều kiện `AND` khác:
+Use parentheses when additional `AND` conditions exist:
 
 ```jpql
 SELECT p
@@ -561,41 +561,41 @@ WHERE p.status = :status
   )
 ```
 
-Nếu bỏ ngoặc, `AND` và `OR` có độ ưu tiên khác nhau, có thể làm trả thêm sản phẩm không đúng trạng thái mong muốn.
+If parentheses are omitted, `AND` and `OR` precedence can return products in unintended statuses.
 
-### 6.3. Truyền pattern null không có nghĩa “bỏ filter”
+### 6.3. Passing a Null Pattern Does Not Mean "Skip Filter"
 
 ```java
 query.setParameter("pattern", null);
 ```
 
-Không phải chỉ thị để provider bỏ điều kiện `LIKE`. So sánh với giá trị null có thể trở thành UNKNOWN và không trả về các hàng mong đợi.
+This is not an instruction for the provider to omit the `LIKE` condition. Comparing against a null value can yield UNKNOWN and return no expected rows.
 
-Đối với filter tùy chọn, nên **chỉ thêm điều kiện `LIKE` khi có từ khóa hợp lệ**, hoặc thiết kế biểu thức điều kiện rõ nghĩa. `COALESCE` và `OR :param IS NULL` là các kỹ thuật có thể dùng nhưng cần cân nhắc typing, query plan và yêu cầu logic cụ thể.
+For optional filters, **add the `LIKE` condition only when a valid keyword is present**, or construct an explicit conditional expression. `COALESCE` and `OR :param IS NULL` are techniques that can be used, though typing, query plans, and exact logic requirements must be evaluated.
 
-## 7. `BETWEEN`: khoảng bao gồm hai đầu mút
+## 7. `BETWEEN`: Range Inclusive of Both Endpoints
 
-### 7.1. Cú pháp
+### 7.1. Syntax
 
 ```jpql
 value_expression [NOT] BETWEEN lower_bound AND upper_bound
 ```
 
-Đối với giá trị so sánh hợp lệ, điều kiện:
+For valid comparable values, the condition:
 
 ```jpql
 p.price BETWEEN :minPrice AND :maxPrice
 ```
 
-có ngữ nghĩa tương đương:
+has semantics equivalent to:
 
 ```jpql
 p.price >= :minPrice AND p.price <= :maxPrice
 ```
 
-**`BETWEEN` bao gồm cả cận dưới lẫn cận trên.** Đây là khác biệt quan trọng so với nhiều khoảng trong code được thiết kế theo dạng nửa mở `[from, to)`.
+**`BETWEEN` includes both the lower bound and the upper bound.** This is a key difference from many code-level intervals designed as half-open `[from, to)`.
 
-### 7.2. Ví dụ lọc đơn giá
+### 7.2. Unit Price Filtering Example
 
 ```jpql
 SELECT p
@@ -621,25 +621,25 @@ List<Product> matches = em.createQuery(
     .getResultList();
 ```
 
-Theo dữ liệu giả định, sản phẩm giá đúng `250000.00` và `890000.00` **đều được chọn** nếu không có điều kiện khác loại chúng.
+In the hypothetical data, products priced at exactly `250000.00` and `890000.00` **are both selected** unless another condition excludes them.
 
-Dùng `BigDecimal` cho kiểu giá tiền trong Java; tránh chuyển tiền sang `double` rồi hy vọng biểu diễn nhị phân luôn chính xác. Kích thước `precision`/`scale` ở mapping và database phải phù hợp miền dữ liệu.
+Use `BigDecimal` for monetary types in Java; avoid converting money to `double` and hoping binary representation stays exact. Mapping and database `precision`/`scale` must fit the domain.
 
-### 7.3. Khoảng một điểm
+### 7.3. Single-Point Range
 
-Nếu `minPrice = maxPrice = 250000.00`:
+If `minPrice = maxPrice = 250000.00`:
 
 ```jpql
 p.price BETWEEN :minPrice AND :maxPrice
 ```
 
-chỉ khớp giá bằng điểm đó (với giá trị không null và kiểu so sánh tương thích).
+matches only prices equal to that point (for non-null values and compatible comparison types).
 
-### 7.4. Cận đảo ngược không được tự sắp xếp
+### 7.4. Reversed Bounds Are Not Automatically Swapped
 
-Nếu `minPrice = 900000` nhưng `maxPrice = 100000`, `BETWEEN` **không tự đổi chỗ hai cận**. Với dữ liệu số thông thường, không có giá trị nào đồng thời `>= 900000` và `<= 100000`.
+If `minPrice = 900000` and `maxPrice = 100000`, `BETWEEN` **does not swap the two bounds automatically**. For normal numeric data, no value is simultaneously `>= 900000` and `<= 100000`.
 
-Nên kiểm tra input trước khi chạy query:
+Validate input before executing the query:
 
 ```java
 if (minimum != null
@@ -650,35 +650,35 @@ if (minimum != null
 }
 ```
 
-Tùy nghiệp vụ có thể đổi chỗ cận, nhưng đó phải là quyết định được công bố trong API/giao diện, không phải ngữ nghĩa mặc định của JPQL.
+Depending on business rules, you could swap the bounds, but that must be a documented API/UI decision rather than default JPQL behavior.
 
-### 7.5. Dạng tương đương của `NOT BETWEEN`
+### 7.5. Equivalent Form of `NOT BETWEEN`
 
 ```jpql
 SELECT p FROM Product p
 WHERE p.price NOT BETWEEN :minPrice AND :maxPrice
 ```
 
-Với các giá trị không null, nó có ngữ nghĩa:
+For non-null values, its semantics are:
 
 ```jpql
 WHERE p.price < :minPrice OR p.price > :maxPrice
 ```
 
-Giá đúng bằng một trong hai cận **không nằm ngoài khoảng**. Nếu `p.price` hoặc một bound là null, phải xét logic UNKNOWN; không giả định phủ định sẽ chọn null.
+A price equal to either endpoint is **not outside the range**. If `p.price` or a bound is null, `UNKNOWN` logic applies; do not assume negation selects null.
 
-## 8. `BETWEEN` với ngày và thời điểm
+## 8. `BETWEEN` with Dates and Timestamps
 
-### 8.1. `LocalDate`: ngày không mang giờ
+### 8.1. `LocalDate`: Date Without Time
 
-Giả sử entity có:
+Suppose the entity has:
 
 ```java
 @Column(name = "available_date")
 private LocalDate availableDate;
 ```
 
-Nếu chỉ muốn lọc lịch theo ngày `LocalDate`, một `BETWEEN` bao gồm hai ngày là dễ hiểu:
+If you only want calendar-date filtering on `LocalDate`, a `BETWEEN` inclusive of both dates is straightforward:
 
 ```jpql
 SELECT p
@@ -694,27 +694,27 @@ query.setParameter("fromDate", from);
 query.setParameter("toDate", to);
 ```
 
-Ngày `2026-11-01` và `2026-11-30` đều nằm trong khoảng. Ví dụ này giả định field `availableDate` tồn tại và được ánh xạ theo kiểu `LocalDate`. Nó độc lập với `Product.createdAt` kiểu `Instant` trong entity nền tảng.
+Both `2026-11-01` and `2026-11-30` fall inside the range. This example assumes the `availableDate` field exists and is mapped as `LocalDate`. It is independent of `Product.createdAt` of type `Instant` in the base entity.
 
-### 8.2. `Instant` hoặc timestamp: lưu ý thời điểm cuối ngày
+### 8.2. `Instant` or Timestamp: Beware End-of-Day Boundaries
 
-Giả sử muốn tìm sản phẩm được tạo trong ngày 15/11/2026 theo múi giờ Việt Nam. Một cách dễ sai:
+Suppose you want products created on November 15, 2026 in Vietnam timezone. An easy mistake:
 
 ```java
-Instant start = ...; // 00:00:00 ngày 15/11.
-Instant end = ...;   // 00:00:00 ngày 15/11.
+Instant start = ...; // 00:00:00 on Nov 15.
+Instant end = ...;   // 00:00:00 on Nov 15.
 
 query.setParameter("from", start);
 query.setParameter("to", end);
 ```
 
-Dùng `BETWEEN start AND end` với hai cận đều tại 00:00 cùng ngày chỉ chọn một thời điểm duy nhất, không phải toàn bộ ngày.
+Using `BETWEEN start AND end` with both bounds at `00:00` of the same day selects only a single instant, not the whole day.
 
-Một cách khác cũng dễ sai là đặt cận trên tại `23:59:59`, vì dữ liệu có độ chính xác mili-giây, micro-giây hoặc nanosecond có thể nằm sau thời điểm đó trong cùng ngày.
+Another error-prone approach is setting the upper bound to `23:59:59`, because data with millisecond, microsecond, or nanosecond precision can fall after that moment on the same day.
 
-### 8.3. Khoảng nửa mở `[start, endExclusive)`
+### 8.3. Half-Open Interval `[start, endExclusive)`
 
-Khi lọc dữ liệu timestamp theo **ngày lịch**, thường nên dùng:
+When filtering timestamp data by **calendar day**, usually prefer:
 
 ```jpql
 SELECT p
@@ -724,7 +724,7 @@ WHERE p.createdAt >= :startInclusive
 ORDER BY p.createdAt, p.id
 ```
 
-Ví dụ tạo hai cận theo `ZoneId`:
+Example computing both bounds using `ZoneId`:
 
 ```java
 import java.time.Instant;
@@ -755,100 +755,100 @@ List<Product> matches = em.createQuery(
     .getResultList();
 ```
 
-Điều kiện `>=` và `<` là **nửa mở**:
+The `>=` and `<` condition is **half-open**:
 
 ```text
-Ngày được chọn theo businessZone:
+Selected day in businessZone:
 
 [startInclusive ------------------------- endExclusive)
-  00:00 ngày 15                            00:00 ngày 16
+  00:00 Nov 15                             00:00 Nov 16
 
-Bao gồm mọi thời điểm trong ngày 15.
-Không bao gồm thời điểm bắt đầu ngày 16.
+Includes every instant during Nov 15.
+Excludes the start of Nov 16.
 ```
 
-Cách này tránh phải đoán độ chính xác nhỏ nhất mà database lưu. Nó cũng làm các ngày liền kề không bị trùng tại điểm ranh giới.
+This avoids guessing the smallest fractional precision stored by the database. It also prevents adjacent days from overlapping at boundary points.
 
-### 8.4. Vì sao không lấy `start.plus(1, DAYS)` cho mọi timezone?
+### 8.4. Why Not Use `start.plus(1, DAYS)` for Every Timezone?
 
-Ngày lịch ở các múi giờ có điều chỉnh DST có thể không dài chính xác 24 giờ. Tính `endExclusive` bằng **đầu ngày tiếp theo trong đúng `ZoneId` nghiệp vụ** giúp biểu diễn phạm vi ngày lịch, thay vì giả định mọi ngày đều là 86.400 giây.
+A calendar day in timezones observing DST may not last exactly 24 hours. Computing `endExclusive` as **the start of the next day in the exact business `ZoneId`** accurately represents a calendar day range instead of assuming every day is 86,400 seconds.
 
-Với `Asia/Ho_Chi_Minh` hiện đại thường không có chuyển đổi DST, nhưng sử dụng `LocalDate.plusDays(1).atStartOfDay(zone)` vẫn là cách diễn đạt tốt khi ứng dụng có nhiều timezone.
+While modern `Asia/Ho_Chi_Minh` does not observe DST transitions, using `LocalDate.plusDays(1).atStartOfDay(zone)` remains good practice when applications span multiple timezones.
 
-### 8.5. Khi nào dùng `BETWEEN` cho timestamp?
+### 8.5. When to Use `BETWEEN` for Timestamps?
 
-`BETWEEN` phù hợp khi yêu cầu là **đúng nghĩa khoảng đóng**, tức hai thời điểm đầu/cuối đều phải được tính vào:
+`BETWEEN` fits when the requirement is **genuinely a closed interval**, meaning both start and end instants must be included:
 
 ```jpql
 WHERE p.createdAt BETWEEN :exactStart AND :exactEnd
 ```
 
-Ví dụ một báo cáo lấy bản ghi từ lúc A đến **bao gồm chính thời điểm B**. Tuy nhiên, nếu upper bound biểu diễn ngày cuối của một khoảng theo giao diện người dùng, nửa mở `>= from AND < nextDayStart` thường ít gây lỗi hơn.
+For example, a report fetching records from instant A up to and **including instant B**. However, if the upper bound represents the ending calendar date from a UI, half-open `>= from AND < nextDayStart` is generally less error-prone.
 
-### 8.6. Dữ liệu thời gian và mapping
+### 8.6. Temporal Data and Mapping
 
-- `LocalDate`: dùng cho ngày lịch không có giờ.
-- `LocalDateTime`: chứa ngày và giờ nhưng không có offset/zone; cần quy ước dữ liệu thống nhất.
-- `Instant`: biểu diễn thời điểm tuyệt đối, tiện cho audit timestamp.
-- `OffsetDateTime`: có offset, cần hiểu cách JPA provider/DB lưu và đọc.
-- `java.util.Date` hoặc `Calendar` ở code legacy có các quy tắc ánh xạ thời gian riêng.
+- `LocalDate`: calendar date without time of day.
+- `LocalDateTime`: date and time without offset/zone; requires consistent data conventions.
+- `Instant`: absolute point in time, convenient for audit timestamps.
+- `OffsetDateTime`: includes offset; understand how the JPA provider/DB stores and reads it.
+- `java.util.Date` or `Calendar` in legacy code have their own temporal mapping rules.
 
-Điều kiện `BETWEEN` không tự biết múi giờ mà người dùng muốn. **Chuyển dữ liệu đầu vào sang đúng kiểu và phạm vi thời gian trước khi binding**.
+`BETWEEN` does not know the user's intended timezone on its own. **Convert input data to the right type and time range before binding.**
 
-## 9. `BETWEEN` với null và khoảng mở
+## 9. `BETWEEN` with Null and Open-Ended Ranges
 
-### 9.1. Null làm điều kiện không xác định
+### 9.1. Null Makes the Condition Undetermined
 
-Nếu `p.price` là null, hoặc một cận so sánh null, biểu thức `BETWEEN` không tự bỏ qua phần null. Nó có thể cho kết quả UNKNOWN theo logic ba giá trị (hoặc bị từ chối ở mức binding/type tùy ngữ cảnh).
+If `p.price` is null, or a comparison bound is null, `BETWEEN` does not automatically ignore the null part. It can evaluate to UNKNOWN under three-valued logic (or be rejected at binding/type-checking depending on context).
 
-Không viết:
+Do not write:
 
 ```java
 query.setParameter("minPrice", null);
 query.setParameter("maxPrice", maximum);
 ```
 
-rồi kỳ vọng đó là `price <= maximum`. JPQL không tự biến cận null thành “không giới hạn”.
+expecting it to act as `price <= maximum`. JPQL does not turn a null bound into "unbounded."
 
-### 9.2. Chỉ có cận dưới
+### 9.2. Lower Bound Only
 
 ```jpql
 SELECT p FROM Product p
 WHERE p.price >= :minPrice
 ```
 
-### 9.3. Chỉ có cận trên
+### 9.3. Upper Bound Only
 
 ```jpql
 SELECT p FROM Product p
 WHERE p.price <= :maxPrice
 ```
 
-### 9.4. Có cả hai cận
+### 9.4. Both Bounds Present
 
 ```jpql
 SELECT p FROM Product p
 WHERE p.price BETWEEN :minPrice AND :maxPrice
 ```
 
-Với bộ lọc tùy chọn, nên sinh **đúng predicate theo số cận người dùng cung cấp**, hoặc dùng Criteria API để ghép điều kiện có chủ đích. Đặt `null` vào `BETWEEN` để mong provider tự hiểu open-ended range là một lỗi thiết kế thường gặp.
+For optional filters, generate **exact predicates matching the bounds supplied by the user**, or use the Criteria API to compose conditions intentionally. Passing `null` into `BETWEEN` expecting the provider to infer an open-ended range is a common design mistake.
 
-### 9.5. BETWEEN với chuỗi
+### 9.5. BETWEEN with Strings
 
-Một số dạng `BETWEEN` trong JPQL cũng dùng được với các biểu thức chuỗi có thể so sánh, nhưng thứ tự chuỗi phụ thuộc **collation và quy tắc sắp xếp của database**:
+Some forms of `BETWEEN` in JPQL also work with comparable string expressions, though string ordering depends on **database collation and sort rules**:
 
 ```jpql
 SELECT p FROM Product p
 WHERE p.sku BETWEEN :fromSku AND :toSku
 ```
 
-Không nên tự cho rằng `'SKU-2'` luôn nằm trước `'SKU-10'` theo logic số học. Với chuỗi, thứ tự có thể là lexicographic/collation order, không phải “natural sort”. Nếu thực sự muốn lọc số thứ tự trong mã, nên lưu thành một cột số có cấu trúc rõ ràng.
+Do not assume `'SKU-2'` always comes before `'SKU-10'` numerically. With strings, ordering follows lexicographic/collation order, not "natural sort." If you actually need numeric ordering within codes, store a structured numeric column.
 
-## 10. `IN`: thuộc tập giá trị
+## 10. `IN`: Set Membership
 
-### 10.1. Cú pháp cơ bản
+### 10.1. Basic Syntax
 
-`IN` kiểm tra một giá trị có bằng **ít nhất một** phần tử trong tập so sánh hay không:
+`IN` tests whether a value equals **at least one** element in a comparison set:
 
 ```jpql
 SELECT p
@@ -859,9 +859,9 @@ WHERE p.status IN (
 )
 ```
 
-Đoạn này minh họa enum literal theo tên đầy đủ; trong ứng dụng nên **bind enum value** thay vì cố gắn chặt tên package vào JPQL.
+This illustrates fully qualified enum literals; in applications, **bind enum values** instead of hardcoding package names in JPQL.
 
-Ví dụ gần gũi hơn với ID:
+A closer example with IDs:
 
 ```jpql
 SELECT p
@@ -870,17 +870,17 @@ WHERE p.id IN (1, 3, 5)
 ORDER BY p.id
 ```
 
-Ý nghĩa logic:
+Logical meaning:
 
 ```text
 p.id = 1 OR p.id = 3 OR p.id = 5
 ```
 
-Với tập dữ liệu minh họa, điều kiện trả về Product có ID 1, 3 và 5.
+With the illustrative dataset, this returns Products with IDs 1, 3, and 5.
 
-### 10.2. Dùng tham số collection
+### 10.2. Using a Collection Parameter
 
-Một tình huống phổ biến là API nhận danh sách các ID:
+A common case is an API receiving a list of IDs:
 
 ```java
 List<Long> requestedIds = List.of(1L, 3L, 5L);
@@ -894,13 +894,13 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-JPQL hỗ trợ tham số collection cho điều kiện `IN` theo cách dùng chuẩn/thông dụng của JPA. Một số codebase/provider còn viết `IN (:ids)`; cần dùng cú pháp nhất quán với phiên bản JPA/provider thực tế, tránh nối thủ công danh sách thành chuỗi SQL.
+JPQL supports collection parameters for `IN` conditions in standard/common JPA usage. Some codebases/providers also write `IN (:ids)`; use syntax consistent with your JPA/provider version and avoid manually joining lists into SQL strings.
 
-`IN :ids` được minh họa cho **tham số nhiều phần tử**, còn tham số kiểu `Long` đơn lẻ phù hợp với `= :id`. Dùng collection typed đúng kiểu khóa của entity.
+`IN :ids` is illustrated for **multi-element parameters**, whereas a single `Long` parameter fits `= :id`. Use a collection typed to match the entity key type.
 
-### 10.3. `IN` với enum
+### 10.3. `IN` with Enums
 
-Với `@Enumerated(EnumType.STRING)` ở `Product.status`:
+With `@Enumerated(EnumType.STRING)` on `Product.status`:
 
 ```java
 List<ProductStatus> statuses = List.of(
@@ -917,9 +917,9 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-JPA biết metadata enum của `p.status` và thực hiện binding thích hợp. **Không đổi `List<ProductStatus>` thành `List<String>` chỉ vì database đang lưu chuỗi `'ACTIVE'`.** JPQL thao tác với kiểu thuộc tính Java, còn provider chịu trách nhiệm chuyển đổi sang biểu diễn database.
+JPA knows the enum metadata of `p.status` and binds appropriately. **Do not convert `List<ProductStatus>` to `List<String>` just because the database stores `'ACTIVE'` strings.** JPQL operates on Java attribute types, while the provider handles conversion to the database representation.
 
-Khi thêm `@Enumerated(EnumType.STRING)`, việc đổi tên hằng enum có thể yêu cầu migration dữ liệu đã lưu. Đây là một quyết định mapping độc lập với cú pháp `IN`.
+When using `@Enumerated(EnumType.STRING)`, renaming an enum constant may require migrating stored data. That is a mapping decision independent of `IN` syntax.
 
 ### 10.4. `NOT IN`
 
@@ -929,31 +929,31 @@ FROM Product p
 WHERE p.status NOT IN :excludedStatuses
 ```
 
-Với danh sách không null gồm `ARCHIVED`, truy vấn chọn các sản phẩm có status không phải ARCHIVED.
+With a non-null list containing `ARCHIVED`, the query selects products whose status is not `ARCHIVED`.
 
-Tuy nhiên, `NOT IN` **không hoàn toàn tương đương “tất cả trừ các phần tử trong danh sách” khi có null**, vì logic ba giá trị sẽ ảnh hưởng kết quả.
+However, `NOT IN` **is not strictly equivalent to "everything except the elements in the list" when null is involved**, because three-valued logic affects the outcome.
 
-## 11. `IN` với danh sách rỗng và null
+## 11. `IN` with Empty Lists and Null
 
-### 11.1. Vấn đề danh sách rỗng
+### 11.1. The Empty List Problem
 
-Giả sử API nhận:
+Suppose an API receives:
 
 ```java
 List<Long> ids = List.of();
 ```
 
-Rồi chạy:
+and executes:
 
 ```jpql
 WHERE p.id IN :ids
 ```
 
-Đừng mặc định mọi JPA provider và database xử lý collection rỗng giống nhau. Provider có thể không chấp nhận, tạo SQL `IN ()` không hợp lệ ở một số hệ quản trị, hoặc áp dụng cách diễn giải riêng.
+Do not assume every JPA provider and database handles empty collections the same way. A provider might reject it, generate invalid SQL `IN ()` on some DBMSs, or apply custom rewrites.
 
-Cách xử lý nên dựa trên ý định nghiệp vụ.
+Handling should reflect business intent.
 
-**Trường hợp A — người dùng yêu cầu tập ID rỗng, nghĩa là không có kết quả:**
+**Case A — user requests an empty set of IDs, meaning no results:**
 
 ```java
 public List<Product> findByIds(
@@ -977,39 +977,39 @@ public List<Product> findByIds(
 }
 ```
 
-**Trường hợp B — bộ lọc trạng thái là tùy chọn, list rỗng nghĩa là không lọc:**
+**Case B — status filter is optional; empty list means no filter:**
 
 ```java
 if (statuses == null || statuses.isEmpty()) {
-    // Không thêm predicate "p.status IN :statuses".
+    // Do not add the "p.status IN :statuses" predicate.
 }
 ```
 
-Hai ý nghĩa này khác nhau. Ví dụ “lấy đúng các ID đã chọn” với danh sách rỗng phải trả kết quả rỗng; nhưng “chưa chọn filter trạng thái” có thể trả mọi trạng thái. **Quy ước API phải phân biệt chúng.**
+These two meanings differ. "Fetch exactly the selected IDs" with an empty list should return an empty result; "no status filter selected" can return all statuses. **The API contract must distinguish them.**
 
-### 11.2. Null bên trong danh sách
+### 11.2. Null Inside the List
 
-Giả sử:
+Suppose:
 
 ```text
 IN ('ACTIVE', NULL)
 ```
 
-Với giá trị `ACTIVE`, biểu thức `IN` có thể TRUE vì đã khớp một phần tử. Với giá trị không phải ACTIVE và khác null, phép so sánh với NULL có thể cho UNKNOWN thay vì FALSE.
+For `'ACTIVE'`, the `IN` expression evaluates to TRUE because it matches an element. For values other than `'ACTIVE'` and non-null, comparison with `NULL` yields UNKNOWN instead of FALSE.
 
-Quan trọng hơn với `NOT IN`:
+More critically with `NOT IN`:
 
 ```text
 status NOT IN ('ARCHIVED', NULL)
 ```
 
-Một status không bằng ARCHIVED cũng **không chắc được chọn**, bởi phép so sánh với NULL vẫn UNKNOWN. Kết quả của `NOT IN` có thể rỗng một cách khó hiểu.
+Even a status not equal to `ARCHIVED` **is not guaranteed to be selected**, because comparison against `NULL` remains UNKNOWN. `NOT IN` can return an unexpectedly empty result.
 
-**Thực hành an toàn:** lọc hoặc từ chối giá trị `null` trong danh sách dùng cho `IN`/`NOT IN` theo quy tắc đầu vào; đặc biệt không để null lẫn vào danh sách loại trừ.
+**Safe practice:** filter out or reject `null` values in lists passed to `IN`/`NOT IN` per input validation rules; especially never let null slip into an exclusion list.
 
-### 11.3. Muốn tìm cột null phải dùng `IS NULL`
+### 11.3. Finding Null Columns Requires `IS NULL`
 
-Nếu `p.description` có thể null và muốn tìm những Product có mô tả null **hoặc** thuộc một danh sách mô tả:
+If `p.description` is nullable and you want Products with a null description **or** matching a list of descriptions:
 
 ```jpql
 SELECT p
@@ -1018,21 +1018,21 @@ WHERE p.description IS NULL
    OR p.description IN :descriptions
 ```
 
-Tương tự, `p.description NOT IN :values` không tự bao gồm hàng có description null.
+Likewise, `p.description NOT IN :values` does not automatically include rows with a null description.
 
-### 11.4. Null cho tham số collection
+### 11.4. Null for the Collection Parameter
 
 ```java
 query.setParameter("ids", null);
 ```
 
-không nên được coi là “bỏ qua `IN`”. Ngoài semantics UNKNOWN, provider có thể không suy ra được cách bind collection khi nhận null. Dùng một nhánh điều kiện tạo truy vấn phù hợp với logic API.
+should not be treated as "skip `IN`." Beyond UNKNOWN semantics, the provider may fail to infer how to bind a collection when passed null. Use conditional branching to build a query matching API logic.
 
-## 12. `IN` với subquery
+## 12. `IN` with Subqueries
 
-### 12.1. Danh sách tĩnh và truy vấn con
+### 12.1. Static Lists vs. Subqueries
 
-`IN` có thể dùng **truy vấn con** thay cho danh sách literal/parameter:
+`IN` can use a **subquery** instead of a literal/parameter list:
 
 ```jpql
 SELECT p
@@ -1044,13 +1044,13 @@ WHERE p.category.id IN (
 )
 ```
 
-Điều kiện này chọn các Product thuộc Category đang enabled. Truy vấn con trả các `Category.id`, cùng loại với `p.category.id`.
+This selects Products belonging to an enabled `Category`. The subquery returns `Category.id` values matching the type of `p.category.id`.
 
-Câu JPQL không viết `FROM products` hoặc `FROM categories`; vẫn dùng tên entity `Product` và `Category`, cùng đường dẫn thuộc tính.
+The JPQL does not write `FROM products` or `FROM categories`; it still uses the `Product` and `Category` entity names and attribute paths.
 
-### 12.2. Khi nào `JOIN` phù hợp hơn?
+### 12.2. When Is `JOIN` Better?
 
-Cùng bài toán có thể viết:
+The same problem can be written:
 
 ```jpql
 SELECT p
@@ -1059,20 +1059,20 @@ JOIN p.category c
 WHERE c.enabled = TRUE
 ```
 
-Hai cách có thể có ý nghĩa tương đương đối với mapping và điều kiện này, nhưng chiến lược thực thi phụ thuộc optimizer/database. **`IN (subquery)` không mặc định nhanh hơn hoặc chậm hơn `JOIN`** trong mọi tình huống.
+Both can have equivalent meaning for this mapping and condition, though execution strategies depend on the optimizer and database. **`IN (subquery)` is not inherently faster or slower than `JOIN`** in all scenarios.
 
-Chọn cách diễn đạt rõ ràng nhất cho yêu cầu, kiểm tra SQL sinh ra và execution plan với dữ liệu thực tế khi hiệu năng là vấn đề.
+Choose the clearest expression for the requirement, then inspect the generated SQL and execution plan with realistic data when performance matters.
 
-### 12.3. `IN` không phải phép kiểm tra collection relationship theo mọi hướng
+### 12.3. `IN` Is Not a General Collection-Relationship Check
 
-Nếu `Product` có `@ManyToMany Set<Tag> tags`, cú pháp:
+If `Product` has `@ManyToMany Set<Tag> tags`, syntax like:
 
 ```jpql
--- Không dùng collection-valued path trực tiếp như một scalar:
+-- Do not use a collection-valued path directly like a scalar:
 WHERE p.tags IN :tags
 ```
 
-không phải cách đúng để lọc nhiều tag ID. Nên join vào phần tử collection:
+is not the right way to filter by multiple tag IDs. Join the collection elements:
 
 ```jpql
 SELECT DISTINCT p
@@ -1081,15 +1081,15 @@ JOIN p.tags t
 WHERE t.id IN :tagIds
 ```
 
-`DISTINCT` cần cân nhắc vì một Product có thể được ghép nhiều tag phù hợp và xuất hiện nhiều lần trong kết quả của phép join. Với một tag cụ thể, có thể dùng `:tag MEMBER OF p.tags` khi đó đúng mô hình và mục tiêu truy vấn.
+`DISTINCT` should be considered because a `Product` can match multiple tags and appear multiple times in the joined rows. For a single specific tag, `:tag MEMBER OF p.tags` can be used when it fits the model and query goal.
 
-Đừng nhầm **“một thuộc tính scalar thuộc tập giá trị”** (`IN`) với **“một entity nằm trong collection relationship”** (`MEMBER OF` hoặc `JOIN`).
+Do not confuse **"a scalar attribute belonging to a set of values"** (`IN`) with **"an entity belonging to a collection relationship"** (`MEMBER OF` or `JOIN`).
 
-### 12.4. `NOT IN` subquery và NULL
+### 12.4. `NOT IN` Subquery and NULL
 
-`NOT IN (subquery)` cũng chịu ảnh hưởng của NULL trong tập do subquery trả về. Nếu một hàng null xuất hiện, điều kiện phủ định có thể trả ít kết quả bất ngờ.
+`NOT IN (subquery)` is also affected by NULLs in the subquery's result set. If a null row appears, the negated condition can return unexpectedly few results.
 
-Khi nhu cầu là **“không tồn tại hàng liên quan thỏa điều kiện”**, `NOT EXISTS` thường diễn tả ý định rõ hơn:
+When the intent is **"no matching related row exists,"** `NOT EXISTS` usually expresses it more clearly:
 
 ```jpql
 SELECT p
@@ -1102,27 +1102,27 @@ WHERE NOT EXISTS (
 )
 ```
 
-Ví dụ cần xác định thêm ý nghĩa của `p.category IS NULL`: với `NOT EXISTS`, Product không có Category cũng có thể được chọn, trong khi một `JOIN` nội bộ có thể loại nó. Hãy thiết kế theo domain và kiểm tra null rõ ràng.
+You also need to decide the meaning of `p.category IS NULL`: with `NOT EXISTS`, Products without a `Category` can still be selected, whereas an inner `JOIN` would drop them. Design according to the domain and check null behavior explicitly.
 
-## 13. Kiểu tham số và ngữ nghĩa so sánh
+## 13. Parameter Types and Comparison Semantics
 
-### 13.1. Tham số phải tương thích kiểu thuộc tính
+### 13.1. Parameters Must Match Attribute Types
 
-Các loại thường gặp:
+Common mappings:
 
-| JPQL | Thuộc tính Java | Kiểu tham số nên dùng |
+| JPQL | Java Attribute | Parameter Type to Use |
 |---|---|---|
 | `p.name LIKE :pattern` | `String` | `String` |
 | `p.price BETWEEN :min AND :max` | `BigDecimal` | `BigDecimal` |
-| `p.stock BETWEEN :low AND :high` | `int` / `Integer` | `Integer` phù hợp |
+| `p.stock BETWEEN :low AND :high` | `int` / `Integer` | Appropriate `Integer` |
 | `p.createdAt >= :from` | `Instant` | `Instant` |
 | `p.status IN :statuses` | `ProductStatus` | `Collection<ProductStatus>` |
 | `p.id IN :ids` | `Long` | `Collection<Long>` |
 | `p.category.id IN :categoryIds` | `Long` | `Collection<Long>` |
 
-JPQL là ngôn ngữ định kiểu theo mô hình entity. Giá trị từ JSON/HTTP thường bắt đầu là chuỗi; hãy parse/validate ở service trước khi binding. Không kỳ vọng provider tự đoán một chuỗi `"250000"` thành `BigDecimal` trong mọi mapping.
+JPQL is typed around the entity model. Values from JSON/HTTP often start as strings; parse and validate them in the service before binding. Do not expect the provider to guess that `"250000"` should become `BigDecimal` in every mapping.
 
-### 13.2. Named parameter
+### 13.2. Named Parameters
 
 ```jpql
 WHERE p.price BETWEEN :minPrice AND :maxPrice
@@ -1133,11 +1133,11 @@ query.setParameter("minPrice", minPrice);
 query.setParameter("maxPrice", maxPrice);
 ```
 
-Named parameter phải có tên nhất quán. Không dùng dấu `:` khi truyền tên vào `setParameter`; dùng `"minPrice"`.
+Named parameters must match consistently. Do not include the `:` when passing the name to `setParameter`; pass `"minPrice"`.
 
-### 13.3. Positional parameter
+### 13.3. Positional Parameters
 
-JPQL cũng có positional parameters:
+JPQL also supports positional parameters:
 
 ```jpql
 SELECT p
@@ -1150,18 +1150,18 @@ query.setParameter(1, minPrice);
 query.setParameter(2, maxPrice);
 ```
 
-Trong truy vấn nhiều bộ lọc, named parameters thường dễ đọc và ít lỗi khi thay thứ tự điều kiện. Không trộn tùy tiện cách binding tham số trong một query.
+In queries with many filters, named parameters are usually easier to read and less error-prone when reordering conditions. Do not mix parameter binding styles arbitrarily in one query.
 
-### 13.4. Không nối raw input vào JPQL
+### 13.4. Do Not Concatenate Raw Input Into JPQL
 
-Ví dụ không nên dùng:
+An approach to avoid:
 
 ```java
 String jpql = "SELECT p FROM Product p " +
               "WHERE p.name LIKE '%" + userInput + "%'";
 ```
 
-Cách này trộn dữ liệu người dùng vào cú pháp query; ngoài nguy cơ injection còn có thể lỗi dấu nháy và escape. Hãy dùng:
+This mixes user data into query syntax; besides injection risks, it breaks on quotes and escape characters. Use instead:
 
 ```java
 String jpql =
@@ -1176,18 +1176,18 @@ List<Product> rows = em.createQuery(jpql, Product.class)
     .getResultList();
 ```
 
-Chỉ thêm vào chuỗi JPQL **những fragment cố định do ứng dụng kiểm soát**, không ghép trực tiếp giá trị không tin cậy.
+Only append **fixed fragments controlled by the application** to a JPQL string; never concatenate untrusted values directly.
 
-## 14. Kết hợp `LIKE`, `BETWEEN` và `IN`
+## 14. Combining `LIKE`, `BETWEEN`, and `IN`
 
-### 14.1. Câu JPQL tích hợp
+### 14.1. Integrated JPQL Query
 
-Giả sử màn hình quản trị cần lọc:
+Suppose an admin screen needs to filter by:
 
-- Tên chứa từ khóa (không phân biệt hoa/thường).
-- Giá nằm trong một khoảng đóng.
-- Trạng thái thuộc danh sách đã chọn.
-- Chỉ hiển thị sản phẩm tạo trước thời điểm kết thúc báo cáo.
+- Name containing a keyword (case-insensitive).
+- Price within a closed range.
+- Status in a selected list.
+- Created before a reporting cutoff instant.
 
 ```jpql
 SELECT p
@@ -1199,9 +1199,9 @@ WHERE LOWER(p.name) LIKE :namePattern ESCAPE '!'
 ORDER BY p.createdAt DESC, p.id DESC
 ```
 
-`AND` yêu cầu tất cả điều kiện phải TRUE. Nếu bất kỳ điều kiện nào là FALSE hoặc UNKNOWN do null, hàng đó không được chọn.
+`AND` requires all conditions to be TRUE. If any condition is FALSE or UNKNOWN due to null, that row is not selected.
 
-### 14.2. Ví dụ binding
+### 14.2. Binding Example
 
 ```java
 import java.math.BigDecimal;
@@ -1242,11 +1242,11 @@ List<Product> rows = em.createQuery(
     .getResultList();
 ```
 
-Cách làm này giả định người dùng **có đủ cả ba filter bắt buộc**. Nếu một filter không được nhập, ta không nên truyền null hoặc collection rỗng một cách máy móc; phải chọn logic của filter tùy chọn.
+This assumes the user **supplied all mandatory filters**. If a filter is omitted, you should not mechanically pass null or an empty collection; choose explicit optional-filter logic.
 
-### 14.3. Thứ tự ưu tiên `AND` và `OR`
+### 14.3. Precedence of `AND` and `OR`
 
-`AND` có độ ưu tiên cao hơn `OR` trong biểu thức điều kiện thông thường. Xét:
+`AND` has higher precedence than `OR` in standard conditional expressions. Consider:
 
 ```jpql
 WHERE p.status = :active
@@ -1254,41 +1254,39 @@ WHERE p.status = :active
   AND p.price < :maxPrice
 ```
 
-Nó không đồng nghĩa:
+It is not equivalent to:
 
 ```jpql
 WHERE (p.status = :active OR p.status = :draft)
   AND p.price < :maxPrice
 ```
 
-Ở dạng đầu, điều kiện giá có thể chỉ ràng buộc nhánh `DRAFT` theo thứ tự ưu tiên. Nếu muốn cùng ràng buộc giá cho hai trạng thái, dùng ngoặc hoặc `IN`:
+In the first form, the price condition binds only to the `DRAFT` branch due to precedence. If you want the price bound to apply to both statuses, use parentheses or `IN`:
 
 ```jpql
 WHERE p.status IN :statuses
   AND p.price < :maxPrice
 ```
 
-### 14.4. Khi nào `IN` tốt hơn chuỗi `OR`?
-
-Đoạn:
+### 14.4. When Is `IN` Better Than a Chain of `OR`s?
 
 ```jpql
 WHERE p.status = :active OR p.status = :draft
 ```
 
-có thể viết ngắn gọn:
+can be written concisely as:
 
 ```jpql
 WHERE p.status IN :statuses
 ```
 
-nếu các lựa chọn cùng thuộc tính. `IN` dễ bảo trì khi danh sách từ 2 tăng lên nhiều giá trị; binding collection giúp không cần tạo một tham số mới cho từng phần tử. Tuy nhiên, nếu các nhánh `OR` liên quan tới **những cột khác nhau** hoặc có logic khác nhau, chúng không thể được thay bằng một `IN` đơn.
+when all options apply to the same attribute. `IN` is easier to maintain as a list grows from 2 to many values; collection binding avoids creating a new parameter per element. However, if `OR` branches involve **different columns** or distinct logic, they cannot be replaced by a single `IN`.
 
-## 15. Bộ lọc tùy chọn: xây query đúng semantics
+## 15. Optional Filters: Building Semantically Correct Queries
 
-### 15.1. Quy tắc API phải rõ ràng
+### 15.1. API Rules Must Be Clear
 
-Giả sử API nhận bộ lọc:
+Suppose an API accepts a filter:
 
 ```java
 public record ProductFilter(
@@ -1299,16 +1297,16 @@ public record ProductFilter(
 ) {}
 ```
 
-Một thiết kế thường gặp:
+A common design:
 
-- `keyword == null` hoặc blank → không lọc theo tên.
-- `minPrice == null` → không có cận dưới.
-- `maxPrice == null` → không có cận trên.
-- `statuses == null` hoặc rỗng → không lọc trạng thái.
+- `keyword == null` or blank -> do not filter by name.
+- `minPrice == null` -> no lower bound.
+- `maxPrice == null` -> no upper bound.
+- `statuses == null` or empty -> do not filter by status.
 
-**Đây là chính sách của API ví dụ**, không phải ngữ nghĩa tự động của JPQL. Với API “chỉ lấy đúng các trạng thái người dùng chọn”, list rỗng có thể cần trả danh sách rỗng; phải quyết định trước.
+**This is the example API's policy**, not automatic JPQL semantics. For an API meaning "fetch only the exact statuses selected by the user," an empty list might need to return an empty list; decide upfront.
 
-### 15.2. Ghép những fragment cố định và bind tham số
+### 15.2. Combining Fixed Fragments and Binding Parameters
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1390,13 +1388,13 @@ public final class ProductQueries {
 }
 ```
 
-Ở đây các điều kiện được thêm vào truy vấn bằng những **chuỗi cố định trong source code**, còn giá trị người dùng luôn được đưa qua `setParameter`. Vì vậy đây không phải cách ghép raw input vào cú pháp JPQL.
+Here conditions are added to the query using **fixed hardcoded strings in source code**, while user values always pass through `setParameter`. Thus this does not concatenate raw input into JPQL syntax.
 
-Nếu cả `minPrice` và `maxPrice` có giá trị, ta dùng hai phép so sánh `>=` và `<=`, tương đương khoảng đóng `BETWEEN`. Cách viết đó cho phép dùng chung một cấu trúc code cho cả trường hợp có một hoặc hai cận.
+When both `minPrice` and `maxPrice` are present, we use `>=` and `<=`, equivalent to closed `BETWEEN`. That lets the same code structure handle one or both bounds seamlessly.
 
-### 15.3. Validate cận và giới hạn input
+### 15.3. Validating Bounds and Limiting Inputs
 
-Trước khi gọi method tìm kiếm, có thể kiểm tra:
+Before calling the search method, validate:
 
 ```java
 if (filter.minPrice() != null
@@ -1407,26 +1405,26 @@ if (filter.minPrice() != null
 }
 ```
 
-Cũng nên xác định giới hạn độ dài từ khóa, số lượng ID/trạng thái, số kết quả và phân trang. Một query có điều kiện đúng cú pháp vẫn có thể làm hệ thống quá tải nếu cho phép tìm `'%...%'` trên bảng rất lớn và trả không giới hạn dữ liệu.
+Also enforce limits on keyword length, ID/status list size, result count, and pagination. A syntactically valid query can still overload the system if it permits `'%...%'` searches over huge tables with unbounded results.
 
-### 15.4. Biểu thức `OR :param IS NULL`: tiện nhưng không luôn tối ưu
+### 15.4. `OR :param IS NULL`: Convenient, Yet Not Always Optimal
 
-Một cách viết hay gặp:
+A common style:
 
 ```jpql
 WHERE (:minPrice IS NULL OR p.price >= :minPrice)
   AND (:maxPrice IS NULL OR p.price <= :maxPrice)
 ```
 
-Cách này có thể giúp giữ một query cố định, nhưng cần chú ý **kiểu của tham số null** và kế hoạch thực thi database. Một số DB/provider có thể khó suy ra loại tham số ở phép `IS NULL` hoặc sinh plan không tối ưu.
+This keeps a single static query, yet watch out for **null parameter typing** and database execution plans. Some DBs/providers struggle to infer parameter types in `IS NULL` checks or generate suboptimal plans.
 
-Không nên xem đây là kỹ thuật bắt buộc. Với filter phức tạp và nhiều trường tùy chọn, xây predicate có điều kiện bằng Criteria API hoặc các fragment JPQL cố định thường dễ kiểm soát hơn.
+Do not treat this as mandatory. For complex filters with many optional fields, constructing predicates conditionally via the Criteria API or fixed JPQL fragments is usually easier to control.
 
-## 16. Criteria API: biểu diễn cùng toán tử bằng Java
+## 16. Criteria API: Expressing the Same Operators in Java
 
-JPQL không phải cách duy nhất để xây các điều kiện này. JPA Criteria API cho phép tạo biểu thức theo kiểu cấu trúc, hữu ích khi số filter động tăng.
+JPQL is not the only way to build these conditions. The JPA Criteria API constructs expressions structurally, which helps as the number of dynamic filters grows.
 
-### 16.1. LIKE bằng CriteriaBuilder
+### 16.1. LIKE via CriteriaBuilder
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1444,9 +1442,9 @@ Predicate nameCondition = cb.like(
 );
 ```
 
-Ở đây `cb.like` biểu diễn `LOWER(p.name) LIKE :pattern ESCAPE '!'` theo cùng ý định so khớp. Các overload của `CriteriaBuilder.like` cho phép dùng pattern và escape character thích hợp.
+Here `cb.like` expresses `LOWER(p.name) LIKE :pattern ESCAPE '!'` with the same matching intent. `CriteriaBuilder.like` overloads accept pattern and escape character appropriately.
 
-### 16.2. BETWEEN bằng CriteriaBuilder
+### 16.2. BETWEEN via CriteriaBuilder
 
 ```java
 Path<BigDecimal> pricePath = p.get("price");
@@ -1458,9 +1456,9 @@ Predicate priceCondition = cb.between(
 );
 ```
 
-`cb.between` dùng cùng ngữ nghĩa bao gồm hai cận như JPQL `BETWEEN`.
+`cb.between` uses the same inclusive endpoint semantics as JPQL `BETWEEN`.
 
-Khi chỉ có một cận:
+When only one bound is present:
 
 ```java
 Predicate minPriceCondition = cb.greaterThanOrEqualTo(
@@ -1469,7 +1467,7 @@ Predicate minPriceCondition = cb.greaterThanOrEqualTo(
 );
 ```
 
-### 16.3. IN bằng CriteriaBuilder
+### 16.3. IN via CriteriaBuilder
 
 ```java
 List<ProductStatus> statuses = List.of(
@@ -1480,11 +1478,11 @@ List<ProductStatus> statuses = List.of(
 Predicate statusCondition = p.get("status").in(statuses);
 ```
 
-Hoặc dùng builder `cb.in(expression)` và thêm các giá trị theo ý định.
+Or use `cb.in(expression)` and add values as needed.
 
-Phải kiểm tra danh sách rỗng theo **semantics API** trước khi tạo `in`; không nên mặc định một `IN` rỗng có hành vi portable như mong muốn trên mọi provider.
+Check for empty lists per **API semantics** before building `in`; do not assume an empty `IN` behaves portably across all providers.
 
-### 16.4. Kết hợp điều kiện
+### 16.4. Combining Conditions
 
 ```java
 cq.select(p)
@@ -1499,79 +1497,79 @@ List<Product> result =
     em.createQuery(cq).getResultList();
 ```
 
-Các đoạn ở mục này là **một luồng minh họa** khi ghép lại trong cùng method, với import từ `jakarta.persistence.criteria` cùng `BigDecimal`, `List`. Trong code thực tế, chỉ thêm `Predicate` khi filter tương ứng được người dùng cung cấp; từ đó có thể xử lý linh hoạt trường hợp khoảng chỉ có một cận hoặc không có trạng thái.
+The snippets in this section illustrate **one combined flow** within a method, with imports from `jakarta.persistence.criteria` alongside `BigDecimal` and `List`. In real code, only add each `Predicate` when its filter is supplied by the user; this cleanly handles single-bounded ranges or omitted statuses.
 
-### 16.5. Khi nào chọn JPQL hoặc Criteria API?
+### 16.5. When to Choose JPQL vs. Criteria API?
 
-| Nhu cầu | Gợi ý |
+| Need | Suggestion |
 |---|---|
-| Một query cố định, ít filter | JPQL dễ đọc và ngắn |
-| Vài filter tùy chọn, cách ghép đơn giản | JPQL với fragment cố định và named parameters |
-| Nhiều filter động, nhánh AND/OR lồng nhau | Criteria API có thể dễ tổ chức |
-| Cần kiểm tra kiểu property tại compile time | Criteria metamodel có thể hỗ trợ tốt hơn string path |
-| Query hiệu năng quan trọng | So sánh SQL sinh ra và execution plan; API nào không tự bảo đảm nhanh hơn |
+| Fixed query, few filters | JPQL is concise and readable |
+| Few optional filters, simple assembly | JPQL with fixed fragments and named parameters |
+| Many dynamic filters, nested AND/OR branches | Criteria API can be easier to organize |
+| Compile-time property type checking needed | Criteria metamodel supports this better than string paths |
+| Performance-critical query | Compare generated SQL and execution plan; neither API guarantees faster execution on its own |
 
-Cả hai cách đều phải hiểu đúng **`LIKE`, `BETWEEN`, `IN` và logic null**.
+Both approaches require understanding **`LIKE`, `BETWEEN`, `IN`, and null logic** correctly.
 
-## 17. Hiệu năng và thiết kế chỉ mục
+## 17. Performance and Index Design
 
-### 17.1. LIKE với wildcard đầu chuỗi
+### 17.1. LIKE with a Leading Wildcard
 
 ```jpql
 WHERE p.name LIKE '%phím%'
 ```
 
-Điều kiện có wildcard `%` ở đầu thường không cho phép dùng B-tree index theo kiểu tìm tiền tố thông thường. Với bảng nhỏ điều này có thể không đáng kể; với hàng triệu sản phẩm, truy vấn có thể phải kiểm tra rất nhiều dòng.
+A leading `%` wildcard generally prevents standard B-tree prefix index usage. On small tables this may be negligible; on millions of products, the query may have to scan many rows.
 
-Nếu chỉ cần tìm tiền tố:
+If only prefix matching is needed:
 
 ```jpql
 WHERE p.name LIKE 'Bàn%'
 ```
 
-database có thể có nhiều cơ hội tận dụng index hơn, tùy collation, operator class và query plan.
+the database has a better chance of using an index, depending on collation, operator class, and query plan.
 
-Nếu yêu cầu là tìm substring ngẫu nhiên có dấu/không dấu, cân nhắc giải pháp full-text, trigram hoặc search engine; đó là lựa chọn **phụ thuộc hệ thống**, không phải cú pháp JPQL portable.
+If arbitrary accented/unaccented substring search is required, consider full-text, trigram, or search-engine solutions; those are **system-dependent choices**, not portable JPQL syntax.
 
-### 17.2. LOWER và functional index
+### 17.2. LOWER and Functional Indexes
 
-Điều kiện:
+Condition:
 
 ```jpql
 WHERE LOWER(p.name) LIKE :pattern
 ```
 
-áp dụng hàm lên cột; index thông thường trên `product_name` có thể không phục vụ tốt. Một số database hỗ trợ expression/functional index theo `LOWER(product_name)` hoặc collation/index chuyên dụng.
+applies a function to the column; a regular index on `product_name` may not serve it well. Some databases support expression/functional indexes on `LOWER(product_name)` or specialized collations/indexes.
 
-Không tạo index một cách máy móc trước khi biết workload, tính chọn lọc và cấu trúc query. Kiểm tra execution plan bằng công cụ của database.
+Do not create indexes blindly without knowing workload, selectivity, and query structure. Inspect execution plans with database tools.
 
-### 17.3. BETWEEN và range scan
+### 17.3. BETWEEN and Range Scans
 
-`BETWEEN` trên một cột số/ngày có index thích hợp thường có cơ hội dùng range scan:
+`BETWEEN` on an appropriately indexed numeric/date column often has a chance to use a range scan:
 
 ```jpql
 WHERE p.price BETWEEN :minPrice AND :maxPrice
 ```
 
-Nhưng độ hiệu quả còn phụ thuộc độ rộng khoảng, thống kê dữ liệu, các điều kiện kết hợp và sắp xếp. Nếu khoảng bao phủ gần như toàn bộ bảng, optimizer có thể chọn quét bảng vì hợp lý hơn.
+However, effectiveness still depends on range width, data statistics, combined conditions, and sorting. If the range covers nearly the entire table, the optimizer may prefer a table scan.
 
-### 17.4. IN với danh sách rất lớn
+### 17.4. IN with Very Large Lists
 
-Một `IN :ids` với vài giá trị là bài toán khác hẳn một danh sách hàng chục nghìn ID. Hệ quản trị/driver có thể có giới hạn số tham số hoặc kích thước câu SQL; kế hoạch thực thi và thời gian parse/bind cũng tăng.
+`IN :ids` with a few values is completely different from a list of tens of thousands of IDs. The DBMS/driver may impose parameter count or SQL length limits; execution planning and parse/bind overhead also grow.
 
-Nếu danh sách lớn, xem xét:
+For large lists, consider:
 
-- Giới hạn số ID được gửi qua API.
-- Chia lô theo giới hạn database và kết hợp kết quả theo semantics của ứng dụng.
-- Sử dụng bảng tạm, bảng giá trị, table-valued parameters hoặc cơ chế chuyên dụng của database.
-- Dùng `IN (subquery)` thay vì tải toàn bộ ID ra Java rồi nạp ngược vào DB khi dữ liệu vốn nằm trong một bảng có thể lọc được.
-- Kiểm tra duplicate IDs, null và thứ tự đầu ra.
+- Capping the number of IDs accepted by the API.
+- Batching within database limits and merging results per application semantics.
+- Using temporary tables, value tables, table-valued parameters, or DB-specific mechanisms.
+- Using `IN (subquery)` instead of pulling all IDs into Java and pushing them back to the DB when the data already lives in a filterable table.
+- Checking duplicate IDs, nulls, and output ordering.
 
-**`IN` không bảo toàn thứ tự phần tử trong list đầu vào**. Nếu cần trả kết quả theo thứ tự ID do người dùng truyền, phải xây quy tắc sắp xếp riêng.
+**`IN` does not preserve the element order of the input list.** If results must follow the user-supplied ID order, implement explicit sorting rules.
 
-### 17.5. Phân trang và ORDER BY
+### 17.5. Pagination and ORDER BY
 
-Lọc đúng nhưng trả hàng chục nghìn entity vẫn có thể là vấn đề. Hạn chế tập kết quả:
+Filtering accurately while still returning tens of thousands of entities remains problematic. Bound the result set:
 
 ```java
 List<Product> page = em.createQuery(
@@ -1586,124 +1584,124 @@ List<Product> page = em.createQuery(
     .getResultList();
 ```
 
-`setFirstResult`/`setMaxResults` giúp phân trang kết quả query. `ORDER BY` làm thứ tự có thể dự đoán; dùng một cột duy nhất không unique khi phân trang dễ gây trùng/bỏ sót giữa các trang, vì vậy có thể thêm `p.id` làm tie-breaker.
+`setFirstResult`/`setMaxResults` paginate query results. `ORDER BY` makes order predictable; sorting by a non-unique column when paginating easily causes duplicates/skips across pages, so add `p.id` as a tie-breaker.
 
-Không tin rằng bảng dữ liệu tự có thứ tự nếu thiếu `ORDER BY`, kể cả lúc query được tối ưu qua index.
+Never assume a table has inherent order without `ORDER BY`, even when an index optimizes the query.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Tình huống | Vì sao xảy ra | Cách xử lý |
+| Situation | Why It Happens | Fix |
 |---|---|---|
-| Tìm `100%` nhưng khớp cả `100abc` | `%` trong LIKE là wildcard | Dùng `ESCAPE` và escape ký tự từ người dùng |
-| Tìm SKU `KB_003` nhưng khớp `KB-003` | `_` đại diện đúng một ký tự | Dùng `=` nếu tìm chính xác, hoặc `LIKE ... ESCAPE` |
-| `LIKE '%term%'` không trả kết quả như mong đợi về chữ hoa | Case sensitivity phụ thuộc DB/collation | `LOWER` hai phía hoặc chiến lược collation phù hợp |
-| Người dùng nhập không dấu nhưng dữ liệu có dấu | Lowercase không bỏ dấu tiếng Việt | Xác định chuẩn hóa/collation/search phù hợp |
-| Query dùng `products.product_name` trong JPQL | JPQL dùng tên entity và property | `FROM Product p WHERE p.name ...` |
-| Nối nguyên từ khóa người dùng vào query | Trộn input với cú pháp, lỗi quote/injection | Bind `:pattern` bằng `setParameter` |
-| Giá đúng cận trên lại được chọn | `BETWEEN` bao gồm cả hai cận | Nếu muốn loại cận trên, dùng `< :max` |
-| Báo cáo ngày bỏ sót bản ghi cuối ngày | Dùng `23:59:59` làm cận cuối | Dùng `>= start AND < nextDayStart` |
-| Đặt `from > to` mà query không đổi lại | BETWEEN không tự sắp cận | Validate trước khi query |
-| Truyền null vào cận BETWEEN | Null không có nghĩa “vô hạn” | Chỉ thêm predicate cho cận có giá trị |
-| `IN :ids` rỗng gây lỗi hoặc kết quả lạ | Collection rỗng không portable | Xử lý nhánh rỗng theo ý định API |
-| `NOT IN` không trả hàng nào khi list có null | UNKNOWN trong logic ba giá trị | Loại bỏ/từ chối null trong danh sách |
-| `NOT LIKE` không lấy hàng có description null | UNKNOWN không được WHERE chọn | Thêm `IS NULL OR ...` khi cần |
-| `IN` với danh sách enum string không tương thích | Thuộc tính entity có kiểu enum | Bind `ProductStatus` thay vì string tùy tiện |
-| `p.tags IN :tags` không hợp lệ | `p.tags` là collection-valued path | `JOIN p.tags t WHERE t.id IN :ids` |
-| `IN` có nhiều ID nhưng kết quả sai thứ tự | IN không bảo toàn input order | Thêm ORDER BY/quy tắc sắp xếp rõ |
-| Kết hợp `OR` và `AND` trả thừa hàng | Độ ưu tiên toán tử | Dùng ngoặc đúng logic |
-| LIKE/LOWER trên bảng lớn chạy chậm | Wildcard đầu, function và index không phù hợp | Kiểm tra SQL/plan; cân nhắc index/search chuyên dụng |
-| Predicate optional null làm mất hết dữ liệu | So sánh với null tạo UNKNOWN | Tạo query động có điều kiện |
-| Câu JPQL được viết đúng nhưng DB so khớp khác kỳ vọng | Collation, timezone, kiểu dữ liệu, dialect | Thử với dữ liệu và database thực tế |
+| Searching `100%` matches `100abc` too | `%` in `LIKE` is a wildcard | Use `ESCAPE` and escape user input |
+| Searching SKU `KB_003` matches `KB-003` | `_` matches any single character | Use `=` for exact match, or `LIKE ... ESCAPE` |
+| `LIKE '%term%'` behaves unexpectedly on casing | Case sensitivity depends on DB/collation | `LOWER` both sides or use appropriate collation |
+| User types unaccented text against accented data | Lowercasing does not remove Vietnamese accents | Define appropriate normalization/collation/search |
+| Query uses `products.product_name` in JPQL | JPQL uses entity and property names | `FROM Product p WHERE p.name ...` |
+| Concatenated raw user keyword into query | Mixes input with syntax, quote/injection bugs | Bind `:pattern` via `setParameter` |
+| Upper bound price is included | `BETWEEN` is inclusive of both endpoints | If upper bound must be excluded, use `< :max` |
+| Daily report misses end-of-day records | Used `23:59:59` as upper bound | Use `>= start AND < nextDayStart` |
+| Passed `from > to` without swapping | `BETWEEN` does not reorder bounds | Validate before querying |
+| Passed null to a `BETWEEN` bound | Null does not mean "infinite" | Only add predicate for non-null bounds |
+| Empty `IN :ids` fails or acts strangely | Empty collections are not portable | Handle empty branch per API intent |
+| `NOT IN` returns zero rows when list has null | UNKNOWN in three-valued logic | Strip/reject nulls in the list |
+| `NOT LIKE` skips rows with null description | UNKNOWN is not selected by `WHERE` | Add `IS NULL OR ...` when needed |
+| `IN` with string enum list fails type check | Entity attribute has enum type | Bind `ProductStatus` instead of arbitrary strings |
+| `p.tags IN :tags` is invalid | `p.tags` is a collection-valued path | `JOIN p.tags t WHERE t.id IN :ids` |
+| `IN` with multiple IDs returns wrong order | `IN` does not preserve input order | Add explicit `ORDER BY`/sort rule |
+| Combining `OR` and `AND` returns extra rows | Operator precedence | Use parentheses matching logic |
+| `LIKE`/`LOWER` on large table is slow | Leading wildcard, functions, unindexed columns | Check SQL/plan; consider specialized indexes/search |
+| Null optional predicate drops all rows | Comparing with null yields UNKNOWN | Build dynamic query conditionally |
+| Valid JPQL matches differently on DB | Collation, timezone, types, dialect | Test against realistic data and target DB |
 
-## 19. Bài thực hành
+## 19. Practice Exercises
 
-### Bài 1 — Phân biệt ba dạng LIKE
+### Exercise 1 — Distinguishing Three Forms of LIKE
 
-Với bảng Product minh họa, viết ba query:
+Using the illustrative `Product` table, write three queries:
 
-1. Tên bắt đầu bằng `"Bàn"`.
-2. Tên kết thúc bằng `"không dây"`.
-3. Tên có chứa `"phím"` ở bất kỳ vị trí nào.
+1. Name starting with `"Bàn"`.
+2. Name ending with `"không dây"`.
+3. Name containing `"phím"` anywhere.
 
-Cho biết mẫu `LIKE` cần truyền và dự đoán các Product có thể được chọn theo collation đang sử dụng.
+Specify the `LIKE` pattern to bind and predict which Products could be selected under your active collation.
 
-### Bài 2 — Tìm ký tự phần trăm thật
+### Exercise 2 — Matching a Literal Percent Sign
 
-Thêm Product tên `"USB 100% chính hãng"`. Tạo một tìm kiếm substring literal từ khóa `"100%"`. So sánh:
+Add a Product named `"USB 100% chính hãng"`. Build a literal substring search for `"100%"`. Compare:
 
 ```jpql
 WHERE p.name LIKE :pattern
 ```
 
-với:
+with:
 
 ```jpql
 WHERE p.name LIKE :pattern ESCAPE '!'
 ```
 
-Sử dụng helper `LikePatterns.containsLiteral` và kiểm tra tên nào được trả. Giải thích vì sao `%100%%` không phải mẫu literal đúng.
+Use the `LikePatterns.containsLiteral` helper and check which names are returned. Explain why `%100%%` is not a valid literal pattern.
 
-### Bài 3 — Tìm SKU có gạch dưới
+### Exercise 3 — Matching SKUs with Underscores
 
-Có hai SKU: `KB_003` và `KB-003`. Viết một điều kiện bằng `=` để chọn đúng SKU thứ nhất, rồi viết một điều kiện `LIKE ... ESCAPE '!'` chọn các SKU có tiền tố literal `KB_`.
+Given two SKUs: `KB_003` and `KB-003`. Write a condition using `=` to select only the first SKU, then write a `LIKE ... ESCAPE '!'` condition selecting SKUs with literal prefix `KB_`.
 
-Giải thích khác biệt giữa dấu `_` thường và wildcard một ký tự.
+Explain the difference between a literal `_` and the single-character wildcard.
 
-### Bài 4 — BETWEEN bao gồm cận
+### Exercise 4 — Inclusive BETWEEN Bounds
 
-Tạo Product có giá chính xác `250000.00`, `500000.00` và `890000.00`. Dùng:
+Create Products priced at exactly `250000.00`, `500000.00`, and `890000.00`. Use:
 
 ```jpql
 WHERE p.price BETWEEN :min AND :max
 ```
 
-với `min = 250000` và `max = 890000`. Dự đoán ba sản phẩm nào được chọn. Sau đó đổi cận trên thành điều kiện `p.price < :max` và giải thích khác biệt.
+with `min = 250000` and `max = 890000`. Predict which three products are selected. Then change the upper bound to `p.price < :max` and explain the difference.
 
-### Bài 5 — Khoảng thời gian của một ngày
+### Exercise 5 — Time Interval for a Single Day
 
-Ghi vài Product `createdAt` tại:
+Insert several Products with `createdAt` at:
 
-- 00:00:00 ngày 15/11 theo business timezone.
-- 12:30:00 cùng ngày.
-- 23:59:59.900 cùng ngày.
-- 00:00:00 ngày 16/11.
+- `00:00:00` on Nov 15 in business timezone.
+- `12:30:00` on the same day.
+- `23:59:59.900` on the same day.
+- `00:00:00` on Nov 16.
 
-Viết điều kiện `>= startInclusive AND < endExclusive` cho ngày 15/11 và xác định bản ghi nào được chọn. So sánh với `BETWEEN` dùng cận trên `23:59:59`.
+Write a `>= startInclusive AND < endExclusive` condition for Nov 15 and determine which records are selected. Compare with `BETWEEN` using `23:59:59` as the upper bound.
 
-### Bài 6 — IN enum và empty list
+### Exercise 6 — IN with Enums and Empty Lists
 
-Tạo các Product có trạng thái ACTIVE, DRAFT, ARCHIVED. Viết:
+Create Products in `ACTIVE`, `DRAFT`, and `ARCHIVED` statuses. Write:
 
 ```jpql
 WHERE p.status IN :statuses
 ```
 
-Bind `List.of(ACTIVE, DRAFT)`. Sau đó thử list rỗng và thiết kế hai chính sách: trả kết quả rỗng hoặc bỏ filter trạng thái. Mỗi chính sách phù hợp loại API nào?
+Bind `List.of(ACTIVE, DRAFT)`. Next, test an empty list and design two policies: returning an empty result or skipping the status filter. Which type of API suits each policy?
 
-### Bài 7 — NOT IN với null
+### Exercise 7 — NOT IN with Null
 
-Hình dung tập loại trừ chứa `ARCHIVED` và `NULL`. Phân tích vì sao một Product ACTIVE có thể không được chọn bởi `NOT IN`. Sửa dữ liệu đầu vào để danh sách loại trừ không chứa null, hoặc dùng điều kiện riêng khi cần xử lý status null.
+Imagine an exclusion set containing `ARCHIVED` and `NULL`. Analyze why an `ACTIVE` Product might not be selected by `NOT IN`. Sanitize input so the exclusion list cannot contain null, or use separate conditions when handling null statuses.
 
-### Bài 8 — JPQL subquery
+### Exercise 8 — JPQL Subqueries
 
-Viết query lấy tất cả Product thuộc Category đang enabled bằng `IN (SELECT ...)`. Viết lại bằng `JOIN p.category c` và so sánh ý nghĩa. Xem SQL sinh ra từ provider để hiểu provider ánh xạ đường dẫn quan hệ sang FK và JOIN.
+Write a query fetching all Products belonging to an enabled `Category` using `IN (SELECT ...)`. Rewrite it using `JOIN p.category c` and compare the meaning. Inspect the SQL generated by your provider to see how relationship paths map to FKs and JOINs.
 
-### Bài 9 — Ba filter tùy chọn
+### Exercise 9 — Optional Filters
 
-Xây API nhận `keyword`, `minPrice`, `maxPrice`, `statuses`. Cho các trường hợp:
+Build an API accepting `keyword`, `minPrice`, `maxPrice`, and `statuses`. Handle:
 
-- Chỉ có keyword.
-- Chỉ có minPrice.
-- Có cả min/max.
-- Chỉ có statuses.
-- Không có filter nào.
-- List statuses rỗng.
+- Only `keyword`.
+- Only `minPrice`.
+- Both `min` and `max`.
+- Only `statuses`.
+- No filters.
+- Empty `statuses` list.
 
-Dùng fragment JPQL cố định hoặc Criteria API để thêm đúng predicate. Không bind null vào `BETWEEN` hoặc IN collection rỗng một cách mặc định.
+Use fixed JPQL fragments or the Criteria API to add exact predicates. Do not pass null into `BETWEEN` or empty collections into `IN` by default.
 
-### Bài 10 — Nối điều kiện AND/OR
+### Exercise 10 — Chaining AND/OR Conditions
 
-So sánh hai câu:
+Compare:
 
 ```jpql
 WHERE p.status = :active
@@ -1711,41 +1709,41 @@ WHERE p.status = :active
   AND p.price < :maximum
 ```
 
-và:
+and:
 
 ```jpql
 WHERE (p.status = :active OR p.status = :draft)
   AND p.price < :maximum
 ```
 
-Tạo một Product ACTIVE có giá cao hơn `maximum` rồi dự đoán truy vấn nào có thể trả nó. Viết lại dạng thứ hai bằng `IN`.
+Create an `ACTIVE` Product priced above `maximum` and predict which query may return it. Rewrite the second form using `IN`.
 
-### Bài 11 — Đo hiệu năng
+### Exercise 11 — Measuring Performance
 
-Tạo đủ dữ liệu để quan sát query plan. So sánh:
+Generate enough data to observe query plans. Compare:
 
 ```jpql
 WHERE p.name LIKE :prefixPattern
 ```
 
-với:
+with:
 
 ```jpql
 WHERE p.name LIKE :containsPattern
 ```
 
-và:
+and:
 
 ```jpql
 WHERE LOWER(p.name) LIKE :containsPattern
 ```
 
-Đo execution plan trên database đang dùng. Giải thích vì sao index B-tree không mặc nhiên tối ưu tìm substring có `%` ở đầu.
+Measure execution plans on your database. Explain why a B-tree index does not inherently optimize substring searches with a leading `%`.
 
-## 20. Ghi nhớ cốt lõi
+## 20. Core Takeaways
 
-**`LIKE`, `BETWEEN` và `IN` là ba cách lọc có ngữ nghĩa khác nhau trong JPQL**: `LIKE` so khớp mẫu chuỗi với `%`/`_`, `BETWEEN` kiểm tra khoảng **bao gồm hai đầu mút**, còn `IN` kiểm tra một giá trị thuộc tập lựa chọn hoặc kết quả truy vấn con.
+**`LIKE`, `BETWEEN`, and `IN` are three filtering tools with distinct semantics in JPQL**: `LIKE` matches string patterns using `%`/`_`, `BETWEEN` checks a range **inclusive of both endpoints**, and `IN` checks whether a value belongs to a set of choices or a subquery result.
 
-Khi dùng `LIKE` với từ khóa người dùng, **bind tham số** và dùng **`ESCAPE`** nếu muốn `%`/`_` là ký tự literal. Khi lọc timestamp theo ngày, thường nên dùng **`>= startInclusive AND < endExclusive`** thay vì tự đoán thời điểm cuối ngày. Khi dùng `IN`, truyền đúng kiểu collection, **xử lý danh sách rỗng và null có chủ đích**, đặc biệt thận trọng với `NOT IN`.
+When using `LIKE` with user keywords, **bind parameters** and use **`ESCAPE`** if `%`/`_` must be treated literally. When filtering timestamps by calendar day, prefer **`>= startInclusive AND < endExclusive`** instead of guessing end-of-day timestamps. When using `IN`, pass properly typed collections, **handle empty lists and nulls intentionally**, and be especially cautious with `NOT IN`.
 
-Cuối cùng, JPQL vận hành theo **thuộc tính và kiểu entity**, còn kết quả so khớp thực tế còn chịu ảnh hưởng của collation, timezone, transaction và database. Các điều kiện tùy chọn nên được xây rõ ràng, không dùng null như lệnh “bỏ lọc”. Truy vấn đúng ngữ nghĩa, tham số hóa an toàn và có chiến lược index/phân trang phù hợp sẽ giúp API lọc dữ liệu dễ hiểu, đáng tin cậy và dễ mở rộng.
+Finally, JPQL operates on **entity attributes and types**, while actual matching behavior also depends on collations, timezones, transactions, and the database. Optional conditions should be constructed explicitly rather than using null as a "skip filter" command. Semantically accurate queries, safe parameterization, and sound indexing/pagination strategies keep data-filtering APIs clear, reliable, and scalable.

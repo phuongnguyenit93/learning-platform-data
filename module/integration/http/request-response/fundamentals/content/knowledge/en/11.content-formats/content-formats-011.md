@@ -1,77 +1,77 @@
-# Phân biệt mã hóa ký tự, mã hóa URL, nén dữ liệu và mã hóa bảo mật
+# Distinguishing Character Encoding, URL Encoding, Compression, and Encryption
 
-Trong giao tiếp HTTP, những từ như **encode**, **decode**, **compress**, **encrypt** đều liên quan đến cách biến đổi dữ liệu, nhưng chúng giải quyết **bốn bài toán khác nhau**. Một request có thể mang JSON được mã hóa ký tự bằng UTF-8, có tham số URL dùng percent-encoding, body được nén gzip và toàn bộ giao tiếp diễn ra qua HTTPS được bảo vệ bằng TLS. Không phép biến đổi nào thay thế hoàn toàn cho phép biến đổi còn lại.
+In HTTP communication, terms like **encode**, **decode**, **compress**, and **encrypt** all involve transforming data, yet they solve **four completely different problems**. A single request can carry JSON character-encoded as UTF-8, URL parameters using percent-encoding, a gzip-compressed body, and the entire exchange running over HTTPS protected by TLS. None of these transformations replaces any of the others.
 
-Bài học thuộc chương **Nội dung và định dạng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Từ URL, method, status code, header, body cho tới phiên bản HTTP và kết nối, chúng ta sẽ đọc đúng vai trò của **character encoding**, **URL encoding**, **content coding/nén** và **mã hóa bảo mật**, biết khi nào dùng mỗi kỹ thuật, và cách chẩn đoán lỗi khi client–server trao đổi dữ liệu sai ngữ nghĩa.
+This lesson belongs to the **Content and Formats** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. From URL, method, status code, headers, and body to HTTP versions and connections, we will examine the exact roles of **character encoding**, **URL encoding**, **content coding/compression**, and **cryptographic encryption**, learn when to use each technique, and diagnose bugs when client–server data exchange breaks semantically.
 
-## 1. Bốn câu hỏi, bốn cơ chế
+## 1. Four Questions, Four Mechanisms
 
-Hãy phân biệt bằng câu hỏi cơ bản:
+Distinguish them by their core questions:
 
-| Cơ chế | Câu hỏi cần giải quyết | Ví dụ | Có giúp giữ bí mật? |
+| Mechanism | Problem it solves | Example | Does it provide confidentiality? |
 |---|---|---|---|
-| **Mã hóa ký tự** (*character encoding*) | Chuỗi Unicode được biểu diễn bằng byte nào? | UTF-8, UTF-16 | Không |
-| **Mã hóa URL** (*percent/form encoding*) | Ký tự dữ liệu được đặt an toàn và không mơ hồ vào một **thành phần URL** như thế nào? | `%20`, `%C3%A0`, `%26`, dấu `+` trong form | Không |
-| **Nén dữ liệu** (*compression*) | Làm cách nào giảm byte cần truyền/lưu? | gzip, br, zstd khi được hỗ trợ | Không |
-| **Mã hóa bảo mật** (*encryption*) | Làm cách nào người không có khóa không đọc được nội dung? | TLS cho HTTPS; mã hóa ứng dụng khi có yêu cầu riêng | Có, trong phạm vi và mô hình đe dọa phù hợp |
+| **Character encoding** | Which bytes represent a Unicode string? | UTF-8, UTF-16 | No |
+| **URL encoding** (*percent/form encoding*) | How are data characters placed safely and unambiguously inside a **URL component**? | `%20`, `%C3%A0`, `%26`, `+` in forms | No |
+| **Compression** | How to reduce bytes needed for transport/storage? | gzip, br, zstd when supported | No |
+| **Encryption** | How to prevent parties without the key from reading the content? | TLS for HTTPS; application-level encryption when specifically required | Yes, within the right scope and threat model |
 
-Ví dụ cùng một từ tiếng Việt `Cà phê`:
+Example with the Vietnamese phrase `Cà phê`:
 
-- **UTF-8** quy định byte biểu diễn `à` và `ê`.
-- **Percent-encoding** giúp đưa những byte đó vào query hoặc path dưới dạng `%C3%A0`, `%C3%AA`, không lẫn với dấu phân cách URL.
-- **gzip** có thể nén một JSON body chứa từ ấy; kết quả là **byte nén**, không phải văn bản đọc được trực tiếp.
-- **TLS** bảo vệ byte của thông điệp khi truyền giữa các điểm kết nối HTTPS được xác thực; nó không tự thay đổi giá trị nghiệp vụ `"Cà phê"`.
+- **UTF-8** defines the bytes representing `à` and `ê`.
+- **Percent-encoding** places those bytes into a query or path as `%C3%A0`, `%C3%AA`, without colliding with URL delimiters.
+- **gzip** can compress a JSON body containing that phrase; the output is **compressed bytes**, not directly readable text.
+- **TLS** protects message bytes in transit between authenticated HTTPS endpoints; it does not alter the business value `"Cà phê"`.
 
-Không nên gọi cả bốn chung là “mã hóa” mà bỏ qua mục đích. Ví dụ “đã URL-encode password” **không có nghĩa** password đã được bảo vệ trước người quan sát hoặc người có quyền đọc log.
+Do not lump all four together as “encoding” or “encryption” while ignoring intent. Saying “the password was URL-encoded” **does not mean** the password is protected from observers or anyone with access to logs.
 
-### Nhìn theo lớp xử lý
+### Layer-by-Layer View
 
 ```mermaid
 flowchart TD
-    A["Giá trị ứng dụng: Cà phê"] --> B["Serializer: tạo JSON nếu body cần JSON"]
-    B --> C["Character encoding: ký tự → UTF-8 bytes"]
-    C --> D["Content coding tùy chọn: gzip/br"]
-    D --> E["HTTP framing: body, header, stream"]
-    E --> F["TLS khi dùng HTTPS"]
-    F --> G["Kết nối mạng"]
-    G --> H["Phía nhận: xác thực và giải TLS"]
-    H --> I["HTTP framing và content decoding"]
+    A["Application value: Cà phê"] --> B["Serializer: create JSON if body needs JSON"]
+    B --> C["Character encoding: characters → UTF-8 bytes"]
+    C --> D["Optional content coding: gzip/br"]
+    D --> E["HTTP framing: body, headers, stream"]
+    E --> F["TLS when using HTTPS"]
+    F --> G["Network connection"]
+    G --> H["Receiver: verify and decrypt TLS"]
+    H --> I["HTTP framing and content decoding"]
     I --> J["UTF-8 decoding, JSON parser"]
-    J --> K["Dữ liệu ứng dụng"]
+    J --> K["Application data"]
 ```
 
-**URL encoding là một nhánh riêng:** nó được áp dụng trên **thành phần URL** khi xây dựng đường dẫn/query, không phải là bước bắt buộc cho mọi JSON body. Đường đi trên sơ đồ là ví dụ khi body là JSON và có nén; có những request không có body hoặc không bật content coding.
+**URL encoding is a separate branch:** it applies to **URL components** when building paths/queries, not as a mandatory step for JSON bodies. The path in the diagram illustrates a JSON body with compression; some requests have no body or do not enable content coding.
 
-## 2. Mã hóa ký tự: từ Unicode thành byte
+## 2. Character Encoding: From Unicode to Bytes
 
-Trong chương trình, chuỗi là các ký tự/giá trị Unicode. Trên mạng, HTTP truyền **byte**. Bên gửi và bên nhận cần cùng quy tắc chuyển đổi.
+Inside a program, strings are Unicode characters/values. Over the wire, HTTP transmits **bytes**. Sender and receiver must share the same conversion rule.
 
-Xét chuỗi:
+Consider the string:
 
 ```text
 Cà phê & trà
 ```
 
-Khi mã hóa thành UTF-8, có thể biểu diễn byte dưới dạng hex:
+When encoded as UTF-8, the bytes can be written in hex:
 
 ```text
-Ký tự: C   à     ␠  p  h  ê     ␠  &  ␠  t  r  à
+Chars:  C   à     ␠  p  h  ê     ␠  &  ␠  t  r  à
 Hex:    43  C3 A0 20 70 68 C3 AA 20 26 20 74 72 C3 A0
 ```
 
-Ký hiệu `␠` chỉ dấu cách; `C3 A0` là **hai byte** UTF-8 của `à`, còn `C3 AA` là hai byte của `ê`. Toàn chuỗi có **12 Unicode code point** và **15 byte UTF-8**, vì một số ký tự không phải ASCII dùng nhiều byte.
+The `␠` symbol marks a space; `C3 A0` is the **two UTF-8 bytes** of `à`, while `C3 AA` is the two bytes of `ê`. The whole string has **12 Unicode code points** and **15 UTF-8 bytes**, because non-ASCII characters use multiple bytes.
 
-Không phải cứ một ký tự bằng một byte. Cũng không được mặc định:
+One character does not always equal one byte. Nor should you assume:
 
-- `String.length()` trong Java luôn bằng số Unicode code point (Java đếm UTF-16 code unit).
-- Số code point luôn bằng số “ký tự người dùng nhìn thấy” (grapheme cluster có thể gồm nhiều code point).
-- `Content-Length` bằng số ký tự trong body (nó tính byte theo ngữ nghĩa HTTP).
+- `String.length()` in Java always equals Unicode code points (Java counts UTF-16 code units).
+- Code point count always equals “user-perceived characters” (grapheme clusters can combine multiple code points).
+- `Content-Length` equals character count in the body (it counts bytes per HTTP semantics).
 
-### UTF-8, UTF-16 và byte gốc
+### UTF-8, UTF-16, and Raw Bytes
 
-Hai cách encoding khác nhau có thể tạo dãy byte khác nhau từ cùng chuỗi. Khi một bên gửi UTF-8 nhưng bên kia đọc như một encoding khác, chữ có thể thành `CÃ  phÃª` hoặc ký tự thay thế `�`. Đây là **lỗi giải mã ký tự**, không phải do TLS “giải mã sai”.
+Two different encodings produce different byte sequences from the same string. When one side sends UTF-8 and the other reads it using another encoding, characters can turn into `CÃ  phÃª` or replacement characters ``. That is a **character decoding bug**, not TLS “decrypting wrongly.”
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -86,7 +86,7 @@ public class Utf8Example {
         String restored = new String(bytes, StandardCharsets.UTF_8);
         System.out.println(restored); // Cà phê & trà
 
-        // Byte hex để đối chiếu, không phải byte ASCII của chuỗi hex:
+        // Hex bytes for comparison, not ASCII bytes of hex characters:
         for (byte b : bytes) {
             System.out.printf("%02X ", b & 0xFF);
         }
@@ -94,11 +94,11 @@ public class Utf8Example {
 }
 ```
 
-**Không dùng `new String(binaryFileBytes, UTF_8)` với file ảnh/PDF/ZIP tùy ý.** Chuyển byte nhị phân thành chuỗi rồi encode lại có thể làm thay đổi dữ liệu. Media type của nội dung, không phải việc “HTTP dùng byte”, quyết định có cần decoder ký tự.
+**Do not use `new String(binaryFileBytes, UTF_8)` on arbitrary image/PDF/ZIP files.** Turning binary bytes into a string and re-encoding can alter the data. The content's media type—not the fact that “HTTP uses bytes”—determines whether a character decoder is needed.
 
-## 3. `charset`, `Content-Type` và quy tắc của từng định dạng
+## 3. `charset`, `Content-Type`, and Per-Format Rules
 
-HTTP dùng header `Content-Type` để mô tả media type của representation. Với một số media type văn bản, tham số `charset` chỉ cách giải mã byte thành ký tự:
+HTTP uses the `Content-Type` header to describe a representation's media type. For certain textual media types, the `charset` parameter specifies how to decode bytes into characters:
 
 ```http
 HTTP/1.1 200 OK
@@ -107,110 +107,110 @@ Content-Type: text/plain; charset=utf-8
 Cà phê & trà
 ```
 
-Client cần giải body text theo UTF-8. Một trang HTML có thể dùng:
+The client decodes the text body as UTF-8. An HTML page might use:
 
 ```http
 Content-Type: text/html; charset=utf-8
 ```
 
-và bên trong tài liệu cũng có:
+and inside the document also include:
 
 ```html
 <meta charset="utf-8">
 ```
 
-Cần tránh metadata mâu thuẫn với byte thực tế. Với HTML, cách phát hiện encoding còn chịu các quy tắc chuyên biệt của định dạng và trình duyệt.
+Avoid metadata contradicting the actual bytes. For HTML, encoding detection also follows format-specific and browser rules.
 
-Với JSON trao đổi giữa các hệ thống:
+For JSON exchanged between systems:
 
 ```http
 Content-Type: application/json
 ```
 
-RFC 8259 yêu cầu dùng **UTF-8** cho JSON trao đổi giữa các hệ thống không thuộc cùng một hệ sinh thái đóng; đăng ký `application/json` **không định nghĩa tham số `charset`**. Vì vậy không nên bắt buộc JSON chỉ hợp lệ khi thêm `; charset=utf-8`. Quan trọng nhất là body thực sự được encode đúng.
+RFC 8259 requires **UTF-8** for JSON exchanged between systems outside a closed ecosystem; the `application/json` registration **does not define a `charset` parameter**. Thus do not require `; charset=utf-8` for JSON to be considered valid. What matters most is that the body is actually encoded properly.
 
-Với XML, encoding còn phụ thuộc quy tắc XML và khai báo như:
+For XML, encoding also depends on XML rules and declarations such as:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <message>Cà phê</message>
 ```
 
-**Không tồn tại quy tắc “mọi HTTP text mặc định UTF-8” áp dụng vô điều kiện cho tất cả media type.** Phải dựa vào định dạng và hợp đồng tích hợp.
+**There is no unconditional rule that “all HTTP text defaults to UTF-8” across every media type.** Rely on the format specification and integration contract.
 
-### `Content-Language` không phải charset
+### `Content-Language` Is Not a Charset
 
 ```http
 Content-Language: vi
 Content-Type: text/plain; charset=utf-8
 ```
 
-`vi` mô tả **ngôn ngữ tự nhiên của nội dung**, còn `utf-8` mô tả encoding byte của văn bản. Nội dung tiếng Việt có thể được gửi theo nhiều kiểu mã ký tự khác nhau; chọn UTF-8 giúp tương thích, nhưng `Content-Language: vi` không tự ép byte thành UTF-8.
+`vi` describes **the natural language of the content**, whereas `utf-8` describes the byte encoding of the text. Vietnamese text can be sent in various character encodings; choosing UTF-8 maximizes compatibility, yet `Content-Language: vi` does not force bytes into UTF-8.
 
-## 4. Mã hóa URL: percent-encoding trên từng thành phần
+## 4. URL Encoding: Percent-Encoding per Component
 
-URL có **cấu trúc cú pháp**: scheme, authority/host, path, query và fragment. Những ký tự như `?`, `#`, `&` hoặc `=` có thể mang vai trò dấu phân cách **ở những ngữ cảnh nhất định**. Nếu chúng nằm trong **giá trị dữ liệu**, cần encode để không bị hiểu sai.
+A URL has **syntactic structure**: scheme, authority/host, path, query, and fragment. Characters such as `?`, `#`, `&`, or `=` can act as delimiters **in specific contexts**. When they appear inside **data values**, they must be encoded to avoid misinterpretation.
 
-Percent-encoding dùng dạng **`%HH`**, trong đó `HH` là hai chữ số hex biểu diễn **một byte**. Khi ký tự Unicode cần nhiều byte UTF-8, nó tạo nhiều đoạn `%HH`.
+Percent-encoding uses **`%HH`**, where `HH` is two hexadecimal digits representing **one byte**. When a Unicode character requires multiple UTF-8 bytes, it produces multiple `%HH` sequences.
 
-Ví dụ tên file làm **một path segment**:
+Example of a filename as **a path segment**:
 
 ```text
-Tên gốc:          Cà phê & trà
+Original name:    Cà phê & trà
 Path segment:     C%C3%A0%20ph%C3%AA%20%26%20tr%C3%A0
-URL minh họa:     https://files.example.test/items/C%C3%A0%20ph%C3%AA%20%26%20tr%C3%A0
+Illustrative URL: https://files.example.test/items/C%C3%A0%20ph%C3%AA%20%26%20tr%C3%A0
 ```
 
-Giải thích:
+Explanation:
 
-- `à` → byte UTF-8 `C3 A0` → `%C3%A0`.
-- `ê` → byte `C3 AA` → `%C3%AA`.
-- Dấu cách có thể được percent-encode là `%20`.
-- Dấu `&` là `%26` khi muốn đưa vào một giá trị mà không gây nhập nhằng.
+- `à` → UTF-8 bytes `C3 A0` → `%C3%A0`.
+- `ê` → bytes `C3 AA` → `%C3%AA`.
+- Space can be percent-encoded as `%20`.
+- `&` becomes `%26` when included in a value without ambiguity.
 
-### Không được encode toàn bộ URL như một chuỗi giá trị
+### Never Encode an Entire URL as a Single Value String
 
-Ví dụ:
+Example:
 
 ```text
 https://api.example.test/products/42?lang=vi
 ```
 
-Các ký tự `:`, `/` và `?` ở đây có chức năng cấu trúc. Nếu percent-encode **cả URL** như một tên/giá trị form, cấu trúc sẽ bị biến đổi và URL không còn thể hiện route/query dự kiến.
+The `:`, `/`, and `?` characters here have structural roles. Percent-encoding **the whole URL** like a form name/value alters its structure so it no longer represents the intended route/query.
 
-**Nguyên tắc:** xác định đang encode **path segment, query parameter name/value hay form field**, rồi dùng API đúng cho thành phần đó. Không tự tìm–thay toàn bộ `/` hoặc `?` theo một quy tắc chung.
+**Principle:** identify whether you are encoding a **path segment, query parameter name/value, or form field**, and use the right API for that component. Never run a blanket find-and-replace over `/` or `?` across an entire URL.
 
-### Path và query có quy tắc khác nhau
+### Path and Query Have Different Rules
 
-| Vị trí | Dấu `+` | Dấu cách | Ghi chú |
+| Location | `+` sign | Space | Notes |
 |---|---|---|---|
-| Path segment `/files/a+b.txt` | Thường là dấu cộng thật | Thường percent-encode thành `%20` | Dùng API tạo path segment phù hợp |
-| Giá trị query theo `application/x-www-form-urlencoded` | `+` được parse thành dấu cách | Serializer form dùng `+` | Dấu cộng thật cần `%2B` |
-| Query dùng parser cú pháp riêng | Phụ thuộc hợp đồng/parser | Có thể dùng percent-encoding | Không tự áp dụng quy tắc form cho mọi URL |
-| JSON body `{"x":"a+b"}` | Ký tự `+` bình thường | Ký tự string theo JSON | Không cần URL-encode string JSON |
+| Path segment `/files/a+b.txt` | Usually literal plus sign | Usually percent-encoded as `%20` | Use a proper path-segment encoding API |
+| Query value per `application/x-www-form-urlencoded` | `+` is parsed as space | Form serializers emit `+` | Literal plus requires `%2B` |
+| Query using a custom syntax parser | Depends on contract/parser | May use percent-encoding | Do not blindly apply form rules to all URLs |
+| JSON body `{"x":"a+b"}` | Ordinary `+` character | JSON string character | Do not URL-encode JSON strings |
 
-**Không dùng form URL decoder để giải mã toàn bộ path.** Trong ngữ cảnh form, `+` thành dấu cách; trong path nó có thể phải giữ nguyên dấu cộng.
+**Do not use a form URL decoder to decode an entire path.** In form contexts, `+` becomes a space; in a path, it may need to stay a literal plus sign.
 
-## 5. Form URL encoding: dấu cách thành `+`, dấu cộng thật thành `%2B`
+## 5. Form URL Encoding: Space Becomes `+`, Literal Plus Becomes `%2B`
 
-`application/x-www-form-urlencoded` là định dạng các cặp tên–giá trị, thường dùng khi gửi HTML form hoặc xây dựng query bằng `URLSearchParams`.
+`application/x-www-form-urlencoded` is a format of name–value pairs, commonly used when submitting HTML forms or building queries with `URLSearchParams`.
 
-Ví dụ dữ liệu:
+Example data:
 
 | Field | Value |
 |---|---|
 | `q` | `Cà phê & trà` |
 | `note` | `a+b=c` |
 
-Kết quả khi form-encode UTF-8:
+Result when form-encoded in UTF-8:
 
 ```text
 q=C%C3%A0+ph%C3%AA+%26+tr%C3%A0&note=a%2Bb%3Dc
 ```
 
-Dấu phân cách `&` giữa các cặp và `=` giữa tên–giá trị thuộc **cú pháp form**; dấu `&`, `+`, `=` xuất hiện như **dữ liệu** phải được encode đúng để không bị nhầm.
+The `&` separator between pairs and `=` between name and value belong to **form syntax**; literal `&`, `+`, `=` appearing as **data** must be encoded properly to avoid confusion.
 
-| Giá trị gốc | Form-encoded value | Sau giải mã đúng |
+| Original value | Form-encoded value | After proper decoding |
 |---|---|---|
 | `a b` | `a+b` | `a b` |
 | `a+b` | `a%2Bb` | `a+b` |
@@ -218,7 +218,7 @@ Dấu phân cách `&` giữa các cặp và `=` giữa tên–giá trị thuộc
 | `a=b` | `a%3Db` | `a=b` |
 | `Cà phê` | `C%C3%A0+ph%C3%AA` | `Cà phê` |
 
-Trong Java 11+:
+In Java 11+:
 
 ```java
 import java.net.URLEncoder;
@@ -242,9 +242,9 @@ public class FormEncodingExample {
 }
 ```
 
-**`java.net.URLEncoder`/`URLDecoder` xử lý form encoding**, không phải công cụ encode/decode mọi URL. Chúng phải được dùng đúng cho tên/giá trị form, không tự động áp dụng lên path hoặc nguyên một URL có scheme và host.
+**`java.net.URLEncoder`/`URLDecoder` handle form encoding**, not encoding/decoding arbitrary URLs. They must be used specifically on form names/values, not automatically applied to paths or whole URLs containing schemes and hosts.
 
-Trong JavaScript:
+In JavaScript:
 
 ```javascript
 const params = new URLSearchParams();
@@ -257,48 +257,48 @@ console.log(params.toString());
 console.log(params.get("note")); // a+b=c
 ```
 
-`URLSearchParams` là API phù hợp để tránh ghép chuỗi query bằng tay. Với path segment, chọn API/encoder chuyên cho path segment thay vì dùng `URLSearchParams` để tạo path.
+`URLSearchParams` is the right API to avoid concatenating query strings by hand. For path segments, pick a path-segment encoder rather than misusing `URLSearchParams` to build paths.
 
-## 6. Encoding, decoding và vấn đề xử lý sai thứ tự
+## 6. Encoding, Decoding, and Out-of-Order Processing Bugs
 
-Giả sử form body:
+Suppose a form body is:
 
 ```text
 note=a%26b%3Dc&tag=http
 ```
 
-Đúng thứ tự là:
+The right order is:
 
-1. Tách các cặp tại dấu `&` **chưa được encode**.
-2. Tách tên và giá trị tại dấu `=` phù hợp theo quy tắc form.
-3. Trên từng thành phần, giải dấu `+` thành khoảng trắng và percent-decoding thành byte.
-4. Decode byte thành ký tự theo encoding đã thỏa thuận (thường UTF-8).
-5. Áp dụng validation tên/giá trị.
+1. Split pairs at **unencoded** `&` signs.
+2. Split name and value at `=` according to form rules.
+3. On each component, turn `+` into space and percent-decode into bytes.
+4. Decode bytes into characters using the agreed encoding (usually UTF-8).
+5. Apply name/value validation.
 
-Nếu **decode toàn bộ trước khi tách** thì `%26` sẽ thành `&` và tạo một field giả. Lỗi thứ tự có thể gây sai dữ liệu hoặc tạo chênh lệch cách đọc giữa gateway và backend.
+If you **decode everything before splitting**, `%26` turns into `&` and creates a phantom field. Out-of-order steps corrupt data or create discrepancies between gateways and backends.
 
-### Double encoding là gì?
+### What Is Double Encoding?
 
 ```text
-Giá trị gốc:      a b
+Original value:   a b
 Form-encode:      a+b
-Encode tiếp:      a%2Bb
+Encode again:     a%2Bb
 ```
 
-Sau một lần decode, `a%2Bb` cho kết quả `a+b`, **khác** `a b` ban đầu. Với percent-encoding:
+After one decode pass, `a%2Bb` yields `a+b`, **different** from the original `a b`. With percent-encoding:
 
 ```text
-Giá trị byte đã encode: %20
-Encode dấu % lần nữa: %2520
+Encoded byte value:     %20
+Encode % sign again:    %2520
 ```
 
-Một tầng decode `%2520` thành `%20`; nếu thêm tầng decode nữa, nó có thể thành dấu cách. Khi proxy, router và ứng dụng **decode khác số lần**, có thể sinh lỗi định tuyến, lọc dữ liệu hoặc path traversal.
+One layer decodes `%2520` to `%20`; if another layer decodes again, it becomes a space. When proxies, routers, and applications **decode different numbers of times**, routing bugs, filter bypasses, or path traversal can occur.
 
-**Không tự decode liên tục cho tới khi “hết dấu %”.** Mỗi tầng phải có hợp đồng rõ dữ liệu đang ở dạng **raw, encoded hay decoded**, và chỉ thực hiện bước biến đổi đúng một lần ở ranh giới đã định.
+**Do not loop decoding until “no `%` remains.”** Every layer must have a clear contract defining whether data is **raw, encoded, or decoded**, and perform the transformation exactly once at its designated boundary.
 
-## 7. Nén dữ liệu: `Content-Encoding` giảm byte, không thay media type
+## 7. Compression: `Content-Encoding` Reduces Bytes Without Changing Media Type
 
-Giả sử server trả JSON:
+Suppose a server returns JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -307,52 +307,52 @@ Content-Type: application/json
 {"message":"Cà phê & trà"}
 ```
 
-Nếu server chọn nén bằng gzip, response có thể là:
+If the server chooses gzip compression, the response can be:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 Content-Encoding: gzip
 
-[byte gzip, không phải JSON text in trực tiếp]
+[gzip bytes, not directly printable JSON text]
 ```
 
-Trong cả hai trường hợp, **loại nội dung vẫn là JSON**. `Content-Encoding: gzip` chỉ ra representation đã được nén bằng gzip; client cần giải content coding (hoặc thư viện HTTP đã làm) trước khi parse JSON.
+In both cases, **the content type remains JSON**. `Content-Encoding: gzip` indicates the representation was compressed with gzip; the client must decode the content coding (or rely on the HTTP library doing so) before parsing JSON.
 
-`Content-Encoding` khác với `Content-Type`:
+`Content-Encoding` differs from `Content-Type`:
 
-| Header | Ví dụ | Trả lời câu hỏi |
+| Header | Example | Question answered |
 |---|---|---|
-| `Content-Type` | `application/json` | Sau khi xử lý content coding, nội dung thuộc định dạng gì? |
-| `Content-Encoding` | `gzip` | Representation đã được content-code bằng cách nào? |
-| `Content-Language` | `vi` | Nội dung dùng ngôn ngữ tự nhiên nào? |
-| `Content-Length` | `357` | Độ dài byte được thông báo theo quy tắc HTTP là bao nhiêu? |
-| `Transfer-Encoding` (HTTP/1.1) | `chunked` | Cách truyền/đóng khung thông điệp, không phải định dạng dữ liệu |
+| `Content-Type` | `application/json` | After handling content coding, what format is the content? |
+| `Content-Encoding` | `gzip` | How was the representation content-coded? |
+| `Content-Language` | `vi` | Which natural language does the content use? |
+| `Content-Length` | `357` | What byte length is reported per HTTP rules? |
+| `Transfer-Encoding` (HTTP/1.1) | `chunked` | How the message is transported/framed, not a data format |
 
-Các content coding thường gặp gồm `gzip`, `br` (Brotli) và `zstd` khi cả hai phía hỗ trợ. **Không phải mọi server/client đều hỗ trợ tất cả thuật toán.** Nếu không có content coding, representation được gửi không cần `Content-Encoding`; `identity` có ý nghĩa không áp dụng mã hóa nội dung bổ sung trong negotiation.
+Common content codings include `gzip`, `br` (Brotli), and `zstd` when supported by both sides. **Not every server or client supports every algorithm.** When no content coding is applied, representations are sent without `Content-Encoding`; `identity` indicates no additional content coding in negotiation.
 
-### `application/gzip` không giống `Content-Encoding: gzip`
+### `application/gzip` Is Not the Same as `Content-Encoding: gzip`
 
-Hai tình huống:
+Two scenarios:
 
 ```http
 Content-Type: application/gzip
 ```
 
-Đây có thể là một **tệp gzip** mà người dùng muốn tải về và giữ nguyên dạng.
+This can be a **gzip archive file** that the user wants to download and keep as-is.
 
 ```http
 Content-Type: application/json
 Content-Encoding: gzip
 ```
 
-Đây là một **JSON representation được nén** để truyền. Client giải gzip rồi parse JSON; nếu chỉ lưu raw byte gzip thành `output.json` mà không giải content coding, file đó không phải JSON text đọc trực tiếp được.
+This is a **compressed JSON representation** for transfer. The client gunzips and then parses JSON; saving the raw gzip bytes straight to `output.json` without decoding content coding yields a file that is not directly readable JSON text.
 
-Không được dựa vào đuôi file `.gz` để tự quyết định một header có nghĩa gì. **Media type và content coding là hai trục metadata riêng.**
+Do not rely on a `.gz` filename extension to infer what a header means. **Media type and content coding are two separate metadata axes.**
 
-## 8. Client thương lượng nén với `Accept-Encoding`
+## 8. Client Compression Negotiation with `Accept-Encoding`
 
-Một request có thể nói client chấp nhận response nén bằng các coding nào:
+A request can state which compressed codings the client accepts in responses:
 
 ```http
 GET /api/products HTTP/1.1
@@ -361,7 +361,7 @@ Accept: application/json
 Accept-Encoding: gzip, br
 ```
 
-Server có thể chọn một coding phù hợp:
+The server can pick a suitable coding:
 
 ```http
 HTTP/1.1 200 OK
@@ -369,22 +369,22 @@ Content-Type: application/json
 Content-Encoding: gzip
 Vary: Accept-Encoding
 
-[byte gzip của tài liệu JSON]
+[gzip bytes of JSON document]
 ```
 
-`Accept-Encoding` trong **request** biểu thị những content codings mà client chấp nhận cho **response**. `Content-Encoding` trong **response** nói coding **thực sự được áp dụng**. Đừng suy ra server chắc chắn sẽ dùng gzip chỉ vì client chấp nhận gzip.
+`Accept-Encoding` in the **request** indicates which content codings the client accepts for the **response**. `Content-Encoding` in the **response** states which coding was **actually applied**. Never assume the server definitely used gzip simply because the client accepted gzip.
 
-Có thể dùng quality value để ưu tiên:
+Quality values can express preference:
 
 ```http
 Accept-Encoding: br;q=1.0, gzip;q=0.8, identity;q=0.5
 ```
 
-`q` nằm từ `0` đến `1`; `q=0` nghĩa là không chấp nhận coding tương ứng theo quy tắc negotiation. Server còn cân nhắc hỗ trợ và chính sách nén. Nếu không có representation với coding được chấp nhận, server có thể trả `406 Not Acceptable`; trên thực tế những trường hợp như vậy cần đọc toàn bộ header và chính sách identity.
+`q` ranges from `0` to `1`; `q=0` means the coding is unacceptable under negotiation rules. The server also weighs its capabilities and compression policy. If no representation with an acceptable coding exists, the server can return `406 Not Acceptable`; in practice, inspect all headers and `identity` policies in such cases.
 
-### Request body cũng có thể dùng `Content-Encoding`
+### Request Bodies Can Also Use `Content-Encoding`
 
-Ví dụ client gửi **JSON được nén gzip**:
+Example of a client sending **gzip-compressed JSON**:
 
 ```http
 POST /api/import HTTP/1.1
@@ -393,16 +393,16 @@ Content-Type: application/json
 Content-Encoding: gzip
 Accept: application/json
 
-[byte gzip của JSON]
+[gzip bytes of JSON]
 ```
 
-Server chỉ xử lý đúng nếu endpoint và tầng HTTP của nó hỗ trợ content coding `gzip` cho request. Nếu không hỗ trợ, server có thể từ chối với `415 Unsupported Media Type` theo ngữ nghĩa HTTP.
+The server processes this properly only if the endpoint and its HTTP layer support `gzip` content coding for requests. If unsupported, the server may reject with `415 Unsupported Media Type` per HTTP semantics.
 
-Cần phân biệt: `Accept-Encoding` không biến **request body** thành gzip. **Bên gửi thực sự phải nén byte trước**, rồi mới khai báo `Content-Encoding: gzip`.
+Distinguish carefully: `Accept-Encoding` does not compress the **request body** into gzip. **The sender must actually compress the bytes first**, and then declare `Content-Encoding: gzip`.
 
-## 9. `Content-Length`, gzip và HTTP framing
+## 9. `Content-Length`, gzip, and HTTP Framing
 
-Khi response được nén:
+When a response is compressed:
 
 ```http
 HTTP/1.1 200 OK
@@ -410,22 +410,22 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: 124
 
-[124 byte biểu diễn đã gzip]
+[124 bytes of gzipped representation]
 ```
 
-`Content-Length: 124` trong ví dụ mô tả **124 byte nội dung đã được content-code**, không phải độ dài JSON sau giải nén. Nó cũng **không** phải tổng số byte của frame mạng, TLS record hay HTTP headers.
+`Content-Length: 124` in the example describes **the 124 bytes of content-coded data**, not the JSON length after decompression. Nor is it the total bytes of network frames, TLS records, or HTTP headers.
 
-Mỗi tầng có nhiệm vụ riêng:
+Each layer has a distinct job:
 
-| Tầng | Công việc |
+| Layer | Responsibility |
 |---|---|
-| JSON/HTML/XML | Cú pháp và ý nghĩa dữ liệu |
-| UTF-8 | Biến ký tự thành byte |
-| gzip/br/zstd | Nén representation bytes |
-| HTTP/1.1 chunked hoặc HTTP/2/3 framing | Tổ chức byte trên giao thức |
-| TLS/HTTPS | Bảo vệ giao tiếp trên kênh được thiết lập |
+| JSON/HTML/XML | Data syntax and meaning |
+| UTF-8 | Convert characters to bytes |
+| gzip/br/zstd | Compress representation bytes |
+| HTTP/1.1 chunked or HTTP/2/3 framing | Organize bytes over the protocol |
+| TLS/HTTPS | Protect communication over the established channel |
 
-Với HTTP/1.1, có thể gặp:
+In HTTP/1.1, you may see:
 
 ```http
 HTTP/1.1 200 OK
@@ -438,21 +438,21 @@ null
 
 ```
 
-Ví dụ thể hiện một chunk mang bốn byte JSON `null` rồi chunk `0` kết thúc. Trên wire, HTTP/1.1 yêu cầu CRLF theo cú pháp; trình bày trên chỉ để dễ đọc.
+This shows one chunk carrying the four JSON bytes `null`, followed by the terminating `0` chunk. On the wire, HTTP/1.1 requires CRLF per syntax; the layout above is for readability.
 
-**`chunked` không phải thuật toán nén**: nó chỉ là transfer coding/đóng khung trong HTTP/1.1. HTTP/2 và HTTP/3 dùng frame riêng, không sử dụng `Transfer-Encoding: chunked` như HTTP/1.1.
+**`chunked` is not a compression algorithm**: it is solely a transfer coding/framing mechanism in HTTP/1.1. HTTP/2 and HTTP/3 use their own frames and do not use HTTP/1.1 `Transfer-Encoding: chunked`.
 
-Nếu body chỉ là những byte `gzip`, cần giải nén **sau khi lớp HTTP đã xử lý framing**. Client không được coi mỗi chunk hay DATA frame là một đoạn JSON có thể parse độc lập: ranh giới truyền tải có thể cắt ngang một ký tự UTF-8 hoặc token JSON.
+If a body consists of `gzip` bytes, decompress **after the HTTP layer handles framing**. Clients must never treat each chunk or DATA frame as an independently parseable JSON snippet: transport boundaries can split right through a UTF-8 character or JSON token.
 
-## 10. Mã hóa bảo mật: HTTPS/TLS giải quyết vấn đề khác
+## 10. Encryption: HTTPS/TLS Solves a Different Problem
 
-**HTTPS** là HTTP được bảo vệ bằng **TLS** khi truyền qua một kết nối thích hợp. Khi TLS được thiết lập và chứng chỉ máy chủ được kiểm tra đúng, nó giúp cung cấp:
+**HTTPS** is HTTP protected by **TLS** over an appropriate connection. When TLS is established and the server certificate is properly verified, it provides:
 
-- **Confidentiality (bí mật):** bên quan sát không có khóa phù hợp không đọc được nội dung ứng dụng được bảo vệ trên kênh.
-- **Integrity (toàn vẹn):** ngăn sửa nội dung truyền mà không bị phát hiện bằng cơ chế xác thực của TLS.
-- **Authentication (xác thực đầu cuối kết nối):** client kiểm tra danh tính máy chủ qua chứng chỉ/tên host; mTLS có thể cung cấp xác thực client bằng chứng chỉ khi được cấu hình.
+- **Confidentiality:** observers lacking the appropriate keys cannot read protected application content on the channel.
+- **Integrity:** detects tampering with transmitted content using TLS authentication mechanisms.
+- **Endpoint authentication:** the client verifies the server's identity via certificate/hostname; mTLS can provide certificate-based client authentication when configured.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /api/payments?invoice=INV-42 HTTP/1.1
@@ -460,81 +460,81 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Khi dùng `https://api.example.test/...`, phần HTTP được bảo vệ trên kênh TLS giữa những điểm TLS tương ứng. **Không có header `Content-Encoding: tls`**: TLS không phải content coding của HTTP representation.
+When using `https://api.example.test/...`, the HTTP exchange is protected over the TLS channel between the respective TLS endpoints. **There is no `Content-Encoding: tls` header**: TLS is not a content coding of an HTTP representation.
 
-### HTTPS bảo vệ gì và không bảo vệ gì?
+### What HTTPS Protects and What It Does Not
 
-- HTTPS bảo vệ **HTTP path, query, headers và body** trong quá trình truyền trên kênh TLS, nhưng những dữ liệu đó vẫn có thể hiện rõ ở **hai đầu kết nối**, ví dụ trình duyệt/server, reverse proxy nơi TLS kết thúc và hệ thống ghi log.
-- **Địa chỉ IP** của kết nối vẫn có thể được quan sát. Một số thông tin khi thiết lập TLS/DNS có thể lộ tùy cơ chế kết nối và bảo vệ được triển khai; không coi HTTPS là ẩn danh toàn bộ lưu lượng.
-- Nếu TLS kết thúc tại reverse proxy, đường truyền **từ proxy tới backend** cần được bảo vệ/kiểm soát riêng; HTTPS bên ngoài không tự bảo vệ mọi hop nội bộ.
-- Nếu người dùng chia sẻ URL, query có thể xuất hiện trong lịch sử trình duyệt, log, analytics và các hệ thống liên quan. **URL encoding không giấu dữ liệu query** và HTTPS không xóa chúng khỏi log endpoint.
-- TLS không mã hóa tệp **at rest** trên ổ đĩa hay dữ liệu trong cơ sở dữ liệu. Nếu cần, thiết kế thêm mã hóa lưu trữ/quản lý khóa và phân quyền.
-- HTTPS không chứng minh **nội dung nghiệp vụ đúng**: JSON có thể sai schema, quyền truy cập có thể thiếu, hoặc server có thể bị xâm phạm.
+- HTTPS protects **HTTP paths, queries, headers, and bodies** while in transit on the TLS channel, yet that data can still be visible at **both endpoints**, such as the browser/server, a reverse proxy terminating TLS, and logging systems.
+- Connection **IP addresses** remain observable. Certain TLS/DNS setup metadata may also be visible depending on connection mechanisms and deployed protections; never equate HTTPS with complete traffic anonymity.
+- If TLS terminates at a reverse proxy, the hop **from proxy to backend** must be separately secured/controlled; external HTTPS does not automatically protect internal hops.
+- If users share URLs, queries can appear in browser history, logs, analytics, and downstream systems. **URL encoding does not hide query data**, and HTTPS does not strip queries from endpoint logs.
+- TLS does not encrypt files **at rest** on disk or data in databases. Design storage encryption, key management, and access controls separately when needed.
+- HTTPS does not prove **business content is valid**: JSON may still violate schemas, permissions may be missing, or a server may be compromised.
 
-**Không tắt kiểm tra chứng chỉ TLS chỉ để “cho HTTP request chạy được”.** Việc bỏ xác minh certificate/hostname làm mất khả năng tin cậy rằng client đang giao tiếp đúng máy chủ và có thể mở đường cho tấn công trung gian.
+**Never disable TLS certificate validation just to “make an HTTP request work.”** Skipping certificate/hostname verification destroys assurance that the client is talking to the right server and opens the door to man-in-the-middle attacks.
 
-## 11. Base64, hash và chữ ký số không phải những thứ trên
+## 11. Base64, Hashes, and Digital Signatures Are None of the Above
 
-Bốn cơ chế chính đã đủ dễ nhầm; còn một số kỹ thuật thường xuất hiện ở API và log cũng cần phân biệt.
+The four main mechanisms are already easy to confuse; several other techniques common in APIs and logs must also be kept distinct.
 
-| Kỹ thuật | Mục đích | Có khôi phục dữ liệu gốc? | Có bảo mật nội dung một mình? |
+| Technique | Purpose | Recovers original data? | Secures content by itself? |
 |---|---|---|---|
-| UTF-8 | Ký tự Unicode → byte | Có, khi byte hợp lệ | Không |
-| Percent/form encoding | Biểu diễn byte/ký tự trong thành phần URL/form | Có theo quy tắc parser | Không |
-| gzip | Nén byte | Có nếu luồng hợp lệ | Không |
-| Base64 | Biểu diễn byte bằng ký tự ASCII | Có | **Không** |
-| Hex encoding | Biểu diễn byte bằng chữ số hex | Có | **Không** |
-| Hash mật mã (SHA-256...) | Tạo dấu vân tay một chiều | Không khôi phục trực tiếp | Không cung cấp bí mật; cần xét ngữ cảnh |
-| MAC/chữ ký số | Kiểm tra toàn vẹn và nguồn gốc theo khóa/thuật toán | Không phải thao tác giải mã | Không che giấu plaintext |
-| Mã hóa đối xứng (AEAD...) | Bảo mật dữ liệu với khóa và xác thực toàn vẹn | Có với khóa và dữ liệu xác thực hợp lệ | Có nếu thiết kế đúng |
-| TLS của HTTPS | Bảo vệ kênh giao tiếp HTTP | Bên nhận hợp lệ giải TLS được | Có trên kênh TLS được bảo vệ |
+| UTF-8 | Unicode characters → bytes | Yes, when bytes are valid | No |
+| Percent/form encoding | Represent bytes/chars inside URL/form components | Yes, per parser rules | No |
+| gzip | Compress bytes | Yes, if stream is valid | No |
+| Base64 | Represent bytes as ASCII characters | Yes | **No** |
+| Hex encoding | Represent bytes as hex digits | Yes | **No** |
+| Cryptographic hash (SHA-256...) | One-way fingerprint | Cannot invert directly | Does not provide confidentiality; context required |
+| MAC/digital signature | Verify integrity and origin via key/algorithm | Not a decryption operation | Does not hide plaintext |
+| Symmetric encryption (AEAD...) | Protect confidentiality with key and authenticated integrity | Yes, with valid key and authenticated data | Yes, if designed properly |
+| TLS in HTTPS | Protect HTTP communication channel | Valid recipient decrypts TLS | Yes, on the protected TLS channel |
 
-### Base64 chỉ là binary-to-text encoding
+### Base64 Is Merely Binary-to-Text Encoding
 
-Ví dụ:
+Example:
 
 ```text
-Chữ gốc:    Hi
-UTF-8 hex:  48 69
-Base64:     SGk=
+Original text: Hi
+UTF-8 hex:     48 69
+Base64:        SGk=
 ```
 
-Ai biết thuật toán Base64 đều có thể giải `SGk=` về hai byte `48 69` rồi ra chữ `Hi`. **Không cần mật khẩu hay khóa bí mật**. Vì vậy đừng gửi thông tin nhạy cảm ở dạng Base64 rồi coi như đã được mã hóa bảo mật.
+Anyone who knows the Base64 algorithm can decode `SGk=` back to the two bytes `48 69` and recover `Hi`. **No password or secret key is needed.** Never transmit sensitive information in Base64 and treat it as encrypted.
 
-Một số API nhúng file nhỏ trong JSON qua Base64:
+Some APIs embed small files inside JSON using Base64:
 
 ```json
 {"fileBase64":"SGk="}
 ```
 
-Đây là cách tạo representation text của byte, **không phải cơ chế nén**; Base64 thông thường làm tăng kích thước khoảng một phần ba trước các overhead khác. Với file lớn, thường nên truyền byte/stream hoặc multipart theo hợp đồng.
+This creates a text representation of bytes, **not compression**; standard Base64 expands size by roughly one-third before other overhead. For large files, streaming bytes or multipart per contract is usually preferable.
 
-### Hash không phải encryption
+### Hashes Are Not Encryption
 
-Hash mật mã có thể dùng để kiểm tra byte nhận về so với **giá trị hash đáng tin cậy**. Nhưng hash không giúp giữ bí mật dữ liệu và cũng không chứng minh ai tạo thông điệp nếu không có cơ chế xác thực nguồn hash. Đối với password, dùng **password hashing chuyên dụng, có salt và tham số phù hợp**, không chỉ hash nhanh như SHA-256 trần.
+Cryptographic hashes verify received bytes against a **trusted hash value**. Yet hashing does not keep data confidential, nor does it prove who created a message without a hash-source authentication mechanism. For passwords, use **dedicated password hashing with salts and appropriate cost parameters**, not raw fast hashes like plain SHA-256.
 
-Khi cần mã hóa nội dung ở tầng ứng dụng để bảo vệ vượt qua nơi TLS kết thúc, phải thiết kế quản lý khóa, nonce, xác thực toàn vẹn và vòng đời dữ liệu. Nên dùng **thư viện mã hóa có xác thực** được đánh giá và cấu hình phù hợp, không tự chế thuật toán hoặc tự xem encoding là encryption.
+When application-layer encryption is required beyond TLS termination, design key management, nonces, integrity authentication, and data lifecycles carefully. Use vetted **authenticated encryption libraries** configured properly; never invent custom ciphers or mistake encoding for encryption.
 
-## 12. Ví dụ tổng hợp: URL-encode, JSON UTF-8, gzip và HTTPS
+## 12. Putting It All Together: URL-Encode, UTF-8 JSON, gzip, and HTTPS
 
-Giả sử client muốn tìm kiếm với từ khóa `Cà phê` và gửi thêm một body JSON mô tả tiêu chí.
+Suppose a client wants to search for `Cà phê` and send a JSON body describing filters.
 
-Đầu tiên, xây dựng query theo form encoding UTF-8:
+First, build the query using UTF-8 form encoding:
 
 ```text
-Từ khóa gốc:       Cà phê
-Query đã encode:    q=C%C3%A0+ph%C3%AA
+Original keyword: Cà phê
+Encoded query:    q=C%C3%A0+ph%C3%AA
 ```
 
-Sau đó tạo JSON representation:
+Next, create the JSON representation:
 
 ```json
 {"filter":{"inStock":true},"note":"Cà phê & trà"}
 ```
 
-Chuỗi JSON phải được mã hóa thành byte UTF-8 trước khi có thể nén; nếu request dùng gzip, body là những byte gzip của JSON đó.
+The JSON string must be encoded into UTF-8 bytes before compression; if the request uses gzip, the body is the gzip bytes of that JSON.
 
-Một cách mô tả HTTP/1.1 dễ đọc:
+A readable HTTP/1.1 depiction:
 
 ```http
 POST /search?q=C%C3%A0+ph%C3%AA HTTP/1.1
@@ -544,22 +544,22 @@ Content-Encoding: gzip
 Accept: application/json
 Accept-Encoding: gzip
 
-[body là byte gzip của JSON UTF-8, không phải văn bản trong ngoặc]
+[body is gzip bytes of UTF-8 JSON, not the bracketed text]
 ```
 
-Client gửi request tới URL `https://api.example.test/search?...` qua kết nối HTTPS. TLS bảo vệ luồng HTTP ở tầng truyền, **không xuất hiện như `Content-Encoding`**.
+The client sends the request to `https://api.example.test/search?...` over an HTTPS connection. TLS protects the HTTP stream at the transport layer, **without appearing as `Content-Encoding`**.
 
-Phía server cần:
+On the server side:
 
-1. Nhận và kiểm tra thông điệp HTTP/TLS theo tầng kết nối phù hợp.
-2. Parse path `/search` và query `q=...` theo ngữ nghĩa ứng dụng (ví dụ form-style query).
-3. Nhận body HTTP và xử lý framing; áp dụng hạn mức byte.
-4. Xem `Content-Encoding: gzip`: nếu hỗ trợ thì **giải nén có giới hạn**.
-5. Xem `Content-Type: application/json`: giải mã UTF-8 và parse JSON.
-6. Validate schema, kiểm tra quyền và nghiệp vụ; không mặc định dữ liệu hợp lệ chỉ vì TLS thành công.
-7. Trả status và representation phù hợp, chẳng hạn JSON đã gzip nếu response negotiation cho phép.
+1. Receive and verify the HTTP/TLS message at the appropriate connection layer.
+2. Parse path `/search` and query `q=...` per application semantics (e.g., form-style query).
+3. Receive the HTTP body and handle framing; enforce byte limits.
+4. Check `Content-Encoding: gzip`: if supported, **decompress with bounds**.
+5. Check `Content-Type: application/json`: decode UTF-8 and parse JSON.
+6. Validate schema, check permissions and business rules; never assume data is valid merely because TLS succeeded.
+7. Return the status and matching representation, such as gzipped JSON if response negotiation allows.
 
-Nếu server trả response nén:
+If the server returns a compressed response:
 
 ```http
 HTTP/1.1 200 OK
@@ -567,26 +567,26 @@ Content-Type: application/json
 Content-Encoding: gzip
 Vary: Accept-Encoding
 
-[byte gzip của response JSON]
+[gzip bytes of response JSON]
 ```
 
-Để đọc body, client trước hết phải xử lý content coding và sau đó parse JSON. Thư viện HTTP có thể **tự giải nén** tùy cấu hình; không tự gọi giải gzip lần hai nếu library đã cung cấp byte JSON giải nén.
+To read the body, the client must handle content coding first and then parse JSON. The HTTP library may **auto-decompress** depending on configuration; do not manually gunzip a second time if the library already supplies decompressed JSON bytes.
 
-### Điều gì xảy ra nếu bỏ một bước?
+### What Happens If a Step Is Skipped?
 
-| Bỏ/đổi bước | Triệu chứng |
+| Skipped/wrong step | Symptom |
 |---|---|
-| URL-encode sai `&` trong query value | Server hiểu nhầm thành tham số mới |
-| Dùng Latin-1 để decode byte UTF-8 | Tiếng Việt sai ký tự |
-| Quên `Content-Encoding: gzip` khi gửi byte gzip | JSON parser nhận byte gzip, báo sai cú pháp |
-| Đặt `Content-Encoding: gzip` nhưng gửi plain JSON | Bộ giải nén báo luồng gzip không hợp lệ |
-| Chỉ đặt `Accept-Encoding: gzip` rồi giả định response đã nén | Đọc sai body thực tế nếu server không nén |
-| Dùng HTTP thay vì HTTPS | Không có bảo vệ TLS cho HTTP trên đường truyền |
-| Chỉ mã hóa Base64 dữ liệu nhạy cảm | Người đọc byte Base64 vẫn giải được dữ liệu |
+| Wrong URL-encoding of `&` in query value | Server misreads it as a new parameter |
+| Using Latin-1 to decode UTF-8 bytes | Vietnamese characters break |
+| Omitting `Content-Encoding: gzip` when sending gzip bytes | JSON parser reads gzip bytes and reports syntax error |
+| Setting `Content-Encoding: gzip` while sending plain JSON | Decompressor reports invalid gzip stream |
+| Setting only `Accept-Encoding: gzip` and assuming response is compressed | Misreads actual body if server did not compress |
+| Using HTTP instead of HTTPS | No TLS protection for HTTP on the wire |
+| Only Base64-encoding sensitive data | Anyone reading Base64 bytes decodes the data |
 
-## 13. Nén và cache: vai trò của `Vary: Accept-Encoding`
+## 13. Compression and Caching: Role of `Vary: Accept-Encoding`
 
-Một server có thể trả **cùng tài nguyên** ở dạng không nén hoặc gzip tùy `Accept-Encoding`.
+A server can return **the same resource** uncompressed or gzipped depending on `Accept-Encoding`.
 
 Request A:
 
@@ -606,78 +606,78 @@ Content-Encoding: gzip
 Vary: Accept-Encoding
 Cache-Control: public, max-age=60
 
-[JSON đã gzip]
+[gzipped JSON]
 ```
 
-Client B không hỗ trợ gzip có thể yêu cầu response identity. Nếu một cache chia sẻ bỏ qua `Vary: Accept-Encoding`, nó có nguy cơ trả byte gzip cho bên nhận không hỗ trợ coding đó.
+Client B, lacking gzip support, may request an identity response. If a shared cache ignores `Vary: Accept-Encoding`, it risks serving gzip bytes to a receiver that cannot decode that coding.
 
-**`Vary: Accept-Encoding`** nói với cache rằng việc chọn representation phụ thuộc request header `Accept-Encoding`. Khi server còn chọn JSON/HTML theo `Accept`, có thể cần `Vary: Accept` hoặc kết hợp các trường liên quan.
+**`Vary: Accept-Encoding`** tells caches that representation selection depends on the `Accept-Encoding` request header. When a server also switches between JSON and HTML via `Accept`, `Vary: Accept` or a combined list of relevant headers may be required.
 
-### ETag và biến thể nén
+### `ETag` and Compressed Variants
 
-`ETag` là validator cho representation. Cần chú ý **strong validator** phải tôn trọng khác biệt byte của representation; dạng gzip và dạng không nén thường không thể dùng cùng **strong ETag** nếu representation data đã khác nhau. Server và cache cần quản lý validator đúng theo quy tắc HTTP, không dùng checksum của JSON giải nén rồi mặc định nó cũng là strong ETag hợp lệ cho mọi biến thể nén.
+`ETag` is a representation validator. Note that **strong validators** must respect byte differences between representations; gzipped and uncompressed variants normally cannot share the same **strong ETag** once their representation bytes differ. Servers and caches must manage validators per HTTP rules, rather than hashing the uncompressed JSON and assuming it serves as a valid strong ETag for all compressed variants.
 
-Nếu client gửi `If-None-Match` và nhận `304 Not Modified`, response **không có body** để giải nén hay parse. Client/cache tái sử dụng representation đã lưu khi các điều kiện HTTP caching được đáp ứng.
+If a client sends `If-None-Match` and receives `304 Not Modified`, the response **has no body** to decompress or parse. The client/cache reuses the stored representation when HTTP caching conditions are satisfied.
 
-### `Content-Length` không phải kích thước JSON sau giải nén
+### `Content-Length` Is Not the Decompressed JSON Size
 
-Một server dùng gzip có thể thông báo body 200 byte nhưng JSON sau giải nén dài 1.000 byte. Khi có `Content-Encoding`, `Content-Length` mô tả độ dài nội dung **đã content-encode** trong điều kiện header được áp dụng; client cần phân biệt kích thước truyền, kích thước sau giải nén, và độ dài chuỗi Unicode.
+A server using gzip may report a 200-byte body even though the decompressed JSON is 1,000 bytes. When `Content-Encoding` is present, `Content-Length` reports the length of the **content-coded** content when that header applies; clients must distinguish wire size, decompressed size, and Unicode string length.
 
-## 14. Chuyển hướng và URL: HTTPS không chữa lỗi encoding
+## 14. Redirects and URLs: HTTPS Does Not Fix Encoding Bugs
 
-Giả sử client gọi:
+Suppose a client calls:
 
 ```http
 GET /download?name=C%C3%A0+ph%C3%AA HTTP/1.1
 Host: files.example.test
 ```
 
-Server trả redirect:
+The server returns a redirect:
 
 ```http
 HTTP/1.1 302 Found
 Location: /files/C%C3%A0%20ph%C3%AA.pdf
 ```
 
-Hai URL có cách encode khác nhau vì một bên dùng **query kiểu form**, bên kia dùng **path segment**. Client phải xử lý `Location` bằng URL parser đúng ngữ nghĩa; không nên lấy toàn bộ `Location` rồi form-decode, cũng không tự decode `%2F` thành dấu `/` trước khi routing nếu điều đó làm thay đổi phân đoạn đường dẫn.
+The two URLs use different encodings because one uses a **form-style query** and the other uses a **path segment**. The client must process `Location` with a semantically sound URL parser; do not form-decode the entire `Location`, and do not decode `%2F` into `/` before routing if doing so alters path segments.
 
-Chuyển hướng không tự xác nhận request an toàn. Khi đi từ URL `https://...` sang `http://...`, kênh mới không được TLS bảo vệ như ban đầu; client nên có chính sách **không tự động hạ cấp bảo mật** đối với dữ liệu nhạy cảm. Xem status `301`/`302`/`303`/`307`/`308` và quy tắc method/body của redirect, đặc biệt với request POST hoặc upload.
+Redirects do not guarantee request safety. Moving from `https://...` to `http://...` leaves the new channel without the original TLS protection; clients should enforce policies **against automatic security downgrades** for sensitive data. Check `301`/`302`/`303`/`307`/`308` statuses and method/body redirect rules, particularly for POST requests or uploads.
 
-### URL encoding không phải validation hoặc escaping HTML
+### URL Encoding Is Not Validation or HTML Escaping
 
-Một query value được percent-encode đúng vẫn có thể chứa **dữ liệu nguy hiểm** sau khi server decode. Chẳng hạn việc encode dấu nháy hoặc dấu `<` không ngăn SQL injection hay XSS nếu chương trình tiếp tục sử dụng giá trị không an toàn.
+A properly percent-encoded query value can still hold **dangerous data** once decoded by the server. For instance, encoding quotes or `<` does not prevent SQL injection or XSS if the program continues using the decoded value unsafely.
 
-Cần dùng cơ chế riêng ở đúng ngữ cảnh:
+Use dedicated defenses in the right contexts:
 
-- **Parameterized query** khi truy cập SQL.
-- **Output encoding theo ngữ cảnh HTML/JavaScript** khi hiển thị nội dung không tin cậy.
-- **Path normalization và kiểm tra quyền truy cập** đối với đường dẫn file.
-- **Validation** miền giá trị, kiểu dữ liệu và giới hạn kích thước.
+- **Parameterized queries** for SQL access.
+- **Context-aware output encoding** (HTML/JavaScript) when rendering untrusted content.
+- **Path normalization and access checks** for file paths.
+- **Validation** of ranges, types, and size limits.
 
-Không dùng percent-encoding như một “bộ lọc bảo mật” chung cho mọi input.
+Never treat percent-encoding as a general “security filter” for inputs.
 
-## 15. Thực hành với `curl`
+## 15. Practicing with `curl`
 
-Các host `example.test` ở đây là địa chỉ minh họa; để chạy cần thay bằng API thực tế bạn kiểm soát. Các lệnh dùng cú pháp Bash; trên PowerShell có thể cần đổi cách trích dẫn.
+The `example.test` hosts here are illustrative addresses; replace them with a real API you control when running commands. Commands use Bash quoting; adjust quoting in PowerShell.
 
-### A. URL-encode query đúng cách
+### A. URL-Encoding Queries Properly
 
 ```bash
 curl -i -G 'https://api.example.test/search' \
   --data-urlencode 'q=Cà phê & trà'
 ```
 
-`-G` đưa dữ liệu form vào query URL của một request GET. `--data-urlencode` mã hóa giá trị theo cú pháp của curl; dữ liệu đầu vào cần có **byte đúng UTF-8** nếu server nhận UTF-8.
+`-G` places form data into the URL query of a GET request. `--data-urlencode` encodes the value per curl syntax; input must use **UTF-8 bytes** if the server expects UTF-8.
 
-Cú pháp tạo query có thể chứa:
+The generated query can contain:
 
 ```text
 q=C%C3%A0+ph%C3%AA+%26+tr%C3%A0
 ```
 
-Không cần tự thay mọi khoảng trắng thành `%20` trước khi gọi `--data-urlencode`, vì có thể dẫn đến double encoding.
+Do not manually replace spaces with `%20` before passing to `--data-urlencode`, as that can cause double encoding.
 
-### B. Yêu cầu response nén và để curl giải nén
+### B. Requesting Compressed Responses and Letting curl Decompress
 
 ```bash
 curl -i --compressed \
@@ -685,9 +685,9 @@ curl -i --compressed \
   'https://api.example.test/products'
 ```
 
-`--compressed` yêu cầu response với các content coding curl hỗ trợ và **tự giải nén response tương ứng**. Vì vậy phần body nhìn thấy từ lệnh thường là **nội dung đã giải nén**, không phải các byte gzip thô.
+`--compressed` requests responses using codings curl supports and **automatically decompresses the response**. Therefore, the body displayed by the command is typically **the decompressed content**, not raw gzip bytes.
 
-Chỉ gửi thủ công:
+Manually sending only:
 
 ```bash
 curl -i \
@@ -695,11 +695,11 @@ curl -i \
   'https://api.example.test/products'
 ```
 
-không bảo đảm curl sẽ tự giải nén theo đúng cách như `--compressed`; có nguy cơ in byte gzip nhị phân ra terminal. Khi debug compressed response, lưu byte vào file và dùng công cụ an toàn nếu cần quan sát raw data.
+does not guarantee curl will auto-decompress as `--compressed` does; it risks dumping binary gzip bytes to the terminal. When debugging compressed responses, save bytes to a file and inspect safely if raw bytes are needed.
 
-### C. Gửi JSON đã nén gzip
+### C. Sending Gzip-Compressed JSON
 
-Trên hệ điều hành hỗ trợ lệnh `gzip`, giả sử bạn đã có file `body.json` hợp lệ được lưu UTF-8:
+On operating systems with the `gzip` command, assuming you have a valid UTF-8 file `body.json`:
 
 ```bash
 gzip -c body.json > body.json.gz
@@ -711,9 +711,9 @@ curl -i 'https://api.example.test/import' \
   --data-binary @body.json.gz
 ```
 
-`--data-binary @body.json.gz` gửi **byte gzip có sẵn**; curl không tự nén nội dung chỉ vì header `Content-Encoding: gzip`. Server phải hỗ trợ gzip request body; nếu không, có thể trả `415 Unsupported Media Type`.
+`--data-binary @body.json.gz` sends **the pre-existing gzip bytes**; curl does not compress content just because `Content-Encoding: gzip` is set. The server must support gzip request bodies; otherwise it may return `415 Unsupported Media Type`.
 
-### D. So sánh `HEAD` và `GET`
+### D. Comparing `HEAD` and `GET`
 
 ```bash
 curl -I 'https://api.example.test/products'
@@ -721,19 +721,19 @@ curl -I 'https://api.example.test/products'
 curl -i --compressed 'https://api.example.test/products'
 ```
 
-Lệnh `-I` gửi HEAD và chỉ đọc header; response HEAD không có body. Một số header như `Content-Type` hoặc `Content-Length` trên HEAD có thể mô tả response GET tương ứng. Đừng cố JSON.parse body của HEAD.
+`-I` sends HEAD and reads headers only; a HEAD response has no body. Headers such as `Content-Type` or `Content-Length` on HEAD may describe the corresponding GET response. Never try to `JSON.parse` a HEAD body.
 
-### E. Kiểm tra TLS
+### E. Inspecting TLS
 
 ```bash
 curl --verbose 'https://api.example.test/products'
 ```
 
-Ở môi trường thật, thông tin verbose có thể giúp quan sát quá trình kết nối TLS và response headers. **Không thêm `--insecure` để bỏ qua kiểm tra chứng chỉ** trong luồng sử dụng bình thường. Đừng chia sẻ trace chứa cookie, token hoặc dữ liệu riêng tư.
+In live environments, verbose output helps observe the TLS handshake and response headers. **Never add `--insecure` to bypass certificate verification** in normal workflows. Do not share traces containing cookies, tokens, or private data.
 
-## 16. Java: UTF-8, form encoding và gzip trong một ví dụ
+## 16. Java: UTF-8, Form Encoding, and gzip in One Example
 
-Ví dụ Java 11+ dưới đây chuẩn bị một request POST JSON được nén gzip, đồng thời xây dựng URL query theo form-style encoding. Endpoint là giả định; đoạn code minh họa cách tạo request **mà không thực hiện lệnh gửi tới host không tồn tại**.
+The Java 11+ example below builds a gzip-compressed JSON POST request while also constructing a URL query using form-style encoding. The endpoint is illustrative; the snippet shows how to construct the request **without executing a network call to a nonexistent host**.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -782,18 +782,18 @@ public class EncodingLayersExample {
 }
 ```
 
-Bốn điều có thể kiểm chứng:
+Four verifiable points:
 
-1. `URLEncoder.encode` chỉ được dùng với **giá trị tham số query** (`keyword`), không phải toàn bộ URL.
-2. `json.getBytes(UTF_8)` biến JSON string thành **byte UTF-8**.
-3. `GZIPOutputStream` nén những byte ấy; **byte gzip không phải JSON text**.
-4. `Content-Type: application/json` và `Content-Encoding: gzip` mô tả hai lớp dữ liệu khác nhau. `https://` trong URI cho biết nếu một HTTP client thực hiện request đúng cách qua HTTPS, kênh HTTP sẽ được bảo vệ bằng TLS.
+1. `URLEncoder.encode` is used only on **the query parameter value** (`keyword`), not the whole URL.
+2. `json.getBytes(UTF_8)` turns the JSON string into **UTF-8 bytes**.
+3. `GZIPOutputStream` compresses those bytes; **gzip bytes are not JSON text**.
+4. `Content-Type: application/json` and `Content-Encoding: gzip` describe two different data layers. `https://` in the URI means that if an HTTP client executes the request properly over HTTPS, the HTTP channel will be protected by TLS.
 
-**Không kỳ vọng gzip luôn nhỏ hơn** với body rất ngắn: phần overhead của gzip có thể làm byte nén nhiều hơn byte gốc. Nén phù hợp tùy kích thước, loại nội dung và chi phí CPU.
+**Do not expect gzip to always be smaller** for very short bodies: gzip overhead can make compressed bytes larger than the original bytes. Whether compression pays off depends on size, content type, and CPU cost.
 
-### Bên nhận phải giải theo đúng lớp
+### Receiver Must Decode Layer by Layer
 
-Với một mảng byte thực sự là gzip của JSON, ứng dụng có thể đọc qua `GZIPInputStream`:
+Given a byte array that genuinely holds gzipped JSON, an application can read it via `GZIPInputStream`:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -828,7 +828,7 @@ public class DecompressExample {
         }
     }
 
-    // Tạo mẫu gzip tự chứa; ứng dụng thật lấy byte từ HTTP layer.
+    // Builds a self-contained gzip sample; real apps get bytes from HTTP layer.
     static byte[] buildGzipSample() throws Exception {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         try (GZIPOutputStream gzip = new GZIPOutputStream(output)) {
@@ -839,120 +839,120 @@ public class DecompressExample {
 }
 ```
 
-Ví dụ tạo byte gzip từ JSON cố định để có thể chạy độc lập và minh họa luồng giải nén. Khi xử lý request/response thật, lớp HTTP có thể **đã tự giải content coding** hoặc chưa; phải đọc tài liệu/cấu hình thư viện trước khi giải thêm một lần. Cũng cần giới hạn **byte nén đầu vào, byte giải nén, thời gian và CPU** để tránh tải nén khuếch đại.
+This example creates gzip bytes from fixed JSON so it runs standalone and demonstrates decompression. When handling real requests/responses, the HTTP layer may **have already decoded content coding** or not; check library docs/configuration before decoding a second time. Also limit **input compressed bytes, decompressed bytes, time, and CPU** to guard against amplified compression loads.
 
-Với JSON thực tế, sau khi thu byte đã giải nén và giải mã đúng, nên dùng JSON parser để tạo DTO; không tự lấy trường JSON bằng `String.split` hoặc regex.
+With real JSON, after obtaining decompressed and properly decoded bytes, use a JSON parser to instantiate DTOs; do not extract JSON fields with `String.split` or regex.
 
-## 17. Chẩn đoán lỗi: xác định đúng tầng đang hỏng
+## 17. Diagnostics: Pinpointing the Broken Layer
 
-| Triệu chứng | Tầng có thể sai | Cách xác minh |
+| Symptom | Potentially broken layer | How to verify |
 |---|---|---|
-| `CÃ  phÃª` thay vì `Cà phê` | Character encoding/decoding | Kiểm tra byte UTF-8 và charset/quy tắc media type |
-| Server nhận `a b` thay vì `a+b` | Form URL decoding | Dấu `+` thật phải encode `%2B` |
-| Query `a%2520b` xuất hiện | Double percent-encoding | Tìm tầng encode `%` thành `%25` |
-| URL route sai sau decode `%2F` | Path percent-decoding/normalization | Xem xử lý URL ở proxy và router |
-| JSON parser báo byte không hợp lệ đầu body | Có thể đang parse gzip như JSON | Xem `Content-Encoding` và byte thực |
-| Gzip decoder báo invalid header | Có thể khai báo gzip nhưng body chưa nén | Đối chiếu header và byte thật |
-| Response có `Content-Length` nhỏ nhưng giải nén quá lớn | Nén khuếch đại | Chặn byte sau giải nén |
-| Client không giải được response `br` | Content coding không được hỗ trợ | Kiểm tra `Accept-Encoding` và `Content-Encoding` |
-| `415 Unsupported Media Type` | Request media type/content coding không được hỗ trợ | Đọc `Content-Type`/`Content-Encoding` của request |
-| `406 Not Acceptable` | Response negotiation không thỏa ưu tiên client | Đọc `Accept`/`Accept-Encoding` và chính sách server |
-| TLS handshake/certificate failed | TLS/hostname/chứng chỉ | Kiểm tra URL HTTPS, thời hạn/chuỗi trust/hostname, không bỏ xác minh |
-| `200 OK` nhưng client nhận HTML thay JSON | Proxy/trang login/redirect | Xem URL cuối, status, `Content-Type` và body |
-| `304 Not Modified` có body rỗng | Cache validation | Tái sử dụng representation cache hợp lệ, không parse `304` |
-| Byte file bị đổi sau khi đọc/ghi | Nhầm binary với character encoding | Dùng stream byte, không chuyển qua `String` |
+| `CÃ  phÃª` instead of `Cà phê` | Character encoding/decoding | Check UTF-8 bytes and charset/media-type rules |
+| Server receives `a b` instead of `a+b` | Form URL decoding | Literal `+` must be encoded as `%2B` |
+| Query `a%2520b` appears | Double percent-encoding | Find the layer encoding `%` into `%25` |
+| URL routing breaks after decoding `%2F` | Path percent-decoding/normalization | Inspect URL handling in proxy and router |
+| JSON parser reports invalid bytes at start of body | May be parsing gzip as JSON | Check `Content-Encoding` and actual bytes |
+| Gzip decoder reports invalid header | May have declared gzip while sending uncompressed body | Compare headers with actual bytes |
+| Response has small `Content-Length` yet expands huge | Compression amplification | Enforce decompressed byte limits |
+| Client cannot decode `br` response | Unsupported content coding | Check `Accept-Encoding` and `Content-Encoding` |
+| `415 Unsupported Media Type` | Request media type/content coding unsupported | Read request `Content-Type`/`Content-Encoding` |
+| `406 Not Acceptable` | Response negotiation failed client preferences | Read `Accept`/`Accept-Encoding` and server policy |
+| TLS handshake/certificate failed | TLS/hostname/certificate | Check HTTPS URL, expiration/trust chain/hostname without skipping verification |
+| `200 OK` yet client gets HTML instead of JSON | Proxy/login page/redirect | Check final URL, status, `Content-Type`, and body |
+| `304 Not Modified` has empty body | Cache validation | Reuse valid cached representation; do not parse `304` |
+| File bytes corrupted after read/write | Confused binary with character encoding | Use byte streams; do not convert through `String` |
 
-### Trường hợp lỗi liên quan nhiều tầng
+### Multi-Layer Failure Cases
 
-Một API trả `502 Bad Gateway` với body `text/html`, nhưng client mong `application/json` và nhận lỗi `SyntaxError`. Lỗi parser là **triệu chứng**, nguyên nhân gốc có thể là upstream đã ngắt kết nối. Không nên sửa bằng cách URL-encode body, bật gzip hay thay charset.
+An API returns `502 Bad Gateway` with a `text/html` body, while the client expects `application/json` and throws `SyntaxError`. The parser error is only a **symptom**; the root cause may be upstream disconnecting. Never try to fix it by URL-encoding the body, enabling gzip, or changing the charset.
 
-Tương tự, khi HTTPS thành công nhưng client nhận JSON sai schema, TLS chỉ chứng minh kênh đã được bảo vệ đúng theo giả định kết nối; **không xác thực dữ liệu nghiệp vụ**. Cần kiểm tra representation và hợp đồng API.
+Similarly, when HTTPS succeeds yet the client receives schema-invalid JSON, TLS only proves the channel was secured under connection assumptions; **it does not validate business data**. Inspect the representation and API contract.
 
-## 18. Bảo mật: dùng đúng cơ chế và đúng giới hạn
+## 18. Security: Using the Right Mechanism Within Its Limits
 
-### URL encoding không giấu dữ liệu
+### URL Encoding Does Not Hide Data
 
-`https://example.test/reset?token=...` có thể được bảo vệ trên đường truyền HTTPS nhưng **token vẫn có thể xuất hiện trong lịch sử trình duyệt, log hoặc các hệ thống truy cập URL**. Việc percent-encode token không thay đổi rủi ro đó. Tránh đưa bí mật vào URL nếu có thể thiết kế phương thức khác phù hợp.
+`https://example.test/reset?token=...` may be protected in transit by HTTPS, yet **the token can still appear in browser history, logs, or URL-accessing systems**. Percent-encoding the token does not change that risk. Avoid placing secrets in URLs when a more suitable mechanism can be designed.
 
-### Nén có thể tạo rủi ro phụ thuộc ngữ cảnh
+### Compression Can Introduce Context-Dependent Risks
 
-Compression không mã hóa dữ liệu. Ngoài **decompression bomb**, những hệ thống nén **bí mật** cùng dữ liệu có thể bị kẻ tấn công điều khiển, rồi làm lộ độ dài output, có thể gặp một nhóm **compression side-channel** trong một số mô hình tấn công (ví dụ những kỹ thuật liên quan CRIME/BREACH).
+Compression does not encrypt data. Beyond **decompression bombs**, systems that compress **secrets** alongside attacker-controllable input and expose output length can face **compression side-channel** attacks under certain threat models (such as techniques related to CRIME/BREACH).
 
-Điều này **không có nghĩa mọi response gzip đều nguy hiểm**, mà cần đánh giá việc nén chung secret với input do người ngoài kiểm soát, khả năng kẻ tấn công quan sát kích thước, và cơ chế phòng vệ phù hợp. Không tự kết luận “HTTPS nên nén gì cũng an toàn” hoặc “bật gzip là mã hóa”.
+This **does not mean every gzip response is dangerous**; rather, evaluate cases where secrets are compressed together with externally controlled input, whether attackers can observe sizes, and appropriate mitigations. Never jump to “HTTPS makes compressing anything safe” or “enabling gzip is encryption.”
 
-### Mã hóa dữ liệu đúng cách
+### Encrypting Data Properly
 
-Nếu yêu cầu bảo mật là **chống nghe lén trên đường truyền**, sử dụng HTTPS/TLS với kiểm tra chứng chỉ hợp lệ. Nếu yêu cầu là **chỉ người nhận cuối mới giải mã được kể cả khi qua proxy hoặc hệ thống lưu trữ**, có thể cần encryption ở tầng ứng dụng, cùng quản lý khóa, chính sách quyền, nonce và authenticated encryption được thư viện hỗ trợ.
+If the security goal is **preventing eavesdropping in transit**, use HTTPS/TLS with valid certificate verification. If the goal is **ensuring only the final recipient can decrypt even across proxies or storage**, application-layer encryption may be required, complete with key management, access policies, nonces, and library-supported authenticated encryption.
 
-Không tự viết “mã hóa” bằng XOR, Base64 hoặc percent-encoding. Một dữ liệu được encode khéo đến đâu vẫn có thể được decode mà không cần khóa.
+Never write custom “encryption” using XOR, Base64, or percent-encoding. No matter how cleverly data is encoded, anyone can decode it without a key.
 
-### Xác thực và phân quyền không thay thế bởi TLS
+### TLS Does Not Replace Authentication and Authorization
 
-TLS đảm bảo thuộc tính của **kênh kết nối**, không tự quyết định người dùng được xem tài khoản hay thực hiện giao dịch nào. API vẫn cần authentication, authorization, validation, chống lạm dụng và logging có kiểm soát.
+TLS guarantees properties of the **connection channel**; it does not decide which accounts a user can view or which transactions they may run. APIs still require authentication, authorization, validation, abuse prevention, and controlled logging.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Câu 1.** Chuỗi `Cà phê` trong JSON được encode UTF-8 rồi gửi qua HTTP. Việc UTF-8 có làm bí mật nội dung không?
+**Question 1.** The string `Cà phê` in JSON is UTF-8 encoded and sent over HTTP. Does UTF-8 make the content confidential?
 
-**Đáp án:** Không. UTF-8 là mã hóa ký tự để biến Unicode thành byte. Bên nhận biết UTF-8 có thể giải lại; muốn bảo mật kênh truyền cần HTTPS/TLS.
+**Answer:** No. UTF-8 is a character encoding that turns Unicode into bytes. Any receiver knowing UTF-8 can decode it back; transport confidentiality requires HTTPS/TLS.
 
-**Câu 2.** Trong query form `q=a+b`, parser `application/x-www-form-urlencoded` hiểu gì?
+**Question 2.** In form query `q=a+b`, how does an `application/x-www-form-urlencoded` parser interpret it?
 
-**Đáp án:** Giá trị `q` là `a b`. Muốn truyền dấu cộng thật, dùng `q=a%2Bb`.
+**Answer:** `q` has the value `a b`. To pass a literal plus sign, use `q=a%2Bb`.
 
-**Câu 3.** Có nên gọi `URLEncoder` trên toàn chuỗi `https://api.example.test/a/b?q=x` không?
+**Question 3.** Should you call `URLEncoder` on the entire string `https://api.example.test/a/b?q=x`?
 
-**Đáp án:** Không. `URLEncoder` dành cho tên/giá trị form, không cho URL đầy đủ. Hãy xây URL theo từng thành phần đúng ngữ nghĩa.
+**Answer:** No. `URLEncoder` is for form names/values, not full URLs. Build each URL component with semantically proper encoding.
 
-**Câu 4.** Response ghi `Content-Type: application/json` và `Content-Encoding: gzip`. Parser JSON phải đọc byte gzip trực tiếp không?
+**Question 4.** A response declares `Content-Type: application/json` and `Content-Encoding: gzip`. Should the JSON parser read the gzip bytes directly?
 
-**Đáp án:** Không. Cần giải gzip (nếu thư viện HTTP chưa làm) rồi giải mã và parse JSON. `Content-Type` vẫn là JSON vì nó mô tả định dạng representation.
+**Answer:** No. Decompress gzip first (if the HTTP library has not already done so), then decode and parse JSON. `Content-Type` stays JSON because it describes the representation format.
 
-**Câu 5.** `Content-Type: application/gzip` có đồng nghĩa `Content-Encoding: gzip` không?
+**Question 5.** Is `Content-Type: application/gzip` synonymous with `Content-Encoding: gzip`?
 
-**Đáp án:** Không. Cái đầu có thể chỉ một tệp gzip như nội dung ứng dụng; cái sau chỉ content coding áp dụng cho representation, ví dụ JSON được nén.
+**Answer:** No. The former can designate a gzip file as the application content; the latter indicates a content coding applied to a representation, such as compressed JSON.
 
-**Câu 6.** Server trả gzip cho request chấp nhận gzip. Vì sao cân nhắc `Vary: Accept-Encoding`?
+**Question 6.** A server returns gzip to requests that accept gzip. Why consider `Vary: Accept-Encoding`?
 
-**Đáp án:** Để cache phân biệt các response variant được chọn theo header `Accept-Encoding`, tránh trả body gzip cho client không hỗ trợ.
+**Answer:** So caches distinguish response variants selected via the `Accept-Encoding` header, avoiding serving gzip bodies to clients that do not support it.
 
-**Câu 7.** HTTP/1.1 `Transfer-Encoding: chunked` có nghĩa body đã được nén không?
+**Question 7.** Does HTTP/1.1 `Transfer-Encoding: chunked` mean the body is compressed?
 
-**Đáp án:** Không. Chunked là cơ chế transfer coding/framing HTTP/1.1. Nén được thể hiện riêng qua content coding như gzip.
+**Answer:** No. Chunked is an HTTP/1.1 transfer coding/framing mechanism. Compression is expressed separately via content codings like gzip.
 
-**Câu 8.** Gửi password dưới dạng Base64 qua HTTP không có TLS có an toàn không?
+**Question 8.** Is sending a password in Base64 over plain HTTP without TLS safe?
 
-**Đáp án:** Không. Base64 giải được mà không cần khóa; dùng HTTPS và phương thức xác thực được thiết kế phù hợp.
+**Answer:** No. Base64 decodes without any key; use HTTPS and a properly designed authentication mechanism.
 
-**Câu 9.** Response có `Content-Length: 150` và `Content-Encoding: gzip`. JSON giải nén có bắt buộc dài 150 byte không?
+**Question 9.** A response has `Content-Length: 150` and `Content-Encoding: gzip`. Must the decompressed JSON be 150 bytes long?
 
-**Đáp án:** Không. Content-Length trong ví dụ đo byte nội dung đã gzip; JSON sau giải nén có thể dài hơn hoặc ngắn hơn.
+**Answer:** No. `Content-Length` in this example measures the gzipped content bytes; the decompressed JSON can be longer or shorter.
 
-**Câu 10.** Đã dùng HTTPS có cần validate JSON và quyền người dùng không?
+**Question 10.** If HTTPS is used, do you still need to validate JSON and user permissions?
 
-**Đáp án:** Có. TLS bảo vệ kênh, không chứng minh payload tuân schema, người gửi có quyền sửa dữ liệu, hoặc file upload là an toàn.
+**Answer:** Yes. TLS protects the channel; it does not prove a payload matches the schema, the sender has permission to modify data, or an uploaded file is safe.
 
-**Câu 11.** Một API dùng gzip request nhưng server không hỗ trợ coding ấy. Status nào thường phù hợp?
+**Question 11.** An API sends a gzip request, but the server does not support that coding. Which status is typically appropriate?
 
-**Đáp án:** `415 Unsupported Media Type` có thể áp dụng khi content coding của request không được hỗ trợ. Xem hợp đồng và thông tin lỗi server.
+**Answer:** `415 Unsupported Media Type` can apply when the request's content coding is unsupported. Check the contract and server error details.
 
-**Câu 12.** Request `Accept: application/json` nhưng response cuối là `text/html` sau redirect. Lỗi nằm ở UTF-8 hay URL encoding?
+**Question 12.** A request sends `Accept: application/json`, yet the final response after redirect is `text/html`. Is the bug in UTF-8 or URL encoding?
 
-**Đáp án:** Không đủ bằng chứng cho hai loại lỗi đó. Trước tiên kiểm tra chuỗi redirect, authentication, URL cuối, status và `Content-Type`; JSON parser có thể đang được gọi trên trang HTML.
+**Answer:** There is insufficient evidence for either. Check the redirect chain, authentication, final URL, status, and `Content-Type` first; the JSON parser may simply be running on an HTML page.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Character encoding** (UTF-8) chuyển ký tự thành byte; **URL encoding** biểu diễn byte trong thành phần URL/form; **compression** giảm byte; **encryption** bảo vệ bí mật/tính toàn vẹn theo mô hình an toàn.
-- Dấu `+` chỉ có nghĩa là dấu cách trong **quy tắc form URL encoding**; path và JSON body không tự áp dụng cách hiểu đó. Encode/decode **đúng thành phần, đúng một lần**.
-- **`Content-Type` mô tả media type**, **`Content-Encoding` mô tả content coding**, **`Accept-Encoding` nêu coding response mà client chấp nhận**, còn **TLS của HTTPS nằm ở tầng kết nối**, không phải HTTP content coding.
-- **`Content-Length` đo byte**, không đo ký tự hay kích thước dữ liệu sau giải nén. `Transfer-Encoding: chunked` không phải nén và chỉ áp dụng theo framing HTTP/1.1.
-- Cache và redirect phải giữ đúng biến thể và ngữ nghĩa URL. Khi gặp lỗi, kiểm tra **status, URL, headers, byte thực tế và parser** trước khi chọn cách sửa.
-- URL encoding, Base64, hashing, compression và TLS có vai trò riêng; **không dùng một kỹ thuật như cách thay thế cho kỹ thuật khác**.
+- **Character encoding** (UTF-8) turns characters into bytes; **URL encoding** represents bytes inside URL/form components; **compression** reduces bytes; **encryption** protects confidentiality/integrity per security model.
+- The `+` sign means space only under **form URL encoding rules**; paths and JSON bodies do not automatically share that interpretation. Encode and decode **the right component, exactly once**.
+- **`Content-Type` describes media type**, **`Content-Encoding` describes content coding**, **`Accept-Encoding` states accepted response codings**, while **HTTPS TLS sits at the connection layer**, not as an HTTP content coding.
+- **`Content-Length` measures bytes**, not characters or decompressed data size. `Transfer-Encoding: chunked` is not compression and applies only to HTTP/1.1 framing.
+- Caching and redirects must preserve variants and URL semantics. On errors, check **status, URL, headers, actual bytes, and parser** before choosing a fix.
+- URL encoding, Base64, hashing, compression, and TLS each have distinct roles; **never substitute one technique for another**.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics: Content-Type, Content-Encoding, Accept-Encoding và status](https://www.rfc-editor.org/rfc/rfc9110.html)
-- [RFC 9112 — HTTP/1.1: message framing và chunked transfer coding](https://www.rfc-editor.org/rfc/rfc9112.html)
+- [RFC 9110 — HTTP Semantics: Content-Type, Content-Encoding, Accept-Encoding, and status](https://www.rfc-editor.org/rfc/rfc9110.html)
+- [RFC 9112 — HTTP/1.1: message framing and chunked transfer coding](https://www.rfc-editor.org/rfc/rfc9112.html)
 - [RFC 3986 — URI Generic Syntax: percent-encoding](https://www.rfc-editor.org/rfc/rfc3986.html)
 - [WHATWG URL Standard — application/x-www-form-urlencoded](https://url.spec.whatwg.org/#application/x-www-form-urlencoded)
 - [WHATWG Encoding Standard](https://encoding.spec.whatwg.org/)

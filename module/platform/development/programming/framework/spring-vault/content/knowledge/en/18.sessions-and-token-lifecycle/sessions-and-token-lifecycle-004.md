@@ -1,66 +1,66 @@
-# Token lookup để xác định TTL còn lại và khả năng renew
+# Token Lookup to Determine Remaining TTL and Renewability
 
-## 1. Vì sao phải tra cứu token trước khi quyết định gia hạn?
+## 1. Why look up a token before deciding to renew?
 
-Một ứng dụng Java dùng **Spring Vault** thường cần Vault token để `VaultTemplate` hoặc `ReactiveVaultTemplate` truy cập HashiCorp Vault: đọc KV secrets, gọi Transit encryption, yêu cầu chứng chỉ PKI, hoặc lấy dynamic secrets. Token có **thời hạn hiệu lực** và **quyền hạn** riêng. Nếu ứng dụng giả định token luôn dùng được, lời gọi Vault có thể thất bại đột ngột khi token hết hạn hoặc bị thu hồi. Nếu ứng dụng tự renew mọi token, nó cũng có thể thất bại với token không được phép gia hạn.
+A Java application using **Spring Vault** typically needs a Vault token for `VaultTemplate` or `ReactiveVaultTemplate` to access HashiCorp Vault: reading KV secrets, calling Transit encryption, requesting PKI certificates, or retrieving dynamic secrets. A token has its own **validity period** and **permissions**. If the application assumes the token always works, Vault calls can fail abruptly when the token expires or is revoked. If the application blindly renews every token, it can also fail on tokens that are not permitted to renew.
 
-**Token lookup** là thao tác hỏi Vault về trạng thái của token hiện tại, đặc biệt là số giây TTL còn lại (`ttl`) và cờ `renewable`. Từ đó ứng dụng hoặc hệ thống vận hành có thêm dữ liệu để quyết định **tiếp tục dùng token**, **gia hạn token** hoặc **đăng nhập lại bằng danh tính workload**. Việc đưa ra quyết định còn phụ thuộc giới hạn TTL, loại token, chính sách và kết quả thực tế của lần renew.
+**Token lookup** is the operation of querying Vault for the status of the current token, specifically the remaining TTL in seconds (`ttl`) and the `renewable` flag. From there, the application or operations system gains data to decide whether to **keep using the token**, **renew the token**, or **re-authenticate using the workload identity**. The decision also depends on TTL limits, token type, policies, and the actual outcome of a renewal attempt.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Gọi `auth/token/lookup-self` bằng Vault HTTP API, Vault CLI và `VaultTemplate`.
-- Đọc đúng `ttl`, `renewable`, `expire_time`, `period`, `creation_ttl` và `explicit_max_ttl` trong phản hồi lookup.
-- Phân biệt **có khả năng renew** với **chắc chắn renew thành công**.
-- Chọn giữa `auth/token/renew-self`, đăng nhập lại và cảnh báo hết hạn trong một ứng dụng Spring Vault.
-- Thiết kế giám sát và kiểm thử tích hợp cho vòng đời token mà không làm lộ credential.
+- Call `auth/token/lookup-self` using the Vault HTTP API, Vault CLI, and `VaultTemplate`.
+- Correctly interpret `ttl`, `renewable`, `expire_time`, `period`, `creation_ttl`, and `explicit_max_ttl` in the lookup response.
+- Distinguish **eligible for renewal** from **guaranteed renewal success**.
+- Choose among `auth/token/renew-self`, re-login, and expiration alerts in a Spring Vault application.
+- Design monitoring and integration tests for token lifecycle without exposing credentials.
 
-> Trong ví dụ, Vault đã bật TLS, có phương thức xác thực theo workload (như Kubernetes, AppRole hoặc cloud IAM), và ứng dụng đã nhận được token. Các TTL và role chỉ mang tính minh họa; giá trị thật phụ thuộc Vault server, auth method và policy.
+> In the examples, Vault has TLS enabled, a workload authentication method configured (such as Kubernetes, AppRole, or cloud IAM), and the application has already received a token. TTLs and roles are illustrative only; real values depend on the Vault server, auth method, and policies.
 
-## 2. Token lookup nằm ở đâu trong vòng đời phiên?
+## 2. Where does token lookup fit in the session lifecycle?
 
-Spring Vault tách vai trò **xác thực** khỏi việc **sử dụng token**. `ClientAuthentication` có trách nhiệm lấy token qua phương thức xác thực được cấu hình; `SessionManager` cấp token cho các request của `VaultOperations`. Một session manager có khả năng quản lý vòng đời, chẳng hạn `LifecycleAwareSessionManager`, có thể theo dõi việc renew và đăng nhập lại theo cấu hình. Trong ứng dụng reactive, thành phần tương ứng là `ReactiveSessionManager` và implementation quản lý vòng đời reactive.
+Spring Vault separates **authentication** from **token usage**. `ClientAuthentication` is responsible for obtaining a token via the configured authentication method; `SessionManager` provides the token to `VaultOperations` requests. A lifecycle-aware session manager, such as `LifecycleAwareSessionManager`, can handle renewal and re-login according to configuration. In reactive applications, the corresponding components are `ReactiveSessionManager` and the reactive lifecycle-aware implementation.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java application
     participant Session as Spring Vault SessionManager
     participant Auth as Workload authentication
     participant Vault as Vault Token API
     participant Engine as KV / Transit / PKI
 
-    App->>Session: Yêu cầu token hợp lệ
-    opt Chưa có token hoặc cần đăng nhập lại
-        Session->>Auth: Login theo workload
-        Auth-->>Session: Vault token và metadata
+    App->>Session: Request a valid token
+    opt No token yet or re-login needed
+        Session->>Auth: Workload login
+        Auth-->>Session: Vault token and metadata
     end
     Session->>Vault: GET /v1/auth/token/lookup-self
     Vault-->>Session: ttl, renewable, period, expire_time...
-    alt Còn hiệu lực
-        Session-->>App: Token để gọi Vault
-        App->>Engine: Request kèm X-Vault-Token
-    else Sắp hết hạn và có thể renew
+    alt Still valid
+        Session-->>App: Token for Vault calls
+        App->>Engine: Request with X-Vault-Token
+    else Near expiration and renewable
         Session->>Vault: POST /v1/auth/token/renew-self
-        Vault-->>Session: TTL mới hoặc lỗi
-    else Không thể renew hoặc renew thất bại
-        Session->>Auth: Đăng nhập lại nếu credential còn hợp lệ
+        Vault-->>Session: New TTL or error
+    else Non-renewable or renew failed
+        Session->>Auth: Re-login if credentials remain valid
     end
 ```
 
-Sơ đồ thể hiện **logic quyết định** chứ không hàm ý `SessionManager` tự động gọi `lookup-self` trước từng request. Spring Vault có thể theo dõi TTL từ phản hồi đăng nhập/renew và tự lập lịch. Gọi lookup thủ công chỉ nên phục vụ chẩn đoán hoặc chức năng kiểm tra trạng thái có kiểm soát; gọi mỗi request sẽ tạo tải HTTP không cần thiết và có thể gặp race condition khi token thay đổi.
+The diagram illustrates **decision logic** and does not imply `SessionManager` automatically calls `lookup-self` before every request. Spring Vault can track TTL from login/renew responses and schedule actions itself. Manual lookups should only serve diagnostics or controlled health checks; calling lookup on every request creates unnecessary HTTP overhead and can hit race conditions during token transitions.
 
-### Phân biệt ba thời hạn khác nhau
+### Distinguishing three different lifetimes
 
-| Đối tượng | Ví dụ | Điều gì xảy ra khi hết hạn? |
+| Object | Example | What happens when it expires? |
 | --- | --- | --- |
-| **Vault client token** | Token tạo qua `auth/kubernetes/login` hoặc `auth/approle/login` | Request tới Vault bị từ chối; cần renew hoặc đăng nhập lại để lấy token mới. |
-| **Credential đăng nhập** | Kubernetes service-account JWT, AppRole SecretID, cloud identity assertion | Có thể không còn đủ điều kiện để **lấy token mới**; không tự động hủy token đã được Vault cấp trước đó. |
-| **Lease của dynamic secret** | Database credentials do `database/creds/...` cấp | Bí mật thuê có TTL/`lease_id` riêng; renew lease hoặc lấy bí mật mới, độc lập với token lookup. |
+| **Vault client token** | Token created via `auth/kubernetes/login` or `auth/approle/login` | Requests to Vault are rejected; must renew or re-login to obtain a new token. |
+| **Login credential** | Kubernetes service-account JWT, AppRole SecretID, cloud identity assertion | May no longer be eligible to **obtain a new token**; does not automatically revoke an already issued Vault token. |
+| **Dynamic secret lease** | Database credentials issued by `database/creds/...` | The leased secret has its own TTL/`lease_id`; renew the lease or fetch a new secret independently of token lookup. |
 
-Đối với KV v2, `metadata.version` chỉ là phiên bản secret, không phải thời hạn Vault token hoặc lease.
+For KV v2, `metadata.version` is only the secret version, not a Vault token or lease lifetime.
 
-## 3. API chuẩn để lookup token của chính ứng dụng
+## 3. Standard API to look up the application's own token
 
-Để xem token đang dùng, gọi:
+To inspect the token currently in use, call:
 
 ```http
 GET /v1/auth/token/lookup-self HTTP/1.1
@@ -69,9 +69,9 @@ X-Vault-Token: <current-vault-token>
 Accept: application/json
 ```
 
-Vault kiểm tra token được gửi trong `X-Vault-Token`, rồi trả metadata của **chính token đó**. Không cần đưa token vào URL hoặc JSON payload. Quyền đối với endpoint có thể phụ thuộc policy; thông thường policy `default` cấp quyền self-lookup, nhưng token bị loại bỏ `default` policy cần được kiểm tra quyền riêng.
+Vault inspects the token sent in `X-Vault-Token` and returns metadata for **that token itself**. There is no need to put the token in the URL or a JSON payload. Endpoint permission can depend on policies; normally the `default` policy grants self-lookup permission, whereas a token stripped of the `default` policy must be checked for explicit permission.
 
-Phản hồi rút gọn (các số liệu giả lập):
+Abbreviated response (mock figures):
 
 ```json
 {
@@ -93,39 +93,39 @@ Phản hồi rút gọn (các số liệu giả lập):
 }
 ```
 
-Các giá trị điển hình cần hiểu:
+Typical values to understand:
 
-| Trường trong `data` | Ý nghĩa | Cách dùng đúng |
+| Field in `data` | Meaning | Proper usage |
 | --- | --- | --- |
-| `ttl` | TTL **còn lại tại thời điểm Vault xử lý lookup**, thường tính bằng giây. | Dùng đánh giá mức độ cấp bách; đây là giá trị giảm dần theo thời gian, không phải cấu hình TTL ban đầu. |
-| `renewable` | Vault đánh dấu token hiện có tính chất có thể gia hạn. | Điều kiện cần cho hành động renew thông thường, **không phải cam kết renew sẽ thành công**. |
-| `expire_time` | Thời điểm hết hạn khi Vault cung cấp trường này. | So sánh với thời gian server/UTC; dùng cùng `ttl` để phát hiện lệch đồng hồ hoặc dữ liệu cũ. |
-| `creation_ttl` | TTL gán khi token được tạo. | Hữu ích để hiểu cấu hình ban đầu; không được coi là TTL còn lại. |
-| `explicit_max_ttl` | Giới hạn TTL tuyệt đối được gán riêng cho token (nếu có). | Có thể chặn việc gia hạn khi chạm giới hạn, kể cả `renewable=true`. Giá trị `0` không có nghĩa token được renew vô hạn. |
-| `period` | Chu kỳ của periodic token; thường `0` với token thường. | Token periodic đủ điều kiện có thể được reset TTL theo chu kỳ khi renew; vẫn chịu các giới hạn áp dụng. |
-| `type` | Loại token, ví dụ `service` hoặc `batch`. | Batch token có hạn chế vòng đời, không dùng cơ chế renew service token như thông thường. |
-| `num_uses` | Số lượt sử dụng còn áp dụng cho token hoặc giới hạn sử dụng theo response. | Không nhầm với `secret_id_num_uses` của AppRole; `0` thường biểu thị không giới hạn lượt. |
-| `path`, `policies` | Nguồn cấp token và policy gắn với nó. | Giúp truy vết quyền, không tiết lộ credential trong log. |
-| `accessor` | Định danh quản trị token, **không** dùng thay token để xác thực HTTP. | Chỉ dùng trong các tác vụ tra cứu/thu hồi đã được phân quyền; cần bảo vệ phù hợp. |
+| `ttl` | Remaining TTL **at the moment Vault processes the lookup**, usually in seconds. | Use to gauge urgency; this value counts down over time, not the initial TTL config. |
+| `renewable` | Vault marks the token as currently having renewable capability. | Necessary condition for normal renewal, **not a guarantee that renewal will succeed**. |
+| `expire_time` | Expiration timestamp when supplied by Vault. | Compare against server/UTC time; use alongside `ttl` to detect clock skew or stale data. |
+| `creation_ttl` | TTL assigned when the token was created. | Useful to understand initial configuration; never treat it as remaining TTL. |
+| `explicit_max_ttl` | Hard absolute TTL cap assigned specifically to the token (if any). | Can block renewal once reached, even if `renewable=true`. A value of `0` does not mean infinite renewal. |
+| `period` | Period of a periodic token; typically `0` for normal tokens. | Eligible periodic tokens can reset their TTL to the period upon renewal; still subject to applicable limits. |
+| `type` | Token type, such as `service` or `batch`. | Batch tokens have lifecycle restrictions and do not use standard service token renewal. |
+| `num_uses` | Remaining uses applicable to the token or usage limit per response. | Do not confuse with AppRole `secret_id_num_uses`; `0` typically means unlimited uses. |
+| `path`, `policies` | Token issuance path and attached policies. | Helps trace permissions without exposing credentials in logs. |
+| `accessor` | Administrative token identifier; **not** used in place of the token for HTTP authentication. | Use only in authorized lookup/revocation tasks; protect appropriately. |
 
-Không mặc định `ttl = 0` đồng nghĩa token vừa hết hạn trong **mọi** trường hợp: một số token không có TTL thông thường, chẳng hạn root token không có thời hạn, có thể được biểu diễn khác token định kỳ. Cần kết hợp `type`, nguồn cấp, `expire_time`, chính sách và trạng thái request. Token thực sự hết hạn hoặc đã revoke có thể không gọi lookup-self thành công nữa.
+Do not assume `ttl = 0` means the token has just expired in **every** case: some tokens without a standard TTL, such as a non-expiring root token, can be represented differently from periodic tokens. Combine `type`, issuance path, `expire_time`, policies, and request status. A truly expired or revoked token may no longer succeed in calling `lookup-self`.
 
-### Tra cứu bằng CLI hoặc curl
+### Looking up via CLI or curl
 
-Vault CLI cung cấp cách nhanh nhất trong môi trường quản trị đã có token:
+The Vault CLI provides the quickest way in an admin environment that already holds a token:
 
 ```bash
 vault token lookup
 ```
 
-Để chỉ in metadata phục vụ chẩn đoán, tránh hiển thị toàn bộ JSON có thể chứa token ID:
+To print only diagnostic metadata and avoid displaying full JSON that might include the token ID:
 
 ```bash
 vault token lookup -format=json |
   jq '.data | {ttl, renewable, expire_time, creation_ttl, explicit_max_ttl, period, type}'
 ```
 
-Hoặc dùng HTTP trực tiếp với token được tiêm qua secret store của môi trường kiểm thử:
+Or use HTTP directly with a token injected via the test environment's secret store:
 
 ```bash
 curl --fail --silent --show-error \
@@ -134,54 +134,54 @@ curl --fail --silent --show-error \
   jq '.data | {ttl, renewable, expire_time, period, explicit_max_ttl, type}'
 ```
 
-Không đặt token thật trực tiếp vào command line, tài liệu, Git, issue tracker hoặc log CI. Đầu ra lookup đầy đủ có thể chứa `id`/`accessor` và metadata nhạy cảm; chỉ chọn các trường cần quan sát. `lookup-self` là endpoint tự tra cứu, trong khi lookup token bất kỳ (chẳng hạn `auth/token/lookup`) đòi hỏi quyền khác và thường không cần cho workload thông thường.
+Never place real tokens directly in command lines, documentation, Git, issue trackers, or CI logs. Full lookup output may include `id`/`accessor` and sensitive metadata; select only the fields needed for observation. `lookup-self` is the self-inspection endpoint, whereas looking up arbitrary tokens (such as `auth/token/lookup`) requires different permissions and is rarely needed for standard workloads.
 
-## 4. Cách quyết định token có cần và có thể renew hay không
+## 4. How to decide whether a token needs and can be renewed
 
-Một quyết định an toàn cần nhiều điều kiện hơn `renewable == true`:
+A safe decision requires more conditions than `renewable == true`:
 
-1. **Request lookup thành công:** token vẫn được Vault chấp nhận tại thời điểm lookup và có quyền lookup-self.
-2. **TTL đủ thấp để cần hành động:** đánh giá `ttl` theo ngưỡng quản trị phù hợp latency, thời gian retry và khả năng đăng nhập lại.
-3. **`renewable` đúng:** Vault cho biết token có đặc tính gia hạn; batch token hoặc token không renewable không nên gọi `renew-self` một cách mù quáng.
-4. **Còn nằm trong giới hạn hiệu lực:** TTL tối đa của auth mount, token role, `explicit_max_ttl`, TTL của token cha và các giới hạn liên quan có thể khiến renew bị từ chối hoặc rút ngắn.
-5. **Kết quả renew được xác nhận:** sau lệnh renew, phải đọc TTL/`renewable` trả về và xử lý trường hợp TTL nhỏ hơn yêu cầu hoặc gia hạn thất bại.
+1. **Lookup request succeeds:** the token is still accepted by Vault at lookup time and has `lookup-self` permission.
+2. **TTL is low enough to require action:** evaluate `ttl` against an operational threshold accounting for latency, retry time, and re-login capability.
+3. **`renewable` is true:** Vault indicates the token has renewable capability; batch tokens or non-renewable tokens should not blindly call `renew-self`.
+4. **Still within validity bounds:** max TTL of the auth mount, token role, `explicit_max_ttl`, parent token TTL, and related limits can cause renewal to be denied or shortened.
+5. **Renewal result is verified:** after calling renew, read the returned TTL/`renewable` and handle cases where the TTL is shorter than requested or renewal fails.
 
-`ttl` là con số còn lại tính ở Vault server. Nếu lookup trả `ttl = 420`, vài giây sau nó đã thấp hơn 420. Không dựa vào một bản ghi lookup đã cache quá lâu để quyết định token vẫn còn hợp lệ; đồng thời không phát lookup liên tục khi nhiều request nghiệp vụ đồng thời.
+`ttl` is the remaining seconds calculated on the Vault server. If lookup returns `ttl = 420`, a few seconds later it is already lower than 420. Do not rely on a stale cached lookup snapshot to assume a token is still valid; at the same time, do not issue lookups continuously across concurrent business requests.
 
 ```mermaid
 flowchart TD
-    A[Cần biết trạng thái token] --> B[GET auth/token/lookup-self]
-    B --> C{Lookup thành công?}
-    C -- Không --> D[Phân loại auth, policy hoặc mạng]
-    D --> E[Đăng nhập lại nếu có credential hợp lệ]
-    C -- Có --> F{Token cần gia hạn theo TTL?}
-    F -- Chưa --> G[Tiếp tục dùng token và giám sát]
-    F -- Có --> H{renewable và còn điều kiện?}
-    H -- Không --> E
-    H -- Có --> I[POST auth/token/renew-self]
-    I --> J{Renew thành công?}
-    J -- Có --> K[Cập nhật TTL mới, tiếp tục]
-    J -- Không --> E
-    E --> L{Lấy token mới được?}
-    L -- Có --> K
-    L -- Không --> M[Báo lỗi, không dùng token rỗng]
+    A[Need to know token state] --> B[GET auth/token/lookup-self]
+    B --> C{Lookup succeeded?}
+    C -- No --> D[Classify auth, policy, or network]
+    D --> E[Re-login if valid credentials exist]
+    C -- Yes --> F{Does token need renewal by TTL?}
+    F -- Not yet --> G[Continue using token and monitor]
+    F -- Yes --> H{renewable and still eligible?}
+    H -- No --> E
+    H -- Yes --> I[POST auth/token/renew-self]
+    I --> J{Renew succeeded?}
+    J -- Yes --> K[Update new TTL, continue]
+    J -- No --> E
+    E --> L{Obtained new token?}
+    L -- Yes --> K
+    L -- No --> M[Report error, do not use empty token]
 ```
 
-### Các trường hợp cần đặc biệt lưu ý
+### Cases requiring special attention
 
-| Trạng thái | Quyết định tham khảo | Lý do |
+| State | Reference decision | Reason |
 | --- | --- | --- |
-| `ttl` còn dài, `renewable=true` | Giữ token và để cơ chế lifecycle quản lý. | Không cần gia hạn sau mỗi request. |
-| `ttl` sắp hết, `renewable=true` | Thử renew theo lịch trước hạn; chuẩn bị phương án re-login. | Cờ renewable không vượt qua được max TTL hoặc điều kiện backend. |
-| `ttl` sắp hết, `renewable=false` | Chuẩn bị đăng nhập lại bằng workload identity hoặc xoay token. | `renew-self` không làm cho token bất khả gia hạn trở nên gia hạn được. |
-| `ttl` gần bằng 0, API lookup thất bại | Điều tra token hết hạn/revoke, quyền lookup, mạng. | Không đủ bằng chứng để suy ra một nguyên nhân duy nhất từ lỗi. |
-| `period > 0` và renewable | Gia hạn periodic token đúng thời điểm, kiểm tra explicit max TTL. | Periodic token có thể kéo dài theo chu kỳ nhưng không bất tử. |
-| `type=batch` | Lập kế hoạch cấp batch token mới theo cơ chế cấp phát phù hợp. | Batch token không hỗ trợ renew như service token. |
-| Token lookup được nhưng KV trả `403` | Kiểm tra ACL trên KV path. | Khả năng đăng nhập và quyền đọc secrets engine là hai vấn đề khác nhau. |
+| Long `ttl`, `renewable=true` | Keep the token and let the lifecycle mechanism manage it. | No need to renew after every request. |
+| Expiring `ttl`, `renewable=true` | Attempt scheduled renewal before deadline; prepare re-login fallback. | The renewable flag does not override max TTL or backend constraints. |
+| Expiring `ttl`, `renewable=false` | Prepare to re-login with workload identity or rotate the token. | `renew-self` cannot make an unrenewable token renewable. |
+| `ttl` near 0, lookup API fails | Investigate token expiry/revocation, lookup permissions, and network. | Insufficient evidence to infer a single cause from the error alone. |
+| `period > 0` and renewable | Renew the periodic token on time; check explicit max TTL. | Periodic tokens can extend by period, but are not immortal. |
+| `type=batch` | Plan issuance of a new batch token via an appropriate provisioning flow. | Batch tokens do not support renewal like service tokens. |
+| Token lookup works but KV returns `403` | Check ACLs on the KV path. | Ability to authenticate and permission to read a secrets engine are two separate concerns. |
 
-## 5. Renew token bằng Vault HTTP API
+## 5. Renewing a token with the Vault HTTP API
 
-Để gia hạn **chính token đang dùng**, Vault có endpoint:
+To renew **the exact token currently in use**, Vault exposes:
 
 ```http
 POST /v1/auth/token/renew-self HTTP/1.1
@@ -192,20 +192,20 @@ Content-Type: application/json
 {"increment": "15m"}
 ```
 
-`increment` là thời gian gia hạn **được đề nghị**, không phải TTL mới được bảo đảm. Vault có thể giới hạn theo policy, auth mount, TTL tối đa hoặc thời gian còn lại của chuỗi token; một số trường hợp sẽ báo không thể renew. Phản hồi renew token thường mang thông tin ở đối tượng `auth`, ví dụ `auth.lease_duration` và `auth.renewable`; không nhầm nó với `data.ttl` của `lookup-self`.
+`increment` is the **requested** extension duration, not a guaranteed new TTL. Vault may cap it based on policies, auth mount, max TTL, or remaining lifetime of the token chain; in some cases it will report that the token cannot be renewed. Token renewal responses typically carry fields under the `auth` object, such as `auth.lease_duration` and `auth.renewable`; do not confuse them with `data.ttl` from `lookup-self`.
 
-**Quy trình vận hành khuyến nghị:**
+**Recommended operational workflow:**
 
-1. Dùng session manager có chức năng lifecycle khi Spring Vault được cấu hình tự xác thực.
-2. Nếu thao tác thủ công trong môi trường kiểm thử, trước hết lấy metadata từ lookup để kiểm tra token còn dùng được, `renewable`, loại token và giới hạn hiển thị.
-3. Thực hiện `renew-self` **một lần có kiểm soát** và đọc phản hồi; nếu Vault trả TTL ngắn hơn đề nghị thì tôn trọng TTL thực tế.
-4. Khi renew không được, chuyển sang nhánh đăng nhập lại hoặc cảnh báo vận hành. Không lặp vô hạn `renew-self`, vì max TTL không biến mất sau retry.
+1. Use a lifecycle-aware session manager when Spring Vault is configured to self-authenticate.
+2. If operating manually in a test environment, first fetch metadata via lookup to verify the token is still usable, `renewable`, token type, and visible bounds.
+3. Perform `renew-self` **once in a controlled manner** and read the response; if Vault returns a shorter TTL than requested, honor the actual TTL.
+4. When renewal fails, transition to the re-login branch or operational alert. Never loop `renew-self` indefinitely, because max TTL does not disappear across retries.
 
-Đối với **periodic token**, renew đúng lịch có thể đặt lại TTL theo chu kỳ. Nhưng token có `explicit_max_ttl` hoặc những ràng buộc thu hồi vẫn có thể hết hiệu lực. Với token thường, `renewable=true` không có nghĩa thời gian hiệu lực có thể được kéo dài mãi mãi.
+For **periodic tokens**, timely renewal can reset the TTL to the period. However, tokens with `explicit_max_ttl` or revocation constraints can still expire. For standard tokens, `renewable=true` does not mean validity can be extended forever.
 
-## 6. Đọc token lookup trong Java qua `VaultTemplate`
+## 6. Reading token lookup in Java via `VaultTemplate`
 
-Trong Spring Vault, một cách tối giản để xem metadata token đang dùng là gọi endpoint lookup-self qua `VaultOperations.read`. Ví dụ Java 17 trở lên:
+In Spring Vault, a minimal way to inspect the current token's metadata is calling the `lookup-self` endpoint via `VaultOperations.read`. Example for Java 17+:
 
 ```java
 import java.time.Duration;
@@ -223,18 +223,18 @@ public class VaultTokenInspector {
     }
 
     public TokenStatus lookupSelf() {
-        // VaultOperations sử dụng token do SessionManager cung cấp.
+        // VaultOperations uses the token supplied by SessionManager.
         VaultResponse response = vault.read("auth/token/lookup-self");
         Map<String, Object> data = response == null ? null : response.getData();
         if (data == null) {
-            throw new IllegalStateException("Vault không trả metadata token");
+            throw new IllegalStateException("Vault returned no token metadata");
         }
 
         Object ttlField = data.get("ttl");
         Object renewableField = data.get("renewable");
         if (!(ttlField instanceof Number ttl)
                 || !(renewableField instanceof Boolean renewable)) {
-            throw new IllegalStateException("Response token lookup thiếu ttl/renewable");
+            throw new IllegalStateException("Token lookup response is missing ttl/renewable");
         }
 
         return new TokenStatus(Duration.ofSeconds(ttl.longValue()), renewable);
@@ -244,60 +244,60 @@ public class VaultTokenInspector {
 }
 ```
 
-Ví dụ này **chỉ đọc** metadata, không tự gia hạn token. Mọi lời gọi `read` đều cần một token được `VaultOperations` lấy qua session manager; nếu phiên không còn khả năng lấy token hợp lệ, lỗi xác thực có thể xảy ra trước hoặc trong lookup. Nếu session manager đã tự renew hay re-login trước đó, lookup trả **token hiện tại sau khi cập nhật**, không nhất thiết là token cũ đang khiến bạn nghi ngờ.
+This example **only reads** metadata and does not renew the token itself. Every `read` call requires a token obtained by `VaultOperations` through the session manager; if the session can no longer supply a valid token, an authentication error may happen before or during the lookup. If the session manager previously renewed or re-logged in, lookup inspects the **updated current token**, not necessarily the older token you were investigating.
 
-Tránh đưa `TokenStatus` ra một endpoint HTTP công khai; TTL/policy/token metadata có thể giúp kẻ tấn công suy đoán cấu hình bảo mật. Nếu chỉ cần giám sát, xuất metric đã được lọc và giới hạn quyền người xem. Khi dùng WebFlux, chọn `ReactiveVaultOperations` và reactive session manager phù hợp; không gọi `VaultOperations.read(...)` đồng bộ trực tiếp trên Netty event-loop.
+Avoid exposing `TokenStatus` on a public HTTP endpoint; TTL/policy/token metadata can help attackers infer security configuration. If monitoring is needed, export filtered metrics and restrict viewer access. When using WebFlux, choose `ReactiveVaultOperations` and an appropriate reactive session manager; do not call blocking `VaultOperations.read(...)` directly on the Netty event loop.
 
-### Có nên gọi renew bằng `vault.write(...)`?
+### Should you call renew with `vault.write(...)`?
 
-Về mặt HTTP, `vault.write("auth/token/renew-self", Map.of("increment", "15m"))` ánh xạ đến `POST /v1/auth/token/renew-self`. Tuy nhiên, đối với ứng dụng có session manager quản lý token, renew thủ công có thể **xung đột lịch gia hạn và trạng thái token** do session manager đang giữ. Hãy để cơ chế lifecycle của Spring Vault phụ trách renew, hoặc thiết kế một chủ sở hữu rõ ràng cho việc gia hạn thay vì có nhiều nơi cùng can thiệp.
+At the HTTP level, `vault.write("auth/token/renew-self", Map.of("increment", "15m"))` maps to `POST /v1/auth/token/renew-self`. However, in an application with a session manager governing the token, manual renewal can **conflict with the renewal schedule and token state** maintained by the session manager. Let Spring Vault's lifecycle mechanism handle renewal, or design a single clear owner for renewal instead of having multiple layers intervene simultaneously.
 
-## 7. Liên hệ với `SessionManager` và xác thực theo workload
+## 7. Relationship with `SessionManager` and workload authentication
 
-| Cơ chế | Ý nghĩa đối với lookup/renew | Rủi ro cấu hình |
+| Mechanism | Implication for lookup/renew | Configuration risk |
 | --- | --- | --- |
-| `SimpleSessionManager` | Lấy và giữ token để sử dụng; không tự thực hiện vòng đời renew/re-login theo cách của lifecycle manager. | Token có thể hết hạn trong một tiến trình chạy lâu. |
-| `LifecycleAwareSessionManager` | Theo dõi lifecycle token, lên lịch renew hoặc đăng nhập lại theo điều kiện. | Cần cấu hình client auth và quyền phù hợp; credential đăng nhập lại cũng phải còn hiệu lực. |
-| `ReactiveLifecycleAwareSessionManager` | Tương đương định hướng reactive khi dùng `ReactiveVaultTemplate`. | Một auth mechanism/SDK có thể không hỗ trợ đầy đủ reactive flow; cần kiểm tra phiên bản. |
-| Token tĩnh do cấu hình cung cấp | Dùng một token đã cấp sẵn, không nhất thiết có cơ chế tạo token thay thế. | Khi token hết hạn và không renew được, ứng dụng cần nguồn cấp mới từ bên ngoài. |
+| `SimpleSessionManager` | Acquires and holds a token for use; does not automatically run renew/re-login lifecycles like the lifecycle manager. | The token can expire in a long-running process. |
+| `LifecycleAwareSessionManager` | Tracks token lifecycle, schedules renewal or re-login under supported conditions. | Requires proper client auth and permissions; re-login credentials must also remain valid. |
+| `ReactiveLifecycleAwareSessionManager` | Reactive-oriented equivalent when using `ReactiveVaultTemplate`. | Some auth mechanisms/SDKs may not fully support reactive flows; verify version support. |
+| Static token supplied by configuration | Uses a pre-issued token without necessarily having a replacement mechanism. | When the token expires and cannot be renewed, the application needs a new external source. |
 
-Đối với **Kubernetes authentication**, re-login phụ thuộc JWT/service account token mà workload lấy được lúc đó. Đối với **AppRole**, token có thể không renew được hoặc đã chạm giới hạn; nếu SecretID chỉ dùng một lượt hay đã hết TTL, re-login có thể thất bại dù token trước đó từng hoạt động. Với AWS/Azure/GCP auth, phiên mới phụ thuộc khả năng lấy bằng chứng danh tính cloud hiện tại. Do đó cần kiểm thử **cả renew lẫn re-login** theo cơ chế cụ thể.
+For **Kubernetes authentication**, re-login depends on the JWT/service account token the workload can read at that time. For **AppRole**, the token may be non-renewable or hit a limit; if the SecretID is single-use or has exceeded its TTL, re-login will fail even though the previous token worked. With AWS/Azure/GCP auth, a new session depends on generating fresh cloud identity evidence. Therefore, test **both renew and re-login** for your specific mechanism.
 
-Một sai lầm thường gặp là thấy lookup báo `renewable=true` rồi mặc định hệ thống luôn tự renew. Cờ Vault trả về chỉ là **khả năng của token**, trong khi hành động gia hạn phụ thuộc session manager, cấu hình ứng dụng, quyền, network và khả năng giao tiếp với Vault. Ngược lại, `renewable=false` không loại trừ việc ứng dụng lấy **token mới** qua authentication method, nếu còn credential đăng nhập hợp lệ.
+A common mistake is seeing `renewable=true` from lookup and assuming the system will always renew automatically. The flag returned by Vault is only a **property of the token**, while actual renewal depends on the session manager, application config, permissions, network, and ability to reach Vault. Conversely, `renewable=false` does not rule out obtaining a **new token** via the authentication method, provided valid login credentials remain.
 
-## 8. Giám sát, xử lý lỗi và kiểm thử tích hợp
+## 8. Monitoring, error handling, and integration testing
 
-Các tín hiệu giám sát có ích gồm TTL còn lại theo nhóm workload, số lần renew thành công/thất bại, số lần re-login, thời gian đăng nhập, lỗi `401/403` tại token API và lỗi phân quyền `403` tại secrets engine. Nếu triển khai metric, nên dùng tên workload và nhóm lỗi; **không** dùng token ID, accessor, SecretID, JWT hay giá trị secret làm metric label.
+Useful monitoring signals include remaining TTL per workload group, renew success/failure counts, re-login counts, login duration, `401/403` errors on token APIs, and `403` authorization errors on secrets engines. When emitting metrics, use workload names and error categories; **never** use token IDs, accessors, SecretIDs, JWTs, or secret values as metric labels.
 
-| Triệu chứng | Diễn giải có thể có | Kiểm tra / xử lý |
+| Symptom | Possible interpretation | Check / remediation |
 | --- | --- | --- |
-| Lookup-self trả `403` | Token không hợp lệ, thiếu quyền self-lookup hoặc chính sách khác. | Kiểm tra session, default policy, request path và audit log; tránh tự động diễn giải thành token hết hạn. |
-| Lookup-self trả `401` hoặc lỗi xác thực | Token sai/thiếu/hết hạn hoặc bị revoke; cách Vault trả lỗi phụ thuộc ngữ cảnh. | Xác minh nguồn token, auth flow và thời điểm phát hành; thử re-login bằng credential hợp lệ. |
-| `renewable=true` nhưng renew thất bại | Giới hạn max TTL, token cha, quyền, thu hồi hoặc lỗi hạ tầng. | Kiểm tra server response, `explicit_max_ttl`, auth mount, policy và log an toàn. |
-| Renew thành công nhưng TTL thấp hơn yêu cầu | Vault áp dụng trần TTL hoặc điều kiện token. | Dùng TTL thực nhận và chuẩn bị re-login trước khi hết hạn. |
-| KV/Transit/PKI trả `403` sau lookup thành công | Token hợp lệ nhưng policy thiếu capability trên path API. | Kiểm tra ACL cho `secret/data/...`, `transit/encrypt/...` hoặc `pki/issue/...`. |
-| `ttl` có vẻ không khớp thời gian của máy | Lệch đồng hồ, kết quả lookup cũ hoặc đọc sai đơn vị. | Đồng bộ thời gian, xem `expire_time` và tính TTL theo giây từ response mới. |
-| Hệ thống liên tục login khi nhiều request đến cùng lúc | Session cache/renew scheduling không đúng hoặc dùng client riêng cho mỗi request. | Dùng một session manager được cấu hình và tái sử dụng đúng; đo lưu lượng token API. |
+| `lookup-self` returns `403` | Invalid token, missing self-lookup permission, or another policy restriction. | Check session, `default` policy, request path, and audit logs; avoid assuming it always means expired token. |
+| `lookup-self` returns `401` or auth error | Wrong/missing/expired or revoked token; Vault error behavior depends on context. | Verify token source, auth flow, and issuance time; attempt re-login with valid credentials. |
+| `renewable=true` yet renew fails | Max TTL limit, parent token limit, permissions, revocation, or infrastructure failure. | Inspect server response, `explicit_max_ttl`, auth mount, policies, and sanitized logs. |
+| Renew succeeds but TTL is lower than requested | Vault enforced a TTL ceiling or token constraint. | Use the actual returned TTL and prepare re-login before expiration. |
+| KV/Transit/PKI returns `403` after successful lookup | Valid token, but policy lacks capabilities on the API path. | Check ACLs for `secret/data/...`, `transit/encrypt/...`, or `pki/issue/...`. |
+| `ttl` seems out of sync with host time | Clock skew, stale lookup result, or unit mismatch. | Synchronize clocks, inspect `expire_time`, and compute TTL in seconds from a fresh response. |
+| System logs in repeatedly under concurrent traffic | Broken session cache/renew scheduling or creating a new client per request. | Use one properly configured and reused session manager; measure token API traffic. |
 
-Một bộ test tích hợp sử dụng Vault kiểm thử (và danh tính workload test) nên bao gồm:
+An integration test suite using a test Vault (and test workload identity) should cover:
 
-| Test case | Chuẩn bị | Kỳ vọng |
+| Test case | Setup | Expected outcome |
 | --- | --- | --- |
-| Lookup token mới | Login với token có TTL xác định, quyền lookup-self. | `ttl > 0` với token có hạn, `renewable` và `type` khớp cấu hình. |
-| TTL giảm dần | Lookup hai lần có khoảng thời gian phù hợp. | TTL sau không lớn hơn TTL trước nếu không có renew/re-login xen vào; chấp nhận sai số do thời gian. |
-| Renew thành công | Token renewable, chưa chạm giới hạn; renew trước khi hết hạn. | Vault phản hồi TTL mới hợp lệ và token dùng được sau đó. |
-| Token không renewable | Cấp token không cho phép renew; gọi renew trong môi trường test. | Renew bị từ chối; ứng dụng chuyển sang flow re-login/rotation đúng cách. |
-| Đạt max TTL | Token có giới hạn TTL tuyệt đối ngắn. | Renew tiếp theo có thể bị từ chối hoặc giới hạn, không retry vô hạn. |
-| Token bị revoke | Thu hồi token test rồi lookup lại. | Lookup thất bại; ứng dụng phát hiện và không dùng credential đã thu hồi. |
-| Lỗi mạng khi renew | Mô phỏng Vault timeout/retry có giới hạn. | Session phục hồi khi có thể, nếu không báo lỗi rõ ràng; không làm lộ token. |
-| AppRole SecretID đã hết lượt | Login lần đầu hợp lệ, SecretID một lượt, sau đó token không thể renew. | Re-login bằng SecretID cũ thất bại; yêu cầu cấp SecretID mới. |
-| Token còn hiệu lực nhưng thiếu quyền KV | Dùng token có lookup-self, không có `read` trên KV path. | Lookup thành công; đọc KV bị `403`, xác định đây là vấn đề ACL. |
+| Look up new token | Log in with a token having a defined TTL and `lookup-self` permission. | `ttl > 0` for finite tokens, `renewable` and `type` match configuration. |
+| TTL counts down | Perform two lookups separated by an appropriate interval. | Second TTL is no greater than the first if no renew/re-login intervened; allow timing tolerance. |
+| Successful renewal | Renewable token, not at limit; renew before expiry. | Vault returns a valid new TTL and the token works afterward. |
+| Non-renewable token | Issue a token disallowing renewal; trigger renew in test environment. | Renewal is rejected; application transitions cleanly to re-login/rotation flow. |
+| Max TTL reached | Token with a short absolute TTL cap. | Further renewal may be rejected or capped without infinite retries. |
+| Token revoked | Revoke the test token and look it up again. | Lookup fails; application detects it and stops using the revoked credential. |
+| Network failure during renew | Simulate Vault timeout with bounded retry. | Session recovers when possible, otherwise fails cleanly without leaking tokens. |
+| AppRole SecretID exhausted | Initial login succeeds with single-use SecretID, then token cannot renew. | Re-login with old SecretID fails; requires issuing a new SecretID. |
+| Valid token lacking KV permission | Use a token with `lookup-self` but no `read` on the KV path. | Lookup succeeds; KV read returns `403`, isolating it as an ACL issue. |
 
-Với ứng dụng Spring WebFlux, kiểm tra thêm timeout và hoạt động renew/login mà không chặn event-loop; không dùng `.block()` tùy tiện để tra token. Đối với dynamic secret, nên có test lease riêng để kiểm tra `lease_id`, `lease_duration`, renew/revoke lease; **token lookup không thể thay thế lease lookup**.
+With Spring WebFlux applications, also verify timeouts and renew/login behavior without blocking the event loop; avoid calling `.block()` arbitrarily just to inspect tokens. For dynamic secrets, write separate lease tests checking `lease_id`, `lease_duration`, and lease renew/revoke; **token lookup cannot replace lease lookup**.
 
-## 9. Tình huống thực hành: TTL còn 90 giây, renewable=true
+## 9. Practice scenario: 90 seconds TTL left, renewable=true
 
-Service `payments-api` dùng Spring Vault, đăng nhập bằng AppRole và đọc `secret/data/payments/db` trên KV v2. Lúc 10:00, người vận hành gọi `auth/token/lookup-self` và thấy:
+The `payments-api` service uses Spring Vault, logs in via AppRole, and reads `secret/data/payments/db` on KV v2. At 10:00, an operator calls `auth/token/lookup-self` and sees:
 
 ```json
 {
@@ -313,20 +313,20 @@ Service `payments-api` dùng Spring Vault, đăng nhập bằng AppRole và đ�
 }
 ```
 
-**Câu hỏi 1: Có chắc token renew thêm 30 phút được không?** Không. `renewable=true` chỉ cho biết token có thuộc tính có thể gia hạn; max TTL và các giới hạn của auth mount/role có thể khiến yêu cầu bị cắt ngắn hoặc bị từ chối.
+**Question 1: Is it guaranteed the token can be renewed for another 30 minutes?** No. `renewable=true` only indicates the token has renewable capability; max TTL and auth mount/role limits can cause the request to be truncated or denied.
 
-**Câu hỏi 2: Có cần renew sau mỗi lần gọi KV không?** Không. Nếu đã dùng `LifecycleAwareSessionManager`, hãy kiểm tra cơ chế gia hạn hiện tại và quan sát kết quả. Nếu quản lý thủ công, nên có một bộ điều phối renew thống nhất, thực hiện trước hạn với khoảng dự phòng thích hợp.
+**Question 2: Should renew be called after every KV call?** No. If `LifecycleAwareSessionManager` is already used, inspect the current renewal mechanism and observe its results. If managed manually, use a single unified renewal coordinator running ahead of expiry with an appropriate safety margin.
 
-**Câu hỏi 3: Nếu renew thất bại, có thể login lại bằng AppRole không?** Có thể, **nếu** RoleID/SecretID còn hợp lệ, SecretID chưa hết TTL/lượt và Vault role còn cho phép. Nếu SecretID đã dùng hết một lượt, cần cấp và phân phối SecretID mới.
+**Question 3: If renewal fails, can the service re-login with AppRole?** Possibly, **if** RoleID/SecretID are still valid, SecretID has not exceeded its TTL or use count, and the Vault role still allows it. If a single-use SecretID has been consumed, a new SecretID must be issued and distributed.
 
-**Câu hỏi 4: Token còn 90 giây có đảm bảo request PKI 2 phút sẽ thành công?** Không. Request có thể hoàn thành hoặc thất bại tùy thời điểm Vault xác thực và xử lý, chính sách và timeout. Không dùng TTL làm bảo đảm hoàn thành tác vụ; hãy thiết kế retry/idempotency và gia hạn trước khi bắt đầu các tác vụ dài.
+**Question 4: Does 90 seconds of remaining token TTL guarantee a 2-minute PKI request will succeed?** No. The request may succeed or fail depending on when Vault authenticates and processes it, policies, and timeouts. Do not rely on TTL as a completion guarantee; design retries/idempotency and renew before starting long operations.
 
-## 10. Ghi nhớ khi triển khai
+## 10. Implementation takeaways
 
-- **Lookup-self là quan sát tại một thời điểm:** `GET /v1/auth/token/lookup-self` trả `data.ttl` tính bằng giây và `data.renewable`; TTL có thể giảm ngay sau đó.
-- **`renewable=true` không phải lời hứa gia hạn vô hạn:** phải xét max TTL, loại token và phản hồi thực tế của `renew-self`.
-- **Ưu tiên quản lý token tập trung:** sử dụng lifecycle-aware session manager phù hợp với Spring Vault/Spring Cloud Vault; tránh tự renew trùng lặp từ nhiều lớp.
-- **Renew token khác re-login và lease renewal:** workload credential quyết định khả năng lấy token mới; lease của dynamic secrets có vòng đời riêng.
-- **Bảo vệ metadata và credential:** chỉ log thông tin phục vụ chẩn đoán đã lọc, không lộ token ID, accessor, SecretID hoặc bí mật nghiệp vụ.
+- **Lookup-self is a point-in-time observation:** `GET /v1/auth/token/lookup-self` returns `data.ttl` in seconds and `data.renewable`; TTL can drop immediately afterward.
+- **`renewable=true` is not a promise of infinite renewal:** always consider max TTL, token type, and the actual `renew-self` response.
+- **Prefer centralized token management:** use the lifecycle-aware session manager appropriate for Spring Vault/Spring Cloud Vault; avoid duplicate renewals across layers.
+- **Token renewal differs from re-login and lease renewal:** workload credentials govern whether a new token can be obtained; dynamic secret leases have their own lifecycle.
+- **Protect metadata and credentials:** log only sanitized diagnostic details, never exposing token IDs, accessors, SecretIDs, or business secrets.
 
-Thực hành token lookup đúng cách giúp ứng dụng **SPRING_VAULT** nhìn rõ thời gian sống còn lại của Vault token, dự đoán khi nào cần renew hoặc xác thực lại, và duy trì khả năng truy cập KV, Transit, PKI an toàn. Kết hợp lookup với quản lý phiên, giám sát, xử lý lỗi và kiểm thử tích hợp là cách vận hành vòng đời token đáng tin cậy trong hệ thống Java.
+Practicing token lookup properly helps **SPRING_VAULT** applications clearly see remaining Vault token lifetime, anticipate when renewal or re-authentication is needed, and maintain secure access to KV, Transit, and PKI. Combining lookup with session management, monitoring, error handling, and integration testing is the reliable way to operate token lifecycles in Java systems.

@@ -1,113 +1,113 @@
-# Chuẩn bị danh bạ, lịch trực và tuyến chuyển cấp
+# Preparing Contact Directories, On-Call Schedules, and Escalation Paths
 
-> **Chương:** Chuẩn bị ứng phó  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Response Preparation  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-Lúc 02:17, tỷ lệ giao dịch thanh toán thất bại tăng cao. Cảnh báo đã phát nhưng không ai xác nhận: lịch trực trỏ đến một nhân sự đã chuyển nhóm, đường liên hệ dự phòng nằm trong tài liệu cũ, còn người quản lý không biết ai có quyền rollback. Đội vận hành mất thêm nhiều phút tìm người trước khi có thể đánh giá ảnh hưởng, tổ chức Incident Command và giảm thiểu sự cố. Một hệ thống giám sát tốt vẫn có thể thất bại trong ứng phó nếu **không gọi đúng người, đúng lúc, bằng kênh hoạt động được**.
+At 02:17, payment transaction failure rates spike. An alert fires, yet nobody acknowledges: the on-call schedule points to someone who transferred teams, backup contacts sit in an outdated doc, and the manager does not know who has rollback rights. Operations loses precious minutes hunting for people before impact can be assessed, Incident Command organized, and the incident mitigated. Even great monitoring fails in response if it **cannot reach the right person, at the right time, over a working channel**.
 
-Chuẩn bị danh bạ, lịch trực và tuyến chuyển cấp (escalation) là công việc thiết kế **đường đi từ tín hiệu sự cố tới con người có khả năng hành động**. Nó gồm định danh dịch vụ và đội sở hữu, dữ liệu liên hệ đáng tin cậy, lịch trực đã xác nhận, quy tắc gọi chính/dự phòng, cơ chế chuyển giao ca, đường huy động Incident Commander (IC) và phương án khi hệ thống liên lạc bị lỗi. Những đường đi đó cần được kiểm thử như một thành phần của năng lực khôi phục dịch vụ.
+Preparing contact directories, on-call schedules, and escalation paths means designing **the path from an incident signal to humans capable of taking action**. It covers service identifiers and owning teams, reliable contact data, confirmed on-call rotations, primary/backup paging rules, shift handoffs, Incident Commander (IC) mobilization paths, and fallbacks when communication tools fail. Those paths must be tested like any other component of service recovery capability.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **danh bạ vận hành**, **lịch trực**, **tuyến cảnh báo**, **chuyển cấp chức năng** và **chuyển cấp quản lý**.
-2. Thiết kế bản ghi liên hệ liên kết mã dịch vụ, đội chịu trách nhiệm, vai trò trực, kênh liên lạc và quyền thao tác.
-3. Tạo lịch trực có người chính, người dự phòng, quy tắc thay ca và kiểm soát các khoảng trống ngoài giờ.
-4. Xây dựng chuỗi chuyển cấp khi không xác nhận cảnh báo, thiếu chuyên môn, sự cố lan rộng hoặc cần quyết định vượt quyền.
-5. Kết nối việc gọi người với phân cấp severity, Incident Command, điều tra, giảm thiểu, truyền thông và xác nhận khôi phục.
-6. Kiểm tra tính khả dụng và an toàn của danh bạ/lịch trực qua diễn tập, số đo và postmortem không đổ lỗi.
+1. Distinguish **operational directory**, **on-call schedule**, **paging route**, **functional escalation**, and **management escalation**.
+2. Design contact records linking service IDs, owning teams, on-call roles, communication channels, and operational authority.
+3. Build on-call rotations with primary, backup, shift-swap rules, and after-hours gap controls.
+4. Design escalation chains for unacknowledged alerts, missing expertise, spreading incidents, or out-of-authority decisions.
+5. Connect paging to severity triage, Incident Command, investigation, mitigation, communication, and recovery verification.
+6. Validate availability and security of directories/rotations via drills, metrics, and blameless postmortems.
 
-## 1. Năm đối tượng thường bị nhầm với nhau
+## 1. Five Concepts Commonly Confused
 
-| Đối tượng | Trả lời câu hỏi | Ví dụ | Điều không nên suy diễn |
+| Concept | Question it answers | Example | What not to assume |
 | --- | --- | --- | --- |
-| **Danh bạ vận hành (operational directory)** | Nhóm/vai trò nào chịu trách nhiệm và tìm ở đâu? | Dịch vụ Checkout thuộc đội Commerce Reliability; link kênh trực và runbook | Tên người trong danh bạ không cho biết ai đang trực lúc này |
-| **Lịch trực (on-call schedule/rotation)** | Ai đang gánh ca trực theo thời gian? | Tuyến Commerce Primary trực từ 08:00 ngày này đến 08:00 ngày sau | Có tên trên lịch chưa chắc đã nhận được cuộc gọi |
-| **Tuyến cảnh báo (paging route)** | Cảnh báo sẽ được gửi tới lịch trực/kênh nào? | Alert service_id=checkout-api → commerce-primary | Gửi thành công tới công cụ không đồng nghĩa con người đã xác nhận |
-| **Chính sách chuyển cấp (escalation policy)** | Khi điều kiện nào xảy ra, gọi ai tiếp và khi nào? | Sau 5 phút chưa nhận → Commerce Backup; sau 10 phút → duty coordinator | Chuyển cấp không nhất thiết là đổi người sở hữu lâu dài |
-| **Chuyển giao (handoff)** | Khi đổi ca hoặc đổi đội, ai đã tiếp nhận trách nhiệm? | Người trực mới xác nhận đã nhận các incident đang mở | Gắn tên người mới vào ticket không đồng nghĩa họ đã biết bối cảnh |
+| **Operational directory** | Which team/role is responsible and where do you find them? | Checkout belongs to Commerce Reliability; links to on-call channel and runbook | A name in a directory does not tell you who is on shift right now |
+| **On-call schedule / rotation** | Who is covering the shift at a given time? | Commerce Primary covers 08:00 today to 08:00 tomorrow | Being listed on a schedule does not guarantee pages reach their device |
+| **Paging route** | Which schedule/channel receives the alert? | Alert service_id=checkout-api → commerce-primary | Successful delivery to the tool does not mean a human acknowledged |
+| **Escalation policy** | Under what condition do we call whom next, and when? | No ACK after 5 min → Commerce Backup; after 10 min → duty coordinator | Escalating does not automatically transfer long-term ownership |
+| **Handoff** | At shift or team change, who confirmed taking responsibility? | Incoming on-call confirms receipt of open incidents | Reassigning a ticket name does not mean the new person knows the context |
 
-Nên dùng các thuật ngữ thống nhất trong toàn đội:
+Use consistent terminology across teams:
 
-- **Primary on-call:** Người/tuyến nhận trang báo động đầu tiên cho một phạm vi được xác định.
-- **Secondary/backup on-call:** Người/tuyến có thể nhận thay khi primary không phản hồi, không đủ quyền hoặc cần hỗ trợ.
-- **Acknowledgement (ACK):** Người được gọi xác nhận đã **nhận trách nhiệm xem xét cảnh báo**; ACK không có nghĩa lỗi đã được xử lý.
-- **Engagement:** Người được gọi thực sự tham gia điều tra/hành động, có quyền và công cụ cần thiết.
-- **Functional escalation:** Huy động đội có chuyên môn hoặc quyền thao tác phù hợp, ví dụ từ Checkout sang đội cơ sở dữ liệu.
-- **Hierarchical/management escalation:** Huy động người có thẩm quyền điều phối, cấp nguồn lực hoặc phê duyệt, ví dụ duty manager.
-- **Incident declaration:** Quyết định kích hoạt quy trình điều phối sự cố theo chính sách; có thể xảy ra trước khi biết nguyên nhân.
-- **Incident Commander:** Người điều phối mục tiêu khôi phục và các vai trò trong incident, không mặc nhiên là chuyên gia sâu nhất của mọi dịch vụ.
+- **Primary on-call:** First person/route paged for a defined scope.
+- **Secondary / backup on-call:** Person/route able to step in when primary is unresponsive, lacks permissions, or needs parallel help.
+- **Acknowledgement (ACK):** The paged responder confirms **accepting responsibility to triage the alert**; ACK does not mean the issue is resolved.
+- **Engagement:** The paged responder actively joins investigation/action with needed permissions and tools.
+- **Functional escalation:** Engaging a team with specialized expertise or operational permissions, e.g., Checkout calling the database team.
+- **Hierarchical / management escalation:** Engaging someone with coordination authority, resource allocation, or approval power, e.g., duty manager.
+- **Incident declaration:** Deciding to activate the incident coordination workflow per policy; may happen before knowing root cause.
+- **Incident Commander:** Coordinator of recovery objectives and roles in an incident, not automatically the deepest domain expert in every service.
 
-**Sở hữu vận hành** là trách nhiệm ổn định của một nhóm đối với dịch vụ; **người trực** thay đổi theo ca. Danh bạ phải giúp tìm tuyến on-call đang hiệu lực, thay vì sao chép danh sách số điện thoại cá nhân vào nhiều tài liệu tĩnh.
+**Operational ownership** is a team's stable accountability for a service; **on-call responders** rotate by shift. Directories must lead to the active on-call route rather than copying personal phone numbers into static documents.
 
-## 2. Xác định đường đi từ dịch vụ đến người có thể hành động
+## 2. Mapping the Path from Service to Actionable Responders
 
-### 2.1. Bắt đầu từ mã dịch vụ, không bắt đầu từ danh sách nhân sự
+### 2.1. Start from Service ID, Not a Staff Roster
 
-Với mỗi dịch vụ production, đội cần trả lời được:
+For every production service, the team must be able to answer:
 
-1. **service_id** là gì và dùng thống nhất trên alert, metric, log, trace và service catalog chưa?
-2. **Đội sở hữu vận hành chính** nào chịu trách nhiệm bảo đảm có người tiếp nhận?
-3. **Lịch trực chính** và **lịch dự phòng** là những tuyến nào trong công cụ on-call?
-4. Hệ thống có được hỗ trợ **24/7** hay trong khung giờ đã thỏa thuận? Ngoài giờ làm việc, sự cố khẩn đi theo tuyến nào?
-5. Những nhóm nào phải tham gia với các loại lỗi chuyên biệt: database, network, identity, security, vendor, dữ liệu thanh toán?
-6. Ai có quyền **rollback, failover, tạm ngừng một phương thức thanh toán hoặc phê duyệt thay đổi rủi ro cao**?
-7. Khi dịch vụ không có owner rõ ràng hoặc tuyến trực không hoạt động, cơ chế phân xử và tiếp nhận tạm thời là gì?
+1. What is the **service_id**, and is it used consistently across alerts, metrics, logs, traces, and the service catalog?
+2. Which **primary operational owner team** is accountable for ensuring someone responds?
+3. Which **primary** and **backup rotations** exist in the on-call tool?
+4. Is the system supported **24/7** or within agreed hours? Outside hours, how are emergencies routed?
+5. Which teams must join for specialized failures: database, network, identity, security, vendor, or payment data?
+6. Who holds authority for **rollback, failover, disabling a payment method, or approving high-risk changes**?
+7. When a service lacks a clear owner or its route fails, what is the arbitration and interim intake mechanism?
 
-Việc gán **một owner vận hành chính** giúp tránh cảnh “mọi người đều thấy cảnh báo nhưng không ai chịu trách nhiệm”. Với incident có nhiều dịch vụ, mỗi đội tiếp tục chịu trách nhiệm phần mình; IC điều phối các nhóm cùng hướng tới khôi phục trải nghiệm người dùng.
+Assigning **one primary operational owner** prevents "everyone saw the alert and nobody acted". In multi-service incidents, each team remains accountable for its piece while the IC aligns teams toward restoring user experience.
 
-### 2.2. Sơ đồ chuỗi liên kết
+### 2.2. Diagram of the Linking Chain
 
 ~~~mermaid
 flowchart LR
-    ALERT["Alert / phản ánh người dùng"] --> LABEL["service_id + environment + region"]
-    LABEL --> CATALOG["Hồ sơ dịch vụ"]
-    CATALOG --> ROUTE["Tuyến cảnh báo"]
-    ROUTE --> PRIMARY["Lịch trực chính"]
-    PRIMARY --> BACKUP["Lịch trực dự phòng nếu cần"]
-    BACKUP --> DUTY["Điều phối viên / quản lý trực"]
-    CATALOG --> RUNBOOK["Runbook, dashboard, quyền thao tác"]
-    CATALOG --> DEP["Phụ thuộc và đội chuyên môn"]
-    DEP --> EXPERT["Tuyến trực đội hỗ trợ"]
-    DUTY --> IC["Incident Commander khi cần"]
+    ALERT["Alert / user report"] --> LABEL["service_id + environment + region"]
+    LABEL --> CATALOG["Service profile"]
+    CATALOG --> ROUTE["Paging route"]
+    ROUTE --> PRIMARY["Primary on-call rotation"]
+    PRIMARY --> BACKUP["Backup rotation if needed"]
+    BACKUP --> DUTY["Duty coordinator / manager"]
+    CATALOG --> RUNBOOK["Runbook, dashboards, permissions"]
+    CATALOG --> DEP["Dependencies and specialist teams"]
+    DEP --> EXPERT["Supporting team on-call route"]
+    DUTY --> IC["Incident Commander when needed"]
 ~~~
 
-Mỗi khối phải dẫn đến **nguồn đang hoạt động**. Link on-call cần mở ra ca trực hiện thời, không trỏ vào ảnh chụp lịch tuần trước. Tuyến hỗ trợ theo phụ thuộc cần được xác nhận giữa hai đội để tránh chuyển cảnh báo sang nhóm không nhận trách nhiệm.
+Every block must point to a **live source**. On-call links must open the current active shift rather than a screenshot of last week's schedule. Dependency support routes must be mutually confirmed between teams to avoid routing alerts to groups that reject ownership.
 
-### 2.3. Định nghĩa phạm vi trách nhiệm của từng loại đầu mối
+### 2.3. Defining Scope of Responsibility per Contact Role
 
-| Đầu mối | Khi nào huy động? | Trách nhiệm cần rõ |
+| Contact role | When to mobilize? | Responsibilities to clarify |
 | --- | --- | --- |
-| **Service primary** | Khi có cảnh báo hoặc phản ánh liên quan dịch vụ | ACK, xác minh ảnh hưởng, bắt đầu runbook, quyết định có cần tuyên bố incident |
-| **Service backup** | Primary không ACK; không đủ khả năng xử lý; cần làm song song | Tiếp nhận chính thức hoặc hỗ trợ, kiểm tra tình trạng và nối tiếp timeline |
-| **Domain SME / đội phụ thuộc** | Có tín hiệu hoặc giả thuyết cần chuyên môn sâu | Xác minh phần thuộc miền chuyên môn, đề xuất giảm thiểu trong quyền hạn |
-| **Duty coordinator/manager** | Không có người nhận, thiếu nguồn lực, tranh chấp trách nhiệm hoặc cần quyền quản lý | Huy động người, giải quyết tắc nghẽn và bảo đảm có owner tiếp tục |
-| **IC/on-call IC** | Major incident hoặc sự cố cần điều phối theo chính sách | Duy trì nhận thức tình huống, phân công, phân cấp, lịch cập nhật, chuyển giao điều phối |
-| **Communications lead** | Có yêu cầu thông tin nội bộ rộng hoặc bên ngoài | Tập hợp dữ kiện đã xác minh; cập nhật theo lịch và quyền phê duyệt |
-| **Security/privacy/legal** | Có dấu hiệu xâm phạm, dữ liệu nhạy cảm hoặc nghĩa vụ chuyên trách | Xử lý theo quy trình riêng, phối hợp với IC và bảo toàn bằng chứng |
-| **Vendor liaison** | Phụ thuộc ngoài tổ chức có thể ảnh hưởng dịch vụ | Mở ticket khẩn, cung cấp thông tin kỹ thuật cần thiết, theo dõi phản hồi và phương án thay thế |
+| **Service primary** | On alerts or reports involving the service | ACK, verify impact, start runbook, decide whether to declare an incident |
+| **Service backup** | Primary fails to ACK; lacks capacity; parallel work needed | Formally take over or assist, check status, continue timeline |
+| **Domain SME / dependency team** | Signals or hypotheses require deep domain expertise | Verify domain portion, propose mitigations within authority |
+| **Duty coordinator / manager** | Unclaimed alert, resource gap, ownership dispute, or management authority needed | Mobilize responders, clear bottlenecks, ensure continuous ownership |
+| **IC / on-call IC** | Major incident or policy-mandated coordination | Maintain situational awareness, delegate, triage, set update cadence, coordinate handoffs |
+| **Communications lead** | Broad internal or external updates required | Gather verified facts; publish on cadence per approval rules |
+| **Security / privacy / legal** | Signs of breach, sensitive data, or specialized compliance duties | Execute dedicated workflow, coordinate with IC, preserve evidence |
+| **Vendor liaison** | External dependency potentially impacting service | Open emergency ticket, supply needed technical facts, track response and workarounds |
 
-Một người có thể kiêm nhiều vai trò trong sự cố nhỏ. Khi sự cố lan rộng, nên **tách người điều phối khỏi người thao tác chính** để không làm gián đoạn phân tích và khôi phục.
+One person may cover multiple roles in a small incident. When an incident spreads, **separate coordination from hands-on execution** to avoid disrupting analysis and recovery.
 
-## 3. Thiết kế danh bạ vận hành có thể tra cứu
+## 3. Designing a Searchable Operational Directory
 
-### 3.1. Các trường tối thiểu
+### 3.1. Minimum Fields
 
-| Nhóm dữ liệu | Trường gợi ý | Mục đích |
+| Data group | Suggested fields | Purpose |
 | --- | --- | --- |
-| Nhận diện | **service_id**, tên hiển thị, environment, mô tả | Tìm đúng dịch vụ từ cảnh báo |
-| Chủ sở hữu | **operational_owner_team**, đội hỗ trợ, người duy trì bản ghi | Gắn trách nhiệm dài hạn |
-| Tiếp nhận khẩn | **primary_route**, **backup_route**, coverage, link lịch trực | Gọi được người ở ca hiện tại |
-| Chuyển cấp | Quy tắc không ACK, tuyến cấp tiếp, người chịu trách nhiệm khi không có owner | Tránh cảnh báo rơi vào khoảng trống |
-| Incident Command | Link tuyến IC, điều kiện kích hoạt, communications route | Huy động điều phối khi có major incident |
-| Tác nghiệp | Runbook, dashboard, log/trace, quyền thao tác cần có | Giúp người nhận cảnh báo bắt đầu xử lý |
-| Phụ thuộc | Service IDs, owner các nền tảng dùng chung, vendor liaison | Gọi thêm đội phù hợp khi điều tra |
-| Quản trị | Nguồn dữ liệu chuẩn, trạng thái, thời điểm xác minh, người xác nhận | Biết bản ghi có tin cậy không |
+| Identification | **service_id**, display name, environment, description | Locate the right service from alerts |
+| Ownership | **operational_owner_team**, supporting teams, record maintainer | Anchor long-term accountability |
+| Emergency intake | **primary_route**, **backup_route**, coverage, rotation link | Reach whoever is on current shift |
+| Escalation | No-ACK rule, next escalation route, fallback owner when unowned | Prevent alerts from dropping into a void |
+| Incident Command | IC route link, activation criteria, communications route | Mobilize coordination in major incidents |
+| Operations | Runbook, dashboards, logs/traces, required permissions | Help responders start work immediately |
+| Dependencies | Service IDs, shared platform owners, vendor liaison | Pull in appropriate teams during investigation |
+| Governance | Authoritative source, status, verification timestamp, verifier | Know whether the record is trustworthy |
 
-Đối với mỗi vai trò hoặc nhóm, nên có **tên nhóm thống nhất, phạm vi nhiệm vụ, tuyến liên hệ khẩn chính/dự phòng, kênh cộng tác và đường tìm người đang trực**. Với bên ngoài, thêm **mã hợp đồng/tài khoản hỗ trợ được quản lý an toàn**, mức hỗ trợ và giờ tiếp nhận; không để số hợp đồng hoặc thông tin bí mật ở bản công khai.
+For each role or team, list **standardized team name, mission scope, primary/backup emergency routes, collaboration channel, and how to locate the current on-call**. For external vendors, add **securely managed contract/support account ID**, support tier, and coverage hours; never place contract secrets in public pages.
 
-### 3.2. Ví dụ bản ghi danh bạ
+### 3.2. Example Directory Record
 
-Đây là dữ liệu **giả định** để minh họa cấu trúc; URI và tuyến trực phải được thay bằng nguồn thật khi triển khai.
+This is **hypothetical** data illustrating structure; URIs and routes must be replaced with real sources in production.
 
 ~~~yaml
 service_id: checkout-api
@@ -149,177 +149,177 @@ metadata:
   lifecycle: active
 ~~~
 
-**Điểm quan trọng:** Trường **primary_oncall** là ID của tuyến lịch trực, không phải tên người trực ở ngày viết tài liệu. Tên và số liên lạc cá nhân nên được quản lý trong hệ thống paging có phân quyền. Liên kết **verified_at** cho biết khi nào metadata được rà soát; nó không thay thế việc truy vấn **lịch hiện tại**.
+**Key point:** The **primary_oncall** field is the ID of the rotation route, not the name of whoever was on call the day the doc was written. Personal names and phone numbers should live in an access-controlled paging tool. **verified_at** shows when metadata was reviewed; it does not replace querying the **live rotation**.
 
-### 3.3. Một nguồn chuẩn cho từng loại dữ liệu
+### 3.3. One Authoritative Source per Data Type
 
-Có thể tổ chức như sau:
+Organize as follows:
 
-- **Service catalog** là nguồn chuẩn cho service_id, đội sở hữu, phạm vi vận hành và liên kết.
-- **Hệ thống on-call** là nguồn chuẩn cho người đang trực, lịch thay ca, ACK và chuyển cấp tự động.
-- **Hệ thống IAM** là nguồn chuẩn cho quyền thao tác và nhóm truy cập.
-- **Runbook repository** là nguồn chuẩn cho thao tác giảm thiểu và kiểm tra khôi phục.
-- **Incident tracker** là nguồn chuẩn cho IC của incident đang mở, timeline, quyết định và người nhận đầu việc.
+- **Service catalog** is authoritative for service_id, owning team, operational scope, and links.
+- **On-call system** is authoritative for who is currently on shift, swaps, ACKs, and automatic escalations.
+- **IAM system** is authoritative for operational permissions and access groups.
+- **Runbook repository** is authoritative for mitigation steps and recovery checks.
+- **Incident tracker** is authoritative for the active incident's IC, timeline, decisions, and action assignees.
 
-Nếu dữ liệu được đồng bộ qua API hoặc cấu hình, cần thiết kế phát hiện **ID không còn tồn tại, route không có người trực, owner không còn thuộc tổ chức và link lỗi**. Tránh sao chép tên/số điện thoại từ hệ thống on-call sang Markdown vì dễ sai khi đổi ca hoặc đổi nhân sự.
+If syncing via API or config, build detection for **non-existent IDs, unstaffed routes, departed owners, and broken links**. Avoid copying names/phone numbers from the on-call tool into Markdown, as they quickly go stale across shifts and turnover.
 
-## 4. Thiết kế lịch trực khả thi
+## 4. Designing Workable On-Call Schedules
 
-### 4.1. Lịch trực là một cam kết vận hành
+### 4.1. An On-Call Schedule Is an Operational Commitment
 
-Một lịch trực cần rõ **thời gian phủ, người chịu trách nhiệm, khả năng phản hồi, phương thức gọi, thời gian thay ca, dự phòng và quyền thao tác**. Lịch tạo ra trên phần mềm nhưng người nhận chưa được đào tạo, không có quyền xem dashboard hoặc không được trang bị kênh nhận cảnh báo thì chưa thể coi là sẵn sàng.
+An on-call schedule must clarify **coverage hours, accountable people, response expectations, paging methods, rotation times, backups, and operational permissions**. A schedule created in software where responders are untrained, lack dashboard access, or lack working alert channels is not ready.
 
-Cần quyết định trước:
+Decide upfront:
 
-| Quyết định | Câu hỏi kiểm tra | Rủi ro nếu thiếu |
+| Decision | Verification question | Risk if missing |
 | --- | --- | --- |
-| **Giờ trực** | 24/7, giờ hành chính hay chỉ khẩn ngoài giờ? | Người dùng tưởng có hỗ trợ nhưng không ai nhận |
-| **Thời lượng ca** | Ca theo ngày/tuần có phù hợp tải cảnh báo và thời gian nghỉ? | Mệt mỏi, chậm phản hồi hoặc thao tác sai |
-| **Thời gian chuẩn** | Dùng múi giờ IANA và thời điểm tuyệt đối nào khi đổi ca? | Nhầm giờ khi đội ở nhiều quốc gia hoặc có DST |
-| **Người dự phòng** | Ai thực sự có khả năng nhận thay và có độc lập với primary không? | Hai tuyến cùng tới một người không khả dụng |
-| **Đổi ca** | Khi nào người mới xác nhận đã nhận và đọc công việc đang mở? | Incident rơi giữa hai ca |
-| **Vắng mặt** | Nghỉ phép/ốm đột xuất, lịch đổi khẩn được phê duyệt ra sao? | Trực “trên giấy” nhưng không gọi được |
-| **Quyền thực hiện** | Người trực có thể xem log, rollback hoặc gọi ai có quyền? | ACK nhưng không giảm được tác động |
-| **Độ bền thiết bị/kênh** | Điện thoại, push, voice/SMS, mạng và pin có dự phòng? | Công cụ báo “đã gửi” nhưng người trực không biết |
+| **Coverage hours** | 24/7, business hours, or critical-only after hours? | Users assume support exists when nobody is listening |
+| **Shift length** | Do daily/weekly shifts fit alert load and rest needs? | Fatigue, slow responses, or operator errors |
+| **Standard time** | Which IANA timezone and exact handoff timestamps apply? | Time confusion across countries or DST transitions |
+| **Backup responder** | Who can genuinely cover and is independent of primary? | Both routes resolve to one unavailable person |
+| **Shift change** | When does the incoming responder confirm taking over open items? | Incidents fall between shifts |
+| **Absences** | How are sudden illness/leave and emergency overrides approved? | "On-call on paper" yet unreachable |
+| **Execution rights** | Can responders read logs, roll back, or call someone authorized? | ACK succeeds, yet impact cannot be mitigated |
+| **Device / channel resilience** | Are phone, push, voice/SMS, network, and battery backed up? | Tool reports "sent" while responder remains unaware |
 
-Một đội làm việc nhiều múi giờ có thể dùng **follow-the-sun** (bàn giao giữa các khu vực theo giờ hoạt động). Khi đó càng phải xác định điểm giao ca bằng **timestamp có múi giờ**, trạng thái incident chưa đóng và người nhận trách nhiệm thực tế. Không dùng tên giờ mơ hồ như “8 giờ sáng” nếu đội phân tán.
+Multi-timezone teams may use **follow-the-sun** (handing off across regions during local daytime). That makes **timezone-aware timestamps**, open incident status, and confirmed handoffs even more vital. Avoid ambiguous times like "8 AM" for distributed teams.
 
-### 4.2. Primary, secondary và vai trò dự phòng phải độc lập
+### 4.2. Primary, Secondary, and Backup Roles Must Be Independent
 
-Ví dụ một lịch trực giả định theo giờ Việt Nam:
+Example hypothetical schedule in Vietnam time:
 
-| Khoảng thời gian | Primary | Secondary | Điều kiện chuyển giao |
+| Time window | Primary | Secondary | Handoff condition |
 | --- | --- | --- | --- |
-| Thứ Hai 08:00 → Thứ Ba 08:00 | Người trực A | Người trực B | Người B xác nhận sẵn sàng làm dự phòng |
-| Thứ Ba 08:00 → Thứ Tư 08:00 | Người trực C | Người trực D | A bàn giao những việc đang mở cho C |
-| Thứ Tư 08:00 → Thứ Năm 08:00 | Người trực B | Người trực A | Hệ thống cập nhật theo lịch, kiểm tra tránh trùng ca |
+| Mon 08:00 → Tue 08:00 | Responder A | Responder B | Responder B confirms backup readiness |
+| Tue 08:00 → Wed 08:00 | Responder C | Responder D | A hands off open work to C |
+| Wed 08:00 → Thu 08:00 | Responder B | Responder A | System updates per schedule, checks for shift collisions |
 
-Các tên chỉ là ký hiệu minh họa. Trong cấu hình thực, **secondary không nên phụ thuộc cùng một điểm lỗi** với primary, chẳng hạn cùng thiết bị duy nhất, cùng tài khoản bị khóa hoặc cùng đường liên lạc không có dự phòng. Nên tránh phân công một người đồng thời là primary và secondary của cùng tuyến nếu mục tiêu là độc lập khi không phản hồi.
+Names are illustrative placeholders. In real configurations, **secondary must not share a single point of failure** with primary—such as the same lone device, a locked account, or an unbacked communication path. Avoid assigning the same person as both primary and secondary on the same route if the goal is independent non-response backup.
 
-Lịch cũng phải có quy tắc cho **ngày lễ, nghỉ đột xuất, hội nghị, người mới vào đội, số lượng sự cố cao** và thời điểm đội thiếu nhân sự. Khi không đủ người đảm bảo 24/7, cần thay đổi cam kết hỗ trợ hoặc bổ sung năng lực thật; không tự ghi 24/7 nếu không thể thực hiện.
+Schedules also need rules for **holidays, unplanned leave, conferences, onboarding trainees, high incident volume**, and understaffed periods. If staffing cannot sustain 24/7, adjust support commitments or add real capacity; never advertise 24/7 if it cannot be delivered.
 
-### 4.3. Bàn giao ca có xác nhận
+### 4.3. Confirmed Shift Handoffs
 
-Một bàn giao tối thiểu trả lời:
+A minimum handoff answers:
 
-1. Ai là primary và backup của ca mới, bắt đầu/kết thúc lúc nào?
-2. Có incident nào đang mở, **severity**, IC, người giữ vai trò kỹ thuật và liên kết timeline là gì?
-3. Biện pháp nào đang được áp dụng: rollback, tắt feature, giới hạn traffic, failover; rủi ro và điều kiện hoàn tác?
-4. Có cảnh báo đã ACK nhưng chưa giải quyết, queue backlog, giao dịch pending, thay đổi cần giám sát không?
-5. Những hệ thống nào đang có maintenance, thay đổi lớn hoặc vendor đang gặp vấn đề?
-6. Ai nhận trách nhiệm tiếp theo; đã xác nhận bằng kênh nào và vào thời điểm nào?
+1. Who are the incoming primary and backup, and when do their shifts start/end?
+2. What incidents are open, including **severity**, IC, technical leads, and timeline links?
+3. What mitigations are active: rollbacks, disabled features, traffic caps, failovers; their risks and reversal conditions?
+4. Are there ACKed-but-unresolved alerts, queue backlogs, pending transactions, or changes requiring monitoring?
+5. Which systems have scheduled maintenance, major changes, or ongoing vendor issues?
+6. Who took over next, over which channel did they confirm, and at what timestamp?
 
-**Không để incident chỉ sống trong trí nhớ người kết thúc ca.** Nếu vẫn trong giai đoạn khẩn, IC cần quyết định lịch bàn giao điều phối và đầu mối kỹ thuật; các vai trò phải được **người mới xác nhận**. Khi người mới chưa xác nhận, người cũ hoặc tuyến dự phòng được định nghĩa vẫn giữ trách nhiệm theo chính sách.
+**Never let incidents live only in the outgoing responder's memory.** During active emergencies, the IC sets handoff times for coordination and technical leads; incoming roles must **explicitly confirm**. Until incoming confirmation occurs, the outgoing responder or defined backup retains responsibility per policy.
 
-### 4.4. Tải công việc, nghỉ ngơi và chất lượng trực
+### 4.4. Workload, Rest, and On-Call Quality
 
-Chất lượng lịch trực bị ảnh hưởng bởi số lần bị đánh thức, cảnh báo trùng, công việc ban đêm và tỷ lệ ca phải xử lý thực sự. Nên theo dõi số page trên mỗi ca/người và thời gian hồi phục, dùng tự động hóa để giảm cảnh báo không hành động được, sắp xếp nghỉ bù khi cần và tập huấn người mới trước khi vào lịch trực độc lập.
+On-call quality suffers from wake-up frequency, duplicate alerts, night work, and high-touch shift ratios. Track pages per shift/person and recovery time, use automation to eliminate unactionable alerts, provide compensatory rest when needed, and train newcomers before solo rotations.
 
-Đây là **yêu cầu độ tin cậy của hệ thống con người**, không chỉ vấn đề tiện ích nhân sự. Một tuyến có 100% người được gán nhưng bị gọi quá nhiều sẽ khó duy trì phản hồi tốt trong incident thực.
+This is a **human-system reliability requirement**, not merely an HR perk. A rotation with 100% assigned slots that burns responders out with noisy pages will fail during real incidents.
 
-## 5. Xây dựng tuyến chuyển cấp theo điều kiện
+## 5. Building Conditional Escalation Paths
 
-### 5.1. Ba lý do chuyển cấp khác nhau
+### 5.1. Three Distinct Reasons to Escalate
 
-| Tình huống | Loại chuyển cấp | Ví dụ hành động |
+| Situation | Escalation type | Example action |
 | --- | --- | --- |
-| **Không ai ACK cảnh báo** | Chuyển cấp vì không phản hồi | Gọi secondary rồi duty coordinator theo timer |
-| **Đã ACK nhưng cần chuyên môn/quyền khác** | Chuyển cấp chức năng | Gọi data-platform để kiểm tra database; security cho nghi lộ dữ liệu |
-| **Sự cố lớn, cần nguồn lực/quyết định và truyền thông** | Chuyển cấp điều phối/quản lý | Tuyên bố incident, huy động IC, communications và chủ sở hữu nghiệp vụ |
+| **Nobody ACKs the alert** | Non-response escalation | Page secondary then duty coordinator on timers |
+| **ACKed, but different expertise/permissions needed** | Functional escalation | Page data-platform to inspect DB; security for suspected data leak |
+| **Major incident needing resources/decisions and comms** | Coordination / management escalation | Declare incident, mobilize IC, communications, and business owner |
 
-Không dùng một chuỗi “đợi 5 phút rồi gọi cấp trên” cho tất cả trường hợp. Khi ảnh hưởng lớn hoặc nghi mất dữ liệu, **phải gọi ngay những vai trò bắt buộc**, kể cả khi primary đã ACK. Ngược lại, nếu primary đã nhận và đang xử lý trong phạm vi quyền thì không nhất thiết tiếp tục gọi mọi cấp chỉ vì bộ đếm thời gian đã chạy.
+Do not apply a single "wait 5 minutes then call the boss" chain to every case. When impact is severe or data loss is suspected, **page mandatory roles immediately**, even if primary already ACKed. Conversely, if primary ACKed and is resolving within their authority, do not keep paging higher levels just because a timer ticked.
 
-### 5.2. Quy trình chuyển cấp khi không ACK
+### 5.2. Non-Response Escalation Workflow
 
-Ví dụ minh họa cho một dịch vụ yêu cầu ứng phó 24/7:
+Illustrative example for a service requiring 24/7 response:
 
-| Thời điểm tính từ cảnh báo | Điều kiện | Tuyến gọi | Trạng thái kỳ vọng |
+| Time from alert | Condition | Route paged | Expected state |
 | --- | --- | --- | --- |
-| **T+0** | Cảnh báo đã qua phân tuyến | Primary on-call | Người trực nhận và xác minh |
-| **T+5 phút** | Chưa có **ACK hợp lệ** | Secondary on-call; giữ liên kết cùng incident | Có người dự phòng nhận trách nhiệm |
-| **T+10 phút** | Vẫn chưa có người nhận | Duty coordinator/manager, có thể dùng kênh gọi khác | Huy động người có khả năng xử lý |
-| **Ngay khi phát hiện ảnh hưởng nghiêm trọng** | Trigger major incident hoặc rủi ro đặc biệt | Kích hoạt IC và các tuyến chuyên trách **song song**, theo chính sách | Điều phối nhiều đội không phụ thuộc ACK của một tuyến |
+| **T+0** | Alert routed | Primary on-call | Responder receives and verifies |
+| **T+5 minutes** | No **valid ACK** | Secondary on-call; linked to same incident | Backup accepts accountability |
+| **T+10 minutes** | Still unclaimed | Duty coordinator/manager, potentially alternate channel | Mobilizes capable responder |
+| **Upon severe impact detection** | Major incident trigger or special risk | Activate IC and specialist routes **in parallel**, per policy | Multi-team coordination independent of single-route ACK |
 
-Các mốc **5/10 phút chỉ là ví dụ thiết kế**, phải điều chỉnh theo loại dịch vụ, severity, thời gian chịu tác động, khả năng thực tế của đội và cam kết hỗ trợ. Có thể dùng nhịp khác cho cảnh báo không khẩn. Tránh timer không rõ điểm bắt đầu: cần quy định tính từ **lúc công cụ nhận alert, lúc gửi page hay lúc bắt đầu ảnh hưởng**; các mốc này không đồng nhất.
+The **5/10-minute marks are design examples only**, calibrated to service type, severity, tolerance window, team capacity, and support commitments. Non-urgent alerts can use slower cadences. Avoid ambiguous timers: specify whether clocks start at **alert ingestion, page dispatch, or impact onset**; these timestamps are not identical.
 
-### 5.3. ACK đúng nghĩa là gì?
+### 5.3. What Does a Meaningful ACK Mean?
 
-Một **ACK có ích** xác nhận người trực đã thấy tín hiệu, hiểu phạm vi và sẽ bắt đầu xử lý hoặc chủ động chuyển giao. Nó không đồng nghĩa:
+A **meaningful ACK** confirms the responder saw the signal, understands scope, and will begin triage or proactively hand off. It does NOT mean:
 
-- Dịch vụ đã phục hồi;
-- Đã xác định root cause;
-- Người ACK có đủ quyền thực hiện mọi biện pháp;
-- Không cần IC hoặc đội hỗ trợ;
-- Có thể đóng ticket hoặc tắt alert.
+- The service has recovered;
+- Root cause has been identified;
+- The acknowledger holds rights for every remediation;
+- An IC or supporting teams are unnecessary;
+- The ticket can be closed or the alert silenced.
 
-Quy trình cần phân biệt trạng thái **delivered**, **ACK**, **engaged**, **mitigated** và **resolved**. Một cảnh báo được ACK nhưng không có tiến triển, người nhận mất liên lạc hoặc đã vượt khả năng kỹ thuật cần được **chuyển cấp theo điều kiện tiến độ**, thay vì để hệ thống coi như “đã giải quyết”.
+Workflows should distinguish **delivered**, **ACK**, **engaged**, **mitigated**, and **resolved**. An ACKed alert making no progress, whose owner drops offline, or that exceeds technical capability must **escalate on progress criteria**, rather than being treated by tooling as "handled".
 
-Ví dụ: primary ACK lúc 02:19, nhưng sau 10 phút vẫn không thể xem Order Database do thiếu quyền. Người trực phải gọi tuyến data-platform và cập nhật IC; **không chờ cảnh báo tự chuyển cấp vì ACK đã xảy ra**.
+For example: primary ACKs at 02:19, yet after 10 minutes cannot inspect Order Database due to missing permissions. The responder must page data-platform and update the IC; **do not wait for automatic no-ACK escalation, since ACK already happened**.
 
-### 5.4. Cây quyết định chuyển cấp
+### 5.4. Escalation Decision Tree
 
 ~~~mermaid
 flowchart TD
-    S["Cảnh báo có service_id, environment, impact"] --> P["Gọi primary theo tuyến trực hiện tại"]
-    P --> A{"Có người ACK và nhận việc?"}
-    A -->|"Không, quá ngưỡng"| B["Gọi secondary"]
-    B --> C{"Đã có người nhận?"}
-    C -->|"Không"| D["Duty coordinator và kênh liên lạc dự phòng"]
-    C -->|"Có"| E["Xác minh ảnh hưởng và khả năng xử lý"]
-    A -->|"Có"| E
-    E --> F{"Có trigger major incident / rủi ro lớn?"}
-    F -->|"Có"| G["Tuyên bố incident, huy động IC và vai trò cần thiết"]
-    F -->|"Không"| H["Owner điều tra theo runbook, tiếp tục theo dõi"]
-    E --> I{"Thiếu chuyên môn, quyền hoặc phụ thuộc lỗi?"}
-    I -->|"Có"| J["Chuyển cấp chức năng sang đúng owner"]
-    I -->|"Không"| K["Tiếp tục xử lý trong phạm vi được phép"]
-    D --> M["Duty coordinator huy động người tiếp nhận; xác nhận bàn giao"]
+    S["Alert with service_id, environment, impact"] --> P["Page primary on current schedule"]
+    P --> A{"ACKed and claimed?"}
+    A -->|"No, threshold exceeded"| B["Page secondary"]
+    B --> C{"Claimed?"}
+    C -->|"No"| D["Duty coordinator and backup contact channel"]
+    C -->|"Yes"| E["Verify impact and capability to act"]
+    A -->|"Yes"| E
+    E --> F{"Major incident trigger / major risk?"}
+    F -->|"Yes"| G["Declare incident, mobilize IC and required roles"]
+    F -->|"No"| H["Owner investigates per runbook, keeps monitoring"]
+    E --> I{"Lacks expertise, rights, or dependency failing?"}
+    I -->|"Yes"| J["Functional escalation to right owner"]
+    I -->|"No"| K["Continue handling within authorized scope"]
+    D --> M["Duty coordinator mobilizes responder; confirm handoff"]
     M --> E
     J --> K
 ~~~
 
-Lưu ý: Sơ đồ chỉ minh họa các **đường ra quyết định**; thực tế việc đánh giá ảnh hưởng, paging phụ thuộc và kích hoạt IC có thể diễn ra **song song**. Không yêu cầu đợi cho hết chuỗi no-ACK mới kiểm tra severity.
+Note: The diagram illustrates **decision paths**; in practice, impact checks, dependency paging, and IC activation can happen **in parallel**. Never wait out an entire no-ACK chain before checking severity.
 
-### 5.5. Không để sự cố bị đẩy qua lại giữa các đội
+### 5.5. Preventing Ping-Pong Between Teams
 
-Nếu Checkout bị lỗi vì Payment Adapter, đội Checkout vẫn là đầu mối chịu trách nhiệm theo dõi **hành trình checkout** cho tới khi có chuyển giao được xác nhận. Đội Payment chịu trách nhiệm phục hồi phần adapter. IC (khi có) điều phối cả hai và ghi rõ:
+If Checkout fails because of Payment Adapter, the Checkout team remains the point of contact tracking the **checkout journey** until a confirmed handoff occurs. The Payment team is responsible for restoring the adapter. The IC (when active) coordinates both and records:
 
-- ai đang giữ vai trò technical lead cho vấn đề nào;
-- ai có quyền quyết định biện pháp giảm thiểu;
-- ai theo dõi tác động người dùng và dữ liệu;
-- thời điểm và nội dung bên nhận mới **đã xác nhận**.
+- who is Technical Lead for which issue;
+- who holds mitigation decision authority;
+- who monitors user impact and data;
+- when and what the receiving team **confirmed**.
 
-Không gắn trạng thái “assigned to Team B” rồi tự coi trách nhiệm Team A đã chấm dứt. Việc chuyển giao phải bảo đảm **không có khoảng trống trách nhiệm**.
+Never mark a ticket "assigned to Team B" and assume Team A's accountability ended. Handoffs must ensure **no ownership vacuum**.
 
-## 6. Gắn tuyến liên hệ với severity và Incident Command
+## 6. Linking Contact Routes to Severity and Incident Command
 
-Severity đánh giá **ảnh hưởng thực tế của incident**, không đồng nhất với độ trọng yếu của dịch vụ. Chính sách tổ chức cần chỉ rõ tổ hợp tuyến gọi theo mức ảnh hưởng. Ví dụ:
+Severity evaluates **real incident impact**, distinct from service criticality. Organizational policy must specify which contact combinations fire per impact tier. Example:
 
-| Bối cảnh | Điều phối | Tuyến gọi cần cân nhắc | Cách duy trì liên lạc |
+| Context | Coordination | Routes to consider | How to maintain contact |
 | --- | --- | --- | --- |
-| Cảnh báo có thể xử lý trong một đội, ảnh hưởng hạn chế | Service on-call | Primary, backup nếu không ACK | Ticket và kênh đội |
-| Incident cần hai hoặc nhiều đội phối hợp | IC hoặc người điều phối được chỉ định | Primary dịch vụ bị ảnh hưởng, đội phụ thuộc, IC | Kênh incident chung và timeline |
-| Gián đoạn hành trình cốt lõi diện rộng | Major incident command | IC, technical leads, communications, owner nghiệp vụ, các đội phụ thuộc | Nhịp cập nhật rõ, thông tin về impact và khôi phục |
-| Nghi rủi ro bảo mật hoặc dữ liệu | Điều phối theo chính sách dịch vụ và quy trình chuyên trách | Security/privacy/data owner, IC nếu cần, pháp lý theo quy định | Kênh phân quyền phù hợp và bảo toàn bằng chứng |
-| Sự cố vendor | Service on-call và vendor liaison, IC nếu ảnh hưởng lớn | Vendor support theo hợp đồng, owner nội bộ và đội giảm thiểu | Cập nhật theo cả nguồn vendor và tín hiệu của hệ thống mình |
+| Alert solvable by one team, limited impact | Service on-call | Primary, backup if no ACK | Ticket and team channel |
+| Incident requiring two+ teams | IC or designated coordinator | Affected service primary, dependency teams, IC | Shared incident channel and timeline |
+| Widespread core journey outage | Major incident command | IC, technical leads, comms, business owner, dependencies | Explicit update cadence, impact & recovery tracking |
+| Suspected security or data risk | Service policy + specialized workflow | Security/privacy/data owner, IC if needed, legal per rules | Access-restricted channel and evidence preservation |
+| Vendor incident | Service on-call + vendor liaison, IC if big impact | Contracted vendor support, internal owner, mitigation team | Track both vendor updates and internal telemetry |
 
-**Không để công cụ paging tự quyết định severity chỉ từ tên alert.** Có thể dùng nhãn alert để chọn route ban đầu, nhưng việc tuyên bố và cập nhật mức nghiêm trọng phải dựa trên tác động người dùng, dữ liệu, phạm vi và chính sách.
+**Never let paging tools auto-decide incident severity from alert names alone.** Alert labels can pick initial routing, but declaring and updating severity must rely on user impact, data, scope, and policy.
 
-### 6.1. Tuyến Incident Commander cũng cần lịch trực
+### 6.1. Incident Commanders Need an On-Call Schedule Too
 
-Không chỉ các dịch vụ kỹ thuật mới cần on-call. Nếu tổ chức sử dụng major incident process, cần quy định:
+Technical services are not the only ones needing rotations. If the organization uses a major incident process, define:
 
-- Ai là **IC chính/dự phòng** theo giờ hỗ trợ và cách gọi khi chưa có IC?
-- Ai có quyền **khởi tạo incident** khi IC chưa phản hồi?
-- Khi IC phải rời ca, ai nhận lại kênh, tình trạng, severity và những quyết định đang chờ?
-- Nếu IC kiêm người kỹ thuật lúc đầu, khi nào phải **chuyển vai trò kỹ thuật** để tập trung điều phối?
-- Khi nào cần mời Communications Lead, Customer Support, Product/Business Owner và các nhóm chuyên trách?
+- Who are the **primary/backup ICs** during support hours, and how to page if none is assigned yet?
+- Who can **initialize an incident** before the IC joins?
+- When an IC rotates off shift, who inherits the channel, status, severity, and pending decisions?
+- If the initial IC was also doing technical work, when must they **hand off technical execution** to focus on command?
+- When to pull in Communications Lead, Customer Support, Product/Business Owner, and specialist teams?
 
-Quy trình không nên khiến đội phải chờ IC xuất hiện mới được **thực hiện biện pháp giảm ảnh hưởng an toàn đã được ủy quyền**. Người phát hiện có quyền kích hoạt theo chính sách; IC bổ sung năng lực điều phối khi được huy động.
+Workflows must not force responders to wait for an IC to appear before executing **pre-authorized safe impact mitigations**. Detectors are empowered by policy; the IC adds coordination capacity once mobilized.
 
-## 7. Chính sách chuyển cấp trong tài liệu cấu trúc
+## 7. Escalation Policies in Structured Documentation
 
-Ví dụ dưới là **schema YAML minh họa**, không phải định dạng tự động được một nền tảng paging cụ thể hỗ trợ. Tuyến, timer và timezone phải ánh xạ/kiểm thử trong công cụ thật.
+The example below is an **illustrative YAML schema**, not a format natively parsed by a specific paging platform. Routes, timers, and timezones must be mapped and tested in your live tool.
 
 ~~~yaml
 policy_id: checkout-production-page
@@ -377,46 +377,46 @@ review:
   verified_at: "2026-11-20"
 ~~~
 
-### 7.1. Khi chuyển cấu hình sang công cụ paging
+### 7.1. Translating Configs into Paging Tools
 
-Công cụ on-call khác nhau có thể hỗ trợ số tầng chuyển cấp, chu kỳ lặp, đồng thời gọi nhiều người, lịch override, ACK timeout và cơ chế de-dup khác nhau. Người cấu hình cần kiểm tra:
+Different on-call tools support varying escalation layers, repeat loops, simultaneous paging, overrides, ACK timeouts, and deduplication. Configurers must verify:
 
-1. Route có tồn tại và được gắn với đúng lịch đang có người trực?
-2. Đồng hồ chuyển cấp bắt đầu từ lúc nào và có dừng khi ACK không?
-3. Nếu primary và secondary cùng là một người vào một ca, hệ thống xử lý ra sao?
-4. Khi người trực bị vô hiệu hóa tài khoản hoặc nghỉ phép, route thay thế có hoạt động không?
-5. Cảnh báo có thể được tạo trùng bởi nhiều nguồn; chúng có tạo hàng chục cuộc gọi không?
-6. Ai có quyền chỉnh sửa policy, lịch và override; thay đổi có audit trail không?
-7. Hệ thống có ghi rõ **đã gửi, đã giao, đã ACK, đã chuyển cấp, đã đóng** để kiểm chứng không?
-8. Nếu hệ thống paging/SSO gặp sự cố, ai mở được danh bạ khẩn và có đường gọi ngoài hệ thống đó?
+1. Does the route exist and link to an active staffed schedule?
+2. When does the escalation clock start, and does it stop upon ACK?
+3. If primary and secondary resolve to the same person on a shift, how does the tool handle it?
+4. When a responder's account is disabled or they are on leave, does the fallback route work?
+5. Alerts may fire in duplicates from multiple sources; do they trigger dozens of phone calls?
+6. Who can edit policies, schedules, and overrides; are changes audited?
+7. Does the tool clearly log **sent, delivered, ACKed, escalated, and closed** states for verification?
+8. If the paging tool or SSO goes down, who can open the emergency directory and is there an out-of-band contact path?
 
-Những thông tin này phải được **kiểm thử bằng sự kiện giả lập có kiểm soát**, không chỉ xác nhận rằng cấu hình trông hợp lý trong giao diện.
+Verify these behaviors with **controlled simulated events**, not merely by checking that the UI config looks tidy.
 
-## 8. Bản đồ chuyển cấp theo loại sự cố
+## 8. Escalation Map by Incident Type
 
-Không phải tất cả page đều đi tới cùng một nhóm. Để giảm thời gian điều tra, chuẩn bị bảng định tuyến theo loại triệu chứng cùng với service ID:
+Not all pages go to the same team. To shorten diagnosis, prepare a routing table by symptom alongside service IDs:
 
-| Tín hiệu | Người nhận đầu | Đội/đầu mối bổ sung có thể cần | Lưu ý |
+| Signal | First recipient | Additional teams / contacts likely needed | Notes |
 | --- | --- | --- | --- |
-| 5xx cao tại Checkout | Checkout primary | Payment, Identity, data-platform theo telemetry | Không mặc định lỗi do một dependency |
-| Database commit lỗi hoặc replication lag | Owner dịch vụ bị ảnh hưởng | Database/data-platform primary | Xác định dữ liệu và quyền failover trước khi hành động |
-| DNS/TLS/network lỗi nhiều dịch vụ | Owner các dịch vụ bị ảnh hưởng | Network/platform primary, IC khi phạm vi lớn | Có thể là một điểm lỗi dùng chung |
-| Queue age vượt hạn nghiệp vụ | Owner của hành trình | Messaging/worker on-call | Phân biệt “API đã nhận” với “tác vụ hoàn tất” |
-| Lỗi xác thực hoặc phân quyền | Service owner | Identity/platform; security nếu có dấu hiệu sai quyền | Không vô hiệu hóa kiểm soát truy cập tùy tiện |
-| Nghi mất/sai dữ liệu, thanh toán trùng | Service owner | Data owner, payments, security/privacy khi phù hợp | Bảo toàn dữ kiện, đối soát trước khi retry |
-| Vendor báo gián đoạn | Owner dịch vụ tích hợp | Vendor liaison, owner hành trình, IC nếu impact lớn | Đo ảnh hưởng người dùng của hệ thống mình |
-| Không có người nhận hoặc tranh chấp owner | Người phát hiện ban đầu | Duty coordinator/manager | Giữ trách nhiệm cho tới khi có người nhận chính thức |
+| High 5xx on Checkout | Checkout primary | Payment, Identity, data-platform per telemetry | Do not assume a single dependency is guilty |
+| DB commit errors or replication lag | Affected service owner | Database/data-platform primary | Confirm data state and failover rights before acting |
+| DNS/TLS/network errors across services | Affected service owners | Network/platform primary, IC if wide scope | Likely a shared single point of failure |
+| Queue age exceeds business deadline | Journey owner | Messaging/worker on-call | Distinguish "API accepted" from "task completed" |
+| Auth or authorization errors | Service owner | Identity/platform; security if wrong permissions suspected | Never disable access controls casually |
+| Suspected data loss/corruption, double charges | Service owner | Data owner, payments, security/privacy as needed | Preserve evidence, reconcile before retrying |
+| Vendor reports outage | Integrated service owner | Vendor liaison, journey owner, IC if major impact | Measure impact on your own users |
+| No claimer or ownership dispute | Initial detector | Duty coordinator/manager | Retain coordination until formal handoff |
 
-Nên liên kết bảng với **bản đồ phụ thuộc** và hồ sơ vận hành, vì khi kiến trúc thay đổi thì loại sự cố và đội chuyên môn cũng thay đổi. Không biến bảng này thành danh sách các cá nhân cố định.
+Link this table to the **dependency map** and operational profiles, as architecture changes shift failure modes and specialist teams. Never turn this table into a static list of individual names.
 
-## 9. Tích hợp danh bạ, lịch trực và phân tuyến cảnh báo
+## 9. Integrating Directories, Schedules, and Alert Routing
 
-### 9.1. Nhãn cảnh báo đủ để tìm owner
+### 9.1. Alert Labels Sufficient to Find Owners
 
-Một cảnh báo nên cung cấp ít nhất:
+An alert should supply at least:
 
 ~~~yaml
-# Du lieu minh hoa cua mot alert
+# Illustrative alert payload
 alertname: CheckoutJourneySuccessLow
 service_id: checkout-api
 environment: production
@@ -429,334 +429,334 @@ runbook_ref: docs://runbooks/checkout-api/high-error-rate
 dashboard_ref: observability://services/checkout-api
 ~~~
 
-Các trường **impact_hint** hoặc alert severity chỉ hỗ trợ định tuyến, **không tự thay quyết định severity của incident**. Đường dẫn là ví dụ; cần thay bằng URL hệ thống thật có quyền phù hợp.
+Fields like **impact_hint** or alert severity only assist routing; **they do not replace incident severity decisions**. URIs are examples; substitute real URLs with appropriate permissions.
 
-Không nên phân tuyến một cảnh báo quan trọng dựa **duy nhất** vào tên host hoặc pod có thể đổi khi deploy. Nếu thiếu service_id, phải có quy tắc alias hoặc người chịu trách nhiệm tiếp nhận tạm thời, rồi sửa nguồn metadata.
+Never route critical alerts **solely** by host or pod names that change on deploys. If service_id is missing, define alias rules or an interim intake owner, then fix the source metadata.
 
-### 9.2. Giảm cảnh báo lặp nhưng không che mất sự cố
+### 9.2. Deduplicating Noise Without Hiding Incidents
 
-Nhiều tín hiệu có thể đến từ một lỗi chung: Checkout timeout làm API 5xx, latency tăng, queue chậm và database connection bão hòa. Nếu mỗi alert gọi độc lập vào các nhóm khác nhau, đội có thể mất thời gian nhận hàng chục cuộc gọi.
+One failure can trigger many signals: Checkout timeouts cause API 5xx, rising latency, queue slowdowns, and DB pool saturation. If each alert pages different teams independently, responders get flooded with calls.
 
-Công cụ nên hỗ trợ:
+Tooling should support:
 
-- **Grouping/deduplication:** Gộp các alert có liên quan theo service, environment và dấu hiệu có ý nghĩa, giữ một incident reference.
-- **Inhibition/suppression có kiểm soát:** Tắt cảnh báo phụ khi đã biết nguồn lỗi; không tắt chỉ số kết quả người dùng khiến incident bị bỏ sót.
-- **Rate limiting:** Tránh trang báo động lặp vô hạn, nhưng giữ đường gọi cho tình huống quan trọng mới hoặc mức ảnh hưởng tăng.
-- **Maintenance windows:** Chỉ tắt những cảnh báo được phê duyệt trong bảo trì, có phạm vi và thời điểm kết thúc.
-- **Acknowledgement state:** Khi người nhận ACK, các bước no-ACK tạm dừng theo chính sách nhưng đường gọi hỗ trợ/IC vẫn sẵn có.
-- **Audit:** Ghi tuyến, thời gian gửi, người ACK, chuyển cấp và tình trạng sau đó.
+- **Grouping / deduplication:** Group related alerts by service, environment, and meaningful symptom under one incident reference.
+- **Controlled inhibition / suppression:** Suppress secondary alerts when the root source is known; never suppress user-outcome metrics that could hide incidents.
+- **Rate limiting:** Prevent endless repeat pages while preserving paths for genuinely new issues or escalating impact.
+- **Maintenance windows:** Silence only approved alerts during planned work, with explicit scope and end time.
+- **Acknowledgement state:** Pause no-ACK steps per policy once claimed, while keeping support/IC escalation available.
+- **Audit:** Record route, dispatch time, acknowledger, escalations, and subsequent state.
 
-**Không tắt page chỉ để dashboard sạch.** Nếu một cảnh báo liên tục không hành động được, đó là vấn đề cần sửa rule, threshold, runbook hoặc quyền hạn, và nên được phân tích sau sự cố.
+**Never mute pages just to keep dashboards clean.** Unactionable recurring pages indicate broken rules, thresholds, runbooks, or permissions that warrant post-incident fixes.
 
-### 9.3. Khi người nhận không đủ quyền hoặc không thể vào công cụ
+### 9.3. When Responders Lack Permissions or Tool Access
 
-Ví dụ một người trực ACK cảnh báo nhưng không mở được database dashboard vì phân quyền đã thay. Chính sách cần hướng dẫn họ:
+Suppose a responder ACKs an alert yet cannot open the DB dashboard due to changed permissions. Policy should guide them to:
 
-1. Ghi nhận blocker và ảnh hưởng, không tự xin/chia sẻ mật khẩu qua chat.
-2. Gọi owner hạ tầng hoặc tuyến cấp quyền khẩn đã phê duyệt.
-3. Nếu cần, kích hoạt cơ chế **break-glass** có kiểm toán và phạm vi tối thiểu.
-4. Thông báo IC về tác động của việc thiếu quyền lên thời gian khôi phục.
-5. Sau incident, sửa quyền hoặc runbook để tránh lặp lại.
+1. Record the blocker and impact; never ask for or share passwords in chat.
+2. Page the infrastructure owner or approved emergency access path.
+3. If needed, invoke an audited, least-privilege **break-glass** mechanism.
+4. Inform the IC how missing access affects recovery time.
+5. After the incident, fix permissions or runbooks to prevent recurrence.
 
-**ACK nhưng không thể hành động** là một lỗi sẵn sàng ứng phó cần đo lường.
+**ACKed but unable to act** is a readiness defect that must be measured.
 
-## 10. Liên hệ với nhà cung cấp và các đội ngoài tổ chức
+## 10. Contacting Vendors and External Teams
 
-Phụ thuộc vào hệ thống bên thứ ba không làm mất trách nhiệm nội bộ. Đối với mỗi vendor quan trọng, danh bạ nên xác định:
+Depending on third-party systems does not erase internal accountability. For every critical vendor, the directory should capture:
 
-| Nội dung | Yêu cầu tối thiểu |
+| Item | Minimum requirement |
 | --- | --- |
-| **Owner nội bộ** | Người/đội chịu trách nhiệm theo dõi impact và liên hệ vendor |
-| **Phạm vi dịch vụ** | Endpoint, sản phẩm, region và hành trình sử dụng |
-| **Kênh hỗ trợ** | Portal, hotline/ticket khẩn, giờ hỗ trợ, chính sách quyền truy cập |
-| **Mức dịch vụ** | Cam kết hỗ trợ theo hợp đồng, thời gian phản hồi và giới hạn thực tế |
-| **Thông tin cần cung cấp** | Incident ID, timestamp có timezone, request IDs đã loại dữ liệu nhạy cảm, lỗi, impact |
-| **Liên hệ dự phòng** | Kênh khác khi portal/SSO của vendor lỗi |
-| **Phương án giảm ảnh hưởng** | Provider dự phòng, degrade an toàn, rollback cấu hình, ngừng tính năng |
-| **Người quyết định** | Ai được phép chuyển vendor hoặc thay đổi tuyến giao dịch có rủi ro |
+| **Internal owner** | Person/team accountable for tracking impact and contacting vendor |
+| **Service scope** | Endpoints, products, regions, and journeys using it |
+| **Support channels** | Portal, emergency hotline/ticket, support hours, access policy |
+| **Service level** | Contractual support commitments, response SLAs, and real limits |
+| **Required info** | Incident ID, timezone-aware timestamps, scrubbed request IDs, errors, impact |
+| **Backup contact** | Alternate channel if vendor portal/SSO fails |
+| **Impact mitigation** | Backup provider, safe degradation, config rollback, feature disablement |
+| **Decision maker** | Who can authorize switching vendors or altering risky transaction routes |
 
-Không nhầm **thời gian vendor xác nhận ticket** với **thời gian khôi phục dịch vụ của mình**. Trong incident thanh toán, vendor có thể trả lời “đang điều tra” nhưng người trực vẫn cần xác định tác động thực tế, hướng dẫn khách hàng và quản lý giao dịch pending. Khi liên hệ vendor, cung cấp dữ liệu đủ phân tích nhưng tránh đưa thông tin tài khoản/thẻ hoặc bí mật vào hệ thống hỗ trợ thiếu bảo đảm.
+Never confuse **vendor ticket acknowledgement time** with **your service recovery time**. During a payment incident, a vendor may reply "investigating" while your on-call team must still quantify user impact, guide customers, and manage pending transactions. When contacting vendors, supply diagnostic data without sending card/account secrets or PII over insecure support channels.
 
-### 10.1. Khi cần nhiều bên tham gia
+### 10.1. When Multiple Parties Are Needed
 
-Nếu payment provider có dấu hiệu lỗi đồng thời Order Database commit chậm, IC có thể phân công:
+If a payment provider fails while Order Database commits slow down, the IC can assign:
 
-- Commerce on-call đo ảnh hưởng hành trình trả trước;
-- Payments on-call điều tra adapter và phối hợp với vendor;
-- Data-platform kiểm tra commit, replication và tính nhất quán;
-- Communications cập nhật CS/khách hàng theo dữ kiện;
-- Scribe ghi timeline, người nhận từng action và kết quả.
+- Commerce on-call to measure prepaid journey impact;
+- Payments on-call to investigate the adapter and coordinate with the vendor;
+- Data-platform to check commits, replication, and consistency;
+- Communications to update CS/customers based on verified facts;
+- Scribe to log timeline, action assignees, and outcomes.
 
-Danh bạ phải tìm được **cả nhóm** và **tuyến đang trực** cho từng vai trò. Việc có tên một chuyên gia trong wiki không đảm bảo họ được quyền hoặc sẵn sàng tham gia ngoài giờ.
+The directory must locate **both teams** and **live on-call routes** for every role. Listing a specialist's name in a wiki does not guarantee they are authorized or available after hours.
 
-## 11. Kênh thông tin trong khi incident diễn ra
+## 11. Communication Channels During an Incident
 
-**Kênh paging** dùng để đánh thức và xác nhận có người nhận việc. **Kênh điều phối incident** dùng để chia sẻ dữ kiện, quyết định, nhiệm vụ và timeline. **Kênh truyền thông bên ngoài** dùng để cập nhật người dùng/đối tác theo quyền phê duyệt. Không sử dụng một chat nhóm duy nhất thay thế cả ba chức năng.
+**Paging channels** wake responders and record ACKs. **Incident coordination channels** share facts, decisions, tasks, and timelines. **External communication channels** update users/partners under approval authority. Never use one group chat as a substitute for all three.
 
-### 11.1. Quy ước các kênh
+### 11.1. Channel Conventions
 
-| Kênh | Mục đích | Bằng chứng cần giữ |
+| Channel | Purpose | Evidence to preserve |
 | --- | --- | --- |
-| On-call/pager | Gửi alert, ACK, chuyển cấp tự động | Alert ID, thời điểm phát, route, ACK và escalation |
-| Incident bridge/chat | IC điều phối, phân công, công bố kết quả điều tra | Ai làm gì, lúc nào, giả thuyết và quyết định |
-| Incident tracker/timeline | Nguồn ghi nhận chính thức của sự cố | First impact, detected, declared, mitigation, recovered, closed |
-| Dashboard/runbook | Dữ kiện kỹ thuật và hướng dẫn thao tác | URL, thời điểm dữ liệu, trạng thái sau thay đổi |
-| Status page/khách hàng | Thông tin đã xác minh cho bên ngoài | Bản cập nhật, thời gian, người phê duyệt, lịch tiếp |
+| On-call / pager | Deliver alerts, ACKs, auto-escalations | Alert ID, dispatch time, route, ACK, and escalations |
+| Incident bridge / chat | IC coordination, delegation, sharing findings | Who is doing what, when, hypotheses, and decisions |
+| Incident tracker / timeline | Official source of truth for the incident | First impact, detected, declared, mitigation, recovered, closed |
+| Dashboards / runbooks | Technical facts and execution guides | URLs, data timestamps, post-change state |
+| Status page / customers | Verified external updates | Update text, timestamp, approver, next schedule |
 
-Chính sách nên yêu cầu mọi cuộc gọi chuyển cấp có **đầu mối nhận trách nhiệm** và một ghi chú ngắn trong incident tracker; không để quyết định quan trọng chỉ nằm trong cuộc gọi riêng.
+Policy should require every escalation call to produce an **explicit owner** and a brief note in the incident tracker; never leave critical decisions trapped in private calls.
 
-### 11.2. Hệ thống liên lạc cũng có thể hỏng
+### 11.2. Communication Tools Can Fail Too
 
-Giả sử hệ thống SSO không hoạt động: on-call không mở được lịch trực, chat và wiki đều yêu cầu đăng nhập SSO. Nếu không có phương án dự phòng, sự cố identity đồng thời làm tê liệt ứng phó.
+Suppose internal SSO goes down: responders cannot open on-call schedules, chat, or wikis behind SSO. Without a backup plan, an identity outage paralyzes incident response.
 
-Giải pháp được kiểm soát có thể gồm:
+Controlled solutions include:
 
-1. Một **bản danh bạ khẩn tối thiểu** hoặc tuyến gọi dự phòng có phân quyền, chỉ chứa những thông tin thiết yếu và cơ chế cập nhật rõ.
-2. Đường truy cập **break-glass** đã được chấp thuận, xác thực/kiểm toán độc lập phù hợp mức rủi ro.
-3. Một kênh liên lạc thay thế không cùng điểm lỗi với kênh chính, được thử định kỳ.
-4. Quy tắc sử dụng bản dự phòng khi nguồn chuẩn không truy cập được và cách **đối chiếu lại** sau khi khôi phục.
-5. Người có thẩm quyền kích hoạt đường dự phòng được ghi trong chính sách.
+1. An access-controlled **minimal emergency directory** or backup contact route holding only essential info with clear update processes.
+2. An approved **break-glass** access path with independent authentication/auditing proportional to risk.
+3. An alternate communication channel without the same single point of failure as the primary, tested periodically.
+4. Rules for using backups when primary sources are unreachable and **reconciling** afterward.
+5. Policy-defined authority for activating backup paths.
 
-**Không** công bố toàn bộ số điện thoại cá nhân, mật khẩu khẩn hoặc khóa truy cập trong trang wiki mở rộng để có “backup”. Khả năng truy cập khẩn phải cân bằng **tính sẵn sàng, kiểm soát quyền, bảo mật và dấu vết sử dụng**.
+**Never** dump personal phone numbers, emergency passwords, or access keys into an open wiki as a "backup". Emergency access must balance **availability, access control, security, and auditability**.
 
-## 12. Bảo vệ danh bạ và thông tin cá nhân
+## 12. Protecting Directories and Personal Data
 
-Danh bạ ứng phó có thể chứa dữ liệu nhạy cảm như số điện thoại, thông tin ca trực, vị trí liên hệ và tên người có quyền quản trị hạ tầng. Dữ liệu này phải được xử lý theo chính sách bảo vệ thông tin của tổ chức.
+Response directories can hold sensitive data like phone numbers, shift schedules, locations, and names of privileged infrastructure operators. Handle this data per organizational privacy and security policy.
 
-**Nguyên tắc quản trị:**
+**Governance principles:**
 
-- Chỉ lưu trường **thật sự cần** để gọi người và xác định vai trò; bản công khai nên ưu tiên **tên đội, route ID và link**.
-- Lưu số liên hệ cá nhân trong **hệ thống on-call/IAM có phân quyền**, không sao chép vào tài liệu chia sẻ rộng.
-- Phân quyền theo nhu cầu công việc, có **audit log** cho thay đổi và truy cập nhạy cảm.
-- Có quy trình **thu hồi và cập nhật** khi nhân sự chuyển đội, nghỉ việc, mất thiết bị hoặc đổi liên hệ.
-- Không đưa mật khẩu, token, khóa API, số thẻ hay dữ liệu cá nhân của khách hàng vào route, message template hoặc runbook công khai.
-- Chính sách lưu giữ/đồng bộ danh bạ phải phù hợp quy định nội bộ và pháp luật áp dụng.
-- Phân biệt **contact để hỗ trợ thông thường** với **emergency paging**; không biến danh bạ thành phương tiện gọi người bất kỳ lúc nào ngoài phạm vi cam kết.
+- Store only fields **strictly necessary** to page people and identify roles; public views should favor **team names, route IDs, and links**.
+- Keep personal contact details inside **access-controlled on-call/IAM tools**, not copied into broadly shared docs.
+- Restrict access on a need-to-know basis with **audit logs** for sensitive changes and reads.
+- Maintain **revocation and update** workflows when staff switch teams, leave, lose devices, or change numbers.
+- Never embed passwords, tokens, API keys, card numbers, or customer PII in routes, message templates, or public runbooks.
+- Align directory retention/sync policies with internal rules and applicable law.
+- Distinguish **routine support contacts** from **emergency paging**; do not turn directories into a means to wake people arbitrarily outside commitments.
 
-Chất lượng phân tuyến phụ thuộc dữ liệu chuẩn xác, nhưng việc phơi bày quá nhiều thông tin cá nhân cũng tạo rủi ro. Thiết kế tốt dùng **định danh vai trò và route**, chỉ giải quyết thành cá nhân ở hệ thống có quyền phù hợp.
+Routing quality depends on accurate data, yet exposing excessive personal info creates risk. Good design uses **role and route identifiers**, resolving to individuals only inside appropriately permissioned systems.
 
-## 13. Kiểm thử tuyến liên hệ trước khi có sự cố thật
+## 13. Testing Contact Paths Before Real Incidents
 
-Không nên đợi incident production đầu tiên mới biết rằng secondary route đã rỗng hoặc số điện thoại không nhận cuộc gọi. Kiểm thử có thể theo nhiều cấp:
+Do not wait for the first production outage to learn that a secondary route is empty or a phone silently drops calls. Test at multiple levels:
 
-| Cấp kiểm thử | Mục tiêu | Cách thực hiện |
+| Test tier | Goal | How to execute |
 | --- | --- | --- |
-| **Kiểm tra dữ liệu tĩnh** | service_id có route, owner, link đúng; không có lịch rỗng | Validation định kỳ giữa catalog và công cụ on-call |
-| **Kiểm tra quy tắc lịch** | Ca phủ thời gian hỗ trợ; primary và backup có người khác nhau khi cần | Kiểm tra overlap, holiday, override, timezone |
-| **Thử thông báo có kiểm soát** | Người đang trực thật sự nhận và ACK qua kênh quy định | Page test đã lên lịch, có nhãn TEST, tránh gây báo động giả |
-| **Kiểm tra no-ACK** | Khi không ACK, hệ thống chuyển cấp đúng người/đúng thời hạn | Diễn tập trong lịch được phê duyệt hoặc môi trường thử |
-| **Kiểm tra chức năng** | Người ACK mở được dashboard, log, runbook, quyền cần thiết | Tabletop hoặc thao tác kiểm tra an toàn |
-| **Kiểm tra thay ca** | Incident và công việc pending không mất khi rotate | Diễn tập handoff có người nhận xác nhận |
-| **Kiểm tra mất liên lạc** | Khi paging, chat hoặc SSO hỏng, có tuyến thay thế | Game day có kiểm soát với quy tắc break-glass |
-| **Kiểm tra major incident** | IC/communications và owner phụ thuộc được gọi song song | Tabletop nhiều đội theo kịch bản severity cao |
+| **Static data checks** | Every service_id has valid routes, owners, links; no empty shifts | Periodic validation between catalog and on-call tool |
+| **Schedule rule checks** | Shifts cover support hours; primary and backup differ where needed | Check overlaps, holidays, overrides, timezones |
+| **Controlled test pages** | Current on-call actually receives and ACKs via expected channel | Scheduled TEST-labeled page, avoiding false alarms |
+| **No-ACK drills** | On non-response, system escalates to right people/timings | Scheduled drill or test environment |
+| **Functional checks** | Acknowledgers can open dashboards, logs, runbooks, and hold rights | Tabletop or safe verification checks |
+| **Shift-change checks** | Incidents and pending tasks survive rotations | Handoff drill with incoming confirmation |
+| **Comms-outage checks** | Alternate paths work when paging, chat, or SSO fails | Controlled game day using break-glass rules |
+| **Major incident checks** | IC/comms and dependency owners page in parallel | Multi-team tabletop on high-severity scenario |
 
-### 13.1. Quy trình một lần diễn tập no-ACK
+### 13.1. Running a No-ACK Drill
 
-1. Đặt thời gian, người quan sát và thông báo trước cho đội có liên quan, trừ khi tổ chức đã có **diễn tập bất ngờ được phê duyệt**.
-2. Gửi alert giả lập đến một route thử nghiệm có logic tương đương production.
-3. Ghi timestamp phát cảnh báo, thời điểm hệ thống gửi trang báo động và người nhận.
-4. Mô phỏng không ACK theo kịch bản, kiểm tra hệ thống gọi secondary rồi duty coordinator.
-5. Người tiếp nhận mở hồ sơ dịch vụ, dashboard và runbook thử; kiểm tra quyền, link và cách báo lại.
-6. Kiểm tra trường hợp primary đã ACK nhưng cần **functional escalation** sang đội phụ thuộc.
-7. Dừng diễn tập, xác nhận không để lại cảnh báo giả hoặc ticket mở gây nhầm lẫn; lưu kết quả.
-8. Giao các hành động cải tiến có owner/hạn, sau đó chạy lại đúng nhánh đã thất bại.
+1. Set time, observers, and notify relevant teams in advance, unless the organization runs **approved unannounced drills**.
+2. Send a simulated alert to a test route mirroring production logic.
+3. Log alert generation timestamp, page dispatch time, and recipients.
+4. Simulate non-ACK per script; verify paging moves to secondary and then duty coordinator.
+5. The responder opens the service profile, dashboards, and test runbook; verifies permissions, links, and reporting paths.
+6. Test a case where primary ACKs yet needs **functional escalation** to a dependency team.
+7. End the drill, confirm no lingering false alerts or confusing open tickets remain, and archive results.
+8. Assign improvement actions with owners/due dates, then re-test failed branches.
 
-**Không** thực hiện việc cố ý bỏ qua page production ngoài lịch diễn tập đã được chấp thuận. Kiểm thử phải tránh khiến người trực bị bỏ lỡ sự cố thật.
+**Never** intentionally ignore real production pages outside approved drill windows. Testing must never risk missing genuine outages.
 
-### 13.2. Kiểm thử các tình huống biên
+### 13.2. Testing Edge Cases
 
-Nên đưa vào kế hoạch thử các trường hợp:
+Include these edge cases in test plans:
 
-- chuyển ca đúng thời điểm alert mới phát;
-- người trực nghỉ đột xuất hoặc thay lịch sát giờ;
-- secondary trùng người với primary;
-- ngày lễ hoặc timezone có chuyển giờ mùa hè nếu đội toàn cầu;
-- một người trực nhiều tuyến cùng lúc trong sự cố diện rộng;
-- incident đã ACK nhưng người nhận hết ca hoặc mất kết nối;
-- kênh chính được báo gửi thành công nhưng thiết bị không nhận;
-- tài khoản on-call/SSO bị vô hiệu hóa;
-- route không có owner do thay đổi tổ chức;
-- vendor portal không truy cập được và cần đường gọi dự phòng;
-- paging storm khi một phụ thuộc chung hỏng;
-- IC đang tham gia một incident khác hoặc không có khả năng tiếp nhận.
+- shift handoff occurring right as an alert fires;
+- sudden responder absence or last-minute swap;
+- secondary resolving to the same person as primary;
+- public holidays or DST timezone shifts for global teams;
+- one person covering multiple routes during a broad outage;
+- alert ACKed, then responder ends shift or loses connectivity;
+- primary channel reports delivered, yet the device fails to ring;
+- on-call/SSO account disabled;
+- route left ownerless after an org reorg;
+- vendor portal down requiring backup contact path;
+- paging storm when a shared dependency fails;
+- IC busy on another incident or unavailable.
 
-Các tình huống này phát hiện **điểm lỗi tổ chức** mà chỉ nhìn vào số lượng lịch trực không thấy được.
+These scenarios expose **organizational single points of failure** invisible from merely counting schedules.
 
-## 14. Số đo để quản trị hiệu quả liên hệ và chuyển cấp
+## 14. Metrics for Governing Contact and Escalation Effectiveness
 
-| Chỉ số | Cách định nghĩa tham khảo | Cách sử dụng |
+| Metric | Reference definition | How to use |
 | --- | --- | --- |
-| **Độ phủ owner** | Số dịch vụ production có owner đã xác nhận / tổng dịch vụ production | Phát hiện dịch vụ bị bỏ rơi |
-| **Độ phủ trực chính/dự phòng** | Số dịch vụ thuộc phạm vi cần trực có hai route hợp lệ / tổng dịch vụ cần trực | Phát hiện khoảng trống trước incident |
-| **Lịch có người thực tế** | Tỷ lệ cửa sổ hỗ trợ có primary và backup sẵn sàng | Đánh giá chất lượng rotation, kể cả ngày nghỉ |
-| **Tỷ lệ page nhận được** | Page có bằng chứng được chuyển tới người theo kênh quy định / tổng page hợp lệ | Phát hiện vấn đề nhà cung cấp paging/thiết bị |
-| **Tỷ lệ ACK đúng ngưỡng** | Page được người có trách nhiệm ACK trong mục tiêu / tổng page cần ACK | Kiểm tra khả năng phản hồi |
-| **Thời gian tới ACK** | ACK at – Page sent at, báo cáo phân vị và theo severity | Phân biệt delay do route, ca trực và kênh |
-| **Thời gian tới tham gia xử lý** | Engaged at – Page sent at | Đo khoảng trễ sau ACK do thiếu quyền hoặc bối cảnh |
-| **Tỷ lệ chuyển cấp đúng tuyến** | Lần chuyển cấp tới đúng đội/nhóm theo chính sách / tổng lần chuyển cấp | Tìm metadata và route sai |
-| **Số lần không có owner/không người nhận** | Incident phải tìm người thủ công hoặc bị đẩy qua lại | Ưu tiên bổ sung owner, chính sách giao nhận |
-| **Tỷ lệ handoff có xác nhận** | Ca/incident cần bàn giao có người nhận và nội dung đầy đủ / tổng lần cần bàn giao | Phát hiện rủi ro mất thông tin giữa ca |
-| **Độ mới danh bạ** | Bản ghi còn trong hạn kiểm chứng; link/route còn hoạt động | Duy trì dữ liệu, tránh lệ thuộc trí nhớ |
+| **Owner coverage** | Production services with confirmed owners / total production services | Spot orphaned services |
+| **Primary/backup coverage** | In-scope services with two valid routes / total in-scope services | Spot pre-incident gaps |
+| **Effective rotation staffing** | Support windows with ready primary and backup / total windows | Evaluate schedule health, including holidays |
+| **Page delivery rate** | Pages confirmed delivered via expected channel / total valid pages | Catch paging provider/device issues |
+| **On-time ACK rate** | Pages ACKed by accountable person within target / total pages needing ACK | Measure responsiveness |
+| **Time to ACK** | ACK at – Page sent at, reported by percentile and severity | Separate route, shift, and channel delays |
+| **Time to engagement** | Engaged at – Page sent at | Measure post-ACK delays from missing rights or context |
+| **Accurate escalation rate** | Escalations reaching the right team per policy / total escalations | Catch bad metadata and routing |
+| **Unowned / unclaimed count** | Incidents requiring manual hunting or bounced between teams | Prioritize owner assignment and handoff policy |
+| **Confirmed handoff rate** | Shifts/incidents needing handoff with confirmed receiver and complete notes / total handoffs | Spot info-loss risks between shifts |
+| **Directory freshness** | Records within verification window; working links/routes | Maintain data without relying on memory |
 
-Nên phân tích **theo dịch vụ, loại cảnh báo, khung giờ và severity**; không so sánh một sự cố rất lớn với cảnh báo thông thường mà bỏ bối cảnh. Mục tiêu cuối không phải “ACK nhanh bằng mọi giá” mà là **gọi đúng người, bắt đầu xử lý có hiệu quả và giảm ảnh hưởng người dùng**. Nếu ACK nhanh nhưng không có quyền thao tác, nên tập trung cải thiện access và runbook.
+Analyze **by service, alert type, time window, and severity**; never compare major outages directly against routine alerts out of context. The ultimate goal is not "fastest ACK at all costs" but **reaching the right person, starting effective action, and reducing user impact**. Fast ACKs blocked by missing permissions point to access and runbook gaps.
 
-**Không dùng KPI làm cơ chế quy lỗi cá nhân.** Trong postmortem, đặt câu hỏi: lịch có khoảng trống không, điện thoại có nhận page không, policy có chuyển cấp không, quyền có bị thiếu không? Hành động cải tiến tập trung vào hệ thống và điều kiện làm việc.
+**Never use KPIs to blame individuals.** In postmortems, ask: did the schedule have a gap, did the phone fail to ring, did policy fail to escalate, or were permissions missing? Improvement actions target systems and working conditions.
 
-## 15. Tình huống thực tế: Sự cố thanh toán lúc 02:17
+## 15. Real-World Scenario: Payment Incident at 02:17
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Nền tảng có **Checkout API**, **Payment Adapter**, **Order Database** và **Notification Worker**. Checkout thuộc Commerce Reliability, Payment Adapter thuộc Payments, dữ liệu đơn thuộc Data Platform. Tại production, từ 02:17:
+A platform has **Checkout API**, **Payment Adapter**, **Order Database**, and **Notification Worker**. Checkout belongs to Commerce Reliability, Payment Adapter to Payments, and order data to Data Platform. In production from 02:17:
 
-- Tỷ lệ hoàn tất đơn trả trước giảm từ 98% xuống 71% ở một region.
-- Payment Adapter timeout tăng nhưng chưa xác định nguyên nhân.
-- Bộ phận hỗ trợ nhận phản ánh người dùng đã bị trừ tiền nhưng chưa thấy mã đơn.
-- Primary của Commerce không ACK vì thiết bị không nhận page.
-- Secondary có quyền rollback Checkout nhưng không có quyền thay cấu hình Payment Adapter.
+- Prepaid order completion rate drops from 98% to 71% in one region.
+- Payment Adapter timeouts rise for an unknown reason.
+- Support receives reports of customers charged without an order ID.
+- Commerce primary fails to ACK because their device did not receive the page.
+- Secondary holds rollback rights for Checkout, but lacks permissions to change Payment Adapter config.
 
-### 15.2. Các mốc ứng phó minh họa
+### 15.2. Illustrative Response Milestones
 
-| Thời điểm | Hệ thống/người thực hiện | Cách chính sách vận hành |
+| Time | System / actor | How policy operates |
 | --- | --- | --- |
-| **02:17** | Alert theo journey và service_id kích hoạt Commerce primary | Cảnh báo có impact, environment, dashboard và runbook |
-| **02:22** | Hết ngưỡng no-ACK giả định 5 phút | Secondary nhận page thay, ACK và mở incident record |
-| **02:24** | Secondary xác minh giao dịch đang bị ảnh hưởng | Có dấu hiệu rủi ro dữ liệu nên tuyên bố incident, không cần biết root cause |
-| **02:25** | Duty IC được gọi, Payments và Data Platform được gọi song song | Chuyển cấp điều phối và chức năng theo hậu quả, không chỉ theo no-ACK |
-| **02:29** | Payments kiểm tra provider; Data Platform kiểm tra commit và pending transaction | Phân công theo thẩm quyền, giữ một timeline |
-| **02:34** | Technical leads đánh giá rollback/chuyển provider theo runbook | Tránh retry thanh toán khi trạng thái chưa rõ; xác định cách kiểm tra |
-| **02:43** | Biện pháp giảm thiểu có hiệu quả, tỷ lệ hoàn tất đơn mới cải thiện | Thông báo “đang khôi phục”, tiếp tục đối soát giao dịch cũ |
-| **03:05** | Kiểm thử end-to-end và kiểm tra dữ liệu/backlog | Xác định phạm vi đã phục hồi, hạ mức/đóng theo chính sách |
-| **Sau incident** | Các owner rà soát tuyến trực, thiết bị và runbook | Sửa lỗi hệ thống liên lạc; postmortem không đổ lỗi |
+| **02:17** | Journey and service_id alert triggers Commerce primary | Alert includes impact, environment, dashboard, and runbook |
+| **02:22** | Hypothetical 5-minute no-ACK threshold expires | Secondary receives page, ACKs, and opens incident record |
+| **02:24** | Secondary verifies affected transactions | Signs of data risk trigger incident declaration without knowing root cause |
+| **02:25** | Duty IC paged; Payments and Data Platform paged in parallel | Coordination and functional escalation driven by impact, not just no-ACK |
+| **02:29** | Payments checks provider; Data Platform checks commits and pending txns | Tasks delegated by authority under one timeline |
+| **02:34** | Technical leads evaluate rollback/provider switch per runbook | Avoid retrying unclear payments; define verification checks |
+| **02:43** | Mitigation works; new order completion improves | Announce "recovering", continue reconciling old transactions |
+| **03:05** | End-to-end tests and data/backlog checks pass | Confirm recovered scope, downgrade/close per policy |
+| **Post-incident** | Owners audit on-call route, device delivery, and runbooks | Fix communication pipeline failure; blameless postmortem |
 
-Mọi thời điểm chỉ dùng cho bài tập, **không phải mục tiêu SLA chung**. Severity phải được quyết định theo ảnh hưởng và rủi ro thực tế. Việc primary không ACK cho thấy cần kiểm tra cả **đường giao tin, cấu hình thiết bị và phương án secondary**, không đơn giản quy lỗi con người.
+All times are for exercise purposes, **not universal SLA targets**. Severity must reflect actual impact and risk. Primary failing to ACK warrants checking **delivery paths, device settings, and secondary paths**, rather than blaming the engineer.
 
-### 15.3. Điều gì sẽ xảy ra nếu ACK bị hiểu sai?
+### 15.3. What If ACK Is Misunderstood?
 
-Giả sử secondary ACK lúc 02:22 rồi phát hiện chưa có quyền xem hệ thống thanh toán. Nếu công cụ ngừng chuyển cấp ngay sau ACK, sự cố có thể đứng yên. Quy trình đúng là secondary **giữ vai trò điều phối ban đầu**, ghi blocker và gọi Payments; khi IC vào cuộc, người trực bàn giao tình hình và tiếp tục theo dõi Checkout. **Không bỏ trách nhiệm trước khi người nhận mới xác nhận.**
+Suppose secondary ACKs at 02:22 and then discovers they lack access to inspect payments. If tooling stops escalating immediately upon ACK, the incident stalls. The right workflow has secondary **retain initial coordination**, log the blocker, and page Payments; when the IC joins, the responder hands off context and keeps watching Checkout. **Never drop accountability before a new receiver confirms.**
 
-### 15.4. Truyền thông trong tình huống này
+### 15.4. Communication in This Scenario
 
-Một cập nhật ban đầu có thể là:
+An initial update might read:
 
-> Từ khoảng 02:17, một phần khách hàng dùng thanh toán trả trước tại region bị ảnh hưởng có thể chưa hoàn tất đặt hàng. Nhóm ứng phó đang kiểm tra trạng thái giao dịch và các phụ thuộc thanh toán; chưa xác nhận nguyên nhân. Khách hàng có giao dịch chưa rõ kết quả không nên tự lặp lại thanh toán trước khi kiểm tra trạng thái. Chúng tôi sẽ cập nhật tiếp theo lịch đã công bố.
+> Since approximately 02:17, some customers using prepaid payment in the affected region may be unable to complete orders. The response team is checking transaction status and payment dependencies; root cause is not yet confirmed. Customers with uncertain transaction outcomes should not retry payment before checking status. Next update per published schedule.
 
-Thông tin phải do vai trò truyền thông phù hợp duyệt và gửi qua kênh chính thức. Người trực cung cấp dữ kiện; **IC và Communications** thống nhất cách cập nhật. Không công bố danh bạ riêng, thông tin nhạy cảm hoặc kết luận chưa có bằng chứng.
+Updates must be approved by the right comms role and sent via official channels. Responders supply facts; **IC and Communications** align messaging. Never publish private directories, sensitive details, or unproven conclusions.
 
-### 15.5. Từ liên hệ tới khôi phục
+### 15.5. From Contact to Recovery
 
-Danh bạ và lịch trực chỉ là **điểm đầu**. Sau khi huy động đúng người, đội phải:
+Directories and schedules are only **the starting line**. Once the right people are mobilized, the team must:
 
-1. Xác minh ảnh hưởng bằng tỷ lệ hoàn tất checkout và phản ánh người dùng.
-2. Đánh giá severity, mở Incident Command nếu phù hợp.
-3. Điều tra dựa trên trace, metric, log và đồ thị phụ thuộc.
-4. Giảm thiểu bằng phương án an toàn, có quyền phê duyệt và điều kiện rollback.
-5. Xác nhận **hành trình thanh toán** thành công, không có thu tiền trùng, xử lý giao dịch pending và backlog.
-6. Ghi những điểm sai của phân tuyến/lịch trực trong postmortem và sửa runbook, alert, rota.
+1. Verify impact via checkout completion rate and customer reports.
+2. Assess severity and open Incident Command if appropriate.
+3. Investigate using traces, metrics, logs, and dependency maps.
+4. Mitigate safely with proper approvals and rollback criteria.
+5. Confirm the **payment journey** succeeds with no double charges, and handle pending transactions and backlogs.
+6. Log routing/schedule defects in the postmortem and fix runbooks, alerts, and rotas.
 
-Một tuyến trực đạt mục tiêu kỹ thuật chỉ khi giúp **người có khả năng hành động tham gia kịp thời vào quá trình khôi phục**, không chỉ làm đủ bước gửi thông báo.
+An on-call route succeeds technically only when it brings **capable actors into recovery on time**, not merely by firing a notification.
 
-## 16. Quy trình xây dựng từ con số không
+## 16. Building from Scratch: Step-by-Step
 
-### Bước 1 — Lấy danh sách dịch vụ và rủi ro
+### Step 1 — Gather Services and Risk Profiles
 
-Từ danh mục dịch vụ production, liệt kê các dịch vụ cần trực khẩn, hành trình trọng yếu, vùng triển khai và phụ thuộc quan trọng. Phân biệt dịch vụ cần 24/7 với dịch vụ hỗ trợ theo giờ hành chính; làm rõ trường hợp ngoại lệ.
+From the production service catalog, list services needing urgent on-call, critical journeys, deployment regions, and key dependencies. Separate 24/7 services from business-hours services; clarify exceptions.
 
-**Đầu ra:** Tập dịch vụ có coverage cần thiết, service_id và owner đã xác nhận.
+**Output:** Service inventory with required coverage, service_id, and confirmed owners.
 
-### Bước 2 — Chuẩn hóa đầu mối theo vai trò
+### Step 2 — Standardize Contacts by Role
 
-Gán mỗi dịch vụ một owner vận hành chính và route primary/backup; chỉ ra chuyên môn bắt buộc, tuyến duty coordinator, IC, communications và các tuyến bảo mật/dữ liệu. Không dùng tên cá nhân làm owner duy nhất.
+Assign each service one primary operational owner and primary/backup routes; specify required domain specialists, duty coordinator, IC, communications, and security/data paths. Never use an individual name as sole owner.
 
-**Đầu ra:** Danh bạ vai trò có nguồn chuẩn và link truy cập.
+**Output:** Role-based directory with authoritative sources and access links.
 
-### Bước 3 — Thiết kế ca trực và bàn giao
+### Step 3 — Design Shifts and Handoffs
 
-Chọn mô hình luân phiên, khung giờ hỗ trợ, người dự phòng, nghỉ phép, lịch override và điều kiện xử lý giờ cao điểm. Kiểm tra quyền truy cập, thiết bị và đào tạo người mới. Mô tả bàn giao incident đang mở.
+Pick rotation patterns, support windows, backups, leave handling, overrides, and peak-event rules. Verify access permissions, devices, and newcomer onboarding. Define handoffs for open incidents.
 
-**Đầu ra:** Lịch có người nhận trách nhiệm thực sự và hướng dẫn handoff.
+**Output:** Staffed schedules with real accountability and handoff guides.
 
-### Bước 4 — Viết chính sách chuyển cấp
+### Step 4 — Write Escalation Policies
 
-Xác định điều kiện no-ACK, mốc thời gian, cách gọi secondary/manager; điều kiện cần SME, IC, communications hoặc đội chuyên trách **song song**. Làm rõ quyền tuyên bố, cách xử lý khi không rõ owner và trách nhiệm tiếp tục sau ACK.
+Define no-ACK rules, timers, secondary/manager paging; and conditions for **parallel** SME, IC, comms, or specialist activation. Clarify declaration authority, unowned-service fallback, and post-ACK responsibility.
 
-**Đầu ra:** Escalation policy đã được review với các bên liên quan.
+**Output:** Escalation policy reviewed with stakeholders.
 
-### Bước 5 — Kết nối cảnh báo và tài liệu
+### Step 5 — Connect Alerts and Documentation
 
-Đồng bộ service_id, environment, route với cảnh báo. Từ alert phải mở được hồ sơ dịch vụ, lịch trực, dashboard, runbook và bản đồ phụ thuộc. Kiểm tra de-dup, inhibition và cảnh báo không bị gửi vào route rỗng.
+Sync service_id, environment, and routes with alerts. Alerts must link directly to service profiles, schedules, dashboards, runbooks, and dependency maps. Verify deduplication, inhibition, and ensure no alerts hit empty routes.
 
-**Đầu ra:** Đường đi alert → đúng người → công cụ xử lý, có kiểm toán.
+**Output:** Audited path from alert → right human → operational tools.
 
-### Bước 6 — Kiểm tra đường dự phòng và an toàn
+### Step 6 — Validate Backup Paths and Security
 
-Thiết kế cách tiếp nhận khi primary, paging provider, chat, SSO hoặc vendor portal không hoạt động. Kiểm tra quyền sử dụng break-glass và lưu giữ danh bạ tối thiểu theo chính sách bảo vệ thông tin.
+Design intake when primary, paging provider, chat, SSO, or vendor portals fail. Test break-glass access and maintain minimal emergency directories per privacy policy.
 
-**Đầu ra:** Kế hoạch liên lạc khẩn có thể thực thi.
+**Output:** Executable emergency contact plan.
 
-### Bước 7 — Diễn tập và duy trì theo thay đổi
+### Step 7 — Drill and Maintain Through Change
 
-Thực hiện test page, no-ACK, handoff và multi-team incident. Cập nhật rota khi đổi nhân sự, đổi owner, mở vùng mới, đổi vendor hoặc thay dịch vụ. Sau incident, đánh giá đường gọi thực tế và ưu tiên sửa các bước tạo trễ.
+Run controlled test pages, no-ACK drills, handoffs, and multi-team incidents. Update rotas on personnel moves, owner transfers, new regions, vendor changes, or service updates. Post-incident, evaluate real paging timelines and fix delay sources.
 
-**Đầu ra:** Biên bản diễn tập, số đo và action item có owner/hạn.
+**Output:** Drill logs, metrics, and owned/dated action items.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ lưu số điện thoại của “người giỏi nhất” | Người đó nghỉ phép/chuyển việc, không ai nhận | Gắn owner nhóm và route trực theo ca, backup có năng lực |
-| Primary/backup cùng một người | Tầng dự phòng không có giá trị | Kiểm tra lịch tự động, thay người dự phòng độc lập |
-| Route không có giờ hỗ trợ hoặc người trực | Page rơi vào khoảng trống | Xác nhận coverage thật và ngoại lệ ngoài giờ |
-| Chỉ có group chat để gọi khẩn | Tin nhắn bị bỏ lỡ, không đo được ACK | Dùng hệ thống paging, kênh dự phòng và kiểm thử |
-| ACK bị coi là resolved | Cảnh báo bị im lặng khi chưa có ai xử lý | Phân biệt delivered, ACK, engaged, mitigated, resolved |
-| No-ACK chuyển cấp nhưng major incident vẫn phải chờ | Chậm huy động IC và đội quan trọng | Tạo trigger gọi song song theo ảnh hưởng/rủi ro |
-| Đẩy ticket sang đội khác mà chưa nhận chuyển giao | Tranh chấp ownership, mất thông tin | Yêu cầu bên nhận xác nhận, giữ timeline và owner tạm |
-| Cập nhật lịch chỉ trên file tĩnh | Ca thực tế không khớp danh bạ | Dùng nguồn on-call chuẩn và link từ catalog |
-| Không kiểm tra quyền, runbook và thiết bị | Người trực nhận được page nhưng không thể hành động | Diễn tập functional access và kênh liên lạc |
-| Quá nhiều page vô nghĩa | Mệt mỏi, tăng khả năng bỏ qua page thật | Chỉnh alert theo tác động, de-dup và hậu kiểm |
-| Sao chép số cá nhân/secrets vào wiki | Lộ thông tin, dữ liệu lỗi thời | Phân quyền hệ thống liên lạc; tài liệu dùng route ID |
-| Không có đường gọi khi SSO/pager lỗi | Sự cố hạ tầng làm tê liệt ứng phó | Break-glass và danh bạ khẩn được kiểm soát, thử định kỳ |
+| Storing only the "best engineer's" phone number | They go on leave or resign; nobody responds | Assign team owner and shift rotations with capable backups |
+| Primary and backup are the same person | Backup tier has zero value | Auto-check schedules, enforce independent backups |
+| Route lacks support hours or staffed shift | Pages fall into a black hole | Confirm real coverage and after-hours rules |
+| Using only group chat for emergency paging | Messages get buried, ACKs unmeasurable | Use paging systems, backup channels, and test them |
+| Treating ACK as resolved | Alerts go silent with nobody working them | Separate delivered, ACK, engaged, mitigated, resolved |
+| No-ACK escalates, yet major incidents still wait | Delays mobilizing IC and key teams | Add parallel triggers based on impact/risk |
+| Tossing tickets to another team without handoff | Ownership disputes, lost context | Require receiver confirmation, keep timeline and interim owner |
+| Updating schedules only in static files | Actual shifts drift from directory | Use live on-call source linked from catalog |
+| Never testing permissions, runbooks, or devices | Responder ACKs yet cannot act | Drill functional access and comms paths |
+| Too many noisy pages | Alert fatigue, higher miss rate for real issues | Tune alerts to impact, deduplicate, review post-incident |
+| Copying personal phones/secrets into wikis | Data leaks, stale records | Restrict access in comms tools; docs reference route IDs |
+| No contact path when SSO/pager fails | Infrastructure outage paralyzes response | Controlled break-glass and emergency directory, tested regularly |
 
-## 18. Bài tập thực hành
+## 18. Practical Exercise
 
-**Bối cảnh:** Một nền tảng đặt lịch khám gồm Appointment API, Identity, Slot Database, Payment Adapter và Notification Worker. Appointment API có trực 24/7. Identity do một đội khác sở hữu; Payment Adapter gọi nhà cung cấp ngoài. Cuối tuần có lịch phát hành; ca trực chuyển lúc **08:00 Asia/Ho_Chi_Minh**. Hệ thống đang có các lỗ hổng:
+**Context:** A medical booking platform includes Appointment API, Identity, Slot Database, Payment Adapter, and Notification Worker. Appointment API has 24/7 on-call. Identity belongs to another team; Payment Adapter calls an external provider. A weekend release is planned; shifts rotate at **08:00 Asia/Ho_Chi_Minh**. Current gaps exist:
 
-- Appointment primary và secondary vô tình được gán cùng một người tối Thứ Bảy.
-- Một kỹ sư đã chuyển nhóm vẫn được liệt kê làm owner của Identity.
-- Slot Database chỉ có đầu mối trong giờ hành chính; chưa có tuyến xử lý khẩn ngoài giờ.
-- Nhà cung cấp thanh toán có portal hỗ trợ nhưng không có liên hệ dự phòng.
-- Tất cả danh bạ và lịch trực chỉ mở được qua SSO nội bộ.
-- Sau khi page được ACK, hệ thống tự dừng chuyển cấp dù người trực có thể chưa có quyền thao tác.
+- Appointment primary and secondary were accidentally assigned to the same person on Saturday night.
+- An engineer who switched teams is still listed as Identity owner.
+- Slot Database only has business-hours contacts, with no after-hours emergency path.
+- Payment provider has a support portal but no backup contact.
+- All directories and schedules sit strictly behind internal SSO.
+- Once a page is ACKed, the tool stops escalating even if the responder lacks operational permissions.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định những lỗ hổng có thể làm **không ai nhận việc**, những lỗ hổng khiến **đã ACK nhưng không xử lý được**, và những điểm gây **mất liên lạc đồng thời**.
-2. Tạo danh bạ mẫu cho ba dịch vụ quan trọng nhất; ghi service_id, owner, route chính/dự phòng, khung hỗ trợ và đội cần gọi theo phụ thuộc. Không dùng số điện thoại cá nhân trong bài.
-3. Thiết kế một lịch trực có primary và secondary độc lập cho cuối tuần, gồm quyền truy cập và bàn giao lúc 08:00. Diễn đạt cách xử lý nghỉ đột xuất.
-4. Vẽ **escalation policy** từ alert tới primary, secondary, duty coordinator; chọn timer **giả định**, giải thích căn cứ chọn timer.
-5. Định nghĩa khi nào cần gọi **IC, Security, Data Platform hoặc vendor** ngay, thay vì chờ hết no-ACK timer.
-6. Đề xuất cách xử lý nếu SSO không hoạt động lúc incident nghiêm trọng về xác thực; làm rõ phương án break-glass có kiểm toán.
-7. Đưa ra một kịch bản **đã ACK nhưng cần chuyển cấp chức năng** và cách bàn giao trách nhiệm qua hai đội.
-8. Lập kế hoạch tabletop với các inject: thay ca đúng lúc có alert, primary mất mạng, vendor portal không hoạt động, xuất hiện giao dịch trùng và người được gọi thiếu quyền. Xác định dữ liệu cần ghi.
-9. Đề xuất ít nhất năm KPI về độ phủ, ACK, thời gian tham gia xử lý, tuyến gọi đúng, chất lượng handoff và quyền truy cập.
-10. Viết hai hành động cải tiến sau diễn tập có **owner, hạn, bằng chứng hoàn thành**, theo tinh thần postmortem không đổ lỗi.
+1. Identify which gaps can leave alerts **unclaimed**, which cause **ACKed yet unactionable** stalls, and which create **simultaneous comms loss**.
+2. Create sample directory entries for the three most critical services: service_id, owner, primary/backup routes, coverage, and dependency teams to page. Do not include personal phone numbers.
+3. Design a weekend rotation with independent primary and secondary, including permissions and the 08:00 handoff. Explain unplanned-leave handling.
+4. Draw an **escalation policy** from alert to primary, secondary, duty coordinator; pick **hypothetical** timers and justify them.
+5. Define when to page **IC, Security, Data Platform, or vendor** immediately rather than waiting out no-ACK timers.
+6. Propose handling if SSO goes down during a severe auth outage, detailing an audited break-glass plan.
+7. Outline an **ACKed yet needing functional escalation** scenario and cross-team handoff.
+8. Plan a tabletop with injects: alert during shift change, primary loses network, vendor portal down, duplicate charges appear, and responder lacks permissions. Specify data to record.
+9. Propose at least five KPIs covering coverage, ACK, engagement time, accurate routing, handoff quality, and access readiness.
+10. Write two post-drill improvement actions with **owner, due date, completion evidence** in a blameless postmortem spirit.
 
-**Gợi ý tự đối chiếu:** Primary trùng secondary là dự phòng không độc lập. Identity owner lỗi thời làm sai định tuyến dù hệ thống paging chạy bình thường. Slot Database thiếu tuyến ngoài giờ có thể cản trở khôi phục Appointment API. Khi SSO lỗi, đường truy cập khẩn phải được chuẩn bị trước. Với giao dịch trùng, huy động đội dữ liệu và thanh toán sớm; không tự retry khi chưa biết trạng thái thật. Một ACK không chứng minh người nhận có quyền và năng lực thao tác.
+**Self-check hints:** Primary matching secondary defeats backup independence. Stale Identity owner misroutes pages even if paging works. Missing after-hours Slot Database coverage can block Appointment API recovery. When SSO fails, emergency access paths must be prepared beforehand. For duplicate charges, mobilize data and payments early; never retry without knowing real state. An ACK does not prove permissions or capability to act.
 
-## 19. Checklist nghiệm thu trước khi đưa vào vận hành
+## 19. Pre-Production Acceptance Checklist
 
-- [ ] Mỗi dịch vụ thuộc phạm vi có **service_id ổn định**, owner vận hành chính đã xác nhận và bản ghi danh bạ dễ tìm.
-- [ ] Có **primary, secondary, coverage và tuyến chuyển cấp** được định nghĩa theo vai trò; route không rỗng và không trùng người trái mục đích.
-- [ ] Các trường liên hệ khẩn dẫn tới **lịch trực đang hiệu lực**, không chỉ danh sách nhân sự tĩnh.
-- [ ] Cửa sổ trực, timezone, ngày nghỉ, ca đổi đột xuất và **quy tắc bàn giao có xác nhận** rõ ràng.
-- [ ] Có cơ chế khi **không ACK**, khi **đã ACK nhưng không có tiến triển**, hoặc khi thiếu chuyên môn/quyền thao tác.
-- [ ] Có tiêu chí gọi **IC, communications, security/privacy, data owner, đội phụ thuộc và vendor** theo ảnh hưởng/rủi ro.
-- [ ] Người trực có link tới **dashboard, log/trace, runbook, bản đồ phụ thuộc và quy trình xác nhận khôi phục**.
-- [ ] Nhãn alert phân tuyến theo đúng **service_id, environment và route**; có giảm nhiễu và audit quá trình ACK/chuyển cấp.
-- [ ] Có **kênh liên lạc dự phòng** và đường truy cập khẩn được kiểm soát khi SSO, chat hoặc công cụ paging hỏng.
-- [ ] Dữ liệu cá nhân, quyền truy cập và các kênh khẩn được quản trị an toàn; không lưu secrets trong danh bạ chia sẻ rộng.
-- [ ] Đã kiểm thử **page thật có kiểm soát, no-ACK, lịch thay ca, chuyển cấp chức năng và major incident**.
-- [ ] Có phép đo **độ phủ tuyến, thời gian tới ACK, thời gian tham gia, lỗi định tuyến và chất lượng handoff**.
-- [ ] Sau thay đổi tổ chức, cấu hình hoặc incident, danh bạ và lịch trực được **cập nhật và xác nhận lại**.
-- [ ] Các điểm thiếu được ghi thành hành động cải tiến có **người phụ trách, hạn và phép kiểm tra**, theo tinh thần không đổ lỗi.
+- [ ] Every in-scope service has a **stable service_id**, confirmed primary operational owner, and easily searchable directory record.
+- [ ] **Primary, secondary, coverage, and escalation paths** are role-defined; routes are non-empty and independent where required.
+- [ ] Emergency contact fields resolve to **active schedules**, not static staff lists.
+- [ ] Support windows, timezones, holidays, sudden swaps, and **confirmed handoff rules** are clear.
+- [ ] Mechanisms exist for **no-ACK**, **ACKed without progress**, and missing expertise/permissions.
+- [ ] Criteria exist to page **IC, communications, security/privacy, data owner, dependency teams, and vendors** by impact/risk.
+- [ ] Responders have working links to **dashboards, logs/traces, runbooks, dependency maps, and recovery verification**.
+- [ ] Alert labels route accurately by **service_id, environment, and route**, with noise reduction and ACK/escalation auditing.
+- [ ] Controlled **backup channels** and emergency access exist if SSO, chat, or paging tools fail.
+- [ ] Personal data, permissions, and emergency channels are securely governed; no secrets in widely shared directories.
+- [ ] Tested via **controlled live pages, no-ACK drills, shift swaps, functional escalations, and major incidents**.
+- [ ] Metrics track **route coverage, time to ACK, time to engagement, misrouting rate, and handoff quality**.
+- [ ] Directories and schedules are **updated and re-verified** after org, config, or incident changes.
+- [ ] Gaps become improvement actions with **owners, due dates, and verification tests**, blamelessly.
 
-**Ghi nhớ:** Kết quả cần đạt không phải chỉ là “có danh bạ và có lịch trực”, mà là **từ một tín hiệu có tác động, có thể gọi được đúng người, có người xác nhận trách nhiệm, có quyền và công cụ để hành động, biết khi nào huy động thêm đội/IC, và bàn giao không mất thông tin**. Kiểm thử chuỗi đó trước incident giúp tổ chức phát hiện, phân cấp, điều phối, giảm thiểu và xác nhận khôi phục nhanh hơn khi hệ thống thật gặp sự cố.
+**Key takeaway:** The goal is not merely "having a directory and schedule", but ensuring that **from an impactful signal, you reach the right person, they confirm accountability, hold the permissions and tools to act, know when to pull in extra teams/IC, and hand off without losing context**. Testing that chain upfront helps teams detect, triage, coordinate, mitigate, and verify recovery faster when production breaks.

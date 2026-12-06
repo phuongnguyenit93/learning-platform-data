@@ -1,117 +1,117 @@
-# Thiết kế thời gian lưu và khả năng đọc dữ liệu lịch sử
+# Designing Retention Periods and Historical Data Readability
 
-## 1. Vì sao “lưu được dữ liệu” chưa có nghĩa là “đọc lại lịch sử được”?
+## 1. Why Does "Being Able to Store Data" Not Mean "Being Able to Read History"?
 
-Một ứng dụng Java có thể lưu đơn hàng vào MongoDB, cache trạng thái hiện tại ở Redis, ghi sự kiện sang Cassandra và đồng bộ quan hệ khách hàng–sản phẩm vào Neo4j. Tất cả đều có thể chạy tốt hôm nay, nhưng sau sáu tháng nảy sinh những câu hỏi khó:
+A Java application may store orders in MongoDB, cache current state in Redis, record events in Cassandra, and sync customer–product relationships into Neo4j. Everything may run smoothly today, yet six months later difficult questions arise:
 
-- Khách hàng cần xem **đơn hàng tại thời điểm thanh toán** chứ không phải trạng thái hiện tại.
-- Bộ phận vận hành muốn tái hiện vì sao một sản phẩm từng có giá 120.000 đồng vào ngày đã qua.
-- Một bảng sự kiện Cassandra tăng liên tục và quá lớn; phải giới hạn dữ liệu online mà vẫn truy vấn lịch sử một năm.
-- Cache Redis hết TTL; người dùng lại tưởng dữ liệu gốc đã bị xóa.
-- Một yêu cầu xóa dữ liệu đến, nhưng bản sao trong backup, archive, log hoặc graph vẫn còn.
+- A customer needs to see **the order as it was at checkout time**, not its current state.
+- Operations wants to reconstruct why a product cost 120,000 VND on a past date.
+- A Cassandra event table grows continuously and becomes too large; online data must be bounded while still querying one year of history.
+- Redis cache TTL expires, and users assume the original data was deleted.
+- A data-deletion request arrives, yet copies linger in backups, archives, logs, or graphs.
 
-Các tình huống này thuộc chương **Độ bền và vòng đời** trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, nơi Java truy cập các mô hình NoSQL document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra, Neo4j. Thiết kế đọc/ghi, chỉ mục, tính nhất quán, giao dịch, mở rộng và xử lý lỗi phải đi cùng một **hợp đồng thời gian lưu (retention contract)** và một **đường đọc lịch sử (historical read path)** có thể kiểm chứng.
+These scenarios fall under the **Durability and Lifecycle** chapter of module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, where Java accesses document, key-value, wide-column, and graph NoSQL models via MongoDB, Redis, Cassandra, and Neo4j. Designing reads/writes, indexes, consistency, transactions, scaling, and error handling must go hand in hand with a verifiable **retention contract** and **historical read path**.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân biệt dữ liệu hiện tại, dữ liệu lịch sử, sự kiện, snapshot, cache, archive và backup.
-2. Thiết kế chính sách thời gian lưu theo loại dữ liệu, mục đích sử dụng và phạm vi tenant.
-3. Giải thích **TTL không tự tạo lịch sử** và **backup không thay thế API tra cứu lịch sử**.
-4. Xây dựng truy vấn `as-of` (trạng thái tại thời điểm T) hoặc truy vấn sự kiện theo khoảng thời gian.
-5. Chọn cách lưu và xóa theo đặc tính MongoDB, Redis, Cassandra và Neo4j, kể cả ảnh hưởng đến index/partition/compaction.
-6. Định nghĩa quy trình archive, khôi phục, xóa, kiểm thử và giám sát độ bền dữ liệu.
+1. Distinguish current state, historical records, events, snapshots, caches, archives, and backups.
+2. Design retention policies by data category, usage purpose, and tenant scope.
+3. Explain why **TTL does not automatically create history** and **backups do not replace historical lookup APIs**.
+4. Build `as-of` queries (state at time T) or time-range event queries.
+5. Choose storage and deletion methods tailored to MongoDB, Redis, Cassandra, and Neo4j, including impacts on indexes, partitions, and compaction.
+6. Define processes for archiving, restoration, deletion, testing, and monitoring data durability.
 
-> **Nguyên tắc:** Phải quyết định *dữ liệu nào còn cần đọc*, *đọc bằng truy vấn nào*, *trong bao lâu*, *sau khi hết hạn xử lý thế nào* **trước khi** đặt TTL hoặc chạy job xóa.
+> **Principle:** Decide *which data still needs to be read*, *via which queries*, *for how long*, and *what happens after expiry* **before** setting TTLs or scheduling purge jobs.
 
-## 2. Tách sáu khái niệm dễ bị nhầm
+## 2. Separating Six Easily Confused Concepts
 
-| Khái niệm | Mục đích | Có đủ để đọc trạng thái quá khứ không? |
+| Concept | Purpose | Enough to read past states? |
 |---|---|---|
-| **Current state** | Phục vụ hoạt động hiện tại, thường một bản ghi mới nhất cho mỗi thực thể | **Không** nếu cập nhật ghi đè không lưu phiên bản cũ |
-| **History / audit record** | Giữ thay đổi hoặc trạng thái đã xảy ra và ngữ cảnh của chúng | **Có thể**, nếu lưu đủ thông tin, thứ tự, thời gian và quyền truy cập |
-| **Event log** | Lưu sự kiện bất biến theo định danh, phiên bản hoặc offset | **Có thể**, nếu các sự kiện đủ để tái tạo và không có khoảng trống |
-| **Snapshot** | Ghi trạng thái tại một mốc để tăng tốc khôi phục/đọc | Chỉ phản ánh mốc snapshot; muốn đọc giữa các mốc cần delta/event |
-| **Cache / projection** | Tối ưu đọc theo một access pattern; thường có thể tạo lại | Không nên coi là lịch sử có thẩm quyền nếu thiếu hợp đồng bảo toàn |
-| **Backup** | Khôi phục sau mất dữ liệu/sự cố, với RPO/RTO và chính sách lưu bản sao | Thường **không** hỗ trợ tra cứu lịch sử trực tiếp như API sản phẩm |
-| **Archive** | Lưu dữ liệu ít truy cập lâu dài với chi phí thích hợp | Có thể, nếu có catalog, định dạng, chỉ mục, quyền và quy trình truy vấn/khôi phục |
+| **Current state** | Serves active operations, usually one latest record per entity | **No** if updates overwrite without preserving old versions |
+| **History / audit record** | Preserves changes or past states and their context | **Possibly**, if sufficient detail, order, timestamps, and access controls are stored |
+| **Event log** | Stores immutable events by identity, version, or offset | **Possibly**, if events suffice to reconstruct state without gaps |
+| **Snapshot** | Records state at a milestone to speed up recovery or reads | Reflects only the snapshot point; reading in between requires deltas/events |
+| **Cache / projection** | Optimizes reads for one access pattern; usually rebuildable | Should not serve as authoritative history without preservation contracts |
+| **Backup** | Recovers from data loss or disasters with RPO/RTO and copy retention | Usually **does not** support direct product-API historical queries |
+| **Archive** | Stores infrequently accessed data long-term at suitable cost | **Possibly**, if backed by catalogs, formats, indexes, permissions, and query/restore flows |
 
-**Durability** (độ bền) trả lời câu hỏi “sau khi ghi được xác nhận và xảy ra lỗi, dữ liệu được bảo toàn tới mức nào?”. **Retention** (thời gian lưu) trả lời “dữ liệu được phép/phải tồn tại tới khi nào?”. **Historical readability** trả lời “người có quyền có thể tìm và giải thích dữ liệu quá khứ bằng cách nào?”. Ba thuộc tính này liên quan nhưng không đồng nhất.
+**Durability** answers "after a write is acknowledged and a fault happens, to what degree is the data preserved?" **Retention** answers "until when is data permitted or required to exist?" **Historical readability** answers "how can authorized users locate and interpret past data?" The three properties are related yet not identical.
 
-Ví dụ: `UPDATE orders SET status="PAID"` được xác nhận bền vững nhưng ghi đè `PENDING`; thao tác bền vững không tự giữ lại trạng thái `PENDING`. Ngược lại, một log có đủ lịch sử nhưng đã hết thời gian retention vẫn có thể bị xóa theo chính sách.
+For example, `UPDATE orders SET status="PAID"` can be durably acknowledged while overwriting `PENDING`; durable writes do not preserve `PENDING`. Conversely, a log holding full history can still be purged under policy once retention ends.
 
-## 3. Bắt đầu từ hợp đồng retention và truy vấn lịch sử
+## 3. Starting from the Retention Contract and Historical Queries
 
-### 3.1. Chính sách được định nghĩa theo loại dữ liệu
+### 3.1. Policies Defined per Data Category
 
-Một bảng chính sách minh họa cho dịch vụ bán hàng:
+An illustrative policy table for a retail service:
 
-| Loại dữ liệu | Nguồn có thẩm quyền | Dữ liệu online | Đường đọc lịch sử | Khi hết hạn online |
+| Data type | Authoritative source | Online data | Historical read path | When online retention expires |
 |---|---|---|---|---|
-| Hồ sơ đơn hàng hiện hành | MongoDB `orders` | Trong vòng đời đơn, theo nghiệp vụ | Đọc current + revision/event store | Không tự xóa nếu vẫn cần phục vụ nghiệp vụ |
-| Sự kiện thay đổi đơn | Event store có thẩm quyền | Ví dụ 90 ngày để tra cứu nhanh | Archive theo `tenantId, orderId, occurredAt` | Chỉ xóa bản online sau khi xác nhận archive hoàn chỉnh |
-| Cache chi tiết đơn | Redis | Ví dụ TTL 5 phút | **Không dùng cache để trả lịch sử** | Expire và nạp lại từ nguồn khi cần |
-| Sự kiện cảm biến | Cassandra | Ví dụ 30 ngày theo bucket | Archive/sự kiện theo khoảng thời gian | TTL/retention phù hợp và theo dõi tombstone |
-| Quan hệ mua hàng trong graph | Neo4j | Theo mục đích truy vấn, có thể chỉ current | Temporal graph hoặc dữ liệu sự kiện nguồn | Gỡ quan hệ/projection theo chính sách; vẫn tái tạo nếu còn nguồn |
-| Backup | Cơ chế backup độc lập | Theo RPO/RTO và chính sách vận hành | Khôi phục vào môi trường cô lập khi cần | Hết vòng đời backup theo quy trình được kiểm soát |
+| Active order records | MongoDB `orders` | For order lifecycle per business rules | Read current + revision/event store | Do not auto-delete while still needed by business |
+| Order change events | Authoritative event store | e.g., 90 days for fast lookup | Archive by `tenantId, orderId, occurredAt` | Delete online copy only after verifying complete archive |
+| Order detail cache | Redis | e.g., 5-minute TTL | **Never use cache to serve history** | Expire and reload from source when needed |
+| Sensor events | Cassandra | e.g., 30 days by bucket | Time-range archives/events | Suitable TTL/retention while monitoring tombstones |
+| Purchase links in graph | Neo4j | Per query goal, possibly current-only | Temporal graph or source event data | Remove links/projections per policy; rebuildable while source lasts |
+| Backups | Independent backup system | Per RPO/RTO and ops policy | Restore into isolated environment when needed | Age out backups per controlled process |
 
-**Những con số 5 phút, 30 ngày, 90 ngày chỉ là giả định đào tạo**, không phải thời hạn chung được khuyến nghị. Thời gian lưu thực tế phải dựa trên nghiệp vụ, yêu cầu pháp lý/hợp đồng, bảo mật, chi phí, khả năng khôi phục và chính sách xóa được phê duyệt.
+**Numbers like 5 minutes, 30 days, and 90 days are training placeholders**, not universally recommended lifetimes. Real retention durations must reflect business needs, legal/contractual obligations, security, cost, recoverability, and approved deletion policies.
 
-Với dữ liệu cá nhân hoặc đối tượng đang tranh chấp, một yêu cầu xóa thông thường, thời hạn lưu bắt buộc và tình trạng tạm ngừng xóa (*legal hold*) có thể xung đột. Hệ thống phải có chính sách phê duyệt và kiểm soát quyền tương ứng; không tự áp dụng một TTL máy móc cho mọi hồ sơ.
+For personal data or disputed records, normal deletion requests, mandatory retention periods, and deletion freezes (*legal holds*) can conflict. Systems need approval workflows and access controls—never apply one blanket TTL mechanically to all records.
 
-### 3.2. Một hợp đồng lịch sử phải trả lời đủ câu hỏi
+### 3.2. A History Contract Must Answer Sufficient Questions
 
-Giả sử API là `GET /orders/{id}/history?from=...&to=...` hoặc `GET /orders/{id}/as-of?at=...`:
+Suppose the API is `GET /orders/{id}/history?from=...&to=...` or `GET /orders/{id}/as-of?at=...`:
 
-1. **Đối tượng:** chỉ lịch sử của một đơn, của tất cả đơn trong tenant, hay lịch sử quan hệ trên graph?
-2. **Khoảng thời gian:** gần nhất 24 giờ, 90 ngày, hay bất kỳ ngày nào trong 7 năm?
-3. **Độ chính xác:** trạng thái tại thời điểm T cần chính xác theo thời gian nghiệp vụ hay theo thời điểm hệ thống biết thay đổi?
-4. **Thứ tự:** nếu hai sự kiện có cùng timestamp, lấy `sequence` hay `eventId` để phá hòa?
-5. **Độ đầy đủ:** API có chứng minh không thiếu sự kiện do projection chậm, retention đã xóa hoặc ingestion bị lỗi không?
-6. **Độ trễ truy vấn:** người dùng chấp nhận dưới 300 ms hay một tác vụ tìm kiếm archive kéo dài hơn?
-7. **Quyền:** có kiểm tra tenant, vai trò và chính sách truy cập dữ liệu lịch sử không?
-8. **Kết quả khi không còn dữ liệu:** phân biệt không có sự kiện, ngoài cửa sổ retention, đã bị xóa theo yêu cầu và archive chưa khả dụng như thế nào?
+1. **Scope:** only one order's history, all orders in a tenant, or graph relationship history?
+2. **Time span:** last 24 hours, 90 days, or any day across 7 years?
+3. **Time semantics:** should state at time T reflect business effective time or system recording time?
+4. **Ordering:** if two events share the same timestamp, do `sequence` or `eventId` break ties?
+5. **Completeness:** can the API prove no events are missing due to projection lag, retention purging, or ingestion failures?
+6. **Query latency:** do users expect sub-300 ms responses, or is an asynchronous archive search acceptable?
+7. **Authorization:** are tenant, role, and historical data access policies enforced?
+8. **Absent-data responses:** how do you distinguish no events, outside retention window, erased by request, and archive unavailable?
 
-Một endpoint có quyền trả “lịch sử chỉ khả dụng từ ngày X” sẽ đáng tin cậy hơn endpoint im lặng trả danh sách rỗng khiến người dùng tưởng thực thể chưa từng thay đổi.
+An endpoint authorized to report "history is only available from date X onward" is far more trustworthy than silently returning an empty list that misleads users into thinking the entity never changed.
 
-## 4. Chọn đúng loại thời gian và định danh
+## 4. Choosing the Right Time Dimensions and Identifiers
 
-### 4.1. Event time, ingest time và thời gian hết hạn
+### 4.1. Event Time, Ingest Time, and Expiration Time
 
-| Trường | Nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 |---|---|---|
-| `occurredAt` / event time | Khi sự kiện thực sự xảy ra trong nghiệp vụ | Có thể do producer cấp, trễ hoặc bị sửa khi đồng hồ lệch |
-| `recordedAt` / ingest time | Khi nguồn có thẩm quyền ghi nhận sự kiện | Hữu ích để truy vết sự kiện đến muộn và chỉnh sửa |
-| `effectiveFrom` / valid time | Từ thời điểm nào một trạng thái có hiệu lực | Có thể được sửa ngược thời gian khi nhập dữ liệu hiệu chỉnh |
-| `effectiveTo` | Thời điểm kết thúc hiệu lực của một phiên bản | Nên dùng nửa khoảng mở `[from, to)` để tránh trùng ở ranh giới |
-| `expiresAt` | Mốc được phép bắt đầu xóa dữ liệu online | Không chứng minh dữ liệu đã bị xóa vật lý đúng tại thời điểm ấy |
-| `archivedAt` | Khi bản sao archive được ghi thành công theo quy trình | Không chứng minh archive đọc được nếu chưa kiểm tra checksum/catalog |
+| `occurredAt` / event time | When the event actually happened in the domain | May be producer-supplied, delayed, or skewed by clock drift |
+| `recordedAt` / ingest time | When the authoritative source recorded the event | Useful for tracing late arrivals and audit ordering |
+| `effectiveFrom` / valid time | From when a state version takes business effect | Can be backdated when entering corrective data |
+| `effectiveTo` | When a version stops being in effect | Use half-open intervals `[from, to)` to prevent boundary overlaps |
+| `expiresAt` | Timestamp when online data becomes eligible for deletion | Does not prove physical deletion happened at that instant |
+| `archivedAt` | When an archive copy was written per workflow | Does not prove archive readability without checksum/catalog verification |
 
-**Đừng dùng `createdAt` một cách mơ hồ** cho cả ba nhiệm vụ: xếp thứ tự event, tính retention và trả lời “trạng thái đúng ở quá khứ”. Mỗi trường phải có định nghĩa.
+**Do not overload `createdAt` ambiguously** for three different jobs: event ordering, retention calculation, and answering "past valid state." Each field needs an explicit definition.
 
-Ví dụ sự kiện thanh toán được tạo trên điện thoại lúc 10:02, đến server lúc 10:10; nếu chính sách giữ 30 ngày tính từ thời điểm ghi nhận, `expiresAt` phải có cách tính ổn định dựa trên `recordedAt`, không ngẫu nhiên dùng thời gian của điện thoại.
+For example, a payment event occurs on a phone at 10:02 and reaches the server at 10:10; if policy retains data for 30 days from ingestion, compute `expiresAt` consistently from `recordedAt` rather than trusting the phone's clock.
 
-### 4.2. Thời gian nghiệp vụ và thời gian hệ thống: bitemporal
+### 4.2. Business Time vs. System Time: Bitemporal Modeling
 
-Có hai câu hỏi lịch sử khác nhau:
+Two distinct historical questions exist:
 
-- **Valid-time:** “Theo tri thức hiện tại, giá sản phẩm có hiệu lực vào ngày 01/10 là bao nhiêu?”
-- **Transaction/recorded-time:** “Vào ngày 02/10, hệ thống *đã biết và ghi nhận* giá nào?”
+- **Valid-time:** "Under current knowledge, what product price was effective on Oct 1?"
+- **Transaction/recorded-time:** "On Oct 2, what price *had the system known and recorded*?"
 
-Giả sử ngày 05/10 quản trị viên nhập bản sửa có hiệu lực hồi tố từ 01/10. Một truy vấn chỉ lọc `effectiveFrom <= 01/10` có thể trả giá trị đã được sửa hồi tố, còn truy vấn “hệ thống biết gì vào 02/10” phải loại bản ghi chưa được nhập vào thời điểm đó. Khi cần cả hai, mô hình **bitemporal** giữ khoảng hiệu lực nghiệp vụ và khoảng thời gian ghi nhận hệ thống.
+Suppose on Oct 5 an admin enters a correction effective retroactively from Oct 1. Querying solely by `effectiveFrom <= Oct 1` returns the corrected value, whereas answering "what did the system know on Oct 2" must exclude records not yet entered then. When both are needed, **bitemporal** models track both the business validity interval and the system recording interval.
 
-Không cần thiết kế bitemporal phức tạp cho mọi sản phẩm; nhưng trước khi hứa “as-of chính xác”, hãy chốt đang nói đến loại thời gian nào.
+You do not need complex bitemporal modeling for every product; before promising "accurate as-of queries," simply establish which time axis is meant.
 
-### 4.3. UTC, precision và thứ tự có thể tái tạo
+### 4.3. UTC, Precision, and Reproducible Ordering
 
-- API nhận timestamp có offset hoặc chuẩn ISO-8601, chuẩn hóa thành `Instant` ở Java; tránh nhầm `LocalDateTime` không có múi giờ là thời điểm tuyệt đối.
-- Tính bucket Cassandra theo **UTC** hoặc một quy tắc timezone đã thống nhất. Mọi writer và reader phải dùng cùng phép tính.
-- MongoDB BSON Date lưu đến mili giây, trong khi `Instant` có thể chứa nano giây; phải kiểm soát độ chính xác khi lưu/truy vấn.
-- Timestamp có thể trùng. Dùng `(eventTime, sequence)` hoặc `(eventTime, eventId)` với quy tắc sort/cursor nhất quán.
-- Với event log cần thứ tự nghiệp vụ tuyệt đối **trên từng thực thể**, một `aggregateVersion` tăng theo điều kiện cập nhật tại nguồn thường đáng tin hơn timestamp từ các producer độc lập.
+- Accept offset/ISO-8601 timestamps in APIs and normalize to `Instant` in Java; avoid treating timezone-less `LocalDateTime` as an absolute instant.
+- Compute Cassandra buckets in **UTC** or a single agreed timezone rule. Every writer and reader must use identical math.
+- MongoDB BSON Date stores millisecond precision, whereas Java `Instant` holds nanoseconds; control rounding/precision on save and query.
+- Timestamps can collide. Use `(eventTime, sequence)` or `(eventTime, eventId)` with consistent sort and cursor rules.
+- For event logs needing strict per-entity business order, an `aggregateVersion` incremented via conditional source updates is generally more reliable than independent producer clocks.
 
-## 5. Mô hình dữ liệu phục vụ lịch sử: snapshot, revision và event
+## 5. Data Models for History: Snapshots, Revisions, and Events
 
-### 5.1. Chỉ lưu bản hiện tại
+### 5.1. Storing Only Current State
 
 ~~~json
 {
@@ -122,9 +122,9 @@ Không cần thiết kế bitemporal phức tạp cho mọi sản phẩm; nhưng
 }
 ~~~
 
-Mô hình này tối ưu đọc trạng thái hiện tại, nhưng không cho biết trạng thái trước đó, ai thay đổi và vì sao. **Không thể khôi phục một lịch sử chưa từng được ghi lại** từ tài liệu hiện tại.
+This model optimizes current-state reads yet loses prior states, actors, and reasons. **You cannot reconstruct history that was never recorded** from the current document alone.
 
-### 5.2. Revision chứa trạng thái đầy đủ
+### 5.2. Revisions Containing Full State
 
 ~~~json
 {
@@ -140,11 +140,11 @@ Mô hình này tối ưu đọc trạng thái hiện tại, nhưng không cho bi
 }
 ~~~
 
-Mỗi revision là **ảnh trạng thái** bất biến có thứ tự. Đọc `as-of(T)` có thể lấy revision mới nhất có `effectiveAt <= T` nếu hợp đồng quy định lịch sử tuyến tính theo hiệu lực, không có chỉnh sửa hồi tố phức tạp và các revision đã đủ đầy. Cần xử lý timestamp trùng, dữ liệu xóa, quyền và schema version.
+Each revision is an ordered immutable **state snapshot**. `as-of(T)` reads can fetch the latest revision with `effectiveAt <= T` when history is linear without complex retroactive edits and revisions are complete. Handle tie-breaking timestamps, deletes, permissions, and schema versions.
 
-Đánh đổi: mỗi revision chứa trạng thái đầy đủ khiến chi phí lưu tăng. Với thực thể lớn, cân nhắc snapshot định kỳ + event delta.
+Trade-off: storing full state per revision increases storage cost. For large entities, consider periodic snapshots + delta events.
 
-### 5.3. Event log bất biến
+### 5.3. Immutable Event Log
 
 ~~~json
 {
@@ -162,42 +162,42 @@ Mỗi revision là **ảnh trạng thái** bất biến có thứ tự. Đọc `
 }
 ~~~
 
-Event log ghi **điều đã xảy ra** chứ không chỉ giá trị hiện tại. Có thể tái dựng trạng thái bằng cách phát lại theo `aggregateVersion`. Một event phải có ID ổn định để retry/redelivery không tạo hai tác dụng phụ; payload versioned giúp đọc dữ liệu cũ qua các lần thay đổi schema.
+Event logs record **what happened** rather than only current values. State can be reconstructed by replaying along `aggregateVersion`. Each event needs a stable ID so retries/redeliveries do not trigger duplicate side effects; versioned payloads enable reading old data across schema changes.
 
-Không tự coi một tập log kỹ thuật là event log nghiệp vụ: log có thể thiếu mốc thứ tự, không có hợp đồng retention, không chứa đủ dữ liệu, hoặc bị xóa khi xoay vòng.
+Never treat arbitrary technical logs as business event logs: technical logs may lack sequence guarantees, retention contracts, sufficient fields, or rotate away silently.
 
-### 5.4. Snapshot + delta để tránh phát lại vô hạn
+### 5.4. Snapshots + Deltas to Bound Replay
 
 ~~~mermaid
 flowchart LR
     E1["Events v1 ... v99"]
     S["Snapshot v100"]
     E2["Events v101 ... v130"]
-    R["Khôi phục trạng thái v130"]
+    R["Reconstruct state at v130"]
     E1 --> S
     S --> R
     E2 --> R
 ~~~
 
-Để đọc trạng thái ở revision 130:
+To read state at revision 130:
 
-1. Chọn snapshot gần nhất **không vượt quá** revision mục tiêu.
-2. Tải các event có version lớn hơn snapshot và không vượt quá mục tiêu.
-3. Kiểm tra event liên tục, không trùng, không thiếu; áp dụng đúng schema/upcaster.
-4. Kiểm tra checksum hoặc trạng thái đầu ra nếu hệ thống có cơ chế đối chiếu.
+1. Pick the latest snapshot **not exceeding** the target revision.
+2. Load events with versions strictly greater than the snapshot and up to the target.
+3. Verify contiguous events with no duplicates or gaps; apply schema upcasters as needed.
+4. Verify checksums or output invariants if the system provides reconciliation checks.
 
-Nếu snapshot v100 còn nhưng event v101–v105 đã bị xóa, không thể suy ra trạng thái v130 chính xác nếu chúng cần thiết để tái dựng. **Retention của snapshot và delta phải phối hợp**; không TTL sự kiện gốc trước khi tạo đủ snapshot/archive có thể đọc được.
+If snapshot v100 survives yet events v101–v105 were deleted, you cannot accurately derive v130 if those deltas are required. **Snapshot and delta retention must be coordinated**; never TTL away source events before durable, readable snapshots or archives exist.
 
-## 6. Kiến trúc hot–warm–cold cho lịch sử
+## 6. Hot–Warm–Cold Architecture for History
 
 ~~~mermaid
 flowchart TB
     API["Java API / authorized history query"]
-    C["Hot: current state + recent events\nMongoDB / Cassandra / cache Redis"]
-    W["Warm: partitions / collections\nđọc lịch sử thường xuyên"]
+    C["Hot: current state + recent events\nMongoDB / Cassandra / Redis cache"]
+    W["Warm: partitions / collections\nfrequent historical reads"]
     A["Cold archive: object storage / file store\nmanifest, schema, checksum, encryption"]
     L["Catalog: tenant, entity, time range,\narchive location, retention class"]
-    J["Retention + archive worker\nidempotent, có checkpoint"]
+    J["Retention + archive worker\nidempotent, checkpointed"]
     R["Historical reader / restore job"]
     API -->|"current & recent"| C
     API -->|"history window"| W
@@ -210,11 +210,11 @@ flowchart TB
     W -->|"eligible batches"| J
 ~~~
 
-**Hot** phục vụ thao tác thường xuyên với latency thấp. **Warm** ưu tiên truy vấn lịch sử qua index/partition. **Cold** giảm chi phí lưu trữ, thường cần khôi phục hoặc đọc theo lô và có thể có độ trễ cao.
+**Hot** serves frequent low-latency operations. **Warm** targets indexed/partitioned historical queries. **Cold** lowers storage cost, typically using batch reads or restores with higher latency.
 
-Lớp cold chỉ hữu ích nếu có **catalog/manifest và quy trình truy xuất**. Lưu một file không đặt tên nhất quán theo tenant/khoảng thời gian rồi xóa nguồn online khiến dữ liệu dù còn tồn tại vẫn không tra cứu được.
+The cold tier is usable only with a **catalog/manifest and retrieval workflow**. Writing files without consistent naming by tenant/time range and then purging online sources leaves data practically unqueryable even though bytes remain.
 
-Một manifest ví dụ:
+Example manifest:
 
 ~~~json
 {
@@ -232,16 +232,16 @@ Một manifest ví dụ:
 }
 ~~~
 
-Đây là **cấu trúc khái niệm**, không phải một API chuẩn của MongoDB/Cassandra/Redis/Neo4j. Địa chỉ archive và khóa mã hóa phải được quản lý an toàn, không phơi bày trực tiếp cho client.
+This is a **conceptual structure**, not a built-in MongoDB/Cassandra/Redis/Neo4j API. Keep archive paths and encryption keys secure; never expose raw locations directly to clients.
 
-## 7. MongoDB: giữ revision và sử dụng TTL đúng mục đích
+## 7. MongoDB: Keeping Revisions and Using TTL Appropriately
 
-### 7.1. Collection riêng cho lịch sử
+### 7.1. Dedicated Collection for History
 
-Để đọc từng phiên bản của đơn hàng, có thể tách:
+To read individual order versions, separate:
 
 ~~~javascript
-// orders: trạng thái hiện tại, một document mỗi đơn
+// orders: current state, one document per order
 {
   _id: "O-108",
   tenantId: "TENANT-A",
@@ -249,7 +249,7 @@ Một manifest ví dụ:
   version: 8
 }
 
-// order_revisions: mỗi phiên bản là một document
+// order_revisions: each version is a document
 {
   tenantId: "TENANT-A",
   orderId: "O-108",
@@ -261,7 +261,7 @@ Một manifest ví dụ:
 }
 ~~~
 
-Tạo index theo truy vấn chính:
+Create indexes matching primary queries:
 
 ~~~javascript
 db.order_revisions.createIndex(
@@ -274,7 +274,7 @@ db.order_revisions.createIndex(
 );
 ~~~
 
-Với nghiệp vụ **không chỉnh sửa hiệu lực hồi tố**, trạng thái `as-of` có thể được đọc:
+For domains **without retroactive effective-date edits**, `as-of` state can be queried:
 
 ~~~javascript
 db.order_revisions.find({
@@ -284,13 +284,13 @@ db.order_revisions.find({
 }).sort({ effectiveAt: -1, revision: -1 }).limit(1);
 ~~~
 
-Nếu cần câu hỏi “đến 10:00 hệ thống đã biết bản nào”, bổ sung `recordedAt` và quy tắc bitemporal; truy vấn chỉ theo `effectiveAt` chưa đủ để loại bản sửa được ghi vào ngày hôm sau.
+To answer "which version did the system know by 10:00?", include `recordedAt` and bitemporal rules; querying `effectiveAt` alone will not exclude corrections recorded the next day.
 
-**Mỗi revision phải có nguồn gốc bảo đảm đầy đủ.** Nếu current và revision được ghi bằng hai lệnh độc lập, có thể current cập nhật thành công nhưng revision thất bại. Khi buộc cả hai cùng tồn tại, dùng transaction MongoDB trên triển khai hỗ trợ, hoặc transactional outbox và consumer có cơ chế idempotent, giám sát khoảng trống. Mô hình read-as-of cần xác định xử lý revision đến trễ.
+**Every revision must have complete provenance.** Writing current state and revisions as two independent commands risks updating current while failing to write the revision. When both must coexist, use a MongoDB transaction on supporting deployments, or a transactional outbox with idempotent consumers and gap monitoring. Read-as-of models must also define how late revisions are handled.
 
-### 7.2. TTL index chỉ giải quyết hết hạn online
+### 7.2. TTL Index Handles Online Expiry Only
 
-MongoDB hỗ trợ TTL index cho trường ngày. Ví dụ xóa các revision khi đã đến `expiresAt`:
+MongoDB supports TTL indexes on date fields. For instance, deleting revisions once `expiresAt` passes:
 
 ~~~javascript
 db.order_revisions.createIndex(
@@ -299,13 +299,13 @@ db.order_revisions.createIndex(
 );
 ~~~
 
-Ý nghĩa: các document có `expiresAt` kiểu ngày hợp lệ sẽ **đủ điều kiện xóa** khi thời điểm đến. Quá trình xóa TTL chạy nền và không bảo đảm xóa chính xác tại mili giây đó. TTL index ở MongoDB thông thường được đặt trên một trường thời gian; không trông đợi một compound index tùy ý có hiệu lực TTL. Cần kiểm tra hành vi của time-series collections, partial TTL và giới hạn theo phiên bản nếu sử dụng.
+Meaning: documents with a valid date `expiresAt` become **eligible for deletion** once that time arrives. TTL deletion runs in the background without guaranteeing removal at the exact millisecond. Standard MongoDB TTL indexes sit on a single date field; do not expect arbitrary compound indexes to enforce TTL. Verify behavior for time-series collections, partial TTLs, and version limits if used.
 
-**Không tạo TTL trước khi chứng minh lịch sử đã được bảo toàn.** Nếu yêu cầu giữ lịch sử 3 năm nhưng online chỉ 90 ngày, TTL 90 ngày trên collection duy nhất sẽ xóa nguồn truy vấn lịch sử sau 90 ngày trừ khi đã có archive/nguồn khác.
+**Never enable TTL before proving history is preserved.** If policy requires 3 years of history while online keeps 90 days, a 90-day TTL on the sole collection destroys historical queries after 90 days unless archives or another source exist.
 
-TTL cũng không phải bảo đảm “xóa sạch khỏi mọi backup, replica, snapshot, log và archive”. Với yêu cầu xóa dữ liệu, cần quản lý **toàn bộ vòng đời bản sao**.
+TTL also never guarantees "wiped from every backup, replica, snapshot, log, and archive." Erasure requirements must govern **the entire copy lifecycle**.
 
-### 7.3. Java: đọc bản trạng thái gần nhất trước một thời điểm
+### 7.3. Java: Reading Latest State Prior to a Point in Time
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -344,38 +344,38 @@ public final class MongoOrderHistoryReader {
 }
 ~~~
 
-`authenticatedTenantId` phải xuất phát từ ngữ cảnh đã xác thực; method cũng cần giới hạn khoảng thời gian truy vấn, kiểm tra quyền đọc lịch sử và áp chính sách retention. Trả `Optional.empty()` không tự nói rõ **không có revision** hay **revision đã được archive/xóa**: service nên tra catalog/retention metadata và trả phản hồi phù hợp.
+`authenticatedTenantId` must derive from an authenticated context; the method should also bound query time ranges, enforce historical read permissions, and honor retention rules. Returning `Optional.empty()` does not distinguish **no revision existed** from **revision archived or purged**: the service should inspect catalog/retention metadata and respond accurately.
 
-Khi có rất nhiều revision trong cùng một thực thể, kiểm tra kích thước document, cardinality, shard key, hướng index, pagination và benchmark `explain`. Đừng nhúng một mảng `history[]` tăng vô hạn trong document hiện tại.
+When an entity accumulates many revisions, watch document sizes, cardinality, shard keys, index direction, pagination, and `explain` plans. Never embed an unbounded `history[]` array inside the current-state document.
 
-## 8. Redis: TTL cho cache, không phải kho lịch sử bền vững mặc định
+## 8. Redis: TTL Is for Caches, Not a Default Durable History Store
 
-### 8.1. Key TTL khác với thời gian lưu từng phần tử
+### 8.1. Key TTL vs. Per-Element Retention
 
-Với cache theo đơn:
+For per-order caching:
 
 ~~~text
 SET order:O-108 "<serialized current state>" EX 300
 ~~~
 
-Lệnh này đặt thời hạn **toàn bộ key** là 300 giây; nó không ghi lại các trạng thái cũ trước khi value bị ghi đè. Mỗi lần cập nhật bằng `SET` không thể tự truy vấn trạng thái trước đó. Khi key hết hạn, API cần nạp lại từ nguồn có thẩm quyền hoặc trả cache miss theo thiết kế.
+This assigns a 300-second expiry to **the whole key**; it does not retain prior states when values are overwritten. Overwriting with `SET` leaves prior states unqueryable. Once expired, the API reloads from the authoritative source or handles a cache miss per design.
 
-Đối với Redis Sorted Set giữ sự kiện gần đây:
+For a Redis Sorted Set holding recent events:
 
 ~~~text
 ZADD recent-events:tenant-A:order-O-108 1795946400000 evt-8f04
 ZADD recent-events:tenant-A:order-O-108 1795946460000 evt-8f05
 ~~~
 
-Score trong ví dụ được định nghĩa là **epoch milliseconds** của event; member là event ID, còn payload nằm ở nguồn khác. `EXPIRE` cho Sorted Set sẽ hết hạn **cả key**. Nếu muốn giữ cửa sổ trượt 7 ngày, phải xóa **những member quá cũ** theo score bằng thao tác như `ZREMRANGEBYSCORE` hoặc thiết kế bucket theo ngày rồi cho bucket hết hạn. Phải có cơ chế dọn định kỳ và giới hạn kích thước.
+Here scores are **epoch milliseconds** of events; members are event IDs while payloads live elsewhere. `EXPIRE` on the Sorted Set expires **the whole key**. To keep a sliding 7-day window, trim **expired members** by score via `ZREMRANGEBYSCORE`, or design daily buckets and expire whole buckets. Enforce periodic cleanup and size caps.
 
-Redis Streams cũng có trimming theo số entry hoặc stream ID; trimming không tự thay thế archive và **không bảo đảm lưu mọi event mãi mãi**. ID của stream và thời gian nghiệp vụ cần được phân biệt, nhất là khi có sự kiện đến muộn.
+Redis Streams also support trimming by count or stream ID; trimming does not replace archiving and **does not guarantee keeping every event forever**. Distinguish stream IDs from business event timestamps, particularly for late arrivals.
 
-### 8.2. Redis không nên tự quyết định lịch sử theo nghiệp vụ quan trọng
+### 8.2. Redis Should Not Govern Critical Business History Alone
 
-Redis có tùy chọn persistence và replication khác nhau theo cấu hình, nhưng dữ liệu cache hoặc bộ nhớ được thiết kế để evict/expire có thể mất khi hết TTL, eviction hoặc failover. Một hệ phải đọc lịch sử thanh toán nhiều năm không nên chỉ giữ lịch sử trong một Redis List có giới hạn.
+Redis offers various persistence and replication options, yet caches or memory-bounded deployments can lose keys on TTL expiry, eviction, or failover. A system required to query years of payment history should not hold history solely inside a capped Redis List.
 
-Với Java, dùng `JedisPool` hoặc Lettuce client dùng chung theo quy tắc an toàn luồng; mỗi yêu cầu lấy dữ liệu từ nguồn phù hợp. Ví dụ một cache có **hợp đồng rõ rằng dữ liệu cũ là không có thẩm quyền**:
+In Java, use shared thread-safe `JedisPool` or Lettuce clients, fetching authoritative history from appropriate stores. Example cache with an **explicit contract that cached state is non-authoritative**:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -397,15 +397,15 @@ public final class CurrentStateCache {
 }
 ~~~
 
-Ví dụ `tenantId`/`orderId` đã được validate và escape theo quy tắc namespace; production cần cấu hình TLS/credentials và giới hạn kích thước cache. `cacheCurrent` phục vụ current state, **không** được gọi là API giữ lịch sử. Khi có các cập nhật tới cache từ nhiều request, còn phải kiểm tra version để tránh loader cũ ghi đè bản mới.
+This assumes `tenantId`/`orderId` are validated and escaped per namespace rules; production requires TLS/credentials and cache size bounds. `cacheCurrent` serves current state and **must not** be treated as a historical retention API. When concurrent requests update cache, also check versions to prevent stale loaders from overwriting newer state.
 
-## 9. Cassandra: bucket thời gian, TTL và tombstones
+## 9. Cassandra: Time Buckets, TTL, and Tombstones
 
-### 9.1. Tránh partition chứa toàn bộ lịch sử của thực thể
+### 9.1. Avoid Partitions Holding an Entity's Entire History
 
-Một bảng Cassandra có khóa partition chỉ là `(tenantId, deviceId)` có thể tích lũy hàng triệu sự kiện. `SELECT ... LIMIT 50` giới hạn hàng trả về nhưng **không giới hạn kích thước partition**, gây khó khăn khi đọc, compaction và repair.
+A Cassandra table with partition key `(tenantId, deviceId)` alone can accumulate millions of events. `SELECT ... LIMIT 50` caps returned rows yet **does not bound partition size**, hurting reads, compaction, and repairs.
 
-Để giữ lịch sử online một khoảng có kiểm soát, chia theo ngày:
+To bound online history cleanly, bucket by day:
 
 ~~~sql
 CREATE TABLE device_events_by_day (
@@ -425,9 +425,9 @@ CREATE TABLE device_events_by_day (
 );
 ~~~
 
-`bucket_day` phải được **tính ở ứng dụng từ event_time theo UTC** hoặc theo định nghĩa ingest time đã thống nhất. Với thiết bị quá nóng, một bucket ngày vẫn có thể lớn; có thể đổi sang giờ hoặc thêm shard, nhưng đọc nhiều shard sẽ phải merge kết quả.
+`bucket_day` must be **computed in the application from `event_time` in UTC** or an agreed ingest-time rule. For ultra-hot devices, daily buckets may still grow too large; switch to hourly buckets or add shard suffixes, noting cross-shard reads must merge results.
 
-Để tra cứu trong ngày đã chọn:
+Querying within a selected day:
 
 ~~~sql
 SELECT event_time, event_id, event_type, payload
@@ -440,11 +440,11 @@ WHERE tenant_id = ?
 LIMIT 100;
 ~~~
 
-Phạm vi thời gian dùng nửa khoảng mở `[from, to)` để không trùng sự kiện ở ranh giới hai lần truy vấn. Truy vấn qua nhiều ngày phải đi qua các bucket liên quan rồi **merge theo (event_time DESC, event_id DESC)**. `LIMIT 100` chỉ áp dụng cho một truy vấn, không phải giới hạn toàn cục trên nhiều bucket.
+The range uses a half-open interval `[from, to)` so events at boundaries are never duplicated across consecutive queries. Multi-day queries must read the spanned buckets and **merge by `(event_time DESC, event_id DESC)`**. `LIMIT 100` applies per query, not globally across multiple buckets.
 
-### 9.2. TTL chỉ giữ dữ liệu sống trong cửa sổ online
+### 9.2. TTL Keeps Data Live Only Within the Online Window
 
-Cassandra có thể đặt TTL khi ghi:
+Cassandra allows write-time TTL:
 
 ~~~sql
 INSERT INTO device_events_by_day (
@@ -454,23 +454,23 @@ INSERT INTO device_events_by_day (
 USING TTL ?;
 ~~~
 
-TTL ở Cassandra được tính theo **thời điểm ghi**, không tự bằng “30 ngày kể từ event_time” nếu sự kiện đến muộn. Nếu chính sách là hết hạn theo ngày sự kiện, ứng dụng phải tính TTL còn lại theo mốc expiry đã định và quyết định xử lý event đã quá hạn. Cần kiểm tra cả giới hạn TTL và độ chính xác theo phiên bản/triển khai.
+Cassandra TTL runs from **write time**, not automatically "30 days after `event_time`" if an event arrives late. If policy anchors expiry to event date, the app must compute remaining TTL against the target expiry and decide how to handle already-expired arrivals. Check TTL limits and precision for your version/deployment.
 
-Khi TTL hết hạn, các cell/row trở nên không còn hợp lệ để đọc; dữ liệu có thể tạo **tombstones** và chưa được loại khỏi SSTable cho đến khi compaction đủ điều kiện. Không nên suy luận “TTL đã hết nên disk đã giảm ngay” hoặc “đã xóa vật lý an toàn trên toàn replica”.
+Once TTL expires, cells/rows cease to be valid for reads; data can create **tombstones** and persist in SSTables until compaction permits cleanup. Never infer "TTL expired so disk shrank immediately" or "physically erased safely across all replicas."
 
-### 9.3. TWCS, compaction, repair và dữ liệu đến trễ
+### 9.3. TWCS, Compaction, Repair, and Late Arrivals
 
-Với dữ liệu time-series có TTL và ghi chủ yếu theo thời gian, **TimeWindowCompactionStrategy (TWCS)** có thể giúp gom SSTable theo cửa sổ thời gian để quản lý dữ liệu hết hạn hiệu quả hơn khi workload phù hợp. Tuy nhiên:
+For TTL-governed time-series written largely in chronological order, **TimeWindowCompactionStrategy (TWCS)** can group SSTables by time windows to drop expired data more efficiently when workloads fit. However:
 
-- TWCS dùng **thời gian ghi/compaction** theo cơ chế của Cassandra, không tự tái phân nhóm theo `event_time` do nghiệp vụ cấp.
-- Dữ liệu đến muộn hoặc cập nhật lại partition cũ có thể làm SSTable/cửa sổ chứa dữ liệu nhiều độ tuổi, ảnh hưởng khả năng loại bỏ các file đã hết hạn.
-- `gc_grace_seconds`, repair, tombstone và chiến lược xóa phải được thiết kế đồng bộ để giảm nguy cơ dữ liệu bị “hồi sinh” trên replica trong các kịch bản thất bại.
-- Không giảm `gc_grace_seconds` về 0 chỉ để dọn dữ liệu nhanh khi chưa hiểu các điều kiện vận hành/repair và cơ chế xóa.
-- TTL quá nhiều trên hot partition có thể làm truy vấn và compaction nặng; đo tombstone warnings, read latency, partition size và disk usage.
+- TWCS uses **write/compaction timestamps** per Cassandra mechanics, not automatically regrouping by business `event_time`.
+- Late-arriving data or updates to older partitions mix data ages across windows/SSTables, impeding clean file drops.
+- `gc_grace_seconds`, repairs, tombstones, and deletion strategies must align to minimize "resurrection" risks on replicas under failures.
+- Never drop `gc_grace_seconds` to 0 solely to purge faster without understanding operational/repair preconditions and deletion mechanics.
+- Heavy TTL churn in hot partitions stresses queries and compaction; monitor tombstone warnings, read latency, partition sizes, and disk usage.
 
-Ví dụ cấu hình TWCS là một phần của **thiết kế bảng và vận hành**, không phải một lời hứa tự động rằng mọi dữ liệu có TTL sẽ bị xóa vật lý vào đúng thời điểm hết hạn. Cần benchmark với tỷ lệ late arrivals, kích thước bucket, TTL và lịch repair thực tế.
+Configuring TWCS is part of **table design and operations**, not an automatic promise that TTL data vanishes physically at exact deadlines. Benchmark with realistic late-arrival rates, bucket sizes, TTLs, and repair schedules.
 
-### 9.4. Java Driver: bind partition và khoảng thời gian
+### 9.4. Java Driver: Binding Partition and Time Range
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -520,30 +520,30 @@ public final class DeviceHistoryReader {
 }
 ~~~
 
-Đây là ví dụ **một partition trong một ngày**. Ứng dụng thực cần kiểm soát quyền thiết bị, thời hạn online, page size, số truy vấn song song, timeout và phân trang; không trả toàn bộ lịch sử vô giới hạn qua API. Với khoảng `toExclusive` là ranh giới đúng 00:00 UTC ngày hôm sau, nửa khoảng mở có thể bao phủ chính xác một bucket ngày; phép kiểm tra ở ví dụ minh họa cũng cần thống nhất với precision timestamp thực tế.
+This covers **one partition within a single day**. Production code must verify device authorization, online retention limits, page sizes, parallel query limits, timeouts, and pagination—never return unbounded history via an API. When `toExclusive` sits at exact 00:00 UTC next day, the half-open interval spans one day bucket cleanly; boundary checks in real code must also match timestamp precision.
 
-**Cần chú ý:** `ResultSet` do driver cung cấp có thể fetch thêm trang; không nên chuyển nó thành danh sách hàng triệu sự kiện mà không có giới hạn. API cần cursor/checkpoint do service quản lý, cùng hạn mức số bucket phải duyệt.
+**Note:** Driver `ResultSet` fetches subsequent pages automatically; avoid materializing millions of events into an unbounded list. APIs need service-managed cursors/checkpoints plus caps on how many buckets may be scanned.
 
-### 9.5. Hết TTL thì đọc lịch sử từ đâu?
+### 9.5. Where Is History Read After TTL Expires?
 
-Nếu yêu cầu truy vấn sau 30 ngày, Cassandra online TTL 30 ngày **không đủ**. Phải có sự kiện được chuyển sang archive hoặc kho history khác trước khi hết hạn, với khả năng định tuyến truy vấn theo khoảng ngày.
+If queries require history beyond 30 days, a 30-day online Cassandra TTL **is insufficient**. Events must be shipped to an archive or secondary history store prior to expiry, with query routing across date ranges.
 
-Với event đến muộn, archive worker phải có **cửa sổ chờ** hoặc quy tắc cập nhật delta archive, nếu không có thể chốt archive của tháng 9 rồi bỏ sót một event tháng 9 đến vào tháng 10.
+For late arrivals, archive workers need a **grace window** or delta-archive update rules; otherwise September's archive gets sealed and a September event arriving in October goes missing.
 
-## 10. Neo4j: giữ lịch sử quan hệ, không chỉ quan hệ hiện hành
+## 10. Neo4j: Retaining Relationship History, Not Just Active Edges
 
-### 10.1. Xóa và tạo lại cạnh làm mất thông tin quá khứ
+### 10.1. Deleting and Recreating Edges Loses Past Information
 
-Giả sử graph có:
+Suppose the graph contains:
 
 ~~~cypher
 MATCH (u:User {id: "U-19"})-[r:MEMBER_OF]->(g:Group {id: "G-2"})
 DELETE r;
 ~~~
 
-Sau khi xóa, một query graph thông thường không còn biết **người dùng đã từng là thành viên**. Neo4j không tự động biến mọi node/relationship update thành một kho lịch sử nghiệp vụ có thể truy vấn `as-of`.
+After deletion, ordinary graph queries no longer know **the user used to be a member**. Neo4j does not automatically turn node/relationship mutations into an `as-of`-queryable business history store.
 
-Nếu cần tra cứu lịch sử quyền thành viên, có thể dùng **versioned relationship**:
+When membership history is required, use **versioned relationships** (via intermediate state nodes):
 
 ~~~text
 (:User {id:"U-19"})
@@ -556,9 +556,9 @@ Nếu cần tra cứu lịch sử quyền thành viên, có thể dùng **versio
 })
 ~~~
 
-Hoặc dùng một node sự kiện `MembershipGranted`/`MembershipRevoked` bất biến và dựng projection theo hiệu lực. Mô hình nào phù hợp phụ thuộc truy vấn cần trả quan hệ tại thời điểm T, lịch sử thay đổi hay cả hai.
+Or model immutable `MembershipGranted`/`MembershipRevoked` event nodes and build validity projections. Which model fits depends on whether queries ask for relationships at time T, change history, or both.
 
-### 10.2. Query as-of theo khoảng hiệu lực
+### 10.2. As-Of Query Using Validity Intervals
 
 ~~~cypher
 MATCH (u:User {tenantId: $tenantId, id: $userId})
@@ -571,158 +571,158 @@ ORDER BY m.validFrom DESC
 LIMIT 1;
 ~~~
 
-Query dựa trên **nửa khoảng mở `[validFrom, validTo)`**. Phải bảo vệ invariant “cùng một người, cùng nhóm, tại một thời điểm chỉ có một phiên bản vai trò có hiệu lực” bằng thiết kế transaction/điều kiện ghi có thẩm quyền. Chỉ tạo index trên `validFrom` **không tự ngăn các khoảng chồng nhau**.
+The query relies on a **half-open interval `[validFrom, validTo)`**. Enforce the invariant "at most one effective role version per user and group at any point in time" via authoritative transactions/write guards. Indexing `validFrom` alone **does not prevent overlapping intervals**.
 
-Để mở rộng, có thể lưu `tenantId, userId, groupId` ngay trên version node, tạo index phù hợp truy vấn và kiểm tra bằng `PROFILE`. Với supernode có hàng triệu quan hệ, không duyệt toàn graph rồi lọc ở Java; đẩy điều kiện thời gian/định danh vào Cypher và xây đường truy vấn phù hợp.
+To scale, denormalize `tenantId, userId, groupId` onto the version node, index to match queries, and inspect plans with `PROFILE`. For supernodes with millions of edges, never fetch the neighborhood and filter in Java; push time and identity filters into Cypher with selective entry paths.
 
-### 10.3. Retention và xóa quyền trong graph
+### 10.3. Retention and Removing Permissions in Graphs
 
-Phân biệt yêu cầu:
+Distinguish requirements:
 
-- **Ẩn trạng thái hiện hành:** kết thúc quan hệ bằng `validTo` hoặc thay projection hiện tại.
-- **Giữ nhật ký lịch sử quyền:** chỉ người có quyền audit mới xem được và chỉ trong retention được phê duyệt.
-- **Xóa dữ liệu sau khi hết hạn:** cần xóa version node/relationship và projection liên quan theo batch, có idempotency, checkpoint và đối soát.
+- **Hide current state:** close the relationship via `validTo` or update the current projection.
+- **Keep permission history logs:** accessible only to authorized auditors within approved retention.
+- **Delete data upon expiry:** purge expired version nodes/edges and projections in batches with idempotency, checkpoints, and reconciliation.
 
-Không coi graph là nơi lưu lịch sử vĩnh viễn chỉ vì traversal thuận tiện. Nếu nguồn event đã hết hạn hoặc bị xóa, graph projection còn lại có thể trở thành một bản sao dữ liệu không còn được phép giữ.
+Never treat a graph as permanent history storage merely because traversal is convenient. Once source events expire or get deleted, lingering graph projections can become unauthorized retained copies.
 
-## 11. Archive an toàn: copy → verify → expose → delete
+## 11. Safe Archiving: Copy -> Verify -> Expose -> Delete
 
-Một pipeline đúng không được xóa nguồn ngay sau khi upload bắt đầu:
+A sound pipeline never deletes source data as soon as an upload starts:
 
 ~~~mermaid
 flowchart TD
-    A["Chọn bucket/partition đủ điều kiện\nretention + legal-hold checks"]
-    B["Xuất dữ liệu theo batch\ncó checkpoint"]
-    C["Ghi archive tạm thời\nvà manifest"]
-    D["Kiểm tra record count,\nchecksum, schema, thử đọc mẫu"]
-    E{"Đã xác minh đầy đủ?"}
-    F["Công bố catalog / archive READY"]
-    G["Cho phép truy vấn lịch sử từ archive"]
-    H["Xóa online theo policy\nvà xác nhận tiến độ"]
-    I["Giữ online / retry idempotent\nkhông xóa dữ liệu nguồn"]
+    A["Select eligible buckets/partitions\nretention + legal-hold checks"]
+    B["Export data in batches\nwith checkpoints"]
+    C["Write staging archive\nand manifest"]
+    D["Verify record count,\nchecksum, schema, sample reads"]
+    E{"Fully verified?"}
+    F["Publish catalog / archive READY"]
+    G["Enable historical queries from archive"]
+    H["Delete online per policy\nand confirm progress"]
+    I["Keep online / idempotent retry\ndo not delete source data"]
     A --> B --> C --> D --> E
-    E -->|"Có"| F --> G --> H
-    E -->|"Không"| I --> B
+    E -->|"Yes"| F --> G --> H
+    E -->|"No"| I --> B
 ~~~
 
-### 11.1. Quy trình chi tiết
+### 11.1. Detailed Pipeline Steps
 
-1. **Chọn đơn vị archive có ranh giới rõ:** bucket tháng/ngày hoặc partition đã đóng theo hợp đồng dữ liệu đến muộn. Không dùng “mọi dữ liệu cũ hơn now” mà thiếu mốc checkpoint ổn định.
-2. **Đọc nguồn với snapshot/độ nhất quán phù hợp:** tránh một export bỏ sót dữ liệu đang thay đổi giữa các trang; nếu nguồn tiếp tục ghi, cần high-watermark hoặc cơ chế delta.
-3. **Ghi file và manifest có định danh idempotent:** retry cùng batch không tạo hai bản archive mâu thuẫn; ghi vào đường dẫn tạm trước khi publish.
-4. **Verify:** kiểm tra số record, checksum trên dữ liệu lưu, schema version, tính giải mã, sample lookup và quyền truy cập.
-5. **Publish catalog có điều kiện:** chỉ trạng thái `READY` mới cho phép API chuyển đường đọc. Thao tác cập nhật catalog cần có quy tắc chống ghi đè version.
-6. **Grace period rồi xóa online:** bảo đảm mọi reader đã chuyển sang archive hoặc đã có chính sách fallback.
-7. **Đối soát định kỳ:** phát hiện bucket bị thiếu, dữ liệu archive hỏng, khóa giải mã không còn, event đến muộn và manifest không khớp.
+1. **Choose clear archive units:** closed daily/monthly buckets or partitions past the late-arrival contract. Avoid vague "everything older than now" without stable checkpoint anchors.
+2. **Read source with consistent snapshots/boundaries:** avoid exports missing records shifting between pages; if writes continue, use high-watermarks or delta passes.
+3. **Write files and manifests with idempotent IDs:** retrying a batch must not create conflicting duplicate archives; write to staging paths prior to publishing.
+4. **Verify:** check record counts, stored data checksums, schema version, decryptability, sample lookups, and access controls.
+5. **Conditionally publish catalog:** only `READY` status routes API reads to archive. Guard catalog updates against version overwrites.
+6. **Grace period before online delete:** ensure readers have switched to archive or fallback paths exist.
+7. **Periodic reconciliation:** detect missing buckets, corrupted archives, revoked decryption keys, late arrivals, and manifest mismatches.
 
-Đừng giả định việc xuất thành công ra một file đã bảo đảm dữ liệu đọc được năm năm sau. Phải quản lý **định dạng, version schema/upcaster, khóa mã hóa, quyền, catalog và bài kiểm thử khôi phục định kỳ**.
+Never assume successfully exporting a file guarantees readability five years later. Maintain **formats, schema versions/upcasters, encryption keys, permissions, catalogs, and periodic restore tests**.
 
-### 11.2. Đường đọc thống nhất qua hot và cold
+### 11.2. Unified Read Path Across Hot and Cold
 
-Một history API có thể phân luồng theo retention boundary:
+A history API can route across retention boundaries:
 
 ~~~text
 GET /devices/D-19/events?from=2026-08-01&to=2026-11-01
 
-1. Validate tenant, device, range và số ngày tối đa.
-2. Tách range thành:
-   - Khoảng còn online: Cassandra hoặc MongoDB history.
-   - Khoảng đã archive: catalog + batch/object reader.
-3. Đọc từng nguồn với cursor/page size.
-4. Merge theo (eventTime, eventId), deduplicate theo eventId nếu có vùng giao.
-5. Trả trang kết quả và cursor có version/catalog boundary ổn định.
-6. Nếu archive chưa READY hoặc có khoảng trống, trả lỗi/partial status
-   theo hợp đồng; không âm thầm trả danh sách thiếu.
+1. Validate tenant, device, range, and max span.
+2. Split range into:
+   - Online portion: Cassandra or MongoDB history.
+   - Archived portion: catalog + batch/object reader.
+3. Query each tier with cursor/page size.
+4. Merge by (eventTime, eventId), deduplicate by eventId across overlaps.
+5. Return page and cursor carrying stable version/catalog boundaries.
+6. If archive is not READY or gaps exist, return error/partial status
+   per contract; never silently return incomplete lists.
 ~~~
 
-Cursor cần chứa đủ ngữ cảnh (phạm vi, vị trí nguồn, thứ tự, version catalog) và được ký/xác thực nếu đưa cho client. Không expose đường dẫn archive nội bộ hoặc cho người dùng lựa chọn tùy ý tenant khác.
+Cursors must encode full context (range, source position, ordering, catalog version) and be signed/validated if returned to clients. Never expose internal archive paths or let callers query arbitrary tenants.
 
-## 12. Độ bền, backup và disaster recovery khác với truy vấn as-of
+## 12. Durability, Backups, and Disaster Recovery Differ from As-Of Queries
 
-**RPO (Recovery Point Objective)** chỉ lượng dữ liệu có thể mất tối đa chấp nhận khi khôi phục; **RTO (Recovery Time Objective)** chỉ thời gian khôi phục mục tiêu. Cả hai cần được kiểm thử, không tự suy ra từ việc “database có replication”.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss upon recovery; **RTO (Recovery Time Objective)** is target recovery duration. Both must be tested, never assumed from "the database uses replication."
 
-| Kỹ thuật | Chủ yếu giải quyết | Không tự giải quyết |
+| Technique | Primarily solves | Does not solve by itself |
 |---|---|---|
-| Replication | Khả dụng/chịu lỗi theo mô hình và cấu hình | Lỗi xóa nhầm có thể nhân sang replica; không tự lưu version nghiệp vụ |
-| Snapshot/backup | Khôi phục khi hỏng/mất dữ liệu | API tìm trạng thái tại bất kỳ thời điểm T; quyền truy cập lịch sử |
-| Point-in-time recovery | Khôi phục về một mốc được hỗ trợ trong retention backup/log | Tra cứu nhanh nhiều mốc đồng thời; tái hiện ngữ nghĩa nghiệp vụ |
-| Event/revision store | Đọc/tái dựng quá khứ theo hợp đồng | RPO/RTO của toàn hệ nếu bản thân store không được bảo vệ |
-| Archive đã kiểm chứng | Retention dài hạn và đường truy xuất ít nóng | Query latency như database online; mã hóa/quyền tự động đúng |
+| Replication | Availability/fault tolerance per model and config | Accidental deletes propagate to replicas; does not keep business versions |
+| Snapshot/backup | Recovery after data corruption or loss | API looking up arbitrary past time T; historical access controls |
+| Point-in-time recovery | Recovering to a supported timestamp in log retention | Fast interactive multi-point queries; business semantics reconstruction |
+| Event/revision store | Querying/rebuilding past state per contract | System-wide RPO/RTO if the store itself lacks protection |
+| Verified archive | Long-term retention and cold retrieval paths | Online-DB query latency; automatic encryption/permission correctness |
 
-Ví dụ MongoDB replica set có nhiều bản sao vẫn có thể đồng bộ một thao tác xóa nhầm; Cassandra RF=3 không bảo đảm hồi phục lịch sử đã hết TTL; Redis replication không biến cache thành audit log. Cần hệ backup/restore, kiểm tra độ bền và thiết kế lưu history **riêng nhưng phối hợp**.
+For example, a MongoDB replica set still replicates an accidental delete; Cassandra RF=3 does not recover TTL-expired history; Redis replication does not turn a cache into an audit log. Backup/restore, durability testing, and historical storage must be **designed separately yet coordinated**.
 
-### 12.1. RPO/RTO của lịch sử cũng cần đo
+### 12.1. Historical Data Needs RPO/RTO Measurement Too
 
-Nếu archive worker chạy mỗi đêm và dữ liệu online bị mất vào chiều tối trước khi batch được export, có thể mất phần lịch sử mới. Thiết kế phải chỉ ra dữ liệu đang nằm ở đâu trong cửa sổ này và backup/replication nào bảo vệ nó.
+If an archive worker runs nightly and online data is lost in the evening before export, recent history can be lost. Designs must identify where data resides during that window and which backups/replication protect it.
 
-Test restore cần bảo đảm có thể dựng một snapshot cộng delta đầy đủ đến mốc yêu cầu. Đọc chỉ được sau khi khôi phục hàng giờ có thể chấp nhận cho kiểm toán offline, nhưng không đáp ứng API cần trả lịch sử trong 200 ms.
+Restore drills must confirm rebuilding a snapshot plus complete deltas up to the target timestamp. Taking hours to restore may satisfy offline audits yet fail an API needing 200 ms history reads.
 
-## 13. Xóa dữ liệu và quyền truy cập: retention không chỉ là TTL
+## 13. Data Deletion and Access Rights: Retention Is Not Only TTL
 
-### 13.1. Đường đi của một dữ liệu
+### 13.1. Paths a Record Travels
 
-Một bản ghi cá nhân có thể xuất hiện trong:
+A personal record can exist in:
 
 ~~~text
 MongoDB current + revisions
   -> Redis cache
-  -> Cassandra query projection
+  -> Cassandra query projections
   -> Neo4j relationships
-  -> search index / object archive
+  -> search indexes / object archives
   -> backups / snapshots / logs / traces
 ~~~
 
-Khi thời hạn lưu kết thúc hoặc có yêu cầu xóa hợp lệ, chính sách phải quyết định cách xử lý **mỗi bản sao** và những ngoại lệ đã được phê duyệt. Việc xóa MongoDB document không tự xóa cache, graph, log hay archive. Cũng không được xóa dữ liệu đang phải giữ theo một nghĩa vụ áp dụng mà chưa có quyết định phù hợp.
+When retention expires or a valid erasure request arrives, policy must govern **every copy** and any approved exceptions. Deleting a MongoDB document does not clear caches, graphs, logs, or archives. Conversely, never purge data subject to a legal hold without proper authorization.
 
-### 13.2. Dọn dẹp phải có chứng cứ
+### 13.2. Cleanup Must Leave Evidence
 
-Một job retention nên ghi:
+A retention job should record:
 
-- `policyVersion`, `dataClass`, `tenantId` hoặc phân vùng được phép xử lý.
-- Ranh giới thời gian và lý do chọn bản ghi; trạng thái hold/exception.
-- Số bản ghi được chọn, xuất archive, xác minh, xóa online, lỗi và số lần retry.
-- Catalog archive và checksum/manifest liên quan.
-- Checkpoint, thời điểm hoàn tất và bằng chứng đối soát theo chính sách log riêng.
+- `policyVersion`, `dataClass`, `tenantId`, or authorized partition scope.
+- Time boundaries and selection reason; hold/exception states.
+- Counts of selected, archived, verified, online-deleted, failed, and retried records.
+- Archive catalog entries and associated checksums/manifests.
+- Checkpoints, completion timestamps, and reconciliation proof per separate log policy.
 
-**Không ghi lại toàn bộ nội dung nhạy cảm vào “log chứng minh xóa”**, vì làm vậy lại tạo bản sao cần xóa mới. Dùng định danh và metadata tối thiểu, có giới hạn lưu phù hợp.
+**Never dump full sensitive payloads into a "deletion proof log"**, as doing so creates a fresh sensitive copy needing erasure. Log minimal identifiers and metadata with bounded retention.
 
-Với xóa trên database có replication, compaction, TTL hoặc backup rotation, việc dữ liệu không còn trả về ở query không phải luôn đồng nghĩa byte đã được xóa vật lý khỏi mọi lớp. Lời hứa xóa phải mô tả đúng khả năng hệ thống và chu kỳ xử lý.
+Across databases using replication, compaction, TTL, or backup rotation, records vanishing from queries does not always equal instant byte erasure across every layer. Deletion promises must state system capabilities and processing cycles honestly.
 
-### 13.3. Archive phải giữ khả năng giải mã và thay đổi schema
+### 13.3. Archives Must Preserve Decryptability and Schema Compatibility
 
-Một file lưu lâu có thể không đọc được nếu:
+Long-lived archive files can become unreadable if:
 
-- Key mã hóa bị hủy quá sớm hoặc không còn quyền giải mã.
-- Định dạng cũ không còn thư viện reader tương thích.
-- Enum/trường được đổi tên nhưng không có upcaster/migration.
-- Data dictionary không định nghĩa đơn vị tiền, timezone hoặc phiên bản schema.
-- Catalog bị xóa hoặc không biết partition nào chứa ID được truy vấn.
+- Encryption keys are destroyed prematurely or decryption access is lost.
+- Legacy file formats lack compatible reader libraries.
+- Fields/enums were renamed without upcasters or migrations.
+- Data dictionaries omit currency units, timezones, or schema versions.
+- The catalog is lost or fails to map queried IDs to partitions.
 
-Vì vậy bài kiểm thử restore định kỳ phải **thực sự đọc và đối chiếu nội dung**, không chỉ kiểm tra file tồn tại.
+Periodic restore drills must therefore **read and reconcile actual contents**, not merely verify file existence.
 
-## 14. Kiểm thử retention và khả năng đọc lịch sử
+## 14. Testing Retention and Historical Readability
 
-### 14.1. Ma trận thử nghiệm
+### 14.1. Test Matrix
 
-| Kịch bản | Cách thử | Kết quả mong muốn |
+| Scenario | How to test | Expected result |
 |---|---|---|
-| Ranh giới retention | Event trước/sau `expiresAt` một giây | Quyết định đủ điều kiện đúng theo policy; không kỳ vọng TTL xóa tức thời |
-| MongoDB revision | Ghi version 7, 8; truy vấn `as-of` ở hai thời điểm | Đúng phiên bản tương ứng trong khoảng còn lưu |
-| Bitemporal correction | Ngày sau ghi bản sửa hiệu lực từ ngày trước | Truy vấn “valid at” và “known at” trả khác nhau đúng hợp đồng |
-| Redis cache expiry | Hết TTL toàn bộ key | API đọc lại nguồn gốc, không suy ra lịch sử biến mất |
-| Cassandra bucket | Truy vấn xuyên 23:59:59–00:00:01 UTC | Không thiếu/nhân đôi event ở ranh giới |
-| Cassandra late event | Event tháng 9 đến vào tháng 10 | Writer chọn đúng bucket và archive/cập nhật delta theo policy |
-| Tombstone/compaction | Hết TTL trên lượng dữ liệu lớn | Quan sát disk/latency/repair; không giả định xóa vật lý ngay |
-| Neo4j temporal | Role A có hiệu lực đến T, role B từ T | Truy vấn `as-of(T)` có đúng một role theo nửa khoảng mở |
-| Archive giữa chừng lỗi | Upload thành công nhưng verify checksum fail | Không xóa nguồn online, batch retry idempotent |
-| Xóa sau archive | Catalog READY, data online bị xóa | Query lịch sử định tuyến archive và vẫn trả dữ liệu đủ |
-| Checkpoint bị thiếu | Một event giữa snapshot và mục tiêu bị thiếu | Báo lỗi tính toàn vẹn, không âm thầm trả trạng thái giả |
-| Quyền & xóa | Tenant khác truy vấn lịch sử; yêu cầu xóa hợp lệ | Không lộ thông tin và quy trình xóa lan đến các bản sao thuộc phạm vi |
-| Khôi phục | Dùng backup/manifest/reader cũ đã nâng cấp schema | Đọc được dữ liệu mẫu, đối chiếu checksum và số bản ghi |
+| Retention boundary | Events 1s before/after `expiresAt` | Eligibility matches policy; do not expect instant physical TTL deletion |
+| MongoDB revisions | Write versions 7, 8; query `as-of` at two timestamps | Correct version returned within retained span |
+| Bitemporal correction | Enter retroactive correction the next day | "Valid at" and "known at" return distinct results per contract |
+| Redis cache expiry | All keys expire via TTL | API falls back to authoritative source without assuming lost history |
+| Cassandra buckets | Query across 23:59:59–00:00:01 UTC | Zero missing or duplicate events across boundary |
+| Cassandra late event | September event arrives in October | Writer assigns right bucket; archive/delta updates per policy |
+| Tombstone/compaction | High-volume TTL expiration | Observe disk/latency/repair; do not assume immediate space drop |
+| Neo4j temporal | Role A valid until T, Role B from T | `as-of(T)` returns exactly one role under half-open interval |
+| Mid-archive failure | Upload finishes yet checksum check fails | Source stays intact; batch retries idempotently |
+| Delete after archive | Catalog READY, online data purged | History query routes to archive and returns full data |
+| Missing checkpoint | Event missing between snapshot and target | Integrity error raised; never silently return fabricated state |
+| Permissions & deletion | Cross-tenant history query; valid deletion request | Zero cross-tenant leak; deletion propagates within scope |
+| Recovery | Load old archive/manifest via upgraded schema reader | Sample data readable; checksums and counts match |
 
-### 14.2. Sử dụng đồng hồ kiểm soát trong test Java
+### 14.2. Using Controlled Clocks in Java Tests
 
-Không nên làm test TTL bằng `Thread.sleep(30 ngày)`. Đối với logic tính `expiresAt` do ứng dụng sở hữu, inject `Clock` và kiểm tra thời điểm biên:
+Never test retention by calling `Thread.sleep(30 days)`. For application-owned `expiresAt` calculations, inject `Clock` and assert boundaries:
 
 ~~~java
 import java.time.Clock;
@@ -749,77 +749,77 @@ public final class RetentionCalculator {
 }
 ~~~
 
-Trong test, dùng `Clock.fixed(...)`, xác minh phép tính và mốc biên. Riêng các hành vi TTL/background expiration, compaction, restore và replica cần **integration test với database thật**; mock clock Java không thay đổi đồng hồ của MongoDB/Cassandra/Redis.
+In tests, pass `Clock.fixed(...)` and assert calculations and boundaries. Background TTLs, compaction, restores, and replication still require **integration tests against real databases**; mocking Java's clock does not advance clocks inside MongoDB, Cassandra, or Redis.
 
-### 14.3. Theo dõi các chỉ số nào?
+### 14.3. Which Metrics Should Be Monitored?
 
-- Số event/document theo ngày, tenant và data class; tốc độ tăng dữ liệu online.
-- Lag giữa `recordedAt` và `archivedAt`; số bucket chưa được archive trước khi đủ điều kiện TTL.
-- Archive success/failure, checksum mismatch, số bản ghi thiếu/trùng và độ bao phủ catalog.
-- `historical_query_latency` p95/p99, phần trăm truy vấn đi tới cold tier, số trang/bucket phải scan.
-- Redis cache miss/eviction, Mongo TTL deletes/index health, Cassandra tombstone/compaction/partition size, Neo4j traversal/query plan.
-- Dung lượng backup, kết quả kiểm thử restore, RPO/RTO thực đo và khả năng giải mã dữ liệu cũ.
-- Số yêu cầu xóa, thời gian hoàn tất qua các bản sao và exception/hold theo quy trình phê duyệt.
+- Daily event/document volumes by tenant and data class; online data growth rate.
+- Lag between `recordedAt` and `archivedAt`; buckets awaiting archive prior to TTL eligibility.
+- Archive successes/failures, checksum mismatches, missing/duplicate record counts, catalog coverage.
+- `historical_query_latency` p95/p99, cold-tier query ratio, pages/buckets scanned.
+- Redis misses/evictions, MongoDB TTL deletes/index health, Cassandra tombstones/compaction/partition sizes, Neo4j traversals/plans.
+- Backup sizes, restore drill outcomes, measured RPO/RTO, legacy-data decryptability.
+- Deletion requests, cross-copy completion times, and approved holds/exceptions.
 
-Nếu archive chậm nhưng TTL tiếp tục xóa, cần có alert **trước thời điểm dữ liệu online trở thành không thể truy xuất**, hoặc dừng/điều chỉnh quy trình xóa theo chính sách được phê duyệt.
+If archiving lags while TTL keeps deleting, trigger alerts **before online data becomes unretrievable**, or pause/adjust deletion per approved policy.
 
-## 15. Bài tập thực hành và lời giải định hướng
+## 15. Practical Exercises and Reference Solutions
 
-### Bài tập 1 — TTL có thay thế lịch sử không?
+### Exercise 1 — Does TTL Replace History?
 
-Đơn hàng `O-108` được ghi đè trạng thái từ `PENDING` sang `PAID` trong MongoDB. Collection có TTL 90 ngày. Sau 60 ngày, API có thể truy vấn trạng thái `PENDING` ở ngày đầu không?
+Order `O-108` is updated in place from `PENDING` to `PAID` in MongoDB. The collection has a 90-day TTL. After 60 days, can the API query the initial `PENDING` state?
 
-**Gợi ý:** Không nếu chưa từng lưu revision/event/snapshot phù hợp. TTL chỉ quyết định khả năng xóa bản ghi, không tạo phiên bản cũ. Cần thiết kế history store và giữ đủ dữ liệu để truy vấn.
+**Hint:** No unless revisions, events, or snapshots were captured. TTL only governs deletion eligibility; it does not preserve old versions. Design a history store and keep sufficient data to query.
 
-### Bài tập 2 — Partition Cassandra quá lớn
+### Exercise 2 — Oversized Cassandra Partitions
 
-Bảng `device_events` có partition key `device_id`, mỗi ngày ghi 2 triệu event, online giữ 30 ngày. `SELECT ... LIMIT 50` đã đủ để ngăn partition tăng không?
+Table `device_events` has partition key `device_id`, writing 2 million events daily, retained 30 days online. Does `SELECT ... LIMIT 50` stop partitions from growing too large?
 
-**Gợi ý:** Chưa. Chia bucket theo ngày/giờ tùy kích thước và lưu lượng thực tế, có thể thêm shard. TTL và compaction giúp retention nhưng vẫn phải đo tombstone, late arrival và khả năng đọc nhiều bucket. Giữ archive trước khi xóa nếu cần truy vấn quá 30 ngày.
+**Hint:** No. Bucket by day/hour based on actual size and traffic, adding shard keys if needed. TTL and compaction govern retention, yet tombstones, late arrivals, and multi-bucket reads must still be measured. Archive before expiration if queries go past 30 days.
 
-### Bài tập 3 — Archive thiếu sự kiện đến muộn
+### Exercise 3 — Archives Missing Late Events
 
-Job xuất toàn bộ event có `event_time` tháng 9 vào ngày 01/10 rồi xóa Cassandra. Đến ngày 03/10, producer gửi event thực sự xảy ra ngày 30/9. Làm thế nào tránh thiếu lịch sử?
+A job exports all September `event_time` records on Oct 1 and deletes them from Cassandra. On Oct 3, a producer delivers an event that occurred on Sept 30. How do you avoid missing history?
 
-**Gợi ý:** Đặt grace window hoặc watermark dựa trên khả năng producer đến muộn; không chốt bucket khi chưa đủ điều kiện. Hoặc hỗ trợ archive delta/manifest version và đối soát late events. Tính bucket/retention dựa trên hợp đồng thống nhất.
+**Hint:** Configure a grace window or watermark based on producer lateness; do not seal buckets prematurely. Alternatively, support delta archives / manifest versioning and late-event reconciliation. Anchor buckets and retention to a unified contract.
 
-### Bài tập 4 — Redis ZSET và retention
+### Exercise 4 — Redis ZSET and Retention
 
-Mỗi người dùng có `ZSET recent-events` chứa event trong một năm. Cài `EXPIRE key 7 days` có nghĩa ZSET luôn giữ đúng “7 ngày sự kiện mới nhất” không?
+Each user has a `ZSET recent-events` holding a year of events. Does setting `EXPIRE key 7 days` keep exactly "the latest 7 days of events"?
 
-**Gợi ý:** Không. `EXPIRE` xóa **toàn key** sau thời gian chờ và không tự lọc từng member theo event time. Dùng bounded time buckets hoặc `ZREMRANGEBYSCORE`/chiến lược trim riêng; lịch sử dài hạn phải nằm ở kho có thẩm quyền phù hợp.
+**Hint:** No. `EXPIRE` drops **the entire key** once elapsed and does not filter individual members by event time. Use bounded time buckets or `ZREMRANGEBYSCORE`/explicit trimming; long-term history belongs in an authoritative store.
 
-### Bài tập 5 — Neo4j và as-of
+### Exercise 5 — Neo4j and As-Of
 
-Ứng dụng xóa cạnh `MEMBER_OF` khi người dùng rời nhóm. Một tháng sau cần trả lời “ai có quyền EDITOR lúc 10:00 ngày 01/10?”. Có thể trả lời trực tiếp từ graph hiện hành không?
+An app deletes the `MEMBER_OF` edge when a user leaves a group. A month later, it needs to answer "who held EDITOR permission at 10:00 on Oct 1?". Can the current graph answer directly?
 
-**Gợi ý:** Không nếu đã xóa mọi dấu vết. Thiết kế versioned membership với `validFrom, validTo` hoặc sự kiện cấp/thu hồi quyền; giữ trong retention được phê duyệt, truy vấn theo nửa khoảng mở và bảo vệ các interval không chồng nhau.
+**Hint:** No if all traces were deleted. Model versioned memberships with `validFrom, validTo` or grant/revoke event nodes; retain per approved retention, query half-open intervals, and prevent overlapping intervals.
 
-### Bài tập 6 — Backup hay history API?
+### Exercise 6 — Backups vs. History API?
 
-Sản phẩm yêu cầu nhân viên hỗ trợ tra trạng thái đơn tại bất kỳ ngày nào trong 2 năm với phản hồi dưới 1 giây. Hệ thống chỉ giữ backup mỗi đêm. Đã đáp ứng chưa?
+Product requires support staff to look up order state on any day over 2 years in under 1 second. The system keeps nightly backups only. Is this sufficient?
 
-**Gợi ý:** Chưa chứng minh được. Backup phục vụ phục hồi và có khoảng cách giữa các mốc; restore có thể lâu và không thuận tiện cho query tức thời. Cần history index/revision/event store hoặc archive reader đáp ứng SLA và quyền truy cập, có kiểm thử thực tế.
+**Hint:** Unproven/insufficient. Backups serve recovery with gaps between points; restores take time and do not serve interactive sub-second lookups. Build an indexed history/revision/event store or archive reader meeting SLAs and permissions, and test it realistically.
 
-### Bài tập 7 — Xóa dữ liệu cá nhân
+### Exercise 7 — Personal Data Deletion
 
-Đã xóa profile trong MongoDB, nhưng Redis, Neo4j, Cassandra và archive còn bản sao. Có thể thông báo “đã xóa hoàn toàn” không?
+A profile is deleted in MongoDB, yet Redis, Neo4j, Cassandra, and archives still hold copies. Can you report "completely deleted"?
 
-**Gợi ý:** Không. Phải rà soát toàn bộ hệ lưu trữ, retention/hold, replication, backup và log; thực thi xóa hoặc giới hạn theo chính sách được phê duyệt, ghi chứng cứ xử lý tối thiểu và dùng thông điệp chính xác về phạm vi/tiến độ.
+**Hint:** No. Audit every storage tier, retention/holds, replication, backups, and logs; execute deletions or approved restrictions across copies, record minimal proof, and report exact scope and progress accurately.
 
-## 16. Checklist thiết kế
+## 16. Design Checklist
 
-Trước khi chốt cách lưu dữ liệu, hãy trả lời:
+Before finalizing storage design, answer:
 
-1. **Tại sao phải giữ?** Có nhu cầu sản phẩm, kiểm toán, đối soát hay khôi phục nào?
-2. **Giữ bao lâu ở từng tầng?** Current, online history, cache, archive, backup và log có vòng đời riêng không?
-3. **Lịch sử trả lời câu hỏi nào?** Danh sách event, state as-of, known-as-of, hay toàn bộ các thay đổi?
-4. **Có đủ dữ liệu để dựng lại không?** Snapshot, event, schema version, thứ tự, ID và checksum có đầy đủ không?
-5. **Ranh giới thời gian rõ chưa?** UTC, event vs ingest, nửa khoảng mở, dữ liệu đến muộn và thời điểm xóa?
-6. **Index/partition phục vụ query nào?** Có tránh scan toàn bộ document, ZSET, Cassandra partition hoặc graph?
-7. **TTL có xóa dữ liệu cần giữ không?** Chỉ đặt TTL sau khi hiểu đường archive và khả năng đọc sau khi hết hạn.
-8. **Archive có đọc lại được không?** Manifest, catalog, checksum, encryption key, upcaster và test restore?
-9. **Xóa và quyền có lan hết không?** Cache, projection, graph, archive, backup và log được quản lý như thế nào?
-10. **Đã kiểm thử thất bại giữa copy–verify–delete chưa?** Có giữ nguồn khi archive hỏng, khôi phục idempotent và báo thiếu dữ liệu?
+1. **Why retain it?** Which product, audit, reconciliation, or recovery requirement mandates it?
+2. **How long per tier?** Do current, online history, caches, archives, backups, and logs have distinct lifecycles?
+3. **Which historical questions?** Event lists, state as-of, known-as-of, or full change logs?
+4. **Is reconstruction complete?** Are snapshots, events, schema versions, ordering, IDs, and checksums all present?
+5. **Are time boundaries clear?** UTC, event vs. ingest time, half-open intervals, late arrivals, and purge timing?
+6. **Which queries do indexes/partitions serve?** Do you avoid scanning entire documents, ZSETs, Cassandra partitions, or graphs?
+7. **Could TTL drop needed data?** Enable TTL only after verifying archive pipelines and post-expiry read paths.
+8. **Are archives readable long-term?** Manifests, catalogs, checksums, encryption keys, upcasters, and restore drills?
+9. **Do deletions and permissions propagate everywhere?** How are caches, projections, graphs, archives, backups, and logs governed?
+10. **Tested mid-pipeline failures?** Does copy–verify–delete preserve source data on archive failure, retry idempotently, and surface gaps?
 
-**Kết luận:** Thiết kế thời gian lưu không phải chỉ chọn một con số TTL. Một hệ Java/NoSQL đáng tin cậy cần tách **trạng thái hiện tại**, **lịch sử có thứ tự**, **cache/projection**, **backup** và **archive có thể đọc được**. MongoDB hỗ trợ revision/index và TTL nền; Redis phù hợp cache với giới hạn rõ ràng; Cassandra cần bucket, TTL, compaction và quản lý tombstone; Neo4j cần mô hình quan hệ theo thời gian nếu muốn hỏi “ai liên quan với ai trong quá khứ”. Khi kết hợp bốn kho, hãy luôn xác định nguồn có thẩm quyền, retention contract, lộ trình archive và kiểm chứng khả năng đọc lịch sử **trước khi cho phép xóa bản online**.
+**Conclusion:** Designing retention periods is not merely picking a TTL number. A dependable Java/NoSQL system separates **current state**, **ordered history**, **caches/projections**, **backups**, and **readable archives**. MongoDB supports revisions/indexes and background TTLs; Redis suits caches with clear limits; Cassandra requires bucketing, TTL, compaction, and tombstone management; Neo4j requires temporal modeling to answer "who was connected to whom in the past." Across all four stores, always define authoritative ownership, retention contracts, archive pipelines, and verify historical readability **before permitting online data deletion**.

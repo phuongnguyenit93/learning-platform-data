@@ -1,8 +1,8 @@
-# Tránh giả định phân trang đúng khi fetch join tập hợp trong JPA
+# Avoiding the Assumption That Collection Fetch Joins Paginate Correctly in JPA
 
-**Phân trang** và **fetch join collection** là hai nhu cầu rất phổ biến trong ứng dụng sử dụng Jakarta Persistence (JPA), nhưng ghép chúng một cách thiếu kiểm soát có thể tạo kết quả sai hoặc khiến ứng dụng phải tải một lượng dữ liệu rất lớn.
+**Pagination** and **collection fetch joins** are two very common needs in Jakarta Persistence (JPA) applications, yet combining them without proper care can produce incorrect results or force the application to load enormous amounts of data.
 
-Giả sử trang quản trị cần hiển thị **20 đơn hàng mỗi trang**, đồng thời hiện các dòng sản phẩm (`OrderLine`) trong từng đơn. Một truy vấn trông rất tự nhiên:
+Suppose an admin screen needs to display **20 orders per page**, along with the product lines (`OrderLine`) in each order. A very natural-looking query is:
 
 ```jpql
 SELECT DISTINCT o
@@ -11,39 +11,39 @@ LEFT JOIN FETCH o.lines
 ORDER BY o.createdAt DESC
 ```
 
-Sau đó Java gọi:
+Then Java calls:
 
 ```java
 query.setFirstResult(0);
 query.setMaxResults(20);
 ```
 
-Nhìn qua, câu truy vấn dường như yêu cầu “20 đơn hàng và toàn bộ các dòng hàng của chúng”. Nhưng khi join một quan hệ **một-nhiều**, **một đơn hàng có thể tạo nhiều dòng SQL**. Nếu database giới hạn 20 dòng SQL, điều đó không đồng nghĩa 20 đơn hàng. Nếu provider tránh lỗi bằng cách lấy nhiều dòng rồi **phân trang trong bộ nhớ**, dữ liệu có thể đúng hơn nhưng chi phí hiệu năng rất lớn.
+At first glance, the query seems to ask for “20 orders and all of their order lines.” However, when joining a **one-to-many** relationship, **one order can generate multiple SQL rows**. If the database limits output to 20 SQL rows, that does not mean 20 orders. If the provider avoids that bug by fetching many rows and **paginating in memory**, the data may be closer to right, but the performance cost can be huge.
 
-> **Nguyên tắc trọng tâm:** Không giả định `setFirstResult()` và `setMaxResults()` phân trang đúng entity cha khi query có **collection fetch join**. JPA không bảo đảm semantics phân trang kết hợp fetch join tập hợp; chiến lược an toàn thường là **phân trang các entity cha trước, sau đó tải collection cho đúng tập cha đã chọn**.
+> **Core Principle:** Do not assume `setFirstResult()` and `setMaxResults()` paginate parent entities correctly when a query contains a **collection fetch join**. JPA does not guarantee pagination semantics combined with collection fetch joins; the safe strategy is usually to **paginate parent entities first, then load collections for the selected parent set**.
 
-Bài học thuộc chương **DTO và phân trang**, tập trung vào giới hạn này, cách nhận ra hậu quả và các thiết kế thay thế: phân trang ID hai bước, DTO projection, query riêng cho collection, entity graph có kiểm soát, batch fetching và keyset pagination. Các ví dụ dùng `PurchaseOrder` và `OrderLine`, kèm JPQL, Java service và Spring Data JPA.
+This lesson in the **DTOs and Pagination** chapter focuses on this limitation, how to spot its consequences, and alternative designs: two-step ID pagination, DTO projections, separate collection queries, controlled entity graphs, batch fetching, and keyset pagination. Examples use `PurchaseOrder` and `OrderLine`, accompanied by JPQL, Java services, and Spring Data JPA.
 
-## 1. Hai bài toán riêng: lấy trang entity và tải quan hệ
+## 1. Two Separate Problems: Fetching a Page of Entities and Loading Associations
 
-Một ứng dụng thường có hai câu hỏi độc lập:
+An application typically has two independent questions:
 
-1. **Những entity cha nào thuộc trang hiện tại?**
-2. **Với mỗi entity cha đã chọn, cần tải những dữ liệu liên quan nào?**
+1. **Which parent entities belong to the current page?**
+2. **For each selected parent entity, what related data needs to be loaded?**
 
-Ví dụ người dùng chọn:
+For example, the user selects:
 
 ```text
-Trang 1, pageSize = 3, sắp xếp theo createdAt giảm dần
+Page 1, pageSize = 3, sorted by createdAt descending
 ```
 
-Ứng dụng cần chọn ba đơn hàng đầu tiên theo thứ tự này. Sau khi xác định ba đơn, giao diện mới cần lấy lines của chúng.
+The application needs to select the first three orders in that sort order. Once those three orders are identified, the UI needs their lines.
 
-Nếu hai câu hỏi được ghép thành một truy vấn `JOIN FETCH` trên collection, SQL xử lý các **hàng kết quả của phép join**, không trực tiếp xử lý “nhóm entity cha” theo đúng ý định giao diện.
+When both questions are combined into a single collection `JOIN FETCH` query, SQL operates on the **join result rows**, rather than directly operating on “parent entity groups” as the UI intends.
 
-### 1.1. Fetch join là gì?
+### 1.1. What Is a Fetch Join?
 
-Trong JPQL:
+In JPQL:
 
 ```jpql
 SELECT o
@@ -51,7 +51,7 @@ FROM PurchaseOrder o
 LEFT JOIN FETCH o.lines
 ```
 
-`FETCH` yêu cầu JPA provider nạp association `o.lines` cùng các `PurchaseOrder` được trả. Nó khác với:
+`FETCH` instructs the JPA provider to initialize the `o.lines` association alongside the returned `PurchaseOrder` entities. It differs from:
 
 ```jpql
 SELECT o
@@ -59,24 +59,24 @@ FROM PurchaseOrder o
 LEFT JOIN o.lines l
 ```
 
-Dạng không có `FETCH` chủ yếu dùng để truy cập phần tử quan hệ trong điều kiện, phép chiếu hoặc tổng hợp; nó **không tự mang ý nghĩa phải khởi tạo collection**.
+The form without `FETCH` is primarily used to reference related elements in conditions, projections, or aggregations; it **does not inherently require initializing the collection**.
 
-### 1.2. Phân trang ở cấp entity cha
+### 1.2. Paginating at the Parent Entity Level
 
-Trong Java:
+In Java:
 
 ```java
 query.setFirstResult(offset);
 query.setMaxResults(pageSize);
 ```
 
-`offset` và `pageSize` diễn đạt ý định của ứng dụng. Với query chỉ chọn root entity và không có join làm nhân các hàng gốc, provider có thể triển khai bằng SQL `OFFSET`/`LIMIT`, `FETCH FIRST` hoặc cú pháp tương đương.
+`offset` and `pageSize` express the application's intent. For a query selecting only the root entity without joins that multiply root rows, the provider can implement this via SQL `OFFSET`/`LIMIT`, `FETCH FIRST`, or an equivalent syntax.
 
-Nhưng với collection fetch join, số hàng SQL sau phép join **không còn tương ứng một-một với số entity cha**.
+With a collection fetch join, however, the number of SQL rows after the join **no longer maps one-to-one with the number of parent entities**.
 
-### 1.3. Ví dụ giao diện cần đạt
+### 1.3. Desired UI Result Example
 
-Giả sử thứ tự đơn hàng:
+Suppose orders are ordered as:
 
 ```text
 Order#1001 (3 lines)
@@ -86,20 +86,20 @@ Order#1004 (1 line)
 Order#1005 (0 lines)
 ```
 
-Với `pageSize = 3`:
+With `pageSize = 3`:
 
 ```text
 Page 0: [Order#1001, Order#1002, Order#1003]
 Page 1: [Order#1004, Order#1005]
 ```
 
-**Đây là trang theo PurchaseOrder**, bất kể đơn có 0, 2, 3 hay 300 dòng hàng.
+**This pagination is by PurchaseOrder**, regardless of whether an order has 0, 2, 3, or 300 order lines.
 
-Nếu cách triển khai thay đổi danh sách cha chỉ vì số dòng hàng của một đơn thay đổi, đó là dấu hiệu phạm vi phân trang không đúng nhu cầu.
+If an implementation changes the parent list merely because one order's line count changed, that is a clear sign that the pagination boundary does not match the requirement.
 
-## 2. Mô hình entity dùng trong bài
+## 2. Entity Model Used in Examples
 
-Giả sử ứng dụng có hai entity:
+Suppose the application has two entities:
 
 ```text
 +-------------------------------+
@@ -125,7 +125,7 @@ Giả sử ứng dụng có hai entity:
 +-------------------------------+
 ```
 
-### 2.1. Enum trạng thái
+### 2.1. Status Enum
 
 ```java
 package com.example.orders;
@@ -190,9 +190,9 @@ public class PurchaseOrder {
 }
 ```
 
-`@OneToMany` mặc định `LAZY` theo JPA; ở đây ghi rõ để nhấn mạnh rằng collection **chỉ nên được tải khi use case cần**.
+`@OneToMany` defaults to `LAZY` in JPA; here it is stated explicitly to emphasize that the collection **should only be loaded when the use case needs it**.
 
-`@OrderBy("id ASC")` mô tả cách sắp xếp **các OrderLine bên trong collection**. Nó **không** quyết định thứ tự các `PurchaseOrder` trong trang. Muốn phân trang cha ổn định, phải viết `ORDER BY o.createdAt, o.id` ở query chọn cha.
+`@OrderBy("id ASC")` describes how **the OrderLines inside the collection** are ordered. It **does not** determine the order of `PurchaseOrder` entities across a page. For stable parent pagination, you must specify `ORDER BY o.createdAt, o.id` on the query selecting parents.
 
 ### 2.3. OrderLine
 
@@ -253,11 +253,11 @@ public class OrderLine {
 }
 ```
 
-`OrderLine.order` là quan hệ đơn trị về phía cha. Chọn `LAZY` có chủ đích; nếu bỏ `fetch` thì `@ManyToOne` mặc định `EAGER`, có thể kéo theo các truy vấn không cần thiết.
+`OrderLine.order` is a single-valued association to the parent. `LAZY` is chosen intentionally; omitting `fetch` makes `@ManyToOne` default to `EAGER`, which can trigger unnecessary queries.
 
-### 2.4. Schema quan hệ
+### 2.4. Relational Schema
 
-DDL PostgreSQL minh họa:
+Illustrative PostgreSQL DDL:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -286,13 +286,13 @@ CREATE INDEX idx_order_lines_order_id
     ON order_lines(order_id);
 ```
 
-Index đầu hỗ trợ lọc theo trạng thái và thứ tự các đơn trong những trường hợp optimizer thấy phù hợp. Index thứ hai hỗ trợ tìm các dòng hàng theo `order_id`. Không có index nào thay đổi được vấn đề **một entity cha sinh nhiều hàng khi join collection**.
+The first index supports filtering by status and ordering orders where the optimizer finds it useful. The second index supports looking up order lines by `order_id`. No index changes the fact that **one parent entity produces multiple rows when joining a collection**.
 
-## 3. Ví dụ nhân số hàng sau LEFT JOIN
+## 3. Example of Row Multiplication After LEFT JOIN
 
-Giả sử có năm đơn hàng đều ở trạng thái `PAID`, sắp xếp theo `createdAt DESC, id DESC`:
+Suppose there are five orders, all in `PAID` status, sorted by `createdAt DESC, id DESC`:
 
-| Order | Số OrderLine | Các line IDs |
+| Order | OrderLine Count | Line IDs |
 | --- | ---: | --- |
 | #1001 | 3 | 11, 12, 13 |
 | #1002 | 0 | — |
@@ -300,7 +300,7 @@ Giả sử có năm đơn hàng đều ở trạng thái `PAID`, sắp xếp the
 | #1004 | 1 | 41 |
 | #1005 | 0 | — |
 
-Một SQL join tương tự:
+A corresponding SQL join:
 
 ```sql
 SELECT
@@ -315,9 +315,9 @@ WHERE o.status = 'PAID'
 ORDER BY o.created_at DESC, o.id DESC, l.id ASC;
 ```
 
-Có thể thu được các hàng:
+Produces the rows:
 
-| Hàng SQL | order_id | line_id |
+| SQL Row | order_id | line_id |
 | ---: | ---: | ---: |
 | 1 | 1001 | 11 |
 | 2 | 1001 | 12 |
@@ -328,26 +328,26 @@ Có thể thu được các hàng:
 | 7 | 1004 | 41 |
 | 8 | 1005 | NULL |
 
-Chỉ có **5 đơn hàng**, nhưng `LEFT JOIN` trả **8 dòng SQL**.
+There are only **5 orders**, yet `LEFT JOIN` returns **8 SQL rows**.
 
-### 3.1. Quy tắc đếm hàng từ LEFT JOIN
+### 3.1. Rule for Counting Rows from LEFT JOIN
 
-Với một collection và một phép `LEFT JOIN` không có bộ lọc/phép nối gây nhân khác, mỗi order có:
+With one collection and one `LEFT JOIN` having no other filters or multiplying joins, each order yields:
 
-- `n` lines với `n > 0` → `n` dòng SQL.
-- Không có lines → một dòng SQL với phía line là `NULL`.
+- `n` lines where `n > 0` → `n` SQL rows.
+- Zero lines → one SQL row with `NULL` on the line side.
 
-Tổng số hàng có thể viết minh họa:
+The total row count can be illustrated as:
 
 \[
 \text{joinedRows}=\sum_{\text{order }o}\max(1,\text{lineCount}(o))
 \]
 
-Đây không phải công thức cần dùng trong SQL; nó giúp nhìn ra vì sao **row count sau join** khác **root entity count**.
+This is not a formula you run in SQL; it helps explain why the **post-join row count** differs from the **root entity count**.
 
-### 3.2. Sai lệch nếu LIMIT áp trên hàng đã join
+### 3.2. Distortion When LIMIT Applies to Joined Rows
 
-Nếu database chạy:
+If the database executes:
 
 ```sql
 SELECT
@@ -361,7 +361,7 @@ ORDER BY o.created_at DESC, o.id DESC, l.id ASC
 LIMIT 3 OFFSET 0;
 ```
 
-ba hàng đầu là:
+the first three rows are:
 
 ```text
 (1001, 11)
@@ -369,92 +369,92 @@ ba hàng đầu là:
 (1001, 13)
 ```
 
-Tức trang có **3 dòng SQL nhưng chỉ 1 entity PurchaseOrder**.
+That gives a page of **3 SQL rows but only 1 PurchaseOrder entity**.
 
-Người dùng muốn:
+The user expects:
 
 ```text
 [1001, 1002, 1003]
 ```
 
-nhưng những hàng SQL được giới hạn chỉ chứa:
+yet the limited SQL rows contain only:
 
 ```text
 [1001, 1001, 1001]
 ```
 
-Dù JPA provider khử trùng lặp những object cùng ID trong kết quả Java, điều đó **không biến ba hàng SQL thành ba orders khác nhau**.
+Even if the JPA provider deduplicates objects sharing the same ID in the Java result list, that **does not turn three SQL rows into three distinct orders**.
 
-### 3.3. Sai lệch nghiêm trọng hơn: collection không đầy đủ
+### 3.3. A Worse Distortion: Incomplete Collections
 
-Nếu `Order#1001` có 30 lines nhưng SQL bị giới hạn 10 hàng đầu, phần trả về có thể chỉ chứa **10/30 lines**.
+If `Order#1001` has 30 lines but SQL is limited to the first 10 rows, the returned data may contain only **10/30 lines**.
 
-Nếu provider dùng những hàng đó để khởi tạo collection, ứng dụng có nguy cơ nhìn thấy một collection không đầy đủ. Một provider có thể tránh nguy cơ này bằng cách **không áp LIMIT trực tiếp vào joined rows** và phân trang theo cách khác. Vì vậy không thể khẳng định mọi JPA provider sẽ trả collection thiếu; điều cần nhớ là **không có bảo đảm phân trang đúng và hiệu quả theo kỳ vọng khi collection fetch join được kết hợp với paging**.
+If the provider initializes the collection from those rows, the application risks seeing an incomplete collection. A provider may avoid that risk by **not applying LIMIT directly to joined rows** and paginating differently. Thus one cannot assert that every JPA provider will return a truncated collection; the key takeaway is that **correct and efficient pagination per expectations is not guaranteed when a collection fetch join is combined with paging**.
 
-## 4. Giới hạn theo đặc tả JPA
+## 4. Limitations Under the JPA Specification
 
-Theo ngữ nghĩa của Jakarta Persistence, việc áp `setFirstResult` hoặc `setMaxResults` lên truy vấn có **fetch join qua collection** không có kết quả được đặc tả bảo đảm theo cách thông thường.
+Under Jakarta Persistence semantics, applying `setFirstResult` or `setMaxResults` to a query with a **collection fetch join** has no behavior guaranteed by the specification in the usual sense.
 
-Đây là một giới hạn của **hợp đồng JPA**, chứ không chỉ là lỗi của một ORM.
+This is a limitation of the **JPA contract**, not merely a quirk of one ORM.
 
-Vì vậy cần tránh suy luận:
+Therefore avoid reasoning like:
 
 ```text
-JPA query trả entity cha
+JPA query returning parent entity
 + setMaxResults(20)
 + LEFT JOIN FETCH collection
-= bảo đảm đúng 20 entity cha và đầy đủ collection của chúng
+= guaranteed 20 parent entities with complete collections
 ```
 
-Đẳng thức trên **không được bảo đảm**.
+That equation is **not guaranteed**.
 
-### 4.1. Tại sao đặc tả không thể đơn giản hóa thành LIMIT SQL?
+### 4.1. Why Can't the Specification Simply Reduce This to SQL LIMIT?
 
-Provider phải đồng thời xử lý hai yêu cầu:
+The provider would have to satisfy two requirements at once:
 
-1. Giới hạn đúng số entity cha.
-2. Lấy đầy đủ mọi dòng con cho những entity cha được chọn.
+1. Limit the exact number of parent entities.
+2. Load all child rows for those selected parent entities.
 
-Đặt `LIMIT` vào joined rows thường chỉ đáp ứng một giới hạn về **số hàng SQL**, không đạt cả hai mục tiêu.
+Putting `LIMIT` on joined rows generally satisfies only a limit on **SQL row count**, failing to achieve both goals.
 
-Muốn giữ cả hai, provider có thể phải dùng query lồng, bước chọn ID, xử lý trong memory hoặc kỹ thuật đặc thù DBMS. JPA không buộc mọi provider dùng một cách cài đặt duy nhất cho tổ hợp này.
+To preserve both, a provider might have to use nested queries, an ID-selection step, in-memory processing, or DBMS-specific techniques. JPA does not force all providers into a single implementation strategy for this combination.
 
-### 4.2. Đừng dựa vào hành vi tình cờ của một phiên bản provider
+### 4.2. Do Not Rely on Accidental Behavior of One Provider Version
 
-Một môi trường có thể:
+A given environment might:
 
-- Phát cảnh báo rồi **phân trang trong memory**.
-- Từ chối query khi bật tùy chọn nghiêm ngặt.
-- Tạo SQL không giống kỳ vọng.
-- Có những tối ưu riêng cho một số query shapes.
+- Emit a warning and **paginate in memory**.
+- Reject the query when strict options are enabled.
+- Generate SQL different from what you expected.
+- Apply special optimizations for certain query shapes.
 
-Nếu test một trang với hai orders nhỏ và thấy đúng, không nên kết luận query sẽ đúng/nhanh với hàng nghìn đơn có nhiều lines.
+If you test a page with two small orders and see it pass, do not conclude the query will be correct or fast with thousands of multi-line orders.
 
-**Hướng an toàn là cấu trúc query sao cho không phụ thuộc hành vi không được bảo đảm này.**
+**The safe path is to structure queries so they do not rely on unguaranteed behavior.**
 
-## 5. In-memory pagination: đúng số entity chưa chắc nhanh
+## 5. In-Memory Pagination: Right Entity Count Does Not Mean Fast
 
-Một số phiên bản/cấu hình Hibernate có thể phát hiện collection fetch join kết hợp pagination và **đọc nhiều hàng hơn cần thiết**, sau đó cắt danh sách entity trong memory.
+Some Hibernate versions/configurations detect a collection fetch join combined with pagination and **read more rows than necessary**, then slice the entity list in memory.
 
-Ví dụ người dùng yêu cầu:
+For example, the user requests:
 
 ```text
 Page 0, size 20
 ```
 
-Database có:
+The database has:
 
 ```text
-100.000 orders
-1.000.000 order_lines
+100,000 orders
+1,000,000 order_lines
 ```
 
-Nếu query phải đưa một lượng lớn dữ liệu join về ứng dụng rồi mới phân trang, chi phí có thể là:
+If the query has to transfer a huge amount of joined data to the application before paginating, the cost can look like:
 
 ```text
 Database
    |
-   | rất nhiều joined rows
+   | large volume of joined rows
    v
 JDBC / network
    |
@@ -464,53 +464,53 @@ JPA provider / heap memory
    |
    | deduplicate + page in memory
    v
-20 PurchaseOrder được trả
+20 PurchaseOrders returned
 ```
 
-UI cuối cùng chỉ có 20 orders, nhưng công việc nền có thể xử lý một phần dữ liệu lớn hơn rất nhiều.
+The UI ultimately receives only 20 orders, yet the background work may process a vastly larger portion of the dataset.
 
-### 5.1. “Kết quả đúng” không đồng nghĩa “phân trang ở database”
+### 5.1. “Correct Result” Does Not Equal “Paginated in the Database”
 
-Giả sử test thấy:
+Suppose a test checks:
 
 ```java
 assertEquals(20, result.size());
 ```
 
-Điều đó chưa chứng minh:
+That does not prove:
 
-- SQL đã dùng `LIMIT 20` đúng phạm vi root orders.
-- Provider không tải toàn bộ joined rows.
-- Không có hàng triệu objects trung gian.
-- Độ trễ sẽ ổn khi dữ liệu tăng.
-- Collection của mỗi order không thiếu.
-- Không có cảnh báo ORM.
+- SQL used `LIMIT 20` properly at the root order scope.
+- The provider did not load all joined rows.
+- Millions of intermediate objects were not created.
+- Latency will stay stable as data grows.
+- Every order's collection is complete.
+- No ORM warnings occurred.
 
-Cần phân biệt **correctness của danh sách cuối** với **chi phí thực thi**.
+You must separate **correctness of the final list** from **execution cost**.
 
-### 5.2. Hibernate và cảnh báo pagination over collection fetch
+### 5.2. Hibernate and the Pagination Over Collection Fetch Warning
 
-Hibernate có những cảnh báo liên quan tới việc áp `firstResult/maxResults` khi fetch collection; thông báo/mã cảnh báo cụ thể có thể khác giữa các phiên bản.
+Hibernate has warnings regarding applying `firstResult/maxResults` when fetching a collection; exact log messages or codes can vary across versions.
 
-Trong cấu hình Hibernate, có tùy chọn provider-specific:
+In Hibernate configuration, there is a provider-specific setting:
 
 ```properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-Ý nghĩa: thay vì lặng lẽ xử lý bằng cách phân trang trong memory, Hibernate có thể **ném lỗi** khi phát hiện mẫu query nguy hiểm này.
+Meaning: rather than silently handling it via in-memory pagination, Hibernate can **throw an exception** when it detects this risky query pattern.
 
-Đây là **tùy chọn Hibernate**, không phải thuộc tính chuẩn Jakarta Persistence. Khi dự án sử dụng provider khác, cần tìm cơ chế tương ứng hoặc bảo đảm ở tầng repository không xây query sai.
+This is a **Hibernate option**, not a standard Jakarta Persistence property. When a project uses another provider, look for an equivalent safeguard or enforce at the repository layer that bad queries are never built.
 
-### 5.3. Vì sao nên fail fast?
+### 5.3. Why Fail Fast?
 
-Một trang nhỏ có thể hoạt động tốt trong môi trường phát triển nhưng trở thành truy vấn tốn hàng giây hoặc phút trong production khi số lượng dòng con tăng.
+A small page may work fine in development and turn into a query taking seconds or minutes in production as child row counts grow.
 
-Nếu bật fail fast, lỗi xuất hiện ngay trong quá trình phát triển/tích hợp thay vì chờ đến khi tải dữ liệu lớn. Tuy nhiên, **đó không thay thế việc thiết kế truy vấn đúng**.
+If fail-fast is enabled, the failure surfaces immediately during development/integration instead of waiting for high data volumes. Even so, **fail-fast does not replace proper query design**.
 
-## 6. DISTINCT không giải quyết giới hạn phân trang
+## 6. DISTINCT Does Not Solve the Pagination Limit
 
-Nhiều code cố xử lý bằng:
+Many codebases try to handle this with:
 
 ```jpql
 SELECT DISTINCT o
@@ -519,9 +519,9 @@ LEFT JOIN FETCH o.lines
 ORDER BY o.createdAt DESC
 ```
 
-`DISTINCT` diễn đạt ý định trả các entity `PurchaseOrder` không lặp lại theo semantics JPQL.
+`DISTINCT` expresses the intent to return non-repeating `PurchaseOrder` entities according to JPQL semantics.
 
-Nhưng trong SQL join, các hàng:
+Yet in the SQL join, these rows:
 
 ```text
 order_id=1001, line_id=11
@@ -529,42 +529,42 @@ order_id=1001, line_id=12
 order_id=1001, line_id=13
 ```
 
-**không giống nhau trên toàn bộ danh sách cột** vì `line_id` khác nhau. Một `SELECT DISTINCT` ở mức SQL không thể tự biến các hàng khác line thành một hàng mà vẫn giữ được mọi line.
+**are not identical across the full column list** because `line_id` differs. A SQL-level `SELECT DISTINCT` cannot collapse distinct-line rows into a single row while still preserving every line.
 
-### 6.1. DISTINCT xử lý duplicate theo hai tầng khác nhau
+### 6.1. DISTINCT Deduplicates Across Two Different Layers
 
-- **SQL rows:** mỗi cặp order–line vẫn có thể là một row riêng.
-- **JPA entity results:** provider có thể deduplicate entity gốc theo identity.
+- **SQL rows:** each order–line pair can still be its own row.
+- **JPA entity results:** the provider can deduplicate root entities by identity.
 
-Nhưng ngay cả khi Java result chỉ chứa một `PurchaseOrder#1001`, `LIMIT 3` áp trên SQL join chưa thể chọn thêm #1002 và #1003.
+Even when the Java result contains only one `PurchaseOrder#1001`, a `LIMIT 3` applied to the SQL join still fails to include #1002 and #1003.
 
-### 6.2. Hibernate có thể deduplicate entity roots
+### 6.2. Hibernate May Deduplicate Entity Roots
 
-Một số phiên bản Hibernate xử lý duplicate roots của collection fetch join khác nhau; vì vậy việc cần `DISTINCT` ở JPQL và cách nó được truyền xuống SQL có thể phụ thuộc phiên bản.
+Different Hibernate versions handle duplicate roots in collection fetch joins differently; thus whether JPQL `DISTINCT` is needed and how it propagates to SQL can depend on the version.
 
-**Không được coi “Hibernate tự bỏ trùng root” là giải pháp phân trang collection fetch join.** Vấn đề thứ tự áp giới hạn và phạm vi kết quả vẫn tồn tại.
+**Do not treat “Hibernate automatically deduplicates roots” as a solution for collection fetch-join pagination.** The order of limit application and result boundary issues remain.
 
-### 6.3. COUNT DISTINCT cũng là chuyện khác
+### 6.3. COUNT DISTINCT Is a Separate Matter
 
-`COUNT(DISTINCT o.id)` có thể xử lý số lượng **root entities** bị nhân trong truy vấn tổng hợp. Nhưng nó không sửa một `SELECT ... JOIN FETCH` kết hợp `LIMIT/OFFSET` thiếu bảo đảm.
+`COUNT(DISTINCT o.id)` handles multiplied **root entities** in an aggregate count query. However, it does not fix an unguaranteed `SELECT ... JOIN FETCH` paired with `LIMIT/OFFSET`.
 
-Cần tách ba yêu cầu:
+Keep three requirements distinct:
 
-1. Không trùng root entities trong kết quả.
-2. Tổng số root entities khớp filter.
-3. Page boundaries áp lên root entities, không lên joined rows.
+1. No duplicate root entities in the result.
+2. Total count of root entities matching the filter.
+3. Page boundaries applied to root entities, not joined rows.
 
-`DISTINCT` có thể giúp mục (1) hoặc (2), nhưng **không tự bảo đảm mục (3)**.
+`DISTINCT` helps with (1) or (2), yet it **does not guarantee (3)**.
 
-## 7. Giải pháp nền tảng: phân trang ID cha trước, fetch collection sau
+## 7. Foundational Solution: Paginate Parent IDs First, Fetch Collection Afterward
 
-Cách tiếp cận phổ biến và dễ kiểm soát gồm hai bước:
+A common, controllable approach has two steps:
 
-**Bước 1:** Chọn đúng `pageSize` **ID của PurchaseOrder** theo thứ tự ổn định, không fetch collection.
+**Step 1:** Select the exact `pageSize` **PurchaseOrder IDs** in a stable order, without fetching the collection.
 
-**Bước 2:** Tải các orders có ID nằm trong trang đó cùng các `OrderLine`, **không áp pagination vào query fetch collection**.
+**Step 2:** Load the orders whose IDs fall on that page along with their `OrderLine`s, **without applying pagination to the collection fetch query**.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Request pageIndex=0, pageSize=3
@@ -581,7 +581,7 @@ Request pageIndex=0, pageSize=3
    QUERY 2: SELECT DISTINCT o
             LEFT JOIN FETCH o.lines
             WHERE o.id IN (...)
-            [KHÔNG LIMIT/OFFSET]
+            [NO LIMIT/OFFSET]
              |
              v
    PurchaseOrder#1001 + 3 lines
@@ -589,13 +589,13 @@ Request pageIndex=0, pageSize=3
    PurchaseOrder#1003 + 2 lines
              |
              v
-   Sắp xếp lại root theo [1001,1002,1003]
+   Reorder roots by [1001,1002,1003]
              |
              v
-        DTO của trang
+        Page DTOs
 ```
 
-### 7.1. Bước 1: lấy ID theo thứ tự ổn định
+### 7.1. Step 1: Select IDs in a Stable Order
 
 JPQL:
 
@@ -621,31 +621,31 @@ List<Long> ids = em.createQuery(
     .getResultList();
 ```
 
-**Không có fetch join tập hợp** ở đây. Kết quả là một danh sách ID cha, nên có thể áp phân trang theo root IDs.
+**No collection fetch join** appears here. The result is a list of parent IDs, so pagination applies cleanly by root IDs.
 
-Đoạn tính offset trực tiếp chỉ minh họa; ứng dụng thật cần kiểm tra page index/size và overflow khi nhân.
+Computing the offset directly is just for illustration; real applications must validate page index/size and check for multiplication overflow.
 
-### 7.2. Vì sao ORDER BY cần tie-breaker?
+### 7.2. Why Does ORDER BY Need a Tie-Breaker?
 
-Nếu chỉ viết:
+If you write only:
 
 ```jpql
 ORDER BY o.createdAt DESC
 ```
 
-nhiều đơn có thể có cùng `createdAt`. Database không bắt buộc trả chúng theo một thứ tự cố định khi không có thêm điều kiện.
+multiple orders may share the exact same `createdAt`. The database is not required to return them in a fixed order without an additional sort criterion.
 
-Do đó, nên thêm khóa duy nhất:
+Therefore, add a unique key:
 
 ```jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Với `id` là khóa chính duy nhất, cặp điều kiện này tạo **thứ tự xác định** nếu dữ liệu và tiêu chí không đổi.
+Since `id` is a unique primary key, this pair establishes a **deterministic order** when data and criteria remain unchanged.
 
-Không nên nghĩ SQL tự sắp xếp theo PK khi thiếu `ORDER BY`.
+Never assume SQL automatically sorts by PK when `ORDER BY` is omitted.
 
-### 7.3. Bước 2: fetch collection cho các ID được chọn
+### 7.3. Step 2: Fetch the Collection for the Selected IDs
 
 JPQL:
 
@@ -670,23 +670,23 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-**Cực kỳ quan trọng:** Không gọi `setFirstResult` hoặc `setMaxResults` trên **query fetch collection này**.
+**Critically important:** Do not call `setFirstResult` or `setMaxResults` on **this collection fetch query**.
 
-Query chỉ tải tập orders đã được chọn bởi bước 1. Tất cả lines của mỗi order trong tập ID có thể được lấy đầy đủ theo fetch join.
+The query loads only the orders chosen by Step 1. All lines of each order in the ID set can be retrieved completely via the fetch join.
 
-### 7.4. Vì sao LEFT JOIN FETCH?
+### 7.4. Why LEFT JOIN FETCH?
 
-Một order không có lines vẫn thuộc trang. `LEFT JOIN FETCH` giữ nó:
+An order with zero lines still belongs on the page. `LEFT JOIN FETCH` preserves it:
 
 ```text
 Order#1002 -> lines = []
 ```
 
-Nếu dùng `JOIN FETCH` (inner join), order có collection rỗng có thể bị loại khỏi kết quả bước 2. Khi đó bước 1 chọn 3 IDs nhưng bước 2 chỉ trả 2 orders — một lỗi nghiệp vụ.
+If you use `JOIN FETCH` (inner join), an order with an empty collection can be excluded from Step 2 results. Then Step 1 picks 3 IDs while Step 2 returns only 2 orders—a business bug.
 
-### 7.5. Danh sách ID rỗng
+### 7.5. Empty ID List
 
-Nếu bước 1 trả `List.of()`, không nên tạo query với `IN ()` rồi kỳ vọng mọi DBMS/dialect xử lý như nhau.
+If Step 1 returns `List.of()`, do not build a query with `IN ()` and expect every DBMS/dialect to handle it identically.
 
 ```java
 if (ids.isEmpty()) {
@@ -694,25 +694,25 @@ if (ids.isEmpty()) {
 }
 ```
 
-Một page nằm ngoài phạm vi có thể trả content rỗng, nhưng tổng số records vẫn nên được lấy từ count query theo hợp đồng API.
+An out-of-range page can return empty content, while the total record count should still come from the count query per the API contract.
 
-## 8. Bước 2 không tự giữ thứ tự của bước 1
+## 8. Step 2 Does Not Automatically Preserve Step 1 Ordering
 
-Một hiểu nhầm khác:
+Another common misconception:
 
-> “`WHERE o.id IN :ids` sẽ trả orders theo thứ tự trong Java List `ids`.”
+> “`WHERE o.id IN :ids` will return orders in the order of the Java List `ids`.”
 
-Không có bảo đảm như vậy.
+No such guarantee exists.
 
-Nếu `ids = [1001,1002,1003]`, database có thể trả:
+If `ids = [1001,1002,1003]`, the database may return:
 
 ```text
 [1003,1001,1002]
 ```
 
-Điều kiện `IN` là điều kiện membership, **không phải `ORDER BY`**.
+The `IN` condition is a membership predicate, **not an `ORDER BY`**.
 
-### 8.1. Sắp xếp lại bằng vị trí ID
+### 8.1. Reorder by ID Position
 
 ```java
 Map<Long, PurchaseOrder> byId = new HashMap<>();
@@ -727,7 +727,7 @@ for (Long id : ids) {
     PurchaseOrder order = byId.get(id);
 
     if (order == null) {
-        // Có thể có xóa/sửa đồng thời giữa hai bước.
+        // Possible concurrent delete/update between the two steps.
         throw new IllegalStateException(
             "Order disappeared between page and fetch: " + id
         );
@@ -737,11 +737,11 @@ for (Long id : ids) {
 }
 ```
 
-Kết quả Java giữ đúng thứ tự `ids` của bước 1.
+The Java result preserves the exact `ids` order from Step 1.
 
-### 8.2. Có thể ORDER BY lại trong query fetch?
+### 8.2. Should You Repeat ORDER BY in the Fetch Query?
 
-Có thể lặp các tiêu chí:
+You could repeat the sort criteria:
 
 ```jpql
 SELECT DISTINCT o
@@ -751,19 +751,19 @@ WHERE o.id IN :ids
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Tuy nhiên, **bước 1 là nguồn chân lý về membership và thứ tự của trang**. Nếu dữ liệu bị thay đổi giữa hai bước, một `ORDER BY` ở query 2 có thể cho thứ tự khác, hoặc một số entity không còn thỏa bộ lọc ban đầu.
+However, **Step 1 is the source of truth for page membership and order**. If data is modified between the two steps, an `ORDER BY` in Query 2 could produce a different order, or some entities might no longer satisfy the original filter.
 
-Sắp xếp bằng `ids` trong memory giúp bảo toàn thứ tự đã chọn; vấn đề thay đổi dữ liệu giữa hai queries cần được giải quyết bằng transaction/isolation ở cấp cao hơn.
+Sorting by `ids` in memory preserves the selected order; handling data changes between the two queries must be solved via higher-level transaction/isolation design.
 
-### 8.3. Đừng phụ thuộc vào thứ tự của một Set
+### 8.3. Do Not Depend on Set Iteration Order
 
-Nếu bước 1 đã có `List<Long> ids`, đừng vô tình chuyển thành `HashSet<Long>` rồi dùng thứ tự iteration để trả API.
+Once Step 1 produces `List<Long> ids`, do not accidentally convert it to a `HashSet<Long>` and rely on its iteration order for the API response.
 
-Set phục vụ membership/dedup; List giữ thứ tự page.
+`Set` is for membership/deduplication; `List` preserves page order.
 
-## 9. Truy vấn COUNT riêng để biết tổng số đơn
+## 9. Separate COUNT Query for Total Order Count
 
-Một API trả phân trang thường có:
+A paginated API response often looks like:
 
 ```json
 {
@@ -774,9 +774,9 @@ Một API trả phân trang thường có:
 }
 ```
 
-`totalElements` phải đếm **số PurchaseOrder thỏa filter**, không phải số `OrderLine` hay số joined rows.
+`totalElements` must count **matching PurchaseOrders**, not `OrderLine`s or joined rows.
 
-Với ví dụ chỉ lọc trạng thái:
+For the status-only filter example:
 
 ```jpql
 SELECT COUNT(o)
@@ -796,9 +796,9 @@ long total = em.createQuery(
     .getSingleResult();
 ```
 
-### 9.1. Không dùng collection fetch join trong count query
+### 9.1. Do Not Use a Collection Fetch Join in the Count Query
 
-Không nên:
+Avoid:
 
 ```jpql
 SELECT COUNT(o)
@@ -806,13 +806,13 @@ FROM PurchaseOrder o
 LEFT JOIN FETCH o.lines
 ```
 
-`FETCH` có mục đích tải association của entity được chọn. Một aggregate `COUNT` không trả entity owner để khởi tạo collection, nên kết hợp này sai mục đích và có thể bị provider từ chối.
+`FETCH` exists to load associations of selected entities. An aggregate `COUNT` does not return owning entities to initialize collections on, so this combination is misplaced and may be rejected by the provider.
 
-Count query phải được thiết kế **riêng**, không lấy query fetch rồi thay mỗi `SELECT o` thành `COUNT(o)`.
+The count query must be designed **separately**, rather than taking the fetch query and replacing `SELECT o` with `COUNT(o)`.
 
-### 9.2. COUNT với join thường có thể đếm trùng
+### 9.2. COUNT with a Regular Join Can Double-Count
 
-Query:
+This query:
 
 ```jpql
 SELECT COUNT(o)
@@ -821,9 +821,9 @@ JOIN o.lines l
 WHERE l.quantity >= :minimumQuantity
 ```
 
-đếm các hàng join thỏa điều kiện. Nếu một order có ba lines phù hợp, order đó có thể bị đếm ba lần.
+counts matching joined rows. If an order has three qualifying lines, that order may be counted three times.
 
-Nếu mục tiêu là số **orders duy nhất**:
+If the goal is the number of **unique orders**:
 
 ```jpql
 SELECT COUNT(DISTINCT o.id)
@@ -832,7 +832,7 @@ JOIN o.lines l
 WHERE l.quantity >= :minimumQuantity
 ```
 
-Hoặc tránh nhân root bằng `EXISTS`:
+Or avoid root multiplication via `EXISTS`:
 
 ```jpql
 SELECT COUNT(o)
@@ -845,42 +845,42 @@ WHERE EXISTS (
 )
 ```
 
-Cách `EXISTS` thường biểu đạt chính xác “đơn nào có ít nhất một line thỏa điều kiện” mà không cần join child thành root rows của query chính.
+`EXISTS` accurately expresses “which orders have at least one line meeting the condition” without joining child rows into root rows of the outer query.
 
-### 9.3. COUNT có thể khác kết quả page nếu filter không nhất quán
+### 9.3. COUNT Can Diverge from Page Results if Filters Are Inconsistent
 
-Nếu query ID lọc:
+If the ID query filters by:
 
 ```jpql
 WHERE o.status = :status
   AND o.createdAt >= :fromTime
 ```
 
-nhưng count query chỉ lọc:
+while the count query only filters by:
 
 ```jpql
 WHERE o.status = :status
 ```
 
-thì metadata tổng sẽ sai.
+then total metadata will be wrong.
 
-Phải đảm bảo count và page-id query dùng **cùng định nghĩa tập root thỏa điều kiện**. Khác biệt hợp lệ chỉ nằm ở projection, ordering và pagination — count không cần ORDER BY.
+Ensure that the count and page-ID queries share the **exact same definition of the eligible root set**. Valid differences are limited to projection, ordering, and pagination—count needs no `ORDER BY`.
 
-## 10. Java service hoàn chỉnh: page ID, fetch lines, map DTO
+## 10. Complete Java Service: Page IDs, Fetch Lines, Map DTOs
 
-Dưới đây là một ví dụ end-to-end cho **trang PurchaseOrder có lines**. Cấu trúc chính:
+Below is an end-to-end example for a **page of PurchaseOrders with lines**. Structure:
 
-1. Kiểm tra đầu vào.
-2. Đếm root orders.
-3. Lấy ID trang với ORDER BY ổn định.
-4. Nếu ID rỗng, trả page rỗng.
-5. Fetch lines cho đúng IDs, không áp limit.
-6. Khôi phục thứ tự trang.
-7. Ánh xạ thành DTO trước khi kết thúc persistence context.
+1. Validate inputs.
+2. Count root orders.
+3. Select page IDs with a stable `ORDER BY`.
+4. If IDs are empty, return an empty page.
+5. Fetch lines for those exact IDs, without limits.
+6. Restore page order.
+7. Map to DTOs before closing the persistence context.
 
-### 10.1. DTO để trả về API
+### 10.1. DTOs for API Response
 
-Ví dụ các records lồng trong một service:
+Nested records inside a service example:
 
 ```java
 public record LineDto(
@@ -905,9 +905,9 @@ public record OrderPageDto(
 ) {}
 ```
 
-DTO khác entity ở chỗ không cần JPA tiếp tục lazy load khi controller serialize chúng.
+DTOs differ from entities in that they do not require JPA to continue lazy-loading when the controller serializes them.
 
-### 10.2. Service triển khai
+### 10.2. Service Implementation
 
 ```java
 package com.example.orders;
@@ -968,7 +968,7 @@ public final class OrderPageReader {
             );
         }
 
-        // Bước A: đếm đúng số entity cha.
+        // Step A: count exact number of parent entities.
         long total = em.createQuery(
                 "SELECT COUNT(o) FROM PurchaseOrder o " +
                 "WHERE o.status = :status",
@@ -977,7 +977,7 @@ public final class OrderPageReader {
             .setParameter("status", status)
             .getSingleResult();
 
-        // Bước B: chọn ID của đúng trang, không fetch lines.
+        // Step B: select IDs for the exact page, without fetching lines.
         TypedQuery<Long> idQuery = em.createQuery(
             "SELECT o.id FROM PurchaseOrder o " +
             "WHERE o.status = :status " +
@@ -997,8 +997,8 @@ public final class OrderPageReader {
             );
         }
 
-        // Bước C: fetch đầy đủ lines cho tập IDs đã chọn.
-        // KHÔNG áp setFirstResult / setMaxResults ở đây.
+        // Step C: fetch complete lines for the selected ID set.
+        // DO NOT apply setFirstResult / setMaxResults here.
         List<PurchaseOrder> fetched = em.createQuery(
                 "SELECT DISTINCT o " +
                 "FROM PurchaseOrder o " +
@@ -1009,7 +1009,7 @@ public final class OrderPageReader {
             .setParameter("ids", ids)
             .getResultList();
 
-        // Bước D: ánh xạ theo ID để giữ thứ tự trang.
+        // Step D: map by ID to preserve page ordering.
         Map<Long, PurchaseOrder> byId = new HashMap<>();
         for (PurchaseOrder order : fetched) {
             byId.put(order.getId(), order);
@@ -1055,79 +1055,79 @@ public final class OrderPageReader {
 }
 ```
 
-Đây là một **compilation unit độc lập** cho `OrderPageReader` nếu các entity/enum ở trên tồn tại trong cùng package và môi trường sử dụng Java hỗ trợ `record`/`Stream.toList()`.
+This is a **self-contained compilation unit** for `OrderPageReader` assuming the entities/enum above exist in the same package and the Java runtime supports `record` and `Stream.toList()`.
 
-### 10.3. Vì sao DTO được tạo trong phương thức?
+### 10.3. Why Build DTOs Inside the Method?
 
-Service đang có EntityManager đang hoạt động, do đó có thể đọc `order.getLines()` sau khi fetch. DTO được tạo trước khi trả kết quả để tầng HTTP không phải dựa vào lazy loading.
+The service has an active `EntityManager`, so it can safely read `order.getLines()` after fetching. DTOs are constructed before returning so the HTTP layer never relies on lazy loading.
 
-Phương thức trên **không tự bắt đầu transaction**. Caller hoặc framework phải định nghĩa transaction boundary nếu muốn tính nhất quán giữa count, query ID và query fetch.
+The method above **does not start a transaction on its own**. The caller or framework must define the transaction boundary if consistency between count, ID query, and fetch query is needed.
 
-### 10.4. Không tạo một trang thiếu content bằng cách bỏ qua ID mất tích
+### 10.4. Do Not Silently Return an Incomplete Page by Skipping Missing IDs
 
-Nếu giữa hai queries, một order bị xóa hoặc không còn hiện diện theo snapshot, query fetch có thể trả thiếu ID.
+If between queries an order is deleted or disappears from the snapshot, the fetch query can return fewer IDs.
 
-Ví dụ code chủ động ném lỗi để **không im lặng trả một trang không đáp ứng contract**. Trong ứng dụng thật, cần chọn chính sách:
+The example intentionally throws an error so it **does not silently return a page violating the contract**. In a real application, choose an explicit policy:
 
-- Retry toàn bộ thao tác đọc trang.
-- Áp transaction/isolation cung cấp snapshot thích hợp.
-- Chấp nhận page có ít hơn số phần tử nếu API quy định eventual consistency.
-- Trả lỗi có thể retry hoặc hướng người dùng tải lại.
+- Retry the entire page read operation.
+- Apply a transaction/isolation level providing an appropriate snapshot.
+- Accept fewer items if the API specifies eventual consistency.
+- Return a retryable error or instruct the user to refresh.
 
-Không có một chính sách đúng cho mọi sản phẩm. Điều không nên làm là lặng lẽ cho rằng hai bước luôn đọc cùng một ảnh chụp dữ liệu.
+No single policy fits every product. What you must avoid is silently assuming both steps always read the exact same snapshot.
 
-## 11. Transaction và tính nhất quán giữa các bước
+## 11. Transactions and Consistency Between Steps
 
-Hai query tải dữ liệu ở hai thời điểm:
+Two data-loading queries run at different points in time:
 
 ```text
 t1: COUNT(o)        -> total = 5
 t2: SELECT o.id ... -> [1001, 1002, 1003]
-t3: FETCH o.lines   -> các orders và lines
+t3: FETCH o.lines   -> orders and lines
 ```
 
-Giữa `t2` và `t3` có thể xảy ra:
+Between `t2` and `t3`, the following can happen:
 
-- Order#1002 bị xóa.
-- Một order được cập nhật `status`.
-- Thêm một line mới cho Order#1001.
-- Đổi `createdAt` làm thứ tự trang dịch chuyển.
-- Một transaction khác thêm order mới vào đầu danh sách.
+- Order#1002 is deleted.
+- An order's `status` is updated.
+- A new line is added to Order#1001.
+- `createdAt` changes, shifting page order.
+- Another transaction inserts a new order at the top of the list.
 
-### 11.1. READ COMMITTED không tự cung cấp cùng snapshot
+### 11.1. READ COMMITTED Does Not Provide the Same Snapshot Automatically
 
-Ở nhiều hệ quản trị, transaction `READ COMMITTED` cho phép mỗi statement thấy dữ liệu đã commit ở thời điểm thích hợp của statement đó. Do đó **ba câu SELECT trong cùng transaction chưa chắc thấy một snapshot hoàn toàn giống nhau**.
+In many DBMSs, a `READ COMMITTED` transaction lets each statement see data committed as of that statement's execution time. Hence **three SELECT statements inside the same transaction do not necessarily see an identical snapshot**.
 
-Không được suy rằng chỉ cần thêm `@Transactional(readOnly = true)` là ba query tự động nhìn cùng dữ liệu. Hành vi còn tùy isolation và implementation database.
+Do not assume that merely adding `@Transactional(readOnly = true)` makes all three queries see the same data. Behavior depends on isolation level and database implementation.
 
-### 11.2. Khi cần snapshot ổn định
+### 11.2. When a Stable Snapshot Is Required
 
-Nếu nghiệp vụ yêu cầu:
+If the business rule demands:
 
-> “Danh sách ID, tổng số đơn và lines phải cùng một ảnh chụp nhất quán.”
+> “The ID list, total order count, and lines must come from one consistent snapshot.”
 
-cần kiểm tra cơ chế của DBMS, có thể dùng transaction isolation/snapshot phù hợp. Nhưng:
+check your DBMS behavior and consider an appropriate transaction isolation/snapshot level. Keep in mind:
 
-- `REPEATABLE READ` có semantics khác nhau giữa DBMS.
-- Snapshot isolation không luôn đồng nghĩa serializable.
-- Giữ transaction đọc lâu có thể tăng chi phí và ảnh hưởng concurrency.
-- Những thay đổi ở collection có thể cần cân nhắc isolation của bảng child.
+- `REPEATABLE READ` has different semantics across DBMSs.
+- Snapshot isolation is not always equivalent to serializable.
+- Holding long read transactions increases overhead and can affect concurrency.
+- Changes to child collections require considering isolation on child tables too.
 
-Không nên chỉ nâng isolation toàn ứng dụng mà chưa đánh giá tải thực tế.
+Do not raise the isolation level globally across the entire application without evaluating real workload impact.
 
-### 11.3. Phân trang nhiều request còn khó hơn
+### 11.3. Multi-Request Pagination Is Even Harder
 
-Ngay cả khi **một trang** được đọc nhất quán, người dùng có thể tải trang 1 sau khi dữ liệu đã thêm order mới. Với offset pagination, một order có thể xuất hiện lại hoặc bị bỏ qua giữa các lần xem trang.
+Even when **a single page** is read consistently, a user may load page 1 after a new order was inserted. With offset pagination, an order may reappear or be skipped across page views.
 
-Đây là giới hạn tự nhiên của offset pagination trên dữ liệu thay đổi, **không riêng fetch join**. Keyset pagination có thể cải thiện trong một số trường hợp.
+That is a natural limitation of offset pagination over changing data, **not unique to fetch joins**. Keyset pagination can help in certain cases.
 
-## 12. Đếm và chọn page IDs khi có bộ lọc trên child
+## 12. Counting and Selecting Page IDs When Filtering on a Child
 
-Một tình huống phức tạp hơn:
+A more complex scenario:
 
-> Hiển thị các đơn PAID có **ít nhất một line có SKU bắt đầu bằng "BOOK"**, vẫn phân trang theo order và trả **toàn bộ lines** của các order được chọn.
+> Show `PAID` orders that have **at least one line whose SKU starts with `"BOOK"`**, still paginated by order, and return **all lines** of the selected orders.
 
-Không nên dùng:
+Avoid:
 
 ```jpql
 SELECT DISTINCT o
@@ -1136,16 +1136,16 @@ JOIN FETCH o.lines l
 WHERE l.sku LIKE :skuPattern
 ```
 
-Có nhiều vấn đề:
+Several problems arise:
 
-1. Theo JPQL chuẩn, fetch join không được đặt identification variable cho fetched association theo cách join thông thường; một số provider có extension nhưng không portable.
-2. Điều kiện trên alias child của fetch join có thể dẫn tới collection chỉ chứa các lines khớp filter, thay vì **toàn bộ lines**.
-3. Phân trang qua collection fetch join vẫn có vấn đề nhân hàng.
-4. `DISTINCT` không tự sửa các vấn đề này.
+1. In standard JPQL, a fetch join cannot define an identification variable for the fetched association the way a normal join does; some providers offer extensions, which are non-portable.
+2. Putting a condition on a fetch-join child alias can leave the collection containing only lines matching the filter rather than **all lines**.
+3. Paginating over a collection fetch join still suffers from row multiplication.
+4. `DISTINCT` does not fix these issues automatically.
 
-### 12.1. Đặt điều kiện tồn tại ở bước chọn root IDs
+### 12.1. Place the Existence Condition in the Root ID Selection Step
 
-Dùng `EXISTS`:
+Use `EXISTS`:
 
 ```jpql
 SELECT o.id
@@ -1160,9 +1160,9 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Ở đây mỗi PurchaseOrder chỉ xuất hiện **một lần trong kết quả ID**, vì query chính không join collection thành các rows.
+Here each `PurchaseOrder` appears **once in the ID results**, because the main query does not join the collection into rows.
 
-### 12.2. Count query cùng filter
+### 12.2. Count Query with the Same Filter
 
 ```jpql
 SELECT COUNT(o)
@@ -1176,7 +1176,7 @@ WHERE o.status = :status
   )
 ```
 
-### 12.3. Fetch toàn bộ lines ở bước 2
+### 12.3. Fetch All Lines in Step 2
 
 ```jpql
 SELECT DISTINCT o
@@ -1185,33 +1185,33 @@ LEFT JOIN FETCH o.lines
 WHERE o.id IN :ids
 ```
 
-**Không đặt điều kiện `sku LIKE ...` vào fetch join ở bước 2** nếu màn hình cần toàn bộ lines. Điều kiện SKU đã được dùng để chọn **những orders thuộc trang**, không phải chọn **những lines phải xuất hiện trong collection**.
+**Do not put `sku LIKE ...` on the fetch join in Step 2** if the screen requires all lines. The SKU condition was already used to select **which orders belong to the page**, not **which lines must appear in the collection**.
 
-### 12.4. Phân biệt hai use case khác nhau
+### 12.4. Distinguish Two Different Use Cases
 
-**Use case A:** Chọn orders có ít nhất một line khớp SKU, sau đó xem **mọi line** của từng order.
+**Use case A:** Select orders that have at least one line matching SKU, then show **every line** of each order.
 
-**Use case B:** Chọn orders rồi chỉ hiển thị **những line khớp SKU**.
+**Use case B:** Select orders and show only **the lines matching SKU**.
 
-Hai yêu cầu cần query/DTO mapping khác nhau. Đừng dùng một fetch join có điều kiện mà không xác định rõ collection được xem là đầy đủ hay bị lọc một phần.
+The two requirements call for different queries/DTO mappings. Never use a conditional fetch join without clarifying whether the collection is treated as complete or partially filtered.
 
-Đối với Use case B, thường thích hợp dùng projection riêng cho các matching lines và tạo DTO, không gắn một collection lọc một phần vào trạng thái của managed entity.
+For Use Case B, it is usually best to use a separate projection for matching lines and build a DTO rather than attaching a partially filtered collection to a managed entity's state.
 
-## 13. Khi nên dùng DTO projection thay vì fetch join
+## 13. When to Use DTO Projections Instead of Fetch Joins
 
-Không phải trang nào cũng cần nguyên aggregate hoặc toàn bộ collection.
+Not every screen needs the whole aggregate or entire collection.
 
-Ví dụ trang danh sách chỉ hiển thị:
+For example, a list page only displays:
 
 - Order ID.
-- Thời điểm tạo.
-- Trạng thái.
-- Tổng số line.
-- Tổng tiền.
+- Creation timestamp.
+- Status.
+- Total line count.
+- Total amount.
 
-Không cần tải mọi `OrderLine` thành entity chỉ để tính số lượng.
+There is no need to load every `OrderLine` as an entity just to compute a count.
 
-### 13.1. Projection chọn scalar
+### 13.1. Scalar-Selecting Projection
 
 DTO:
 
@@ -1228,7 +1228,7 @@ public record OrderSummary(
 ) {}
 ```
 
-Nếu enum trong entity là `OrderStatus`, DTO có thể giữ kiểu enum thay vì chuỗi:
+If the entity enum is `OrderStatus`, the DTO can preserve the enum type instead of a string:
 
 ```java
 public record OrderSummary(
@@ -1239,11 +1239,11 @@ public record OrderSummary(
 ) {}
 ```
 
-Đây là **phương án thay thế** record vừa nêu; khi dùng, chỉ chọn một định nghĩa đúng với projection thực tế.
+This is an **alternative** to the record just shown; pick only the one definition matching your actual projection.
 
-### 13.2. Count lines bằng correlated subquery trong JPQL WHERE hoặc aggregate
+### 13.2. Counting Lines via Correlated Subquery in JPQL or Aggregate
 
-Một cách portable hơn cho danh sách có số lượng line là dùng `LEFT JOIN` và `GROUP BY`:
+A more portable way for a list with line counts is `LEFT JOIN` and `GROUP BY`:
 
 ```jpql
 SELECT
@@ -1258,20 +1258,20 @@ GROUP BY o.id, o.createdAt, o.status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Kết quả mỗi group là một order, vì vậy `setFirstResult()/setMaxResults()` có thể được áp theo **các nhóm root** sau GROUP BY trong một query phù hợp.
+Each resulting group is one order, so `setFirstResult()/setMaxResults()` can apply over the **root groups** after `GROUP BY` in an appropriate query.
 
-Tuy nhiên, cần chú ý:
+Keep in mind:
 
-- Không fetch collection.
-- COUNT có kiểu `Long`.
-- GROUP BY có thể tốn chi phí với dữ liệu lớn.
-- Nếu thêm joins nhiều collection, count có thể bị nhân; cân nhắc `COUNT(DISTINCT l.id)` hoặc subquery.
-- SQL/provider cần hỗ trợ projection/grouping phù hợp.
-- Nếu chỉ cần danh sách đơn không có thống kê, query này vẫn phức tạp hơn cần thiết.
+- No collection is fetched.
+- `COUNT` returns `Long`.
+- `GROUP BY` can be expensive on large datasets.
+- If more collection joins are added, counts can be multiplied; consider `COUNT(DISTINCT l.id)` or subqueries.
+- The SQL/provider must support the projection/grouping properly.
+- If the list needs no statistics, this query is still more complex than necessary.
 
-### 13.3. Khi DTO đơn giản còn tốt hơn
+### 13.3. When an Even Simpler DTO Is Better
 
-Nếu UI chỉ cần `o.id, o.createdAt, o.status`, dùng:
+If the UI only needs `o.id, o.createdAt, o.status`, use:
 
 ```jpql
 SELECT o.id, o.createdAt, o.status
@@ -1280,27 +1280,27 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Không cần JOIN hay FETCH.
+No `JOIN` or `FETCH` required.
 
-**Ưu tiên lấy đúng dữ liệu màn hình cần** trước khi tối ưu mọi mối quan hệ bằng fetch join.
+**Fetch exactly the data the screen needs** before reaching for fetch joins across relationships.
 
-### 13.4. Tránh trả managed entity trực tiếp ra HTTP
+### 13.4. Avoid Returning Managed Entities Directly Over HTTP
 
-Nếu controller serialize `PurchaseOrder` trực tiếp, serializer có thể truy cập `getLines()` và kích hoạt lazy loading, hoặc gặp lỗi khi persistence context đã đóng.
+If a controller serializes `PurchaseOrder` directly, the serializer may touch `getLines()` and trigger lazy loading, or fail once the persistence context is closed.
 
-DTO giúp:
+DTOs help you:
 
-- Quy định rõ trường nào trả về.
-- Kiểm soát số lượng child records.
-- Tránh vòng lặp JSON do quan hệ hai chiều.
-- Không vô tình tải thêm association ngoài fetch plan.
-- Tách entity persistence khỏi hợp đồng API.
+- Specify explicitly which fields are returned.
+- Control child record counts.
+- Avoid JSON infinite recursion from bidirectional relationships.
+- Prevent accidental loading of associations outside the fetch plan.
+- Decouple persistence entities from API contracts.
 
-## 14. Một giải pháp khác: trang cha + query riêng cho các child
+## 14. Another Option: Parent Page + Separate Query for Children
 
-Nếu chỉ muốn đọc **một trang cha** và **một tập child**, không nhất thiết phải dùng fetch join ở bước 2.
+If you only want to read **one page of parents** and **a set of children**, you do not strictly have to use a fetch join in Step 2.
 
-Bước 1 vẫn lấy ID của trang:
+Step 1 still selects page IDs:
 
 ```jpql
 SELECT o.id
@@ -1309,7 +1309,7 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Bước 2 lấy thông tin cha:
+Step 2 loads parent data:
 
 ```jpql
 SELECT o
@@ -1317,7 +1317,7 @@ FROM PurchaseOrder o
 WHERE o.id IN :ids
 ```
 
-Bước 3 lấy tất cả lines theo ID cha:
+Step 3 loads all lines by parent IDs:
 
 ```jpql
 SELECT l
@@ -1326,33 +1326,33 @@ WHERE l.order.id IN :ids
 ORDER BY l.order.id ASC, l.id ASC
 ```
 
-Sau đó group lines theo `orderId` và gắn vào **DTO**, không nhất thiết sửa trực tiếp persistent collections trên managed entity.
+Then group lines by `orderId` and assemble into a **DTO**, without mutating persistent collections on managed entities.
 
-### 14.1. Vì sao cách này có thể tốt?
+### 14.1. Why This Approach Can Work Well
 
-- Không có câu SQL join làm nhân fields của parent nhiều lần.
-- Tập child được truy vấn đúng phạm vi IDs.
-- Dễ tạo DTO độc lập.
-- Không có collection fetch join cần phân trang.
-- Có thể dùng query child với projection chỉ gồm trường cần thiết.
-- Thuận lợi khi một trang cha có **nhiều collection khác nhau**.
+- No SQL join repeating parent columns many times.
+- Child rows are queried strictly for the selected ID scope.
+- Easy to build independent DTOs.
+- No collection fetch join to paginate over.
+- Can project only needed columns in the child query.
+- Ideal when a parent page has **multiple distinct collections**.
 
-### 14.2. Cẩn trọng khi gắn child vào entity managed
+### 14.2. Be Careful About Attaching Filtered Children to Managed Entities
 
-Không nên làm:
+Do not do:
 
 ```java
 order.getLines().clear();
 order.getLines().addAll(filteredLines);
 ```
 
-chỉ để thay collection persistent bằng một tập child được lọc theo UI. Điều đó có thể bị JPA hiểu là thay đổi quan hệ và gây cập nhật/xóa dữ liệu khi flush, đặc biệt nếu `orphanRemoval` được bật.
+just to replace a persistent collection with a UI-filtered subset. JPA can interpret that as modifying the relationship and issue updates/deletes on flush, especially if `orphanRemoval` is enabled.
 
-Nếu cần kết quả có tập con được lọc, hãy dựng **DTO**, không sửa trạng thái persistent collection với dữ liệu trình bày.
+When you need a filtered child subset, build a **DTO** rather than overwriting persistent collection state with presentation data.
 
-### 14.3. Không tự tạo N+1
+### 14.3. Do Not Accidentally Create N+1
 
-Sau khi lấy 20 orders, đoạn code:
+After loading 20 orders, code like:
 
 ```java
 for (PurchaseOrder o : orders) {
@@ -1360,11 +1360,11 @@ for (PurchaseOrder o : orders) {
 }
 ```
 
-có thể phát 20 queries để tải collection nếu chưa được khởi tạo. Query child theo `WHERE l.order.id IN :ids` gom việc đọc vào một thao tác có kiểm soát.
+can fire 20 extra queries to load uninitialized collections. Querying children with `WHERE l.order.id IN :ids` consolidates the reads into one controlled operation.
 
-## 15. Khi cần nhiều collection: tránh tích số hàng
+## 15. When Multiple Collections Are Needed: Avoid Cartesian Row Multiplication
 
-Giả sử PurchaseOrder có:
+Suppose `PurchaseOrder` has:
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -1374,12 +1374,12 @@ private List<OrderLine> lines;
 private Set<Tag> tags;
 ```
 
-Một order có:
+An order has:
 
 - 30 lines.
 - 10 tags.
 
-Nếu fetch cả hai trong một query:
+If you fetch both in one query:
 
 ```jpql
 SELECT DISTINCT o
@@ -1389,45 +1389,45 @@ LEFT JOIN FETCH o.tags
 WHERE o.id IN :ids
 ```
 
-tập rows join có thể lên tới **30 × 10 = 300 hàng cho một order**.
+the joined row count can reach **30 × 10 = 300 rows for a single order**.
 
-Nếu trang có 20 orders tương tự, số hàng join có thể rất lớn. Provider còn có thể áp hạn chế riêng với một số kiểu collection; ví dụ một số trường hợp Hibernate có `MultipleBagFetchException` khi fetch nhiều bag.
+Across a 20-order page of similar orders, total joined rows become huge. Providers may also enforce constraints on certain collection types—for instance, Hibernate throwing `MultipleBagFetchException` when fetching multiple bags in certain setups.
 
-### 15.1. Tách tải nhiều collection
+### 15.1. Split Multi-Collection Loading
 
-Một hướng:
+One approach:
 
-1. Page IDs của 20 orders.
-2. Tải parents và lines.
-3. Tải tags của đúng 20 IDs bằng query riêng.
-4. Dựng DTO.
+1. Paginate IDs of 20 orders.
+2. Load parents and lines.
+3. Load tags for those exact 20 IDs in a separate query.
+4. Build DTOs.
 
-Hoặc:
+Or:
 
-1. Page IDs.
-2. Query DTO parents.
-3. Query DTO lines.
-4. Query DTO tags.
-5. Group theo order ID.
+1. Paginate IDs.
+2. Query parent DTOs.
+3. Query line DTOs.
+4. Query tag DTOs.
+5. Group by order ID.
 
-**Hai hoặc ba SQL queries có thể tốt hơn một câu JOIN khổng lồ** nếu nó tránh tích số hàng và giảm dữ liệu trùng lặp truyền qua mạng.
+**Two or three SQL queries can outperform one massive JOIN query** by avoiding row multiplication and reducing redundant data over the wire.
 
-### 15.2. Đo cả số hàng, không chỉ số query
+### 15.2. Measure Row Counts Too, Not Just Query Counts
 
-Không nên coi “1 SQL query” luôn tối ưu hơn “3 SQL queries”. Một truy vấn trả 500.000 joined rows có thể tệ hơn ba truy vấn chỉ trả đúng 20 parents, 200 lines và 50 tags.
+Do not assume “1 SQL query” is always better than “3 SQL queries.” One query returning 500,000 joined rows can be far worse than three queries returning 20 parents, 200 lines, and 50 tags.
 
-Chỉ số nên quan sát:
+Metrics to observe:
 
-- Số SQL statements.
-- Số rows được database trả.
-- Lượng dữ liệu qua network.
-- Thời gian database thực thi.
-- Heap allocation/GC của JVM.
-- Latency p50/p95/p99 của endpoint.
+- Number of SQL statements.
+- Number of rows returned by the database.
+- Bytes transferred over the network.
+- Database execution time.
+- JVM heap allocation/GC.
+- Endpoint p50/p95/p99 latency.
 
-## 16. Collection EntityGraph có giải quyết pagination không?
+## 16. Does a Collection EntityGraph Solve Pagination?
 
-Entity graphs giúp mô tả association cần fetch:
+Entity graphs specify which associations to fetch:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -1436,44 +1436,44 @@ EntityGraph<PurchaseOrder> graph =
 graph.addAttributeNodes("lines");
 ```
 
-Có thể gắn:
+You can attach it via:
 
 ```java
 query.setHint("jakarta.persistence.loadgraph", graph);
 ```
 
-Nhưng nếu query chính đồng thời dùng:
+However, if the primary query also uses:
 
 ```java
 query.setFirstResult(offset);
 query.setMaxResults(pageSize);
 ```
 
-thì **không được mặc định entity graph biến vấn đề collection pagination thành an toàn**.
+then **you must not assume an entity graph makes collection pagination safe**.
 
-### 16.1. Vì sao?
+### 16.1. Why?
 
-Graph yêu cầu tải collection. Provider có thể đáp ứng bằng:
+The graph requests loading the collection. The provider can fulfill this via:
 
-- Join.
-- Secondary SELECT.
-- Một chiến lược fetch riêng.
-- Kết hợp nhiều kỹ thuật.
+- A join.
+- Secondary SELECTs.
+- A custom fetch strategy.
+- A mix of techniques.
 
-Nếu graph dẫn tới SQL join collection trong truy vấn phân trang root, các rủi ro nhân hàng/giới hạn vẫn cần xem xét.
+If the graph causes a SQL collection join inside a root-paginated query, row multiplication and limit hazards still apply.
 
-### 16.2. EntityGraph thích hợp khi nào?
+### 16.2. When Is EntityGraph Appropriate?
 
-- Load **chi tiết một order** với lines.
-- Fetch collection cho một tập ID đã được phân trang.
-- Mô tả graph có chủ đích cho use case không có root pagination.
-- Tải một số quan hệ đơn trị nhỏ trong query trang.
+- Loading **one order's details** with lines.
+- Fetching collections for an already-paginated set of IDs.
+- Purposefully describing a fetch graph for a non-root-paginated use case.
+- Loading a few small single-valued relationships on a page query.
 
-Không dùng graph như “công tắc bảo đảm không còn N+1 và phân trang luôn đúng”.
+Never treat an entity graph as a magic switch guaranteeing “no N+1 and always-correct pagination.”
 
-### 16.3. @EntityGraph trong Spring Data JPA
+### 16.3. @EntityGraph in Spring Data JPA
 
-Ví dụ:
+Example:
 
 ```java
 @EntityGraph(attributePaths = "lines")
@@ -1483,15 +1483,15 @@ Page<PurchaseOrder> findByStatus(
 );
 ```
 
-Cần đặc biệt thận trọng: việc thêm `@EntityGraph` chứa collection lên một method trả `Page` không tự bảo đảm phân trang root bằng SQL đúng và hiệu quả.
+Exercise particular caution: placing a collection `@EntityGraph` on a method returning `Page` does not guarantee accurate, efficient SQL-level root pagination.
 
-Cách ổn định hơn là **page IDs trước**, rồi dùng repository query khác với entity graph/fetch join cho những IDs đó.
+A safer pattern is to **paginate IDs first**, then call another repository method with the entity graph or fetch join for those IDs.
 
-## 17. Spring Data JPA: triển khai hai bước
+## 17. Spring Data JPA: Two-Step Implementation
 
-Spring Data JPA cung cấp `Pageable`, `Page<T>` và `@Query` để giảm boilerplate, nhưng vẫn dựa vào JPA provider. Nó **không loại bỏ giới hạn collection fetch join**.
+Spring Data JPA provides `Pageable`, `Page<T>`, and `@Query` to cut boilerplate, yet it still runs atop the JPA provider. It **does not remove collection fetch join limitations**.
 
-### 17.1. Repository phân trang ID
+### 17.1. Repository Paginating IDs
 
 ```java
 package com.example.orders;
@@ -1537,9 +1537,9 @@ public interface PurchaseOrderRepository
 }
 ```
 
-`Page<Long>` chứa **root IDs** cùng metadata. `fetchWithLines(...)` không nhận Pageable và không tự áp `LIMIT/OFFSET`.
+`Page<Long>` holds **root IDs** and page metadata. `fetchWithLines(...)` takes no `Pageable` and never applies `LIMIT/OFFSET`.
 
-### 17.2. Service dùng repository
+### 17.2. Service Using the Repository
 
 ```java
 package com.example.orders;
@@ -1611,7 +1611,7 @@ public class OrderPagingService {
 }
 ```
 
-Đoạn trên minh họa `Page.map` giữ metadata trang và thứ tự IDs. Trong REST API production, **nên map tiếp sang DTO trong transaction** thay vì trả thẳng entity:
+The snippet demonstrates `Page.map` preserving page metadata and ID ordering. In a production REST API, **map further into DTOs within the transaction** rather than returning entities directly:
 
 ```java
 Page<OrderPageReader.OrderDto> dtoPage =
@@ -1631,29 +1631,29 @@ Page<OrderPageReader.OrderDto> dtoPage =
     ));
 ```
 
-Đoạn dùng `OrderPageReader.OrderDto`/`LineDto` từ ví dụ trước; nó phải chạy trong phạm vi có thể đọc collections đã fetch.
+This snippet reuses `OrderPageReader.OrderDto`/`LineDto` from the earlier example; it must run within a scope where fetched collections can be read.
 
-### 17.3. Vì sao Pageable không đi vào fetchWithLines?
+### 17.3. Why Doesn't Pageable Go Into fetchWithLines?
 
-Vì đã xác định đúng IDs của trang tại `findPageIds`. Query thứ hai cần tải đầy đủ dữ liệu của các IDs đó, không giới hạn lại theo joined rows.
+Because page IDs were already selected in `findPageIds`. The second query must load full data for those IDs rather than re-limiting by joined rows.
 
-### 17.4. Metadata Page có thể cần một count query
+### 17.4. Page Metadata Needs a Count Query
 
-Spring Data có thể phát sinh count query từ truy vấn phân trang; với JPQL phức tạp, nên **khai báo `countQuery` tường minh** để bảo đảm tổng số root đúng.
+Spring Data can derive a count query from a paginated query; for complex JPQL, **declare an explicit `countQuery`** to guarantee accurate root totals.
 
-Đừng để framework cố tạo count query bằng cách giữ nguyên một `JOIN FETCH` collection. Đó là một hình dạng truy vấn không thích hợp cho aggregate count.
+Do not let the framework attempt to derive a count query by keeping a collection `JOIN FETCH`. That query shape is unsuitable for aggregate counting.
 
-### 17.5. Cần lưu ý về sắp xếp Pageable
+### 17.5. Note on Pageable Sorting
 
-Ở ví dụ trên, JPQL đã có `ORDER BY o.createdAt DESC, o.id DESC`. Vì thế `PageRequest.of(pageIndex, pageSize)` không truyền dynamic Sort.
+In the example above, the JPQL already contains `ORDER BY o.createdAt DESC, o.id DESC`. Thus `PageRequest.of(pageIndex, pageSize)` passes no dynamic `Sort`.
 
-Nếu API cho user chọn sort field, hãy whitelist các field được phép và thiết kế JPQL/Criteria tương ứng, không tự nối tên cột tùy ý từ input. Mọi query chọn IDs phải giữ một **tie-breaker duy nhất**.
+If the API lets users pick a sort field, whitelist permitted fields and design matching JPQL/Criteria—never concatenate raw column names from input. Every ID-selection query must retain a **unique tie-breaker**.
 
-## 18. Nếu chỉ fetch quan hệ đơn trị thì sao?
+## 18. What If Only Single-Valued Associations Are Fetch-Joined?
 
-Quan hệ `@ManyToOne` hoặc `@OneToOne` có cardinality tối đa một target cho mỗi root. Vì thế một phép to-one fetch join đúng mapping **thường không nhân nhiều rows cho một root** như collection fetch join.
+A `@ManyToOne` or `@OneToOne` association has cardinality of at most one target per root. Therefore, a properly mapped to-one fetch join **typically does not multiply rows per root** the way a collection fetch join does.
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT o
@@ -1663,24 +1663,24 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Nếu `o.customer` là quan hệ nhiều-một bắt buộc, query dạng này có thể phù hợp với phân trang root vì mỗi order tương ứng tối đa một Customer row.
+If `o.customer` is a required many-to-one association, a query of this form can work cleanly with root pagination since each order maps to at most one Customer row.
 
-Tuy vậy, cần phân biệt:
+Still, distinguish carefully:
 
-- Một to-one fetch join đúng cardinality không có vấn đề **nhân hàng theo collection**.
-- Nếu query còn join một collection khác để lọc, root vẫn có thể lặp.
-- LEFT/INNER join có thể loại root theo tính tùy chọn của association.
-- Provider có thể phát SQL bổ sung từ các eager associations khác.
+- A properly mapped to-one fetch join does not suffer from **collection row multiplication**.
+- If the query also joins another collection for filtering, roots can still repeat.
+- LEFT vs INNER joins affect whether optional associations drop roots.
+- The provider may emit additional SQL for other eager associations.
 
-Vì vậy, không nên nói “mọi fetch join đều không thể phân trang”. **Rủi ro đặc trưng ở đây là fetch join của collection-valued association.**
+Hence you should not say “no fetch join can ever be paginated.” **The specific hazard here is fetch-joining a collection-valued association.**
 
-### 18.1. Phân trang ID vẫn hữu ích với nhiều to-one liên quan?
+### 18.1. Is ID Pagination Still Useful with Multiple To-One Associations?
 
-Có thể, nhưng không phải lúc nào cũng cần. Với một màn hình chỉ cần order và customer, một query DTO hoặc to-one fetch join thường đã đủ, không nhất thiết tách thành hai bước.
+Possibly, though not always required. For a screen needing only order and customer, a DTO query or to-one fetch join often suffices without splitting into two steps.
 
-Chọn chiến lược dựa trên shape của query và use case, không áp dụng máy móc “mọi phân trang phải hai bước”.
+Choose the strategy based on query shape and use case rather than rigidly applying “every pagination must be two-step.”
 
-## 19. Keyset pagination: tránh giới hạn của OFFSET sâu
+## 19. Keyset Pagination: Avoiding Deep OFFSET Limits
 
 Offset pagination:
 
@@ -1691,33 +1691,33 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-với:
+with:
 
 ```java
 setFirstResult(100000);
 setMaxResults(20);
 ```
 
-có thể trở nên đắt khi offset rất sâu, tùy DBMS/index. Nó cũng dễ gặp hiện tượng trùng/bỏ qua bản ghi giữa các page nếu nhiều dữ liệu mới được thêm vào đầu.
+can grow expensive at deep offsets depending on DBMS and indexes. It is also prone to duplicated or skipped records across pages when new records arrive at the top.
 
-**Keyset pagination** (seek pagination) xác định trang tiếp theo dựa trên khóa của phần tử cuối trang trước.
+**Keyset pagination** (seek pagination) locates the next page based on the key of the last item from the previous page.
 
-### 19.1. Cursor theo createdAt và ID
+### 19.1. Cursor by createdAt and ID
 
-Giả sử sort:
+Suppose the sort is:
 
 ```jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Cursor chứa:
+The cursor carries:
 
 ```text
 lastCreatedAt
 lastId
 ```
 
-Truy vấn trang tiếp:
+Next-page query:
 
 ```jpql
 SELECT o.id
@@ -1733,23 +1733,23 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Áp:
+Apply:
 
 ```java
 setMaxResults(pageSize + 1);
 ```
 
-để xác định có thêm trang hay không.
+to detect whether another page exists.
 
-### 19.2. Vì sao phải có ID trong cursor?
+### 19.2. Why Must ID Be Part of the Cursor?
 
-Nếu nhiều orders cùng `createdAt`, chỉ lưu timestamp sẽ bỏ qua hoặc lặp một số orders. Cặp `(createdAt, id)` tạo thứ tự xác định vì ID duy nhất.
+If multiple orders share the same `createdAt`, storing only the timestamp will skip or duplicate orders. The pair `(createdAt, id)` defines a deterministic order because ID is unique.
 
-Đoạn JPQL giả định `createdAt` khác null; nếu field nullable thì cần định nghĩa thứ tự NULL và logic cursor tương ứng.
+The JPQL assumes `createdAt` is non-null; if the field is nullable, define NULL ordering and corresponding cursor logic.
 
-### 19.3. Keyset không tự fetch collections
+### 19.3. Keyset Does Not Fetch Collections Automatically
 
-Sau khi lấy một trang IDs bằng keyset, vẫn tải lines ở bước tiếp theo:
+After fetching a page of IDs via keyset, still load lines in the next step:
 
 ```jpql
 SELECT DISTINCT o
@@ -1758,42 +1758,42 @@ LEFT JOIN FETCH o.lines
 WHERE o.id IN :ids
 ```
 
-**Keyset thay thế cách chọn root IDs**, không thay quy tắc phải tải collection theo đúng trang.
+**Keyset replaces how root IDs are selected**, not the rule for fetching collections for the selected page.
 
-### 19.4. Những giới hạn của keyset
+### 19.4. Limitations of Keyset
 
-- Không tiện nhảy tùy ý tới “trang 237”.
-- API thường dùng next cursor thay vì pageIndex.
-- Cần sort keys ổn định và index phù hợp.
-- Nếu giá trị sort key bị thay đổi giữa các request, vẫn có thể có hiện tượng drift.
-- Có thể không cần total count ở mỗi request, nhưng nếu cần tổng chính xác vẫn cần count query.
+- Cannot conveniently jump straight to “page 237.”
+- APIs usually expose a `nextCursor` rather than `pageIndex`.
+- Requires stable sort keys and matching indexes.
+- If sort key values are mutated between requests, drift can still occur.
+- May omit total counts per request, though if exact totals are required, a count query is still needed.
 
-Keyset là một kỹ thuật hữu ích, không phải một cách giải quyết tất cả vấn đề nhất quán dữ liệu.
+Keyset is a helpful technique, not a cure for every data-consistency issue.
 
-## 20. Tách việc phân trang collection con khỏi phân trang cha
+## 20. Separating Child-Collection Pagination from Parent Pagination
 
-Một use case khác:
+Another use case:
 
-> Trang danh sách 20 orders, mỗi order chỉ hiển thị **hai dòng sản phẩm đầu tiên**, và có nút “Xem thêm”.
+> A list page of 20 orders where each order displays only its **first two product lines** with a “View more” button.
 
-Nếu fetch toàn bộ lines của 20 orders, một order có 10.000 lines vẫn khiến service phải tải tất cả, dù UI chỉ cần hai.
+If you fetch all lines for 20 orders, a single order with 10,000 lines forces the service to load all 10,000 even though the UI displays two.
 
-### 20.1. Hai chiều phân trang khác nhau
+### 20.1. Two Different Pagination Dimensions
 
-- **Pagination theo cha:** chọn 20 orders.
-- **Pagination theo con:** chọn 2 lines cho mỗi order.
+- **Parent pagination:** select 20 orders.
+- **Child pagination:** select 2 lines per order.
 
-Hai bài toán này không phải một `LIMIT 40` trên joined rows.
+These two problems are not solved by a single `LIMIT 40` on joined rows.
 
-### 20.2. Cách đơn giản cho API
+### 20.2. Simple API Design
 
-Có thể:
+You can:
 
-1. Trả DTO của 20 orders, kèm `lineCount`.
-2. Khi user mở một order, gọi endpoint `GET /orders/{id}/lines?page=...`.
-3. Phân trang `OrderLine` trực tiếp theo `orderId` và thứ tự ổn định.
+1. Return DTOs for 20 orders, including `lineCount`.
+2. When the user opens an order, call `GET /orders/{id}/lines?page=...`.
+3. Paginate `OrderLine` directly by `orderId` with a stable sort order.
 
-Truy vấn child:
+Child query:
 
 ```jpql
 SELECT l
@@ -1802,37 +1802,37 @@ WHERE l.order.id = :orderId
 ORDER BY l.id ASC
 ```
 
-Khi đó:
+Here:
 
 ```java
 setFirstResult(childOffset);
 setMaxResults(childPageSize);
 ```
 
-áp lên **OrderLine roots**, không phải một fetch join collection của PurchaseOrder.
+applies to **OrderLine roots**, not to a collection fetch join on `PurchaseOrder`.
 
-### 20.3. Nếu cần top-N children cho mỗi parent trong một lần
+### 20.3. When Top-N Children per Parent Are Needed in One Shot
 
-Một SQL dùng window function như `ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY ...)` có thể lấy N dòng con đầu cho mỗi order. Nhưng cú pháp và performance tùy DBMS, nhiều khi dùng native query/DTO mapping.
+SQL using a window function such as `ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY ...)` can retrieve the first N child rows per order. Syntax and performance vary by DBMS, often implemented with a native query and DTO mapping.
 
-Không cố dùng một `JOIN FETCH` có `LIMIT` chung để đạt “2 lines cho mỗi order”. Nó không diễn đạt phân trang theo từng nhóm con.
+Never try to force a global `JOIN FETCH` with `LIMIT` to mean “2 lines per order.” It does not express per-group child pagination.
 
-## 21. Batch fetching và subselect fetching
+## 21. Batch Fetching and Subselect Fetching
 
-Nếu ứng dụng chọn một trang PurchaseOrder mà không fetch join lines, rồi lần lượt truy cập lines, có thể gặp N+1:
+If an application loads a page of `PurchaseOrder` without fetch-joining lines and then iterates over lines, it can trigger N+1 queries:
 
 ```text
-1 query lấy 20 orders
-20 queries lấy lines
+1 query for 20 orders
+20 queries for lines
 ```
 
-Một số provider có khả năng:
+Some providers support:
 
-- **Batch fetching:** gom nhiều collection owner keys vào một số truy vấn.
-- **Subselect fetching:** tải collection cho một nhóm entities dựa trên tập được chọn trước.
-- **Second-level cache:** tránh một số lần đọc database nếu dữ liệu đã cache.
+- **Batch fetching:** grouping multiple collection owner keys into fewer queries.
+- **Subselect fetching:** loading collections for a group of entities based on the previously executed query.
+- **Second-level cache:** avoiding certain database reads if data is cached.
 
-Ví dụ Hibernate-specific:
+Hibernate-specific example:
 
 ```java
 @org.hibernate.annotations.BatchSize(size = 32)
@@ -1840,36 +1840,36 @@ Ví dụ Hibernate-specific:
 private List<OrderLine> lines;
 ```
 
-Đây không phải annotation Jakarta Persistence chuẩn. Nó có thể giảm N+1 với provider hỗ trợ, nhưng:
+This is not a standard Jakarta Persistence annotation. It can reduce N+1 on supporting providers, but:
 
-1. Cần đo SQL để xác nhận.
-2. Không thay thế thiết kế DTO theo use case.
-3. Không bảo đảm đúng batch size/truy vấn trên mọi cấu hình.
-4. Không cho phép bỏ qua giới hạn pagination nếu query vẫn chứa collection fetch join.
+1. Measure SQL to verify.
+2. It does not replace use-case-driven DTO design.
+3. Exact batch sizes/query counts are not guaranteed across every configuration.
+4. It does not lift pagination limits if the query still uses a collection fetch join.
 
-### 21.1. Batch fetching vs hai bước
+### 21.1. Batch Fetching vs Two-Step
 
-**Hai bước IDs + fetch join**:
+**Two-step IDs + fetch join**:
 
-- Rất rõ ràng về root page membership.
-- Tải collection ngay cho những IDs được chọn.
-- Có thể có joined rows lớn nếu một owner có collection rất lớn.
+- Very explicit about root page membership.
+- Loads collections immediately for chosen IDs.
+- Can still yield large joined row counts if a single owner has a massive collection.
 
 **Page roots + batch loading**:
 
-- Có thể phát nhiều SQL, nhưng không nhất thiết lặp N lần.
-- Có thể hữu ích khi provider tối ưu collection load.
-- Cần bảo đảm collection thực sự được khởi tạo trong transaction trước khi trả DTO.
+- May issue multiple SQL queries, though not necessarily N times.
+- Useful when the provider optimizes collection loading well.
+- Requires ensuring collections are actually initialized inside the transaction before building DTOs.
 
-Không có một chiến lược tối ưu cho mọi tỷ lệ parent/child.
+No single strategy is optimal for every parent/child ratio.
 
-## 22. Tính toàn vẹn của collection và orphanRemoval
+## 22. Collection Integrity and orphanRemoval
 
-Khi đọc collection được fetch join, JPA thường đưa dữ liệu vào persistent collection được quản lý trong persistence context.
+When loading a fetch-joined collection, JPA normally populates a persistent collection managed inside the persistence context.
 
-Nếu query tự lọc child và provider coi collection đã khởi tạo, có nguy cơ nhầm rằng **collection chỉ gồm những phần tử thỏa filter**.
+If a query filters children and the provider marks the collection as initialized, there is a danger of mistaking the **collection as containing only the elements matching the filter**.
 
-Điều này đặc biệt đáng chú ý với:
+This is especially critical with:
 
 ```java
 @OneToMany(
@@ -1880,15 +1880,15 @@ Nếu query tự lọc child và provider coi collection đã khởi tạo, có 
 private List<OrderLine> lines;
 ```
 
-Nếu ứng dụng dựa trên một collection bị lọc một phần rồi sửa/xóa phần tử, hậu quả có thể nghiêm trọng.
+If application code operates on a partially filtered collection and modifies or removes elements, the consequences can be severe.
 
-### 22.1. Chỉ lọc root bằng EXISTS
+### 22.1. Filter Roots Using Only EXISTS
 
-Nếu cần “orders có ít nhất một line quantity > 5”, dùng `EXISTS` để chọn root IDs. Sau đó fetch **toàn bộ** lines nếu domain muốn thao tác trên aggregate.
+If you need “orders with at least one line having quantity > 5,” use `EXISTS` to choose root IDs. Then fetch **all** lines if the domain needs to work on the aggregate.
 
-### 22.2. Dùng DTO cho dữ liệu con đã lọc
+### 22.2. Use DTOs for Filtered Child Data
 
-Nếu giao diện chỉ muốn các lines khớp điều kiện, có thể:
+If the UI only wants lines matching a condition, query:
 
 ```jpql
 SELECT l
@@ -1898,19 +1898,19 @@ WHERE l.order.id IN :ids
 ORDER BY l.order.id, l.id
 ```
 
-rồi group vào DTO. Đừng ghi tập con được lọc đó đè lên collection managed của entity.
+and group into DTOs. Never overwrite a managed entity's persistent collection with a filtered subset.
 
-### 22.3. Không nhầm fetch với cascade
+### 22.3. Do Not Confuse Fetch with Cascade
 
-- `fetch = LAZY/EAGER`: khi nào dữ liệu được tải.
-- `CascadeType.ALL`: những lifecycle operations được lan truyền.
-- `orphanRemoval = true`: xử lý child bị rời quan hệ sở hữu.
+- `fetch = LAZY/EAGER`: when data is loaded.
+- `CascadeType.ALL`: which lifecycle operations propagate.
+- `orphanRemoval = true`: how children removed from an owning relationship are handled.
 
-Chúng là các khái niệm khác nhau. Vấn đề phân trang fetch join là vấn đề **truy vấn và tải dữ liệu**, không phải một đặc tính của cascade.
+These are distinct concepts. Fetch-join pagination is a **querying and loading** issue, not a property of cascading.
 
-## 23. Vì sao @OrderBy hoặc @OrderColumn không sửa pagination root?
+## 23. Why Don't @OrderBy or @OrderColumn Fix Root Pagination?
 
-`@OrderBy` trên collection:
+`@OrderBy` on a collection:
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -1918,9 +1918,9 @@ Chúng là các khái niệm khác nhau. Vấn đề phân trang fetch join là 
 private List<OrderLine> lines;
 ```
 
-chỉ điều khiển thứ tự các line.
+only controls the ordering of lines.
 
-`@OrderColumn` lưu vị trí phần tử của một `List` trong database:
+`@OrderColumn` persists list element positions in the database:
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -1928,25 +1928,25 @@ chỉ điều khiển thứ tự các line.
 private List<OrderLine> lines;
 ```
 
-Hai annotation này không biến collection thành một association đơn trị và không khiến SQL JOIN bớt nhân hàng.
+Neither annotation turns a collection into a single-valued association, nor do they stop SQL JOINs from multiplying rows.
 
-**Thứ tự collection** khác với **thứ tự trang entity cha**.
+**Collection order** is separate from **parent entity page order**.
 
-### 23.1. Ví dụ hai thứ tự độc lập
+### 23.1. Example of Two Independent Orders
 
 ```text
 Order page:
-  1003, 1002, 1001  (theo createdAt DESC)
+  1003, 1002, 1001  (by createdAt DESC)
 
-Lines trong Order#1003:
-  31, 32, 33        (theo @OrderBy/@OrderColumn)
+Lines in Order#1003:
+  31, 32, 33        (by @OrderBy/@OrderColumn)
 ```
 
-Một query chọn root IDs cần bảo toàn thứ tự đầu. Một query tải lines cần bảo toàn thứ tự thứ hai, nếu UI cần. Không thể dùng một `ORDER BY l.id` đơn thuần để thay thế cả hai.
+The root-ID query preserves the first order. The line-loading query preserves the second order if the UI needs it. A simple `ORDER BY l.id` cannot replace both.
 
-## 24. Phân trang khi có JOIN cho mục đích lọc nhưng không FETCH
+## 24. Paginating When JOIN Filters Without FETCH
 
-Một câu query không có `FETCH` vẫn có thể bị nhân root rows nếu join collection:
+A query without `FETCH` can still multiply root rows if it joins a collection:
 
 ```jpql
 SELECT o
@@ -1956,13 +1956,13 @@ WHERE l.quantity >= :minQuantity
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Nếu một order có 4 lines thỏa điều kiện, query có thể có nhiều result rows cho order đó.
+If an order has 4 lines matching the condition, the query can produce multiple result rows for that order.
 
-Do đó:
+Therefore:
 
-> **Không chỉ `JOIN FETCH` mới cần chú ý tới phép nhân hàng.** Collection JOIN thông thường cũng có thể làm pagination root sai nếu không kiểm soát duplicates.
+> **It is not only `JOIN FETCH` that needs attention for row multiplication.** Regular collection JOINs can also break root pagination if duplicates are not controlled.
 
-### 24.1. Khi nào DISTINCT có thể giúp?
+### 24.1. When Can DISTINCT Help?
 
 ```jpql
 SELECT DISTINCT o
@@ -1972,11 +1972,11 @@ WHERE l.quantity >= :minQuantity
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Với query chỉ chọn root entity và không fetch child, SQL/provider có thể áp `DISTINCT` sao cho tập root trước LIMIT được khử trùng lặp đúng — tùy SQL shape, projection và ordering.
+For a query selecting only the root entity and not fetching children, SQL/provider may apply `DISTINCT` so that roots before `LIMIT` are properly deduplicated—depending on SQL shape, projection, and ordering.
 
-Nhưng đây vẫn là một query phức tạp hơn và countQuery cần được định nghĩa đúng. Cách `EXISTS` thường đơn giản hơn cho nhu cầu **lọc root theo sự tồn tại của child**, vì nó tránh nhân root ngay từ đầu.
+Even then, this remains a more complex query and `countQuery` must be carefully defined. `EXISTS` is usually simpler for **filtering roots by child existence**, because it avoids multiplying roots in the first place.
 
-### 24.2. Dùng EXISTS khi câu hỏi là có hay không
+### 24.2. Use EXISTS When the Question Is Existence
 
 ```jpql
 SELECT o
@@ -1990,182 +1990,182 @@ WHERE EXISTS (
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Query chính vẫn có một root candidate cho mỗi order, thích hợp hơn để phân trang.
+The main query still produces one root candidate per order, making it much better suited for pagination.
 
-## 25. Kiểm thử tính đúng đắn của trang
+## 25. Testing Page Correctness
 
-Để đánh giá một giải pháp pagination, không chỉ thử với mỗi order có một line. Cần dữ liệu có những hình dạng dễ bộc lộ lỗi.
+To evaluate a pagination solution, do not test only with one line per order. You need data shapes that expose bugs.
 
-| Trường hợp | Mục tiêu |
+| Case | Objective |
 | --- | --- |
-| Order có 0 lines | LEFT JOIN vẫn giữ order trong trang. |
-| Order có 1 line | Trường hợp cơ sở. |
-| Order có 30 lines, pageSize 10 | Không để một order chiếm cả page SQL rows. |
-| Hai orders cùng createdAt | Tie-breaker ID tạo thứ tự xác định. |
-| 5 orders, pageSize 3 | Page 0 có 3 roots; page 1 có 2 roots. |
-| Order có nhiều lines thỏa child filter | Không đếm root nhiều lần. |
-| Hai collection lines/tags | Không vô tình tạo tích số hàng lớn. |
-| Result page ngoài phạm vi | Content rỗng, metadata total hợp lệ. |
-| Child được thêm giữa hai queries | Chính sách consistency được xác định. |
-| Order bị xóa giữa hai queries | Xử lý missing ID, không âm thầm trả sai contract. |
-| Bộ lọc có/không có child | Count và page ID dùng cùng predicates. |
-| IN list rỗng | Không tạo SQL `IN ()` không portable. |
+| Order with 0 lines | `LEFT JOIN` still keeps the order on the page. |
+| Order with 1 line | Baseline case. |
+| Order with 30 lines, pageSize 10 | Ensure one order does not fill an entire page of SQL rows. |
+| Two orders with same `createdAt` | ID tie-breaker ensures deterministic ordering. |
+| 5 orders, pageSize 3 | Page 0 has 3 roots; page 1 has 2 roots. |
+| Order with multiple matching lines | Root is not counted multiple times. |
+| Two collections (lines/tags) | Does not accidentally trigger huge row multiplication. |
+| Out-of-bounds result page | Empty content, valid total metadata. |
+| Child added between two queries | Defined consistency policy holds. |
+| Order deleted between two queries | Missing ID handled explicitly, never violates contract silently. |
+| Filter with/without child | Count and page ID queries share exact predicates. |
+| Empty IN list | Does not generate non-portable SQL `IN ()`. |
 
-### 25.1. Các bất biến của kết quả trang
+### 25.1. Page Result Invariants
 
-Với page size `N` và tập dữ liệu ổn định, nên có những tính chất:
+Given page size `N` and a stable dataset, these invariants should hold:
 
 1. `content.size() <= N`.
-2. Mỗi root ID xuất hiện nhiều nhất một lần trong content.
-3. Content IDs theo đúng `ORDER BY` đã chọn.
-4. `totalElements` đếm root entities, không đếm child rows.
-5. Các roots thuộc page đúng theo filter.
-6. Nếu UI cần full collection, lines của mỗi root là **đầy đủ theo ảnh chụp dữ liệu**.
-7. Trang không bị thay đổi kích thước vì một root có quá nhiều child rows.
-8. Không có collection fetch query bị áp `setFirstResult`/`setMaxResults` ngoài ý muốn.
+2. Each root ID appears at most once in `content`.
+3. Content IDs follow the chosen `ORDER BY`.
+4. `totalElements` counts root entities, not child rows.
+5. Roots on the page satisfy the filter.
+6. If the UI requires the full collection, each root's lines are **complete as of the data snapshot**.
+7. Page size never shrinks because one root has many child rows.
+8. No collection fetch query unintentionally receives `setFirstResult`/`setMaxResults`.
 
-Đây là các **yêu cầu chất lượng của giải pháp nghiệp vụ**. Bài hiện tại trình bày cách thiết kế kiểm thử; không thực thi test trong bước viết tài liệu.
+These are **business-solution quality requirements**. This lesson covers how to design tests; test execution is separate from authoring the documentation.
 
-### 25.2. Kiểm tra SQL thực tế
+### 25.2. Inspecting Actual SQL
 
-Có thể bật SQL logging/metrics của provider để quan sát:
+Enable provider SQL logging/metrics to check:
 
-- Query ID có LIMIT/OFFSET hay cú pháp tương ứng không?
-- Query fetch có vô tình mang LIMIT/OFFSET không?
-- Có cảnh báo in-memory pagination không?
-- Có thêm N+1 ngoài dự kiến không?
-- Tổng số SQL rows gần đúng là bao nhiêu?
-- Khi pageSize tăng, heap và latency thay đổi thế nào?
+- Does the ID query use `LIMIT/OFFSET` or equivalent syntax?
+- Does the fetch query accidentally carry `LIMIT/OFFSET`?
+- Are there any in-memory pagination warnings?
+- Is there unexpected N+1 SQL?
+- Approximately how many SQL rows are returned?
+- How do heap usage and latency change as `pageSize` increases?
 
-Không lấy số lượng entities trả về trong Java làm phép đo duy nhất.
+Never use only the count of entities returned in Java as your sole measurement.
 
-### 25.3. Hibernate-specific fail fast
+### 25.3. Hibernate-Specific Fail-Fast
 
-Trong môi trường Hibernate, có thể bật:
+In Hibernate environments, enable:
 
 ```properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-rồi chạy integration tests để phát hiện sớm repository method nguy hiểm. Đây là biện pháp phòng vệ provider-specific, không thay cho các tests về số lượng roots và collections.
+and run integration tests to catch dangerous repository methods early. This is a provider-specific defense, not a substitute for tests verifying root counts and collections.
 
-## 26. Các sai lầm thường gặp
+## 26. Common Mistakes
 
-### Lỗi 1 — Tin rằng setMaxResults giới hạn đúng số root với collection fetch join
+### Mistake 1 — Believing setMaxResults Limits Root Count with Collection Fetch Joins
 
 ```java
 query.setMaxResults(20);
 ```
 
-khi query dùng `LEFT JOIN FETCH o.lines` không bảo đảm nhận đúng 20 orders theo mong muốn.
+when the query uses `LEFT JOIN FETCH o.lines` does not guarantee receiving 20 orders as intended.
 
-**Cách tránh:** Page root IDs trước, fetch lines sau không paging.
+**Avoidance:** Paginate root IDs first, then fetch lines without paging.
 
-### Lỗi 2 — Nghĩ DISTINCT đã giải quyết mọi vấn đề
+### Mistake 2 — Thinking DISTINCT Solved Everything
 
-`SELECT DISTINCT o` có thể loại duplicate root results, nhưng không tự sửa phạm vi SQL LIMIT/OFFSET trên rows của join.
+`SELECT DISTINCT o` can deduplicate root results, yet it does not fix SQL `LIMIT/OFFSET` operating over joined rows.
 
-### Lỗi 3 — Không phân biệt SQL rows và entity roots
+### Mistake 3 — Failing to Separate SQL Rows from Entity Roots
 
-Một order có 100 lines có thể sinh 100 SQL rows. Không lấy số SQL rows làm số orders.
+One order with 100 lines can generate 100 SQL rows. Never equate SQL row count with order count.
 
-### Lỗi 4 — Bỏ qua cảnh báo in-memory pagination
+### Mistake 4 — Ignoring In-Memory Pagination Warnings
 
-Provider có thể đưa về rất nhiều rows rồi mới cắt content, gây áp lực RAM/latency. Cần sửa query shape thay vì chỉ im log.
+The provider can pull in huge row sets and slice content afterward, hurting RAM and latency. Fix the query shape instead of silencing the log.
 
-### Lỗi 5 — Dùng INNER JOIN FETCH khi collection có thể rỗng
+### Mistake 5 — Using INNER JOIN FETCH When Collections Can Be Empty
 
-Order không có lines bị loại khỏi kết quả fetch.
+Orders with zero lines get dropped from the fetch result.
 
-**Cách tránh:** `LEFT JOIN FETCH` khi cần giữ root rỗng.
+**Avoidance:** Use `LEFT JOIN FETCH` when empty roots must be preserved.
 
-### Lỗi 6 — Dùng Pageable cho query fetch collection ở bước 2
+### Mistake 6 — Passing Pageable into the Step 2 Collection Fetch Query
 
-Trang đã được chọn bằng IDs; query fetch không cần và không nên có limit/offset.
+The page was already determined by IDs; the fetch query must not apply limit/offset.
 
-### Lỗi 7 — Giả định IN giữ thứ tự IDs
+### Mistake 7 — Assuming IN Preserves ID Order
 
-`WHERE id IN :ids` không bảo đảm output theo thứ tự Java List.
+`WHERE id IN :ids` does not guarantee output matches the Java List order.
 
-**Cách tránh:** Reorder trong Java theo IDs bước 1 hoặc dùng `ORDER BY` tương ứng.
+**Avoidance:** Reorder in Java by Step 1 IDs or apply an appropriate `ORDER BY`.
 
-### Lỗi 8 — Sort chỉ theo timestamp không duy nhất
+### Mistake 8 — Sorting Only by a Non-Unique Timestamp
 
-Nếu nhiều orders có cùng `createdAt`, các page có thể thiếu ổn định ngay cả khi không có join.
+If multiple orders share `createdAt`, pages become unstable even without joins.
 
-**Cách tránh:** Thêm `id` làm tie-breaker.
+**Avoidance:** Add `id` as a tie-breaker.
 
-### Lỗi 9 — COUNT joined rows thay cho COUNT root
+### Mistake 9 — Counting Joined Rows Instead of Roots
 
-`COUNT(o)` trên `JOIN o.lines` có thể đếm một order nhiều lần.
+`COUNT(o)` over `JOIN o.lines` can count an order multiple times.
 
-**Cách tránh:** `COUNT(DISTINCT o.id)` hoặc `COUNT(o)` với `EXISTS`.
+**Avoidance:** Use `COUNT(DISTINCT o.id)` or `COUNT(o)` with `EXISTS`.
 
-### Lỗi 10 — Đưa JOIN FETCH vào countQuery
+### Mistake 10 — Putting JOIN FETCH Inside countQuery
 
-Aggregate count không cần tải collection, và dạng fetch join có thể không hợp lệ.
+An aggregate count does not need to load collections, and fetch-join syntax there can be invalid.
 
-### Lỗi 11 — Bước 1 lọc child, bước 2 chỉ fetch những child khớp
+### Mistake 11 — Filtering Children in Step 1 and Fetching Only Matching Children in Step 2
 
-Nếu UI muốn full lines, fetched collection có thể bị thiếu. Tách **root predicate** khỏi **child projection**.
+If the UI wants full lines, fetched collections will be incomplete. Separate **root predicates** from **child projections**.
 
-### Lỗi 12 — Ghép nhiều collections vào một JOIN FETCH
+### Mistake 12 — Combining Multiple Collections in One JOIN FETCH
 
-Có thể tạo tích số hàng và gặp hạn chế provider.
+Produces Cartesian row multiplication and hits provider constraints.
 
-**Cách tránh:** Query riêng các collections hoặc DTO grouping.
+**Avoidance:** Query collections separately or group via DTOs.
 
-### Lỗi 13 — Nghĩ @EntityGraph tự động sửa phân trang
+### Mistake 13 — Thinking @EntityGraph Automatically Fixes Pagination
 
-Entity graph yêu cầu fetch; provider vẫn có thể dùng collection join hoặc load strategy khác. Phải quan sát SQL.
+An entity graph asks for a fetch; the provider may still use a collection join or other load strategy. Inspect the SQL.
 
-### Lỗi 14 — Chuyển mọi OneToMany sang EAGER
+### Mistake 14 — Turning All OneToMany Mappings Into EAGER
 
-EAGER tĩnh có thể khiến mọi use case tải collection, tăng chi phí và không giải quyết đúng yêu cầu phân trang.
+Static `EAGER` forces every use case to load collections, increasing cost without solving pagination.
 
-### Lỗi 15 — Trả entity managed trực tiếp ra JSON
+### Mistake 15 — Returning Managed Entities Directly as JSON
 
-Serializer có thể truy cập lazy collections ngoài transaction hoặc phát thêm SQL không kiểm soát.
+Serializers can hit lazy collections outside the transaction or emit uncontrolled SQL.
 
-**Cách tránh:** Map DTO trong service theo fetch plan đã xác định.
+**Avoidance:** Map to DTOs inside the service according to an explicit fetch plan.
 
-### Lỗi 16 — Sửa persistent collection chỉ để hiện tập con kết quả
+### Mistake 16 — Modifying Persistent Collections Just to Display a Subset
 
-Nếu entity managed và có `orphanRemoval`/cascade, thay collection có thể dẫn tới DML không mong muốn.
+If the entity is managed and has `orphanRemoval`/cascade, altering the collection can cause unintended DML at flush time.
 
-**Cách tránh:** Dùng DTO cho dữ liệu con được lọc.
+**Avoidance:** Use DTOs for filtered child data.
 
-### Lỗi 17 — Dùng transaction nhưng không xác định isolation
+### Mistake 17 — Using a Transaction Without Checking Isolation
 
-Hai query trong cùng transaction chưa chắc thấy snapshot giống nhau, tùy DBMS/isolation.
+Two queries in the same transaction do not necessarily see the same snapshot, depending on DBMS/isolation.
 
-### Lỗi 18 — Dùng offset lớn mà không đo hiệu năng
+### Mistake 18 — Using Deep Offsets Without Measuring Performance
 
-OFFSET sâu có thể tốn tài nguyên. Cân nhắc keyset pagination nếu use case phù hợp.
+Deep `OFFSET` can be expensive. Consider keyset pagination when appropriate for the use case.
 
-### Lỗi 19 — Nghĩ keyset pagination tự tải collection an toàn
+### Mistake 19 — Thinking Keyset Pagination Fetches Collections Safely by Itself
 
-Keyset chọn IDs; vẫn cần tải collection cho IDs đó bằng query thích hợp.
+Keyset selects IDs; collections still need to be loaded for those IDs via an appropriate query.
 
-### Lỗi 20 — Chỉ test đơn có một line
+### Mistake 20 — Testing Only Orders with One Line
 
-Với một line mỗi order, joined rows trông như 1:1 và che giấu vấn đề. Phải test dữ liệu lệch, có collection rỗng và collection rất lớn.
+With one line per order, joined rows look 1:1 and hide the bug. Test skewed datasets, empty collections, and large collections.
 
-## 27. Bài tập thực hành
+## 27. Practice Exercises
 
-### Bài 1 — Đếm số SQL rows
+### Exercise 1 — Count SQL Rows
 
-Có bốn orders với số lines là 3, 0, 2, 1. Một `LEFT JOIN` trên lines trả bao nhiêu hàng nếu không có điều kiện khác?
+There are four orders with line counts of 3, 0, 2, and 1. How many rows does a `LEFT JOIN` over lines return when no other filters exist?
 
-**Đáp án:** `3 + 1 + 2 + 1 = 7` hàng. Order có zero lines vẫn tạo một hàng với phía line null.
+**Answer:** `3 + 1 + 2 + 1 = 7` rows. The order with zero lines still produces one row with null on the line side.
 
-### Bài 2 — LIMIT 3 đúng số orders?
+### Exercise 2 — Does LIMIT 3 Mean Three Orders?
 
-Một order đầu tiên có 5 lines. SQL join có `LIMIT 3`.
+The first order has 5 lines. A SQL join runs with `LIMIT 3`.
 
-**Đáp án:** Có thể chỉ nhận ba rows của cùng order đầu tiên, không phải ba orders. Với fetch join collection, không có bảo đảm phân trang root đúng theo ý định.
+**Answer:** You may receive only three rows belonging to that same first order, not three orders. With a collection fetch join, intended root pagination is not guaranteed.
 
-### Bài 3 — DISTINCT giúp gì?
+### Exercise 3 — What Does DISTINCT Help With?
 
 ```jpql
 SELECT DISTINCT o
@@ -2173,27 +2173,27 @@ FROM PurchaseOrder o
 LEFT JOIN FETCH o.lines
 ```
 
-**Đáp án:** Diễn đạt ý định không trả duplicate root entities, nhưng không biến nhiều joined rows thành một row mà vẫn giữ toàn bộ children để `LIMIT` đúng root page.
+**Answer:** Expresses the intent not to return duplicate root entities, yet does not collapse multiple joined rows into one row while preserving all children so that `LIMIT` pages roots accurately.
 
-### Bài 4 — Chọn IDs cho trang thứ hai
+### Exercise 4 — Selecting Second-Page IDs
 
-Có năm orders, pageSize 3, pageIndex tính từ 0.
+There are five orders, `pageSize` 3, 0-based `pageIndex`.
 
-**Đáp án:** Bước 1 chọn pageIndex 1 → `offset = 3`, `maxResults = 3`; kết quả lý thuyết là #1004, #1005.
+**Answer:** Step 1 selects `pageIndex` 1 → `offset = 3`, `maxResults = 3`; theoretical result is `#1004, #1005`.
 
-### Bài 5 — Fetch orders không có lines
+### Exercise 5 — Fetching Orders Without Lines
 
-Một order trong page IDs không có lines. Query bước 2 nên dùng JOIN hay LEFT JOIN FETCH?
+An order in the page IDs has zero lines. Should Step 2 use `JOIN` or `LEFT JOIN FETCH`?
 
-**Đáp án:** `LEFT JOIN FETCH` để giữ order đó trong kết quả.
+**Answer:** `LEFT JOIN FETCH` so that the order is preserved in the result.
 
-### Bài 6 — Bước 2 bị xáo thứ tự
+### Exercise 6 — Step 2 Shuffled Ordering
 
-IDs là `[1001,1002,1003]` nhưng fetch query trả `[1003,1001,1002]`.
+IDs are `[1001,1002,1003]`, yet the fetch query returns `[1003,1001,1002]`.
 
-**Đáp án:** Dùng Map theo ID rồi duyệt List IDs để dựng output theo thứ tự ban đầu. `IN` không phải ORDER BY.
+**Answer:** Index into a `Map` by ID, then iterate the IDs List to construct the output in original order. `IN` is not `ORDER BY`.
 
-### Bài 7 — COUNT có đúng không?
+### Exercise 7 — Is This COUNT Correct?
 
 ```jpql
 SELECT COUNT(o)
@@ -2202,165 +2202,165 @@ JOIN o.lines l
 WHERE l.quantity > 2
 ```
 
-Một order có ba lines thỏa điều kiện.
+One order has three matching lines.
 
-**Đáp án:** Order đó có thể được đếm ba lần. Dùng `COUNT(DISTINCT o.id)` hoặc `EXISTS` nếu cần đếm root orders.
+**Answer:** That order may be counted three times. Use `COUNT(DISTINCT o.id)` or `EXISTS` if counting root orders.
 
-### Bài 8 — Tìm orders có một line BOOK
+### Exercise 8 — Finding Orders Containing a BOOK Line
 
-Giao diện cần **mọi line** của những order có ít nhất một BOOK line.
+The UI needs **every line** of orders that have at least one `BOOK` line.
 
-**Đáp án:** Dùng `EXISTS` ở query chọn root IDs, sau đó fetch toàn bộ lines cho tập IDs. Đừng chỉ fetch những line BOOK nếu collection đầy đủ là yêu cầu.
+**Answer:** Use `EXISTS` in the root-ID selection query, then fetch all lines for the chosen IDs. Do not fetch only `BOOK` lines when the complete collection is required.
 
-### Bài 9 — Nhiều collection
+### Exercise 9 — Multiple Collections
 
-Một order có 20 lines và 10 tags. Query fetch join hai collections có thể có bao nhiêu rows cho order đó?
+An order has 20 lines and 10 tags. Roughly how many rows can a query fetch-joining both collections produce for that order?
 
-**Đáp án:** Khoảng `20 × 10 = 200` joined rows, tùy dữ liệu và join conditions.
+**Answer:** Around `20 × 10 = 200` joined rows, depending on data and join conditions.
 
-### Bài 10 — Entity graph và Page
+### Exercise 10 — Entity Graph and Page
 
-Spring Data repository trả `Page<PurchaseOrder>` và đặt `@EntityGraph(attributePaths="lines")`.
+A Spring Data repository returns `Page<PurchaseOrder>` and applies `@EntityGraph(attributePaths="lines")`.
 
-**Đáp án:** Không tự giả định an toàn; kiểm tra fetch strategy và sửa thành page root IDs rồi fetch collection nếu cần.
+**Answer:** Do not assume it is safe automatically; inspect the fetch strategy and switch to paging root IDs then fetching collections if needed.
 
-### Bài 11 — Chọn DTO
+### Exercise 11 — Choosing DTOs
 
-Danh sách chỉ cần ID, trạng thái, số lines.
+A list only needs ID, status, and line count.
 
-**Đáp án:** Có thể dùng scalar/DTO projection với `COUNT`/`GROUP BY` hoặc count logic phù hợp. Không cần fetch toàn bộ entity lines.
+**Answer:** Use a scalar/DTO projection with `COUNT`/`GROUP BY` or appropriate count logic. No need to fetch full `OrderLine` entities.
 
-### Bài 12 — Đồng thời xóa order
+### Exercise 12 — Concurrent Order Deletion
 
-Bước 1 lấy IDs có Order#1002; trước bước 2, transaction khác xóa order đó.
+Step 1 returns IDs including Order#1002; before Step 2 runs, another transaction deletes it.
 
-**Đáp án:** Query 2 có thể trả thiếu order. Thiết kế snapshot/transaction policy hoặc retry/error rõ, không silently khẳng định page đầy đủ.
+**Answer:** Query 2 can return a missing order. Design an explicit snapshot/transaction policy or retry/error handling rather than silently claiming the page is complete.
 
-### Bài 13 — Keyset pagination
+### Exercise 13 — Keyset Pagination
 
-Sort theo `createdAt DESC, id DESC`. Cursor là `(2026-11-15T09:00, 1003)`.
+Sorted by `createdAt DESC, id DESC`. Cursor is `(2026-11-15T09:00, 1003)`.
 
-**Đáp án:** Chọn tiếp những order có `createdAt < cursorTime` hoặc cùng timestamp và `id < cursorId`, rồi `ORDER BY createdAt DESC, id DESC`. Fetch lines cho IDs đã chọn ở bước tiếp theo.
+**Answer:** Select subsequent orders where `createdAt < cursorTime` or timestamp matches and `id < cursorId`, with `ORDER BY createdAt DESC, id DESC`. Fetch lines for the selected IDs in the next step.
 
-### Bài 14 — Lazy N+1
+### Exercise 14 — Lazy N+1
 
-Trang 20 orders đã tải xong; một vòng lặp truy cập `o.getLines()` làm phát nhiều SQL.
+A page of 20 orders is loaded; a loop accessing `o.getLines()` emits multiple SQL queries.
 
-**Đáp án:** Batch fetching/provider optimization, fetch lines theo tập IDs hoặc query child riêng. Không chuyển mọi collections sang EAGER theo phản xạ.
+**Answer:** Use batch fetching/provider optimization, fetch lines by ID set, or execute a separate child query. Do not reflexively switch every collection to `EAGER`.
 
-### Bài 15 — Kiểm tra page metadata
+### Exercise 15 — Inspecting Page Metadata
 
-`totalElements` đang bằng số lines, trong khi content là orders.
+`totalElements` equals the number of lines while page content holds orders.
 
-**Đáp án:** Count query sai phạm vi; nó phải đếm PurchaseOrder roots theo cùng filter, không đếm các rows của join.
+**Answer:** The count query has the wrong scope; it must count `PurchaseOrder` roots under the same filters rather than counting joined rows.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**1. Vì sao một `JOIN FETCH o.lines` làm pagination root khó bảo đảm?**
+**1. Why does `JOIN FETCH o.lines` make root pagination hard to guarantee?**
 
-Vì một entity cha có thể tạo nhiều SQL rows, trong khi LIMIT/OFFSET thường áp cho rows chứ không tự hiểu nhóm cha.
+Because one parent entity can produce many SQL rows, whereas `LIMIT/OFFSET` applies to rows rather than automatically grouping by parent.
 
-**2. Có thể dựa vào `setMaxResults(20)` với collection fetch join để bảo đảm đúng 20 root entities không?**
+**2. Can you rely on `setMaxResults(20)` with a collection fetch join to guarantee 20 root entities?**
 
-Không. JPA không bảo đảm kết quả của tổ hợp này.
+No. JPA does not guarantee the outcome of this combination.
 
-**3. DISTINCT có sửa được bản chất nhân hàng khi fetch collection không?**
+**3. Does `DISTINCT` fix row multiplication inherent in collection fetching?**
 
-Không. Nó giúp deduplicate roots ở mức kết quả nhưng không tự làm SQL pagination theo root.
+No. It helps deduplicate roots in the result, but does not perform SQL pagination by root automatically.
 
-**4. Provider có thể làm gì khi gặp collection fetch pagination?**
+**4. What might a provider do when encountering collection fetch pagination?**
 
-Tùy provider/phiên bản: phân trang trong memory, cảnh báo, fail fast hoặc hành vi khác. Không nên phụ thuộc vào một cách xử lý không được bảo đảm.
+Depending on provider/version: paginate in memory, log a warning, fail fast, or apply other behavior. Never depend on one unguaranteed handling path.
 
-**5. Hình dạng truy vấn hai bước an toàn là gì?**
+**5. What is the safe two-step query shape?**
 
-Page root IDs không fetch collection; sau đó fetch collection cho đúng những IDs mà không đặt pagination lên query fetch.
+Paginate root IDs without fetching collections; then fetch collections for those exact IDs without pagination on the fetch query.
 
-**6. Vì sao cần `LEFT JOIN FETCH` khi collection có thể rỗng?**
+**6. Why is `LEFT JOIN FETCH` needed when collections can be empty?**
 
-Để không loại entity cha không có child.
+So parent entities with no children are not dropped.
 
-**7. Vì sao query `WHERE id IN :ids` không đủ để giữ thứ tự trang?**
+**7. Why is `WHERE id IN :ids` insufficient to preserve page order?**
 
-Vì `IN` là membership, không phải ordering.
+Because `IN` tests membership, not ordering.
 
-**8. Vì sao `ORDER BY createdAt DESC` chưa đủ ổn định?**
+**8. Why is `ORDER BY createdAt DESC` not stable enough?**
 
-Vì timestamp có thể trùng; thêm khóa duy nhất như `id DESC`.
+Because timestamps can collide; add a unique key such as `id DESC`.
 
-**9. Count query nên đếm gì?**
+**9. What should the count query count?**
 
-Đếm root entities thỏa filter, không phải joined child rows.
+Count matching root entities, not joined child rows.
 
-**10. Có nên dùng `JOIN FETCH` trong `COUNT` không?**
+**10. Should `JOIN FETCH` be used inside `COUNT`?**
 
-Không; count không cần tải collection và sự kết hợp có thể không hợp lệ.
+No; counting does not load collections and the combination can be invalid.
 
-**11. Lọc root theo child có thể dùng phương pháp nào tránh nhân root?**
+**11. Which method filters roots by children without multiplying roots?**
 
-`EXISTS` correlated subquery.
+An `EXISTS` correlated subquery.
 
-**12. Nếu UI cần tất cả lines của một order thỏa điều kiện child, có nên filter fetch join theo điều kiện đó không?**
+**12. If the UI needs all lines of orders matching a child condition, should you filter the fetch join itself?**
 
-Không nên; chọn root bằng EXISTS rồi fetch full collection.
+No; select roots via `EXISTS` and then fetch the full collection.
 
-**13. Nếu chỉ cần hai child đầu mỗi order, một `LIMIT 40` trên join của 20 orders có giải quyết không?**
+**13. If you only need the first two children per order, does `LIMIT 40` over a join of 20 orders work?**
 
-Không. Phân trang theo nhóm child là bài toán khác, cần query/DTO riêng.
+No. Per-group child pagination is a different problem requiring its own query/DTO.
 
-**14. Entity graph có loại bỏ mọi rủi ro collection fetch pagination không?**
+**14. Does an entity graph eliminate all collection fetch pagination risks?**
 
-Không. Nó mô tả fetch requirements, provider vẫn quyết định cách tải.
+No. It specifies fetch requirements; the provider still decides how to load them.
 
-**15. To-one fetch join có nhất thiết nhân root rows như collection fetch join không?**
+**15. Does a to-one fetch join necessarily multiply root rows like a collection fetch join?**
 
-Không. Với cardinality đơn trị đúng, nó thường không nhân rows theo số child; nhưng các join khác vẫn phải xét.
+No. With proper single-valued cardinality, it does not multiply rows per child; other joins still have to be inspected.
 
-**16. Vì sao dùng DTO projection cho danh sách thường phù hợp?**
+**16. Why is a DTO projection usually well suited for list views?**
 
-Vì giảm dữ liệu tải và tránh khởi tạo collection entity khi UI chỉ cần vài scalar fields.
+It reduces loaded data and avoids initializing entity collections when the UI only needs a few scalar fields.
 
-**17. Hai query trong cùng transaction READ COMMITTED có chắc cùng snapshot không?**
+**17. Are two queries in the same `READ COMMITTED` transaction guaranteed to see the same snapshot?**
 
-Không nhất thiết, tùy DBMS/isolation.
+Not necessarily, depending on DBMS and isolation semantics.
 
-**18. Keyset pagination thay thế bước nào của quy trình?**
+**18. Which step of the process does keyset pagination replace?**
 
-Thay cách chọn root IDs của trang; không thay cách tải collection cho những IDs đó.
+It replaces how page root IDs are selected; it does not replace how collections are fetched for those IDs.
 
-**19. Một order có 100 lines nhưng pageSize 10 có ý nghĩa gì?**
+**19. If an order has 100 lines, what does `pageSize = 10` mean?**
 
-Page size 10 giới hạn **số orders** nếu đó là contract API, không phải chỉ 10 SQL rows của join.
+`pageSize = 10` limits the **number of orders** if that is the API contract, not just 10 SQL rows from a join.
 
-**20. Cần quan sát những gì ngoài `content.size()`?**
+**20. What should you observe besides `content.size()`?**
 
-SQL shape, số rows, SQL count, warning in-memory pagination, heap usage, latency và tính đầy đủ của collections.
+SQL shape, row counts, SQL query count, in-memory pagination warnings, heap usage, latency, and collection completeness.
 
-**21. Vì sao không dùng một JOIN FETCH để tải cả lines và tags vô điều kiện?**
+**21. Why shouldn't you blindly use one `JOIN FETCH` for both lines and tags?**
 
-Vì có thể tạo tích số hàng lớn và gặp hạn chế provider.
+Because it can create huge row multiplication and hit provider restrictions.
 
-**22. Một collection persistent bị gán tập con của dữ liệu trình bày có thể nguy hiểm vì sao?**
+**22. Why is mutating a persistent collection to show a filtered subset dangerous?**
 
-Vì có thể gây thay đổi quan hệ/DML khi flush, nhất là với orphanRemoval/cascade; nên dùng DTO.
+It can trigger relationship updates/DML on flush, especially with `orphanRemoval`/cascade; use DTOs instead.
 
-**23. Có thể chọn root IDs bằng query không có ORDER BY không?**
+**23. Can you select root IDs with a query lacking `ORDER BY`?**
 
-Không nên nếu cần phân trang ổn định.
+Not if you want stable pagination.
 
-**24. Vì sao cần test trường hợp order không có child?**
+**24. Why test orders with zero children?**
 
-Để phát hiện query dùng inner join làm mất root và sai kích thước trang.
+To catch queries using inner joins that drop roots and distort page sizes.
 
-**25. Kết luận quan trọng nhất của bài là gì?**
+**25. What is the single most important takeaway of this lesson?**
 
-**Phân trang root trước, tải collection sau; không giả định collection fetch join kết hợp LIMIT/OFFSET sẽ tự phân trang đúng entity cha.**
+**Paginate roots first, load collections afterward; never assume a collection fetch join with `LIMIT/OFFSET` will paginate parent entities correctly on its own.**
 
-## 29. Ghi nhớ cuối bài
+## 29. Final Takeaways
 
-Trong ứng dụng JPA, **fetch join collection** và **pagination theo entity cha** là hai yêu cầu cần được phối hợp có chủ đích.
+In JPA applications, **collection fetch joins** and **parent-entity pagination** are two requirements that must be coordinated intentionally.
 
-Với:
+With:
 
 ```jpql
 SELECT DISTINCT o
@@ -2369,19 +2369,19 @@ LEFT JOIN FETCH o.lines
 ORDER BY o.createdAt DESC
 ```
 
-kèm `setFirstResult()/setMaxResults()`, JPA **không cung cấp bảo đảm phân trang root chính xác và hiệu quả theo kỳ vọng**. Một order có nhiều lines có thể tạo nhiều SQL rows; provider có thể phân trang trong memory hoặc xử lý khác theo phiên bản. `DISTINCT` không tự giải quyết vấn đề.
+paired with `setFirstResult()/setMaxResults()`, JPA **does not provide a guarantee of accurate, efficient root pagination as expected**. An order with many lines can generate many SQL rows; providers may paginate in memory or vary by version. `DISTINCT` does not solve the underlying problem on its own.
 
-Khi cần trang cha cùng đầy đủ collection, hãy ưu tiên:
+When you need a page of parents along with complete collections, prefer:
 
-1. **Query IDs của entity cha** với filter đúng và `ORDER BY` xác định, có tie-breaker duy nhất.
-2. **Áp pagination trên query ID**, không trên query fetch collection.
-3. **Fetch associations cho đúng IDs** bằng `LEFT JOIN FETCH` không có limit/offset, hoặc bằng những child queries riêng.
-4. **Khôi phục thứ tự trang** theo danh sách ID đã chọn.
-5. **Đếm tổng root entities bằng count query riêng** với cùng bộ lọc.
-6. **Map DTO trong đơn vị công việc** để không để serialization kích hoạt lazy loading.
-7. **Xác định consistency policy** cho dữ liệu thay đổi giữa count, ID query và fetch query.
-8. **Đo SQL rows, latency, memory và cảnh báo provider** thay vì chỉ nhìn số entities được trả.
+1. **Query parent entity IDs** with accurate filters and a deterministic `ORDER BY` having a unique tie-breaker.
+2. **Apply pagination to the ID query**, never to the collection fetch query.
+3. **Fetch associations for those exact IDs** using `LEFT JOIN FETCH` without limit/offset, or using separate child queries.
+4. **Restore page order** according to the selected ID list.
+5. **Count total root entities using a separate count query** with the same filters.
+6. **Map DTOs within the unit of work** so serialization never triggers lazy loading.
+7. **Define a consistency policy** for data changing between count, ID query, and fetch query.
+8. **Measure SQL row counts, latency, memory, and provider warnings** rather than inspecting only the number of returned entities.
 
-Nếu UI chỉ cần scalar fields, dùng **DTO projection** thay vì tải collection. Nếu cần phân trang rất sâu hoặc dữ liệu biến động liên tục, cân nhắc **keyset pagination** ở bước chọn root IDs. Nếu cần nhiều collections, cân nhắc **query riêng/batch fetching** để tránh tích số hàng.
+If the UI only needs scalar fields, use a **DTO projection** instead of loading collections. If very deep pagination or continuously changing data is involved, consider **keyset pagination** in the root-ID selection step. If multiple collections are needed, consider **separate queries or batch fetching** to avoid row multiplication.
 
-**Không đánh đồng “query cuối cùng trả đúng số phần tử Java” với “database đã phân trang đúng phạm vi entity cha”.** Thiết kế phân trang tốt phải đồng thời bảo đảm membership của trang, thứ tự ổn định, dữ liệu collection đầy đủ theo use case và chi phí truy vấn chấp nhận được.
+**Never equate “the final query returned the right number of Java elements” with “the database paginated the parent entity scope properly.”** Good pagination design simultaneously guarantees page membership, stable ordering, complete collection data per use case, and acceptable query cost.

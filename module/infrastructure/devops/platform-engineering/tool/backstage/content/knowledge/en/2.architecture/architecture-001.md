@@ -1,87 +1,87 @@
-# Kiến trúc frontend, backend và cơ sở dữ liệu của Backstage
+# Backstage Frontend, Backend, and Database Architecture
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Backstage là nền tảng mã nguồn mở để xây dựng **cổng thông tin lập trình viên (developer portal)**. Thay vì buộc kỹ sư mở nhiều giao diện để tìm mã nguồn, chủ sở hữu dịch vụ, tài liệu, quy trình tạo dự án và trạng thái vận hành, tổ chức có thể kết hợp các khả năng ấy trong một trải nghiệm tự phục vụ. Với module **DEVOPS_BACKSTAGE**, các thành phần cốt lõi cần hiểu là **Software Catalog**, **metadata sở hữu**, **Software Templates (Scaffolder)** và **TechDocs**; từ nền tảng đó mới phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn.
+Backstage is an open-source platform for building a **developer portal**. Instead of forcing engineers to open multiple interfaces to find source code, service owners, documentation, project creation workflows, and operational status, organizations can combine those capabilities into a single self-service experience. For the **DEVOPS_BACKSTAGE** module, the core components to understand are the **Software Catalog**, **ownership metadata**, **Software Templates (Scaffolder)**, and **TechDocs**; from that foundation, you can develop plugins, integrate DevOps tools, manage identity, and deploy the portal securely.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **frontend**, **backend** và **cơ sở dữ liệu**; giải thích trách nhiệm của mỗi lớp.
-- Trình bày cách **app, frontend plugins, extensions, utility APIs, routes** hợp thành giao diện Backstage.
-- Giải thích **backend instance, backend plugins, modules, extension points, core services** và lý do tách phạm vi trách nhiệm giữa plugin.
-- Phân biệt dữ liệu nguồn như `catalog-info.yaml` trong Git, dữ liệu đã xử lý trong database và tài liệu TechDocs đã build trong object storage.
-- Theo vết yêu cầu từ trình duyệt qua backend đến PostgreSQL và hệ thống ngoài; xác định nơi áp dụng xác thực, phân quyền, cấu hình và quan sát vận hành.
+- Distinguish between the **frontend**, **backend**, and **database**; explain the responsibilities of each layer.
+- Describe how **app, frontend plugins, extensions, utility APIs, and routes** compose the Backstage interface.
+- Explain **backend instance, backend plugins, modules, extension points, and core services**, and why responsibilities are scoped separately across plugins.
+- Distinguish source data such as `catalog-info.yaml` in Git, processed data in the database, and built TechDocs documentation in object storage.
+- Trace a request from the browser through the backend to PostgreSQL and external systems; identify where authentication, authorization, configuration, and observability are applied.
 
-### 1.1. Ba lớp trong một Backstage deployment
+### 1.1. Three Layers in a Backstage Deployment
 
 ```mermaid
 flowchart LR
-    U["Lập trình viên<br/>Trình duyệt"] -->|"HTTPS"| FE
-    subgraph PORTAL["Ứng dụng Backstage"]
+    U["Developer<br/>Browser"] -->|"HTTPS"| FE
+    subgraph PORTAL["Backstage Application"]
         FE["Frontend (React / TypeScript)<br/>App, plugins, extensions, routes"]
         BE["Backend (Node.js / TypeScript)<br/>Plugins, modules, services, HTTP APIs"]
         FE -->|"HTTP(S) /api/*"| BE
     end
-    BE -->|"Knex / SQL"| DB[("PostgreSQL<br/>Dữ liệu logic tách theo plugin")]
-    BE -->|"API / webhooks / polling"| SCM["GitHub / GitLab<br/>Git và CI/CD"]
-    BE -->|"API"| TOOLS["Kubernetes / Cloud<br/>Công cụ DevOps"]
-    BE -->|"Đọc tài liệu đã build"| OBJ[("S3 / GCS / Blob Storage<br/>TechDocs artifacts")]
-    FE -.->|"Đăng nhập theo cấu hình"| IDP["Identity Provider"]
-    BE -.->|"Xác minh danh tính / chính sách"| IDP
+    BE -->|"Knex / SQL"| DB[("PostgreSQL<br/>Logical data isolated per plugin")]
+    BE -->|"API / webhooks / polling"| SCM["GitHub / GitLab<br/>Git and CI/CD"]
+    BE -->|"API"| TOOLS["Kubernetes / Cloud<br/>DevOps tools"]
+    BE -->|"Read built docs"| OBJ[("S3 / GCS / Blob Storage<br/>TechDocs artifacts")]
+    FE -.->|"Sign in per config"| IDP["Identity Provider"]
+    BE -.->|"Verify identity / policies"| IDP
 ```
 
-Đây là **sơ đồ logic**, không bắt buộc mỗi khối chạy trong một máy hoặc container riêng. Một deployment nhỏ thường có một ứng dụng frontend, một backend chứa nhiều plugin và một PostgreSQL. Khi tải tăng hoặc cần cô lập, có thể triển khai **nhiều backend instance**, mỗi instance chứa tập plugin phù hợp. Backstage là lớp tổng hợp và điều phối trải nghiệm; Git, hệ thống CI/CD, cluster Kubernetes hay kho lưu trữ tài liệu vẫn có vòng đời riêng.
+This is a **logical diagram**; each block does not necessarily run on a separate machine or container. A small deployment typically has one frontend application, one backend containing multiple plugins, and one PostgreSQL instance. When load increases or isolation is required, you can deploy **multiple backend instances**, each containing an appropriate set of plugins. Backstage is an aggregation and experience-orchestration layer; Git, CI/CD systems, Kubernetes clusters, or documentation storage still maintain their own lifecycles.
 
-| Lớp | Chạy ở đâu | Trách nhiệm chính | Không nên giao cho lớp này |
+| Layer | Where it runs | Primary responsibilities | What should not be assigned to this layer |
 | --- | --- | --- | --- |
-| **Frontend** | Trình duyệt; bundle có thể được phục vụ qua backend/CDN | Hiển thị Catalog, biểu mẫu template, tài liệu; điều hướng, gọi API | Giữ credential hệ thống, truy cập SQL trực tiếp, tự quyết định quyền truy cập dữ liệu nhạy cảm |
-| **Backend** | Máy chủ Node.js, có thể là nhiều container/pod | Cung cấp HTTP API, đọc/ghi dữ liệu, tích hợp bên ngoài, xử lý tác vụ và kiểm soát truy cập | Phụ thuộc vào state trong browser để bảo vệ tài nguyên |
-| **Database** | SQLite hoặc PostgreSQL và hạ tầng dữ liệu liên quan | Lưu trạng thái bền vững của các plugin, metadata Catalog đã xử lý, tác vụ và các bản ghi nội bộ | Làm nguồn sự thật duy nhất cho mọi cấu hình Git hay thay thế kho artifact TechDocs |
+| **Frontend** | Browser; bundle may be served via backend/CDN | Render the Catalog, template forms, documentation; navigation, calling APIs | Holding system credentials, direct SQL access, unilaterally deciding access to sensitive data |
+| **Backend** | Node.js server, potentially multiple containers/pods | Provide HTTP APIs, read/write data, external integrations, task execution, and access control | Relying on browser state to protect resources |
+| **Database** | SQLite or PostgreSQL and related data infrastructure | Persist plugin state, processed Catalog metadata, tasks, and internal records | Serving as the single source of truth for all Git configurations or replacing TechDocs artifact storage |
 
-## 2. Frontend: giao diện ghép từ các plugin
+## 2. Frontend: Interface Composed from Plugins
 
-### 2.1. App và plugin giao diện
+### 2.1. App and UI Plugins
 
-Frontend Backstage được viết bằng **React/TypeScript**. Một Backstage **app** là nơi tổ chức chọn các plugin, cấu hình giao diện, liên kết route, theme và các API dùng chung. Trong cấu trúc dự án thông dụng, mã ứng dụng frontend nằm ở `packages/app`. App kết nối các tính năng; phần lớn chức năng nghiệp vụ được cung cấp bởi **frontend plugin**.
+The Backstage frontend is written in **React/TypeScript**. A Backstage **app** is where an organization selects plugins, configures the UI, wires routes, sets the theme, and registers shared APIs. In a typical project structure, frontend application code resides in `packages/app`. The app connects features together; most domain functionality is provided by **frontend plugins**.
 
-Các plugin có thể đảm nhận trang đầy đủ hoặc một phần của trang:
+Plugins can own full pages or parts of a page:
 
-- **Catalog** trình bày danh sách/thông tin entity như `Component`, `API`, `System`, `Group` và các quan hệ sở hữu.
-- **Scaffolder** hiện biểu mẫu tham số, kích hoạt template và theo dõi tiến trình tác vụ.
-- **TechDocs** hiển thị tài liệu kỹ thuật gắn với một entity.
-- **Kubernetes**, **Search** hoặc plugin tự phát triển bổ sung widget, trang và dữ liệu từ công cụ vận hành.
+- **Catalog** presents lists and details of entities such as `Component`, `API`, `System`, `Group`, and ownership relations.
+- **Scaffolder** renders parameter forms, triggers templates, and tracks task progress.
+- **TechDocs** displays technical documentation attached to an entity.
+- **Kubernetes**, **Search**, or custom-built plugins add widgets, pages, and data from operational tools.
 
-Với **Frontend System** hiện hành, các khối lắp ghép được gọi là **extensions**. App kết nối các extensions thành **app extension tree**; extension có thể đại diện trang, mục điều hướng, thẻ trên entity page hoặc một API không có giao diện. Plugin có thể xuất nhiều extension để ứng dụng lắp vào vị trí phù hợp. Các ứng dụng dùng frontend system đời trước có cách khai báo routes/plugin khác; khi chỉnh code phải kiểm tra dự án đang sử dụng hệ thống nào thay vì trộn hai cách đăng ký.
+With the current **Frontend System**, the building blocks are called **extensions**. The app connects extensions into an **app extension tree**; an extension can represent a page, a navigation item, a card on an entity page, or a non-UI API. A plugin can export multiple extensions for the application to place in appropriate slots. Applications using the legacy frontend system declare routes and plugins differently; when modifying code, check which system the project uses instead of mixing both registration styles.
 
-### 2.2. Route và Utility API
+### 2.2. Routes and Utility APIs
 
-**Routes** liên kết các trang trong app, đồng thời cho phép plugin tham chiếu route của plugin khác mà không cố định URL bên trong. Chẳng hạn, một widget hiển thị “Xem API liên quan” có thể điều hướng đến trang Catalog bằng route binding thay vì tự nối đường dẫn chuỗi.
+**Routes** connect pages within the app while allowing a plugin to reference another plugin's route without hardcoding internal URLs. For example, a widget showing "View related APIs" can navigate to a Catalog page via route binding instead of concatenating path strings manually.
 
-**Utility APIs** trừu tượng hóa chức năng frontend như cấu hình, định danh, gọi API backend hoặc hiển thị thông báo. Ví dụ, trang Catalog sử dụng một API client để lấy entities qua HTTP. Việc thay URL backend, bổ sung cách xác thực hoặc tùy biến client được xử lý tại tầng API/config; component không phải tự mở kết nối PostgreSQL.
+**Utility APIs** abstract frontend capabilities such as configuration, identity, calling backend APIs, or displaying notifications. For instance, the Catalog page uses an API client to fetch entities over HTTP. Changing the backend URL, adding authentication, or customizing the client is handled at the API/config layer; components do not open PostgreSQL connections directly.
 
-Luồng hiển thị điển hình:
+Typical rendering flow:
 
-1. Người dùng truy cập trang Catalog trong frontend.
-2. Plugin frontend gọi catalog client/HTTP API theo cấu hình.
-3. Catalog backend xử lý xác thực, phân quyền liên quan và truy vấn dữ liệu đã xử lý.
-4. Frontend nhận JSON, render danh sách entity và tạo liên kết đến trang chi tiết.
+1. The user navigates to the Catalog page in the frontend.
+2. The frontend plugin calls the catalog client/HTTP API according to configuration.
+3. The Catalog backend handles authentication, relevant authorization, and queries processed data.
+4. The frontend receives JSON, renders the entity list, and creates links to detail pages.
 
-Một số plugin chỉ chạy trong trình duyệt và không cần backend riêng. Với plugin cần dữ liệu bền vững, đồng bộ dữ liệu hay kết nối hệ thống có credential, việc xử lý sẽ nằm ở backend hoặc dịch vụ ngoài.
+Some plugins run solely in the browser and do not need a dedicated backend. For plugins requiring persistent data, data synchronization, or connections to systems that require credentials, processing resides in the backend or an external service.
 
-## 3. Backend: các plugin độc lập, services và modules
+## 3. Backend: Independent Plugins, Services, and Modules
 
-### 3.1. Backend instance là đơn vị triển khai
+### 3.1. The Backend Instance as the Deployment Unit
 
-Backstage backend dựa trên **Node.js/TypeScript**. Một **backend instance** là nơi đăng ký plugin, module và service rồi khởi chạy; bản thân instance là bộ lắp ghép chứ không tự tạo tính năng Catalog hay Scaffolder.
+The Backstage backend is based on **Node.js/TypeScript**. A **backend instance** is where plugins, modules, and services are registered and started; the instance itself is the assembly host and does not implement Catalog or Scaffolder features on its own.
 
-Ví dụ minh họa khi dự án đã cài các package tương ứng, trong `packages/backend/src/index.ts`:
+Illustrative example when a project has installed the corresponding packages, in `packages/backend/src/index.ts`:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
 
 const backend = createBackend();
 
-// Mỗi dòng bổ sung một backend plugin vào cùng instance.
+// Each line adds a backend plugin to the same instance.
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@backstage/plugin-scaffolder-backend'));
 backend.add(import('@backstage/plugin-techdocs-backend'));
@@ -89,23 +89,23 @@ backend.add(import('@backstage/plugin-techdocs-backend'));
 backend.start();
 ```
 
-Đoạn mã thể hiện cách **lắp backend**, chưa phải cấu hình production hoàn chỉnh. Một ứng dụng thật còn phải đăng ký những plugin/module phụ thuộc cần thiết, giải quyết authentication, permission, integration và cấu hình tương ứng. Khi cần tách tài nguyên hoặc bảo vệ ranh giới, có thể đặt Scaffolder và Catalog ở các backend instance khác nhau; việc tách đòi hỏi cấu hình URL và giao tiếp mạng giữa chúng.
+This snippet demonstrates how to **assemble a backend**, not a complete production configuration. A real application must also register required dependency plugins/modules and address authentication, permissions, integrations, and corresponding configuration. When resource isolation or boundary protection is needed, Scaffolder and Catalog can be placed in separate backend instances; splitting them requires configuring URLs and network communication between them.
 
-### 3.2. Backend plugin, core services và module
+### 3.2. Backend Plugins, Core Services, and Modules
 
-Các đơn vị thường bị nhầm với nhau:
+Units that are frequently confused with one another:
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **Backend plugin** | Sở hữu một tính năng server-side và giao diện API của tính năng đó | `catalog`, `scaffolder`, `techdocs` |
-| **Core service** | Cung cấp khả năng hạ tầng cho plugin qua dependency injection | Logger, configuration, database, HTTP router, scheduler, cache |
-| **Extension point** | Hợp đồng mà plugin công bố để phần mở rộng đăng ký hành vi | Thêm entity provider cho Catalog; thêm custom action cho Scaffolder |
-| **Backend module** | Mở rộng một plugin thông qua extension point | Tích hợp nguồn entity từ SCM; bổ sung template action nội bộ |
-| **Backend instance** | Ghép và chạy các plugin, module, service | Một process phục vụ `/api/catalog`, `/api/scaffolder`... |
+| **Backend plugin** | Owns a server-side feature and its API surface | `catalog`, `scaffolder`, `techdocs` |
+| **Core service** | Provides infrastructure capabilities to plugins via dependency injection | Logger, configuration, database, HTTP router, scheduler, cache |
+| **Extension point** | Contract exposed by a plugin for extensions to register behavior | Adding an entity provider to Catalog; adding a custom action to Scaffolder |
+| **Backend module** | Extends a plugin through an extension point | Integrating an entity source from SCM; adding an internal template action |
+| **Backend instance** | Assembles and runs plugins, modules, and services | A process serving `/api/catalog`, `/api/scaffolder`, etc. |
 
-Backend plugin hoạt động với **ranh giới độc lập**: plugin khác không nên gọi trực tiếp vào đối tượng triển khai nội bộ của nó. Khi cần giao tiếp giữa plugin, sử dụng API qua mạng theo hợp đồng được hỗ trợ. Module thì gắn vào **một plugin mục tiêu** qua extension point và được triển khai cùng backend instance với plugin ấy.
+Backend plugins operate with **independent boundaries**: other plugins should not directly call a plugin's internal implementation objects. When inter-plugin communication is needed, use network APIs following supported contracts. A module attaches to **a target plugin** via an extension point and is deployed in the same backend instance as that plugin.
 
-Các service được cung cấp bằng **service reference** và dependency injection, tránh mỗi plugin tự cài logging, database connection hay đọc config theo cách khác nhau. Một ví dụ dạng rút gọn về plugin tự xây dựng:
+Services are provided via **service references** and dependency injection, avoiding having each plugin implement its own logging, database connections, or config reading differently. A simplified example of a custom-built plugin:
 
 ```ts
 import { coreServices, createBackendPlugin } from '@backstage/backend-plugin-api';
@@ -132,43 +132,43 @@ export const healthPlugin = createBackendPlugin({
 });
 ```
 
-Khi plugin này được cài và khởi chạy, HTTP router của plugin được gắn dưới prefix API theo plugin ID (thông thường `/api/portal-health/health`). Đây là ví dụ cơ bản để thấy **registration → dependency injection → HTTP route**. Một endpoint thực tế phải dùng authentication/authorization tương xứng với dữ liệu được phục vụ và thiết kế kiểm tra lỗi, timeout, logging phù hợp.
+When this plugin is installed and started, its HTTP router is mounted under the API prefix for the plugin ID (typically `/api/portal-health/health`). This is a basic example demonstrating **registration → dependency injection → HTTP route**. A real endpoint must enforce authentication and authorization appropriate for the served data and include proper error handling, timeouts, and logging.
 
-### 3.3. Backend và hệ thống ngoài
+### 3.3. Backend and External Systems
 
-Backstage backend thường thực hiện các hoạt động cần bí mật hoặc nhiều bước: đọc SCM bằng token, tạo repository từ template, gọi API Kubernetes, lấy thông tin CI/CD, hoặc trả nội dung TechDocs từ storage. Thông tin bảo mật cần được cấp cho backend qua secret/env hoặc cơ chế quản lý secret của hạ tầng. Frontend chỉ nhận dữ liệu và các khả năng mà backend chủ động cho phép.
+The Backstage backend typically performs operations requiring secrets or multiple steps: reading SCM with a token, creating repositories from templates, calling Kubernetes APIs, fetching CI/CD information, or serving TechDocs content from storage. Sensitive credentials must be supplied to the backend via secrets/environment variables or infrastructure secret management mechanisms. The frontend only receives the data and capabilities that the backend explicitly permits.
 
-Có thể tích hợp hệ thống ngoài trực tiếp từ frontend ở một số trường hợp được thiết kế rõ ràng, nhưng các vấn đề như **CORS, credentials, phân quyền và audit** khiến backend/proxy trở thành ranh giới phổ biến cho các integration quan trọng.
+Integrating external systems directly from the frontend is possible in some well-defined cases, but concerns such as **CORS, credentials, authorization, and auditing** make the backend/proxy the standard boundary for critical integrations.
 
-## 4. Cơ sở dữ liệu: tính bền vững và cách ly theo plugin
+## 4. Database: Persistence and Per-Plugin Isolation
 
-### 4.1. Vai trò và công nghệ
+### 4.1. Role and Technology
 
-Backstage sử dụng lớp database service, thường kết hợp **Knex** để truy vấn và quản lý migration. Các plugin có phạm vi lưu trữ **tách biệt về mặt logic**, để bảng/migration của Catalog không vô tình xung đột với Scaffolder. Nhiều database logic có thể nằm cùng một máy chủ PostgreSQL; không nên suy luận rằng mỗi plugin bắt buộc có máy chủ vật lý riêng.
+Backstage uses a database service layer, typically paired with **Knex** for querying and managing migrations. Plugins have **logically isolated** storage scopes so that Catalog tables/migrations do not accidentally conflict with Scaffolder. Multiple logical databases can reside on the same PostgreSQL server; do not assume each plugin requires its own physical database server.
 
-Hai lựa chọn phổ biến:
+Two common options:
 
-- **SQLite**: thuận tiện cho môi trường local, demo và kiểm thử; cấu hình mặc định hoặc in-memory có thể mất dữ liệu khi restart.
-- **PostgreSQL**: lựa chọn được Backstage khuyến nghị cho môi trường production, đặc biệt khi yêu cầu dữ liệu bền vững và triển khai nhiều backend instance.
+- **SQLite**: convenient for local development, demos, and testing; default or in-memory configurations may lose data on restart.
+- **PostgreSQL**: Backstage's recommended choice for production environments, especially when durable data and multi-instance backend deployments are required.
 
-Không phải plugin nào cũng cần database; nhiều plugin chỉ tiêu thụ API của hệ thống ngoài. Cơ sở dữ liệu của Backstage không tự động thay thế Git, Kubernetes API hay object storage.
+Not every plugin needs a database; many plugins simply consume external system APIs. Backstage's database does not automatically replace Git, the Kubernetes API, or object storage.
 
-### 4.2. Phân biệt ba nhóm dữ liệu
+### 4.2. Distinguishing Three Data Groups
 
-| Dữ liệu | Nguồn/địa điểm hợp lý | Ai quản lý thay đổi? |
+| Data | Logical source/location | Who manages changes? |
 | --- | --- | --- |
-| Định nghĩa entity như `catalog-info.yaml` | Repository Git hoặc nguồn dữ liệu có thẩm quyền | Nhóm sở hữu service, hệ thống SCM hoặc entity provider |
-| Entity đã chuẩn hóa, quan hệ sở hữu, trạng thái xử lý Catalog | Database phía Catalog backend | Catalog ingestion/processing; truy cập thông qua Catalog API |
-| Trạng thái tác vụ Software Template | Persistence của Scaffolder backend | Scaffolder task runner và backend API |
-| Tài liệu Markdown gốc | Repository cùng mã nguồn hoặc tài liệu | Nhóm phát triển |
-| HTML/CSS/ảnh TechDocs đã build | Artifact storage như S3, GCS, Azure Blob; local storage cho demo | CI/CD hoặc TechDocs builder/publisher |
-| Trạng thái hệ thống Kubernetes, CI/CD, cloud | API và hệ thống nguồn tương ứng | Hệ thống hạ tầng đang vận hành |
+| Entity definitions such as `catalog-info.yaml` | Git repository or authoritative data source | Service-owning team, SCM system, or entity provider |
+| Normalized entities, ownership relations, Catalog processing state | Catalog backend database | Catalog ingestion/processing; accessed through the Catalog API |
+| Software Template task state | Scaffolder backend persistence | Scaffolder task runner and backend API |
+| Source Markdown documentation | Repository alongside source code or documentation | Development team |
+| Built TechDocs HTML/CSS/images | Artifact storage such as S3, GCS, Azure Blob; local storage for demos | CI/CD or TechDocs builder/publisher |
+| State of Kubernetes, CI/CD, and cloud systems | Respective APIs and source systems | Operating infrastructure systems |
 
-Điểm quan trọng: **Software Catalog database là nơi lưu entity đã ingest và xử lý để phục vụ truy vấn**, trong khi file YAML trong Git hoặc entity provider vẫn có thể là nguồn có thẩm quyền. Sửa tay một dòng dữ liệu Catalog trong PostgreSQL không thay thế quy trình cập nhật metadata nguồn; lần đồng bộ sau có thể ghi đè hoặc tạo sự không nhất quán.
+Key point: **the Software Catalog database stores ingested and processed entities for querying**, while YAML files in Git or an entity provider remain the authoritative source. Manually editing a Catalog row in PostgreSQL does not replace the source metadata update workflow; the next sync can overwrite it or create inconsistencies.
 
-### 4.3. Ví dụ cấu hình PostgreSQL
+### 4.3. PostgreSQL Configuration Example
 
-Ví dụ `app-config.yaml` dưới đây chỉ minh họa phần liên hệ giữa app, backend và database; tên miền/port và môi trường triển khai cần thay bằng giá trị phù hợp:
+The `app-config.yaml` example below illustrates only the relationship between the app, backend, and database; replace domains, ports, and deployment settings with appropriate environment values:
 
 ```yaml
 app:
@@ -189,20 +189,20 @@ backend:
       password: ${POSTGRES_PASSWORD}
 ```
 
-Trong môi trường dùng reverse proxy, `app.baseUrl`/`backend.baseUrl` phải phản ánh URL thực tế mà browser và client dùng; API path và cấu hình proxy phải nhất quán. Giá trị `${POSTGRES_PASSWORD}` là cú pháp tham chiếu biến môi trường của Backstage: không ghi mật khẩu thật vào Git. Với triển khai thực, còn phải xác định database name/SSL nếu cần, quyền của account PostgreSQL, pool, backup, migration và quản lý secret.
+In environments behind a reverse proxy, `app.baseUrl`/`backend.baseUrl` must reflect the actual URL used by browsers and clients; API paths and proxy configuration must be consistent. `${POSTGRES_PASSWORD}` is Backstage's environment variable substitution syntax: never commit real passwords to Git. For real deployments, you must also determine the database name/SSL if needed, PostgreSQL account permissions, connection pooling, backups, migrations, and secret management.
 
-Đối với custom plugin, database service được lấy qua `coreServices.database`. Plugin có thể gọi `database.getClient()` để nhận Knex client riêng và áp dụng migration của plugin. Tránh tạo table trong database của plugin khác hoặc truy vấn trực tiếp vào bảng nội bộ của Catalog, vì schema nội bộ có thể thay đổi.
+For custom plugins, the database service is obtained via `coreServices.database`. A plugin can call `database.getClient()` to get its own Knex client and apply the plugin's migrations. Avoid creating tables in another plugin's database or querying internal Catalog tables directly, as internal schemas may change.
 
-## 5. Luồng dữ liệu thực tế: Software Catalog và metadata sở hữu
+## 5. Real-World Data Flow: Software Catalog and Ownership Metadata
 
-Giả sử nhóm `payments` quản lý service `payments-api` và đặt file `catalog-info.yaml` trong repository:
+Suppose the `payments` team manages the `payments-api` service and places a `catalog-info.yaml` file in the repository:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payment processing API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -212,155 +212,155 @@ spec:
   system: checkout
 ```
 
-`spec.owner` thể hiện **quyền sở hữu metadata** dưới dạng tham chiếu entity `Group`; nó không tự động cấp toàn bộ quyền hệ thống hay thay thế cơ chế authorization. Để liên kết hoạt động đầy đủ, entity `Group` (`payments`) và `System` (`checkout`) cũng cần được khai báo/đưa vào Catalog theo cấu hình của tổ chức.
+`spec.owner` expresses **metadata ownership** as a `Group` entity reference; it does not automatically grant full system permissions or replace authorization mechanisms. For links to resolve completely, the `Group` (`payments`) and `System` (`checkout`) entities must also be declared/ingested into the Catalog according to the organization's setup.
 
-Luồng dữ liệu từ Git đến giao diện:
+Data flow from Git to the UI:
 
 ```mermaid
 sequenceDiagram
-    participant Git as Git/nguồn metadata
+    participant Git as Git/metadata source
     participant Provider as Entity Provider
     participant Processor as Policies & Processors
     participant DB as Catalog DB
     participant API as Catalog Backend API
     participant UI as Catalog Frontend
 
-    Provider->>Git: Đọc catalog-info.yaml / đồng bộ nguồn
-    Git-->>Provider: Entity thô
+    Provider->>Git: Read catalog-info.yaml / sync source
+    Git-->>Provider: Raw entity
     Provider->>DB: Ingest entity
-    Processor->>DB: Đọc và xử lý dữ liệu thô
-    Processor->>DB: Stitch entity, relations và errors
+    Processor->>DB: Read and process raw data
+    Processor->>DB: Stitch entity, relations, and errors
     UI->>API: GET /api/catalog/entities
-    API->>DB: Truy vấn entity cuối
+    API->>DB: Query final entity
     DB-->>API: Metadata / relations
     API-->>UI: JSON entities
 ```
 
-Trong triển khai thật, ingestion, processing và stitching thường diễn ra **bất đồng bộ/theo lịch**; sơ đồ mô tả thứ tự logic chứ không phải mỗi lần mở trang sẽ chạy toàn bộ pipeline. Catalog hỗ trợ entity providers, policies và processors để thu thập, xác thực, bổ sung quan hệ và hợp nhất dữ liệu. Chỉ sau xử lý, entity cuối cùng mới được phục vụ qua API.
+In real deployments, ingestion, processing, and stitching usually run **asynchronously/on a schedule**; the diagram shows logical order rather than implying that every page load runs the entire pipeline. The Catalog supports entity providers, policies, and processors to collect, validate, enrich relations, and merge data. Only after processing is the final entity served through the API.
 
-Ví dụ frontend có thể nhận JSON từ endpoint mang tính minh họa:
+For example, the frontend may receive JSON from an illustrative endpoint:
 
 ```http
 GET /api/catalog/entities?filter=kind=component
 ```
 
-Khi nhóm sửa `spec.owner` từ `payments` thành một nhóm khác trong Git, frontend không sửa trực tiếp PostgreSQL. Sau khi Catalog đồng bộ thành công, trang entity mới hiển thị owner tương ứng. **Chậm đồng bộ, lỗi policy/processor hoặc entity tham chiếu chưa tồn tại** là các nguyên nhân thường gặp khi quan hệ sở hữu trên UI chưa đúng.
+When a team changes `spec.owner` from `payments` to another group in Git, the frontend does not edit PostgreSQL directly. After the Catalog sync succeeds, the entity page displays the updated owner. **Sync delays, policy/processor errors, or missing referenced entities** are common causes when ownership relations appear incorrect in the UI.
 
-## 6. Luồng tự phục vụ: Software Templates và TechDocs
+## 6. Self-Service Flows: Software Templates and TechDocs
 
 ### 6.1. Software Templates (Scaffolder)
 
-Một kỹ sư muốn tạo service mới thường đi theo quy trình:
+An engineer creating a new service typically follows this flow:
 
-1. Mở template trong frontend Scaffolder, nhập tên service, owner và repository đích.
-2. Frontend gửi yêu cầu tạo task đến Scaffolder backend.
-3. Backend xác thực/kiểm tra quyền, chạy các **template actions** đã đăng ký và dùng integration credentials thích hợp để tạo mã, commit/push hoặc mở pull request.
-4. Scaffolder lưu tiến độ/đầu ra task trong dữ liệu backend; frontend hiển thị log và trạng thái.
-5. Nếu template sinh `catalog-info.yaml` và đăng ký nguồn phù hợp, Catalog sau đó ingest entity mới; service xuất hiện trên trang Catalog.
+1. Open the template in the Scaffolder frontend and enter the service name, owner, and target repository.
+2. The frontend sends a task creation request to the Scaffolder backend.
+3. The backend authenticates/checks permissions, runs registered **template actions**, and uses appropriate integration credentials to generate code, commit/push, or open a pull request.
+4. Scaffolder stores task progress and outputs in backend persistence; the frontend displays logs and status.
+5. If the template generates `catalog-info.yaml` and registers the appropriate location, the Catalog later ingests the new entity, and the service appears on the Catalog page.
 
-Việc bấm “Create” trên giao diện **không đồng nghĩa** service đã chạy trong Kubernetes. Template chỉ tự động hóa những bước được khai báo (tạo code, đăng ký entity, kích hoạt pipeline, provisioning qua action ...). Muốn triển khai thật phải nối với công cụ CI/CD và cơ chế cấp quyền phù hợp.
+Clicking "Create" in the UI **does not mean** the service is already running in Kubernetes. The template only automates the declared steps (generating code, registering the entity, triggering pipelines, provisioning via actions, etc.). Actual deployment requires wiring to CI/CD tools and appropriate authorization mechanisms.
 
 ### 6.2. TechDocs
 
-TechDocs tách **tài liệu nguồn**, **công đoạn build** và **đường đọc**:
+TechDocs separates **source documentation**, the **build step**, and the **read path**:
 
 ```mermaid
 flowchart LR
-    MD["Markdown + mkdocs.yml<br/>trong Git"] -->|"CI/CD build<br/>MkDocs / techdocs-cli"| ART["Static site artifacts"]
+    MD["Markdown + mkdocs.yml<br/>in Git"] -->|"CI/CD build<br/>MkDocs / techdocs-cli"| ART["Static site artifacts"]
     ART -->|"Publish"| STORAGE[("Object storage<br/>S3 / GCS / Blob")]
-    UI["TechDocs frontend<br/>Reader"] -->|"Entity ref + đường dẫn"| TD["techdocs-backend"]
-    TD -->|"Đọc nội dung"| STORAGE
-    TD -->|"Trả HTML/CSS/ảnh"| UI
+    UI["TechDocs frontend<br/>Reader"] -->|"Entity ref + path"| TD["techdocs-backend"]
+    TD -->|"Read content"| STORAGE
+    TD -->|"Return HTML/CSS/images"| UI
 ```
 
-Với môi trường production, cách triển khai được khuyến nghị là **build tài liệu trong CI/CD**, xuất bản artifact vào object storage, sau đó để `techdocs-backend` phục vụ nội dung cho frontend. Môi trường local có thể dùng builder và publisher tại máy chạy backend, nhưng lưu trên filesystem của một pod khiến dữ liệu khó chia sẻ khi scale hoặc restart. Trường `backstage.io/techdocs-ref` giúp liên kết entity với vị trí tài liệu nguồn; cách resolve và build phụ thuộc cấu hình TechDocs.
+For production environments, the recommended approach is to **build documentation in CI/CD**, publish artifacts to object storage, and let `techdocs-backend` serve content to the frontend. Local environments can run the builder and publisher on the backend host, but storing artifacts on a single pod's filesystem makes sharing difficult during scaling or restarts. The `backstage.io/techdocs-ref` field links an entity to its source documentation location; resolution and building depend on TechDocs configuration.
 
-Do đó, PostgreSQL có thể chứa metadata Catalog chỉ đến tài liệu, còn **HTML đã build** lại nằm trong object storage. Thêm trang TechDocs không có nghĩa là đưa toàn bộ Markdown hoặc HTML vào bảng của Catalog.
+Therefore, PostgreSQL may hold Catalog metadata pointing to the documentation, while **the built HTML** lives in object storage. Adding a TechDocs page does not mean storing all Markdown or HTML inside Catalog database tables.
 
-## 7. Thiết kế plugin: đặt code ở đâu?
+## 7. Plugin Design: Where Should Code Live?
 
-Khi tích hợp công cụ DevOps mới, chọn vị trí xử lý theo tính chất công việc:
+When integrating a new DevOps tool, choose where processing belongs based on the nature of the work:
 
-| Yêu cầu | Vị trí phù hợp | Lý do |
+| Requirement | Appropriate location | Reason |
 | --- | --- | --- |
-| Thêm card “Trạng thái build” lên entity page | Frontend plugin/extension | UI cần render dữ liệu theo entity |
-| Lấy trạng thái từ CI/CD bằng access token nội bộ | Backend plugin hoặc service được quản lý | Giữ secret, áp dụng permission, timeout và retry |
-| Đăng ký entity từ nguồn SCM tự động | Catalog backend module/entity provider | Dùng extension point ingestion của Catalog |
-| Thêm action cấp repository tiêu chuẩn | Scaffolder backend module/custom action | Chạy ở ngữ cảnh backend task, có credential được kiểm soát |
-| Lưu cấu hình nghiệp vụ của custom plugin | Database service trong chính plugin | Ranh giới dữ liệu riêng, migration riêng |
-| Tạo trang tài liệu kỹ thuật | Markdown + TechDocs pipeline | Documentation-as-code và artifact build |
+| Add a "Build status" card to the entity page | Frontend plugin/extension | UI needs to render entity-scoped data |
+| Fetch status from CI/CD using an internal access token | Backend plugin or managed service | Protects secrets, enforces permissions, timeouts, and retries |
+| Automatically register entities from an SCM source | Catalog backend module/entity provider | Uses Catalog's ingestion extension point |
+| Add a standard repository provisioning action | Scaffolder backend module/custom action | Runs in backend task context with controlled credentials |
+| Store domain configuration for a custom plugin | Database service within that plugin | Isolated data boundary, independent migrations |
+| Create technical documentation pages | Markdown + TechDocs pipeline | Documentation-as-code and artifact builds |
 
-Một plugin frontend có thể cung cấp giao diện mà không cần database riêng; một backend plugin có thể chỉ gọi API ngoài; module mở rộng plugin hiện có khi có extension point phù hợp. Cân nhắc phạm vi sở hữu trước khi tạo thêm backend hoặc bảng dữ liệu.
+A frontend plugin can provide UI without its own database; a backend plugin may simply call external APIs; a module extends an existing plugin when an appropriate extension point exists. Evaluate ownership boundaries before creating another backend or database table.
 
-## 8. Triển khai và kiểm soát vận hành
+## 8. Deployment and Operational Controls
 
-### 8.1. Topology từ local đến production
+### 8.1. Topology from Local to Production
 
-**Local/POC** thường chạy frontend dev server, backend Node.js và SQLite (có thể ở bộ nhớ), cộng với các hệ thống ngoài thử nghiệm. Đây là cách nhanh để phát triển plugin, nhưng dữ liệu in-memory và tài liệu lưu tại pod không đáp ứng yêu cầu bền vững.
+**Local/POC** setups typically run the frontend dev server, Node.js backend, and SQLite (possibly in-memory), plus test external systems. This enables rapid plugin development, but in-memory data and pod-local documentation do not meet durability requirements.
 
-**Production** thường triển khai frontend qua backend hoặc lớp phục vụ static assets/reverse proxy, backend trên container/Kubernetes, PostgreSQL được backup, object storage cho TechDocs, và secret manager cho tokens/credentials. Mỗi plugin sử dụng các core services cần thiết; nếu chạy nhiều replicas, tránh phụ thuộc state in-memory của một process cho tác vụ cần chia sẻ.
+**Production** setups typically serve the frontend via the backend or a static asset/reverse proxy layer, run the backend on containers/Kubernetes, use backed-up PostgreSQL, object storage for TechDocs, and a secret manager for tokens/credentials. Each plugin uses required core services; when running multiple replicas, avoid relying on a single process's in-memory state for shared tasks.
 
-Đặc điểm vận hành cần kiểm tra:
+Operational characteristics to verify:
 
-- **Lưu lượng và tính sẵn sàng:** nhiều replicas backend, health checks, connection pool PostgreSQL, giới hạn tài nguyên và timeout tích hợp.
-- **Dữ liệu:** persistence, backup/restore, migration, quyền tài khoản database và giám sát số lượng connection.
-- **Đồng bộ Catalog:** nguồn entity providers, lịch refresh, lỗi processing, độ trễ thay đổi metadata và entity relations.
-- **TechDocs:** quyền đọc artifact, publisher, cache; tránh lưu artifact chỉ trong filesystem của một pod khi cần scale.
-- **Quan sát:** logs có correlation/context, metrics phù hợp và tracing khi có thể; không ghi secrets vào log.
+- **Traffic and availability:** multiple backend replicas, health checks, PostgreSQL connection pools, resource limits, and integration timeouts.
+- **Data:** persistence, backup/restore, migrations, database account permissions, and connection count monitoring.
+- **Catalog sync:** entity provider sources, refresh schedules, processing errors, metadata update lag, and entity relations.
+- **TechDocs:** artifact read permissions, publisher, caching; avoid storing artifacts only on a single pod's filesystem when scaling is needed.
+- **Observability:** logs with correlation/context, appropriate metrics, and tracing where possible; never log secrets.
 
-### 8.2. Xác thực, danh tính và quyền truy cập
+### 8.2. Authentication, Identity, and Access Control
 
-Cần phân biệt ba tầng:
+Distinguish three layers:
 
-1. **Authentication:** người dùng đăng nhập thông qua identity provider như OAuth/OIDC theo cấu hình; Backstage xác định danh tính người dùng và liên kết tới thông tin phù hợp.
-2. **Authorization:** backend và permission policy quyết định ai được đọc/thực hiện hành động, đặc biệt với Catalog, Scaffolder và custom plugin. Chỉ ẩn nút trên frontend không phải là cơ chế bảo vệ.
-3. **Credentials đến hệ thống ngoài:** token SCM, Kubernetes hoặc cloud nên có phạm vi quyền tối thiểu, lưu và sử dụng ở backend/secret store; hành động được audit khi cần.
+1. **Authentication:** users sign in through a configured identity provider such as OAuth/OIDC; Backstage resolves user identity and links it to corresponding entity information.
+2. **Authorization:** the backend and permission policies determine who can read or perform actions, especially in Catalog, Scaffolder, and custom plugins. Hiding a button on the frontend alone is not a security control.
+3. **Credentials for external systems:** SCM, Kubernetes, or cloud tokens should follow least privilege, be stored and used in the backend/secret store, and have actions audited when needed.
 
-Không mặc định rằng `spec.owner` trong Catalog là một bảng phân quyền đầy đủ; owner phục vụ quan hệ metadata, còn quyền thực thi phải dựa vào chính sách được triển khai. Đặt TLS/reverse proxy phù hợp, kiểm soát CORS, nguồn đăng nhập, URL callback và cấu hình quyền của từng integration.
+Do not assume `spec.owner` in the Catalog serves as a full access control list; `owner` models metadata relationships, whereas execution permissions must rely on enforced policies. Configure proper TLS/reverse proxy settings, control CORS, sign-in origins, callback URLs, and per-integration permissions.
 
-## 9. Chẩn đoán lỗi theo đúng lớp
+## 9. Layer-by-Layer Troubleshooting
 
-| Triệu chứng | Lớp nên kiểm tra trước | Cách khoanh vùng |
+| Symptom | Layer to check first | How to isolate |
 | --- | --- | --- |
-| Mở trang thấy 404 hoặc component frontend không render | App, route, frontend plugin | Plugin/extension đã đăng ký chưa? Route có được gắn vào app không? |
-| UI tải nhưng gọi `/api/catalog` trả 401/403 | Auth / permissions / backend | Token/danh tính gửi đúng chưa? Backend policy có từ chối không? |
-| API trả lỗi 500 hoặc lỗi migration | Backend / database | Log plugin, kết nối PostgreSQL, quyền schema và version migration |
-| Entity không xuất hiện sau khi commit metadata | Catalog ingestion/processing | Provider/location có đọc file không? Lỗi validation, permissions SCM, lịch đồng bộ? |
-| Owner hoặc relation không đúng | Metadata nguồn và Catalog processing | Kiểm tra `spec.owner`, tham chiếu `Group`, relations và lỗi xử lý |
-| Template chạy nhưng repository không được tạo | Scaffolder backend / SCM integration | Task logs, action, quyền token, destination và lỗi API ngoài |
-| TechDocs mở entity nhưng báo không tìm thấy tài liệu | TechDocs backend / artifact storage | Annotation, CI build, publisher, quyền đọc object và đường dẫn artifact |
-| Plugin CI/CD bị CORS hoặc timeout | Đường frontend–backend–hệ thống ngoài | Client gọi đúng API/proxy chưa, network egress và timeout ra sao? |
+| Page shows 404 or frontend component fails to render | App, route, frontend plugin | Is the plugin/extension registered? Is the route wired into the app? |
+| UI loads, but `/api/catalog` returns 401/403 | Auth / permissions / backend | Is the token/identity sent properly? Is a backend policy denying access? |
+| API returns 500 or migration errors | Backend / database | Plugin logs, PostgreSQL connectivity, schema permissions, and migration version |
+| Entity does not appear after committing metadata | Catalog ingestion/processing | Are providers/locations reading the file? Validation errors, SCM permissions, sync schedule? |
+| Incorrect owner or relation | Source metadata and Catalog processing | Check `spec.owner`, `Group` references, relations, and processing errors |
+| Template runs, but repository is not created | Scaffolder backend / SCM integration | Task logs, action, token permissions, destination, and external API errors |
+| TechDocs opens on entity, but reports docs not found | TechDocs backend / artifact storage | Annotations, CI build, publisher, object read permissions, and artifact path |
+| CI/CD plugin hits CORS or timeouts | Frontend–backend–external system path | Is the client calling the right API/proxy? Check network egress and timeouts |
 
-Nên bắt đầu ở điểm **phát sinh dữ liệu hoặc hành động** rồi theo tuyến API đến lớp sở hữu. Ví dụ trang Catalog lỗi khi PostgreSQL mất kết nối sẽ không được khắc phục bằng cách đổi React component; ngược lại, endpoint trả đúng JSON nhưng card không hiện thường là vấn đề frontend hoặc route wiring.
+Start at the point where **data or the action originates** and follow the API path to the owning layer. For example, a Catalog page failing because PostgreSQL lost connectivity cannot be fixed by changing a React component; conversely, an endpoint returning valid JSON while a card fails to appear is usually a frontend or route-wiring issue.
 
-## 10. Bài thực hành kiến trúc
+## 10. Architecture Practice Exercise
 
-**Bối cảnh:** Công ty muốn có trang `payments-api` để biết owner, xem TechDocs, quan sát CI/CD và tạo nhanh service tương tự.
+**Scenario:** A company wants a `payments-api` page to display the owner, view TechDocs, observe CI/CD status, and quickly scaffold similar services.
 
-Thiết kế một giải pháp có thể kiểm tra được:
+Design a verifiable solution:
 
-1. Đặt `catalog-info.yaml` và metadata owner trong repository. Khai báo entity `Group` phù hợp và cấu hình Catalog ingestion.
-2. Dùng Catalog frontend/backend để hiển thị entity và relations; không tạo một bảng PostgreSQL thủ công chỉ để sao chép các field của YAML.
-3. Lưu Markdown cùng repository, build TechDocs trong CI và publish artifact lên object storage; gắn annotation `backstage.io/techdocs-ref`.
-4. Tạo frontend card trạng thái CI/CD, gọi qua API/backend integration có token được lưu an toàn và chỉ trả thông tin được phép.
-5. Tạo Software Template có tham số owner, repository, ngôn ngữ; Scaffolder backend thực hiện action khởi tạo, sau đó Catalog ingest entity mới.
-6. Kiểm tra lỗi của từng lớp: sửa owner trong Git có cập nhật sau đồng bộ không; token CI hết hạn có báo lỗi ở đâu; mất kết nối database ảnh hưởng gì; xoá artifact TechDocs thì UI hiển thị ra sao.
+1. Place `catalog-info.yaml` and owner metadata in the repository. Declare the appropriate `Group` entity and configure Catalog ingestion.
+2. Use the Catalog frontend/backend to display entities and relations; do not create a manual PostgreSQL table just to duplicate YAML fields.
+3. Store Markdown alongside the repository, build TechDocs in CI, and publish artifacts to object storage; attach the `backstage.io/techdocs-ref` annotation.
+4. Build a CI/CD status frontend card that calls a backend API/integration with securely stored tokens and returns only permitted information.
+5. Create a Software Template with owner, repository, and language parameters; the Scaffolder backend runs provisioning actions, and the Catalog subsequently ingests the new entity.
+6. Test failure modes across each layer: does updating the owner in Git propagate after sync; where do expired CI tokens surface errors; what breaks if database connectivity drops; what does the UI display if TechDocs artifacts are deleted.
 
-**Tiêu chí hoàn thành:** người học chỉ rõ dữ liệu nào đến từ Git, dữ liệu nào được Backstage persist, thành phần nào thực hiện từng API call, nơi lưu secret và các bước phân quyền. Nếu thay đổi một plugin frontend mà không thể giải thích backend/database đi kèm, cần xem lại sơ đồ trách nhiệm trước khi triển khai.
+**Completion criteria:** learners clearly identify which data originates from Git, which data is persisted by Backstage, which component executes each API call, where secrets live, and the authorization steps. If you change a frontend plugin without being able to explain the accompanying backend/database impact, review the responsibility diagram before implementing.
 
-## 11. Những nguyên tắc cần giữ
+## 11. Core Principles to Keep
 
-- **Frontend** phối hợp trải nghiệm và gọi API; **backend** xử lý logic có quyền hạn, integration và tác vụ; **database** giữ trạng thái phục vụ các plugin.
-- **Plugin** là đơn vị đóng gói tính năng. Core services tái sử dụng hạ tầng; backend module mở rộng plugin qua extension point; backend instance là đơn vị triển khai.
-- **Catalog metadata nguồn** thường đến từ Git/provider; entity đã xử lý được lưu và phục vụ qua Catalog API. Owner metadata khác với quyền thực thi.
-- **Scaffolder** tạo tài nguyên theo actions đã khai báo. **TechDocs** đọc nội dung build, thường qua object storage trong production.
-- **PostgreSQL và secret management** là những thành phần quan trọng khi triển khai portal an toàn, bền vững, nhiều replicas. Theo dõi cả pipeline đồng bộ metadata và hệ thống ngoài, không chỉ trạng thái frontend.
+- **Frontend** coordinates the experience and calls APIs; **backend** handles privileged logic, integrations, and tasks; **database** holds state serving plugins.
+- **Plugins** are the packaging unit for features. Core services reuse infrastructure; backend modules extend plugins via extension points; backend instances are deployment units.
+- **Source Catalog metadata** typically comes from Git/providers; processed entities are stored and served via the Catalog API. Owner metadata is distinct from execution permissions.
+- **Scaffolder** provisions resources via declared actions. **TechDocs** serves built content, typically via object storage in production.
+- **PostgreSQL and secret management** are critical when deploying a secure, durable, multi-replica portal. Monitor both the metadata sync pipeline and external systems, not only frontend status.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Architecture overview](https://backstage.io/docs/overview/architecture-overview/): các lớp frontend/backend/database, plugin, core services và database isolation.
-- [Backstage — Frontend System Architecture](https://backstage.io/docs/frontend-system/architecture/index/): app, extensions, plugins, Utility APIs và routes.
-- [Backstage — Backend Instances](https://backstage.io/docs/backend-system/architecture/backends/) và [Backend Services](https://backstage.io/docs/backend-system/architecture/services/): cách lắp backend instance và dependency injection.
-- [Backstage — Database](https://backstage.io/docs/getting-started/config/database/): cấu hình PostgreSQL cho Backstage.
-- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): ingestion, processing và stitching trong Catalog.
-- [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/): build, publish, lưu và phục vụ tài liệu.
+- [Backstage — Architecture overview](https://backstage.io/docs/overview/architecture-overview/): frontend/backend/database layers, plugins, core services, and database isolation.
+- [Backstage — Frontend System Architecture](https://backstage.io/docs/frontend-system/architecture/index/): app, extensions, plugins, Utility APIs, and routes.
+- [Backstage — Backend Instances](https://backstage.io/docs/backend-system/architecture/backends/) and [Backend Services](https://backstage.io/docs/backend-system/architecture/services/): assembling backend instances and dependency injection.
+- [Backstage — Database](https://backstage.io/docs/getting-started/config/database/): configuring PostgreSQL for Backstage.
+- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): ingestion, processing, and stitching in the Catalog.
+- [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/): building, publishing, storing, and serving documentation.

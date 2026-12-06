@@ -1,58 +1,58 @@
-# Chạy ứng dụng bằng docker compose up và chế độ tách terminal
+# Running Applications with `docker compose up` and Detached Mode
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong chương **Ứng dụng Compose đầu tiên** thuộc module **DEVOPS_DOCKER_COMPOSE**, chúng ta sẽ chạy một ứng dụng gồm nhiều container bằng lệnh `docker compose up`. Đây là thao tác nền tảng để dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo: Docker Compose đọc khai báo service, tạo network và volume, cung cấp biến môi trường, thực hiện healthcheck và khởi chạy các container cần thiết.
+In the **First Compose App** chapter of the **DEVOPS_DOCKER_COMPOSE** module, we will run a multi-container application using `docker compose up`. This is the foundational operation for spinning up a reproducible development or integration testing stack: Docker Compose reads service declarations, creates networks and volumes, provides environment variables, runs healthchecks, and starts the required containers.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chạy stack với `docker compose up` để theo dõi log ngay trong terminal.
-- Chạy stack với `docker compose up -d` (hay `--detach`) để lấy lại quyền sử dụng terminal mà các container vẫn tiếp tục hoạt động.
-- Hiểu chính xác tác dụng của `Ctrl+C` trong chế độ gắn terminal, so với `Ctrl+C` khi chỉ đang theo dõi log bằng `docker compose logs -f`.
-- Kiểm tra service, đọc log, thực thi lệnh bên trong container và quản lý vòng đời bằng `ps`, `logs`, `exec`, `stop`, `start` và `down`.
-- Phân biệt dữ liệu trong container với dữ liệu trên named volume; xử lý lỗi thường gặp về cổng, cấu hình và healthcheck.
+- Run a stack with `docker compose up` to follow logs directly in the terminal.
+- Run a stack with `docker compose up -d` (or `--detach`) to regain control of the terminal while containers continue running.
+- Understand the exact effect of `Ctrl+C` in attached mode compared to `Ctrl+C` when only following logs with `docker compose logs -f`.
+- Inspect services, read logs, execute commands inside containers, and manage the lifecycle with `ps`, `logs`, `exec`, `stop`, `start`, and `down`.
+- Distinguish data inside a container from data on a named volume; troubleshoot common issues with ports, configuration, and healthchecks.
 
-> **Phạm vi:** Bài này sử dụng **Docker Compose V2** với cú pháp `docker compose` (có dấu cách). Các lệnh được thực thi tại thư mục chứa `compose.yaml`; Docker Engine phải đang chạy.
+> **Scope:** This lesson uses **Docker Compose V2** with the `docker compose` syntax (with a space). Commands are executed in the directory containing `compose.yaml`; the Docker Engine must be running.
 
-## 2. Chuẩn bị stack thực hành
+## 2. Preparing the Practice Stack
 
-Để quan sát rõ việc khởi động theo phụ thuộc, ta dựng hai service:
+To clearly observe dependency-based startup, we build two services:
 
-- `db`: PostgreSQL lưu dữ liệu trong named volume `pgdata` và có healthcheck.
-- `adminer`: giao diện quản trị cơ sở dữ liệu trên trình duyệt, chỉ khởi động sau khi `db` báo healthy.
+- `db`: PostgreSQL storing data in a named volume `pgdata` with a healthcheck.
+- `adminer`: a browser-based database administration interface that only starts after `db` reports healthy.
 
-Mô hình hoạt động:
+Architecture model:
 
 ```mermaid
 flowchart LR
-    B["Trình duyệt trên máy của bạn"] -->|"localhost:8080"| A["adminer :8080"]
-    subgraph P["Dự án Compose: first-compose-app"]
-        A -->|"DNS nội bộ: db:5432"| D["db: PostgreSQL"]
+    B["Browser on your machine"] -->|"localhost:8080"| A["adminer :8080"]
+    subgraph P["Compose project: first-compose-app"]
+        A -->|"Internal DNS: db:5432"| D["db: PostgreSQL"]
         D --> V[("Volume: pgdata")]
     end
 ```
 
-### 2.1. Kiểm tra Docker và Compose
+### 2.1. Check Docker and Compose
 
-Mở terminal, chạy:
+Open a terminal and run:
 
 ```bash
 docker version
 docker compose version
 ```
 
-`docker version` cho biết Docker CLI có kết nối tới Docker Engine hay không; `docker compose version` xác nhận Compose plugin đã có. Nếu Engine chưa chạy, khởi động Docker Desktop hoặc Docker daemon phù hợp trước khi thực hành.
+`docker version` shows whether the Docker CLI can connect to the Docker Engine; `docker compose version` confirms the Compose plugin is available. If the Engine is not running, start Docker Desktop or the appropriate Docker daemon before practicing.
 
-Tạo thư mục `first-compose-app` và đặt **hai file** `compose.yaml`, `.env` trong đó. Có thể tạo thư mục bằng:
+Create a `first-compose-app` directory and place **two files** inside it: `compose.yaml` and `.env`. You can create the directory with:
 
 ```bash
 mkdir first-compose-app
 cd first-compose-app
 ```
 
-### 2.2. Khai báo ứng dụng trong compose.yaml
+### 2.2. Declare the Application in `compose.yaml`
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ```yaml
 name: first-compose-app
@@ -93,90 +93,90 @@ networks:
   backend:
 ```
 
-Nội dung `.env` **để thực hành trên máy cá nhân**:
+Contents of `.env` **for local personal practice**:
 
 ```dotenv
 DB_PASSWORD=local_demo_change_me
 ADMINER_PORT=8080
 ```
 
-Giữ `.env` ngoài Git và không dùng mật khẩu minh họa này ở môi trường thực. Ở môi trường cần bảo vệ thông tin nhạy cảm, hãy xem xét secret từ file hoặc hệ thống quản lý secret. **`.env` không tự động là kho bí mật**; giá trị được thay vào `environment` vẫn có thể xuất hiện trong metadata container.
+Keep `.env` out of Git and do not use this demo password in real environments. In environments that require protecting sensitive information, consider file-based secrets or a secret management system. **`.env` is not automatically a secrets vault**; values substituted into `environment` can still appear in container metadata.
 
-| Thành phần trong cấu hình | Ý nghĩa khi chạy `up` |
+| Configuration Component | Meaning When Running `up` |
 |---|---|
-| `services` | Hai container ứng với hai service `db` và `adminer` được tạo/khởi động. |
-| `image` | Docker dùng image tại máy hoặc pull từ registry nếu cần. |
-| `environment` | Truyền cấu hình cho tiến trình trong container; `${...}` được Compose nội suy trước khi khởi tạo container. |
-| `ports` | Cổng 8080 của Adminer được đưa ra địa chỉ loopback 127.0.0.1 của host; PostgreSQL không cần mở cổng ra host. |
-| `networks` | Cùng kết nối `backend` nên Adminer truy cập PostgreSQL qua tên DNS service `db`. |
-| `volumes` | Thư mục dữ liệu PostgreSQL được gắn với named volume `pgdata` để giữ dữ liệu qua các lần tạo lại container. |
-| `healthcheck` | Docker thực thi `pg_isready` định kỳ để xác định PostgreSQL có đang nhận kết nối. |
-| `depends_on: condition: service_healthy` | Compose chờ `db` healthy rồi mới khởi tạo/khởi chạy `adminer` trong thao tác khởi động. |
+| `services` | Two containers corresponding to the two services `db` and `adminer` are created/started. |
+| `image` | Docker uses a local image or pulls from the registry if needed. |
+| `environment` | Passes configuration to the process inside the container; `${...}` is interpolated by Compose before container creation. |
+| `ports` | Adminer's port 8080 is exposed on the host's loopback address 127.0.0.1; PostgreSQL does not need to expose a port to the host. |
+| `networks` | Both connect to `backend`, so Adminer reaches PostgreSQL via the service DNS name `db`. |
+| `volumes` | The PostgreSQL data directory is mounted to the named volume `pgdata` to preserve data across container recreations. |
+| `healthcheck` | Docker periodically executes `pg_isready` to determine whether PostgreSQL is accepting connections. |
+| `depends_on: condition: service_healthy` | Compose waits for `db` to become healthy before creating/starting `adminer` during startup. |
 
-**Lưu ý về phụ thuộc:** `depends_on` ở đây giúp điều phối *lúc khởi động*, không bảo đảm database luôn sẵn sàng. Khi kết nối tới database bị gián đoạn trong quá trình chạy, ứng dụng thực tế vẫn cần cơ chế thử lại (retry/backoff). `pg_isready` cũng chỉ kiểm tra khả năng nhận kết nối, không thay thế kiểm thử nghiệp vụ.
+**Note on dependencies:** `depends_on` here coordinates *startup*, not continuous database availability. When database connections are interrupted during runtime, real-world applications still need retry/backoff mechanisms. `pg_isready` also only checks whether connections are accepted, and does not replace business-logic verification.
 
-Trước khi chạy, kiểm tra cú pháp và biến đã được khai báo:
+Before running, check syntax and declared variables:
 
 ```bash
 docker compose config --quiet
 ```
 
-Không có output và mã thoát thành công nghĩa là Compose đã phân tích được cấu hình; lệnh này **chưa** chứng minh image chạy tốt hay service đã healthy. Nếu muốn xem cấu hình đã nội suy, dùng `docker compose config`, nhưng tránh chia sẻ output vì nó có thể chứa mật khẩu từ biến môi trường.
+No output and a successful exit code mean Compose parsed the configuration; this command **does not** prove the image runs properly or that services are healthy. If you want to inspect the interpolated configuration, use `docker compose config`, but avoid sharing the output because it may contain passwords from environment variables.
 
-## 3. Chạy gắn terminal: docker compose up
+## 3. Running Attached to the Terminal: `docker compose up`
 
-Tại đúng thư mục chứa hai file, chạy:
+In the directory containing the two files, run:
 
 ```bash
 docker compose up
 ```
 
-Docker Compose sẽ lần lượt thực hiện những việc cần thiết:
+Docker Compose will perform the necessary steps in sequence:
 
-1. Đọc và hợp nhất cấu hình Compose của dự án; nội suy biến như `DB_PASSWORD`.
-2. Dùng image có sẵn hoặc tải image còn thiếu; tạo network `backend` và named volume `pgdata` nếu chưa tồn tại.
-3. Tạo container cho các service hoặc tái tạo container khi cấu hình/image thay đổi và cần áp dụng.
-4. Khởi động `db`, theo dõi healthcheck và khởi động `adminer` khi điều kiện phụ thuộc được thỏa mãn.
-5. **Gắn terminal hiện tại vào luồng log tổng hợp** của các service; lệnh tiếp tục chạy ở foreground.
+1. Read and merge the project's Compose configuration; interpolate variables such as `DB_PASSWORD`.
+2. Use existing images or pull missing ones; create the `backend` network and named volume `pgdata` if they do not already exist.
+3. Create containers for services, or recreate containers when configuration/image changes need to be applied.
+4. Start `db`, monitor its healthcheck, and start `adminer` once the dependency condition is satisfied.
+5. **Attach the current terminal to the aggregated log stream** of the services; the command stays running in the foreground.
 
-Bạn sẽ thấy log của các service có tiền tố gần tương tự `db-1 |` và `adminer-1 |`. Thông tin và thứ tự log thực tế tùy phiên bản image và thời điểm khởi động.
+You will see logs from the services prefixed similarly to `db-1 |` and `adminer-1 |`. Actual log details and ordering depend on image versions and startup timing.
 
-Sau khi các service sẵn sàng, mở `http://localhost:8080` trên máy đang chạy Docker. Tại Adminer, chọn hệ quản trị **PostgreSQL**, server `db`, user `appuser`, mật khẩu trong `.env` và database `appdb`. Nếu đặt `ADMINER_PORT` khác 8080 thì thay bằng cổng tương ứng.
+Once the services are ready, open `http://localhost:8080` on the machine running Docker. In Adminer, select system **PostgreSQL**, server `db`, user `appuser`, the password from `.env`, and database `appdb`. If you set `ADMINER_PORT` to something other than 8080, use that corresponding port instead.
 
-### Ctrl+C trong cửa sổ docker compose up làm gì?
+### What Does `Ctrl+C` Do in the `docker compose up` Window?
 
-Khi `docker compose up` đang gắn terminal, nhấn **`Ctrl+C`** để yêu cầu Compose dừng các container của ứng dụng một cách có kiểm soát rồi kết thúc lệnh. Terminal trả lại dấu nhắc. Các container có thể vẫn tồn tại ở trạng thái stopped/exited; network và named volume không bị xóa chỉ vì bạn nhấn `Ctrl+C`.
+When `docker compose up` is attached to the terminal, pressing **`Ctrl+C`** instructs Compose to gracefully stop the application's containers and then exit the command. The terminal returns to the prompt. The containers may still exist in a stopped/exited state; networks and named volumes are not deleted simply because you pressed `Ctrl+C`.
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker compose ps --all
 ```
 
-Điểm cần nhớ: việc terminal đang hiển thị log khi chạy `up` không có nghĩa container chỉ là một dòng lệnh tạm thời; tuy vậy, thao tác ngắt lệnh `up` **ở chế độ gắn terminal** sẽ khiến Compose dừng stack. Điều này khác với chạy detached.
+Key point to remember: the terminal displaying logs during `up` does not mean the containers are just a temporary command-line process; however, interrupting the `up` command **in attached mode** causes Compose to stop the stack. This differs from running detached.
 
-## 4. Chạy nền: docker compose up -d
+## 4. Running in the Background: `docker compose up -d`
 
-Sau khi đã dừng lệnh `up` ở mục trước, chạy:
+After stopping the `up` command from the previous section, run:
 
 ```bash
 docker compose up -d
 ```
 
-`-d` là viết tắt của `--detach`. Compose tạo/khởi động các service theo khai báo, nhưng sau khi xử lý việc khởi động, lệnh **trả terminal về cho bạn** thay vì tiếp tục chiếm terminal để hiển thị log. Container vẫn chạy trong Docker Engine, kể cả khi bạn đóng cửa sổ terminal, miễn Docker Engine và host vẫn hoạt động bình thường.
+`-d` stands for `--detach`. Compose creates/starts the services as declared, and once startup handling finishes, the command **returns the terminal to you** instead of staying occupied displaying logs. Containers keep running inside the Docker Engine, even if you close the terminal window, as long as the Docker Engine and host continue running normally.
 
-Không nên hiểu “lệnh đã trả prompt” là toàn bộ ứng dụng đã sẵn sàng về nghiệp vụ. Có thể một service còn đang `starting`, healthcheck chưa hoàn tất hoặc ứng dụng mới khởi tạo tài nguyên.
+Do not assume "the command returned the prompt" means the entire application is functionally ready. A service might still be `starting`, a healthcheck may not have completed yet, or the application may still be initializing resources.
 
-Kiểm tra service và trạng thái:
+Check services and status:
 
 ```bash
 docker compose ps
 docker compose ps --all
 ```
 
-Với stack mẫu, `db` thường chuyển từ trạng thái khởi động sang `healthy` sau khi PostgreSQL sẵn sàng; `adminer` sẽ được chạy theo điều kiện phụ thuộc. Nếu service bị thoát hoặc không thể khởi động, `ps --all` giúp thấy các container đã dừng.
+With the sample stack, `db` usually transitions from starting to `healthy` once PostgreSQL is ready; `adminer` is started according to the dependency condition. If a service exited or failed to start, `ps --all` helps reveal stopped containers.
 
-### Xem log của container đang chạy nền
+### Viewing Logs of Background Containers
 
 ```bash
 docker compose logs --tail=50
@@ -184,51 +184,51 @@ docker compose logs -f --tail=50
 docker compose logs -f db
 ```
 
-- `logs --tail=50` hiển thị 50 dòng log gần nhất cho mỗi service, rồi kết thúc.
-- `logs -f` tiếp tục theo dõi log mới, tương tự trải nghiệm xem log khi chạy foreground.
-- `logs -f db` giới hạn log vào service `db`.
+- `logs --tail=50` displays the last 50 log lines for each service and then exits.
+- `logs -f` continues following new logs, similar to viewing logs when running in the foreground.
+- `logs -f db` restricts logs to the `db` service.
 
-**Khác biệt quan trọng:** Nhấn `Ctrl+C` khi đang chạy **`docker compose logs -f`** chỉ dừng việc theo dõi log. Các container đã khởi chạy bằng `up -d` **không bị dừng**. Hãy mở terminal khác và thử `docker compose ps` để tự kiểm chứng.
+**Important difference:** Pressing `Ctrl+C` while running **`docker compose logs -f`** only stops following the logs. Containers started with `up -d` **are not stopped**. Open another terminal and try `docker compose ps` to verify this yourself.
 
-### Chạy lệnh bên trong service
+### Running Commands Inside a Service
 
-Khi database đã chạy, kiểm tra kết nối bằng công cụ `psql` có sẵn trong image PostgreSQL:
+Once the database is running, test the connection using the `psql` tool built into the PostgreSQL image:
 
 ```bash
 docker compose exec db psql -U appuser -d appdb -c "SELECT current_database();"
 ```
 
-Nếu thành công, kết quả trả về tên database `appdb`. `exec` chạy một tiến trình mới trong container **đang chạy**; nó không khởi động lại service. Khi có lỗi, kiểm tra `docker compose ps --all` và `docker compose logs db` trước.
+If successful, it returns the database name `appdb`. `exec` runs a new process inside a **running** container; it does not restart the service. If errors occur, check `docker compose ps --all` and `docker compose logs db` first.
 
-## 5. So sánh hai chế độ chạy
+## 5. Comparing the Two Run Modes
 
-| Khía cạnh | `docker compose up` | `docker compose up -d` |
+| Aspect | `docker compose up` | `docker compose up -d` |
 |---|---|---|
-| Chế độ lệnh | Gắn với terminal (attached/foreground). | Tách terminal (detached/background). |
-| Sau khi khởi động | Tiếp tục hiện log và giữ terminal bận. | Trả prompt để tiếp tục nhập lệnh. |
-| Xem log | Log xuất hiện trực tiếp trong cửa sổ đang chạy. | Dùng `docker compose logs` hoặc `logs -f`. |
-| `Ctrl+C` khi lệnh đang chạy | Compose dừng các container trong stack. | Lệnh `up -d` thường đã kết thúc; `Ctrl+C` của `logs -f` không dừng container. |
-| Thời điểm nên dùng | Muốn quan sát log trực tiếp khi thử nghiệm lỗi, chạy thử lần đầu. | Cần dịch vụ chạy lâu trong lúc dùng tiếp terminal, lập trình, thử API hoặc chạy kiểm thử. |
-| Dữ liệu trên volume | Vẫn tồn tại sau stop thông thường. | Vẫn tồn tại sau stop thông thường. |
+| Command mode | Attached to terminal (attached/foreground). | Detached from terminal (detached/background). |
+| After startup | Continues printing logs and keeps the terminal busy. | Returns the prompt so you can continue entering commands. |
+| Viewing logs | Logs appear directly in the running window. | Use `docker compose logs` or `logs -f`. |
+| `Ctrl+C` while running | Compose stops the containers in the stack. | `up -d` has usually already finished; `Ctrl+C` on `logs -f` does not stop containers. |
+| When to use | When you want to observe logs directly while debugging errors or doing a first test run. | When you need services running long-term while continuing to use the terminal, code, test APIs, or run tests. |
+| Data on volumes | Persists after a normal stop. | Persists after a normal stop. |
 
-Hai lệnh cùng đọc **một file Compose** và tạo cùng loại tài nguyên. Cờ `-d` thay đổi cách Compose gắn với terminal; nó **không** biến stack thành cụm nhiều node, không thêm khả năng chịu lỗi và không thay thế cơ chế healthcheck hay restart policy.
+Both commands read the **same Compose file** and create the same kinds of resources. The `-d` flag changes how Compose attaches to the terminal; it **does not** turn the stack into a multi-node cluster, add fault tolerance, or replace healthchecks or restart policies.
 
-## 6. Quản lý vòng đời sau khi đã chạy
+## 6. Managing Lifecycle After Startup
 
-Từ thư mục dự án, các lệnh sau dùng cùng cấu hình và project name (`first-compose-app` trong ví dụ):
+From the project directory, the following commands use the same configuration and project name (`first-compose-app` in this example):
 
-| Lệnh | Tác dụng | Điều cần nhớ |
+| Command | Effect | Thing to Remember |
 |---|---|---|
-| `docker compose up -d` | Tạo/khởi động và cập nhật container khi cần. | Phù hợp để áp dụng thay đổi cấu hình Compose. |
-| `docker compose ps --all` | Liệt kê cả container đang chạy và đã dừng trong dự án. | Kiểm tra tên service, trạng thái, cổng được publish. |
-| `docker compose logs -f adminer` | Theo dõi log service Adminer. | `Ctrl+C` chỉ ngắt theo dõi log. |
-| `docker compose stop` | Dừng container của dự án. | Không xóa container, network hoặc named volume. |
-| `docker compose start` | Khởi động lại các container đã được tạo trước đó. | Không tạo container mới, không áp dụng cấu hình Compose đã sửa. |
-| `docker compose restart db` | Khởi động lại container service `db` hiện có. | Không cập nhật biến môi trường hay cấu hình mới trong file. |
-| `docker compose down` | Dừng và xóa container cùng network do Compose tạo cho dự án. | Theo mặc định **không xóa named volume** `pgdata`. |
-| `docker compose down --volumes` | Xóa thêm các volume khai báo của dự án. | **Mất dữ liệu** trên named volume; chỉ dùng khi muốn reset môi trường. |
+| `docker compose up -d` | Creates/starts and updates containers when needed. | Suitable for applying Compose configuration changes. |
+| `docker compose ps --all` | Lists both running and stopped containers in the project. | Check service name, status, and published ports. |
+| `docker compose logs -f adminer` | Follows logs of the Adminer service. | `Ctrl+C` only interrupts log following. |
+| `docker compose stop` | Stops the project's containers. | Does not remove containers, networks, or named volumes. |
+| `docker compose start` | Starts previously created containers again. | Does not create new containers and does not apply edited Compose configuration. |
+| `docker compose restart db` | Restarts the existing `db` service container. | Does not update environment variables or new settings in the file. |
+| `docker compose down` | Stops and removes containers and networks created by Compose for the project. | By default **does not remove named volume** `pgdata`. |
+| `docker compose down --volumes` | Additionally removes the project's declared volumes. | **Deletes data** on named volumes; only use when you want to reset the environment. |
 
-Thử chuỗi thao tác an toàn:
+Try a safe sequence of operations:
 
 ```bash
 docker compose stop
@@ -239,11 +239,11 @@ docker compose down
 docker compose up -d
 ```
 
-Sau `down` rồi `up -d`, Compose tạo lại các container và network cần thiết; database vẫn dùng named volume `pgdata` đã có. Đó là lý do giữ được dữ liệu ngay cả khi container cũ đã bị xóa. Hãy dùng `down --volumes` **chỉ** khi chắc chắn dữ liệu thử nghiệm không còn cần thiết.
+After `down` then `up -d`, Compose recreates the necessary containers and network; the database still uses the existing `pgdata` named volume. That is why data is preserved even though the old container was removed. Use `down --volumes` **only** when you are certain the test data is no longer needed.
 
-### Khi thay đổi file Compose thì chạy lệnh gì?
+### What Command to Run When Changing the Compose File?
 
-Nếu đổi `ADMINER_PORT=8080` thành `ADMINER_PORT=8081` trong `.env`, chạy:
+If you change `ADMINER_PORT=8080` to `ADMINER_PORT=8081` in `.env`, run:
 
 ```bash
 docker compose config --quiet
@@ -251,35 +251,35 @@ docker compose up -d
 docker compose ps
 ```
 
-Compose sẽ dùng cấu hình đã nội suy ở lần gọi mới và cập nhật container khi cần; sau đó truy cập `http://localhost:8081`. Nếu cổng cũ vẫn hiện, kiểm tra xem có biến môi trường shell đang ghi đè `.env`, và kiểm tra output `docker compose ps`.
+Compose uses the newly interpolated configuration on the next invocation and updates containers when needed; then access `http://localhost:8081`. If the old port still shows, check whether a shell environment variable is overriding `.env`, and inspect the `docker compose ps` output.
 
-Để yêu cầu **tái tạo** container kể cả khi Compose không phát hiện thay đổi cần áp dụng, có thể dùng `docker compose up -d --force-recreate`. Việc tái tạo container không tự xóa named volume.
+To request **recreating** containers even when Compose detects no changes to apply, you can use `docker compose up -d --force-recreate`. Recreating containers does not automatically delete named volumes.
 
-Khi service có trường `build:` trỏ tới Dockerfile, có thể dùng `docker compose up -d --build` để build image trước khi khởi động. **Stack mẫu chỉ dùng `image:`**, vì vậy `--build` không thêm giá trị ở ví dụ này.
+When a service has a `build:` field pointing to a Dockerfile, you can use `docker compose up -d --build` to build the image before starting. **The sample stack only uses `image:`**, so `--build` adds no value in this example.
 
-> **Đặc điểm của PostgreSQL:** Biến `POSTGRES_USER`, `POSTGRES_DB` và `POSTGRES_PASSWORD` được image dùng để **khởi tạo** database khi thư mục dữ liệu còn trống. Thay `DB_PASSWORD` sau khi volume `pgdata` đã có dữ liệu **không tự đổi mật khẩu** của user PostgreSQL đã tạo. Muốn đổi mật khẩu cho database đang có dữ liệu, hãy thực hiện thao tác quản trị SQL phù hợp thay vì xóa volume.
+> **PostgreSQL behavior:** The `POSTGRES_USER`, `POSTGRES_DB`, and `POSTGRES_PASSWORD` variables are used by the image to **initialize** the database when the data directory is empty. Changing `DB_PASSWORD` after the `pgdata` volume already has data **does not automatically change the password** of the existing PostgreSQL user. To change the password on a database that already has data, perform the appropriate SQL administrative operation instead of deleting the volume.
 
-## 7. Chẩn đoán các lỗi thường gặp
+## 7. Diagnosing Common Errors
 
-### a. Không tìm thấy file cấu hình
+### a. Configuration File Not Found
 
-Thông báo như `no configuration file provided` thường xuất hiện khi bạn chạy lệnh không đúng thư mục hoặc không truyền file. Hãy trở lại thư mục có `compose.yaml`; nếu muốn chỉ rõ file, dùng:
+Messages like `no configuration file provided` usually appear when you run commands in the wrong directory or do not pass a file. Return to the directory containing `compose.yaml`; if you want to specify the file explicitly, use:
 
 ```bash
 docker compose -f compose.yaml up -d
 ```
 
-### b. Không thể kết nối Docker Engine
+### b. Cannot Connect to Docker Engine
 
-Nếu Docker CLI báo không kết nối được daemon, kiểm tra Docker Desktop hoặc dịch vụ Docker Engine. `docker compose version` xác nhận plugin Compose, còn `docker version` giúp nhận ra sự cố kết nối với Engine.
+If the Docker CLI reports it cannot connect to the daemon, check Docker Desktop or the Docker Engine service. `docker compose version` confirms the Compose plugin, while `docker version` helps spot Engine connectivity issues.
 
-### c. Cổng 8080 đã được dùng
+### c. Port 8080 Is Already in Use
 
-Nếu service `adminer` báo lỗi bind/publish port, một tiến trình khác có thể đang nghe trên `127.0.0.1:8080`. Đổi `ADMINER_PORT=8081` trong `.env` rồi chạy `docker compose up -d` và truy cập địa chỉ mới.
+If the `adminer` service reports a bind/publish port error, another process may be listening on `127.0.0.1:8080`. Change `ADMINER_PORT=8081` in `.env`, run `docker compose up -d`, and visit the new address.
 
-### d. Service không chạy hoặc không healthy
+### d. Service Not Running or Unhealthy
 
-Dùng:
+Use:
 
 ```bash
 docker compose ps --all
@@ -287,45 +287,45 @@ docker compose logs --tail=100 db
 docker compose logs --tail=100 adminer
 ```
 
-Nếu `db` chưa healthy, Compose có thể chưa khởi động được `adminer` vì điều kiện `depends_on`. Kiểm tra log lỗi khởi tạo database, cấu hình mật khẩu, tài nguyên host hoặc vấn đề volume. Healthcheck báo lỗi nhiều lần không đồng nghĩa Docker Compose tự sửa được lỗi ứng dụng.
+If `db` is not healthy yet, Compose may not have started `adminer` due to the `depends_on` condition. Check database initialization error logs, password configuration, host resources, or volume issues. Repeated healthcheck failures do not mean Docker Compose can fix application bugs on its own.
 
-### e. Mở được Adminer nhưng không đăng nhập được database
+### e. Adminer Opens, but Cannot Log In to the Database
 
-Trong Adminer, server phải là **`db`** (tên service trong network Compose), không phải `localhost`. `localhost` ở bên trong container Adminer trỏ về chính container đó. Kiểm tra user `appuser`, database `appdb` và mật khẩu đã dùng lúc khởi tạo volume PostgreSQL. Nếu đã sửa `DB_PASSWORD` sau khi database khởi tạo, lưu ý giới hạn nêu ở mục 6.
+In Adminer, the server must be **`db`** (the service name on the Compose network), not `localhost`. `localhost` inside the Adminer container points to that container itself. Check user `appuser`, database `appdb`, and the password used when initializing the PostgreSQL volume. If you edited `DB_PASSWORD` after the database initialized, keep in mind the limitation noted in section 6.
 
-### f. Thấy mất dữ liệu khi tạo lại stack
+### f. Data Appears Lost When Recreating the Stack
 
-Phân biệt `docker compose down` với `docker compose down --volumes`. Trong ví dụ, dữ liệu chỉ bền vững nhờ thư mục PostgreSQL được mount vào `pgdata`. Dữ liệu ghi ở các đường dẫn khác bên trong container mà không có volume có thể mất khi container bị tái tạo.
+Distinguish `docker compose down` from `docker compose down --volumes`. In the example, data is only persisted because the PostgreSQL directory is mounted to `pgdata`. Data written to other paths inside the container without a volume can be lost when the container is recreated.
 
-## 8. Bài thực hành tự kiểm tra
+## 8. Self-Check Practice Exercises
 
-**Bài A – Foreground và `Ctrl+C`**
+**Exercise A – Foreground and `Ctrl+C`**
 
-1. Chạy `docker compose up` và theo dõi log cho đến khi database sẵn sàng.
-2. Mở giao diện Adminer, sau đó nhấn `Ctrl+C` ở terminal đang chạy `up`.
-3. Dùng `docker compose ps --all` và giải thích vì sao container đã dừng nhưng vẫn còn tồn tại.
+1. Run `docker compose up` and watch logs until the database is ready.
+2. Open the Adminer interface, then press `Ctrl+C` in the terminal running `up`.
+3. Run `docker compose ps --all` and explain why the containers are stopped yet still exist.
 
-**Bài B – Detached và xem log**
+**Exercise B – Detached and Viewing Logs**
 
-1. Chạy `docker compose up -d`; kiểm tra cổng Adminer bằng `docker compose ps`.
-2. Chạy `docker compose logs -f db` và nhấn `Ctrl+C`.
-3. Chạy lại `docker compose ps`. **Kết quả mong đợi:** `db` vẫn chạy; chỉ tiến trình theo dõi log đã kết thúc.
+1. Run `docker compose up -d`; check Adminer's port with `docker compose ps`.
+2. Run `docker compose logs -f db` and press `Ctrl+C`.
+3. Run `docker compose ps` again. **Expected result:** `db` is still running; only the log-following process exited.
 
-**Bài C – Volume và vòng đời**
+**Exercise C – Volume and Lifecycle**
 
-1. Trên Adminer, đăng nhập PostgreSQL và tạo một bảng nhỏ trong `appdb`.
-2. Chạy `docker compose down` rồi `docker compose up -d`.
-3. Đăng nhập lại và xác nhận bảng vẫn tồn tại nhờ volume `pgdata`. Không dùng `down --volumes` khi muốn giữ dữ liệu.
+1. In Adminer, log in to PostgreSQL and create a small table in `appdb`.
+2. Run `docker compose down` then `docker compose up -d`.
+3. Log in again and confirm the table still exists thanks to the `pgdata` volume. Do not use `down --volumes` when you want to keep data.
 
-**Bài D – Cập nhật cổng**
+**Exercise D – Updating the Port**
 
-1. Đổi `ADMINER_PORT` từ `8080` sang `8081` trong `.env`.
-2. Chạy `docker compose config --quiet` rồi `docker compose up -d`.
-3. Kiểm tra `docker compose ps` và truy cập Adminer ở cổng mới; giải thích vì sao `docker compose start` đơn thuần không đủ để áp dụng thay đổi này.
+1. Change `ADMINER_PORT` from `8080` to `8081` in `.env`.
+2. Run `docker compose config --quiet` then `docker compose up -d`.
+3. Check `docker compose ps` and access Adminer on the new port; explain why `docker compose start` alone is not enough to apply this change.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- **`docker compose up`** tạo/khởi động stack và gắn terminal để hiển thị log; **`Ctrl+C` ở phiên `up` này dừng container**.
-- **`docker compose up -d`** chạy stack ở chế độ tách terminal. Xem log bằng **`docker compose logs -f`**; `Ctrl+C` ở phiên xem log không dừng container.
-- **`stop` giữ container**, **`start` khởi động container đã tồn tại**, còn **`down` xóa container/network của dự án**. Named volume được giữ theo mặc định và chỉ bị xóa khi có yêu cầu tương ứng như `down --volumes`.
-- Compose giúp tái tạo nhiều service cùng network, volume, biến môi trường và healthcheck; ứng dụng vẫn cần xử lý lỗi kết nối và quản lý secrets/dữ liệu bền vững phù hợp với môi trường sử dụng.
+- **`docker compose up`** creates/starts the stack and attaches the terminal to show logs; **`Ctrl+C` in this `up` session stops the containers**.
+- **`docker compose up -d`** runs the stack in detached mode. View logs with **`docker compose logs -f`**; `Ctrl+C` in the log viewer does not stop containers.
+- **`stop` keeps containers**, **`start` starts existing containers**, and **`down` removes the project's containers/networks**. Named volumes are kept by default and are only removed when explicitly requested, such as with `down --volumes`.
+- Compose makes it reproducible to run multiple services with networks, volumes, environment variables, and healthchecks; applications still need to handle connection errors and manage secrets/persistent data appropriately for the target environment.

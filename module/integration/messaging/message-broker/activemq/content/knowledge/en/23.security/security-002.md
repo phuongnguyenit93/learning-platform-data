@@ -1,54 +1,54 @@
-# Tài khoản, JAAS, LDAP và cấu hình xác thực theo broker
+# Accounts, JAAS, LDAP, and Broker-Specific Authentication Configuration
 
-> **Chương:** Bảo mật  
-> **Phạm vi:** Apache ActiveMQ **Classic** và Apache ActiveMQ **Artemis** trong hệ thống Java/JMS. Bài tập trung vào danh tính của client, cơ chế JAAS/LDAP và những điểm cấu hình **khác nhau giữa hai broker**; ví dụ phân quyền chỉ dùng để kiểm chứng rằng xác thực có ý nghĩa vận hành.  
-> **Mục tiêu:** Tạo service accounts riêng cho producer/consumer; cấu hình Classic `simpleAuthenticationPlugin` hoặc `jaasAuthenticationPlugin`; cấu hình Artemis qua `bootstrap.xml`, `login.config` và `broker.xml`; tích hợp LDAP an toàn; dùng Java JMS/Spring Boot để kiểm tra đúng và sai thông tin đăng nhập, quyền gửi/nhận, luân chuyển credential.
+> **Chapter:** Security  
+> **Scope:** Apache ActiveMQ **Classic** and Apache ActiveMQ **Artemis** in Java/JMS systems. This lesson focuses on client identities, JAAS/LDAP mechanisms, and configuration points that **differ between the two brokers**; authorization examples are used solely to verify that authentication has operational effect.  
+> **Goal:** Create dedicated service accounts for producers/consumers; configure Classic `simpleAuthenticationPlugin` or `jaasAuthenticationPlugin`; configure Artemis via `bootstrap.xml`, `login.config`, and `broker.xml`; integrate LDAP securely; use Java JMS/Spring Boot to test valid and invalid credentials, send/receive permissions, and credential rotation.
 
-## 1. Tình huống: cùng một queue, ba danh tính khác nhau
+## 1. Scenario: One Queue, Three Distinct Identities
 
-Dịch vụ `Order API` gửi lệnh vào queue `orders.commands`, trong khi `Order Worker` tiêu thụ lệnh. Người vận hành chỉ nên được dùng tài khoản quản trị có kiểm soát, không dùng credential của worker.
+The `Order API` service sends commands to the `orders.commands` queue, while `Order Worker` consumes commands. Operators should only use controlled administrative accounts, never worker credentials.
 
-| Danh tính | Vai trò nghiệp vụ | Cần làm được | Không được làm |
+| Identity | Business Role | Allowed Actions | Disallowed Actions |
 |---|---|---|---|
-| `svc-orders-pub` | Producer | Kết nối và **send** vào `orders.commands` | Consume lệnh, quản trị queue, đọc DLQ |
-| `svc-orders-cons` | Consumer | Kết nối và **consume** từ `orders.commands` | Publish lệnh, xóa queue, xem dữ liệu quản trị |
-| `broker-admin` | Operations | Provision/monitor theo quyền đã duyệt | Không dùng làm credential chung cho ứng dụng |
-| `unknown-client` | Không được cấp danh tính | Không có quyền | Không được kết nối bằng credential sai hoặc rỗng |
+| `svc-orders-pub` | Producer | Connect and **send** to `orders.commands` | Consume commands, administer queues, read DLQ |
+| `svc-orders-cons` | Consumer | Connect and **consume** from `orders.commands` | Publish commands, delete queues, view admin data |
+| `broker-admin` | Operations | Provision/monitor per approved permissions | Never use as a shared application credential |
+| `unknown-client` | Unassigned identity | No permissions | Cannot connect with invalid or empty credentials |
 
-Luồng kiểm soát truy cập có hai cổng, không chỉ một:
+The access control flow has two gates, not just one:
 
 ```mermaid
 flowchart LR
-    C["JMS client"] -->|"username/password hoặc chứng thư"| A["Broker authentication<br/>JAAS / properties / LDAP"]
-    A -->|"Sai credential"| X["Từ chối kết nối / authentication"]
-    A -->|"Đúng credential"| P["User principal + roles"]
+    C["JMS client"] -->|"username/password or certificate"| A["Broker authentication<br/>JAAS / properties / LDAP"]
+    A -->|"Invalid credential"| X["Reject connection / authentication"]
+    A -->|"Valid credential"| P["User principal + roles"]
     P --> Z["Destination authorization"]
-    Z -->|"Không đủ quyền"| Y["Từ chối send / consume / manage"]
-    Z -->|"Đủ quyền"| Q["Queue / Topic được phép"]
+    Z -->|"Insufficient permissions"| Y["Deny send / consume / manage"]
+    Z -->|"Sufficient permissions"| Q["Permitted Queue / Topic"]
 ```
 
-- **Authentication (xác thực):** chứng minh client là ai; thường phát sinh từ username/password khi `ConnectionFactory.createConnection(user, pass)` hoặc từ certificate/security mechanism khác.
-- **Authorization (phân quyền):** principal/role đã xác thực có được phép **send, consume, tạo/xóa destination, browse, manage** hay không.
-- **Transport security:** TLS bảo vệ thông tin đăng nhập và payload trên đường mạng. JAAS/LDAP **không tự bật TLS** giữa client và broker.
-- **Audit:** ghi nhận tài khoản nào làm thao tác nào. Không phải mọi protocol tự ghi đầy đủ thông tin audit; cần chính sách log/metrics riêng.
+- **Authentication:** proves who the client is; typically triggered by username/password in `ConnectionFactory.createConnection(user, pass)` or by a certificate/other security mechanism.
+- **Authorization:** checks whether the authenticated principal/roles are permitted to **send, consume, create/delete destinations, browse, or manage**.
+- **Transport security:** TLS protects credentials and payloads over the network. JAAS/LDAP **does not automatically enable TLS** between client and broker.
+- **Audit:** records which account performed which action. Not every protocol logs full audit details automatically; dedicated logging/metrics policies are required.
 
-**Cảnh báo:** client **kết nối thành công** chưa chứng minh nó có quyền send/consume một queue cụ thể. Test phải có cả **positive** và **negative authorization**.
+**Warning:** a client **connecting successfully** does not prove it has permission to send/consume on a specific queue. Tests must include both **positive** and **negative authorization**.
 
-## 2. JAAS nằm ở đâu trong kiến trúc Classic và Artemis?
+## 2. Where Does JAAS Fit in Classic and Artemis Architectures?
 
-JAAS (Java Authentication and Authorization Service) xác định một **login domain**, ví dụ `ClassicDomain` hoặc `ArtemisProperties`, và chuỗi `LoginModule` xác thực credential rồi thêm principal/role.
+JAAS (Java Authentication and Authorization Service) defines a **login domain**, such as `ClassicDomain` or `ArtemisProperties`, and a chain of `LoginModule` instances that verify credentials and populate principals/roles.
 
 ```text
 JMS client
     |
-    +-- credentials qua giao thức broker
+    +-- credentials over broker protocol
            |
            v
      JAAS login domain --------------+
            |                         |
            +-- PropertiesLoginModule |
            +-- LDAPLoginModule       |
-           +-- module khác nếu cấu hình
+           +-- other modules if configured
            |                         |
            v                         |
      Subject (user + roles)          |
@@ -59,31 +59,31 @@ JMS client
                          send / consume / manage
 ```
 
-Điểm dễ nhầm: **JAAS login.config chỉ nói cách xác thực/ánh xạ role**; nó không tự áp quyền “producer chỉ được gửi orders.commands”. Quyền theo destination vẫn do broker security configuration quyết định.
+Common pitfall: **JAAS `login.config` only defines how to authenticate and map roles**; it does not enforce "producers may only send to `orders.commands`." Destination permissions are still governed by broker security configuration.
 
-### 2.1. Khác biệt cấu trúc tệp
+### 2.1. File Structure Differences
 
-| Thành phần | ActiveMQ Classic | ActiveMQ Artemis |
+| Component | ActiveMQ Classic | ActiveMQ Artemis |
 |---|---|---|
-| Cấu hình broker authentication | `<simpleAuthenticationPlugin>` hoặc `<jaasAuthenticationPlugin>` trong `activemq.xml` | JAAS security manager được chọn bằng `<jaas-security domain="...">` trong `bootstrap.xml` |
-| Cấu hình JAAS login domain | `login.config` qua `java.security.auth.login.config`/classpath | `etc/login.config` hoặc đường dẫn JAAS JVM đã cấu hình từ broker profile |
-| Module properties | `org.apache.activemq.jaas.PropertiesLoginModule` | `org.apache.activemq.artemis.spi.core.security.jaas.PropertiesLoginModule` |
-| Khóa file người dùng | `org.apache.activemq.jaas.properties.user` | `org.apache.activemq.jaas.properties.user` |
-| **Khóa file nhóm/role** | **`org.apache.activemq.jaas.properties.group`** | **`org.apache.activemq.jaas.properties.role`** |
-| Module LDAP | `org.apache.activemq.jaas.LDAPLoginModule` | `org.apache.activemq.artemis.spi.core.security.jaas.LDAPLoginModule` |
-| ACL gửi/nhận | `<authorizationPlugin>` / `authorizationMap` | `<security-settings>` / `<security-setting>` trong `broker.xml` |
-| Quyền tạo destination | Classic `admin` | Artemis tách `createAddress`, `createDurableQueue`, `createNonDurableQueue`... |
-| Phân quyền broker console/JMX | Cấu hình quản trị bổ sung, có thể khác JMS | Management security riêng; `manage`/`view`/`edit` và console realm cần kiểm chứng |
+| Broker authentication config | `<simpleAuthenticationPlugin>` or `<jaasAuthenticationPlugin>` in `activemq.xml` | JAAS security manager selected via `<jaas-security domain="...">` in `bootstrap.xml` |
+| JAAS login domain config | `login.config` via `java.security.auth.login.config`/classpath | `etc/login.config` or JVM JAAS path configured by the broker profile |
+| Properties module | `org.apache.activemq.jaas.PropertiesLoginModule` | `org.apache.activemq.artemis.spi.core.security.jaas.PropertiesLoginModule` |
+| User file key | `org.apache.activemq.jaas.properties.user` | `org.apache.activemq.jaas.properties.user` |
+| **Group/role file key** | **`org.apache.activemq.jaas.properties.group`** | **`org.apache.activemq.jaas.properties.role`** |
+| LDAP module | `org.apache.activemq.jaas.LDAPLoginModule` | `org.apache.activemq.artemis.spi.core.security.jaas.LDAPLoginModule` |
+| Send/receive ACL | `<authorizationPlugin>` / `authorizationMap` | `<security-settings>` / `<security-setting>` in `broker.xml` |
+| Destination creation rights | Classic `admin` | Artemis splits `createAddress`, `createDurableQueue`, `createNonDurableQueue`... |
+| Broker console/JMX authorization | Additional admin config, may differ from JMS | Separate management security; `manage`/`view`/`edit` and console realm must be verified |
 
-Tên module và option trông giống nhau nhưng **không tương đương hoàn toàn**. Sao chép `.group` của Classic sang Artemis có thể làm login thành công mà user **không có role mong muốn**, hoặc gây lỗi cấu hình theo phiên bản.
+Module names and options look similar but are **not fully equivalent**. Copying Classic's `.group` option to Artemis can cause login to succeed while the user **lacks the expected roles**, or fail configuration depending on the version.
 
-## 3. ActiveMQ Classic: tài khoản trực tiếp bằng `simpleAuthenticationPlugin`
+## 3. ActiveMQ Classic: Direct Accounts via `simpleAuthenticationPlugin`
 
-Phương pháp đơn giản nhất để lab là đặt các user vào broker configuration. Ví dụ **đoạn trong `<plugins>` của `activemq.xml` Classic**, không phải một file XML độc lập:
+The simplest approach for a lab is placing users directly in the broker configuration. Example **snippet inside `<plugins>` of Classic `activemq.xml`**, not a standalone XML file:
 
 ```xml
-<!-- Classic activemq.xml; chỉ dùng placeholder trong lab.
-     Production không lưu password rõ trong repo/config chung. -->
+<!-- Classic activemq.xml; use placeholders in labs only.
+     In production, never store plaintext passwords in repos/shared configs. -->
 <plugins>
   <simpleAuthenticationPlugin anonymousAccessAllowed="false">
     <users>
@@ -104,18 +104,18 @@ Phương pháp đơn giản nhất để lab là đặt các user vào broker co
 </plugins>
 ```
 
-Đây là **cơ chế xác thực**: broker so username/password và cấp group principals tương ứng. `anonymousAccessAllowed="false"` giúp không tạo danh tính khách tự động khi client không cung cấp credential.
+This is an **authentication mechanism**: the broker compares username/password and assigns the corresponding group principals. `anonymousAccessAllowed="false"` prevents automatic guest identity creation when a client omits credentials.
 
-**Giới hạn:**
+**Limitations:**
 
-1. Credential rõ nằm trong file cấu hình, dễ lộ qua backup, container image, secret scanning hoặc công cụ hỗ trợ. Chỉ dùng cho lab hoặc triển khai có quy trình inject/bao vệ secret chặt chẽ.
-2. Sửa XML cần tuân thủ lifecycle reload/restart thực tế; không mặc định user/password tự thay đổi ngay khi lưu file.
-3. `groups="orders-writers"` chưa tự tạo quyền gửi; cần **authorization plugin**.
-4. Không cấu hình cả simple plugin và JAAS plugin cùng lúc chỉ vì muốn “tăng bảo mật”; thứ tự và cơ chế xác thực phải được thiết kế rõ.
+1. Plaintext credentials sit in configuration files and are easily exposed via backups, container images, secret scanning, or support tools. Use only in labs or deployments with strict secret injection/protection workflows.
+2. Editing XML requires following actual reload/restart lifecycles; do not assume user/password changes take effect immediately on file save.
+3. `groups="orders-writers"` does not create send permissions on its own; an **authorization plugin** is required.
+4. Do not configure both the simple plugin and the JAAS plugin together just to "increase security"; the authentication sequence and mechanism must be explicitly designed.
 
-### 3.1. Classic authorization đi kèm cho chính bài lab
+### 3.1. Accompanying Classic Authorization for This Lab
 
-Đây là **đoạn plugin thay thế/được thêm bên trong cùng phần tử `<plugins>`**, không tạo thêm một khối `<plugins>` độc lập:
+This is a **plugin snippet placed/added inside the same `<plugins>` element**, not a second independent `<plugins>` block:
 
 ```xml
 <authorizationPlugin>
@@ -134,9 +134,9 @@ Phương pháp đơn giản nhất để lab là đặt các user vào broker co
             write="ops-admin"
             admin="ops-admin"/>
 
-        <!-- Advisory destinations có thể được tạo như side effect.
-             Cho phép tạo nếu client cần, nhưng không cấp quyền đọc
-             Advisory tràn lan cho ứng dụng thường. -->
+        <!-- Advisory destinations may be created as a side effect.
+             Allow creation if clients need them, but do not grant broad
+             Advisory read access to regular applications. -->
         <authorizationEntry
             topic="ActiveMQ.Advisory.>"
             read="ops-admin"
@@ -152,41 +152,41 @@ Phương pháp đơn giản nhất để lab là đặt các user vào broker co
 </authorizationPlugin>
 ```
 
-**Kết quả dự kiến:**
+**Expected outcomes:**
 
-- `svc-orders-pub` được **write** vào `orders.commands` nhưng không có **read**.
-- `svc-orders-cons` được **read** nhưng không có **write**.
-- `broker-admin` có quyền quản trị trong **phạm vi các destination đã nêu**, không nhất thiết có toàn quyền mọi destination trên broker.
-- Chỉ role quản trị có quyền đọc queue DLQ ở ví dụ này.
+- `svc-orders-pub` can **write** to `orders.commands` but has no **read** permission.
+- `svc-orders-cons` can **read** but has no **write** permission.
+- `broker-admin` has administrative permissions **within the scope of the listed destinations**, not necessarily across all destinations on the broker.
+- Only the admin role can read the DLQ in this example.
 
-**Điểm phải kiểm chứng:** Classic dùng `read/write/admin` theo destination; `admin` còn liên quan việc *lazy creation* destination. Advisory destinations được broker/client tạo phụ theo thao tác, nên ACL Advisory quá hẹp có thể khiến client gặp lỗi phụ, còn mở `read="*"` có thể rò thông tin topology. Đừng cấp wildcard rộng mà chưa test.
+**Points to verify:** Classic uses `read/write/admin` per destination; `admin` also governs *lazy creation* of destinations. Advisory destinations are created by the broker/clients as side effects of operations, so overly narrow Advisory ACLs can cause secondary client errors, while `read="*"` can leak topology metadata. Never grant broad wildcards without testing.
 
-Nếu cần chính sách bao trùm tất cả destination, thiết kế default/wildcard entries với deny-by-default theo broker policy thực tế; **không** cho rằng ba dòng ACL ở ví dụ đã mô tả toàn bộ bảo mật của một broker production.
+If you need a policy covering all destinations, design default/wildcard entries with deny-by-default according to real broker policy; do **not** assume three ACL lines in an example describe the entire security posture of a production broker.
 
-### 3.2. Thử đúng và sai trong Classic
+### 3.2. Testing Positive and Negative Cases in Classic
 
-Chạy bằng client Classic tương thích broker:
+Run with a Classic client compatible with the broker:
 
-1. Login `svc-orders-pub` với đúng password → kết nối thành công.
-2. Producer gửi vào `orders.commands` → thành công nếu destination đã được provision và ACL hợp lệ.
-3. Cùng account thử `createConsumer` trên queue → phải **bị từ chối**.
-4. `svc-orders-cons` thử consume → thành công; thử send → bị từ chối.
-5. Password sai/không có credential → authentication bị từ chối.
-6. Client thường thử đọc `ActiveMQ.DLQ` → bị từ chối.
+1. Log in as `svc-orders-pub` with the right password -> connection succeeds.
+2. Producer sends to `orders.commands` -> succeeds if the destination is provisioned and ACLs are valid.
+3. Same account attempts `createConsumer` on the queue -> must be **denied**.
+4. `svc-orders-cons` attempts consume -> succeeds; attempts send -> denied.
+5. Wrong password / missing credentials -> authentication denied.
+6. Regular client attempts to read `ActiveMQ.DLQ` -> denied.
 
-Tách kết quả **authentication failure** (chưa đăng nhập được) và **authorization failure** (đã đăng nhập nhưng bị từ chối operation). Không xem `receive()==null` là phép thử chứng minh bị từ chối: message có thể chỉ đang vắng.
+Separate **authentication failure** (unable to log in) from **authorization failure** (logged in, but operation denied). Do not treat `receive()==null` as proof of denial: the queue may simply be empty.
 
-## 4. ActiveMQ Classic: JAAS `PropertiesLoginModule` thay cho tài khoản nhúng XML
+## 4. ActiveMQ Classic: JAAS `PropertiesLoginModule` Instead of XML-Embedded Accounts
 
-Khi cần tách tài khoản khỏi `activemq.xml`, cấu hình plugin JAAS:
+When separating accounts from `activemq.xml`, configure the JAAS plugin:
 
 ```xml
-<!-- Classic activemq.xml, trong <plugins>.
-     Thay simpleAuthenticationPlugin, không chồng vô ý. -->
+<!-- Classic activemq.xml, inside <plugins>.
+     Replaces simpleAuthenticationPlugin; do not stack unintentionally. -->
 <jaasAuthenticationPlugin configuration="ClassicDomain"/>
 ```
 
-`ClassicDomain` phải khớp chính xác một entry trong `login.config` được broker JVM nạp. Ví dụ:
+`ClassicDomain` must exactly match an entry in the `login.config` loaded by the broker JVM. Example:
 
 ```text
 ClassicDomain {
@@ -198,7 +198,7 @@ ClassicDomain {
 };
 ```
 
-`users.properties` — **mẫu cấu trúc**, thay credential bằng secret thử nghiệm từ kênh triển khai an toàn:
+`users.properties` — **structural template**; replace credentials with test secrets from a secure deployment channel:
 
 ```properties
 svc-orders-pub=REPLACE_WITH_TEST_SECRET
@@ -206,7 +206,7 @@ svc-orders-cons=REPLACE_WITH_TEST_SECRET
 broker-admin=REPLACE_WITH_ADMIN_SECRET
 ```
 
-`groups.properties` — nhóm ở bên trái, **danh sách username** ở bên phải:
+`groups.properties` — group on the left, **list of usernames** on the right:
 
 ```properties
 orders-writers=svc-orders-pub
@@ -214,39 +214,39 @@ orders-readers=svc-orders-cons
 ops-admin=broker-admin
 ```
 
-**Tuyến liên kết:**
+**Linkage chain:**
 
 ```text
 JMS createConnection("svc-orders-pub", password)
     -> Classic JAAS login domain "ClassicDomain"
-    -> PropertiesLoginModule đọc users.properties
-    -> GroupPrincipal("orders-writers") từ groups.properties
-    -> authorizationPlugin kiểm tra write trên orders.commands
+    -> PropertiesLoginModule reads users.properties
+    -> GroupPrincipal("orders-writers") from groups.properties
+    -> authorizationPlugin checks write on orders.commands
 ```
 
-Plugin JAAS giải quyết **authentication**; tiếp tục giữ `authorizationPlugin` tương ứng (ví dụ phần 3.1). Nếu bỏ authorization hoàn toàn hoặc ACL quá rộng, “login được bằng JAAS” chưa mang lại least privilege.
+The JAAS plugin handles **authentication**; retain the corresponding `authorizationPlugin` (as in Section 3.1). If authorization is omitted or ACLs are overly broad, "logging in with JAAS" does not provide least privilege.
 
-### 4.1. Nạp `login.config` đúng JVM
+### 4.1. Loading `login.config` in the Right JVM
 
-Có thể đặt system property **khi khởi động broker**, không phải trên producer:
+You can set the system property **when starting the broker**, not on the producer:
 
 ```text
 -Djava.security.auth.login.config=/secure/config/classic-login.config
 ```
 
-Trong Java `login.config`, tên file property có thể được giải theo resource/classpath hoặc cách module xác định path. Kiểm tra broker distribution, classloader và cấu hình đang chạy. Không giả định working directory của process trùng thư mục chứa `login.config`.
+In Java `login.config`, property filenames may be resolved via resource/classpath or the module's path resolution rules. Check your broker distribution, classloader, and running configuration. Do not assume the process working directory equals the directory containing `login.config`.
 
-**Bẫy production:** truyền `-Djava.security.auth.login.config` **chỉ cho JVM client** không làm thay đổi JAAS login domain của broker. Broker cần nạp file và module trên classpath của chính broker.
+**Production trap:** passing `-Djava.security.auth.login.config` **only to the client JVM** does not change the broker's JAAS login domain. The broker must load the file and modules on the broker's own classpath.
 
-### 4.2. `reload=true` không phải quản trị phiên đăng nhập tức thời
+### 4.2. `reload=true` Is Not Instant Session Management
 
-Classic `PropertiesLoginModule` từ nhánh 5.12 có tùy chọn `reload=true` để reload file credentials/roles khi thay đổi. Khi không bật, thông thường chúng được nạp khi broker khởi động.
+Classic `PropertiesLoginModule` (since 5.12) supports `reload=true` to reload credential/role files when modified. When disabled, they are typically loaded at broker startup.
 
-Dù reload hoạt động, **những Connection đã xác thực có thể còn tồn tại** và giữ security context; không giả định xóa user khỏi file làm mọi socket đang mở bị cắt ngay. Khi thu hồi khẩn cấp, cần kiểm soát Connection sessions, restart/reconnect và kiểm tra lại quyền thực tế.
+Even when reload works, **already-authenticated Connections may remain open** and keep their security context; do not assume removing a user from a file immediately drops all open sockets. For emergency revocation, control Connection sessions, trigger restarts/reconnects, and re-verify effective permissions.
 
-## 5. Classic + LDAP: xác thực qua directory, giữ ACL tại broker
+## 5. Classic + LDAP: Authenticate via Directory, Keep ACLs at the Broker
 
-Với tổ chức có Active Directory/OpenLDAP, JAAS có thể tìm user và role trong LDAP. Sơ đồ:
+For organizations using Active Directory/OpenLDAP, JAAS can look up users and roles in LDAP. Diagram:
 
 ```mermaid
 sequenceDiagram
@@ -254,22 +254,22 @@ sequenceDiagram
     participant B as Classic broker
     participant L as LDAP directory
     C->>B: username/password
-    B->>L: bind service account + tìm DN người dùng
+    B->>L: bind service account + search user DN
     L-->>B: User DN
-    B->>L: xác minh credential + tìm nhóm
+    B->>L: verify credentials + search groups
     L-->>B: Roles / Group principals
-    B->>B: authorizationPlugin xét ACL destination
-    B-->>C: xác thực và quyền theo operation
+    B->>B: authorizationPlugin checks destination ACL
+    B-->>C: auth status and per-operation permissions
 ```
 
-Cấu hình Classic JAAS plugin:
+Classic JAAS plugin configuration:
 
 ```xml
-<!-- Classic activemq.xml, trong <plugins> -->
+<!-- Classic activemq.xml, inside <plugins> -->
 <jaasAuthenticationPlugin configuration="ClassicLdapDomain"/>
 ```
 
-Ví dụ `login.config` cho directory dạng `groupOfNames` lưu group member bằng **full user DN**:
+Example `login.config` for a `groupOfNames`-style directory storing group members by **full user DN**:
 
 ```text
 ClassicLdapDomain {
@@ -289,33 +289,33 @@ ClassicLdapDomain {
 };
 ```
 
-- `userBase` là DN gốc để tìm user; `(uid={0})` dùng username từ client để tạo filter.
-- `roleBase` là DN gốc chứa các group; `roleSearchMatching="(member={0})"` đối chiếu **full DN của user** khi directory lưu `member` là DN.
-- `roleName="cn"` lấy tên nhóm cho role. Nếu group có `cn=orders-writers` thì role phải **khớp chính xác** `orders-writers` ở Classic ACL.
-- `connectionUsername` là **bind account của broker** dùng để tra directory, không phải tài khoản service application.
-- `connectionPassword` trong đoạn minh họa **không tự động đọc environment variable**. Đây chỉ là placeholder: cần inject/template secret an toàn **trước** khi broker nạp file, hoặc dùng cơ chế secret integration đã kiểm chứng.
+- `userBase` is the root DN for user searches; `(uid={0})` uses the client's username to build the filter.
+- `roleBase` is the root DN containing groups; `roleSearchMatching="(member={0})"` matches the **full user DN** when the directory stores DNs in `member`.
+- `roleName="cn"` extracts the group name as the role. If a group has `cn=orders-writers`, the role must **exactly match** `orders-writers` in Classic ACLs.
+- `connectionUsername` is the **broker bind account** used to query the directory, not an application service account.
+- `connectionPassword` in this snippet **does not automatically read environment variables**. It is only a placeholder: securely inject/template the secret **before** the broker loads the file, or use a verified secret integration mechanism.
 
-**Không lấy cấu hình mẫu làm cấu hình LDAP dùng được ngay.** Directory có thể dùng `sAMAccountName` thay `uid`, nhóm `memberOf` trên user, nested groups, DN khác hoặc ACL hạn chế search. Phải điều chỉnh filter theo **schema thật**, xác nhận bind/TLS và test mappings.
+**Do not treat the sample config as ready-to-use LDAP config.** Directories may use `sAMAccountName` instead of `uid`, `memberOf` attributes on users, nested groups, different DNs, or restricted search ACLs. Adapt filters to your **actual schema**, verify bind/TLS, and test mappings.
 
-### 5.1. LDAP auth khác LDAP authorization map
+### 5.1. LDAP Auth vs. LDAP Authorization Map
 
-Classic `LDAPLoginModule` dùng directory để **xác thực và tạo group principals**. ACL destination vẫn có thể là **`authorizationPlugin` với XML map** như ví dụ phần 3.1.
+Classic `LDAPLoginModule` uses the directory to **authenticate and produce group principals**. Destination ACLs can still live in **`authorizationPlugin` with an XML map** as shown in Section 3.1.
 
-Nếu muốn **destination ACL cũng nằm trong LDAP**, Classic có thêm các cơ chế như `LDAPAuthorizationMap` hoặc `cachedLDAPAuthorizationMap` theo phiên bản. Đây là **một cấu hình riêng**, không tự được kích hoạt chỉ vì dùng `LDAPLoginModule`. Đừng ghép tên class hoặc ACL format từ Artemis sang Classic mà chưa kiểm tra cấu trúc directory.
+If you want **destination ACLs stored in LDAP as well**, Classic provides mechanisms like `LDAPAuthorizationMap` or `cachedLDAPAuthorizationMap` depending on version. This is **a separate configuration**, not enabled automatically just by using `LDAPLoginModule`. Do not mix Artemis class names or ACL formats into Classic without verifying directory structure.
 
-### 5.2. LDAP service account và quyền tối thiểu
+### 5.2. LDAP Service Account and Least Privilege
 
-Bind account chỉ cần **read/search** tại subtree user/group phục vụ xác thực. Không cấp quyền sửa group hoặc password cho broker. Trong mạng production:
+The bind account only needs **read/search** access on the user/group subtrees required for authentication. Do not grant the broker permission to modify groups or passwords. In production networks:
 
-- Dùng **LDAPS hoặc LDAP + StartTLS** theo cách module/JNDI và directory hỗ trợ thực tế.
-- Cài truststore tin cậy cho **JVM broker** và kiểm chứng certificate/hostname.
-- Đặt connect/read timeout có kiểm soát; không để request login treo vô hạn.
-- Cho directory filter và role mapping vào contract security được review.
-- Không ghi bind password, user password hoặc raw DN nhạy cảm trong log debug.
+- Use **LDAPS or LDAP + StartTLS** as supported by the module/JNDI and directory.
+- Configure a trusted truststore for the **broker JVM** and verify certificates/hostnames.
+- Set bounded connect/read timeouts; never let login requests hang indefinitely.
+- Put directory filters and role mappings under reviewed security contracts.
+- Never log bind passwords, user passwords, or sensitive raw DNs in debug logs.
 
-## 6. Artemis: ba mảnh cấu hình không được đặt nhầm tệp
+## 6. Artemis: Three Configuration Pieces That Must Not Be Put in the Wrong File
 
-Artemis dùng cơ chế JAAS Security Manager và định nghĩa quyền trong broker XML:
+Artemis uses a JAAS Security Manager and defines permissions in broker XML:
 
 ```text
 Artemis broker instance
@@ -338,27 +338,27 @@ Artemis broker instance
         +-- addresses/queues/acceptors
 ```
 
-**Khác Classic:** đừng đặt `<jaasAuthenticationPlugin>` của Classic vào `broker.xml` Artemis. Artemis `<jaas-security>` nằm trong `bootstrap.xml` (hoặc được điều khiển bằng system properties theo phiên bản), còn quyền `send/consume/create*` nằm trong `broker.xml`.
+**Difference from Classic:** do not put Classic's `<jaasAuthenticationPlugin>` into Artemis `broker.xml`. Artemis `<jaas-security>` lives in `bootstrap.xml` (or is controlled by system properties depending on version), while `send/consume/create*` permissions live in `broker.xml`.
 
-### 6.1. Chọn JAAS domain trong `bootstrap.xml`
+### 6.1. Selecting the JAAS Domain in `bootstrap.xml`
 
-Trong bootstrap hiện có của broker instance:
+In the broker instance's existing bootstrap file:
 
 ```xml
-<!-- Đặt vào security-manager configuration của bootstrap.xml
-     theo cấu trúc có sẵn; không tạo hai security managers. -->
+<!-- Place in the security-manager configuration of bootstrap.xml
+     per existing structure; do not create two security managers. -->
 <jaas-security domain="ArtemisProperties"/>
 ```
 
-`ArtemisProperties` phải trùng tên entry trong `login.config`. Đường dẫn file JAAS thường được thiết lập qua JVM option trong Artemis broker profile hoặc tham số khởi động; ví dụ:
+`ArtemisProperties` must match the entry name in `login.config`. The JAAS file path is usually set via a JVM option in the Artemis broker profile or startup arguments; for example:
 
 ```text
 -Djava.security.auth.login.config=/opt/artemis-instance/etc/login.config
 ```
 
-Sửa `bootstrap.xml` mà không sửa `login.config`, hoặc chỉ sửa `broker.xml` rồi kỳ vọng login module tự thay đổi, đều có thể khiến xác thực không hoạt động đúng.
+Editing `bootstrap.xml` without editing `login.config`, or editing only `broker.xml` expecting the login module to change, can break authentication.
 
-### 6.2. Artemis `PropertiesLoginModule` và role file
+### 6.2. Artemis `PropertiesLoginModule` and Role File
 
 `login.config`:
 
@@ -388,32 +388,32 @@ orders-readers=svc-orders-cons
 ops-admin=broker-admin
 ```
 
-**Điểm phân biệt phải thuộc lòng:**
+**Distinctions to memorize:**
 
-- Classic PropertiesLoginModule dùng **`org.apache.activemq.jaas.properties.group`**.
-- Artemis PropertiesLoginModule dùng **`org.apache.activemq.jaas.properties.role`**.
-- Cả hai dạng property file ở đây có mapping **`roleName=username1,username2`**; không đảo thành `username=role`.
-- `reload=true` là quyền năng của login module/version, không có nghĩa credential đã bị thu hồi trên mọi Connection đang hoạt động.
+- Classic `PropertiesLoginModule` uses **`org.apache.activemq.jaas.properties.group`**.
+- Artemis `PropertiesLoginModule` uses **`org.apache.activemq.jaas.properties.role`**.
+- Both property file formats here map **`roleName=username1,username2`**; do not reverse it to `username=role`.
+- `reload=true` depends on login module/version support and does not mean credentials are revoked on already-active Connections.
 
-### 6.3. Đừng lưu password rõ trên Artemis production
+### 6.3. Do Not Store Plaintext Passwords in Artemis Production
 
-Artemis hỗ trợ lưu password hash trong `artemis-users.properties` theo cú pháp `ENC(...)` do codec tương ứng diễn giải. Không tự gõ một hash giả vào file rồi kỳ vọng đăng nhập hoạt động.
+Artemis supports storing password hashes in `artemis-users.properties` using the `ENC(...)` syntax interpreted by the corresponding codec. Do not type a fake hash into the file and expect login to work.
 
-Với broker instance đang chạy, Artemis CLI có các lệnh quản trị user như `artemis user add`, `user reset`, `user remove` theo phiên bản. Dùng CLI/admin interface đúng **broker instance**, quyền filesystem phù hợp và quy trình secrets của tổ chức để tạo/đổi hash; sau đó xác minh user login thực tế.
+For a running broker instance, the Artemis CLI provides user management commands such as `artemis user add`, `user reset`, and `user remove` depending on version. Use the CLI/admin interface for the exact **broker instance**, appropriate filesystem permissions, and your organization's secrets workflow to create/update hashes; then verify actual user login.
 
-Cần phân biệt **password hashing** (một chiều để kiểm tra credential) với **masking/encoding có thể giải mã** các giá trị cấu hình. Đừng cho rằng chữ `ENC(...)` tự bảo đảm an toàn toàn bộ credential hoặc cho phép bỏ TLS.
+Distinguish **password hashing** (one-way verification of credentials) from **reversible masking/encoding** of configuration values. Do not assume the literal `ENC(...)` wrapper guarantees overall credential safety or allows omitting TLS.
 
-## 7. Artemis: bật authentication và gán role thành quyền thật
+## 7. Artemis: Enabling Authentication and Turning Roles into Real Permissions
 
-Trong `broker.xml` Artemis, đặt **`security-enabled`** và ACL theo address. Ví dụ cho queue tồn tại sẵn:
+In Artemis `broker.xml`, set **`security-enabled`** and per-address ACLs. Example for pre-existing queues:
 
 ```xml
-<!-- Fragment thuộc <core> của broker.xml Artemis. -->
+<!-- Fragment inside <core> of Artemis broker.xml. -->
 <security-enabled>true</security-enabled>
 
 <security-settings>
-    <!-- Mặc định chỉ ops-admin được thao tác.
-         Rule cụ thể bên dưới không tự kế thừa quyền từ #. -->
+    <!-- By default only ops-admin can operate.
+         More specific rules below do not inherit permissions from #. -->
     <security-setting match="#">
         <permission type="send" roles="ops-admin"/>
         <permission type="consume" roles="ops-admin"/>
@@ -424,7 +424,7 @@ Trong `broker.xml` Artemis, đặt **`security-enabled`** và ACL theo address. 
         <permission type="deleteDurableQueue" roles="ops-admin"/>
     </security-setting>
 
-    <!-- Chính sách chính xác cho orders.commands. -->
+    <!-- Exact policy for orders.commands. -->
     <security-setting match="orders.commands">
         <permission type="send" roles="orders-writers,ops-admin"/>
         <permission type="consume" roles="orders-readers,ops-admin"/>
@@ -456,35 +456,35 @@ Trong `broker.xml` Artemis, đặt **`security-enabled`** và ACL theo address. 
 </addresses>
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-1. `security-enabled=true` giữ kiểm tra bảo mật được bật. Tắt `security-enabled` để “sửa lỗi login” là một bước rất nguy hiểm.
-2. `send` và `consume` phân biệt producer và consumer. `browse` cho phép xem queue mà không remove; cũng có thể lộ payload, nên không mặc định cấp cho producer.
-3. `createAddress`/`createDurableQueue` điều khiển việc tạo address/queue. Ví dụ **đã provision queue** từ XML, nên service producer/consumer không cần quyền tạo resources.
-4. Rule `match="orders.commands"` **cụ thể hơn** `match="#"`, và Artemis **không tự kế thừa toàn bộ permission** từ rule tổng quát; đã liệt kê tường minh các quyền admin cần giữ.
-5. `DLQ` vẫn có thể cần broker-internal routing/auto-create và security policy phù hợp. Nếu broker tự quản lý dead-letter, không mặc định phải cấp send DLQ cho mọi app.
-6. Quản trị console/JMX/management messages là **một mặt phẳng quyền riêng**; đoạn ví dụ chưa là hệ chính sách quản trị hoàn chỉnh.
+1. `security-enabled=true` keeps security checks enabled. Disabling `security-enabled` to "fix login errors" is extremely dangerous.
+2. `send` and `consume` separate producers and consumers. `browse` allows inspecting queues without removing messages; it can also expose payloads, so do not grant it to producers by default.
+3. `createAddress`/`createDurableQueue` control address/queue creation. This example **pre-provisions queues** in XML, so producer/consumer services do not need resource creation rights.
+4. `match="orders.commands"` is **more specific** than `match="#"`, and Artemis **does not automatically inherit permissions** from broader rules; admin permissions are explicitly listed to preserve them.
+5. `DLQ` may still require broker-internal routing/auto-create and an appropriate security policy. If the broker manages dead-lettering internally, you do not automatically have to grant DLQ send permission to every app.
+6. Console/JMX/management-message administration is **a separate permission plane**; this snippet is not a complete management security policy.
 
-### 7.1. Không nhầm FQQN với address ACL
+### 7.1. Do Not Confuse FQQN with Address ACLs
 
-Artemis có thể phân quyền **consume/browse** cụ thể theo Fully Qualified Queue Name, ví dụ `orders.events::billing.orders`, khi một address có nhiều queues. Nhưng:
+Artemis can authorize **consume/browse** specifically by Fully Qualified Queue Name, e.g., `orders.events::billing.orders`, when an address has multiple queues. However:
 
-- `send` vào **address chung** có thể route tới nhiều queues; FQQN security rule không thay thế kiểm soát quyền gửi vào address.
-- Wildcard matching của FQQN khác rule matching address thông thường; cần exact FQQN khi dùng.
-- Nếu chỉ một queue `orders.commands` cùng tên address, ví dụ phần 7 là đủ để học cơ chế chính.
+- `send` to a **shared address** can route to multiple queues; an FQQN security rule does not replace controlling send permission on the address.
+- FQQN wildcard matching differs from standard address rule matching; use exact FQQNs when targeting them.
+- With a single queue `orders.commands` sharing the address name, the Section 7 example suffices to understand the core mechanism.
 
-**Selector `tenantId = 'tenant-17'` không phải authentication hay ACL**: client có quyền consume rộng có thể đổi selector.
+**A selector like `tenantId = 'tenant-17'` is neither authentication nor an ACL**: a client with broad consume permission can change its selector.
 
-## 8. Artemis + LDAP: JAAS login module với user DN và group mapping
+## 8. Artemis + LDAP: JAAS Login Module with User DNs and Group Mapping
 
-Nếu doanh nghiệp dùng LDAP, thay `ArtemisProperties` bằng domain LDAP mà broker đã khai báo, ví dụ:
+If an enterprise uses LDAP, replace `ArtemisProperties` with the LDAP domain declared in the broker, for example:
 
 ```xml
-<!-- bootstrap.xml: thay domain hiện có, không khai báo chồng -->
+<!-- bootstrap.xml: replace existing domain; do not declare duplicates -->
 <jaas-security domain="ArtemisLdap"/>
 ```
 
-Trong `login.config`, ví dụ directory theo `groupOfNames` và `member` chứa full user DN:
+In `login.config`, example for a directory using `groupOfNames` where `member` holds the full user DN:
 
 ```text
 ArtemisLdap {
@@ -507,57 +507,57 @@ ArtemisLdap {
 };
 ```
 
-Lưu ý riêng Artemis:
+Artemis-specific notes:
 
-- `LDAPLoginModule` này thuộc package **`org.apache.activemq.artemis.spi.core.security.jaas`**, khác Classic.
-- `connectionProtocol=""` là tùy chọn được Artemis documentation mô tả cho module này; không sao chép `connectionProtocol=s` từ ví dụ Classic cũ sang một broker Artemis hiện đại.
-- `ldaps://...` yêu cầu **JVM broker tin cậy chứng thư LDAP server**. Không tắt xác minh TLS để khắc phục lỗi truststore; sửa trust chain, hostname và cấu hình SSL của JNDI.
-- `userSearchMatching` và `roleSearchMatching` phải khớp LDAP schema và quyền search. Với AD, cần xem `sAMAccountName`, `memberOf`, referral, nested group và cách role được ánh xạ. Không sao chép filter demo vào production nếu directory khác.
-- `connectionTimeout` và `readTimeout` giúp fail bounded khi directory chậm, nhưng giá trị phải được đo theo latency/availability mục tiêu.
-- `connectionPassword` là **placeholder**, không phải cú pháp biến môi trường. Cần inject secret từ deployment/secret manager được kiểm soát trước khi broker đọc login config.
+- This `LDAPLoginModule` belongs to package **`org.apache.activemq.artemis.spi.core.security.jaas`**, distinct from Classic.
+- `connectionProtocol=""` is an option documented by Artemis for this module; do not copy `connectionProtocol=s` from legacy Classic examples into a modern Artemis broker.
+- `ldaps://...` requires the **broker JVM to trust the LDAP server certificate**. Never disable TLS verification to work around truststore errors; fix the trust chain, hostname, and JNDI SSL configuration.
+- `userSearchMatching` and `roleSearchMatching` must match your LDAP schema and search permissions. For AD, examine `sAMAccountName`, `memberOf`, referrals, nested groups, and how roles map. Never copy demo filters into production if your directory differs.
+- `connectionTimeout` and `readTimeout` provide bounded failure when the directory is slow, but values must be tuned against latency/availability targets.
+- `connectionPassword` is a **placeholder**, not environment-variable syntax. Inject secrets via a controlled deployment/secret manager before the broker reads the login config.
 
-**Phân biệt authentication và authorization một lần nữa:** module LDAP cung cấp user/roles như `orders-writers`. `broker.xml` vẫn cần `<security-settings>` dùng đúng các role names đó. Nếu LDAP trả `cn=app-queue-publishers` mà ACL chờ `orders-writers`, login có thể hợp lệ nhưng send bị từ chối. Artemis hỗ trợ role mapping bên phía broker khi cần ánh xạ role bên ngoài sang role nội bộ; phải test role mapping thật, không chỉ test bind thành công.
+**Distinguish authentication and authorization again:** the LDAP module supplies users/roles such as `orders-writers`. `broker.xml` still needs `<security-settings>` using those exact role names. If LDAP returns `cn=app-queue-publishers` while the ACL expects `orders-writers`, login may succeed while send is denied. Artemis supports broker-side role mapping when external roles must be mapped to internal roles; test real role mappings, not just successful binds.
 
-### 8.1. Khi LDAP không trả group nào
+### 8.1. When LDAP Returns No Groups
 
-Các tình huống hay gặp:
+Common causes:
 
-1. User search tìm đúng DN, mật khẩu được chấp nhận, nhưng role search filter sai schema.
-2. Bind account không có quyền đọc membership.
-3. Group được đặt ngoài `roleBase`.
-4. Nested groups không được mở rộng theo cấu hình.
-5. Module trả về DN/attribute khác giá trị role trong security settings.
+1. User search finds the right DN and password is accepted, but the role search filter mismatches the schema.
+2. The bind account lacks permission to read group memberships.
+3. Groups reside outside `roleBase`.
+4. Nested groups are not expanded per configuration.
+5. The module returns a DN/attribute different from the role value in security settings.
 
-Kết quả: client **authenticate được** nhưng **không có role để authorize**. Khi điều tra, tách log identity validation và role resolution; không vội cấp quyền rộng `roles="*"` chỉ để test pass.
+Result: the client **authenticates** but **has no roles to authorize**. When investigating, separate identity validation logs from role resolution logs; do not rush to grant `roles="*"` just to make tests pass.
 
-### 8.2. LDAP outage, cache và fail-closed
+### 8.2. LDAP Outages, Caching, and Fail-Closed Behavior
 
-Một số bản Artemis có cache authentication/authorization để giảm tải directory. Khi LDAP không sẵn sàng, cách xử lý tùy cache TTL/invalidation và policy đã cấu hình. Không giả định mọi cache hit là tài khoản vẫn hợp lệ hoặc mọi thay đổi role trên LDAP có hiệu lực ngay.
+Some Artemis versions cache authentication/authorization to reduce directory load. When LDAP is unavailable, behavior depends on configured cache TTL/invalidation and policies. Do not assume every cache hit means the account is still valid or that LDAP role changes take effect immediately.
 
-Cần có chính sách cụ thể:
+Define clear policies for:
 
-- Cơ chế xử lý khi directory timeout: fail closed hay dùng cache hợp lệ còn hạn?
-- Cách thu hồi khẩn cấp account đã bị lộ credential.
-- Thời gian chờ revoke trên Connections đang tồn tại.
-- Cache invalidation và restart có kiểm chứng.
-- Hệ thống alert khi LDAP unreachable, role mapping rỗng bất thường hoặc authentication failures tăng đột ngột.
+- Behavior on directory timeout: fail closed or use valid unexpired cache?
+- Emergency revocation of an account with compromised credentials.
+- Revocation propagation delay on existing Connections.
+- Verified cache invalidation and restart procedures.
+- Alerting when LDAP is unreachable, role mappings are unexpectedly empty, or authentication failures spike.
 
-**Không tự thêm GuestLoginModule cho production chỉ để “LDAP down vẫn login được”.** Đây có thể mở ra đường truy cập ngoài ý muốn.
+**Do not add `GuestLoginModule` in production just so "login still works when LDAP is down."** This can open unintended access paths.
 
-## 9. JAAS control flags: `required`, `requisite`, `sufficient`, `optional`
+## 9. JAAS Control Flags: `required`, `requisite`, `sufficient`, `optional`
 
-Một JAAS domain có thể chứa **nhiều LoginModule**. Cờ điều khiển ảnh hưởng đến kết quả chung:
+A JAAS domain can contain **multiple LoginModules**. Control flags govern the overall outcome:
 
-| Cờ | Ý nghĩa ngắn | Rủi ro khi phối hợp sai |
+| Flag | Short Meaning | Risk When Misconfigured |
 |---|---|---|
-| `required` | Module phải thành công; nếu fail có thể tiếp tục đánh giá module khác rồi kết luận thất bại | Có thể log sau nhiều module, phải hiểu toàn chuỗi |
-| `requisite` | Module phải thành công; khi fail kết thúc chuỗi sớm | Cấu hình sai thứ tự làm không tới module dự kiến |
-| `sufficient` | Khi thành công và không có required/requisite thất bại trước đó, có thể kết thúc sớm với success | Guest fallback đặt sau module failed có thể chấp nhận mật khẩu sai |
-| `optional` | Module có thể thành công/thất bại, phụ thuộc kết hợp chung | Một optional module duy nhất có thể bị hiểu sai về chính sách |
+| `required` | Module must succeed; if it fails, evaluation continues down the chain and then fails overall | Failure may be logged after subsequent modules; understand the full chain |
+| `requisite` | Module must succeed; on failure, terminates the chain immediately | Wrong ordering prevents reaching intended modules |
+| `sufficient` | On success (with no prior `required`/`requisite` failure), may return success immediately | A guest fallback placed after a failed module can accept wrong passwords |
+| `optional` | Module may succeed or fail depending on the overall combination | A lone optional module can lead to policy misunderstandings |
 
-### 9.1. Bẫy GuestLoginModule
+### 9.1. The `GuestLoginModule` Trap
 
-Cấu hình dạng sau có thể cho **credential sai** thành user guest nếu module guest được phép chấp nhận:
+A configuration like the following can turn **invalid credentials** into a guest user if the guest module is allowed to succeed:
 
 ```text
 DemoUnsafeDomain {
@@ -570,15 +570,15 @@ DemoUnsafeDomain {
 };
 ```
 
-**Đây là ví dụ chống mẫu, không triển khai production.** Nếu thực sự cần guest cho client **không có credential**, Artemis có tùy chọn `credentialsInvalidate=true` trên GuestLoginModule cùng thứ tự/control flags được tài liệu hỗ trợ để **không biến password sai thành guest**. Với broker sản xuất nhạy cảm, phương án đơn giản nhất là **không có guest domain**.
+**This is an anti-pattern—do not deploy to production.** If guest access is genuinely needed for clients **with no credentials**, Artemis provides `credentialsInvalidate=true` on `GuestLoginModule` along with documented ordering/control flags so **a wrong password does not fall back to guest**. For sensitive production brokers, the simplest approach is **no guest domain at all**.
 
-Không đưa một user đã bị từ chối ở LDAP sang một local admin fallback ngoài ý muốn. Mọi fallback cần explicit design, threat model và negative tests cho password sai, account disabled và role revoked.
+Never let a user rejected by LDAP fall through to an unintended local admin fallback. Every fallback requires explicit design, threat modeling, and negative tests for wrong passwords, disabled accounts, and revoked roles.
 
-## 10. Java JMS: kết nối bằng credential, thử quyền gửi và quyền đọc
+## 10. Java JMS: Connecting with Credentials, Testing Send and Receive Permissions
 
-Ví dụ dưới đây dùng Jakarta Messaging 3.x (`jakarta.jms`) với provider `ConnectionFactory` phù hợp Classic/Artemis. Broker URL/ConnectionFactory creation là phần provider-specific được cấu hình bên ngoài.
+The examples below use Jakarta Messaging 3.x (`jakarta.jms`) with a provider `ConnectionFactory` suitable for Classic/Artemis. Broker URL/ConnectionFactory creation is provider-specific and configured externally.
 
-### 10.1. Producer dùng service account
+### 10.1. Producer Using a Service Account
 
 ```java
 import jakarta.jms.Connection;
@@ -612,7 +612,7 @@ public final class AuthenticatedOrderPublisher {
                     m.setStringProperty("eventType", "CreateOrder");
                     m.setStringProperty("eventId", "create:" + orderId);
 
-                    producer.send(m); // Đây mới là bước kiểm tra quyền send.
+                    producer.send(m); // This is where send permission is checked.
                 } finally {
                     producer.close();
                 }
@@ -627,9 +627,9 @@ public final class AuthenticatedOrderPublisher {
 }
 ```
 
-Đây là lớp tiện ích có method `send(...)` thực sự, không phải chương trình `main` tự chạy: caller cung cấp provider `ConnectionFactory` và credentials qua cấu hình an toàn. Trong Spring Boot, dùng `JmsTemplate` qua broker `ConnectionFactory` đã cấu hình user/password; không phải mỗi lần publish đều tạo Connection mới.
+This is a utility class with a real `send(...)` method, not a standalone `main` program: the caller supplies the provider `ConnectionFactory` and credentials via secure configuration. In Spring Boot, use `JmsTemplate` backed by a configured broker `ConnectionFactory` with user/password; do not open a new Connection on every publish.
 
-### 10.2. Consumer dùng account riêng
+### 10.2. Consumer Using a Separate Account
 
 ```java
 import jakarta.jms.Connection;
@@ -659,8 +659,8 @@ public final class AuthenticatedOrderConsumer {
 
                     Message m = consumer.receive(3_000L);
                     if (m != null) {
-                        // Demo: commit ngay. Production phải thực hiện
-                        // business effect idempotent trước JMS commit.
+                        // Demo: commit immediately. Production must execute
+                        // idempotent business effects before JMS commit.
                         session.commit();
                     }
                     return m;
@@ -677,19 +677,19 @@ public final class AuthenticatedOrderConsumer {
 }
 ```
 
-**Kiểm tra quyền:** với `svc-orders-cons`, tạo consumer và receive được; dùng `svc-orders-pub` để createConsumer thì phải gặp **authorization failure** theo provider/broker. JMS exception có thể phát sinh tại `createConsumer`, `start`, `send` hoặc thời điểm broker xử lý; không viết test cứng rằng nó nhất thiết xảy ra ở một dòng duy nhất.
+**Permission check:** with `svc-orders-cons`, creating the consumer and receiving succeed; using `svc-orders-pub` for `createConsumer` must trigger an **authorization failure** per provider/broker. JMS exceptions may occur at `createConsumer`, `start`, `send`, or when the broker processes the request; do not write brittle tests assuming it happens on a single specific line.
 
-Với tài khoản sai password, lỗi có thể xuất hiện ngay ở `createConnection` hoặc trong quá trình khởi tạo/start connection tùy client/protocol. Một `JMSException` có linked cause/security error; đừng log password để điều tra.
+With an account using a wrong password, the error may surface immediately on `createConnection` or during connection initialization/start depending on client/protocol. A `JMSException` carries a linked cause/security error; never log the password while investigating.
 
-### 10.3. Không dùng credentials trong URL/log
+### 10.3. Do Not Put Credentials in URLs or Logs
 
-Không ghép `username:password@host` vào broker URL nếu client library không yêu cầu và chưa có cơ chế masking thích hợp. Ưu tiên `ConnectionFactory.createConnection(user, pass)` hoặc provider factory có credentials được inject qua secret manager. Tránh in `ConnectionFactory.toString()` nếu implementation có thể lộ thông tin kết nối nhạy cảm.
+Do not embed `username:password@host` into broker URLs unless required by a client library with proper masking in place. Prefer `ConnectionFactory.createConnection(user, pass)` or a provider factory whose credentials are injected via a secret manager. Avoid printing `ConnectionFactory.toString()` if the implementation might expose sensitive connection details.
 
-## 11. Spring Boot: truyền account khác nhau cho Classic và Artemis
+## 11. Spring Boot: Passing Different Accounts for Classic and Artemis
 
-Spring Boot chỉ cấu hình **credential cho client**, không thay thế JAAS broker.
+Spring Boot only configures **client credentials**; it does not replace broker JAAS.
 
-### 11.1. Client Artemis — Spring Boot 3
+### 11.1. Artemis Client — Spring Boot 3
 
 ```yaml
 spring:
@@ -700,7 +700,7 @@ spring:
     password: ${JMS_PASSWORD}
 ```
 
-### 11.2. Client Classic — Spring Boot 3
+### 11.2. Classic Client — Spring Boot 3
 
 ```yaml
 spring:
@@ -710,22 +710,22 @@ spring:
     password: ${JMS_PASSWORD}
 ```
 
-Dùng **một provider đúng phiên bản client** cho từng ứng dụng: Spring Boot 3 dùng `jakarta.jms`, nên không ghép client Classic 5.x legacy chỉ hỗ trợ `javax.jms` vào code Boot 3.
+Use **one client provider version matching the application**: Spring Boot 3 uses `jakarta.jms`, so do not mix a legacy Classic 5.x client supporting only `javax.jms` into Boot 3 code.
 
-Biến môi trường `JMS_USERNAME`/`JMS_PASSWORD` được Spring resolve **ở JVM ứng dụng**. Chúng **không tự được chuyển vào** broker JAAS `login.config`. Khi triển khai Kubernetes/VM, bí mật nên được secret manager/OS permission kiểm soát, tránh đưa vào Git, image, `docker inspect`/command line hoặc file log.
+The environment variables `JMS_USERNAME`/`JMS_PASSWORD` are resolved by Spring **in the application JVM**. They are **not automatically forwarded** into broker JAAS `login.config`. In Kubernetes/VM deployments, secrets should be protected by a secret manager/OS permissions and kept out of Git, images, `docker inspect`/command lines, and log files.
 
-### 11.3. Không dùng một admin account cho tất cả microservices
+### 11.3. Do Not Use One Admin Account for All Microservices
 
-Một service publisher chỉ cần quyền `send`; một consumer chỉ cần `consume`. Nếu tất cả dùng `broker-admin`:
+A publisher service only needs `send`; a consumer only needs `consume`. If everything uses `broker-admin`:
 
-- Bị lộ một application credential có thể dẫn đến đọc/xóa mọi queue hoặc DLQ.
-- Không phân biệt được service nào thực hiện thao tác trong audit.
-- Luân chuyển password cho một service buộc restart nhiều service không liên quan.
-- Một lỗi cấu hình có thể làm client tự tạo destination ngoài phạm vi dự kiến.
+- Compromising one application credential can lead to reading/deleting any queue or DLQ.
+- Audit logs cannot distinguish which service performed an action.
+- Rotating the password for one service forces restarts across unrelated services.
+- A misconfiguration can cause a client to auto-create destinations outside its intended scope.
 
-Tài khoản riêng theo service/vai trò, quyền tối thiểu và rotation độc lập giúp giới hạn blast radius.
+Per-service/per-role accounts, least privilege, and independent rotation limit the blast radius.
 
-## 12. TLS của broker và TLS tới LDAP là hai đường khác nhau
+## 12. Broker TLS and LDAP TLS Are Two Separate Hops
 
 ```text
 [Java JMS client] --TLS 1--> [ActiveMQ broker]
@@ -733,207 +733,207 @@ Tài khoản riêng theo service/vai trò, quyền tối thiểu và rotation đ
                                    +--TLS 2--> [LDAP/AD directory]
 ```
 
-- **TLS 1** bảo vệ credential/payload giữa JMS client và broker (Classic `ssl://` transport hoặc Artemis TLS-enabled acceptor, tùy protocol/client).
-- **TLS 2** bảo vệ LDAP bind credentials và các truy vấn directory. Dùng `ldaps://...` hoặc StartTLS được module/JNDI hỗ trợ, kèm truststore/hostname validation ở broker JVM.
-- **Authentication** kiểm tra username/password/subject; **authorization** kiểm tra role; cả hai không thay thế việc mã hóa kênh truyền.
+- **TLS 1** protects credentials/payloads between the JMS client and the broker (Classic `ssl://` transport or Artemis TLS-enabled acceptor, depending on protocol/client).
+- **TLS 2** protects LDAP bind credentials and directory queries. Use `ldaps://...` or StartTLS supported by the module/JNDI, with truststore/hostname validation on the broker JVM.
+- **Authentication** verifies username/password/subject; **authorization** checks roles; neither replaces encrypting the transport channel.
 
-Nếu chỉ bật TLS JMS mà broker vẫn truy vấn LDAP bằng `ldap://` không có TLS, bind secret có thể vẫn lộ trên đoạn broker–directory. Nếu chỉ bật LDAPS mà JMS client nối `tcp://` không TLS, client credential có thể không được bảo vệ trên đoạn đầu.
+If you enable JMS TLS while the broker still queries LDAP over plaintext `ldap://`, bind secrets may still be exposed on the broker–directory segment. If you enable LDAPS while JMS clients connect over unencrypted `tcp://`, client credentials remain exposed on the first hop.
 
-### 12.1. Chứng thư và truststore phải do đúng JVM sở hữu
+### 12.1. Certificates and Truststores Must Be Owned by the Right JVM
 
-Để broker tin cậy LDAP server, cấu hình truststore/cert chain cho **JVM broker** hoặc cơ chế JNDI đã được xác minh; cấu hình truststore ở **JVM ứng dụng JMS** không giúp broker xác minh server LDAP.
+For the broker to trust the LDAP server, configure the truststore/cert chain on the **broker JVM** or a verified JNDI mechanism; configuring a truststore on the **JMS application JVM** does not help the broker verify the LDAP server.
 
-Một số môi trường yêu cầu LDAPS hostname verification/certificate SAN phù hợp. Không tắt kiểm tra certificate hoặc đặt trust-all làm “biện pháp sửa nhanh”.
+Some environments require LDAPS hostname verification/matching certificate SANs. Never disable certificate checking or set trust-all as a "quick fix."
 
-### 12.2. Không nhầm mTLS với JAAS user/password
+### 12.2. Do Not Confuse mTLS with JAAS User/Password
 
-Artemis có thể cấu hình certificate-based JAAS domain bên cạnh password-based domain, nhưng cần module/chứng thư mapping riêng. Không mặc định việc bật `sslEnabled=true` sẽ tự tạo user/role từ client certificate; việc yêu cầu client certificate và map certificate DN vào broker principal là các bước khác.
+Artemis can configure a certificate-based JAAS domain alongside password-based domains, but it requires a dedicated module/certificate mapping. Do not assume enabling `sslEnabled=true` automatically generates users/roles from client certificates; requiring client certificates and mapping certificate DNs to broker principals are distinct steps.
 
-## 13. Account lifecycle, rotate secret và thu hồi quyền
+## 13. Account Lifecycle, Secret Rotation, and Revocation
 
-Một hệ thống có tài khoản đúng lúc deploy nhưng không có runbook thu hồi/luân chuyển vẫn chưa đủ bảo mật.
+A system with correct accounts at deploy time but no rotation/revocation runbook is not yet sufficiently secure.
 
-### 13.1. Quy trình rotate an toàn
+### 13.1. Safe Rotation Procedure
 
-1. Kiểm kê service sử dụng credential, broker endpoints và quyền truy cập.
-2. Tạo credential mới bằng secrets workflow; ưu tiên **tài khoản mới song song** khi hệ thống/LDAP không hỗ trợ hai password đồng thời.
-3. Cấp role/ACL tối thiểu cho account mới; thử connect/send/consume với test destination.
-4. Cập nhật secret tại client app, rolling restart/reconnect và kiểm tra broker connection identity.
-5. Xác nhận mọi instance đã dùng account mới; thu hồi account cũ và đóng những connections/session còn tồn tại.
-6. Chạy negative test với credential cũ; đối chiếu audit và security cache/invalidation.
-7. Lưu audit thay đổi mà **không lưu password**.
+1. Inventory services using the credential, broker endpoints, and permissions.
+2. Create the new credential via the secrets workflow; prefer **parallel new accounts** when the system/LDAP does not support two simultaneous passwords.
+3. Grant minimal roles/ACLs to the new account; test connect/send/consume against a test destination.
+4. Update secrets on the client apps, perform a rolling restart/reconnect, and check broker connection identities.
+5. Confirm all instances use the new account; revoke the old account and close any remaining connections/sessions.
+6. Run negative tests with the old credential; verify audits and security cache invalidation.
+7. Record the change audit **without storing passwords**.
 
-Việc đổi file properties hoặc LDAP role không đồng nghĩa một Connection đang mở sẽ tự mất quyền tức thì. Nếu cần thu hồi khẩn, phối hợp **ngắt Connections**, cache invalidation và broker/client reconnect theo khả năng của phiên bản.
+Changing a properties file or LDAP role does not immediately strip permissions from an open Connection. For urgent revocation, combine **closing Connections**, cache invalidation, and broker/client reconnects as supported by your version.
 
-### 13.2. Directory outage, caching và không biến lỗi thành anonymous
+### 13.2. Directory Outages, Caching, and Never Falling Back to Anonymous
 
-Nếu LDAP không sẵn sàng:
+If LDAP is unavailable:
 
-- Login mới có thể thất bại hoặc chậm; đặt timeout có giới hạn.
-- Connections đang mở có thể hoạt động tiếp theo authorization state/cache hiện có.
-- Không bật `GuestLoginModule` hoặc `anonymousAccessAllowed` để “không gián đoạn” mà không có threat model/ACL deny phù hợp.
-- Alert phải phân biệt bad password, thiếu role và directory timeout.
-- Recovery test nên gồm LDAP down, LDAP restored, account disabled và role revoked.
+- New logins may fail or slow down; configure bounded timeouts.
+- Existing open Connections may continue operating per current authorization state/cache.
+- Do not enable `GuestLoginModule` or `anonymousAccessAllowed` for "zero disruption" without a proper threat model and deny ACLs.
+- Alerts must distinguish bad passwords, missing roles, and directory timeouts.
+- Recovery tests should cover LDAP down, LDAP restored, account disabled, and role revoked.
 
-### 13.3. Ngoài JMS còn có admin/management plane
+### 13.3. Beyond JMS Lies the Admin/Management Plane
 
-JMX, web console, Hawtio, management address/API, exporter, broker bridges/network connectors là các entry points khác nhau. Chúng có thể dùng credential/realm và permission riêng. Không tuyên bố “JAAS xong là bảo vệ hết broker” khi chưa kiểm tra:
+JMX, the web console, Hawtio, management addresses/APIs, exporters, and broker bridges/network connectors are distinct entry points. They may use separate credentials/realms and permissions. Do not claim "JAAS is done so the whole broker is protected" without auditing:
 
-- Console login và authorization;
-- JMX remote access;
-- Broker-to-broker connection credential;
-- AMQP/STOMP/OpenWire/Core acceptors, anonymous mechanisms;
+- Console login and authorization;
+- Remote JMX access;
+- Broker-to-broker connection credentials;
+- AMQP/STOMP/OpenWire/Core acceptors and anonymous mechanisms;
 - Advisory/management destinations;
-- Secret trong backup, log và monitoring.
+- Secrets in backups, logs, and monitoring.
 
-## 14. Bộ bài kiểm chứng có tiêu chí rõ
+## 14. Verification Suite with Clear Criteria
 
-Chạy **trên broker Classic hoặc Artemis staging riêng**, không trên production. Provision `orders.commands` trước khi test để không lẫn lỗi quyền tạo queue với lỗi send/consume. Với Artemis, chuẩn bị role file/JAAS/`security-settings` như trên. Với Classic, chọn **một** cơ chế simple hoặc JAAS và giữ authorization map.
+Run **on a dedicated Classic or Artemis staging broker**, never in production. Provision `orders.commands` before testing so queue-creation permission errors are not mixed with send/consume errors. For Artemis, prepare the role file/JAAS/`security-settings` as above. For Classic, choose **one** mechanism—simple or JAAS—and keep the authorization map.
 
-### Bài A — Authentication: đúng password, sai password, không credential
+### Test A — Authentication: Valid Password, Wrong Password, No Credentials
 
-1. Dùng `svc-orders-pub`/password hợp lệ kết nối.
-2. Thử cùng username với password sai.
-3. Thử không có credential.
-4. Ghi loại lỗi: authentication failure tại create/start/handshake.
-5. Đối chiếu broker log không in password.
+1. Connect using `svc-orders-pub` and a valid password.
+2. Retry the same username with an invalid password.
+3. Retry with no credentials.
+4. Record the failure category: authentication failure at create/start/handshake.
+5. Check broker logs to ensure passwords are not printed.
 
-**PASS:** chỉ credential hợp lệ được broker xác thực; không có guest/anonymous fallback ngoài ý muốn.
+**PASS:** only valid credentials are authenticated by the broker; no unintended guest/anonymous fallback occurs.
 
-### Bài B — Authorization: producer chỉ send, consumer chỉ consume
+### Test B — Authorization: Producer Only Sends, Consumer Only Consumes
 
-1. `svc-orders-pub` gửi test message vào `orders.commands`; phải thành công.
-2. Cùng user tạo consumer trên queue đó; phải bị từ chối.
-3. `svc-orders-cons` nhận message; phải thành công.
-4. Cùng user thử publish vào queue; phải bị từ chối.
-5. Hai account thử browse DLQ; phải bị từ chối nếu policy không cấp quyền.
+1. `svc-orders-pub` sends a test message to `orders.commands`; must succeed.
+2. Same user creates a consumer on that queue; must be denied.
+3. `svc-orders-cons` receives a message; must succeed.
+4. Same user attempts to publish to the queue; must be denied.
+5. Both accounts attempt to browse the DLQ; must be denied if policy grants no permission.
 
-**PASS:** tách được authentication thành công khỏi authorization bị từ chối ở thao tác cụ thể.
+**PASS:** successful authentication is clearly separated from authorization denial on specific operations.
 
-### Bài C — Classic simple authentication so với JAAS properties
+### Test C — Classic Simple Authentication vs. JAAS Properties
 
-1. Dùng `simpleAuthenticationPlugin` trên Classic test và chạy A/B.
-2. Thay bằng `jaasAuthenticationPlugin configuration="ClassicDomain"` và hai file properties.
-3. Restart broker theo lifecycle cần thiết.
-4. Lặp lại A/B, kiểm tra group name chính xác.
-5. Sửa `groups.properties` trong môi trường test; quan sát sự khác nhau khi `reload=true` và khi chưa reload, kể cả connections cũ.
+1. Use `simpleAuthenticationPlugin` on the test Classic broker and run A/B.
+2. Switch to `jaasAuthenticationPlugin configuration="ClassicDomain"` and the two properties files.
+3. Restart the broker per lifecycle requirements.
+4. Repeat A/B and verify exact group names.
+5. Modify `groups.properties` in the test environment; observe the difference with `reload=true` vs. without reload, including existing connections.
 
-**PASS:** hiểu cơ chế lưu danh tính thay đổi nhưng ACL destination vẫn do authorization plugin quyết định.
+**PASS:** confirms the identity store changes while destination ACLs remain governed by the authorization plugin.
 
-### Bài D — Artemis role file: sai key `group`/`role`
+### Test D — Artemis Role File: `.group` vs. `.role` Key Mistake
 
-1. Dùng JAAS Artemis `PropertiesLoginModule` với `org.apache.activemq.jaas.properties.role` đúng.
-2. Xác nhận `svc-orders-pub` có role `orders-writers` và send được.
-3. Trên một broker test sạch, cố ý dùng option **`.group` của Classic** thay `.role`.
-4. Kiểm tra warning/login/role resolution và khả năng authorize.
-5. Khôi phục đúng option, đọc lại broker config và thử lần nữa.
+1. Use Artemis `PropertiesLoginModule` with the correct `org.apache.activemq.jaas.properties.role` option.
+2. Confirm `svc-orders-pub` gets role `orders-writers` and can send.
+3. On a clean test broker, intentionally use Classic's **`.group`** option instead of `.role`.
+4. Observe warnings/login/role resolution and authorization behavior.
+5. Restore the correct option, reload broker config, and retest.
 
-**PASS:** hiểu không được copy nguyên JAAS properties module Classic sang Artemis.
+**PASS:** confirms you cannot copy Classic's JAAS properties module configuration verbatim to Artemis.
 
-### Bài E — LDAP user bind thành công nhưng role mapping sai
+### Test E — LDAP User Bind Succeeds, Role Mapping Fails
 
-1. Thiết lập directory test có user `svc-orders-pub` và group `orders-writers`.
-2. Dùng LDAP JAAS login domain, xác nhận user bind thành công.
-3. Đổi `roleBase` hoặc `roleSearchMatching` thành giá trị không khớp.
-4. Kiểm tra login có thể thành công nhưng send bị từ chối do thiếu role.
-5. Khôi phục mapping, xác minh role và ACL khớp lại.
+1. Set up a test directory with user `svc-orders-pub` and group `orders-writers`.
+2. Use the LDAP JAAS login domain and confirm user bind succeeds.
+3. Change `roleBase` or `roleSearchMatching` to a non-matching value.
+4. Verify login can succeed while send is denied due to missing roles.
+5. Restore the mapping and verify roles and ACLs align again.
 
-**PASS:** có bằng chứng riêng cho **credential authentication** và **role-based authorization**.
+**PASS:** provides separate proof for **credential authentication** and **role-based authorization**.
 
-### Bài F — LDAP timeout và thu hồi user
+### Test F — LDAP Timeout and User Revocation
 
-1. Bật LDAP với connect/read timeout hợp lý ở broker test.
-2. Ngắt đường broker–LDAP có kiểm soát, thử login mới.
-3. Khôi phục LDAP, xác nhận login có thể phục hồi.
-4. Disable account ở directory; kiểm tra login mới và connections đang sống.
-5. Theo cơ chế broker đang dùng, invalidate/close connections rồi thử lại.
+1. Enable LDAP with reasonable connect/read timeouts on the test broker.
+2. Cut the broker–LDAP link in a controlled way and attempt a new login.
+3. Restore LDAP and verify logins recover.
+4. Disable the account in the directory; test new logins and existing live connections.
+5. Using the broker's supported mechanism, invalidate/close connections and retest.
 
-**PASS:** không có anonymous fallback; biết giới hạn của cache và connection lifecycle.
+**PASS:** no anonymous fallback; demonstrates cache and connection lifecycle boundaries.
 
-### Bài G — TLS độc lập trên hai chặng
+### Test G — Independent TLS on Both Hops
 
-1. Bật TLS client–broker và dùng client truststore hợp lệ.
-2. Thử client với truststore thiếu CA; kết nối phải thất bại ở TLS handshake.
-3. Bật LDAPS broker–LDAP; xác minh broker truststore chứa đúng CA.
-4. Thử broker dùng truststore LDAP sai ở staging; quan sát lỗi riêng.
-5. Khôi phục cấu hình cả hai chặng, thử A/B.
+1. Enable client–broker TLS and use a valid client truststore.
+2. Test a client with a truststore missing the CA; connection must fail at the TLS handshake.
+3. Enable broker–LDAP LDAPS; verify the broker truststore holds the right CA.
+4. Test the broker with a wrong LDAP truststore in staging; observe the distinct error.
+5. Restore both hops and rerun A/B.
 
-**PASS:** phân biệt TLS handshake failure với sai password hoặc thiếu role.
+**PASS:** distinguishes TLS handshake failures from wrong passwords or missing roles.
 
-### Bài H — Không vô tình cấp quyền tạo destination và DLQ
+### Test H — No Accidental Grant of Destination Creation or DLQ Access
 
-1. Với client producer/consumer thông thường, thử gửi/nhận `orders.commands` đã provision: thành công đúng vai trò.
-2. Cố tạo một queue mới ngoài quyền cho phép; phải bị từ chối.
-3. Cố browse/consume `DLQ`; phải bị từ chối.
-4. Kiểm tra advisory/management operations không bị mở rộng ngoài ý muốn.
-5. Rà soát authorization map/security-setting cụ thể và wildcard defaults.
+1. With standard producer/consumer clients, send/receive on provisioned `orders.commands`: succeeds per role.
+2. Attempt to create a new unauthorized queue; must be denied.
+3. Attempt to browse/consume `DLQ`; must be denied.
+4. Verify advisory/management operations are not over-exposed.
+5. Audit specific authorization maps/security-settings and wildcard defaults.
 
-**PASS:** quyền tạo/xóa và quyền quan sát DLQ không được tự động cấp chỉ vì user có quyền send/consume.
+**PASS:** creation/deletion rights and DLQ inspection rights are not implicitly granted just because a user can send/consume.
 
-### Ma trận báo cáo
+### Reporting Matrix
 
-| Case | Broker | Danh tính | Thao tác | Expected | Actual |
+| Case | Broker | Identity | Operation | Expected | Actual |
 |---|---|---|---|---|---|
-| A1 | Classic/Artemis | svc-orders-pub đúng pass | Connect | Allow | |
-| A2 | Classic/Artemis | svc-orders-pub sai pass | Connect | Deny | |
+| A1 | Classic/Artemis | svc-orders-pub valid pass | Connect | Allow | |
+| A2 | Classic/Artemis | svc-orders-pub wrong pass | Connect | Deny | |
 | A3 | Classic/Artemis | Anonymous | Connect | Deny | |
 | B1 | Classic/Artemis | svc-orders-pub | Send orders.commands | Allow | |
 | B2 | Classic/Artemis | svc-orders-pub | Consume orders.commands | Deny | |
 | B3 | Classic/Artemis | svc-orders-cons | Consume orders.commands | Allow | |
 | B4 | Classic/Artemis | svc-orders-cons | Send orders.commands | Deny | |
-| D | Artemis | Role file cấu hình sai | Send | Deny/error | |
-| E | Classic/Artemis LDAP | User đúng, role sai | Send | Deny | |
-| F | Classic/Artemis LDAP | Directory down | Login mới | Theo fail-closed policy | |
-| G | Classic/Artemis | Truststore TLS sai | Handshake | Deny | |
+| D | Artemis | Misconfigured role file | Send | Deny/error | |
+| E | Classic/Artemis LDAP | Valid user, wrong role | Send | Deny | |
+| F | Classic/Artemis LDAP | Directory down | New login | Per fail-closed policy | |
+| G | Classic/Artemis | Wrong TLS truststore | Handshake | Deny | |
 | H | Classic/Artemis | App user | Browse DLQ | Deny | |
 
-**Ghi bằng chứng:** broker/client version, protocol (`OpenWire`/`Core`/`AMQP`), user *không có secret*, roles thực tế, destination, operation, exception class, security audit IDs, cache/reload config và latency login. Không biến bản ghi kết quả test thành nơi thu thập credential.
+**Record as evidence:** broker/client versions, protocol (`OpenWire`/`Core`/`AMQP`), username *without secrets*, resolved roles, destination, operation, exception class, security audit IDs, cache/reload settings, and login latency. Never turn test reports into credential stores.
 
-## 15. Troubleshooting theo điểm hỏng
+## 15. Troubleshooting by Failure Point
 
-| Triệu chứng | Tầng lỗi | Cần kiểm tra |
+| Symptom | Fault Layer | What to Check |
 |---|---|---|
-| Sai password nhưng vẫn vào broker | Authentication fallback / anonymous | `GuestLoginModule`, `anonymousAccessAllowed`, JAAS flags và domain thực tế |
-| Credential đúng nhưng connect bị từ chối | Authentication/transport | Đúng domain, password, broker profile, TLS handshake, LDAP lookup |
-| Connect thành công nhưng send bị denied | Authorization | User roles vs `write` Classic / `send` Artemis, destination thật, ACL wildcard |
-| Consumer không nhận, không có security exception | Chưa đủ bằng chứng lỗi quyền | Selector, queue pending, connection.start, consumer count, destination |
-| User có role nhưng create queue thất bại | Authorization tạo resource | Classic `admin`, Artemis `createAddress`/`create*Queue` |
-| Artemis dùng JAAS đúng nhưng role luôn rỗng | LoginModule options | `.role` thay vì `.group`; file path, Role=UserList |
-| Classic dùng `.role` và không có nhóm | LoginModule options | Classic cần `.group`, kiểm tra users/groups file |
-| LDAP bind được nhưng không đủ quyền | Role search/ACL | `roleBase`, group membership, `roleName`, mapping role-to-ACL |
-| LDAP login timeout dài | Directory/LDAP transport | `connectionTimeout`, `readTimeout`, DNS/network, LDAP responsiveness |
-| TLS lỗi “PKIX path building failed” | JVM truststore/chain | Broker JVM truststore cho LDAPS; client JVM truststore cho JMS TLS |
-| Đổi password nhưng connection cũ vẫn hoạt động | Session/cache lifecycle | Cache/reload, existing connections, force reconnect, revoke procedure |
-| Sửa `broker.xml` mà JAAS domain không đổi | Sai tệp cấu hình | Artemis `bootstrap.xml` + `login.config`, startup JVM property |
-| Classic plugin không được sử dụng | Sai cấu hình broker | `activemq.xml` thực sự load, `<plugins>`, plugin ordering/entry |
-| App Boot dùng credential cũ | Client config/deploy | `spring.activemq.*` hoặc `spring.artemis.*`, env resolution, connection pool |
-| DLQ/advisory mở cho mọi user | Authorization map | Wildcards, role groups, management/advisory permissions |
+| Wrong password still enters the broker | Authentication fallback / anonymous | `GuestLoginModule`, `anonymousAccessAllowed`, JAAS flags, active domain |
+| Valid credentials, yet connect is refused | Authentication/transport | Right domain, password, broker profile, TLS handshake, LDAP lookup |
+| Connect succeeds, yet send is denied | Authorization | User roles vs. Classic `write` / Artemis `send`, actual destination, wildcard ACLs |
+| Consumer receives nothing, no security exception | Insufficient evidence of permission error | Selector, pending messages, `connection.start`, consumer count, destination |
+| User has roles, yet queue creation fails | Resource creation authorization | Classic `admin`, Artemis `createAddress`/`create*Queue` |
+| Artemis uses right JAAS, yet roles are always empty | LoginModule options | `.role` instead of `.group`; file path, `Role=UserList` format |
+| Classic uses `.role` and gets no groups | LoginModule options | Classic requires `.group`; check users/groups files |
+| LDAP binds successfully, yet lacks permissions | Role search/ACL | `roleBase`, group membership, `roleName`, role-to-ACL mapping |
+| Long LDAP login timeouts | Directory/LDAP transport | `connectionTimeout`, `readTimeout`, DNS/network, LDAP responsiveness |
+| TLS error "PKIX path building failed" | JVM truststore/chain | Broker JVM truststore for LDAPS; client JVM truststore for JMS TLS |
+| Password changed, yet old connection still works | Session/cache lifecycle | Cache/reload, existing connections, forced reconnect, revocation procedure |
+| Edited `broker.xml`, yet JAAS domain unchanged | Wrong config file | Artemis `bootstrap.xml` + `login.config`, startup JVM property |
+| Classic plugin is ignored | Wrong broker config | Actually loaded `activemq.xml`, `<plugins>`, plugin ordering/entries |
+| Boot app uses stale credentials | Client config/deploy | `spring.activemq.*` or `spring.artemis.*`, env resolution, connection pool |
+| DLQ/advisories open to every user | Authorization map | Wildcards, role groups, management/advisory permissions |
 
-## 16. Checklist production và tài liệu tham khảo
+## 16. Production Checklist and References
 
 ### Checklist
 
-- [ ] Mỗi ứng dụng có **service account** riêng; producer/consumer không dùng admin account.
-- [ ] Authentication và authorization được kiểm thử **độc lập**.
-- [ ] Classic chỉ dùng một strategy có chủ đích: `simpleAuthenticationPlugin` hoặc JAAS; không chồng plugin vô tình.
-- [ ] Classic `PropertiesLoginModule` dùng option `.group`; Artemis dùng `.role`.
-- [ ] Artemis JAAS domain được khai báo tại `bootstrap.xml`, module tại `login.config` và quyền tại `broker.xml`.
-- [ ] Role/group từ properties/LDAP **khớp chính xác** ACL destination.
-- [ ] `security-enabled` không bị tắt để né lỗi; anonymous/guest fallback không mở không kiểm soát.
-- [ ] LDAP dùng LDAPS/StartTLS có kiểm chứng, bind account read-only, truststore đúng JVM và timeout giới hạn.
-- [ ] Password/bind secret không nằm trong source, image, log hoặc CLI arguments đọc được bởi người không có quyền.
-- [ ] Tài khoản thay đổi/thu hồi có quy trình quản lý existing Connections và security caches.
-- [ ] Negative tests bao phủ password sai, user không role, producer consume, consumer send, DLQ và tạo queue.
-- [ ] Management/console/JMX/bridges/advisory/acceptors được kiểm tra như các bề mặt riêng.
-- [ ] Credential rotation, audit, alert tăng login failure và LDAP outage có owner rõ ràng.
-- [ ] Security tests chạy theo đúng broker, JMS client version, protocol và JAAS login modules của production.
+- [ ] Every application has its own **service account**; producers/consumers never use admin accounts.
+- [ ] Authentication and authorization are tested **independently**.
+- [ ] Classic uses one intentional strategy: `simpleAuthenticationPlugin` or JAAS; no accidental plugin stacking.
+- [ ] Classic `PropertiesLoginModule` uses option `.group`; Artemis uses `.role`.
+- [ ] Artemis JAAS domain is declared in `bootstrap.xml`, modules in `login.config`, and permissions in `broker.xml`.
+- [ ] Roles/groups from properties/LDAP **match** destination ACLs exactly.
+- [ ] `security-enabled` is never turned off to bypass errors; anonymous/guest fallbacks are not left open unchecked.
+- [ ] LDAP uses verified LDAPS/StartTLS, a read-only bind account, truststore on the right JVM, and bounded timeouts.
+- [ ] Passwords/bind secrets are absent from source, images, logs, and CLI arguments visible to unauthorized users.
+- [ ] Account changes/revocations have procedures to manage existing Connections and security caches.
+- [ ] Negative tests cover wrong password, roleless user, producer consume, consumer send, DLQ, and queue creation.
+- [ ] Management/console/JMX/bridges/advisories/acceptors are audited as separate attack surfaces.
+- [ ] Credential rotation, auditing, login-failure spike alerts, and LDAP outages have clear owners.
+- [ ] Security tests run against the exact broker, JMS client versions, protocols, and JAAS login modules used in production.
 
-### Tài liệu chính thức
+### Official Documentation
 
-1. [ActiveMQ Classic — Security](https://activemq.apache.org/components/classic/documentation/security): `simpleAuthenticationPlugin`, JAAS plugin, `PropertiesLoginModule`, `authorizationPlugin` và LDAP examples.
-2. [ActiveMQ Classic — Cached LDAP Authorization Module](https://activemq.apache.org/components/classic/documentation/cached-ldap-authorization-module): cơ chế lưu ACL trong LDAP riêng với login module.
-3. [Apache ActiveMQ Artemis — Security](https://artemis.apache.org/components/artemis/documentation/latest/security.html): `bootstrap.xml`, JAAS security manager, `PropertiesLoginModule`, `LDAPLoginModule`, role permissions và security settings.
-4. [Apache ActiveMQ Artemis — Configuring Transports](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): transport acceptors và TLS.
-5. [JAAS LoginModule Control Flags — Oracle](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/security/auth/login/Configuration.html): các flags `required/requisite/sufficient/optional` trong hệ JAAS.
+1. [ActiveMQ Classic — Security](https://activemq.apache.org/components/classic/documentation/security): `simpleAuthenticationPlugin`, JAAS plugin, `PropertiesLoginModule`, `authorizationPlugin`, and LDAP examples.
+2. [ActiveMQ Classic — Cached LDAP Authorization Module](https://activemq.apache.org/components/classic/documentation/cached-ldap-authorization-module): mechanism for storing ACLs in LDAP separately from the login module.
+3. [Apache ActiveMQ Artemis — Security](https://artemis.apache.org/components/artemis/documentation/latest/security.html): `bootstrap.xml`, JAAS security manager, `PropertiesLoginModule`, `LDAPLoginModule`, role permissions, and security settings.
+4. [Apache ActiveMQ Artemis — Configuring Transports](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): transport acceptors and TLS.
+5. [JAAS LoginModule Control Flags — Oracle](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/security/auth/login/Configuration.html): the `required/requisite/sufficient/optional` flags in JAAS.
 
-> **Ghi nhớ:** **Broker phải biết client là ai trước, rồi mới quyết định client được phép thao tác gì.** Classic chọn authentication plugin trong `activemq.xml`; Artemis chọn JAAS domain trong `bootstrap.xml` và thực thi role ACL trong `broker.xml`. LDAP chỉ cung cấp danh tính/nhóm nếu đã cấu hình đúng search/bind; **TLS, authorization, quản lý secret và thu hồi quyền** vẫn phải được thiết kế, kiểm chứng và vận hành riêng.
+> **Remember:** **The broker must know who the client is first, and only then decide what the client is allowed to do.** Classic selects its authentication plugin in `activemq.xml`; Artemis selects its JAAS domain in `bootstrap.xml` and enforces role ACLs in `broker.xml`. LDAP only supplies identities/groups when searches and binds are configured accurately; **TLS, authorization, secret management, and revocation** must still be designed, verified, and operated separately.

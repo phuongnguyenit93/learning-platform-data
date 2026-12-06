@@ -1,20 +1,20 @@
-# Định danh số, UUID, khóa tự nhiên và khóa ghép
+# Numeric Identifiers, UUIDs, Natural Keys, and Composite Keys
 
-Trong một REST API, URI phải giúp client tham chiếu đúng resource qua nhiều lần gọi. Đoạn `1842` trong `/orders/1842` có thể là số tự tăng trong cơ sở dữ liệu, một mã công khai do dịch vụ cấp hoặc một khóa nghiệp vụ. Hình thức giống nhau không có nghĩa là các hợp đồng định danh giống nhau.
+In a REST API, a URI must allow clients to reliably reference the right resource across multiple calls. The `1842` segment in `/orders/1842` could be an auto-incrementing database integer, a service-issued public identifier, or a business key. Looking identical on the wire does not mean the identification contracts are the same.
 
-Bài học thuộc chương **Thiết kế URI** của module **INTEGRATION_API_REST**. Trọng tâm là chọn và biểu diễn định danh sao cho URI ổn định, hợp đồng dữ liệu rõ ràng và có thể triển khai trong Java/Spring hoặc công nghệ tương đương. Các quyết định này còn ảnh hưởng đến phân quyền, cache, idempotency và kiểm thử API.
+This lesson belongs to the **URI Design** chapter of the **INTEGRATION_API_REST** module. The focus is on choosing and representing identifiers so that URIs are stable, data contracts are clear, and designs can be implemented in Java/Spring or equivalent technology. These decisions also affect authorization, caching, idempotency, and API testing.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt khóa lưu trữ, định danh công khai và khóa nghiệp vụ.
-- So sánh định danh số, UUID, khóa tự nhiên và khóa ghép theo yêu cầu cụ thể.
-- Thiết kế URI, quy tắc chuẩn hóa và phản hồi lỗi cho từng dạng định danh.
-- Tránh dùng độ khó đoán của ID để thay thế kiểm tra quyền truy cập.
-- Giữ liên kết hoạt động khi dữ liệu nghiệp vụ hoặc mô hình lưu trữ thay đổi.
+- Distinguish storage keys, public identifiers, and business keys.
+- Compare numeric identifiers, UUIDs, natural keys, and composite keys for specific requirements.
+- Design URIs, normalization rules, and error responses for each identifier style.
+- Avoid relying on ID unpredictability as a substitute for access control checks.
+- Keep links working when business data or storage models evolve.
 
-## 1. Định danh là hợp đồng về danh tính resource
+## 1. Identifiers Are Contracts About Resource Identity
 
-Xét một đơn hàng có dữ liệu nội bộ như sau:
+Consider an order with the following internal data:
 
 ```text
 database_id = 1842
@@ -22,15 +22,15 @@ public_id   = 8c8f0a62-d1b7-4b85-9aa4-2a2c6f2e7b31
 order_no    = DH-2026-01842
 ```
 
-Ba giá trị phục vụ ba mục đích khác nhau:
+These three values serve three different purposes:
 
-| Khái niệm | Vai trò | Có nhất thiết xuất hiện trong URI? |
+| Concept | Role | Must it appear in the URI? |
 | --- | --- | --- |
-| Khóa lưu trữ | Liên kết bản ghi, tạo khóa ngoại, phục vụ truy vấn | Không |
-| Định danh công khai | Tham chiếu resource trong API và các tích hợp | Thường có |
-| Khóa nghiệp vụ | Tra cứu, đối soát, hiển thị cho người dùng | Tùy độ ổn định và phạm vi duy nhất |
+| Storage key | Link records, form foreign keys, serve queries | No |
+| Public identifier | Reference the resource in APIs and integrations | Usually yes |
+| Business key | Lookup, reconciliation, user-facing display | Depends on stability and uniqueness scope |
 
-Một thiết kế có thể chọn:
+A design might choose:
 
 ```http
 GET /orders/8c8f0a62-d1b7-4b85-9aa4-2a2c6f2e7b31
@@ -44,75 +44,75 @@ GET /orders/8c8f0a62-d1b7-4b85-9aa4-2a2c6f2e7b31
 }
 ```
 
-`database_id` không cần xuất hiện trong response. Đổi từ một bảng sang nhiều bảng hoặc chuyển hệ quản trị cơ sở dữ liệu không bắt buộc phải đổi URI công khai.
+`database_id` does not need to appear in the response. Splitting one table into multiple tables or migrating database engines does not force changing public URIs.
 
-Tách hai loại ID cũng có chi phí: cần cột và chỉ mục bổ sung, ràng buộc duy nhất và bước ánh xạ khi truy vấn. Với một hệ thống nhỏ, ID số nội bộ có thể dùng trực tiếp nếu đáp ứng hợp đồng lâu dài. Tách ID là một lựa chọn kiến trúc, không phải điều kiện để API được gọi là REST.
+Separating the two IDs also has costs: extra columns and indexes, unique constraints, and a mapping step during queries. For a small system, an internal numeric ID can be used directly if it meets long-term contract requirements. Separating IDs is an architectural choice, not a requirement for an API to be called REST.
 
-### 1.1. Bốn câu hỏi trước khi chọn kiểu ID
+### 1.1. Four Questions Before Choosing an ID Type
 
-1. **Duy nhất trong phạm vi nào?** Toàn dịch vụ, trong một tenant hay trong một resource cha?
-2. **Có thay đổi không?** Đổi tên, chuyển chủ sở hữu hoặc sửa sai nghiệp vụ có làm đổi ID không?
-3. **Ai cấp ID?** Một cơ sở dữ liệu trung tâm, nhiều dịch vụ hay client?
-4. **Phải duy trì tham chiếu bao lâu?** Chỉ trong một phiên làm việc hay qua nhiều năm tích hợp?
+1. **Within what scope is it unique?** Across the entire service, within a tenant, or within a parent resource?
+2. **Can it change?** Does renaming, changing ownership, or correcting a business mistake alter the ID?
+3. **Who issues the ID?** A central database, multiple services, or the client?
+4. **How long must references remain valid?** Only within a session or across years of integration?
 
-Trong API nhiều tenant, `invoiceNumber = 1001` có thể lặp lại ở hai tenant. Khi đó, chỉ `1001` chưa đủ xác định hóa đơn. Phạm vi tenant phải được thể hiện bằng URI hoặc một ngữ cảnh được xác định rõ và được xác thực.
+In a multi-tenant API, `invoiceNumber = 1001` may repeat across two tenants. In that case, `1001` alone is not enough to identify the invoice. Tenant scope must be expressed through the URI or a well-defined, authenticated context.
 
-### 1.2. ID nên được client coi là opaque
+### 1.2. Clients Should Treat IDs as Opaque
 
-Opaque nghĩa là client lưu và gửi lại nguyên giá trị, không suy ra quy tắc nghiệp vụ từ cấu trúc bên trong. Nếu ID là `1842`, client không nên tự tạo ID tiếp theo bằng `1842 + 1`. Nếu ID có dạng UUID, client không nên suy ra thời điểm tạo hay quyền sở hữu từ các ký tự của nó.
+Opaque means clients store and return the exact value without inferring business rules from its internal structure. If the ID is `1842`, clients should not predict the next ID with `1842 + 1`. If the ID is a UUID, clients should not deduce creation time or ownership from its characters.
 
-Tính opaque không có nghĩa là không có cú pháp. API vẫn cần công bố hình thức hợp lệ để client truyền đúng, nhưng không nên yêu cầu client hiểu thuật toán cấp ID.
+Opaqueness does not mean having no syntax. The API still needs to publish the valid format so clients pass it correctly, without requiring clients to understand the ID generation algorithm.
 
-## 2. Định danh số: đơn giản nhưng cần hợp đồng rõ ràng
+## 2. Numeric Identifiers: Simple, Yet Requiring a Clear Contract
 
-Ví dụ:
+Examples:
 
 ```http
 GET /orders/1842
 GET /customers/926
 ```
 
-Định danh số thường xuất phát từ sequence hoặc cột tự tăng. Trong một nơi cấp số được kiểm soát, nó ngắn, dễ đọc trong log và thuận tiện khi tra cứu thủ công.
+Numeric identifiers often come from sequences or auto-increment columns. Within a controlled generator, they are short, easy to read in logs, and convenient for manual lookup.
 
-### 2.1. Ưu điểm và giới hạn
+### 2.1. Advantages and Limitations
 
-- Nhỏ gọn, thuận tiện cho thao tác hỗ trợ vận hành.
-- Thường phù hợp với khóa chính số nguyên đã có trong mô hình lưu trữ.
-- Cần cơ chế cấp số phù hợp nếu nhiều nơi tạo dữ liệu độc lập.
-- Dễ bị thử tuần tự; có thể hé lộ xu hướng về số lượng hoặc thứ tự cấp mã.
-- Không đảm bảo liên tục: rollback, xóa bản ghi hoặc cấp trước một khoảng số đều có thể tạo khoảng trống.
+- Compact and convenient for operational support tasks.
+- Often align with existing integer primary keys in the storage model.
+- Require proper number-generation design if multiple writers create data independently.
+- Easy to enumerate sequentially; may expose trends in volume or issuance order.
+- Not guaranteed to be gap-free: rollbacks, deletions, or pre-allocated ranges can leave gaps.
 
-Số lớn hơn không mặc nhiên có nghĩa là đơn hàng hoàn thành muộn hơn. Thứ tự cấp ID và thứ tự commit hoặc xử lý nghiệp vụ có thể khác nhau. Khi cần sắp xếp theo thời gian, hợp đồng phải có trường thời gian và quy tắc sắp xếp riêng.
+A larger number does not automatically mean an order finished later. ID allocation order and commit or business processing order can differ. When chronological sorting is needed, the contract must define dedicated timestamp fields and sorting rules.
 
-### 2.2. Định nghĩa cú pháp ngay từ đầu
+### 2.2. Define Syntax from the Start
 
-Một hợp đồng cho ID số dương có thể quy định:
+A contract for positive numeric IDs might specify:
 
 ```text
-Cú pháp: [1-9][0-9]*
-Phạm vi: 1 đến 9223372036854775807
-Dạng chuẩn: không có dấu +, dấu -, khoảng trắng hoặc số 0 ở đầu
+Syntax: [1-9][0-9]*
+Range: 1 to 9223372036854775807
+Canonical form: no +, -, whitespace, or leading zeros
 ```
 
-Theo hợp đồng này:
+Under this contract:
 
-| Đường dẫn | Diễn giải |
+| Path | Interpretation |
 | --- | --- |
-| `/orders/1842` | ID đúng cú pháp |
-| `/orders/001842` | Sai dạng chuẩn |
-| `/orders/+1842` | Sai cú pháp |
-| `/orders/0` | Ngoài miền ID đã quy định |
-| `/orders/99999999999999999999999` | Vượt phạm vi hỗ trợ |
+| `/orders/1842` | Valid ID syntax |
+| `/orders/001842` | Non-canonical form |
+| `/orders/+1842` | Invalid syntax |
+| `/orders/0` | Outside the specified ID range |
+| `/orders/99999999999999999999999` | Exceeds supported range |
 
-Đây là quy ước của API minh họa. Có hệ thống chấp nhận `0` hoặc số 0 ở đầu; điều quan trọng là công bố và áp dụng nhất quán. Nếu `001842` khác `1842` trong nghiệp vụ, giá trị đó nên được xem là mã chuỗi, không phải số để tính toán.
+This is an illustrative API convention. Some systems accept `0` or leading zeros; what matters is publishing and enforcing the rule consistently. If `001842` means something different from `1842` in the domain, that value should be treated as a string code rather than a number for arithmetic.
 
-Không chỉ kiểm tra biểu thức chính quy. Một chuỗi chỉ gồm chữ số vẫn có thể vượt miền của kiểu `long`; cần xử lý lỗi chuyển đổi trước khi gọi tầng dữ liệu.
+Do not rely solely on a regular expression check. A digits-only string can still overflow the `long` range; handle parsing errors before calling the data layer.
 
-### 2.3. ID số trong URI và JSON
+### 2.3. Numeric IDs in URIs and JSON
 
-Path parameter luôn được truyền dưới dạng văn bản trên đường dẫn. Vấn đề mất chính xác thường xuất hiện khi ID lớn được đưa vào JSON dạng number rồi client xử lý bằng kiểu số không đủ chính xác.
+Path parameters are always transmitted as text in the path. Precision loss usually happens when a large ID is serialized as a JSON number and read by a client using a numeric type with insufficient precision.
 
-Ví dụ, JavaScript `Number` chỉ biểu diễn chính xác mọi số nguyên trong miền an toàn đến `9007199254740991`. Java `long` có miền lớn hơn. Vì ID không phải đại lượng để cộng trừ, API có thể thống nhất trả ID dưới dạng chuỗi:
+For example, JavaScript `Number` safely represents integers accurately only up to `9007199254740991`. Java `long` has a larger range. Because IDs are not quantities for arithmetic, an API can standardize on returning IDs as strings:
 
 ```json
 {
@@ -120,11 +120,11 @@ Ví dụ, JavaScript `Number` chỉ biểu diễn chính xác mọi số nguyên
 }
 ```
 
-Khi chọn cách này, hợp đồng dữ liệu cũng phải khai báo `id` là chuỗi. Không trả số ở endpoint này và chuỗi ở endpoint khác cho cùng một loại resource.
+When choosing this approach, the data contract must also declare `id` as a string. Do not return a number in one endpoint and a string in another for the same resource type.
 
-## 3. UUID: cấp ID phân tán với đánh đổi về độ dài
+## 3. UUIDs: Distributed Issuance with a Length Trade-off
 
-Ví dụ một UUID dạng văn bản:
+Example of a text-form UUID:
 
 ```text
 8c8f0a62-d1b7-4b85-9aa4-2a2c6f2e7b31
@@ -134,18 +134,18 @@ Ví dụ một UUID dạng văn bản:
 GET /orders/8c8f0a62-d1b7-4b85-9aa4-2a2c6f2e7b31
 ```
 
-UUID có giá trị 128 bit, thường được trình bày thành 36 ký tự gồm các nhóm chữ số hệ mười sáu và dấu gạch nối. Nó cho phép nhiều nơi tạo ID mà không cần xin từng số từ cùng một sequence trung tâm.
+A UUID is a 128-bit value, commonly formatted as 36 characters of hexadecimal digit groups separated by hyphens. It allows multiple writers to generate IDs without requesting sequential numbers from a central counter.
 
-### 3.1. Khi nào UUID có ích?
+### 3.1. When Are UUIDs Useful?
 
-- Nhiều node hoặc dịch vụ cần tạo resource độc lập.
-- Cần cấp định danh trước khi lưu bản ghi.
-- Cần hợp nhất dữ liệu từ nhiều nguồn mà ít phụ thuộc vào bộ đếm chung.
-- Muốn tránh lộ trực tiếp một bộ đếm công khai.
+- Multiple nodes or services need to create resources independently.
+- An identifier must be assigned before saving the record.
+- Data from multiple sources needs to be merged with minimal reliance on a shared counter.
+- You want to avoid exposing a public sequential counter directly.
 
-UUID ngẫu nhiên có xác suất trùng rất thấp khi được tạo đúng, nhưng xác suất thấp không phải bảo đảm tuyệt đối. Vẫn cần ràng buộc duy nhất trong nơi lưu trữ và cách xử lý lỗi trùng phù hợp.
+Properly generated random UUIDs have a very low collision probability, though low probability is not an absolute guarantee. You still need unique constraints in storage and appropriate duplicate-error handling.
 
-Một ví dụ tạo UUID trong Java:
+Example of generating a UUID in Java:
 
 ```java
 import java.util.UUID;
@@ -154,203 +154,203 @@ UUID publicId = UUID.randomUUID();
 String pathSegment = publicId.toString();
 ```
 
-`UUID.randomUUID()` tạo UUID ngẫu nhiên phiên bản 4. Ví dụ này không yêu cầu client biết phiên bản hoặc tự tạo UUID. Quyền cấp ID vẫn thuộc hợp đồng API.
+`UUID.randomUUID()` generates a version 4 random UUID. This example does not require clients to know the version or generate UUIDs themselves. Authority to assign IDs remains part of the API contract.
 
-### 3.2. UUID không tự động nhanh hơn hoặc an toàn hơn
+### 3.2. UUIDs Are Not Automatically Faster or More Secure
 
-UUID dài hơn ID số, khó đọc qua điện thoại và chiếm nhiều dung lượng hơn trong log hoặc chỉ mục nếu lưu theo dạng chuỗi. Chèn UUID ngẫu nhiên vào một số kiểu chỉ mục có thể kém thuận lợi về tính cục bộ so với khóa tăng dần. Hiệu năng thực tế còn phụ thuộc cơ sở dữ liệu, kiểu cột, chỉ mục và tải ghi; cần đo trên hệ thống cụ thể.
+UUIDs are longer than numeric IDs, harder to read aloud over the phone, and take more space in logs or indexes if stored as strings. Inserting random UUIDs into certain index structures can have poorer locality than sequential keys. Actual performance depends on the database, column type, indexes, and write load; measure on the specific system.
 
-Có thể dùng khóa số nội bộ cho quan hệ dữ liệu và UUID làm định danh công khai. Cũng có thể dùng UUID trực tiếp làm khóa chính. Không thể chọn chỉ bằng việc nhìn hình thức URI.
+You can use an internal numeric key for data relationships and a UUID as the public identifier. You can also use a UUID directly as the primary key. You cannot choose solely by looking at URI aesthetics.
 
-UUID khó đoán hơn số tự tăng, nhưng người dùng vẫn có thể biết UUID của resource khác qua log, liên kết được chia sẻ hoặc dữ liệu bị lộ. Mọi lần truy cập vẫn phải kiểm tra quyền trên đúng resource.
+UUIDs are harder to guess than auto-incrementing integers, yet users can still learn another resource's UUID via logs, shared links, or leaked data. Every access must still check permissions on the specific resource.
 
-### 3.3. Quy định một dạng chuẩn
+### 3.3. Specify One Canonical Format
 
-Ví dụ hợp đồng chọn UUID chữ thường có dấu gạch nối:
+For example, a contract chooses lowercase hyphenated UUIDs:
 
 ```text
 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-x thuộc 0-9 hoặc a-f
+where x is in 0-9 or a-f
 ```
 
-Cần quyết định rõ cách xử lý chữ hoa, dạng không có gạch nối và khoảng trắng. Không nên để một tầng chấp nhận dạng này trong khi gateway, cache và tầng ứng dụng hiểu theo dạng khác.
+Decide explicitly how uppercase letters, non-hyphenated forms, and whitespace are handled. Do not let one layer accept a variant while the gateway, cache, and application layer interpret it differently.
 
-Một cách đơn giản là chỉ nhận dạng chuẩn. Cách khác là nhận một số biến thể rồi chuyển về URI chuẩn theo chính sách đã công bố. Với request làm thay đổi dữ liệu, không nên dựa vào một redirect chưa được thiết kế và kiểm thử để sửa đường dẫn cho client.
+A simple approach is accepting only the canonical form. Another is accepting certain variants and redirecting to the canonical URI per published policy. For state-changing requests, do not rely on an undesigned, untested redirect to fix client paths.
 
-Đối với parser có thể nhận đầu vào rộng hơn hợp đồng, cần kiểm tra hình thức văn bản trước khi parse. Parse được không đồng nghĩa với đúng cú pháp công khai đã hứa với client.
+For parsers that accept broader input than the contract, validate the text format before parsing. Being parseable does not mean it matches the public syntax promised to clients.
 
-## 4. Khóa tự nhiên: gần nghiệp vụ nhưng dễ kéo theo thay đổi
+## 4. Natural Keys: Close to the Domain, Prone to Change
 
-Khóa tự nhiên là thuộc tính hoặc tổ hợp thuộc tính có ý nghĩa trong miền nghiệp vụ và có thể dùng để phân biệt đối tượng. Ví dụ gồm mã quốc gia, tên đăng nhập, mã sản phẩm do tổ chức quản lý hoặc mã sân bay.
+A natural key is an attribute or combination of attributes that carries business meaning and can distinguish entities. Examples include country codes, usernames, organization-managed product codes, or airport codes.
 
 ```http
 GET /countries/VN
 GET /products/SKU-AX-120
 ```
 
-Một giá trị chỉ là tên gọi quen thuộc chưa chắc đã là khóa. Muốn dùng làm định danh, nó phải duy nhất trong phạm vi đã chọn và có quy tắc vòng đời rõ ràng.
+A familiar name is not automatically a key. To serve as an identifier, it must be unique within the chosen scope and have clear lifecycle rules.
 
-### 4.1. Ba rủi ro cần kiểm tra
+### 4.1. Three Risks to Check
 
-**Khả năng thay đổi.** Người dùng có thể đổi email hoặc username. Doanh nghiệp có thể đổi quy ước SKU. Nếu URI chứa trực tiếp giá trị đó, tất cả tham chiếu cũ cần được xử lý khi giá trị thay đổi.
+**Mutability.** Users can change emails or usernames. A company might change SKU conventions. If the URI embeds that value directly, all old references must be handled when the value changes.
 
-**Phạm vi duy nhất.** SKU có thể duy nhất trong một nhà bán hàng, nhưng trùng giữa hai nhà bán hàng. Mã nhân viên có thể lặp lại giữa các công ty hoặc được cấp lại sau nhiều năm.
+**Uniqueness scope.** An SKU might be unique within one seller, yet collide across two sellers. Employee codes might repeat across companies or be reassigned after several years.
 
-**Chuẩn hóa.** `abc`, `ABC` và ` abc ` có phải cùng một khóa không? Dấu, Unicode, khoảng trắng và quy tắc so sánh trong cơ sở dữ liệu có thống nhất với API không?
+**Normalization.** Are `abc`, `ABC`, and ` abc ` the same key? Do accents, Unicode normalization, whitespace, and database collation rules align with the API?
 
-Không nên tự động viết thường mọi khóa. Với một số miền, chữ hoa và chữ thường là một phần của giá trị. Quy tắc phải do nghiệp vụ và hợp đồng dữ liệu quyết định.
+Do not blindly lowercase all keys. In some domains, uppercase and lowercase carry meaning. Rules must be decided by domain logic and the data contract.
 
-### 4.2. Tách tra cứu theo nghiệp vụ khỏi URI chuẩn
+### 4.2. Separate Business Lookups from Canonical URIs
 
-Nếu email có thể đổi, nên dùng ID ổn định làm URI chính:
+If an email can change, use a stable ID for the canonical URI:
 
 ```http
 GET /users/8c8f0a62-d1b7-4b85-9aa4-2a2c6f2e7b31
 ```
 
-Thao tác tìm theo email có thể là truy vấn trên collection, nếu chính sách truy cập cho phép:
+Looking up by email can be a collection query, if access policies allow it:
 
 ```http
 GET /users?email=lan%40example.com
 ```
 
-Endpoint collection vẫn trả cấu trúc danh sách theo hợp đồng, kể cả khi chỉ có tối đa một kết quả. Không nên lúc trả mảng, lúc trả một object chỉ vì bộ lọc hiện tại khớp đúng một người dùng.
+The collection endpoint still returns the contracted list structure even when at most one match exists. Do not return an array sometimes and a single object other times just because the current filter matches one user.
 
-Email là dữ liệu cá nhân và không phải bí mật. Đưa email vào path hoặc query đều có thể khiến nó xuất hiện trong access log, lịch sử hoặc hệ thống quan sát. HTTPS không tự loại bỏ việc ghi lại URL ở các thành phần được phép xem request. Với tra cứu nhạy cảm, cần chọn giao diện và chính sách logging phù hợp; không chuyển dữ liệu giữa path và query rồi coi như đã giải quyết vấn đề.
+Email is personal data, though not a secret. Putting email in either the path or the query can expose it in access logs, histories, or observability tools. HTTPS does not prevent URLs from being logged by components authorized to inspect requests. For sensitive lookups, choose an appropriate interface and logging policy; do not move data between path and query and consider the problem solved.
 
-### 4.3. Slug không luôn là định danh bền vững
+### 4.3. Slugs Are Not Always Durable Identifiers
 
 ```http
 GET /articles/thiet-ke-rest-api
 ```
 
-Slug giúp đọc URI nhưng có thể đổi theo tiêu đề và có thể trùng. Nếu bài viết cần liên kết lâu dài, có thể chọn ID ổn định làm định danh và để slug là thuộc tính hiển thị. Nếu dùng URI chứa cả ID và slug, phải xác định ID là phần quyết định danh tính, cách xử lý slug cũ và URI chuẩn được trả về.
+Slugs make URIs readable, but can change with titles and collide. If an article needs long-lived links, you can choose a stable ID as the identifier and keep the slug as a display attribute. If using a URI containing both ID and slug, define the ID as the authoritative identity, how old slugs are handled, and the canonical URI returned.
 
-Đổi khóa tự nhiên rồi cấp lại khóa cũ cho đối tượng khác là tình huống đặc biệt nguy hiểm: một liên kết cũ có thể dẫn đến một người dùng hoặc sản phẩm mới. Hợp đồng cần nêu việc có tái sử dụng khóa hay giữ alias hoặc tombstone cho khóa đã ngừng dùng.
+Changing a natural key and reassigning the old key to another entity is especially dangerous: an old link could lead to a new user or product. The contract must state whether keys are ever reused or if aliases or tombstones are retained for retired keys.
 
-## 5. Khóa ghép: danh tính phụ thuộc nhiều thành phần
+## 5. Composite Keys: Identity Depending on Multiple Components
 
-Khóa ghép gồm từ hai thành phần trở lên. Các thành phần có thể là khóa tự nhiên, khóa thay thế hoặc hỗn hợp. Đây là cách tổ chức danh tính, không phải một kiểu ký tự đối lập với số hay UUID.
+A composite key consists of two or more components. Components can be natural keys, surrogate keys, or a mix. This is a way of structuring identity, not a character format opposed to numbers or UUIDs.
 
-Ví dụ, SKU chỉ duy nhất trong một nhà bán hàng:
+For example, an SKU unique only within one seller:
 
 ```text
 (sellerId, sku)
 ```
 
-Một URI phù hợp có thể là:
+An appropriate URI could be:
 
 ```http
 GET /sellers/42/products/SKU-AX-120
 ```
 
-Đơn hàng có dòng hàng được đánh số trong phạm vi đơn:
+An order whose line items are numbered within the order scope:
 
 ```http
 GET /orders/1842/lines/3
 ```
 
-Hai dòng hàng `(1842, 3)` và `(1900, 3)` là hai resource khác nhau. Giá trị `3` không định danh duy nhất dòng hàng trên toàn hệ thống.
+The two line items `(1842, 3)` and `(1900, 3)` are two distinct resources. The value `3` does not uniquely identify a line item across the entire system.
 
-### 5.1. Path lồng nhau diễn tả phạm vi sở hữu
+### 5.1. Nested Paths Express Ownership Scope
 
 ```mermaid
 flowchart LR
-    S["Nhà bán hàng 42"] --> P["Sản phẩm SKU-AX-120"]
-    T["Nhà bán hàng 77"] --> Q["Sản phẩm SKU-AX-120"]
+    S["Seller 42"] --> P["Product SKU-AX-120"]
+    T["Seller 77"] --> Q["Product SKU-AX-120"]
 ```
 
-Cùng SKU nhưng hai nhà bán hàng tạo ra hai danh tính khác nhau. Tầng dữ liệu nên có ràng buộc duy nhất tương ứng, chẳng hạn `UNIQUE(seller_id, sku)`.
+The same SKU with two sellers forms two distinct identities. The data layer should have a matching unique constraint, such as `UNIQUE(seller_id, sku)`.
 
-Khi xử lý `/sellers/42/products/SKU-AX-120`, truy vấn và kiểm tra quyền phải ràng buộc cả hai thành phần. Không chỉ tìm theo SKU rồi bỏ qua `sellerId` trên đường dẫn.
+When handling `/sellers/42/products/SKU-AX-120`, queries and permission checks must bind both components. Never look up solely by SKU and ignore `sellerId` in the path.
 
-### 5.2. Không nối chuỗi tùy tiện
+### 5.2. Avoid Arbitrary String Concatenation
 
-Thiết kế sau cần một quy tắc phân tách bổ sung:
+The following design requires an additional parsing rule:
 
 ```http
 GET /products/42-SKU-AX-120
 ```
 
-Nếu một thành phần được phép chứa dấu phân tách, việc tách ngược trở nên dễ sai. Với phép nối không có quy tắc, `(ab-c, d)` và `(ab, c-d)` đều có thể thành `ab-c-d`.
+If a component is allowed to contain the delimiter, splitting it back becomes error-prone. With naive concatenation, both `(ab-c, d)` and `(ab, c-d)` produce `ab-c-d`.
 
-Có ba hướng thường dùng:
+There are three common approaches:
 
-| Hướng | Ví dụ | Khi phù hợp |
+| Approach | Example | When it fits |
 | --- | --- | --- |
-| Tách thành các path segment | `/sellers/42/products/SKU-AX-120` | Quan hệ phạm vi là một phần tự nhiên của danh tính |
-| Cấp ID công khai độc lập | `/products/8c8f0a62-d1b7-4b85-9aa4-2a2c6f2e7b31` | Cần tham chiếu toàn cục và ít phụ thuộc vào cấu trúc cha |
-| Mã hóa tuple thành một token | `/memberships/{membershipKey}` | Có nhu cầu cụ thể và một codec được quy định, kiểm thử rõ ràng |
+| Separate into path segments | `/sellers/42/products/SKU-AX-120` | The scope relationship is a natural part of identity |
+| Issue an independent public ID | `/products/8c8f0a62-d1b7-4b85-9aa4-2a2c6f2e7b31` | Global references and minimal coupling to parent structure are needed |
+| Encode the tuple into a single token | `/memberships/{membershipKey}` | Specific need exists with a clearly specified and tested codec |
 
-Token mã hóa không mặc nhiên là mã hóa bảo mật. Base64 hoặc cách ghép có thể giải mã chỉ giải quyết biểu diễn; nó không tạo quyền truy cập và cũng không thay thế ràng buộc duy nhất.
+An encoded token is not encrypted security. Base64 or reversible packing only solves representation; it does not grant authorization and does not replace unique constraints.
 
-### 5.3. Kiểm tra tính ổn định của resource cha
+### 5.3. Check Parent Resource Stability
 
-Nếu sản phẩm chuyển từ nhà bán hàng `42` sang `77`, URI lồng nhau có thay đổi không? Có hai mô hình khác nhau:
+If a product moves from seller `42` to `77`, does the nested URI change? There are two different models:
 
-- Sản phẩm là một resource độc lập, có thể đổi nhà bán hàng: ID công khai riêng thường giúp giữ URI ổn định.
-- Resource thực chất là một mặt hàng do một nhà bán hàng chào bán: đổi nhà bán hàng có thể tạo resource chào bán mới.
+- The product is an independent resource that can switch sellers: a separate public ID usually keeps the URI stable.
+- The resource is actually a seller's product listing: changing sellers may create a new listing resource.
 
-Độ sâu của path phải phản ánh danh tính nghiệp vụ. Không cần đưa toàn bộ quan hệ cơ sở dữ liệu vào URI như `/regions/1/companies/2/departments/3/users/4/orders/5` nếu chỉ `orderId` đã đủ và các cấp cha không thuộc danh tính của đơn hàng.
+Path depth should reflect business identity. There is no need to put every database relationship into the URI like `/regions/1/companies/2/departments/3/users/4/orders/5` if `orderId` alone suffices and parent levels are not part of the order's identity.
 
-## 6. Bảng lựa chọn theo yêu cầu thực tế
+## 6. Decision Matrix for Practical Requirements
 
-| Tiêu chí | Số được cấp tập trung | UUID ngẫu nhiên | Khóa tự nhiên | Khóa ghép |
+| Criterion | Centrally issued number | Random UUID | Natural key | Composite key |
 | --- | --- | --- | --- | --- |
-| Độ ngắn, dễ đọc | Thường thuận tiện | Dài, khó đọc thủ công | Tùy giá trị nghiệp vụ | Tăng theo số thành phần |
-| Tạo độc lập ở nhiều nơi | Cần thiết kế cấp số | Thuận tiện | Phụ thuộc quy tắc nghiệp vụ | Phụ thuộc từng thành phần |
-| Giữ ổn định khi đổi thuộc tính | Tốt nếu không tái cấp | Tốt nếu không tái cấp | Có thể khó | Phụ thuộc độ ổn định của mọi thành phần |
-| Ý nghĩa nghiệp vụ | Thường ít | Thường ít | Rõ | Có thể thể hiện phạm vi |
-| Bảo mật truy cập | Phải kiểm tra quyền | Phải kiểm tra quyền | Phải kiểm tra quyền | Phải kiểm tra quyền trên đủ phạm vi |
-| Ràng buộc dữ liệu | Duy nhất trong phạm vi cấp số | Ràng buộc duy nhất cho UUID | Duy nhất theo cách chuẩn hóa đã chọn | Duy nhất trên cả tuple |
+| Conciseness, readability | Usually convenient | Long, hard to read manually | Depends on business value | Grows with component count |
+| Independent creation across writers | Requires sequence coordination | Convenient | Depends on business rules | Depends on each component |
+| Stability when attributes change | Good if never reassigned | Good if never reassigned | Can be difficult | Depends on stability of all components |
+| Business meaning | Usually little | Usually little | Clear | Can express scope |
+| Access security | Must check permissions | Must check permissions | Must check permissions | Must check permissions across full scope |
+| Data constraints | Unique within issuance scope | Unique constraint on UUID | Unique per chosen normalization | Unique across full tuple |
 
-Không có một kiểu ID tối ưu cho mọi resource trong cùng dịch vụ. Chẳng hạn, mã quốc gia có thể là khóa tự nhiên thích hợp, đơn hàng dùng UUID công khai và dòng hàng dùng khóa ghép `(orderId, lineNumber)`.
+No single ID type is optimal for every resource in a service. For instance, country codes may be appropriate natural keys, orders may use public UUIDs, and line items may use composite keys `(orderId, lineNumber)`.
 
-Một thứ tự quyết định hữu ích là: xác định danh tính nghiệp vụ, xác định phạm vi duy nhất, kiểm tra tính ổn định, sau đó mới chọn biểu diễn số hay chuỗi và cách tạo ID.
+A helpful decision sequence is: define business identity, define uniqueness scope, check stability, and only then choose numeric or string representation and generation strategy.
 
-## 7. URI chuẩn, ký tự đặc biệt và route không mơ hồ
+## 7. Canonical URIs, Special Characters, and Unambiguous Routes
 
-### 7.1. Mỗi thành phần có một cách biểu diễn rõ ràng
+### 7.1. Each Component Has a Clear Representation
 
-Nếu khóa tự nhiên chứa `/`, `?`, `#`, `%` hoặc khoảng trắng, không thể chèn nguyên giá trị vào đường dẫn rồi mong router hiểu nó là một segment duy nhất.
+If a natural key contains `/`, `?`, `#`, `%`, or spaces, you cannot insert the raw value into a path and expect the router to treat it as a single segment.
 
-- `/` phân chia path segment.
-- `?` bắt đầu query.
-- `#` bắt đầu fragment; phần fragment không được gửi trong HTTP request target tới server.
-- `%` tham gia biểu diễn percent-encoding.
+- `/` separates path segments.
+- `?` starts the query.
+- `#` starts the fragment; fragments are not sent in the HTTP request target to the server.
+- `%` introduces percent-encoding.
 
-Client phải dùng công cụ tạo URI để mã hóa đúng từng thành phần, không mã hóa cả URL như một chuỗi dữ liệu. Không decode nhiều lần ở các tầng khác nhau.
+Clients must use a URI builder to encode each component properly rather than encoding an entire URL as a single data string. Do not decode multiple times across layers.
 
-Ngay cả khi dấu `/` trong giá trị được biểu diễn thành `%2F`, gateway hoặc server có thể từ chối hay chuẩn hóa nó trước khi controller nhận được request. Nếu khóa nghiệp vụ cần chứa những ký tự gây khó cho routing, cân nhắc dùng ID công khai khác hoặc một endpoint tra cứu có hợp đồng rõ ràng. Quyết định phải được kiểm tra trên cả chuỗi proxy, gateway và ứng dụng.
+Even when `/` inside a value is encoded as `%2F`, gateways or servers may reject or normalize it before the controller receives the request. If a business key needs characters that complicate routing, consider another public ID or a lookup endpoint with a clear contract. Decisions must be tested across the entire proxy, gateway, and application chain.
 
-### 7.2. Tránh hai namespace dùng cùng một route
+### 7.2. Avoid Sharing One Route Between Two Namespaces
 
-Giả sử API vừa nhận UUID vừa nhận username qua cùng một mẫu:
+Suppose an API accepts both UUIDs and usernames via one pattern:
 
 ```http
 GET /users/{idOrUsername}
 ```
 
-Nếu username có thể mang hình thức UUID, server không còn biết chắc client muốn tra cứu theo loại nào. Dù hiện tại không trùng, quy tắc đoán từ hình thức tạo ra một ràng buộc ngầm lên dữ liệu tương lai.
+If a username can take the form of a UUID, the server can no longer tell which lookup type the client wants. Even if none currently collide, guessing by shape creates an implicit constraint on future data.
 
-Một thiết kế rõ hơn:
+A clearer design:
 
 ```http
 GET /users/{userId}
 GET /users?username=lan
 ```
 
-Nếu chọn một route tra cứu riêng như `/users/by-username/{username}`, cần công bố namespace đó và giải quyết từ khóa dành riêng. Tương tự, `/users/me` phải là một route được định nghĩa rõ, không để username `me` vô tình tranh chấp với định danh người dùng hiện tại.
+If choosing a separate lookup route like `/users/by-username/{username}`, publish that namespace and handle reserved keywords. Similarly, `/users/me` must be a clearly defined route, ensuring a username `me` cannot accidentally collide with the current-user endpoint.
 
-### 7.3. Tính nhất quán giúp cache và liên kết ổn định
+### 7.3. Consistency Stabilizes Caches and Links
 
-`/orders/1842`, `/orders/001842` và một alias cũ có thể tạo nhiều khóa cache hoặc nhiều liên kết cho cùng resource nếu hệ thống chấp nhận tất cả. Điều đó làm phức tạp việc vô hiệu hóa cache và đối chiếu log.
+`/orders/1842`, `/orders/001842`, and an old alias can create multiple cache keys or multiple links for the same resource if the system accepts all of them. That complicates cache invalidation and log correlation.
 
-API nên trả URI chuẩn khi tạo resource và sử dụng cùng dạng ID trong response, liên kết và tài liệu. Không dùng dạng ID khác nhau chỉ vì một endpoint đi qua bảng dữ liệu khác. URI chuẩn cũng không tự quyết định response có được cache chia sẻ hay không; chính sách cache còn phải xét thông tin người dùng và quyền truy cập.
+APIs should return the canonical URI upon creation and use the same ID format in responses, links, and documentation. Do not emit different ID formats just because one endpoint reads a different table. A canonical URI alone also does not determine whether a response may be shared-cached; cache policies must account for user context and authorization.
 
-## 8. Tạo resource, định danh và idempotency
+## 8. Resource Creation, Identification, and Idempotency
 
-Khi server cấp ID:
+When the server assigns the ID:
 
 ```http
 POST /orders
@@ -376,48 +376,48 @@ Content-Type: application/json
 }
 ```
 
-`Location` và `id` phải tham chiếu cùng resource. Khóa nghiệp vụ như `orderNumber` có thể được cấp theo quy trình riêng.
+`Location` and `id` must reference the same resource. A business key like `orderNumber` can be assigned via a separate workflow.
 
-Nếu client gửi lại `POST` vì không nhận được response, việc server dùng UUID không ngăn tạo hai đơn hàng với hai UUID khác nhau. ID resource và khóa chống lặp request là hai khái niệm riêng:
+If a client retries `POST` because it missed the response, using UUIDs on the server does not prevent creating two orders with two different UUIDs. A resource ID and a request deduplication key are separate concepts:
 
-| Giá trị | Xác định điều gì? | Vòng đời điển hình |
+| Value | What it identifies | Typical lifecycle |
 | --- | --- | --- |
-| Resource ID | Resource nào đang được tham chiếu | Gắn với vòng đời resource |
-| Khóa idempotency | Lần yêu cầu nghiệp vụ nào đang được gửi lại | Theo phạm vi và thời gian lưu chống lặp đã công bố |
-| Khóa nghiệp vụ | Đối tượng hoặc chứng từ trong nghiệp vụ | Theo quy tắc nghiệp vụ |
+| Resource ID | Which resource is being referenced | Tied to the resource's lifecycle |
+| Idempotency key | Which retried business request is being sent | Tied to the published deduplication scope and retention window |
+| Business key | Business entity or document | Governed by business rules |
 
-Cho phép client tự chọn ID, chẳng hạn qua `PUT /orders/{clientChosenId}`, cần hợp đồng về quyền tạo, nội dung thay thế và xử lý xung đột. Không thể suy ra rằng `PUT` phù hợp chỉ vì client có thể tạo UUID.
+Allowing clients to choose IDs, such as via `PUT /orders/{clientChosenId}`, requires a contract for creation permissions, replacement semantics, and conflict handling. You cannot infer that `PUT` fits simply because the client can generate a UUID.
 
-## 9. Kiểm tra ID và trả lỗi có chủ đích
+## 9. Validating IDs and Returning Intentional Errors
 
-Một luồng xử lý tham khảo:
+A reference processing flow:
 
-1. Xác thực caller theo chính sách endpoint.
-2. Kiểm tra hình thức và phạm vi của ID.
-3. Xác định resource trong đúng tenant hoặc resource cha.
-4. Kiểm tra quyền thao tác trên resource.
-5. Trả representation hoặc lỗi theo chính sách công bố.
+1. Authenticate the caller per endpoint policy.
+2. Validate the ID format and range.
+3. Locate the resource within the right tenant or parent resource.
+4. Check authorization to perform the operation on the resource.
+5. Return the representation or an error per the published policy.
 
-Thứ tự cụ thể có thể được tích hợp ở gateway, bộ lọc bảo mật và tầng dịch vụ. Điểm cốt lõi là không tra cứu sai phạm vi và không bỏ qua kiểm tra quyền chỉ vì ID hợp lệ.
+The exact order may be integrated across the gateway, security filters, and service layer. The core principle is never querying outside the proper scope and never skipping permission checks just because an ID is valid.
 
-| Tình huống | Phản hồi trong hợp đồng minh họa |
+| Scenario | Response in the illustrative contract |
 | --- | --- |
-| UUID không đúng dạng chuẩn hoặc ID số vượt phạm vi | `400 Bad Request` |
-| ID hợp lệ nhưng không có resource trong phạm vi truy cập | `404 Not Found` |
-| Caller đã xác thực nhưng không được phép thao tác | `403 Forbidden`, hoặc `404` theo chính sách che giấu sự tồn tại |
-| Tạo mới với khóa nghiệp vụ hoặc khóa ghép bị trùng | `409 Conflict` nếu API định nghĩa đây là xung đột trạng thái |
+| Non-canonical UUID or out-of-range numeric ID | `400 Bad Request` |
+| Valid ID with no resource in the accessible scope | `404 Not Found` |
+| Authenticated caller lacks permission to act | `403 Forbidden`, or `404` per an existence-hiding policy |
+| Creation with duplicate business key or composite key | `409 Conflict` if the API defines this as a state conflict |
 
-Bảng này là lựa chọn hợp đồng, không mô tả hành vi tự động của mọi framework. Nếu route chỉ khớp chữ số, `/orders/abc` có thể không khớp route và trả `404` trước khi tới controller. Nếu muốn trả `400` cho ID sai cú pháp, thiết kế routing và xử lý lỗi phải thực hiện được điều đó.
+This table reflects contract choices, not automatic behavior in every framework. If a route matches only digits, `/orders/abc` might fail route matching and return `404` before reaching the controller. If you want `400` for malformed IDs, routing and error handling must be designed to support it.
 
-Không trả stack trace, câu SQL hoặc tên cột khóa chính trong lỗi công khai. Cũng không nói chi tiết rằng một ID thuộc tenant khác nếu chính sách bảo mật không cho phép tiết lộ.
+Never return stack traces, SQL queries, or primary key column names in public errors. Nor should you disclose that an ID belongs to another tenant if security policy forbids revealing existence.
 
-Với URI ghép, cần kiểm tra cả trường hợp thành phần con tồn tại dưới một cha khác. Ví dụ `/orders/1842/lines/3` phải truy vấn dòng số `3` thuộc đơn `1842`, không phải bất kỳ dòng nào có số `3`.
+For composite URIs, test the case where the child component exists under a different parent. For example, `/orders/1842/lines/3` must query line `3` belonging to order `1842`, not just any line numbered `3`.
 
-## 10. Ví dụ Java/Spring: ID công khai có kiểu và parser riêng
+## 10. Java/Spring Example: Public ID with Dedicated Type and Parser
 
-Ví dụ dưới đây chọn hợp đồng UUID chữ thường có dấu gạch nối. Mục tiêu là tách việc kiểm tra hình thức ID khỏi việc tìm resource và kiểm tra quyền. Các đoạn mã minh họa cách tích hợp; không phải một ứng dụng Spring hoàn chỉnh.
+The example below adopts a lowercase hyphenated UUID contract. The goal is separating ID format validation from resource lookup and authorization. The snippets illustrate integration structure; they are not a complete Spring application.
 
-### 10.1. Biểu diễn ID bằng một kiểu riêng
+### 10.1. Represent the ID with a Dedicated Type
 
 ```java
 import java.util.Objects;
@@ -447,11 +447,11 @@ public record OrderId(UUID value) {
 }
 ```
 
-`matches()` kiểm tra toàn bộ chuỗi. Parser không tự `trim()` hay đổi chữ hoa thành chữ thường vì hợp đồng ví dụ chỉ nhận dạng chuẩn. Biểu thức trên kiểm tra hình thức chung của UUID; nó không buộc client phải cung cấp một phiên bản UUID cụ thể. Nếu API có giới hạn phiên bản hoặc cấm một giá trị đặc biệt, cần bổ sung kiểm tra tương ứng.
+`matches()` checks the entire string. The parser does not automatically `trim()` or lowercase because the example contract accepts only the canonical form. The regex checks general UUID shape; it does not force clients to provide a specific UUID version. If the API restricts versions or forbids special values, add matching checks.
 
-Một kiểu `OrderId` riêng giúp tránh truyền nhầm UUID của loại resource khác trong mã Java. Nó không tự chứng minh rằng ID tồn tại hoặc caller có quyền đọc.
+A dedicated `OrderId` type helps prevent passing a UUID of another resource type by mistake in Java code. By itself, it does not prove the ID exists or that the caller has read permission.
 
-### 10.2. Controller chuyển lỗi cú pháp thành lỗi API
+### 10.2. Controller Translating Syntax Errors into API Errors
 
 ```java
 import java.util.Optional;
@@ -496,69 +496,69 @@ interface OrderReader {
 record OrderView(String id, String orderNumber, String status) {}
 ```
 
-`OrderReader` cần có implementation và được đăng ký làm bean trong ứng dụng thật. Contract của phương thức yêu cầu tầng dịch vụ sử dụng ngữ cảnh caller đã xác thực, giới hạn tenant và kiểm tra quyền. Tên phương thức không thay thế việc triển khai những kiểm tra đó. Ví dụ chọn `404` cho resource không tìm thấy trong phạm vi được phép nhìn thấy.
+`OrderReader` requires an implementation registered as a bean in a real application. The method contract requires the service layer to use the authenticated caller context, tenant boundaries, and authorization checks. The method name does not replace implementing those checks. The example chooses `404` when a resource is not found within the permitted visibility scope.
 
-Khi ánh xạ dữ liệu thành `OrderView`, giá trị `id` phải lấy từ ID công khai, chẳng hạn `orderId.asPathSegment()`. Không vô tình dùng khóa số nội bộ chỉ vì entity cũng có thuộc tính tên `id`.
+When mapping data into `OrderView`, the `id` value must come from the public ID, such as `orderId.asPathSegment()`. Never accidentally expose an internal numeric key just because the entity also has a property named `id`.
 
-Parser này có thể tái sử dụng trong controller, bộ chuyển đổi tham số hoặc lớp biên của ứng dụng. Không nên rải nhiều phiên bản kiểm tra UUID khác nhau ở các endpoint.
+This parser can be reused across controllers, parameter converters, or application boundary layers. Avoid scattering different UUID validation variants across endpoints.
 
-### 10.3. Hợp đồng dữ liệu cần mô tả hơn tên kiểu
+### 10.3. Data Contracts Must Describe More Than Type Names
 
-Khi đưa ID vào OpenAPI hoặc tài liệu API, cần ghi rõ:
+When documenting an ID in OpenAPI or API docs, specify clearly:
 
-- Path parameter là bắt buộc, có kiểu chuỗi và có ý nghĩa định danh đơn hàng.
-- Dạng văn bản được chấp nhận, ví dụ UUID chữ thường có dấu gạch nối.
-- Ví dụ giá trị đúng và phản hồi khi sai cú pháp.
-- Tính duy nhất, khả năng thay đổi và việc server hay client cấp ID.
-- Quan hệ giữa ID trong path, `id` trong response và `Location` khi tạo.
+- That the path parameter is required, is a string, and identifies the order.
+- The accepted text representation, such as lowercase hyphenated UUID.
+- Valid example values and error responses for syntax errors.
+- Uniqueness scope, mutability, and whether the server or client issues the ID.
+- The relationship between the path ID, `id` in responses, and `Location` on creation.
 
-Một khai báo `format: uuid` giúp công cụ hiểu loại dữ liệu, nhưng không thay thế parser và kiểm tra ở server. Mô tả cũng phải khớp với chính sách thực tế, chẳng hạn việc chấp nhận chữ hoa hoặc giới hạn phiên bản.
+Declaring `format: uuid` helps tooling understand the data type, but does not replace server-side parsing and validation. Documentation must also match actual policy, such as uppercase acceptance or version restrictions.
 
-## 11. Giữ ổn định định danh khi hệ thống thay đổi
+## 11. Keeping Identifiers Stable as Systems Evolve
 
-### 11.1. Đổi khóa nghiệp vụ
+### 11.1. Changing a Business Key
 
-Giả sử sản phẩm có `publicId` cố định và SKU được đổi từ `SKU-OLD` thành `SKU-NEW`. Nếu URI chính dùng `publicId`, client vẫn truy cập cùng resource. API chỉ cập nhật thuộc tính `sku` và quy tắc tra cứu theo SKU.
+Suppose a product has a fixed `publicId` and its SKU changes from `SKU-OLD` to `SKU-NEW`. If the canonical URI uses `publicId`, clients still access the same resource. The API simply updates the `sku` attribute and SKU lookup rules.
 
-Nếu URI chính dùng SKU, cần quyết định cách xử lý liên kết cũ: giữ alias, redirect phù hợp, ngừng hỗ trợ có thông báo hay trả lỗi. Nếu alias được giữ, phải xác định thời hạn và tránh cấp SKU cũ cho sản phẩm khác trong thời gian đó.
+If the canonical URI uses the SKU, decide how old links behave: retain aliases, issue appropriate redirects, deprecate with notice, or return errors. If aliases are kept, define a retention period and prevent assigning the old SKU to another product during that window.
 
-### 11.2. Chuyển từ ID số công khai sang UUID
+### 11.2. Migrating from Public Numeric IDs to UUIDs
 
-Không chỉ đổi kiểu cột rồi trả UUID trong response. Client có thể đang lưu URI số trong dữ liệu tích hợp, webhook, công việc nền hoặc tài liệu đối soát.
+Do not simply change the column type and start returning UUIDs in responses. Clients may store numeric URIs in integration databases, webhooks, background jobs, or reconciliation documents.
 
-Một kế hoạch chuyển đổi có thể gồm:
+A migration plan can include:
 
-1. Cấp UUID công khai và lưu ánh xạ một-một với các resource hiện có.
-2. Duy trì các URI số theo hợp đồng tương thích trong giai đoạn chuyển tiếp.
-3. Trả URI chuẩn mới qua response và liên kết được công bố.
-4. Cập nhật tài liệu, SDK và các luồng tích hợp có lưu định danh.
-5. Chỉ dừng URI cũ sau chính sách ngừng hỗ trợ đã thông báo.
+1. Issue public UUIDs and store a one-to-one mapping with existing resources.
+2. Maintain numeric URIs under a compatibility contract during the transition period.
+3. Return the new canonical URIs in responses and published links.
+4. Update documentation, SDKs, and integration flows that store identifiers.
+5. Retire old URIs only after an announced deprecation/sunset policy.
 
-Nếu chấp nhận hai dạng ID trên cùng một route, phải có quy tắc phân biệt không mơ hồ và không gây xung đột với các route khác. Dùng alias là một quyết định tương thích cần thiết kế, không phải lý do để mọi endpoint được tùy ý phát ra định danh khác nhau.
+If accepting both ID forms on the same route, define an unambiguous disambiguation rule that does not conflict with other routes. Supporting aliases is a planned compatibility decision, not an excuse for endpoints to emit inconsistent identifiers arbitrarily.
 
-### 11.3. Không tái sử dụng ID ổn định
+### 11.3. Never Reuse Stable IDs
 
-Sau khi một đơn hàng bị xóa, không nên cấp lại ID của nó cho đơn hàng khác. Các tham chiếu cũ, cache và sự kiện lưu trữ có thể khiến client hiểu nhầm đối tượng mới là đối tượng cũ.
+After an order is deleted, its ID should never be issued to another order. Stale references, caches, and stored events could cause clients to mistake the new entity for the old one.
 
-Khi nhập dữ liệu hoặc khôi phục từ bản sao, cần giữ các ràng buộc duy nhất và ánh xạ ID. Tránh tái tạo toàn bộ public ID một cách tùy tiện, vì đó là thay đổi danh tính đối với các client đang tham chiếu chúng.
+When importing data or restoring from backups, preserve unique constraints and ID mappings. Avoid regenerating public IDs arbitrarily, as doing so changes identity for all clients referencing them.
 
-## 12. Áp dụng vào một thiết kế cụ thể
+## 12. Applying This to a Concrete Design
 
-Giả sử hệ thống có nhiều nhà bán hàng, mỗi nhà bán hàng quản lý SKU riêng; đơn hàng được tạo trên nhiều node; mã đơn phải dễ đọc cho nhân viên hỗ trợ.
+Suppose a system has multiple sellers, each managing its own SKUs; orders are created across multiple nodes; and order codes must be readable by support staff.
 
-Một phương án có thể là:
+A viable plan could be:
 
-| Resource hoặc thuộc tính | Quyết định | Lý do |
+| Resource or attribute | Decision | Reason |
 | --- | --- | --- |
-| Đơn hàng | UUID công khai, URI `/orders/{orderId}` | Có thể cấp ID ở nhiều node, ít gắn với mô hình lưu trữ |
-| Mã đơn hiển thị | `orderNumber` trong representation | Phục vụ đối soát, không ép client phân tích nó như ID |
-| Sản phẩm do nhà bán hàng chào bán | `(sellerId, sku)` nếu quan hệ này ổn định | SKU chỉ duy nhất trong phạm vi nhà bán hàng |
-| Sản phẩm độc lập có thể đổi nhà bán hàng | Public ID riêng | Giữ URI ổn định khi quan hệ nghiệp vụ thay đổi |
-| Dòng đơn hàng | `(orderId, lineNumber)` nếu số dòng không thay đổi | Danh tính có phạm vi trong đơn |
-| Quốc gia | Mã nghiệp vụ như `VN` | Ngắn, có ý nghĩa và có phạm vi được xác định rõ |
+| Order | Public UUID, URI `/orders/{orderId}` | Can be issued across multiple nodes, decoupled from storage layout |
+| Display order number | `orderNumber` in the representation | Supports reconciliation without forcing clients to parse it as an ID |
+| Product offered by a seller | `(sellerId, sku)` if this relationship is stable | SKU is unique only within a seller's scope |
+| Independent product that can switch sellers | Dedicated public ID | Keeps URI stable when business relationships change |
+| Order line item | `(orderId, lineNumber)` if line numbers do not change | Identity scoped within the order |
+| Country | Business code such as `VN` | Short, meaningful, and has a well-defined scope |
 
-Với số dòng đơn hàng, cần phân biệt số định danh với thứ tự hiển thị. Nếu xóa dòng số `2` rồi đánh lại số tất cả dòng, URI `/orders/{orderId}/lines/3` có thể trỏ sang dòng khác. Khi thứ tự có thể đổi, dùng ID dòng ổn định và một trường `position` riêng, hoặc quy định số định danh không bị đánh lại.
+For order line numbers, distinguish the identifying number from display order. If deleting line `2` renumbers all remaining lines, `/orders/{orderId}/lines/3` could end up pointing to a different item. When order can change, use a stable line ID with a separate `position` field, or specify that identifying line numbers are never renumbered.
 
-Các tình huống cần xác minh khi triển khai hợp đồng định danh gồm: ID sai cú pháp, ID số vượt miền, UUID không đúng dạng chuẩn, resource không tồn tại, cùng khóa con ở hai cha, truy cập chéo tenant và liên kết cũ sau khi đổi khóa nghiệp vụ. Với trường hợp số lớn, cần kiểm tra cả client để phát hiện mất chính xác khi đọc JSON. Các trường hợp này kiểm chứng hành vi API, không chỉ khả năng parser chuyển được chuỗi thành một giá trị.
+Scenarios to verify when implementing an identification contract include: malformed IDs, out-of-range numeric IDs, non-canonical UUIDs, missing resources, identical child keys under two parents, cross-tenant access, and old links after changing business keys. For large numbers, also test clients to catch JSON precision loss. These scenarios validate API behavior, not merely whether a parser turns a string into a value.
 
-Quyết định tốt bắt đầu từ câu hỏi resource nào phải giữ nguyên danh tính qua thời gian. Sau đó mới chọn số, UUID, khóa nghiệp vụ hay tuple để biểu diễn danh tính ấy, rồi thống nhất URI, hợp đồng dữ liệu, ràng buộc duy nhất và kiểm tra quyền theo cùng một quyết định.
+Good decisions start by asking which resource must preserve identity over time. Only then do you select integers, UUIDs, business keys, or tuples to represent that identity, and align URIs, data contracts, unique constraints, and permission checks around that single decision.

@@ -1,68 +1,68 @@
-# JDBC store và tiêu chí lựa chọn so với file journal
+# JDBC store and selection criteria compared to file journal
 
-> **Chương:** Lưu trữ Artemis  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — thực hành ActiveMQ Artemis trong hệ thống Java/JMS giao tiếp bất đồng bộ.  
-> **Trọng tâm:** Cơ chế lưu message bền vững của Artemis bằng **file journal** hoặc **JDBC store**, cấu hình `broker.xml` và tiêu chí chọn giải pháp trên cơ sở yêu cầu hiệu năng, khôi phục, vận hành và HA.
+> **Chapter:** Artemis Storage  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — practicing ActiveMQ Artemis in asynchronous Java/JMS messaging systems.  
+> **Focus:** Persistent message storage mechanisms in Artemis using **file journal** or **JDBC store**, `broker.xml` configuration, and selection criteria based on performance, recovery, operations, and HA requirements.
 
-## 1. Tình huống cần quyết định
+## 1. Decision scenario
 
-Một dịch vụ đơn hàng nhận message `PaymentConfirmed` và đưa lệnh `PrepareShipment` vào queue. Hệ thống cần bảo đảm:
+An order service receives a `PaymentConfirmed` message and enqueues a `PrepareShipment` command. The system must ensure:
 
-- Message đã được producer gửi với chế độ **persistent** và transaction gửi đã commit không bị mất một cách dễ dàng khi broker restart.
-- Consumer chỉ ACK/commit sau khi nghiệp vụ hoàn tất; nếu consumer mất kết nối trước ACK, message vẫn có cơ hội được giao lại.
-- Khi broker gặp sự cố, nhóm vận hành biết **dữ liệu bền vững đang nằm ở đâu**, sao lưu như thế nào và khôi phục bằng quy trình nào.
-- Độ trễ `send/commit` vẫn nằm trong SLO dưới tải thực tế, ngay cả khi hệ thống có paging hoặc message lớn.
+- Messages sent by producers in **persistent** mode within committed send transactions are not easily lost when the broker restarts.
+- Consumers only ACK/commit after business processing completes; if a consumer disconnects before ACK, the message still has a chance to be redelivered.
+- When the broker encounters an incident, operations knows **where durable data resides**, how to back it up, and which procedure restores it.
+- `send/commit` latency stays within SLO under real load, even when the system experiences paging or large messages.
 
-Artemis hỗ trợ hai hướng persistence chính:
+Artemis supports two primary persistence approaches:
 
-1. **File journal**: lưu bindings, message và các cấu trúc persistence trên hệ thống tệp, với message journal tối ưu cho kiểu ghi tuần tự; đây là hướng mặc định/thông dụng trên broker Artemis.
-2. **JDBC store**: dùng một cơ sở dữ liệu quan hệ thông qua JDBC để ghi các thành phần persistence được hỗ trợ, thay cho cấu hình file store tương ứng.
+1. **File journal**: stores bindings, messages, and persistence structures on the filesystem, with the message journal optimized for sequential writes; this is the default/standard approach on Artemis brokers.
+2. **JDBC store**: uses a relational database via JDBC to persist the supported persistence components in place of the corresponding file store configuration.
 
-Bài không đề xuất mặc định “database đáng tin cậy hơn file” hoặc “file luôn nhanh hơn database”. **Cả hai chỉ đáng tin cậy khi cấu hình durability, hạ tầng, backup, HA và kiểm thử failure mode phù hợp.**
+This lesson does not assume by default that "databases are more reliable than files" or "files are always faster than databases." **Either is reliable only when durability configuration, infrastructure, backups, HA, and failure-mode testing are properly implemented.**
 
-### Bản đồ đường đi của một message
+### Map of a message's path
 
 ~~~mermaid
 flowchart TD
     P[Java JMS Producer] -->|PERSISTENT + send + commit| B[Artemis broker]
-    B --> R[Route vào queue bền vững]
-    R --> S{Store đã cấu hình}
+    B --> R[Route to durable queue]
+    R --> S{Configured store}
     S -->|file store| J[Bindings + message journal / file areas]
     S -->|database-store| DB[(JDBC relational database)]
     J --> C[Consumer]
     DB --> C
-    C -->|JMS commit / ACK| A[Cập nhật trạng thái đã xử lý]
+    C -->|JMS commit / ACK| A[Update processed state]
 ~~~
 
-**Điểm quan trọng:** Store chỉ quyết định **nơi và cách broker lưu dữ liệu**, không biến các thao tác **DB nghiệp vụ**, **HTTP side effect** và **JMS transaction** thành một giao dịch nguyên tử duy nhất. Persistent message cũng không đồng nghĩa consumer sẽ không bao giờ nhận lại: redelivery là một phần của thiết kế đáng tin cậy.
+**Important point:** The store only determines **where and how the broker persists data**; it does not turn **business DB operations**, **HTTP side effects**, and **JMS transactions** into a single atomic transaction. Persistent messages also do not mean consumers will never receive duplicates: redelivery is part of reliable design.
 
-## 2. File journal đang lưu cái gì?
+## 2. What does the file journal store?
 
-Trong một Artemis broker dùng file store, các dữ liệu persistence quan trọng thường được đặt ở các vùng riêng:
+In an Artemis broker using the file store, critical persistence data is typically separated into distinct areas:
 
-| Nhóm dữ liệu | Cấu hình thư mục phổ biến | Chức năng |
+| Data group | Common directory setting | Function |
 |---|---|---|
-| **Bindings** | `bindings-directory` (thường `data/bindings`) | Thông tin định nghĩa queue/address binding và metadata cần khôi phục |
-| **Message journal** | `journal-directory` (thường `data/journal`) | Bản ghi thêm/xóa/cập nhật message và các transaction liên quan |
-| **Large messages** | `large-messages-directory` (thường `data/large-messages`) | Nội dung message lớn được xử lý theo đường lưu riêng |
-| **Paging** | `paging-directory` (thường `data/paging`) | Dữ liệu message chuyển sang paging khi chính sách address-full kích hoạt |
+| **Bindings** | `bindings-directory` (usually `data/bindings`) | Queue/address binding definitions and metadata required for recovery |
+| **Message journal** | `journal-directory` (usually `data/journal`) | Records for adding/deleting/updating messages and related transactions |
+| **Large messages** | `large-messages-directory` (usually `data/large-messages`) | Bodies of large messages handled through the separate storage path |
+| **Paging** | `paging-directory` (usually `data/paging`) | Message data offloaded to paging when the address-full policy triggers |
 
-Không nên tưởng tượng mọi payload và mọi trạng thái đều nằm trong **một** file journal duy nhất. Việc sao lưu chỉ thư mục `data/journal` trong khi quên bindings, large messages hoặc paging có thể tạo một bản phục hồi không đầy đủ. Tên thư mục chính xác phụ thuộc cấu hình của instance.
+Do not assume every payload and every state resides in **a single** journal file. Backing up only `data/journal` while omitting bindings, large messages, or paging can yield an incomplete restore. Exact directory names depend on the instance configuration.
 
-### 2.1. Vì sao journal thường có lợi cho broker?
+### 2.1. Why is a journal usually advantageous for brokers?
 
-Message broker thường ghi rất nhiều message nhỏ, ACK/commit và cập nhật trạng thái liên tục. File journal được thiết kế theo mô hình **append/update records**, giúp hạn chế kiểu ghi ngẫu nhiên từng row như một workload RDBMS thông thường. Artemis có các loại journal I/O, điển hình:
+Message brokers typically write vast numbers of small messages, ACKs/commits, and continuous state updates. The file journal is designed around **append/update records**, avoiding row-by-row random writes typical of a general-purpose RDBMS workload. Artemis offers several journal I/O types, notably:
 
-- **NIO**: thực hiện I/O file qua Java NIO, thích hợp khi không có native async I/O phù hợp.
-- **ASYNCIO**: dùng native asynchronous I/O trên môi trường được hỗ trợ, đặc biệt khi cấu hình Linux/thiết bị lưu trữ đáp ứng yêu cầu.
-- **MAPPED**: một tùy chọn journal I/O theo phiên bản và nền tảng, có cơ chế memory-mapped file.
+- **NIO**: performs file I/O via Java NIO, suitable when native async I/O is unavailable.
+- **ASYNCIO**: uses native asynchronous I/O on supported environments, especially when Linux/storage devices meet requirements.
+- **MAPPED**: a journal I/O option depending on version and platform, using memory-mapped files.
 
-Không phải môi trường nào cũng có thể sử dụng `ASYNCIO`. Broker có thể có cách xử lý/fallback tùy bản phát hành; phải kiểm tra **startup log** xem I/O implementation nào được dùng thật, không chỉ dựa trên giá trị yêu cầu trong XML.
+Not every environment can run `ASYNCIO`. Brokers handle/fall back differently depending on release; always verify **startup logs** to see which I/O implementation is actually active, rather than relying solely on the requested XML setting.
 
-Một đoạn cấu hình file journal để đối chiếu, đặt **trong thẻ `<core>` hiện có của `broker.xml`**, là:
+A file journal configuration fragment for reference, placed **inside the existing `<core>` element of `broker.xml`**, is:
 
 ~~~xml
-<!-- Ví dụ hướng file journal; chỉ dùng trên instance file-store. -->
+<!-- File journal example; use only on file-store instances. -->
 <journal-type>NIO</journal-type>
 <bindings-directory>data/bindings</bindings-directory>
 <journal-directory>data/journal</journal-directory>
@@ -72,89 +72,89 @@ Một đoạn cấu hình file journal để đối chiếu, đặt **trong th�
 <journal-sync-non-transactional>true</journal-sync-non-transactional>
 ~~~
 
-Các thẻ trên là **mảnh cấu hình**, không phải file hoàn chỉnh. Thư mục thực tế được tính theo broker instance/configuration; xác nhận đường dẫn dữ liệu đã được resolve trong runtime. Khi dùng file journal, đặt dữ liệu trên volume bền vững, có đủ IOPS, độ trễ flush thấp và chính sách backup/restore phù hợp.
+These tags are a **configuration fragment**, not a complete file. Actual directories are resolved relative to the broker instance/configuration; verify resolved data paths at runtime. When using the file journal, place data on durable volumes with adequate IOPS, low flush latency, and proper backup/restore policies.
 
-### 2.2. Durability là chuỗi điều kiện, không chỉ là flag persistent
+### 2.2. Durability is a chain of conditions, not just a persistent flag
 
-Để một command quan trọng được phục hồi qua broker restart, tối thiểu cần xem đồng thời:
+For a critical command to survive a broker restart, you must examine at least all of these together:
 
-1. Producer gửi với `DeliveryMode.PERSISTENT`.
-2. Broker có `persistence-enabled=true` và store cấu hình hợp lệ.
-3. Queue/subscription cần tồn tại bền vững theo mô hình routing; ví dụ một durable anycast queue hoặc durable topic subscription đã được tạo.
-4. Producer nhận được kết quả transaction `commit`/acknowledgment theo đúng ranh giới tin cậy của hệ thống.
-5. Storage và phương thức đồng bộ dữ liệu đáp ứng yêu cầu về crash durability; nguồn điện, hệ thống tệp, volume, database WAL và replication không được coi là “luôn an toàn” nếu không kiểm thử.
+1. Producer sends with `DeliveryMode.PERSISTENT`.
+2. Broker has `persistence-enabled=true` and a valid store configuration.
+3. The queue/subscription must exist durably under the routing model; e.g., a durable anycast queue or durable topic subscription has been created.
+4. Producer receives the transaction `commit`/acknowledgment outcome per the system's trust boundary.
+5. Storage and data-sync methods meet crash durability requirements; power, filesystems, volumes, database WAL, and replication cannot be assumed "always safe" without testing.
 
-Message có thể hết TTL, bị chuyển DLQ/expiry, bị consumer ACK, bị purge hoặc mất do thảm họa hạ tầng nằm ngoài khả năng cấu hình. **Persistent không có nghĩa giữ vô hạn** và **queue durable không làm non-persistent message trở nên persistent**.
+Messages can expire via TTL, move to DLQ/expiry, be ACKed by consumers, be purged, or be lost due to infrastructure disasters beyond configuration control. **Persistent does not mean retained forever**, and **a durable queue does not make non-persistent messages persistent**.
 
-## 3. JDBC store hoạt động ra sao?
+## 3. How does the JDBC store work?
 
-Thay vì lưu phần persistence chính bằng các thư mục file journal, Artemis có thể chọn **database store**. Broker sử dụng JDBC driver để ghi dữ liệu vào các bảng trong RDBMS được cấu hình. Cơ chế này không biến message thành “một hàng JSON trong bảng nghiệp vụ” do ứng dụng tự quản lý; **schema của các bảng là cấu trúc nội bộ của Artemis**.
+Instead of storing primary persistence in file journal directories, Artemis can select a **database store**. The broker uses a JDBC driver to write data into tables in the configured RDBMS. This mechanism does not turn messages into "JSON rows in a business table" managed by your application; **the table schemas are internal Artemis structures**.
 
-### 3.1. Các bảng liên quan
+### 3.1. Involved tables
 
-Với cấu hình database store, tài liệu Artemis cho phép đặt tên các bảng dùng cho nhiều phần persistence:
+With database-store configuration, Artemis documentation allows naming the tables used for various persistence parts:
 
-| Tham số `database-store` | Vai trò |
+| `database-store` parameter | Role |
 |---|---|
-| `bindings-table-name` | Lưu binding metadata cần cho broker |
-| `message-table-name` | Lưu nội dung/trạng thái journal message |
-| `large-message-table-name` | Lưu dữ liệu large messages theo JDBC implementation |
-| `page-store-table-name` | Dữ liệu phục vụ paging theo cơ chế JDBC store |
-| `node-manager-store-table-name` | Dữ liệu node-manager/lock dùng trong một số chế độ HA/shared-store |
+| `bindings-table-name` | Stores binding metadata required by the broker |
+| `message-table-name` | Stores journal message contents/state |
+| `large-message-table-name` | Stores large-message data per the JDBC implementation |
+| `page-store-table-name` | Data supporting paging under the JDBC store mechanism |
+| `node-manager-store-table-name` | Node-manager/lock data used in certain HA/shared-store modes |
 
-Một số phiên bản có cách triển khai, giới hạn kiểu SQL và quy tắc khởi tạo bảng khác nhau. **Không coi tên bảng hoặc schema là API công khai để trực tiếp INSERT/UPDATE/DELETE message.** Dùng JMS, broker management hoặc công cụ chính thức của Artemis để thao tác queue; dùng SQL chủ yếu để quan sát sức khỏe/tài nguyên DB theo runbook đã kiểm chứng.
+Different versions may differ in implementation details, SQL type limits, and table initialization rules. **Do not treat table names or schemas as a public API to directly INSERT/UPDATE/DELETE messages.** Use JMS, broker management, or official Artemis tools to manage queues; use SQL primarily to observe DB health/resources per verified runbooks.
 
-### 3.2. Điều gì thay đổi khi chuyển từ file sang JDBC?
+### 3.2. What changes when moving from file to JDBC?
 
 ~~~mermaid
 flowchart LR
     subgraph FILE[File store]
-      F1[Broker Artemis] --> F2[(Journal / Bindings / Paging / Large message files)]
+      F1[Artemis Broker] --> F2[(Journal / Bindings / Paging / Large message files)]
     end
     subgraph JDBC[JDBC store]
-      J1[Broker Artemis] --> J2[JDBC driver]
+      J1[Artemis Broker] --> J2[JDBC driver]
       J2 --> J3[(Database tables + WAL/redo log)]
     end
 ~~~
 
-Bản thân RDBMS cũng cần cơ chế durability vật lý: **WAL/redo log, fsync, checkpoint, backup, replication hoặc storage subsystem**. Vì vậy chọn JDBC store không “loại bỏ journal” theo nghĩa hạ tầng; nó **chuyển trách nhiệm ghi bền vững** sang transaction log và storage engine của database.
+The RDBMS itself still requires physical durability mechanisms: **WAL/redo logs, fsync, checkpoints, backups, replication, or storage subsystems**. Choosing JDBC store therefore does not "eliminate the journal" in an infrastructure sense; it **delegates durable write responsibility** to the database's transaction log and storage engine.
 
-Hệ quả vận hành:
+Operational consequences:
 
-- Mỗi thao tác persistence của broker có thêm **driver, SQL transaction, kết nối và đôi khi network round-trip**.
-- Database có thể chia sẻ nền tảng giám sát/backup do tổ chức đã có, nhưng broker phụ thuộc vào **khả năng sẵn sàng và độ trễ của database**.
-- Một lần database mất kết nối, hết connection, deadlock hoặc storage đầy có thể tác động trực tiếp đến send/commit/ACK của broker.
-- Nếu bật replication của database, cần biết replication **synchronous** hay **asynchronous** để đánh giá mất dữ liệu khi failover; “DB có replica” không đồng nghĩa RPO bằng 0.
+- Every broker persistence operation adds **driver overhead, SQL transactions, connections, and sometimes network round-trips**.
+- The database may leverage your organization's existing monitoring/backup platform, but the broker now depends on **database availability and latency**.
+- A database disconnect, connection exhaustion, deadlock, or full storage directly impacts broker send/commit/ACK.
+- If database replication is enabled, you must know whether replication is **synchronous** or **asynchronous** to assess failover data loss; "DB has a replica" does not equal RPO = 0.
 
-## 4. Cấu hình database-store trên Artemis
+## 4. Configuring database-store on Artemis
 
-### 4.1. Điều kiện cho bài lab PostgreSQL
+### 4.1. Prerequisites for the PostgreSQL lab
 
-Ví dụ sau dùng PostgreSQL có sẵn tại `127.0.0.1:5432`. Đây là **môi trường thử nghiệm cục bộ**, không phải mẫu chứa secret cho production.
+The following example uses PostgreSQL available at `127.0.0.1:5432`. This is a **local test environment**, not a pattern containing production secrets.
 
-Điều kiện:
+Prerequisites:
 
-- Phiên bản Artemis bạn triển khai **hỗ trợ JDBC store và dialect PostgreSQL/JDBC driver tương ứng**. Kiểm tra tài liệu của **đúng phiên bản** trước khi quyết định production.
-- Broker có thể nạp class `org.postgresql.Driver` từ **classpath do startup script nạp**. Chỉ thêm PostgreSQL JDBC jar vào thư mục `lib` thích hợp của distribution/instance theo tài liệu cài đặt; không giả định nó đã có sẵn.
-- Database và tài khoản có quyền tạo/ghi/đọc các bảng Artemis cần thiết.
-- Broker instance dùng JDBC **không** đồng thời trỏ cùng bộ bảng đến một broker độc lập khác; ngoại lệ phải dùng cơ chế HA/shared-store được Artemis hỗ trợ và cấu hình đúng.
+- Your deployed Artemis version **supports JDBC store and the corresponding PostgreSQL dialect/JDBC driver**. Check the **exact version's** documentation before deciding for production.
+- The broker can load `org.postgresql.Driver` from the **classpath loaded by the startup script**. Add the PostgreSQL JDBC JAR only to the appropriate `lib` directory of the distribution/instance per installation docs; do not assume it is already bundled.
+- A database and account with privileges to create/write/read the required Artemis tables.
+- A broker instance using JDBC must **not** point to the same set of tables simultaneously with another independent broker; exceptions require an Artemis-supported and properly configured HA/shared-store mechanism.
 
-Ví dụ tạo DB bằng `psql` với tài khoản quản trị ở máy lab:
+Example creating the DB via `psql` with an admin account on a lab machine:
 
 ~~~sql
--- Chỉ thực hành trên PostgreSQL lab, không dùng mật khẩu thật.
+-- Practice on lab PostgreSQL only; do not use real passwords.
 CREATE ROLE artemis_lab LOGIN PASSWORD 'dev-only-password';
 CREATE DATABASE artemis_lab OWNER artemis_lab;
 ~~~
 
-Các lệnh này thường cần chạy riêng ở kết nối quản trị, vì PostgreSQL không cho phép `CREATE DATABASE` bên trong một transaction block. Nếu role/database đã tồn tại, không tạo trùng. Cần đặt schema, quyền truy cập và TLS của DB phù hợp với tổ chức khi dùng production.
+These statements usually need to run separately in an administrative connection because PostgreSQL forbids `CREATE DATABASE` inside a transaction block. If the role/database already exists, do not recreate it. Configure schemas, access privileges, and DB TLS per organizational standards for production.
 
-### 4.2. Mảnh cấu hình broker.xml
+### 4.2. `broker.xml` configuration fragment
 
-Trong `ARTEMIS_INSTANCE/etc/broker.xml`, ở dưới `<core>` hiện có, cấu hình **một** store:
+In `ARTEMIS_INSTANCE/etc/broker.xml`, under the existing `<core>`, configure **one** store:
 
 ~~~xml
-<!-- Ví dụ PostgreSQL cục bộ; KHÔNG dùng secret literal này ở production. -->
+<!-- Local PostgreSQL example; DO NOT use this literal secret in production. -->
 <store>
     <database-store>
         <jdbc-connection-url>jdbc:postgresql://127.0.0.1:5432/artemis_lab?user=artemis_lab&amp;password=dev-only-password</jdbc-connection-url>
@@ -169,45 +169,45 @@ Trong `ARTEMIS_INSTANCE/etc/broker.xml`, ở dưới `<core>` hiện có, cấu 
 </store>
 ~~~
 
-**Giải thích chính xác vị trí và giới hạn:**
+**Exact explanation of placement and constraints:**
 
-- `<store><database-store>...</database-store></store>` thuộc cấu hình **Core broker**, không đặt trong `<addresses>`, `<address-settings>` hoặc `<acceptors>`.
-- `jdbc-connection-url` là URL JDBC mà **broker sử dụng để truy cập DB**; không phải URL mà Java JMS producer/consumer dùng để kết nối Artemis.
-- `jdbc-driver-class-name` phải hiện diện trong classpath của broker và khớp JAR driver.
-- Các tên bảng phải **được xác nhận phù hợp với giới hạn identifier của database** và không đụng các bảng của broker khác.
-- Ký tự `&` trong URL XML phải escape thành `&amp;`. Nếu sao chép `&password=...` trực tiếp trong XML attribute/element không hợp lệ có thể làm broker không parse được cấu hình.
-- Chuỗi password literal chỉ nhằm làm rõ việc truyền URL **trong lab**. Production nên cấp bí mật bằng secret manager, cấu hình externalized/property expansion hoặc datasource hỗ trợ của đúng phiên bản, cùng TLS và quyền DB tối thiểu.
-- Không dùng đồng thời hai phần tử `<store>`. File-store mặc định và database-store là **hai lựa chọn**, không phải hai backend tự động replicate cho nhau.
+- `<store><database-store>...</database-store></store>` belongs to the **Core broker** configuration, not inside `<addresses>`, `<address-settings>`, or `<acceptors>`.
+- `jdbc-connection-url` is the JDBC URL **the broker uses to access the DB**, not the URL Java JMS producers/consumers use to connect to Artemis.
+- `jdbc-driver-class-name` must exist on the broker classpath and match the driver JAR.
+- Table names must be **verified against your database's identifier limits** and must not collide with another broker's tables.
+- `&` in the XML URL must be escaped as `&amp;`. Copying unescaped `&password=...` into XML can prevent the broker from parsing the configuration.
+- The literal password string is only to make URL passing clear **in the lab**. Production should supply secrets via a secret manager, externalized configuration/property expansion, or a version-supported datasource, along with TLS and least-privilege DB permissions.
+- Do not configure two `<store>` elements simultaneously. The default file-store and `database-store` are **alternatives**, not two backends that automatically replicate to each other.
 
-Cấu hình trên là một mẫu thực hành có phụ thuộc môi trường: bạn cần chuẩn bị PostgreSQL, driver, tài khoản và quyền. Khi Artemis khởi động, **xem log khởi tạo JDBC store, lỗi connect/schema và số bảng được tạo**; không chỉ suy từ việc broker process vẫn chạy.
+The configuration above is an environment-dependent practice sample: you must prepare PostgreSQL, the driver, the account, and permissions. When Artemis starts, **check logs for JDBC store initialization, connection/schema errors, and created table counts**, rather than merely assuming everything works because the broker process is running.
 
-### 4.3. Các tham số JDBC nâng cao cần hiểu trước khi chỉnh
+### 4.3. Advanced JDBC parameters to understand before tuning
 
-Artemis còn có các thiết lập JDBC store cho **đồng bộ journal**, **thời gian giữ/renew database lock** và một số giới hạn batch/page tùy phiên bản. Ví dụ các tên thường gặp trong tài liệu:
+Artemis also provides JDBC store settings for **journal synchronization**, **database lock hold/renewal periods**, and certain batch/page limits depending on version. Common names in the documentation include:
 
-- `jdbc-journal-sync-period`: khoảng đồng bộ theo cơ chế JDBC journal của broker.
-- `jdbc-lock-renew-period`: chu kỳ gia hạn lock/lease khi cơ chế node manager tương ứng sử dụng.
-- `jdbc-lock-expiration`: ngưỡng hết hạn của lock trong cơ chế HA dùng DB.
-- `jdbc-max-page-size-bytes` và các giới hạn theo dialect/driver nếu phiên bản hỗ trợ.
+- `jdbc-journal-sync-period`: synchronization interval under the broker's JDBC journal mechanism.
+- `jdbc-lock-renew-period`: lock/lease renewal period when the corresponding node manager mechanism is used.
+- `jdbc-lock-expiration`: lock expiration threshold in DB-backed HA modes.
+- `jdbc-max-page-size-bytes` and dialect/driver-specific limits if supported by the version.
 
-**Không đặt các tham số này tùy tiện chỉ để tăng tốc.** Với journal sync, phải hiểu quan hệ giữa send/commit response và crash-consistency; với lock period/expiration, phải tính tới stop-the-world GC, network latency và database stall. Một khóa hết hạn sai có thể khiến hai broker tin rằng mình có quyền active trong tình huống lỗi nghiêm trọng.
+**Do not set these parameters arbitrarily just to boost speed.** For journal sync, understand the relationship between send/commit responses and crash consistency; for lock periods/expiration, account for stop-the-world GC pauses, network latency, and database stalls. A misconfigured lock expiration can lead two brokers to believe they both hold active status during severe failures.
 
-Ví dụ **minh họa vị trí**, không nên paste nếu chưa đối chiếu tài liệu của đúng bản Artemis:
+Example **illustrating placement**—do not paste without verifying against your exact Artemis version's documentation:
 
 ~~~xml
 <store>
   <database-store>
-    <!-- ... jdbc-connection-url, driver, tên bảng ... -->
+    <!-- ... jdbc-connection-url, driver, table names ... -->
     <jdbc-journal-sync-period>5</jdbc-journal-sync-period>
   </database-store>
 </store>
 ~~~
 
-Giá trị cấu hình và đơn vị thời gian phải được xác minh qua tài liệu phiên bản. Đặc biệt, không tuyên bố rằng đặt giá trị cực nhỏ tự động cho độ bền tuyệt đối; vẫn phụ thuộc database commit, WAL/fsync và hạ tầng lưu trữ.
+Configuration values and time units must be verified against version documentation. In particular, never claim that setting a tiny value automatically grants absolute durability; it still depends on database commits, WAL/fsync, and storage infrastructure.
 
-### 4.4. Địa chỉ và queue để kiểm chứng
+### 4.4. Address and queue for verification
 
-Trong cùng `broker.xml`, bên trong section `<addresses>` hiện có, thêm một anycast queue chỉ dành cho lab:
+In the same `broker.xml`, inside the existing `<addresses>` section, add an anycast queue dedicated to the lab:
 
 ~~~xml
 <address name="lab.storage.orders">
@@ -219,80 +219,80 @@ Trong cùng `broker.xml`, bên trong section `<addresses>` hiện có, thêm m�
 </address>
 ~~~
 
-Đây là mảnh cấu hình riêng với phần store. `<durable>true</durable>` tạo queue bền vững, còn cách lưu message do **store cấp broker** quyết định. Đừng hiểu `durable queue` là một chỉ thị chọn riêng file journal hay JDBC. Cả producer và consumer Java vẫn sử dụng cùng JMS queue `lab.storage.orders`, bất kể backend là file hay JDBC.
+This configuration fragment is separate from the store section. `<durable>true</durable>` creates a durable queue, while how messages are stored is determined by the **broker-level store**. Do not think of `durable queue` as a directive that picks file journal vs. JDBC. Both Java producers and consumers still use the exact same JMS queue `lab.storage.orders`, regardless of whether the backend is file or JDBC.
 
-## 5. So sánh JDBC store với file journal theo tiêu chí quyết định
+## 5. Comparing JDBC store vs. file journal by decision criteria
 
-| Tiêu chí | File journal | JDBC store | Kết luận sử dụng |
+| Criterion | File journal | JDBC store | Usage conclusion |
 |---|---|---|---|
-| **Đường ghi** | Broker ghi journal và các file persistence trên volume | Broker đi qua JDBC/RDBMS, database tự ghi WAL/storage | File thường có đường I/O ít tầng hơn; vẫn cần benchmark thực tế |
-| **Độ trễ commit** | Phụ thuộc I/O journal, sync, volume/fsync | Phụ thuộc driver, network, DB transaction/WAL/lock | Đo **p95/p99 commit**, không chỉ throughput trung bình |
-| **Throughput** | Thường là lựa chọn tối ưu cho workload broker nhiều message nhỏ | Có thể thấp hơn vì SQL/DB overhead hoặc contention | Với lưu lượng cao, bắt đầu bằng file journal rồi thử JDBC dưới tải tương đương |
-| **Độ bền** | Volume và cấu hình sync/journal quyết định | RDBMS transaction, WAL/fsync, HA/replication quyết định | Không có lựa chọn nào mặc định RPO=0 dưới mọi lỗi |
-| **HA** | Có thể dùng các chính sách HA/replication/shared-store phù hợp | Có thể dùng DB shared-store/node manager nếu phiên bản/mode hỗ trợ | JDBC không tự biến hai broker thành HA; cần chính sách, lock, fencing |
-| **Backup/restore** | Phải nhất quán nhiều thư mục journal/bindings/paging/large messages | Dùng snapshot/backup nhất quán của **toàn bộ DB bảng broker** | JDBC hữu ích khi tổ chức đã vận hành backup/PITR RDBMS tốt |
-| **Khả năng quan sát** | Broker metrics, journal I/O, disk, queue metrics | Broker metrics **cộng** DB query/locks/WAL/connections | JDBC có nhiều điểm giám sát hơn, không phải lúc nào đơn giản hơn |
-| **Chi phí vận hành** | Volume bền vững, IOPS, snapshot và restore broker | Cần DB cluster, driver, schema, tài khoản, TLS, connection limits | Chọn theo năng lực đội ngũ và chi phí tổng thể |
-| **Phụ thuộc sự cố** | Disk/volume lỗi có thể làm broker chậm hoặc dừng | DB/network lỗi ảnh hưởng trực tiếp việc broker persist | RDBMS shared có thể tạo fault domain rộng hơn |
-| **Large message/paging** | Thư mục file chuyên biệt | Bảng/cơ chế JDBC theo phiên bản | Phải benchmark payload lớn và paging; không chỉ test message nhỏ |
-| **Triển khai tách biệt** | Tách volume theo instance/HA policy | Tách database hoặc bộ bảng theo instance/HA policy | Không cho hai broker độc lập ghi chung một store |
-| **Khả năng chuyển đổi** | Không tự “đọc” bảng JDBC | Không tự “import” journal file cũ | Muốn migration cần quy trình có kiểm soát, không chỉ đổi XML |
+| **Write path** | Broker writes journal and persistence files on a volume | Broker goes through JDBC/RDBMS; DB writes WAL/storage | File usually has fewer I/O layers; still benchmark on real setups |
+| **Commit latency** | Depends on journal I/O, sync, volume/fsync | Depends on driver, network, DB transaction/WAL/locks | Measure **p95/p99 commit**, not just average throughput |
+| **Throughput** | Usually the optimal choice for high-volume small-message broker workloads | May be lower due to SQL/DB overhead or contention | For high throughput, start with file journal and test JDBC under equivalent load |
+| **Durability** | Determined by volume and sync/journal configuration | Determined by RDBMS transactions, WAL/fsync, HA/replication | Neither option gives RPO=0 by default under every failure |
+| **HA** | Can use appropriate HA/replication/shared-store policies | Can use DB shared-store/node manager if supported by version/mode | JDBC does not turn two brokers into HA automatically; needs policy, locks, fencing |
+| **Backup/restore** | Must keep journal/bindings/paging/large-message directories consistent | Uses consistent snapshot/backup of **all broker DB tables** | JDBC helps when the org already operates mature RDBMS backups/PITR |
+| **Observability** | Broker metrics, journal I/O, disk, queue metrics | Broker metrics **plus** DB queries/locks/WAL/connections | JDBC adds more monitoring points, not always simpler ones |
+| **Operational cost** | Durable volumes, IOPS, broker snapshots and restores | Requires DB cluster, driver, schema, credentials, TLS, connection limits | Choose based on team capability and total cost |
+| **Failure dependencies** | Disk/volume failures can slow or halt the broker | DB/network failures directly impact broker persistence | Shared RDBMS may introduce a wider fault domain |
+| **Large messages/paging** | Dedicated file directories | JDBC tables/mechanisms per version | Must benchmark large payloads and paging, not just small messages |
+| **Isolated deployment** | Separate volumes per instance/HA policy | Separate databases or table sets per instance/HA policy | Never let two independent brokers share one store |
+| **Migration / switching** | Cannot automatically "read" JDBC tables | Cannot automatically "import" old journal files | Migration requires a controlled process, not just editing XML |
 
-### 5.1. Quy tắc lựa chọn thực dụng
+### 5.1. Pragmatic selection rules
 
-**Ưu tiên file journal khi:**
+**Prefer the file journal when:**
 
-- Bạn cần throughput cao và commit latency thấp cho nhiều message nhỏ.
-- Có disk/volume bền vững, có thể theo dõi fsync và provisioning IOPS.
-- Có thể triển khai HA/replication phù hợp với Artemis mà không yêu cầu dùng chung DB.
-- Đội vận hành đã có phương án backup/restore volume nhất quán và kiểm thử phục hồi.
-- Không có lý do quản trị dữ liệu bắt buộc phải lưu dữ liệu broker vào RDBMS.
+- You need high throughput and low commit latency for many small messages.
+- You have durable disks/volumes where fsync can be monitored and IOPS provisioned.
+- You can deploy Artemis-native HA/replication without requiring a shared DB.
+- Operations already has consistent volume backup/restore and recovery testing.
+- There is no data-governance requirement forcing broker data into an RDBMS.
 
-**Đánh giá JDBC store khi:**
+**Evaluate the JDBC store when:**
 
-- Hạ tầng yêu cầu quản trị dữ liệu qua RDBMS có backup, audit, PITR và vận hành trưởng thành.
-- Quy mô throughput/latency phù hợp với ngân sách tài nguyên của DB.
-- Cơ chế HA/shared-store mà bạn đang chọn **được Artemis hỗ trợ** với JDBC driver/DB/version hiện hành.
-- Bạn sẵn sàng chịu phụ thuộc DB/network, có timeout, monitoring và runbook xử lý lỗi DB.
-- Việc tập trung vận hành database có lợi hơn chi phí overhead của SQL và JDBC.
+- Infrastructure mandates managing data in an RDBMS with mature backup, audit, PITR, and operations.
+- Throughput/latency scales fit within the DB's resource budget.
+- Your chosen HA/shared-store mode **is supported by Artemis** with your current JDBC driver/DB/version.
+- You accept the DB/network dependency and have timeouts, monitoring, and DB-failure runbooks.
+- Centralizing operations on the database outweighs SQL and JDBC overhead.
 
-**Không nên chọn JDBC chỉ vì muốn dùng SQL xem hoặc sửa message.** Artemis không thiết kế bảng journal làm một giao diện truy vấn sự kiện nghiệp vụ. Nếu doanh nghiệp cần phân tích lịch sử, audit hoặc replay theo thời gian, hãy phát/lưu sự kiện vào một hệ thống event store/analytics được thiết kế cho mục tiêu đó, thay vì truy vấn trực tiếp bảng nội bộ broker.
+**Do not choose JDBC just to inspect or edit messages with SQL.** Artemis does not design journal tables as a business-event query interface. If the business needs historical analytics, auditing, or time-based replay, emit/store events in a dedicated event store/analytics system rather than querying broker internal tables directly.
 
-## 6. HA: một database dùng chung có tự tạo failover an toàn không?
+## 6. HA: does a shared database automatically provide safe failover?
 
-**Không.** Có một PostgreSQL cluster sẵn sàng cao chỉ giải quyết phần **database availability**. Broker còn cần:
+**No.** Having a highly available PostgreSQL cluster only solves **database availability**. The broker still needs:
 
-1. Một chính sách HA hợp lệ của Artemis cho phiên bản đang chạy, ví dụ cơ chế shared-store hoặc replication tương ứng.
-2. Quy tắc **ai được quyền active** và cách standby tiếp quản, kèm giới hạn quyền ghi store.
-3. Cơ chế **node manager/lease/lock** nếu dùng shared store, với thông số thời hạn và giám sát phù hợp.
-4. Kết nối client có thể failover/reconnect đúng cách, timeout được xác định.
-5. Kiểm tra split-brain/fencing khi broker mất mạng tới DB nhưng còn giao tiếp với các hệ thống khác.
+1. A valid Artemis HA policy for your running version, such as the corresponding shared-store or replication mechanism.
+2. Rules governing **who is allowed to be active** and how standby takes over, along with store write-access restrictions.
+3. **Node manager/lease/lock** mechanisms if using shared store, with proper timeouts and monitoring.
+4. Client connections configured for proper failover/reconnect with defined timeouts.
+5. Split-brain/fencing checks when a broker loses network access to the DB while still communicating with other systems.
 
 ~~~mermaid
 flowchart TB
-    C[Producer / Consumer clients] --> A[Broker active]
-    B[Broker standby] -.->|HA policy / lease| A
+    C[Producer / Consumer clients] --> A[Active broker]
+    B[Standby broker] -.->|HA policy / lease| A
     A --> DB[(JDBC shared store)]
-    B -.->|Chỉ tiếp quản khi hợp lệ| DB
+    B -.->|Takes over only when eligible| DB
     DB --> W[DB WAL + storage + replication]
 ~~~
 
-**Không dùng cùng JDBC URL và cùng bộ bảng cho hai live broker độc lập** rồi mong hệ thống tự chia tải an toàn. Nếu cả hai cùng ghi store mà không có HA coordination phù hợp, có thể gây lỗi nghiêm trọng về lock và trạng thái message. Nếu cần phân tải ngang, dùng cơ chế clustering/routing được hỗ trợ, thường với **store độc lập cho từng live broker**; đó là bài toán khác với một shared-store HA pair.
+**Do not point two independent live brokers at the same JDBC URL and the same set of tables** expecting automatic safe load sharing. If both write to the store without proper HA coordination, severe lock and message-state corruption can result. If you need horizontal load distribution, use supported clustering/routing mechanisms, typically with **independent stores per live broker**; that is a different problem from a shared-store HA pair.
 
-### 6.1. RPO và RTO phải đo riêng
+### 6.1. RPO and RTO must be measured separately
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa được phép. DB async replica có thể mất những transaction chưa kịp replicate khi primary DB lỗi; file journal cũng phụ thuộc flush/storage/HA.
-- **RTO (Recovery Time Objective):** thời gian broker sẵn sàng trở lại. Bao gồm failover DB, phát hiện broker lỗi, lấy lock/lease, đọc lại store, dựng queue và reconnect client.
+- **RPO (Recovery Point Objective):** maximum tolerable data loss. Async DB replicas can lose transactions not yet replicated when the primary DB fails; file journals likewise depend on flushes/storage/HA.
+- **RTO (Recovery Time Objective):** time until the broker is available again. Includes DB failover, broker failure detection, acquiring locks/leases, re-reading the store, rebuilding queues, and client reconnection.
 
-RDBMS có backup mỗi 5 phút không đồng nghĩa broker có RPO 0. Hệ thống dùng DB synchronous replication cũng cần đo latency và xem đánh đổi availability/performance. Chỉ đánh giá “JDBC giúp HA hơn” nếu **bài thử failover end-to-end** chứng minh điều đó.
+An RDBMS backed up every 5 minutes does not give the broker RPO = 0. Systems using synchronous DB replication must also measure latency and evaluate availability/performance trade-offs. Only claim "JDBC improves HA" if **end-to-end failover tests** prove it.
 
-## 7. Lab kiểm chứng lưu message qua restart
+## 7. Lab verifying message persistence across restart
 
-Mục tiêu là dùng **cùng chương trình JMS** với hai kiểu store để tách bạch semantics của API và backend persistence. Chạy trên **hai instance lab riêng** hoặc hai lượt chạy có dữ liệu được chuẩn bị lại rõ ràng. **Không dùng chung thư mục store, và không thay JDBC vào một instance đang có journal data cần giữ.**
+The goal is to use the **exact same JMS program** against both store types to separate API semantics from the persistence backend. Run on **two separate lab instances** or two cleanly prepared runs. **Do not share store directories, and do not swap JDBC onto an instance that still has journal data you need to keep.**
 
-### 7.1. Chuẩn bị Java
+### 7.1. Java setup
 
-Ví dụ dùng Java 17, `jakarta.jms.*` và Artemis Jakarta client tương thích với broker. POM rút gọn:
+Example using Java 17, `jakarta.jms.*`, and a broker-compatible Artemis Jakarta client. Condensed POM:
 
 ~~~xml
 <properties>
@@ -309,15 +309,15 @@ Ví dụ dùng Java 17, `jakarta.jms.*` và Artemis Jakarta client tương thíc
 </dependencies>
 ~~~
 
-Phiên bản trên chỉ là ví dụ để pin dependency; kiểm tra hỗ trợ của broker, JDK và client trong môi trường bạn sử dụng. Biến môi trường `ARTEMIS_USER` và `ARTEMIS_PASSWORD` là tài khoản **JMS broker**, độc lập với tài khoản **PostgreSQL JDBC store** của broker.
+The version above is just an example to pin the dependency; verify broker, JDK, and client compatibility in your environment. Environment variables `ARTEMIS_USER` and `ARTEMIS_PASSWORD` are the **JMS broker** credentials, independent of the broker's **PostgreSQL JDBC store** credentials.
 
-### 7.2. Chương trình gửi và nhận, có transaction
+### 7.2. Transacted send and receive program
 
-Mã sau có ba mode:
+The code has three modes:
 
-- `send <runId>`: gửi 5 message persistent, chứa property `runId` và `seq`, rồi commit một lần.
-- `receive <runId>`: nhận và xác nhận 5 message trong session transacted; in `eventId` và `JMSXDeliveryCount`.
-- `rollback-one <runId>`: nhận một message nhưng rollback, để thấy nó **vẫn còn** cho lần nhận khác. Mode này **không phải phép thử crash durability**, chỉ xác minh semantics của ACK.
+- `send <runId>`: sends 5 persistent messages carrying `runId` and `seq` properties, then commits once.
+- `receive <runId>`: receives and acknowledges 5 messages in a transacted session; prints `eventId` and `JMSXDeliveryCount`.
+- `rollback-one <runId>`: receives one message and rolls back, showing it **remains available** for another receive. This mode **is not a crash durability test**, only verifying ACK semantics.
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -345,7 +345,7 @@ public final class StoragePersistenceLab {
         String runId = args[1];
         if (!runId.matches("[A-Za-z0-9_-]{1,60}")) {
             throw new IllegalArgumentException(
-                "runId chỉ gồm chữ, số, _ và -");
+                "runId may only contain letters, digits, _ and -");
         }
 
         String user = env("ARTEMIS_USER");
@@ -395,7 +395,7 @@ public final class StoragePersistenceLab {
             JMSContext ctx, Queue queue, String runId, boolean rollbackOne)
             throws Exception {
 
-        // Chỉ lấy đúng lô thử nghiệm để tránh tiêu thụ nhầm dữ liệu cũ.
+        // Select only this test batch to avoid accidentally consuming stale data.
         String selector = "runId = '" + runId + "'";
         JMSConsumer consumer = ctx.createConsumer(queue, selector);
 
@@ -407,14 +407,14 @@ public final class StoragePersistenceLab {
                 Message message = consumer.receive(5000);
                 if (message == null) {
                     System.out.println(
-                        "TIMEOUT sau " + count + " messages");
+                        "TIMEOUT after " + count + " messages");
                     break;
                 }
 
                 if (!(message instanceof TextMessage text)) {
                     ctx.rollback();
                     throw new IllegalArgumentException(
-                        "Lab chỉ đọc TextMessage");
+                        "Lab only reads TextMessage");
                 }
 
                 int deliveryCount = message.propertyExists(
@@ -430,11 +430,11 @@ public final class StoragePersistenceLab {
 
                 if (rollbackOne) {
                     ctx.rollback();
-                    System.out.println("ROLLED_BACK: message chưa được ACK");
+                    System.out.println("ROLLED_BACK: message not ACKed");
                     return;
                 }
 
-                // Production: thực hiện side effect idempotent trước commit.
+                // Production: perform idempotent side effects before commit.
                 ctx.commit();
                 count++;
             }
@@ -447,234 +447,234 @@ public final class StoragePersistenceLab {
     private static String env(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến " + key);
+            throw new IllegalStateException("Missing env var " + key);
         }
         return value;
     }
 }
 ~~~
 
-Code chủ đích dùng một queue **anycast** đã cấu hình và không có consumer cạnh tranh. `runId` cần thay cho mỗi vòng lab mới, ví dụ `FILE01` và `JDBC01`; đừng gửi lặp cùng `runId` rồi nhầm thành cùng năm message gốc. Mỗi mode `receive` sẽ ACK/commit thông điệp được chọn; vì vậy muốn kiểm chứng lưu qua restart, **đừng chạy receive trước khi restart**.
+The code intentionally targets a configured **anycast** queue with no competing consumers. Change `runId` for each new lab round, e.g. `FILE01` and `JDBC01`; do not re-send the same `runId` and mistake them for the original five messages. Each `receive` run ACKs/commits the selected messages; therefore, to verify survival across restart, **do not run `receive` before the restart**.
 
-### 7.3. Quy trình cho file journal
+### 7.3. Procedure for file journal
 
-1. Tạo hoặc dùng **instance lab file-store** độc lập, với dữ liệu mới và queue `lab.storage.orders`. Xác minh `persistence-enabled=true`.
-2. Khởi động broker, kiểm tra log đang dùng journal I/O nào và xác nhận queue rỗng.
-3. Chạy `StoragePersistenceLab send FILE01`, đợi log `SEND_COMMITTED FILE01`.
-4. Kiểm tra queue count khoảng 5; không có consumer đang xử lý.
-5. **Dừng broker sạch** bằng script hoặc cơ chế quản trị của instance, giữ nguyên toàn bộ thư mục `data`; khởi động lại.
-6. Chạy `StoragePersistenceLab receive FILE01` và kỳ vọng năm event được đọc, sau commit queue count về 0.
+1. Create or use an independent **file-store lab instance**, with fresh data and queue `lab.storage.orders`. Verify `persistence-enabled=true`.
+2. Start the broker, check the logs for which journal I/O is active, and confirm the queue is empty.
+3. Run `StoragePersistenceLab send FILE01` and wait for `SEND_COMMITTED FILE01`.
+4. Verify queue count is 5 with no active consumers.
+5. **Stop the broker cleanly** using the instance script or management tool, keeping the entire `data` directory intact; restart it.
+6. Run `StoragePersistenceLab receive FILE01` and expect all five events to be read; after commit, queue count returns to 0.
 
-Kết quả chứng minh **đường khôi phục sau clean restart** cho một lô message persistent. Nó **chưa đủ** chứng minh RPO khi mất điện đột ngột, disk không fsync, kernel crash hoặc sự cố nhiều node; các tình huống đó cần failure injection riêng và bảo vệ dữ liệu lab.
+This result proves the **recovery path after a clean restart** for a batch of persistent messages. It is **not enough** to prove RPO during sudden power loss, disks without fsync, kernel crashes, or multi-node failures; those scenarios require dedicated failure injection while protecting lab data.
 
-### 7.4. Quy trình cho JDBC store
+### 7.4. Procedure for JDBC store
 
-1. Tạo **instance lab khác** với cùng queue logic nhưng cấu hình `database-store` ở mục 4, dùng DB/bộ bảng riêng.
-2. Khởi động PostgreSQL trước, xác minh broker load được JDBC driver và kết nối DB thành công.
-3. Khởi động Artemis instance JDBC; kiểm tra bảng cấu hình được tạo/nạp đúng và queue `lab.storage.orders` xuất hiện trong console.
-4. Chạy `StoragePersistenceLab send JDBC01`, đợi `SEND_COMMITTED JDBC01`; kiểm tra queue count = 5 nếu không có consumer khác.
-5. Dừng **chỉ tiến trình Artemis** theo cách sạch, **không dừng PostgreSQL và không xóa bảng**; khởi động broker lại.
-6. Chạy `StoragePersistenceLab receive JDBC01`. Năm event cần đọc được và ACK/commit; queue giảm về 0.
+1. Create **another lab instance** with the same logical queue but using the `database-store` configuration from section 4 and a separate DB/table set.
+2. Start PostgreSQL first and verify the broker can load the JDBC driver and connect to the DB.
+3. Start the JDBC Artemis instance; confirm configured tables are created/loaded and queue `lab.storage.orders` appears in the console.
+4. Run `StoragePersistenceLab send JDBC01` and wait for `SEND_COMMITTED JDBC01`; verify queue count = 5 with no other consumers.
+5. Cleanly stop **only the Artemis process**—**do not stop PostgreSQL and do not drop tables**—then start the broker again.
+6. Run `StoragePersistenceLab receive JDBC01`. All five events should be read and ACKed/committed; queue count drops to 0.
 
-**Cảnh báo môi trường:** URL Java trong code là `tcp://127.0.0.1:61616`. Khi dùng hai instance, chạy lần lượt từng instance trên cổng đó **hoặc** đổi URL phù hợp với cổng của instance đang test; không khởi động hai broker cùng bind một cổng.
+**Environment warning:** The Java code uses URL `tcp://127.0.0.1:61616`. When using two instances, run them one at a time on that port **or** update the URL to match the active instance's port; do not start two brokers binding to the same port.
 
-### 7.5. Bảng kiểm chứng
+### 7.5. Verification table
 
-| Tiêu chí | File journal lab | JDBC store lab |
+| Criterion | File journal lab | JDBC store lab |
 |---|---|---|
-| Lệnh send commit thành công | `SEND_COMMITTED FILE01` | `SEND_COMMITTED JDBC01` |
-| Có 5 message trước restart | Kiểm tra broker queue count | Kiểm tra broker queue count |
-| Dữ liệu vẫn còn sau clean restart | Kỳ vọng có | Kỳ vọng có |
-| Nhận và commit 5 message | Kỳ vọng có | Kỳ vọng có |
-| Thử `rollback-one` (ở lô mới) | Message được broker giao lại theo policy | Cùng semantics JMS |
-| Dấu hiệu persistence hạ tầng | Journal/bindings/paging/large message files | Bảng broker trong DB + transaction/WAL |
-| Khi backend lưu trữ unavailable | Volume/journal I/O lỗi | DB/connection/WAL lỗi |
-| Bằng chứng production durability | Cần crash/restore/HA tests | Cần crash/DB failover/restore/HA tests |
+| Send commit succeeded | `SEND_COMMITTED FILE01` | `SEND_COMMITTED JDBC01` |
+| 5 messages present before restart | Check broker queue count | Check broker queue count |
+| Data remains after clean restart | Expected yes | Expected yes |
+| Receive and commit 5 messages | Expected yes | Expected yes |
+| Test `rollback-one` (on a fresh batch) | Message redelivered by broker per policy | Same JMS semantics |
+| Infrastructure persistence evidence | Journal/bindings/paging/large-message files | Broker tables in DB + transactions/WAL |
+| When storage backend is unavailable | Volume/journal I/O errors | DB/connection/WAL errors |
+| Production durability evidence | Requires crash/restore/HA tests | Requires crash/DB failover/restore/HA tests |
 
-**Không dùng nội dung trực tiếp của các file journal hoặc SQL rows làm tiêu chí xác minh nghiệp vụ.** Queue count qua broker management và message được client đọc đúng `eventId` sau restart là bằng chứng ở lớp ứng dụng; backup/restore test là bằng chứng ở lớp vận hành.
+**Do not use direct inspection of journal files or SQL rows as business verification criteria.** Queue counts via broker management and clients reading the expected `eventId`s after restart provide application-level proof; backup/restore drills provide operational proof.
 
-## 8. Benchmark so sánh có ý nghĩa
+## 8. Meaningful comparative benchmarking
 
-Đừng đo một lần `send 5` rồi kết luận store nào nhanh. Một phép đo có thể tái lập cần:
+Do not run `send 5` once and conclude which store is faster. A reproducible measurement requires:
 
-1. **Cùng phiên bản Artemis**, JDK, client, JMS message type, queue setup và security cho hai cấu hình.
-2. **Cùng hardware quota** có tính tới nguồn lực RDBMS: CPU, RAM, disk, network, IOPS, WAL volume, connection limits.
-3. Nhiều kịch bản payload: ví dụ **1 KiB**, **32 KiB**, **1 MiB** (và large-message threshold thực tế), cả single queue và nhiều queue.
-4. Producer persistent, xác định rõ ACK/commit mode: mỗi message commit hay batch 100; không so một bên transacted với một bên fire-and-forget.
-5. Đo **p50/p95/p99 latency** cho send/commit, throughput ổn định, queue end-to-end latency, backlog growth, CPU, memory, disk/WAL I/O và lỗi.
-6. Test **DB/network interruption** với JDBC, **storage stall/fsync latency** với file, và cùng thời gian thử dưới tải.
-7. Chạy đủ lâu qua một chu kỳ checkpoint, journal rotation/compaction và nếu cần cả paging. Ghi warm-up và loại kết quả chưa ổn định.
+1. **Same Artemis version**, JDK, client, JMS message type, queue setup, and security for both configurations.
+2. **Same hardware quota** accounting for RDBMS resources: CPU, RAM, disk, network, IOPS, WAL volume, connection limits.
+3. Multiple payload scenarios: e.g., **1 KiB**, **32 KiB**, **1 MiB** (and realistic large-message thresholds), both single-queue and multi-queue.
+4. Persistent producers with clearly defined ACK/commit modes: commit per message vs. batch of 100; do not compare transacted on one side with fire-and-forget on the other.
+5. Measure **p50/p95/p99 latency** for send/commit, steady-state throughput, queue end-to-end latency, backlog growth, CPU, memory, disk/WAL I/O, and errors.
+6. Test **DB/network interruption** for JDBC and **storage stall/fsync latency** for file, over equivalent test durations under load.
+7. Run long enough to span a checkpoint cycle, journal rotation/compaction, and paging if applicable. Record warm-up and discard unstable initial numbers.
 
-### Ví dụ bảng số liệu minh họa *chỉ để học cách đọc*
+### Illustrative metrics table *for learning how to read results only*
 
-| Chỉ số (giả định, không phải benchmark thực) | File journal | JDBC store |
+| Metric (hypothetical, not a real benchmark) | File journal | JDBC store |
 |---|---:|---:|
 | P95 commit latency | 4 ms | 12 ms |
 | P99 commit latency | 15 ms | 75 ms |
-| Throughput ổn định | 8.000 msg/s | 4.500 msg/s |
-| RTO sau restart | 8 s | 12 s |
+| Steady-state throughput | 8,000 msg/s | 4,500 msg/s |
+| RTO after restart | 8 s | 12 s |
 
-Các con số trên **hoàn toàn giả định**, không được trích dẫn làm tiêu chí chọn product. Một PostgreSQL cục bộ có NVMe hoặc storage mạnh có thể cho kết quả khác DB từ xa có synchronous replicas. Quan trọng là **SLO thực tế** và chi phí vận hành của đội ngũ, không phải một benchmark không có thông tin môi trường.
+These numbers are **purely hypothetical** and must not be cited for product selection. Local PostgreSQL on NVMe or high-end storage can behave differently from a remote DB with synchronous replicas. What matters are **actual SLOs** and team operational costs, not an environment-free benchmark.
 
-### 8.1. Các biến gây sai lệch phổ biến
+### 8.1. Common sources of bias
 
-- File journal trên local NVMe, JDBC dùng DB ở mạng khác vùng → so sánh không cân bằng.
-- JDBC dùng DB chung với workload OLTP nên đo cả lock/SQL contention từ ứng dụng khác.
-- Một bên bật fsync/synchronous commit, bên kia giảm durability để tăng benchmark.
-- Test 1 KiB message nhưng production có message lớn, paging và heavy consumer ACK.
-- Chỉ đo `producer.send()` mà không tính thời điểm transaction commit.
-- Bật auto-create queue khác nhau, khác số consumer, khác prefetch/consumer window, khác TTL/DLQ.
-- Chạy benchmark lúc backup, checkpoint hoặc DB failover nhưng không ghi nhận.
+- File journal on local NVMe vs. JDBC using a DB across another network zone → unbalanced comparison.
+- JDBC sharing a DB with OLTP workloads, measuring lock/SQL contention from other apps.
+- Enabling fsync/synchronous commit on one side while relaxing durability on the other to boost numbers.
+- Testing 1 KiB messages when production has large messages, paging, and heavy consumer ACKs.
+- Measuring only `producer.send()` without counting transaction commit time.
+- Different auto-create queue settings, consumer counts, prefetch/consumer windows, or TTL/DLQ configs.
+- Benchmarking during unrecorded backups, checkpoints, or DB failovers.
 
-**Kết luận benchmark:** Khi xem hiệu năng, phải đo đúng điểm đảm bảo mà nghiệp vụ sử dụng — thường là **transaction commit đã được broker xác nhận** — và giữ durability tương đương trước khi so sánh.
+**Benchmark conclusion:** When evaluating performance, measure at the exact guarantee boundary your business relies on—typically **broker-confirmed transaction commit**—and keep durability equivalent before comparing.
 
-## 9. Backup, restore và migration: giới hạn thực tế
+## 9. Backup, restore, and migration: practical limitations
 
-### 9.1. File journal: sao lưu cần nhất quán nhiều khu vực
+### 9.1. File journal: backups must keep multiple regions consistent
 
-Trong file-store, queue metadata và message data có thể trải ở các thư mục riêng. Sao chép từng thư mục khi broker vẫn đang ghi không đảm bảo một **snapshot nhất quán về thời điểm**. Phương án đơn giản cho lab là dừng broker sạch trước khi sao lưu; production có thể dùng cơ chế snapshot nhất quán/backup được tài liệu Artemis và storage provider hỗ trợ.
+In file-store mode, queue metadata and message data can span separate directories. Copying directories individually while the broker is actively writing does not guarantee a **point-in-time consistent snapshot**. The simplest approach for a lab is stopping the broker cleanly before backing up; production can use consistent snapshot/backup mechanisms supported by Artemis documentation and the storage provider.
 
-Khi restore, khôi phục **toàn bộ tập dữ liệu cần thiết**, đúng phiên bản và đường dẫn, sau đó khởi động broker và kiểm chứng queue/messages/transaction states.
+On restore, restore **the entire required dataset**, with matching versions and paths, then start the broker and verify queues/messages/transaction states.
 
-### 9.2. JDBC store: dùng backup DB nhưng phải phục hồi toàn bộ trạng thái broker
+### 9.2. JDBC store: use DB backups, but restore the full broker state
 
-Với JDBC, dùng cơ chế **transactionally consistent backup/PITR** của PostgreSQL hoặc RDBMS tương ứng. Một bản sao chỉ của bảng message mà thiếu bindings, page store, large messages hoặc node manager state có thể không tạo được broker hợp lệ.
+With JDBC, use **transactionally consistent backup/PITR** of PostgreSQL or the corresponding RDBMS. Backing up only the message table without bindings, page store, large messages, or node manager state may fail to yield a valid broker.
 
-Đặc biệt:
+Specifically:
 
-- Quản lý **retention và point-in-time**: restore DB về quá khứ có thể đưa message đã ACK trở lại hoặc làm mất những message đã commit sau thời điểm restore. Consumer phải idempotent.
-- Giữ thông tin schema, version, driver, identity và cấu hình broker khớp với DB restore.
-- Không “dọn DLQ” hoặc “xóa message” bằng thao tác `DELETE FROM ART_MESSAGES` thủ công.
-- Không xem việc DB backup thành công là đủ: cần **drill restore thực tế** rồi chạy client kiểm tra message theo eventId.
-- RDBMS backup có thể có cơ chế encryption, access control và audit tốt, nhưng cũng tạo bề mặt quyền truy cập nhạy cảm mới.
+- Manage **retention and point-in-time**: restoring a DB to an earlier point can bring back already-ACKed messages or lose messages committed after the restore point. Consumers must be idempotent.
+- Keep schema, version, driver, identity, and broker configuration aligned with the restored DB.
+- Do not "clear the DLQ" or "delete messages" via manual `DELETE FROM ART_MESSAGES`.
+- Do not treat a successful DB backup as sufficient: run **real restore drills** and have a client verify messages by `eventId`.
+- RDBMS backups may offer strong encryption, access control, and auditing, but also introduce a new sensitive access surface.
 
-### 9.3. Đổi `file journal → JDBC` không tự di chuyển backlog
+### 9.3. Switching `file journal → JDBC` does not migrate backlog automatically
 
-Đây là sai lầm có thể làm hệ thống tưởng rằng đã “mất” message:
+This is a mistake that can make the system appear to have "lost" messages:
 
 ~~~text
-Lúc đầu:
-  file store đang có 20.000 message chưa ACK
+Initially:
+  file store holds 20,000 un-ACKed messages
 
-Operator sửa broker.xml:
+Operator edits broker.xml:
   <store><database-store>...</database-store></store>
 
-Khởi động lại broker:
-  JDBC store là store khác.
-  Các message cũ KHÔNG tự động được import từ file journal.
+Broker restarts:
+  JDBC store is a different store.
+  Old messages are NOT automatically imported from the file journal.
 ~~~
 
-**Không chuyển đổi store backend bằng cách đổi một thẻ XML trên production instance đang còn dữ liệu.** Tùy nhu cầu, thực hiện một quy trình migration có kiểm soát:
+**Do not switch store backends by changing one XML tag on a production instance that still holds data.** Depending on needs, follow a controlled migration procedure:
 
-1. Lập inventory queue, durable subscriptions, DLQ/expiry, backlog, schema, TTL, message ID và quyền.
-2. Dừng producer hoặc điều phối cutover, ghi checkpoint/eventId.
-3. Đưa backlog ra khỏi store cũ bằng consumer/bridge/export–import **được phiên bản hỗ trợ**, sau đó publish sang store mới với xác nhận và idempotency.
-4. Khi cần giữ ordering, dừng hoặc chia cutover theo từng luồng/aggregate; không chạy hai đường phân phối gây duplicate ngoài ý định.
-5. Kiểm tra số message đầu/cuối theo queue, eventId/hash, ACK, DLQ, durable subscriptions và transaction.
-6. Giữ backup và kế hoạch rollback rõ ràng; chỉ xóa store cũ sau khi có bằng chứng nghiệm thu.
+1. Inventory queues, durable subscriptions, DLQs/expiry, backlogs, schemas, TTLs, message IDs, and permissions.
+2. Stop producers or coordinate cutover, recording checkpoints/`eventId`s.
+3. Drain the backlog out of the old store using a consumer, bridge, or **version-supported** export/import, then publish to the new store with confirmations and idempotency.
+4. When ordering must be preserved, pause or partition cutover per stream/aggregate; avoid running two delivery paths that cause unintended duplicates.
+5. Verify before/after message counts per queue, `eventId`s/hashes, ACKs, DLQs, durable subscriptions, and transactions.
+6. Maintain backups and a clear rollback plan; only delete the old store after acceptance evidence is confirmed.
 
-**Nguy cơ:** Publish lại bằng message mới thường tạo `JMSMessageID` khác; TTL, priority, selectors, delivery count, delayed messages và header đặc thù provider cũng cần migration plan, không thể suy “copy body là đủ”.
+**Risk:** Republishing as new messages typically generates new `JMSMessageID`s; TTL, priority, selectors, delivery count, delayed messages, and provider-specific headers also need a migration plan—you cannot assume "copying the body is enough."
 
-## 10. Quan sát vận hành và các triệu chứng lỗi
+## 10. Operational observability and failure symptoms
 
-| Hiện tượng | File journal cần kiểm tra | JDBC store cần kiểm tra |
+| Symptom | What to check in File journal | What to check in JDBC store |
 |---|---|---|
-| Broker startup lỗi | Quyền thư mục, journal file lock, corruption, thiếu disk | DB có chạy? driver class có load? URL/auth/TLS/schema grants đúng? |
-| `send/commit` chậm | Fsync, journal sync, disk latency, compaction, paging | Network RTT, connection/transaction latency, locks, WAL fsync/checkpoint |
-| Throughput giảm khi payload lớn | Large message dir, paging, disk throughput | BLOB handling, page-store table, DB I/O và driver limit |
-| Backlog tăng dần | Producer rate > consumer ACK, paging volume | Tương tự và DB table/WAL growth |
-| Broker mất kết nối store | Disk/volume unavailable | DB failover, connection reset, credential rotation, pool starvation |
-| Disk đầy | Journal/paging/large message volume | DB data/WAL volume, tablespace, temp files |
-| Failover chậm | Journal recovery/HA policy, volume attach | DB/HA lock, recovery, connection setup, replication lag |
-| Message không còn sau migration | Có thể đang nhìn vào JDBC store mới | Không import từ file-store cũ |
-| Backup restore không dùng được | Snapshot thiếu bindings/paging/large messages | DB backup thiếu bảng/schema hoặc không nhất quán |
-| Client thấy duplicate sau restore | ACK state bị khôi phục về quá khứ | DB PITR phục hồi message từng ACK sau điểm restore |
+| Broker fails to start | Directory permissions, journal file locks, corruption, out of disk | Is DB running? Driver class loaded? URL/auth/TLS/schema grants valid? |
+| Slow `send/commit` | Fsync, journal sync, disk latency, compaction, paging | Network RTT, connection/transaction latency, locks, WAL fsync/checkpoints |
+| Throughput drops on large payloads | Large-message dir, paging, disk throughput | BLOB handling, page-store table, DB I/O and driver limits |
+| Backlog growing steadily | Producer rate > consumer ACK, paging volume | Same, plus DB table/WAL growth |
+| Broker loses store connection | Disk/volume unavailable | DB failover, connection resets, credential rotation, pool starvation |
+| Disk full | Journal/paging/large-message volume | DB data/WAL volume, tablespaces, temp files |
+| Slow failover | Journal recovery/HA policy, volume attach | DB/HA locks, recovery, connection setup, replication lag |
+| Messages gone after migration | Possibly pointing to a fresh JDBC store | Not imported from old file-store |
+| Restored backup unusable | Snapshot missing bindings/paging/large messages | DB backup missing tables/schema or inconsistent |
+| Clients see duplicates after restore | ACK state rolled back in time | DB PITR restored messages ACKed after the restore point |
 
-### Những chỉ số nên có
+### Recommended metrics
 
 **Broker:**
 
-- Queue count/ready/delivering, enqueue/dequeue/ACK rate, oldest message age.
-- Redelivery, expiry, DLQ, transaction rollback, paging active.
-- P95/P99 send/commit latency và tỉ lệ lỗi/timeout.
-- Thời gian broker startup, recovery và HA takeover.
+- Queue count/ready/delivering, enqueue/dequeue/ACK rates, oldest message age.
+- Redeliveries, expirations, DLQ, transaction rollbacks, active paging.
+- P95/P99 send/commit latency and error/timeout rates.
+- Broker startup, recovery, and HA takeover durations.
 
 **File store:**
 
-- IOPS, disk throughput, fsync latency, volume fullness.
-- Journal file count/size và paging/large message utilization.
-- Lỗi filesystem, permissions, I/O timeout, snapshot age.
+- IOPS, disk throughput, fsync latency, volume utilization.
+- Journal file count/size and paging/large-message utilization.
+- Filesystem errors, permissions, I/O timeouts, snapshot age.
 
 **JDBC:**
 
-- DB connectivity và thời gian connect/execute/commit.
-- Active connections, lock wait, deadlocks, statement latency.
+- DB connectivity and connect/execute/commit times.
+- Active connections, lock waits, deadlocks, statement latency.
 - WAL generation, checkpoint/sync latency, tablespace growth, replication lag.
-- Tuổi backup/PITR, restore drill và thời gian failover DB.
+- Backup/PITR age, restore drills, and DB failover times.
 
-Hãy dùng **eventId** xuyên các tầng để đối chiếu, không dùng tên bảng SQL hay địa chỉ file journal làm khóa nghiệp vụ. Lưu log broker/DB có giới hạn và tránh đưa plaintext credentials hoặc payload nhạy cảm vào diagnostics.
+Use **`eventId`** across layers for reconciliation rather than SQL table names or journal file offsets as business keys. Retain broker/DB logs safely and avoid exposing plaintext credentials or sensitive payloads in diagnostics.
 
-## 11. Bài tập và tình huống ra quyết định
+## 11. Exercises and decision scenarios
 
-### Bài 1 — Chọn store theo SLO
+### Exercise 1 — Choosing a store by SLO
 
-Một hệ thống cần 20.000 persistent messages/giây, commit p99 dưới 15 ms. Đội ngũ có local NVMe và đã triển khai Artemis replication HA nhưng không có DBA chuyên trách. Bạn chọn baseline store nào để benchmark trước? Hãy giải thích bằng tiêu chí commit latency, IOPS, recovery và chi phí vận hành.
+A system requires 20,000 persistent messages/sec with p99 commit under 15 ms. The team has local NVMe and already runs Artemis replication HA, without a dedicated DBA. Which baseline store should you benchmark first? Explain using commit latency, IOPS, recovery, and operational cost criteria.
 
-**Hướng phân tích:** Bắt đầu với file journal (với loại I/O phù hợp hạ tầng), benchmark đúng SLO. Không chọn JDBC chỉ vì tổ chức có PostgreSQL; cần dữ liệu chứng minh DB đáp ứng p99/throughput/HA.
+**Analysis direction:** Start with the file journal (with the I/O type suited to the hardware) and benchmark against the exact SLO. Do not choose JDBC merely because the organization already has PostgreSQL; you need data proving the DB meets p99/throughput/HA targets.
 
-### Bài 2 — Yêu cầu DB governance
+### Exercise 2 — DB governance requirement
 
-Một ngân hàng yêu cầu toàn bộ dữ liệu middleware nằm trong RDBMS đã được quản trị với backup, mã hóa, PITR và RBAC, lưu lượng message trung bình. Khi nào JDBC store đáng đánh giá? Những test DB failover, transaction durability, driver compatibility và restore nào bắt buộc?
+A bank mandates that all middleware data live inside a governed RDBMS with backups, encryption, PITR, and RBAC, at moderate message volume. When is JDBC store worth evaluating? Which DB failover, transaction durability, driver compatibility, and restore tests are mandatory?
 
-**Hướng phân tích:** JDBC có thể giảm độ phức tạp governance nếu đã có nền tảng DB tốt, nhưng phải tính DB license/ops, WAL/replication, network dependency và SLO thực tế.
+**Analysis direction:** JDBC can reduce governance friction when a strong DB platform is already in place, but you must account for DB licensing/ops, WAL/replication, network dependencies, and real SLOs.
 
-### Bài 3 — “Chuyển store” làm queue biến mất
+### Exercise 3 — "Switching stores" made queues disappear
 
-Sau khi đổi từ file journal sang JDBC, console chỉ hiện queue mới trống; trước đó file store có 3.500 message. Có chắc message đã bị xóa không? Quy trình khôi phục/migrate nào cần thực hiện?
+After switching from file journal to JDBC, the console shows only a new empty queue; previously the file store held 3,500 messages. Are the messages definitely deleted? What recovery/migration procedure is required?
 
-**Hướng phân tích:** Store cũ không được JDBC tự đọc; **không xóa dữ liệu cũ**, dừng các thao tác có rủi ro rồi xác nhận backend/instance, restore config cũ nếu phù hợp, xuất/đẩy backlog theo quy trình an toàn.
+**Analysis direction:** The old store is not read automatically by JDBC; **do not delete old data**, halt risky actions, verify the backend/instance, restore the old config if appropriate, and drain/forward the backlog safely.
 
-### Bài 4 — Độ bền và transaction
+### Exercise 4 — Durability and transactions
 
-Producer gọi `JMSProducer.send()` rồi tiến trình chết **trước khi** `JMSContext.commit()`. Bạn có thể khẳng định message persistent đã được broker commit không? Nếu client timeout ở **đúng thời điểm commit**, kết quả khác nhau ra sao?
+A producer calls `JMSProducer.send()`, then the process crashes **before** `JMSContext.commit()`. Can you assert that the persistent message was committed by the broker? If the client times out **at the exact moment of commit**, how does the outcome differ?
 
-**Hướng phân tích:** Gửi trong transacted context chưa commit không đủ để xác nhận; timeout đúng lúc commit có thể tạo trạng thái chưa xác định ở phía client, phải dùng idempotency/outbox.
+**Analysis direction:** Sending within a transacted context before commit is insufficient to confirm; a timeout right at commit creates an indeterminate client state, requiring idempotency/outbox.
 
-### Bài 5 — Phục hồi DB về hôm qua
+### Exercise 5 — Restoring DB to yesterday
 
-DBA restore database store bằng PITR đến 23:00 hôm trước. Một số event đã ACK từ 23:00 đến 01:00 nay xuất hiện lại. Đây có phải bug của Artemis? Ứng dụng bảo vệ side effect thế nào?
+A DBA restores the database store using PITR to 23:00 yesterday. Some events ACKed between 23:00 and 01:00 reappear. Is this an Artemis bug? How does the application guard against duplicate side effects?
 
-**Hướng phân tích:** Restore đưa durable state về điểm cũ có thể làm message đã ACK sau điểm đó xuất hiện lại, hoặc làm mất message commit sau điểm đó; cần RPO/runbook/idempotency.
+**Analysis direction:** Restoring durable state to an earlier point can bring back messages ACKed after that point, or lose messages committed after it; requires RPO/runbooks/idempotency.
 
-### Bài 6 — Hai broker trỏ chung PostgreSQL
+### Exercise 6 — Two brokers pointing to the same PostgreSQL
 
-Đội vận hành khởi động hai Artemis brokers active độc lập trên hai máy, cùng JDBC URL và cùng bảng `ART_MESSAGES`, hy vọng nhân đôi throughput. Điều gì sai? Phân biệt shared-store HA với clustering có store riêng.
+Operations starts two independent active Artemis brokers on two hosts with the same JDBC URL and the same `ART_MESSAGES` table, hoping to double throughput. What is wrong? Distinguish shared-store HA from clustering with separate stores.
 
-**Hướng phân tích:** Cùng store không đồng nghĩa cluster active/active; cần chính sách HA/lease đúng hoặc mỗi live broker dùng store độc lập và routing/cluster hợp lệ.
+**Analysis direction:** Sharing a store does not mean active/active clustering; you need a proper HA/lease policy or independent stores per live broker with valid clustering/routing.
 
-### Tiêu chí hoàn thành bài học
+### Lesson completion criteria
 
-Người học cần tự giải thích và chứng minh được:
+Learners should be able to explain and demonstrate:
 
-- File journal và JDBC store lưu những nhóm dữ liệu persistence nào.
-- Cách bật `database-store` tại đúng vị trí trong `broker.xml`, kèm JDBC driver/database hợp lệ.
-- Vì sao queue durable + persistent message + broker sync/DB durability + commit mới tạo một chuỗi đảm bảo có ý nghĩa.
-- Quy trình xác minh năm message sống qua restart ở **cả hai backend**, không nhầm với crash test.
-- Những tiêu chí có thể đo để chọn store: SLO, HA, backup/restore, DB dependency, I/O và vận hành.
-- Vì sao **đổi store không phải migration**, DB backup không phải HA broker và JDBC tables không phải business API.
+- Which persistence data groups the file journal and JDBC store manage.
+- How to enable `database-store` in the right place in `broker.xml`, with a valid JDBC driver and database.
+- Why durable queue + persistent message + broker sync/DB durability + commit are all needed to form a meaningful guarantee chain.
+- How to verify five messages surviving a restart on **both backends**, without confusing this with a crash test.
+- Measurable criteria for choosing a store: SLOs, HA, backup/restore, DB dependencies, I/O, and operations.
+- Why **switching stores is not migration**, DB backups are not broker HA, and JDBC tables are not a business API.
 
-## 12. Kết luận và tài liệu đối chiếu
+## 12. Conclusion and reference documentation
 
-**File journal** là baseline phù hợp với nhiều workload Artemis vì đường ghi tối ưu cho messaging và ít phụ thuộc hạ tầng ngoài broker. **JDBC store** đáng đánh giá khi nền tảng DB, yêu cầu quản trị và khả năng HA/backup tạo ra lợi ích vận hành thực tế, đồng thời p95/p99, throughput và failover vẫn đạt SLO. Không có giải pháp nào miễn nhiễm với crash, restore về quá khứ, backend outage hoặc duplicate do consumer chưa ACK.
+The **file journal** is the right baseline for many Artemis workloads because its write path is optimized for messaging and has fewer external infrastructure dependencies. The **JDBC store** is worth evaluating when an existing DB platform, governance requirements, and HA/backup capabilities provide real operational benefits while p95/p99, throughput, and failover still meet SLOs. Neither solution is immune to crashes, point-in-time restores to the past, backend outages, or duplicates from un-ACKed consumers.
 
-Khi ra quyết định, hãy theo thứ tự: **xác định ngữ nghĩa durability cần giữ → kiểm chứng broker/client/version → cấu hình đúng một store → test persistent send/commit và restart → đo lỗi/latency dưới tải → diễn tập backup/restore và failover → chốt RPO/RTO và runbook**.
+When making the decision, follow this order: **define required durability semantics → verify broker/client/version → configure exactly one store → test persistent send/commit and restart → measure errors/latency under load → rehearse backup/restore and failover → finalize RPO/RTO and runbooks**.
 
-**Tài liệu chính thức để đối chiếu theo phiên bản:**
+**Official documentation to verify per version:**
 
-- [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): file journal, JDBC database store và các tham số liên quan.
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, anycast queue, routing và storage semantics.
-- [Apache ActiveMQ Artemis — High Availability](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): chính sách HA, replication/shared-store và ranh giới takeover.
-- [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): tác động của address-full policy và paging.
-- [Apache ActiveMQ Artemis — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages.html): xử lý và lưu payload lớn.
+- [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): file journal, JDBC database store, and related parameters.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): addresses, anycast queues, routing, and storage semantics.
+- [Apache ActiveMQ Artemis — High Availability](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): HA policies, replication/shared-store, and takeover boundaries.
+- [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): impact of address-full policy and paging.
+- [Apache ActiveMQ Artemis — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages.html): handling and storing large payloads.
 
-> **Kết quả cần nhớ:** Chọn JDBC hay file journal là quyết định về **đường bền vững và failure domain của broker**, không phải thay đổi API JMS. Code producer/consumer vẫn gửi, nhận, commit và rollback như trước; điều phải chứng minh bằng đo đạc là dữ liệu và nghiệp vụ được phục hồi đúng khi hệ thống thực tế xảy ra lỗi.
+> **Key takeaway:** Choosing JDBC or file journal is a decision about the **broker's durability path and failure domain**, not a change to the JMS API. Producer/consumer code still sends, receives, commits, and rolls back as before; what must be proven by measurement is that data and business state recover correctly when real system failures occur.

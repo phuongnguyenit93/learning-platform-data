@@ -1,103 +1,103 @@
-# Kiến trúc control node, managed node và mô hình điều khiển từ xa trong Ansible
+# Control Node, Managed Node Architecture, and the Remote Control Model in Ansible
 
-Ansible là công cụ tự động hóa cấu hình hạ tầng theo mô hình **điều khiển từ một điểm thực thi đến nhiều máy đích**. Người vận hành mô tả trạng thái mong muốn bằng inventory, playbook, module và biến; Ansible kết nối tới từng máy phù hợp, thực hiện tác vụ và trả lại kết quả. Phần lớn trường hợp, máy được quản lý **không cần cài một agent Ansible chạy thường trực**.
+Ansible is an infrastructure configuration automation tool built on a model of **controlling many target machines from a single execution point**. Operators describe the desired state using inventory, playbooks, modules, and variables; Ansible connects to each matching machine, executes tasks, and returns results. In most cases, managed machines **do not need a persistent Ansible agent installed**.
 
-Bài học thuộc mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, với mục tiêu làm chủ tự động hóa cấu hình bằng inventory, kết nối, playbook, module, Jinja2, roles, collections, Ansible Vault và kiểm tra thay đổi trước khi triển khai. Trọng tâm ở đây là hiểu **thành phần nào chạy ở đâu, dữ liệu và lệnh đi qua đâu, điều kiện nào phải thỏa mãn để điều khiển từ xa**.
+This lesson belongs to module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, aimed at mastering configuration automation with inventory, connections, playbooks, modules, Jinja2, roles, collections, Ansible Vault, and pre-deployment change validation. The focus here is understanding **which component runs where, where data and commands travel, and what conditions must be met for remote control**.
 
-## 1. Ba khái niệm nền tảng
+## 1. Three Foundational Concepts
 
-| Thành phần | Bản chất | Trách nhiệm chính |
+| Component | Nature | Primary responsibilities |
 | --- | --- | --- |
-| **Control node** (nút điều khiển) | Máy hoặc môi trường chạy Ansible, ví dụ máy Linux, máy quản trị, runner CI hay container Execution Environment | Đọc inventory và playbook; xử lý biến, template và plugin; chọn máy đích; thiết lập kết nối; điều phối tác vụ; thu thập kết quả |
-| **Managed node** (nút được quản lý) | Máy chủ Linux/Unix, Windows, thiết bị mạng hoặc hệ thống đích khác | Cho phép Ansible kết nối bằng giao thức thích hợp và thực hiện thay đổi trong phạm vi quyền được cấp |
-| **Inventory** (danh mục máy) | Nguồn dữ liệu mô tả máy đích và nhóm máy, thường ở dạng INI, YAML hoặc plugin inventory động | Ánh xạ tên logic tới địa chỉ, nhóm và biến kết nối; giúp playbook chọn đúng tập máy |
+| **Control node** | Machine or environment running Ansible—for example, a Linux machine, admin workstation, CI runner, or Execution Environment container | Reads inventory and playbooks; processes variables, templates, and plugins; selects target machines; establishes connections; orchestrates tasks; collects results |
+| **Managed node** | Linux/Unix server, Windows host, network device, or other target system | Allows Ansible to connect using an appropriate protocol and apply changes within granted permissions |
+| **Inventory** | Data source describing target machines and host groups, typically in INI, YAML, or dynamic inventory plugins | Maps logical names to addresses, groups, and connection variables; helps playbooks select the right set of machines |
 
-**Inventory không bắt buộc là một máy chủ riêng.** Nó là đầu vào được Ansible xử lý trên control node. Một inventory có thể là file trong Git, dữ liệu lấy từ hệ thống cloud hoặc dữ liệu do plugin tổng hợp.
+**An inventory does not have to be a separate server.** It is input processed by Ansible on the control node. An inventory can be a file in Git, data fetched from a cloud platform, or data aggregated by a plugin.
 
-Trong triển khai thông thường, Ansible được cài trên **control node**. Managed node không cần chạy `ansible-playbook`, không cần tự tải playbook và không cần duy trì một tiến trình Ansible để nhận lệnh.
+In a typical deployment, Ansible is installed on the **control node**. Managed nodes do not need to run `ansible-playbook`, do not need to download playbooks themselves, and do not need to maintain an Ansible daemon to receive commands.
 
-### Sơ đồ tổng thể
+### Overall Diagram
 
 ```mermaid
 flowchart TB
-    source["Nguồn cấu hình<br/>inventory, playbook, roles, collections,<br/>biến và dữ liệu bí mật được bảo vệ"]
-    control["CONTROL NODE<br/>ansible-core, Python, plugin kết nối,<br/>Jinja2, bộ điều phối và CLI"]
+    source["Configuration source<br/>inventory, playbooks, roles, collections,<br/>variables, and protected secret data"]
+    control["CONTROL NODE<br/>ansible-core, Python, connection plugins,<br/>Jinja2, orchestrator, and CLI"]
     linux["MANAGED NODE<br/>Linux / Unix"]
     windows["MANAGED NODE<br/>Windows"]
-    network["MANAGED NODE<br/>Router / switch / thiết bị mạng"]
+    network["MANAGED NODE<br/>Router / switch / network device"]
 
-    source -->|"Đọc và dựng kế hoạch thực thi"| control
+    source -->|"Reads and builds execution plan"| control
     control -->|"SSH"| linux
     control -->|"WinRM / PSRP"| windows
     control -->|"network_cli / httpapi / netconf"| network
-    linux -.->|"Kết quả và trạng thái"| control
-    windows -.->|"Kết quả và trạng thái"| control
-    network -.->|"Kết quả và trạng thái"| control
+    linux -.->|"Results and status"| control
+    windows -.->|"Results and status"| control
+    network -.->|"Results and status"| control
 ```
 
-Các mũi tên là **luồng điều khiển logic**; kết nối được thiết lập theo cấu hình của từng host và plugin. Không phải mọi loại managed node đều thực thi module theo cùng cơ chế.
+The arrows represent **logical control flow**; connections are established according to each host's and plugin's configuration. Not every type of managed node executes modules via the same mechanism.
 
-## 2. Control node thực sự làm những gì?
+## 2. What Does the Control Node Actually Do?
 
-Control node là nơi người vận hành chạy các lệnh như `ansible`, `ansible-playbook`, `ansible-inventory` và `ansible-vault`. Nó thường đảm nhiệm:
+The control node is where operators run commands such as `ansible`, `ansible-playbook`, `ansible-inventory`, and `ansible-vault`. It typically handles:
 
-1. **Nạp cấu hình và chọn máy đích:** đọc `ansible.cfg`, inventory và host pattern trong `hosts:`; kết hợp biến từ inventory, playbook và các nguồn hợp lệ.
-2. **Chuẩn bị tác vụ:** đọc playbook/roles/collections, giải quyết nội dung Jinja2, xác định module hoặc action plugin được gọi và tham số cho từng host.
-3. **Mở kết nối:** chọn connection plugin dựa trên `ansible_connection` và cấu hình host; xác thực bằng SSH key, Kerberos, chứng thực WinRM hoặc cơ chế được hỗ trợ khác.
-4. **Phân phối công việc:** sử dụng các tiến trình thực thi song song (forks), điều khiển thứ tự task, xử lý điều kiện, handlers và giới hạn số host được triển khai.
-5. **Thu thập phản hồi:** nhận dữ liệu thành công/thất bại, giá trị `changed`, facts hoặc giá trị `register`; in recap và trả mã thoát cho hệ thống gọi.
+1. **Loading configuration and selecting target machines:** reads `ansible.cfg`, inventory, and host patterns in `hosts:`; merges variables from inventory, playbooks, and valid sources.
+2. **Preparing tasks:** reads playbooks/roles/collections, resolves Jinja2 expressions, and determines which module or action plugin is called along with parameters for each host.
+3. **Opening connections:** selects a connection plugin based on `ansible_connection` and host settings; authenticates via SSH keys, Kerberos, WinRM credentials, or other supported mechanisms.
+4. **Distributing work:** uses parallel worker processes (forks), controls task ordering, evaluates conditions, triggers handlers, and limits the number of hosts deployed to at once.
+5. **Collecting feedback:** receives success/failure data, `changed` statuses, facts, or `register` values; prints the recap and returns an exit code to the calling system.
 
-Các **plugin** như inventory, connection, lookup, filter và callback thường chạy trên control node. Nhiều **module** Linux được chuyển tạm tới máy đích và chạy ở đó; trong khi một số action/plugin hoặc module chuyên dụng (đặc biệt trong tự động hóa thiết bị mạng) xử lý phần việc tại control node. Vì vậy, phát biểu “mọi code Ansible chạy trên máy đích” là không chính xác.
+**Plugins** such as inventory, connection, lookup, filter, and callback typically run on the control node. Many Linux **modules** are temporarily transferred to the target machine and executed there, whereas certain action plugins or specialized modules (especially in network device automation) handle their work on the control node. Therefore, saying "all Ansible code runs on the target machine" is inaccurate.
 
-Control node không nhất thiết là một máy chủ cố định. Có thể dùng máy cá nhân để học, một runner của CI/CD để triển khai hoặc một Execution Environment chứa Ansible và các thư viện cần thiết. Nếu dùng nhiều control node, cần tự tổ chức nguồn inventory, phiên bản nội dung, quyền truy cập và điều phối chạy để tránh xung đột.
+The control node does not have to be a fixed server. You can use a personal machine for learning, a CI/CD runner for deployments, or an Execution Environment containing Ansible and required libraries. When using multiple control nodes, you must coordinate inventory sources, content versions, access permissions, and run scheduling to avoid conflicts.
 
-## 3. Managed node cần có những gì?
+## 3. What Does a Managed Node Need?
 
-Managed node chỉ cần đáp ứng yêu cầu **của giao thức kết nối và module sẽ sử dụng**. Đây là điểm quan trọng khi thiết kế một hệ thống quản lý đồng thời Linux, Windows và thiết bị mạng.
+A managed node only needs to meet the requirements **of the connection protocol and the modules that will be used**. This is an important point when designing a system that simultaneously manages Linux, Windows, and network devices.
 
-| Loại managed node | Giao thức thường dùng | Điều kiện tiêu biểu | Lưu ý |
+| Managed node type | Common protocol | Typical requirements | Notes |
 | --- | --- | --- | --- |
-| **Linux/Unix** | SSH (`ansible.builtin.ssh`) | Có tài khoản đăng nhập, SSH server, quyền phù hợp; Python tương thích cho phần lớn module Python | Một số tác vụ bootstrap có thể dùng `raw` khi chưa có Python |
-| **Windows** | WinRM hoặc PSRP | Đã cấu hình Windows remoting, tài khoản và cơ chế xác thực phù hợp; môi trường PowerShell cần thiết | Thường dùng module Windows, ví dụ thuộc collection `ansible.windows`; không giả định máy Windows cần Python như Linux |
-| **Thiết bị mạng** | `network_cli`, `httpapi`, `netconf` hoặc kết nối do collection cung cấp | CLI/API mạng được bật, quyền cấu hình và collection phù hợp với nhà sản xuất | Module hoặc plugin mạng có thể chạy phần xử lý trên control node; không đòi hỏi Python trên router/switch |
-| **Chính control node** | `local` | Có Ansible và quyền chạy lệnh cục bộ | Có thể thực thi tác vụ `hosts: localhost` với `connection: local` |
+| **Linux/Unix** | SSH (`ansible.builtin.ssh`) | Login account, SSH server, appropriate permissions; compatible Python for most Python modules | Some bootstrap tasks can use `raw` before Python is present |
+| **Windows** | WinRM or PSRP | Configured Windows remoting, appropriate account and authentication mechanism; required PowerShell environment | Typically uses Windows modules, e.g., from the `ansible.windows` collection; do not assume Windows machines need Python like Linux |
+| **Network device** | `network_cli`, `httpapi`, `netconf`, or collection-provided connection | Network CLI/API enabled, configuration privileges, and vendor-appropriate collection | Network modules or plugins may run their logic on the control node; Python is not required on routers/switches |
+| **The control node itself** | `local` | Ansible installed and local command permissions | Can execute tasks with `hosts: localhost` and `connection: local` |
 
-**Không cài agent** không có nghĩa là “không cần chuẩn bị máy đích”: phải có tuyến mạng, dịch vụ quản trị, xác thực, phân quyền, và runtime của module nếu module yêu cầu. Riêng control node thông thường cần một hệ điều hành kiểu Unix với Python và phiên bản `ansible-core` tương thích; Windows chạy trực tiếp không phải nền tảng control node được hỗ trợ theo cách cài thông thường, nhưng có thể dùng WSL.
+**No agent installed** does not mean "no preparation needed on the target machine": there must be network routing, management services, authentication, authorization, and the module's runtime if required by the module. Specifically, the control node normally requires a Unix-like operating system with Python and a compatible `ansible-core` version; running directly on Windows is not a supported control node platform under standard installation, though WSL can be used.
 
-Đối với Linux, tùy chính sách hệ thống, tài khoản SSH có thể chỉ có quyền thường; các task cần thao tác đặc quyền sẽ sử dụng `become: true` (thường qua `sudo`). Cần phân biệt rõ **kết nối thành công** với **đủ quyền thay đổi cấu hình**.
+For Linux, depending on system policy, the SSH account may only have unprivileged user permissions; tasks requiring privileged operations use `become: true` (typically via `sudo`). Clearly distinguish between **successful connection** and **sufficient privileges to modify configuration**.
 
-## 4. Mô hình điều khiển từ xa: push, agentless và kết nối theo nhu cầu
+## 4. The Remote Control Model: Push, Agentless, and On-Demand Connections
 
-Trong mô hình Ansible phổ biến, control node **chủ động đẩy tác vụ** tới managed node:
+In the common Ansible model, the control node **actively pushes tasks** to managed nodes:
 
-1. Người vận hành hoặc pipeline yêu cầu chạy playbook trên control node.
-2. Ansible xác định các host phù hợp trong inventory.
-3. Với mỗi host cần xử lý, Ansible mở hoặc tái sử dụng kết nối quản trị từ control node tới host.
-4. Ansible thực thi module hoặc gọi API/CLI qua plugin phù hợp.
-5. Managed node trả về kết quả; Ansible so sánh trạng thái, tiếp tục task kế tiếp hoặc xử lý lỗi.
+1. An operator or pipeline requests a playbook run on the control node.
+2. Ansible identifies matching hosts in the inventory.
+3. For each host to process, Ansible opens or reuses a management connection from the control node to the host.
+4. Ansible executes the module or calls the API/CLI through the appropriate plugin.
+5. The managed node returns results; Ansible evaluates status, proceeds to the next task, or handles errors.
 
-Với nhiều module Linux, Ansible chuẩn bị mã module và tham số, chuyển chúng tới managed node qua kết nối SSH, thực thi bằng Python, đọc kết quả rồi dọn phần tạm khi phù hợp. Với Windows, Ansible giao tiếp qua Windows remoting và dùng các cơ chế/module phù hợp với Windows. Với thiết bị mạng, nhiều thao tác được gửi qua lệnh hoặc API thay vì chuyển Python tới thiết bị.
+For many Linux modules, Ansible prepares module code and parameters, transfers them to the managed node over SSH, executes them with Python, reads the output, and cleans up temporary artifacts when appropriate. For Windows, Ansible communicates via Windows remoting and uses Windows-compatible mechanisms/modules. For network devices, many operations are sent via commands or APIs rather than transferring Python to the device.
 
-**Agentless** nghĩa là đa số hệ thống không phải duy trì một dịch vụ Ansible riêng trên từng máy để nhận lệnh. Các dịch vụ có sẵn như SSH server hoặc WinRM vẫn phải hoạt động. `ansible-pull` là mô hình ngoại lệ, trong đó máy đích chủ động lấy nội dung và chạy Ansible cục bộ; đây không phải luồng push thông thường của `ansible-playbook`.
+**Agentless** means most systems do not have to maintain a dedicated Ansible service on each machine waiting for commands. Built-in services such as SSH server or WinRM must still be running. `ansible-pull` is an exceptional model where the target machine actively fetches content and runs Ansible locally; this is not the standard `ansible-playbook` push workflow.
 
-### Ranh giới thực thi cần ghi nhớ
+### Execution Boundaries to Remember
 
-| Công việc | Vị trí thường diễn ra |
+| Work item | Where it typically happens |
 | --- | --- |
-| Đọc file playbook, inventory, roles và chọn host | Control node |
-| Lookup dữ liệu, xử lý nhiều biểu thức Jinja2 và render nguồn của `template` | Control node |
-| Đọc file nguồn của `copy` | Control node; nội dung được chuyển tới đích |
-| Ghi file cấu hình, cài package, điều khiển service trên Linux | Managed node, thông qua module được thực thi từ xa |
-| Gọi API quản trị của thiết bị mạng | Phụ thuộc connection/plugin/module; thường có logic chạy tại control node |
-| Thực hiện task với `delegate_to: localhost` hoặc `connection: local` | Control node, nếu localhost chính là máy chạy Ansible |
+| Reading playbook files, inventory, roles, and selecting hosts | Control node |
+| Data lookups, evaluating many Jinja2 expressions, and rendering `template` sources | Control node |
+| Reading source files for `copy` | Control node; content is transferred to the target |
+| Writing config files, installing packages, controlling services on Linux | Managed node, via remotely executed modules |
+| Calling management APIs of network devices | Depends on connection/plugin/module; often includes logic running on the control node |
+| Executing tasks with `delegate_to: localhost` or `connection: local` | Control node, if localhost is the machine running Ansible |
 
-Cần đọc tài liệu từng module khi cần biết chính xác runtime, quyền, yêu cầu Python/PowerShell và khả năng hỗ trợ `check mode`.
+Consult the documentation for each module when you need to know its exact runtime, permissions, Python/PowerShell requirements, and `check mode` support.
 
-## 5. Ví dụ: một control node cấu hình hai web server
+## 5. Example: One Control Node Configuring Two Web Servers
 
-Giả sử có một máy quản trị đã cài Ansible, hai máy Ubuntu có SSH server, Python tương thích, tài khoản `deploy` có quyền `sudo` và kết nối mạng thông suốt. Hai địa chỉ IP dưới đây thuộc dải dành cho tài liệu minh họa; thay chúng bằng địa chỉ của môi trường thực tế.
+Suppose there is one management machine with Ansible installed, two Ubuntu machines with an SSH server, compatible Python, a `deploy` account with `sudo` privileges, and open network connectivity. The two IP addresses below belong to the documentation example range; replace them with real environment addresses.
 
-**File `inventory.ini`** nằm trên control node:
+**File `inventory.ini`** on the control node:
 
 ```ini
 [web]
@@ -108,126 +108,126 @@ web02 ansible_host=192.0.2.12 ansible_user=deploy
 ansible_connection=ssh
 ```
 
-Ở đây, `web01` và `web02` là **tên inventory**, `ansible_host` là địa chỉ thật dùng để kết nối, còn `web` là nhóm logic. Khi playbook chọn `hosts: web`, Ansible nhắm vào cả hai host. Biến `ansible_user` xác định tài khoản đăng nhập SSH; khóa SSH nên được quản lý bên ngoài file inventory, chẳng hạn qua SSH agent hoặc cấu hình SSH được kiểm soát.
+Here, `web01` and `web02` are **inventory names**, `ansible_host` is the actual address used for connection, and `web` is a logical group. When a playbook targets `hosts: web`, Ansible targets both hosts. The `ansible_user` variable specifies the SSH login account; SSH keys should be managed outside the inventory file, such as via an SSH agent or controlled SSH configuration.
 
-**File `site.yml`** cũng nằm trên control node:
+**File `site.yml`** also on the control node:
 
 ```yaml
 ---
-- name: Cai dat va duy tri Nginx tren cac may Ubuntu
+- name: Install and maintain Nginx on Ubuntu hosts
   hosts: web
   become: true
   tasks:
-    - name: Bao dam goi Nginx da duoc cai
+    - name: Ensure Nginx package is installed
       ansible.builtin.apt:
         name: nginx
         state: present
         update_cache: true
 
-    - name: Bao dam dich vu Nginx dang chay va khoi dong cung he thong
+    - name: Ensure Nginx service is running and enabled at boot
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 ```
 
-Giải thích đường đi của tác vụ:
+Tracing the task path:
 
-1. Control node đọc inventory và chọn nhóm `web`.
-2. Control node xác thực SSH với `web01`, `web02`; dùng cơ chế `become` để chạy các thao tác yêu cầu quyền quản trị.
-3. Trên mỗi máy Ubuntu, module `ansible.builtin.apt` bảo đảm package `nginx` được cài, sau đó `ansible.builtin.service` bảo đảm service chạy và được bật tự khởi động.
-4. Mỗi host trả về kết quả từng task. Khi hệ thống đã ở trạng thái mong muốn, chạy lại thường cho kết quả `ok` mà không cần thay đổi; đó là tính **idempotent** mà module trạng thái mong muốn hướng tới.
+1. The control node reads the inventory and selects the `web` group.
+2. The control node authenticates via SSH to `web01` and `web02`; uses `become` for operations requiring administrative privileges.
+3. On each Ubuntu machine, `ansible.builtin.apt` ensures the `nginx` package is installed, and then `ansible.builtin.service` ensures the service is running and enabled at boot.
+4. Each host returns per-task results. When the system is already in the desired state, re-running typically returns `ok` without changes; that is the **idempotence** aimed for by desired-state modules.
 
-> Ví dụ dùng `apt` nên dành cho Debian/Ubuntu. Với hệ điều hành khác, cần chọn module/package manager phù hợp. Ansible không tự đảm bảo mọi lệnh tùy ý đều idempotent.
+> The example uses `apt`, so it is intended for Debian/Ubuntu. For other operating systems, choose the appropriate module and package manager. Ansible does not automatically guarantee that arbitrary commands are idempotent.
 
-### Quan sát trước khi thay đổi
+### Observe Before Making Changes
 
-Chạy các lệnh sau **trên control node** sau khi thay đúng địa chỉ, khóa SSH, quyền và nội dung phù hợp:
+Run the following commands **on the control node** after substituting the proper addresses, SSH keys, permissions, and content:
 
 ```bash
-# Xem nhóm và thành viên theo inventory
+# View groups and members according to the inventory
 ansible-inventory -i inventory.ini --graph
 
-# Kiểm tra Ansible kết nối được và chạy module Python trên từng host
+# Verify Ansible can connect and run a Python module on each host
 ansible -i inventory.ini web -m ansible.builtin.ping
 
-# Kiểm tra cú pháp playbook mà chưa triển khai
+# Check playbook syntax without deploying
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# Mô phỏng thay đổi và xem diff khi module hỗ trợ
+# Simulate changes and view diffs when modules support it
 ansible-playbook -i inventory.ini site.yml --check --diff
 
-# Triển khai thực tế trên một máy trong nhóm trước
+# Apply for real on one host in the group first
 ansible-playbook -i inventory.ini site.yml --limit web01
 ```
 
-Lệnh `ansible.builtin.ping` **không gửi ICMP ping** như lệnh hệ điều hành; nó kiểm tra khả năng Ansible kết nối, thực thi module Python và nhận dữ liệu phản hồi. Nếu host không có Python phù hợp, kiểm tra này có thể thất bại dù SSH hoạt động. Ngược lại, `--syntax-check` chỉ kiểm tra cấu trúc, không chứng minh kết nối hay tác vụ thực tế sẽ thành công.
+`ansible.builtin.ping` **does not send an ICMP ping** like the OS command; it tests Ansible's ability to connect, execute a Python module, and receive response data. If a host lacks compatible Python, this check can fail even if SSH works. Conversely, `--syntax-check` only checks structure and does not prove that connections or actual tasks will succeed.
 
-`--check` là chế độ dự báo thay đổi theo khả năng hỗ trợ của từng module, không phải bản sao chắc chắn của lần triển khai thật. `--diff` có thể hiển thị nội dung cấu hình nhạy cảm; chỉ bật trong môi trường và kênh log đủ an toàn.
+`--check` is a change-prediction mode based on each module's level of support, not a guaranteed replica of a real deployment. `--diff` may display sensitive configuration content; only enable it in sufficiently secure environments and logging channels.
 
-## 6. Khi tăng từ hai máy lên hàng trăm máy
+## 6. Scaling From Two Machines to Hundreds of Machines
 
-Ansible có thể làm việc với nhiều host trong một lần gọi. Ở chiến lược thực thi mặc định, các task được xử lý theo thứ tự của play, trong khi nhiều host có thể thực hiện cùng giai đoạn task song song tùy số **forks** và các giới hạn khác.
+Ansible can operate on many hosts in a single invocation. Under the default execution strategy, tasks are processed in play order while multiple hosts can run the same task stage in parallel depending on **forks** and other limits.
 
-- **`forks`:** điều chỉnh số tiến trình làm việc song song từ control node; tăng quá cao có thể gây tải cho control node, mạng hoặc dịch vụ quản trị máy đích.
-- **`serial`:** chia tập host thành các đợt, hữu ích khi rolling update để không thay đổi cả cụm cùng lúc.
-- **`--limit`:** thu hẹp phạm vi host của một lần chạy, ví dụ chỉ `web01` hoặc một nhóm thử nghiệm.
-- **`strategy`:** ảnh hưởng cách Ansible tiến qua các task giữa các host; chiến lược mặc định thường là `linear`.
+- **`forks`:** controls the number of parallel worker processes from the control node; setting it too high can overload the control node, network, or target management services.
+- **`serial`:** splits the host set into batches, useful for rolling updates so the entire cluster is not modified at once.
+- **`--limit`:** narrows the host scope of a single run, such as only `web01` or a test group.
+- **`strategy`:** affects how Ansible advances through tasks across hosts; the default strategy is typically `linear`.
 
-Ví dụ, bổ sung `serial: 1` vào play khi cập nhật hai web server sẽ khiến mỗi đợt chỉ chứa một host. Điều này giúp giảm ảnh hưởng đồng thời, nhưng vẫn cần health check và cơ chế phục hồi riêng nếu ứng dụng yêu cầu tính sẵn sàng cao.
+For example, adding `serial: 1` to the play when updating two web servers causes each batch to contain only one host. This reduces simultaneous impact, though you still need health checks and dedicated recovery mechanisms if the application requires high availability.
 
-Control node cần có khả năng truy cập mạng **tới tất cả managed node thuộc phạm vi chạy**; các managed node thường không cần kết nối trực tiếp với nhau để Ansible thực hiện những task độc lập. Trường hợp mạng chia vùng có thể dùng bastion/jump host theo cấu hình SSH hoặc bố trí các runner phù hợp. Số host lớn làm tăng yêu cầu về quản lý inventory, thông tin xác thực, tốc độ kết nối và khả năng quan sát kết quả.
+The control node must have network access **to all managed nodes in the run scope**; managed nodes typically do not need direct connectivity to one another for Ansible to run independent tasks. In segmented networks, you can use a bastion/jump host configured in SSH or position runners appropriately. A large number of hosts increases demands on inventory management, credentials, connection speed, and result observability.
 
-## 7. Kiến trúc truy cập và bảo mật
+## 7. Access and Security Architecture
 
-Vì control node có thể tác động tới nhiều hệ thống, đây là thành phần nhạy cảm về quyền quản trị. Tối thiểu cần thiết kế:
+Because the control node can affect many systems, it is a sensitive component in terms of administrative privileges. At a minimum, design for:
 
-1. **Danh tính và xác thực:** sử dụng tài khoản dịch vụ/khóa SSH hoặc cơ chế quản trị tương ứng; không hardcode mật khẩu hay private key trong playbook, inventory hoặc repository.
-2. **Quyền tối thiểu:** tài khoản kết nối chỉ có quyền cần thiết; sử dụng `become` cho các tác vụ cần nâng quyền, với quy tắc `sudo` hoặc chính sách tương đương đã được phê duyệt.
-3. **Xác thực máy đích:** giữ cơ chế kiểm tra SSH host key và quản lý `known_hosts` để hạn chế nguy cơ kết nối nhầm hoặc bị giả mạo.
-4. **Quản lý bí mật:** mã hóa dữ liệu nhạy cảm lưu tại nguồn bằng Ansible Vault hoặc tích hợp một hệ thống secret management. Vault bảo vệ dữ liệu khi lưu trữ; vẫn phải kiểm soát quyền truy cập khi giải mã, truyền đi và ghi log. Dùng `no_log: true` với task có dữ liệu cần che giấu.
-5. **Kiểm soát thay đổi:** quản lý playbook, inventory và roles bằng version control, review trước khi chạy; dùng `--check`, `--diff`, triển khai thử với `--limit` và theo dõi recap/log phù hợp.
+1. **Identity and authentication:** use service accounts/SSH keys or equivalent administrative mechanisms; never hardcode passwords or private keys in playbooks, inventory, or repositories.
+2. **Least privilege:** the connecting account should have only necessary permissions; use `become` for tasks requiring privilege escalation, with approved `sudo` rules or equivalent policies.
+3. **Target host verification:** maintain SSH host key checking and manage `known_hosts` to reduce the risk of misconnection or spoofing.
+4. **Secret management:** encrypt sensitive data stored at rest using Ansible Vault or integrate a secret management system. Vault protects data at rest; you still must control access during decryption, transit, and logging. Use `no_log: true` for tasks with data that must be masked.
+5. **Change control:** manage playbooks, inventory, and roles with version control, review before running; use `--check`, `--diff`, canary runs with `--limit`, and monitor recaps/logs appropriately.
 
-Tài khoản SSH có thể đăng nhập được chưa có nghĩa là đã có quyền sửa `/etc` hoặc quản lý service. Ngược lại, quyền `sudo` quá rộng trên hàng trăm máy khiến lỗi playbook gây ảnh hưởng trên diện lớn. Bảo vệ control node và phạm vi quyền là một phần của kiến trúc, không chỉ là thao tác cài đặt.
+An SSH account being able to log in does not mean it has permission to edit `/etc` or manage services. Conversely, overly broad `sudo` privileges across hundreds of machines mean a playbook bug can cause widespread impact. Protecting the control node and privilege boundaries is part of the architecture, not just an installation step.
 
-## 8. Đọc kết quả và khoanh vùng lỗi
+## 8. Reading Results and Isolating Errors
 
-Một lần chạy `ansible-playbook` thường có recap theo từng host với các chỉ số như `ok`, `changed`, `unreachable` và `failed`:
+An `ansible-playbook` run typically produces a per-host recap with metrics such as `ok`, `changed`, `unreachable`, and `failed`:
 
-| Biểu hiện | Diễn giải | Hướng kiểm tra đầu tiên |
+| Symptom | Interpretation | First check |
 | --- | --- | --- |
-| `UNREACHABLE` | Không thiết lập được đường điều khiển đến host | Inventory/địa chỉ/DNS, tuyến mạng, cổng SSH/WinRM, tài khoản, SSH host key hoặc chứng thực |
-| `FAILED` | Đã cố thực hiện task nhưng task không thành công | Quyền `become`, Python/runtime, thiếu module/collection, tham số sai, package manager hoặc service lỗi |
-| `CHANGED` | Module báo đã thực hiện thay đổi | Kiểm tra thay đổi có đúng trạng thái mong muốn và có đáp ứng tiêu chí triển khai hay không |
-| `OK` (không thay đổi) | Task thành công và không báo thay đổi | Với module trạng thái mong muốn, thường là trạng thái đã đạt yêu cầu; vẫn nên kiểm tra chức năng ứng dụng nếu cần |
+| `UNREACHABLE` | Could not establish control channel to the host | Inventory/address/DNS, network route, SSH/WinRM port, account, SSH host key, or credentials |
+| `FAILED` | Attempted to run the task, but the task failed | `become` privileges, Python/runtime, missing module/collection, invalid parameters, package manager or service error |
+| `CHANGED` | Module reported applying a change | Verify whether the change matches the desired state and meets deployment criteria |
+| `OK` (no change) | Task succeeded and reported no changes | With desired-state modules, usually means state already meets requirements; still check application functionality if needed |
 
-**Ví dụ phân biệt:** SSH từ control node tới `web01` kết nối được nhưng `ansible.builtin.ping` báo lỗi Python là vấn đề **khả năng thực thi module**; trong khi timeout tới cổng SSH là vấn đề **kết nối**. Sửa lỗi theo đúng tầng sẽ nhanh hơn thay đổi playbook một cách ngẫu nhiên.
+**Example distinction:** SSH from the control node to `web01` connects, but `ansible.builtin.ping` reports a Python error—that is a **module execution capability** issue; whereas a timeout on the SSH port is a **connectivity** issue. Fixing issues at the right layer is faster than editing the playbook at random.
 
-## 9. Một số ngộ nhận thường gặp
+## 9. Common Misconceptions
 
-**“Mỗi managed node phải cài Ansible.”** Không đúng với mô hình push thông thường. Cài Ansible trên control node; máy đích cung cấp giao thức quản trị và những dependency mà module cần.
+**"Every managed node must have Ansible installed."** Not true in the standard push model. Install Ansible on the control node; target machines provide the management protocol and dependencies required by modules.
 
-**“Đã dùng SSH thì có thể chạy mọi module.”** Không. Giao thức kết nối, runtime của module và quyền hệ điều hành là các điều kiện độc lập. Nhiều module Linux cần Python tương thích và một số task cần `sudo`.
+**"If SSH works, any module can run."** False. The connection protocol, module runtime, and OS permissions are independent conditions. Many Linux modules require compatible Python, and some tasks require `sudo`.
 
-**“Inventory là danh sách IP cố định.”** Không nhất thiết. Inventory chứa hostname, nhóm và biến; nguồn có thể động, ví dụ plugin truy vấn hệ thống cloud.
+**"Inventory is a fixed list of IPs."** Not necessarily. Inventory contains hostnames, groups, and variables; its source can be dynamic, such as plugins querying cloud platforms.
 
-**“Một playbook chỉ chạy trên một server.”** Một play có thể nhắm đến nhiều máy bằng host pattern. Các thiết lập như `forks`, `serial` và `--limit` quyết định phạm vi và nhịp triển khai.
+**"A playbook only runs on one server."** A single play can target many machines via host patterns. Settings like `forks`, `serial`, and `--limit` govern scope and rollout cadence.
 
-**“Chạy lại playbook luôn không tạo thay đổi.”** Chỉ đúng khi từng task/module được thiết kế idempotent và trạng thái thực tế đã đúng. Các lệnh shell tùy ý hoặc thao tác mang tính sự kiện có thể cho kết quả khác.
+**"Re-running a playbook never makes changes."** Only true when each task/module is designed to be idempotent and actual state is already correct. Arbitrary shell commands or event-driven operations may yield different results.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-1. Playbook có `hosts: web`, còn inventory có `web01` và `web02` trong nhóm `web`. Thành phần nào quyết định host sẽ được chọn, và thành phần nào thực hiện kết nối?
-2. Vì sao `ansible.builtin.ping` có thể thất bại trên một Linux host dù bạn đăng nhập SSH thủ công thành công?
-3. Khi quản lý Windows và router cùng với Linux, vì sao không thể giả định mọi managed node đều cần Python và kết nối SSH?
-4. Nếu sắp cập nhật 100 web server, nên phối hợp `--limit`, `serial` và `--check` như thế nào để giảm phạm vi ảnh hưởng?
-5. Khi module báo `UNREACHABLE`, bước kiểm tra nào có ý nghĩa hơn: sửa task cài package hay kiểm tra kết nối/xác thực tới host?
+1. A playbook has `hosts: web`, while the inventory contains `web01` and `web02` in group `web`. Which component determines which hosts are selected, and which component establishes the connection?
+2. Why might `ansible.builtin.ping` fail on a Linux host even when manual SSH login succeeds?
+3. When managing Windows and routers alongside Linux, why can't you assume every managed node needs Python and an SSH connection?
+4. If you are about to update 100 web servers, how should you combine `--limit`, `serial`, and `--check` to reduce blast radius?
+5. When a module reports `UNREACHABLE`, which check makes more sense: editing the package install task, or checking connectivity and authentication to the host?
 
-**Điểm cốt lõi:** control node giữ logic điều phối, inventory quyết định danh sách và thông tin host, managed node cung cấp nơi thực thi thay đổi. Giao thức kết nối và runtime khác nhau giữa Linux, Windows và thiết bị mạng; các công cụ playbook, roles, collections, Jinja2 và Vault hoạt động trong cấu trúc này để tự động hóa nhiều máy nhất quán.
+**Key takeaway:** the control node holds orchestration logic, the inventory determines the host list and host data, and managed nodes provide where changes are executed. Connection protocols and runtimes differ across Linux, Windows, and network devices; playbooks, roles, collections, Jinja2, and Vault operate within this architecture to automate many machines consistently.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible: Getting started](https://docs.ansible.com/projects/ansible/latest/getting_started/index.html) — các thành phần control node, inventory, managed node.
-- [Ansible: Basic concepts](https://docs.ansible.com/projects/ansible/latest/network/getting_started/basic_concepts.html) — play, task, module, plugin, role và collection.
-- [Ansible: Installing Ansible](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html) — yêu cầu của control node và managed node.
-- [Ansible: Architecture](https://docs.ansible.com/projects/ansible/latest/dev_guide/overview_architecture.html) — phân biệt module và plugin trong luồng thực thi.
+- [Ansible: Getting started](https://docs.ansible.com/projects/ansible/latest/getting_started/index.html) — control node, inventory, and managed node components.
+- [Ansible: Basic concepts](https://docs.ansible.com/projects/ansible/latest/network/getting_started/basic_concepts.html) — play, task, module, plugin, role, and collection.
+- [Ansible: Installing Ansible](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html) — control node and managed node requirements.
+- [Ansible: Architecture](https://docs.ansible.com/projects/ansible/latest/dev_guide/overview_architecture.html) — distinguishing modules and plugins in the execution flow.

@@ -1,64 +1,64 @@
-# Quản lý chu kỳ reconciliation, jitter và webhook
+# Managing reconciliation cycles, jitter, and webhooks
 
-Argo CD cần biết khi nào trạng thái mong muốn hoặc trạng thái sống có thể đã thay đổi để đánh giá lại Application. Việc này không chỉ diễn ra theo một đồng hồ cố định. Refresh định kỳ, webhook từ Git, thay đổi Application và sự kiện resource trong cluster đều có thể đưa công việc vào quá trình reconciliation.
+Argo CD needs to know when the desired state or live state may have changed in order to re-evaluate an Application. This does not happen solely on a single fixed clock. Periodic refresh, Git webhooks, Application changes, and cluster resource events can all enqueue work into the reconciliation process.
 
-Quản lý tốt chu kỳ giúp cân bằng thời gian phát hiện thay đổi với tải lên controller, repo-server, Git provider và Kubernetes API. Webhook giảm thời gian chờ nguồn được kiểm tra; jitter phân tán công việc. Cả hai vẫn phải đi cùng chính sách sync và khả năng xử lý của hệ thống để tạo ra kết quả triển khai đúng.
+Managing the cycle well balances change detection latency against load on the controller, repo-server, Git provider, and Kubernetes API. Webhooks reduce the wait time before the source is checked; jitter spreads out the work. Both must still work alongside sync policies and system processing capacity to produce accurate deployment outcomes.
 
-## 1. Phân biệt reconciliation với sync operation
+## 1. Distinguishing reconciliation from a sync operation
 
-Trong bài này, reconciliation là quá trình Argo CD cập nhật và đối chiếu thông tin Application: nguồn mong muốn, resource sống, khác biệt và các trạng thái liên quan. Sync operation là hành động áp dụng hoặc xóa resource theo kế hoạch triển khai.
+In this lesson, reconciliation is the process where Argo CD updates and compares Application information: desired source, live resources, differences, and related statuses. A sync operation is the action of applying or deleting resources according to a deployment plan.
 
 ~~~text
-Polling / Webhook / Application đổi / Resource đổi
+Polling / Webhook / Application change / Resource change
                          |
                          v
-                Yêu cầu refresh, vào hàng đợi
+                Refresh requested, queued
                          |
                          v
-             Đọc nguồn, render và so sánh trạng thái
+             Read source, render, and compare states
                          |
                          v
-             Cập nhật sync status, health, conditions
+             Update sync status, health, conditions
                          |
                          v
-           Nếu chính sách và điều kiện cho phép: sync
+           If policy and conditions permit: sync
 ~~~
 
-Một refresh có thể kết thúc với Application vẫn Synced và không cần operation. Một refresh khác phát hiện OutOfSync nhưng Application đang ở chế độ thủ công, nên chỉ cập nhật thông tin để người vận hành quyết định.
+A refresh can end with the Application still Synced and needing no operation. Another refresh detects OutOfSync while the Application is in manual mode, so it only updates information for the operator to decide.
 
-Vì vậy:
+Therefore:
 
-| Sự kiện | Không được tự suy ra |
+| Event | Do not automatically infer |
 | --- | --- |
-| Webhook trả HTTP thành công | Workload đã được triển khai |
-| Controller đã reconcile Application | Chắc chắn có sync operation mới |
-| Có revision mới trong phép so sánh | Toàn bộ resource sống đã triển khai thành công revision đó |
-| Đã qua một chu kỳ polling | Workload phải Healthy |
+| Webhook returns HTTP success | The workload has been deployed |
+| Controller reconciled the Application | A new sync operation definitely ran |
+| New revision appears in comparison | All live resources successfully deployed that revision |
+| One polling interval passed | The workload must be Healthy |
 
-Bước phát hiện và bước triển khai cần được đo, cấu hình và chẩn đoán riêng.
+The detection step and the deployment step must be measured, configured, and diagnosed separately.
 
-## 2. Những nguồn kích hoạt đánh giá
+## 2. Sources that trigger evaluation
 
-Các tín hiệu thường gặp:
+Common signals:
 
-| Tín hiệu | Thay đổi cần phát hiện | Thành phần cần chú ý |
+| Signal | Change to detect | Components to watch |
 | --- | --- | --- |
-| Refresh định kỳ | Nguồn được theo dõi có phiên bản mới | Application-controller, repo-server |
-| Webhook Git | Repository hoặc ref có sự kiện liên quan | Git provider, ingress, argocd-server |
-| Resource trong cluster đổi | Live state hoặc health có thể thay đổi | Watch/cache cluster và controller |
-| Application spec đổi | Nguồn, đích, values hoặc policy đổi | Controller cùng nguồn quản lý Application |
-| Refresh do người vận hành | Cần cập nhật đánh giá hiện tại | CLI/UI/API |
-| Lịch retry hoặc self-heal | Cần xử lý tiếp theo chính sách tương ứng | Luồng operation và cấu hình tự động hóa |
+| Periodic refresh | Tracked source has a new version | `application-controller`, `repo-server` |
+| Git webhook | Repository or ref has a relevant event | Git provider, ingress, `argocd-server` |
+| Cluster resource change | Live state or health may have changed | Cluster watch/cache and controller |
+| Application spec change | Source, destination, values, or policy changed | Controller and Application-managing source |
+| Operator-triggered refresh | Current evaluation needs updating | CLI/UI/API |
+| Retry or self-heal schedule | Next handling step per corresponding policy | Operation flow and automation config |
 
-Không dùng chu kỳ polling Git để giải thích mọi thay đổi trạng thái. Một Pod đổi trạng thái hoặc một ConfigMap bị sửa có thể được phát hiện qua luồng sự kiện cluster trước lần polling nguồn kế tiếp.
+Do not use the Git polling interval to explain every state change. A Pod changing state or a ConfigMap being edited can be detected through the cluster event stream before the next periodic source poll.
 
-Ngược lại, nếu chỉ có webhook Git mà đường gửi sự kiện bị lỗi, một thay đổi nguồn có thể phải chờ cơ chế kiểm tra định kỳ hoặc thao tác refresh khác.
+Conversely, if relying only on Git webhooks and the event delivery path fails, a source change may have to wait for periodic checking or another refresh action.
 
-Argo CD có cơ chế lọc một số resource update để giảm reconciliation không cần thiết. Vì thế, không phải mọi lần resourceVersion đổi đều buộc toàn bộ Application render lại. [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/)
+Argo CD has mechanisms to filter certain resource updates to reduce unnecessary reconciliation. Therefore, not every `resourceVersion` change forces the entire Application to re-render. [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/)
 
-## 3. Hiểu timeout.reconciliation
+## 3. Understanding `timeout.reconciliation`
 
-Cấu hình refresh nguồn định kỳ thường nằm trong `argocd-cm`:
+Periodic source refresh configuration typically lives in `argocd-cm`:
 
 ~~~yaml
 apiVersion: v1
@@ -71,201 +71,201 @@ data:
   timeout.reconciliation.jitter: "60s"
 ~~~
 
-Đây là phần minh họa để bổ sung vào ConfigMap hiện có. Không thay toàn bộ `argocd-cm` bằng file tối giản rồi làm mất các cấu hình đang sử dụng.
+This is an illustrative snippet to merge into the existing ConfigMap. Do not replace all of `argocd-cm` with a minimal file and wipe out active settings.
 
-Theo tài liệu hiện tại, giá trị cơ sở mặc định là 120 giây và jitter mặc định tối đa 60 giây. Lịch định kỳ có thêm một độ trễ ngẫu nhiên trong phạm vi jitter để các Application không cùng đổ vào hàng đợi tại một thời điểm. [Mẫu argocd-cm](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/)
+According to current documentation, the default base value is 120 seconds and the default maximum jitter is 60 seconds. Periodic scheduling adds a random delay within the jitter range so Applications do not all flood the queue at the same instant. [argocd-cm example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/)
 
-Tên có chữ timeout nhưng không có nghĩa operation chỉ được chạy 120 giây. Nó cũng không phải timeout chờ readiness của Deployment hoặc `--timeout` của lệnh `argocd app wait`.
+The name includes "timeout," yet it does not mean an operation is limited to running 120 seconds. Nor is it the readiness wait timeout for a Deployment or `--timeout` on `argocd app wait`.
 
-Đọc phiên bản và cấu hình có hiệu lực của bản cài đặt. Một chart, operator hoặc biến môi trường được đặt riêng có thể làm thực tế khác với ví dụ trong tài liệu.
+Read the version and effective configuration of the installed instance. A chart, operator, or separately set environment variables can make reality differ from documentation examples.
 
-## 4. Jitter phân tán lịch như thế nào
+## 4. How jitter distributes the schedule
 
-Giả sử:
+Suppose:
 
 ~~~text
-Thời gian cơ sở T = 5 phút
-Jitter tối đa J = 1 phút
-Khoảng lịch định kỳ minh họa = T + một phần ngẫu nhiên từ 0 đến J
+Base interval T = 5 minutes
+Maximum jitter J = 1 minute
+Illustrative periodic interval = T + random fraction from 0 to J
 ~~~
 
-Thời điểm theo lịch có thể nằm trong khoảng 5 đến 6 phút thay vì mọi Application cùng được lên lịch đúng phút thứ 5.
+Scheduled times can fall between 5 and 6 minutes rather than all Applications being scheduled at minute 5 simultaneously.
 
-Jitter giúp giảm hiện tượng nhiều Application cùng được refresh sau khi controller khởi động hoặc sau một đợt thay đổi. Nó chủ yếu làm công việc bớt tập trung; không làm mỗi lần render trở nên rẻ hơn và không tạo thêm năng lực CPU.
+Jitter helps reduce bursts where many Applications refresh together after controller startup or after a wave of changes. It primarily spreads work over time; it does not make each render cheaper and does not add CPU capacity.
 
-Hai điểm cần hiểu:
+Two points to understand:
 
-- Phạm vi trên mô tả lịch định kỳ theo cấu hình, không phải cam kết commit mới được triển khai trong tối đa 6 phút.
-- Những tín hiệu khác có thể yêu cầu refresh sớm hơn; hàng đợi hoặc lỗi nguồn có thể khiến xử lý thực tế chậm hơn.
+- The range above describes the configured periodic schedule, not a guarantee that new commits deploy within at most 6 minutes.
+- Other signals can request an earlier refresh; queues or source errors can make actual processing slower.
 
-Ví dụ có 600 Application và lịch cơ sở 120 giây, phép chia đơn giản cho khoảng 5 lượt định kỳ mỗi giây nếu giả sử công việc được phân bố đều và bỏ qua các yếu tố khác. Giảm cơ sở xuống 60 giây có thể làm lượng công việc định kỳ danh nghĩa tăng đáng kể. Đây chỉ là mô hình tải để suy nghĩ; không đồng nghĩa chính xác 5 hay 10 Git request mỗi giây vì cache, repository dùng chung, jitter và sự kiện khác đều ảnh hưởng.
+For example, with 600 Applications and a 120-second base interval, simple division yields about 5 periodic runs per second assuming uniform distribution and ignoring other factors. Lowering the base to 60 seconds can significantly increase nominal periodic work. This is only a mental load model; it does not literally mean exactly 5 or 10 Git requests per second because caches, shared repositories, jitter, and other events all play a role.
 
-Muốn kết luận hiệu quả, đo hàng đợi và thời gian reconcile sau thay đổi, thay vì chỉ thấy một con số timeout nhỏ hơn.
+To evaluate effectiveness, measure queues and reconciliation duration after changes, rather than merely seeing a smaller timeout number.
 
-## 5. Tách các loại thời gian trong vận hành
+## 5. Separating timing types in operations
 
-Một bản cài đặt có nhiều đồng hồ:
+An installation has multiple clocks:
 
-| Cấu hình hoặc cơ chế | Mục đích |
+| Configuration or mechanism | Purpose |
 | --- | --- |
-| `timeout.reconciliation` | Lịch kiểm tra, refresh nguồn định kỳ |
-| `timeout.reconciliation.jitter` | Phân tán lịch định kỳ |
-| Webhook delivery/retry | Đường Git provider gửi hoặc gửi lại sự kiện |
-| Webhook refresh jitter, nếu phiên bản hỗ trợ | Phân tán refresh do một đợt webhook |
-| Self-heal delay/backoff | Nhịp sửa drift theo chính sách |
-| Retry backoff | Khoảng giữa các lần thử lại operation thất bại |
-| Repo-server request timeout | Giới hạn một yêu cầu xử lý nguồn |
-| CLI wait timeout | Giới hạn thời gian người gọi chờ điều kiện |
+| `timeout.reconciliation` | Periodic source check and refresh schedule |
+| `timeout.reconciliation.jitter` | Spreads out the periodic schedule |
+| Webhook delivery/retry | Path for Git provider to send or retry events |
+| Webhook refresh jitter, if supported by version | Spreads out refreshes from a webhook burst |
+| Self-heal delay/backoff | Pace of drift correction per policy |
+| Retry backoff | Interval between retries of a failed operation |
+| Repo-server request timeout | Limit on a single source-processing request |
+| CLI wait timeout | Duration the caller waits for a condition |
 
-Sửa một mục không tự thay đổi tất cả mục còn lại. Nếu Git được phát hiện nhanh nhưng hook chạy 20 phút, giảm reconciliation từ 2 phút xuống 30 giây chưa giải quyết phần chờ hook.
+Changing one item does not automatically change all the others. If Git is detected quickly yet a hook runs for 20 minutes, reducing reconciliation from 2 minutes to 30 seconds does not address the hook wait.
 
-Nếu live bị drift mà selfHeal chưa bật, refresh nhanh hơn có thể giúp thấy OutOfSync sớm hơn nhưng chưa tự cấp quyền cho việc sửa drift. Nếu source không render được, polling dày hơn có thể lặp lỗi nhiều hơn.
+If live drifts while `selfHeal` is disabled, faster refreshes may show OutOfSync sooner without granting permission to fix drift. If the source fails to render, tighter polling may repeat errors more often.
 
-Khi chẩn đoán “Argo CD chậm”, trước hết xác định chậm ở giai đoạn nhận tín hiệu, chờ hàng đợi, xử lý nguồn, apply hay đạt health.
+When diagnosing "Argo CD is slow," first identify whether the delay lies in receiving signals, queue wait, source processing, apply, or reaching health.
 
-## 6. Kiểm tra nơi cấu hình thực sự được nạp
+## 6. Checking where configuration is actually loaded
 
-Đọc ConfigMap và workload của bản cài đặt:
+Read the installation's ConfigMap and workloads:
 
 ~~~shell
 kubectl -n argocd get configmap argocd-cm -o yaml
 kubectl -n argocd get deployment,statefulset
 ~~~
 
-Kiểm tra manifest của application-controller và repo-server để biết chúng lấy giá trị từ đâu. Trong manifest chính thức hiện tại, các giá trị liên quan được đưa vào container qua biến môi trường tham chiếu ConfigMap. [Manifest application-controller](https://github.com/argoproj/argo-cd/blob/master/manifests/base/application-controller/argocd-application-controller-statefulset.yaml), [manifest repo-server](https://github.com/argoproj/argo-cd/blob/master/manifests/base/repo-server/argocd-repo-server-deployment.yaml)
+Inspect the manifests of `application-controller` and `repo-server` to see where they pull values from. In current official manifests, the relevant values are injected into containers via environment variables referencing the ConfigMap. [application-controller manifest](https://github.com/argoproj/argo-cd/blob/master/manifests/base/application-controller/argocd-application-controller-statefulset.yaml), [repo-server manifest](https://github.com/argoproj/argo-cd/blob/master/manifests/base/repo-server/argocd-repo-server-deployment.yaml)
 
-Thay ConfigMap không tự thay môi trường của container đã chạy. Tài liệu cấu hình yêu cầu khởi động lại repo-server và application-controller sau thay đổi mục reconciliation tương ứng. Thực hiện rollout theo cách cài đặt, tên resource và quy trình vận hành đang dùng.
+Changing the ConfigMap does not automatically update environment variables of running containers. Configuration docs require restarting `repo-server` and `application-controller` after changing the corresponding reconciliation settings. Perform rollouts according to your installation method, resource names, and operational procedures.
 
-Với cách cài mặc định, lệnh minh họa có thể là:
+With the default installation, illustrative commands might be:
 
 ~~~shell
 kubectl -n argocd rollout restart deployment argocd-repo-server
 kubectl -n argocd rollout restart statefulset argocd-application-controller
 ~~~
 
-Không chạy nguyên lệnh nếu controller của bạn là Deployment, được chart đổi tên hoặc do operator quản lý. Trước hết xác định đúng resource và đưa cấu hình vào nguồn quản lý thật để thay đổi không bị ghi đè.
+Do not run these commands verbatim if your controller is a Deployment, renamed by a chart, or managed by an operator. First identify the exact resources and put configuration into the real managing source so changes are not overwritten.
 
-Đây là điều chỉnh cấp bản cài Argo CD, ảnh hưởng nhiều Application. Bài lab thay thông số cần dùng môi trường Argo CD thử nghiệm riêng hoặc một phạm vi vận hành đã được xác định; không coi nó như cài đặt chỉ cho một Application.
+This is an Argo CD instance-level adjustment affecting many Applications. Lab exercises changing these parameters need an isolated test Argo CD instance or a well-defined operational scope; do not treat it as a setting for a single Application.
 
-## 7. Webhook Git rút ngắn phần chờ phát hiện
+## 7. Git webhooks shorten the detection wait
 
-Thay vì chỉ chờ lần polling tiếp theo, Git provider gửi sự kiện tới Argo CD khi có push hoặc sự kiện nguồn được hỗ trợ.
+Instead of waiting solely for the next poll, the Git provider sends an event to Argo CD when a push or supported source event occurs.
 
-Đường đi minh họa:
+Illustrative path:
 
 ~~~text
-Push tới repository
+Push to repository
        |
        v
-Git provider gửi HTTP webhook
+Git provider sends HTTP webhook
        |
        v
-Ingress / proxy tới argocd-server /api/webhook
+Ingress / proxy to argocd-server /api/webhook
        |
        v
-Xác minh và nhận diện repository/ref liên quan
+Verify and identify relevant repository/ref
        |
        v
-Yêu cầu refresh các Application phù hợp
+Request refresh for matching Applications
        |
        v
-Luồng reconciliation và chính sách sync thông thường
+Normal reconciliation flow and sync policy
 ~~~
 
-Payload không trở thành manifest để apply trực tiếp. Argo CD vẫn xử lý nguồn được cấu hình trên Application. Webhook cũng không sửa `targetRevision` thành commit mới nếu Application đang pin một commit khác.
+The payload does not become manifests to apply directly. Argo CD still processes the source configured on the Application. Nor does a webhook alter `targetRevision` to a new commit if the Application pins another commit.
 
-Nếu Application ở chế độ thủ công, webhook có thể giúp cập nhật OutOfSync sớm hơn; nó không phải quyền bỏ qua quyết định sync thủ công. Nếu automated sync đang bật, operation vẫn chịu điều kiện thực thi hiện tại.
+If the Application is in manual mode, webhooks can help update OutOfSync status sooner; they are not permission to bypass manual sync decisions. If automated sync is enabled, operations remain subject to current execution conditions.
 
-Tài liệu webhook mô tả endpoint `/api/webhook` và các provider Git được hỗ trợ. [Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/)
+Webhook documentation describes the `/api/webhook` endpoint and supported Git providers. [Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/)
 
-## 8. Cấu hình một webhook GitHub minh họa
+## 8. Illustrative GitHub webhook configuration
 
-Với GitHub, chuẩn bị các thông tin sau:
+For GitHub, prepare the following details:
 
-| Mục | Giá trị minh họa hoặc yêu cầu |
+| Item | Illustrative value or requirement |
 | --- | --- |
 | Payload URL | `https://argocd.example.com/api/webhook` |
 | Content type | `application/json` |
-| Sự kiện | Push phù hợp ca thử nguồn Git |
-| Secret | Giá trị chia sẻ giữa provider và Argo CD |
-| Đường mạng | Provider truy cập được endpoint qua HTTPS |
+| Events | Push appropriate for Git source tests |
+| Secret | Shared value between provider and Argo CD |
+| Network path | Provider can reach the endpoint over HTTPS |
 
-URL trên là ví dụ, phải thay bằng endpoint thật. Nếu Argo CD được triển khai dưới một base path hoặc proxy rewrite, xác minh đường URL cuối cùng tới đúng handler. Một endpoint trả HTML đăng nhập hoặc trang chủ không phải bằng chứng webhook đã được xử lý.
+The URL above is an example and must be replaced with a real endpoint. If Argo CD is deployed under a base path or proxy rewrite, verify the final URL reaches the right handler. An endpoint returning login HTML or a homepage is not proof the webhook was processed.
 
-GitHub cần content type JSON cho cách tích hợp được tài liệu Argo CD hướng dẫn. Không dùng payload tự bịa thiếu header rồi suy ra provider không tương thích.
+GitHub requires JSON content type for the integration documented by Argo CD. Do not send fabricated payloads missing headers and conclude the provider is incompatible.
 
-Phần secret tương ứng trong `argocd-secret` có key:
+The corresponding secret entry in `argocd-secret` uses the key:
 
 ~~~yaml
 stringData:
   webhook.github.secret: REPLACE_WITH_SHARED_WEBHOOK_SECRET
 ~~~
 
-Đây là phần cấu hình minh họa, không phải Secret hoàn chỉnh để thay thế đối tượng hiện có. Dùng cơ chế quản lý secret của môi trường; không commit giá trị thực dưới dạng rõ vào repository cấu hình. Key GitLab là `webhook.gitlab.secret`; các provider khác có cách xác minh riêng, cần theo tài liệu đúng loại.
+This is a configuration snippet, not a complete Secret to overwrite the existing object. Use the environment's secret management mechanism; do not commit real plaintext values into configuration repositories. GitLab's key is `webhook.gitlab.secret`; other providers have their own verification methods, so follow documentation for the specific type.
 
-Secret webhook không phải token truy cập Git repository, mật khẩu quản trị Argo CD hoặc chứng chỉ SSH của repo-server. Chúng phục vụ những luồng khác nhau.
+A webhook secret is not a Git repository access token, the Argo CD admin password, or repo-server SSH credentials. They serve different flows.
 
-## 9. Kiểm chứng webhook theo từng chặng
+## 9. Verifying webhooks stage by stage
 
-Sau khi cấu hình, dùng một sự kiện push thật trong repository thử nghiệm và xem delivery ở provider.
+After configuring, use a real push event in a test repository and inspect deliveries at the provider.
 
-Đối chiếu các tầng:
+Verify across layers:
 
-1. Provider đã tạo delivery đúng sự kiện và repository.
-2. Request tới đúng URL, có content type cùng header tương ứng.
-3. Đường DNS, TLS và proxy cho phép request tới handler.
-4. Argo CD chấp nhận xác minh theo cấu hình.
-5. Repository/ref của event khớp với Application cần refresh.
-6. Controller quan sát revision và đánh giá Application.
-7. Nếu có sync, operation cùng resource thể hiện đúng kết quả.
+1. The provider generated a delivery for the right event and repository.
+2. The request targeted the right URL with the expected content type and headers.
+3. DNS, TLS, and proxy paths allowed the request to reach the handler.
+4. Argo CD accepted verification per configuration.
+5. The event's repository/ref matched the Applications needing refresh.
+6. The controller observed the revision and evaluated the Application.
+7. If a sync ran, the operation and resources reflect the expected outcome.
 
-Một mã HTTP thành công chỉ nói về chặng nhận request theo semantics handler, chưa chứng minh có Application được refresh, càng chưa chứng minh rollout hoàn tất.
+An HTTP success code speaks only to receiving the request per handler semantics; it does not prove an Application was refreshed, much less that rollout completed.
 
-Nếu cần thử gửi lại, dùng chức năng redelivery của provider và ghi rõ delivery nào được gửi lại. Nó tạo thêm một tín hiệu cho cùng sự kiện; không phải tạo commit mới. Sau redelivery, vẫn đối chiếu revision và trạng thái Application.
+If retrying is needed, use the provider's redelivery feature and note which delivery was resent. That sends another signal for the same event; it does not create a new commit. After redelivery, still verify revision and Application status.
 
-Tránh dùng lệnh POST rỗng tới endpoint làm phép kiểm tra trọn luồng. Nó chỉ có thể kiểm tra một phần đường mạng hoặc cách handler xử lý request không hợp lệ, không mô phỏng đầy đủ sự kiện được provider ký/xác minh.
+Avoid using an empty POST command to the endpoint as an end-to-end check. It tests only part of the network path or how the handler rejects invalid requests, and does not fully simulate provider-signed/verified events.
 
-## 10. Vì sao webhook nhận được nhưng Application chưa đổi
+## 10. Why a webhook is received yet the Application has not changed
 
-Các tình huống hợp lý gồm:
+Plausible scenarios include:
 
-| Tình huống | Cách diễn giải |
+| Scenario | Interpretation |
 | --- | --- |
-| Application pin commit A | Push B không tự chuyển targetRevision từ A sang B |
-| Push vào branch khác | Ref đang theo dõi có thể chưa thay đổi |
-| Commit chỉ sửa tài liệu | Manifest của Application có thể không đổi |
-| Manifest path filtering loại sự kiện | Không có đường dẫn đầu vào liên quan theo cấu hình |
-| Application đã Synced với cùng manifest | Không cần operation mới |
-| Automated sync tắt | Chỉ cập nhật đánh giá, không tự apply |
-| Sync window chặn | Phát hiện thay đổi nhưng chưa được phép sync |
-| Nguồn render lỗi | Đã nhận tín hiệu nhưng chưa có desired manifest hợp lệ |
+| Application pins commit A | Pushing B does not automatically move `targetRevision` from A to B |
+| Push to a different branch | Tracked ref may not have changed |
+| Commit edits only docs | Application manifests may be unchanged |
+| Manifest path filtering excludes the event | No relevant input path changed per configuration |
+| Application already Synced with same manifests | No new operation needed |
+| Automated sync disabled | Updates evaluation only, does not auto-apply |
+| Sync window blocks | Change detected but sync not yet permitted |
+| Source render error | Signal received but no valid desired manifests yet |
 
-Khi branch và tag trùng tên, đọc kỹ ref thực sự được theo dõi. Một số cách xử lý webhook có thể refresh Application có ref cùng tên mà không tự chứng minh ref đó phải chuyển nội dung theo branch event.
+When a branch and tag share the same name, check carefully which ref is actually tracked. Some webhook handling may refresh Applications with a matching ref name without implying that ref must switch content on a branch event.
 
-Webhook cũng không phải công cụ tự cập nhật image tag trong YAML. Đẩy một image container thông thường trong khi manifest vẫn dùng cùng chuỗi image không tự trở thành một commit đổi Deployment. Nếu dùng OCI artifact làm nguồn manifest hoặc chart, đó là một dạng nguồn và webhook khác, cần cấu hình theo phiên bản hỗ trợ.
+Webhooks are also not a tool that automatically updates image tags in YAML. Pushing a regular container image while manifests still use the same image string does not automatically become a commit changing the Deployment. If using OCI artifacts as a manifest or chart source, that is a different source and webhook type requiring configuration per supported version.
 
-## 11. Giữ polling làm một đường đối soát bổ sung
+## 11. Keeping polling as a complementary reconciliation path
 
-Webhook có thể bị trễ hoặc mất do endpoint đổi, secret lệch, lỗi mạng, delivery bị vô hiệu hóa hoặc cấu hình provider không còn đúng. Polling định kỳ giúp hệ thống vẫn có cơ hội phát hiện nguồn thay đổi khi đường sự kiện gặp vấn đề.
+Webhooks can be delayed or lost due to changed endpoints, mismatched secrets, network errors, disabled deliveries, or misconfigured providers. Periodic polling gives the system an ongoing chance to detect source changes when the event path has issues.
 
-Với nhiều môi trường, một lựa chọn hợp lý là webhook cho độ trễ thấp và một chu kỳ định kỳ đủ thưa để cân bằng tải. Giá trị cụ thể phải dựa trên yêu cầu cùng số liệu của bản cài đặt.
+For many environments, a sensible choice is webhooks for low latency paired with a sufficiently sparse periodic interval to balance load. Specific values must be based on requirements and metrics of the installation.
 
-Đặt:
+Setting:
 
 ~~~yaml
 data:
   timeout.reconciliation: "0"
 ~~~
 
-sẽ tắt cơ chế polling định kỳ tương ứng. Nó không có nghĩa mọi reconciliation bị tắt. Sự kiện resource cluster, thay đổi Application hoặc yêu cầu refresh khác vẫn là những luồng riêng.
+disables the corresponding periodic polling mechanism. It does not mean all reconciliation is disabled. Cluster resource events, Application changes, or other refresh requests remain separate streams.
 
-Khi dùng giá trị 0, phải xem thêm ảnh hưởng tới cache revision phía repo-server và cấu hình cache liên quan của phiên bản đó. Không dùng 0 như một cách “tạm ngừng tự triển khai”; automated policy và các nguồn kích hoạt khác vẫn cần được quản lý.
+When using `0`, you must also check impacts on repo-server revision caching and related cache configuration in that version. Do not use `0` as a way to "pause automated deployments"; automated policy and other trigger sources must still be managed.
 
-FAQ Argo CD mô tả việc tắt polling cùng các lý do phải cân nhắc, và gợi ý có thể chọn chu kỳ thưa hơn nếu muốn giảm polling trong khi sử dụng webhook. [FAQ về tần suất kiểm tra repository](https://argo-cd.readthedocs.io/en/stable/faq/#how-often-does-argo-cd-check-for-changes-to-my-git-or-helm-repository)
+The Argo CD FAQ describes disabling polling along with considerations, and suggests choosing a longer interval if you want to reduce polling while using webhooks. [FAQ on repository check frequency](https://argo-cd.readthedocs.io/en/stable/faq/#how-often-does-argo-cd-check-for-changes-to-my-git-or-helm-repository)
 
-## 12. Phân biệt jitter định kỳ với jitter webhook
+## 12. Distinguishing periodic jitter from webhook jitter
 
-Trong các phiên bản hỗ trợ, webhook còn có cấu hình phân tán refresh riêng:
+In supported versions, webhooks also have separate refresh-distribution settings:
 
 ~~~yaml
 data:
@@ -273,24 +273,24 @@ data:
   webhook.refresh.jitter.threshold: "10"
 ~~~
 
-Ví dụ này minh họa việc thêm một độ trễ ngẫu nhiên tối đa 30 giây cho đợt webhook ảnh hưởng nhiều Application theo ngưỡng được hỗ trợ. Theo tài liệu hiện tại, với ngưỡng 10, jitter được áp dụng khi số Application bị ảnh hưởng lớn hơn ngưỡng, không phải cứ đúng 10 là chắc có delay.
+This example illustrates adding a random delay of up to 30 seconds for a webhook burst affecting multiple Applications per the supported threshold. According to current documentation, with a threshold of 10, jitter applies when the number of affected Applications exceeds the threshold—not necessarily when it is exactly 10.
 
-Cần kiểm tra hai điểm:
+Check two points:
 
-- Bản Argo CD đang chạy có hỗ trợ các key này không.
-- Cấu hình được nạp bởi thành phần nào, có cần rollout theo cách cài đặt không.
+- Does the running Argo CD version support these keys?
+- Which component loads the configuration, and is a rollout required per the installation method?
 
-`timeout.reconciliation.jitter` phân tán lịch định kỳ; `webhook.refresh.jitter` phân tán refresh từ webhook. Đổi một key không tự kiểm soát luồng của key còn lại.
+`timeout.reconciliation.jitter` distributes the periodic schedule; `webhook.refresh.jitter` distributes refreshes from webhooks. Changing one key does not automatically control the other flow.
 
-Khi một merge lớn trong monorepo ảnh hưởng hàng trăm Application, webhook có thể làm chúng cùng được đưa vào hàng đợi. Jitter webhook giúp phân tán đợt đó nhưng đánh đổi bằng thêm thời gian chờ có chủ đích. [High Availability: Webhook Reconciliation Jitter](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#webhook-reconciliation-jitter)
+When a large merge in a monorepo affects hundreds of Applications, a webhook can enqueue them all at once. Webhook jitter spreads that wave out at the deliberate trade-off of added wait time. [High Availability: Webhook Reconciliation Jitter](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#webhook-reconciliation-jitter)
 
-Đừng bật một cơ chế trễ rồi dùng việc không xử lý ngay lập tức để kết luận webhook hỏng. Ghi cấu hình vào hồ sơ đo để giải thích kết quả.
+Do not enable a delay mechanism and then use the lack of immediate processing to conclude webhooks are broken. Record the configuration in your measurement log to explain the results.
 
-## 13. Cache và manifest paths ảnh hưởng phép quan sát
+## 13. Cache and manifest paths affect observation
 
-Reconciliation không đồng nghĩa clone lại toàn bộ repository và render lại mọi Application trong mỗi lần. Argo CD sử dụng cache và các cơ chế tối ưu để giảm công việc lặp.
+Reconciliation does not mean re-cloning the entire repository and re-rendering every Application every time. Argo CD uses caching and optimizations to reduce redundant work.
 
-Trong monorepo, annotation `argocd.argoproj.io/manifest-generate-paths` giúp mô tả các đường dẫn đầu vào cần quan tâm. Ví dụ minh họa:
+In a monorepo, the `argocd.argoproj.io/manifest-generate-paths` annotation helps describe relevant input paths. Illustrative example:
 
 ~~~yaml
 metadata:
@@ -298,48 +298,48 @@ metadata:
     argocd.argoproj.io/manifest-generate-paths: .;../shared
 ~~~
 
-Đường tương đối được giải thích theo path nguồn của Application; phải liệt kê cả phụ thuộc dùng chung nếu chúng tham gia render. Nếu chỉ ghi `.` trong khi overlay lấy base từ thư mục khác, một thay đổi quan trọng có thể không được xét theo cách bạn mong đợi.
+Relative paths are resolved relative to the Application's source path; shared dependencies must be listed if they participate in rendering. Listing only `.` while an overlay pulls bases from another directory may prevent important changes from being considered as expected.
 
-Hỗ trợ đường dẫn từ webhook phụ thuộc provider, dữ liệu changed files và phiên bản. Không suy ra một annotation tạo cùng tác động trong mọi kiểu nguồn hoặc mọi hệ thống Git.
+Path support from webhooks depends on the provider, changed-files metadata, and version. Do not assume an annotation produces the exact same effect across every source type or Git system.
 
-Dùng tối ưu này sau khi biết đường đi dữ liệu và có ca kiểm thử cho thay đổi ở cả thư mục chính lẫn thư mục dùng chung. [Monorepo Scaling Considerations](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#monorepo-scaling-considerations)
+Use this optimization after knowing the data paths and having test cases for changes in both the main directory and shared directories. [Monorepo Scaling Considerations](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#monorepo-scaling-considerations)
 
-Khi chẩn đoán, đừng xóa toàn bộ Redis hoặc dùng hard refresh liên tục như cách đầu tiên. Xác định cache nào, revision nào và đầu vào nào đang được dùng. Hard refresh chủ động làm mất lợi ích cache, có thể gây thêm tải và không sửa được cấu hình path hoặc quyền nguồn bị sai.
+When troubleshooting, do not wipe all of Redis or spam hard refreshes as a first resort. Identify which cache, revision, and inputs are being used. Hard refresh actively bypasses cache benefits, can increase load, and will not fix misconfigured paths or source permissions.
 
-## 14. Thiết kế phép đo không tự can thiệp
+## 14. Designing measurements without interfering
 
-Một lỗi thường gặp là đo thời gian phát hiện polling bằng cách liên tục chạy:
+A common mistake is measuring polling detection time by repeatedly running:
 
 ~~~shell
 argocd app get timing-lab --refresh
 ~~~
 
-Cờ refresh tự yêu cầu đánh giá, làm phép đo không còn chỉ phản ánh polling hoặc webhook. Kết quả có thể nhanh nhưng không chứng minh luồng đang nghiên cứu hoạt động như dự kiến.
+The `--refresh` flag itself requests an evaluation, causing the measurement to no longer reflect only polling or webhooks. Results may look fast without proving the studied flow works as intended.
 
-Trong thời gian đo tự nhiên, dùng thao tác đọc không ép refresh:
+During natural measurement, use read commands that do not force a refresh:
 
 ~~~shell
 argocd app get timing-lab --app-namespace argocd -o json
 ~~~
 
-Ghi nhận các mốc:
+Record milestones:
 
-| Mốc | Dữ liệu cần lưu |
+| Milestone | Data to save |
 | --- | --- |
-| T0 | Push được provider tiếp nhận và commit đầy đủ |
-| T1 | Webhook được gửi/nhận, nếu có |
-| T2 | Argo CD đã so sánh với revision mục tiêu |
-| T3 | Operation bắt đầu, nếu auto-sync bật |
-| T4 | Apply hoàn tất hoặc operation kết thúc |
-| T5 | Health/kiểm thử ứng dụng đạt, nếu có workload |
+| T0 | Push accepted by provider and full commit SHA |
+| T1 | Webhook sent/received, if applicable |
+| T2 | Argo CD compared against target revision |
+| T3 | Operation started, if auto-sync enabled |
+| T4 | Apply finished or operation ended |
+| T5 | Application health/tests passed, if workload present |
 
-Thời gian T2−T0 là một thước đo phát hiện/đánh giá nguồn, không giống T5−T0 là thời gian tới một điều kiện ứng dụng.
+T2−T0 measures source detection/evaluation, which differs from T5−T0 measuring time to an application condition.
 
-Nếu phải chạy refresh để chẩn đoán sau khi chờ quá lâu, ghi rõ từ thời điểm đó phép đo đã có can thiệp. Một kết quả sau refresh không thể quy hoàn toàn cho webhook vừa gửi trước đó.
+If you must run a refresh to diagnose after waiting too long, clearly note that from that point onward the measurement involved intervention. A result after manual refresh cannot be attributed solely to the earlier webhook.
 
-## 15. Chuẩn bị bài thực hành với ConfigMap
+## 15. Preparing the hands-on lab with a ConfigMap
 
-Dùng một Application riêng tên `timing-lab`, namespace workload `timing-lab` và branch Git riêng. Resource nguồn:
+Use a dedicated Application named `timing-lab`, workload namespace `timing-lab`, and a dedicated Git branch. Source resource:
 
 ~~~yaml
 apiVersion: v1
@@ -351,114 +351,114 @@ data:
   release: A
 ~~~
 
-Cấu hình Application trỏ đúng repository/path. Để tách phát hiện khỏi triển khai, giai đoạn đầu dùng sync thủ công, không có automated policy đang bật. Có thể đồng bộ baseline A trước khi bắt đầu đo, rồi xác nhận revision và live value.
+Configure the Application pointing to the right repository/path. To separate detection from deployment, start with manual sync and no automated policy enabled. You can sync baseline A before starting measurements, then verify revision and live value.
 
-Chuẩn bị bảng thử:
+Prepare a test matrix:
 
-| Lượt | Polling hiệu lực | Webhook | Auto-sync | Mục tiêu |
+| Run | Effective polling | Webhook | Auto-sync | Goal |
 | --- | --- | --- | --- | --- |
-| A | Có | Không gửi cho repository lab | Tắt | Quan sát phát hiện định kỳ |
-| B | Giữ nguyên | Đã cấu hình | Tắt | Quan sát refresh từ event |
-| C | Giữ nguyên | Đã cấu hình | Bật trong lab | Tách phát hiện và operation |
-| D | Một đường webhook lab bị lỗi có kiểm soát | Không tới được | Tắt hoặc ghi rõ policy | Quan sát đường polling dự phòng |
+| A | Yes | Not sent for lab repository | Off | Observe periodic detection |
+| B | Unchanged | Configured | Off | Observe event-driven refresh |
+| C | Unchanged | Configured | Enabled in lab | Separate detection from operation |
+| D | Lab webhook path broken in controlled way | Unreachable | Off or policy noted | Observe fallback polling path |
 
-Không sửa global timeout chỉ để có số liệu đầu tiên. Có thể đo với cấu hình hiện có, rồi thực hiện điều chỉnh trong Argo CD thử nghiệm riêng nếu bài yêu cầu so sánh.
+Do not alter global timeouts just to get initial numbers. Measure with the existing configuration, then make adjustments in a separate test Argo CD instance if comparison is required.
 
-Trước mỗi lượt, đợi baseline ổn định và ghi lại các cấu hình thật. Không dùng một tài liệu mặc định thay cho dữ liệu của bản cài đặt.
+Before each run, wait for the baseline to stabilize and record actual configurations. Do not substitute default docs for the installation's real data.
 
-## 16. Lượt A: quan sát polling
+## 16. Run A: observing polling
 
-Với repository lab chưa gửi webhook, đổi `release: A` thành `release: B` trong Git, commit và push. Ghi T0 và SHA đầy đủ.
+With the lab repository not yet sending webhooks, change `release: A` to `release: B` in Git, commit, and push. Record T0 and the full SHA.
 
-Trong thời gian quan sát:
+During observation:
 
-- Không bấm Refresh hoặc Hard Refresh.
-- Không chạy lệnh sync.
-- Không sửa Application hoặc resource live.
-- Không tiếp tục push commit khác vào cùng branch.
-- Dùng lệnh đọc và log/metrics để theo dõi revision.
+- Do not click Refresh or Hard Refresh.
+- Do not run sync commands.
+- Do not edit the Application or live resources.
+- Do not push additional commits to the same branch.
+- Use read commands and logs/metrics to track the revision.
 
-Khi Argo CD đã nhìn thấy B, ghi T2. Nếu manifest khác baseline và automated tắt, kỳ vọng Application biểu diễn khác biệt mà chưa tự đổi ConfigMap sống sang B.
+Once Argo CD has seen B, record T2. If manifests differ from baseline and automated is off, expect the Application to show the difference without automatically changing the live ConfigMap to B.
 
-Lặp lại với vài commit có thay đổi thực trong ConfigMap. Một commit rỗng hoặc chỉ sửa file ngoài đầu vào render không phải ca tốt để đo thời gian phát hiện thay đổi manifest.
+Repeat with a few commits making real changes to the ConfigMap. An empty commit or one editing files outside render inputs is not a good test case for measuring manifest change detection time.
 
-Các lần đo không nhất thiết giống nhau vì push xảy ra ở vị trí khác nhau trong chu kỳ cùng jitter và tải xử lý. Không lấy một lần nhanh nhất làm cam kết cho mọi lần triển khai.
+Measurements do not need to match because pushes land at different points in the cycle alongside jitter and processing load. Do not treat the fastest single run as a commitment for every deployment.
 
-## 17. Lượt B: quan sát webhook
+## 17. Run B: observing webhooks
 
-Đưa baseline về trạng thái được kiểm soát, cấu hình webhook cho repository lab và kiểm chứng delivery. Giữ nguyên timeout và jitter định kỳ để chỉ thay một yếu tố chính.
+Return the baseline to a controlled state, configure a webhook for the lab repository, and verify delivery. Keep periodic timeout and jitter unchanged so only one primary factor varies.
 
-Đổi release sang giá trị mới, commit và push. Ghi các mốc T0, T1 và T2. Quan sát log phía server/controller cùng delivery ID của provider.
+Change `release` to a new value, commit, and push. Record T0, T1, and T2. Inspect server/controller logs alongside the provider's delivery ID.
 
-Nếu Application được đánh giá sớm sau webhook, có thể kết luận luồng sự kiện đã hỗ trợ cập nhật nhanh hơn trong lần thử đó khi có bằng chứng tương ứng. Nếu một lần polling cũng tới gần thời điểm ấy, đừng chỉ dùng độ trễ ngắn để xác định nguyên nhân; đọc log và delivery để tăng độ chắc chắn.
+If the Application is evaluated shortly after the webhook, you can conclude the event stream helped update faster in that trial when backed by corresponding evidence. If a periodic poll also landed near that time, do not rely solely on short latency to assign causality; inspect logs and deliveries for certainty.
 
-Với auto-sync tắt, ConfigMap sống chưa tự đổi chỉ vì webhook đã được chấp nhận. Đây là ca chứng minh webhook kích hoạt refresh, còn policy quyết định phần triển khai.
+With auto-sync disabled, the live ConfigMap does not automatically change merely because the webhook was accepted. This demonstrates that webhooks trigger refresh, while policy governs deployment.
 
-Khi thử redelivery, ghi riêng lượt đó để không lẫn với một push mới. Không spam nhiều lần gửi lại nếu hàng đợi đang bận; trước hết xác định request đầu đã đi đến tầng nào.
+When testing redelivery, record that run separately so it is not confused with a new push. Do not spam multiple retries if queues are busy; first identify which layer the initial request reached.
 
-## 18. Lượt C và D: kiểm tra triển khai và đường dự phòng
+## 18. Runs C and D: testing deployment and the fallback path
 
-**Lượt C:** Bật auto-sync cho Application lab tại nguồn quản lý thật, xác nhận policy có hiệu lực và baseline đã ổn định. Push một thay đổi mới có SHA riêng. Đo riêng lúc revision được nhìn thấy, lúc operation bắt đầu và lúc ConfigMap sống đổi giá trị.
+**Run C:** Enable auto-sync for the lab Application at the real managing source, confirm policy is effective, and verify baseline stability. Push a new change with a distinct SHA. Measure separately when the revision is observed, when the operation starts, and when the live ConfigMap changes value.
 
-Với ConfigMap, bài chỉ chứng minh cấu hình đã được triển khai; không có một dịch vụ nghiệp vụ để xác nhận Healthy hay thời gian phục vụ người dùng. Nếu thay bằng Deployment, cần thêm mốc health và kiểm thử ứng dụng phù hợp.
+With a ConfigMap, the exercise only proves configuration was deployed; there is no business service to confirm Healthy or user serving time. If replaced with a Deployment, add appropriate health milestones and application tests.
 
-**Lượt D:** Trong phạm vi webhook của repository lab, tạo một tình huống không gửi được sự kiện hoặc tạm vô hiệu hóa đúng webhook thử nghiệm. Giữ polling hoạt động. Push một thay đổi mới và quan sát nó được phát hiện qua đường định kỳ.
+**Run D:** Within the scope of the lab repository's webhook, create an undeliverable condition or temporarily disable just that test webhook. Keep polling active. Push a new change and observe it being detected via the periodic path.
 
-Sau đó khôi phục webhook lab và kiểm chứng lại delivery. Không dùng lỗi của webhook production để tạo ca thử và không tắt polling toàn hệ thống chỉ để chứng minh webhook hoạt động.
+Afterward, restore the lab webhook and re-verify delivery. Do not break a production webhook to construct a test case, and do not disable system-wide polling just to prove webhooks work.
 
-Kết quả lượt D giúp trả lời thời gian phát hiện dự phòng có phù hợp yêu cầu vận hành không. Nếu chọn chu kỳ rất dài để giảm tải, cần hiểu khoảng chờ khi webhook lỗi cũng có thể dài hơn.
+Run D's results help answer whether fallback detection time meets operational requirements. If choosing a very long interval to reduce load, understand that the wait when webhooks fail will also be longer.
 
-## 19. Quan sát tải trước và sau điều chỉnh
+## 19. Observing load before and after tuning
 
-Các số liệu có ích gồm:
+Useful metrics include:
 
-| Nhóm số liệu | Câu hỏi |
+| Metric group | Question |
 | --- | --- |
-| Thời gian reconcile | Controller mất bao lâu để xử lý Application? |
-| Hàng đợi và thời gian chờ | Công việc có tích tụ trước khi được xử lý không? |
-| Git request và lỗi fetch | Polling hoặc webhook có gây tải/lỗi ở nguồn không? |
-| CPU, memory, throttling | Thành phần nào đang thiếu năng lực? |
-| Redis/cache | Tỉ lệ và thời gian truy cập có thay đổi không? |
-| Thời gian render | Helm/Kustomize/plugin có chiếm phần lớn thời gian không? |
-| Operation và health | Độ trễ còn lại nằm ở triển khai hay runtime? |
+| Reconciliation duration | How long does the controller take to process an Application? |
+| Queue depth and wait time | Is work backing up before being processed? |
+| Git requests and fetch errors | Are polling or webhooks causing load/errors on the source? |
+| CPU, memory, throttling | Which component lacks capacity? |
+| Redis/cache | Did hit rates and access latencies change? |
+| Render duration | Are Helm/Kustomize/plugins dominating total time? |
+| Operation and health | Does remaining latency lie in deployment or runtime? |
 
-Theo danh mục metrics hiện tại, `argocd_app_reconcile` mô tả hiệu năng reconciliation, `argocd_git_request_total` đếm Git requests của repo-server và `argocd_app_sync_total` phản ánh sync history. Chúng không phải cùng một phép đếm. [Metrics của Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/metrics/)
+Per the current metrics catalog, `argocd_app_reconcile` describes reconciliation performance, `argocd_git_request_total` counts repo-server Git requests, and `argocd_app_sync_total` reflects sync history. They are not the same counter. [Argo CD Metrics](https://argo-cd.readthedocs.io/en/stable/operator-manual/metrics/)
 
-Xem metrics của đúng phiên bản trước khi viết truy vấn. Trong hệ thống nhiều replica/shard, cần thu thập đủ thành phần liên quan; một Pod ít tải không chứng minh toàn hệ thống rảnh.
+Check metrics for the exact version before writing queries. In multi-replica/sharded setups, collect from all relevant components; one lightly loaded Pod does not prove the entire system is idle.
 
-Chỉ điều chỉnh concurrency hoặc rate limit sau khi xác định giới hạn. Tăng worker có thể đẩy tải sang Git provider hoặc Kubernetes API mà không giảm tổng thời gian mong muốn.
+Adjust concurrency or rate limits only after identifying the bottleneck. Increasing workers can push load onto the Git provider or Kubernetes API without reducing overall desired time.
 
-## 20. Chẩn đoán theo giai đoạn
+## 20. Stage-by-stage diagnosis
 
-| Hiện tượng | Kiểm tra ưu tiên |
+| Symptom | Priority check |
 | --- | --- |
-| Thay timeout nhưng hành vi không đổi | Nguồn cấu hình, env/args, rollout các thành phần cần thiết |
-| Webhook không có delivery | Cấu hình event, repository và trạng thái webhook ở provider |
-| Delivery lỗi DNS/TLS | Đường mạng, chứng chỉ, URL và proxy |
-| Delivery trả lỗi xác minh | Secret đúng provider, giá trị đồng bộ và header/payload |
-| HTTP thành công nhưng app không refresh | Repository/ref khớp, path filter, phiên bản hỗ trợ |
-| Refresh có revision mới nhưng không sync | Automated policy, sync window, operation hiện tại |
-| Sync bắt đầu nhưng lâu Healthy | Hook, wave, controller workload và readiness |
-| CPU tăng khi giảm chu kỳ | Lượng công việc định kỳ, render, Git requests và hàng đợi |
-| Tắt polling nhưng vẫn thấy reconcile | Luồng resource event, Application đổi hoặc refresh khác |
-| Polling chậm sau khi webhook lỗi | Chu kỳ dự phòng đã chọn, cache nguồn và tải xử lý |
+| Timeout changed yet behavior unchanged | Config source, env/args, rollout of required components |
+| Webhook has no deliveries | Event config, repository, and webhook status at provider |
+| Delivery fails DNS/TLS | Network path, certificates, URL, and proxy |
+| Delivery returns verification error | Provider-specific secret, synced value, and headers/payload |
+| HTTP succeeds yet app does not refresh | Matching repository/ref, path filters, version support |
+| Refresh shows new revision yet no sync | Automated policy, sync window, current operation |
+| Sync starts yet takes long to become Healthy | Hooks, waves, workload controllers, and readiness |
+| CPU rises when interval decreases | Periodic workload volume, renders, Git requests, and queues |
+| Polling disabled yet reconciles still happen | Resource event stream, Application changes, or other refreshes |
+| Polling slow after webhook fails | Chosen fallback interval, source cache, and processing load |
 
-Một lỗi kết nối repository không được sửa bằng cách gửi thêm webhook. Một Deployment không Ready không được sửa bằng cách giảm jitter. Chọn thay đổi ở tầng đang gây độ trễ thay vì điều chỉnh toàn bộ đồng hồ cùng lúc.
+A repository connectivity error is not fixed by sending more webhooks. A Deployment failing readiness is not fixed by reducing jitter. Apply changes at the layer causing the delay rather than adjusting every clock simultaneously.
 
-Không nhầm webhook của Application với webhook phục vụ generator ApplicationSet. ApplicationSet có luồng webhook riêng cho việc sinh/cập nhật Application; nhận event ở một endpoint không chứng minh luồng còn lại đã được cấu hình.
+Do not confuse Application webhooks with webhooks serving ApplicationSet generators. ApplicationSet has its own webhook flow for generating/updating Applications; receiving events at one endpoint does not prove the other flow is configured.
 
-## 21. Tiêu chí hoàn thành
+## 21. Completion criteria
 
-Hoàn thành bài khi có thể trình bày:
+The lesson is complete when you can present:
 
-- Timeout và jitter hiệu lực, nguồn cấu hình cùng cách nạp chúng.
-- Endpoint webhook, provider, event, cơ chế xác minh và bằng chứng delivery.
-- Sự khác nhau giữa refresh, automated sync, self-heal và retry.
-- Bảng đo tách thời gian phát hiện khỏi thời gian apply/health.
-- Kết quả một ca polling, một ca webhook và một ca dự phòng.
-- Số liệu tải trước/sau nếu đã điều chỉnh cấu hình.
-- Cách khôi phục cấu hình hoặc webhook thử nghiệm về trạng thái đã xác định.
+- Effective timeout and jitter, their configuration source, and how they are loaded.
+- Webhook endpoint, provider, events, verification mechanism, and delivery evidence.
+- Differences between refresh, automated sync, self-heal, and retry.
+- A measurement table separating detection time from apply/health time.
+- Results from a polling run, a webhook run, and a fallback run.
+- Before/after load metrics if configuration was tuned.
+- How test settings or webhooks were restored to a known state.
 
-Câu hỏi tự kiểm tra: “Đặt chu kỳ 120 giây có bảo đảm ứng dụng được phát hành trong 120 giây không?”, “Webhook thành công nhưng Application pin commit cũ thì chuyện gì xảy ra?” và “Tắt polling có dừng mọi tự động hóa không?”.
+Self-check questions: "Does setting a 120-second interval guarantee applications release within 120 seconds?", "Webhook succeeds yet the Application pins an old commit—what happens?", and "Does disabling polling stop all automation?"
 
-Khi trả lời bằng đường đi của tín hiệu và bằng chứng từng giai đoạn, bạn có thể chọn chu kỳ, jitter và webhook phù hợp mà vẫn hiểu rõ thời gian phát hiện, khả năng dự phòng và chi phí vận hành.
+By tracing signal paths and stage-by-stage evidence, you can choose intervals, jitter, and webhooks appropriately while clearly understanding detection latency, fallback resilience, and operational cost.

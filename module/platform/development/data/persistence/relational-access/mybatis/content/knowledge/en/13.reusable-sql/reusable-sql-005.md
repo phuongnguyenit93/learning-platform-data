@@ -1,47 +1,47 @@
-# Chia sẻ danh sách cột với bí danh nhất quán
+# Sharing Column Lists with Consistent Aliases
 
-Một thông tin người dùng có thể xuất hiện trong nhiều truy vấn: đọc riêng một tài khoản, liệt kê tài khoản hoặc đọc người tạo và người duyệt của cùng một phiếu xử lý. Nếu mỗi truy vấn đặt nhãn cột khác nhau, resultMap khó dùng chung. Nếu JOIN hai tài khoản mà cùng trả các nhãn `id`, `name`, dữ liệu của hai vai trò lại dễ bị đọc nhầm.
+User information can appear in many queries: reading a single account, listing accounts, or reading both the creator and approver of the same workflow ticket. If each query uses different column labels, resultMaps are hard to reuse. If two accounts are joined and both return labels `id` and `name`, data from the two roles can easily be misread.
 
-Trong chương **Tái sử dụng SQL** của MYBATIS, danh sách cột dùng chung cần một hợp đồng rõ về nguồn cột, bí danh bảng và nhãn kết quả. MyBatis cho phép chủ động viết SQL, chèn fragment bằng include và ánh xạ kết quả về đối tượng Java theo hợp đồng đó.
+In the **Reusable SQL** chapter of MYBATIS, a shared column list needs a clear contract for column sources, table aliases, and result labels. MyBatis lets you actively write SQL, insert fragments with include, and map results to Java objects according to that contract.
 
-Bài học dùng một fragment thông tin người dùng cho cả truy vấn độc lập và hai phía của JOIN. Ví dụ SQL sử dụng PostgreSQL; các alias kết quả viết chữ thường với dấu gạch dưới để tránh phụ thuộc vào cách giữ tên camelCase bằng dấu trích dẫn riêng của hệ quản trị.
+This lesson uses a user-information fragment for both standalone queries and both sides of a JOIN. SQL examples use PostgreSQL; result aliases are written in lowercase with underscores to avoid depending on how specific database engines preserve camelCase names with quotes.
 
-## 1. Bí danh bảng và bí danh cột là hai phần khác nhau
+## 1. Table aliases and column aliases are two different parts
 
-Trong câu SQL:
+In the SQL statement:
 
 ```sql
 SELECT u.display_name AS user_name
 FROM app_user u;
 ```
 
-có ba tên cần phân biệt:
+there are three names to distinguish:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `u` | Alias bảng, dùng để xác định nguồn cột trong SQL |
-| `display_name` | Tên cột nguồn trong bảng |
-| `user_name` | Nhãn cột của bộ kết quả |
+| `u` | Table alias, used to identify the column source in SQL |
+| `display_name` | Source column name in the table |
+| `user_name` | Column label of the result set |
 
-Với cấu hình thông thường `useColumnLabel=true`, MyBatis đọc theo nhãn cột mà JDBC cung cấp. Vì vậy, resultMap dùng:
+With the standard setting `useColumnLabel=true`, MyBatis reads by the column label provided by JDBC. Therefore, the resultMap uses:
 
 ```xml
 <result property="name" column="user_name"/>
 ```
 
-Thay alias bảng từ u thành account không bắt buộc thay nhãn `user_name`. Nhưng nếu đổi `AS user_name` thành `AS display_text`, mapping kết quả phải được xem lại.
+Changing the table alias from `u` to `account` does not require changing the label `user_name`. However, if `AS user_name` is changed to `AS display_text`, the result mapping must be reviewed.
 
 ```text
-Alias bảng xác định nơi SQL lấy dữ liệu.
-Nhãn cột xác định tên dữ liệu trong bộ kết quả JDBC.
-Property xác định nơi đối tượng Java nhận dữ liệu.
+Table alias identifies where SQL gets data.
+Column label identifies the data name in the JDBC result set.
+Property identifies where the Java object receives the data.
 ```
 
-Chia sẻ danh sách cột hiệu quả khi giữ được ba vai trò này riêng và nhất quán.
+Sharing column lists works effectively when these three roles are kept separate and consistent.
 
-## 2. Vấn đề của SELECT * và nhãn trùng trong JOIN
+## 2. The problem with SELECT * and duplicate labels in JOINs
 
-Giả sử một phiếu có người tạo và người duyệt, đều nằm trong `app_user`. Truy vấn thiếu nhãn rõ ràng:
+Suppose a ticket has a creator and an approver, both stored in `app_user`. A query without explicit labels:
 
 ```sql
 SELECT creator.user_id, creator.display_name,
@@ -51,38 +51,38 @@ LEFT JOIN app_user creator ON creator.user_id = t.created_by
 LEFT JOIN app_user approver ON approver.user_id = t.approved_by;
 ```
 
-Bộ kết quả có thể có hai cột cùng nhãn `user_id` và hai cột cùng nhãn `display_name`.
+The result set may have two columns both labeled `user_id` and two columns both labeled `display_name`.
 
-Một `column="user_id"` không biểu đạt rõ vai trò nào cần đọc. Việc driver chấp nhận truy cập một nhãn trùng không phải bảo đảm MyBatis sẽ lấy đúng phía mà nghiệp vụ mong muốn.
+A `column="user_id"` does not clearly express which role to read. The fact that a driver allows accessing a duplicate label does not guarantee MyBatis will pick the side business logic intends.
 
-Nếu dùng `SELECT *`, danh sách kết quả còn có thể thay đổi khi schema thêm cột và làm số nhãn trùng tăng lên.
+If `SELECT *` is used, the result list can also change when the schema adds columns and increase the number of duplicate labels.
 
-Một projection có mục đích nên có nhãn riêng:
+A purposeful projection should have distinct labels:
 
 ```text
 creator_id, creator_name, creator_email
 approver_id, approver_name, approver_email
 ```
 
-Hai nhóm cùng cấu trúc người dùng nhưng có không gian tên theo vai trò.
+Both groups share the same user structure but have role-based namespaces.
 
-## 3. Chọn hợp đồng cho fragment cột
+## 3. Choosing a contract for the column fragment
 
-Có hai tình huống thường gặp:
+There are two common scenarios:
 
-| Tình huống | Hợp đồng nhãn kết quả |
+| Scenario | Result label contract |
 |---|---|
-| Nhiều truy vấn đều trả một UserSummary | Giữ cùng các nhãn `id`, `name`, `email` |
-| Một truy vấn chứa nhiều UserSummary theo vai trò | Thêm prefix như `creator_`, `approver_` |
+| Multiple queries each return one UserSummary | Keep the same labels `id`, `name`, `email` |
+| One query contains multiple UserSummary objects by role | Add prefixes such as `creator_`, `approver_` |
 
-Có thể dùng một fragment nhận hai thuộc tính cấu hình:
+You can use a fragment that takes two configuration properties:
 
 ```text
-tableAlias   → alias của nguồn SQL
-resultPrefix → prefix của nhãn kết quả
+tableAlias   → alias of the SQL source
+resultPrefix → prefix of the result label
 ```
 
-Ví dụ:
+For example:
 
 ```xml
 <sql id="userSummaryColumns">
@@ -92,11 +92,11 @@ Ví dụ:
 </sql>
 ```
 
-Một lần include sẽ cung cấp các chuỗi cấu hình cố định cho hai thuộc tính này. Các giá trị bản ghi cần tìm vẫn được bind bằng `#{...}` tại runtime.
+Each include provides fixed configuration strings for these two properties. Record values to query are still bound with `#{...}` at runtime.
 
-Không cần cho mọi fragment nhận hàng loạt biến cấu hình. Hai thuộc tính ở đây có trách nhiệm cụ thể: đổi nguồn SQL nhưng giữ cấu trúc projection, đồng thời đặt tên các nhóm kết quả theo vai trò khi cần.
+You do not need every fragment to accept a slew of configuration variables. The two properties here have specific responsibilities: changing the SQL source while keeping the projection structure, and naming result groups by role when needed.
 
-## 4. Schema và dữ liệu thực hành
+## 4. Practice schema and data
 
 ```sql
 CREATE TABLE app_user (
@@ -131,15 +131,15 @@ VALUES
     (1003, 1, 'Cùng người tạo và duyệt', 101, 101);
 ```
 
-Ba phiếu giúp quan sát:
+The three tickets let us observe:
 
-- Hai vai trò có ID khác nhau.
-- Vai trò người duyệt chưa tồn tại.
-- Hai vai trò tham chiếu cùng một người dùng.
+- Two roles with different IDs.
+- An approver role that does not yet exist.
+- Two roles referencing the same user.
 
-Các điều kiện JOIN phía dưới còn giữ tenant giữa phiếu và người dùng. Alias cột rõ ràng không thay thế những điều kiện phạm vi hoặc quan hệ cần thiết trong SQL.
+The JOIN conditions below also enforce tenant matching between tickets and users. Explicit column aliases do not replace necessary scope or relationship conditions in SQL.
 
-## 5. Kiểu Java dùng chung
+## 5. Shared Java types
 
 ### 5.1. UserSummary
 
@@ -224,11 +224,11 @@ public class TicketView {
 }
 ```
 
-Hai association cùng dùng kiểu `UserSummary`. Vai trò của từng đối tượng nằm ở thuộc tính trên TicketView và prefix ánh xạ, không phải một suy luận từ tên cột gốc `user_id`.
+Both associations use the `UserSummary` type. The role of each object lies in the property on `TicketView` and the mapping prefix, not an inference from the original `user_id` column name.
 
-## 6. Định nghĩa fragment và resultMap người dùng
+## 6. Defining the user fragment and resultMap
 
-### 6.1. Interface UserReadMapper
+### 6.1. UserReadMapper interface
 
 ```java
 package example.users;
@@ -288,19 +288,19 @@ public interface UserReadMapper {
 </mapper>
 ```
 
-Hai statement dùng alias nguồn khác nhau, nhưng cùng trả nhãn:
+The two statements use different source aliases, yet both return the labels:
 
 ```text
 id, name, email
 ```
 
-Do đó, cả hai có thể sử dụng `userSummaryMap` không prefix. Alias của nguồn được thay đúng theo caller, trong khi nhãn kết quả vẫn giữ cùng hợp đồng.
+Hence, both can use the unprefixed `userSummaryMap`. The source alias is substituted according to each caller, while the result labels maintain the same contract.
 
-`resultPrefix` rỗng là một giá trị cấu hình có chủ đích trong truy vấn độc lập. Nó khác việc không cung cấp một property mà fragment cần.
+An empty `resultPrefix` is an intentional configuration value in standalone queries. It differs from failing to supply a property required by the fragment.
 
-## 7. Dùng hai lần cùng fragment trong một JOIN
+## 7. Using the same fragment twice in one JOIN
 
-### 7.1. Interface TicketReadMapper
+### 7.1. TicketReadMapper interface
 
 ```java
 package example.tickets;
@@ -315,7 +315,7 @@ public interface TicketReadMapper {
 }
 ```
 
-### 7.2. XML ánh xạ hai vai trò
+### 7.2. XML mapping both roles
 
 ```xml
 <mapper namespace="example.tickets.TicketReadMapper">
@@ -361,42 +361,42 @@ public interface TicketReadMapper {
 </mapper>
 ```
 
-Phần tử include dùng tên đầy đủ vì fragment nằm trong namespace khác. Cả hai XML cần được nạp vào cùng cấu hình MyBatis đang phục vụ mapper này.
+The `<include>` elements use full names because the fragment lives in another namespace. Both XML files must be loaded into the same MyBatis configuration serving this mapper.
 
-Fragment không có dấu phẩy dư cuối. Statement đặt dấu phẩy giữa nhóm cột phiếu, nhóm creator và nhóm approver. Việc chèn fragment không tự bổ sung dấu phân cách cho danh sách SELECT.
+The fragment has no trailing comma. The statement places commas between the ticket columns, the creator group, and the approver group. Inserting a fragment does not automatically add delimiters to the SELECT list.
 
-Mỗi lần include có các property riêng. Việc một lần dùng alias creator không buộc lần còn lại cũng dùng creator; giá trị được cung cấp tại đúng vị trí chèn.
+Each include has its own properties. Using alias `creator` in one include does not force the other to use `creator`; values are supplied at each insertion site.
 
-## 8. Hợp đồng giữa resultPrefix và columnPrefix
+## 8. The contract between resultPrefix and columnPrefix
 
-Hai thuộc tính có liên quan nhưng thuộc hai lớp khác nhau:
+The two attributes are related but belong to different layers:
 
-| Thuộc tính | Nằm ở đâu? | Làm việc gì? |
+| Attribute | Where is it? | What does it do? |
 |---|---|---|
-| `resultPrefix` trong ví dụ | Property tự đặt cho include | Tạo nhãn SQL như `creator_id` |
-| `columnPrefix` | Association của resultMap | Khi đọc, thêm prefix vào tên cột mà mapping con yêu cầu |
+| `resultPrefix` in the example | Custom property for include | Generates SQL labels such as `creator_id` |
+| `columnPrefix` | Association of resultMap | When reading, prepends prefix to column names required by the child mapping |
 
-`resultPrefix` không phải một thuộc tính tích hợp đặc biệt của MyBatis; đó là tên biến cấu hình do fragment của bài tự định nghĩa.
+`resultPrefix` is not a special built-in MyBatis attribute; it is a configuration variable name defined by this lesson's fragment.
 
-Với vai trò creator:
+For the creator role:
 
 ```text
 Fragment:
     creator.user_id AS creator_id
 
-ResultMap con:
+Child ResultMap:
     column="id"
 
 Association:
     columnPrefix="creator_"
 
-Cột được đọc:
+Column read:
     creator_ + id = creator_id
 ```
 
-Bảng đối chiếu đầy đủ:
+Complete comparison table:
 
-| Vai trò | Cột nguồn | Nhãn trả về | Thuộc tính Java |
+| Role | Source column | Returned label | Java property |
 |---|---|---|---|
 | Creator | `creator.user_id` | `creator_id` | `createdBy.id` |
 | Creator | `creator.display_name` | `creator_name` | `createdBy.name` |
@@ -405,134 +405,134 @@ Bảng đối chiếu đầy đủ:
 | Approver | `approver.display_name` | `approver_name` | `approvedBy.name` |
 | Approver | `approver.email` | `approver_email` | `approvedBy.email` |
 
-Không đổi mapping con thành `column="creator_id"` rồi vẫn dùng `columnPrefix="creator_"`. Cấu hình đó có thể khiến tên cần đọc thành `creator_creator_id`, khác bộ kết quả.
+Do not change the child mapping to `column="creator_id"` while still using `columnPrefix="creator_"`. That configuration can cause the name being looked up to become `creator_creator_id`, which does not match the result set.
 
-Tương tự, `notNullColumn="id"` được xét cùng prefix, nên kiểm tra `creator_id` hoặc `approver_id` theo đúng association.
+Similarly, `notNullColumn="id"` is evaluated with the prefix, so it checks `creator_id` or `approver_id` according to the respective association.
 
-## 9. Quan hệ không có dữ liệu và cột mô tả NULL
+## 9. Absent relationships and NULL descriptive columns
 
-Với phiếu `1002`, cột `approved_by` là NULL. LEFT JOIN không có người duyệt tương ứng và các cột phía approver là NULL. Association có:
+For ticket `1002`, the `approved_by` column is NULL. The LEFT JOIN finds no corresponding approver, and the approver-side columns are NULL. The association has:
 
 ```xml
 columnPrefix="approver_" notNullColumn="id"
 ```
 
-nên dùng `approver_id` làm dấu hiệu tồn tại.
+so it uses `approver_id` as the existence indicator.
 
-Kết quả mong muốn:
+Expected result:
 
 ```text
 approvedBy = null
 ```
 
-Với phiếu `1001`, người duyệt `102` có email NULL nhưng ID và tên tồn tại. Kết quả vẫn phải có một `approvedBy` hợp lệ, chỉ `approvedBy.email` là NULL.
+For ticket `1001`, approver `102` has a NULL email, but ID and name exist. The result must still have a valid `approvedBy`, with only `approvedBy.email` being NULL.
 
-Không dùng một trường mô tả nullable như email để quyết định có tạo association hay không. Cũng không thay ID bằng một giá trị COALESCE khác NULL chỉ để hiển thị, rồi dùng chính cột đó làm dấu hiệu tồn tại.
+Do not use a nullable descriptive field such as `email` to decide whether to create the association. Also do not replace ID with a non-NULL COALESCE value just for display and then use that very column as the existence indicator.
 
-Các nhãn nhất quán giúp cấu hình nhận diện đúng nguồn; ngữ nghĩa NULL vẫn cần được giữ đúng theo cấu trúc quan hệ.
+Consistent labels help the configuration recognize the right source; NULL semantics must still be preserved according to the relationship structure.
 
-## 10. Khi hai vai trò có cùng ID
+## 10. When both roles have the same ID
 
-Phiếu `1003` có cùng người tạo và người duyệt là người dùng `101`.
+Ticket `1003` has the same creator and approver: user `101`.
 
-Hai association cần nhận:
+The two associations must receive:
 
 ```text
 createdBy.id = 101
 approvedBy.id = 101
 ```
 
-Vai trò không bị hợp nhất chỉ vì hai cột có cùng giá trị số. Prefix vẫn xác định nhóm kết quả dành cho mỗi association.
+The roles are not merged merely because both columns have the same numeric value. The prefix still identifies the result group intended for each association.
 
-Không dựa vào phép so sánh tham chiếu Java `createdBy == approvedBy` để xác định hợp đồng này. Việc dùng cùng một instance hay các instance biểu diễn cùng người dùng phụ thuộc quá trình mapping và cấu trúc kết quả; điều nghiệp vụ cần đối chiếu là định danh và giá trị của từng vai trò.
+Do not rely on Java reference comparison `createdBy == approvedBy` to define this contract. Whether the same instance or distinct instances representing the same user are used depends on the mapping process and result structure; what business logic should verify is each role's identifier and values.
 
-Một bộ dữ liệu chỉ có cùng người tạo và duyệt có thể che lỗi gán nhầm nhãn. Cần cả tình huống hai ID và hai tên khác nhau để phát hiện việc đọc nhầm phía JOIN.
+A dataset containing only tickets with the same creator and approver can hide label-assignment bugs. You also need cases with two different IDs and names to detect reading from the wrong side of the JOIN.
 
-## 11. Property cấu hình không phải tham số runtime
+## 11. Configuration properties are not runtime parameters
 
-Fragment dùng:
+The fragment uses:
 
 ```xml
 ${tableAlias}.user_id AS ${resultPrefix}id
 ```
 
-cùng các property cố định như:
+with fixed properties such as:
 
 ```xml
 <property name="tableAlias" value="creator"/>
 ```
 
-Đây là thay văn bản trong quá trình mở rộng include. Nó giúp tạo cú pháp tên bảng/cột mà JDBC không thể nhận như một giá trị thông thường.
+This is text substitution during include expansion. It generates table/column name syntax that JDBC cannot accept as an ordinary value.
 
-Các giá trị dữ liệu vẫn dùng:
+Data values still use:
 
 ```xml
 #{tenantId}
 #{ticketId}
 ```
 
-Không viết `#{tableAlias}.user_id` để mong dấu hỏi JDBC trở thành alias bảng. Cũng không cần nhận một alias tùy ý từ request để dùng mẫu cột này.
+Do not write `#{tableAlias}.user_id` expecting a JDBC question mark to become a table alias. Nor is there any need to accept an arbitrary alias from a request to use this column template.
 
-Nguồn các property của ví dụ là cấu hình mapper do tác giả kiểm soát. Nếu đưa chuỗi cú pháp từ người gọi vào những vị trí thay văn bản, đó là một thiết kế khác cần giới hạn tên hợp lệ rõ ràng; nó không phải yêu cầu của việc chia sẻ projection trong bài.
+The source of the properties in the example is mapper configuration controlled by the author. Passing syntax strings from callers into text-substitution sites is a different design requiring strict validation of allowed names; it is not required for sharing projections in this lesson.
 
-Đổi tên property trong fragment cần cập nhật tất cả vị trí include. Đổi property `resultPrefix` cũng cần đối chiếu `columnPrefix` tại resultMap sử dụng kết quả.
+Renaming a property in the fragment requires updating all include sites. Changing the `resultPrefix` property also requires verifying `columnPrefix` in the resultMap consuming the results.
 
-## 12. Nhãn nhất quán không tự chuyển cấu trúc Java
+## 12. Consistent labels do not automatically reshape Java objects
 
-Nếu một DTO phẳng có thuộc tính:
+If a flat DTO has properties:
 
 ```text
 creatorId, creatorName, approverId, approverName
 ```
 
-có thể dùng một resultMap phẳng hoặc quy tắc tên phù hợp.
+you can use a flat resultMap or an appropriate naming convention.
 
-Nhưng `TicketView` trong bài có:
+However, `TicketView` in this lesson has:
 
 ```text
 createdBy: UserSummary
 approvedBy: UserSummary
 ```
 
-Bật `mapUnderscoreToCamelCase` không tự biến nhóm `creator_id`, `creator_name` thành một đối tượng `createdBy` với mapping định danh và điều kiện tồn tại.
+Enabling `mapUnderscoreToCamelCase` does not automatically turn the group `creator_id`, `creator_name` into a `createdBy` object with identity mapping and existence rules.
 
-Cần tiếp tục khai báo association theo cấu trúc Java thật. Bí danh kết quả tạo nguồn dữ liệu rõ ràng; resultMap mô tả hình dạng đối tượng cần nhận.
+You must still declare associations matching the actual Java structure. Result aliases provide clear data sources; `resultMap` describes the target object shape.
 
-Với các mapping tường minh trong bài, không cần dựa vào quy tắc camelCase để nối nhãn `name` với thuộc tính `name`, hoặc `ticket_subject` với thuộc tính `subject`.
+With explicit mappings in this lesson, there is no need to rely on camelCase rules to match label `name` to property `name`, or `ticket_subject` to property `subject`.
 
-## 13. Những thứ cần giữ ổn định ngoài tên nhãn
+## 13. Things to keep stable besides label names
 
-### Kiểu dữ liệu
+### Data types
 
-Một nhãn `id` nên tiếp tục mang dữ liệu tương thích với thuộc tính Long trong UserSummary. Đổi một biểu thức số thành chuỗi định dạng rồi giữ cùng alias không tự làm kiểu dữ liệu tương thích.
+An `id` label should continue carrying data compatible with the `Long` property in `UserSummary`. Changing a numeric expression into a formatted string while keeping the same alias does not make the data type compatible.
 
-### Ý nghĩa dữ liệu
+### Data semantics
 
-`name` ở projection cần cùng ý nghĩa khi được dùng qua các caller. Một truy vấn trả tên pháp lý còn truy vấn khác trả một chuỗi mô tả khác phải có quyết định rõ về việc có cùng hợp đồng DTO hay không.
+`name` in the projection needs the same meaning across callers. A query returning a legal name while another returns a different descriptive string requires an explicit decision on whether they share the same DTO contract.
 
-### Tập cột
+### Column set
 
-Nếu cần thêm một thuộc tính, cần cập nhật fragment và mapping liên quan. Nếu một truy vấn chỉ cần ID và tên, có thể có một projection nhỏ hơn thay vì luôn tải cả dữ liệu rộng hơn chỉ vì đã có fragment dùng chung.
+If a new property needs to be added, update the fragment and related mappings. If a query only needs ID and name, it can have a smaller projection instead of always loading wider data just because a shared fragment exists.
 
-### Phạm vi sử dụng của cú pháp
+### Syntactic scope of use
 
-Fragment chứa `AS ...` phù hợp danh sách SELECT. Không sao chép nguyên nó vào danh sách cột INSERT hoặc phần SET của UPDATE rồi mong mọi cú pháp đều hợp lệ.
+A fragment containing `AS ...` fits a SELECT list. Do not copy it verbatim into an INSERT column list or an UPDATE SET clause and expect valid syntax.
 
-Danh sách đọc, danh sách ghi và các phép gán có thể cần những fragment riêng dù xuất phát từ cùng các cột vật lý.
+Read lists, write lists, and assignments may require separate fragments even when derived from the same physical columns.
 
-## 14. Mở rộng bằng cột tính toán hoặc nguồn khác
+## 14. Extending with computed columns or other sources
 
-Một truy vấn có thể trả dữ liệu từ view hoặc biểu thức nhưng giữ nhãn ổn định để dùng cùng resultMap, nếu ý nghĩa và kiểu vẫn tương thích.
+A query can return data from a view or expression while keeping stable labels to reuse the same resultMap, provided semantics and types remain compatible.
 
-Ví dụ một nhãn `name` có thể được tạo bằng một biểu thức đã thống nhất. Tuy nhiên, cần xác định đó là tên lưu trong dữ liệu hay một tên hiển thị đã biến đổi. Không làm một fragment chung chứa ngầm logic đặc biệt chỉ phục vụ một màn hình.
+For instance, a `name` label can be produced by an agreed-upon expression. However, clarify whether it represents a stored name or a transformed display name. Do not let a shared fragment hide special logic intended only for one screen.
 
-Nếu cần thêm một cột riêng cho phiếu, statement có thể chọn thêm cột đó ngoài fragment người dùng, với nhãn riêng và mapping phù hợp. Caller phải quản lý dấu phẩy giữa các nhóm.
+If an extra ticket-specific column is needed, the statement can select that column outside the user fragment, with its own label and matching mapping. The caller must manage commas between groups.
 
-Không để một cột tính toán mới trùng nhãn với một cột đã có trong fragment. Chia sẻ fragment không tự phát hiện mọi trùng nhãn trong danh sách SELECT hoàn chỉnh.
+Do not let a new computed column share a label with a column already in the fragment. Sharing fragments does not automatically detect all duplicate labels in the complete SELECT list.
 
-## 15. Gọi mapper và đối chiếu từng vai trò
+## 15. Calling the mappers and verifying each role
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã cấu hình và nạp cả hai XML mapper:
+The following snippet assumes `SqlSessionFactory sqlSessionFactory` is configured and has loaded both XML mappers:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -558,7 +558,7 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Giá trị mong muốn:
+Expected output:
 
 ```text
 Nguyễn An
@@ -568,13 +568,13 @@ true
 true
 ```
 
-Cần đối chiếu cả ID và trường mô tả. Nếu chỉ kiểm tra association khác NULL, một lỗi lấy nhầm ID creator cho approver vẫn có thể không được phát hiện.
+Verify both IDs and descriptive fields. If you only check that an association is non-NULL, a bug that assigns the creator ID to the approver can still go undetected.
 
-Dữ liệu ứng dụng thực tế có thể có các quan hệ tùy chọn hoặc bộ lọc khác; tầng gọi phải xử lý null theo hợp đồng của chúng trước khi gọi getter sâu.
+Real-world application data may have other optional relationships or filters; callers must handle nulls per their contract before calling deep getters.
 
-## 16. Quan sát metadata và SQL cuối khi chẩn đoán
+## 16. Inspecting metadata and final SQL when diagnosing
 
-Bộ kết quả của truy vấn phiếu cần có các nhãn:
+The ticket query result set should have the labels:
 
 ```text
 ticket_id
@@ -587,48 +587,48 @@ approver_name
 approver_email
 ```
 
-Khi cần chẩn đoán, có thể đối chiếu SQL đã mở rộng và metadata JDBC, đặc biệt `ResultSetMetaData.getColumnLabel(...)` trong môi trường dùng nhãn cột.
+When diagnosing, compare the expanded SQL and JDBC metadata, especially `ResultSetMetaData.getColumnLabel(...)` in environments using column labels.
 
-Tên nguồn như `creator.user_id` trong câu SQL không phải tên mà resultMap cần đọc nguyên dạng nếu truy vấn đã trả `AS creator_id`.
+Source names like `creator.user_id` in the SQL statement are not what the resultMap needs to read verbatim if the query returns `AS creator_id`.
 
-Trong một hệ thống có thay đổi `useColumnLabel` hoặc driver khác, cần kiểm tra cách metadata được cung cấp thay vì suy ra từ một giao diện quản trị cơ sở dữ liệu đang hiển thị cột.
+In a system with changed `useColumnLabel` or a different driver, check how metadata is exposed rather than assuming from how a database admin UI displays columns.
 
-Sự nhất quán nên được đánh giá ở cả ba tầng:
+Consistency should be evaluated at all three layers:
 
-| Tầng | Câu hỏi |
+| Layer | Question |
 |---|---|
-| SQL sau include | Alias nguồn có tồn tại và nhãn có duy nhất theo vai trò không? |
-| Bộ kết quả JDBC | Các nhãn và kiểu thực tế có khớp hợp đồng không? |
-| Đối tượng Java | Từng association nhận đúng ID, tên, email của vai trò nào? |
+| SQL after include | Do source aliases exist and are labels unique per role? |
+| JDBC result set | Do actual labels and types match the contract? |
+| Java objects | Does each association receive the right ID, name, and email for its role? |
 
-## 17. Lỗi thường gặp
+## 17. Common pitfalls
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| SQL báo alias không tồn tại | Property tableAlias có khớp FROM/JOIN không |
-| Người tạo và người duyệt nhận cùng dữ liệu ngoài ý muốn | Hai lần include có dùng nhầm source alias hoặc prefix không |
-| Association thiếu thuộc tính | resultPrefix có khớp columnPrefix và tên cột trong mapping con không |
-| Cột bị tìm với prefix lặp | Có đưa sẵn creator_ vào mapping con rồi lại thêm columnPrefix không |
-| Không có approver nhưng vẫn có đối tượng giả | Dấu hiệu tồn tại có còn dựa trên ID thật, không bị biểu thức thay NULL không |
-| Email NULL làm mất cả association | Đang dùng cột nullable làm notNullColumn thay vì ID hay không |
-| Dùng chung fragment nhưng resultMap cũ không nhận dữ liệu | Nhãn hoặc kiểu biểu thức đã bị thay đổi mà mapping chưa cập nhật |
-| SQL thừa dấu phẩy | Quy ước dấu phân cách giữa caller và fragment chưa thống nhất |
-| Một truy vấn riêng hoạt động, JOIN hai vai trò lại sai | Chưa có không gian tên kết quả riêng cho từng lần dùng |
-| Metadata thay đổi khi thêm cột schema | Có dùng SELECT * thay cho projection ổn định không |
+| SQL reports non-existent alias | Does the `tableAlias` property match FROM/JOIN? |
+| Creator and approver unintentionally get the same data | Did the two includes use the wrong source alias or prefix? |
+| Association is missing properties | Does `resultPrefix` match `columnPrefix` and column names in the child mapping? |
+| Column searched with duplicated prefix | Was `creator_` put in the child mapping and `columnPrefix` added on top? |
+| No approver exists yet a dummy object is created | Is existence still based on the real ID, not a NULL-replacing expression? |
+| NULL email drops the entire association | Is a nullable column used as `notNullColumn` instead of the ID? |
+| Shared fragment updated but old resultMap gets no data | Was a label or expression type changed without updating the mapping? |
+| SQL has an extra comma | Are delimiter conventions between caller and fragment aligned? |
+| Standalone query works, two-role JOIN is wrong | Is there a separate result namespace for each usage? |
+| Metadata changes when schema adds a column | Is `SELECT *` used instead of a stable projection? |
 
-Một tên fragment có thể dùng chung không chứng minh mọi nơi sử dụng đều cung cấp đúng property và resultMap. Những vị trí chèn là một phần của hợp đồng cần được xem cùng định nghĩa gốc.
+A shareable fragment name does not prove every call site provides the right properties and resultMap. Insertion sites are part of the contract and must be reviewed alongside the original definition.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-Với schema và hai mapper của bài:
+Using the lesson's schema and two mappers:
 
-1. Đọc một UserSummary bằng findById và từ findAll; đối chiếu nhãn kết quả dù alias nguồn khác nhau.
-2. Đọc phiếu 1001 và xác định từng cột của creator/approver đi vào thuộc tính nào.
-3. Đọc phiếu 1002 để phân biệt không có approver với một approver có email NULL ở phiếu 1001.
-4. Đọc phiếu 1003 và đối chiếu hai vai trò bằng ID, không dựa vào phép so sánh tham chiếu Java.
-5. Trong một lượt thay đổi riêng, làm lệch resultPrefix và columnPrefix; xác định hợp đồng nhãn bị sai ở đâu trước khi sửa nhất quán.
-6. Thêm một trường summary mới, liệt kê những nơi cần xem lại: schema hoặc biểu thức, fragment, resultMap, DTO và các caller.
-7. Thiết kế một projection chỉ ID và tên cho một danh sách nhỏ, giải thích khi nào nên có fragment riêng thay vì dùng một projection quá rộng.
-8. Đối chiếu các nhãn JDBC của truy vấn JOIN để phát hiện cột trùng hoặc prefix bị lặp.
+1. Read a `UserSummary` via `findById` and `findAll`; compare result labels despite different source aliases.
+2. Read ticket `1001` and trace which column of creator/approver goes into which property.
+3. Read ticket `1002` to distinguish no approver from an approver with NULL email in ticket `1001`.
+4. Read ticket `1003` and compare both roles by ID rather than relying on Java reference equality.
+5. In a separate change, mismatch `resultPrefix` and `columnPrefix`; pinpoint where the label contract breaks before making them consistent.
+6. Add a new summary field, and list every place to review: schema or expression, fragment, resultMap, DTO, and callers.
+7. Design an ID-and-name-only projection for a small list, explaining when a separate fragment is better than using an overly broad projection.
+8. Inspect the JDBC labels of the JOIN query to spot duplicate columns or duplicated prefixes.
 
-Một danh sách cột chia sẻ tốt giữ được nguồn SQL rõ ràng và các nhãn kết quả ổn định theo vai trò. Khi fragment, property include và resultMap cùng tuân theo hợp đồng đó, các truy vấn có thể dùng lại projection mà không làm mơ hồ dữ liệu của từng đối tượng Java.
+A well-shared column list keeps SQL sources clear and result labels stable per role. When fragments, include properties, and resultMaps all follow that contract, queries can reuse projections without making Java object data ambiguous.

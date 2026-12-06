@@ -1,74 +1,74 @@
-# Thiết kế kiểm tra chức năng dịch vụ sau cấu hình bằng Ansible
+# Designing Post-Configuration Service Functional Verification in Ansible
 
-Một playbook Ansible có thể chạy thành công, tệp cấu hình được ghi đúng chỗ và dịch vụ báo `running` nhưng người dùng vẫn không truy cập được ứng dụng. Cổng có thể chưa mở trên tường lửa; reverse proxy có thể trả về trang lỗi; ứng dụng có thể chưa kết nối được cơ sở dữ liệu; hoặc phiên bản đang phục vụ không phải bản vừa triển khai. Vì vậy, **kiểm tra chức năng sau cấu hình** (*post-configuration functional verification*) phải đánh giá hành vi thực tế của dịch vụ, thay vì chỉ dựa vào trạng thái task.
+An Ansible playbook can finish cleanly, write configuration files to the right place, and report a service as `running`, yet users still cannot reach the application. The firewall port may remain closed; the reverse proxy may return an error page; the application may fail to connect to its database; or the running process may still be serving the previous release. Therefore, **post-configuration functional verification** must evaluate the actual behavior of the service rather than relying solely on task status.
 
-Đây là bài học thuộc chương **Kiểm thử** trong lộ trình tự động hóa cấu hình hạ tầng bằng Ansible. Bạn sẽ kết hợp inventory, kết nối, playbook, module, biến Jinja2, roles, collections và Ansible Vault với quy trình kiểm tra thay đổi trước khi chạy, nhằm bảo đảm nhiều máy cùng đáp ứng một hợp đồng vận hành rõ ràng.
+This lesson belongs to the **Testing** chapter in the Ansible infrastructure configuration automation track. You will combine inventories, connections, playbooks, modules, Jinja2 variables, roles, collections, and Ansible Vault with pre-run change verification so multiple machines satisfy a clear operational contract.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm tra **cấu hình**, **process/service**, **cổng**, **giao thức**, **chức năng** và **phụ thuộc bên ngoài**.
-- Viết tiêu chí kiểm thử có đầu vào, kết quả kỳ vọng, thời hạn, nơi quan sát và điều kiện dừng rõ ràng.
-- Sử dụng `ansible.builtin.service_facts`, `wait_for`, `uri`, `assert`, `register` và `retries/until` trong playbook hậu kiểm.
-- Thiết kế kiểm tra từ chính managed node, từ control node và từ đường đi của người dùng; hiểu kết luận khác nhau của mỗi điểm kiểm tra.
-- Gắn hậu kiểm với handlers, rolling deployment, kiểm soát lỗi, rollback và bằng chứng vận hành.
-- Biết giới hạn của `--syntax-check`, `--check`, `--diff` và các phép thử quá đơn giản như ping hay HTTP 200.
+- Distinguish checks for **configuration**, **process/service**, **port**, **protocol**, **functionality**, and **external dependencies**.
+- Write test criteria with explicit inputs, expected results, timeouts, observation points, and stop conditions.
+- Use `ansible.builtin.service_facts`, `wait_for`, `uri`, `assert`, `register`, and `retries/until` in post-verification playbooks.
+- Design checks from the managed node itself, from the control node, and along the user traffic path; understand what each vantage point proves.
+- Integrate post-verification with handlers, rolling deployments, error handling, rollbacks, and operational evidence.
+- Recognize the limits of `--syntax-check`, `--check`, `--diff`, and overly simplistic probes such as ping or bare HTTP 200.
 
-## 2. Vì sao cấu hình đúng vẫn có thể chưa hoạt động?
+## 2. Why Can a Valid Configuration Still Fail to Work?
 
-Xét một dịch vụ web trên Linux:
+Consider a web service on Linux:
 
 ~~~yaml
-- name: Bảo đảm nginx đang chạy
+- name: Ensure nginx is running
   ansible.builtin.systemd_service:
     name: nginx
     state: started
     enabled: true
 ~~~
 
-Task thành công chỉ chứng minh yêu cầu điều khiển dịch vụ được thực hiện theo module. Nó **không tự chứng minh**:
+Task success proves only that the service control action succeeded as defined by the module. It **does not prove**:
 
-- Nginx đang lắng nghe đúng cổng và đúng địa chỉ.
-- Reverse proxy đang trỏ tới upstream chính xác.
-- Chứng chỉ TLS được trình duyệt chấp nhận.
-- Đường đi của người dùng qua firewall/load balancer đến được dịch vụ.
-- Endpoint trả nội dung, định dạng dữ liệu và trạng thái nghiệp vụ như mong đợi.
-- Ứng dụng đã kết nối được database, cache hoặc API bên ngoài cần thiết.
+- Nginx is listening on the expected port and bind address.
+- The reverse proxy points to the right upstream.
+- TLS certificates are trusted by clients.
+- The user traffic path through firewalls and load balancers reaches the service.
+- Endpoints return expected payloads, data formats, and business status.
+- The application can reach required databases, caches, or external APIs.
 
-Do đó, cần thiết kế một **chuỗi bằng chứng tăng dần**, từ kiểm tra cấu hình trên host đến kiểm tra chức năng ở điểm sử dụng.
+Consequently, you need a **layered chain of evidence**, progressing from host-level configuration checks to functional verification from the consumer vantage point.
 
-| Tầng kiểm tra | Câu hỏi | Ví dụ | Giới hạn |
-| --- | --- | --- | --- |
-| **Cấu hình** | Tệp/tham số đã đúng chưa? | Kiểm tra Nginx config, template và biến | Không chứng minh tiến trình đang phục vụ |
-| **Service/process** | Dịch vụ đã chạy chưa? | `service_facts`, `systemd_service` | Process chạy chưa chắc nhận request |
-| **Socket** | Đã lắng nghe cổng chưa? | `wait_for` tới `127.0.0.1:8080` | TCP connect không chứng minh HTTP đúng |
-| **Giao thức** | Endpoint trả đúng mã/header không? | `uri` với HTTP 200, JSON, TLS | HTTP 200 vẫn có thể chứa nội dung sai |
-| **Chức năng** | Hành vi ứng dụng có đáp ứng hợp đồng không? | `/ready`, dữ liệu JSON, version, thao tác đọc thử | Một endpoint chưa đại diện mọi luồng |
-| **End-to-end** | Người dùng/hệ thống bên ngoài đi qua cả mạng và phụ thuộc được không? | Probe từ controller, LB hoặc monitoring vantage point | Kết quả phụ thuộc điểm quan sát và quyền truy cập |
+| Check layer | Question | Examples | Limitation |
+|---|---|---|---|
+| **Configuration** | Are files/parameters correct? | Checking Nginx config, templates, and vars | Does not prove the process is serving |
+| **Service/process** | Is the service running? | `service_facts`, `systemd_service` | Running process may not accept requests |
+| **Socket** | Is the port listening? | `wait_for` targeting `127.0.0.1:8080` | TCP connect does not prove valid HTTP |
+| **Protocol** | Does the endpoint return expected codes/headers? | `uri` checking HTTP 200, JSON, TLS | HTTP 200 can still carry wrong content |
+| **Functional** | Does application behavior meet contract? | `/ready`, JSON payload, version, read smoke check | One endpoint does not represent all flows |
+| **End-to-end** | Can external users/systems traverse network and dependencies? | Probes from controller, LB, or monitoring vantage points | Results depend on vantage point and access rights |
 
-**Nguyên tắc:** Chỉ kết luận mức mà bằng chứng chứng minh. `HTTP 200` từ `127.0.0.1` không chứng minh người dùng bên ngoài truy cập HTTPS được; một probe từ ngoài đạt không chứng minh mọi tính năng nghiệp vụ đều hoạt động.
+**Rule:** Conclude only what your evidence actually proves. `HTTP 200` on `127.0.0.1` does not prove external users can reach HTTPS; a passing external probe does not prove every business workflow works.
 
-## 3. Viết hợp đồng kiểm tra trước khi viết playbook
+## 3. Writing the Verification Contract Before the Playbook
 
-Một bộ hậu kiểm tốt phải xác định **dịch vụ nào**, **trạng thái nào được chấp nhận**, **kiểm tra từ đâu** và **nếu không đạt thì xử lý thế nào**.
+A solid post-verification suite defines **which service**, **what acceptable state looks like**, **where to probe from**, and **what to do on failure**.
 
-Ví dụ dịch vụ minh họa tên `Widget API`:
+Example using an illustrative service named `Widget API`:
 
-| Kiểm tra | Tiền điều kiện | Kỳ vọng | Nơi chạy | Khi không đạt |
-| --- | --- | --- | --- | --- |
-| Service `widget` | Host Linux/systemd đã cài phần mềm | Service tồn tại, `running` | Managed node | Dừng để kiểm tra cài đặt/log |
-| Cổng 8080 | Process đã khởi động | TCP kết nối trong 30 giây | Managed node | Báo lỗi startup/bind |
-| `GET /health` | HTTP listener sẵn sàng | Mã 200, body `ready` | Managed node | Dừng hoặc retry trong thời hạn |
-| `GET /ready` | Phụ thuộc nội bộ đã khởi tạo | JSON có `status: ok` | Managed node | Dừng rollout, kiểm tra dependency |
-| `GET /version` | Artifact đã kích hoạt | Version đúng release manifest | Managed node hoặc đường ngoài | Dừng: có thể vẫn chạy bản cũ |
-| Truy cập qua HTTPS | DNS, LB, CA, firewall đã cấu hình | TLS hợp lệ, mã 200, response phù hợp | Điểm kiểm tra ngoài host | Dừng chuyển traffic hoặc rollback |
-| Luồng nghiệp vụ thử | Có dữ liệu thử và quyền tối thiểu | Giá trị đọc về đúng như hợp đồng | Runner kiểm thử riêng | Điều tra và quyết định phục hồi |
+| Check | Precondition | Expectation | Where it runs | On failure |
+|---|---|---|---|---|
+| Service `widget` | Linux/systemd host has software installed | Service exists, `running` | Managed node | Stop to inspect installation/logs |
+| Port 8080 | Process started | TCP connects within 30 seconds | Managed node | Report startup/bind failure |
+| `GET /health` | HTTP listener ready | Status 200, body `ready` | Managed node | Stop or retry within timeout |
+| `GET /ready` | Internal dependencies initialized | JSON with `status: ok` | Managed node | Stop rollout, check dependencies |
+| `GET /version` | Artifact activated | Version matches release manifest | Managed node or external path | Stop: may still be running old release |
+| HTTPS access | DNS, LB, CA, firewall configured | Valid TLS, status 200, expected response | External vantage point | Halt traffic shift or roll back |
+| Business smoke flow | Test data and least-privilege creds ready | Returned value matches contract | Dedicated test runner | Investigate and decide recovery |
 
-Ví dụ các biến kiểm tra có thể được quản lý theo môi trường:
+Example verification variables managed per environment:
 
 ~~~yaml
-# group_vars/widget_servers.yml - dữ liệu giả định
+# group_vars/widget_servers.yml - illustrative data
 widget_service_name: widget
 widget_local_host: "127.0.0.1"
 widget_http_port: 8080
@@ -78,25 +78,25 @@ widget_expected_version: "2.4.1"
 widget_startup_timeout: 30
 ~~~
 
-Các giá trị trên là **hợp đồng kiểm tra giả định**, phải khớp với hệ thống thật. Đừng «làm cho test xanh» bằng cách sửa kỳ vọng theo phản hồi lỗi nếu chưa xác minh thiết kế hoặc release manifest.
+The values above represent a **hypothetical verification contract** that must match the real system. Never "make tests green" by altering expectations to match failing output without verifying the design or release manifest.
 
-### 3.1. Phân biệt liveness, readiness và chức năng nghiệp vụ
+### 3.1. Distinguishing Liveness, Readiness, and Business Functionality
 
-- **Liveness** trả lời tiến trình có còn sống và phản hồi tối thiểu hay không. Liveness không nhất thiết phụ thuộc database để tránh restart dây chuyền khi database gặp sự cố.
-- **Readiness** trả lời phiên bản này đã sẵn sàng nhận traffic chưa. Endpoint có thể kiểm tra những phụ thuộc thiết yếu và trả lỗi khi không sẵn sàng.
-- **Business smoke test** kiểm tra một luồng nghiệp vụ tiêu biểu với dữ liệu thử. Nó có thể cần xác thực, quyền và dữ liệu seed.
+- **Liveness** answers whether the process is alive and minimally responsive. Liveness should not necessarily depend on the database to avoid cascading restarts during database issues.
+- **Readiness** answers whether this instance is ready to serve traffic. The endpoint can verify essential dependencies and return an error when unready.
+- **Business smoke test** exercises a representative business flow using test data. It may require authentication, permissions, and seed data.
 
-Không giả định mọi hệ thống đều có sẵn `/health`, `/ready` hoặc `/version`. Hãy thiết kế và tài liệu hóa chúng như một **API quan sát** của ứng dụng, bao gồm ý nghĩa từng trạng thái, timeout và chính sách dữ liệu nhạy cảm.
+Do not assume every system exposes `/health`, `/ready`, or `/version`. Design and document them as an **observability API** for the application, including status semantics, timeouts, and sensitive-data rules.
 
-### 3.2. Thời hạn và độ ổn định
+### 3.2. Timeouts and Stability
 
-Ứng dụng có thể cần vài giây để tải cấu hình, kết nối cache hoặc hoàn tất migration an toàn. Hậu kiểm nên có **timeout và retry có giới hạn**, thay vì kết luận lỗi ngay khi request đầu tiên thất bại.
+Applications may take several seconds to load configuration, connect to caches, or finish safe migrations. Post-checks should use **bounded timeouts and retries** instead of failing immediately on the very first attempt.
 
-Ví dụ: cho phép tối đa sáu lần kiểm tra, cách nhau năm giây. Nếu chưa đạt, playbook phải thất bại và báo rõ host/endpoint. Không retry vô hạn; điều đó có thể che lỗi thật và kéo dài thời gian gián đoạn.
+For example: allow up to six attempts spaced five seconds apart. If still unmet, the playbook must fail and clearly identify the host/endpoint. Never retry indefinitely; doing so masks real faults and prolongs outages.
 
-## 4. Nơi thực thi phép kiểm tra quyết định ý nghĩa kết quả
+## 4. Execution Location Determines What a Check Means
 
-Ansible thường chạy trên **control node** và thực hiện module ở **managed node** qua SSH, WinRM/PSRP hoặc kết nối network phù hợp. Cần xác định phép kiểm tra chạy ở đâu.
+Ansible typically runs on a **control node** and executes modules on **managed nodes** over SSH, WinRM/PSRP, or platform connections. You must specify where each check executes.
 
 ~~~text
                  Control node / Execution Environment
@@ -112,27 +112,27 @@ Ansible thường chạy trên **control node** và thực hiện module ở **m
                   database/cache
 ~~~
 
-| Điểm kiểm tra | Phát hiện tốt | Không đại diện |
-| --- | --- | --- |
-| `127.0.0.1` trên managed node | Process, bind cục bộ, health nội bộ | Firewall vào host, DNS, LB, client path |
-| Control node/EE dùng `delegate_to: localhost` | Kết nối từ môi trường chạy Ansible tới host/LB | Đường đi từ người dùng cuối ở mạng khác |
-| Monitoring probe ở vùng người dùng | DNS/TLS/LB/network và hành vi endpoint từ vùng đó | Mọi chức năng hoặc mọi khu vực nếu chỉ có một điểm |
-| API smoke test có tài khoản thử | Luồng xác thực và chức năng quan trọng | Mọi edge case hoặc tải thực tế |
+| Check vantage point | Good at detecting | Does not represent |
+|---|---|---|
+| `127.0.0.1` on managed node | Process, local bind, internal health | Host ingress firewall, DNS, LB, client path |
+| Control node/EE via `delegate_to: localhost` | Connectivity from Ansible runner to host/LB | End-user path from external networks |
+| Monitoring probe in user network | DNS/TLS/LB/network and endpoint behavior from that region | All features or all regions if only one vantage point exists |
+| Authenticated API smoke test | Authentication and key functional flows | Every edge case or production load |
 
-Ví dụ `ansible.builtin.uri` không có `delegate_to` trên một play Linux qua SSH sẽ thực thi tại **managed node**. Nếu thêm `delegate_to: localhost`, request thường chạy trên **controller hoặc bên trong Execution Environment**. `localhost` của EE có thể không cùng network với laptop phát lệnh.
+For example, `ansible.builtin.uri` without `delegate_to` in a Linux SSH play runs on the **managed node**. Adding `delegate_to: localhost` runs the request on the **controller or inside the Execution Environment (EE)**. An EE's `localhost` may sit on a different network from your laptop.
 
-Với Windows, có thể dùng `ansible.windows.win_uri` và các module Windows tương ứng trên managed node. Với thiết bị mạng, kiểm tra định tuyến, interface hoặc giao thức thường dùng collection của nền tảng và API telemetry; không giả định thiết bị có Python hay chạy `uri` như Linux.
+On Windows, use `ansible.windows.win_uri` and corresponding Windows modules on managed nodes. On network devices, verifying routing, interfaces, or protocols relies on platform collections and telemetry APIs; never assume a device has Python or runs `uri` like Linux.
 
-## 5. Ví dụ thực hành: xác minh dịch vụ web sau khi áp dụng cấu hình
+## 5. Hands-On Example: Verifying a Web Service After Configuration
 
-Để có một ví dụ tự chứa, dùng Nginx trên Linux có `systemd`. Mục tiêu là minh họa thiết kế hậu kiểm bằng một endpoint `/health` trả về `ready`. Đây là **dịch vụ web mẫu**; trong ứng dụng thật, endpoint readiness phải thể hiện những dependency quan trọng của chính ứng dụng.
+To keep the example self-contained, we use Nginx on Linux with `systemd`. The goal is to illustrate post-verification using a `/health` endpoint returning `ready`. This is a **sample web service**; in real applications, readiness endpoints must check the application's actual critical dependencies.
 
-Giả định:
+Assumptions:
 
-- Các host thử nghiệm đã kết nối qua SSH và tài khoản Ansible có quyền `become`.
-- Repository package cung cấp Nginx; hệ điều hành dùng `systemd` và đường dẫn cấu hình `/etc/nginx/conf.d/*.conf` được Nginx nạp từ cấu hình chính.
-- Cổng 8080 chưa bị chiếm và việc mở listener ở host thử nghiệm được phép.
-- Không dùng hostname/địa chỉ ví dụ để thao tác trên môi trường production.
+- Test hosts are reachable via SSH and the Ansible account has `become` privileges.
+- Package repositories provide Nginx; the OS uses `systemd`, and `/etc/nginx/conf.d/*.conf` is included by the main Nginx configuration.
+- Port 8080 is free and opening a listener on the test hosts is permitted.
+- Never use example hostnames/addresses against production environments.
 
 ### 5.1. Inventory
 
@@ -149,11 +149,11 @@ all:
           ansible_host: 192.0.2.22
 ~~~
 
-Địa chỉ `192.0.2.0/24` và tên miền `.invalid` chỉ dùng cho tài liệu. Thay bằng host trong lab mà bạn được phép quản lý.
+`192.0.2.0/24` addresses and `.invalid` domains are for documentation only. Replace them with lab hosts you are authorized to manage.
 
-### 5.2. Template cấu hình
+### 5.2. Configuration Template
 
-Tạo `playbooks/templates/health.conf.j2`:
+Create `playbooks/templates/health.conf.j2`:
 
 ~~~nginx
 server {
@@ -168,15 +168,15 @@ server {
 }
 ~~~
 
-Nginx trả một body cố định giúp minh họa kiểm tra status **và** nội dung. Nó **chưa chứng minh** ứng dụng thật hoạt động, bởi không đọc database hoặc xử lý request nghiệp vụ nào.
+Nginx returns a static body to demonstrate verifying both status **and** content. It **does not yet prove** a real application works, because it neither queries a database nor handles business requests.
 
-### 5.3. Playbook cấu hình và hậu kiểm cục bộ
+### 5.3. Configuration and Local Post-Verification Playbook
 
-Tạo `playbooks/configure-and-verify.yml`:
+Create `playbooks/configure-and-verify.yml`:
 
 ~~~yaml
 ---
-- name: Cấu hình Nginx và kiểm tra dịch vụ sau thay đổi
+- name: Configure Nginx and verify service after changes
   hosts: web_servers
   become: true
   gather_facts: false
@@ -188,18 +188,18 @@ Tạo `playbooks/configure-and-verify.yml`:
     expected_health_body: ready
 
   tasks:
-    - name: Bảo đảm Nginx đã được cài
+    - name: Ensure Nginx is installed
       ansible.builtin.package:
         name: nginx
         state: present
 
-    - name: Bảo đảm Nginx được khởi động
+    - name: Ensure Nginx is started
       ansible.builtin.systemd_service:
         name: nginx
         enabled: true
         state: started
 
-    - name: Phân phối cấu hình health endpoint
+    - name: Deploy health endpoint configuration
       ansible.builtin.template:
         src: templates/health.conf.j2
         dest: /etc/nginx/conf.d/ansible-health.conf
@@ -209,31 +209,31 @@ Tạo `playbooks/configure-and-verify.yml`:
         backup: true
       notify: Reload nginx
 
-    - name: Kiểm tra cú pháp cấu hình Nginx hiện tại
+    - name: Validate current Nginx configuration syntax
       ansible.builtin.command: nginx -t
       changed_when: false
 
-    - name: Áp dụng reload được thông báo trước hậu kiểm
+    - name: Apply notified reload before post-verification
       ansible.builtin.meta: flush_handlers
 
-    - name: Thu thập thông tin các service
+    - name: Gather service facts
       ansible.builtin.service_facts:
 
-    - name: Kiểm tra service Nginx đang chạy
+    - name: Verify Nginx service is running
       ansible.builtin.assert:
         that:
           - "'nginx.service' in ansible_facts.services"
           - "ansible_facts.services['nginx.service'].state == 'running'"
-        fail_msg: "Nginx service chưa ở trạng thái running"
+        fail_msg: "Nginx service is not in running state"
 
-    - name: Chờ HTTP listener sẵn sàng ở cổng nội bộ
+    - name: Wait for HTTP listener on local port
       ansible.builtin.wait_for:
         host: 127.0.0.1
         port: "{{ health_port }}"
         state: started
         timeout: 30
 
-    - name: Kiểm tra HTTP status và nội dung health endpoint
+    - name: Check HTTP status and health endpoint content
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ health_port }}/health"
         method: GET
@@ -255,43 +255,43 @@ Tạo `playbooks/configure-and-verify.yml`:
         state: reloaded
 ~~~
 
-Đối với một máy đã chạy cấu hình đúng, module theo trạng thái mong muốn thường trả `ok` thay vì `changed`. Khi template đổi, handler được gọi; lệnh `meta: flush_handlers` bảo đảm reload diễn ra **trước** khi kiểm tra listener và HTTP. Nếu không flush, handler có thể chỉ chạy ở cuối play và hậu kiểm vô tình đo phiên bản cấu hình cũ.
+On a machine already running the desired config, state-declarative modules usually report `ok` instead of `changed`. When the template changes, the handler is notified; `meta: flush_handlers` guarantees the reload happens **before** listener and HTTP checks. Without flushing, the handler may run only at the end of the play, causing post-checks to test the old configuration.
 
-**Ý nghĩa từng kiểm tra:**
+**Role of each check:**
 
-1. `nginx -t` phát hiện nhiều lỗi cú pháp trước reload; nó không thay thế thử chức năng.
-2. `service_facts` trả thông tin dịch vụ, `assert` xác minh key `nginx.service` và trạng thái `running` ở host systemd giả định.
-3. `wait_for` chờ TCP listener trong thời hạn 30 giây, giúp tách lỗi startup khỏi lỗi HTTP.
-4. `uri` thử yêu cầu HTTP, mã 200 và body `ready`. `retries`/`until` cho phép dịch vụ hội tụ có giới hạn.
-5. `serial: 1` xử lý từng host; nếu tác vụ thất bại, playbook dừng xử lý theo chính sách `any_errors_fatal`, nhưng **không tự rollback** host vừa cấu hình.
+1. `nginx -t` catches many syntax errors prior to reload; it does not replace functional testing.
+2. `service_facts` returns service metadata, and `assert` checks the `nginx.service` key and `running` state on the assumed systemd host.
+3. `wait_for` waits up to 30 seconds for the TCP listener, separating startup issues from HTTP errors.
+4. `uri` checks HTTP reachability, status 200, and body `ready`. `retries`/`until` allow bounded convergence.
+5. `serial: 1` handles one host at a time; on failure, the playbook stops per `any_errors_fatal`, though it **does not automatically roll back** the configured host.
 
-**Giới hạn của ví dụ:** Nginx config phải thực sự include thư mục `conf.d`, và `listen 8080` phải không xung đột với các cấu hình khác. Phần cài đặt là minh họa cho lab; trong production nên tách role baseline/package khỏi role hậu kiểm, xác thực cấu hình ứng viên **trước khi ghi đè cấu hình đang dùng**, và xây dựng phương án phục hồi đã được thử nghiệm. HTTP plaintext trên cổng 8080 chỉ dùng trong lab; endpoint công khai cần TLS, firewall và cơ chế xác thực phù hợp.
+**Example limitations:** Nginx's main config must actually include `conf.d`, and `listen 8080` must not conflict with existing servers. Installation is included for lab convenience; in production, separate baseline/package roles from verification roles, validate candidate configs **before overwriting live configs**, and maintain a tested recovery plan. Plaintext HTTP on port 8080 is for lab use only; public endpoints require TLS, firewalls, and proper authentication.
 
-### 5.4. Chạy và kiểm tra sơ bộ
+### 5.4. Running and Preliminary Checks
 
 ~~~bash
-# Kiểm tra phạm vi host
+# Check host scope
 ansible-inventory -i inventories/lab/hosts.yml --graph
 
-# Kiểm tra cú pháp và cách Ansible phân tích playbook
+# Check syntax and how Ansible parses the playbook
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/configure-and-verify.yml --syntax-check
 
-# Áp dụng trên lab được phép
+# Apply in an authorized lab
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/configure-and-verify.yml
 ~~~
 
-Việc thử `--check --diff` có thể hữu ích cho thay đổi cấu hình, nhưng một số module/handler không hỗ trợ check mode đầy đủ và những file chưa thật sự tạo có thể khiến bước hậu kiểm sau đó không có điều kiện thực hiện. Do đó một lượt `--check` **không chứng minh** luồng cài mới hoặc startup/reload sẽ thành công. Hãy triển khai thử thật trong môi trường cách ly, có thể phục hồi.
+Running `--check --diff` can help preview config changes, yet some modules/handlers lack full check-mode support and uncreated files can prevent downstream post-checks from running. Thus a `--check` run **does not prove** fresh installation or startup/reload will succeed. Run real tests in an isolated, recoverable environment.
 
-## 6. Tách hậu kiểm thành playbook độc lập
+## 6. Separating Post-Verification into a Standalone Playbook
 
-Trong hệ thống lớn, bạn thường cần chạy lại hậu kiểm **mà không thay đổi cấu hình**: sau bảo trì, khi điều tra sự cố, hoặc ngay trước khi mở rộng rollout. Có thể tách playbook chỉ đọc kiểm tra:
+In larger systems, you often need to re-run post-verification **without mutating configuration**: after maintenance, during incident investigation, or right before expanding a rollout. You can extract a read-only verification playbook:
 
 ~~~yaml
 # playbooks/verify-web.yml
 ---
-- name: Hậu kiểm dịch vụ web đã được cấu hình
+- name: Post-verify configured web service
   hosts: web_servers
   gather_facts: false
   serial: 1
@@ -301,13 +301,13 @@ Trong hệ thống lớn, bạn thường cần chạy lại hậu kiểm **mà 
     expected_body: ready
 
   tasks:
-    - name: Kiểm tra listener cục bộ
+    - name: Verify local listener
       ansible.builtin.wait_for:
         host: 127.0.0.1
         port: "{{ health_port }}"
         timeout: 30
 
-    - name: Thử chức năng HTTP trong giới hạn thời gian
+    - name: Test HTTP functionality within time limit
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ health_port }}/health"
         method: GET
@@ -323,22 +323,22 @@ Trong hệ thống lớn, bạn thường cần chạy lại hậu kiểm **mà 
         (probe.content | default('') | trim) == expected_body
 ~~~
 
-Playbook này không cài package, viết file hay restart service. Dù vậy, nó vẫn cần **quyền kết nối vào host** và các công cụ/collection phù hợp. Bảo đảm phép kiểm tra không làm thay đổi dữ liệu nghiệp vụ (ví dụ dùng GET không tạo giao dịch); với endpoint thật, đừng giả định một HTTP GET bất kỳ đều không có tác dụng phụ.
+This playbook neither installs packages, writes files, nor restarts services. Even so, it still needs **access rights to the hosts** and matching tools/collections. Ensure probes do not mutate business data (e.g., use non-mutating GETs); with real endpoints, never assume an arbitrary HTTP GET is side-effect-free.
 
-Lệnh chạy lại sau khi triển khai:
+Re-run command after deployment:
 
 ~~~bash
 ansible-playbook -i inventories/lab/hosts.yml playbooks/verify-web.yml
 ~~~
 
-Việc tách hậu kiểm khỏi cấu hình cũng tạo ra một tín hiệu rõ ràng cho pipeline: **cấu hình thành công** và **hành vi dịch vụ đạt yêu cầu** là hai điều kiện riêng.
+Separating verification from configuration also gives pipelines a clearer signal: **configuration succeeded** and **service behavior meets requirements** are two distinct conditions.
 
-## 7. Kiểm tra từ bên ngoài host và qua TLS
+## 7. Checking from Outside the Host and Over TLS
 
-Kiểm tra `127.0.0.1` chỉ chứng minh đường cục bộ. Nếu người dùng đến qua DNS, load balancer, firewall và HTTPS, cần chạy thêm một phép kiểm tra từ vị trí **có tuyến mạng tương đương**:
+Checking `127.0.0.1` proves only the local path. When users arrive via DNS, load balancers, firewalls, and HTTPS, add a check from a vantage point with an **equivalent network path**:
 
 ~~~yaml
-- name: Kiểm tra HTTPS từ control node đến endpoint được cấp
+- name: Check HTTPS from control node to supplied endpoint
   ansible.builtin.uri:
     url: "{{ public_health_url }}"
     method: GET
@@ -355,15 +355,15 @@ Kiểm tra `127.0.0.1` chỉ chứng minh đường cục bộ. Nếu người d
   until: (public_probe.status | default(0)) == 200
 ~~~
 
-Biến `public_health_url` phải được lấy từ cấu hình môi trường đã xác minh, ví dụ `https://api.staging.example.invalid/health`. Dùng URL có giao thức `https` và chứng chỉ được xác thực. Tránh `validate_certs: false` trong môi trường vận hành vì nó có thể che lỗi chứng chỉ hoặc nguy cơ giả mạo endpoint.
+`public_health_url` must come from verified environment config, such as `https://api.staging.example.invalid/health`. Use `https` URLs with validated certificates. Avoid `validate_certs: false` in operational environments because it masks certificate errors and endpoint spoofing risks.
 
-Nếu task trên được chạy trong một play cho nhiều host, nó sẽ được **ủy quyền** sang controller cho từng host. Khi probe vào **một URL chung** của load balancer, nhiều lần chạy có thể đo cùng một nhóm backend mà không chứng minh chính host vừa cập nhật được kiểm tra. Muốn kiểm tra trực tiếp từng backend, dùng một endpoint phù hợp với host và bảo đảm HTTPS/SNI/certificate vẫn hợp lệ; còn muốn kiểm tra tuyến người dùng thực, dùng probe qua LB nhưng kết hợp kiểm tra identity/version/backend được trả về.
+If the task above runs in a multi-host play, it is **delegated** to the controller for each host. Probing a **shared load-balancer URL** repeatedly may hit the same pool of backends without proving the newly updated host itself was verified. To test each backend directly, target a host-appropriate endpoint while keeping HTTPS/SNI/certificates valid; to test the real user path, probe through the LB while inspecting returned identity/version/backend metadata.
 
-**Không cố tạo sự chính xác giả:** probe từ controller chỉ phản ánh đường mạng của controller/EE. Nếu vị trí này khác mạng người dùng, hãy bổ sung synthetic monitoring hoặc test runner tại khu vực người dùng quan trọng.
+**Avoid false precision:** a probe from the controller reflects only the controller/EE's network path. If that differs from user networks, add synthetic monitoring or test runners in key user regions.
 
-## 8. Kiểm tra JSON và đúng phiên bản ứng dụng
+## 8. Checking JSON Payloads and Application Version
 
-Một health endpoint tốt có thể trả JSON có cấu trúc:
+A well-designed health endpoint can return structured JSON:
 
 ~~~json
 {
@@ -376,10 +376,10 @@ Một health endpoint tốt có thể trả JSON có cấu trúc:
 }
 ~~~
 
-Giả sử API thật có hợp đồng dữ liệu như trên, bạn có thể kiểm tra:
+Assuming the real API adheres to this data contract, you can assert:
 
 ~~~yaml
-- name: Đọc trạng thái readiness
+- name: Read readiness status
   ansible.builtin.uri:
     url: "http://127.0.0.1:8080/ready"
     method: GET
@@ -394,82 +394,82 @@ Giả sử API thật có hợp đồng dữ liệu như trên, bạn có thể 
     (readiness.status | default(0)) == 200 and
     (readiness.json.status | default('')) == 'ok'
 
-- name: Xác nhận phiên bản và các phụ thuộc thiết yếu
+- name: Verify version and critical dependencies
   ansible.builtin.assert:
     that:
       - readiness.json.version == expected_release_version
       - readiness.json.dependencies.database == 'ok'
       - readiness.json.dependencies.cache == 'ok'
-    fail_msg: "Readiness/phiên bản hoặc phụ thuộc chưa đúng kỳ vọng"
+    fail_msg: "Readiness/version or dependencies did not match expectations"
 ~~~
 
-`uri` có thể đưa phản hồi JSON vào `readiness.json` khi response là JSON hợp lệ với content type thích hợp. Nếu API trả HTML, plaintext, lỗi 401 hoặc không có khóa như dự kiến, hậu kiểm phải thất bại rõ ràng; không nên tự chuyển mọi phản hồi thành «khỏe».
+`uri` populates `readiness.json` when the response is valid JSON with an appropriate content type. If the API returns HTML, plaintext, HTTP 401, or lacks expected keys, post-verification must fail clearly; never coerce arbitrary responses into "healthy".
 
-Biến `expected_release_version` phải đến từ **manifest của đúng artifact đã triển khai**. Một symlink hoặc process `running` chưa chứng minh ứng dụng đã nạp bản mới nếu restart/reload bị bỏ qua. Kiểm tra version từ API hoặc một nguồn runtime đáng tin cậy giúp phát hiện lỗi này.
+`expected_release_version` must come from the **manifest of the exact artifact deployed**. An updated symlink or a `running` process does not prove the application loaded the new release if reload/restart was skipped. Checking the version via API or a trusted runtime source catches this bug.
 
-Với endpoint yêu cầu xác thực, cấp token qua Vault hoặc secret manager, đặt `no_log: true` ở task có credential/response nhạy cảm và dùng tài khoản thử có quyền tối thiểu. Không để secret hoặc dữ liệu cá nhân xuất hiện trong `fail_msg`, debug hay artifact CI.
+For authenticated endpoints, supply tokens via Vault or a secret manager, set `no_log: true` on tasks handling credentials/sensitive responses, and use a least-privilege test account. Never expose secrets or personal data in `fail_msg`, debug output, or CI artifacts.
 
-## 9. Ghép hậu kiểm vào chiến lược triển khai nhiều máy
+## 9. Integrating Post-Verification into Multi-Host Rollout Strategies
 
-Một quy trình rolling deployment điển hình:
+A typical rolling deployment flow:
 
 ~~~text
-Build/test artifact đã xác thực
+Build/test verified artifact
              |
              v
-Chọn canary hoặc host đầu tiên
+Select canary or first host
              |
              v
-Pre-check baseline và khả năng truy cập
+Pre-check baseline and reachability
              |
              v
-Drain host khỏi load balancer (nếu có)
+Drain host from load balancer (if applicable)
              |
              v
-Áp dụng cấu hình / kích hoạt release
+Apply configuration / activate release
              |
              v
-Reload/restart theo điều kiện
+Conditional reload/restart
              |
              v
-Post-check local + readiness + version
+Local post-check + readiness + version
              |
              v
-Post-check từ điểm ngoài host
+External post-check
           /       \
-        Đạt      Không đạt
-         |          |
-         v          v
-Rejoin traffic   Dừng rollout
-         |       Phục hồi nếu an toàn
-         v          |
-Kiểm tra metric   Kiểm tra lại phục hồi
-         |
-         v
-Host/batch tiếp theo
+       Pass       Fail
+        |          |
+        v          v
+Rejoin traffic   Halt rollout
+        |        Recover if safe
+        v          |
+Monitor metrics  Re-verify recovery
+        |
+        v
+Next host/batch
 ~~~
 
-`serial: 1` hoặc một tỷ lệ batch giúp giới hạn số máy đang thay đổi. Nhưng `serial` **không tự điều khiển load balancer**, không giữ session và không chứng minh lượng capacity còn lại đủ phục vụ người dùng.
+`serial: 1` or a batch percentage limits how many hosts change at once. However, `serial` **does not automatically manage load balancers**, preserve sessions, or guarantee remaining capacity can serve user traffic.
 
-Trong Ansible, có thể dùng:
+In Ansible, you can combine:
 
-- `notify` và handler để reload/restart khi cấu hình thực sự đổi.
-- `meta: flush_handlers` để bảo đảm dịch vụ đã áp dụng thay đổi trước khi test.
-- `register` để lưu kết quả probe theo host, `assert` để nêu điều kiện hợp lệ.
-- `retries`, `delay`, `until` để chờ trạng thái cần hội tụ, có giới hạn thời gian.
-- `serial`, `any_errors_fatal` và chính sách lỗi để ngừng rollout; `block/rescue/always` để tổ chức phục hồi khi còn đủ điều kiện thực thi.
+- `notify` and handlers to reload/restart only when configuration actually changes.
+- `meta: flush_handlers` to ensure the service applies changes before testing.
+- `register` to capture per-host probe results and `assert` to enforce validity criteria.
+- `retries`, `delay`, and `until` to wait for converging states with bounded timeouts.
+- `serial`, `any_errors_fatal`, and error policies to halt rollout; `block/rescue/always` to structure recovery while execution access remains intact.
 
-### 9.1. Một `rescue` minh họa ý tưởng phục hồi
+### 9.1. Illustrative `rescue` for Recovery
 
 ~~~yaml
-# Đoạn task minh họa; cần có baseline và điều kiện restore riêng
-- name: Triển khai và hậu kiểm có nhánh xử lý lỗi
+# Illustrative task block; requires separate baseline and restore conditions
+- name: Deploy and verify with error-handling branch
   block:
-    - name: Kích hoạt cấu hình đã được chuẩn bị
+    - name: Activate prepared configuration
       ansible.builtin.command: /usr/local/sbin/activate-config
       changed_when: true
 
-    - name: Xác nhận API trả trạng thái tốt
+    - name: Verify API returns healthy status
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         status_code: 200
@@ -477,132 +477,132 @@ Trong Ansible, có thể dùng:
       register: health_after_change
       changed_when: false
 
-    - name: Kiểm tra nội dung đáp ứng
+    - name: Check response body
       ansible.builtin.assert:
         that:
           - (health_after_change.content | trim) == 'ready'
 
   rescue:
-    - name: Báo lỗi để ngừng triển khai và kích hoạt runbook phục hồi
+    - name: Fail to halt rollout and trigger recovery runbook
       ansible.builtin.fail:
-        msg: "Hậu kiểm thất bại; cần phục hồi theo runbook đã kiểm thử"
+        msg: "Post-verification failed; recover according to tested runbook"
 ~~~
 
-Các lệnh `activate-config` ở trên là **placeholder, không phải chương trình có sẵn**. Mẫu chỉ thể hiện nhánh lỗi, **chưa tự thực hiện rollback**. Để phục hồi thật, phải lưu trạng thái trước thay đổi, chuẩn bị snapshot/artifact cũ, xác minh cách khôi phục và kiểm tra sau phục hồi. `rescue` không bảo đảm xử lý được trường hợp host mất kết nối hoặc lỗi bên ngoài cơ chế task failure.
+`activate-config` above is a **placeholder, not a standard pre-installed program**. This snippet illustrates only the error branch and **does not perform an automatic rollback**. Real recovery requires saving pre-change state, keeping previous snapshots/artifacts, verifying restore mechanics, and re-checking after recovery. `rescue` cannot handle unreachable hosts or failures outside normal task failures.
 
-### 9.2. Rollback không đồng nghĩa chỉ restart
+### 9.2. Rollback Is More Than Just Restarting
 
-Với dịch vụ dùng dữ liệu bền vững, đổi lại binary hoặc tệp cấu hình có thể chưa đủ. Database migration, phiên bản API, credentials hoặc trạng thái queue đã thay đổi có thể khiến release cũ không còn tương thích. Kế hoạch hậu kiểm cần gắn với **điều kiện rollback có thể thực hiện**, điều kiện phải chuyển sang xử lý thủ công và ngưỡng gọi người trực.
+For stateful services, reverting binaries or config files may not suffice. Database migrations, API versions, credentials, or queue formats may have changed such that the older release is incompatible. Your post-verification plan must link to **viable rollback conditions**, escalation triggers for manual intervention, and on-call paging thresholds.
 
-## 10. Hậu kiểm phải tránh tạo tác động phụ
+## 10. Post-Verification Must Avoid Side Effects
 
-Một functional test cũng có thể gây lỗi nếu được thiết kế kém:
+A poorly designed functional test can itself cause incidents:
 
-| Cách kiểm tra | Rủi ro | Cách làm phù hợp |
-| --- | --- | --- |
-| `GET /health` trả 200 cố định | «Xanh giả» dù app hoặc DB lỗi | Tách liveness và readiness, kiểm tra phụ thuộc thiết yếu |
-| Chạy thao tác tạo/xóa dữ liệu thật | Thay đổi dữ liệu sản xuất hoặc gây trùng giao dịch | Dùng tài khoản và dữ liệu thử có cleanup, ưu tiên luồng chỉ đọc |
-| Test với quyền admin rộng | Có thể sửa/xóa tài nguyên ngoài phạm vi | Tài khoản thử quyền tối thiểu |
-| Gửi quá nhiều request cùng lúc | Tự tạo tải và che lỗi đo | Rate limit, batch nhỏ, timeout có chủ đích |
-| In response hoặc header có token | Lộ secret trong CI/log | `no_log`, lọc thông tin nhạy cảm |
-| Retry vô hạn | Kéo dài sự cố, cản trở dừng rollout | Retry/timeout hữu hạn và tiêu chí dừng |
-| Xem body `ok` là đủ | Không biết đúng backend/version | Kiểm tra version, identity và một luồng nghiệp vụ phù hợp |
-| Tắt kiểm tra chứng chỉ TLS | Che lỗi bảo mật/định tuyến | Dùng trust store đúng và `validate_certs: true` |
+| Check practice | Risk | Better approach |
+|---|---|---|
+| `GET /health` always returns static 200 | "False green" while app or DB is broken | Separate liveness and readiness; check vital dependencies |
+| Running tests that create/delete real data | Mutates production data or duplicates transactions | Use test accounts/data with cleanup; prefer read-only flows |
+| Testing with broad admin privileges | Can modify or delete out-of-scope resources | Use least-privilege test accounts |
+| Sending excessive concurrent requests | Self-inflicted load skewing measurements | Rate-limit, batch small, use deliberate timeouts |
+| Printing responses or headers containing tokens | Leaks secrets in CI/logs | Use `no_log`, filter sensitive fields |
+| Retrying forever | Prolongs incidents and delays rollout halt | Bounded retries/timeouts and clear stop criteria |
+| Treating body `ok` as sufficient | Cannot tell which backend/version answered | Verify version, identity, and a representative business flow |
+| Disabling TLS certificate validation | Hides security/routing misconfigurations | Use proper trust stores and `validate_certs: true` |
 
-Tránh dùng endpoint thật yêu cầu dữ liệu nhạy cảm chỉ để «test nhanh». Nếu cần kiểm tra sâu, xây dựng **synthetic transaction** riêng có dữ liệu giả, quota, tài khoản và cơ chế dọn dẹp an toàn.
+Avoid hitting real endpoints requiring sensitive data just for a "quick check". For deeper verification, build dedicated **synthetic transactions** with synthetic data, quotas, isolated accounts, and safe cleanup.
 
-## 11. Chẩn đoán khi hậu kiểm thất bại
+## 11. Diagnosing Failed Post-Verification
 
-| Triệu chứng | Có thể do | Đường kiểm tra |
-| --- | --- | --- |
-| Service không có trong `service_facts` | Chưa cài, tên service sai, service manager khác | Kiểm tra package, unit và tên service |
-| Service `running` nhưng `wait_for` timeout | Chưa bind cổng, bind nhầm interface, crash loop, firewall local | Logs, cấu hình listener, `ss`/`netstat` |
-| TCP kết nối được, HTTP trả 502/503 | Reverse proxy/upstream hoặc dependency lỗi | Nginx/app logs, upstream health, DB/cache |
-| HTTP 200 nhưng body/version sai | Config cũ, process chưa reload, route nhầm backend | Handler, endpoint identity, release manifest |
-| Local health đạt, kiểm tra ngoài thất bại | Firewall, LB, DNS, TLS, route, network policy | Probe từ đúng điểm, LB backend, chứng chỉ |
-| Tất cả host đạt nhưng khách hàng vẫn lỗi | End-to-end path hoặc luồng nghiệp vụ chưa được test | Synthetic transaction, logs, metrics và trace |
-| Thỉnh thoảng thất bại | Startup race, timeout, tài nguyên, cân bằng tải không đều | Retry giới hạn, phân tích lỗi theo host/zone |
-| `--check` không chạy được probe | Module không hỗ trợ check mode hoặc trạng thái thử chưa tồn tại | Chạy post-check thật trong môi trường được phép |
-| `assert` lỗi «undefined» | Response không có JSON/key như dự kiến | Kiểm tra status, content type, schema với thông tin không nhạy cảm |
-| CI có kết quả khác máy phát triển | EE, inventory, proxy, DNS, CA, quyền truy cập khác | So sánh môi trường chạy và điểm quan sát |
+| Symptom | Possible cause | Where to inspect |
+|---|---|---|
+| Service missing from `service_facts` | Not installed, wrong unit name, different service manager | Check packages, unit files, and service name |
+| Service `running` but `wait_for` times out | Not bound to port, wrong interface, crash loop, local firewall | Logs, listener config, `ss`/`netstat` |
+| TCP connects, HTTP returns 502/503 | Reverse proxy/upstream or dependency failure | Nginx/app logs, upstream health, DB/cache |
+| HTTP 200 yet wrong body/version | Old config, process not reloaded, routed to wrong backend | Handlers, endpoint identity, release manifest |
+| Local health passes, external check fails | Firewall, LB, DNS, TLS, routing, network policy | Probe from target vantage point, LB backends, certificates |
+| All hosts pass yet customers still fail | End-to-end path or business flow untested | Synthetic transactions, logs, metrics, traces |
+| Intermittent failures | Startup race, timeout, resource contention, uneven LB | Bounded retries, per-host/zone error analysis |
+| `--check` fails to run probe | Module lacks check-mode support or expected state does not exist yet | Run real post-checks in an authorized environment |
+| `assert` fails with `undefined` | Response lacked expected JSON/keys | Inspect status, content type, and schema without exposing secrets |
+| CI results differ from dev laptop | Different EE, inventory, proxy, DNS, CA, permissions | Compare execution environments and vantage points |
 
-Một quy trình điều tra tốt ghi nhận **hostname**, **version dự kiến**, **version đang chạy**, **endpoint**, **thời điểm**, **mã lỗi**, **số lần thử** và **điểm đo**. Với log nhạy cảm, chỉ ghi metadata cần thiết; đưa chi tiết có secret vào hệ thống log bảo vệ theo chính sách.
+A solid investigation workflow records **hostname**, **expected version**, **running version**, **endpoint**, **timestamp**, **error code**, **attempt count**, and **vantage point**. For sensitive logs, record only required metadata and route secret-bearing details to secured logging systems per policy.
 
-## 12. Kiểm tra trước và sau không phải một việc
+## 12. Pre-Check and Post-Check Are Distinct Jobs
 
-**Pre-check** xác nhận môi trường ban đầu phù hợp để thay đổi: host đúng, service/baseline hiện hành hợp lệ, lưu được backup, có đường rollback và không có sự cố nghiêm trọng chưa xử lý.
+**Pre-check** confirms the starting environment is safe to modify: right hosts, valid current baseline/service, viable backups, available rollback path, and no active critical incidents.
 
-**Post-check** xác nhận trạng thái **sau khi** thao tác hoàn tất và handler/restart đã được áp dụng. Cần so sánh với **kỳ vọng của phiên bản mới**, không dùng máy móc kỳ vọng từ trước thay đổi.
+**Post-check** confirms state **after** changes complete and handlers/restarts have run. Compare against the **new version's expectations**, rather than blindly reusing pre-change expectations.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Giả định/kỳ vọng |
-| --- | --- |
-| Trước triển khai | `/version` trả `2.4.0`; cổng 8080 đang phục vụ ổn định |
-| Sau triển khai | `/version` trả `2.4.1`; `/ready` đạt, giao thức HTTP/TLS và phụ thuộc bình thường |
-| Sau rollback | `/version` trở lại `2.4.0`; readiness và đường người dùng vẫn đạt |
+| Timing | Assumption / expectation |
+|---|---|
+| Pre-deployment | `/version` returns `2.4.0`; port 8080 serves normally |
+| Post-deployment | `/version` returns `2.4.1`; `/ready` passes, HTTP/TLS and dependencies normal |
+| Post-rollback | `/version` returns to `2.4.0`; readiness and user path still pass |
 
-Việc xác nhận version cũ sau rollback là cần thiết: task khôi phục file có thể báo thành công nhưng process vẫn giữ version mới trong bộ nhớ nếu chưa restart đúng.
+Verifying the old version after rollback is essential: a file-restore task can report success while the running process still holds the newer version in memory if a restart was missed.
 
-## 13. Tích hợp hậu kiểm vào CI/CD và vận hành lâu dài
+## 13. Integrating Post-Verification into CI/CD and Long-Term Operations
 
-Trong pipeline, có thể tách:
+A pipeline can separate stages as follows:
 
-1. **Build và test artifact:** unit test, integration test, scan, xác thực version/digest.
-2. **Static review:** `ansible-lint`, `--syntax-check`, xem inventory và biến đầu vào.
-3. **Pre-check môi trường:** xác nhận baseline, kết nối, backup và điều kiện triển khai.
-4. **Apply có kiểm soát:** cấu hình/triển khai theo canary hoặc batch, không đổi toàn bộ host cùng lúc.
-5. **Post-check tự động:** local health, readiness, version, end-to-end probe và metrics.
-6. **Quyết định phát hành:** chỉ đưa host trở lại traffic/mở rộng batch khi đạt; nếu không, dừng và kích hoạt quy trình phục hồi.
+1. **Build and test artifacts:** unit tests, integration tests, scanning, version/digest verification.
+2. **Static review:** `ansible-lint`, `--syntax-check`, inventory and input variable review.
+3. **Environment pre-check:** validate baseline, connectivity, backups, and deployment prerequisites.
+4. **Controlled apply:** configure/deploy via canary or batches rather than all hosts at once.
+5. **Automated post-check:** local health, readiness, version, end-to-end probes, and metrics.
+6. **Release decision:** return host to traffic / expand batch only if passing; otherwise halt and run recovery.
 
-Sau triển khai, có thể chạy playbook hậu kiểm định kỳ hoặc dùng monitoring chuyên dụng để phát hiện drift/sự cố runtime. **Ansible không thay thế hệ thống giám sát liên tục**: một phép thử đạt tại thời điểm deploy không đảm bảo dịch vụ vẫn khỏe nhiều giờ sau.
+Post-deployment, you can schedule periodic verification playbooks or use dedicated monitoring to detect runtime drift and incidents. **Ansible does not replace continuous monitoring**: a passing check at deploy time does not guarantee the service remains healthy hours later.
 
-Khi tái sử dụng qua nhiều ứng dụng, xây role `service_verification` nhận đầu vào như service name, port, endpoint, expected status/body/version và timeout. Khai báo hợp đồng biến với `meta/argument_specs.yml` khi phù hợp, đồng thời giữ cách kiểm tra đặc thù ứng dụng ở task/plugin riêng. Không cố viết một test duy nhất cho mọi giao thức và mọi loại dịch vụ.
+When reusing across applications, build a `service_verification` role taking parameters such as service name, port, endpoint, expected status/body/version, and timeout. Document the variable contract with `meta/argument_specs.yml` where suitable while keeping app-specific checks in dedicated tasks/plugins. Avoid trying to cram every protocol and service type into a single rigid check.
 
-## 14. Tình huống áp dụng thực tế
+## 14. Practical Scenario
 
-Một nhóm vận hành 12 máy ứng dụng sau Nginx load balancer. Trước đây pipeline chỉ kiểm tra `systemctl is-active` và đánh dấu deploy thành công. Một lần cập nhật làm reverse proxy trỏ vào upstream sai. Service Nginx vẫn `running` trên mọi máy, nhưng người dùng nhận HTTP 502.
+A team operates 12 application servers behind an Nginx load balancer. Previously, their pipeline checked only `systemctl is-active` and marked deployments successful. One update pointed the reverse proxy to the wrong upstream. Nginx remained `running` on all hosts, yet users received HTTP 502.
 
-Nhóm bổ sung quy trình:
+The team updated their workflow:
 
-- Trước triển khai, xác nhận baseline, phiên bản đang chạy và health từ cả host lẫn LB.
-- Cập nhật một canary, reload cấu hình, thử `/health` nội bộ và endpoint ứng dụng, kiểm tra version đúng.
-- Từ mạng có tuyến tương đương người dùng, gửi HTTPS request qua LB; xác nhận chứng chỉ, HTTP status, nội dung và metrics tỷ lệ lỗi.
-- Chỉ rejoin canary và tiếp tục batch mới khi đạt; nếu thất bại, dừng rollout, kiểm tra cấu hình/route và dùng bản đã biết tốt để phục hồi theo runbook.
-- Lưu kết quả theo host và release digest để điều tra và kiểm toán.
+- Pre-deployment: confirm baseline, running version, and health from both hosts and LB.
+- Update one canary, reload config, probe internal `/health` and app endpoints, and verify the expected version.
+- From a network path matching users, send HTTPS requests through the LB; verify TLS certificates, HTTP status, payload, and error-rate metrics.
+- Only rejoin the canary and proceed to the next batch on pass; on failure, halt rollout, inspect config/routes, and restore the known-good release per runbook.
+- Record results per host alongside release digests for troubleshooting and auditing.
 
-Với cách này, một task `changed: true` hoặc một service `running` chỉ là **một tín hiệu** trong bộ kiểm tra. Quyết định phát hành dựa trên hành vi thực tế tại đúng điểm quan sát.
+With this approach, a `changed: true` task or `running` service is only **one signal** in the verification suite. Release decisions rest on actual observed behavior from the right vantage points.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-1. **Thiết kế test matrix:** cho dịch vụ HTTP trên ba host, xác định precondition, expected status/body/version, thời hạn, điểm đo, điều kiện dừng và nơi lưu bằng chứng.
-2. **Kiểm tra theo tầng:** chạy `service_facts`, `wait_for`, `uri` trong lab và ghi nhận lớp nào phát hiện được từng lỗi giả định: service dừng, port sai, endpoint trả 404, body sai.
-3. **Tách verify-only:** xây playbook hậu kiểm độc lập, chạy lại hai lần và xác minh nó không làm thay đổi cấu hình hay restart process.
-4. **Thử hội tụ:** cho dịch vụ mẫu cố ý phản hồi chậm, đặt `retries` và `delay` có giới hạn. So sánh lỗi timeout với lỗi HTTP status và lỗi business contract.
-5. **Từ bên ngoài:** so sánh probe trên managed node với `delegate_to: localhost`; tạo một cấu hình firewall ở lab khiến local đạt nhưng external thất bại, rồi giải thích bằng chứng.
-6. **Tích hợp rollout:** triển khai từng host bằng `serial: 1`, chỉ cho host tiếp theo được xử lý khi hậu kiểm đạt. Thảo luận vì sao `serial` không tự drain/rejoin load balancer.
-7. **Thiết kế rollback:** lưu release manifest trước thay đổi; mô tả cách xác nhận rollback thật sự đưa phiên bản cũ và chức năng trở lại, bao gồm các giới hạn liên quan database.
+1. **Design a test matrix:** for an HTTP service across three hosts, define preconditions, expected status/body/version, timeouts, vantage points, stop criteria, and evidence storage.
+2. **Layered checks:** run `service_facts`, `wait_for`, and `uri` in a lab and record which layer catches each injected fault: stopped service, wrong port, 404 endpoint, wrong body.
+3. **Extract verify-only:** build a standalone post-verification playbook, run it twice, and confirm it never modifies configuration or restarts processes.
+4. **Test convergence:** configure a sample service to respond slowly at startup, apply bounded `retries` and `delay`. Compare timeout failures, HTTP status failures, and business-contract failures.
+5. **External probing:** compare managed-node probes with `delegate_to: localhost`; apply a lab firewall rule so local passes while external fails, and explain the evidence.
+6. **Rollout integration:** deploy one host at a time using `serial: 1`, proceeding only when post-verification passes. Discuss why `serial` does not automatically drain or rejoin a load balancer.
+7. **Design rollback:** capture the release manifest before changes; describe how to confirm rollback truly restores the old version and functionality, including database-related constraints.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Hỏi:** Service `running` và cổng 8080 mở đã đủ kết luận ứng dụng hoạt động chưa?
+**Q:** Are a `running` service and open port 8080 enough to conclude an application works?
 
-**Đáp:** Chưa. Đó là bằng chứng ở tầng process và TCP. Cần thêm kiểm tra giao thức, nội dung đáp ứng, phiên bản và các dependency/luồng chức năng quan trọng.
+**A:** No. That proves only the process and TCP layers. You still need protocol, response content, version, and critical dependency/functional flow checks.
 
-**Hỏi:** Vì sao dùng `meta: flush_handlers` trước hậu kiểm?
+**Q:** Why use `meta: flush_handlers` before post-verification?
 
-**Đáp:** Vì một handler reload/restart có thể được hoãn đến cuối play. Flush giúp bảo đảm hậu kiểm đo trạng thái **đã áp dụng** thay đổi, thay vì process/config cũ.
+**A:** Because reload/restart handlers may otherwise be deferred until the end of the play. Flushing ensures post-checks measure the **newly applied** state rather than the old process/config.
 
-**Hỏi:** `--check --diff` qua có thay được post-check thực tế không?
+**Q:** Can passing `--check --diff` replace real post-checks?
 
-**Đáp:** Không. Check mode dự báo một phần thay đổi và không phải mọi module đều chạy đầy đủ trong chế độ này; nó không chứng minh dịch vụ đã thực sự reload, khởi động hay xử lý request mới.
+**A:** No. Check mode previews only partial changes and not every module runs fully in check mode; it does not prove the service actually reloaded, started, or serves new requests.
 
-**Hỏi:** Local HTTP 200 nhưng kiểm tra qua HTTPS load balancer thất bại thì sao?
+**Q:** What if local HTTP 200 passes while probing through the HTTPS load balancer fails?
 
-**Đáp:** Cần điều tra đường đi từ điểm quan sát: DNS, TLS, firewall, LB, backend route và quyền truy cập. Local đạt chỉ chứng minh đường cục bộ.
+**A:** Investigate the path from that vantage point: DNS, TLS, firewall, LB, backend routing, and access rules. Local success proves only the local path.
 
-**Hỏi:** Nếu post-check thất bại, có thể cho các host còn lại tiếp tục để «xem lỗi có lặp lại» không?
+**Q:** If a post-check fails, can we let the remaining hosts proceed to "see if the error repeats"?
 
-**Đáp:** Với triển khai thông thường, nên dừng rollout theo chính sách và điều tra host đã lỗi trước khi mở rộng ảnh hưởng. Việc thử nghiệm có chủ đích cần môi trường và ngưỡng rủi ro được phê duyệt riêng.
+**A:** In normal deployments, halt rollout per policy and investigate the failed host before widening the blast radius. Deliberate fault testing requires a separate approved environment and risk budget.
 
-**Ghi nhớ:** Hậu kiểm chức năng sau cấu hình phải chứng minh **dịch vụ trả đúng hành vi mong đợi từ đúng điểm quan sát**, trong thời hạn được xác định và với tiêu chí thất bại rõ ràng. Kết hợp `service_facts`, `wait_for`, `uri`, `assert`, `register`, `until`, handlers, rollout theo batch và kế hoạch phục hồi sẽ giúp Ansible vận hành nhiều máy nhất quán hơn.
+**Key takeaway:** Post-configuration functional verification must prove that **the service delivers expected behavior from the right vantage points**, within defined timeouts and under explicit failure criteria. Combining `service_facts`, `wait_for`, `uri`, `assert`, `register`, `until`, handlers, batched rollouts, and recovery plans enables Ansible to operate multi-host fleets consistently.

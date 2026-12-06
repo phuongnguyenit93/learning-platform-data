@@ -1,24 +1,24 @@
-# JSON Patch: add, remove, replace, move, copy và test
+# JSON Patch: add, remove, replace, move, copy, and test
 
-## 1. JSON Patch trong thiết kế REST API
+## 1. JSON Patch in REST API design
 
-Một màn hình quản trị khóa học cho phép sửa học phí, chèn một nhãn, bỏ phần tóm tắt và đổi tên một thuộc tính metadata. Nếu client chỉ gửi một object JSON thông thường, server vẫn cần quy ước riêng để hiểu việc xóa thuộc tính, chèn phần tử hay đổi thứ tự mảng.
+A course management screen lets administrators edit tuition fees, insert a tag, remove the summary, and rename a metadata attribute. If a client only sends a plain JSON object, the server still needs custom conventions to interpret deleting attributes, inserting elements, or reordering arrays.
 
-JSON Patch mô tả thay đổi bằng một danh sách thao tác có thứ tự. Khi dùng qua HTTP, client gửi danh sách đó đến URI của resource bằng phương thức `PATCH`, với media type `application/json-patch+json`. JSON Patch là một định dạng nội dung cho PATCH; phương thức PATCH không bắt buộc mọi API phải dùng định dạng này. Xem [RFC 6902, phần 1–3](https://www.rfc-editor.org/rfc/rfc6902.html#section-3).
+JSON Patch describes changes as an ordered list of operations. Over HTTP, the client sends that list to the resource's URI using the `PATCH` method and media type `application/json-patch+json`. JSON Patch is a content format for PATCH; the PATCH method does not require every API to use this format. See [RFC 6902, Sections 1–3](https://www.rfc-editor.org/rfc/rfc6902.html#section-3).
 
-Trong module `INTEGRATION_API_REST`, bài học kết nối thao tác trên JSON với hợp đồng REST: URI xác định resource, phương thức HTTP xác định cách tương tác, còn patch document mô tả cách biến đổi biểu diễn JSON. Server vẫn chịu trách nhiệm xác thực, phân quyền, kiểm soát cập nhật đồng thời, kiểm tra nghiệp vụ và lưu dữ liệu.
+In the `INTEGRATION_API_REST` module, this lesson connects JSON operations with the REST contract: the URI identifies the resource, the HTTP method defines the interaction mode, and the patch document describes how to transform the JSON representation. The server remains responsible for authentication, authorization, concurrent update control, business validation, and persistence.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Sử dụng sáu thao tác `add`, `remove`, `replace`, `move`, `copy`, `test`.
-- Định vị dữ liệu bằng JSON Pointer, kể cả tên thuộc tính chứa `/` hoặc `~`.
-- Dự đoán kết quả của chuỗi thao tác trên object và array.
-- Thiết kế endpoint PATCH có tính nguyên tử, điều kiện phiên bản và lỗi rõ ràng.
-- Phân chia trách nhiệm khi triển khai bằng Java/Spring hoặc công nghệ tương đương.
+- Use the six operations `add`, `remove`, `replace`, `move`, `copy`, and `test`.
+- Address data with JSON Pointer, including property names containing `/` or `~`.
+- Predict the result of operation sequences on objects and arrays.
+- Design a PATCH endpoint with atomicity, version preconditions, and clear errors.
+- Partition responsibilities when implementing in Java/Spring or equivalent technologies.
 
-## 2. Cấu trúc của patch document
+## 2. Structure of a patch document
 
-Patch document là **một mảng JSON**. Mỗi phần tử là một object mô tả một thao tác:
+A patch document is **a JSON array**. Each element is an object describing one operation:
 
 ```json
 [
@@ -27,39 +27,39 @@ Patch document là **một mảng JSON**. Mỗi phần tử là một object mô
 ]
 ```
 
-Đọc thành: “Nếu trạng thái hiện tại là `DRAFT`, thay học phí bằng `950000`”. Đây chưa phải resource sau cập nhật.
+Read as: "If the current status is `DRAFT`, replace the fee with `950000`." This is not yet the post-update resource.
 
-| Field | Vai trò | Thao tác sử dụng |
+| Field | Role | Operations using it |
 | --- | --- | --- |
-| `op` | Tên thao tác, phân biệt chữ hoa và chữ thường | Cả sáu thao tác |
-| `path` | JSON Pointer đến vị trí đích | Cả sáu thao tác |
-| `value` | Giá trị JSON được thêm, thay hoặc so sánh | `add`, `replace`, `test` |
-| `from` | JSON Pointer đến vị trí nguồn | `move`, `copy` |
+| `op` | Operation name, case-sensitive | All six operations |
+| `path` | JSON Pointer to target location | All six operations |
+| `value` | JSON value to add, replace, or compare | `add`, `replace`, `test` |
+| `from` | JSON Pointer to source location | `move`, `copy` |
 
-`value` có thể là string, number, boolean, object, array hoặc `null`. Có `"value": null` khác với thiếu field `value`. Các tên như `Replace`, `delete` hay `increment` không phải thao tác JSON Patch chuẩn.
+`value` may be a string, number, boolean, object, array, or `null`. Having `"value": null` differs from omitting the `value` field. Names like `Replace`, `delete`, or `increment` are not standard JSON Patch operations.
 
-Thứ tự các phần tử trong mảng quyết định thứ tự thực hiện. Thứ tự các field bên trong một operation object không quyết định ý nghĩa. Field không được định nghĩa cho thao tác được bộ xử lý JSON Patch bỏ qua; không dùng field như `"mustBeOwner": true` để thay cho kiểm tra quyền trên server. Quy tắc cấu trúc nằm trong [RFC 6902, phần 3–4](https://www.rfc-editor.org/rfc/rfc6902.html#section-4).
+The order of elements in the array determines execution order. Field order inside an operation object does not determine meaning. Fields undefined for an operation are ignored by a JSON Patch processor; do not use fields like `"mustBeOwner": true` in place of server-side permission checks. Structural rules are in [RFC 6902, Sections 3–4](https://www.rfc-editor.org/rfc/rfc6902.html#section-4).
 
-Payload dưới đây chỉ là một object JSON, không phải JSON Patch:
+The payload below is merely a JSON object, not a JSON Patch:
 
 ```json
 {
-  "title": "REST API thực hành"
+  "title": "Practical REST API"
 }
 ```
 
-API cần một hợp đồng khác để diễn giải object này. Không gửi nó với `Content-Type: application/json-patch+json`.
+An API needs a different contract to interpret this object. Do not send it with `Content-Type: application/json-patch+json`.
 
-## 3. Định vị dữ liệu bằng JSON Pointer
+## 3. Addressing data with JSON Pointer
 
-### 3.1. Đường dẫn trỏ vào biểu diễn JSON
+### 3.1. Paths pointing into a JSON representation
 
-Giả sử resource đang có biểu diễn:
+Suppose a resource currently has the representation:
 
 ```json
 {
   "id": "rest-101",
-  "title": "REST API căn bản",
+  "title": "REST API Fundamentals",
   "fee": 1200000,
   "status": "DRAFT",
   "tags": ["java", "http"],
@@ -75,68 +75,68 @@ Giả sử resource đang có biểu diễn:
 }
 ```
 
-| Pointer | Vị trí được tham chiếu |
+| Pointer | Referenced location |
 | --- | --- |
-| `""` | Toàn bộ tài liệu, tức root |
-| `/title` | Thuộc tính `title` |
-| `/contact/email` | Thuộc tính `email` trong `contact` |
-| `/tags/0` | Phần tử đầu tiên của `tags` |
-| `/metadata/a~1b` | Thuộc tính có tên thực là `a/b` |
-| `/metadata/m~0n` | Thuộc tính có tên thực là `m~n` |
+| `""` | Entire document, i.e., root |
+| `/title` | The `title` property |
+| `/contact/email` | The `email` property inside `contact` |
+| `/tags/0` | First element of `tags` |
+| `/metadata/a~1b` | Property whose actual name is `a/b` |
+| `/metadata/m~0n` | Property whose actual name is `m~n` |
 
-Mỗi token được ngăn bằng `/`. Trong tên thuộc tính, mã hóa `~` thành `~0`, rồi `/` thành `~1`. Khi giải mã, xử lý `~1` trước `~0`. Ví dụ tên thực `x~1y` được biểu diễn bằng token `x~01y`. Quy tắc này được định nghĩa trong [RFC 6901, phần 3–5](https://www.rfc-editor.org/rfc/rfc6901.html#section-3).
+Each token is separated by `/`. Inside property names, encode `~` as `~0`, then `/` as `~1`. When decoding, process `~1` before `~0`. For example, the literal name `x~1y` is represented by the token `x~01y`. These rules are defined in [RFC 6901, Sections 3–5](https://www.rfc-editor.org/rfc/rfc6901.html#section-3).
 
-Pointer không phải đường dẫn filesystem, JSONPath hay tên property Java. `/contact/email` hợp lệ; `$.contact.email` không phải JSON Pointer. Trong patch document, dùng dạng chuỗi pointer, không dùng URI fragment `#/contact/email`.
+A Pointer is not a filesystem path, JSONPath, or Java property name. `/contact/email` is valid; `$.contact.email` is not a JSON Pointer. Inside patch documents, use the string pointer form, not the URI fragment `#/contact/email`.
 
-### 3.2. Những ranh giới cần phân biệt
+### 3.2. Boundaries to distinguish
 
-- Chuỗi rỗng `""` chọn root. Chuỗi `"/"` chọn thuộc tính có tên rỗng trong một object.
-- Chỉ số mảng bắt đầu từ `0`. Token `01` không phải chỉ số mảng hợp lệ.
-- Token số trong object vẫn là tên thuộc tính. `/metadata/0` có thể chọn key `"0"` nếu `metadata` là object.
-- Token cuối `-` trong đích thêm vào mảng biểu diễn vị trí sau phần tử cuối. `/tags/-` dùng được với `add`; không có phần tử hiện hữu tại đó cho `remove`, `replace` hoặc `test`.
-- Pointer không tự tìm phần tử theo ID. `/items/42` chọn index `42` nếu `items` là array, không tìm object có `id` bằng `42`.
+- The empty string `""` selects root. The string `"/"` selects a property with an empty-string name in an object.
+- Array indices start at `0`. Token `01` is not a valid array index.
+- Numeric tokens in an object remain property names. `/metadata/0` can select key `"0"` if `metadata` is an object.
+- The final token `-` in an array addition target denotes the position after the last element. `/tags/-` works with `add`; no existing element sits there for `remove`, `replace`, or `test`.
+- Pointer does not look up elements by ID. `/items/42` selects index `42` if `items` is an array; it does not find an object with `id` equal to `42`.
 
-Với collection thường xuyên thay đổi thứ tự, một API con như `/courses/rest-101/lessons/lesson-42` có thể phù hợp hơn việc buộc mọi client nhớ index trong mảng. Đây là lựa chọn thiết kế resource của ứng dụng.
+For collections whose order changes frequently, a sub-resource API such as `/courses/rest-101/lessons/lesson-42` can fit better than forcing clients to track array indices. That is an application resource design choice.
 
-## 4. Sáu thao tác và kết quả cụ thể
+## 4. Six operations and concrete outcomes
 
-Các ví dụ nhỏ dưới đây độc lập với nhau, trừ khi có nói rõ là một chuỗi liên tiếp.
+The small examples below are independent unless explicitly noted as a consecutive sequence.
 
-### 4.1. `add`: thêm thuộc tính hoặc chèn phần tử
+### 4.1. `add`: add a property or insert an element
 
-Bắt đầu từ:
+Starting from:
 
 ```json
 {
-  "title": "REST API căn bản",
+  "title": "REST API Fundamentals",
   "tags": ["java", "http"]
 }
 ```
 
-Áp dụng:
+Apply:
 
 ```json
 [
-  { "op": "add", "path": "/subtitle", "value": "Thiết kế hợp đồng HTTP" },
+  { "op": "add", "path": "/subtitle", "value": "Designing HTTP Contracts" },
   { "op": "add", "path": "/tags/1", "value": "rest" }
 ]
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
-  "title": "REST API căn bản",
-  "subtitle": "Thiết kế hợp đồng HTTP",
+  "title": "REST API Fundamentals",
+  "subtitle": "Designing HTTP Contracts",
   "tags": ["java", "rest", "http"]
 }
 ```
 
-Ở object, `add` tạo thuộc tính nếu chưa có, nhưng thay giá trị nếu thuộc tính đã có. Vì vậy `add /title` có thể đổi title hiện tại; nó không bảo đảm “chỉ tạo mới”.
+On an object, `add` creates the property if absent, but replaces the value if the property already exists. Thus `add /title` can change the current title; it does not guarantee "create only."
 
-Ở array, `add /tags/1` chèn trước phần tử đang có index `1`, làm các phần tử phía sau dịch sang phải. Với mảng có độ dài `n`, index thêm hợp lệ thuộc `0..n`; `n` có nghĩa nối cuối. Cách viết `/tags/-` cũng nối cuối.
+On an array, `add /tags/1` inserts before the element currently at index `1`, shifting trailing elements right. For an array of length `n`, valid insertion indices are `0..n`; `n` means append at the end. Writing `/tags/-` also appends at the end.
 
-Object hoặc array cha phải tồn tại. Nếu tài liệu là `{}`, thao tác `add /contact/email` thất bại vì chưa có `contact`. Có thể thêm cả object cha trước:
+The parent object or array must exist. If the document is `{}`, `add /contact/email` fails because `contact` does not exist yet. You can add the whole parent object first:
 
 ```json
 [
@@ -148,11 +148,11 @@ Object hoặc array cha phải tồn tại. Nếu tài liệu là `{}`, thao tá
 ]
 ```
 
-Nếu `contact` đã tồn tại, ví dụ trên thay cả giá trị `contact`; nó không tự hợp nhất các thuộc tính con. Hợp đồng client cần phân biệt tạo object với cập nhật một field của object đang có.
+If `contact` already exists, the example above replaces the entire `contact` value; it does not merge child properties. The client contract must distinguish creating an object from updating one field of an existing object.
 
-### 4.2. `remove`: xóa vị trí đang tồn tại
+### 4.2. `remove`: remove an existing location
 
-Bắt đầu từ:
+Starting from:
 
 ```json
 {
@@ -161,7 +161,7 @@ Bắt đầu từ:
 }
 ```
 
-Áp dụng:
+Apply:
 
 ```json
 [
@@ -170,7 +170,7 @@ Bắt đầu từ:
 ]
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -178,13 +178,13 @@ Kết quả:
 }
 ```
 
-`summary` đã bị xóa khỏi object, không còn tồn tại với giá trị `null`. Phần tử `http` dịch từ index `2` sang index `1`.
+`summary` has been removed from the object and no longer exists with value `null`. Element `http` shifts from index `2` to index `1`.
 
-Xóa một thuộc tính chưa có là lỗi. Không tự biến `remove` thành thao tác “xóa nếu có” rồi vẫn coi đó là ngữ nghĩa JSON Patch chuẩn. Client cần dựa vào snapshot đã đọc hoặc sử dụng một hợp đồng khác phù hợp với ý định cập nhật.
+Removing a nonexistent property is an error. Do not silently turn `remove` into "remove if present" while still calling it standard JSON Patch semantics. Clients should rely on the snapshot they read or use a different contract suited to the update intent.
 
-### 4.3. `replace`: thay giá trị đang tồn tại
+### 4.3. `replace`: replace an existing value
 
-Bắt đầu từ:
+Starting from:
 
 ```json
 {
@@ -193,7 +193,7 @@ Bắt đầu từ:
 }
 ```
 
-Áp dụng:
+Apply:
 
 ```json
 [
@@ -202,7 +202,7 @@ Bắt đầu từ:
 ]
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -211,9 +211,9 @@ Kết quả:
 }
 ```
 
-Đích của `replace` phải có sẵn. Thao tác này không tạo thuộc tính còn thiếu. Trên array, nó thay phần tử tại index thay vì chèn thêm, nên độ dài mảng không đổi.
+The target of `replace` must already exist. This operation does not create missing properties. On an array, it replaces the element at the index rather than inserting, so array length stays unchanged.
 
-Thay cả object có nghĩa thay toàn bộ giá trị tại vị trí đó:
+Replacing an entire object replaces the full value at that location:
 
 ```json
 [
@@ -225,11 +225,11 @@ Thay cả object có nghĩa thay toàn bộ giá trị tại vị trí đó:
 ]
 ```
 
-Nếu `contact` cũ còn có `phone`, field `phone` không tự được giữ lại. Muốn chỉ đổi email, dùng `/contact/email` khi field đó đang tồn tại.
+If the old `contact` also had `phone`, the `phone` field is not preserved automatically. To change only email, target `/contact/email` when that field already exists.
 
-### 4.4. `move`: lấy giá trị nguồn, xóa nguồn, rồi thêm vào đích
+### 4.4. `move`: take source value, remove source, then add at target
 
-Bắt đầu từ:
+Starting from:
 
 ```json
 {
@@ -239,7 +239,7 @@ Bắt đầu từ:
 }
 ```
 
-Áp dụng:
+Apply:
 
 ```json
 [
@@ -251,7 +251,7 @@ Bắt đầu từ:
 ]
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -261,9 +261,9 @@ Kết quả:
 }
 ```
 
-`from` phải tồn tại. Đích dùng quy tắc thêm của `add`, nên có thể tạo key mới hoặc ghi đè key object đã có. Không dùng `value` để chỉ định nội dung chuyển; giá trị được lấy từ nguồn.
+`from` must exist. The target uses `add` rules, so it can create a new key or overwrite an existing object key. Do not use `value` to specify moved content; the value comes from the source.
 
-Điểm dễ sai nhất là chuyển trong cùng một mảng. Giả sử có:
+The easiest pitfall is moving within the same array. Suppose we have:
 
 ```json
 {
@@ -271,7 +271,7 @@ Kết quả:
 }
 ```
 
-Áp dụng:
+Apply:
 
 ```json
 [
@@ -279,13 +279,13 @@ Kết quả:
 ]
 ```
 
-Sau khi lấy `B` và xóa nguồn, mảng tạm là `["A", "C", "D"]`. Chèn `B` vào index `3` của mảng tạm, kết quả là `["A", "C", "D", "B"]`. Không tính đích như thể nguồn vẫn còn trong mảng.
+After taking `B` and removing the source, the intermediate array is `["A", "C", "D"]`. Inserting `B` at index `3` of the intermediate array yields `["A", "C", "D", "B"]`. Do not calculate the target index as if the source were still in the array.
 
-Không được chuyển một node vào node con của chính nó. Chuyển `/contact` đến `/contact/backup` là lỗi. Khi kiểm tra quy tắc này, so sánh các token pointer; `/a` và `/ab` là hai key khác nhau.
+You cannot move a node into one of its own descendants. Moving `/contact` to `/contact/backup` is an error. When checking this rule, compare pointer tokens; `/a` and `/ab` are two different keys.
 
-### 4.5. `copy`: thêm một bản sao giá trị nguồn vào đích
+### 4.5. `copy`: add a copy of source value at target
 
-Bắt đầu từ:
+Starting from:
 
 ```json
 {
@@ -295,7 +295,7 @@ Bắt đầu từ:
 }
 ```
 
-Áp dụng:
+Apply:
 
 ```json
 [
@@ -308,7 +308,7 @@ Bắt đầu từ:
 ]
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -321,13 +321,13 @@ Kết quả:
 }
 ```
 
-Nguồn vẫn tồn tại. Sửa bản sao không làm thay đổi nguồn như hai biến Java cùng tham chiếu một mutable object. Nếu tự triển khai trên cây JSON có thể thay đổi, phải tránh dùng chung node khiến thao tác sau vô tình sửa cả hai nơi.
+The source remains intact. Editing the copy does not mutate the source like two Java variables referencing the same mutable object. If implementing manually on a mutable JSON tree, avoid sharing nodes so later operations do not accidentally edit both places.
 
-Nguồn phải tồn tại và đích dùng quy tắc thêm của `add`. Vì vậy `copy` vào array chèn thêm phần tử; `copy` vào key object đã có thay giá trị tại key đó. Đường dẫn nguồn cũng cần được phân quyền đọc.
+The source must exist and the target uses `add` rules. Therefore `copy` into an array inserts an element; `copy` to an existing object key replaces the value at that key. The source path must also pass read authorization.
 
-### 4.6. `test`: kiểm tra giá trị tại thời điểm thao tác được thực hiện
+### 4.6. `test`: check value at the moment the operation executes
 
-Bắt đầu từ:
+Starting from:
 
 ```json
 {
@@ -336,7 +336,7 @@ Bắt đầu từ:
 }
 ```
 
-Áp dụng:
+Apply:
 
 ```json
 [
@@ -345,26 +345,26 @@ Bắt đầu từ:
 ]
 ```
 
-`test` không thay đổi dữ liệu. Nó thành công thì thao tác sau mới tiếp tục. Nếu trạng thái là `PUBLISHED`, patch thất bại. Đích không tồn tại cũng không được coi là khớp giá trị `null`.
+`test` does not alter data. Only if it succeeds do later operations proceed. If status is `PUBLISHED`, the patch fails. A missing target also does not count as matching `null`.
 
-So sánh là so sánh giá trị JSON, không phải so sánh chuỗi JSON đã serialize:
+Comparison compares JSON values, not serialized JSON strings:
 
-| Hai giá trị đem so sánh | Kết quả |
+| Two values compared | Outcome |
 | --- | --- |
-| `950000` và `"950000"` | Khác kiểu, không bằng nhau |
-| `1` và `1.0` | Bằng nhau về giá trị số |
-| `null` và `null` | Bằng nhau |
-| `false` và `0` | Khác kiểu, không bằng nhau |
-| `["java", "rest"]` và `["rest", "java"]` | Không bằng nhau vì thứ tự array khác |
-| `{"a":1,"b":2}` và `{"b":2,"a":1}` | Bằng nhau dù thứ tự key object khác |
+| `950000` and `"950000"` | Different types, not equal |
+| `1` and `1.0` | Equal as numeric values |
+| `null` and `null` | Equal |
+| `false` and `0` | Different types, not equal |
+| `["java", "rest"]` and `["rest", "java"]` | Not equal because array order differs |
+| `{"a":1,"b":2}` and `{"b":2,"a":1}` | Equal despite different object key order |
 
-Với chuỗi, không tự đổi chữ hoa/thường hay chuẩn hóa Unicode để coi là bằng nhau. Với số tiền, ứng dụng vẫn phải quy định đơn vị, miền giá trị và cách biểu diễn số; `test` không thay thế quy tắc tài chính của miền nghiệp vụ.
+For strings, do not automatically fold case or normalize Unicode to treat them as equal. For monetary amounts, the application still must specify currency units, valid ranges, and numeric representation; `test` does not replace domain financial rules.
 
-## 5. Thứ tự thực hiện quyết định ý nghĩa
+## 5. Execution order determines meaning
 
-Mỗi thao tác nhận tài liệu kết quả của thao tác trước. Server không được gom các thao tác cùng tên rồi đổi thứ tự để tối ưu.
+Each operation receives the document produced by the preceding operation. The server must not group operations of the same kind and reorder them to optimize.
 
-Ví dụ ban đầu:
+Initial example:
 
 ```json
 {
@@ -372,7 +372,7 @@ Ví dụ ban đầu:
 }
 ```
 
-Patch sau xóa `java`, rồi xóa `spring`:
+The following patch removes `java`, then removes `spring`:
 
 ```json
 [
@@ -381,11 +381,11 @@ Patch sau xóa `java`, rồi xóa `spring`:
 ]
 ```
 
-Sau lần xóa đầu, mảng là `["rest", "spring", "http"]`. Lần xóa sau tác động vào `spring` tại index `1`. Kết quả cuối là `["rest", "http"]`.
+After the first removal, the array is `["rest", "spring", "http"]`. The second removal acts on `spring` at index `1`. The final result is `["rest", "http"]`.
 
-Nếu ý định là xóa các phần tử có index ban đầu `0` và `1`, có thể xóa theo thứ tự giảm dần: index `1`, rồi index `0`. Cách này chỉ đúng khi các thao tác được sinh từ cùng một snapshot và không có thao tác khác làm thay đổi index xen giữa.
+If the intent is to remove elements originally at indices `0` and `1`, they can be removed in descending order: index `1`, then index `0`. This holds only when operations are generated from the same snapshot with no intervening index-shifting operations.
 
-`test` cũng quan sát trạng thái tại vị trí của nó trong chuỗi:
+`test` also observes state at its position in the sequence:
 
 ```json
 [
@@ -394,11 +394,11 @@ Nếu ý định là xóa các phần tử có index ban đầu `0` và `1`, có
 ]
 ```
 
-Đoạn trên xác nhận kết quả vừa thay, không xác nhận học phí ban đầu là bao nhiêu. Muốn bảo vệ giả định về học phí cũ, đặt `test` tương ứng trước `replace`.
+The snippet above verifies the newly replaced result, not what the initial fee was. To guard an assumption about the old fee, place the corresponding `test` before `replace`.
 
-## 6. Ví dụ hoàn chỉnh trên resource khóa học
+## 6. Complete example on the course resource
 
-Dùng resource ban đầu ở phần 3. Client thực hiện sáu thao tác trong một lần tương tác:
+Use the initial resource from Section 3. The client performs six operations in a single interaction:
 
 ```http
 PATCH /courses/rest-101 HTTP/1.1
@@ -422,12 +422,12 @@ If-Match: "course-rest-101-r7"
 ]
 ```
 
-Giả sử người gọi đủ quyền, phiên bản khớp và dữ liệu hợp lệ, biểu diễn sau cập nhật là:
+Assuming the caller is authorized, the version matches, and the data is valid, the post-update representation is:
 
 ```json
 {
   "id": "rest-101",
-  "title": "REST API căn bản",
+  "title": "REST API Fundamentals",
   "fee": 950000,
   "status": "DRAFT",
   "tags": ["java", "rest", "http"],
@@ -445,20 +445,20 @@ Giả sử người gọi đủ quyền, phiên bản khớp và dữ liệu h�
 }
 ```
 
-Có thể trả `200 OK` kèm biểu diễn mới và ETag mới. Nếu hợp đồng không trả body, có thể dùng:
+The server may return `200 OK` with the new representation and new ETag. If the contract returns no body, it can use:
 
 ```http
 HTTP/1.1 204 No Content
 ETag: "course-rest-101-r8"
 ```
 
-Response `204` không chứa body JSON. ETag trong ví dụ do server phát hành; client giữ nguyên dấu ngoặc kép khi gửi lại trong `If-Match`.
+The `204` response contains no JSON body. The ETag in the example is server-issued; clients preserve quotation marks verbatim when resending it in `If-Match`.
 
-## 7. Tính nguyên tử, cập nhật đồng thời và retry
+## 7. Atomicity, concurrent updates, and retries
 
-### 7.1. Không lưu thành công một phần
+### 7.1. Never persist partial success
 
-Giả sử tài liệu có `fee = 1200000`. Patch sau thất bại ở thao tác thứ hai:
+Suppose the document has `fee = 1200000`. The following patch fails on the second operation:
 
 ```json
 [
@@ -467,51 +467,51 @@ Giả sử tài liệu có `fee = 1200000`. Patch sau thất bại ở thao tác
 ]
 ```
 
-Dữ liệu lưu trữ phải vẫn giữ học phí `1200000`. Trả lỗi nhưng để học phí thành `950000` là vi phạm tính nguyên tử của HTTP PATCH. Yêu cầu áp dụng toàn bộ hoặc không áp dụng thay đổi nào được nêu trong [RFC 5789, phần 2](https://www.rfc-editor.org/rfc/rfc5789.html#section-2).
+Persisted data must still keep fee `1200000`. Returning an error while leaving fee at `950000` violates the atomicity of HTTP PATCH. The requirement to apply all changes or none is stated in [RFC 5789, Section 2](https://www.rfc-editor.org/rfc/rfc5789.html#section-2).
 
-Một cách triển khai là áp dụng patch lên bản sao cây JSON trong bộ nhớ, kiểm tra kết quả rồi mới ghi trong transaction. Nếu phải thay nhiều bảng liên quan, transaction phải bao trùm toàn bộ thay đổi đó. Không phát email hay gọi hệ thống ngoài sau từng operation; với tác động ngoài database, có thể ghi sự kiện outbox cùng transaction để xử lý sau commit.
+One implementation approach is to apply the patch to an in-memory copy of the JSON tree, validate the result, and only then write inside a transaction. If multiple related tables must change, the transaction must span all of those changes. Do not send emails or call external systems after each individual operation; for side effects outside the database, write outbox events in the same transaction for post-commit processing.
 
-Thư viện JSON Patch giúp biến đổi JSON. Nó không tự bảo đảm transaction cho database của ứng dụng.
+A JSON Patch library transforms JSON. It does not automatically provide database transactions for the application.
 
-### 7.2. `test` và `If-Match` bảo vệ hai loại điều kiện
+### 7.2. `test` and `If-Match` protect two kinds of conditions
 
-`test /status = DRAFT` diễn đạt điều kiện về một giá trị trong tài liệu. Nếu người khác chỉ sửa `title`, điều kiện này vẫn có thể đúng dù phiên bản resource đã thay đổi.
+`test /status = DRAFT` expresses a condition on one value inside the document. If someone else only edits `title`, this condition can still pass even though the resource version changed.
 
-`If-Match` kiểm tra validator của biểu diễn. Khi điều kiện không khớp, server thông thường trả `412 Precondition Failed` và không thực hiện thay đổi. `If-Match` dùng phép so sánh mạnh; một weak ETag dạng `W/"..."` không khớp theo phép so sánh này. Xem [RFC 9110, phần 13.1.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1).
+`If-Match` checks the representation's validator. When it does not match, the server normally returns `412 Precondition Failed` and performs no changes. `If-Match` uses strong comparison; a weak ETag like `W/"..."` does not match under this comparison. See [RFC 9110, Section 13.1.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1).
 
-Luồng thường dùng:
+Typical flow:
 
-1. Client GET resource và nhận ETag, ví dụ `"course-rest-101-r7"`.
-2. Client tạo patch từ dữ liệu đã đọc và gửi cùng `If-Match` tương ứng.
-3. Server xác thực quyền, kiểm tra điều kiện và áp dụng patch trên đúng snapshot.
-4. Server lưu với khóa hoặc điều kiện phiên bản để ngăn request khác chen giữa bước đọc và ghi.
-5. Server trả kết quả cùng ETag mới.
+1. Client GETs the resource and receives an ETag, e.g., `"course-rest-101-r7"`.
+2. Client builds a patch from the read data and sends it with the matching `If-Match`.
+3. Server verifies permissions, checks preconditions, and applies the patch against the exact snapshot.
+4. Server saves with a lock or version condition to prevent another request from interleaving between read and write.
+5. Server returns the result with a new ETag.
 
-Kiểm tra ETag ở controller rồi ghi đè database vô điều kiện vẫn có race condition. Cần cơ chế ở tầng lưu trữ, ví dụ optimistic locking bằng version hoặc câu lệnh `UPDATE ... WHERE revision = :expectedRevision`. Khi không cập nhật được dòng nào do xung đột phiên bản, toàn bộ lần cập nhật phải thất bại.
+Checking the ETag in the controller and blindly overwriting the database afterward still has a race condition. A storage-layer mechanism is needed, such as version-based optimistic locking or `UPDATE ... WHERE revision = :expectedRevision`. When zero rows are updated due to a version conflict, the entire update must fail.
 
-Không chỉ dựa vào annotation transaction để suy ra rằng mọi request đồng thời được tuần tự hóa. Cần hiểu isolation level, khóa và cơ chế kiểm tra phiên bản thực tế.
+Do not infer from a transaction annotation alone that all concurrent requests are serialized. Understand the actual isolation level, locks, and version-checking mechanism.
 
-### 7.3. PATCH không mặc nhiên idempotent
+### 7.3. PATCH is not inherently idempotent
 
-Xét cùng một request được gửi hai lần:
+Consider the same request sent twice:
 
-| Thao tác | Rủi ro khi thực hiện lại trên trạng thái đã thay đổi |
+| Operation | Risk when re-executed on modified state |
 | --- | --- |
-| `add /tags/- = "rest"` | Nhãn được nối thêm lần nữa |
-| `add /tags/0 = "rest"` | Thêm phần tử và tiếp tục dịch index |
-| `remove /tags/0` | Lần sau có thể xóa một phần tử khác |
-| `move /steps/0` đến `/steps/2` | Thứ tự tiếp tục bị thay đổi |
-| `replace /fee = 950000` | Riêng phép gán này giữ cùng giá trị nếu đích vẫn tồn tại |
+| `add /tags/- = "rest"` | Tag gets appended again |
+| `add /tags/0 = "rest"` | Inserts element and shifts indices again |
+| `remove /tags/0` | Second call may delete a different element |
+| `move /steps/0` to `/steps/2` | Order continues changing |
+| `replace /fee = 950000` | This assignment alone keeps the same value if target still exists |
 
-Không kết luận toàn endpoint idempotent chỉ vì patch hiện tại có một phép `replace`. Còn phải xét chuỗi thao tác, cập nhật đồng thời và tác động nghiệp vụ.
+Do not conclude an entire endpoint is idempotent just because the current patch happens to contain one `replace`. Consider the full operation sequence, concurrent updates, and business effects.
 
-Khi request dùng ETag cũ đã thành công một lần, lần gửi lại thường thất bại điều kiện phiên bản. Điều này ngăn áp dụng lặp trên phiên bản mới nhưng không tự cho client biết request trước đã commit hay chưa. Nếu bị timeout, client nên đọc lại và đối chiếu trạng thái. Cơ chế idempotency key chỉ có ý nghĩa khi API thật sự định nghĩa cách lưu và phát lại kết quả.
+When a request using an old ETag succeeded once, resending it typically fails the version precondition. That prevents duplicate application against the newer version, but does not by itself tell the client whether the prior request committed. On timeout, the client should re-read and reconcile state. An idempotency key mechanism is meaningful only when the API genuinely defines how results are stored and replayed.
 
-## 8. Hợp đồng HTTP và lỗi có thể xử lý được
+## 8. HTTP contract and actionable errors
 
-### 8.1. Công bố định dạng và phạm vi hỗ trợ
+### 8.1. Advertising formats and supported scope
 
-Server có thể công bố:
+The server can advertise:
 
 ```http
 HTTP/1.1 204 No Content
@@ -519,38 +519,38 @@ Allow: GET, PATCH, OPTIONS
 Accept-Patch: application/json-patch+json
 ```
 
-`Allow` nói về phương thức; `Accept-Patch` nói về các định dạng patch được hỗ trợ. Cơ chế `Accept-Patch` được mô tả trong [RFC 5789, phần 3.1](https://www.rfc-editor.org/rfc/rfc5789.html#section-3.1).
+`Allow` describes methods; `Accept-Patch` describes supported patch formats. The `Accept-Patch` mechanism is described in [RFC 5789, Section 3.1](https://www.rfc-editor.org/rfc/rfc5789.html#section-3.1).
 
-Hợp đồng endpoint cũng cần nói rõ:
+The endpoint contract should also state clearly:
 
-- Resource phải tồn tại hay có hỗ trợ tạo mới. Ví dụ trong bài chỉ cập nhật khóa học đã tồn tại.
-- Những đường dẫn và thao tác nào người gọi được phép sử dụng.
-- Có yêu cầu `If-Match` hay không; giới hạn kích thước body và số operation.
-- Thuộc tính nào có thể vắng mặt, nhận `null`, hoặc bắt buộc giữ lại.
-- Trả `200` kèm resource hay `204` không body khi thành công.
+- Whether the resource must exist or creation is supported. This lesson's example only updates existing courses.
+- Which paths and operations callers are permitted to use.
+- Whether `If-Match` is required; limits on body size and operation count.
+- Which properties may be absent, accept `null`, or must be retained.
+- Whether `200` with resource or `204` without body is returned on success.
 
-### 8.2. Một bảng ánh xạ lỗi cho API minh họa
+### 8.2. An error mapping table for the illustrative API
 
-Bảng sau là hợp đồng thiết kế cho ví dụ; các thư viện và API khác có thể chọn cách ánh xạ khác cho lỗi áp dụng patch:
+The table below is the design contract for the example; other libraries and APIs may choose different mappings for patch application errors:
 
-| Tình huống | HTTP status của API ví dụ |
+| Scenario | Example API HTTP status |
 | --- | --- |
-| JSON hỏng, body không phải mảng, thiếu field bắt buộc, `op` không hợp lệ hoặc pointer sai cú pháp | `400 Bad Request` |
-| Chưa có thông tin xác thực hợp lệ | `401 Unauthorized` |
-| Đã xác thực nhưng không được sửa resource hoặc đường dẫn | `403 Forbidden` |
-| Không tìm thấy resource khóa học theo URI | `404 Not Found` |
-| `test` không khớp, nguồn không có hoặc đích bắt buộc tồn tại nhưng không có | `409 Conflict` |
-| `If-Match` được đánh giá không khớp | `412 Precondition Failed` |
-| Body vượt giới hạn đã công bố | `413 Content Too Large` |
-| Định dạng patch không được endpoint hỗ trợ | `415 Unsupported Media Type` |
-| Kết quả patch vi phạm schema hoặc nghiệp vụ, ví dụ học phí âm | `422 Unprocessable Content` |
-| Endpoint yêu cầu điều kiện nhưng request thiếu `If-Match` | `428 Precondition Required` |
+| Malformed JSON, body not an array, missing required fields, invalid `op`, or invalid pointer syntax | `400 Bad Request` |
+| Lacks valid authentication credentials | `401 Unauthorized` |
+| Authenticated but forbidden to edit resource or path | `403 Forbidden` |
+| Course resource not found for URI | `404 Not Found` |
+| `test` mismatch, source absent, or required target missing | `409 Conflict` |
+| `If-Match` evaluated and mismatched | `412 Precondition Failed` |
+| Body exceeds published limit | `413 Content Too Large` |
+| Patch format not supported by endpoint | `415 Unsupported Media Type` |
+| Patch result violates schema or business rules, e.g., negative fee | `422 Unprocessable Content` |
+| Endpoint requires precondition and request omitted `If-Match` | `428 Precondition Required` |
 
-`428` thể hiện server yêu cầu request có điều kiện, theo [RFC 6585, phần 3](https://www.rfc-editor.org/rfc/rfc6585.html#section-3). Chính sách bắt buộc `If-Match` là lựa chọn của endpoint trong bài.
+`428` indicates the server requires conditional requests, per [RFC 6585, Section 3](https://www.rfc-editor.org/rfc/rfc6585.html#section-3). Requiring `If-Match` is the choice of this lesson's endpoint.
 
-`test` thất bại trong body không tự động đồng nghĩa với `412`. Mã `412` gắn với điều kiện trong header HTTP; lỗi điều kiện trong patch có thể được API quy định là `409` như ở đây. Việc chọn `409` hay `422` cho các lỗi áp dụng patch cần được mô tả nhất quán.
+A `test` failure in the body does not automatically equate to `412`. Code `412` is tied to preconditions in HTTP headers; condition failures inside the patch may be defined as `409` as done here. Choosing `409` vs. `422` for patch application errors must be documented consistently.
 
-Ví dụ body lỗi do ứng dụng định nghĩa:
+Example of an application-defined error body:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -558,19 +558,19 @@ Content-Type: application/json
 
 {
   "code": "JSON_PATCH_TEST_FAILED",
-  "message": "Điều kiện cập nhật không còn đúng.",
+  "message": "Update precondition is no longer satisfied.",
   "operationIndex": 0,
   "path": "/status"
 }
 ```
 
-`operationIndex` trong hợp đồng này bắt đầu từ `0`. Chỉ trả thông tin mà người gọi được quyền biết; không đính kèm giá trị hiện tại của trường nhạy cảm. Body lỗi trên là schema riêng của API, không phải một phần bắt buộc của JSON Patch.
+`operationIndex` in this contract is `0`-based. Return only information the caller is authorized to know; do not embed current values of sensitive fields. The error body above is the API's custom schema, not a required part of JSON Patch.
 
-## 9. Phân chia triển khai trong Java/Spring
+## 9. Implementation separation in Java/Spring
 
-### 9.1. Controller nhận đúng media type
+### 9.1. Controller accepting the right media type
 
-Đây là minh họa kiến trúc Spring MVC dùng Jackson 2. Các kiểu `CoursePatchService` và `PatchResult` thuộc ứng dụng; đoạn code không phải ứng dụng độc lập chạy ngay. Dự án dùng thế hệ Jackson khác cần adapter và kiểu JSON tree tương ứng.
+This is a Spring MVC architectural illustration using Jackson 2. Types `CoursePatchService` and `PatchResult` belong to the application; the snippet is not a standalone runnable app. Projects using another Jackson generation need the corresponding adapter and JSON tree types.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -614,120 +614,120 @@ public class CoursePatchController {
 }
 ```
 
-Ví dụ giả định Spring Security đã buộc xác thực trước khi gọi controller. Service xử lý thiếu `If-Match` thành lỗi `428` theo hợp đồng; `required = false` tránh để lỗi thiếu header mặc định quyết định thay chính sách ứng dụng. `etagHeaderValue()` trả giá trị header hoàn chỉnh, gồm dấu ngoặc kép.
+The example assumes Spring Security already enforces authentication before invoking the controller. The service turns a missing `If-Match` into `428` per contract; `required = false` keeps the framework's default missing-header error from overriding application policy. `etagHeaderValue()` returns the full header value, including quotation marks.
 
-`@PatchMapping` chọn HTTP PATCH; `consumes` chọn media type đầu vào. Annotation này không tự áp dụng sáu thao tác lên entity. Tham khảo [tài liệu Spring về PatchMapping](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/bind/annotation/PatchMapping.html).
+`@PatchMapping` selects HTTP PATCH; `consumes` selects the input media type. This annotation does not automatically apply the six operations to an entity. See [Spring documentation on PatchMapping](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/bind/annotation/PatchMapping.html).
 
-### 9.2. Service quản lý snapshot, patch và commit
+### 9.2. Service managing snapshot, patch, and commit
 
-Mã giả dưới đây thể hiện trách nhiệm, không phải API có sẵn của Spring hay một thư viện cụ thể:
+The pseudocode below illustrates responsibilities, not built-in APIs of Spring or any specific library:
 
 ```text
 apply(courseId, ifMatch, patchDocument, actor):
-    xác minh quyền truy cập khóa học của actor
-    yêu cầu và phân tích If-Match theo cú pháp HTTP
-    kiểm tra body là patch document hợp lệ và trong giới hạn
+    verify actor has access to the course
+    require and parse If-Match per HTTP syntax
+    validate body is a valid patch document within bounds
 
-    bắt đầu transaction
-        đọc khóa học và revision hiện tại
-        xác minh If-Match trên biểu diễn tương ứng
-        dựng JSON projection dành cho hợp đồng PATCH
-        tạo bản sao làm việc
+    begin transaction
+        load course and current revision
+        verify If-Match against the corresponding representation
+        build JSON projection for the PATCH contract
+        create working copy
 
-        với từng operation theo thứ tự:
-            kiểm tra quyền trên các pointer liên quan
-            áp dụng operation bằng bộ xử lý JSON Patch
-            nếu thất bại: dừng và hủy toàn bộ cập nhật
+        for each operation in order:
+            check permissions on involved pointers
+            apply operation via JSON Patch processor
+            if failed: stop and abort entire update
 
-        kiểm tra schema và nghiệp vụ của kết quả cuối
-        kiểm tra thay đổi thực tế nằm trong phạm vi được phép
-        ánh xạ rõ từng field được sửa vào mô hình nghiệp vụ
-        ghi có điều kiện revision vẫn bằng revision đã đọc
-        nếu xung đột phiên bản: hủy transaction
-        dựng representation và ETag của revision mới
+        validate schema and business rules of final result
+        verify actual changes stay within permitted scope
+        explicitly map modified fields into domain model
+        save conditionally where revision still equals read revision
+        if version conflict: abort transaction
+        build representation and ETag for new revision
     commit transaction
 
-    trả kết quả sau khi commit thành công
+    return result after commit succeeds
 ```
 
-Nếu lỗi chỉ xuất hiện khi flush hoặc commit, response không được coi là thành công trước khi xử lý lỗi đó. Cần giữ đúng ranh giới transaction giữa service và controller.
+If an error occurs only at flush or commit time, the response must not be treated as successful before handling that error. Keep proper transaction boundaries between service and controller.
 
-JSON projection phải ổn định và được mô tả trong hợp đồng. Không serialize toàn bộ JPA entity có quan hệ lazy, field nội bộ hoặc dữ liệu nhạy cảm rồi cho client patch tùy ý. Nếu representation dùng cho PATCH khác representation GET, API phải giải thích client lấy cấu trúc và validator tương ứng từ đâu.
+The JSON projection must be stable and documented in the contract. Do not serialize an entire JPA entity with lazy relationships, internal fields, or sensitive data and let clients patch arbitrarily. If the representation used for PATCH differs from GET's representation, the API must explain where clients obtain the corresponding structure and validator.
 
-### 9.3. Tích hợp bộ xử lý JSON Patch
+### 9.3. Integrating a JSON Patch processor
 
-Có thể dùng thư viện triển khai RFC 6902 thay vì tự viết toàn bộ engine. Adapter của ứng dụng cần làm rõ:
+Use an RFC 6902 implementation library instead of writing the entire engine yourself. The application adapter should clarify:
 
-- Engine trả cây JSON mới hay sửa trực tiếp cây đầu vào.
-- Cách phân biệt lỗi cấu trúc, pointer không tồn tại và `test` thất bại.
-- So sánh số của `test` có đúng ngữ nghĩa JSON Patch hay phụ thuộc kiểu số trong JSON tree.
-- Cách xử lý `copy` object/array, escape pointer và `move` trong cùng mảng.
-- Giới hạn tài nguyên và mức tương thích với Java/Jackson của dự án.
+- Whether the engine returns a new JSON tree or mutates the input tree in place.
+- How structural errors, missing pointers, and `test` failures are distinguished.
+- Whether numeric comparison in `test` follows JSON Patch semantics or depends on Java JSON tree number types.
+- How object/array `copy`, pointer escaping, and same-array `move` are handled.
+- Resource limits and compatibility with the project's Java/Jackson versions.
 
-Không bind patch thẳng vào entity để thay cho bộ xử lý JSON Patch. `@Valid` trên danh sách operation cũng không tự kiểm tra rằng resource cuối cùng vẫn hợp lệ.
+Do not bind the patch straight into an entity as a substitute for a JSON Patch processor. Nor does `@Valid` on the operation list verify that the final resulting resource remains valid.
 
-## 10. Phân quyền theo tác động thực tế
+## 10. Authorizing by actual effect
 
-Quyền cập nhật khóa học không đồng nghĩa quyền thay mọi field trong JSON. Giảng viên có thể sửa `title`, `fee`, `tags`, `summary`, `contact` và một số metadata, nhưng không được sửa `id`, chủ sở hữu hoặc doanh thu đã đối soát.
+Permission to update a course does not mean permission to change every field in JSON. An instructor may edit `title`, `fee`, `tags`, `summary`, `contact`, and some metadata, but not `id`, owner, or reconciled revenue.
 
-| Thao tác | Quyền cần xét |
+| Operation | Permissions to check |
 | --- | --- |
-| `add`, `replace`, `remove` | Tác động ghi/xóa tại đích và các field con bị thay thế |
-| `copy` | Quyền đọc nguồn và quyền ghi đích |
-| `move` | Quyền đọc/xóa nguồn và quyền ghi đích |
-| `test` | Quyền quan sát giá trị tại đích, tránh dò dữ liệu qua kết quả đúng/sai |
+| `add`, `replace`, `remove` | Write/delete effect at target and any replaced subfields |
+| `copy` | Read permission on source and write permission on target |
+| `move` | Read/delete permission on source and write permission on target |
+| `test` | Permission to observe value at target, preventing data probing via true/false outcomes |
 
-Những trường hợp cần xử lý rõ:
+Cases requiring explicit handling:
 
-1. **Thay object cha:** chặn `/metadata/protectedFlag` nhưng cho thay toàn bộ `/metadata` có thể tạo đường vòng. Phải kiểm tra các field con bị ảnh hưởng.
-2. **Thay root:** `add` hoặc `replace` tại `path: ""` có thể thay cả tài liệu. Endpoint có thể cấm vì chính sách quyền; pointer rỗng vẫn hợp lệ về cú pháp.
-3. **Đọc nguồn nhạy cảm:** `copy /internalSecret` đến `/publicNote` có thể làm lộ dữ liệu nếu chỉ kiểm tra đích.
-4. **So sánh chuỗi thô:** `startsWith("/contact")` có thể nhầm `/contactSecret` với con của `/contact`. Cần phân tích pointer thành token.
-5. **Thay index:** chuỗi thao tác trên mảng thay đổi đối tượng tại một index. Nếu quyền gắn với từng phần tử, kiểm tra trên trạng thái làm việc tại thời điểm thực hiện thao tác.
+1. **Replacing parent object:** blocking `/metadata/protectedFlag` while allowing replacement of all `/metadata` creates a bypass. Affected child fields must be checked.
+2. **Replacing root:** `add` or `replace` at `path: ""` can replace the entire document. An endpoint may forbid this via authorization policy; an empty pointer remains syntactically valid.
+3. **Reading sensitive source:** `copy /internalSecret` to `/publicNote` can leak data if only the target is checked.
+4. **Raw string prefix check:** `startsWith("/contact")` can confuse `/contactSecret` with a child of `/contact`. Parse pointers into tokens.
+5. **Shifting indices:** a sequence of array operations changes which item sits at a given index. If permissions attach to individual items, check against the working state at operation execution time.
 
-Ngoài giới hạn request body, nên giới hạn số operation, độ sâu cây JSON và kích thước kết quả. Nhiều thao tác `copy` có thể tạo dữ liệu lớn hơn đáng kể so với body đầu vào. Giới hạn cụ thể phải dựa vào nhu cầu và được công bố cho client.
+Beyond request body size, cap operation count, JSON tree depth, and output size. Multiple `copy` operations can amplify data far beyond the input body size. Concrete limits must match needs and be published to clients.
 
-Với `remove`, dữ liệu vắng mặt sau patch phải được chuyển thành thay đổi có ý nghĩa khi lưu. DTO coi “thiếu field” và “field bằng null” là cùng một trạng thái có thể làm mất ý định của client. Hợp đồng cần xác định trường nào được xóa, trường nào chỉ cho gán `null`; mapper phải bảo toàn khác biệt cần thiết đó.
+With `remove`, absent data after patching must map to a meaningful persistence change. A DTO treating "field missing" and "field equals null" as the same state can lose the client's intent. The contract must specify which fields can be removed versus set to `null`; mappers must preserve that required distinction.
 
-## 11. Các tình huống cần kiểm thử khi triển khai endpoint
+## 11. Scenarios to test when implementing the endpoint
 
-Đây là các tình huống dành cho người xây dựng API; kết quả thực tế cần được kiểm tra trên engine và tầng lưu trữ mà dự án lựa chọn.
+These scenarios are for API builders; actual results must be verified against the engine and storage layer your project selects.
 
-| Nhóm | Dữ liệu hoặc thao tác | Điều cần chứng minh |
+| Group | Data or operation | What to prove |
 | --- | --- | --- |
-| Object | `add` vào key mới và key đã có | Tạo mới hoặc thay giá trị đúng hợp đồng |
-| Array | `add` tại `0`, `n`, `-`, `n+1` | Chèn đúng; vượt giới hạn bị từ chối |
-| Điều kiện tồn tại | `replace` hoặc `remove` field thiếu | Không âm thầm tạo mới hoặc bỏ qua |
-| Null | `test` field bằng `null`; `test` field vắng mặt | Hai tình huống được phân biệt |
-| Escape | Key `a/b`, `m~n`, `x~1y` | Định vị đúng field thực |
-| Move | Chuyển trong cùng array; chuyển cha vào con | Index đúng; thao tác không hợp lệ bị chặn |
-| Copy | Copy object rồi sửa bản sao | Nguồn không bị sửa theo |
-| Test | Số với string, object đổi thứ tự key, array đổi thứ tự | So sánh theo giá trị và kiểu JSON |
-| Thứ tự | Hai lần xóa liên tiếp cùng mảng | Mỗi thao tác thấy kết quả trước đó |
-| Nguyên tử | Thao tác đầu thành công, thao tác sau thất bại | Database giữ nguyên trạng thái ban đầu |
-| Đồng thời | Hai request cùng đọc một revision rồi cùng PATCH | Không ghi đè mất cập nhật; xung đột được trả rõ |
-| Phân quyền | Đường dẫn cấm, thay object cha, nguồn copy bị cấm | Không vượt quyền qua cấu trúc patch |
-| HTTP | Media type sai, thiếu `If-Match`, ETag cũ, thành công `204` | Status và body đúng hợp đồng |
+| Object | `add` to new key and existing key | Creates or replaces value per contract |
+| Array | `add` at `0`, `n`, `-`, `n+1` | Inserts correctly; out of bounds rejected |
+| Existence condition | `replace` or `remove` missing field | Does not silently create or ignore |
+| Null | `test` field equals `null`; `test` absent field | Two cases are distinguished |
+| Escaping | Keys `a/b`, `m~n`, `x~1y` | Targets exact actual field |
+| Move | Move within same array; move parent into child | Indices accurate; invalid move blocked |
+| Copy | Copy object then edit copy | Source is not mutated along with copy |
+| Test | Number vs. string, object with reordered keys, reordered array | Compares by JSON value and type |
+| Order | Two consecutive removals on same array | Each operation sees the prior result |
+| Atomicity | First operation succeeds, second fails | Database retains original state |
+| Concurrency | Two requests read same revision then PATCH together | No lost update overwrite; conflict reported clearly |
+| Authorization | Forbidden path, parent object replacement, forbidden copy source | Cannot bypass permissions via patch structure |
+| HTTP | Wrong media type, missing `If-Match`, stale ETag, `204` success | Status and body match contract |
 
-Kiểm tra tính nguyên tử cần đọc lại dữ liệu đã lưu, không chỉ assert HTTP status. Kiểm tra đồng thời cần tạo tình huống cả hai request cùng nhìn thấy một phiên bản; chạy hai request tuần tự không chứng minh việc ngăn race condition.
+Atomicity tests must re-read persisted data, not merely assert HTTP status. Concurrency tests must set up both requests observing the same version; running two requests sequentially does not prove race-condition prevention.
 
-Trong OpenAPI, mô tả request body là `application/json-patch+json` với schema array các operation, có các nhánh tương ứng yêu cầu `value` hoặc `from`. Đưa vào ví dụ, header `If-Match`, giới hạn thao tác, đường dẫn được sửa và schema lỗi. Không dùng schema toàn bộ resource làm schema request cho JSON Patch.
+In OpenAPI, document the request body as `application/json-patch+json` with an array-of-operations schema containing branches requiring `value` or `from`. Include examples, the `If-Match` header, operation limits, editable paths, and error schemas. Do not use the full resource schema as the request schema for JSON Patch.
 
-## 12. Chọn JSON Patch và tránh ngộ nhận
+## 12. Choosing JSON Patch and avoiding misconceptions
 
-JSON Patch phù hợp khi client cần diễn đạt thao tác trên vị trí cụ thể: chèn/xóa phần tử mảng, chuyển dữ liệu, sao chép giá trị và đặt điều kiện `test` trong chuỗi thay đổi. Với form đơn giản, DTO cập nhật có hợp đồng rõ ràng có thể dễ sử dụng hơn. Với hành động như xuất bản khóa học, ứng dụng có thể cần hợp đồng thể hiện việc xuất bản cùng các điều kiện nghiệp vụ liên quan.
+JSON Patch fits when clients need to express operations on specific locations: inserting/removing array items, moving data, copying values, and placing `test` guards within a sequence of changes. For simple forms, an update DTO with a clear contract can be easier to use. For actions like publishing a course, the application may need a contract expressing publication alongside its business conditions.
 
-Một patch nhỏ vẫn có thể gây thay đổi lớn: một operation thay root có thể thay mọi thứ; một operation `remove` có thể xóa cả collection. Luôn xét tác động, quyền và kết quả cuối.
+A small patch can still cause sweeping changes: one operation replacing root replaces everything; one `remove` operation can wipe an entire collection. Always evaluate impact, permissions, and final outcome.
 
-Những cách hiểu cần sửa:
+Misconceptions to correct:
 
-- `add` không luôn chỉ tạo mới: trên key object đã tồn tại, nó thay giá trị.
-- `replace` không phải upsert: vị trí đích phải có sẵn.
-- `remove` không phải gán `null`: nó xóa vị trí.
-- `move` trong array tính đích sau khi nguồn đã bị xóa.
-- `copy` không tạo liên kết sống giữa nguồn và đích.
-- `test` không khóa database và không tự bảo vệ toàn bộ phiên bản resource.
-- Nhận JSON bằng `@RequestBody` không có nghĩa Spring đã xử lý JSON Patch.
-- HTTP PATCH yêu cầu lưu nguyên tử, không chấp nhận thành công một phần.
+- `add` does not always mean create-only: on an existing object key, it replaces the value.
+- `replace` is not upsert: the target location must already exist.
+- `remove` is not setting `null`: it deletes the location.
+- `move` in an array resolves the target after the source has been removed.
+- `copy` does not create a live link between source and target.
+- `test` does not lock the database and does not by itself protect the entire resource version.
+- Accepting JSON with `@RequestBody` does not mean Spring handles JSON Patch.
+- HTTP PATCH requires atomic persistence, disallowing partial success.
 
-Khi thiết kế endpoint, đi từ ý định cập nhật đến pointer và thao tác, rồi đến quyền, điều kiện phiên bản, kiểm tra kết quả và commit nguyên tử. Chuỗi trách nhiệm này giúp JSON Patch trở thành hợp đồng REST có thể sử dụng ổn định.
+When designing an endpoint, move from update intent to pointers and operations, then to permissions, version preconditions, output validation, and atomic commit. This chain of responsibilities turns JSON Patch into a reliably usable REST contract.

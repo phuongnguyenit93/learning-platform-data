@@ -1,32 +1,32 @@
-# Triển khai stack và giới hạn tương thích với tệp Compose
+# Stack Deployment and Compose Compatibility Limits
 
-Một ứng dụng đang chạy tốt bằng `docker compose up -d` trên laptop **không đồng nghĩa** có thể đưa nguyên tệp `compose.yaml` cho `docker stack deploy` rồi mong Docker Swarm tạo đúng mọi thứ. Có những khóa YAML được Compose CLI hỗ trợ nhưng **Swarm stack không triển khai**, có những khái niệm phải đổi hẳn cách vận hành, và có những giá trị mang ý nghĩa khác khi dịch từ containers cục bộ sang **services/tasks phân tán**.
+An application running smoothly via `docker compose up -d` on a laptop **does not automatically mean** you can pass that exact `compose.yaml` to `docker stack deploy` and expect Docker Swarm to recreate everything identically. Some YAML keys supported by Compose CLI are **not executed by Swarm stacks**, some concepts require fundamentally different operational models, and some values change meaning when moving from local containers to **distributed services and tasks**.
 
-Ví dụ quen thuộc: một dự án định nghĩa `build: .`, `depends_on: db: condition: service_healthy`, `container_name: my-app` và `ports: ["127.0.0.1:8080:80"]`. Khi chạy bằng Compose, người học kỳ vọng ứng dụng được build, chờ database healthy, dùng tên container cố định và chỉ mở cổng ở loopback. Khi chuyển sang Swarm, từng kỳ vọng đó phải **được kiểm chứng lại**: `docker stack deploy` không thực hiện build, Swarm không điều phối startup theo `depends_on` như Compose, tên task do orchestrator quản lý và **published service port qua routing mesh** có thể nghe trên mọi node thay vì chỉ localhost.
+A familiar example: a project defines `build: .`, `depends_on: db: condition: service_healthy`, `container_name: my-app`, and `ports: ["127.0.0.1:8080:80"]`. Locally in Compose, developers expect the image to build, wait for a healthy database, hold a fixed container name, and bind solely on loopback. Moving to Swarm invalidates each assumption: `docker stack deploy` does not build images, Swarm does not enforce startup health ordering via `depends_on`, the orchestrator manages task names, and **published service ports via the routing mesh** can accept traffic across all nodes rather than only localhost.
 
-Trong chương **Docker Swarm** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, bài này hướng dẫn cách **chuẩn bị, triển khai, cập nhật, quan sát và gỡ stack**, đồng thời phân tích ranh giới tương thích với tệp Compose. Bài kết nối kiến trúc Docker Engine, image/registry, overlay networking, volumes, tài nguyên, secrets/configs, healthchecks và troubleshooting để người học không nhầm “file YAML được parse” với “dịch vụ đã hội tụ đúng trên cluster”.
+Within the **Docker Swarm** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, this lesson walks through **preparing, deploying, updating, inspecting, and removing a stack**, while dissecting compatibility boundaries with Compose files. It connects Docker Engine, image registries, overlay networking, volumes, resources, secrets/configs, healthchecks, and troubleshooting so learners never confuse “YAML parsed cleanly” with “services converged properly on the cluster.”
 
-**Nguyên tắc cốt lõi:** `docker compose` và `docker stack` là **hai luồng triển khai khác nhau**. Cùng có tệp dạng Compose không có nghĩa chúng cùng schema, cùng cách build, cùng scheduler, cùng networking hoặc cùng lifecycle.
+**Core principle:** `docker compose` and `docker stack` are **two distinct deployment workflows**. Sharing a Compose-like YAML syntax does not give them the same schema, builder, scheduler, networking, or lifecycle.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **container Compose trên một Engine** với **Swarm stack gồm services/tasks được scheduler quản lý**.
-2. Xác định điều kiện chạy `docker stack deploy`: Docker Engine ở swarm mode, truy cập một **manager node**, đủ network và image.
-3. Hiểu **legacy Compose file v3** của `docker stack deploy` và vì sao Compose Specification hiện đại không tự tương thích.
-4. Liệt kê các khóa thường gây lỗi hoặc bị bỏ qua: `build`, `depends_on`, `container_name`, `profiles`, `develop` và một số tiện ích Compose CLI.
-5. Triển khai một stack bằng file riêng chứa `image`, `deploy.replicas`, `deploy.update_config`, `deploy.restart_policy`, overlay network và service-level ports.
-6. Dùng `docker stack ls`, `stack services`, `stack ps`, `service ps`, `service inspect` và `service logs` để kiểm tra trạng thái mong muốn so với thực tế.
-7. Phân biệt image trên máy manager với image cần được **các worker nodes pull** từ registry; hiểu tag, digest, registry auth và multi-platform manifests.
-8. Giải thích khác biệt giữa published port qua **routing mesh ingress** và `mode: host`, cùng rủi ro lộ cổng.
-9. Nhận ra nguy cơ khi dùng **local volumes/bind mounts** cho stateful services có thể được di chuyển giữa các nodes.
-10. Thực hiện rolling update/rollback có kiểm soát, đọc task errors và thiết kế cleanup không xóa dữ liệu bền.
-11. Soạn checklist migration từ Compose sang Swarm, kèm tài liệu tham khảo và tình huống lỗi thực tế.
+1. Distinguish **Compose containers on one Engine** from a **Swarm stack of scheduler-managed services and tasks**.
+2. Verify prerequisites for `docker stack deploy`: Docker Engine in swarm mode, **manager node** access, networks, and images.
+3. Understand **legacy Compose file v3** used by `docker stack deploy` and why the modern Compose Specification is not drop-in compatible.
+4. List keys that commonly fail or are ignored: `build`, `depends_on`, `container_name`, `profiles`, `develop`, and Compose CLI helpers.
+5. Deploy a stack from a dedicated file using `image`, `deploy.replicas`, `deploy.update_config`, `deploy.restart_policy`, overlay networks, and service-level ports.
+6. Use `docker stack ls`, `stack services`, `stack ps`, `service ps`, `service inspect`, and `service logs` to compare desired vs. actual state.
+7. Separate local images on managers from images **worker nodes must pull** from registries; understand tags, digests, registry auth, and multi-platform manifests.
+8. Contrast published ports via the **ingress routing mesh** vs. `mode: host`, along with exposure risks.
+9. Recognize data hazards when using **local volumes/bind mounts** for stateful services able to reschedule across nodes.
+10. Perform controlled rolling updates/rollbacks, inspect task errors, and run cleanup without wiping persistent data.
+11. Draft a Compose-to-Swarm migration checklist backed by official references and realistic failure scenarios.
 
-## 1. Hai công cụ có cách triển khai khác nhau
+## 1. Two tools with different deployment models
 
-### 1.1. Docker Compose: quản lý containers của một project trên một Engine
+### 1.1. Docker Compose: managing containers of a project on one Engine
 
 ~~~bash
 docker compose -f compose.yaml -p localapp up -d
@@ -34,11 +34,11 @@ docker compose -f compose.yaml -p localapp ps
 docker compose -f compose.yaml -p localapp down
 ~~~
 
-Compose CLI đọc mô hình project, có thể `build` image, tạo containers/networks/volumes trên **Docker Engine hiện được kết nối**. Nếu Engine đó đang bật swarm mode, `docker compose up` vẫn không trở thành trình điều phối service tasks phân tán trên mọi node của Swarm.
+Compose CLI reads the project model, can `build` images, and creates containers/networks/volumes on the **currently connected Docker Engine**. Even if that Engine has swarm mode active, `docker compose up` does not orchestrate distributed service tasks across all Swarm nodes.
 
-Compose có những tiện ích phát triển như `profiles`, `develop.watch`, bind mounts từ project, `depends_on` theo health condition, `docker compose run`, `exec`, `build` và auto-nội suy giá trị từ `.env`.
+Compose provides developer ergonomics such as `profiles`, `develop.watch`, project bind mounts, health-conditioned `depends_on`, `docker compose run`, `exec`, `build`, and automatic `.env` interpolation.
 
-### 1.2. Docker Stack: tạo Swarm services
+### 1.2. Docker Stack: creating Swarm services
 
 ~~~bash
 docker stack deploy --compose-file stack.yml mystack
@@ -47,7 +47,7 @@ docker stack ps mystack
 docker stack rm mystack
 ~~~
 
-`docker stack deploy` phải được gọi từ **Swarm manager**. Nó biến mô tả stack thành các Docker **services** có desired state. Swarm scheduler quyết định đặt các **tasks** trên nodes phù hợp; mỗi task thường đại diện cho một container instance do service quản lý. Khi node hoặc task lỗi, orchestrator có thể tạo task thay thế để đạt số replicas theo policy.
+`docker stack deploy` must run against a **Swarm manager**. It translates the stack definition into Docker **services** with desired states. The Swarm scheduler assigns **tasks** to eligible nodes, each task normally running one managed container instance. On node or task failure, the orchestrator spawns replacement tasks to match replica policy.
 
 ~~~mermaid
 flowchart TB
@@ -63,34 +63,34 @@ flowchart TB
     W3 -.-> O
 ~~~
 
-Sơ đồ này giả định một Swarm nhiều nodes. Trong lab **single-node**, manager cũng có thể đồng thời chạy tasks; điều đó giúp thực hành CLI nhưng **không chứng minh high availability**.
+This diagram assumes a multi-node Swarm. In a **single-node** lab, the manager can also run tasks; that lets you practice CLI workflows yet **does not prove high availability**.
 
-### 1.3. So sánh nhanh
+### 1.3. Quick comparison
 
-| Tiêu chí | `docker compose up` | `docker stack deploy` |
+| Criterion | `docker compose up` | `docker stack deploy` |
 | --- | --- | --- |
-| Đơn vị triển khai | Project containers trên một Engine | Swarm stack gồm services/tasks |
-| Orchestrator nhiều nodes | Không | Có, theo Swarm scheduler |
-| Nơi chạy lệnh | Engine hỗ trợ Compose | **Swarm manager** |
-| Cấu hình đầu vào | **Compose Specification** hiện đại | **Legacy Compose v3** theo Docker docs |
-| `build:` khi deploy | Compose CLI có thể build | **Không build**, có thể báo ignored |
-| Image | Có thể chỉ tồn tại cục bộ | Các nodes phải pull đúng image, thường từ registry |
-| Scale | `docker compose up --scale web=3` | `deploy.replicas` / `docker service scale` |
-| Desired state | Container-oriented | Service-oriented, scheduler reconcile tasks |
-| Truy cập service | DNS trên networks của project | Swarm service discovery qua overlay/VIP/DNSRR |
-| Publish port | Host mapping cho Compose containers | Service port, mặc định **ingress routing mesh** |
-| Rolling update | Recreate/up workflows của Compose | `deploy.update_config`, rollback của Swarm |
-| Secrets/configs | Compose có tính năng riêng tùy platform | Swarm objects được manager phân phối đến tasks |
-| Logs | `docker compose logs` | `docker service logs` (phụ thuộc log driver) |
-| Gỡ | `docker compose down` | `docker stack rm` |
+| Deployment unit | Project containers on one Engine | Swarm stack of services/tasks |
+| Multi-node orchestrator | No | Yes, via Swarm scheduler |
+| Where command runs | Engine supporting Compose | **Swarm manager** |
+| Input format | Modern **Compose Specification** | **Legacy Compose v3** per Docker docs |
+| `build:` at deploy | Compose CLI can build | **Does not build**; warns ignored |
+| Images | May reside solely locally | All nodes must pull exact image, usually from registry |
+| Scaling | `docker compose up --scale web=3` | `deploy.replicas` / `docker service scale` |
+| Desired state | Container-oriented | Service-oriented; scheduler reconciles tasks |
+| Service access | DNS on project networks | Swarm service discovery via overlay/VIP/DNSRR |
+| Port publishing | Host mapping for Compose containers | Service port, defaulting to **ingress routing mesh** |
+| Rolling updates | Compose recreate/up workflows | Swarm `deploy.update_config` and rollback |
+| Secrets/configs | Compose mechanism per platform | Swarm objects distributed by managers to tasks |
+| Logs | `docker compose logs` | `docker service logs` (log-driver dependent) |
+| Removal | `docker compose down` | `docker stack rm` |
 
-**Cần nhớ:** Docker CLI và Compose plugin phát triển theo phiên bản. Hãy kiểm tra schema/cờ thực sự được hỗ trợ bởi Docker Engine và Compose version đang dùng; đừng suy từ việc một YAML chạy được ở local rằng mọi field sẽ được Swarm áp dụng.
+**Remember:** Docker CLI and the Compose plugin evolve across versions. Check which schema/flags your exact Docker Engine and Compose versions support; never infer from local YAML execution that Swarm honors every field.
 
-## 2. Điều kiện để triển khai stack
+## 2. Prerequisites for deploying a stack
 
-### 2.1. Xác nhận Docker context và Swarm state
+### 2.1. Confirm Docker context and Swarm state
 
-Trước khi chạy thao tác thay đổi cluster:
+Before running cluster-mutating commands:
 
 ~~~bash
 docker context show
@@ -99,59 +99,59 @@ docker info --format '{{.Name}} {{.Swarm.LocalNodeState}} {{.Swarm.ControlAvaila
 docker node ls
 ~~~
 
-`docker node ls` chỉ hoạt động khi kết nối tới manager có quyền. Nếu context đang trỏ tới remote production Engine, **không** gọi `docker swarm init` vì muốn làm lab. Hãy dùng một Engine lab riêng hoặc theo chỉ đạo người quản trị.
+`docker node ls` works only when targeting an authorized manager. If context points to a remote production Engine, **never** run `docker swarm init` to start a lab. Use a dedicated lab Engine or follow admin guidance.
 
-Trên một Docker Engine mới **được phép sử dụng độc lập cho lab**, có thể khởi tạo single-node swarm:
+On a fresh Docker Engine **strictly dedicated to lab use**, initialize a single-node swarm:
 
 ~~~bash
-# CHỈ chạy trên Engine lab chưa thuộc Swarm, không chạy trên production cluster.
+# ONLY run on a fresh lab Engine not in a Swarm; never on production clusters.
 docker swarm init
 ~~~
 
-Sau đó xác minh:
+Then verify:
 
 ~~~bash
 docker node ls
 docker info --format '{{.Swarm.LocalNodeState}} {{.Swarm.ControlAvailable}}'
 ~~~
 
-Trong single-node swarm, node này vừa làm manager vừa có thể chạy tasks. Nếu Engine có nhiều NIC hoặc là host cần tham gia cluster thật, cần cấu hình advertise/listen/data-path addresses theo thiết kế mạng; đừng đoán interface để init/join.
+In a single-node swarm, this node acts as manager and runs tasks. Multi-NIC hosts or real clusters require configuring advertise/listen/data-path addresses per network design—never guess interfaces.
 
-### 2.2. Manager, worker và quorum
+### 2.2. Managers, workers, and quorum
 
-Swarm có manager nodes chịu trách nhiệm service specs, consensus và scheduling; worker nodes nhận tasks và chạy containers. Các lệnh `docker stack` và `docker service` quản trị cluster cần gửi tới manager.
+Manager nodes maintain service specs, consensus, and scheduling; worker nodes execute tasks and run containers. `docker stack` and `docker service` management commands go to a manager.
 
-Một cluster production cần có kế hoạch **quorum** cho manager/Raft (thường số manager lẻ phù hợp nhu cầu HA), backup/restore và bảo vệ join tokens. Nếu mất quorum, cluster có thể không thực hiện cập nhật quản trị dù một số tasks đang chạy vẫn tiếp tục.
+Production clusters require a **quorum** plan for Raft managers (typically odd counts matching HA needs), backups/restore, and protected join tokens. Losing quorum blocks administrative updates even while running tasks keep serving.
 
-**Không đặt toàn bộ secrets, private keys và quản trị Swarm trên một laptop duy nhất nếu đang tuyên bố production HA.** Một Swarm một node chỉ thích hợp bài lab hoặc workload có mức chấp nhận rủi ro tương ứng.
+**Never host all secrets, private keys, and Swarm management on a single laptop while claiming production HA.** Single-node Swarms fit labs or low-availability risk profiles only.
 
-### 2.3. Network cần thiết khi nhiều nodes
+### 2.3. Networking required for multi-node stacks
 
-Theo tài liệu Docker về Swarm/overlay networking, các cổng mặc định giữa **các Docker hosts thành viên** gồm:
+Per Docker's Swarm/overlay docs, default ports between **member Docker hosts** include:
 
-| Protocol/port | Mục đích | Lưu ý bảo mật |
+| Protocol/port | Purpose | Security note |
 | --- | --- | --- |
-| TCP 2377 | Swarm management/control plane | Chỉ mở giữa nodes/đường quản trị được phép |
-| TCP/UDP 7946 | Node discovery/gossip | Giới hạn trong cluster network |
-| UDP 4789 | Overlay/VXLAN data path | Không công khai ra Internet |
-| Service published port | Client ingress theo ứng dụng | Chỉ mở theo threat model |
+| TCP 2377 | Swarm management/control plane | Open strictly between authorized nodes/management paths |
+| TCP/UDP 7946 | Node discovery/gossip | Restrict to cluster network |
+| UDP 4789 | Overlay/VXLAN data path | Never expose to public Internet |
+| Service published port | Application client ingress | Open strictly per threat model |
 
-Một overlay network có thể bị chặn bởi firewall/MTU dù service tasks báo `Running`. Cần kiểm tra tuyến kết nối thật giữa các nodes, không khắc phục bằng cách tắt firewall toàn host.
+An overlay can fail due to firewalls or MTU even when tasks report `Running`. Test real node-to-node connectivity rather than disabling host firewalls.
 
-### 2.4. Image phải chạy được trên mọi node được phép nhận task
+### 2.4. Images must run on every eligible node
 
-Nếu deploy `linux/amd64` và `linux/arm64` cùng cluster, registry reference cần chứa manifest tương ứng hoặc placement/platform constraints phải hạn chế scheduler tới node tương thích. Không coi việc `docker build` thành công trên manager là đủ.
+When mixing `linux/amd64` and `linux/arm64` nodes, registry references must publish multi-arch manifests, or placement/platform constraints must restrict tasks to compatible nodes. Passing `docker build` locally on a manager is never enough.
 
-**Dấu hiệu lỗi điển hình:** service luôn `0/3`, `docker service ps --no-trunc` báo không pull được image, manifest không phù hợp, hoặc task khởi động rồi `exec format error`.
+**Typical error clues:** service stuck at `0/3`, `docker service ps --no-trunc` reporting pull errors, manifest mismatches, or tasks crashing with `exec format error`.
 
-## 3. Điểm then chốt: docker stack deploy dùng legacy Compose v3
+## 3. Core insight: `docker stack deploy` uses legacy Compose v3
 
-Theo hướng dẫn chính thức Docker, `docker stack deploy` chấp nhận **legacy Compose file version 3** (Compose V1), còn định dạng mới trong **Compose Specification** không tương thích hoàn toàn. Đây là khác biệt thiết kế, **không phải chỉ là vấn đề thiếu một trường `version:`**.
+Per official Docker documentation, `docker stack deploy` accepts **legacy Compose file version 3** (Compose V1), whereas the modern **Compose Specification** is not fully compatible. This is a structural parser difference—**not merely missing a `version:` line**.
 
-Đối với file hướng đến Swarm, có thể dùng:
+For Swarm stack files, you can write:
 
 ~~~yaml
-version: "3.8" # Legacy Compose v3 dành cho docker stack deploy
+version: "3.8" # Legacy Compose v3 for docker stack deploy
 services:
   web:
     image: nginx:stable-alpine
@@ -159,23 +159,23 @@ services:
       replicas: 2
 ~~~
 
-Trong `docker compose` V2 hiện đại, trường top-level `version` được xem là **obsolete/informational** và có thể phát warning; trình parse vẫn dựa trên Compose Specification. Đổi từ `version: "3.8"` sang `version: "3.9"` **không biến** một field Compose-only thành tính năng Swarm.
+In modern `docker compose` V2, top-level `version` is treated as **obsolete/informational** (often emitting warnings) while parsing against the Compose Specification. Changing `version: "3.8"` to `version: "3.9"` **does not convert** Compose-only fields into supported Swarm features.
 
-### 3.1. Phân biệt parse, warn, ignore và apply
+### 3.1. Distinguishing parsed, warned, ignored, and applied
 
-Một trường YAML có thể:
+A YAML field may be:
 
-1. **Được áp dụng** vào Swarm service spec.
-2. **Được nhận nhưng bị bỏ qua** và CLI in `Ignoring unsupported options: ...`.
-3. **Bị từ chối** khi parse vì schema/giá trị không hỗ trợ.
-4. **Được áp dụng nhưng ngữ nghĩa khác** so với `docker compose up`, ví dụ published ports.
-5. **Được áp dụng nhưng phụ thuộc môi trường** (node-specific volume/mount, registry auth, available platform).
+1. **Applied** to the Swarm service spec.
+2. **Accepted yet ignored**, printing `Ignoring unsupported options: ...`.
+3. **Rejected** on parse due to unsupported schema/values.
+4. **Applied with different semantics** than `docker compose up`, such as published ports.
+5. **Applied yet environment-dependent** (node-local paths, registry auth, available platforms).
 
-Không coi exit code 0 của `docker stack deploy` hoặc thông báo `Creating service` là chứng cứ tất cả các trường trong YAML đã có hiệu lực. **Phải inspect service specs và xác minh tasks.**
+Never treat a zero exit code from `docker stack deploy` or `Creating service` output as proof all YAML fields took effect. **Inspect service specs and verify live tasks.**
 
-### 3.2. Một tệp dùng chung hoàn toàn thường không bền vững
+### 3.2. One completely shared file rarely works cleanly
 
-Một project Compose cho local development có thể chứa:
+A local development Compose file might look like:
 
 ~~~yaml
 services:
@@ -190,45 +190,45 @@ services:
         condition: service_healthy
 ~~~
 
-Tập hợp này mô tả workflow **local dev**, không phải một stack production đủ điều kiện Swarm. Những vấn đề: không build image; profile không phải cơ chế chọn service của stack; container name xung đột với mô hình task replicas; relative bind mount là dữ liệu của máy chạy lệnh, không bảo đảm đường dẫn trên node được schedule; depends_on health gating không vận hành theo cùng cách.
+This describes a **local dev workflow**, not a valid Swarm production stack. Issues: no image build occurs; `profiles` does not gate stack services; fixed container names clash with task replicas; relative bind mounts point to local paths absent on scheduled worker nodes; and health-conditioned `depends_on` does not enforce Swarm gates.
 
-**Khuyến nghị:** giữ tệp dev Compose cho môi trường local, tạo tệp **stack riêng** mô tả runtime image, deploy policy, overlay, secrets/configs và lưu trữ phân tán/placement. Nếu dùng cấu hình chung cộng overrides, phải kiểm tra **kết quả merger bằng docker stack config** và không đẩy file Compose V2 hiện đại vào stack mà chưa audit.
+**Recommendation:** keep local dev Compose files separate from **dedicated stack files** specifying runtime images, deploy policies, overlays, secrets/configs, and multi-node storage/placement. If sharing base files with overrides, inspect **merged results with `docker stack config`** and never push modern Compose V2 files directly to Swarm without auditing.
 
-## 4. Ma trận tương thích: trường nào dùng được và trường nào dễ gây nhầm?
+## 4. Compatibility matrix: what works and what causes confusion?
 
-Bảng sau mô tả những **khác biệt quan trọng nhất**. Nó không phải danh sách hỗ trợ hoàn chỉnh cho mọi bản Docker Engine/CLI. Khi triển khai thật, xem cả `docker stack deploy --help`, `docker stack config`, output cảnh báo và `docker service inspect` để xác nhận.
+This table highlights the **most impactful differences**—not an exhaustive list across every Docker Engine/CLI release. Always verify with `docker stack deploy --help`, `docker stack config`, deploy warnings, and `docker service inspect`.
 
-| Trường/cơ chế | `docker compose up` | `docker stack deploy` | Cách thiết kế cho Swarm |
+| Field / mechanism | `docker compose up` | `docker stack deploy` | How to design for Swarm |
 | --- | --- | --- | --- |
-| `services.*.image` | Dùng image, có thể pull | **Hỗ trợ**, task nodes cần pull được image | Push image lên registry, ưu tiên digest |
-| `services.*.build` | **Có thể build** từ Dockerfile | **Bị bỏ qua/không build** | Build và push **trước** khi deploy |
-| `services.*.depends_on` | Thứ tự startup/điều kiện health của Compose | **Không phải dependency gate cho stack**; không kỳ vọng chờ healthy | App retry/backoff, migration jobs riêng |
-| `services.*.container_name` | Đặt tên container Compose cụ thể | **Không phù hợp** service tasks được Swarm đặt tên | Dùng **service DNS**, labels, service/task ID |
-| `services.*.profiles` | Chọn services theo profile Compose CLI | Không có cùng profile activation workflow | Dùng tệp stack/overrides riêng |
-| `services.*.develop`/`watch` | Hỗ trợ vòng lặp local dev theo Compose CLI | Không phải cơ chế deployment Swarm | Build image theo CI, deploy immutable artifact |
-| `services.*.restart` | Runtime container restart policy | Không dựa vào đây cho service tasks | `deploy.restart_policy` |
-| `services.*.deploy.replicas` | Compose V2 có thể xử lý một phần `deploy` | **Swarm service replicas** | Số replicas mong muốn theo stack |
-| `deploy.mode` | Không có scheduler Swarm | `replicated`/`global` | Chọn đúng kiểu service |
-| `deploy.placement` | Không điều phối nhiều nodes | **Swarm placement constraints/preferences** | Labels, node roles, capacity |
-| `deploy.resources` | Một số semantics Compose hỗ trợ | CPU/memory reservations và limits cho Swarm | Đặt budgets, xác minh service spec |
-| `deploy.update_config` | Không tương đương Swarm orchestrated update | **Swarm rolling update** | Parallelism, delay, monitor, failure_action |
-| `deploy.rollback_config` | Không có cùng workflow rollback Swarm | **Swarm rollback policy** | Lưu image cũ và test rollback |
-| `ports` | Map host port trên Engine hiện tại | **Service publish**, mặc định ingress routing mesh | Phân biệt `ingress` và `host` |
-| `ports` kèm host IP như `127.0.0.1` | Có ý nghĩa binding host với Compose container | Không được dựa vào để giới hạn ingress Swarm | Firewall/LB/network policy; xem `mode` |
-| `networks` | Bridge/user-defined local networks | Overlay networks cho service đa nodes | Thiết kế overlay, DNS, MTU |
-| `volumes` | Named/bind volumes ở Engine local | Có thể mount, **nhưng placement chuyển node là vấn đề** | Shared/replicated storage, placement, backup |
-| `secrets` | Cơ chế Compose tùy hình thức triển khai | **Swarm secrets** | Tạo/khai báo đúng scope; version/rotate |
-| `configs` | Tùy phiên bản Compose/platform | **Swarm configs** | Không chứa secret, version để cập nhật |
-| `environment` | Cấp biến cho process | Cấp biến cho service tasks | Tránh đưa mật khẩu vào YAML và spec |
-| Auto-load `.env` | **Có**, tính năng Compose CLI | **Không** tự load như Compose | Export env trong CI hoặc render an toàn |
-| `healthcheck` | Container health status, dùng với Compose depends_on | Có trong service task health; **không biến depends_on thành gate** | Probe đúng, app reconnect/retry |
-| `labels` và `deploy.labels` | Nhiều mức gắn nhãn | **Service labels và task container labels khác nhau** | Xem nơi cần dùng labels |
-| `scale`/`docker compose up --scale` | Scale containers Compose | Không phải stack deploy syntax | `deploy.replicas` hoặc `docker service scale` |
-| `docker compose run/exec` | Làm việc với project containers | Không có workflow tương đương trực tiếp | Dùng `docker service`, task logs, job service phù hợp |
+| `services.*.image` | Uses image, may pull | **Supported**; task nodes must pull it | Push to registry, pin digests |
+| `services.*.build` | **Builds** from Dockerfile | **Ignored / does not build** | Build and push **before** deploy |
+| `services.*.depends_on` | Compose startup order/health gates | **Not a stack dependency gate**; won't wait for healthy | App retries/backoff, separate migration jobs |
+| `services.*.container_name` | Fixed Compose container name | **Unsuitable** for Swarm-named task containers | Use **service DNS**, labels, service/task IDs |
+| `services.*.profiles` | Filters services via Compose CLI | No equivalent profile activation | Separate stack/override files |
+| `services.*.develop`/`watch` | Local dev sync loop via Compose CLI | Not a Swarm deployment mechanism | Build images in CI, deploy immutable artifacts |
+| `services.*.restart` | Single-container restart policy | Do not rely on this for Swarm tasks | Use `deploy.restart_policy` |
+| `services.*.deploy.replicas` | Partially handled by Compose V2 | **Swarm service replicas** | Desired replicas in stack |
+| `deploy.mode` | No Swarm scheduler | `replicated`/`global` | Choose appropriate mode |
+| `deploy.placement` | Single-host only | **Swarm placement constraints/preferences** | Labels, node roles, capacity |
+| `deploy.resources` | Compose-supported subset | CPU/memory reservations and limits for Swarm | Set budgets, verify service spec |
+| `deploy.update_config` | Not Swarm rolling update | **Swarm rolling update** | Parallelism, delay, monitor, failure_action |
+| `deploy.rollback_config` | No Swarm rollback workflow | **Swarm rollback policy** | Retain old images and test rollback |
+| `ports` | Host port mapping on current Engine | **Service publish**, defaulting to ingress mesh | Distinguish `ingress` vs. `host` |
+| `ports` with `127.0.0.1` IP | Binds host loopback on Compose container | Never rely on this to lock down Swarm ingress | Firewalls/LBs/network policy; check `mode` |
+| `networks` | Local bridge/user-defined networks | Multi-node overlay networks | Design overlays, DNS, MTU |
+| `volumes` | Local Engine named/bind volumes | Mounts work, **yet node moves break local data** | Shared/replicated storage, placement, backups |
+| `secrets` | Compose file/local delivery | **Swarm secrets** | Create/scope properly; version/rotate |
+| `configs` | Compose/platform dependent | **Swarm configs** | Non-sensitive only; version to update |
+| `environment` | Env vars passed to process | Env vars passed to service tasks | Keep passwords out of YAML and specs |
+| Auto-load `.env` | **Yes**, Compose CLI feature | **No** automatic `.env` loading | Export vars in CI or render safely |
+| `healthcheck` | Container health, feeds `depends_on` | Task health signal; **does not gate `depends_on`** | Meaningful probes, app reconnect/retries |
+| `labels` vs. `deploy.labels` | Multi-level labels | **Service labels and task container labels differ** | Verify which layer integrations read |
+| `scale`/`docker compose up --scale` | Scales Compose containers | Not stack deploy syntax | `deploy.replicas` or `docker service scale` |
+| `docker compose run/exec` | Interacts with project containers | No direct stack equivalent | Use `docker service`, task logs, job services |
 
-### 4.1. Vì sao build bị bỏ qua là lỗi dễ bị bỏ sót?
+### 4.1. Why ignored `build` directives are easy to miss
 
-Giả sử:
+Suppose:
 
 ~~~yaml
 version: "3.8"
@@ -238,19 +238,19 @@ services:
     image: local-api:dev
 ~~~
 
-Với `docker compose up --build`, Compose có thể build `local-api:dev` từ thư mục hiện tại. Với `docker stack deploy -c stack.yml mystack`, Swarm **không chạy Dockerfile**, dù stack file chứa `build: .`. Docker docs còn minh họa rõ warning:
+`docker compose up --build` builds `local-api:dev` from the current directory. With `docker stack deploy -c stack.yml mystack`, Swarm **never runs the Dockerfile**, even with `build: .` present. Docker docs explicitly highlight the warning:
 
 ~~~text
 Ignoring unsupported options: build
 ~~~
 
-Nếu `local-api:dev` chỉ nằm trên laptop/manager, worker nodes khác không thể tự lấy từ local image store của manager. Các tasks có thể mắc ở trạng thái `Rejected`, `Preparing` hoặc liên tục tạo lại do pull failure.
+If `local-api:dev` exists only on your laptop/manager, workers cannot pull from the manager's local image store, leaving tasks `Rejected`, `Preparing`, or looping on pull failures.
 
-**Quy trình đúng:** `docker buildx build` → publish/push artifact vào registry → xác định digest/platform → `docker stack deploy` với `image: registry/...@sha256:...` hoặc tag được quản lý nghiêm ngặt.
+**Proper pipeline:** `docker buildx build` → push artifact to registry → verify digest/platform → `docker stack deploy` referencing `registry/...@sha256:...` or strictly controlled tags.
 
-### 4.2. Vì sao không dùng depends_on để đảm bảo migration/database ready?
+### 4.2. Why never use `depends_on` to ensure migrations or DB readiness
 
-Compose V2 có ví dụ:
+Local Compose V2 example:
 
 ~~~yaml
 services:
@@ -261,21 +261,21 @@ services:
         condition: service_healthy
 ~~~
 
-Đây là cấu trúc Compose local, không tạo một dependency graph/health gate tương đương ở Swarm. Trong Swarm, task `api` có thể được schedule và start trong khi `db` chưa available, hoặc `db` chuyển sang node khác sau đó.
+This is local Compose syntax, creating no equivalent dependency graph or health gate in Swarm. In Swarm, `api` tasks can schedule and start while `db` is still unready—or `db` can reschedule onto another node later.
 
-Một thiết kế bền vững cần:
+Resilient designs need:
 
-- **Startup validation**: lỗi cấu hình vĩnh viễn phải báo rõ.
-- **Bounded retries/backoff**: lỗi DNS/TCP/503 tạm thời được retry với giới hạn.
-- **Reconnect logic** khi service mất kết nối sau startup.
-- **Schema migration job** độc lập, có lock/idempotency và pipeline gating.
-- **Healthcheck** mô tả sức khỏe chính ứng dụng, không dùng nó để ngụy trang việc thiếu dependency.
+- **Startup validation:** fail clearly on permanent misconfiguration.
+- **Bounded retries/backoff:** retry transient DNS/TCP/503 errors cleanly.
+- **Reconnect logic** if dependencies drop after startup.
+- **Dedicated schema migration jobs** with locking, idempotency, and pipeline gates.
+- **Healthchecks** reporting the app's own health rather than masking missing dependencies.
 
-### 4.3. Vì sao container_name không phải định danh đáng tin cậy?
+### 4.3. Why `container_name` is never reliable
 
-Trong Swarm, service `mystack_api` có thể có ba tasks nằm trên hai nodes; scheduler tạo/thay thế containers khi scale/update/failure. Các task containers nhận tên/ID theo cơ chế orchestration, không thể đồng loạt mang một `container_name: api-fixed`.
+In Swarm, service `mystack_api` may run three tasks across two nodes; the scheduler spawns replacement containers across scales, updates, and failures. Task containers receive orchestrator-managed names/IDs rather than sharing one fixed `container_name: api-fixed`.
 
-Dùng:
+Use:
 
 ~~~bash
 docker service ls
@@ -283,17 +283,17 @@ docker service ps mystack_api
 docker service inspect mystack_api
 ~~~
 
-Với giao tiếp ứng dụng **bên trong cùng overlay network**, dùng service DNS `api` hoặc tên stack-scoped phù hợp thay vì phụ thuộc tên container vật lý. Khi cần biết một task cụ thể, dùng service/task ID và node placement trong output.
+For communication **within a shared overlay network**, use service DNS (`api` or stack-scoped name) instead of physical container names. To identify specific tasks, check service/task IDs and node placement.
 
-### 4.4. Restart policy không dùng cùng khóa
+### 4.4. Restart policy uses different keys
 
-Compose cho single Engine:
+Single-Engine Compose:
 
 ~~~yaml
 restart: unless-stopped
 ~~~
 
-Trong Swarm service, nên khai báo policy trong `deploy`:
+In Swarm services, declare policy under `deploy`:
 
 ~~~yaml
 deploy:
@@ -304,11 +304,11 @@ deploy:
     window: 60s
 ~~~
 
-`condition` có thể là `none`, `on-failure` hoặc `any` theo service deployment semantics. Đừng dùng `restart: unless-stopped` trong stack với kỳ vọng nó có cùng hành vi như Docker Compose trên máy cá nhân.
+`condition` accepts `none`, `on-failure`, or `any` per service semantics. Never rely on top-level `restart: unless-stopped` in stacks expecting Compose-identical behavior.
 
-**Lưu ý:** giới hạn restart không sửa nguyên nhân application crash. Nếu image sai `ENTRYPOINT` hoặc secret thiếu, task vẫn thất bại; Swarm có thể thay task với lỗi tương tự, khiến dashboard chỉ thấy số replicas chưa đạt.
+**Note:** restart caps do not fix root causes. A broken `ENTRYPOINT` or missing secret still fails every task replacement, keeping replicas short.
 
-### 4.5. Labels cấp service và labels trên task container
+### 4.5. Service labels vs. task container labels
 
 ~~~yaml
 services:
@@ -321,13 +321,11 @@ services:
         com.example.component: api-service
 ~~~
 
-Hai nơi gắn nhãn này có thể được dùng với **mục tiêu khác nhau**: task containers vs service metadata. Những hệ thống reverse proxy/service discovery đôi khi đọc **service labels**, không phải container labels; cần kiểm tra chính xác cách integration của bạn đọc metadata.
+These two label scopes serve **different targets**: container metadata vs. service metadata. Reverse proxies and service discovery tools often read **service labels**, not container labels—verify which scope your tooling expects.
 
-### 4.6. Profiles, watch và file cho phát triển nên tách khỏi stack
+### 4.6. Keep `profiles`, `watch`, and dev-only configs out of stacks
 
-
-
-Một nhóm có thể dùng:
+Teams sometimes write:
 
 ~~~yaml
 services:
@@ -343,13 +341,13 @@ services:
     profiles: ["debug"]
 ~~~
 
-Đây là **workflow của Compose plugin dành cho local development**, không phải các chỉ thị điều phối Swarm. Trong stack production, chỉ khai báo services cần thực sự deploy và dùng artifact đã build. Nếu một service debug chỉ nên chạy khi cần, hãy dùng tệp override được review hoặc one-off procedure, không dựa vào `profiles` để ngăn Swarm khởi chạy một service nhạy cảm.
+These belong to **local Compose plugin workflows**, not Swarm orchestration. Production stack files should declare only deployable services with prebuilt artifacts. If a debug service is occasionally needed, use a reviewed override file or one-off procedure—never rely on `profiles` to stop Swarm from launching an unwanted service.
 
-**Tránh cách làm:** thêm `x-` extension fields hoặc anchors để che nhiều khóa Compose-only rồi giả định Swarm sẽ áp dụng chúng. YAML anchors chỉ là cơ chế tái sử dụng cấu hình; không biến field không hỗ trợ thành field được hỗ trợ.
+**Avoid:** hiding Compose-only keys inside `x-` extensions or YAML anchors assuming Swarm honors them. Anchors only reuse YAML text; they never make unsupported fields work.
 
-## 5. Image registry: từ Dockerfile tới image mà mọi node có thể pull
+## 5. Image registry: from Dockerfile to pullable images across every node
 
-### 5.1. Tại sao image chỉ có trên manager không đủ?
+### 5.1. Why local images on the manager aren't enough
 
 ~~~mermaid
 flowchart LR
@@ -361,27 +359,27 @@ flowchart LR
     R -->|"pull"| N2
 ~~~
 
-Manager lưu service specification và điều phối placement; nó **không tự copy local image filesystem sang mọi worker** khi `stack deploy`. Với multi-node Swarm, registry phải có route/auth/TLS/certificate chain phù hợp tới **mọi node có thể nhận task**.
+Managers store service specs and orchestrate placement; they **never copy local image filesystems to workers** during `stack deploy`. In multi-node Swarms, **every node eligible for tasks** needs network, auth, TLS, and CA trust to reach the registry.
 
-### 5.2. Pipeline minh họa
+### 5.2. Illustrative pipeline
 
 ~~~bash
-# Chạy trên môi trường build/CI đã được cấp quyền, không phải mọi worker.
+# Run on an authorized build/CI runner, not arbitrary workers.
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   --tag registry.example.com/team/api:1.2.3 \
   --push .
 ~~~
 
-`registry.example.com` và phiên bản chỉ là ví dụ. Multi-platform build có thể cần Buildx builder hỗ trợ, emulation hoặc native nodes; **không tuyên bố lệnh luôn chạy thành công** trên bất kỳ laptop nào. Registry phải được cấp quyền push và có chính sách artifact retention.
+`registry.example.com` and tags are illustrative. Multi-platform builds require compatible Buildx builders, emulation, or native builders—**never claim the command passes blindly on any laptop**. Registries need push permissions and artifact retention policies.
 
-Sau khi push, kiểm tra:
+After pushing, verify:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.2.3
 ~~~
 
-Kết quả cần biết digest của manifest/index và supported platforms. Khi dùng digest thực trong stack:
+Confirm the manifest/index digest and supported platforms. Pin the real digest in the stack:
 
 ~~~yaml
 services:
@@ -391,33 +389,33 @@ services:
       replicas: 3
 ~~~
 
-`REPLACE_WITH_REAL_DIGEST` là **placeholder**, không phải hash hợp lệ để deploy. Digest phải thuộc artifact đã publish và test; với multi-platform index, Swarm/runtime chọn manifest con theo platform tương ứng.
+`REPLACE_WITH_REAL_DIGEST` is a **placeholder**, not a deployable hash. Pin verified published digests; for multi-platform indexes, each node's runtime selects the matching platform manifest.
 
-### 5.3. Tag có thể đổi, digest giữ artifact bất biến
+### 5.3. Tags drift; digests keep artifacts immutable
 
-`image: registry.example.com/team/api:latest` khiến service phụ thuộc vào tag có thể bị cập nhật trong registry. `--resolve-image always` của stack deploy (mặc định theo CLI docs) truy vấn registry để resolve digest/platform khi cần, nhưng quyền/registry có thể gây warning hoặc không resolve thành công.
+`image: registry.example.com/team/api:latest` leaves services exposed to mutable registry tags. Stack deploy's `--resolve-image always` (default per CLI docs) queries the registry to resolve digests/platforms, yet permissions or registry errors can warn or fail resolution.
 
-**Nên dùng immutable tags và/hoặc digest pinning** trong deploy pipeline, có log build provenance và kiểm tra digest của tasks. Không coi lệnh `docker stack deploy` đã chứng minh artifact được scan/ký đúng tổ chức nếu chưa có bước kiểm tra supply chain.
+**Pin immutable tags and/or digests** in deployment pipelines, log build provenance, and audit running task digests. Never treat `docker stack deploy` alone as supply-chain verification without scanning and signature checks.
 
-### 5.4. Private registry và with-registry-auth
+### 5.4. Private registries and `--with-registry-auth`
 
-Trong trường hợp private registry, có thể:
+For private registries:
 
 ~~~bash
-# Chỉ thực hiện sau khi đã đăng nhập an toàn bằng credential có scope phù hợp.
+# Run only after logging in securely with appropriately scoped credentials.
 docker stack deploy \
   --with-registry-auth \
   --compose-file stack.yml \
   mystack
 ~~~
 
-`--with-registry-auth` chuyển thông tin xác thực registry hiện tại tới Swarm agents theo cơ chế Engine. Điều này hữu ích để workers pull image riêng tư; **không** thay thế quản lý secret/credential rotation, không có nghĩa mọi node đều tin CA của registry, và cần xem chính sách truy cập credentials trong Swarm.
+`--with-registry-auth` forwards current registry credentials to Swarm agents per Engine support, enabling workers to pull private images. It **does not** replace secret/credential rotation, configure registry CA trust on nodes, or override organizational credential policies.
 
-**Không nhập registry password trực tiếp vào CLI arguments hoặc file stack đã commit.** Dùng CI secret store, `docker login --password-stdin` khi phù hợp, token read-only cho workers và chính sách lifetime/rotation.
+**Never pass registry passwords via CLI arguments or committed stack files.** Use CI secret stores, `docker login --password-stdin` where appropriate, read-only worker tokens, and rotation policies.
 
-### 5.5. Lỗi image pull thường chỉ lộ trong task history
+### 5.5. Image pull failures surface mainly in task history
 
-Một stack có thể được tạo thành công nhưng service báo `0/3`:
+A stack deploy can succeed immediately while the service sits at `0/3`:
 
 ~~~bash
 docker stack services mystack
@@ -425,13 +423,13 @@ docker stack ps mystack --no-trunc
 docker service ps --no-trunc mystack_api
 ~~~
 
-Các thông báo như `No such image`, `pull access denied`, `manifest unknown`, `no matching manifest` và TLS/x509 errors hướng đến **registry/digest/credentials/platform**, không phải mặc định lỗi app code.
+Messages such as `No such image`, `pull access denied`, `manifest unknown`, `no matching manifest`, and TLS/x509 errors point to **registry/digest/credentials/platform**, not app code bugs.
 
-## 6. Networking khi triển khai stack: overlay, service DNS và routing mesh
+## 6. Networking in stacks: overlays, service DNS, and routing mesh
 
-Docker Compose trên một Engine thường tạo user-defined bridge networks. Khi triển khai stack trên Swarm, services cần giao tiếp qua **overlay networks** được thiết kế cho nhiều nodes.
+Single-Engine Compose defaults to user-defined bridge networks. Swarm stacks require **overlay networks** spanning multiple nodes.
 
-### 6.1. Overlay network kết nối tasks trên nhiều hosts
+### 6.1. Overlay networks connect tasks across hosts
 
 ~~~yaml
 version: "3.8"
@@ -455,13 +453,13 @@ networks:
     driver: overlay
 ~~~
 
-Đây là cấu trúc minh họa, **không có registry thật**. Khi stack được đặt tên `shop`, network được tạo theo cơ chế stack (thường là `shop_backend`), service names theo stack (ví dụ `shop_api`); bên trong network, các services có thể dùng DNS aliases thích hợp để tìm nhau.
+Illustrative config, **no real registry**. When deployed as stack `shop`, the network is created with stack scope (usually `shop_backend`), and services are named `shop_api`, etc.; inside that shared network, services resolve each other using appropriate DNS aliases.
 
-Các ứng dụng không nên ghi cứng IP của task/container: một task bị thay thế có thể nhận IP khác. Dùng **service discovery** và xử lý DNS/reconnect theo điều kiện thực tế.
+Applications must never hardcode task/container IPs—replacement tasks receive different IPs. Rely on **service discovery** with proper DNS refresh and reconnect logic.
 
-### 6.2. VIP và DNS round-robin là hai chế độ khác
+### 6.2. VIP and DNS round-robin are two distinct modes
 
-Swarm mặc định thường dùng **virtual IP (VIP)** cho service discovery:
+Swarm defaults to **virtual IP (VIP)** for internal service discovery:
 
 ~~~text
 client task
@@ -475,9 +473,9 @@ client task
            task A     task B     task C
 ~~~
 
-Với `endpoint_mode: dnsrr`, DNS có thể trả nhiều địa chỉ task (không thông qua VIP load balancer theo cách mặc định). Những lựa chọn này ảnh hưởng tới connection pooling, DNS caching, ứng dụng client, external load balancing và service failover.
+With `endpoint_mode: dnsrr`, DNS returns multiple task IPs instead of routing through a VIP load balancer. This choice affects connection pooling, DNS caching, client behavior, external LBs, and failover.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -487,18 +485,18 @@ services:
       endpoint_mode: vip
 ~~~
 
-**Giới hạn quan trọng:** kết hợp `endpoint_mode: dnsrr` với **ingress-mode published ports** không phải cấu hình phù hợp theo Swarm restrictions. Nếu cần DNSRR, xem mô hình external load balancer/host port publishing và xác minh thực tế.
+**Important restriction:** combining `endpoint_mode: dnsrr` with **ingress-mode published ports** is unsupported under Swarm rules. For DNSRR services needing external traffic, use an external load balancer or host-mode publishing and verify behavior.
 
-### 6.3. Published port của Swarm không giống 127.0.0.1:host:container
+### 6.3. Swarm published ports are not `127.0.0.1:host:container`
 
-Trong Compose local, cấu hình:
+In local Compose:
 
 ~~~yaml
 ports:
   - "127.0.0.1:18088:80"
 ~~~
 
-được hiểu là host port mapping với địa chỉ bind được chỉ định trên Engine hiện tại. Với Swarm, published service port mặc định sử dụng **ingress routing mesh**. Một request tới **bất kỳ node nào trong Swarm** ở published port có thể được định tuyến tới task service đang chạy trên node khác.
+binds the container port to loopback on the current Engine. In Swarm, published service ports default to the **ingress routing mesh**, accepting requests arriving on **any Swarm node** at that port and routing them to tasks on other nodes.
 
 ~~~mermaid
 flowchart LR
@@ -508,11 +506,11 @@ flowchart LR
     N --> C["Node C\nweb task 2:80"]
 ~~~
 
-**Đừng suy rằng một chuỗi host IP trong tệp Compose sẽ giới hạn listener của Swarm ingress vào `127.0.0.1`.** Đối với stack, sử dụng long syntax hỗ trợ service publish và áp firewall/load balancer/network policy để giới hạn exposure.
+**Never assume a host IP string in Compose syntax locks Swarm ingress down to `127.0.0.1`.** In stacks, use long port syntax and enforce firewalls, load balancers, and network policies to control exposure.
 
-### 6.4. Long port syntax cho ingress và host
+### 6.4. Long port syntax for ingress and host modes
 
-Ví dụ published port qua routing mesh:
+Ingress routing mesh example:
 
 ~~~yaml
 services:
@@ -527,9 +525,9 @@ services:
       replicas: 3
 ~~~
 
-Với Swarm mode `ingress`, dịch vụ có thể nhận kết nối qua published port trên **các nodes**, ngay cả node không chạy web task, miễn là firewall/network routing cho phép. Đây là **mô hình theo cluster**, không phải chỉ “host port của container 1”.
+In Swarm `ingress` mode, connections arrive across **nodes**—even taskless nodes—provided firewalls and routing permit. This is a **cluster-wide service endpoint**, not merely “host port on container 1.”
 
-Ví dụ `mode: host`:
+`mode: host` example:
 
 ~~~yaml
 services:
@@ -544,13 +542,13 @@ services:
       replicas: 1
 ~~~
 
-Trong `mode: host`, published port gắn trực tiếp trên node **đang chạy task**, không thông qua routing mesh như `ingress`. Nếu `published` là một port cố định, các tasks cùng service **không thể cùng bind port đó trên một node**. Điều này ảnh hưởng scale và placement; cần đủ nodes hoặc external load balancer.
+In `mode: host`, published ports bind directly on nodes **running tasks**, bypassing the ingress routing mesh. With a fixed `published` port, multiple tasks of that service **cannot bind that port on the same node**, constraining scaling and placement unless enough nodes or an external LB exist.
 
-**Không nhầm:** `mode: host` của service port **không phải** cùng khái niệm với `network_mode: host` cho container networking. Chúng có ranh giới cấu hình và hậu quả khác nhau.
+**Do not confuse:** `mode: host` on a service port **is not** `network_mode: host` for container networking. Their config boundaries and consequences differ.
 
-### 6.5. Port đang trống trên manager chưa chắc deploy được
+### 6.5. A free port on the manager doesn't guarantee deployability
 
-Ở single-node lab, cổng `18088` có thể đã được sử dụng bởi container khác hoặc host process. Trên multi-node cluster, thiết kế routing mesh và ingress firewall cũng phải phù hợp. Trước khi deploy:
+In a single-node lab, port `18088` might already be bound by another container or host process. In multi-node clusters, ingress firewalls and routing mesh rules also apply. Check beforehand:
 
 ~~~bash
 docker ps --format '{{.Names}} {{.Ports}}'
@@ -558,33 +556,33 @@ docker service ls
 docker service inspect --format '{{json .Endpoint.Ports}}' SERVICE_NAME
 ~~~
 
-`SERVICE_NAME` là placeholder. Nếu chưa có service tương ứng, `docker service inspect` sẽ báo không tìm thấy; dùng lệnh này khi chẩn đoán service thật.
+`SERVICE_NAME` is a placeholder. If nonexistent, `docker service inspect` errors; use this when inspecting existing services.
 
-**An toàn:** lab ở phần sau publish Nginx demo trên `18088`. Chỉ chạy trên host lab biệt lập/được phép mở cổng. Nếu host có public IP, phải dùng firewall giới hạn clients, không coi đây là service có authentication/TLS production.
+**Safety:** the later lab publishes demo Nginx on `18088`. Run only on an isolated lab host authorized for that port. On hosts with public IPs, block untrusted clients via firewall—never mistake this demo for an authenticated/TLS production endpoint.
 
-### 6.6. Overlay network không tự mã hóa mọi luồng dữ liệu
+### 6.6. Overlays do not automatically encrypt all data flows
 
-Swarm có khả năng bảo vệ control plane, nhưng **application traffic trên overlay** cần được phân tích riêng. Khi có yêu cầu bảo mật cao, xem tùy chọn overlay encryption được Docker hỗ trợ, TLS ở tầng ứng dụng và network segmentation.
+Swarm secures control-plane traffic, yet **application overlay traffic** must be assessed independently. For high-sensitivity workloads, evaluate Docker's overlay encryption option, application-level TLS, and network segmentation.
 
-Tránh mở `2377/tcp`, `7946/tcp+udp` và `4789/udp` ra Internet công cộng. Việc các nodes trao đổi overlay cần network cho phép đúng ports, nhưng phạm vi phải giới hạn giữa các members.
+Never expose `2377/tcp`, `7946/tcp+udp`, or `4789/udp` to the public Internet. Cluster nodes need those ports open strictly among trusted cluster members.
 
-### 6.7. Healthcheck không thay external traffic policy
+### 6.7. Healthchecks do not replace external traffic policies
 
-Một task có healthcheck `healthy` có thể vẫn nằm sau external load balancer cấu hình sai, còn một service có `2/2` tasks không chứng minh dữ liệu user đang đi qua TLS/ACL đúng. Cần kiểm thử request từ **vị trí client thực** và phân biệt:
+A `healthy` task can still sit behind a misconfigured external load balancer, and `2/2` tasks never prove user traffic crosses TLS/ACLs cleanly. Test from **real client locations** and separate:
 
-- Service spec có published port chưa.
-- Node firewall/cloud security group có cho kết nối không.
-- Overlay ingress hoạt động không.
-- Process có listen đúng `0.0.0.0:target` trong container không.
-- Reverse proxy có trỏ đúng service DNS, protocol và TLS không.
+- Does the service spec publish the port?
+- Do node firewalls/cloud security groups permit connections?
+- Is the ingress overlay healthy?
+- Does the process listen on `0.0.0.0:target` inside the container?
+- Does the reverse proxy target the right service DNS, protocol, and TLS?
 
-## 7. Persistent storage trong Swarm: node nào giữ dữ liệu?
+## 7. Persistent storage in Swarm: which node holds the data?
 
-Đây là khác biệt lớn nhất khi chuyển các stack **stateful** từ một Engine sang nhiều nodes.
+This is the biggest difference when moving **stateful** stacks from one Engine to multiple nodes.
 
-### 7.1. Named volume với local driver thường là dữ liệu theo node
+### 7.1. Local-driver named volumes stay per node
 
-Ví dụ:
+Example:
 
 ~~~yaml
 version: "3.8"
@@ -601,30 +599,30 @@ volumes:
     driver: local
 ~~~
 
-Đây là **cấu trúc minh họa, không phải deployment DB production**: PostgreSQL còn cần secrets, backup, initialization, memory và consistency policy. Với Docker `local` volume driver, một named volume có tên logic như `db-data` thường là **storage trên node hiện chạy task**, không phải shared disk magically xuất hiện trên mọi node.
+This is an **illustrative structure, not a production DB deployment**: PostgreSQL still needs secrets, initialization, backups, memory tuning, and consistency policies. With Docker's `local` driver, `db-data` is **storage local to whichever node currently runs the task**, not a shared disk magically present across all nodes.
 
-Nếu task `db` được Swarm reschedule từ Node A sang Node B, B có thể tạo một **volume local khác với tên tương tự nhưng dữ liệu trống**, khiến database khởi tạo lại như môi trường mới. Điều đó có thể gây mất tính liên tục dữ liệu dù `docker stack services` chỉ hiển thị `1/1`.
+If Swarm reschedules `db` from Node A to Node B, B creates an **empty local volume of the same name**, causing PostgreSQL to bootstrap a brand-new database—an effective data outage even while `docker stack services` displays `1/1`.
 
-**Quy tắc:** Swarm scheduler quản lý tasks, **không tự replicate dữ liệu volume**.
+**Rule:** The Swarm scheduler orchestrates tasks, **never automatic volume data replication**.
 
-### 7.2. Các chiến lược cho stateful services
+### 7.2. Strategies for stateful services
 
-| Chiến lược | Khi có thể dùng | Giới hạn |
+| Strategy | When suitable | Limitations |
 | --- | --- | --- |
-| **Placement constraint pin vào node** | Lab/instance có storage local cần cố định | Node chết thì service mất availability |
-| **Shared storage/volume plugin** | Có driver hỗ trợ multi-node, semantics phù hợp | Cần kiểm tra consistency, fencing, permissions |
-| **External managed database** | Muốn tách DB availability khỏi Swarm tasks | Cần network, credentials, backup, HA riêng |
-| **Database replication cluster** | DB được thiết kế HA với quorum/replication | Phức tạp, cần xử lý split-brain/backup |
-| **Stateless app + object storage** | Uploads/results được đẩy ra storage bền | Phải thiết kế transactional writes, access control |
+| **Pin to node via placement constraint** | Lab or single-node instance bound to local disk | Losing that node makes the service unavailable |
+| **Shared storage/volume plugin** | Multi-node driver with matching semantics | Verify consistency, fencing, and permissions |
+| **External managed database** | Decouple DB availability from Swarm tasks | Requires separate networking, auth, backups, HA |
+| **Database replication cluster** | DB natively designed for quorum/replication | High complexity; must handle split-brain/backups |
+| **Stateless app + object storage** | Uploads/artifacts offloaded to durable object store | Requires transactional/access design |
 
-Ví dụ ràng buộc placement:
+Placement constraint example:
 
 ~~~bash
-# Chỉ chạy trên Swarm có quyền và node lab thực, hostname phải tồn tại.
+# Run only on an authorized Swarm with a real lab node; hostname must exist.
 docker node update --label-add storage=lab-node NODE_NAME
 ~~~
 
-Trong file stack:
+In stack YAML:
 
 ~~~yaml
 deploy:
@@ -633,81 +631,79 @@ deploy:
       - node.labels.storage == lab-node
 ~~~
 
-**Cảnh báo:** placement chỉ làm scheduler chọn node có label, không bảo vệ khỏi disk failure hoặc tự replicate data. Nếu node không available hoặc label sai, tasks có thể `Pending` vô hạn. Labels do manager quản trị, không dựa vào text hostname tự đoán.
+**Warning:** placement merely tells the scheduler to pick a labeled node—it never protects against disk failure or replicates data. Missing nodes or typos leave tasks `Pending` indefinitely. Manage labels via managers rather than guessing hostnames.
 
-### 7.3. Bind mount trên các nodes cũng không portable
+### 7.3. Bind mounts across nodes are not portable either
 
-Compose local:
+Local Compose:
 
 ~~~yaml
 volumes:
   - ./data:/var/lib/app
 ~~~
 
-thường ám chỉ thư mục tương đối với project trên **một máy**. Swarm task có thể được đặt trên node khác, nơi `./data` không tồn tại hoặc chứa dữ liệu khác. Legacy stack parser/Engine còn có thể yêu cầu absolute bind mount paths trong các trường hợp; **đừng dựa vào relative bind mounts như mô hình portable**.
+refers to a project-relative directory on **one host**. Swarm may place tasks on nodes lacking `./data` or holding completely different files. Legacy stack parsers/Engines often require absolute paths as well—**never rely on relative bind mounts as a portable cluster pattern**.
 
-Nếu buộc dùng bind mount cho Swarm, cần bảo đảm:
+If bind mounts are unavoidable in Swarm, guarantee:
 
-- Đường dẫn tuyệt đối phù hợp đã có ở **mọi node được phép schedule**.
-- Permissions/SELinux/AppArmor và UID/GID đúng.
-- Nội dung config/data nhất quán theo yêu cầu.
-- Placement/routing/backup được quản trị rõ.
+- Matching absolute paths pre-exist on **every eligible node**.
+- Correct permissions, SELinux/AppArmor labels, and UID/GID.
+- Consistent content across nodes as required.
+- Explicit placement, routing, and backup design.
 
-Với cấu hình tĩnh nhỏ, **Swarm configs** thường thích hợp hơn bind mount source file trên từng host. Với dữ liệu nhạy cảm, dùng **Swarm secrets** hoặc secret manager tương ứng.
+For small static configs, **Swarm configs** beat host bind mounts; for sensitive values, use **Swarm secrets** or a secret manager.
 
-### 7.4. docker stack rm không phải nút xóa hết dữ liệu
-
-
+### 7.4. `docker stack rm` is not a “delete all data” button
 
 ~~~bash
 docker stack rm mystack
 ~~~
 
-Lệnh xóa stack services và các tài nguyên do stack quản lý phù hợp (như networks/configs/secrets thuộc stack theo semantics), nhưng **không mặc nhiên xóa dữ liệu trong volumes**. Swarm không tự backup volumes, và volumes có thể tồn tại trên nhiều nodes sau khi services biến mất.
+This removes stack services and stack-owned resources (such as stack networks/configs/secrets per semantics), yet **does not delete volume data by default**. Swarm does not back up volumes, and volumes persist on nodes after services disappear.
 
-Không suy rằng `stack rm` giống `docker compose down -v`. Và cũng **không** chạy `docker volume prune --all` để “dọn nốt stack” nếu có database/uploads chưa backup; nó có thể phá dữ liệu của dự án khác hoặc volume không còn container tham chiếu.
+Never equate `stack rm` with `docker compose down -v`. Nor should you run `docker volume prune --all` to “finish cleaning a stack” if unbacked-up databases or uploads remain—it can destroy data from other projects or unattached volumes.
 
-### 7.5. Cần backup và restore drill
+### 7.5. Practice backups and restore drills
 
-Một quy trình tốt cho stateful stack:
+A solid stateful stack workflow:
 
-1. Xác định volume backend/driver và node đang giữ dữ liệu thật.
-2. Backup consistent với loại database (logical dump, snapshot/WAL/replication).
-3. Kiểm tra restore trên môi trường khác.
-4. Mô tả thao tác failover/fencing khi node mất kết nối.
-5. Kiểm thử trường hợp task bị reschedule để chứng minh storage vẫn chính xác.
-6. Giám sát volume capacity, quota, IO và permissions.
+1. Identify the volume backend/driver and which node holds live bytes.
+2. Run DB-consistent backups (logical dumps, snapshots/WAL/replication).
+3. Test restores in an isolated environment.
+4. Define failover/fencing steps when nodes disconnect.
+5. Test task rescheduling to prove storage identity stays intact.
+6. Monitor volume capacity, quotas, IO, and permissions.
 
-**Cảnh báo học thuật:** demo Swarm một node không chứng minh volume service có HA. Khi di chuyển sang multi-node, storage là một thiết kế **riêng**, không phải trường YAML `volumes:` tự lo mọi thứ.
+**Academic warning:** single-node Swarm demos never prove volume HA. Across multiple nodes, storage requires a **dedicated architecture**, never just a YAML `volumes:` key.
 
-## 8. Swarm secrets và configs: có hỗ trợ nhưng khác lifecycle local
+## 8. Swarm secrets and configs: supported, yet distinct from local lifecycles
 
-### 8.1. Secrets và configs là Swarm objects
+### 8.1. Secrets and configs are Swarm objects
 
-Swarm hỗ trợ quản lý secrets/configs cho services; manager phân phối chúng tới tasks được phép sử dụng. **Secret** dùng cho dữ liệu nhạy cảm, **config** dùng cho nội dung không nhạy cảm như server config.
+Swarm manages secrets/configs centrally on managers and distributes them to authorized tasks. **Secrets** protect sensitive payloads; **configs** distribute non-sensitive files like server configs.
 
-| Loại | Ví dụ | Cách sử dụng |
+| Type | Examples | Proper usage |
 | --- | --- | --- |
-| `secret` | DB password, TLS private key | Giới hạn truy cập, mount file secret |
-| `config` | Nginx config, app feature config không nhạy cảm | Mount file cấu hình, quản lý phiên bản |
-| `environment` | Port, log level, feature flags không nhạy cảm | Có thể hiển thị trong service/container inspect |
-| Registry auth | Token để pull private image | Quản lý riêng với `--with-registry-auth` |
+| `secret` | DB passwords, TLS private keys | Restrict access; mount as secret files |
+| `config` | Nginx configs, non-sensitive app settings | Mount config files; version changes |
+| `environment` | Ports, log levels, non-sensitive flags | Visible in service/container inspect |
+| Registry auth | Private image pull tokens | Manage separately with `--with-registry-auth` |
 
-Không xem `environment: DB_PASSWORD=...` là secret an toàn chỉ vì dịch vụ chạy trong Swarm. Environment variables/service specs có thể bị lộ qua inspect/diagnostics hoặc logs không được kiểm soát.
+Never treat `environment: DB_PASSWORD=...` as a secure secret merely because it runs in Swarm. Env vars and specs leak via inspect, diagnostics, and unredacted logs.
 
-### 8.2. Tạo external secret/config bằng CLI quản trị
+### 8.2. Creating external secrets/configs via admin CLI
 
-Ví dụ cấu trúc:
+Pattern:
 
 ~~~bash
-# Sau khi đã có file secret và config nguồn trên máy quản trị được cấp quyền:
+# After preparing source secret/config files on an authorized admin machine:
 docker secret create app_db_password_v1 ./db-password.txt
 docker config create app_nginx_conf_v1 ./nginx.conf
 ~~~
 
-**Đường dẫn là minh họa; không ghi mật khẩu thật vào repo, command line, logs hay tài liệu học.** Những lệnh trên tạo Swarm objects toàn cluster theo quyền quản trị, nên chỉ chạy khi đã có chính sách đặt tên, ownership và rotation phù hợp.
+**Paths are illustrative; never commit real passwords to repos, command lines, logs, or study notes.** These commands create cluster-wide Swarm objects requiring admin permissions and naming/ownership/rotation policies.
 
-Một stack có thể **tham chiếu external objects**:
+Stacks can **reference external objects**:
 
 ~~~yaml
 version: "3.8"
@@ -731,13 +727,13 @@ configs:
     name: app_nginx_conf_v1
 ~~~
 
-Với config tên khác nội dung (`app_nginx_conf_v1` dùng cho `/etc/myapp/app.conf`), chỉ là ví dụ tên; trong dự án thật, nên đặt tên nhất quán để tránh nhầm.
+Using `app_nginx_conf_v1` for `/etc/myapp/app.conf` is just a naming example; in real projects, keep names consistent to avoid confusion.
 
-### 8.3. Không cập nhật secret/config in place
+### 8.3. Never update secrets/configs in place
 
-Swarm secrets/configs là **immutable objects** theo cơ chế quản lý. Nếu cần thay nội dung, thường tạo object mới có tên/version mới rồi cập nhật service stack để reference mới, xác nhận rollout, sau đó xóa object cũ khi không còn service dùng.
+Swarm secrets and configs are **immutable objects**. To change contents, create a new versioned object, update the stack reference, verify rollout, and remove the old object only once unreferenced.
 
-Ví dụ lifecycle:
+Lifecycle flow:
 
 ~~~text
 app_db_password_v1 -> tasks of service A
@@ -747,36 +743,36 @@ verify app access and graceful rollback
 remove v1 only after no service references it
 ~~~
 
-Không đưa nội dung secret vào log hoặc lệnh inspect để “kiểm tra xem đã thay” — hãy xác nhận object version/name và việc ứng dụng hoạt động với credential được cấp.
+Never print secret values into logs or inspect outputs to “check if rotation worked”—verify the referenced object version/name and confirm the app authenticates cleanly.
 
-### 8.4. Compose secrets local và Swarm secrets không giống hệt
+### 8.4. Local Compose secrets vs. Swarm secrets
 
-Compose local có thể dùng file secrets do Compose mount vào container, nhưng Swarm secrets được quản lý như **Swarm cluster objects**. Không mặc định mọi quyền/UID/GID/rotation của local Compose bind-backed secrets sẽ trùng với Swarm services; phải xác minh trên target platform và image user cụ thể.
+Local Compose may bind-mount secret files directly, whereas Swarm manages secrets as **Swarm cluster objects**. Do not assume permissions, UID/GID, or rotation behavior from local Compose matches Swarm tasks—verify on the target platform and user.
 
-Nếu dùng `secrets: file: ./...` trong stack, cần kiểm soát file nguồn **trên máy manager chạy deploy**; đừng đưa credential vào Git. Trong nhiều quy trình doanh nghiệp, dùng `external: true` và tạo/rotate bằng một bước quản trị riêng an toàn hơn.
+When using `secrets: file: ./...` in a stack, protect source files **on the manager running deploy** and never commit credentials to Git. Enterprise workflows often prefer `external: true` with separate audited create/rotation steps.
 
-## 9. Lab tự chứa: triển khai một stack hai services trên single-node Swarm
+## 9. Self-contained lab: deploying a two-service stack on a single-node Swarm
 
-Lab này dùng **hai public images** và **không cần build source code**, để tập trung quan sát chính xác `docker stack deploy` và Swarm scheduling. Gồm:
+This lab uses **two public images** with **zero source builds**, focusing squarely on `docker stack deploy` and Swarm scheduling:
 
-- `web`: Nginx phục vụ HTTP trên container port 80, hai replicas, service ingress published port `18088`.
-- `worker`: Alpine shell chạy foreground, in heartbeat mỗi khoảng 15 giây, một replica.
-- `app_net`: overlay network dành riêng cho stack.
+- `web`: Nginx serving HTTP on container port 80, two replicas, ingress published port `18088`.
+- `worker`: Alpine shell running in foreground, printing a heartbeat roughly every 15 seconds, one replica.
+- `app_net`: dedicated overlay network for the stack.
 
-**Không có database, named volumes, private registry hay secrets**, nhằm tránh dữ liệu cần backup và quyền truy cập không cần thiết. Lab **không** dùng `docker compose up` để triển khai service và **không** minh họa production HA: một node bị lỗi thì tất cả tasks dừng.
+**No databases, named volumes, private registries, or secrets**, avoiding persistent data and extra credentials. This lab **never** uses `docker compose up` and **does not** demonstrate production HA: losing the sole node stops all tasks.
 
-**Điều kiện an toàn:** chỉ chạy trên Docker Engine lab đã bật Swarm, bạn có quyền quản lý, đủ khả năng pull image từ registry public, và port `18088` không bị chiếm. **Swarm ingress port có thể mở trên mọi interface/node**; chỉ làm trên host biệt lập hoặc có firewall giới hạn clients. Nếu máy là server Internet/public, **không triển khai nguyên cấu hình published port khi chưa kiểm soát exposure**.
+**Safety prerequisites:** run only on a Swarm-enabled lab Docker Engine you administer, able to pull public images, with port `18088` free. **Swarm ingress ports can open across all interfaces/nodes**; run only on an isolated host or behind client-restricting firewalls. On public Internet servers, **never deploy published ports without controlling exposure**.
 
-### 9.1. Tạo thư mục riêng cho lab
+### 9.1. Create a dedicated lab directory
 
 ~~~text
 swarm-stack-lab/
 └── stack.yml
 ~~~
 
-Toàn bộ lệnh đọc/triển khai ở phần này chạy từ thư mục chứa file `stack.yml`. Không tạo file mới trong repository nội dung học; đây là hướng dẫn cho người thực hành.
+Run all read/deploy commands from inside the directory containing `stack.yml`. Never create test files inside the learning-content repository; this is solely a learner guide.
 
-Trước khi bắt đầu:
+Before starting:
 
 ~~~bash
 docker context show
@@ -786,9 +782,9 @@ docker service ls
 docker ps --format '{{.Names}} {{.Ports}}'
 ~~~
 
-Nếu `swlab` đã tồn tại hoặc port đang được workload khác sử dụng, **không xóa để làm lab**. Hãy chọn tên stack/port khác và thay nhất quán trong các lệnh. Nếu chưa có Swarm, chỉ `docker swarm init` khi đây là Engine **riêng cho lab** như phần 2.
+If `swlab` already exists or port `18088` is occupied by another workload, **do not delete it**. Pick another stack name/port and substitute consistently. If Swarm is inactive, run `docker swarm init` only on a **dedicated lab Engine** as covered in Section 2.
 
-### 9.2. File stack.yml hoàn chỉnh
+### 9.2. Complete `stack.yml`
 
 ~~~yaml
 version: "3.8"
@@ -849,44 +845,44 @@ networks:
     driver: overlay
 ~~~
 
-**Vì sao file này thích hợp cho stack?**
+**Why is this file well-suited for stacks?**
 
-- Mỗi service dùng **image có trên public registry**, không yêu cầu `build:`.
-- `deploy.replicas` mô tả số tasks mong muốn; không đặt `container_name`.
-- `deploy.restart_policy` và `deploy.update_config` mô tả Swarm service behavior.
-- Overlay network phục vụ service tasks, không mount relative bind directories.
-- Không dùng `depends_on`, `profiles`, `develop.watch` hoặc local `.env`.
-- Cổng `18088` được publish ở **cấp service ingress**, không mang ý nghĩa chỉ bind loopback.
+- Both services use **public registry images**, avoiding `build:`.
+- `deploy.replicas` defines desired tasks without `container_name`.
+- `deploy.restart_policy` and `deploy.update_config` express Swarm behavior.
+- Overlay network connects service tasks without relative bind directories.
+- Omits `depends_on`, `profiles`, `develop.watch`, and local `.env`.
+- Port `18088` publishes as **service-level ingress**, not a loopback-only claim.
 
-**Lưu ý image tags:** `nginx:stable-alpine` là **tag có thể di chuyển**, `alpine:3.21` cũng có thể được rebuild với patch revisions. Ví dụ dễ làm lab và không giả vờ là immutable. Trong CI/production phải chọn images được hỗ trợ, kiểm tra CVE/SBOM/provenance, ghi digest và pin version/digest theo policy.
+**Image tag note:** `nginx:stable-alpine` is a **mutable tag**, and `alpine:3.21` can also receive patch rebuilds. These keep the lab simple without pretending to be immutable. In CI/production, scan CVEs/SBOMs/provenance and pin digests per policy.
 
-**Lưu ý bảo mật:** `worker` chỉ in chuỗi cố định, không chạy app thật hay xử lý dữ liệu nhạy cảm. Nếu thay bằng worker production, phải xử lý SIGTERM, ACK/retry/idempotency và secrets.
+**Security note:** `worker` prints a fixed string without touching real apps or sensitive data. Production workers need `SIGTERM` handling, ACK/retry/idempotency, and secrets.
 
-### 9.3. Kiểm tra cấu hình bằng docker stack config
+### 9.3. Validate configuration with `docker stack config`
 
 ~~~bash
 docker stack config --compose-file stack.yml
 ~~~
 
-Lệnh này đọc/merge/interpolate theo parser stack và in mô hình cuối. Kiểm tra:
+This parses/merges/interpolates using the stack parser and prints the effective config. Verify:
 
-- Có đúng hai services `web`, `worker`?
-- `web.deploy.replicas` là `2`, `worker` là `1`?
-- Port target `80`/published `18088`, mode `ingress`?
-- Network `app_net` có driver `overlay`?
-- Có warning/unsupported options không?
+- Exactly two services (`web`, `worker`)?
+- `web.deploy.replicas` = `2`, `worker` = `1`?
+- Port `target: 80` / `published: 18088`, `mode: ingress`?
+- Network `app_net` uses `driver: overlay`?
+- Any warnings or unsupported options?
 
-**Không** dùng `docker compose config` như bằng chứng duy nhất vì parser của Compose V2 khác stack legacy. Một file có thể hợp lệ theo Compose V2 nhưng không phù hợp Swarm.
+**Never** rely solely on `docker compose config`, as Compose V2's parser differs from legacy stacks. A file valid under Compose V2 can fail or behave differently in Swarm.
 
-**Lưu ý:** `docker stack config` có thể in environment values được nội suy. Với tệp có secrets/registry URLs nhạy cảm, chỉ chạy trong hệ thống được kiểm soát và không đưa toàn bộ output vào issue công khai.
+**Note:** `docker stack config` prints interpolated environment values. With sensitive registry URLs or secrets, run only in controlled environments and never paste full outputs publicly.
 
-### 9.4. Deploy stack từ manager
+### 9.4. Deploy the stack from the manager
 
 ~~~bash
 docker stack deploy --compose-file stack.yml swlab
 ~~~
 
-Một output minh họa:
+Illustrative output:
 
 ~~~text
 Creating network swlab_app_net
@@ -894,9 +890,9 @@ Creating service swlab_worker
 Creating service swlab_web
 ~~~
 
-Đây **không phải** kết quả đã thực thi; chỉ là ví dụ dạng output. Thứ tự lines và nội dung thực tế có thể khác theo Docker version/task scheduler. Lệnh deploy thường trở về sau khi gửi cấu hình; **không được hiểu “Creating service” = replicas đã Running/healthy**.
+This is **not** live captured output; order and exact lines vary by Docker version and scheduler. `deploy` returns immediately after submitting the spec—**never equate “Creating service” with Running/healthy replicas**.
 
-### 9.5. Xác minh tasks đã hội tụ
+### 9.5. Verify task convergence
 
 ~~~bash
 docker stack ls
@@ -907,7 +903,7 @@ docker service ps --no-trunc swlab_web
 docker service ps --no-trunc swlab_worker
 ~~~
 
-Kỳ vọng sau khi image pull và scheduler hoàn tất:
+Expected once image pulls and scheduling finish:
 
 ~~~text
 NAME           MODE          REPLICAS
@@ -915,11 +911,11 @@ swlab_web      replicated    2/2
 swlab_worker   replicated    1/1
 ~~~
 
-Các dòng trên chỉ minh họa cột quan trọng; Docker CLI thực tế còn hiển thị IMAGE/PORTS và IDs. Nếu thấy `0/2` hoặc `1/2`, phải đọc **task history và lỗi** chứ không chờ vô hạn hoặc chạy lại deploy liên tục.
+Above lines highlight key columns; real CLI output also shows `IMAGE`, `PORTS`, and `ID`s. If stuck at `0/2` or `1/2`, read **task history and errors** rather than waiting indefinitely or re-running deploy blindly.
 
-Trong single-node Swarm, hai web tasks và một worker task có thể cùng nằm trên manager node. Điều này **không chứng minh** tasks được phân bố HA trên nhiều hosts.
+In a single-node Swarm, both web tasks and the worker task run on the manager node—this **does not demonstrate** multi-host HA.
 
-### 9.6. Đọc service spec và logs
+### 9.6. Inspect service specs and logs
 
 ~~~bash
 docker service inspect --pretty swlab_web
@@ -929,23 +925,23 @@ docker service ps --no-trunc swlab_web
 docker service logs --timestamps --tail 30 swlab_worker
 ~~~
 
-`docker service logs` tập hợp logs từ service tasks khi logging driver và Engine setup **hỗ trợ**. Theo Docker CLI docs, service logs hỗ trợ `json-file` và `journald` trong những trường hợp quy định; nếu dùng driver ngoài phạm vi, logs có thể không truy cập được qua lệnh này và phải xem logging backend tương ứng.
+`docker service logs` aggregates task logs when supported by the logging driver and Engine setup. Per Docker CLI docs, `service logs` supports `json-file` and `journald` in supported configurations; other drivers require reading from the configured logging backend.
 
-### 9.7. Kiểm thử published port theo mô hình routing mesh
+### 9.7. Test the published port via the routing mesh
 
-Trên host lab đã được kiểm soát firewall:
+On the firewall-controlled lab host:
 
 ~~~bash
 curl --connect-timeout 2 --max-time 8 http://127.0.0.1:18088/
 ~~~
 
-Kỳ vọng nội dung HTML mặc định Nginx. `curl` chạy từ **host/shell**, không phải bên trong image. Nếu Docker Engine là remote context, `127.0.0.1` của laptop **không phải** địa chỉ manager node; dùng node IP được cấp phép/thực sự có route.
+Expect Nginx's default HTML. `curl` runs from the **host/shell**, not inside containers. If using a remote Docker context, `127.0.0.1` on your laptop is **not** the manager node's address; use an authorized routable node IP.
 
-Trên Swarm nhiều nodes, published ingress port có thể truy cập qua các nodes theo routing mesh; nhưng firewall, LB, NAT, cloud security group, OS và network configuration có thể ngăn điều đó. **Không mở public firewall để làm một bài lab đơn giản.**
+In multi-node Swarms, published ingress ports answer across nodes via the routing mesh unless blocked by firewalls, LBs, NAT, cloud security groups, or OS network configs. **Never open public firewalls just for a simple lab.**
 
-### 9.8. Scale bằng service và reconcile với stack file
+### 9.8. Scaling via `service` vs. reconciling with the stack file
 
-Để quan sát desired state, trên **stack lab đã xác minh**:
+To observe desired-state reconciliation on the **verified lab stack**:
 
 ~~~bash
 docker service scale swlab_web=3
@@ -953,20 +949,20 @@ docker stack services swlab
 docker stack ps swlab --no-trunc
 ~~~
 
-Sau khi scale, service có thể hiển thị `3/3` nếu tài nguyên đủ và tasks thành công. Nhưng `stack.yml` vẫn có `replicas: 2`. Lần deploy lại từ file:
+After scaling, the service reaches `3/3` with capacity. Yet `stack.yml` still specifies `replicas: 2`. Re-deploying from the file:
 
 ~~~bash
 docker stack deploy --compose-file stack.yml swlab
 docker stack services swlab
 ~~~
 
-sẽ reconcile desired state từ file về **2 replicas**, nếu spec còn giữ như cũ. Đây là lý do không vận hành hệ thống lâu dài bằng một loạt lệnh `service scale` thủ công rồi quên cập nhật nguồn cấu hình.
+reconciles desired state back to **2 replicas** if the file spec remains unchanged. That is why manual `service scale` tweaks without updating source config drift and revert.
 
-**Source of truth:** dùng Git-reviewed stack manifest/CI release version, hoặc một cơ chế quản lý desired state đã quy định. Những thay đổi bằng `docker service update/scale` có thể bị ghi đè ở lần `stack deploy` kế tiếp.
+**Source of truth:** keep Git-reviewed stack manifests, CI release versions, or a dedicated state controller aligned—manual `docker service update/scale` edits are overwritten on the next `stack deploy`.
 
-### 9.9. Điều chỉnh replicas qua file
+### 9.9. Adjust replicas via the file
 
-Trong file `stack.yml`, đổi:
+In `stack.yml`, change `web` to:
 
 ~~~yaml
 deploy:
@@ -974,7 +970,7 @@ deploy:
   replicas: 3
 ~~~
 
-ở **service web** (giữ những field khác) rồi deploy lại:
+(preserving other fields) and re-deploy:
 
 ~~~bash
 docker stack config -c stack.yml
@@ -982,18 +978,18 @@ docker stack deploy -c stack.yml swlab
 docker stack services swlab
 ~~~
 
-Nếu muốn đưa về trạng thái ban đầu để làm các bài sau, sửa `replicas: 2` và deploy lại. Trên multi-node Swarm, số tasks có thể phân bố khác theo constraints/resources/nodes available.
+Set `replicas: 2` and re-deploy to restore baseline. In multi-node Swarms, tasks distribute per constraints, resources, and available nodes.
 
-### 9.10. Dọn lab: chỉ xóa stack của mình
+### 9.10. Lab cleanup: remove only your own stack
 
-Sau khi đã xác nhận tên stack và không cần giữ tasks:
+After verifying the stack name and confirming tasks are no longer needed:
 
 ~~~bash
 docker stack services swlab
 docker stack rm swlab
 ~~~
 
-Swarm sẽ lần lượt remove services/tasks và network do stack quản lý. Thao tác **không bảo đảm hoàn tất tức thì**: có thể xem tiếp:
+Swarm removes stack services, tasks, and stack-managed networks asynchronously—verify completion with:
 
 ~~~bash
 docker stack ls
@@ -1001,21 +997,19 @@ docker service ls
 docker network ls
 ~~~
 
-Không chạy `docker system prune -a --volumes` để dọn một lab stack. **Không gọi `docker swarm leave --force`** nếu Engine có cluster/data/workloads khác; lab này không yêu cầu rời khỏi Swarm mode. Với project stateful thật, volumes có thể vẫn tồn tại dù stack đã bị xóa.
+Never run `docker system prune -a --volumes` to clean a lab stack. **Never run `docker swarm leave --force`** if the Engine hosts other clusters, data, or workloads; this lab never requires leaving Swarm mode. On stateful production stacks, volumes persist after stack removal.
 
-### 9.11. Nếu lab chưa đủ điều kiện để chạy
+### 9.11. If lab prerequisites aren't met
 
-Nếu Docker Engine không có Swarm manager, host là production/remote hoặc port 18088 không được mở theo policy, **chỉ đọc ví dụ và thực hành các bước kiểm tra cấu hình trên môi trường được cấp phép**. Đừng vì muốn thử một lệnh mà init một Swarm mới trên cluster đang vận hành, xóa service có sẵn hoặc mở firewall public.
+If the Docker Engine is not a Swarm manager, targets production/remote hosts, or cannot open port `18088` per policy, **study the examples and run config-validation commands only in permitted environments**. Never initialize a new Swarm on an active cluster, delete existing services, or open public firewalls just to run a lab command.
 
-## 10. Vòng đời cập nhật stack: deploy lại, rolling update và rollback
+## 10. Stack update lifecycle: re-deploy, rolling updates, and rollback
 
+Running `docker stack deploy -c stack.yml swlab` a second time **updates** the existing stack's service specs in place rather than launching new local Compose containers. Changing image references, env vars, resources, or task templates triggers Swarm task replacements.
 
+### 10.1. Service-level rolling updates
 
-Lần chạy thứ hai của `docker stack deploy -c stack.yml swlab` **cập nhật** stack hiện có theo service specs, thay vì tạo container Compose mới theo một thư mục local. Thay đổi như image reference, environment, resources hoặc task template có thể khiến Swarm thay thế tasks.
-
-### 10.1. Rolling update ở cấp service
-
-Ví dụ:
+Example:
 
 ~~~yaml
 deploy:
@@ -1033,22 +1027,22 @@ deploy:
     order: stop-first
 ~~~
 
-Đây là cấu hình minh họa chính sách update; cần đặt bên trong **service** có image/other fields hợp lệ. `parallelism: 1` thay từng task theo đợt, `delay` chờ giữa các đợt; `monitor` quan sát lỗi trong khoảng cấu hình; `failure_action` quy định phản ứng khi update bị lỗi.
+This illustrates update policy fields placed inside a valid **service** definition. `parallelism: 1` replaces one task per batch, `delay` spaces batches, `monitor` watches for crashes, and `failure_action` sets the reaction to update failures.
 
-**Quan trọng:** Swarm service update chỉ bảo vệ tốt khi ứng dụng có health/readiness đúng, graceful shutdown và data/API schema tương thích. Scheduler không tự hiểu một task “Running” có phục vụ đúng business function hay không.
+**Important:** Swarm rolling updates only protect reliably when apps have proper health/readiness, graceful shutdown, and compatible data/API schemas. The scheduler never verifies whether a `Running` task executes business logic cleanly.
 
-### 10.2. stop-first và start-first
+### 10.2. `stop-first` vs. `start-first`
 
-| Thứ tự | Hành vi khái quát | Đánh đổi |
+| Order | General behavior | Trade-off |
 | --- | --- | --- |
-| `stop-first` | Dừng task cũ rồi tạo task mới trong đợt update | Có thể giảm capacity tạm thời |
-| `start-first` | Tạo task mới trước, sau đó dừng task cũ | Cần đủ capacity, lưu ý host-bound ports và stateful locks |
+| `stop-first` | Stops old task before starting replacement in batch | Can reduce capacity temporarily |
+| `start-first` | Starts new task first, then stops old task | Needs spare capacity; beware host-bound ports and stateful locks |
 
-Nếu dùng `mode: host` cùng fixed published port và chỉ có một port trên node, `start-first` có thể gây conflict vì task mới/cũ cùng muốn bind. Với ingress routing mesh, service-level publish behavior khác nhưng vẫn phải kiểm tra tài nguyên và readiness.
+With `mode: host` and a fixed published port on a single-port node, `start-first` collides because old and new tasks fight for the port. Ingress mode avoids that port collision, yet still requires headroom and readiness.
 
-### 10.3. Thay image bằng stack file thay vì service update thủ công
+### 10.3. Updating images via stack file rather than manual service updates
 
-Khi CI phát hành version mới:
+When CI releases a new version:
 
 ~~~yaml
 services:
@@ -1062,7 +1056,7 @@ services:
         failure_action: rollback
 ~~~
 
-Sau khi kiểm chứng registry image/digest, apply:
+After verifying the registry image/digest, apply:
 
 ~~~bash
 docker stack config -c stack.yml
@@ -1071,62 +1065,62 @@ docker stack ps mystack --no-trunc
 docker service inspect --pretty mystack_api
 ~~~
 
-Image/stack names trong ví dụ là placeholders. Đừng thay trực tiếp production `api` với tag chưa kiểm thử; cần backward-compatible database migrations, secrets/config versioning và rollback plan.
+Image and stack names are placeholders. Never roll untested tags straight to production `api`; ensure backward-compatible DB migrations, secret/config versioning, and rollback plans.
 
-### 10.4. docker service update và rollback
+### 10.4. `docker service update` and rollback
 
-Với service đã tồn tại, có thể quan sát hoặc thao tác:
+For an existing service, inspect or act via:
 
 ~~~bash
 docker service inspect --pretty swlab_web
 docker service ps --no-trunc swlab_web
 ~~~
 
-Khi update thất bại, Swarm có cơ chế rollback theo `update_config.failure_action: rollback` hoặc operator có thể dùng:
+When an update fails, Swarm rolls back per `update_config.failure_action: rollback`, or an operator can run:
 
 ~~~bash
-# CHỈ chạy khi được phép rollback service này và đã xác minh update history.
+# ONLY run when authorized to roll back this service after verifying update history.
 docker service rollback swlab_web
 ~~~
 
-Rollback ở cấp service spec **không tự rollback database schema, data migrations, external side effects, secrets đã rotate hoặc image đã bị xóa khỏi registry**. Cần kết hợp deployment manifest lịch sử và quy trình phục hồi dữ liệu tương thích.
+Service-spec rollback **never reverses database schemas, data migrations, external side effects, externally rotated secrets, or purged registry images**. Pair stack manifests with compatible data-recovery procedures.
 
-### 10.5. --prune của stack deploy có phạm vi cụ thể
+### 10.5. Scope of `docker stack deploy --prune`
 
 ~~~bash
-# CẢNH BÁO: có thể xóa services không còn trong file hiện tại.
+# WARNING: removes existing stack services absent from the current manifest.
 docker stack deploy --compose-file stack.yml --prune swlab
 ~~~
 
-`--prune` ở **docker stack deploy** dọn **services không còn được tham chiếu bởi stack manifest**. Đây **không phải** `docker system prune` và cũng không phải lệnh xóa toàn bộ image/volume/cache.
+`--prune` on `docker stack deploy` removes **services belonging to that stack that are no longer declared in the manifest**. It is **not** `docker system prune` and does not delete unrelated images, volumes, or caches.
 
-**Bẫy:** nếu CI nạp **nhầm file Compose, override hoặc profiles**, một service đang vận hành có thể vắng khỏi manifest và bị `--prune` xóa. Hãy kiểm tra manifest đã merge, service inventory và owner trước khi bật cờ này trong pipeline production.
+**Trap:** if CI accidentally passes the **wrong Compose file, missing override, or profile**, an active production service missing from the merged manifest gets deleted by `--prune`. Audit merged manifests, service inventories, and ownership before enabling `--prune` in production.
 
-### 10.6. detach không có nghĩa rollout đã thành công
+### 10.6. `--detach` does not mean the rollout succeeded
 
-`docker stack deploy` mặc định có thể **trả quyền điều khiển trước khi services hoàn toàn hội tụ**. CLI có `--detach` theo Docker version để lựa chọn chờ/không chờ một phần trạng thái; dù cấu hình chờ, một thay đổi không có failure ngay vẫn có thể hỏng sau đó.
+`docker stack deploy` by default can **return before services converge** (with `--detach` options varying by Docker version to wait/not wait for convergence); even when waiting, latent bugs can surface afterward.
 
-CI/CD nên theo dõi ít nhất:
+CI/CD pipelines should verify at least:
 
-1. `docker stack services` → desired/running replicas.
+1. `docker stack services` → desired vs. running replicas.
 2. `docker stack ps --no-trunc` → task failures/rejections.
-3. `docker service inspect` → image digest, update status, endpoint, resources.
-4. `docker service logs`/central logging → app startup/health.
-5. Một bài **smoke test từ client thật** và kiểm tra business function.
+3. `docker service inspect` → image digest, update status, endpoints, resources.
+4. `docker service logs`/centralized logs → app startup/health.
+5. **Real client smoke tests** and business transaction checks.
 
-**Không coi “docker stack deploy exited 0” là “release đã thành công”.**
+**Never treat `docker stack deploy` exiting 0 as “release succeeded.”**
 
-## 11. docker stack config, biến môi trường và nhiều tệp cấu hình
+## 11. `docker stack config`, environment variables, and multiple config files
 
-### 11.1. docker stack config là parser/renderer của stack
+### 11.1. `docker stack config` is the stack parser/renderer
 
 ~~~bash
 docker stack config --compose-file stack.yml
 ~~~
 
-Lệnh đọc file, merge và nội suy các giá trị được hỗ trợ, sau đó xuất ra cấu hình stack đã xử lý. Đây là **bước kiểm tra quan trọng** nhưng không có nghĩa Docker đã thử pull image, mount volume hoặc schedule tasks.
+Reads, merges, and interpolates supported values, printing the final rendered stack model. This is an **essential validation step**, though it never pulls images, mounts volumes, or schedules tasks.
 
-Ví dụ với hai file:
+Multiple files:
 
 ~~~bash
 docker stack config \
@@ -1134,13 +1128,13 @@ docker stack config \
   --compose-file stack-prod.yml
 ~~~
 
-Thứ tự file và quy tắc merge ảnh hưởng giá trị cuối, tương tự khái niệm overrides nhưng theo **parser stack legacy**. Với một service, bạn nên kiểm tra image, replicas, network, ports, volumes và secrets sau merge; không chỉ nhìn YAML riêng từng file.
+File order and merge rules determine final values via the **legacy stack parser**. Inspect the merged image, replicas, networks, ports, volumes, and secrets for each service—never read individual files in isolation.
 
-### 11.2. Không tự động nạp .env giống docker compose
+### 11.2. Does not auto-load `.env` like `docker compose`
 
-Docker docs nêu rõ cơ chế substitution từ file `.env` tự động là **tính năng Docker Compose CLI**, không được hỗ trợ tự động bởi `docker stack deploy`.
+Docker docs specify that automatic variable substitution from `.env` files is a **Docker Compose CLI feature**, not automatically supported by `docker stack deploy`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 version: "3.8"
@@ -1151,9 +1145,9 @@ services:
       replicas: 2
 ~~~
 
-Nếu file `.env` local có `NGINX_TAG=stable-alpine` nhưng biến **chưa được export vào environment của process chạy stack**, deploy có thể nhận chuỗi rỗng hoặc báo lỗi/không dùng tag mong muốn.
+If a local `.env` defines `NGINX_TAG=stable-alpine` yet the variable **was not exported into the process environment**, stack deploy substitutes an empty string or fails/uses the wrong tag.
 
-Trong shell POSIX, với giá trị **không nhạy cảm**:
+In POSIX shells, for **non-sensitive** values:
 
 ~~~bash
 export NGINX_TAG=stable-alpine
@@ -1161,11 +1155,11 @@ docker stack config -c stack.yml
 docker stack deploy -c stack.yml swlab
 ~~~
 
-Trong PowerShell phải dùng cách đặt environment variable tương ứng (`$env:NGINX_TAG = "stable-alpine"`). Không đưa secret thật vào biến nội suy rồi in output `stack config` ra terminal/log công khai. Trong CI, thiết kế nguồn biến được quản lý và validate **trước** khi gửi stack spec.
+In PowerShell, set environment variables appropriately (`$env:NGINX_TAG = "stable-alpine"`). Never inject real secrets into interpolated variables and print `stack config` into public logs. In CI, manage and validate variables **before** submitting the stack spec.
 
-### 11.3. Phân biệt nội suy YAML và biến môi trường trong container
+### 11.3. YAML interpolation vs. container environment variables
 
-Một file có:
+A file containing:
 
 ~~~yaml
 services:
@@ -1176,46 +1170,46 @@ services:
       SERVICE_PORT: "8080"
 ~~~
 
-sẽ cấp các biến này cho task container. Điều đó khác với `${IMAGE_TAG}` được stack CLI thay thế khi đọc YAML.
+passes those runtime env vars into task containers—distinct from `${IMAGE_TAG}` interpolated by the stack CLI when reading YAML.
 
-Nếu cấu hình cần password/token, ưu tiên **Swarm secrets** và ứng dụng đọc từ `/run/secrets/...` hoặc path cấu hình thích hợp, không đặt plaintext secret trong image, command args hoặc environment để thuận tiện.
+For passwords/tokens, prefer **Swarm secrets** read by the app from `/run/secrets/...` or configured paths rather than baking plaintext secrets into images, command args, or env vars.
 
-### 11.4. Không double interpolate khi pipe
+### 11.4. Avoid double interpolation when piping
 
-Docker CLI có thể nhận stdin cho Compose file:
+Docker CLI supports reading stack manifests from stdin:
 
 ~~~bash
 docker stack deploy --compose-file - mystack
 ~~~
 
-Khi có pipeline `docker stack config | docker stack deploy -c -`, nội suy có thể xảy ra **hai lần**, gây thay đổi các mẫu chứa ký hiệu `$` (ví dụ regex hoặc biến được dành cho application). Docker docs gợi ý dùng `--skip-interpolation` phù hợp khi pipe:
+When piping `docker stack config | docker stack deploy -c -`, interpolation can run **twice**, mangling literal `$` patterns (such as regexes or app variables). Docker docs recommend `--skip-interpolation` appropriately when piping:
 
 ~~~bash
 docker stack config -c stack.yml --skip-interpolation |
   docker stack deploy --compose-file - mystack
 ~~~
 
-**Không dùng mẹo này mà bỏ qua validation:** biến cần nội suy có thể còn nguyên rồi được xử lý ở bước deploy, nên phải kiểm tra expected output và test với các trường `$` trong môi trường lab. Khi tập hợp file bằng tooling khác, tránh để bản YAML đã render bị nội suy lại không chủ đích.
+**Do not skip validation with this pattern:** un-interpolated variables survive until the deploy step, so inspect expected output and test `$` escaping in a lab. When rendering YAML with external tools, avoid accidental second-pass interpolation.
 
-### 11.5. Compose config không thay thế stack config
+### 11.5. `docker compose config` does not replace `docker stack config`
 
 ~~~bash
 docker compose -f compose.yaml config
 docker stack config -c stack.yml
 ~~~
 
-Hai lệnh có thể:
+The two commands can:
 
-- Sử dụng **schema khác nhau**.
-- Nạp `.env` theo quy tắc khác nhau.
-- Chuẩn hóa `ports`/`depends_on`/`deploy` khác nhau.
-- Cho warning hoặc reject các keys khác nhau.
+- Validate against **different schemas**.
+- Apply **different `.env` loading rules**.
+- Normalize `ports`, `depends_on`, and `deploy` differently.
+- Warn on or reject different keys.
 
-**Hãy lưu/capture warning của stack deploy**, đặc biệt `Ignoring unsupported options`. Nếu một option bảo mật hoặc dependency bị bỏ qua, pipeline phải **coi đó là vấn đề cần xử lý**, không coi deploy thành công là sự chấp thuận.
+**Capture and inspect `stack deploy` warnings**, especially `Ignoring unsupported options`. Treat ignored security, health, or storage options as defects to fix—never accept exit 0 as approval.
 
-## 12. Chẩn đoán stack và services không hội tụ
+## 12. Diagnosing non-converging stacks and services
 
-### 12.1. Thứ tự quan sát nên bắt đầu từ service, không phải container ngẫu nhiên
+### 12.1. Start inspection from services, not random containers
 
 ~~~bash
 docker stack services STACK_NAME
@@ -1225,33 +1219,33 @@ docker service inspect --pretty STACK_NAME_SERVICE
 docker node ls
 ~~~
 
-Với Swarm, service có desired state; task có current state và error. Nếu service báo `0/3`, hãy xem tasks **Pending / Rejected / Failed / Starting / Shutdown** và node assignments. `docker ps` trên manager chỉ thấy containers **trên manager**, không hiển thị containers chạy trên worker nodes khác.
+In Swarm, services hold desired state while tasks hold current state and errors. If a service shows `0/3`, inspect **Pending / Rejected / Failed / Starting / Shutdown** tasks and node assignments. `docker ps` on a manager lists only **containers on that manager**, missing containers running on worker nodes.
 
-**Không kết luận “task không tồn tại” chỉ vì `docker ps` trên manager rỗng.**
+**Never declare “no tasks exist” just because `docker ps` on the manager is empty.**
 
-### 12.2. Ma trận nguyên nhân và lệnh đầu tiên
+### 12.2. Root-cause matrix and first evidence
 
-| Triệu chứng | Giả thuyết đầu tiên | Bằng chứng |
+| Symptom | First hypothesis | Evidence |
 | --- | --- | --- |
-| `This node is not a swarm manager` | Đang ở worker/Engine không phải manager | `docker info`, context, role |
-| `No such stack` | Sai tên stack hoặc context | `docker stack ls` |
-| `Ignoring unsupported options: build` | Stack đang dựa vào Compose build | Build/push CI artifact; inspect service image |
-| `No such image` | Worker node không pull được artifact | `service ps --no-trunc`, registry access |
-| `pull access denied` | Registry private, auth thiếu/sai scope | Agent access, `--with-registry-auth` |
-| `no matching manifest` | Image không có platform node | Image index, architecture |
-| `0/3` tasks, lỗi no suitable node | Placement constraints, resource reservations | `node ls`, `service inspect` |
-| `0/3` vì port conflict | Published host mode fixed port, placement | Endpoint port spec, node ports |
-| `2/3` ổn, một task Restarting | App crash/health failure/resource | Task history, app logs, node metrics |
-| Stack deploy okay nhưng không vào được HTTP | Ingress/firewall/listener/port mismatch | Published port, network, curl từ node |
-| Service DNS không resolve | Task không cùng overlay, sai tên/alias | Networks/service spec |
-| Database data “biến mất” sau move node | Local volume không được replicate | Node placement, driver/volume inventory |
-| Secret file missing | Swarm secret chưa được cấp cho service | Service spec, secret inventory/permissions |
-| Config thay file nhưng service chưa nhận | Config immutable, chưa đổi reference | Config name/version, service update |
-| Update bị paused | Failure_action/healthcheck/task error | Service update status, task history |
-| Rollback không phục hồi DB | Swarm rollback chỉ service spec | Migration/backup/restore plan |
-| `stack rm` xong nhưng disk còn data | Volumes/images/registry không tự xóa | Docker volume/node inventories |
+| `This node is not a swarm manager` | Targeting worker or non-Swarm Engine | `docker info`, context, role |
+| `No such stack` | Wrong stack name or context | `docker stack ls` |
+| `Ignoring unsupported options: build` | Stack relies on Compose `build` | Build/push CI artifact; inspect service image |
+| `No such image` | Worker cannot pull artifact | `service ps --no-trunc`, registry access |
+| `pull access denied` | Private registry auth missing/under-scoped | Agent access, `--with-registry-auth` |
+| `no matching manifest` | Image lacks node's platform | Image index, architecture |
+| `0/3` tasks, no suitable node | Placement constraints or resource reservations | `node ls`, `service inspect` |
+| `0/3` with port conflict | Host-mode fixed port contention | Endpoint port spec, node ports |
+| `2/3` steady, one task `Restarting` | App crash, healthcheck failure, or resource limit | Task history, app logs, node metrics |
+| Stack deploys OK yet HTTP unreachable | Ingress/firewall/listener/port mismatch | Published port, network, `curl` from node |
+| Service DNS won't resolve | Tasks not sharing overlay, or wrong name/alias | Networks/service spec |
+| Database data “vanishes” after node move | Local volume not replicated | Node placement, driver/volume inventory |
+| Secret file missing | Swarm secret not granted to service | Service spec, secret inventory/permissions |
+| Config edited yet service sees old file | Configs are immutable; reference unchanged | Config name/version, service update |
+| Update `paused` | `failure_action`, healthcheck, or task error | Service update status, task history |
+| Rollback doesn't restore DB | Swarm rolls back service spec only | Migration/backup/restore plan |
+| `stack rm` done yet disk retains data | Volumes/images/registries not auto-deleted | Docker volume/node inventories |
 
-### 12.3. Node readiness, drain, placement constraints
+### 12.3. Node readiness, drain, and placement constraints
 
 ~~~bash
 docker node ls
@@ -1259,70 +1253,70 @@ docker node inspect --pretty NODE_NAME
 docker service inspect --pretty SERVICE_NAME
 ~~~
 
-Nếu node ở `Drain`, scheduler không đặt task mới lên node đó. Nếu resource reservations lớn hơn lượng capacity có thể schedule, task có thể Pending; nếu constraint yêu cầu `node.labels.storage == fast` mà không node nào có label, không có nơi hợp lệ để chạy.
+When a node is `Drain`, the scheduler places no new tasks on it. When resource reservations exceed schedulable capacity, tasks stay `Pending`; when a constraint requires `node.labels.storage == fast` and no node carries it, zero eligible nodes exist.
 
-**Không xóa placement constraints hoặc tăng replica vô hạn chỉ để đạt desired count**, nhất là với stateful services. Xác định **vì sao constraints được đặt** (data locality, CPU architecture, security zones, hardware).
+**Never delete placement constraints or bump replicas indefinitely just to hit desired counts**, especially on stateful services. Understand **why constraints exist** (data locality, CPU architecture, security zones, hardware).
 
-### 12.4. Tasks lỗi do image không pull được
+### 12.4. Tasks failing due to image pull errors
 
-Ví dụ:
+Example:
 
 ~~~text
 swlab_web.2   Rejected   "No such image: example/api:dev"
 ~~~
 
-Hướng điều tra:
+Check:
 
-1. Image reference có trỏ registry hợp lệ không?
-2. Có được push từ CI không? Tag có tồn tại không?
-3. Node được schedule có network/TLS/CA đúng tới registry không?
-4. Private image có auth/token còn hạn, scope read không?
-5. Image có manifest cho node's OS/architecture không?
-6. Deploy pipeline có sử dụng image ID/digest dự kiến không?
+1. Does the image reference point to a valid registry?
+2. Did CI push it, and does the tag exist?
+3. Do scheduled nodes have network, TLS, and CA trust to the registry?
+4. For private images, are auth tokens valid and read-scoped?
+5. Does the image index include the node's OS/architecture?
+6. Did the deploy pipeline pass the intended image ID/digest?
 
-**Đừng docker build trên một worker node thủ công rồi coi đã sửa cluster.** Cần publish artifact có thể pull và quản lý release nhất quán.
+**Never run `docker build` manually on one worker as a cluster “fix.”** Publish pullable artifacts consistently across releases.
 
-### 12.5. Logs của task chạy trên node khác
+### 12.5. Reading logs from tasks on remote nodes
 
 ~~~bash
 docker service logs --timestamps --tail 100 swlab_web
 docker service ps --no-trunc swlab_web
 ~~~
 
-Nếu service logs không khả dụng do logging driver, dùng central logging hoặc truy cập node cụ thể qua quy trình quản trị và xem đúng task container. Không tự mở SSH root tới tất cả nodes hay mount Docker socket vào một task chỉ để đọc logs.
+If `service logs` is unavailable due to the logging driver, query centralized logs or access the specific node via admin procedures to inspect the task container. Never open root SSH across all nodes or mount the Docker socket into a task just to read logs.
 
-**Nên có:** service ID, task ID, node ID, image digest, deployment version trong logs/monitoring. Task có thể bị thay thế, nên logs chỉ theo container name sinh tự động là khó truy vết.
+**Recommended fields:** service ID, task ID, node ID, image digest, and deployment version in logs/monitoring. Because tasks are replaceable, relying solely on auto-generated container names impedes tracing.
 
-### 12.6. Debug overlay khi service report Running nhưng request thất bại
+### 12.6. Debugging overlays when services report `Running` yet requests fail
 
-Trình tự hợp lý:
+Logical trace order:
 
 ~~~text
-service spec port target/published/mode?
-  -> app container listening correct interface?
+service spec target/published/mode?
+  -> app container listening on right interface?
   -> overlay endpoint / service DNS?
   -> ingress routing mesh?
-  -> firewall/security group/NAT across nodes?
-  -> TLS/LB/proxy/HTTP application behavior?
+  -> firewalls/security groups/NAT across nodes?
+  -> TLS/LB/proxy/HTTP app behavior?
 ~~~
 
-Đặc biệt với traffic giữa nodes, kiểm tra các cổng cluster (2377, 7946, 4789) **chỉ trong các mạng tin cậy**, và MTU/VXLAN behavior nếu gặp timeout có kích thước packet lớn. Không tắt iptables hoặc mở UDP 4789 Internet-wide để chữa lỗi.
+For cross-node traffic, check cluster ports (`2377`, `7946`, `4789`) **solely within trusted networks**, plus MTU/VXLAN behavior if large packets time out. Never disable iptables or open UDP 4789 Internet-wide to debug.
 
-### 12.7. “Service Running” không chứng minh business-ready
+### 12.7. “Service Running” does not prove business-ready
 
-Một HTTP server có thể đã bind port nhưng đang trả `503` vì DB migration chưa xong. Một worker có thể in “started” nhưng không xử lý queue messages. Swarm scheduler quản lý task lifecycle theo signals/health policies, không tự đánh giá correctness của từng business operation.
+An HTTP server can bind its port yet return `503` while DB migrations finish. A worker can print “started” without consuming queue messages. The Swarm scheduler monitors task lifecycles per signals/health policies, not business correctness.
 
-Sau deploy cần thêm:
+Post-deploy verification needs:
 
-- Application health/readiness probe có ý nghĩa.
-- Request smoke test hoặc enqueue/consume job thử.
-- Logs/errors/latency và circuit breaker metrics.
-- Xác nhận DB schema/config/secret đã đúng.
-- Kiểm tra thực tế ở đường truy cập của users, không chỉ loopback trên manager.
+- Meaningful app health/readiness probes.
+- Request smoke tests or test queue job processing.
+- Logs, errors, latency, and circuit-breaker metrics.
+- Verification of DB schemas, configs, and secrets.
+- End-to-end checks along real user traffic paths, not just manager loopback.
 
-## 13. Điều gì thật sự được áp dụng từ deploy trong stack?
+## 13. What actually applies from `deploy:` in a stack?
 
-### 13.1. replicas và mode
+### 13.1. `replicas` and `mode`
 
 ~~~yaml
 services:
@@ -1333,11 +1327,11 @@ services:
       replicas: 3
 ~~~
 
-Với `replicated`, Swarm cố duy trì số task replicas được yêu cầu, chịu placement constraints/resources. Với `global`, Swarm cố chạy **một task trên mỗi node đủ điều kiện**, thích hợp một số agents/collectors. Đừng đặt `replicas` cùng `mode: global` rồi kỳ vọng một số lượng cố định; đây là hai ý nghĩa mode khác nhau.
+In `replicated`, Swarm maintains the requested task count subject to constraints and resources. In `global`, Swarm runs **one task per eligible node**, suited for agents/collectors. Never combine `replicas` with `mode: global` expecting a fixed count; those modes conflict in meaning.
 
-### 13.2. Placement: constraints và preferences
+### 13.2. `placement`: constraints and preferences
 
-Ví dụ:
+Example:
 
 ~~~yaml
 deploy:
@@ -1349,11 +1343,11 @@ deploy:
       - spread: node.labels.rack
 ~~~
 
-`constraints` giới hạn nodes hợp lệ; `preferences` chỉ là ưu tiên phân tán khi vẫn đáp ứng constraints/capacity. Nếu single-node lab node vừa manager vừa worker tasks mà có constraint `node.role == worker`, service có thể **không schedule**, vì node có **role manager** dù nó cũng có khả năng chạy tasks.
+`constraints` filter eligible nodes; `preferences` guide spread within eligible nodes/capacity. On a single-node lab where the sole node acts as manager and runs tasks, `node.role == worker` leaves the service **unscheduled** because the node's role is `manager`, even though it can execute tasks.
 
-Với production, labels nên được cấp bằng quản trị Swarm có audit, không dựa vào tên host không kiểm soát. Nếu thiếu node hợp lệ, báo Pending/0 replicas là kết quả đúng của scheduler, không phải lỗi YAML.
+In production, manage labels via audited Swarm administration rather than unverified hostnames. When zero nodes match constraints, `Pending`/0 replicas is correct scheduler behavior, not a YAML bug.
 
-### 13.3. Resource reservations khác limits
+### 13.3. Resource reservations vs. limits
 
 ~~~yaml
 deploy:
@@ -1366,11 +1360,11 @@ deploy:
       memory: 512M
 ~~~
 
-**Reservations** giúp scheduler tính khả năng phân bố tasks; **limits** giới hạn tài nguyên runtime. Nếu một node có đủ RAM trống thực tế nhưng reservations đã vượt capacity schedulable, task vẫn có thể Pending. Nếu task chạy vượt memory limit, kernel có thể OOM kill, gây restart/replacement.
+**Reservations** guide scheduler capacity accounting; **limits** enforce runtime ceilings. Even if a node has free physical RAM, exceeding schedulable reservations keeps tasks `Pending`. Exceeding runtime memory limits triggers kernel OOM kills and task replacements.
 
-Đừng dùng `mem_limit`/`cpus` của một file Compose V2 làm thay cho `deploy.resources` mà không xác minh Swarm service spec. Trong multi-node, CPU/memory capacity và trạng thái từng node đều phải được tính đến.
+Do not use Compose V2's top-level `mem_limit`/`cpus` keys as substitutes for `deploy.resources` without checking the resulting Swarm service spec. Account for CPU/memory capacity across every node in multi-node clusters.
 
-### 13.4. Restart policy và healthcheck
+### 13.4. Restart policy and healthcheck
 
 ~~~yaml
 deploy:
@@ -1381,28 +1375,28 @@ deploy:
     window: 60s
 ~~~
 
-Swarm có thể khởi tạo tasks thay thế nếu process lỗi theo policy. Nhưng một application bị sai secret, entrypoint hoặc schema có thể thất bại **có hệ thống** trên mọi node. Restart không thay thế root-cause analysis và có thể làm đầy logs, đốt registry quotas hoặc flood DB bằng connections.
+Swarm spawns replacement tasks on failure per policy. Yet a bad secret, entrypoint, or schema fails **systematically** across every node. Restarts never fix root causes—they fill logs, burn registry quotas, and flood DB connections.
 
-**Healthcheck cần kiểm tra chức năng có ý nghĩa**. Một probe chỉ chạy `true` không phát hiện app deadlock; một probe dùng `curl` trong distroless image không có curl sẽ báo unhealthy sai. Với task có healthcheck thất bại, Swarm có thể thay task; hành vi cụ thể cần được thử theo service spec/version, đừng chỉ nhìn container `docker ps`.
+**Healthchecks must test real functionality.** Checking `true` misses app deadlocks; probing with `curl` inside a distroless image lacking `curl` falsely fails every check. Failed healthchecks can trigger Swarm task replacement; test exact behavior against your service spec/version rather than staring only at `docker ps`.
 
-### 13.5. Update/rollback và application-level compatibility
+### 13.5. Updates, rollback, and application compatibility
 
-Swarm hỗ trợ rolling update/rollback, nhưng có những thứ nó **không thể đảo ngược tự động**:
+Swarm supports rolling updates/rollbacks, yet **cannot automatically revert**:
 
-- Database migrations gây breaking change.
-- Side effects của job đã xử lý.
-- Secrets/credentials đã rotation ở hệ thống ngoài.
-- Một queue payload format mới mà old workers không hiểu.
-- Files đã bị user ghi vào named local volume trên node khác.
-- Image artifact đã bị registry GC và không thể pull bản cũ.
+- Breaking database migrations.
+- Side effects from already-processed jobs.
+- Externally rotated secrets/credentials.
+- New queue payload formats unreadable by old workers.
+- User files written to local volumes on other nodes.
+- Image artifacts garbage-collected from registries.
 
-Cần thiết kế **expand–migrate–contract** hoặc backward compatibility cho schema/payload, có backup và giữ artifact cũ theo policy.
+Design **expand–migrate–contract** or backward-compatible schemas/payloads, maintain backups, and retain old artifacts per policy.
 
-## 14. Từ Compose dev sang Swarm stack: quy trình migration có kiểm soát
+## 14. From dev Compose to Swarm stack: a controlled migration workflow
 
-Không đơn giản đổi lệnh `docker compose up -d` thành `docker stack deploy`. Hãy chuyển theo các lớp:
+Never merely swap `docker compose up -d` for `docker stack deploy`. Migrate layer by layer:
 
-### Bước 1 — Kiểm kê Compose hiện tại
+### Step 1 — Inventory current Compose setup
 
 ~~~bash
 docker compose -f compose.yaml config
@@ -1410,58 +1404,58 @@ docker compose -f compose.yaml images
 docker compose -f compose.yaml ps -a
 ~~~
 
-Kiểm kê:
+Catalog:
 
-- Services, image/build context, commands/entrypoints.
-- Network, host binding, DNS, ports.
-- Named/bind/anonymous volumes và data criticality.
-- `depends_on`/healthcheck/readiness.
-- Environment, `.env`, secrets/config.
+- Services, image/build contexts, commands/entrypoints.
+- Networks, host bindings, DNS, ports.
+- Named/bind/anonymous volumes and data criticality.
+- `depends_on`/healthchecks/readiness.
+- Environments, `.env`, secrets/configs.
 - Profiles, dev watch, bind-mounted source code.
-- Restart/scale/resources/placement.
-- Các external integrations, log pipelines và backup procedures.
+- Restart/scale/resources/placement settings.
+- External integrations, log pipelines, and backup procedures.
 
-**Không sao chép toàn bộ `docker compose config` vào ticket công khai nếu output có secrets.**
+**Never paste full `docker compose config` outputs into public tickets if they contain secrets.**
 
-### Bước 2 — Chia fields thành ba nhóm
+### Step 2 — Classify fields into three buckets
 
-| Nhóm | Ví dụ | Hành động |
+| Bucket | Examples | Action |
 | --- | --- | --- |
-| **Giữ trong stack** | `image`, `deploy`, overlay `networks`, supported `ports`, secrets/configs | Chuyển sang legacy v3 syntax phù hợp và validate |
-| **Chuyển ra CI/build** | `build`, `develop.watch`, source bind mounts cho dev | Build/push immutable images trước deploy |
-| **Thiết kế lại** | `depends_on`, fixed container name, local volumes, localhost bind, profile activation | Startup retry, service discovery, storage strategy, security policy |
+| **Keep in stack** | `image`, `deploy`, overlay `networks`, supported `ports`, secrets/configs | Convert to legacy v3 syntax and validate |
+| **Move to CI/build** | `build`, `develop.watch`, dev source bind mounts | Build/push immutable images pre-deploy |
+| **Redesign** | `depends_on`, fixed `container_name`, local volumes, localhost binds, `profiles` | Startup retries, service discovery, storage strategy, security policy |
 
-**Ví dụ:** “ứng dụng phụ thuộc vào DB” không nên trở thành “có `depends_on` trong stack”; phải trở thành logic retry/reconnect, liveness/readiness, migration gates và storage HA/backup.
+**Example:** “the app depends on the DB” must not stay as `depends_on` in a stack—it becomes retry/reconnect logic, liveness/readiness checks, migration gates, and DB storage HA/backups.
 
-### Bước 3 — Thiết kế image/registry
+### Step 3 — Design image and registry pipeline
 
-1. Build final runtime image bằng Dockerfile/BuildKit/multi-stage.
-2. Chạy tests/smoke tests, quét CVE/SBOM, xác minh user/permissions.
-3. Publish image vào registry mà các nodes có thể pull.
-4. Ghi image digest/platform, version provenance và credential model.
-5. Test image pull trên node điển hình hoặc CI environment cùng network/OS.
+1. Build final runtime images with Dockerfile/BuildKit/multi-stage.
+2. Run tests/smoke tests, CVE/SBOM scans, and user/permission checks.
+3. Publish images to a registry reachable by cluster nodes.
+4. Record image digests, platforms, provenance, and credential scopes.
+5. Verify pulls from representative nodes or CI matching target networks/OS.
 
-### Bước 4 — Thiết kế network và access
+### Step 4 — Design networking and access
 
-1. Chọn overlay networks cho frontend/backend.
-2. Quyết định ports nào được publish, qua ingress hay host.
-3. Đặt firewall/cloud security groups/load balancer phù hợp.
-4. Xác định DNS/service discovery và TLS/egress restrictions.
-5. Kiểm thử từ client ngoài cluster và container bên trong cluster.
+1. Separate overlay networks for frontend/backend.
+2. Decide which ports publish via ingress vs. host mode.
+3. Configure firewalls, cloud security groups, and load balancers.
+4. Define DNS/service discovery and TLS/egress restrictions.
+5. Test from both external clients and internal cluster containers.
 
-### Bước 5 — Thiết kế state và secrets
+### Step 5 — Design state and secrets
 
-1. Xác định dữ liệu trong named/bind volumes hiện tại.
-2. Chọn HA storage/DB managed/placement policy đúng.
-3. Backup và thử restore **trước khi cutover**.
-4. Tạo/rotate Swarm secrets/configs với versioning và access control.
-5. Kiểm tra chạy non-root, mount permissions, read-only paths phù hợp.
+1. Inventory data inside existing named/bind volumes.
+2. Choose HA storage, managed DBs, or explicit placement policies.
+3. Back up and rehearse restores **before cutover**.
+4. Provision/rotate Swarm secrets/configs with versioning and access controls.
+5. Verify non-root execution, mount permissions, and read-only paths.
 
-### Bước 6 — Tạo stack file riêng
+### Step 6 — Author a dedicated stack file
 
-Sử dụng legacy Compose v3 được Docker stack parser chấp nhận; ưu tiên tệp đặt tên rõ như `stack.yml`. Không để `build`, `profiles`, `container_name` hoặc các lời hứa health gate Compose-only ở vị trí có thể gây hiểu nhầm.
+Use legacy Compose v3 syntax accepted by the Docker stack parser, named clearly like `stack.yml`. Remove `build`, `profiles`, `container_name`, and Compose-only health gates that mislead readers.
 
-### Bước 7 — Validate, deploy staging và thử sự cố
+### Step 7 — Validate, deploy to staging, and run fault tests
 
 ~~~bash
 docker stack config -c stack.yml
@@ -1470,23 +1464,23 @@ docker stack services stagingapp
 docker stack ps stagingapp --no-trunc
 ~~~
 
-Trong staging/lab được phép, kiểm tra:
+In an authorized staging/lab environment, test:
 
-- Scale/placement và node failure theo test plan.
+- Scaling, placement, and node failures per test plan.
 - Secret/config rotation.
-- Registry outage/pull failures.
-- App không bắt đầu khi dependency unavailable và cơ chế retry.
-- Routing mesh, published port/failover.
-- Storage data consistency và backup/restore.
-- Update/rollback, khả năng phục vụ traffic, application shutdown.
+- Registry outages and pull failures.
+- App startup retries when dependencies are unavailable.
+- Routing mesh, published ports, and failover.
+- Storage data consistency and backup/restore.
+- Updates, rollbacks, traffic handling, and graceful shutdown.
 
-### Bước 8 — Deploy production theo digest và theo dõi
+### Step 8 — Deploy to production by digest and monitor
 
-Có approval, maintenance/rollback plan và giám sát. Không xem `docker stack deploy` thành công là toàn bộ test. Kiểm tra image/spec, desired/running replicas, app readiness, logs, data integrity, metrics và users' path.
+Require approvals, maintenance/rollback plans, and observability. Never stop testing just because `docker stack deploy` succeeded. Verify images/specs, desired/running replicas, app readiness, logs, data integrity, metrics, and real user paths.
 
-### Bước 9 — Ghi lại những chỗ Compose không còn tương đương
+### Step 9 — Document non-equivalent Compose behaviors
 
-Ví dụ hồ sơ cutover:
+Sample cutover record:
 
 ~~~text
 Compose field / local behavior:
@@ -1498,13 +1492,13 @@ Rollback path:
 Remaining risk:
 ~~~
 
-Khi có một field bị ignore (đặc biệt liên quan bảo mật, health, storage), cần đưa vào issue và xử lý, không coi “stack up” là đã hoàn tất migration.
+Whenever a field is ignored (especially affecting security, health, or storage), track and resolve it—never declare migration finished just because the stack is “up.”
 
-## 15. Các tình huống lỗi thường gặp khi chuyển Compose sang Stack
+## 15. Common failure cases when moving from Compose to Stack
 
-### Ca 1 — Deploy không báo lỗi nhưng image chưa được build
+### Case 1 — Deploy shows no error yet image was never built
 
-**Cấu hình ban đầu:**
+**Initial config:**
 
 ~~~yaml
 services:
@@ -1513,15 +1507,15 @@ services:
     image: myapi:dev
 ~~~
 
-**Triệu chứng:** `docker compose up --build` chạy tốt trên laptop; `docker stack deploy` in `Ignoring unsupported options: build`, service `0/1` và task không pull được `myapi:dev`.
+**Symptom:** `docker compose up --build` works on a laptop; `docker stack deploy` prints `Ignoring unsupported options: build`, service sits at `0/1`, and tasks fail to pull `myapi:dev`.
 
-**Nguyên nhân:** stack deploy **không build**, worker nodes không chia sẻ local image store.
+**Cause:** `stack deploy` **does not build**, and worker nodes do not share local image stores.
 
-**Sửa:** build trong CI, push `registry.example.com/team/myapi:<version>`, pin digest/version, bảo đảm worker nodes có quyền pull và kiến trúc tương ứng. Không copy tar image thủ công lên từng node như chính sách phát hành chuẩn.
+**Fix:** build in CI, push `registry.example.com/team/myapi:<version>`, pin digest/version, and ensure workers have pull auth and matching architecture. Never copy tarballs manually to every node as a release policy.
 
-### Ca 2 — API start trước DB dù có depends_on
+### Case 2 — API starts before DB despite `depends_on`
 
-**Triệu chứng:** API tasks liên tục `Rejected/Failed` hoặc app exit vì `Connection refused`. File stack vẫn có:
+**Symptom:** API tasks repeatedly end up `Rejected/Failed` or exit with `Connection refused`. Stack file still has:
 
 ~~~yaml
 depends_on:
@@ -1529,39 +1523,39 @@ depends_on:
     condition: service_healthy
 ~~~
 
-**Nguyên nhân:** không thể lấy cơ chế dependency health gating của Compose V2 làm hợp đồng cho Swarm stack.
+**Cause:** local Compose V2 health-conditioned `depends_on` is not an enforceable Swarm stack contract.
 
-**Sửa:** tách migration/init jobs khỏi web replicas, có bounded retry/backoff và reconnect, giữ healthcheck cho health của DB/API. Với DB stateful, thêm storage strategy/backup/leader election cần thiết chứ không chỉ chờ port TCP.
+**Fix:** separate migration/init jobs from web replicas, add bounded retries/backoff and reconnects, and keep healthchecks focused on own health. Stateful DBs need storage/backup/leader-election architecture, not just TCP port checks.
 
-### Ca 3 — Định danh container_name cố định làm automation hỏng
+### Case 3 — Fixed `container_name` breaks automation
 
-**Triệu chứng:** CI script chạy `docker exec fixed-api ...` sau `docker stack deploy` và báo không có container đó.
+**Symptom:** CI script runs `docker exec fixed-api ...` after `docker stack deploy` and fails with no such container.
 
-**Nguyên nhân:** Swarm tạo tasks/containers với IDs và names do orchestrator quản lý, không giữ một fixed container name cho mọi replica.
+**Cause:** Swarm assigns orchestrator-managed IDs/names to task containers rather than sharing one fixed name across replicas.
 
-**Sửa:** dùng service/task inventory, exec có kiểm soát trên node chứa task khi cần debug hoặc dùng one-off job service; application nên giao tiếp qua DNS service name.
+**Fix:** use service/task inventories, controlled exec on the task's node for debugging, or one-off job services; apps should communicate via DNS service names.
 
-### Ca 4 — Đặt 127.0.0.1:18088 trong Compose nhưng stack mở service port
+### Case 4 — Writing `127.0.0.1:18088` in Compose while stack opens service ports
 
-**Triệu chứng:** kỹ sư nghĩ published port chỉ accessible từ localhost trên manager, trong khi các nodes có thể nhận request tới published port theo routing mesh.
+**Symptom:** engineers expect the published port to bind only manager localhost, yet external nodes accept requests via the routing mesh.
 
-**Nguyên nhân:** đang áp mô hình host IP binding của Compose container cho **Swarm published service port**.
+**Cause:** applying Compose single-host IP binding assumptions to **Swarm published service ports**.
 
-**Sửa:** thiết kế ingress/host modes rõ, đặt firewall và external LB theo trust boundary, kiểm thử từ clients không tin cậy; không dựa vào `127.0.0.1` field để hạn chế service ingress.
+**Fix:** specify ingress/host modes explicitly, enforce firewalls and external LBs at trust boundaries, and test from untrusted clients rather than relying on `127.0.0.1` strings.
 
-### Ca 5 — Replica lên node khác và database “mất dữ liệu”
+### Case 5 — Replica moves to another node and database “loses data”
 
-**Triệu chứng:** stack service database `1/1` Running, nhưng data/tables bỗng trống sau node maintenance.
+**Symptom:** stack DB service shows `1/1 Running`, yet tables are empty after node maintenance.
 
-**Nguyên nhân có thể:** service dùng `driver: local` volume và reschedule sang node khác; node mới có **volume local khác** cùng tên logic nhưng không có dữ liệu cũ.
+**Possible cause:** service used a `driver: local` volume and rescheduled to another node; the new node created a **separate local volume** with the same logical name and zero old data.
 
-**Sửa:** dừng xử lý dữ liệu thêm nếu nghi ngờ split-brain/mất consistency, xác định node/volume thật và khôi phục từ nguồn bền. Thiết kế managed DB/shared storage/replication hoặc placement policy theo ứng dụng; có backup/restore drills.
+**Fix:** halt further writes if split-brain/inconsistency is suspected, locate the original node/volume, and recover from durable storage. Design managed DBs, shared storage, replication, or pinned placement with backup/restore drills.
 
-**Không** dùng `docker volume prune -a` để “dọn volume cũ” trong khi điều tra.
+**Never** run `docker volume prune -a` to “clean old volumes” mid-investigation.
 
-### Ca 6 — 0/3 tasks vì constraints
+### Case 6 — `0/3` tasks due to constraints
 
-**Cấu hình:**
+**Config:**
 
 ~~~yaml
 deploy:
@@ -1571,15 +1565,15 @@ deploy:
       - node.labels.zone == eu-west
 ~~~
 
-**Triệu chứng:** Swarm scheduler báo không node phù hợp, dù cluster có nhiều nodes.
+**Symptom:** Swarm scheduler reports no suitable node despite multiple healthy cluster nodes.
 
-**Nguyên nhân:** không node nào mang `zone=eu-west` hoặc capacity/availability không đạt.
+**Cause:** zero nodes carry `zone=eu-west`, or capacity/availability fails.
 
-**Sửa:** kiểm tra `docker node ls`, `docker node inspect`, labels, reservations/limits và security/data locality. Nếu constraint là chính sách phân vùng dữ liệu, **không bỏ** constraint để làm replicas chuyển xanh bằng mọi giá.
+**Fix:** inspect `docker node ls`, `docker node inspect`, labels, reservations/limits, and security/data locality. If the constraint enforces data residency, **never drop it** just to turn replicas green.
 
-### Ca 7 — Port mode host cố định cản tăng replicas trên một node
+### Case 7 — Fixed host-mode port blocks scaling on one node
 
-**Cấu hình:**
+**Config:**
 
 ~~~yaml
 ports:
@@ -1590,146 +1584,146 @@ deploy:
   replicas: 3
 ~~~
 
-**Triệu chứng:** trên single-node Swarm, chỉ một task có thể bind port 18089; các tasks khác Pending/Rejected hoặc không đạt desired state.
+**Symptom:** on a single-node Swarm, only one task binds port 18089; the rest stay Pending/Rejected.
 
-**Nguyên nhân:** host mode với fixed port tạo tranh chấp trực tiếp trên cùng node.
+**Cause:** fixed host-mode ports conflict directly on the same node.
 
-**Sửa:** dùng ingress routing mesh nếu phù hợp, hoặc chạy tasks trên đủ nodes với port bindings tương thích/external LB; không scale vô hạn trên một host khi tài nguyên/port không đủ.
+**Fix:** switch to ingress routing mesh if suitable, or spread across enough nodes with compatible bindings/external LBs rather than scaling blindly on one host.
 
-### Ca 8 — Chưa có secret mới vì tên object không đổi
+### Case 8 — New secret doesn't appear because object name stayed the same
 
-**Triệu chứng:** file `db-password.txt` trên máy manager đã được sửa, `docker stack deploy` lại nhưng task vẫn dùng credential cũ hoặc báo lỗi object/config.
+**Symptom:** `db-password.txt` was updated on the manager and `docker stack deploy` re-ran, yet tasks still see the old credential or fail on object conflicts.
 
-**Nguyên nhân:** Swarm secret/config objects là immutable; thay file nguồn **không đồng nghĩa** nội dung object đang được tasks mount đã đổi.
+**Cause:** Swarm secret/config objects are immutable; editing source files **never updates** existing Swarm objects mounted into tasks.
 
-**Sửa:** tạo `app_db_password_v2`, cập nhật stack reference sang v2, rollout và xác minh app hoạt động với credential mới; revoke v1 theo lịch rotation sau khi không còn dùng. Không ghi credential vào log để tự kiểm tra.
+**Fix:** create `app_db_password_v2`, update stack references to v2, roll out and verify app connectivity, then revoke v1 after rotation completes. Never log credentials to verify.
 
-### Ca 9 — Image tag đã thay nhưng task vẫn chạy bản cũ
+### Case 9 — Image tag pushed again yet tasks run old build
 
-**Triệu chứng:** developer push một tag lại, chạy deploy, application behavior không như version vừa build.
+**Symptom:** developer overwrites an existing tag and deploys, yet app behavior matches the previous build.
 
-**Nguyên nhân khả dĩ:** tag mutation, digest resolution/cache, registry propagation, build/push sai architecture hoặc rollback tasks.
+**Possible causes:** tag mutation, digest resolution/caching, registry propagation lag, wrong architecture push, or task rollback.
 
-**Sửa:** ghi digest cụ thể trong manifest, kiểm tra `docker service inspect`, từng task image và registry index; quản lý release có immutable artifacts và audit trail. Không chỉ chạy `docker restart` trên một task container; service scheduler sẽ tạo lại theo spec cũ nếu desired image chưa đổi.
+**Fix:** pin explicit digests in manifests, check `docker service inspect`, live task images, and registry indexes; enforce immutable release artifacts and audit trails. Never just `docker restart` a task container—the scheduler keeps the old spec until desired image updates.
 
-### Ca 10 — Service 2/2 nhưng HTTP 502
+### Case 10 — Service `2/2` yet HTTP 502
 
-**Triệu chứng:** Nginx/ingress proxy trả 502 dù `docker stack services` báo đủ replicas.
+**Symptom:** Nginx/ingress proxy returns 502 despite `docker stack services` reporting full replicas.
 
-**Nguyên nhân có thể:** app lắng nghe loopback, target port sai, DNS overlay lỗi, TLS/hostname không khớp, backend chưa business-ready hoặc external LB route sai.
+**Possible causes:** app bound only loopback, wrong target port, overlay DNS failure, TLS/hostname mismatch, backend not yet ready, or misconfigured external LB routing.
 
-**Sửa:** đọc endpoint spec, task logs, healthcheck, service DNS/network, thử HTTP/TCP từ điểm phù hợp, điều tra firewall/overlay/MTU. Đừng tự expose thêm DB/metrics ports ra Internet để “thử xem có vào được không”.
+**Fix:** inspect endpoint specs, task logs, healthchecks, service DNS/networks, test HTTP/TCP from right vantage points, and check firewalls/overlay/MTU. Never expose DB or metrics ports to the Internet just to test reachability.
 
-### Ca 11 — docker compose config hợp lệ nhưng stack parser bỏ field
+### Case 11 — `docker compose config` passes yet stack parser drops fields
 
-**Triệu chứng:** Compose local parse thành công, CI triển khai Swarm nhưng một số services hoặc behavior khác dự kiến.
+**Symptom:** local Compose validates cleanly, yet Swarm deployment behaves unexpectedly.
 
-**Nguyên nhân:** Compose Specification V2 và legacy stack v3 có phạm vi hỗ trợ khác; `docker compose config` **không** là validation cuối cho stack.
+**Cause:** Compose Specification V2 and legacy stack v3 differ in supported features; `docker compose config` **is not** final stack validation.
 
-**Sửa:** dùng `docker stack config`, xem warnings khi deploy, đối chiếu `docker service inspect` và kiểm thử chức năng; tổ chức separate stack file/audit compatibility.
+**Fix:** validate with `docker stack config`, watch deploy warnings, compare against `docker service inspect`, test functionally, and maintain separate audited stack files.
 
-### Ca 12 — Running tasks khác kỳ vọng sau khi service scale thủ công
+### Case 12 — Running tasks diverge after manual CLI scale
 
-**Triệu chứng:** `docker service scale mystack_api=5` từng đạt `5/5`; sau khi CI deploy lại từ stack file, nó trở về `3/3`.
+**Symptom:** `docker service scale mystack_api=5` reached `5/5`, then reverted to `3/3` after the next CI stack deploy.
 
-**Nguyên nhân:** manifest của stack vẫn ghi `deploy.replicas: 3` và lần deploy sau reconcile desired state về 3.
+**Cause:** stack manifest still specifies `deploy.replicas: 3`, so re-deploy reconciles desired state back to 3.
 
-**Sửa:** quản lý desired replicas trong source of truth (Git/CI) và kiểm soát canary/autoscaling workflow nếu có. Không xem CLI manual scaling là cấu hình vĩnh viễn khi pipeline tiếp tục deploy.
+**Fix:** track desired replicas in the Git/CI source of truth and integrate autoscaling workflows properly—never treat manual CLI scales as permanent while CI keeps deploying manifests.
 
-### Ca 13 — docker stack rm đã chạy nhưng volume vẫn chứa dữ liệu
+### Case 13 — `docker stack rm` finished yet volumes still hold data
 
-**Triệu chứng:** services và networks biến mất, nhưng trên một hoặc nhiều nodes vẫn có named volumes/data.
+**Symptom:** services and networks are gone, yet nodes retain named volumes and files.
 
-**Nguyên nhân:** Swarm stack removal không tự xóa mọi dữ liệu bền. Volumes có lifecycle riêng, đặc biệt với local driver từng node.
+**Cause:** stack removal never auto-deletes persistent volumes; volumes—especially local ones—have independent lifecycles per node.
 
-**Sửa:** inventory volumes theo node/driver/owner, backup và decommission có phê duyệt. Đừng chạy `docker system prune -a --volumes`/`docker volume prune --all` để ép “dọn sạch” một cluster đang dùng chung.
+**Fix:** inventory volumes by node/driver/owner, back up, and decommission with approval. Never run `docker system prune -a --volumes` or `docker volume prune --all` to “finish cleaning” a shared cluster.
 
-### Ca 14 — Update bị pause do một task mới liên tục thất bại
+### Case 14 — Update paused because new tasks repeatedly fail
 
-**Triệu chứng:** rollout không đạt đủ replicas, `docker service inspect` cho thấy update status bị `paused`; task mới báo `exec format error` hoặc không đủ memory.
+**Symptom:** rollout stops short of replicas, `docker service inspect` shows update status `paused`, and new tasks report `exec format error` or OOM.
 
-**Nguyên nhân:** failure_action/policy dừng rollout để hạn chế lỗi lan rộng. Không có gì sai ở cơ chế pause; vấn đề nằm ở artifact, platform, resources hoặc ứng dụng mới.
+**Cause:** `failure_action` paused rollout to contain blast radius. Pause works as designed; the bug lies in the artifact, platform, resources, or new code.
 
-**Sửa:** xem `docker service ps --no-trunc`, image digest/platform, memory/health logs; rollback nếu cần rồi sửa CI/test trước khi deploy lại. Không chuyển `failure_action` thành `continue` chỉ để dashboard hết màu đỏ.
+**Fix:** check `docker service ps --no-trunc`, image digest/platform, memory/health logs, roll back if needed, and fix CI/tests before re-deploying. Never switch `failure_action` to `continue` just to clear red alerts.
 
-## 16. Security và operational guardrails khi deploy stack
+## 16. Security and operational guardrails for stack deployments
 
-### 16.1. Quyền manager và Docker API
+### 16.1. Manager privileges and Docker API
 
-Người có quyền quản trị Docker Swarm manager có thể tạo services, gắn volumes và cấp secrets theo quyền được cấu hình. Đây là quyền nhạy cảm có thể ảnh hưởng toàn cluster.
+Anyone with Swarm manager privileges can launch services, mount volumes, and grant secrets per configured permissions—power spanning the entire cluster.
 
-- Không mount `/var/run/docker.sock` vào app container chỉ để chạy `docker stack deploy` từ trong workload.
-- Dùng CI runner/identity được kiểm soát, credentials có hạn và được audit.
-- Không đăng manager join token hoặc `docker swarm join-token manager` output lên ticket/log công khai.
-- Bảo vệ Swarm CA/certificates, thực hiện rotation/backup theo hướng dẫn chính thức.
+- Never mount `/var/run/docker.sock` into app containers just to run `docker stack deploy` from inside a workload.
+- Use controlled CI runners/identities with scoped, audited credentials.
+- Never paste manager join tokens or `docker swarm join-token manager` output into public tickets or logs.
+- Protect Swarm CA/certificates with scheduled rotation and backups per official guidance.
 
-### 16.2. Network không an toàn chỉ vì overlay
+### 16.2. Overlays aren't automatically secure
 
-Overlay service DNS giải quyết connectivity nhưng không thay thế:
+Overlay service DNS solves connectivity, never replacing:
 
-- Network segmentation giữa frontend/backend.
-- TLS ở các trust boundaries.
-- Firewall giới hạn management, gossip và VXLAN ports.
-- Kiểm tra published service port trên mọi node.
-- Policy ingress/egress cho secrets/DB/admin APIs.
+- Network segmentation between frontend and backend.
+- TLS across trust boundaries.
+- Firewalls restricting management, gossip, and VXLAN ports.
+- Per-node audits of published service ports.
+- Ingress/egress policies for secrets, DBs, and admin APIs.
 
-Đặc biệt, **routing mesh ingress** giúp service accessible trên nhiều nodes, nhưng có thể tạo **exposure rộng hơn** mong đợi nếu người triển khai quen kiểu `127.0.0.1:...` của Compose local.
+In particular, the **ingress routing mesh** makes published ports reachable across nodes, creating **broader exposure** than expected for engineers used to Compose's `127.0.0.1:...`.
 
-### 16.3. Secrets, configs và image chain of trust
+### 16.3. Secrets, configs, and image chain of trust
 
-- Secret chỉ dành cho service tasks được cấp, không copy vào Dockerfile hoặc image layers.
-- Config không nhạy cảm, không dùng làm kho mật khẩu.
-- Private registry auth phải được cấp qua kênh được kiểm soát, rotate khi cần.
-- Image nên được scan/SBOM/provenance và pin theo digest; tasks cần chạy đúng architecture.
-- Không coi `--with-registry-auth` là một công cụ xác minh chữ ký/image integrity.
+- Grant secrets only to services needing them; never bake them into Dockerfiles or image layers.
+- Keep configs non-sensitive—never use them as password stores.
+- Distribute private registry auth through controlled channels and rotate when needed.
+- Scan images, track SBOMs/provenance, pin digests, and verify target architectures.
+- Never treat `--with-registry-auth` as image signature or integrity verification.
 
-### 16.4. Least privilege và resource limits
+### 16.4. Least privilege and resource limits
 
-Swarm có thể truyền user/capabilities và runtime settings theo supported service spec, nhưng **không giả định mọi field Compose local về privileges/kernel settings đều được stack parser áp dụng**. Nếu policy yêu cầu non-root, filesystem read-only, cap drops hoặc seccomp, phải verify **service spec và task container thực tế**, dùng hạ tầng/container image phù hợp.
+Swarm passes supported user/capability/runtime flags in service specs, yet **never assume every local Compose privilege or kernel setting is honored by the stack parser**. Where policies mandate non-root execution, read-only filesystems, dropped capabilities, or seccomp, verify **both the service spec and running task containers**, backed by secure base images.
 
-Resource reservations giúp scheduler tránh oversubscription trên giấy tờ; limits góp phần cô lập tác động. Nhưng resource configs không thay thế đánh giá workload peak, OOM behavior và bandwidth/storage throughput.
+Resource reservations prevent nominal oversubscription during scheduling; limits bound runtime usage. Neither replaces measuring peak load, OOM behavior, and storage/network throughput.
 
-### 16.5. Một node lab không phải cluster production HA
+### 16.5. Single-node labs are not production HA clusters
 
-Một manager duy nhất không có quorum dự phòng. Hai replicas chạy trên cùng host có thể cùng chết vì host failure. Một local volume không có data replication. Các bài lab Swarm cần được hiểu là **học semantics orchestrator**, không chứng minh hệ thống đã có RTO/RPO hay SLO production.
+One manager offers zero quorum redundancy. Two replicas on the same host die together on host loss. Local volumes provide zero replication. Treat Swarm labs strictly as **orchestrator semantics practice**, never as proof of production RTO/RPO or SLO compliance.
 
-### 16.6. Logging, metrics và incident response
+### 16.6. Logging, metrics, and incident response
 
-Theo dõi đồng thời:
+Monitor together:
 
-- Desired/running replicas, task restarts/failed attempts.
-- Node availability, manager quorum và resource capacity.
-- Container/Service health và application response.
-- Registry pull errors, digest/platform mismatches.
-- Overlay connectivity, ingress requests và LB health.
-- Secret/config version, deployment update status.
-- DB/storage integrity, backup/restore và replica state.
+- Desired/running replicas and task restarts/failures.
+- Node availability, manager quorum, and resource capacity.
+- Container/service health and application responses.
+- Registry pull errors and digest/platform mismatches.
+- Overlay connectivity, ingress requests, and LB health.
+- Secret/config versions and deployment update status.
+- DB/storage integrity, backups/restores, and replica state.
 
-Khi có sự cố, giữ task history, service inspect output (đã che thông tin nhạy cảm) và deployment change log. **Không thực hiện `stack rm` hoặc `system prune` trước khi thu thập bằng chứng** nếu chưa có quyết định incident/rollback.
+During incidents, preserve task history, sanitized `service inspect` outputs, and deployment change logs. **Never run `stack rm` or `system prune` before collecting evidence** unless executing an approved incident/rollback step.
 
-## 17. Bài tập thực hành và tình huống thiết kế
+## 17. Practice exercises and design scenarios
 
-### Bài A — Phân biệt lệnh Compose và Stack
+### Exercise A — Distinguishing Compose and Stack commands
 
-Một developer chạy:
+A developer runs:
 
 ~~~bash
 docker compose -f compose.yaml up --build -d
 ~~~
 
-trên manager của một Swarm ba nodes, rồi tuyên bố app đã được scale trên cả ba nodes.
+on a manager of a three-node Swarm, then claims the app scaled across all three nodes.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao câu nói trên **không đúng** chỉ vì Docker Engine đang swarm mode?
-2. Containers của Compose chạy trên node nào?
-3. Cần dùng lệnh nào để tạo Swarm services/tasks từ một legacy v3 stack file?
-4. Cần xác định quyền gì và node role nào để chạy lệnh đó?
-5. Sau deploy, lệnh nào cho biết số replicas và nodes của từng task?
+1. Why is that claim **false** even though Docker Engine runs in swarm mode?
+2. Which node actually hosts those Compose containers?
+3. Which command deploys Swarm services/tasks from a legacy v3 stack file?
+4. What privileges and node role are required to run it?
+5. After deploy, which commands show replica counts and which nodes run each task?
 
-### Bài B — Sửa Compose file có năm giới hạn
+### Exercise B — Fixing a Compose file with five Swarm incompatibilities
 
-File local:
+Local file:
 
 ~~~yaml
 services:
@@ -1750,37 +1744,37 @@ services:
       - ./pgdata:/var/lib/postgresql/data
 ~~~
 
-**Yêu cầu:** không triển khai tệp này nguyên trạng. Hãy mô tả ít nhất **sáu điều** phải thay đổi trước khi vận hành đa node Swarm:
+**Task:** do not deploy this as-is. Describe at least **six changes** required before multi-node Swarm operation:
 
-1. Chuyển build/push sang CI và pin image digest.
-2. Thay `container_name` bằng service discovery/task identity.
-3. Thiết kế ingress exposure và port publishing đúng, có firewall.
-4. Thay `depends_on` bằng readiness/retry/init migration strategy.
-5. Dùng `deploy.restart_policy` và `deploy.replicas`/resources.
-6. Thiết kế volume/database storage/backup/placement cho multi-node.
-7. Không dựa vào `profiles` activation để kiểm soát service production.
-8. Dùng secret store thay vì plaintext DB password.
+1. Move build/push to CI and pin image digests.
+2. Replace `container_name` with service discovery and task identity.
+3. Design explicit ingress exposure, port publishing, and firewalls.
+4. Replace `depends_on` with readiness, retries, and migration strategies.
+5. Switch to `deploy.restart_policy`, `deploy.replicas`, and resources.
+6. Design multi-node volume/database storage, backups, and placement.
+7. Remove reliance on `profiles` activation for production services.
+8. Use secret management instead of plaintext DB passwords.
 
-Viết bảng “Compose behavior → Swarm replacement → bằng chứng kiểm tra” cho từng lựa chọn.
+Build a “Compose behavior → Swarm replacement → verification evidence” table for each choice.
 
-### Bài C — Thực hành stack hai services trên single-node Swarm
+### Exercise C — Hands-on two-service stack on a single-node Swarm
 
-Theo phần 9, thực hiện trên **Engine lab biệt lập**:
+Following Section 9 on an **isolated lab Engine**:
 
-1. Xác minh context, manager role và cổng 18088 được phép.
-2. Tạo `stack.yml` chứa Nginx `web` với hai replicas và Alpine `worker` một replica.
-3. Chạy `docker stack config -c stack.yml` và kiểm tra output.
-4. Chạy `docker stack deploy -c stack.yml swlab`.
-5. Dùng `stack services`/`stack ps`/`service inspect`/`service logs` xác minh 2/2 và 1/1, task placement.
-6. Nếu có quyền truy cập ingress theo policy, thử HTTP trên published port.
-7. Scale web lên 3, deploy lại từ manifest với `replicas: 2` và giải thích vì sao state quay về 2.
-8. Gỡ bằng `docker stack rm swlab` và xác minh services/networks được dọn.
+1. Verify context, manager role, and permission for port 18088.
+2. Create `stack.yml` with 2-replica Nginx `web` and 1-replica Alpine `worker`.
+3. Run `docker stack config -c stack.yml` and inspect output.
+4. Run `docker stack deploy -c stack.yml swlab`.
+5. Use `stack services`/`stack ps`/`service inspect`/`service logs` to verify `2/2`, `1/1`, and task placement.
+6. If ingress testing is permitted by policy, verify HTTP on the published port.
+7. Scale `web` to 3, re-deploy from the `replicas: 2` manifest, and explain why state reverts to 2.
+8. Clean up with `docker stack rm swlab` and verify services/networks disappear.
 
-**Không** xóa/rời Swarm đang được các ứng dụng khác sử dụng; không chạy global prune.
+**Never** remove or leave a Swarm used by other apps; never run global prunes.
 
-### Bài D — Tính đúng phạm vi port publish
+### Exercise D — Calculating port publishing scope accurately
 
-Giả sử Swarm có ba nodes A, B, C; hai web tasks chạy ở A và C. Stack khai báo:
+Suppose a Swarm has three nodes A, B, C; two `web` tasks run on A and C. Stack declares:
 
 ~~~yaml
 ports:
@@ -1790,51 +1784,51 @@ ports:
     mode: ingress
 ~~~
 
-Hãy trả lời:
+Answer:
 
-- Client gửi request đến B:18088 có thể được phục vụ không, vì sao?
-- Routing mesh cần điều kiện network/firewall nào?
-- Điều gì thay đổi nếu chuyển `mode: host`?
-- Nếu published host port cố định, ba replicas trên cùng node có thể cùng bind không?
-- Vì sao một port chỉ cần mở ở `127.0.0.1` trên local Compose chưa đủ để mô tả exposure Swarm?
-- Nêu các phép thử ingress/egress không làm lộ dịch vụ lab ra Internet.
+- Can a client sending requests to `B:18088` be served, and why?
+- Which network/firewall rules does the routing mesh require?
+- What changes if switched to `mode: host`?
+- With a fixed published host port, can three replicas bind on one node?
+- Why is Compose's `127.0.0.1` binding insufficient to describe Swarm exposure?
+- Describe ingress/egress tests that avoid exposing lab services to the Internet.
 
-### Bài E — Database single replica bị reschedule
+### Exercise E — Single-replica database rescheduled
 
-Swarm chạy service DB một replica với `local` named volume. Task cũ ở Node A, sau failure scheduler tạo task mới ở Node B.
+Swarm runs a 1-replica DB service with a `local` named volume. The old task ran on Node A; after failure, the scheduler spawns a replacement on Node B.
 
-1. Swarm có tự chuyển dữ liệu volume sang B không?
-2. Vì sao service `1/1` Running vẫn có thể không có dữ liệu cũ?
-3. Khi phát hiện, cần làm gì để **tránh ghi tiếp lên DB trống** nếu có nguy cơ inconsistency?
-4. Placement constraints giúp được điều gì và **không** giúp điều gì?
-5. Chọn giữa managed DB, shared volume plugin hoặc replication cluster theo RPO/RTO giả định.
-6. Nêu backup/restore drill và split-brain precautions cần có.
+1. Does Swarm copy volume data to B automatically?
+2. Why can a `1/1 Running` service still lack old data?
+3. When detected, what should you do to **stop writes into an empty DB** if inconsistency threatens?
+4. What do placement constraints help with, and what do they **not** solve?
+5. Choose among managed DB, shared volume plugin, or replication cluster for a given RPO/RTO.
+6. Outline backup/restore drills and split-brain safeguards.
 
-### Bài F — Image registry và platform
+### Exercise F — Image registries and platforms
 
-Một image build trên laptop Arm và được gắn tag `myapp:dev`. Swarm có ba worker `linux/amd64` nodes.
+An image built on an Arm laptop is tagged `myapp:dev`. The Swarm has three `linux/amd64` workers.
 
-1. Tại sao `docker stack deploy` trên manager có thể tạo service nhưng không chạy được task?
-2. Phân biệt lỗi `No such image` với `no matching manifest` và `exec format error`.
-3. Buildx `--platform` và OCI manifest index hỗ trợ cách nào?
-4. Tại sao cần publish image vào registry các workers pull được?
-5. Khi registry private, `--with-registry-auth` giải quyết phần nào? Điều gì vẫn cần kiểm tra?
-6. Vì sao nên lưu digest thay vì chỉ mutable tag?
+1. Why can `docker stack deploy` on a manager create the service while failing to run tasks?
+2. Distinguish `No such image`, `no matching manifest`, and `exec format error`.
+3. How do Buildx `--platform` and OCI manifest indexes solve this?
+4. Why must images live in a registry reachable by workers?
+5. With private registries, what does `--with-registry-auth` solve, and what else still needs checking?
+6. Why pin digests rather than relying on mutable tags?
 
-### Bài G — Secrets và cấu hình không tự cập nhật
+### Exercise G — Secrets and configs don't auto-update
 
-Secret `db_password_v1` đang được stack dùng; operator thay file nguồn `db-password.txt` rồi redeploy, nhưng application vẫn thấy giá trị cũ.
+Secret `db_password_v1` is used by a stack; an operator edits `db-password.txt` and re-deploys, yet the app still reads the old value.
 
-1. Swarm secret có được chỉnh sửa in place không?
-2. Quy trình tạo `db_password_v2`, thay reference và rollout an toàn gồm những bước nào?
-3. Khi nào có thể xóa secret v1?
-4. Vì sao không nên kiểm tra bằng cách `cat /run/secrets/...` vào CI log?
-5. Phân biệt secrets với configs về độ nhạy cảm và storage semantics.
-6. Nếu service dùng UID không phải root, cần kiểm tra quyền file/mount thế nào?
+1. Can Swarm secrets be edited in place?
+2. Outline the safe steps to create `db_password_v2`, swap references, and roll out.
+3. When is it safe to delete secret v1?
+4. Why never verify by running `cat /run/secrets/...` into CI logs?
+5. Contrast secrets and configs regarding sensitivity and storage semantics.
+6. With a non-root UID, how do you verify mount file permissions?
 
-### Bài H — Rolling update thất bại
+### Exercise H — Rolling update failed
 
-Một service có 4 replicas, config:
+A 4-replica service declares:
 
 ~~~yaml
 deploy:
@@ -1845,158 +1839,158 @@ deploy:
     failure_action: pause
 ~~~
 
-Image mới gặp lỗi `permission denied` khi chạy entrypoint:
+The new image fails entrypoint execution with `permission denied`:
 
-1. Swarm có thể thay bao nhiêu tasks trong một đợt?
-2. Tại sao rollout có thể bị `paused`?
-3. Lệnh nào cho biết task lỗi thực tế và image digest?
-4. Khi nào cân nhắc rollback, khi nào sửa artifact rồi redeploy?
-5. Thay `failure_action: continue` có chữa root cause không?
-6. Rollback service image có tự rollback database migration không?
+1. How many tasks can Swarm replace per batch?
+2. Why does the rollout enter `paused`?
+3. Which commands show exact task failures and image digests?
+4. When do you roll back vs. fix the artifact and re-deploy?
+5. Does switching `failure_action: continue` fix the root cause?
+6. Does rolling back the service image roll back database migrations?
 
-### Bài I — Kiểm tra file Compose V2 trước khi đưa vào stack
+### Exercise I — Auditing Compose V2 files before stack deploy
 
-Một pipeline gọi:
+A pipeline runs:
 
 ~~~bash
 docker compose -f compose.yaml config
 docker stack deploy --compose-file compose.yaml prod
 ~~~
 
-và chỉ kiểm tra exit code của lệnh cuối.
+and checks only the last exit code.
 
-1. Vì sao `docker compose config` hợp lệ chưa đủ?
-2. Cần thay bằng/làm thêm `docker stack config` như thế nào?
-3. Cần xử lý warning `Ignoring unsupported options` ra sao?
-4. Trong trường hợp nào `--prune` có thể xóa nhầm service khi nạp thiếu override file?
-5. Vì sao phải so sánh service inspect spec và task actual state?
-6. Khi dùng `docker stack config | docker stack deploy -c -`, rủi ro double interpolation là gì?
+1. Why is valid `docker compose config` insufficient?
+2. How should `docker stack config` be integrated instead/alongside?
+3. How should `Ignoring unsupported options` warnings be handled?
+4. How can `--prune` delete live services if an override file is omitted?
+5. Why compare `service inspect` specs against live task state?
+6. When piping `docker stack config | docker stack deploy -c -`, what is the double-interpolation risk?
 
-### Bài J — Viết kế hoạch migration có downtime thấp
+### Exercise J — Writing a low-downtime migration plan
 
-Một ứng dụng có `api` (public), `worker` (queue consumer) và `db` (stateful), đang chạy bằng Compose local với bind-mounted files.
+An app consists of `api` (public), `worker` (queue consumer), and `db` (stateful), currently running via local Compose with bind-mounted files.
 
-Hãy lập một kế hoạch gồm:
+Draft a plan covering:
 
-- Build/push immutable images, multi-platform compatibility.
-- Cấu hình stack legacy v3 và lệnh validation.
-- Chuyển DB/volume dữ liệu sang storage bền phù hợp, có backup/restore drill.
-- Thiết kế Swarm secrets/configs và rotation.
-- Ingress, internal overlay networks, load balancer/firewall.
-- CPU/RAM resource reservations, replicas và placement.
-- Startup/reconnect/queue idempotency khi service tasks thay đổi.
-- Rolling update, health/readiness, rollback/cutover.
-- Monitoring của image digest, task errors, service readiness và data integrity.
-- Xác định rõ điều kiện **không được cắt traffic sang cluster mới**.
+- Building/pushing immutable multi-platform images.
+- Legacy v3 stack configs and validation commands.
+- Moving DB/volume data to durable storage with backup/restore drills.
+- Swarm secrets/configs design and rotation.
+- Ingress, internal overlay networks, load balancers, and firewalls.
+- CPU/RAM reservations, replicas, and placement.
+- Startup/reconnect/queue idempotency across task replacements.
+- Rolling updates, health/readiness, rollbacks, and cutover.
+- Monitoring image digests, task errors, readiness, and data integrity.
+- Explicit **no-go criteria** blocking traffic cutover.
 
-**Tiêu chí:** bảng kế hoạch phải chỉ ra ranh giới giữa **Swarm scheduler quản lý process/tasks** và **hệ thống lưu trữ/ứng dụng chịu trách nhiệm correctness của dữ liệu nghiệp vụ**.
+**Criterion:** clearly separate **Swarm scheduler process/task orchestration** from **storage/app mechanisms ensuring business data correctness**.
 
-### Bài K — Policy bảo mật cho một cluster nhiều nodes
+### Exercise K — Security review for a multi-node cluster
 
-Một đội muốn “triển khai nhanh” bằng cách:
+A team wants to “ship fast” by:
 
 ~~~text
-Mở 2377/7946/4789 ra Internet
-Publish PostgreSQL 5432 trên mọi node
-Dùng latest cho image
-Gắn Docker socket vào API container
-Lưu DB_PASSWORD trong environment
-Chạy volume local và không backup
+Opening 2377/7946/4789 to the Internet
+Publishing PostgreSQL 5432 on all nodes
+Using :latest image tags
+Mounting the Docker socket into the API container
+Storing DB_PASSWORD in environment variables
+Running local volumes with no backups
 ~~~
 
-Hãy phân loại từng đề xuất là **không nên chấp nhận** hoặc cần thay đổi, cùng lý do kỹ thuật và phương án an toàn:
+Classify each proposal as **unacceptable** or requiring redesign, explaining technical risks and safe alternatives:
 
-1. Phạm vi cluster control/overlay ports.
-2. Network exposure của database.
-3. Immutable image/digest, registry authentication.
-4. Quyền quản trị Docker API.
+1. Cluster control/overlay port scope.
+2. Database network exposure.
+3. Immutable images/digests and registry auth.
+4. Docker API admin privileges.
 5. Secret injection.
-6. Storage replication/backup/restore và placement.
+6. Storage replication, backup/restore, and placement.
 
-### Bài L — Sự cố production sau một lần deploy
+### Exercise L — Production incident after deployment
 
-Timeline giả định:
+Hypothetical timeline:
 
 ~~~text
-10:00  CI build image v2 ở amd64; push tag v2
-10:03  stack deploy v2 báo exit 0
-10:04  service api có 2/3 tasks
-10:05  task thứ ba ở arm64 node: no matching manifest
-10:08  API ngoài load balancer trả lỗi 502 từng phần
-10:10  CI báo release thành công
+10:00  CI builds v2 image on amd64; pushes tag v2
+10:03  stack deploy v2 exits 0
+10:04  api service shows 2/3 tasks
+10:05  3rd task on arm64 node fails: no matching manifest
+10:08  External LB API returns intermittent 502s
+10:10  CI marks release successful
 ~~~
 
-Hãy tạo incident note:
+Write an incident note answering:
 
-1. CI đã kiểm tra thiếu điều kiện nào?
-2. Image có hỗ trợ đủ platforms của scheduler không?
-3. Task history và service inspect giúp xác định gì?
-4. Cần chặn hoặc rollback release theo ngưỡng nào?
-5. Sau sửa, cần test gì với arm64 image và ingress path?
-6. Làm thế nào ngăn CI chỉ dựa vào exit code của stack deploy?
-7. Bằng chứng nào chứng minh mọi replicas đã dùng digest thích hợp và thật sự phục vụ?
+1. Which check did CI skip?
+2. Did the image cover all scheduler-eligible platforms?
+3. What do task history and service inspect reveal?
+4. At what thresholds should the release halt or roll back?
+5. After fixing, what must be tested for arm64 images and ingress paths?
+6. How do you stop CI from trusting `stack deploy` exit code alone?
+7. What evidence proves all replicas run the intended digest and serve cleanly?
 
-## 18. Checklist trước, trong và sau khi triển khai stack
+## 18. Pre-, mid-, and post-stack-deployment checklist
 
-| Hạng mục | Câu hỏi cần trả lời | Bằng chứng |
+| Item | Question to answer | Evidence |
 | --- | --- | --- |
-| Docker context | CLI đang điều khiển Engine/cluster nào? | `docker context show` |
-| Manager | Người triển khai có kết nối tới manager hợp lệ? | `docker info`/`docker node ls` |
-| Quorum | Manager health/backup/consensus có phù hợp? | Cluster operations runbook |
-| Schema | File có đúng legacy Compose v3 không? | `docker stack config` |
-| Unsupported keys | Có `build`/`depends_on`/`profiles` bị ignore? | Parser/deploy warnings reviewed |
-| Image | Đã build/push trước deploy? | CI build/push receipt |
-| Digest/platform | Mọi node phù hợp có thể pull được manifest? | Registry index/digest/platform test |
-| Registry auth | Private registry credential/CA/TLS đúng? | Pull test, secret/access audit |
-| Source of truth | Manifest lưu version/replicas/constraints? | Git review, release artifact |
-| Service mode | `replicated`/`global` đúng nghiệp vụ? | Service spec |
-| Placement | Labels, node roles và constraints hợp lệ? | `node ls`/`node inspect` |
-| Resources | Reservations/limits đúng capacity? | Node capacity/service inspect |
-| Ports | Ingress/host mode và exposure đúng? | Ports spec/firewall/LB test |
-| Overlay | Nodes có thông mạng cluster ports an toàn? | Network/security policy test |
-| DNS | App dùng service discovery thay hardcoded task IP? | App config/connection tests |
-| Dependencies | Không dựa vào Compose `depends_on` làm gate? | Retry/readiness design |
-| Health | Healthcheck có ý nghĩa cho workload? | Probe logs/smoke tests |
-| Volumes | Có dùng local volume sai cho stateful rescheduling? | Storage architecture review |
-| Backup | Database/queue/uploads có restore drill? | Restore report |
-| Secrets | Không có credentials plaintext trong image/spec/log? | Secret manager/Swarm secret inventory |
-| Configs | Config versioning/immutability được xử lý? | Config reference/rotation plan |
-| Update | Parallelism/delay/failure_action/rollback hợp lệ? | `deploy.update_config` |
-| Application | App chịu được task replacement/SIGTERM? | Shutdown and retry tests |
-| Deployment | Deploy CLI không chỉ exit 0; tasks đã hội tụ? | `stack services`/`stack ps` |
-| Logging | Có đọc được task logs đúng driver? | Central logs/`service logs` |
-| Endpoint | Có smoke test từ đúng user path? | HTTP/queue transaction checks |
-| Data correctness | Business data/DB schema có nguyên vẹn? | DB checks/integrity |
-| Rollback | Artifact cũ và schema compatible còn không? | Registry/backup/rollback drill |
-| Cleanup | `stack rm` không vô ý xóa stateful data? | Decommission/backup approval |
-| Audit | Có người chịu trách nhiệm và evidence release? | Change record |
+| Docker context | Which Engine/cluster does CLI target? | `docker context show` |
+| Manager | Is the deployer connected to a valid manager? | `docker info`/`docker node ls` |
+| Quorum | Are manager health/backups/consensus sound? | Cluster operations runbook |
+| Schema | Does the file conform to legacy Compose v3? | `docker stack config` |
+| Unsupported keys | Are `build`/`depends_on`/`profiles` ignored? | Parser/deploy warnings reviewed |
+| Images | Built and pushed before deploy? | CI build/push receipt |
+| Digest/platform | Can every eligible node pull the manifest? | Registry index/digest/platform check |
+| Registry auth | Private registry creds/CA/TLS sound? | Pull test, secret/access audit |
+| Source of truth | Manifest stores version/replicas/constraints? | Git review, release artifact |
+| Service mode | `replicated`/`global` fits workload? | Service spec |
+| Placement | Labels, node roles, and constraints valid? | `node ls`/`node inspect` |
+| Resources | Reservations/limits fit capacity? | Node capacity/service inspect |
+| Ports | Ingress/host mode and exposure intentional? | Ports spec/firewall/LB test |
+| Overlay | Nodes communicate on cluster ports securely? | Network/security policy test |
+| DNS | App uses service discovery over hardcoded IPs? | App config/connection tests |
+| Dependencies | Not relying on Compose `depends_on` as a gate? | Retry/readiness design |
+| Health | Healthcheck meaningful for workload? | Probe logs/smoke tests |
+| Volumes | Not misusing local volumes across reschedules? | Storage architecture review |
+| Backups | Database/queue/uploads restore-drilled? | Restore report |
+| Secrets | Zero plaintext creds in images/specs/logs? | Secret manager/Swarm secret inventory |
+| Configs | Immutability and versioning handled? | Config reference/rotation plan |
+| Updates | Parallelism/delay/failure_action/rollback valid? | `deploy.update_config` |
+| Application | App handles task replacement/`SIGTERM`? | Shutdown and retry tests |
+| Convergence | Verified tasks converged beyond exit 0? | `stack services`/`stack ps` |
+| Logging | Task logs accessible via driver/collector? | Central logs/`service logs` |
+| Endpoints | Smoke-tested along real user paths? | HTTP/queue transaction checks |
+| Data correctness | Business data and DB schemas intact? | DB integrity checks |
+| Rollback | Old artifacts and compatible schemas ready? | Registry/backup/rollback drill |
+| Cleanup | `stack rm` won't silently wipe stateful data? | Decommission/backup approval |
+| Audit | Clear owner and release evidence recorded? | Change record |
 
-## 19. Bảng ghi nhớ ngắn
+## 19. Quick reference table
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or false? | Explanation |
 | --- | --- | --- |
-| `docker compose up` trên Swarm manager tự rải containers trên cluster | **Sai** | Compose làm việc với Engine được kết nối, không schedule service Swarm |
-| `docker stack deploy` có thể chạy trên worker node thường | **Sai** | Stack là cluster management command trên manager |
-| `docker stack deploy` tự build khi có `build: .` | **Sai** | Cần build/push trước; field có thể bị ignore |
-| Compose Specification V2 hoàn toàn tương thích legacy stack v3 | **Sai** | Parser và features khác nhau |
-| Chỉ thêm `version: "3.8"` biến mọi Compose V2 feature thành Swarm feature | **Sai** | Phải loại bỏ/thiết kế lại unsupported fields |
-| `depends_on: condition: service_healthy` là gate startup của Swarm | **Sai** | Không tương đương; app cần readiness/retry |
-| Swarm service có thể có nhiều tasks trên nhiều nodes | **Đúng** | Scheduler reconcile desired state |
-| Container name cố định thích hợp cho service có nhiều replicas | **Sai** | Dùng service DNS và task identity |
-| Swarm ingress published port có thể được route từ node không chạy task | **Đúng** | Routing mesh theo network/firewall |
-| `mode: host` fixed published port không ảnh hưởng scale | **Sai** | Tranh chấp port trên cùng node |
-| Local named volume được Swarm tự replicate giữa nodes | **Sai** | Local volume là storage theo node |
-| `docker stack rm` tự xóa mọi DB volume | **Sai** | Dữ liệu bền có lifecycle riêng |
-| Swarm secrets/configs có thể update nội dung in place | **Sai** | Dùng object version mới và rollout |
-| `.env` tự load trong `docker stack deploy` như Compose CLI | **Sai** | Cần injection/render có kiểm soát |
-| `docker stack config` kiểm tra đúng parser cho stack | **Đúng** | Nhưng không thay runtime verification |
-| `docker stack deploy` exit 0 nghĩa mọi tasks đang healthy | **Sai** | Cần inspect replicas/task logs và smoke test |
-| `docker service scale` thay đổi file stack.yml trên Git | **Sai** | Re-deploy có thể ghi đè thay đổi thủ công |
-| Swarm rollback sẽ tự rollback DB migrations và credentials ngoài | **Sai** | Chỉ service spec; cần kế hoạch dữ liệu riêng |
+| `docker compose up` on a Swarm manager spreads containers across cluster | **False** | Compose operates on the connected Engine, not Swarm scheduling |
+| `docker stack deploy` can run from an ordinary worker node | **False** | Stack commands require cluster manager access |
+| `docker stack deploy` builds Dockerfiles when `build: .` is present | **False** | Must build/push beforehand; `build` is ignored |
+| Compose Specification V2 is 100% compatible with legacy stack v3 | **False** | Parsers and supported features differ |
+| Adding `version: "3.8"` turns Compose V2 features into Swarm features | **False** | Unsupported fields must be removed or redesigned |
+| `depends_on: condition: service_healthy` acts as a Swarm startup gate | **False** | Not equivalent; apps need readiness/retries |
+| A Swarm service can run multiple tasks across nodes | **True** | Scheduler reconciles desired state |
+| Fixed `container_name` works well for multi-replica services | **False** | Use service DNS and task identities |
+| Swarm ingress published ports can accept traffic on taskless nodes | **True** | Routing mesh forwards per network/firewall |
+| Fixed host-mode ports do not constrain scaling | **False** | Port collisions block multiple tasks per node |
+| Swarm automatically replicates local named volumes across nodes | **False** | Local volumes remain node-scoped |
+| `docker stack rm` automatically deletes all DB volumes | **False** | Persistent volumes retain independent lifecycles |
+| Swarm secrets/configs can be updated in place | **False** | Create versioned objects and roll out |
+| `.env` auto-loads in `docker stack deploy` like Compose CLI | **False** | Must inject/render explicitly |
+| `docker stack config` validates against the stack parser | **True** | Yet never replaces runtime verification |
+| `docker stack deploy` exiting 0 means all tasks are healthy | **False** | Must inspect replicas, task logs, and smoke tests |
+| `docker service scale` updates `stack.yml` in Git | **False** | Next re-deploy reverts manual CLI changes |
+| Swarm rollback automatically reverts DB migrations and external creds | **False** | Only the service spec reverts; manage data separately |
 
-**Kết luận:** triển khai Docker Swarm stack không chỉ là **đổi một câu lệnh Compose**. Bạn phải thay đổi tư duy từ **local containers** sang **service desired state và task scheduling**, từ `build: .` sang **registry image digest**, từ bridge/local ports sang **overlay/ingress**, và từ bind/named volumes trên một máy sang **storage có chiến lược multi-node**. Hãy dùng legacy stack v3, kiểm tra `docker stack config`, quan sát `docker stack services`/`stack ps`, và thử update/rollback, secrets, ingress, dữ liệu thật trong môi trường kiểm soát. **Cảnh báo unsupported options không phải chi tiết nhỏ**: một field bị bỏ qua có thể khiến application khởi động quá sớm, không có image hoặc mở rộng exposure hơn dự kiến.
+**Conclusion:** Deploying a Docker Swarm stack is never just **swapping one Compose command**. You must shift mental models from **local containers** to **service desired states and task scheduling**, from `build: .` to **registry image digests**, from local bridge ports to **overlays and ingress**, and from single-host bind/named volumes to **multi-node storage strategies**. Use legacy stack v3, validate with `docker stack config`, inspect `docker stack services`/`stack ps`, and rehearse updates/rollbacks, secrets, ingress, and real data in controlled environments. **Unsupported-option warnings are never minor**: an ignored field can cause services to boot prematurely, miss images, or expose ports wider than intended.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Docker: Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/)
 - [Docker CLI: docker stack deploy](https://docs.docker.com/reference/cli/docker/stack/deploy/)
@@ -2021,9 +2015,3 @@ Hãy tạo incident note:
 - [Docker: Build multi-platform images](https://docs.docker.com/build/building/multi-platform/)
 - [Docker: Volumes and persistent data](https://docs.docker.com/engine/storage/volumes/)
 - [Docker: Dockerfile reference](https://docs.docker.com/reference/dockerfile/)
-
-
-
-
-
-

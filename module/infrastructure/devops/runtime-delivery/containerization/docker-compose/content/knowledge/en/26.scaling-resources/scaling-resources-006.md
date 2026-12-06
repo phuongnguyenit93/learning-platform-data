@@ -1,46 +1,46 @@
-# Giới hạn CPU, bộ nhớ và số tiến trình theo khả năng triển khai
+# Limiting CPU, Memory, and Process Counts by Deployment Capability
 
-Trong chương **Quy mô và tài nguyên**, Docker Compose không chỉ mô tả những container nào cần chạy mà còn cho phép người vận hành khai báo **ngân sách tài nguyên** của từng service: dùng tối đa bao nhiêu CPU, tối đa bao nhiêu bộ nhớ, và được tạo bao nhiêu tiến trình/luồng. Những giới hạn này rất hữu ích khi dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo: một tác vụ xử lý quá nhiều dữ liệu không nên làm cả máy phát triển mất phản hồi, một worker lỗi không nên sinh tiến trình vô hạn, và nhiều replica cần được tính toán tổng sức chứa trước khi nhân bản.
+In the **Scaling and Resources** chapter of the **DEVOPS_DOCKER_COMPOSE** module, Docker Compose does not just describe which containers to run; it also lets operators declare **resource budgets** for each service: how much CPU it can use at most, how much memory at most, and how many processes/threads it can spawn. These limits are very useful when building reproducible development or integration-testing stacks: a runaway data-processing task should not freeze a developer machine, a buggy worker should not spawn processes endlessly, and multiple replicas require calculating total capacity before scaling out.
 
-Tuy nhiên, **khai báo được trong Compose YAML không đồng nghĩa kernel đang thực thi giới hạn**. Kết quả phụ thuộc Docker Compose CLI, Docker Engine, loại container, chế độ rootless, cgroups của Linux, môi trường Docker Desktop hoặc nền tảng triển khai khác. Ví dụ, `cpus: "0.50"` giới hạn ngân sách CPU của một container khi runtime hỗ trợ, còn `cpu_shares` chỉ là **trọng số tương đối khi tranh chấp CPU**, không phải giới hạn cứng. `mem_limit` là ranh giới bộ nhớ được áp dụng theo cơ chế runtime; `mem_reservation` không bảo đảm luôn có sẵn từng ấy RAM. `pids_limit` kiểm soát số tác vụ Linux được tạo trong container/cgroup, không phải số request HTTP hay số replica Compose.
+However, **declaring limits in Compose YAML does not mean the kernel is enforcing them**. Actual enforcement depends on the Docker Compose CLI, Docker Engine, container type, rootless mode, Linux cgroups, Docker Desktop environment, or another deployment platform. For example, `cpus: "0.50"` caps a container's CPU budget when supported by the runtime, whereas `cpu_shares` is only a **relative weight during CPU contention**, not a hard cap. `mem_limit` is a memory boundary applied via the runtime mechanism; `mem_reservation` does not guarantee that amount of RAM is always reserved. `pids_limit` controls the number of Linux tasks created in the container/cgroup, not HTTP request count or Compose replica count.
 
-Bài học hướng dẫn cách đọc chính xác từng cấu hình, xác minh qua **`docker compose config` → `docker inspect` → cgroup runtime → `docker stats`**, rồi thực hành trên stack **Python API + PostgreSQL + probe tạo tải có kiểm soát**. Lab có network, named volume, secret và healthcheck để thấy giới hạn tài nguyên ảnh hưởng thế nào tới ứng dụng nhiều container. Bạn cũng sẽ học cách chọn giới hạn an toàn, xử lý OOM/CPU throttling/không tạo được process, và không nhầm scale replica với tài nguyên của một container.
+This lesson walks through reading each setting accurately, verifying through **`docker compose config` → `docker inspect` → runtime cgroups → `docker stats`**, and practicing on a **Python API + PostgreSQL + controlled load probe** stack. The lab includes a network, named volume, secret, and healthchecks to show how resource limits affect a multi-container application. You will also learn how to pick safe limits, handle OOM/CPU throttling/process-creation failures, and avoid confusing replica scaling with single-container resources.
 
-## 1. Ba câu hỏi phải trả lời trước khi đặt giới hạn
+## 1. Three questions to answer before setting limits
 
-Giới hạn CPU, bộ nhớ và PID không cùng một loại bảo đảm:
+CPU, memory, and PID limits do not provide the same kind of guarantee:
 
-| Câu hỏi | Ví dụ cấu hình | Ý nghĩa |
+| Question | Config example | Meaning |
 | --- | --- | --- |
-| **Giới hạn cứng nào cần áp dụng?** | `cpus: "0.50"`, `mem_limit: 192m`, `pids_limit: 64` | Runtime cố gắng giới hạn mức tiêu thụ theo cgroup/Engine hỗ trợ. |
-| **Mức ưu tiên/đề xuất nào cần có?** | `cpu_shares: 512`, `mem_reservation: 96m` | Ảnh hưởng ưu tiên hoặc áp lực tài nguyên; **không** tương đương quota cứng. |
-| **Nền tảng đích có thực thi không?** | Linux Engine + cgroup v2, Docker Desktop VM, rootless, Swarm… | Phải xem giới hạn sau khi tạo container và quan sát hành vi thực tế. |
+| **Which hard limits should apply?** | `cpus: "0.50"`, `mem_limit: 192m`, `pids_limit: 64` | The runtime attempts to cap consumption per supported cgroup/Engine controls. |
+| **Which priorities/soft targets are needed?** | `cpu_shares: 512`, `mem_reservation: 96m` | Influences priority or pressure handling; **not** equivalent to a hard quota. |
+| **Does the target platform enforce them?** | Linux Engine + cgroup v2, Docker Desktop VM, rootless, Swarm… | Must inspect limits after creating the container and observe actual runtime behavior. |
 
-Giả sử bạn dành 0,5 CPU và 192 MiB cho một API. Điều đó **không có nghĩa** API luôn được cấp một nửa lõi CPU vật lý hoặc luôn được giữ sẵn 192 MiB RAM. CPU quota đặt một mức trần tiêu thụ trung bình theo cơ chế scheduler/cgroup; máy đang quá tải vẫn có thể khiến ứng dụng được phục vụ chậm hơn. Giới hạn memory đặt một ranh giới kiểm soát sử dụng; khi ứng dụng không thu hồi được bộ nhớ dưới áp lực, nó có thể bị OOM-kill.
+Suppose you set 0.5 CPU and 192 MiB for an API. That **does not mean** the API always receives half a dedicated physical CPU core or has 192 MiB of RAM pre-reserved. A CPU quota sets an average runtime ceiling via scheduler/cgroup accounting; an overloaded host can still slow the app down. A memory limit sets a usage boundary; when the app cannot reclaim memory under pressure, it may be OOM-killed.
 
-### Các lớp cấu hình và thực thi
+### Configuration and enforcement layers
 
 ~~~mermaid
 flowchart TD
     Y["Compose YAML<br/>cpus / mem_limit / pids_limit"]
-    C["docker compose config<br/>Đọc và chuẩn hóa mô hình"]
-    E["Docker Engine<br/>Tạo container và HostConfig"]
-    K["Kernel / cgroups / runtime<br/>Thực thi quota, memory, PID"]
-    O["Quan sát ứng dụng<br/>docker stats / inspect / logs"]
+    C["docker compose config<br/>Parse and normalize model"]
+    E["Docker Engine<br/>Create container and HostConfig"]
+    K["Kernel / cgroups / runtime<br/>Enforce quota, memory, PIDs"]
+    O["Observe application<br/>docker stats / inspect / logs"]
     Y --> C --> E --> K --> O
-    C -.->|"YAML hợp lệ chưa đủ"| O
-    K --> P{"Giới hạn có hiệu lực?"}
-    P -->|"Có"| T["Đo tải và điều chỉnh"]
-    P -->|"Không / không chắc"| R["Kiểm tra Engine, rootless, cgroups<br/>và khả năng nền tảng"]
+    C -.->|"Valid YAML alone is not enough"| O
+    K --> P{"Are limits effective?"}
+    P -->|"Yes"| T["Measure load and tune"]
+    P -->|"No / unsure"| R["Check Engine, rootless, cgroups,<br/>and platform capabilities"]
 ~~~
 
-**Không đánh dấu PASS chỉ vì `docker compose config -q` trả 0.** Nó giúp kiểm tra cách Compose hiểu YAML; nó không thử tăng bộ nhớ tới ngưỡng, không xác nhận controller của kernel có được cấp quyền và không chứng minh một môi trường triển khai khác sẽ áp dụng cùng quy tắc.
+**Do not mark a check as PASS just because `docker compose config -q` returns 0.** It validates how Compose parses YAML; it does not test raising memory to the limit, confirm kernel controllers are delegated, or prove another deployment environment applies the same rules.
 
-## 2. CPU: quota, trọng số và ghim lõi là ba cơ chế khác nhau
+## 2. CPU: quota, weight, and core pinning are three distinct mechanisms
 
-### 2.1. Giới hạn CPU bằng `cpus`
+### 2.1. Limiting CPU with `cpus`
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -49,15 +49,15 @@ services:
     cpus: "0.50"
 ~~~
 
-Với Docker Compose/Engine hỗ trợ, `cpus: "0.50"` thể hiện ngân sách tối đa tương đương **0,5 CPU** cho container. Một tiến trình luôn muốn tính toán có thể bị **CPU throttling** khi tiêu thụ hết quota trong chu kỳ được kernel quản lý.
+With supporting Docker Compose/Engine versions, `cpus: "0.50"` expresses a maximum budget equivalent to **0.5 CPU** for the container. A compute-bound process can experience **CPU throttling** once it consumes its quota within a kernel-managed period.
 
-- `cpus: "1.0"`: tương đương tối đa khoảng một CPU theo quota.
-- `cpus: "2.0"`: có thể sử dụng tới tổng tương đương hai CPU, nếu host/VM thực sự có năng lực và cgroup hỗ trợ.
-- `cpus: "0.25"`: ngân sách nhỏ, thích hợp để thử ảnh hưởng của throttling với worker đơn giản.
+- `cpus: "1.0"`: equivalent to up to roughly one CPU by quota.
+- `cpus: "2.0"`: can use up to the equivalent of two CPUs in total, provided the host/VM actually has the capacity and cgroups support it.
+- `cpus: "0.25"`: a small budget, useful for observing throttling effects on a simple worker.
 
-**Không đọc đây là “một core vật lý dành riêng”.** Quota CPU là trần thời gian chạy, không bảo đảm core riêng, không pin CPU và không cam kết độ trễ. Một container có nhiều thread có thể chạy song song trong thời gian ngắn, rồi bị throttle khi đã dùng hết quota.
+**Do not read this as "one dedicated physical core fraction."** A CPU quota is a runtime time ceiling, not an exclusive core reservation, not CPU pinning, and not a latency guarantee. A multi-threaded container can burst across cores briefly and then be throttled once its period quota is spent.
 
-### 2.2. `cpu_shares` chỉ là trọng số tương đối
+### 2.2. `cpu_shares` is only a relative weight
 
 ~~~yaml
 services:
@@ -65,26 +65,26 @@ services:
     cpu_shares: 512
 ~~~
 
-`cpu_shares` định nghĩa mức ưu tiên tương đối khi những container cùng tranh chấp CPU theo khả năng runtime. Nó **không cấm** container sử dụng nhiều CPU hơn một con số cố định khi host đang rảnh.
+`cpu_shares` defines relative priority when containers contend for CPU per runtime capabilities. It **does not prevent** a container from using more CPU when the host is idle.
 
-Ví dụ: hai container có shares 512 và 1024 có thể được phân phối CPU theo tỷ lệ tương đối khi thực sự tranh chấp cùng loại tài nguyên. Kết quả còn phụ thuộc cgroup hierarchy, tác vụ, CPU affinity và scheduler; không suy ra tỷ lệ ổn định 1:2 cho mọi tải/host.
+For example, two containers with shares 512 and 1024 may receive CPU roughly proportionally when actively contending for the same resource. Actual ratios also depend on cgroup hierarchy, workloads, CPU affinity, and the scheduler; never assume an exact 1:2 split across every workload/host.
 
-Để nói “container không được dùng trung bình quá khoảng 0,5 CPU”, `cpus`/CPU quota phù hợp hơn `cpu_shares`. Trong môi trường cần fairness giữa nhiều service, có thể dùng cả hai theo chính sách rõ ràng, nhưng vẫn phải đo kết quả.
+To enforce "a container must not average more than ~0.5 CPU," `cpus`/CPU quota fits better than `cpu_shares`. In environments needing fairness across services, both can be combined under an explicit policy, while still measuring results.
 
-### 2.3. Các tham số CPU khác
+### 2.3. Other CPU parameters
 
-Compose có thể hỗ trợ một số trường liên quan:
+Compose may support several related fields:
 
-| Trường | Vai trò | Cần tránh nhầm |
+| Field | Role | Misconception to avoid |
 | --- | --- | --- |
-| `cpus` | Giới hạn số CPU tương đương | Không phải số core vật lý được cấp riêng. |
-| `cpu_shares` | Trọng số ưu tiên khi CPU tranh chấp | Không phải CPU hard limit. |
-| `cpu_period` | Chu kỳ CFS quota trong cấu hình Linux phù hợp | Cần hiểu scheduler; không chỉnh chỉ vì “nhanh hơn”. |
-| `cpu_quota` | Tổng thời gian CPU cho phép trong một period | Nếu dùng cùng `cpus`, tránh tạo giới hạn mâu thuẫn. |
-| `cpuset` | Tập CPU logic được phép chạy | Không bảo đảm CPU đó luôn rảnh hoặc tồn tại trên mọi máy. |
-| `deploy.resources.limits.cpus` | Khai báo giới hạn dưới mô hình Deploy | Mức hỗ trợ phụ thuộc nền tảng/Compose implementation. |
+| `cpus` | Equivalent CPU limit | Not a number of exclusively allocated physical cores. |
+| `cpu_shares` | Priority weight under CPU contention | Not a hard CPU cap. |
+| `cpu_period` | CFS quota period in supported Linux setups | Requires scheduler understanding; don't tweak just for "speed." |
+| `cpu_quota` | Total CPU time permitted per period | If used with `cpus`, avoid conflicting limits. |
+| `cpuset` | Set of logical CPUs allowed to run on | Does not guarantee those CPUs are idle or exist on every host. |
+| `deploy.resources.limits.cpus` | Limit declared under Deploy model | Support depends on platform/Compose implementation. |
 
-Ví dụ kỹ thuật tương đương ý tưởng CPU quota trên Linux với một chu kỳ cụ thể:
+Technical example illustrating the Linux CPU quota concept with an explicit period:
 
 ~~~yaml
 services:
@@ -93,11 +93,11 @@ services:
     cpu_quota: 50000
 ~~~
 
-Nó mô tả khoảng 50.000 microseconds CPU trong 100.000 microseconds chu kỳ ở nơi runtime áp dụng quy tắc này. **Không đưa đồng thời ví dụ này và `cpus: "0.50"` vào lab chính** để tránh hai nguồn cấu hình quota khó bảo trì. Với đa số stack dev/test, dùng `cpus` rõ ràng hơn.
+This specifies roughly 50,000 CPU microseconds per 100,000-microsecond period where enforced by the runtime. **Do not put both this example and `cpus: "0.50"` in the main lab** to avoid maintaining two quota sources. For most dev/test stacks, `cpus` is clearer.
 
-## 3. Bộ nhớ: hard limit, soft reservation và swap
+## 3. Memory: hard limit, soft reservation, and swap
 
-### 3.1. `mem_limit`: giới hạn bộ nhớ
+### 3.1. `mem_limit`: memory limit
 
 ~~~yaml
 services:
@@ -105,18 +105,18 @@ services:
     mem_limit: 192m
 ~~~
 
-`mem_limit` đặt giới hạn bộ nhớ cho container qua Docker Engine/cgroups khi hỗ trợ. Khi ứng dụng dùng vượt ngưỡng và kernel không thể thu hồi đủ trang bộ nhớ trong phạm vi cgroup, tiến trình có thể bị **OOM-kill**, container có thể thoát hoặc một tiến trình con bị kill.
+`mem_limit` sets the container's memory limit via Docker Engine/cgroups when supported. When the application exceeds the threshold and the kernel cannot reclaim enough pages within the cgroup, processes may be **OOM-killed**, causing the container to exit or a child process to be killed.
 
-Cần phân biệt:
+Keep these distinctions clear:
 
-- **Khai báo giới hạn** không đồng nghĩa container được cấp sẵn từng ấy RAM.
-- **RSS của một tiến trình** không luôn bằng tổng memory được cgroup tính, vì page cache, memory mapped files và nhiều thành phần khác có thể ảnh hưởng.
-- Một service có thể bị OOM dù một lần `docker stats` trước đó thấy sử dụng chưa chạm ngưỡng; có thể có spike ngắn giữa các lần quan sát.
-- Khi memory bị giới hạn quá thấp, PostgreSQL, JVM, Node.js hoặc Python có thể khởi động được nhưng lỗi khi chạy tác vụ thực tế.
+- **Declaring a limit** does not mean that amount of RAM is pre-allocated to the container.
+- **A process's RSS** does not always equal total cgroup-accounted memory, because page cache, memory-mapped files, and other components count as well.
+- A service can be OOM-killed even if an earlier `docker stats` snapshot showed usage below the limit; brief spikes can happen between samples.
+- If memory is capped too tightly, PostgreSQL, JVM, Node.js, or Python may start fine and fail only during real tasks.
 
-Đặt memory limit phải dựa trên **đo tải, peak, cache/buffer và phương án xử lý lỗi**, không chỉ dựa vào dung lượng image hoặc mức tiêu thụ lúc idle.
+Set memory limits based on **load testing, peaks, caches/buffers, and failure handling**, not just image size or idle consumption.
 
-### 3.2. `mem_reservation`: không phải hard limit hay bảo đảm giữ RAM
+### 3.2. `mem_reservation`: not a hard limit or guaranteed RAM
 
 ~~~yaml
 services:
@@ -125,13 +125,13 @@ services:
     mem_reservation: 96m
 ~~~
 
-`mem_reservation` là một cơ chế **soft reservation/soft limit** có ý nghĩa tùy theo runtime và mức độ memory pressure. Nó không bảo đảm kernel “giữ riêng” 96 MiB cho API, cũng không tự bắt API dừng ở 96 MiB. Container vẫn có thể dùng nhiều hơn reservation, nhưng nên chịu ràng buộc của `mem_limit` khi đạt hard limit.
+`mem_reservation` is a **soft reservation/soft limit** mechanism whose effect depends on the runtime and memory pressure. It does not guarantee the kernel "locks aside" 96 MiB for the API, nor does it force the API to stop at 96 MiB. The container can still use more than the reservation, up to the `mem_limit` hard cap.
 
-Không coi `mem_reservation` là một giá trị SLA về RAM luôn sẵn có. Cấu hình reservation trong một số nền tảng orchestration còn liên quan đến scheduling/admission control; cần biết cơ chế cụ thể của nền tảng đó thay vì áp nghĩa từ một môi trường khác.
+Do not treat `mem_reservation` as an SLA for always-available RAM. In some orchestration platforms, reservations also feed into scheduling/admission control; understand that specific platform's mechanics instead of transferring assumptions from another environment.
 
-### 3.3. `memswap_limit` và ảnh hưởng của swap
+### 3.3. `memswap_limit` and the effect of swap
 
-Trong một số cấu hình Linux Engine, giới hạn memory có thể được ghép với giới hạn **memory + swap**. Ví dụ tham khảo:
+In some Linux Engine configurations, memory limits pair with a **memory + swap** limit. Reference example:
 
 ~~~yaml
 services:
@@ -140,19 +140,19 @@ services:
     memswap_limit: 384m
 ~~~
 
-Khi hỗ trợ và swap khả dụng, giá trị `memswap_limit` thường biểu thị **tổng memory và swap** cho container, chứ không phải thêm 384 MiB swap ngoài 192 MiB RAM. Khả năng thực thi còn phụ thuộc swap trên host/VM, cgroup controller và phiên bản Docker.
+When supported and swap is enabled, `memswap_limit` usually represents **combined memory and swap** for the container—not 384 MiB of swap on top of 192 MiB of RAM. Enforcement depends on host/VM swap, cgroup controllers, and Docker version.
 
-Đừng dùng swap như cách giải quyết chính cho memory leak. Swap có thể tránh crash trong một số tình huống nhưng làm tăng latency và khó dự đoán throughput. Trên môi trường test, bạn có thể thử chính sách swap khi cần, nhưng phải đo **độ trễ và khả năng chịu tải** của ứng dụng thật.
+Do not rely on swap as a primary fix for memory leaks. Swap may prevent immediate crashes in some scenarios at the cost of high latency and unpredictable throughput. In test environments, you can test swap policies as needed, while measuring **latency and load tolerance** on the real application.
 
-### 3.4. Chú ý OOM-kill và dữ liệu bền vững
+### 3.4. Watch out for OOM-kills and persistent data
 
-Một process bị OOM-kill thường **không có cơ hội thực hiện graceful shutdown**. Đối với API/worker, các request hoặc job đang xử lý có thể bị gián đoạn; với database, cần cơ chế transaction/WAL/recovery thích hợp. Named volume giúp giữ dữ liệu đã được ghi bền vững theo semantics của DB, nhưng **không tự bảo đảm** job còn trong RAM được thực hiện lại hoặc mọi lần ghi chưa commit sẽ tồn tại.
+An OOM-killed process typically **gets no chance to run graceful shutdown**. For APIs/workers, in-flight requests or jobs can be cut off; for databases, proper transactions/WAL/recovery are essential. Named volumes keep data already durably persisted per DB semantics, yet **do not automatically guarantee** in-RAM jobs retry or uncommitted writes survive.
 
-Không sửa OOM bằng cách chạy `docker compose down --volumes`. Thao tác đó có thể xóa dữ liệu database mà không giải quyết nguyên nhân bộ nhớ.
+Never try to fix an OOM by running `docker compose down --volumes`. That can wipe database data without solving the memory issue.
 
-## 4. `pids_limit`: giới hạn số process/thread, không phải số request
+## 4. `pids_limit`: limits processes/threads, not request counts
 
-Trên Linux, một container có thể tạo process mới bằng fork/exec hoặc tạo thread. Cơ chế PID cgroup giới hạn số **task** được tính trong cgroup, thường bao gồm cả process và thread.
+On Linux, a container can spawn new processes via fork/exec or spawn threads. The PID cgroup controller limits the number of **tasks** accounted in the cgroup, typically covering both processes and threads.
 
 ~~~yaml
 services:
@@ -160,21 +160,21 @@ services:
     pids_limit: 64
 ~~~
 
-Giới hạn này hữu ích để giảm tác động của lỗi tạo process/thread mất kiểm soát (ví dụ fork bomb), nhưng cần hiểu phạm vi:
+This limit helps contain runaway process/thread creation bugs (such as fork bombs), but understand its scope:
 
-- **Không tương đương** giới hạn `replicas` của Compose.
-- **Không tương đương** số request HTTP đồng thời; một server event-loop có thể xử lý nhiều request với ít thread, trong khi JVM có thể tạo nhiều thread dù lượng request thấp.
-- **Không phải** một giới hạn user account chung; nó được áp dụng theo cgroup/container hierarchy và còn chịu các giới hạn của host.
-- Nếu ứng dụng cố tạo thêm task khi đã chạm limit, lời gọi tạo process/thread có thể thất bại, thường là lỗi kiểu `Resource temporarily unavailable` hoặc tương đương.
-- Một container có nhiều subprocess, thread pool, database backends hoặc agent giám sát cần dư địa đủ lớn. Đặt `pids_limit: 8` cho một hệ thống phức tạp có thể khiến service lỗi ngẫu nhiên.
+- **Not equivalent** to Compose `replicas`.
+- **Not equivalent** to concurrent HTTP requests; an event-loop server can handle many requests with few threads, while a JVM can create many threads even under low request load.
+- **Not** a general user-account limit; it applies per cgroup/container hierarchy and remains bounded by host limits.
+- If an app tries to create more tasks at the limit, process/thread creation fails, commonly with errors like `Resource temporarily unavailable`.
+- A container with multiple subprocesses, thread pools, database backends, or monitoring agents needs enough headroom. Setting `pids_limit: 8` on a complex system can trigger random failures.
 
-Giá trị không giới hạn như `-1` có thể được một số cấu hình/runtime chấp nhận, nhưng **không có nghĩa host không còn bất kỳ giới hạn hệ thống nào**. Trong lab này dùng số hữu hạn hợp lý để học quan sát, không tạo tải process bừa bãi.
+An unlimited value such as `-1` may be accepted by some configs/runtimes, yet **does not remove host system limits**. This lab uses sensible finite numbers to learn observation without creating uncontrolled process floods.
 
-## 5. Compose có hai nhóm cú pháp giới hạn tài nguyên
+## 5. Compose has two syntax groups for resource limits
 
-### 5.1. Trường trực tiếp dưới `services`
+### 5.1. Direct fields under `services`
 
-Với Docker Compose chạy các container thông thường, một cách khai báo rõ ràng là:
+For Docker Compose running standard containers, a clear declaration is:
 
 ~~~yaml
 services:
@@ -186,11 +186,11 @@ services:
     pids_limit: 64
 ~~~
 
-Đây là dạng dùng xuyên suốt lab vì dễ tìm trong mô hình service và đối chiếu với Docker Engine.
+This form is used throughout the lab because it is straightforward to read in the service model and cross-check against Docker Engine.
 
-### 5.2. `deploy.resources` trong Compose Deploy Specification
+### 5.2. `deploy.resources` in the Compose Deploy Specification
 
-Một cách thể hiện khác:
+Another way to express it:
 
 ~~~yaml
 services:
@@ -206,58 +206,58 @@ services:
           memory: 96M
 ~~~
 
-Đây là **ví dụ riêng**, không được chép chồng thêm vào lab chính. `deploy.resources.limits` và `deploy.resources.reservations` diễn đạt giới hạn và tài nguyên đề xuất dưới cấu trúc deploy.
+This is a **separate example**; do not paste it on top of the main lab. `deploy.resources.limits` and `deploy.resources.reservations` express limits and reservations under the deploy structure.
 
-**Cẩn trọng về khả năng triển khai:**
+**Caution on deployment capability:**
 
-- Compose Specification có phần Deploy Specification; **nền tảng triển khai có thể không hỗ trợ đầy đủ** các thuộc tính deploy. Không nên khẳng định mọi bản Compose local đều bỏ qua `deploy`, cũng không nên khẳng định mọi implementation đều thực thi giống nhau.
-- Trên các bản Docker Compose CLI hiện đại, một số giá trị `deploy.resources` có thể được ánh xạ sang Docker Engine. Hãy **đọc kết quả sau khi container được tạo**, không dựa vào thông tin truyền miệng rằng “deploy luôn bị ignore”.
-- Với Docker Swarm, `docker stack deploy` và giới hạn tài nguyên của orchestrator có cách vận hành/scheduling khác Compose local. Không dùng kết quả trong một CLI làm chứng cứ cho CLI kia.
-- Nếu khai báo đồng thời `mem_limit` và `deploy.resources.limits.memory`, hoặc `cpus` và `deploy.resources.limits.cpus`, những giá trị liên quan **phải nhất quán** theo quy tắc Compose. Cách thực tế dễ review là **chọn một cách biểu diễn chủ đạo** cho môi trường mà bạn vận hành.
-- Có thể có khác biệt với Windows containers, rootless, VM hay hệ thống không có controller tương ứng. Luôn kiểm tra runtime đích.
+- The Compose Specification includes the Deploy Specification; **target deployment platforms may not support all deploy attributes**. Never claim every local Compose version ignores `deploy`, nor claim every implementation enforces them identically.
+- On modern Docker Compose CLI versions, several `deploy.resources` values can map to Docker Engine container settings. **Inspect the result after container creation** rather than relying on folklore that "deploy is always ignored."
+- With Docker Swarm, `docker stack deploy` and orchestrator resource limits have different scheduling/runtime behavior from local Compose. Do not use results from one CLI as proof for the other.
+- If declaring both `mem_limit` and `deploy.resources.limits.memory`, or `cpus` and `deploy.resources.limits.cpus`, corresponding values **must be consistent** per Compose rules. A practical, reviewable convention is to **pick one primary style** for your target environment.
+- Differences can exist on Windows containers, rootless, VMs, or systems lacking a controller. Always test on the target runtime.
 
-### Quy trình chọn kiểu cấu hình
+### Choosing a configuration style
 
-| Bối cảnh | Hướng tiếp cận |
+| Context | Approach |
 | --- | --- |
-| Docker Compose local cho Linux containers, CI runner dùng Docker Engine | Có thể dùng `cpus`/`mem_limit`/`pids_limit` trực tiếp, rồi kiểm chứng Engine/cgroups. |
-| Dự án đã chuẩn hóa `deploy.resources` | Giữ nhất quán với chuẩn dự án và xác minh khả năng thực thi trên từng nền tảng. |
-| Docker Swarm hoặc orchestrator khác | Dùng giới hạn/scheduling theo đặc tả và công cụ triển khai tương ứng; không suy từ lab local. |
-| Docker Desktop trên macOS/Windows | Giới hạn tác động lên Linux VM của Docker; cân nhắc ngân sách VM và file sharing. |
-| Rootless Engine / môi trường bị hạn chế controller | Kiểm tra `docker info`, cgroup delegation, Engine warnings và cgroup thực tế. |
+| Local Docker Compose for Linux containers, CI runners on Docker Engine | Direct `cpus`/`mem_limit`/`pids_limit` can be used, then verified against Engine/cgroups. |
+| Project standardized on `deploy.resources` | Stay consistent with project standards and verify enforcement on each platform. |
+| Docker Swarm or another orchestrator | Follow that platform's limit/scheduling spec and deploy tools; do not extrapolate from local labs. |
+| Docker Desktop on macOS/Windows | Limits act inside Docker's Linux VM; consider VM budget and file sharing. |
+| Rootless Engine / controller-restricted hosts | Inspect `docker info`, cgroup delegation, Engine warnings, and actual cgroups. |
 
-## 6. Quy trình kiểm chứng nhiều tầng
+## 6. Multi-layer verification workflow
 
-Khi đã khai báo giới hạn, làm lần lượt:
+After declaring limits, check in order:
 
-1. **Compose model:** `docker compose config -q` và `docker compose config` để xem cú pháp, nội suy, service config.
-2. **Engine config:** `docker inspect` container để xem `HostConfig.Memory`, `HostConfig.NanoCpus`, `HostConfig.PidsLimit` và các trường phù hợp.
-3. **Kernel/cgroup:** đọc các file quota/limit thực tế trong container Linux nếu được mount/được phép.
-4. **Runtime measurement:** chạy workload có kiểm soát, xem `docker stats`, logs, trạng thái exit/OOM.
-5. **Ứng dụng:** kiểm tra latency, error rate, readiness, số kết nối DB, hoạt động nghiệp vụ.
-6. **Deployment environment:** lặp lại trên CI/Engine đích, không suy từ laptop.
+1. **Compose model:** `docker compose config -q` and `docker compose config` to verify syntax, interpolation, and service config.
+2. **Engine config:** `docker inspect` on the container to check `HostConfig.Memory`, `HostConfig.NanoCpus`, `HostConfig.PidsLimit`, and related fields.
+3. **Kernel/cgroups:** read actual quota/limit files inside the Linux container if mounted and accessible.
+4. **Runtime measurement:** run a controlled workload; inspect `docker stats`, logs, and exit/OOM state.
+5. **Application:** check latency, error rate, readiness, DB connection count, and business behavior.
+6. **Deployment environment:** repeat on target CI/Engine rather than assuming parity with a laptop.
 
-| Bước | Chứng minh được | Không chứng minh được |
+| Step | What it proves | What it does not prove |
 | --- | --- | --- |
-| `config` | Compose hiểu cấu hình được khai báo | Kernel đang ép memory/CPU/PID limit. |
-| `inspect HostConfig` | Engine đã nhận các giá trị tương ứng | Có tải đủ để đánh giá ứng dụng chịu giới hạn. |
-| `/sys/fs/cgroup/*` | Controller đang phơi bày quota/limit tại cgroup cụ thể | Mọi workload thật đều thành công. |
-| `docker stats` | Mẫu sử dụng CPU, memory, PIDs tại thời điểm quan sát | Peak nằm giữa hai lần lấy mẫu, nguyên nhân OOM chắc chắn. |
-| App health/integration tests | Một số luồng nghiệp vụ hoạt động dưới tải đã chọn | Mức an toàn tuyệt đối trong production. |
+| `config` | Compose understands the declared configuration | That the kernel is enforcing memory/CPU/PID limits. |
+| `inspect HostConfig` | Engine received the corresponding values | That load is sufficient to evaluate app behavior under limits. |
+| `/sys/fs/cgroup/*` | Controller exposes quota/limit in that cgroup | That all real workloads will succeed. |
+| `docker stats` | CPU, memory, and PIDs sample at observation time | Peaks between samples or definitive OOM cause. |
+| App health/integration tests | Selected business flows work under the chosen load | Absolute safety in production. |
 
-**Đừng dùng một tầng để thay thế tất cả tầng còn lại.** Ví dụ, `docker stats` có thể hiển thị một giới hạn memory nhưng nếu không thử tải và kiểm tra OOM behavior, bạn vẫn chưa biết ứng dụng sẽ ra sao khi gặp peak.
+**Never substitute one layer for all the others.** For instance, `docker stats` may display a memory limit, yet without load testing and checking OOM behavior you still do not know how the app handles peaks.
 
-## 7. Lab: API + PostgreSQL + probe tài nguyên có kiểm soát
+## 7. Lab: API + PostgreSQL + controlled resource probe
 
-Mục tiêu lab là:
+Lab objectives:
 
-- Dựng **service `api`** có giới hạn CPU/bộ nhớ/PIDs, trả HTTP response và healthcheck.
-- Dựng **service `db`** có giới hạn riêng, secret password và named volume giữ dữ liệu.
-- Dùng **service `probe`** với profile `tools` để tạo tải CPU, cấp phát khoảng 64 MiB bộ nhớ hoặc tạo vài process ngắn hạn **dưới limit**, không cố tình fork bomb/OOM.
-- Quan sát giới hạn khai báo, những giá trị Engine nhận và thực tế kernel thể hiện.
-- Thực hành điều chỉnh giới hạn/recreate rồi đo lại; phân biệt giới hạn **mỗi container** với ngân sách **toàn stack**.
+- Run **`api`** with CPU/memory/PIDs limits, HTTP responses, and a healthcheck.
+- Run **`db`** with its own limits, secret password, and persistent named volume.
+- Use **`probe`** under the `tools` profile to generate bounded CPU load, allocate ~64 MiB of memory, or spawn a few short-lived processes **below limits**—no intentional fork bombs or OOMs.
+- Observe declared limits, Engine-recorded values, and kernel-exposed cgroup values.
+- Adjust limits, recreate, and re-measure; distinguish **per-container** limits from **stack-wide** budgets.
 
-### 7.1. Cấu trúc project
+### 7.1. Project structure
 
 ~~~text
 compose-resource-lab/
@@ -271,21 +271,21 @@ compose-resource-lab/
     └── db_password.txt
 ~~~
 
-Cần Docker Engine/Docker Desktop đang chạy Linux containers, Docker Compose CLI v2, khả năng pull image `python:3.12-alpine` và `postgres:16-alpine`. Các cgroup/controller có thể khác giữa các máy; nếu một trường không được nền tảng hỗ trợ, hãy **ghi nhận giới hạn và cảnh báo**, không ép các lệnh phá hủy để “chứng minh”.
+Requires Docker Engine/Docker Desktop running Linux containers, Docker Compose CLI v2, and ability to pull `python:3.12-alpine` and `postgres:16-alpine`. Cgroup/controller layouts can differ across machines; if a field is unsupported by the platform, **record the limitation and warning** rather than forcing destructive commands to "prove" it.
 
-File `.env`:
+`.env` file:
 
 ~~~dotenv
 API_HOST_PORT=8080
 ~~~
 
-Đây là giá trị nội suy Compose cho host port. Nó không tự truyền vào mọi container như một environment variable runtime.
+This provides Compose interpolation for the host port. It is not automatically injected into containers as a runtime environment variable.
 
-File `secrets/db_password.txt` được tạo **riêng cho lab**, chứa mật khẩu thử nghiệm mạnh, một dòng không rỗng; không tái sử dụng credential thật và không commit lên Git. Có thể thêm `secrets/` vào `.gitignore` của repository. Không in nội dung file trong log hoặc báo cáo.
+Create `secrets/db_password.txt` **specifically for the lab** with a strong non-empty single-line test password; never reuse real credentials and never commit to Git. You can add `secrets/` to the repository's `.gitignore`. Never print file contents in logs or reports.
 
-### 7.2. API Python: endpoint đơn giản và kiểm tra DB qua TCP
+### 7.2. Python API: simple endpoints and DB TCP check
 
-Nội dung `api/app.py`:
+Contents of `api/app.py`:
 
 ~~~python
 import json
@@ -346,11 +346,11 @@ if __name__ == "__main__":
     server.serve_forever()
 ~~~
 
-`/health` chỉ kiểm tra TCP tới database. Nó **không thử đăng nhập SQL bằng mật khẩu**, không chứng minh schema đúng và không thay thế integration test thật. API dùng tên service `db` trên Compose network `backend`. Không cần publish PostgreSQL ra host.
+`/health` only checks TCP connectivity to the database. It **does not attempt SQL authentication with the password**, does not validate schemas, and does not replace real integration tests. The API reaches `db` on the `backend` Compose network; PostgreSQL does not need to be published to the host.
 
-### 7.3. Probe Python: đo cgroup và tạo tải hữu hạn
+### 7.3. Python Probe: read cgroups and generate bounded load
 
-Nội dung `probe/probe.py`:
+Contents of `probe/probe.py`:
 
 ~~~python
 import os
@@ -449,17 +449,17 @@ if __name__ == "__main__":
     print("Probe completed successfully", flush=True)
 ~~~
 
-**Vì sao tải thử này tương đối an toàn cho môi trường học?**
+**Why is this test load relatively safe for a learning environment?**
 
-- CPU loop có deadline **8 giây**, không chạy vô hạn.
-- Memory test cấp phát/touch tổng **64 MiB**, thấp hơn `mem_limit: 128m` của probe; còn overhead của interpreter, nên vẫn phải xem giới hạn thực tế và không chạy trên host đang thiếu tài nguyên nghiêm trọng.
-- Process test tạo **6 child processes**, chờ chúng thoát rồi cleanup, thấp hơn `pids_limit: 48`. Nó **không thử sinh 48 hoặc 480 tiến trình**.
-- `MODE=info` là mặc định; không tạo stress nếu người học chỉ muốn xem cgroup.
-- Script in **số liệu/quota**, không truy cập hoặc hiển thị secret DB.
+- The CPU loop has an **8-second** deadline and does not run forever.
+- The memory test allocates/touches **64 MiB** total, well below the probe's `mem_limit: 128m`; interpreter overhead still applies, so check actual limits and avoid running on severely resource-starved hosts.
+- The process test spawns **6 child processes**, waits for them to exit, and cleans up, well below `pids_limit: 48`. It **does not attempt to spawn 48 or 480 processes**.
+- `MODE=info` is the default, applying no stress when you just want to inspect cgroups.
+- The script prints **metrics/quotas** without accessing or displaying the DB secret.
 
-Các đường `/sys/fs/cgroup/cpu.max`, `memory.max`, `pids.max` là ví dụ của **cgroup v2**. Trên máy dùng cgroup v1, các controller/file có thể nằm tại đường dẫn khác, như `cpu.cfs_quota_us`, `memory.limit_in_bytes` và `pids.max` trong từng cây controller. Trường hợp script in “not available” **không tự chứng minh Compose đã bỏ qua giới hạn**; cần đối chiếu Docker Engine/kernel layout.
+Paths like `/sys/fs/cgroup/cpu.max`, `memory.max`, and `pids.max` are **cgroup v2** examples. On cgroup v1 machines, controller files live under different paths such as `cpu.cfs_quota_us`, `memory.limit_in_bytes`, and `pids.max` inside per-controller trees. Seeing "not available" **does not automatically prove Compose ignored limits**; compare against Docker Engine/kernel layout.
 
-### 7.4. `compose.yaml` cho lab
+### 7.4. `compose.yaml` for the lab
 
 ~~~yaml
 name: resource-lab
@@ -556,23 +556,23 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Giới hạn ở đây là **mỗi container**. Khi chỉ `db` và `api` chạy, probe chưa được tạo vì ở profile `tools`; tổng ngân sách trần đang khai báo là `1.0 + 0.50 = 1.50` CPU tương đương và `512 + 192 = 704 MiB` memory, **không phải tài nguyên được giữ riêng**. Khi probe chạy cùng lúc, các trần cộng theo cấu hình thành **1.80 CPU** và **832 MiB** memory, chưa tính Docker Engine, kernel, page cache ngoài ngữ nghĩa thống kê và những container khác.
+Limits here are **per container**. When only `db` and `api` run, `probe` is not created because it is in the `tools` profile; the declared ceiling budget is `1.0 + 0.50 = 1.50` CPU equivalents and `512 + 192 = 704 MiB` memory, **not exclusively reserved resources**. When `probe` runs concurrently, configured ceilings add up to **1.80 CPU** and **832 MiB** memory, excluding Docker Engine, kernel, uncounted page cache, and other containers.
 
-### 7.5. Vai trò các mục trong stack
+### 7.5. Role of each component in the stack
 
-| Service | CPU cap | Memory hard limit | Memory reservation | PID limit | Mục đích |
+| Service | CPU cap | Memory hard limit | Memory reservation | PID limit | Purpose |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `db` | 1.0 CPU | 512 MiB | 256 MiB | 128 | Database bền vững, healthcheck và secret. |
-| `api` | 0.50 CPU | 192 MiB | 96 MiB | 64 | HTTP service non-root, có healthcheck, publish loopback. |
-| `probe` | 0.30 CPU | 128 MiB | 64 MiB | 48 | Tải kiểm thử hữu hạn, chỉ dùng khi bật profile. |
+| `db` | 1.0 CPU | 512 MiB | 256 MiB | 128 | Persistent database, healthcheck, and secret. |
+| `api` | 0.50 CPU | 192 MiB | 96 MiB | 64 | Non-root HTTP service, healthcheck, loopback publish. |
+| `probe` | 0.30 CPU | 128 MiB | 64 MiB | 48 | Bounded test load, run only when profile is enabled. |
 
-Đây là **giá trị minh họa**, không phải khuyến nghị production cho mọi ứng dụng. PostgreSQL thực tế có thể cần nhiều memory/PID hơn tùy `shared_buffers`, connection count, query plan và hoạt động maintenance. Một API có nhiều worker/thread cũng có footprint khác một HTTP server nhỏ.
+These are **illustrative values**, not production recommendations for every application. Real PostgreSQL may need more memory/PIDs depending on `shared_buffers`, connection counts, query plans, and maintenance tasks. An API with multiple workers/threads also has a different footprint from a tiny HTTP server.
 
-**Giới hạn không phải đặt tên theo service:** cả `db`, `api` và `probe` dùng network chung nhưng mỗi container được Engine áp dụng giới hạn riêng. Không có một “pool 832 MiB” mà Compose tự phân phối công bằng giữa các service. Nếu host thiếu RAM hoặc CPU, các container vẫn cạnh tranh và có thể ảnh hưởng nhau.
+**Limits are not pooled per service:** `db`, `api`, and `probe` share a network, yet each container gets its own limit enforced by the Engine. There is no "832 MiB pool" that Compose divides fairly across services. If the host runs low on RAM or CPU, containers still compete and can affect each other.
 
-## 8. Preflight trước khi chạy
+## 8. Preflight before running
 
-Tại thư mục `compose-resource-lab`, xác nhận:
+Inside `compose-resource-lab`, verify:
 
 ~~~bash
 test -f ./api/app.py
@@ -583,28 +583,28 @@ docker compose --profile tools config -q
 docker compose --profile tools config
 ~~~
 
-Nếu dùng shell tương tác, mỗi lệnh `test` thất bại chỉ trả exit code khác 0, **không tự dừng shell**; trong CI nên dùng script có `set -e`/kiểm tra mã lỗi để không tạo container khi thiếu nguồn.
+In an interactive shell, a failing `test` command returns a non-zero exit code **without stopping the shell**; in CI, use `set -e`/exit-code checks so containers are not created when source files are missing.
 
-Xem mô hình Compose cuối:
+Inspect the final Compose model:
 
-- `cpus`, `mem_limit`, `mem_reservation` và `pids_limit` thuộc đúng service.
-- Không vô tình có `deploy.resources` chứa giá trị **mâu thuẫn**.
-- `api` có healthcheck/`depends_on`, `DB_HOST=db` và port host bind loopback.
-- `db` có secret/file và named volume.
-- `probe` chỉ chạy khi bật profile `tools` hoặc được nhắm tới theo quy tắc của Compose CLI.
+- `cpus`, `mem_limit`, `mem_reservation`, and `pids_limit` appear on the right services.
+- No accidental `deploy.resources` with **conflicting** values.
+- `api` has healthcheck/`depends_on`, `DB_HOST=db`, and a loopback host port bind.
+- `db` has its secret/file and named volume.
+- `probe` only runs when the `tools` profile is enabled or explicitly targeted per Compose CLI rules.
 
-Cũng nên kiểm tra:
+Also check:
 
 ~~~bash
 docker context show
 docker info
 ~~~
 
-`docker info` cho biết nhiều thông tin về Engine, cgroups và những cảnh báo liên quan khả năng quản lý tài nguyên. Đầu ra có thể chứa thông tin môi trường và endpoint; **không đăng toàn bộ lên nơi công khai** khi đang dùng máy/tài khoản của tổ chức.
+`docker info` displays Engine, cgroup details, and warnings regarding resource management capabilities. Output can include environment info and endpoints; **do not post it verbatim in public** when using organizational machines/accounts.
 
-Nếu môi trường dùng **remote Docker Engine**, những giá trị `cpus`/`mem_limit` được thực thi trên **máy chạy Engine**, không nhất thiết là chiếc laptop nơi bạn gõ Compose. File nguồn bind mount cần nằm ở nơi Engine truy cập được hoặc sử dụng cơ chế chia sẻ/sync phù hợp.
+When using a **remote Docker Engine**, `cpus`/`mem_limit` are enforced on **the machine running the Engine**, not necessarily the laptop where you type Compose commands. Bind-mounted source files must reside where the Engine can access them or use an appropriate sync/sharing mechanism.
 
-## 9. Khởi động API và database, xem giới hạn thực tế
+## 9. Start API and database, inspect actual limits
 
 ~~~bash
 docker compose up -d --wait db api
@@ -613,9 +613,9 @@ docker compose logs --tail=60 db
 docker compose logs --tail=60 api
 ~~~
 
-Khi `--wait` được CLI hỗ trợ, Compose chờ service running/healthy; nếu không có, dùng `docker compose up -d db api` và quan sát `ps`/`logs`. Đây là bước khởi động stack, **không phải phép thử quota đã được thực thi**.
+When `--wait` is supported by the CLI, Compose waits for services to become running/healthy; otherwise run `docker compose up -d db api` and watch `ps`/`logs`. This starts the stack; **it does not prove quotas are enforced**.
 
-Kiểm tra API trên host:
+Test the API from the host:
 
 ~~~bash
 curl http://127.0.0.1:8080/health
@@ -623,7 +623,7 @@ curl http://127.0.0.1:8080/info
 docker compose port api 8000
 ~~~
 
-Khi healthy, `/info` có nội dung tương tự:
+When healthy, `/info` returns something like:
 
 ~~~json
 {
@@ -634,18 +634,18 @@ Khi healthy, `/info` có nội dung tương tự:
 }
 ~~~
 
-Nếu thay `API_HOST_PORT`, dùng host port thực. `db_tcp_reachable: true` chỉ là TCP probe, chưa chứng minh PostgreSQL password hoặc SQL quyền truy cập.
+If you changed `API_HOST_PORT`, use the actual host port. `db_tcp_reachable: true` is only a TCP probe; it does not prove PostgreSQL credentials or SQL privileges.
 
-### 9.1. Kiểm tra Docker Engine `HostConfig`
+### 9.1. Inspect Docker Engine `HostConfig`
 
-Lấy container ID từ Compose:
+Retrieve container IDs from Compose:
 
 ~~~bash
 docker compose ps -q api
 docker compose ps -q db
 ~~~
 
-Dùng **ID thật** trong Docker inspect (ví dụ thay `<API_CONTAINER_ID>` bằng giá trị vừa nhận):
+Use the **actual ID** in `docker inspect` (replacing `<API_CONTAINER_ID>` with the value returned):
 
 ~~~bash
 docker container inspect --format \
@@ -653,11 +653,11 @@ docker container inspect --format \
   <API_CONTAINER_ID>
 ~~~
 
-Trên Windows PowerShell có thể đặt template trong dấu nháy đơn và thay ID thật bằng biến/giá trị tương ứng. Giá trị `Memory` thường được Engine biểu diễn bằng **bytes**; `NanoCpus` là đơn vị nano-CPU, ví dụ `0.50 CPU` tương ứng khoảng `500000000` nano-CPU nếu Engine sử dụng trường này. `PidsLimit` là số task được cấu hình. Một Engine có thể biểu diễn giới hạn CPU bằng những trường quota/period khác; vì vậy đừng kết luận sai chỉ từ một trường JSON nếu runtime khác nhau.
+On Windows PowerShell, wrap the template in single quotes and pass the ID via a variable/value. `Memory` is normally expressed by the Engine in **bytes**; `NanoCpus` is in nano-CPUs—e.g., `0.50 CPU` corresponds to `500000000` nano-CPUs when the Engine uses this field. `PidsLimit` is the configured task limit. An Engine may express CPU limits via different quota/period fields; do not draw wrong conclusions from one JSON field if runtimes differ.
 
-**Không tự tính bytes từ chữ `192m` bằng phép nhân thập phân rồi đòi bằng đúng chuỗi in ra.** Cách Docker diễn giải hậu tố memory và giá trị Engine sử dụng cần kiểm tra theo parser/runtime. Kết luận ở đây là **giá trị đã được truyền và có quy mô tương ứng**, sau đó mới xem cgroup.
+**Do not convert `192m` using decimal multiplication and expect an exact byte-for-byte string match without checking.** How Docker parses memory suffixes and what values the Engine uses depend on the parser/runtime. The goal here is confirming **values were passed at the expected scale**, then inspecting cgroups.
 
-### 9.2. Kiểm tra cgroups từ trong container
+### 9.2. Inspect cgroups from inside the container
 
 ~~~bash
 docker compose exec api sh -c 'cat /sys/fs/cgroup/cpu.max 2>/dev/null || true'
@@ -665,37 +665,37 @@ docker compose exec api sh -c 'cat /sys/fs/cgroup/memory.max 2>/dev/null || true
 docker compose exec api sh -c 'cat /sys/fs/cgroup/pids.max 2>/dev/null || true'
 ~~~
 
-Trên **cgroup v2**, `cpu.max` thường có dạng:
+On **cgroup v2**, `cpu.max` typically looks like:
 
 ~~~text
 50000 100000
 ~~~
 
-nghĩa là quota CPU 50.000 trong period 100.000 microseconds, tương đương 0,5 CPU. Các giá trị thực tế có thể khác vì Engine có thể chọn period khác; tỷ lệ quota/period mới là điều cần xem. `memory.max` thường ghi giới hạn bytes hoặc `max` nếu không có limit; `pids.max` ghi số hoặc `max`.
+meaning a CPU quota of 50,000 in a 100,000-microsecond period, equivalent to 0.5 CPU. Actual numbers may vary if the Engine uses a different period; the quota/period ratio is what matters. `memory.max` normally shows bytes or `max` if uncapped; `pids.max` shows a number or `max`.
 
-Nếu file báo không tồn tại, đừng chỉ ghi “giới hạn không có hiệu lực”. Trên **cgroup v1**, cần tìm file ở controller tương ứng, ví dụ `cpu.cfs_quota_us`, `cpu.cfs_period_us`, `memory.limit_in_bytes` và `pids.max` trong các thư mục cgroup v1. Nếu máy dùng rootless/container runtime khác, cấu trúc mount/cgroup delegation có thể thay đổi.
+If the files do not exist, do not jump to "limits have no effect." On **cgroup v1**, inspect the corresponding controller paths, such as `cpu.cfs_quota_us`, `cpu.cfs_period_us`, `memory.limit_in_bytes`, and `pids.max` under the cgroup v1 hierarchy. With rootless or other container runtimes, mount structure and cgroup delegation can differ.
 
-### 9.3. Xem `docker stats`
+### 9.3. View `docker stats`
 
 ~~~bash
 docker stats --no-stream
 ~~~
 
-Các cột thường gồm CPU %, memory usage/limit, network I/O, block I/O và PIDs. Dùng để quan sát các container sau khi thực sự chạy.
+Columns typically include CPU %, memory usage/limit, network I/O, block I/O, and PIDs. Use this to observe containers once actually running.
 
-Không diễn giải CPU % theo một hằng số tuyệt đối giữa mọi máy. Trên Docker, CPU % thường thể hiện mức sử dụng quy đổi theo năng lực CPU logic và có thể vượt 100% nếu container dùng nhiều CPU tương đương. Khi một tiến trình đơn làm việc bận và bị giới hạn `0.30 CPU`, CPU usage có thể tiến gần mức khoảng 30% **trong điều kiện phép đo/tải đủ phù hợp**, nhưng không bắt buộc mỗi mẫu đều chính xác 30,0%.
+Do not interpret CPU % as an identical absolute constant across machines. In Docker, CPU % reflects utilization scaled to logical CPU capacity and can exceed 100% if a container uses multiple CPU equivalents. When a single busy process is capped at `0.30 CPU`, CPU usage can approach roughly 30% **under suitable load/measurement**, though individual samples need not read exactly 30.0%.
 
-## 10. Chạy probe: bốn kịch bản quan sát an toàn
+## 10. Run the probe: four safe observation scenarios
 
-Service `probe` có profile `tools` và chạy một lần. Không cần giữ một process vô hạn để “test giới hạn”. Mỗi lệnh dưới đây tạo container tạm, chạy `probe.py` rồi dọn container với `--rm`.
+The `probe` service has profile `tools` and runs once. You do not need an infinite loop process to "test limits." Each command below creates a temporary container, runs `probe.py`, and removes it with `--rm`.
 
-### 10.1. Chỉ xem cấu hình cgroup
+### 10.1. View cgroup configuration only
 
 ~~~bash
 docker compose --profile tools run --rm probe
 ~~~
 
-Output có thể tương tự:
+Output may look like:
 
 ~~~text
 mode=info
@@ -709,63 +709,63 @@ No resource stress in info mode
 Probe completed successfully
 ~~~
 
-Đây là **ví dụ trên cgroup v2 khi các giới hạn thực sự được áp dụng**. Output có thể khác hoàn toàn khi chạy trên cgroup v1, rootless hay một Engine không hỗ trợ controller. Quan sát đó là dữ liệu cần ghi lại, không phải lý do tự sửa kernel/host tùy tiện.
+This is an **example on cgroup v2 when limits are enforced**. Output can look completely different on cgroup v1, rootless, or an Engine without controller support. Record what you observe rather than altering kernel/host settings carelessly.
 
-### 10.2. Kiểm tra CPU quota với tải hữu hạn
+### 10.2. Test CPU quota with bounded load
 
-**Terminal A** chạy:
+In **Terminal A**, run:
 
 ~~~bash
 docker compose --profile tools run --rm -e MODE=cpu probe
 ~~~
 
-Trong khoảng 8 giây script thực hiện vòng tính toán liên tục. **Terminal B** quan sát lúc probe còn chạy:
+For about 8 seconds the script runs a continuous compute loop. In **Terminal B**, watch while the probe is still running:
 
 ~~~bash
 docker stats --no-stream
 ~~~
 
-Dưới giới hạn `cpus: "0.30"`, probe có thể bị CPU throttling và CPU % thường không tăng như một process có quyền dùng trọn một CPU logic, nhưng kết quả số phụ thuộc host, mẫu đo và cgroup. Để phân tích sâu trên cgroup v2, xem `cpu.stat`, đặc biệt thông tin throttling như `nr_throttled` và `throttled_usec` nếu kernel cung cấp.
+Under `cpus: "0.30"`, the probe can experience CPU throttling and CPU % typically stays lower than a process free to use an entire logical CPU, though exact numbers depend on host, sampling, and cgroup behavior. For deeper cgroup v2 inspection, check `cpu.stat`, especially throttling counters such as `nr_throttled` and `throttled_usec` when provided by the kernel.
 
-**Không đặt quota `0.01` hoặc chạy nhiều vòng tải vô hạn** trên host đang phục vụ công việc quan trọng. Mục đích là nhìn thấy nguyên tắc, không làm benchmark throughput chính xác cho mọi nền tảng.
+**Never set quota to `0.01` or run infinite stress loops** on hosts doing important work. The purpose is observing the mechanism, not precision cross-platform throughput benchmarking.
 
-### 10.3. Quan sát memory dưới ngưỡng
+### 10.3. Observe memory below the limit
 
 ~~~bash
 docker compose --profile tools run --rm -e MODE=memory probe
 ~~~
 
-Script cấp phát và chạm vào 64 MiB, ngủ 5 giây rồi in `memory.current` khi dùng cgroup v2. Trong terminal khác, quan sát `docker stats` lúc script đang chạy.
+The script allocates and touches 64 MiB, sleeps 5 seconds, and prints `memory.current` on cgroup v2. In another terminal, watch `docker stats` while it runs.
 
-Trong lab, hard limit probe là 128 MiB. Nếu interpreter và overhead thấp, tổng memory có thể vẫn ở dưới limit. Tuy nhiên, kết quả **không được bảo đảm** nếu Docker Desktop VM thiếu RAM, các thông số nền tảng khác biệt hoặc container có nhiều chi phí phát sinh. Nếu thấy dấu hiệu thiếu tài nguyên, **dừng phép thử và nâng giới hạn hợp lý**, không cố tình đẩy tới OOM.
+In the lab, the probe's hard limit is 128 MiB. With low interpreter/runtime overhead, total memory can stay below the limit. However, this outcome **is not guaranteed** if a Docker Desktop VM is low on RAM, platform accounting differs, or the container incurs extra overhead. If you see signs of resource exhaustion, **stop the test and raise limits sensibly** instead of forcing an OOM.
 
-`mem_reservation: 64m` không ngăn phép thử cấp phát hơn 64 MiB nếu chưa chạm hard limit và runtime cho phép. Đó là bằng chứng thực tế để phân biệt **soft reservation** với **hard limit**.
+`mem_reservation: 64m` does not stop the test from allocating more than 64 MiB as long as it stays below the hard limit and the runtime allows it. That is practical proof distinguishing **soft reservation** from **hard limit**.
 
-### 10.4. Quan sát PID count mà không tạo process flood
+### 10.4. Observe PID count without creating a process flood
 
 ~~~bash
 docker compose --profile tools run --rm -e MODE=processes probe
 ~~~
 
-Script tạo tối đa **6 process con** chạy vài giây, in `pids.current` rồi chờ chúng thoát. Tổng PIDs cao hơn 6 vì còn process Python chính và có thể có task khác trong cgroup.
+The script spawns at most **6 child processes** for a few seconds, prints `pids.current`, and waits for them to exit. Total PIDs exceed 6 because of the main Python process and any other tasks in the cgroup.
 
-`pids_limit: 48` là trần quản lý, **không phải mục tiêu nên tạo đủ 48 process**. Đừng thử fork bomb, vòng lặp `while :; do ... & done` hoặc payload stress không có điểm dừng chỉ để xác nhận một limit. Bạn có thể xác minh cấu hình pids qua `inspect`/`pids.max` mà không cần đưa máy vào trạng thái hết process.
+`pids_limit: 48` is a protective ceiling, **not a target to hit by spawning 48 processes**. Never test fork bombs, `while :; do ... & done`, or unbounded process stress payloads just to verify a limit. You can verify PID configuration via `inspect`/`pids.max` without starving the machine of processes.
 
-### 10.5. Phân biệt lỗi kiểm thử với lỗi nền tảng
+### 10.5. Distinguish test errors from platform differences
 
-Nếu `docker compose run --rm probe` thành công nhưng `cpu.max` in “not available”, có thể có cgroup v1 hoặc mount khác; đừng sửa script theo hướng đọc file host bị cấm. Nếu `docker compose run` không tạo container vì quyền mount hoặc unsupported resource option, đọc **lỗi Engine/Compose** và kiểm tra cấu hình/khả năng triển khai, thay vì đổ lỗi cho logic Python.
+If `docker compose run --rm probe` succeeds yet `cpu.max` prints "not available," you may be on cgroup v1 or a different mount layout; do not alter the script to read forbidden host files. If `docker compose run` fails to create the container due to mount permissions or unsupported resource options, read **the Engine/Compose error** and check configuration/platform support instead of blaming Python logic.
 
-## 11. Scale làm thay đổi ngân sách tổng, không nới giới hạn mỗi replica
+## 11. Scaling changes the total budget, not each replica's limit
 
-Compose có thể nhân bản service, ví dụ:
+Compose can replicate a service, for example:
 
 ~~~bash
 docker compose up -d --scale worker=3
 ~~~
 
-Lệnh trên **chỉ minh họa** với một service `worker` có thể scale; lab chính **không khai báo service `worker`**. Số replica làm thay đổi tổng nhu cầu host dù giới hạn của mỗi replica không đổi.
+This command is **illustrative only** for a scalable `worker` service; the main lab **does not declare a `worker` service**. Replica count alters total host demand even though each replica's individual limit stays fixed.
 
-Giả sử service worker có:
+Suppose a worker service has:
 
 ~~~yaml
 services:
@@ -778,48 +778,48 @@ services:
       - backend
 ~~~
 
-Nếu scale thành 3 replica, tổng mức trần khai báo có thể là:
+When scaled to 3 replicas, the combined declared ceilings become:
 
-| Tài nguyên | Mỗi replica | 3 replica |
+| Resource | Per replica | 3 replicas |
 | --- | ---: | ---: |
-| CPU quota | 0,50 CPU | 1,50 CPU |
+| CPU quota | 0.50 CPU | 1.50 CPU |
 | Memory hard limit | 256 MiB | 768 MiB |
-| PID limit | 80 | 240 task tối đa theo cộng các cgroup |
-| Địa chỉ IP | Một endpoint/container | Mỗi replica có endpoint riêng |
+| PID limit | 80 | 240 max tasks summing across cgroups |
+| IP address | One endpoint/container | Each replica gets its own endpoint |
 
-**Không coi các tổng này là reservation bảo đảm cấp phát.** Host còn phải chạy database, API, Docker Engine và hệ điều hành; scheduler có thể cho nhiều replica cạnh tranh một năng lực CPU hạn chế. Cũng không giả định tăng replica sẽ tăng throughput tuyến tính: database connection pool, lock contention, broker partition, storage I/O và network có thể trở thành nút cổ chai.
+**Do not treat these sums as guaranteed reserved allocations.** The host still has to run the database, API, Docker Engine, and OS; the scheduler may make replicas compete for finite CPU capacity. Also never assume adding replicas scales throughput linearly: database connection pools, lock contention, broker partitions, storage I/O, and networking can become bottlenecks.
 
-### Cảnh báo với `ports` khi scale API
+### Warning about `ports` when scaling the API
 
-Lab `api` publish cố định `127.0.0.1:8080:8000`. Nếu cố dùng:
+The lab's `api` publishes a fixed `127.0.0.1:8080:8000`. If you try:
 
 ~~~bash
 docker compose up -d --scale api=2
 ~~~
 
-hai replica không thể đồng thời bind cùng **host IP + host port 8080** một cách thông thường; Compose/Engine có thể báo va chạm port. Muốn scale service HTTP, có thể:
+two replicas cannot simultaneously bind the same **host IP + host port 8080** in the usual way; Compose/Engine will report a port collision. To scale an HTTP service:
 
-- Bỏ host port cố định trên từng replica và đặt **reverse proxy/load balancer** riêng publish một cổng duy nhất.
-- Dùng cơ chế routing/service discovery phù hợp với nền tảng.
-- Đảm bảo application stateless hoặc có session store/shared storage thích hợp; không giả định mỗi replica sở hữu database riêng.
-- Kiểm tra healthcheck/readiness và graceful shutdown khi scale up/down.
-- Dự trù **tổng CPU/memory/PIDs và connection count** trước khi tăng replica.
+- Remove fixed host ports from individual replicas and place a dedicated **reverse proxy/load balancer** publishing a single port.
+- Use routing/service discovery suitable for the platform.
+- Ensure the application is stateless or has an appropriate session store/shared storage; never assume each replica owns an independent database.
+- Verify healthchecks/readiness and graceful shutdown during scale up/down.
+- Budget **total CPU/memory/PIDs and connection counts** before increasing replicas.
 
-**Resource limit và scaling là hai trục khác nhau:** limit bảo vệ từng container; scale thay đổi số container. Cả hai cần được kiểm tra cùng dependency.
+**Resource limits and scaling are two orthogonal axes:** limits protect each container; scaling changes container count. Both must be evaluated alongside dependencies.
 
-## 12. Rootless, Docker Desktop và khác biệt nền tảng
+## 12. Rootless, Docker Desktop, and platform differences
 
-### 12.1. Docker Desktop dùng năng lực Linux VM
+### 12.1. Docker Desktop runs inside Linux VM capacity
 
-Trên macOS/Windows chạy Docker Desktop ở chế độ Linux containers, CPU/memory thực tế được cung cấp trong môi trường Linux VM/WSL liên quan. Một container có `mem_limit: 512m` không thể vượt qua tổng ngân sách VM mà Desktop được cấp.
+On macOS/Windows running Docker Desktop in Linux containers mode, actual CPU/memory comes from the associated Linux VM/WSL environment. A container with `mem_limit: 512m` cannot exceed the VM budget allocated to Desktop.
 
-Ví dụ, nếu VM chỉ có 2 GiB cho Docker và bạn chạy nhiều container cùng peak memory, host/laptop có thể thiếu tài nguyên ngay cả khi **từng container không vượt giới hạn**. Memory limit không phải cơ chế tự cân bằng tải cho cả stack. Cần so cả ngân sách VM và tổng tải của project.
+For example, if the VM only has 2 GiB for Docker and multiple containers hit peak memory together, the host/laptop/VM can run short of memory even when **no individual container exceeds its limit**. Memory limits are not a stack-wide load-balancing mechanism. Compare both the VM budget and total project load.
 
-### 12.2. Rootless Engine và cgroup delegation
+### 12.2. Rootless Engine and cgroup delegation
 
-Rootless Docker giảm đặc quyền của daemon, nhưng khả năng thực thi cgroup CPU/memory/PIDs phụ thuộc host kernel, cgroup version và controller có được systemd/cgroup manager giao cho user hay không. Một trường có thể được CLI parse nhưng không hoạt động như mong đợi nếu controller không khả dụng.
+Rootless Docker reduces daemon privileges, yet enforcing cgroup CPU/memory/PIDs limits depends on the host kernel, cgroup version, and whether controllers are delegated to the user by systemd/the cgroup manager. A field may parse in the CLI yet fail to take effect if the controller is unavailable.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker info
@@ -827,45 +827,45 @@ docker compose config
 docker compose ps -a
 ~~~
 
-Sau đó đối chiếu `docker inspect` và cgroup thực tế. Đọc warning về `cgroup`/`memory`/`swap` nếu có. Không đổi quyền controller hoặc chỉnh host systemd chỉ để “chạy theo bài học” trên máy quản trị của người khác; hãy yêu cầu cấu hình phù hợp ở môi trường có quyền quản trị.
+Then cross-check `docker inspect` and actual cgroups. Read any warnings about `cgroup`/`memory`/`swap`. Never alter controller permissions or host systemd settings on someone else's managed machine just to "follow a lesson"; request proper configuration from an administrator.
 
-### 12.3. Linux containers khác Windows containers
+### 12.3. Linux containers differ from Windows containers
 
-Các thuộc tính `cpus`, `mem_limit` và `pids_limit` trong bài được giải thích theo **cơ chế Linux Engine/cgroups**. Windows containers có cơ chế giới hạn tài nguyên, process isolation và runtime constraints khác; không dùng đường dẫn `/sys/fs/cgroup` để kiểm chứng Windows container.
+`cpus`, `mem_limit`, and `pids_limit` in this lesson are explained for **Linux Engine/cgroups**. Windows containers have different resource-limiting mechanisms, process isolation, and runtime constraints; never check `/sys/fs/cgroup` to verify Windows containers.
 
-Đối với Kubernetes/Swarm hoặc nền tảng cloud, còn có admission/scheduling, request/limit, eviction và policy riêng. Bài này không khẳng định toàn bộ các nền tảng ấy chấp nhận cùng YAML hoặc thực thi giống Docker Compose local.
+Kubernetes/Swarm or cloud platforms also add their own admission/scheduling, requests/limits, eviction, and policies. This lesson does not claim all platforms accept identical YAML or enforce it identically to local Docker Compose.
 
-## 13. Triệu chứng khi giới hạn quá chặt
+## 13. Symptoms when limits are too tight
 
-### CPU quota quá thấp
+### CPU quota too low
 
-- HTTP latency tăng dưới tải nhưng service vẫn healthy khi ít request.
-- Healthcheck bắt đầu timeout dù CPU không “bị lỗi”.
-- Worker xử lý backlog chậm hơn và có thể tích lũy queue.
-- `cpu.stat` có thời gian throttling tăng trên cgroup v2, hoặc `docker stats` cho thấy CPU usage bị khống chế khi workload muốn chạy liên tục.
+- HTTP latency rises under load while the service stays healthy at low request rates.
+- Healthchecks begin timing out even though CPU is not "erroring."
+- Workers drain backlogs more slowly and queues can build up.
+- `cpu.stat` shows rising throttling time on cgroup v2, or `docker stats` shows CPU usage pinned when the workload wants to run continuously.
 
-**Cách xử lý:** đo latency/throughput và throttling, giảm chi phí CPU của tác vụ, chỉnh concurrency, hoặc tăng `cpus` theo ngân sách host. Không tăng quota một cách mù quáng nếu nút cổ chai thật nằm ở database I/O.
+**Remediation:** measure latency/throughput and throttling, cut per-task CPU cost, tune concurrency, or raise `cpus` within the host budget. Do not blindly bump CPU quota if the real bottleneck is database I/O.
 
-### Bộ nhớ quá thấp
+### Memory too low
 
-- Process bị kill đột ngột, container exit code thường có thể là 137 khi chịu SIGKILL.
-- `State.OOMKilled` trong `docker inspect` có thể cho biết Docker ghi nhận OOM; đọc kèm log và memory events vì exit 137 **không đồng nghĩa chắc chắn do OOM**.
-- API/DB restart lặp, khách gặp connection reset.
-- Workload có thể pass lúc idle nhưng fail khi load test hoặc chạy migration.
+- Processes are killed abruptly; container exit code is often 137 on SIGKILL.
+- `State.OOMKilled` in `docker inspect` may show Docker recorded an OOM; read alongside logs and memory events because exit 137 **does not guarantee OOM**.
+- API/DB restarts repeatedly; clients see connection resets.
+- Workloads may pass while idle yet fail under load tests or migrations.
 
-**Cách xử lý:** đo peak memory, tìm leak/cấu trúc dữ liệu lớn, giới hạn batch/concurrency, tính lại memory overhead và tăng hard limit hợp lý. Với database, không xóa data volume. Với ứng dụng stateful, bảo đảm crash recovery và transaction consistency.
+**Remediation:** measure peak memory, hunt for leaks or oversized data structures, bound batches/concurrency, account for overhead, and raise the hard limit sensibly. For databases, never delete data volumes. For stateful apps, ensure crash recovery and transaction consistency.
 
-### PID limit quá thấp
+### PID limit too low
 
-- App không tạo được thread/process, log có thể xuất hiện `fork: Resource temporarily unavailable`, `can't start new thread` hoặc lỗi driver tương đương.
-- Python/Java/Node worker pool, PostgreSQL connection processes hoặc supervisor không khởi tạo đủ child tasks.
-- Healthcheck có thể lỗi vì không tạo được subprocess kiểm tra, dù process chính còn sống.
+- Apps cannot spawn threads/processes; logs show `fork: Resource temporarily unavailable`, `can't start new thread`, or similar driver errors.
+- Python/Java/Node worker pools, PostgreSQL backend processes, or supervisors fail to initialize enough child tasks.
+- Healthchecks may fail because they cannot spawn the check subprocess, even while the main process is alive.
 
-**Cách xử lý:** đo `pids.current`, kích thước thread/worker pool, xem giới hạn per-container và giới hạn hệ thống khác (`ulimit`, host PIDs, cgroup parent), rồi chọn `pids_limit` có headroom. Không dùng `pids_limit` để thay application concurrency limit.
+**Remediation:** measure `pids.current` and thread/worker pool sizes, inspect per-container and system limits (`ulimit`, host PIDs, parent cgroups), and choose a `pids_limit` with headroom. Never use `pids_limit` as a substitute for application concurrency limits.
 
-## 14. Quan sát đúng lớp khi container lỗi
+## 14. Inspect the right layer when containers fail
 
-Một chuỗi điều tra:
+An investigation sequence:
 
 ~~~bash
 docker compose config -q
@@ -878,56 +878,56 @@ docker compose ps -q api
 docker compose ps -q db
 ~~~
 
-Nếu container vẫn còn:
+If the container still exists:
 
 ~~~bash
 docker container inspect <CONTAINER_ID>
 ~~~
 
-Trong JSON, kiểm tra các trường như `HostConfig.Memory`, `HostConfig.MemoryReservation`, `HostConfig.NanoCpus`, `HostConfig.PidsLimit`, `State.ExitCode` và `State.OOMKilled`. **Không dùng một trường duy nhất để kết luận**, đặc biệt khi container đã bị dừng bởi tín hiệu thủ công, hết stop timeout hoặc host bị OOM.
+In the JSON output, check fields such as `HostConfig.Memory`, `HostConfig.MemoryReservation`, `HostConfig.NanoCpus`, `HostConfig.PidsLimit`, `State.ExitCode`, and `State.OOMKilled`. **Do not rely on a single field to draw conclusions**, especially if the container was stopped manually, exceeded its stop timeout, or hit host-level OOM.
 
-| Triệu chứng | Nhầm lẫn thường gặp | Kiểm tra/khắc phục |
+| Symptom | Common misconception | Check/fix |
 | --- | --- | --- |
-| `config -q` PASS nhưng không thấy memory limit ở runtime | Coi parse YAML là thực thi | Xem `inspect HostConfig`, cgroups và warning Engine. |
-| `cpu_shares: 512` mà app vẫn dùng nhiều CPU khi máy rảnh | Tưởng shares là hard cap | Dùng `cpus`/quota nếu cần giới hạn cứng. |
-| `cpus: 0.5` mà request latency vẫn cao | Tưởng CPU quota bảo đảm hiệu năng | Đo throttling, host contention, DB I/O, timeouts. |
-| `mem_reservation: 96m` nhưng process dùng 150 MiB | Tưởng reservation là hard limit | Phân biệt soft reservation và `mem_limit`. |
-| `mem_limit` đã đặt nhưng app vẫn bị OOM | Tưởng limit ngăn ứng dụng crash | Hard limit có thể dẫn tới kill; đo peak và xử lý leak. |
-| Exit 137 và kết luận ngay “do memory” | Exit 137 cũng có thể do SIGKILL khác | Xem `OOMKilled`, `memory.events`, logs và thao tác dừng. |
-| Container không tạo được thread/process | Chỉ nghĩ do CPU | Xem `pids_limit`/`pids.current`, `ulimit` và thread pool. |
-| `pids.max` không có ở đường dẫn ví dụ | Tưởng Compose không hỗ trợ PID limit | Kiểm tra cgroup v1/v2, đường mount/controller. |
-| Docker Desktop chạy ít tài nguyên dù host RAM nhiều | Quên ngân sách VM | Kiểm tra cấu hình Desktop/WSL và tổng tải. |
-| Rootless nhận YAML nhưng quota không đúng | Bỏ qua controller delegation | Xem `docker info`, cgroups, quyền runtime. |
-| Khi scale API lên 2 báo port conflict | Cùng publish host port cố định | Dùng proxy/load balancer hoặc thay chiến lược publish. |
-| Scale 3 workers khiến DB chậm | Chỉ cộng CPU/memory, quên DB connections | Điều chỉnh pool, concurrency, DB sizing và giới hạn replicas. |
-| Healthcheck fail khi CPU quá thấp | Nghĩ endpoint luôn lỗi logic | Kiểm tra thời gian CPU, health timeout và load. |
-| DB mất dữ liệu sau dọn test | Dùng `down --volumes` để “sửa” tài nguyên | Phục hồi backup nếu có, thiết kế cleanup không xóa dữ liệu. |
-| Worker memory thấp nhưng host vẫn thiếu RAM | Limit từng container không đồng nghĩa admission control toàn host | Tính tổng peak, dự phòng OS/Engine và các dự án khác. |
+| `config -q` passes yet no memory limit at runtime | Treating YAML parsing as enforcement | Check `inspect HostConfig`, cgroups, and Engine warnings. |
+| `cpu_shares: 512` yet app uses lots of CPU when host is idle | Thinking shares are a hard cap | Use `cpus`/quota if a hard ceiling is needed. |
+| `cpus: 0.5` yet request latency stays high | Thinking CPU quota guarantees performance | Measure throttling, host contention, DB I/O, timeouts. |
+| `mem_reservation: 96m` yet process uses 150 MiB | Thinking reservation is a hard limit | Distinguish soft reservation from `mem_limit`. |
+| `mem_limit` set yet app still gets OOM-killed | Thinking the limit prevents app crashes | Hard limits trigger kills when exceeded; measure peaks and fix leaks. |
+| Exit 137 immediately blamed on memory | Exit 137 can also come from other SIGKILLs | Check `OOMKilled`, `memory.events`, logs, and stop actions. |
+| Container fails to spawn threads/processes | Blaming CPU only | Check `pids_limit`/`pids.current`, `ulimit`, and thread pools. |
+| `pids.max` missing at example path | Thinking Compose ignores PID limits | Check cgroup v1/v2 and controller mount layout. |
+| Docker Desktop gets few resources despite abundant host RAM | Forgetting the VM budget | Inspect Desktop/WSL settings and total load. |
+| Rootless accepts YAML yet quotas do not apply | Overlooking controller delegation | Check `docker info`, cgroups, runtime permissions. |
+| Scaling API to 2 throws port conflict | Sharing a fixed published host port | Use a proxy/load balancer or adjust publishing strategy. |
+| Scaling to 3 workers slows down DB | Counting only CPU/memory, forgetting DB connections | Adjust pools, concurrency, DB sizing, and replica caps. |
+| Healthcheck fails when CPU is too low | Assuming endpoint logic is always broken | Inspect CPU time, health timeouts, and load. |
+| DB loses data after test cleanup | Running `down --volumes` to "fix" resources | Restore backups if any; design cleanup not to delete data. |
+| Worker memory is low yet host runs out of RAM | Per-container limits do not equal host-wide admission control | Sum peaks, reserve headroom for OS/Engine and other projects. |
 
-## 15. Chọn giới hạn bằng quan sát và headroom
+## 15. Choosing limits using observation and headroom
 
-Một quy trình lựa chọn thực tế:
+A practical selection process:
 
-1. **Đo baseline:** khởi động stack, quan sát CPU/memory/PIDs lúc idle và tải bình thường.
-2. **Đo tải dự kiến:** dùng workload gần với pattern thật (request concurrency, batch size, số kết nối, thời gian xử lý).
-3. **Đo peak/tail:** quan sát p95/p99 latency, memory peak và pids peak; không chỉ dựa vào một ảnh chụp `docker stats`.
-4. **Đặt giới hạn an toàn:** memory hard limit phải đủ cho peak có headroom; PID limit đủ cho thread/process pools và tăng đột biến có kiểm soát; CPU cap phù hợp với throughput/latency mục tiêu.
-5. **Thử failure path:** timeout, dependency restart, OOM recovery (mô phỏng ở môi trường cách ly được cấp phép), PID exhaustion handling và graceful shutdown.
-6. **Tính tổng khi scale:** cộng các hạn mức mỗi replica và tài nguyên database, broker, proxy, OS/VM; bảo đảm host/cluster thực sự có năng lực.
-7. **Kiểm tra môi trường đích:** CLI/Engine/cgroup thật, đặc biệt rootless, Desktop, CI runner hoặc orchestrator khác.
-8. **Giám sát và điều chỉnh:** limits là điểm bắt đầu, không phải cấu hình hoàn hảo vĩnh viễn.
+1. **Measure baseline:** start the stack and observe CPU/memory/PIDs while idle and under normal load.
+2. **Measure expected load:** run workloads matching real patterns (request concurrency, batch sizes, connection counts, processing times).
+3. **Measure peaks/tails:** track p95/p99 latency, peak memory, and peak PIDs—not just one `docker stats` snapshot.
+4. **Set safe limits:** memory hard limit must cover peaks with headroom; PID limit must cover thread/process pools plus controlled bursts; CPU cap must align with target throughput/latency.
+5. **Test failure paths:** timeouts, dependency restarts, OOM recovery (simulated in an authorized isolated environment), PID exhaustion handling, and graceful shutdown.
+6. **Sum across scale:** add per-replica limits plus database, broker, proxy, and OS/VM resources; verify the host/cluster actually has capacity.
+7. **Verify on target environment:** real CLI/Engine/cgroups, especially rootless, Desktop, CI runners, or orchestrators.
+8. **Monitor and tune:** limits are a starting point, not a permanent "set and forget" configuration.
 
-### Ví dụ ra quyết định
+### Decision example
 
-Giả sử đo API dưới tải cho thấy thường dùng 80 MiB, peak 140 MiB và 10–25 thread/process tasks. `mem_limit: 192m` và `pids_limit: 64` **có thể** là điểm thử ban đầu cho service API nhỏ, nhưng chỉ khi còn đủ headroom khi traffic tăng, runtime tạo thread khác hoặc code thay đổi. Nếu API bị OOM lúc peak 210 MiB, cách giải quyết có thể là **tối ưu buffer/concurrency**, hoặc nâng giới hạn lên mức được cân đối với ngân sách host, không phải tắt mọi giới hạn.
+Suppose testing shows the API normally uses 80 MiB, peaks at 140 MiB, and runs 10–25 thread/process tasks. `mem_limit: 192m` and `pids_limit: 64` **might** be an initial trial point for a small API service, provided there is headroom if traffic grows, the runtime spawns more threads, or code changes. If the API OOMs at a 210 MiB peak, the fix could be **optimizing buffers/concurrency** or raising the limit in balance with the host budget—not disabling all limits.
 
-Đối với database, tăng `mem_limit` cần cân nhắc cấu hình `shared_buffers`, cache và query workload. Một số ứng dụng Java hoặc Node có heap setting riêng; hard limit container không tự tối ưu heap/GC của ứng dụng. Giới hạn PID cũng cần phù hợp thread pool do runtime tạo.
+For databases, raising `mem_limit` requires reviewing `shared_buffers`, caching, and query workloads. Some Java or Node apps have separate heap settings; a container hard limit does not automatically tune the app's heap/GC. PID limits must also match runtime thread pools.
 
-**Không lấy các số trong lab làm mặc định production**. Chúng được chọn để người học quan sát các cơ chế trên một môi trường nhỏ.
+**Do not treat lab numbers as production defaults.** They are chosen so learners can observe mechanisms in a small environment.
 
-## 16. Kiểm thử thay đổi cấu hình và giữ dữ liệu an toàn
+## 16. Testing config changes and keeping data safe
 
-Để tăng memory API trong lab từ 192 MiB lên 256 MiB, có thể sửa duy nhất:
+To raise API memory in the lab from 192 MiB to 256 MiB, edit only:
 
 ~~~yaml
 services:
@@ -935,7 +935,7 @@ services:
     mem_limit: 256m
 ~~~
 
-Đây là **đoạn cần thay trong file đã có**, không phải file Compose hoàn chỉnh mới. Sau đó kiểm tra:
+This is **the snippet to change in the existing file**, not a complete new Compose file. Then verify:
 
 ~~~bash
 docker compose config -q
@@ -945,65 +945,65 @@ docker compose ps -a
 docker compose ps -q api
 ~~~
 
-Khi thay giá trị có hiệu lực, Compose có thể tạo lại container để Engine áp dụng limit mới. **`docker compose restart api` không phải cách bảo đảm áp dụng thay đổi của Compose YAML**; nó thường khởi động lại container đã được tạo với HostConfig cũ. Xác minh ID/HostConfig và cgroup sau `up`.
+When effective values change, Compose recreates the container so the Engine applies the new limits. **`docker compose restart api` is not guaranteed to apply changes in Compose YAML**; it typically restarts the already-created container with its old `HostConfig`. Verify the ID, `HostConfig`, and cgroups after `up`.
 
-### Giữ nguyên named volume DB
+### Preserving the DB named volume
 
-Trong lab:
+In the lab:
 
 ~~~bash
 docker compose down
 docker volume ls --filter "label=com.docker.compose.project=resource-lab"
 ~~~
 
-`down` dừng/xóa container và network project theo phạm vi mặc định nhưng **không tự xóa named volume `db_data`**. Nếu bạn gọi `down --volumes`, volume có thể bị xóa, khiến dữ liệu PostgreSQL không còn. Điều này không phải một phần cần thiết khi đổi CPU/memory/PID của API.
+`down` stops/removes project containers and networks per default scope while **not deleting the `db_data` named volume**. Calling `down --volumes` can delete the volume and wipe PostgreSQL data—something never needed when tuning API CPU/memory/PIDs.
 
-### Cẩn thận với thay đổi resource limits trong CI
+### Watch out for resource limit changes in CI
 
-Nếu pipeline dùng cùng Compose file trên laptop và runner, mức trần có thể phù hợp ở máy này nhưng quá cao/thấp ở máy kia. Với nhiều file Compose theo môi trường, hãy kiểm tra **mô hình đã ghép** bằng đúng thứ tự `-f` và biến nội suy. Một override chỉ thay `mem_limit` có thể giữ lại `cpus`/`pids_limit` ở file nền theo quy tắc Compose merge; đừng dựa vào việc thiếu một key trong override để kết luận nó đã bị xóa.
+If a pipeline uses the same Compose file on laptops and runners, a ceiling that fits one machine may be too high or too low on another. With multiple environment-specific Compose files, inspect the **merged model** using the exact `-f` order and variable interpolation. An override changing only `mem_limit` keeps `cpus`/`pids_limit` from the base file per Compose merge rules; never assume omitting a key in an override removes it.
 
-Khi CI cần chạy nhiều job song song, dùng **project name riêng**, không publish port không cần thiết và tính cả ngân sách host runner. Resource limits không thay thế project isolation và cleanup.
+When CI runs multiple jobs in parallel, use **distinct project names**, skip unnecessary published ports, and budget the full runner host. Resource limits do not replace project isolation and cleanup.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-**Bài 1 — Phân biệt hard/soft.** So `cpus`, `cpu_shares`, `mem_limit`, `mem_reservation` và `pids_limit`. Trường nào đặt trần, trường nào chỉ mang ý nghĩa ưu tiên hoặc soft reservation?
+**Exercise 1 — Hard vs. soft.** Compare `cpus`, `cpu_shares`, `mem_limit`, `mem_reservation`, and `pids_limit`. Which set ceilings, and which only convey priority or soft reservation?
 
-**Bài 2 — Đọc ngân sách.** Với bảng `db`, `api` và `probe` của lab, tính tổng CPU quota và memory hard limit khi probe chưa chạy và khi probe chạy đồng thời. Vì sao tổng đó không phải RAM/CPU đã được giữ riêng?
+**Exercise 2 — Reading the budget.** Using the lab's `db`, `api`, and `probe` table, calculate total CPU quota and memory hard limits both without `probe` and with `probe` running concurrently. Why are those totals not pre-reserved RAM/CPU?
 
-**Bài 3 — Dựng lab.** Tạo `compose.yaml`, `api/app.py`, `probe/probe.py` và file secret. Chạy `docker compose --profile tools config -q`, `up -d --wait db api` rồi gọi `/info` từ host.
+**Exercise 3 — Build the lab.** Create `compose.yaml`, `api/app.py`, `probe/probe.py`, and the secret file. Run `docker compose --profile tools config -q`, `up -d --wait db api`, and call `/info` from the host.
 
-**Bài 4 — Xác minh qua Engine.** Lấy container ID của API, dùng `docker inspect` đọc `HostConfig.Memory`, `NanoCpus` và `PidsLimit`. Những giá trị nào tương ứng với `192m`, `0.50 CPU` và `64 tasks`?
+**Exercise 4 — Verify via Engine.** Get the API container ID and use `docker inspect` to read `HostConfig.Memory`, `NanoCpus`, and `PidsLimit`. Which values correspond to `192m`, `0.50 CPU`, and `64 tasks`?
 
-**Bài 5 — Đọc cgroup v2.** Trong container API, xem `cpu.max`, `memory.max` và `pids.max`. Nếu dùng cgroup v1 và không có file v2, bạn sẽ tìm controller nào thay vì kết luận limit không tồn tại?
+**Exercise 5 — Read cgroup v2.** Inside the API container, inspect `cpu.max`, `memory.max`, and `pids.max`. On cgroup v1 where v2 files are absent, which controllers would you inspect instead of concluding no limit exists?
 
-**Bài 6 — Thử tải CPU.** Chạy probe `MODE=cpu` trong một terminal và `docker stats` ở terminal khác. So `cpus: "0.30"` với CPU usage; giải thích vì sao không nên khẳng định mẫu stats luôn đúng 30,0%.
+**Exercise 6 — CPU load test.** Run `probe` with `MODE=cpu` in one terminal and `docker stats` in another. Compare `cpus: "0.30"` against CPU usage; explain why stats samples do not always read exactly 30.0%.
 
-**Bài 7 — Memory reservation.** Chạy probe `MODE=memory` và quan sát `memory.current`. Vì sao có thể dùng hơn `64m` reservation mà vẫn chưa vượt `128m` hard limit?
+**Exercise 7 — Memory reservation.** Run `probe` with `MODE=memory` and watch `memory.current`. Why can it exceed the `64m` reservation while remaining under the `128m` hard limit?
 
-**Bài 8 — PID count.** Chạy probe `MODE=processes`, quan sát `pids.current`. Vì sao con số này không giống chính xác số child processes được tạo? Tại sao không nên thử fork bomb để chạm `pids_limit`?
+**Exercise 8 — PID count.** Run `probe` with `MODE=processes` and watch `pids.current`. Why does this number not match the exact count of child processes spawned? Why should you not run a fork bomb to hit `pids_limit`?
 
-**Bài 9 — CPU shares.** Giả sử API có `cpu_shares: 512` nhưng không có quota cứng. Khi host rảnh, nó có thể dùng trên 0,5 CPU hay không? Khi nào shares có ý nghĩa?
+**Exercise 9 — CPU shares.** Suppose the API has `cpu_shares: 512` and no hard quota. When the host is idle, can it use more than 0.5 CPU? When do shares take effect?
 
-**Bài 10 — Thay memory limit.** Đổi `api.mem_limit` thành `256m`, chạy `up -d api` rồi kiểm tra HostConfig. Vì sao `restart api` đơn thuần không phải cách bảo đảm áp dụng thay đổi?
+**Exercise 10 — Change memory limit.** Change `api.mem_limit` to `256m`, run `up -d api`, and check `HostConfig`. Why is `restart api` alone not a reliable way to apply the change?
 
-**Bài 11 — OOM và exit code.** Một container exit 137. Nêu các bằng chứng cần thu trước khi kết luận OOM, và vì sao một tiến trình bị SIGKILL không thể làm graceful cleanup?
+**Exercise 11 — OOM and exit codes.** A container exits with 137. List the evidence to gather before concluding OOM, and explain why a `SIGKILL`ed process cannot perform graceful cleanup.
 
-**Bài 12 — Scale và cổng.** Nếu scale API thành 2 replicas nhưng mỗi replica đều publish `127.0.0.1:8080:8000`, lỗi gì có thể xảy ra? Thiết kế một proxy publish port duy nhất trước nhiều replicas.
+**Exercise 12 — Scaling and ports.** If scaling the API to 2 replicas while each publishes `127.0.0.1:8080:8000`, what error can occur? Design a proxy publishing a single port in front of multiple replicas.
 
-**Bài 13 — Rootless/desktop.** Một YAML chạy được trên Docker Desktop nhưng `pids.max` không như dự kiến trên Linux rootless. Liệt kê các lớp cần kiểm tra: CLI, Engine, cgroup version, controller delegation, mount và runtime user.
+**Exercise 13 — Rootless/Desktop.** A YAML works on Docker Desktop, yet `pids.max` does not match expectations on rootless Linux. List the layers to inspect: CLI, Engine, cgroup version, controller delegation, mounts, and runtime user.
 
-**Bài 14 — Deploy syntax.** Viết cùng yêu cầu `0.50 CPU`, `192 MiB memory` và `64 PIDs` bằng `deploy.resources.limits` trên nền tảng được hỗ trợ. Vì sao vẫn phải xác minh runtime, và tại sao không nên khai báo hai bộ giá trị mâu thuẫn?
+**Exercise 14 — Deploy syntax.** Express the same `0.50 CPU`, `192 MiB memory`, and `64 PIDs` requirements using `deploy.resources.limits` on a supported platform. Why must you still verify at runtime, and why should you not declare two conflicting sets of values?
 
-**Bài 15 — Kịch bản CI.** Thiết kế workflow kiểm tra Compose model, startup/health, workload giới hạn, Docker stats/inspect, thu log, cleanup và giữ named volume an toàn. Bạn sẽ chọn ngân sách runner thế nào khi chạy ba job cùng lúc?
+**Exercise 15 — CI scenario.** Design a workflow checking the Compose model, startup/health, bounded workload, `docker stats`/inspect, log collection, cleanup, and safe preservation of named volumes. How would you size the runner budget when running three jobs concurrently?
 
-**Bài 16 — Tuning theo p95/p99.** API healthy khi idle nhưng timeout khi tăng request concurrency. Đề xuất cách phân biệt CPU throttling, memory pressure, PID exhaustion và database bottleneck trước khi tăng resource limits.
+**Exercise 16 — Tuning by p95/p99.** The API is healthy when idle yet times out as request concurrency grows. Propose how to distinguish CPU throttling, memory pressure, PID exhaustion, and a database bottleneck before raising resource limits.
 
-**Bài 17 — Tác vụ background.** Một worker dùng 20 threads khi idle nhưng có thể lên 80 threads dưới tải. `pids_limit: 32` có hợp lý không? Bạn sẽ đo nhu cầu, giới hạn concurrency và chọn headroom ra sao?
+**Exercise 17 — Background jobs.** A worker uses 20 threads while idle but rises to 80 threads under load. Is `pids_limit: 32` appropriate? How would you measure demand, bound concurrency, and select headroom?
 
-**Bài 18 — Quyền dữ liệu.** Trong khi chỉnh `mem_limit` của API, một đồng đội đề xuất `docker compose down --volumes` để “làm sạch môi trường”. Nêu vì sao thao tác này không cần thiết và có thể gây mất dữ liệu PostgreSQL.
+**Exercise 18 — Data stewardship.** While adjusting the API's `mem_limit`, a teammate suggests running `docker compose down --volumes` to "clean the environment." Explain why this is unnecessary and risks losing PostgreSQL data.
 
-**Tiêu chí đạt:** bạn đọc và dùng đúng `cpus`/`cpu_shares`, `mem_limit`/`mem_reservation` và `pids_limit`; phân biệt giới hạn cứng với ưu tiên/soft reservation; hiểu `deploy.resources` không có bảo đảm hỗ trợ đồng nhất; biết kiểm chứng bằng Compose config, Engine HostConfig, cgroups và đo runtime; làm tải thử hữu hạn, phân biệt OOM/SIGKILL, tính ngân sách khi scale và bảo vệ dữ liệu database.
+**Success criteria:** you read and apply `cpus`/`cpu_shares`, `mem_limit`/`mem_reservation`, and `pids_limit` accurately; distinguish hard limits from priority/soft reservations; understand `deploy.resources` does not carry uniform enforcement guarantees; verify via Compose config, Engine `HostConfig`, cgroups, and runtime measurements; run bounded load tests; distinguish OOM from SIGKILL; budget across scale; and protect database data.
 
-## Ghi nhớ
+## Key takeaways
 
-**Giới hạn CPU, bộ nhớ và số tiến trình trong Docker Compose chỉ có giá trị vận hành khi nền tảng đích thực sự áp dụng chúng.** `cpus` đặt CPU quota, không phải CPU core được giữ riêng; `cpu_shares` là trọng số. `mem_limit` đặt ranh giới memory có thể dẫn đến OOM-kill, còn `mem_reservation` là soft reservation, không bảo đảm dành RAM. `pids_limit` giới hạn task/process/thread ở cgroup, không phải số replica hay request. Hãy bắt đầu từ tải thực tế, đặt headroom và tính tổng ngân sách khi scale; sau đó xác minh theo chuỗi **`docker compose config` → `docker inspect` → cgroups → `docker stats` → integration tests**. Với rootless, Docker Desktop và các nền tảng triển khai khác, luôn kiểm tra controller/runtime thay vì suy từ YAML. Khi đổi giới hạn, áp dụng bằng `up` và kiểm tra container mới; không dùng xóa named volume để giải quyết lỗi tài nguyên.
+**CPU, memory, and process limits in Docker Compose only carry operational value when the target platform actually enforces them.** `cpus` sets a CPU quota, not an exclusively reserved core; `cpu_shares` is a relative weight. `mem_limit` sets a memory boundary that can trigger OOM-kills, whereas `mem_reservation` is a soft reservation that does not guarantee dedicated RAM. `pids_limit` caps tasks/processes/threads in the cgroup, not replicas or HTTP requests. Start from real workloads, add headroom, and sum budgets when scaling; then verify along the chain **`docker compose config` → `docker inspect` → cgroups → `docker stats` → integration tests**. With rootless, Docker Desktop, and other platforms, always verify controllers/runtime rather than inferring from YAML. When changing limits, apply via `up` and verify the new container; never delete named volumes to fix resource errors.

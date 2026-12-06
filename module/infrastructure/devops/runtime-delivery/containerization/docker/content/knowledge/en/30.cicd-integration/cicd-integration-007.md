@@ -1,53 +1,53 @@
-# Gắn metadata phiên bản và nhận diện image bằng digest
+# Tagging Version Metadata and Identifying Images by Digest
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **Docker image repository**, **tag**, **image ID/config digest**, **image manifest digest**, **OCI image index digest**, **layer digest** và **Git commit SHA** mà không dùng các thuật ngữ này thay cho nhau.
-- Hiểu vì sao `myapp:1.4.0` giúp con người chọn phiên bản nhưng **không đủ để khóa nội dung immutable** của image.
-- Gắn các metadata theo quy ước OCI: `org.opencontainers.image.version`, `revision`, `source`, `created`, `title`, `description`, `licenses` và các trường thích hợp.
-- Phân biệt **Docker image labels** trong config với **OCI annotations** trên image manifest/index/descriptor; biết cách inspect từng loại đúng chỗ.
-- Sử dụng `docker buildx build --label`/`--annotation`, Dockerfile `LABEL`, `--metadata-file`, `docker image inspect` và `docker buildx imagetools inspect`.
-- Thiết kế pipeline CI/CD lấy version và full commit SHA từ nguồn tin cậy, kiểm tra release tag/commit, build/test/push image và **ghi lại digest thực** sau khi publish.
-- Gắn mối liên hệ **source commit → build invocation → registry artifact digest → environment/deployment** để audit, truy vết sự cố và rollback.
-- Nhận diện cách multi-platform image tạo **index digest** và các **platform manifest digests** khác nhau, tránh lấy image ID local làm reference production.
-- Triển khai bằng `repository@sha256:...` khi muốn khóa artifact và giải thích điều kiện chọn platform; đồng thời giữ tag để phục vụ truy xuất phiên bản.
-- Hiểu rằng labels, annotations và digest **không tự chứng minh nguồn gốc đáng tin hay không có lỗ hổng**; cần thêm provenance, signature, SBOM, policy và việc xác minh.
-- Hoàn thành lab Alpine chạy local không cần registry, lab publish tùy chọn vào registry thử nghiệm được cấp phép, rồi đọc chứng cứ theo cách không làm lộ token.
-- Nhận diện lỗi phổ biến: tag bị ghi đè, digest khác giữa CI và runtime, metadata thiếu ở multi-platform index, registry rewrite, cache drift và deploy không dùng đúng artifact.
+- Distinguish **Docker image repository**, **tag**, **image ID/config digest**, **image manifest digest**, **OCI image index digest**, **layer digest**, and **Git commit SHA** without using these terms interchangeably.
+- Understand why `myapp:1.4.0` helps humans select a version yet **is insufficient to lock an image's immutable content**.
+- Attach OCI-standard metadata: `org.opencontainers.image.version`, `revision`, `source`, `created`, `title`, `description`, `licenses`, and other relevant fields.
+- Distinguish **Docker image labels** in the config from **OCI annotations** on the image manifest/index/descriptor, and inspect each in the right place.
+- Use `docker buildx build --label`/`--annotation`, Dockerfile `LABEL`, `--metadata-file`, `docker image inspect`, and `docker buildx imagetools inspect`.
+- Design a CI/CD pipeline that captures version and full commit SHA from a trusted source, verifies release tags/commits, builds/tests/pushes the image, and **records the actual digest** after publishing.
+- Connect **source commit → build invocation → registry artifact digest → environment/deployment** for auditing, incident investigation, and rollback.
+- Recognize how multi-platform images create an **index digest** and distinct **platform manifest digests**, avoiding using a local image ID as a production reference.
+- Deploy via `repository@sha256:...` when locking an artifact, explain platform selection conditions, and keep tags for version discoverability.
+- Understand that labels, annotations, and digests **do not by themselves prove a trusted origin or absence of vulnerabilities**; provenance, signatures, SBOMs, policies, and verification remain required.
+- Complete the local Alpine lab requiring no registry, the optional publish lab against an authorized test registry, and read evidence without exposing tokens.
+- Identify common pitfalls: overwritten tags, digest mismatches between CI and runtime, missing metadata on multi-platform indexes, registry rewrites, cache drift, and deploying the wrong artifact.
 
-## 1. Vấn đề thực tế: tag giống nhau nhưng image không giống nhau
+## 1. Real-World Problem: Same Tag, Different Image
 
-Giả sử pipeline chạy:
+Suppose a pipeline runs:
 
 ~~~text
 Commit A -> image registry.example.org/team/api:release
 Commit B -> image registry.example.org/team/api:release
 ~~~
 
-Tag `release` chỉ là một **tên tham chiếu** trong repository. Registry có thể cập nhật tag đó để trỏ sang manifest hoặc index khác. Một container được tạo từ bản ở commit A vẫn có thể đang chạy trong production, trong khi CI vừa trỏ tag sang commit B.
+The tag `release` is only a **named reference** inside a repository. The registry can update that tag to point to a different manifest or index. A container started from commit A's build may still be running in production while CI just repointed the tag to commit B.
 
-Nếu dashboard chỉ ghi `image=api:release`, sẽ không đủ dữ liệu để trả lời:
+If the dashboard records only `image=api:release`, there is not enough data to answer:
 
-- Production hiện đang chạy **bản nội dung nào**?
-- Image có thực sự được build từ Git commit B không?
-- Một CVE trong image A ảnh hưởng những deployment nào?
-- Nên rollback về artifact nào?
-- Phiên bản ARM64 và AMD64 có cùng một index hay không?
+- **Which exact content** is production currently running?
+- Was the image actually built from Git commit B?
+- Which deployments are affected by a CVE in image A?
+- Which exact artifact should we roll back to?
+- Do ARM64 and AMD64 belong to the same index?
 
-**Mẫu vận hành tốt:** Một release có **tag dễ đọc**, **metadata có cấu trúc**, và **digest thực của artifact đã publish**. Các mục đích khác nhau cần định danh khác nhau.
+**Good operational pattern:** A release has a **human-readable tag**, **structured metadata**, and **the actual digest of the published artifact**. Different purposes require different identifiers.
 
-## 2. Bản đồ định danh từ source tới runtime
+## 2. Identifier Map from Source to Runtime
 
 ~~~mermaid
 flowchart LR
     GIT["Git commit SHA<br/>source revision"] --> BUILD["CI build invocation<br/>Dockerfile + BuildKit"]
     BASE["Base image + deps"] --> BUILD
     BUILD --> CONF["Image config digest<br/>image ID + labels"]
-    BUILD --> MANI["OCI image manifest<br/>digest cho platform"]
+    BUILD --> MANI["OCI image manifest<br/>per-platform digest"]
     CONF --> MANI
-    MANI --> INDEX["OCI image index digest<br/>nếu multi-platform/attestations"]
+    MANI --> INDEX["OCI image index digest<br/>if multi-platform/attestations"]
     INDEX --> TAG["Repository:tag<br/>mutable reference"]
     MANI --> REG["Registry artifact by digest"]
     INDEX --> REG
@@ -57,32 +57,32 @@ flowchart LR
     GIT --> RECORD
 ~~~
 
-Sơ đồ diễn giải quan hệ logic. Trong OCI, **manifest tham chiếu config và layers**, còn **index tham chiếu các manifests/descriptors**; tag ở registry trỏ tới một manifest hoặc index. Không phải mọi image đều có index; điều đó phụ thuộc số platform, attestations và cách exporter tạo artifact.
+This diagram shows the logical relationships. In OCI, a **manifest references config and layers**, whereas an **index references manifests/descriptors**; a registry tag points to a manifest or index. Not every image has an index; that depends on platform count, attestations, and exporter behavior.
 
-## 3. Sáu loại identity thường bị gọi chung là “digest”
+## 3. Six Identity Types Commonly Lumped Together as "Digest"
 
-| Loại | Ví dụ/hình thức | Nó định danh điều gì? |
+| Type | Example/Form | What Does It Identify? |
 | --- | --- | --- |
-| **Git commit SHA** | `a1b2...`, full SHA từ VCS. | Một commit object; không tự định danh binary image. |
-| **Tag** | `registry.example.org/team/api:1.4.0`. | Tên tra cứu trong registry; có thể bị trỏ lại. |
-| **Image ID / config digest** | `sha256:...` từ `docker image inspect .Id`. | JSON image configuration object (platform-specific). |
-| **Manifest digest** | `sha256:...` của OCI/Docker image manifest. | Manifest mô tả config descriptor và layer descriptors cho một image. |
-| **Image index/manifest-list digest** | `sha256:...` của OCI image index. | Index trỏ tới manifests của các platform/attestations khác. |
-| **Layer digest** | `sha256:...` của layer blob. | Một blob/layer nén mà manifest tham chiếu; không định danh toàn image. |
+| **Git commit SHA** | `a1b2...`, full SHA from VCS. | A commit object; does not itself identify a binary image. |
+| **Tag** | `registry.example.org/team/api:1.4.0`. | A lookup name in the registry; can be repointed. |
+| **Image ID / config digest** | `sha256:...` from `docker image inspect .Id`. | JSON image configuration object (platform-specific). |
+| **Manifest digest** | `sha256:...` of an OCI/Docker image manifest. | Manifest describing config descriptor and layer descriptors for one image. |
+| **Image index/manifest-list digest** | `sha256:...` of an OCI image index. | Index pointing to manifests for multiple platforms/attestations. |
+| **Layer digest** | `sha256:...` of a layer blob. | One compressed layer blob referenced by a manifest; does not identify the whole image. |
 
-**Những giá trị này có thể cùng dùng `sha256:` nhưng KHÔNG thể dùng thay nhau.** Thuật toán hash giống nhau không làm đối tượng được hash trở thành một.
+**These values may all start with `sha256:`, yet CANNOT be used interchangeably.** Sharing a hash algorithm does not make the hashed objects identical.
 
-### Reference theo digest
+### Reference by Digest
 
 ~~~text
 registry.example.org/team/api@sha256:ACTUAL_MANIFEST_OR_INDEX_DIGEST
 ~~~
 
-`ACTUAL_MANIFEST_OR_INDEX_DIGEST` là placeholder để giải thích cú pháp, không phải hash hợp lệ. Digest phải lấy từ artifact trong registry hoặc metadata được Buildx/exporter trả về và xác minh lại.
+`ACTUAL_MANIFEST_OR_INDEX_DIGEST` is a syntax placeholder, not a valid hash. The digest must be obtained from the registry artifact or Buildx/exporter metadata and verified.
 
-## 4. Tag: nhãn để con người chọn release
+## 4. Tags: Labels for Humans to Pick Releases
 
-Bạn thường gặp:
+You commonly see:
 
 ~~~text
 team/api:1.4.0
@@ -92,27 +92,27 @@ team/api:sha-6f8a123
 team/api:latest
 ~~~
 
-| Kiểu tag | Lợi ích | Điểm dễ nhầm |
+| Tag Style | Benefit | Common Pitfall |
 | --- | --- | --- |
-| Semantic version (`1.4.0`) | Dễ ghi release notes và so sánh nghiệp vụ. | Registry vẫn có thể cho ghi đè tag, nếu policy không khóa. |
-| Branch (`main`) | Dễ theo dõi bản build từ branch. | Thường đổi sau mỗi push. |
-| Commit-derived (`sha-...`) | Dễ tương quan với source. | Short SHA có khả năng va chạm, và tag vẫn có thể bị ghi đè. |
-| Moving alias (`stable`/`latest`) | Tiện cho thử nghiệm/cập nhật tự động. | Không đảm bảo chứa “mới nhất” hay “an toàn nhất” theo business policy. |
-| Deployment environment (`prod`) | Dễ nhìn trạng thái mong muốn. | Chỉ là tên trỏ tới artifact, không phải lịch sử deployment. |
+| Semantic version (`1.4.0`) | Easy release notes and business comparison. | Registry can still overwrite the tag unless policy locks it. |
+| Branch (`main`) | Easy tracking of branch builds. | Changes frequently on every push. |
+| Commit-derived (`sha-...`) | Easy correlation with source. | Short SHAs can collide, and the tag can still be overwritten. |
+| Moving alias (`stable`/`latest`) | Convenient for experiments/auto-updates. | Never guarantees "newest" or "safest" under business policy. |
+| Deployment environment (`prod`) | Easy view of intended state. | Only a pointer to an artifact, not a deployment history. |
 
-### Đừng đồng nhất tag với bản build
+### Do Not Equate a Tag with a Build
 
 ~~~bash
-# Chỉ xem metadata local, không có nghĩa hỏi registry live.
+# Inspects local metadata only; does not necessarily query the live registry.
 docker image ls
 docker image inspect --format '{{json .RepoTags}}' IMAGE_NAME
 ~~~
 
-Một image ID có thể có nhiều tag. Ngược lại, tag có thể trỏ sang image/digest khác sau một lần publish. **Deploy bằng tag đơn lẻ là chấp nhận reference mutable**, trừ khi registry policy thực sự khóa/giữ được tính bất biến.
+One image ID can carry multiple tags. Conversely, a tag can point to a different image/digest after another publish. **Deploying by tag alone accepts a mutable reference**, unless the registry strictly enforces immutability.
 
-## 5. Một image có nhiều tags cùng lúc
+## 5. One Image Can Have Multiple Tags Simultaneously
 
-Một artifact có thể được publish với:
+One artifact can be published with:
 
 ~~~text
 registry.example.org/team/api:1.4.0
@@ -120,43 +120,43 @@ registry.example.org/team/api:sha-a1b2c3d
 registry.example.org/team/api:stable
 ~~~
 
-Nếu các tag cùng resolve về **cùng digest ở cùng registry/repository**, chúng là các tên khác nhau của cùng top-level artifact tại thời điểm kiểm tra.
+If those tags resolve to the **same digest in the same registry/repository**, they are different names for the same top-level artifact at the moment of inspection.
 
-Điều cần xác minh:
+Things to verify:
 
-1. Mỗi tag resolve về digest nào **sau push**?
-2. Các tags có cùng platform/index layout không?
-3. Pipeline có quyền overwrite tag không?
-4. Registry có chính sách immutable tags cho SemVer release không?
-5. Khi chạy rollback, record có lưu digest bất biến không?
+1. Which digest does each tag resolve to **after push**?
+2. Do the tags share the same platform/index layout?
+3. Does the pipeline have permission to overwrite tags?
+4. Does the registry enforce immutable tags for SemVer releases?
+5. When rolling back, does the record retain the immutable digest?
 
-**Không sinh digest từ tên tag bằng phép hash chuỗi tag.** Digest là hash của **nội dung OCI object** (manifest hoặc index), không phải hash của repository name hay Git SHA.
+**Do not compute a digest by hashing the tag name.** A digest hashes the **OCI object content** (manifest or index), not the repository name or Git SHA.
 
-## 6. Digest: content addressing thay vì tên gợi nhớ
+## 6. Digest: Content Addressing Instead of Memorable Names
 
-Trong OCI/distribution, digest là một *content address* cho một đối tượng có nội dung xác định. Ví dụ:
+In OCI/distribution, a digest is a *content address* for an object with deterministic content. For example:
 
 ~~~text
-repository:tag   -> registry resolve -> manifest/index digest
-repository@digest -> registry lấy object có digest đó
+repository:tag    -> registry resolves -> manifest/index digest
+repository@digest -> registry returns the object matching that digest
 ~~~
 
-Nếu registry trả object sai nội dung so với digest được yêu cầu, client phù hợp có thể phát hiện mismatch bằng digest verification.
+If a registry returns an object whose content fails to match the requested digest, compliant clients detect the mismatch via digest verification.
 
-### Digest bảo đảm gì và không bảo đảm gì?
+### What Does a Digest Guarantee vs. Not Guarantee?
 
-| Điều có thể khẳng định | Điều KHÔNG thể suy ra |
+| Can Assert | CANNOT Infer |
 | --- | --- |
-| Artifact đã trả về có hash theo nội dung khớp digest được yêu cầu, nếu client xác minh đúng. | Artifact do tác giả đáng tin cậy build. |
-| Tag hiện tại trỏ tới digest được tra tại thời điểm kiểm tra. | Tag sẽ giữ nguyên mãi. |
-| Một manifest/index cụ thể không bị tráo mà vẫn giữ nguyên digest SHA-256, ngoài các giả định mật mã. | Artifact không có CVE, malware hoặc secrets. |
-| Nếu pin digest thì yêu cầu đúng top-level object thay vì chỉ tag mutable. | Runtime platform, cấu hình ngoài image và dữ liệu môi trường đều cố định. |
+| Returned artifact content hashes to the requested digest, if client verifies properly. | Artifact was built by a trusted author. |
+| Current tag points to the observed digest at check time. | Tag will stay pointing there forever. |
+| A specific manifest/index cannot be swapped while keeping the same SHA-256 digest (under standard cryptographic assumptions). | Artifact has no CVEs, malware, or secrets. |
+| Pinning by digest requests the exact top-level object rather than a mutable tag. | Runtime platform, external config, and environment data are fixed. |
 
-**Digest = content identity, không tự là trust identity.** Nguồn gốc build cần provenance/signature và chính sách verifier riêng.
+**Digest = content identity, not automatically trust identity.** Build origin requires provenance/signatures and a dedicated verifier policy.
 
-## 7. Image manifest, image config và layers liên hệ ra sao?
+## 7. How Image Manifests, Image Configs, and Layers Relate
 
-Một **single-platform OCI image manifest** được đơn giản hóa:
+A simplified **single-platform OCI image manifest**:
 
 ~~~json
 {
@@ -177,13 +177,13 @@ Một **single-platform OCI image manifest** được đơn giản hóa:
 }
 ~~~
 
-**JSON chỉ minh họa cấu trúc**, các placeholder không hợp lệ để dùng làm artifact thực. Image config JSON chứa metadata runtime như `Env`, `Cmd`, `Entrypoint`, `Labels`, `User`, rootfs diff IDs và history. Manifest chứa descriptors của config và layer blobs.
+**This JSON illustrates structure only**; placeholders are not valid for real artifacts. The image config JSON holds runtime metadata such as `Env`, `Cmd`, `Entrypoint`, `Labels`, `User`, rootfs diff IDs, and history. The manifest holds descriptors for the config and layer blobs.
 
-Khi labels ở image config thay đổi, **config digest đổi**; vì manifest tham chiếu config digest mới nên **manifest digest cũng đổi**, ngay cả khi source code file chưa thay.
+When labels in the image config change, the **config digest changes**; because the manifest references the new config digest, the **manifest digest also changes**, even if source code files did not change.
 
-## 8. Multi-platform: image index digest và platform manifest digests
+## 8. Multi-Platform: Image Index Digest and Platform Manifest Digests
 
-Một image có thể phát hành:
+An image can be published as:
 
 ~~~text
 repository:1.4.0
@@ -192,49 +192,49 @@ repository:1.4.0
 OCI image index digest: sha256:<INDEX>
    |-- linux/amd64 manifest digest sha256:<AMD64>
    |-- linux/arm64 manifest digest sha256:<ARM64>
-   +-- descriptors/attestations theo exporter
+   +-- descriptors/attestations per exporter
 ~~~
 
-Index là một top-level artifact trỏ tới những manifests phù hợp với platform. Khi deploy `repository@<INDEX-DIGEST>`, runtime có thể chọn platform manifest theo OS/architecture của node.
+The index is a top-level artifact pointing to platform-specific manifests. When deploying `repository@<INDEX-DIGEST>`, the runtime picks the platform manifest matching the node's OS/architecture.
 
-**Hai nguyên tắc:**
+**Two principles:**
 
-1. Cùng **index digest** không có nghĩa mọi node chạy cùng bytes của platform layer; ARM64 và AMD64 có thể có code/libraries khác nhau.
-2. Muốn đối chiếu binary chính xác, lưu thêm **platform** và **manifest digest** được chọn cho workload/node.
+1. Sharing an **index digest** does not mean every node runs identical platform layer bytes; ARM64 and AMD64 can contain different code/libraries.
+2. To audit exact binaries, also record the **platform** and **manifest digest** chosen for each workload/node.
 
-### Lệnh xem index tại registry
+### Inspecting an Index in the Registry
 
 ~~~bash
 docker buildx imagetools inspect registry.example.org/team/api:1.4.0
 docker buildx imagetools inspect --raw registry.example.org/team/api:1.4.0
 ~~~
 
-Phải thay hostname/repository bằng artifact bạn được phép đọc. `--raw` trả manifest hoặc index JSON gốc; nếu có image index, xem `manifests[].platform` và `manifests[].digest`. Với single-platform manifest, file JSON có `config` và `layers` thay vì `manifests`.
+Replace hostname/repository with an artifact you are permitted to read. `--raw` returns the raw manifest or index JSON; for an image index, check `manifests[].platform` and `manifests[].digest`. For a single-platform manifest, the JSON contains `config` and `layers` rather than `manifests`.
 
-## 9. `docker image inspect .Id` không phải registry manifest digest
+## 9. `docker image inspect .Id` Is Not the Registry Manifest Digest
 
-Trên image được build hoặc pull về local:
+On an image built or pulled locally:
 
 ~~~bash
 docker image inspect --format '{{.Id}}' IMAGE_NAME
 docker image inspect --format '{{json .RepoDigests}}' IMAGE_NAME
 ~~~
 
-| Field | Dùng để làm gì? | Cảnh báo |
+| Field | Purpose | Warning |
 | --- | --- | --- |
-| `.Id` | Local image ID/config digest. | Không dùng thay cho registry manifest/index digest. |
-| `.RepoTags` | Những tên tag gắn với image local. | Không chứng minh registry tag hiện tại còn trỏ cùng object. |
-| `.RepoDigests` | Repository@digest references local Engine biết, thường từ pull/push. | Có thể rỗng/stale, không luôn đại diện top-level registry mới nhất. |
+| `.Id` | Local image ID/config digest. | Never substitute for the registry manifest/index digest. |
+| `.RepoTags` | Tag names attached to the local image. | Does not prove the live registry tag still points to the same object. |
+| `.RepoDigests` | `repository@digest` refs known to the local Engine, usually from pull/push. | May be empty/stale; does not always reflect the latest top-level registry index. |
 
-Một image chỉ build bằng `docker build -t ... .` và chưa publish thường có `.Id` nhưng có thể chưa có `.RepoDigests`. Không lấy `.Id` rồi tạo một reference `registry/repo@<Id>` và mong registry hiểu đó là manifest.
+An image only built via `docker build -t ... .` and not pushed usually has `.Id` yet may lack `.RepoDigests`. Never take `.Id`, construct `registry/repo@<Id>`, and expect the registry to recognize it as a manifest.
 
-**Khi cần release digest**, lấy từ kết quả build/push có hỗ trợ hoặc registry **sau khi push**, rồi ghi kèm repository/platform/timestamp.
+**When capturing a release digest**, read it from supported build/push outputs or the registry **after pushing**, alongside repository, platform, and timestamp.
 
-## 10. OCI metadata: vì sao cần thêm version và revision?
+## 10. OCI Metadata: Why Also Add Version and Revision?
 
-Digest trả lời **artifact nào**, nhưng không tự trả lời **được build từ commit nào**, **release version nào**, **source ở đâu**.
+A digest answers **which artifact**, yet does not by itself answer **which commit built it**, **which release version**, or **where the source lives**.
 
-Image có thể mang metadata:
+An image can carry metadata:
 
 ~~~text
 org.opencontainers.image.title        = payment-api
@@ -246,44 +246,44 @@ org.opencontainers.image.description  = Internal payment API
 org.opencontainers.image.licenses     = Apache-2.0
 ~~~
 
-`licenses` ở đây chỉ là **ví dụ minh họa**, không phải xác nhận license của ứng dụng thật. Các khóa `org.opencontainers.image.*` là quy ước **OCI Image Specification**, dùng được làm annotations và thường được dùng như labels ở image config.
+`licenses` here is purely an **illustrative example**, not a real application license confirmation. Keys under `org.opencontainers.image.*` are **OCI Image Specification** conventions usable as annotations and widely used as image config labels.
 
-**Không chứa secret**, personal access token, private registry password, private SSH key, access key hoặc URL nhúng credential trong metadata: người có quyền pull/inspect image có thể đọc.
+**Never store secrets**, personal access tokens, private registry passwords, private SSH keys, access keys, or credential-embedded URLs in metadata: anyone authorized to pull/inspect the image can read them.
 
-## 11. Các khóa OCI thường dùng và câu hỏi chúng trả lời
+## 11. Common OCI Keys and What They Answer
 
-| Key | Nội dung | Cách dùng trong CI |
+| Key | Content | Usage in CI |
 | --- | --- | --- |
-| `org.opencontainers.image.title` | Tên ngắn của phần mềm/image. | Product/service identifier. |
-| `org.opencontainers.image.description` | Mô tả image. | Dễ chọn đúng artifact. |
-| `org.opencontainers.image.version` | Phiên bản phần mềm được đóng gói. | SemVer hoặc release ID, không phải digest. |
-| `org.opencontainers.image.revision` | VCS revision identifier. | Full commit SHA của source đang build. |
-| `org.opencontainers.image.source` | URL source code của build. | HTTPS Git URL không kèm credentials. |
-| `org.opencontainers.image.created` | Thời điểm image được tạo, RFC 3339. | Build timestamp khi thực sự ghi metadata. |
-| `org.opencontainers.image.url` | Thông tin sản phẩm. | Landing page/release page. |
-| `org.opencontainers.image.documentation` | Tài liệu sử dụng. | Documentation URL đã được quản lý. |
-| `org.opencontainers.image.vendor` | Đơn vị phát hành. | Tên nhóm/tổ chức, không phải token. |
-| `org.opencontainers.image.licenses` | License expression theo SPDX. | Chỉ công bố khi được xác minh. |
+| `org.opencontainers.image.title` | Short software/image name. | Product/service identifier. |
+| `org.opencontainers.image.description` | Image description. | Helps pick the right artifact. |
+| `org.opencontainers.image.version` | Packaged software version. | SemVer or release ID, never a digest. |
+| `org.opencontainers.image.revision` | VCS revision identifier. | Full commit SHA of built source. |
+| `org.opencontainers.image.source` | Build source code URL. | Credential-free HTTPS Git URL. |
+| `org.opencontainers.image.created` | Image creation time, RFC 3339. | Build timestamp when actually recording metadata. |
+| `org.opencontainers.image.url` | Product information link. | Landing/release page. |
+| `org.opencontainers.image.documentation` | Usage documentation. | Managed documentation URL. |
+| `org.opencontainers.image.vendor` | Distributing entity. | Team/organization name, never a token. |
+| `org.opencontainers.image.licenses` | SPDX license expression. | Publish only when verified. |
 
-**Version và revision giải hai bài toán khác nhau:** `version=1.4.0` phục vụ release semantics; `revision=40-hex-commit` phục vụ trace source. Một commit có thể tạo nhiều images (platform, build args, target, base, rebuild), nên **revision không phải image digest**.
+**Version and revision solve two distinct problems:** `version=1.4.0` serves release semantics; `revision=40-hex-commit` serves source tracing. One commit can yield multiple images (platforms, build args, targets, bases, rebuilds), so **revision is not an image digest**.
 
-Nguồn chuẩn: [OCI Image Spec — Annotations](https://specs.opencontainers.org/image-spec/annotations/).
+Standard reference: [OCI Image Spec — Annotations](https://specs.opencontainers.org/image-spec/annotations/).
 
-## 12. OCI labels và annotations: giống nội dung, khác nơi gắn
+## 12. OCI Labels vs. Annotations: Similar Content, Different Placement
 
-Hai cơ chế thường bị gọi chung là metadata:
+Two mechanisms often loosely called metadata:
 
-| Cơ chế | Nằm ở đâu? | Cách xem |
+| Mechanism | Where Stored? | How to View |
 | --- | --- | --- |
-| **Image config labels** | Map `config.Labels` bên trong image configuration; tham gia config digest. | `docker image inspect --format '{{json .Config.Labels}}' IMAGE`. |
-| **OCI manifest annotations** | Trường `annotations` của manifest. | `docker buildx imagetools inspect --raw IMAGE`. |
-| **OCI image index annotations** | Trường `annotations` ở root index. | `docker buildx imagetools inspect --raw IMAGE`. |
-| **Descriptor annotations** | Trường `annotations` trên từng descriptor của index. | Đọc `manifests[]` trong raw index. |
-| **Build provenance/SBOM attestations** | Đối tượng bằng chứng liên kết artifact, thường qua OCI index/referrers. | Công cụ attestations/verifier; không nhầm với labels. |
+| **Image config labels** | `config.Labels` map inside image configuration; included in config digest. | `docker image inspect --format '{{json .Config.Labels}}' IMAGE`. |
+| **OCI manifest annotations** | `annotations` field of the manifest. | `docker buildx imagetools inspect --raw IMAGE`. |
+| **OCI image index annotations** | `annotations` field on the root index. | `docker buildx imagetools inspect --raw IMAGE`. |
+| **Descriptor annotations** | `annotations` field on individual index descriptors. | Read `manifests[]` inside raw index. |
+| **Build provenance/SBOM attestations** | Linked evidence objects, often via OCI index/referrers. | Attestation/verifier tooling; do not confuse with labels. |
 
-**Quan trọng:** Chạy `docker image inspect .Config.Labels` sẽ **không tự hiển thị annotations trên index**. Ngược lại, đọc index annotations không thay thế việc inspect labels bên trong từng platform image config.
+**Important:** Running `docker image inspect .Config.Labels` **does not display index annotations**. Conversely, reading index annotations does not replace inspecting labels inside each platform image config.
 
-### Một cùng tên khóa có thể tồn tại ở hai cấp
+### The Same Key Name Can Exist at Both Levels
 
 ~~~text
 Image config label:
@@ -293,11 +293,11 @@ OCI index annotation:
   org.opencontainers.image.revision=a1b2...
 ~~~
 
-Chúng có thể chứa cùng giá trị, nhưng là **hai trường khác nhau** trong hai OCI objects. Pipeline nên kiểm chứng nhất quán khi tổ chức yêu cầu cả hai.
+They may hold the same value, yet are **two different fields** in two separate OCI objects. Pipelines should verify consistency if the organization requires both.
 
-## 13. Thêm labels bằng Dockerfile `LABEL`
+## 13. Adding Labels with Dockerfile `LABEL`
 
-Dockerfile có thể khai báo metadata tĩnh:
+A Dockerfile can declare static metadata:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -310,9 +310,9 @@ LABEL org.opencontainers.image.title="ci007-demo" \
 CMD ["sh", "-c", "echo ci007-demo"]
 ~~~
 
-Metadata tĩnh tốt cho title/description/vendor khi chúng không thay theo mỗi commit. Với `revision` và `version`, đừng hardcode một Git SHA giả vào Dockerfile dùng chung nhiều releases.
+Static metadata fits title/description/vendor when invariant across commits. For `revision` and `version`, never hardcode a fake Git SHA into a Dockerfile shared across releases.
 
-### Metadata động qua `ARG`
+### Dynamic Metadata via `ARG`
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -332,20 +332,20 @@ LABEL org.opencontainers.image.title="ci007-demo" \
 CMD ["sh", "-c", "echo ci007-demo"]
 ~~~
 
-Dockerfile frontend hỗ trợ **nội suy ARG trong LABEL** theo Dockerfile semantics. Tuy nhiên:
+The Dockerfile frontend supports **ARG interpolation inside LABEL** per Dockerfile semantics. However:
 
-- CI phải **truyền các giá trị thật**; thiếu `ARG` có thể tạo label rỗng, dẫn tới sai inventory.
-- `VCS_REF` lấy từ commit của source thực đang build, không đoán từ branch name.
-- `BUILD_DATE` phải là timestamp hợp lệ RFC 3339.
-- Tránh dùng `ARG` để truyền credentials; ARG/ENV có thể lộ trong image history/build metadata.
+- CI must **supply real values**; missing `ARG`s can yield empty labels and inaccurate inventory.
+- `VCS_REF` comes from the actual checked-out commit being built, not guessed from a branch name.
+- `BUILD_DATE` must be a valid RFC 3339 timestamp.
+- Avoid `ARG` for credentials; ARG/ENV can leak via image history/build metadata.
 
-### Hai cách thêm labels
+### Two Ways to Add Labels
 
-Bạn có thể đặt `LABEL` trong Dockerfile hoặc truyền `--label key=value` từ build CLI. Nguồn ưu tiên/override phải rõ trong pipeline; inspect image config cuối cùng thay vì suy từ Dockerfile.
+You can specify `LABEL` in the Dockerfile or pass `--label key=value` from the build CLI. Precedence/override rules must be explicit in the pipeline; inspect the final image config rather than assuming from the Dockerfile.
 
-## 14. Buildx `--label`: gắn metadata ngay trong CI
+## 14. Buildx `--label`: Attaching Metadata Directly in CI
 
-Ví dụ CLI **sử dụng giá trị giả ở cấp lab**, không phải deploy production:
+CLI example **using lab-level dummy values**, not for production deployment:
 
 ~~~bash
 docker buildx build \
@@ -357,18 +357,18 @@ docker buildx build \
   --load .
 ~~~
 
-`--load` thường nạp single-platform build result vào local Docker image store. Sau khi thành công:
+`--load` normally loads a single-platform build result into the local Docker image store. Once succeeded:
 
 ~~~bash
 docker image inspect --format '{{json .Config.Labels}}' ci007-demo:0.1.0
 docker image inspect --format '{{.Id}}' ci007-demo:0.1.0
 ~~~
 
-Trong production, `revision=local-demo` **không đạt tiêu chuẩn traceability**. Lab dùng giá trị này có chủ ý để không giả một Git SHA thật; pipeline phải thay bằng full commit ID xác thực.
+In production, `revision=local-demo` **fails traceability standards**. The lab uses this deliberately to avoid faking a real Git SHA; pipelines must substitute the verified full commit ID.
 
-## 15. Buildx `--annotation`: gắn metadata vào manifest/index
+## 15. Buildx `--annotation`: Attaching Metadata to Manifest/Index
 
-Khi build và **push** vào registry được cấp phép:
+When building and **pushing** to an authorized registry:
 
 ~~~bash
 docker buildx build \
@@ -380,69 +380,69 @@ docker buildx build \
   --push .
 ~~~
 
-**Không chạy nguyên xi:** `REGISTRY_HOST` là placeholder, cần registry permission và builder hỗ trợ multi-platform.
+**Do not run verbatim:** `REGISTRY_HOST` is a placeholder, requiring registry permissions and a multi-platform-capable builder.
 
-Buildx hỗ trợ các annotation scopes:
+Buildx supports annotation scopes:
 
-- `manifest:` — metadata trên từng manifest.
-- `index:` — metadata trên root image index.
-- `manifest-descriptor:` — metadata trên descriptors trong index.
-- `index-descriptor:` — descriptor liên quan index trong OCI layout.
-- Có thể dùng scope kết hợp như `index,manifest:KEY=VALUE`.
+- `manifest:` — metadata on each manifest.
+- `index:` — metadata on the root image index.
+- `manifest-descriptor:` — metadata on descriptors inside the index.
+- `index-descriptor:` — descriptor related to the index in OCI layouts.
+- Combined scopes like `index,manifest:KEY=VALUE` are supported.
 
-Theo Docker Docs, default `--annotation key=value` áp vào **manifest**, không mặc định index. Muốn top-level index annotation phải viết `index:...` và **build output thực sự phải có index**.
+Per Docker Docs, plain `--annotation key=value` defaults to **manifest**, not index. For top-level index annotations, write `index:...` and ensure **the build output actually produces an index**.
 
-**Cảnh báo tương thích:** Docker exporter/`--load` và classic image store không hỗ trợ giữ annotations như OCI registry output trong mọi trường hợp. Với annotations ở cấp index, ưu tiên **push** rồi inspect registry; cần kiểm tra phiên bản Buildx/BuildKit và media type thực.
+**Compatibility warning:** Docker exporter/`--load` and classic image stores do not preserve annotations the way OCI registry outputs do in all cases. For index-level annotations, prefer **pushing** and inspecting the registry; verify Buildx/BuildKit version and actual media types.
 
-Nguồn: [Docker Docs — Annotations](https://docs.docker.com/build/metadata/annotations/).
+Source: [Docker Docs — Annotations](https://docs.docker.com/build/metadata/annotations/).
 
-## 16. `created` là timestamp của image, không phải commit timestamp
+## 16. `created` Is the Image Timestamp, Not the Commit Timestamp
 
-OCI `org.opencontainers.image.created` theo RFC 3339, ví dụ:
+OCI `org.opencontainers.image.created` follows RFC 3339, e.g.:
 
 ~~~text
 2026-11-30T02:30:00Z
 ~~~
 
-Nó mô tả thời điểm tạo image, không nên nhầm với:
+It describes when the image was created and must not be confused with:
 
-- Thời điểm Git commit được tác giả tạo.
-- Thời điểm CI job được queue.
-- Thời điểm image được push vào registry.
-- Thời điểm deployment bắt đầu.
+- When the Git commit was authored.
+- When the CI job was queued.
+- When the image was pushed to the registry.
+- When deployment started.
 
-### Reproducibility versus traceability
+### Reproducibility vs. Traceability
 
-Nếu mỗi rebuild cùng source đều đặt `created=now`, image config thay đổi → config digest và thường manifest/index digest cũng khác. Do đó hai bản build từ cùng commit **không nhất thiết có digest giống nhau**.
+If every rebuild of the same source sets `created=now`, the image config changes → config digest and usually manifest/index digest change too. Thus two builds from the same commit **do not necessarily yield the same digest**.
 
-Với reproducible builds, một số quy trình dùng timestamp chuẩn hóa (ví dụ `SOURCE_DATE_EPOCH`) và kiểm soát các nguồn nondeterminism khác. Tuy nhiên không nên **bịa thời điểm build** để giả artifact vừa được tạo hay dùng timestamp cố định làm bằng chứng mọi rebuild đều giống nhau.
+For reproducible builds, workflows often use a normalized timestamp (such as `SOURCE_DATE_EPOCH`) and control other nondeterminism sources. Still, never **fabricate build times** to pretend an artifact is freshly built, nor rely on a fixed timestamp alone as proof that rebuilds match.
 
-Nên lưu **thời điểm pipeline build/publish thật** trong release record và metadata như phù hợp với chính sách deterministic build.
+Record the **actual pipeline build/publish timestamp** in the release record and metadata consistently with deterministic build policies.
 
-## 17. Đặt chuẩn version/revision cho repository
+## 17. Defining a Repository Version/Revision Convention
 
-Một convention đơn giản:
+A clean convention:
 
 ~~~text
 Product version:     1.4.0
-Git revision:        full 40-char SHA (Git SHA-1 repo) hoặc object ID theo repo
+Git revision:        full 40-char SHA (Git SHA-1 repo) or repo object ID
 Published tags:      1.4.0, sha-<short-sha>
-Image source:        HTTPS repository URL không nhúng token
+Image source:        credential-free HTTPS repository URL
 Build provenance:    CI run ID, builder, invocation, materials
 Registry reference:  repository@sha256:<actual digest>
 ~~~
 
-Không mặc định mọi Git repository luôn dùng SHA-1 40 ký tự trong tương lai: Git hỗ trợ các object formats khác nhau. Trong CI thực tế, lấy **full commit object ID** từ GitHub/Git và xác minh tương ứng với source checked out.
+Do not assume every Git repository uses 40-character SHA-1 forever: Git supports different object formats. In real CI, capture the **full commit object ID** from GitHub/Git and verify it matches the checked-out source.
 
-### Version có thể không phải SemVer
+### Versions Need Not Be SemVer
 
-- App nội bộ có thể dùng date-based release.
-- Infrastructure tool có thể dùng build number.
-- Một monorepo có thể build nhiều services từ cùng commit nhưng **product versions khác nhau**.
+- Internal apps may use date-based releases.
+- Infrastructure tools may use build numbers.
+- A monorepo may build multiple services from one commit with **different product versions**.
 
-**Phải chọn một contract nhất quán:** version là phiên bản của **software được đóng gói**, revision là nguồn code; digest là bản build đã publish.
+**Enforce a consistent contract:** version identifies the **packaged software**, revision identifies source code, and digest identifies the published build.
 
-## 18. Chuỗi traceability tối thiểu trong CI/CD
+## 18. Minimum Traceability Chain in CI/CD
 
 ~~~text
 Git repository + commit + trusted ref
@@ -463,36 +463,36 @@ Release record: tag, digest, commit, run ID, signature/provenance
 Deployment by digest -> env, service, owner, time
 ~~~
 
-Nếu một mắt xích bị đứt, việc điều tra sẽ khó hơn:
+If any link breaks, investigation becomes harder:
 
-- Chỉ có Git SHA: chưa biết chính xác image build từ commit đó có artifact digest nào.
-- Chỉ có tag: chưa chắc một deployment cách đây một tháng vẫn được tag đó trỏ tới.
-- Chỉ có digest: có artifact identity nhưng chưa có nguồn VCS/trust.
-- Chỉ có label `revision`: người tạo image có thể tự khai bất kỳ giá trị nào.
+- Only Git SHA: no exact artifact digest built from that commit.
+- Only tag: no certainty a month-old deployment still matches where the tag points now.
+- Only digest: artifact identity exists without VCS source or trust context.
+- Only label `revision`: image creator could assert any arbitrary string.
 
-**Traceability tốt là liên kết nhiều bằng chứng, không phải thay thế mọi trường bằng một chuỗi ID.**
+**Good traceability links multiple pieces of evidence rather than overloading one ID string.**
 
-## 19. Tên image trong CI: repository, registry và namespace
+## 19. Image Names in CI: Repository, Registry, and Namespace
 
 ~~~text
 REGISTRY/OWNER/REPOSITORY:TAG
 REGISTRY/OWNER/REPOSITORY@sha256:DIGEST
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 ghcr.io/example-org/payment-api:1.4.0
 ghcr.io/example-org/payment-api@sha256:<actual-digest>
 ~~~
 
-Docker Hub có thể sử dụng tên rút gọn khác khi registry/namespace bị lược. Trong pipeline, **dùng reference fully qualified** để giảm ambiguity giữa Docker Hub, GHCR, registry nội bộ và registry mirror.
+Docker Hub allows shorthand names when registry/namespace are omitted. In pipelines, **use fully qualified references** to avoid ambiguity across Docker Hub, GHCR, internal registries, and registry mirrors.
 
-Không hardcode registry namespace từ input PR của người lạ. Publish pipeline phải chọn **destination đã được allowlist** và credentials có quyền tối thiểu.
+Never take the registry namespace from untrusted PR inputs. Publishing pipelines must use **allowlisted destinations** and least-privileged credentials.
 
-## 20. `buildx --metadata-file`: lấy digest trực tiếp từ kết quả build
+## 20. `buildx --metadata-file`: Reading the Digest Directly from Build Output
 
-Docker Buildx hỗ trợ:
+Docker Buildx supports:
 
 ~~~bash
 docker buildx build \
@@ -502,7 +502,7 @@ docker buildx build \
   --load .
 ~~~
 
-File được xuất dưới dạng JSON. Một kết quả **rút gọn** có thể:
+Output is written as JSON. A **trimmed** example may look like:
 
 ~~~json
 {
@@ -515,21 +515,21 @@ File được xuất dưới dạng JSON. Một kết quả **rút gọn** có t
 }
 ~~~
 
-Đây là cấu trúc minh họa có placeholders; **field availability và object type phụ thuộc Buildx version/exporter/output**. Docker Docs có ví dụ `containerimage.digest`, `containerimage.config.digest` và `containerimage.descriptor`. Directory chứa metadata file phải tồn tại và ghi được.
+This structure illustrates placeholders; **field availability and object shapes depend on Buildx version, exporter, and output**. Docker Docs include `containerimage.digest`, `containerimage.config.digest`, and `containerimage.descriptor`. The metadata file's parent directory must already exist and be writable.
 
-### Không dùng một field theo tên mà bỏ qua ngữ cảnh
+### Never Rely on a Field Name While Ignoring Context
 
-- `containerimage.config.digest` là **config object digest**.
-- `containerimage.digest` là digest Buildx báo cho **image output descriptor** tại build tương ứng.
-- `containerimage.descriptor.mediaType` cho biết là **manifest** hay **index**; đọc kèm trước khi viết thành record.
-- Với `--push`, xác nhận digest thực **ở registry** và lưu repository, platform, tag association.
-- Với `--load`, chưa có bảo đảm image đã publish; metadata từ local build **không phải tự động là digest hiện tồn tại tại registry**.
+- `containerimage.config.digest` is the **config object digest**.
+- `containerimage.digest` is the digest Buildx reports for that build's **image output descriptor**.
+- `containerimage.descriptor.mediaType` indicates whether it is a **manifest** or **index**; read it before recording.
+- With `--push`, confirm the actual digest **in the registry** and store repository, platform, and tag bindings.
+- With `--load`, publishing is not guaranteed; local build metadata **is not automatically a digest existing in the registry**.
 
-Không lấy build log line “exporting layers” hoặc `--iidfile` làm bằng chứng registry publish thành công.
+Never treat build log lines like "exporting layers" or `--iidfile` as proof of a successful registry push.
 
-## 21. Khi đã push, nên lấy và lưu digest thế nào?
+## 21. After Pushing, How Should the Digest Be Captured and Stored?
 
-Một ví dụ CLI trên môi trường CI **đã có quyền publish registry thử nghiệm**:
+CLI example in a CI environment **authorized to publish to a test registry**:
 
 ~~~bash
 docker buildx build \
@@ -539,7 +539,7 @@ docker buildx build \
   --push .
 ~~~
 
-Sau khi lệnh **exit 0**, đọc:
+After the command **exits 0**, read:
 
 ~~~bash
 jq -r '."containerimage.digest"' publish-metadata.json
@@ -547,59 +547,59 @@ jq -r '."containerimage.descriptor".mediaType' publish-metadata.json
 docker buildx imagetools inspect REGISTRY_HOST/team/api:1.4.0
 ~~~
 
-Giá trị cần ghi trong release record là digest thực được exporter/registry xác nhận, **không phải chuỗi hash do tự sinh**. Kiểm tra đúng registry/repository/platform, đặc biệt khi CI publish cùng một artifact sang nhiều registries.
+The value recorded in the release ledger must be the actual digest confirmed by the exporter/registry, **never a self-generated hash**. Verify exact registry, repository, and platforms, especially when CI publishes the same artifact to multiple registries.
 
-Nếu `jq` chưa được cài, dùng parser JSON tin cậy của shell/CI platform, không cắt chuỗi bằng `grep -o` một cách dễ sai.
+If `jq` is unavailable, use a reliable JSON parser from your shell/CI platform rather than brittle `grep -o` parsing.
 
-### Tại sao đọc lại registry?
+### Why Query the Registry Back?
 
-Ngoài xác minh push, nó giúp phát hiện:
+Beyond verifying push completion, it catches:
 
-- Build/push đã thành công nhưng image đẩy nhầm repository.
-- Tag hiện đã bị một pipeline khác cập nhật.
-- Registry có image index/multi-platform không giống kỳ vọng.
-- Credential có quyền push nhưng deployment cluster không có quyền pull.
+- Build/push succeeded yet targeted the wrong repository.
+- Another pipeline already moved that tag.
+- Registry holds an unexpected image index/multi-platform layout.
+- Push credentials work while the deployment cluster lacks pull credentials.
 
-**Bằng chứng release nên chứa digest, tag, registry, CI run ID và thời điểm** cùng kết quả verification.
+**Release evidence should capture digest, tag, registry, CI run ID, and timestamp** alongside verification results.
 
-## 22. `docker buildx imagetools inspect`: kiểm chứng registry artifact
+## 22. `docker buildx imagetools inspect`: Verifying Registry Artifacts
 
 ~~~bash
 docker buildx imagetools inspect REGISTRY_HOST/team/api:1.4.0
 
-# Raw index/manifest JSON từ registry:
+# Raw index/manifest JSON from registry:
 docker buildx imagetools inspect --raw REGISTRY_HOST/team/api:1.4.0
 
-# Khi đã có digest thực:
+# Once you have the actual digest:
 docker buildx imagetools inspect \
   REGISTRY_HOST/team/api@sha256:ACTUAL_DIGEST
 ~~~
 
-### Cách diễn giải JSON
+### Interpreting the JSON
 
-| Nếu root có | Đối tượng có thể là | Trường cần xem |
+| Root Contains | Object Likely Is | Fields to Inspect |
 | --- | --- | --- |
-| `manifests[]` | OCI image index hoặc Docker manifest list. | `mediaType`, `manifests[].digest`, `platform`, `annotations`. |
-| `config` và `layers[]` | OCI/Docker image manifest. | `config.digest`, `layers[].digest`, `annotations`. |
-| `annotations` ở root index | Metadata index-level. | Xác minh version/source/revision được publish ở cấp đó. |
-| `annotations` trong manifest | Metadata manifest-level. | Không nhầm với label của image config. |
+| `manifests[]` | OCI image index or Docker manifest list. | `mediaType`, `manifests[].digest`, `platform`, `annotations`. |
+| `config` and `layers[]` | OCI/Docker image manifest. | `config.digest`, `layers[].digest`, `annotations`. |
+| `annotations` on root index | Index-level metadata. | Verify version/source/revision published at that level. |
+| `annotations` inside manifest | Manifest-level metadata. | Do not confuse with image config labels. |
 
-Không dùng `docker manifest inspect` và `docker buildx imagetools inspect` thay thế bừa trong scripts: support platform/annotations/output fields phụ thuộc CLI version. Hãy chọn một CLI và có **JSON schema checks** cho pipeline.
+Do not swap `docker manifest inspect` and `docker buildx imagetools inspect` arbitrarily in scripts: platform/annotation/output support varies by CLI version. Pick one CLI and add **JSON schema checks** in the pipeline.
 
-## 23. Xuất image có metadata qua GitHub Actions
+## 23. Exporting Metadata-Rich Images via GitHub Actions
 
-Docker duy trì các GitHub Actions cho metadata, registry login, Buildx setup và image build/push:
+Docker maintains GitHub Actions for metadata, registry login, Buildx setup, and build/push:
 
-- **`docker/metadata-action`:** Sinh image tags, version và OCI labels/annotations từ GitHub event/Git metadata.
-- **`docker/setup-buildx-action`:** Khởi tạo Buildx builder trên runner.
-- **`docker/login-action`:** Xác thực với registry để push.
-- **`docker/build-push-action`:** Build và push, trả **digest** và metadata output khi thành công.
+- **`docker/metadata-action`:** Generates image tags, versions, and OCI labels/annotations from GitHub event/Git metadata.
+- **`docker/setup-buildx-action`:** Initializes the Buildx builder on the runner.
+- **`docker/login-action`:** Authenticates to the registry for pushing.
+- **`docker/build-push-action`:** Builds and pushes, returning **digest** and metadata outputs on success.
 
-**Không cần tự viết tất cả logic tách version/short SHA** nếu CI platform đã có action đáng tin phù hợp. Nhưng vẫn phải xác định nguồn tin cậy của event và permissions trước khi publish.
+**You do not need to hand-roll all version/short-SHA parsing logic** when the CI platform provides a trusted, well-suited action. Still verify event trustworthiness and permissions before publishing.
 
-### Ví dụ workflow GitHub Actions cho repository tin cậy
+### Sample GitHub Actions Workflow for a Trusted Repository
 
-Giả sử image chỉ là ứng dụng demo ở một repository do tổ chức quản lý. File sau **chỉ là mẫu để điều chỉnh**, không được tự động tạo hoặc chạy trong nhiệm vụ này:
+Assume the image is a demo app in an organization-managed repository. The file below **is solely a template to adapt**, not created or run automatically in this task:
 
 ~~~yaml
 name: publish-image
@@ -663,21 +663,21 @@ jobs:
           esac
 ~~~
 
-### Giới hạn của workflow mẫu
+### Limitations of the Sample Workflow
 
-1. Phải thay `example-org/ci007-demo` bằng GHCR repository thuộc quyền sở hữu và cấu hình package write permissions.
-2. Workflow trên **chỉ kích hoạt khi push vào main hoặc Git tag**, không cấu hình publish trực tiếp từ pull request không tin cậy.
-3. Docker Actions được ghi theo **major versions hiện được Docker Docs sử dụng khi soạn bài**; production nên pin theo **full commit SHA** của actions đã duyệt, tự kiểm tra update/security advisory.
-4. **Không khai báo `context`** trong mẫu: Build Push Action mặc định dùng **Git context theo workflow event**, nên không cần `actions/checkout`. Nếu có bước thay đổi/generated files trước build mà muốn bao gồm, phải checkout và khai báo `context: .` dưới dạng **path context**; nếu chỉ thêm `context: .` mà không checkout, builder có thể không tìm thấy các file project trên runner.
-5. `sbom: true` và `provenance: mode=min` là metadata/attestations bổ sung; verify storage/registry/permissions nếu policy yêu cầu.
-6. Job chưa có unit/integration tests, vulnerability/license gates, signing, release approval hay deploy; **không coi mẫu là pipeline production hoàn chỉnh**.
-7. Việc in digest trong log **chưa lưu một release record bền vững**. CI cần ghi digest tới artifact/deployment manifest, hệ thống release hoặc output được các jobs tiếp theo tin cậy.
+1. Replace `example-org/ci007-demo` with an owned GHCR repository and configure package write permissions.
+2. This workflow **triggers only on pushes to `main` or Git tags**, never publishing directly from untrusted pull requests.
+3. Docker Actions list **major versions documented by Docker Docs at authoring time**; production should pin **full commit SHAs** of reviewed actions and track updates/security advisories.
+4. **`context` is omitted** in the sample: Build Push Action defaults to a **workflow-event Git context**, needing no `actions/checkout`. If earlier steps generate/modify files to include, check out the repo and specify `context: .` as a **path context**; adding `context: .` without checkout leaves project files missing on the runner.
+5. `sbom: true` and `provenance: mode=min` add metadata/attestations; verify storage/registry/permissions per policy.
+6. The job lacks unit/integration tests, vulnerability/license gates, signing, release approvals, and deployment; **never treat it as a complete production pipeline**.
+7. Printing the digest in logs **does not persist a durable release record**. CI must write the digest to a release artifact/deployment manifest or trusted downstream output.
 
-Nguồn: [Docker Docs — Manage tags and labels with GitHub Actions](https://docs.docker.com/build/ci/github-actions/manage-tags-labels/).
+Source: [Docker Docs — Manage tags and labels with GitHub Actions](https://docs.docker.com/build/ci/github-actions/manage-tags-labels/).
 
-## 24. Metadata Action có thể tạo tag nào?
+## 24. Which Tags Can Metadata Action Generate?
 
-Trong workflow:
+In the workflow:
 
 ~~~yaml
 tags: |
@@ -686,29 +686,29 @@ tags: |
   type=sha,format=long
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Push branch `main` → tag `main`.
-- Push Git tag SemVer như `v1.4.0` → tag version `1.4.0`, sau khi action parse hợp lệ.
-- Mọi event phù hợp → tag dạng `sha-<full-sha>`.
+- Pushing branch `main` → tag `main`.
+- Pushing SemVer Git tag `v1.4.0` → version tag `1.4.0`, once parsed by the action.
+- Any matching event → tag shaped `sha-<full-sha>`.
 
-Các tags thực được tạo còn phụ thuộc event, filters, priority và flavor của `metadata-action`. **Không đoán version output từ tên branch** nếu pipeline đang chạy trên tag, PR hoặc detached HEAD.
+Actual generated tags depend on event, filters, priority, and `metadata-action` flavor settings. **Never guess version output from a branch name** when the pipeline runs on a tag, PR, or detached HEAD.
 
-### Version label tự động
+### Automatic Version Label
 
-Docker Metadata Action có thể sinh `org.opencontainers.image.version` cùng các metadata labels chuẩn. Với nhiều tags, action dùng thứ tự priority để xác định giá trị version đại diện; nó **không nhất thiết chọn “bản lớn nhất”** theo cách con người suy đoán.
+Docker Metadata Action can generate `org.opencontainers.image.version` alongside standard metadata labels. With multiple tags, the action uses priority order to pick the representative version value; it **does not necessarily pick the "highest number"** as humans might guess.
 
-Trên releases cần SemVer chính thức, hãy xác minh `steps.meta.outputs.version`, `tags` và `labels` trước khi push, rồi so với Git tag đã được tạo từ source tin cậy.
+For formal SemVer releases, verify `steps.meta.outputs.version`, `tags`, and `labels` before pushing, and cross-check against the Git tag created from trusted source.
 
-### Không tự gắn `latest` cho mọi event
+### Do Not Auto-Attach `latest` on Every Event
 
-Action có `flavor.latest` logic, có thể tự thêm `latest` cho một số semver/ref tags. Điều này có thể trái release policy nếu bạn chỉ muốn `latest` trỏ bản GA đã duyệt. Nếu không muốn alias này, khai báo `flavor: latest=false` theo action docs.
+The action's `flavor.latest` logic can automatically add `latest` for certain semver/ref tags. That can violate release policies wanting `latest` reserved solely for approved GA releases. Disable it with `flavor: latest=false` per action docs when unwanted.
 
-**Tag giúp chọn release, digest giúp cố định artifact.**
+**Tags help pick a release; digests lock the artifact.**
 
-## 25. Metadata Action và annotations: cần chọn đúng level
+## 25. Metadata Action and Annotations: Pick the Right Level
 
-Metadata Action có output `annotations` ngoài `labels`. Trong Build Push Action:
+Metadata Action outputs `annotations` in addition to `labels`. In Build Push Action:
 
 ~~~yaml
 - name: Derive OCI metadata
@@ -728,24 +728,24 @@ Metadata Action có output `annotations` ngoài `labels`. Trong Build Push Actio
     annotations: ${{ steps.meta.outputs.annotations }}
 ~~~
 
-Đây là **snippet**, không phải workflow độc lập. `DOCKER_METADATA_ANNOTATIONS_LEVELS` mặc định tập trung `manifest`; để hiển thị trên **index**, có thể chọn `manifest,index`. Build phải tạo index khi dùng index-level annotations; với registry/exporter không hỗ trợ, build hoặc push có thể lỗi.
+This is a **snippet**, not a standalone workflow. `DOCKER_METADATA_ANNOTATIONS_LEVELS` defaults to `manifest`; to populate the **index**, set `manifest,index`. The build must produce an index when index-level annotations are used; unsupported registries/exporters may fail the build or push.
 
-### Tại sao một số registry UI không hiện metadata?
+### Why Do Some Registry UIs Hide Metadata?
 
-- UI chỉ đọc annotations ở **image index**, còn CI chỉ gắn vào manifest.
-- UI chỉ hiển thị image config labels.
-- Registry/Buildx trả Docker manifest list thay vì OCI image index theo cấu hình.
-- Attestation tạo thêm descriptors nhưng UI không hiểu layout.
-- CI bỏ qua `annotations: ...` dù metadata action đã sinh output.
+- The UI reads **image index** annotations, whereas CI attached only manifest annotations.
+- The UI displays only image config labels.
+- The registry/Buildx emitted a Docker manifest list instead of an OCI image index per configuration.
+- Attestations added extra descriptors whose layout the UI does not parse.
+- CI forgot to pass `annotations: ...` even though metadata-action generated them.
 
-**Đừng tự sửa JSON manifest ở registry theo cách thủ công để “cho hiển thị”** mà không hiểu content addressing: thay đổi metadata sẽ làm digest của object đổi.
+**Never manually patch manifest JSON in a registry just to "make it show up"** without accounting for content addressing: editing metadata changes the object's digest.
 
-## 26. Nguồn Git revision: đừng gắn sai commit khi CI build
+## 26. Git Revision Source: Never Attach the Wrong Commit in CI
 
-Một CI event có thể có các SHA khác nhau:
+A CI event can involve several distinct SHAs:
 
 ~~~text
-Git commit được merge vào main
+Git commit merged into main
 Git tag object / annotated tag
 Pull request head SHA
 Pull request merge SHA
@@ -753,54 +753,54 @@ Submodule commits
 Build context Git ref
 ~~~
 
-`org.opencontainers.image.revision` cần phản ánh **source thực được BuildKit dùng**, không chỉ một env variable tình cờ có tên SHA.
+`org.opencontainers.image.revision` should reflect the **actual source used by BuildKit**, not just an arbitrary environment variable with SHA in its name.
 
-### Ba nguy cơ
+### Three Hazards
 
-1. Pipeline checkout commit A nhưng `GITHUB_SHA` trỏ commit B do build context hoặc rerun behavior.
-2. Một job checkout branch mới nhất sau khi pipeline kích hoạt, khác commit được duyệt.
-3. Build Push Action default Git context có thể lấy source ở event ref, **không bao gồm file bị chỉnh trước build trong job**.
+1. The pipeline checks out commit A while `GITHUB_SHA` points to commit B due to build context or rerun semantics.
+2. A job fetches the latest branch tip after pipeline trigger, differing from the approved commit.
+3. Build Push Action's default Git context fetches source from the event ref, **excluding files modified earlier in the job**.
 
-### Thực hành tốt
+### Good Practices
 
-- Dùng một nguồn bất biến cho source revision và build context.
-- Khi dùng Git context, ghi rõ Git ref/resolution của BuildKit/Actions.
-- Khi dùng path context, checkout đúng commit ID, không checkout branch floating để build release.
-- Với annotated Git tags, xác định commit target, đừng dùng tag-object hash như source commit nếu policy yêu cầu commit.
-- Lưu build input provenance hoặc source checksum để đối chiếu revision label.
+- Use a single immutable source for both revision metadata and build context.
+- When using a Git context, record BuildKit/Actions' exact Git ref resolution.
+- When using a path context, check out the exact commit ID—never a floating branch—for release builds.
+- For annotated Git tags, peel to the target commit rather than recording the tag-object hash as source commit if policy expects the commit.
+- Store build input provenance or source checksums to corroborate the revision label.
 
-**Không coi label `revision` do pipeline tự ghi là bằng chứng mật mã rằng binary đúng từ commit đó.** Xác minh provenance/signature bằng trust roots và policy riêng.
+**Never treat a pipeline-written `revision` label as cryptographic proof that binaries came from that commit.** Verify provenance/signatures via separate trust roots and policy.
 
-## 27. Build metadata so với provenance và SBOM
+## 27. Build Metadata vs. Provenance and SBOM
 
-| Thành phần | Câu hỏi chính | Độ tin cậy/giới hạn |
+| Component | Primary Question | Trustworthiness / Limits |
 | --- | --- | --- |
-| Tag/version | Release này được gọi là gì? | Human-friendly, có thể mutable. |
-| OCI labels/annotations | Artifact khai báo title/source/revision gì? | Self-declared metadata, chưa được xác minh. |
-| Digest | Object nội dung nào được tham chiếu? | Content integrity khi client verify, không chứng minh builder identity. |
-| Provenance attestation | Builder/source/materials/invocation tạo artifact ra sao? | Cần trust/signature verification và predicate đúng. |
-| SBOM attestation | Các thành phần/phụ thuộc nào được ghi nhận? | Coverage và accuracy còn phụ thuộc scanner/scope. |
-| Image signature | Ai/identity nào xác nhận artifact/attestation? | Phải verify issuer, identity, trust policy và digest. |
-| Deployment inventory | Artifact nào thực chạy ở môi trường nào? | Cần thu thập và đối chiếu runtime, không chỉ CI record. |
+| Tag/version | What is this release called? | Human-friendly, potentially mutable. |
+| OCI labels/annotations | What title/source/revision does the artifact declare? | Self-declared metadata, unverified. |
+| Digest | Which content object is referenced? | Content integrity when client verifies; does not prove builder identity. |
+| Provenance attestation | How did builder/source/materials/invocation create it? | Requires trust/signature verification and valid predicate. |
+| SBOM attestation | Which components/dependencies are recorded? | Coverage and accuracy depend on scanner/scope. |
+| Image signature | Which identity/key vouches for the artifact/attestation? | Must verify issuer, identity, trust policy, and digest. |
+| Deployment inventory | Which artifact actually runs in each environment? | Must collect and reconcile runtime state, not just CI records. |
 
-Ví dụ, một attacker có thể build một image có label `org.opencontainers.image.revision=<commit-trusted>`. Label đó trông hợp lệ nhưng **không chứng minh image được build từ commit trusted**.
+For instance, an attacker can build an image labeled `org.opencontainers.image.revision=<trusted-commit>`. The label looks valid yet **does not prove the image came from the trusted commit**.
 
-### Supply-chain assurance theo nhiều lớp
+### Multi-Layered Supply-Chain Assurance
 
-**Một release có thể được chấp nhận** khi:
+**A release is acceptable** when:
 
-1. Source commit/tag đã được review/phê duyệt.
-2. CI builder identity, input source và artifact digest có provenance được verify.
-3. Image được quét/đánh giá theo policy, SBOM được gắn đúng digest.
-4. Signature/identity verification pass theo trust rules.
-5. Deploy bằng digest đã được phê duyệt, không resolve lại mutable tag vào phút cuối.
-6. Runtime inventory và SLO checks xác nhận workloads đang chạy đúng release.
+1. Source commit/tag is reviewed and approved.
+2. CI builder identity, input sources, and artifact digest have verified provenance.
+3. Image passes policy scans/evaluations with an SBOM bound to the exact digest.
+4. Signature/identity verification passes trust rules.
+5. Deployment uses the approved digest without re-resolving mutable tags last minute.
+6. Runtime inventory and SLO checks confirm workloads run the right release.
 
-Không yêu cầu mọi lab chạy ký số thật; **không được khẳng định digest đơn lẻ đã cung cấp các bước xác minh khác**.
+Not every lab must execute live signing; **never claim a lone digest already provides all those other verification steps**.
 
-## 28. GitHub Actions permissions và bảo vệ publish job
+## 28. GitHub Actions Permissions and Protecting Publish Jobs
 
-Khi pipeline push GHCR:
+When pushing to GHCR:
 
 ~~~yaml
 permissions:
@@ -808,80 +808,80 @@ permissions:
   packages: write
 ~~~
 
-Đây là grant mẫu ở mức workflow/job cho quyền đọc repository và publish package. Hạn chế:
+This sample grant permits reading the repo and publishing packages at workflow/job level. Guardrails:
 
-- **Không cho untrusted PR chạy publish job với secrets có quyền write**.
-- Dùng `if`/branch/tag protection, environment approvals và tách PR validation khỏi release publish.
-- Đừng dùng `pull_request_target` để build code không tin cậy với token write nếu chưa có isolation.
-- Hạn chế quyền token, không lưu PAT dài hạn không cần thiết.
-- Tránh print/export `GITHUB_TOKEN` hoặc cloud credentials trong Docker labels, build args, annotations, metadata JSON.
-- GitHub Actions reusable actions nên được pin theo full commit SHA sau review, không chỉ major tag trong production.
+- **Never let untrusted PRs run publish jobs holding write secrets.**
+- Use `if`/branch/tag protections, environment approvals, and separate PR validation from release publishing.
+- Avoid `pull_request_target` building untrusted code with write tokens lacking isolation.
+- Minimize token scopes; avoid unnecessary long-lived PATs.
+- Never print/export `GITHUB_TOKEN` or cloud credentials into Docker labels, build args, annotations, or metadata JSON.
+- Pin reusable GitHub Actions to reviewed full commit SHAs rather than major tags in production.
 
-### CI có quyền push không có nghĩa image an toàn
+### CI Having Push Rights Does Not Mean the Image Is Safe
 
-Bạn cần xét cả:
+Consider:
 
-- Ai có quyền sửa workflow/Dockerfile?
-- Ai có quyền tag/rewrite image ở registry?
-- Ai có thể điều khiển runner/builder state và Docker socket?
-- Registry package visibility (private/public) và image metadata disclosure.
-- Build context có chứa secrets hoặc file từ nguồn không tin cậy không?
-- Digest/tag được lưu ở release record có thể bị sửa bởi cùng một attacker không?
+- Who can edit workflows and Dockerfiles?
+- Who can retag or overwrite images in the registry?
+- Who controls runner/builder state and Docker sockets?
+- Registry package visibility (private/public) and metadata exposure.
+- Whether the build context contains secrets or untrusted files.
+- Whether the same attacker can tamper with the digest/tag saved in the release record.
 
-**Security boundary quan trọng:** build untrusted code trên privileged runner có quyền Docker daemon/registry là rủi ro supply-chain, không chỉ lỗi đặt tag.
+**Critical security boundary:** building untrusted code on a privileged runner holding Docker daemon/registry access is a supply-chain hazard, not merely a tagging mistake.
 
-## 29. Tại sao digest của cùng source có thể khác sau rebuild?
+## 29. Why Can Rebuilding the Same Source Produce a Different Digest?
 
-Đừng kết luận “digest khác = code đã bị sửa” trước khi kiểm tra các nguồn biến thiên.
+Never assume "different digest = tampered code" before checking sources of variance:
 
-| Nguồn biến thiên | Ví dụ |
+| Source of Variance | Example |
 | --- | --- |
-| Base image tag thay đổi | `FROM alpine:3.21` resolve sang patch image mới. |
-| Package repository | `apk add`/`pip install` chọn artifact khác theo thời điểm/index. |
-| Build args/labels | `created=now`, `revision`, flags hoặc vendor metadata đổi. |
-| Dockerfile/context | File timestamp, generated files, ignored files, build environment. |
+| Base image tag changed | `FROM alpine:3.21` resolved to a newer patch image. |
+| Package repository | `apk add`/`pip install` picked a different version over time. |
+| Build args/labels | `created=now`, `revision`, flags, or vendor metadata changed. |
+| Dockerfile/context | File timestamps, generated files, ignored files, build environment. |
 | Platform | `linux/amd64` vs `linux/arm64`. |
-| Compression/media types | Manifest/layer serialization hoặc exporter settings khác. |
-| SBOM/provenance attestations | Index/descriptors thay đổi dù runtime filesystem tương đương. |
-| Registry copy/repackage | Một số thao tác có thể thay manifest bytes/recompression/media types. |
-| Build tools | Dockerfile frontend/BuildKit version, nondeterministic compiler/linker. |
+| Compression/media types | Manifest/layer serialization or exporter settings differed. |
+| SBOM/provenance attestations | Index/descriptors changed even with equivalent runtime filesystems. |
+| Registry copy/repackage | Some operations alter manifest bytes, recompress, or convert media types. |
+| Build tools | Dockerfile frontend/BuildKit version, nondeterministic compilers/linkers. |
 
-**Không giả định cùng Git SHA sẽ luôn cho cùng digest.** Cần reproducibility controls, pinned materials, deterministic build settings và đối chiếu provenance khi muốn bảo đảm bit-for-bit.
+**Never assume the same Git SHA always yields the same digest.** Guaranteeing bit-for-bit identity requires reproducibility controls, pinned materials, deterministic settings, and provenance comparison.
 
-### Phân loại khi điều tra
+### Classifying During Investigation
 
-- **Tag trỏ digest mới** → có publish/re-tag hoặc registry behavior thay đổi.
-- **Config digest thay** → labels/env/cmd/history/rootfs config có khác.
-- **Layer digest thay** → filesystem layers hoặc compression/serialization khác.
-- **Manifest digest thay nhưng layer/config refs giống** → manifest bytes, media type/annotations khác.
-- **Index digest thay nhưng child manifests giống** → thứ tự/descriptors/annotations/attestations có thể thay.
+- **Tag points to new digest** → new publish/retag or registry behavior changed.
+- **Config digest changed** → labels/env/cmd/history/rootfs config differed.
+- **Layer digest changed** → filesystem layers or compression/serialization differed.
+- **Manifest digest changed while layer/config refs match** → manifest bytes, media types, or annotations differed.
+- **Index digest changed while child manifests match** → descriptor order, annotations, or attestations changed.
 
-Không tự so sánh `docker image inspect .Id` với top-level registry digest để kết luận registry corruption.
+Never compare `docker image inspect .Id` against a top-level registry digest and declare registry corruption.
 
-## 30. Có thể tái sử dụng digest giữa registries không?
+## 30. Can a Digest Be Reused Across Registries?
 
-Giả sử image được push lên:
+Suppose an image is pushed to:
 
 ~~~text
 registry-a.example.org/team/api:1.4.0
 registry-b.example.org/team/api:1.4.0
 ~~~
 
-Nếu **top-level OCI object bytes giống nhau**, digest có thể giống nhau, dù tên registry/repo khác. Nhưng trong thực tế, công cụ copy/push/registry có thể:
+If **top-level OCI object bytes are identical**, the digest can match even across different registry/repo names. In practice, however, copy/push tools or registries may:
 
-- Tạo index/manifest mới.
-- Thay media type hoặc compression.
-- Thêm/bớt annotations/attestations.
-- Không copy toàn bộ multi-platform descriptors.
+- Construct a new index/manifest.
+- Alter media types or compression.
+- Add or drop annotations/attestations.
+- Copy only selected platforms instead of full multi-platform descriptors.
 
-Khi đó digest có thể **khác dù ứng dụng vẫn chạy như nhau**. Phải đọc lại digest **tại từng registry** và lưu đầy đủ reference của từng destination.
+Then digests can **differ even when the app runs identically**. Re-read the digest **at each registry** and store the complete reference per destination.
 
-### Không suy từ một push sang nhiều push
+### Never Extrapolate from One Push to Another
 
-Nếu CI dùng Docker build-push-action để push cùng lúc hai registry destinations, output digest phải được đối chiếu với những repositories thực được publish. Một record được phép ghi:
+If CI pushes simultaneously to two registry destinations via build-push-action, verify the output digest against each published repository. An internal inventory record may track:
 
 ~~~yaml
-# Minh họa release inventory nội bộ, không phải chuẩn OCI.
+# Illustrates internal release inventory, not an OCI standard.
 release: "1.4.0"
 source_revision: "FULL_GIT_COMMIT_ID"
 primary_registry_ref: "registry-a.example.org/team/api@sha256:ACTUAL_DIGEST_A"
@@ -889,11 +889,11 @@ mirror_registry_ref: "registry-b.example.org/team/api@sha256:ACTUAL_DIGEST_B"
 verification: pending
 ~~~
 
-**Không copy `ACTUAL_DIGEST_A` sang B** chỉ vì application version giống; phải xác minh artifact B độc lập.
+**Never copy `ACTUAL_DIGEST_A` onto B** solely because the application version matches; verify artifact B independently.
 
-## 31. Digest ở CI phải đi vào deployment manifest thế nào?
+## 31. How Should Digests Flow from CI into Deployment Manifests?
 
-Một pipeline an toàn nên truyền **reference by digest** sang bước deploy:
+A safe pipeline passes **digest references** to deployment:
 
 ~~~text
 CI publish:
@@ -904,10 +904,10 @@ Release artifact:
   image_ref=registry.example.org/team/api@sha256:<REGISTRY_TOP_LEVEL_DIGEST>
 
 Deploy:
-  dùng image_ref từ release artifact đã phê duyệt
+  use image_ref from the approved release artifact
 ~~~
 
-### Ví dụ Compose
+### Compose Example
 
 ~~~yaml
 services:
@@ -917,20 +917,20 @@ services:
       - "127.0.0.1:18007:8080"
 ~~~
 
-`ACTUAL_DIGEST` là placeholder. Cần thay bằng digest thật cùng ứng dụng đã được phê duyệt; port trong ví dụ chỉ bind loopback trên host cho lab/staging, ứng dụng phải nghe cổng 8080 nếu muốn chạy.
+`ACTUAL_DIGEST` is a placeholder. Substitute a real digest for an approved app; the host loopback port suits lab/staging testing if the app listens on 8080.
 
-### Ví dụ Docker CLI
+### Docker CLI Example
 
 ~~~bash
 docker pull REGISTRY_HOST/team/api@sha256:ACTUAL_DIGEST
 docker run --rm REGISTRY_HOST/team/api@sha256:ACTUAL_DIGEST
 ~~~
 
-Không chạy nguyên xi; image thực có thể là server lâu dài cần ports/env/secrets/resources. Với multi-platform image index, pull theo top-level digest vẫn chọn child manifest theo platform phù hợp. Muốn biết bytes thực trên node, thu thêm chosen manifest/platform identity.
+Do not run verbatim; real long-running services require ports, env, secrets, and resources. For multi-platform image indexes, pulling by top-level digest still picks the matching platform manifest. To audit actual bytes on a node, also capture the selected manifest/platform identity.
 
-## 32. GitOps và tag drift: rollout có thể đổi ngoài ý muốn
+## 32. GitOps and Tag Drift: Rollouts Can Change Unexpectedly
 
-Nếu manifest GitOps chứa:
+If a GitOps manifest specifies:
 
 ~~~yaml
 services:
@@ -938,42 +938,42 @@ services:
     image: "registry.example.org/team/api:stable"
 ~~~
 
-thì commit GitOps **không thay đổi** nhưng registry tag `stable` có thể bị push lại. Một rollout/re-pull/new node có thể lấy artifact mới mà người đọc repository không nhìn thấy sự thay đổi.
+then the GitOps commit **never changes** while the registry tag `stable` can be repushed. A rollout, re-pull, or new node can silently pull a different artifact unseen in Git history.
 
-### Hướng giảm drift
+### Ways to Curb Drift
 
-- Ghi image by digest vào deployment manifest được review.
-- Giữ tag version song song trong release record/UI cho người vận hành.
-- Nếu có admission/policy engine, xác minh image registry/repo, digest và signer identity.
-- Kiểm tra desired digest so với runtime-resolved digest trên từng environment.
-- Khi cần đổi release, commit một thay đổi digest có mục đích và review.
-- Với rollback, dùng **digest cũ còn tồn tại** chứ không dùng tag `previous` có thể mutable.
+- Pin images by digest in reviewed deployment manifests.
+- Keep human-friendly version tags alongside in release records/UIs.
+- Where an admission/policy engine exists, enforce image registry/repo, digest, and signer identity.
+- Compare desired digests against runtime-resolved digests per environment.
+- Roll out new releases via intentional, reviewed digest updates in Git.
+- Roll back to an **existing old digest**, never a mutable `previous` tag.
 
-**Git commit của manifest và image digest là hai identity khác nhau.** Cần lưu cả hai cho audit.
+**The manifest's Git commit and the image digest are distinct identities.** Audit both.
 
-## 33. CI chỉ được coi là publish thành công khi kiểm chứng gì?
+## 33. When Can CI Declare a Publish Successful?
 
-| Bước | Bằng chứng nên có |
+| Step | Expected Evidence |
 | --- | --- |
-| Source | Trusted ref/commit SHA và workflow run ID. |
-| Build/test | Tests chạy trên source/build context đúng phiên bản. |
-| Tag generation | Tags được sinh hợp lệ, không trùng/không overwrite trái policy. |
-| Metadata | OCI labels chứa version/revision/source đúng nguồn. |
-| Publish | Buildx/exporter exit success, registry repository đúng. |
-| Digest | Trả về hash hợp lệ và xác minh top-level artifact ở registry. |
-| Multi-platform | Đúng platforms/manifests/index; không thiếu architecture yêu cầu. |
-| Attestations | SBOM/provenance có thể truy xuất và verify khi policy yêu cầu. |
-| Identity/trust | Artifact/signature verification pass theo trust roots. |
-| Handoff | Release record chứa digest và environment deployment sử dụng đúng reference. |
+| Source | Trusted ref/commit SHA and workflow run ID. |
+| Build/test | Tests executed against the exact source/build context version. |
+| Tag generation | Tags validly constructed, no collisions or unauthorized overwrites. |
+| Metadata | OCI labels report accurate version/revision/source. |
+| Publish | Buildx/exporter exited cleanly; target registry repository matches. |
+| Digest | Valid hash returned and top-level artifact verified in registry. |
+| Multi-platform | Exact required platforms/manifests/index present; no missing architecture. |
+| Attestations | SBOM/provenance retrievable and verified when policy requires. |
+| Identity/trust | Artifact/signature verification passes trust roots. |
+| Handoff | Release record stores digest and environment deployment consumes that exact ref. |
 
-**Một log “Pushing layers ... done” không đủ:** job có thể thất bại sau đó khi push manifest/index hoặc attestation; phải kiểm exit code và registry state.
+**A log line saying "Pushing layers ... done" is insufficient:** the job can still fail pushing the manifest/index or attestations; verify exit codes and live registry state.
 
-## 34. Release record có cấu trúc
+## 34. Structured Release Records
 
-Một bản ghi nội bộ giúp nối Git, CI, artifact, runtime:
+An internal record linking Git, CI, artifact, and runtime:
 
 ~~~yaml
-# Ví dụ schema TÙY CHỈNH cho release inventory.
+# CUSTOM schema example for release inventory.
 service: ci007-demo
 release: "1.4.0"
 source:
@@ -999,15 +999,15 @@ deployment:
   desired_ref: "registry.example.org/team/ci007-demo@sha256:ACTUAL_INDEX_DIGEST"
 ~~~
 
-Các `ACTUAL_*` và `FULL_SOURCE_COMMIT_ID` là placeholders. Chỉ lưu bản ghi thật sau khi lấy từ CI/registry/manifest. Thời điểm trong ví dụ là minh họa, không phải timestamp của một artifact đã tồn tại.
+`ACTUAL_*` and `FULL_SOURCE_COMMIT_ID` are placeholders. Persist real records only from CI/registry/manifest outputs. Timestamps here are illustrative, not from a pre-existing artifact.
 
-### Vì sao record bổ sung cần thiết?
+### Why Are Supplementary Records Needed?
 
-OCI labels thường không chứa business owner, deployment environment hay CI approval. Một index có thể chứa nhiều platform manifests. **Release record nối thông tin quản trị với artifact digest**, không thay thế metadata trong image.
+OCI labels typically omit business owner, deployment environment, and CI approvals. An index contains multiple platform manifests. **Release records connect governance information to the artifact digest** rather than replacing image metadata.
 
-## 35. CI script Bash lấy metadata đầu vào thế nào?
+## 35. How a Bash CI Script Captures Input Metadata
 
-Trong Git repository clone/checkout **đúng commit**:
+Inside a Git repository checked out to the **exact commit**:
 
 ~~~bash
 set -eu
@@ -1020,15 +1020,15 @@ printf 'revision=%s\nversion=%s\ncreated=%s\n' \
   "$REVISION" "$APP_VERSION" "$BUILD_DATE"
 ~~~
 
-### Kiểm tra đầu vào
+### Input Checks
 
-- `git rev-parse HEAD` chỉ đúng khi working tree/checkout là source cần build.
-- Kiểm tra working tree/commit lockfile policy trước build, không build từ thư mục bị sửa không kiểm soát.
-- Nếu release tag được dùng, xác minh tag object và commit target là bản được approve.
-- Không lấy `APP_VERSION` từ user-controlled input rồi dùng nguyên làm tag/registry path.
-- Timestamp UTC có định dạng tương đương RFC 3339, nhưng nếu đang xây deterministic build thì cần chính sách timestamp riêng.
+- `git rev-parse HEAD` is trustworthy only when the working tree/checkout holds the exact build source.
+- Verify working tree/commit/lockfile policies before building; never build from an unverified dirty directory.
+- If triggered by a release tag, verify both the tag object and target commit are approved.
+- Never feed user-controlled `APP_VERSION` strings straight into tags/registry paths.
+- UTC timestamps follow RFC 3339 format; deterministic builds require a separate timestamp policy.
 
-### Lệnh build minh họa
+### Illustrative Build Command
 
 ~~~bash
 docker buildx build \
@@ -1042,26 +1042,26 @@ docker buildx build \
   --load .
 ~~~
 
-Đây là ví dụ local; không push registry. Dữ liệu thật phải được verify bằng `docker image inspect` sau build. Nếu Dockerfile cũng khai báo labels, build-time metadata có thể override theo Dockerfile/build CLI semantics; **đọc output cuối** để xác nhận.
+This is a local example with no registry push. Real metadata must be verified with `docker image inspect` afterward. If the Dockerfile also declares labels, build-time overrides follow Dockerfile/CLI semantics; **inspect the final output** to confirm.
 
-## 36. Vì sao dùng full SHA cho label nhưng short SHA cho tag?
+## 36. Why Use Full SHA in Labels Yet Short SHA in Tags?
 
-Một Git full commit ID giúp định danh revision chính xác hơn và tương thích tooling trace history. Short SHA tiện nhìn, nhưng không đủ làm khóa chính toàn đời dự án (rủi ro va chạm tăng khi số commits lớn).
+A full Git commit ID identifies revisions unambiguously and works reliably with history-tracing tools. Short SHAs are convenient to read, yet unsuitable as permanent primary keys across a project's life (collision risk grows with commit count).
 
-Quy ước mẫu:
+Sample convention:
 
 ~~~text
 OCI revision label:  full Git commit object ID
-Tag tiện đọc:        sha-<short-sha> hoặc sha-<full-sha>
-Image digest:        content digest thực của artifact
-Release version:     SemVer được phê duyệt
+Readable tag:        sha-<short-sha> or sha-<full-sha>
+Image digest:        actual content digest of the artifact
+Release version:     approved SemVer
 ~~~
 
-Không dùng tag `sha-...` để chứng minh image đã được build từ commit đó. Bất kỳ tác nhân có quyền push vào repo image có thể tạo tag và đặt OCI revision label giả. **Digest + verified provenance/signature** giúp nâng mức tin cậy khi policy yêu cầu.
+Never rely on a `sha-...` tag as proof an image came from that commit. Anyone with push access to that repo can create the tag and forge an OCI revision label. **Digest + verified provenance/signatures** raise assurance when policy requires it.
 
-## 37. Dockerfile metadata có thể làm thay đổi cache/digest ra sao?
+## 37. How Dockerfile Metadata Affects Cache and Digests
 
-Với Dockerfile:
+Consider:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -1073,20 +1073,20 @@ RUN echo "hello image" > /hello.txt
 CMD ["cat", "/hello.txt"]
 ~~~
 
-Chỉ đổi `VCS_REF` có thể khiến BuildKit metadata/config thay đổi, kéo theo digest mới; tùy Dockerfile frontend/cache key, vị trí ARG/LABEL cũng có thể ảnh hưởng cache keys của các bước tiếp theo.
+Changing only `VCS_REF` alters BuildKit metadata/config, producing a new digest; depending on Dockerfile frontend/cache keys, `ARG`/`LABEL` placement can also affect downstream step cache keys.
 
-### Thứ tự Dockerfile
+### Dockerfile Ordering
 
-- Đặt các bước tải/cài dependencies ổn định trước khi đưa các ARG thay đổi thường xuyên vào những stage/layers không cần thiết, nếu giữ được semantics.
-- Đừng “đẩy tất cả labels xuống cuối” theo phản xạ nếu output/metadata phải gắn đúng final stage; **LABEL nên được áp lên final image**.
-- Dùng multi-stage build để tách build toolchain khỏi runtime; kiểm soát metadata ở **final stage**.
-- Nếu chỉ có version/revision khác mà application bytes giống, vẫn có thể tạo **image config digest mới**, đó là đặc tính content addressing, không phải bug.
+- Place stable dependency installation steps before frequently changing `ARG`s in stages/layers that do not need them, preserving semantics.
+- Do not blindly "shove all labels to the end" if metadata must live on the final stage; **`LABEL` belongs on the final image**.
+- Use multi-stage builds to separate build toolchains from runtime; manage metadata on the **final stage**.
+- Even if only version/revision changed while application bytes stayed identical, a **new image config digest** is expected—that is content addressing working properly, not a bug.
 
-**Tối ưu cache không được đánh đổi việc ghi metadata giả hoặc làm mất traceability.**
+**Cache optimization must never trade away accurate metadata or traceability.**
 
-## 38. Vì sao nên lưu cả OCI labels và artifact digest?
+## 38. Why Retain Both OCI Labels and Artifact Digests?
 
-Một trường hợp phân biệt:
+Compare:
 
 ~~~text
 Image A:
@@ -1100,41 +1100,41 @@ Image B:
   digest=sha256:B
 ~~~
 
-Hai images đều **khai báo** cùng version và source revision nhưng có artifact bytes/manifest khác. Nguyên nhân có thể do base image, toolchain, timestamp, dependencies hoặc cố tình thay image.
+Both images **claim** the same version and source revision yet differ in artifact bytes/manifests—due to base image, toolchain, timestamp, dependencies, or unauthorized replacement.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 Image C:
   digest=sha256:C
-  version field bị thiếu
+  version field missing
 ~~~
 
-Có digest là biết **cái gì**, nhưng người vận hành khó biết **bản này dùng để làm gì**. Do đó:
+Having only the digest tells you **what** it is, yet operators struggle to see **what release it belongs to**. Therefore:
 
-1. **Tags** hỗ trợ release UX.
-2. **Labels/annotations** hỗ trợ tìm nguồn/version/owner.
-3. **Digests** khóa content identity.
-4. **Provenance/signatures** hỗ trợ xác thực nguồn build.
-5. **Deployment records** nối release với environment thực.
+1. **Tags** support release UX.
+2. **Labels/annotations** aid finding source/version/owner.
+3. **Digests** lock content identity.
+4. **Provenance/signatures** verify build origin.
+5. **Deployment records** connect releases to live environments.
 
-Không dùng bất kỳ một trường nào thay thế mọi tầng khác.
+Never substitute any single field for all other layers.
 
-## 39. Lab A — phạm vi và điều kiện an toàn
+## 39. Lab A — Scope and Safety Prerequisites
 
-Mục tiêu lab là **tạo image Alpine nhỏ** với hai bộ labels phiên bản/revision khác nhau, xem local image IDs, kiểm chứng labels và giải thích vì sao vẫn **chưa có registry manifest digest**.
+This lab builds a **small Alpine image** with two sets of version/revision labels, inspects local image IDs, verifies labels, and explains why **a registry manifest digest does not exist yet**.
 
-### Điều kiện
+### Prerequisites
 
-- Docker Engine/Buildx trên môi trường local/lab được phép, dùng **Linux container mode**.
-- Có thể pull `alpine:3.21` hoặc base image đã cache.
-- Có đủ disk cho một image nhỏ và build cache.
-- Image tags `ci007-demo:0.1.0` và `ci007-demo:0.1.1` chưa thuộc công việc khác; nếu đã tồn tại thì chọn prefix mới.
-- Không dùng Docker context production/remote Engine không được phép.
-- Không push registry, không tạo named volumes, không mount host folders nhạy cảm hoặc Docker socket.
-- Các ví dụ `docker buildx` dùng cú pháp Bash/Zsh/WSL; PowerShell có quy tắc nối dòng/quotes riêng.
+- Docker Engine/Buildx in an authorized local/lab environment running **Linux container mode**.
+- Permission to pull `alpine:3.21` or use a cached copy.
+- Enough disk space for a small image and build cache.
+- Image tags `ci007-demo:0.1.0` and `ci007-demo:0.1.1` are unused by other work; pick a new prefix if they already exist.
+- Never target production Docker contexts or unauthorized remote Engines.
+- No registry pushes, named volumes, sensitive host directory mounts, or Docker socket mounts.
+- `docker buildx` examples use Bash/Zsh/WSL syntax; PowerShell has different line-continuation/quoting rules.
 
-### Preflight chỉ đọc
+### Read-Only Preflight
 
 ~~~bash
 docker context show
@@ -1144,9 +1144,9 @@ docker buildx version
 docker image ls ci007-demo
 ~~~
 
-**Không xóa image trùng tên** nếu không chắc nó thuộc lab do bạn tạo; chọn prefix riêng trước khi tiếp tục.
+**Never delete existing same-named images** unless certain they belong to your lab; pick a unique prefix before continuing.
 
-### Tạo thư mục lab riêng
+### Create Dedicated Lab Directory
 
 ~~~text
 ci007-lab/
@@ -1154,11 +1154,11 @@ ci007-lab/
 └── .dockerignore
 ~~~
 
-Người học tự tạo các file ở thư mục lab của mình. Trong workflow tạo nội dung bài học hiện tại, không tạo những file này trực tiếp trong module nguồn.
+Learners create these files in their own lab directory. In the current lesson-authoring workflow, do not create them inside the module source tree.
 
-## 40. Lab B — Dockerfile metadata tĩnh và động
+## 40. Lab B — Dockerfile with Static and Dynamic Metadata
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -1181,7 +1181,7 @@ RUN printf 'application=ci007-demo\n' > /app/version.txt
 CMD ["cat", "/app/version.txt"]
 ~~~
 
-Tạo `.dockerignore`:
+Create `.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -1194,19 +1194,19 @@ build-metadata*.json
 output/
 ~~~
 
-**Lưu ý về defaults:** `VCS_REF=unknown` và timestamp giả chỉ để lab tự chứa; production **phải cung cấp revision thật**, còn timestamp theo policy build. Không giữ defaults giả làm metadata release thật.
+**Note on defaults:** `VCS_REF=unknown` and dummy timestamps exist solely so the lab is self-contained; production **must supply real revisions** and timestamps per build policy. Never ship dummy defaults as real release metadata.
 
-### Vì sao chỉ một Dockerfile nhỏ?
+### Why Such a Minimal Dockerfile?
 
-- `FROM alpine:3.21` có base image thật cần lấy từ registry khi chưa cache.
-- `RUN printf` tạo một file nhỏ và không tải dependencies ngoài.
-- `LABEL` chứa metadata bạn sẽ kiểm chứng.
-- `CMD` in nội dung không nhạy cảm và exit 0.
-- Không cần registry push để kiểm tra **image config labels**; nhưng lab local **không chứng minh digest registry**.
+- `FROM alpine:3.21` uses a real base image fetched from the registry when uncached.
+- `RUN printf` writes one tiny file without external downloads.
+- `LABEL` holds the metadata you will inspect.
+- `CMD` prints non-sensitive output and exits 0.
+- No registry push is required to inspect **image config labels**; however, local labs **cannot verify registry digests**.
 
-## 41. Lab C — build phiên bản A và inspect labels
+## 41. Lab C — Build Version A and Inspect Labels
 
-Trong thư mục `ci007-lab`:
+Inside `ci007-lab`:
 
 ~~~bash
 docker buildx build \
@@ -1219,7 +1219,7 @@ docker buildx build \
   --load .
 ~~~
 
-### Xem image
+### Inspect the Image
 
 ~~~bash
 docker image inspect --format '{{.Id}}' ci007-demo:0.1.0
@@ -1228,22 +1228,22 @@ docker image inspect --format '{{json .RepoDigests}}' ci007-demo:0.1.0
 docker run --rm ci007-demo:0.1.0
 ~~~
 
-**Kỳ vọng:**
+**Expected:**
 
-- Labels có `version=0.1.0`, `revision=lab-revision-A`, `created=2026-11-30T00:00:00Z`.
-- `docker run` in `application=ci007-demo`.
-- `.Id` trả local image ID/config digest.
-- `.RepoDigests` có thể trống vì image chưa được publish/pull theo registry reference.
+- Labels contain `version=0.1.0`, `revision=lab-revision-A`, `created=2026-11-30T00:00:00Z`.
+- `docker run` prints `application=ci007-demo`.
+- `.Id` prints the local image ID/config digest.
+- `.RepoDigests` is likely empty because the image was never pushed/pulled via a registry reference.
 
-**Không kết luận** "lấy `.Id` thêm `@sha256:` là có thể pull image đó trên registry". Đây là khác biệt chính của bài.
+**Never conclude** "take `.Id` and prepend `repo@` to pull it from a registry". That distinction is central to this lesson.
 
-### Đọc metadata Buildx
+### Read Buildx Metadata
 
 ~~~bash
 cat build-metadata-a.json
 ~~~
 
-Nếu có `jq`:
+If `jq` is installed:
 
 ~~~bash
 jq -r '."containerimage.config.digest" // "not-reported"' build-metadata-a.json
@@ -1251,11 +1251,11 @@ jq -r '."containerimage.digest" // "not-reported"' build-metadata-a.json
 jq -r '."containerimage.descriptor".mediaType // "not-reported"' build-metadata-a.json
 ~~~
 
-Field có thể khác tùy Buildx/exporter; đừng ép lab PASS chỉ vì một field tùy chọn không xuất hiện. Hãy ghi tool version, output thật và loại descriptor.
+Fields vary across Buildx/exporter versions; never force the lab to PASS if an optional field is absent. Record tool version, actual output, and descriptor type.
 
-## 42. Lab D — đổi revision, giữ cùng source và version
+## 42. Lab D — Change Revision While Keeping Source Identical
 
-Build phiên bản B nhưng **giữ nguyên Dockerfile và code RUN/CMD**, đổi version/revision metadata:
+Build version B keeping the **exact same Dockerfile and RUN/CMD**, changing only version/revision metadata:
 
 ~~~bash
 docker buildx build \
@@ -1268,7 +1268,7 @@ docker buildx build \
   --load .
 ~~~
 
-So sánh local IDs:
+Compare local IDs:
 
 ~~~bash
 docker image inspect --format '{{.Id}}' ci007-demo:0.1.0
@@ -1278,28 +1278,28 @@ docker image inspect --format '{{json .Config.Labels}}' ci007-demo:0.1.0
 docker image inspect --format '{{json .Config.Labels}}' ci007-demo:0.1.1
 ~~~
 
-### Điều gì nên xảy ra?
+### What Should Happen?
 
-Theo cấu trúc OCI, khi `LABEL` trong config thay đổi, **config digest phải đổi** (giả sử hai exports/labels thật sự khác). Có thể các layer filesystem mang nội dung y hệt, nhưng image config mới vẫn khiến image ID khác.
+By OCI structure, changing `LABEL` in the config **must change the config digest** (assuming both exports/labels actually differ). Filesystem layers can stay byte-identical, yet the updated image config yields a distinct image ID.
 
-**Không giả định hai file build-metadata ghi cùng manifest digest.** Build result metadata mô tả artifacts tạo từ các metadata khác nhau.
+**Do not assume both build-metadata files report the same manifest digest.** Build metadata describes artifacts carrying different metadata.
 
-### Bảng kiểm chứng của người học
+### Learner Verification Table
 
-| Thuộc tính | Build A | Build B |
+| Property | Build A | Build B |
 | --- | --- | --- |
 | Tag | `0.1.0` | `0.1.1` |
-| Label version | Theo inspect | Theo inspect |
-| Label revision | `lab-revision-A` | `lab-revision-B` |
-| Local image ID/config digest | Tự ghi | Tự ghi |
-| File content từ `docker run` | Tự ghi | Tự ghi |
-| Registry manifest digest? | **Chưa có push** | **Chưa có push** |
+| Version label | From inspect | From inspect |
+| Revision label | `lab-revision-A` | `lab-revision-B` |
+| Local image ID/config digest | Record observed | Record observed |
+| File content from `docker run` | Record observed | Record observed |
+| Registry manifest digest? | **Not pushed yet** | **Not pushed yet** |
 
-**Rút ra:** Metadata là một phần nội dung image. “Source code giống nhau” và “image digest giống nhau” không phải một mệnh đề.
+**Takeaway:** Metadata is part of the image content. "Same source code" and "same image digest" are not equivalent statements.
 
-## 43. Lab E — kiểm chứng metadata với PowerShell
+## 43. Lab E — Inspecting Metadata with PowerShell
 
-Nếu bạn chạy Docker Desktop từ Windows PowerShell, có thể dùng một dòng thay vì Bash `\`:
+If running Docker Desktop from Windows PowerShell, use a single line instead of Bash `\`:
 
 ~~~powershell
 docker buildx build --platform linux/amd64 --build-arg APP_VERSION=0.1.0 --build-arg VCS_REF=lab-revision-A --build-arg BUILD_DATE=2026-11-30T00:00:00Z --tag ci007-demo:0.1.0 --metadata-file build-metadata-a.json --load .
@@ -1307,7 +1307,7 @@ docker image inspect --format '{{.Id}}' ci007-demo:0.1.0
 docker image inspect --format '{{json .Config.Labels}}' ci007-demo:0.1.0
 ~~~
 
-PowerShell đọc JSON metadata:
+Reading JSON metadata in PowerShell:
 
 ~~~powershell
 $meta = Get-Content -LiteralPath .\build-metadata-a.json -Raw | ConvertFrom-Json
@@ -1316,60 +1316,60 @@ $meta.'containerimage.digest'
 $meta.'containerimage.descriptor'.mediaType
 ~~~
 
-Để đọc OCI labels riêng từ Docker CLI:
+Reading specific OCI labels via Docker CLI:
 
 ~~~powershell
 docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' ci007-demo:0.1.0
 docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ci007-demo:0.1.0
 ~~~
 
-**Không dùng PowerShell `Get-FileHash Dockerfile` thay cho image digest.** File hash của Dockerfile định danh input file, không định danh OCI manifest/config của image đã build.
+**Never use PowerShell `Get-FileHash Dockerfile` as an image digest.** Hashing the Dockerfile identifies one input file, not the built OCI manifest/config.
 
-## 44. Lab F — làm rõ image ID và registry digest bằng một kiểm tra đọc-only
+## 44. Lab F — Clarify Image ID vs. Registry Digest via Read-Only Inspection
 
-Khi chưa publish image lab, bạn vẫn có thể kiểm tra một **public image đã có sẵn trên registry** mà tổ chức cho phép truy cập, ví dụ:
+Even before publishing your lab image, you can inspect a **public registry image** your organization permits accessing, e.g.:
 
 ~~~bash
 docker buildx imagetools inspect alpine:3.21
 docker buildx imagetools inspect --raw alpine:3.21
 ~~~
 
-Đọc:
+Inspect:
 
-- `mediaType`: index/manifest list hay single-platform manifest.
-- `manifests[].platform` nếu là index.
-- `manifests[].digest` của từng platform.
-- `annotations` nếu có.
+- `mediaType`: index/manifest list or single-platform manifest.
+- `manifests[].platform` if it is an index.
+- `manifests[].digest` per platform.
+- `annotations` if present.
 
-Sau đó, với image `alpine:3.21` đã pull về local:
+Then, on a locally pulled `alpine:3.21`:
 
 ~~~bash
 docker image inspect --format '{{.Id}}' alpine:3.21
 docker image inspect --format '{{json .RepoDigests}}' alpine:3.21
 ~~~
 
-**Đừng dự đoán rằng hai digest phải bằng nhau.** `.Id` là config digest của local platform-specific image, còn registry reference thường là manifest/index digest. Nếu local image chưa tồn tại, `docker image inspect` có thể báo not found và cần pull theo policy.
+**Do not expect the two digests to match.** `.Id` is the local platform-specific image's config digest, whereas the registry reference is usually a manifest/index digest. If not pulled locally yet, `docker image inspect` returns not found and requires pulling per policy.
 
-### Cảnh báo về tính thời điểm
+### Temporal Warning
 
-Image tag `alpine:3.21` có thể đổi theo patch/security updates. Khi so sánh kết quả của hai ngày, ghi timestamp và digest thực; không dùng tag làm chứng cứ bản nào bạn đã pull.
+Image tag `alpine:3.21` can change across patch/security updates. When comparing outputs across days, record timestamps and actual digests rather than relying on the tag as proof of which build you pulled.
 
-## 45. Lab G — publish có điều kiện vào registry thử nghiệm
+## 45. Lab G — Conditional Publish to a Test Registry
 
-Phần này **tùy chọn**, chỉ thực hiện khi người học có registry/repository thử nghiệm được cấp quyền push, không dùng registry thật của tổ chức nếu chưa được ủy quyền.
+This section is **optional**: perform only if you have a test registry/repository with push permission; never push to organizational production registries without authorization.
 
-### Trước khi publish
+### Before Publishing
 
-1. Xác nhận account/registry namespace/permission.
-2. Đảm bảo Docker context là builder lab được phép.
-3. Không chứa secrets/tokens trong Dockerfile, ARG, labels hoặc build metadata.
-4. Lên tên repository/tag thử nghiệm không đụng release production.
-5. Có kế hoạch registry retention/cleanup theo policy.
+1. Confirm account, registry namespace, and permissions.
+2. Confirm the Docker context uses an authorized lab builder.
+3. Confirm no secrets/tokens exist in Dockerfile, ARG, labels, or build metadata.
+4. Pick a test repository/tag name that cannot collide with production releases.
+5. Plan registry retention/cleanup per policy.
 
-### Build và push
+### Build and Push
 
 ~~~bash
-# Thay REGISTRY_HOST và tên repository bằng đích thuộc quyền kiểm soát.
+# Replace REGISTRY_HOST and repository with a destination you own.
 docker buildx build \
   --platform linux/amd64 \
   --build-arg APP_VERSION=0.1.0 \
@@ -1381,9 +1381,9 @@ docker buildx build \
   --push .
 ~~~
 
-**Không chạy nguyên xi:** `REGISTRY_HOST` là placeholder. Với `manifest:` annotations, output cần cho phép manifest-level OCI metadata; nếu exporter/registry không hỗ trợ, phải kiểm tra error, không tự bỏ annotation mà tuyên bố requirement đã đạt.
+**Do not run verbatim:** `REGISTRY_HOST` is a placeholder. `manifest:` annotations require an output supporting manifest-level OCI metadata; if the exporter/registry rejects them, investigate the error rather than dropping the annotation and claiming compliance.
 
-### Verify artifact
+### Verify Artifact
 
 ~~~bash
 docker buildx imagetools inspect REGISTRY_HOST/lab/ci007-demo:0.1.0
@@ -1393,21 +1393,21 @@ jq -r '."containerimage.digest"' publish-metadata.json
 jq -r '."containerimage.descriptor".mediaType' publish-metadata.json
 ~~~
 
-**Điều cần ghi:** Actual repository, published tag, top-level digest, media type, platform, labels/annotations observed và CI/local build ID. Nếu registry không truy xuất được artifact, **publish chưa được xác minh**.
+**Record:** Actual repository, published tag, top-level digest, media type, platform, observed labels/annotations, and CI/local build ID. If the registry cannot retrieve the artifact, **publishing is unverified**.
 
-### Nếu cần chạy đúng artifact vừa push
+### Running the Exact Pushed Artifact
 
 ~~~bash
-# Chỉ thay ACTUAL_DIGEST bằng giá trị đã xác minh, không dùng image ID.
+# Replace ACTUAL_DIGEST with the verified registry digest, never the image ID.
 docker pull REGISTRY_HOST/lab/ci007-demo@sha256:ACTUAL_DIGEST
 docker run --rm REGISTRY_HOST/lab/ci007-demo@sha256:ACTUAL_DIGEST
 ~~~
 
-Mẫu này chỉ dành cho image demo one-shot. Với production server, cần cấu hình ports, resources, secrets và kiểm soát networking đầy đủ.
+This suits a one-shot demo image only. Production servers require full port, resource, secret, and network controls.
 
-## 46. Lab H — cleanup local an toàn
+## 46. Lab H — Safe Local Cleanup
 
-Đọc lại trước khi xóa:
+Inspect before deleting:
 
 ~~~bash
 docker image ls ci007-demo
@@ -1415,23 +1415,23 @@ docker image inspect --format '{{json .RepoTags}}' ci007-demo:0.1.0
 docker image inspect --format '{{json .RepoTags}}' ci007-demo:0.1.1
 ~~~
 
-Nếu **chính bạn tạo** các tags `ci007-demo:0.1.0` và `ci007-demo:0.1.1` cho lab, có thể xóa theo tên rõ ràng:
+If **you created** `ci007-demo:0.1.0` and `ci007-demo:0.1.1` for the lab, remove them explicitly:
 
 ~~~bash
 docker image rm ci007-demo:0.1.0 ci007-demo:0.1.1
 ~~~
 
-**Không dùng** `docker image prune -a` hoặc `docker system prune --volumes`. Nếu image đang được container khác sử dụng, lệnh xóa có thể thất bại; không cưỡng bức xóa.
+**Never run** `docker image prune -a` or `docker system prune --volumes`. If another container uses an image, deletion fails; do not force-remove it.
 
-Những file `build-metadata-a.json`, `build-metadata-b.json` và Dockerfile nằm trong **thư mục lab do người học tạo**. Chỉ tự xóa khi xác minh đây là thư mục lab riêng, không chứa dữ liệu khác và không cần lưu lại bằng chứng.
+`build-metadata-a.json`, `build-metadata-b.json`, and `Dockerfile` reside inside the **learner-created lab directory**. Remove them only after verifying the directory is your isolated lab folder with no unrelated data and no remaining need for evidence.
 
-Nếu đã publish lên registry thử nghiệm, **không giả định xóa local tags cũng xóa image trên registry**. Dọn tags/artifacts remote qua registry policy sau khi chắc chắn không có deployment/reference nào còn cần; giữ evidence digest trong report nếu cần.
+If you published to a test registry, **do not assume deleting local tags removes the image from the registry**. Clean remote tags/artifacts per registry policy once certain no deployment/reference relies on them; keep the digest in reports if needed.
 
-## 47. Case study: tag `stable` bị ghi đè giữa kiểm thử và triển khai
+## 47. Case Study: `stable` Tag Overwritten Between Testing and Deployment
 
-### Bối cảnh
+### Context
 
-Pipeline A build/push image digest X vào tag `stable`, test pass. Trước khi production deploy, pipeline B push image digest Y vào **cùng tag**.
+Pipeline A builds/pushes image digest X under tag `stable`, and tests pass. Before production deploys, pipeline B pushes image digest Y to the **same tag**.
 
 Production:
 
@@ -1440,69 +1440,69 @@ Expected tested artifact: repository@sha256:X
 Actual resolution of stable: repository@sha256:Y
 ~~~
 
-`X` và `Y` ở đây chỉ là ký hiệu, không phải digest hợp lệ.
+`X` and `Y` are symbolic labels here, not valid digests.
 
-### Sai lầm
+### Mistake
 
-CI ghi “tested stable” nhưng deploy manifest vẫn chỉ ghi `repository:stable`. Bước deploy **resolve tag lại** và có thể lấy Y chưa được pipeline A phê duyệt.
+CI recorded "tested stable", yet the deploy manifest wrote `repository:stable`. Deployment **re-resolved the tag** and pulled Y, which pipeline A never approved.
 
-### Cách khắc phục
+### Fix
 
-1. Build/test/push rồi ghi **digest thực của X** vào release artifact.
-2. Deploy bằng `repository@digest-X`, không resolve `stable` một lần nữa.
-3. Dùng registry immutable tag policy cho releases bất biến khi có.
-4. Giữ tags dễ đọc cho người vận hành nhưng dùng digest làm khóa chính.
-5. Audit events khi tag bị đổi, xét CI concurrency/release approvals.
+1. Build/test/push and record **X's real digest** in the release artifact.
+2. Deploy `repository@digest-X` without re-resolving `stable`.
+3. Enable registry immutable tag policies for immutable releases where supported.
+4. Keep human-readable tags for operators while using digests as primary keys.
+5. Audit tag mutation events and enforce CI concurrency/release approvals.
 
-**Bài học:** Kiểm thử theo tag không gắn với digest không chống được race giữa các pipelines.
+**Lesson:** Testing by tag without digest pinning fails to prevent cross-pipeline races.
 
-## 48. Case study: hai image cùng Git SHA nhưng digest khác
+## 48. Case Study: Two Images from the Same Git SHA Have Different Digests
 
-Nhóm build lại release `1.4.0` từ cùng Git commit một tuần sau. Image labels có cùng `version` và `revision`, nhưng digest mới không giống bản trước.
+A team rebuilds release `1.4.0` from the same Git commit a week later. Image labels match on `version` and `revision`, yet the new digest differs from before.
 
-### Hướng điều tra
+### Investigation Direction
 
-- So base image digests, dependency versions và package indexes.
-- So Dockerfile frontend/BuildKit version/exporter/compression.
-- So `created`/image config labels, `Entrypoint`/`Cmd`/`Env`.
-- So OCI manifest/config/layer descriptors thay vì chỉ strings tags.
-- Kiểm tra có index-level attestations/annotations mới không.
-- So signed provenance/build record nếu có.
+- Compare base image digests, dependency versions, and package indexes.
+- Compare Dockerfile frontend/BuildKit versions, exporters, and compression.
+- Compare `created`, image config labels, `Entrypoint`/`Cmd`/`Env`.
+- Compare OCI manifest/config/layer descriptors rather than tag strings alone.
+- Check for new index-level attestations/annotations.
+- Compare signed provenance/build records if present.
 
-**Không lập tức kết luận attacker đã sửa artifact** chỉ vì digest khác. Nhưng cũng **không bỏ qua khác biệt**: một build không tái lập có thể do cập nhật dependency hoặc một thay đổi trái phép. Cần evidence.
+**Do not jump to "an attacker tampered with the artifact"** merely because digests differ. Equally, **do not ignore the difference**: non-reproducibility can stem from dependency updates or unauthorized tampering—gather evidence.
 
-### Hướng phòng ngừa
+### Prevention
 
-Pin base dependencies, build tools, kiểm soát timestamps, dependency resolution và test bit-for-bit reproducibility khi có yêu cầu.
+Pin base dependencies and build tools, control timestamps and dependency resolution, and verify bit-for-bit reproducibility where required.
 
-## 49. Case study: CI ghi image ID vào deploy manifest
+## 49. Case Study: CI Writes Image ID into the Deploy Manifest
 
-CI chạy:
+CI runs:
 
 ~~~bash
 docker build -t api:1.4.0 .
 docker image inspect --format '{{.Id}}' api:1.4.0
 ~~~
 
-Nó lấy local image ID `sha256:CONFIG_DIGEST` rồi viết:
+It grabs local image ID `sha256:CONFIG_DIGEST` and writes:
 
 ~~~text
 registry.example.org/team/api@sha256:CONFIG_DIGEST
 ~~~
 
-Deployment pull thất bại hoặc không trỏ tới object đúng, vì registry thường yêu cầu **manifest/index digest** của artifact được publish, không phải config digest.
+Deployment pull fails or targets the wrong object because registries normally require the published **manifest/index digest**, not the config digest.
 
-### Cách sửa
+### Fix
 
-1. Buildx push trực tiếp, lấy `containerimage.digest` và media type.
-2. Verify registry bằng `docker buildx imagetools inspect`.
-3. Lưu `repository@sha256:ACTUAL_TOP_LEVEL_DIGEST`.
-4. Ghi thêm platform child manifest digests khi cần đối chiếu node.
-5. Không dùng `docker image inspect .Id` để điền registry digest.
+1. Push directly with Buildx, capturing `containerimage.digest` and media type.
+2. Verify in the registry via `docker buildx imagetools inspect`.
+3. Store `repository@sha256:ACTUAL_TOP_LEVEL_DIGEST`.
+4. Record child platform manifest digests when node-level reconciliation is needed.
+5. Never populate registry digests from `docker image inspect .Id`.
 
-**Bài học:** Cùng tiền tố `sha256:` chưa đủ để hai định danh có cùng semantics.
+**Lesson:** Sharing the `sha256:` prefix does not give two identifiers the same semantics.
 
-## 50. Case study: metadata có trong labels nhưng registry UI không hiển thị
+## 50. Case Study: Metadata Exists in Labels Yet Registry UI Displays Nothing
 
 Buildx command:
 
@@ -1513,22 +1513,22 @@ docker buildx build \
   --push .
 ~~~
 
-Docker image config có label, nhưng registry UI lại chỉ xem **OCI index annotations**. UI không hiển thị version metadata ở đúng chỗ.
+The Docker image config holds the label, yet the registry UI reads **OCI index annotations**, showing no version metadata in the expected panel.
 
-### Khắc phục
+### Fix
 
-- Xác định registry UI đọc image **labels** hay **index/manifest annotations**.
-- Inspect config labels bằng Docker image inspect sau pull tương ứng.
-- Inspect registry raw manifest/index, xem `annotations` trên root/descriptor.
-- Nếu cần index annotations, cấu hình Buildx `--annotation index:...` và xác minh output thực sự tạo index.
-- Nếu dùng Metadata Action, thiết lập `DOCKER_METADATA_ANNOTATIONS_LEVELS` đúng theo consumer.
-- Không thêm metadata bằng cách sửa index trực tiếp rồi kỳ vọng digest không đổi.
+- Check whether the registry UI reads image **labels** or **index/manifest annotations**.
+- Inspect config labels via `docker image inspect` after pulling.
+- Inspect raw registry manifest/index for root/descriptor `annotations`.
+- If index annotations are needed, configure Buildx `--annotation index:...` and ensure output actually produces an index.
+- If using Metadata Action, configure `DOCKER_METADATA_ANNOTATIONS_LEVELS` per consumer.
+- Never edit an index directly expecting its digest to remain unchanged.
 
-**Bài học:** Metadata đặt đúng **cấp OCI object** quan trọng không kém key/value đúng.
+**Lesson:** Placing metadata on the right **OCI object level** matters as much as getting key/value right.
 
-## 51. Case study: multi-platform index khác child manifest
+## 51. Case Study: Multi-Platform Index Differs from Child Manifest
 
-Một image `api:2.0` được publish cho `linux/amd64` và `linux/arm64`. CI lưu **index digest**, nhưng đội kiểm tra trên node AMD64 ghi một **manifest digest** khác và cho rằng artifact bị tráo.
+An image `api:2.0` is published for `linux/amd64` and `linux/arm64`. CI records the **index digest**, while an engineer inspecting an AMD64 node notes a different **manifest digest** and suspects tampering.
 
 ~~~text
 Index digest:                 sha256:<INDEX>
@@ -1536,257 +1536,257 @@ Index digest:                 sha256:<INDEX>
   linux/arm64 manifest:       sha256:<ARM64>
 ~~~
 
-Đây là ba **đối tượng khác nhau**, nên không yêu cầu chuỗi digest giống nhau. Docker/OCI runtime có thể chọn manifest phù hợp với platform.
+These are three **distinct objects**, so their digest strings should not match. Docker/OCI runtimes select the matching platform manifest.
 
-### Khôi phục traceability
+### Restoring Traceability
 
-1. Xác minh index digest theo top-level registry reference.
-2. Kiểm tra `manifests[].platform` và `manifests[].digest`.
-3. Thu thập platform node, manifest được chọn và image config ID ở runtime.
-4. Ghi lại trong deployment inventory: `index_digest`, `platform`, `platform_manifest_digest`.
-5. Nếu child manifest không có trong index đã duyệt, đó mới là tín hiệu nghiêm trọng cần điều tra.
+1. Verify the index digest at the top-level registry reference.
+2. Check `manifests[].platform` and `manifests[].digest`.
+3. Collect node platform, selected manifest, and runtime image config ID.
+4. Record in deployment inventory: `index_digest`, `platform`, `platform_manifest_digest`.
+5. Only if the child manifest is absent from the approved index is there a serious mismatch to investigate.
 
-**Bài học:** So sánh digest chỉ có ý nghĩa khi đang so **cùng loại object** và cùng registry/artifact context.
+**Lesson:** Comparing digests is meaningful only when comparing **the same object type** within the same registry/artifact context.
 
-## 52. Bảng troubleshooting metadata và image digests
+## 52. Troubleshooting Table for Metadata and Image Digests
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra/khắc phục |
+| Symptom | Possible Cause | Check / Fix |
 | --- | --- | --- |
-| CI có image tag nhưng `RepoDigests=[]` | Image mới build local, chưa push hoặc chưa có registry digest mapping. | Buildx push, verify registry, không lấy `.Id` làm digest. |
-| `docker image inspect .Id` khác `imagetools inspect` | Config digest khác manifest/index digest. | So đúng OCI object type. |
-| Publish metadata `containerimage.digest` thiếu | Buildx/exporter/version/operation không báo field. | Kiểm exit code, JSON fields và registry inspect; không bịa. |
-| `buildx --metadata-file` thất bại | Directory chưa tồn tại hoặc không ghi được. | Tạo output directory được cấp phép trước build. |
-| Build action trả digest nhưng registry không tìm thấy | Push nhầm repo/registry, permission hoặc artifact bị xóa. | Kiểm reference đầy đủ và registry auth/repository. |
-| Deploy theo tag chạy image khác bản đã test | Tag bị ghi đè/race hoặc resolution đổi. | Pin digest thử nghiệm vào deployment manifest. |
-| `version` OCI label rỗng | Build args/metadata action chưa truyền giá trị. | Inspect final labels, fail build/release gate. |
-| `revision` label không khớp source | Wrong checkout/ref/build context; PR merge SHA khác head. | Xác minh commit build thật và provenance. |
-| Registry UI thiếu version dù image labels có | UI đọc OCI index annotations. | Inspect both labels and annotations, chọn scopes đúng. |
-| `--annotation index:... --load` lỗi | Exporter/local image store không tạo hoặc giữ index. | Push vào OCI registry nếu được phép và verify. |
-| Annotations chỉ có ở child manifests | Default annotation scope là manifest. | Dùng `index:` hoặc `index,manifest:` khi output hỗ trợ. |
-| Một digest khác sau khi gắn labels | Image config đổi → config/manifest hash đổi. | Xem labels và OCI descriptors, không coi là bug. |
-| Cùng commit rebuild cho digest khác | Base, deps, timestamps, toolchain, compression. | So build inputs, config/layers/index và provenance. |
-| AMD64/ARM64 có digest khác | Platform manifests là những đối tượng riêng. | So với đúng child descriptor của index. |
-| Image index digest đổi, child manifests không đổi | Annotations/index descriptors/attestations khác. | Inspect raw index và media types. |
-| CI copy image sang registry B cho digest khác A | Exporter/media type/OCI object thay đổi. | Verify từng registry, không copy hash theo cảm tính. |
-| Deploy by digest trên ARM64 fail | Digest trỏ AMD64-only manifest hoặc index thiếu ARM64. | Xem platform matrix, dùng index có variant cần thiết. |
-| GitOps manifest giữ tag `stable` và rollout lạ | Tag mutable, new node/re-pull. | Ghi `repository@digest` trong manifest. |
-| Lệnh pull bằng `repo@sha256:<Id>` thất bại | Dùng config digest như manifest digest. | Lấy top-level registry digest thật. |
-| GitHub Actions build không thấy Dockerfile | `context: .` là path context nhưng job chưa checkout. | Bỏ `context` để dùng Git context mặc định, hoặc checkout trước. |
-| GitHub Actions build không thấy file vừa generate | Default Git context không chứa sửa đổi từ step trước. | Checkout + path context đúng, hoặc build inputs cố định. |
-| Tag `latest` bị tạo không mong muốn | Metadata Action flavor latest auto. | Đặt `flavor.latest=false` theo release policy. |
-| Tag trùng, pipeline A/B overwrite nhau | Concurrent publish/không khóa release tag. | CI concurrency/release approvals/immutable tags. |
-| Metadata contains credential URL | Source URL hoặc labels lấy từ untrusted secret env. | Thu hồi token, xử lý incident, kiểm policy/redaction. |
-| Có digest nhưng không biết source | Thiếu labels/provenance/release records. | Nối source revision, CI run, attestation và digest. |
-| Digest đúng nhưng image độc hại | Digest không chứng minh signer/builder identity. | Signature/provenance verification và review/security policy. |
+| CI has image tag yet `RepoDigests=[]` | Newly built locally, never pushed or mapped to a registry digest. | Buildx push, verify registry; never treat `.Id` as digest. |
+| `docker image inspect .Id` differs from `imagetools inspect` | Config digest differs from manifest/index digest. | Compare matching OCI object types. |
+| Published metadata `containerimage.digest` missing | Buildx/exporter/version/op did not emit field. | Check exit code, JSON fields, and registry inspect; never invent a value. |
+| `buildx --metadata-file` fails | Parent directory missing or unwritable. | Create authorized output directory before build. |
+| Build action outputs digest yet registry cannot find it | Pushed to wrong repo/registry, permissions, or artifact deleted. | Check full reference, registry auth, and repository. |
+| Deploy by tag runs different image than tested | Tag overwritten/race or resolution drifted. | Pin tested digest in deployment manifest. |
+| OCI `version` label empty | Build args/metadata action failed to pass value. | Inspect final labels; fail build/release gate. |
+| `revision` label mismatches source | Wrong checkout/ref/build context; PR merge SHA vs. head. | Verify exact built commit and provenance. |
+| Registry UI misses version despite image labels | UI reads OCI index annotations. | Inspect both labels and annotations; set right scopes. |
+| `--annotation index:... --load` fails | Exporter/local image store cannot build or retain indexes. | Push to an OCI registry when authorized and verify. |
+| Annotations present only on child manifests | Default annotation scope is manifest. | Use `index:` or `index,manifest:` where output supports it. |
+| Digest changed after adding labels | Image config changed → config/manifest hash changed. | Inspect labels and OCI descriptors; expected behavior. |
+| Rebuild from same commit yields different digest | Base, deps, timestamps, toolchain, compression. | Compare build inputs, config/layers/index, and provenance. |
+| AMD64/ARM64 show different digests | Platform manifests are distinct objects. | Compare against matching child descriptor in index. |
+| Index digest changed while child manifests match | Annotations/index descriptors/attestations changed. | Inspect raw index and media types. |
+| Image copied to registry B gets digest different from A | Exporter/media type/OCI object converted. | Verify each registry separately; never copy hashes blindly. |
+| Digest deploy fails on ARM64 | Digest points to AMD64-only manifest or index lacks ARM64. | Check platform matrix; publish index with needed variants. |
+| GitOps manifest with `:stable` triggers unexpected rollout | Mutable tag, new node/re-pull. | Record `repository@digest` in manifest. |
+| Pulling `repo@sha256:<Id>` fails | Used config digest as manifest digest. | Capture actual top-level registry digest. |
+| GitHub Actions build cannot find Dockerfile | `context: .` is path context without checkout. | Omit `context` for default Git context, or check out first. |
+| GitHub Actions build misses generated file | Default Git context excludes changes from prior job steps. | Check out + use path context, or pin build inputs. |
+| Unexpected `latest` tag created | Metadata Action auto `flavor.latest`. | Set `flavor.latest=false` per release policy. |
+| Tag collision, pipeline A/B overwrite each other | Concurrent pushes/unlocked release tags. | CI concurrency/release approvals/immutable tags. |
+| Metadata contains credential URL | Source URL or labels populated from untrusted secret env. | Revoke token, handle incident, enforce policy/redaction. |
+| Digest exists yet source unknown | Missing labels/provenance/release records. | Link source revision, CI run, attestations, and digest. |
+| Digest matches yet image malicious | Digest proves bytes, not signer/builder identity. | Verify signatures/provenance and enforce security reviews. |
 
-### Quy trình debug theo thứ tự
+### Ordered Debug Workflow
 
-1. **Registry nào?** Repository đầy đủ, tag, digest, permissions.
-2. **Object nào?** Config, manifest, index hay layer.
-3. **Platform nào?** AMD64/ARM64/OS và child manifest.
-4. **Source nào?** Git commit/ref, Dockerfile/build context, CI run.
-5. **Metadata ở đâu?** Config labels hay manifest/index annotations.
-6. **Đã publish chưa?** Buildx result, registry inspect, CI output.
-7. **Đã deploy đúng chưa?** Desired reference by digest và runtime resolved artifact.
-8. **Tin cậy bằng gì?** Provenance, signature, SBOM, policy và audit trail.
+1. **Which registry?** Full repository, tag, digest, permissions.
+2. **Which object?** Config, manifest, index, or layer.
+3. **Which platform?** AMD64/ARM64/OS and child manifest.
+4. **Which source?** Git commit/ref, Dockerfile/build context, CI run.
+5. **Where is metadata?** Config labels vs. manifest/index annotations.
+6. **Was it published?** Buildx result, registry inspect, CI output.
+7. **Was it deployed accurately?** Desired reference by digest vs. runtime-resolved artifact.
+8. **What establishes trust?** Provenance, signatures, SBOM, policy, and audit trail.
 
-## 53. Runbook production: gắn metadata và cố định digest
+## 53. Production Runbook: Tagging Metadata and Pinning Digests
 
-### Giai đoạn chuẩn bị
+### Preparation Phase
 
-| Bước | Bằng chứng phải có |
+| Step | Required Evidence |
 | --- | --- |
-| 1. Chọn source | Commit/tag đã được review, approved branch. |
-| 2. Chọn release version | Version contract nhất quán, tag chưa bị dùng sai. |
-| 3. Chốt build inputs | Dockerfile, base images, dependency lockfiles, builder policy. |
-| 4. Kiểm quyền registry | Repo namespace, publish/pull permissions, secret handling. |
-| 5. Chốt OCI metadata schema | Version, revision, source, created, vendor/title khi phù hợp. |
-| 6. Chốt policy attestations | SBOM/provenance/signature được sinh/verify ở tầng nào. |
+| 1. Select source | Reviewed commit/tag on approved branch. |
+| 2. Select release version | Consistent version contract; tag unused improperly. |
+| 3. Lock build inputs | Dockerfile, base images, dependency lockfiles, builder policy. |
+| 4. Verify registry permissions | Repo namespace, publish/pull rights, secret handling. |
+| 5. Lock OCI metadata schema | Version, revision, source, created, vendor/title where appropriate. |
+| 6. Lock attestation policy | Where SBOM/provenance/signatures are produced and verified. |
 
-### Giai đoạn build/publish
+### Build/Publish Phase
 
-1. Checkout/fetch đúng source commit bằng một build context đã kiểm soát.
-2. Chạy tests, static checks, build policy theo workload.
-3. Sinh tags dễ đọc và labels/annotations hợp lệ theo OCI.
-4. Build với BuildKit/Buildx; kiểm tra output metadata và no-secret policy.
-5. Push image lên registry **được phép**, giữ bản release/candidate để rollback.
-6. Lấy actual digest từ kết quả push/registry; ghi media type và platform manifests.
-7. Đối chiếu source revision/version labels với build inputs; fail nếu rỗng/sai.
-8. Khi có policy ký/chứng thực, verify provenance/signature/SBOM theo trust roots.
+1. Check out/fetch the exact source commit with a controlled build context.
+2. Run tests, static checks, and build policies for the workload.
+3. Generate readable tags and valid OCI labels/annotations.
+4. Build with BuildKit/Buildx; verify output metadata and no-secret policy.
+5. Push image to an **authorized** registry, retaining release/candidate artifacts for rollback.
+6. Capture actual digest from push/registry outputs; record media type and platform manifests.
+7. Cross-check revision/version labels against build inputs; fail if empty/mismatched.
+8. Where signing/attestation policy applies, verify provenance/signatures/SBOM against trust roots.
 
-### Giai đoạn triển khai và hậu kiểm
+### Deployment and Post-Deploy Phase
 
-1. Sinh deployment reference `repository@digest` từ record đã phê duyệt.
-2. Deploy trên staging/canary rồi production theo release gate.
-3. Inspect runtime identity/selected platform và so desired digest.
-4. Theo dõi SLO, security advisories và dữ liệu nghiệp vụ.
-5. Nếu rollback, lấy **digest của release cũ** (không chỉ `previous` mutable tag).
-6. Lưu release record, deployment timeline, approvals và registry retention.
+1. Produce deployment reference `repository@digest` from the approved record.
+2. Deploy to staging/canary then production per release gate.
+3. Inspect runtime identity/selected platform and compare against desired digest.
+4. Monitor SLOs, security advisories, and business metrics.
+5. If rolling back, select the **previous release's digest** (not merely a mutable `previous` tag).
+6. Retain release record, deployment timeline, approvals, and registry retention.
 
-**Một digest được xác minh tại thời điểm build không chứng minh deployment sau đó dùng nó** nếu bước deploy vẫn chỉ tham chiếu tag. Handoff bằng digest là chốt quan trọng nhất giữa CI và CD.
+**A digest verified at build time does not prove deployment uses it later** if deploy still references a tag. Digest-based handoff is the critical seam between CI and CD.
 
-## 54. Câu hỏi tự kiểm tra
+## 54. Self-Check Questions
 
-**Câu 1.** `api:1.4.0` là content-addressed reference hay tên mutable?
+**Q1.** Is `api:1.4.0` a content-addressed reference or a mutable name?
 
-*Gợi ý:* Tag là tên trỏ tới một manifest/index; không tự immutable nếu registry không áp policy.
+*Hint:* A tag points to a manifest/index and is not automatically immutable unless the registry enforces a policy.
 
-**Câu 2.** `docker image inspect .Id` trả loại digest gì?
+**Q2.** Which kind of digest does `docker image inspect .Id` return?
 
-*Gợi ý:* Image config digest / local image ID.
+*Hint:* Image config digest / local image ID.
 
-**Câu 3.** Muốn kéo đúng OCI artifact đã publish từ registry, nên dùng reference nào?
+**Q3.** To pull the exact published OCI artifact from a registry, which reference should you use?
 
-*Gợi ý:* `repository@sha256:<actual top-level manifest/index digest>`.
+*Hint:* `repository@sha256:<actual top-level manifest/index digest>`.
 
-**Câu 4.** Tại sao hai images cùng source commit có thể có digest khác?
+**Q4.** Why can two images from the same source commit have different digests?
 
-*Gợi ý:* Build inputs, metadata timestamps, dependencies, platform, toolchain, compression hoặc attestations.
+*Hint:* Build inputs, metadata timestamps, dependencies, platforms, toolchains, compression, or attestations.
 
-**Câu 5.** Version và revision labels giống nhau có chứng minh hai images là một artifact?
+**Q5.** Do identical version and revision labels prove two images are the same artifact?
 
-*Gợi ý:* Không; cần so artifact digest và provenance.
+*Hint:* No; compare artifact digests and provenance.
 
-**Câu 6.** `org.opencontainers.image.version` và `org.opencontainers.image.revision` khác gì?
+**Q6.** How do `org.opencontainers.image.version` and `org.opencontainers.image.revision` differ?
 
-*Gợi ý:* Release version và source control revision.
+*Hint:* Software release version vs. source control revision.
 
-**Câu 7.** OCI image config label có ở cùng nơi với OCI index annotation không?
+**Q7.** Are OCI image config labels stored in the same place as OCI index annotations?
 
-*Gợi ý:* Không. Config JSON khác index/manifest JSON.
+*Hint:* No. Config JSON differs from index/manifest JSON.
 
-**Câu 8.** Chỉ dùng `--annotation key=value` của Buildx thì mặc định metadata nằm ở đâu?
+**Q8.** Using only `--annotation key=value` in Buildx places metadata where by default?
 
-*Gợi ý:* Manifest-level; cần `index:` nếu muốn index root.
+*Hint:* Manifest-level; specify `index:` to target the index root.
 
-**Câu 9.** Tại sao `--annotation index:... --load` có thể thất bại?
+**Q9.** Why can `--annotation index:... --load` fail?
 
-*Gợi ý:* Docker exporter/image store không tạo hoặc hỗ trợ image index phù hợp.
+*Hint:* Docker exporter/image store may not produce or support an image index.
 
-**Câu 10.** Git SHA có phải một OCI image digest không?
+**Q10.** Is a Git SHA an OCI image digest?
 
-*Gợi ý:* Không; commit identity và artifact content identity khác nhau.
+*Hint:* No; commit identity and artifact content identity are separate.
 
-**Câu 11.** Multi-platform index digest có luôn bằng AMD64 manifest digest?
+**Q11.** Does a multi-platform index digest always equal the AMD64 manifest digest?
 
-*Gợi ý:* Không. Index và platform manifest là hai objects.
+*Hint:* No. The index and each platform manifest are separate objects.
 
-**Câu 12.** `containerimage.config.digest` trong Buildx metadata có thể dùng làm `repo@digest` tại registry không?
+**Q12.** Can `containerimage.config.digest` in Buildx metadata be used directly as `repo@digest` in a registry?
 
-*Gợi ý:* Không tự động; phải lấy published manifest/index digest.
+*Hint:* Not automatically; capture the published manifest/index digest.
 
-**Câu 13.** `--metadata-file` khi build với `--load` có chứng minh image đã push không?
+**Q13.** Does `--metadata-file` during a `--load` build prove the image was pushed?
 
-*Gợi ý:* Không. Local output khác registry publish.
+*Hint:* No. Local output differs from registry publishing.
 
-**Câu 14.** Digest có tự chứng minh image được builder đáng tin tạo ra?
+**Q14.** Does a digest by itself prove an image came from a trusted builder?
 
-*Gợi ý:* Không. Cần verified provenance/signatures và trust policy.
+*Hint:* No. Verified provenance/signatures and trust policy are required.
 
-**Câu 15.** Vì sao không đưa access token vào `org.opencontainers.image.source`?
+**Q15.** Why never put an access token into `org.opencontainers.image.source`?
 
-*Gợi ý:* Labels/annotations có thể bị đọc bởi người pull/inspect image.
+*Hint:* Labels/annotations are readable by anyone able to pull/inspect the image.
 
-**Câu 16.** Metadata Action dùng `type=sha,format=long` để làm gì?
+**Q16.** What does Metadata Action's `type=sha,format=long` do?
 
-*Gợi ý:* Sinh tag có full Git SHA; tag vẫn không thay digest.
+*Hint:* Generates a tag containing the full Git SHA; tags still do not replace digests.
 
-**Câu 17.** GitHub Build Push Action không có `context` thì lấy nguồn ở đâu?
+**Q17.** When GitHub Build Push Action omits `context`, where does it fetch source from?
 
-*Gợi ý:* Git context của workflow event; cần checkout + path context nếu build file tạo ở step trước.
+*Hint:* The workflow event's Git context; use checkout + path context when earlier steps generate build files.
 
-**Câu 18.** Tag `latest` có nhất thiết nghĩa “phiên bản mới nhất an toàn”?
+**Q18.** Does the `latest` tag necessarily mean "newest safe version"?
 
-*Gợi ý:* Không; đó chỉ là alias tùy người publish quản lý.
+*Hint:* No; it is merely an alias managed by whoever pushes.
 
-**Câu 19.** Muốn registry UI hiển thị metadata trên index cần làm gì?
+**Q19.** What is required for a registry UI that reads index metadata to display it?
 
-*Gợi ý:* Thêm index-level annotation và verify registry/media type/output.
+*Hint:* Attach index-level annotations and verify registry/media type/output.
 
-**Câu 20.** Vì sao cần ghi digest riêng cho registry mirror?
+**Q20.** Why record a separate digest for a registry mirror?
 
-*Gợi ý:* Registry copy/export có thể tạo top-level OCI object khác bytes/media type.
+*Hint:* Registry copy/export operations can yield a top-level OCI object with different bytes or media types.
 
-**Câu 21.** Hai deployments dùng cùng top-level index digest có nhất thiết chạy cùng platform binary không?
+**Q21.** Do two deployments using the same top-level index digest necessarily run identical platform binaries?
 
-*Gợi ý:* Không; index có thể chứa child manifests khác cho AMD64/ARM64.
+*Hint:* No; the index may hold distinct child manifests for AMD64/ARM64.
 
-**Câu 22.** Sau khi CI push thành công và test image X, vì sao deploy bằng `:stable` vẫn có rủi ro?
+**Q22.** After CI pushes and tests image X, why is deploying `:stable` still risky?
 
-*Gợi ý:* Tag có thể bị pipeline khác ghi đè trước CD.
+*Hint:* Another pipeline can overwrite the tag before CD pulls it.
 
-**Câu 23.** Một rebuild chỉ đổi `created` có thể đổi digest không?
+**Q23.** Can a rebuild changing only `created` change the digest?
 
-*Gợi ý:* Có. Metadata ảnh hưởng config/manifest/index contents.
+*Hint:* Yes. Metadata affects config/manifest/index contents.
 
-**Câu 24.** Release record tối thiểu nên nối những identity nào?
+**Q24.** Which identities should a minimal release record link?
 
-*Gợi ý:* Source revision, CI/build run, published repository/digest/media type/platform, deploy environment/owner.
+*Hint:* Source revision, CI/build run, published repository/digest/media type/platform, deploy environment/owner.
 
-## 55. Checklist gắn metadata và định danh image trong CI/CD
+## 55. Checklist for Metadata Tagging and Digest Identification in CI/CD
 
-- [ ] CI xác minh source revision/ref đáng tin và build context thực.
-- [ ] Version theo release policy rõ; không nhầm Git commit với product version.
-- [ ] Full Git revision được ghi nhận và so với source đang build.
-- [ ] Mọi images production có labels `version`, `revision`, `source` và title khi phù hợp.
-- [ ] Timestamp `created` hợp lệ RFC 3339 hoặc có deterministic build policy rõ ràng.
-- [ ] Không chứa credentials, secrets, private keys hoặc token trong labels/annotations.
-- [ ] Có convention thống nhất cho tag SemVer, SHA và moving aliases.
-- [ ] Registry áp tag immutability/retention cho releases khi được hỗ trợ.
-- [ ] Đã phân biệt `.Id`/config digest với manifest/index digest.
-- [ ] Buildx `--metadata-file` được đọc bằng JSON parser, không cắt log tùy tiện.
-- [ ] Biết field `containerimage.digest` và `containerimage.config.digest` khác nhau.
-- [ ] Sau push, xác minh digest tại repository registry thực.
-- [ ] Có lưu media type của top-level descriptor khi cần.
-- [ ] Multi-platform images có danh sách platforms/manifests được kiểm chứng.
-- [ ] Nếu UI/tool cần index annotation, đã gắn và kiểm tra đúng scope.
-- [ ] OCI labels đọc bằng image config; annotations đọc bằng raw manifest/index.
-- [ ] Không nhầm metadata self-declared với verified provenance/signature.
-- [ ] Có SBOM/provenance/signature verification theo security policy.
-- [ ] Đã kiểm tra push/lấy image ở mọi registry đích; không giả định mirror digest giống.
-- [ ] Publish credentials quyền tối thiểu, không được cấp cho untrusted PR build.
-- [ ] GitHub Actions được pin phiên bản/commit SHA theo policy và kiểm workflow trigger.
-- [ ] Có unit/integration/security gates, không coi workflow ví dụ là production-complete.
-- [ ] Nếu dùng Build Push Action default Git context, hiểu source nào được fetch.
-- [ ] Nếu dùng `context: .`, checkout trước và kiểm source/modified files.
-- [ ] Không build/push trực tiếp từ workflow step kiểm thử source không tin cậy có token mạnh.
-- [ ] Image được deploy bằng reference `repository@digest` đã phê duyệt.
-- [ ] Có mapping digest → platform child manifest cho runtime inventory nếu cần.
-- [ ] Release record lưu source commit, CI run ID, tags/digests, platform, owner, environment.
-- [ ] Rollback lưu và dùng old digest; registry giữ artifact cũ trong cửa sổ rollback.
-- [ ] CD so desired digest với artifact thực chạy trên nodes.
-- [ ] Có monitor thay đổi mutable tags và CI concurrency/release approvals.
-- [ ] Rebuild cùng source nhưng digest khác được điều tra bằng base/deps/config/attestations.
-- [ ] Không cố sửa manifest annotations trực tiếp rồi giữ nguyên digest cũ.
-- [ ] Lab local không tạo registry artifacts; lab publish cần phê duyệt và cleanup rõ.
-- [ ] Không dùng `prune`/xóa images/volumes của người khác để dọn thử nghiệm.
+- [ ] CI verifies a trusted source revision/ref and actual build context.
+- [ ] Versions follow a clear release policy; Git commits are never confused with product versions.
+- [ ] Full Git revision is captured and verified against the built source.
+- [ ] Production images carry `version`, `revision`, `source`, and `title` labels where appropriate.
+- [ ] `created` timestamp is valid RFC 3339 or follows an explicit deterministic build policy.
+- [ ] No credentials, secrets, private keys, or tokens appear in labels/annotations.
+- [ ] Consistent convention exists for SemVer, SHA, and moving alias tags.
+- [ ] Registry enforces tag immutability/retention for releases where supported.
+- [ ] `.Id`/config digest is clearly distinguished from manifest/index digests.
+- [ ] Buildx `--metadata-file` is parsed with a proper JSON parser rather than ad-hoc log scraping.
+- [ ] Team understands the difference between `containerimage.digest` and `containerimage.config.digest`.
+- [ ] Post-push digest is verified directly against the live target registry repository.
+- [ ] Media type of the top-level descriptor is recorded when needed.
+- [ ] Multi-platform images have their platforms/manifests lists verified.
+- [ ] Where UIs/tools need index annotations, they are attached and verified at that scope.
+- [ ] OCI labels are read from image config; annotations from raw manifest/index.
+- [ ] Self-declared metadata is never mistaken for verified provenance/signatures.
+- [ ] SBOM/provenance/signature verification runs per security policy.
+- [ ] Push/pull is verified on every destination registry; mirror digests are never assumed identical.
+- [ ] Publish credentials are least-privileged and never exposed to untrusted PR builds.
+- [ ] GitHub Actions are pinned to reviewed versions/commit SHAs with audited workflow triggers.
+- [ ] Unit/integration/security gates are present; example workflows are not treated as production-complete.
+- [ ] If using Build Push Action's default Git context, team knows exactly which source is fetched.
+- [ ] If using `context: .`, repo is checked out first with source/modified files verified.
+- [ ] Privileged push tokens are withheld from steps testing untrusted source.
+- [ ] Images are deployed using approved `repository@digest` references.
+- [ ] Digest → child platform manifest mappings exist for runtime inventory if needed.
+- [ ] Release records capture source commit, CI run ID, tags/digests, platform, owner, and environment.
+- [ ] Rollbacks store and deploy old digests; registry preserves old artifacts through the rollback window.
+- [ ] CD reconciles desired digests against actual artifacts running on nodes.
+- [ ] Mutable tag changes, CI concurrency, and release approvals are monitored.
+- [ ] Rebuilds from identical source producing different digests are investigated across base/deps/config/attestations.
+- [ ] No attempts to mutate manifest annotations in place while expecting the old digest to hold.
+- [ ] Local labs leave no registry artifacts; publish labs have explicit approval and cleanup.
+- [ ] Never run `prune` or delete other users' images/volumes when cleaning experiments.
 
-## 56. Tổng kết
+## 56. Summary
 
-Trong CI/CD Docker, **tag, metadata và digest có nhiệm vụ bổ sung cho nhau**. Tag như `1.4.0` hoặc `sha-...` giúp con người lựa chọn bản phát hành, nhưng có thể đổi đích theo chính sách registry. OCI labels/annotations mô tả version, source, revision, created, vendor và tài liệu; chúng hỗ trợ audit nhưng **chỉ là những giá trị được khai báo**.
+In Docker CI/CD, **tags, metadata, and digests play complementary roles**. Tags like `1.4.0` or `sha-...` help humans pick releases, yet can be repointed depending on registry policy. OCI labels/annotations describe version, source, revision, created time, vendor, and docs; they support auditing yet **remain self-declared values**.
 
-**Digest là định danh nội dung của OCI object**. Local image ID/config digest khác registry image manifest digest; với multi-platform image, **image index digest** khác từng child platform manifest digest. Khi muốn cố định artifact deploy, dùng reference `repository@sha256:<actual manifest or index digest>` lấy và verify từ registry, không dùng `docker image inspect .Id`.
+**Digests are content identifiers of OCI objects.** Local image IDs/config digests differ from registry image manifest digests; for multi-platform images, the **image index digest** differs from each child platform manifest digest. To pin a deployment artifact, use `repository@sha256:<actual manifest or index digest>` captured and verified from the registry, never `docker image inspect .Id`.
 
-Quy trình có thể lặp lại là: **xác minh source commit → sinh version/revision metadata → build/test → push → lấy registry digest thực → verify index/platform/labels/annotations → lưu release record → deploy bằng digest → giám sát và rollback theo digest**. Nếu cần assurance cao hơn, thêm verified build provenance, SBOM, chữ ký và policy.
+The repeatable flow is: **verify source commit → generate version/revision metadata → build/test → push → capture actual registry digest → verify index/platforms/labels/annotations → save release record → deploy by digest → monitor and roll back by digest**. For higher assurance, layer verified build provenance, SBOMs, signatures, and policy gates.
 
-**Không có một trường metadata duy nhất thay toàn bộ chuỗi tin cậy.** CI/CD tốt giữ được đường nối từ source đến đúng artifact đang chạy, vừa đủ dễ truy xuất cho con người, vừa khó bị thay artifact ngoài ý muốn.
+**No single metadata field replaces the full trust chain.** Sound CI/CD preserves an unbroken link from source to the exact running artifact—easy for humans to trace, and hard to swap unintentionally.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Docker image annotations](https://docs.docker.com/build/metadata/annotations/): phân biệt labels/annotations, `--annotation`, index/manifest/descriptor levels và limitations.
-- [Docker CLI — docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--label`, `--annotation`, `--metadata-file`, `--load`, `--push` và output/exporter behavior.
-- [Docker CLI — docker buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): xem registry manifest/index digests và raw JSON.
+- [Docker Docs — Docker image annotations](https://docs.docker.com/build/metadata/annotations/): labels vs. annotations, `--annotation`, index/manifest/descriptor levels, and limitations.
+- [Docker CLI — docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--label`, `--annotation`, `--metadata-file`, `--load`, `--push`, and output/exporter behavior.
+- [Docker CLI — docker buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): inspecting registry manifest/index digests and raw JSON.
 - [Docker CLI — docker image inspect](https://docs.docker.com/reference/cli/docker/image/inspect/): image `Id`, `RepoTags`, `RepoDigests`, `Config.Labels`.
-- [Docker Docs — Manage tags and labels with GitHub Actions](https://docs.docker.com/build/ci/github-actions/manage-tags-labels/): Docker Metadata Action, tag strategies, OCI labels/annotations và level selection.
-- [Docker Docs — Build and push with GitHub Actions](https://docs.docker.com/build/ci/github-actions/): build context, login, Buildx setup và output.
-- [Docker Metadata Action — README](https://github.com/docker/metadata-action): tags `type=sha`, `type=semver`, label/annotation outputs và flavor.
-- [Docker Build Push Action — README](https://github.com/docker/build-push-action): digest output, context, build inputs và attestations.
-- [OCI Image Spec — Annotations](https://specs.opencontainers.org/image-spec/annotations/): `org.opencontainers.image.*` metadata, string keys/values.
-- [OCI Image Spec — Image Configuration](https://specs.opencontainers.org/image-spec/config/): image config JSON, labels, OS/arch và runtime metadata.
-- [OCI Image Spec — Image Manifest](https://specs.opencontainers.org/image-spec/manifest/): config/layer descriptors, manifest media types và annotations.
-- [OCI Image Spec — Image Index](https://specs.opencontainers.org/image-spec/image-index/): multi-platform manifests, platform descriptors và annotations.
-- [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): registry API, tag/digest references và artifact distribution.
-- [Docker Docs — Image digests](https://docs.docker.com/dhi/core-concepts/digests/): content-addressed image references và khác biệt với mutable tags.
-- [Docker Docs — Build provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/): bằng chứng build inputs và trust considerations.
-- [Docker Docs — SBOM attestations](https://docs.docker.com/build/metadata/attestations/sbom/): kiểm kê thành phần liên kết image.
-- [Docker Docs — Reproducible builds](https://docs.docker.com/build/ci/github-actions/reproducible-builds/): controls cho deterministic timestamps và reproducibility.
+- [Docker Docs — Manage tags and labels with GitHub Actions](https://docs.docker.com/build/ci/github-actions/manage-tags-labels/): Docker Metadata Action, tag strategies, OCI labels/annotations, and level selection.
+- [Docker Docs — Build and push with GitHub Actions](https://docs.docker.com/build/ci/github-actions/): build contexts, login, Buildx setup, and outputs.
+- [Docker Metadata Action — README](https://github.com/docker/metadata-action): `type=sha`, `type=semver`, label/annotation outputs, and flavor options.
+- [Docker Build Push Action — README](https://github.com/docker/build-push-action): digest output, context, build inputs, and attestations.
+- [OCI Image Spec — Annotations](https://specs.opencontainers.org/image-spec/annotations/): `org.opencontainers.image.*` metadata keys and string values.
+- [OCI Image Spec — Image Configuration](https://specs.opencontainers.org/image-spec/config/): image config JSON, labels, OS/arch, and runtime metadata.
+- [OCI Image Spec — Image Manifest](https://specs.opencontainers.org/image-spec/manifest/): config/layer descriptors, manifest media types, and annotations.
+- [OCI Image Spec — Image Index](https://specs.opencontainers.org/image-spec/image-index/): multi-platform manifests, platform descriptors, and annotations.
+- [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec): registry API, tag/digest references, and artifact distribution.
+- [Docker Docs — Image digests](https://docs.docker.com/dhi/core-concepts/digests/): content-addressed image references and differences from mutable tags.
+- [Docker Docs — Build provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/): build input evidence and trust considerations.
+- [Docker Docs — SBOM attestations](https://docs.docker.com/build/metadata/attestations/sbom/): component inventory bound to images.
+- [Docker Docs — Reproducible builds](https://docs.docker.com/build/ci/github-actions/reproducible-builds/): controls for deterministic timestamps and reproducibility.

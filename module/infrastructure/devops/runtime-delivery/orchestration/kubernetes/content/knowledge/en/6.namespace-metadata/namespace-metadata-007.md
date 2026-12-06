@@ -1,129 +1,129 @@
-# Khác biệt giữa namespace logic với ranh giới cách ly bảo mật hoàn chỉnh
+# Differences Between Logical Namespaces and Complete Security Isolation Boundaries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, người học nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; đồng thời thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và nguyên tắc **vận hành an toàn**.
+In the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, learners master Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; and practice deploying, updating, monitoring, and troubleshooting workloads on a cluster according to **desired state** and **safe operation** principles.
 
-Ở chương **Namespace và metadata**, bài này phân biệt hai ý thường bị đánh đồng:
+In the **Namespace and Metadata** chapter, this lesson distinguishes two concepts often conflated:
 
-1. **Namespace Kubernetes là phạm vi tổ chức logic của nhiều tài nguyên API.**
-2. **Ranh giới cách ly bảo mật đầy đủ đòi hỏi nhiều lớp kiểm soát độc lập**, từ quyền truy cập API đến mạng, quyền của Pod, node, storage và control plane.
+1. **A Kubernetes namespace is a logical organizational scope for many API resources.**
+2. **A complete security isolation boundary requires multiple independent layers of control**, from API access permissions to networking, Pod privileges, nodes, storage, and the control plane.
 
-Sau bài học, bạn có thể giải thích namespace cung cấp và không cung cấp điều gì, thiết kế lớp bảo vệ bổ sung bằng RBAC, NetworkPolicy, Pod Security Admission và ResourceQuota, đồng thời chứng minh bằng một bài lab rằng hai namespace khác nhau vẫn có thể giao tiếp qua mạng.
+After this lesson, you will be able to explain what namespaces provide and what they do not, design additional protective layers using RBAC, NetworkPolicy, Pod Security Admission, and ResourceQuota, and prove through a lab that two different namespaces can still communicate over the network.
 
-> **Phạm vi:** Các thao tác minh họa dùng một cluster lab với `kubectl` đã cấu hình. Quyền và khả năng thực thi chính sách tùy RBAC, plugin mạng (CNI), admission configuration và hạ tầng của cluster. Không thử thay đổi chính sách namespace hoặc network trên production mà chưa đánh giá ảnh hưởng.
+> **Scope:** Illustrative operations use a lab cluster with configured `kubectl`. Permissions and policy enforcement depend on RBAC, network plugin (CNI), admission configuration, and cluster infrastructure. Do not test namespace or network policy changes in production without evaluating impact.
 
-## 1. Kubernetes namespace thực sự là gì?
+## 1. What Is a Kubernetes Namespace Really?
 
-**Namespace** là một đối tượng Kubernetes dùng để tạo **phạm vi tên và quản trị** cho nhiều tài nguyên API. Ví dụ, namespace `team-a` và `team-b` đều có thể có Pod tên `web` vì hai Pod thuộc hai phạm vi tên khác nhau.
+A **Namespace** is a Kubernetes object used to create a **naming and administrative scope** for many API resources. For example, namespaces `team-a` and `team-b` can both contain a Pod named `web` because the two Pods belong to two separate naming scopes.
 
 ```bash
-# Xem các namespace hiện có
+# View existing namespaces
 kubectl get namespaces
 
-# Liệt kê Pod trong một namespace
+# List Pods in a namespace
 kubectl get pods -n team-a
 
-# Liệt kê Pod từ mọi namespace mà danh tính có quyền xem
+# List Pods from all namespaces the identity is permitted to view
 kubectl get pods --all-namespaces
 
-# Xem tài nguyên API có namespace hay thuộc phạm vi cluster
+# Check whether API resources are namespaced or cluster-scoped
 kubectl api-resources --namespaced=true
 kubectl api-resources --namespaced=false
 ```
 
-Một số namespace thường gặp do Kubernetes sử dụng là `default`, `kube-system`, `kube-public` và `kube-node-lease`. Namespace mới tạo **không tự được cấp node riêng, mạng riêng, cluster API riêng hoặc kho etcd riêng**.
+Common namespaces used by Kubernetes include `default`, `kube-system`, `kube-public`, and `kube-node-lease`. A newly created namespace **is not automatically given dedicated nodes, a separate network, a separate API server, or a separate etcd store**.
 
-### 1.1. Tài nguyên namespaced và tài nguyên cluster-scoped
+### 1.1. Namespaced Resources vs. Cluster-Scoped Resources
 
-| Nhóm | Ví dụ | Phạm vi |
+| Group | Examples | Scope |
 | --- | --- | --- |
-| Namespaced | Pod, Deployment, ReplicaSet, Service, ConfigMap, Secret, ServiceAccount, Job, PVC | Thuộc một namespace cụ thể |
-| Namespaced | Role, RoleBinding, NetworkPolicy, ResourceQuota, LimitRange | Có hiệu lực trong/phù hợp với phạm vi namespace và chức năng của từng API |
-| Cluster-scoped | Node, Namespace, PersistentVolume, StorageClass, ClusterRole, ClusterRoleBinding | Không thuộc riêng namespace nào |
-| Cluster-scoped | Một số tài nguyên cấu hình hạ tầng/API như CustomResourceDefinition | Ảnh hưởng đến toàn cluster hoặc một phần hạ tầng theo loại tài nguyên |
+| Namespaced | Pod, Deployment, ReplicaSet, Service, ConfigMap, Secret, ServiceAccount, Job, PVC | Belongs to a specific namespace |
+| Namespaced | Role, RoleBinding, NetworkPolicy, ResourceQuota, LimitRange | Effective within/aligned with namespace scope and each API's function |
+| Cluster-scoped | Node, Namespace, PersistentVolume, StorageClass, ClusterRole, ClusterRoleBinding | Does not belong to any specific namespace |
+| Cluster-scoped | Certain infrastructure/API config resources such as CustomResourceDefinition | Affects the whole cluster or part of infrastructure depending on resource type |
 
-**Bản thân đối tượng Namespace là cluster-scoped.** Không có khái niệm namespace lồng trong namespace. Khi đọc `metadata.namespace` của Pod, bạn biết Pod nằm ở đâu về mặt API; trường này **không cho biết** Pod đang chạy trên node nào hoặc cách ly mạng ra sao.
+**The Namespace object itself is cluster-scoped.** There is no concept of a namespace nested inside another namespace. Reading a Pod's `metadata.namespace` tells you where the Pod sits in the API; this field **does not tell you** which node the Pod runs on or how its network is isolated.
 
-Ví dụ hai Pod có tên giống nhau:
+Example of two Pods with the same name:
 
 ```text
 team-a / Pod web  ── metadata.namespace: team-a
 team-b / Pod web  ── metadata.namespace: team-b
 ```
 
-Trong lệnh `kubectl`, tùy chọn `-n` chọn namespace mục tiêu; tùy chọn `--all-namespaces` mở rộng phạm vi truy vấn trong giới hạn quyền API. Việc đổi namespace mặc định trong kubeconfig chỉ thay đổi **đích mặc định của client**, không tạo thêm lớp bảo vệ truy cập.
+In `kubectl` commands, `-n` selects the target namespace; `--all-namespaces` widens the query scope within API permission limits. Changing the default namespace in kubeconfig only alters **the client's default target**, without adding any access protection layer.
 
-### 1.2. Namespace Kubernetes không phải Linux namespace
+### 1.2. A Kubernetes Namespace Is Not a Linux Namespace
 
-Tên gọi dễ gây nhầm. **Linux namespace** là cơ chế của kernel dùng để cách ly những góc nhìn như process ID, mount, network namespace của tiến trình/container. **Kubernetes namespace** là khái niệm tổ chức **đối tượng API**, không trực tiếp tạo ra một network namespace Linux riêng cho mọi Pod cùng namespace Kubernetes.
+The naming can be misleading. A **Linux namespace** is a kernel mechanism used to isolate views such as process IDs, mounts, and network namespaces of processes/containers. A **Kubernetes namespace** is a concept for organizing **API objects**, not something that directly creates a dedicated Linux network namespace shared by every Pod in that Kubernetes namespace.
 
-Pod trên hai namespace Kubernetes có thể được scheduler đặt trên **cùng node**, chia sẻ kernel và một số thành phần runtime của node theo thiết kế; đường mạng giữa chúng do CNI và chính sách mạng chi phối. Không nên coi việc đổi `metadata.namespace` thành một “sandbox” bảo mật của hệ điều hành.
+Pods in two different Kubernetes namespaces can be scheduled onto the **same node**, sharing the kernel and some node runtime components by design; traffic paths between them are governed by the CNI and network policies. Never treat changing `metadata.namespace` as an OS-level security "sandbox".
 
-## 2. Namespace cung cấp gì và điều gì vẫn dùng chung?
+## 2. What Does a Namespace Provide and What Remains Shared?
 
-| Thành phần | Namespace cung cấp | Namespace không tự bảo đảm |
+| Component | What a Namespace Provides | What a Namespace Does Not Guarantee by Itself |
 | --- | --- | --- |
-| **Tên và quản trị** | Phạm vi tên cho nhiều object; lọc danh sách, sự kiện, truy vấn và chính sách | Không tránh được lỗi tác động chéo nếu tài khoản có quyền trên nhiều namespace |
-| **RBAC** | Nơi gắn `Role` và `RoleBinding` để giới hạn quyền đối với tài nguyên namespaced | Không tự cấp/thu hồi quyền theo ranh giới team; ClusterRoleBinding vẫn có thể cấp quyền rộng |
-| **Mạng** | Nhãn namespace có thể được NetworkPolicy dùng để chọn nguồn/đích | Không mặc định chặn Pod ở namespace khác kết nối |
-| **Lập lịch** | Có thể phân bổ quota hoặc chính sách cho workloads theo namespace | Không tạo node riêng, không buộc Pod mỗi namespace chạy trên node khác nhau |
-| **Tài nguyên** | `ResourceQuota` và `LimitRange` giúp kiểm soát yêu cầu/giới hạn sử dụng | Không bảo đảm hiệu năng hay cô lập CPU/memory tuyệt đối giữa tenant trên cùng node |
-| **Container** | Có thể cấu hình mức Pod Security Admission theo namespace | Không phải ranh giới kernel/VM; Pod đặc quyền có thể tạo rủi ro nghiêm trọng nếu được cho phép |
-| **Storage** | PVC và nhiều tham chiếu Secret/ConfigMap nằm trong namespace | PV, CSI, backend lưu trữ và quyền của operator có thể dùng chung |
-| **Control plane** | Nhiều controller quan sát và quản lý object theo phạm vi namespace | API server, etcd, scheduler và thành phần hệ thống thường dùng chung toàn cluster |
+| **Naming and management** | Naming scope for many objects; filters lists, events, queries, and policies | Does not prevent cross-impact errors if an account holds permissions across multiple namespaces |
+| **RBAC** | Attachment point for `Role` and `RoleBinding` to restrict permissions on namespaced resources | Does not automatically grant/revoke permissions along team lines; `ClusterRoleBinding` can still grant broad rights |
+| **Networking** | Namespace labels can be used by NetworkPolicy to select sources/destinations | Does not block Pods in other namespaces from connecting by default |
+| **Scheduling** | Quotas or policies can be assigned to workloads per namespace | Does not create dedicated nodes or force each namespace's Pods onto separate nodes |
+| **Resources** | `ResourceQuota` and `LimitRange` help control resource requests/limits | Does not guarantee performance or strict CPU/memory isolation between tenants on the same node |
+| **Containers** | Pod Security Admission levels can be configured per namespace | Not a kernel/VM boundary; privileged Pods can create severe risks if permitted |
+| **Storage** | PVCs and many Secret/ConfigMap references live within a namespace | PVs, CSI, storage backends, and operator permissions may be shared |
+| **Control plane** | Many controllers watch and manage objects by namespace scope | API server, etcd, scheduler, and system components are typically shared cluster-wide |
 
-Hình dung một cluster có hai team:
+Visualize a cluster with two teams:
 
 ```mermaid
 flowchart TB
-    API["API server + etcd + controllers của cùng cluster"]
+    API["API server + etcd + controllers of the same cluster"]
     A["Namespace team-a\nPod A / Service A / Secret A"]
     B["Namespace team-b\nPod B / Service B / Secret B"]
-    N["Node pool / kubelet / CRI / CNI dùng chung"]
+    N["Shared node pool / kubelet / CRI / CNI"]
     API --> A
     API --> B
     A --> N
     B --> N
-    A <-.->|"Lưu lượng giữa Pod tùy CNI và chính sách"| B
+    A <-.->|"Pod-to-Pod traffic depends on CNI and policy"| B
 ```
 
-**Kết luận của sơ đồ:** namespace là **đường phân nhóm API**; mức bảo vệ giữa hai nhóm phụ thuộc các lớp kiểm soát được áp dụng trên cùng hạ tầng.
+**Diagram takeaway:** a namespace is an **API grouping line**; the level of protection between two groups depends on the control layers enforced over the shared infrastructure.
 
-## 3. Ba loại ranh giới cần phân biệt
+## 3. Three Types of Boundaries to Distinguish
 
-Trong thiết kế multi-tenancy, thường cần trả lời ba câu hỏi riêng:
+In multi-tenancy design, you usually need to answer three separate questions:
 
-1. **Ranh giới quản trị:** Ai có quyền đọc, tạo, sửa hoặc xóa những tài nguyên nào qua Kubernetes API?
-2. **Ranh giới lưu lượng:** Pod nào có thể kết nối tới Pod, Service, database hoặc endpoint nào?
-3. **Ranh giới thực thi:** Nếu một workload có lỗi hoặc bị chiếm quyền, nó có thể tác động đến host, kernel, runtime, volume và workload của tenant khác đến đâu?
+1. **Administrative boundary:** Who is allowed to read, create, update, or delete which resources via the Kubernetes API?
+2. **Traffic boundary:** Which Pods can connect to which Pods, Services, databases, or endpoints?
+3. **Execution boundary:** If a workload has a bug or is compromised, how far can it impact the host, kernel, runtime, volumes, and another tenant's workloads?
 
-Namespace giúp định hình ranh giới thứ nhất nhưng không tự giải quyết trọn vẹn cả ba. Những lớp phòng vệ thường gặp:
+Namespaces help shape the first boundary, but do not completely solve all three on their own. Common defense layers include:
 
-| Ranh giới | Cơ chế chính | Ví dụ rủi ro nếu thiếu |
+| Boundary | Primary Mechanisms | Example Risk If Missing |
 | --- | --- | --- |
-| API | RBAC, danh tính ServiceAccount, admission, audit | Một tài khoản có thể đọc Secret hoặc xóa Deployment của team khác |
-| Mạng | CNI thực thi NetworkPolicy, firewall, policy ở gateway, xác thực dịch vụ | Pod ở team-b truy cập HTTP nội bộ của team-a ngoài dự kiến |
-| Pod | Pod Security Admission, admission policy, securityContext, seccomp, AppArmor/SELinux khi phù hợp | Pod chạy đặc quyền, mount host hoặc sử dụng host namespaces nguy hiểm |
-| Tài nguyên | ResourceQuota, LimitRange, requests/limits, capacity planning | Một tenant chiếm quota hoặc làm cạn tài nguyên node dùng chung |
-| Node/host | Node pools, taints/affinity, hardening OS/runtime, chính sách kubelet | Workload không tin cậy ảnh hưởng Pod khác trên cùng host |
-| Dữ liệu | CSI/storage ACL, Secret RBAC, encryption, backup | Đọc nhầm dữ liệu hoặc gây lỗi volume của workload khác |
-| Control plane | Tách cluster khi cần, giới hạn quyền quản trị, HA và giám sát | Sự cố hoặc chiếm quyền ở thành phần cluster chung ảnh hưởng mọi tenant |
+| API | RBAC, ServiceAccount identities, admission, audit | An account can read Secrets or delete another team's Deployment |
+| Network | CNI enforcing NetworkPolicy, firewalls, gateway policies, service auth | Pods in `team-b` access internal HTTP services of `team-a` unexpectedly |
+| Pod | Pod Security Admission, admission policies, `securityContext`, seccomp, AppArmor/SELinux as appropriate | Privileged Pods mount host paths or use dangerous host namespaces |
+| Resources | ResourceQuota, LimitRange, requests/limits, capacity planning | One tenant consumes quota or exhausts shared node capacity |
+| Node/host | Node pools, taints/affinity, OS/runtime hardening, kubelet policies | Untrusted workload impacts other Pods on the same host |
+| Data | CSI/storage ACLs, Secret RBAC, encryption, backups | Reading wrong data or corrupting another workload's volumes |
+| Control plane | Dedicated clusters when needed, restricted admin access, HA, and monitoring | Outage or compromise in shared cluster components impacts every tenant |
 
-**Một namespace không phải “máy ảo ảo hóa” hay “cluster con”.** Với các bên có cùng mức tin cậy, một cluster chia namespace và dùng các biện pháp trên có thể đáp ứng nhu cầu quản trị. Với tenant đối kháng hoặc dữ liệu có yêu cầu cách ly rất cao, cần đánh giá kiến trúc **cluster riêng** hay ranh giới hạ tầng mạnh hơn.
+**A namespace is not a "virtualized VM" or a "sub-cluster."** For parties with comparable trust levels, one cluster divided by namespaces with the controls above may satisfy governance needs. For adversarial tenants or data with strict isolation requirements, evaluate a **dedicated cluster** architecture or stronger infrastructure boundaries.
 
-## 4. RBAC: ranh giới quyền trên Kubernetes API
+## 4. RBAC: Permission Boundaries on the Kubernetes API
 
-Kubernetes dùng RBAC để xác định một danh tính có thể gọi những động từ API (`get`, `list`, `watch`, `create`, `update`, `patch`, `delete`...) trên loại tài nguyên nào.
+Kubernetes uses RBAC to determine which API verbs (`get`, `list`, `watch`, `create`, `update`, `patch`, `delete`, etc.) an identity can invoke on which resource types.
 
-- **Role:** tập quyền trong một namespace, dành cho tài nguyên phù hợp với phạm vi namespaced.
-- **RoleBinding:** gắn quyền cho user/group/ServiceAccount trong namespace của RoleBinding. Có thể tham chiếu `Role` hoặc `ClusterRole`.
-- **ClusterRole:** định nghĩa quyền ở phạm vi cluster, cũng có thể được dùng qua RoleBinding để cấp quyền phù hợp trong **một namespace**.
-- **ClusterRoleBinding:** gắn `ClusterRole` với danh tính ở **phạm vi cluster**; có thể cho quyền trên nhiều namespace hoặc tài nguyên cluster-scoped tùy rules.
+- **Role:** a set of permissions within one namespace, for resources suited to namespaced scope.
+- **RoleBinding:** binds permissions to a user/group/ServiceAccount within the RoleBinding's namespace. Can reference a `Role` or `ClusterRole`.
+- **ClusterRole:** defines permissions at cluster scope; can also be referenced via a RoleBinding to grant matching permissions within **one namespace**.
+- **ClusterRoleBinding:** binds a `ClusterRole` to an identity at **cluster scope**; can grant permissions across multiple namespaces or cluster-scoped resources depending on rules.
 
-### 4.1. Minh họa Role chỉ đọc Pod
+### 4.1. Illustrating a Read-Only Pod Role
 
-Giả sử ServiceAccount `observer` nằm ở `team-b`, còn đối tượng được cấp quyền đọc ở `team-a`. Điều này cho thấy **namespace của danh tính không tự quyết định phạm vi quyền**: một RoleBinding trong `team-a` hoàn toàn có thể trỏ đến ServiceAccount ở `team-b`.
+Suppose ServiceAccount `observer` lives in `team-b`, while the read permissions apply to `team-a`. This shows that **the identity's namespace does not automatically dictate permission scope**: a RoleBinding in `team-a` can point to a ServiceAccount in `team-b`.
 
 ```yaml
 apiVersion: v1
@@ -157,12 +157,12 @@ roleRef:
   name: pod-reader
 ```
 
-Trong môi trường lab, lưu cấu hình thành `rbac-cross-ns.yaml` và áp dụng **sau khi cả hai namespace tồn tại**:
+In a lab environment, save this as `rbac-cross-ns.yaml` and apply it **after both namespaces exist**:
 
 ```bash
 kubectl apply -f rbac-cross-ns.yaml
 
-# Kiểm tra dưới danh tính ServiceAccount (yêu cầu người gọi có quyền impersonate)
+# Test as the ServiceAccount identity (requires caller to have impersonate permission)
 kubectl auth can-i list pods -n team-a \
   --as=system:serviceaccount:team-b:observer
 
@@ -170,19 +170,19 @@ kubectl auth can-i list secrets -n team-a \
   --as=system:serviceaccount:team-b:observer
 ```
 
-Trong lab chỉ có quyền từ ví dụ, kết quả kỳ vọng lần lượt là **yes** cho `list pods` và **no** cho `list secrets`. Nếu ServiceAccount có các binding khác, kết quả thực tế có thể rộng hơn: Kubernetes RBAC tổng hợp các quyền được cấp, không dùng luật deny tường minh để phủ định các quyền khác.
+In a lab with only the permissions from this example, the expected outputs are **yes** for `list pods` and **no** for `list secrets`. If the ServiceAccount holds other bindings, actual permissions may be broader: Kubernetes RBAC is additive and does not use explicit deny rules to override other grants.
 
-**Lưu ý:** Để dùng `--as`, danh tính đang gọi phải có quyền `impersonate`; nếu bị từ chối impersonation, không thể dựa vào kết quả đó để suy ra quyền của ServiceAccount.
+**Note:** To use `--as`, the calling identity must have `impersonate` permission; if impersonation is denied, do not use that result to infer the ServiceAccount's permissions.
 
-### 4.2. Những giới hạn của RBAC
+### 4.2. Limitations of RBAC
 
-- RBAC bảo vệ **Kubernetes API**, không tự lọc kết nối TCP giữa hai Pod.
-- Quyền `get/list/watch secrets` là quyền nhạy cảm; Secret trong namespace vẫn có thể bị đọc nếu danh tính được cấp quyền phù hợp.
-- Người có quyền tạo hoặc chỉnh sửa Pod trong namespace có thể có các cách truy cập tới tài nguyên dùng bởi Pod, tùy ServiceAccount, volume và chính sách admission. Cần đánh giá toàn bộ quyền triển khai workload chứ không chỉ quyền `get secrets`.
-- Token ServiceAccount và kubeconfig phải được bảo vệ. Với workload không cần gọi API, cân nhắc `automountServiceAccountToken: false`.
-- Namespace không chặn ClusterRoleBinding cấp quyền rộng, controller/operator chạy trên nhiều namespace hoặc quyền quản trị hạ tầng.
+- RBAC protects the **Kubernetes API**; it does not filter TCP connections between two Pods.
+- `get/list/watch secrets` is a sensitive permission; Secrets in a namespace can still be read if an identity is granted appropriate bindings.
+- Anyone permitted to create or modify Pods in a namespace may have indirect ways to access resources used by Pods, depending on ServiceAccounts, volumes, and admission policies. Evaluate full workload deployment permissions, not just `get secrets`.
+- ServiceAccount tokens and kubeconfigs must be protected. For workloads that do not need to call the API, consider `automountServiceAccountToken: false`.
+- Namespaces do not block broad ClusterRoleBindings, cluster-wide controllers/operators, or infrastructure admin access.
 
-Để xác minh:
+To verify:
 
 ```bash
 kubectl auth can-i get pods -n team-a
@@ -191,37 +191,37 @@ kubectl get rolebindings -n team-a
 kubectl get clusterrolebindings
 ```
 
-Không thử “sửa quyền cho chạy được” bằng cách cấp bừa `cluster-admin`. Thiết kế quyền tối thiểu cho từng nhóm, kiểm tra lại và có audit/giám sát thay đổi binding.
+Never try to "fix permissions to make it work" by blindly granting `cluster-admin`. Design least-privilege access per team, review regularly, and audit/monitor binding changes.
 
-## 5. Mạng: namespace khác nhau **không mặc định chặn kết nối**
+## 5. Networking: Different Namespaces **Do Not Block Connectivity by Default**
 
-Trong mô hình mạng Kubernetes, Pod có địa chỉ IP và có thể giao tiếp với các Pod khác thông qua networking do CNI cung cấp. Việc một Pod ở `team-a` và Pod khác ở `team-b` **không tự tạo firewall** ngăn chúng giao tiếp.
+In the Kubernetes network model, Pods have IP addresses and can communicate with other Pods via CNI-provided networking. Placing one Pod in `team-a` and another in `team-b` **does not automatically create a firewall** stopping them from communicating.
 
-Service thường chọn Pod backend **trong cùng namespace** qua `spec.selector`, nhưng client ở namespace khác vẫn có thể gọi Service theo DNS đầy đủ (nếu kết nối mạng/chính sách cho phép):
+Services typically select backend Pods **in the same namespace** via `spec.selector`, yet clients in another namespace can still call the Service using its qualified DNS name (when networking/policies allow):
 
 ```text
 web.team-a.svc.cluster.local
-│   │      │   └─ domain của cluster, thường là cluster.local
-│   │      └───── loại DNS Service
-│   └──────────── namespace chứa Service
-└──────────────── tên Service
+│   │      │   └─ cluster domain, commonly cluster.local
+│   │      └───── Service DNS subdomain
+│   └──────────── namespace containing the Service
+└──────────────── Service name
 ```
 
-Tên domain cluster có thể được tùy chỉnh, vì vậy `cluster.local` trong ví dụ không phải một giá trị cố định cho mọi cụm.
+The cluster domain name can be customized, so `cluster.local` in this example is not a fixed constant for every cluster.
 
-### 5.1. NetworkPolicy kiểm soát lưu lượng như thế nào?
+### 5.1. How NetworkPolicy Controls Traffic
 
-`NetworkPolicy` là tài nguyên namespaced khai báo quy tắc lưu lượng vào (**Ingress**) hoặc ra (**Egress**) của những Pod được chọn bởi `spec.podSelector`. Nó có hiệu lực **khi CNI/dataplane thực tế hỗ trợ và thực thi NetworkPolicy**.
+`NetworkPolicy` is a namespaced resource declaring inbound (**Ingress**) or outbound (**Egress**) traffic rules for Pods selected by `spec.podSelector`. It takes effect **when the cluster's CNI/dataplane actually supports and enforces NetworkPolicy**.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-- Việc tạo namespace **không tự tạo NetworkPolicy mặc định** để chặn tất cả.
-- Khi chưa bị cô lập theo một hướng bởi policy phù hợp, lưu lượng theo hướng đó mặc định được phép theo mô hình NetworkPolicy; mạng và firewall hạ tầng vẫn có thể áp dụng ràng buộc khác.
-- Nhiều policy chọn cùng Pod tạo các **quyền cho phép cộng dồn**, không phải danh sách cho phép cuối cùng được ghi đè theo thứ tự manifest.
-- `podSelector` chọn Pod trong **namespace của chính NetworkPolicy**; `namespaceSelector` chọn namespace qua **label namespace**, không phải tên Pod.
-- Một kết nối thành công thường cần đáp ứng đồng thời chính sách **egress của Pod nguồn** và **ingress của Pod đích**.
+- Creating a namespace **does not automatically create a default-deny NetworkPolicy**.
+- While not isolated in a given direction by an active policy, traffic in that direction is allowed by default under the NetworkPolicy model; underlying networks and infrastructure firewalls may still apply other constraints.
+- Multiple policies selecting the same Pod produce **additive allow rules**, rather than a last-applied list overriding earlier manifests.
+- `podSelector` selects Pods in the **NetworkPolicy's own namespace**; `namespaceSelector` selects namespaces by **namespace labels**, not Pod names.
+- A successful connection normally must satisfy both the **source Pod's egress policy** and the **destination Pod's ingress policy**.
 
-Ví dụ policy chỉ chặn **ingress** của Pod có nhãn `app=web` ở `team-a`:
+Example policy blocking only **ingress** to Pods labeled `app=web` in `team-a`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -238,11 +238,11 @@ spec:
   ingress: []
 ```
 
-Policy này **không chặn egress** từ Pod `web` và không áp dụng cho Pod khác không khớp `app=web`. Muốn “default deny ingress cho mọi Pod của namespace”, dùng `podSelector: {}` trong policy ở namespace đó; muốn kiểm soát egress cần quy tắc `policyTypes: [Egress]` thích hợp. Không nên gọi một policy chỉ cấm ingress là “cách ly hoàn toàn namespace”.
+This policy **does not block egress** from `web` Pods and does not apply to Pods without `app=web`. For "default deny ingress for all Pods in the namespace," use `podSelector: {}` in that namespace; to control egress, add appropriate `policyTypes: [Egress]` rules. Never call an ingress-only deny policy "complete namespace isolation."
 
-### 5.2. Cho phép có chọn lọc theo nhãn namespace
+### 5.2. Selective Allow by Namespace Label
 
-Khi đã có chính sách chặn ingress, có thể mở lại **một luồng xác định**. Ví dụ cho Pod từ namespace có nhãn `security.example.com/web-client=allowed` truy cập TCP/80 của `app=web` ở `team-a`:
+Once an ingress-deny policy is in place, you can reopen **a specific flow**. For example, allowing Pods from namespaces labeled `security.example.com/web-client=allowed` to reach TCP/80 on `app=web` in `team-a`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -266,29 +266,29 @@ spec:
           port: 80
 ```
 
-**Ai được sửa nhãn namespace là một quyết định bảo mật.** Nếu người không đáng tin được đổi nhãn namespace thành `allowed`, họ có thể vô tình hoặc cố ý mở rộng tập nguồn được NetworkPolicy tin cậy. Bảo vệ quyền sửa Namespace và quy ước label bằng RBAC/admission.
+**Who is allowed to edit namespace labels is a security decision.** If an untrusted party can change a namespace label to `allowed`, they can accidentally or intentionally expand the sources trusted by NetworkPolicy. Protect Namespace label modification and label conventions with RBAC/admission.
 
-NetworkPolicy cơ bản là bộ lọc theo Pod/namespace/IP/port, **không cung cấp xác thực người dùng ứng dụng, mTLS hay phân quyền HTTP endpoint**. Với dịch vụ nhạy cảm vẫn cần xác thực và cấp quyền ở tầng ứng dụng/gateway hoặc giải pháp khác.
+Basic NetworkPolicy filters by Pod/namespace/IP/port; it **does not provide application user authentication, mTLS, or HTTP endpoint authorization**. Sensitive services still require authentication and authorization at the application/gateway layer or via dedicated mechanisms.
 
-## 6. Pod Security Admission: kiểm soát cấu hình Pod nguy hiểm
+## 6. Pod Security Admission: Controlling Dangerous Pod Configurations
 
-Namespace có thể gắn nhãn để chọn mức **Pod Security Standards** khi cluster sử dụng **Pod Security Admission (PSA)**.
+Namespaces can be labeled to select **Pod Security Standards** levels when a cluster uses **Pod Security Admission (PSA)**.
 
-Ba mức chính:
+Three primary levels:
 
-| Mức | Ý tưởng | Phù hợp với |
+| Level | Idea | Suitable For |
 | --- | --- | --- |
-| `privileged` | Gần như không đặt hạn chế theo chuẩn Pod Security | Thành phần hạ tầng đặc biệt được tin cậy và quản lý chặt |
-| `baseline` | Chặn nhiều cấu hình nguy hiểm phổ biến nhưng chưa yêu cầu hardening nghiêm ngặt nhất | Workload có mức tương thích rộng |
-| `restricted` | Hạn chế nghiêm ngặt hơn, hướng tới thực hành bảo mật Pod tốt | Workload có thể đáp ứng yêu cầu hardened |
+| `privileged` | Virtually unrestricted under Pod Security Standards | Special trusted, tightly controlled infrastructure components |
+| `baseline` | Blocks common known-dangerous configs without strictest hardening | Broadly compatible workloads |
+| `restricted` | Stricter restrictions aligned with Pod hardening best practices | Workloads meeting hardened requirements |
 
-Ba chế độ áp dụng chính sách:
+Three enforcement modes:
 
-- `enforce`: từ chối tạo/cập nhật Pod vi phạm các yêu cầu áp dụng ở admission.
-- `warn`: trả cảnh báo cho người gửi yêu cầu.
-- `audit`: ghi nhận thông tin phù hợp vào audit khi cấu hình audit hoạt động.
+- `enforce`: rejects Pod creation/updates violating the enforced rules at admission.
+- `warn`: returns a warning to the requester.
+- `audit`: records matching events in audit logs when auditing is configured.
 
-Ví dụ **cấu hình mức áp dụng**, không cần gắn vào namespace lab trước khi kiểm tra độ tương thích:
+Example **enforcement configuration**, not to be attached to a lab namespace before checking compatibility:
 
 ```yaml
 apiVersion: v1
@@ -301,20 +301,20 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
 ```
 
-Trong môi trường vận hành nên **quyết định phiên bản chính sách** qua các nhãn `pod-security.kubernetes.io/*-version` theo phiên bản Kubernetes và kế hoạch nâng cấp đã kiểm thử. Tránh ngầm coi mức `restricted` sẽ cho chạy mọi image hoặc manifest cũ.
+In production operations, **pin policy versions** via `pod-security.kubernetes.io/*-version` labels aligned with your Kubernetes version and tested upgrade plans. Avoid silently assuming `restricted` will let legacy images or manifests run.
 
-**PSA không phải ranh giới bảo mật hoàn chỉnh:** nó kiểm tra cấu hình Pod tại admission; không thay thế RBAC, CNI, runtime hardening, network policy, secret policy hoặc node isolation. Khi thay nhãn enforce cho namespace đã có Pod, các Pod đang chạy **không tự bị evict chỉ vì lần thay đổi đó**; việc tạo/sửa Pod tiếp theo sẽ chịu quy tắc admission thích hợp.
+**PSA is not a complete security boundary:** it validates Pod specs at admission; it does not replace RBAC, CNI, runtime hardening, network policies, secret policies, or node isolation. When changing the `enforce` label on a namespace with existing Pods, running Pods are **not automatically evicted just from that label change**; subsequent Pod creations/updates are evaluated against the new admission rules.
 
-Đặc biệt lưu ý những cấu hình như container `privileged`, sử dụng `hostNetwork`, `hostPID`, `hostIPC`, mount `hostPath` hoặc cấp capabilities nguy hiểm. Các khả năng này cần được xét theo Pod Security Standards và nhu cầu workload cụ thể vì có thể làm suy yếu ranh giới với host.
+Pay special attention to settings like `privileged` containers, `hostNetwork`, `hostPID`, `hostIPC`, `hostPath` mounts, or dangerous capabilities. These must be evaluated against Pod Security Standards and workload needs because they can weaken host isolation.
 
-## 7. ResourceQuota, LimitRange và cách ly tài nguyên
+## 7. ResourceQuota, LimitRange, and Resource Isolation
 
-Hai object thường được gắn theo namespace:
+Two objects commonly scoped to a namespace:
 
-- **ResourceQuota** giới hạn tổng lượng tài nguyên hoặc số object mà một namespace được phép yêu cầu/tạo. Khi vượt quota, admission có thể từ chối tài nguyên mới hoặc thay đổi làm vượt hạn mức.
-- **LimitRange** đặt mặc định và/hoặc giới hạn tối thiểu/tối đa cho requests/limits của Pod hoặc container theo cấu hình.
+- **ResourceQuota** limits the total resources or object counts a namespace may request/create. When exceeded, admission can reject new resources or updates that breach the cap.
+- **LimitRange** sets defaults and/or minimum/maximum bounds for Pod or container requests/limits as configured.
 
-Ví dụ trên namespace `team-a` (các con số chỉ để minh họa):
+Example on namespace `team-a` (numbers are illustrative):
 
 ```yaml
 apiVersion: v1
@@ -346,60 +346,60 @@ spec:
         memory: 512Mi
 ```
 
-Quota và LimitRange giúp giảm rủi ro một team tạo quá nhiều Pod hoặc yêu cầu tài nguyên vô hạn. Tuy nhiên:
+Quotas and LimitRanges reduce the risk of one team spawning too many Pods or requesting unbounded resources. However:
 
-- **Quota là kiểm tra admission theo namespace**, không có nghĩa Kubernetes dự trữ sẵn đúng lượng CPU/RAM đó trên một nhóm node.
-- Các Pod thuộc hai namespace vẫn có thể cùng chạy trên node; việc dùng chung CPU, I/O, network hoặc storage backend có thể ảnh hưởng lẫn nhau.
-- Requests/limits, QoS, scheduler, eviction policies và capacity planning vẫn cần thiết để quản lý hiệu năng.
-- Không phải mọi loại tài nguyên hay hành vi “noisy neighbor” đều được ResourceQuota kiểm soát; còn phải xét giới hạn thực tế của node, CNI, CSI và workload.
+- **Quotas are namespace-scoped admission checks**, not reservations of that exact CPU/RAM on a dedicated node group.
+- Pods from two namespaces can still share a node; sharing CPU, I/O, network, or storage backends can impact each other.
+- Requests/limits, QoS, scheduler behavior, eviction policies, and capacity planning remain necessary to manage performance.
+- Not every resource type or "noisy neighbor" behavior is controlled by ResourceQuota; physical limits of nodes, CNI, CSI, and workloads still apply.
 
-Với môi trường nhiều team, quota là **cơ chế quản trị năng lực**, còn cách ly thực thi/hiệu năng đòi hỏi nhiều biện pháp khác.
+In multi-team environments, quotas are a **capacity governance mechanism**, while execution/performance isolation requires additional controls.
 
-## 8. Secrets, ServiceAccount và storage: cùng namespace chưa đủ an toàn
+## 8. Secrets, ServiceAccounts, and Storage: Same Namespace Is Not Enough for Safety
 
-### 8.1. Secret được đặt trong namespace, nhưng quyền đọc do RBAC quyết định
+### 8.1. Secrets Reside in a Namespace, but Read Access Is Governed by RBAC
 
-Một Pod dùng `env.valueFrom.secretKeyRef` hoặc volume Secret thông thường tham chiếu Secret **cùng namespace** qua tên. Điều đó hỗ trợ việc tổ chức tài nguyên nhưng **không đồng nghĩa** mọi người hoặc mọi Pod ở namespace khác đều bất khả xâm phạm dữ liệu:
+A Pod using `env.valueFrom.secretKeyRef` or a Secret volume normally references a Secret **in the same namespace** by name. That organizes resources cleanly, **but does not mean** people or Pods in other namespaces can never access the data:
 
-- Người dùng hoặc ServiceAccount có quyền API phù hợp có thể đọc Secret ở namespace khác nếu có binding cấp quyền.
-- Những actor có quyền tạo hoặc sửa workload/Pod trong namespace có thể có đường gián tiếp để sử dụng Secret qua Pod do họ triển khai, tùy các kiểm soát bổ sung.
-- Operator/controller/CSI driver và một số thành phần hệ thống có thể cần quyền liên namespace.
-- Kubernetes Secret không nên được xem là một kho bí mật mạnh chỉ nhờ được đặt trong namespace. Cần xét RBAC, encryption at rest, chính sách quản lý khóa và audit.
+- Users or ServiceAccounts with appropriate API permissions can read Secrets in another namespace if granted via bindings.
+- Actors permitted to create or edit workloads/Pods in a namespace may have indirect paths to access Secrets via Pods they deploy, subject to additional controls.
+- Operators/controllers/CSI drivers and system components may require cross-namespace permissions.
+- Kubernetes Secrets should not be treated as a strong secret vault merely because they sit inside a namespace. Account for RBAC, encryption at rest, key management policies, and auditing.
 
-### 8.2. Storage có thể có thành phần cluster-scoped
+### 8.2. Storage Can Include Cluster-Scoped Components
 
-PVC là namespaced, nhưng PV và StorageClass là cluster-scoped; backend lưu trữ thường được quản lý qua driver/controller dùng chung. Chọn đúng StorageClass, quyền trên backend, mã hóa, backup và chính sách thu hồi dữ liệu là những trách nhiệm **ngoài phạm vi Namespace**.
+PVCs are namespaced, whereas PVs and StorageClasses are cluster-scoped; storage backends are often managed through shared drivers/controllers. Choosing the right StorageClass, backend permissions, encryption, backups, and reclaim policies are responsibilities **outside the Namespace boundary**.
 
-Đặc biệt, việc xóa namespace có thể xóa PVC và kéo theo hành vi xử lý PV/volume theo `reclaimPolicy`, CSI và backend. **Không dùng việc xóa namespace như một cách thử ranh giới bảo mật** khi có dữ liệu cần giữ.
+In particular, deleting a namespace can delete PVCs and trigger PV/volume actions per `reclaimPolicy`, CSI, and backend behavior. **Never use namespace deletion to test security boundaries** when data must be preserved.
 
-### 8.3. Quyền của ServiceAccount không gắn với “team” một cách tự động
+### 8.3. ServiceAccount Permissions Are Not Automatically Tied to "Teams"
 
-Danh tính ServiceAccount mang dạng `system:serviceaccount:<namespace>:<name>`; đây là thông tin định danh, **không phải bản thân quy tắc cho phép hoặc chặn**. Một RoleBinding ở namespace khác có thể cấp quyền cho danh tính đó như ví dụ phần RBAC.
+A ServiceAccount identity has the form `system:serviceaccount:<namespace>:<name>`; this is an identifier, **not an allow or deny rule in itself**. A RoleBinding in another namespace can grant permissions to that identity as shown in the RBAC section.
 
-Workload không cần Kubernetes API nên giảm bề mặt tấn công bằng cách tắt tự động mount token, giới hạn RBAC, tránh gắn kubeconfig admin vào Pod và giám sát việc tạo các binding quyền rộng.
+Workloads that do not need the Kubernetes API should reduce attack surface by disabling automatic token mounting, restricting RBAC, avoiding mounting admin kubeconfigs into Pods, and monitoring creation of broad bindings.
 
-## 9. Thực hành: hai namespace vẫn có thể giao tiếp
+## 9. Hands-On: Two Namespaces Can Still Communicate
 
-Thực hành này cung cấp **bằng chứng quan sát** cho giới hạn của namespace. Cần cluster lab, quyền tạo namespace/Deployment/Service/Pod/NetworkPolicy và CNI đang hoạt động. Mọi tài nguyên được tạo trong hai namespace dành riêng `team-a`, `team-b`; nếu các tên này đã có dữ liệu của người khác, hãy **đổi sang các tên namespace lab riêng của bạn** ở tất cả lệnh và manifest.
+This hands-on provides **observable evidence** of namespace boundaries. It requires a lab cluster, permissions to create namespaces/Deployments/Services/Pods/NetworkPolicies, and a working CNI. All resources are created in two dedicated namespaces `team-a` and `team-b`; if these names already hold someone else's data, **change them to your own lab namespace names** across all commands and manifests.
 
-### Bước 1 — Tạo namespace và workload
+### Step 1 — Create Namespaces and Workloads
 
 ```bash
 kubectl create namespace team-a
 kubectl create namespace team-b
 
-# Web server trong team-a
+# Web server in team-a
 kubectl create deployment web --image=nginx:1.27-alpine -n team-a
 kubectl expose deployment web --name=web --port=80 --target-port=80 -n team-a
 kubectl rollout status deployment/web -n team-a --timeout=120s
 
-# Pod client trong team-b
+# Client Pod in team-b
 kubectl run probe --image=busybox:1.36 --restart=Never \
   -n team-b --command -- sleep 3600
 kubectl wait --for=condition=Ready pod/probe -n team-b --timeout=120s
 ```
 
-Theo mặc định của `kubectl create deployment`, Pod do Deployment tạo có label `app=web`; xác nhận điều đó:
+By default, `kubectl create deployment` gives created Pods the label `app=web`; verify this:
 
 ```bash
 kubectl get pods -n team-a --show-labels
@@ -407,7 +407,7 @@ kubectl get svc -n team-a -o wide
 kubectl get pods -n team-b -o wide
 ```
 
-### Bước 2 — Gọi Service từ namespace khác
+### Step 2 — Call the Service from Another Namespace
 
 ```bash
 kubectl exec -n team-b probe -- nslookup web.team-a.svc.cluster.local
@@ -415,37 +415,37 @@ kubectl exec -n team-b probe -- \
   wget -qO- -T 3 http://web.team-a.svc.cluster.local
 ```
 
-Nếu DNS, CNI và chính sách mạng hiện tại cho phép, lệnh `wget` sẽ trả nội dung trang NGINX. **Pod ở team-b đang truy cập Service của team-a** dù chúng ở hai namespace khác nhau.
+If DNS, CNI, and current network policies permit, `wget` returns the NGINX page content. **The Pod in `team-b` is reaching the Service in `team-a`** despite being in two different namespaces.
 
-Nếu thất bại ngay từ bước này, đừng kết luận Kubernetes mặc định cô lập namespace. Kiểm tra các NetworkPolicy đã có, cấu hình firewall/CNI, DNS cluster domain, Pod readiness và EndpointSlice trước khi tiếp tục.
+If this step fails immediately, do not conclude Kubernetes isolates namespaces by default. Check existing NetworkPolicies, firewall/CNI config, cluster DNS domain, Pod readiness, and EndpointSlices before continuing.
 
-### Bước 3 — Bổ sung NetworkPolicy chặn ingress
+### Step 3 — Add a NetworkPolicy Blocking Ingress
 
-Lưu ví dụ `deny-web-ingress` ở mục 5.1 vào `deny-web-ingress.yaml`; kiểm tra namespace là `team-a` và selector `app=web` trước khi áp dụng:
+Save the `deny-web-ingress` example from Section 5.1 as `deny-web-ingress.yaml`; verify namespace is `team-a` and selector is `app=web` before applying:
 
 ```bash
 kubectl apply -f deny-web-ingress.yaml
 kubectl get networkpolicy -n team-a
 kubectl describe networkpolicy deny-web-ingress -n team-a
 
-# Thử kết nối từ client ở team-b
+# Test connecting from the client in team-b
 kubectl exec -n team-b probe -- \
   wget -qO- -T 3 http://web.team-a.svc.cluster.local
 ```
 
-Trên cluster có CNI thực thi NetworkPolicy, kết nối HTTP mới từ `team-b` tới các Pod `app=web` sẽ **không được cho phép** bởi policy chặn ingress này, trừ khi có **NetworkPolicy khác** đồng thời cho phép luồng đó. Với CNI không enforce NetworkPolicy, API vẫn có thể chấp nhận YAML nhưng kết nối vẫn thành công.
+On a cluster with a NetworkPolicy-enforcing CNI, new HTTP connections from `team-b` to `app=web` Pods will **no longer be permitted** by this ingress-blocking policy, unless **another NetworkPolicy** simultaneously permits that flow. On a CNI that does not enforce NetworkPolicy, the API may accept the YAML while connections still succeed.
 
-Chính vì vậy, **phải kiểm chứng kết quả bằng traffic thật**. Lệnh `kubectl get networkpolicy` chỉ chứng minh object tồn tại trong API.
+That is why **results must be verified with real traffic**. `kubectl get networkpolicy` only proves the object exists in the API.
 
-### Bước 4 — Cho phép team-b truy cập có kiểm soát
+### Step 4 — Allow `team-b` Controlled Access
 
-Gắn nhãn vào namespace lab `team-b`:
+Label the `team-b` lab namespace:
 
 ```bash
 kubectl label namespace team-b security.example.com/web-client=allowed
 ```
 
-Lưu ví dụ `allow-web-from-approved-namespace` ở mục 5.2 vào `allow-web-from-approved-namespace.yaml` rồi áp dụng:
+Save the `allow-web-from-approved-namespace` example from Section 5.2 as `allow-web-from-approved-namespace.yaml` and apply it:
 
 ```bash
 kubectl apply -f allow-web-from-approved-namespace.yaml
@@ -454,67 +454,67 @@ kubectl exec -n team-b probe -- \
   wget -qO- -T 3 http://web.team-a.svc.cluster.local
 ```
 
-Nếu chỉ có các policy minh họa và CNI enforce đúng, lưu lượng TCP/80 từ Pod ở namespace đã gắn nhãn được phép trở lại. Bài lab làm rõ ba trạng thái:
+Assuming only these illustrative policies exist and the CNI enforces properly, TCP/80 traffic from Pods in the labeled namespace is permitted again. The lab demonstrates three states:
 
-| Bước | Điều kiện | Kỳ vọng về HTTP từ team-b sang team-a |
+| Step | Condition | Expected HTTP Result from `team-b` to `team-a` |
 | --- | --- | --- |
-| Ban đầu | Chưa có policy chặn luồng | Cho phép nếu network stack bình thường và không có chính sách ngoài ví dụ |
-| Chặn | Policy `deny-web-ingress` chọn `app=web` | Bị chặn nếu CNI enforce và không policy khác cho phép |
-| Mở có chọn lọc | Thêm policy cho phép namespace mang nhãn được duyệt | Được phép trên TCP/80 với nguồn khớp selector |
+| Initial | No policy blocking the flow | Allowed if network stack is normal and no external policy blocks it |
+| Blocked | Policy `deny-web-ingress` selects `app=web` | Blocked if CNI enforces and no other policy permits it |
+| Selectively opened | Added policy allowing namespaces with the approved label | Allowed on TCP/80 for sources matching the selector |
 
-### Bước 5 — Kiểm tra phạm vi RBAC (tùy chọn)
+### Step 5 — Verify RBAC Scope (Optional)
 
-Sử dụng manifest `rbac-cross-ns.yaml` ở mục 4 để quan sát ServiceAccount `team-b/observer` được cấp quyền đọc Pod ở `team-a`. Việc này là **thao tác riêng** với việc kết nối HTTP: thành công của `kubectl auth can-i` chứng minh quyền **API**, còn kết quả `wget` phụ thuộc chính sách **network**.
+Use the `rbac-cross-ns.yaml` manifest from Section 4 to observe ServiceAccount `team-b/observer` being granted permission to read Pods in `team-a`. This is **separate** from HTTP connectivity: `kubectl auth can-i` passing proves **API** permissions, whereas `wget` outcomes depend on **network** policies.
 
-### Bước 6 — Dọn lab
+### Step 6 — Clean Up the Lab
 
-Nếu bạn đã tạo riêng hai namespace và chắc chắn không có dữ liệu/tài nguyên khác cần giữ:
+If you created both namespaces yourself and are sure no other data/resources must be kept:
 
 ```bash
 kubectl delete namespace team-a team-b
 ```
 
-**Cảnh báo tác động:** Xóa namespace có thể xóa tất cả Pod, Service, Secret, PVC và object namespaced khác trong đó; dữ liệu volume có thể chịu tác động tùy storage reclaim policy. Không chạy lệnh trên namespace đang dùng chung. Nếu cần giữ namespace, hãy xóa riêng các Deployment, Pod, Service, Role/RoleBinding và NetworkPolicy do bài lab tạo.
+**Impact warning:** Deleting a namespace can delete all Pods, Services, Secrets, PVCs, and other namespaced objects inside it; volume data may be affected depending on storage reclaim policies. Never run this on a shared namespace. If the namespace must be preserved, delete only the Deployments, Pods, Services, Roles/RoleBindings, and NetworkPolicies created by the lab.
 
-## 10. Tình huống thiết kế nhiều team/tenant
+## 10. Multi-Team / Multi-Tenant Design Scenarios
 
-### 10.1. Team cùng tổ chức, mức tin cậy tương đương
+### 10.1. Teams Within the Same Organization, Comparable Trust
 
-Hai nhóm triển khai ứng dụng nội bộ có cùng quy trình bảo mật. Chia namespace thường hữu ích để tách tên tài nguyên, RBAC theo team, quotas, policy mạng và chi phí. Vẫn cần bảo vệ control plane, node, Secret, CI/CD và hành vi cập nhật policy.
+Two teams deploy internal apps following the same security practices. Splitting namespaces is useful for separating resource names, per-team RBAC, quotas, network policies, and cost tracking. You still must protect the control plane, nodes, Secrets, CI/CD, and policy updates.
 
-### 10.2. Team dùng chung cluster nhưng dữ liệu nhạy cảm khác nhau
+### 10.2. Teams Sharing a Cluster with Different Data Sensitivity
 
-Ngoài các kiểm soát trên, cần chuẩn hóa Pod Security Admission, chặn ingress/egress theo mặc định thích hợp, chính sách xác thực dịch vụ, encryption, admission, phân quyền người sửa label namespace và audit. Cân nhắc node pools riêng, quy tắc scheduling và storage backend phù hợp; **nodeSelector/taint đơn lẻ không phải hàng rào bảo mật cứng** khi danh tính được quyền sửa Pod/Node hoặc kubelet/runtime bị xâm phạm.
+Beyond the controls above, standardize Pod Security Admission, apply appropriate default-deny ingress/egress, service authentication policies, encryption, admission, permissions on modifying namespace labels, and auditing. Consider dedicated node pools, scheduling rules, and suitable storage backends; **`nodeSelector`/taints alone are not a hard security barrier** if an identity can edit Pod/Node specs or if kubelet/runtime is compromised.
 
-### 10.3. Tenant không tin cậy nhau hoặc workload có nguy cơ cao
+### 10.3. Untrusted Tenants or High-Risk Workloads
 
-Nếu tenant có động cơ tấn công tenant khác, cần **threat model** theo các lớp host/kernel, kubelet, CNI/CSI, API server, operator, secrets và quyền quản trị. Namespace cùng các policy có thể chưa đủ, ngay cả khi cấu hình đúng. Nên đánh giá cluster riêng hoặc giải pháp cách ly hạ tầng mạnh hơn; lựa chọn cụ thể phụ thuộc quy định dữ liệu, mức rủi ro và khả năng vận hành.
+If one tenant has an incentive to attack another, build a **threat model** across host/kernel, kubelet, CNI/CSI, API server, operators, secrets, and admin permissions. Namespaces plus policies may still be insufficient, even when configured accurately. Evaluate dedicated clusters or stronger infrastructure isolation; the exact choice depends on data regulations, risk tolerance, and operational capacity.
 
-| Tình huống | Phương án khởi đầu có thể cân nhắc | Điều kiện để chấp nhận |
+| Scenario | Starting Option to Consider | Acceptance Conditions |
 | --- | --- | --- |
-| Dev/test cùng nhóm tin cậy | Chia namespace | RBAC cơ bản, quota, quản lý kubeconfig và cleanup rõ ràng |
-| Nhiều team production cùng tổ chức | Namespace + RBAC + CNI NetworkPolicy + Pod Security Admission + quotas | Thử enforcement, giám sát, audit, bảo mật node và dữ liệu |
-| Dữ liệu nhạy cảm hoặc tenant đối kháng | Cân nhắc tách cluster hoặc hạ tầng cách ly mạnh | Đánh giá threat model, quyền quản trị, shared services và quy trình ứng cứu |
+| Dev/test within a trusted group | Separate namespaces | Basic RBAC, quotas, clean kubeconfig management and cleanup |
+| Multiple production teams in one org | Namespaces + RBAC + CNI NetworkPolicy + Pod Security Admission + quotas | Test enforcement, monitoring, auditing, node and data security |
+| Sensitive data or adversarial tenants | Consider separate clusters or strongly isolated infrastructure | Assess threat model, admin rights, shared services, and incident response |
 
-Không có lựa chọn nào tự động loại bỏ tất cả rủi ro. Yêu cầu bảo mật phải được kiểm chứng từ **khả năng thực thi chính sách thực tế**, không chỉ từ sự tồn tại của object Namespace.
+No option automatically eliminates every risk. Security requirements must be validated against **actual policy enforcement**, not merely the existence of Namespace objects.
 
-## 11. Những ngộ nhận phổ biến và cách xác minh
+## 11. Common Misconceptions and How to Verify
 
-| Nhận định sai | Thực tế | Kiểm tra đầu tiên |
+| False Assumption | Reality | First Check |
 | --- | --- | --- |
-| “Tạo hai namespace thì Pod không gọi nhau được” | Mạng Pod có thể kết nối xuyên namespace nếu được CNI/chính sách cho phép | Thử DNS/HTTP qua Service ở namespace khác, xem NetworkPolicy |
-| “Service chỉ được client cùng namespace gọi” | Service selector chọn backend cùng namespace; client có thể gọi Service từ namespace khác | `web.team-a.svc.cluster.local` và các luật ingress/egress |
-| “User ở team-b không thể đọc Pod team-a” | Quyền phụ thuộc RBAC, có thể cấp liên namespace | `kubectl auth can-i`, RoleBinding và ClusterRoleBinding |
-| “Quy định Quota là đã cách ly CPU giữa hai team” | Quota giới hạn admission; node, kernel và các tài nguyên vật lý vẫn có thể dùng chung | `kubectl describe resourcequota`, requests/limits, node usage |
-| “Label namespace là hàng rào bảo mật tự động” | Nhãn chỉ có tác dụng khi chính sách/controller sử dụng nó | NetworkPolicy selector, quyền sửa nhãn, bài test traffic |
-| “NetworkPolicy tồn tại tức là traffic đã bị chặn” | Cần CNI enforce và luật phù hợp; có thể có policy khác cho phép | Tài liệu CNI, kiểm thử luồng traffic từ Pod |
-| “Secret nằm trong namespace nên tuyệt đối kín” | RBAC, workload permissions, operator và storage protection mới quyết định quyền truy cập | Quyền đọc Secret, Secret mounting, encryption/audit |
-| “PSA restricted biến Pod thành VM an toàn” | PSA kiểm tra cấu hình Pod lúc admission, không thay thế runtime/node isolation | Nhãn PSA, thực tế admission, node/CRI hardening |
-| “Namespace bị xóa thì không còn dữ liệu” | PVC/PV/backend có chính sách thu hồi khác nhau | Kiểm tra PVC, PV, StorageClass và reclaim policy |
+| "Creating two namespaces stops Pods from calling each other" | Pod networks can connect across namespaces if CNI/policies permit | Test DNS/HTTP via cross-namespace Service, check NetworkPolicy |
+| "Services can only be called by clients in the same namespace" | Service selectors pick same-namespace backends; clients can call across namespaces | `web.team-a.svc.cluster.local` and ingress/egress rules |
+| "Users in `team-b` cannot read `team-a` Pods" | Access depends on RBAC, which can be granted across namespaces | `kubectl auth can-i`, RoleBindings, and ClusterRoleBindings |
+| "Setting Quotas isolates CPU between two teams" | Quotas cap admission; nodes, kernels, and physical resources can still be shared | `kubectl describe resourcequota`, requests/limits, node usage |
+| "Namespace labels are an automatic security barrier" | Labels only take effect when policies/controllers consume them | NetworkPolicy selectors, label edit rights, live traffic tests |
+| "A NetworkPolicy object existing means traffic is blocked" | Requires CNI enforcement and matching rules; another policy may allow traffic | CNI docs, live traffic tests from Pods |
+| "Secrets inside a namespace are completely private" | RBAC, workload permissions, operators, and storage protection govern access | Secret read rights, Secret mounting, encryption/auditing |
+| "PSA `restricted` turns Pods into secure VMs" | PSA validates Pod config at admission; does not replace runtime/node isolation | PSA labels, actual admission behavior, node/CRI hardening |
+| "Deleting a namespace leaves zero data behind" | PVCs/PVs/backends have varying reclaim behaviors | Check PVC, PV, StorageClass, and reclaim policy |
 
-### Quy trình kiểm tra cho một namespace đang vận hành
+### Inspection Workflow for an Active Namespace
 
-Ưu tiên các thao tác **chỉ đọc**, trước khi thay đổi bất kỳ chính sách nào:
+Prioritize **read-only** commands before altering any policies:
 
 ```bash
 kubectl get namespace team-a --show-labels
@@ -530,36 +530,36 @@ kubectl auth can-i list pods -n team-a
 kubectl auth can-i list secrets -n team-a
 ```
 
-Diễn giải kết quả theo đúng tầng: `get namespace` phản ánh metadata; `get roles` phản ánh các object cấp quyền nhưng chưa nói hết quyền từ ClusterRoleBinding; `get networkpolicy` phản ánh cấu hình API nhưng chưa chứng minh enforcement; `kubectl get pods` cho thấy trạng thái ứng dụng nhưng không đánh giá đầy đủ bảo mật host và storage.
+Interpret results at the proper layer: `get namespace` shows metadata; `get roles` shows local permission objects without revealing ClusterRoleBindings; `get networkpolicy` shows API config without proving enforcement; `kubectl get pods` shows app state without assessing host or storage security.
 
-## 12. Checklist khi thiết kế namespace cho workload mới
+## 12. Checklist When Designing a Namespace for a New Workload
 
-- [ ] Xác định tenant, người sở hữu namespace, dữ liệu, yêu cầu truy cập và mức độ tin cậy của workload.
-- [ ] Xác định ai được `get/list/watch/create/update/delete` các resource; rà soát RoleBinding **và** ClusterRoleBinding.
-- [ ] Dùng ServiceAccount riêng với quyền tối thiểu; hạn chế tự động mount token khi workload không cần Kubernetes API.
-- [ ] Kiểm tra CNI có enforce NetworkPolicy; định nghĩa chính sách ingress/egress phù hợp và kiểm thử bằng lưu lượng thực tế.
-- [ ] Đặt nhãn Pod Security Admission phù hợp, thử manifest với chế độ `warn`/`audit` trước khi tăng mức `enforce` trên workload đang hoạt động.
-- [ ] Áp dụng requests/limits, ResourceQuota và LimitRange; giám sát khả năng cấp phát node cũng như mức sử dụng thực tế.
-- [ ] Xem xét shared node, kubelet, CRI, CSI, controller, API server và etcd trong threat model.
-- [ ] Kiểm soát người được đổi labels namespace, policy, taints/affinity và cấu hình bảo mật node.
-- [ ] Phân quyền Secret, storage backend, encryption và backup/khôi phục dữ liệu theo yêu cầu.
-- [ ] Quy định quy trình tạo/xóa namespace, vòng đời PVC và thủ tục ứng cứu khi có lộ quyền hoặc tác động liên tenant.
+- [ ] Identify the tenant, namespace owner, data, access requirements, and workload trust level.
+- [ ] Define who can `get/list/watch/create/update/delete` resources; review RoleBindings **and** ClusterRoleBindings.
+- [ ] Use dedicated ServiceAccounts with least privilege; disable automatic token mounting when workloads do not need the Kubernetes API.
+- [ ] Confirm the CNI enforces NetworkPolicy; define appropriate ingress/egress rules and verify with live traffic tests.
+- [ ] Apply appropriate Pod Security Admission labels, testing manifests in `warn`/`audit` mode before raising `enforce` on active workloads.
+- [ ] Configure requests/limits, ResourceQuota, and LimitRange; monitor node allocatable capacity alongside actual usage.
+- [ ] Account for shared nodes, kubelet, CRI, CSI, controllers, API server, and etcd in your threat model.
+- [ ] Restrict who can modify namespace labels, policies, taints/affinity, and node security configs.
+- [ ] Scope Secret permissions, storage backend access, encryption, and backups/restores as required.
+- [ ] Define namespace creation/deletion procedures, PVC lifecycles, and incident response steps for credential exposure or cross-tenant impact.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Hai Pod tên `web` thuộc hai namespace có bị coi là trùng tên trong Kubernetes API không?
-2. Một Service trong `team-a` có thể được client trong `team-b` gọi qua DNS không? Điều kiện nào chi phối?
-3. Vì sao RoleBinding ở `team-a` có thể cấp quyền cho ServiceAccount thuộc `team-b`?
-4. Nếu đã có policy chặn ingress, thêm policy cho phép một số nguồn sẽ thay đổi tập traffic ra sao?
-5. `ResourceQuota` có bảo đảm Pod của hai namespace chạy trên hai node khác nhau không?
-6. PSA `enforce=restricted` có tự động tạo firewall, mã hóa Secret và cô lập Linux kernel cho namespace không?
-7. Khi nào nên cân nhắc tách cluster thay vì chỉ chia namespace?
-8. Vì sao không thể kết luận “network đã an toàn” chỉ sau `kubectl get networkpolicy`?
+1. Are two Pods named `web` in two different namespaces considered duplicate names by the Kubernetes API?
+2. Can a Service in `team-a` be called by a client in `team-b` via DNS? What conditions govern this?
+3. Why can a RoleBinding in `team-a` grant permissions to a ServiceAccount belonging to `team-b`?
+4. When an ingress-blocking policy already exists, how does adding a policy permitting certain sources change the allowed traffic set?
+5. Does `ResourceQuota` guarantee Pods from two namespaces run on two separate nodes?
+6. Does PSA `enforce=restricted` automatically create a firewall, encrypt Secrets, and isolate Linux kernels for a namespace?
+7. When should you consider separate clusters instead of merely dividing namespaces?
+8. Why can you not conclude "the network is secured" right after `kubectl get networkpolicy`?
 
-**Gợi ý:** (1) không, tên được phân biệt theo namespace và loại tài nguyên; (2) có thể, tùy CNI, NetworkPolicy, firewall và trạng thái Service/Pod; (3) binding gắn quyền theo danh tính được chỉ định và phạm vi nơi đặt RoleBinding; (4) các policy hợp lệ cộng dồn các luồng được cho phép; (5) không; (6) không; (7) khi threat model hoặc yêu cầu cách ly đòi hỏi ranh giới hạ tầng mạnh hơn; (8) cần xác nhận CNI enforce và thử luồng traffic.
+**Hints:** (1) No, names are scoped by namespace and resource type; (2) Yes, depending on CNI, NetworkPolicy, firewalls, and Service/Pod state; (3) A binding grants rights to the named subject within the RoleBinding's scope; (4) Valid policies additively expand allowed flows; (5) No; (6) No; (7) When the threat model or isolation requirements demand stronger infrastructure boundaries; (8) You must confirm CNI enforcement and test live traffic flows.
 
-## Tổng kết
+## Summary
 
-**Namespace Kubernetes tổ chức tài nguyên API theo phạm vi logic; nó không tự tạo một ranh giới cách ly bảo mật hoàn chỉnh.** Hai namespace có thể dùng chung API server, etcd, scheduler, node, runtime, CNI và storage backend. Pod có thể giao tiếp xuyên namespace, và một danh tính có thể được cấp quyền API vượt phạm vi namespace nơi nó được tạo.
+**A Kubernetes namespace organizes API resources in a logical scope; it does not automatically create a complete security isolation boundary.** Two namespaces can share the API server, etcd, scheduler, nodes, runtime, CNI, and storage backend. Pods can communicate across namespaces, and an identity can be granted API permissions beyond the namespace where it was created.
 
-Thiết kế an toàn cần phối hợp **RBAC**, **NetworkPolicy được CNI thực thi**, **Pod Security Admission**, **ResourceQuota/LimitRange**, quản lý Secret/storage, bảo vệ host và control plane. Với tenant có mức tin cậy thấp hoặc yêu cầu dữ liệu đặc biệt, cần đánh giá ranh giới cluster/hạ tầng dựa trên threat model. Kiểm chứng từng lớp bằng quyền API thực tế, điều kiện Pod, lưu lượng mạng và thử nghiệm phục hồi giúp vận hành workload đúng nguyên tắc trạng thái mong muốn và an toàn.
+Secure design requires combining **RBAC**, **CNI-enforced NetworkPolicy**, **Pod Security Admission**, **ResourceQuota/LimitRange**, Secret/storage management, and host/control-plane hardening. For low-trust tenants or special data requirements, evaluate cluster/infrastructure boundaries based on a threat model. Verifying each layer via actual API permissions, Pod conditions, network traffic, and recovery tests helps operate workloads safely according to desired-state principles.

@@ -1,42 +1,42 @@
-# Trách nhiệm của Web Flow, Spring MVC và tầng nghiệp vụ
+# Responsibilities of Web Flow, Spring MVC, and the Business Layer
 
-## 1. Vì sao cần phân định trách nhiệm?
+## 1. Why Separate Responsibilities?
 
-Một ứng dụng Spring có thể chứa nhiều loại tương tác: mở một trang thông tin, gửi một biểu mẫu, gọi REST API, thực hiện quy trình đăng ký nhiều bước, xác nhận đơn hàng hoặc gọi một dịch vụ bên ngoài. Nếu mọi quyết định điều hướng, xử lý form và nghiệp vụ đều được viết trong controller, controller dễ trở thành nơi chứa quá nhiều trách nhiệm.
+A Spring application can contain many kinds of interactions: opening an information page, submitting a form, calling a REST API, executing a multi-step registration process, confirming an order, or calling an external service. If every navigation decision, form handler, and business rule is written inside controllers, controllers quickly become bloated with too many responsibilities.
 
-**Spring Web Flow** giúp mô hình hóa những hành trình web có nhiều bước bằng **state**, **event**, **transition** và **subflow**. Nó quản lý trạng thái của một lần tương tác qua nhiều HTTP request. **Spring MVC** tiếp nhận request, định tuyến tới handler và tích hợp với view/HTTP. **Tầng nghiệp vụ** thực hiện quy tắc domain, kiểm tra dữ liệu, transaction và truy cập hệ thống bên ngoài.
+**Spring Web Flow** helps model multi-step web journeys using **states**, **events**, **transitions**, and **subflows**. It manages the state of an interaction across multiple HTTP requests. **Spring MVC** receives requests, routes them to handlers, and integrates with views/HTTP. **The business layer** executes domain rules, validates data, manages transactions, and accesses external systems.
 
-Ba phần phối hợp với nhau nhưng giải quyết ba câu hỏi khác nhau:
+The three layers cooperate while answering three different questions:
 
-- **Spring MVC:** Request này đi vào ứng dụng qua URL nào và được handler nào tiếp nhận?
-- **Spring Web Flow:** Người dùng đang ở bước nào của hành trình, event hiện tại có hợp lệ không và cần chuyển tới state nào?
-- **Tầng nghiệp vụ:** Nghiệp vụ thực sự cần làm gì, dữ liệu có hợp lệ theo quy tắc domain không và thay đổi dữ liệu có được commit không?
+- **Spring MVC:** Through which URL does this request enter the application, and which handler receives it?
+- **Spring Web Flow:** Which step of the journey is the user currently on, is the current event valid, and which state should it transition to?
+- **Business layer:** What must the domain actually do, does the data satisfy business rules, and should data changes commit?
 
-> **Nguyên tắc thiết kế:** Spring MVC quản lý biên HTTP và routing; Spring Web Flow quản lý vòng đời của hành trình nhiều bước; service/domain quản lý nghiệp vụ. Flow có thể gọi service và yêu cầu MVC render view, nhưng không nên biến XML flow thành nơi viết toàn bộ quy tắc kinh doanh.
+> **Design principle:** Spring MVC manages the HTTP boundary and routing; Spring Web Flow manages the multi-step journey lifecycle; services/domain manage business logic. A flow can call services and ask MVC to render views, but flow XML should never become the place where all business rules are written.
 
-Bài thuộc chương **Bản đồ Web Flow** của module `SPRING_WEB_FLOW`. Module học cách mô hình hóa hành trình nhiều bước qua state, event, transition và subflow, đồng thời thực hành form binding, validation, quản lý scope/phiên, tích hợp Spring MVC, kiểm thử và phục hồi lỗi. Vì vậy, việc hiểu ranh giới trách nhiệm là nền tảng để lựa chọn đúng thành phần cho từng việc.
+This lesson belongs to the **Web Flow Map** chapter of the `SPRING_WEB_FLOW` module. The module teaches how to model multi-step journeys through states, events, transitions, and subflows, alongside form binding, validation, scope/session management, Spring MVC integration, testing, and error recovery. Therefore, understanding responsibility boundaries is foundational for choosing the right component for each task.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vai trò của Spring MVC, Spring Web Flow và tầng nghiệp vụ.
-2. Mô tả request đi qua `DispatcherServlet`, `FlowHandlerMapping`, `FlowHandlerAdapter` và `FlowExecutor`.
-3. Phân biệt flow definition, flow execution, HTTP session và business transaction.
-4. Chọn khi nào dùng controller thông thường, khi nào dùng Web Flow.
-5. Thiết kế flow XML gọi service mà không nhúng quy tắc domain vào transition.
-6. Đặt binding/validation, scope, security, transaction và exception handling ở đúng tầng.
-7. Kiểm thử từng lớp và xử lý lỗi execution/session có chủ đích.
+1. Explain the roles of Spring MVC, Spring Web Flow, and the business layer.
+2. Describe how a request flows through `DispatcherServlet`, `FlowHandlerMapping`, `FlowHandlerAdapter`, and `FlowExecutor`.
+3. Distinguish between a flow definition, flow execution, HTTP session, and business transaction.
+4. Choose when to use a standard controller versus when to use Web Flow.
+5. Design flow XML that invokes services without embedding domain rules inside transitions.
+6. Place binding/validation, scopes, security, transactions, and exception handling at the proper layers.
+7. Test each layer and handle execution/session errors intentionally.
 
-## 2. Bản đồ trách nhiệm tổng thể
+## 2. Overall Responsibility Map
 
 ```mermaid
 flowchart TB
     U["Browser / Client"] --> HTTP["HTTP request"]
     HTTP --> MVC["Spring MVC: DispatcherServlet"]
     MVC --> ROUTE["HandlerMapping"]
-    ROUTE -->|URL của flow| FHM["FlowHandlerMapping"]
-    ROUTE -->|URL controller| CTRL["@Controller / @RestController"]
+    ROUTE -->|Flow URL| FHM["FlowHandlerMapping"]
+    ROUTE -->|Controller URL| CTRL["@Controller / @RestController"]
     FHM --> FHA["FlowHandlerAdapter"]
     FHA --> EXEC["FlowExecutor"]
     EXEC --> DEF["FlowDefinition / State machine"]
@@ -50,31 +50,31 @@ flowchart TB
     VIEW --> U
 ```
 
-Sơ đồ thể hiện các đường đi chính:
+The diagram shows the main paths:
 
-- Request tới URL được quản lý bởi Web Flow được MVC định tuyến tới flow handler.
-- Request tới endpoint thông thường được MVC chuyển tới controller.
-- Cả flow và controller có thể gọi cùng application service.
-- Service thực hiện nghiệp vụ và làm việc với repository/database hoặc hệ thống ngoài.
-- Flow executor sử dụng flow definition và execution repository để tiếp tục một hành trình đã bắt đầu.
+- Requests to URLs managed by Web Flow are routed by MVC to the flow handler.
+- Requests to regular endpoints are dispatched by MVC to controllers.
+- Both flows and controllers can call the same application services.
+- Services execute business logic and interact with repositories/databases or external systems.
+- The flow executor uses the flow definition and execution repository to resume an already-started journey.
 
-**Không phải mọi request Spring MVC đều đi qua Web Flow.** Web Flow là một integration trong Spring MVC, không phải một tầng bắt buộc cho mọi URL.
+**Not every Spring MVC request goes through Web Flow.** Web Flow is an integration inside Spring MVC, not a mandatory layer for every URL.
 
-## 3. Trách nhiệm của Spring MVC
+## 3. Responsibilities of Spring MVC
 
-Spring MVC là framework web của Spring, tổ chức việc xử lý HTTP request/response và kết nối handler với view hoặc response body. Trong kiến trúc này, MVC chịu trách nhiệm ở **biên giao tiếp web**.
+Spring MVC is Spring's web framework, organizing HTTP request/response handling and connecting handlers with views or response bodies. In this architecture, MVC is responsible at **the web communication boundary**.
 
-Các nhiệm vụ thường thuộc Spring MVC:
+Tasks typically belonging to Spring MVC:
 
-- Tiếp nhận request qua `DispatcherServlet`.
-- Chọn handler dựa trên URL, HTTP method và các điều kiện mapping.
-- Chạy controller, handler adapter và các interceptor phù hợp.
-- Đọc request parameter, header, path variable và body theo cơ chế MVC.
-- Kết nối view resolver với view công nghệ đang sử dụng.
-- Trả HTML, JSON, redirect hoặc HTTP status.
-- Phối hợp với filter/security, multipart và các thành phần servlet.
+- Receiving requests through `DispatcherServlet`.
+- Selecting handlers based on URL, HTTP method, and mapping conditions.
+- Running controllers, handler adapters, and appropriate interceptors.
+- Reading request parameters, headers, path variables, and bodies using MVC mechanisms.
+- Connecting the view resolver with the view technology in use.
+- Returning HTML, JSON, redirects, or HTTP statuses.
+- Coordinating with filters/security, multipart handling, and servlet components.
 
-Ví dụ controller thông thường:
+Example of a standard controller:
 
 ```java
 package com.example.web;
@@ -104,9 +104,9 @@ public class HelpController {
 }
 ```
 
-Controller trên nhận một request trang trợ giúp và trả logical view name. Nó không cần flow execution vì tương tác này chỉ có một trang và không có hành trình nhiều bước cần giữ trạng thái.
+The controller above handles a help page request and returns a logical view name. It does not need a flow execution because this interaction is single-page with no multi-step journey state to preserve.
 
-Một endpoint REST cũng thuộc Spring MVC:
+A REST endpoint also belongs to Spring MVC:
 
 ```java
 @RestController
@@ -126,11 +126,11 @@ class RegistrationApiController {
 }
 ```
 
-Controller REST chuyển request DTO sang application service và trả response. Không cần biến REST request thành `view-state` chỉ vì ứng dụng có sử dụng Web Flow ở một phần khác.
+The REST controller passes the request DTO to an application service and returns a response. There is no need to turn a REST request into a `view-state` merely because the application uses Web Flow elsewhere.
 
-### 3.1. MVC không tự quản lý hành trình wizard
+### 3.1. MVC Does Not Manage Wizard Journeys by Itself
 
-Spring MVC có thể xử lý nhiều endpoint:
+Spring MVC can handle multiple endpoints:
 
 ```text
 GET  /registration/details
@@ -139,27 +139,27 @@ GET  /registration/review
 POST /registration/review
 ```
 
-Nhưng nếu tự triển khai wizard bằng nhiều controller, ứng dụng phải tự quản lý bước hiện tại, dữ liệu bản nháp, quyền truy cập bước, back/refresh, session, validation và cách phục hồi khi người dùng gửi URL cũ.
+However, if you build a wizard manually with multiple controllers, the application has to manage the current step, draft data, step access control, back/refresh, session state, validation, and recovery when a user submits an old URL.
 
-Spring Web Flow cung cấp mô hình state machine và execution để quản lý những vấn đề này tập trung hơn. MVC vẫn là tầng nhận request và phát response; flow handler là integration point để MVC chuyển request vào Web Flow.
+Spring Web Flow provides a state machine and execution model to manage those concerns centrally. MVC remains the layer that receives requests and sends responses; the flow handler is the integration point for MVC to hand requests off to Web Flow.
 
-## 4. Trách nhiệm của Spring Web Flow
+## 4. Responsibilities of Spring Web Flow
 
-Spring Web Flow tập trung vào **conversation-oriented navigation**: một hành trình có trạng thái và kéo dài qua nhiều HTTP request.
+Spring Web Flow focuses on **conversation-oriented navigation**: a stateful journey spanning multiple HTTP requests.
 
-Các nhiệm vụ chính:
+Primary duties:
 
-- Đọc flow definition đã đăng ký trong `FlowDefinitionRegistry`.
-- Tạo hoặc tiếp tục một `FlowExecution`.
-- Theo dõi current state, event và transition.
-- Xử lý view-state, action-state, decision-state, subflow-state và end-state.
-- Phối hợp form binding/validation với view-state.
-- Quản lý flow variables và các scope của execution.
-- Lưu/khôi phục execution thông qua `FlowExecutionRepository`.
-- Tạo view/flow URL và điều phối việc hiển thị sau event.
-- Hỗ trợ kiểm thử flow như một state machine.
+- Reading flow definitions registered in `FlowDefinitionRegistry`.
+- Creating or resuming a `FlowExecution`.
+- Tracking the current state, events, and transitions.
+- Processing view-states, action-states, decision-states, subflow-states, and end-states.
+- Coordinating form binding/validation with view-states.
+- Managing flow variables and execution scopes.
+- Persisting/restoring executions through `FlowExecutionRepository`.
+- Generating view/flow URLs and coordinating rendering after events.
+- Supporting testing of flows as state machines.
 
-Ví dụ flow:
+Flow example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -195,39 +195,39 @@ Ví dụ flow:
 </flow>
 ```
 
-Flow này mô tả hành trình:
+This flow describes the journey:
 
-1. Hiển thị form `enterDetails`.
-2. Nhận event `next`, bind và validate dữ liệu rồi tới `review`.
-3. Cho phép quay lại bằng `back`.
-4. Nhận `confirm` và gọi service trong `saveRegistration`.
-5. Nếu action trả outcome thành công, kết thúc ở `completed`.
+1. Display the `enterDetails` form.
+2. Receive the `next` event, bind and validate data, and move to `review`.
+3. Allow going back via `back`.
+4. Receive `confirm` and call the service in `saveRegistration`.
+5. If the action returns a success outcome, end at `completed`.
 
-Web Flow quyết định **khi nào gọi** `registrationService.register(...)` theo hành trình. Service mới quyết định **đăng ký có hợp lệ và được ghi nhận hay không**.
+Web Flow decides **when to call** `registrationService.register(...)` along the journey. The service decides **whether the registration is valid and accepted**.
 
-### 4.1. Flow definition không phải flow execution
+### 4.1. A Flow Definition Is Not a Flow Execution
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| `FlowDefinition` | Bản mô tả state/transition, có thể dùng lại | Definition `registration` |
-| `FlowExecution` | Một lần chạy cụ thể của definition | Người A đang ở `review` |
-| `FlowExecutor` | API điều phối launch/resume/refresh | Tiếp tục execution sau POST |
-| `FlowExecutionRepository` | Lưu và khôi phục execution/key/snapshot theo cấu hình | Resume wizard từ request sau |
-| `FlowDefinitionRegistry` | Đăng ký và tra cứu definition theo flow ID | ID `registration` |
+| `FlowDefinition` | Reusable description of states/transitions | `registration` definition |
+| `FlowExecution` | A specific running instance of a definition | User A is at `review` |
+| `FlowExecutor` | API coordinating launch/resume/refresh | Resume execution after POST |
+| `FlowExecutionRepository` | Persists and restores execution/key/snapshots per config | Resume wizard on the next request |
+| `FlowDefinitionRegistry` | Registers and looks up definitions by flow ID | ID `registration` |
 
-Hai người dùng cùng chạy `registration` có hai flow executions riêng, dù cùng dùng một definition. Dữ liệu trong flow scope của người này không được chia sẻ với người kia chỉ vì cùng flow ID.
+Two users running `registration` at the same time have two separate flow executions, even though they share one definition. Data in one user's flow scope is not shared with another user just because they share the same flow ID.
 
-## 5. Tầng nghiệp vụ: nơi quyết định dữ liệu và hành động thật
+## 5. Business Layer: Where Real Data and Actions Are Decided
 
-Tầng nghiệp vụ thường bao gồm:
+The business layer typically includes:
 
-- **Application service:** điều phối use case như đăng ký, đặt hàng, thanh toán.
-- **Domain model/domain service:** quy tắc nghiệp vụ và invariant.
-- **Repository:** lưu/đọc dữ liệu nghiệp vụ.
-- **Integration adapter:** giao tiếp với payment gateway, email, CRM hoặc dịch vụ khác.
-- **Transaction boundary:** xác định phạm vi commit/rollback cho một thao tác nghiệp vụ.
+- **Application service:** orchestrates use cases such as registration, ordering, and payment.
+- **Domain model/domain service:** business rules and invariants.
+- **Repository:** persists/reads business data.
+- **Integration adapter:** communicates with payment gateways, email, CRM, or other services.
+- **Transaction boundary:** defines the commit/rollback scope for a business operation.
 
-Ví dụ service:
+Service example:
 
 ```java
 package com.example.registration;
@@ -262,19 +262,19 @@ public class RegistrationService {
 }
 ```
 
-Đây là ví dụ minh họa: class repository, domain object, DTO và exception phải được ứng dụng định nghĩa. Điểm quan trọng là service:
+This is an illustrative example: repository classes, domain objects, DTOs, and exceptions must be defined by the application. The key point is that the service:
 
-- Kiểm tra quy tắc nghiệp vụ, ví dụ email đã đăng ký hay chưa.
-- Tạo domain object và lưu dữ liệu.
-- Đặt transaction tại ranh giới thao tác ghi.
-- Trả kết quả để flow quyết định bước giao diện tiếp theo.
+- Checks business rules, such as whether the email is already registered.
+- Creates domain objects and persists data.
+- Places the transaction at the write operation boundary.
+- Returns results so the flow can decide the next UI step.
 
-### 5.1. Không đưa quy tắc domain vào flow XML
+### 5.1. Do Not Put Domain Rules Into Flow XML
 
-Không nên biến flow thành nơi viết những biểu thức dài như:
+Do not turn the flow into a place for long expressions such as:
 
 ```xml
-<!-- Không nên nhúng nhiều quy tắc nghiệp vụ vào flow definition. -->
+<!-- Do not embed extensive business rules into the flow definition. -->
 <decision-state id="checkEligibility">
     <if test="registration.age >= 18
               and registration.country == 'VN'
@@ -285,9 +285,9 @@ Không nên biến flow thành nơi viết những biểu thức dài như:
 </decision-state>
 ```
 
-Cấu hình này trộn nhiều chính sách nghiệp vụ, truy cập service và điều kiện điều hướng. Khi quy tắc thay đổi, XML khó kiểm thử đơn vị và khó tái sử dụng ở REST, batch hoặc một luồng khác.
+This configuration mixes multiple business policies, service calls, and navigation conditions. When rules change, XML is difficult to unit test and hard to reuse in REST, batch jobs, or another flow.
 
-Nên chuyển việc đánh giá thành một service/domain operation:
+Instead, move evaluation into a service/domain operation:
 
 ```java
 public enum Eligibility {
@@ -299,14 +299,14 @@ public enum Eligibility {
 @Service
 public class EligibilityService {
     public Eligibility assess(RegistrationDraft draft) {
-        // Tập trung chính sách nghiệp vụ ở đây.
-        // Ví dụ này chỉ minh họa vị trí của quy tắc.
+        // Centralize business policy here.
+        // This example only illustrates where rules belong.
         return Eligibility.APPROVED;
     }
 }
 ```
 
-Sau đó flow chỉ điều phối outcome:
+Then the flow merely coordinates the outcome:
 
 ```xml
 <action-state id="assessEligibility">
@@ -317,11 +317,11 @@ Sau đó flow chỉ điều phối outcome:
 </action-state>
 ```
 
-Flow vẫn có thể chứa một điều kiện đơn giản như `registration.isBusinessCustomer()` để chọn trang. Tuy nhiên, những quy tắc domain quan trọng nên có tên, test và hợp đồng rõ trong tầng nghiệp vụ.
+A flow may still contain a simple condition like `registration.isBusinessCustomer()` to pick a page. However, important domain rules should have clear names, tests, and contracts in the business layer.
 
-## 6. Request đi từ Spring MVC tới Web Flow như thế nào?
+## 6. How Does a Request Travel from Spring MVC to Web Flow?
 
-Khi Web Flow được tích hợp với Spring MVC, một flow request đi qua các thành phần chính:
+When Web Flow is integrated with Spring MVC, a flow request passes through the main components:
 
 ```mermaid
 sequenceDiagram
@@ -333,40 +333,40 @@ sequenceDiagram
     participant R as FlowExecutionRepository
     participant S as Application Service
     U->>D: POST /registration + execution key + event
-    D->>M: Tìm handler cho request
-    M-->>D: FlowHandler cho registration
-    D->>A: Chuyển request tới adapter
+    D->>M: Find handler for request
+    M-->>D: FlowHandler for registration
+    D->>A: Forward request to adapter
     A->>E: resumeExecution(key, event)
-    E->>R: Khôi phục FlowExecution
+    E->>R: Restore FlowExecution
     E->>E: Bind / validate / transition
-    opt Action-state cần nghiệp vụ
-        E->>S: Gọi service method
-        S-->>E: DTO hoặc outcome
+    opt Action-state needs business logic
+        E->>S: Call service method
+        S-->>E: DTO or outcome
     end
-    E->>R: Lưu execution tiếp theo nếu còn hoạt động
+    E->>R: Save updated execution if still active
     E-->>A: View/redirect/end result
     A-->>D: HTTP response
     D-->>U: HTML / redirect / response
 ```
 
-### Vai trò từng thành phần
+### Role of Each Component
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `DispatcherServlet` | Điểm vào của Spring MVC cho HTTP request |
-| `FlowHandlerMapping` | Nhận diện URL và tìm flow handler dựa trên flow registry |
-| `FlowHandlerAdapter` | Chuyển request/response thành thao tác với Web Flow |
-| `FlowExecutor` | Launch, resume hoặc refresh execution |
-| `FlowDefinitionRegistry` | Cung cấp definition theo flow ID |
-| `FlowExecutionRepository` | Lưu/khôi phục execution theo key và snapshot policy |
-| `ViewResolver` | Tìm view template khi flow yêu cầu render |
-| Spring service | Thực thi use case và quy tắc nghiệp vụ |
+| `DispatcherServlet` | Spring MVC entry point for HTTP requests |
+| `FlowHandlerMapping` | Recognizes URLs and locates flow handlers using the flow registry |
+| `FlowHandlerAdapter` | Translates request/response into Web Flow operations |
+| `FlowExecutor` | Launches, resumes, or refreshes executions |
+| `FlowDefinitionRegistry` | Provides definitions by flow ID |
+| `FlowExecutionRepository` | Persists/restores executions per key and snapshot policy |
+| `ViewResolver` | Resolves view templates when the flow requests rendering |
+| Spring service | Executes use cases and business rules |
 
-`FlowHandlerMapping` và `FlowHandlerAdapter` là hai phần integration riêng: một phần **chọn handler**, phần còn lại **thực thi handler**. Không nên nhầm chúng với `FlowExecutor`, vốn điều phối state machine.
+`FlowHandlerMapping` and `FlowHandlerAdapter` are two separate integration pieces: one **selects the handler**, and the other **executes the handler**. Do not confuse them with `FlowExecutor`, which orchestrates the state machine.
 
-### 6.1. Cấu hình XML tối thiểu
+### 6.1. Minimal XML Configuration
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -389,21 +389,21 @@ Một cấu hình minh họa:
 </bean>
 ```
 
-Đoạn cấu hình cần đặt trong Spring bean context có khai báo namespace/schema `webflow`. Ứng dụng cũng phải cấu hình `DispatcherServlet`, view resolver và các bean nghiệp vụ. Giá trị `order` cần được chọn sao cho flow mapping được kiểm tra trước các mapping rộng có thể bắt cùng URL; không sao chép máy móc khi ứng dụng có routing riêng.
+This snippet must live in a Spring bean context declaring the `webflow` namespace/schema. The application must also configure `DispatcherServlet`, a view resolver, and business beans. The `order` value must be chosen so flow mappings are checked before broad mappings that might catch the same URL; do not copy blindly when your application has custom routing.
 
-### 6.2. Không phải mỗi state là một MVC handler
+### 6.2. Not Every State Is an MVC Handler
 
-URL `/registration` thường xác định **flow ID**. Các state `enterDetails`, `review` và `saveRegistration` là nội bộ definition. Khi người dùng bấm nút, request gửi execution key và event để engine tiếp tục state hiện hành.
+The `/registration` URL typically identifies the **flow ID**. States `enterDetails`, `review`, and `saveRegistration` are internal to the definition. When the user clicks a button, the request sends an execution key and an event so the engine continues from the current state.
 
-Vì thế không cần viết ba controller method riêng chỉ để đi từ nhập thông tin sang xem lại rồi xác nhận. Một flow handler xử lý hành trình; flow definition xác định state transition.
+Thus you do not need to write three separate controller methods just to go from entering info to reviewing and confirming. One flow handler serves the journey; the flow definition specifies state transitions.
 
-## 7. Ai chịu trách nhiệm form binding và validation?
+## 7. Who Is Responsible for Form Binding and Validation?
 
-Cần phân biệt **validation đầu vào giao diện** và **validation nghiệp vụ**.
+Distinguish **UI input validation** from **business validation**.
 
-### 7.1. View-state và binding
+### 7.1. View-State and Binding
 
-Một `view-state` có thể chỉ định model:
+A `view-state` can specify a model:
 
 ```xml
 <view-state id="enterDetails"
@@ -417,77 +417,77 @@ Một `view-state` có thể chỉ định model:
 </view-state>
 ```
 
-Web Flow phối hợp binding/conversion/validation với view-state. Khi người dùng submit event `next`:
+Web Flow coordinates binding/conversion/validation with the view-state. When the user submits the `next` event:
 
-1. Request parameters được bind vào model theo binder.
-2. Converter chuyển kiểu nếu cần.
-3. Validation kiểm tra dữ liệu theo cấu hình.
-4. Nếu hợp lệ, transition có thể được thực hiện.
-5. Nếu không hợp lệ, flow thường giữ ở view-state và render lỗi để người dùng sửa.
+1. Request parameters are bound onto the model per the binder.
+2. Converters perform type conversion if needed.
+3. Validation checks the data according to configuration.
+4. If valid, the transition can execute.
+5. If invalid, the flow typically stays on the view-state and renders errors for the user to fix.
 
-`required="true"` chỉ là một phần của kiểm tra field; không thay thế mọi constraint hoặc quy tắc domain. Ví dụ email có đúng định dạng hay không cần converter/validator phù hợp.
+`required="true"` is only part of field checking; it does not replace all constraints or domain rules. For example, whether an email is validly formatted requires appropriate converters/validators.
 
-### 7.2. Spring MVC binding và Web Flow binding có liên hệ nhưng không đồng nhất
+### 7.2. Spring MVC Binding and Web Flow Binding Are Related, Not Identical
 
-Controller MVC có thể dùng `@ModelAttribute`, `@Valid` và `BindingResult` để bind/validate một request handler. Web Flow có binder và lifecycle gắn với view-state, model của flow và execution.
+An MVC controller can use `@ModelAttribute`, `@Valid`, and `BindingResult` to bind/validate a request handler. Web Flow has its own binder and lifecycle tied to the view-state, flow model, and execution.
 
-Cả hai có thể dùng các converter/validator của Spring tùy cấu hình, nhưng không nên nghĩ rằng mỗi request flow sẽ đi qua một method `@PostMapping` để dùng `BindingResult` của controller. Flow adapter tiếp nhận request và Web Flow quản lý event/state.
+Both can use Spring's converters/validators depending on configuration, yet you should not assume every flow request passes through a `@PostMapping` method using a controller's `BindingResult`. The flow adapter accepts the request, and Web Flow manages events/states.
 
-### 7.3. Validation nghiệp vụ thuộc service/domain
+### 7.3. Business Validation Belongs to Service/Domain
 
-Ví dụ email đã tồn tại hoặc người dùng không được phép đăng ký một loại dịch vụ là quy tắc nghiệp vụ. Cần kiểm tra trong service/domain trước khi ghi, ngay cả khi form đã validate thành công.
+For example, whether an email already exists or whether a user is allowed to register for a service tier is a business rule. It must be checked in the service/domain before writing, even when the form validated cleanly.
 
-Không dựa vào hidden field, JavaScript validation hoặc binder để bảo vệ invariant dữ liệu. Người dùng có thể bỏ qua UI và gửi HTTP request trực tiếp.
+Do not rely on hidden fields, JavaScript validation, or binders to protect data invariants. Users can bypass the UI and send HTTP requests directly.
 
-## 8. Ai quản lý state và dữ liệu qua nhiều request?
+## 8. Who Manages State and Data Across Multiple Requests?
 
-Web Flow quản lý **trạng thái của hành trình**, còn session là cơ chế phiên ở tầng servlet và database là nơi lưu dữ liệu nghiệp vụ bền vững. Ba thứ này không đồng nhất.
+Web Flow manages **journey state**, while the session is a servlet-layer session mechanism and the database is where durable business data lives. These three are not identical.
 
-| Khái niệm | Phạm vi | Ví dụ |
+| Concept | Scope | Example |
 | --- | --- | --- |
-| HTTP session | Phiên của người dùng trong servlet container | Authentication/session attributes |
-| Flow execution | Một lần chạy flow | Người A đang ở bước review |
-| `flowScope` | Dữ liệu trong flow session | Bản nháp đăng ký qua nhiều bước |
-| `viewScope` | Dữ liệu của view-state hiện hành | Danh sách lựa chọn của trang |
-| `requestScope` | Một request | Giá trị tạm trong lần xử lý |
-| `flashScope` | Dữ liệu ngắn hạn theo cơ chế Web Flow | Thông báo sau thao tác |
-| `conversationScope` | Conversation có thể gồm flow và subflow | Dữ liệu cần chia sẻ trong một hành trình lớn |
+| HTTP session | User's session in the servlet container | Authentication/session attributes |
+| Flow execution | One running flow instance | User A is at the review step |
+| `flowScope` | Data within a flow session | Multi-step registration draft |
+| `viewScope` | Data for the active view-state | Option list for the page |
+| `requestScope` | Single request | Temporary value during processing |
+| `flashScope` | Short-lived data per Web Flow mechanics | Post-action notification |
+| `conversationScope` | Conversation that may span flows and subflows | Data shared across a large journey |
 
-Ví dụ flow variable:
+Flow variable example:
 
 ```xml
 <var name="registration"
      class="com.example.registration.RegistrationDraft" />
 ```
 
-Biến `registration` thuộc execution cụ thể. Khi người dùng chuyển từ `enterDetails` sang `review`, dữ liệu vẫn còn trong flow scope nếu execution còn hoạt động.
+The `registration` variable belongs to a specific execution. When the user moves from `enterDetails` to `review`, the data remains in flow scope while the execution stays active.
 
-**Không nên lưu connection, EntityManager, stream hoặc object graph khổng lồ trong flow scope.** Repository có thể cần serialize/snapshot execution. Chỉ giữ DTO/bản nháp vừa phải hoặc ID tham chiếu; dữ liệu cần tồn tại lâu nên lưu qua application service/database.
+**Do not store connections, `EntityManager`, streams, or huge object graphs in flow scope.** The repository may need to serialize/snapshot executions. Keep only reasonably sized DTOs/drafts or reference IDs; data that must survive long-term should be saved through application services/databases.
 
-## 9. Transaction thuộc service, không kéo dài suốt wizard
+## 9. Transactions Belong to Services, Never Spanning the Entire Wizard
 
-Một hành trình đăng ký có thể kéo dài nhiều phút hoặc lâu hơn:
+A registration journey can last several minutes or longer:
 
 ```text
-HTTP request 1: mở form
-   -> pause tại enterDetails
-   -> response trả về browser
+HTTP request 1: open form
+   -> pause at enterDetails
+   -> response returned to browser
 
-HTTP request 2: người dùng bấm next
+HTTP request 2: user clicks next
    -> resume
-   -> pause tại review
-   -> response trả về browser
+   -> pause at review
+   -> response returned to browser
 
-HTTP request 3: người dùng bấm confirm
+HTTP request 3: user clicks confirm
    -> resume
-   -> gọi RegistrationService.register()
+   -> call RegistrationService.register()
    -> commit transaction
    -> end-state completed
 ```
 
-**Không mở một database transaction kéo dài từ lúc vào flow cho tới lúc người dùng xác nhận.** Người dùng có thể đóng browser, mất mạng hoặc để form mở hàng giờ. Giữ transaction/connection xuyên khoảng thời gian đó sẽ gây khóa, tiêu tốn tài nguyên và làm hệ thống khó mở rộng.
+**Do not open a database transaction from the moment the flow starts until the user confirms.** A user may close the browser, lose network connectivity, or leave the form open for hours. Holding a transaction/connection across that span causes locks, exhausts resources, and hurts scalability.
 
-Đặt transaction ở service method thực hiện một thao tác nghiệp vụ có ranh giới rõ:
+Place transactions on service methods performing well-bounded business operations:
 
 ```java
 @Service
@@ -495,88 +495,88 @@ public class RegistrationService {
 
     @Transactional
     public RegistrationReceipt register(RegistrationCommand command) {
-        // Kiểm tra invariant, ghi dữ liệu và commit/rollback
-        // trong một transaction ngắn.
+        // Verify invariants, write data, and commit/roll back
+        // within one short transaction.
         return performRegistration(command);
     }
 }
 ```
 
-Flow chỉ điều phối **khi nào gọi** service. Service chịu trách nhiệm **phạm vi transaction**. Nếu một quy trình cần giữ trạng thái nghiệp vụ lâu, dùng draft/status record, reservation, timeout hoặc saga/process manager tùy domain; không giữ transaction database mở trong lúc chờ form.
+The flow only orchestrates **when to invoke** the service. The service is responsible for **transaction boundaries**. If a process needs long-lived business state, use a draft/status record, reservation, timeout, or saga/process manager per domain; never keep a database transaction open while waiting on a form.
 
-### 9.1. Retry và side effect
+### 9.1. Retries and Side Effects
 
-Một event `confirm` có thể được gửi lại do double-click, browser retry, nhiều tab hoặc snapshot cũ. PRG giúp giảm form resubmission sau Refresh nhưng không bảo đảm exactly-once.
+A `confirm` event can be resent due to double-clicks, browser retries, multiple tabs, or stale snapshots. PRG helps reduce form resubmission after Refresh, yet does not guarantee exactly-once execution.
 
-Với thao tác tạo đơn/thanh toán:
+For order-creation or payment operations:
 
-- Tạo operation/idempotency key ở tầng ứng dụng.
-- Lưu kết quả lệnh và áp dụng unique constraint phù hợp.
-- Gửi idempotency key tới payment provider nếu API hỗ trợ.
-- Dùng transactional outbox hoặc cơ chế chống lặp cho email/event ngoài database.
-- Nếu response bị mất, tra cứu trạng thái command trước khi thực hiện lại.
+- Generate an operation/idempotency key at the application layer.
+- Persist command results and apply an appropriate unique constraint.
+- Forward the idempotency key to payment providers if their API supports it.
+- Use a transactional outbox or deduplication mechanism for emails/events outside the database.
+- If a response is lost, query command status before executing again.
 
-Không dùng flow execution key làm idempotency key mặc định; execution key phục vụ khôi phục state, không phải định danh nghiệp vụ bền vững.
+Never use the flow execution key as a default idempotency key; execution keys serve state restoration, not durable business identification.
 
-## 10. Security: ai kiểm tra quyền và ở đâu?
+## 10. Security: Who Checks Permissions and Where?
 
-Spring Security thường nằm ở tầng filter/security chain và có thể kết hợp method security ở service. Web Flow điều phối state nhưng **không thay thế authorization**.
+Spring Security typically lives in the filter/security chain and can combine with method security in services. Web Flow orchestrates state, yet **does not replace authorization**.
 
-| Nhu cầu | Nơi xử lý thích hợp |
+| Need | Appropriate place to handle |
 | --- | --- |
-| Xác thực người dùng | Spring Security / identity provider |
-| Bảo vệ URL entry point của flow | HTTP security rules |
-| Kiểm tra quyền thao tác nghiệp vụ | Service/domain authorization |
-| Bảo vệ request POST | CSRF protection theo cấu hình |
-| Kiểm tra quyền với bản ghi cụ thể | Service/repository theo principal và resource |
-| Ẩn/hiện nút theo UI | Có thể hỗ trợ UX, không thay thế kiểm tra server |
+| User authentication | Spring Security / identity provider |
+| Protecting flow entry-point URLs | HTTP security rules |
+| Checking business operation permissions | Service/domain authorization |
+| Protecting POST requests | CSRF protection per config |
+| Checking permissions on a specific record | Service/repository based on principal and resource |
+| Showing/hiding buttons in UI | May aid UX, does not replace server checks |
 
-Ví dụ: flow `editProfile` có thể chỉ hiển thị profile của người đang đăng nhập, nhưng service `profileService.update(userId, command)` vẫn phải kiểm tra người đó có quyền cập nhật user ID tương ứng.
+For example, an `editProfile` flow might display only the logged-in user's profile, yet `profileService.update(userId, command)` must still verify that the caller has permission to update that user ID.
 
-Không coi flow ID hoặc execution key là bí mật đủ để cấp quyền. Người dùng có thể chỉnh request parameter; server phải kiểm tra quyền trên mỗi thao tác quan trọng.
+Never treat a flow ID or execution key as a secret sufficient to grant access. Users can alter request parameters; the server must verify permissions on every sensitive operation.
 
-## 11. Exception và phục hồi: phân chia đúng tầng
+## 11. Exceptions and Recovery: Separating Layers Properly
 
-Có nhiều loại lỗi với cách xử lý khác nhau:
+Different kinds of errors require different handling:
 
-| Loại lỗi | Nơi phát hiện/chịu trách nhiệm chính | Hướng xử lý |
+| Error type | Primary detection/responsibility | Handling approach |
 | --- | --- | --- |
-| Form thiếu field hoặc sai kiểu | Binding/conversion/validation của view-state | Giữ form, hiển thị message |
-| Quy tắc domain không thỏa | Service/domain | Trả outcome nghiệp vụ hoặc validation result |
-| Database lỗi trong transaction | Repository/service | Rollback, log và xử lý exception |
-| Payment timeout | Integration service | Tra cứu trạng thái, retry có idempotency |
-| Không có transition cho event | Flow definition/execution | Từ chối event, kiểm tra state và request |
-| Execution key hết hạn | Execution repository/handler | Thông báo phiên hết hạn, khôi phục an toàn |
-| View template không tồn tại | MVC view resolution | Sửa view ID/resolver hoặc error page |
-| User không có quyền | Security/service authorization | Từ chối truy cập, không tiết lộ dữ liệu |
+| Missing field or wrong type in form | View-state binding/conversion/validation | Keep form, display messages |
+| Domain rule unsatisfied | Service/domain | Return business outcome or validation result |
+| Database error inside transaction | Repository/service | Roll back, log, and handle exception |
+| Payment timeout | Integration service | Query status, retry with idempotency |
+| No transition for event | Flow definition/execution | Reject event, check state and request |
+| Expired execution key | Execution repository/handler | Notify session expired, recover safely |
+| Missing view template | MVC view resolution | Fix view ID/resolver or error page |
+| Unauthorized user | Security/service authorization | Deny access without leaking data |
 
-**Exception không tự động trở thành event `error`.** Nếu service ném exception, cần exception handler hoặc contract action rõ ràng. Một transition `on="error"` chỉ phù hợp khi action thực sự phát outcome đó theo cách đã cấu hình.
+**Exceptions do not automatically become an `error` event.** If a service throws an exception, you need an explicit exception handler or action contract. An `on="error"` transition only fits when the action actually emits that outcome as configured.
 
-### 11.1. Không khởi động lại nghiệp vụ một cách mù quáng
+### 11.1. Never Blindly Restart a Business Operation
 
-Nếu execution key cũ không còn tồn tại, handler có thể trả lỗi hoặc áp dụng chính sách khởi chạy flow mới tùy cấu hình. Đối với form nhập thông tin, bắt đầu lại có thể chấp nhận. Với thao tác thanh toán/đặt hàng, trước tiên phải kiểm tra database/provider xem command trước đã thành công chưa.
+If an old execution key no longer exists, the handler may return an error or apply a policy to launch a new flow depending on configuration. For an input form, starting over may be acceptable. For payment/order operations, first check the database/provider to see whether the prior command already succeeded.
 
-Flow phục hồi UI; service/database phục hồi tính đúng đắn nghiệp vụ.
+The flow recovers UI state; services and the database preserve business correctness.
 
-## 12. Khi nào dùng controller, khi nào dùng Web Flow?
+## 12. When to Use a Controller, When to Use Web Flow?
 
-Không cần dùng Web Flow cho mọi trang. Lựa chọn phụ thuộc vào **độ dài và tính trạng thái của hành trình**, không phải chỉ số lượng URL.
+Web Flow is not needed for every page. The choice depends on **the length and statefulness of the journey**, not merely the number of URLs.
 
-| Tình huống | Spring MVC controller | Spring Web Flow |
+| Situation | Spring MVC controller | Spring Web Flow |
 | --- | --- | --- |
-| Trang thông tin tĩnh/đơn giản | Phù hợp | Thường không cần |
-| REST API trả JSON | Phù hợp | Thường không phù hợp |
-| CRUD một màn hình | Phù hợp | Có thể quá nặng |
-| Form đơn giản, submit một lần | Phù hợp | Không nhất thiết |
-| Wizard nhiều bước có Back/Cancel | Có thể tự làm nhưng phải quản lý state | Rất phù hợp |
-| Quy trình cần giữ bản nháp qua nhiều request | Có thể dùng session/service | Phù hợp nếu hành trình cần state machine |
-| Quy trình có nhánh theo lựa chọn | Controller có thể xử lý | Decision/action/subflow thể hiện rõ hơn |
-| Subflow dùng lại nhiều bước | Tự tổ chức phức tạp | Có hỗ trợ subflow |
-| Công việc nền kéo dài nhiều giờ/ngày | Không giữ HTTP request | Web Flow cũng không thay thế job/workflow engine bền vững |
+| Static/simple info page | Suitable | Usually unnecessary |
+| JSON REST API | Suitable | Usually unsuitable |
+| Single-screen CRUD | Suitable | Likely too heavy |
+| Simple one-submit form | Suitable | Not necessary |
+| Multi-step wizard with Back/Cancel | Possible manually, must manage state | Very suitable |
+| Process keeping a draft across requests | Possible via session/service | Suitable if journey needs a state machine |
+| Process branching by selections | Controller can handle | Decision/action/subflow expresses it clearer |
+| Reusable multi-step sub-process | Complex to organize manually | Built-in subflow support |
+| Background work lasting hours/days | Do not hold HTTP requests | Web Flow also does not replace durable job/workflow engines |
 
-### 12.1. Dùng controller khi tương tác đơn giản
+### 12.1. Use a Controller for Simple Interactions
 
-Ví dụ cập nhật một preference:
+Example of updating a preference:
 
 ```java
 @PostMapping("/preferences")
@@ -593,24 +593,24 @@ public String updatePreferences(
 }
 ```
 
-Một request, một model form, một thao tác cập nhật và redirect. Không cần tạo flow chỉ để quản lý hai state.
+One request, one form model, one update operation, and a redirect. No flow is needed just to manage two states.
 
-### 12.2. Dùng Web Flow khi hành trình có nhiều bước thực sự
+### 12.2. Use Web Flow When the Journey Truly Has Multiple Steps
 
-Ví dụ onboarding:
+Onboarding example:
 
-- Bước 1: nhập thông tin cá nhân.
-- Bước 2: chọn gói dịch vụ.
-- Bước 3: xác minh thông tin.
-- Bước 4: xem lại.
-- Bước 5: xác nhận.
-- Các nhánh có thể quay lại, hủy, yêu cầu bổ sung hoặc đi qua subflow.
+- Step 1: enter personal details.
+- Step 2: choose a service plan.
+- Step 3: verify information.
+- Step 4: review.
+- Step 5: confirm.
+- Branches allow going back, canceling, requesting additional input, or passing through subflows.
 
-Flow definition diễn tả rõ state machine và execution repository giúp khôi phục hành trình giữa các request. Service vẫn xử lý nghiệp vụ ở từng bước.
+A flow definition clearly expresses the state machine, and the execution repository restores the journey across requests. Services still handle business logic at each step.
 
-### 12.3. Kết hợp controller và flow trong cùng ứng dụng
+### 12.3. Combining Controllers and Flows in the Same Application
 
-Một ứng dụng có thể dùng:
+One application can use:
 
 ```text
 GET /home                 -> HomeController
@@ -621,13 +621,13 @@ GET /checkout             -> Web Flow: checkout
 GET /receipts/{id}        -> ReceiptController
 ```
 
-Controller phục vụ các trang/endpoint độc lập và trang tra cứu kết quả. Web Flow quản lý các wizard. Cả hai có thể gọi chung application services, nhưng không nên có hai nơi triển khai cùng một quy tắc nghiệp vụ.
+Controllers serve standalone pages/endpoints and result lookup views. Web Flow manages wizards. Both can call shared application services, rather than duplicating the same business rules in two places.
 
-## 13. Subflow: Web Flow chia nhỏ hành trình ra sao?
+## 13. Subflow: How Does Web Flow Break Down a Journey?
 
-Khi một quy trình lớn có bước con tái sử dụng, Web Flow hỗ trợ `subflow-state`. Ví dụ checkout cần chọn địa chỉ giao hàng; registration cũng cần xác minh địa chỉ.
+When a large process has a reusable sub-process, Web Flow supports `subflow-state`. For example, `checkout` needs a shipping address; `registration` also needs address verification.
 
-Flow cha:
+Parent flow:
 
 ```xml
 <subflow-state id="collectAddress" subflow="address">
@@ -637,20 +637,20 @@ Flow cha:
 </subflow-state>
 ```
 
-Flow con `address` thực hiện các bước nhập/chọn địa chỉ và kết thúc bằng outcome `addressSaved` hoặc `cancelled`. Flow cha nhận outcome và tiếp tục transition tương ứng.
+The `address` child flow runs the address entry/selection steps and ends with outcome `addressSaved` or `cancelled`. The parent flow receives the outcome and follows the corresponding transition.
 
-Phân chia trách nhiệm:
+Division of responsibilities:
 
-- **Parent flow:** điều phối hành trình lớn và quyết định khi nào gọi quy trình địa chỉ.
-- **Subflow:** sở hữu các state của bước địa chỉ và trả outcome.
-- **Service:** kiểm tra/lưu địa chỉ thật, áp dụng quyền và transaction.
-- **Spring MVC:** tiếp nhận HTTP request cho conversation đang hoạt động.
+- **Parent flow:** orchestrates the overarching journey and decides when to invoke the address flow.
+- **Subflow:** owns the states of the address step and returns an outcome.
+- **Service:** validates/persists the actual address, enforces permissions and transactions.
+- **Spring MVC:** receives HTTP requests for the active conversation.
 
-Subflow không phải một request/controller riêng cho mỗi bước. Nó là một flow session con trong conversation của Web Flow.
+A subflow is not a separate request/controller for each step. It is a child flow session inside Web Flow's conversation.
 
-## 14. Cấu trúc dự án và cách tổ chức code
+## 14. Project Structure and Code Organization
 
-Một cấu trúc tham khảo:
+A reference layout:
 
 ```text
 src/main/java/
@@ -684,134 +684,134 @@ src/main/webapp/WEB-INF/
     └── receipts/
 ```
 
-Một số quy tắc tổ chức:
+Some organizational rules:
 
-- Đặt flow XML gần các view mà nó điều phối để dễ bảo trì.
-- Giữ model form/draft đơn giản, có thể lưu trong execution.
-- Giữ service ở package nghiệp vụ, không đặt logic vào controller hoặc XML.
-- Dùng repository cho persistence, không truy cập database trực tiếp từ view.
-- Dùng DTO/command cho dữ liệu qua ranh giới web và service.
-- Giữ cấu hình flow/MVC ở package config.
-- Nếu nhiều flow dùng chung một service, để service làm nơi giữ quy tắc domain dùng chung.
+- Place flow XML close to the views it coordinates for maintainability.
+- Keep form/draft models simple and suitable for execution storage.
+- Keep services in business packages; do not put logic into controllers or XML.
+- Use repositories for persistence; never access the database directly from views.
+- Use DTOs/commands for data crossing the web-to-service boundary.
+- Keep flow/MVC configuration in a config package.
+- If multiple flows share a service, let that service hold the shared domain rules.
 
-Không bắt buộc dùng đúng cấu trúc thư mục trên. Quan trọng là ranh giới phụ thuộc rõ ràng và không để view/XML gọi trực tiếp persistence implementation.
+You do not have to follow this exact directory layout. What matters are clear dependency boundaries and never letting views/XML invoke persistence implementations directly.
 
-## 15. Kiểm thử theo từng trách nhiệm
+## 15. Testing by Responsibility
 
-Không một test đơn lẻ nào chứng minh toàn bộ kiến trúc đúng. Chia kiểm thử theo lớp:
+No single test proves the entire architecture is sound. Split testing by layer:
 
-### 15.1. Test service/domain
+### 15.1. Service/Domain Tests
 
-Kiểm tra quy tắc nghiệp vụ độc lập với Web Flow:
+Verify business rules independently of Web Flow:
 
-- Đăng ký thành công khi dữ liệu hợp lệ.
-- Từ chối email đã tồn tại.
-- Transaction rollback khi repository thất bại.
-- Authorization ngăn người dùng cập nhật tài nguyên không thuộc quyền.
-- Cùng idempotency key không tạo bản ghi trùng khi retry.
+- Registration succeeds with valid data.
+- Rejects an already-existing email.
+- Transaction rolls back when the repository fails.
+- Authorization prevents updating resources the user does not own.
+- Repeated calls with the same idempotency key do not create duplicate records.
 
-Service test không cần tạo HTTP request hoặc flow execution.
+Service tests do not need to construct HTTP requests or flow executions.
 
-### 15.2. Test flow definition/execution
+### 15.2. Flow Definition/Execution Tests
 
-Kiểm tra state machine:
+Verify the state machine:
 
-- Launch flow vào state ban đầu.
-- Event `next` chuyển đúng state khi dữ liệu hợp lệ.
-- Validation failure giữ người dùng ở view-state.
-- Event `back`/`cancel` hoạt động theo transition.
-- Action-state gọi service với tham số phù hợp.
-- Decision-state chọn nhánh đúng.
-- Subflow trả outcome mà parent xử lý đúng.
-- End-state kết thúc execution.
+- Launching the flow enters the initial state.
+- The `next` event transitions to the right state when data is valid.
+- Validation failures keep the user on the view-state.
+- `back`/`cancel` events follow their transitions.
+- Action-states invoke services with expected arguments.
+- Decision-states choose the right branch.
+- Subflows return outcomes handled properly by the parent.
+- End-states terminate the execution.
 
-Mock service giúp test outcome mà không cần database thật trong mọi ca.
+Mock services let you test outcomes without requiring a real database for every case.
 
-### 15.3. Test Spring MVC integration
+### 15.3. Spring MVC Integration Tests
 
-Kiểm tra các thành phần HTTP:
+Verify HTTP components:
 
-- URL flow được `FlowHandlerMapping` nhận diện.
-- URL controller vẫn tới đúng controller.
-- `FlowHandlerAdapter` sử dụng đúng `FlowExecutor`.
-- Form action giữ execution key hiện hành.
-- POST/redirect/GET hoạt động theo cấu hình.
-- View resolver tìm được template.
-- CSRF, session timeout và exception mapping có hành vi đúng.
+- Flow URLs are recognized by `FlowHandlerMapping`.
+- Controller URLs still reach the right controllers.
+- `FlowHandlerAdapter` uses the configured `FlowExecutor`.
+- Form actions preserve the current execution key.
+- POST/redirect/GET behaves as configured.
+- View resolver locates templates.
+- CSRF, session timeout, and exception mappings behave properly.
 
-### 15.4. Test end-to-end
+### 15.4. End-to-End Tests
 
-Dùng browser hoặc HTTP client để mô phỏng hành trình thật:
+Use a browser or HTTP client to simulate a real journey:
 
-1. Mở flow.
-2. Nhập dữ liệu sai và xác nhận thông báo.
-3. Sửa dữ liệu rồi đi tiếp.
-4. Quay lại, chỉnh một field và xem kết quả được cập nhật.
-5. Xác nhận và kiểm tra bản ghi nghiệp vụ.
-6. Refresh/back hoặc submit lại để xác minh không tạo dữ liệu trùng.
-7. Hết session và kiểm tra trang phục hồi.
-8. Thử truy cập tài nguyên bằng user không có quyền.
+1. Open the flow.
+2. Submit invalid data and verify error messages.
+3. Correct the data and advance.
+4. Go back, change a field, and verify the updated result.
+5. Confirm and inspect the business record.
+6. Refresh/back or resubmit to verify no duplicate record is created.
+7. Let the session expire and verify the recovery page.
+8. Attempt to access a resource as an unauthorized user.
 
-### Bảng phân loại nhanh
+### Quick Classification Table
 
-| Test | Thành phần chính | Điều cần chứng minh |
+| Test | Primary focus | What to prove |
 | --- | --- | --- |
-| Unit test domain/service | Tầng nghiệp vụ | Quy tắc và transaction |
-| Flow execution test | Web Flow | State/event/transition |
-| MVC integration test | Spring MVC + Web Flow | Routing, adapter, view |
-| Repository test | Persistence | Lưu/khôi phục execution và dữ liệu |
-| Browser E2E | Toàn ứng dụng | Hành trình người dùng thực tế |
+| Domain/service unit test | Business layer | Rules and transactions |
+| Flow execution test | Web Flow | States/events/transitions |
+| MVC integration test | Spring MVC + Web Flow | Routing, adapter, views |
+| Repository test | Persistence | Saving/restoring executions and data |
+| Browser E2E | Whole application | Real user journey |
 
-## 16. Các sai lầm kiến trúc thường gặp
+## 16. Common Architectural Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Viết mọi bước wizard thành controller methods | Lặp logic điều hướng, quản lý session thủ công | Dùng flow definition khi hành trình đủ phức tạp |
-| Dùng Web Flow cho REST API đơn giản | Tăng độ phức tạp không cần thiết | Dùng Spring MVC REST controller |
-| Nhúng quy tắc domain dài vào XML | Khó test/tái sử dụng | Chuyển vào service/domain |
-| Để controller trực tiếp truy cập nhiều repository | Controller biết quá nhiều về nghiệp vụ | Gọi application service |
-| Giữ transaction suốt thời gian người dùng điền form | Khóa/tài nguyên kéo dài, khó mở rộng | Transaction ngắn trong service method |
-| Lưu EntityManager/connection trong flowScope | Lỗi serialization và vòng đời | Lưu DTO/ID, mở transaction theo service call |
-| Dùng execution key làm authorization | Có thể lộ dữ liệu nếu kiểm tra quyền không đầy đủ | Kiểm tra principal và quyền ở service/security |
-| Nghĩ validation UI là đủ | Request trực tiếp có thể bỏ qua UI | Kiểm tra invariant trong service |
-| Gọi payment trong on-render | Refresh/render lại có thể thu tiền lặp | Action rõ ràng và idempotent |
-| Nghĩ exception tự trở thành event error | Transition không chạy như kỳ vọng | Exception handler/outcome contract |
-| Không test handler mapping order | URL flow bị controller khác bắt trước | Kiểm tra MVC mappings và order |
-| Dùng flow scope làm database | Mất draft khi session/execution hết hạn | Persistence nghiệp vụ bền vững |
+| Writing every wizard step as controller methods | Duplicated navigation logic, manual session management | Use a flow definition when the journey is complex enough |
+| Using Web Flow for simple REST APIs | Unnecessary complexity | Use a Spring MVC REST controller |
+| Embedding long domain rules in XML | Hard to test/reuse | Move into services/domain |
+| Letting controllers access multiple repositories directly | Controllers know too much business logic | Call an application service |
+| Holding a transaction open while the user fills forms | Long-held locks/resources, poor scalability | Short transactions inside service methods |
+| Storing `EntityManager`/connections in `flowScope` | Serialization and lifecycle failures | Store DTOs/IDs, open transactions per service call |
+| Using execution keys as authorization | Data leaks if permission checks are incomplete | Verify principal and permissions in services/security |
+| Thinking UI validation is enough | Direct requests can bypass the UI | Enforce invariants in services |
+| Calling payment inside `on-render` | Refresh/re-render can charge repeatedly | Explicit, idempotent actions |
+| Assuming exceptions automatically become `error` events | Transitions do not run as expected | Explicit exception handlers / outcome contracts |
+| Not testing handler mapping order | Flow URLs intercepted by another controller | Verify MVC mappings and order |
+| Using flow scope as a database | Drafts lost when session/execution expires | Durable business persistence |
 
-## 17. Quy trình lựa chọn và triển khai
+## 17. Selection and Implementation Workflow
 
-Khi bắt đầu một chức năng mới:
+When starting a new feature:
 
-1. **Mô tả hành trình người dùng.** Có bao nhiêu bước, event, nhánh, subflow và điểm kết thúc?
-2. **Chọn HTTP entry point.** Trang đơn giản/API dùng controller; wizard nhiều bước có state dùng flow.
-3. **Thiết kế flow definition.** Đặt view-state, action-state, decision-state, subflow-state và end-state.
-4. **Xác định model/scope.** Dữ liệu nào chỉ cần trong view, dữ liệu nào qua cả flow, dữ liệu nào phải lưu database?
-5. **Thiết kế service contract.** Mỗi action gọi một use case rõ, trả DTO/outcome có ý nghĩa.
-6. **Đặt transaction boundary.** Không kéo dài transaction qua thời gian pause; commit theo thao tác nghiệp vụ.
-7. **Đặt validation/security.** Kiểm tra form ở view-state và kiểm tra invariant/authorization ở service.
-8. **Thiết kế phục hồi.** Xử lý stale execution, session timeout, retry và side effect idempotent.
-9. **Kiểm thử từng lớp.** Domain, flow execution, MVC integration, persistence và end-to-end.
-10. **Quan sát production.** Log flow ID, state, event và correlation ID an toàn; đo thời gian service và lỗi repository.
+1. **Describe the user journey.** How many steps, events, branches, subflows, and end points?
+2. **Choose the HTTP entry point.** Simple pages/APIs use controllers; stateful multi-step wizards use flows.
+3. **Design the flow definition.** Place view-states, action-states, decision-states, subflow-states, and end-states.
+4. **Define models/scopes.** Which data is view-only, flow-wide, or must be saved to the database?
+5. **Design service contracts.** Each action calls a clear use case and returns a meaningful DTO/outcome.
+6. **Set transaction boundaries.** Never stretch transactions across pause time; commit per business operation.
+7. **Place validation/security.** Validate forms in view-states and check invariants/authorization in services.
+8. **Design recovery.** Handle stale executions, session timeouts, retries, and idempotent side effects.
+9. **Test each layer.** Domain, flow execution, MVC integration, persistence, and end-to-end.
+10. **Observe in production.** Safely log flow ID, state, event, and correlation ID; measure service latency and repository errors.
 
-### Câu hỏi tự luyện
+### Self-Practice Questions
 
-1. Spring MVC và Spring Web Flow cùng tham gia một request theo thứ tự nào?
-2. `FlowHandlerMapping` khác `FlowHandlerAdapter` ở điểm nào?
-3. `FlowExecutor` và `FlowExecutionRepository` có cùng nhiệm vụ không?
-4. Tại sao flow definition có thể dùng chung nhưng hai người dùng phải có execution riêng?
-5. Nên đặt quy tắc “email đã tồn tại” ở binder, flow XML hay service? Vì sao?
-6. Một flow có thể gọi cùng service với REST controller không?
-7. Tại sao không giữ database transaction trong lúc execution tạm dừng ở view-state?
-8. `flowScope` khác HTTP session và database ở điểm nào?
-9. Khi service ném exception, vì sao không thể mặc định mong transition `on="error"` chạy?
-10. Execution key có thay thế authorization hoặc idempotency key không?
-11. Khi nào dùng subflow thay vì copy một vài state vào flow cha?
-12. Một wizard có Back/Cancel, validation và nhiều nhánh có lợi ích gì khi mô hình hóa bằng Web Flow?
-13. Những test nào chứng minh state machine đúng, những test nào chứng minh routing HTTP đúng?
-14. Nếu người dùng refresh sau khi xác nhận, service phải làm gì để không tạo bản ghi trùng?
+1. In what order do Spring MVC and Spring Web Flow participate in a single request?
+2. How does `FlowHandlerMapping` differ from `FlowHandlerAdapter`?
+3. Do `FlowExecutor` and `FlowExecutionRepository` share the same responsibility?
+4. Why can a flow definition be shared while two users must have separate executions?
+5. Should the "email already exists" rule live in the binder, flow XML, or service? Why?
+6. Can a flow call the same service as a REST controller?
+7. Why should a database transaction not be kept open while an execution pauses at a view-state?
+8. How does `flowScope` differ from the HTTP session and the database?
+9. When a service throws an exception, why can you not expect an `on="error"` transition to run by default?
+10. Does an execution key replace authorization or an idempotency key?
+11. When should you use a subflow instead of copying several states into the parent flow?
+12. What are the benefits of modeling a wizard with Back/Cancel, validation, and multiple branches using Web Flow?
+13. Which tests prove the state machine is correct, and which tests prove HTTP routing is correct?
+14. If a user refreshes after confirming, what must the service do to avoid creating duplicate records?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0.2 Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/)
 - [Spring Web Flow 3.0.2 — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_spring_mvc_integration)
@@ -822,4 +822,4 @@ Khi bắt đầu một chức năng mới:
 - [Spring Framework Reference — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)
 - [Spring Security Reference](https://docs.spring.io/spring-security/reference/)
 
-Các ví dụ tập trung vào cách phân chia trách nhiệm trong ứng dụng Spring Web Flow tích hợp Spring MVC. Khi áp dụng vào dự án, cần đối chiếu phiên bản framework, view technology, security configuration, repository implementation và các quy tắc nghiệp vụ thực tế.
+These examples focus on separating responsibilities in a Spring Web Flow application integrated with Spring MVC. When applying them to a project, verify your framework version, view technology, security configuration, repository implementation, and actual business rules.

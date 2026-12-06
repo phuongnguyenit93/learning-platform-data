@@ -1,18 +1,18 @@
-# Khởi tạo requester bằng builder và lựa chọn TCP hoặc WebSocket
+# Initializing the Requester with Builder and Choosing TCP or WebSocket
 
-`RSocketRequester` là API phía client của Spring để gửi request RSocket mà không phải tự tạo frame hoặc thao tác trực tiếp với `Payload`. Builder giúp cấu hình codec, MIME type, dữ liệu trong SETUP và các tùy chọn của `RSocketConnector`; sau đó client chọn transport TCP hoặc WebSocket để mở kết nối.
+`RSocketRequester` is Spring's client-side API for sending RSocket requests without manually building frames or directly manipulating `Payload`. The builder helps configure codecs, MIME types, data in SETUP, and `RSocketConnector` options; the client then chooses either the TCP or WebSocket transport to open the connection.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, cùng một `RSocketRequester` có thể gọi Request-Response, Fire-and-Forget, Request-Stream và Request-Channel. Việc chọn TCP hay WebSocket chỉ quyết định cách kết nối và vận chuyển frame. Route, payload, metadata và mô hình tương tác vẫn được xử lý ở tầng RSocket/Spring.
+In the `INTEGRATION_REALTIME_RSOCKET` module, the same `RSocketRequester` can invoke Request-Response, Fire-and-Forget, Request-Stream, and Request-Channel. Choosing TCP or WebSocket only determines how the connection is established and how frames are transported. Routes, payloads, metadata, and interaction models are still handled at the RSocket/Spring layer.
 
-## 1. Vai trò của RSocketRequester.Builder
+## 1. Role of RSocketRequester.Builder
 
-`RSocketRequester.Builder` là nơi chuẩn bị các thiết lập trước khi kết nối. Một quy trình khởi tạo thường gồm:
+`RSocketRequester.Builder` is where pre-connection settings are prepared. An initialization flow typically includes:
 
-1. Chọn `RSocketStrategies` và codec để chuyển đổi DTO thành payload và ngược lại.
-2. Chọn MIME type cho data và metadata.
-3. Khai báo thông tin gửi trong SETUP nếu server cần dữ liệu khởi tạo phiên.
-4. Tùy chỉnh `RSocketConnector` cho keepalive, Resume hoặc các thiết lập giao thức khác.
-5. Chọn transport bằng `connectTcp(...)`, `connectWebSocket(...)` hoặc `connect(...)` với transport tự tạo.
+1. Selecting `RSocketStrategies` and codecs to convert DTOs into payloads and vice versa.
+2. Selecting MIME types for data and metadata.
+3. Declaring information sent in SETUP if the server needs session initialization data.
+4. Customizing `RSocketConnector` for keepalive, Resume, or other protocol settings.
+5. Choosing the transport via `connectTcp(...)`, `connectWebSocket(...)`, or `connect(...)` with a custom transport.
 
 ```text
 RSocketRequester.builder()
@@ -23,7 +23,7 @@ RSocketRequester.builder()
           +-- RSocketConnector options
           |
           v
-   connectTcp(...)  hoặc  connectWebSocket(...)
+   connectTcp(...)  or  connectWebSocket(...)
           |
           v
    Mono<RSocketRequester>
@@ -32,11 +32,11 @@ RSocketRequester.builder()
    requester.route(...).retrieveMono / retrieveFlux / send
 ```
 
-Các thiết lập builder thuộc về quá trình tạo kết nối. `route(...)` được gọi sau khi có requester để định tuyến từng tương tác nghiệp vụ. Không nhầm `setupRoute(...)` với `route(...)`: `setupRoute` là metadata của frame SETUP lúc mở phiên, còn `route` là route của từng request sau khi kết nối đã được thiết lập.
+Builder settings belong to the connection creation process. `route(...)` is called after obtaining a requester to route each business interaction. Do not confuse `setupRoute(...)` with `route(...)`: `setupRoute` is metadata of the SETUP frame when opening a session, whereas `route` is the route of each individual request after the connection has been established.
 
-## 2. Khởi tạo requester qua TCP
+## 2. Initializing a Requester over TCP
 
-TCP phù hợp khi client và server là các ứng dụng Java/native có thể mở socket trực tiếp tới host và port của nhau, thường gặp trong mạng nội bộ hoặc giao tiếp service-to-service.
+TCP is suitable when the client and server are Java/native applications that can open sockets directly to each other's host and port, commonly seen in internal networks or service-to-service communication.
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -46,9 +46,9 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .connectTcp("rsocket-service", 7000);
 ```
 
-`connectTcp(host, port)` trả về `Mono<RSocketRequester>`. Kết nối chỉ được thực hiện khi publisher được subscribe. Trong ứng dụng reactive, nên giữ publisher này và kết hợp vào luồng xử lý thay vì gọi `block()` trên event-loop thread.
+`connectTcp(host, port)` returns a `Mono<RSocketRequester>`. The connection is only established when the publisher is subscribed to. In a reactive application, keep this publisher and compose it into the processing flow instead of calling `block()` on an event-loop thread.
 
-Nếu cần một requester đồng bộ trong chương trình console hoặc bước khởi tạo ứng dụng chạy ngoài event loop, có thể chờ kết nối:
+If a synchronous requester is needed in a console program or an application initialization step running outside the event loop, you can await the connection:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
@@ -56,11 +56,11 @@ RSocketRequester requester = RSocketRequester.builder()
     .block();
 ```
 
-Trong môi trường production, host và port nên đến từ cấu hình theo môi trường. Không hardcode `localhost` nếu server chạy ở container hoặc máy khác; `localhost` luôn chỉ chính máy/container đang chạy client.
+In a production environment, the host and port should come from environment-specific configuration. Do not hardcode `localhost` if the server runs in another container or machine; `localhost` always refers to the machine/container running the client itself.
 
-## 3. Khởi tạo requester qua WebSocket
+## 3. Initializing a Requester over WebSocket
 
-WebSocket phù hợp khi client chạy trong trình duyệt hoặc kết nối cần đi qua HTTP ingress/reverse proxy hỗ trợ WebSocket Upgrade. Client truyền URI đầy đủ gồm scheme, host, port và path:
+WebSocket is suitable when the client runs in a browser or the connection needs to pass through an HTTP ingress/reverse proxy that supports WebSocket Upgrade. The client passes a full URI consisting of scheme, host, port, and path:
 
 ```java
 import java.net.URI;
@@ -73,9 +73,9 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .connectWebSocket(endpoint);
 ```
 
-`ws://` dùng WebSocket không mã hóa ở tầng transport; `wss://` bảo vệ kết nối bằng TLS. URI phải trỏ tới đúng WebSocket endpoint do server hoặc reverse proxy công bố. Nếu server mapping path `/rsocket`, client phải dùng đúng path này.
+`ws://` uses unencrypted WebSocket at the transport layer; `wss://` protects the connection with TLS. The URI must point to the exact WebSocket endpoint exposed by the server or reverse proxy. If the server maps the `/rsocket` path, the client must use that exact path.
 
-Ví dụ kết nối WebSocket local không TLS:
+Example of a local WebSocket connection without TLS:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
@@ -83,11 +83,11 @@ RSocketRequester requester = RSocketRequester.builder()
     .block();
 ```
 
-Kết nối WebSocket vẫn mang frame RSocket sau khi handshake Upgrade hoàn tất. Các handler Spring, route metadata và interaction model không cần thay đổi chỉ vì client đổi từ TCP sang WebSocket.
+A WebSocket connection still carries RSocket frames after the Upgrade handshake completes. Spring handlers, route metadata, and interaction models do not need to change just because the client switches from TCP to WebSocket.
 
-## 4. Cấu hình builder trước khi kết nối
+## 4. Configuring the Builder Before Connecting
 
-Builder cho phép thiết lập codec và MIME type. Điều này giúp hai phía thống nhất cách mã hóa data và metadata.
+The builder allows configuring codecs and MIME types. This helps both sides agree on how to encode data and metadata.
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -100,13 +100,13 @@ Mono<RSocketRequester> requesterMono = builder
     .connectTcp("rsocket-service", 7000);
 ```
 
-`dataMimeType(...)` khai báo định dạng của payload data, ví dụ JSON. Metadata có MIME type riêng; khi dùng routing hoặc composite metadata, cần bảo đảm client và server có cấu hình `RSocketStrategies` tương thích. Không thay metadata MIME type một cách tùy tiện nếu server đang chờ định dạng metadata khác.
+`dataMimeType(...)` declares the format of the payload data, such as JSON. Metadata has its own MIME type; when using routing or composite metadata, ensure the client and server have compatible `RSocketStrategies` configurations. Do not arbitrarily change the metadata MIME type if the server is expecting a different metadata format.
 
-### 4.1. RSocketStrategies và codec
+### 4.1. RSocketStrategies and Codecs
 
-`RSocketStrategies` tập hợp encoder, decoder và các thành phần hỗ trợ chuyển đổi message. Trong ứng dụng Spring Boot, strategies được cấu hình tự động theo classpath và cấu hình ứng dụng; có thể tùy chỉnh khi cần codec riêng hoặc kiểu dữ liệu đặc thù.
+`RSocketStrategies` groups encoders, decoders, and supporting components for message conversion. In a Spring Boot application, strategies are auto-configured based on the classpath and application configuration; they can be customized when custom codecs or specialized data types are needed.
 
-Ví dụ tạo strategies và đưa vào builder:
+Example of creating strategies and passing them to the builder:
 
 ```java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -119,11 +119,11 @@ RSocketRequester.Builder builder = RSocketRequester.builder()
     .dataMimeType(MimeTypeUtils.APPLICATION_JSON);
 ```
 
-`CustomEventEncoder` và `CustomEventDecoder` là ví dụ về codec do ứng dụng cung cấp. Chỉ thêm codec khi định dạng hoặc kiểu dữ liệu của ứng dụng yêu cầu; với DTO JSON thông thường, cấu hình mặc định của Spring Boot thường đã đủ.
+`CustomEventEncoder` and `CustomEventDecoder` are examples of application-provided codecs. Only add codecs when required by the application's formats or data types; for ordinary JSON DTOs, Spring Boot's default configuration is usually sufficient.
 
-### 4.2. Dữ liệu khởi tạo trong SETUP
+### 4.2. Initialization Data in SETUP
 
-SETUP được gửi khi client tạo một logical connection. Có thể đính kèm route, data hoặc metadata để server biết thông tin khởi tạo client/phiên:
+SETUP is sent when the client creates a logical connection. A route, data, or metadata can be attached so the server receives client/session initialization information:
 
 ```java
 RSocketRequester.Builder builder = RSocketRequester.builder()
@@ -131,11 +131,11 @@ RSocketRequester.Builder builder = RSocketRequester.builder()
     .setupData(new ClientInfo("dashboard", "2.4"));
 ```
 
-Nếu cần metadata riêng, dùng `setupMetadata(value, mimeType)` với MIME type mà server hiểu. SETUP chỉ diễn ra khi tạo kết nối; không dùng nó để gửi thông tin thay đổi theo từng request. Dữ liệu như `deviceId`, bộ lọc hoặc command nên nằm trong route/payload của tương tác tương ứng.
+If custom metadata is needed, use `setupMetadata(value, mimeType)` with a MIME type that the server understands. SETUP only occurs when creating the connection; do not use it to send per-request changing information. Data such as `deviceId`, filters, or commands should reside in the route/payload of the corresponding interaction.
 
-### 4.3. Tùy chỉnh RSocketConnector
+### 4.3. Customizing RSocketConnector
 
-Builder cho phép tùy chỉnh connector nền. Ví dụ, thiết lập chu kỳ KEEPALIVE và thời gian tối đa chờ peer phản hồi:
+The builder allows customizing the underlying connector. For example, configuring the KEEPALIVE interval and the maximum time to wait for a peer response:
 
 ```java
 import java.time.Duration;
@@ -147,26 +147,26 @@ RSocketRequester.Builder builder = RSocketRequester.builder()
     ));
 ```
 
-Có thể dùng callback này để cấu hình những tính năng được RSocket Java hỗ trợ trong phiên bản dự án, chẳng hạn Resume hoặc fragmentation. Các tham số cần phù hợp với server và hạ tầng mạng. KEEPALIVE giúp phát hiện peer không phản hồi; nó không thay thế retry nghiệp vụ hoặc chính sách reconnect của ứng dụng.
+This callback can be used to configure features supported by RSocket Java in the project's version, such as Resume or fragmentation. Parameters must be appropriate for the server and network infrastructure. KEEPALIVE helps detect an unresponsive peer; it does not replace business-level retries or the application's reconnection policy.
 
-## 5. Chọn transport theo môi trường
+## 5. Choosing Transport by Environment
 
-| Tiêu chí | TCP | WebSocket |
+| Criterion | TCP | WebSocket |
 |---|---|---|
-| API builder | `connectTcp(host, port)` | `connectWebSocket(URI)` |
-| Địa chỉ | Host và port | URI `ws://` hoặc `wss://` có path |
-| Client điển hình | Java service, ứng dụng native | Browser, ứng dụng qua HTTP ingress |
-| Hạ tầng | Cần cho phép kết nối TCP tới cổng dịch vụ | Proxy/ingress phải hỗ trợ HTTP Upgrade và giữ kết nối hai chiều |
-| TLS | Cấu hình TLS cho TCP transport theo yêu cầu | Dùng `wss://` và trust chain phù hợp |
-| Định tuyến | Host/port | Host/path, thuận tiện cho reverse proxy |
+| Builder API | `connectTcp(host, port)` | `connectWebSocket(URI)` |
+| Address | Host and port | `ws://` or `wss://` URI with path |
+| Typical client | Java service, native application | Browser, application behind HTTP ingress |
+| Infrastructure | Must allow TCP connections to the service port | Proxy/ingress must support HTTP Upgrade and maintain bidirectional connections |
+| TLS | Configure TLS for TCP transport as required | Use `wss://` and an appropriate trust chain |
+| Routing | Host/port | Host/path, convenient for reverse proxies |
 
-Chọn TCP khi các service kiểm soát được network path và muốn kết nối trực tiếp. Chọn WebSocket khi cần browser client hoặc cần đi qua hạ tầng HTTP hiện có. WebSocket có thêm HTTP handshake và WebSocket framing; TCP có ít lớp đóng gói hơn. Hiệu năng thực tế còn phụ thuộc TLS, proxy, kích thước payload, số stream và độ trễ mạng, vì vậy nên đo trong môi trường triển khai.
+Choose TCP when services control the network path and want a direct connection. Choose WebSocket when a browser client is needed or traffic must pass through existing HTTP infrastructure. WebSocket adds an HTTP handshake and WebSocket framing; TCP has fewer encapsulation layers. Actual performance also depends on TLS, proxies, payload size, stream count, and network latency, so it should be measured in the deployment environment.
 
-Transport phía client phải khớp endpoint phía server. TCP client không thể kết nối vào WebSocket endpoint, và WebSocket client không thể kết nối vào TCP port chỉ vì cả hai đều dùng RSocket protocol.
+The client-side transport must match the server-side endpoint. A TCP client cannot connect to a WebSocket endpoint, and a WebSocket client cannot connect to a TCP port simply because both use the RSocket protocol.
 
-## 6. Dùng một builder cho cấu hình chung
+## 6. Using One Builder for Shared Configuration
 
-Nếu ứng dụng hỗ trợ cả TCP và WebSocket theo môi trường, có thể xây dựng một builder đã cấu hình codec/connector chung rồi chọn transport ở bước kết nối:
+If the application supports both TCP and WebSocket depending on the environment, you can construct a builder with shared codec/connector configuration and choose the transport at the connection step:
 
 ```java
 RSocketRequester.Builder baseBuilder = RSocketRequester.builder()
@@ -183,20 +183,20 @@ Mono<RSocketRequester> connectWebSocket = baseBuilder
     .connectWebSocket(URI.create("wss://api.example.com/rsocket"));
 ```
 
-Đây là cách minh họa chia sẻ các tùy chọn chung. Trong ứng dụng thực tế, hãy kiểm tra cách builder được sử dụng trong phiên bản Spring đang chạy; tránh sửa trạng thái builder đồng thời từ nhiều thread hoặc dùng chung một builder mutable giữa các lần khởi tạo không được kiểm soát. Có thể tạo builder mới từ factory cho mỗi kết nối nếu cần các cấu hình riêng.
+This illustrates sharing common options. In a real application, check how the builder is used in the running Spring version; avoid mutating builder state concurrently from multiple threads or sharing a mutable builder across uncontrolled initializations. You can create a new builder from a factory for each connection if separate configurations are needed.
 
-Nếu cần transport tùy chỉnh, builder cũng có thể kết nối qua API nhận `ClientTransport`. Cách này hữu ích khi cần cấu hình TLS, Netty client hoặc transport đặc thù mà hai phương thức tiện ích TCP/WebSocket không biểu diễn đủ.
+If a custom transport is required, the builder can also connect via the API that accepts a `ClientTransport`. This is useful when you need to configure TLS, the Netty client, or a specialized transport that the two TCP/WebSocket convenience methods cannot express.
 
-## 7. Quản lý Mono kết nối và vòng đời requester
+## 7. Managing the Connection Mono and Requester Lifecycle
 
-Các phương thức `connectTcp`, `connectWebSocket` và `connect` trả publisher. Điều này có nghĩa:
+The `connectTcp`, `connectWebSocket`, and `connect` methods return a publisher. This means:
 
-- Chưa subscribe thì chưa có kết nối được tạo.
-- Lỗi DNS, connection refused, TLS handshake hoặc SETUP có thể xuất hiện khi subscribe.
-- Không nên tạo kết nối mới cho từng message nếu nhiều request có thể dùng chung một session.
-- Cần xác định component nào sở hữu requester và chịu trách nhiệm đóng kết nối khi dừng.
+- No connection is created until it is subscribed to.
+- DNS errors, connection refused, TLS handshake, or SETUP errors can occur upon subscription.
+- You should not create a new connection for each message if multiple requests can share a single session.
+- You must determine which component owns the requester and is responsible for closing the connection on shutdown.
 
-Trong một ứng dụng reactive, có thể kết hợp requester vào pipeline:
+In a reactive application, the requester can be composed into the pipeline:
 
 ```java
 Mono<DeviceStatus> loadStatus(String deviceId) {
@@ -208,9 +208,9 @@ Mono<DeviceStatus> loadStatus(String deviceId) {
 }
 ```
 
-Nếu requester được tạo một lần và dùng lại, hãy quản lý nó như một tài nguyên cấp ứng dụng hoặc cấp component. Khi ứng dụng dừng, đóng underlying RSocket theo API của phiên bản Spring/RSocket Java đang dùng; không để socket sống ngoài lifecycle của component sở hữu.
+If a requester is created once and reused, manage it as an application-level or component-level resource. When the application stops, close the underlying RSocket according to the API of the Spring/RSocket Java version in use; do not leave the socket alive beyond the lifecycle of the owning component.
 
-Ví dụ khởi tạo đồng bộ trong một component có lifecycle:
+Example of synchronous initialization inside a component with a lifecycle:
 
 ```java
 @Component
@@ -236,11 +236,11 @@ public class DeviceClient implements DisposableBean {
 }
 ```
 
-Ví dụ này dùng blocking trong constructor để minh họa một cách sở hữu kết nối ở startup; chỉ phù hợp khi thời điểm khởi tạo không nằm trên event-loop thread và ứng dụng chấp nhận chờ kết nối. Với hệ thống cần startup không blocking, hãy quản lý `Mono<RSocketRequester>` và lifecycle bất đồng bộ tương ứng. Cách đóng requester cần được xác nhận theo phiên bản Spring Framework/RSocket Java của dự án.
+This example uses blocking in the constructor to illustrate owning a connection at startup; it is only suitable when initialization does not run on an event-loop thread and the application can accept waiting for the connection. For systems requiring non-blocking startup, manage `Mono<RSocketRequester>` and the corresponding asynchronous lifecycle. The exact way to close the requester should be verified against the project's Spring Framework/RSocket Java version.
 
-## 8. Xử lý lỗi kết nối và reconnect
+## 8. Handling Connection Errors and Reconnecting
 
-Lỗi khi tạo requester có thể xuất phát từ DNS, port, WebSocket path, TLS, proxy, server chưa sẵn sàng hoặc SETUP bị từ chối. Nên phân loại lỗi và giới hạn retry:
+Errors when creating a requester can stem from DNS, port, WebSocket path, TLS, proxy, an unready server, or a rejected SETUP. Classify errors and limit retries:
 
 ```java
 Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
@@ -250,13 +250,13 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
         .jitter(0.5));
 ```
 
-Đây là retry cho quá trình thiết lập requester ban đầu. Nó không tự động tái tạo mọi request đang chạy sau khi kết nối đã được thiết lập rồi bị mất. Reconnect sau disconnect là một chính sách vòng đời khác; cần quyết định tạo session mới hay thử Resume, cách khôi phục subscription và cách xử lý lệnh có thể đã được server thực hiện trước khi kết nối đứt.
+This is a retry for establishing the initial requester. It does not automatically recreate every in-flight request if a connection is established and then lost. Reconnecting after a disconnect is a separate lifecycle policy; you must decide whether to create a new session or attempt Resume, how to restore subscriptions, and how to handle commands the server may have already executed before the connection dropped.
 
-Không retry vô hạn với khoảng cách cố định. Dùng backoff, jitter, giới hạn số lần và quan sát trạng thái kết nối để tránh nhiều client cùng dồn tải vào server vừa phục hồi.
+Do not retry infinitely with a fixed interval. Use backoff, jitter, attempt limits, and connection state observability to prevent many clients from simultaneously flooding a newly recovered server.
 
-## 9. Sử dụng requester sau khi kết nối
+## 9. Using the Requester After Connecting
 
-Sau khi có `RSocketRequester`, các lời gọi nghiệp vụ không phụ thuộc transport đã chọn:
+Once you have an `RSocketRequester`, business calls are independent of the chosen transport:
 
 ```java
 // Request-Response
@@ -284,36 +284,36 @@ Flux<DeviceUpdate> updates = requester
     .retrieveFlux(DeviceUpdate.class);
 ```
 
-Các lời gọi trên thể hiện bốn interaction model. `retrieveMono` phù hợp với một kết quả, `send()` gửi không cần response payload, `retrieveFlux` nhận một luồng response; Request-Channel dùng publisher đầu vào trong `.data(...)` và nhận `Flux` đầu ra. Nếu đổi từ TCP sang WebSocket, các route và lời gọi này vẫn giữ nguyên.
+These calls demonstrate the four interaction models. `retrieveMono` fits a single result, `send()` sends without needing a response payload, `retrieveFlux` receives a response stream; Request-Channel takes an input publisher in `.data(...)` and receives an output `Flux`. If you switch from TCP to WebSocket, these routes and calls remain unchanged.
 
-## 10. Các lỗi cấu hình thường gặp
+## 10. Common Configuration Mistakes
 
-- **Sai scheme hoặc transport:** dùng `connectTcp` cho endpoint WebSocket hoặc dùng `ws://` khi server yêu cầu `wss://`.
-- **Sai WebSocket path:** client kết nối `/` trong khi server/ingress công bố `/rsocket`.
-- **Sai host trong container:** `localhost` trỏ về container client, không phải container server.
-- **Codec không tương thích:** client gửi JSON nhưng server giải mã theo MIME type hoặc codec khác.
-- **SETUP metadata bị nhầm với route request:** `setupRoute` chỉ gửi khi mở phiên, không định tuyến mọi request sau đó.
-- **Không subscribe vào connect Mono:** requester chưa được tạo nhưng code đã cố dùng nó.
-- **Block trên event loop:** `.block()` có thể làm tắc scheduler reactive.
-- **Retry không giới hạn:** nhiều client reconnect đồng thời gây áp lực lớn lên server.
-- **Không đóng socket:** connection và tài nguyên Netty tồn tại sau khi component dừng.
+- **Wrong scheme or transport:** using `connectTcp` for a WebSocket endpoint or using `ws://` when the server requires `wss://`.
+- **Wrong WebSocket path:** client connecting to `/` while the server/ingress exposes `/rsocket`.
+- **Wrong host in containers:** `localhost` pointing to the client container rather than the server container.
+- **Incompatible codecs:** client sending JSON while the server decodes using another MIME type or codec.
+- **Confusing SETUP metadata with request routes:** `setupRoute` is only sent when opening the session and does not route subsequent requests.
+- **Not subscribing to the connect Mono:** the requester has not been created yet, but the code already tries to use it.
+- **Blocking on the event loop:** `.block()` can stall the reactive scheduler.
+- **Unbounded retries:** many clients reconnecting simultaneously put heavy load on the server.
+- **Not closing the socket:** connections and Netty resources remain alive after the component stops.
 
-## 11. Kiểm thử khởi tạo requester
+## 11. Testing Requester Initialization
 
-Nên kiểm thử cả builder và network path:
+You should test both the builder and the network path:
 
-1. Khởi động RSocket server TCP và kết nối bằng `connectTcp(host, port)`.
-2. Khởi động WebSocket endpoint và kết nối bằng `connectWebSocket(uri)` với đúng path.
-3. Kiểm tra SETUP route/data/metadata được server nhận đúng.
-4. Kiểm tra codec và MIME type bằng DTO ở cả hai phía.
-5. Gọi bốn interaction model qua requester và xác nhận kiểu phản hồi tương ứng.
-6. Kiểm tra lỗi khi server không chạy, sai port, sai path hoặc sai TLS certificate.
-7. Kiểm tra retry ban đầu có giới hạn và không tạo nhiều kết nối thừa.
-8. Đóng requester/component; xác nhận socket và tài nguyên transport được giải phóng.
-9. Chạy WebSocket qua reverse proxy thực tế để xác nhận Upgrade, path, TLS và idle timeout.
+1. Start a TCP RSocket server and connect using `connectTcp(host, port)`.
+2. Start a WebSocket endpoint and connect using `connectWebSocket(uri)` with the exact path.
+3. Verify that SETUP route/data/metadata are received properly by the server.
+4. Verify codecs and MIME types using DTOs on both sides.
+5. Invoke the four interaction models through the requester and verify the corresponding response types.
+6. Verify error handling when the server is down, or with a wrong port, wrong path, or invalid TLS certificate.
+7. Verify that initial retries are bounded and do not create excess connections.
+8. Close the requester/component; confirm sockets and transport resources are released.
+9. Run WebSocket through an actual reverse proxy to verify Upgrade, path, TLS, and idle timeouts.
 
-Trong production, theo dõi thời gian kết nối, số connect failure theo transport, lỗi SETUP, số requester đang hoạt động, số lần reconnect, thời gian sống session và lỗi đóng kết nối. Không log thông tin xác thực hoặc metadata nhạy cảm trong quá trình chẩn đoán.
+In production, monitor connection establishment time, connect failures by transport, SETUP errors, active requester count, reconnect count, session lifetime, and connection close errors. Do not log authentication credentials or sensitive metadata during diagnostics.
 
-## 12. Kết luận
+## 12. Conclusion
 
-`RSocketRequester.builder()` tạo cấu hình chung cho codec, MIME type, SETUP và `RSocketConnector`; `connectTcp(host, port)` mở kết nối TCP, còn `connectWebSocket(uri)` mở kết nối WebSocket theo URI/path. Các phương thức kết nối trả `Mono<RSocketRequester>`, vì vậy cần quản lý subscription, lỗi khởi tạo và vòng đời socket rõ ràng. Chọn TCP cho kết nối trực tiếp giữa service, WebSocket cho browser hoặc hạ tầng HTTP, rồi kiểm thử codec, SETUP, TLS, proxy và graceful shutdown trên đúng môi trường triển khai.
+`RSocketRequester.builder()` creates shared configuration for codecs, MIME types, SETUP, and `RSocketConnector`; `connectTcp(host, port)` opens a TCP connection, while `connectWebSocket(uri)` opens a WebSocket connection by URI/path. Connection methods return `Mono<RSocketRequester>`, so subscriptions, initialization errors, and socket lifecycles must be managed explicitly. Choose TCP for direct service-to-service connections and WebSocket for browsers or HTTP infrastructure, then test codecs, SETUP, TLS, proxies, and graceful shutdown in the actual deployment environment.

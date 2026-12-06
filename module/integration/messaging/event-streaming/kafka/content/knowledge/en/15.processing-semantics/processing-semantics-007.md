@@ -1,22 +1,22 @@
-# Xử lý trễ, sự kiện trùng và sự kiện đến sai thứ tự
+# Handling Late, Duplicate, and Out-of-Order Events
 
-Trong hệ thống event streaming, thời điểm một sự kiện xảy ra có thể khác thời điểm Kafka nhận được nó và khác thời điểm consumer xử lý nó. Mạng chậm, retry, producer gửi song song, consumer rebalance hoặc hệ thống downstream tạm ngừng đều có thể làm event đến muộn, được giao lại hoặc hoàn tất sai thứ tự nghiệp vụ. Nếu không phân biệt các trường hợp này, ứng dụng có thể tính sai cửa sổ thời gian, cộng tiền hai lần hoặc để trạng thái cũ ghi đè trạng thái mới.
+In event streaming systems, the time an event occurs can differ from when Kafka receives it and when a consumer processes it. Slow networks, retries, concurrent producers, consumer rebalances, or temporary downstream outages can cause events to arrive late, be redelivered, or finish out of business order. Without distinguishing these scenarios, an application might miscalculate time windows, double-credit balances, or let older state overwrite newer state.
 
-Bài này xây dựng cách xử lý ba tình huống trong Kafka và Java/Spring Kafka: event trễ theo event time, duplicate theo `eventId` và event đến sai thứ tự theo sequence của thực thể. Phần Kafka Streams trình bày watermark/stream-time và grace period cho cửa sổ event-time. Phần consumer trình bày idempotency, kiểm tra sequence, retry/DLT và các lựa chọn khi cần giữ ordering.
+This lesson establishes how to handle three situations in Kafka and Java/Spring Kafka: late events by event time, duplicates by `eventId`, and out-of-order events by entity sequence. The Kafka Streams section covers watermarks/stream-time and grace periods for event-time windows. The consumer section covers idempotency, sequence validation, retry/DLT, and options when ordering must be preserved.
 
-## 1. Phân biệt event time, ingestion time và processing time
+## 1. Distinguishing event time, ingestion time, and processing time
 
-Một record có thể có nhiều mốc thời gian khác nhau:
+A record can carry multiple distinct timestamps:
 
-| Mốc thời gian | Ý nghĩa | Ví dụ |
+| Timestamp | Meaning | Example |
 |---|---|---|
-| Event time | Thời điểm nghiệp vụ thực sự xảy ra, do nguồn phát event ghi nhận | Đơn hàng được thanh toán lúc 10:00:00 |
-| Ingestion/record time | Thời điểm record được Kafka ghi vào log; phụ thuộc timestamp type của topic/broker | Broker nhận record lúc 10:00:08 |
-| Processing time | Thời điểm consumer hoặc stream processor thực hiện logic | Ứng dụng xử lý record lúc 10:00:12 |
+| Event time | Time when the business event actually occurred, recorded by the event source | Order paid at 10:00:00 |
+| Ingestion/record time | Time when the record was appended to Kafka's log; depends on topic/broker timestamp type | Broker received record at 10:00:08 |
+| Processing time | Time when a consumer or stream processor executes its logic | Application processed record at 10:00:12 |
 
-Nếu thiết bị ngoại tuyến phát lại event sau 20 phút, event time có thể là 10:00 nhưng ingestion time là 10:20. Nếu ứng dụng dùng processing time để tính doanh thu theo giờ phát sinh, doanh thu sẽ bị cộng vào giờ 10:20 thay vì giờ 10:00. Vì vậy, event cần mang timestamp nghiệp vụ rõ ràng, thường là `Instant` UTC.
+If an offline device replays an event 20 minutes later, event time might be 10:00 while ingestion time is 10:20. If the application uses processing time to aggregate hourly revenue, that revenue is added to the 10:20 hour instead of 10:00. Therefore, events should carry an explicit business timestamp, typically a UTC `Instant`.
 
-Kafka record có timestamp riêng. Với `CreateTime`, producer cung cấp timestamp và broker lưu timestamp đó; với `LogAppendTime`, broker ghi đè bằng thời điểm append. Timestamp của record không tự động thay thế timestamp nghiệp vụ trong payload. Hãy giữ cả `occurredAt` trong event và record timestamp nếu cần đối chiếu.
+Kafka records have their own timestamp. With `CreateTime`, the producer supplies the timestamp and the broker stores it; with `LogAppendTime`, the broker overwrites it with the append time. The record timestamp does not automatically replace the business timestamp inside the payload. Keep both `occurredAt` in the event and the record timestamp if reconciliation is needed.
 
 ```mermaid
 flowchart LR
@@ -25,9 +25,9 @@ flowchart LR
     C --> D[Consumer handles<br/>processing time 10:12]
 ```
 
-## 2. Thiết kế event envelope có thể kiểm chứng
+## 2. Designing a verifiable event envelope
 
-Một event nên có metadata đủ để phát hiện duplicate, xác định thứ tự và phân tích độ trễ:
+An event should contain enough metadata to detect duplicates, determine order, and analyze latency:
 
 ```java
 package com.example.events;
@@ -49,54 +49,54 @@ public record PaymentCapturedEvent(
 }
 ```
 
-Ý nghĩa các trường:
+Field meanings:
 
-- `eventId`: ID duy nhất của một sự kiện nghiệp vụ. Dùng để phát hiện cùng event được giao hoặc xử lý lại.
-- `paymentId`/`orderId`: định danh thực thể. Chọn một key ổn định theo aggregate mà ứng dụng cần giữ thứ tự.
-- `sequence`: số thứ tự tăng theo thực thể, được cấp tại nguồn có thẩm quyền.
-- `occurredAt`: thời điểm nghiệp vụ xảy ra, dùng cho event-time processing.
-- `producedAt`: thời điểm producer chuẩn bị phát event, hữu ích để đo độ trễ trước khi append.
-- `eventType`, `amount`, `currency`: dữ liệu nghiệp vụ có schema rõ ràng.
+- `eventId`: unique ID of a business event. Used to detect repeated delivery or processing of the same event.
+- `paymentId`/`orderId`: entity identifiers. Choose a stable key matching the aggregate whose order the application needs to preserve.
+- `sequence`: monotonically increasing sequence number per entity, assigned at an authoritative source.
+- `occurredAt`: time when the business event occurred, used for event-time processing.
+- `producedAt`: time when the producer prepared to emit the event, useful for measuring pre-append latency.
+- `eventType`, `amount`, `currency`: business data with a clear schema.
 
-Không tạo `sequence` bằng đồng hồ máy hoặc bằng số thứ tự toàn cục không có đồng bộ giữa producer. Sequence phải có ý nghĩa theo từng thực thể và được cấp nhất quán, ví dụ trong cùng transaction cập nhật aggregate ở database.
+Do not generate `sequence` from a machine clock or an unsynchronized global counter across producers. Sequences must be meaningful per entity and assigned consistently, such as within the same database transaction that updates the aggregate.
 
-## 3. Event đến muộn là gì?
+## 3. What is a late event?
 
-Event đến muộn là event có event time cũ hơn tiến độ thời gian mà hệ thống xử lý đã đi qua. Ví dụ hệ thống đang tổng hợp số giao dịch của cửa sổ 10:00–10:05 nhưng nhận được một event có `occurredAt=10:03` lúc processing time 10:09.
+A late event is an event whose event time is older than the time progress the processing system has already passed. For example, the system is aggregating transactions for the 10:00–10:05 window but receives an event with `occurredAt=10:03` at processing time 10:09.
 
-Event trễ không nhất thiết là lỗi. Các nguồn thường gửi event trễ vì:
+Late events are not necessarily errors. Sources commonly send late events due to:
 
-- Thiết bị hoặc ứng dụng offline rồi đồng bộ lại.
-- Producer retry sau timeout hoặc mất kết nối.
-- Batch import dữ liệu lịch sử.
-- Nhiều nguồn có độ trễ mạng khác nhau.
-- Một partition ít dữ liệu làm tiến độ event-time của stream task khác với partition đang hoạt động.
+- Offline devices or applications re-syncing.
+- Producer retries after timeouts or network disconnects.
+- Batch imports of historical data.
+- Different network latencies across multiple sources.
+- A low-traffic partition causing a stream task's event-time progress to differ from active partitions.
 
-Late và out-of-order là hai thuộc tính khác nhau. Một event có thể đến muộn theo `occurredAt` nhưng vẫn có sequence mới nhất; ngược lại, event có timestamp mới vẫn có thể mang sequence cũ do producer hoặc nguồn dữ liệu phát sai thứ tự. Hãy đo event lateness và sequence gap bằng hai phép kiểm tra riêng.
+Late and out-of-order are two distinct properties. An event can arrive late according to `occurredAt` yet still carry the newest sequence; conversely, an event with a recent timestamp can carry an older sequence if a producer or source emitted out of order. Measure event lateness and sequence gaps with two separate checks.
 
-Ứng dụng cần quy định rõ event trễ được chấp nhận trong bao lâu, có cập nhật lại kết quả đã phát hay không, và event quá cũ sẽ được lưu ở đâu. Không nên âm thầm bỏ event chỉ vì nó đến sau một mốc processing time tùy ý.
+The application must define how long late events are accepted, whether previously emitted results are updated, and where overly old events are stored. Never silently drop an event merely because it arrived after an arbitrary processing-time threshold.
 
-## 4. Watermark, stream-time và grace period
+## 4. Watermark, stream-time, and grace period
 
-Trong xử lý event-time, watermark là ước lượng tiến độ thời gian mà hệ thống cho rằng phần lớn event có timestamp nhỏ hơn mốc đó đã đến. Watermark không chứng minh tuyệt đối rằng sẽ không còn event cũ; event trễ hơn watermark vẫn có thể xuất hiện.
+In event-time processing, a watermark estimates the time progress beyond which the system assumes most events with earlier timestamps have arrived. A watermark does not strictly prove no older events remain; events older than the watermark can still appear.
 
-Kafka Streams sử dụng *stream-time* để quản lý tiến độ event-time của task. Stream-time được tiến lên theo timestamp của record được xử lý; nó không phải đồng hồ wall-clock chạy đều khi không có dữ liệu. Với window có grace period, record vẫn được chấp nhận trong khoảng grace sau khi window kết thúc theo stream-time. Khi stream-time vượt quá `windowEnd + grace`, record đến muộn cho window đó bị coi là late và không còn được cập nhật vào window đã đóng.
+Kafka Streams uses *stream-time* to track a task's event-time progress. Stream-time advances according to the timestamps of processed records; it is not a wall-clock timer advancing continuously when no data arrives. With a windowed operation having a grace period, records remain accepted during the grace interval after the window closes according to stream-time. Once stream-time passes `windowEnd + grace`, records arriving late for that window are considered late and no longer update the closed window.
 
-Ví dụ window 5 phút với grace 2 phút:
+Example 5-minute window with a 2-minute grace period:
 
-| Event time của record | Thời điểm stream-time quan sát | Kết quả |
+| Record event time | Observed stream-time | Result |
 |---|---|---|
-| 10:03 | 10:04 | Được tính vào window 10:00–10:05 |
-| 10:03 | 10:06 | Window chưa quá grace; vẫn có thể được chấp nhận |
-| 10:03 | 10:08 | Stream-time đã vượt 10:07; record quá muộn và không còn cập nhật được window |
+| 10:03 | 10:04 | Included in window 10:00–10:05 |
+| 10:03 | 10:06 | Window within grace; still accepted |
+| 10:03 | 10:08 | Stream-time exceeded 10:07; record is too late and no longer updates the window |
 
-Mốc trong ví dụ là minh họa; điều kiện đóng window dựa trên stream-time thực tế của task, không dựa trực tiếp vào giờ trên máy. Stream-time tiến theo timestamp của record được xử lý. Khi một task đọc nhiều input partition, dữ liệu đến không đồng đều có thể ảnh hưởng thứ tự xử lý liên partition; `max.task.idle.ms` cho phép task chờ ngắn một partition đang tạm thời không có dữ liệu để giảm việc xử lý record từ partition khác quá sớm. Thiết lập này không tạo watermark wall-clock và cần được cân bằng với latency.
+The timestamps in this example are illustrative; window closing depends on the task's actual stream-time, not directly on machine wall-clock time. Stream-time advances with the timestamps of processed records. When a task reads multiple input partitions, uneven data arrival can affect cross-partition processing order; `max.task.idle.ms` lets a task wait briefly for a temporarily empty partition to reduce processing records from another partition too early. This setting does not create a wall-clock watermark and must be balanced against latency.
 
-Grace period là chính sách nghiệp vụ: grace dài hơn giúp nhận thêm event trễ nhưng làm kết quả cuối cùng được xác nhận muộn hơn và state window tồn tại lâu hơn. Grace ngắn hơn giảm thời gian chờ và state, nhưng nhiều event trễ sẽ bị loại khỏi window.
+The grace period is a business policy: a longer grace accepts more late events but delays final results and keeps window state around longer. A shorter grace reduces wait time and state size, but drops more late events from windows.
 
-## 5. Cấu hình event-time trong Kafka Streams
+## 5. Configuring event-time in Kafka Streams
 
-Ví dụ dùng timestamp nghiệp vụ từ payload. Trong ứng dụng thực tế, có thể dùng `TimestampExtractor` để đọc `occurredAt` sau khi deserialize event; nếu value là JSON string, cần parser phù hợp hoặc deserialize thành object trước khi đưa vào topology.
+Example using the business timestamp from the payload. In real applications, you can use a `TimestampExtractor` to read `occurredAt` after deserializing the event; if the value is a JSON string, a suitable parser is needed or the value must be deserialized into an object before entering the topology.
 
 ```java
 import com.example.events.PaymentCapturedEvent;
@@ -115,7 +115,7 @@ public class EventTimeExtractor implements TimestampExtractor {
 }
 ```
 
-Cấu hình extractor cho Kafka Streams:
+Configuring the extractor for Kafka Streams:
 
 ```java
 Properties properties = new Properties();
@@ -125,9 +125,9 @@ properties.put(StreamsConfig.DEFAULT_TIMESTAMP_EXTRACTOR_CLASS_CONFIG,
         EventTimeExtractor.class.getName());
 ```
 
-Nếu event được deserialize ở `Consumed.with(...)`, hãy bảo đảm extractor nhận được kiểu value đã deserialize theo cách topology thực sự sử dụng. Với JSON string, extractor phải parse chuỗi hoặc timestamp nghiệp vụ cần được chuyển sang Kafka record timestamp ở producer. Không trả về timestamp tương lai/âm không hợp lệ; kiểm tra và quarantine event có timestamp lỗi.
+If events are deserialized via `Consumed.with(...)`, ensure the extractor receives the deserialized value type actually used by the topology. With JSON strings, the extractor must parse the string or the producer should map the business timestamp onto the Kafka record timestamp. Never return invalid future or negative timestamps; validate and quarantine events with bad timestamps.
 
-Tạo window 5 phút và cho phép event trễ thêm 2 phút:
+Creating a 5-minute window allowing 2 additional minutes for late events:
 
 ```java
 Duration windowSize = Duration.ofMinutes(5);
@@ -143,44 +143,44 @@ KTable<Windowed<String>, Long> paymentCounts = builder
         .count(Materialized.as("payment-counts-by-order-window"));
 ```
 
-Ví dụ trên minh họa API Kafka Streams hiện đại; bổ sung import và `Serde` tương ứng với project. `count()` đếm record, do đó nếu producer phát duplicate thì duplicate vẫn bị tính. Event-time windowing không tự động deduplicate.
+The snippet above illustrates modern Kafka Streams APIs; add imports and `Serde` instances matching your project. `count()` counts records, so if a producer emits duplicates, duplicates are still counted. Event-time windowing does not automatically deduplicate.
 
-Nếu chỉ muốn phát kết quả cuối cùng sau khi window đóng, có thể dùng suppression:
+If you want to emit only the final result after the window closes, you can use suppression:
 
 ```java
 KTable<Windowed<String>, Long> finalCounts = paymentCounts.suppress(
         Suppressed.untilWindowCloses(Suppressed.BufferConfig.unbounded()));
 ```
 
-Buffer suppression cần được cân nhắc kỹ vì `unbounded()` có thể tiêu thụ nhiều bộ nhớ khi số key/window lớn. Trong production, chọn buffer giới hạn và chính sách khi buffer đầy theo yêu cầu nghiệp vụ, đồng thời giám sát state store và changelog.
+Suppression buffers must be evaluated carefully because `unbounded()` can consume significant memory when key/window cardinality is high. In production, choose a bounded buffer and a buffer-full policy aligned with business needs, while monitoring state stores and changelogs.
 
-## 6. Chọn chính sách cho event đến muộn
+## 6. Choosing a policy for late events
 
-Không có một chính sách late-event phù hợp cho mọi loại dữ liệu. Chọn theo yêu cầu kết quả:
+No single late-event policy fits all data types. Choose based on result requirements:
 
-| Chính sách | Khi phù hợp | Đánh đổi |
+| Policy | When suitable | Trade-off |
 |---|---|---|
-| Accept within grace | Dashboard/aggregate chấp nhận cập nhật muộn trong một khoảng xác định | Kết quả cuối cùng bị trễ đến hết grace |
-| Recompute/backfill | Báo cáo tài chính hoặc dữ liệu lịch sử cần chính xác sau khi nguồn đồng bộ | Cần khả năng tính lại và quản lý phiên bản kết quả |
-| Late-event side output | Cần lưu lại mọi event quá grace để điều tra hoặc xử lý batch | Cần topology/ứng dụng riêng để route và vận hành topic late |
-| Drop with audit metric | Event quá hạn không còn giá trị nghiệp vụ và quy tắc cho phép loại bỏ | Có thể mất thông tin; phải có metric và audit rõ ràng |
-| Update materialized state | Kết quả có thể được sửa khi event cũ đến sau | Consumer downstream phải chấp nhận update/retraction |
+| Accept within grace | Dashboards/aggregates tolerating late updates within a fixed window | Final result is delayed until grace expires |
+| Recompute/backfill | Financial reports or historical data needing accuracy after source sync | Requires recomputation capability and result versioning |
+| Late-event side output | All events past grace must be retained for investigation or batch handling | Requires a separate topology/application to route and operate late topics |
+| Drop with audit metric | Expired events hold no business value and rules permit discarding | Potential information loss; requires clear metrics and audits |
+| Update materialized state | Results can be corrected when older events arrive later | Downstream consumers must accept updates/retractions |
 
-Kafka Streams window API bỏ qua record quá grace cho window đã đóng; nếu nghiệp vụ cần giữ chúng, hãy thiết kế nhánh kiểm tra late và ghi sang topic quarantine/late-events trước khi thông tin bị loại bỏ khỏi luồng aggregate. Không giả định `grace` tự tạo một topic chứa late records.
+The Kafka Streams window API discards records past grace for closed windows; if business logic needs to keep them, design a lateness check branch and write to a quarantine/late-events topic before information is dropped from the aggregate stream. Do not assume `grace` automatically creates a topic containing late records.
 
-## 7. Phát hiện duplicate bằng eventId
+## 7. Detecting duplicates with eventId
 
-Duplicate có thể xuất hiện ở nhiều tầng:
+Duplicates can arise at multiple layers:
 
-- Producer gửi lại cùng event ở tầng ứng dụng sau timeout.
-- Producer retry request; idempotent producer xử lý duplicate protocol trong phạm vi session được hỗ trợ.
-- Consumer xử lý xong side effect nhưng crash trước khi commit offset.
-- Consumer retry hoặc retry topic giao lại cùng event.
-- Upstream phát lại event vì job replay/backfill.
+- Producer resending the same event at the application layer after a timeout.
+- Producer retrying a request; an idempotent producer handles protocol duplicates within its supported session scope.
+- Consumer completing side effects but crashing before committing the offset.
+- Consumer retries or retry topics redelivering the same event.
+- Upstream re-emitting events due to a replay/backfill job.
 
-`enable.idempotence=true` ở producer không giải quyết duplicate do consumer replay. `eventId` phải ổn định qua mọi lần retry và replay của cùng một sự kiện nghiệp vụ. Không tạo UUID mới mỗi lần gửi lại cùng event, nếu không consumer sẽ không nhận ra chúng là một event.
+`enable.idempotence=true` on the producer does not solve duplicates caused by consumer replays. `eventId` must remain stable across every retry and replay of the same business event. Do not generate a new UUID on each resend of the same event, or consumers will not recognize them as the same event.
 
-Với dữ liệu cần deduplicate, lưu event ID đã xử lý trong kho bền vững. Ví dụ PostgreSQL:
+For data requiring deduplication, persist processed event IDs in a durable store. PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -190,7 +190,7 @@ CREATE TABLE processed_events (
 );
 ```
 
-Insert event ID và cập nhật dữ liệu nghiệp vụ trong cùng một database transaction:
+Insert the event ID and update business data in the same database transaction:
 
 ```sql
 INSERT INTO processed_events(event_id, aggregate_id)
@@ -198,9 +198,9 @@ VALUES (:event_id, :aggregate_id)
 ON CONFLICT (event_id) DO NOTHING;
 ```
 
-Nếu insert tạo một row mới, thực hiện side effect nghiệp vụ trong cùng transaction. Nếu không có row mới vì event ID đã tồn tại, bỏ qua side effect và coi record là đã xử lý. Sau khi transaction database commit thành công, mới commit Kafka offset. Không tách insert inbox và cập nhật nghiệp vụ thành hai transaction độc lập.
+If the insert creates a new row, execute the business side effect inside the same transaction. If no row is inserted because the event ID already exists, skip the side effect and treat the record as processed. Commit the Kafka offset only after the database transaction commits successfully. Never split the inbox insert and business update into two independent transactions.
 
-Ví dụ service dùng Spring `TransactionTemplate`:
+Service example using Spring `TransactionTemplate`:
 
 ```java
 @Service
@@ -224,7 +224,7 @@ public class PaymentEventHandler {
                     """, event.eventId(), event.orderId());
 
             if (inserted == 0) {
-                return; // Event đã được áp dụng trước đó.
+                return; // Event already applied earlier.
             }
 
             int updated = jdbc.update("""
@@ -240,11 +240,11 @@ public class PaymentEventHandler {
 }
 ```
 
-Các import cần có `JdbcTemplate`, `TransactionTemplate`, `Service` và kiểu event. Bảng `processed_events` và bảng `orders` phải nằm trong cùng datasource/transaction manager. Với event cập nhật trạng thái thay vì cộng dồn, cần thêm kiểm tra sequence ở bước update.
+Required imports include `JdbcTemplate`, `TransactionTemplate`, `Service`, and the event type. The `processed_events` table and `orders` table must share the same datasource/transaction manager. For events updating state rather than accumulating, add a sequence check in the update step.
 
-## 8. Giữ thứ tự bằng key và sequence
+## 8. Preserving order with keys and sequences
 
-Kafka chỉ giữ thứ tự trong một partition. Nếu cần thứ tự theo đơn hàng, producer phải dùng `orderId` làm record key để các event cùng đơn hàng được route vào cùng partition với partitioner ổn định.
+Kafka guarantees ordering only within a single partition. If per-order ordering is required, the producer must use `orderId` as the record key so events of the same order route to the same partition under a stable partitioner.
 
 ```java
 String eventJson = mapper.writeValueAsString(event);
@@ -253,28 +253,28 @@ ProducerRecord<String, String> record =
 producer.send(record);
 ```
 
-Đoạn gửi trên dùng `StringSerializer` cho cả key và value như ví dụ producer trước đó. Nếu gửi object trực tiếp, phải cấu hình serializer/Serde JSON tương ứng ở producer.
+The send snippet above uses `StringSerializer` for both key and value as in the earlier producer example. If sending objects directly, configure the corresponding JSON serializer/Serde on the producer.
 
-Điều này vẫn cần kiểm soát ở tầng ứng dụng:
+This still requires application-level control:
 
-- Nếu nhiều thread cùng gửi event cho một order, thứ tự gọi `send()` có thể không trùng với thứ tự sequence được cấp ở database.
-- Nếu nhiều producer instance cùng phát event cho một order, Kafka ghi theo thứ tự record đến leader partition; idempotence của từng producer không tạo thứ tự toàn cục theo sequence giữa các producer. Dùng outbox/dispatcher có thứ tự theo aggregate hoặc sequence guard ở consumer.
-- Nếu tăng số partition, partition mapping mặc định của key có thể thay đổi đối với event mới.
-- Nếu consumer đưa record vào worker pool, side effect có thể hoàn tất khác thứ tự offset.
-- Retry topic có thể khiến event sau đi đến main topic trước event cũ đang chờ retry.
+- If multiple threads send events for one order, `send()` call order may not match the sequence order assigned in the database.
+- If multiple producer instances emit events for one order, Kafka writes records in arrival order at the partition leader; per-producer idempotence does not establish global sequence ordering across producers. Use an outbox/dispatcher ordered per aggregate or a sequence guard on the consumer.
+- If the partition count increases, the default partition mapping for keys can change for new events.
+- If the consumer hands records off to a worker pool, side effects may finish out of offset order.
+- Retry topics can allow later events to reach the main topic before older events waiting for retry.
 
-Vì vậy, ngoài key, cần sequence tăng theo từng aggregate. Consumer kiểm tra sequence trước khi áp dụng:
+Therefore, in addition to keys, an incrementing per-aggregate sequence is required. Consumers check the sequence before applying:
 
-| Sequence nhận được | Sequence hiện lưu | Hành động |
+| Received sequence | Stored sequence | Action |
 |---:|---:|---|
-| 8 | 7 | Áp dụng event 8 |
-| 8 | 8 | Cùng eventId: duplicate; eventId khác: sequence collision cần audit |
-| 7 | 8 | Event cũ đến muộn; bỏ qua hoặc lưu audit theo chính sách |
-| 10 | 8 | Thiếu sequence 9; giữ lại/retry hoặc đánh dấu gap để chờ event còn thiếu |
+| 8 | 7 | Apply event 8 |
+| 8 | 8 | Same eventId: duplicate; different eventId: sequence collision requiring audit |
+| 7 | 8 | Older event arriving late; skip or audit per policy |
+| 10 | 8 | Missing sequence 9; hold/retry or flag gap to wait for missing event |
 
-Không phải event nào có sequence nhỏ hơn hiện tại cũng là duplicate cùng event. Có thể đó là một event lịch sử hợp lệ đến trễ. Dùng `eventId` để nhận diện duplicate chính xác và dùng sequence để bảo vệ trạng thái aggregate khỏi event stale.
+Not every event with a sequence lower than current is a duplicate of the same event. It might be a valid historical event arriving late. Use `eventId` to identify duplicates accurately and use sequence to protect aggregate state from stale events.
 
-Với nghiệp vụ cần áp dụng đúng từng bước, có thể dùng điều kiện sequence trong câu lệnh cập nhật:
+For business logic requiring exact step-by-step application, use a sequence condition in the update statement:
 
 ```sql
 UPDATE orders
@@ -284,34 +284,34 @@ WHERE order_id = :order_id
   AND last_sequence = :sequence - 1;
 ```
 
-Nếu số row cập nhật bằng 1, sequence kế tiếp đã được áp dụng. Nếu bằng 0, đọc trạng thái hiện tại để phân loại: sequence đã xử lý (duplicate), sequence cũ (stale) hay đang có gap. Với gap, rollback transaction để cả insert `eventId` được hoàn tác, sau đó retry/reconcile theo chính sách; nếu commit inbox trong khi chưa áp dụng nghiệp vụ, lần giao lại sau sẽ bị nhận nhầm là duplicate đã hoàn tất. Với stale event được chấp nhận bỏ qua, có thể commit inbox cùng quyết định bỏ qua trong một transaction. Thực hiện câu lệnh này cùng bước insert `eventId` trong một database transaction để hai cơ chế không lệch nhau.
+If 1 row is updated, the next sequence was applied. If 0 rows are updated, read the current state to classify: sequence already processed (duplicate), older sequence (stale), or a gap exists. On a gap, roll back the transaction so the `eventId` insert is also undone, then retry/reconcile per policy; if you commit the inbox without applying business logic, subsequent redeliveries will be mistaken for already-completed duplicates. For stale events that are acceptable to skip, you can commit the inbox together with the skip decision in one transaction. Execute this statement in the same database transaction as the `eventId` insert so the two mechanisms never diverge.
 
-## 9. Xử lý event sai thứ tự: reject, buffer hay reconcile?
+## 9. Handling out-of-order events: reject, buffer, or reconcile?
 
-Khi sequence không đúng kỳ vọng, ứng dụng cần quyết định theo loại nghiệp vụ:
+When a sequence does not match expectations, the application must decide based on business semantics:
 
-1. **Bỏ qua stale event:** phù hợp với snapshot/state update mà sequence mới hơn đã thay thế hoàn toàn trạng thái cũ.
-2. **Buffer event có gap:** phù hợp khi cần nhận đủ chuỗi chuyển trạng thái; lưu event 10 chờ event 9 trong một khoảng timeout có giới hạn.
-3. **Retry hoặc re-fetch nguồn:** phù hợp khi event thiếu có thể được phát lại từ upstream.
-4. **Reconcile:** tải lại trạng thái chuẩn từ database/source of truth rồi áp dụng tiếp event mới.
-5. **Quarantine/DLT:** phù hợp khi event không thể xử lý sau số lần thử cho phép hoặc dữ liệu không hợp lệ.
+1. **Skip stale events:** suitable for snapshot/state updates where newer sequences completely supersede older state.
+2. **Buffer gapped events:** suitable when full state transition chains are needed; hold event 10 waiting for event 9 up to a bounded timeout.
+3. **Retry or re-fetch source:** suitable when missing events can be replayed from upstream.
+4. **Reconcile:** reload authoritative state from the database/source of truth and continue applying newer events.
+5. **Quarantine/DLT:** suitable when an event cannot be processed after allowed attempts or data is invalid.
 
-Buffer phải có giới hạn theo số event, dung lượng và thời gian. Nếu không có giới hạn, một gap sequence kéo dài có thể làm bộ nhớ tăng vô hạn. Khi timeout, phát cảnh báo và chuyển sang quy trình reconcile hoặc quarantine thay vì giữ partition mãi mãi.
+Buffers must be bounded by event count, size, and time. Without bounds, a persistent sequence gap can grow memory indefinitely. Upon timeout, emit an alert and escalate to reconciliation or quarantine rather than stalling the partition forever.
 
-## 10. Retry và Dead Letter Topic
+## 10. Retries and Dead Letter Topics
 
-Retry có thể thay đổi thứ tự quan sát. Ví dụ partition chứa sequence 1, 2, 3. Consumer xử lý sequence 1 lỗi và gửi nó sang retry topic; consumer tiếp tục xử lý 2 và 3. Khi sequence 1 được retry thành công sau cùng, downstream đã thấy 2, 3, 1.
+Retries can alter observed order. For example, a partition holds sequences 1, 2, 3. The consumer hits an error processing sequence 1 and sends it to a retry topic; the consumer proceeds to process 2 and 3. When sequence 1 eventually succeeds on retry, downstream has seen 2, 3, 1.
 
-| Chiến lược | Ordering | Khi dùng |
+| Strategy | Ordering | When to use |
 |---|---|---|
-| Blocking retry tại consumer | Giữ partition chờ record lỗi; giảm throughput partition | Cần thứ tự nghiêm ngặt và lỗi thường ngắn hạn |
-| Retry topic với delay | Có thể làm event sau đi trước event retry | Chấp nhận eventual ordering hoặc consumer có sequence guard |
-| DLT | Event lỗi được cô lập để điều tra | Lỗi không retry được hoặc vượt số lần thử |
-| Reorder buffer theo key | Có thể khôi phục thứ tự nếu sequence gap được lấp trong timeout | Event đến trễ có giới hạn và cần ordering nghiệp vụ |
+| Blocking retry at consumer | Holds partition waiting for failing record; lowers partition throughput | Strict ordering needed and errors are usually brief |
+| Delayed retry topic | Allows later events to precede retried events | Eventual ordering acceptable or consumer has a sequence guard |
+| DLT | Failing events isolated for investigation | Non-retryable errors or retry budget exhausted |
+| Per-key reorder buffer | Can restore order if sequence gaps fill within timeout | Bounded late events with business ordering requirements |
 
-Khi gửi event sang retry/DLT, giữ nguyên `eventId`, key, sequence, event time và headers gốc. Bổ sung metadata như `original-topic`, `original-partition`, `original-offset`, `delivery-attempt`, `failure-class` và `failed-at`. Không tạo eventId mới cho mỗi lần retry.
+When routing an event to retry/DLT, preserve the original `eventId`, key, sequence, event time, and headers. Add metadata such as `original-topic`, `original-partition`, `original-offset`, `delivery-attempt`, `failure-class`, and `failed-at`. Do not generate a new eventId on each retry.
 
-Ví dụ Spring Kafka dùng retry topic:
+Spring Kafka example using retry topics:
 
 ```java
 @RetryableTopic(
@@ -326,82 +326,82 @@ public void onPaymentCaptured(PaymentCapturedEvent event) {
 
 @DltHandler
 public void onDlt(PaymentCapturedEvent event) {
-    // Ghi audit/alert; replay phải giữ eventId, key và sequence gốc.
+    // Log audit/alert; replay must keep original eventId, key, and sequence.
 }
 ```
 
-Khai báo này cần import `RetryableTopic`, `DltHandler`, `KafkaListener` của Spring Kafka và `Backoff` từ Spring Retry; `PaymentEventHandler` được inject vào listener bean. `autoCreateTopics=false` yêu cầu topic retry/DLT đã được tạo và có số partition phù hợp. Non-blocking retry topics cải thiện khả năng tiếp tục xử lý record khác nhưng có thể phá ordering; nếu cần strict ordering, chọn blocking retry hoặc thiết kế sequence guard/reorder buffer. Kiểm tra phiên bản Spring Kafka vì các tùy chọn retry topic và hành vi mặc định có thể khác nhau.
+This declaration requires importing `RetryableTopic`, `DltHandler`, and `KafkaListener` from Spring Kafka, plus `Backoff` from Spring Retry; `PaymentEventHandler` is injected into the listener bean. `autoCreateTopics=false` requires retry/DLT topics to be pre-created with an appropriate partition count. Non-blocking retry topics improve throughput for other records at the cost of potentially breaking ordering; if strict ordering is required, choose blocking retry or design a sequence guard/reorder buffer. Check your Spring Kafka version because retry topic options and defaults can vary.
 
-## 11. Kafka Streams deduplication và state store
+## 11. Kafka Streams deduplication and state stores
 
-Với stream processing, dedup có thể được thực hiện bằng state store lưu `eventId` đã thấy. Mỗi event đến được kiểm tra trước khi cập nhật aggregate; nếu ID đã tồn tại trong retention window thì bỏ qua. State store cần có changelog để phục hồi sau restart và cần chính sách retention/expiry để dung lượng không tăng mãi.
+In stream processing, deduplication can be implemented using a state store holding seen `eventId` values. Each incoming event is checked before updating an aggregate; if the ID already exists within the retention window, skip it. State stores need changelogs for recovery across restarts and retention/expiry policies so storage does not grow unboundedly.
 
-Các điểm thiết kế:
+Design considerations:
 
-- Chọn phạm vi dedup: toàn bộ lịch sử, trong một khoảng thời gian, hay trong vòng đời aggregate.
-- Nếu event replay sau thời gian retention của state store, duplicate có thể được chấp nhận lại.
-- Key của state store nên phân vùng phù hợp với topology và số task.
-- Nếu cần atomicity Kafka-to-Kafka, bật processing guarantee exactly-once v2 và để Kafka Streams quản lý transaction/state changelog/output.
-- Với side effect tới database/HTTP, vẫn cần idempotency ở hệ thống đích.
+- Choose deduplication scope: full history, within a time window, or within an aggregate lifecycle.
+- If an event replays past the state store retention period, duplicates may be accepted again.
+- State store keys should be partitioned appropriately for the topology and task count.
+- If Kafka-to-Kafka atomicity is needed, enable exactly-once v2 processing guarantee and let Kafka Streams manage transactions/state changelogs/outputs.
+- For database/HTTP side effects, target-side idempotency is still required.
 
-Không dùng cache in-memory đơn giản làm dedup store production: restart sẽ mất danh sách ID và nhiều instance không chia sẻ trạng thái.
+Do not use simple in-memory caches as production dedup stores: restarts lose the ID list and multiple instances do not share state.
 
-## 12. Exactly-once không đồng nghĩa mọi side effect chỉ chạy một lần
+## 12. Exactly-once does not mean all side effects run only once
 
-Kafka có nhiều lớp semantics:
+Kafka has multiple layers of semantics:
 
-| Cơ chế | Bảo vệ |
+| Mechanism | Protects |
 |---|---|
-| Producer idempotence | Retry protocol của producer không append duplicate do retry trong cùng producer session được hỗ trợ |
-| Consumer manual commit | Kiểm soát vị trí group đã xác nhận; commit sau xử lý thường cho at-least-once |
-| Database inbox/idempotency | Side effect database không bị áp dụng hai lần khi record replay |
-| Kafka transaction | Atomic consume-transform-produce và commit offset input cùng output Kafka |
-| Kafka Streams EOS | Atomicity giữa input offsets, state store/changelog và output Kafka theo processing guarantee |
+| Producer idempotence | Producer protocol retries do not append duplicates within the supported producer session |
+| Consumer manual commit | Controls group acknowledged position; committing after processing typically provides at-least-once |
+| Database inbox/idempotency | Database side effects are not applied twice when records replay |
+| Kafka transaction | Atomic consume-transform-produce and committing input offsets alongside Kafka outputs |
+| Kafka Streams EOS | Atomicity among input offsets, state stores/changelogs, and Kafka outputs per processing guarantee |
 
-Kafka transaction không tự bao gồm một transaction database hay REST API. Nếu ứng dụng cập nhật database rồi commit Kafka offset, vẫn có cửa sổ crash giữa hai hệ thống. Inbox/outbox hoặc một cơ chế phối hợp transaction là cần thiết để xử lý khoảng trống này.
+Kafka transactions do not automatically include database transactions or REST APIs. If an application updates a database and then commits a Kafka offset, a crash window still exists between the two systems. An inbox/outbox or coordinated transaction mechanism is needed to bridge this gap.
 
-## 13. Kiểm soát timestamp không hợp lệ và clock skew
+## 13. Controlling invalid timestamps and clock skew
 
-Event time chỉ đáng tin khi nguồn tạo timestamp có quy tắc rõ ràng. Một số lỗi thường gặp:
+Event time is trustworthy only when timestamp generation follows clear rules. Common pitfalls:
 
-- Đồng hồ thiết bị chạy nhanh/chậm so với UTC.
-- Timestamp không có timezone bị diễn giải như local time.
-- Producer gửi timestamp tương lai do cấu hình sai.
-- Event replay dùng timestamp nhập dữ liệu thay vì timestamp nghiệp vụ gốc.
-- Timestamp bị thiếu hoặc parse lỗi.
+- Device clocks running fast or slow relative to UTC.
+- Timezone-less timestamps interpreted as local time.
+- Producers sending future timestamps due to misconfiguration.
+- Replayed events using ingestion timestamps instead of original business timestamps.
+- Missing or unparseable timestamps.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng ISO-8601 có timezone hoặc epoch milliseconds với quy ước UTC.
-- Ghi `occurredAt` và `producedAt` riêng.
-- Kiểm tra timestamp nằm trong miền hợp lệ so với thời gian nhận; không âm thầm thay timestamp nghiệp vụ bằng processing time.
-- Gửi event timestamp sai sang topic quarantine có metadata nguồn và lý do.
-- Theo dõi độ lệch `ingestionTime - eventTime` theo percentile và theo nguồn.
+- Use ISO-8601 with timezone or epoch milliseconds using UTC convention.
+- Record `occurredAt` and `producedAt` separately.
+- Validate timestamps fall within an acceptable range relative to receipt time; never silently replace business timestamps with processing time.
+- Route events with invalid timestamps to a quarantine topic with source metadata and reason.
+- Track `ingestionTime - eventTime` skew by percentiles and by source.
 
-## 14. Metrics và quan sát
+## 14. Metrics and observability
 
-Để phân biệt late, duplicate và out-of-order, cần metrics riêng:
+To distinguish late, duplicate, and out-of-order events, emit separate metrics:
 
-| Metric | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Event lateness | `processingTime - eventTime` hoặc `ingestionTime - eventTime` theo định nghĩa thống nhất |
-| Late event count | Số event nằm ngoài grace/window policy |
-| Duplicate event count | Số lần eventId đã thấy được nhận lại |
-| Sequence gap count | Số lần nhận sequence lớn hơn sequence kỳ vọng kế tiếp |
-| Stale event count | Số event có sequence thấp hơn trạng thái đã áp dụng |
-| Retry attempt count | Số lần gửi qua retry path theo loại lỗi |
-| DLT count | Số event phải quarantine |
-| Reorder buffer size/age | Số event đang chờ gap và tuổi của event chờ lâu nhất |
-| Window update/finalization delay | Độ trễ từ cuối window đến lúc kết quả được phát cuối cùng |
-| Consumer lag | Khoảng cách xử lý so với log end offset; không thay thế event lateness |
+| Event lateness | `processingTime - eventTime` or `ingestionTime - eventTime` per a consistent definition |
+| Late event count | Number of events falling outside grace/window policies |
+| Duplicate event count | Number of times an already-seen eventId was received again |
+| Sequence gap count | Number of times a sequence higher than the next expected sequence arrived |
+| Stale event count | Number of events with a sequence lower than the already-applied state |
+| Retry attempt count | Number of deliveries routed through retry paths by error type |
+| DLT count | Number of events quarantined |
+| Reorder buffer size/age | Number of events waiting on gaps and age of the oldest waiting event |
+| Window update/finalization delay | Delay from window end until final results are emitted |
+| Consumer lag | Processing distance behind log end offset; does not replace event lateness |
 
-Consumer lag thấp không có nghĩa event không bị trễ: event lịch sử có thể vừa được ghi vào Kafka nên lag bằng 0 nhưng event time đã cũ nhiều giờ. Ngược lại, consumer lag cao không luôn có nghĩa event time cũ nếu producer vừa phát một lượng lớn event hiện thời.
+Low consumer lag does not mean events are not late: historical events may have just been written to Kafka, so lag is 0 while event time is hours old. Conversely, high consumer lag does not always mean old event times if a producer just emitted a burst of current events.
 
-## 15. Lab: tạo late event, duplicate và out-of-order event
+## 15. Lab: generating late, duplicate, and out-of-order events
 
-Mục tiêu lab là tạo ba nhóm event có thể nhận diện rõ ràng rồi quan sát chính sách xử lý.
+The goal of this lab is to produce three clearly identifiable event groups and observe processing policies.
 
-### Bước 1: tạo topic
+### Step 1: create topic
 
 ```bash
 kafka-topics.sh \
@@ -412,70 +412,70 @@ kafka-topics.sh \
   --replication-factor 1
 ```
 
-Với cluster nhiều broker, có thể tăng replication factor theo năng lực cluster. Topic có ba partition để quan sát phân phối theo key; tất cả event cùng `orderId` nên giữ cùng key.
+In a multi-broker cluster, increase the replication factor according to cluster capacity. Three partitions let you observe key-based distribution; all events with the same `orderId` should share the same key.
 
-### Bước 2: phát chuỗi event bình thường
+### Step 2: emit a normal event sequence
 
-Phát event cho cùng một `orderId` với sequence 1, 2, 3 và timestamp tăng dần. Ghi lại eventId, partition, offset từ callback producer.
+Emit events for the same `orderId` with sequences 1, 2, 3 and ascending timestamps. Record eventId, partition, and offset from the producer callback.
 
-### Bước 3: phát event đến muộn
+### Step 3: emit a late event
 
-Sau khi đã phát sequence 3, gửi một event lịch sử có `occurredAt` nằm trong window trước đó. Giữ sequence nghiệp vụ hợp lệ theo mô hình nguồn; nếu đó là event bị thiếu sequence 2 thì gửi sequence 2 để kiểm tra reorder/gap. Quan sát event có được chấp nhận trong grace period hay bị xem là late.
+After emitting sequence 3, send a historical event whose `occurredAt` belongs to an earlier window. Keep business sequencing valid per your source model; if it represents missing sequence 2, send sequence 2 to test reordering/gaps. Observe whether the event is accepted within the grace period or classified as late.
 
-### Bước 4: phát duplicate
+### Step 4: emit a duplicate
 
-Gửi lại đúng payload và cùng `eventId` của sequence 2. Producer có thể append một record mới nếu đây là lần gửi ứng dụng độc lập; consumer phải nhận diện cùng eventId và bỏ qua side effect lần hai. So sánh offset để thấy duplicate trong log khác với duplicate processing.
+Resend the exact payload and `eventId` of sequence 2. The producer may append a new record if this is an independent application send; the consumer must recognize the same eventId and skip the second side effect. Compare offsets to see that log duplicates differ from duplicate processing.
 
-### Bước 5: tạo out-of-order
+### Step 5: create out-of-order arrivals
 
-Gửi sequence 1, 3, rồi 2 cho cùng key. Quan sát consumer phát hiện gap khi nhận sequence 3 và quyết định buffer, retry hoặc quarantine. Kiểm tra sequence guard ở database để event cũ không ghi đè trạng thái mới.
+Send sequences 1, 3, then 2 for the same key. Observe the consumer detecting a gap upon receiving sequence 3 and choosing to buffer, retry, or quarantine. Verify the database sequence guard prevents older events from overwriting newer state.
 
-### Bước 6: thử retry topic
+### Step 6: test retry topics
 
-Cho sequence 1 lỗi tạm thời để đi vào retry topic, trong khi sequence 2 và 3 được xử lý ở main topic. Quan sát thứ tự downstream và xác nhận sequence guard có ngăn trạng thái bị cập nhật sai hay không.
+Cause sequence 1 to fail transiently so it routes to the retry topic while sequences 2 and 3 proceed on the main topic. Observe downstream ordering and verify whether the sequence guard prevents invalid state updates.
 
-### Bước 7: đối chiếu kết quả
+### Step 7: reconcile results
 
-- Nhóm log theo eventId để đếm duplicate processing.
-- Nhóm record theo eventId và offset để xác định duplicate đã tồn tại trong Kafka log.
-- Sắp theo partition/offset để kiểm tra thứ tự Kafka.
-- Sắp theo orderId/sequence để kiểm tra thứ tự nghiệp vụ.
-- Đo lateness và so sánh với grace period.
-- Kiểm tra late topic, retry topic và DLT có giữ nguyên key/eventId/sequence hay không.
+- Group logs by eventId to count duplicate processing.
+- Group records by eventId and offset to detect duplicates present in the Kafka log.
+- Sort by partition/offset to inspect Kafka log order.
+- Sort by orderId/sequence to inspect business order.
+- Measure lateness and compare against the grace period.
+- Verify whether late, retry, and DLT topics preserve the original key/eventId/sequence.
 
 ## 16. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Event cũ cập nhật đè trạng thái mới | Không kiểm tra sequence hoặc event time | Dùng version/sequence guard và quy tắc stale event |
-| Duplicate cộng tiền hai lần | Chỉ dựa vào producer idempotence | Dùng eventId và inbox trong cùng transaction database |
-| Window aggregate bỏ qua event trễ | Stream-time đã vượt window end + grace | Tăng grace có kiểm soát hoặc route late event để backfill |
-| Kết quả window phát quá muộn | Grace dài, stream-time tiến chậm hoặc suppression chờ window đóng | Đánh giá grace, partition activity và yêu cầu latency |
-| Retry làm event sau đi trước | Non-blocking retry topic | Dùng blocking retry khi cần strict order hoặc sequence guard |
-| Sequence gap tồn tại lâu | Event thiếu không được phát lại hoặc upstream mất dữ liệu | Timeout, alert, reconcile với source of truth và quarantine |
-| Duplicate xuất hiện sau restart | Dedup chỉ lưu trong memory | Dùng database inbox hoặc Kafka Streams persistent state store |
-| Lateness metric bất thường | Clock skew hoặc timezone parse sai | Chuẩn hóa UTC, kiểm tra nguồn timestamp và quarantine dữ liệu lỗi |
+| Older event overwrites newer state | No sequence or event-time validation | Use version/sequence guards and stale-event rules |
+| Duplicate double-credits balance | Relying solely on producer idempotence | Use eventId and an inbox in the same database transaction |
+| Window aggregate ignores late events | Stream-time exceeded window end + grace | Increase grace carefully or route late events for backfill |
+| Window results emit too late | Long grace, slow stream-time progression, or wait-until-close suppression | Evaluate grace, partition activity, and latency requirements |
+| Retries let later events precede earlier ones | Non-blocking retry topics | Use blocking retry when strict order is needed, or a sequence guard |
+| Sequence gaps persist long | Missing event never replayed or upstream data loss | Timeout, alert, reconcile with source of truth, and quarantine |
+| Duplicates reappear after restart | Dedup stored only in memory | Use a database inbox or Kafka Streams persistent state store |
+| Abnormal lateness metrics | Clock skew or timezone parsing bugs | Normalize to UTC, validate timestamp sources, and quarantine bad data |
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion criteria
 
-- Phân biệt event time, record/ingestion time và processing time.
-- Giải thích watermark/stream-time và grace period trong Kafka Streams.
-- Xác định event late theo window policy và chọn accept, backfill, side output hoặc drop có audit.
-- Phát hiện duplicate bằng `eventId` ổn định qua retry/replay.
-- Phân biệt producer idempotence với consumer/business idempotency.
-- Giữ ordering theo key/partition và kiểm tra sequence theo aggregate.
-- Xử lý sequence gap, stale event và retry/DLT theo chính sách rõ ràng.
-- Theo dõi lateness, duplicate, sequence gap, retry, DLT và consumer lag bằng metric riêng.
+- Distinguish event time, record/ingestion time, and processing time.
+- Explain watermarks/stream-time and grace periods in Kafka Streams.
+- Identify late events under window policies and choose accept, backfill, side output, or audited drop.
+- Detect duplicates using a stable `eventId` across retries/replays.
+- Distinguish producer idempotence from consumer/business idempotency.
+- Maintain ordering via keys/partitions and validate sequences per aggregate.
+- Handle sequence gaps, stale events, and retry/DLT with clear policies.
+- Track lateness, duplicates, sequence gaps, retries, DLTs, and consumer lag with dedicated metrics.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-| Vấn đề | Cách kiểm soát chính |
+| Issue | Primary control |
 |---|---|
-| Event đến muộn | Event time, watermark/stream-time, grace và chính sách backfill |
-| Event trùng | `eventId` ổn định, producer idempotence và database inbox |
-| Event sai thứ tự | Key ổn định, sequence theo aggregate, tuần tự hóa xử lý và stale-event guard |
-| Retry làm đảo thứ tự | Blocking retry hoặc sequence-aware processing |
-| Window aggregate sai | Timestamp extractor đúng, grace phù hợp và dedup trước aggregate |
-| Side effect ngoài Kafka | Transaction database + inbox/idempotency; Kafka EOS không bao trùm hệ thống ngoài |
+| Late events | Event time, watermark/stream-time, grace, and backfill policies |
+| Duplicate events | Stable `eventId`, producer idempotence, and database inbox |
+| Out-of-order events | Stable keys, per-aggregate sequences, serialized processing, and stale-event guards |
+| Retries breaking order | Blocking retries or sequence-aware processing |
+| Incorrect window aggregates | Accurate timestamp extractors, appropriate grace, and pre-aggregate dedup |
+| Side effects outside Kafka | Database transactions + inbox/idempotency; Kafka EOS does not cover external systems |
 
-Kafka lưu record theo thứ tự offset trong từng partition, nhưng ứng dụng phải tự xác định event time, nhận diện duplicate và bảo vệ thứ tự nghiệp vụ. Dùng `eventId` để chống xử lý lặp, sequence để nhận biết event stale hoặc gap, và watermark/grace để quản lý event-time window. Retry, rebalance và xử lý song song cần được thiết kế cùng các cơ chế này để luồng event vẫn đúng khi dữ liệu đến trễ hoặc không theo thứ tự dự kiến.
+Kafka stores records in offset order within each partition, yet applications must determine event time, detect duplicates, and safeguard business order themselves. Use `eventId` to prevent repeated processing, sequences to spot stale events or gaps, and watermarks/grace to manage event-time windows. Retries, rebalances, and parallel processing must be designed alongside these mechanisms so event streams remain accurate even when data arrives late or out of expected order.

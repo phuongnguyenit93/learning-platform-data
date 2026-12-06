@@ -1,8 +1,8 @@
-# Giữ dữ liệu từng yêu cầu ngoài trạng thái dùng chung của bean singleton
+# Keeping Per-Request Data Out of Singleton Bean Shared State
 
-## 1. Tình huống: SOAP endpoint trả dữ liệu của nhầm đối tác
+## 1. Scenario: SOAP Endpoint Returns the Wrong Partner's Data
 
-Giả sử một ứng dụng **Spring Web Services (Spring-WS)** công bố operation `GetOrder` cho nhiều đối tác doanh nghiệp. Mỗi SOAP request có một danh tính đối tác đã được xác minh qua mTLS hoặc WS-Security, cùng mã tương quan (`correlation ID`) để theo dõi lỗi. Lập trình viên muốn tái sử dụng danh tính trong nhiều bước xử lý nên lưu nó vào field của một Spring bean:
+Suppose a **Spring Web Services (Spring-WS)** application exposes a `GetOrder` operation for multiple enterprise partners. Each SOAP request carries a partner identity verified via mTLS or WS-Security, along with a correlation ID for error tracking. A developer wants to reuse that identity across processing steps and stores it in a field of a Spring bean:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -21,7 +21,7 @@ public class UnsafePartnerContext {
 }
 ```
 
-`@Component` mặc định có **singleton scope** trong Spring. Chỉ có một instance `UnsafePartnerContext` trong application context đó, được nhiều request dùng chung. Khi request A ghi `partner-A`, rồi request B ghi `partner-B` trước lúc A đọc lại field, A có thể nhận danh tính B và trả dữ liệu trái quyền.
+`@Component` defaults to **singleton scope** in Spring. Only one `UnsafePartnerContext` instance exists in that application context, shared by many requests. When request A writes `partner-A`, and request B writes `partner-B` before A reads the field back, A can receive B's identity and return unauthorized data.
 
 ```mermaid
 sequenceDiagram
@@ -31,29 +31,29 @@ sequenceDiagram
     A->>S: currentPartnerId = partner-A
     B->>S: currentPartnerId = partner-B
     A->>S: read currentPartnerId
-    S-->>A: partner-B (SAI)
+    S-->>A: partner-B (WRONG)
     B->>S: read currentPartnerId
     S-->>B: partner-B
 ```
 
-Đây không chỉ là lỗi đồng thời (*race condition*) khiến log sai. Nếu giá trị bị trộn là `partnerId`, `tenantId`, account ID, token hoặc quyền, đó có thể là **lỗ hổng cách ly dữ liệu giữa các đối tác**.
+This is not merely a concurrency race causing scrambled logs. When the mixed value is `partnerId`, `tenantId`, account ID, token, or permission, it becomes a **cross-partner data isolation vulnerability**.
 
-Trong module **SPRING_WEB_SERVICES**, bài thuộc chương **Header và ngữ cảnh**. Bài giải thích cách giữ dữ liệu của *mỗi lần gọi SOAP* ở đúng phạm vi khi phát triển service theo hướng **contract-first** với XSD/WSDL, JAXB, endpoint và SOAP client; đồng thời bảo vệ tính đúng đắn của SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và tích hợp doanh nghiệp.
+In the **SPRING_WEB_SERVICES** module, this lesson belongs to the **Headers and Context** chapter. It explains how to keep *per-invocation SOAP* data in its proper scope when building **contract-first** services with XSD/WSDL, JAXB, endpoints, and SOAP clients; while safeguarding SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise integration.
 
-**Sau bài này, bạn sẽ có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt trạng thái **cấu hình dùng chung** với **dữ liệu riêng từng request**.
-2. Sử dụng `MessageContext` và các object bất biến để trao đổi metadata giữa interceptor và endpoint.
-3. Đọc SOAP Header đúng vai trò, không coi giá trị do client tự khai là identity đã xác thực.
-4. Biết khi nào nên dùng `@RequestScope`, method parameters hoặc `ThreadLocal`/MDC, và giới hạn của từng cách.
-5. Ngăn lỗi trộn ngữ cảnh khi xử lý đồng thời, thread pool, async hoặc retry.
-6. Kiểm thử cách ly tenant/partner và kiểm tra SOAP Header, response, Fault, bảo mật và log.
+1. Distinguish **shared configuration state** from **per-request data**.
+2. Use `MessageContext` and immutable objects to pass metadata between interceptors and endpoints.
+3. Read SOAP Headers in their proper role without treating client-declared values as authenticated identities.
+4. Know when to use `@RequestScope`, method parameters, or `ThreadLocal`/MDC, and the limits of each.
+5. Prevent context mix-ups under concurrency, thread pools, async execution, and retries.
+6. Test partner/tenant isolation and verify SOAP Headers, responses, Faults, security, and logs.
 
-## 2. Hiểu đúng vòng đời Spring bean và vòng đời SOAP request
+## 2. Understanding Spring Bean Lifecycles vs SOAP Request Lifecycles
 
-### 2.1. Singleton không đồng nghĩa chỉ có một request
+### 2.1. Singleton Does Not Mean One Request at a Time
 
-Trong Spring, các bean `@Endpoint`, `@Service`, `@Component`, `@Configuration` và interceptor được đăng ký thông thường đều là singleton trừ khi cấu hình scope khác. Một instance có thể xử lý nhiều request:
+In Spring, `@Endpoint`, `@Service`, `@Component`, `@Configuration`, and registered interceptor beans are singletons by default unless configured with another scope. One instance handles many requests:
 
 ```text
 Spring application context
@@ -64,34 +64,34 @@ Spring application context
 └── RequestLogger             [singleton]
 
 SOAP request A ─┐
-SOAP request B ─┼─> cùng các singleton ở trên
+SOAP request B ─┼─> share the singletons above
 SOAP request C ─┘
 ```
 
-Điều này **không làm singleton tự động không an toàn**. Singleton an toàn khi có **dependency dùng chung được thiết kế đúng** và **không lưu dữ liệu riêng một request vào mutable instance field**. Ví dụ endpoint chỉ có các field `private final OrderQueryService service` và `private final OrderMapper mapper`, còn `orderId` là biến local, thường là cách tổ chức phù hợp.
+This **does not make singletons inherently unsafe**. A singleton is safe when it holds **properly designed shared dependencies** and **never stores per-request data in mutable instance fields**. For instance, an endpoint holding only `private final OrderQueryService service` and `private final OrderMapper mapper`, while keeping `orderId` in local variables, is a sound design.
 
-### 2.2. Dữ liệu nào được phép chia sẻ?
+### 2.2. Which Data Is Allowed to Be Shared?
 
-| Loại dữ liệu | Ví dụ | Vị trí thường phù hợp |
+| Data Kind | Examples | Typical Appropriate Location |
 |---|---|---|
-| Cấu hình bất biến | XML namespace, đường dẫn XSD, endpoint URI, giới hạn payload | `static final` hoặc immutable configuration bean |
-| Dịch vụ không mang request state | Mapper không có state, repository adapter, signer service được thiết kế thread-safe | Singleton qua constructor injection |
-| Tài nguyên có chính sách đồng thời | Connection pool, HTTP client, cache có key đúng | Singleton có concurrency control |
-| Dữ liệu riêng request | `partnerId`, `correlationId`, thời điểm nhận, idempotency key | Biến local, immutable context object, `MessageContext` hoặc request scope thích hợp |
-| SOAP Header/Body | Thông điệp XML của lần gọi | `WebServiceMessage` / `MessageContext` của lần xử lý |
-| Kết quả nghiệp vụ | Response DTO, exception, danh sách đơn hàng | Tạo và sử dụng theo từng request |
-| Logging context | Trace/correlation metadata | MDC/observation theo phạm vi có cleanup và propagation |
-| Security principal | Identity, claims đã xác minh | Security context được framework quản lý; truyền snapshot đã kiểm chứng vào ứng dụng |
+| Immutable configuration | XML namespaces, XSD paths, endpoint URIs, payload limits | `static final` or immutable configuration beans |
+| Stateless services | Stateless mappers, repository adapters, thread-safe signers | Singletons via constructor injection |
+| Concurrency-controlled resources | Connection pools, HTTP clients, properly keyed caches | Singletons with concurrency control |
+| Per-request data | `partnerId`, `correlationId`, received timestamp, idempotency key | Local variables, immutable context objects, `MessageContext`, or appropriate request scope |
+| SOAP Header/Body | XML message for the current invocation | `WebServiceMessage` / `MessageContext` of this invocation |
+| Business results | Response DTOs, exceptions, order lists | Created and consumed per request |
+| Logging context | Trace/correlation metadata | Scoped MDC/observation with cleanup and propagation |
+| Security principal | Verified identity and claims | Framework-managed security context; pass verified snapshots into app |
 
-Một field `final` chỉ làm tham chiếu không đổi; **nó không làm đối tượng mà field tham chiếu thành bất biến hoặc thread-safe**. Ví dụ `private final HashMap<String,Object> currentRequest` trong singleton vẫn là một map dùng chung sai phạm vi nếu chứa dữ liệu của lần gọi.
+A `final` field only makes the reference constant; **it does not make the referenced object immutable or thread-safe**. For example, `private final HashMap<String,Object> currentRequest` inside a singleton remains an improperly scoped shared map if it holds per-call data.
 
-## 3. Phân biệt SOAP Header, HTTP Header và `MessageContext`
+## 3. Distinguishing SOAP Headers, HTTP Headers, and `MessageContext`
 
-Để đặt dữ liệu đúng nơi, cần hiểu ba cơ chế gần nhau nhưng không giống nhau.
+To put data in the right place, understand three nearby yet distinct mechanisms.
 
-### 3.1. SOAP Header là một phần của giao thức XML
+### 3.1. SOAP Headers Are Part of the XML Protocol
 
-Ví dụ request có correlation header:
+Example request with a correlation header:
 
 ```xml
 <soap:Envelope
@@ -109,11 +109,11 @@ Ví dụ request có correlation header:
 </soap:Envelope>
 ```
 
-`ctx:CorrelationId` là một phần tử XML có QName `{urn:example:context:v1}CorrelationId`. Nó có thể phục vụ tracing, nhưng **không chứng minh danh tính hoặc quyền của người gọi**. Nếu dùng `wsse:Security`, `wsu:Timestamp` hay `wsa:Action`, đó cũng là SOAP Header, với yêu cầu xử lý riêng theo chuẩn/policy tương ứng.
+`ctx:CorrelationId` is an XML element with QName `{urn:example:context:v1}CorrelationId`. It assists tracing, yet **never proves caller identity or permissions**. `wsse:Security`, `wsu:Timestamp`, or `wsa:Action` are also SOAP Headers, each governed by its own standard/policy processing rules.
 
-### 3.2. HTTP Header thuộc transport
+### 3.2. HTTP Headers Belong to Transport
 
-Một SOAP request qua HTTP có thể mang:
+A SOAP-over-HTTP request may carry:
 
 ```http
 POST /ws HTTP/1.1
@@ -123,35 +123,35 @@ SOAPAction: "urn:example:orders:GetOrder"
 X-Correlation-Id: req-20261127-001
 ```
 
-`X-Correlation-Id` ở HTTP khác với phần tử `ctx:CorrelationId` trong SOAP Header. Hệ thống có thể có policy chọn một trong hai hoặc đối chiếu chúng, nhưng không được đồng nhất tự động. Proxy có thể thêm, xóa hoặc ghi đè HTTP headers. Chỉ tin một HTTP header mang thông tin identity khi nó đến từ **hạ tầng tin cậy đã xác thực nguồn và ngăn spoofing**.
+HTTP's `X-Correlation-Id` differs from the `ctx:CorrelationId` element in the SOAP Header. A system may define a policy picking one or cross-checking both, yet they are not automatically identical. Proxies can add, strip, or overwrite HTTP headers. Trust an identity-bearing HTTP header only when it comes from **trusted infrastructure that authenticates origin and prevents spoofing**.
 
-### 3.3. `MessageContext` là ngữ cảnh xử lý nội bộ của Spring-WS
+### 3.3. `MessageContext` Is Spring-WS's Internal Processing Context
 
-Spring-WS cung cấp `org.springframework.ws.context.MessageContext` để truy cập request/response `WebServiceMessage` và lưu các **property phục vụ chính lần gọi đang được xử lý**.
+Spring-WS provides `org.springframework.ws.context.MessageContext` to access request/response `WebServiceMessage` instances and store **properties for the currently executing invocation**.
 
 ```java
-// Ví dụ minh họa cách dùng trong một interceptor/endpoint:
+// Illustrative usage inside an interceptor/endpoint:
 messageContext.setProperty("request.correlationId", "req-20261127-001");
 
 String correlationId = (String)
         messageContext.getProperty("request.correlationId");
 ```
 
-Property này **không tự được serialize vào SOAP Header** và cũng **không tự gửi sang SOAP client**. Nó là dữ liệu nội bộ để các thành phần trong cùng pipeline chia sẻ mà không đặt vào một singleton field.
+This property is **not automatically serialized into a SOAP Header** and **never sent to the SOAP client**. It is internal data shared among components in the same pipeline without touching singleton fields.
 
-| Khái niệm | Nơi sống | Ai có thể thấy? | Phù hợp để lưu |
+| Concept | Where It Lives | Who Can See It? | Suitable For Storing |
 |---|---|---|---|
-| SOAP Header | Trong SOAP Envelope trên dây | Những hop/recipient được phép xử lý thông điệp | Correlation metadata, WS-Security, WS-Addressing theo contract |
-| HTTP Header | HTTP request/response qua transport | Client, reverse proxy, HTTP server | Content type, action, transport metadata |
-| `MessageContext` property | Trong lời gọi xử lý Spring-WS | Interceptor, endpoint, adapter có cùng context | Metadata đã kiểm tra, request-local snapshots |
-| Local Java variable | Stack/lời gọi method | Đoạn code được truyền tham số | Domain command, request payload, correlation |
-| Singleton instance field | Trong bean dùng chung | Mọi request dùng bean | Chỉ cấu hình/shared state được đồng bộ, **không dùng cho current request** |
+| SOAP Header | Inside SOAP Envelope on the wire | Authorized hops/recipients processing the message | Correlation metadata, WS-Security, WS-Addressing per contract |
+| HTTP Header | HTTP request/response over transport | Client, reverse proxies, HTTP server | Content type, action, transport metadata |
+| `MessageContext` property | Inside Spring-WS invocation | Interceptors, endpoints, adapters sharing that context | Validated metadata, request-local snapshots |
+| Local Java variable | Call stack / method frame | Code receiving the argument | Domain commands, request payloads, correlation |
+| Singleton instance field | Inside shared bean | Every request hitting that bean | Only config / synchronized shared state, **never per-request state** |
 
-Một `MessageContext` không phải persistent store: không giữ nó sau khi request kết thúc, không serialize nó vào queue, và không truyền nguyên object sang background job.
+A `MessageContext` is not a persistent store: never retain it after the request finishes, serialize it into queues, or pass the raw object to background jobs.
 
-## 4. Anti-pattern: lưu trạng thái từng request trong endpoint singleton
+## 4. Anti-Pattern: Storing Per-Request State in Singleton Endpoints
 
-Hãy xem ví dụ:
+Look at this example:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -172,36 +172,36 @@ public class UnsafeOrderEndpoint {
 }
 ```
 
-Đặt `volatile` lên hai field này **không giải quyết vấn đề**: request khác vẫn có thể ghi đè. `synchronized` toàn bộ method có thể che bớt race trong một số thiết kế nhỏ nhưng làm mất concurrency, dễ bỏ sót đoạn code/bean khác và không đảm bảo isolation qua nhiều bước; đó không phải cách đúng để lưu thông tin caller.
+Adding `volatile` to these two fields **does not fix the bug**: another request can still overwrite them. Making methods `synchronized` might hide races in trivial cases while destroying concurrency, missing other code/beans, and failing to guarantee multi-step isolation; it is the wrong way to hold caller data.
 
-### 4.1. Điều gì khiến lỗi khó phát hiện?
+### 4.1. Why Is This Bug Hard to Catch?
 
-- Test đơn luồng tuần tự thường luôn pass.
-- Kết nối keep-alive, thread pool và scheduler khiến luồng xử lý thay đổi không dễ dự đoán.
-- Endpoint có thể gọi repository hoặc hệ thống ngoài, mở cửa sổ thời gian cho request khác ghi đè field.
-- Log correlation có thể trộn giá trị, làm nhóm vận hành tưởng đang xem request khác.
-- Khi một field chứa thông tin tenant/authorization, lỗi trở thành rò rỉ dữ liệu chứ không chỉ sai log.
+- Single-threaded sequential tests always pass.
+- Keep-alive connections, thread pools, and schedulers shift thread execution unpredictably.
+- Endpoints calling repositories or external systems widen the window for another request to overwrite the field.
+- Correlation logs mix values, misleading operators into thinking they are viewing another request.
+- When a field holds tenant/authorization data, the bug escalates into a data leak rather than just messy logs.
 
-### 4.2. Quy tắc thiết kế thay thế
+### 4.2. Alternative Design Rules
 
-**Đừng hỏi: “Làm sao có một field `currentPartnerId` mà mọi lớp đều đọc được?”** Hãy hỏi: “Dữ liệu đó bắt nguồn từ request nào, đã xác minh ở đâu, ai cần nó và truyền bằng cách nào?”
+**Stop asking: "How do I create a `currentPartnerId` field every class can read?"** Instead ask: "Which request did this data come from, where was it verified, who needs it, and how should it be passed?"
 
-Trật tự ưu tiên thực dụng:
+Practical preference order:
 
-1. **Method parameter hoặc command bất biến:** rõ nhất ở application/domain boundary.
-2. **`MessageContext` property:** hữu ích khi nhiều interceptor/endpoint cùng xử lý một SOAP exchange.
-3. **Request-scoped bean:** cân nhắc khi project là servlet application và có nhu cầu thật sự; cần hiểu scope/async.
-4. **MDC/ThreadLocal:** chỉ cho tác vụ có quy tắc quản lý/cleanup rất chặt, không xem là nguồn sự thật về identity.
+1. **Method parameters or immutable commands:** clearest at application/domain boundaries.
+2. **`MessageContext` properties:** handy when multiple interceptors/endpoints collaborate on one SOAP exchange.
+3. **Request-scoped beans:** consider in servlet applications with a genuine need; understand scoping and async limits.
+4. **MDC/ThreadLocal:** only for strict lifecycle-managed diagnostics/logging with guaranteed cleanup; never as an identity source of truth.
 
-## 5. Thiết kế một object bất biến cho ngữ cảnh request
+## 5. Designing an Immutable Object for Request Context
 
-Giả sử request cần ba dữ liệu:
+Suppose each request needs three pieces of data:
 
-- `partnerId`: danh tính đối tác đã được xác minh, dùng cho authorization.
-- `correlationId`: mã truy vết, có thể được bên gọi đề xuất nhưng phải kiểm tra trước khi dùng.
-- `receivedAt`: thời điểm hệ thống ghi nhận yêu cầu, do server tạo.
+- `partnerId`: verified partner identity used for authorization.
+- `correlationId`: tracing identifier, optionally proposed by the caller yet validated before use.
+- `receivedAt`: timestamp when the system accepted the request, generated by the server.
 
-Ta định nghĩa một record:
+Define a record:
 
 ```java
 package com.example.orders.soap.context;
@@ -230,24 +230,24 @@ public record SoapCallContext(
 }
 ```
 
-**Vì sao record?** Mỗi lần gọi tạo một instance riêng, không có setters; các field `String` và `Instant` đều bất biến. Ta truyền object này sang code cần dùng mà không sợ một interceptor chỉnh `partnerId` nửa chừng.
+**Why a record?** Each call creates its own instance with no setters; its `String` and `Instant` fields are immutable. You can pass this object to downstream code without worrying that an interceptor mutates `partnerId` mid-flight.
 
-Chú ý:
+Notes:
 
-- Một record chứa `List` hoặc `Map` có thể vẫn giữ tham chiếu tới collection mutable. Khi cần, tạo defensive copy hoặc dùng immutable collection.
-- `partnerId` là khóa identity đã xác minh, không có nghĩa mọi operation đều được phép với mọi `orderId`; application service phải kiểm tra ownership/permission.
-- Không nhét password, private key, nội dung bearer token hoặc toàn bộ XML chứa dữ liệu nhạy cảm vào request context.
-- `KEY` dùng cho property nội bộ, không phải tên SOAP Header; tránh đặt tên key quá chung như `"user"` dễ va chạm với extension khác.
+- A record holding a `List` or `Map` can still reference a mutable collection. Make defensive copies or use immutable collections when needed.
+- `partnerId` is a verified identity key, not permission to run every operation on every `orderId`; application services must enforce ownership/permissions.
+- Never put passwords, private keys, bearer token contents, or full XML with sensitive payloads into request contexts.
+- `KEY` is for internal properties, not SOAP Header names; avoid generic keys like `"user"` that collide with other extensions.
 
-## 6. Lấy identity từ nguồn đã xác thực, không từ Header chưa xác minh
+## 6. Obtaining Identity from Authenticated Sources, Not Unverified Headers
 
-Một thiết kế an toàn cần phân tách hai luồng dữ liệu:
+A secure design separates two data flows:
 
-**Luồng A — danh tính đáng tin cậy:** mTLS, WS-Security signature/UsernameToken hoặc cơ chế xác thực khác được hạ tầng xác minh theo policy. Kết quả được ánh xạ thành `VerifiedPartner`.
+**Flow A — trusted identity:** mTLS, WS-Security signatures/UsernameTokens, or another infrastructure-verified authentication mechanism per policy. Mapped to `VerifiedPartner`.
 
-**Luồng B — metadata do client đề xuất:** correlation ID trong SOAP Header/HTTP Header. Giá trị này chỉ phục vụ quan sát và phải được kiểm tra độ dài, ký tự, nguồn ưu tiên; nó **không** là bằng chứng authorization.
+**Flow B — client-proposed metadata:** correlation IDs in SOAP Headers/HTTP Headers. Used solely for observability after validating length, characters, and precedence; **never** proof of authorization.
 
-Ví dụ các port do ứng dụng tự định nghĩa:
+Example application-defined boundary ports:
 
 ```java
 package com.example.orders.soap.context;
@@ -265,30 +265,30 @@ public record VerifiedPartner(String partnerId) {
 
 public interface VerifiedPartnerSource {
     /**
-     * Chỉ trả về khi cơ chế xác thực phía trước đã hoàn tất.
-     * Nếu không xác minh được, ném lỗi và không cho gọi business code.
+     * Returns only after upstream authentication completes.
+     * If verification fails, throws and blocks business execution.
      */
     VerifiedPartner requireVerifiedPartner(MessageContext context);
 }
 
 public interface CorrelationIdReader {
     /**
-     * Đọc dữ liệu tương quan có thể do client cung cấp.
-     * Chưa được xem là thông tin bảo mật đáng tin cậy.
+     * Reads correlation data potentially supplied by the client.
+     * Not treated as trusted security information.
      */
     Optional<String> readCandidate(MessageContext context);
 }
 ```
 
-Các interface trên là **ranh giới kiến trúc**, không phải một implementation TLS/WS-Security hoàn chỉnh. Trong production, `VerifiedPartnerSource` phải kết nối với security context/adapter đã được kiểm chứng. Không triển khai bằng cách đọc `<partnerId>partner-A</partnerId>` trong SOAP Body hoặc một HTTP header tuỳ ý.
+These interfaces define **architectural boundaries**, not a complete TLS/WS-Security implementation. In production, `VerifiedPartnerSource` must connect to a verified security context/adapter. Never implement it by reading `<partnerId>partner-A</partnerId>` from the SOAP Body or an arbitrary HTTP header.
 
-Ba khai báo `public` trong khối code minh họa cần đặt vào **ba file Java riêng** (`VerifiedPartner.java`, `VerifiedPartnerSource.java`, `CorrelationIdReader.java`) khi triển khai dự án thực tế.
+Place the three `public` declarations in **three separate Java files** (`VerifiedPartner.java`, `VerifiedPartnerSource.java`, `CorrelationIdReader.java`) in real projects.
 
-Một hệ thống dùng mTLS có thể ánh xạ danh tính từ chứng chỉ đã được TLS stack xác thực sang partner có trong registry; hệ thống dùng WS-Security phải xác minh signature/timestamp, thuật toán, key trust và policy rồi mới ánh xạ. Sự có mặt của một phần tử `wsse:Security` **chưa chứng minh** nó đã được xác thực.
+An mTLS system may map the identity from a TLS-verified certificate to a registered partner; a WS-Security system must verify signatures/timestamps, algorithms, key trust, and policies before mapping. Merely seeing `<wsse:Security>` **does not prove** authentication occurred.
 
-### 6.1. Correlation ID cần kiểm soát như dữ liệu không tin cậy
+### 6.1. Treat Correlation IDs as Untrusted Input
 
-Một client có thể gửi chuỗi rất dài hoặc ký tự điều khiển nhằm phá log. Có thể chấp nhận correlation ID nếu đúng pattern, nếu không thì tạo mã mới; hoặc từ chối theo hợp đồng đã thỏa thuận. Ví dụ sau chọn policy **tạo mã server** khi candidate không hợp lệ:
+A client may send an oversized string or control characters to break logs. Accept a correlation ID if it matches your pattern, otherwise mint a fresh ID—or reject per bilateral contract. The example below chooses a policy that **mints a server ID** when the candidate is invalid:
 
 ```java
 import java.util.UUID;
@@ -309,13 +309,13 @@ public final class CorrelationIds {
 }
 ```
 
-Giới hạn 64 ký tự và tập ký tự là **chính sách minh họa**, không phải chuẩn SOAP bắt buộc. Với WS-Addressing `wsa:MessageID` là URI có semantics riêng, cần validate theo chuẩn tương ứng, không dùng pattern này thay cho validation WS-Addressing.
+The 64-character limit and character set are **illustrative policies**, not mandatory SOAP standards. For WS-Addressing, `wsa:MessageID` is a URI with its own semantics; validate per that spec rather than substituting this pattern.
 
-## 7. Ghi context vào `MessageContext` bằng interceptor stateless
+## 7. Writing Context into `MessageContext` via a Stateless Interceptor
 
-Một `EndpointInterceptor` là vị trí phù hợp để chuẩn bị dữ liệu dùng chung trong **một lần xử lý SOAP**. Bản thân interceptor có thể là singleton, miễn nó không lưu `currentPartner` hoặc `currentCorrelation` trong field mutable.
+An `EndpointInterceptor` is an ideal place to assemble shared data for **one SOAP invocation**. The interceptor itself can be a singleton as long as it never stores `currentPartner` or `currentCorrelation` in mutable fields.
 
-### 7.1. Interceptor đầy đủ
+### 7.1. Complete Interceptor
 
 ```java
 package com.example.orders.soap.context;
@@ -357,8 +357,8 @@ public final class SoapCallContextInterceptor
                 CorrelationIds.normalizeOrCreate(proposed),
                 clock.instant());
 
-        // Đây là property của exchange HIỆN TẠI,
-        // không phải state của singleton interceptor.
+        // Property scoped to the CURRENT exchange,
+        // never state on the singleton interceptor.
         messageContext.setProperty(SoapCallContext.KEY, perCall);
         return true;
     }
@@ -380,26 +380,26 @@ public final class SoapCallContextInterceptor
             MessageContext messageContext,
             Object endpoint,
             Exception ex) {
-        // Không lưu mutable request state trong bean, nên không cần reset field.
-        // Nếu có ThreadLocal/MDC bên ngoài, cần cleanup đúng vòng đời.
+        // No mutable request state in bean, so no fields to reset.
+        // If external ThreadLocal/MDC is used, clean up per lifecycle.
     }
 }
 ```
 
-Phân tích:
+Breakdown:
 
-1. Ba dependency trong constructor là các **dịch vụ dùng chung**; chúng phải được thiết kế thread-safe nếu được dùng đồng thời.
-2. `VerifiedPartnerSource` trả identity đã xác minh, hoặc ném lỗi để ngăn business processing.
-3. `CorrelationIds` áp dụng policy giới hạn giá trị do client đề xuất.
-4. `clock.instant()` tạo thời điểm nhận theo đồng hồ inject được, dễ kiểm thử; không lấy từ SOAP Header do bên ngoài tự khai.
-5. `SoapCallContext` được tạo **một instance mới cho một message context**.
-6. `setProperty` chia sẻ metadata với endpoint và interceptor khác trong cùng exchange; không ghi giá trị request ra field của singleton.
+1. All three constructor dependencies are **shared services**; they must be thread-safe under concurrent calls.
+2. `VerifiedPartnerSource` returns a verified identity or throws to block business processing.
+3. `CorrelationIds` applies policy bounds on client-proposed values.
+4. `clock.instant()` records arrival time from an injectable clock for easy testing; never taken from an untrusted external SOAP Header.
+5. `SoapCallContext` creates **a fresh instance per message context**.
+6. `setProperty` shares metadata with endpoints and downstream interceptors in the same exchange without writing to singleton fields.
 
-**Thứ tự interceptor quan trọng:** lớp xác thực/schema validation cần hoạt động theo chính sách đã thiết kế, và `VerifiedPartnerSource` chỉ được dùng khi thông tin bảo mật đã xác minh. Không nên giải thích `handleRequest` có thể tự thay thế mọi bước security; cấu hình interceptor/transport cụ thể của dự án phải bảo đảm điều kiện tiền đề này.
+**Interceptor ordering matters:** authentication and schema validation layers must run per designed policy, and `VerifiedPartnerSource` must be called only after security verification completes. Never assume `handleRequest` replaces upstream security steps; project-specific interceptor/transport configurations must guarantee this precondition.
 
-### 7.2. Đăng ký interceptor
+### 7.2. Registering the Interceptor
 
-Với cấu hình Spring-WS dùng `@EnableWs`, có thể đăng ký interceptor bằng `WsConfigurer` và `WsConfigurerAdapter` nếu phiên bản framework có cung cấp. Để tránh dựa vào adapter deprecated/khác phiên bản, ví dụ dưới đây triển khai trực tiếp interface `WsConfigurer` theo API phù hợp ở các stack Spring-WS hiện đại:
+In `@EnableWs` Spring-WS configuration, register interceptors using `WsConfigurer` (or `WsConfigurerAdapter` if provided by your framework version). To avoid deprecated/version-specific adapters, the example below implements `WsConfigurer` directly per modern Spring-WS stacks:
 
 ```java
 import java.time.Clock;
@@ -409,13 +409,13 @@ import org.springframework.ws.config.annotation.EnableWs;
 import org.springframework.ws.config.annotation.WsConfigurer;
 import org.springframework.ws.server.EndpointInterceptor;
 
-// VerifiedPartnerSource và CorrelationIdReader được cung cấp như
-// các bean bởi cấu hình bảo mật và SOAP Header riêng.
+// VerifiedPartnerSource and CorrelationIdReader are provided as
+// beans by separate security and SOAP Header configurations.
 ```
 
-Phần trên chỉ liệt kê import định hướng. Cách đăng ký cụ thể cần xác minh API `WsConfigurer#addInterceptors` của phiên bản đang dùng, vì một số cấu hình nhận `List<EndpointInterceptor>`; không cần thêm `PayloadRootSmartSoapEndpointInterceptor` nếu yêu cầu áp dụng toàn bộ endpoint.
+The snippet above only lists guiding imports. Confirm the exact `WsConfigurer#addInterceptors` API for your version, as configurations pass `List<EndpointInterceptor>`; `PayloadRootSmartSoapEndpointInterceptor` is unnecessary when applying to all endpoints.
 
-Một cách phổ biến:
+A common registration setup:
 
 ```java
 @EnableWs
@@ -442,13 +442,13 @@ public class SoapInterceptorsConfiguration implements WsConfigurer {
 }
 ```
 
-Đoạn này minh họa cơ chế đăng ký theo phiên bản có `WsConfigurer#addInterceptors(List<EndpointInterceptor>)`. Interceptor được tạo khi cấu hình danh sách xử lý, **không được tạo mới cho mỗi SOAP request**; request state vẫn chỉ nằm trong `MessageContext`. Nếu cần inject `Clock` cố định khi test, có thể cung cấp bean `Clock` ở cấu hình độc lập rồi truyền vào constructor. Nếu project dùng Spring Boot auto-configuration khác, tránh cấu hình `@EnableWs`, servlet hoặc interceptor trùng mà chưa kiểm tra. Cần kiểm thử **thứ tự chạy thực tế** giữa WS-Security, XSD validation, context interceptor và endpoint.
+This illustrates registration on versions with `WsConfigurer#addInterceptors(List<EndpointInterceptor>)`. The interceptor is instantiated once when building the chain, **not per SOAP request**; per-request state still lives solely in `MessageContext`. To inject a fixed `Clock` in tests, expose a `Clock` bean in an independent configuration and inject it into the constructor. If your project uses Spring Boot auto-configuration, check for duplicate `@EnableWs`, servlet, or interceptor registrations. Test the **actual execution order** among WS-Security, XSD validation, the context interceptor, and endpoints.
 
-## 8. Đọc context trong `@Endpoint` mà không tạo shared mutable state
+## 8. Reading Context in `@Endpoint` Without Shared Mutable State
 
-### 8.1. Một lớp đọc context có type
+### 8.1. A Typed Context Reader
 
-Để tránh mọi endpoint tự cast `Object`, tạo một helper stateless:
+To avoid casting `Object` in every endpoint, create a stateless helper:
 
 ```java
 package com.example.orders.soap.context;
@@ -470,11 +470,11 @@ public final class SoapCallContextReader {
 }
 ```
 
-`SoapCallContextReader` là singleton nhưng **không giữ giá trị của request**. Nó đọc dữ liệu từ `MessageContext` được truyền vào, nên một request không thể ghi đè state của request khác trong helper.
+`SoapCallContextReader` is a singleton yet **holds zero request state**. It reads strictly from the supplied `MessageContext`, so one request cannot overwrite another's state inside the helper.
 
-### 8.2. Endpoint nhận `MessageContext` làm đối số
+### 8.2. Endpoint Accepting `MessageContext` as a Parameter
 
-Giả sử XSD có `GetOrderRequest` và `GetOrderResponse`; XJC/JAXB sinh hai class tương ứng. Spring-WS hỗ trợ các kiểu đối số phù hợp với SOAP endpoint, trong đó có `MessageContext` ở các phiên bản annotation endpoint adapter phổ biến.
+Assuming XSD defines `GetOrderRequest` and `GetOrderResponse`, XJC/JAXB generates both classes. Spring-WS supports compatible SOAP endpoint parameter types, including `MessageContext` on standard annotation endpoint adapters.
 
 ```java
 package com.example.orders.soap.endpoint;
@@ -523,26 +523,26 @@ public class OrderEndpoint {
 }
 ```
 
-Tại đây:
+Here:
 
-- `GetOrderRequest`/`GetOrderResponse` phản ánh hợp đồng XSD/WSDL.
-- `OrderQueryService#findForPartner` thực thi kiểm tra quyền truy cập đơn của đối tác, không chỉ tin rằng identity đã xác thực.
-- `mapper` chuyển domain object về JAXB response; generated classes không bị nhét thêm trạng thái caller.
-- `MessageContext` là đối tượng chỉ dùng cho **lần gọi hiện tại**, không lưu vào field hoặc cache.
-- Không có `currentPartnerId` và `currentRequest` trên instance `OrderEndpoint`.
+- `GetOrderRequest`/`GetOrderResponse` reflect the XSD/WSDL contract.
+- `OrderQueryService#findForPartner` enforces partner-level access permissions for the order, not merely trusting that identity was verified.
+- `mapper` converts domain objects back to JAXB responses; generated classes stay free of caller state.
+- `MessageContext` is scoped strictly to the **current call**, never stored in fields or caches.
+- There are no `currentPartnerId` or `currentRequest` fields on the `OrderEndpoint` instance.
 
-Điều cần kiểm tra bằng test: cơ chế annotation endpoint adapter/version Spring-WS thực tế có giải quyết được đối số `MessageContext` như dự kiến, và interceptor đã chuẩn bị property trước khi endpoint chạy.
+Verify with tests that your annotation endpoint adapter and Spring-WS version resolve `MessageContext` as expected and that the interceptor populates the property before the endpoint runs.
 
-### 8.3. Đưa context vào application bằng command bất biến
+### 8.3. Passing Context to the Application via Immutable Commands
 
-Application layer không nên phụ thuộc `MessageContext` hoặc `SoapMessage`. Thay vì:
+The application layer should not depend on `MessageContext` or `SoapMessage`. Instead of:
 
 ```java
-// Không khuyến nghị trong domain/application service:
+// Discouraged in domain/application services:
 OrderSnapshot findOrder(MessageContext soapContext, String orderId);
 ```
 
-hợp đồng application có thể nhận command:
+let the application contract accept a command:
 
 ```java
 package com.example.orders.application;
@@ -558,7 +558,7 @@ public interface OrderQueryService {
 }
 ```
 
-Endpoint tạo query từ dữ liệu đã được xác minh:
+The endpoint constructs the query from verified data:
 
 ```java
 SoapCallContext caller = contextReader.require(messageContext);
@@ -567,29 +567,29 @@ GetOrderQuery query = new GetOrderQuery(
 OrderSnapshot snapshot = queryService.find(query);
 ```
 
-Thiết kế này giữ domain không phụ thuộc SOAP và giúp unit test rõ ràng: mỗi `GetOrderQuery` chứa identity của chính invocation. Nếu muốn theo dõi correlation, service có thể nhận nó như metadata, nhưng không được dùng correlation ID làm bằng chứng quyền truy cập.
+This keeps the domain SOAP-agnostic and makes unit tests crystal clear: each `GetOrderQuery` carries the identity of its own invocation. Services may accept correlation as metadata for tracing, yet never use correlation IDs as access-control proof.
 
-## 9. Đọc và ghi SOAP Header: giữ ranh giới tin cậy
+## 9. Reading and Writing SOAP Headers: Preserving Trust Boundaries
 
-### 9.1. Nhận SOAP Header không đồng nghĩa đã xác minh
+### 9.1. Receiving a SOAP Header Does Not Mean It Is Verified
 
-Spring-WS có API `SoapMessage`/`SoapHeader` và hỗ trợ truy cập header phù hợp với annotation endpoint hoặc interceptor. Header là **dữ liệu truyền trên dây**, có thể bị client tự thay đổi nếu không được ký hoặc không có trust policy.
+Spring-WS provides `SoapMessage`/`SoapHeader` APIs and header access via annotated endpoints or interceptors. Headers are **data sent over the wire**, modifiable by clients unless signed or protected by trust policies.
 
-Một nguyên tắc kiểm tra:
+Verification guidelines:
 
-| SOAP Header | Có thể dùng cho | Không được mặc định dùng cho |
+| SOAP Header | Safe to Use For | Never Assume It Grants |
 |---|---|---|
-| `ctx:CorrelationId` | Tracing sau khi validate format | Authentication hoặc authorization |
-| `wsse:Security` | Dữ liệu đầu vào cho security processor | Principal đáng tin chỉ vì header tồn tại |
-| `wsu:Timestamp` | Kiểm tra freshness/replay theo WS-Security policy | Business timestamp nếu hợp đồng không quy định |
-| `wsa:MessageID` | Nhận dạng thông điệp theo WS-Addressing policy | Idempotency key nghiệp vụ nếu chưa có quy tắc riêng |
-| `ctx:TenantId` | Metadata đối chiếu với verified identity | Chọn database/tenant hoàn toàn theo giá trị tự khai |
+| `ctx:CorrelationId` | Tracing after format validation | Authentication or authorization |
+| `wsse:Security` | Input to a security processor | Trusted principal merely by existing |
+| `wsu:Timestamp` | Freshness/replay checks per WS-Security policy | Business timestamp unless contract specifies |
+| `wsa:MessageID` | Message identity per WS-Addressing policy | Business idempotency key without dedicated rules |
+| `ctx:TenantId` | Metadata cross-checked against verified identity | Selecting DB/tenant solely from self-declared value |
 
-Nếu Header có `soap:mustUnderstand`, `role/actor` hoặc quy tắc routing, hệ thống cần xử lý theo SOAP version và WSDL/policy. Không được tùy tiện bỏ qua Header bắt buộc hoặc giả định mọi Header đều hướng tới endpoint cuối.
+If a Header includes `soap:mustUnderstand`, `role/actor`, or routing directives, handle it per SOAP version and WSDL/policy. Never silently ignore mandatory Headers or assume every Header targets the ultimate endpoint.
 
-### 9.2. Ghi correlation header vào response
+### 9.2. Writing Correlation Headers to Responses
 
-Khi hợp đồng cho phép response có correlation header, có thể thêm nó từ **context của response hiện tại**, không lấy từ field dùng chung.
+When the contract permits correlation headers on responses, add them from the **current response's context**, never from a shared field.
 
 ```java
 import javax.xml.namespace.QName;
@@ -617,13 +617,13 @@ public final class CorrelationResponseHeaderWriter {
 }
 ```
 
-Đây là helper minh họa cho luồng response có SOAP message; thời điểm gọi nó phải được tích hợp rõ vào `handleResponse`/luồng tạo response hoặc cơ chế phù hợp. Khi response là SOAP Fault, cần chính sách riêng để biết có công bố correlation header hay không.
+This helper illustrates the SOAP response path; integrate invocation explicitly into `handleResponse`/response generation or an equivalent hook. When the response is a SOAP Fault, follow a dedicated policy governing whether correlation headers are included.
 
-**Chú ý WS-Security:** nếu response body/header được ký, phải thêm correlation header **trước khi ký** nếu policy yêu cầu nó được bảo vệ, hoặc có quyết định rõ về header không ký. Chỉnh XML sau khi ký có thể làm signature validation thất bại.
+**WS-Security note:** if response bodies/headers are signed, add correlation headers **before signing** if policy requires protecting them, or decide explicitly on unsigned headers. Modifying XML after signing can break signature validation.
 
-### 9.3. Không lưu object SOAP Header trong singleton
+### 9.3. Never Store SOAP Header Objects in Singletons
 
-Ví dụ sau vẫn là sai:
+This pattern remains broken:
 
 ```java
 @Component
@@ -636,26 +636,26 @@ public class UnsafeHeaderHolder {
 }
 ```
 
-Một `SoapHeaderElement` thường gắn với thông điệp của request; tham chiếu đến nó có thể kéo theo nhiều node XML và metadata nhạy cảm, gây trộn dữ liệu/giữ bộ nhớ. Nếu cần một giá trị dùng sau đó, **trích xuất, kiểm tra rồi tạo immutable value** trong `MessageContext` hoặc command.
+A `SoapHeaderElement` is normally tied to the request message; holding references to it retains XML nodes and sensitive metadata, causing data mix-ups and memory leaks. When values are needed downstream, **extract, validate, and construct immutable values** inside `MessageContext` or commands.
 
-## 10. `MessageContext` không phải HTTP request scope
+## 10. `MessageContext` Is Not HTTP Request Scope
 
-`MessageContext` là ngữ cảnh **một SOAP exchange do Spring-WS xử lý**. Trong triển khai SOAP over HTTP với Spring Boot, còn có **Spring Web request scope** của servlet, nhưng chúng không đồng nghĩa.
+`MessageContext` is the context of **one SOAP exchange handled by Spring-WS**. In SOAP-over-HTTP deployments on Spring Boot, servlet **Spring Web request scope** also exists, yet the two are not synonymous.
 
-### 10.1. So sánh phạm vi lưu dữ liệu
+### 10.1. Comparing Storage Scopes
 
-| Cơ chế | Phạm vi | Ưu điểm | Lưu ý |
+| Mechanism | Scope | Pros | Caveats |
 |---|---|---|---|
-| Local variables/arguments | Một lời gọi Java | Rõ ràng, dễ test, ít state ngầm | Phải truyền qua các lớp có nhu cầu |
-| `MessageContext` property | Một SOAP exchange trong Spring-WS | Tự nhiên cho interceptor/endpoint | Đừng giữ sau request; đừng giả định an toàn khi mutate từ nhiều thread |
-| `@RequestScope` | Một HTTP servlet request khi request context hoạt động | Dễ inject request-only bean qua proxy | Phụ thuộc môi trường web/scope, không tự lan sang async thread |
-| `ThreadLocal` | Thread hiện hành | Tiện cho một số context diagnostics | Thread pool reuse và async gây rò/sai nếu không cleanup |
-| MDC | Context logging thường dựa trên thread | Log có correlation fields | Cần xóa và propagate đúng; không nên làm identity source |
-| Singleton field | Vòng đời bean/app context | Dùng cho cấu hình/cache thread-safe | **Không phù hợp với current request state** |
+| Local variables / arguments | Single Java call | Explicit, easy to test, minimal hidden state | Must be passed through layers that need it |
+| `MessageContext` property | One SOAP exchange in Spring-WS | Natural fit for interceptors/endpoints | Never retain past request; never assume thread-safe if mutated concurrently |
+| `@RequestScope` | One HTTP servlet request when web request context is active | Easy injection of request-only beans via proxy | Coupled to web/servlet scope; does not propagate to async threads automatically |
+| `ThreadLocal` | Current thread | Convenient for certain context diagnostics | Thread pool reuse and async cause leaks/bugs without cleanup |
+| MDC | Usually thread-based logging context | Enriches logs with correlation fields | Requires cleanup and propagation; never an identity source |
+| Singleton field | Bean / app context lifetime | For config and thread-safe caches | **Unsuitable for per-request state** |
 
-### 10.2. Có nên dùng `@RequestScope`?
+### 10.2. Should You Use `@RequestScope`?
 
-Trong **Spring MVC/Servlet** application, có thể dùng bean request-scoped cho một số metadata HTTP:
+In **Spring MVC/Servlet** apps, request-scoped beans can hold certain HTTP metadata:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -676,20 +676,20 @@ public class HttpRequestDiagnostics {
 }
 ```
 
-Mỗi HTTP request có instance theo request scope khi cấu hình request context hợp lệ; nếu inject vào singleton, Spring thường sử dụng scoped proxy phù hợp. Nhưng:
+Each HTTP request gets a scoped instance when request context is active; injecting into a singleton uses a scoped proxy. However:
 
-- Đây là **HTTP request scope**, không phải `MessageContext` và không tự biểu diễn SOAP exchange khi transport khác HTTP.
-- Một SOAP exchange bình thường đi qua một HTTP request, nhưng không nên dựa vào điều đó cho batch, callback hoặc async nếu kiến trúc khác.
-- Request-scoped proxy không đảm bảo object vẫn dùng được trên thread khác khi request context đã kết thúc.
-- Trước khi tạo một mutable request-scoped bean, hãy xem liệu immutable record + explicit method arguments đã đủ đơn giản hay chưa.
+- This is **HTTP request scope**, not `MessageContext`, and does not represent SOAP exchanges over non-HTTP transports.
+- A normal SOAP exchange maps to one HTTP request, yet batching, callbacks, or async flows may diverge.
+- Request-scoped proxies are not guaranteed usable on background threads after the HTTP request closes.
+- Before creating a mutable request-scoped bean, check whether an immutable record + explicit method arguments is simpler.
 
-Nói cách khác, `@RequestScope` có thể đúng trong một ứng dụng cụ thể, nhưng không phải giải pháp bắt buộc hoặc tốt nhất cho mọi endpoint SOAP.
+In short, `@RequestScope` can fit specific apps, yet is neither mandatory nor optimal for every SOAP endpoint.
 
-## 11. Vì sao `ThreadLocal` và MDC dễ sai khi dùng làm ngữ cảnh?
+## 11. Why Are `ThreadLocal` and MDC Error-Prone as Request Context?
 
-`ThreadLocal<T>` lưu giá trị theo **thread**, không lưu theo **SOAP request**. Servlet container thường sử dụng thread pool: cùng một thread có thể phục vụ request A rồi request B; một request có thể chuyển sang thread khác khi dùng asynchronous processing.
+`ThreadLocal<T>` binds values to a **thread**, not a **SOAP request**. Servlet containers reuse thread pools: the same thread can serve request A and then request B; conversely, one request may hop across threads under async execution.
 
-### 11.1. Ví dụ nguy hiểm
+### 11.1. Dangerous Example
 
 ```java
 public final class UnsafeThreadPartner {
@@ -703,21 +703,21 @@ public final class UnsafeThreadPartner {
         return PARTNER.get();
     }
 
-    // Không có remove() sau request:
-    // dữ liệu có thể còn trên thread pool thread cho request tiếp theo.
+    // Missing remove() after request:
+    // data can linger on the pooled thread for the next request.
 }
 ```
 
-Hai lỗi lớn:
+Two major bugs:
 
-1. **Rò ngữ cảnh giữa các request dùng lại thread:** nếu quên `remove()` trên cả đường thành công và lỗi.
-2. **Mất ngữ cảnh khi đổi thread:** task async chạy ở thread khác không tự thấy giá trị đúng; dùng `InheritableThreadLocal` với thread pool lại dễ gây tình trạng copy nhầm và khó dọn hơn.
+1. **Cross-request context leaks on pooled threads:** if `remove()` is missed on either success or error paths.
+2. **Context loss across thread switches:** async tasks on worker threads lack the right value; using `InheritableThreadLocal` with thread pools causes accidental copying and harder cleanup.
 
-Ngay cả khi một thư viện bảo mật có thể sử dụng thread-bound context, việc ứng dụng tự tạo một `ThreadLocal` thứ hai cho `partnerId` thường làm tăng khả năng mất đồng bộ. Tốt hơn: lấy identity đã được framework xác minh ở boundary, rồi **truyền object bất biến** vào use case.
+Even when a security library uses thread-bound context internally, creating a second application `ThreadLocal` for `partnerId` increases drift risk. Better: extract the framework-verified identity at the boundary and **pass an immutable object** into use cases.
 
-### 11.2. MDC: chỉ dùng cho logging, có cleanup rõ
+### 11.2. MDC: Strictly for Logging, with Explicit Cleanup
 
-MDC của SLF4J/logback giúp gắn `correlationId` vào log. Nếu chỉ cần log trong một đoạn xử lý đồng bộ:
+SLF4J/Logback MDC attaches `correlationId` to logs. For a synchronous block:
 
 ```java
 import org.slf4j.MDC;
@@ -729,25 +729,25 @@ public void processWithLogging(
                  MDC.putCloseable("correlationId", call.correlationId())) {
         businessWork.run();
     }
-    // Đóng scope sẽ phục hồi/dọn entry theo API MDC,
-    // không để metadata của request này tràn sang request sau.
+    // Closing scope restores/removes the entry per MDC API,
+    // preventing this request's metadata from bleeding into the next.
 }
 ```
 
-Nếu đặt MDC tại interceptor để bao trùm toàn bộ pipeline, cần quản lý lifecycle chặt:
+If setting MDC in an interceptor covering the entire pipeline, manage its lifecycle strictly:
 
-- Làm sạch ở đường request bình thường, SOAP Fault, exception và các trường hợp interceptor dừng xử lý sớm.
-- Xem thứ tự gọi `handleRequest`, `handleResponse`, `handleFault` và `afterCompletion` trên phiên bản Spring-WS thực tế; không giả định hook cleanup chắc chắn chạy trong mọi lỗi parse/transport trước interceptor.
-- Khi có async execution, propagate logging context có kiểm soát rồi dọn trên thread đích; không truyền nguyên context bảo mật hoặc SOAP message theo phương thức ad-hoc.
-- Không đưa token, certificate, mật khẩu, địa chỉ cá nhân hoặc XML payload nhạy cảm vào MDC.
+- Clean up on normal requests, SOAP Faults, exceptions, and interceptor short-circuits.
+- Verify `handleRequest`, `handleResponse`, `handleFault`, and `afterCompletion` ordering on your Spring-WS version; never assume cleanup hooks run on pre-interceptor parse/transport errors.
+- During async execution, propagate logging context deliberately and clean up on target threads; never pass raw security contexts or SOAP messages ad-hoc.
+- Never put tokens, certificates, passwords, personal addresses, or sensitive XML payloads into MDC.
 
-**MDC không phải nguồn sự thật để authorization.** Nếu MDC chứa `partner-A` mà authentication đã kết luận `partner-B`, application phải tin nguồn identity đã xác minh, không tin string trong log context.
+**MDC is not an authorization source of truth.** If MDC holds `partner-A` while authentication established `partner-B`, code must trust verified identity, never the string in logging context.
 
-## 12. Xử lý đồng thời và bất biến: phân tích kỹ hơn
+## 12. Concurrency and Immutability: A Closer Look
 
-### 12.1. Request-local biến không nhất thiết bị chia sẻ
+### 12.1. Request-Local Variables Are Never Shared
 
-Ví dụ một singleton endpoint với code sau là an toàn về phạm vi dữ liệu hơn:
+This singleton endpoint keeps per-request scope safe:
 
 ```java
 @Endpoint
@@ -766,11 +766,11 @@ public class StatelessOrderEndpoint {
 }
 ```
 
-Mỗi invocation tạo `GetOrderQuery` riêng; không có field mutable chứa `partnerId`. Tuy nhiên **toàn bộ hệ thống vẫn phải thread-safe**: nếu `OrderQueryService` giữ một field `currentTenant` rồi dùng nó trong repository, lỗi trộn request chỉ bị đẩy sang lớp khác.
+Each invocation constructs its own `GetOrderQuery`; no mutable field holds `partnerId`. Still, **the entire call chain must remain thread-safe**: if `OrderQueryService` stores `currentTenant` in a field for the repository, the cross-request bug simply moves one layer down.
 
-### 12.2. Sai ở repository/connection cũng nguy hiểm
+### 12.2. Mistakes in Repositories/Connections Are Equally Dangerous
 
-Ví dụ ứng dụng multi-tenant chọn schema database theo tenant. Không nên viết:
+Suppose a multi-tenant app switches database schemas per tenant. Never write:
 
 ```java
 @Component
@@ -783,28 +783,28 @@ class UnsafeTenantRouter {
 }
 ```
 
-Phần lựa chọn tenant phải dựa trên verified identity của chính use case, áp dụng đúng transaction/connection scope và dọn/reset trạng thái connection nếu dùng connection pool hoặc cơ chế tenant routing. Nếu dùng thư viện ORM/router dựa trên thread-bound tenant context, cần tuân đúng quy tắc framework và test với connection reuse, async và exception.
+Tenant selection must derive from the use case's verified identity, honor transaction/connection boundaries, and reset connection state when pooling or routing schemas. If using ORM/routing libraries backed by thread-bound tenant contexts, follow framework rules strictly and test under connection reuse, async execution, and exceptions.
 
-Đừng xem việc chuyển `partnerId` vào `MessageContext` là đủ nếu tầng repository bên dưới vẫn dùng mutable singleton field.
+Moving `partnerId` into `MessageContext` is not enough if the repository beneath still relies on a mutable singleton field.
 
-### 12.3. Cẩn thận với cache
+### 12.3. Beware of Caches
 
-Cache là shared state có chủ đích, nhưng key phải chứa đủ chiều cách ly:
+Caches are intentional shared state, so keys must include full isolation dimensions:
 
 ```java
 public record OrderCacheKey(String partnerId, String orderId) {
 }
 ```
 
-Nếu cache theo mỗi `orderId` mà hai đối tác có mã giống nhau, response có thể bị trả nhầm. Tùy mô hình quyền, có thể cần thêm version, permission fingerprint hoặc tránh cache dữ liệu nhạy cảm. Cache entry cần có TTL, invalidation và cơ chế chống leak thích hợp.
+If caching solely by `orderId` while two partners share an ID, one partner can receive the other's response. Depending on permission models, you may also need versions, permission fingerprints, or to skip caching sensitive entries altogether. Enforce TTLs, invalidation, and leak prevention.
 
-Đừng lưu `MessageContext`, `SoapHeader`, request JAXB DTO hoặc security credentials như giá trị cache chỉ để “dùng lại cho nhanh”.
+Never cache `MessageContext`, `SoapHeader`, request JAXB DTOs, or security credentials just to "make reuse faster".
 
-## 13. Async, background jobs và retry: phải chuyển context thành dữ liệu tường minh
+## 13. Async, Background Jobs, and Retries: Convert Context into Explicit Data
 
-Một SOAP command có thể nhận request rồi kích hoạt xử lý chậm trong queue hoặc `@Async`. Tại thời điểm background worker chạy, servlet request đã kết thúc; `MessageContext` và request-scoped bean không còn là nguồn dữ liệu sống phù hợp.
+A SOAP command may accept a request and trigger slow processing on a queue or `@Async`. By the time the background worker runs, the servlet request is finished; `MessageContext` and request-scoped beans are no longer valid live sources.
 
-### 13.1. Tạo command bất biến trước khi rời request
+### 13.1. Create an Immutable Command Before Leaving the Request
 
 ```java
 package com.example.orders.application;
@@ -820,7 +820,7 @@ public record SubmitOrderJob(
 }
 ```
 
-Một endpoint có thể tạo job sau khi đã validate và authorize:
+An endpoint can build the job after validation and authorization:
 
 ```java
 SoapCallContext context = contextReader.require(messageContext);
@@ -835,23 +835,23 @@ SubmitOrderJob job = new SubmitOrderJob(
 jobPublisher.publish(job);
 ```
 
-Những class như `jobPublisher`, `request`, `canonicalOrderId` thuộc application cụ thể. Điều cốt lõi là **job chỉ chứa dữ liệu cần thiết**, không chứa `MessageContext`, `HttpServletRequest`, live JAXB object graph hoặc reference đến singleton field có `currentPartner`.
+Classes like `jobPublisher`, `request`, and `canonicalOrderId` are application-specific. The key rule is that **the job holds only necessary data**, never `MessageContext`, `HttpServletRequest`, live JAXB object graphs, or references to a singleton field with `currentPartner`.
 
-### 13.2. Không đồng nhất correlation ID với idempotency key
+### 13.2. Never Confuse Correlation IDs with Idempotency Keys
 
-| Dữ liệu | Ý nghĩa | Ví dụ sử dụng |
+| Data | Meaning | Example Use |
 |---|---|---|
-| `correlationId` | Nhóm log/traces của lần xử lý | Liên kết log giữa service A và B |
-| `clientRequestId` / idempotency key | Nhận diện một command logic qua retry | Không tạo hai đơn khi client retry |
-| `orderId` | Mã định danh entity nghiệp vụ | Tra cứu hoặc cập nhật đơn |
-| `partnerId` | Danh tính đối tác đã xác minh | Kiểm tra quyền và partition dữ liệu |
-| `wsu:Timestamp` | Metadata thời gian phục vụ WS-Security policy | Kiểm tra freshness/replay token |
+| `correlationId` | Groups logs/traces for an execution | Linking logs across services A and B |
+| `clientRequestId` / idempotency key | Identifies one logical command across retries | Avoiding duplicate orders on client retry |
+| `orderId` | Business entity identifier | Querying or updating an order |
+| `partnerId` | Verified partner identity | Checking permissions and partitioning data |
+| `wsu:Timestamp` | Timestamp metadata for WS-Security policy | Checking freshness/replay tokens |
 
-Một retry có thể có **correlation ID khác** nhưng **cùng idempotency key**. Nếu ứng dụng tự dùng correlation ID làm idempotency key, việc client sinh mã mới mỗi retry có thể gây tạo trùng đơn. Cần định nghĩa khóa idempotency theo contract, có persistence và policy phù hợp.
+A retry can carry a **different correlation ID** yet the **same idempotency key**. If an app uses correlation ID as the idempotency key, clients generating a fresh correlation ID on retry will create duplicate orders. Define idempotency keys in the contract with durable persistence and policy.
 
-### 13.3. Thread pool và context propagation
+### 13.3. Thread Pools and Context Propagation
 
-Nếu dùng `CompletableFuture` hoặc task executor, hãy truyền `SubmitOrderJob`/command bất biến vào task:
+When using `CompletableFuture` or task executors, pass the immutable `SubmitOrderJob`/command into the task:
 
 ```java
 public void enqueue(
@@ -862,72 +862,72 @@ public void enqueue(
 }
 ```
 
-`OrderBackgroundProcessor` là interface do ứng dụng định nghĩa. Trong thực tế, cần thêm error handling, retry/dead-letter queue và transaction policy. Task chạy trên thread khác nhưng đã nhận đầy đủ metadata cần thiết; nó không phụ thuộc vào `ThreadLocal` hay SOAP request context đã kết thúc.
+`OrderBackgroundProcessor` is an application-defined interface. In production, add error handling, retry/dead-letter queues, and transaction policies. The task runs on another thread with all required metadata already captured; it depends on neither `ThreadLocal` nor an expired SOAP request context.
 
-**Giới hạn bảo mật:** identity snapshot ghi trong job phải được xác thực ở ingress và có chính sách chống chỉnh sửa trong queue/storage. Với thao tác nhạy cảm hoặc chạy sau thời gian dài, có thể cần **tái kiểm tra quyền tại thời điểm xử lý** theo nghiệp vụ; không phải cứ xác thực thành công ở thời điểm nhận là quyền vĩnh viễn.
+**Security caveat:** identity snapshots inside jobs must be authenticated at ingress and tamper-protected in queues/storage. For sensitive or delayed operations, you may need to **re-check permissions at execution time** per business rules; initial ingress authentication is not eternal authorization.
 
-## 14. SOAP Header, WS-Security và tính toàn vẹn ngữ cảnh
+## 14. SOAP Headers, WS-Security, and Context Integrity
 
-### 14.1. Ba thời điểm dễ bị nhầm
+### 14.1. Three Easily Confused Timestamps
 
 ```text
-<wsu:Timestamp>          = security message freshness
-<ord:occurredAt>         = business event time (theo contract)
-SoapCallContext.receivedAt = thời điểm server ghi nhận
+<wsu:Timestamp>            = security message freshness
+<ord:occurredAt>           = business event time (per contract)
+SoapCallContext.receivedAt = server arrival timestamp
 ```
 
-Ba trường hợp có thể lệch nhau. Không nên thay `receivedAt` bằng `wsu:Created` hoặc business `occurredAt` mà không có quy tắc rõ.
+These three values can diverge. Never substitute `wsu:Created` or business `occurredAt` for `receivedAt` without explicit rules.
 
-### 14.2. WS-Security ký phần nào?
+### 14.2. What Does WS-Security Sign?
 
-Nếu SOAP Header mang identity hoặc correlation metadata:
+When SOAP Headers carry identity or correlation metadata:
 
-- **WS-Security** có thể ký Body và một số Header theo policy; phải xác minh signature, trust chain/certificate, timestamp và cơ chế chống replay.
-- Nếu một field nằm ngoài vùng được ký, không được coi field đó là đáng tin chỉ vì Body đã được ký.
-- Khi outbound response, hoàn thành payload/header trước khi thực hiện ký theo pipeline; sửa node đã được ký có thể làm signature vô hiệu.
-- Xác minh certificate không thay thế authorization: một partner hợp lệ không đương nhiên được phép đọc mọi tài khoản.
+- **WS-Security** may sign the Body and specific Headers per policy; verify signatures, trust chains/certificates, timestamps, and replay protection.
+- If a field sits outside the signed scope, never treat it as trusted merely because the Body was signed.
+- On outbound responses, finish constructing payloads/headers before signing in the pipeline; mutating signed nodes invalidates signatures.
+- Certificate verification does not replace authorization: a valid partner is not automatically permitted to read every account.
 
-### 14.3. Thứ tự xử lý đề xuất
+### 14.3. Recommended Processing Order
 
 ```mermaid
 flowchart TD
-    A["Nhận SOAP qua HTTPS/mTLS"] --> B["Parse an toàn, giới hạn XML"]
-    B --> C["Xác minh WS-Security theo policy"]
-    C --> D["Xác định verified partner identity"]
-    D --> E["Tạo SoapCallContext per request"]
+    A["Receive SOAP over HTTPS/mTLS"] --> B["Safe XML parse & limits"]
+    B --> C["Verify WS-Security per policy"]
+    C --> D["Resolve verified partner identity"]
+    D --> E["Create per-request SoapCallContext"]
     E --> F["Validate payload XSD"]
-    F --> G["Endpoint + authorization nghiệp vụ"]
+    F --> G["Endpoint + business authorization"]
     G --> H["JAXB response / SOAP Fault"]
-    H --> I["Thêm response headers theo contract"]
-    I --> J["Ký/serialize và gửi SOAP response"]
+    H --> I["Attach response headers per contract"]
+    I --> J["Sign/serialize and send SOAP response"]
 ```
 
-Sơ đồ mô tả **trình tự nguyên tắc**, không áp đặt chính xác thứ tự callback của mọi interceptor/provider Spring-WS. Một số hệ thống validate schema trước security tùy policy và chi phí; điều bắt buộc là **không tin danh tính/metadata chưa được xác minh và không thực hiện side effect nghiệp vụ trước khi policy bảo mật được thỏa mãn**.
+This diagram illustrates **principled ordering**, not an imposition of exact callback order across every Spring-WS interceptor/provider. Some systems validate schemas before security depending on policy and cost; what is non-negotiable is **never trusting unverified identity/metadata and never executing business side effects before security policies pass**.
 
-Ngoài ra, request malformed có thể bị từ chối ngay tại HTTP transport/message parser, trước khi interceptor có cơ hội tạo `SoapCallContext`; error handling không được mặc định luôn có correlation ID do client đưa vào.
+Additionally, malformed requests may be rejected at HTTP transport/message parsing before any interceptor creates `SoapCallContext`; error handling must not assume a client-supplied correlation ID is always present.
 
-## 15. SOAP Fault và cleanup context
+## 15. SOAP Faults and Context Cleanup
 
-Khi một endpoint ném `OrderNotFoundException` hoặc security interceptor từ chối request, Spring-WS có thể chuyển lỗi thành SOAP Fault bằng cơ chế exception resolver, tùy vị trí và cấu hình.
+When an endpoint throws `OrderNotFoundException` or a security interceptor rejects a request, Spring-WS translates failures into SOAP Faults via exception resolvers depending on placement and configuration.
 
-Một bảng phân loại:
+Classification table:
 
-| Lỗi | Lớp phát hiện | Cách xử lý |
+| Error | Detecting Layer | Handling |
 |---|---|---|
-| SOAP Envelope sai version | Message factory/transport | HTTP error hoặc SOAP VersionMismatch theo stack |
-| Header bắt buộc không hiểu | SOAP header processing | Fault theo SOAP version và mustUnderstand policy |
-| XML payload sai XSD | `PayloadValidatingInterceptor` hoặc validator | Fault request không hợp lệ |
-| Signature/timestamp/chứng chỉ sai | Transport/security interceptor | Từ chối trước application |
-| Verified partner không tồn tại | `VerifiedPartnerSource` | Fail closed, không tạo context giả |
-| Partner không được xem `orderId` | Application authorization | Fault tương thích contract và privacy policy |
-| Đơn không tồn tại | Application service | Fault nghiệp vụ được version hóa |
-| Repository timeout | Infrastructure | Server fault phù hợp, che chi tiết nội bộ |
+| Wrong SOAP Envelope version | Message factory/transport | HTTP error or SOAP VersionMismatch per stack |
+| Un-understood mandatory Header | SOAP header processing | Fault per SOAP version and mustUnderstand policy |
+| XSD-invalid XML payload | `PayloadValidatingInterceptor` or validator | Invalid-request Fault |
+| Invalid signature/timestamp/certificate | Transport/security interceptor | Reject before application layer |
+| Verified partner missing | `VerifiedPartnerSource` | Fail closed; never fabricate dummy context |
+| Partner unauthorized for `orderId` | Application authorization | Fault compliant with contract and privacy policy |
+| Order does not exist | Application service | Versioned business Fault |
+| Repository timeout | Infrastructure | Appropriate Server Fault masking internal details |
 
-`SoapFaultMappingExceptionResolver` hoặc resolver chuyên biệt có thể tạo SOAP Fault với code/reason/detail theo hợp đồng. **Không trả một `GetOrderResponse` rỗng như thành công chỉ vì request context thiếu**. Nếu cần correlation header trong Fault, phải đảm bảo policy cho phép, response message đang tồn tại và việc thêm header không phá bảo mật.
+`SoapFaultMappingExceptionResolver` or a custom resolver emits SOAP Faults with contract codes/reasons/details. **Never return an empty `GetOrderResponse` as success just because request context was missing.** When returning correlation headers on Faults, ensure policy allows it, a response message exists, and adding the header preserves security.
 
-### 15.1. Không dùng cleanup field singleton
+### 15.1. Do Not "Clean Up" Singleton Fields
 
-Một số code cố sửa anti-pattern:
+Some code tries to patch the anti-pattern:
 
 ```java
 try {
@@ -938,15 +938,15 @@ try {
 }
 ```
 
-Đoạn này vẫn **không an toàn** khi hai request chạy đồng thời. Một request có thể xóa state của request khác. `finally` chỉ đảm bảo cleanup của invocation hiện tại, không biến field dùng chung thành request-local.
+This remains **unsafe** under concurrent requests. One request can wipe out another request's state. `finally` only runs at the end of the current invocation; it does not make a shared field request-local.
 
-Với `MessageContext`/local object, không có field global cần reset. Nếu bổ sung MDC hoặc ThreadLocal bên ngoài, phải cleanup **đúng scope thread và mọi đường kết thúc**, nhưng không dùng chúng làm kho identity chính.
+With `MessageContext` and local objects, there are no global fields to reset. If external MDC or `ThreadLocal` is also used, clean up **per thread scope on every exit path**, yet never use them as primary identity stores.
 
-## 16. Kiểm thử unit: chứng minh lỗi shared state và cách khắc phục
+## 16. Unit Testing: Proving the Shared-State Bug and Its Fix
 
-### 16.1. Một thử nghiệm race có thể tái hiện
+### 16.1. A Reproducible Race Experiment
 
-Thí nghiệm dưới đây cố ý dùng singleton sai. Hai thread cùng ghi field, đợi tại barrier rồi cùng đọc. Một trong hai sẽ đọc giá trị của request còn lại:
+This test intentionally breaks isolation using a singleton. Two threads write the field, wait at a barrier, and then read. One thread observes the other request's value:
 
 ```java
 import java.util.concurrent.CyclicBarrier;
@@ -963,9 +963,9 @@ public final class UnsafeSharedStateDemo {
 }
 ```
 
-Đoạn này chỉ phục vụ **chứng minh lỗi**. Không đưa pattern này vào production. Dù thứ tự thread không cố định, sau khi hai thread đã ghi và vượt barrier, chúng cùng đọc một shared field chứa giá trị của lần ghi cuối. Một trong hai request chắc chắn không thể đọc identity của chính mình nếu hai partner khác nhau và không có ghi bổ sung.
+This snippet exists strictly to **demonstrate the bug**. Never deploy this pattern to production. Regardless of thread scheduling, once both threads write and pass the barrier, both read a shared field holding the last write. One of the two requests is guaranteed to read the wrong identity when partners differ without additional writes.
 
-### 16.2. Phiên bản không dùng shared request state
+### 16.2. Version Without Shared Request State
 
 ```java
 public final class StatelessHandler {
@@ -980,9 +980,9 @@ public final class StatelessHandler {
 }
 ```
 
-Mỗi invocation có local variable riêng; hai request không ghi đè lên cùng một field. Tương tự, một `SoapCallContext` mới được giữ trong `MessageContext` của request tương ứng là hướng thiết kế đúng cho Spring-WS.
+Each invocation owns its own local variable; concurrent requests never overwrite each other's field. Likewise, a fresh `SoapCallContext` stored inside each request's `MessageContext` is the sound Spring-WS design.
 
-### 16.3. Test `SoapCallContextReader` độc lập
+### 16.3. Testing `SoapCallContextReader` Independently
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1023,32 +1023,32 @@ class SoapCallContextReaderTest {
 }
 ```
 
-Test này kiểm tra helper stateless; cần thêm integration test chứng minh interceptor thật sự đặt context trên message của request và không nhận nhầm identity qua hệ thống authentication.
+This test exercises the stateless helper; add integration tests proving the interceptor populates the context on real request messages and never resolves spoofed identities through authentication.
 
-## 17. Kiểm thử tích hợp Spring-WS: không chỉ gọi method Java
+## 17. Spring-WS Integration Testing: Go Beyond Direct Java Calls
 
-`spring-ws-test` cung cấp `MockWebServiceClient` để kiểm tra inbound endpoint và `MockWebServiceServer` để kiểm tra outbound `WebServiceTemplate`. Với chủ đề request scope, chỉ gọi thẳng method Java chưa đủ vì sẽ bỏ qua dispatcher, interceptor, SOAP Header và security pipeline.
+`spring-ws-test` offers `MockWebServiceClient` for inbound endpoints and `MockWebServiceServer` for outbound `WebServiceTemplate`. For request scoping, calling Java endpoint methods directly skips the dispatcher, interceptors, SOAP Headers, and security pipeline.
 
-### 17.1. Ma trận kiểm thử thiết yếu
+### 17.1. Essential Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Request A có verified identity A và order của A | Chỉ trả dữ liệu của A |
-| Request B có verified identity B và order của B | Chỉ trả dữ liệu của B |
-| Hai request A/B chạy đồng thời | Không hoán đổi partner, order hoặc correlation giữa response/log |
-| SOAP Header tự khai `partnerId=B` nhưng verified identity là A | Không dùng giá trị khai báo để mở quyền của B |
-| Correlation ID quá dài/ký tự điều khiển | Bị normalize, thay mã hoặc từ chối theo policy, không phá log |
-| Missing verified identity | Từ chối, application service không chạy |
-| XSD request sai | Từ chối trước tác động nghiệp vụ |
-| SOAP 1.1/1.2 đúng binding | Response Header/Body/Fault đúng phiên bản |
-| SOAP Fault do business | Không làm rò state của request này sang request tiếp theo |
-| TLS/mTLS hoặc WS-Security signature sai | Không có quyền truy cập và không tạo side effect |
-| Async job sau HTTP response | Job giữ immutable metadata cần thiết, không đọc request context đã hết hạn |
-| Connection/cache reuse giữa A và B | Không có dữ liệu tenant A xuất hiện trong kết quả B |
+| Request A with verified identity A and A's order | Returns only A's data |
+| Request B with verified identity B and B's order | Returns only B's data |
+| Concurrent requests A and B | No swapping of partner, order, or correlation in responses/logs |
+| Self-declared SOAP Header `partnerId=B` with verified identity A | Declared value never grants B's access |
+| Oversized / control-char Correlation ID | Normalized, replaced, or rejected per policy without breaking logs |
+| Missing verified identity | Rejected; application service does not run |
+| XSD-invalid request | Rejected before business side effects |
+| SOAP 1.1/1.2 matching binding | Response Header/Body/Fault match SOAP version |
+| Business SOAP Fault | Does not leak this request's state to the next request |
+| Invalid TLS/mTLS or WS-Security signature | Zero access granted and zero side effects |
+| Async job after HTTP response | Job retains needed immutable metadata; never reads expired request context |
+| Connection/cache reuse between A and B | Zero tenant A data appears in B's results |
 
 ### 17.2. Golden XML
 
-Giữ test fixtures theo hợp đồng:
+Maintain contract-aligned test fixtures:
 
 ```text
 src/test/resources/soap/
@@ -1062,124 +1062,124 @@ src/test/resources/soap/
   fault/order-not-found.xml
 ```
 
-Đối với SOAP XML, kiểm tra namespace URI và local name thay vì chỉ so tiền tố `ctx`/`ns2`. Nếu kiểm tra WS-Security, phải sử dụng công cụ verify signature/timestamp thật; so XML bằng chuỗi không chứng minh yêu cầu an toàn.
+For SOAP XML, assert namespace URIs and local names rather than just `ctx`/`ns2` prefixes. For WS-Security, run real signature/timestamp verification tools; raw string comparison never proves security requirements.
 
-### 17.3. Test đồng thời nên chạy qua ranh giới HTTP thật
+### 17.3. Run Concurrency Tests Across Real HTTP Boundaries
 
-Một số test helper hoặc servlet mock không phản ánh đầy đủ concurrency hoặc security context của container. Để thử tình huống rò dữ liệu:
+Some test helpers or mock servlets do not fully replicate container concurrency or security contexts. To test for data leaks:
 
-1. Khởi tạo server thử nghiệm với cùng cấu hình bean scope/interceptor như production.
-2. Gửi hai nhóm request từ hai identity đáng tin khác nhau bằng client riêng hoặc tải song song.
-3. Chủ động tạo độ trễ ở application layer tại điểm có thể giao thoa.
-4. Kiểm tra mọi SOAP response và audit record đều gắn đúng partner/correlation của request.
-5. Lặp lại với lỗi business, timeout, HTTP keep-alive, retry và thread-pool reuse.
-6. Nếu dùng async, chạy task trên executor riêng và kiểm tra metadata truyền tường minh.
+1. Boot a test server using the same bean scopes and interceptors as production.
+2. Send two streams of requests from two distinct trusted identities using separate clients or parallel load.
+3. Deliberately inject latency in the application layer at potential interleaving points.
+4. Verify every SOAP response and audit record carries the exact partner/correlation of its own request.
+5. Repeat with business errors, timeouts, HTTP keep-alive, retries, and thread-pool reuse.
+6. For async flows, execute tasks on a dedicated executor and verify explicitly passed metadata.
 
-Không dùng một instance SOAP client test không thread-safe ở nhiều luồng nếu thư viện không cam kết điều đó. Chọn client được thiết kế concurrency-safe hoặc tạo client riêng mỗi worker trong test.
+Never share a non-thread-safe SOAP test client instance across threads unless the library guarantees thread safety. Choose concurrency-safe clients or give each test worker its own client.
 
-### 17.4. Quan sát có thể giúp phát hiện rò context
+### 17.4. Observability Helps Catch Context Leaks
 
-Khi ghi log/metric, hữu ích nếu có:
+When recording logs/metrics, include:
 
-- Correlation ID đã được sanitize.
-- Operation QName và SOAP version.
-- Partner identifier được phép xuất hiện trong log theo chính sách tổ chức.
-- Kết quả authorization và fault category, không bao gồm nội dung bí mật.
-- Thời gian xử lý, backend call count, retry count và status.
+- Sanitized Correlation ID.
+- Operation QName and SOAP version.
+- Partner identifier permitted in logs per organizational policy.
+- Authorization outcome and fault category, excluding secrets.
+- Duration, backend call count, retry count, and status.
 
-Không ghi raw SOAP Header chứa UsernameToken/password, toàn bộ certificate chain, chữ ký hoặc payload có dữ liệu cá nhân để debug concurrency. Có thể kiểm tra một cặp correlation/partner bằng IDs thử nghiệm không nhạy cảm.
+Never log raw SOAP Headers containing UsernameTokens/passwords, full certificate chains, signatures, or PII payloads just to debug concurrency. Test correlation/partner pairs using non-sensitive synthetic IDs.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Request A có `partnerId` của B | Singleton lưu `currentPartner` mutable | Tạo immutable `SoapCallContext` theo message |
-| Log request sau còn correlation cũ | MDC/ThreadLocal không được dọn | Scope `try/finally` hoặc MDC closable, kiểm tra mọi đường lỗi |
-| Async xử lý với null identity | `ThreadLocal` không propagate sang executor | Truyền immutable command/job tường minh |
-| Request khác sửa Map context | Shared mutable `HashMap` trong singleton | Không lưu request data trong shared Map; dùng request-local value |
-| SOAP Header tự khai trở thành tenant | Tin dữ liệu chưa xác minh | Lấy identity từ mTLS/WS-Security đã verify, đối chiếu authorization |
-| `@RequestScope` lỗi ở background task | HTTP request đã kết thúc | Chuyển snapshot trước khi publish task |
-| Cache trả order của partner khác | Cache key thiếu tenant/partner | Thiết kế cache key và authorization theo domain |
-| `MessageContext` bị giữ sau request | Lưu vào queue/singleton/static | Chỉ giữ immutable values cần thiết |
-| Response Header có correlation của request cũ | Header writer dùng field mutable | Đọc context hiện tại, tạo header cho từng response |
-| SOAP Fault thiếu correlation | Error xảy ra trước khi tạo request context hoặc response | Fallback server ID hợp lệ và policy fault/header rõ |
-| Có WS-Security Header nhưng chưa verify vẫn cho quyền | Nhầm dữ liệu đầu vào với identity tin cậy | Verify signature/timestamp/trust trước application |
-| Sửa Header sau XML signature | Thay đổi node đã ký | Chuẩn hóa thứ tự build/header/sign |
-| Dùng `volatile` hoặc `synchronized` để “sửa” tenant | Shared state vẫn sai phạm vi | Bỏ shared mutable state, không khóa toàn bộ xử lý |
-| Test đơn luồng đều pass, production trộn request | Thiếu concurrency/HTTP integration tests | Test nhiều identity song song và lỗi/timeout |
-| Bean scope mới nhưng service dưới vẫn giữ `currentTenant` | Chỉ sửa ở endpoint | Audit toàn bộ call chain và persistence boundary |
+| Request A gets B's `partnerId` | Singleton stores mutable `currentPartner` | Create immutable `SoapCallContext` per message |
+| Later request logs old correlation | MDC/ThreadLocal not cleaned up | Use `try/finally` or closeable MDC across all error paths |
+| Async worker sees null identity | `ThreadLocal` does not propagate to executor | Pass explicit immutable commands/jobs |
+| Another request alters context Map | Shared mutable `HashMap` in singleton | Never store request data in shared Maps; use request-local values |
+| Self-declared SOAP Header becomes tenant | Trusting unverified input | Derive identity from verified mTLS/WS-Security; check authorization |
+| `@RequestScope` fails in background task | HTTP request already finished | Snapshot immutable values before publishing task |
+| Cache returns another partner's order | Cache key lacks tenant/partner | Include isolation keys and domain authorization |
+| `MessageContext` retained past request | Stored in queues/singletons/statics | Keep only needed immutable values |
+| Response Header carries stale request's correlation | Header writer uses mutable field | Read current context; emit header per response |
+| SOAP Fault lacks correlation | Error occurred before request context or response creation | Safe server fallback ID and clear fault/header policy |
+| Access granted merely because WS-Security Header exists | Confusing raw input with trusted identity | Verify signatures/timestamps/trust before application layer |
+| Modifying Header after XML signature | Mutates signed node | Order header construction and signing properly |
+| Using `volatile` or `synchronized` to "fix" tenant bugs | Shared state still wrongly scoped | Eliminate shared mutable state; avoid coarse locking |
+| Single-threaded tests pass, production mixes requests | Missing concurrency/HTTP integration tests | Test parallel identities, errors, and timeouts |
+| Endpoint scope fixed, yet service beneath keeps `currentTenant` | Fixed only the endpoint | Audit the full call chain and persistence boundaries |
 
-## 19. Quy trình thiết kế ngữ cảnh request
+## 19. Workflow for Designing Request Contexts
 
 ```mermaid
 flowchart TD
-    A["Dữ liệu cần trong nhiều bước SOAP"] --> B{"Có phải cấu hình bất biến?"}
-    B -->|Có| C["Singleton immutable configuration"]
-    B -->|Không| D{"Đến từ client/header?"}
-    D -->|Có| E["Parse an toàn + validation + trust policy"]
-    D -->|Không| F["Tạo metadata nội bộ tại ingress"]
-    E --> G["Xác minh identity / phân biệt metadata không tin cậy"]
+    A["Data needed across SOAP steps"] --> B{"Immutable configuration?"}
+    B -->|Yes| C["Singleton immutable configuration"]
+    B -->|No| D{"Comes from client/header?"}
+    D -->|Yes| E["Safe parse + validation + trust policy"]
+    D -->|No| F["Mint internal metadata at ingress"]
+    E --> G["Verify identity / isolate untrusted metadata"]
     F --> H["Immutable SoapCallContext"]
     G --> H
     H --> I["MessageContext property / method arguments"]
-    I --> J["Application command không phụ thuộc SOAP"]
-    J --> K{"Xử lý async?"}
-    K -->|Có| L["Snapshot immutable job + kiểm tra quyền khi cần"]
-    K -->|Không| M["Xử lý đồng bộ, không singleton mutable state"]
+    I --> J["SOAP-agnostic application command"]
+    J --> K{"Async processing?"}
+    K -->|Yes| L["Immutable job snapshot + re-check permissions if needed"]
+    K -->|No| M["Synchronous execution, zero singleton mutable state"]
     L --> N["Concurrency + security + SOAP contract tests"]
     M --> N
 ```
 
-Một checklist trước khi merge:
+Pre-merge checklist:
 
-- [ ] Không có `currentRequest`, `currentPartner`, `currentHeader` hoặc mutable request field trên singleton endpoint/interceptor/service.
-- [ ] Thông tin identity được lấy từ cơ chế xác thực đã verify; SOAP/HTTP Header tự khai không được dùng làm quyền.
-- [ ] Mỗi request tạo một immutable context object hoặc truyền dữ liệu qua method arguments.
-- [ ] `MessageContext` property được đặt và đọc trong đúng vòng đời xử lý.
-- [ ] Business service nhận command/domain object, không nhận toàn bộ SOAP/servlet context.
-- [ ] Correlation ID đã được giới hạn/sanitize; không dùng thay idempotency key.
-- [ ] MDC/ThreadLocal nếu dùng được cleanup trên mọi đường lỗi; async propagation được kiểm soát.
-- [ ] Response Header được tạo từ context request hiện tại, theo WSDL/WS-Security policy.
-- [ ] Cache, repository, tenant routing và connection pool vẫn bảo toàn cách ly dữ liệu.
-- [ ] Có test concurrency, XSD, SOAP Fault, WS-Security và liên thông client.
+- [ ] No `currentRequest`, `currentPartner`, `currentHeader`, or mutable request fields on singleton endpoints/interceptors/services.
+- [ ] Identity comes from verified authentication; self-declared SOAP/HTTP Headers are never used for access control.
+- [ ] Each request builds an immutable context object or passes data via method arguments.
+- [ ] `MessageContext` properties are set and read strictly within the processing lifecycle.
+- [ ] Business services accept commands/domain objects, never raw SOAP/servlet contexts.
+- [ ] Correlation IDs are bounded/sanitized and never substituted for idempotency keys.
+- [ ] MDC/ThreadLocals (if used) are cleaned on every error path; async propagation is explicit.
+- [ ] Response Headers are built from the current request context per WSDL/WS-Security policy.
+- [ ] Caches, repositories, tenant routing, and connection pools preserve strict data isolation.
+- [ ] Tests cover concurrency, XSD, SOAP Faults, WS-Security, and client interoperability.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-### Bài tập 1 — Phát hiện shared state
+### Exercise 1 — Exposing Shared-State Bugs
 
-Tạo một singleton bean với `currentPartnerId` như phần 1. Gọi đồng thời bằng hai thread với `CyclicBarrier` ở phần 16. Quan sát kết quả rồi refactor để method nhận `partnerId` qua argument và lưu context riêng cho mỗi invocation. Giải thích vì sao `volatile` không sửa được logic.
+Create a singleton bean with `currentPartnerId` as in section 1. Invoke it concurrently from two threads using the `CyclicBarrier` pattern from section 16. Observe the corruption, then refactor the method to accept `partnerId` as an argument and keep per-invocation state isolated. Explain why `volatile` cannot fix the bug.
 
-### Bài tập 2 — Xây dựng `SoapCallContextInterceptor`
+### Exercise 2 — Building `SoapCallContextInterceptor`
 
-Với một operation `GetOrder`:
+For a `GetOrder` operation:
 
-1. Tạo record `SoapCallContext(partnerId, correlationId, receivedAt)`.
-2. Tạo `VerifiedPartnerSource` mock trả partner A hoặc B tùy test message, không đọc field XML chưa kiểm chứng.
-3. Tạo correlation reader nhận giá trị từ SOAP Header và kiểm soát độ dài/ký tự.
-4. Đặt context vào `MessageContext` bằng `setProperty`.
-5. Endpoint dùng context reader rồi gọi service với query bất biến.
-6. Test context thiếu phải thất bại, không tự tạo partner `anonymous`.
+1. Create record `SoapCallContext(partnerId, correlationId, receivedAt)`.
+2. Mock `VerifiedPartnerSource` returning partner A or B per test message without reading unverified XML fields.
+3. Build a correlation reader extracting values from SOAP Headers while enforcing length/character limits.
+4. Store the context into `MessageContext` via `setProperty`.
+5. Have the endpoint read via context reader and invoke the service with an immutable query.
+6. Test that missing context fails closed rather than defaulting to `anonymous`.
 
-### Bài tập 3 — Correlation response header và SOAP Fault
+### Exercise 3 — Correlation Response Headers and SOAP Faults
 
-Thêm response Header `{urn:example:context:v1}CorrelationId` theo contract. Gửi hai request liên tiếp rồi đồng thời, kiểm tra header của mỗi response có đúng ID. Sau đó gây một lỗi `ORDER_NOT_FOUND` và quyết định theo policy có đưa correlation vào Fault hay không. Nếu response được ký, kiểm tra header được thêm ở đúng giai đoạn.
+Add the `{urn:example:context:v1}CorrelationId` response Header per contract. Send two sequential and then concurrent requests, asserting each response header matches its own ID. Next, trigger an `ORDER_NOT_FOUND` error and decide per policy whether correlation appears on the Fault. If responses are signed, verify the header is added at the right stage.
 
-### Bài tập 4 — Background job và idempotency
+### Exercise 4 — Background Jobs and Idempotency
 
-Operation `SubmitOrder` nhận `clientRequestId`, tạo job xử lý bất đồng bộ. Thiết kế `SubmitOrderJob` có partner ID đã xác minh, idempotency key, correlation ID và thời điểm nhận. Không truyền `MessageContext` hoặc `ThreadLocal` vào queue. Thử retry cùng `clientRequestId` với correlation ID mới; mô tả cách ngăn tạo trùng đơn.
+A `SubmitOrder` operation accepts `clientRequestId` and spawns an async job. Design `SubmitOrderJob` containing verified partner ID, idempotency key, correlation ID, and arrival timestamp. Pass neither `MessageContext` nor `ThreadLocal` into the queue. Retry with the same `clientRequestId` and a new correlation ID; describe how duplicate order creation is prevented.
 
-### Bài tập 5 — Đánh giá bảo mật đa đối tác
+### Exercise 5 — Multi-Partner Security Review
 
-Giả lập hai đối tác A và B có cùng `orderId` ngoại vi. Viết test:
+Simulate two partners A and B sharing an external `orderId`. Write tests proving:
 
-- A không xem được dữ liệu B dù tự khai SOAP Header `partnerId=B`.
-- B không đọc được dữ liệu cache của A.
-- Hai request chạy đồng thời vẫn có đúng correlation và authorization.
-- WS-Security signature không hợp lệ phải từ chối trước khi tạo side effect.
-- Log không chứa token, private key hoặc SOAP Body nhạy cảm.
+- A cannot read B's data even by sending SOAP Header `partnerId=B`.
+- B never receives A's cached data.
+- Concurrent requests maintain exact correlation and authorization.
+- Invalid WS-Security signatures reject before causing side effects.
+- Logs contain no tokens, private keys, or sensitive SOAP Bodies.
 
-## 21. Tổng kết
+## 21. Summary
 
-Điểm mấu chốt của bài không phải “mọi bean phải đổi thành request scope”. **Singleton là lựa chọn phù hợp cho phần lớn endpoint, interceptor và service khi các bean được thiết kế không giữ mutable request state**. Dữ liệu chỉ thuộc một SOAP invocation phải sống ở biến local, immutable object, `MessageContext` hoặc request scope phù hợp; khi qua ranh giới async, hãy truyền metadata cần thiết tường minh trong command/job.
+The takeaway is not "switch every bean to request scope". **Singletons are the right choice for most endpoints, interceptors, and services when designed with zero mutable request state.** Data belonging to a single SOAP invocation must live in local variables, immutable objects, `MessageContext`, or an appropriate request scope; across async boundaries, pass required metadata explicitly in commands/jobs.
 
-Trong Spring Web Services theo hướng contract-first, **XSD/WSDL quyết định payload và Header được công bố**, **message factory** quản lý SOAP message, **interceptor/security** xác minh metadata, **JAXB/endpoint** xử lý XML, còn **application service** kiểm tra quyền và nghiệp vụ. Giữ đúng ranh giới đó giúp tránh trộn danh tính, correlation và dữ liệu giữa các đối tác; đồng thời làm SOAP Fault, WS-Security, kiểm thử đồng thời và vận hành hệ thống doanh nghiệp đáng tin cậy hơn.
+In contract-first Spring Web Services, **XSD/WSDL defines published payloads and Headers**, the **message factory** manages SOAP messages, **interceptors/security** verify metadata, **JAXB/endpoints** handle XML, and **application services** enforce authorization and business logic. Respecting those boundaries prevents mixing identities, correlation, and data across partners—while making SOAP Faults, WS-Security, concurrency testing, and enterprise operations reliable.

@@ -1,74 +1,74 @@
-# Mô hình hóa frontend, API, cơ sở dữ liệu, cache và hàng đợi trong Docker Compose
+# Modeling Frontend, API, Database, Cache, and Queue in Docker Compose
 
-Một ứng dụng web có thể bắt đầu từ một container duy nhất, nhưng khi cần phục vụ giao diện, xử lý nghiệp vụ, lưu dữ liệu, tăng tốc truy vấn và xử lý công việc nền, kiến trúc thường được tách thành nhiều **tầng (tier)**. Docker Compose giúp biểu diễn các tầng này dưới dạng **service**, kết nối chúng qua **network**, gắn dữ liệu vào **volume**, cấp cấu hình/secret có kiểm soát và xác định điều kiện khởi động bằng **healthcheck**.
+A web application can start from a single container, but when it needs to serve a user interface, process business logic, persist data, speed up queries, and execute background work, the architecture is typically split into multiple **tiers**. Docker Compose lets you express these tiers as **services**, connect them over **networks**, attach data to **volumes**, provide controlled configuration/secrets, and define startup conditions with **healthchecks**.
 
-Điểm quan trọng nhất không phải là “đưa năm image vào một file YAML”, mà là **định nghĩa ranh giới trách nhiệm và luồng giao tiếp**. Trình duyệt của người dùng không thể tự phân giải hostname Compose như `api` hay `db`; frontend cần một điểm vào HTTP phù hợp. API nên truy cập database bằng tên service và cổng nội bộ, không publish cổng database ra host nếu không cần. Cache không phải nguồn dữ liệu gốc. Queue lưu thông điệp chờ xử lý, còn worker tiêu thụ công việc bất đồng bộ. Những khác biệt này quyết định cách đặt network, healthcheck, volume và cơ chế phục hồi.
+The most important part is not "putting five images into one YAML file", but **defining responsibility boundaries and communication flows**. A user's browser cannot resolve Compose hostnames like `api` or `db` on its own; the frontend needs a suitable HTTP entry point. The API should reach the database via its service name and internal port, without publishing the database port to the host unless necessary. A cache is not the source of truth. A queue stores messages awaiting processing, while a worker consumes jobs asynchronously. These differences determine how you place networks, healthchecks, volumes, and recovery mechanisms.
 
-Bài học thuộc chương **Ứng dụng nhiều tầng** của module **DEVOPS_DOCKER_COMPOSE**. Ta sẽ xây một stack thực hành gồm **frontend Nginx, API Python, PostgreSQL, Redis, RabbitMQ và worker Python**. Trong đó PostgreSQL là dữ liệu nguồn, Redis là cache có TTL, RabbitMQ chuyển tác vụ nền, còn worker cập nhật trạng thái công việc. Bài học bao gồm cả thiết kế, YAML chạy được, kiểm tra dữ liệu và cách xử lý sự cố.
+This lesson belongs to the **Multi-tier Applications** chapter of the **DEVOPS_DOCKER_COMPOSE** module. We will build a hands-on stack consisting of an **Nginx frontend, Python API, PostgreSQL, Redis, RabbitMQ, and a Python worker**. PostgreSQL serves as the source of truth, Redis acts as a TTL cache, RabbitMQ delivers background tasks, and the worker updates job status. The lesson covers design, runnable YAML, data verification, and troubleshooting.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của **frontend**, **API**, **database**, **cache**, **message queue** và **worker**.
-2. Vẽ luồng request đồng bộ và luồng xử lý job bất đồng bộ; chỉ ra tầng nào giữ trạng thái lâu dài.
-3. Chọn đúng service name, cổng nội bộ, cổng host và network trong một project Compose.
-4. Tổ chức một điểm vào HTTP duy nhất bằng Nginx reverse proxy để trình duyệt gọi API **cùng origin**.
-5. Dùng `depends_on: condition: service_healthy` để điều phối khởi động mà không nhầm nó với cơ chế phục hồi liên tục.
-6. Gắn named volume cho PostgreSQL/RabbitMQ, giữ Redis cache có thể tái tạo và cấp mật khẩu PostgreSQL qua Compose secret dạng file.
-7. Phân biệt cache hit/miss, TTL, queue durable, message acknowledgement, idempotency và giới hạn nhất quán.
-8. Kiểm chứng toàn bộ pipeline: tạo job qua HTTP → API ghi database → phát message → worker xử lý → API trả trạng thái hoàn thành.
-9. Biết cách kiểm tra, dừng, tạo lại và dọn project **mà không xóa nhầm dữ liệu**.
+1. Explain the roles of **frontend**, **API**, **database**, **cache**, **message queue**, and **worker**.
+2. Diagram synchronous request flows and asynchronous job processing flows; identify which tier holds durable state.
+3. Choose the right service names, internal ports, host ports, and networks in a Compose project.
+4. Set up a single HTTP entry point using an Nginx reverse proxy so the browser calls the API on the **same origin**.
+5. Use `depends_on: condition: service_healthy` to coordinate startup without mistaking it for continuous recovery.
+6. Attach named volumes for PostgreSQL/RabbitMQ, keep the Redis cache rebuildable, and supply the PostgreSQL password via a file-based Compose secret.
+7. Distinguish cache hit/miss, TTL, durable queues, message acknowledgement, idempotency, and consistency limits.
+8. Verify the entire pipeline: create a job via HTTP → API writes to database → publishes message → worker processes it → API returns completed status.
+9. Inspect, stop, recreate, and clean up a project **without accidentally deleting data**.
 
-**Yêu cầu:** Docker Engine/Docker Desktop và Docker Compose plugin v2, khả năng tải image từ registry và truy cập mạng để build các thư viện Python. Lab dùng cổng host `127.0.0.1:8080`; cần có quyền tạo container, image, volume, network trên Docker host. Chỉ dùng dữ liệu giả trên máy phát triển/CI, **không triển khai nguyên cấu hình lab ra Internet hoặc production**.
+**Prerequisites:** Docker Engine/Docker Desktop and Docker Compose plugin v2, ability to pull images from a registry, and network access to build Python libraries. The lab uses host port `127.0.0.1:8080`; you need permissions to create containers, images, volumes, and networks on the Docker host. Use dummy data only on development/CI machines, and **do not deploy the lab configuration as-is to the Internet or production**.
 
-## 2. Nhìn kiến trúc từ trách nhiệm và nguồn dữ liệu
+## 2. Viewing the Architecture Through Responsibilities and Data Sources
 
-| Tầng / service | Vai trò | Có giữ dữ liệu nguồn? | Đường giao tiếp chính |
+| Tier / service | Role | Holds source data? | Primary communication path |
 | --- | --- | --- | --- |
-| **Frontend** `frontend` | Phục vụ HTML/JS, reverse proxy đường dẫn `/api/` | Không; static asset có thể nằm trong image/bind mount | Browser → frontend:80 → API |
-| **API** `api` | Kiểm tra input, xử lý HTTP, ghi job, đọc trạng thái, publish message | Không nên coi filesystem container là nguồn dữ liệu | Frontend → api:8000 → db/cache/queue |
-| **Database** `db` | Lưu job và trạng thái nghiệp vụ bền vững | **Có**; PostgreSQL trên named volume | API/worker → db:5432 |
-| **Cache** `cache` | Giữ bản sao kết quả truy vấn trong thời gian ngắn | **Không**; mất cache có thể đọc lại DB | API → cache:6379 |
-| **Queue** `queue` | Nhận và phân phối công việc bất đồng bộ | Có trạng thái broker/message cần quản lý | API → queue:5672 → worker |
-| **Worker** `worker` | Lấy job từ queue, xử lý và cập nhật DB | Không; kết quả ghi vào DB | Worker → queue và db |
+| **Frontend** `frontend` | Serves HTML/JS, reverse-proxies the `/api/` path | No; static assets can live in an image/bind mount | Browser → frontend:80 → API |
+| **API** `api` | Validates input, handles HTTP, writes jobs, reads status, publishes messages | Container filesystem should not be treated as a data source | Frontend → api:8000 → db/cache/queue |
+| **Database** `db` | Persists jobs and business state durably | **Yes**; PostgreSQL on a named volume | API/worker → db:5432 |
+| **Cache** `cache` | Holds short-lived copies of query results | **No**; if cache is lost, data can be re-read from DB | API → cache:6379 |
+| **Queue** `queue` | Receives and distributes asynchronous work | Has broker/message state that must be managed | API → queue:5672 → worker |
+| **Worker** `worker` | Pulls jobs from queue, processes them, and updates DB | No; results are written to DB | Worker → queue and db |
 
-**Cache không phải database:** dùng Redis để tăng tốc truy cập **không** có nghĩa dữ liệu chỉ nên lưu ở Redis. Nếu cache trống sau restart, ứng dụng phải có khả năng đọc dữ liệu gốc rồi dựng lại cache. Ngược lại, PostgreSQL lưu trạng thái nghiệp vụ cần backup, migration và cơ chế phục hồi.
+**A cache is not a database:** using Redis to speed up reads does **not** mean data should only be stored in Redis. If the cache is empty after a restart, the application must be able to read the source data and rebuild the cache. Conversely, PostgreSQL stores business state that requires backups, migrations, and recovery mechanisms.
 
-**Queue không phải worker:** RabbitMQ nhận message và cung cấp cơ chế giao/nhận/ack; bản thân queue **không thực thi công việc**. Worker là một tiến trình độc lập, có thể scale/được restart riêng và phải xử lý message trùng lặp đúng cách.
+**A queue is not a worker:** RabbitMQ receives messages and provides delivery/receipt/ack mechanisms; the queue itself **does not execute work**. A worker is an independent process that can be scaled/restarted separately and must handle duplicate messages properly.
 
-### 2.1. Sơ đồ giao tiếp giữa các tầng
+### 2.1. Inter-tier Communication Diagram
 
 ```mermaid
 flowchart LR
-    B["Trình duyệt"] -->|"HTTP :8080 trên host"| F["frontend / Nginx"]
+    B["Browser"] -->|"HTTP :8080 on host"| F["frontend / Nginx"]
     F -->|"HTTP api:8000"| A["api / Python"]
-    A -->|"SQL db:5432"| D[("PostgreSQL\nnguồn dữ liệu")]
-    A -->|"cache:6379"| C[("Redis\ncache TTL")]
-    A -->|"AMQP queue:5672"| Q[["RabbitMQ\nhàng đợi"]]
+    A -->|"SQL db:5432"| D[("PostgreSQL\nsource of truth")]
+    A -->|"cache:6379"| C[("Redis\nTTL cache")]
+    A -->|"AMQP queue:5672"| Q[["RabbitMQ\nqueue"]]
     Q -->|"delivery + ack"| W["worker / Python"]
     W -->|"UPDATE jobs"| D
 ```
 
-Mũi tên thể hiện **đường giao tiếp**, không có nghĩa tất cả service phải có cổng publish ra host. Trong lab, **chỉ frontend** có host port. Docker network tự cung cấp service DNS cho những container được nối vào cùng network tương ứng.
+Arrows indicate **communication paths**, not that every service must publish a port to the host. In the lab, **only the frontend** has a host port. Docker networks automatically provide service DNS for containers connected to the corresponding shared network.
 
-### 2.2. Luồng đồng bộ: browser → frontend → API
+### 2.2. Synchronous Flow: browser → frontend → API
 
-Ví dụ người dùng mở `http://127.0.0.1:8080/`:
+For example, when a user opens `http://127.0.0.1:8080/`:
 
-1. Browser kết nối **host port 8080**, nhận HTML/JavaScript từ Nginx.
-2. JavaScript gửi `GET /api/jobs` hoặc `POST /api/jobs` tới **cùng origin** `127.0.0.1:8080`.
-3. Nginx chuyển request tới hostname Compose `api` và **container port 8000**.
-4. API đọc PostgreSQL hoặc Redis và trả JSON.
-5. Nginx trả response về browser.
+1. The browser connects to **host port 8080** and receives HTML/JavaScript from Nginx.
+2. JavaScript sends `GET /api/jobs` or `POST /api/jobs` to the **same origin** `127.0.0.1:8080`.
+3. Nginx forwards the request to the Compose hostname `api` on **container port 8000**.
+4. The API reads from PostgreSQL or Redis and returns JSON.
+5. Nginx returns the response to the browser.
 
-Browser **không biết** DNS nội bộ `api`. Không viết `fetch("http://api:8000/jobs")` trong JavaScript chạy ở máy người dùng: tên `api` chỉ được Docker DNS phân giải **từ container trên network phù hợp**, không mặc nhiên được trình duyệt bên ngoài phân giải.
+The browser **does not know** the internal DNS name `api`. Do not write `fetch("http://api:8000/jobs")` in JavaScript running on the user's machine: the name `api` is only resolved by Docker DNS **from containers on an appropriate network**, and is not resolved by an external browser by default.
 
-### 2.3. Luồng bất đồng bộ: tạo job rồi cập nhật kết quả
+### 2.3. Asynchronous Flow: Creating a Job and Updating Results
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant F as Frontend
     participant A as API
     participant D as PostgreSQL
@@ -81,22 +81,22 @@ sequenceDiagram
     A-->>F: HTTP 202 Accepted + job id
     Q->>W: Deliver message
     W->>D: UPDATE job status=done
-    W->>Q: ACK khi cập nhật DB thành công
+    W->>Q: ACK after DB update succeeds
     F->>A: GET /jobs
-    A->>D: SELECT trạng thái
+    A->>D: SELECT status
     A-->>F: queued / done
 ```
 
-**HTTP 202 không có nghĩa job đã hoàn tất.** Nó chỉ có nghĩa API đã chấp nhận công việc theo quy ước của endpoint. Frontend cần hỏi trạng thái sau đó, hoặc hệ thống thật có thể dùng WebSocket/SSE/push notification.
+**HTTP 202 does not mean the job is finished.** It only means the API accepted the work according to the endpoint's contract. The frontend must poll for status afterward, or a real system may use WebSockets/SSE/push notifications.
 
-**Bẫy quan trọng:** ghi DB thành công rồi publish RabbitMQ thất bại có thể để lại row `queued` mà không có message. Lab giải thích rủi ro này và không tự xưng đã giải quyết tính nhất quán phân tán. Production nên xem xét **transactional outbox**, retry có idempotency, publisher confirms và reconciliation.
+**Important pitfall:** if the DB write succeeds and the RabbitMQ publish fails, a `queued` row may be left behind without a message. This lab explains that risk and does not claim to solve distributed consistency. Production systems should consider a **transactional outbox**, idempotent retries, publisher confirms, and reconciliation.
 
-## 3. Thiết kế service, network và cổng trước khi viết YAML
+## 3. Designing Services, Networks, and Ports Before Writing YAML
 
-Mô hình có hai Docker network:
+The model has two Docker networks:
 
-- **`edge`:** nối `frontend` với `api`. Chỉ frontend publish cổng trên loopback host.
-- **`private`:** nối `api`, `worker`, `db`, `cache`, `queue`. Các service dữ liệu không publish port ra host.
+- **`edge`:** connects `frontend` and `api`. Only `frontend` publishes a port on host loopback.
+- **`private`:** connects `api`, `worker`, `db`, `cache`, and `queue`. Data services do not publish ports to the host.
 
 ```mermaid
 flowchart TB
@@ -105,7 +105,7 @@ flowchart TB
       A["api"]
     end
     subgraph P["private network"]
-      A2["api (cùng container)"]
+      A2["api (same container)"]
       W["worker"]
       D["db"]
       C["cache"]
@@ -120,30 +120,30 @@ flowchart TB
     W --> Q
 ```
 
-Trong Compose, **một service có thể tham gia nhiều network**. `api` nối cả `edge` và `private`. Hai hộp api trong sơ đồ là **một container logic**, được biểu diễn hai lần để thấy hai phía mạng.
+In Compose, **a single service can join multiple networks**. `api` connects to both `edge` and `private`. The two `api` boxes in the diagram represent **one logical container**, drawn twice to show both network sides.
 
-### 3.1. Bảng địa chỉ và cổng
+### 3.1. Address and Port Table
 
-| Từ đâu | Muốn tới | Địa chỉ dùng | Có cần `ports` trên service đích? |
+| From | To | Address used | Needs `ports` on target service? |
 | --- | --- | --- | --- |
-| Browser trên host | Frontend | `http://127.0.0.1:8080/` | **Có** ở frontend |
-| Nginx trong frontend | API | `http://api:8000/` | **Không**, cùng `edge` |
-| API trong container | PostgreSQL | `db:5432` | **Không**, cùng `private` |
-| API trong container | Redis | `cache:6379` | **Không**, cùng `private` |
-| API/worker | RabbitMQ | `queue:5672` | **Không**, cùng `private` |
-| Worker | PostgreSQL | `db:5432` | **Không**, cùng `private` |
+| Browser on host | Frontend | `http://127.0.0.1:8080/` | **Yes**, on frontend |
+| Nginx inside frontend | API | `http://api:8000/` | **No**, shares `edge` |
+| API inside container | PostgreSQL | `db:5432` | **No**, shares `private` |
+| API inside container | Redis | `cache:6379` | **No**, shares `private` |
+| API/worker | RabbitMQ | `queue:5672` | **No**, shares `private` |
+| Worker | PostgreSQL | `db:5432` | **No**, shares `private` |
 
-**Không hard-code IP container.** Sau `docker compose up`, recreate hoặc thay network, IP của container có thể đổi. Docker DNS cho phép gọi theo **service name** khi cả hai bên có network phù hợp.
+**Do not hard-code container IPs.** After `docker compose up`, container recreation, or network changes, a container's IP can change. Docker DNS allows addressing by **service name** whenever both sides share an appropriate network.
 
-### 3.2. Network không thay thế xác thực
+### 3.2. Networks Do Not Replace Authentication
 
-Không publish cổng DB/queue/Redis ra host là một lớp giảm bề mặt truy cập, nhưng **không phải kiểm soát danh tính đầy đủ**. Các container có quyền tham gia cùng network vẫn có thể gửi kết nối tới service. Với production cần xác thực, quyền tối thiểu, TLS khi phù hợp, secrets manager, chính sách egress và kiểm soát Docker daemon.
+Not publishing DB/queue/Redis ports to the host is one layer that reduces the attack surface, but it is **not full identity access control**. Containers permitted on the same network can still open connections to the service. Production requires authentication, least-privilege permissions, TLS where appropriate, a secrets manager, egress policies, and Docker daemon controls.
 
-Lab có Redis không bật auth và RabbitMQ dùng credential **giả, cố định trong YAML**. Những lựa chọn này giúp bài dễ chạy **trong môi trường học tập biệt lập**, không phải cấu hình an toàn cho triển khai thực tế.
+In this lab, Redis has auth disabled and RabbitMQ uses **dummy credentials fixed in YAML**. These choices make the exercise easy to run **in an isolated learning environment**, and are not a secure configuration for real-world deployments.
 
-## 4. Cấu trúc dự án thực hành
+## 4. Hands-on Project Structure
 
-Tạo một thư mục trống riêng, ví dụ `multi-tier-lab`, với cấu trúc:
+Create a dedicated empty directory, for example `multi-tier-lab`, with this structure:
 
 ```text
 multi-tier-lab/
@@ -163,9 +163,9 @@ multi-tier-lab/
     └── db_password.txt
 ```
 
-**Không commit** `secrets/db_password.txt` vào Git. Dùng mật khẩu demo không có giá trị truy cập thật. Mọi lệnh `docker compose` trong bài chạy từ **thư mục `multi-tier-lab`** để relative path đúng.
+**Do not commit** `secrets/db_password.txt` to Git. Use a demo password that has no real access value. Run all `docker compose` commands in this lesson from the **`multi-tier-lab` directory** so relative paths resolve properly.
 
-Tệp `.gitignore`:
+The `.gitignore` file:
 
 ```gitignore
 secrets/
@@ -176,13 +176,13 @@ __pycache__/
 *.pyc
 ```
 
-Tạo file `secrets/db_password.txt` với **một dòng nội dung thử nghiệm**:
+Create `secrets/db_password.txt` with **one line of test content**:
 
 ```text
 training-db-password-not-real
 ```
 
-Trên shell POSIX có thể tạo thư mục/file:
+On a POSIX shell you can create the directories/files with:
 
 ```bash
 mkdir -p backend db frontend secrets
@@ -190,13 +190,13 @@ printf 'training-db-password-not-real\n' > secrets/db_password.txt
 chmod 600 secrets/db_password.txt
 ```
 
-Trên Windows, có thể tạo file bằng editor, giữ nội dung giả, tránh ghi credential thật trong terminal. Cách đặt quyền file phụ thuộc hệ điều hành/driver mount; với môi trường thực cần provisioning secrets và quyền phù hợp.
+On Windows, you can create the file using an editor, keep dummy content, and avoid typing real credentials in the terminal. How file permissions are applied depends on the OS/mount driver; real environments require proper secrets provisioning and permissions.
 
-**Lưu ý:** `.gitignore` không xóa dữ liệu từng được commit trước đó khỏi lịch sử Git. Nếu credential thật bị lộ, phải **thu hồi/rotation ở hệ thống xác thực** chứ không chỉ thêm ignore rule.
+**Note:** `.gitignore` does not remove previously committed data from Git history. If a real credential is leaked, you must **revoke/rotate it in the authentication system**, not merely add an ignore rule.
 
-## 5. Database: bảng jobs là nguồn trạng thái nghiệp vụ
+## 5. Database: The `jobs` Table as the Source of Business State
 
-Tạo `db/init.sql`:
+Create `db/init.sql`:
 
 ```sql
 CREATE TABLE IF NOT EXISTS jobs (
@@ -208,20 +208,20 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 ```
 
-Vai trò:
+Column roles:
 
-- `id` là khóa định danh job, phục vụ **idempotency** ở mức đơn giản của worker.
-- `title` là dữ liệu demo; dữ liệu đầu vào không được chèn trực tiếp vào SQL string.
-- `status` chuyển từ `queued` sang `done`.
-- `created_at` và `completed_at` phục vụ quan sát quy trình.
+- `id` is the job identifier key, supporting simple **idempotency** in the worker.
+- `title` is demo data; input values must not be interpolated directly into a SQL string.
+- `status` transitions from `queued` to `done`.
+- `created_at` and `completed_at` are used to observe workflow progress.
 
-Tệp SQL được mount vào `/docker-entrypoint-initdb.d/001-init.sql` của image PostgreSQL. **Script init chỉ được chạy khi PostgreSQL khởi tạo một data directory mới/trống.** Sau khi named volume đã có cluster, sửa `init.sql` rồi `up` **không tự chạy lại migration**.
+The SQL file is mounted into `/docker-entrypoint-initdb.d/001-init.sql` of the PostgreSQL image. **Init scripts only run when PostgreSQL initializes a new/empty data directory.** Once the named volume already contains a cluster, editing `init.sql` and running `up` **will not automatically re-run migrations**.
 
-Trong dự án thật, hãy dùng một công cụ migration có phiên bản (Alembic, Flyway, Liquibase hoặc công cụ phù hợp), có kế hoạch rollback/backup. **Không dùng `down -v` chỉ để áp dụng migration** vì có thể xóa toàn bộ dữ liệu database.
+In a real project, use a versioned migration tool (Alembic, Flyway, Liquibase, or an appropriate alternative) with a rollback/backup plan. **Never run `down -v` just to apply a migration**, as that can wipe all database data.
 
-## 6. Backend image dùng chung thư viện cho API và worker
+## 6. Shared Backend Image Libraries for API and Worker
 
-Tạo `backend/requirements.txt`:
+Create `backend/requirements.txt`:
 
 ```text
 psycopg[binary]>=3.2,<4
@@ -229,9 +229,9 @@ redis>=5,<7
 pika>=1.3,<2
 ```
 
-Ba thư viện lần lượt kết nối PostgreSQL, Redis và RabbitMQ/AMQP. Version range giúp lab dễ cài ở môi trường học tập nhưng **không khóa chính xác dependency**; với CI/production cần lock file, pin image digest, quét lỗ hổng và chính sách nâng cấp được kiểm soát.
+These three libraries connect to PostgreSQL, Redis, and RabbitMQ/AMQP respectively. Version ranges make the lab easy to install in a learning environment, but **do not pin exact dependencies**; CI/production requires lock files, pinned image digests, vulnerability scanning, and controlled upgrade policies.
 
-Tạo `backend/Dockerfile`:
+Create `backend/Dockerfile`:
 
 ```dockerfile
 FROM python:3.12-slim
@@ -244,13 +244,13 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY api.py worker.py /app/
 ```
 
-API và worker cùng một **cơ sở mã/thư viện**, nhưng **chạy bằng hai service khác nhau** với command khác nhau. Trong lab, Compose có thể build cùng Dockerfile cho cả hai image tag riêng; cách này rõ ràng hơn khi giới thiệu lần đầu, dù có thể build trùng lớp. Khi tối ưu dự án thật, cân nhắc một image đã build/publish với digest xác định dùng chung cho API và worker.
+The API and worker share the same **codebase/libraries**, but **run as two separate services** with different commands. In the lab, Compose can build the same Dockerfile into two separate image tags; this is clearer when introducing the concepts for the first time, even though it builds overlapping layers. When optimizing a real project, consider building/publishing a single image with a deterministic digest shared by both API and worker.
 
-**Không chép secret vào Dockerfile hoặc build context.** Thư mục build `./backend` không chứa `secrets/`, và secret database chỉ được cấp cho container ở runtime. Ở production nên bổ sung user không đặc quyền, kiểm soát image và dependency pinning.
+**Do not copy secrets into the Dockerfile or build context.** The `./backend` build directory does not contain `secrets/`, and the database secret is only supplied to containers at runtime. In production, you should also add a non-privileged user, image controls, and dependency pinning.
 
-## 7. API: nhận request, lưu DB, dùng cache và phát job
+## 7. API: Accepting Requests, Saving to DB, Using Cache, and Publishing Jobs
 
-Tạo `backend/api.py`:
+Create `backend/api.py`:
 
 ```python
 import json
@@ -388,8 +388,8 @@ class Handler(BaseHTTPRequestHandler):
                     (job_id, title.strip()),
                 )
 
-            # Lab: DB commit diễn ra trước publish; có rủi ro
-            # trạng thái queued bị bỏ lại nếu publish thất bại.
+            # Lab: DB commit happens before publish; risk of
+            # orphaned queued row if publish fails.
             connection = rabbit_connection()
             try:
                 channel = connection.channel()
@@ -414,7 +414,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {"error": "dependency_unavailable"})
 
     def log_message(self, fmt, *args):
-        # Không in HTTP Authorization, body hay connection strings.
+        # Do not print HTTP Authorization, bodies, or connection strings.
         print("http-request", flush=True)
 
 
@@ -422,20 +422,20 @@ print("api-listening-8000", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-### 7.1. Đọc đường đi của từng endpoint
+### 7.1. Reading the Path of Each Endpoint
 
-| Endpoint API nội bộ | Tác vụ | Phụ thuộc |
+| Internal API endpoint | Task | Dependencies |
 | --- | --- | --- |
-| `GET /health` | Thử DB, Redis và khả năng mở TCP tới broker | DB + Redis + RabbitMQ |
-| `GET /jobs` | Đọc danh sách 20 job gần nhất | PostgreSQL |
-| `GET /stats` | Ưu tiên Redis cache; miss thì đọc DB và cache 5 giây | Redis + PostgreSQL khi miss |
-| `POST /jobs` | Validate, INSERT job, publish RabbitMQ | PostgreSQL + RabbitMQ |
+| `GET /health` | Tests DB, Redis, and TCP reachability to the broker | DB + Redis + RabbitMQ |
+| `GET /jobs` | Reads the 20 most recent jobs | PostgreSQL |
+| `GET /stats` | Prefers Redis cache; on miss, reads DB and caches for 5 seconds | Redis + PostgreSQL on miss |
+| `POST /jobs` | Validates, INSERTs job, publishes to RabbitMQ | PostgreSQL + RabbitMQ |
 
-**Giới hạn readiness:** socket TCP tới RabbitMQ trong `/health` chỉ cho biết cổng broker đang mở, **không chứng minh đăng nhập AMQP/publish đã thành công**. Trong Compose còn có healthcheck RabbitMQ riêng. Production nên thiết kế readiness phù hợp nhưng không gửi các probe nặng hoặc giao dịch có tác dụng phụ quá thường xuyên.
+**Readiness limitation:** opening a TCP socket to RabbitMQ in `/health` only confirms the broker port is open; it **does not prove AMQP login/publish succeeds**. Compose also has a separate RabbitMQ healthcheck. Production systems should design appropriate readiness checks without sending heavy probes or transactions with side effects too frequently.
 
-### 7.2. Vì sao dùng truy vấn tham số?
+### 7.2. Why Use Parameterized Queries?
 
-Trong `POST /jobs`:
+In `POST /jobs`:
 
 ```python
 db.execute(
@@ -444,27 +444,27 @@ db.execute(
 )
 ```
 
-Dữ liệu `title` được truyền **qua tham số**, không nối trực tiếp thành SQL string; cách này giảm nguy cơ SQL injection. Ứng dụng production còn cần xác thực, giới hạn rate, kiểm tra dữ liệu theo nghiệp vụ, transaction boundary rõ ràng và cơ chế chống gửi trùng.
+The `title` data is passed **as a parameter**, not concatenated directly into the SQL string; this reduces SQL injection risk. Production applications also need authentication, rate limiting, business validation, clear transaction boundaries, and duplicate submission protection.
 
-### 7.3. Redis cache mang tính nhất thời
+### 7.3. Redis Cache Is Ephemeral
 
-`GET /stats` lấy dữ liệu theo quy tắc:
+`GET /stats` fetches data according to this rule:
 
 ```text
-GET stats:jobs trên Redis
-    ├─ hit  → trả JSON từ cache
-    └─ miss → SELECT COUNT từ PostgreSQL
-                → SETEX stats:jobs TTL=5 giây
-                → trả JSON
+GET stats:jobs in Redis
+    ├─ hit  → return JSON from cache
+    └─ miss → SELECT COUNT from PostgreSQL
+                → SETEX stats:jobs TTL=5 seconds
+                → return JSON
 ```
 
-Do có TTL, số lượng `queued/done` **có thể chậm tối đa khoảng một chu kỳ cache** so với DB. Trong bài này, `GET /jobs` đọc thẳng PostgreSQL để thấy trạng thái gần nhất. Cache là **bản sao có thể tái tạo**, không phải nơi lưu job duy nhất.
+Because of the TTL, the `queued/done` counts **can lag behind the DB by up to roughly one cache cycle**. In this lesson, `GET /jobs` reads directly from PostgreSQL to show the latest status. The cache is a **rebuildable copy**, not the sole storage for jobs.
 
-Trong production có thể cần invalidation khi worker cập nhật DB, TTL được chọn theo SLA, chống cache stampede và chính sách xử lý khi cache chết. Không giả định “Redis được cache” đồng nghĩa dữ liệu luôn chính xác ngay tức thì.
+Production may require invalidation when the worker updates the DB, TTLs chosen according to SLA, cache stampede protection, and fallback policies when the cache goes down. Do not assume "cached in Redis" means data is always immediately accurate.
 
-## 8. Worker: xử lý message rồi mới ACK
+## 8. Worker: Process Message First, Then ACK
 
-Tạo `backend/worker.py`:
+Create `backend/worker.py`:
 
 ```python
 import json
@@ -505,7 +505,7 @@ def handle_message(channel, delivery, properties, body):
         document = json.loads(body)
         job_id = document["id"]
 
-        # Mô phỏng xử lý công việc ngắn trong lab.
+        # Simulate brief job processing in the lab.
         time.sleep(1)
 
         with db_connection() as db:
@@ -515,12 +515,12 @@ def handle_message(channel, delivery, properties, body):
                 (job_id,),
             )
 
-        # Chỉ ACK sau khi giao dịch database đã commit.
+        # Only ACK after the database transaction has committed.
         channel.basic_ack(delivery_tag=delivery.delivery_tag)
         print("job-processed", str(job_id)[:8], flush=True)
     except Exception as error:
-        # Ném lỗi để connection bị đóng và message chưa ACK có
-        # thể được broker redeliver. Lab chưa có DLQ/retry limit.
+        # Raise error so the connection closes and unacked message
+        # can be redelivered by the broker. Lab has no DLQ/retry limit yet.
         print("worker-processing-error", type(error).__name__, flush=True)
         raise
 
@@ -550,20 +550,20 @@ while True:
                 pass
 ```
 
-Giải thích:
+Explanation:
 
-- `queue_declare(..., durable=True)` yêu cầu hàng đợi được khai durable; API và worker phải **đồng thuận cùng tên và thuộc tính**.
-- API publish với `delivery_mode=2` và bật publisher confirms ở mức minh họa.
-- `auto_ack=False` yêu cầu **worker tự ACK** sau khi đã xử lý.
-- `basic_qos(prefetch_count=1)` hạn chế số message chưa ACK một worker nhận cùng lúc.
-- Câu lệnh `UPDATE jobs ... WHERE id = %s` có thể chạy lại trên cùng ID mà không tạo một row mới. Đây là **idempotency mức tối thiểu**, chưa xử lý mọi side effect ngoài database.
-- Nếu worker crash sau DB commit nhưng trước ACK, broker có thể phát lại message: đây là đặc điểm **at-least-once**, không phải bug ngẫu nhiên.
+- `queue_declare(..., durable=True)` declares the queue as durable; the API and worker must **agree on the same queue name and properties**.
+- The API publishes with `delivery_mode=2` and enables publisher confirms for illustration.
+- `auto_ack=False` requires the **worker to explicitly ACK** after processing completes.
+- `basic_qos(prefetch_count=1)` limits how many unacknowledged messages one worker receives at a time.
+- The `UPDATE jobs ... WHERE id = %s` statement can be re-run for the same ID without creating a new row. This is **minimal idempotency**, and does not cover side effects outside the database.
+- If the worker crashes after the DB commit but before the ACK, the broker may redeliver the message: this is **at-least-once** behavior, not a random bug.
 
-**Không xem lab là một hệ thống retry hoàn chỉnh.** Message hỏng vĩnh viễn có thể liên tục được redeliver khi worker reconnect. Production cần **dead-letter queue (DLQ)**, retry có giới hạn/backoff, giới hạn payload, idempotency key và khả năng quan sát lag/message failure.
+**Do not treat the lab as a complete retry system.** A permanently malformed message can be redelivered continuously as the worker reconnects. Production needs a **dead-letter queue (DLQ)**, bounded retries/backoff, payload limits, idempotency keys, and observability into lag/message failures.
 
-## 9. Frontend: một origin cho HTML và API
+## 9. Frontend: One Origin for HTML and API
 
-Tạo `frontend/nginx.conf`:
+Create `frontend/nginx.conf`:
 
 ```nginx
 events {}
@@ -589,13 +589,13 @@ http {
 }
 ```
 
-**Dấu gạch chéo ở cuối `proxy_pass http://api:8000/;` có ý nghĩa**: với `location /api/` này, Nginx chuyển `/api/jobs` thành `/jobs` gửi tới Python API. Nếu thay cách khai `proxy_pass`, phải kiểm tra quy tắc rewrite path, tránh API nhận nhầm `/api/jobs` và trả 404.
+**The trailing slash in `proxy_pass http://api:8000/;` matters**: with this `location /api/` block, Nginx rewrites `/api/jobs` to `/jobs` when forwarding to the Python API. If you change how `proxy_pass` is written, verify path-rewriting rules so the API does not receive `/api/jobs` by mistake and return 404.
 
-Tạo `frontend/index.html`:
+Create `frontend/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -605,15 +605,15 @@ Tạo `frontend/index.html`:
   <h1>Multi-tier Compose Lab</h1>
   <form id="form">
     <label>
-      Công việc:
-      <input id="title" maxlength="100" value="Kiểm tra hàng đợi">
+      Job:
+      <input id="title" maxlength="100" value="Check queue">
     </label>
-    <button type="submit">Gửi công việc</button>
+    <button type="submit">Submit job</button>
   </form>
-  <p id="message">Sẵn sàng</p>
+  <p id="message">Ready</p>
   <p id="stats"></p>
   <ul id="jobs"></ul>
-  <button id="refresh" type="button">Làm mới trạng thái</button>
+  <button id="refresh" type="button">Refresh status</button>
 
   <script>
     const form = document.getElementById("form");
@@ -628,7 +628,7 @@ Tạo `frontend/index.html`:
       jobs.replaceChildren();
       for (const job of data.jobs) {
         const li = document.createElement("li");
-        // textContent tránh chèn HTML trực tiếp từ title của người dùng.
+        // textContent avoids injecting raw HTML from user-supplied titles.
         li.textContent = job.id.slice(0, 8) + " — " +
           job.title + " — " + job.status;
         jobs.appendChild(li);
@@ -636,11 +636,11 @@ Tạo `frontend/index.html`:
 
       const summaryResponse = await fetch("/api/stats");
       if (!summaryResponse.ok) {
-        stats.textContent = "Không đọc được thống kê";
+        stats.textContent = "Failed to load stats";
       } else {
         const summary = await summaryResponse.json();
         stats.textContent = "Queued: " + summary.queued +
-          " / Done: " + summary.done + " (cache TTL 5 giây)";
+          " / Done: " + summary.done + " (cache TTL 5s)";
       }
     }
 
@@ -655,10 +655,10 @@ Tạo `frontend/index.html`:
         });
         if (!response.ok) throw new Error("HTTP " + response.status);
         const result = await response.json();
-        message.textContent = "Đã nhận job " + result.id.slice(0, 8);
+        message.textContent = "Accepted job " + result.id.slice(0, 8);
         await refresh();
       } catch (error) {
-        message.textContent = "Lỗi: " + error.message;
+        message.textContent = "Error: " + error.message;
       }
     });
 
@@ -666,25 +666,25 @@ Tạo `frontend/index.html`:
       try {
         await refresh();
       } catch (error) {
-        message.textContent = "Lỗi: " + error.message;
+        message.textContent = "Error: " + error.message;
       }
     });
 
     refresh().catch((error) => {
-      message.textContent = "Không đọc được API: " + error.message;
+      message.textContent = "Could not reach API: " + error.message;
     });
   </script>
 </body>
 </html>
 ```
 
-Trong trình duyệt, `fetch("/api/jobs")` dùng **same-origin** với trang HTML. Nhờ Nginx reverse proxy, không cần hard-code hostname Compose trong JavaScript và không cần bật CORS chỉ để chạy lab này.
+In the browser, `fetch("/api/jobs")` uses the **same origin** as the HTML page. Thanks to the Nginx reverse proxy, you do not need to hard-code Compose hostnames in JavaScript or enable CORS just to run this lab.
 
-**Lưu ý về proxy khi API recreate:** với cấu hình Nginx tối giản ở trên, Nginx có thể giữ địa chỉ IP upstream đã phân giải khi khởi động. Nếu API bị recreate và đổi IP trong khi frontend vẫn chạy, proxy có thể cần **reload/recreate** để phân giải lại tên `api`. Production nên xem xét cấu hình resolver động/điểm vào service ổn định tương thích với Docker DNS và chiến lược deploy.
+**Note on proxying when the API is recreated:** with the minimal Nginx configuration above, Nginx can cache the upstream IP resolved at startup. If the API is recreated and gets a new IP while the frontend stays running, the proxy may need a **reload/recreate** to re-resolve `api`. Production should consider dynamic resolver configuration or a stable service entry point compatible with Docker DNS and your deployment strategy.
 
-## 10. Compose.yaml: ghép đủ sáu service và hai network
+## 10. `compose.yaml`: Wiring All Six Services and Two Networks
 
-Tạo `compose.yaml` ở thư mục gốc lab:
+Create `compose.yaml` in the lab root directory:
 
 ```yaml
 name: multi-tier-lab
@@ -846,49 +846,49 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-### 10.1. Đọc file theo nhóm trách nhiệm
+### 10.1. Reading the File by Responsibility Group
 
-| Thành phần Compose | Tại sao được khai |
+| Compose element | Why it is declared |
 | --- | --- |
-| `services.frontend.ports` | Chỉ frontend được truy cập từ host; bind `127.0.0.1` để không mở tất cả interface |
-| `services.api.networks` | API nối cả network phục vụ frontend lẫn network dữ liệu |
-| `services.db/cache/queue.networks` | DB/cache/queue không tham gia `edge`, không publish host port |
-| `services.worker.networks` | Worker chỉ dùng `private`, không cần nhận HTTP từ browser |
-| `networks.private.internal: true` | Giảm khả năng routing từ network nội bộ ra bên ngoài theo cơ chế Docker, không thay quyền xác thực |
-| `depends_on: service_healthy` | Chờ dependency được chọn đạt healthcheck trong quá trình startup |
-| `pg-data:/var/lib/postgresql/data` | Giữ database cluster qua recreate/down-up |
-| `mq-data:/var/lib/rabbitmq` | Giữ trạng thái broker trên volume; hostname/nodename ổn định giúp nhận dạng node khi recreate |
-| `db_password` | Cấp mật khẩu DB dưới dạng file cho db/api/worker, không chép secret vào biến môi trường trực tiếp |
-| `cache` không volume | Cache là bản sao có thể làm lại; dữ liệu cache mất khi container bị gỡ |
-| `smoke.profiles: [test]` | Test một lần không khởi chạy mặc định cùng stack |
+| `services.frontend.ports` | Only `frontend` is reachable from the host; binds `127.0.0.1` to avoid exposing all interfaces |
+| `services.api.networks` | `api` bridges both the frontend-facing network and the data network |
+| `services.db/cache/queue.networks` | DB/cache/queue do not join `edge` and do not publish host ports |
+| `services.worker.networks` | `worker` only uses `private` and does not need to receive HTTP from browsers |
+| `networks.private.internal: true` | Reduces external routing from the internal network via Docker's mechanism, does not replace auth |
+| `depends_on: service_healthy` | Waits for selected dependencies to pass healthcheck during startup |
+| `pg-data:/var/lib/postgresql/data` | Preserves the database cluster across recreate and down/up |
+| `mq-data:/var/lib/rabbitmq` | Preserves broker state on a volume; a stable hostname/nodename keeps node identity consistent across recreates |
+| `db_password` | Supplies the DB password as a file to db/api/worker instead of putting the secret directly in env vars |
+| `cache` without volume | Cache is a rebuildable copy; cached data is lost when the container is removed |
+| `smoke.profiles: [test]` | One-off test that does not start by default with the stack |
 
-**Lưu ý về tên `private`:** đó là tên network do ta chọn. `internal: true` không biến Compose thành một hệ thống phân tách quyền production hoàn chỉnh; service `api` có chân trên cả hai mạng, nên logic ứng dụng vẫn là một điểm cần bảo vệ.
+**Note on the name `private`:** that is just a network name we chose. `internal: true` does not turn Compose into a complete production security isolation system; the `api` service has a foot in both networks, so application logic remains a critical boundary to protect.
 
-### 10.2. Vì sao healthcheck khác nhau?
+### 10.2. Why Are the Healthchecks Different?
 
-- PostgreSQL dùng `pg_isready` để kiểm tra khả năng tiếp nhận kết nối, nhưng điều này **không kiểm chứng toàn bộ schema và quyền nghiệp vụ**.
-- Redis dùng `redis-cli ping`, đủ nhẹ để phát hiện Redis trả lời trong lab.
-- RabbitMQ dùng `rabbitmq-diagnostics -q check_running` để kiểm tra broker app trên node, không phải một message end-to-end.
-- API dùng HTTP GET `/health`, có kiểm tra DB, Redis và khả năng mở socket broker.
-- Frontend dùng HTTP GET tới chính Nginx; healthcheck này **không chứng minh API đã hoàn thành mọi tác vụ**, nên còn cần smoke/integration test.
-- Worker là tiến trình tiêu thụ message **chạy nền**. Chỉ thấy worker container `running` chưa chứng minh có message được xử lý. Cần dùng đường đi end-to-end và xem log/DB.
+- PostgreSQL uses `pg_isready` to check connection readiness, though this **does not verify full schema or business permissions**.
+- Redis uses `redis-cli ping`, which is lightweight enough to detect Redis responsiveness in the lab.
+- RabbitMQ uses `rabbitmq-diagnostics -q check_running` to verify the broker app on the node, not an end-to-end message.
+- The API uses HTTP GET `/health`, which checks DB, Redis, and TCP socket reachability to the broker.
+- Frontend uses an HTTP GET to Nginx itself; this healthcheck **does not prove the API can complete all tasks**, so smoke/integration tests are still required.
+- The worker is a **background** message consumer. Seeing the worker container `running` does not prove messages are being processed. You must exercise the end-to-end path and inspect logs/DB.
 
-**Healthcheck không tự restart container unhealthy.** `restart:` dựa trên vòng đời PID 1 theo chính sách Engine; không có cơ chế tự restart mặc định chỉ vì healthcheck chuyển `unhealthy`.
+**Healthchecks do not automatically restart unhealthy containers.** `restart:` acts on PID 1 lifecycle according to Engine policy; there is no default automatic restart simply because a healthcheck turns `unhealthy`.
 
-### 10.3. Lưu ý chính sách dữ liệu và mật khẩu
+### 10.3. Notes on Data and Password Policies
 
-- PostgreSQL được cấp mật khẩu từ secret file khi khởi tạo. Nếu `pg-data` đã có cluster, **đổi file secret không tự đổi mật khẩu DB đang lưu trong cluster**. Rotation cần thao tác tại database và cập nhật client.
-- RabbitMQ trong lab sử dụng chuỗi username/password **giả** tại `environment` cho dễ thực hành. Ở production phải dùng cách provision secrets, quyền truy cập và TLS phù hợp; không giữ password cố định trong Compose.
-- Redis dùng cấu hình không xác thực, chỉ kết nối network riêng và không publish port. Chỉ dùng cho môi trường học tập biệt lập; cần bật ACL/auth/TLS khi triển khai phù hợp.
-- Tài nguyên volume còn nằm trên host/Engine sau `down`, nên phải có backup nếu dữ liệu quan trọng.
+- PostgreSQL receives its password from a secret file during initialization. Once `pg-data` already holds a cluster, **changing the secret file does not automatically change the DB password stored in the cluster**. Rotation requires updating the password in the database and updating clients.
+- RabbitMQ in the lab uses **dummy** username/password strings in `environment` for ease of practice. Production must use proper secret provisioning, access controls, and TLS; never leave static passwords in Compose.
+- Redis runs without authentication, attached only to the private network and with no published ports. Use this only in an isolated learning environment; enable ACL/auth/TLS when deploying appropriately.
+- Volume resources remain on the host/Engine after `down`, so backups are required for important data.
 
-## 11. Dựng stack và xác minh từng tầng
+## 11. Bringing Up the Stack and Verifying Each Tier
 
-### 11.1. Kiểm tra file đầu vào
+### 11.1. Verifying Input Files
 
-Trong thư mục `multi-tier-lab`, bảo đảm mọi file trên cây thư mục đã được tạo và file `secrets/db_password.txt` tồn tại.
+In the `multi-tier-lab` directory, ensure every file in the directory tree has been created and `secrets/db_password.txt` exists.
 
-Chạy:
+Run:
 
 ```bash
 docker compose version
@@ -896,43 +896,43 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-Kỳ vọng danh sách service có `frontend`, `api`, `worker`, `db`, `cache` và `queue`; `smoke` được gắn profile `test` nên không chạy trong startup mặc định.
+Expected service list includes `frontend`, `api`, `worker`, `db`, `cache`, and `queue`; `smoke` is assigned to profile `test` so it does not run during default startup.
 
-Trên môi trường thật, không nên in `docker compose config` đầy đủ vào log không kiểm soát vì các biến môi trường/metadata có thể lộ dữ liệu nhạy cảm. `config --quiet` phù hợp cho kiểm tra cú pháp/mô hình trước khi khởi chạy.
+In real environments, avoid printing the full `docker compose config` into uncontrolled logs because environment variables/metadata may expose sensitive data. `config --quiet` is appropriate for validating syntax and the model before startup.
 
-### 11.2. Build và up có chờ healthy
+### 11.2. Building and Starting with Wait for Healthy
 
 ```bash
 docker compose up -d --build --wait --wait-timeout 180
 docker compose ps
 ```
 
-- `--build` build các image API/worker từ `backend/Dockerfile` trước khi khởi động.
-- `-d` chạy detached.
-- `--wait` chờ trạng thái running/healthy theo cơ chế Compose, với giới hạn thời gian 180 giây trong ví dụ.
-- Nếu phiên bản Compose không hỗ trợ `--wait` hoặc `--wait-timeout`, dùng `up -d --build` rồi kiểm tra `ps`/health/log thủ công.
+- `--build` builds the API/worker images from `backend/Dockerfile` before starting.
+- `-d` runs detached.
+- `--wait` waits for running/healthy status per Compose rules, with a 180-second timeout in this example.
+- If your Compose version does not support `--wait` or `--wait-timeout`, run `up -d --build` and then check `ps`/health/logs manually.
 
-**Đây là thời gian chờ tối đa của lệnh**, không phải cam kết mọi máy sẽ dựng xong trong khoảng đó. Lần đầu tải PostgreSQL/RabbitMQ hoặc cài thư viện Python có thể bị chậm vì network; build/download và runtime readiness là hai bước khác nhau.
+**This is the command's maximum wait time**, not a guarantee that every machine will finish within that window. Pulling PostgreSQL/RabbitMQ or installing Python libraries for the first time can be slow due to network speed; build/download and runtime readiness are two distinct phases.
 
-Kỳ vọng:
+Expected state:
 
-- `db`, `cache`, `queue` báo healthy.
-- `api`, `frontend` báo healthy.
-- `worker` running và log có `worker-consuming`.
-- `smoke` không khởi chạy mặc định vì thuộc profile `test`.
+- `db`, `cache`, `queue` report healthy.
+- `api`, `frontend` report healthy.
+- `worker` is running and its logs show `worker-consuming`.
+- `smoke` does not start by default because it belongs to profile `test`.
 
-Xem log có chọn lọc:
+Inspect logs selectively:
 
 ```bash
 docker compose logs --tail=50 db cache queue
 docker compose logs --tail=50 api worker frontend
 ```
 
-Nếu API chờ rất lâu, kiểm tra **DB init SQL**, RabbitMQ credentials, Docker network hoặc secret file; không vội `down -v`.
+If the API waits for a very long time, check **DB init SQL**, RabbitMQ credentials, Docker networks, or the secret file; do not rush to run `down -v`.
 
-### 11.3. Kiểm tra HTTP và reverse proxy
+### 11.3. Checking HTTP and the Reverse Proxy
 
-Từ **máy host**:
+From the **host machine**:
 
 ```bash
 curl -fsS http://127.0.0.1:8080/
@@ -940,17 +940,17 @@ curl -fsS http://127.0.0.1:8080/api/health
 curl -fsS http://127.0.0.1:8080/api/stats
 ```
 
-- URL `/` trả HTML giao diện.
-- URL `/api/health` được Nginx chuyển thành `/health` của API, dự kiến JSON `{"status":"ready"}`.
-- URL `/api/stats` trả JSON số job queued/done, ban đầu thường là 0/0.
+- `/` returns the UI HTML.
+- `/api/health` is rewritten by Nginx to `/health` on the API, expected JSON `{"status":"ready"}`.
+- `/api/stats` returns JSON counts of queued/done jobs, initially `0/0`.
 
-Trên PowerShell nếu `curl` là alias, dùng `curl.exe`. Từ browser, mở `http://127.0.0.1:8080/` để xem giao diện.
+On PowerShell, if `curl` is an alias, use `curl.exe`. From a browser, open `http://127.0.0.1:8080/` to view the UI.
 
-**Không thử `http://api:8000/` từ browser trên host.** Tên service `api` chỉ được Docker DNS phân giải từ container cùng network. Việc frontend proxy thành công là bằng chứng tầng HTTP nội bộ đang kết nối đúng.
+**Do not try `http://api:8000/` from the browser on the host.** The service name `api` is only resolved by Docker DNS from containers on a shared network. Successful proxying through `frontend` proves the internal HTTP tier is connected properly.
 
-### 11.4. Gửi job qua API
+### 11.4. Submitting a Job via the API
 
-Từ host:
+From the host:
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8080/api/jobs \
@@ -958,32 +958,32 @@ curl -fsS -X POST http://127.0.0.1:8080/api/jobs \
   -d '{"title":"kiem-tra-hang-doi"}'
 ```
 
-Với PowerShell, có thể viết một dòng để tránh khác cú pháp xuống dòng:
+On PowerShell, you can write it as a single line to avoid line-continuation syntax differences:
 
 ```powershell
 curl.exe -fsS -X POST http://127.0.0.1:8080/api/jobs -H "Content-Type: application/json" -d '{"title":"kiem-tra-hang-doi"}'
 ```
 
-Kết quả **minh họa**:
+**Illustrative** output:
 
 ```json
 {"id":"0af13d45c6ea40fab4239c02d44f1447","status":"queued"}
 ```
 
-Giá trị `id` được sinh mới mỗi lần, không cố định. Response 202 có nghĩa job được nhận và message được publish theo luồng demo, **chưa phải đã xử lý xong**.
+The `id` value is generated fresh each time and is not fixed. A 202 response means the job was accepted and the message was published in the demo flow, **not that processing has finished**.
 
-Sau khoảng ngắn, đọc danh sách:
+After a short moment, read the list:
 
 ```bash
 curl -fsS http://127.0.0.1:8080/api/jobs
 curl -fsS http://127.0.0.1:8080/api/stats
 ```
 
-Bạn sẽ thấy job chuyển từ `queued` sang `done` nếu worker đang xử lý bình thường. Thống kê cache có thể chậm vài giây vì TTL.
+You will see the job transition from `queued` to `done` if the worker is processing normally. Cached stats may lag by a few seconds due to the TTL.
 
-### 11.5. Kiểm tra database, cache và queue từ đúng container
+### 11.5. Inspecting Database, Cache, and Queue from Their Respective Containers
 
-Không cần publish cổng quản trị của PostgreSQL/Redis/RabbitMQ ra host. Dùng `docker compose exec`:
+You do not need to publish management ports for PostgreSQL/Redis/RabbitMQ to the host. Use `docker compose exec`:
 
 ```bash
 docker compose exec db psql -U app -d appdb \
@@ -996,39 +996,39 @@ docker compose exec queue rabbitmqctl list_queues \
   name messages_ready messages_unacknowledged
 ```
 
-Khi chạy trên PowerShell, đặt mỗi lệnh trên **một dòng** nếu không dùng dấu continuation thích hợp của PowerShell.
+When running on PowerShell, place each command on **one line** unless using proper PowerShell line continuation.
 
-**Kỳ vọng:**
+**Expected:**
 
-- PostgreSQL hiển thị row job với trạng thái `done`.
-- Redis PING trả `PONG`. Key `stats:jobs` có thể trả `(nil)` nếu TTL 5 giây đã hết, **không phải lỗi**.
-- RabbitMQ có thể hiển thị queue tên `jobs` với `messages_ready=0` sau khi worker nhận và ACK hết việc. Cột chưa ACK thường bằng 0 khi worker đã hoàn tất.
+- PostgreSQL displays the job row with status `done`.
+- Redis PING returns `PONG`. The `stats:jobs` key may return `(nil)` if the 5-second TTL has expired, which is **not an error**.
+- RabbitMQ may show the `jobs` queue with `messages_ready=0` once the worker consumes and ACKs all work. The unacknowledged column is typically `0` once the worker finishes.
 
-Một queue trống **không tự chứng minh công việc thành công**: message có thể chưa được publish, đã ACK, bị bỏ hoặc đang ở trạng thái khác. Kết hợp log worker và row PostgreSQL mới xác minh end-to-end.
+An empty queue **does not by itself prove work succeeded**: a message might never have been published, may have been ACKed, dropped, or left in another state. Combine worker logs and PostgreSQL rows to verify end-to-end.
 
-### 11.6. Chạy smoke test trong container tùy chọn
+### 11.6. Running the Optional Smoke Test Container
 
 ```bash
 docker compose run --rm smoke
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 smoke-PASS
 ```
 
-Service `smoke` thuộc profile `test`. Lệnh `run --rm smoke` gọi đích danh test runner một lần và xóa container sau khi chạy; không cần bật toàn bộ profile hoặc publish port của smoke. Nó kiểm tra API từ **network `edge`**, không phụ thuộc cURL trên máy host.
+The `smoke` service belongs to profile `test`. `run --rm smoke` invokes that test runner once and removes the container afterward; there is no need to enable the whole profile or publish a port for `smoke`. It tests the API from the **`edge` network**, without relying on cURL on the host.
 
-Đây là **smoke test đơn giản**, không thay bài kiểm thử tạo job và worker xử lý thành công ở phần trên.
+This is a **simple smoke test**, not a replacement for the job creation and worker completion verification above.
 
-## 12. Quan sát từng tầng khi một service có sự cố
+## 12. Observing Each Tier When a Service Fails
 
-Một kiến trúc nhiều tầng cần **khả năng khoanh vùng lỗi**. Khi request từ trình duyệt thất bại, không nên restart tất cả service hoặc xóa volume ngay.
+A multi-tier architecture requires **fault isolation**. When a browser request fails, do not immediately restart all services or delete volumes.
 
-### 12.1. Nếu frontend trả 502 Bad Gateway
+### 12.1. If Frontend Returns 502 Bad Gateway
 
-Có thể Nginx không kết nối được API. Kiểm tra:
+Nginx may be unable to reach the API. Check:
 
 ```bash
 docker compose ps
@@ -1036,24 +1036,24 @@ docker compose logs --tail=100 frontend api
 docker compose exec frontend nginx -t
 ```
 
-Những câu hỏi:
+Questions to ask:
 
-- API có đang chạy và healthy?
-- Nginx đang proxy `api:8000` hay nhầm `localhost:8000`?
-- Frontend và API có cùng network `edge`?
-- API vừa recreate và đổi IP khiến Nginx chưa phân giải lại upstream?
+- Is the API running and healthy?
+- Is Nginx proxying `api:8000` or mistakenly using `localhost:8000`?
+- Do `frontend` and `api` share the `edge` network?
+- Was `api` just recreated with a new IP that Nginx has not re-resolved yet?
 
-Trong lab, có thể áp dụng lại frontend khi API đổi container:
+In the lab, you can recreate `frontend` when `api` changes containers:
 
 ```bash
 docker compose up -d --force-recreate frontend
 ```
 
-Đây là bước xử lý tình huống lab, không phải chiến lược high availability. Hệ thống thật cần resolver/routing và rollout phù hợp.
+This is a lab workaround, not a high-availability strategy. Real systems need appropriate DNS resolvers/routing and rollout mechanisms.
 
-### 12.2. Nếu API trả 503 ở /health
+### 12.2. If API Returns 503 on `/health`
 
-Kiểm tra dependency theo thứ tự:
+Check dependencies in order:
 
 ```bash
 docker compose ps
@@ -1063,16 +1063,16 @@ docker compose exec cache redis-cli PING
 docker compose exec queue rabbitmq-diagnostics -q check_running
 ```
 
-- Nếu DB fail: xem init SQL, secret file, data volume và readiness.
-- Nếu Redis fail: cache có thể được tái tạo, nhưng API demo xem Redis là dependency cho readiness.
-- Nếu RabbitMQ fail: API có thể không publish job; frontend không nên báo job hoàn tất.
-- Nếu healthcheck gọi nhầm port: trong container dùng cổng **8000**, không phải host port 8080.
+- If DB fails: inspect init SQL, secret file, data volume, and readiness.
+- If Redis fails: the cache can be rebuilt, though the demo API treats Redis as a readiness dependency.
+- If RabbitMQ fails: the API cannot publish jobs; the frontend must not report job completion.
+- If the healthcheck hits the wrong port: inside the container it uses port **8000**, not host port 8080.
 
-`depends_on: condition: service_healthy` giúp sắp xếp **giai đoạn khởi động**, không tự bảo đảm dependency luôn hoạt động về sau. Ứng dụng vẫn cần retry/timeout/reconnect khi dịch vụ chết trong lúc đang chạy.
+`depends_on: condition: service_healthy` orders **startup**, and does not guarantee dependencies remain up afterward. Applications still need retries/timeouts/reconnection if a service dies at runtime.
 
-### 12.3. Nếu POST /jobs trả 202 nhưng job không chuyển done
+### 12.3. If `POST /jobs` Returns 202 but the Job Never Becomes `done`
 
-Kiểm tra:
+Check:
 
 ```bash
 docker compose logs --tail=100 worker
@@ -1082,21 +1082,21 @@ docker compose exec db psql -U app -d appdb \
   -c "SELECT id, status FROM jobs ORDER BY created_at DESC LIMIT 10;"
 ```
 
-Các khả năng:
+Possibilities:
 
-1. Worker không chạy/không đăng nhập được RabbitMQ.
-2. Worker nhận message nhưng lỗi kết nối DB trước khi ACK.
-3. Message bị redeliver sau crash; SQL update theo ID là một phần của idempotency.
-4. API đã ghi row DB nhưng publish thất bại; đây là khoảng trống nhất quán của demo, cần outbox/reconciliation khi triển khai thật.
-5. Job đã `done` nhưng endpoint `/stats` còn dữ liệu cache vài giây.
+1. The worker is not running or cannot authenticate to RabbitMQ.
+2. The worker received the message but failed to connect to the DB before ACKing.
+3. The message was redelivered after a crash; the SQL update by ID provides partial idempotency.
+4. The API inserted the DB row but failed to publish; this is the demo's consistency gap, requiring an outbox/reconciliation in real deployments.
+5. The job is already `done`, but `/stats` is serving cached data for a few seconds.
 
-**Không dùng trạng thái `healthy` của broker làm bằng chứng job đã xử lý.** Healthcheck broker khác với nghiệp vụ worker.
+**Do not use the broker's `healthy` state as proof that the worker processed jobs.** Broker healthchecks are separate from worker business logic.
 
-### 12.4. Nếu database “mất” row sau recreate
+### 12.4. If the Database "Loses" Rows After Recreate
 
-Kiểm tra project name, tên named volume và mount của DB. `pg-data:/var/lib/postgresql/data` giữ dữ liệu qua recreate/down-up trên cùng Docker Engine **nếu chưa bị xóa volume**. Thay project name có thể tạo volume mới, khiến DB trông như bắt đầu lại.
+Check the project name, named volume name, and DB mount. `pg-data:/var/lib/postgresql/data` retains data across recreate and down/up on the same Docker Engine **as long as the volume has not been deleted**. Changing the project name can create a new volume, making the DB look freshly initialized.
 
-Đừng chạy `docker compose down -v` để sửa lỗi: lệnh này có thể xóa chính volume chứa dữ liệu cần tìm. Ưu tiên:
+Do not run `docker compose down -v` to fix errors: that command can delete the very volume containing the data you want. Prefer:
 
 ```bash
 docker compose config --volumes
@@ -1105,48 +1105,48 @@ docker compose ps -a
 docker compose logs --tail=100 db
 ```
 
-Kiểm tra dữ liệu ở nguồn trước khi thay cấu hình và đặc biệt trước khi upgrade version PostgreSQL.
+Verify data at the source before changing configuration, and especially before upgrading PostgreSQL versions.
 
-## 13. Thử nghiệm vòng đời: stop, recreate, down và dữ liệu bền vững
+## 13. Lifecycle Experiments: Stop, Recreate, Down, and Persistent Data
 
-### 13.1. Dừng worker nhưng giữ API hoạt động
+### 13.1. Stopping the Worker While Keeping the API Running
 
 ```bash
 docker compose stop worker
 ```
 
-Gửi thêm job từ frontend hoặc cURL. API vẫn có thể ghi row vào PostgreSQL và publish message vào RabbitMQ, nhưng **không có worker tiêu thụ**, nên job sẽ chờ trong queue.
+Submit more jobs from the frontend or cURL. The API can still write rows to PostgreSQL and publish messages to RabbitMQ, but with **no worker consuming**, jobs wait in the queue.
 
-Quan sát:
+Observe:
 
 ```bash
 docker compose exec queue rabbitmqctl list_queues name messages_ready
 curl -fsS http://127.0.0.1:8080/api/jobs
 ```
 
-Sau đó:
+Then:
 
 ```bash
 docker compose start worker
 docker compose logs --tail=50 worker
 ```
 
-Các message phù hợp có thể được giao lại và trạng thái job chuyển sang `done`. **Queue durable + persistent message** giúp tăng khả năng giữ message khi broker restart có kiểm soát, nhưng không phải cam kết mọi failure đều không mất dữ liệu; production cần replication/quorum queues, backup và khuyến nghị chính thức của RabbitMQ.
+Eligible messages are delivered and job statuses transition to `done`. **Durable queues + persistent messages** increase the likelihood that messages survive a controlled broker restart, though they are not a guarantee against every failure; production requires replication/quorum queues, backups, and official RabbitMQ best practices.
 
-### 13.2. Recreate API không có nghĩa phải xóa DB
+### 13.2. Recreating the API Does Not Mean Deleting the DB
 
-Khi sửa `backend/api.py`, vì lab **COPY mã vào image lúc build**, cần build lại và recreate API:
+When modifying `backend/api.py`, because the lab **COPYs code into the image at build time**, you must rebuild and recreate the API:
 
 ```bash
 docker compose up -d --build --force-recreate api
 docker compose ps
 ```
 
-Nếu frontend giữ upstream IP cũ sau khi API bị recreate, có thể recreate frontend theo bước xử lý ở trên. PostgreSQL volume và RabbitMQ volume không cần bị xóa chỉ vì code API thay đổi.
+If the frontend still holds the old upstream IP after the API is recreated, recreate the frontend as described earlier. The PostgreSQL volume and RabbitMQ volume do not need to be deleted just because API code changed.
 
-Khác với bind mount source code trong dev, image đã build **không tự thấy mã mới trên host** cho tới khi build lại.
+Unlike bind-mounting source code in dev, a built image **does not automatically see new code on the host** until rebuilt.
 
-### 13.3. Down rồi up: DB/queue giữ dữ liệu, cache có thể trống
+### 13.3. Down Then Up: DB/Queue Keep Data, Cache May Be Empty
 
 ```bash
 docker compose down
@@ -1154,219 +1154,219 @@ docker compose up -d --build --wait --wait-timeout 180
 curl -fsS http://127.0.0.1:8080/api/jobs
 ```
 
-Đối chiếu:
+Comparison:
 
-| Thành phần | Mặc định qua `down` rồi `up` | Điều phải hiểu |
+| Component | Default across `down` then `up` | What to understand |
 | --- | --- | --- |
-| PostgreSQL `pg-data` | **Giữ dữ liệu** | Cùng project name và volume chưa xóa |
-| RabbitMQ `mq-data` | **Giữ trạng thái broker** theo cấu hình volume/nodename | Không thay thế phương án HA/backup |
-| Redis cache không volume | **Mất dữ liệu cache** khi container được tạo mới | API có thể dựng lại cache từ DB |
-| API/worker containers | Được tạo mới | Code/config được quyết định bởi image và Compose |
-| Frontend container | Được tạo mới | Static file mount vẫn nằm trên host |
+| PostgreSQL `pg-data` | **Retains data** | Same project name and volume not deleted |
+| RabbitMQ `mq-data` | **Retains broker state** per volume/nodename config | Does not replace HA/backup strategies |
+| Redis cache without volume | **Loses cache data** when container is recreated | API can rebuild cache from DB |
+| API/worker containers | Recreated | Code/config determined by image and Compose |
+| Frontend container | Recreated | Static files mounted from host remain |
 
-Trong lab, `GET /jobs` vẫn trả các row đã lưu trong PostgreSQL, còn `GET /stats` cần cache lại kết quả trong Redis.
+In the lab, `GET /jobs` still returns rows stored in PostgreSQL, while `GET /stats` needs to re-populate the result in Redis.
 
-### 13.4. Dọn lab và cảnh báo xóa dữ liệu
+### 13.4. Cleaning Up the Lab and Data-Deletion Warnings
 
-Dọn container/network nhưng **giữ named volume**:
+Remove containers/networks while **keeping named volumes**:
 
 ```bash
 docker compose down
 ```
 
-Đây là thao tác dọn mặc định được khuyến nghị cho môi trường còn dữ liệu muốn giữ.
+This is the recommended default cleanup when you want to keep data.
 
-Chỉ khi **chủ động muốn xóa dữ liệu demo** và đã kiểm tra đúng project:
+Only when you **intentionally want to delete demo data** and have verified the right project:
 
 ```bash
-# CHỈ DÙNG CHO LAB, KHÔNG DÙNG TRÊN DATA QUAN TRỌNG:
+# LAB ONLY, DO NOT USE ON IMPORTANT DATA:
 docker compose down -v
 ```
 
-Cờ `-v` có thể xóa `pg-data` và `mq-data` thuộc project. **Không** dùng nó để “chạy lại migration”, “sửa healthcheck”, “nạp secret mới” hay “restart API”. Nếu một volume còn chứa dữ liệu cần khôi phục, phải backup trước.
+The `-v` flag deletes `pg-data` and `mq-data` belonging to the project. **Do not** use it to "re-run migrations", "fix healthchecks", "reload new secrets", or "restart the API". If a volume contains data that may need recovery, back it up first.
 
-## 14. Điểm cần bổ sung nếu chuyển từ lab sang hệ thống thật
+## 14. What to Add When Moving from Lab to Production
 
-Compose rất hữu ích cho development, integration test và một số quy mô triển khai có kiểm soát. Tuy nhiên, một lab chạy được **không đồng nghĩa kiến trúc đã sẵn sàng production**.
+Compose is very useful for development, integration testing, and certain controlled deployments. However, a working lab **does not mean the architecture is production-ready**.
 
-| Khía cạnh | Lab minh họa | Nâng cấp cần cân nhắc |
+| Aspect | Lab illustration | Upgrades to consider |
 | --- | --- | --- |
-| **Frontend** | Nginx HTTP trên loopback host | TLS, reverse proxy công khai có auth, rate limit, static assets version hóa |
-| **API** | Python server thư viện chuẩn, không auth | Framework/server production, authentication, request validation, tracing, quotas |
-| **Database** | PostgreSQL một instance, named volume | Backup/restore, migration, HA, monitoring, quyền tách role, mã hóa |
-| **Cache** | Redis không auth, TTL 5 giây | ACL/TLS, eviction policy, chiến lược cache miss/invalidations, HA nếu cần |
-| **Queue** | RabbitMQ một node, durable queue | Quorum queue, DLQ, retry/backoff, publisher confirms, capacity planning |
-| **Worker** | Một consumer, ACK sau DB commit | Idempotency toàn diện, poison message handling, bounded concurrency, metrics |
-| **Secrets** | DB password từ file, Rabbit credentials giả trong YAML | Secret manager, rotation, quyền tối thiểu, không hard-code credential |
-| **Networking** | Hai Docker networks, chỉ frontend publish | Firewall, zero-trust/service auth nếu cần, TLS giữa service |
-| **Healthcheck** | Probe từng service | Phân biệt liveness/readiness, tránh probe nặng, alerting |
-| **Image/build** | Version range cho pip và image tags | Lock dependencies, pin digests, SBOM, scan CVE, cập nhật có kiểm soát |
-| **Triển khai** | `docker compose up -d` | Rollout/rollback, controller giám sát, multi-host orchestration nếu cần |
+| **Frontend** | Nginx HTTP on host loopback | TLS, public reverse proxy with auth, rate limiting, versioned static assets |
+| **API** | Python stdlib server, no auth | Production framework/server, authentication, request validation, tracing, quotas |
+| **Database** | Single PostgreSQL instance, named volume | Backup/restore, migrations, HA, monitoring, separated role privileges, encryption |
+| **Cache** | Unauthenticated Redis, 5s TTL | ACL/TLS, eviction policy, cache miss/invalidation strategy, HA if needed |
+| **Queue** | Single-node RabbitMQ, durable queue | Quorum queues, DLQ, retry/backoff, publisher confirms, capacity planning |
+| **Worker** | Single consumer, ACK after DB commit | Full idempotency, poison message handling, bounded concurrency, metrics |
+| **Secrets** | DB password from file, dummy Rabbit credentials in YAML | Secret manager, rotation, least privilege, no hard-coded credentials |
+| **Networking** | Two Docker networks, only frontend published | Firewalls, zero-trust/service auth if needed, inter-service TLS |
+| **Healthcheck** | Per-service probes | Separate liveness/readiness, avoid heavy probes, alerting |
+| **Image/build** | Version ranges for pip and image tags | Lock dependencies, pin digests, SBOM, CVE scanning, controlled updates |
+| **Deployment** | `docker compose up -d` | Rollout/rollback, monitoring controller, multi-host orchestration if needed |
 
-### 14.1. Tính nhất quán giữa database và broker
+### 14.1. Consistency Between Database and Broker
 
-Trong API demo, hai thao tác **không cùng một transaction**:
+In the demo API, two operations **are not in the same transaction**:
 
-1. INSERT row job ở PostgreSQL.
-2. Publish message lên RabbitMQ.
+1. INSERT job row in PostgreSQL.
+2. Publish message to RabbitMQ.
 
-Nếu bước 1 thành công nhưng bước 2 thất bại, row có thể bị kẹt `queued`. Nếu retry POST không có idempotency key, có thể tạo **hai job khác nhau**.
+If step 1 succeeds and step 2 fails, the row can stay stuck in `queued`. Retrying `POST` without an idempotency key can create **two distinct jobs**.
 
-Một kiến trúc production thường cân nhắc:
+A production architecture typically considers:
 
-- **Transactional outbox:** ghi row job và event cần publish **trong cùng transaction DB**; một publisher riêng chuyển outbox sang RabbitMQ.
-- **Publisher confirms:** biết broker đã nhận message theo giao thức, nhưng vẫn phải giải quyết retry/duplicate.
-- **Consumer idempotency:** job id được lưu và mọi side effect phải chịu được xử lý lặp.
-- **Reconciliation:** định kỳ kiểm tra row queued quá lâu, message failure và xử lý thích hợp.
-- **Dead-letter queue:** message lỗi nhiều lần được tách ra thay vì quay vòng vô hạn.
+- **Transactional outbox:** write the job row and event to publish **in the same DB transaction**; a separate publisher forwards the outbox to RabbitMQ.
+- **Publisher confirms:** confirm at the protocol level that the broker received the message, while still handling retries/duplicates.
+- **Consumer idempotency:** job IDs are tracked and all side effects tolerate repeated execution.
+- **Reconciliation:** periodically check rows stuck in `queued` too long or failed messages and handle appropriately.
+- **Dead-letter queue:** repeatedly failing messages are quarantined rather than looping forever.
 
-### 14.2. Cache consistency và “đúng dữ liệu”
+### 14.2. Cache Consistency and "Data Correctness"
 
-Cache có thể giúp giảm tải DB, nhưng luôn cần nói rõ dữ liệu **có thể stale trong bao lâu**. Với `GET /stats` TTL 5 giây, UI có thể hiển thị `queued=1` dù DB đã là `done`. Đó là lựa chọn nhất quán của cache chứ không nhất thiết lỗi worker.
+Caching reduces DB load, but you must always state **how stale data can be**. With `GET /stats` having a 5-second TTL, the UI may display `queued=1` even after the DB already shows `done`. That is a cache consistency tradeoff, not necessarily a worker bug.
 
-Tầng nghiệp vụ cần quyết định endpoint nào được phép eventual consistency và endpoint nào phải đọc nguồn sự thật. Không dùng cache làm nguồn duy nhất của tiền, quyền truy cập hoặc giao dịch quan trọng mà chưa có mô hình nhất quán phù hợp.
+The business tier must decide which endpoints allow eventual consistency and which must read from the source of truth. Never use a cache as the sole source for money, access rights, or critical transactions without an appropriate consistency model.
 
-### 14.3. Healthcheck và depends_on không thay retry
+### 14.3. Healthchecks and `depends_on` Do Not Replace Retries
 
-`depends_on: condition: service_healthy` giúp Compose đợi dependency lúc startup, nhưng khi PostgreSQL hoặc RabbitMQ đứt kết nối **sau đó**, Compose không tự sửa connection pool cho API. Backend cần timeout, reconnect và retry **có giới hạn**, không lặp vô hạn mọi thao tác khiến message/SQL bị thực thi trùng.
+`depends_on: condition: service_healthy` makes Compose wait for dependencies at startup, but if PostgreSQL or RabbitMQ drops connections **later**, Compose will not repair the API's connection pool. The backend needs timeouts, reconnection, and **bounded** retries—never blindly repeating every operation in a way that duplicates messages or SQL writes.
 
-Healthcheck `unhealthy` cũng **không mặc nhiên kích hoạt restart policy** khi PID 1 vẫn chạy. Với production cần monitoring và cơ chế tự phục hồi được thiết kế ngoài health state.
+An `unhealthy` healthcheck also **does not trigger the restart policy by default** while PID 1 is still running. Production requires monitoring and self-healing mechanisms designed beyond health state alone.
 
-## 15. Quy trình phân tích lỗi theo lớp
+## 15. Layered Troubleshooting Workflow
 
-| Triệu chứng | Khả năng nguyên nhân | Bước đầu nên kiểm tra |
+| Symptom | Likely causes | First things to check |
 | --- | --- | --- |
-| Browser không mở được `127.0.0.1:8080` | Frontend chưa chạy, host port bị chiếm | `docker compose ps`, logs frontend, `ports` |
-| Frontend trả 502 | API down/unhealthy, sai proxy hostname/port, Nginx giữ IP cũ | `logs frontend api`, shared `edge`, recreate/reload proxy |
-| GET `/api/health` trả 503 | DB/cache/queue chưa sẵn sàng | Healthchecks, logs và service DNS trên `private` |
-| Browser gọi `http://api:8000` và lỗi DNS | Browser không nằm trên Docker DNS | Gọi `/api/...` qua frontend same-origin |
-| API kết nối DB bị refused | DB chưa ready, sai hostname/cổng/network | `pg_isready`, network `private`, DB logs |
-| API nhận lỗi password dù đã đổi secret file | DB cluster cũ không tự đổi role password | Kiểm tra role, quy trình rotation DB, tránh xóa volume |
-| Redis `GET stats:jobs` trả nil | TTL hết hạn hoặc Redis vừa restart | Gọi `/api/stats` để tái tạo cache |
-| API POST trả 503 nhưng DB có row queued | DB insert thành công, publish thất bại | Broker logs, transactional outbox/reconciliation |
-| Job mãi queued dù RabbitMQ healthy | Worker không chạy, auth lỗi hoặc process message lỗi | `logs worker`, queue depth, DB row |
-| Worker xử lý lại một ID | Message chưa ACK, broker redeliver | Đảm bảo idempotency, audit side effects |
-| Queue có messages_ready tăng | Worker chưa tiêu thụ đủ nhanh | Worker status/logs, prefetch, capacity |
-| Queue hiện 0 mà DB chưa done | Message chưa publish, đã ack sai hoặc bị mất | Theo dõi cả DB, broker publish/ack, logs |
-| Sau `down/up` DB trống | Đổi project/volume, mount sai, volume bị xóa | `config --volumes`, `docker volume ls`, inspect mount |
-| API sửa code nhưng chưa thấy thay đổi | Image có COPY code, chưa rebuild | `up -d --build --force-recreate api` |
-| frontend 502 sau recreate API | Nginx cần cập nhật DNS upstream | Reload/recreate frontend hoặc thiết kế resolver động |
-| Test trên laptop được nhưng CI xung đột cổng | Cả hai publish 8080 trên cùng Engine | Không publish trong CI hoặc cấp host port riêng |
-| Full `docker compose config` làm lộ credential | Environment chứa giá trị nhạy cảm | Không in config có secrets, dùng secret manager, rotate nếu lộ |
+| Browser cannot open `127.0.0.1:8080` | Frontend not running, host port in use | `docker compose ps`, frontend logs, `ports` |
+| Frontend returns 502 | API down/unhealthy, wrong proxy hostname/port, Nginx holding old IP | `logs frontend api`, shared `edge`, recreate/reload proxy |
+| `GET /api/health` returns 503 | DB/cache/queue not ready | Healthchecks, logs, and service DNS on `private` |
+| Browser calls `http://api:8000` and gets DNS error | Browser is not on Docker DNS | Call `/api/...` via same-origin frontend |
+| API DB connection refused | DB not ready, wrong hostname/port/network | `pg_isready`, `private` network, DB logs |
+| API gets password error despite changing secret file | Existing DB cluster does not auto-update role password | Check role, DB rotation procedure, avoid deleting volume |
+| Redis `GET stats:jobs` returns nil | TTL expired or Redis restarted | Call `/api/stats` to repopulate cache |
+| API POST returns 503 but DB has `queued` row | DB insert succeeded, publish failed | Broker logs, transactional outbox/reconciliation |
+| Job stays `queued` though RabbitMQ is healthy | Worker stopped, auth error, or message processing error | `logs worker`, queue depth, DB row |
+| Worker processes the same ID again | Message was unacked, broker redelivered | Ensure idempotency, audit side effects |
+| Queue `messages_ready` keeps growing | Worker not consuming fast enough | Worker status/logs, prefetch, capacity |
+| Queue shows 0 while DB is not `done` | Message never published, wrongly ACKed, or lost | Check DB, broker publish/ack, logs |
+| DB "empty" after `down/up` | Project/volume changed, wrong mount, volume deleted | `config --volumes`, `docker volume ls`, inspect mount |
+| API code edited but changes not visible | Image uses `COPY`, not rebuilt | `up -d --build --force-recreate api` |
+| Frontend 502 after API recreate | Nginx needs updated upstream DNS | Reload/recreate frontend or configure dynamic resolver |
+| Tests pass on laptop but CI hits port conflict | Both bind 8080 on the same Engine | Do not publish in CI or assign unique host ports |
+| Full `docker compose config` leaks credentials | Environment holds sensitive values | Do not print configs containing secrets; use secret manager, rotate if leaked |
 
-### 15.1. Chẩn đoán có thứ tự, không thay tất cả cùng lúc
+### 15.1. Ordered Diagnostics Instead of Changing Everything at Once
 
-1. **Công cụ:** `docker compose version`, `docker info` xác nhận Engine/Compose hoạt động.
-2. **Cấu hình:** `docker compose config --quiet` xác nhận YAML, network, volume, secret file path.
-3. **Trạng thái:** `docker compose ps -a`, xem service nào `exited`/`unhealthy`.
-4. **Log:** `docker compose logs --tail=100 frontend api worker db cache queue`, không in secret.
-5. **HTTP:** `curl -fsS http://127.0.0.1:8080/api/health`, phân biệt frontend/proxy/API.
-6. **Backend:** dùng `exec` kiểm tra DB SQL, Redis PING và RabbitMQ queue.
-7. **Pipeline:** tạo job mới, nhìn response 202, queue depth, worker log và DB status.
-8. **Dữ liệu:** nếu status khác sau restart, kiểm tra project name/named volume trước khi nghĩ tới reset.
+1. **Tooling:** `docker compose version`, `docker info` to confirm Engine/Compose work.
+2. **Configuration:** `docker compose config --quiet` to validate YAML, networks, volumes, and secret file paths.
+3. **Status:** `docker compose ps -a` to find `exited`/`unhealthy` services.
+4. **Logs:** `docker compose logs --tail=100 frontend api worker db cache queue`, without printing secrets.
+5. **HTTP:** `curl -fsS http://127.0.0.1:8080/api/health` to separate frontend/proxy/API.
+6. **Backend:** use `exec` to check DB SQL, Redis PING, and RabbitMQ queues.
+7. **Pipeline:** submit a new job and watch the 202 response, queue depth, worker logs, and DB status.
+8. **Data:** if state differs after a restart, verify project name/named volume before considering any reset.
 
-Đừng lấy một trạng thái đơn lẻ như `running` hoặc queue depth 0 để kết luận toàn pipeline thành công.
+Do not rely on a single state like `running` or queue depth 0 to conclude the entire pipeline succeeded.
 
-## 16. Bài tập thực hành và câu hỏi tự kiểm tra
+## 16. Practice Exercises and Self-Check Questions
 
-**Câu 1.** Vì sao trình duyệt gọi `http://api:8000/jobs` thường không hoạt động trong lab, dù từ Nginx gọi được?
+**Question 1.** Why does a browser calling `http://api:8000/jobs` usually fail in the lab even though Nginx can call it?
 
-**Đáp án:** Hostname `api` do Docker DNS phân giải trong network Compose. Browser trên host không tự ở trong network đó. Gọi `/api/jobs` tới Nginx cùng origin, Nginx mới proxy đến `api:8000`.
+**Answer:** The hostname `api` is resolved by Docker DNS inside Compose networks. The host browser is not on that network. Calling `/api/jobs` hits Nginx on the same origin, and Nginx proxies to `api:8000`.
 
-**Câu 2.** Service nào cần publish cổng host, và những service nào không cần?
+**Question 2.** Which service needs to publish a host port, and which ones do not?
 
-**Đáp án:** Trong lab chỉ `frontend` publish `127.0.0.1:8080:80`. API, PostgreSQL, Redis, RabbitMQ, worker trao đổi trên Docker network bằng service name/cổng nội bộ, không cần publish.
+**Answer:** In the lab, only `frontend` publishes `127.0.0.1:8080:80`. API, PostgreSQL, Redis, RabbitMQ, and worker communicate over Docker networks using service names and internal ports without publishing host ports.
 
-**Câu 3.** Vì sao `api` tham gia cả `edge` và `private` nhưng worker chỉ tham gia `private`?
+**Question 3.** Why does `api` join both `edge` and `private` while `worker` only joins `private`?
 
-**Đáp án:** API nhận traffic từ frontend và kết nối các service dữ liệu. Worker chỉ cần RabbitMQ và PostgreSQL, không cần nhận request trực tiếp từ browser.
+**Answer:** The API receives traffic from the frontend and connects to data services. The worker only needs RabbitMQ and PostgreSQL and does not need direct HTTP requests from browsers.
 
-**Câu 4.** Redis cache mất sau `down/up` có đồng nghĩa mất danh sách job không?
+**Question 4.** If the Redis cache is lost after `down/up`, does that mean the job list is lost?
 
-**Đáp án:** Không. Nguồn job nằm trong PostgreSQL `pg-data`. Redis chỉ giữ bản sao thống kê có TTL; API có thể dựng cache lại từ DB.
+**Answer:** No. The source of truth for jobs is in PostgreSQL `pg-data`. Redis only holds a TTL-bounded copy of stats; the API can rebuild the cache from the DB.
 
-**Câu 5.** Tại sao PostgreSQL và RabbitMQ có named volume, còn Redis lab không có?
+**Question 5.** Why do PostgreSQL and RabbitMQ have named volumes while the lab's Redis does not?
 
-**Đáp án:** DB giữ nguồn dữ liệu nghiệp vụ; broker có trạng thái/message cần quản lý, còn cache có thể tái tạo. Mức bền vững thực tế còn phụ thuộc backup/HA và cấu hình từng hệ thống.
+**Answer:** The DB holds the business data source; the broker has state/messages to manage, whereas the cache can be rebuilt. Actual durability still depends on backups/HA and each system's configuration.
 
-**Câu 6.** HTTP 202 từ `POST /jobs` có chứng minh worker đã xử lý xong không?
+**Question 6.** Does HTTP 202 from `POST /jobs` prove the worker finished processing?
 
-**Đáp án:** Không. Nó chứng minh yêu cầu được nhận theo hợp đồng endpoint. Cần đọc trạng thái trong DB/API để biết job đã `done`.
+**Answer:** No. It proves the request was accepted per the endpoint contract. You must read the status in DB/API to know the job is `done`.
 
-**Câu 7.** Nếu worker cập nhật DB rồi crash trước ACK, điều gì có thể xảy ra?
+**Question 7.** If the worker updates the DB and crashes before ACKing, what can happen?
 
-**Đáp án:** RabbitMQ có thể redeliver message chưa ACK. Worker phải hỗ trợ xử lý lặp theo job ID, đồng thời kiểm soát các side effect.
+**Answer:** RabbitMQ can redeliver the unacked message. The worker must support repeated processing by job ID while controlling side effects.
 
-**Câu 8.** Tại sao API có thể để lại job `queued` nếu publish message thất bại?
+**Question 8.** Why can the API leave a job in `queued` if message publishing fails?
 
-**Đáp án:** INSERT DB và publish RabbitMQ là hai thao tác tách biệt, không có transaction phân tán chung. Production có thể dùng transactional outbox/reconciliation.
+**Answer:** DB INSERT and RabbitMQ publish are two separate operations with no shared distributed transaction. Production can use a transactional outbox/reconciliation.
 
-**Câu 9.** `depends_on: service_healthy` có bảo đảm kết nối DB không bao giờ mất về sau không?
+**Question 9.** Does `depends_on: service_healthy` guarantee DB connections will never drop afterward?
 
-**Đáp án:** Không. Nó điều phối khởi động; API/worker vẫn cần timeout, retry, reconnect và xử lý lỗi runtime.
+**Answer:** No. It coordinates startup; API/worker still need timeouts, retries, reconnection, and runtime error handling.
 
-**Câu 10.** Vì sao dùng `docker compose down -v` để sửa lỗi API là nguy hiểm?
+**Question 10.** Why is running `docker compose down -v` to fix an API bug dangerous?
 
-**Đáp án:** Nó có thể xóa named volume `pg-data` và `mq-data`, làm mất dữ liệu. Sửa code/image/config không đòi hỏi xóa volume.
+**Answer:** It can delete the `pg-data` and `mq-data` named volumes, causing data loss. Fixing code/images/config does not require deleting volumes.
 
-**Câu 11.** Sau khi sửa `backend/api.py`, vì sao `docker compose restart api` có thể chưa đủ?
+**Question 11.** After editing `backend/api.py`, why might `docker compose restart api` not be enough?
 
-**Đáp án:** Dockerfile dùng `COPY`, code đã nằm trong image cũ. Cần build lại image và recreate container, ví dụ `docker compose up -d --build --force-recreate api`.
+**Answer:** The Dockerfile uses `COPY`, so the old code is baked into the existing image. You must rebuild the image and recreate the container, e.g. `docker compose up -d --build --force-recreate api`.
 
-**Câu 12.** Vì sao `GET /api/stats` có thể còn hiển thị queued trong vài giây khi job đã done?
+**Question 12.** Why can `GET /api/stats` still show `queued` for a few seconds after a job is already `done`?
 
-**Đáp án:** Kết quả thống kê đang được Redis cache với TTL 5 giây; đây là eventual consistency của cache trong demo.
+**Answer:** The stats result is cached in Redis with a 5-second TTL; this demonstrates eventual consistency from caching in the demo.
 
-**Câu 13.** Redis không có password nhưng chỉ gắn internal network có đủ an toàn cho production không?
+**Question 13.** Is an unauthenticated Redis attached only to an internal network secure enough for production?
 
-**Đáp án:** Không. Network isolation giảm bề mặt truy cập nhưng không thay Redis ACL/auth/TLS, quyền container/daemon, firewall và phân quyền vận hành.
+**Answer:** No. Network isolation reduces exposure but does not replace Redis ACL/auth/TLS, container/daemon privileges, firewalls, and operational access controls.
 
-**Câu 14.** Nếu đổi `secrets/db_password.txt` sau khi DB đã có named volume, mật khẩu role PostgreSQL có tự đổi không?
+**Question 14.** If you change `secrets/db_password.txt` after the DB already has a named volume, does the PostgreSQL role password change automatically?
 
-**Đáp án:** Không. Script khởi tạo/mật khẩu đầu vào thường chỉ có hiệu lực khi tạo cluster mới. Rotation phải thay mật khẩu tại database rồi cập nhật consumer theo quy trình.
+**Answer:** No. Initialization scripts/input passwords usually only take effect when creating a new cluster. Rotation must update the password in the database and then update consumers via a controlled procedure.
 
-**Câu 15.** API/worker cần message broker, nhưng trong Compose chỉ có queue mà không có worker thì job sẽ ra sao?
+**Question 15.** If API/worker require a message broker, what happens to jobs when Compose runs only the queue without a worker?
 
-**Đáp án:** API có thể publish message vào broker; công việc chờ được tiêu thụ. Broker tự nó không chạy logic nghiệp vụ của worker.
+**Answer:** The API can publish messages to the broker; jobs wait to be consumed. The broker itself does not execute worker business logic.
 
-### 16.1. Bài tập mở rộng có hướng giải
+### 16.1. Guided Extension Exercises
 
-1. **Mất worker:** dừng `worker`, tạo hai job, quan sát `messages_ready`, rồi start worker. Ghi nhận trạng thái job trước/sau; giải thích vì sao broker giữ message chờ.
-2. **Cache miss:** gọi `/api/stats`, chờ qua TTL, xem lại Redis và gọi tiếp. Giải thích tại sao dữ liệu DB không mất.
-3. **Recreate API:** build/recreate API, kiểm tra Nginx có còn proxy đúng không. Nếu 502, kiểm tra DNS upstream và thực hiện reload/recreate frontend.
-4. **Dữ liệu bền vững:** tạo job, `down`, `up`, xác minh job còn trong PostgreSQL. Tuyệt đối không dùng `down -v` khi muốn chứng minh giữ dữ liệu.
-5. **Thiết kế production:** vẽ thêm outbox publisher, DLQ và monitoring; chỉ rõ vị trí transactional boundary và nơi phát hiện job stuck.
+1. **Worker outage:** stop `worker`, submit two jobs, inspect `messages_ready`, then start `worker`. Record job statuses before/after; explain why the broker holds messages.
+2. **Cache miss:** call `/api/stats`, wait past the TTL, inspect Redis again, and call `/api/stats` once more. Explain why DB data is not lost.
+3. **API recreate:** build/recreate `api`, check whether Nginx still proxies properly. If 502 occurs, inspect upstream DNS and reload/recreate `frontend`.
+4. **Data persistence:** create a job, run `down`, `up`, and verify the job remains in PostgreSQL. Never use `down -v` when proving data retention.
+5. **Production design:** sketch an outbox publisher, DLQ, and monitoring; pinpoint the transactional boundary and where stuck jobs are detected.
 
-## 17. Checklist thiết kế trước khi đưa lên CI hoặc môi trường khác
+## 17. Design Checklist Before Moving to CI or Other Environments
 
-- [ ] Đã xác định frontend, API, database, cache, queue và worker làm đúng một nhóm trách nhiệm rõ ràng.
-- [ ] Browser chỉ truy cập endpoint được publish; không hard-code Docker service DNS trong browser JavaScript.
-- [ ] Chỉ những service thật sự cần mới được publish host port; cổng dữ liệu không mở không cần thiết.
-- [ ] Các service giao tiếp bằng tên Compose service và đúng container port.
-- [ ] DB dùng named volume, backup và chiến lược schema migration phù hợp.
-- [ ] Cache có TTL/eviction/invalidation rõ, không được coi là nguồn sự thật.
-- [ ] Queue có chính sách durable, ACK, retry, DLQ, idempotency và theo dõi lag cho môi trường thật.
-- [ ] API có timeout khi gọi DB/cache/queue và xử lý lỗi sau startup, không phụ thuộc hoàn toàn vào `depends_on`.
-- [ ] Healthcheck đo tín hiệu có ích; không nhầm unhealthy với tự restart.
-- [ ] Secret file không được commit; không in credential vào config/env/log/health output.
-- [ ] Đã kiểm thử từ host qua frontend, từ container qua service DNS và qua luồng tạo job → worker → DB.
-- [ ] Đã xác định điều gì còn lại sau `stop`, `down` và điều gì có thể bị xóa bởi `down -v`.
-- [ ] CI có project name riêng, không xung đột host port, cleanup đúng phạm vi.
-- [ ] Image tags/dependencies được kiểm soát, không dùng mật khẩu lab trong production.
+- [ ] Clearly separated responsibilities for frontend, API, database, cache, queue, and worker.
+- [ ] Browsers only access published endpoints; no Docker service DNS hard-coded in browser JavaScript.
+- [ ] Only truly necessary services publish host ports; data ports are not exposed unnecessarily.
+- [ ] Services communicate via Compose service names and proper container ports.
+- [ ] DB uses named volumes, backups, and a proper schema migration strategy.
+- [ ] Cache has clear TTL/eviction/invalidation policies and is never treated as the source of truth.
+- [ ] Queue has durability, ACK, retry, DLQ, idempotency, and lag monitoring policies for real environments.
+- [ ] API uses timeouts when calling DB/cache/queue and handles runtime errors instead of relying solely on `depends_on`.
+- [ ] Healthchecks measure meaningful signals; `unhealthy` is not mistaken for automatic restart.
+- [ ] Secret files are not committed; credentials are never logged in config/env/logs/health output.
+- [ ] Tested from the host through frontend, from containers via service DNS, and through the create-job → worker → DB flow.
+- [ ] Verified what survives `stop` and `down`, and what can be destroyed by `down -v`.
+- [ ] CI uses isolated project names, avoids host port collisions, and cleans up within scope.
+- [ ] Image tags/dependencies are controlled; lab passwords are never used in production.
 
-## 18. Tổng kết
+## 18. Summary
 
-- **Frontend** phục vụ giao diện và làm cổng HTTP; **API** nhận request và điều phối nghiệp vụ; **PostgreSQL** là nguồn dữ liệu; **Redis** là cache có thể làm lại; **RabbitMQ** vận chuyển message; **worker** xử lý công việc bất đồng bộ.
-- **Một Compose service là một ranh giới vận hành**, không nhất thiết là một tầng độc lập về máy chủ. Nhiều service có thể chạy trên cùng Docker Engine nhưng tách process, network và data lifecycle.
-- **Browser và container có môi trường DNS khác nhau**. Browser gọi frontend; Nginx proxy tới `api:8000` bên trong Docker network.
-- **Không publish DB/cache/queue** nếu chúng chỉ cần phục vụ container nội bộ. Có thể dùng nhiều network để giới hạn đường giao tiếp, song vẫn cần xác thực và quyền.
-- **Healthcheck và depends_on** giúp điều phối startup; ứng dụng vẫn cần retry/reconnect và kiểm thử end-to-end.
-- **Database, cache và queue có ngữ nghĩa dữ liệu khác nhau.** Named volume cho DB/broker không thay backup; cache TTL không phải commit nghiệp vụ; queue durable không có nghĩa exactly-once.
-- **ACK sau xử lý và idempotency** giúp đối phó message redelivery. Để tránh row queued bị bỏ lại khi publish lỗi, xem xét outbox/reconciliation.
-- **Tạo lại container không đồng nghĩa xóa dữ liệu.** `docker compose down` thông thường giữ named volumes; `down -v` có thể xóa chúng.
-- **Lab chạy được chỉ là bước đầu.** Khi triển khai thật cần secret manager, auth/TLS, migration/backup, HA, observability và kiểm soát version.
+- **Frontend** serves the UI and acts as the HTTP gateway; **API** handles requests and coordinates business logic; **PostgreSQL** is the source of truth; **Redis** is a rebuildable cache; **RabbitMQ** transports messages; **worker** processes asynchronous tasks.
+- **A Compose service is an operational boundary**, not necessarily a separate physical server tier. Multiple services can run on the same Docker Engine while keeping processes, networks, and data lifecycles isolated.
+- **Browsers and containers have different DNS spaces.** Browsers call the frontend; Nginx proxies to `api:8000` inside the Docker network.
+- **Do not publish DB/cache/queue** if they only serve internal containers. Multiple networks can limit communication paths, but authentication and authorization are still needed.
+- **Healthchecks and `depends_on`** coordinate startup; applications still need retries/reconnection and end-to-end testing.
+- **Databases, caches, and queues have different data semantics.** Named volumes for DB/broker do not replace backups; cache TTLs are not business commits; durable queues do not imply exactly-once delivery.
+- **Post-processing ACKs and idempotency** handle message redelivery. To prevent orphaned `queued` rows on publish failure, consider outbox/reconciliation patterns.
+- **Recreating containers does not mean deleting data.** Regular `docker compose down` preserves named volumes; `down -v` can delete them.
+- **A working lab is only the first step.** Real deployments require a secrets manager, auth/TLS, migrations/backups, HA, observability, and version control.
 
-### Tài liệu Docker và công nghệ chính thức để đọc thêm
+### Official Docker and Technology Documentation for Further Reading
 
 - [Docker Docs — Compose application model](https://docs.docker.com/compose/intro/compose-application-model/)
 - [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/)
@@ -1381,4 +1381,4 @@ Healthcheck `unhealthy` cũng **không mặc nhiên kích hoạt restart policy*
 - [RabbitMQ — Reliability](https://www.rabbitmq.com/docs/reliability)
 - [NGINX — Reverse Proxy](https://docs.nginx.com/nginx/admin-guide/web-server/reverse-proxy/)
 
-Khi nhìn một stack nhiều tầng qua **luồng dữ liệu, điểm vào, phụ thuộc và vòng đời trạng thái**, bạn sẽ biết **service nào cần kết nối với service nào, dữ liệu nào phải được giữ, và lỗi nên được điều tra ở tầng nào**. Docker Compose giúp mô hình hóa và thực hành những ranh giới đó trong một cấu hình có thể tái tạo, nhưng tính an toàn và độ tin cậy cuối cùng còn phụ thuộc thiết kế ứng dụng và quy trình vận hành.
+When you view a multi-tier stack through **data flows, entry points, dependencies, and state lifecycles**, you know **which service should connect to which, what data must be preserved, and at which tier an error should be investigated**. Docker Compose helps model and practice those boundaries in a reproducible configuration, though ultimate security and reliability still depend on application design and operational practices.

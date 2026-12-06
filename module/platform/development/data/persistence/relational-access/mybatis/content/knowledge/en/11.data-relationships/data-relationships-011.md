@@ -1,59 +1,59 @@
-# Phân trang trên hàng JOIN và phân trang theo thực thể cha
+# Paginating on JOIN Rows vs. Paginating by Parent Entity
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và ánh xạ kết quả về đối tượng Java. Khi một truy vấn nối thực thể cha với nhiều bản ghi con, một cha có thể xuất hiện trên nhiều hàng SQL. Vì vậy, giới hạn 20 hàng của ResultSet không có nghĩa là lấy được 20 đối tượng cha, và một collection con có thể bị cắt dở dù `resultMap` được khai báo đúng.
+In MYBATIS, the application takes active control of writing SQL and mapping results to Java objects. When a query joins a parent entity with multiple child records, a single parent can appear across multiple SQL rows. Therefore, limiting a ResultSet to 20 rows does not mean getting 20 parent objects, and a child collection can be truncated even when `resultMap` is declared properly.
 
-Bài học thuộc chương **Quan hệ dữ liệu**, tập trung vào việc chọn đúng đơn vị phân trang, thiết kế SQL và giữ hợp đồng kết quả nhất quán. Nội dung kết nối Mapper, SqlSession, resultMap, giao dịch, kiểm thử và tối ưu truy vấn; khi tích hợp Spring Boot hoặc một cơ chế phân trang bổ sung, vẫn cần xác định giới hạn đang được áp dụng ở tầng nào của SQL.
+This lesson belongs to the **Data Relationships** chapter and focuses on picking the right pagination unit, designing SQL, and keeping the result contract consistent. The material connects Mappers, `SqlSession`, `resultMap`, transactions, testing, and query optimization; when integrating Spring Boot or an additional pagination mechanism, you still must verify which SQL layer the limit is applied to.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trang hàng JOIN với trang thực thể cha.
-- Giải thích nguyên nhân thiếu cha, lặp cha giữa các trang và collection con không đầy đủ.
-- Chọn tập cha trước, rồi lấy dữ liệu quan hệ cho đúng tập đó.
-- Viết truy vấn dùng CTE hoặc hai bước lấy id và lấy đồ thị.
-- Đếm tổng số cha theo đúng điều kiện lọc.
-- Giữ thứ tự ổn định, đánh giá nhất quán giữa nhiều truy vấn và dùng phân trang theo khóa khi phù hợp.
+- Distinguish a page of JOIN rows from a page of parent entities.
+- Explain causes of missing parents, parents repeating across pages, and incomplete child collections.
+- Select the parent set first, then fetch relationship data for that exact set.
+- Write queries using a CTE or a two-step ID-fetch then graph-fetch approach.
+- Count total parents matching the exact filter conditions.
+- Preserve stable ordering, evaluate consistency across multiple queries, and use keyset pagination when appropriate.
 
-## 2. Trước tiên phải xác định “một phần tử của trang”
+## 2. First Define "One Item on a Page"
 
-Có nhiều hợp đồng phân trang hợp lệ:
+Multiple pagination contracts can be valid:
 
-| Màn hình | Một phần tử của trang | Đơn vị cần giới hạn |
+| Screen | One item on a page | Unit to limit |
 | --- | --- | --- |
-| Danh sách đơn hàng | Một đơn hàng | Thực thể cha |
-| Danh sách dòng hàng | Một dòng hàng | Dòng chi tiết |
-| Bảng kết quả phẳng đơn–dòng | Một cặp đơn hàng và dòng | Hàng của phép chiếu |
-| Danh sách đơn kèm toàn bộ chi tiết | Một đơn hàng có đồ thị con đầy đủ | Cha trước, quan hệ sau |
+| Order list | One order | Parent entity |
+| Line-item list | One order line | Detail row |
+| Flat order–line result table | One order and line pair | Projection row |
+| Order list with full details | One order with full child graph | Parent first, relationships second |
 
-Sai sót xảy ra khi SQL giới hạn một đơn vị nhưng API công bố một đơn vị khác.
+Bugs happen when SQL limits one unit while the API advertises another.
 
-Ví dụ trong bài dùng hợp đồng:
-
-```text
-Một trang gồm tối đa pageSize đơn hàng.
-Mỗi đơn hàng chứa đầy đủ các dòng chi tiết của nó.
-Đơn hàng chưa có dòng vẫn được xuất hiện.
-Thứ tự cha: created_at giảm dần, sau đó id giảm dần.
-Thứ tự dòng trong một cha: id tăng dần.
-```
-
-Nếu nghiệp vụ chỉ cần một phần con, chẳng hạn ba dòng mới nhất mỗi đơn, đó là hợp đồng khác cần được công bố rõ. Không để việc cắt hàng JOIN vô tình trở thành quy tắc giới hạn con.
-
-## 3. Vì sao LIMIT trên JOIN làm sai trang cha?
-
-Giả sử dữ liệu đã được sắp xếp theo thứ tự mong muốn của đơn hàng:
+This lesson's example uses the contract:
 
 ```text
-Đơn 103: dòng 501, 502, 503
-Đơn 102: dòng 601, 602
-Đơn 101: chưa có dòng
-Đơn 100: dòng 701
+One page contains at most pageSize orders.
+Each order contains all of its line items.
+Orders with no line items still appear.
+Parent order: created_at descending, then id descending.
+Line order within a parent: id ascending.
 ```
 
-`LEFT JOIN` trả các hàng:
+If business logic actually needs only a subset of children, such as the three most recent lines per order, that is a different contract that must be stated explicitly. Do not let slicing JOIN rows accidentally become the child-limiting rule.
 
-| Vị trí | order_id | line_id |
+## 3. Why LIMIT on a JOIN Breaks Parent Pages
+
+Suppose data is already sorted in the desired order of orders:
+
+```text
+Order 103: lines 501, 502, 503
+Order 102: lines 601, 602
+Order 101: no lines yet
+Order 100: line 701
+```
+
+`LEFT JOIN` returns rows:
+
+| Position | order_id | line_id |
 | --- | --- | --- |
 | 1 | 103 | 501 |
 | 2 | 103 | 502 |
@@ -63,41 +63,41 @@ Giả sử dữ liệu đã được sắp xếp theo thứ tự mong muốn c�
 | 6 | 101 | NULL |
 | 7 | 100 | 701 |
 
-Nếu áp dụng:
+If you apply:
 
 ```sql
 LIMIT 2 OFFSET 0
 ```
 
-ở cuối truy vấn JOIN, cơ sở dữ liệu chỉ trả hai hàng đầu. ResultMap có thể ghép thành:
+at the end of the JOIN query, the database returns only the first two rows. ResultMap can assemble:
 
 ```text
-Một đơn hàng 103
+One order 103
     lines: [501, 502]
 ```
 
-Có hai vấn đề cùng lúc:
+There are two bugs at once:
 
-1. Trang cần hai đơn hàng nhưng chỉ có một cha.
-2. Đơn 103 cần ba dòng nhưng thiếu dòng 503.
+1. The page requested two orders yet returned only one parent.
+2. Order 103 needs three lines yet is missing line 503.
 
-Trang tiếp theo với `LIMIT 2 OFFSET 2` chứa hàng của đơn 103 và 102. Một cha có thể xuất hiện ở nhiều trang, mỗi trang chỉ có một phần collection.
+The next page with `LIMIT 2 OFFSET 2` contains rows for order 103 and 102. A single parent can appear across multiple pages, each holding only a partial collection.
 
-### 3.1. resultMap không thể bổ sung những hàng SQL chưa trả
+### 3.1. resultMap Cannot Recover Rows SQL Never Returned
 
-Khai báo đúng `<id>` giúp nhận diện các lần xuất hiện của cùng đối tượng trong những hàng đã nhận. Nó không tự thực hiện truy vấn bổ sung để lấy dòng 503 đã bị `LIMIT` bỏ qua.
+Declaring `<id>` properly helps recognize occurrences of the same object among received rows. It does not run an extra query to fetch line 503 that `LIMIT` already dropped.
 
-Các tùy chọn ghép kết quả và `resultOrdered` cũng không đổi đơn vị giới hạn của SQL.
+Result-merging options and `resultOrdered` also do not change SQL's limiting unit.
 
-### 3.2. DISTINCT không tự giải quyết
+### 3.2. DISTINCT Does Not Solve This Automatically
 
-Nếu chọn cả cột cha và con, các hàng `(103, 501)` và `(103, 502)` khác nhau. `DISTINCT` trên toàn bộ phép chiếu vẫn giữ cả hai.
+If selecting both parent and child columns, rows `(103, 501)` and `(103, 502)` differ. `DISTINCT` across the whole projection keeps both.
 
-Nếu chỉ chọn các cột cha với `DISTINCT`, có thể lấy được trang cha, nhưng chưa có dữ liệu cho collection. Khi đó cần một bước lấy quan hệ hoặc một cấu trúc SQL thích hợp; đó chính là việc tách đơn vị cha khỏi các hàng con.
+If selecting only parent columns with `DISTINCT`, you can obtain the parent page, but you do not yet have child collection data. You then need a relationship-fetching step or an appropriate SQL structure; that is precisely separating the parent unit from child rows.
 
-## 4. Schema và dữ liệu thực hành
+## 4. Schema and Practice Data
 
-Các ví dụ phân trang dùng cú pháp PostgreSQL với `LIMIT`, `OFFSET` và CTE. Khi chuyển sang hệ quản trị khác, điều chỉnh cú pháp phân trang theo dialect tương ứng.
+Pagination examples use PostgreSQL syntax with `LIMIT`, `OFFSET`, and CTEs. When moving to another DBMS, adjust pagination syntax to the matching dialect.
 
 ```sql
 CREATE TABLE purchase_order (
@@ -148,17 +148,17 @@ INSERT INTO order_line (id, order_id, sku, quantity)
 VALUES (701, 100, 'MS-001', 1);
 ```
 
-Với trang cha có kích thước 2, không lọc:
+With parent page size 2, unfiltered:
 
 ```text
-Trang thứ nhất: đơn 103 có 3 dòng, đơn 102 có 2 dòng.
-Trang thứ hai: đơn 101 có 0 dòng, đơn 100 có 1 dòng.
-Tổng số cha: 4.
+First page: order 103 has 3 lines, order 102 has 2 lines.
+Second page: order 101 has 0 lines, order 100 has 1 line.
+Total parents: 4.
 ```
 
-## 5. Đồ thị Java cần nhận
+## 5. Target Java Graph
 
-Dòng chi tiết:
+Order line:
 
 ```java
 package com.example.order;
@@ -179,7 +179,7 @@ public class OrderLineView {
 }
 ```
 
-Đơn hàng:
+Order:
 
 ```java
 package com.example.order;
@@ -216,21 +216,21 @@ public class OrderView {
 }
 ```
 
-Kiểu thời gian cần được ánh xạ phù hợp với MyBatis/JDBC và kiểu cột của môi trường. Schema ví dụ dùng thời gian không kèm múi giờ; một hệ thống lưu thời điểm toàn cầu cần quyết định kiểu và quy ước thời gian riêng.
+Date/time types must be mapped appropriately for MyBatis/JDBC and the environment's column types. The example schema uses timestamps without time zone; a system storing global instants must decide its own types and time conventions.
 
-## 6. Cách một: chọn trang cha trong CTE, rồi JOIN con
+## 6. Approach One: Select the Parent Page in a CTE, Then JOIN Children
 
-Ý tưởng:
+Idea:
 
 ```text
-Tập cha phù hợp
-    → sắp xếp cha
-    → giới hạn số cha
-    → JOIN đầy đủ con của những cha đã chọn
-    → resultMap dựng đồ thị
+Matching parent set
+    → sort parents
+    → limit parent count
+    → JOIN complete children for the selected parents
+    → resultMap builds the graph
 ```
 
-### 6.1. Mapper interface
+### 6.1. Mapper Interface
 
 ```java
 package com.example.order;
@@ -253,9 +253,9 @@ public interface OrderMapper {
 }
 ```
 
-`status = null` nghĩa là không lọc trạng thái; `sku = null` nghĩa là không lọc theo sản phẩm trong hợp đồng ví dụ. Với SKU có giá trị, cần chọn đơn hàng có ít nhất một dòng mang SKU đó nhưng vẫn trả **toàn bộ dòng** của mỗi đơn phù hợp.
+`status = null` means no status filter; `sku = null` means no product filter in the example contract. When `sku` has a value, select orders having at least one line with that SKU while still returning **all lines** of every matching order.
 
-### 6.2. Mapper XML đầy đủ
+### 6.2. Complete Mapper XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -338,58 +338,58 @@ public interface OrderMapper {
 </mapper>
 ```
 
-### 6.3. Giới hạn được đặt trước khi số hàng tăng
+### 6.3. Limit Applied Before Row Count Expands
 
-CTE chỉ đọc cha nên mỗi hàng của `parent_page` tương ứng một đơn hàng. `LIMIT 2` giới hạn hai cha, sau đó join ngoài cùng có thể trả năm hàng cho hai đơn đó.
+The CTE reads only parents, so each row of `parent_page` corresponds to one order. `LIMIT 2` limits to two parents, and the outer join can then return five rows for those two orders.
 
-Đó là kết quả đúng: page size giới hạn số đơn, không giới hạn tổng số dòng chi tiết cần đọc.
+That is the right result: page size limits order count, not the total number of detail lines read.
 
-Không thêm một `LIMIT #{limit}` nữa ở cuối phép join ngoài cùng, vì sẽ cắt lại đồ thị đã được chọn đúng cha.
+Do not add another `LIMIT #{limit}` at the end of the outer join, because that would slice the graph after parents were properly selected.
 
-### 6.4. ORDER BY ngoài cùng vẫn cần thiết
+### 6.4. Outer ORDER BY Remains Necessary
 
-Thứ tự trong CTE quyết định cha nào thuộc trang. Nó không tự trở thành cam kết thứ tự của toàn bộ kết quả ngoài.
+Ordering inside the CTE decides which parents belong to the page. It does not automatically act as an ordering guarantee for the entire outer result.
 
-`ORDER BY` ở truy vấn ngoài giữ đúng thứ tự cha và đặt các dòng con liên tiếp theo id. Nếu chọn `resultOrdered="true"`, cần bảo đảm cam kết nhóm cha luôn được SQL đáp ứng; thuộc tính đó không tự sắp xếp dữ liệu.
+`ORDER BY` on the outer query preserves parent order and keeps child lines contiguous by ID. If `resultOrdered="true"` is chosen, ensure the parent-grouping guarantee is always met by SQL; that attribute does not sort data itself.
 
-### 6.5. EXISTS tách lọc cha khỏi lấy con
+### 6.5. EXISTS Separates Parent Filtering from Child Fetching
 
-Điều kiện SKU được dùng trong CTE để chọn cha. Join ngoài cùng không lọc `ol.sku`, nên đơn 103 phù hợp `KB-001` vẫn có cả `KB-001`, `MS-001`, `CB-001` trong collection.
+The SKU condition is used inside the CTE to pick parents. The outer join does not filter `ol.sku`, so order 103 matching `KB-001` still includes `KB-001`, `MS-001`, and `CB-001` in its collection.
 
-Nếu chuyển điều kiện SKU xuống `WHERE ol.sku = #{sku}` ngoài cùng, hợp đồng đổi thành chỉ trả các dòng khớp SKU. Một truy vấn có thể phân trang cha đúng nhưng vẫn làm collection không đầy đủ theo nhu cầu ban đầu.
+Moving the SKU condition down to an outer `WHERE ol.sku = #{sku}` changes the contract to returning only lines matching the SKU. A query can paginate parents properly yet still leave collections incomplete relative to the original requirement.
 
-## 7. Đếm tổng số thực thể cha
+## 7. Counting Total Parent Entities
 
-Với hợp đồng của bài, `totalElements` cần là số đơn hàng phù hợp điều kiện, không phải số hàng join hoặc số dòng hàng.
+Under this lesson's contract, `totalElements` should be the count of matching orders, not joined row count or order-line count.
 
-Các phép đếm khác nhau:
+Different count expressions:
 
-| Biểu thức/truy vấn | Đang đếm gì? |
+| Expression/query | What is being counted? |
 | --- | --- |
-| `COUNT(*)` trên bảng cha đã lọc bằng EXISTS | Số cha phù hợp |
-| `COUNT(*)` trên LEFT JOIN cha–con | Số hàng kết quả, kể cả hàng cha không có con |
-| `COUNT(ol.id)` trên join | Số lần cột id con không null xuất hiện |
-| `COUNT(DISTINCT o.id)` trên join phù hợp | Số id cha khác nhau trong tập join |
+| `COUNT(*)` on parent table filtered with EXISTS | Matching parents |
+| `COUNT(*)` on parent–child LEFT JOIN | Result rows, including parent rows with no children |
+| `COUNT(ol.id)` on join | Occurrences of non-null child ID |
+| `COUNT(DISTINCT o.id)` on appropriate join | Distinct parent IDs in the joined set |
 
-`COUNT(DISTINCT o.id)` có thể dùng khi schema và câu truy vấn phù hợp, nhưng không tự giải quyết mọi vấn đề: khóa cha ghép cần cách đếm đầy đủ bộ khóa, điều kiện join vẫn phải có đúng ý nghĩa và chi phí cần được đánh giá.
+`COUNT(DISTINCT o.id)` can be used when schema and query match, but it does not solve everything automatically: composite parent keys need full-tuple counting, join predicates still need the right semantics, and cost must be evaluated.
 
-Truy vấn đếm từ tập cha với `EXISTS` thường biểu đạt rõ hợp đồng “cha có ít nhất một con phù hợp”. Không nhân số hàng rồi dùng phép đếm để che một thiết kế lọc chưa rõ.
+A count query on the parent set with `EXISTS` usually expresses "parents having at least one matching child" clearly. Do not multiply rows and then use a count expression to hide an unclear filter design.
 
-Điều kiện quyền truy cập, tenant, trạng thái và xóa mềm nếu có phải được áp dụng nhất quán cho cả tập cha và câu đếm. Fragment dùng chung trong ví dụ chỉ chia sẻ điều kiện khi mọi nơi dùng alias bảng `o` tương thích.
+Access control, tenant, status, and soft-delete predicates, if any, must be applied consistently to both the parent set and the count query. The shared fragment in this example only shares predicates when every call site uses a compatible table alias `o`.
 
-## 8. Cách hai: lấy id cha rồi lấy đồ thị theo tập id
+## 8. Approach Two: Fetch Parent IDs, Then Fetch the Graph by ID Set
 
-Một lựa chọn khác là hai truy vấn:
+Another option is two queries:
 
 ```text
-Truy vấn 1: lấy danh sách id cha theo trang, có thứ tự
-Truy vấn 2: lấy đầy đủ đồ thị cho tập id đó
-Bước ghép: trả cha theo đúng thứ tự của truy vấn 1
+Query 1: fetch ordered parent IDs for the page
+Query 2: fetch complete graph for that ID set
+Merge step: return parents in Query 1's exact order
 ```
 
-Cách này hữu ích khi muốn quản lý riêng bước chọn trang hoặc lấy nhiều nhánh dữ liệu theo tập cha. Nó không phải N+1 nếu một truy vấn lấy đồ thị xử lý cả tập id thay vì một lần cho mỗi cha.
+This is useful when you want to manage page selection separately or fetch multiple data branches for a parent set. It is not N+1 as long as a graph-fetching query handles the whole ID set rather than running once per parent.
 
-### 8.1. Phương thức Mapper bổ sung
+### 8.1. Additional Mapper Methods
 
 ```java
 List<Long> findPageIds(
@@ -402,9 +402,9 @@ List<Long> findPageIds(
 List<OrderView> findWithLinesByIds(@Param("ids") List<Long> ids);
 ```
 
-Đây là các phương thức bổ sung vào interface đã khai báo, cần các import tương ứng của ví dụ trước.
+These are additional methods added to the already-declared interface, requiring the corresponding imports from the earlier example.
 
-### 8.2. Statement bổ sung
+### 8.2. Additional Statements
 
 ```xml
 <select id="findPageIds" resultType="java.lang.Long">
@@ -440,13 +440,13 @@ List<OrderView> findWithLinesByIds(@Param("ids") List<Long> ids);
 </select>
 ```
 
-Các statement này dùng lại resultMap và fragment trong cùng Mapper. Không gọi statement có `IN` khi danh sách id rỗng; xử lý trang rỗng ở phía gọi.
+These statements reuse the `resultMap` and fragment in the same Mapper. Never invoke the `IN` statement with an empty ID list; handle empty pages on the caller side.
 
-Nếu mô hình có tenant hoặc quy tắc truy cập, truy vấn lấy đồ thị phải được thiết kế trong cùng phạm vi phù hợp. Một danh sách id không thay thế việc duy trì ranh giới dữ liệu của ứng dụng.
+If the model includes tenants or access rules, the graph-fetching query must enforce the same appropriate scope. An ID list does not replace maintaining application data boundaries.
 
-### 8.3. Khôi phục thứ tự trang theo danh sách id
+### 8.3. Restoring Page Order by the ID List
 
-`IN (103, 102)` biểu diễn điều kiện thành viên, không yêu cầu cơ sở dữ liệu trả đúng thứ tự `103, 102`. Trong ví dụ, truy vấn đồ thị sắp theo id tăng để gom nhóm, nên phía gọi cần trả lại thứ tự của danh sách trang.
+`IN (103, 102)` expresses set membership; it does not require the database to return rows in the exact order `103, 102`. In this example, the graph query sorts by ascending ID for grouping, so the caller must restore the page list's order.
 
 ```java
 List<Long> ids = mapper.findPageIds(status, sku, limit, offset);
@@ -469,7 +469,7 @@ for (Long id : ids) {
     OrderView order = byId.get(id);
     if (order == null) {
         throw new IllegalStateException(
-            "Đơn hàng trong tập trang không còn khi nạp đồ thị: " + id
+            "Order in page set no longer exists when loading graph: " + id
         );
     }
     ordered.add(order);
@@ -478,71 +478,71 @@ for (Long id : ids) {
 return ordered;
 ```
 
-Đoạn mã là phần thân minh họa của một phương thức dịch vụ, giả định `mapper`, bộ lọc và thông số trang đã được chuẩn bị. Việc báo lỗi khi mất cha thể hiện hợp đồng của ví dụ; ứng dụng có thể chọn retry hoặc chính sách khác nếu chấp nhận dữ liệu thay đổi giữa hai truy vấn.
+This snippet is the illustrative body of a service method, assuming `mapper`, filters, and page parameters are prepared. Failing when a parent vanishes reflects this example's contract; an application may choose retry or another policy if concurrent changes between queries are acceptable.
 
-Không âm thầm bỏ mọi id thiếu rồi coi trang ngắn là kết quả bình thường nếu API đang hứa một tập cha nhất quán. Cần xác định nguyên nhân và chính sách khi dữ liệu thay đổi.
+Do not silently drop missing IDs and treat a shortened page as normal if the API promises a consistent parent set. Determine the cause and policy when data changes.
 
-## 9. Nhiều truy vấn và yêu cầu nhất quán
+## 9. Multiple Queries and Consistency Requirements
 
-### 9.1. Cùng giao dịch chưa chắc cùng ảnh chụp dữ liệu
+### 9.1. Same Transaction Does Not Automatically Mean Same Data Snapshot
 
-Giữa câu đếm, lấy id và lấy đồ thị, một giao dịch khác có thể thêm, xóa hoặc sửa dữ liệu. Dùng cùng SqlSession hoặc cùng giao dịch là một phần thiết kế, nhưng mức cô lập của cơ sở dữ liệu mới quyết định các statement nhìn thấy dữ liệu như thế nào.
+Between counting, fetching IDs, and fetching the graph, another transaction can insert, delete, or update data. Using the same `SqlSession` or transaction is part of the design, but database isolation levels determine what statements observe.
 
-Không khẳng định rằng tắt auto-commit hoặc dùng một giao dịch đọc bất kỳ sẽ tự bảo đảm cả ba truy vấn thấy cùng một ảnh chụp.
+Do not claim that disabling auto-commit or using any read transaction automatically guarantees all three queries see the same snapshot.
 
-Trong Spring Boot, `@Transactional(readOnly = true)` thể hiện ý định giao dịch đọc; riêng thuộc tính `readOnly` không đồng nghĩa đã chọn mức cô lập tạo ảnh chụp ổn định cho mọi cơ sở dữ liệu.
+In Spring Boot, `@Transactional(readOnly = true)` expresses read-transaction intent; the `readOnly` attribute alone does not imply choosing an isolation level that creates a repeatable snapshot across all databases.
 
-### 9.2. Chọn hợp đồng nhất quán cần thiết
+### 9.2. Choosing the Needed Consistency Contract
 
-Có thể có các nhu cầu khác nhau:
+Different requirements exist:
 
-- Danh sách vận hành chấp nhận tổng số hơi thay đổi khi có ghi đồng thời.
-- Báo cáo cần tập dữ liệu nhất quán giữa đếm và chi tiết.
-- API lấy tiếp trang ưu tiên tiến về phía trước mà không yêu cầu tổng số tuyệt đối.
+- Operational lists tolerate totals shifting slightly under concurrent writes.
+- Reports need consistent datasets between counts and details.
+- Forward-only pagination APIs prioritize moving forward without requiring exact total counts.
 
-Chọn ranh giới giao dịch và mức cô lập phù hợp, rồi kiểm thử theo môi trường triển khai. Một statement CTE giảm khoảng hở giữa chọn cha và lấy con vì cả hai nằm trong cùng statement; câu đếm riêng vẫn cần được xét trong hợp đồng nhất quán của toàn bộ phản hồi.
+Choose transaction boundaries and isolation levels accordingly, then test in your target environment. A single CTE statement narrows the gap between selecting parents and fetching children since both live in one statement; a separate count query still must be considered in the response's overall consistency contract.
 
-Đừng thêm khóa ghi cho mọi truy vấn danh sách chỉ để có cảm giác nhất quán. Yêu cầu thực tế và cơ chế cơ sở dữ liệu cần dẫn dắt lựa chọn.
+Do not add write locks to every list query just for a sense of consistency. Real requirements and database mechanics should guide the choice.
 
-## 10. Thứ tự ổn định và tham số trang
+## 10. Stable Ordering and Page Parameters
 
-### 10.1. Có tiêu chí phá hòa
+### 10.1. Include a Tie-Breaker
 
-Nếu chỉ sắp theo `created_at`, nhiều đơn cùng thời gian có thể đổi thứ tự tương đối giữa các lần chạy. Thêm khóa duy nhất làm tiêu chí phá hòa:
+If sorting only by `created_at`, multiple orders with the same timestamp can swap relative positions across runs. Add a unique key as a tie-breaker:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Cả bước chọn cha và hợp đồng trả về phải dùng cùng logic thứ tự. Nếu id chỉ duy nhất trong tenant, cần thiết kế đầy đủ khóa và phạm vi lọc tương ứng.
+Both parent selection and the returned contract must use the same ordering logic. If `id` is unique only within a tenant, design full keys and filter scopes accordingly.
 
-### 10.2. Kiểm tra đầu vào
+### 10.2. Input Validation
 
-Một quy ước dùng số trang bắt đầu từ 0:
+A convention using 0-based page numbers:
 
 ```java
 if (pageIndex < 0 || pageSize <= 0 || pageSize > maximumPageSize) {
-    throw new IllegalArgumentException("Thông số trang không hợp lệ");
+    throw new IllegalArgumentException("Invalid pagination parameters");
 }
 
 long offset = Math.multiplyExact((long) pageIndex, pageSize);
 ```
 
-`maximumPageSize` là giới hạn ứng dụng đã xác định. Dùng kiểu và phép nhân thích hợp để tránh tràn số khi tính offset.
+`maximumPageSize` is an application-defined limit. Use appropriate types and multiplication to avoid integer overflow when computing `offset`.
 
-Trong XML, dùng `#{limit}` và `#{offset}` để liên kết giá trị theo khả năng cú pháp của dialect, không chèn nguyên chuỗi bằng `${...}`. Một lựa chọn sắp xếp động cũng cần được ánh xạ sang các biểu thức đã kiểm soát, không nhận nguyên tên cột từ yêu cầu.
+In XML, use `#{limit}` and `#{offset}` to bind values per dialect syntax capabilities, never raw string interpolation with `${...}`. Dynamic sort choices must also map to controlled expressions rather than accepting raw column names from requests.
 
-### 10.3. Offset lớn vẫn có chi phí
+### 10.3. Large Offsets Still Carry Cost
 
-Chọn cha trước giải quyết tính đúng của đơn vị phân trang, nhưng offset lớn vẫn có thể cần bỏ qua nhiều bản ghi. Index theo điều kiện và thứ tự, kế hoạch thực thi và kích thước dữ liệu cần được đánh giá riêng.
+Selecting parents first ensures pagination unit correctness, yet large offsets can still require skipping many records. Filter and sort indexes, execution plans, and dataset size must be evaluated separately.
 
-Không có một index tối ưu cho mọi bộ lọc. Với truy vấn mẫu, có thể nghiên cứu các index phục vụ thứ tự cha và `EXISTS` trên dòng hàng, rồi xác nhận bằng kế hoạch thực thi của cơ sở dữ liệu.
+No single index is optimal for every filter. For the sample query, you can investigate indexes supporting parent ordering and `EXISTS` on order lines, then verify via database execution plans.
 
-## 11. Phân trang theo khóa tiếp nối trên tập cha
+## 11. Keyset Pagination on the Parent Set
 
-Khi cần lấy trang tiếp theo theo thứ tự giảm dần, có thể dùng cặp khóa của cha cuối trang thay cho offset.
+When fetching the next page in descending order, you can use the key pair from the last parent on the current page instead of `offset`.
 
-Với khóa thời gian không null trong schema mẫu, điều kiện tiếp nối có dạng:
+With non-null timestamps in the sample schema, the continuation condition takes the form:
 
 ```sql
 WHERE
@@ -555,7 +555,7 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT :limit
 ```
 
-Dấu `:...` trong đoạn này biểu diễn tham số khái niệm. Khi đưa vào XML MyBatis, dùng `#{...}` và escape dấu nhỏ hơn:
+`:...` here represents conceptual parameters. In MyBatis XML, use `#{...}` and escape less-than signs:
 
 ```xml
 AND (
@@ -567,51 +567,51 @@ AND (
 )
 ```
 
-Điều kiện cursor phải nằm trong bước chọn cha, cùng bộ lọc của truy vấn. Sau đó mới lấy đầy đủ con cho những cha được chọn.
+The cursor predicate must live inside the parent-selection step alongside the query's filters. Only afterward are complete children fetched for those selected parents.
 
-Các điểm cần giữ:
+Points to maintain:
 
-- Cursor chứa đúng các thành phần sắp xếp, lấy từ cha cuối trang.
-- Hướng so sánh khớp với `ORDER BY`.
-- Bộ lọc giữa các trang không đổi theo một cách làm cursor mất ý nghĩa.
-- Nếu cột sắp xếp có thể `NULL`, cần quy tắc riêng cho thứ tự và điều kiện tiếp nối.
-- Nếu giá trị sắp xếp bị cập nhật giữa các trang, hành vi vẫn cần được định nghĩa.
+- The cursor contains the exact sort components taken from the last parent on the page.
+- Comparison direction matches `ORDER BY`.
+- Filters do not change across pages in a way that invalidates the cursor.
+- If a sort column can be `NULL`, define explicit rules for ordering and continuation.
+- If sort values are updated between pages, behavior still must be defined.
 
-Phân trang theo khóa thường phù hợp cho luồng lấy tiếp trang, nhưng không mặc nhiên hỗ trợ nhảy thẳng tới trang số lớn hoặc tạo một ảnh chụp bất biến trước mọi thay đổi dữ liệu.
+Keyset pagination usually fits forward-scrolling flows well, though it does not inherently support jumping directly to arbitrary high page numbers or creating an immutable snapshot against all data changes.
 
-## 12. RowBounds hoặc thư viện phân trang không tự chọn đúng tầng
+## 12. RowBounds or Pagination Libraries Do Not Automatically Pick the Right Layer
 
-`RowBounds` là cơ chế giới hạn kết quả của MyBatis; riêng nó không phải cam kết rằng SQL đã được viết lại thành một câu phân trang vật lý đúng theo thực thể cha. Kết quả lồng nhau còn có những giới hạn và cấu hình liên quan đến cách dùng RowBounds cần được hiểu trong môi trường đang chạy.
+`RowBounds` is MyBatis's result-limiting mechanism; by itself it does not guarantee SQL was rewritten into proper parent-entity physical pagination. Nested results also have constraints and settings regarding `RowBounds` usage that must be understood in the runtime environment.
 
-Một plugin phân trang có thể sửa SQL bằng cách thêm giới hạn. Nếu giới hạn được thêm vào ngoài cùng của một join một–nhiều, vấn đề cắt đồ thị vẫn có thể xuất hiện.
+A pagination plugin can rewrite SQL by adding limits. If a limit is appended to the outside of a one-to-many join, the graph-truncation issue still happens.
 
-Khi dùng bất kỳ cơ chế bổ sung nào, hãy quan sát SQL và kiểm tra:
+When using any extra mechanism, inspect the generated SQL and check:
 
-1. Giới hạn đặt ở truy vấn cha hay ở tập hàng join?
-2. Câu đếm đang đếm cha hay hàng?
-3. Có thêm giới hạn lần nữa vào truy vấn đã phân trang trong CTE không?
-4. Thứ tự trả về và collection con có còn đúng hợp đồng không?
+1. Is the limit placed on the parent query or on the joined row set?
+2. Is the count query counting parents or rows?
+3. Is a second limit being added onto a query already paginated inside a CTE?
+4. Do returned ordering and child collections still match the contract?
 
-Không chỉ nhìn `List.size()` bằng page size trong một ca có mỗi cha một con rồi kết luận cơ chế đã phù hợp. Ca nhiều con và cha không có con mới làm rõ đơn vị phân trang.
+Do not merely check that `List.size()` equals page size on a case with one child per parent and conclude the mechanism works. Cases with many children and parents without children expose the actual pagination unit.
 
-## 13. Page size giới hạn cha, không giới hạn kích thước đồ thị
+## 13. Page Size Limits Parents, Not Graph Size
 
-Hai cha có thể có hàng nghìn dòng con. Một trang chỉ có hai phần tử ngoài vẫn có thể tạo payload lớn và truy vấn tốn kém.
+Two parents can have thousands of child lines. A page with only two outer elements can still generate a huge payload and an expensive query.
 
-Chọn đúng đơn vị không thay thế việc thiết kế dữ liệu cần trả. Có thể cân nhắc:
+Picking the right unit does not replace designing what data to return. Consider:
 
-- Trang danh sách chỉ trả DTO tóm tắt, không tải toàn bộ collection.
-- Tải chi tiết một cha qua một thao tác riêng.
-- Phân trang con bằng hợp đồng riêng khi collection có kích thước lớn.
-- Lấy nhiều collection theo tập khóa cha thay vì join mọi nhánh vào một ResultSet.
+- List pages returning summary DTOs without loading full collections.
+- Loading one parent's details via a separate operation.
+- Paginating children under a separate contract when collections grow large.
+- Fetching multiple collections by parent key set instead of joining every branch into one ResultSet.
 
-Không âm thầm cắt con rồi vẫn gọi kết quả là “đầy đủ chi tiết”. Khi có giới hạn con, cần công bố số lượng, điều kiện hoặc cách lấy tiếp để phía dùng hiểu dữ liệu đang có.
+Do not silently slice children and still call the result "full details". When children are limited, publish the count, condition, or continuation path so callers understand what data they hold.
 
-## 14. Kiểm chứng ranh giới trang và tính đầy đủ của con
+## 14. Verifying Page Boundaries and Child Completeness
 
-Các đoạn dưới đây là hướng dẫn kiểm thử trong ứng dụng, giả định schema, fixture và các hàm assert của framework kiểm thử đã được chuẩn bị.
+The snippets below are testing guidance for applications, assuming schema, fixture, and test framework assertions are prepared.
 
-### 14.1. Trang đầu có hai cha và đầy đủ năm dòng
+### 14.1. First Page Has Two Parents and All Five Lines
 
 ```java
 List<OrderView> firstPage = mapper.findPageWithLines(null, null, 2, 0L);
@@ -625,9 +625,9 @@ assertEquals(Long.valueOf(503L), firstPage.get(0).getLines().get(2).getId());
 assertEquals(4L, mapper.countMatchingOrders(null, null));
 ```
 
-Kiểm tra dòng cuối của cha đầu tiên giúp phát hiện việc collection bị cắt dù cha đó vẫn được trả về.
+Checking the last line of the first parent catches collection truncation even when that parent itself is returned.
 
-### 14.2. Trang sau giữ cha không có con
+### 14.2. Next Page Preserves Parents Without Children
 
 ```java
 List<OrderView> secondPage = mapper.findPageWithLines(null, null, 2, 2L);
@@ -639,9 +639,9 @@ assertEquals(Long.valueOf(100L), secondPage.get(1).getId());
 assertEquals(1, secondPage.get(1).getLines().size());
 ```
 
-Với fixture không đổi, tập id của hai trang không được giao nhau và hợp lại phải chứa đủ bốn cha.
+With an unchanged fixture, ID sets from the two pages must be disjoint and their union must contain all four parents.
 
-### 14.3. Lọc theo con nhưng lấy đủ collection
+### 14.3. Filtering by Child While Returning Complete Collections
 
 ```java
 List<OrderView> orders = mapper.findPageWithLines(null, "KB-001", 2, 0L);
@@ -653,61 +653,61 @@ assertEquals(2, orders.get(1).getLines().size());
 assertEquals("MS-001", orders.get(0).getLines().get(1).getSku());
 ```
 
-Dòng `MS-001` vẫn hiện diện trong đơn được chọn nhờ có `KB-001`. Đây là phần hợp đồng dễ bị thay đổi ngoài ý muốn khi dời điều kiện xuống nhánh join dùng để tải con.
+The `MS-001` line remains present in the order selected because of `KB-001`. This is a contract detail easily broken when moving predicates down onto the join branch used to load children.
 
-### 14.4. Những ca bổ sung có giá trị
+### 14.4. Additional Valuable Cases
 
-| Ca | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Không có cha phù hợp | Items rỗng, total bằng 0 |
-| Offset vượt cuối | Items rỗng nhưng total có thể vẫn lớn hơn 0 |
-| Nhiều cha có cùng created_at | Tiêu chí id giữ thứ tự rõ ràng |
-| Một cha có số con lớn hơn page size | Collection vẫn đầy đủ theo hợp đồng |
-| Hai bước lấy id và đồ thị | Thứ tự khớp danh sách id, không gọi IN rỗng |
-| Có thay đổi dữ liệu giữa các truy vấn | Chính sách nhất quán/retry đúng thiết kế |
-| Cursor | Cha cuối trang và điều kiện tiếp nối khớp nhau |
+| No matching parents | Empty items, total equals 0 |
+| Offset past the end | Empty items while total may still be greater than 0 |
+| Multiple parents with identical `created_at` | `id` tie-breaker keeps order deterministic |
+| One parent with child count larger than page size | Collection remains complete per contract |
+| Two-step ID fetch and graph fetch | Order matches ID list; never calls empty `IN` |
+| Data changes between queries | Consistency/retry policy matches design |
+| Cursor | Last parent on page and continuation predicate match |
 
-Mock Mapper không xác nhận vị trí thật của `LIMIT`, tính đúng của `COUNT` hoặc việc MyBatis ghép ResultSet. Những hợp đồng này cần đi qua SQL và driver thực tế trong kiểm thử tích hợp.
+Mocking a Mapper does not verify actual `LIMIT` placement, `COUNT` accuracy, or how MyBatis merges the ResultSet. These contracts must pass through real SQL and drivers in integration tests.
 
-## 15. Quy trình chẩn đoán một trang bị sai
+## 15. Diagnostic Workflow for a Broken Page
 
-Khi thấy trang ít cha, cha lặp hoặc collection thiếu phần tử:
+When seeing too few parents, repeated parents, or missing collection elements:
 
-1. Ghi rõ một phần tử trang là cha, con hay hàng phẳng.
-2. Quan sát SQL thực tế, gồm cả SQL do cơ chế phân trang sửa đổi.
-3. Xác định giới hạn được áp dụng trước hay sau join làm tăng số hàng.
-4. Kiểm tra SQL có trả đủ hàng của mỗi cha đã chọn không.
-5. Kiểm tra định danh, alias và `notNullColumn` của resultMap.
-6. Đối chiếu điều kiện của câu đếm, chọn cha và lấy quan hệ.
-7. Kiểm tra thứ tự, tiêu chí phá hòa và khôi phục thứ tự ở cách hai bước.
-8. Xét dữ liệu thay đổi giữa các statement nếu kết quả không lặp lại ổn định.
+1. State explicitly whether one page item is a parent, a child, or a flat row.
+2. Inspect actual SQL, including SQL rewritten by pagination plugins.
+3. Determine whether the limit is applied before or after joins multiply rows.
+4. Check whether SQL returns all rows for every selected parent.
+5. Check `resultMap` identifiers, aliases, and `notNullColumn`.
+6. Compare predicates across count query, parent selection, and relationship loading.
+7. Check ordering, tie-breakers, and order restoration in the two-step approach.
+8. Check for data changing between statements if results are not reproducible.
 
-Nếu SQL chỉ trả một phần con, sửa tầng truy vấn. Nếu SQL đã đủ hàng nhưng đồ thị vẫn thiếu hoặc lặp, kiểm tra tầng nhận diện và ánh xạ. Tách hai tầng giúp tránh thêm xử lý loại trùng ở Java để che một trang cha chưa đúng.
+If SQL only returns partial children, fix the query layer. If SQL already has all rows yet the graph is still missing or duplicating nodes, inspect the identification and mapping layer. Separating these two layers avoids adding Java deduplication to mask a broken parent page.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1: quan sát trang hàng
+### Exercise 1: Observing Row Pages
 
-Dùng dữ liệu mẫu, chạy truy vấn JOIN rồi giới hạn hai hàng ở ngoài cùng. Viết ra kết quả của hai trang đầu và so sánh số cha, số con với hợp đồng trang hai đơn hàng.
+Using the sample data, run the JOIN query and apply a two-row limit at the outer end. Write out the results of the first two pages and compare parent and child counts against the two-order page contract.
 
-### Bài tập 2: chọn cha trước
+### Exercise 2: Selecting Parents First
 
-Viết một truy vấn lấy trang hai phòng ban và toàn bộ nhân viên của chúng. Bao gồm một phòng ban có năm nhân viên và một phòng ban chưa có nhân viên. Chỉ ra vị trí phải đặt giới hạn.
+Write a query fetching a page of two departments and all of their employees. Include one department with five employees and one department with no employees. Indicate where the limit must be placed.
 
-### Bài tập 3: lọc theo con
+### Exercise 3: Filtering by Child
 
-Yêu cầu lấy các đơn có SKU `KB-001` nhưng trả đủ mọi dòng. So sánh điều kiện `WHERE` trên nhánh dòng đang tải với `EXISTS` dùng để chọn cha. Viết một ca có thêm SKU khác để phát hiện collection bị lọc mất.
+Requirement: fetch orders containing SKU `KB-001` while returning all lines. Compare a `WHERE` predicate on the loaded line branch against `EXISTS` used for selecting parents. Write a case with another SKU to detect filtered-out collections.
 
-### Bài tập 4: đếm và thứ tự
+### Exercise 4: Counting and Ordering
 
-Với cách hai bước, danh sách id là `[103, 102]` nhưng truy vấn đồ thị trả theo id tăng. Hãy khôi phục thứ tự, xử lý danh sách id rỗng và xác định cách đếm tổng cha phù hợp.
+In the two-step approach, the ID list is `[103, 102]` while the graph query returns ascending IDs. Restore the order, handle an empty ID list, and determine the appropriate parent total count query.
 
-### Bài tập 5: cursor và dữ liệu đồng thời
+### Exercise 5: Cursors and Concurrent Data
 
-Thiết kế cursor cho thứ tự `created_at DESC, id DESC`. Giải thích điều gì thay đổi nếu có đơn hàng mới hoặc một đơn cũ được sửa `created_at` giữa hai lần lấy trang. Chọn hợp đồng nhất quán phù hợp cho một màn hình vận hành.
+Design a cursor for `created_at DESC, id DESC`. Explain what changes if a new order arrives or an older order's `created_at` is updated between two page fetches. Choose a consistency contract suited for an operational screen.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Trang hàng JOIN và trang thực thể cha là hai hợp đồng khác nhau. Khi cần một trang cha kèm collection đầy đủ, hãy chọn và giới hạn tập cha trước, sau đó lấy những hàng quan hệ thuộc tập đó.
+A page of JOIN rows and a page of parent entities are two different contracts. When you need a parent page with complete collections, select and limit the parent set first, then fetch relationship rows belonging to that set.
 
-Giữ đúng câu đếm, thứ tự ổn định và ý nghĩa của bộ lọc con. ResultMap giúp ghép các hàng đã nhận thành đồ thị; tính đầy đủ của trang vẫn bắt đầu từ thiết kế SQL và yêu cầu nhất quán của toàn bộ thao tác đọc.
+Keep count queries, stable ordering, and child-filter semantics accurate. `resultMap` helps assemble received rows into a graph; page completeness still starts from SQL design and consistency requirements across the entire read operation.

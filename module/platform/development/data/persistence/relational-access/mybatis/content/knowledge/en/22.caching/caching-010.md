@@ -1,59 +1,59 @@
-# Chính sách loại bỏ, thời hạn và giới hạn dung lượng
+# Eviction Policies, Expiration, and Capacity Limits
 
-Cache cấp hai của MyBatis có thể giảm số lượt truy vấn cơ sở dữ liệu, nhưng cũng giữ dữ liệu trong bộ nhớ và có thể trả kết quả không còn mới. Ba câu hỏi cần được giải quyết riêng là: mục nào bị loại bỏ khi cache đầy, khi nào dữ liệu bị xóa theo thời gian và cache được phép giữ bao nhiêu mục.
+MyBatis's second-level cache can reduce database queries, yet it also holds data in memory and can return results that are no longer fresh. Three questions must be addressed separately: which entry is evicted when the cache is full, when data is cleared over time, and how many entries the cache is allowed to keep.
 
-Trong MyBatis, ba nhóm cấu hình thường dùng là `eviction`, `flushInterval` và `size` trên phần tử `<cache>`. Hiểu đúng ý nghĩa của chúng giúp chọn cấu hình phù hợp với truy vấn Java thực tế, thay vì xem cache như một vùng bộ nhớ tự tối ưu và tự bảo đảm dữ liệu luôn mới.
+In MyBatis, the three commonly used configuration groups are `eviction`, `flushInterval`, and `size` on the `<cache>` element. Understanding their true meaning helps choose configurations suited to real Java queries, rather than treating the cache as a self-optimizing memory area that guarantees fresh data.
 
-## 1. Phân biệt ba cơ chế
+## 1. Distinguishing the Three Mechanisms
 
-| Cơ chế | Câu hỏi chính | Ví dụ |
+| Mechanism | Main Question | Example |
 |---|---|---|
-| Loại bỏ theo chính sách | Khi cần nhường chỗ, bỏ mục nào? | LRU bỏ mục ít được dùng gần đây nhất |
-| Xóa theo thời gian | Đã đến khoảng thời gian cần làm mới vùng cache chưa? | `flushInterval="60000"` |
-| Giới hạn dung lượng theo mục | Cache giữ tối đa bao nhiêu mục theo triển khai đang dùng? | LRU với `size="512"` |
+| Policy-based eviction | When making room, which entry is dropped? | LRU drops the least recently used entry |
+| Time-based flush | Has the interval to refresh the cache region elapsed? | `flushInterval="60000"` |
+| Capacity limit by entry | How many entries does the cache hold per the active implementation? | LRU with `size="512"` |
 
-Ngoài ba cơ chế này, mapper còn có thể yêu cầu vô hiệu hóa cache khi thực hiện statement, thường là `insert`, `update` hoặc `delete` có `flushCache=true`.
+Beyond these three mechanisms, a mapper can also request cache invalidation when executing statements, typically `insert`, `update`, or `delete` with `flushCache=true`.
 
-Một mục có thể biến mất trước khi đến khoảng xóa theo thời gian vì bị loại bỏ do giới hạn số lượng hoặc vì một lệnh ghi đã làm sạch vùng cache. Ngược lại, nếu không có cấu hình thời gian và không có sự kiện vô hiệu hóa, một mục vẫn có thể tồn tại lâu khi chưa bị chính sách loại bỏ tác động.
+An entry can disappear before the timed flush interval arrives because it was evicted due to capacity limits or because a write command cleared the cache region. Conversely, without a timed setting and without an invalidation event, an entry can stay alive for a long time when not hit by the eviction policy.
 
-## 2. Mặc định của cache XML
+## 2. XML Cache Defaults
 
-Khai báo đơn giản:
+Simple declaration:
 
 ```xml
 <mapper namespace="example.catalog.ProductMapper">
     <cache/>
 
-    <!-- resultMap và statement -->
+    <!-- resultMaps and statements -->
 </mapper>
 ```
 
-Với triển khai cache mặc định của MyBatis, các điểm quan trọng gồm:
+With MyBatis's default cache implementation, key points include:
 
-| Thuộc tính | Giá trị hoặc hành vi mặc định |
+| Attribute | Default Value or Behavior |
 |---|---|
 | `eviction` | `LRU` |
-| `size` | 1.024 mục trong cấu hình LRU mặc định |
-| `flushInterval` | Không thiết lập chu kỳ xóa theo thời gian |
-| `readOnly` | `false`, cơ chế đọc/ghi mặc định dùng tuần tự hóa để tạo bản sao |
+| `size` | 1,024 entries in the default LRU configuration |
+| `flushInterval` | No timed flush interval configured |
+| `readOnly` | `false`, default read/write mechanism uses serialization to create copies |
 
-`<cache/>` phải được khai báo cho namespace muốn dùng cache cấp hai, hoặc namespace đó tham chiếu một cache bằng `<cache-ref>`. `cacheEnabled=true` ở mức cấu hình cho phép hạ tầng cấp hai hoạt động nhưng không tự tạo cache cho mọi mapper.
+`<cache/>` must be declared for a namespace that wants to use the second-level cache, or that namespace must reference a cache via `<cache-ref>`. `cacheEnabled=true` at the configuration level enables the second-level infrastructure but does not automatically create caches for every mapper.
 
-Các thuộc tính này không cấu hình cache cục bộ của `SqlSession`. Cache cục bộ có phạm vi và vòng đời khác; đặc biệt, `size` của `<cache>` không đặt giới hạn số kết quả được giữ trong mọi session đang mở.
+These attributes do not configure the local cache of `SqlSession`. The local cache has a different scope and lifecycle; in particular, `size` on `<cache>` does not cap the number of results retained across all open sessions.
 
-## 3. Chính sách LRU
+## 3. LRU Policy
 
-LRU là viết tắt của Least Recently Used. Khi cần loại bỏ mục do vượt giới hạn, chính sách ưu tiên bỏ mục ít được truy cập gần đây nhất.
+LRU stands for Least Recently Used. When evicting an entry due to exceeding the limit, this policy prioritizes dropping the entry accessed least recently.
 
-Ví dụ cache giữ tối đa ba mục, thứ tự ghi từ trái sang phải là từ ít dùng gần đây tới mới dùng:
+Example cache holding at most three entries, ordered left-to-right from least recently used to most recent:
 
 ```text
-Nạp A, B, C:       [A, B, C]
-Đọc lại A:         [B, C, A]
-Nạp D:            [C, A, D]  -> B bị loại
+Load A, B, C:      [A, B, C]
+Read A again:      [B, C, A]
+Load D:            [C, A, D]  -> B is evicted
 ```
 
-LRU phù hợp khi tập dữ liệu được quan tâm thường có tính cục bộ: một số sản phẩm, cấu hình hoặc danh mục được đọc lặp lại nhiều hơn các mục khác.
+LRU fits when the active dataset exhibits locality: certain products, configurations, or categories are read repeatedly more often than others.
 
 ```xml
 <cache eviction="LRU"
@@ -61,23 +61,23 @@ LRU phù hợp khi tập dữ liệu được quan tâm thường có tính cụ
        readOnly="false"/>
 ```
 
-LRU không tự hiểu “quan trọng về nghiệp vụ”. Một báo cáo rất lớn nhưng được đọc thường xuyên có thể chiếm nhiều bộ nhớ, trong khi chỉ được tính là một mục như một truy vấn lấy một hàng. LRU cũng không đảm bảo hiệu quả khi chương trình liên tục quét một tập khóa lớn hơn nhiều so với giới hạn cache.
+LRU does not inherently understand “business importance.” A very large report read frequently can consume significant memory while counting as just one entry, the same as a single-row query. LRU also fails to perform well when a program continuously scans a key set much larger than the cache limit.
 
-Ví dụ, nếu mỗi lượt tác vụ đọc lần lượt 20.000 sản phẩm khác nhau trong khi vùng chỉ giữ 512 mục, lần quét tiếp theo có thể lại loại bỏ các mục trước khi chúng được dùng lại. Khi đó ứng dụng trả chi phí lưu và loại cache mà nhận được ít cache hit.
+For example, if each job pass reads 20,000 distinct products in sequence while the region only keeps 512 entries, subsequent passes may evict entries before they are reused. The application then pays storage and eviction overhead while gaining few cache hits.
 
-## 4. Chính sách FIFO
+## 4. FIFO Policy
 
-FIFO là First In First Out. Việc loại bỏ dựa vào thứ tự thêm vào cache; đọc lại một mục không làm nó trở thành mục mới nhất theo cách LRU cập nhật mức độ sử dụng.
+FIFO is First In First Out. Eviction is based on insertion order into the cache; re-reading an entry does not make it the newest the way LRU updates recency.
 
-Với cùng chuỗi thao tác:
+With the same sequence of operations:
 
 ```text
-Nạp A, B, C:       [A, B, C]
-Đọc lại A:         [A, B, C]
-Nạp D:            [B, C, D]  -> A bị loại
+Load A, B, C:      [A, B, C]
+Read A again:      [A, B, C]
+Load D:            [B, C, D]  -> A is evicted
 ```
 
-Cấu hình:
+Configuration:
 
 ```xml
 <cache eviction="FIFO"
@@ -85,13 +85,13 @@ Cấu hình:
        readOnly="false"/>
 ```
 
-FIFO dễ suy luận khi dữ liệu được truy cập tương đối tuần tự hoặc thời điểm thêm có ý nghĩa đối với cách dùng. Tuy nhiên, một mục được đọc thường xuyên vẫn có thể bị loại chỉ vì nó được thêm từ lâu.
+FIFO is easy to reason about when data is accessed relatively sequentially or insertion time is meaningful to usage. However, a heavily read entry can still be evicted simply because it was added early.
 
-Không nên chọn FIFO chỉ vì tên gọi đơn giản hơn. Hãy so sánh tỷ lệ cache hit và chi phí thực tế dưới chuỗi truy vấn đại diện cho ứng dụng.
+Do not pick FIFO merely because the name sounds simpler. Compare cache hit rates and actual costs under a query sequence representative of the application.
 
-## 5. SOFT và WEAK: sự tồn tại phụ thuộc bộ thu gom rác
+## 5. SOFT and WEAK: Lifetime Depends on Garbage Collection
 
-MyBatis cũng hỗ trợ các chính sách dùng tham chiếu mềm hoặc tham chiếu yếu:
+MyBatis also supports policies using soft or weak references:
 
 ```xml
 <cache eviction="SOFT"/>
@@ -103,36 +103,36 @@ MyBatis cũng hỗ trợ các chính sách dùng tham chiếu mềm hoặc tham 
 
 ### 5.1. SOFT
 
-Tham chiếu mềm cho phép JVM thu hồi đối tượng theo chính sách bộ nhớ và bộ thu gom rác. Một mục cache có thể biến mất khi hệ thống chịu áp lực bộ nhớ, dù ứng dụng chưa thực hiện lệnh xóa vì nghiệp vụ.
+Soft references allow the JVM to reclaim objects based on memory policy and the garbage collector. A cache entry can disappear when the system experiences memory pressure, even if the application performed no business-driven clear.
 
-Đặc điểm cần cân nhắc:
+Characteristics to weigh:
 
-- Thời điểm mất mục không dễ dự đoán chỉ từ số lượt gọi mapper.
-- Khi áp lực bộ nhớ tăng, cache có thể mất nhiều kết quả và phát sinh thêm truy vấn.
-- Không thể coi tham chiếu mềm là một giới hạn heap theo số byte đã được kiểm soát chặt chẽ.
+- When an entry disappears is not easily predictable from mapper call counts alone.
+- When memory pressure rises, the cache can lose many results and trigger extra queries.
+- Soft references cannot be treated as a tightly controlled byte-based heap cap.
 
 ### 5.2. WEAK
 
-Tham chiếu yếu cho phép đối tượng được thu gom khi không còn tham chiếu mạnh phù hợp giữ nó sống. Vì vậy, dữ liệu có thể bị loại tích cực hơn và tỷ lệ hit có thể khó ổn định hơn dưới các chu kỳ GC.
+Weak references allow objects to be collected once no suitable strong references keep them alive. Thus, data can be evicted more aggressively and hit rates can be less stable across GC cycles.
 
-Đây không phải cơ chế “giữ dữ liệu cho đến khi hệ thống gần hết bộ nhớ”. Không nên dùng nó như một TTL hoặc như cam kết về thời gian lưu.
+This is not a mechanism to “keep data until the system nearly runs out of memory.” Do not use it as a TTL or as a retention-duration guarantee.
 
-### 5.3. Ý nghĩa của `size` cần xét theo triển khai
+### 5.3. Meaning of `size` Depends on Implementation
 
-Với LRU và FIFO tích hợp, `size` được dùng để điều khiển số mục theo chính sách tương ứng. Với các cache dùng tham chiếu mềm/yếu, thuộc tính kích thước trong triển khai còn liên quan tới số tham chiếu mạnh được giữ để hạn chế việc thu gom quá sớm; không nên suy ra một giới hạn cứng số khóa hoặc số byte chỉ từ cùng tên thuộc tính.
+With built-in LRU and FIFO, `size` controls the entry count under the respective policy. For caches using soft/weak references, the size attribute in the implementation relates to the number of strong references retained to curb premature collection; do not deduce a hard key limit or byte cap solely from sharing the same attribute name.
 
-Nếu chọn SOFT, WEAK hoặc một lớp eviction tùy chỉnh, hãy kiểm tra hợp đồng cấu hình của triển khai đang dùng và đo hành vi trong môi trường thực tế. Không dùng một công thức sizing dành cho LRU rồi mặc định nó giữ nguyên ý nghĩa ở mọi loại cache.
+If choosing SOFT, WEAK, or a custom eviction class, inspect the configuration contract of the implementation used and measure behavior in a realistic environment. Do not take a sizing formula meant for LRU and assume it keeps the exact same meaning across every cache type.
 
-| Chính sách | Cơ sở loại bỏ | Điều cần chú ý |
+| Policy | Eviction Basis | What to Watch Out For |
 |---|---|---|
-| LRU | Mức độ sử dụng gần đây | Hợp lý khi có tập khóa được đọc lặp lại |
-| FIFO | Thứ tự thêm | Mục được đọc nhiều vẫn có thể bị loại vì thêm sớm |
-| SOFT | Tham chiếu mềm và chính sách JVM | Không dự đoán được thời gian sống chỉ từ cấu hình cache |
-| WEAK | Tham chiếu yếu và khả năng GC | Có thể mất mục sớm; không thay TTL |
+| LRU | Recent usage | Sensible when a key subset is read repeatedly |
+| FIFO | Insertion order | Frequently read entries can still be evicted for being added early |
+| SOFT | Soft references and JVM policy | Lifetime cannot be predicted from cache config alone |
+| WEAK | Weak references and GC eligibility | Can lose entries early; does not replace TTL |
 
-## 6. `flushInterval`: xóa theo khoảng thời gian
+## 6. `flushInterval`: Timed Region Flushing
 
-Ví dụ:
+Example:
 
 ```xml
 <cache eviction="LRU"
@@ -141,109 +141,109 @@ Ví dụ:
        readOnly="false"/>
 ```
 
-`flushInterval` có đơn vị mili giây. Trong ví dụ, khoảng cấu hình là 60.000 ms, tương đương 60 giây.
+`flushInterval` is in milliseconds. In the example, the configured interval is 60,000 ms, equivalent to 60 seconds.
 
-Với cơ chế cache theo lịch mặc định của MyBatis, việc kiểm tra khoảng thời gian gắn với thao tác truy cập cache. Không có nghĩa MyBatis tạo một tác vụ nền chạy chính xác vào từng giây để chủ động xóa vùng dù không có ai dùng.
+With MyBatis's default scheduled cache mechanism, interval checking is tied to cache access operations. It does not mean MyBatis spawns a background task running on the exact second to proactively wipe the region even when nobody uses it.
 
-### 6.1. Không phải TTL riêng cho từng mục
+### 6.1. Not a Per-Entry TTL
 
-Hãy xét một vùng cache với khoảng 60 giây. Nếu mốc kiểm tra hiện hành bắt đầu gần thời điểm `t=0`:
+Consider a cache region with a 60-second interval. If the current check baseline begins near `t=0`:
 
 ```text
  t=0s        t=50s      t=61s
   |            |          |
-  Nạp A        Nạp B      Truy cập cache, phát hiện khoảng đã quá
-                          -> vùng cache bị xóa theo cơ chế định kỳ
+  Load A       Load B     Access cache, detect interval elapsed
+                          -> cache region is cleared per periodic mechanism
 ```
 
-B có thể bị xóa dù mới được thêm khoảng 11 giây. Đây là làm sạch vùng theo khoảng, không phải mỗi mục đều được bảo đảm sống đủ 60 giây kể từ lúc ghi.
+B can be cleared even though it was added only about 11 seconds earlier. This is interval-based region flushing, not a guarantee that every individual entry lives a full 60 seconds from insertion.
 
-Chi tiết mốc thời gian còn phụ thuộc lúc vùng cache được tạo và các lần xóa xảy ra trước đó. Mục tiêu của sơ đồ là phân biệt hai mô hình, không phải dự đoán chính xác từng mili giây của mọi lần chạy.
+Exact timestamp behavior also depends on when the cache region was created and prior flushes. The diagram aims to distinguish the two models, not predict exact milliseconds for every run.
 
-### 6.2. Không phải vô hiệu hóa ngay khi dữ liệu thay đổi
+### 6.2. Not Immediate Invalidation When Data Changes
 
-Nếu một công cụ quản trị cập nhật bảng sau khi kết quả đã được cache, MyBatis không tự biết việc đó chỉ nhờ có `flushInterval`. Trước lần làm sạch tiếp theo, ứng dụng vẫn có thể nhận dữ liệu cũ.
+If an admin tool updates a table after results were cached, MyBatis does not automatically know about it just because `flushInterval` exists. Before the next flush, the application can still receive stale data.
 
-Nếu nghiệp vụ yêu cầu đọc giá, số dư hoặc trạng thái mới ngay sau một thay đổi cụ thể, cần thiết kế đường vô hiệu hóa và giao dịch phù hợp. Việc đặt khoảng nhỏ hơn có thể giảm một phần thời gian giữ dữ liệu cũ trong trường hợp thông thường nhưng không tự tạo tính nhất quán mạnh.
+If business logic requires reading fresh prices, balances, or statuses right after a specific change, design proper invalidation paths and transactions. Setting a smaller interval can reduce stale-data duration in typical cases, yet does not provide strong consistency by itself.
 
-### 6.3. Không có truy cập không có nghĩa dữ liệu đã bị xóa vật lý
+### 6.3. No Access Does Not Mean Data Was Physically Removed
 
-Khi không có thao tác cache trong thời gian dài, đối tượng có thể vẫn được giữ cho đến khi cơ chế kiểm tra được kích hoạt ở thao tác tiếp theo. Do đó, không coi `flushInterval` là một cam kết thu hồi bộ nhớ chủ động theo đồng hồ.
+When there are no cache operations for a long period, objects can still remain held until the check mechanism is triggered on the next operation. Therefore, do not treat `flushInterval` as a proactive clock-driven memory-reclamation guarantee.
 
-Cũng cần phân biệt dữ liệu còn nằm trong bộ nhớ với dữ liệu có được phục vụ ở lần đọc tiếp theo hay không. Việc phát hiện đã quá khoảng có thể khiến lần đọc đó bỏ mục cũ và truy vấn lại.
+Also distinguish data remaining in memory from whether it will be served on the next read. Detecting an elapsed interval can cause that read to discard the stale entry and query again.
 
-## 7. `size` là số mục, không phải số hàng hoặc số byte
+## 7. `size` Is Entry Count, Not Row Count or Byte Size
 
-Đây là nhầm lẫn phổ biến khi giới hạn bộ nhớ cache.
+This is a common misconception when bounding cache memory.
 
 ```xml
 <cache eviction="LRU" size="1000"/>
 ```
 
-Với LRU mặc định, cấu hình này giới hạn theo số mục cache. Một mục được xác định bởi một khóa truy vấn, không phải bởi một hàng cơ sở dữ liệu.
+With default LRU, this setting caps the number of cache entries. One entry is identified by one query key, not by one database row.
 
-Ví dụ:
+Example:
 
-| Truy vấn | Kết quả | Số mục cache có thể tạo cho một khóa |
+| Query | Result | Cache Entries Created per Key |
 |---|---|---|
-| `findById(10)` | Một sản phẩm | Một mục |
-| `findAll()` | 20.000 sản phẩm | Một mục |
-| `findPage(0, 50)` | 50 sản phẩm | Một mục |
-| `findPage(50, 50)` | 50 sản phẩm khác | Một mục khác |
-| `findByCategory(5)` | Nhiều sản phẩm | Một mục |
+| `findById(10)` | One product | One entry |
+| `findAll()` | 20,000 products | One entry |
+| `findPage(0, 50)` | 50 products | One entry |
+| `findPage(50, 50)` | 50 other products | Another entry |
+| `findByCategory(5)` | Many products | One entry |
 
-Hai truy vấn có thể chứa nhiều hàng trùng nhau nhưng vẫn giữ hai kết quả riêng. MyBatis không tự biến vùng cache thành một kho duy nhất cho mỗi thực thể theo khóa chính để loại bỏ mọi phần dữ liệu trùng lặp.
+Two queries can contain many overlapping rows yet store two separate results. MyBatis does not turn the cache region into a deduplicated per-entity store keyed by primary key.
 
-Khi SQL động tạo ra nhiều điều kiện hoặc tham số có độ phân biệt cao, số khóa cũng tăng. Ví dụ tìm kiếm theo từ khóa tự do hoặc khoảng thời gian tùy ý có thể tạo nhiều mục hiếm khi được đọc lại.
+When dynamic SQL produces many conditions or parameters have high cardinality, the key count grows as well. For instance, free-text keyword search or arbitrary time ranges can generate many entries that are rarely read again.
 
-## 8. Ước lượng bộ nhớ thực tế
+## 8. Estimating Real Memory Usage
 
-Một công thức khởi đầu cho vùng LRU là:
+A starting formula for an LRU region is:
 
 ```text
-Bộ nhớ vùng cache
-  ≈ số mục đang giữ × kích thước trung bình của một mục
-    + khóa truy vấn
-    + cấu trúc quản lý và các lớp bao cache
+Cache region memory
+  ≈ held entry count × average size of one entry
+    + query keys
+    + management structures and cache wrappers
 ```
 
-Ví dụ, 400 mục với payload trung bình 20 KiB đã tương đương khoảng 7,8 MiB payload. Đây chưa bao gồm khóa, các đối tượng quản lý, chênh lệch kích thước thực tế và bộ nhớ của những kết quả lớn bất thường.
+For example, 400 entries with an average payload of 20 KiB already equals about 7.8 MiB of payload. That excludes keys, management objects, size variance, and memory from unusually large results.
 
-Nếu một mục `findAll()` chứa vài chục nghìn bean, nó có thể lớn hơn rất nhiều mục `findById`. Vì vậy cần nhìn cả phân bố kích thước, không chỉ lấy trung bình của một mẫu nhỏ.
+If a `findAll()` entry contains tens of thousands of beans, it can be vastly larger than a `findById` entry. Inspect the size distribution, not just the average of a small sample.
 
-### 8.1. Chi phí của chế độ đọc/ghi
+### 8.1. Cost of Read/Write Mode
 
-Với `readOnly=false` mặc định, cache dùng cơ chế tuần tự hóa để tạo bản sao. Bộ nhớ và thời gian xử lý còn chịu ảnh hưởng của:
+With the default `readOnly=false`, the cache uses serialization to make copies. Memory and CPU overhead are also affected by:
 
-- Dữ liệu được tuần tự hóa giữ trong cache.
-- Các đối tượng được khôi phục để trả cho bên gọi.
-- Bean hoặc danh sách còn được giữ trong cache cục bộ của session.
-- Các tham chiếu khác ở service, response, tác vụ nền hoặc hàng đợi.
+- Serialized data held in the cache.
+- Deserialized objects constructed to return to callers.
+- Beans or lists still held in sessions' local caches.
+- Other references in services, responses, background tasks, or queues.
 
-Đối tượng trả về và đồ thị được tuần tự hóa phải đáp ứng yêu cầu `Serializable` của cơ chế mặc định. Không chỉ kiểm tra bean gốc nếu bên trong nó còn các kiểu tự định nghĩa khác.
+Returned objects and the serialized graph must satisfy the default mechanism's `Serializable` requirement. Do not check only the root bean if it contains custom types inside.
 
-### 8.2. Nhiều namespace và nhiều session
+### 8.2. Multiple Namespaces and Multiple Sessions
 
-Giả sử có 30 namespace, mỗi namespace có `<cache size="1000"/>`. Đây có thể là 30 vùng với giới hạn riêng, không phải một giới hạn tổng cộng 1.000 mục cho ứng dụng.
+Suppose there are 30 namespaces, each with `<cache size="1000"/>`. That can be 30 regions with separate limits, not a total cap of 1,000 entries for the application.
 
-Ngược lại, các namespace dùng `<cache-ref>` tới cùng cache chia sẻ giới hạn của vùng đó. Không nhân `size` thêm một lần cho mỗi namespace tham chiếu.
+Conversely, namespaces using `<cache-ref>` to the same cache share that region's limit. Do not multiply `size` once for each referencing namespace.
 
-Ngoài cấp hai, hàng chục giao dịch đang mở vẫn có thể giữ các kết quả lớn trong cache cục bộ. Giảm `size` của cấp hai không giải phóng những đối tượng vẫn còn được các session hoặc code ứng dụng tham chiếu.
+Beyond the second level, dozens of open transactions can still hold large results in local caches. Reducing second-level `size` does not free objects still referenced by active sessions or application code.
 
-### 8.3. Cách giảm chi phí trước khi tăng heap
+### 8.3. How to Reduce Cost Before Increasing Heap
 
-- Chỉ lấy các cột cần dùng, tránh tải trường văn bản hoặc nhị phân lớn vào mọi truy vấn.
-- Giới hạn số hàng và phân trang khi phù hợp với nghiệp vụ.
-- Không cache đại trà các truy vấn tìm kiếm có rất ít khả năng dùng lại cùng khóa.
-- Tách nhóm truy vấn trả kết quả rất lớn để có thể quyết định chính sách riêng.
-- Giữ session và giao dịch có vòng đời hợp lý.
-- Đo kích thước dữ liệu và phân bố truy cập trước khi tăng số mục.
+- Fetch only needed columns, avoiding loading large text or binary fields on every query.
+- Limit row counts and paginate where appropriate for the business case.
+- Do not cache search queries indiscriminately when the same key is unlikely to be reused.
+- Separate queries returning very large results so policies can be decided independently.
+- Keep session and transaction lifecycles reasonable.
+- Measure data sizes and access distributions before increasing entry counts.
 
-Không bật `readOnly=true` chỉ để tránh chi phí tuần tự hóa nếu bên gọi vẫn sửa bean kết quả. Chế độ đó có thể chia sẻ trực tiếp đối tượng và đòi hỏi cách sử dụng bất biến phù hợp.
+Do not enable `readOnly=true` just to avoid serialization cost if callers still mutate result beans. That mode can share objects directly and requires proper immutable usage.
 
-## 9. Kết hợp với vô hiệu hóa do lệnh ghi
+## 9. Combining with Write-Driven Invalidation
 
-Ví dụ namespace đọc/ghi chung:
+Example shared read/write namespace:
 
 ```xml
 <mapper namespace="example.catalog.ProductMapper">
@@ -268,33 +268,33 @@ Ví dụ namespace đọc/ghi chung:
 </mapper>
 ```
 
-Sau một lệnh ghi được xử lý và commit đúng, cơ chế vô hiệu hóa có thể làm sạch vùng trước khi đến khoảng 60 giây. `flushInterval` không trì hoãn yêu cầu xóa từ lệnh ghi cho đến hết khoảng cấu hình.
+After a write is processed and committed properly, the invalidation mechanism can clear the region before the 60-second interval arrives. `flushInterval` does not delay a write's flush request until the configured interval expires.
 
-Tương tự, LRU có thể loại một mục do đầy dù mục đó mới được nạp vài giây. Các cơ chế cùng tác động lên vùng; chúng không thay thế nhau.
+Similarly, LRU can evict an entry due to capacity even if it was loaded only seconds ago. The mechanisms act together on the region; they do not replace one another.
 
-Nếu mapper khác thay đổi cùng bảng nhưng không dùng chung cache, khoảng thời gian không sửa được thiếu sót về phạm vi vô hiệu hóa. Cần kiểm tra namespace, `cache-ref` nếu dùng, `flushCache` và các đường ghi ngoài MyBatis.
+If another mapper updates the same table without sharing the cache, a timed interval does not fix the missing invalidation scope. Inspect namespaces, `cache-ref` if used, `flushCache`, and write paths outside MyBatis.
 
-## 10. Thời hạn cache không tạo bảo đảm giao dịch
+## 10. Cache Expiration Does Not Create Transactional Guarantees
 
-Cache cấp hai gắn với cơ chế cache giao dịch của MyBatis. Kết quả đọc có thể chờ đến khi được công bố theo vòng đời giao dịch/session; yêu cầu xóa vùng cũng cần được xem trong quan hệ với commit và rollback.
+The second-level cache is tied to MyBatis's transactional cache mechanism. Read results can wait until published per the transaction/session lifecycle; region flush requests must also be viewed relative to commit and rollback.
 
-Trong môi trường đồng thời, thời điểm câu SQL chạy, thời điểm giao dịch ghi commit và thời điểm mục cache được công bố có thể khác nhau. Một kết quả được đọc từ trước không tự trở thành dữ liệu mới chỉ vì nó được đưa vào cache sau đó.
+In concurrent environments, when SQL runs, when a write transaction commits, and when a cache entry is published can all differ. An earlier-read result does not become fresh data merely because it gets placed into the cache later.
 
-Vì vậy, không suy ra rằng `flushInterval=60000` bảo đảm mọi kết quả trên mọi session luôn mới hơn 60 giây. Còn phải xét:
+Therefore, do not infer that `flushInterval=60000` guarantees every result across all sessions is always fresher than 60 seconds. You must also account for:
 
-- Thời gian và mức cô lập của giao dịch cơ sở dữ liệu.
-- Cache cục bộ của session đang hoạt động.
-- Những giao dịch đọc/ghi chồng lấn.
-- Các nguồn ghi không được cơ chế cache nhận biết.
-- Việc triển khai một hay nhiều instance ứng dụng.
+- Duration and isolation level of database transactions.
+- Local caches of active sessions.
+- Overlapping read/write transactions.
+- Write sources unknown to the cache mechanism.
+- Single-instance vs. multi-instance application deployment.
 
-Với cache mặc định trong bộ nhớ, hai JVM không tự đồng bộ chỉ vì chúng có cùng XML. Cấu hình thời hạn giống nhau cũng không làm hai vùng cache có cùng nội dung ở mọi thời điểm.
+With the default in-memory cache, two JVMs do not synchronize automatically just because they share the same XML. Identical expiration settings also do not keep two cache regions containing the same contents at every instant.
 
-## 11. Chọn cấu hình theo kiểu tải
+## 11. Choosing Configurations by Workload Pattern
 
-Các giá trị dưới đây minh họa cách suy nghĩ, không phải thông số tối ưu dùng chung cho mọi dự án.
+The values below illustrate the thought process, not universal optimal parameters for every project.
 
-### 11.1. Danh mục nhỏ, đọc nhiều, ghi ít
+### 11.1. Small Catalog, Heavy Reads, Rare Writes
 
 ```xml
 <cache eviction="LRU"
@@ -303,11 +303,11 @@ Các giá trị dưới đây minh họa cách suy nghĩ, không phải thông s
        readOnly="false"/>
 ```
 
-Có thể bắt đầu với số mục vừa phải, theo dõi tỷ lệ hit, kích thước kết quả và đường vô hiệu hóa khi cập nhật danh mục. Khoảng thời gian dài chỉ hợp lý nếu nghiệp vụ chấp nhận mức độ cũ tương ứng và các đường ghi đã được kiểm soát.
+You can start with a moderate entry count, monitor hit rates, result sizes, and invalidation paths when updating the catalog. A long interval only makes sense if the business accepts the corresponding staleness and write paths are controlled.
 
-### 11.2. Nhiều truy vấn có khóa ngẫu nhiên
+### 11.2. Many Queries with Random Keys
 
-Nếu mỗi người dùng gửi một bộ lọc gần như duy nhất, tăng `size` không chắc tăng lợi ích đáng kể. Có thể bỏ cache cấp hai cho truy vấn đó:
+If every user sends a nearly unique filter, increasing `size` is unlikely to bring significant benefit. You can skip the second-level cache for that query:
 
 ```xml
 <select id="searchProducts"
@@ -319,84 +319,84 @@ Nếu mỗi người dùng gửi một bộ lọc gần như duy nhất, tăng `
 </select>
 ```
 
-`useCache=false` không tắt cache cục bộ. Đây là quyết định riêng cho cấp hai; các khía cạnh ánh xạ và giới hạn số kết quả vẫn cần được cấu hình đầy đủ trong ứng dụng.
+`useCache=false` does not disable the local cache. This is a decision specific to the second level; mapping and result row limits still need proper configuration in the application.
 
-### 11.3. Một namespace có cả kết quả nhỏ và kết quả rất lớn
+### 11.3. One Namespace with Both Small and Very Large Results
 
-Chỉ giảm `size` có thể chưa đủ vì một mục lớn vẫn chiếm nhiều bộ nhớ. Nên xem lại phạm vi truy vấn, khả năng phân trang, cột cần lấy và việc bật cache theo từng statement.
+Reducing `size` alone may not suffice because one large entry still consumes substantial memory. Review query scope, pagination, selected columns, and per-statement cache enablement.
 
-Nếu tách namespace để có vùng riêng, cần thiết kế lại vô hiệu hóa giữa các mapper. Việc tổ chức bộ nhớ không được làm mất quan hệ nhất quán của dữ liệu.
+If splitting namespaces to give separate regions, redesign invalidation across mappers. Memory organization must not break data consistency relationships.
 
-### 11.4. Dữ liệu ghi liên tục
+### 11.4. Continuously Written Data
 
-Khi mỗi lệnh ghi lại làm sạch vùng, các mục có thể chưa được dùng lại đã bị xóa. Trước khi tăng `size` hoặc đổi LRU sang FIFO, hãy xác định cache cấp hai có phù hợp với dữ liệu đó không. Một truy vấn được tối ưu tốt và không dùng cấp hai có thể đơn giản hơn trong trường hợp này.
+When every write flushes the region, entries may be cleared before being reused. Before raising `size` or switching LRU to FIFO, determine whether second-level caching fits that data at all. A well-optimized query without second-level cache can be simpler in this case.
 
-## 12. Đo lường và kiểm thử
+## 12. Measuring and Testing
 
-Nên đo ít nhất các nhóm chỉ số sau:
+Measure at least these metric groups:
 
-| Nhóm | Điều cần quan sát |
+| Group | What to Observe |
 |---|---|
-| Hiệu quả | Số truy vấn JDBC, cache hit/miss, thời gian đáp ứng |
-| Bộ nhớ | Heap, kích thước kết quả, mức tăng sau khi nạp nhiều khóa |
-| GC | Tần suất, thời gian dừng, thay đổi hành vi khi áp lực bộ nhớ tăng |
-| Vô hiệu hóa | Tần suất ghi và số lần vùng phải làm sạch |
-| Tính đúng | Dữ liệu đọc sau commit, rollback và cập nhật từ nguồn ngoài |
+| Effectiveness | JDBC query count, cache hits/misses, response time |
+| Memory | Heap, result sizes, growth after loading many keys |
+| GC | Frequency, pause times, behavior changes under memory pressure |
+| Invalidation | Write frequency and how often the region must be cleared |
+| Correctness | Data read after commit, rollback, and external updates |
 
-### 12.1. Kiểm tra giới hạn LRU/FIFO
+### 12.1. Testing LRU/FIFO Limits
 
-Có thể dùng vùng cache nhỏ với `size="2"` trong kiểm thử riêng:
+You can use a small cache region with `size="2"` in a dedicated test:
 
-1. Session A đọc khóa A rồi commit.
-2. Session B đọc khóa B rồi commit.
-3. Một session mới đọc A để tạo thao tác truy cập lại.
-4. Một session khác đọc C rồi commit.
-5. Dùng session mới đọc các khóa để xác định mục nào đã bị loại.
+1. Session A reads key A and commits.
+2. Session B reads key B and commits.
+3. A new session reads A to trigger a re-access.
+4. Another session reads C and commits.
+5. Use a new session to read the keys and identify which entry was evicted.
 
-Với LRU, truy cập lại A ảnh hưởng lựa chọn loại bỏ; với FIFO, việc đọc lại không có ý nghĩa làm mới thứ tự thêm. Nên đếm SQL thực sự để xác định miss, đồng thời giữ mỗi bước không bị cache cục bộ che khuất.
+With LRU, re-accessing A affects eviction selection; with FIFO, re-reading does not refresh insertion order. Count actual SQL executions to identify misses while keeping each step unmasked by the local cache.
 
-### 12.2. Kiểm tra khoảng thời gian
+### 12.2. Testing Intervals
 
-Chuẩn bị một factory riêng, một mapper thử nghiệm và một khoảng thời gian đủ để quan sát:
+Prepare an isolated factory, a test mapper, and a sufficient interval to observe:
 
-1. Nạp dữ liệu và hoàn tất bước công bố vào cấp hai.
-2. Đọc lại trước khi khoảng hết để kiểm tra hit trong điều kiện kiểm soát.
-3. Sau khi khoảng đã qua với biên thời gian hợp lý, truy cập lại bằng session mới.
-4. Xác minh cache không tiếp tục phục vụ mục cũ và có lượt truy vấn nạp lại khi phù hợp.
+1. Load data and complete publishing to the second-level cache.
+2. Read again before the interval expires to verify a hit under controlled conditions.
+3. After the interval passes with a reasonable time margin, access again using a new session.
+4. Verify the cache does not keep serving the old entry and a reload query runs when appropriate.
 
-Tránh kiểm thử phụ thuộc một mốc `sleep` quá sát vì lịch chạy CI và thời điểm tạo cache có thể làm kết quả chập chờn. Nếu tự xây triển khai cache có đồng hồ thay thế được, có thể kiểm thử thời gian bằng nguồn thời gian điều khiển được; đó là đặc tính cần thiết kế riêng, không phải giả định cache mặc định đã có sẵn API đó.
+Avoid tests depending on a tight `sleep` window because CI scheduling and cache creation timing can make results flaky. If building a custom cache with an injectable clock, you can test time using a controllable time source; that is a custom feature to design, not an assumption that the default cache exposes that API.
 
-### 12.3. Kiểm tra bộ nhớ
+### 12.3. Testing Memory
 
-Tạo tập dữ liệu và chuỗi truy cập đại diện, bao gồm các kết quả lớn. Quan sát heap sau nhiều vòng nạp và loại bỏ, đồng thời xét các tham chiếu còn sống trong session và ứng dụng.
+Create representative datasets and access sequences, including large results. Observe heap across multiple load and eviction cycles while accounting for live references in sessions and the application.
 
-Không chỉ chạy với vài hàng rồi suy ra cấu hình an toàn cho truy vấn hàng chục nghìn hàng. Đối với SOFT/WEAK, không viết kiểm thử khẳng định một lời gọi `System.gc()` chắc chắn loại bỏ đúng một mục vào đúng thời điểm; API này không tạo cam kết như vậy.
+Do not run only a few rows and assume the configuration is safe for queries returning tens of thousands of rows. For SOFT/WEAK, do not write tests asserting that a `System.gc()` call definitely evicts a specific entry at an exact moment; that API makes no such guarantee.
 
-## 13. Khi dùng cache tùy chỉnh
+## 13. When Using a Custom Cache
 
-`<cache>` có thể chỉ định triển khai cache riêng. Khi đó, các thuộc tính, lớp bao và cơ chế loại bỏ có thể khác cache mặc định; cần đọc hợp đồng của triển khai thay vì mặc định mọi thuộc tính được áp dụng giống nhau.
+`<cache>` can specify a custom cache implementation. Attributes, wrappers, and eviction mechanisms may then differ from the default cache; read the implementation's contract rather than assuming all attributes apply identically.
 
-Đặc biệt, hãy xác nhận:
+In particular, verify:
 
-- Giới hạn tính theo số mục, trọng số hay số byte ước lượng.
-- Thời hạn là từ lúc ghi, từ lần truy cập gần nhất hay xóa toàn vùng.
-- Hết hạn được xử lý khi truy cập hay bởi tác vụ nền.
-- Có đồng bộ giữa nhiều instance và xử lý vô hiệu hóa thế nào.
-- Yêu cầu tuần tự hóa, an toàn luồng và hành vi khi cache gặp lỗi.
+- Whether limits count entries, weight, or estimated bytes.
+- Whether expiration runs from write time, last access time, or clears the whole region.
+- Whether expiration is handled on access or by a background job.
+- Whether it synchronizes across multiple instances and how invalidation is handled.
+- Serialization requirements, thread safety, and behavior on cache failure.
 
-Nếu nhu cầu là TTL theo từng mục, giới hạn theo trọng số và số liệu quan sát chi tiết, cần chọn hoặc xây cơ chế đáp ứng rõ các yêu cầu đó. Không đổi tên một thuộc tính thành “TTL” rồi cho rằng `flushInterval` mặc định có cùng ngữ nghĩa.
+If requirements demand per-entry TTL, weight-based limits, and detailed observability metrics, pick or build a mechanism that explicitly satisfies them. Do not rename an attribute “TTL” and assume default `flushInterval` carries the same semantics.
 
-## 14. Những nhầm lẫn cần tránh
+## 14. Misconceptions to Avoid
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate Understanding |
 |---|---|
-| `size=1000` nghĩa là giữ tối đa 1.000 hàng | Với LRU mặc định, đó là 1.000 mục truy vấn; mỗi mục có thể chứa nhiều hàng |
-| `size` đặt trần heap theo byte | Không có bảo đảm đó trong cấu hình mặc định |
-| `flushInterval` là TTL riêng cho từng mục | Cơ chế mặc định làm sạch vùng theo khoảng khi được kiểm tra |
-| Hết khoảng thì luôn có luồng nền xóa ngay | Cơ chế mặc định gắn với thao tác truy cập cache |
-| TTL đủ nhỏ thì dữ liệu luôn đúng ngay sau ghi | Phải xem cả giao dịch, vô hiệu hóa, session và nguồn ghi khác |
-| SOFT/WEAK tự giải quyết mọi áp lực bộ nhớ | Việc thu gom phụ thuộc JVM và có thể làm tăng cache miss, tải cơ sở dữ liệu |
-| Tăng `size` luôn tăng hiệu năng | Có thể tăng heap và GC trong khi tỷ lệ dùng lại vẫn thấp |
-| Chính sách cấp hai cũng giới hạn cache cục bộ | Hai cơ chế có phạm vi và vòng đời khác nhau |
+| `size=1000` means keeping at most 1,000 rows | With default LRU, it is 1,000 query entries; each entry can hold many rows |
+| `size` sets a heap ceiling in bytes | There is no such guarantee in the default configuration |
+| `flushInterval` is a per-entry TTL | The default mechanism flushes the region on an interval when checked |
+| When the interval expires, a background thread always clears immediately | The default mechanism is tied to cache access operations |
+| A small enough TTL guarantees data is always right after writes | Transactions, invalidation, sessions, and external write sources must all be considered |
+| SOFT/WEAK automatically solves all memory pressure | Collection depends on the JVM and can increase cache misses and database load |
+| Increasing `size` always boosts performance | It can grow heap and GC while reuse remains low |
+| Second-level policies also bound the local cache | The two mechanisms have different scopes and lifecycles |
 
-Một cấu hình hữu ích cần được chọn từ chuỗi truy vấn, kích thước kết quả và yêu cầu độ mới thực tế. Hãy kiểm soát dữ liệu đưa vào cache trước, sau đó chọn chính sách loại bỏ, khoảng làm sạch và số mục; cuối cùng dùng số liệu và kiểm thử giao dịch để xác nhận cấu hình đáp ứng đúng mục tiêu.
+A useful configuration must be chosen from actual query patterns, result sizes, and real freshness requirements. Control what data enters the cache first, then pick the eviction policy, flush interval, and entry count; finally, use metrics and transaction tests to confirm the setup meets your goals.

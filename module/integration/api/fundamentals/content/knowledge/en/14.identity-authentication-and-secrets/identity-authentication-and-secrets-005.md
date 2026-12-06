@@ -1,201 +1,201 @@
-# mTLS và xác thực giữa các dịch vụ bằng chứng thư ở mức khái niệm
+# mTLS and Conceptual Certificate-Based Service-to-Service Authentication
 
-## 1. Vì sao gọi API nội bộ vẫn cần xác thực danh tính?
+## 1. Why do internal API calls still need identity authentication?
 
-Một hệ thống bán hàng có hai dịch vụ:
+A sales system has two services:
 
-- **Orders Service** nhận đơn và cần kiểm tra tồn kho.
-- **Inventory Service** cung cấp `GET /v1/stock/{sku}` cho những hệ thống được phép.
+- **Orders Service** receives orders and must check inventory.
+- **Inventory Service** exposes `GET /v1/stock/{sku}` to authorized systems.
 
-Hai dịch vụ có thể chạy trong cùng cụm Kubernetes hoặc cùng mạng riêng. Nếu Inventory chỉ kiểm tra địa chỉ IP hoặc giả định “request đến từ mạng nội bộ thì đáng tin”, một workload bị xâm nhập trong mạng đó có thể giả danh Orders, gọi API và đọc dữ liệu không được phép. Ngược lại, Orders cũng có thể kết nối nhầm một endpoint được dựng lên để thu thập dữ liệu hoặc lấy token.
+Both services might run in the same Kubernetes cluster or private network. If Inventory only checks IP addresses or assumes "requests from the internal network are trustworthy," a compromised workload inside that network can impersonate Orders, call the API, and read unauthorized data. Conversely, Orders could accidentally connect to a rogue endpoint stood up to harvest data or tokens.
 
-**Mutual TLS (mTLS)** giải quyết một phần quan trọng của vấn đề: trong kết nối TLS, **hai đầu cùng chứng minh danh tính bằng chứng thư và quyền sở hữu khóa riêng**, thay vì chỉ client xác minh server như TLS thông thường. Khi cấu hình và kiểm tra đúng, hai dịch vụ có một kênh truyền được mã hóa và một cơ sở để tin rằng đối tác kết nối là một danh tính đã được hệ thống cấp quyền tin cậy.
+**Mutual TLS (mTLS)** solves a critical piece of this problem: in a TLS connection, **both sides prove their identity using certificates and possession of private keys**, rather than only the client verifying the server as in standard TLS. When properly configured and checked, both services gain an encrypted channel and a sound basis to trust that the connecting peer holds an identity trusted by the system.
 
-Tuy nhiên, **mTLS không tự quyết định dịch vụ nào được xem tồn kho, được tạo đơn hay được truy cập dữ liệu của khách**. Đó là bước **phân quyền** theo nghiệp vụ, cần được thiết kế bổ sung.
+However, **mTLS does not automatically decide which service may view inventory, create orders, or access customer data**. That is the **authorization** step under business logic, which must be designed separately.
 
-Bài thuộc chương **Danh tính, xác thực và thông tin bí mật** trong module `INTEGRATION_API_FUNDAMENTALS`. Mục tiêu của module là thiết kế API như hợp đồng giao tiếp giữa các hệ thống: từ request–response, HTTP và dữ liệu đến lỗi, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Vì vậy, bài không dừng ở định nghĩa mTLS mà giải thích **mTLS tác động thế nào đến nơi đặt kiểm tra danh tính, luồng gọi API, cấu hình hạ tầng và vận hành chứng thư**.
+This lesson belongs to the **Identity, Authentication, and Secrets** chapter in the `INTEGRATION_API_FUNDAMENTALS` module. The module aims to design APIs as communication contracts between systems: from request–response, HTTP, and data to errors, security, reliability, performance, and compatibility. Accordingly, this lesson goes beyond defining mTLS to explain **how mTLS impacts where identity checks live, API call flows, infrastructure setup, and certificate operations**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt TLS xác thực server với mTLS xác thực cả hai đầu.
-2. Giải thích vai trò của chứng thư X.509, CA, trust anchor, khóa riêng, SAN và chuỗi tin cậy.
-3. Mô tả luồng bắt tay TLS ở **mức khái niệm** và vị trí kiểm tra chứng thư client.
-4. Thiết kế ranh giới giữa **xác thực workload bằng mTLS** với **phân quyền API** và danh tính người dùng.
-5. Đánh giá mTLS trực tiếp, qua gateway/proxy và qua service mesh.
-6. Lập kế hoạch cấp phát, lưu khóa, gia hạn, thu hồi, giám sát và kiểm thử những lỗi phổ biến.
+1. Distinguish server-authenticated TLS from mutually authenticated mTLS.
+2. Explain the roles of X.509 certificates, CAs, trust anchors, private keys, SANs, and trust chains.
+3. Describe the **conceptual** TLS handshake flow and where client certificate verification happens.
+4. Design the boundary between **mTLS workload authentication** and **API authorization** plus end-user identity.
+5. Evaluate direct mTLS, gateway/proxy mTLS, and service-mesh mTLS.
+6. Plan provisioning, key storage, renewal, revocation, monitoring, and testing for common failure modes.
 
-## 2. Trước hết phân biệt năm khái niệm
+## 2. First, distinguish five concepts
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| **Danh tính (identity)** | Đầu kết nối tự nhận hoặc được cấp danh tính nào? | `orders-service` thuộc môi trường production. |
-| **Xác thực (authentication)** | Có bằng chứng hợp lệ cho danh tính đó không? | Client chứng minh sở hữu khóa riêng tương ứng chứng thư đã được tin cậy. |
-| **Phân quyền (authorization)** | Danh tính đã xác thực có được thực hiện thao tác này không? | Orders được GET số lượng khả dụng; Reporting không được sửa tồn kho. |
-| **Bảo mật kênh truyền (transport security)** | Bytes trên đường truyền có bị nghe lén/sửa trái phép không? | TLS cung cấp bảo mật và toàn vẹn cho phiên kết nối. |
-| **Quản lý bí mật (secret management)** | Khóa riêng/chứng thư được tạo, lưu, phân phối và thay thế thế nào? | Workload dùng khóa riêng không được đưa vào image hoặc Git. |
+| **Identity** | Which identity does the connecting peer claim or receive? | `orders-service` in the production environment. |
+| **Authentication** | Is there valid proof for that identity? | Client proves possession of the private key matching a trusted certificate. |
+| **Authorization** | Is the authenticated identity permitted to perform this operation? | Orders may GET available stock; Reporting may not modify inventory. |
+| **Transport security** | Can bytes on the wire be eavesdropped on or tampered with? | TLS provides confidentiality and integrity for the connection session. |
+| **Secret management** | How are private keys/certificates generated, stored, distributed, and rotated? | Workloads use private keys that are never baked into images or Git. |
 
-Một kết nối mTLS thành công có thể chứng minh **workload A đang sở hữu một khóa riêng được liên kết với một danh tính được bên B chấp nhận**. Nó **không chứng minh người dùng cuối đã đồng ý** cho thao tác hoặc dữ liệu đầu vào thuộc tenant được phép. Việc nhận biết đúng những ranh giới này giúp thiết kế API không lẫn vai trò của network, workload và business identity.
+A successful mTLS connection can prove **workload A possesses a private key bound to an identity accepted by party B**. It **does not prove an end user consented** to the operation or that input data belongs to an authorized tenant. Recognizing these boundaries prevents API designs from conflating network, workload, and business identities.
 
-## 3. TLS một chiều và mTLS khác nhau thế nào?
+## 3. How do one-way TLS and mTLS differ?
 
-Khi truy cập một website HTTPS thông thường, client thường xác minh **chứng thư của server**: chứng thư có hợp lệ không, thuộc nguồn tin cậy không, danh tính server có khớp đích cần kết nối không. Client thường không cung cấp chứng thư riêng; website có thể xác thực người dùng bằng session cookie hoặc token sau khi kênh đã hình thành.
+When accessing a typical HTTPS website, the client verifies the **server's certificate**: is it valid, from a trusted source, and does the server identity match the intended target? The client usually does not provide its own certificate; the website may authenticate users later using session cookies or tokens once the channel is established.
 
-Với **mTLS**, ngoài việc client xác minh server, **server cũng yêu cầu và xác minh chứng thư client** trước khi chấp nhận giao tiếp ứng dụng theo chính sách.
+With **mTLS**, in addition to the client verifying the server, **the server requests and verifies a client certificate** before allowing application communication per policy.
 
-| Tiêu chí | TLS xác thực server | mTLS |
+| Criterion | Server-authenticated TLS | mTLS |
 |---|---|---|
-| Chứng thư server | Có, client xác minh | Có, client xác minh |
-| Chứng thư client | Không nhất thiết có | Có khi chính sách yêu cầu, server xác minh |
-| Điều hai phía xác thực | Client xác thực server | Client xác thực server và server xác thực client |
-| Mã hóa/toàn vẹn kết nối | Có | Có |
-| Nhận biết workload gọi API | Cần cơ chế khác ở tầng ứng dụng nếu muốn | Có bằng chứng qua client certificate, nếu kiểm tra đúng |
-| Phân quyền endpoint | Vẫn cần | Vẫn cần |
-| Quản lý PKI | Thường phía server là chính | Cần quản lý chứng thư/khóa và tin cậy của **cả client lẫn server** |
-| Hệ quả khi certificate hết hạn | Client không thể xác thực server | Một trong hai đầu có thể không xác thực được đầu kia |
+| Server certificate | Yes, verified by client | Yes, verified by client |
+| Client certificate | Not necessarily present | Present when required by policy, verified by server |
+| What each side authenticates | Client authenticates server | Client authenticates server and server authenticates client |
+| Connection encryption/integrity | Yes | Yes |
+| Identifying the calling workload | Needs another mechanism at the application layer if desired | Evidenced via client certificate, if properly verified |
+| Endpoint authorization | Still needed | Still needed |
+| PKI management | Primarily server-side | Requires managing certificates/keys and trust for **both client and server** |
+| Impact when certificate expires | Client cannot authenticate server | Either side may fail to authenticate the other |
 
-**mTLS không phải một giao thức HTTP mới.** GET, POST, PATCH, status code và body JSON vẫn có ý nghĩa như trước; khác biệt nằm ở lớp bảo mật kết nối và thông tin danh tính mà hạ tầng/API có thể sử dụng.
+**mTLS is not a new HTTP protocol.** GET, POST, PATCH, status codes, and JSON bodies retain their exact meanings; the difference lies in connection-layer security and the identity information available to infrastructure and APIs.
 
-## 4. Những thành phần tạo nên mTLS
+## 4. Components that make up mTLS
 
-### 4.1. Chứng thư số (certificate)
+### 4.1. Digital certificate
 
-Trong hệ thống phổ biến, chứng thư **X.509** ràng buộc một **khóa công khai** với thông tin danh tính, giới hạn sử dụng và chữ ký của bên phát hành. Chứng thư thường chứa:
+In widespread systems, an **X.509** certificate binds a **public key** to identity information, usage constraints, and the issuer's signature. A certificate typically contains:
 
-- **Subject** và/hoặc **Subject Alternative Name (SAN)**: các thông tin danh tính được dùng theo profile/policy.
-- **Public key**: khóa công khai để thực hiện các phép chứng minh mật mã tương ứng.
-- **Issuer**: tổ chức/CA đã phát hành.
+- **Subject** and/or **Subject Alternative Name (SAN)**: identity fields evaluated per profile/policy.
+- **Public key**: public key used in corresponding cryptographic proofs.
+- **Issuer**: organization/CA that issued the certificate.
 - **Validity**: `notBefore`, `notAfter`.
-- **Serial number** và chữ ký của bên phát hành.
-- Các extension như **Key Usage**, **Extended Key Usage (EKU)**, Basic Constraints, Authority Key Identifier.
+- **Serial number** and issuer signature.
+- Extensions such as **Key Usage**, **Extended Key Usage (EKU)**, Basic Constraints, and Authority Key Identifier.
 
-**Chứng thư không phải là khóa riêng.** Có thể công bố chứng thư theo nhu cầu, nhưng **khóa riêng tương ứng phải được bảo vệ nghiêm ngặt**. Nếu kẻ tấn công lấy được khóa riêng và có một chứng thư hợp lệ, họ có thể tìm cách giả danh workload trong thời gian thông tin đó còn được chấp nhận.
+**A certificate is not a private key.** Certificates can be published as needed, whereas **the matching private key must be strictly protected**. If an attacker obtains the private key alongside a valid certificate, they can attempt to impersonate the workload while those credentials remain accepted.
 
-### 4.2. Khóa riêng và bằng chứng sở hữu
+### 4.2. Private key and proof of possession
 
-Workload giữ một **private key**. Khi bắt tay TLS, nó chứng minh rằng mình sở hữu khóa riêng khớp với public key trong chứng thư, thông qua các bước mật mã của phiên TLS. Khóa riêng **không được gửi qua mạng để chứng minh danh tính**.
+A workload holds a **private key**. During the TLS handshake, it proves possession of the private key matching the certificate's public key through TLS cryptographic steps. The private key **is never sent over the network to prove identity**.
 
-Điều này khác việc hai service chia sẻ cùng một API key và chỉ cần gửi chuỗi bí mật đó trong một HTTP header. Với chứng thư khóa công khai, việc xác minh dựa trên khóa công khai, chữ ký chứng thư và các phép chứng minh sở hữu khóa riêng.
+This differs from two services sharing an API key and sending that secret string in an HTTP header. With public-key certificates, verification relies on the public key, the certificate signature, and cryptographic proof of private key possession.
 
-### 4.3. Certificate Authority (CA) và trust anchor
+### 4.3. Certificate Authority (CA) and trust anchor
 
-CA phát hành hoặc xác nhận các chứng thư theo chính sách. Một chuỗi có thể gồm:
+A CA issues or signs certificates under policy. A chain may look like:
 
 ```text
 Root CA (trust anchor)
     └── Intermediate CA
-          └── Leaf certificate của orders-service
+          └── Leaf certificate of orders-service
 ```
 
-Khi Inventory xác minh chứng thư Orders, nó cần xây dựng **đường tin cậy phù hợp** đến một trust anchor đã cấu hình và kiểm tra các điều kiện về thời hạn, chữ ký, mục đích sử dụng, danh tính và chính sách.
+When Inventory verifies Orders' certificate, it must construct a **valid trust path** to a configured trust anchor and check validity period, signatures, key usage, identity, and policy.
 
-**Tin được CA chưa đủ để cho phép truy cập.** Một CA có thể phát hành chứng thư cho hàng trăm service. Nếu Inventory chấp nhận mọi chứng thư do CA đó cấp mà không kiểm tra danh tính và quyền, mọi workload cùng vùng tin cậy có thể trở thành “Orders” trên phương diện khả năng gọi API.
+**Trusting the CA is not enough to allow access.** One CA may issue certificates for hundreds of services. If Inventory accepts every certificate issued by that CA without checking identity and permissions, every workload in that trust domain effectively becomes "Orders" when calling the API.
 
-### 4.4. Server và client certificate đều có chính sách sử dụng
+### 4.4. Both server and client certificates have usage policies
 
-Thông thường chứng thư dùng để xác thực TLS server có **EKU `serverAuth`**, còn chứng thư dùng để xác thực TLS client có **EKU `clientAuth`** khi profile yêu cầu. Việc kiểm tra còn phụ thuộc vào X.509 profile và TLS implementation.
+Typically, TLS server certificates carry **EKU `serverAuth`**, while TLS client certificates carry **EKU `clientAuth`** when required by profile. Exact checks depend on the X.509 profile and TLS implementation.
 
-Không cấp một chứng thư có quyền sử dụng quá rộng chỉ để tiện vận hành. Chính sách chứng thư cần quy định **mục đích, thời hạn, tên workload, namespace/tenant, môi trường và nguồn phát hành** để giảm rủi ro nhầm vai trò.
+Never issue an overly broad certificate solely for operational convenience. Certificate policies should specify **purpose, lifetime, workload name, namespace/tenant, environment, and issuing authority** to reduce role-confusion risks.
 
-## 5. Xác minh danh tính từ SAN: đừng chỉ kiểm tra “certificate có chữ ký đúng”
+## 5. Verifying identity from SAN: do not merely check "valid signature"
 
-Giả sử Inventory kết nối tới tên công khai/nội bộ `inventory.svc.example.test`. Với DNS-based server identity, client cần kiểm tra chứng thư server có chứa danh tính DNS phù hợp trong **SAN**, theo quy tắc nhận diện dịch vụ và profile được sử dụng.
+Suppose Inventory is reached via internal/public name `inventory.svc.example.test`. With DNS-based server identity, the client must check that the server certificate contains the matching DNS identity in **SAN**, following service-identity validation rules and the active profile.
 
-Đối với client certificate, server có thể sử dụng một định danh workload từ SAN, ví dụ:
+For a client certificate, the server can extract a workload identifier from SAN, for example:
 
 ```text
 URI SAN:
 spiffe://prod.example.test/ns/orders/sa/orders-api
 ```
 
-Đây là ví dụ về **SPIFFE ID**: `spiffe://...` định danh một workload trong trust domain theo mô hình SPIFFE. Thư viện TLS thông thường **không tự hiểu hoặc tự cấp quyền cho mọi SPIFFE ID** chỉ vì chuỗi xuất hiện trong chứng thư. Cần cơ chế cấp phát workload identity, kiểm tra trust bundle và policy cho phép những identity cụ thể.
+This is an example of a **SPIFFE ID**: `spiffe://...` identifies a workload inside a trust domain under the SPIFFE model. Standard TLS libraries **do not automatically understand or authorize SPIFFE IDs** simply because the string appears in a certificate. You need workload identity issuance, trust bundle verification, and policy allowing specific identities.
 
-Một chính sách cho Inventory có thể là:
+A policy for Inventory might look like:
 
 ```text
-Đối tác TLS được tin:
-  CA/trust domain đã phê duyệt
-  chứng thư còn hạn và có usage phù hợp
+Trusted TLS peer:
+  Approved CA / trust domain
+  Unexpired certificate with valid usage
   SAN identity = spiffe://prod.example.test/ns/orders/sa/orders-api
 
-Quyền API:
-  GET /v1/stock/{sku}: cho phép theo role/policy
-  POST /v1/stock-adjustments: không cho phép Orders theo policy ví dụ
+API permissions:
+  GET /v1/stock/{sku}: allowed per role/policy
+  POST /v1/stock-adjustments: disallowed for Orders per example policy
 ```
 
-Điểm cần nhớ:
+Key reminders:
 
-- **Hostname/SAN của server:** xác minh đúng server mà client muốn gọi.
-- **SAN hoặc danh tính của client:** xác minh workload đã được cấp chứng thư.
-- **Authorization policy:** quyết định workload đó có được thực hiện hành động cụ thể.
-- **Môi trường/trust domain:** không vô tình coi identity của `dev` tương đương `prod`.
+- **Server hostname/SAN:** verifies the client connected to the intended server.
+- **Client SAN or identity:** verifies which workload was issued the certificate.
+- **Authorization policy:** decides whether that workload may perform a specific action.
+- **Environment/trust domain:** never accidentally treat a `dev` identity as equivalent to `prod`.
 
-Không nên dựa vào **Common Name (CN)** như một lối tắt phổ quát thay cho quy tắc xác minh SAN hiện đại. Các trường chứng thư phải được diễn giải theo profile và giao thức cụ thể.
+Do not rely on **Common Name (CN)** as a universal shortcut instead of modern SAN validation rules. Certificate fields must be interpreted according to the exact profile and protocol.
 
-## 6. Bắt tay mTLS ở mức khái niệm
+## 6. Conceptual mTLS handshake
 
-Một kết nối từ Orders đến Inventory có thể được mô tả như sau:
+A connection from Orders to Inventory can be described as follows:
 
 ```mermaid
 sequenceDiagram
     participant O as Orders / TLS client
     participant I as Inventory / TLS server
-    O->>I: Bắt đầu TLS, đề xuất phiên bản/cipher
-    I-->>O: Tham số TLS + server certificate
-    O->>O: Xác minh chain, server identity, usage, validity
-    I-->>O: Yêu cầu client certificate theo chính sách
-    O->>I: Client certificate + bằng chứng sở hữu private key
-    I->>I: Xác minh chain, client identity, usage, validity
-    O-->>I: Hoàn tất xác nhận handshake
-    Note over O,I: Kênh TLS được xác lập nếu cả hai kiểm tra hợp lệ
+    O->>I: Start TLS, propose version/ciphers
+    I-->>O: TLS parameters + server certificate
+    O->>O: Verify chain, server identity, usage, validity
+    I-->>O: Request client certificate per policy
+    O->>I: Client certificate + proof of private key possession
+    I->>I: Verify chain, client identity, usage, validity
+    O-->>I: Complete handshake confirmation
+    Note over O,I: TLS channel established if both checks pass
     O->>I: GET /v1/stock/p_204
-    I->>I: Áp dụng authorization theo workload và tác vụ
-    I-->>O: 200 OK hoặc lỗi HTTP phù hợp
+    I->>I: Apply authorization by workload and operation
+    I-->>O: 200 OK or appropriate HTTP error
 ```
 
-Đây là **sơ đồ khái niệm**, không biểu diễn chính xác thứ tự và tên của tất cả handshake messages trong TLS 1.2/TLS 1.3. Những phiên bản TLS có trình tự và cấu trúc thông điệp khác nhau, nhưng ý chính không đổi: hai đầu thỏa thuận kênh bảo mật và thực hiện kiểm tra danh tính đã cấu hình **trước khi xử lý request ứng dụng**.
+This is a **conceptual diagram**; it does not depict the exact message ordering or names of TLS 1.2 vs. TLS 1.3 handshake messages. TLS versions differ in message sequence and structure, yet the core idea remains unchanged: both sides negotiate a secure channel and perform configured identity checks **before processing application requests**.
 
-### Tại mỗi đầu cần kiểm tra điều gì?
+### What must each side verify?
 
-**Orders xác minh Inventory:**
+**Orders verifies Inventory:**
 
-1. Chứng thư server có đường tin cậy hợp lệ đến trust anchor được phép.
-2. Thời hạn, thuật toán và mục đích sử dụng đáp ứng chính sách.
-3. Server identity/SAN khớp chính xác dịch vụ dự định kết nối.
-4. Chứng thư và đường tin cậy không bị từ chối bởi chính sách thu hồi/rủi ro đang áp dụng.
-5. Không chấp nhận certificate sai chỉ vì dịch vụ đang ở mạng nội bộ.
+1. Server certificate has a valid trust path to an allowed trust anchor.
+2. Validity period, algorithms, and key usage meet policy.
+3. Server identity/SAN exactly matches the intended target service.
+4. Certificate and trust path are not rejected by active revocation/risk policies.
+5. Never accept an invalid certificate just because the service is on an internal network.
 
-**Inventory xác minh Orders:**
+**Inventory verifies Orders:**
 
-1. Client đã cung cấp chứng thư nếu endpoint yêu cầu mTLS.
-2. Chứng thư client thuộc CA/trust domain được chấp nhận và có usage phù hợp.
-3. Client chứng minh sở hữu private key.
-4. Identity trong chứng thư nằm trong danh sách workload được phép kết nối.
-5. Authorization sau xác thực kiểm tra quyền của Orders cho từng API, tenant và thao tác.
+1. Client provided a certificate if the endpoint requires mTLS.
+2. Client certificate belongs to an accepted CA/trust domain and has proper usage.
+3. Client proved possession of the private key.
+4. Identity in the certificate is among the workloads permitted to connect.
+5. Post-authentication authorization checks Orders' permissions per API, tenant, and operation.
 
-**Không bật `insecureSkipVerify` hoặc tương đương trong production** để né lỗi chứng thư. Bỏ kiểm tra server certificate có thể khiến client kết nối nhầm kẻ giả mạo, làm suy yếu mục tiêu cốt lõi của TLS.
+**Never enable `insecureSkipVerify` or equivalent in production** to work around certificate errors. Skipping server certificate validation can let the client connect to an imposter, undermining the core purpose of TLS.
 
-## 7. Danh tính workload khác danh tính người dùng cuối
+## 7. Workload identity differs from end-user identity
 
-Một request có thể đi qua:
+A request may flow through:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> G[API Gateway]
+    U[User] --> G[API Gateway]
     G --> O[Orders Service]
     O --> I[Inventory Service]
     O --> P[Payments Service]
 ```
 
-Ở đây tồn tại ít nhất hai nhóm danh tính:
+At least two identity groups exist here:
 
-- **End-user identity:** người dùng đã đăng nhập, role, tenant hoặc quyền thực hiện thao tác.
-- **Workload/service identity:** tiến trình hoặc dịch vụ nào đang thực hiện cuộc gọi giữa các thành phần.
+- **End-user identity:** the logged-in user, roles, tenant, or operation permissions.
+- **Workload/service identity:** which process or service is making the inter-component call.
 
-mTLS giữa Orders và Inventory giúp Inventory xác thực rằng **caller là workload Orders được cấp danh tính tương ứng**, nhưng chưa chứng minh request được khởi tạo bởi người dùng nào hay người ấy có quyền mua hàng.
+mTLS between Orders and Inventory lets Inventory verify that **the caller is the `orders` workload issued that identity**, yet it does not prove which user initiated the request or whether that user is allowed to purchase items.
 
-Một hệ thống có thể sử dụng thêm **access token** ở tầng HTTP để mang phạm vi quyền hoặc thông tin ủy quyền thích hợp. Inventory cần xác minh token theo thiết kế, tránh coi những trường do client tự gửi như `X-User-Id` là bằng chứng người dùng hợp lệ.
+A system may also use an **access token** at the HTTP layer to carry permission scopes or appropriate delegation context. Inventory must validate the token per design rather than trusting client-supplied fields like `X-User-Id` as valid user proof.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/stock/p_204 HTTP/1.1
@@ -205,229 +205,229 @@ Accept: application/json
 X-Request-Id: req_901
 ```
 
-mTLS và `Authorization` không loại trừ nhau; chúng cung cấp những bằng chứng khác nhau nếu hệ thống triển khai đúng.
+mTLS and `Authorization` are not mutually exclusive; they provide distinct forms of evidence when implemented properly.
 
-### Tránh nhầm “dịch vụ được tin” với “mọi hành động đều được phép”
+### Avoid confusing "trusted service" with "every action permitted"
 
-Orders có thể được quyền **GET tồn kho khả dụng**, nhưng không có quyền **thay đổi số lượng thực tế**. Cơ chế phân quyền nên dựa trên identity được xác thực, thao tác, tài nguyên và bối cảnh nghiệp vụ, không chỉ `subject=Orders` rồi cho phép tất cả.
+Orders might be allowed to **GET available stock**, yet forbidden from **modifying actual inventory counts**. Authorization should evaluate the authenticated identity, operation, resource, and business context—not just `subject=Orders` granting blanket access.
 
-## 8. Chứng thư client có thể đại diện một instance hay cả workload?
+## 8. Can a client certificate represent one instance or an entire workload?
 
-Tùy cách thiết kế, các replica của Orders có thể:
+Depending on the design, replicas of Orders may:
 
-- Mỗi instance có **khóa riêng và certificate riêng**, nhưng đều mang cùng danh tính workload đã được cấp.
-- Có danh tính riêng từng instance để phục vụ audit/kiểm soát chi tiết.
-- Dùng chứng thư ngắn hạn do nền tảng danh tính tự động cấp cho mỗi workload khi khởi chạy.
+- Each hold a **unique private key and certificate**, all carrying the same granted workload identity.
+- Carry per-instance identities for finer-grained auditing/control.
+- Use short-lived certificates automatically issued by an identity platform at workload startup.
 
-Không nên chia sẻ **một khóa riêng tĩnh dài hạn** cho mọi replica chỉ vì dễ cấu hình: rò khóa ở một nơi có thể ảnh hưởng cả nhóm. Đồng thời, không bắt ứng dụng gắn business logic vào serial number của leaf certificate khi ý nghĩa cần kiểm tra là danh tính logic của workload.
+Never share **a single long-lived static private key** across all replicas solely for setup convenience: a key leak in one place compromises the whole group. At the same time, avoid coupling application business logic to a leaf certificate's serial number when the check actually concerns the workload's logical identity.
 
-**Cần phân biệt:**
+**Distinguish:**
 
-- **Certificate instance:** chứng thư/khóa cụ thể đang được trình bày.
-- **Workload identity:** tên logic mà hệ thống tin cậy, ví dụ `orders-service` trong namespace xác định.
-- **Authorized role:** tập thao tác mà identity được phép làm với Inventory.
+- **Certificate instance:** the specific certificate/key currently presented.
+- **Workload identity:** the logical name trusted by the system, e.g., `orders-service` in a defined namespace.
+- **Authorized role:** the set of operations that identity is permitted to perform on Inventory.
 
-Ba giá trị có thể liên quan nhưng không đồng nhất.
+These three values are related, not identical.
 
-## 9. mTLS được triển khai ở đâu trong một kiến trúc API?
+## 9. Where is mTLS deployed in an API architecture?
 
-### 9.1. mTLS trực tiếp giữa hai ứng dụng
+### 9.1. Direct mTLS between two applications
 
-Ứng dụng Orders sở hữu TLS client và Inventory sở hữu TLS server. Mỗi bên trực tiếp quản lý trust store, certificate và policy.
+The Orders application owns the TLS client and Inventory owns the TLS server. Each side directly manages its trust store, certificates, and policies.
 
 ```text
 Orders application  ==mTLS==>  Inventory application
 ```
 
-Ưu điểm: phạm vi bảo vệ dễ hiểu, định danh của kết nối có thể gắn trực tiếp với ứng dụng. Đánh đổi: mỗi ứng dụng phải cấu hình TLS, key, trust store và rotation chính xác; thư viện/runtime có thể khác nhau.
+Pros: clear protection boundary; connection identity ties directly to the application. Trade-offs: each application must configure TLS, keys, trust stores, and rotation accurately across potentially different libraries/runtimes.
 
-### 9.2. Gateway hoặc load balancer chấm dứt TLS
+### 9.2. Gateway or load balancer terminating TLS
 
 ```text
 Orders  ==mTLS==>  API Gateway  ==TLS/mTLS?==>  Inventory
 ```
 
-Nếu gateway **terminate TLS**, Inventory không trực tiếp nhìn thấy chứng thư của Orders trên kết nối mới từ gateway, trừ khi hạ tầng chuyển tiếp identity một cách được bảo vệ và có hợp đồng. Kết nối thứ hai cần được bảo vệ theo chính sách riêng.
+If the gateway **terminates TLS**, Inventory does not directly see Orders' certificate on the new connection from the gateway unless infrastructure forwards the identity securely under a contract. The second connection requires its own protection per policy.
 
-**Không gọi đây là “mTLS end-to-end” chỉ vì hop đầu có mTLS.** Hãy mô tả từng hop:
+**Never call this "end-to-end mTLS" just because the first hop uses mTLS.** Describe each hop explicitly:
 
-- Ai là TLS client/server ở từng kết nối?
-- CA và certificate identity nào được kiểm tra?
-- Identity của caller gốc được chuyển tiếp bằng cơ chế đáng tin nào?
-- Inventory đang xác thực **gateway** hay **Orders**?
-- Hop phía sau có chạy plaintext không, và rủi ro nào được chấp nhận?
+- Who is the TLS client/server on each connection?
+- Which CA and certificate identity are checked?
+- By what trusted mechanism is the original caller's identity propagated?
+- Is Inventory authenticating the **gateway** or **Orders**?
+- Does the downstream hop run plaintext, and what risks are accepted?
 
-### 9.3. Service mesh dùng sidecar hoặc proxy
+### 9.3. Service mesh using sidecars or proxies
 
-Một số mesh quản lý kết nối mTLS **giữa các proxy/sidecar**, thay vì buộc ứng dụng tự giữ chứng thư.
+Some meshes manage mTLS connections **between proxies/sidecars**, rather than requiring applications to hold certificates directly.
 
 ```text
 Orders app --local--> Orders proxy ==mTLS==> Inventory proxy --local--> Inventory app
 ```
 
-Ưu điểm: chứng thư, rotation, xác thực workload và policy truyền tải có thể được vận hành thống nhất. Tuy nhiên:
+Pros: certificates, rotation, workload authentication, and transport policies can be operated uniformly. However:
 
-- Đoạn **app → proxy** và **proxy → app** là một ranh giới riêng, có thể dùng local socket, plaintext hoặc cơ chế bảo vệ khác theo nền tảng.
-- Inventory app có thể chỉ thấy kết nối từ proxy, không trực tiếp thực hiện TLS handshake với Orders.
-- Nếu ứng dụng cần biết workload gốc, mesh phải cung cấp thông tin danh tính theo kênh đáng tin và policy phù hợp.
-- Cấu hình **permissive mode**, bypass hoặc port không được bảo vệ có thể khiến kết nối không thực sự bắt buộc mTLS.
+- The **app → proxy** and **proxy → app** segments form separate boundaries, using local sockets, plaintext, or platform-specific protections.
+- The Inventory app may see only a connection from its local proxy, never directly performing a TLS handshake with Orders.
+- If the app needs the calling workload's identity, the mesh must supply identity info via a trusted channel and matching policy.
+- **Permissive mode**, bypasses, or unprotected ports can leave connections without mandatory mTLS.
 
-Có mesh không nghĩa mọi kết nối tự động đã an toàn. Phải kiểm thử đường đi thực tế, kể cả traffic ngoài mesh và các route ngoại lệ.
+Having a mesh does not automatically mean every connection is secure. Test actual traffic paths, including out-of-mesh traffic and exception routes.
 
-### 9.4. API Gateway phía Internet và mTLS nội bộ
+### 9.4. Internet-facing API Gateway with internal mTLS
 
-Một người dùng bên ngoài có thể kết nối tới API Gateway bằng HTTPS thông thường và token/session; gateway kết nối nội bộ tới Orders bằng mTLS. Đây là hai hợp đồng khác nhau:
+An external user may connect to the API Gateway over standard HTTPS with a token/session, while the gateway connects internally to Orders over mTLS. These are two distinct contracts:
 
-- **Người dùng ↔ Gateway:** authentication người dùng và API-level authorization.
-- **Gateway ↔ Orders:** workload identity và authorization nội bộ.
-- **Orders ↔ Inventory:** workload identity của Orders và quyền của dịch vụ.
+- **User ↔ Gateway:** user authentication and API-level authorization.
+- **Gateway ↔ Orders:** workload identity and internal authorization.
+- **Orders ↔ Inventory:** Orders' workload identity and service permissions.
 
-Không bắt mọi trình duyệt của người dùng cung cấp client certificate chỉ vì tổ chức đã chọn mTLS nội bộ. Ngược lại, mTLS từ gateway đến service cũng không thay thế việc xác minh người dùng ở tầng ứng dụng.
+Do not force every user's browser to present a client certificate just because internal services use mTLS. Conversely, mTLS from gateway to service does not replace authenticating the end user at the application layer.
 
-## 10. Chứng thư do ai cấp và quản lý tin cậy như thế nào?
+## 10. Who issues certificates and how is trust managed?
 
-Một hệ thống mTLS cần **PKI (Public Key Infrastructure)** hoặc cơ chế danh tính workload tương đương để quản lý nguồn phát hành và trust.
+An mTLS system requires a **PKI (Public Key Infrastructure)** or equivalent workload identity mechanism to manage issuance and trust.
 
-Vòng đời cấp phát ở mức khái niệm:
+Conceptual issuance lifecycle:
 
 ```mermaid
 flowchart TD
-    A[Workload khởi chạy với bootstrap identity được xác thực] --> B[Đề nghị cấp certificate hoặc CSR]
-    B --> C[Control plane/CA xác thực quyền yêu cầu identity]
-    C --> D[Phát hành leaf certificate ngắn hạn theo policy]
-    D --> E[Workload/proxy nạp cert, key và trust bundle]
-    E --> F[Thiết lập mTLS và xác minh identity đối tác]
-    F --> G[Giám sát hết hạn và gia hạn tự động]
-    G --> H[Thay cert/key an toàn, duy trì kết nối]
-    H --> I[Thu hồi/loại bỏ identity khi workload không còn được phép]
+    A[Workload starts with verified bootstrap identity] --> B[Requests certificate or submits CSR]
+    B --> C[Control plane/CA verifies authorization for identity]
+    C --> D[Issues short-lived leaf certificate per policy]
+    D --> E[Workload/proxy loads cert, key, and trust bundle]
+    E --> F[Establishes mTLS and verifies peer identity]
+    F --> G[Monitors expiration and renews automatically]
+    G --> H[Swaps cert/key safely, preserving connections]
+    H --> I[Revokes/removes identity when workload is retired]
 ```
 
-**Khâu quan trọng nhất không chỉ là ký CSR mà là xác minh quyền được mang danh tính.** Nếu một workload bất kỳ có thể yêu cầu CA cấp certificate mang SAN của Orders, hệ thống mất khả năng xác thực đáng tin dù thuật toán mật mã vẫn đúng.
+**The hardest part is not signing the CSR, but verifying authority to hold the identity.** If an arbitrary workload can ask the CA for a certificate bearing Orders' SAN, the system loses trustworthy authentication even though the cryptography remains mathematically sound.
 
 ### 10.1. Bootstrap identity
 
-Trước khi có chứng thư, hệ thống cần một cách tin cậy để biết workload nào đang yêu cầu cấp. Ví dụ nền tảng có thể xác minh service account, node identity, attestation hoặc một cơ chế danh tính đã được cấu hình. Thiết kế phải ngăn một ứng dụng của tenant A tự xin chứng thư của tenant B.
+Before obtaining a certificate, the system needs a trustworthy way to know which workload is requesting issuance. For instance, the platform may verify a service account, node identity, attestation, or configured identity mechanism. The design must stop a tenant A application from requesting a certificate for tenant B.
 
-### 10.2. CSR không phải chứng thư tự cấp quyền
+### 10.2. A CSR is not a self-issued permission slip
 
-CSR (Certificate Signing Request) thường chứa khóa công khai và thông tin được đề nghị. **Bản thân CSR không chứng minh caller được quyền mang identity đã đề nghị**. CA/control plane phải đối chiếu quyền với nguồn tin cậy, áp chính sách SAN, thời hạn, EKU và giới hạn của từng workload.
+A CSR (Certificate Signing Request) typically holds a public key and requested identity fields. **The CSR itself does not prove the caller is authorized to hold the requested identity.** The CA/control plane must verify entitlement against a trusted source and enforce SAN, lifetime, EKU, and per-workload policies.
 
-### 10.3. Trust bundle và phân tách môi trường
+### 10.3. Trust bundles and environment separation
 
-Client và server cần có **trust store/bundle** chứa trust anchors phù hợp. Nên tách rõ những vùng tin cậy như production, staging, development hoặc tenant nhạy cảm. Nếu dùng chung CA cho nhiều vùng, policy vẫn phải ngăn identity của vùng thấp được chấp nhận như identity của vùng cao.
+Clients and servers need a **trust store/bundle** holding valid trust anchors. Clearly separate trust domains across production, staging, development, or sensitive tenants. If sharing a CA across environments, policies must still prevent low-trust environment identities from being accepted in higher-trust environments.
 
-Không import mọi root CA có thể tìm được “để khỏi lỗi”. Mở rộng trust store làm tăng số chứng thư có khả năng được chấp nhận và có thể tạo lỗ hổng khi policy identity quá rộng.
+Never import every root CA you can find "just to stop errors." Widening the trust store increases the set of acceptable certificates and can create vulnerabilities when identity policies are overly broad.
 
-## 11. Quản lý khóa riêng như một bí mật quan trọng
+## 11. Managing private keys as critical secrets
 
-Khóa riêng là bí mật có thể cho phép giả danh workload. Một số nguyên tắc:
+A private key is a secret that enables impersonating a workload. Core principles:
 
-- Tạo và bảo vệ khóa bằng cơ chế phù hợp môi trường; cân nhắc HSM/TPM/KMS hoặc key store không xuất khóa khi yêu cầu rủi ro cao.
-- Không commit file `client.key`/`server.key` vào Git, Docker image, bài test hay file cấu hình công khai.
-- Không in khóa riêng, bearer token, URL ký hoặc dữ liệu bí mật vào log/trace.
-- Giới hạn process, user, filesystem permissions và runtime có thể đọc khóa.
-- Sử dụng certificate/khóa có thời hạn và luân chuyển phù hợp, tránh phụ thuộc vào một khóa tĩnh nhiều năm.
-- Thu hồi/xóa quyền truy cập khi workload bị gỡ hoặc bị nghi ngờ xâm nhập.
-- Xác định cơ chế sao lưu và phục hồi phù hợp: sao lưu khóa có thể làm tăng bề mặt lộ bí mật; với khóa có thể cấp lại, đôi khi cấp mới an toàn hơn sao lưu tùy tiện.
+- Generate and protect keys suitably for the environment; consider HSM/TPM/KMS or non-exportable key stores for higher risk profiles.
+- Never commit `client.key`/`server.key` files to Git, Docker images, tests, or public configuration files.
+- Never print private keys, bearer tokens, signed URLs, or secret data into logs or traces.
+- Restrict which processes, OS users, filesystem permissions, and runtimes can read keys.
+- Use bounded certificate/key lifetimes and rotate them rather than relying on a static multi-year key.
+- Revoke/remove access when a workload is decommissioned or suspected of compromise.
+- Define backup and recovery carefully: backing up keys expands exposure; for re-issuable keys, issuing fresh ones is often safer than ad-hoc backups.
 
-File certificate **không phải private key**, nhưng vẫn có thể chứa thông tin về hostname/organization và cần quản lý phân phối theo yêu cầu. Nhất thiết bảo vệ private key, đồng thời kiểm soát sự thay thế chứng thư không hợp lệ.
+A certificate file **is not a private key**, though it may still reveal hostnames/organizations and require controlled distribution per policy. Always guard the private key while also preventing unauthorized certificate substitution.
 
-## 12. Gia hạn và thay thế chứng thư không làm gián đoạn dịch vụ
+## 12. Renewing and rotating certificates without service disruption
 
-Một certificate có `notAfter`; sau thời điểm đó, peer có thể từ chối nếu kiểm tra đúng. Do đó, cấp chứng thư không phải thao tác một lần.
+A certificate has a `notAfter` timestamp; after that, peers enforcing checks will reject it. Certificate issuance is therefore not a one-time task.
 
-Một chiến lược thực tế:
+A practical strategy:
 
-1. Chứng thư được cấp với thời hạn phù hợp chính sách; nên dùng **short-lived certificates** khi có nền tảng tự động hóa tốt.
-2. Workload/proxy biết thời hạn và bắt đầu gia hạn **trước khi gần hết hạn**.
-3. Cert/key mới được kiểm tra, nạp và thử với peer/trust bundle phù hợp.
-4. Trong cửa sổ chuyển đổi, các trust anchors/intermediate cần thiết được phân phối có **khoảng chồng lấn có kiểm soát**.
-5. Kết nối mới bắt đầu dùng chứng thư mới; kiểm tra tác động của kết nối đã duy trì trước đó.
-6. Chứng thư cũ và key cũ được loại bỏ theo quy trình; giám sát lỗi handshake, các node chưa cập nhật và quyền truy cập.
-7. Có phương án rollback **không mở lại certificate đã bị thu hồi vì lộ khóa**.
+1. Issue certificates with policy-aligned lifetimes; prefer **short-lived certificates** when solid automation exists.
+2. Workloads/proxies track expiration and start renewal **well before expiry**.
+3. New certs/keys are validated, loaded, and tested against appropriate peers/trust bundles.
+4. During transition windows, distribute required trust anchors/intermediates with a **controlled overlap period**.
+5. New connections begin using the new certificate; assess impact on long-lived existing connections.
+6. Retire old certificates and keys per procedure; monitor handshake failures, unupdated nodes, and access errors.
+7. Maintain a rollback plan that **never re-enables a certificate revoked due to key compromise**.
 
-### Khác biệt giữa rotation leaf và rotation CA
+### Difference between leaf rotation and CA rotation
 
-- **Leaf rotation:** đổi chứng thư của workload, thường có thể thực hiện độc lập khi các bên còn tin cùng CA thích hợp.
-- **Intermediate/root rotation:** đổi đường tin cậy; cần phân phối trust bundle, kiểm tra chain, quản lý overlap và tránh peer chỉ tin một phía.
-- **Identity migration:** đổi chính danh tính được cấp trong SAN; đây có thể là thay đổi hợp đồng phân quyền, không chỉ thay bytes certificate.
+- **Leaf rotation:** replacing a workload's certificate; usually done independently while peers still trust the same CA.
+- **Intermediate/root rotation:** changing the trust path; requires distributing trust bundles, validating chains, managing overlap, and avoiding one-sided trust mismatches.
+- **Identity migration:** changing the identity granted in the SAN; this may be an authorization contract change, not merely swapping certificate bytes.
 
-Tự động gia hạn làm giảm thao tác tay nhưng **không được coi là hoàn hảo**. Cần cảnh báo thời hạn còn lại, tỉ lệ thành công gia hạn, lỗi nạp key, CA unavailable và thời gian đồng bộ trust bundle.
+Automated renewal reduces manual work, but **must not be assumed infallible**. Alert on remaining validity, renewal success rates, key-load failures, CA unavailability, and trust bundle sync latency.
 
-## 13. Thu hồi chứng thư và trường hợp khóa bị lộ
+## 13. Certificate revocation and key compromise
 
-Nếu khóa riêng bị đánh cắp, hết hạn tự nhiên có thể quá chậm. Các kỹ thuật như CRL và OCSP tồn tại trong hệ sinh thái X.509, nhưng **khả năng và cách kiểm tra thu hồi phụ thuộc TLS stack, kiến trúc và chính sách triển khai**. Không mặc định mọi proxy/service mesh kiểm tra OCSP/CRL giống browser.
+If a private key is stolen, waiting for natural expiration may be too slow. Mechanisms like CRL and OCSP exist in the X.509 ecosystem, yet **whether and how revocation is checked depends on the TLS stack, architecture, and deployment policy**. Never assume every proxy/service mesh checks OCSP/CRL like a browser.
 
-Các lựa chọn phòng vệ có thể kết hợp:
+Layered defenses can combine:
 
-- Certificate ngắn hạn để giới hạn khoảng thời gian khóa bị lộ còn được chấp nhận.
-- Cơ chế thu hồi/revoke nếu nền tảng hỗ trợ và việc xác minh được thực thi đúng.
-- **Xóa hoặc thu hẹp authorization policy** cho danh tính bị nghi ngờ, không đợi hết hạn.
-- Quay vòng certificate, key, trust bundle hoặc CA nếu cần, theo quy mô ảnh hưởng.
-- Cô lập workload và kiểm tra xem kẻ tấn công đã dùng credential gọi API nào.
-- Audit, correlation ID và metric để phát hiện hành vi bất thường.
+- Short-lived certificates to bound how long a stolen key stays valid.
+- Revocation mechanisms when supported by the platform and reliably enforced.
+- **Removing or narrowing authorization policies** for the suspected identity without waiting for expiration.
+- Rotating certificates, keys, trust bundles, or CAs as warranted by blast radius.
+- Isolating the workload and auditing which APIs the attacker called with that credential.
+- Audits, correlation IDs, and metrics to detect anomalous behavior.
 
-**Không đồng nhất certificate validity với trustworthiness mãi mãi.** Một chứng thư còn hạn vẫn có thể phải bị từ chối vì bị thu hồi, thuộc identity không còn quyền hoặc CA đã bị mất tin cậy.
+**Never equate certificate validity with eternal trustworthiness.** An unexpired certificate may still need rejection because it was revoked, belongs to a deauthorized identity, or comes from a distrusted CA.
 
-## 14. Xử lý lỗi: không phải mọi lỗi mTLS đều có HTTP status
+## 14. Error handling: not every mTLS failure produces an HTTP status
 
-Đây là khác biệt rất quan trọng khi thiết kế API. Một lỗi xác minh chứng thư có thể xảy ra **trước khi tồn tại HTTP request/response hợp lệ trên kết nối TLS**.
+This is a vital distinction in API design. A certificate verification failure can occur **before a valid HTTP request/response exists on the TLS connection**.
 
-Ví dụ:
+Example:
 
 ```text
-Orders → Inventory: bắt đầu TLS handshake
-Inventory: từ chối certificate client không được tin cậy
-Kết quả: kết nối TLS thất bại; có thể không có HTTP/1.1 status nào
+Orders → Inventory: initiate TLS handshake
+Inventory: rejects untrusted client certificate
+Result: TLS connection fails; there may be no HTTP/1.1 status at all
 ```
 
-**Đừng viết trong hợp đồng rằng mọi lỗi client certificate đều phải trả `401 Unauthorized`.** Nếu TLS handshake bị từ chối, nhiều stack chỉ cung cấp lỗi kết nối hoặc TLS alert, không có JSON Problem Details ở HTTP.
+**Never write in a contract that every client-certificate error must return `401 Unauthorized`.** If the TLS handshake fails, many stacks return only a connection error or TLS alert with no HTTP JSON Problem Details.
 
-### Phân biệt các lớp lỗi
+### Distinguishing error layers
 
-| Tầng | Tình huống | Điều client có thể nhận |
+| Layer | Scenario | What the client may receive |
 |---|---|---|
-| **Transport/TLS** | Server certificate sai SAN, CA không được tin, cert hết hạn, thiếu client cert bắt buộc | Lỗi TLS handshake/connection; thường **không có HTTP response**. |
-| **Proxy/gateway** | Proxy kết nối mTLS đến upstream thất bại | Gateway có thể trả `502`/`503` cho client phía trước tùy chính sách. |
-| **Application authorization** | mTLS đã thành công nhưng workload không được dùng operation | `403 Forbidden` nếu yêu cầu đã tới tầng HTTP và contract chọn phản hồi đó. |
-| **Application authentication** | API còn yêu cầu token và token thiếu/sai | `401 Unauthorized` hoặc phản hồi xác thực phù hợp theo cơ chế áp dụng. |
-| **Business validation** | Caller được phép nhưng mã SKU không hợp lệ | `400`/`422` tùy hợp đồng. |
-| **Resource conflict** | Thay đổi tồn kho xung đột trạng thái hoặc version | `409`/`412` theo thiết kế. |
+| **Transport/TLS** | Server cert wrong SAN, untrusted CA, expired cert, missing mandatory client cert | TLS handshake/connection error; usually **no HTTP response**. |
+| **Proxy/gateway** | Proxy fails upstream mTLS connection | Gateway may return `502`/`503` to downstream client per policy. |
+| **Application authorization** | mTLS succeeded, yet workload lacks permission for the operation | `403 Forbidden` once request reaches HTTP and contract picks that response. |
+| **Application authentication** | API also requires a token and token is missing/invalid | `401 Unauthorized` or appropriate auth error per active scheme. |
+| **Business validation** | Caller authorized, yet SKU code is invalid | `400`/`422` per contract. |
+| **Resource conflict** | Stock modification conflicts with state or version | `409`/`412` per design. |
 
-Nếu phía Orders chỉ thấy gateway trả `503`, nó chưa chắc biết Inventory tự từ chối chứng thư, hết năng lực xử lý hay mạng bị chia cắt. Cần **observability ở từng hop** để chẩn đoán thay vì suy đoán từ HTTP status duy nhất.
+If Orders only sees a gateway returning `503`, it cannot tell from that status alone whether Inventory rejected its certificate, ran out of capacity, or suffered a network split. **Per-hop observability** is needed to diagnose issues instead of guessing from a single HTTP status.
 
-### Không retry vô hạn khi certificate sai
+### Do not retry endlessly when certificates are invalid
 
-Lỗi như `certificate expired`, `unknown CA` hay SAN không khớp thường **không được khắc phục bằng cách gửi lại hàng nghìn lần**. Client cần lỗi phân loại, backoff/circuit breaking phù hợp và cảnh báo vận hành. Retry kết nối có thể hữu ích sau khi trust bundle/rotation đã được sửa, nhưng không biến lỗi cấu hình thành cơn bão lưu lượng.
+Errors like `certificate expired`, `unknown CA`, or SAN mismatch are **rarely fixed by retrying thousands of times**. Clients need categorized errors, backoff/circuit breaking, and operational alerts. Connection retries can help after trust bundles/rotations are repaired, but never turn a config error into a traffic storm.
 
-## 15. mTLS và API authentication bằng token có thể kết hợp
+## 15. Combining mTLS with token-based API authentication
 
-Hệ thống service-to-service thường cân nhắc một hoặc nhiều phương án:
+Service-to-service systems typically evaluate one or more options:
 
-| Cơ chế | Điều thường chứng minh | Điểm mạnh | Giới hạn |
+| Mechanism | What it typically proves | Strengths | Limitations |
 |---|---|---|---|
-| **mTLS client certificate** | Workload/kết nối sở hữu khóa tương ứng một chứng thư được chấp nhận | Bảo vệ kênh, hai phía xác thực theo identity/policy | Cần PKI và lifecycle; không tự mang mọi quyền nghiệp vụ hoặc user context. |
-| **Bearer access token** | Holder có token được issuer phát hành theo các claim/điều kiện được xác minh | Có thể mang audience, scope, subject, expiry | Token bị lộ có thể bị sử dụng ngoài ý định nếu không có cơ chế ràng buộc bảo vệ. |
-| **API key** | Request trình bày một chuỗi bí mật do hệ thống cấp | Triển khai đơn giản trong một số kịch bản | Khó biểu diễn đầy đủ user/workload identity; key bị lộ có thể bị phát lại. |
-| **Network allowlist** | Kết nối từ nguồn mạng được phép | Tầng phòng thủ bổ sung | IP/network không đồng nghĩa danh tính workload; dễ lỗi qua NAT/proxy. |
+| **mTLS client certificate** | Workload/connection holds key matching an accepted cert | Channel protection, mutual auth per identity/policy | Requires PKI and lifecycle; does not inherently carry business permissions or user context. |
+| **Bearer access token** | Holder has an issuer-signed token meeting verified claims/conditions | Carries audience, scope, subject, expiry | Stolen tokens can be misused unless sender-constrained. |
+| **API key** | Request presents a system-issued secret string | Simple deployment in some cases | Poor at representing full user/workload identity; leaked keys are replayable. |
+| **Network allowlist** | Connection originates from an allowed network | Defense-in-depth layer | IP/network does not equal workload identity; brittle behind NAT/proxies. |
 
-Ví dụ Inventory yêu cầu:
+For instance, Inventory might require:
 
-1. Kênh mTLS từ **workload Orders**.
-2. Token có audience phù hợp **Inventory API**, scope được công bố và subject/user context hợp lệ theo chính sách.
-3. Quyền truy cập SKU, tenant và method kiểm tra ở tầng ứng dụng.
+1. An mTLS channel from the **Orders workload**.
+2. A token matching **Inventory API** audience, published scopes, and valid subject/user context per policy.
+3. SKU, tenant, and method permissions verified at the application layer.
 
-Không phải hệ thống nào cũng cần cùng lúc tất cả các lớp; thiết kế phụ thuộc threat model. Nhưng **chứng thư client hợp lệ** không cho phép bỏ qua kiểm tra audience/scope của token khi API contract còn yêu cầu chúng.
+Not every system needs all layers simultaneously; design depends on the threat model. Still, **a valid client certificate** never justifies skipping token audience/scope checks when the API contract requires them.
 
-### Token binding và mTLS
+### Token binding and mTLS
 
-Có những cơ chế ràng buộc access token với một client certificate trong hệ sinh thái OAuth (ví dụ cơ chế *certificate-bound access token*). Đây là **một hợp đồng riêng** đòi các bên triển khai và kiểm tra ràng buộc; không phải mọi access token tự động được liên kết với mTLS chỉ vì request đi qua HTTPS.
+OAuth includes mechanisms binding an access token to a client certificate (e.g., *certificate-bound access tokens*). This is **a separate contract** requiring both sides to implement and validate the binding; not every access token is automatically bound to mTLS merely because the request travels over HTTPS.
 
-## 16. Headers chuyển tiếp danh tính: đừng tin bất kỳ chuỗi nào ghi “đã xác thực”
+## 16. Identity-forwarding headers: never trust arbitrary "authenticated" strings
 
-Một proxy/service mesh đôi khi chuyển cho ứng dụng thông tin caller identity bằng header hoặc metadata nội bộ. Ví dụ có triển khai sử dụng `X-Forwarded-Client-Cert` hay một trường tương tự.
+A proxy or service mesh sometimes passes caller identity to the application via internal headers or metadata, such as `X-Forwarded-Client-Cert` or similar fields.
 
-Nếu ứng dụng cho phép caller bên ngoài tự gửi:
+If the application lets an external caller send:
 
 ```http
 GET /v1/stock/p_204 HTTP/1.1
@@ -435,72 +435,72 @@ Host: inventory.svc.example.test
 X-Forwarded-Client-Cert: "pretend-to-be-orders-service"
 ```
 
-và dùng header đó như bằng chứng mTLS, kẻ tấn công có thể giả mạo danh tính chỉ bằng cách sửa HTTP header.
+and trusts that header as mTLS proof, an attacker can spoof identities simply by editing an HTTP header.
 
-**Quy tắc an toàn:**
+**Safety rules:**
 
-- Proxy ở ranh giới tin cậy phải **loại bỏ hoặc ghi đè** những header danh tính mà client không được phép đặt.
-- Header/metadata mang identity phải chỉ được nhận từ **hop tin cậy**, qua kênh và policy bảo vệ.
-- Ứng dụng cần biết identity là **identity của peer TLS trực tiếp** hay identity của caller gốc được proxy ủy quyền chuyển tiếp.
-- Nếu hệ thống có nhiều proxy, phải định nghĩa rõ ai được phép xác nhận và ai được phép truyền identity.
-- Không diễn giải tự do nội dung certificate/string header mà không có schema, kiểm tra và trust model.
+- Proxies at the trust boundary must **strip or overwrite** identity headers clients are not allowed to set.
+- Identity headers/metadata must be accepted only from **trusted hops** over protected channels and policies.
+- Applications must know whether the identity represents the **direct TLS peer** or the original caller forwarded by an authorized proxy.
+- Across multiple proxies, define explicitly who is allowed to verify and who is allowed to propagate identity.
+- Never parse certificate/string headers freely without a schema, validation, and trust model.
 
-**mTLS ở một hop không khiến những header tự khai ở hop khác trở thành đáng tin**. Đây là ranh giới bảo mật dễ bị bỏ sót khi chuyển từ kết nối trực tiếp sang kiến trúc gateway hoặc mesh.
+**mTLS on one hop does not make self-declared headers on another hop trustworthy.** This security boundary is easily overlooked when migrating from direct connections to gateways or service meshes.
 
-## 17. Bảo mật trong mô hình zero trust và phân vùng mạng
+## 17. Security in zero-trust models and network segmentation
 
-“Zero trust” không có nghĩa bỏ mạng riêng, mà nghĩa **không tự cấp đặc quyền chỉ vì vị trí mạng**. mTLS là một thành phần để xác thực workload và bảo vệ kết nối, nhưng vẫn cần:
+"Zero trust" does not mean abandoning private networks; it means **never granting privileges solely based on network location**. mTLS helps authenticate workloads and protect connections, yet you still need:
 
-- Danh tính được cấp từ nguồn tin cậy và kiểm tra đúng ở mỗi ranh giới.
-- Phân quyền tối thiểu theo service, method, resource, tenant và môi trường.
-- Network segmentation, policy ingress/egress và giới hạn đường đi không cần thiết.
-- Kiểm soát secrets, cập nhật phần mềm và khả năng phát hiện workload bị xâm nhập.
-- Giám sát, audit và quy trình thu hồi quyền nhanh.
-- Chính sách tách production khỏi development và các vùng độ nhạy khác nhau.
+- Identities issued from trusted sources and properly verified at every boundary.
+- Least-privilege authorization by service, method, resource, tenant, and environment.
+- Network segmentation, ingress/egress policies, and blocking unnecessary paths.
+- Secret controls, software patching, and detection of compromised workloads.
+- Monitoring, auditing, and rapid permission revocation workflows.
+- Strict isolation separating production from development and differing sensitivity zones.
 
-Nếu một workload thực sự bị xâm nhập và kẻ tấn công đang điều khiển tiến trình **đã có chứng thư hợp lệ**, mTLS không phân biệt được mọi request “do phần mềm hợp pháp” với request do kẻ tấn công phát từ chính workload đó. Đây là lý do authorization chi tiết, rate limit, phát hiện bất thường và quyền tối thiểu vẫn cần thiết.
+If a workload is genuinely compromised and an attacker controls a process **holding a valid certificate**, mTLS cannot distinguish "legitimate software requests" from attacker-initiated requests originating from that workload. That is why fine-grained authorization, rate limiting, anomaly detection, and least privilege remain essential.
 
-### Đừng coi CA rộng là hệ thống phân quyền
+### Never treat a broad CA as an authorization system
 
-Một CA chỉ cho biết theo chính sách phát hành nó đã ký chứng thư. Nếu server cho phép **mọi chứng thư cùng CA** truy cập API nhạy cảm, ranh giới bảo mật thực tế trở thành “mọi workload được CA cấp”. Nên kiểm tra danh tính cụ thể và nhóm được phép, chứ không chỉ xác nhận chuỗi ký.
+A CA only attests that it signed a certificate under its issuance policy. If a server allows **every certificate from the same CA** to call sensitive APIs, the effective security perimeter becomes "any workload issued a cert by this CA." Always check specific identities and allowlists, not just signature chains.
 
-## 18. Hiệu năng và độ tin cậy của mTLS
+## 18. Performance and reliability of mTLS
 
-mTLS có thêm chi phí bắt tay và xác minh client certificate. Tuy nhiên, với kết nối được tái sử dụng, HTTP/2 hoặc connection pooling phù hợp, chi phí đó có thể được phân bổ cho nhiều request.
+mTLS adds handshake and client-certificate verification overhead. However, with connection reuse, HTTP/2, or proper connection pooling, that cost amortizes across many requests.
 
-Các yếu tố cần cân nhắc:
+Factors to evaluate:
 
-- **Connection reuse/keep-alive:** tránh tạo handshake mới cho từng request nhỏ.
-- **Pooling:** số lượng kết nối, giới hạn idle, tuổi thọ, thay đổi cert và chính sách balancing.
-- **TLS versions/cipher suites:** dùng cấu hình hiện đại và thư viện được cập nhật; TLS 1.3 hoặc TLS 1.2 với cấu hình an toàn tùy hệ thống hỗ trợ.
-- **Gia hạn chứng thư:** nạp certificate mới và kiểm thử các kết nối mới; đừng giả định phiên đang mở được đánh giá lại đầy đủ như handshake mới tại mọi thời điểm.
-- **Session resumption:** có thể thay đổi đường bắt tay và kiểm tra; phải bảo đảm policy danh tính/thu hồi được thực thi theo yêu cầu triển khai.
-- **Clock synchronization:** đồng hồ lệch có thể làm chứng thư bị coi là chưa có hiệu lực/hết hạn.
-- **CA/control plane availability:** nếu việc cấp mới không hoạt động, workload mới hoặc cert hết hạn có thể không kết nối được.
-- **Proxy hop count:** thêm proxy có thể tăng latency/điểm lỗi; cần đo bằng topology thật.
+- **Connection reuse / keep-alive:** avoid running a full handshake for every tiny request.
+- **Pooling:** connection counts, idle limits, max lifetime, cert updates, and load-balancing behavior.
+- **TLS versions / cipher suites:** use modern configurations and patched libraries; TLS 1.3 or securely configured TLS 1.2 as supported.
+- **Certificate renewal:** reload new certificates and test fresh connections; never assume open sessions are fully re-evaluated like new handshakes at all times.
+- **Session resumption:** can alter handshake paths and checks; ensure identity/revocation policies remain enforced per deployment requirements.
+- **Clock synchronization:** skewed clocks can mark valid certificates as not yet valid or expired.
+- **CA / control-plane availability:** if issuance stalls, new workloads or expiring certs may fail to connect.
+- **Proxy hop count:** extra proxies add latency and failure points; measure against actual topology.
 
-**Không nên loại bỏ xác minh chứng thư chỉ để giảm latency.** Đánh giá dựa trên p95/p99, handshake rate, CPU và connection reuse; tối ưu pooling/cấu hình trước khi đánh đổi mục tiêu bảo mật.
+**Never disable certificate verification to cut latency.** Evaluate p95/p99 latency, handshake rates, CPU usage, and connection reuse; optimize pooling and configuration before trading away security goals.
 
-## 19. Một hợp đồng tích hợp Inventory API có mTLS
+## 19. An mTLS integration contract for Inventory API
 
-Giả sử Inventory API được gọi bởi Orders và Shipping, nhưng chỉ Orders được đọc toàn bộ khả dụng của các kho đã phân quyền; Shipping chỉ được xem những kho gắn với shipment cụ thể.
+Suppose Inventory API is called by Orders and Shipping: Orders may read availability across authorized warehouses, while Shipping may only query warehouses tied to specific shipments.
 
-Một phần hợp đồng ở **mức khái niệm**:
+Conceptual contract excerpt:
 
-| Hạng mục | Quy tắc ví dụ |
+| Item | Example rule |
 |---|---|
-| **Public name phía service client** | `inventory.svc.example.test`; client xác minh DNS SAN theo policy. |
-| **TLS** | Bắt buộc kênh TLS bảo mật và client certificate tại ranh giới đã định. |
-| **Nguồn chứng thư** | Workload CA/trust bundle được cấp cho production. |
+| **Client-facing service name** | `inventory.svc.example.test`; clients verify DNS SAN per policy. |
+| **TLS** | Mandatory secure TLS channel and client certificate at the defined boundary. |
+| **Certificate source** | Workload CA/trust bundle issued for production. |
 | **Orders identity** | `spiffe://prod.example.test/ns/orders/sa/orders-api`. |
 | **Shipping identity** | `spiffe://prod.example.test/ns/shipping/sa/shipping-api`. |
-| **API** | `GET /v1/stock/{sku}` trả `application/json`. |
-| **Authorization** | Identity và phạm vi kho/tenant phải được kiểm tra ở tầng được chỉ định. |
-| **Certificate lifecycle** | Tự động cấp/gia hạn, alert trước expiry, chính sách thu hồi. |
-| **Failure semantics** | Lỗi handshake có thể không có HTTP status; authorization sau handshake có thể trả `403`. |
-| **Observability** | Log identity đã xác minh, result, trace ID, không log private key hay token. |
+| **API** | `GET /v1/stock/{sku}` returning `application/json`. |
+| **Authorization** | Identity and warehouse/tenant scope must be verified at the designated layer. |
+| **Certificate lifecycle** | Automated issuance/renewal, pre-expiry alerts, revocation policy. |
+| **Failure semantics** | Handshake failures may yield no HTTP status; post-handshake authorization failures return `403`. |
+| **Observability** | Log verified identity, outcome, trace ID; never log private keys or tokens. |
 
-### Ví dụ request sau khi kênh mTLS đã được thiết lập
+### Example request after the mTLS channel is established
 
 ```http
 GET /v1/stock/p_204?warehouseId=warehouse_9 HTTP/1.1
@@ -522,9 +522,9 @@ Cache-Control: private, no-store
 }
 ```
 
-Sự có mặt của `warehouseId` trong query **không tự cấp quyền** xem kho đó. Inventory phải kiểm tra workload identity/ủy quyền và bối cảnh tenant theo chính sách. Nếu cùng identity Orders được phép xem warehouse_9 nhưng không được xem warehouse_22, yêu cầu tới warehouse_22 phải bị chặn dù mTLS thành công.
+The presence of `warehouseId` in the query **does not grant permission** to view that warehouse. Inventory must verify workload identity/authorization and tenant context per policy. If Orders may view `warehouse_9` but not `warehouse_22`, requests for `warehouse_22` must be blocked even though mTLS succeeded.
 
-### Nếu TLS hợp lệ nhưng thiếu quyền
+### When TLS is valid but permissions are missing
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -539,80 +539,79 @@ Cache-Control: no-store
 }
 ```
 
-Đây là **response HTTP ứng dụng** khi request đã qua TLS. Nó khác lỗi handshake, có thể xảy ra sớm hơn và không tạo HTTP response nào.
+This is an **application HTTP response** after the request cleared TLS. It differs from handshake failures, which occur earlier and produce no HTTP response.
 
-### Cẩn thận với endpoint health
+### Watch out for health endpoints
 
-Health probe, metrics, administrative endpoint và debug port có thể có quy tắc xác thực khác nhau. Nếu chúng bị mở ngoài mạng/mesh, caller có thể bypass mTLS của API chính. Mỗi đường đi phải có chính sách và phạm vi truy cập rõ, không mặc định “service đã bật mTLS” nghĩa mọi cổng đều được bảo vệ.
+Health probes, metrics, administrative endpoints, and debug ports may have different authentication rules. If exposed outside the network/mesh, callers could bypass the main API's mTLS. Every path needs an explicit access policy and scope—never assume "the service enabled mTLS" means every port is protected.
 
-## 20. Quan sát vận hành và phân loại sự cố
+## 20. Operational observability and failure triage
 
-Khi có sự cố mTLS, log chỉ ghi “connection refused” hoặc “503” thường không đủ. Cần phân loại theo hop và giai đoạn.
+When an mTLS outage strikes, logs showing only "connection refused" or "503" are rarely enough. Classify by hop and phase.
 
-| Nhóm metric/log | Điều cần quan sát | Vấn đề có thể phát hiện |
+| Metric/log group | What to observe | Issues it reveals |
 |---|---|---|
-| Handshake success/failure | Tỷ lệ thành công theo service và destination | Lỗi cert/trust/config sau triển khai. |
-| Certificate expiry | Thời gian còn lại tới `notAfter` | Nguy cơ hết hạn hàng loạt. |
-| Issuance/renewal | Số lần cấp/gia hạn thành công, độ trễ và lỗi | CA/control plane trục trặc. |
-| Trust bundle distribution | Phiên bản bundle và tỷ lệ workload đã nhận | Chuyển đổi CA không đồng bộ. |
-| Verified peer identity | Danh tính đã xác minh và policy decision | Cấp nhầm identity hoặc quyền quá rộng. |
-| TLS alert/error category | `unknown_ca`, cert expired, identity mismatch, v.v. | Xác định tầng lỗi thay vì đoán từ 503. |
-| Request authorization | Cho phép/từ chối theo resource và operation | Identity hợp lệ nhưng sai quyền. |
-| Latency/connection | TLS handshake time, connection reuse, p95/p99 | Tốn handshake/không pool kết nối. |
+| Handshake success/failure | Success rate by service and destination | Cert/trust/config errors after deployments. |
+| Certificate expiry | Time remaining until `notAfter` | Risk of fleet-wide expiration. |
+| Issuance/renewal | Success counts, latency, and errors | CA/control plane outages. |
+| Trust bundle distribution | Bundle version and rollout percentage across workloads | Out-of-sync CA transitions. |
+| Verified peer identity | Authenticated identity and policy decision | Misissued identity or overly broad permissions. |
+| TLS alert/error category | `unknown_ca`, expired cert, identity mismatch, etc. | Pinpoints the failing layer instead of guessing from 503. |
+| Request authorization | Allows/denies by resource and operation | Valid identity lacking permissions. |
+| Latency/connection | TLS handshake duration, connection reuse, p95/p99 | Excess handshakes / missing connection pooling. |
 
-**Không ghi toàn bộ chứng thư, private key, bearer token hoặc dữ liệu cá nhân tùy tiện.** Có thể ghi một fingerprint/serial cần thiết, đã được giới hạn theo chính sách cùng verified workload identity và trace ID để hỗ trợ điều tra.
+**Never log full certificates, private keys, bearer tokens, or personal data arbitrarily.** You may log a limited, policy-approved fingerprint/serial along with verified workload identity and trace ID to support investigation.
 
-Khi client nhận `502` từ gateway, cần nối trace/log giữa gateway và Inventory để phân biệt backend lỗi hay gateway không xác minh được chứng thư upstream. Tùy triển khai, request có thể không bao giờ tới Inventory app.
+When a client gets `502` from a gateway, correlate traces/logs between the gateway and Inventory to distinguish a backend crash from the gateway failing to verify the upstream certificate. Depending on implementation, the request may never reach the Inventory app at all.
 
-## 21. Các lỗi thiết kế và cấu hình thường gặp
+## 21. Common design and configuration pitfalls
 
-| Anti-pattern | Rủi ro | Hướng cải thiện |
+| Anti-pattern | Risk | Improvement |
 |---|---|---|
-| Chấp nhận mọi cert do CA nội bộ cấp | Bất kỳ workload được CA cấp có thể vào API | Kiểm tra workload SAN/identity và authorization theo operation. |
-| Tắt xác minh cert để “sửa lỗi” | Có thể kết nối nhầm server giả | Sửa chain/SAN/trust bundle đúng, không hạ bảo mật. |
-| Dùng một cert/key tĩnh cho nhiều service | Lộ khóa ở một nơi ảnh hưởng hàng loạt | Cấp danh tính/cert riêng theo workload, rotation tự động. |
-| Dùng CN hoặc filename cert làm identity | Có thể nhầm danh tính và bỏ qua SAN/profile | Xác minh đúng identity theo policy. |
-| Cho test/dev CA được tin ở production | Mở rộng ranh giới tin cậy ngoài ý định | Tách trust domain/bundle và policy. |
-| Bật mTLS ở gateway rồi để upstream plaintext không kiểm soát | Gây hiểu sai phạm vi bảo vệ | Thiết kế và kiểm thử từng hop, có policy chuyển tiếp danh tính. |
-| Tin `X-Forwarded-Client-Cert` do client gửi | Caller giả mạo workload | Strip/overwrite ở proxy tin cậy và bảo vệ metadata. |
-| Xem mTLS thành công là quyền admin | Xác thực bị nhầm thành phân quyền | Áp quyền tối thiểu, resource/method/tenant. |
-| Hard-code private key trong image/repo | Lộ bí mật kéo dài | Key store/secret manager, cấp phát ngắn hạn, giới hạn đọc. |
-| Không giám sát hạn chứng thư | Hết hạn đồng loạt gây outage | Alert, auto-renew, kiểm tra clock và trust bundle. |
-| Retry nóng khi cert bị từ chối | Bão kết nối, khó chẩn đoán | Phân loại lỗi và cảnh báo, backoff/circuit breaker. |
-| Mặc định mọi lỗi mTLS là `401` | Contract/client xử lý sai loại lỗi | Phân biệt TLS handshake, gateway và application authorization. |
-| Mesh permissive hoặc bypass không kiểm thử | Có thể tồn tại đường vào không yêu cầu mTLS | Kiểm thử toàn bộ ingress/egress, port ngoại lệ và direct access. |
-| Token user bị chuyển tiếp chỉ vì mTLS thành công | Lẫn quyền workload và end-user | Validate issuer/audience/scope/tenant; ủy quyền người dùng riêng. |
+| Disabling cert checks "to fix errors" | Risk of connecting to an imposter server | Fix chain/SAN/trust bundle properly without weakening security. |
+| Sharing one static cert/key across services | Single leak compromises multiple services | Issue unique workload identities/certs with automated rotation. |
+| Using CN or cert filename as identity | Risks misidentification and bypassing SAN/profile checks | Verify exact identity per policy. |
+| Trusting test/dev CAs in production | Unintentionally widens trust boundary | Isolate trust domains/bundles and policies. |
+| Enabling mTLS at gateway while leaving upstream plaintext unchecked | Misleads teams about protection boundaries | Design and test every hop; enforce identity forwarding policies. |
+| Trusting client-sent `X-Forwarded-Client-Cert` | Callers spoof workloads | Strip/overwrite at trusted proxy and protect metadata. |
+| Treating successful mTLS as admin access | Confusing authentication with authorization | Enforce least privilege by resource/method/tenant. |
+| Hardcoding private keys in images/repos | Long-lived secret leaks | Use key stores/secret managers, short-lived certs, strict read ACLs. |
+| Failing to monitor cert expiration | Simultaneous expiration causes outages | Alerts, auto-renewal, clock and trust bundle monitoring. |
+| Tight retry loops when certs are rejected | Connection storms, harder triage | Categorize errors and alert; use backoff/circuit breakers. |
+| Assuming every mTLS failure returns `401` | Contracts/clients mishandle error types | Distinguish TLS handshake, gateway, and HTTP application authz errors. |
+| Permissive mesh or untested bypasses | Traffic paths exist without mTLS enforcement | Test all ingress/egress, exception ports, and direct access. |
+| Forwarding user tokens solely because mTLS passed | Conflating workload and end-user permissions | Validate issuer/audience/scope/tenant; handle user delegation separately. |
 
-## 22. Kiểm thử hợp đồng mTLS ở mức tích hợp
+## 22. Integration-level mTLS contract testing
 
-Một bài test đạt không chỉ có “request trả 200 khi bật TLS”. Cần chứng minh **đúng peer, đúng CA, đúng identity, đúng quyền, đúng ranh giới và đúng phản hồi khi hỏng**.
+A passing test is not just "request returns 200 with TLS on." You must verify **right peer, right CA, right identity, right permissions, right boundaries, and right failure behavior**.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Orders có cert hợp lệ, đúng workload identity | TLS thành công, request được xét tiếp theo authorization. |
-| Client không gửi cert khi mTLS bắt buộc | TLS bị từ chối hoặc request không đến application theo policy; không mặc định có `401`. |
-| Client có cert do CA không được tin cấp | Từ chối ở tầng TLS. |
-| Cert client đúng CA nhưng SAN thuộc workload khác | Không được truy cập dưới quyền Orders. |
-| Cert đã hết hạn hoặc chưa có hiệu lực | Từ chối theo kiểm tra validity; ghi metric/cảnh báo. |
-| Cert client không có usage/profile phù hợp | Từ chối theo policy. |
-| Client kết nối sai server hostname/SAN | Client từ chối kết nối, không tắt verify để tiếp tục. |
-| Orders cert đúng nhưng gọi operation ngoài quyền | Có thể có `403` sau handshake, không thực hiện thao tác. |
-| Orders cert đúng nhưng yêu cầu kho ngoài tenant được cấp | Chặn theo object/tenant authorization. |
-| Headers danh tính tự khai qua ingress | Bị strip hoặc bỏ qua, không giả mạo Orders. |
-| Proxy terminate TLS rồi mở upstream mới | Peer identity và policy rõ theo từng hop; không tuyên bố sai là end-to-end. |
-| Mesh chỉ bật permissive với một route | Kiểm thử phát hiện đường gọi không yêu cầu mTLS theo chính sách. |
-| Cert leaf được gia hạn trước hết hạn | Kết nối mới dùng cert mới; không gây gián đoạn. |
-| Rotation root/intermediate CA | Trong giai đoạn overlap, chain được xác minh; không mất trust bất ngờ. |
-| Key/cert bị thu hồi hoặc identity bị gỡ quyền | Không tiếp tục truy cập sau khi cơ chế bảo vệ có hiệu lực. |
-| Clock của một node sai lệch | Phát hiện lỗi thời hạn, không bỏ qua kiểm tra. |
-| Gateway trả 503 khi upstream handshake lỗi | Log/metric xác định tầng lỗi, client không nhầm business failure. |
-| Tải cao nhiều HTTP requests qua kết nối lâu dài | Độ trễ và handshake rate ở mức chấp nhận được. |
-| Dev workload gọi production Inventory | Bị chặn bởi trust/policy của môi trường. |
-| Thử công khai endpoint health/admin ngoài mesh | Không có đường bypass trái phép. |
+| Orders has valid cert with right workload identity | TLS succeeds; request proceeds to authorization checks. |
+| Client omits cert when mTLS is mandatory | TLS rejected or blocked from application per policy; do not assume `401`. |
+| Client presents cert signed by untrusted CA | Rejected at TLS layer. |
+| Client cert from right CA, wrong workload SAN | Denied access under Orders' permissions. |
+| Expired or not-yet-valid cert | Rejected by validity check; metrics/alerts emitted. |
+| Client cert lacks proper usage/profile | Rejected per policy. |
+| Client connects to wrong server hostname/SAN | Client aborts connection without disabling verification. |
+| Valid Orders cert calls unauthorized operation | `403` possible after handshake; operation not executed. |
+| Valid Orders cert requests warehouse outside granted tenant | Blocked by object/tenant authorization. |
+| Self-declared identity headers sent through ingress | Stripped or ignored; cannot impersonate Orders. |
+| Proxy terminates TLS and opens new upstream connection | Peer identity and policy explicit per hop; not falsely claimed end-to-end. |
+| Mesh enabled in permissive mode on one route | Tests detect unencrypted/non-mTLS paths against policy. |
+| Leaf cert renewed prior to expiry | New connections use new cert without disruption. |
+| Root/intermediate CA rotation | During overlap window, chains validate without sudden trust loss. |
+| Revoked key/cert or deauthorized identity | Access ceases once enforcement takes effect. |
+| One node's clock skewed | Validity error detected; checks never bypassed. |
+| Gateway returns 503 on upstream handshake failure | Logs/metrics pinpoint layer; client does not mistake it for business failure. |
+| High volume of HTTP requests over persistent connections | Latency and handshake rates stay within acceptable bounds. |
+| Dev workload calls production Inventory | Blocked by environment trust/policy isolation. |
+| Probe health/admin endpoints outside mesh | No unauthorized bypass paths exist. |
 
-### 22.1. Thử bằng curl ở môi trường kiểm thử
+### 22.1. Testing with curl in a test environment
 
-Khi có **chứng thư thử** và trust bundle hợp lệ, có thể gọi một endpoint được thiết kế cho mTLS:
+With valid **test certificates** and trust bundle, you can call an mTLS-configured endpoint:
 
 ```bash
 curl -v --max-time 10 \
@@ -622,17 +621,17 @@ curl -v --max-time 10 \
   'https://inventory.svc.example.test/v1/stock/p_204'
 ```
 
-Ở đây các đường dẫn chỉ minh họa file kiểm thử; không phải chứng thư được cung cấp thật. `--cacert` xác định CA tin cậy để client xác minh server; `--cert` và `--key` cung cấp chứng thư/khóa client theo cách curl hỗ trợ.
+These file paths illustrate test files only, not real production certificates. `--cacert` specifies the trusted CA so the client verifies the server; `--cert` and `--key` supply the client certificate and key as supported by curl.
 
-Lưu ý:
+Notes:
 
-- Không bật `-k`/`--insecure` để làm cho bài test thành công; làm như vậy vô hiệu hóa kiểm tra server certificate.
-- Dùng CA và certificate **test** thay vì private key production trong tài liệu hoặc terminal chia sẻ.
-- `-v` có thể ghi metadata kết nối; lưu log theo chính sách, tránh rò thông tin nhạy cảm.
-- Nếu chạy bên ngoài mạng nội bộ, hostname test có thể không phân giải hoặc bị firewall chặn; test phải được thực hiện từ đúng môi trường có quyền.
-- Không coi `curl -v` một mình là bằng chứng app thực thi đúng tất cả chính sách identity/authorization.
+- Never pass `-k`/`--insecure` to make a test pass; doing so disables server certificate verification.
+- Use **test** CAs and certificates instead of production private keys in documentation or shared terminals.
+- `-v` can print connection metadata; store logs per policy to avoid leaking sensitive info.
+- If run outside the internal network, test hostnames may not resolve or may hit firewalls; run tests from an authorized environment.
+- Never treat `curl -v` alone as proof that the application enforces all identity and authorization policies.
 
-### 22.2. Thử không có chứng thư client
+### 22.2. Testing without a client certificate
 
 ```bash
 curl -v --max-time 10 \
@@ -640,11 +639,11 @@ curl -v --max-time 10 \
   'https://inventory.svc.example.test/v1/stock/p_204'
 ```
 
-Nếu endpoint yêu cầu mTLS bắt buộc tại đúng hop, kết nối không nên được phép đi vào đường xử lý ứng dụng dưới identity Orders. Kết quả có thể là lỗi TLS hoặc phản hồi gateway khác tùy topology. Phải quan sát **tại nơi terminate TLS** chứ không suy ra tất cả từ status hiển thị ở client.
+If the endpoint enforces mTLS at that hop, the connection must not reach application handlers under Orders' identity. The outcome may be a TLS error or another gateway response depending on topology. Observe **at the TLS termination point** rather than inferring everything from the client's displayed status.
 
-## 23. Bài tập tình huống: bảo vệ đường gọi Orders → Inventory
+## 23. Case-study exercise: protecting the Orders → Inventory path
 
-Một doanh nghiệp có mô hình:
+An enterprise runs the following topology:
 
 ```text
 Mobile App --HTTPS/token--> Public API Gateway
@@ -653,66 +652,66 @@ Orders Service --mTLS--> Inventory Service
 Inventory Service --> Database
 ```
 
-Nhóm hạ tầng phát hành certificate cho workload thông qua CA production. Orders trình bày SAN identity:
+The infrastructure team issues workload certificates via a production CA. Orders presents SAN identity:
 
 ```text
 spiffe://prod.example.test/ns/orders/sa/orders-api
 ```
 
-Inventory đang cấu hình “chấp nhận mọi client cert do CA production cấp”, không kiểm tra identity cụ thể. Bên cạnh đó, một proxy của ứng dụng chuyển `X-Forwarded-Client-Cert` nhưng chưa loại bỏ giá trị do caller tự cung cấp. Một số replica Orders có cert sẽ hết hạn trong hai ngày. Một developer muốn thêm tùy chọn `skipVerify=true` “để tránh lỗi khi đổi CA”.
+Inventory is configured to "accept any client cert signed by the production CA" without checking specific identities. Meanwhile, an application proxy forwards `X-Forwarded-Client-Cert` without stripping caller-supplied values. Several Orders replicas have certs expiring in two days. A developer suggests adding `skipVerify=true` "to avoid errors during CA rollover."
 
-**Câu hỏi:**
+**Questions:**
 
-1. mTLS đang chứng minh danh tính ở những hop nào? Mobile App có tự động được mTLS bảo vệ không?
-2. Vì sao chấp nhận mọi cert cùng CA **chưa đủ** để Inventory biết caller là Orders?
-3. Inventory cần kiểm tra những yếu tố nào của client certificate và policy?
-4. Vì sao `X-Forwarded-Client-Cert` do caller tự đặt có thể nguy hiểm? Proxy cần làm gì?
-5. Nếu đơn do người dùng A tạo, mTLS giữa Orders và Inventory có bảo đảm A được xem tồn kho của tenant B không? Cần những kiểm tra nào?
-6. Nếu một cert Orders hết hạn và bị từ chối trước HTTP, client có nhận `401` không?
-7. Đề xuất quy trình tự động gia hạn mà không gián đoạn khi CA và leaf certificate được thay lần lượt.
-8. Nếu không thể xác minh certificate upstream, gateway có thể báo gì cho client? Phân biệt với lỗi nghiệp vụ.
-9. Có nên bật `skipVerify` để giữ availability không? Những lựa chọn xử lý nào an toàn hơn?
-10. Đề xuất ít nhất sáu contract tests, gồm trust, SAN, authZ, proxy header, rotation và tenant.
+1. On which hops does mTLS prove identity? Is the Mobile App automatically protected by mTLS?
+2. Why is accepting any cert from the same CA **not enough** for Inventory to know the caller is Orders?
+3. Which client certificate attributes and policies must Inventory check?
+4. Why is a caller-supplied `X-Forwarded-Client-Cert` dangerous? What must the proxy do?
+5. If an order was created by user A, does mTLS between Orders and Inventory guarantee A may view tenant B's stock? Which checks are required?
+6. If an Orders cert expires and is rejected before HTTP, will the client receive `401`?
+7. Propose a zero-downtime automated renewal flow when both CA and leaf certificates rotate sequentially.
+8. If an upstream certificate cannot be verified, what might the gateway report to the client? Distinguish from business errors.
+9. Should `skipVerify` be enabled to maintain availability? What safer options exist?
+10. Propose at least six contract tests covering trust, SAN, authZ, proxy headers, rotation, and tenants.
 
-### Gợi ý giải quyết
+### Suggested answers
 
-- **(1)** Mobile dùng TLS xác thực server và token/session theo hợp đồng; **không mặc định** có client certificate. Các hop sau có thể dùng mTLS nếu triển khai đúng ở hai đầu mỗi hop.
-- **(2)** CA tin cậy có thể cấp certificate cho nhiều service. Phải kiểm tra **identity của client** và chính sách cho phép Orders, không chỉ chain.
-- **(3)** Xác minh trust path, validity, usage/EKU, bằng chứng sở hữu key, SAN workload identity và authorization theo endpoint/tenant; không coi CN là cơ chế thay thế phổ quát.
-- **(4)** Nếu proxy không strip header, caller có thể tự khai là Orders. Chỉ proxy tin cậy được xác lập identity, truyền qua kênh/metadata được bảo vệ.
-- **(5)** Không. mTLS chứng minh service gọi API, không chứng minh quyền của từng người dùng; Inventory phải áp dụng policy user/tenant hoặc bối cảnh ủy quyền được xác minh theo thiết kế.
-- **(6)** Handshake có thể thất bại trước HTTP; thường không có `401`, mà là TLS/connection error. `401` chỉ có ý nghĩa khi request đã tới tầng HTTP áp dụng authentication scheme.
-- **(7)** Theo dõi expiry, cấp cert mới trước hạn, chồng lấn trust bundle, reload an toàn và kiểm thử kết nối mới; có rollback phù hợp mà không tin lại cert đã bị lộ.
-- **(8)** Gateway có thể trả `502`/`503` hoặc lỗi khác theo policy, nhưng Orders/Inventory app có thể chưa nhận request. Cần observability từng hop.
-- **(9)** Không nên vô hiệu hóa verify. Sửa SAN/hostname, trust bundle, cấu hình CA và thứ tự rollout; đo lỗi trước khi cắt trust cũ.
-- **(10)** Test cert hợp lệ, không có cert, cert sai CA, đúng CA sai SAN, thiếu quyền resource, tenant khác, header giả, cert hết hạn, CA rotation và route bypass.
+- **(1)** Mobile uses server-authenticated TLS and tokens/sessions per contract; it **does not automatically** present a client certificate. Subsequent hops can use mTLS when properly enforced at both ends of each hop.
+- **(2)** A trusted CA may issue certificates for many services. You must verify the **client identity** and policy allowing Orders, not just the signature chain.
+- **(3)** Verify trust path, validity, usage/EKU, proof of key possession, workload SAN identity, and endpoint/tenant authorization; never treat CN as a universal substitute.
+- **(4)** If the proxy fails to strip the header, callers can claim to be Orders. Only trusted proxies may establish identity and pass it via protected channels/metadata.
+- **(5)** No. mTLS authenticates the calling service, not individual user permissions; Inventory must enforce user/tenant policies or verified delegation context per design.
+- **(6)** The handshake can fail prior to HTTP; typically there is no `401`, just a TLS/connection error. `401` only applies once a request reaches an HTTP layer running an authentication scheme.
+- **(7)** Monitor expiry, issue new certs beforehand, overlap trust bundles, reload safely, and test new connections; design rollback without re-trusting compromised certs.
+- **(8)** The gateway may return `502`/`503` or another error per policy, while the Orders/Inventory app may never have received the request. Per-hop observability is required.
+- **(9)** Never disable verification. Fix SANs/hostnames, trust bundles, CA configs, and rollout ordering; monitor errors before retiring old trust anchors.
+- **(10)** Test valid cert, missing cert, wrong-CA cert, right-CA wrong-SAN cert, lacking resource permission, cross-tenant request, spoofed header, expired cert, CA rotation, and route bypass.
 
-**Bài tập mở rộng:** Vẽ sơ đồ xác thực cho ba hop và bổ sung bảng gồm `TLS peer identity – trust anchor – authorization source – đường đi khi certificate hết hạn – phương pháp quan sát`. Sau đó giả lập lỗi certificate rotation tại một replica và nêu cách khoanh vùng mà không tắt xác minh TLS.
+**Extension exercise:** Draw the authentication diagram across all three hops and add a table with `TLS peer identity – trust anchor – authorization source – failure path on expired cert – observability method`. Then simulate a certificate rotation failure on one replica and describe how to isolate it without disabling TLS verification.
 
-## 24. Checklist trước khi triển khai mTLS giữa các service
+## 24. Checklist before rolling out service-to-service mTLS
 
-- [ ] Xác định **đúng các hop** phải bắt buộc mTLS; không gộp nhầm các đoạn terminate TLS.
-- [ ] Đã chọn workload identity rõ ràng, ổn định trong phạm vi phù hợp.
-- [ ] Trust anchor và trust bundle được phân phối từ nguồn tin cậy, tách môi trường/tenant khi cần.
-- [ ] Client kiểm tra server certificate **và server identity/SAN**, không bỏ verify.
-- [ ] Server kiểm tra client certificate **và client identity/SAN**, không chỉ CA.
-- [ ] Certificate validity, usage/EKU, thuật toán và chính sách thu hồi được cấu hình đúng.
-- [ ] Có authorization riêng theo method/resource/tenant/user context khi cần.
-- [ ] Có chính sách bảo vệ private key, không lưu vào image, source hoặc log.
-- [ ] Có cơ chế bootstrap identity ngăn workload tự xin certificate mang tên khác.
-- [ ] Rotation leaf, intermediate/root, trust bundle overlap và expiry alert được kiểm thử.
-- [ ] Reverse proxy/mesh xử lý header danh tính, direct traffic và bypass đúng policy.
-- [ ] Những endpoint health/admin/metrics có ranh giới bảo vệ rõ.
-- [ ] Error handling phân biệt TLS handshake, upstream gateway và HTTP application error.
-- [ ] Connection pooling, TLS overhead, rate limit và retry/backoff được đo theo tải.
-- [ ] Audit và tracing ghi verified identity vừa đủ, không lộ private key/token.
-- [ ] Contract test bao phủ cert hợp lệ/sai CA/sai SAN/hết hạn/rotation và cross-tenant access.
-- [ ] Đã lên phương án incident response khi khóa bị lộ, identity mất quyền hoặc CA lỗi.
+- [ ] Identify **exact hops** requiring mTLS; do not conflate TLS termination segments.
+- [ ] Choose clear, stable workload identities within the appropriate scope.
+- [ ] Distribute trust anchors and trust bundles from trusted sources, separating environments/tenants where needed.
+- [ ] Clients verify server certificates **and server identity/SAN**, never disabling verification.
+- [ ] Servers verify client certificates **and client identity/SAN**, not just the CA.
+- [ ] Configure certificate validity, usage/EKU, algorithms, and revocation policies properly.
+- [ ] Enforce separate authorization by method/resource/tenant/user context where needed.
+- [ ] Protect private keys; never store them in images, source code, or logs.
+- [ ] Enforce bootstrap identity mechanisms preventing workloads from requesting certs for other names.
+- [ ] Test leaf rotation, intermediate/root rotation, trust bundle overlap, and expiry alerts.
+- [ ] Reverse proxies/meshes handle identity headers, direct traffic, and bypasses per policy.
+- [ ] Health/admin/metrics endpoints have clear protection boundaries.
+- [ ] Error handling distinguishes TLS handshakes, upstream gateways, and HTTP application errors.
+- [ ] Measure connection pooling, TLS overhead, rate limits, and retry/backoff under load.
+- [ ] Audits and traces log minimal verified identities without leaking private keys/tokens.
+- [ ] Contract tests cover valid certs, wrong CAs, wrong SANs, expiration, rotation, and cross-tenant access.
+- [ ] Prepare an incident response plan for key compromise, revoked identity, or CA failure.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**mTLS là TLS với xác thực hai phía:** client xác minh server; server cũng xác minh chứng thư client và bằng chứng sở hữu khóa riêng. Khi được cấu hình đúng, mTLS giúp bảo vệ kênh và xác thực **workload/service identity** giữa các hệ thống. Tuy nhiên, **certificate hợp lệ chưa đồng nghĩa request được phân quyền**; server vẫn phải kiểm tra thao tác, tài nguyên, tenant và khi cần cả danh tính người dùng cuối.
+**mTLS is TLS with mutual authentication:** the client verifies the server, and the server verifies the client's certificate and proof of private key possession. When configured properly, mTLS secures the channel and authenticates **workload/service identity** across systems. However, **a valid certificate does not mean a request is authorized**; the server must still check the operation, resource, tenant, and—where required—end-user identity.
 
-Thiết kế mTLS tốt đòi hỏi hơn việc “bật một cờ TLS”: cần CA/trust bundle đúng, SAN và chính sách identity rõ, quản lý private key, cấp/gia hạn chứng thư tự động, kiểm soát proxy/mesh, hiểu các ranh giới terminate TLS và phân loại lỗi handshake khác HTTP. Các cam kết này phải được phản ánh trong **hợp đồng tích hợp, tài liệu vận hành và kiểm thử end-to-end**, bởi một thay đổi chứng thư hoặc cấu hình gateway cũng có thể khiến request–response giữa các dịch vụ thất bại dù business API không hề thay đổi.
+Good mTLS design takes more than "flipping a TLS flag": it requires accurate CAs/trust bundles, clear SAN and identity policies, private key management, automated certificate issuance/renewal, proxy/mesh controls, clarity on TLS termination boundaries, and separating handshake errors from HTTP errors. These commitments belong in **integration contracts, operational runbooks, and end-to-end tests**, because even a certificate or gateway misconfiguration can break service-to-service request–response flows without changing a single line of business API code.
 
-**Tài liệu tham khảo:** [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446) (TLS handshake và certificate authentication); [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280) (certificate chain, usage, validity); [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525) (xác minh danh tính dịch vụ); [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325) (cấu hình an toàn); [SPIFFE](https://spiffe.io/) (workload identity và trust domain); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (status, HTTP authorization); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (biểu diễn lỗi ứng dụng).
+**References:** [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446) (TLS handshake and certificate authentication); [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280) (certificate chains, usage, validity); [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525) (verifying service identity); [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325) (secure configurations); [SPIFFE](https://spiffe.io/) (workload identity and trust domains); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (status codes, HTTP authorization); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (application error representation).
